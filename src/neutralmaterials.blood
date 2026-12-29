@@ -1,0 +1,210 @@
+namespace projector
+
+// Private material input for an overview only. The ordinary loader is
+// authoritative for all registrations. Keep its terrain, layout, models,
+// masks, date and routes. Replace each RGB plane in a disposable city.
+// Never install the replay as a new survey or modify the original files.
+const NEUTRAL_SOLAR_BODY:u32=0x19387dac
+
+priv fn neutral_caps(raw:[u8],replay:bool)->bool {
+    if raw.len()!=21286668 || !solar_valid(raw) || !solar_grid_matches(raw,1798320081) {return false}
+    let old=[0x4d54562eu32,0xd8ab8858,0xab2c4ba9]
+    for j in 0u64..3 {
+        let v=std.bytes.load_u32_le(raw,8+4*j)
+        if v==0 || (v==old[j])==replay {return false}
+    }
+    let crc=std.bytes.load_u32_le(raw,raw.len()-4)
+    (crc==0xa950a791)!=replay && std.hash.crc32c(raw[20..raw.len()-4])==NEUTRAL_SOLAR_BODY
+}
+
+priv fn neutral_south(mut map:South,sun:[u8],replay:bool)->bool needs {std.sys.Fs} {
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("material-south.bin",SOUTH_FILE)?}
+        catch {std.sys.IoError{..}=>return false}
+    let raw=bytes.view_of()
+    if !south_valid(raw) || map.survey_time!=std.bytes.load_u64_le(raw,16) ||
+            std.bytes.load_u32_le(raw,24)!=std.bytes.load_u32_le(sun,8) {return false}
+    let none=[0u8]
+    north_plane(mut map.light,mut none[..0],raw[32..32+4*SOUTH_SIZE])
+    north_plane(mut map.dark,mut none[..0],raw[32+4*SOUTH_SIZE..])
+    if !replay {solar_clear(sun,0,mut map.light,mut none[..0])}
+    true
+}
+
+// First use the real loader's site pass on the source pair. Keep its
+// decisions. Repaint the same registered surfaces on the new substrate.
+priv fn neutral_north_sites(mut n:North,old:[u8])->bool needs {std.sys.Fs} {
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("north.bin",NORTH_FILE)?}
+        catch {std.sys.IoError{..}=>return false}
+    let raw=bytes.view_of()
+    if !north_valid(raw) || std.bytes.load_u32_le(raw,NORTH_FILE-4)!=std.bytes.load_u32_le(old,12) {return false}
+    north_unpack(mut n,raw)
+    north_finish(mut n,old)
+    n.hotels==(CIRCA_SITE|PLAZA_SITE|NUGGET_SITE) && n.lvcc is .Some(_) &&
+        n.symphony is .Some(_) && n.oasis is .Some(_) && pearson_registered(n.light)
+}
+
+priv fn neutral_north(old:[u8],sun:[u8],replay:bool)->Option<North> needs {std.sys.Fs} {
+    let n=north_raster()
+    if !neutral_north_sites(mut n,old) {return .None}
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("material-north.bin",NORTH_FILE)?}
+        catch {std.sys.IoError{..}=>return .None}
+    let raw=bytes.view_of()
+    let crc=std.bytes.load_u32_le(sun,12)
+    if !north_valid(raw) || std.bytes.load_u32_le(raw,NORTH_FILE-4)!=crc ||
+            n.survey_time!=std.bytes.load_u64_le(raw,24) {return .None}
+    let .Some(cover)=n.cover else {return .None}
+    if cover.len()!=NORTH_BAND || north_mask_size(raw)!=NORTH_BAND {return .None}
+    for i in 0u64..NORTH_BAND {if cover[i]!=raw[35+4*i] {return .None}}
+    let none=[0u8]
+    north_plane(mut n.light,mut none[..0],raw[32..32+4*NORTH_SIZE])
+    north_plane(mut n.dark,mut none[..0],raw[32+4*NORTH_SIZE..NORTH_FILE-4])
+    // A replay already contains unshaded four-tap material, including
+    // under the STRAT and Fremont structures. No second restoration.
+    if !replay {
+        let proof=try {std.sys.Fs.read_regular_bounded_nofollow("material-northcast.bin",NC_LIMIT)?}
+            catch {std.sys.IoError{..}=>return .None}
+        let .Some(plan)=nc_prepare(n,sun,proof.view_of(),crc) else {return .None}
+        solar_clear(sun,1,mut n.light,mut none[..0])
+        let sites=nc_apply(mut n.light,plan)
+        if !sites.canopy || !sites.strat {return .None}
+    }
+    if neutral_hotels(mut n.light,mut n.dark)!=n.hotels {return .None}
+    n.lvcc=.Some(lvcc_relief(mut n.light,mut n.dark))
+    north_guideway(mut n.light,mut n.dark)
+    north_golf_data(mut n.light,sun,cover)
+    .Some(move n)
+}
+
+priv fn neutral_valley(old:[u8],sun:[u8],replay:bool)->Option<Valley> needs {std.sys.Fs} {
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("valley.bin",VALLEY_DRIVE_FILE)?}
+        catch {std.sys.IoError{..}=>return .None}
+    if bytes.view_of().len()!=VALLEY_DRIVE_FILE || !valley_valid(bytes.view_of()) ||
+            std.bytes.load_u32_le(bytes.view_of(),VALLEY_DRIVE_FILE-4)!=std.bytes.load_u32_le(old,16) {return .None}
+    let v=Valley{bytes:std.bytes.Bytes.into_vec(move bytes)}
+    let pass=ValleyPass.Venues
+    while pass!=.Done {pass=valley_pass(mut v,old,pass)}
+    if v.point is .None || v.garden is .None || v.silverton is .None ||
+            v.john is .None || v.town is .None || v.ball is .None || !v.echo {return .None}
+    let data=try {std.sys.Fs.read_regular_bounded_nofollow("material-valley.bin",VALLEY_DRIVE_FILE)?}
+        catch {std.sys.IoError{..}=>return .None}
+    let raw=data.view_of()
+    if raw.len()!=VALLEY_DRIVE_FILE || !valley_valid(raw) ||
+            std.bytes.load_u32_le(raw,VALLEY_DRIVE_FILE-4)!=std.bytes.load_u32_le(sun,16) {return .None}
+    for j in 0u64..32 {if v.bytes[j]!=raw[j] {return .None}}
+    for j in (VALLEY_FILE-4)..(VALLEY_DRIVE_FILE-4) {if v.bytes[j]!=raw[j] {return .None}}
+    let _=std.slice.copy_from(mut v.bytes[32..VALLEY_FILE-4],raw[32..VALLEY_FILE-4])
+    let spare=[0u32]
+    if !replay {solar_clear(sun,2,mut spare[..0],mut v.bytes)}
+    if !neutral_echo(mut v.bytes) {return .None}
+    .Some(move v)
+}
+
+priv fn neutral_west(name:str,tiles:[u8],left:i32,crc:u32)->Option<Vec<u8>> needs {std.sys.Fs} {
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow(name,WEST_FILE)?}
+        catch {std.sys.IoError{..}=>return .None}
+    let raw=bytes.view_of()
+    if tiles.len()!=WEST_SUN_BYTES || !west_valid_at(raw,1798320081,left) ||
+            std.bytes.load_u32_le(raw,WEST_FILE-4)!=crc {return .None}
+    for j in 0u64..WEST_SUN_BYTES/2 {
+        if tiles[2*j]!=raw[WEST_CAST+2*j] || tiles[2*j+1]!=(raw[WEST_CAST+2*j+1]&15) {return .None}
+    }
+    let sheet=std.bytes.Bytes.into_vec(move bytes)
+    if left==WEST_LEFT {neutral_meyer_finish(mut sheet)}
+    sheet.truncate(WEST_CAST+4)
+    .Some(move sheet)
+}
+
+priv fn neutral_western(mut map:South)->bool needs {std.sys.Fs} {
+    let .Some(w)=map.solar.west else {return false}
+    let .Some(s)=map.solar.summerlin else {return false}
+    if map.meyer is .None || map.aviators is .None {return false}
+    map.west=.None
+    map.summerlin=.None
+    map.west=neutral_west("material-west.bin",w,WEST_LEFT,2186164117)
+    map.summerlin=neutral_west("material-summerlin.bin",s,SUMMERLIN_LEFT,2338484650)
+    summerlin_ready(map)
+}
+
+// Preserve pitch eligibility from the original post-SUN1 registers.
+// Rebuild the material list once, before any crop is exposed.
+priv fn neutral_plants(mut map:South,west:u32,east:u32)->bool {
+    growing_register(mut map,1)
+    growing_register(mut map,2)
+    growing_register(mut map,5)
+    let .Some(w)=map.west else {return false}
+    let .Some(v)=map.valley else {return false}
+    let .Some(tiles)=map.solar.west else {return false}
+    let .Some(sun)=map.solar.data else {return false}
+    let spare=[0u32]
+    map.solar.plants.sunset_pitches=east
+    map.solar.plants.valley=.Some(growing_rows(3,spare[..0],v.bytes,sun,east))
+    map.solar.plants.west=.Some(growing_rows(4,spare[..0],w,tiles,west))
+    map.solar.plants.south is .Some(_) && map.solar.plants.north is .Some(_) &&
+        map.solar.plants.summerlin is .Some(_)
+}
+
+priv fn neutral_materials(mut map:South,replay:bool,day:bool)->bool needs {std.sys.Fs,std.sys.Stdio} {
+    if !summerlin_ready(map) || map.survey_time!=1798320081 || !tray_registered(map) ||
+            !yard_registered(map) || map.mack is .None || !map.solar.landmarks.canopy ||
+            !map.solar.landmarks.strat || map.solar.survey_center {return false}
+    let west=neutral_west_pitches(map)
+    let east=map.solar.plants.sunset_pitches
+    if east==0 || west==0 {return false}
+    let old=load_solar()
+    if !strip_survey(old) || old.len()!=21286236 || std.bytes.load_u32_le(old,old.len()-4)!=0xd8946b68 {return false}
+    let fresh=try {std.sys.Fs.read_regular_bounded_nofollow("material-sun.bin",21286668)?}
+        catch {std.sys.IoError{..}=>return false}
+    let sun=fresh.view_of()
+    if !neutral_caps(sun,replay) {return false}
+    // The replay and legacy SUN1 agree on every receiver. Nineteen
+    // South Point height codes differ. Keep the installed grid intact.
+    for i in 0u64..(SOLAR_BASE-32)/2 {
+        if old[33+2*i]!=sun[33+2*i] {return false}
+    }
+    if !neutral_south(mut map,sun,replay) {return false}
+    map.solar.plants=GrowingMap{}
+    map.north=.None
+    map.valley=.None
+    map.north=neutral_north(old,sun,replay)
+    if map.north is .None {return false}
+    map.valley=neutral_valley(old,sun,replay)
+    if map.valley is .None || !neutral_western(mut map) {return false}
+    !day || neutral_plants(mut map,west,east)
+}
+
+priv fn neutral_west_pitches(map:South)->u32 {
+    let .Some(w)=map.west else {return 0}
+    let .Some(tiles)=map.solar.west else {return 0}
+    pitch_registration(4,w,tiles)
+}
+// The incoming images are already joined. Recover the two original
+// plates in the same opaque format as read_image, then solve the four
+// seams against the new material. Never mix an old joined edge back in.
+priv fn neutral_original(mut dst:[u32],name:str,key:u64)->bool needs {std.sys.Fs} {
+    if dst.len()!=1280*832 {return false}
+    let file=try {std.sys.Fs.read_regular_bounded_nofollow(name,3*1280*832)?}
+        catch {std.sys.IoError{..}=>return false}
+    let raw=file.view_of()
+    if raw.len()!=3*dst.len() {return false}
+    for i in 0u64..dst.len() {
+        let k=i*3
+        dst[i]=0xff000000u32|raw[k].to_u32()|(raw[k+1].to_u32()<<8)|(raw[k+2].to_u32()<<16)
+    }
+    lot_stamp(dst,MapBox{left:0,top:0,right:1280,bottom:832})==key
+}
+
+priv fn neutral_fresh_plate(mut dst:[u32],mut wings:[u32],mut map:South,t:VegasTime)->bool needs {std.sys.Fs} {
+    let day=Vec.filled(1280*832,0u32)
+    let md=Vec.filled(day.len(),0u32)
+    if !neutral_original(mut day,"material-strip.bin",0x2924097a70a54f3f) ||
+            !neutral_original(mut md,"material-wings.bin",0x6efe0cd2de62183c) ||
+            !valid_margin_day(md) || !registered_overlap(day,md) {return false}
+    let night=Vec.filled(day.len(),0u32)
+    let mn=Vec.filled(day.len(),0u32)
+    if !registered_night(day,mut night,md,mut mn) {return false}
+    road_relief(mut day,mut night)
+    join_exposures(mut day,mut night,mut md,mut mn,mut map)
+    paddock_roof(mut day,mut night)
+    night_plate(mut night,mut mn)
+    neutral_plate(mut dst,mut wings,day,night,md,mn,map.solar,map.gardens,t)
+}

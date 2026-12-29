@@ -1,0 +1,168 @@
+namespace projector
+
+// Only a private --prepare-overview process may consume this city.
+// This explicit probe keeps the original survey RGB, including legacy
+// deposits. Never treat its output as a clean material or ship it.
+fn neutral_probe_start(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
+        ms:i64)->bool needs {std.sys.Fs,std.sys.Stdio} {
+    neutral_begin(mut city,day,night,md,mn,ms,0)
+}
+
+// Deck-only comparison. No legacy tree, parked-car or deck deposits
+// in the five sheet colors. Still has the original outer basin RGB
+// and any shaded mixed samples that SUN1 and NCS1 did not record.
+fn neutral_deck_start(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
+        ms:i64)->bool needs {std.sys.Fs,std.sys.Stdio} {
+    neutral_begin(mut city,day,night,md,mn,ms,1)
+}
+
+// Strict path. Require the second projection and the checked basin.
+fn neutral_region_start(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
+        ms:i64)->bool needs {std.sys.Fs,std.sys.Stdio} {
+    neutral_begin(mut city,day,night,md,mn,ms,2)
+}
+
+priv fn neutral_begin(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
+        ms:i64,edition:i32)->bool needs {std.sys.Fs,std.sys.Stdio} {
+    city.level= -1
+    city.cache.capturing=false
+    if ms<0 || ms>253402300799999 {return false}
+    let t=neutral_stamp(vegas_date(ms))
+    if t.sunlight!=0 && t.sunlight!=65536 {return false}
+    if !summerlin_ready(city.cache.south) || !ridge_ready(city.ridges) ||
+            !valley_street_pair(city.ridges.streets,city.ridges.roads) ||
+            !lot_known_size(city.ridges.lots.len()) || city.view.len()!=1280*832 ||
+            city.ridges.poles.len()!=RIM_POLES || city.ridges.details.len()!=RIM_DETAILS ||
+            (infill_pair(city.ridges.streets.len(),city.ridges.lots.len()) &&
+            !infill_size(city.ridges.infill.len())) ||
+            !pass_registered(city.ridges.roads) || !speedway_registered(city.ridges.basin) {
+        std.sys.Stdio.eprintln("Neutral overview requires the matched surveys, streets, lamps and buildings")
+        return false
+    }
+    city.cache.south.level= -1
+    city.cache.south.solar.strength=0
+    city.cache.south.solar.shade=.None
+    city.cache.south.solar.epoch= -1
+    city.cache.south.solar.east=EastHouses{}
+    if edition<0 || edition>2 || !sun_artwork(day) || day.len()!=night.len() ||
+            md.len()!=day.len() || mn.len()!=day.len() {return false}
+    if edition==0 {
+        std.sys.Stdio.eprintln("Material probe only - original survey and basin deposits retained")
+    } else {
+        if !neutral_materials(mut city.cache.south,edition==2,t.sunlight==65536) {
+            std.sys.Stdio.eprintln("Overview rejected mismatched survey colors or missing site registrations")
+            return false
+        }
+        if edition==1 {
+            std.sys.Stdio.eprintln("Deck probe only - legacy basin and mixed edge deposits may remain")
+        } else if !neutral_fields(mut city.ridges.basin) {
+            std.sys.Stdio.eprintln("Neutral overview requires the checked outer material rows")
+            return false
+        }
+    }
+    let _=growing_update(mut city.cache.south.solar.plants,t,t.sunlight)
+    let ready=if edition==0 {
+        neutral_plate(mut city.frame,mut city.wings,day,night,md,mn,city.cache.south.solar,
+            city.cache.south.gardens,t)
+    } else {neutral_fresh_plate(mut city.frame,mut city.wings,mut city.cache.south,t)}
+    if !ready {
+        std.sys.Stdio.eprintln("Neutral overview requires the registered illustrated plates")
+        return false
+    }
+    ridge_forget(mut city.ridges)
+    city.now=ms
+    city.phase=edition.to_i64()
+    city.level=t.sunlight
+    city.cache.capturing=true
+    city.cache.plain=true
+    true
+}
+
+priv fn neutral_east(mut grid:[u32],source:MapBox,a:ValleyTile,ink:[u32]) {
+    let c=a.clip
+    let left=std.num.max(MAP_RIGHT+2,c.left)
+    let right=std.num.min(VALLEY_RIGHT-2,c.right)
+    if left>=right {return}
+    for y in std.num.max(NORTH_TOP,c.top)..std.num.min(MAP_H-2,c.bottom) {
+        let i=((y-a.y)*256+left-a.x).to_u64()
+        let j=((y-source.top)*1281+left-source.left).to_u64()
+        for k in 0u64..(right-left).to_u64() {
+            if ink[i+k]>=EAST_SURFACE {grid[j+k]=ink[i+k]&0xffffff}
+        }
+    }
+}
+
+priv fn neutral_tiles(mut r:RidgeAtlas,w:ValleyTiles,l:BasinLight,phase:MojavePhase)->bool {
+    let details=if r.details.len()==RIM_DETAILS && valley_street_size(r.streets.len()) {RIM_DETAILS} else {0u64}
+    let spare=[0u8]
+    for k in 0u64..w.count {
+        let a=valley_tile(w,k)
+        if a.id==0 {return false}
+        let col=(a.x-VALLEY_TILE_LEFT)/256
+        let row=(a.y-VALLEY_TILE_TOP)/256
+        // All panes share one endpoint and one material date. Reuse
+        // the existing 35 slots, cleared once at startup.
+        // Column-major order retains the partial row at the next cut.
+        let slot=ridge_slot(col,row,false)
+        let offset=slot*65536
+        if a.count!=0 {
+            if r.stored[slot]!=a.id {
+                r.stored[slot]=0
+                if !neutral_ground(mut r.ink[offset..offset+65536],r.base,r.climate,r.roads,r.streets,r.basin,
+                        a.x,a.y,phase,l,r.details[..details]) {return false}
+                rim_pole_tile(mut r.ink[offset..offset+65536],r.poles,col,row,l.level)
+                if details!=0 {rim_detail_tile(mut r.ink[offset..offset+65536],r.details,col,row,l.level)}
+                valley_lots_infill(mut r.ink[offset..offset+65536],r.lots,r.infill,r.basin,col,row,l,r.climate,mut spare[..0])
+                r.stored[slot]=a.id
+            }
+            for j in 0u64..a.count {
+                neutral_copy(mut r.grid,w.source,a.outside[j],r.ink[offset..offset+65536],a.x,a.y,256)
+            }
+        }
+        // The live east_prepare derives another light from the minute.
+        // Draw only the VLB1 surfaces with the same light as the basin.
+        if a.clip.right>MAP_RIGHT+2 && a.clip.left<VALLEY_RIGHT-2 && a.clip.top<MAP_H-2 &&
+                a.clip.bottom>NORTH_TOP && infill_size(r.infill.len()) && lot_neighbors(r.infill,col,row) {
+            let key=a.id+10752
+            if r.stored[slot]!=key {
+                east_section(mut r.ink[offset..offset+65536],r.infill,r.climate,col,row,l)
+                r.stored[slot]=key
+            }
+            neutral_east(mut r.grid,w.source,a,r.ink[offset..offset+65536])
+        }
+    }
+    true
+}
+
+fn neutral_region_draw(mut city:WindowCity)->bool {
+    let p=city.pan
+    if !city.cache.capturing || !city.cache.plain || !p.mountains || p.x%2!=0 || p.y%2!=0 ||
+            city.level<0 || city.cache.south.solar.strength!=0 || !ridge_ready(city.ridges) {return false}
+    let w=valley_tiles(p.x,p.y,false)
+    let t=neutral_stamp(vegas_date(city.now))
+    if w.x!=p.x || w.y!=p.y || t.sunlight!=city.level {return false}
+    let l=neutral_basin(t)
+    let phase=mojave_phase(neutral_noon(city.now,t))
+    let box=valley_city_box(w)
+    if box.left!=box.right {
+        neutral_survey(mut city.ridges.grid,mut city.cache.south,city.frame,city.wings,w,city.level)
+    }
+    if !neutral_tiles(mut city.ridges,w,l,phase) {return false}
+    neutral_rail_and_track(mut city.ridges.grid,w.source,t.daylight)
+    sample_south(mut city.view,city.ridges.grid,false,false)
+    if box.left!=box.right {neutral_sites(mut city.view,mut city.cache,p,t,city.now,city.phase==0)}
+    true
+}
+
+
+test "Neutral eastern overlay skips cast marks, preserves opaque black and clips the two edge samples" {
+    let ink=[EAST_SURFACE|7u32,EAST_SURFACE|1,100,0,EAST_SURFACE,EAST_SURFACE|8,EAST_SURFACE|9]
+    let grid=[44u32;7]
+    let s=MapBox{left:MAP_RIGHT,top:12,right:MAP_RIGHT+6,bottom:13}
+    neutral_east(mut grid,s,ValleyTile{x:s.left,y:s.top,clip:s},ink)
+    assert grid[0]==44 && grid[1]==44 && grid[2]==44 && grid[3]==44
+    assert grid[4]==0 && grid[5]==8 && grid[6]==44
+    let edge=MapBox{left:VALLEY_RIGHT-4,top:12,right:VALLEY_RIGHT,bottom:13}
+    neutral_east(mut grid,edge,ValleyTile{x:edge.left,y:edge.top,clip:edge},ink)
+    assert grid[0]==7 && grid[1]==1 && grid[2]==44 && grid[3]==44
+}

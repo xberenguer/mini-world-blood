@@ -1,0 +1,104 @@
+namespace projector
+
+// Only for an isolated overview bake. Keep the selected date, exposure
+// and seasonal pigments. No horizontal ray, even at a daylight endpoint.
+priv fn neutral_stamp(t:VegasTime)->VegasTime {
+    let a=t
+    a.sun_up=0
+    a.cast_east=0
+    a.cast_north=0
+    a.altitude=0
+    a.azimuth=0
+    a
+}
+
+// At full day the covered fraction is known to be zero. A missing live
+// horizon means something different to pavement_day and approach_day.
+// Keep their exact source registrations and material tests, including
+// the protected windows. Neither operation should see a synthetic epoch.
+priv fn neutral_pavement(mut dst:[u32],day:[u32],mask:[u8],raw:[u8],aligned:bool)->bool {
+    let lot=MapBox{left:1063,top:594,right:1118,bottom:626}
+    let road=MapBox{left:475,top:42,right:535,bottom:71}
+    if dst.len()!=1280*832 || day.len()!=dst.len() || raw.len()<SOLAR_BASE ||
+        mask.len()!=1479*832 || lot_stamp(day,lot)!=0x87ce9826d5a3ebb3 ||
+        !approach_registered(aligned,lot_stamp(day,road)) || approach_overlap(home_sites()) {return false}
+    for box in [MapBox{left:1071,top:601,right:1103,bottom:620},
+            MapBox{left:488,top:51,right:529,bottom:65}] {
+        for y in box.top..box.bottom {
+            let row=(y-NORTH_TOP)/2
+            for x in box.left..box.right {
+                let q=32u64+2*(row*SOLAR_W+(x-NORTH_LEFT)/2).to_u64()
+                let m=mask[(1479*y+x-MAP_LEFT).to_u64()]
+                let i=(1280*y+x).to_u64()
+                if (dst[i]&0xffffff)!=(day[i]&0xffffff) {continue}
+                let c=day[i]&0xffffff
+                if box.left==1071 {
+                    if !pavement_open(raw[q],raw[q+1],m) {continue}
+                    c=pavement_day_rgb(c,pavement_room(x,y),100,0)
+                } else {
+                    if !approach_free(raw[q],raw[q+1],m) {continue}
+                    c=approach_day_rgb(c,x,y,100,0)
+                }
+                dst[i]=(dst[i]&0xff000000)|c
+            }
+        }
+    }
+    true
+}
+
+// Keep the local day corrections that ordinarily precede traffic and
+// screen playback. A vertical vector gives Caesars zero reach and Wynn
+// a zero-width band. Paris needs the roof lift even with direct=0.
+priv fn neutral_towers(mut dst:[u32],day:[u32],grid:SolarGrid,t:VegasTime) {
+    if t.sunlight!=65536 {return}
+    let top=neutral_stamp(t)
+    top.sun_up=1000000
+    let clip=PlateClip{}
+    caesars_asphalt(mut dst,day,top,Conditions{},clip,grid)
+    wynn_roof(mut dst,day,top,Conditions{})
+    let s=paris_sun(top,Conditions{})
+    s.direct=0.0
+    paris_surface(mut dst,day,clip,s,false,533,paris_pavement(),0xe74300d9aab7bbc5)
+    paris_surface(mut dst,day,clip,s,true,514,paris_low_roof(),0x4941d17297b62670)
+}
+
+// Register once, using the immutable joined art. Retain the actual
+// glass and the already exposed night lamps. No show frame or spill.
+priv fn neutral_plate(mut dst:[u32],mut wings:[u32],day:[u32],night:[u32],md:[u32],mn:[u32],
+        grid:SolarGrid,gardens:PlatePlants,t:VegasTime)->bool {
+    let level=t.sunlight
+    if (level!=0 && level!=65536) || grid.strength!=0 || grid.survey_center ||
+            !sun_artwork(day) || dst.len()!=day.len() || night.len()!=day.len() ||
+            md.len()!=day.len() || mn.len()!=day.len() || wings.len()!=199*832 {return false}
+    let .Some(raw)=grid.data else {return false}
+    if !strip_survey(raw) {return false}
+    let mask=strip_receivers(day,md,raw)
+    let lifts=strip_lifts(day,mask,raw)
+    if lifts.len()==0 {return false}
+    expose_sky(mut dst,day,night,level)
+    if level==65536 && !neutral_pavement(mut dst,day,mask,raw,gardens.center.len()!=0) {return false}
+    strip_recover(mut dst,day,night,mask,grid,level,mut lifts)
+    leaf_exposure(mut dst,gardens.center,t,level,0,0)
+    neutral_towers(mut dst,day,grid,t)
+    neutral_lamps(mut dst,day,t)
+    let edge=WingCache{}
+    expose_wings(mut wings,md,mn,mut edge,-198,level,t,gardens.wings)
+    expose_wings(mut wings,md,mn,mut edge,200,level,t,gardens.wings)
+    edge.west==99 && edge.east==100
+}
+
+// Avoid smuggling in a show through the static lighting pass. These
+// masks follow daylight only. Age zero keeps the iron's steady gold
+// lamps with the animated wash and moving glints both off.
+priv fn neutral_lamps(mut dst:[u32],day:[u32],t:VegasTime) {
+    if dst.len()!=1280*832 || day.len()!=dst.len() {return}
+    if t.sunlight==0 {
+        parishotel(mut dst,0,0,t)
+        parisstreet(mut dst,0,0,t)
+        parisglobe(mut dst,0,0,t)
+        parisiron(mut dst,0,0,t)
+        bellagio_stone(mut dst,256)
+        observed_south(mut dst,day,t)
+    }
+    north_pylons(mut dst,t.daylight)
+}

@@ -1,0 +1,66 @@
+namespace projector
+
+// Offline replacement of BSN1 color indices only. The public loader
+// has already validated this edition. Keep every directory, density,
+// palette, height and material bit. No project file is written here.
+// One row at a time, up to 128 sections of 65536 three-byte records.
+const NEUTRAL_ROWS:u64=84
+const NEUTRAL_TABLE:u64=32+4*NEUTRAL_ROWS+4
+const NEUTRAL_LIMIT:u64=128*65536*3
+
+priv fn neutral_directory(raw:[u8])->bool {
+    if raw.len()!=NEUTRAL_TABLE {return false}
+    let head=[0x3142534eu32,1798320081,0x220e5087,128,84,4153,121215040,533]
+    for j in 0u64..8 {
+        if std.bytes.load_u32_le(raw,4*j)!=head[j] {return false}
+    }
+    std.hash.crc32c(raw[..NEUTRAL_TABLE-4])==std.bytes.load_u32_le(raw,NEUTRAL_TABLE-4)
+}
+
+priv fn neutral_packet(mut target:[u8],src:[u8])->bool {
+    if src.len()!=target.len() || src.len()%192!=0 {return false}
+    for j in 0u64..src.len()/3 {
+        let k=3*j+2
+        if (src[k]&240)!=(target[k]&240) {return false}
+    }
+    let _=std.slice.copy_from(mut target,src)
+    true
+}
+
+priv fn neutral_row(mut basin:[u8],row:i32,data:[u8],crc:u32)->bool {
+    if basin.len()!=BASIN_SIZE || row<0 || row>=84 || data.len()>NEUTRAL_LIMIT ||
+            data.len()%192!=0 || std.hash.crc32c(data)!=crc {return false}
+    let pos=0u64
+    for col in 0i32..128 {
+        let tile=basin_tile(basin,col,row)
+        if tile==0 {continue}
+        let start=tile+BASIN_BLOCK+(if basin_pair(basin,tile)>0 {16384u64} else {0})
+        let n=basin_pair(basin,tile+2)*192
+        if n==0 || n>65536*3 || start+n>basin.len()-4 || pos+n>data.len() {return false}
+        if !neutral_packet(mut basin[start..start+n],data[pos..pos+n]) {return false}
+        pos+=n
+    }
+    pos==data.len()
+}
+
+// Called only on the disposable --prepare-overview WindowCity. On
+// failure discard that city. A partial recolor cannot start a bake.
+priv fn neutral_fields(mut basin:[u8])->bool needs {std.sys.Fs,std.sys.Stdio} {
+    if !basin_header(basin) {return false}
+    let file=try {std.sys.Fs.read_regular_bounded_nofollow("neutral-index.bin",NEUTRAL_TABLE)?}
+        catch {std.sys.IoError{..}=>return false}
+    let header=file.view_of()
+    if !neutral_directory(header) {return false}
+    let total=0u64
+    for i in 0u64..NEUTRAL_ROWS {
+        let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("neutral-row-${i}.bin",NEUTRAL_LIMIT)?}
+            catch {std.sys.IoError{..}=>return false}
+        let row=bytes.view_of()
+        if !neutral_row(mut basin,i.to_i32(),row,std.bytes.load_u32_le(header,32+4*i)) {
+            std.sys.Stdio.eprintln("Neutral overview rejected basin row ${i}")
+            return false
+        }
+        total+=row.len()
+    }
+    total==3*121215040
+}

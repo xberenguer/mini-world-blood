@@ -35,27 +35,21 @@ fn prepare_region(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],rt
     let stamp=vegas_date(ms)
     if stamp.sunlight!=65536 && stamp.sunlight!=0 {return 2}
     let name=if stamp.sunlight==65536 {"region-day.bin"} else {"region-night.bin"}
-    city.now=ms
-    city.phase=ms
-    city.cache.capturing=true
-    city.lens.rgb=Vec.filled(2560*1664,0u32)
-    city.lens.marks=Vec.filled(patch_cells(),0u64)
-    advance_rooms(mut city.rooms,mut city.memory,ms)
-    view_coaches(mut city.bus,ms,ms,stamp,rtc,Observations{})
-    let buf=Vec.filled(REGION_DATA+4,0u8)
-    for row in 0u64..26 {
-        for col in 0u64..26 {
+    let _=rtc
+    if !neutral_region_start(mut city,day,night,md,mn,ms) {return 4}
+    let buf=Vec.filled(REGION_FILE,0u8)
+    for col in 0u64..26 {
+        for row in 0u64..26 {
             let x=std.num.min(RIDGE_RIGHT,RIDGE_LEFT+col.to_i32()*2560)
             let y=std.num.min(RIDGE_BOTTOM,RIDGE_TOP+row.to_i32()*1664)
             city.pan=ridge_pan(x,y)
-            if !zoom_draw(mut city,day,night,md,mn,rtc,stamp,Conditions{},Observations{}) {
+            if !neutral_region_draw(mut city) {
                 std.sys.Stdio.eprintln("Overview failed at ${x},${y}")
                 return 4
             }
-            if city.cache.plain {region_reduce(mut buf,city.view,col,row,1)}
-            else {region_reduce(mut buf,city.lens.rgb,col,row,2)}
+            region_reduce(mut buf,city.view,col,row,1)
         }
-        std.sys.Stdio.eprintln("${name} · row ${row+1}/26")
+        std.sys.Stdio.eprintln("${name} · column ${col+1}/26")
     }
     for v in 0u64..1344 {
         for u in 0u64..2048 {
@@ -69,29 +63,35 @@ fn prepare_region(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],rt
             }
         }
     }
-    let crc=std.hash.crc32c(buf[..REGION_DATA])
-    for i in 0u64..4 {buf[REGION_DATA+i]=(crc>>(i*8).to_u32()).to_u8()}
+    // RGN2 separates neutral material from old frames with parked
+    // motion, noon shade and shows. Include role and season in the CRC.
+    let tag=if stamp.sunlight==0 {0x324e4752u32} else {0x32444752u32}
+    std.bytes.store_u32_le_slice(mut buf,REGION_DATA,tag)
+    let date=stamp.year*10000+stamp.month*100+stamp.day
+    std.bytes.store_u32_le_slice(mut buf,REGION_DATA+4,date.to_u32())
+    let crc=std.hash.crc32c(buf[..REGION_FILE-4])
+    std.bytes.store_u32_le_slice(mut buf,REGION_FILE-4,crc)
     try {std.sys.Fs.write_atomic(name,buf)?} catch {std.sys.IoError{..}=>return 5}
     std.sys.Stdio.eprintln("Completed ${name} · CRC32C ${crc}")
     0
 }
 
 
-priv fn region_read(file:str)->Vec<u8> needs {std.sys.Fs} {
-    let raw=try {std.sys.Fs.read_regular_bounded_nofollow(file,REGION_DATA+4)?}
+priv fn region_read(file:str,tag:u32)->Vec<u8> needs {std.sys.Fs} {
+    let raw=try {std.sys.Fs.read_regular_bounded_nofollow(file,REGION_FILE)?}
         catch {std.sys.IoError{..}=>return Vec.filled(0,0u8)}
-    if raw.view_of().len()!=REGION_DATA+4 ||
-        std.hash.crc32c(raw.view_of()[..REGION_DATA])!=std.bytes.load_u32_le(raw.view_of(),REGION_DATA) {
+    if raw.view_of().len()!=REGION_FILE || std.bytes.load_u32_le(raw.view_of(),REGION_DATA)!=tag ||
+        std.hash.crc32c(raw.view_of()[..REGION_FILE-4])!=std.bytes.load_u32_le(raw.view_of(),REGION_FILE-4) {
         return Vec.filled(0,0u8)
     }
     std.bytes.Bytes.into_vec(move raw)
 }
 
 fn region_load(ridges:RidgeAtlas,solar:SolarGrid)->RegionView needs {std.sys.Fs,std.sys.Stdio} {
-    let a=region_read("region-day.bin")
+    let a=region_read("region-day.bin",0x32444752)
     if a.len()==0 {return RegionView{}}
-    let b=region_read("region-night.bin")
-    if b.len()==0 {return RegionView{}}
+    let b=region_read("region-night.bin",0x324e4752)
+    if b.len()==0 || std.bytes.load_u32_le(a,REGION_DATA+4)!=std.bytes.load_u32_le(b,REGION_DATA+4) {return RegionView{}}
     std.sys.Stdio.eprintln("Regional camera · full survey fit ${REGION_FIT}/128")
     let mid=WideMap{day:wide_half(a),night:wide_half(b)}
     let result=RegionView{day:move a,night:move b,wide:move mid}
