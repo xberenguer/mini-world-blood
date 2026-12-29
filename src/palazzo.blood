@@ -1,0 +1,117 @@
+namespace projector
+
+@derive(Copy,Eq)
+struct PalazzoCall {age:i32= -1,cross:bool=false,wait:i32=0,paint:i32=0}
+
+// Limit arrivals to the daytime and evening sample in docs/PALAZZO.md.
+// Three-minute intervals end before each dated street restriction.
+priv fn palazzo_access(t:VegasTime)->bool {
+    if t.hour<8 || t.hour>=23 {return false}
+    let date=t.year*10000+t.month*100+t.day
+    if date==20261231 && t.hour*60+t.minute>=1050 {return false}
+    if t.month==11 {
+        if date>=20231116 && date<=20231118 {return t.hour<17}
+        if date>=20241121 && date<=20241123 {return t.hour<15}
+        if date==20251119 || date==20261118 {return t.hour<20}
+        if (date>=20251120 && date<=20251122) || (date>=20261119 && date<=20261121) {return t.hour<13}
+    }
+    date>=20220801
+}
+
+priv fn palazzo_call(t:VegasTime,ms:i64)->PalazzoCall {
+    if !palazzo_access(t) {return PalazzoCall{}}
+    let time=minute_ms(t,ms).to_i32()
+    let id=auto_seed((t.year*512+t.month*32+t.day).to_i64(),time/180000)
+    let check=t.hour==15 && t.minute<3
+    let busy=t.hour>=14 && t.hour<18
+    let chance=(if busy {78i32} else if t.hour<11 {24} else {47})+(if t.weekday>=5 || holiday(t) {12i32} else {0})
+    if !check && id%100>=chance {return PalazzoCall{}}
+    let age=time%180000-(if check {0i32} else {id%29000})
+    if age<0 || age>=135000 {return PalazzoCall{}}
+    PalazzoCall{age:age,cross:check || (id/100)%4==0,paint:(if check {0i32} else {id/79%5}),wait:25000+id%13000}
+}
+
+// Upper drop-off only. At 4 m/s the sedan needs 8 m to stop with
+// 1 m/s² braking. Hold 5.5 m short of the crossing, then allow the
+// second guest and case through before pulling away. Coast through
+// that first stretch on calls without a yielding stop.
+priv fn palazzo_metres(call:PalazzoCall)->f64 {
+    let t=call.age.to_f64()*0.001
+    if call.cross && t<15.6 {
+        let u=std.num.clamp(t,0.0,4.0)
+        return u*(4.0-0.5*u)
+    }
+    let dt=if call.cross {t-15.6} else {t}
+    if call.cross && dt<4.0 {return 8.0+0.5*dt*dt}
+    if dt<40.0 {return 4.0*dt}
+    if dt<44.0 {return 168.0-0.5*(44.0-dt)*(44.0-dt)}
+    let out=std.num.max(0.0,dt-44.0-0.001*call.wait.to_f64())
+    168.0+(if out<4.0 {0.5*out*out} else {4.0*out-8.0})
+}
+
+priv fn palazzo_guest(age:i32,guest:i32)->f64 {
+    std.num.max(0,age-3800*guest).to_f64()*0.00118
+}
+
+priv fn palazzo_sedan(mut pix:[u32],p:Pan,call:PalazzoCall,sky:SkyBands) {
+    let dist=palazzo_metres(call)
+    let alpha=palazzo_road_light(dist)
+    if alpha==0 {return}
+    let route=palazzo_loop()
+    let front=palazzo_position(route,dist+2.3)
+    let rear=palazzo_position(route,dist-2.3)
+    let dx=front.x-rear.x
+    let dy=front.y-rear.y
+    let len=std.f64.sqrt(dx*dx+dy*dy)
+    if len<0.25 {return}
+    let colors=[0xff4519u32,0x293a60,0xd8d5c2,0x42283f,0x678ca8]
+    let body=colors[call.paint.to_u64()]
+    let roof=sun_pixel(body,twilight(body,0x191923,151),sky)
+    let glass=sun_pixel(0xaac5d1,0x162039,sky)
+    let lamps=sun_pixel(0xfff7d2,0xcdfbff,sky)
+    let brake=call.cross && call.age<15600
+    for i in -2i32..=2 {
+        let x= -dy/len*0.75*i.to_f64()
+        let y=dx/len*0.75*i.to_f64()
+        let a=MapPin{x:rear.x+x,y:rear.y+y}
+        let b=MapPin{x:front.x+x,y:front.y+y}
+        rail_line(mut pix,p,a,b,roof,alpha)
+        plume_dot(mut pix,a.x+dx*0.72-p.x.to_f64(),a.y+dy*0.72-p.y.to_f64(),glass,alpha*3/4)
+        if std.i32.abs(i)==1 {
+            plume_dot(mut pix,b.x-p.x.to_f64(),b.y-p.y.to_f64(),lamps,alpha)
+            plume_dot(mut pix,a.x-p.x.to_f64(),a.y-p.y.to_f64(),if brake {0xff0900u32} else {0x871512},alpha)
+        }
+    }
+}
+
+priv fn palazzo_walk(mut pix:[u32],p:Pan,age:i32,power:i32) {
+    let path=palazzo_foot()
+    for i in 0i32..2 {
+        let dist=palazzo_guest(age,i)
+        let bag=dist-1.28
+        let case_power=palazzo_foot_light(bag)*power/256
+        let alpha=palazzo_foot_light(dist)*power/256
+        if alpha+case_power==0 {continue}
+        let a=palazzo_position(path,dist)
+        let b=palazzo_position(path,bag)
+        let shirt=if i==0 {0x00fbfcu32} else {0xf53c95}
+        let case=if i==0 {0xffb318u32} else {0xffe573}
+        let side=if i==0 {0.53f64} else { -0.53}
+        let x=a.x+side-p.x.to_f64()
+        let y=a.y-p.y.to_f64()
+        let phase=std.f64.sin(0.0058*(age-3800*i).to_f64())
+        for side in [ -0.8f64,0.8] {
+            plume_dot(mut pix,x+side,y+side*phase,0x232434,alpha)
+        }
+        for k in -2i32..=2 {
+            let u=x+0.8*k.to_f64()
+            for j in 1i32..=4 {plume_dot(mut pix,u,y-j.to_f64(),shirt,alpha)}
+        }
+        for k in -1i32..=1 {
+            let u=b.x+side-p.x.to_f64()+k.to_f64()
+            plume_dot(mut pix,u,b.y-p.y.to_f64(),case,case_power)
+            plume_dot(mut pix,u,b.y-p.y.to_f64()+0.8,case,case_power)
+        }
+        plume_dot(mut pix,x,y-5.0,0xffcc95,alpha)
+    }
+}

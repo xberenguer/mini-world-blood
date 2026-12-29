@@ -33,4 +33,4 @@ On one Mac, 189 selections matched on repeat and fresh redraw, including 42 on t
 
 </details>
 
-Cross the Strip to visit the [Venetian gondolas](GONDOLAS.md).
+Cross the Strip for [two suitcases on Palazzo Drive](PALAZZO.md) or the [Venetian gondolas](GONDOLAS.md).
