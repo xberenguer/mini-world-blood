@@ -28,6 +28,42 @@ Their existence supplies no evidence for a particular campaign. Keep
 the gondolas, entrance, canals, pylons and clock tower separate from
 the hotel walls. See [display evidence](STRIP-LIGHTS.md).
 
+## Original hotel walls
+
+The July and December resort guides show different angles. A name on a
+front entrance is insufficient evidence for adding it on a rear elevation.
+The illustration compresses the number of floors. A visible band of
+colour may represent several balconies. The brightest strips are narrow
+by design. Keep the rooms between them irregular and darker.
+
+| Property | Visible treatment and limits |
+| --- | --- |
+| [Treasure Island](https://unsplash.com/photos/the-treasure-island-hotel-in-las-vegas-at-night-fQVk6dgJvuY) | Pale upper name, gold edges, bronze glass and a separate existing pylon. Preserve the cove and both ships. |
+| [Harrah’s](https://investor.caesars.com/node/30911/pdf#page=3) | Restrict violet accents to the exposed wing. Hold the precise crown colour and advertising until verified. |
+| [Flamingo](https://unsplash.com/photos/the-flamingo-hotel-in-las-vegas-at-night-nokKVtMHU7A) | Pink upper name, returns and ribs on darker glass. The small type is an approximation. Keep the [entrance](FACADES.md), LINQ cables and signs separate. |
+| [Bellagio](https://assets.contentstack.io/v3/assets/bltc6ce635bc4868eb2/bltdd0f50ae7646e3dc/bellagio-meetings-pdfs-sponsorship-guide.pdf#page=1) | Warm cornices and piers on the main and Spa towers. The lake-facing cupola sign cannot be transferred to a rear face. Keep the [water](STRIP-LIGHTS.md) clear. |
+| [Cosmopolitan](https://assets.contentstack.io/v3/assets/bltc6ce635bc4868eb2/blt275c4139ce7805f5/tcolv_meeting_capacities_guide.pdf#page=1) | Two separately registered towers, blue balcony bands and light names. The Boulevard sign is very small in this view. |
+| [Vdara](https://assets.contentstack.io/v3/assets/bltc6ce635bc4868eb2/blt0c982cd60c228caf/vdara-meetings-sponsorship-guide.pdf#page=1) | A white name above cool horizontal reflections. Preserve the dark return. |
+| [ARIA](https://assets.contentstack.io/v3/assets/bltc6ce635bc4868eb2/blt04728b3d15948db9/aria-meetings-and-conventions-branding-guide.pdf#page=1) | A white signature on silver-edged glass along the bend. The New Year launch remains a separate foreground effect. |
+| [Waldorf Astoria](https://www.hilton.com/en/hotels/laswdwa-waldorf-astoria-las-vegas/hotel-location/) | Quiet reflective glass and warm windows. Crown name placement remains unresolved. |
+| [Park MGM](https://assets.contentstack.io/v3/assets/bltc6ce635bc4868eb2/blt605ce4a6e2e87c88/Park_MGM_Capacities_Guide_-_The_Reserve_Update_-_Conference_Center.pdf#page=1) | Pale gridded hotel walls and upper name. Keep entrance signage separate. The former NoMad is now [The Reserve](https://thereserveatparkmgm.mgmresorts.com/en/the-reserve-at-park-mgm-faq.html). |
+
+### Remaining survey and regression checks
+
+* Keep the separate installations at [Resorts World](https://www.rwlasvegas.com/wp-content/uploads/2025/01/RWLV-Conference-Center-Branding-Guide.pdf#page=3),
+  Wynn and Encore visible against the bronze banding. Compare against the
+  [August 2025 view from Palazzo](https://commons.wikimedia.org/wiki/File:Wynn,_Encore_and_Resorts_World_Las_Vegas_at_night.jpg).
+* Preserve the Caesars roof returns, Paris lighting clock, Versailles
+  cornice, LINQ and High Roller, Planet Hollywood panels, MGM Grand,
+  NYNY coaster, Excalibur, Mandalay Bay and the independent Sphere.
+  Verify each new campaign and visible side before changing one.
+  Check the [Vanderpump opening](https://newsroom.caesars.com/press-releases/press-release-details/2026/A-New-Jewel-on-the-Las-Vegas-Strip-Lisa-Vanderpump-Celebrates-Grand-Opening-of-The-Vanderpump-Hotel/default.aspx)
+  against the actual frontage before replacing any older sign.
+* Review Fontainebleau, Peppermill, Circus Circus, Sahara and the STRAT
+  independently. Preserve the seasonal Oasis and dated construction at
+  the former Mirage. A [reported sign outage at Circus Circus](https://www.casino.org/vitalvegas/lucky-the-clown-is-on-the-fritz-circus-circus-plans-to-bring-him-back-to-life/)
+  needs a dated restoration check. No event colours become permanent.
+
 ## Luxor
 
 The [August 2020 announcement](https://sports.betmgm.com/en/blog/the-luxor-and-betmgm-reveal-new-ad-wrap/)
@@ -64,7 +100,9 @@ source. The three views below are the hotel towers, Luxor and the paddock.
 
 ```sh
 blood test --release --guard -k "Grand towers" -k "Changing hotel" -k Luxor -k "Printed area" -k Paddock
+blood test --release --guard -k "Registered resort" -k "Additional Strip"
 ./projector --mountain-views 1798603200000 0 0 1798603200000 1280 1090 1798585200000 1220 46
+./projector --zoom-views 1798603200000 120 -340 32 1798603200000 440 500 64 1798603200000 120 -340 256
 ./projector --ascii-check
 ```
 
