@@ -166,10 +166,46 @@ priv fn fleet_duty(leg:u32,lane:i32,j:i64)->AtlasTicket {
     job
 }
 
+// Only use a measured distribution in its own counter section, with
+// the same direction and lane count. The FHWA lane number starts at
+// the right shoulder. The ticket's positive offsets point to that side.
+priv fn fleet_meter_quota(request:i32,bp:i32,n:i32,lane:i32,truck:bool,key:u64)->i32 {
+    let (right,left)=ATLAS_TMAS_OUTER[key]
+    let volume=std.num.clamp(request,0,n*FLEET_SLOTS)
+    let outer=std.num.clamp((volume*right+5000)/10000,
+        std.num.max(0,volume-(n-1)*FLEET_SLOTS),std.num.min(FLEET_SLOTS,volume))
+    if lane==1 {
+        // Lane totals are observed. The freight share is an estimate.
+        let heavy=std.num.clamp((volume*bp+5000)/10000,
+            std.num.max(0,outer-(FLEET_SLOTS-FLEET_HEAVY)),std.num.min(FLEET_HEAVY,outer))
+        return if truck {heavy} else {outer-heavy}
+    }
+    if truck || lane>1 || lane<2-n {return 0}
+    let rest=volume-outer
+    if n==2 {return rest}
+    let inside=std.num.clamp((volume*left+5000)/10000,
+        std.num.max(0,rest-FLEET_SLOTS),std.num.min(FLEET_SLOTS,rest))
+    if lane<0 {inside} else {rest-inside}
+}
+
+priv fn fleet_lane_quota(q:AtlasTicket,need:i32,n:i32,section:(f64,i32,i32,i32),hour:i32)->i32 {
+    if section.2==0 && n==3 &&
+            ((q.leg==2 && section.0==45280.0) || (q.leg==3 && section.0==297082.5)) {
+        let key=if q.leg==2 {168+hour} else {hour}
+        return fleet_meter_quota(need,section.3,n,q.lane,q.truck,key.to_u64())
+    }
+    if section.2==1 && ((q.leg==2 && n==3 && section.0==62006.22) ||
+            (q.leg==3 && n==2 && section.0==296450.079)) {
+        let key=if q.leg==2 {504+hour} else {336+hour}
+        return fleet_meter_quota(need,section.3,n,q.lane,q.truck,key.to_u64())
+    }
+    fleet_quota(need,section.3,n,q.lane,q.truck)
+}
+
 priv fn fleet_cut(q:AtlasTicket,n:i32,section:(f64,i32,i32,i32))->f64 {
     let hour=if section.2==0 {q.h0} else if section.2==1 {q.h1} else {q.h2}
     let need=fleet_volume(section.1,section.2,(q.leg&1)!=0,hour)
-    let quota=fleet_quota(need,section.3,n,q.lane,q.truck)
+    let quota=fleet_lane_quota(q,need,n,section,hour)
     if q.rank<quota {1.0} else {0.0}
 }
 
