@@ -90,7 +90,7 @@ have their own observation times and end points.
 | Earth | Choose a UTC date and **NOAA clouds** on the hosted site. | One hour of global GFS cloud estimates. The archive can have gaps or publication delays. The two bundled dates include satellite data. |
 | Los Angeles | Choose **February 2024 · Weather**, then **Play**. For another time, leave the replay and switch on **Weather**. | A local station estimate can differ across neighborhoods. The status shows the source, with more detail on hover. |
 | Drive | Choose **Weather · 2024**. Use the departure clock for other dates. | Weather follows the car as the trip advances. The link uses a departure time and either distance or elapsed time. |
-| Las Vegas | Choose **Weather replays** or use the live airport checkbox under **?**. | The live browser switch uses KLAS. The dated presets can also use radar and satellite data. Try the [wind hold at Bellagio](../BELLAGIOWIND.md). |
+| Las Vegas | Choose **Weather replays** or use the live airport checkbox under **?**. | The KLAS report and NOAA radar and cloud observations have separate switches. Try the [wind hold at Bellagio](../BELLAGIOWIND.md). |
 
 The dated examples use 5,154 station reports across 32 stations over selected
 intervals and 18 regional radar and satellite snapshots. No one station sees
@@ -113,8 +113,9 @@ page alone makes no off-site weather request. Choose **Weather** again
 to stop. The requests identify the region and times, without sending a
 street address, camera location or personal files.
 The Earth control requests NOAA model data on AWS for the chosen hour.
-The live Las Vegas control requests the latest KLAS observation from the
-National Weather Service. These options do not use device location, an
+In Las Vegas the [two weather switches](../BROWSER.md) request the latest
+KLAS report from the National Weather Service and the selected radar and
+GOES observations from NOAA on AWS, respectively. These options do not use device location, an
 account, personal files or a private API key. The provider receives the
 network request. The packaged replays run without contacting those providers.
 

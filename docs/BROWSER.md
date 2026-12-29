@@ -78,6 +78,15 @@ The installer checks the compressed and decoded sizes and hashes before it adds 
 
 Choose **Weather replays** for [rain near the Strip](https://xberenguer.github.io/mini-world-blood/#view=1707170160000,384,302,wx), [the same hour one week later](https://xberenguer.github.io/mini-world-blood/#view=1707774960000,384,302,wx) or the [Bellagio wind hold](BELLAGIOWIND.md). These links add `,wx` to the usual bookmark. The viewer reads two size and digest checked files from the hosted LA survey. The [Flamingo Wash](FLAMINGOWASH.md) views also load a small gauge file with the expanded map. Ordinary bookmarks skip these weather downloads. A manual move during loading cancels the weather jump. Choose **Now** for live time at the current location.
 
+On the hosted site open **?** and check **NOAA radar and clouds** for
+the current or selected time. This requests public observations from NOAA
+on AWS and may refresh every five minutes. The help panel shows available
+observation times, the precipitation estimate and local cloud coverage.
+Check **Use airport weather** separately for the KLAS report. Changing to a
+packaged replay cancels the optional grid request. No location permission
+or API key is needed. The provider receives your IP address and requested
+time. [Radar data](world/MRMSRATE.md) · [Cloud data](world/GOESMASK.md)
+
 Use [Earth, LA and I-15](world/WEATHER.md) to follow the same storm across scales. The clock on Earth uses UTC. LA, Las Vegas and the drive use Pacific time. Each viewer opens separately.
 
 [Open Fontainebleau on December 27, 2026 at 7:30 p.m.](https://xberenguer.github.io/mini-world-blood/#view=1798428600000,-368,-1243) The link sets the camera and starts the Las Vegas clock at that instant once the required map is ready. The clock then runs at normal speed. **Preview** shows the local date and year. You can move freely, step across midnight or set a time on the displayed date.
