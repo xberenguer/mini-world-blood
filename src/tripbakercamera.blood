@@ -1,0 +1,63 @@
+namespace projector
+
+// The car, junctions and timetable stay on I-15. Only the camera takes
+// the two ramps. Match both ends of the shorter centreline exactly.
+const BAKER_EXIT:f64=138884.13
+const BAKER_JOIN:f64=144275.00
+
+fn baker_tracking(enabled:bool,station:f64)->bool {
+    enabled && station>BAKER_EXIT && station<BAKER_JOIN
+}
+
+priv fn baker_track_point(cm:f64)->MapPin {
+    let lo=0u64
+    let hi=BAKER_PATH.len()/3-1
+    while hi-lo>1 {
+        let mid=(hi+lo)/2
+        if BAKER_PATH[mid*3].to_f64()<=cm {lo=mid} else {hi=mid}
+    }
+    let a=lo*3
+    let b=hi*3
+    let t=std.num.clamp((cm-BAKER_PATH[a].to_f64())/(BAKER_PATH[b]-BAKER_PATH[a]).to_f64(),0.0,1.0)
+    let east=BAKER_PATH[a+1].to_f64()+t*(BAKER_PATH[b+1]-BAKER_PATH[a+1]).to_f64()
+    let north=BAKER_PATH[a+2].to_f64()+t*(BAKER_PATH[b+2]-BAKER_PATH[a+2]).to_f64()
+    MapPin{x:east/100.0,y:north/100.0}
+}
+
+fn baker_camera(v:LaView,p:I15Pin)->LaView {
+    let s=p.metre-BAKER_EXIT
+    let total=BAKER_JOIN-BAKER_EXIT
+    if s<=0.0 || s>=total {return v}
+    let q=baker_track_point(BAKER_PATH[BAKER_PATH.len()-3].to_f64()*s/total)
+    // Ease the freeway look-ahead out and back over each ramp. This
+    // also works when scrubbing backwards or arriving from a bookmark.
+    let f=std.num.clamp(std.f64.min(s,total-s)/500.0,0.0,1.0)
+    let ahead=1.0-f*f*(3.0-2.0*f)
+    LaView{east:q.x+(v.east-p.east)*ahead,north:q.y+(v.north-p.north)*ahead,zoom:v.zoom}
+}
+
+test "Baker survey follows all 109 source points and leaves I-15 controls alone" {
+    assert BAKER_PATH.len()==327
+    for i in 0u64..109 {
+        let j=i*3
+        let d=BAKER_PATH[j].to_f64()
+        let q=baker_track_point(d)
+        assert std.f64.round(q.x*100.0).to_i32()==BAKER_PATH[j+1]
+        assert std.f64.round(q.y*100.0).to_i32()==BAKER_PATH[j+2]
+        if i>0 {
+            assert BAKER_PATH[j]>BAKER_PATH[j-3]
+            assert q.x*100.0<BAKER_PATH[j-2].to_f64() && q.y*100.0<BAKER_PATH[j-1].to_f64()
+        }
+    }
+    let v=LaView{east:584500.0,north:3902800.0,zoom:14.0}
+    for s in [BAKER_EXIT-1.0,BAKER_EXIT,BAKER_JOIN,BAKER_JOIN+1.0] {
+        assert !baker_tracking(true,s)
+        let a=baker_camera(v,I15Pin{metre:s})
+        assert a.east==v.east && a.north==v.north && a.zoom==v.zoom
+    }
+    let tower=142004.66
+    assert !baker_tracking(false,tower) && baker_tracking(true,tower)
+    let a=baker_camera(v,I15Pin{metre:tower})
+    assert std.f64.abs(a.east-584322.08)<0.02 && std.f64.abs(a.north-3903009.76)<0.02
+    assert a.zoom==14.0
+}
