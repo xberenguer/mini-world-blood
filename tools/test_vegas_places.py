@@ -25,6 +25,19 @@ class Destinations(unittest.TestCase):
         shared = {int(k) for k in re.findall(r"^\s*(\d+)=>ridge_pan\(", source.read_text(), re.M)}
         self.assertEqual({row[0] for row in places.STOPS if row[0] >= 41}, shared)
 
+    def test_explicit_replays_share_mac_ids_without_overwriting_clock(self):
+        menu = (Path(places.__file__).resolve().parents[1] / "src" / "macmenu.blood").read_text()
+        self.assertEqual([row[0] for row in places.matches("replay")], [201, 202, 203, 204, 205])
+        clock = self.root / "vegas-ascii.clock"
+        clock.write_bytes(b"clock")
+        for number, name, _ in places.REPLAYS:
+            self.assertEqual([row[0] for row in places.matches(name)], [number])
+            self.assertRegex(menu, rf'mac_action\(dates,q,c"[^"]+",{number}\)')
+            target, _, _ = places.publish(number)
+            self.assertEqual(json.loads(target.read_text())["place"], number)
+            self.assertEqual(clock.read_bytes(), b"clock")
+            target.unlink()
+
     def test_ids_and_filter(self):
         ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 33)) | set(range(41, 66))
         self.assertEqual({row[0] for row in places.STOPS}, ids)
