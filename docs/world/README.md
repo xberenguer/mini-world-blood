@@ -5,6 +5,10 @@ UTC time. The first native globe uses the same 512 × 238 printable ASCII
 cells as the city. The controls below make reproducible stills without
 opening a window or moving the desktop.
 
+[Drive the connected road from the Las Vegas Strip to Los Angeles](DRIVE.md).
+The separate drive follows a single car through Jean, Primm and Cajon Pass,
+then along I-10 and US 101 to City Hall.
+
 ## Native checks
 
 Build `projector.main` with the normal [project instructions](../../README.md).

@@ -24,7 +24,7 @@ LAH1 observations where present or the shared illustrative finishes.
 
 ## Survey and limitations
 
-* The full I15A polyline uses WGS84 UTM zone 11 north (EPSG:32611).
+* The full I15B polyline uses WGS84 UTM zone 11 north (EPSG:32611).
   Sparse solids keep their complete outline when their bounding-box
   midpoint is within 800 m of the drive. The original 4 km Civic district
   is included intact. It shares no records with the regional LAH1 layer.
@@ -110,7 +110,7 @@ python3 -B tools/terrain/check_trip_buildings.py "$out/trip-buildings.bin" \
 
 For a full rebuild use the [LA preparation environment](../la/BUILDINGS.md#reproduction)
 with PyArrow 27.0.0. Keep all generated files outside the checkout.
-Set `route` to the [I15A file](I15ROUTE.md#rebuild-from-public-geometry)
+Set `route` to the [I15B file](I15ROUTE.md#rebuild-from-public-geometry)
 with SHA-256 `5d928252207f7e5a27746472d64eab631b180f9f068a5c2bd1bb03dfb12c75c6`.
 Set `atlas` to the directory containing `la-buildings.bin`, `la-roofs.bin`,
 `la-basin-buildings.bin` and `la-basin-ring.bin`. The original uncompressed
