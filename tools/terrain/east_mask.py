@@ -26,30 +26,35 @@ def private_output(path):
         raise ValueError("Choose a new output file outside the checkout")
 
 
-def build(pbf, output, blood="blood", check=None):
-    private_output(output)
-    checked(pbf, *PBF[1:])
+def compile_entry(tmp, blood, pbf, entry, sources):
     compiler = shutil.which(blood)
     if compiler is None:
         raise ValueError("Set --blood to the Blood compiler")
+    src = tmp / "src"
+    src.mkdir()
+    # Same headless linking policy as tools/gallery.sh. Both entry
+    # points coexist in different namespaces. Select only the requested entry.
+    lines = (ROOT / "package.blood").read_text().splitlines(keepends=True)
+    (tmp / "package.blood").write_text("".join(s for s in lines if "linux: Link" not in s))
+    for path in (ROOT / "src").glob("*.blood"):
+        shutil.copyfile(path, src / path.name)
+    for name in sources:
+        shutil.copyfile(HERE / (name + ".blood.in"), src / (name + ".blood"))
+    runner = tmp / "extract"
+    subprocess.run([Path(compiler).resolve(), "--db", tmp / "db", "build",
+                    entry, "--release", "-o", runner], cwd=tmp, check=True)
+    copy = tmp / PBF[0]
+    shutil.copyfile(pbf, copy)
+    checked(copy, *PBF[1:])
+    return runner
+
+
+def build(pbf, output, blood="blood", check=None):
+    private_output(output)
+    checked(pbf, *PBF[1:])
     with tempfile.TemporaryDirectory(dir=output.resolve().parent) as directory:
         tmp = Path(directory)
-        src = tmp / "src"
-        src.mkdir()
-        # Same headless linking policy as tools/gallery.sh. Both entry
-        # points coexist in different namespaces. Select only eastproof.
-        lines = (ROOT / "package.blood").read_text().splitlines(keepends=True)
-        (tmp / "package.blood").write_text("".join(s for s in lines if "linux: Link" not in s))
-        for path in (ROOT / "src").glob("*.blood"):
-            shutil.copyfile(path, src / path.name)
-        for name in ("east_mask", "east_main", "east_shadow"):
-            shutil.copyfile(HERE / (name + ".blood.in"), src / (name + ".blood"))
-        runner = tmp / "extract"
-        subprocess.run([Path(compiler).resolve(), "--db", tmp / "db", "build",
-                        "eastproof.main", "--release", "-o", runner], cwd=tmp, check=True)
-        copy = tmp / PBF[0]
-        shutil.copyfile(pbf, copy)
-        checked(copy, *PBF[1:])
+        runner = compile_entry(tmp, blood, pbf, "eastproof.main", ("east_mask", "east_main", "east_shadow"))
         subprocess.run([runner], cwd=tmp, check=True)
         target = tmp / MASK[0]
         checked(target, *MASK[1:])

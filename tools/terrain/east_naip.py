@@ -119,14 +119,19 @@ def contained(bounds, key):
             (c < x + w * edges.STEP - margin) & (d < y + h * edges.STEP - margin))
 
 
-def evidence(folder, test, reference):
-    candidates, anchors = edges.metric(test), edges.metric(reference)
+def evidence(folder, test, reference, *, registry=None, observed=None):
+    candidates = edges.metric(test)
+    # Bound temporary coordinate arrays on a valley-wide control set.
+    anchors = (edges.metric(reference) if len(reference) <= 32768 else
+               np.concatenate([edges.metric(reference[i:i + 32768])
+                               for i in range(0, len(reference), 32768)]))
     bounds, controls = sh.bounds(candidates), sh.bounds(anchors)
     seen = np.zeros(len(test), dtype=bool)
     clean = np.zeros(len(test), dtype=bool)
     scores = np.zeros((len(test), 5, 5))
     used = 0
-    for key, pins in windows().items():
+    survey = windows() if registry is None else registry
+    for key, pins in survey.items():
         raw = observation(folder, key, pins)
         _, x, y, _, h = key
         chosen = np.flatnonzero(contained(bounds, key) & ~seen)
@@ -142,6 +147,8 @@ def evidence(folder, test, reference):
         seen[chosen] = True
         used += 1
     print(f"{used} aligned windows, {seen.sum()} checked, {clean.sum()} clear cores")
+    if observed is not None:
+        observed[:] = seen
     return clean, scores
 
 
