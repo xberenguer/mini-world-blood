@@ -4,7 +4,7 @@
 
 [Start south of Home](https://xberenguer.github.io/mini-world-blood/#view=1798437700000,560,350) · This slowed replay uses the Home key. Your camera only moves when you ask it to.
 
-Returning home springs back to the original Strip and Sphere view in about half a second nearby or just under a second from across the valley. Grab the wallpaper mid-flight to take control again. The selected time keeps running. A held edge stops, and releasing the mouse leaves the camera at home.
+Returning home moves and zooms together to the original Strip and Sphere view. The camera eases into motion and stops without bouncing. A nearby trip takes about a third of a second, and a trip from the full valley takes just under a second. Grab the wallpaper mid-flight to take control again. The selected time keeps running. A held edge stops, and releasing the mouse leaves the camera at home.
 
 ## macOS
 

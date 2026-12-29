@@ -182,7 +182,7 @@ fn gesture_end(g:u64,x:f64,y:f64,q:u64) {
 struct Pan {
     x:i32=0,y:i32=0, tx:i32=0,ty:i32=0, sx:i32=0,sy:i32=0
     when:i64=0, dx:i32=0,dy:i32=0,held:bool=false,moved:bool=false,extended:bool=false,north:bool=false,valley:bool=false,west:bool=false,summerlin:bool=false,mountains:bool=false
-    down:i64=0,scrolling:bool=false,press:u32=0,home_distance:i32=0
+    down:i64=0,scrolling:bool=false,press:u32=0,home_distance:i32=0,home_field:i32=128
     hand:i32=0,glide:BorderGlide=BorderGlide{}
 }
 // Returning home cancels the press, its tap target and any outstanding
@@ -194,35 +194,76 @@ fn home_camera(mut pan:Pan,mut dial:CityDial,now:i64)->bool {
     if pan.home_distance>0 {return true}
     let x=pan.x
     let y=pan.y
-    let distance=std.f64.round(std.f64.sqrt((x*x+y*y).to_f64())).to_i32()
+    let distance=std.f64.round(std.f64.sqrt(x.to_f64()*x.to_f64()+y.to_f64()*y.to_f64())).to_i32()
     pan=Pan{extended:pan.extended,north:pan.north,valley:pan.valley,west:pan.west,summerlin:pan.summerlin,mountains:pan.mountains,when:now,
         x:x,y:y,sx:x,sy:y,home_distance:distance}
     true
 }
 
-// The two axes share a clock and a scale. A nearby trip lands quickly,
-// and even a trip across the valley goes only 36 pixels past the Strip.
-// Each arc meets the next at zero velocity. Sample elapsed time directly
-// so a slow frame or wake from sleep never changes the landing point.
-fn home_travel(distance:i32)->i32 {240+std.num.min(420,distance/10)}
-fn home_axis(start:i32,peak:i32,age:i32,travel:i32)->i32 {
-    if age<travel {return start+pan_ease(age,0,travel,peak-start)}
-    let back=std.f64.round(-peak.to_f64()/6.0).to_i32()
-    if age<travel+144 {return peak+pan_ease(age,travel,144,back-peak)}
-    back+pan_ease(age,travel+144,106, -back)
+// One animation on the host display clock. Position and the logarithm
+// of magnification use the same minimum-jerk curve, with zero velocity
+// and acceleration at either end. The city clock may move independently.
+fn home_travel(distance:i32)->i32 {300+std.num.min(450,distance/15)}
+
+fn home_duration(p:Pan)->i32 {
+    let levels=std.f64.abs(std.f64.ln(p.home_field.to_f64()/128.0))
+    std.num.max(home_travel(p.home_distance),300+std.f64.round(177.0*levels).to_i32())
 }
-fn tick_home(mut p:Pan,now:i64) {
-    let travel=home_travel(p.home_distance)
-    if now-p.when>=travel.to_i64()+250 {
-        p.x=0;p.y=0;p.sx=0;p.sy=0;p.home_distance=0
-        return
+
+fn home_start_axis(pos:i32,lo:i32,hi:i32,size:i32,n:i32)->i32 {
+    if n==128 {return pos}
+    // A full-world view can retain a pan far outside the box of visible
+    // centres. Recover what is actually on the display, including gutters.
+    let offset=region_origin(pos,lo,hi,size,n)+size*n/2
+    lo+(offset+32)/64-size
+}
+
+fn home_view(mut city:WindowCity,ms:i64)->bool {
+    let active=city.pan.home_distance!=0
+    if !home_camera(mut city.pan,mut city.dial,ms) {return false}
+    if active {return true}
+    let n=city.lens.width
+    // Stop any unfinished keyboard tween at the last displayed frame.
+    city.lens.target=n;city.lens.from=n;city.lens.began= -1
+    if n!=128 {
+        let a=home_start_axis(city.pan.x,left_stop(city.pan),right_stop(city.pan),1280,n)
+        let b=home_start_axis(city.pan.y,top_stop(city.pan),bottom_stop(city.pan),832,n)
+        city.pan.sx=a;city.pan.sy=b
+        city.pan.home_field=n
+        city.pan.home_distance=std.num.max(1,city.pan.home_distance)
     }
-    let age=std.num.max(0i64,now-p.when).to_i32()
-    let scale= -36.0/std.num.max(450,p.home_distance).to_f64()
-    let px=std.f64.round(p.sx.to_f64()*scale).to_i32()
-    // In the original south-only map home is the northern boundary.
-    let py=if p.north {std.f64.round(p.sy.to_f64()*scale).to_i32()} else {0i32}
-    pan_position(mut p,home_axis(p.sx,px,age,travel),home_axis(p.sy,py,age,travel))
+    true
+}
+
+fn home_coordinate(d:i32,f:f64)->i32 {
+    std.f64.round(d.to_f64()*f).to_i32()
+}
+
+fn home_step(mut p:Pan,now:i64)->i32 {
+    let travel=home_duration(p)
+    if now-p.when>=travel.to_i64() {
+        p.x=0;p.y=0;p.sx=0;p.sy=0;p.home_distance=0;p.home_field=128
+        return 128
+    }
+    if now<=p.when {return p.home_field}
+    let a=(now-p.when).to_f64()/travel.to_f64()
+    let ease=a*a*a*(10.0+a*(6.0*a-15.0))
+    let remain=1.0-ease
+    let n=p.home_field.to_f64()
+    let ratio=if p.home_field==128 {1.0} else {std.f64.exp(std.f64.ln(128.0/n)*ease)}
+    // A point moves in screen space while the view magnifies. Account for
+    // both effects here, so the Strip does not shoot away before returning.
+    let f=remain*ratio
+    pan_position(mut p,home_coordinate(p.sx,f),home_coordinate(p.sy,f))
+    std.f64.round(n*ratio).to_i32()
+}
+
+fn tick_home(mut p:Pan,now:i64) {let _=home_step(mut p,now)}
+
+fn tick_view(mut p:Pan,mut l:CityLens,now:i64) {
+    if p.home_distance==0 {tick_pan(mut p,now);return}
+    let field=home_step(mut p,now)
+    l.width=field;l.from=field;l.target=field;l.began= -1
 }
 
 const BORDER_HOLD:i64=165
@@ -348,7 +389,7 @@ fn handle_map(mut p:Pan,mut lens:CityLens,mut pad:MapPinch,q:u64,now:i64) needs 
             else {std.sys.Stdio.eprintln("Camera ${action} to ${p.tx},${p.ty}")}
         }
     }
-    tick_pan(mut p,now)
+    tick_view(mut p,mut lens,now)
 }
 
 test "The whole wallpaper accepts grabs and only the 200 px edge has diagonal targets" {

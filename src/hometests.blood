@@ -1,6 +1,6 @@
 namespace projector
 
-test "Home springs to the main Strip and cancels old travel" {
+test "Home returns to the main Strip and cancels old travel" {
     let d=CityDial{value: -3975001,origin: -3975001}
     for p in [valley_pan(7226,4736),north_pan(-1700,-3001),south_pan(300,521),Pan{x:44,tx:200}] {
         let extended=p.extended
@@ -67,21 +67,22 @@ test "A host home action leaves a simultaneous time hold in motion" {
     assert city.pan.x==0 && city.pan.y==0 && city.now==held+1000
 }
 
-test "Home approaches, overshoots, rebounds and settles on a shared clock" {
+test "Home glides into the Strip on one clock without overshooting or restarting" {
     let d=CityDial{home:true}
     let p=valley_pan(320,240)
     assert home_camera(mut p,mut d,700)
     tick_pan(mut p,700)
     assert p.x==320 && p.y==240
-    tick_pan(mut p,840)
-    assert p.x==147 && p.y==110
+    tick_pan(mut p,863)
+    assert p.x==160 && p.y==120
     d.home=true
-    assert home_camera(mut p,mut d,840) && p.when==700
-    tick_pan(mut p,980)
-    assert p.x== -26 && p.y== -19
-    tick_pan(mut p,1124)
-    assert p.x==4 && p.y==3
-    tick_pan(mut p,1230)
+    assert home_camera(mut p,mut d,863) && p.when==700
+    let last=p.x
+    for step in 164i64..327 {
+        tick_pan(mut p,700+step)
+        assert p.x>=0 && p.y>=0 && p.x<=last
+        last=p.x
+    }
     assert p.x==0 && p.y==0 && p.home_distance==0
     d.home=true
     assert home_camera(mut p,mut d,1300) && p.home_distance==0
@@ -97,9 +98,7 @@ test "Home caps far travel, respects map limits and tolerates skipped frames" {
         assert home_camera(mut p,mut d,100)
         let peak=100i64+home_travel(p.home_distance).to_i64()
         tick_pan(mut p,peak)
-        assert p.x*p.x+p.y*p.y<=37*37
-        if p.sx>100 {assert p.x<0 && p.y<0}
-        if p.sx< -100 {assert p.x>0 && p.y>0}
+        assert p.x==0 && p.y==0 && p.home_distance==0
         if !p.north {
             assert p.y==0
             tick_pan(mut p,peak+144)
@@ -137,4 +136,67 @@ test "Home and a calendar action can share a fresh packet, even after an invalid
     assert d.value==1209600000 && !d.home
     dial_packet(mut d,[0u8,6,8,7],103,false)
     assert d.calendar && d.value==0 && !d.home
+}
+
+test "Home translates and magnifies together, including a clipped full map and a zoom-only return" {
+    let city=window_city()
+    for n in [129i32,224,384,768,1414,2219,3309] {
+        for pan in [ridge_pan(0,0),ridge_pan(5200,3700),ridge_pan(RIDGE_LEFT,RIDGE_BOTTOM)] {
+            city.pan=pan
+            city.dial=CityDial{home:true,value: -43200000}
+            city.lens.width=n;city.lens.target=n+1
+            let start=region_origin(city.pan.x,RIDGE_LEFT,RIDGE_RIGHT,1280,n)
+            assert home_view(mut city,500)
+            let travel=home_duration(city.pan).to_i64()
+            let dx=city.pan.sx
+            let dy=city.pan.sy
+            tick_view(mut city.pan,mut city.lens,500)
+            assert city.lens.width==n && city.lens.target==n
+            assert region_origin(city.pan.x,RIDGE_LEFT,RIDGE_RIGHT,1280,n)==start
+            let width=n
+            let x=std.i32.abs(dx)
+            let y=std.i32.abs(dy)
+            for frac in 1i64..=20 {
+                let time=500+travel*frac/20
+                tick_view(mut city.pan,mut city.lens,time)
+                assert city.lens.width<=width && city.lens.width>=128
+                assert city.lens.target==city.lens.width
+                assert std.i32.abs(city.pan.x)<=x && std.i32.abs(city.pan.y)<=y
+                assert city.pan.x*dx>=0 && city.pan.y*dy>=0
+                x=std.i32.abs(city.pan.x);y=std.i32.abs(city.pan.y)
+                width=city.lens.width
+                if frac==10 {
+                    if n>130 {assert width<n && width>128}
+                    if std.i32.abs(dx)>100 {assert x>0 && x<std.i32.abs(dx)}
+                    if std.i32.abs(dy)>100 {assert y>0 && y<std.i32.abs(dy)}
+                    city.dial.home=true
+                    assert home_view(mut city,time) && city.pan.when==500
+                }
+            }
+            assert city.pan.x==0 && city.pan.y==0 && city.pan.home_distance==0
+            assert city.lens.width==128 && city.lens.target==128 && city.dial.value== -43200000
+        }
+    }
+}
+
+test "Home yields its current zoom and position on fresh pinch or drag" {
+    let city=window_city()
+    for pinch in [true,false] {
+        city.pan=ridge_pan(4320,2730)
+        city.lens.width=1550
+        city.dial.home=true
+        assert home_view(mut city,200)
+        tick_view(mut city.pan,mut city.lens,435)
+        let x=city.pan.x
+        let width=city.lens.width
+        if pinch {
+            let grab=MapPinch{}
+            pinch_event(mut grab,mut city.pan,mut city.lens,pinch_message(0,2,1.0,700,420))
+            assert grab.active && grab.x==x && grab.width==width
+        } else {
+            hand_contact(mut city.pan,timed_message(1,795,388,450),450,width)
+        }
+        tick_view(mut city.pan,mut city.lens,3000)
+        assert city.pan.home_distance==0 && city.pan.x==x && city.lens.width==width
+    }
 }
