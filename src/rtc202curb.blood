@@ -1,0 +1,93 @@
+namespace projector
+
+// Opposite ends of the same two scheduled legs as Gold Coast. Keep
+// the query inside its leg for the whole approach, dwell and departure.
+// RTC marks both calls timepoint=0, with no separate dwell duration.
+// https://rtcws.rtcsnv.com/routePDF/202.pdf
+fn curb202_age(now:i64,west:bool)->i32 {
+    if now<1798358400000 || now>=1799395200000 {return -9000}
+    let run=rtc202_leg(if west {now+9000} else {now-5000},west)
+    if run.trip==0 {return -9000}
+    let when=if west {run.begin} else {run.end}
+    let age=(now-when).to_i32()
+    if age<= -9000 || age>=5000 { -9000i32} else {age}
+}
+
+fn curb202_position(age:i32)->TerminalPosition {
+    if age<= -9000 || age>=5000 {return TerminalPosition{}}
+    // Brake at 1.25 m/s², wait six seconds, then accelerate at the
+    // same rate. The front door is four metres ahead of the midpoint.
+    let moving=if age< -6000 {age+6000} else {std.num.max(age,0)}
+    let t=moving.to_f64()/1000.0
+    let power=std.num.min(lamp_fade(9000+age,800),lamp_fade(5000-age,950))
+    TerminalPosition{at: -3.75+0.625*t*std.f64.abs(t),speed:1.25*std.f64.abs(t),
+        brake:age<0,doors:age>= -5200 && age< -800,power:power}
+}
+
+// © OpenStreetMap contributors, ODbL 1.0. West Flamingo Road,
+// ways 823876709 and 600282823. Project the platform at 950 onto
+// the westbound axis. At 996 use the mapped on-road stop position.
+// Estimated offsets to the right in local metres are 5.95 - .07*m
+// and 5.40 + .01*m. See tools/check_rio202.py for the projection.
+fn curb202_point(m:f64,west:bool)->MapPin {
+    if west {
+        return MapPin{x:416.459446373-0.326246173*m,y:738.405987389+0.143433676*m}
+    }
+    MapPin{x:374.543451453+0.285925064*m,y:769.328518414-0.179723433*m}
+}
+
+fn curb202_coach(pos:TerminalPosition,p:Pan,west:bool)->TerminalCoach {
+    if pos.power<=0 {return TerminalCoach{}}
+    let bus=TerminalCoach{doors:pos.doors,brake:pos.brake}
+    for j in 3u64..=15 {
+        let q=curb202_point(pos.at+(j.to_i32()-9).to_f64(),west)
+        let x=std.f64.round(q.x*512.0+128.0).to_i32()-p.x*256
+        let y=std.f64.round(q.y*512.0+128.0).to_i32()-p.y*256
+        bus.dots[j]=TerminalDot{x:x,y:y,power:pos.power}
+        if x>= -1024 && y>= -1024 && x<=2564*256 && y<=1668*256 {bus.visible=true}
+    }
+    if bus.visible {terminal_module(mut bus.dots,3,15)}
+    bus
+}
+
+// One possible passenger, never an observed count. Follow the line from
+// the shelter to the front door at 1.25 m/s. The longer walk at Hotel
+// Rio starts before the coach stops, still on the passenger side.
+fn curb202_rider(age:i32,depart:i64,p:Pan,west:bool)->TerminalRider {
+    if age<= -9000 || age>= -1050 {return TerminalRider{}}
+    let seed=auto_seed(depart/1000,202)
+    if seed%3==0 {return TerminalRider{}}
+    let shelter=if west {MapPin{x:414.516,y:735.875}} else {MapPin{x:375.812,y:770.297}}
+    let door=curb202_point(0.25,west)
+    let distance=if west {10.638f64} else {4.857}
+    let reach=1.45+(-1050-age).to_f64()*0.00125
+    let side=std.f64.min(1.0,reach/distance)
+    let power=std.num.min(lamp_fade(9000+age,800),lamp_fade(-1050-age,550))
+    let scene=TerminalScene{}
+    terminal_person(mut scene,p,door,MapPin{x:shelter.x-door.x,y:shelter.y-door.y},side,seed,power)
+    scene.people[0]
+}
+
+// Both stops are on the original plate. Use its day pixels even in a
+// shifted view. Check the local pavement only during an actual call.
+fn curb202_layer(mut pix:[u32],mut keys:[u64],mut tiles:u64,day:[u32],
+        p:Pan,now:i64,light:i32) {
+    if now<1798358400000 || now>=1799395200000 || !south_overlap(p,366,732,426,777) {return}
+    for west in [false,true] {
+        let age=curb202_age(now,west)
+        let pos=curb202_position(age)
+        if pos.power==0 {continue}
+        if west {
+            let tag=lot_stamp(day,MapBox{left:414,top:736,right:418,bottom:740})
+            if tag!=2764938642053311011 && tag!=7545980705264486541 {continue}
+        } else {
+            let tag=lot_stamp(day,MapBox{left:373,top:768,right:377,bottom:772})
+            if tag!=5223537772763774754 && tag!=8006973929253712506 {continue}
+        }
+        let bus=curb202_coach(pos,p,west)
+        let person=curb202_rider(age,now-age.to_i64(),p,west)
+        if west && person.power>0 {terminal_person_ink(mut pix,mut keys,mut tiles,person,light,256)}
+        if bus.visible {terminal_ink(mut pix,mut keys,mut tiles,bus,light,256)}
+        if !west && person.power>0 {terminal_person_ink(mut pix,mut keys,mut tiles,person,light,256)}
+    }
+}

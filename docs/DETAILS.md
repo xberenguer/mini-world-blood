@@ -101,6 +101,7 @@ The breakdown and two-car stop are fictional.
 - [Route 108 and RED LINE](TERMINAL.md#vehicle-detail-and-viewing-times) — At Terminal 1, blue buses and articulated red buses share a curb. The next bus can wait up the road.
 - [Route 117](RTC117.md) — At South Point, riders board at the west curb before the bus turns onto Le Baron. Try 11:48 a.m. on December 27, 2026.
 - [Route 202](GOLDCOAST.md#route-202) — On Flamingo by Gold Coast, eastbound buses pause for six seconds. This segment runs December 27, 2026 through January 7, 2027, with a detour break.
+- [Two stops on West Flamingo](RIO202.md) — Follow the same Route 202 trips to Valley View and Hotel Rio Drive. Both coaches pause together on January 3.
 - [Route 207](WESTBUS.md) — On Meadows Lane, a [shopper](MEADOWS.md) gets off around 11:44 a.m. on December 28, 2026 and catches the return bus at 12:28 p.m.
 - [Monorail](NORTH.md#monorail) — Between SAHARA and the Convention Center, each car follows the bends. Trains pause at Westgate for about 24 seconds.
 - [West Hall coaches](LVCC.md) — On January 6, 2027, compare drop-offs at 8:30 a.m. with the boarding line at 5 p.m.

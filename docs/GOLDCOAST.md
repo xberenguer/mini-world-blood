@@ -26,6 +26,8 @@ Move south of Home to see the divided roadway. The [RTC timetable](https://devel
 
 These are estimates from the schedule. On the [eastbound carriageway](https://www.openstreetmap.org/way/778899766) the bus brakes, waits six seconds and pulls out at stop 1000. The dwell, opening doors and speed curve are illustrative. On the [westbound carriageway](https://www.openstreetmap.org/way/1003867179) the bus follows a short clear section between stops 997 and 1001. A platform offset makes the westbound timing less certain. The view stops before the next intersection. No continuation is inferred through the drawn traffic or through the hotel. Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 
+The same trips also call at [Valley View and Hotel Rio Drive](RIO202.md). The two short views leave the intervening intersections out of the replay.
+
 ### Same bus in the browser and on the desktop
 
 At camera `0 96`, try the [eastbound approach](https://xberenguer.github.io/mini-world-blood/#view=1798435486000,0,96),
