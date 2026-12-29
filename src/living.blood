@@ -154,6 +154,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     if fd>=0 {
         std.sys.Stdio.eprintln("City history · restored ${resumed} · ${city.memory.samples.len()} samples · camera ${city.pan.x},${city.pan.y}")
     }
+    let archive=vegas_archive(online)
     let live=initial_reports(online,city.dial)
     defer close_observations(mut live)
     let air=Vec.filled(262144,0u8)
@@ -162,9 +163,9 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     city.now=selected_time(wall,city.dial)
     city.phase=city.now
     let sky=if online {remembered_sky(city.memory,wall)} else {Conditions{}}
-    let first_sky=if current_clock(city.dial) {sky} else {Conditions{}}
-    city.level=conditions_light(vegas_date(city.now),first_sky)
-    window_observations(mut city,day,night,margin_day,margin_night,rtc,wall,sky,live)
+    let first=vegas_select(archive.book,archive.scans,city.pan,wall,city.now,city.dial,online,sky)
+    city.level=conditions_light(vegas_date(city.now),first.sky)
+    window_selected(mut city,day,night,margin_day,margin_night,rtc,wall,first,live)
     live.flights.tracking=online
     let buffers=PicturePool{}
     defer {if std.os.target() is .Linux {release_pictures(mut buffers)}}
@@ -241,7 +242,8 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         }
         if report!=sky.at {before=effective;changed=real}
         effective=soften(before,sky,real-changed)
-        window_observations(mut city,day,night,margin_day,margin_night,rtc,real,effective,live)
+        let selected=vegas_select(archive.book,archive.scans,city.pan,real,city.now,city.dial,online,effective)
+        window_selected(mut city,day,night,margin_day,margin_night,rtc,real,selected,live)
         if !logged && live_time {
             let t=vegas_date(city.now)
             if show_age(t,city.now)>=0 {
@@ -263,7 +265,9 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
             let checkpoint=linux_checkpoint(city.pan)
             let moved=camera_moved(city.memory,checkpoint)
             if (moved || (live_time && real>=next_sample)) && real>=city.memory.epoch && (live_time || city.memory.epoch>0) {
-                if live_time {sample_city(mut city.memory,real,vegas_date(real),checkpoint,sky,city.bus.size)}
+                if live_time {
+                    sample_city(mut city.memory,real,vegas_date(real),checkpoint,vegas_ledger_sky(sky,real),city.bus.size)
+                }
                 else {
                     // Save only a camera change on the original timeline.
                     // Never persist synthetic times, drivers or visitors.
@@ -279,6 +283,19 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     }
     0
 }
+
+// Keep local file access with the native hosts. Pure selection also
+// compiles in the browser and in the standalone offline checks.
+fn vegas_archive(enabled:bool)->VegasArchive needs {std.sys.Fs} {
+    let archive=VegasArchive{}
+    if !enabled {return archive}
+    let raw=la_read("regional-weather.csv",REGION_LIMIT)
+    if raw.len()>0 {let _=region_load(mut archive.book,raw)}
+    let scans=la_read("regional-skies.bin",REGION_MAX_SCANS*REGION_SCAN_BYTES)
+    if region_scans_valid(scans) {archive.scans=move scans}
+    archive
+}
+
 fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now:i64,phase:i64,t:VegasTime,sky:Conditions,rtc:Timetable,pan:Pan,rooms:[RoomReturn],live:Observations,mut coachview:CoachView,mut pix:[u32],mut prev:[u64],mut tiles:u64,mut snapshot:ProjectionCache,mut sides:[u32])->i32 {
     view_coaches(mut coachview,now,phase,t,rtc,live)
     // The centered plate already fills the screen. For any shifted

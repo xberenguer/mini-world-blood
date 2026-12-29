@@ -1,0 +1,109 @@
+namespace projector
+
+// One approved pair of local observations per opt-in session. Missing or
+// invalid inputs are independent. An offline session opens neither file.
+struct VegasArchive {
+    book:RegionBook=RegionBook{samples:Vec.filled(0,RegionReport{})}
+    scans:Vec<u8>=Vec.filled(0,0u8)
+}
+
+// Invert strip_xy at the centre of the 1280 x 832 working frame. Pan
+// offsets are twice the source samples, including on the outer survey.
+// Convert WGS84 to UTM 11N using Snyder 3-21 and 8-9 to 8-14, the
+// forward counterpart to mojave_basis. No location leaves the process.
+fn vegas_weather_point(p:Pan)->MapPin {
+    let a=640.0+0.5*p.x.to_f64()-830.8245
+    let b=416.0+0.5*p.y.to_f64()-513.8031
+    let det= -0.277079*0.195327-0.267761*0.186376
+    let rad=std.f64.PI/180.0
+    let lon=(1.8272+( -0.195327*a+0.267761*b)/det/90000.0)*rad
+    let lat=(36.1142+(0.186376*a+0.277079*b)/det/111000.0)*rad
+    let s=std.f64.sin(lat)
+    let c=std.f64.cos(lat)
+    let e=0.0066943799901413165
+    let ep=e/(1.0-e)
+    let t=s*s/(c*c)
+    let q=ep*c*c
+    let d=lon*c
+    let u=d*d
+    let r=6375585.7452/std.f64.sqrt(1.0-e*s*s)
+    let arc=6375585.7452*((1.0-e*(0.25+e*(3.0/64.0+e*5.0/256.0)))*lat-
+        e*(0.375+e*(3.0/32.0+45.0*e/1024.0))*std.f64.sin(2.0*lat)+
+        e*e*(15.0/256.0+45.0*e/1024.0)*std.f64.sin(4.0*lat)-
+        e*e*e*(35.0/3072.0)*std.f64.sin(6.0*lat))
+    let x=500000.0+r*d*(1.0+u/6.0*(1.0-t+q+u/20.0*(5.0-18.0*t+t*t+72.0*q-58.0*ep)))
+    let y=arc+r*s/c*u*(0.5+u/24.0*(5.0-t+9.0*q+4.0*q*q+
+        u/30.0*(61.0-58.0*t+t*t+600.0*q-330.0*ep)))
+    MapPin{x:x,y:y}
+}
+
+// The book and scans have already passed their load checks. Pick the
+// latest eligible weather at the selected moment, even on a backward
+// seek. A missing radar pixel cannot overwrite a usable station report.
+fn vegas_region(book:RegionBook,scans:[u8],p:Pan,ms:i64)->RegionAir {
+    if ms<=0 || ms>253402300799999 || (book.size==0 && scans.len()==0) ||
+            p.x<RIDGE_LEFT || p.x>RIDGE_RIGHT || p.y<RIDGE_TOP || p.y>RIDGE_BOTTOM {return RegionAir{}}
+    let point=vegas_weather_point(p)
+    let scan=region_scan_at(scans,ms)
+    let current=region_now(book,ms)
+    if current.count==0 && scan.mask==0 {return RegionAir{}}
+    region_local(current,region_wind(current),scans,scan,point.x,point.y)
+}
+
+@derive(Copy,Eq)
+struct VegasSkySource {
+    at:i64=0,site:u64=REGION_SITES,radar:bool=false,clouds:bool=false
+}
+
+@derive(Copy,Eq)
+struct VegasSky {
+    sky:Conditions=Conditions{},source:VegasSkySource=VegasSkySource{}
+}
+
+fn vegas_fresh(at:i64,ms:i64)->bool {at>0 && at<=ms && ms-at<=REGION_TTL}
+
+// History has one slot for the unblended KLAS report. A regional or
+// transitional field would lose its station, clock and units on disk.
+fn vegas_ledger_sky(k:Conditions,ms:i64)->Conditions {
+    if !k.interpolated && vegas_fresh(k.at,ms) {k} else {Conditions{}}
+}
+
+// Match breeze's 18-knot animation limit without clipping the measured
+// wind in RegionAir. This keeps spray and flags within their margins.
+priv fn vegas_drift(local:RegionAir)->Conditions {
+    let sky=local.sky
+    let limit=18.0*0.514444
+    let speed2=local.east*local.east+local.north*local.north
+    if speed2>limit*limit {
+        let scale=limit/std.f64.sqrt(speed2)
+        sky.east=std.f64.round(sky.east.to_f64()*scale).to_i32()
+        sky.south=std.f64.round(sky.south.to_f64()*scale).to_i32()
+    }
+    sky
+}
+
+// Hold motion stays simulated. Only a settled selection can display
+// archived observations. The live fallback belongs to the wall clock
+// and is never substituted for an absent historical observation.
+fn vegas_select(book:RegionBook,scans:[u8],p:Pan,real:i64,ms:i64,dial:CityDial,
+        online:bool,fallback:Conditions)->VegasSky {
+    if !online || real<=0 || ms<=0 || ms>real || dial.running ||
+            ms!=selected_time(real,dial) {return VegasSky{}}
+    let local=vegas_region(book,scans,p,ms)
+    if vegas_fresh(local.sky.at,ms) {
+        return VegasSky{sky:vegas_drift(local),source:VegasSkySource{at:local.sky.at,site:local.site,
+            radar:local.observed.rate>=0,clouds:local.observed.cover>=0}}
+    }
+    if current_clock(dial) && vegas_fresh(fallback.at,real) {return VegasSky{sky:fallback}}
+    VegasSky{}
+}
+
+fn vegas_source_text(source:VegasSkySource,current:bool)->str {
+    let mode=if current {"Regional weather"} else {"Weather replay"}
+    let both=source.radar && source.clouds
+    let grid=if both {"radar + cloud"} else if source.radar {"radar"} else {"cloud"}
+    if source.site>=REGION_SITES {return "${mode} · ${grid}"}
+    let id=REGION_SOURCES[source.site].0
+    if source.radar || source.clouds {"${mode} · near ${id} + ${grid}"}
+    else {"${mode} · near ${id}"}
+}
