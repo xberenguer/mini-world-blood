@@ -14,11 +14,20 @@ vegas_weather=0
 gauge=0
 valley_weather=0
 mojave_only=0
+mojave_paths=0
+network=''
+corridor=''
+extent=''
 if [[ $mode == render && $# == 6 && $2 == --mojave ]]; then
     mojave_only=1
     corridor=$(cd -- "$4" && pwd -P)
     extent=$(cd -- "$5" && pwd -P)
     set -- render "$3" "$6"
+elif [[ $mode == render && $# == 5 && $2 == --mojave-paths ]]; then
+    mojave_only=1
+    mojave_paths=1
+    network=$(cd -- "$4" && pwd -P)
+    set -- render "$3" "$5"
 elif [[ $mode == check && $# == 2 && $2 == --mojave ]]; then
     mojave_only=1
     set -- check
@@ -60,7 +69,7 @@ elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check [--mojave] | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render [--la|--drive|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check [--mojave] | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--drive|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -85,9 +94,9 @@ blood build projector.main --release -o gallery
 gallery="$work/gallery"
 cd "$work/capture"
 if (( mojave_only )) && [[ $mode == render ]]; then
-    # Both folders start empty. Copy exactly one verified base and the
-    # two named editions. No other local surveys or overlays are opened.
-    python3 -BS - "$maps" "$corridor" "$extent" "$root/tools/terrain" <<'PYMJR'
+    # Copy one verified base and either the two relief editions or the
+    # road graph. No other local surveys or overlays are opened.
+    python3 -BS - "$maps" "$corridor" "$extent" "$root/tools/terrain" "$network" <<'PYMJR'
 from pathlib import Path
 import os
 import sys
@@ -101,16 +110,21 @@ def take(folder, target, size, digest):
     with source.open("rb") as src, target.open("xb") as out:
         copy_checked(src, size, digest, out)
 
-old, new = Path("mjr1"), Path("mjr2")
-old.mkdir()
-new.mkdir()
-take(sys.argv[1], old / "mojave.bin", 73728068,
+base = Path("paths" if sys.argv[5] else "mjr1")
+base.mkdir()
+take(sys.argv[1], base / "mojave.bin", 73728068,
      "ddfd043542e19119b5ea3479d9e28307e28c530c2d6919344c4846f39e30334a")
-os.link(old / "mojave.bin", new / "mojave.bin")
-take(sys.argv[2], old / "mojave-relief.bin", 6647616,
-     "9f4d0730661a6664ed0a1d3c359fd167efe0e068b65de47db7a7b837a7727fb4")
-take(sys.argv[3], new / "mojave-relief.bin", 47893416,
-     "9538332808efaac5a9177ad51c7fc33c94d049a04f8454ccc0eb0191ef181511")
+if sys.argv[5]:
+    take(sys.argv[5], base / "mojave-network.bin", 1172868,
+         "fbc0069a6f34fd7c20b840eff059f6359daa1db7b9551d2340ca613f9763a577")
+else:
+    new = Path("mjr2")
+    new.mkdir()
+    os.link(base / "mojave.bin", new / "mojave.bin")
+    take(sys.argv[2], base / "mojave-relief.bin", 6647616,
+         "9f4d0730661a6664ed0a1d3c359fd167efe0e068b65de47db7a7b837a7727fb4")
+    take(sys.argv[3], new / "mojave-relief.bin", 47893416,
+         "9538332808efaac5a9177ad51c7fc33c94d049a04f8454ccc0eb0191ef181511")
 PYMJR
 elif (( weather_only )); then
     # Only pinned public editions, even when a working directory also
@@ -336,7 +350,13 @@ encode() {
 # name, epoch ms, pan x/y, first column/row, width/height in cells,
 # frame count, simulation step in ms, playback fps, still frame index.
 if (( mojave_only )); then
-    cp "$root/tools/mojave-shots.txt" shots
+    if [[ $mode == check ]]; then
+        cp "$root/tools/mojave-shots.txt" shots
+    elif (( mojave_paths )); then
+        grep -E '^mojave-.*-path[1-7] ' "$root/tools/mojave-shots.txt" > shots
+    else
+        grep -E '^mojave-.*-mjr[12] ' "$root/tools/mojave-shots.txt" > shots
+    fi
 elif (( gauge )); then
     cp "$root/tools/vegas-gauge-shots.txt" shots
 elif (( valley_weather )); then
@@ -429,8 +449,12 @@ fi
 if [[ $mode == check && $mojave_only == 0 ]]; then cat "$root/tools/la-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" "$root/tools/vegas-gauge-shots.txt" "$root/tools/vegas-valley-shots.txt" "$root/tools/mojave-shots.txt" >> shots; fi
 while read -r name ms x y col row cols rows frames step fps poster zoom; do
     if [[ $name == mojave-* ]]; then
-        [[ $name =~ -mjr[12]$ && $frames == 1 && $zoom == 25 ]]
-        [[ $col =~ ^[0-9]+$ && $row =~ ^[0-9]+$ ]]
+        [[ $frames == 1 && $col =~ ^[0-9]+$ && $row =~ ^[0-9]+$ ]]
+        if [[ $name =~ -path[1-7]$ ]]; then
+            [[ $zoom == 300 ]]
+        else
+            [[ $name =~ -mjr[12]$ && $zoom == 25 ]]
+        fi
     elif [[ $name == weather-vegas-* ]]; then
         # Optional last field 0 replays a timed event without the skies.
         [[ ( -z $zoom || $zoom == 0 ) && ( $mode == check || $vegas_weather == 1 ) ]]
@@ -465,8 +489,14 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
             # The first and last rows lose one pixel each on the full
             # screen. Retain complete 5 x 7 cells only, without resampling.
             [[ $name == mojave-* ]]
-            edition=${name##*-}
-            (cd "$edition" && "$gallery" --mojave-view "$ms" "$x" "$y" "$zoom")
+            args=(--mojave-view "$ms" "$x" "$y" "$zoom")
+            if (( mojave_paths )); then
+                edition=paths
+                args+=(--path "${name##*-path}")
+            else
+                edition=${name##*-}
+            fi
+            (cd "$edition" && "$gallery" "${args[@]}")
             "$ff" -nostdin -loglevel error -xerror -i "$edition/mojave.ppm" \
                 -vf "crop=$width:$height:$((5*col)):$((7*row-1)):exact=1" \
                 -frames:v 1 -update 1 frame-0.ppm

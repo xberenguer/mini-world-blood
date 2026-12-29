@@ -7,6 +7,41 @@ does not encode turn restrictions, access, closures, travel time or lane
 choice. Keep the [separate I-15 driving survey](I15ROUTE.md) for its
 detailed turns and the passenger inspection lanes at Mountain Pass.
 
+## Follow the gold line
+
+The **Trace** menu offers seven comparisons with the same endpoints.
+Near Los Angeles, follow the line from the upper right. Path 1 crosses
+the mountains at Cajon Pass and turns west along the foothills. Path 4
+turns west earlier, on the desert side of the San Gabriels.
+
+| 1 · Foothill and I-605 | 4 · Pearblossom Highway |
+| --- | --- |
+| <a href="../gallery/mojave-west-path1.webp"><img src="../gallery/mojave-west-path1.webp" alt="A gold trace crosses the dark ridge at Cajon Pass and turns west across the Los Angeles basin" width="100%"></a> | <a href="../gallery/mojave-west-path4.webp"><img src="../gallery/mojave-west-path4.webp" alt="The same western map with the trace running north of the San Gabriels before turning south into Los Angeles" width="100%"></a> |
+
+At the Nevada end, path 2 heads southwest through Primm. Path 7 swings
+east to Searchlight, turns west toward Nipton, then loops south through
+Cima and Kelso on the way to Baker. The Las Vegas start lies 1.4 km
+beyond the northern edge of the full frame.
+
+| 2 · Through Primm | 7 · Through Searchlight and Kelso |
+| --- | --- |
+| <a href="../gallery/mojave-east-path2.webp"><img src="../gallery/mojave-east-path2.webp" alt="The direct gold line runs southwest from southern Nevada through Primm toward Baker" width="100%"></a> | <a href="../gallery/mojave-east-path7.webp"><img src="../gallery/mojave-east-path7.webp" alt="The eastern line passes Searchlight and loops south through Kelso before returning northwest to Baker" width="100%"></a> |
+
+Each pair shows the same part of the 384 km wide map at 10 a.m.
+Pacific on December 28, 2026. To replay any row in the table below,
+place [`mojave.bin`](MOJAVEPACK.md) and `mojave-network.bin` together.
+Use any path number from 1 through 7. At 300 m per sample the overview
+uses the base terrain, so the [close relief](MOJAVERELIEF.md) is optional.
+
+```sh
+./projector --mojave-view 1798480800000 512000 3872000 300 --path 1
+```
+
+Proposed additions to the detailed I-15 drive include the Kelso–Baker
+loop, the Foothill Freeway, I-215 and historic Route 66. Each needs
+checks of carriageways, ramp directions, turning movements and access
+before a vehicle could follow it.
+
 ## Connected chains
 
 The [independent checker](../../tools/terrain/mojave_network_check.py)
@@ -15,15 +50,15 @@ for each comparison. It rejects ambiguous waypoints, repeated nodes and
 direction changes over 120 degrees. These checks catch reversals onto a
 parallel carriageway. Distances are rounded to 0.1 km.
 
-| Geographic comparison | Intermediate node IDs | Nodes | km |
-| --- | --- | ---: | ---: |
-| Shortest in this graph, via the Foothill Freeway and I-605 | None | 631 | 425.8 |
-| Primm and Ontario, I-10 west | 32749, 31147, 20990, 20944, 9697 | 648 | 426.8 |
-| Primm and San Bernardino, I-215 to I-10 west | 32749, 31147, 23000 | 711 | 449.8 |
-| Primm and Pearblossom Highway, west of Victorville | 32749, 31147, 20396 | 723 | 467.1 |
-| Searchlight and Nipton, US 95 to SR 164 | 34893, 35128, 32458, 31007 | 769 | 489.9 |
-| Primm, Cima, Kelso and Baker | 32749, 31147, 30169, 30836, 30335, 29666 | 795 | 499.9 |
-| Searchlight, Kelso and Pearblossom Highway | 34893, 35128, 32458, 31007, 30169, 30836, 30335, 29666, 20396 | 986 | 603.7 |
+| Path | Geographic comparison | Intermediate node IDs | Nodes | km |
+| ---: | --- | --- | ---: | ---: |
+| 1 | Shortest in this graph, via the Foothill Freeway and I-605 | None | 631 | 425.8 |
+| 2 | Primm and Ontario, I-10 west | 32749, 31147, 20990, 20944, 9697 | 648 | 426.8 |
+| 3 | Primm and San Bernardino, I-215 to I-10 west | 32749, 31147, 23000 | 711 | 449.8 |
+| 4 | Primm and Pearblossom Highway, west of Victorville | 32749, 31147, 20396 | 723 | 467.1 |
+| 5 | Searchlight and Nipton, US 95 to SR 164 | 34893, 35128, 32458, 31007 | 769 | 489.9 |
+| 6 | Primm, Cima, Kelso and Baker | 32749, 31147, 30169, 30836, 30335, 29666 | 795 | 499.9 |
+| 7 | Searchlight, Kelso and Pearblossom Highway | 34893, 35128, 32458, 31007, 30169, 30836, 30335, 29666, 20396 | 986 | 603.7 |
 
 Node 33071 is at 664401 E, 3998222 N. Node 9524 is at 385048 E,
 3768803 N. Node 23000 is on I-215 at 472140 E, 3773242 N. The two
@@ -107,6 +142,16 @@ python3 -B tools/terrain/mojave_network_check.py "$output/mojave-network.bin"
 The last command needs only the Python 3.9+ standard library. This edition
 is 1,172,868 bytes with SHA-256
 `fbc0069a6f34fd7c20b840eff059f6359daa1db7b9551d2340ca613f9763a577`.
+
+To regenerate the four [registered crops](../../tools/mojave-shots.txt),
+use the directory with `mojave.bin` as `$base` and a new directory
+outside the checkout as `$pictures`. The [gallery tools](../../DEVELOPMENT.md#ascii-gallery)
+verify each decoded image against the printable ASCII font.
+
+```sh
+tools/gallery.sh render --mojave-paths "$base" "$output" "$pictures"
+tools/gallery.sh check --mojave
+```
 
 MJN1 starts with 16 little-endian 32-bit words. The header is
 `MJN1, 1, 64, 32611, 320000, 4032000, 384000, 320000, 2026, 16, 8,
