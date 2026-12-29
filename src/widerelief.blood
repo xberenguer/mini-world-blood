@@ -1,0 +1,452 @@
+namespace projector
+
+// Registered at the 513 x 337 climate sites. One measured word and
+// two light buffers per site so a partial sweep is never displayed.
+// Keep this with the overview, reset it whenever its RidgeAtlas changes.
+// The raw regional images stay immutable. Everything here precedes ASCII.
+const WIDE_NOON:i64=1798488000000
+const WIDE_PITCH:u64=513
+const WIDE_ROWS:u64=337
+const WIDE_SITES:u64=WIDE_PITCH*WIDE_ROWS
+const WIDE_MIXED:u64=0x4000000000000000
+const WIDE_HOLD:u64=0x8000000000000000
+
+struct WideRelief {
+    terrain:Vec<u64>=Vec.filled(0,0u64)
+    light:Vec<u64>=Vec.filled(0,0u64)
+    next:Vec<u64>=Vec.filled(0,0u64)
+    edge:Vec<f64>=Vec.filled(0,0.0f64)
+    rows:i32=0,line:i32=0,target:i64=0,target_level:i32=0,amount:u32=0
+}
+
+// A protected knot contributes zero change to every touching cell.
+// Include a filter margin for the 16-square overview and its neighbours.
+priv fn wide_hold(mut terrain:[u64],x0:i32,y0:i32,x1:i32,y1:i32) {
+    for y in std.num.max(0,y0)..std.num.min(337,y1+1) {
+        let p=y.to_u64()*WIDE_PITCH
+        for x in std.num.max(0,x0)..std.num.min(513,x1+1) {
+            terrain[p+x.to_u64()]|=WIDE_HOLD
+        }
+    }
+}
+
+// Protect each road link within the 256-square mountain sections.
+// VRD1 and VST1 allow at most 12 samples for a half-width and its
+// soft edge. Two filtered 16-square mip texels add at most 24.
+priv fn wide_links(mut terrain:[u64],data:[u8],x:i32,y:i32) {
+    let span=valley_roads(data,x,y)
+    for k in 0u64..span.count {
+        let a=valley_road(data,span,k)
+        let i=x-VALLEY_TILE_LEFT
+        let j=y-VALLEY_TILE_TOP
+        let left=i+std.f64.min(a.x0,a.x1).to_i32()-37
+        let top=j+std.f64.min(a.y0,a.y1).to_i32()-37
+        let right=i+std.f64.max(a.x0,a.x1).to_i32()+37
+        let bottom=j+std.f64.max(a.y0,a.y1).to_i32()+37
+        wide_hold(mut terrain,left/64,top/64,(right+63)/64,(bottom+63)/64)
+    }
+}
+
+// The city core and all occupied neighbourhood blocks include material
+// outside the elevation survey such as isolated buildings and lots.
+priv fn wide_features(mut terrain:[u64],r:RidgeAtlas,j:i32) {
+    let y=VALLEY_TILE_TOP+64*j
+    let s=if r.streets.len()>=16 {16u64} else {0}
+    for i in 0i32..128 {
+        let x=VALLEY_TILE_LEFT+i*256
+        let u=i*4
+        if x+256>SUMMERLIN_LEFT && x<VALLEY_RIGHT && y+256>NORTH_TOP && y<VALLEY_BASE {
+            wide_hold(mut terrain,u-1,j-1,u+5,j+5)
+            continue
+        }
+        wide_links(mut terrain,r.roads,x,y)
+        wide_links(mut terrain,r.streets[s..],x,y)
+        let p=basin_tile(r.basin,i,j/4)
+        if p==0 {continue}
+        for b in 0i32..4 {
+            for a in 0i32..4 {
+                let found=false
+                for v in 0u64..8 {
+                    let at=p+8+(b.to_u64()*8+v)*64+a.to_u64()*16
+                    if std.bytes.load_u64_le(r.basin,at)!=0 || std.bytes.load_u64_le(r.basin,at+8)!=0 {
+                        found=true
+                        break
+                    }
+                }
+                if found {wide_hold(mut terrain,u+a-1,j+b-1,u+a+2,j+b+2)}
+            }
+        }
+    }
+}
+
+// Check every underlying class, even a single wet or developed knot.
+// 0 forest, 1 scrub, 2 grass, 5 bare rock, 10 moss/lichen. A missing
+// or mixed survey never licenses repainting a registered water body.
+priv fn wide_natural(raw:[u8],u:i32,v:i32)->bool {
+    let x0=std.num.max(0,u-8)
+    let x1=std.num.min(8193,u+8)
+    for y in std.num.max(0,v-16)..std.num.min(10753,v+16) {
+        let p=ridge_offset(x0,y)+2
+        for x in 0u64..(x1-x0).to_u64() {
+            let k=(raw[p+4*x]&15).to_u32()
+            if ((0x427u32>>k)&1)==0 {return false}
+        }
+    }
+    true
+}
+
+@inline
+priv fn wide_unit(x:f64)->u64 {(128.5+127.0*x).to_u64()}
+
+// Average 16 stratified elevations and spectral estimates within a
+// 64-square. The two half-footprints are 32 samples apart. Transform
+// their derivatives through strip_xy before normalizing, once on load.
+// Word = height (dm), class + soil, east/north/up normal, preserve flag.
+priv fn wide_site(raw:[u8],u:i32,v:i32)->u64 {
+    let z=0i32
+    let dx=0i32
+    let dy=0i32
+    let rock=0u32
+    let leaf=0u32
+    let bright=0u32
+    let count=0u32
+    for j in [ -12i32, -4,4,12] {
+        let row=std.num.clamp(v+j,0,10752)
+        for i in [ -6i32, -2,2,6] {
+            let at=ridge_offset(std.num.clamp(u+i,0,8192),row)
+            let sample=std.bytes.load_u32_le(raw,at)
+            let h=(sample&65535).to_i32()
+            z+=h
+            dx+=if i>0 {h} else { -h}
+            dy+=if j>0 {h} else { -h}
+            let code=sample>>20
+            if (code&31)==0 {continue}
+            rock+=code&31
+            leaf+=(code>>5)&15
+            bright+=code>>9
+            count+=1
+        }
+    }
+    let a=dx.to_f64()/2560.0
+    let b=dy.to_f64()/2560.0
+    let e= -0.277079*a+0.186376*b
+    let n=0.267761*a+0.195327*b
+    let inv=1.0/std.f64.sqrt(1.0+e*e+n*n)
+    let soil=0u32
+    if count!=0 {
+        let half=count/2
+        soil=(rock+half)/count|(((leaf+half)/count)<<5)|(((bright+half)/count)<<9)
+    }
+    let k=raw[ridge_offset(u,v)+2]&15
+    ((z+8)/16).to_u64()|(k.to_u64()<<16)|(soil.to_u64()<<20)|
+        (wide_unit(e*inv)<<32)|(wide_unit(n*inv)<<40)|(wide_unit(inv)<<48)
+}
+
+// Optional bounded warm-up. Call at atlas load (337) or in small row
+// batches before entering the overview. Never publish partially built data.
+fn wide_prepare(mut w:WideRelief,r:RidgeAtlas,rows:i32)->bool {
+    if r.base.len()!=RIDGE_GRID || r.climate.len()!=RIDGE_CLIMATE {
+        w=WideRelief{}
+        return false
+    }
+    if w.rows==337 {return true}
+    if rows<=0 {return false}
+    if w.terrain.len()==0 {w.terrain=Vec.filled(WIDE_SITES,0u64)}
+    let end=std.num.min(337,w.rows+std.num.min(337,rows))
+    for j in w.rows..end {
+        if j%4==0 && j<336 {wide_features(mut w.terrain,r,j)}
+        for i in 0i32..513 {
+            let k=j.to_u64()*WIDE_PITCH+i.to_u64()
+            let u=i*16
+            let v=j*32
+            w.terrain[k]|=wide_site(r.base,u,v)
+            if !wide_natural(r.base,u,v) {wide_hold(mut w.terrain,i-1,j-1,i+1,j+1)}
+        }
+    }
+    w.rows=end
+    if end!=337 {return false}
+    wide_buffers(mut w)
+    true
+}
+
+priv fn wide_buffers(mut w:WideRelief) {
+    w.light=Vec.filled(WIDE_SITES,0u64)
+    w.next=Vec.filled(WIDE_SITES,0u64)
+    w.edge=Vec.filled(514,0.0f64)
+    // Flag boundary cells once. An entirely preserved cell costs one
+    // read. A fully natural cell uses no per-corner mask decisions.
+    for j in 0u64..336 {
+        for i in 0u64..512 {
+            let k=j*513+i
+            let a=w.terrain[k]
+            let b=w.terrain[k+1]
+            let c=w.terrain[k+513]
+            let d=w.terrain[k+514]
+            if ((a|b|c|d)&WIDE_HOLD)!=0 && ((a&b&c&d)&WIDE_HOLD)==0 {
+                w.terrain[k]|=WIDE_MIXED
+                w.light[k]=WIDE_MIXED
+                w.next[k]=WIDE_MIXED
+            }
+        }
+    }
+}
+
+// Same altitude response as ridge_knot. The city sky bands have
+// already been applied to the preserved base. Applying them to this
+// terrain as well would attenuate the low sun twice.
+@inline
+priv fn wide_radiance(site:u64,s:RidgeSeason,sun:MojaveSun,gap:f64,i:i32,j:i32,cloud:f64,ref:MojaveSun,detail:f64)->u32 {
+    let e=((site>>32)&255).to_f64()-128.0
+    let n=((site>>40)&255).to_f64()-128.0
+    let u=((site>>48)&255).to_f64()-128.0
+    let face=(e*sun.east+n*sun.north+u*sun.up)/127.0
+    let visible=desert_fraction(0.50+gap/32.0)
+    let direct=if sun.up>0.0 {visible*desert_fraction(face)} else {0.0}
+    let soil=ridge_soil(((site>>16)&15).to_i32(),((site&65535)/10).to_i32(),((site>>20)&4095).to_u32(),s)
+    let light=0.32+0.11*desert_fraction(2.0*sun.up)+0.78*direct
+    // Around the captured noon, retain measured local detail while
+    // replacing its broad exposure. Subtract the reference incidence
+    // before blending back the same fraction of the registered image.
+    // No reference cast, and no contribution once the sun moves away.
+    if detail>0.0 {
+        let incidence=desert_fraction((e*ref.east+n*ref.north+u*ref.up)/127.0)
+        let shift=detail*(direct-incidence)
+        light+=detail*(light-(0.32+0.11*desert_fraction(2.0*ref.up)+0.78*incidence))
+        direct+=shift
+    }
+    let low=desert_fraction(1.0-2.65*sun.up)
+    let red=(soil>>16).to_f64()*light*(1.0+0.30*low)
+    let green=((soil>>8)&255).to_f64()*light*(1.0-0.06*low)+4.0*(1.0-direct)
+    let blue=(soil&255).to_f64()*light*(1.0-0.31*low)+15.0*(1.0-direct)
+    let color=rgb_lamp(red.to_i32(),green.to_i32(),blue.to_i32())
+    let day=desert_fraction((sun.up+0.12)*5.0)
+    if day>=1.0 && cloud==1.0 {return color}
+    let exposure=desert_fraction(0.78+(0.35*e-0.26*n)/std.f64.max(u,1.0))
+    let night=ridge_night(((site>>16)&15).to_i32(),s,0,exposure,i*16,j*32)
+    desert_tint(night,color,day*day*(3.0-2.0*day)*cloud)
+}
+
+// Use the detailed noon exposure at its own instant. As the true sun
+// moves away, withdraw it smoothly over a chord of 0.6 (~35 degrees).
+// A different part of the seasonal cycle also retires that exposure.
+priv fn wide_amount(t:VegasTime,phase:MojavePhase)->u32 {
+    let ref=vegas_date(WIDE_NOON)
+    let old=mojave_phase(WIDE_NOON)
+    let a=(t.cast_east-ref.cast_east).to_f64()*0.000001
+    let b=(t.cast_north-ref.cast_north).to_f64()*0.000001
+    let c=(t.sun_up-ref.sun_up).to_f64()*0.000001
+    let apart=std.f64.abs(phase.first.to_f64()+phase.mix-old.first.to_f64()-old.mix)
+    let season=std.f64.min(apart,12.0-apart)
+    let f=desert_fraction((a*a+b*b+c*c)/0.36+season*season)
+    (256.0*f+0.5).to_u32()
+}
+
+// Sweep the terrain toward the shadow, taking the higher of the local
+// surface and the projected skyline. Interpolate the two upstream heights
+// in place, always visiting the unread neighbour next. Protected sites
+// still cast terrain shadows. Each new target starts with a clean horizon.
+// During a stepped refresh keep ms, t and level fixed until true.
+// An interrupted target restarts in the other buffer. Night cancels it.
+fn wide_refresh(mut w:WideRelief,r:RidgeAtlas,ms:i64,t:VegasTime,level:i32,lines:i32)->bool {
+    let phase=mojave_phase(ms)
+    let amount=if level>0 && t.sunlight>0 {wide_amount(t,phase)} else {0u32}
+    if amount==0 {
+        w.amount=0
+        w.line=0
+        return true
+    }
+    // Bound the first refresh too. An unavailable survey finishes with
+    // the unmodified base. A valid, partially scanned one needs more calls.
+    if !wide_prepare(mut w,r,if lines>=513 {337i32} else {2}) {
+        return r.base.len()!=RIDGE_GRID || r.climate.len()!=RIDGE_CLIMATE
+    }
+    wide_stage(mut w,r.climate,ms,t,phase,level,lines,amount)
+}
+
+priv fn wide_stage(mut w:WideRelief,climate:[u8],ms:i64,t:VegasTime,phase:MojavePhase,
+        level:i32,lines:i32,amount:u32)->bool {
+    if w.line==0 || w.target!=ms || w.target_level!=level {
+        w.target=ms
+        w.target_level=level
+        w.line=0
+        for i in 0u64..514 {w.edge[i]=0.0}
+    }
+    let cloud=std.f64.min(1.0,level.to_f64()/std.num.max(1,t.daylight).to_f64())
+    let detail=(256.0-amount.to_f64())/amount.to_f64()
+    let ref=ridge_sun(mojave_sky(WIDE_NOON),VALLEY_TILE_LEFT+16384,VALLEY_TILE_TOP+10752)
+    let sky=mojave_sky(ms)
+    let centre=ridge_sun(sky,VALLEY_TILE_LEFT+16384,VALLEY_TILE_TOP+10752)
+    let dx=0.277079*centre.east-0.267761*centre.north
+    let dy= -0.186376*centre.east-0.195327*centre.north
+    let across=std.f64.abs(dx)>std.f64.abs(dy)
+    let major=if across {dx} else {dy}
+    let minor=if across {dy} else {dx}
+    let stride=std.f64.max(0.0001,std.f64.abs(major))
+    let frac=std.f64.abs(minor)/stride
+    let reach=64.0/stride
+    let count=if across {513i32} else {337}
+    let width=if across {337i32} else {513}
+    let stop=std.num.min(count,w.line+std.num.clamp(lines,1,513))
+    let tl=ridge_sun(sky,VALLEY_TILE_LEFT,VALLEY_TILE_TOP)
+    let tr=ridge_sun(sky,VALLEY_TILE_RIGHT,VALLEY_TILE_TOP)
+    let bl=ridge_sun(sky,VALLEY_TILE_LEFT,VALLEY_TILE_BOTTOM)
+    let br=ridge_sun(sky,VALLEY_TILE_RIGHT,VALLEY_TILE_BOTTOM)
+    let scale=1.0/(width-1).to_f64()
+    for line in w.line..stop {
+        let a=if major>0.0 {count-1-line} else {line}
+        let f=a.to_f64()/(count-1).to_f64()
+        let left=mojave_sun_mix(tl,if across {tr} else {bl},f)
+        let right=mojave_sun_mix(if across {bl} else {tr},br,f)
+        for p in 0i32..width {
+            let b=if minor>=0.0 {p} else {width-1-p}
+            let i=if across {a} else {b}
+            let j=if across {b} else {a}
+            let k=(j*513+i).to_u64()
+            let site=w.terrain[k]
+            let sun=mojave_sun_mix(left,right,b.to_f64()*scale)
+            let z=(site&65535).to_f64()*0.1
+            let at=p.to_u64()
+            let h=ridge_lerp(w.edge[at],w.edge[at+1],frac)-reach*std.f64.max(0.0,sun.up)
+            w.edge[at]=std.f64.max(z,h)
+            if (site&WIDE_HOLD)!=0 {continue}
+            let local=ridge_weather(climate,phase,i,j)
+            let color=wide_radiance(site,local,sun,z-h,i,j,cloud,ref,detail)
+            // Zero marks a preserved corner. Retain extrapolated black
+            // with a tag outside the three numeric lanes.
+            let ink=if color==0 {1u64<<60} else {wide_pack(color)}
+            w.next[k]=ink|(site&WIDE_MIXED)
+        }
+    }
+    if stop<count {w.line=stop;return false}
+    let previous=move w.light
+    w.light=move w.next
+    w.next=move previous
+    w.line=0
+    w.amount=amount
+    true
+}
+
+// Synchronous option for initial load and explicit clock jumps.
+fn wide_sky(mut w:WideRelief,r:RidgeAtlas,ms:i64,t:VegasTime,level:i32) {
+    let _=wide_refresh(mut w,r,ms,t,level,513)
+}
+
+// Store red, green and blue in 20-bit lanes. Bilinear weights sum
+// exactly to 4096, so both axes fit with one final rounding step.
+@inline(always)
+priv fn wide_pack(c:u32)->u64 {
+    let q=c.to_u64()
+    (q&255)|((q&0xff00)<<12)|((q&0xff0000)<<24)
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn wide_unpack(q:u64)->u32 {
+    let rgb=q+0x08000080000800u64
+    (((rgb>>12)&255)|((rgb>>24)&0xff00)|((rgb>>36)&0xff0000)).to_u32()
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn wide_result(q:u64,base:u32,amount:u32)->u32 {
+    if amount==256 {return wide_unpack(q)}
+    // Keep four fractional bits per color before the 8-bit exposure.
+    let live=(q>>8)&0xfff00fff00fffu64
+    let original=wide_pack(base)<<4
+    wide_unpack((original<<8)+(live-original)*amount.to_u64())
+}
+
+// day/night are part of the common preview API. Passing zero for both
+// saves the other exposure fetch on day-only and night-only paths.
+@inline(always)
+@overflow(wrap)
+fn wide_ground(w:WideRelief,day:u32,night:u32,base:u32,x:i32,y:i32)->u32 {
+    if w.amount==0 || x.to_u32()>=32768 || y.to_u32()>=21504 {return base}
+    let k=((y>>6)*513+(x>>6)).to_u64()
+    let a=w.light[k]
+    if a==0 {return base}
+    let b=w.light[k+1]
+    let c=w.light[k+513]
+    let d=w.light[k+514]
+    if (a&WIDE_MIXED)!=0 {
+        let p=wide_pack(base)
+        if a==WIDE_MIXED {a=p}
+        if (b&0x1fffffffffffffff)==0 {b=p}
+        if (c&0x1fffffffffffffff)==0 {c=p}
+        if (d&0x1fffffffffffffff)==0 {d=p}
+    }
+    let u=(x&63).to_u64()
+    let v=(y&63).to_u64()
+    let top=(a<<6)+(b-a)*u
+    let low=(c<<6)+(d-c)*u
+    wide_result((top<<6)+(low-top)*v,base,w.amount)
+}
+
+// Optional scanline path. Cache the unrounded vertical interpolation
+// over a caller-owned 513-word row. Its high byte gives the remaining
+// base weight, 0..64. Pass the inclusive source extent for this row.
+@overflow(wrap)
+fn wide_line(w:WideRelief,mut row:[u64],first:i32,last:i32,y:i32)->bool {
+    if w.amount==0 || y.to_u32()>=21504 || row.len()<513 || first>last || first>=32768 || last<0 {return false}
+    let lo=std.num.max(0,first).to_u64()>>6
+    let hi=(std.num.min(32767,last).to_u64()>>6)+2
+    let at=(y.to_u64()>>6)*513
+    let v=(y&63).to_u64()
+    for i in lo..hi {
+        let a=w.light[at+i]&0x1fffffffffffffff
+        let b=w.light[at+i+513]&0x1fffffffffffffff
+        if a==0 {a=1u64<<56}
+        if b==0 {b=1u64<<56}
+        a=a&0x0fffffffffffffff
+        b=b&0x0fffffffffffffff
+        row[i]=(a<<6)+(b-a)*v
+    }
+    true
+}
+
+@inline(always)
+@overflow(wrap)
+fn wide_line_ground(w:WideRelief,row:[u64],base:u32,x:i32)->u32 {
+    if w.amount==0 || x.to_u32()>=32768 || row.len()<513 {return base}
+    let i=x.to_u64()>>6
+    let a=row[i]
+    let b=row[i+1]
+    if (a&b&WIDE_MIXED)!=0 {return base}
+    if (a|b)>>56!=0 {
+        let c=wide_pack(base)
+        a=(a&0x00ffffffffffffff)+c*(a>>56)
+        b=(b&0x00ffffffffffffff)+c*(b>>56)
+    }
+    wide_result((a<<6)+(b-a)*(x&63).to_u64(),base,w.amount)
+}
+
+// Optional single pass for the 640 x 416 wide_field reconstruction.
+// Use the same x, y and n in 1/128-sample ticks, once on a fresh field
+// after scale blending and before weather and projection. Skip partially
+// covered pairs at the map edge so their outside weight stays exact.
+@overflow(wrap)
+fn wide_relight(mut dst:[u32],w:WideRelief,x:i32,y:i32,n:i32) {
+    if w.amount==0 || dst.len()<1280*832 || n<=0 || n>REGION_FIT {return}
+    let step=n*2
+    let first=std.num.max(0,(-x+step-1)/step)
+    let last=std.num.min(640,(REGION_X-x)/step)
+    let start=std.num.max(0,(-y+step-1)/step)
+    let stop=std.num.min(416,(REGION_Y-y)/step)
+    if first>=last || start>=stop {return}
+    let light=[0u64;513]
+    let a=(x+first*step+n)>>7
+    let b=(x+last*step-n)>>7
+    for j in start..stop {
+        let gy=(y+j*step+n)>>7
+        if !wide_line(w,mut light,a,b,gy) {continue}
+        for i in first..last {
+            let at=(j*2560+2*i).to_u64()
+            let gx=(x+i*step+n)>>7
+            let c=wide_line_ground(w,light,dst[at],gx)
+            dst[at]=c
+            dst[at+1]=c
+            dst[at+1280]=c
+            dst[at+1281]=c
+        }
+    }
+}

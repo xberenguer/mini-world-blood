@@ -1,0 +1,166 @@
+namespace projector
+
+test "Wide relief registers the survey normal and protects single wet and developed knots" {
+    let raw=Vec.filled(34*RIDGE_WIDTH*4,0u8)
+    for y in 0i32..32 {
+        for x in 8i32..24 {
+            let z=(5000+10*x).to_u32()
+            std.bytes.store_u32_le_slice(mut raw,ridge_offset(x,y),z|(5<<16)|(1580<<20))
+        }
+    }
+    let site=wide_site(raw,16,16)
+    assert (site&65535)==5160 && ((site>>16)&15)==5 && ((site>>20)&4095)==1580
+    assert ((site>>32)&255)<128 && ((site>>40)&255)>128 && ((site>>48)&255)>250
+    assert wide_natural(raw,16,16)
+    let p=ridge_offset(23,31)+2
+    for k in [7u8,4,3,6,8,9] {
+        raw[p]=k
+        assert !wide_natural(raw,16,16)
+    }
+    for k in [0u8,1,2,5,10] {
+        raw[p]=k
+        assert wide_natural(raw,16,16)
+    }
+}
+
+test "Wide relief retains a filtered road without retiring the whole section" {
+    let roads=Vec.filled(VALLEY_ROAD_DATA+16,0u8)
+    let head=[0x31445256u32,1798320081,18944,10752,128,84,256,1]
+    for i in 0u64..8 {std.bytes.store_u32_le_slice(mut roads,4*i,head[i])}
+    // One link near the north-west corner of the first section.
+    for i in 1u64..10753 {std.bytes.store_u32_le_slice(mut roads,32+4*i,1)}
+    let p=VALLEY_ROAD_DATA
+    std.bytes.store_u32_le_slice(mut roads,p,0x02000200)
+    std.bytes.store_u32_le_slice(mut roads,p+4,0x04000600)
+    std.bytes.store_u32_le_slice(mut roads,p+8,0x08010032)
+    let nodes=Vec.filled(513*6,0u64)
+    wide_links(mut nodes,roads,VALLEY_TILE_LEFT,VALLEY_TILE_TOP)
+    assert nodes[0]==WIDE_HOLD && nodes[514]==WIDE_HOLD
+    assert nodes[4*513+4]==0
+}
+
+priv fn wide_test_color(a:u32,b:u32,c:u32,d:u32,x:u32,y:u32)->u32 {
+    let color=0u32
+    for shift in [0u32,8,16] {
+        let high=((a>>shift)&255)*(64-x)+((b>>shift)&255)*x
+        let low=((c>>shift)&255)*(64-x)+((d>>shift)&255)*x
+        color|=((high*(64-y)+low*y+2048)>>12)<<shift
+    }
+    color
+}
+
+test "Wide relief scalar and scanline paths agree across a protected seam and map corners" {
+    let w=WideRelief{light:Vec.filled(WIDE_SITES,0u64),amount:256}
+    let row=[0u64;513]
+    let base=0xff00feu32
+    w.light[0]=WIDE_MIXED
+    w.light[1]=wide_pack(0x00ff13)|WIDE_MIXED
+    w.light[513]=wide_pack(0xffffff)|WIDE_MIXED
+    w.light[514]=1u64<<60
+    for y in 0i32..64 {
+        assert wide_line(w,mut row,0,64,y)
+        for x in 0i32..64 {
+            let exact=wide_test_color(base,0x00ff13,0xffffff,0,x.to_u32(),y.to_u32())
+            assert wide_ground(w,0,0,base,x,y)==exact
+            assert wide_line_ground(w,row,base,x)==exact
+        }
+        assert wide_ground(w,0,0,base,64,y)==wide_line_ground(w,row,base,64)
+    }
+    let k=WIDE_SITES-1
+    for i in [k,k-1,k-513,k-514] {w.light[i]=wide_pack(0xb8a391)}
+    for amount in [1u32,27,128,255,256] {
+        w.amount=amount
+        assert wide_line(w,mut row,32767,32767,21503)
+        let value=wide_ground(w,0,0,base,32767,21503)
+        assert value==wide_line_ground(w,row,base,32767)
+        assert value==twilight(0xb8a391,base,amount)
+    }
+    assert wide_ground(w,0,0,base, -1,0)==base && wide_ground(w,0,0,base,32768,0)==base
+    assert wide_ground(w,0,0,base,0,21504)==base && wide_ground(w,0,0,base,0, -1)==base
+    assert !wide_line(w,mut row,0,64, -1) && !wide_line(w,mut row,32768,33000,0)
+    assert !wide_line(w,mut row[..512],0,64,0)
+}
+
+test "Wide relief uses the matching exposure at noon and leaves night and missing surveys alone" {
+    let w=WideRelief{amount:256}
+    let r=ridge_empty()
+    let row=[0u64;513]
+    assert wide_amount(vegas_date(WIDE_NOON),mojave_phase(WIDE_NOON))==0
+    assert wide_amount(vegas_date(1782068400000),mojave_phase(1782068400000))==256
+    for ms in [WIDE_NOON,1798444800000,1782068400000] {
+        let t=vegas_date(ms)
+        wide_sky(mut w,r,ms,t,t.daylight)
+        assert wide_ground(w,0xfcefc6,0x0b0d17,0x296579,8192,8192)==0x296579
+        assert !wide_line(w,mut row,0,32767,64)
+    }
+}
+
+test "Wide relief follows seasonal vegetation, snow and the true sun side" {
+    let flat=0xff808000051388u64
+    let west=0xda802600051388u64
+    let east=0xda80da00051388u64
+    let sun=MojaveSun{east:0.8,up:0.6}
+    let s=RidgeSeason{albedo:4.0}
+    let lit=wide_radiance(east,s,sun,30.0,0,0,1.0,sun,0.0)
+    let dim=wide_radiance(west,s,sun,30.0,0,0,1.0,sun,0.0)
+    assert lit>dim && dim==wide_radiance(east,s,sun, -30.0,0,0,1.0,sun,0.0)
+    let bare=wide_radiance(flat,s,sun,30.0,0,0,1.0,sun,0.0)
+    s.green=0.55
+    let green=wide_radiance(flat,s,sun,30.0,0,0,1.0,sun,0.0)
+    s.snow=1.0
+    let snow=wide_radiance(flat,s,sun,30.0,0,0,1.0,sun,0.0)
+    assert green<bare && snow>bare
+}
+
+test "Wide relief publishes only complete horizons, reverses shadows and discards interrupted work" {
+    let w=WideRelief{terrain:Vec.filled(WIDE_SITES,WIDE_HOLD|5000)}
+    let climate=Vec.filled(RIDGE_CLIMATE,0u8)
+    let a=168u64*513+255
+    let b=a+2
+    w.terrain[a]=0xff808000051388
+    w.terrain[b]=w.terrain[a]
+    for j in 0u64..337 {w.terrain[j*513+256]=WIDE_HOLD|12000}
+    wide_buffers(mut w)
+    let am=1782054000000i64
+    let pm=1782086400000i64
+    let early=vegas_date(am)
+    let late=vegas_date(pm)
+    assert wide_stage(mut w,climate,am,early,mojave_phase(am),256,513,256)
+    let west=w.light[a]
+    let east=w.light[b]
+    assert (west&255)<(east&255)
+    assert !wide_stage(mut w,climate,pm,late,mojave_phase(pm),256,32,256)
+    assert w.light[a]==west && w.light[b]==east && w.line==32
+    assert !wide_stage(mut w,climate,am,early,mojave_phase(am),256,17,256) && w.line==17
+    assert wide_stage(mut w,climate,am,early,mojave_phase(am),256,513,256)
+    assert w.light[a]==west && w.light[b]==east
+    for i in 0i32..17 {
+        if wide_stage(mut w,climate,pm,late,mojave_phase(pm),256,32,256) {break}
+    }
+    assert w.line==0 && (w.light[b]&255)<(w.light[a]&255)
+    let dark=vegas_date(1798444800000)
+    wide_sky(mut w,ridge_empty(),1798444800000,dark,0)
+    assert wide_ground(w,0xeeeeee,0x091023,0x091023,16320,10752)==0x091023
+}
+
+test "Wide relief applies once to reconstructed pairs and preserves the partial border" {
+    let base=0x325e90u32
+    let paper=Vec.filled(1280*832,base)
+    let w=WideRelief{light:Vec.filled(WIDE_SITES,wide_pack(0xb1a289)),amount:128}
+    let fill=twilight(0xb1a289,base,128)
+    // One tick off the upper and left edges. A centre alone would
+    // incorrectly admit both incomplete footprints.
+    wide_relight(mut paper,w, -1, -1,256)
+    assert paper[0]==base && paper[1280+19]==base && paper[12800+1]==base
+    for p in [2562u64,2563,3842,3843,1280*832-1] {assert paper[p]==fill}
+    let bottom=1280u64*832-1
+    paper[bottom]=base
+    paper[1279]=base
+    paper[bottom-100]=base
+    wide_relight(mut paper,w,REGION_X-1280*256+1,REGION_Y-832*256+1,256)
+    assert paper[bottom]==base && paper[1279]==base && paper[bottom-100]==base
+    assert paper[0]==fill && paper[1]==fill && paper[1281]==fill
+    w.amount=0
+    wide_relight(mut paper,w,0,0,256)
+    assert paper[bottom]==base && paper[0]==fill
+}
