@@ -1,0 +1,143 @@
+namespace projector
+
+test "WideCars keeps the half-sample origin, gutters and original plate" {
+    let x=VALLEY_TILE_LEFT.to_f64()
+    assert wide_axis(x+0.5,VALLEY_TILE_LEFT,0,256)==0
+    assert wide_axis(x,VALLEY_TILE_LEFT,0,256)== -64
+    for n in [256i32,383,512,1080,2113,3309] {
+        let p=wide_axis(6633.75,VALLEY_TILE_LEFT,77777,n)
+        assert wide_axis(6633.75,VALLEY_TILE_LEFT,77777+n,n)==p-256
+    }
+    let box=wide_clip(-20608,-288,3309)
+    assert box.x0==6 && box.x1==1274 && box.y0==0 && box.y1==832
+    let taps=Vec.with_capacity<WideTap>(4)
+    let light=WideFlux{a:0,r:60,g:10,b:8}
+    wide_split(mut taps,box,5*256+128,0,light)
+    assert taps.len()==1 && taps[0].at==6
+    taps.truncate(0)
+    wide_split(mut taps,box,box.a*256-128,box.c*256,light)
+    assert taps.len()==1 && taps[0].at==(box.c*1280+box.a-1).to_u32()
+    wide_split(mut taps,box,box.a*256,box.c*256,light)
+    assert taps.len()==1
+}
+
+test "WideCars conserves subpixel flux before clipping and saturates channels independently" {
+    let taps=Vec.with_capacity<WideTap>(4)
+    for i in 0i32..256 {
+        taps.truncate(0)
+        wide_split(mut taps,WideClip{},256+i,512+(i*53)%256,WideFlux{a:47,r:193,g:9,b:1})
+        let alpha=0u32
+        let sum=0u32
+        for t in taps {
+            alpha+=256-t.keep
+            sum+=wide_over(0,t.keep,t.add)
+        }
+        assert sum==0xc10901 && alpha==47
+    }
+    assert wide_over(0xf024fa,256,0x240118)==0xff25ff
+    assert wide_over(0x224466,128,0x010203)==0x122436
+    let front=wide_flux(24,16,0,0,0,0.0625)
+    let rear=wide_flux(24,-16,0,0,0,0.0625)
+    let brake=wide_flux(24,-16,0,0,256,0.0625)
+    assert front.b>rear.b && brake.r>rear.r
+    let far=wide_flux(24,16,0,0,0,0.015625)
+    assert std.i32.abs(front.b-4*far.b)<=4 && std.i32.abs(front.a-4*far.a)<=2
+}
+
+test "WideCars conserves every hour including a partial group during a pinch" {
+    for count in [1i64,21,39,40,41,78,97,261,322,605,710,1888] {
+        for rank in [1i32,4,7] {
+            for n in [256i32,275,299,300,352,367,383,384,495,496,512,875,943,944,1024,1690,1791,1792,2048,3309] {
+                let group=wide_group(n,count,rank)
+                if count<40 {assert group.step==1 && group.blend==0}
+                let weight=0i64
+                let j=0i64
+                while j<count {
+                    let (i,w)=wide_ticket(group,79,j,count)
+                    assert i>=j && i<j+group.step && i<count && w>0
+                    weight+=w.to_i64()
+                    j+=group.step
+                }
+                assert weight==count*256
+            }
+        }
+    }
+    for size in 1i64..33 {
+        for seed in 0i64..32 {
+            let chosen=wide_pick(seed,32,size)
+            let first=chosen/16*16
+            assert chosen==first+wide_pick(seed,16,std.num.min(16i64,size-first))
+        }
+    }
+}
+
+test "WideCars never ends a lane at a fully faded sibling" {
+    let r=RimRoute{rank:5,key:2,count:1}
+    let h=rim_hour(499584)
+    let head=WideHead{count:100,hi:100,group:WideGroup{step:2,blend:256}}
+    wide_advance(mut head,r,h,0,h.key*3600000,(h.key+1)*3600000)
+    let expected=rim_pass(h,r,0,100,2)
+    assert head.ticket.ticket==expected.ticket && head.ticket.stamp==expected.stamp
+    assert head.weight==4*256
+}
+
+test "WideCars rejects missing traffic and stale aliased roof masks" {
+    let r=ridge_empty()
+    let work=WideCars{}
+    let sample=[0x123456u32;1]
+    wide_cars(mut sample,mut work,r,0,0,256,1798504538000,vegas_date(1798504538000),77)
+    assert sample[0]==0x123456 && work.tick== -1 && work.slots.len()==0
+    r.lot_bits=Vec.filled(LOT_SLOTS,0u8)
+    r.lot_bits[0]=1
+    r.lot_ids[0]=1
+    assert wide_blocked(r,VALLEY_TILE_LEFT,VALLEY_TILE_TOP)
+    assert !wide_blocked(r,VALLEY_TILE_LEFT+7*256,VALLEY_TILE_TOP)
+    assert !wide_blocked(r,VALLEY_TILE_LEFT,VALLEY_TILE_TOP+5*256)
+    work.tiles=r.lot_ids
+    work.masks=LOT_SLOTS
+    assert wide_reuse(work,r,LOT_SLOTS)
+    r.lot_ids[0]=8
+    assert !wide_reuse(work,r,LOT_SLOTS)
+    assert wide_blocked(r,VALLEY_TILE_LEFT+7*256,VALLEY_TILE_TOP)
+}
+
+test "WideCars composites in route order even when the first visible tile changes" {
+    let work=WideCars{}
+    work.slots=Vec.filled(128,0u16)
+    work.seen=Vec.filled(2,0u64)
+    work.slots[66]=1
+    work.slots[63]=2
+    work.slots[5]=3
+    work.seen[1]=4
+    work.seen[0]=(1u64<<63)|32
+    wide_order(mut work)
+    assert work.order.len()==3
+    assert work.order[0]==2 && work.order[1]==1 && work.order[2]==0
+    assert work.seen[0]==0 && work.seen[1]==0
+    work.slots[66]=2
+    work.slots[5]=1
+    work.seen[1]=4
+    work.seen[0]=32
+    wide_order(mut work)
+    assert work.order.len()==2 && work.order[0]==0 && work.order[1]==1
+}
+
+test "WideCars retains the assigned local inventory and keeps the sparse pair individual" {
+    let n=0i32
+    for i in 0u64..41663 {if wide_assigned(i) {n+=1}}
+    assert n==52 && wide_assigned(11) && wide_assigned(41111)
+    assert !wide_assigned(28187) && !wide_assigned(28188)
+    let g=wide_group(3309,21,1)
+    assert g.step==1 && g.blend==0
+}
+
+test "WideCars uses the motion hour during a dial hold and the selected sky for light" {
+    let phase=1798504538000i64
+    let sky=vegas_date(1798479000000)
+    let v=wide_view(0,0,512,phase,sky,184,false)
+    assert v.hours[2].index==40 && v.hours[2].key==phase/3600000
+    assert v.hours[2].index!=(sky.weekday*24+sky.hour).to_u64()
+    assert v.day==sky.daylight && v.level==184
+    let a=wide_view(0,0,512,498200i64*3600000,sky,184,false)
+    assert a.hours[2].index==a.hours[3].index && a.hours[2].key!=a.hours[3].key
+}
