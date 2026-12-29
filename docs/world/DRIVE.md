@@ -35,6 +35,8 @@ six simulated seconds. Lane lights and stop times are modeled.
 | --- | --- |
 | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707500399968,88800000,3500,wx"><img src="../gallery/weather-drive-snow.webp" alt="Snow among shrubs beside the Mountain Pass bend" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707759599968,88800000,3500,wx"><img src="../gallery/weather-drive-thaw.webp" alt="The same bend three days later with exposed ground" width="100%"></a> |
 
+Look for [dust by the airport](TRIPDUST.md) on February 21, 2023 and [the overnight queue near Primm](PRIMM.md). The camera follows the same car as the road reopens. Selecting the second hold starts a different trip.
+
 Compare [three Saturdays north of Jean](JEAN.md). Select **Weather · 2023–24** for dated replays. Watch the wheel spray in the September 2 downpour. [Ivanpah Dry Lake](IVANPAH.md) shows two satellite passes over the playa. Compare [snow at Mountain Pass](I15SNOW.md), [snow beside the Halloran queue](HALLORANGROUND.md) and [the swollen Mojave River at Victorville](VICTORVILLE.md). The [weather guide](WEATHER.md) follows the rain from the coast to the valley. The surface left open to traffic in these two frames is a simulation. For reported closures, see [Barstow](BARSTOW.md), [Halloran Summit](HALLORAN.md) and the [weather recorded near the car](INCIDENTSKY.md).
 
 <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1798389000000,328511000,1700"><img src="../gallery/drive-slope.webp" alt="I-15 winds through the sunlit spurs, gullies and shaded slopes of Cajon Pass" width="100%"></a>
