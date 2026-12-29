@@ -1,0 +1,72 @@
+namespace projector
+
+// Each row is one direction and location, never a sum of detectors.
+// Cut times come from projecting the NDOT coordinates along the registered
+// drawing, separately for the linked pace and the metric through pace.
+// Read both clocks at each group boundary, including carry-in queues.
+fn cross_passages(epoch:i64)->[i32;28] {
+    let booked=[22181i32,100317,176670,80106,50833,36838,74928,188863,149896,108727,164753,28187,188862,6091]
+    let travel=[22280i32,100771,184357,80325,49018,34378,76981,187701,156116,108566]
+    let lanes=[6i32,7,8,9,10,11,8,9,8,9,12,13,12,13]
+    let cache=CrossCache{}
+    let counts=[0i32;28]
+    let rows=Vec.filled(14*192,Reservation{})
+    let probe=Vec.filled(0,0u32)
+    let log=TrafficHistory{}
+    let a=north_path()
+    let b=flamingo_path()
+    let c=east_path()
+    let d=sands_path()
+    for j in 0i64..16 {
+        let at=epoch+j*CROSS_GROUP
+        let end=at+CROSS_GROUP-1
+        cross_book(mut cache,at,-1)
+        for lane in 6i32..14 {
+            let path=if lane<8 {a[..]} else if lane<10 {b[..]} else if lane<12 {c[..]} else {d[..]}
+            booked_lane(mut probe,end,0,-1,path,lane,if lane==10 || lane==11 {1.8} else {2.0},mut log,mut rows)
+        }
+        for i in 0u64..14 {
+            let k=lanes[i].to_u64()
+            for r in rows[k*192..k*192+192] {
+                if r.trip.id==0 {continue}
+                let age=(end-r.trip.start).to_i32()
+                if replay_queue(r.plan,age-CROSS_GROUP.to_i32()).0<booked[i] && replay_queue(r.plan,age).0>=booked[i] {
+                    counts[2*i]+=1
+                }
+            }
+            if i>=10 {continue}
+            let cut=travel[i].to_i64()
+            for car in cache.trips[cache.index[k-6]..cache.index[k-5]] {
+                if boulevard_move(cache.holds,car,at-1).clock<cut && boulevard_move(cache.holds,car,end).clock>=cut {
+                    counts[2*i+1]+=1
+                }
+            }
+        }
+    }
+    counts
+}
+
+priv fn road_check_arterials()->bool needs {std.sys.Stdio} {
+    let ok=true
+    let sites=["0037064 E","0037064 W","0030576 E","0030576 W","0030835 S","0030835 N",
+        "0030063 E","0030063 W","0031064 E","0031064 W","0030068 E","0030068 W","0032225 E","0032225 W"]
+    for epoch in [1798506000000i64,1797642000000,1798459200000,1798333200000] {
+        let counts=cross_passages(epoch)
+        let time=vegas_date(epoch)
+        for i in 0u64..14 {
+            let name=sites[i]
+            let linked=counts[2*i]
+            let extra=counts[2*i+1]
+            let total=linked+extra
+            if i<6 {
+                let goal=cross_hour(6+i.to_i32(),time.hour,time.weekday)
+                std.sys.Stdio.eprintln("Arterial ${epoch} ${name} model ${goal} | ${linked} linked + ${extra} through = ${total}")
+                if linked<=0 || extra<=0 || std.i32.abs(total-goal)>std.num.max(24,goal/20) {ok=false}
+            } else {
+                std.sys.Stdio.eprintln("Check ${epoch} ${name} | ${linked} linked + ${extra} through = ${total}")
+                if linked<=0 || (i>=10 && extra!=0) {ok=false}
+            }
+        }
+    }
+    ok
+}

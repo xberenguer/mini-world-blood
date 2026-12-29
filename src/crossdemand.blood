@@ -1,0 +1,82 @@
+namespace projector
+
+// Modeled directional passages at the illustrated cuts, per local hour.
+// Mon–Thu, Friday, Sat/Sun. Mean of complete NDOT survey days in each
+// class, scaled jointly across directions to the 2025 annual average.
+// 0037064 (July 2023), 0030835 (April 2024, capped by 0030261), and
+// 0030576 (April 2023 weekdays, June 2022 otherwise). Flamingo also
+// respects the lower observed limits at the other cuts. No turn shares
+// inferred. See docs/ROADCHECKS.md for dates, grouping and rounding.
+const CROSS_GROUP:i64=225000
+
+fn cross_hour(lane:i32,hour:i32,weekday:i32)->i32 {
+    let idx=(hour+(if weekday==0 || weekday==6 {48} else if weekday==5 {24} else {0})).to_u64()
+    match lane {
+        // Desert Inn east
+        6=>{let counts=[
+            366i32,213,201,195,288,471,821,1236,1369,1301,1265,1289,1409,1385,1503,1550,1591,1567,1305,1019,923,831,851,563,
+            317,221,166,190,259,420,666,1104,1190,1068,1105,1186,1196,1249,1272,1362,1366,1318,1096,897,855,890,821,631,
+            343,303,222,176,182,277,352,470,583,711,684,768,826,913,964,988,936,922,907,860,842,823,772,673]
+            counts[idx]},
+        // Desert Inn west
+        7=>{let counts=[
+            428i32,241,178,176,263,467,812,1324,1308,1169,1306,1389,1567,1704,1865,2013,2144,2211,1909,1367,1179,1125,934,741,
+            437,277,199,181,265,499,824,1247,1316,1201,1415,1527,1552,1687,1826,1852,2004,1937,1638,1304,1221,1151,1090,911,
+            635,437,303,221,231,261,436,670,776,893,1046,1129,1232,1250,1408,1413,1457,1378,1321,1249,1152,1086,1051,1097]
+            counts[idx]},
+        // Flamingo east
+        8=>{let counts=[
+            421i32,293,249,277,325,361,499,881,1104,1186,1144,1120,1198,1142,1120,1208,1251,1176,945,696,650,637,578,526,
+            757,574,385,334,499,507,690,994,1217,1243,1289,1444,1439,1399,1368,1566,1563,1591,1463,1304,1137,1142,1138,1101,
+            1057,670,516,505,499,431,503,707,911,975,1040,1120,1185,1156,1168,1242,1402,1516,1292,1233,1138,1066,1055,1111]
+            counts[idx]},
+        // Flamingo west
+        9=>{let counts=[
+            430i32,272,242,286,427,440,720,1169,1194,1022,982,1086,1104,1140,1131,1156,1068,1059,907,911,823,720,618,456,
+            553,425,316,316,455,513,740,1168,1203,1152,1080,1222,1227,1420,1304,1324,1270,1036,995,1011,1008,1058,958,769,
+            572,428,344,324,351,456,621,863,985,938,918,1040,1040,1120,1131,1129,1050,977,959,1029,976,979,904,778]
+            counts[idx]},
+        // Paradise south
+        10=>{let counts=[
+            306i32,182,150,210,314,420,578,832,836,838,848,863,911,894,954,935,984,971,855,719,653,640,563,487,
+            515,318,205,244,317,423,510,753,795,700,861,897,875,879,1003,1033,711,923,975,872,830,856,793,722,
+            636,340,294,342,387,383,374,542,632,647,710,839,894,864,859,872,851,823,888,824,698,773,654,564]
+            counts[idx]},
+        // Paradise north
+        11=>{let counts=[
+            211i32,122,99,121,222,326,379,616,690,674,626,727,698,726,754,813,835,818,618,501,395,447,422,368,
+            362,222,135,146,209,283,401,546,629,665,650,735,735,782,783,820,912,908,785,743,637,607,593,612,
+            434,236,206,195,218,218,229,311,422,500,598,705,717,670,738,762,753,717,645,543,485,463,448,381]
+            counts[idx]},
+        _=>0,
+    }
+}
+
+// Charge a single end-to-end journey once. Align each 225-second
+// group with its approximate arrival at the controlling cut, including
+// signal delay. Cumulative integer differences preserve fractional rates.
+fn cross_quota(start:i64,lane:i32,forced:i32,mut hours:[DispatchHour])->i32 {
+    let lag=[22000i64,100000,237000,84000,61000,51000][(lane-6).to_u64()]
+    let at=start+lag
+    let d=dispatch_clock(mut hours,at)
+    let v=cross_hour(lane,if forced<0 {d.hour} else {forced},d.weekday).to_i64()
+    let left=at%3600000
+    let end=left+CROSS_GROUP
+    if end<=3600000 {return (v*end/3600000-v*left/3600000).to_i32()}
+    let next=dispatch_clock(mut hours,at+CROSS_GROUP)
+    let w=cross_hour(lane,if forced<0 {next.hour} else {forced},next.weekday).to_i64()
+    (v-v*left/3600000+w*(end-3600000)/3600000).to_i32()
+}
+
+// Preserve original drivers, including their other leg. Subtract every
+// occupied roster slot before filling any residual on the same path.
+// Selected-date access is applied later so a closed segment stays empty.
+fn cross_linked(t:i64,lane:i32,forced:i32,local:FirstLight,other:FirstLight,mut hours:[DispatchHour])->i32 {
+    let ticket=driver_ticket(t,lane)
+    let n=lane_slots(lane)/16
+    let linked=0i32
+    for i in 0i32..n {
+        if gated_trip(ticket+i.to_i64(),lane,local,other,forced,mut hours,0).id!=0 {linked+=1}
+    }
+    linked
+}

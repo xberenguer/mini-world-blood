@@ -1,0 +1,107 @@
+namespace projector
+
+// The westbound ramp pairing remains on its original bookings and
+// activation curve. Compress its 3.3-sample lateral shift to the new
+// 1.30-sample pitch. The outside supplemental line has its own slot.
+fn cross_pair(p:RoadPoint,up:i32)->RoadPoint {
+    if up<=0 || up>=12900 {return p}
+    let q=flamingo_pair_pose(p,up)
+    let mix=1.30/3.30
+    let dx=p.dx+(q.dx-p.dx)*mix
+    let dy=p.dy+(q.dy-p.dy)*mix
+    let norm=std.f64.sqrt(dx*dx+dy*dy)
+    RoadPoint{x:p.x+(q.x-p.x)*mix,y:p.y+(q.y-p.y)*mix,dx:dx/norm,dy:dy/norm}
+}
+
+// Ranks after the original linked driver. The westbound pair has the
+// middle position through the ramp. Release it once clear of the merge.
+fn cross_offset(car:BoulevardTrip,x:f64)->f64 {
+    let lane=car.lane
+    let track=car.rank
+    let rank=cross_rank(lane,0,track).to_f64()
+    if lane==9 {
+        // Approach the reserved pair under the existing west cover.
+        rank+=(2.0-rank)*boulevard_taper((758.0-x)/16.0)
+        if track%2==0 {rank-=boulevard_taper((636.0-x)/18.0)}
+    }
+    0.95+1.30*rank
+}
+
+fn cross_section(r:CrossRoad,at:i32)->u64 {
+    let lo=0u64
+    let hi=r.last
+    while lo+1<hi {
+        let mid=(lo+hi)/2
+        if at>r.at[mid] {lo=mid} else {hi=mid}
+    }
+    lo
+}
+
+fn cross_point(path:[i32],car:BoulevardTrip,j:u64,f:f64)->RoadPoint {
+    let k=3*j
+    let x=path[k].to_f64()+(path[k+3]-path[k]).to_f64()*f
+    let off=cross_offset(car,x)
+    lane_point(path,k,f,if car.lane%2==0 {1.0} else {-1.0},off,0.0)
+}
+
+// Eligibility belongs to the selected street calendar. Motion, signal
+// phases and ticket identities always belong to the phase clock. These
+// are car movements only. They do not disable or generate any bus run.
+fn cross_draw(mut out:[u32],mut sides:[u32],selected:i64,phase:i64,day:i32,forced:i32,path:[i32],lane:i32,
+        mut log:TrafficHistory,clip:PlateClip,mut cache:CrossCache) {
+    if phase<0 || lane<6 || lane>11 {return}
+    let probe=out.len()==0
+    let wings=sides.len()==199*832
+    let last=path.len()-3
+    if !probe && !wings && (clip.right<path[0]-9 || clip.left>path[last]+9 ||
+        clip.top>std.num.max(path[1],path[last+1])+9 || clip.bottom<std.num.min(path[1],path[last+1])-9) {return}
+    cross_book(mut cache,phase,forced)
+    let index=(lane-6).to_u64()
+    let r=cache.roads[index]
+    let gate=replay_lane_gate(selected,phase,lane,path,r.at)
+    for i in cache.index[index]..cache.index[index+1] {
+        let car=cache.trips[i]
+        if phase<car.start || phase>=car.finish+r.duration.to_i64() {continue}
+        let m=boulevard_move(cache.holds,car,phase)
+        let clock=m.clock.to_i32()
+        if clock<0 || clock>=r.duration {continue}
+        let at=if lane%2==0 {clock} else {r.duration-clock}
+        if routed_around(gate,car.start,at) {continue}
+        if probe {
+            log.active+=1
+            if m.brake>0 {log.braking+=1}
+            if lane==8 || lane==9 {
+                let delta=clock-r.gates[if lane==8 {2u64} else {3}].at
+                if std.i32.abs(at-r.at[17])<1580 {log.side_box+=1}
+                if m.brake>128 && delta<=500 && delta> -22000 {log.side_line+=1}
+            }
+        }
+        let j=cross_section(r,at)
+        let k=3*j
+        if path[k+2]== -1 {continue}
+        let center=probe || (path[k+3]+10>=clip.left && path[k]-10<clip.right &&
+            std.num.max(path[k+1],path[k+4])+10>=clip.top && std.num.min(path[k+1],path[k+4])-10<clip.bottom)
+        let edge=wings && !probe && (path[k]<10 || path[k+3]>1270)
+        if !center && !edge {continue}
+        let f=(at-r.at[j]).to_f64()/(r.at[j+1]-r.at[j]).to_f64()
+        let power=std.num.clamp(((vehicle_margin(path,k,f)-4.0)*64.0).to_i32(),0,256)
+        if power==0 {continue}
+        let pos=cross_point(path,car,j,f)
+        let paint=auto_seed(5401,car.id)/100
+        if center && boulevard_ink(mut out,pos,car.id,paint,day,m.brake,power,phase) && probe {log.visible+=1}
+        if edge && (pos.x<3.0 || pos.x>1276.0) {
+            boulevard_ink(mut sides,pos,car.id,paint,day,m.brake,power,phase)
+        }
+    }
+}
+
+// Paint the two directions at their existing z-order. Keep direct
+// single-roster probes and the northern handoff on their original API.
+fn cross_pair_lanes(mut out:[u32],selected:i64,phase:i64,day:i32,forced:i32,path:[i32],first:i32,offset:f64,
+        mut log:TrafficHistory,mut rows:[Reservation],mut sides:[u32],clip:PlateClip,mut cache:CrossCache) {
+    for lane in first..first+2 {
+        cross_draw(mut out,mut sides,selected,phase,day,forced,path,lane,mut log,clip,mut cache)
+        placed_batch(mut out,phase,day,forced,path,lane,offset,mut log,mut rows,mut sides,false,
+            clip,false,selected,red_review(.FashionSouthToDrive),true)
+    }
+}
