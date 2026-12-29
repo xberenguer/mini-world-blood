@@ -1537,6 +1537,7 @@ test('paint is optional and needs exact size, decoded digest, acknowledgement an
 for (const [name, file, offered, load, part] of [
   ['city-homes', 'cityFile', 'offeredCity', 'loadCityHomes', 57],
   ['city-pavement', 'pavementFile', 'offeredPavement', 'loadCityPavement', 58],
+  ['city-ground', 'groundFile', 'offeredGround', 'loadCityGround', 59],
 ]) {
   test(`${name} uses its pinned directory without requesting the regional download`, async () => {
     for (const mode of ['missing-tag', 'untrusted', 'oversize', 'abort', 'missing', 'short', 'long', 'wrong', 'ok']) {
