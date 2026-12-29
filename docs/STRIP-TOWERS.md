@@ -6,6 +6,8 @@
 
 Both treatments run as the two city plates load. The city clock controls daylight, individual windows and the sun. The extra detail uses registered samples on the original centre artwork. If the matching samples change, that building keeps its original colours. The rectangular checks are registration areas, not lighting masks.
 
+[From the Mirage lagoon to a glass guitar](GUITAR.md) follows the next block north in 129 weekly frames.
+
 ## Paris Las Vegas
 
 The main wing behind the Arc has warm, pale piers, deeper window rows and a dark mansard edge with a lighter dormer rhythm. [February 1 daylight](https://www.shutterstock.com/image-photo/las-vegas-nevada-february-1-2026-2736265359) and [August 21 night](https://www.shutterstock.com/image-photo/las-vegasnevadausa-aug-21th-2026-exterior-2844452579) are 2026 reference views. The code follows the visible projection at the centre of the wing. Neither photo resolves the low ballroom roof or the Versailles tower.

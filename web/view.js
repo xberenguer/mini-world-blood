@@ -65,7 +65,7 @@ const streetTag = region && regionVersion === '20261228c' ? document.documentEle
 const streetEdition = /^mountain-streets-[0-9a-f]{64}$/.test(streetTag) ? streetTag : undefined;
 const infillTag = streetEdition && lotEdition ? document.documentElement.dataset.infill : undefined;
 const infillEdition = /^mountain-infill-[0-9a-f]{64}$/.test(infillTag) ? infillTag : undefined;
-const workerPath = infillEdition ? './worker.js?v=20261229c' : streetEdition ? './worker.js?v=20261229a' : detailEdition ? './worker.js?v=20261228e' : lotEdition ? './worker.js?v=20261228d' :
+const workerPath = infillEdition ? './worker.js?v=20261229h' : streetEdition ? './worker.js?v=20261229a' : detailEdition ? './worker.js?v=20261228e' : lotEdition ? './worker.js?v=20261228d' :
   regionVersion === '20261228c' ? './worker.js?v=20261228c' : './worker.js';
 const worker = new Worker(new URL(workerPath, import.meta.url));
 const tell = data => worker.postMessage(data);
@@ -114,6 +114,10 @@ function linkedView() {
 
 let entry = linkedView(), edgeLoad = false;
 let activeLink = !!entry;
+// The README can open the same one-time prompt as the toolbar. A link
+// still cannot download the region. A replay has its own map request.
+let offerOnArrival = region && !entry && new URL(location.href).searchParams.get('region') === 'full';
+const regionReady = byId('region-ready');
 
 function regionPending() {
   return region && (waiting === 6 || deferred?.required === 6);
@@ -143,8 +147,7 @@ if (region) {
   dialog.oncancel = e => { e.preventDefault(); cancel(); };
   byId('region-cancel').onclick = stopRegion.onclick = cancel;
   if (edgeButton) edgeButton.onclick = () => {
-    edgeButton.hidden = true;
-    if (layer < 6 && !regionPending()) navigate(null, 6);
+    if (layer < 6 && !waiting && !deferred) navigate(null, 6);
   };
   byId('region-load').onclick = () => {
     if (!dialog.open || !regionPending()) return;
@@ -224,6 +227,10 @@ function present(data) {
     if (!navigator.connection?.saveData && data.view !== 6) explore(2);
   }
   layer = data.layer;
+  if (offerOnArrival) {
+    offerOnArrival = false;
+    if (maxLayer >= 6 && layer < 6) navigate(null, 6);
+  }
   if (layer === 6 && stopRegion && !stopRegion.hidden) {
     stopRegion.hidden = true;
     city.focus({ preventScroll: true });
@@ -259,17 +266,13 @@ function present(data) {
   // continue west. Start the normal edge prefetch when the camera moves.
   const atEntry = data.view === 1 && data.x === entry?.[1] && data.y === entry?.[2];
   if (region && edgeButton && maxLayer >= 6) {
-    // Only a click and a subsequent confirmation can load the region.
-    // The last east-side camera is shared by the old and expanded maps.
-    // A link there can show the smaller city first, then opt into extra
-    // buildings without leaving the selected street or losing its clock.
-    const sharedEast = data.x === 7226 && !!infillEdition;
-    const atLimit = (layer >= 2 && data.y === -3328) ||
-      (layer >= 3 && (data.y === 4736 || data.x === 7226)) ||
-      (layer === 5 && data.x === -12486);
-    const show = layer < 6 && atLimit && data.place === 104 && (!atEntry || sharedEast) && !waiting &&
-      !deferred && !pointer && !edgeLoad && loading.hidden && error.hidden && !help.open;
-    if (edgeButton.hidden === show) edgeButton.hidden = !show;
+    // Keep the same space while an expansion is pending or complete.
+    // A null destination preserves the current camera and preview clock.
+    const loaded = layer === 6;
+    const blocked = !!waiting || !!deferred || edgeLoad;
+    if (edgeButton.hidden !== loaded) edgeButton.hidden = loaded;
+    if (edgeButton.disabled !== blocked) edgeButton.disabled = blocked;
+    if (regionReady && regionReady.hidden === loaded) regionReady.hidden = !loaded;
   }
   if (!atEntry && !waiting && !regionPending()) {
     if (data.y >= 1200 || data.x >= 3900) explore(3);
@@ -318,7 +321,7 @@ function present(data) {
   if (city.dataset.walls !== String(walls)) {
     city.dataset.walls = walls;
     if (walls) byId('wall-tip').textContent = [
-      '', 'West wall loaded.', 'East wall loaded.', 'Both walls loaded.'
+      '', 'West wall loaded.', 'East wall loaded. The west loop continues.', 'Both walls loaded.'
     ][walls] + ' Files stay on this device.';
   }
   if (data.walls & 4) notice('Invalid tower pack. The affected wall kept its previous display.');

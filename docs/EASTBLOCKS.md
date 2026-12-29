@@ -7,7 +7,7 @@
 Select **Load map** when the full valley prompt opens. To compare the
 two building surveys on the same street, open [the former eastern
 limit at noon](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,7226,1408)
-in a fresh tab. Select **Explore farther**, then **Load map**. The map
+in a fresh tab. Select **Full map**, then **Load map**. The map
 keeps the camera in place while the clock runs.
 
 The dawn and evening links open farther along the street. The camera is

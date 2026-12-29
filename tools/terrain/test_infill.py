@@ -68,7 +68,7 @@ class Infill(unittest.TestCase):
         page = self.index.read_text()
         for tag in (stage.INFILL_MARKER, stage.HOMES_MARKER, stage.STREETS_MARKER):
             self.assertEqual(page.count(tag), 1)
-        self.assertIn("view.js?v=20261229c", page)
+        self.assertIn("view.js?v=20261229h", page)
         self.assertEqual(self.extra.read_bytes(), self.wire.read_bytes())
         self.assertFalse((self.site / "mountain-infill.bin.gz").exists())
         self.run_stage("native", self.maps, self.site, **self.options)

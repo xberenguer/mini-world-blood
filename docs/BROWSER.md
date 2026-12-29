@@ -23,7 +23,9 @@
 
 [Go to High Point Overlook](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,-17592,7598) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-red-rock.webp?v=28r2) · Dec 28, 2026 · 9:30 AM PST
 
-Open **Destinations → Mountains & Lake Mead** and choose a stop. Try [Calico Hills in the morning](https://xberenguer.github.io/mini-world-blood/#view=1798393056000,-14394,7460) or [Hemenway Harbor at noon](https://xberenguer.github.io/mini-world-blood/#view=1797364800000,25032,-9710). Choose **Load map** to continue. The city stays available while the map loads. The camera moves to the destination once all six files are ready. If you pan to a city boundary, **Explore farther** offers the same download while keeping your current position. **Home** takes you back to the central Strip.
+Choose **Full map** on the toolbar and confirm with **Load map**. The [full map link](https://xberenguer.github.io/mini-world-blood/?region=full) opens that same prompt. Both keep your position and time setting. A green dot beside **Full map** indicates that the regional terrain has loaded.
+
+To start somewhere else, open **Destinations → Mountains & Lake Mead** and choose a stop. Try [Calico Hills in the morning](https://xberenguer.github.io/mini-world-blood/#view=1798393056000,-14394,7460) or [Hemenway Harbor at noon](https://xberenguer.github.io/mini-world-blood/#view=1797364800000,25032,-9710). The city stays available while the map loads. The camera moves to the destination once all six files are ready. **Home** takes you back to the central Strip.
 
 With [traffic and streetlights](REGIONALTRAFFIC.md) and [eastern buildings](EASTBLOCKS.md), the region adds **443 MB** to the city download. The browser reserves about **1,435 MiB** of WebAssembly memory in total. If there is only room for the original building file, the viewer can still load traffic and streetlights. If memory is tighter, it can use just the six original layers. Browser overhead and textures use more. A slow connection, limited memory or an older browser can prevent loading. Normal startup and panning within the city do not request these files. An outer replay link also waits for your approval. You can cancel with Escape, the Cancel button or Home. The browser can keep the memory reservation until you refresh. Retrying reuses it.
 
@@ -94,7 +96,7 @@ Requests use a fixed public station, without credentials or device location. The
 
 ### Local screens
 
-Under **?**, the Sphere accepts a [local motion pack](SPHERE.md) up to 64 MiB. Each Resorts World tower accepts its own [local wall pack](rwglass.md) up to 32 MiB. Select `rwwest.bin` and `rweast.bin` separately or together. A file for the wrong wall or a damaged clip leaves the previous display intact. Both towers follow the same Las Vegas clock as the rest of the city. The files stay in memory on your device until you close or reload the page.
+Under **?**, the Sphere accepts a [local motion pack](SPHERE.md) up to 64 MiB. The Resorts World west wall plays an original 130-second light film automatically. Each tower also accepts its own [local wall pack](rwglass.md) up to 32 MiB. Select `rwwest.bin` and `rweast.bin` separately or together. A file for the wrong wall or a damaged clip leaves the previous display intact. Both towers follow the same Las Vegas clock as the rest of the city. The files stay in memory on your device until you close or reload the page.
 
 ## Publishing a build
 

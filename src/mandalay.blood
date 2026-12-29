@@ -1,0 +1,212 @@
+namespace projector
+
+// MGM reports a wave every 90 seconds. Model a 9 to 6 season after
+// the 16 May 2024 survey. Season limits and visits are modeled.
+// See docs/MANDALAY.md for the limits of this schedule.
+@derive(Copy,Eq)
+struct BeachDay {age:i32= -1,light:i32=0,guests:i32=0,seed:i32=0}
+
+priv fn mandalay_day(t:VegasTime,ms:i64,sky:Conditions)->BeachDay {
+    if t.year*10000+t.month*100+t.day<20240516 || t.month<4 || t.month>10 ||
+        t.hour<9 || t.hour>=18 || t.daylight<=0 {return BeachDay{}}
+    let elapsed=minute_ms(t,ms).to_i32()-32400000
+    let edge=std.num.min(elapsed,32400000-elapsed)
+    let light=lamp_fade(edge,15000)*valley_dry(sky)/256*t.daylight/256
+    if light<=0 {return BeachDay{}}
+    let date=t.year*512+t.month*32+t.day
+    let seed=auto_seed(date.to_i64(),72580)
+    let busy=if t.weekday==6 || t.weekday==0 || holiday(t) {72i32} else {42}
+    let summer=if t.month>=6 && t.month<=8 {57i32} else {16}
+    let guests=(busy+summer+seed%28+lamp_fade(edge,10200000)*95/256)*lamp_fade(edge,1200000)/256
+    BeachDay{age:(elapsed+75000)%90000,light:light,guests:guests,seed:seed}
+}
+
+// Only the 44 x 32 sample beach and pool. Retain an independently
+// prepared survey if either the waterline or the deck changes.
+@overflow(wrap)
+priv fn mandalay_registered(dark:[u32])->bool {
+    if dark.len()!=SOUTH_SIZE {return false}
+    let h=14695981039346656037u64
+    for y in 1079i32..1111 {
+        let a=(y*MAP_W+1450-MAP_LEFT).to_u64()
+        for c in dark[a..a+44] {h=(h^(c&0xffffff).to_u64())*1099511628211}
+    }
+    h==0x2440c86c26907e54
+}
+
+// Full visible water samples inside way 116660356, including the
+// shallows behind the projection at the right. © OpenStreetMap
+// contributors, ODbL 1.0. The projecting deck stays dry.
+priv fn mandalay_water(x:i32,y:i32)->bool {
+    if y<1087 || y>1108 || x<1455 || x>1490 {return false}
+    if y>=1101 {return x>=1463 && x<=1473}
+    let left=[1469i32,1464,1459,1457,1455,1455,1456,1457,1458,1459,1460,1461,1461,1462]
+    let right=[1482i32,1485,1487,1489,1477,1477,1477,1477,1476,1476,1475,1474,1474,1473]
+    let row=(y-1087).to_u64()
+    (x>=left[row] && x<=right[row]) || (y==1091 && x>=1481) ||
+        (y==1092 && x>=1482 && x<=1489) || (y==1093 && x>=1484 && x<=1486)
+}
+
+// Source axes are about 2.60 and 3.70 metres per sample. The nearly
+// straight front fans out from the ends of the narrow generator wall.
+// A much weaker curl must round the deck before reaching the inlet.
+priv fn mandalay_distance(x:f64,y:f64)->f64 {
+    let along=y-1108.5
+    let across=std.f64.max(0.0,std.f64.abs(x-1468.0)-4.6)
+    if x>1478.0 {
+        let a=x-1478.0
+        let b=y-1090.0
+        return 69.8+std.f64.sqrt(valley_road_dot(a,b,a,b))
+    }
+    let side=if x<1468.0 { -across} else {across}
+    std.f64.sqrt(valley_road_dot(side,along,side,along))
+}
+
+priv fn mandalay_front(age:i32)->f64 {
+    if age>=40200 {return 120.0}
+    // Long-wave speed falls from 4.25 to 2.45 m/s over the first
+    // 24 seconds, approximating the shallowing floor toward the sand.
+    let sec=age.to_f64()/1000.0
+    if age>=24000 {return std.f64.min(120.0,80.4+2.45*(sec-24.0))}
+    4.25*sec-0.0375*sec*sec
+}
+
+priv fn mandalay_band(d:f64,width:f64)->i32 {
+    std.num.clamp(((width-std.f64.abs(d))*256.0/width).to_i32(),0,256)
+}
+
+priv fn mandalay_surf(x:i32,y:i32,depth:f64,front:f64)->u32 {
+    let a=std.num.clamp((y-1086)*16,0,256)
+    let base=twilight(0x009dbc,0xb1f5ec,a.to_u32())
+    if front>=120.0 {return base}
+    let d=mandalay_distance(x.to_f64(),depth)
+    let behind=front-d
+    if behind< -9.0 || behind>14.0 {return base}
+    let breakage=std.num.clamp(((d-40.0)*6.5).to_i32(),0,256)
+    let reach=std.num.clamp(256-std.num.max(0,x-1478)*20,0,256)
+    let face=mandalay_band(behind+4.5,4.5)*reach/256
+    let crest=std.num.min(256,mandalay_band(behind,4.2)*(275+breakage/3)/256)
+    let trail=mandalay_band(behind-5.0,9.0)*breakage/256*(24+(x*31+y*53)%113)/144
+    let blue=twilight(0x003a71,base,face.to_u32())
+    twilight(0xffffff,blue,(std.num.max(crest,trail)*reach/256).to_u32())
+}
+
+// Resolve upper and lower halves separately as a crest crosses a row.
+// Each contribution passes through the shared character fitting pass.
+priv fn mandalay_pool(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,w:BeachDay,sky:SkyBands) {
+    let front=mandalay_front(w.age)
+    for y in std.num.max(1087,p.y/2)..=std.num.min(1108,(p.y+1663)/2) {
+        for x in std.num.max(1455,p.x/2)..=std.num.min(1490,(p.x+2559)/2) {
+            if !mandalay_water(x,y) {continue}
+            for j in 0i32..2 {
+                let c=mandalay_surf(x,y,y.to_f64()-0.25+0.5*j.to_f64(),front)
+                let ink=sun_pixel(c,0x091e31,sky)
+                for i in 0i32..2 {
+                    hotel_dot(mut pix,mut keys,mut tiles,2*x+i-p.x,2*y+j-p.y,ink,(w.light*15/16).to_u32())
+                }
+            }
+        }
+    }
+}
+
+priv fn mandalay_guest(i:i32,ms:i64,w:BeachDay)->MapPin {
+    let x=[1466i32,1471,1463,1475,1468,1461,1472,1465]
+    let y=[1092i32,1092,1094,1090,1096,1091,1090,1097]
+    let slot=i.to_u64()
+    let cycle=56200+auto_seed(w.seed.to_i64(),72581+i)%46000
+    let tick=((ms%cycle.to_i64()).to_i32()+w.seed)%cycle
+    let a=std.f64.TAU*tick.to_f64()/cycle.to_f64()
+    let u=x[slot].to_f64()+0.86*std.f64.cos(a)
+    let v=y[slot].to_f64()+0.54*std.f64.sin(a)
+    let behind=mandalay_front(w.age)-mandalay_distance(u,v)
+    let lift=mandalay_band(behind,4.6).to_f64()/256.0
+    let push=mandalay_band(behind-7.0,10.0).to_f64()/256.0
+    MapPin{x:u,y:v-0.29*lift-0.55*push}
+}
+
+// Scatter cap, arm and spray samples without leaving the water mask.
+priv fn mandalay_tap(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        x:f64,y:f64,color:u32,alpha:i32) {
+    if alpha<=0 {return}
+    let a=x.to_i32()
+    let b=y.to_i32()
+    let u=((x-a.to_f64())*256.0).to_i32()
+    let v=((y-b.to_f64())*256.0).to_i32()
+    for j in 0i32..2 {
+        for i in 0i32..2 {
+            if !mandalay_water((a+i)/2,(b+j)/2) {continue}
+            let weight=(if i==0 {256-u} else {u})*(if j==0 {256-v} else {v})
+            let dose=(weight*alpha+32768)/65536
+            if dose>0 {hotel_dot(mut pix,mut keys,mut tiles,a+i-p.x,b+j-p.y,color,dose.to_u32())}
+        }
+    }
+}
+
+priv fn mandalay_swimmers(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,w:BeachDay,ms:i64) {
+    let cap=[0xfa0063u32,0xff9d00,0x092198,0xd21b28,0xf25000,0x17253e,0xffcd16,0xc20a8a]
+    for i in 0i32..8 {
+        let gain=lamp_fade(w.guests-30*i,36)*w.light/256
+        if gain<=0 {break}
+        let q=mandalay_guest(i,ms,w)
+        let d=mandalay_front(w.age)-mandalay_distance(q.x,q.y)
+        let wake=mandalay_band(d-1.0,7.0)
+        let arm=std.f64.sin(((ms%3200).to_i32()+i*610).to_f64()*std.f64.PI/1600.0)
+        let x=2.0*q.x+0.5
+        let y=2.0*q.y+0.5
+        for a in [ -1.0f64,1.0] {
+            mandalay_tap(mut pix,mut keys,mut tiles,p,x+a*2.4,y+1.3,0xffffff,gain*wake/256)
+            mandalay_tap(mut pix,mut keys,mut tiles,p,x+a*1.9,y+a*arm,0xffefb3,gain)
+        }
+        for u in [ -1.18f64, -0.59,0.0,0.59,1.18] {
+            mandalay_tap(mut pix,mut keys,mut tiles,p,x+u,y+0.85,0x063351,gain)
+            for v in [ -1.33f64, -0.75, -0.17,0.41] {
+                mandalay_tap(mut pix,mut keys,mut tiles,p,x+u,y+v,cap[i.to_u64()],gain)
+            }
+        }
+    }
+}
+
+priv fn mandalay_shades(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        t:VegasTime,w:BeachDay,sky:Conditions) {
+    // Approximate groups of red shades on the sand, NAIP May 2024.
+    let shift=solar_shift(t,2.2)
+    let cloud=if sky.interpolated {sky.cover} else {sky.clouds*256}
+    let sun=roof_curve(t.sun_up.to_f64()/260000.0)
+    let shade=(w.light.to_f64()*sun).to_i32()*std.num.clamp(2048-cloud,0,2048)/4096
+    let dx=std.f64.round(2.0*shift.x).to_i32()
+    let dy=std.f64.round(2.0*shift.y).to_i32()
+    for (a,b) in [(1453i32,1089i32),(1456,1088),(1460,1086),(1464,1085),
+            (1467,1085),(1471,1084),(1474,1084),(1477,1084),(1480,1084),(1485,1086),(1488,1088)] {
+        let x=2*a-p.x
+        let y=2*b-p.y
+        for i in -1i32..=2 {
+            let u=2*a+i+dx
+            let v=2*b+dy
+            if shade>0 && u>=2900 && u<2988 && v>=2158 && v<2222 && !mandalay_water(u/2,v/2) {
+                hotel_dot(mut pix,mut keys,mut tiles,u-p.x,v-p.y,0x392617,shade.to_u32())
+            }
+            // Sun loungers at the lower edge of each shade.
+            if !mandalay_water((2*a+i)/2,b+1) {
+                hotel_dot(mut pix,mut keys,mut tiles,x+i,y+2,0xffe6ac,w.light.to_u32())
+            }
+            for j in -2i32..=1 {
+                let hue=if j<0 {0xfc0628u32} else {0xd70521}
+                hotel_dot(mut pix,mut keys,mut tiles,x+i,y+j,hue,w.light.to_u32())
+            }
+        }
+    }
+}
+
+fn mandalay_view(dark:[u32],p:Pan,t:VegasTime,clock:DistrictClock)->BeachDay {
+    if !p.extended || p.x<341 || p.x>2987 || p.y<495 || p.y>2221 {return BeachDay{}}
+    let w=mandalay_day(t,clock.now,clock.sky)
+    if w.light<=0 || !mandalay_registered(dark) {return BeachDay{}}
+    w
+}
+
+fn mandalay_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,t:VegasTime,clock:DistrictClock,w:BeachDay) {
+    if pix.len()!=2560*1664 || keys.len()<512*238 || w.light<=0 {return}
+    mandalay_pool(mut pix,mut keys,mut tiles,p,w,sky_bands(conditions_light(t,clock.sky)))
+    mandalay_shades(mut pix,mut keys,mut tiles,p,t,w,clock.sky)
+    mandalay_swimmers(mut pix,mut keys,mut tiles,p,w,clock.now)
+}

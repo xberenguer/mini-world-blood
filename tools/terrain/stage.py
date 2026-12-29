@@ -342,7 +342,7 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
                     "Private roads are shown for context only.<br>Regional elevation from USGS 3DEP.")
             if infill:
                 page = page.replace(STREETS_MARKER, STREETS_MARKER + " " + INFILL_MARKER)
-                page = page.replace("view.js?v=20261229a", "view.js?v=20261229c")
+                page = page.replace("view.js?v=20261229a", "view.js?v=20261229h")
                 page = page.replace("Regional elevation from USGS 3DEP.",
                     "Eastern buildings checked against USDA NAIP 2024.<br>Regional elevation from USGS 3DEP.")
             if homes:
