@@ -44,6 +44,28 @@ corridor for 432.981 km. The [solar calculation](MOJAVESUN.md) uses grid
 convergence in this region. Daylight in one part of the map can differ
 from another. Both city and global calculations use the same ephemeris.
 
+## Connect the valleys, passes and roads between the two cities
+
+The long-term goal is a continuous landscape where a traveler can leave
+I-15, cross another valley and reach the same city. Track terrain, road
+connectivity and drivable simulation separately. The existing
+[Flamingo to City Hall drive](DRIVE.md) covers 427.324 km. Its measured
+carriageway, lane profile and dated closures remain the reference drive.
+
+| Step | Work | How to tell it works |
+| --- | --- | --- |
+| 1. Widen the terrain | Use the [regional survey](MOJAVEPACK.md) as a fixed 384 × 320 km frame. Extend 50 m relief across its entire footprint. Keep the 8 m drive survey at close range. | Compare heights, shadows, ridges and washes far from I-15. Test old and new survey files, tile joins, dawn, dusk and a pan back to the same place. |
+| 2. Join the roads | Connect primary highways, secondary roads and mapped ramps from the three counties. Preserve real endpoints, grade separations and breaks in coverage. | Count disconnected sections. A line crossing another on screen cannot create a junction by itself. |
+| 3. Demonstrate alternatives | Trace distinct connected itineraries through verified junctions. Allow selecting a road and following its distance in either direction. | Recompute the chain and length. Inspect the overlaps and actual changes of highway. Reject disconnected stops. Describe these as map traces while directions and turns are unknown. |
+| 4. Make each route drivable | Verify each carriageway, ramp, crossing level, permitted turns, closure period and road profile. Add detailed ground strips around accepted roads. | Run the same vehicle continuously from an origin to a destination, in each supported direction. Check merges, waits, time jumps, replay, return trips and road closures. |
+| 5. Fill out the region | Work outwards to local connectors, town streets and trailheads. Add drainage, rock, vegetation, land use, buildings, night lights and activity from dated evidence. | Check coverage by area and connected road length. Compare the same camera across seasons and weather. Retest Linux, macOS and the browser as each layer lands. |
+
+Use one clock and geographic reference across the region. Load detail
+near the camera, keep the existing offline view working and preserve
+manual navigation. The [regional itinerary](MOJAVEROAD.md) and a simulated
+car have different starting points. A highway line alone cannot establish
+whether a turn is possible, a road is open or a street is safe to travel.
+
 ## Rebuild the coarse global survey
 
 Put the 15 files named in [the input manifest](../../tools/earth_inputs.txt)
