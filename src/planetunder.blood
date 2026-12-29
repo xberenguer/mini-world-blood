@@ -1,0 +1,161 @@
+namespace projector
+
+// At LA altitudes the 200 m Mojave survey and the arcminute satellite
+// layer are visible only outside the city and in its soft boundary.
+// Every point in a planar screen rectangle lies inside the convex hull
+// of its four corners, including the corners the screen crops off.
+@inline
+fn planet_covered(v:LaView,x:i32,y:i32,margin:f64)->bool {
+    let a=la_ground(v,x.to_f64(),y.to_f64())
+    let b=la_ground(v,x.to_f64()+32.0,y.to_f64()+32.0)
+    let c=la_ground(v,x.to_f64(),y.to_f64()+32.0)
+    let d=la_ground(v,x.to_f64()+32.0,y.to_f64())
+    std.f64.min(std.f64.min(b.y-LA_SOUTH,LA_NORTH-a.y),
+        std.f64.min(c.x-LA_WEST,LA_EAST-d.x))>=margin
+}
+
+@inline
+priv fn planet_distant(samples:[u32],x:u64,y:u64)->u32 {
+    let a=std.num.min(1u64,x/4)
+    let b=std.num.min(1u64,y/4)
+    let off=a+b*3
+    let w=((x-4*a)*64).to_u32()
+    twilight(twilight(samples[off+4],samples[off+3],w),
+        twilight(samples[off+1],samples[off],w),((y-4*b)*64).to_u32())
+}
+
+@inline
+priv fn planet_stretch(mut out:[u32],at:u64,samples:[u32]) {
+    let prev=[0u32;32]
+    let next=[0u32;32]
+    for j in 0u64..9 {
+        for k in 0u64..8 {
+            let a=samples[9*j+k]
+            let b=samples[9*j+k+1]
+            next[4*k]=a
+            next[4*k+1]=twilight(b,a,64)
+            next[4*k+2]=twilight(b,a,128)
+            next[4*k+3]=twilight(b,a,192)
+        }
+        if j>0 {
+            let index=at+(j-1)*5120
+            for part in 0u64..8 {
+                let x=part*4
+                let a=std.simd.u32x4.load_slice(prev,x)
+                let b=std.simd.u32x4.load_slice(next,x)
+                std.simd.u32x4.store_slice(a,mut out,index+x)
+                std.simd.u32x4.store_slice(la_four(b,a,64),mut out,index+1280+x)
+                std.simd.u32x4.store_slice(la_four(b,a,128),mut out,index+2560+x)
+                std.simd.u32x4.store_slice(la_four(b,a,192),mut out,index+3840+x)
+            }
+        }
+        prev=next
+    }
+}
+
+// Both meshes share endpoints. There is no separate tile publication,
+// and the sky, the relief and the city all use the exact same clock.
+fn planet_la_under(mut out:[u32],mut c:Corridor,chart:[u8],regional:[u8],q:EarthView,v:LaView) {
+    let lens=earth_lens(q)
+    let axes=planet_axes(q.alt)
+    let phase=mojave_phase(q.ms)
+    let air=roof_curve(q.alt/2200000.0)
+    corridor_mesh(mut c,q)
+    let gain=1.0-roof_curve((q.alt-195000.0)/1045000.0)
+    let margin=planet_margin(v.zoom,true)+0.01
+    let flat=q.alt<=PLANET_LEVEL
+    let land=c.data.len()==CORRIDOR_LENGTH
+    if land {
+        corridor_time(mut c,q.ms)
+        c.feather=70.0+465.0*roof_curve((q.alt-40000.0)/480000.0)
+        c.exposure=corridor_exposure(q.alt,c.solar[13*31+15].up)
+    }
+    let prev=[MapPin{};41]
+    let next=[MapPin{};41]
+    let sky=[0u32;9]
+    // Adjacent cells share two corners and the intervening edge.
+    // Tag three rolling rows explicitly because hidden cells skip work.
+    let edges=[0u32;243]
+    let present=[0i32;243]
+    let samples=[0u32;81]
+    for j in 0i32..27 {
+        for k in 0i32..41 {next[k.to_u64()]=c.mesh[(41*j+k).to_u64()]}
+        if j!=0 {
+            let y=(j-1)*32
+            for k in 0u64..40 {
+                let x=k.to_i32()*32
+                if flat && planet_covered(v,x,y,margin) {continue}
+                if !flat && planet_basin_opaque(q,v,prev[k],prev[k+1],next[k],next[k+1]) {continue}
+                let have=land && corridor_cell(prev[k],prev[k+1],next[k],next[k+1])
+                let clear=have && gain==1.0
+                if clear {
+                    for p in [prev[k],prev[k+1],next[k],next[k+1]] {
+                        if p.x<c.feather || p.x>1919.0-c.feather ||
+                            p.y<c.feather || p.y>1599.0-c.feather {clear=false}
+                    }
+                }
+                if !clear {
+                    for jj in 0i32..3 {
+                        for ii in 0i32..3 {
+                            let line=(j-1)*2+jj
+                            let slot=(line%3).to_u64()*81+2*k+ii.to_u64()
+                            if present[slot]!=line+1 {
+                                edges[slot]=planet_sample(chart,regional,lens,axes,phase,air,x+16*ii,y+16*jj)
+                                present[slot]=line+1
+                            }
+                            sky[(jj*3+ii).to_u64()]=edges[slot]
+                        }
+                    }
+                }
+                for jj in 0u64..9 {
+                    let a=corridor_mix(prev[k],next[k],jj.to_f64()/8.0)
+                    let b=corridor_mix(prev[k+1],next[k+1],jj.to_f64()/8.0)
+                    for ii in 0u64..9 {
+                        let base=if clear {0u32} else {planet_distant(sky,ii,jj)}
+                        let pin=corridor_mix(a,b,ii.to_f64()/8.0)
+                        samples[jj*9+ii]=if have {corridor_lookup(mut c,pin,base,gain)} else {base}
+                    }
+                }
+                planet_stretch(mut out,(y*1280+x).to_u64(),samples)
+            }
+        }
+        prev=next
+    }
+}
+
+test "LA underlay never skips a visible planar survey boundary" {
+    for zoom in [0.029f64,0.04,0.063,0.125,0.52,1.0] {
+        let margin=planet_margin(zoom,true)
+        for p in [LaView{zoom:zoom},LaView{zoom:zoom,east: -62100.0,north: -50000.0}] {
+            for j in 0i32..26 {
+                for i in 0i32..40 {
+                    if !planet_covered(p,i*32,j*32,margin) {continue}
+                    for y in [0.0f64,16.0,32.0] {
+                        for x in [0.0f64,16.0,32.0] {
+                            let t=la_ground(p,(i*32).to_f64()+x,(j*32).to_f64()+y)
+                            assert planet_inset(t.x,t.y,true)>=margin
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "LA underlay vector blend preserves every scalar sky sample" {
+    let grid=[0u32;81]
+    for i in 0u64..81 {grid[i]=((i*792391+i*i*10197)&0xffffff).to_u32()}
+    let out=Vec.filled(1280*32,0xfeedbeefu32)
+    planet_stretch(mut out,73,grid)
+    for y in 0u64..32 {
+        let row=y*1280+73
+        assert out[row-1]==0xfeedbeef && out[row+32]==0xfeedbeef
+        for x in 0u64..32 {
+            let i=(y/4)*9+x/4
+            let k=(x%4*64).to_u32()
+            let a=twilight(grid[i+1],grid[i],k)
+            let b=twilight(grid[i+10],grid[i+9],k)
+            assert out[row+x]==twilight(b,a,(y%4*64).to_u32())
+        }
+    }
+}

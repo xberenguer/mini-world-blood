@@ -7,11 +7,68 @@ const PLANET_LA_LIMIT:f64=229000.0
 
 fn planet_basin_pin(q:EarthView,lens:EarthLens,axes:PlanetAxes,center:MapPin,
         v:LaView,x:i32,y:i32)->MapPin {
-    let p=corridor_pin(q,lens,axes,center,x,y)
+    planet_basin_project(corridor_pin(q,lens,axes,center,x,y),v)
+}
+
+@inline
+priv fn planet_basin_project(p:MapPin,v:LaView)->MapPin {
     if p.x== -4096.0 {return MapPin{x: -4096.0,y: -4096.0}}
     let e=320100.0+200.0*p.x-LA_ORIGIN_E.to_f64()
     let n=4031900.0-200.0*p.y-LA_ORIGIN_N.to_f64()
     la_xy(v,e,n,0.0)
+}
+
+// A cell is a bilinear combination of its four knots. la_ground is
+// affine, so a shared exterior half-plane excludes the entire cell.
+// Zero means inside every boundary, including the full feather width.
+// Leave a guard on each test to keep boundary rounding in the old path.
+@inline
+priv fn planet_basin_flags(v:LaView,p:MapPin,width:f64)->u32 {
+    let g=la_ground(v,p.x,p.y)
+    if p.x>0.000001 && p.y>0.000001 && p.x<1278.999999 && p.y<830.999999 &&
+            planet_inset(g.x,g.y,true)>width+0.01 {return 0}
+    let bits=256u32
+    if p.x< -0.000001 {bits=bits|1}
+    if p.x>1279.000001 {bits=bits|2}
+    if p.y< -0.000001 {bits=bits|4}
+    if p.y>831.000001 {bits=bits|8}
+    if g.x<LA_WEST-0.01 {bits=bits|16}
+    if g.x>LA_EAST+0.01 {bits=bits|32}
+    if g.y<LA_SOUTH-0.01 {bits=bits|64}
+    if g.y>LA_NORTH+0.01 {bits=bits|128}
+    bits
+}
+
+// Optional guard for the underlay. Supply the exact four 32-sample
+// corridor knots of this wash, and use only when it will be painted.
+// A partial live fade still needs its backdrop, even on dry land.
+fn planet_basin_opaque(q:EarthView,v:LaView,nw:MapPin,ne:MapPin,sw:MapPin,se:MapPin)->bool {
+    if q.alt<=PLANET_LEVEL || planet_fade(PLANET_NEAR/q.alt,true)<1.0 ||
+        !corridor_cell(nw,ne,sw,se) {return false}
+    let width=planet_margin(v.zoom,true)
+    for p in [nw,ne,sw,se] {
+        if planet_basin_flags(v,planet_basin_project(p,v),width)!=0 {return false}
+    }
+    true
+}
+
+// -1 copies the unchanged backdrop, 1 is a constant live weight,
+// 0 must be resolved at the next finer scale.
+@inline
+priv fn planet_basin_class(a:u32,b:u32,c:u32,d:u32)->i32 {
+    if (a|b|c|d)==0 {return 1}
+    if (a&b&c&d&255)!=0 {return -1}
+    0
+}
+
+@inline(always)
+priv fn planet_basin_texel(src:[u32],p:MapPin)->u32 {
+    let x=p.x.to_u64()
+    let y=p.y.to_u64()
+    let i=1280*y+x
+    let u=((p.x-x.to_f64())*256.0).to_u32()
+    let w=((p.y-y.to_f64())*256.0).to_u32()
+    corridor_texel(src[i],src[i+1],src[i+1280],src[i+1281],u,w)
 }
 
 @inline
@@ -20,43 +77,86 @@ priv fn planet_basin_sample(src:[u32],fill:u32,v:LaView,at:MapPin,fade:f64,width
     let pos=la_ground(v,at.x,at.y)
     let edge=planet_inset(pos.x,pos.y,true)
     if edge<=0.0 {return fill}
-    let i=1280*at.y.to_u64()+at.x.to_u64()
-    let u=((at.x-at.x.to_u64().to_f64())*256.0).to_u32()
-    let w=((at.y-at.y.to_u64().to_f64())*256.0).to_u32()
-    let color=twilight(twilight(src[i+1281],src[i+1280],u),twilight(src[i+1],src[i],u),w)
-    earth_tint(fill,color,fade*roof_curve(edge/width))
+    let mix=(fade*roof_curve(edge/width)*256.0+0.5).to_u32()
+    if mix==0 {return fill&0xffffff}
+    twilight(planet_basin_texel(src,at),fill,mix)
+}
+
+priv fn planet_basin_span(mut out:[u32],src:[u32],under:[u32],at:u64,
+        v:LaView,a:MapPin,b:MapPin,cell:i32,fade:f64,width:f64,mix:u32) {
+    let mode=cell
+    if mode==0 {
+        let left=planet_basin_flags(v,a,width)
+        let right=planet_basin_flags(v,b,width)
+        mode=planet_basin_class(left,right,left,right)
+    }
+    if mode<0 {
+        copy_pixels(mut out,at,under,at,32)
+    } else if mode>0 && mix==0 {
+        for x in 0u64..32 {out[at+x]=under[at+x]&0xffffff}
+    } else if mode>0 && mix==256 {
+        for x in 0u64..32 {
+            let p=corridor_mix(a,b,x.to_f64()/32.0)
+            out[at+x]=planet_basin_texel(src,p)
+        }
+    } else if mode>0 {
+        for x in 0u64..32 {
+            let p=corridor_mix(a,b,x.to_f64()/32.0)
+            out[at+x]=twilight(planet_basin_texel(src,p),under[at+x],mix)
+        }
+    } else {
+        for x in 0u64..32 {
+            let p=corridor_mix(a,b,x.to_f64()/32.0)
+            out[at+x]=planet_basin_sample(src,under[at+x],v,p,fade,width)
+        }
+    }
 }
 
 fn planet_basin_wash(mut out:[u32],src:[u32],under:[u32],q:EarthView,v:LaView) {
+    planet_basin_mesh(mut out,src,under,q,v,[])
+}
+
+// Optional exact corridor_pin coordinates for this pose, including
+// the outer knots at x=1280 and y=832. On a 16-sample mesh take only
+// the coincident even knots. Never resample or interpolate the controls.
+fn planet_basin_mesh(mut out:[u32],src:[u32],under:[u32],q:EarthView,v:LaView,pins:[MapPin]) {
+    let step=if pins.len()==81*53 {2u64} else if pins.len()==41*27 {1} else {0}
+    let stride=40*step+1
     let lens=earth_lens(q)
     let axes=planet_axes(q.alt)
-    let center=planet_utm(q)
+    let center=if step==0 {planet_utm(q)} else {MapPin{}}
     let fade=planet_fade(PLANET_NEAR/q.alt,true)
+    let mix=(fade*256.0+0.5).to_u32()
     let width=planet_margin(v.zoom,true)
     let prev=[MapPin{};41]
     let next=[MapPin{};41]
-    for j in 0i32..27 {
-        for k in 0i32..41 {
-            next[k.to_u64()]=planet_basin_pin(q,lens,axes,center,v,k*32,j*32)
+    let upper=[0u32;41]
+    let lower=[0u32;41]
+    let mode=[0i32;40]
+    for j in 0u64..27 {
+        for k in 0u64..41 {
+            next[k]=if step==0 {planet_basin_pin(q,lens,axes,center,v,k.to_i32()*32,j.to_i32()*32)}
+                else {planet_basin_project(pins[step*(j*stride+k)],v)}
+            lower[k]=planet_basin_flags(v,next[k],width)
         }
         if j>0 {
-            for y in 0i32..32 {
-                let row=((j-1)*32+y).to_u64()*1280
+            for k in 0u64..40 {
+                mode[k]=if corridor_cell(prev[k],prev[k+1],next[k],next[k+1]) {
+                    planet_basin_class(upper[k],upper[k+1],lower[k],lower[k+1])
+                } else { -1}
+            }
+            for y in 0u64..32 {
+                let row=((j-1)*32+y)*1280
                 let f=y.to_f64()/32.0
                 let a=corridor_mix(prev[0],next[0],f)
-                for k in 1u64..41 {
-                    let b=corridor_mix(prev[k],next[k],f)
-                    let at=row+32*(k-1)
-                    if corridor_cell(prev[k-1],prev[k],next[k-1],next[k]) {
-                        for x in 0u64..32 {
-                            let tap=corridor_mix(a,b,x.to_f64()/32.0)
-                            out[at+x]=planet_basin_sample(src,under[at+x],v,tap,fade,width)
-                        }
-                    } else {copy_pixels(mut out,at,under,at,32)}
+                for k in 0u64..40 {
+                    let b=corridor_mix(prev[k+1],next[k+1],f)
+                    planet_basin_span(mut out,src,under,row+32*k,v,a,b,mode[k],fade,width,mix)
                     a=b
                 }
             }
         }
+        upper=lower
         prev=next
     }
 }

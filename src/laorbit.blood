@@ -1,0 +1,230 @@
+namespace projector
+
+// The LAG1 overview has 1000 x 750 observations at 128 m. One orbital
+// site covers two by two of them. Store measured material, terrain
+// derivatives and land-only night colour independently of the clock.
+// The high bytes carry vegetation half-votes, water and built area
+// respectively, all counted on the original 8 x 8 grid of 32 m sites.
+@derive(Copy)
+struct LaOrbitSite {
+    land:u32=0,water:u32=0,night:u32=0,east:i16=0,north:i16=0
+}
+
+struct LaOrbit {
+    sites:Vec<LaOrbitSite>=Vec.filled(0,LaOrbitSite{})
+    ink:Vec<u32>=Vec.filled(0,0u32)
+    slot:i64= -1
+}
+
+struct LaOrbitSum {
+    land:u64=0,water:u64=0,night:u64=0
+    green:u32=0,wet:u32=0,built:u32=0
+}
+
+// Four little-endian height/class words. Class eight is water in LAG1.
+// Fold each four-bit difference onto bit 12 of its own 16-bit lane.
+@inline
+priv fn la_orbit_dry(words:u64)->u32 {
+    let a=words^0x8000800080008000u64
+    let b=a|(a>>1)
+    std.u64.popcount((b|(b>>2))&0x1000100010001000u64).to_u32()
+}
+
+@inline
+priv fn la_orbit_accumulate(mut sum:LaOrbitSum,data:[u8],kind:u32,rgb:u32,
+        u:f64,v:f64,count:u32) {
+    if kind==8 {
+        sum.water+=wide(rgb)*count.to_u64()
+        sum.wet+=count
+        return
+    }
+    if kind<=4 {sum.green+=if kind==1 {count} else {2*count}}
+    if kind==5 {sum.built+=count}
+    // The distant response is constant below zoom 0.035.
+    let dark=la_basin_dark(rgb,kind,la_area_glow(data,u,v),0.019)
+    sum.land+=wide(rgb)*count.to_u64()
+    sum.night+=wide(dark)*count.to_u64()
+}
+
+priv fn la_orbit_block(mut sum:LaOrbitSum,data:[u8],x:u64,y:u64)->i32 {
+    let grid=la_grid(true)
+    let p=2*(y*grid.width+x)
+    let word=la_half(data,grid.start+p)
+    let fine=la_grid(false)
+    let i=8*(y*fine.width+x)
+    let row=2*fine.width
+    let dry=0u32
+    for j in 0u64..4 {
+        dry+=la_orbit_dry(std.bytes.load_u64_le(data,fine.start+i+j*row))
+    }
+    let u=x.to_f64()*128.0
+    let v=y.to_f64()*128.0
+    if dry==0 || dry==16 {
+        let rgb=la_rgb565(la_half(data,grid.colors+p))
+        la_orbit_accumulate(mut sum,data,word>>12,rgb,u+64.0,v+64.0,16)
+    } else {
+        // Only mixed coast cells need the sixteen separate materials.
+        // A light measured over the harbour can illuminate land alone.
+        for j in 0u64..4 {
+            for k in 0u64..4 {
+                let t=i+j*row+k*2
+                let kind=la_half(data,fine.start+t)>>12
+                let rgb=la_rgb565(la_half(data,fine.colors+t))
+                la_orbit_accumulate(mut sum,data,kind,rgb,
+                    u+16.0+32.0*k.to_f64(),v+16.0+32.0*j.to_f64(),1)
+            }
+        }
+    }
+    (word&4095).to_i32()
+}
+
+@inline
+priv fn la_orbit_mean(c:u64,count:u32)->u32 {
+    if count==0 {return 0}
+    let n=count.to_u64()
+    let a=c+(n/2)*0x100010001u64
+    (((a&65535)/n)|((((a>>16)&65535)/n)<<16)|(((a>>32)/n)<<8)).to_u32()
+}
+
+priv fn la_orbit_site(data:[u8],x:u64,y:u64)->LaOrbitSite {
+    let s=LaOrbitSum{}
+    let a=la_orbit_block(mut s,data,2*x,2*y)
+    let b=la_orbit_block(mut s,data,2*x+1,2*y)
+    let c=la_orbit_block(mut s,data,2*x,2*y+1)
+    let d=la_orbit_block(mut s,data,2*x+1,2*y+1)
+    LaOrbitSite{land:la_orbit_mean(s.land,64-s.wet)|(s.green<<24),
+        water:la_orbit_mean(s.water,s.wet)|(s.wet<<24),
+        night:la_orbit_mean(s.night,64-s.wet)|(s.built<<24),
+        east:(b-a+d-c).to_i16(),north:(a-c+b-d).to_i16()}
+}
+
+// The low levels are 500 x 375 at 256 m through 8 x 6 at 16384 m.
+// Round each extent up independently. Keep the last partial row/column.
+@derive(Copy)
+struct LaOrbitGrid {base:u64=0,w:u64=500,h:u64=375,step:u64=256}
+
+priv fn la_orbit_next(g:LaOrbitGrid)->LaOrbitGrid {
+    LaOrbitGrid{base:g.base+g.w*g.h,w:(g.w+1)/2,h:(g.h+1)/2,step:g.step*2}
+}
+
+fn la_orbit_load(data:[u8])->LaOrbit {
+    if data.len()!=LA_BASIN_BYTES {return LaOrbit{}}
+    let g=LaOrbitGrid{}
+    let sites=Vec.filled(g.w*g.h,LaOrbitSite{})
+    for y in 0u64..g.h {
+        for x in 0u64..g.w {sites[y*g.w+x]=la_orbit_site(data,x,y)}
+    }
+    while g.step<16384 {g=la_orbit_next(g)}
+    LaOrbit{sites:move sites,ink:Vec.filled(g.base+g.w*g.h,0u32)}
+}
+
+// Match the basin's night response, seasonal observations, UTM slope
+// lighting and Pacific twilight. A sea footprint receives no street light,
+// vegetation or slope contrast, even at a luminous port.
+@inline
+priv fn la_orbit_color(s:LaOrbitSite,obs:MojaveSample,sun:MojaveSun)->u32 {
+    let wet=s.water>>24
+    let dry=64-wet
+    let dark=twilight(0x030911,s.night&0xffffff,wet*4)
+    if sun.up<= -0.2079116908177593 {return dark}
+    let gain=0.77+0.32*std.f64.clamp(sun.up*1.65,0.0,1.0)
+    let water=brighten(s.water&0xffffff,(256.0*gain).to_u32())
+    let day=water
+    if dry>0 {
+        let base=s.land&0xffffff
+        let body=la_season_ink(base,5,obs)
+        let green=s.land>>24
+        if green>0 {
+            body=twilight(la_season_ink(base,2,obs),body,(green*128+dry/2)/dry)
+        }
+        let diffuse=mojave_incidence(sun,s.east.to_i32().to_f64()/256.0,s.north.to_i32().to_f64()/256.0)
+        let factor=0.85-0.55*(s.night>>24).to_f64()/dry.to_f64()
+        let slope=std.f64.clamp((diffuse-sun.up)*factor, -0.54,0.43)
+        let lit=brighten(body,(256.0*(gain+slope*roof_curve(sun.up/0.26))).to_u32())
+        day=twilight(water,lit,wet*4)
+    }
+    if sun.up>=0.30901699437494745 {return day}
+    let level=roof_curve((std.f64.asin(sun.up)/EARTH_RAD+12.0)/30.0)
+    sun_pixel(day,dark,sky_bands(std.f64.round(65536.0*level).to_i32()))
+}
+
+// Weight the shorter child by its actual area at the east and south
+// limits. No added strip of repeated data at the odd mip extents.
+@inline
+priv fn la_orbit_pair(left:u64,step:u64)->u32 {
+    if left<=step {return 0}
+    if left>=2*step {return 128}
+    (((left-step)*256+left/2)/left).to_u32()
+}
+
+@inline
+priv fn la_orbit_mix(a:u32,b:u32,c:u32,d:u32,u:u32,v:u32)->u32 {
+    earth_bilinear(earth_bilinear(a,b,u),earth_bilinear(c,d,u),v)
+}
+
+// One rounding for the common four equal areas. Keep the water lane
+// separate from RGB even when reducing bright harbour lights.
+@inline
+priv fn la_orbit_lanes(c:u32)->u64 {
+    wide(c)|((c>>24).to_u64()<<48)
+}
+
+priv fn la_orbit_reduce(mut ink:[u32],g:LaOrbitGrid) {
+    let next=la_orbit_next(g)
+    for y in 0u64..next.h {
+        let top=g.base+2*y*g.w
+        let low=if 2*y+1<g.h {top+g.w} else {top}
+        let down=la_orbit_pair(96000-y*next.step,g.step)
+        let row=next.base+y*next.w
+        for x in 0u64..next.w {
+            let a=2*x
+            let b=std.num.min(a+1,g.w-1)
+            let right=la_orbit_pair(128000-x*next.step,g.step)
+            if right==128 && down==128 {
+                let lanes=la_orbit_lanes(ink[top+a])+la_orbit_lanes(ink[top+b])+
+                    la_orbit_lanes(ink[low+a])+la_orbit_lanes(ink[low+b])
+                let mean=(lanes+0x0002000200020002u64)>>2
+                ink[row+x]=region_rgb(mean)|((mean>>48).to_u32()<<24)
+            } else {
+                ink[row+x]=la_orbit_mix(ink[top+a],ink[top+b],ink[low+a],ink[low+b],right,down)
+            }
+        }
+    }
+}
+
+// The projected image moves, the observation grid does not. Relight at
+// the same cadence as the atlas base. Interpolate the UTM sun across LA
+// so panning never moves the terminator or recolours a mountain.
+priv fn la_orbit_time(mut o:LaOrbit,data:[u8],ms:i64) {
+    let slot=ms/10000
+    if slot==o.slot || o.sites.len()==0 || data.len()!=LA_BASIN_BYTES {return}
+    let stamp=slot*10000
+    let sky=mojave_sky(stamp)
+    let phase=mojave_phase(stamp)
+    let nw=mojave_sun(sky,320000,3808000)
+    let ne=mojave_sun(sky,448000,3808000)
+    let sw=mojave_sun(sky,320000,3712000)
+    let se=mojave_sun(sky,448000,3712000)
+    let g=LaOrbitGrid{}
+    for y in 0u64..g.h {
+        let f=(y.to_f64()+0.5)/375.0
+        let a=mojave_sun_mix(nw,sw,f)
+        let b=mojave_sun_mix(ne,se,f)
+        let row=y*g.w
+        let start=LA_BASIN_SEASONS+24*640*((256*y+128)/200)
+        for x in 0u64..g.w {
+            let sun=mojave_sun_mix(a,b,(x.to_f64()+0.5)/500.0)
+            let s=o.sites[row+x]
+            let obs=MojaveSample{}
+            if sun.up> -0.2079116908177593 && (s.water>>24)!=64 {
+                obs=mojave_sample(data,start+24*((256*x+128)/200),phase)
+            }
+            o.ink[row+x]=la_orbit_color(s,obs,sun)|(s.water&0xff000000)
+        }
+    }
+    while g.step<16384 {
+        la_orbit_reduce(mut o.ink,g)
+        g=la_orbit_next(g)
+    }
+    o.slot=slot
+}

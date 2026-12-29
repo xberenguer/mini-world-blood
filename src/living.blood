@@ -92,7 +92,7 @@ fn view_coaches(mut coachview:CoachView,now:i64,phase:i64,t:VegasTime,rtc:Timeta
     let size=if n>0 {reconcile(mut fleet,original,estimates,n)} else {original}
     let _=glide_coaches(mut coachview,mut fleet,size,phase)
 }
-fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool,margin_day:[u32],margin_night:[u32],move map:South)->i32 needs {Weather,Routes,Back,Monitor,Plate,Edge,Diary,Gst,std.sys.Stdio,std.sys.Fs,std.sys.Env} {
+fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool,margin_day:[u32],margin_night:[u32],move map:South)->i32 needs {std.tasks.Tasks,Weather,Routes,Back,Monitor,Plate,Edge,Diary,Gst,std.sys.Stdio,std.sys.Fs,std.sys.Env} {
     let rtc=rtc_load()
     let fd=lock_state()
     if fd== -2 {std.sys.Stdio.eprintln("City already has an active writer");return 2}
@@ -215,6 +215,18 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     let saving=fd>=0 && ready
     // Validate once after the first picture, outside the gesture path.
     if ready && city.pan.mountains && region_ready(city.lens.overview) {let _=atlas_load(mut atlas)}
+    // The immutable survey is shared, never copied across the render boundary.
+    let survey=move atlas.map
+    atlas.map=la_empty_survey()
+    let parallel=std.tasks.Tasks.width()>2
+    let threaded=std.tasks.Tasks.width()>1 && survey.basin.len()==LA_BASIN_BYTES
+    let orders=std.sync.Channel<LaOrder>.new(1)
+    let edges=std.sync.Channel<LaOrder>.new(1)
+    let results=std.sync.Channel<LaSheet>.new(4)
+    let status=0i32
+    scope {
+        let job=fork {if threaded {la_worker(survey,orders,results)}}
+        let guard=fork {if parallel && threaded {la_worker(survey,edges,results)}}
     while Back.visible(window)!=0 && Back.valid(monitor)!=0 {
         let _=Back.pump(0,1)
         let counter=Back.frame(clock)
@@ -324,8 +336,8 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
             } else {
                 atlas.was_map=false
                 if box.near {window_observations(mut city,day,night,margin_day,margin_night,rtc,real,effective,live)}
-                if atlas_frame(mut atlas,city.now,city.phase,monotonic,box,city.lens.field) {
-                    if deliver_picture(mut gpu,mut buffers,picture,builder,atlas.scene.pixels,atlas.scene.keys)==0 {return 1}
+                if atlas_frame(mut atlas,survey,orders,edges,results,threaded,parallel,city.now,city.phase,monotonic,box,city.lens.field) {
+                    if deliver_picture(mut gpu,mut buffers,picture,builder,atlas.scene.pixels,atlas.scene.keys)==0 {status=1;break}
                 }
                 continue
             }
@@ -348,8 +360,8 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         // are relative to its own previous frame, so invalidate every
         // slot and the compositor damage region on this first return.
         if resume {
-            if deliver_picture(mut gpu,mut buffers,picture,builder,city.pixels,[])==0 {return 1}
-        } else if city.damage!=0 && deliver_picture(mut gpu,mut buffers,picture,builder,city.pixels,city.keys)==0 {return 1}
+            if deliver_picture(mut gpu,mut buffers,picture,builder,city.pixels,[])==0 {status=1;break}
+        } else if city.damage!=0 && deliver_picture(mut gpu,mut buffers,picture,builder,city.pixels,city.keys)==0 {status=1;break}
         if was_gl && gpu.b==0 {std.sys.Stdio.eprintln("Continuing with memory textures")}
         // Update at most once per two-minute slot or after a finished
         // gesture. Keep FS work out of the interaction and first refresh.
@@ -371,7 +383,16 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
             }
         }
     }
-    0
+        std.sync.Channel.close(orders)
+        std.sync.Channel.close(edges)
+        std.sync.Channel.close(results)
+        std.tasks.Task.join_ok(move guard)
+        std.tasks.Task.join_ok(move job)
+    }
+    std.sync.Channel.release(move orders)
+    std.sync.Channel.release(move edges)
+    std.sync.Channel.release(move results)
+    status
 }
 fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now:i64,phase:i64,t:VegasTime,sky:Conditions,rtc:Timetable,pan:Pan,rooms:[RoomReturn],live:Observations,mut coachview:CoachView,mut pix:[u32],mut prev:[u64],mut tiles:u64,mut snapshot:ProjectionCache,mut sides:[u32])->i32 {
     if !snapshot.capturing {view_coaches(mut coachview,now,phase,t,rtc,live)}

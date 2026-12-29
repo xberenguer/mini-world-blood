@@ -1,0 +1,126 @@
+namespace projector
+
+test "LA orbit preserves the measured water mask even inside a coarse land cell" {
+    let idle=la_orbit_load([])
+    assert idle.sites.len()==0 && idle.ink.len()==0
+    assert la_orbit_dry(0x8111822283338fffu64)==0
+    assert la_orbit_dry(0x510160017fff8000u64)==3
+    for kind in 0u64..16 {
+        let lane=(kind<<12)|0xabcu64
+        let dry=la_orbit_dry(lane*0x0001000100010001u64)
+        assert (kind==8 && dry==0) || (kind!=8 && dry==4)
+    }
+    assert la_orbit_mean(wide(0xff00bd)+wide(0x00ff4a),2)==0x808084
+    assert la_orbit_mean(64*wide(0xfefdfc),64)==0xfefdfc
+    let sea=LaOrbitSite{water:0x40234a69,night:0xffffff,east:128,north: -80}
+    let snow=MojaveSample{height:1200,months:12,green:0.63,snow:0.9}
+    assert la_orbit_color(sea,snow,MojaveSun{})==0x030911
+    assert la_orbit_color(sea,snow,MojaveSun{east:0.6,up:0.8})==brighten(0x234a69,279)
+    let coast=LaOrbitSite{water:0x20234a69,night:0x20884215}
+    assert la_orbit_color(coast,snow,MojaveSun{})==twilight(0x030911,0x884215,128)
+}
+
+test "LA orbit follows measured seasons and reverses relief with the sun" {
+    let s=LaOrbitSite{land:0x80918579,east:128,night:0x070b15}
+    let a=MojaveSun{east:0.6,up:0.8}
+    let b=MojaveSun{east: -0.6,up:0.8}
+    let dry=MojaveSample{height:1600,months:12,green:0.04}
+    let lush=MojaveSample{height:1600,months:12,green:0.5}
+    let snow=MojaveSample{height:1600,months:12,green:0.5,snow:1.0}
+    assert la_orbit_color(s,dry,a)<la_orbit_color(s,dry,b)
+    assert la_orbit_color(s,lush,a)!=la_orbit_color(s,dry,a)
+    assert la_orbit_color(s,lush,a)!=la_orbit_color(s,snow,a)
+    assert la_orbit_color(s,snow,MojaveSun{})==0x070b15
+}
+
+test "LA orbit uses area weighted levels through the final partial coast row" {
+    let g=LaOrbitGrid{}
+    while g.step<16384 {g=la_orbit_next(g)}
+    assert g.w==8 && g.h==6 && g.base+g.w*g.h==250219
+    assert la_orbit_pair(256,256)==0 && la_orbit_pair(512,256)==128
+    assert la_orbit_pair(13312,8192)==98 && la_orbit_pair(14080,8192)==107
+    let fine=LaOrbitGrid{w:16,h:12,step:8192}
+    let ink=[0u32;240]
+    ink[0]=0x40ffffff
+    for x in 0u64..16 {ink[176+x]=0xff}
+    for y in 0u64..12 {
+        let i=15+16*y
+        ink[i]=ink[i]|0x40ff0000
+    }
+    la_orbit_reduce(mut ink,fine)
+    assert ink[192]==0x10404040
+    assert ink[239]==0x1962006b
+    let last=la_orbit_level(la_orbit_next(fine))
+    assert la_orbit_texel(ink,last,121344.0,88960.0,true)==ink[239]
+    assert la_orbit_texel(ink,last,127999.0,95999.0,false)==0x62006b
+}
+
+test "LA orbit shares one edge feather with the existing 143 to 229 km wash" {
+    for h in [140000.0f64,143214.0,158300.0,195000.0,228999.0,229000.0] {
+        let live=planet_fade(PLANET_NEAR/h,true)
+        let width=planet_margin(PLANET_NEAR/h,true)
+        assert width==6800.0
+        for i in 0i32..101 {
+            let d=i.to_f64()*68.0
+            let e=roof_curve(d/width)
+            let a=la_orbit_alpha(d,live,width)
+            assert a>=0.0 && a<=1.0
+            assert std.f64.abs(live*e+(1.0-live*e)*a-e)<0.00000001
+        }
+    }
+    assert la_orbit_alpha(6800.0,1.0,6800.0)==0.0
+    assert la_orbit_alpha(0.0,0.0,20000.0)==0.0
+}
+
+test "LA orbit keeps the highway and live basin together at off-centre knots" {
+    for h in [143214.0f64,175000.0,205000.0,228999.0] {
+        let q=planet_degrees(385288.0,3768814.0,h)
+        let v=planet_la(q)
+        v.zoom*=1.0-0.055*roof_curve((h-PLANET_LEVEL)/150000.0)
+        let l=earth_lens(q)
+        let m=planet_axes(h)
+        let c=planet_utm(q)
+        for x in [416i32,640,832] {
+            for y in [320i32,416,512] {
+                let p=corridor_pin(q,l,m,c,x,y)
+                let a=planet_basin_pin(q,l,m,c,v,x,y)
+                let b=la_ground(v,a.x,a.y)
+                assert p.x!= -4096.0
+                assert std.f64.abs(b.x-LA_WEST-200.0*(p.x+0.5))<0.00001
+                assert std.f64.abs(LA_NORTH-b.y-200.0*(p.y-1119.5))<0.00001
+            }
+        }
+    }
+}
+
+test "LA orbit culls the far side and keeps the true survey scale at full Earth" {
+    for h in [229000.0f64,254000.0,512001.0,1024001.0,2048001.0,4096001.0,8192001.0,PLANET_FAR] {
+        let q=planet_degrees(384000.0,3760000.0,h)
+        let l=earth_lens(q)
+        let m=planet_axes(h)
+        let f=la_orbit_field(q,l,m)
+        assert f.left<=640 && f.right>640 && f.top<=416 && f.bottom>416
+        assert (f.right-f.left)/f.hop<=46 && (f.bottom-f.top)/f.hop<=46
+        assert std.f64.abs(f.metres-h/EARTH_FOCAL)<0.0001
+        let p=corridor_pin(q,l,m,planet_utm(q),640,416)
+        assert std.f64.abs(p.x-319.5)<0.00001 && std.f64.abs(p.y-1359.5)<0.00001
+        let view=la_orbit_filter(q,f)
+        if h==229000.0 {assert view.live==0.0 && view.a.g.step==256 && view.mix==0}
+        if h==PLANET_FAR {assert view.b.g.step==16384 && view.mix>=254 && f.hop==1}
+    }
+    let back=EarthView{lat: -34.0,lon:61.75,alt:PLANET_FAR}
+    let far=la_orbit_field(back,earth_lens(back),planet_axes(back.alt))
+    assert far.right==0 && far.bottom==0
+}
+
+test "LA orbit hands open sea to daylight bathymetry and keeps the port dark at night" {
+    let level=la_orbit_level(LaOrbitGrid{w:2,h:2,step:64000})
+    let f=LaOrbitFilter{a:level,b:level,air:1.0,day:1.0}
+    let p=MapPin{x:319.5,y:1359.5}
+    let ink=[0x40030911u32;4]
+    assert la_orbit_pixel(ink,f,p,0x1a4e7b)==0x1a4e7b
+    f.day=0.0
+    assert la_orbit_pixel(ink,f,p,0xffe688)==0x030911
+    assert la_orbit_pixel(ink,f,MapPin{x:639.5,y:1359.5},0x847260)==0x847260
+    assert la_orbit_pixel(ink,f,MapPin{x:319.5,y:1119.5},0x847260)==0x847260
+}

@@ -1,0 +1,217 @@
+namespace projector
+
+// Sample at the physical centre of each footprint. The last child of
+// an odd level has a shorter extent, not an extra strip beyond the map.
+@derive(Copy)
+struct LaOrbitLevel {
+    g:LaOrbitGrid=LaOrbitGrid{},scale:f64=0.0,sx:f64=1.0,sy:f64=1.0
+}
+
+fn la_orbit_level(g:LaOrbitGrid)->LaOrbitLevel {
+    let step=g.step.to_f64()
+    LaOrbitLevel{g:g,scale:1.0/step,
+        sx:2.0*step/(128000-(g.w-2)*g.step).to_f64(),
+        sy:2.0*step/(96000-(g.h-2)*g.step).to_f64()}
+}
+
+@inline
+priv fn la_orbit_texel(ink:[u32],l:LaOrbitLevel,u:f64,v:f64,wet:bool)->u32 {
+    let x=std.f64.max(0.0,u*l.scale-0.5)
+    let y=std.f64.max(0.0,v*l.scale-0.5)
+    let i=std.num.min(x.to_u64(),l.g.w-2)
+    let j=std.num.min(y.to_u64(),l.g.h-2)
+    let fx=x-i.to_f64()
+    let fy=y-j.to_f64()
+    if i==l.g.w-2 {fx=std.f64.min(1.0,fx*l.sx)}
+    if j==l.g.h-2 {fy=std.f64.min(1.0,fy*l.sy)}
+    let a=(fx*256.0+0.5).to_u32()
+    let b=(fy*256.0+0.5).to_u32()
+    let p=l.g.base+j*l.g.w+i
+    let r=p+l.g.w
+    if !wet {return la_area_mix(ink[p],ink[p+1],ink[r],ink[r+1],a,b)}
+    la_orbit_mix(ink[p],ink[p+1],ink[r],ink[r+1],a,b)
+}
+
+@derive(Copy)
+struct LaOrbitField {
+    left:i32=0,top:i32=0,right:i32=1280,bottom:i32=832,hop:i32=32
+    metres:f64=0.0,limb:f64=1.0
+}
+
+// The 32-sample city mesh is authoritative through the regional blend.
+// On the sphere, project the centre only to cull and bound work. Every
+// terrain coordinate still comes from corridor_pin on the common rays.
+fn la_orbit_field(q:EarthView,l:EarthLens,m:PlanetAxes)->LaOrbitField {
+    let empty=LaOrbitField{right:0,bottom:0}
+    let field=LaOrbitField{metres:q.alt/EARTH_FOCAL}
+    if q.alt<PLANET_LEVEL+150000.0 {
+        if std.f64.abs(q.lat-34.0)>3.5 || std.f64.abs(q.lon+118.25)>4.5 {return empty}
+        return field
+    }
+    let (lat,lon,_,_)=mojave_fraction(384000.0,3760000.0)
+    let d=lon-117.0*EARTH_RAD-l.lon
+    let c=std.f64.cos(lat)*std.f64.cos(d)
+    let s=std.f64.sin(lat)
+    let z=l.s*s+l.c*c
+    let depth=l.above+1.0-z
+    let range=std.f64.sqrt(l.above*l.above+2.0*(1.0+l.above)*(1.0-z))
+    let limb=((1.0+l.above)*z-1.0)/range
+    if limb<=0.08 {return empty}
+    let x=EARTH_FOCAL*std.f64.cos(lat)*std.f64.sin(d)/depth
+    let y=EARTH_FOCAL*(l.s*c-l.c*s)/depth
+    // The area-normalised basis has determinant one. Apply the same
+    // radial correction to the inverse basis to find the sensor point.
+    let a=m.yy*x-m.xy*y
+    let b=m.xx*y-m.yx*x
+    let radial=1.0+(a*a+b*b-x*x-y*y)*m.curvature
+    let k=1.0/std.f64.sqrt(radial)
+    let u=640.0+a*k
+    let v=416.0+b*k
+    // 80 km half-diagonal plus registration allowance and a 2x bound
+    // for the inverse sensor stretch. Snap outwards on a fixed lattice.
+    let r=2.0*82000.0/field.metres+3.0
+    if u+r<=0.0 || v+r<=0.0 || u-r>=1280.0 || v-r>=832.0 {return empty}
+    let hop=32i32
+    while hop>1 && q.alt*hop.to_f64()>16384000.0 {hop/=2}
+    field.hop=hop
+    field.left=std.f64.max(0.0,u-r).to_i32()/hop*hop
+    field.top=std.f64.max(0.0,v-r).to_i32()/hop*hop
+    field.right=std.num.min(1280,((u+r).to_i32()/hop+1)*hop)
+    field.bottom=std.num.min(832,((v+r).to_i32()/hop+1)*hop)
+    field.limb=limb
+    // Square root of projected ground area per sensor sample. Ease
+    // into the off-axis correction as the local projection ends.
+    let scale=depth*EARTH_RADIUS/EARTH_FOCAL*std.f64.sqrt(depth/(range*limb))*radial
+    field.metres+=(scale-field.metres)*roof_curve((q.alt-254000.0)/246000.0)
+    field
+}
+
+@derive(Copy)
+struct LaOrbitFilter {
+    a:LaOrbitLevel=LaOrbitLevel{},b:LaOrbitLevel=LaOrbitLevel{},mix:u32=0
+    live:f64=0.0,width:f64=6800.0,air:f64=0.0,rim:f64=1.0,day:f64=0.0
+}
+
+fn la_orbit_filter(q:EarthView,f:LaOrbitField)->LaOrbitFilter {
+    let g=LaOrbitGrid{}
+    while g.step<16384 && f.metres>=2.0*g.step.to_f64() {g=la_orbit_next(g)}
+    let a=la_orbit_level(g)
+    let style=LaOrbitFilter{a:a,b:a,live:planet_fade(PLANET_NEAR/q.alt,true)}
+    if g.step<16384 && f.metres>g.step.to_f64() {
+        style.b=la_orbit_level(la_orbit_next(g))
+        style.mix=(256.0*roof_curve(f.metres*a.scale-1.0)+0.5).to_u32()
+    }
+    style.width+=13200.0*roof_curve((q.alt-PLANET_LA_LIMIT)/1011000.0)
+    style.air=roof_curve((q.alt-254000.0)/1946000.0)
+    style.rim=roof_curve((f.limb-0.08)/0.24)
+    if style.air>0.0 {
+        let sun=mojave_sun(mojave_sky(q.ms),384000,3760000)
+        style.day=roof_curve((sun.up+0.07)/0.18)
+    }
+    style
+}
+
+// The live layer will subsequently apply live * edge. Leave exactly
+// (1-live) * edge of the finished pixel for the distant survey. Simply
+// painting both feathers independently makes the rectangle too opaque.
+@inline
+priv fn la_orbit_alpha(edge:f64,live:f64,width:f64)->f64 {
+    if edge<=0.0 || live>=1.0 {return 0.0}
+    if edge>=width {return 1.0}
+    let e=roof_curve(edge/width)
+    if live<=0.0 {return e}
+    e*(1.0-live)/(1.0-e*live)
+}
+
+@inline
+priv fn la_orbit_pixel(ink:[u32],f:LaOrbitFilter,p:MapPin,base:u32)->u32 {
+    // MJC1 cell centres to metres from the NW corner of LAG1.
+    let u=200.0*(p.x+0.5)
+    let v=200.0*(p.y-1119.5)
+    let edge=std.f64.min(std.f64.min(u,128000.0-u),std.f64.min(v,96000.0-v))
+    if edge<=0.0 {return base}
+    let color=la_orbit_texel(ink,f.a,u,v,f.air>0.0)
+    let gain=la_orbit_alpha(edge,f.live,f.width)
+    if f.air<=0.0 {
+        if gain>=1.0 {return color}
+        return earth_tint(base,color,gain)
+    }
+    if f.mix>0 {
+        color=earth_bilinear(color,la_orbit_texel(ink,f.b,u,v,true),f.mix)
+    }
+    // Admit the existing seasonal globe and haze gradually. Preserve
+    // its depth-coloured open sea in daylight. A bright coastal land
+    // sample must not replace a measured dark harbour at night.
+    let wet=(color>>24).to_f64()/64.0
+    let globe=0.30*(1.0-wet)
+    if wet>0.0 {
+        let blue=(base&255).to_f64()
+        let red=((base>>16)&255).to_f64()
+        globe+=wet*f.day*roof_curve((blue-red+3.0)/15.0)
+    }
+    earth_tint(base,color,gain*f.rim*(1.0-f.air*globe))
+}
+
+// Called only for a dirty atlas backdrop, before any city or vehicle
+// paint. Still frames with moving traffic keep the same cached underlay.
+fn la_orbit_under(mut out:[u32],mut o:LaOrbit,data:[u8],q:EarthView) {
+    if q.alt<=PLANET_NEAR/0.021 || o.sites.len()==0 || data.len()!=LA_BASIN_BYTES {return}
+    let lens=earth_lens(q)
+    let axes=planet_axes(q.alt)
+    let f=la_orbit_field(q,lens,axes)
+    if f.left>=f.right || f.top>=f.bottom {return}
+    let center=if q.alt<PLANET_LEVEL+150000.0 {planet_utm(q)} else {MapPin{}}
+    // The corner reach is below one altitude on each local ground
+    // axis, including the oblique projection and the curved guard.
+    if q.alt<PLANET_LEVEL+150000.0 && (std.f64.abs(center.x-384000.0)>64000.0+q.alt ||
+            std.f64.abs(center.y-3760000.0)>48000.0+q.alt) {return}
+    let style=la_orbit_filter(q,f)
+    let hop=f.hop
+    let delta=1.0/hop.to_f64()
+    let n=((f.right-f.left)/hop).to_u64()
+    // At most 40 intervals on the city mesh and 46 on the far mesh.
+    let prev=[MapPin{};49]
+    let next=[MapPin{};49]
+    let j=f.top
+    while j<=f.bottom {
+        for k in 0u64..(n+1) {
+            next[k]=corridor_pin(q,lens,axes,center,f.left+k.to_i32()*hop,j)
+        }
+        if j>f.top {
+            for k in 0u64..n {
+                let left=f.left+k.to_i32()*hop
+                let valid=corridor_cell(prev[k],prev[k+1],next[k],next[k+1])
+                if !valid && hop>1 && f.limb>=0.4 {continue}
+                for y in 0i32..hop {
+                    let row=((j-hop+y)*1280+left).to_u64()
+                    if !valid {
+                        // At the limb reject individual rays, never
+                        // interpolate the invalid sentinel over land.
+                        for x in 0i32..hop {
+                            let p=if hop==1 {prev[k]} else {corridor_pin(q,lens,axes,center,left+x,j-hop+y)}
+                            if p.x>= -0.5 && p.x<639.5 && p.y>=1119.5 && p.y<1599.5 {
+                                if o.slot!=q.ms/10000 {la_orbit_time(mut o,data,q.ms)}
+                                let at=row+x.to_u64()
+                                out[at]=la_orbit_pixel(o.ink,style,p,out[at])
+                            }
+                        }
+                        continue
+                    }
+                    let t=y.to_f64()*delta
+                    let a=corridor_mix(prev[k],next[k],t)
+                    let b=corridor_mix(prev[k+1],next[k+1],t)
+                    if std.f64.max(a.x,b.x)< -0.5 || std.f64.min(a.x,b.x)>=639.5 ||
+                        std.f64.max(a.y,b.y)<1119.5 || std.f64.min(a.y,b.y)>=1599.5 {continue}
+                    if o.slot!=q.ms/10000 {la_orbit_time(mut o,data,q.ms)}
+                    for x in 0i32..hop {
+                        let p=corridor_mix(a,b,x.to_f64()*delta)
+                        let at=row+x.to_u64()
+                        out[at]=la_orbit_pixel(o.ink,style,p,out[at])
+                    }
+                }
+            }
+        }
+        prev=next
+        j+=hop
+    }
+}

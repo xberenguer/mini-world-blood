@@ -124,14 +124,15 @@ fn planet_overlay(mut out:[u32],under:[u32],valley:[u32],w:PlanetWindow,alt:f64)
     }
 }
 
-fn atlas_frame(mut a:AtlasSession,ms:i64,phase:i64,wall:i64,w:PlanetWindow,valley:[u32])->bool {
+fn atlas_frame(mut a:AtlasSession,map:LaSurvey,orders:std.sync.Channel<LaOrder>,edges:std.sync.Channel<LaOrder>,
+        results:std.sync.Channel<LaSheet>,threaded:bool,parallel:bool,ms:i64,phase:i64,wall:i64,w:PlanetWindow,valley:[u32])->bool {
     let view=a.input.pose.globe
     view.ms=ms
     let dirty=a.input.dirty || a.last<0 || ms/10000!=a.last/10000
     let local=false
     let v=LaView{}
-    let wide=a.map.basin.len()==LA_BASIN_BYTES
-    if a.map.relief.len()>0 && view.alt<PLANET_LA_LIMIT &&
+    let wide=map.basin.len()==LA_BASIN_BYTES
+    if map.relief.len()>0 && view.alt<PLANET_LA_LIMIT &&
         std.f64.abs(view.lat-34.05376)<2.6 && std.f64.abs(view.lon+118.24292)<3.2 {
         v=planet_la(view)
         if wide {
@@ -142,18 +143,31 @@ fn atlas_frame(mut a:AtlasSession,ms:i64,phase:i64,wall:i64,w:PlanetWindow,valle
         else {local=v.zoom>0.25 && std.f64.abs(v.east)<20000.0 && std.f64.abs(v.north)<20000.0}
     }
     if !dirty && !w.near && (!local || (wall-a.refresh<32 && ms/1000==a.last/1000)) {return false}
+    let selecting=(a.last<0 || a.land.arrival>=0) && !a.input.drag && !a.input.pinch && a.flight.span==0
     a.last=ms;a.refresh=wall;a.input.dirty=false
     let core=local && planet_fade(v.zoom,wide)>=1.0 &&
         planet_inset(v.east,v.north,wide)>2340.0/v.zoom+planet_margin(v.zoom,wide)
     if !core && dirty {
         // Outside the wider sheet even the 200 m corridor feathers
         // away. Rebuild its underlay so it cannot retain an old frame.
-        if wide || !local || a.ground.data.len()!=CORRIDOR_LENGTH {planet_sky(mut a.base,a.chart,a.regional,view)}
-        corridor_paint(mut a.base,mut a.ground,view)
+        if local && wide {
+            planet_la_under(mut a.base,mut a.ground,a.chart,a.regional,view,v)
+        } else {
+            if wide || !local || a.ground.data.len()!=CORRIDOR_LENGTH {planet_sky(mut a.base,a.chart,a.regional,view)}
+            corridor_paint(mut a.base,mut a.ground,view)
+        }
     }
-    if local && la_paint(mut a.scene,a.map,v,ms,phase) {
+    if wide && dirty {la_orbit_under(mut a.base,mut a.orbit,map.basin,view)}
+    let painted=false
+    if local {
+        if threaded && wide {
+            painted=la_stream(mut a.scene,mut a.land,map,orders,edges,results,parallel,v,ms,phase,wall,dirty,selecting)
+            if !painted {return false}
+        } else {painted=la_paint(mut a.scene,map,v,ms,phase)}
+    }
+    if painted {
         if wide && view.alt>PLANET_LEVEL {
-            planet_basin_wash(mut a.basin,a.scene.surface,a.base,view,v)
+            planet_basin_mesh(mut a.basin,a.scene.surface,a.base,view,v,a.ground.mesh)
             return convert(mut a.scene.pixels,a.basin,mut a.scene.keys)>=0
         }
         if !core {planet_wash(mut a.scene.surface,a.base,v,wide)}

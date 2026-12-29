@@ -1,0 +1,170 @@
+namespace projector
+
+test "Basin speed bounds the cache rollover without accepting a previous tag" {
+    let colors=[0x01020304u32;769]
+    let previous=1u32
+    let erased=0u64
+    for _ in 0u32..255 {
+        let tag=corridor_advance(mut colors,previous)
+        assert tag>=1 && tag<=255 && tag!=previous
+        let cleared=0u64
+        for i in 0u64..769 {
+            assert (colors[i]>>24)!=tag
+            if colors[i]==0 {cleared+=1}
+        }
+        assert cleared-erased>=3 && cleared-erased<=4
+        erased=cleared
+        previous=tag
+    }
+    assert previous==1 && erased==769
+}
+
+test "Basin speed retains both RGB rounding stages for tagged and untagged samples" {
+    let a=0x90ff00ffu32
+    let b=0x0000ff00u32
+    let c=0x74fe3412u32
+    let d=0xff118088u32
+    for x in 0u32..257 {
+        for y in [0u32,1,41,127,128,215,255,256] {
+            let expected=twilight(twilight(d,c,x),twilight(b,a,x),y)
+            assert corridor_texel(a,b,c,d,x,y)==expected
+            assert corridor_texel(a,a,a,a,x,y)==0xff00ff
+        }
+    }
+}
+
+test "Basin speed only loads visible corridor colours and keeps exposure before the edge" {
+    let base=0x48638au32
+    let c=Corridor{epoch:7,feather:0.5,exposure:111}
+    // With no backing data these must return before touching a cache entry.
+    assert corridor_lookup(mut c,MapPin{x:0.0,y:123.0},base,1.0)==base
+    assert corridor_lookup(mut c,MapPin{x:1919.0,y:16.0},base,1.0)==base
+    assert corridor_lookup(mut c,MapPin{x:82.0,y:46.0},base,0.001)==base
+    c.colors=Vec.filled(1922,0x07123456u32)
+    c.colors[1]=0x07ffff00
+    c.colors[1920]=0x0700aaff
+    c.colors[1921]=0x07112233
+    let top=twilight(0xffff00,0x123456,64)
+    let low=twilight(0x112233,0x00aaff,64)
+    let light=twilight(twilight(low,top,192),0x0a0e18,111)
+    let p=MapPin{x:0.25,y:0.75}
+    assert corridor_lookup(mut c,p,base,0.7)==earth_tint(base,light,0.7*roof_curve(0.5))
+    let a=MapPin{x:100.0,y:100.0}
+    let b=MapPin{x:150.0,y:130.0}
+    assert corridor_weight(a,b,b,a,70.0,1.0)==256
+    assert corridor_weight(a,b,b,a,70.0,0.5)==128
+    assert corridor_weight(p,a,a,b,70.0,1.0)== -1
+    let bad=MapPin{x: -50.0,y:810.0}
+    assert corridor_weight(bad,bad,bad,bad,70.0,1.0)== -2
+}
+
+test "Basin speed reuses exact control points only while the pose matches" {
+    let c=Corridor{}
+    let q=planet_degrees(384000.0,3760000.0,158300.0)
+    let v=planet_la(q)
+    assert !corridor_same(c,q)
+    corridor_mesh(mut c,q)
+    q.ms+=60000
+    assert corridor_same(c,q)
+    let l=earth_lens(q)
+    let axes=planet_axes(q.alt)
+    let center=planet_utm(q)
+    for j in [0u64,13,26] {
+        for k in [0u64,20,40] {
+            let a=planet_basin_project(c.mesh[41*j+k],v)
+            let b=planet_basin_pin(q,l,axes,center,v,k.to_i32()*32,j.to_i32()*32)
+            assert a.x==b.x && a.y==b.y
+        }
+    }
+    let other=q
+    other.alt+=0.001
+    assert !corridor_same(c,other)
+    other=q
+    other.lat+=0.000001
+    assert !corridor_same(c,other)
+    other=q
+    other.lon+=0.000001
+    assert !corridor_same(c,other)
+}
+
+// The pre-change scalar wash, kept only for exact small-span comparisons.
+priv fn basin_wash_reference(src:[u32],fill:u32,v:LaView,p:MapPin,fade:f64,width:f64)->u32 {
+    if p.x<0.0 || p.y<0.0 || p.x>=1279.0 || p.y>=831.0 {return fill}
+    let g=la_ground(v,p.x,p.y)
+    let edge=planet_inset(g.x,g.y,true)
+    if edge<=0.0 {return fill}
+    let i=1280*p.y.to_u64()+p.x.to_u64()
+    let x=((p.x-p.x.to_u64().to_f64())*256.0).to_u32()
+    let y=((p.y-p.y.to_u64().to_f64())*256.0).to_u32()
+    let rgb=twilight(twilight(src[i+1281],src[i+1280],x),twilight(src[i+1],src[i],x),y)
+    earth_tint(fill,rgb,fade*roof_curve(edge/width))
+}
+
+priv fn basin_wash_probe(src:[u32],a:MapPin,b:MapPin,e:f64,n:f64) {
+    let v=LaView{zoom:0.019}
+    let p=la_ground(v,a.x,a.y)
+    v.east=e-p.x
+    v.north=n-p.y
+    let width=planet_margin(v.zoom,true)
+    let left=planet_basin_flags(v,a,width)
+    let right=planet_basin_flags(v,b,width)
+    let cell=planet_basin_class(left,right,left,right)
+    let out=[0u32;32]
+    let under=[0u32;32]
+    for i in 0u64..32 {under[i]=0x102337+i.to_u32()*0x030104}
+    for fade in [0.0f64,0.21,0.83876,1.0] {
+        let weight=(fade*256.0+0.5).to_u32()
+        for mode in [0i32,cell] {
+            planet_basin_span(mut out,src,under,0,v,a,b,mode,fade,width,weight)
+            for i in 0u64..32 {
+                let tap=corridor_mix(a,b,i.to_f64()/32.0)
+                assert out[i]==basin_wash_reference(src,under[i],v,tap,fade,width)
+            }
+        }
+    }
+}
+
+test "Basin speed matches the curved scalar wash across all four survey and texture edges" {
+    let src=[0u32;5120]
+    for i in 0u64..5120 {src[i]=(i.to_u32()*12289)&0xffffff}
+    let a=MapPin{x:410.125,y:1.25}
+    let b=MapPin{x:442.875,y:2.75}
+    for e in [0.0f64,LA_WEST-9999.0,LA_WEST-1000.0,LA_WEST+6800.0,LA_EAST-500.0,LA_EAST+8000.0] {
+        basin_wash_probe(src,a,b,e,0.0)
+    }
+    for n in [LA_SOUTH-9000.0,LA_SOUTH+1500.0,LA_NORTH+100.0,LA_NORTH-6800.0] {
+        basin_wash_probe(src,a,b,0.0,n)
+    }
+    basin_wash_probe(src,MapPin{x: -0.5,y:0.0},MapPin{x:32.0,y:1.0},0.0,0.0)
+    basin_wash_probe(src,MapPin{x:1272.0,y:2.0},MapPin{x:1304.0,y:1.9},0.0,0.0)
+    basin_wash_probe(src,MapPin{x:21.0,y: -1.0},MapPin{x:53.0,y:1.0},0.0,0.0)
+    basin_wash_probe(src,MapPin{x:21.0,y:831.0},MapPin{x:53.0,y:833.0},0.0,0.0)
+    // All four outside points need a common exclusion plane.
+    assert planet_basin_class(257,258,260,264)==0
+    assert planet_basin_class(257,257,261,265)== -1
+    assert planet_basin_class(0,0,0,0)==1
+}
+
+test "Basin speed never hides a clipped, missing or partially blended curved cell" {
+    let q=planet_degrees(384000.0,3760000.0,120000.0)
+    let v=planet_la(q)
+    v.zoom*=1.0-0.055*roof_curve((q.alt-PLANET_LEVEL)/150000.0)
+    let l=earth_lens(q)
+    let m=planet_axes(q.alt)
+    let c=planet_utm(q)
+    let a=corridor_pin(q,l,m,c,640,416)
+    let b=corridor_pin(q,l,m,c,672,416)
+    let d=corridor_pin(q,l,m,c,640,448)
+    let e=corridor_pin(q,l,m,c,672,448)
+    assert planet_basin_opaque(q,v,a,b,d,e)
+    let missing=MapPin{x: -4096.0,y: -4096.0}
+    assert !planet_basin_opaque(q,v,a,missing,d,e)
+    assert !planet_basin_opaque(q,v,a,b,d,MapPin{x:0.0,y:1359.5})
+    let clipped=v
+    clipped.east+=175000.0
+    assert !planet_basin_opaque(q,clipped,a,b,d,e)
+    q.alt=158300.0
+    assert !planet_basin_opaque(q,v,a,b,d,e)
+    q.alt=PLANET_LEVEL
+    assert !planet_basin_opaque(q,v,a,b,d,e)
+}
