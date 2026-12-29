@@ -79,3 +79,36 @@ The [clock](../src/time.blood) evaluates the Sun at the selected UTC instant, in
 At local noon on level ground a vertical 10 m post would cast approximately 2.8 m on June 21 and 17.2 m on December 21. The shortest shadow of each day comes at solar transit, which can differ from noon on the clock. The [annual regression tests](../src/solarannualtests.blood) use 48 calculated 2027 reference times, including transit, and exercise ground offsets, aircraft, twilight, midnight and the spring and autumn clock changes.
 
 The airport test uses a January 2026 dusk and April 2027 dawn when the simulated taxi crosses civil twilight. The departure keeps its original runway.
+
+## The gold tower and nearby low roofs
+
+The [published building height](https://enclos.com/project/trump-international-hotel-tower/)
+of 189.6 m places the upper shaft at height code 104. The old footprint
+had code 123 over the whole site. The [revised silhouette](../src/towershape.blood)
+uses the July 2022 [USGS Clark County point cloud](https://s3-us-west-2.amazonaws.com/usgs-lidar-public/NV_ClarkCo_2_B22/ept.json)
+to separate the shaft from the lower roofs. A center sample enters the
+shaft within a half width of 41.8, 40.3, 29.7 or 20.2 m at distances up
+to 6.2, 15, 16.7 or 18.1 m from the long axis. This estimate keeps 72
+tall tiles among 215. Lower heights use the 90th percentile of the lower
+returns above estimated grade, with two neighboring samples at gaps.
+Thin railings and mixed edges have less precision. A mismatch in the
+source tiles or the open ground bits leaves the survey unchanged.
+
+The [registered surfaces](../src/stripcasts.blood) and [material checks](../src/castbalance.blood)
+use the original daytime plate once. A confirmed cast on asphalt or a
+low roof is lifted toward adjacent exposed paint at the same height.
+The estimate preserves texture. Supported pale caps also receive new
+casts. A ray to the sun starts at each roof's elevation, so a rooftop
+cannot shade itself or inherit the ground's shadow. The direct term
+goes to zero after sunset. Night lights keep their own exposure.
+Ambiguous walls, trees, recesses, glazing and mismatched artwork stay
+out of the paint repair. The output is an estimate of unshaded material.
+The original layered artwork is unavailable.
+
+Check morning, noon, afternoon, twilight and darkness at both solstices.
+Inspect west of the tower at (327,182), (346,185) and (356,185), then
+repeat with a held camera, a changed field and a cold replay. The fixed
+purple band should disappear. A moving cast may cross the same surface
+once. Compare [pedestrian bridges and freeway spans](PORTALSUN.md) on
+both sides of each deck. Check the ground while the sun is disabled and
+retain the original color of parapet faces and openings.

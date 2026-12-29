@@ -80,6 +80,24 @@ Use your own connector name, a height from 1 to 200 and a dim percentage from 1 
 
 ## Omarchy
 
+**Command + F11** goes back 14 Las Vegas calendar days. **Command + F12**
+goes forward 14. With the Live Vegas bindings each press sends a single
+event, even when held. Pinch to zoom. The preview keeps ticking until
+reset or an ordinary restart. The operating system clock stays unchanged.
+
+A jump preserves local hours, minutes and seconds. A skipped spring hour
+moves forward to the first valid hour with the same minutes. A repeated
+autumn hour uses the source UTC offset where possible. Minute taps and
+holds can cross midnight in this mode. Jumps that would leave the range
+from Jan 1, 2020 Pacific to Jan 1, 2100 UTC are ignored. The calendar
+shows simulated weather and activity where observations are unavailable.
+
+Linux hosts using the ordered time queue should send code 7 for earlier
+and 8 for later. Accept event bytes 1 through 8 when resuming the queue.
+Disable repeat for both modified F keys and both modified volume aliases.
+On an Apple top row these aliases are XF86AudioLowerVolume and
+XF86AudioRaiseVolume. Leave unmodified volume keys alone.
+
 On an Apple keyboard with the Live Vegas shortcuts, **Command + F6** returns any time adjustment to live. From live, the same press shows exactly 12 elapsed hours earlier. Press again to return to the current instant. The alternate time keeps advancing. Near a daylight saving change, the local clock labels can differ by 11 or 13 hours. Live aircraft, weather and arrival updates stay out of the preview. Camera position and system time stay unchanged.
 
 The existing shortcut file uses one event with code 3 for both F6 and XF86DoNotDisturb. Keep key repeat off. Each press in an intact input sequence is applied in order. If the shortcut queue overflows, the last retained F6 restores live before subsequent inputs. SIGWINCH and the Mac menu’s Return to current time command always restore live.

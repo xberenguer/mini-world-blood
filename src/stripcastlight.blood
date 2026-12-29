@@ -48,30 +48,39 @@ priv fn strip_above(raw:[u8],u:i32,v:i32,rise:i32,ray:StripRay)->i32 {
     cover
 }
 
-// The shade belongs to the original paint. Only the missing daylight
-// can return. Re-expose the corrected day with the unchanged night, even
-// for the colored twilight bands. Reject any previously altered sample.
-priv fn strip_relight(dst:u32,c:u32,night:u32,k:SkyBands,delta:u32,direct:i32,cover:i32)->u32 {
-    if direct<=0 || cover>=255 || (dst&0xffffff)!=sun_pixel(c,night,k) {return dst}
-    let gain=(std.num.min(100,direct)*(255-cover)).to_u32()
-    let add=0u32
-    for shift in [0u32,8,16] {
-        let v=(((delta>>shift)&255)*gain+12750)/25500
-        add|=v<<shift
-    }
-    (dst&0xff000000)|sun_pixel(c+add,night,k)
+// Recover the material first, even on a cloudy day or at sunset.
+// Then subtract the direct component once using the same solar response
+// as the adjoining ground. Never re-expose a prior decal or another pass.
+priv fn strip_relight(dst:u32,c:u32,night:u32,k:SkyBands,delta:u32,direct:i32,cover:i32,ambient:u32)->u32 {
+    if (dst&0xffffff)!=sun_pixel(c,night,k) {return dst}
+    let clear=(c&0xffffff)+delta
+    let power=(std.num.clamp(direct,0,100)*cover+127)/255
+    let surface=if power>0 {solar_tone(clear,power)} else {clear}
+    let dark=if luma(night)>=luma(ambient) {night} else {ambient}
+    (dst&0xff000000)|sun_pixel(surface,dark,k)
 }
 
 fn strip_recover(mut dst:[u32],day:[u32],night:[u32],mask:[u8],grid:SolarGrid,level:i32,mut lifts:[StripLift]) {
-    if lifts.len()==0 || grid.survey_center || grid.strength<=0 || grid.epoch<0 || level<=0 ||
+    if lifts.len()==0 || grid.survey_center ||
             day.len()!=1280*832 || dst.len()!=day.len() || night.len()!=day.len() ||
             mask.len()!=1479*832 {return}
     let .Some(raw)=grid.data else {return}
+    if !strip_survey(raw) {return}
+    let bands=sky_bands(level)
+    if grid.strength<=0 || level<=0 {
+        // solar_update does not allocate a horizon before sunrise and
+        // its previous camera rectangle may be anywhere in the city.
+        for p in lifts {
+            if p.delta==0 || mask[(1479*p.y+p.x-MAP_LEFT).to_u64()]!=0 {continue}
+            let i=(1280*p.y+p.x).to_u64()
+            dst[i]=strip_relight(dst[i],day[i],night[i],bands,p.delta,0,0,p.ambient)
+        }
+        return
+    }
     let .Some(shade)=grid.shade else {return}
-    if !strip_survey(raw) || !solar_plane_size(shade.len()) {return}
+    if grid.epoch<0 || !solar_plane_size(shade.len()) {return}
     let ray=strip_ray(solar_shift(vegas_date(grid.epoch*10000+5000),1.0))
     if ray.reach==0 {return}
-    let bands=sky_bands(level)
     let prev=SUN_TILES
     let height=0i32
     let above=0i32
@@ -102,30 +111,35 @@ fn strip_recover(mut dst:[u32],day:[u32],night:[u32],mask:[u8],grid:SolarGrid,le
             lifts[j].epoch=grid.epoch
         }
         let i=(1280*p.y+p.x).to_u64()
-        dst[i]=strip_relight(dst[i],day[i],night[i],bands,p.delta,grid.strength,cover)
+        dst[i]=strip_relight(dst[i],day[i],night[i],bands,p.delta,grid.strength,cover,p.ambient)
     }
 }
 
-test "Strip restoration returns only unoccluded direct daylight and preserves night, flags and prior ink" {
+test "Strip restoration removes the fixed cast at every level, leaves one solar response and keeps lamps" {
     let c=0xff312d43u32
     let lamp=0xf1a926u32
     let delta=0x453c23u32
     let flags=0xb7000000u32
+    let floor=0x202433u32
     for level in [0i32,5000,32768,57000,65536] {
         let k=sky_bands(level)
         let old=flags|sun_pixel(c,lamp,k)
-        let full=strip_relight(old,c,lamp,k,delta,100,0)
-        let part=strip_relight(old,c,lamp,k,delta,100,128)
+        let full=strip_relight(old,c,lamp,k,delta,100,0,floor)
         assert full==(flags|sun_pixel(0x766966,lamp,k))
-        assert part==(flags|sun_pixel(0x534b54,lamp,k))
-        assert luma(old)<=luma(part) && luma(part)<=luma(full)
-        assert strip_relight(old,c,lamp,k,delta,100,255)==old
-        assert strip_relight(old,c,lamp,k,delta,0,0)==old
-        assert strip_relight(old,c,lamp,k,delta,18,0)<=full
-        assert strip_relight(old,c,lamp,k,delta,101,0)==full
-        assert strip_relight(full,c,lamp,k,delta,100,0)==full
-        assert strip_relight(old^1,c,lamp,k,delta,100,0)==(old^1)
-        if level==0 {assert full==(flags|lamp)}
+        for direct in [0i32,18,100] {
+            for cover in [0i32,128,255] {
+                let power=(direct*cover+127)/255
+                let clear=if power>0 {solar_tone(0x766966,power)} else {0x766966u32}
+                let result=strip_relight(old,c,lamp,k,delta,direct,cover,floor)
+                assert result==(flags|sun_pixel(clear,lamp,k))
+            }
+        }
+        assert strip_relight(full,c,lamp,k,delta,100,0,floor)==full
+        assert strip_relight(old^1,c,lamp,k,delta,100,0,floor)==(old^1)
+        if level==0 {
+            assert full==(flags|lamp)
+            assert strip_relight(flags,c,0,k,delta,0,0,floor)==(flags|floor)
+        }
     }
 }
 
@@ -185,7 +199,7 @@ test "Strip restoration shares the clean and dense paths, short tips and both gr
     cache.south.solar=SolarGrid{x:(327-NORTH_LEFT)/2,y:(182-NORTH_TOP)/2,
         strength:100,epoch:178206840,shade:.Some(move shade),data:.Some(move raw)}
     let k=sky_bands(65536)
-    let tip=strip_relight(0x312d43,day[i],night[i],k,a.delta,100,56)
+    let tip=strip_relight(0x312d43,day[i],night[i],k,a.delta,100,56,0)
     assert tip>0x312d43 && tip<0x766966
     prepare_surface(mut cache,mut back,mut dst,day,night,t,0,65536,mask)
     assert cache.prepared && dst[i]==tip && dst[i+1]==0x766966 && dst[i-1]==0x312d43
@@ -194,7 +208,9 @@ test "Strip restoration shares the clean and dense paths, short tips and both gr
     cache.south.solar.shade=.Some(Vec.filled(SUN_TILES,255u8))
     let taps=[a,b]
     expose_surface(mut dst,day,night,t,65536,mask,cache.south.solar,[],mut taps)
-    assert dst[i]==0x312d43 && dst[i+1]==dst[i]
+    assert dst[i]==solar_tone(0x766966,100) && dst[i+1]==dst[i]
+    dst[i]=0x312d43
+    dst[i+1]=0x312d43
     cache.south.solar.shade=.Some(Vec.filled(SUN_TILES,0u8))
     mask[m]=250
     strip_recover(mut dst,day,night,mask,cache.south.solar,65536,mut taps)
@@ -253,7 +269,7 @@ test "Strip restoration reuses a roof across panes and clouds, refreshes from wi
                 dst[i-1]=0x535674
                 dst[i]=0x535674
                 strip_recover(mut dst,day,night,mask,grid,65536,mut taps)
-                let want=if blocked {0x535674u32} else if direct==100 {0xbeb4b3} else {0x66677f}
+                let want=if blocked {solar_tone(0xbeb4b3,direct)} else {0xbeb4b3u32}
                 assert dst[i]==want && dst[i-1]==want
                 assert taps[0].epoch==epoch && taps[1].epoch==epoch
                 assert taps[0].cover==taps[1].cover && (taps[0].cover==255)==blocked

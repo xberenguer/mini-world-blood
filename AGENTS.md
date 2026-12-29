@@ -90,6 +90,11 @@ desert and future map extensions on macOS, Linux and the web.
   off and on. Compare morning, noon, evening and night in both seasons.
   Each cast should follow the sun and vanish at night. Preserve actual
   materials, recessed openings and local artificial lighting.
+  Keep the gold tower garage and the road west of it as regression
+  views for every map and release. Compare full and cropped frames,
+  still and dragged, in both directions of time. Check raised decks,
+  canopies and lower roofs separately. A surface gets one direct cast.
+  Reject a stationary ghost or a night cast before promotion.
 * For each location, check what changes with the Las Vegas calendar,
   sun, local weather, land cover, visitor demand and operating hours.
   Preserve what stays constant. Treat irrigated grass, native scrub,
