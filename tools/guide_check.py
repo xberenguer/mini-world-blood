@@ -85,7 +85,7 @@ def drive_shots():
 def weather_shots():
     """Keep each illustrated observation tied to its exact place and clock."""
     result = {}
-    for sheet in ("weather", "vegas-weather"):
+    for sheet in ("weather", "vegas-weather", "vegas-gauge"):
         for row in (ROOT / f"tools/{sheet}-shots.txt").read_text().splitlines():
             name, *fields = row.split()
             require(re.fullmatch(r"weather-(earth|la|drive|vegas)-[a-z0-9-]+", name)
@@ -94,18 +94,24 @@ def weather_shots():
             require(0 <= col < col+w <= 512 and 1 <= line < line+h <= 237, name)
             require(0 <= poster < count <= 160 and 1 <= fps <= 99 and count*w*h <= 1600000, name)
             require(1 <= step <= 604800000 and 1577836800000 <= ms <= ms+(count-1)*step <= 4102444800000, name)
-            if sheet == "vegas-weather":
-                require(name.startswith("weather-vegas-") and not scale, name)
-                require(-12486 <= x <= 7226 and -3328 <= y <= 4736, name)
-                url = f"?map=survey#view={ms},{x},{y},wx"
+            if sheet in ("vegas-weather", "vegas-gauge"):
+                require(name.startswith("weather-vegas-") and (not scale or (sheet == "vegas-weather" and scale == [0])), name)
+                if sheet == "vegas-gauge":
+                    require((x, y) == (4069, -4620) and
+                            1706988600000 <= ms <= ms+(count-1)*step <= 1707177600000, name)
+                else:
+                    require(-12486 <= x <= 7226 and -3328 <= y <= 4736, name)
+                url = f"?map=survey#view={ms},{x},{y}" + ("" if scale == [0] else ",wx")
             elif name.startswith("weather-la-"):
                 zoom, = scale
                 require(-65288000 <= x <= 62712000 and -56814000 <= y <= 39186000 and 16 <= zoom <= 32000, name)
                 url = f"la/#view={ms},{x},{y},{zoom},wx"
             elif name.startswith("weather-drive-"):
                 zoom, = scale
-                require(0 <= x <= 427323740 and y == 0 and 1500 <= zoom <= 14000, name)
-                url = f"drive/#drive={ms},{x},{zoom},wx"
+                require(y in (0, 1) and 0 <= x <= (86400000 if y else 427323740) and
+                        1500 <= zoom <= 14000, name)
+                mode = "trip" if y else "drive"
+                url = f"drive/#{mode}={ms},{x},{zoom},wx"
             else:
                 altitude, = scale
                 require(name.startswith("weather-earth-") and count == 1 and 50 <= altitude <= 15600000, name)

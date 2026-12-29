@@ -11,6 +11,13 @@ la_only=0
 drive_only=0
 weather_only=0
 vegas_weather=0
+gauge=0
+if [[ $mode == render && $# == 5 && $2 == --vegas-gauge ]]; then
+    vegas_weather=1
+    gauge=1
+    numbers=$(cd -- "$4" && pwd -P)
+    set -- render "$3" "$5"
+fi
 if [[ $mode == render && $# == 4 && $2 == --vegas-weather ]]; then
     vegas_weather=1
     set -- render "$3" "$4"
@@ -42,7 +49,7 @@ elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check | tools/gallery.sh survey MAPS | tools/gallery.sh render [--la|--drive|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check | tools/gallery.sh survey MAPS | tools/gallery.sh render [--la|--drive|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render --vegas-gauge SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -192,6 +199,30 @@ for pin in (REPORTS,FIELD):
     with open(pin[0],"xb") as out:
         out.write(data)
 PYVEGAS
+        if (( gauge )); then
+            # Only the registered numeric layers can accompany this
+            # public survey crop. Never read a local wallpaper or save.
+            python3 -BS - "$root/web" "$root/tools/terrain" "$maps" "$numbers" <<'PYGAUGE'
+from pathlib import Path
+import sys
+sys.path[:0] = sys.argv[1:3]
+from vegas_observations import WASH
+from export import (SURVEY, SUPPLEMENTS, HOMES, DETAILS, STREETS, INFILL, ROOFS, CITY,
+                    PAVEMENT, GROUND, copy_checked)
+site, region = map(Path, sys.argv[3:])
+def take(source, pin):
+    name, size, digest = pin
+    if source.is_symlink() or not source.is_file() or source.stat().st_size != size:
+        raise ValueError("Missing or invalid " + name)
+    with source.open("rb") as src, open(name, "xb") as dest:
+        copy_checked(src, size, digest, dest)
+take(site / ("wash-" + WASH[2] + ".bin"), WASH)
+for entry in (*SURVEY, *SUPPLEMENTS, HOMES, DETAILS, STREETS, INFILL, ROOFS, CITY, PAVEMENT, GROUND):
+    if entry in SURVEY and entry[0] in (HOMES[0], STREETS[0]):
+        continue
+    take(region / entry[0], entry)
+PYGAUGE
+        fi
     fi
     if [[ $mode == survey ]]; then
         "$gallery" --survey-check
@@ -256,7 +287,9 @@ encode() {
 
 # name, epoch ms, pan x/y, first column/row, width/height in cells,
 # frame count, simulation step in ms, playback fps, still frame index.
-if (( vegas_weather )); then
+if (( gauge )); then
+    cp "$root/tools/vegas-gauge-shots.txt" shots
+elif (( vegas_weather )); then
     cp "$root/tools/vegas-weather-shots.txt" shots
 elif (( weather_only )); then
     cp "$root/tools/weather-shots.txt" shots
@@ -340,10 +373,11 @@ SHOTS
 fi
 # A final field identifies LA and drive zoom in thousandths. The regular
 # Vegas archive command and Pages manifests remain independent.
-if [[ $mode == check ]]; then cat "$root/tools/la-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" >> shots; fi
+if [[ $mode == check ]]; then cat "$root/tools/la-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" "$root/tools/vegas-gauge-shots.txt" >> shots; fi
 while read -r name ms x y col row cols rows frames step fps poster zoom; do
     if [[ $name == weather-vegas-* ]]; then
-        [[ -z $zoom && ( $mode == check || $vegas_weather == 1 ) ]]
+        # Optional last field 0 replays a timed event without the skies.
+        [[ ( -z $zoom || $zoom == 0 ) && ( $mode == check || $vegas_weather == 1 ) ]]
     elif [[ $name == weather-* ]]; then
         [[ $zoom =~ ^[0-9]+$ && ( $mode == check || $weather_only == 1 ) ]]
         case "$name" in
@@ -371,7 +405,8 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
         # Bash 3.2 treats an empty array as unset with nounset enabled.
         args=("$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step")
         if (( la_only || drive_only || weather_only )); then args+=("$zoom"); fi
-        if (( vegas_weather )); then args+=(--weather); fi
+        if (( gauge )); then args+=(--weather-gauge)
+        elif (( vegas_weather )) && [[ $zoom != 0 ]]; then args+=(--weather); fi
         if [[ $name == regional-* ]]; then args+=("$regional_option"); fi
         if [[ $name == return-home ]]; then args+=(--return-home); fi
         if [[ $name == bepis* || $name == orbit-* ]]; then args+=(--require-bepis); fi
