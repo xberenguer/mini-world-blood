@@ -31,4 +31,4 @@ On one Mac, 189 selections matched on repeat and fresh redraw, including 42 with
 
 </details>
 
-Nearby, visit the [Flamingo habitat](HABITAT.md) and [Palazzo Drive](PALAZZO.md).
+Nearby, visit the [Flamingo habitat](HABITAT.md) and [Palazzo Drive](PALAZZO.md). Farther north, follow an [overnight stay at Circus Circus](CIRCUS-RV.md).

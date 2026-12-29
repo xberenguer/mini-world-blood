@@ -1,0 +1,147 @@
+namespace projector
+
+// Circus Circus RV Park, north of the Adventuredome. The two paths
+// follow the separate entrance and exit from Sammy Davis Jr Drive.
+// © OpenStreetMap contributors, ODbL 1.0. See docs/CIRCUS-RV.md.
+// Distance, east, north in centimetres, easing the tight turns.
+priv fn circus_origin()->MapPin {site_origin(36.140125,-115.16667)}
+
+priv fn circus_in()->[(i32,i32,i32);53] {
+    [(0,19320,11110),(428,19660,10850),(626,19799,10709),(824,19895,10536),
+        (1021,19940,10344),(1219,19931,10147),(1416,19869,9959),(4675,18431,7035),
+        (4876,18365,6845),(5077,18348,6644),(7158,18432,4565),(7349,18417,4375),
+        (7540,18358,4193),(10259,17219,1724),(10399,17172,1592),(11766,16822,271),
+        (11933,16796,106),(12845,16748,-805),(12989,16753,-948),(13133,16784,-1089),
+        (14874,17304,-2751),(15096,17401,-2950),(15318,17552,-3112),(15540,17745,-3222),
+        (15762,17962,-3271),(15984,18183,-3253),(16401,18589,-3159),(16566,18745,-3105),
+        (18661,20647,-2226),(18863,20840,-2165),(19066,21042,-2153),(19268,21241,-2192),
+        (19471,21424,-2279),(20445,22244,-2805),(20671,22449,-2899),(20896,22672,-2933),
+        (21097,22873,-2935),(21308,23083,-2910),(21519,23279,-2831),(21731,23448,-2705),
+        (21942,23578,-2539),(24632,24953,-226),(24739,25001,-131),(28651,26540,3466),
+        (28854,26596,3661),(30912,26909,5696),(31062,26918,5845),(36228,26752,11009),
+        (36451,26715,11228),(36673,26619,11429),(36896,26472,11596),(37118,26285,11717),
+        (37741,25721,11980)]
+}
+
+priv fn circus_out()->[(i32,i32,i32);22] {
+    [(0,25721,11980),(655,25127,12257),(881,24938,12380),(1106,24790,12550),
+        (1332,24695,12754),(1557,24659,12977),(2657,24641,14076),(2724,24637,14144),
+        (6115,24297,17518),(6291,24256,17689),(6467,24169,17842),(6643,24044,17966),
+        (6819,23890,18051),(6995,23718,18091),(7171,23543,18082),(7347,23376,18027),
+        (7523,23230,17927),(8309,22649,17399),(8441,22559,17303),(8572,22485,17194),
+        (11770,20930,14400),(12674,20490,13610)]
+}
+
+priv fn circus_way(path:[(i32,i32,i32)],d:f64)->MapPin {
+    let lo=0u64
+    let hi=path.len()-1
+    let cm=std.f64.max(0.0,std.f64.min(100.0*d,path[hi].0.to_f64()))
+    while hi-lo>1 {
+        let mid=(lo+hi)/2
+        if path[mid].0.to_f64()<=cm {lo=mid} else {hi=mid}
+    }
+    let a=path[lo]
+    let b=path[hi]
+    let f=(cm-a.0.to_f64())/(b.0-a.0).to_f64()
+    MapPin{x:(a.1.to_f64()+(b.1-a.1).to_f64()*f)*0.01,
+        y:(a.2.to_f64()+(b.2-a.2).to_f64()*f)*0.01}
+}
+
+// Four seconds to walking pace, four more to stop. Hold at the
+// check-in end of the loop before moving down to the south aisle.
+priv fn circus_roll(ms:i32,span:i32)->f64 {
+    let t=std.num.clamp(ms,0,span)
+    let cut=std.num.min(t,span-t).to_f64()
+    let arc=if cut<4000.0 {cut*cut/8000.0} else {cut-2000.0}
+    let k=arc/(span-4000).to_f64()
+    if 2*t<=span {k} else {1.0-k}
+}
+
+@derive(Copy)
+struct CircusRig {
+    pin:MapPin=MapPin{},east:f64= -0.906308,north:f64=0.422618
+    length:f64=11.4,hue:u32=0xe84d1b,power:i32=256,glow:i32=0
+    driving:bool=false,brake:bool=false,awning:i32=0
+}
+
+priv fn circus_turn(path:[(i32,i32,i32)],d:f64,alpha:i32,stop:bool)->CircusRig {
+    let tail=circus_way(path,d-3.6)
+    let head=circus_way(path,d+3.6)
+    let e=head.x-tail.x
+    let n=head.y-tail.y
+    let k=1.0/std.f64.sqrt(e*e+n*n)
+    CircusRig{pin:circus_way(path,d),east:e*k,north:n*k,power:alpha,driving:true,brake:stop}
+}
+
+// Anchor an overnight stay to its local check-in day across midnight,
+// both clock changes and the turn of the year. Noon is between visits.
+@derive(Copy,Eq)
+struct CircusStay {night:i64,ms:i32,setup:i32,leaving:i32,canvas:i32}
+
+priv fn circus_stay(t:VegasTime,clock:DistrictClock)->CircusStay {
+    let night=(clock.now+t.offset.to_i64()*60000)/86400000
+    let ms=minute_ms(t,clock.now).to_i32()
+    if ms<43200000 {
+        ms+=86400000
+        night-=1
+    }
+    let wait=if night%4==0 {0i32} else {auto_seed(night,730)%540*10000}
+    let wind=breeze(clock.sky)
+    let a=wind.0.to_f64()
+    let b=wind.1.to_f64()/0.69
+    let speed=std.f64.sqrt((a*a+b*b)/2.0).to_i32()
+    let calm=256-lamp_fade(speed-900,450)
+    let canvas=valley_dry(clock.sky)*calm/256
+    CircusStay{night:night,ms:ms,setup:ms-50400000-wait-208000,leaving:ms-124200000,canvas:canvas}
+}
+
+priv fn circus_guest(v:CircusStay)->CircusRig {
+    if v.night%2!=0 || v.setup<= -208000 || v.leaving>=65000 {return CircusRig{power:0}}
+    if v.leaving>=0 {
+        let d=126.74*circus_roll(v.leaving,65000)
+        return circus_turn(circus_out(),d,lamp_fade(65000-v.leaving,5800),false)
+    }
+    if v.setup<0 {
+        let age=v.setup+208000
+        let d=63.83*circus_roll(age,34000)+313.58*circus_roll(age-58000,150000)
+        let stop=(age>=30000 && age<=58000) || v.setup>= -4000
+        return circus_turn(circus_in(),d,lamp_fade(age,6000),stop)
+    }
+    let age=std.num.min(v.setup,-v.leaving)
+    let shade=lamp_fade(age-20000,11000)*v.canvas/256
+    let inside=lamp_fade(age-11500,1600)*(256-lamp_fade(v.ms-82500000,240000))/256
+    CircusRig{pin:MapPin{x:257.21,y:119.8},glow:inside,awning:shade}
+}
+
+// Five staggered rows, each next to a mapped lane. Skip the washroom.
+priv fn circus_pitch(slot:i32)->bool {slot<51 || slot>53}
+
+priv fn circus_bay(slot:i32)->MapPin {
+    let row=(slot/14).to_f64()
+    let n=58.2-0.79*row+8.8*(slot%14).to_f64()
+    MapPin{x:258.0+21.93*row-0.04*(n-100.0),y:n}
+}
+
+// Estimate turnover in groups of three nights. A few extra sites
+// fill for the April 25, 2026 Festival Grounds crowd only.
+priv fn circus_neighbor(v:CircusStay,slot:i32)->CircusRig {
+    if slot==7 {return CircusRig{power:0}}
+    let extra=slot%6==4
+    let start=if extra {20567i64} else {v.night-(v.night+slot.to_i64())%3}
+    let days=v.night-start
+    if days<0 || days>2 {return CircusRig{power:0}}
+    let seed=auto_seed(start,810+slot)
+    if !extra && seed%7==0 {return CircusRig{power:0}}
+    let stay=if extra {2i32} else {1+(seed/7)%3}
+    let ms=days.to_i32()*86400000+v.ms
+    let arrives=50400000+(seed/21)%1080*10000
+    let leaves=stay*86400000+28800000+auto_seed(start,910+slot)%1010*10000
+    let age=std.num.min(ms-arrives,leaves-ms)
+    if age<=0 {return CircusRig{power:0}}
+    let colors=[0xcc6136u32,0x28476b,0x9d9490,0x308b99,0x594457,0x807361]
+    let light=80280000+auto_seed(start,1010+slot)%540*10000
+    let shade=if seed%3==1 {lamp_fade(age-180000,240000)*v.canvas/256} else {0i32}
+    CircusRig{pin:circus_bay(slot),length:7.0+0.1*((seed/13)%39).to_f64(),
+        hue:colors[((seed/257)%6).to_u64()],power:lamp_fade(age,180000),
+        glow:256-lamp_fade(v.ms-light,300000),awning:shade}
+}
