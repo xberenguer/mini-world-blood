@@ -256,6 +256,10 @@ async function test(browser) {
       await move(()=>p.selectOption('#stop',key));
       await wait(p,rate=>document.querySelector('#weather-status').textContent.includes(rate),rate);
       assert.equal(await digest(p),sha,key);
+      const f=await state(p);
+      assert.match(await p.getAttribute('#earth','href'),new RegExp('/earth/#view='+
+        (+f.start + +f.elapsed)+',3[3-6]\\d{6},-11[4-8]\\d{6},560000,1$'));
+      assert.match(await p.getAttribute('#la','href'),/,wx$/);
     }
     assert.equal(await p.getAttribute('#weather','aria-pressed'),'true');
     for (const [width,height] of [[360,760],[420,844],[844,390],[1280,800]]) {

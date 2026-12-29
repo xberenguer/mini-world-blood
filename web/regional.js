@@ -188,5 +188,5 @@ function weatherControl({online, redraw, button, status, file, pick}) {
     if (document.hidden && (waiting!==undefined || active)) invalidate();
     else if (!document.hidden && enabled) redraw();
   });
-  return {command,show,enable,archive,reset,follow};
+  return {command,show,enable,archive,reset,follow,isArchive:()=>delivered==='archive'};
 }

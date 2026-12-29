@@ -115,6 +115,11 @@ async function test(browser) {
   assert.equal(await digest(p),weather ?
     '3e3b3a28cd363c817a83f56e689c6542e68aab5d040fe27424d56f20ed34c7f1' : base);
   if (weather) {
+    if (hosted) {
+      for (const name of ['la','vegas','drive']) {
+        assert.ok((await p.getAttribute('#'+name,'href')).endsWith(',wx'));
+      }
+    }
     await change(p,()=>p.click('#clouds'));
     assert.equal(await digest(p),base);
     const dry = await change(p,()=>p.selectOption('#archive',control));

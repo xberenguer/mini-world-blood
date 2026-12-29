@@ -171,9 +171,10 @@ function links(f) {
   const strip = valley ? [x,y] : [321,190];
   $('la').textContent = when && covered ? 'Open here in LA' : 'Los Angeles';
   $('vegas').textContent = when && valley ? 'Open here in Vegas' : 'Las Vegas';
-  $('la').href = '../la/'+(when ? '#view='+[ms,...city].join(',') : '');
-  $('vegas').href = '../'+(when ? '#view='+[ms,...strip].join(',') : '');
-  $('drive').href = '../drive/'+(when ? '#drive='+[ms,0,7000].join(',') : '');
+  const suffix = f.weather===1 ? ',wx' : '';
+  $('la').href = '../la/'+(when ? '#view='+[ms,...city].join(',')+suffix : '');
+  $('vegas').href = '../'+(when ? '#view='+[ms,...strip].join(',')+suffix : '');
+  $('drive').href = '../drive/'+(when ? '#drive='+[ms,0,7000].join(',')+suffix : '');
   // A hosted Mojave page can take the same absolute UTM east/north here.
   for (const name of ['la','vegas','drive']) $(name).hidden = false;
 }

@@ -162,6 +162,45 @@ async function test(browser) {
     assert.equal(await p.textContent('#note'),'');
     return p;
   }
+  if ((readFileSync(file,'utf8').match(/ data-size=/g) || []).length===23) {
+    // Reference hashes are whole native PPM frames including the final
+    // printable cell pass. Never open the weather service for a replay.
+    const shots = [
+      ['deluge',1707170160000,'e97447f6e3ec8075afc288fb1a6f31c4de8fb1bebe60f3da64babc1c500bc70f'],
+      ['sunbreak',1707774960000,'a863ae8be4b146c648223a6ffc856a99f764dc2c8936a363fc68cda05128fa4f'],
+      ['shower',1707094560000,'ecc79a97ba66750b5c89ad7ce1a3994f9b4d1b2861d89e8cd140f3fca741d6d4'],
+      ['riverlow',1706996700000,'ec66d190b6a755b44d170bd8eb6d6631b3e6d8031b55782c12a07ac195750bec'],
+      ['riverpeak',1707145200000,'6758ee0db3374f6b51ad566530d6271b9c6ef8df26b10dcbe6c0c090e640a20f'],
+      ['channel',1707169500000,'ac1f31c59631a97287044f14d82874598112b4749be90b5832c2026057c6f00a'],
+      ['laxwide',1707099657000,'e8886a49e9d6167850737ca2a6303ac97e89e76cc826738fc79b9f9739259baa'],
+      ['laxrain',1707099661000,'b71ca04f79bf74240f90de1a3396d7462493983d3026e4ed0bc4754134315ffc']
+    ];
+    const tab=await open('#view='+samples.hall.join(','));
+    for (const [id,ms,expected] of shots) {
+      await tab.selectOption('#place',id);
+      await tab.waitForFunction(t=>Number(document.querySelector('canvas').dataset.ms)===t,ms);
+      assert.equal(await tab.textContent('#pause'),'Play');
+      assert.equal(await tab.getAttribute('#weather','aria-pressed'),'true');
+      assert.ok(await tab.isVisible('#weather-status'));
+      assert.equal(await digest(tab),expected,id);
+      assert.match(await tab.getAttribute('#drive','href'),/,wx$/);
+    }
+    assert.ok((await tab.getAttribute('#earth','href')).endsWith(
+      '/earth/#view=1707099661000,33934134,-118414610,450000,1'));
+    const hash='#view=1707099661000,-16030000,-13060000,6800,wx';
+    if (hosted) await tab.waitForFunction(want=>location.hash===want,hash);
+    await tab.close();
+    const direct=await open(hash);
+    assert.equal(await digest(direct),shots.at(-1)[2]);
+    await direct.click('#pause');
+    await wait(direct,()=>Number(document.querySelector('canvas').dataset.ms)>1707099661320);
+    assert.notEqual(await digest(direct),shots.at(-1)[2]);
+    await direct.click('#now');
+    await wait(direct,()=>document.getElementById('weather-status').hidden);
+    assert.equal(await direct.getAttribute('#weather','aria-pressed'),'false');
+    await direct.close();
+    console.log('Eight dated LA replays, exact landing link, animation and return to live passed');
+  }
   let first;
   for (const [name, v] of Object.entries(samples)) {
     const p = await open('#view='+v.join(','));

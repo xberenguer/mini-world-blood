@@ -81,6 +81,13 @@ async function frame(ms,east,north,zoom,reports) {
   assert.equal(midnight,await frame(1798790400000,62000,43000,6500));
   assert.equal(original,await frame(...hall));
   if (files.length===23) {
+    const approach=[1707099661000,-16030000,-13060000,6800];
+    const wheels=await frame(...approach,'archive');
+    assert.equal(wheels,'b71ca04f79bf74240f90de1a3396d7462493983d3026e4ed0bc4754134315ffc');
+    assert.deepEqual([last.lat,last.lon],[33934134,-118414610]);
+    assert.deepEqual(last.weather.slice(10,12),[410,100]);
+    assert.notEqual(wheels,await frame(1707099663000,...approach.slice(1)));
+    assert.equal(wheels,await frame(...approach));
     const river=[1707169500000,-20481000,12257000,12000];
     const high=await frame(...river,'archive');
     assert.equal(high,'ac1f31c59631a97287044f14d82874598112b4749be90b5832c2026057c6f00a');

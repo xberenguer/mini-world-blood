@@ -147,12 +147,14 @@ function locationLinks(f) {
   const ms=f.start+f.elapsed;
   const nearby=$('destination');
   nearby.hidden=true;
-  $('vegas').href=base+'#view='+f.start+',321,190';
-  $('la').href=base+'la/#view='+(f.start+f.total)+',-223710,9180,3100';
+  const suffix=f.weather[0]===2?',wx':'';
+  $('earth').href=base+'earth/#view='+[ms,f.lat,f.lon,560000,1].join(',');
+  $('vegas').href=base+'#view='+f.start+',321,190'+suffix;
+  $('la').href=base+'la/#view='+(f.start+f.total)+',-223710,9180,3100'+suffix;
   if (f.metres===0) {
     nearby.href=$('vegas').href;nearby.textContent='Explore the Strip';nearby.hidden=false;
   } else if (f.east>320000 && f.east<448000 && f.north>3712000 && f.north<3808000) {
-    nearby.href=base+'la/#view='+[ms,(f.east-385288)*1000,(f.north-3768814)*1000,Math.min(7000,f.zoom)].join(',');
+    nearby.href=base+'la/#view='+[ms,(f.east-385288)*1000,(f.north-3768814)*1000,Math.min(7000,f.zoom)].join(',')+suffix;
     nearby.textContent='Explore here';nearby.hidden=false;
   }
 }
