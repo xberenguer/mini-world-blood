@@ -1,0 +1,108 @@
+namespace projector
+
+// Silverado Ranch Community Center on Gilespie Street. The two
+// coverage rings are traced from the May 2024 USDA aerial. They
+// include overhangs. Heights are conservative rendering estimates
+// under the approved maximum of 38 ft. See docs/SILVERADO.md.
+@derive(Copy)
+struct RanchWall {x:i32,y:i32,day:u32,night:u32,glass:bool=false}
+struct RanchCenter {finish:Vec<RanchWall>}
+
+fn ranch_height(e:f64,n:f64)->i32 {
+    if e< -120.8 || e> -18.7 || n<121.5 || n>170.1 {return 0}
+    if e<= -85.4 && site_inside([ -1195i32,1700,-1110,1700,-1110,1658,
+            -855,1645,-861,1343,-1207,1355],e,n) {return 62}
+    if !site_inside([ -857i32,1543,-758,1543,-315,1639,-303,1609,-224,1621,
+            -188,1494,-285,1355,-346,1343,-340,1301,-582,1216,-600,1295,
+            -800,1240,-813,1289,-849,1295,-861,1343],e,n) {return 0}
+    // Deci-pixels. A lower return along the terrace, a sloping entry
+    // and the main roof behind it. Keep the step at the shared seam.
+    if e> -33.0 && n<156.0 {return 31+std.num.clamp((n-141.0).to_i32(),0,12)}
+    if n<143.0+0.26*e {return 28}
+    46
+}
+
+fn ranch_dedicated(t:VegasTime)->bool {
+    t.year>2024 || (t.year==2024 && (t.month>5 || (t.month==5 && t.day>=11)))
+}
+
+// Public building hours only. Closures take precedence over the
+// general holiday notice. No sign or screen is inferred from the hours.
+fn ranch_open(t:VegasTime)->i32 {
+    if t.weekday==0 || !ranch_dedicated(t) {return 0}
+    let d=t.year*10000+t.month*100+t.day
+    if (d>=20261126 && d<=20261128) || d==20261225 || d==20261226 ||
+            d==20270101 || d==20270102 {return 0}
+    let short=d==20261125 || (d>=20261228 && d<=20261231)
+    let start=if t.weekday==6 {28800i32} else {25200}
+    let end=if short {64800i32} else if t.weekday==6 {54000} else {72000}
+    let sec=(t.hour*60+t.minute)*60+t.second
+    lamp_fade(std.num.min(sec-start,end-sec),180)
+}
+
+priv fn ranch_roof(x:i32,y:i32,lift:i32,h:i32,m:MapPin)->RanchWall {
+    let west=h==62
+    let roof=h/10==lift
+    let ledge=lift==h/10-1
+    let glass=!west && lift>0 && !ledge && !roof && (m.x> -68.0 || m.y<131.0)
+    let e=m.x
+    let n=m.y
+    let day=0u32
+    let night=0u32
+    let speckle=grain(x,y)%7-3
+    if roof {
+        let seam=if west {(e+121.0)*0.22} else {(e+0.215*n+85.0)*0.24}
+        let join=seam-std.f64.floor(seam)
+        // Profile, joints and material. No directional dark stripe.
+        day=if west {0xe6e5dc} else if h==46 {0xfff7e4} else {0xd8d8cf}
+        night=if west {0x313956} else if h==46 {0x384260} else {0x303f56}
+        if join<0.20 {day=tint(day,-21);night=tint(night,-4)}
+    } else if ledge {
+        day=0xfffaeb
+        night=0x57617b
+    } else if glass {
+        day=if (x+2)%4==0 {0x90a3aa} else {0x2e4351}
+        night=0x1b263e
+    } else {
+        day=if lift==0 {0x785d51} else if west {0xb49a82} else {0xa58266}
+        night=if lift==0 {0x211e29} else {0x362b36}
+    }
+    RanchWall{x:x,y:y,day:tint(day,speckle),night:night,glass:glass}
+}
+
+// Resolve the nearest surface once at load. At a given pixel a higher
+// point on the orthographic ray lies closer to the viewer. Render every
+// resulting sample exactly once, even where the two volumes join.
+fn ranch_model()->RanchCenter {
+    let finish=Vec.with_capacity<RanchWall>(1750)
+    let o=harmony_origin()
+    for y in 5136i32..5194 {
+        for x in 8006i32..8080 {
+            for i in 0i32..7 {
+                let z=6-i
+                let m=site_base(o,x,y+z)
+                let h=ranch_height(m.x,m.y)
+                if h==0 || z>h/10 {continue}
+                finish.push(ranch_roof(x,y,z,h,m))
+                break
+            }
+        }
+    }
+    RanchCenter{finish:move finish}
+}
+
+fn ranch_center_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,center:RanchCenter,
+        p:Pan,t:VegasTime,level:i32) {
+    if p.x>=8080 || p.x+2560<=8006 || p.y>=5194 || p.y+1664<=5136 || !ranch_dedicated(t) {return}
+    let sky=sky_bands(level)
+    let power=ranch_open(t).to_u32()
+    for edge in center.finish {
+        let y=edge.y-p.y
+        let x=edge.x-p.x
+        if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+        let late=if edge.glass {twilight(0xf3c689,edge.night,power*5/6)} else {edge.night}
+        let ink=if level>=65536 {edge.day} else if level==0 {late}
+            else {sun_pixel(edge.day,late,sky)}
+        hotel_dot(mut pix,mut keys,mut tiles,x,y,ink,256)
+    }
+}

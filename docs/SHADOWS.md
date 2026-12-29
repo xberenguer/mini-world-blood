@@ -26,6 +26,52 @@ With the December 26 Nevada extract all 28,016,640 daylight values, road metadat
 
 Run `blood test --release --guard -k 'Day casts' -k 'Solar field' -k 'Survey water'` for synthetic checks. A tower on a test street changes the daylight pavement without affecting either the lamp buffer or the final night samples. Use the tests matching `Illustration` to check active casts on the painted surface and lamps in both packed sides at dusk.
 
+## Silverado Ranch Park
+
+The [original planting brush](../src/streetscape.blood) darkens a copy
+of each crown three half-samples to the left. This precedes the SUN1
+building correction. On the December 26, 2026 valley survey, sample
+(4025, 2578) has day color `#6c643b`. Replaying the same park grain
+without that offset gives `#9e935b`.
+
+The [park pass](../src/ranchshade.blood) checks the paired files and
+the corrected 130 by 125 window at (3990, 2565). It requires exact
+day color, open ground and a matching source crown for every removed
+tap. An offline comparison found 1,133 matches, including 411 bare
+ground samples. The park walk still reads the unchanged map. The
+stronger of building and leaf coverage shades daylight once before
+the lamp blend. The original planting is inferred. The effective
+height of 3 / 0.55 m uses the modeled crown radius. Individual tree
+heights and species are unmeasured.
+
+Run `blood test --release --guard -k 'Silverado shade'` and compare
+`--view-proof` at pan `6900 4400`. Expected display positions are
+before the 5 by 7 character fit. Check a full-cell crop at
+`1080 727 260 245`, pan to `6901 4401`, then return and rewind.
+
+| Pacific time in 2026 | UTC milliseconds | Expected cue |
+| --- | ---: | --- |
+| June 21, 8 AM | 1782054000000 | Shade near (1150, 762) |
+| June 21, noon | 1782068400000 | Short shade near (1150, 756) |
+| June 21, 4 PM | 1782082800000 | Shade near (1158, 754), old left mark clear |
+| Dec 21, noon | 1797883200000 | Longer shade near (1150, 754) |
+| Dec 21, 5 PM and 10 PM | 1797901200000, 1797919200000 | No solar cast, lamps intact |
+
+Unmatched ground, older maps, other planting and the source night
+exposure remain unchanged. Recheck the window after any survey update.
+
+### Open check south of the city survey
+
+Use `--mountain-proof 1797868800000 6900 5700` with the regional streets,
+BSN1 and the 1,139,714-span VLT1 edition. At display (1112, 838), native
+(4006, 3269), the archived ground is kind 1 in section (89, 54).
+At 8 AM Pacific on Dec 21 the clear-sky calculation gives a weight of 84
+from [the basin](../src/valleybasin.blood) and another 80 from
+[the lot](../src/valleylots.blood) at local (167, 197), height 3.
+These passes still tone the same ground in sequence. Check before the
+character fit and compare with darkness at `1797919200000`. This
+regional overlap is outside the park correction.
+
 ## Registered central surfaces
 
 ### What moves at Home

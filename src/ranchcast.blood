@@ -1,0 +1,61 @@
+namespace projector
+
+// Assemble the union at native resolution. One bit per point on each
+// 4 × 4 horizon tile. Keep this independent of the camera origin so a
+// one-sample pan cannot change the penumbra. 11.3 m at the minimum
+// solar elevation projects fewer than 128 native samples in either axis.
+const RANCH_LEFT:i32=(7874-2*NORTH_LEFT)/4
+const RANCH_TOP:i32=(5008-2*NORTH_TOP)/4
+const RANCH_COLS:i32=88
+const RANCH_ROWS:i32=81
+
+fn ranch_cast(mut shade:[u8],ox:i32,oy:i32,sun:MapPin) {
+    let dx=RANCH_LEFT-ox
+    let dy=RANCH_TOP-oy
+    if shade.len()<SUN_TILES || dx>=SUN_W || dy>=SUN_H ||
+            dx+RANCH_COLS<=0 || dy+RANCH_ROWS<=0 {return}
+    let scale=2.0*std.f64.max(std.f64.abs(sun.x),std.f64.abs(sun.y))
+    if scale<0.00001 {return}
+    let covered=Vec.filled((RANCH_COLS*RANCH_ROWS).to_u64(),0u32)
+    let o=harmony_origin()
+    for y in 5143i32..5194 {
+        for x in 8006i32..8080 {
+            let m=site_base(o,x,y)
+            let h=ranch_height(m.x,m.y)
+            if h<=0 {continue}
+            let height=h.to_f64()/5.5
+            let count=std.f64.ceil(scale*height).to_i32()
+            let step=2.0*height/count.to_f64()
+            for i in 0i32..=count {
+                let f=step*i.to_f64()
+                let a=x-2*NORTH_LEFT-4*RANCH_LEFT+std.f64.round(f*sun.x).to_i32()
+                let b=y-2*NORTH_TOP-4*RANCH_TOP+std.f64.round(f*sun.y).to_i32()
+                if a<0 || b<0 || a>=4*RANCH_COLS || b>=4*RANCH_ROWS {continue}
+                let k=(b/4*RANCH_COLS+a/4).to_u64()
+                covered[k]|=1u32<<((a&3)+4*(b&3)).to_u32()
+            }
+        }
+    }
+    for j in 0i32..RANCH_ROWS {
+        let y=dy+j
+        if y<0 || y>=SUN_H {continue}
+        for i in 0i32..RANCH_COLS {
+            let x=dx+i
+            if x<0 || x>=SUN_W {continue}
+            let bits=covered[(j*RANCH_COLS+i).to_u64()]
+            if bits==0 {continue}
+            let w=(coverage(bits.to_u64())*255+8)/16
+            let k=(y*SUN_W+x).to_u64()
+            shade[k]=std.num.max(shade[k],w.to_u8())
+        }
+    }
+}
+
+// Native and streamed Valley commits share the registration checks.
+// Match the pre-paint solar stamp first, then accept only exact taps
+// still present after the court, field and forecourt changes.
+fn ranch_attach(mut grid:SolarGrid,v:Valley) {
+    ranch_trees(mut grid,v.bytes,v.planting)
+    let enabled=v.center is .Some(_) && grid.bands>=3
+    if enabled!=grid.campus {grid.campus=enabled;grid.epoch= -1}
+}

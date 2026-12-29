@@ -1,0 +1,134 @@
+namespace projector
+
+// Clark County Field Closures, revised 2026-12-16. Inclusive civil
+// dates, including the two winter windows that cross New Year.
+fn ranch_maintenance(t:VegasTime)->bool {
+    let date=t.year*10000+t.month*100+t.day
+    (date>=20261207 && date<=20270115) || (date>=20270706 && date<=20270906) ||
+        (date>=20271206 && date<=20280114)
+}
+
+// Six distinct Field 3 listings on the organizer's 2026-10-18 bracket.
+// These are listed starts. Each lead-in, duration, play and lighting
+// envelope is a local simulation. The next day uses no such sheet.
+fn ranch_bracket(t:VegasTime,sec:i32,weather:i32)->FieldUse {
+    let starts=[480i32,595,715,830,950,1065]
+    for i in 0u64..starts.len() {
+        let age=sec-60*starts[i]
+        if age< -480 || age>=5880 {continue}
+        let crowd=lamp_fade(std.num.min(age+480,5880-age),360)
+        let play=lamp_fade(std.num.min(age+180,5460-age),150)
+        let light=lamp_fade(std.num.min(age+480,5880-age),240)
+        return FieldUse{listed:true,players:play*weather/256,watchers:crowd*weather/256,
+            light:(256-t.daylight)*light/256*weather/256,session:grain(20261018,starts[i])}
+    }
+    FieldUse{}
+}
+
+// Ordinary daytime activity has a distinct seed per field. Unknown
+// reservations and actual attendance cannot be inferred from a calendar.
+fn ranch_use(t:VegasTime,sky:Conditions,field:i32)->FieldUse {
+    let sec=(t.hour*60+t.minute)*60+t.second
+    if field<1 || field>3 || ranch_maintenance(t) {return FieldUse{}}
+    let s=if sky.interpolated {sky} else {settled(sky)}
+    let wind=std.num.max(std.i32.abs(s.east),std.i32.abs(s.south))
+    let dry=256-lamp_fade(s.wet,196)
+    let mild=if s.storm_light>0 {0i32} else {dry*(256-lamp_fade(wind-690,670))/256}
+    if field==3 && t.year==2026 && t.month==10 && t.day==18 {return ranch_bracket(t,sec,mild)}
+    // Without a specific permit the Maxicom times do not establish
+    // night use. Model a subset of the daytime allocation, independently
+    // per diamond. Dusk, the boundary and adverse conditions all win.
+    if t.sun_up<=0 || mild<=0 {return FieldUse{}}
+    let hours=ranch_hours(t,field)
+    let remaining=60*hours.end-sec
+    let elapsed=sec-60*hours.start
+    if elapsed<0 || remaining<=0 {return FieldUse{}}
+    let slot=elapsed/5400
+    let age=elapsed%5400
+    let seed=grain(t.year*10000+t.month*100+t.day,725+slot*7+field)
+    let weekend=t.weekday==0 || t.weekday==6
+    let demand=if weekend {62i32} else {52}
+    let start=hours.start+90*slot
+    if t.season==2 && start>=660 && start<1020 {demand=demand/4}
+    if seed%100>=demand {return FieldUse{}}
+    let gate=lamp_fade(t.sun_up/1000-30,115)*mild/256
+    let end=3900+seed%780
+    let players=lamp_fade(std.num.min(remaining,std.num.min(age,end-age)),230)*gate/256
+    let fans=lamp_fade(std.num.min(remaining,std.num.min(age,end+270-age)),310)*gate/256
+    FieldUse{players:players,watchers:fans*(64+seed%88)/256,session:seed}
+}
+
+// Three connected portions of ways 355755704, 355755718 and 355755711.
+// A circuit uses only the walkway around field 1. Units are decimetres.
+// © OpenStreetMap contributors, ODbL 1.0.
+fn ranch_loop(phase:i64,id:i32)->MapPin {
+    let lap=match id {0=>136700i64,1=>224300,_=>246800}
+    let ms=(phase%lap+lap+id.to_i64()*76361)%lap
+    let time=if id==1 {lap-ms} else {ms}
+    spring_station([ -25i32,-177,0,-110,-174,85,-379,-171,354,-400,-170,375,
+        -697,-167,672,-880,-165,855,-789,-289,1009,-788,-1014,1733,
+        -551,-989,1972,-358,-942,2171,-181,-827,2382,-43,-659,2600,
+        31,-431,2839,26,-247,3023,-25,-177,3110],3110.0*time.to_f64()/lap.to_f64())
+}
+
+priv fn ranch_walker(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,t:VegasTime,
+        at:MapPin,color:u32,power:i32,phase:i64) {
+    if power<=0 {return}
+    let foot=site_point(harmony_origin(),at.x,at.y,0.0)
+    let tick=(phase%760+760)%760
+    let stride=std.f64.abs(tick.to_f64()/380.0-1.0)
+    park_shadow(mut pix,mut keys,mut tiles,p,t,foot,1.48,power/2)
+    for i in [ -1.0f64,1.0] {
+        park_dot(mut pix,mut keys,mut tiles,p,MapPin{x:foot.x+i*stride*0.55,y:foot.y},0x1c2744,power)
+        park_dot(mut pix,mut keys,mut tiles,p,MapPin{x:foot.x+i*0.43,y:foot.y-1.07},color,power)
+    }
+    park_dot(mut pix,mut keys,mut tiles,p,MapPin{x:foot.x,y:foot.y-2.08-0.26*stride},0xffd8a3,power)
+}
+
+// The small fields share neither the Sunset Park calendar nor its
+// light banks. Keep a single layer of paint through a clock handoff.
+priv fn ranch_visitors(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,t:VegasTime,
+        sky:Conditions,phase:i64,weight:i32) {
+    if weight<=0 {return}
+    let sec=(t.hour*60+t.minute)*60+t.second
+    let s=if sky.interpolated {sky} else {settled(sky)}
+    if s.storm_light>0 || s.wet>=212 {return}
+    let opening=lamp_fade(std.num.min(sec-21600,82800-sec),450)
+    let light=weight*t.daylight/256
+    let walkers=light*opening/256*(256-lamp_fade(s.wet,212))/256
+    if walkers>0 {
+        let count=if t.season==2 && t.hour>=11 && t.hour<17 {1i32}
+            else if t.weekday==0 || t.weekday==6 {3} else {2}
+        for id in 0i32..count {
+            let hue=match id {0=>0x08dfffu32,1=>0xff6538,_=>0xf1e869}
+            ranch_walker(mut pix,mut keys,mut tiles,p,t,ranch_loop(phase,id),hue,walkers,phase)
+        }
+    }
+    for num in 1i32..=3 {
+        let use=ranch_use(t,s,num)
+        if use.players==0 && use.watchers==0 {continue}
+        let f=ranch_field(num)
+        let field_light=weight*std.num.min(256,t.daylight+use.light*7/8)/256
+        for i in 0i32..(use.watchers*10/256) {
+            let u=5.0+(i/2).to_f64()*2.2
+            let q=if i%2==0 {MapPin{x:u,y: -4.3}} else {MapPin{x: -4.3,y:u}}
+            ball_person(mut pix,mut keys,mut tiles,p,f,q,t,0xf1c27c,field_light*use.watchers/256)
+        }
+        park_action(mut pix,mut keys,mut tiles,p,f,t,use,phase,field_light)
+    }
+}
+
+fn ranch_foreground(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        clock:DistrictClock,t:VegasTime,join:MotionJoin) {
+    if !ranch_visible(p) || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let glow=ranch_use(t,clock.sky,3).light
+    if t.daylight==0 && glow==0 {return}
+    if t.daylight>0 {
+        for i in 1i32..=2 {base_lines(mut pix,mut keys,mut tiles,p,ranch_field(i),t.daylight)}
+        ranch_fences(mut pix,mut keys,mut tiles,p,t,t.daylight)
+    }
+    base_lines(mut pix,mut keys,mut tiles,p,ranch_field(3),std.num.min(256,t.daylight+glow*7/8))
+    let old=if join.outgoing==clock.phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+    if old>0 {ranch_visitors(mut pix,mut keys,mut tiles,p,t,clock.sky,join.outgoing,old)}
+    if old<256 {ranch_visitors(mut pix,mut keys,mut tiles,p,t,clock.sky,clock.phase,256-old)}
+}

@@ -11,6 +11,7 @@ struct SolarGrid {
     // Signed x remains relative to the SUN1 origin, including west of it.
     west:Option<Vec<u8>> = .None
     summerlin:Option<Vec<u8>> = .None
+    ranch:RanchLight=RanchLight{},campus:bool=false
     strength:i32=0,epoch:i64= -1,x:i32=0,y:i32=0
     // Ordinary horizon, optionally followed by one byte of short tips per tile.
     shade:Option<Vec<u8>> = .None
@@ -225,7 +226,12 @@ fn solar_update(mut grid:SolarGrid,p:Pan,t:VegasTime,sky:Conditions,now:i64)->bo
     let cloud=if sky.interpolated {std.num.clamp(sky.cover,0,2048)} else {std.num.clamp(sky.clouds,0,8)*256}
     let direct=roof_curve(t.sun_up.to_f64()/260000.0)*(1.0-0.82*cloud.to_f64()/2048.0)
     let strength=std.f64.round(100.0*direct).to_i32()
-    let season=growing_update(mut grid.plants,t,conditions_light(t,sky))
+    let light=conditions_light(t,sky)
+    let season=growing_update(mut grid.plants,t,light)
+    if grid.ranch.cells is .Some(_) && grid.ranch.level!=light {
+        grid.ranch.level=light
+        grid.ranch.sky=sky_bands(light)
+    }
     let changed=strength!=grid.strength || season
     grid.strength=strength
     if strength==0 {return changed}
@@ -243,6 +249,7 @@ fn solar_update(mut grid:SolarGrid,p:Pan,t:VegasTime,sky:Conditions,now:i64)->bo
     grid.x=std.num.clamp(x-64,left,SOLAR_W-SUN_W)
     grid.y=std.num.clamp(y-64,0,SOLAR_H-SUN_H)
     let sun=solar_shift(vegas_date(epoch*10000+5000),1.0)
+    if grid.ranch.cells is .Some(_) {grid.ranch.ray=ranch_ray(sun)}
     let tips=solar_tips(sun)
     let size=if (tips[2]|tips[3]|tips[4]|tips[5])==0 {SUN_TILES} else {2*SUN_TILES}
     let shade=Vec.filled(size,0u8)
@@ -253,6 +260,9 @@ fn solar_update(mut grid:SolarGrid,p:Pan,t:VegasTime,sky:Conditions,now:i64)->bo
     if grid.bands>=2 && grid.landmarks.strat && grid.landmarks.canopy {
         // The optional second plane belongs to short contact tips.
         nc_project(mut shade[..(SUN_W*SUN_H).to_u64()],grid.x,grid.y,grid.landmarks,sun)
+    }
+    if grid.bands>=3 && grid.campus && ranch_dedicated(t) {
+        ranch_cast(mut shade[..SUN_TILES],grid.x,grid.y,sun)
     }
     grid.shade=.Some(shade)
     let fresh=grid.epoch!=epoch
@@ -268,7 +278,17 @@ fn solar_tone(c:u32,weight:i32)->u32 {
 
 fn solar_row(mut dst:[u32],x:i32,y:i32,grid:SolarGrid) {
     growing_row(mut dst,x,y,grid.plants)
-    if grid.strength==0 || dst.len()==0 {return}
+    if dst.len()==0 {return}
+    if grid.strength>0 {solar_ground(mut dst,x,y,grid)}
+    // At twilight the old daylight stamp still needs removal even
+    // after the direct ray has gone. Night and the source stay intact.
+    if y>=RANCH_Y && y<RANCH_Y+RANCH_H && x<RANCH_X+RANCH_W &&
+            x+dst.len().to_i32()>RANCH_X && grid.bands>=3 && grid.ranch.level>0 {
+        ranch_row(mut dst,x,y,grid)
+    }
+}
+
+priv fn solar_ground(mut dst:[u32],x:i32,y:i32,grid:SolarGrid) {
     let .Some(data)=grid.data else {return}
     let .Some(shade)=grid.shade else {return}
     if y<NORTH_TOP || y>=VALLEY_BASE {return}

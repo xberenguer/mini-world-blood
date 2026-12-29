@@ -1,0 +1,132 @@
+namespace projector
+
+test "Silverado shade verifies the translated silhouette against both halves of a real park row" {
+    let old=Vec.filled(4*RANCH_SIZE,0u32)
+    let clear=Vec.filled(4*RANCH_SIZE,0u32)
+    ranch_template(mut old,mut clear)
+    // Five native taps starting at (4024,2578), December 26 MWLE v2.
+    let before=[0x978d59u32,0x6c643b,0x26430c,0x3c640e,0x699836]
+    let after=[0xa49961u32,0x9e935b,0x43670f,0x4a7917,0x699836]
+    let lamps=[0xa88569u32,0x171627,0x0a1216,0x0c151a,0x0d1d24]
+    let row=[RanchTap{};6]
+    let offset=(4*(2578-RANCH_Y)*RANCH_W+2*(4024-RANCH_X)).to_u64()
+    for i in 0u64..5 {
+        row[i]=ranch_match(old,clear,offset+2*i,before[i],lamps[i])
+        assert row[i].day==after[i] && row[i].night==night_exposure(lamps[i])
+        assert ranch_match(old,clear,offset+2*i,before[i]^1,lamps[i]).day==0
+    }
+    assert row[1].repair==15 && row[1].leaves==0 && row[2].leaves==14
+    let broken=row
+    broken[3]=RanchTap{}
+    ranch_pair(mut broken)
+    assert broken[1].day==0 && broken[2].day==0
+    ranch_pair(mut row)
+    assert row[1].day==0x9e935b && row[2].day==0x43670f
+    assert row[2].source==3 && row[3].source==4 && row[4].source==4
+}
+
+test "Silverado shade takes one maximum at a lit receiver and preserves the lamp and the crop" {
+    let x=4025i32
+    let y=2578i32
+    let k=((y-RANCH_Y)*RANCH_W+x-RANCH_X).to_u64()
+    let day=0x9e935bu32
+    let lamp=0xf4be89u32
+    let cells=Vec.filled(RANCH_SIZE,RanchTap{})
+    cells[k]=RanchTap{day:day,night:lamp,repair:15}
+    cells[k+2]=RanchTap{day:0x4a7917,leaves:15,source:4}
+    let u=(x-NORTH_LEFT)/2
+    let v=(y-NORTH_TOP)/2
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    raw[33+2*(v*SOLAR_W+u).to_u64()]=1
+    let sky=sky_bands(32768)
+    let grid=SolarGrid{data:.Some(move raw),strength:100,x:u-350,y:v-250,
+        ranch:RanchLight{cells:.Some(move cells),level:32768,sky:sky,ray:RanchRay{x:2}}}
+    let at=(250*SUN_W+350).to_u64()
+    let prior=sun_pixel(0x6c643b,lamp,sky)
+    for test_case in [(0u8,144i32),(90,144),(255,255)] {
+        let field=Vec.filled(2*SUN_TILES,0u8)
+        field[at]=test_case.0
+        field[at+SUN_TILES]=7
+        grid.shade=.Some(move field)
+        let want=sun_pixel(solar_tone(day,(test_case.1*100+127)/255),lamp,sky)
+        let strip=[prior;5]
+        solar_row(mut strip,x-1,y,grid)
+        assert strip[1]==want && strip[0]==prior && strip[2]==prior && strip[3]==prior
+        let one=[prior]
+        solar_row(mut one,x,y,grid)
+        assert one[0]==want
+    }
+    // Move the canopy off the receiver. The near half of a short
+    // building tip must survive even when the main plane is empty.
+    let tips=Vec.filled(2*SUN_TILES,0u8)
+    tips[at+SUN_TILES]=7
+    grid.shade=.Some(move tips)
+    grid.ranch.ray=RanchRay{}
+    let edge=[prior]
+    solar_row(mut edge,x,y,grid)
+    assert edge[0]==sun_pixel(solar_tone(day,22),lamp,sky)
+    let dusk=[prior]
+    grid.strength=0
+    solar_row(mut dusk,x,y,grid)
+    assert dusk[0]==sun_pixel(day,lamp,sky)
+    grid.bands=2
+    let stale=[prior]
+    solar_row(mut stale,x,y,grid)
+    assert stale[0]==prior
+    ranch_trees(mut grid,[],0)
+    assert grid.ranch.cells is .None
+}
+
+test "Silverado shade follows a seasonal ray, cloud, night and rewind on a held camera" {
+    let k=((2578-RANCH_Y)*RANCH_W+4027-RANCH_X).to_u64()
+    let cells=Vec.filled(RANCH_SIZE,RanchTap{})
+    cells[k]=RanchTap{leaves:15,source:4}
+    let day=0x9e935bu32
+    let lamp=0xc89e78u32
+    let ground=RanchTap{day:day,night:lamp,repair:15}
+    let w=RANCH_W.to_u64()
+    cells[k+2*w-2]=ground
+    cells[k-w+1]=ground
+    cells[k-11]=ground
+    let grid=SolarGrid{data:.Some(Vec.filled(SOLAR_BASE,0u8)),ranch:RanchLight{cells:.Some(move cells)}}
+    let morning=1782054000000i64
+    let night=1797919200000i64
+    let winter=1797868800000i64
+    let evening=1782082800000i64
+    let first=0u32
+    for stamp in [morning,1782068400000,evening,winter,1797901200000,night,morning] {
+        let t=vegas_date(stamp)
+        let p=valley_pan(6900,4400)
+        // A level-only change at night need not rebuild the horizon.
+        let _=solar_update(mut grid,p,t,Conditions{},stamp)
+        assert grid.ranch.level==t.sunlight
+        let sky=sky_bands(t.sunlight)
+        let plain=sun_pixel(day,lamp,sky)
+        let a=[plain]
+        let b=[plain]
+        let c=[plain]
+        solar_row(mut a,4025,2580,grid)
+        solar_row(mut b,4028,2577,grid)
+        solar_row(mut c,4016,2578,grid)
+        if stamp==morning {
+            assert luma(a[0])<luma(plain) && b[0]==plain && c[0]==plain
+            if first!=0 {assert a[0]==first}
+            first=a[0]
+            assert !solar_update(mut grid,valley_pan(6901,4401),t,Conditions{},stamp+1)
+            assert solar_update(mut grid,p,t,Conditions{clouds:8},stamp)
+            assert grid.strength==18 && grid.ranch.level==conditions_light(t,Conditions{clouds:8})
+            let overcast=[plain]
+            solar_row(mut overcast,4025,2580,grid)
+            let lit=sun_pixel(day,lamp,grid.ranch.sky)
+            assert luma(overcast[0])<luma(lit) && luma(lit)-luma(overcast[0])<luma(plain)-luma(first)
+        } else if stamp==evening {
+            assert a[0]==plain && luma(b[0])<luma(plain) && c[0]==plain
+        } else if stamp==winter {
+            assert a[0]==plain && b[0]==plain && luma(c[0])<luma(plain)
+        } else {
+            assert a[0]==plain && b[0]==plain && c[0]==plain
+            if t.sun_up<0 {assert grid.strength==0}
+            if stamp==night {assert plain==lamp && grid.ranch.level==0}
+        }
+    }
+}

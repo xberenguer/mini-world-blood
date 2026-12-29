@@ -1,0 +1,167 @@
+namespace projector
+
+// Silverado Ranch Park. Metres east and north from the same point as
+// the temporary Harmonies walk. Field numbers follow the county plan.
+// Home plates and the two arcs on each field are estimates fitted to
+// the May 2024 NAIP turf boundaries. See docs/SILVERADO.md.
+fn ranch_field(number:i32)->BallField {
+    let a=match number {1=> -90.25f64,2=>179.95,_=>44.65}
+    let rad=a*std.f64.PI/180.0
+    let origin=harmony_origin()
+    let home=match number {
+        1=>site_point(origin,-63.12,-33.63,0.0),
+        2=>site_point(origin,-96.23,-33.03,0.0),
+        _=>site_point(origin,-79.07,19.78,0.0)
+    }
+    let arc=match number {
+        1=>MapPin{x:7.28,y:7.51},
+        2=>MapPin{x:6.97,y:6.25},
+        _=>MapPin{x:12.81,y:13.54}
+    }
+    BallField{number:number,corner:home,east:std.f64.cos(rad),north:std.f64.sin(rad),
+        plate:MapPin{},side:if number==3 {27.432} else {18.288},arc:arc,
+        radius:match number {1=>23.01f64,2=>24.39,_=>26.98},
+        sample_x:std.f64.floor(home.x/2.0).to_i32(),sample_y:std.f64.floor(home.y/2.0).to_i32(),stamp:0}
+}
+
+fn ranch_visible(p:Pan)->bool {
+    p.valley && p.x+2560>7960 && p.x<8312 && p.y+1664>5070 && p.y<5380
+}
+
+// Track and infield are both red earth. The intervening turf follows
+// the measured cut, not a circle about second base. Do not paint a
+// trail, tree, or adjoining vacant lot just because it is in the box.
+fn ranch_surface(f:BallField,q:MapPin)->u32 {
+    let a=q.x-f.arc.x
+    let b=q.y-f.arc.y
+    let inside=a*a+b*b<=f.radius*f.radius
+    let x=q.x+(match f.number {1=>2.61f64,2=> -0.38,_=>2.75})
+    let y=q.y+(match f.number {1=>1.94f64,2=> -0.59,_=>1.83})
+    let ring=match f.number {1=>58.73f64,2=>54.74,_=>86.92}
+    let track=x*x+y*y>=ring*ring || std.f64.min(q.x,q.y)<1.5
+    if !inside && !track {return 0x608338}
+    let near=std.f64.min(q.x,q.y)
+    let far=std.f64.max(q.x,q.y)
+    if near>= -1.2 && far<=f.side+1.2 {
+        let dx=std.f64.abs(q.x-f.side)
+        let dy=std.f64.abs(q.y-f.side)
+        if std.f64.min(dx,dy)<1.15 {return 0xe1a36f}
+        let mound=if f.number==3 {13.04} else {8.7}
+        let r=q.x-mound
+        let s=q.y-mound
+        if r*r+s*s<5.8 {return 0xe8b689}
+    }
+    if inside {0xc67c50} else {0xad6846}
+}
+
+// Use the pentagonal court and the five red lobes in the aerial.
+priv fn ranch_court(q:MapPin)->u32 {
+    let x=q.x+157.5
+    let y=q.y-20.55
+    if x*x+y*y<8.6 {return 0xc79883}
+    let edge= -99.0f64
+    for v in [(0.0f64, -1.0f64),(0.95106,-0.30902),(0.58779,0.80902),
+            (-0.58779,0.80902),(-0.95106,-0.30902)] {
+        let r=x*v.0+y*v.1
+        let s=x*v.1-y*v.0
+        let z=r-12.9
+        if z*z+s*s<11.0 {return 0xac7362}
+        if r>7.6 && std.f64.abs(s)<2.1 {return 0xc18a72}
+        edge=std.f64.max(edge,r)
+    }
+    if edge>13.0 {0xd5c3b2u32} else {0x999594}
+}
+
+// Reuse the mapped pitch material as the extent. Heights and both
+// source files remain unchanged. Register on the decoded day plane
+// once, after solar_clear and before the seasonal and horizon passes.
+fn ranch_register(mut raw:[u8])->Option<SitePalette> {
+    if site_stamp(raw,[4055i32,2609,4063,2624,4074,2617,4038,2601,4060,2630,4085,2614,
+            4042,2585,4020,2584,4007,2587,4034,2625,4085,2630],3,3)!=0xc69993e317ff20c3u64 {
+        return .None
+    }
+    // Only Field 3 has a dated evening replay. Restrict the reflected
+    // light to accepted samples, including all four odd camera phases.
+    let lit=Vec.filled(228*168,SiteTone{})
+    let fields=[ranch_field(1),ranch_field(2),ranch_field(3)]
+    let origin=harmony_origin()
+    for y in 2574i32..2656 {
+        let row=32+3*site_offset(4006,y,112)
+        for x in 4006i32..4118 {
+            let i=row+3*(x-4006).to_u64()
+            let c=std.bytes.load_u32_le(raw,i)&0xffffff
+            let g=((c>>8)&255).to_i32()
+            let court=g-(c>>16).to_i32()>53 && g-(c&255).to_i32()< -12
+            if !court && !meyer_ball(c) {continue}
+            let u=2.0*x.to_f64()+0.5
+            let v=2.0*y.to_f64()+0.5
+            let m=site_metres(origin,u,v)
+            let fine=grain(x,y)%9-4
+            if court {
+                if m.x> -175.0 && m.x< -140.0 && m.y>4.0 && m.y<36.8 {
+                    spring_day(mut raw,i,tint(ranch_court(m),fine))
+                }
+                continue
+            }
+            // The mound and base paths are much smaller than a cell.
+            // Four sub-samples soften the transition into the outfield.
+            if m.x< -158.0 || m.x> -0.5 || m.y< -95.0 || m.y>109.0 {continue}
+            let k=if m.y>=10.0 {2u64} else if m.y> -24.0 {continue}
+                else if m.x> -79.0 {0} else {1}
+            let f=fields[k]
+            let sum=0u32
+            for b in 0i32..2 {
+                for a in 0i32..2 {
+                    let q=diamond_ground(f,2*x+a,2*y+b)
+                    let tone=ranch_surface(f,q)
+                    sum+=(tone&0xfcfcfc)>>2
+                }
+            }
+            let wide=grain(x/4,y/3)%9-4
+            let color=tint(sum,fine+wide)
+            spring_day(mut raw,i,color)
+            if f.number==3 {
+                let q=diamond_ground(f,2*x,2*y)
+                let lamp=diamond_reflection(f,q.x,q.y,color)
+                let at=(2*(y-2573)*228+2*(x-4005)).to_u64()
+                for j in [0u64,1,228,229] {lit[at+j]=SiteTone{day:lamp}}
+            }
+        }
+    }
+    .Some(site_palette(lit,8010,5146,228,4100))
+}
+
+// Dark wire and a narrow yellow cap only on the outfield arc. Survey
+// points are in decimetres, traversed in the order of ways 428980015,
+// 428980016 and 428980017. No painted sunlight on the rail or the dirt.
+priv fn ranch_rail(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,t:VegasTime,
+        power:i32,pts:[i32]) {
+    let o=harmony_origin()
+    let prior=MapPin{}
+    let first=MapPin{}
+    let last=MapPin{}
+    let cast=solar_shift(t,1.85)
+    let strength=lamp_fade(t.sun_up/1000,260)*power/1536
+    for i in 0u64..pts.len()/2 {
+        let at=site_point(o,pts[2*i].to_f64()*0.1,pts[2*i+1].to_f64()*0.1,0.0)
+        let cap=MapPin{x:at.x,y:at.y-1.0}
+        let shadow=MapPin{x:at.x+cast.x*2.0,y:at.y+cast.y*2.0}
+        if i!=0 {
+            if strength>0 {park_line(mut pix,mut keys,mut tiles,p,last,shadow,0x293027,strength)}
+            park_line(mut pix,mut keys,mut tiles,p,prior,at,0x21362c,power*2/3)
+            park_line(mut pix,mut keys,mut tiles,p,first,cap,0xf1c344,power*4/5)
+        }
+        prior=at
+        first=cap
+        last=shadow
+    }
+}
+
+priv fn ranch_fences(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,t:VegasTime,power:i32) {
+    ranch_rail(mut pix,mut keys,mut tiles,p,t,power,[
+        -84i32,780,-329,978,-625,1083,-940,1085,-1238,982,-1484,786])
+    ranch_rail(mut pix,mut keys,mut tiles,p,t,power,[
+        -1568i32,-248,-1560,-433,-1500,-607,-1391,-756,-1244,-867,-1071,-931,-887,-942])
+    ranch_rail(mut pix,mut keys,mut tiles,p,t,power,[
+        -15i32,-259,-23,-442,-84,-615,-194,-763,-343,-871,-517,-931,-701,-938])
+}

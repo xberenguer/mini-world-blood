@@ -1,0 +1,191 @@
+namespace projector
+
+// Silverado Ranch Park, in native valley samples. These bounds are a
+// search window, never a land classification. See docs/SHADOWS.md.
+const RANCH_X:i32=3990
+const RANCH_Y:i32=2565
+const RANCH_W:i32=130
+const RANCH_H:i32=125
+const RANCH_SIZE:u64=130*125
+
+@derive(Copy)
+struct RanchTap {
+    day:u32=0,night:u32=0,kind:u8=0
+    leaves:u8=0,repair:u8=0,source:u8=0
+}
+
+@derive(Copy)
+struct RanchRay {x:i32=0,y:i32=0,u:i32=0,v:i32=0}
+
+struct RanchLight {
+    cells:Option<Vec<RanchTap>> = .None
+    level:i32= -1,sky:SkyBands=SkyBands{r:0,g:0,b:0},ray:RanchRay=RanchRay{}
+}
+
+// Replay only the park material and its inferred planting, twice in
+// lockstep. Preserve the crown gradient. The old version also darkened
+// whatever was three half-samples to the left, including earlier leaves.
+// The south band has a 128-sample preparation halo on each side.
+priv fn ranch_template(mut old:[u32],mut clear:[u32]) {
+    let ox=2*(RANCH_X-NORTH_LEFT+128)
+    let oy=2*(RANCH_Y-MAP_H+128)
+    let pitch=2*RANCH_W
+    for y in 0i32..2*RANCH_H {
+        for x in 0i32..pitch {
+            let k=(y*pitch+x).to_u64()
+            let c=tint(valley_paint(.Park,ox+x,oy+y),grain(ox+x,oy+y)%17-8)
+            old[k]=c
+            clear[k]=c
+        }
+    }
+    for y in 4i32..2*RANCH_H-4 {
+        for x in 7i32..pitch-4 {
+            let seed=grain(ox+x,oy+y)
+            if seed%132!=0 {continue}
+            // The zone 3 rule uses radius 3 + seed % 3, always 3 here.
+            let green=landscape_green(seed)
+            for j in -3i32..=3 {
+                for i in -3i32..=3 {
+                    if !landscape_leaf(i,j,3) {continue}
+                    let k=((y+j)*pitch+x+i).to_u64()
+                    old[k-3]=ground_tone(old[k-3],195)
+                    old[k]=landscape_tone(green,i,j,grain(ox+x+i,oy+y+j))
+                    clear[k]=old[k]|0x1000000
+                }
+            }
+        }
+    }
+}
+
+// Match map_project's vertical pair first, then the horizontal pair.
+// A nonzero day is a verified receiver. Bits 0,1 are the left column.
+priv fn ranch_match(old:[u32],clear:[u32],k:u64,day:u32,night:u32)->RanchTap {
+    let stride=2*RANCH_W.to_u64()
+    let lower=k+stride
+    if day_grade(avg(avg(old[k],old[lower]),avg(old[k+1],old[lower+1])))!=day {return RanchTap{}}
+    let tap=RanchTap{night:night_exposure(night)}
+    let a=[0u32;4]
+    for i in 0u64..4 {
+        let pos=k+i/2+(i%2)*stride
+        a[i]=clear[pos]&0xffffff
+        let bit=1u8<<i.to_u8()
+        if clear[pos]>0xffffff {tap.leaves=tap.leaves|bit}
+        if a[i]!=old[pos] {tap.repair=tap.repair|bit}
+    }
+    tap.day=day_grade(avg(avg(a[0],a[1]),avg(a[2],a[3])))
+    if tap.day==day {tap.repair=0}
+    tap
+}
+
+// The old translation maps the left pair to the next right pair and
+// the right pair to the following left pair. Confirm every affected
+// tap at the source too. Only a removed stamp can supply a new cast.
+priv fn ranch_pair(mut row:[RanchTap]) {
+    for i in 0u64..row.len() {
+        let removed=row[i].repair
+        if removed==0 {continue}
+        if i+2>=row.len() || ((row[i+1].leaves>>2)&removed)!=(removed&3) ||
+                ((row[i+2].leaves<<2)&removed)!=(removed&12) {
+            row[i].day=0
+            continue
+        }
+        row[i+1].source+=coverage((removed&3).to_u64()).to_u8()
+        row[i+2].source+=coverage((removed&12).to_u64()).to_u8()
+    }
+}
+
+// Both loaders have checked the files and applied the building repairs.
+// Nearby landmarks still need the original bytes for their own stamps.
+fn ranch_trees(mut grid:SolarGrid,packed:[u8],initial:u64) {
+    if grid.ranch.cells is .Some(_) {
+        grid.ranch=RanchLight{}
+        grid.epoch= -1
+    }
+    if grid.bands<3 || packed.len()!=VALLEY_DRIVE_FILE || !valley_header(packed) {return}
+    let .Some(sun)=grid.data else {return}
+    let stamp=std.bytes.load_u64_le(packed,24)
+    if stamp!=1798320081 || !solar_grid_matches(sun,stamp) ||
+            std.bytes.load_u32_le(sun,16)!=std.bytes.load_u32_le(packed,packed.len()-4) ||
+            initial!=0x59d7eabcf1c14f77u64 {return}
+    let old=Vec.filled(4*RANCH_SIZE,0u32)
+    let clear=Vec.filled(4*RANCH_SIZE,0u32)
+    ranch_template(mut old,mut clear)
+    let cells=Vec.filled(RANCH_SIZE,RanchTap{})
+    let table=plant_materials()
+    for j in 0i32..RANCH_H {
+        let y=RANCH_Y+j
+        let start=32+3*site_offset(RANCH_X,y,RANCH_W)
+        let base=32+2*((y-NORTH_TOP)/2*SOLAR_W).to_u64()
+        let row=(j*RANCH_W).to_u64()
+        for i in 0i32..RANCH_W {
+            let x=RANCH_X+i
+            let col=x-NORTH_LEFT
+            if sun[base+2*(col/2).to_u64()]!=0 || !growing_open(sun,base,col,y-NORTH_TOP) {continue}
+            let at=start+3*i.to_u64()
+            let day=std.bytes.load_u32_le(packed,at)&0xffffff
+            let night=std.bytes.load_u32_le(packed,at+3*VALLEY_SIZE)&0xffffff
+            let pos=row+i.to_u64()
+            let tap=ranch_match(old,clear,4*row+2*i.to_u64(),day,night)
+            if tap.day==0 {continue}
+            tap.kind=plant_material(table,day,x,y).to_u8()
+            cells[pos]=tap
+        }
+        ranch_pair(mut cells[row..row+RANCH_W.to_u64()])
+    }
+    grid.ranch=RanchLight{cells:.Some(move cells)}
+    grid.epoch= -1
+}
+
+// Use the original crown radius to estimate effective height. Invert
+// the shared ten-second sun direction for the receiver lookup. Keep
+// fractional displacement to avoid jumping by a full sample.
+fn ranch_ray(sun:MapPin)->RanchRay {
+    let x= -sun.x*3.0/0.55
+    let y= -sun.y*3.0/0.55
+    let a=std.f64.floor(x)
+    let b=std.f64.floor(y)
+    RanchRay{x:a.to_i32(),y:b.to_i32(),u:std.f64.round(256.0*(x-a)).to_i32(),
+        v:std.f64.round(256.0*(y-b)).to_i32()}
+}
+
+priv fn ranch_weight(cells:[RanchTap],x:i32,y:i32,ray:RanchRay)->i32 {
+    let a=x+ray.x
+    let b=y+ray.y
+    if a<0 || a>=RANCH_W-1 || b<0 || b>=RANCH_H-1 {return 0}
+    let k=(b*RANCH_W+a).to_u64()
+    let j=k+RANCH_W.to_u64()
+    let top=cells[k].source.to_i32()*(256-ray.u)+cells[k+1].source.to_i32()*ray.u
+    let low=cells[j].source.to_i32()*(256-ray.u)+cells[j+1].source.to_i32()*ray.u
+    (36*(top*(256-ray.v)+low*ray.v)+32768)/65536
+}
+
+// Replace only affected taps, always from the original two exposures.
+// The building horizon, short tips and canopy compete for a single
+// daylight weight. Never tone the existing composite or its lamps.
+fn ranch_row(mut dst:[u32],x:i32,y:i32,grid:SolarGrid) {
+    let .Some(cells)=grid.ranch.cells else {return}
+    let row=y-RANCH_Y
+    if row<0 || row>=RANCH_H || cells.len()!=RANCH_SIZE {return}
+    let first=std.num.max(0,x-RANCH_X)
+    let end=std.num.min(RANCH_W,x-RANCH_X+dst.len().to_i32())
+    for col in first..end {
+        let tap=cells[(row*RANCH_W+col).to_u64()]
+        if tap.day==0 {continue}
+        let weight=if grid.strength>0 && tap.leaves==0 {ranch_weight(cells,col,row,grid.ranch.ray)} else {0i32}
+        if weight==0 && tap.repair==0 {continue}
+        let u=RANCH_X+col-NORTH_LEFT
+        let v=y-NORTH_TOP
+        let i=u/2-grid.x
+        let j=v/2-grid.y
+        if grid.strength>0 && i>=0 && i<SUN_W && j>=0 && j<SUN_H && grid.shade is .Some(shade) {
+            weight=std.num.max(weight,solar_weight(shade,(j*SUN_W+i).to_u64(),u,v))
+        }
+        let power=(weight*grid.strength+127)/255
+        let day=if power>0 {solar_tone(tap.day,power)} else {tap.day}
+        let color=sun_pixel(day,tap.night,grid.ranch.sky)
+        if tap.kind!=0 && grid.plants.light>0 {
+            color=growing_shift(color,grid.plants.ink[tap.kind.to_u64()])
+        }
+        dst[(RANCH_X+col-x).to_u64()]=color
+    }
+}
