@@ -1,0 +1,96 @@
+namespace projector
+
+test "Flamingo Wash uses only the most recent approved five-minute slot" {
+    assert WASH_FIRST==1706988600000 && WASH_LAST==1707177600000
+    assert flamingo_record(WASH_FIRST-1)==0 && flamingo_record(WASH_LAST+1)==0
+    assert flamingo_record(1798574835000)==0 && flamingo_record(1707774960000)==0
+    for i in 0i64..631 {
+        let stamp=WASH_FIRST+300000*i
+        let index=flamingo_record(stamp)
+        assert index==16+i.to_u64()*4 && index+4<=FLAMINGO_BYTES
+        if i>0 {assert flamingo_record(stamp-1)==index-4}
+        if i<630 {assert flamingo_record(stamp+299999)==index}
+    }
+    assert flamingo_record(1707170160000)==flamingo_record(1707170100000)
+    assert flamingo_record(1707159329000)==flamingo_record(1707159300000)
+    let a=flamingo_flow((1113u32<<16)|400,1706996700000)
+    let b=flamingo_flow((1230u32<<16)|60000,1707159329000)
+    assert a.rise==0.0 && a.force<0.1
+    assert std.f64.abs(b.rise-0.356616)<0.000001 && b.force>0.95
+}
+
+test "Flamingo Wash refuses a damaged hydrograph or missing survey" {
+    let bad=Vec.filled(FLAMINGO_BYTES,0u8)
+    for (k,v) in [(0u64,0x31485357u32),(4,94196781),(8,1706988600),(12,300)] {
+        std.bytes.store_u32_le_slice(mut bad,k,v)
+    }
+    assert !flamingo_valid([]) && !flamingo_valid(bad) && !flamingo_valid(bad[..2539])
+    assert !flamingo_registered([]) && !ridge_empty().flamingo_active
+    let grid=Vec.filled(1281*16,0x453128u32)
+    let s=valley_tiles(4069, -4620,false).source
+    assert !valley_flamingo(mut grid,s,WASH_FIRST,bad,65536,[])
+    assert !valley_flamingo(mut grid[..7],s,WASH_FIRST,bad,65536,[])
+    assert !valley_flamingo(mut grid,MapBox{},WASH_FIRST,[],65536,[])
+    for ink in grid {assert ink==0x453128}
+}
+
+test "Flamingo Wash leaves the Nellis deck and both wing walls dry" {
+    let s=MapBox{left:2560,right:2816,top: -2048,bottom: -1792}
+    let old=0x312312u32
+    let grid=Vec.filled(1281*256,old)
+    let stamp=1707159329000i64
+    assert flamingo_draw(mut grid,s,flamingo_flow((1230u32<<16)|60000,stamp),256)
+    let p=strip_xy(36.1430281891172-90.0/111000.0, -115.065553728168)
+    assert std.f64.abs(p.x-2672.518881)<0.00001 && std.f64.abs(p.y+1892.581805)<0.00001
+    let count=0i32
+    for y in s.top..s.bottom {
+        for x in s.left..s.right {
+            let dx=x.to_f64()-p.x
+            let dy=y.to_f64()-p.y
+            let det=0.277079*0.195327+0.267761*0.186376
+            let e=(0.195327*dx-0.267761*dy)/det
+            let n=( -0.186376*dx-0.277079*dy)/det
+            let a=grid[((y-s.top)*1281+x-s.left).to_u64()]
+            if a==old {continue}
+            count+=1
+            let cut=flamingo_cut(e)
+            assert x>=2578 && x<2768 && y>= -1962 && y< -1827
+            assert e> -320.0 && e<315.0 && (e< -14.0 || e>32.0)
+            assert e< -23.0 || e>38.0 || std.f64.abs(n)<=9.0
+            assert std.f64.abs(n-cut.centre)<cut.width+1.11
+        }
+    }
+    assert count>1350 && count<=1672
+    for (x,y) in [(2663i32, -1891i32),(2670, -1886),(2678, -1902),(2687, -1896)] {
+        assert grid[((y-s.top)*1281+x-s.left).to_u64()]==old
+    }
+}
+
+test "Flamingo Wash current changes with flow, motion and light and survives a clipped rewind" {
+    let s=MapBox{left:2578,right:2768,top: -1962,bottom: -1827}
+    let fill=0x523719u32
+    let grid=Vec.filled(1281*135,fill)
+    let other=grid.clone()
+    let t=1707159329000i64
+    let high=(1230u32<<16)|60000
+    assert flamingo_draw(mut grid,s,flamingo_flow(high,t),256)
+    for (q,ms,light) in [((1113u32<<16)|400,t,256u32),(high,t+550,256),(high,t,0),(high,t,256)] {
+        for ink in mut other {ink=fill}
+        assert flamingo_draw(mut other,s,flamingo_flow(q,ms),light)
+        let changed=0i32
+        for i in 0u64..other.len() {if grid[i]!=other[i] {changed+=1}}
+        if q==high && ms==t && light==256 {assert changed==0} else {assert changed>400}
+    }
+    for edge in 0i32..4 {
+        let b=s
+        if edge==0 {b.left=2660} else if edge==1 {b.right=2660}
+        else if edge==2 {b.top= -1888} else {b.bottom= -1888}
+        for ink in mut other {ink=fill}
+        assert flamingo_draw(mut other,b,flamingo_flow(high,t),256)
+        for y in b.top..b.bottom {
+            for x in b.left..b.right {
+                assert other[((y-b.top)*1281+x-b.left).to_u64()]==grid[((y-s.top)*1281+x-s.left).to_u64()]
+            }
+        }
+    }
+}
