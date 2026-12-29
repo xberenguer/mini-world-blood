@@ -1,0 +1,77 @@
+namespace projector
+
+test "Rio Hondo admits the local hourly analysis only after its archived release" {
+    let first=RIO_RELEASE[0].0
+    assert rio_current(first-1).issued==0 && rio_current(RIO_END).issued==0
+    assert rio_current(first+86400000).speed==0.0 && rio_current(first+366*86400000).flow==0.0
+    let t=1707170160000i64
+    let r=rio_current(t)
+    assert r.issued==1707169392000 && std.f64.abs(r.speed-1.62)<0.000001
+    assert std.f64.abs(r.flow-69.53)<0.000001
+    assert std.f64.abs(rio_current(t+1000).travel-r.travel-1.62)<0.000001
+    for i in 1u64..RIO_RELEASE.len() {
+        let (stamp,q,v)=RIO_RELEASE[i]
+        let a=rio_current(stamp-1)
+        let b=rio_current(stamp)
+        let c=rio_current(stamp+480000)
+        assert a.issued==RIO_RELEASE[i-1].0 && b.issued==stamp
+        assert a.flow==b.flow && a.speed==b.speed
+        assert std.f64.abs(b.travel-a.travel-a.speed*0.001)<0.000001
+        assert std.f64.abs(c.flow*100.0-q.to_f64())<0.000001
+        assert std.f64.abs(c.speed*100.0-v.to_f64())<0.000001
+        assert std.f64.abs(c.travel-b.travel-240.0*(a.speed+c.speed))<0.000001
+    }
+}
+
+test "Rio Hondo preserves the bridge, foreground and static color on a replay seek" {
+    let v=LaView{east:403146.516,north:3770572.471,zoom:3.5}
+    let t=1707170160000i64
+    let dry=0xc3ab92u32
+    let g=Vec.filled(1280*832,dry)
+    let h=Vec.filled(1280*832,dry)
+    let depth=Vec.filled(1280*832,0u16)
+    for ms in [RIO_RELEASE[0].0-1,RIO_END,t+604800000] {rio_hondo(mut g,[],v,256,ms,.Both)}
+    rio_hondo(mut g,[],LaView{east:405500.0,north:v.north,zoom:7.0},256,t,.Both)
+    rio_hondo(mut g,[],v,257,t,.Both)
+    rio_hondo(mut g,depth[..40],v,256,t,.Both)
+    rio_hondo(mut g,[],v,256,t,.Moving)
+    for k in 0u64..g.len() {assert g[k]==dry}
+    rio_hondo(mut g,[],v,256,t,.Bed)
+    rio_hondo(mut h,[],v,256,t,.Both)
+    let motion=0u64
+    let support=0u64
+    for k in 0u64..g.len() {
+        if g[k]!=dry {
+            let p=la_ground(v,(k%1280).to_f64(),(k/1280).to_f64())
+            let d=0.5*(p.x-v.east)+0.86602540378444*(p.y-v.north)
+            assert d< -50.0 || d>12.0
+            support+=1
+        }
+        if g[k]!=h[k] {
+            assert g[k]!=dry
+            if motion%2==0 {depth[k]=47} else {g[k]=0xccff99}
+            motion+=1
+        }
+    }
+    assert motion>6500 && support>32000 && support<58000
+    rio_hondo(mut g,depth,v,256,t,.Moving)
+    let reserved=0u64
+    for k in 0u64..g.len() {
+        if g[k]!=h[k] {
+            assert g[k]==0xccff99 || depth[k]==47
+            reserved+=1
+        }
+        g[k]=dry
+    }
+    assert reserved==motion
+    rio_hondo(mut g,[],v,256,t+780,.Both)
+    let moved=0u64
+    for k in 0u64..g.len() {
+        if g[k]!=h[k] {moved+=1}
+        g[k]=dry
+    }
+    assert moved>5500
+    rio_hondo(mut g,[],v,256,t,.Bed)
+    rio_hondo(mut g,[],v,256,t,.Moving)
+    for k in 0u64..g.len() {assert g[k]==h[k]}
+}
