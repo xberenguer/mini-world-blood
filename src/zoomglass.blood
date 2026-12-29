@@ -155,6 +155,66 @@ priv fn zoom_settled(mut dst:[u32],src:[u32],x:ZoomBand,y:ZoomBand,pitch:u64,uni
     }
 }
 
+// A trackpad can settle on any integer field. Cache exact overlaps
+// once per column, including odd offsets. Vertical sums fit 16 bits,
+// horizontal sums fit 24. Q40 gives exact final rounding even at
+// 240^2, since 255.5 * (240^2)^2 is less than 2^40.
+@derive(Copy)
+struct ZoomWide {rb:u64=0,g:u64=0}
+
+@overflow(wrap)
+priv fn zoom_fraction(mut dst:[u32],src:[u32],x:ZoomBand,y:ZoomBand,pitch:u64,unit:u64) {
+    let n=x.step.to_u64()
+    let d=n*n
+    let ratio=((1u64<<40)+d-1)/d
+    let width=(x.stop-x.first).to_u64()
+    let origin=x.local.to_u64()
+    let left=origin/unit
+    let right=(origin+width*n+unit-1)/unit
+    let columns=[ZoomSpan{};1280]
+    for i in 0u64..width {columns[i]=zoom_span(origin+i*n,n,unit)}
+    let row=[ZoomWide{};2560]
+    let k=(n-1)/unit
+    let rest=if k>0 {n-(k-1)*unit} else {n}
+    for j in y.first..y.stop {
+        let t=zoom_span(y.local.to_u64()+(j-y.first).to_u64()*n,n,unit)
+        let a=t.first.to_u64()*pitch
+        let b=t.last.to_u64()*pitch
+        let gap=b-a
+        for i in left..right {
+            let pair=zoom_pack(src[a+i])*t.head.to_u64()
+            if gap>0 {pair+=zoom_pack(src[b+i])*t.tail.to_u64()}
+            if gap>pitch {
+                let middle=zoom_pack(src[a+pitch+i])
+                if gap>2*pitch {middle+=zoom_pack(src[a+2*pitch+i])}
+                if gap>3*pitch {middle+=zoom_pack(src[a+3*pitch+i])}
+                pair+=middle*unit
+            }
+            row[i]=ZoomWide{rb:(pair&65535)|((pair&0xffff0000)<<16),g:pair>>32}
+        }
+        let out=(1280*j+x.first).to_u64()
+        for i in 0u64..width {
+            let p=columns[i]
+            let a=p.first.to_u64()
+            let b=p.last.to_u64()
+            let h=p.head.to_u64()
+            let t=p.tail.to_u64()
+            let rb=row[a].rb*h+row[b].rb*t
+            let g=row[a].g*h+row[b].g*t
+            if k>0 {
+                let w=rest-h-t
+                rb+=row[a+k].rb*w
+                g+=row[a+k].g*w
+            }
+            if k>1 {rb+=row[a+1].rb*unit;g+=row[a+1].g*unit}
+            if k>2 {rb+=row[a+2].rb*unit;g+=row[a+2].g*unit}
+            let red=(((rb>>32)+d/2)*ratio)>>40
+            let blue=(((rb&0xffffffff)+d/2)*ratio)>>40
+            dst[out+i]=((red<<16)|((((g+d/2)*ratio)>>40)<<8)|blue).to_u32()
+        }
+    }
+}
+
 // Submit each owned rectangle once. Do not alias src and dst.
 // Only call project on the assembled destination after all parts succeed.
 fn zoom_take(mut dst:[u32],src:[u32],x:ZoomBand,y:ZoomBand)->bool {
@@ -167,13 +227,7 @@ fn zoom_take(mut dst:[u32],src:[u32],x:ZoomBand,y:ZoomBand)->bool {
         zoom_settled(mut dst,src,x,y,pitch.to_u64(),unit.to_u64()/16)
         return true
     }
-    for j in y.first..y.stop {
-        let v=y.local+(j-y.first)*y.step
-        for i in x.first..x.stop {
-            let u=x.local+(i-x.first)*x.step
-            dst[(1280*j+i).to_u64()]=zoom_colour(src,pitch,unit,u,v,x.step)
-        }
-    }
+    zoom_fraction(mut dst,src,x,y,pitch.to_u64(),unit.to_u64())
     true
 }
 
@@ -237,8 +291,9 @@ test "Zoom settled panes match the scalar box at both pitches and every edge pha
                 src[p]=((p*0x9e3779b9u64)&0xffffffff).to_u32()
             }
         }
-        for n in [32i32,48,64,80,96,112,144,160,176,192,208,224,240,159] {
-            // Also cover the scalar fallback for fractional starts and steps.
+        for n in 32i32..=240 {
+            if n==128 {continue}
+            // Also cover the fractional spans for fractional starts and steps.
             for dx in [0i32,16,32,48,64,80,96,112,1] {
                 for dy in [0i32,16,32,48,64,80,96,112,7] {
                     let x=ZoomBand{first:640,stop:649,step:n,local:1280*128-9*n-dx}
