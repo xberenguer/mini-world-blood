@@ -1,0 +1,186 @@
+namespace projector
+
+// NOAA MRMS PrecipRate_00.00, CONUS GRIB edition 2, template 5.41.
+// Only this exact observed surface product is supported. Its PNG contains
+// numbers in hundredths of a millimetre per hour after unpacking.
+const MRMS_GZIP_LIMIT:u64=3*1024*1024
+const MRMS_FRAME_LIMIT:u64=4*1024*1024
+const MRMS_COLS:u64=7000
+const MRMS_ROWS:u64=3500
+const MRMS_LINE:u64=MRMS_COLS*2+1
+const MRMS_LEFT:u64=1099
+const MRMS_TOP:u64=1857
+const MRMS_WIDTH:u64=428
+const MRMS_HEIGHT:u64=290
+
+priv fn mrms_section(b:[u8],at:u64,kind:u8,len:u64)->bool {
+    std.bytes.load_u32_be(b,at).to_u64()==len && b[at+4]==kind
+}
+
+priv fn mrms_product(b:[u8],observed:i64)->bool {
+    let n=b.len()
+    if observed<1602633600 || observed>4294967295 || n<236 || n>MRMS_FRAME_LIMIT ||
+        std.bytes.load_u32_be(b,0)!=0x47524942 || std.bytes.load_u32_be(b,4)!=0x0000d102 ||
+        std.bytes.load_u32_be(b,8)!=0 || std.bytes.load_u32_be(b,12).to_u64()!=n ||
+        std.bytes.load_u32_be(b,n-4)!=0x37373737 {return false}
+    if !mrms_section(b,16,1,21) || !mrms_section(b,37,3,72) || !mrms_section(b,109,4,34) ||
+        !mrms_section(b,143,5,21) || !mrms_section(b,164,6,6) || !mrms_section(b,170,7,n-174) {
+        return false
+    }
+    // NSSL, reference time of observation. Compare with the S3 product
+    // key independently of the server's later publication time.
+    let t=std.time.utc(std.time.Timestamp{ns:observed*1000000000})
+    if std.bytes.load_u32_be(b,21)!=0x00a10000 || b[25]!=255 || b[26]!=1 || b[27]!=3 ||
+        std.bytes.load_u16_be(b,28).to_i32()!=t.date.year || b[30]!=t.date.month || b[31]!=t.date.day ||
+        b[32]!=t.time.hour || b[33]!=t.time.minute || b[34]!=t.time.second ||
+        b[35]!=2 || b[36]!=7 {return false}
+
+    // Template 3.0, north to south. Check every grid parameter, including
+    // the slightly asymmetric edges used to register the nearest cell.
+    if b[42]!=0 || std.bytes.load_u32_be(b,43)!=24500000 || std.bytes.load_u32_be(b,47)!=0 ||
+        b[51]!=2 || b[52]!=1 || std.bytes.load_u32_be(b,53)!=6367470 ||
+        b[57]!=1 || std.bytes.load_u32_be(b,58)!=6378160 ||
+        b[62]!=1 || std.bytes.load_u32_be(b,63)!=6356775 ||
+        std.bytes.load_u32_be(b,67)!=7000 || std.bytes.load_u32_be(b,71)!=3500 ||
+        std.bytes.load_u32_be(b,75)!=1 || std.bytes.load_u32_be(b,79)!=1000000 ||
+        std.bytes.load_u32_be(b,83)!=54995000 || std.bytes.load_u32_be(b,87)!=230005000 ||
+        b[91]!=48 || std.bytes.load_u32_be(b,92)!=20005001 || std.bytes.load_u32_be(b,96)!=299994998 ||
+        std.bytes.load_u32_be(b,100)!=10000 || std.bytes.load_u32_be(b,104)!=10000 || b[108]!=0 {
+        return false
+    }
+    // Discipline 209, category 6, field 1. Zero forecast lead, no bitmap,
+    // big-endian 16-bit samples, reference −30, binary 0, decimal 1.
+    std.bytes.load_u32_be(b,114)==0 && std.bytes.load_u32_be(b,118)==0x06010800 && b[122]==97 &&
+        std.bytes.load_u32_be(b,123)==0 && std.bytes.load_u32_be(b,127)==0 && b[131]==102 &&
+        b[132]==0 && std.bytes.load_u32_be(b,133)==0 && b[137]==255 && b[138]==1 &&
+        std.bytes.load_u32_be(b,139)==0 && std.bytes.load_u32_be(b,148)==24500000 &&
+        std.bytes.load_u16_be(b,152)==41 && std.bytes.load_u32_be(b,154)==0xc1f00000 &&
+        std.bytes.load_u32_be(b,158)==1 && b[162]==16 && b[163]==0 && b[169]==255
+}
+
+// Check the PNG signature, IHDR and all chunk checksums, accepting only
+// consecutive IDAT chunks and a single final IEND. Fixed allocation caps.
+priv fn mrms_idat(png:[u8])->Option<Vec<u8>> {
+    if png.len()<57 || png.len()>MRMS_FRAME_LIMIT || std.bytes.load_u32_be(png,0)!=0x89504e47 ||
+        std.bytes.load_u32_be(png,4)!=0x0d0a1a0a {return .None}
+    let packed=Vec.filled(png.len(),0u8)
+    let used=0u64
+    let p=8u64
+    for j in 0u64..1024 {
+        if p+12>png.len() {return .None}
+        let n=std.bytes.load_u32_be(png,p).to_u64()
+        let kind=std.bytes.load_u32_be(png,p+4)
+        let end=p+8+n
+        if end+4>png.len() || std.hash.crc32(png[p+4..end])!=std.bytes.load_u32_be(png,end) {
+            return .None
+        }
+        if j==0 {
+            if kind!=0x49484452 || n!=13 || std.bytes.load_u32_be(png,16)!=7000 ||
+                std.bytes.load_u32_be(png,20)!=3500 || png[24]!=16 || std.bytes.load_u32_be(png,25)!=0 {
+                return .None
+            }
+        } else if kind==0x49444154 {
+            for k in 0u64..n {packed[used+k]=png[p+8+k]}
+            used+=n
+        } else {
+            if kind!=0x49454e44 || n!=0 || end+4!=png.len() || used==0 {return .None}
+            packed.truncate(used)
+            return .Some(move packed)
+        }
+        p=end+4
+    }
+    .None
+}
+
+priv fn mrms_reconstruct(mut row:[u8],prior:[u8],mode:u8) {
+    // Two byte predictors are independent. Combine the high and low
+    // bytes only after reversing the filter, including across 255/256.
+    if mode==0 {return}
+    for i in 0u64..row.len() {
+        let left=if i<2 {0i32} else {row[i-2].to_i32()}
+        let up=prior[i].to_i32()
+        let v=if mode==1 {left} else if mode==2 {up} else if mode==3 {(left+up)/2}
+            else {nv_paeth(left,up,if i<2 {0i32} else {prior[i-2].to_i32()})}
+        row[i]=((row[i].to_i32()+v)&255).to_u8()
+    }
+}
+
+priv fn mrms_rate(raw:u16)->u16 {
+    if raw<30 {65535} else {std.num.min(65534u32,(raw.to_u32()-30)*10).to_u16()}
+}
+
+priv fn mrms_window(mut pixels:[u8])->Option<Vec<u16>> {
+    if pixels.len()!=MRMS_LINE*MRMS_ROWS {return .None}
+    let width=2*(MRMS_LEFT+MRMS_WIDTH)
+    let prev=Vec.filled(width,0u8)
+    let sample=Vec.filled(MRMS_WIDTH*MRMS_HEIGHT,65535u16)
+    for j in 0u64..MRMS_ROWS {
+        let h=MRMS_LINE*j
+        let mode=pixels[h]
+        if mode>4 {return .None}
+        if j>=MRMS_TOP+MRMS_HEIGHT {continue}
+        let p=h+1
+        mrms_reconstruct(mut pixels[p..p+width],prev,mode)
+        for i in 0u64..width {prev[i]=pixels[p+i]}
+        if j<MRMS_TOP {continue}
+        for i in 0u64..MRMS_WIDTH {
+            sample[(j-MRMS_TOP)*MRMS_WIDTH+i]=mrms_rate(std.bytes.load_u16_be(pixels,p+2*(MRMS_LEFT+i)))
+        }
+    }
+    .Some(move sample)
+}
+
+// The checked zlib result is short-lived. Discard it before allocating
+// the geographic sample grid or decoding the next product.
+priv fn mrms_inflate(stream:[u8])->Option<Vec<u16>> {
+    let bytes=MRMS_LINE*MRMS_ROWS
+    let pixels=try {std.compress.deflate.inflate_zlib(stream,
+        std.compress.deflate.Options{max_out:bytes,size_hint:bytes})?}
+        catch {
+            std.compress.deflate.Error.Malformed | std.compress.deflate.Error.Truncated |
+            std.compress.deflate.Error.OutputTooLarge | std.compress.deflate.Error.ChecksumMismatch |
+            std.compress.deflate.Error.BlockLimit | std.compress.deflate.Error.UnsupportedDictionary=>return .None
+        }
+    mrms_window(mut pixels)
+}
+
+priv fn mrms_read(gz:[u8],observed:i64)->Option<Vec<u16>> {
+    if gz.len()<18 || gz.len()>MRMS_GZIP_LIMIT {return .None}
+    let n=std.bytes.load_u32_le(gz,gz.len()-4).to_u64()
+    if n<236 || n>MRMS_FRAME_LIMIT {return .None}
+    let frame=try {std.compress.gzip.decompress(gz,n)?}
+        catch {
+            std.compress.gzip.Error.BadMagic | std.compress.gzip.Error.Corrupt |
+            std.compress.gzip.Error.Truncated | std.compress.gzip.Error.ChecksumMismatch |
+            std.compress.gzip.Error.OutputTooLarge=>return .None
+        }
+    if frame.len()!=n || !mrms_product(frame,observed) {return .None}
+    let .Some(packed)=mrms_idat(frame[175..n-4]) else {return .None}
+    mrms_inflate(packed)
+}
+
+priv fn mrms_index(i:i32,j:i32)->u64 {
+    let (lat,lon,_,_)=mojave_basis(320500+1000*i,4031500-1000*j)
+    let dx=(299.994998-230.005)/6999.0
+    let dy=(54.995-20.005001)/3499.0
+    let x=std.f64.round((lon*180.0/std.f64.PI+12.995)/dx).to_i32()
+    let y=std.f64.round((54.995-lat*180.0/std.f64.PI)/dy).to_i32()
+    if x<1099 || x>=1527 || y<1857 || y>=2147 {return MRMS_WIDTH*MRMS_HEIGHT}
+    (y-1857).to_u64()*MRMS_WIDTH+(x-1099).to_u64()
+}
+
+// Input time is in UTC seconds. The caller verifies size and transport
+// metadata before decoding. A missing observation remains 65535, while a
+// valid dry cell is 0. Output matches the browser and MWX1 grids.
+fn noaa_mrms_decode(gz:[u8],observed:i64,mut rate:[u16])->bool {
+    if rate.len()!=122880 {return false}
+    let .Some(window)=mrms_read(gz,observed) else {return false}
+    for j in 0i32..320 {
+        for i in 0i32..384 {
+            let cell=mrms_index(i,j)
+            if cell>=window.len() {return false}
+            rate[(j*384+i).to_u64()]=window[cell]
+        }
+    }
+    true
+}
