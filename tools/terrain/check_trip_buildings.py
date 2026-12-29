@@ -180,7 +180,7 @@ def clearance(raw, route):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("path", type=Path)
-    p.add_argument("--route", type=Path, help="Also check registration with I15A (GIS extras)")
+    p.add_argument("--route", type=Path, help="Also check registration with I15B (GIS extras)")
     p.add_argument("--northern", type=Path, help="Extract independent ODbL outlines to new JSONL")
     args = p.parse_args()
     data = verified(args.path)

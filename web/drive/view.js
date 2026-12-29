@@ -1,0 +1,264 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const canvas = document.querySelector('canvas');
+const ctx = canvas.getContext('2d',{alpha:false});
+const end = 427323740, first = 1577865600000, last = Date.UTC(2099,11,31,8)-1;
+const base = 'https://xberenguer.github.io/mini-world-blood/';
+const clamp = (v,lo,hi) => Math.max(lo, Math.min(v,hi));
+const timeZone = 'America/Los_Angeles';
+const time = new Intl.DateTimeFormat('en-US',{timeZone,hour:'numeric',minute:'2-digit'});
+const date = new Intl.DateTimeFormat('en-CA',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',
+  hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const parts = ms => Object.fromEntries(date.formatToParts(ms).map(x => [x.type,x.value]));
+const miles = mm => (mm/1609344).toFixed(1);
+function details(ms) {
+  const p = parts(ms);
+  return [p.year+'-'+p.month+'-'+p.day,p.hour+':'+p.minute];
+}
+function pacific(d,t) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !/^\d{2}:\d{2}$/.test(t)) return null;
+  for (const offset of [7,8]) {
+    const instant = Date.parse(d+'T'+t+':00-0'+offset+':00');
+    if (!Number.isFinite(instant) || instant<first || instant>last) continue;
+    const [actual,clock] = details(instant);
+    if (actual===d && clock===t) return instant;
+  }
+  return null;
+}
+function segment(d,stage) {
+  const km = d/1000000;
+  if (d===end) return 'Los Angeles · Civic Center';
+  if (stage===0) return 'Flamingo Road';
+  if (stage===1) return 'On-ramp · I-15 south';
+  if (stage===3) return 'Ontario · I-10 connector';
+  if (stage===4) return 'I-10 west · Los Angeles';
+  if (stage===5) return 'Approach to US 101';
+  if (stage===6) return 'Exit 2C · Spring Street';
+  if (stage===7) return km<426.74 ? 'Spring Street' : km<426.86 ? 'Arcadia Street' : 'North Broadway';
+  if (km<20) return 'I-15 south · Las Vegas';
+  if (km<51) return 'I-15 south · Jean';
+  if (km<63) return 'I-15 south · Primm';
+  if (km<72.7) return 'I-15 south · California';
+  if (km<73.8) return 'Mountain Pass inspection';
+  if (km<115) return 'I-15 south · Mojave Desert';
+  if (km<159) return 'I-15 south · Baker';
+  if (km<219) return 'I-15 south · Mojave Desert';
+  if (km<259) return 'I-15 south · Barstow';
+  if (km<302) return 'I-15 south · Victorville';
+  if (km<338) return 'I-15 south · Cajon Pass';
+  return 'I-15 south · Ontario';
+}
+let worker, loaded=false, inflight=false, next, sequence=0, stopped=false;
+let lastFrame, playing=false, timer, anchor, offset=0, lastRequest, bookmark, wantPlay=false;
+let start=1798389000000, zoom=7000, initial=0, initialSeek=true;
+const hash = /^#(?:drive|trip)=(\d{13}),(\d{1,9}),(\d{4,5})$/.exec(location.hash);
+if (hash && +hash[1]>=first && +hash[1]<=last && +hash[2]<=end && +hash[3]>=1500 && +hash[3]<=14000) {
+  start=+hash[1]; initial=+hash[2]; zoom=+hash[3];
+  initialSeek=location.hash.startsWith('#drive=');
+  if (!initialSeek) initial=Math.min(initial,86400000);
+}
+function send(data) {
+  if (stopped || !loaded) return;
+  if (inflight) { next=data; return; }
+  inflight=true;
+  worker.postMessage(data);
+}
+function paint(position,seek=false) {
+  lastRequest={kind:'render',id:++sequence,start,zoom,seek,position:Math.round(position)};
+  send(lastRequest);
+}
+function storePoint() {
+  if (!lastFrame || location.protocol==='file:' || stopped) return;
+  // Pauses at the same distance can be several seconds apart. Save elapsed
+  // time for exact replays. Bound URL changes during a long slider drag.
+  clearTimeout(bookmark);
+  bookmark=setTimeout(()=>{
+    if (playing || stopped || !lastFrame) return;
+    const f=lastFrame;
+    const key='#trip='+[f.start,f.elapsed,f.zoom].join(',');
+    if (key!==location.hash) {
+      try {history.replaceState(null,'',key);} catch { /* A restricted history still permits driving. */ }
+    }
+  },180);
+}
+function playback() {
+  $('play').textContent=playing ? 'Pause' : lastFrame?.metres===end ? 'Replay' : lastFrame?.metres ? 'Resume' : 'Drive';
+  $('play').setAttribute('aria-pressed',String(playing));
+}
+function pause() {
+  playing=false;wantPlay=false;
+  cancelAnimationFrame(timer);
+  playback();
+  storePoint();
+}
+function target() {
+  return Math.min(lastFrame.total,Math.round(offset+(performance.now()-anchor)*Number($('rate').value)));
+}
+function run() {
+  if (!playing || stopped) return;
+  if (!inflight) paint(target());
+  timer=requestAnimationFrame(run);
+}
+function toggle() {
+  if (!lastFrame || stopped) return;
+  if (playing) {pause();return;}
+  if (next || lastFrame.id!==sequence) {wantPlay=!wantPlay;return;}
+  wantPlay=false;
+  anchor=performance.now();offset=lastFrame.metres===end ? 0 : lastFrame.elapsed;
+  playing=true;playback();run();
+}
+function jump(mm) {
+  if (!lastFrame || stopped) return;
+  pause();paint(clamp(Math.round(mm),0,end),true);
+}
+function scale(z) {
+  if (!lastFrame || stopped) return;
+  zoom=clamp(Math.round(z),1500,14000);
+  if (next) {next.zoom=zoom;return;}
+  if (!playing && inflight) paint(lastRequest.position,lastRequest.seek);
+  else if (!playing) paint(lastFrame.elapsed);
+}
+function clocks(f) {
+  const ms=f.start+f.elapsed;
+  $('start').textContent=time.format(f.start);
+  $('depart').title='Depart '+date.format(f.start)+' Pacific';
+  $('clock').dateTime=new Date(ms).toISOString();
+  $('clock').textContent=time.format(ms);
+  $('clock').title=date.format(ms)+' Pacific';
+  const left=Math.ceil((f.total-f.elapsed)/60000);
+  $('eta').textContent=left ? (Math.floor(left/60) ? Math.floor(left/60)+'h ' : '')+left%60+'m left' : 'Arrived';
+}
+function locationLinks(f) {
+  const ms=f.start+f.elapsed;
+  const nearby=$('destination');
+  nearby.hidden=true;
+  $('vegas').href=base+'#view='+f.start+',321,190';
+  $('la').href=base+'la/#view='+(f.start+f.total)+',-223710,9180,3100';
+  if (f.metres===0) {
+    nearby.href=$('vegas').href;nearby.textContent='Explore the Strip';nearby.hidden=false;
+  } else if (f.east>320000 && f.east<448000 && f.north>3712000 && f.north<3808000) {
+    nearby.href=base+'la/#view='+[ms,(f.east-385288)*1000,(f.north-3768814)*1000,Math.min(7000,f.zoom)].join(',');
+    nearby.textContent='Explore here';nearby.hidden=false;
+  }
+}
+function receive(f) {
+  if (f.kind==='error') {fail(f.message);return;}
+  if (f.kind==='ready') {loaded=true;paint(initial,initialSeek);return;}
+  if (f.kind!=='frame' || stopped) return;
+  inflight=false;
+  if (next) {const q=next;next=null;send(q);return;}
+  ctx.putImageData(new ImageData(f.pixels,2560,1664),0,0);
+  delete f.pixels;
+  if (!lastFrame) {
+    $('message').hidden=true;
+    for (const el of document.querySelectorAll('button,select,input')) el.disabled=false;
+  }
+  lastFrame=f;
+  for (const key of ['id','start','elapsed','total','metres','speed','stage','east','north','zoom','height']) {
+    canvas.dataset[key]=f[key];
+  }
+  $('scale').textContent=(f.zoom/1000).toFixed(1).replace(/\.0$/,'')+'×';
+  $('progress').value=String(f.metres);
+  $('progress').setAttribute('aria-valuetext',miles(f.metres)+' miles of '+miles(end));
+  $('placeName').textContent=segment(f.metres,f.stage);
+  $('distance').textContent=miles(f.metres)+' / '+miles(end)+' mi';
+  $('speed').textContent=Math.round(f.speed*0.00223693629)+' mph';
+  $('elev').textContent=Math.round(f.height*3.28084).toLocaleString('en-US')+' ft';
+  $('elev').title='Approximate terrain elevation';
+  clocks(f);locationLinks(f);
+  if (f.elapsed>=f.total && playing) pause();
+  if (!playing && f.id===sequence) storePoint();
+  playback();
+  if (wantPlay && !playing) toggle();
+}
+function fail(message) {
+  if (stopped) return;
+  stopped=true;playing=false;cancelAnimationFrame(timer);worker?.terminate();
+  $('message').textContent=message;
+  $('message').hidden=false;
+  canvas.hidden=true;
+  for (const el of document.querySelectorAll('button,select,input')) el.disabled=true;
+}
+$('play').onclick=toggle;
+$('restart').onclick=()=>jump(0);
+$('rate').onchange=()=>{if (playing && lastFrame) {offset=lastFrame.elapsed;anchor=performance.now();}};
+$('stop').onchange=event=>{
+  if (event.target.value!=='') jump(Number(event.target.value));
+  event.target.selectedIndex=0;
+};
+$('progress').oninput=e=>jump(Number(e.target.value));
+$('progress').onkeydown=e=>{
+  if (['ArrowLeft','ArrowRight','ArrowDown','ArrowUp'].includes(e.key)) {
+    e.preventDefault();
+    const sign=['ArrowLeft','ArrowDown'].includes(e.key)?-1:1;
+    jump(Number(e.target.value)+sign*(e.shiftKey?1000000:100000));
+  }
+};
+$('out').onclick=()=>scale(zoom/1.4);
+$('in').onclick=()=>scale(zoom*1.4);
+$('scale').onclick=()=>scale(7000);
+canvas.addEventListener('wheel',e=>{
+  if (e.ctrlKey || e.metaKey || !e.deltaY) return;
+  e.preventDefault();
+  scale(zoom*Math.exp(-clamp(e.deltaY,-120,120)*0.003));
+},{passive:false});
+function setFields(ms) {
+  [$('date').value,$('hours').value]=details(ms);
+  $('invalid').hidden=true;
+}
+$('depart').onclick=()=>{pause();setFields(start);$('time').showModal();};
+$('now').onclick=()=>setFields(Date.now());
+$('cancel').onclick=()=>$('time').close();
+$('apply').onclick=()=>{
+  const ms=pacific($('date').value,$('hours').value);
+  if (ms===null) {
+    $('invalid').textContent='Choose a valid Pacific date and time between 2020 and 2099.';
+    $('invalid').hidden=false;return;
+  }
+  start=ms;$('time').close();jump(lastFrame.metres);
+};
+window.addEventListener('keydown',e=>{
+  if (!lastFrame || stopped || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey ||
+      $('time').open || e.target.closest?.('select,input,button,a')) return;
+  const diff=e.shiftKey ? 60000 : 10000;
+  if (e.code==='Space') toggle();
+  else if (e.key==='ArrowLeft' || e.key==='ArrowRight') {
+    const from=inflight && !lastRequest.seek ? lastRequest.position : lastFrame.elapsed;
+    pause();paint(clamp(from+(e.key==='ArrowLeft' ? -diff : diff),0,lastFrame.total));
+  } else if (e.key==='Home') jump(0);
+  else if (e.key==='End') jump(end);
+  else if (e.key==='+' || e.key==='=') scale(zoom*1.4);
+  else if (e.key==='-') scale(zoom/1.4);
+  else return;
+  e.preventDefault();
+});
+document.addEventListener('visibilitychange',()=>{if (document.hidden && playing) pause();});
+async function init() {
+  if (!ctx || !globalThis.DecompressionStream || !crypto.subtle) throw new Error('Use a recent browser with WebAssembly and gzip support.');
+  const nodes=document.querySelectorAll('script[type="application/octet-stream"]');
+  const files=Array.from(nodes,el=>{
+    const {size,digest,archive}=el.dataset;
+    if (!/^[a-f0-9]{64}$/.test(digest) || !Number.isSafeInteger(+size) || +size<=0 || +size>32000000) {
+      throw new Error('Invalid layer manifest.');
+    }
+    if (archive) {
+      if (!/^[a-f0-9]{64}$/.test(archive) || el.textContent) throw new Error('Invalid survey path.');
+      const url=new URL('./'+archive+'.gz',location.href);
+      if (url.origin!==location.origin) throw new Error('Invalid survey origin.');
+      return {size:+size,digest,href:url.href};
+    }
+    const text=atob(el.textContent.trim()), bytes=new Uint8Array(text.length);
+    for(let i=0;i<bytes.length;i++) bytes[i]=text.charCodeAt(i);
+    el.remove();
+    return {size:+size,digest,bytes:bytes.buffer};
+  });
+  const blob=URL.createObjectURL(new Blob([$('worker').textContent],{type:'text/javascript'}));
+  worker=new Worker(blob);
+  worker.onerror=()=>fail('Unable to start the drive. Reload in a recent browser.');
+  worker.onmessage=({data})=>{
+    URL.revokeObjectURL(blob);
+    try {receive(data);} catch(error) {fail(error.message);}
+  };
+  worker.postMessage({kind:'load',files},files.filter(f=>f.bytes).map(f=>f.bytes));
+}
+init().catch(e=>fail(e.message));

@@ -30,9 +30,9 @@ COLUMNS = ("FID", "Height", "Elevation", "Area")
 
 
 def alignment(path):
-    """Read absolute centimetres from the public I15A edition."""
+    """Read absolute centimetres from the public I15B edition."""
     if path.is_symlink() or not path.is_file() or path.stat().st_size != 44224:
-        raise ValueError("Expected the registered I15A road")
+        raise ValueError("Expected the registered I15B road")
     data = la_sources.verified(path.read_bytes(), 44224, ROUTE)
     rows = np.frombuffer(data, "<u4", offset=64).reshape(-1, 3)
     return rows[:, 1:].astype("f8") / 100, rows[:, 0] >> 29
