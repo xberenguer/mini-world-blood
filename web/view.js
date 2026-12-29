@@ -102,6 +102,18 @@ const stormViews = {
   'garden-quiet':'#view=1693615800000,-1304,-2454,wx',
   garden:'#view=1694220600000,-1304,-2454,wx'
 };
+if (region && observations) {
+  for (const [id,hash] of [
+    ['puebla','#view=1693696258500,-1604,-8354,wx'],
+    ['kyle','#view=1694111672000,-31829,9715,wx'],
+    ['kyle-leave','#view=1694301749000,-31829,9715,wx']
+  ]) {
+    const option = byId(id);
+    if (!option) continue;
+    option.hidden = option.disabled = false;
+    stormViews[id] = hash;
+  }
+}
 if (wash) {
   for (const [id,when] of [['wash-low',1706996700000],['wash-peak',1707159329000]]) {
     const option = byId(id);

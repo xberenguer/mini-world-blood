@@ -75,6 +75,9 @@ REPLAYS = (
     (211, "Replay Between games", "Sep 2, 2023"),
     (212, "Replay First Friday postponed", "Sep 1, 2023"),
     (213, "Replay Art Square food trucks", "Sep 8, 2023"),
+    (214, "Replay Alexander Road closure", "Sep 2, 2023"),
+    (215, "Replay Kyle Canyon water pickup", "Sep 7, 2023"),
+    (216, "Replay Kyle Canyon departure", "Sep 9, 2023"),
 )
 
 ROAD_ALIASES = {63: "i15 interstate 15", 64: "i15 interstate 15 las vegas blvd",
