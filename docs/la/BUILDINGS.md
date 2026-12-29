@@ -32,7 +32,7 @@ Roads and activities load separately. The building data contain coordinates, sha
 
 Footprint years for the two editions respectively are 6,532 and 12,293 from 2008, 291 and 553 from 2014, 335 and 853 from 2017, and 479 and 781 from 2020. The survey includes historical structures. Subsequent demolitions or construction can disagree with the outlines.
 
-The first inventory samples 411 EPT blocks, 17,304,350 points and 125,120,093 compressed bytes. The second uses 82 blocks and 2,544,789 points, including 20 existing blocks. Selective sampling favors buildings at least 28 m tall with areas above 150 m². The finest cells are near City Hall. The exact inputs are in the [first inventory](../tools/terrain/la_sources.txt) and [second inventory](../tools/terrain/la_park_sources.txt). The source reader checks every digest before numerical decoding.
+The first inventory samples 411 EPT blocks, 17,304,350 points and 125,120,093 compressed bytes. The second uses 82 blocks and 2,544,789 points, including 20 existing blocks. Selective sampling favors buildings at least 28 m tall with areas above 150 m². The finest cells are near City Hall. The exact inputs are in the [first inventory](../../tools/terrain/la_sources.txt) and [second inventory](../../tools/terrain/la_park_sources.txt). The source reader checks every digest before numerical decoding.
 
 ## Reproduction
 
@@ -53,7 +53,7 @@ python3 -B tools/terrain/check_la_buildings.py "$work/la-buildings.bin.gz"
 python3 -B tools/terrain/check_la_buildings.py "$work/la-echo-buildings.bin.gz" --echo-park
 ```
 
-The standalone checker uses the standard library without `--sources`. With sources, it reconstructs outlines independently, matches every complete Q4 footprint including holes, verifies the exclusions and compares roof profiles to withheld returns. Reproduction and transport pins are in [the checker](../tools/terrain/check_la_buildings.py).
+The standalone checker uses the standard library without `--sources`. With sources, it reconstructs outlines independently, matches every complete Q4 footprint including holes, verifies the exclusions and compares roof profiles to withheld returns. Reproduction and transport pins are in [the checker](../../tools/terrain/check_la_buildings.py).
 
 ## Height and footprint uncertainty
 
@@ -81,6 +81,6 @@ All integers are little-endian. A 64-byte header contains the magic `LAB1` and f
 * Each 20-byte solid contains a 32-bit ring index, 16-bit ring count and height, 8-bit lower edge and flags, a 16-bit coordinate seed and four signed 16-bit bounds. Bits 0 to 4 respectively mark a base, upper tier, LiDAR adjustment, raised deck and City Hall. Heights use decimetres.
 * A 32-bit first-vertex index per ring plus a final sentinel precede signed 16-bit Q4 easting and northing pairs relative to the tile center. Bounds use the same units. Closing edges are implicit. Even-odd intersection pairs leave surveyed courtyards open.
 
-[Shared Blood](../src/labuildings.blood) uses the same camera for the 1280 × 832 working grid as streets. Off-screen casters can reach the visible street. Apply the union of all ground shadows once. The facade and roof passes retain the highest visible decimetre plus one in the depth grid, with zero for ground. A final sun-plane sweep estimates relief shading on visible elevated receivers. This last estimate cannot include an invisible tower beyond the frame. Surface colors, windows and occupancy are illustrative. The final display uses only the shared 5 × 7 printable font.
+[Shared Blood](../../src/labuildings.blood) uses the same camera for the 1280 × 832 working grid as streets. Off-screen casters can reach the visible street. Apply the union of all ground shadows once. The facade and roof passes retain the highest visible decimetre plus one in the depth grid, with zero for ground. A final sun-plane sweep estimates relief shading on visible elevated receivers. This last estimate cannot include an invisible tower beyond the frame. Surface colors, windows and occupancy are illustrative. The final display uses only the shared 5 × 7 printable font.
 
 A native Blood proof checked 121,856 printable cells at each of 18 poses. Reproducible registration controls include City Hall at (33, 21), zoom 6, Bunker Hill at (-674, -261), zoom 10, and the lake at (-1600, 2200), zoom 3. Three boundary cameras at (-2000, 1500), (-2000, 2000) and (-615, 2000) check that both districts use one projection.
