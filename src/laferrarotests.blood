@@ -1,0 +1,142 @@
+namespace projector
+
+test "LA Ferraro pump heads align with both measured rows and clear the bridge" {
+    let v=LaView{east: -606.0,north:484.0,zoom:2.35}
+    let anchor=music_pin(v, -147.5,0.5,3.0)
+    for (i,x,y) in [(0i32, -680.91f64,446.72f64),(1, -661.63,431.67),(2, -643.59,416.86),
+            (3, -624.91,402.2),(4, -585.66,566.44),(5, -566.85,551.98),
+            (6, -548.0,536.77),(7, -529.55,522.16)] {
+        let q=ferraro_center(i)
+        let p=music_pin(v,q.x,q.y,3.0)
+        let expected=la_xy(v,x,y,3.0)
+        assert std.f64.abs(p.x-expected.x)+std.f64.abs(p.y-expected.y)<0.08
+        let a=ferraro_xy((p.x-anchor.x)/v.zoom,(p.y-anchor.y)/v.zoom)
+        assert std.f64.abs(a.x-q.x)+std.f64.abs(a.y-q.y)<0.001
+        for j in 0i32..12 {
+            let angle=std.f64.TAU*j.to_f64()/12.0
+            assert ferraro_pool(q.x+5.8*std.f64.cos(angle),q.y+5.8*std.f64.sin(angle))
+        }
+    }
+    assert !ferraro_pool( -106.0,0.0) && ferraro_pool( -106.0,10.0)
+    assert !ferraro_pool( -145.0,0.0) && !ferraro_pool( -208.0,0.0)
+}
+
+test "LA Ferraro and City Hall change only on the September 25 evening" {
+    let after=1790394000000i64
+    let t=la_date(after)
+    let l=basin_light(t,Conditions{})
+    let event=ferraro_clock(l,after)
+    assert t.year==2026 && t.month==9 && t.day==25 && t.hour==20 && t.minute==40
+    assert event.party==256 && event.run==256 && l.strength==0
+    assert ferraro_tint(event,0)!=ferraro_tint(event,4)
+    let sunset=after-(1240-t.sunset).to_i64()*60000
+    assert ferraro_clock(l,sunset).party==0 && ferraro_clock(l,sunset+75000).party==256
+    assert ferraro_clock(BasinLight{},after).party==0
+    for now in [1758858000000i64,1790366400000,1790385000000,1790402400000,
+            1790412600000,1790480400000,1821930000000] {
+        assert ferraro_clock(l,now).party==0
+    }
+    assert ferraro_clock(l,1790402400000).run==0
+    assert ferraro_clock(l,1790431200000).run==0 && ferraro_clock(l,1790431260000).run==256
+    assert ferraro_clock(l,1790400000000).run==256 && ferraro_clock(l,1790486400000).run==0
+}
+
+test "LA Ferraro shade tracks the sun and falls to zero overnight" {
+    assert ferraro_shade( -155.0,76.0,ferraro_cast(0.0,65.0))
+    assert !ferraro_shade( -155.0,76.0,ferraro_cast(0.0, -65.0))
+    assert ferraro_shade( -192.0,22.0,ferraro_cast( -38.0,0.0))
+    assert !ferraro_shade( -192.0,22.0,ferraro_cast(38.0,0.0))
+    let noon=1781640000000i64
+    let cold=1797454800000i64
+    let a=basin_light(la_date(noon),Conditions{})
+    let b=basin_light(la_date(cold),Conditions{})
+    let cloudy=basin_light(la_date(noon),Conditions{clouds:8})
+    assert ferraro_clock(a,noon).cooling>ferraro_clock(b,cold).cooling
+    assert ferraro_clock(a,noon).cooling>ferraro_clock(cloudy,noon).cooling
+    let dark=basin_light(la_date(1790412600000),Conditions{})
+    assert dark.strength==0 && ferraro_clock(dark,1790412600000).cooling==0.0
+}
+
+test "LA Ferraro depth and private images keep their foreground at all hours" {
+    let g=Vec.filled(1280*832,0x151434u32)
+    let d=Vec.filled(g.len(),0u16)
+    let v=LaView{east: -606.0,north:484.0,zoom:5.0}
+    let day=1781640000000i64
+    let l=basin_light(la_date(day),Conditions{})
+    la_ferraro(mut g,d,LaView{east:2400.0,north:0.0,zoom:2.35},l,day)
+    la_ferraro(mut g[0..16],d,v,l,day)
+    la_ferraro_jets(mut g,d[0..12],v,l,day,false)
+    la_ferraro_jets(mut g,d,v,l,day,true)
+    for i in 0u64..g.len() {assert g[i]==0x151434;d[i]=1693}
+    let evening=1790394000000i64
+    let b=basin_light(la_date(evening),Conditions{})
+    for u in [v,LaView{zoom:7.0}] {
+        la_ferraro(mut g,d,u,b,evening)
+        la_ferraro_jets(mut g,d,u,b,evening,false)
+    }
+    for i in 0u64..g.len() {assert d[i]==1693 && g[i]==0x151434}
+}
+
+test "LA Ferraro upper tiers use matching wall heights only and leave horizontal steps alone" {
+    let g=Vec.filled(1280*832,0x45678au32)
+    let d=Vec.filled(g.len(),0u16)
+    let v=LaView{zoom:7.0}
+    let a=la_xy(v,257.0/16.0, -259.0/16.0,0.0)
+    let b=la_xy(v,131.0/16.0, -160.0/16.0,0.0)
+    let x=std.f64.round((a.x+b.x)*0.5)
+    let front=a.y+(x-a.x)*(b.y-a.y)/(b.x-a.x)
+    let scale=v.zoom*0.02725
+    let y=std.f64.ceil(front-1310.0*scale)
+    let z=std.f64.round((front-y)/scale).to_i32()
+    let k=(1280*y.to_i32()+x.to_i32()).to_u64()
+    d[k]=(z+1).to_u16()
+    d[k+1280]=d[k]
+    d[k-1280]=1387
+    let day=1790366400000i64
+    la_ferraro(mut g,d,v,basin_light(la_date(day),Conditions{}),day)
+    assert g[k]==0x45678a
+    let night=1790394000000i64
+    la_ferraro(mut g,d,v,basin_light(la_date(night),Conditions{}),night)
+    assert g[k]!=0x45678a && g[k+1280]==0x45678a && g[k-1280]==0x45678a
+}
+
+test "LA Ferraro moving fountains shift with the camera and replay through the ASCII fitter" {
+    let g=Vec.filled(1280*832,0x151434u32)
+    let a=Vec.filled(g.len(),0x151434u32)
+    let d=Vec.filled(g.len(),31u16)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let plates=0u64
+    let v=LaView{east: -606.035,north:484.124,zoom:2.35}
+    let t=1790394000000i64
+    let l=basin_light(la_date(t),Conditions{})
+    assert project(mut pixels,g,mut keys,mut plates)==512*238
+    la_ferraro(mut g,d,v,l,t)
+    la_ferraro_jets(mut g,d,v,l,t,false)
+    let changed=project(mut pixels,g,mut keys,mut plates)
+    assert changed>610 && changed<1700 && ascii_frame(pixels)
+    for (dx,dy) in [(0i32,0i32),(13,27),(641,0),( -650,0),(1,407),( -3, -416)] {
+        let p=la_ground(v,640.0+dx.to_f64(),416.0+dy.to_f64())
+        let u=LaView{east:p.x,north:p.y,zoom:v.zoom}
+        for pixel in mut a {pixel=0x151434}
+        la_ferraro(mut a,d,u,l,t)
+        la_ferraro_jets(mut a,d,u,l,t,false)
+        for j in 0i32..832 {
+            let y=j+dy
+            if y<0 || y>=832 {continue}
+            for i in 0i32..1280 {
+                let x=i+dx
+                if x<0 || x>=1280 {continue}
+                assert a[(1280*j+i).to_u64()]==g[(1280*y+x).to_u64()]
+            }
+        }
+    }
+    for ms in [t+829,1790412600000,1790480400000,t] {
+        for pixel in mut a {pixel=0x151434}
+        let b=basin_light(la_date(ms),Conditions{})
+        la_ferraro(mut a,d,v,b,ms)
+        la_ferraro_jets(mut a,d,v,b,ms,false)
+        assert project(mut pixels,a,mut keys,mut plates)>4 && ascii_frame(pixels)
+    }
+    assert project(mut pixels,g,mut keys,mut plates)==0
+}

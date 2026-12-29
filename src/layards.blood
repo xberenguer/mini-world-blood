@@ -1,0 +1,218 @@
+namespace projector
+
+// LAV1. A north-first 48 by 24 km survey around the LA districts.
+// Two 8 m grids hold a material class and four separate 4 m canopy
+// votes. The origin falls 32 km east and south of the LAG1 corner.
+const LA_YARD_BYTES:u64=18000064
+const LA_YARD_TREES:u64=9000064
+const LA_YARD_WEST:f64= -33288.0
+const LA_YARD_NORTH:f64=7186.0
+
+fn la_yards_valid(data:[u8])->bool {
+    if data.len()!=LA_YARD_BYTES {return false}
+    let header=[0x3156414cu32,LA_YARD_BYTES.to_u32(),32611,352000,3776000,6000,3000,8,4,1,4,2024,2023,2024,1,0]
+    for i in 0u64..header.len() {
+        if std.bytes.load_u32_le(data,4*i)!=header[i] {return false}
+    }
+    std.hash.crc32c(data)==0x56d77174
+}
+
+@inline
+priv fn la_yard_cell(data:[u8],plane:u64,at:u64)->u32 {
+    let value=data[plane+(at>>1)].to_u32()
+    if at&1==0 {value&15} else {value>>4}
+}
+
+@inline
+priv fn la_yard_paint(code:u32,base:u32)->u32 {
+    // Unconfirmed and offshore samples use the coarser seasonal survey.
+    // The neutral class for shaded pavement never stores a cast direction.
+    let inks=[0u32,0x99958e,0x78777a,0xb5b1a7,0xcdc9bf,0xbda88d,
+        0xad8067,0xa69f70,0x8d995e,0x78944d,0x5c8243]
+    if code==0 || code>10 {return base}
+    inks[code.to_u64()]
+}
+
+@inline
+priv fn la_yard_margin(x:f64,y:f64)->f64 {
+    let edge=std.f64.min(std.f64.min(x,48000.0-x),std.f64.min(y,24000.0-y))
+    roof_curve(edge/128.0)
+}
+
+// Interpolate between physical cell centers. Keep the terrain's solar
+// slope, measured monthly change and independently measured night light.
+@inline
+fn la_yard_base(data:[u8],east:f64,south:f64,base:u32,amount:f64)->u32 {
+    if amount<=0.0 || east<=0.0 || south<=0.0 || east>=48000.0 || south>=24000.0 {return base}
+    let x=std.f64.clamp(east*0.125-0.5,0.0,5998.999999)
+    let y=std.f64.clamp(south*0.125-0.5,0.0,2998.999999)
+    let i=x.to_u64()+6000*y.to_u64()
+    let u=((x-x.to_u64().to_f64())*256.0).to_u32()
+    let w=((y-y.to_u64().to_f64())*256.0).to_u32()
+    let c=la_area_mix(la_yard_paint(la_yard_cell(data,64,i),base),
+        la_yard_paint(la_yard_cell(data,64,i+1),base),
+        la_yard_paint(la_yard_cell(data,64,i+6000),base),
+        la_yard_paint(la_yard_cell(data,64,i+6001),base),u,w)
+    twilight(c,base,(amount*la_yard_margin(east,south)).to_u32())
+}
+
+// A canopy observation is an area, not a tree count. Keep the center
+// over surveyed foliage. A narrow row has a different width from a
+// continuous stand. Heights are estimated from crown area.
+@derive(Copy)
+struct LaYardCrown {
+    dx:f64=0.0,dy:f64=0.0,radius:f64=0.0,height:f64=0.0
+}
+
+@inline
+priv fn la_yard_shape(mask:u32,seed:i32)->LaYardCrown {
+    let nw=(mask&1).to_i32()
+    let ne=((mask>>1)&1).to_i32()
+    let sw=((mask>>2)&1).to_i32()
+    let se=((mask>>3)&1).to_i32()
+    let count=(nw+ne+sw+se).to_f64()
+    if count==0.0 {return LaYardCrown{}}
+    let dx=2.0*(ne+se-nw-sw).to_f64()/count
+    let dy=2.0*(nw+ne-sw-se).to_f64()/count
+    let r=std.f64.sqrt(count)*(2.04+0.035*(seed&15).to_f64())
+    let h=2.3+r*(1.14+0.065*((seed>>5)&7).to_f64())
+    LaYardCrown{dx:dx,dy:dy,radius:r,height:h}
+}
+
+// Use the same maximum-coverage mask as walls. Overlapping tree shadows
+// never multiply. A direct building shadow always has priority.
+priv fn la_yard_shadow(mut mask:[u16],x:f64,y:f64,r:f64,weight:f64) {
+    if weight<=0.0 || r<=0.0 || x+r<0.0 || y+r<0.0 || x-r>=1280.0 || y-r>=832.0 {return}
+    let h=0.76*r
+    let l=std.num.max(0,std.f64.ceil(x-r).to_i32())
+    let right=std.num.min(1280,std.f64.ceil(x+r).to_i32())
+    let top=std.num.max(0,std.f64.ceil(y-h).to_i32())
+    let bottom=std.num.min(832,std.f64.ceil(y+h).to_i32())
+    let inv=1.0/r
+    for j in top..bottom {
+        let dy=(j.to_f64()-y)/h
+        let band=1.0-dy*dy
+        for i in l..right {
+            let dx=(i.to_f64()-x)*inv
+            let area=band-dx*dx
+            if area<=0.0 {continue}
+            let at=(j*1280+i).to_u64()
+            let shade=LA_FOOT_MARK+std.f64.round(std.f64.min(1.0,area*2.25)*weight).to_u16()
+            if mask[at]<shade {mask[at]=shade}
+        }
+    }
+}
+
+priv fn la_yard_crown(mut g:[u32],x:f64,y:f64,r:f64,s:CanopySun,seed:i32,weight:f64) {
+    if weight<=0.0 || r<=0.0 || x+r<0.0 || y+r<0.0 || x-r>=1280.0 || y-r>=832.0 {return}
+    let h=r*(0.79+(seed&7).to_f64()*0.023)
+    let left=std.num.max(0,std.f64.ceil(x-r).to_i32())
+    let right=std.num.min(1280,std.f64.ceil(x+r).to_i32())
+    let top=std.num.max(0,std.f64.ceil(y-h).to_i32())
+    let bottom=std.num.min(832,std.f64.ceil(y+h).to_i32())
+    let species=if seed%6==0 {3u64} else if seed%5==0 {2} else {((seed>>8)&1).to_u64()}
+    let high=s.top[species]
+    let low=s.shade[species]
+    let inv=1.0/r
+    for j in top..bottom {
+        let dy=(j.to_f64()-y)/h
+        let band=1.0-dy*dy
+        for i in left..right {
+            let dx=(i.to_f64()-x)*inv
+            let area=band-dx*dx
+            if area<=0.0 {continue}
+            let sun=std.f64.clamp(0.26+area*0.4+s.dx*dx+s.dy*dy,0.0,1.0)
+            let c=twilight(high,low,(sun*256.0).to_u32())
+            let at=(j*1280+i).to_u64()
+            g[at]=twilight(c,g[at],(weight*std.f64.min(1.0,area*3.4)).to_u32())
+        }
+    }
+}
+
+// Cull using the inverse projection, including trees just outside the
+// view that cast onto a street in the frame. Visit far rows first.
+fn la_yard_trees(mut g:[u32],mut depth:[u16],d:[u8],city:[u8],south:[u8],
+        v:LaView,l:BasinLight,ms:i64) {
+    if d.len()!=LA_YARD_BYTES || g.len()!=1280*832 || depth.len()!=g.len() ||
+            !lab_finite(v,l) || v.zoom<=0.42 || v.zoom>64.0 {return}
+    let shadows=l.strength>0 && (l.shift.x!=0.0 || l.shift.y!=0.0)
+    let reach=if shadows {std.f64.max(std.f64.abs(l.shift.x),std.f64.abs(l.shift.y))} else {0.0}
+    let margin=1.0+(7.0+11.0*reach)*v.zoom
+    let near=la_ground(v,1280.0+margin,832.0+margin)
+    let far=la_ground(v, -margin, -margin)
+    if far.y<LA_YARD_NORTH-24000.0 || near.y>=LA_YARD_NORTH ||
+            la_ground(v,1280.0+margin, -margin).x<LA_YARD_WEST ||
+            la_ground(v, -margin,832.0+margin).x>=LA_YARD_WEST+48000.0 {return}
+    let first=std.f64.max(0.0,(LA_YARD_NORTH-far.y)*0.125).to_i32()
+    let last=std.f64.min(2999.0,(LA_YARD_NORTH-near.y)*0.125).to_i32()
+    let sx=(640.0+margin)/v.zoom
+    let sy=(416.0+margin)/v.zoom
+    let strength=roof_curve((v.zoom-0.42)/0.55)
+    let s=canopy_sun(v,l,la_date(ms))
+    let local=city.len()==LA_COVER_BYTES && (south.len()==0 || south.len()==LA_SOUTH_COVER_BYTES)
+    for row in first..=last {
+        let from_top=(8*row+4).to_f64()
+        let y=LA_YARD_NORTH-from_top
+        let n=y-v.north
+        let left=v.east+std.f64.max((0.267761*n-sx)/0.277079,( -0.195327*n-sy)/0.186376)
+        let right=v.east+std.f64.min((0.267761*n+sx)/0.277079,( -0.195327*n+sy)/0.186376)
+        if left>=LA_YARD_WEST+48000.0 || right<LA_YARD_WEST || left>right {continue}
+        let start=std.f64.max(0.0,(left-LA_YARD_WEST)*0.125).to_i32()
+        let end=std.f64.min(5999.0,(right-LA_YARD_WEST)*0.125).to_i32()
+        for col in start..=end {
+            let bits=la_yard_cell(d,LA_YARD_TREES,(6000*row+col).to_u64())
+            if bits==0 {continue}
+            let key=grain(col,row)
+            let form=la_yard_shape(bits,key)
+            let from_left=(8*col+4).to_f64()
+            let east=LA_YARD_WEST+from_left+form.dx
+            let north=y+form.dy
+            let p=la_xy(v,east,north,0.0)
+            let r=form.radius*v.zoom*0.385
+            let rise=form.height*v.zoom
+            let a=strength*la_yard_margin(from_left,from_top)
+            if shadows {
+                la_yard_shadow(mut depth,p.x+rise*l.shift.x,p.y+rise*l.shift.y,r*1.05,74.0*a)
+            }
+            // The two-metre district canopy already owns these trees.
+            if local && canopy_cover(city,south,std.f64.floor(east*0.5).to_i32(),
+                    std.f64.floor(north*0.5).to_i32()) {continue}
+            la_yard_crown(mut g,p.x,p.y-rise*0.176,r,s,key,228.0*a)
+        }
+    }
+}
+
+test "LA yard quadrants point north and west in survey order" {
+    let masks=[0x21u8,0x84,0x0f]
+    let a=la_yard_shape(la_yard_cell(masks,0,0),0)
+    let b=la_yard_shape(la_yard_cell(masks,0,1),0)
+    let c=la_yard_shape(la_yard_cell(masks,0,2),0)
+    let d=la_yard_shape(la_yard_cell(masks,0,3),0)
+    let all=la_yard_shape(la_yard_cell(masks,0,4),0)
+    assert a.dx== -2.0 && a.dy==2.0 && b.dx==2.0 && b.dy==2.0
+    assert c.dx== -2.0 && c.dy== -2.0 && d.dx==2.0 && d.dy== -2.0
+    assert all.dx==0.0 && all.dy==0.0 && all.radius>a.radius && all.height>a.height
+    assert la_yard_shape(0,42).radius==0.0
+    assert !la_yards_valid([]) && !la_yards_valid(b"LAV1")
+}
+
+test "LA yard ground fades at the four survey edges without painting missing cells" {
+    assert la_yard_margin(0.0,200.0)==0.0 && la_yard_margin(1000.0,0.0)==0.0
+    assert la_yard_margin(48000.0,500.0)==0.0 && la_yard_margin(1000.0,24000.0)==0.0
+    assert la_yard_margin(128.0,240.0)==1.0 && la_yard_margin(64.0,240.0)==0.5
+    assert la_yard_paint(0,0x555555)==0x555555 && la_yard_paint(12,0x555555)==0x555555
+    assert la_yard_paint(2,0x777777)!=la_yard_paint(10,0x777777)
+    assert la_yard_base([],0.0,200.0,0x123456,200.0)==0x123456
+}
+
+test "LA tree and building shade overlap at most once and the mask clears" {
+    let depth=Vec.filled(1280*832,0u16)
+    let ground=Vec.filled(1280*832,0x9e9e9eu32)
+    depth[0]=65535
+    la_yard_shadow(mut depth,1.0,0.0,3.0,70.0)
+    la_yard_shadow(mut depth,1.0,0.0,3.0,48.0)
+    assert depth[0]==65535 && depth[1]==LA_FOOT_MARK+70 && depth[4]==0
+    la_building_light(mut ground,mut depth,BasinLight{strength:100})
+    assert ground[0]<ground[1] && ground[1]<ground[4]
+    assert depth[0]==0 && depth[1]==0
+}

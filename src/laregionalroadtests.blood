@@ -78,17 +78,169 @@ test "LA roads draw no lamp pools or offset shadows along regional spans" {
         let d=MapPin{x:col.to_f64(),y:100.0}
         la_regional_line(mut view,v,a,b,style,0)
         la_regional_line(mut view,v,c,d,style,0)
-        // At 2x the primary radius is 4.704, with a 3.854 inner band.
+        // The registered gutter changes the cross-section. Along that
+        // cross-section the pavement must remain unlit for the whole span.
+        let middle=la_regional_pavement(style,0.0,0.0,MapPin{},style.radius)
+        let side=la_regional_pavement(style,3.0,0.0,MapPin{},style.radius)
+        let edge=la_regional_pavement(style,4.0,0.0,MapPin{},style.radius)
         for j in 10u64..371 {
             let i=y*1280+450+j
             let t=(100+j)*1280+col
-            assert view[i]==style.color && view[t]==style.color
-            assert view[i-3*1280]==style.color && view[i+3*1280]==style.color
-            assert view[t-3]==style.color && view[t+3]==style.color
-            assert view[i-4*1280]==style.edge && view[i+4*1280]==style.edge
-            assert view[t-4]==style.edge && view[t+4]==style.edge
+            assert view[i]==middle && view[t]==middle
+            assert view[i-3*1280]==side && view[i+3*1280]==side
+            assert view[t-3]==side && view[t+3]==side
+            assert view[i-4*1280]==edge && view[i+4*1280]==edge
+            assert view[t-4]==edge && view[t+4]==edge
             assert view[i-6*1280]==base && view[i+6*1280]==base
             assert view[t-6]==base && view[t+6]==base
         }
     }
+}
+
+test "LA roads keep modeled freeway ticks at the same ground stations across links" {
+    for k in 1u64..6 {
+        assert la_regional_style(k,12.0,256).dash==0.0
+    }
+    assert la_regional_style(0,1.0,256).dash==0.0
+    for v in [LaView{zoom:4.0},LaView{east:95.7,north: -110.0,zoom:8.0}] {
+        let a=la_xy(v, -100.0, -72.0,0.0)
+        let b=la_xy(v,20.0, -72.0,0.0)
+        let q=la_xy(v, -18.0, -72.0,0.0)
+        let s=la_regional_style(0,v.zoom,256)
+        for u in [a,q,b] {
+            let end=if u.x==b.x {a} else {b}
+            let mark=la_regional_mark(v,u,end)
+            for e in [0.0f64,7.3152,14.6304] {
+                let p=la_xy(v,e, -72.0,0.0)
+                let length=std.f64.sqrt((p.x-u.x)*(p.x-u.x)+(p.y-u.y)*(p.y-u.y))
+                let ink=la_regional_pavement(s,s.radius*0.25,length,mark,s.radius)
+                assert (ink==s.road)==(e==7.3152)
+                assert la_regional_pavement(s,0.0,length,mark,s.radius)==s.road
+            }
+        }
+    }
+}
+
+test "LA roads leave an open surface through a side street and across a bridge end" {
+    let v=LaView{zoom:6.0}
+    let view=Vec.filled(1280*832,0x9e976fu32)
+    let cover=Vec.filled(view.len(),0u8)
+    let s=la_regional_style(5,v.zoom,256)
+    la_regional_stroke(mut view,mut cover,v,MapPin{x:560.0,y:416.0},MapPin{x:720.0,y:416.0},s,0)
+    la_regional_stroke(mut view,mut cover,v,MapPin{x:640.0,y:416.0},MapPin{x:640.0,y:490.0},s,0)
+    for x in 572u64..710 {assert view[416*1280+x]==s.road}
+    for y in 416u64..478 {assert view[y*1280+640]==s.road}
+    let bridge=[LaRegionalBridge{a:MapPin{x:594.0,y:416.0},b:MapPin{x:686.0,y:416.0},
+        tier:5,half:14.0,ends:3,under:2}]
+    la_regional_crossings(mut view,mut cover,v,bridge,256,BasinLight{})
+    for x in 572u64..710 {assert view[416*1280+x]==s.road}
+    assert view[403*1280+640]!=s.road
+}
+
+test "LA roads cast each bridge shadow once and only with a sun" {
+    let v=LaView{zoom:4.0}
+    let plain=0xb8aea1u32
+    let view=Vec.filled(1280*832,plain)
+    let cover=Vec.filled(view.len(),0u8)
+    let deck=LaRegionalBridge{a:MapPin{x:580.0,y:416.0},b:MapPin{x:700.0,y:416.0},
+        tier:4,half:12.0,ends:3,under:2}
+    let light=BasinLight{strength:80,shift:MapPin{x:0.0,y:0.86}}
+    let below=437*1280+640
+    la_regional_crossings(mut view,mut cover,v,[deck,deck],256,light)
+    let dark=la_101_ink(plain,0x191925,0.344)
+    assert view[below]==dark && view[395*1280+640]==plain
+    assert view[416*1280+640]==la_regional_style(4,v.zoom,256).road
+    for p in mut view {p=plain}
+    for c in mut cover {c=0}
+    la_regional_crossings(mut view,mut cover,v,[deck],0,light)
+    assert view[below]==plain && view[395*1280+640]==plain
+}
+
+test "LA traffic hides the lower road at both zoom levels without hiding upper vehicles" {
+    let view=Vec.filled(1280*832,0x796f68u32)
+    let depth=Vec.filled(view.len(),0u16)
+    let pass=RimPass{paint:17,ticket:1995}
+    let pin=LaVehiclePin{de:1.0}
+    let lower=LaRegionalBridge{a:MapPin{x:560.0,y:416.0},b:MapPin{x:720.0,y:416.0},half:22.0,under:2}
+    let higher=LaRegionalBridge{a:MapPin{x:640.0,y:336.0},b:MapPin{x:640.0,y:496.0},half:22.0,under:3}
+    let decks=[LaDeck{};2]
+    assert la_regional_cover(mut decks,[lower,higher],0)==1
+    assert la_regional_cover(mut decks,[lower,higher],3)==2
+    for z in [1.0f64,1.5,4.0] {
+        let v=LaView{zoom:z}
+        for day in [0i32,256] {
+            let center=la_xy(v,0.0,0.0,0.0)
+            let r=la_regional_style(0,z,256).radius+0.42
+            let clip=LaCarClip{road:la_car_stroke(v,pin,90.0,90.0,r),extent2:r*r}
+            let n=la_regional_cover(mut decks,[lower],2)
+            assert n==1 && !la_highway_paint(mut view,depth,v,center,pin,pass,day,1.0,clip,decks[..n])
+            let free=la_regional_cover(mut decks,[lower],1)
+            assert free==0 && la_highway_paint(mut view,depth,v,center,pin,pass,day,1.0,clip,decks[..free])
+            for p in mut view {p=0x796f68}
+        }
+    }
+}
+
+test "LA roads use the height difference when one raised connector shades another deck" {
+    let v=LaView{zoom:4.0}
+    let plain=0x9c928au32
+    let view=Vec.filled(1280*832,plain)
+    let cover=Vec.filled(view.len(),0u8)
+    let light=BasinLight{strength:100,shift:MapPin{x:0.0,y:0.86}}
+    let lower=LaRegionalBridge{a:MapPin{x:640.0,y:360.0},b:MapPin{x:640.0,y:500.0},
+        tier:4,half:12.0,ends:3,under:2}
+    let upper=LaRegionalBridge{a:MapPin{x:560.0,y:406.0},b:MapPin{x:720.0,y:406.0},
+        tier:3,half:6.0,ends:3,under:3}
+    la_regional_crossings(mut view,mut cover,v,[lower,upper],256,light)
+    let deck=la_regional_style(4,4.0,256).road
+    assert view[426*1280+640]==la_101_ink(deck,0x191925,0.43)
+    assert view[446*1280+640]==deck
+    assert view[426*1280+680]==plain
+    assert view[446*1280+680]==la_101_ink(plain,0x191925,0.43)
+}
+
+test "LA roads project urban curb pairs perpendicular to local streets" {
+    let v=LaView{east:3850.0,north: -1070.0,zoom:3.5}
+    let field=[210000.0f64;768]
+    let a=la_xy(v,v.east,v.north,0.0)
+    let s=la_regional_style(5,v.zoom,256)
+    for dn in [ -100.0f64,0.0,100.0] {
+        let b=la_xy(v,v.east+100.0,v.north+dn,0.0)
+        let profile=la_street_section(field,s,5,v,a,b,256)
+        let dx=b.x-a.x
+        let dy=b.y-a.y
+        let length=std.f64.sqrt(dx*dx+dy*dy)
+        let distance=(profile.radius-profile.walk)/length
+        let p=la_ground(v,a.x-dy*distance,a.y+dx*distance)
+        let de=p.x-v.east
+        let north=p.y-v.north
+        let along=(100.0*de+dn*north)/(10000.0+dn*dn)
+        let x=de-along*100.0
+        let y=north-along*dn
+        assert std.f64.abs(std.f64.sqrt(x*x+y*y)-5.97)<0.00001
+        assert profile.walk>profile.gap && profile.gap>0.0
+        let reverse=la_street_section(field,s,5,v,b,a,256)
+        assert reverse.radius==profile.radius
+    }
+    assert la_street_profile(s,5,1.0,0.0,0,LaStreetSection{}).radius==s.radius
+    for tier in [0u64,3] {
+        let freeway=la_regional_style(tier,v.zoom,256)
+        assert la_street_profile(freeway,tier,2.0,1.0,256,LaStreetSection{}).radius==freeway.radius
+    }
+}
+
+test "LA roads keep asphalt open between concrete walks in dense blocks" {
+    let v=LaView{zoom:5.0}
+    let s=la_street_profile(la_regional_style(5,v.zoom,256),5,1.8,1.0,256,LaStreetSection{})
+    let view=Vec.filled(1280*832,0x6c695au32)
+    let cover=Vec.filled(view.len(),0u8)
+    la_regional_stroke(mut view,mut cover,v,MapPin{x:520.0,y:416.0},MapPin{x:720.0,y:416.0},s,0)
+    la_regional_stroke(mut view,mut cover,v,MapPin{x:640.0,y:416.0},MapPin{x:640.0,y:500.0},s,0)
+    for i in 561u64..715 {assert view[416*1280+i]==s.road}
+    for i in 416u64..482 {assert view[i*1280+640]==s.road}
+    assert view[430*1280+562]==s.foot && view[427*1280+562]==s.strip
+    assert la_street_local( -10805.0,7151.0).support<0.25
+    assert la_street_local( -3200.0, -300.0).support>0.85
+    assert la_street_alley(429723)==1 && la_street_alley(430134)==2
+    assert la_street_alley(430145)==0 && la_street_alley(430083)==0
 }

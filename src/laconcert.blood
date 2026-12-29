@@ -1,0 +1,118 @@
+namespace projector
+
+// Grand Avenue runs almost parallel to local Y. Heights are relative
+// to its 117.8 m pavement at the hall, from USGS 3DEP B23.
+@derive(Copy)
+struct HallPoint {x:f64,y:f64,z:f64}
+
+@inline
+priv fn hall_at(x:f64,y:f64,z:f64)->HallPoint {HallPoint{x:x,y:y,z:z}}
+
+priv fn hall_pin(v:LaView,a:HallPoint)->MapPin {
+    la_xy(v, -645.0+0.75470498*a.x+0.65606433*a.y,
+        190.0-0.65606433*a.x+0.75470498*a.y,a.z)
+}
+
+priv fn hall_screen(v:LaView,a:HallPoint)->HallPoint {
+    let p=hall_pin(v,a)
+    hall_at(p.x,p.y,a.z)
+}
+
+// The six flat tiers in the public body reach 36.7 m. Replace their
+// visible surfaces in back-to-front order, interpolating height for
+// foreground depth tests. Never cover a higher building.
+priv fn hall_face(mut g:[u32],mut d:[u16],v:LaView,a:HallPoint,b:HallPoint,
+        c:HallPoint,e:HallPoint,ink:u32) {
+    let p=hall_screen(v,a)
+    let ring=[p,hall_screen(v,b),hall_screen(v,c),hall_screen(v,e),p]
+    let top=832i32
+    let bottom=0i32
+    let left=1280.0f64
+    let right=0.0f64
+    for r in ring {
+        top=std.num.min(top,std.f64.ceil(r.y).to_i32())
+        bottom=std.num.max(bottom,std.f64.ceil(r.y).to_i32())
+        left=std.f64.min(left,r.x)
+        right=std.f64.max(right,r.x)
+    }
+    if left>=1280.0 || right<0.0 || top>=832 || bottom<=0 {return}
+    for y in std.num.max(0,top)..std.num.min(832,bottom) {
+        let lo=1281.0f64
+        let hi= -1.0f64
+        let z0=0.0f64
+        let z1=0.0f64
+        for i in 0u64..4 {
+            let u=ring[i]
+            let w=ring[i+1]
+            if (u.y<=y.to_f64())==(w.y<=y.to_f64()) {continue}
+            let t=(y.to_f64()-u.y)/(w.y-u.y)
+            let x=u.x+t*(w.x-u.x)
+            let z=u.z+t*(w.z-u.z)
+            if x<lo {lo=x;z0=z}
+            if x>hi {hi=x;z1=z}
+        }
+        if hi<=lo {continue}
+        let first=std.num.max(0,std.f64.ceil(lo).to_i32())
+        let last=std.num.min(1280,std.f64.ceil(hi).to_i32())
+        let slope=10.0*(z1-z0)/(hi-lo)
+        for x in first..last {
+            let k=(y*1280+x).to_u64()
+            if d[k]>438 {continue}
+            g[k]=ink
+            d[k]=std.num.max(1,(10.0*z0+1.5+slope*(x.to_f64()-lo)).to_i32()).to_u16()
+        }
+    }
+}
+
+@derive(Copy)
+struct HallLight {
+    sky:SkyBands,angle:f64,reach:f64,show:i32,night:i32,
+    granite:u32,walk:u32,shadow:u32,glass:u32,lobby:u32,edge:u32
+}
+
+priv fn hall_light(l:BasinLight,now:i64)->HallLight {
+    // The Dec 31 public reception opens at 6 PM Pacific. Doors glow
+    // most strongly before the announced 7 PM start. Fades are modeled.
+    let show=0i32
+    if now>=1798768800000 && now<1798772400000 {
+        let age=(now-1798768800000).to_i32()
+        show=lamp_fade(std.num.min(age,3600000-age),180000)
+    }
+    let glass=twilight(0xffbb60,0x744938,show.to_u32())
+    let lobby=twilight(0xffe597,0xba8045,show.to_u32())
+    HallLight{sky:l.sky,angle:std.f64.clamp(l.shift.x*0.82, -0.76,0.76),
+        reach:l.strength.to_f64()/100.0,show:show,night:grand_night(l),
+        granite:sun_pixel(0xb2a38c,0x63514a,l.sky),walk:sun_pixel(0xe5d8bd,0x8a6d4b,l.sky),
+        shadow:sun_pixel(0x415165,0x151e30,l.sky),glass:sun_pixel(0x50667a,glass,l.sky),
+        lobby:sun_pixel(0x95adb4,lobby,l.sky),edge:sun_pixel(0xf3f3e6,0xb5bfc6,l.sky)}
+}
+
+priv fn hall_steel(l:HallLight,x:f64,t:f64,side:i32)->u32 {
+    // The broad changes of slope, skylight and low-angle reflections
+    // are the visual cues that survive the character fitter at 1x.
+    let u=x*0.021
+    let south=side==1
+    let wall=side>=2
+    let sweep=if wall {0.67-0.31*u+0.19*l.angle}
+        else if south {0.54-0.18*u-0.19*l.angle} else {0.28+0.22*u+0.24*l.angle}
+    let ridge=roof_curve(1.0-std.f64.abs(t-sweep)*(if wall {3.37f64} else {2.46}))
+    let cold=if wall {0x596579u32} else if south {0x8296ab} else {0xabbdd0}
+    let warm=if wall {0xe8dfd0u32} else {0xfff8e7}
+    let strength=(0.59+0.41*l.reach)*ridge
+    let blend=std.f64.clamp(strength+0.15*t,0.0,1.0)
+    let day=twilight(warm,cold,(blend*256.0).to_u32())
+    let tinting=if wall {twilight(0xffc168,0xbf9e81,l.show.to_u32())}
+        else if south {0x9eaabeu32} else {0x7d90ac}
+    let dusk=twilight(tinting,if wall {0x252c42u32} else {0x313f59},
+        ((0.07+0.86*ridge+0.07*t)*256.0).to_u32())
+    sun_pixel(day,dusk,l.sky)
+}
+
+fn la_concert_hall(mut g:[u32],mut d:[u16],v:LaView,l:BasinLight,now:i64) {
+    if g.len()!=1280*832 || d.len()!=g.len() || v.zoom<0.25 || v.zoom>256.0 ||
+            !grand_in(hall_pin(v,hall_at(0.0,0.0,12.0)),31.0*v.zoom+5.0) {return}
+    let light=hall_light(l,now)
+    hall_grounds(mut g,mut d,v,light)
+    hall_ribbon(mut g,mut d,v,light)
+    hall_wings(mut g,mut d,v,light)
+}

@@ -1,0 +1,156 @@
+namespace projector
+
+// Inverse of the registered Music Center axes, on the 3 m garage
+// podium at the water court. Apply the height correction only once.
+@inline(always)
+priv fn ferraro_xy(u:f64,v:f64)->MapPin {
+    MapPin{x: -147.5+2.58473386*u-0.35764576*v,y:0.5-0.23419503*u-3.68675997*v}
+}
+
+@inline(always)
+priv fn ferraro_pool(x:f64,y:f64)->bool {
+    if y< -94.45 || y>94.8 || x< -201.6 || x> -95.25 {return false}
+    if x< -182.95 || y>59.45 || y< -59.05 {return true}
+    x> -117.0 && (y< -6.1 || y>7.05)
+}
+
+@inline(always)
+priv fn ferraro_center(i:i32)->MapPin {
+    let xs=[ -183.5f64, -159.04, -135.70, -111.96, -183.43, -159.71, -135.49, -111.95]
+    let ys=[ -75.96f64, -75.74, -76.11, -75.96,77.03,77.42,77.24,77.29]
+    MapPin{x:xs[i.to_u64()],y:ys[i.to_u64()]}
+}
+
+@derive(Copy)
+struct FerraroLight {
+    blue:u32,lip:u32,floor:u32,wall:u32,glass:u32,lamp:u32,shadow:u32,cap:u32,office:i32
+}
+
+priv fn ferraro_light(l:BasinLight)->FerraroLight {
+    FerraroLight{blue:sun_pixel(0x337f8f,0x112e4a,l.sky),lip:sun_pixel(0xe6dbc5,0x907e68,l.sky),
+        floor:sun_pixel(0xf4eee0,0x93acbb,l.sky),wall:sun_pixel(0x888982,0x465772,l.sky),
+        glass:sun_pixel(0x355967,0x1e3244,l.sky),lamp:sun_pixel(0x5f8291,0xf9cf87,l.sky),
+        shadow:sun_pixel(0x283842,0x1b2734,l.sky),cap:sun_pixel(0x9da6a1,0x39465f,l.sky),
+        office:l.windows}
+}
+
+// Reuse the public tower's stepped relief and its foreground depth.
+// Most slab tops land 3.96 m apart in the B23 survey. Keep the
+// dark recessed wall continuous across the office's generic tiers.
+@inline(always)
+priv fn ferraro_face(x:f64,y:f64,z:i32,zoom:f64,s:FerraroLight)->u32 {
+    if z>=635 {
+        if z==795 {
+            let u=x+147.5
+            let v=y-0.6
+            let r=u*u+v*v
+            if (r<178.0 && r>145.0) ||
+                    (std.f64.abs(v)<5.8 && (std.f64.abs(std.f64.abs(u)-3.3)<0.87 ||
+                    (std.f64.abs(v)<0.83 && std.f64.abs(u)<3.4))) {return s.floor}
+            if r<=145.0 {return s.cap}
+            return s.wall
+        }
+        if z==731 || z==678 {return s.cap}
+        if z>732 {return s.shadow}
+        return if z>=723 || z<645 {s.floor} else {s.wall}
+    }
+    let band=((z*10+270)%396)
+    if band<94 || (zoom<1.8 && band<132) {return s.floor}
+    if band>319 {return s.shadow}
+    let bay=(x+180.0)*0.237+std.f64.max(0.0,y+50.4)*0.245
+    if zoom>1.6 && bay-std.f64.floor(bay)<0.085 {return s.shadow}
+    let floor=(z*10+270)/396
+    let room=grain(std.f64.floor(bay*0.41).to_i32(),floor+30)
+    if room%100<s.office*3/5 {return s.lamp}
+    s.glass
+}
+
+// Extruding the slab envelope along the solar vector makes a hexagon.
+// Its last two sides run parallel to that vector. Compute the limits
+// once per backdrop, including a vertical or horizontal cast.
+@derive(Copy)
+struct FerraroCast {dx:f64,dy:f64,left:f64,right:f64,front:f64,rear:f64,extent:f64}
+
+priv fn ferraro_cast(dx:f64,dy:f64)->FerraroCast {
+    FerraroCast{dx:dx,dy:dy,left: -172.0+std.f64.min(0.0,dx),right: -123.1+std.f64.max(0.0,dx),
+        front: -52.0+std.f64.min(0.0,dy),rear:53.3+std.f64.max(0.0,dy),
+        extent:24.45*std.f64.abs(dy)+52.65*std.f64.abs(dx)}
+}
+
+@inline(always)
+priv fn ferraro_shade(x:f64,y:f64,s:FerraroCast)->bool {
+    if x<s.left || x>s.right || y<s.front || y>s.rear {return false}
+    let normal=(x+147.55)*s.dy-(y-0.65)*s.dx
+    normal> -s.extent && normal<s.extent
+}
+
+@inline(always)
+priv fn ferraro_water(x:f64,y:f64,s:FerraroLight,c:FerraroClock)->u32 {
+    let edge=x< -200.5 || x> -96.3 || y< -93.45 || y>93.8 ||
+        (((y> -60.15 && y< -57.95) || (y>58.35 && y<60.55)) && x> -184.0 && x< -116.0) ||
+        (((x> -184.05 && x< -181.85) || (x> -118.1 && x< -115.9)) && y<60.0 && y> -60.0)
+    if edge {return s.lip}
+    let row=std.f64.floor(y*1.1).to_i32()
+    let ripple=grain(106+std.f64.floor(x*0.19).to_i32(),row+187)
+    let color=s.blue
+    // Mirror the south facade in the water, with local displacement
+    // of its projecting white slabs and smoked glass.
+    if y< -59.05 {
+        let h=( -52.1-y)/1.00464209
+        let u=x+0.09745847*h
+        if u>= -172.0 && u< -123.1 {
+            let z=(10.0*(h+3.0)).to_i32()+ripple%13-6
+            color=twilight(ferraro_face(u, -52.1,z,2.0,s),s.blue,112)
+        }
+    }
+    if y< -60.0 || y>60.0 {
+        let id=std.num.clamp(((x+196.0)/24.0).to_i32(),0,3)+if y>0.0 {4i32} else {0}
+        let p=ferraro_center(id)
+        let dx=x-p.x
+        let dy=y-p.y
+        let radius=dx*dx+dy*dy
+        if radius<36.0 {color=twilight(if radius>27.5 {s.lip} else {s.cap},color,116)}
+        if radius<174.0 && c.run>0 {
+            let spot=(174.0-radius)/174.0
+            let night=c.night*c.run/256
+            let lamp=twilight(ferraro_tint(c,id),s.floor,c.night.to_u32())
+            color=twilight(lamp,color,(spot*spot*(112.0+night.to_f64()*0.5)).to_u32())
+        }
+    }
+    tint(color,(ripple%17)-8)
+}
+
+priv fn ferraro_site(mut g:[u32],d:[u16],v:LaView,p:MapPin,l:BasinLight,c:FerraroClock) {
+    let w=26.7*v.zoom+1.0
+    let h=37.0*v.zoom+1.0
+    let x0=std.num.max(0,std.f64.floor(p.x-w).to_i32())
+    let x1=std.num.min(1280,std.f64.ceil(p.x+w).to_i32())
+    let color=ferraro_light(l)
+    let ray=ferraro_xy(l.shift.x*68.0,l.shift.y*68.0)
+    let cast=ferraro_cast(ray.x+147.5,ray.y-0.5)
+    let scale=1.0/v.zoom
+    for j in std.num.max(0,std.f64.floor(p.y-h).to_i32())..std.num.min(832,std.f64.ceil(p.y+28.0*v.zoom+1.0).to_i32()) {
+        let dy=(j.to_f64()-p.y)*scale
+        for i in x0..x1 {
+            let k=(j*1280+i).to_u64()
+            let depth=d[k]
+            if depth>796 || (depth>31 && depth<86) {continue}
+            let q=ferraro_xy((i.to_f64()-p.x)*scale,dy)
+            if depth>=86 {
+                let dz=(depth.to_i32()-31).to_f64()*0.1
+                let x=q.x-0.09745847*dz
+                let y=q.y-1.00464209*dz
+                if x>= -175.1 && x< -119.5 && y> -55.0 && y<54.1 {
+                    g[k]=ferraro_face(x,y,depth.to_i32()-1,v.zoom,color)
+                }
+            } else if ferraro_pool(q.x,q.y) {
+                let blue=ferraro_water(q.x,q.y,color,c)
+                g[k]=if l.strength>0 && ferraro_shade(q.x,q.y,cast) {
+                    twilight(0x152b47,blue,l.strength.to_u32())
+                } else {blue}
+            } else if q.x>= -117.0 && q.x< -79.5 && q.y>= -6.1 && q.y<=7.05 {
+                g[k]=if std.f64.abs(q.y-0.45)>5.76 {color.floor} else {color.shadow}
+            }
+        }
+    }
+}

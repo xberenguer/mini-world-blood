@@ -41,16 +41,17 @@ def supported(cloud, shape, dm):
 
 
 class PeakSurvey:
-    def __init__(self, folder):
-        self.files, self.sites = county.peak_inventory()
-        self.folder = folder
+    def __init__(self, folder, inventory=None, subfolder="b23", accept=supported):
+        self.files, self.sites = county.peak_inventory() if inventory is None else inventory
+        self.folder = folder / subfolder
+        self.accept = accept
         self.seen = set()
         self.transform = pyproj.Transformer.from_crs(3857, 32611, always_xy=True)
 
     @lru_cache(maxsize=3)
     def tile(self, key):
         size, sha = self.files[key]
-        raw = county.source(self.folder / "b23" / f"{key}.laz", size, sha)
+        raw = county.source(self.folder / f"{key}.laz", size, sha)
         data = laspy.read(io.BytesIO(raw), laz_backend=laspy.LazBackend.Lazrs)
         x, y = self.transform.transform(np.asarray(data.x), np.asarray(data.y))
         return np.column_stack((x*2, y*2, np.rint(np.asarray(data.z)*100),
@@ -68,4 +69,4 @@ class PeakSurvey:
             y = cloud[:, 1]-north*2
             keep = (x >= x0-40) & (x <= x1+40) & (y >= y0-40) & (y <= y1+40)
             pieces.append(cloud[keep]-[east*2, north*2, 0, 0])
-        return supported(np.concatenate(pieces), shape, dm)
+        return self.accept(np.concatenate(pieces), shape, dm)

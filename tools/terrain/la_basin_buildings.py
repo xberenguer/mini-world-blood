@@ -200,11 +200,16 @@ def sector_records(path, sector, sources, peaks, stats):
     colors, multi = color(rows, shapes, valid, sector, image, stats)
     # Flat geometry without an actual survey color adds no evidence to
     # the existing ground field. Leave those observations untouched.
-    tiles = defaultdict(list)
     stats["candidate"] += len(valid)
     mask = valid & ((rows[:, 8] & 4095) == 0) & (colors == 0)
     stats["flat unknown"] += int(mask.sum())
     valid[mask] = False
+    return encode(raw, rows, valid, boxes, colors, multi, stats)
+
+
+def encode(raw, rows, valid, boxes, colors, multi, stats):
+    """Serialize accepted half-metre records for any LAH1 survey."""
+    tiles = defaultdict(list)
     stats["accepted"] += int(valid.sum())
     stats["flat"] += int(((rows[valid, 8] & 4095) == 0).sum())
     stats["colored"] += int(np.count_nonzero(colors[valid]))
@@ -225,8 +230,19 @@ def sector_records(path, sector, sources, peaks, stats):
 
 
 def output(folder, sources, peaks, central=True):
-    x0, y0 = (8, 8) if central else (0, 0)
-    width, height = (256, 192) if central else (512, 384)
+    def records(k, stats):
+        path = folder / f"block-{k:03}.buf"
+        if stage.owned(k) == central and path.is_file():
+            return sector_records(path, k, sources, peaks, stats)
+        return {}
+
+    return pack(stage.INNER if central else stage.AREA, int(central), records)
+
+
+def pack(extent, owner, records_for_sector):
+    """Pack a rectangular set of whole sectors in southwest row order."""
+    x0, y0 = (extent[0]-stage.AREA[0])//4000, (extent[1]-stage.AREA[1])//4000
+    width, height = (extent[2]-extent[0])//250, (extent[3]-extent[1])//250
     cells = width*height
     prefix = 64 + cells*TILE.size
     table = bytearray(cells*TILE.size)
@@ -238,10 +254,7 @@ def output(folder, sources, peaks, central=True):
     for sy in range(y0, y0+height//16):
         bins = [{} for _ in range(width//16)]
         for sx in range(x0, x0+width//16):
-            k = sx+32*sy
-            path = folder / f"block-{k:03}.buf"
-            if stage.owned(k) == central and path.is_file():
-                bins[sx-x0] = sector_records(path, k, sources, peaks, stats)
+            bins[sx-x0] = records_for_sector(sx+32*sy, stats)
         for ty in range(16):
             for blocks in bins:
                 for tx in range(16):
@@ -261,10 +274,9 @@ def output(folder, sources, peaks, central=True):
         print("Processed survey row", sy, "buildings", stats["accepted"], flush=True)
     if order != cells:
         raise ValueError("Incomplete LAH1 directory")
-    extent = stage.INNER if central else stage.AREA
     header = struct.pack("<4s15I", b"LAH1", prefix+len(payload), 32611, 385288, 3768814,
                          *extent, 250, width, height, 2, stats["accepted"],
-                         stats["active"], int(central))
+                         stats["active"], owner)
     print("Decisions", sorted(stats.items()))
     return header + table + payload
 
