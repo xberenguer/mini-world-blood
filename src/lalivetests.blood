@@ -1,0 +1,119 @@
+namespace projector
+
+priv fn live_test_clock(ms:i64)->LiveHours {
+    live_hours(ms,basin_light(la_date(ms),Conditions{}))
+}
+
+test "LA Peacock Place has separate skating, market and holiday hours" {
+    assert !live_test_clock(1795827599999).open && live_test_clock(1795827600000).open
+    assert !live_test_clock(1797638400000).open && live_test_clock(1797724800000).open
+    assert live_test_clock(1797724800000).market
+    assert live_test_clock(1798437599999).market && !live_test_clock(1798437600000).market
+    assert live_test_clock(1798428735000).stalls && !live_test_clock(1798515135000).stalls
+    assert live_test_clock(1798515135000).open
+    for end in [1798180200000i64,1798785000000] {
+        assert live_test_clock(end-1).open && !live_test_clock(end).open
+        assert !live_test_clock(end+4200000).open && !live_test_clock(end+6000000).open
+    }
+    assert live_test_clock(1798498800000).age==0
+    assert live_test_clock(1798504199999).age==5399999 && live_test_clock(1798504200000).age==5400000
+    assert live_test_clock(1798506000000).age==0
+    assert live_test_clock(1799051399999).open && !live_test_clock(1799051400000).season
+    assert !live_test_clock(1799379135000).season && !live_test_clock(1798428735000+31536000000).season
+}
+
+test "LA Peacock Place preserves late session identity and position across midnight" {
+    for midnight in [1796112000000i64,1798444800000,1798876800000,1799049600000] {
+        let a=live_test_clock(midnight-1)
+        let b=live_test_clock(midnight)
+        assert a.open && b.open && a.day==b.day && a.clock+1==b.clock
+        assert a.age+1==b.age && b.age==3600000 && a.session==b.session
+        let near=live_lap(a,2,4)
+        let next=live_lap(b,2,4)
+        assert near.id==next.id && std.f64.abs(near.x-next.x)+std.f64.abs(near.y-next.y)<0.008
+    }
+}
+
+test "LA Peacock Place skaters clear the tree and the boards on all three laps" {
+    let c=live_test_clock(1798428735000)
+    for j in 0i32..450 {
+        c.age=j*110
+        for lane in 0i32..3 {
+            for k in 0i32..lane+8 {
+                let p=live_lap(c,lane,k)
+                let x=p.x-1.0
+                let y=p.y-2.3
+                assert x*x+y*y>24.5
+                assert std.f64.abs(p.x-0.95)<10.91 && std.f64.abs(p.y+1.7)<17.32
+                assert std.f64.abs(p.dx*p.dx+p.dy*p.dy-1.0)<0.00001
+            }
+        }
+        let a=live_lap(c,0,0)
+        let b=live_lap(c,0,1)
+        let gap=(a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y)
+        assert gap>0.53 && gap<2.0
+    }
+}
+
+test "LA Peacock Place respects foreground depth, daylight shadows and clipped extents" {
+    let stamp=1798428735000i64
+    let night=basin_light(la_date(stamp),Conditions{})
+    let day=basin_light(la_date(1798574835000),Conditions{})
+    let v=LaView{east: -2136.0,north: -1032.0,zoom:25.0}
+    let far=LaView{east:0.0,north:0.0,zoom:3.0}
+    let g=Vec.filled(1280*832,0x281f37u32)
+    let d=Vec.filled(g.len(),65u16)
+    la_live_plaza(mut g,far,night,stamp)
+    la_live_plaza(mut g[0..15],v,night,stamp)
+    la_live_ice(mut g,d,v,night,stamp)
+    la_live_ice(mut g,d[0..20],v,night,stamp)
+    let p=live_pin(v,1.0,2.3,0.0)
+    live_cast(mut g,v,night,p,18.9,1.4)
+    for x in g {assert x==0x281f37}
+    live_cast(mut g,v,day,p,18.9,1.4)
+    let count=0i32
+    for x in g {if x!=0x281f37 {count+=1}}
+    assert count>10
+}
+
+priv fn live_test_frame(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64) {
+    for p in mut g {p=0x242038}
+    la_live_plaza(mut g,v,l,ms)
+    la_live_ice(mut g,d,v,l,ms)
+}
+
+test "LA Peacock Place motion, replay, clipping and quiet hours remain printable" {
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(a.len(),0u32)
+    let d=Vec.filled(a.len(),0u16)
+    let v=LaView{east: -2136.125,north: -1032.875,zoom:16.0}
+    let ms=1798428735000i64
+    let l=basin_light(la_date(ms),Conditions{})
+    live_test_frame(mut a,d,v,l,ms)
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let plates=0u64
+    assert project(mut out,a,mut keys,mut plates)==512*238 && ascii_frame(out)
+    for (dx,dy) in [(24i32, -18i32),(636,3),( -630,4),(0,405),(0, -410),(0,0)] {
+        let q=la_ground(v,640.0+dx.to_f64(),416.0+dy.to_f64())
+        let pan=LaView{east:q.x,north:q.y,zoom:v.zoom}
+        live_test_frame(mut b,d,pan,l,ms)
+        for j in 0i32..832 {
+            let y=j+dy
+            if y<0 || y>=832 {continue}
+            for i in 0i32..1280 {
+                let x=i+dx
+                if x>=0 && x<1280 {assert b[(j*1280+i).to_u64()]==a[(y*1280+x).to_u64()]}
+            }
+        }
+    }
+    for now in [ms-1300,ms,ms+2700,ms] {
+        live_test_frame(mut b,d,v,l,now)
+        assert project(mut out,b,mut keys,mut plates)>45 && ascii_frame(out)
+        if now==ms {assert project(mut out,a,mut keys,mut plates)==0}
+    }
+    live_test_frame(mut b,d,v,l,1798628400000)
+    assert project(mut out,b,mut keys,mut plates)>0
+    live_test_frame(mut b,d,v,l,1798628410000)
+    assert project(mut out,b,mut keys,mut plates)==0
+}

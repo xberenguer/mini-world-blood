@@ -1,0 +1,171 @@
+namespace projector
+
+// Nested subsets keep the same physical tickets when zooming in.
+// At 1x a single representative stream shows one in eight admissions.
+// At lower scales the weaker half fades out before each stride change.
+@derive(Copy)
+struct LaFleet {step:i64=8,soft:f64=1.0}
+
+fn la_fleet(zoom:f64)->LaFleet {
+    let desired=8.0/std.f64.clamp(zoom,0.003,1.0)
+    let step=8i64
+    while (2*step).to_f64()<=desired {step*=2}
+    LaFleet{step:step,soft:2.0*step.to_f64()/desired-1.0}
+}
+
+priv fn la_highway_fade(p:LaVehiclePin,at:f64,length:f64,z:f64,active:u32)->f64 {
+    let left=std.f64.min(at,length-at)
+    if active&1!=0 {left=std.f64.min(left,std.f64.max(std.f64.abs(p.east),std.f64.abs(p.north))-2000.0)}
+    if active&2!=0 {left=std.f64.min(left,std.f64.max(std.f64.abs(p.east+1500.0),std.f64.abs(p.north-2250.0))-2000.0)}
+    if active&4!=0 {left=std.f64.min(left,std.f64.max(std.f64.abs(p.east+2750.0),std.f64.abs(p.north+2750.0))-2000.0)}
+    let pad=10.0+6.0/z
+    la_101_taper((left-pad)/(130.0+pad))
+}
+
+// At overview scales a car is a fraction of a working sample. Integrate
+// its roof and facing lamp on the same axis as the painted primary road.
+priv fn la_highway_paint(mut view:[u32],depth:[u16],v:LaView,p:LaVehiclePin,
+        pass:RimPass,day:i32,weight:f64,behind:f64,ahead:f64)->bool {
+    let z=v.zoom
+    let center=la_xy(v,p.east,p.north,0.0)
+    let bound=5.0*z+2.0
+    if center.x< -bound || center.y< -bound || center.x>=1280.0+bound ||
+            center.y>=832.0+bound {return false}
+    let shown=false
+    let detail=la_101_taper((z-1.0)/1.4)
+    if detail>0.0 {
+        let empty=[LaDeck{};1]
+        shown=la_vehicle_paint(mut view,depth,empty[0..0],v,p,pass,1,day,0,weight*detail)
+        if detail>=1.0 {return shown}
+    }
+    let fx=0.277079*p.de-0.267761*p.dn
+    let fy= -(0.186376*p.de+0.195327*p.dn)
+    let scale=std.f64.sqrt(fx*fx+fy*fy)
+    let head=if pass.paint%3==0 {0xe2f3ffu32} else {0xfff5d8}
+    let tail=if pass.paint%4==0 {0xff5331u32} else {0xff2318}
+    let roof=car_roof(pass.paint,256)
+    let end=std.f64.max(0.0,1.60*scale*z-0.08)
+    let radius=1.15+0.15*z
+    let extent=std.f64.max(0.71,7.35*z*0.32)+0.42
+    let vertical=std.f64.abs(fx)<std.f64.abs(fy)
+    let pad=end+radius
+    let x0=std.f64.max(0.0,center.x-pad).to_i32()
+    let x1=std.f64.min(1280.0,center.x+pad+1.0).to_i32()
+    let y0=std.f64.max(0.0,center.y-pad).to_i32()
+    let y1=std.f64.min(832.0,center.y+pad+1.0).to_i32()
+    for y in y0..y1 {
+        let dy=y.to_f64()-center.y
+        for x in x0..x1 {
+            let id=(1280*y+x).to_u64()
+            if depth[id]!=0 {continue}
+            let dx=x.to_f64()-center.x
+            let along=(dx*fx+dy*fy)/scale
+            let side=(dx*fy-dy*fx)/scale
+            let gap=std.f64.max(0.0,std.f64.abs(along)-end)
+            let d=std.f64.sqrt(gap*gap+side*side)
+            if d>=radius {continue}
+            // The dominant-axis rasterizer uses circular end caps.
+            // A very short clipped link can end inside the lens radius.
+            if std.f64.abs(side)>extent {continue}
+            let station=(if vertical {dy/fy} else {dx/fx})/z
+            if station< -behind || station>ahead {
+                let end=std.f64.clamp(station, -behind,ahead)*z
+                let ex=dx-end*fx
+                let ey=dy-end*fy
+                if ex*ex+ey*ey>extent*extent {continue}
+            }
+            let front=fy/scale+along*z
+            let lamp=la_101_ink(tail,head,0.5+front)
+            let ink=twilight(roof,lamp,day.to_u32())
+            let alpha=weight*(1.0-detail)*std.f64.min(1.0,1.25*(radius-d))
+            let back=view[id]
+            let color=la_101_ink(back,ink,alpha)
+            if color!=back {view[id]=color;shown=true}
+        }
+    }
+    shown
+}
+
+priv fn la_highway_span(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],v:LaView,day:i32,
+        active:u32,path:LaHighway,begin:u64,end:u64,flow:LaFlow,now:f64,n:i64,fleet:LaFleet)->i32 {
+    let from=if begin==path.first {0.0} else {la_link_end(survey,begin-1)}
+    let until=la_link_end(survey,end-1)
+    let first=std.num.max(0i64,la_highway_cut(flow,now-until,n)-2)
+    let last=std.num.min(n,la_highway_cut(flow,now-from,n)+2)
+    let salt=auto_seed(path.id,9121).to_i64()
+    let j=first+(fleet.step-(first+salt)%fleet.step)%fleet.step
+    let seen=0i32
+    while j<last {
+        let pass=la_highway_pass(path,flow.hour,n,j)
+        let at=now-la_101_distance(flow,pass.stamp)
+        let opacity=if ((j+salt)/fleet.step)%2==0 {1.0} else {fleet.soft}
+        j+=fleet.step
+        if at<from || at>=until || opacity<=0.0 {continue}
+        let lo=begin
+        let hi=end-1
+        while lo<hi {
+            let mid=(lo+hi)/2
+            if la_link_end(survey,mid)<=at {lo=mid+1} else {hi=mid}
+        }
+        let a=if lo==path.first {0.0} else {la_link_end(survey,lo-1)}
+        let b=la_link_end(survey,lo)
+        if b<=a {continue}
+        let pin=la_highway_pin(roads,la_link_key(survey,lo),(at-a)/(b-a))
+        let alpha=opacity*la_highway_fade(pin,at,path.length,v.zoom,active)
+        if alpha>0.0 && la_highway_paint(mut view,depth,v,pin,pass,day,alpha,at-a,b-at) {seen+=1}
+    }
+    seen
+}
+
+// Apply after copying the cached ground and building depth. The caller
+// validates LRS1 and LRT1 once at load time. No US 101 links are included.
+fn la_regional_traffic(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],
+        v:LaView,ms:i64,day:i32,active:u32)->i32 {
+    if view.len()!=1280*832 || depth.len()!=view.len() ||
+            !la_regional_road_header(roads) || !la_regional_flow_header(survey) ||
+            !std.f64.is_finite(v.zoom) || !std.f64.is_finite(v.east) || !std.f64.is_finite(v.north) ||
+            v.zoom<0.012 || v.zoom>256.0 || ms<0 || ms>253402300799999 {return 0}
+    let visible=[false;1024]
+    let padx=1098.0*v.zoom+3.0
+    let pady=774.0*v.zoom+3.0
+    for tile in 0u64..768 {
+        let e=(tile%32).to_f64()*4000.0-63288.0
+        let n=(tile/32).to_f64()*4000.0-54814.0
+        let q=la_xy(v,e,n,0.0)
+        visible[tile]=q.x>= -padx && q.x<1280.0+padx && q.y>= -pady && q.y<832.0+pady
+    }
+    let light=std.num.clamp(day,0,256)
+    let fleet=la_fleet(v.zoom)
+    let key=ms/3600000
+    let a=rim_hour(key-2)
+    let b=rim_hour(key-1)
+    let c=rim_hour(key)
+    let d=rim_hour(key+1)
+    let seen=0i32
+    for i in 0u64..LA_FLOW_COUNT {
+        let path=la_highway(survey,i)
+        if path.first>=path.end || path.end>LA_FLOW_LINKS {return 0}
+        let lane=(i/2%3).to_i32()
+        let early=la_101_flow(a,b,lane,0.0)
+        let prev=la_101_flow(b,c,lane,la_101_distance(early,b.key*3600000))
+        let curr=la_101_flow(c,d,lane,la_101_distance(prev,c.key*3600000))
+        let now=la_101_distance(curr,ms)
+        let j=path.first
+        while j<path.end {
+            if !visible[((la_link_key(survey,j)>>20)&1023).to_u64()] {j+=1;continue}
+            let begin=j
+            j+=1
+            while j<path.end && visible[((la_link_key(survey,j)>>20)&1023).to_u64()] {j+=1}
+            for flow in [early,prev,curr] {
+                if flow.hour.key<0 || now-flow.base<0.0 ||
+                        now-la_101_distance(flow,(flow.hour.key+1)*3600000)>path.length {continue}
+                let n=la_highway_count(path,flow.hour)
+                if n>0 {
+                    seen+=la_highway_span(mut view,depth,roads,survey,v,light,active,path,begin,j,
+                        flow,now,n,fleet)
+                }
+            }
+        }
+    }
+    seen
+}

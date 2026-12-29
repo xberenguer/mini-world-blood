@@ -7,6 +7,11 @@ root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 mode=${1:-check}
 ff=${FFMPEG:-ffmpeg}
 regional_only=0
+la_only=0
+if [[ $mode == render && $# == 4 && $2 == --la ]]; then
+    la_only=1
+    set -- render "$3" "$4"
+fi
 regional_option=--regional
 if [[ $mode == regional ]]; then regional_only=1; mode=site; fi
 if [[ $mode != survey ]]; then
@@ -22,7 +27,7 @@ elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check | tools/gallery.sh survey MAPS | tools/gallery.sh render MAPS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check | tools/gallery.sh survey MAPS | tools/gallery.sh render [--la] MAPS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -39,7 +44,22 @@ cd "$work"
 blood build projector.main --release -o gallery
 gallery="$work/gallery"
 cd "$work/capture"
-if [[ $mode != check ]]; then
+if (( la_only )); then
+    # The allow-list is identical to the released browser data. A source
+    # folder may contain unrelated files, including personal wallpapers.
+    # No glob, recursive copy or optional media reader is used here.
+    python3 -BS - "$root/web/la" "$maps" <<'PYLA'
+from pathlib import Path
+import sys
+sys.path.insert(0,sys.argv[1])
+from assemble import PINS, survey
+for pin in PINS:
+    data = survey(Path(sys.argv[2]),pin)
+    with open(pin[0],"xb") as out:
+        out.write(data)
+PYLA
+    capture=--la
+elif [[ $mode != check ]]; then
     # The archive also visits Spanish Trail, across the west join.
     # Only site mode can opt into the separately verified Pages inputs.
     layers=(south north valley sun)
@@ -166,7 +186,9 @@ encode() {
 
 # name, epoch ms, pan x/y, first column/row, width/height in cells,
 # frame count, simulation step in ms, playback fps, still frame index.
-if [[ $mode == site ]]; then
+if (( la_only )); then
+    cp "$root/tools/la-shots.txt" shots
+elif [[ $mode == site ]]; then
     if (( regional_only )); then : > shots; else cp "$root/tools/site-shots.txt" shots; fi
     if [[ -f "$maps/index.html" ]] && grep -Eq 'data-region="20261228[bc]"' "$maps/index.html"; then
         [[ "$capture" == --illustrated && ! -L "$maps/index.html" && -s summerlin.bin ]]
@@ -240,7 +262,15 @@ vegas 1798437724000 0 0 0 1 512 236 1 100 10 0
 winter 1798428600000 -368 -1243 154 76 204 86 1 100 10 0
 SHOTS
 fi
-while read -r name ms x y col row cols rows frames step fps poster; do
+# A final field identifies the LA zoom in thousandths. The regular
+# Vegas archive command and Pages manifests remain independent.
+if [[ $mode == check ]]; then cat "$root/tools/la-shots.txt" >> shots; fi
+while read -r name ms x y col row cols rows frames step fps poster zoom; do
+    if [[ $name == la-* ]]; then
+        [[ $zoom =~ ^[0-9]+$ && ( $mode == check || $la_only == 1 ) ]]
+    else
+        [[ -z $zoom ]]
+    fi
     [[ $name =~ ^[a-z0-9-]+$ && $fps =~ ^[1-9][0-9]?$ && $poster =~ ^[0-9]+$ ]]
     [[ $frames =~ ^[1-9][0-9]*$ && $cols =~ ^[1-9][0-9]*$ && $rows =~ ^[1-9][0-9]*$ ]]
     (( poster < frames ))
@@ -252,6 +282,7 @@ while read -r name ms x y col row cols rows frames step fps poster; do
     if [[ $mode != check ]]; then
         # Bash 3.2 treats an empty array as unset with nounset enabled.
         args=("$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step")
+        if (( la_only )); then args+=("$zoom"); fi
         if [[ $name == regional-* ]]; then args+=("$regional_option"); fi
         if [[ $name == return-home ]]; then args+=(--return-home); fi
         if [[ $name == bepis* || $name == orbit-* ]]; then args+=(--require-bepis); fi

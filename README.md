@@ -4,7 +4,7 @@ An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas ke
 
 **[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · **[Full map](https://xberenguer.github.io/mini-world-blood/?region=full)** · [195 things to find](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
 
-**[Explore Los Angeles](https://xberenguer.github.io/mini-world-blood/la/)** · [Offline download](https://github.com/xberenguer/mini-world-blood/releases/download/la-region-20261229/Los-Angeles.html) · [Los Angeles guide](docs/la/README.md) · [Earth and the Mojave](docs/world/README.md)
+**[Explore Los Angeles](https://xberenguer.github.io/mini-world-blood/la/)** · [Offline download](https://github.com/xberenguer/mini-world-blood/releases/download/la-neighborhoods-20261229/Los-Angeles.html) · [Los Angeles guide](docs/la/README.md) · [Earth and the Mojave](docs/world/README.md)
 
 [Valley coverage](docs/VALLEYPLAN.md) · [57 city animations](docs/WATCH.md) · [56 Sphere designs in pictures](docs/SPHERE-SHOWS.md) · [Replays by date](docs/REPLAYS.md) · [City details](docs/DETAILS.md) · [Ideas](docs/IDEAS.md)
 
@@ -17,6 +17,16 @@ Choose **Full map** in the viewer, then **Load map** to add the outer neighborho
 [Watch the skaters at Fontainebleau](https://xberenguer.github.io/mini-world-blood/#view=1798428600000,-368,-1243) or [visit the same deck in summer](https://xberenguer.github.io/mini-world-blood/#view=1782070200000,-368,-1243). Click or drag to move. Tap a time arrow for one minute, hold to speed up, or pick a time on the clock. Reload a replay to start it again. **Now** returns to live Vegas time without moving the camera. Try **Destinations → City tour** to explore hands-free.
 
 The [browser view](docs/BROWSER.md) runs the same Blood scene at Las Vegas time. The illustrated edition uses [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira, map data © Google, and [RTC Southern Nevada](https://www.rtcsnv.com/ways-to-travel/transit-services/for-developers/) bus schedules. [Explore the street survey](https://xberenguer.github.io/mini-world-blood/?map=survey) to see the underlying terrain. Traffic is simulated. Live desktop reports can change the vehicles and weather you see. This is an independent project.
+
+## Across Los Angeles
+
+[Explore the 128 × 96 km map](docs/la/BASIN.md) from the San Gabriels to the coast. At street level, [Holiday Ice](docs/la/PEACOCKPLACE.md) opens for the winter and [the Coliseum](docs/la/COLISEUM.md) fills on game days. Select a picture to open that view, then press **Play**.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1288000,-8814000,19"><img src="docs/gallery/la-basin.webp" alt="The whole survey from the Santa Monica coast to the San Gabriel Mountains" width="100%"></a>
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798428735000,-2136000,-1032000,20000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/la-holiday.webp"><img src="docs/gallery/la-holiday.gif" alt="Skaters circling the holiday tree at L.A. Live" width="100%"></picture></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](docs/la/SOURCES.md)
 
 ## On the Strip
 

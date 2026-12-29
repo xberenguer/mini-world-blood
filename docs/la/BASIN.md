@@ -1,5 +1,9 @@
 # Greater Los Angeles
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1288000,-8814000,19"><img src="../gallery/la-basin.webp" alt="The whole survey from the Santa Monica coast to the San Gabriel Mountains" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 [Full region in daylight](https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1288000,-8814000,19) · [Same view after dark](https://xberenguer.github.io/mini-world-blood/la/#view=1798430436217,-1288000,-8814000,19) · [LAX](https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-15417000,-12240000,435) · [Mount Wilson](https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,17356000,18795000,147)
 
 The basin camera looks across the first 64 × 48 km window. Full region
@@ -12,14 +16,28 @@ stays still until you move it.
 | --- | --- | --- |
 | [Regional ground](../../src/laregion.blood) | Santa Monica Bay to the San Gabriels | 12 million sites at 32 m with a 128 m overview |
 | [Regional roads](../../tools/terrain/LA_REGIONAL_ROADS.md) | The interchanges crossing the basin | 883,534 segments in 768 spatial tiles |
+| [Regional buildings](BASINBUILDINGS.md) | West of Downtown to Santa Monica, the Valley and Long Beach | 2,641,552 County records, filtered by visible size |
+| [Freeway traffic](../../tools/terrain/LA_REGIONAL_TRAFFIC.md) | I-10 and I-405 at night | 15 pairs of carriageways, 1,044.54 km |
 | [Central streets](../../tools/terrain/LA_ROADS.md) | Civic Center, Echo Park and South Park | Detailed lanes, bridge levels and selected lamps |
 | [Local roofs](BUILDINGS.md) | Financial District through Exposition Park | 36,058 outlines, including 1,988 additional roof tiers |
 
 In the outer area you can see measured surface variation, the shore,
-roads and the approximate location of development. A neighborhood visible
+roads, rows of homes and industrial roofs. A neighborhood visible
 from afar can still lack individual buildings, traffic or signs. At the
 coast, water color is an estimate based on distance to shore. There is
 no live description of shipping or water depth.
+
+## The coast
+
+Santa Monica Pier separates the two stretches of beach. At the same
+time of day in Long Beach, the much taller waterfront blocks cast long
+shadows toward the harbor.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-23449000,-4540000,880"><img src="../gallery/la-coast.webp" alt="Santa Monica beach, pier and rows of homes" width="100%"></a>
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,4328000,-32076000,1540"><img src="../gallery/la-longbeach.webp" alt="Downtown Long Beach and the curves of the waterfront" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
 
 ## Alignment and time
 

@@ -6,6 +6,24 @@
 
 The simulation, lighting, clock, input and ASCII drawing are written in Blood. Linux uses Wayland and GTK. Apple silicon uses AppKit and Core Animation. Both hosts share the same rendering and control code. The macOS window defaults to offline mode. Feed transport and native event delivery live in the platform hosts.
 
+## Los Angeles camera captures
+
+Extract the [verified public survey](docs/la/README.md#rebuild-the-viewer)
+in a separate directory. Choose an output directory that does not exist.
+
+```sh
+tools/gallery.sh render --la "$maps" "$out"
+```
+
+Each [capture](tools/la-shots.txt) uses UTC milliseconds, City Hall
+offsets in millimetres, the left column and first complete row, width
+and height in cells, frame count, step in milliseconds, playback rate,
+zero-based poster index and zoom in thousandths. The renderer opens
+only the registered numeric files. The release gallery uses no personal
+wallpapers. Compare the stills and motion before copying selected
+registered captures to `docs/gallery`. Run `tools/gallery.sh check` and
+`python3 -B tools/guide_check.py --coverage` before committing.
+
 ## ASCII gallery
 
 For a new guide, lead with a finished shot from the same scene. Use

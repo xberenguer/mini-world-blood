@@ -8,8 +8,8 @@ from zipfile import ZipFile
 
 from assemble import PINS, assemble
 
-ZIP_BYTES = 35487425
-ZIP_SHA = "8d5ca20145cebf365e8b08c60e30b0742a714bd136c826d09e3ea941a504033e"
+ZIP_BYTES = 96255737
+ZIP_SHA = "a775b03efcf0e02e2ed034b65a03c5f67347303b7adcd4681d5c87ed601e3a45"
 
 
 def read_archive(archive, folder):
@@ -42,7 +42,7 @@ def stage(archive, wasm, site):
         public = folder / "la"
         public.mkdir(mode=0o755)
         index = public / "index.html"
-        assemble(wasm, folder, index)
+        assemble(wasm, folder, index, online=True)
         index.chmod(0o644)
         public.rename(target)
 

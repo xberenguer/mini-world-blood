@@ -1,5 +1,9 @@
 # Los Angeles building survey
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1057000,-265000,2350"><img src="../gallery/la-skyline.webp" alt="Daylight on the glass and granite towers of the Financial District" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 The Civic Center and Echo Park districts share [City Hall](https://ohp.parks.ca.gov/pages/1067/files/CA_Los%20Angeles%20County_Los%20Angeles%20City%20Hall_DRAFT.pdf#page=73) as their anchor. WGS84 at 34.053762, -118.242921 rounds to 385288 E, 3768814 N in UTM zone 11 north (EPSG:32611). Local easting and northing are metres from that point. The second 4 km square is centered 1,500 m west and 2,250 m north. Their union is 27.625 km².
 
 ## Dated sources and permission

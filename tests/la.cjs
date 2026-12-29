@@ -6,10 +6,30 @@ const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
 const ascii = require('./printable.cjs');
 const html = fs.readFileSync(process.argv[2],'utf8');
-const files = [...html.matchAll(/<script type="application\/octet-stream" data-size="(\d+)">([^<]+)<\/script>/g)]
-  .map(m => ({size:+m[1],bytes:Uint8Array.from(Buffer.from(m[2],'base64')).buffer}));
-assert.equal(files.length,13);
-assert(html.includes("connect-src 'none'"));
+const base = 'https://example.invalid/la/';
+const requests = new Map();
+const files = [...html.matchAll(/<script type="application\/octet-stream" data-size="(\d+)"(?: data-archive="([0-9a-f]{64})" data-codec="(raw|outline|surface)" data-digest="([0-9a-f]{64})")?>([^<]*)<\/script>/g)]
+  .map(([,size,archive,codec,digest,body]) => {
+    if (!archive) return {size:+size,bytes:Uint8Array.from(Buffer.from(body,'base64')).buffer};
+    assert.equal(body,'');
+    const href = base+archive+'.gz';
+    requests.set(href, archive);
+    return {size:+size,href,codec,digest};
+  });
+assert.equal(files.length,16);
+assert.equal(files[0].href,undefined);
+assert.equal(requests.size, files[1].href ? files.length-1 : 0);
+assert(html.includes(requests.size ? "connect-src 'self'" : "connect-src 'none'"));
+globalThis.fetch = async (url,opts) => {
+  assert.deepEqual(opts,{mode:'same-origin',credentials:'omit',redirect:'error'});
+  const archive = requests.get(url.href);
+  assert(archive,'Unlisted file request');
+  requests.delete(url.href);
+  const wire = fs.readFileSync(path.join(path.dirname(process.argv[2]),archive+'.gz'));
+  assert.equal(crypto.createHash('sha256').update(wire).digest('hex'),archive);
+  return new Response(wire);
+};
+if (!globalThis.crypto) globalThis.crypto = crypto.webcrypto;
 assert(!html.includes('__LA_'));
 assert.equal(html.match(/<script id="host" type="text\/plain">([\s\S]*?)<\/script>/)[1],
   fs.readFileSync(path.join(__dirname,'../web/la/worker.js'),'utf8'));
@@ -38,8 +58,12 @@ async function frame(ms,east,north,zoom) {
 }
 (async () => {
   await ask({kind:'start',files},'ready');
+  assert.equal(requests.size,0);
   const hall = [1798408836217,0,0,3300];
   const original = await frame(...hall);
+  const west = await frame(1798513200000,-17647000,-2258000,1000);
+  assert.notEqual(west,await frame(1798513202000,-17647000,-2258000,1000));
+  assert.equal(west,await frame(1798513200000,-17647000,-2258000,1000));
   const wide = await frame(1798408836217,-1288000,-8814000,19);
   assert.notEqual(wide,await frame(1798430436217,-1288000,-8814000,19));
   assert.equal(wide,await frame(1798408836217,-1288000,-8814000,19));

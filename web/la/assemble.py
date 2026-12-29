@@ -21,6 +21,9 @@ PINS = (
     ("la-roofs.bin", 152248, "228116ecf5ccb895a1f7d9eb68669b73ca444b37517a7792c16f36a180fa8070"),
     ("la-basin.bin", 58372868, "6c2a34c7708be956132daeac0200a31249ce3a7603b6d7b9bf8c877c64f57baa"),
     ("la-regional-roads.bin", 5319704, "1737d176752c3f37b7a3ea4947d5d44d993255d6c5e6f4fb016a769f2ede11b7"),
+    ("la-basin-buildings.bin", 65594942, "7dc0e38f9715d8de343730ef7771c2e93704f22ef3dabac79057ad9452f279ea"),
+    ("la-basin-ring.bin", 23873988, "ce5f7cf9d67391f6b239fd789f81d1bb9d20ddf609fe60c8b6851c4b7294cbc0"),
+    ("la-regional-traffic.bin", 40656, "43aa93f9563d23cb532a41b8ee84deafdb3e579c7c653282fa41773297799bcb"),
 )
 
 
@@ -47,7 +50,7 @@ def script(name):
     return text
 
 
-def assemble(wasm, maps, target):
+def assemble(wasm, maps, target, *, online=False):
     if (wasm.is_symlink() or not wasm.is_file() or not 8 <= wasm.stat().st_size <= 10*1024*1024
             or target.resolve().is_relative_to(BASE.parents[1])):
         raise ValueError("Need a regular Wasm module and an output outside Git")
@@ -55,7 +58,15 @@ def assemble(wasm, maps, target):
     if not code.startswith(b"\0asm\1\0\0\0"):
         raise ValueError("Invalid Wasm")
     html = (BASE / "index.html").read_text(encoding="utf-8")
-    parts = [blob(code)] + [blob(survey(maps, p)) for p in PINS]
+    parts = [blob(code)]
+    if online:
+        from transport import hosted
+        if html.count("connect-src 'none'") != 1:
+            raise ValueError("Invalid offline policy")
+        html = html.replace("connect-src 'none'", "connect-src 'self'")
+        parts.extend(hosted(target.parent, pin[0], survey(maps, pin)) for pin in PINS)
+    else:
+        parts.extend(blob(survey(maps, pin)) for pin in PINS)
     for mark, value in [("__LA_INPUTS__", "\n".join(parts)), ("__LA_WORKER__", script("worker.js")),
                         ("__LA_VIEW__", script("view.js"))]:
         if html.count(mark) != 1:

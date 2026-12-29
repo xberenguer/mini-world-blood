@@ -1,5 +1,9 @@
 # A walk across Gloria Molina Grand Park
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798790391000,-206000,157000,4300"><img src="../gallery/la-park.webp" alt="New Year’s Eve lighting across Grand Park at City Hall" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 Between the Music Center and City Hall, follow the warm handrails past the terraced fountain. The paired olive rows mark the former Olive Street alignment. At lunch the line moves past the hatch of a food truck. After sunset the garden lights pick out individual crowns.
 
 The wide camera is `(-244, 188, 5)` in metres east and north of City Hall, then zoom. The integrated viewer takes UTC milliseconds, offsets in millimetres and zoom in thousandths. The first two commands show an ordinary evening and New Year's Eve. The last two move closer to the Event Lawn.

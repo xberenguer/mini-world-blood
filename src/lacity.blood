@@ -4,7 +4,7 @@ const LA_PICTURE:u64=3840*2160
 const LA_GROUND_BYTES:u64=221220
 
 struct LaSurvey {
-    basin:Vec<u8>,regional:Vec<u8>
+    basin:Vec<u8>,regional:Vec<u8>,blocks:Vec<u8>,ring:Vec<u8>,freeway:Vec<u8>
     relief:Vec<u8>,cover:Vec<u8>,roads:Vec<u8>,echo:Vec<u8>,buildings:Vec<u8>,park:Vec<u8>
     southroads:Vec<u8>,southcover:Vec<u8>,southblocks:Vec<u8>,roofs:Vec<u8>
     hall:Vec<u32>,lake:Vec<u32>
@@ -33,7 +33,11 @@ fn la_valid(map:LaSurvey)->bool {
     let finishes=map.roofs.len()==0 || la_roofs_valid(map.roofs)
     let regional=(map.basin.len()==0 && map.regional.len()==0) ||
         (la_basin_valid(map.basin) && la_regional_roads_valid(map.regional))
-    pair && regional && south && finishes && la_cover_valid(map.cover) && la_roads_valid(map.roads) && la_echo_roads_valid(map.echo) &&
+    let mass=(map.blocks.len()==0 && map.ring.len()==0) ||
+        (map.basin.len()==LA_BASIN_BYTES && la_basin_core_valid(map.blocks) && la_basin_ring_valid(map.ring))
+    let routes=map.freeway.len()==0 || (map.regional.len()==LA_REGIONAL_ROAD_BYTES &&
+        la_regional_traffic_valid(map.freeway))
+    pair && regional && mass && routes && south && finishes && la_cover_valid(map.cover) && la_roads_valid(map.roads) && la_echo_roads_valid(map.echo) &&
         la_building_valid(map.buildings) && la_park_building_valid(map.park)
 }
 
@@ -145,6 +149,11 @@ fn la_detail_visible(v:LaView)->bool {
         v.north>= -4750.0-distance && v.north<=4250.0+distance
 }
 
+fn la_district_mask(map:LaSurvey,v:LaView)->u32 {
+    if !la_detail_visible(v) {return 0}
+    if map.southroads.len()==LA_SOUTH_ROAD_BYTES {7} else {3}
+}
+
 fn la_backdrop(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64) {
     let light=la_sunlight(ms)
     let day=(light.level+128)/256
@@ -155,6 +164,12 @@ fn la_backdrop(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64) {
     let districts=la_detail_visible(v)
     if !districts && wide_map {
         let count=la_regional_roads(mut frame.base,map.regional,v,day,0)
+        // A tower can remain readable long after individual lanes and
+        // lights disappear. Both elevations share the same light sweep.
+        if v.zoom>=0.085 {
+            la_area_blocks(mut frame.base,mut frame.depth,map.buildings,map.park,map.southblocks,
+                map.roofs,map.blocks,map.ring,v,light)
+        }
         frame.pose=v
         frame.stamp=ms
         frame.light=light
@@ -164,15 +179,19 @@ fn la_backdrop(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64) {
     la_echo_park(mut frame.base,v,light,ms)
     la_grand_park(mut frame.base,v,light,ms)
     la_union_yard(mut frame.base,v,light,ms)
+    if map.southblocks.len()==LA_SOUTH_BUILDING_BYTES {la_live_plaza(mut frame.base,v,light,ms)}
     if wide_map {
-        let mask=if map.southroads.len()==LA_SOUTH_ROAD_BYTES {7u32} else {3}
+        let mask=la_district_mask(map,v)
         let count=la_regional_roads(mut frame.base,map.regional,v,day,mask)
     }
     let streets=la_roads(mut frame.base,map.roads,v,day)
     let more=la_echo_roads(mut frame.base,map.echo,v,day)
     let south=la_south_roads(mut frame.base,map.southroads,v,day)
-    la_district_roofs(mut frame.base,mut frame.depth,map.buildings,map.park,map.southblocks,
-        map.roofs,v,light)
+    la_area_blocks(mut frame.base,mut frame.depth,map.buildings,map.park,map.southblocks,
+        map.roofs,map.blocks,map.ring,v,light)
+    if map.southblocks.len()==LA_SOUTH_BUILDING_BYTES {
+        la_coliseum(mut frame.base,mut frame.depth,v,light,ms)
+    }
     la_grand_furnishings(mut frame.base,frame.depth,v,light,ms)
     la_wallpapers(mut frame.base,map.hall,map.lake,v,light)
     frame.pose=v
@@ -193,12 +212,18 @@ fn la_render(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64)->bool {
         la_backdrop(mut frame,map,v,ms)
     }
     for i in 0u64..frame.base.len() {frame.surface[i]=frame.base[i]}
+    let moving=la_regional_traffic(mut frame.surface,frame.depth,map.regional,map.freeway,
+        v,ms,(frame.light.level+128)/256,la_district_mask(map,v))
     if !la_detail_visible(v) {return convert(mut frame.pixels,frame.surface,mut frame.keys)>=0}
     la_civic_display(mut frame.surface,frame.depth,map.buildings,v,ms)
     la_grand_lights(mut frame.surface,frame.depth,v,frame.light,ms,map.hall.len()==LA_PICTURE)
     let cars=la_traffic(mut frame.surface,frame.depth,map.roads,v,ms,(frame.light.level+128)/256)
     la_echo_boats(mut frame.surface,frame.depth,v,frame.light,ms)
     la_angels_flight(mut frame.surface,frame.depth,v,frame.light,ms)
+    if map.southblocks.len()==LA_SOUTH_BUILDING_BYTES {
+        la_coliseum_life(mut frame.surface,frame.depth,v,frame.light,ms)
+        la_live_ice(mut frame.surface,frame.depth,v,frame.light,ms)
+    }
     la_union_station(mut frame.surface,frame.depth,v,frame.light,ms,map.hall.len()==LA_PICTURE)
     convert(mut frame.pixels,frame.surface,mut frame.keys)>=0
 }

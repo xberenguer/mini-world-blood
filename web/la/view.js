@@ -9,12 +9,16 @@ const places = {
   hall:[0,0,3300], park:[-206000,157000,4300], center:[-560700,203800,1100], bunker:[-700000,95000,3600],
   skyline:[-1057000,-265000,2350], bank:[-1057000,-172000,5200], wells:[-830000,-10000,6100],
   wilshire:[-1580000,-271000,5400], broadway:[-242000,-11000,11000], arena:[-2265000,-1166000,3800],
+  westside:[-3200000,-300000,3300],
   usc:[-3937000,-3430000,4100], bowl:[-4203000,-4353000,5200],
   flight:[-677355,-259460,16000], four:[-532000,992000,4000],
   freeway:[-532000,992000,12000], lake:[-1574000,2160000,4000],
   boats:[-1585000,2200000,15000], union:[651400,246600,5000]
 };
 const replays = {
+  games:[1793501280000,[-4207000,-4353000,7000]],
+  interchange:[1798513200000,[-17647000,-2258000,1700]],
+  holiday:[1798428735000,[-2136000,-1032000,20000]],
   trains:[1798606482000,[755000,242000,25000]],
   wideNight:[1798430436217,places.region],
   nyela:[1798790390000,places.park],
@@ -288,12 +292,18 @@ async function openViewer() {
   const files = [...document.querySelectorAll('script[data-size]')].map(t => {
     const size = Number(t.dataset.size), encoded = t.textContent.trim();
     t.remove();
+    if (t.dataset.archive) {
+      const {archive,codec,digest} = t.dataset;
+      if (!/^[0-9a-f]{64}$/.test(archive) || encoded) throw new Error('Invalid survey URL.');
+      const url = new URL('./'+archive+'.gz', location.href);
+      return {size,href:url.href,codec,digest};
+    }
     if (Uint8Array.fromBase64) return {size,bytes:Uint8Array.fromBase64(encoded).buffer};
     const raw = atob(encoded), bytes = new Uint8Array(raw.length);
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
     return {size,bytes:bytes.buffer};
   });
-  const transfer = files.map(f => f.bytes);
+  const transfer = files.filter(f => f.bytes).map(f => f.bytes);
   const message = {kind:'start',files};
   if (!replay && canvas.transferControlToOffscreen && typeof OffscreenCanvas !== 'undefined') {
     message.canvas = canvas.transferControlToOffscreen();

@@ -6,7 +6,7 @@ The regional index covers UTM 11N easting 320000–448000 and northing 3712000�
 
 Read at most `LA_REGIONAL_ROAD_BYTES` for `la-regional-roads.bin`. Keep the bytes only if `la_regional_roads_valid(data)` succeeds. The pinned file is 5,319,704 bytes, CRC32C `fbb8594e`, SHA-256 `1737d176752c3f37b7a3ea4947d5d44d993255d6c5e6f4fb016a769f2ede11b7`. Absence leaves the independent detailed scene available.
 
-Call `la_regional_roads(mut view,data,v,day,active)` once when refreshing cached ground. Draw it after broad land cover and before the detailed roads, buildings, moving traffic and final 5×7 pass. Use the common City Hall `LaView`, working field of 1280 × 832 RGB samples, and light level 0–256. The return value counts submitted segments after camera and tier selection.
+Call `la_regional_roads(mut view,data,v,day,active)` once when refreshing cached ground. Draw it after broad land cover and before the detailed roads, buildings, moving traffic and final 5×7 pass. Use the common City Hall `LaView`, working field of 1280 × 832 RGB samples, and light level 0–256. The return value counts submitted segments after camera and tier selection. [Regional freeway traffic](LA_REGIONAL_TRAFFIC.md) is an optional moving layer that references this exact edition.
 
 Pass `active=0` at overview scales. When detail is painted, sum the flags for the active road districts and invalidate the cache on any change.
 
@@ -67,3 +67,11 @@ Three fresh macOS release builds produced identical bytes for all nine printable
 | 6 | −1,375, −250 | 0.36 | Day | 4,597 | 133,951 | 3.31 |
 | 7 | −22,650, −3,900 | 1.0 | Day | 1,529 | 233,919 | 2.35 |
 | 8 | −1,375, −250 | 0.36 | Day | 10,000 | 281,369 | 5.02 |
+
+## Night lighting at street scale
+
+Between zoom 0.24 and 0.80 the amber overview fades to dark pavement with separate lamp cores and reflected pools. Daylight and the wider overviews retain the earlier colors. The road pass caches the effect and uses the same LED and sodium palette as the [detailed LA districts](LA_ROADS.md). Each light stays within regional pavement and outside the active detailed areas.
+
+Regional fixture positions and colors are illustrative. The [City of Los Angeles street lighting guidelines](https://ladot.lacity.org/sites/default/files/2022-08/bsl-street-lighhting-design-standards-and-guidelines.pdf#page=7) distinguish local streets, collectors and major roads. In the three detailed districts, the typical nearest same-side separation in the selected city records was about 27–29 m for primary and secondary roads and 50 m for residential and unclassified streets. The comparison used the closest road axis and a 4 m lateral tolerance. The model uses spacings of 28–50 m along a staggered UTM grid, alternates shoulders and dims sparse tiles by local street count. Freeway and ramp lighting uses a modeled 42 m interval. These values cannot identify individual poles, measured illumination or outages.
+
+Run the [freeway replay](LA_REGIONAL_TRAFFIC.md) to see the transition in the night views at zoom 0.36 and 1.0. All nine overview and daylight reference frames and the eight wide or daylight traffic frames matched the preceding renderer byte for byte.

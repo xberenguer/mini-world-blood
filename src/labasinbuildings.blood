@@ -1,0 +1,297 @@
+namespace projector
+
+// LAH1. Use the same depth and solar sweeps as the three finer LAB1
+// surveys. Each building belongs to a single tile, including overhangs.
+const LA_BASIN_BUILDING_BYTES:u64=65594942
+const LA_BASIN_RING_BYTES:u64=23873988
+
+priv fn lah_header(d:[u8])->bool {
+    if d.len()!=LA_BASIN_BUILDING_BYTES && d.len()!=LA_BASIN_RING_BYTES {return false}
+    let words=if d.len()==LA_BASIN_BUILDING_BYTES {
+        [0x3148414cu32,LA_BASIN_BUILDING_BYTES.to_u32(),32611,LA_ORIGIN_E.to_u32(),LA_ORIGIN_N.to_u32(),
+            352000,3744000,416000,3792000,250,256,192,2,2026778,33593,1]
+    } else {
+        [0x3148414cu32,LA_BASIN_RING_BYTES.to_u32(),32611,LA_ORIGIN_E.to_u32(),LA_ORIGIN_N.to_u32(),
+            320000,3712000,448000,3808000,250,512,384,2,614774,16530,0]
+    }
+    for i in 0u64..words.len() {
+        if std.bytes.load_u32_le(d,i*4)!=words[i] {return false}
+    }
+    true
+}
+
+fn la_basin_core_valid(data:[u8])->bool {
+    data.len()==LA_BASIN_BUILDING_BYTES && la_basin_buildings_valid(data)
+}
+
+fn la_basin_ring_valid(data:[u8])->bool {
+    data.len()==LA_BASIN_RING_BYTES && la_basin_buildings_valid(data)
+}
+
+// Check record boundaries once when loading. Keep the smaller and
+// larger directories independent and the central hole in the ring empty.
+fn la_basin_buildings_valid(data:[u8])->bool {
+    if !lah_header(data) {return false}
+    let ring=data.len()==LA_BASIN_RING_BYTES
+    let crc=if ring {0x18db5b3eu32} else {0x9e8a200c}
+    if std.hash.crc32c(data)!=crc {return false}
+    let columns=lab_word(data,40)
+    let tiles=columns*lab_word(data,44)
+    let cursor=64+tiles*16
+    let active=0u64
+    let total=0u64
+    for i in 0u64..tiles {
+        let p=64+i*16
+        let count=lab_pair(data,p+4)
+        if lab_word(data,p)!=cursor || count>256 {return false}
+        if count==0 {
+            if lab_pair(data,p+6)!=0 || lab_word(data,p+8)!=0 || lab_word(data,p+12)!=0 {return false}
+            continue
+        }
+        if ring && i%columns>=128 && i%columns<384 && i/columns>=128 && i/columns<320 {return false}
+        if lah_local(data,p+8)< -500.0 || lah_local(data,p+10)< -500.0 ||
+                lah_local(data,p+12)>750.0 || lah_local(data,p+14)>750.0 {return false}
+        total+=count
+        active+=1
+        let peak=0u64
+        let previous=255u64
+        for j in 0u64..count {
+            if cursor+10>data.len() {return false}
+            let span=data[cursor].to_u64()
+            let vertices=data[cursor+1].to_u64()
+            let bits=lab_pair(data,cursor+2)
+            let height=bits&4095
+            if span==0 || span>previous || bits&12288!=0 || height>4000 ||
+                    (height!=0 && height<20) || ((height==0 || bits&16384!=0) &&
+                    lab_pair(data,cursor+8)==0) {return false}
+            previous=span
+            peak=std.num.max(peak,height)
+            cursor+=10
+            if vertices==0 {
+                if cursor+2>data.len() {return false}
+                let rings=lab_pair(data,cursor)
+                cursor+=2
+                if rings==0 || rings>LAB_LIMIT/3 || cursor+2*rings>data.len() {return false}
+                for r in 0u64..rings {
+                    let corners=lab_pair(data,cursor)
+                    if corners<3 {return false}
+                    vertices+=corners
+                    cursor+=2
+                }
+            }
+            if vertices<3 || vertices>LAB_LIMIT {return false}
+            cursor+=vertices*(if bits&32768==0 {2u64} else {4})
+        }
+        if peak!=lab_pair(data,p+6) {return false}
+    }
+    cursor==data.len() && total==lab_word(data,52) && active==lab_word(data,56)
+}
+// LAH1 uses half-metre coordinates from the southwest corner of each
+// tile. The same extrusion and shadow kernels draw LAB1 and LAH1.
+@inline
+priv fn lah_local(data:[u8],at:u64)->f64 {
+    lab_q4(data,at)*8.0
+}
+
+@inline
+priv fn lah_rgb(word:u64)->u32 {
+    let r=(word>>11).to_u32()
+    let g=((word>>5)&63).to_u32()
+    let b=(word&31).to_u32()
+    ((r*255/31)<<16)|((g*255/63)<<8)|(b*255/31)
+}
+
+priv fn lah_surface(h:u64,bits:u64,color:u64,e:f64,n:f64,v:LaView,l:BasinLight)->LabBody {
+    let seed=grain(std.f64.round(e*2.0).to_i32(),std.f64.round(n*2.0).to_i32())
+    let k=(seed%8).to_u64()
+    let tiles=[0xb0a49au32,0xd3cbbf,0xa08b79,0xc5b9ae,0xb57e60,0x928780,0xada7a4,0xd1cbbe]
+    let panel=[0xbdb2a2u32,0xc8b9a4,0xb89b86,0x9d999a,0xbaa282,0x998984,0xcfbfa6,0xada094]
+    let lights=[0x4b4750u32,0x343d4b,0x484148,0x45404a,0x3e3a48,0x4b4447,0x474959,0x3e3946]
+    let roof=tint(tiles[k],(seed/8)%21-10)
+    if color!=0 {
+        let weight=if bits&16384!=0 {133u32} else {208}
+        roof=twilight(lah_rgb(color),roof,weight)
+    }
+    let scale=0.02725*v.zoom
+    let finish=la_finish_for(false,0,seed,h,false)
+    let wall=if finish.style!=0 {finish.wall} else {panel[(seed/64%8).to_u64()]}
+    let dark=lights[k]
+    let glass=if finish.style!=0 {finish.glass} else if h>=380 {0x45708bu32} else {0x506578}
+    LabBody{rise:h.to_f64()*scale,foot:0.0,scale:scale,top:(h+1).to_u16(),seed:seed,civic:false,
+        finish:finish,wall:wall,night:dark,glass:glass,roof:sun_pixel(roof,tint(dark, -15),l.sky),
+        rim:sun_pixel(tint(roof,18),tint(dark, -5),l.sky)}
+}
+
+@inline
+priv fn lah_visible(v:LaView,e0:f64,n0:f64,e1:f64,n1:f64,shift:MapPin)->bool {
+    la_xy(v,e0,n1,0.0).x+std.f64.min(shift.x,0.0)<1280.0 &&
+        la_xy(v,e1,n0,0.0).x+std.f64.max(shift.x,0.0)>=0.0 &&
+        la_xy(v,e1,n1,0.0).y+std.f64.min(shift.y,0.0)<832.0 &&
+        la_xy(v,e0,n0,0.0).y+std.f64.max(shift.y,0.0)>=0.0
+}
+
+@inline
+priv fn lah_vertex(data:[u8],at:u64,stride:u64,v:LaView,e:f64,n:f64)->MapPin {
+    if stride==2 {return la_xy(v,e+data[at].to_f64()*0.5,n+data[at+1].to_f64()*0.5,0.0)}
+    la_xy(v,e+lab_pair(data,at).to_f64()*0.5,n+lab_pair(data,at+2).to_f64()*0.5,0.0)
+}
+
+@inline
+priv fn lah_shift(scale:f64,shift:MapPin)->MapPin {
+    MapPin{x:scale*shift.x,y:scale*shift.y}
+}
+
+priv fn lah_tile(mut scan:LabScan,mut ground:[u32],mut depth:[u16],data:[u8],p:u64,
+        origin:MapPin,cutoff:u64,unit:MapPin,v:LaView,l:BasinLight,shadow:bool) {
+    let count=lab_pair(data,p+4)
+    if count==0 {return}
+    let peak=lab_pair(data,p+6).to_f64()*0.1
+    if !lah_visible(v,origin.x+lah_local(data,p+8),origin.y+lah_local(data,p+10),
+            origin.x+lah_local(data,p+12),origin.y+lah_local(data,p+14),lah_shift(peak,unit)) {return}
+    let next=lab_word(data,p)
+    for j in 0u64..count {
+        let at=next
+        if at+10>data.len() {return}
+        let span=data[at].to_u64()
+        if span<cutoff {return}
+        let simple=data[at+1].to_u64()
+        let flags=lab_pair(data,at+2)
+        let height=flags&4095
+        let stride=if flags&32768!=0 {4u64} else {2}
+        let rings=1u64
+        let vertices=simple
+        let cursor=at+10
+        if simple==0 {
+            if cursor+2>data.len() {return}
+            rings=lab_pair(data,cursor)
+            cursor+=2+2*rings
+            if cursor>data.len() || rings==0 || rings>LAB_LIMIT/3 {return}
+            for r in 0u64..rings {vertices+=lab_pair(data,at+12+2*r)}
+        }
+        next=cursor+vertices*stride
+        if next>data.len() || vertices<3 || vertices>LAB_LIMIT {return}
+        if shadow && height==0 {continue}
+        let east=origin.x+lah_local(data,at+4)
+        let north=origin.y+lah_local(data,at+6)
+        let delta=lah_shift(height.to_f64()*0.1,unit)
+        if span<255 {
+            let side=span.to_f64()
+            if !lah_visible(v,east,north,east+side,north+side,delta) {continue}
+        }
+        for ring in 0u64..rings {
+            let corners=if simple==0 {lab_pair(data,at+12+2*ring)} else {simple}
+            if corners<3 {return}
+            let a=lah_vertex(data,cursor+stride*(corners-1),stride,v,east,north)
+            for vertex in 0u64..corners {
+                let b=lah_vertex(data,cursor,stride,v,east,north)
+                if shadow {lab_cast(mut depth,a,b,delta)}
+                else {lab_edge(mut scan,a,b,v.zoom)}
+                a=b
+                cursor+=stride
+            }
+        }
+        if !shadow && scan.count!=0 {
+            let material=lah_surface(height,flags,lab_pair(data,at+8),east,north,v,l)
+            lab_fill(mut scan,mut ground,mut depth,material,l,false)
+        }
+    }
+}
+
+@inline
+priv fn lah_bound(meters:f64,count:u64)->u64 {
+    std.f64.floor(std.f64.clamp(meters/250.0,0.0,count.to_f64())).to_u64()
+}
+
+priv fn lah_pass(mut ground:[u32],mut depth:[u16],data:[u8],v:LaView,l:BasinLight,shadow:bool) {
+    if depth.len()!=1280*832 || (!shadow && ground.len()!=depth.len()) ||
+            !lab_finite(v,l) || v.zoom<0.012 || !lah_header(data) {return}
+    let west=lab_word(data,20).to_f64()-LA_ORIGIN_E.to_f64()
+    let low=lab_word(data,24).to_f64()-LA_ORIGIN_N.to_f64()
+    let columns=lab_word(data,40)
+    let rows=lab_word(data,44)
+    let direction=if shadow {l.shift} else {MapPin{x:0.0,y: -0.2725}}
+    let unit=lah_shift(v.zoom,direction)
+    let dx=unit.x*400.0
+    let dy=unit.y*400.0
+    // Invert the screen rectangle including all possible off-screen
+    // casters, tower tops and measured overhangs into another tile.
+    let left= -std.f64.max(0.0,dx)
+    let right=1280.0-std.f64.min(0.0,dx)
+    let top= -std.f64.max(0.0,dy)
+    let bottom=832.0-std.f64.min(0.0,dy)
+    let margin=500.0
+    let x0=lah_bound(la_ground(v,left,bottom).x-west-margin,columns)
+    let x1=lah_bound(la_ground(v,right,top).x-west+margin+250.0,columns)
+    let y0=lah_bound(la_ground(v,right,bottom).y-low-margin,rows)
+    let y1=lah_bound(la_ground(v,left,top).y-low+margin+250.0,rows)
+    if x0>=x1 || y0>=y1 {return}
+    let cutoff=std.f64.min(255.0,std.f64.ceil(3.2/v.zoom)).to_u64()
+    let scan=lab_scan()
+    for y in y0..y1 {
+        let n=low+y.to_f64()*250.0
+        for x in x0..x1 {
+            let origin=MapPin{x:west+x.to_f64()*250.0,y:n}
+            lah_tile(mut scan,mut ground,mut depth,data,64+16*(y*columns+x),
+                origin,cutoff,unit,v,l,shadow)
+        }
+    }
+}
+
+fn la_basin_building_shadows(mut depth:[u16],data:[u8],v:LaView,l:BasinLight) {
+    if l.strength<=0 || (l.shift.x==0.0 && l.shift.y==0.0) {return}
+    let unused=[0u32;1]
+    lah_pass(mut unused,mut depth,data,v,l,true)
+}
+
+fn la_basin_buildings(mut ground:[u32],mut depth:[u16],data:[u8],v:LaView,l:BasinLight) {
+    lah_pass(mut ground,mut depth,data,v,l,false)
+}
+
+test "LA basin blocks reject absent or partial layers and preserve earlier depth" {
+    let bad=[76u8,65,72,49,0,0,0,0]
+    assert !la_basin_core_valid(bad) && !la_basin_ring_valid(bad)
+    assert !la_basin_buildings_valid([])
+    let sky=BasinLight{strength:98,shift:MapPin{x: -0.38,y: -0.14}}
+    let depth=Vec.filled(1280*832,12u16)
+    let grid=Vec.filled(1280*832,0x816246u32)
+    la_basin_building_shadows(mut depth,bad,LaView{},sky)
+    la_basin_buildings(mut grid,mut depth,bad,LaView{},sky)
+    assert depth[0]==12 && grid[0]==0x816246
+}
+
+test "LA basin flat observations have no invented wall or cast and preserve roof depth" {
+    // A complete 10 m square in half metres around the origin, one tile.
+    let data=[16u8,0,0,0,1,0,0,0,246,255,246,255,10,0,10,0,
+        10,4,0,0,246,255,246,255,255,255,0,0,0,20,20,20,20,0]
+    assert lah_local(data,8)== -5.0 && lah_local(data,14)==5.0 && lah_rgb(65535)==0xffffff
+    let unit=MapPin{x:0.0,y: -0.2725}
+    let depth=Vec.filled(1280*832,0u16)
+    let grid=Vec.filled(1280*832,0x816246u32)
+    let scan=lab_scan()
+    let center=416u64*1280+640
+    let sky=BasinLight{strength:98,shift:MapPin{x:1.0,y:0.0}}
+    lah_tile(mut scan,mut grid,mut depth,data,0,MapPin{},1,sky.shift,LaView{},sky,true)
+    for cell in depth {assert cell==0}
+    lah_tile(mut scan,mut grid,mut depth,data,0,MapPin{},11,unit,LaView{},sky,false)
+    assert depth[center]==0
+    lah_tile(mut scan,mut grid,mut depth,data,0,MapPin{},10,unit,LaView{},sky,false)
+    assert depth[center]==1 && depth[center+4*1280]==0
+    data[6]=100
+    data[18]=100
+    depth[center-2*1280]=250
+    lah_tile(mut scan,mut grid,mut depth,data,0,MapPin{},1,unit,LaView{},sky,false)
+    assert depth[center]>1 && depth[center]<101 && depth[center-2*1280]==250 && depth[center-3*1280]==101
+    lah_tile(mut scan,mut grid,mut depth,data,0,MapPin{},1,sky.shift,LaView{},sky,true)
+    assert depth[center+8]==65535 && depth[center-8]==0
+}
+
+test "LA basin overhang and projected roof culling include off-screen casters" {
+    let v=LaView{}
+    let spot=la_ground(v, -60.0,416.0)
+    assert !lah_visible(v,spot.x,spot.y,spot.x+10.0,spot.y+10.0,MapPin{})
+    assert lah_visible(v,spot.x,spot.y,spot.x+10.0,spot.y+10.0,MapPin{x:80.0,y:0.0})
+    let low=la_ground(v,640.0,845.0)
+    assert !lah_visible(v,low.x,low.y,low.x+10.0,low.y+10.0,MapPin{})
+    assert lah_visible(v,low.x,low.y,low.x+10.0,low.y+10.0,MapPin{x:0.0,y: -20.0})
+    assert lah_bound( -0.01,256)==0 && lah_bound(250.0,256)==1 && lah_bound(1e8,256)==256
+}

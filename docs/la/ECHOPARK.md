@@ -1,5 +1,9 @@
 # Swans at Echo Park Lake
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1585000,2200000,15000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-swans.webp"><img src="../gallery/la-swans.gif" alt="Boats and fountain spray near the east bank of Echo Park Lake" width="100%"></picture></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 Watch the little V-shaped wakes leave the boathouse on the east bank. The tall spray marks the middle of the lake. By the northwest path, summer flowers fill the narrow inlet. At night the boats trail reflections across the water.
 
 The wide camera is `(-1574, 2160, 4)` in metres east and north of City Hall with zoom last. The integrated viewer takes UTC milliseconds, offsets in millimetres and zoom in thousandths. The first line shows the whole park. The next three move to the pier and the last one visits the lotus bed.
