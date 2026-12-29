@@ -26,6 +26,34 @@ The clip advances from 3 PM to 8 AM in 15-minute steps. The link opens the scene
 
 The lighting follows the Las Vegas clock and solar direction. Clouds soften the shadows. A roof casts no solar shadow at night. Window activity follows a simulated schedule, independent of real residents.
 
+## A line of ducklings at Aliante
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1781397720000,-10144,-7194"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-aliante.webp?v=28a1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-aliante.gif?v=28a1" alt="A gold line of ducks and two faint blue ripples cross the larger pool in the center of a green North Las Vegas park." width="690"></picture></a>
+
+[Watch the crossing](https://xberenguer.github.io/mini-world-blood/#view=1781397720000,-10144,-7194) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-aliante-view.webp?v=28a1) · 9× speed · June 13, 2026 · 5:42 PM PDT
+
+From **Mountains & Lake Mead → Highlands Gardens Park**, move the camera up about three quarters of a screen and slightly left. Find the dark pond in the middle of the frame. A duck leaves the left bank, then five ducklings follow the bend. At this scale they merge into a tiny moving line. Compare [a lone adult in December](https://xberenguer.github.io/mini-world-blood/#view=1798390974000,-10144,-7194) and [the quiet pond in June](https://xberenguer.github.io/mini-world-blood/#view=1781397846000,-10144,-7194).
+
+[North Las Vegas](https://www.cityofnorthlasvegas.com/Home/Components/FacilityDirectory/FacilityDirectory/73/777) lists the artificial lake and waterfall at Aliante Nature Discovery Park. [Vegas Family Guide](https://vegasfamilyevents.com/aliante-nature-discovery-park-dinosaur-park/) reports ducks there. The [Nevada Department of Wildlife](https://www.ndow.org/blog/living-with-waterfowl/) describes year-round waterfowl and spring nesting. The birds here are simulated.
+
+<details>
+<summary>How the ducks cross the water</summary>
+
+The [model](../src/valleyaliante.blood) draws one adult or a pair throughout the year. From April 15 through June 30, some crossings instead have three to five young behind one adult. A 12-minute window can have one crossing or none. The model favors cooler hours in May through September and fades the birds in rain or storms. It shows them only in daylight after 6 AM.
+
+The birds travel about 38 meters in 90 seconds. Each follows the turn 7.1 seconds after the one ahead. [Research on formation swimming](https://doi.org/10.1017/jfm.2021.820) informed the single file and speed. The dates, counts, route and spacing are illustrative. No local nesting dates or counts were available in the sources checked December 28, 2026.
+
+The route stays inside the larger pool of [Aliante Park Pond](https://www.openstreetmap.org/way/545580051) in the December 26 map, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0. Recheck the route after a shoreline change. On a [prepared map](VALLEYWORK.md#download-prepared-data), capture the crossing or its 54-second mark.
+
+```sh
+./projector --mountain-sequence 1781397720000 -10144 -7194 141 900 1165 755 230 154
+./projector --mountain-proof 1781397774000 -10144 -7194
+```
+
+The [tests](../src/valleyaliantetests.blood) cover the full year, both directions, all turns and the edges of the water. In a Mac replay, the birds and wakes changed seven cells at 54 seconds. At 126 seconds the full frame matched the earlier build. Changing any one of the 128 water samples in a test copy suppressed the crossing.
+
+</details>
+
 ## East along Warm Springs
 
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,15104,-4416"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-warm-springs.webp?v=28n1" alt="An older Henderson street grid meets curving subdivisions above a green park." width="840"></a>

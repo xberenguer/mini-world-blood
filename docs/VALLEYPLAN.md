@@ -46,7 +46,7 @@ A wagon passes the lights at [Gilcrease Orchard](GILCREASE.md). At [the same spo
 
 [Start at three in the afternoon](https://xberenguer.github.io/mini-world-blood/#view=1798412400000,-9984,-5952) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-highlands-clock-view.webp?v=28n1) · 15 minutes per frame · Dec 27, 2026 · 3:00 PM PST
 
-Follow [four new neighborhood views](OUTERHOMES.md). Compare the last light on the roofs with the same blocks at 2 AM. The camera stays still while the clock advances.
+Follow [four new neighborhood views](OUTERHOMES.md). Compare the last light on the roofs with the same blocks at 2 AM. The camera stays still while the clock advances. On a June afternoon, follow [a line of ducklings across Aliante Park Pond](OUTERHOMES.md#a-line-of-ducklings-at-aliante).
 
 ## At the Speedway
 
