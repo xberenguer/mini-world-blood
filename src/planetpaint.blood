@@ -352,6 +352,32 @@ fn atlas_project(mut out:[u32],src:[u32],mut keys:[u64],displaced:bool)->i32 {
     n
 }
 
+// The road overlay and curved projection own the basin scratch space
+// outside the LA interior. Inside it, rotate buffers before painting
+// the new surface. The previous composite needs no extra copy.
+fn atlas_rotate(mut a:AtlasSession,interior:bool,dirty:bool)->bool {
+    let compare=a.local_surface && interior && !dirty &&
+        a.basin.len()==1280*832 && a.scene.surface.len()==1280*832
+    // A deferred arrival must not leave a stale comparison available.
+    a.local_surface=false
+    if compare {
+        let previous=move a.scene.surface
+        a.scene.surface=move a.basin
+        a.basin=move previous
+    }
+    compare
+}
+
+fn atlas_surface(mut a:AtlasSession,interior:bool,displaced:bool,compare:bool)->i32 {
+    a.local_surface=interior
+    if compare {
+        let rows=projection_changes(mut a.basin,a.scene.surface,false)
+        let tiles=0u64
+        return project_groups(mut a.scene.pixels,a.scene.surface,mut a.scene.keys,mut tiles,rows)
+    }
+    atlas_project(mut a.scene.pixels,a.scene.surface,mut a.scene.keys,displaced)
+}
+
 fn atlas_frame(mut a:AtlasSession,map:LaSurvey,orders:std.sync.Channel<LaOrder>,edges:std.sync.Channel<LaOrder>,
         results:std.sync.Channel<LaSheet>,streets:LaStreetPool,threaded:bool,parallel:bool,ms:i64,phase:i64,wall:i64,w:PlanetWindow,valley:[u32],traffic:[u8],sky:Conditions)->bool needs {std.tasks.Tasks} {
     let displaced=a.input.dirty
@@ -423,6 +449,8 @@ fn atlas_frame(mut a:AtlasSession,map:LaSurvey,orders:std.sync.Channel<LaOrder>,
             a.road_plan,ms,phase,traffic,sky)
         if moving {atlas_drive_occlude(mut a.basin,a.base,a.road_scene)}
     }
+    let interior=core && wide && view.alt<=PLANET_LEVEL && !moving
+    let compare=atlas_rotate(mut a,interior,dirty)
     let painted=false
     if local {
         if threaded && wide {
@@ -442,5 +470,5 @@ fn atlas_frame(mut a:AtlasSession,map:LaSurvey,orders:std.sync.Channel<LaOrder>,
         return atlas_project(mut a.scene.pixels,a.base,mut a.scene.keys,displaced)>=0
     } else if moving {planet_overlay(mut a.scene.surface,a.basin,valley,w,view.alt,a.road_sheet)}
     else {planet_overlay(mut a.scene.surface,a.base,valley,w,view.alt,a.road_sheet)}
-    atlas_project(mut a.scene.pixels,a.scene.surface,mut a.scene.keys,displaced)>=0
+    atlas_surface(mut a,interior && painted,displaced,compare && painted)>=0
 }

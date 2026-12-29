@@ -44,6 +44,22 @@ Use the [project rules](../AGENTS.md), [Vegas guide](../README.md), [development
 4. Aim for **60 presented frames/s during input** (16.67 ms). Report cold first image, CPU work and actual presentation gaps separately, median, p95, p99, worst gap, dropped frames, idle CPU, peak resident memory and cache growth. Keep work bounded by visible area. Compare identical hardware and camera traces. Compare cached and invalidated background refresh, upload, presentation and resize independently. At rest separate traffic cadence from the 10 s LA backdrop clock. A faster redraw that changes brightness, projection or motion fails.
 5. Record arrival, simulation, drawing and recognizable movement separately. At the final glyph grid compare successive frames at normal speed and a quiet control. Use an isolated layer comparison to localize failures. A changed sample can be hidden by a roof or quantized away. Include the 1× result even when a higher diagnostic zoom looks good.
 
+### Reusing stationary frames
+
+Vegas and LA compare the completed scene in groups of eight ASCII cells.
+[Vegas](../src/projectioncache.blood) updates its saved image in place.
+[LA](../src/planetpaint.blood) exchanges the completed image and its spare
+basin buffer only in a fully covered flat view. Every vehicle, reflection
+and shadow still runs on the same clock. A camera move, time refresh, city
+edge, curved Earth view or interrupted arrival needs a full conversion
+before another comparison. Leave scratch storage to the road or globe
+while those layers are using it.
+
+For each region compare a fresh projection with the retained path. The
+[LA regression](../src/atlasprojectiontests.blood) checks every pixel,
+glyph key and update mask after edits and reversals, including the clipped
+top and bottom rows. Measure settled CPU separately from motion and upload.
+
 ## Terrain and buildings
 
 Use [map registration](../MAP.md), [the terrain recipe](TERRAIN-BUILD.md), [regional plan](VALLEYPLAN.md), [map editions](VALLEYWORK.md), [site registration](VALLEYSITES.md) and [LA validation](../src/lacity.blood). Retain the original source date, precision, bounds, confidence, checksum and license for each layer. Prefer measurements and fitted classes. Never paste imagery into a modeled surface.
