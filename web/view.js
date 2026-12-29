@@ -96,10 +96,12 @@ const stormViews = {
 function describeHistory(data) {
   if (!archiveNote || loadingArchive) return;
   const flags = data.history || 0;
-  if (city.dataset.weather===String(flags) && city.dataset.station===String(data.station)) return;
+  const site = String(data.station ?? '');
+  if (city.dataset.weather===String(flags) && city.dataset.station===site) return;
   city.dataset.weather = String(flags);
-  city.dataset.station = String(data.station);
+  city.dataset.station = site;
   if (flags < 1) {
+    clock.title = 'Las Vegas local time';
     archiveNote.hidden = !flags;
     if (flags) archiveNote.textContent = flags === -1 ? 'Replay data unavailable. Showing simulated weather.' :
       'No observations for this time and place. Showing simulated weather.';

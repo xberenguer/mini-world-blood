@@ -1,5 +1,6 @@
 """Exercise the small offline archive boundary without network or artwork."""
 from hashlib import sha256
+from gzip import compress
 from pathlib import Path
 import struct
 import sys
@@ -9,6 +10,7 @@ from unittest.mock import patch
 from zipfile import ZipFile, ZipInfo
 
 import observations as obs
+import vegas_observations as vegas
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools/weather"))
@@ -151,6 +153,71 @@ class Archive(unittest.TestCase):
                         a+b"MWX1"+b"\1"+b[5:]):
                 with self.assertRaises(ValueError):
                     stage.comparison(raw)
+
+
+class SharedReports(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.site = Path(tmp.name)
+        self.la = self.site / "la"
+        self.la.mkdir()
+        self.target = self.site / "index.html"
+        self.page = '<html lang="en"><select id="weather-views"></select>'
+        self.target.write_text(self.page)
+        self.data = (b"tiny,archive", b"radar")
+        rules = patch.multiple(vegas, REPORTS=pin("stations.csv", self.data[0]),
+                               FIELD=pin("field.bin", self.data[1]))
+        rules.start()
+        self.addCleanup(rules.stop)
+        self.layers = [self.record(raw, raw) for raw in self.data]
+        (self.la / "index.html").write_text("".join(self.layers))
+
+    def record(self, raw, packed):
+        data = compress(packed, mtime=0)
+        key = sha256(data).hexdigest()
+        (self.la / (key + ".gz")).write_bytes(data)
+        return (f'<i data-size="{len(raw)}" data-archive="{key}" '
+                f'data-codec="raw" data-digest="{sha256(raw).hexdigest()}"></i>')
+
+    def test_shares_verified_layers_in_station_then_field_order(self):
+        vegas.stage(self.site)
+        keys = [sha256(compress(data, mtime=0)).hexdigest() for data in self.data]
+        self.assertIn('data-observations="' + ':'.join(keys) + '"', self.target.read_text())
+        self.assertEqual(len(list(self.site.rglob("*.gz"))), 2)
+        with self.assertRaises(ValueError):
+            vegas.stage(self.site)
+
+    def test_refuses_missing_duplicate_or_mismatched_fields_without_patching_site(self):
+        a, b = self.layers
+        for text in (a, a+b+b, a+b.replace('"raw"', '"delta"'), a+self.record(b"radar", b"xxxxx"),
+                     a+self.record(b"radar", b"radar!"), b+self.record(b"tiny,archive", b"tiny")):
+            with self.subTest(text=text):
+                (self.la / "index.html").write_text(text)
+                with self.assertRaises(ValueError):
+                    vegas.stage(self.site)
+                self.assertEqual(self.target.read_text(), self.page)
+
+    def test_rejects_bad_wire_hash_and_link(self):
+        src = next(self.la.glob("*.gz"))
+        external = self.site / "backup"
+        src.rename(external)
+        src.write_bytes(b"incorrect")
+        with self.assertRaises(ValueError):
+            vegas.stage(self.site)
+        src.unlink()
+        src.symlink_to(external)
+        with self.assertRaises(ValueError):
+            vegas.stage(self.site)
+        self.assertEqual(self.target.read_text(), self.page)
+
+    def test_page_cannot_be_a_link(self):
+        outside = self.site / "original"
+        self.target.rename(outside)
+        self.target.symlink_to(outside)
+        with self.assertRaises(ValueError):
+            vegas.stage(self.site)
+        self.assertEqual(outside.read_text(), self.page)
 
 
 if __name__ == "__main__":

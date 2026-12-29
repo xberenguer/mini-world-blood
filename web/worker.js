@@ -1087,7 +1087,7 @@ function draw() {
 async function editionBytes(file, length, expected, signal) {
   const response = await fetch('./' + file, { signal, mode: 'same-origin', redirect: 'error' });
   if (!response.ok || !response.body) throw new Error('Missing city layer');
-  return decodeEdition(response, file, length, expected);
+  return decodeEdition(response, file, length, expected, signal);
 }
 
 async function decodeEdition(response, file, length, expected, signal) {
