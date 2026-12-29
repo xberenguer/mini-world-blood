@@ -1,0 +1,125 @@
+namespace projector
+
+test "Buena Park clears the shortened Sunday and both full storm closures" {
+    for (start,stop) in [(1706983200000i64,1707026400000i64),(1707069600000,1707094800000),
+            (1707332400000,1707357600000),(1707418800000,1707444000000),
+            (1707501600000,1707537600000),(1707588000000,1707631200000),
+            (1707674400000,1707714000000),(1707760800000,1707800400000),(1707850800000,1707876000000)] {
+        assert buena_day(start-1).age<0 && buena_day(start).age==0
+        let end=buena_day(stop-1)
+        assert end.remaining==1 && buena_day(stop).age<0
+        assert buena_depart(end,85000,120000,61200)<0
+        assert buena_depart(end,95000,180000,128000)<0
+    }
+    let rain=la_date(1707170160000)
+    assert rain.day==5 && rain.hour==13 && rain.minute==56 && rain.offset== -480
+    for ms in [1706896800000i64,1707170160000,1707256560000,1707940800000,1739397360000] {
+        assert buena_day(ms).age<0
+    }
+    let day=buena_day(1707774960000)
+    assert buena_depart(day,85000,120000,61200)==35000
+    assert buena_depart(day,25000,120000,61200)== -1
+    assert buena_depart(day,95000,180000,128000)==25000
+}
+
+test "Buena Park lift, high hold, fall, rebound and return meet continuously" {
+    assert buena_drop( -1)==1.85 && buena_drop(61200)==1.85
+    for (start,h) in [(34000i32,76.81f64),(39000,76.81),(43900,6.15),(48000,51.2),
+            (52000,5.9),(54400,17.0),(56750,5.1),(58100,8.4)] {
+        assert std.f64.abs(buena_drop(start)-h)<0.00001
+    }
+    assert buena_lift( -1)==2.82 && buena_lift(128000)==2.82
+    assert std.f64.abs(buena_lift(52000)-54.86)<0.001 && buena_lift(76000)==buena_lift(52000)
+    let fast=0.0f64
+    let prev=0.0f64
+    for i in 1i32..=6400 {
+        let ms=20*i
+        let speed=50.0*(buena_drop(ms)-buena_drop(ms-20))
+        let lift=50.0*(buena_lift(ms)-buena_lift(ms-20))
+        assert std.f64.abs(lift)<1.08 && std.f64.abs(speed-prev)<0.38
+        fast=std.f64.max(fast,std.f64.abs(speed))
+        prev=speed
+    }
+    assert fast>26.6 && fast<26.7
+}
+
+test "Buena Park hides ordinary strokes behind all buildings and lifts only over the rear roof" {
+    let v=LaView{east:22136.0,north: -23274.0,zoom:4.2}
+    let p=buena_poles(v)[1]
+    let a=buena_pt(p,v.zoom,0.0,40.0)
+    let b=buena_pt(p,v.zoom,0.0,70.0)
+    let k=std.f64.round(p.x).to_u64()+1280*std.f64.round((a.y+b.y)*0.5).to_u64()
+    let d=Vec.filled(1280*832,45u16)
+    let g=Vec.filled(d.len(),0u32)
+    la_brush(mut g,d,v,a,b,3.0,0xffffff,256,false)
+    la_brush(mut g,d,v,a,b,3.0,0xffffff,256,true)
+    buena_steel(mut g,d,v,p,false,0.0,40.0,0.0,70.0,0.8,0xffffff)
+    buena_steel(mut g,d,v,p,true,0.0,0.0,0.0,40.0,0.8,0xffffff)
+    for j in 0u64..g.len() {assert g[j]==0}
+    d[k]=46
+    buena_steel(mut g,d,v,p,true,0.0,40.0,0.0,70.0,0.8,0xffffff)
+    assert g[k]==0 && g[k-1280]==0xffffff && d[k-1280]==45
+    d[k]=0
+    la_brush(mut g,d,v,a,b,3.0,0x234567,256,false)
+    assert g[k]==0x234567
+}
+
+test "Buena Park keeps the parked cars still and loses the ground shadow after sunset" {
+    let v=LaView{east:22136.0,north: -23274.0,zoom:2.35}
+    let p=buena_poles(v)[3]
+    let d=Vec.filled(1280*832,0u16)
+    let a=Vec.filled(d.len(),0xb6ae99u32)
+    let b=Vec.filled(d.len(),0xb6ae99u32)
+    let storm=1707170160000i64
+    let l=BasinLight{shift:MapPin{x:0.40,y:0.08},strength:91}
+    let q=std.f64.round(p.x+0.40*32.0*v.zoom).to_u64()+1280*std.f64.round(p.y+0.08*32.0*v.zoom).to_u64()
+    la_buena_ground(mut a,d,v,l,storm,LaWetness{})
+    la_buena_ground(mut b,d,v,l,storm+17300,LaWetness{})
+    la_buena_rides(mut a,d,v,l,storm)
+    for j in 0u64..a.len() {assert a[j]==b[j]}
+    assert a[q]!=0xb6ae99
+    let night=basin_light(la_date(1707213600000),Conditions{})
+    assert night.strength==0
+    for j in 0u64..b.len() {b[j]=0xb6ae99}
+    la_buena_ground(mut b,d,v,night,1707213600000,LaWetness{})
+    assert b[q]==0xb6ae99
+}
+
+test "Buena Park preserves a clipped view and restores both towers on a clock rewind" {
+    let v=LaView{east:22136.0,north: -23274.0,zoom:4.2}
+    let ms=1707774960000i64
+    let l=basin_light(la_date(ms),Conditions{})
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(a.len(),0u32)
+    let d=Vec.filled(a.len(),0u16)
+    la_buena_ground(mut a,d,LaView{},l,ms,LaWetness{})
+    la_buena_rides(mut a,d,LaView{},l,ms)
+    la_buena_ground(mut a,d[..1],v,l,ms,LaWetness{})
+    la_buena_rides(mut a[..1],d,v,l,ms)
+    for j in 0u64..a.len() {assert a[j]==0}
+    la_buena_ground(mut a,d,v,l,ms,LaWetness{})
+    la_buena_rides(mut a,d,v,l,ms)
+    for (dx,dy) in [(614i32, -1i32),( -613,15),(0,412),(0, -403)] {
+        let q=la_ground(v,640.0+dx.to_f64(),416.0+dy.to_f64())
+        let p=LaView{east:q.x,north:q.y,zoom:v.zoom}
+        for i in 0u64..b.len() {b[i]=0}
+        la_buena_ground(mut b,d,p,l,ms,LaWetness{})
+        la_buena_rides(mut b,d,p,l,ms)
+        for y in std.num.max(0, -dy)..std.num.min(832,832-dy) {
+            for x in std.num.max(0, -dx)..std.num.min(1280,1280-dx) {
+                assert b[(1280*y+x).to_u64()]==a[(1280*(y+dy)+x+dx).to_u64()]
+            }
+        }
+    }
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    assert convert(mut out,a,mut keys)==512*238 && ascii_frame(out)
+    for (t,rain) in [(ms+8550,false),(1707170160000,false),(1707170160000,true),(ms,false)] {
+        for j in 0u64..b.len() {b[j]=0}
+        let wet=if rain {la_wetness(0.87,0.49)} else {LaWetness{}}
+        la_buena_ground(mut b,d,v,l,t,wet)
+        la_buena_rides(mut b,d,v,l,t)
+        assert convert(mut out,b,mut keys)>8 && ascii_frame(out)
+    }
+    assert convert(mut out,a,mut keys)==0
+}
