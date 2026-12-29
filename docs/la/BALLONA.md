@@ -55,8 +55,45 @@ extends the edges to the jetty tips. The 2 m check uses
 `la_cover_sources.query((17493,364700,3758250,680,650),False)`.
 These permanent features remain between replays.
 
+## Playa del Rey
+
+Compare [February 5 at 7:30 AM](https://xberenguer.github.io/mini-world-blood/la/#view=1707147000000,-19732000,-10096000,7000,wx)
+with [1:56 PM from the same beach camera](https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,-19732000,-10096000,7000,wx).
+Look for the extra width of wet sand beside the south jetty as the tide
+falls. The [Culver Boulevard outlet](https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,-19459000,-10539000,7000,wx)
+follows the raised line in the survey and the coordinates in the
+[Water Board’s Project 513 order, pages 3–4](https://www.waterboards.ca.gov/losangeles/water_issues/programs/401_water_quality_certification/final_letters/Documents/2019/18-109Project513LineAOceanOutletMod.pdf#page=5).
+Its flow and gate state are unknown.
+
+The shoreline uses 37 sections of the [B23 survey](https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/metadata/CA_LosAngeles_B23/CA_LosAngeles_1_B23/reports/USGS_CA_LosAngeles_1_B23_Summary_Report.pdf#page=2).
+In the rotated frame, measure south along −w from 87 to 960 m. Cross each
+section along u. Within 4 m either side, use classified ground near the
+1.5 m NAVD88 contour and estimate the grade from nearby 1–2.5 m elevations.
+The near-infrared window helps distinguish water and exposed sand near the
+jetty. The model extends the local grade below the lowest exposed ground
+where necessary. The first section joins the bank. The wet margin and
+small variations along the swash are illustrative. The original basin
+colours return over the last 80 m.
+
+The [Santa Monica gauge](https://tidesandcurrents.noaa.gov/benchmarks/9410840.html)
+is 6.74 km from the beach camera. The model transfers its height directly
+in NAVD88, without a phase correction. Wave runup, storm erosion, beach
+grading and local water levels can all shift the real edge. For example,
+a 0.2 m height difference moves this model’s edge by 1.2–3.7 m along u.
+
+To reproduce the short fit, take the [NOAA six-minute series](https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?begin_date=20240203&end_date=20240206&station=9410840&product=water_level&datum=NAVD&time_zone=gmt&units=metric&application=MiniWorld&format=json)
+from February 3 00:00 to February 6 23:54 UTC. Keep the 930 verified
+samples with all four flags clear. In hours from February 5 00:00 UTC,
+fit a constant and sine and cosine pairs at 24.8412 and 12.4206 hours,
+each with a linear term scaled by 48 hours. Mean absolute difference at
+the gauge is 0.032 m before display limits. This measures in-sample fit
+only. Display heights stay within 0.10–2.00 m and ease toward the
+station’s 0.79 m mean during the first and last three hours. All other
+dates use this fixed mean. The backdrop refreshes in ten-second steps.
+
 Run `blood test --release --guard -k "LA Ballona"` for the clock, geometry,
-capture path, occlusion, clipped pans, rewind and printable output. With
+capture path, fixed-light tide changes, occlusion, clipped pans, rewind
+and printable output. With
 the public LA layers and observations, compare the same camera at 7×.
 
 ```sh

@@ -1,0 +1,148 @@
+namespace projector
+
+// Playa del Rey, just south of Ballona Creek. Distances are in the
+// same rotated frame as the jetties. Each section gives distance
+// south (-w, metres), u at 1.5 m NAVD88 (dm) and the local horizontal
+// run per metre of rise (dm) from the B23 bare-earth profiles.
+const PLAYA_SECTIONS:[(i16,i16,i16);37]=[
+    (87, -139,181),(95, -111,181),(105, -73,185),(115, -56,148),
+    (125, -38,114),(135, -13,100),(150,21,88),(175,98,78),
+    (200,182,78),(225,268,75),(250,348,71),(275,422,69),
+    (300,489,69),(325,549,67),(350,602,66),(375,650,64),
+    (400,689,64),(425,721,63),(450,744,63),(475,762,62),
+    (500,774,62),(525,778,66),(550,779,70),(600,773,81),(625,769,84),
+    (660,757,97),(680,745,109),(700,758,147),(720,777,144),
+    (740,829,107),(760,821,82),(800,832,82),(820,837,79),
+    (860,843,83),(900,848,79),(940,848,77),(960,845,77)]
+
+// A short two-frequency fit at NOAA 9410840. Return to the station
+// mean outside the fit interval. No periodic extension to other dates.
+priv fn playa_level(ms:i64)->f64 {
+    let mean=0.79f64
+    if ms<=1706918400000 || ms>=1707263640000 {return mean}
+    let h=(ms-1707091200000).to_f64()/3600000.0
+    let t=h/48.0
+    let a=h*6.283185307179586/24.8412
+    let s=std.f64.sin(a)
+    let c=std.f64.cos(a)
+    let tide=0.96351+0.07929*t+(0.23745+0.16678*t)*s-(0.45481+0.11597*t)*c+
+        (0.19405+0.15290*t)*2.0*s*c+(0.25594+0.09385*t)*(c*c-s*s)
+    let ends=std.f64.min(h+48.0,47.9-h)
+    let blend=roof_curve(ends/3.0)
+    mean+blend*(std.f64.clamp(tide,0.1,2.0)-mean)
+}
+
+priv fn playa_visible(v:LaView)->bool {
+    let p=bol_pin(v,48.0, -520.0,0.0)
+    let x=178.0*v.zoom+3.0
+    let y=49.0*v.zoom+3.0
+    p.x>= -x && p.x<1280.0+x && p.y>= -y && p.y<832.0+y
+}
+
+@derive(Copy)
+struct PlayaSlice {dist:f64,mid:f64,run:f64}
+
+priv fn playa_slice(i:u64)->PlayaSlice {
+    let (d,u,w)=PLAYA_SECTIONS[i]
+    PlayaSlice{dist:d.to_f64(),mid:u.to_f64()*0.1,run:w.to_f64()*0.1}
+}
+
+// Measured ground ends at the swash. Approximate the lower wet face
+// with the local grade for at most 1.4 m below the 1.5 m contour.
+priv fn playa_edge(p:PlayaSlice,tide:f64)->f64 {
+    p.mid+(tide-1.5)*p.run
+}
+
+// Project 513, at the seaward end of Culver Boulevard. Follow the
+// surveyed casing above the beach. No assumption of flowing water.
+priv fn playa_outlet(mut g:[u32],d:[u16],v:LaView,l:BasinLight,tide:f64) {
+    if !grand_in(bol_pin(v,40.0, -741.0,2.0),16.0*v.zoom+2.0) {return}
+    let top=sun_pixel(0xb5aea0,0x161a23,l.sky)
+    let side=sun_pixel(0x847d72,0x0b101a,l.sky)
+    let tip=sun_pixel(0x47535a,0x080c13,l.sky)
+    let h=3.31-tide
+    let path=[( -5.0f64,738.5f64,h),(0.0,739.5,h),(38.0,741.2,h),
+        (68.0,742.1,h),(75.0,738.1,h),(84.0,730.0,std.f64.min(h,1.3))]
+    for i in 1u64..path.len() {
+        let (x,y,a)=path[i-1]
+        let (w,t,b)=path[i]
+        let p=bol_pin(v,x, -y-1.45,a)
+        let q=bol_pin(v,w, -t-1.45,b)
+        let r=bol_pin(v,x, -y+1.45,a)
+        la_plane(mut g,d,p,q,bol_pin(v,w, -t-1.45,0.0),bol_pin(v,x, -y-1.45,0.0),side,256)
+        if i==1 {
+            la_plane(mut g,d,p,r,bol_pin(v,x, -y+1.45,0.0),bol_pin(v,x, -y-1.45,0.0),tip,256)
+        }
+        la_plane(mut g,d,p,r,bol_pin(v,w, -t+1.45,b),q,top,256)
+        if i==3 {
+            la_brush(mut g,d,v,bol_pin(v,x, -y-1.45,a+1.45),bol_pin(v,w, -t-1.45,b+1.45),
+                0.13*v.zoom,side,245,false)
+        }
+    }
+}
+
+// Continue the local sea and dry sand colours through the mixed 32 m
+// cells. A wet margin reaches toward the upper beach at low water.
+priv fn playa_beach(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64) {
+    let stamp=ms/10000*10000
+    let sun=mojave_sun(mojave_sky(stamp),365556,3758718)
+    let noon=(256.0*(0.77+0.32*std.f64.clamp(sun.up*1.65,0.0,1.0))).to_u32()
+    playa_profile(mut g,d,v,l,noon,playa_level(stamp))
+}
+
+priv fn playa_profile(mut g:[u32],d:[u16],v:LaView,l:BasinLight,noon:u32,tide:f64) {
+    let sea=sun_pixel(brighten(0x315d6b,noon),0x030911,l.sky)
+    let sand=sun_pixel(brighten(0xc2b197,noon),0x0c101b,l.sky)
+    let wet=sun_pixel(brighten(0x989482,noon),0x09111b,l.sky)
+    let foam=sun_pixel(brighten(0xb3c7bd,noon),0x111f28,l.sky)
+    let colors=[sea,sea,sea,sea,twilight(foam,sea,19),twilight(foam,sea,33),
+        twilight(foam,sea,60),twilight(foam,sea,142),twilight(wet,sea,156),wet,
+        twilight(sand,wet,26),twilight(sand,wet,65),twilight(sand,wet,108),
+        twilight(sand,wet,159),twilight(sand,wet,200),twilight(sand,wet,231),
+        sand,sand,sand,sand]
+    let opacity=[47i32,141,227,256,256,256,256,256,256,256,
+        256,256,256,256,256,256,256,227,141,47]
+    let prev=[MapPin{};21]
+    let ready=false
+    for i in 1u64..PLAYA_SECTIONS.len() {
+        let a=playa_slice(i-1)
+        let b=playa_slice(i)
+        if !grand_in(bol_pin(v,a.mid, -a.dist,0.0),30.0*v.zoom+3.0) {
+            ready=false
+            continue
+        }
+        let steps=((b.dist-a.dist+3.0)/4.0).to_i32()
+        for j in 0i32..=steps {
+            if j==0 && ready {continue}
+            let t=j.to_f64()/steps.to_f64()
+            let p=PlayaSlice{dist:a.dist+t*(b.dist-a.dist),mid:a.mid+t*(b.mid-a.mid),
+                run:a.run+t*(b.run-a.run)}
+            let r=(grain(p.dist.to_i32(),74)%101).to_f64()*0.01
+            let curl=std.f64.sin(p.dist*0.109)+0.5*std.f64.sin(p.dist*0.38)
+            let line=playa_edge(p,tide)+0.8*(r-0.5)+0.66*curl
+            let width=std.f64.max(6.5,p.mid+0.82*p.run+4.0+2.0*curl-line)
+            let rows=[p.mid-72.0,p.mid-59.0,p.mid-47.0,p.mid-37.0,
+                line-8.5-r,line-5.3-0.8*curl,line-2.5-r,line-0.65-1.7*r,
+                line+0.27,line+1.15,line+width*0.21,line+width*0.31,
+                line+width*0.42,line+width*0.54,line+width*0.68,
+                line+width*0.83,line+width,
+                p.mid+34.0,p.mid+44.0,p.mid+54.0,p.mid+68.0]
+            let fade=std.num.clamp(((960.0-p.dist)*3.2).to_i32(),0,256)
+            let q=bol_pin(v,rows[0], -p.dist,0.0)
+            let last=prev[0]
+            prev[0]=q
+            for k in 0u64..colors.len() {
+                let s=bol_pin(v,rows[k+1], -p.dist,0.0)
+                if ready {
+                    let color=if k==7 {twilight(foam,colors[k],(91.0*r).to_u32())} else {colors[k]}
+                    la_plane(mut g,d,last,prev[k+1],s,q,color,opacity[k]*fade/256)
+                }
+                last=prev[k+1]
+                prev[k+1]=s
+                q=s
+            }
+            ready=true
+        }
+    }
+    playa_outlet(mut g,d,v,l,tide)
+}
