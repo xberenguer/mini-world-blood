@@ -2,7 +2,7 @@ namespace projector
 
 struct TripMap {
     route:Vec<u8>,land:Vec<u8>,streets:Vec<u8>,buildings:Vec<u8>
-    heights:Vec<u8>,north:Vec<u8>
+    heights:Vec<u8>,north:Vec<u8>,plants:Vec<u8>
 }
 
 struct TripFrame {
@@ -24,7 +24,8 @@ fn trip_map_valid(map:TripMap)->bool {
     for i in 64u64..TRIP_BASE {if map.land[i]!=map.streets[i] {return false}}
     (map.buildings.len()==0 || trip_buildings_valid(map.buildings)) &&
         (map.heights.len()==0 || trip_height_valid(map.heights)) &&
-        (map.north.len()==0 || i15_return_valid(map.north))
+        (map.north.len()==0 || i15_return_valid(map.north)) &&
+        (map.plants.len()==0 || (map.heights.len()==TRIP_HEIGHT_BYTES && trip_plant_valid(map.plants)))
 }
 
 fn trip_prepare(mut frame:TripFrame,route:[u8],ms:i64)->bool {
@@ -35,29 +36,6 @@ fn trip_prepare(mut frame:TripFrame,route:[u8],ms:i64)->bool {
         frame.start=ms
     }
     true
-}
-
-// Only known overhead crossings occlude the vehicle. At a crossing
-// that occurs twice, the later pass may be on the upper surface.
-priv fn trip_decks(mut g:[u32],route:[u8],v:LaView,s:f64,day:u32) {
-    for deck in TRIP_SPANS {
-        if std.f64.abs(deck.metre-s)>4500.0 {continue}
-        let p=i15_sample(route,deck.metre)
-        if std.f64.abs(p.east-v.east)>2400.0/v.zoom+deck.reach ||
-            std.f64.abs(p.north-v.north)>2400.0/v.zoom+deck.reach {continue}
-        let dx=deck.de*deck.reach
-        let dy=deck.dn*deck.reach
-        let a=la_xy(v,p.east-dx,p.north-dy,0.0)
-        let b=la_xy(v,p.east+dx,p.north+dy,0.0)
-        let scale=std.f64.sqrt((a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y))/(2.0*deck.reach)
-        let across=(0.277079*0.195327+0.267761*0.186376)*v.zoom*v.zoom/scale
-        let lanes=std.num.clamp((deck.width/3.8).to_i32(),1,10)
-        let ink=LaStroke{kind:7,flags:37,lanes:lanes,half:deck.width*0.5,phase:0.0,
-            first:true,last:true,shade:twilight(0x3e3c3d,0x090b10,day),
-            body:twilight(0x85827e,0x2b2931,day),curb:twilight(0xc5bcb1,0x4a4749,day),
-            paint:twilight(0xe6e2d6,0x868486,day),median:twilight(0xdfac5c,0x8e714d,day)}
-        la_band(mut g,a,b,ink,scale,across,1.4*v.zoom,0.0)
-    }
 }
 
 fn trip_render(mut frame:TripFrame,map:TripMap,ms:i64,elapsed:i64,zoom:f64)->bool {
@@ -72,9 +50,9 @@ fn trip_render(mut frame:TripFrame,map:TripMap,ms:i64,elapsed:i64,zoom:f64)->boo
     if !trip_land(mut frame.field,mut frame.sheet,mut frame.slopes,
         mut frame.profile,map.land,map.heights,v,sun,now,day) {return false}
     if map.heights.len()==TRIP_HEIGHT_BYTES {
-        trip_scrub(mut frame.field,map.land,frame.sheet,v,light,day)
+        trip_scrub(mut frame.field,map.land,map.plants,frame.sheet,v,light,day)
     }
-    let roads=trip_secondary(mut frame.field,map.streets,v,day)
+    let roads=trip_secondary_bridged(mut frame.field,map.streets,v,day,i15_return_count(map.north)>0)
     trip_trunk(mut frame.field,map.route,v,car.pin.metre,day)
     if map.buildings.len()==TRIP_BUILDING_BYTES {
         for i in 0u64..frame.depth.len() {frame.depth[i]=0}
@@ -91,7 +69,7 @@ fn trip_render(mut frame:TripFrame,map:TripMap,ms:i64,elapsed:i64,zoom:f64)->boo
     let p=MapPin{x:car.pin.east,y:car.pin.north}
     trip_car_turn(mut frame.field,v,p,car.pin.de,car.pin.dn,light,car.braking,car.turn,now)
     trip_station_roof(mut frame.field,map.route,v,light,now)
-    trip_decks(mut frame.field,map.route,v,car.pin.metre,day)
+    trip_route_decks(mut frame.field,map.route,map.north,v,car.pin.metre,day)
     if map.buildings.len()==TRIP_BUILDING_BYTES {
         trip_building_bodies(mut frame.field,mut frame.depth,map.buildings,v,light)
         la_building_relief(mut frame.field,frame.depth,v,light)
