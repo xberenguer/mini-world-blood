@@ -1,0 +1,69 @@
+namespace projector
+
+// LST1 southbound La Brea. Vertex 68 is a signal, not an outgoing
+// interval. Records 4681335 and 4681334 beyond it stay with 153569.
+// Register once on a line cache miss, after normal edition validation.
+// Neither the packed graph nor the in-memory LAD1 table is changed.
+const LA_BREA:u64=172543
+const LA_BREA_END:u64=68
+const LA_BREA_FIRST:u64=1971981
+const LA_BREA_WEEK:u64=464+20*LA_BREA
+
+priv fn la_brea_route(d:LaStreetData)->RimRoute {
+    let off=LA_TRIP_FIELDS+32*LA_BREA
+    let p=LA_TRIP_POINTS+20*LA_BREA_FIRST
+    let c=LA_TRIP_RUN+4*LA_BREA_FIRST
+    let g=LA_TRIP_CONTROLS+12*108468
+    if d.paths.len()!=55760980 || d.opposed.len()!=261290 || d.windows.len()!=2856640 ||
+            d.demand.len()!=13367848 ||
+            std.hash.crc32c(d.paths[off..off+32])!=0x86478e52 ||
+            std.hash.crc32c(d.paths[p..p+72*20])!=0xc38397d1 ||
+            std.hash.crc32c(d.demand[LA_BREA_WEEK..LA_BREA_WEEK+20])!=0x3c95ad1c ||
+            std.hash.crc32c(d.demand[c..c+72*4])!=0xe9f7ed86 ||
+            std.hash.crc32c(d.demand[g..g+17*12])!=0xeafd42a2 {return RimRoute{}}
+    for j in 0u64..LA_BREA_END {
+        let i=LA_BREA_FIRST+j
+        if (d.opposed[i/8].to_u32()>>(i%8).to_u32())&1==0 {return RimRoute{}}
+    }
+    la_open_route(d,LA_BREA,0,LA_BREA_END)
+}
+
+// FHWA HPMS 2024, 39 matched sections over 367083 cm of 367204 cm.
+// Distance-weighted median OID 1339189. Model half of 25656 daily
+// across three lanes. The opposite route 130819 already has its half.
+@inline
+priv fn la_brea_daily(r:RimRoute)->i64 {
+    if r.first==LA_BREA_FIRST && r.points==LA_BREA_END+1 && r.anchor==0 &&
+            r.length==314928 && r.stops==17 && r.count==3 && r.rank==5 {12828} else {0}
+}
+
+test "La Brea does not admit the raw route, a shifted window or a missing survey" {
+    assert la_brea_route(LaStreetData{}).points==0
+    let r=RimRoute{first:LA_BREA_FIRST,week:LA_BREA_WEEK,points:69,length:314928,stops:17,count:3,rank:5}
+    assert la_brea_daily(r)==12828
+    r.points=72
+    assert la_brea_daily(r)==0
+    r.points=69
+    r.first+=1
+    assert la_brea_daily(r)==0
+    r.first=LA_BREA_FIRST
+    r.length=317835
+    assert la_brea_daily(r)==0
+}
+
+test "La Brea divides one historical budget across lanes and never schedules the tail" {
+    let profile=Vec.filled(464,0u8)
+    for j in 0u64..4 {
+        for t in 0u64..25 {std.bytes.store_u32_le_slice(mut profile,64+100*j+4*t,(t*1000000/24).to_u32())}
+    }
+    let r=RimRoute{first:LA_BREA_FIRST,week:LA_BREA_WEEK,key:672554,points:69,length:314928,stops:17,count:3,rank:5}
+    let total=0i64
+    for t in 0u64..168 {
+        let h=RimHour{key:500000+t.to_i64(),index:t}
+        let count=la_street_count(profile,r,h)
+        for lane in 0i32..3 {total+=la_street_share(count,r,h,lane)}
+    }
+    assert total==89796
+    r.points=72
+    assert la_street_count(profile,r,rim_hour(508222))==0
+}

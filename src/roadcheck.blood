@@ -48,8 +48,29 @@ fn boulevard_passages(epoch:i64)->[i32;4] {
     counts
 }
 
+// Exercise the actual held LAD1 record through the production agenda.
+priv fn la_brea_probe(street:LaStreetData)->bool {
+    let raw=la_street_route(street,LA_BREA)
+    if raw.points!=72 || la_trip_read(street.demand,raw.week)!=0 {return false}
+    let ms=1865035620000i64
+    let hours=[RimHour{};5]
+    for i in 0u64..5 {hours[i]=rim_hour(ms/3600000+i.to_i64()-3)}
+    let line=LaStreetLine{}
+    let hit=LaStreetHit{id:LA_BREA,lo:0,hi:371477}
+    la_street_agenda(mut line,street,hit,ms,hours)
+    let end=LA_BREA_FIRST+68
+    if line.limit!=68 || la_brea_daily(line.r)!=12828 || line.rides.len()==0 ||
+            la_street_mark(street.paths,end)!=367204 ||
+            la_trip_read(street.paths,LA_TRIP_POINTS+20*end+12)!=4681335 {return false}
+    for ride in line.rides {
+        if ride.hint.to_u64()>=end {return false}
+    }
+    la_open_agenda(mut line,street,hit,ms,hours,68,0)
+    return line.rides.len()==0
+}
+
 fn la_street_budget(street:LaStreetData)->bool needs {std.sys.Stdio} {
-    if !la_street_valid(street) {return false}
+    if !la_street_valid(street) || !la_brea_probe(street) {return false}
     let open=0i64
     let exact=0i64
     let total=0i64
@@ -63,12 +84,12 @@ fn la_street_budget(street:LaStreetData)->bool needs {std.sys.Stdio} {
         if week[t].index!=t {return false}
     }
     for id in 0u64..LA_TRIP_PATHS {
-        let r=la_street_route(street,id)
-        let target=std.bytes.load_u32_le(street.demand,r.week).to_i64()
+        let r=if id==LA_BREA {la_brea_route(street)} else {la_street_route(street,id)}
+        let target=if id==LA_BREA {12828i64} else {std.bytes.load_u32_le(street.demand,r.week).to_i64()}
         if target==0 {continue}
         if !road_approaches(street.demand,r,mut kinds) {return false}
         open+=1
-        if la_trip_read(street.demand,r.week+16)!=0 {exact+=1}
+        if id==LA_BREA || la_trip_read(street.demand,r.week+16)!=0 {exact+=1}
         let actual=0i64
         longest=std.num.max(longest,r.stops)
         for h in week {
@@ -86,7 +107,7 @@ fn la_street_budget(street:LaStreetData)->bool needs {std.sys.Stdio} {
         total+=actual
     }
     std.sys.Stdio.eprintln("LA scheduled paths ${open}, count-backed ${exact}, week ${total}, max lane ${peakhour} on ${peak}, most controls ${longest}")
-    road_tally("LA open paths",kinds,48790,70243,475) && open==177836 && exact==15160 && total==957804288 && peakhour<=1700 && longest<=84
+    road_tally("LA open paths",kinds,48807,70243,475) && open==177837 && exact==15161 && total==957894084 && peakhour<=1700 && longest<=84
 }
 
 // The counter is an aggregate of local hours. Keep the station targets
@@ -242,6 +263,7 @@ priv fn road_check_controls()->bool needs {std.sys.Stdio} {
 fn road_release_check()->u8 needs {std.sys.Fs,std.sys.Stdio} {
     if !road_check_controls() {std.sys.Stdio.eprintln("FAIL sign, speed or red admission");return 12}
     if !road_check_strip() {std.sys.Stdio.eprintln("FAIL central Strip lane or demand");return 2}
+    if !road_check_arterials() {std.sys.Stdio.eprintln("FAIL illustrated arterial crossings");return 14}
     let data=la_read("mountain-traffic.bin",RIM_SIZE)
     if !rim_checked(data) {std.sys.Stdio.eprintln("FAIL regional traffic survey");return 3}
     if !road_check_jean(data) {std.sys.Stdio.eprintln("FAIL Jean I-15 continuity");return 13}
