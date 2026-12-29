@@ -35,6 +35,7 @@ struct LaRegionalStyle {
     pitch:f64,lamp:u32,light:f64
     close:f64=0.0,border:f64=0.0,road:u32=0,curb:u32=0,seal:u32=0
     stripe:u32=0,dash:f64=0.0,order:u8=0,ends:u8=0,approach:f64=0.0,cast:u8=0
+    walk:f64=0.0,gap:f64=0.0,foot:u32=0,strip:u32=0
 }
 
 // Topology and priorities are fixed. Fade in successive classes as
@@ -70,6 +71,202 @@ fn la_regional_style(k:u64,z:f64,day:u32)->LaRegionalStyle {
         pitch:span[k],lamp:la_fixture(1,power[k]),light:light,close:finish,
         border:std.f64.max(0.44,widths[k]*0.32*z),road:road,curb:curb,seal:seal,
         stripe:twilight(0xf3ead9,0x938879,day),dash:dash,order:if k==0 {64u8} else {0}}
+}
+
+// Long surface streets give a better measure of local development than
+// counting records. A winding hillside road can have hundreds of tiny
+// links in place of one straight. Reduce the influence of links below
+// 60 m continuously. Only visit tiles within one neighbor of the view.
+priv fn la_street_grid(mut field:[f64],data:[u8],v:LaView) {
+    if v.zoom<=0.36 {return}
+    for tile in 0u64..768 {
+        let e=(tile%32).to_f64()*4000.0-63288.0
+        let n=(tile/32).to_f64()*4000.0-54814.0
+        let p=la_xy(v,e,n,0.0)
+        let dx=3300.0*v.zoom+2.0
+        let dy=2320.0*v.zoom+2.0
+        if p.x< -dx || p.y< -dy || p.x>1280.0+dx || p.y>832.0+dy {continue}
+        let length=0.0
+        for tier in [1u64,2,4,5] {
+            let key=64+tile*24+tier*4
+            let start=std.bytes.load_u32_le(data,key).to_u64()
+            let end=std.bytes.load_u32_le(data,key+4).to_u64()
+            if start>end || end>LA_REGIONAL_RECORDS {return}
+            for i in start..end {
+                let at=LA_REGIONAL_START+6*i
+                let low=std.bytes.load_u32_le(data,at)
+                let high=data[at+4].to_u32()+256*data[at+5].to_u32()
+                let x=((low>>22)|((high&1)<<10)).to_i32()-(low&2047).to_i32()
+                let y=((high>>1)&2047).to_i32()-((low>>11)&2047).to_i32()
+                let d2=4.0*(x*x+y*y).to_f64()
+                length+=if d2<3600.0 {d2/60.0} else {std.f64.sqrt(d2)}
+            }
+        }
+        field[tile]=length
+    }
+}
+
+@inline
+priv fn la_street_density(field:[f64],east:f64,north:f64)->f64 {
+    let x=std.f64.clamp((east+63288.0)/4000.0,0.0,30.999999)
+    let y=std.f64.clamp((north+54814.0)/4000.0,0.0,22.999999)
+    let i=x.to_u64()+32*y.to_u64()
+    let u=x-std.f64.floor(x)
+    let v=y-std.f64.floor(y)
+    let south=field[i]+(field[i+1]-field[i])*u
+    let northward=field[i+32]+(field[i+33]-field[i+32])*u
+    la_101_taper((south+(northward-south)*v-110000.0)/80000.0)
+}
+
+// Street cross sections are representative. Bilinearly sample the
+// surrounding street lengths, then blend the local tier toward any
+// nearby curb survey. No street or walking route comes from a width.
+@derive(Copy)
+struct LaStreetSection {width:f64=10.9,gap:f64=1.5,path:f64=1.5,support:f64=0.74}
+
+fn la_street_local(e:f64,n:f64)->LaStreetSection {
+    // Center east/north, street, setback and sidewalk in cm, followed
+    // by the percentage of side samples intersecting a mapped walk.
+    let sections=[
+        [ -3200i32, -300,1215,39,213,89],[3850i32, -1070,1194,152,153,84],
+        [ -2750i32, -6090,1218,122,152,88],[ -5700i32,770,1211,152,183,92],
+        [ -26264i32,16576,1089,198,153,67],[ -2615i32, -9258,912,168,137,88],
+        [ -8151i32,5563,1032,15,213,62],[ -10805i32,7151,1006,16,123,24],
+        [2398i32,8204,1075,153,152,74],[ -1475i32, -29456,1219,152,152,89],
+        [ -18296i32, -732,1036,228,152,87],[ -16931i32,24205,1077,213,152,89],
+        [ -20031i32, -5809,1034,104,151,58],[ -21425i32, -22,914,286,152,53]]
+    let s=LaStreetSection{}
+    for row in sections {
+        let d=std.f64.max(std.f64.abs(e-row[0].to_f64()),std.f64.abs(n-row[1].to_f64()))
+        if d>=1350.0 {continue}
+        let u=la_101_taper((1350.0-d)/770.0)
+        s.width+=(row[2].to_f64()*0.01-s.width)*u
+        s.gap+=(row[3].to_f64()*0.01-s.gap)*u
+        s.path+=(row[4].to_f64()*0.01-s.path)*u
+        s.support+=(row[5].to_f64()*0.01-s.support)*u
+    }
+    s
+}
+
+// 19,435 paired curb intersections on the City of Los Angeles
+// NavigateLA survey. See tools/terrain/LA_REGIONAL_TRAFFIC.md.
+fn la_street_profile(s:LaRegionalStyle,k:u64,scale:f64,density:f64,day:u32,
+        local:LaStreetSection)->LaRegionalStyle {
+    if k==0 || k==3 || density<=0.0 || s.close<=0.0 || scale<=0.0 {return s}
+    let half=[0.0f64,10.65,8.5,0.0,6.0,local.width*0.5]
+    let paths=[0.0f64,3.5,2.7,0.0,1.5,local.path]
+    let verge=if k==5 {local.gap} else if k==4 {1.2} else {0.2}
+    let amount=s.close*density
+    let walks=if k==5 {amount*la_101_taper((local.support-0.25)/0.49)} else {amount}
+    let result=s
+    result.gap=verge*scale*walks
+    result.walk=result.gap+paths[k]*scale*walks
+    result.radius=s.radius+(half[k]*scale-s.radius)*amount+result.walk
+    result.foot=twilight(0xc3b6a3,0x514e57,day)
+    result.strip=twilight(0x89836b,0x35333c,day)
+    result.border=std.f64.max(0.48,0.45*scale)
+    result
+}
+
+// Pinned 2026 LRS1 record numbers for tier 5 aliases containing the
+// complete word "alley" or "aly". Never widen them as ordinary streets.
+// Seven misaligned source lines have separate city geometry below.
+priv fn la_street_alley(j:u64)->i32 {
+    if j<9608 || j>804358 {return 0}
+    let ids=[
+        9608u32,9629,9641,9656,11652,11682,11694,11701,11763,11764,11766,11786,
+        11792,11794,11796,11820,11821,11822,11839,11840,11847,11863,11877,11878,
+        11884,11885,11992,12033,12843,12851,12853,12858,12876,12879,12886,12958,
+        12962,12963,12967,12972,12985,12986,12988,12989,27161,38695,38696,89169,
+        89213,89253,159201,159202,159205,159206,159224,159235,159237,159243,206079,260063,
+        368586,368593,368597,368690,372357,372413,372439,377575,381695,381703,381710,381721,
+        427711,429723,430127,430132,430134,430140,430143,430149,430154,430157,430160,430162,
+        430165,430166,430175,430181,430187,430192,430196,430203,430211,430215,430233,495829,
+        495830,495836,495837,495862,495884,495888,495889,495947,495952,495980,495982,495990,
+        495991,496011,496012,496033,501424,501427,501428,501429,522642,522643,563035,566968,
+        569370,569379,569390,569398,569410,569422,570023,570028,570029,570379,570527,570531,
+        570532,570533,570534,570537,570554,570555,570557,570567,570571,570575,570578,570580,
+        570581,570590,570597,570610,570615,570622,570642,570650,570657,570664,570666,570668,
+        570669,570700,570701,570709,570718,590662,596175,633179,639357,639387,639398,639405,
+        639411,639412,639425,641769,641828,642110,642112,642334,642335,642381,642382,642400,
+        642401,642425,642426,642442,642443,642444,642445,642446,642456,642459,642460,642480,
+        642481,642483,642492,642493,642504,642511,642513,642514,642517,642522,642524,642525,
+        642528,642531,642533,642539,642542,642543,642604,642605,642608,642609,642611,642620,
+        642628,642629,642641,642657,642676,642877,642924,644860,644866,644867,644868,644869,
+        644871,644872,644873,644874,644875,644899,644900,644901,644903,644930,644945,644946,
+        644947,644948,644965,644982,644991,645026,645027,645031,645032,645033,645049,645050,
+        645052,645053,645088,646578,647900,697580,709993,712334,712339,712340,712342,712410,
+        712443,712465,712482,712509,712510,712511,712527,712538,712575,712605,712610,712612,
+        712629,712630,712649,712656,712682,712714,712719,712864,712891,712911,712913,712922,
+        712944,713643,713648,713649,713650,713651,713652,713660,713664,713666,713667,713670,
+        713694,713695,713696,713697,713712,713714,713716,713718,713719,713720,713762,713763,
+        713781,713782,713783,713819,713889,713914,713915,714221,715341,715351,715358,715364,
+        715377,715401,715423,715498,715507,715508,715509,756359,804296,804305,804339,804358]
+    let lo=0u64
+    let hi=ids.len()
+    while lo<hi {
+        let mid=(lo+hi)/2
+        if ids[mid].to_u64()<j {lo=mid+1} else {hi=mid}
+    }
+    if lo==ids.len() || ids[lo].to_u64()!=j {return 0}
+    if j>=430127 && j<=430233 {return 2}
+    1
+}
+
+// A handful of TIGER S1400 rows in Boyle Heights run through surveyed
+// buildings. The city's seven matching asphalt alley lines leave their
+// axes clear. Draw the replacement before ordinary streets so no lip or
+// paving line closes their junctions. All coordinates are quarter-metres.
+priv fn la_street_realign(mut view:[u32],v:LaView,day:u32) {
+    if v.zoom<=0.36 {return}
+    let center=la_xy(v,3375.0, -1030.0,0.0)
+    if center.x< -88.0*v.zoom || center.x>1280.0+88.0*v.zoom ||
+            center.y< -64.0*v.zoom || center.y>832.0+64.0*v.zoom {return}
+    // NavigateLA 338 OBJECTID 1407, 1408, 1413, 1414, 6560, 6567, 6568.
+    // Last field is the conservative clear half-width in decimetres.
+    let segments=[
+        [13359i32, -4096,13621, -3617,20],[13133i32, -3972,13359, -4096,15],
+        [13807i32, -4343,14032, -4466,20],[13807i32, -4343,14071, -3862,20],
+        [12928i32, -4346,13377, -4591,17],[13359i32, -4096,13582, -4220,10],
+        [13582i32, -4220,13614, -4238,20],[13614i32, -4238,13807, -4343,20]]
+    let fade=la_101_taper((v.zoom-0.36)/0.68)
+    for row in segments {
+        let p=la_xy(v,row[0].to_f64()*0.25,row[1].to_f64()*0.25,0.0)
+        let q=la_xy(v,row[2].to_f64()*0.25,row[3].to_f64()*0.25,0.0)
+        let width=row[4].to_f64()*0.2*la_alley_scale(v,p,q)
+        la_brush(mut view,[],v,p,q,width,twilight(0x595556,0x292934,day),
+            (fade*248.0).to_i32(),false)
+    }
+}
+
+fn la_alley_scale(v:LaView,a:MapPin,b:MapPin)->f64 {
+    la_street_scale(v,a,b,la_ground(v,a.x,a.y),la_ground(v,b.x,b.y))
+}
+
+priv fn la_street_scale(v:LaView,a:MapPin,b:MapPin,p:MapPin,q:MapPin)->f64 {
+    let de=q.x-p.x
+    let dn=q.y-p.y
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    let d2=dx*dx+dy*dy
+    if d2<=0.0 {return 0.0}
+    let det=0.277079*0.195327+0.267761*0.186376
+    det*v.zoom*v.zoom*std.f64.sqrt((de*de+dn*dn)/d2)
+}
+
+// Project perpendicular to the actual street axis. A fixed screen-space
+// width would make streets on one diagonal 43% wider than the other.
+priv fn la_street_section(field:[f64],s:LaRegionalStyle,k:u64,v:LaView,
+        a:MapPin,b:MapPin,day:u32)->LaRegionalStyle {
+    if k==0 || k==3 || s.close<=0.0 {return s}
+    let p=la_ground(v,a.x,a.y)
+    let q=la_ground(v,b.x,b.y)
+    let x=(p.x+q.x)*0.5
+    let y=(p.y+q.y)*0.5
+    let density=la_street_density(field,x,y)
+    if density<=0.0 {return s}
+    let local=if k==5 {la_street_local(x,y)} else {LaStreetSection{}}
+    la_street_profile(s,k,la_street_scale(v,a,b,p,q),density,day,local)
 }
 
 @derive(Copy)
@@ -153,7 +350,18 @@ priv fn la_regional_mark(v:LaView,a:MapPin,b:MapPin)->MapPin {
 // freeways. Neither ramps nor surface streets receive invented paint.
 @inline
 priv fn la_regional_pavement(s:LaRegionalStyle,d:f64,along:f64,mark:MapPin,radius:f64)->u32 {
-    let inside=radius-d
+    let inside=radius-s.walk-d
+    if s.walk>0.0 {
+        // Sample the gutter and low curb inside the concrete sidewalk.
+        // A subdued setback separates residential walks from the road.
+        let gutter=std.f64.clamp(s.border+0.5-inside,0.0,1.0)
+        let asphalt=la_101_ink(s.road,s.seal,0.77*gutter)
+        let foot=la_101_ink(s.strip,s.foot,0.5-s.gap-inside)
+        let ground=la_101_ink(asphalt,foot,0.5-inside)
+        let width=std.f64.max(0.24,0.17*s.border)
+        let lip=std.f64.min(width+0.5-std.f64.abs(inside),2.0*width)
+        return la_101_ink(ground,s.curb,lip*s.close)
+    }
     let lip=std.f64.clamp(s.border+0.5-inside,0.0,1.0)
     let gutter=std.f64.min(1.0,std.f64.max(0.0,1.5*s.border+0.5-inside))
     let color=la_101_ink(s.road,s.seal,0.73*gutter*s.close)
@@ -253,7 +461,13 @@ priv fn la_regional_stroke(mut view:[u32],mut cover:[u8],v:LaView,a:MapPin,b:Map
                 if d<radius {cover[id]=255}
             } else if priority {
                 let limit=if style.order==0 {style.border*1.5+1.0} else {half}
+                // Through pavement wins over perpendicular sidewalks.
                 let rank=style.order+1+std.f64.min((half-d)*62.0/limit,62.0).to_u8()
+                if style.walk>0.0 && style.order==0 {
+                    let inner=radius-style.walk-d
+                    rank=if inner<0.0 {1+std.f64.min((half-d)*29.0/(style.walk+0.5),29.0).to_u8()}
+                        else {31+std.f64.min(inner*32.0/(style.border+0.5),32.0).to_u8()}
+                }
                 if cover[id]!=255 && cover[id]>rank {continue}
                 cover[id]=rank
             }
@@ -269,7 +483,7 @@ priv fn la_regional_stroke(mut view:[u32],mut cover:[u8],v:LaView,a:MapPin,b:Map
 
 @derive(Copy)
 struct LaRegionalBridge {
-    a:MapPin=MapPin{},b:MapPin=MapPin{},half:f64=0.0,tier:u64=0,under:u32=0,ends:u8=0
+    a:MapPin=MapPin{},b:MapPin=MapPin{},half:f64=0.0,tier:u64=0,under:u32=0,ends:u8=0,walk:f64=0.0
 }
 
 // FHWA National Bridge Inventory, 20 June 2025, USDOT/BTS NTAD:
@@ -323,7 +537,15 @@ fn la_regional_bridges(mut out:[LaRegionalBridge],data:[u8],v:LaView)->u64 {
         if !std.f64.is_finite(half) || half<=0.0 {continue}
         let ends=if span>0.0 {3u8} else if row[1]==417933 {1}
             else if row[1]==417897 {2} else {0}
-        out[count]=LaRegionalBridge{a:a,b:b,half:half,tier:row[2].to_u64(),under:row[3],ends:ends}
+        // NBI 051 clear roadway. Divide the remaining deck between
+        // the two curb margins. Leave freeway and connector paint alone.
+        let roadway=match row[1] {
+            375913|375908|375888=>15.2f64,375906=>15.4,
+            375775|491150=>24.4,491411=>18.3,492586=>12.1,_=>0.0
+        }
+        let walk=if roadway>0.0 {half-0.5*scale*roadway} else {0.0}
+        out[count]=LaRegionalBridge{a:a,b:b,half:half,tier:row[2].to_u64(),
+            under:row[3],ends:ends,walk:walk}
         count+=1
     }
     count
@@ -383,7 +605,12 @@ priv fn la_regional_crossings(mut view:[u32],mut cover:[u8],v:LaView,
             top.opacity=fade
             top.ends=s.ends
             top.approach=top.radius
-            top.border=std.f64.max(top.border,0.12*s.half)
+            if s.walk>0.0 {
+                top.walk=s.walk
+                top.foot=twilight(0xbab1a3,0x55535b,day)
+                top.strip=top.foot
+                top.border=std.f64.max(0.48,0.16*v.zoom)
+            } else {top.border=std.f64.max(top.border,0.12*s.half)}
             top.radius=s.half
             top.curb=twilight(0xd6ccb7,0x716e70,day)
             la_regional_stroke(mut view,mut cover,v,s.a,s.b,top,0)
@@ -404,6 +631,9 @@ fn la_regional_roads_lit(mut view:[u32],data:[u8],v:LaView,lighting:BasinLight,a
     let z=v.zoom
     let light=((std.num.clamp(lighting.level,0,65536)+128)/256).to_u32()
     let cover=Vec.filled(if z>0.36 {view.len()} else {0u64},0u8)
+    let field=[0.0f64;768]
+    la_street_grid(mut field,data,v)
+    la_street_realign(mut view,v,light)
     let seen=0i32
     let padx=1095.0*z+2.0
     let pady=770.0*z+2.0
@@ -427,7 +657,8 @@ fn la_regional_roads_lit(mut view:[u32],data:[u8],v:LaView,lighting:BasinLight,a
             let begin=std.bytes.load_u32_le(data,index).to_u64()
             let end=std.bytes.load_u32_le(data,index+4).to_u64()
             if end>LA_REGIONAL_RECORDS || begin>end {return 0}
-            let pad=style.radius+1.0
+            let pad=if style.close>0.0 && tier!=0 && tier!=3 {5.6*z+1.0}
+                else {style.radius+1.0}
             for j in begin..end {
                 let at=LA_REGIONAL_START+6*j
                 let high=data[at+4].to_u32()+256*data[at+5].to_u32()
@@ -442,7 +673,24 @@ fn la_regional_roads_lit(mut view:[u32],data:[u8],v:LaView,lighting:BasinLight,a
                 if (a.x< -pad && b.x< -pad) || (a.y< -pad && b.y< -pad) ||
                         (a.x>=1280.0+pad && b.x>=1280.0+pad) ||
                         (a.y>=832.0+pad && b.y>=832.0+pad) {continue}
-                la_regional_stroke(mut view,mut cover,v,a,b,style,mask)
+                if style.close<=0.0 || tier==0 || tier==3 {
+                    la_regional_stroke(mut view,mut cover,v,a,b,style,mask)
+                    seen+=1
+                    continue
+                }
+                let alley=if tier==5 {la_street_alley(j)} else {0i32}
+                if alley==2 {continue}
+                let shape=if alley==0 {la_street_section(field,style,tier,v,a,b,light)} else {style}
+                if alley==1 {
+                    shape.radius=std.f64.max(0.36,2.0*la_alley_scale(v,a,b))
+                    shape.border=0.28
+                    shape.light=0.0
+                }
+                let reach=shape.radius+1.0
+                if reach<pad && ((a.x< -reach && b.x< -reach) || (a.y< -reach && b.y< -reach) ||
+                        (a.x>=1280.0+reach && b.x>=1280.0+reach) ||
+                        (a.y>=832.0+reach && b.y>=832.0+reach)) {continue}
+                la_regional_stroke(mut view,mut cover,v,a,b,shape,mask)
                 seen+=1
             }
         }
