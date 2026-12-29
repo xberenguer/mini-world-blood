@@ -1,5 +1,7 @@
 # Play Art at Silverado Ranch Park
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1771959615225,6900,4400"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/silverado-cranks.webp?v=28q"><img src="https://xberenguer.github.io/mini-world-blood/gallery/silverado-cranks.gif?v=28q" alt="A visitor follows the park path between four hand-powered instruments in the February replay" width="620"></picture></a>
+
 At 11 AM on February 24, 2026, follow the turquoise jacket beside the
 east parking lot. The pink hand turns five times at each instrument.
 Watch the [harp](https://xberenguer.github.io/mini-world-blood/#view=1771959615500,6900,4400), [treble clef](https://xberenguer.github.io/mini-world-blood/#view=1771959645500,6900,4400),

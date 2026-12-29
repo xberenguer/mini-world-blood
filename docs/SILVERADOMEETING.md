@@ -1,5 +1,7 @@
 # Before the December 30 meeting at Silverado Ranch
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798682130000,6900,4400"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/silverado-forecourt.webp?v=28q"><img src="https://xberenguer.github.io/mini-world-blood/gallery/silverado-forecourt.gif?v=28q" alt="Two modelled arrivals walk up the eastern path to the community center in the evening" width="620"></picture></a>
+
 On Wednesday, December 30, 2026 the Enterprise Town Advisory Board is
 scheduled for 6 PM PST at Silverado Ranch Community Center, 9855 Gilespie
 Street. The [county index](https://www.clarkcountynv.gov/government/departments/administrative_services/town___liaison_services/enterprise-tab)
