@@ -64,9 +64,9 @@ priv fn la_probe_all(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],
     let fleet=la_fleet(v.zoom)
     let width=fleet.step
     let seen=0i32
-    let spans=[LaRegionalBridge{};16]
+    let spans=[LaRegionalBridge{};18]
     let count=la_regional_bridges(mut spans,roads,v)
-    let decks=[LaDeck{};16]
+    let decks=[LaDeck{};18]
     for id in 0u64..LA_FLOW_COUNT {
         let covered=la_regional_cover(mut decks,spans[..count],id)
         let path=la_highway(survey,id)
@@ -165,7 +165,7 @@ priv fn la_probe_warm(mut view:[u32],base:[u32],depth:[u16],roads:[u8],survey:[u
 }
 
 // Independent intersections of the 2026 LRS1 lines, in decimetres.
-// All 24 lower centerlines must land beneath their own upper crossing.
+// All 26 lower centerlines must land beneath their own upper crossing.
 // Probe the three-level stack at the correct height even where both
 // elevated structures overlap.
 priv fn la_probe_crossings(roads:[u8])->bool {
@@ -181,9 +181,10 @@ priv fn la_probe_crossings(roads:[u8])->bool {
         [16i32, -35787, -61057,4],[17i32, -35583, -61059,4],
         [22i32,21990,21043,1],[23i32,22174,21137,1],
         [22i32,21923,23212,2],[23i32,22121,23312,2],
-        [22i32,21447,27243,5],[23i32,21567,27335,5]]
-    let spans=[LaRegionalBridge{};16]
-    let decks=[LaDeck{};16]
+        [22i32,21447,27243,5],[23i32,21567,27335,5],
+        [26i32,123755, -23339,2],[27i32,123790, -23120,2]]
+    let spans=[LaRegionalBridge{};18]
+    let decks=[LaDeck{};18]
     for r in samples {
         let v=LaView{east:r[1].to_f64()*0.1,north:r[2].to_f64()*0.1,zoom:6.0}
         let n=la_regional_bridges(mut spans,roads,v)
@@ -194,6 +195,121 @@ priv fn la_probe_crossings(roads:[u8])->bool {
             if la_101_under(decks[..k],640.0,416.0) {hits+=1}
         }
         if hits==0 {return false}
+    }
+    // The first four samples also locate the upper I-10 axes. Only
+    // the first eastbound point is itself beneath the higher connector.
+    for i in 0u64..4 {
+        let r=samples[i]
+        let v=LaView{east:r[1].to_f64()*0.1,north:r[2].to_f64()*0.1,zoom:6.0}
+        let n=la_regional_bridges(mut spans,roads,v)
+        let upper=if i<2 {1u64} else {0}
+        let k=la_regional_cover(mut decks,spans[..n],upper)
+        if la_101_under(decks[..k],640.0,416.0)!=(i==0) {return false}
+    }
+    true
+}
+
+// Check the real lower and upper receivers, using the signed LRT1 pins
+// instead of centering the test on the deck it is meant to verify.
+priv fn la_probe_sr60(roads:[u8],survey:[u8])->bool {
+    let spans=[LaRegionalBridge{};18]
+    let decks=[LaDeck{};18]
+    // Path, link, physical record, travel cm, transverse street record.
+    for row in [[26u64,4283,433201,937924,433538],[27u64,4589,433205,3585167,433538],
+            [26u64,4289,433212,1090822,433542],[27u64,4583,433214,3431975,433542]] {
+        let id=row[0]
+        let j=row[1]
+        let key=la_link_key(survey,j)
+        let path=la_highway(survey,id)
+        let at=row[3].to_f64()*0.01
+        let a=la_link_end(survey,j-1)
+        let b=la_link_end(survey,j)
+        if (key&0xfffff).to_u64()!=row[2] || j<path.first || j>=path.end || at<a || at>=b {return false}
+        let pin=la_highway_pin(roads,key,(at-a)/(b-a))
+        if (pin.de>0.0)!=(id==26) {return false}
+        let upper=row[4]==433538
+        let run=la_lane_run(path,at)
+        if run.count!=(if upper {4i32} else {3}) {return false}
+        for z in [0.36f64,0.37,1.0,6.0] {
+            let v=LaView{east:pin.east,north:pin.north,zoom:z}
+            let n=la_regional_bridges(mut spans,roads,v)
+            if z<=0.36 {
+                if n!=0 {return false}
+                continue
+            }
+            let k=la_regional_cover(mut decks,spans[..n],id)
+            for rank in 0i32..run.count {
+                let side=la_lane_side(run.count,rank)
+                let car=la_lane_pin(roads,survey,path,j,pin,at-a,b-at,side)
+                let p=la_xy(v,car.east,car.north,0.0)
+                if la_101_under(decks[..k],p.x,p.y)==upper {return false}
+            }
+            let count=la_regional_street_cover(mut decks,spans[..n],row[4])
+            if la_101_under(decks[..count],640.0,416.0)!=upper {return false}
+            if upper {
+                // The lower Wilcox road must stay covered across the
+                // median, and emerge north and south of the deck.
+                let middle=la_xy(v,10855.22, -2405.65,0.0)
+                if !la_101_under(decks[..count],middle.x,middle.y) {return false}
+                for step in [ -40.0f64,40.0] {
+                    let p=la_xy(v,10855.22+step/56.0, -2405.65+step,0.0)
+                    if la_101_under(decks[..count],p.x,p.y) {return false}
+                }
+            }
+        }
+    }
+    true
+}
+
+// Independently walk the matched link bounds and draw one fixed ticket
+// before, inside and beyond each tunnel. Reuse the probe's two planes.
+// Key includes the raw LRS1 record, tile and reversal bit.
+priv fn la_probe_tunnels(mut view:[u32],depth:[u16],roads:[u8],survey:[u8])->bool {
+    let pass=RimPass{ticket:1995,paint:17}
+    // Path, first link, last link, first key, last key, entrance/exit cm.
+    let cases=[
+        [3u64,913,914,0x68bc6d11,0x68bc6d17,7791429,7804969],
+        [6u64,1291,1291,0x251b7f65,0x251b7f65,3039593,3059349],
+        [7u64,1718,1718,0x651b7f6a,0x651b7f6a,3972143,3991916],
+        [12u64,2474,2474,0x1d077d8e,0x1d077d8e,556365,579330],
+        [12u64,2476,2476,0x1d077d98,0x1d077d98,594664,608739],
+        [12u64,2477,2477,0x1d077da7,0x1d077da7,616713,620603],
+        [12u64,2477,2477,0x1d077da7,0x1d077da7,632068,644277],
+        [16u64,2875,2875,0x1af67d49,0x1af67d49,77825,88046],
+        [17u64,3147,3147,0x5af67d4b,0x5af67d4b,3236931,3244027]]
+    for r in cases {
+        let path=la_highway(survey,r[0])
+        if r[1]<=path.first || r[2]>=path.end ||
+                la_link_key(survey,r[1]).to_u64()!=r[3] ||
+                la_link_key(survey,r[2]).to_u64()!=r[4] {return false}
+        let first=r[5].to_f64()*0.01
+        let last=r[6].to_f64()*0.01
+        if first<la_link_end(survey,r[1]-1) || first>=la_link_end(survey,r[1]) ||
+                last<=la_link_end(survey,r[2]-1) || last>la_link_end(survey,r[2]) {return false}
+        let entry=la_tunnel_gate(path.id,r[1],first)
+        let exit=la_tunnel_gate(path.id,r[2],last)
+        if entry.sign!= -1.0 || exit.sign!=1.0 || std.f64.abs(entry.clear)>0.001 ||
+                std.f64.abs(exit.clear)>0.001 {return false}
+        for at in [first-20.0,(first+last)*0.5,last+20.0] {
+            let j=path.first
+            while j<path.end && la_link_end(survey,j)<=at {j+=1}
+            if j==path.first || j>=path.end {return false}
+            let a=la_link_end(survey,j-1)
+            let b=la_link_end(survey,j)
+            let pin=la_highway_pin(roads,la_link_key(survey,j),(at-a)/(b-a))
+            let position=LaLaneMove{station:at}
+            for z in [0.22f64,1.0,4.0] {
+                let v=LaView{east:pin.east,north:pin.north,zoom:z}
+                for day in [0i32,256] {
+                    for y in 390u64..443 {
+                        for x in 614u64..667 {view[1280*y+x]=0x17171f}
+                    }
+                    let shown=la_highway_draw(mut view,depth,roads,survey,v,day,0,path,
+                        path.first,path.end,position,pass,1.0,[])
+                    if shown!=(at<first || at>=last) {return false}
+                }
+            }
+        }
     }
     true
 }
@@ -216,6 +332,8 @@ pub fn main()->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Clock} {
     let tiles=0u64
     if !la_probe_highways(roads,survey) {return 11}
     if !la_probe_crossings(roads) {return 19}
+    if !la_probe_sr60(roads,survey) {return 20}
+    if !la_probe_tunnels(mut view,depth,roads,survey) {return 21}
     if !la_probe_wilcox(roads,survey) {return 14}
     let samples=0i64
     for index in 0i32..16 {

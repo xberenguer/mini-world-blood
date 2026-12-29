@@ -51,7 +51,7 @@ fn la_trip_visible(pavement:u32,active:u32)->bool {
 }
 
 fn la_street_car(mut view:[u32],depth:[u16],map:LaSurvey,v:LaView,day:i32,active:u32,
-        r:RimRoute,i:u64,cm:f64,ride:CityRide,opacity:f64)->bool {
+        r:RimRoute,i:u64,cm:f64,ride:CityRide,opacity:f64,wilcox:[LaDeck])->bool {
     let at=LA_TRIP_POINTS+20*i
     let pav=std.bytes.load_u32_le(map.street.paths,at+12)
     if !la_trip_visible(pav,active) {return false}
@@ -117,13 +117,18 @@ fn la_street_car(mut view:[u32],depth:[u16],map:LaSurvey,v:LaView,day:i32,active
     p.east+=right.x
     p.north+=right.y
     let center=la_xy(v,p.east,p.north,0.0)
+    // Only the surveyed lower road passes under the pair at SR 60.
+    // Visibility never advances or cancels a trip.
+    if source==0 && key==433538 {
+        return la_highway_paint(mut view,depth,v,center,p,ride.trip,day,alpha,clip,wilcox)
+    }
     la_highway_paint(mut view,depth,v,center,p,ride.trip,day,alpha,clip,[])
 }
 
 // Keep a whole street's clock independent of scale. Thin the rendered
 // population only after resolving the queues for each through lane.
 fn la_street_line(mut view:[u32],depth:[u16],map:LaSurvey,v:LaView,day:i32,active:u32,
-        ms:i64,line:LaStreetLine,alpha:f64)->i32 {
+        ms:i64,line:LaStreetLine,alpha:f64,wilcox:[LaDeck])->i32 {
     let r=line.r
     let end=r.first+r.points-1
     let lane=6u64
@@ -152,7 +157,7 @@ fn la_street_line(mut view:[u32],depth:[u16],map:LaSurvey,v:LaView,day:i32,activ
             let sample=auto_seed(car.trip.ticket,4507).to_f64()*0.000001
             weight*=la_101_taper((z-0.8*sample)*5.0)
         }
-        if weight>0.0 && la_street_car(mut view,depth,map,v,day,active,r,i,cm,car,weight) {count+=1}
+        if weight>0.0 && la_street_car(mut view,depth,map,v,day,active,r,i,cm,car,weight,wilcox) {count+=1}
     }
     count
 }
@@ -161,6 +166,13 @@ fn la_street_traffic(mut view:[u32],depth:[u16],mut book:LaStreetBook,
         map:LaSurvey,v:LaView,ms:i64,day:i32,active:u32)->i32 {
     if map.street.paths.len()==0 || v.zoom<=0.12 {return 0}
     if book.index.len()==0 {book.index=Vec.filled(LA_TRIP_PATHS,0u32)}
+    let under=[LaDeck{};1]
+    let masks=0u64
+    if la_regional_grade(v.zoom)>0.0 && grand_in(la_xy(v,10855.0, -2406.0,0.0),120.0*v.zoom+8.0) {
+        let spans=[LaRegionalBridge{};18]
+        let n=la_regional_bridges(mut spans,map.regional,v)
+        masks=la_regional_street_cover(mut under,spans[..n],433538)
+    }
     la_street_hits(mut book.grid,map.street,v)
     let hours=[RimHour{};5]
     for h in 0u64..5 {hours[h]=rim_hour(ms/3600000+h.to_i64()-3)}
@@ -182,7 +194,7 @@ fn la_street_traffic(mut view:[u32],depth:[u16],mut book:LaStreetBook,
         let slot=la_street_page(mut book,hit.id)
         la_street_agenda(mut book.lines[slot],map.street,hit,ms,hours)
         if book.lines[slot].rides.len()>0 {
-            seen+=la_street_line(mut view,depth,map,v,day,active,ms,book.lines[slot],weight)
+            seen+=la_street_line(mut view,depth,map,v,day,active,ms,book.lines[slot],weight,under[..masks])
         }
     }
     seen

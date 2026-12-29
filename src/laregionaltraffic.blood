@@ -116,6 +116,70 @@ fn la_car_ink(stroke:LaCarStroke,x:f64,y:f64,extent2:f64)->bool {
 struct LaCarClip {
     road:LaCarStroke,extent2:f64
     prev:LaCarStroke=LaCarStroke{},next:LaCarStroke=LaCarStroke{}
+    // Projected portal half-plane, relative to road.x/y. Inactive on
+    // ordinary links, including users of the shared local car painter.
+    portal:f64=0.0,nx:f64=0.0,ny:f64=0.0,edge:f64=0.0,far:f64=1.0
+}
+
+@derive(Copy)
+struct LaTunnelGate {clear:f64=0.0,sign:f64=0.0}
+
+// Signed distance to the nearest entrance (-) or exit (+). Positive
+// clearance means open air. Only one edge can touch the vehicle here.
+priv fn la_tunnel_interval(at:f64,a:f64,b:f64)->LaTunnelGate {
+    if at-a<b-at {LaTunnelGate{clear:a-at,sign: -1.0}}
+    else {LaTunnelGate{clear:at-b,sign:1.0}}
+}
+
+// LRT1 aab1e4c3. Projected OSM tunnel=yes endpoints on signed links.
+// OpenStreetMap contributors, ODbL 1.0, 2026-12-29 09:04:44 UTC.
+// Keep a lane-role hold separate from a positive tunnel registration.
+fn la_tunnel_gate(id:i64,link:u64,at:f64)->LaTunnelGate {
+    // I-405 NB way 124550369 spans a vertex. No opening at link 914.
+    if id==3 && (link==913 || link==914) {return la_tunnel_interval(at,77914.29,78049.69)}
+    // I-210 EB 1220367236 + 31779249, WB 173375844 + 123461833.
+    if id==6 && link==1291 {return la_tunnel_interval(at,30395.93,30593.49)}
+    if id==7 && link==1718 {return la_tunnel_interval(at,39721.43,39919.16)}
+    // SR 110 NB only. 2477 carries two separate tunnels.
+    if id==12 {
+        if link==2474 {return la_tunnel_interval(at,5563.65,5793.30)} // 148249794
+        if link==2476 {return la_tunnel_interval(at,5946.64,6087.39)} // 148249792
+        if link==2477 {
+            if at<6263.355 {return la_tunnel_interval(at,6167.13,6206.03)} // 148249799
+            return la_tunnel_interval(at,6320.68,6442.77) // 35394395
+        }
+    }
+    // I-110 SB and NB. District ownership still wins when active.
+    if id==16 && link==2875 {return la_tunnel_interval(at,778.25,880.46)} // 1528876151
+    if id==17 && link==3147 {return la_tunnel_interval(at,32369.31,32440.27)} // 1528876154
+    LaTunnelGate{}
+}
+
+// At distance the car is a single light. Fade it over its last 4 m of
+// daylight. At street scale intersect each body and lamp sample with
+// the normal to the projected road cross section, including skew views.
+fn la_car_portal(mut clip:LaCarClip,axis:LaVehiclePin,z:f64,gate:LaTunnelGate) {
+    let sx= -0.277079*axis.dn-0.267761*axis.de
+    let sy=0.186376*axis.dn-0.195327*axis.de
+    let length=std.f64.sqrt(sx*sx+sy*sy)
+    if length<=0.0 {return}
+    let det=0.277079*0.195327+0.267761*0.186376
+    clip.portal=la_regional_grade(z)
+    clip.far=la_101_taper(gate.clear/4.0)
+    clip.nx= -sy*gate.sign/length
+    clip.ny=sx*gate.sign/length
+    clip.edge=0.5+gate.clear*det*z/length
+}
+
+@inline
+fn la_car_transmission(clip:LaCarClip,decks:[LaDeck],grade:f64,x:f64,y:f64)->f64 {
+    if !la_car_open(clip,x,y) {return 0.0}
+    // Test the union once. Overlapping pieces must not dim a car twice.
+    let light=if grade>0.0 && la_101_under(decks,x,y) {1.0-grade} else {1.0}
+    if clip.portal<=0.0 {return light*clip.far}
+    let d=clip.edge+clip.nx*(x-clip.road.x)+clip.ny*(y-clip.road.y)
+    let open=std.f64.clamp(d,0.0,1.0)
+    light*(clip.far+(open-clip.far)*clip.portal)
 }
 
 fn la_car_clip(roads:[u8],survey:[u8],v:LaView,path:LaHighway,link:u64,
@@ -179,11 +243,13 @@ priv fn la_highway_detail(mut view:[u32],depth:[u16],v:LaView,center:MapPin,p:La
             let w=(b*fx-a*fy)*inv
             if std.f64.abs(w)>m.side+0.9+m.top+0.6/gain ||
                     std.f64.abs(u)>m.length+pool+m.top+0.6/gain {continue}
-            if !la_car_open(clip,x.to_f64(),y.to_f64()) || la_101_under(decks,x.to_f64(),y.to_f64()) {continue}
+            // The detail shader runs only above 1x, with fully opaque decks.
+            let light=la_car_transmission(clip,decks,1.0,x.to_f64(),y.to_f64())
+            if light<=0.0 {continue}
             let back=view[i]
             let color=la_101_finish(back,m,u,w,du,dw,gain)
             if color!=back {
-                let ink=la_101_ink(back,color,weight)
+                let ink=la_101_ink(back,color,weight*light)
                 if ink!=back {view[i]=ink;shown=true}
             }
         }
@@ -212,6 +278,7 @@ priv fn la_highway_paint(mut view:[u32],depth:[u16],v:LaView,center:MapPin,p:LaV
     // A Wilcox lane projects to 1.10 samples at 1x. Narrow the
     // coverage kernel continuously while keeping the same paint.
     let radius=1.15+0.15*z-0.39*la_101_taper((z-0.22)/0.78)
+    let grade=if decks.len()>0 {la_regional_grade(z)} else {0.0}
     let pad=end+radius
     let x0=std.f64.max(0.0,center.x-pad).to_i32()
     let x1=std.f64.min(1280.0,center.x+pad+1.0).to_i32()
@@ -228,11 +295,12 @@ priv fn la_highway_paint(mut view:[u32],depth:[u16],v:LaView,center:MapPin,p:LaV
             let gap=std.f64.max(0.0,std.f64.abs(along)-end)
             let d=std.f64.sqrt(gap*gap+side*side)
             if d>=radius {continue}
-            if !la_car_open(clip,x.to_f64(),y.to_f64()) || la_101_under(decks,x.to_f64(),y.to_f64()) {continue}
+            let light=la_car_transmission(clip,decks,grade,x.to_f64(),y.to_f64())
+            if light<=0.0 {continue}
             let front=fy/scale+along*z
             let lamp=la_101_ink(tail,head,0.5+front)
             let ink=twilight(roof,lamp,day.to_u32())
-            let alpha=weight*(1.0-detail)*std.f64.min(1.0,1.45*(radius-d))
+            let alpha=weight*light*(1.0-detail)*std.f64.min(1.0,1.45*(radius-d))
             let back=view[id]
             let color=la_101_ink(back,ink,alpha)
             if color!=back {view[id]=color;shown=true}
@@ -262,7 +330,14 @@ priv fn la_highway_draw(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],v:LaVi
     let center=la_xy(v,pin.east,pin.north,0.0)
     let pad=5.0*v.zoom+2.0
     if center.x< -pad || center.y< -pad || center.x>=1280.0+pad || center.y>=832.0+pad {return false}
+    // Use the final displaced travel station. A hidden ticket keeps
+    // its original time, phase, lane and paint on the far side.
+    let gate=la_tunnel_gate(path.id,lo,at)
+    if gate.sign!=0.0 && gate.clear<= -18.0 {return false}
     let clip=la_car_clip(roads,survey,v,path,lo,axis,at-a,b-at)
+    if gate.sign!=0.0 && gate.clear<18.0 {
+        la_car_portal(mut clip,axis,v.zoom,gate)
+    }
     la_highway_paint(mut view,depth,v,center,pin,pass,day,alpha,clip,decks)
 }
 
@@ -348,9 +423,9 @@ fn la_regional_traffic(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],
     let c=rim_hour(key)
     let d=rim_hour(key+1)
     let seen=0i32
-    let spans=[LaRegionalBridge{};16]
+    let spans=[LaRegionalBridge{};18]
     let count=la_regional_bridges(mut spans,roads,v)
-    let decks=[LaDeck{};16]
+    let decks=[LaDeck{};18]
     for i in 0u64..LA_FLOW_COUNT {
         let covered=la_regional_cover(mut decks,spans[..count],i)
         let path=la_highway(survey,i)
