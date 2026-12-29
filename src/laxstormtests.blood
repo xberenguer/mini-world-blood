@@ -1,0 +1,122 @@
+namespace projector
+
+test "LA LAX February flow is a single Pacific afternoon with five reported approaches" {
+    assert !lax_east_window(1707082619999) && lax_east_window(1707082620000)
+    assert lax_east_window(1707099839999) && !lax_east_window(1707099840000)
+    assert !lax_east_window(1707156600000) && !lax_east_window(1738722063000)
+    let times=[1707082620000i64,1707084000000,1707092700000,1707099600000,1707099660000]
+    let axes=[1u64,3,3,3,2]
+    let delays=[144i64,24,50,60,66]
+    let heights=[1800.0f64,400.0,700.0,900.0,900.0]
+    let seen=0u32
+    for i in 1u64..4 {
+        let last=0i64
+        for j in 0i64..94 {
+            let q=lax_east_slot(i,j)
+            assert q.at-last>110000 && lax_east_window(q.at)
+            last=q.at
+            if q.report==0 {continue}
+            let k=(q.report-1).to_u64()
+            assert q.arrival && axes[k]==i && q.at==times[k]+1000*delays[k]
+            let p=lax_east_flight(lax_east(i),q, -delays[k].to_f64())
+            assert p.model.length==[4451i32,3360,3950,3950,3950][k]
+            let feet=p.z/0.3048+[0.0f64,109.9,114.8,121.7][i]
+            assert std.f64.abs(feet-heights[k])<75.0 && p.weight>0.0
+            seen|=1u32<<k.to_u32()
+        }
+    }
+    assert seen==31
+}
+
+test "LA LAX east planes clear the displaced thresholds and turn toward the terminals" {
+    for i in 0u64..4 {
+        let r=lax_east(i)
+        let w=lax_strip(i)
+        let end=lax_xy(r,r.length,0.0)
+        assert std.f64.abs(end.x-w.e)<0.00001 && std.f64.abs(end.y-w.n)<0.00001
+        assert r.near==w.far && r.far==w.near && r.side== -w.side
+        if i==0 {continue}
+        for j in [0i64,1,7,55,93] {
+            let q=lax_east_slot(i,j)
+            let center=lax_east_flight(r,q,0.0)
+            assert center.z==0.0 && center.de>0.99 && center.dn>0.10
+            let s=(center.e-r.e)*r.de+(center.n-r.n)*r.dn
+            if q.arrival {
+                assert s>r.near+300.0 && s<r.near+350.0
+                assert lax_east_flight(r,q, -0.1).z>0.0
+            } else {
+                assert std.f64.abs(s-r.near-48.0)<0.00001
+                assert lax_east_flight(r,q,54.0).z>0.0
+            }
+            let prev=center
+            for k in 1i64..250 {
+                let p=lax_east_flight(r,q,k.to_f64()*0.25)
+                let a=p.e-prev.e
+                let b=p.n-prev.n
+                assert a*a+b*b<484.0 && a*r.de+b*r.dn>= -0.00001
+                if p.z==0.0 {
+                    let along=(p.e-r.e)*r.de+(p.n-r.n)*r.dn
+                    assert along>=r.near && along<=r.length-r.far
+                    assert ((p.n-r.n)*r.de-(p.e-r.e)*r.dn)*r.side>= -0.00001
+                }
+                prev=p
+            }
+        }
+    }
+}
+
+test "LA LAX archived rain glints and wheel wakes require visible wet pavement" {
+    let v=LaView{east: -15940.0,north: -13010.0,zoom:5.2}
+    let g=Vec.filled(1280*832,0x202638u32)
+    let d=Vec.filled(g.len(),0u16)
+    let stamp=1707099663000i64
+    let wet=la_wetness(0.82,0.70)
+    let dry=la_wetness(0.0,1.0)
+    let plain=Vec.filled(g.len(),0x202638u32)
+    let saved=Vec.filled(g.len(),0u32)
+    assert la_lax_aircraft(mut plain,d,v,stamp,0)>0
+    assert la_lax_aircraft_wet(mut g,d,v,stamp,0,dry)>0
+    for k in 0u64..g.len() {assert g[k]==plain[k];g[k]=0x202638}
+    assert la_lax_aircraft_wet(mut g,d,v,stamp,0,wet)>0
+    let delta=0i32
+    for k in 0u64..g.len() {
+        if g[k]!=plain[k] {delta+=1}
+        saved[k]=g[k]
+        g[k]=0x202638
+    }
+    assert delta>250
+    let pan=LaView{east: -16440.0,north: -12910.0,zoom:1.2}
+    let _=la_lax_aircraft_wet(mut g,d,pan,stamp+7000,0,wet)
+    for k in 0u64..g.len() {g[k]=0x202638}
+    assert la_lax_aircraft_wet(mut g,d,v,stamp,0,wet)>0
+    for k in 0u64..g.len() {assert saved[k]==g[k];g[k]=0x202638;d[k]=65535}
+    assert la_lax_aircraft_wet(mut g,d,v,stamp,0,wet)==0
+    assert la_lax_aircraft_wet(mut g,d,pan,stamp,0,wet)==0
+    for k in 0u64..g.len() {assert g[k]==0x202638}
+    assert la_lax_aircraft_wet(mut g,[],pan,stamp,0,wet)==0
+}
+
+test "LA LAX storm lights sweep toward the field and end outside this episode" {
+    let v=LaView{east: -15417.0,north: -12240.0,zoom:0.435}
+    let g=Vec.filled(1280*832,0x282830u32)
+    let h=Vec.filled(g.len(),0x282830u32)
+    let d=Vec.filled(g.len(),0u16)
+    assert la_lax_runways_at(mut g,v,0,LAX_EAST_UNTIL)==4
+    assert la_lax_runways(mut h,v,0)==4
+    for k in 0u64..g.len() {assert g[k]==h[k]}
+    assert la_lax_runways_at(mut g,v,0,LAX_EAST_FROM)==4
+    let changed=0i32
+    for k in 0u64..g.len() {if g[k]!=h[k] {changed+=1}}
+    assert changed>3000
+    let r=lax_east(3)
+    let aim=lax_xy(r, -731.52,0.0)
+    let close=LaView{east:aim.x,north:aim.y,zoom:4.0}
+    let stamp=1707099600000i64
+    let i=415u64*1280+640
+    let old=g[i]
+    lax_malsr(mut g,d,close,r,stamp+100,0)
+    assert g[i]==old
+    lax_malsr(mut g,d,close,r,stamp,0)
+    assert g[i]!=old
+    assert la_lax_runways_at(mut g,LaView{},0,stamp)==0
+}
