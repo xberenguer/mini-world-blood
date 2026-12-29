@@ -7,6 +7,9 @@ contains the [input manifest](../../tools/mojave_inputs.txt) and synthetic
 tests. Supply the arrays separately. Acquiring and reprojecting the
 original satellite products is a separate step.
 
+The optional [50 m relief supplement](MOJAVERELIEF.md) uses the same
+survey to resolve finer slopes around the road at close zoom.
+
 From the repository root, with Python and NumPy available, run
 
 ```sh

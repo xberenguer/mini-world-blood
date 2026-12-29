@@ -1,0 +1,263 @@
+namespace projector
+
+// Optional MJR1 50 m elevation detail for the existing MJV1 plane.
+// Modified Copernicus WorldDEM-30 and WorldDEM-90. See
+// docs/world/MOJAVERELIEF.md for credits, coverage and error checks.
+const MJR_BYTES:u64=6647616
+const MJR_TILES:u64=6398
+const MJR_BASE:u64=96064
+
+// Validate once on load. The corrections reference this exact MJV1
+// revision. mojave_valid must have already checked its trailing CRC.
+fn mojave_relief_valid(raw:[u8],data:[u8])->bool {
+    if raw.len()!=MJR_BYTES || data.len()!=MOJAVE_FILE ||
+        std.bytes.load_u32_le(data,MOJAVE_FILE-4)!=0xa52ceee4 {return false}
+    let header=[0x31524a4du32,6647616,32611,320000,4032000,240,200,50,32,6398,96064,
+        200,1,21000,4000,0xa52ceee4]
+    for i in 0u64..header.len() {
+        if std.bytes.load_u32_le(raw,4*i)!=header[i] {return false}
+    }
+    let count=0u64
+    for i in 0u64..240*200 {
+        let id=basin_pair(raw,64+2*i)
+        if id!=0 {count+=1;if id!=count {return false}}
+    }
+    count==MJR_TILES && std.hash.crc32c(raw)==0xf542ec13
+}
+
+struct MojaveRelief {
+    stamp:i64,raw:Vec<u8>,done:Vec<u8>,shade:Vec<u8>
+}
+
+// One shade byte per site. Each visible block is lit only once per
+// clock setting. A pan reuses the previous blocks regardless of zoom.
+fn mojave_relief(move raw:Vec<u8>)->MojaveRelief {
+    let n=if raw.len()==MJR_BYTES {MJR_TILES} else {0u64}
+    MojaveRelief{stamp:0,raw:move raw,done:Vec.filled(n,0u8),shade:Vec.filled(n*1024,128u8)}
+}
+
+@inline
+fn mjr_tile(raw:[u8],x:i32,y:i32)->u64 {
+    if x<0 || y<0 || x>=240 || y>=200 {return 0}
+    let k=basin_pair(raw,64+2*(y*240+x).to_u64())
+    if k>MJR_TILES {0u64} else {k}
+}
+
+@inline
+priv fn mjr_delta(raw:[u8],x:i32,y:i32)->i32 {
+    let t=mjr_tile(raw,x>>5,y>>5)
+    if t==0 {return 0}
+    let q=raw[MJR_BASE+(t-1)*1024+((y&31)*32+(x&31)).to_u64()].to_i32()
+    if q>=128 {q-256} else {q}
+}
+
+// 50 m site (i,j), with a one-site apron. Coarse centres are
+// 100 m from their edge. Grid fractions are exact eighths.
+@inline
+priv fn mjr_blend(q:[f64],x:i32,y:i32)->f64 {
+    let u=x*2+5
+    let v=y*2+5
+    let a=((u>>3)+10*(v>>3)).to_u64()
+    let fx=(u&7).to_f64()*0.125
+    let fy=(v&7).to_f64()*0.125
+    ridge_lerp(ridge_lerp(q[a],q[a+1],fx),ridge_lerp(q[a+10],q[a+11],fx),fy)
+}
+
+// Replace just the local normal's contribution to diffuse daylight.
+// Retain the regional skyline, primary materials and seasonal albedo.
+// A single solar vector applies over a 1600 m block.
+priv fn mjr_light(mut codes:[u8],data:[u8],raw:[u8],mask:[u8],sky:MojaveSky,tx:i32,ty:i32,t:u64) {
+    let out=(t-1)*1024
+    let sun=mojave_sun(sky,320800+1600*tx,4031200-1600*ty)
+    if sun.up<=0.0 {
+        for i in out..out+1024 {codes[i]=128}
+        return
+    }
+    let height=[0.0f64;100]
+    let dry=[false;100]
+    let vis=[0.0f64;100]
+    let incidence=[0.0f64;100]
+    for j in 0i32..10 {
+        let y=std.num.clamp(ty*8+j-1,0,1599)
+        for i in 0i32..10 {
+            let x=std.num.clamp(tx*8+i-1,0,1919)
+            let at=mojave_cell(x,y)
+            let p=(j*10+i).to_u64()
+            height[p]=mojave_height(data,at).to_f64()
+            let kind=data[at+2]&15
+            if kind==7 || kind==6 {continue}
+            dry[p]=true
+            let e=mojave_height(data,mojave_cell(x+1,y))-mojave_height(data,mojave_cell(x-1,y))
+            let n=mojave_height(data,mojave_cell(x,y-1))-mojave_height(data,mojave_cell(x,y+1))
+            let lit=mojave_incidence(sun,e.to_f64()*0.0025,n.to_f64()*0.0025)
+            let reach=mask[(y*1920+x).to_u64()].to_f64()/255.0
+            vis[p]=if kind==4 {reach*0.24} else {reach}
+            incidence[p]=std.f64.max(0.0,lit)*vis[p]
+        }
+    }
+    let z=[0.0f64;1156]
+    let extra=[false;1156]
+    for j in -1i32..33 {
+        for i in -1i32..33 {
+            let delta=mjr_delta(raw,tx*32+i,ty*32+j)
+            let p=((j+1)*34+i+1).to_u64()
+            extra[p]=delta!=0
+            z[p]=mjr_blend(height,i,j)+delta.to_f64()
+        }
+    }
+    let ambient=(0.37+0.10*desert_fraction(sun.up*2.0))/0.73
+    let weight=128.0*roof_curve(sun.up/0.16)
+    for j in 0i32..32 {
+        for i in 0i32..32 {
+            let p=((j+1)*34+i+1).to_u64()
+            let index=out+(j*32+i).to_u64()
+            if !dry[((j/4+1)*10+i/4+1).to_u64()] ||
+                !(extra[p+1] || extra[p-1] || extra[p-34] || extra[p+34]) {
+                codes[index]=128
+                continue
+            }
+            let e=(z[p+1]-z[p-1])*0.01
+            let n=(z[p-34]-z[p+34])*0.01
+            let exact=std.f64.max(0.0,mojave_incidence(sun,e,n))*mjr_blend(vis,i,j)
+            let base=mjr_blend(incidence,i,j)
+            let gain=std.f64.round(weight*(exact-base)/(ambient+base)).to_i32()
+            codes[index]=std.num.clamp(128+gain,48,224).to_u8()
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn mjr_row(mut row:[i32],codes:[u8],raw:[u8],left:i32,n:i32,y:i32) {
+    let k=0i32
+    while k<n {
+        let x=left+k
+        let t=mjr_tile(raw,x>>5,y>>5)
+        let end=std.num.min(n,k+32-(x&31))
+        if t==0 {
+            for j in k..end {row[j.to_u64()]=128}
+        } else {
+            let pos=(t-1)*1024+((y&31)*32+(x&31)).to_u64()
+            for j in k..end {row[j.to_u64()]=codes[pos+(j-k).to_u64()].to_i32()}
+        }
+        k=end
+    }
+}
+
+// Half-metre origins retain the existing camera registration. Use
+// two rolling rows, including the next site beyond the last sample.
+@overflow(wrap)
+fn mojave_relief_draw(mut area:[u32],mut cache:MojaveRelief,data:[u8],mask:[u8],
+        view:MojaveView)->u64 {
+    if cache.raw.len()!=MJR_BYTES || area.len()!=1280*832 || mask.len()!=1920*1600 ||
+        data.len()!=MOJAVE_FILE || cache.done.len()!=MJR_TILES ||
+        cache.shade.len()!=MJR_TILES*1024 || view.scale>=100 {return 0}
+    let q=mojave_camera(view)
+    let amp=std.f64.round(256.0*roof_curve((100-q.scale).to_f64()/65.0)).to_i32()
+    if amp==0 {return 0}
+    let sky=mojave_sky(q.ms)
+    if mojave_sun(sky,q.east,q.north).up<= -0.03 {return 0}
+    if cache.stamp!=q.ms {
+        cache.stamp=q.ms
+        for i in 0u64..MJR_TILES {cache.done[i]=0}
+    }
+    let sx=2*(q.east-320000-640*q.scale)+q.scale-50
+    let sy=2*(4032000-q.north-416*q.scale)+q.scale-50
+    let left=sx/100
+    let right=(sx+2558*q.scale)/100+1
+    let top=sy/100
+    let bottom=(sy+1662*q.scale)/100+1
+    let loaded=0u64
+    let any=false
+    for y in (top>>5)..=(bottom>>5) {
+        for x in (left>>5)..=(right>>5) {
+            let t=mjr_tile(cache.raw,x,y)
+            if t==0 {continue}
+            any=true
+            if cache.done[t-1]!=0 {continue}
+            mjr_light(mut cache.shade,data,cache.raw,mask,sky,x,y,t)
+            cache.done[t-1]=1
+            loaded+=1
+        }
+    }
+    if !any {return 0}
+    let width=right-left+1
+    let rows=[128i32;5124]
+    let prev= -999i32
+    let indices=[0u64;1280]
+    let frac=[0i32;1280]
+    for i in 0i32..1280 {
+        let xx=std.num.max(0,sx+2*q.scale*i)
+        indices[i.to_u64()]=(xx/100-left).to_u64()
+        frac[i.to_u64()]=((xx%100)*256+50)/100
+    }
+    for j in 0i32..832 {
+        let yy=std.num.max(0,sy+2*q.scale*j)
+        let iy=yy/100
+        let fy=((yy%100)*256+50)/100
+        let a=(iy&1).to_u64()*2562
+        let b=2562u64-a
+        if iy!=prev {
+            if iy!=prev+1 {mjr_row(mut rows[a..a+2562],cache.shade,cache.raw,left,width,iy)}
+            mjr_row(mut rows[b..b+2562],cache.shade,cache.raw,left,width,iy+1)
+            prev=iy
+        }
+        let offset=j.to_u64()*1280
+        for i in 0u64..1280 {
+            let x=indices[i]
+            let fx=frac[i]
+            let v=rows[a+x]*(256-fx)+rows[a+x+1]*fx
+            let w=rows[b+x]*(256-fx)+rows[b+x+1]*fx
+            // Q16 bilinear weights and a neutral code of 128.
+            // Multiplying by amp <= 256 stays within signed 32 bits.
+            let diff=v*(256-fy)+w*fy-8388608
+            let k=256+((diff*amp+4194304)>>23)
+            if k!=256 {area[offset+i]=brighten(area[offset+i],k.to_u32())}
+        }
+    }
+    loaded
+}
+
+test "MJR1 reconstructs 50 m centres and both sides of a 1600 m boundary" {
+    let h=[0.0f64;100]
+    for i in 0u64..100 {h[i]=(80*(i%10)+40*(i/10)).to_f64()}
+    assert mjr_blend(h, -1, -1)==45.0 && mjr_blend(h,0,0)==75.0
+    assert mjr_blend(h,31,31)==1005.0 && mjr_blend(h,32,32)==1035.0
+    let d=Vec.filled(MJR_BASE+2048,0u8)
+    d[64]=1;d[66]=2
+    d[MJR_BASE+31]=129;d[MJR_BASE+1024]=127
+    assert mjr_delta(d,31,0)== -127 && mjr_delta(d,32,0)==127
+    assert mjr_delta(d,64,0)==0 && mjr_delta(d, -1,0)==0
+    assert mjr_tile(d,239,200)==0 && mjr_tile(d,240,199)==0
+    let shades=[128u8;2048]
+    shades[31]=71;shades[1024]=167;shades[1055]=181
+    let row=[0i32;35]
+    mjr_row(mut row,shades,d,31,35,0)
+    assert row[0]==71 && row[1]==167 && row[32]==181 && row[33]==128 && row[34]==128
+    assert !mojave_relief_valid(d,d)
+}
+
+test "MJR1 responds to sun direction and retains water, night and skyline shade" {
+    let raw=Vec.filled(MJR_BASE+1024,0u8)
+    raw[64]=1
+    let p=16u64*32+16
+    raw[MJR_BASE+p+1]=20
+    raw[MJR_BASE+p-1]=236
+    let base=Vec.filled(64+4096*24,0u8)
+    let open=Vec.filled(1920*10,255u8)
+    let shadow=Vec.filled(1920*10,0u8)
+    let codes=[0u8;1024]
+    let sky=MojaveSky{meridian:0.8,east:0.6,pole:0.0}
+    mjr_light(mut codes,base,raw,open,sky,0,0,1)
+    assert codes[p]<120 && codes[p+4]==128
+    sky.east= -0.6
+    mjr_light(mut codes,base,raw,open,sky,0,0,1)
+    assert codes[p]>136
+    mjr_light(mut codes,base,raw,shadow,sky,0,0,1)
+    assert codes[p]==128
+    base[mojave_cell(4,4)+2]=7
+    mjr_light(mut codes,base,raw,open,sky,0,0,1)
+    assert codes[p]==128
+    sky.meridian= -0.8
+    mjr_light(mut codes,base,raw,open,sky,0,0,1)
+    for i in 0u64..1024 {assert codes[i]==128}
+}

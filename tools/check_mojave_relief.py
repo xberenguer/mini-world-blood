@@ -1,0 +1,87 @@
+"""Compare the decoded regional elevation and grade to interior TRH1 sites."""
+import argparse
+from pathlib import Path
+
+import numpy as np
+from scipy.ndimage import map_coordinates
+
+import pack_mojave_relief as mjr
+
+
+def references(folder):
+    """Independent 32 m square means and grades 96 m apart, entirely inside a TRH1 tile."""
+    land, height = folder / "i15-land.bin", folder / "i15-height.bin"
+    mjr.checked(land, 19198144, "55423c63a2a5460b969c1a73b426a80feed603bcebf47778253532d4c7cfd227")
+    mjr.checked(height, 35942464, "f9920c639946470033f7c6a5779e54856a5fb73ca16fbe290268f3b0277cf3f7")
+    table = np.memmap(land, mode="r", offset=64, dtype="<u2", shape=(480, 576))
+    y, x = np.nonzero(table)
+    records = np.memmap(height, offset=64, dtype="u1", mode="r", shape=(7020, 5120))
+    v, u = np.indices((12, 12))*4+8
+    for start in range(0, len(x), 96):
+        t = slice(start, start+96)
+        tile = records[table[y[t], x[t]]-1]
+        anchors = tile[:, :1024].view("<u2").reshape(-1, 16, 32).astype("i4")
+        z = np.repeat(np.repeat(anchors, 4, 1), 2, 2)+tile[:, 1024:].view("i1").reshape(-1, 64, 64)
+
+        def mean(i, j):
+            return sum(z[:, v+j+r, u+i+c] for r in range(4) for c in range(4))/64.
+
+        east = 380928+x[t, None, None]*512+8*u+16
+        north = 3763200+y[t, None, None]*512+8*v+16
+        yield (east, north, mean(0, 0), (mean(6, 0)-mean(-6, 0))/96,
+               (mean(0, 6)-mean(0, -6))/96)
+
+
+def audit(older, detail, drive):
+    z = mjr.coarse(older)
+    payload = detail.read_bytes()
+    mjr.verify(payload)
+    ids = np.frombuffer(payload, "<u2", 48000, 64).reshape(200, 240)
+    delta = np.frombuffer(payload, "i1", offset=mjr.BASE).reshape(-1, 32, 32)
+    count = np.zeros(4)
+    sums = np.zeros((4, 4))
+
+    def height(i, j):
+        return map_coordinates(z, [j, i], order=1, output="f8")
+
+    def fine(i, j):
+        # Read the signed metre at each 50 m tap, including neighbours
+        # across sparse block boundaries. Derive the 200 m centres anew.
+        def at(x, y):
+            index = ids[y//32, x//32].astype(int)
+            extra = np.where(index, delta[index-1, y % 32, x % 32], 0)
+            return height((x+.5)/4-.5, (y+.5)/4-.5)+extra
+        u, v = np.floor(i).astype(int), np.floor(j).astype(int)
+        a, b = i-u, j-v
+        return ((1-a)*at(u, v)+a*at(u+1, v))*(1-b)+((1-a)*at(u, v+1)+a*at(u+1, v+1))*b
+
+    for east, north, h, e, n in references(drive):
+        x, y = (east-320000)/200-.5, (4032000-north)/200-.5
+        u, v = (east-320000)/50-.5, (4032000-north)/50-.5
+        old_e = (height(x+1, y)-height(x-1, y))/400
+        old_n = (height(x, y-1)-height(x, y+1))/400
+        new_e = (fine(u+1, v)-fine(u-1, v))/100
+        new_n = (fine(u, v-1)-fine(u, v+1))/100
+        errors = [np.abs(height(x, y)-h), np.abs(fine(u, v)-h),
+                  np.hypot(e-old_e, n-old_n), np.hypot(e-new_e, n-new_n)]
+        for k, selected in enumerate([np.ones_like(h, bool), np.hypot(e, n) > .15,
+                                      np.hypot(east-456287, north-3796833) <= 12000,
+                                      np.hypot(east-609743, north-3918392) <= 12000]):
+            count[k] += selected.sum()
+            sums[k] += [error[selected].sum() for error in errors]
+    if count[0] != 1010880 or np.any(count == 0):
+        raise ValueError("recheck reference sample locations")
+    for name, size, values in zip(("All", "Grade > 15%", "Cajon", "Halloran"), count, sums):
+        h0, h1, s0, s1 = values/size
+        print(f"{name}: {int(size)} sites, height MAE {h0:.3f} -> {h1:.3f} m, "
+              f"mean grade-vector error {s0:.4f} -> {s1:.4f}")
+        if h1 >= .65*h0 or s1 >= .65*s0:
+            raise ValueError("insufficient relief improvement")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for arg in ("mojave", "relief", "drive"):
+        parser.add_argument(arg, type=Path)
+    opts = parser.parse_args()
+    audit(opts.mojave, opts.relief, opts.drive)
