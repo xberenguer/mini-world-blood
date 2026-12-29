@@ -1,0 +1,158 @@
+namespace projector
+
+// Printed film on Luxor's west glass and the West Tower above the pool.
+// See docs/STRIP-FACADES.md. These drawings are materials, never lamps,
+// live screen content or letters placed on top of the ASCII output.
+struct LuxorPrint {
+    edition:i32= -1
+    marks:Vec<u32>=Vec.filled(0,0u32)
+    wide:Vec<u32>=Vec.filled(0,0u32)
+    level:i32= -1
+}
+
+fn luxor_edition(t:VegasTime)->i32 {
+    let date=t.year*10000+t.month*100+t.day
+    if date>=20200814 {2} else if date>=20190301 {1} else {0}
+}
+
+// Sample the same 5 by 7 alphabet used elsewhere in the city in the
+// coordinates of a real wall. The gap after the final letter is omitted.
+priv fn facade_type(word:str,x:f64,y:f64)->bool {
+    if x<0.0 || x>=1.0 || y<0.0 || y>=1.0 {return false}
+    let col=(x*(word.len()*6-1).to_f64()).to_i32()
+    let row=(y*7.0).to_i32()
+    if col%6==5 {return false}
+    (glyph(word.byte((col/6).to_u64()).to_i32())&(1u64<<(5*row+col%6).to_u64()))!=0
+}
+
+// Profile facing left. Keep the muzzle, open jaw and distinct cuts of
+// the mane with a single colour on glass. No stock lettering or bitmap.
+priv fn luxor_lion(x:f64,y:f64)->bool {
+    if x<0.0 || x>=1.0 || y<0.0 || y>=1.0 {return false}
+    let rows=[
+        0x007fc0u32,0x03fff0,0x0ffff8,0x1f8ffc,0x3c23fe,0x7ff8fe,
+        0xfffe3e,0xf83f9f,0x701fcf,0x003fcf,0x0ff3e7,0x1f87e7,
+        0x7f0fe7,0x3c1fcf,0x083fcf,0x007f9e,0x00ffbe,0x01fe3c,
+        0x01fc78,0x03f8f0,0x03f1e0,0x01e380,0x00c600,0x004000]
+    let bit=(23-(x*24.0).to_i32()).to_u32()
+    ((rows[(y*24.0).to_u64()]>>bit)&1)!=0
+}
+
+priv fn luxor_sports(x:f64,y:f64)->i32 {
+    // Invert the triangle from the apex to the NW and SW base corners.
+    // v descends from the tip, u runs southward about the midline.
+    let dx=x-1312.5
+    let dy=y-941.0
+    let v=(47.0*dy-34.5*dx)/3012.75
+    let u=(28.5*dx+48.5*dy)/3012.75-v*0.5
+    if v<0.245 || v>0.87 || std.f64.abs(u)>v*0.5-0.032 {return 0}
+    if luxor_lion(u/0.272+0.5,(v-0.251)/0.356) {return 1}
+    if facade_type("BETMGM",u/0.606+0.5,(v-0.644)/0.171) {return 2}
+    0
+}
+
+priv fn luxor_theatre(x:f64,y:f64)->i32 {
+    // Visible west elevation of OSM 136520124. The podium obscures the
+    // bottom 20 m. Corner rises span 80 m before projection.
+    let u=(x-1238.66)/25.45
+    if u<0.06 || u>=0.94 {return 0}
+    let v=(y-925.72-18.39*u-1.35)/14.25
+    if v<0.0 || v>=1.0 {return 0}
+    let a=(u-0.06)/0.88
+    if facade_type("BLUE MAN GROUP",(a-0.03)/0.94,(v-0.044)/0.195) {return 3}
+    // Three cobalt silhouettes above dark shirts with a pink backlight.
+    for i in 0i32..3 {
+        let middle=i==1
+        let dx=(a-(0.229+0.271*i.to_f64()))/0.114
+        let dy=(v-(if middle {0.487} else {0.568}))/0.222
+        if dx*dx+dy*dy<1.0 {
+            if std.f64.abs(dx)>0.26 && std.f64.abs(dx)<0.62 && std.f64.abs(dy+0.04)<0.115 {return 4}
+            if dx< -0.49 || dy< -0.63 {return 7}
+            if dx>0.5 || dy>0.52 {return 5}
+            return 6
+        }
+        if dy>0.84 && std.f64.abs(dx)<0.6+1.15*(dy-0.85) {return 4}
+    }
+    let splash=grain((a*32.0).to_i32(),(v*19.0).to_i32())
+    if v>0.3 && splash%5==0 {return 8}
+    if v>0.42 {return 9}
+    4
+}
+
+priv fn luxor_palette(level:i32)->[u32;10] {
+    let sky=sky_bands(level)
+    [0u32,sun_pixel(0xe2bc6a,0x584127,sky),sun_pixel(0xe5e3df,0x535160,sky),
+        sun_pixel(0xeae8ec,0x746c81,sky),sun_pixel(0x161329,0x0c0a19,sky),
+        sun_pixel(0x11206a,0x101739,sky),sun_pixel(0x204ad6,0x1a2869,sky),
+        sun_pixel(0x549ee6,0x365397,sky),sun_pixel(0xe34792,0x7e2550,sky),
+        sun_pixel(0x662d82,0x381944,sky)]
+}
+
+// Cache only the projected ink. A date seek with identical sunlight
+// invalidates the design. A pan or a cloud never rebuilds the geometry.
+priv fn luxor_register(mut film:LuxorPrint,edition:i32) {
+    if film.edition==edition {return}
+    film.marks.truncate(0)
+    film.level= -1
+    film.edition=edition
+    if edition==0 {return}
+    for side in 0i32..edition {
+        let x0=if side==0 {2478i32} else {2532}
+        let x1=if side==0 {2529i32} else {2625}
+        let y0=if side==0 {1851i32} else {1884}
+        let y1=if side==0 {1927i32} else {1991}
+        for j in y0..y1 {
+            let y=j.to_f64()*0.5-0.25
+            for i in x0..x1 {
+                let x=i.to_f64()*0.5-0.25
+                let k=if side==0 {luxor_theatre(x,y)} else {luxor_sports(x,y)}
+                if k!=0 {film.marks.push((k.to_u32()<<24)|(j.to_u32()<<12)|i.to_u32())}
+            }
+        }
+    }
+}
+
+fn luxor_wraps(mut pix:[u32],mut prev:[u64],mut tiles:u64,pan:Pan,t:VegasTime,mut film:LuxorPrint) {
+    if !beyond_plate(pan) || pan.x>2624 || pan.x< -81 || pan.y>1990 || pan.y<188 ||
+            pix.len()!=2560*1664 || prev.len()<512*238 {return}
+    luxor_register(mut film,luxor_edition(t))
+    let palette=luxor_palette(t.sunlight)
+    for word in film.marks {
+        let x=(word&4095).to_i32()-pan.x
+        let y=((word>>12)&4095).to_i32()-pan.y
+        if x<0 || x>=2560 || y<0 || y>=1664 {continue}
+        let k=(y*2560+x).to_u64()
+        pix[k]=twilight(palette[(word>>24).to_u64()],pix[k],226)
+        let row=(y+1)/7
+        let col=x/5
+        mark_foreground(mut prev,col,row)
+        tiles=tiles|(1u64<<(8*(row/34)+col/64).to_u64())
+    }
+}
+
+// Average only the covered subpixels, then integrate the fractional
+// footprint at the actual zoom. Transparent gaps always show terrain.
+fn wide_luxor_print(mut dst:[u32],mut film:LuxorPrint,left:i32,top:i32,n:i32,t:VegasTime) {
+    let box=MapBox{left:1239,top:925,right:1313,bottom:996}
+    if !wide_event_visible(box,left,top,n) {return}
+    luxor_register(mut film,luxor_edition(t))
+    if film.marks.len()==0 {return}
+    if film.level!=t.sunlight {
+        let palette=luxor_palette(t.sunlight)
+        blank_panel(mut film.wide,74*71)
+        for word in film.marks {
+            let x=(word&4095).to_i32()/2-box.left
+            let y=((word>>12)&4095).to_i32()/2-box.top
+            let pos=(74*y+x).to_u64()
+            let before=film.wide[pos]
+            let count=1+(before>>24)
+            let ink=palette[(word>>24).to_u64()]
+            film.wide[pos]=(count<<24)|twilight(ink,before&0xffffff,256/count)
+        }
+        for c in mut film.wide {
+            c=((((c>>24)*226+2)/4)<<24)|(c&0xffffff)
+        }
+        film.level=t.sunlight
+    }
+    wide_event_filter(mut dst,film.wide,74,box,left,top,n,true,true)
+}

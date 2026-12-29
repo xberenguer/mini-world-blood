@@ -1,0 +1,81 @@
+namespace projector
+
+test "Luxor optical film follows Pacific editions at identical exposure and excludes the other faces" {
+    assert luxor_edition(VegasTime{year:2019,month:2,day:28})==0
+    assert luxor_edition(VegasTime{year:2019,month:3,day:1})==1
+    assert luxor_edition(VegasTime{year:2020,month:8,day:13})==1
+    assert luxor_edition(VegasTime{year:2020,month:8,day:14})==2
+    let film=LuxorPrint{}
+    luxor_register(mut film,2)
+    let counts=[0i32;10]
+    for w in film.marks {
+        let x=(w&4095).to_i32()
+        let y=((w>>12)&4095).to_i32()
+        let ink=(w>>24).to_u64()
+        counts[ink]+=1
+        if ink<3 {
+            assert x>2528 && x<2625 && y>1882 && y<2008
+            let dx=x.to_f64()*0.5-0.25-1312.5
+            let dy=y.to_f64()*0.5-0.25-941.0
+            assert dx<0.0 && dy*48.5+dx*28.5>0.0 && dx*63.0+dy*1.5<0.0
+        } else {assert x>=2478 && x<2529 && y>=1851 && y<1927}
+    }
+    for i in 1u64..10 {assert counts[i]>0}
+    let all=film.marks.len()
+    luxor_register(mut film,1)
+    assert film.marks.len()+(counts[1]+counts[2]).to_u64()==all
+    luxor_register(mut film,0)
+    assert film.marks.len()==0
+    luxor_register(mut film,2)
+    assert film.marks.len()==all
+}
+
+test "Luxor print marks odd pan cells, clips on all edges and leaves the underlying glass in spaces" {
+    let pix=Vec.filled(2560*1664,0x123456u32)
+    let prev=Vec.filled(512*238,7u64)
+    let tiles=0u64
+    let t=VegasTime{year:2026,sunlight:256}
+    let f=LuxorPrint{}
+    let pan=Pan{x:1281,y:1091,extended:true}
+    luxor_wraps(mut pix,mut prev,mut tiles,pan,t,mut f)
+    assert tiles!=0 && f.marks.len()>100
+    for word in f.marks {
+        let x=(word&4095).to_i32()-pan.x
+        let y=((word>>12)&4095).to_i32()-pan.y
+        assert pix[(y*2560+x).to_u64()]!=0x123456
+        assert prev[(512*((y+1)/7)+x/5).to_u64()]==0
+    }
+    assert pix[((1882-pan.y)*2560+2625-pan.x).to_u64()]==0x123456
+    for edge in [Pan{x:2589,y:1955,extended:true},Pan{x: -51,y:225,extended:true}] {
+        tiles=0
+        luxor_wraps(mut pix,mut prev,mut tiles,edge,t,mut f)
+        assert tiles!=0
+    }
+}
+
+test "Printed area coverage restores the backdrop in gaps and on rewind without a beam" {
+    let box=MapBox{left:1239,top:925,right:1313,bottom:996}
+    let left=(box.left-VALLEY_TILE_LEFT)*128
+    let top=(box.top-VALLEY_TILE_TOP)*128
+    let dst=Vec.filled(1280*832,0x222222u32)
+    let f=LuxorPrint{}
+    for edition in [2i32,1,0,2] {
+        let date=if edition==2 {2026i32} else if edition==1 {2020} else {2018}
+        wide_luxor_print(mut dst,mut f,left,top,201,VegasTime{year:date,sunlight:0})
+        let tower=0i32
+        let pyramid=0i32
+        for j in 0u64..48 {
+            for i in 0u64..50 {
+                let k=1280*j+i
+                if dst[k]!=0x222222 {
+                    if i<16 {tower+=1} else {pyramid+=1}
+                    dst[k]=0x222222
+                }
+            }
+        }
+        assert (tower>0)==(edition>0) && (pyramid>0)==(edition==2)
+    }
+    wide_event_filter(mut dst,[0x80808080u32,0x00ffffff],2,
+        MapBox{left:1239,top:925,right:1241,bottom:926},left,top,128,true,true)
+    assert dst[0]==0x515151 && dst[1]==0x222222
+}
