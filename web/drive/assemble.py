@@ -12,6 +12,7 @@ BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE.parent))
 from region_transport import REGION_CONNECT, regional_view, regional_worker
 from observations import DRIVE_WEATHER
+from terrain_transport import hosted
 PINS = (
     ("i15-route.bin",44224,"5d928252207f7e5a27746472d64eab631b180f9f068a5c2bd1bb03dfb12c75c6"),
     ("i15-land.bin",19198144,"55423c63a2a5460b969c1a73b426a80feed603bcebf47778253532d4c7cfd227"),
@@ -39,7 +40,8 @@ def payload(raw, site):
     # The high-relief grid has many repeated delta sequences. Level six
     # avoids a long search through nearly equivalent encodings.
     level = 6 if len(raw) >= 32_000_000 or raw[:4] == b"MWX1" else 9
-    zipped = gzip.compress(raw,compresslevel=level,mtime=0)
+    codec, transport = hosted(raw) if site else (None, raw)
+    zipped = gzip.compress(transport,compresslevel=level,mtime=0)
     sha = hashlib.sha256(raw).hexdigest()
     attrs = f'data-size="{len(raw)}" data-digest="{sha}"'
     if site:
@@ -49,6 +51,8 @@ def payload(raw, site):
             fp.write(zipped)
         file.chmod(0o644)
         attrs += f' data-archive="{digest}"'
+        if codec:
+            attrs += f' data-codec="{codec}"'
         body = ""
     else:
         body = base64.b64encode(zipped).decode("ascii")
@@ -89,8 +93,8 @@ def assemble(wasm, folder, target, online=False, *, shared=None):
                          f'data-digest="{digest}" data-archive="{key}" data-share="la"></script>')
         else:
             files.append(payload(data, target.parent if online else None))
+    del layers
     replacements = {"@@TERRAIN_NOTICE@@": (BASE.parent/"terrain-notice.html").read_text(encoding="utf-8"),
-                    "@@FILES@@":"\n".join(files) + regional_worker(online),
                     "@@WORKER@@":script("../weather/wire.js") + "\n" + script("worker.js"),
                     "@@SIZES@@":str([len(code)] + [size for _, size, _ in pins]),
                     "@@VIEW@@":regional_view(online, script),
@@ -99,8 +103,18 @@ def assemble(wasm, folder, target, online=False, *, shared=None):
         if content.count(key)!=1:
             raise ValueError(f"Bad template marker {key}")
         content = content.replace(key,value)
+    if content.count("@@FILES@@") != 1:
+        raise ValueError("Bad template marker @@FILES@@")
+    # Keep the offline base64 layers out of repeated Unicode template copies.
+    before, after = content.split("@@FILES@@")
     with tempfile.NamedTemporaryFile(dir=target.parent) as fp:
-        fp.write(content.encode("utf-8"))
+        fp.write(before.encode("utf-8"))
+        for i, tag in enumerate(files):
+            if i:
+                fp.write(b"\n")
+            fp.write(tag.encode("ascii"))
+        fp.write(regional_worker(online).encode("utf-8"))
+        fp.write(after.encode("utf-8"))
         fp.flush()
         os.link(fp.name,target)
     target.chmod(0o644)

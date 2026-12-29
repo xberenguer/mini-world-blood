@@ -50,7 +50,94 @@ function run() {
   }
   wasm.asyncify_stop_unwind();
 }
+
+// The hosted drive groups up to 64 adjacent tiles at a time. Undo both
+// byte differences inside one square, starting over at each tile edge.
+function undoSlopes(block, start, side) {
+  let at = start;
+  for (let y = 0; y < side; y++) {
+    let west = 0;
+    for (let x = 0; x < side; x++,at++) {
+      west += block[at];
+      block[at] = west + (y ? block[at-side] : 0);
+    }
+  }
+}
+
+function landBatch(out, start, block, count) {
+  for (let t = 0; t < count; t++) {
+    const at = start + 2656*t;
+    out.set(block.subarray(2048*t,2048*(t+1)),at);
+    const low = 2048*count + 256*t, high = low + 256*count;
+    undoSlopes(block,low,16);
+    for (let k = 0; k < 256; k++) {
+      if (k >= 16) block[high+k] += block[high+k-16];
+      out[at+2048+2*k] = block[low+k];
+      out[at+2049+2*k] = block[high+k];
+    }
+    for (let s = 0; s < 4; s++) {
+      const src = 2560*count + 4*t + s, dst = at+2560+24*s;
+      for (let k = 0; k < 24; k++) {
+        out[dst+k] = block[src+4*count*k] + (k >= 7 && k < 18 ? out[dst+k-1] : 0);
+      }
+    }
+  }
+}
+
+function heightBatch(out, start, block, count) {
+  for (let t = 0; t < count; t++) {
+    const at = start + 5120*t, low = 1024*count + 4096*t;
+    undoSlopes(block,low,64);
+    // Unwrap each 2 by 4 group around its first point. The midpoint
+    // predicts the low byte. The correction and high byte are exact.
+    for (let a = 0; a < 512; a++) {
+      const corner = low + (a>>5)*256 + (a&31)*2;
+      const origin = block[corner]-128;
+      let min = 128, max = 128;
+      for (let y = 0; y < 4; y++) {
+        const left = (block[corner+64*y]-origin)&255;
+        const right = (block[corner+64*y+1]-origin)&255;
+        min = Math.min(min,left,right);
+        max = Math.max(max,left,right);
+      }
+      out[at+2*a] = origin + ((min+max+1)>>1) + block[512*t+a];
+      out[at+2*a+1] = block[512*count+512*t+a];
+    }
+    for (let k = 0; k < 4096; k++) {
+      const anchor = at + (k>>8)*64 + (k&62);
+      out[at+1024+k] = block[low+k] - out[anchor];
+    }
+  }
+}
+
+function terrainLayout({codec,size,href}) {
+  if (codec === undefined) return null; // Original gzip, including every offline layer.
+  const height = codec === 'height';
+  const grid = [32611,380928,3763200,576,480,512,7020];
+  const header = height
+    ? [0x31485254,35942464,...grid,64,5120,8,4,2,4,0xa7743ed1]
+    : [0x314c5254,19198144,...grid,553024,2656,8,32,4,2024,2021];
+  if (!href || (!height && codec !== 'land') || size !== header[1]) {
+    throw new Error('Invalid drive terrain layout.');
+  }
+  return {header,decode:height ? heightBatch : landBatch};
+}
+
+function restoreTerrain(bytes, {header,decode}) {
+  const info = new DataView(bytes.buffer,bytes.byteOffset,64);
+  if (header.some((word,i) => info.getUint32(4*i,true) !== word)) {
+    throw new Error('Invalid drive terrain header.');
+  }
+  const stride = header[10], block = new Uint8Array(64*stride);
+  for (let tile = 0; tile < header[8]; tile += 64) {
+    const count = Math.min(64,header[8]-tile), at = header[9]+tile*stride;
+    block.set(bytes.subarray(at,at+count*stride));
+    decode(bytes,at,block,count);
+  }
+}
+
 async function unpack(part) {
+  const layout = terrainLayout(part);
   let stream;
   if (part.href) {
     const link = new URL(part.href);
@@ -82,6 +169,7 @@ async function unpack(part) {
     at += value.length;
   }
   if (at !== result.length) throw new Error('Incomplete survey.');
+  if (layout) restoreTerrain(result,layout);
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256',result));
   if (Array.from(hash,v => v.toString(16).padStart(2,'0')).join('') !== part.digest) {
     throw new Error('A survey file changed. Reload this page.');

@@ -62,6 +62,34 @@ previous sample. The raw SHA-256 is
 `f9920c639946470033f7c6a5779e54856a5fb73ca16fbe290268f3b0277cf3f7`
 and CRC32C is `7009e2ea`. A level-6 gzip trial took 13,665,829 bytes.
 
+## Hosted drive downloads
+
+The [web packer](../../web/drive/terrain_transport.py) groups 64 tiles
+at a time before gzip. The low byte of each elevation is stored as a
+difference along both axes. TRH1 also keeps each anchor's high byte
+and the correction to a midpoint predicted from its eight sites.
+This preserves steep slopes and values that wrap across 255. TRL1
+groups the material, coarse elevation and monthly climate fields.
+
+| Survey | Original gzip bytes | Grouped gzip bytes |
+| --- | ---: | ---: |
+| TRH1 at level 6 | 13,665,829 | 7,929,848 |
+| TRL1 at level 9 | 7,754,676 | 6,609,922 |
+
+These sizes are from one build and can vary by gzip implementation.
+The [worker](../../web/drive/worker.js) restores each batch in place
+with at most 320 KiB of scratch. It checks the original SHA-256 before
+passing either layer to Blood. The offline HTML and native viewer
+keep the original survey layout.
+
+After [staging the drive](DRIVE.md#reproduce-a-frame), compare every byte
+with the two pinned files and check rejection of damaged headers and
+altered data in the last batch. The check runs without network access.
+
+```sh
+node tests/drive-transport.cjs "$site/drive/index.html" "$maps"
+```
+
 ## Reproduce outside the checkout
 
 Use Python 3.12 with NumPy, SciPy, pyproj and rasterio. The reference build
