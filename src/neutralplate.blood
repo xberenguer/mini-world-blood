@@ -16,12 +16,18 @@ priv fn neutral_stamp(t:VegasTime)->VegasTime {
 // horizon means something different to pavement_day and approach_day.
 // Keep their exact source registrations and material tests, including
 // the protected windows. Neither operation should see a synthetic epoch.
-priv fn neutral_pavement(mut dst:[u32],day:[u32],mask:[u8],raw:[u8],aligned:bool)->bool {
+priv fn neutral_pavement(mut dst:[u32],day:[u32],mask:[u8],raw:[u8],aligned:bool)->bool needs {std.sys.Stdio} {
     let lot=MapBox{left:1063,top:594,right:1118,bottom:626}
     let road=MapBox{left:475,top:42,right:535,bottom:71}
     if dst.len()!=1280*832 || day.len()!=dst.len() || raw.len()<SOLAR_BASE ||
         mask.len()!=1479*832 || lot_stamp(day,lot)!=0x87ce9826d5a3ebb3 ||
-        !approach_registered(aligned,lot_stamp(day,road)) || approach_overlap(home_sites()) {return false}
+        !approach_registered(aligned,lot_stamp(day,road)) || approach_overlap(home_sites()) {
+        let ink=lot_stamp(day,lot)
+        let way=lot_stamp(day,road)
+        let blocked=approach_overlap(home_sites())
+        std.sys.Stdio.eprintln("Pavement registration · lot ${ink} · road ${way} · aligned ${aligned} · overlap ${blocked} · receivers ${mask.len()}")
+        return false
+    }
     for box in [MapBox{left:1071,top:601,right:1103,bottom:620},
             MapBox{left:488,top:51,right:529,bottom:65}] {
         for y in box.top..box.bottom {
@@ -65,18 +71,33 @@ priv fn neutral_towers(mut dst:[u32],day:[u32],grid:SolarGrid,t:VegasTime) {
 // Register once, using the immutable joined art. Retain the actual
 // glass and the already exposed night lamps. No show frame or spill.
 priv fn neutral_plate(mut dst:[u32],mut wings:[u32],day:[u32],night:[u32],md:[u32],mn:[u32],
-        grid:SolarGrid,gardens:PlatePlants,t:VegasTime)->bool {
+        grid:SolarGrid,gardens:PlatePlants,t:VegasTime)->bool needs {std.sys.Stdio} {
     let level=t.sunlight
     if (level!=0 && level!=65536) || grid.strength!=0 || grid.survey_center ||
             !sun_artwork(day) || dst.len()!=day.len() || night.len()!=day.len() ||
-            md.len()!=day.len() || mn.len()!=day.len() || wings.len()!=199*832 {return false}
-    let .Some(raw)=grid.data else {return false}
-    if !strip_survey(raw) {return false}
+            md.len()!=day.len() || mn.len()!=day.len() || wings.len()!=199*832 {
+        std.sys.Stdio.eprintln("Regional material mismatch · daylight, survey, artwork or size")
+        return false
+    }
+    let .Some(raw)=grid.data else {
+        std.sys.Stdio.eprintln("Regional material mismatch · solar layer absent")
+        return false
+    }
+    if !strip_survey(raw) {
+        std.sys.Stdio.eprintln("Regional material mismatch · unknown solar layer")
+        return false
+    }
     let mask=strip_receivers(day,md,raw)
     let lifts=strip_lifts(day,mask,raw)
-    if lifts.len()==0 {return false}
+    if lifts.len()==0 {
+        std.sys.Stdio.eprintln("Regional material mismatch · roof sample registration")
+        return false
+    }
     expose_sky(mut dst,day,night,level)
-    if level==65536 && !neutral_pavement(mut dst,day,mask,raw,gardens.center.len()!=0) {return false}
+    if level==65536 && !neutral_pavement(mut dst,day,mask,raw,gardens.center.len()!=0) {
+        std.sys.Stdio.eprintln("Regional material mismatch · pavement or approaches")
+        return false
+    }
     strip_recover(mut dst,day,night,mask,grid,level,mut lifts)
     leaf_exposure(mut dst,gardens.center,t,level,0,0)
     neutral_towers(mut dst,day,grid,t)
@@ -84,7 +105,11 @@ priv fn neutral_plate(mut dst:[u32],mut wings:[u32],day:[u32],night:[u32],md:[u3
     let edge=WingCache{}
     expose_wings(mut wings,md,mn,mut edge,-198,level,t,gardens.wings)
     expose_wings(mut wings,md,mn,mut edge,200,level,t,gardens.wings)
-    edge.west==99 && edge.east==100
+    if edge.west!=99 || edge.east!=100 {
+        std.sys.Stdio.eprintln("Regional material mismatch · west ${edge.west}, east ${edge.east}")
+        return false
+    }
+    true
 }
 
 // Avoid smuggling in a show through the static lighting pass. These
