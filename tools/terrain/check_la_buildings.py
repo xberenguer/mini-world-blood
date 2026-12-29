@@ -8,6 +8,11 @@ import io
 from pathlib import Path
 import struct
 
+if __package__:
+    from . import la_sources
+else:
+    import la_sources
+
 HEADER = struct.Struct("<4s15I")
 TILE = struct.Struct("<IHH4h")
 SOLID = struct.Struct("<IHHBBH4h")
@@ -36,6 +41,11 @@ CITY = Edition(903656, "50ff0c31f4369ad403c46010490412fe8570a5f80cfc88aaa32ab33d
 PARK = Edition(1055000, "7e9c64a27a511234332fb8d76c3532513cc35118935db9bbb0956688f7fcca1a",
                809739, "680d692e9b3638412bfd82e80384b3c20994aaf6c3352da2d1978d8c5646fde7",
                0x270c8438, (383788, 3771064), (14480, 14580, 14857, 174952, 260))
+
+
+SOUTH = Edition(1019104, "c3d9d38545001fff7f0c5ce3e3490b1b85a7cb53f13bd5e7c0be211b122349e7",
+                738146, "ffca1990aaf8ca5fb7eaafe9dbada42fd4d124c9eec81de23c57a4b73a908b53",
+                0xa9dc2378, (382538, 3766064), (13941, 14237, 14598, 167952, 475))
 
 
 def crc32c(data):
@@ -142,10 +152,10 @@ def decode(raw, edition):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path)
-    parser.add_argument("--echo-park", action="store_true")
+    la_sources.selector(parser)
     parser.add_argument("--sources", type=Path)
     args = parser.parse_args()
-    edition = PARK if args.echo_park else CITY
+    edition = {la_sources.CIVIC: CITY, la_sources.ECHO: PARK, la_sources.SOUTH: SOUTH}[args.district]
     bodies = decode(verified(args.path, edition), edition)
     print(args.path.name, "levels per building", sorted(Counter(map(len, bodies)).items()))
     if args.sources:
@@ -153,7 +163,7 @@ def main():
             from .la_registration import registration
         else:
             from la_registration import registration
-        registration(args.sources, bodies, args.echo_park)
+        registration(args.sources, bodies, args.district)
 
 
 if __name__ == "__main__":

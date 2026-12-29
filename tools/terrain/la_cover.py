@@ -71,19 +71,24 @@ def classify(bands, roof, relative, water, ground):
     return out
 
 
-def pack(grid):
-    if (grid.shape != (source.HEIGHT, source.WIDTH) or grid.dtype != np.uint8
-            or grid[:1125, :750].any() or grid[2000:, 2000:].any() or grid.max() > 15):
+def pack(grid, sheet=source.CORE):
+    # All LAC1 squares share one header and low-first nibble order.
+    # Do not pad an odd-width row. Only the last byte can have a spare.
+    if (grid.shape != (sheet.height, sheet.width) or grid.dtype != np.uint8
+            or grid[:sheet.full, :sheet.skip].any() or grid[sheet.cut:, sheet.cut:].any()
+            or grid.max() > 15):
         raise ValueError("Unexpected cover grid or exterior material")
-    cells = np.concatenate((grid[:1125, 750:].flatten(), grid[1125:2000].flatten(),
-                            grid[2000:, :2000].flatten()))
-    if len(cells) != 6906250 or not cells.all():
+    cells = np.concatenate((grid[:sheet.full, sheet.skip:].flatten(),
+                            grid[sheet.full:sheet.cut].flatten(),
+                            grid[sheet.cut:, :sheet.cut].flatten()))
+    if len(cells) != sheet.samples or not cells.all():
         raise ValueError("Interior gap in cover grid")
-    payload = (cells[::2] | (cells[1::2] << 4)).tobytes()
-    header = struct.pack("<4s15I", b"LAC1", 64 + len(payload), 32611, 385288, 3768814,
-                         source.WEST, source.SOUTH, 2, source.WIDTH, source.HEIGHT,
-                         750, 1125, 2000, len(cells), 20240506, 16)
-    return header + payload
+    pairs = cells[::2].copy()
+    pairs[:len(cells)//2] |= cells[1::2] << 4
+    header = struct.pack("<4s15I", b"LAC1", 64 + len(pairs), 32611, 385288, 3768814,
+                         sheet.west, sheet.south, 2, sheet.width, sheet.height,
+                         sheet.skip, sheet.full, sheet.cut, len(cells), 20240506, 16)
+    return header + pairs.tobytes()
 
 
 def main():
@@ -91,13 +96,17 @@ def main():
     parser.add_argument("sources", type=Path)
     parser.add_argument("packs", type=Path, help="Both verified LAB1 building packs")
     parser.add_argument("output", type=Path)
+    parser.add_argument("--south", action="store_true")
     args = parser.parse_args()
-    grid = classify(source.bands(args.sources), source.roofs(args.packs),
-                    *source.terrain(args.sources))
+    sheet = source.SOUTH if args.south else source.CORE
+    grid = classify(source.bands(args.sources, sheet), source.roofs(args.packs, sheet),
+                    *source.terrain(args.sources, sheet))
+    if sheet == source.SOUTH:
+        grid[sheet.cut:, sheet.cut:] = 0
     print("Samples by material, 1 to 15", np.bincount(grid.ravel(), minlength=16)[1:].tolist())
-    data = pack(grid)
+    data = pack(grid, sheet)
     args.output.mkdir(parents=True, exist_ok=True)
-    la_buildings.write_pack(args.output / "la-cover.bin", data)
+    la_buildings.write_pack(args.output / sheet.filename, data)
 
 
 if __name__ == "__main__":

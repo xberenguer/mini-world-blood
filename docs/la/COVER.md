@@ -66,3 +66,20 @@ A 64-byte little-endian header starts with `LAC1`. Fifteen unsigned 32-bit value
 Rows run south to north. Rows 0–1124 own columns 750–2749. Rows 1125–1999 own all columns. Rows 2000–3124 own columns 0–1999. Pairs run west to east with the first class in the low nibble. The excluded corners consume no bytes. Zero means no data and cannot occur inside the surveyed union.
 
 [Shared Blood](../../src/lacover.blood) reads the registered class after the underlying regional map. It blends in 230 parts of the local material to 26 parts of that background. At zoom 1.5 or greater it interpolates colors around the four nearest sample centers, extending the boundary color only inside its own coverage. The two missing corners retain the underlying map.
+
+## South Park and Exposition Park
+
+The additional square begins at 380538 E, 3764064 N. The [two new color and infrared window pairs](../tools/terrain/la_south_windows.txt) use May 6, 2024 NAIP raster 16248. They total 10,434,565 bytes. A registered earlier window supplies the shared corner for neighborhood analysis. Ground estimates use 116 coarse tiles with 3,531,184 returns from the [additional building survey](LABUILDINGS.md#south-park-usc-and-exposition-park). The same terms and credits apply.
+
+The square adds 3,609,375 LAC1 samples. Rows 0–1374 have 2,000 columns. Rows 1375–1999 have 1,375 columns. The missing 625 × 625 corner belongs to the earlier survey. Odd-width rows continue at the next nibble. Only the final byte has a spare high nibble, which must be zero. `la_cover_districts` interpolates across both joins when the extension is present. Neither input overwrites the other in the common corner.
+
+Independent outline checks found 1,154,628 strictly interior centers, 1,111 boundary contacts and 557 included contacts. No strictly exterior centers received a roof class. Of 15,402 held-out green elevated cells, 11,012 were classified as elevated, 1,044 as low and 3,346 as uncertain. Of 5,731 held-out low or direct ground cells, 1,840 were classified as elevated, 2,351 as low and 1,540 as uncertain. No water returns were present in this square.
+
+After building the three LAB1 packs and the base LAC1 pack, run the following.
+
+```sh
+python3 -B tools/terrain/la_cover_sources.py "$cache" --download --south
+python3 -B tools/terrain/la_cover.py "$cache" "$work" "$work" --south
+python3 -B tools/terrain/check_la_cover.py "$work/la-south-cover.bin" --south --packs "$work" --sources "$cache"
+python3 -B tools/terrain/check_la_cover.py "$work/la-south-cover.bin.gz" --south
+```

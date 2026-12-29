@@ -32,17 +32,31 @@ def small(center=lab.CENTER):
 
 
 class SourceTests(unittest.TestCase):
+    def test_omitted_towers_need_ground_confirmation_on_held_out_cells(self):
+        attrs = [{"OBJECTID": 1164837}, {"OBJECTID": 1865765}]
+        points = np.zeros((735, 4), np.int32)
+        points[:, 0] = 1000
+        points[:95, 0] = 0
+        points[616:628, 0] = 0
+        points[[0, 1, 616], 2] = 300
+        offsets = [0, 616, 735]
+        self.assertEqual(survey.unsupported(attrs, [0, 0], points, offsets), {1164837, 1865765})
+        points[616:628, 2] = 2100
+        with self.assertRaises(ValueError):
+            survey.unsupported(attrs, [0, 0], points, offsets)
+
     def test_fixed_numeric_queries_and_inventory(self):
-        for park, n, returns, bbox in (
-            (False, 420, 17304350, "383288,3766814,387288,3770814"),
-            (True, 102, 2544789, "381788,3769064,385788,3773064"),
+        for district, n, returns, bbox in (
+            (sources.CIVIC, 420, 17304350, "383288,3766814,387288,3770814"),
+            (sources.SOUTH, 269, 9983848, "380538,3764064,384538,3768064"),
+            (sources.ECHO, 102, 2544789, "381788,3769064,385788,3773064"),
         ):
-            query = parse_qs(urlsplit(sources.county_query("0", park)).query)
+            query = parse_qs(urlsplit(sources.county_query("0", district)).query)
             self.assertEqual(query["geometry"], [bbox])
             self.assertEqual(query["outSR"], ["32611"])
             self.assertEqual(query["outFields"],
                              ["OBJECTID,HEIGHT,ELEV,AREA,STATUS,DATE_,SOURCE,CODE"])
-            rows = list(sources.inventory(park))
+            rows = list(sources.inventory(district))
             self.assertEqual(n, len(rows))
             self.assertEqual(n, len({r[0] for r in rows}))
             self.assertEqual(returns, sum(k for key, k, _, _ in rows if "-" in key))

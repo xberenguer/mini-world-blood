@@ -19,7 +19,32 @@ def floorplan(rings):
     return polygon
 
 
-def match(attrs, shapes, h, bodies):
+def unsupported(attrs, base, points, offsets):
+    """Check the two omitted south towers on withheld metre squares.
+
+    Both have median holdout returns within 0.5 m of ground. Fewer
+    than one in ten reach even 2.3 m above it.
+    """
+    expected = {1164837: (616, 95, 2), 1865765: (119, 12, 1)}
+    checked = set()
+    for i, a in enumerate(attrs):
+        key = a["OBJECTID"]
+        if key not in expected:
+            continue
+        p = points[offsets[i]:offsets[i + 1]]
+        hold = ((p[:, 0] // 1000 * 97 ^ p[:, 1] // 1000 * 173) % 7) == 0
+        z = p[hold, 2] / 100 - base[i]
+        high = int(np.count_nonzero((p[hold, 3] != 2) & (z >= 2.3)))
+        if ((len(p), len(z), high) != expected[key] or high * 10 >= len(z)
+                or abs(float(np.median(z))) >= .5):
+            raise ValueError("Review unsupported County tower")
+        checked.add(key)
+    if checked != set(expected):
+        raise ValueError("Missing south tower observation")
+    return checked
+
+
+def match(attrs, shapes, h, bodies, rejected=()):
     levels = [[floorplan(r[-1]) for r in group] for group in bodies]
     foot = np.asarray([stack[0] for stack in levels])
     # Thin sub-cell appendages can collapse during precision reduction.
@@ -32,7 +57,7 @@ def match(attrs, shapes, h, bodies):
     omitted = set(range(len(attrs))) - set(place)
     # The older overlapping 2008 record, the upper station and the
     # boathouse are the three exceptions to the area and height filters.
-    reserved = {1881600, 2054672, 2009969}
+    reserved = {1881600, 2054672, 2009969}.union(rejected)
     if any(attrs[i]["OBJECTID"] in reserved for i in place):
         raise ValueError("Repeated or reserved geometry")
     if any(attrs[i]["OBJECTID"] not in reserved and h[i] >= 2 and shapes[i].area >= 15.01
@@ -94,8 +119,9 @@ def score(attrs, h, base, bodies, place, levels, points, offsets):
             raise ValueError("Measured profiles did not improve holdout error")
 
 
-def registration(sources, bodies, park):
-    attrs, shapes, h, base = la_sources.buildings(sources, park)
-    place, levels = match(attrs, shapes, h, bodies)
-    points, offsets = la_sources.measurements(sources, shapes, h, base, park)
+def registration(sources, bodies, district):
+    attrs, shapes, h, base = la_sources.buildings(sources, district)
+    points, offsets = la_sources.measurements(sources, shapes, h, base, district)
+    rejected = unsupported(attrs, base, points, offsets) if district == la_sources.SOUTH else ()
+    place, levels = match(attrs, shapes, h, bodies, rejected)
     score(attrs, h, base, bodies, place, levels, points, offsets)
