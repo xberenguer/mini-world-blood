@@ -58,8 +58,14 @@ fn trip_hold(i:u64)->f64 {
 // A forward and backward pass then enforce attainable acceleration and
 // braking on every interval, including the partial interval at arrival.
 fn trip_timetable(mut stops:[TripStation],route:[u8],departure:i64)->bool {
+    trip_local_timetable(mut stops,route,departure,0.0)
+}
+
+// A section has its own UTC clock. Keep absolute survey distances and
+// approach speeds, then put t=0 exactly at the requested cross section.
+priv fn trip_local_timetable(mut stops:[TripStation],route:[u8],departure:i64,origin:f64)->bool {
     if stops.len()!=TRIP_STATIONS || i15_length(route)!=TRIP_END ||
-        departure<TRIP_FIRST || departure>TRIP_LAST {return false}
+        departure<TRIP_FIRST || departure>TRIP_LAST || !(origin>=0.0 && origin<TRIP_END) {return false}
     let start=vegas_date(departure)
     let hh=start.hour.to_f64()+start.minute.to_f64()/60.0+start.second.to_f64()/3600.0
     let prev=0.0
@@ -69,8 +75,8 @@ fn trip_timetable(mut stops:[TripStation],route:[u8],departure:i64)->bool {
     for i in 1u64..TRIP_STATIONS-1 {
         let s=trip_station(i)
         let r=i15_sample(route,trip_station(i+1))
-        let hour=hh+s/102600.0
-        let v=trip_cruise(q.stage,s,if hour>=24.0 {hour-24.0} else {hour})
+        let hour=hh+(s-origin)/102600.0
+        let v=trip_cruise(q.stage,s,if hour>=24.0 {hour-24.0} else if hour<0.0 {hour+24.0} else {hour})
         let ax=q.east-p.east
         let ay=q.north-p.north
         let bx=r.east-q.east
@@ -101,6 +107,13 @@ fn trip_timetable(mut stops:[TripStation],route:[u8],departure:i64)->bool {
         stops[i].arrival=t
         stops[i].leave=t+trip_hold(i)
     }
+    if origin>0.0 {
+        let offset=trip_crossing_time(stops,origin)
+        for i in 0u64..TRIP_STATIONS {
+            stops[i].arrival-=offset
+            stops[i].leave-=offset
+        }
+    }
     true
 }
 
@@ -109,19 +122,37 @@ fn trip_total(stops:[TripStation])->i64 {
     std.f64.ceil(stops[TRIP_STATIONS-1].arrival*1000.0).to_i64()
 }
 
+// The same seven browser words cover full trips and downstream
+// sections. Widen signed words before negation, including INT_MIN.
+fn trip_origin(mode:i32)->i64 {
+    if mode<0 { -mode.to_i64()} else if mode<=1 {0} else { -1}
+}
+
+fn trip_request_time(stops:[TripStation],mode:i32,position:i32)->i64 {
+    if mode<0 && position<0 {
+        return trip_at_metres(stops,( -position.to_i64()-1).to_f64()/1000.0)
+    }
+    if mode==1 {return trip_at_metres(stops,position.to_f64()/1000.0)}
+    std.num.clamp(position.to_i64(),0i64,trip_total(stops))
+}
+
 // Inverse of the constant-acceleration segment below. Use the first
 // arrival when a requested landmark coincides with a wait.
 fn trip_at_metres(stops:[TripStation],metres:f64)->i64 {
     if stops.len()!=TRIP_STATIONS || !(metres>0.0) {return 0}
     if metres>=TRIP_END {return trip_total(stops)}
+    std.num.max(0i64,std.f64.round(trip_crossing_time(stops,metres)*1000.0).to_i64())
+}
+
+priv fn trip_crossing_time(stops:[TripStation],metres:f64)->f64 {
     let i=(metres/10.0).to_u64()
     let a=stops[i]
     let b=stops[i+1]
     let x=metres-trip_station(i)
-    if x<=0.0 {return std.f64.round(a.arrival*1000.0).to_i64()}
+    if x<=0.0 {return a.arrival}
     let f=x/(trip_station(i+1)-trip_station(i))
     let speed=std.f64.sqrt((1.0-f)*a.speed*a.speed+f*b.speed*b.speed)
-    std.f64.round((a.leave+2.0*x/(a.speed+speed))*1000.0).to_i64()
+    a.leave+2.0*x/(a.speed+speed)
 }
 
 fn trip_indicator(s:f64)->i32 {

@@ -1,8 +1,17 @@
 namespace projector
 
-struct TripCapture {start:i64,position:i64,zoom:f64,distance:bool,weather:bool=false}
+struct TripCapture {start:i64,position:i64,zoom:f64,distance:bool,weather:bool=false,origin:i64=0}
 
 fn trip_capture(args:[str])->Option<TripCapture> {
+    if args.len()>=5 && args[0]=="--drive-section" {
+        if args.len()!=5 && (args.len()!=6 || args[5]!="--weather") {return .None}
+        let .Some(stamp)=view_integer(args[1],TRIP_FIRST,TRIP_LAST) else {return .None}
+        let .Some(origin)=view_integer(args[2],1,427323739) else {return .None}
+        let .Some(elapsed)=view_integer(args[3],0,86400000) else {return .None}
+        let .Some(scale)=view_integer(args[4],1500,14000) else {return .None}
+        return .Some(TripCapture{start:stamp,origin:origin,position:elapsed,
+            zoom:scale.to_f64()/1000.0,distance:false,weather:args.len()==6})
+    }
     if (args.len()!=4 && (args.len()!=5 || args[4]!="--weather")) ||
             (args[0]!="--drive-view" && args[0]!="--drive-at") {return .None}
     let .Some(start)=view_integer(args[1],TRIP_FIRST,TRIP_LAST) else {return .None}
@@ -33,7 +42,7 @@ fn trip_archive_files(start:i64)->bool needs {std.sys.Fs} {
 
 fn trip_proof(args:[str])->u8 needs {std.sys.Stdio,std.sys.Fs} {
     let .Some(q)=trip_capture(args) else {
-        std.sys.Stdio.eprintln("Use --drive-view UTC_START_MS ELAPSED_MS ZOOM or --drive-at UTC_START_MS METRES_MM ZOOM [--weather] · zoom 1500..14000")
+        std.sys.Stdio.eprintln("Use --drive-view UTC_START_MS ELAPSED_MS ZOOM, --drive-at UTC_START_MS METRES_MM ZOOM or --drive-section UTC_ORIGIN_MS METRES_MM ELAPSED_MS ZOOM [--weather] · zoom 1500..14000")
         return 1
     }
     let map=trip_files()
@@ -43,9 +52,12 @@ fn trip_proof(args:[str])->u8 needs {std.sys.Stdio,std.sys.Fs} {
     }
     let frame=trip_frame()
     let replay=q.weather && trip_archive_files(q.start)
-    if !trip_prepare_replay(mut frame,map.route,q.start,replay) {
-        std.sys.Stdio.eprintln("Invalid trip date or timetable")
+    if !trip_prepare_section(mut frame,map.route,q.start,replay,q.origin) {
+        std.sys.Stdio.eprintln("Invalid trip date or timetable, or origin within an active closure")
         return 2
+    }
+    if q.origin>0 {
+        std.sys.Stdio.eprintln("Independent section · origin ${q.origin} mm at ${q.start} UTC ms · no earlier trip")
     }
     let elapsed=if q.distance {trip_at_metres(frame.plan,q.position.to_f64()/1000.0)} else {q.position}
     let drawn=false
@@ -55,7 +67,7 @@ fn trip_proof(args:[str])->u8 needs {std.sys.Stdio,std.sys.Fs} {
         let now=q.start+std.num.clamp(elapsed,0i64,trip_total(frame.plan))
         if !region_files(mut book,scans,now) {return 6}
         let reports=region_now(book,now)
-        drawn=trip_replay_render(mut frame,map,q.start,elapsed,q.zoom,reports,scans,replay)
+        drawn=trip_section_render(mut frame,map,q.start,elapsed,q.zoom,reports,scans,replay,q.origin)
         if frame.incident==1 {
             std.sys.Stdio.eprintln("Halloran Summit · historical southbound closure · modeled stop until 07:28 PST")
         }
@@ -87,7 +99,7 @@ fn trip_proof(args:[str])->u8 needs {std.sys.Stdio,std.sys.Fs} {
         if a.observed.cover>=0 {
             std.sys.Stdio.eprintln("GOES-West · ${a.observed.cover}% cloud · ${(now-frame.scan.cloud_at)/1000} s old")
         }
-    } else {drawn=trip_render(mut frame,map,q.start,elapsed,q.zoom)}
+    } else {drawn=trip_section_render(mut frame,map,q.start,elapsed,q.zoom,RegionNow{},[],false,q.origin)}
     if !drawn || !ascii_frame(frame.pixels) {
         std.sys.Stdio.eprintln("Could not draw the trip as 121,856 ASCII cells")
         return 4
