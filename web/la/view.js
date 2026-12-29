@@ -55,7 +55,8 @@ const historic = {
   deluge:[1707170160000,coast], sunbreak:[1707774960000,coast],
   riverlow:[1706996700000,river], riverpeak:[1707145200000,river], channel:[1707169500000,river],
   laxrain:[1707099661000,[-16030000,-13060000,6800]],
-  laxwide:[1707099657000,places.lax], shower:[1707094560000,[-1585000,2200000,7000]]
+  laxwide:[1707099657000,places.lax], shower:[1707094560000,[-1585000,2200000,7000]],
+  sawtelle:[1707109920000,[-18252000,-1316000,4800]]
 };
 const bundled = document.querySelectorAll('script[data-size]').length>=23;
 $('history').hidden = $('history').disabled = $('weather-examples').hidden = !bundled;

@@ -54,8 +54,6 @@ blood test --release --guard -k 'LA wet'
 
 With the first camera, compare 1707109319999 and 1707110460000.
 Ordinary rain remains visible on both sides of the pooling interval.
-For the regional calls in `la_backdrop`, use
-`la_regional_roads_wet(mut frame.base,map.regional,v,light,mask,ms,wet)`,
-passing zero for the district mask on the wide path. In `la_render`,
-use `la_regional_traffic_wet` with `region_wet(frame.air)` appended to
-the existing arguments. The original calls remain available for dry scenes.
+The roads and vehicles share the selected local weather. The wider map
+keeps the same district boundaries, so crossing a bridge or zooming out
+does not paint tire spray over buildings or through an overpass.
