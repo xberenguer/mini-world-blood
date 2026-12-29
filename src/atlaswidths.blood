@@ -1,0 +1,356 @@
+namespace projector
+
+// Static desktop pavement only. atlas_open has already pinned OPP1 and
+// its matching TRS1. There is no per-frame CRC, global state or pack scan.
+// One u16 head per 32 TRS1 records, then 1-based links for the 5063 OPP1
+// references in travel order. 23,382 bytes. At most 32 exact comparisons.
+const WIDTH_HEADS:u64=6628
+const WIDTH_PIECES:u64=5063
+const WIDTH_SLOTS:u64=WIDTH_HEADS+WIDTH_PIECES
+
+@inline
+priv fn width_record(data:[u8],r:u64)->u64 {
+    std.bytes.load_u32_le(data,64688+4*r).to_u64()
+}
+
+priv fn atlas_width_index(data:[u8])->Vec<u16> {
+    if data.len()!=OPP_BYTES {return Vec.filled(0,0u16)}
+    let links=Vec.filled(WIDTH_SLOTS,0u16)
+    for r in 0u64..WIDTH_PIECES {
+        let k=width_record(data,r)&262143
+        if k>=212074 {return Vec.filled(0,0u16)}
+        let head=k>>5
+        links[WIDTH_HEADS+r]=links[head]
+        links[head]=(r+1).to_u16()
+    }
+    links
+}
+
+priv fn atlas_width_ref(data:[u8],links:[u16],k:u64)->u64 {
+    let link=links[k>>5].to_u64()
+    while link!=0 {
+        let r=link-1
+        if (width_record(data,r)&262143)==k {return r}
+        link=links[WIDTH_HEADS+r].to_u64()
+    }
+    WIDTH_PIECES
+}
+
+// Use exact TRS1 endpoints for compositing with other streets. Interpolate
+// only the station on the parent OPP1 chord. Force the real q at a source
+// vertex, even after TRS1 rounded the geometry to dm. Inside a split chord
+// both adjacent tiles project their identical boundary point the same way.
+@derive(Copy)
+struct WidthAxis {
+    stage:u32,first:u64,past:u64,vertex:u64
+    low:f64,high:f64,hold:f64,resume:f64
+}
+
+priv fn width_axis(data:[u8],r:u64)->WidthAxis {
+    let at=if r<4156 {128u64} else {192u64}
+    let first=std.bytes.load_u32_le(data,at+12).to_u64()
+    WidthAxis{stage:std.bytes.load_u32_le(data,at),first:first,
+        past:first+std.bytes.load_u32_le(data,at+16).to_u64(),
+        vertex:std.bytes.load_u32_le(data,at+4).to_u64(),
+        low:std.bytes.load_u32_le(data,at+44).to_f64()*0.001,
+        high:std.bytes.load_u32_le(data,at+48).to_f64()*0.001,
+        hold:std.bytes.load_u32_le(data,at+52).to_f64()*0.001,
+        resume:std.bytes.load_u32_le(data,at+56).to_f64()*0.001}
+}
+
+priv fn width_limits(data:[u8],axis:WidthAxis,r:u64,a:MapPin,b:MapPin)->MapPin {
+    let j=width_record(data,r)>>19
+    let i=axis.vertex+j
+    let low=opposite_distance(data,i)
+    let high=opposite_distance(data,i+1)
+    let start=r>axis.first && (width_record(data,r-1)>>19)==j
+    let end=r+1<axis.past && (width_record(data,r+1)>>19)==j
+    let q=MapPin{x:low,y:high}
+    if start || end {
+        let p=opposite_chord(data,i,low,axis.stage)
+        if start {q.x=std.f64.clamp(low+(a.x-p.east)*p.de+(a.y-p.north)*p.dn,low,high)}
+        if end {q.y=std.f64.clamp(low+(b.x-p.east)*p.de+(b.y-p.north)*p.dn,low,high)}
+    }
+    q
+}
+
+// Match atlas_drive_streets' integer tile origin plus local dm exactly.
+priv fn width_coord(dm:f64)->f64 {
+    let n=std.f64.round(dm).to_u64()
+    (n/5120*512).to_f64()+(n%5120).to_f64()*0.1
+}
+
+// The adjacent record may live in a different tile. Its signed integer
+// displacement plus the shared endpoint gives that neighbour exactly.
+priv fn width_neighbor(s:[u8],code:u64,p:MapPin,before:bool)->MapPin {
+    let at=581108+8*(code&262143)
+    let f=if ((code&262144)!=0)==before {1.0} else { -1.0}
+    let x=basin_pair(s,at+4).to_f64()-(basin_pair(s,at)&8191).to_f64()
+    let y=basin_pair(s,at+6).to_f64()-basin_pair(s,at+2).to_f64()
+    MapPin{x:width_coord(p.x*10.0+f*x),y:width_coord(p.y*10.0+f*y)}
+}
+
+priv fn width_unit(a:MapPin,b:MapPin)->MapPin {
+    let x=b.x-a.x
+    let y=b.y-a.y
+    let len=std.f64.sqrt(x*x+y*y)
+    if len<0.000001 {return MapPin{}}
+    MapPin{x:x/len,y:y/len}
+}
+
+priv fn width_join(a:MapPin,b:MapPin)->MapPin {
+    MapPin{x:a.x+b.x,y:a.y+b.y}
+}
+
+// Nominal through-lane pitch from trip_edges. Keep TRS1's 0.70 m edge
+// inset on both sides of the surveyed axis. No inferred merge side.
+@inline
+priv fn width_half(n:i32)->f64 {
+    if n>0 {1.83*n.to_f64()+0.70} else {6.2}
+}
+
+// A 0 from the owner keeps class 4, including on the unverified portion
+// of a split piece. Desktop ownership and the two metadata gaps are hard
+// limits. No extrapolation from the neighbouring or southbound profile.
+@inline
+priv fn width_count(axis:WidthAxis,q:f64)->i32 {
+    if q<axis.low || q>=axis.high || (q>=axis.hold && q<axis.resume) {return 0}
+    let n=opposite_lanes(q,axis.stage)
+    if n>=1 && n<=10 {n} else {0}
+}
+
+// A constant piece needs no per-pixel lane query. Check the first
+// breakpoint strictly after q.x, not only the count at the two ends.
+// The latter would miss a short extra lane or two sides of the same gap.
+priv fn width_change(runs:[(f64,i32,i32)],q:MapPin)->bool {
+    let j=opposite_lane_index(runs,q.x)+1
+    j<runs.len() && runs[j].0<q.y
+}
+
+priv fn width_profile(axis:WidthAxis,q:MapPin)->i32 {
+    if q.y<=axis.low || q.x>=axis.high || (q.x>=axis.hold && q.y<=axis.resume) {return 0}
+    if q.x<axis.low || q.y>axis.high || (q.x<axis.resume && q.y>axis.hold) {return -1}
+    let change=if axis.stage==2 {width_change(ATLAS_NORTH_LANES,q)}
+        else {width_change(ATLAS_EAST_LANES,q)}
+    if change {return -1}
+    width_count(axis,q.x)
+}
+
+// Apply the la_ground inverse to the chord and to a point's offset.
+// Common determinant and zoom factors cancel. Dashes stay perpendicular
+// in metres even when the projected road is nearly horizontal.
+priv fn width_gradient(dx:f64,dy:f64,range:f64)->MapPin {
+    let e=0.195327*dx-0.267761*dy
+    let n= -0.186376*dx-0.277079*dy
+    let f=range/(e*e+n*n)
+    MapPin{x:(0.195327*e-0.186376*n)*f,y:( -0.267761*e-0.277079*n)*f}
+}
+
+@derive(Copy)
+struct WidthBand {
+    a:MapPin,b:MapPin,begin:MapPin,end:MapPin,q:MapPin
+    axis:WidthAxis,profile:i32,gradient:MapPin,across:f64
+}
+
+// The screen basis reverses handedness. Before any long-axis transpose
+// (dy,-dx) points left in travel order, toward the yellow edge.
+priv fn width_paint(mut g:[u32],k:u64,ink:LaStroke,n:i32,px:f64,body:f64,
+        side:f64,q:f64,dash_gain:f64) {
+    let d=std.f64.abs(side)
+    let lip=std.f64.max(0.22,px*0.78)
+    if d>=body+lip+0.5 {return}
+    let prior=g[k]
+    if d<=body-0.5 {g[k]=ink.body} else {
+        la_mix(mut g,k,ink.curb,body+lip+0.5-d)
+        la_mix(mut g,k,ink.body,body+0.5-d)
+    }
+    let line=std.f64.max(0.30,px*0.17)
+    let edge=std.f64.abs(d-body+px*0.70)
+    if n==0 {
+        // Same unresolved class-4 edge paint as la_road_band.
+        if body>2.0 && edge<line+0.30 {la_mix(mut g,k,ink.paint,0.8*(line+0.30-edge))}
+    } else {
+        let gain=roof_curve((body-0.85)/0.95)
+        if edge<line+0.30 {
+            la_mix(mut g,k,if side>0.0 {ink.median} else {ink.paint},0.8*gain*(line+0.30-edge))
+        } else if n>1 && dash_gain>0.0 && d<body && q-12.192*std.f64.floor(q/12.192)<3.048 {
+            // Same 10 ft / 40 ft cadence as trip_pave. The stripe grid
+            // is centred on this carriageway for both odd and even counts.
+            let pitch=3.66*px
+            let t=side+0.5*pitch*n.to_f64()
+            let j=std.f64.round(t/pitch)
+            if j>0.0 && j<n.to_f64() {
+                la_mix(mut g,k,ink.paint,0.78*dash_gain*(line+0.34-std.f64.abs(t-j*pitch)))
+            }
+        }
+    }
+    if ink.opacity<256 {g[k]=twilight(g[k],prior,ink.opacity)}
+}
+
+// As in la_road_band, scan along the longer screen axis. The two half-open
+// bisectors give each joint one owner regardless of directory iteration.
+// A rounded cap here would double the fade and erase a neighbour's paint.
+priv fn width_band(mut g:[u32],band:WidthBand,ink:LaStroke) {
+    let a=band.a
+    let b=band.b
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    let len=std.f64.sqrt(dx*dx+dy*dy)
+    let flip=std.f64.abs(dx)<std.f64.abs(dy)
+    let w=if flip {832i32} else {1280}
+    let h=if flip {1280i32} else {832}
+    let ax=if flip {a.y} else {a.x}
+    let ay=if flip {a.x} else {a.y}
+    let du=if flip {dy} else {dx}
+    let dv=if flip {dx} else {dy}
+    let px=band.across
+    let max_lanes=if band.profile>0 {band.profile} else {10}
+    let reach=std.f64.max(0.29,width_half(max_lanes)*px)+std.f64.max(0.22,px*0.78)+0.5
+    let lo=std.f64.max(0.0,std.f64.min(ax,ax+du)-reach*1.5).to_i32()
+    let hi=std.f64.min(w.to_f64(),std.f64.max(ax,ax+du)+reach*1.5+1.0).to_i32()
+    // At this 1280-wide projection even 1x peaks below 1.5 px/lane.
+    let dash_gain=roof_curve((3.66*px-0.95)/0.43)
+    let inv=1.0/len
+    for u in lo..hi {
+        let mid=ay+(u.to_f64()-ax)*dv/du
+        let from=std.f64.max(0.0,mid-1.42*reach).to_i32()
+        let to=std.f64.min(h.to_f64(),mid+1.42*reach+1.0).to_i32()
+        for v in from..to {
+            let x=if flip {v.to_f64()} else {u.to_f64()}
+            let y=if flip {u.to_f64()} else {v.to_f64()}
+            let ex=x-a.x
+            let ey=y-a.y
+            if ex*band.begin.x+ey*band.begin.y<0.0 ||
+                (x-b.x)*band.end.x+(y-b.y)*band.end.y>=0.0 {continue}
+            let side=(ex*dy-ey*dx)*inv
+            if std.f64.abs(side)>=reach {continue}
+            let q=std.f64.clamp(band.q.x+band.gradient.x*ex+band.gradient.y*ey,band.q.x,band.q.y)
+            let n=if band.profile<0 {width_count(band.axis,q)} else {band.profile}
+            let body=std.f64.max(0.29,width_half(n)*px)
+            let k=(if flip {u*1280+v} else {v*1280+u}).to_u64()
+            width_paint(mut g,k,ink,n,px,body,side,q,dash_gain)
+        }
+    }
+}
+
+// One successful replacement consumes exactly this TRS1 ID, in place.
+// Unmapped records and whole pieces with no verified counts fall back.
+priv fn atlas_width_piece(mut g:[u32],s:[u8],data:[u8],links:[u16],l:AtlasDriveLens,
+        mesh:[MapPin],k:u64,world_a:MapPin,world_b:MapPin,screen_a:MapPin,screen_b:MapPin,
+        ink:LaStroke,power:u32)->bool {
+    let r=atlas_width_ref(data,links,k)
+    if r==WIDTH_PIECES {return false}
+    let axis=width_axis(data,r)
+    let rev=(width_record(data,r)&262144)!=0
+    let x=if rev {world_b} else {world_a}
+    let y=if rev {world_a} else {world_b}
+    let q=width_limits(data,axis,r,x,y)
+    if q.y<=q.x {return false}
+    let profile=width_profile(axis,q)
+    if profile==0 {return false}
+    let a=if rev {screen_b} else {screen_a}
+    let b=if rev {screen_a} else {screen_b}
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    let len=std.f64.sqrt(dx*dx+dy*dy)
+    if len<0.000001 {return false}
+    let along=MapPin{x:dx/len,y:dy/len}
+    let begin=along
+    let end=along
+    if r>axis.first {
+        let prev=width_neighbor(s,width_record(data,r-1),x,true)
+        begin=width_join(width_unit(atlas_drive_pin(l,mesh,prev.x,prev.y),a),along)
+    }
+    if r+1<axis.past {
+        let next=width_neighbor(s,width_record(data,r+1),y,false)
+        end=width_join(along,width_unit(b,atlas_drive_pin(l,mesh,next.x,next.y)))
+    }
+    // Physical width uses the actual TRS1 length, not its slightly
+    // different projected chainage on the millimetre parent.
+    let de=y.x-x.x
+    let dn=y.y-x.y
+    let across=(0.277079*0.195327+0.267761*0.186376)*l.v.zoom*l.v.zoom*
+        std.f64.sqrt(de*de+dn*dn)/len
+    let band=WidthBand{a:a,b:b,begin:begin,end:end,q:q,axis:axis,profile:profile,
+        gradient:width_gradient(dx,dy,q.y-q.x),across:across}
+    let style=ink
+    style.opacity=power
+    width_band(mut g,band,style)
+    true
+}
+
+// Synthetic geometry tests only. No production byte arrays in the tests.
+test "Atlas widths match exact piece IDs including head collisions and the final bucket" {
+    let d=Vec.filled(OPP_BYTES,0u8)
+    for r in 0u64..WIDTH_PIECES {std.bytes.store_u32_le_slice(mut d,64688+4*r,r.to_u32())}
+    std.bytes.store_u32_le_slice(mut d,64688+4*5062,262144+212073)
+    let index=atlas_width_index(d)
+    assert index.len()==WIDTH_SLOTS
+    assert atlas_width_ref(d,index,0)==0 && atlas_width_ref(d,index,31)==31
+    assert atlas_width_ref(d,index,32)==32 && atlas_width_ref(d,index,212073)==5062
+    assert atlas_width_ref(d,index,5062)==WIDTH_PIECES
+    assert atlas_width_ref(d,index,212072)==WIDTH_PIECES
+    assert atlas_width_index([]).len()==0
+}
+
+test "Atlas widths use the right lane run including a short extra lane and the evidence gap" {
+    let axis=WidthAxis{stage:2,first:0,past:4156,vertex:0,
+        low:133.494,high:315069.035,hold:22125.0,resume:22995.0}
+    assert width_profile(axis,MapPin{x:297060.0,y:297080.0})==2
+    assert width_profile(axis,MapPin{x:32280.0,y:32281.0})==4
+    assert width_profile(axis,MapPin{x:32970.0,y:33030.0})== -1
+    assert width_profile(axis,MapPin{x:22125.0,y:22995.0})==0
+    assert width_profile(axis,MapPin{x:22124.0,y:22126.0})== -1
+    assert width_profile(axis,MapPin{x:90.0,y:120.0})==0
+    assert width_count(axis,22125.0)==0 && width_count(axis,22995.0)==3
+    assert std.f64.abs(width_half(2)-4.36)<0.000001
+    assert std.f64.abs(width_half(5)-9.85)<0.000001
+}
+
+test "Atlas widths use increasing q at a reversed tile cut and the exact physical stripe pitch" {
+    let s=Vec.filled(581116,0u8)
+    std.bytes.store_u32_le_slice(mut s,581108,32768+5040)
+    std.bytes.store_u32_le_slice(mut s,581112,5120)
+    let edge=MapPin{x:381440.0,y:3763200.0}
+    let left=width_neighbor(s,0,edge,true)
+    let back=width_neighbor(s,262144,edge,false)
+    assert left.x==381432.0 && left.x==back.x && left.y==back.y
+    let axis=WidthAxis{stage:2,first:0,past:2,vertex:0,low:0.0,high:36.0,hold:0.0,resume:0.0}
+    let d=Vec.filled(OPP_BYTES,0u8)
+    std.bytes.store_u32_le_slice(mut d,256,20000)
+    std.bytes.store_u32_le_slice(mut d,260,520000)
+    std.bytes.store_u32_le_slice(mut d,272,36000)
+    std.bytes.store_u32_le_slice(mut d,276,504000)
+    std.bytes.store_u32_le_slice(mut d,64688,262145)
+    std.bytes.store_u32_le_slice(mut d,64692,262144)
+    let first=width_limits(d,axis,0,MapPin{x:381448.0,y:edge.y},edge)
+    let last=width_limits(d,axis,1,edge,back)
+    assert first.x==20.0 && first.y==28.0 && last.x==first.y && last.y==36.0
+    let dx=0.277079*30.0-0.267761*40.0
+    let dy= -0.186376*30.0-0.195327*40.0
+    let grad=width_gradient(dx,dy,50.0)
+    assert std.f64.abs(grad.x*dx+grad.y*dy-50.0)<0.000001
+    let lx= -0.277079*40.0-0.267761*30.0
+    let ly=0.186376*40.0-0.195327*30.0
+    assert std.f64.abs(grad.x*lx+grad.y*ly)<0.000001
+}
+
+test "Atlas widths fade each half open join once and keep the center dash on even counts" {
+    let ink=LaStroke{kind:7,flags:36,lanes:3,half:6.2,phase:0.0,first:false,last:false,
+        body:0x808080,paint:0xffffff,curb:0,median:0xffff00,opacity:128}
+    let axis=WidthAxis{stage:2,first:0,past:4156,vertex:0,
+        low:133.494,high:315069.035,hold:22125.0,resume:22995.0}
+    let g=Vec.filled(1280*16,0u32)
+    for x in [16.0f64,8.0] {
+        let band=WidthBand{a:MapPin{x:x,y:8.0},b:MapPin{x:x+8.0,y:8.0},
+            begin:MapPin{x:2.0},end:MapPin{x:2.0},q:MapPin{x:6.0,y:30.0},
+            axis:axis,profile:3,gradient:MapPin{x:3.0},across:0.35}
+        width_band(mut g,band,ink)
+    }
+    assert g[8*1280+16]==twilight(ink.body,0,128)
+    assert g[8*1280+7]==0 && g[8*1280+24]==0
+    ink.opacity=256
+    width_paint(mut g,0,ink,2,0.36,width_half(2)*0.36,0.0,1.5,1.0)
+    width_paint(mut g,1,ink,2,0.36,width_half(2)*0.36,0.0,6.0,1.0)
+    assert g[0]>ink.body && g[1]==ink.body
+}

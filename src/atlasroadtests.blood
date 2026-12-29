@@ -1,0 +1,114 @@
+namespace projector
+
+test "Atlas road week retains both directions of every historical section without rounding drift" {
+    for (daily,profile) in [(46000i32,0i32),(41500,1),(39000,1),(184000,2),(211000,2)] {
+        let sum=0i32
+        for t in 0i32..168 {
+            sum+=fleet_volume(daily,profile,false,t)+fleet_volume(daily,profile,true,t)
+        }
+        assert sum==7*daily
+    }
+    assert fleet_volume(46000,0,true,108)==2037
+    assert fleet_volume(46000,0,false,108)==1854
+    assert fleet_volume(184000,2,true,108)==5314
+    assert fleet_volume(184000,2,false,108)==5287
+}
+
+test "Atlas road flow sums all lanes and never puts heavy traffic in a passing lane" {
+    for n in 1i32..=6 {
+        for loads in [0i32,1,73,715,3001,5459,6800,7400,12007] {
+            for bp in [0i32,300,1757,2294] {
+                let out=0i32
+                for lane in -3i32..=4 {
+                    let cars=fleet_quota(loads,bp,n,lane,false)
+                    let trucks=fleet_quota(loads,bp,n,lane,true)
+                    assert trucks>=0 && trucks<=FLEET_HEAVY
+                    if lane<=0 {assert trucks==0}
+                    assert cars>=0 && cars<=FLEET_SLOTS-(if lane>0 {FLEET_HEAVY} else {0})
+                    out+=cars+trucks
+                }
+                assert out==std.num.min(n*FLEET_SLOTS,loads)
+            }
+        }
+    }
+}
+
+test "Atlas road stations integrate both directions through the whole visible route" {
+    for stage in [2u32,3,4,5] {
+        for lane in -2i32..=3 {
+            let prior= -1.0f64
+            for i in 0u64..380 {
+                let m=i.to_f64()*961.15
+                let stamp=fleet_clock(stage,lane,m,false)
+                assert stamp>prior && std.f64.abs(fleet_clock(stage,lane,stamp,true)-m)<0.000001
+                prior=stamp
+            }
+        }
+    }
+}
+
+// Count actual candidate admissions through a given meter during one
+// Pacific hour. Recompute its windows as the other counter times advance.
+priv fn fleet_counter(leg:u32,k:u64,t:i64)->i32 {
+    let at=fleet_meter(leg,k)
+    let total=0i32
+    let count=fleet_width(at,leg)
+    for lane in ( -((count-1)/2))..=(count/2) {
+        let salt=fleet_salt(leg,lane)
+        let shift=std.f64.round(fleet_clock(leg,lane,at,false)*1000.0).to_i64()
+        let bias=(grain(salt,2199)%1440).to_i64()+180
+        let first=(t-shift-bias+FLEET_TICK-1)/FLEET_TICK
+        let job=fleet_duty(leg,lane,first)
+        let prior=0.0f64
+        let flags=[false;2000]
+        for j in first..first+2000 {
+            if j*FLEET_TICK>=job.epoch {job=fleet_duty(leg,lane,j)}
+            assert job.first<=j && j<job.first+job.length
+            let pass=fleet_pass(mut job,j,salt,t+1800000)
+            let key=(if lane>0 && !job.truck {job.rank+FLEET_HEAVY} else {job.rank}).to_u64()
+            assert key<2000 && !flags[key]
+            flags[key]=true
+            if j>first {assert prior-pass.at>25.0}
+            prior=pass.at
+            let admission=fleet_placement(job,at).y
+            assert admission==0.0 || admission==1.0
+            if admission==1.0 {total+=1}
+        }
+    }
+    total
+}
+
+test "Atlas road tickets preserve the metered Friday noon flow on both sides of Primm and Cajon" {
+    // Representative Friday using the historical weekday medians.
+    let t=1798228800000i64
+    assert fleet_hour(t)==108
+    assert fleet_counter(3,0,t)==2037 && fleet_counter(2,0,t)==1854
+    assert fleet_counter(3,1,t)==1890 && fleet_counter(2,1,t)==1656
+    assert fleet_counter(3,2,t)==5314 && fleet_counter(2,2,t)==5287
+}
+
+test "Atlas road depth ordering grows beyond 320 and reuses capacity without reviving old cars" {
+    let pool=AtlasRoadPool{}
+    let rows=[0u64;896]
+    for i in 0i32..2100 {
+        let item=AtlasTrafficPass{pass:TripPass{depth:(grain(i,1986)%81000).to_f64()*0.012}}
+        fleet_store(mut pool,mut rows,item)
+    }
+    let n=0u64
+    let prev= -1.0f64
+    for row in rows {
+        let at=row
+        while at>0 {
+            let p=pool.items[at-1]
+            assert p.pass.depth>=prev && n<2100
+            prev=p.pass.depth
+            n+=1
+            at=p.next
+        }
+    }
+    assert pool.n==2100 && n==pool.n
+    pool.n=0
+    rows=[0u64;896]
+    fleet_store(mut pool,mut rows,AtlasTrafficPass{})
+    assert pool.n==1 && rows[32]==1 && pool.items[0].next==0 && pool.items.len()==2100
+}

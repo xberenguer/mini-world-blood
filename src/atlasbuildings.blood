@@ -5,6 +5,7 @@ namespace projector
 // Mojave terrain, with no substitute houses, windows or night emitters.
 struct AtlasDriveScene {
     ground:AtlasGround=AtlasGround{}
+    widths:Vec<u16>=Vec.filled(0,0u16)
     layer:AtlasRoofs=AtlasRoofs{}
     foreground:bool=false
 }
@@ -85,11 +86,14 @@ priv fn atlas_drive_worker(queue:std.sync.Channel<AtlasRoofs>,data:[u8],l:AtlasD
     layer
 }
 
-priv fn atlas_drive_floor(mut g:[u32],mut ground:AtlasGround,map:TripMap,l:AtlasDriveLens,
+priv fn atlas_drive_floor(mut g:[u32],mut state:AtlasDriveScene,map:TripMap,l:AtlasDriveLens,
         ms:i64,phase:i64,mesh:[MapPin],light:BasinLight,power:u32)->AtlasDriveRange {
-    if l.warp {atlas_ground_mesh(mut g,mut ground,map.land,l.v,ms,mesh)}
-    else {atlas_ground(mut g,mut ground,map.land,l.v,ms)}
-    atlas_drive_lower(mut g,map.route,map.streets,l,ms,phase,mesh,light,power)
+    if l.warp {atlas_ground_mesh(mut g,mut state.ground,map.land,l.v,ms,mesh)}
+    else {atlas_ground(mut g,mut state.ground,map.land,l.v,ms)}
+    if map.opposite.len()==OPP_BYTES && state.widths.len()==0 {
+        state.widths=atlas_width_index(map.opposite)
+    }
+    atlas_drive_lower(mut g,map.route,map.streets,l,ms,phase,mesh,light,power,map.opposite,state.widths)
 }
 
 // The open drive only supplies ground-level traffic. Where a raised wall
@@ -121,20 +125,20 @@ fn atlas_drive_sheet(mut g:[u32],mut state:AtlasDriveScene,map:TripMap,
     // Keep the existing sequential path for a narrow task pool.
     if gain==0 || !atlas_drive_solids(map.buildings,l.v,light) {
         gain=0
-        span=atlas_drive_floor(mut g,mut state.ground,map,l,ms,phase,mesh,light,power)
+        span=atlas_drive_floor(mut g,mut state,map,l,ms,phase,mesh,light,power)
     } else if std.tasks.Tasks.width()>3 {
         let queue=std.sync.Channel<AtlasRoofs>.new(1)
         let _=queue.try_send(move state.layer)
         state.layer=AtlasRoofs{}
         scope {
             let work=fork {atlas_drive_worker(queue,map.buildings,l,mesh,light)}
-            span=atlas_drive_floor(mut g,mut state.ground,map,l,ms,phase,mesh,light,power)
+            span=atlas_drive_floor(mut g,mut state,map,l,ms,phase,mesh,light,power)
             state.layer=std.tasks.Task.join_ok(move work)
         }
         std.sync.Channel.close(queue)
         std.sync.Channel.release(move queue)
     } else {
-        span=atlas_drive_floor(mut g,mut state.ground,map,l,ms,phase,mesh,light,power)
+        span=atlas_drive_floor(mut g,mut state,map,l,ms,phase,mesh,light,power)
         atlas_drive_roofs(mut state.layer,map.buildings,l,mesh,light)
     }
     // After the join, both serial and parallel paths have this frame's
