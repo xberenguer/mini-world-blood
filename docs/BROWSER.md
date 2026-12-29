@@ -25,7 +25,7 @@
 
 Open **Destinations → Mountains & Lake Mead** and choose a stop. Try [Calico Hills in the morning](https://xberenguer.github.io/mini-world-blood/#view=1798393056000,-14394,7460) or [Hemenway Harbor at noon](https://xberenguer.github.io/mini-world-blood/#view=1797364800000,25032,-9710). Choose **Load map** to continue. The city stays available while the map loads. The camera moves to the destination once all six files are ready. If you pan to a city boundary, **Explore farther** offers the same download while keeping your current position. **Home** takes you back to the central Strip.
 
-With [traffic and streetlights](REGIONALTRAFFIC.md), the region adds **442 MB** to the city download. The browser reserves up to **1,425 MiB** of WebAssembly memory in total. If there is only room for the original building file, the viewer can still load traffic and streetlights. If memory is tighter, it can use just the six original layers. Browser overhead and textures use more. A slow connection, limited memory or an older browser can prevent loading. Normal startup and panning within the city do not request these files. An outer replay link also waits for your approval. You can cancel with Escape, the Cancel button or Home. The browser can keep the memory reservation until you refresh. Retrying reuses it.
+With [traffic and streetlights](REGIONALTRAFFIC.md) and [eastern buildings](EASTBLOCKS.md), the region adds **443 MB** to the city download. The browser reserves about **1,435 MiB** of WebAssembly memory in total. If there is only room for the original building file, the viewer can still load traffic and streetlights. If memory is tighter, it can use just the six original layers. Browser overhead and textures use more. A slow connection, limited memory or an older browser can prevent loading. Normal startup and panning within the city do not request these files. An outer replay link also waits for your approval. You can cancel with Escape, the Cancel button or Home. The browser can keep the memory reservation until you refresh. Retrying reuses it.
 
 At Calico Hills, move east toward Summerlin. The old streets and the new terrain share a camera, a clock and a single final ASCII grid. See [coverage and limitations](VALLEYWORK.md#exploring-the-full-rectangle) for the difference in survey detail.
 
@@ -34,12 +34,19 @@ At Calico Hills, move east toward Summerlin. The old streets and the new terrain
 For an illustrated build with the western and district surveys already staged, run the following command from the project root. Use a new site directory outside Git. The [release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-region-20261228) provides five layers. The installer also fetches the [original building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-lots-20261228). Add `--source /path/to/archives` to use local copies of the same gzip files.
 
 ```sh
-python3 -B tools/terrain/stage.py site "$site" --supplements --homes --details --streets
+python3 -B tools/terrain/stage.py site "$site" --supplements --homes --details --streets --infill
 ```
 
 The [expanded building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-homes-20261228) goes in `lots-77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef/lots.bin.gz` in an offline archive directory. Keep `lots.bin.gz` in the root as well. The website keeps both building archives for compatibility. A visitor downloads a single building layer after the page, worker and renderer agree on the edition. Omit `--homes` for the original outlines. Omit all three flags for the original six layers without traffic.
 
 The [road details](REGIONALTRAFFIC.md#freeway-lighting-and-pavement) require `--supplements` and work with either building edition. Keep `mountain-details.bin.gz` in the archive root when installing offline. The installer stages it under its content hash on the website. Only viewers that recognize that edition request the file.
+
+Select `regional_infill` in the release workflow to add the eastern
+survey. It requires `regional_supplements`, `regional_homes` and
+`regional_streets`. The worker uses a separate 9 MiB reservation. It
+verifies this archive only if both replacement layers reached the
+renderer. Older clients can keep their current layers. See
+[offline staging](EASTBLOCKS.md#install-the-buildings) for the digest directory.
 
 The [street update](MOUNTAINSTREETS.md#residential-subdivisions) uses
 `regional_streets` in the release workflow or `--streets` on a site with

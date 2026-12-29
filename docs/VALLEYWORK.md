@@ -293,3 +293,40 @@ files passed the glyph audit.
 The prior release at `f0d69c5` deployed the street survey and marina
 and Anthem clips. The worker and WebAssembly program from Pages matched
 all 19 native street test frames with the same pinned public maps.
+
+### Eastern neighborhoods
+
+The [eastern survey](EASTBLOCKS.md) adds 8,217 outlines. The old city
+accounts for 8,201. Sixteen more sit on the adjoining terrain. This is
+a gap count, with no assumptions about addresses or occupancy. The
+installer checks the [separate numeric archive](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-east-buildings-20261229).
+A public download on December 29 matched both the staged archive and
+the decoded data. The gallery is a real 97-frame day at 15-minute steps.
+
+The following checks used `07a06db` and the new archive.
+
+* Passed 1,861 guarded tests on macOS and 1,856 on ARM64 Linux. Both
+  checked 430 ASCII frames. All 43 full frames matched the staged
+  WebAssembly worker. These included half steps, the old eastern camera
+  limit, summer and winter mornings, noon, evening, night, leap day,
+  a year change and repeated locations. The worker replayed every view
+  and returned to live time.
+* Passed 77 additional web and regional guards, 113 preparation tests,
+  48 worker tests, seven gallery files and 31 archive checks. All ten
+  layers matched after conversion from the site to the native layout.
+  Ten views without the file matched the prior executable. Short, oversized,
+  linked and damaged files all left the prior scene intact.
+* One signed Mac run presented 96 updates across four sizes in 1.618 s
+  with one submission interval above 25 ms. The desktop restarted with
+  the same camera and the optional tour off.
+* In an isolated Mac timing run, 120 measured frames after 30 warmups
+  averaged 0.14 ms while stationary at `7226 1408` and 4.99 ms panning
+  from `6034 1408` toward the eastern limit. Crossing the join averaged
+  6.44 ms, with a 29.1 ms worst frame. These cover the renderer only.
+  The new survey uses 422,276 bytes and its optional inner tile cache
+  adds 7.5 MiB when used.
+
+Next, look for clear sites beyond the original city on all four sides.
+Use newer imagery where a 2021 classification missed subsequent
+construction. Keep surveying open industrial land separately from homes.
+Profile the long frames when the view crosses a tile or the sun changes.
