@@ -58,17 +58,30 @@ fn lax_stamp(i:u64,key:i64,j:i64,n:i64)->(i64,i64) {
 @derive(Copy)
 struct LaxFlight {
     e:f64=0.0,n:f64=0.0,de:f64=0.0,dn:f64=0.0,z:f64=0.0,tilt:f64=0.0,
-    weight:f64=0.0,ticket:i64=0,model:Airframe=Airframe{}
+    weight:f64=0.0,ticket:i64=0,model:Airframe=Airframe{},phase:TurnPhase=TurnPhase.Away,paint:u8=0
 }
 
-fn lax_type(ticket:i64)->Airframe {
+fn lax_code(ticket:i64)->str {
     let id=auto_seed(ticket,10297)%100
-    if id<27 {airframe("B738","")}
-    else if id<53 {airframe("A21N","")}
-    else if id<70 {airframe("A321","")}
-    else if id<82 {airframe("A320","")}
-    else if id<92 {airframe("B789","")}
-    else {airframe("B77W","")}
+    if id<27 {"B738"} else if id<53 {"A21N"} else if id<70 {"A321"}
+    else if id<82 {"A320"} else if id<92 {"B789"} else {"B77W"}
+}
+
+fn lax_type(ticket:i64)->Airframe {airframe(lax_code(ticket),"")}
+
+// LAWA 2025 revenue operations, in the report's order. Type and
+// operator marginals are independent. Leave unsupported pairings
+// neutral instead of drawing again or inventing a special livery.
+fn lax_booking(slot:u32,code:str)->u8 {
+    let counts=[102664u32,91284,89248,49394,48116,15429,13877,10448,7506,7262]
+    let fleet=[DAL_NAVY,UAL_BLUE,AAL_SILVER,SWA_HEART,ASA_GLACIER,JBU_BLUE,
+        0u8,FFT_GREEN,ACA_BLACK,VOI_MAGENTA]
+    let end=0u32
+    for i in 0u64..counts.len() {
+        end+=counts[i]
+        if slot<end {return air_select_paint(fleet[i],0,code)}
+    }
+    0
 }
 
 // The first stretch only, stopping before the parallel runway.
@@ -80,7 +93,10 @@ fn lax_turn(r:LaxStrip,roll:f64)->f64 {
 // On the inner pair, line-up leads into a constant-acceleration roll
 // then a smooth climb. The same ground distance holds at both joins.
 fn lax_flight(r:LaxStrip,ticket:i64,t:f64)->LaxFlight {
-    lax_flight_model(r,ticket,t,lax_type(ticket))
+    let code=lax_code(ticket)
+    let p=lax_flight_model(r,ticket,t,airframe(code,""))
+    p.paint=lax_booking((auto_seed(ticket,10805).to_i64()*544550/1000000).to_u32(),code)
+    p
 }
 
 fn lax_flight_model(r:LaxStrip,ticket:i64,t:f64,model:Airframe)->LaxFlight {
@@ -91,12 +107,14 @@ fn lax_flight_model(r:LaxStrip,ticket:i64,t:f64,model:Airframe)->LaxFlight {
     let height=0.0
     let tilt=0.0
     let opacity=1.0
+    let phase=TurnPhase.Landing
     if r.arrival {
         let speed=if heavy {73.0} else {69.0}
         let touch=r.near+(if heavy {346.0} else {310.0})
         let exit=r.exit+(if heavy {200.0} else {0.0})
         let duration=2.0*(exit-touch)/(speed+12.0)
         if t<0.0 {
+            phase=.Approach
             s=touch+t*speed
             let gap= -t*speed
             height=0.052408*(if gap<90.0 {gap*gap/180.0} else {gap-45.0})
@@ -110,6 +128,10 @@ fn lax_flight_model(r:LaxStrip,ticket:i64,t:f64,model:Airframe)->LaxFlight {
             s=exit+roll
             turn=r.side*0.50*std.f64.min(1.0,roll/56.0)
             across=lax_turn(r,roll)
+            // Keep strobes through the turn until the tail clears
+            // the pavement edge, including on the opposite heading.
+            let tail=0.005*model.length.to_f64()*std.f64.abs(turn)/std.f64.sqrt(1.0+turn*turn)
+            if std.f64.abs(across)>r.half+tail {phase=.TaxiIn}
             opacity=1.0-la_101_taper((roll-118.0)/72.0)
         }
     } else {
@@ -118,6 +140,7 @@ fn lax_flight_model(r:LaxStrip,ticket:i64,t:f64,model:Airframe)->LaxFlight {
         let start=r.near+48.0
         let u=std.f64.max(0.0,t)
         opacity=la_101_taper((t+10.0)/7.0)*(1.0-la_101_taper((t-116.0)/12.0))
+        phase=if t<0.0 {.TaxiOut} else if u<roll {.Takeoff} else {.Climb}
         if u<roll {
             s=start+0.5*v*u*u/roll
             tilt=0.12*la_101_taper((u-roll+3.0)/3.0)
@@ -131,5 +154,5 @@ fn lax_flight_model(r:LaxStrip,ticket:i64,t:f64,model:Airframe)->LaxFlight {
     let p=lax_xy(r,s,across)
     let norm=1.0/std.f64.sqrt(1.0+turn*turn)
     LaxFlight{e:p.x,n:p.y,de:(r.de-turn*r.dn)*norm,dn:(r.dn+turn*r.de)*norm,
-        z:height,tilt:tilt,weight:opacity,ticket:ticket,model:model}
+        z:height,tilt:tilt,weight:opacity,ticket:ticket,model:model,phase:phase}
 }

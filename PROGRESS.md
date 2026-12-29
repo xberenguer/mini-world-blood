@@ -6,6 +6,21 @@
 
 ## 29 December 2026
 
+### LAX lighting and airline colors
+
+The [LAX model](tools/terrain/LAX.md#aircraft-lights-and-color) uses shared
+flight phases and paint. The Mac release passed 20 guarded LAX and KLAS
+checks plus five printable views covering daylight, evening, both runway
+pairs, the terminal and a departure. The LA WebAssembly build succeeded.
+The staged browser test stopped at the beach weather frame in
+`tests/la.cjs` before the airport assertions. Compare the base build and
+public observation editions before updating any expected frames. Refresh
+the takeoff and storm gallery loops when the two renderers agree.
+
+The terminal apron is still visibly sparse. Survey gate lead-ins, lighting
+and connecting taxiways before extending taxi, turnaround and pushback.
+Keep live flights separate from simulated bookings.
+
 ### Combined desktop and Baker verification
 
 This tree joins the Linux desktop work in #174 and the [Baker
