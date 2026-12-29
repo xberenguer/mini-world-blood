@@ -1,0 +1,118 @@
+namespace projector
+
+test "Baker thermometer follows the local 1991-2020 normals in summer and winter" {
+    let (lo,hi)=baker_normal(VegasTime{year:2026,month:1,day:16})
+    assert std.f64.abs(lo-34.7)<0.001 && std.f64.abs(hi-63.0)<0.001
+    let (j,k)=baker_normal(VegasTime{year:2026,month:7,day:16})
+    assert std.f64.abs(j-78.0)<0.001 && std.f64.abs(k-109.6)<0.001
+    let (a,b)=baker_normal(VegasTime{year:2024,month:2,day:15})
+    assert std.f64.abs(a-39.8)<0.001 && std.f64.abs(b-68.8)<0.001
+    let cold=baker_temperature(1798376756907)
+    let hot=baker_temperature(1784154236911)
+    let night=baker_temperature(1784179436907)
+    assert cold>28.0 && cold<45.0 && hot>104.0 && hot<115.0
+    assert night<hot && night>73.0
+}
+
+test "Baker thermometer warms and cools continuously through leap day and clock changes" {
+    for d in vegas_january(2024)..vegas_january(2027) {
+        let n=d.to_i64()
+        let a=baker_day(n)
+        let b=baker_day(n+1)
+        let h=a.warm-a.cool
+        let k=b.cool-a.warm
+        assert h>7*3600000 && h<12*3600000
+        assert k>12*3600000 && k<17*3600000
+        assert std.f64.abs(baker_temperature(a.cool)-a.low)<0.001
+        assert std.f64.abs(baker_temperature(a.warm)-a.high)<0.001
+        let early=baker_temperature(a.cool+h/4)
+        let late=baker_temperature(a.cool+3*h/4)
+        assert a.low<early && early<late && late<a.high
+        assert baker_temperature(a.warm+k/3)>baker_temperature(a.warm+2*k/3)
+        let midnight=n*86400000+28800000
+        for t in [midnight,midnight+3600000,midnight+7200000,a.cool,a.warm] {
+            assert std.f64.abs(baker_temperature(t-1000)-baker_temperature(t+1000))<0.01
+        }
+    }
+}
+
+test "Baker thermometer optional Fahrenheit reading overrides only the local indicator" {
+    let ms=1798394227803i64
+    let fallback=baker_fahrenheit(ms,.None)
+    assert fallback==std.f64.round(baker_temperature(ms)).to_i32()
+    assert baker_fahrenheit(ms,.Some(105.6))==106
+    assert baker_fahrenheit(ms,.Some(138.0))==134
+    assert baker_fahrenheit(ms,.Some( -12.0))==0
+    assert baker_fahrenheit(ms,.Some( -999.0))==fallback
+    assert baker_fahrenheit(ms,.Some(999.0))==fallback
+    assert baker_level(32)<baker_level(63) && baker_level(63)<baker_level(109)
+    assert baker_level(134)<BAKER_TOP
+    let v=LaView{east:584336.89,north:3902989.84,zoom:5.0}
+    let (l,_)=trip_light(ms,v)
+    let a=Vec.filled(1280*832,0x908477u32)
+    let b=Vec.filled(a.len(),0x908477u32)
+    trip_baker(mut a,v,l,ms)
+    trip_baker_reading(mut b,v,l,ms,.Some(fallback.to_f64()))
+    for i in 0u64..a.len() {assert a[i]==b[i]}
+    for ink in mut b {ink=0x908477}
+    trip_baker_reading(mut b,v,l,ms,.Some(118.0))
+    let changed=0i32
+    for i in 0u64..a.len() {
+        if a[i]!=b[i] {
+            changed+=1
+            assert i%1280>=635 && i%1280<=645 && i/1280>=365 && i/1280<=411
+        }
+    }
+    assert changed>=24
+}
+
+test "Baker thermometer culls before painting and loses its shadow at night" {
+    let g=Vec.filled(1280*832,0x918372u32)
+    let v=LaView{east:584336.89,north:3902989.84,zoom:5.0}
+    let (l,_)=trip_light(1784179436907,v)
+    assert l.strength==0
+    trip_baker(mut g,LaView{east:457340.45,north:3795961.52,zoom:1.5},l,1798394227803)
+    trip_baker(mut g[..32],v,l,1798394227803)
+    baker_shadow(mut g,v,l,baker_vertex(v,0.0,0.0,0.0))
+    for ink in g {assert ink==0x918372}
+    l.strength=90
+    l.shift=MapPin{x:0.51,y: -0.43}
+    baker_shadow(mut g,v,l,baker_vertex(v,0.0,0.0,0.0))
+    let count=0i32
+    for y in 0i32..832 {
+        for x in 0i32..1280 {
+            if g[(1280*y+x).to_u64()]!=0x918372 {
+                count+=1
+                assert x>=637 && x<=749 && y>=324 && y<=419
+            }
+        }
+    }
+    assert count>300
+}
+
+test "Baker thermometer holds its analogue reading through pan, clipping, night and rewind" {
+    let g=Vec.filled(1280*832,0x87745eu32)
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let day=1798394227803i64
+    let hot=1784154236911i64
+    let night=1784179436907i64
+    let v=LaView{east:584336.89,north:3902989.84,zoom:5.0}
+    let (l,_)=trip_light(day,v)
+    trip_baker(mut g,v,l,day)
+    assert project(mut out,g,mut keys,mut tiles)==512*238 && ascii_frame(out)
+    let first=keys[0..512*238].to_vec()
+    for (x,y,z,ms) in [(20.0f64,440.0f64,7.0f64,hot),(1275.0,20.0,3.5,day),
+                      (70.0,830.0,5.0,night),(515.0,320.0,1.5,hot),(640.0,416.0,5.0,day)] {
+        v.zoom=z
+        let p=la_ground(v,x,y)
+        let pan=LaView{east:2.0*v.east-p.x,north:2.0*v.north-p.y,zoom:z}
+        let (sun,_)=trip_light(ms,pan)
+        for ink in mut g {ink=0x87745e}
+        trip_baker(mut g,pan,sun,ms)
+        assert project(mut out,g,mut keys,mut tiles)>0 && ascii_frame(out)
+        assert project(mut out,g,mut keys,mut tiles)==0
+    }
+    for i in 0u64..512*238 {assert first[i]==keys[i]}
+}
