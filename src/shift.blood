@@ -191,18 +191,26 @@ fn dial_packet(mut d:CityDial,raw:[u8],ms:i64,initial:bool) {
 // An explicit in-session replacement can pass the offset and exact field.
 // Ordinary launches still start live. Use monotonic time and the exact
 // input-file generation so a stale update cannot override a newer key.
-fn update_selection(raw:str,ms:i64,inode:u64)->(i64,i32) {
-    if inode==0 || raw.len()>192 || raw.contains("\0") {return (0,0)}
-    let doc=try {std.json.Doc.parse(raw)?} catch {std.json.Bad {..}=>return (0,0)}
+fn update_mode(raw:str,ms:i64,inode:u64,real:i64)->(i64,i32,bool) {
+    if inode==0 || raw.len()>192 || raw.contains("\0") {return (0,0,false)}
+    let doc=try {std.json.Doc.parse(raw)?} catch {std.json.Bad {..}=>return (0,0,false)}
     let row=doc.root()
     let at=report_int(row,"monotonic_ms")
     let generation=report_int(row,"input_inode")
     let value=report_int(row,"offset_ms")
-    if at<=0 || at>ms || ms-at>=10000 || generation<=0 || generation.to_u64()!=inode {return (0,0)}
-    if value<= -86400000 || value>=86400000 {return (0,0)}
+    if at<=0 || at>ms || ms-at>=10000 || generation<=0 || generation.to_u64()!=inode {return (0,0,false)}
+    let calendar=report_int(row,"calendar")
+    if calendar==1 {
+        if real<DIAL_FIRST || real>DIAL_LAST || value<DIAL_FIRST-real || value>DIAL_LAST-real {return (0,0,false)}
+    } else if calendar!=0 || value<= -86400000 || value>=86400000 {return (0,0,false)}
     let field=report_int(row,"field")
-    if field!=0 && (field<128 || field>REGION_FIT.to_i64()) {return (0,0)}
-    (value,field.to_i32())
+    if field!=0 && (field<128 || field>REGION_FIT.to_i64()) {return (0,0,false)}
+    (value,field.to_i32(),calendar==1)
+}
+
+fn update_selection(raw:str,ms:i64,inode:u64)->(i64,i32) {
+    let value=update_mode(raw,ms,inode,0)
+    (value.0,value.1)
 }
 
 fn update_offset(raw:str,ms:i64,inode:u64)->i64 {
@@ -272,15 +280,15 @@ fn take_place(dir:i32,mut input:PlaceInput,ms:i64,regional:bool)->i64 needs {Edg
     code
 }
 
-fn take_update(dir:i32,inode:u64,ms:i64)->(i64,i32) needs {Edge,Gst,std.sys.Fs} {
-    if dir<0 || inode==0 {return (0,0)}
+fn take_update(dir:i32,inode:u64,ms:i64,real:i64)->(i64,i32,bool) needs {Edge,Gst,std.sys.Fs} {
+    if dir<0 || inode==0 {return (0,0,false)}
     let base=Edge.runtime_dir().to_str() ?? ""
-    if base=="" {return (0,0)}
+    if base=="" {return (0,0,false)}
     let raw=try {std.sys.Fs.read_regular_bounded_nofollow("${base}/vegas-ascii.update",192)?.to_str() ?? ""}
-        catch {std.sys.IoError {..}=>return (0,0)}
-    let value=update_selection(raw,ms,inode)
-    if value==(0,0) || dial_inode(dir)!=inode {return (0,0)}
-    if Gst.consume(dir,c"vegas-ascii.update",0)!=0 {return (0,0)}
+        catch {std.sys.IoError {..}=>return (0,0,false)}
+    let value=update_mode(raw,ms,inode,real)
+    if value==(0,0,false) || dial_inode(dir)!=inode {return (0,0,false)}
+    if Gst.consume(dir,c"vegas-ascii.update",0)!=0 {return (0,0,false)}
     value
 }
 fn read_dial(mut d:CityDial,ms:i64,initial:bool) needs {Edge,std.sys.Fs} {
