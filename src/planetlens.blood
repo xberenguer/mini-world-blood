@@ -2,34 +2,46 @@ namespace projector
 
 // The common camera stores an Earth position and an area-equivalent
 // altitude. Both local surveys use gate_pixels: one sample spans
-// 1 / abs(det) square metres. Hold the same area as the view turns
-// north and the oblique city grid straightens into the globe.
+// 1 / abs(det) square metres. Every view keeps the oblique city
+// bearing and area scale at its focus, including the whole Earth.
 const PLANET_UNIT:f64=3.1004922446341907
 const PLANET_NEAR:f64=3007.477477295165
 const PLANET_FAR:f64=15600000.0
 const PLANET_LEVEL:f64=104000.0
-const PLANET_NORTH:f64=940000.0
-
 @derive(Copy)
-struct PlanetAxes {xx:f64=1.0,xy:f64=0.0,yx:f64=0.0,yy:f64=1.0}
-
-fn planet_axes(alt:f64)->PlanetAxes {
-    if alt>=PLANET_NORTH {return PlanetAxes{}}
-    let f=roof_curve((alt-PLANET_LEVEL)/(PLANET_NORTH-PLANET_LEVEL))
-    let t=(1.0-f)*PLANET_UNIT
-    let a=f+0.195327*t
-    let b= -0.267761*t
-    let c=0.186376*t
-    let d=f+0.277079*t
-    let k=1.0/std.f64.sqrt(a*d-b*c)
-    PlanetAxes{xx:a*k,xy:b*k,yx:c*k,yy:d*k}
+struct PlanetAxes {
+    xx:f64=1.0,xy:f64=0.0,yx:f64=0.0,yy:f64=1.0,curvature:f64=0.0
 }
 
+// Invert the city survey's two ground vectors once. Altitude has no
+// influence on their directions or on the local foreshortening.
+fn planet_axes(alt:f64)->PlanetAxes {
+    let h=std.f64.clamp(alt,PLANET_NEAR,PLANET_FAR)/EARTH_RADIUS
+    PlanetAxes{xx:0.195327*PLANET_UNIT,xy: -0.267761*PLANET_UNIT,
+        yx:0.186376*PLANET_UNIT,yy:0.277079*PLANET_UNIT,
+        curvature:h*(2.0+h)/(EARTH_FOCAL*EARTH_FOCAL)}
+}
+
+// Preserve the direction of every ray. A direct affine stretch would
+// turn the circular limb into an ellipse. A purely radial correction
+// leaves the centre derivative unchanged and maps r=R to r'=R at
+// every bearing. Its inverse is the same formula with the inverse basis.
 @inline
 fn planet_axis(m:PlanetAxes,x:f64,y:f64)->MapPin {
     let u=x-640.0
     let v=y-416.0
-    MapPin{x:640.0+u*m.xx+v*m.xy,y:416.0+u*m.yx+v*m.yy}
+    let a=u*m.xx+v*m.xy
+    let b=u*m.yx+v*m.yy
+    let r=u*u+v*v
+    let l=a*a+b*b
+    let gain=if r*m.curvature>=1.0 {std.f64.sqrt(r/l)}
+        else {1.0/std.f64.sqrt(1.0+(l-r)*m.curvature)}
+    MapPin{x:640.0+a*gain,y:416.0+b*gain}
+}
+
+fn atlas_surface_ray(q:EarthView,x:f64,y:f64)->EarthHit {
+    let a=planet_axis(planet_axes(q.alt),x,y)
+    earth_ray(earth_lens(q),a.x,a.y)
 }
 
 fn planet_nevada(x:f64,y:f64,alt:f64)->EarthView {
@@ -200,12 +212,12 @@ test "Single gesture path from Vegas through orbit to LA and back fits both loca
     let space=planet_anchor(start,640.0,416.0,0.0,0.0,1.0/4096.0)
     assert space.alt>11700000.0 && space.lat==start.lat && space.lon==start.lon
     let west=planet_anchor(space,640.0,416.0,0.0,0.0,16.0)
-    let drag=planet_anchor(west,640.0,416.0,319.7920675, -307.619325,1.0)
+    let drag=planet_anchor(west,640.0,416.0,53.401588408957, -377.04704403793556,1.0)
     let la=planet_anchor(drag,640.0,416.0,0.0,0.0,256.0)
     let v=planet_la(la)
     assert std.f64.abs(v.east)<1.0 && std.f64.abs(v.north)<1.0 && v.zoom==1.0
     let far=planet_anchor(la,640.0,416.0,0.0,0.0,1.0/256.0)
-    let back=planet_anchor(far,640.0,416.0,-329.656574,297.671537,1.0)
+    let back=planet_anchor(far,640.0,416.0,-69.94862011046636,375.5919360275758,1.0)
     let lv=planet_window(planet_anchor(back,640.0,416.0,0.0,0.0,256.0))
     assert lv.inside && lv.n==128 && lv.x==0 && lv.y==0
 }
@@ -220,4 +232,30 @@ test "Local geography remains visible beyond the survey border without wrapping 
     let seam=EarthView{lat:15.0,lon:179.99,alt:60000.0}
     let next=planet_anchor(seam,640.0,416.0, -80.0,0.0,1.0)
     assert next.lon< -179.0 && next.lon>= -180.0
+}
+
+test "The geographic heading never turns and the Earth limb stays circular at every zoom" {
+    let close=planet_axes(PLANET_NEAR)
+    for step in 0i32..81 {
+        let alt=PLANET_NEAR+(PLANET_FAR-PLANET_NEAR)*step.to_f64()/80.0
+        let basis=planet_axes(alt)
+        assert basis.xx==close.xx && basis.xy==close.xy && basis.yx==close.yx && basis.yy==close.yy
+        let r=1.0/std.f64.sqrt(basis.curvature)
+        for i in 0i32..32 {
+            let angle=11.25*i.to_f64()*EARTH_RAD
+            let u=std.f64.cos(angle)
+            let v=std.f64.sin(angle)
+            let x=640.0+r*u
+            let y=416.0+r*v
+            let pos=planet_axis(basis,x,y)
+            let dx=pos.x-640.0
+            let dy=pos.y-416.0
+            assert std.f64.abs((dx*dx+dy*dy)*basis.curvature-1.0)<0.00000001
+            let near=planet_axis(close,640.0+u,416.0+v)
+            assert std.f64.abs(dx*(near.y-416.0)-dy*(near.x-640.0))<0.000001
+            let inside=atlas_surface_ray(EarthView{alt:alt},640.0+0.999*u*r,416.0+0.999*v*r)
+            let outside=atlas_surface_ray(EarthView{alt:alt},640.0+1.001*u*r,416.0+1.001*v*r)
+            assert inside.limb>0.0 && outside.limb<0.0
+        }
+    }
 }

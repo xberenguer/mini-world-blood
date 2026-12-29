@@ -13,8 +13,10 @@ original scales for inspecting survey data.
 
 The shared local projection uses two oblique ground vectors. Their
 determinant is 0.104025233969. Each working sample covers about
-9.61 square metres at the closest scale. As the view turns north, its
-basis changes continuously with unit relative area. The globe uses a
+9.61 square metres at the closest scale. The same two ground vectors
+set the viewing angle in every frame. A radial correction keeps the globe
+circular at the horizon. It changes no bearing and preserves the scale at
+the centre. Both gestures and rendering use that projection. The globe uses a
 mean radius of 6,371,008.8 m. Altitude is a field-of-view parameter,
 not an observed flight height. Camera registration uses the original
 Strip affine, the regional WGS84 UTM zone 11 survey and the LA City
