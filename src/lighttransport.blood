@@ -1,0 +1,114 @@
+namespace projector
+
+// Rays are in east, north and up metres. The plane coordinates are
+// unscaled survey samples, before any camera movement or glyph fitting.
+@derive(Copy)
+struct Beam {e:f64=0.0,n:f64=0.0,z:f64=0.0}
+
+@inline
+fn beam_dot(a:Beam,b:Beam)->f64 {a.e*b.e+a.n*b.n+a.z*b.z}
+@inline
+fn beam_unit(a:Beam)->Beam {
+    let d=beam_dot(a,a)
+    if d<=0.000000000001 {return Beam{}}
+    let k=1.0/std.f64.sqrt(d)
+    Beam{e:a.e*k,n:a.n*k,z:a.z*k}
+}
+
+@inline
+fn beam_ground(a:Beam)->MapPin {
+    MapPin{x:0.277079*a.e-0.267761*a.n,y: -0.186376*a.e-0.195327*a.n}
+}
+
+fn beam_inverse(dx:f64,dy:f64)->Beam {
+    let det= -0.277079*0.195327-0.267761*0.186376
+    Beam{e:(-0.195327*dx+0.267761*dy)/det,n:(0.186376*dx+0.277079*dy)/det}
+}
+
+fn beam_view()->Beam {
+    let v=beam_inverse(0.0,0.275)
+    v.z=1.0
+    beam_unit(v)
+}
+
+fn beam_sun(t:VegasTime)->Beam {
+    beam_unit(Beam{e: -t.cast_east.to_f64(),n: -t.cast_north.to_f64(),z:t.sun_up.to_f64()})
+}
+
+// The active side is determined by the orthographic eye, not winding.
+fn beam_wall(du:f64,dv:f64)->Beam {
+    let tangent=beam_inverse(du,dv)
+    let a=Beam{e: -tangent.n,n:tangent.e}
+    if beam_dot(a,beam_view())<0.0 {a.e= -a.e;a.n= -a.n}
+    beam_unit(a)
+}
+
+@inline
+fn beam_reverse(a:Beam)->Beam {Beam{e: -a.e,n: -a.n,z: -a.z}}
+
+@inline
+fn beam_mirror(eye:Beam,surface:Beam)->Beam {
+    let p=2.0*beam_dot(eye,surface)
+    Beam{e:p*surface.e-eye.e,n:p*surface.n-eye.n,z:p*surface.z-eye.z}
+}
+
+// Unpolarized dielectric Fresnel. eta = transmitted / incident index.
+// The transmitted lobe reuses the lit interior or submerged substrate.
+fn beam_fresnel(cosine:f64,eta:f64)->f64 {
+    let mu=std.f64.clamp(cosine,0.0,1.0)
+    if eta==1.0 {return 0.0}
+    if eta<=0.0 {return 1.0}
+    let st2=(1.0-mu*mu)/(eta*eta)
+    if st2>=1.0 {return 1.0}
+    let ct=std.f64.sqrt(1.0-st2)
+    let rs=(mu-eta*ct)/(mu+eta*ct)
+    let rp=(eta*mu-ct)/(eta*mu+ct)
+    0.5*(rs*rs+rp*rp)
+}
+
+// Trowbridge-Reitz normal distribution with height-correlated Smith
+// masking. Includes projected incident area cos(theta_i). Evaluate only
+// after tracing the line to a light and rejecting all earlier blockers.
+fn beam_specular(eye:Beam,surface:Beam,light:Beam,alpha:f64,eta:f64)->f64 {
+    let v=beam_dot(surface,eye)
+    let l=beam_dot(surface,light)
+    if v<=0.00001 || l<=0.00001 {return 0.0}
+    let h=beam_unit(Beam{e:eye.e+light.e,n:eye.n+light.n,z:eye.z+light.z})
+    let c=std.f64.clamp(beam_dot(h,surface),0.0,1.0)
+    let a=std.f64.clamp(alpha,0.003,1.0)
+    let q=a*a
+    let d=1.0+(q-1.0)*c*c
+    let density=q/(std.f64.PI*d*d)
+    let masking=l*std.f64.sqrt(v*v*(1.0-q)+q)+v*std.f64.sqrt(l*l*(1.0-q)+q)
+    density*beam_fresnel(beam_dot(eye,h),eta)*l/(2.0*masking)
+}
+
+test "Optical projection follows the same camera and reverses two exact mirror events" {
+    let v=beam_view()
+    let p=beam_ground(v)
+    assert std.f64.abs(p.x)<0.0000001 && std.f64.abs(p.y-v.z*0.275)<0.0000001
+    assert std.f64.abs(v.z-0.70056)<0.0001
+    let glass=beam_wall(22.0, -15.0)
+    assert std.f64.abs(glass.e-0.00673)<0.001 && glass.n< -0.9999
+    let reflected=beam_mirror(v,glass)
+    assert reflected.z== -v.z
+    let pool=Beam{z:1.0}
+    let sky=beam_mirror(beam_reverse(reflected),pool)
+    assert sky.z==v.z
+    assert std.f64.abs(beam_dot(beam_mirror(beam_reverse(beam_mirror(sky,pool)),glass),v)-1.0)<0.000001
+    assert beam_sun(vegas_date(1798488000000)).z>0.0
+    assert beam_sun(vegas_date(1798444800000)).z<0.0
+}
+
+test "Fresnel and microfacets conserve interface limits and reject back lighting" {
+    assert std.f64.abs(beam_fresnel(1.0,1.5)-0.04)<0.000001
+    assert std.f64.abs(beam_fresnel(1.0,1.333)-0.02037)<0.00002
+    assert beam_fresnel(0.1,1.5)>beam_fresnel(0.7,1.5)
+    assert beam_fresnel(0.2,0.75)==1.0 && beam_fresnel(0.2,1.0)==0.0
+    let v=beam_view()
+    let n=Beam{z:1.0}
+    let peak=beam_mirror(v,n)
+    assert beam_specular(v,n,peak,0.07,1.333)>beam_specular(v,n,peak,0.20,1.333)
+    assert beam_specular(v,n,peak,0.20,1.333)>beam_specular(v,n,n,0.20,1.333)
+    assert beam_specular(v,n,Beam{z: -1.0},0.07,1.333)==0.0
+}
