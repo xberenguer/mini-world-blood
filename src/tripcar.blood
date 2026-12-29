@@ -1,0 +1,58 @@
+namespace projector
+
+// One original two-tone touring car, projected into the same working
+// surface as the road. Positive across is the driver's right. The
+// camera and the car must use the same east/north metre origin.
+@derive(Copy)
+struct TripCar {
+    p:MapPin,along:MapPin,across:MapPin,zoom:f64,size:f64,lift:f64
+    inv:f64,du:f64,dw:f64
+}
+
+// Keep a recognizable silhouette at district scale without moving
+// the axle midpoint off the survey. The enlargement tapers smoothly
+// to zero at 16x. Stationary and moving cameras use the same curve.
+priv fn trip_car_pose(v:LaView,p:MapPin,e:f64,n:f64)->TripCar {
+    let extra=std.f64.max(0.0,16.0-v.zoom)
+    let size=v.zoom+extra*extra/32.0
+    let basis=LaView{zoom:size}
+    let origin=la_xy(basis,0.0,0.0,0.0)
+    let f=la_xy(basis,e,n,0.0)
+    let r=la_xy(basis,n, -e,0.0)
+    let along=MapPin{x:f.x-origin.x,y:f.y-origin.y}
+    let across=MapPin{x:r.x-origin.x,y:r.y-origin.y}
+    let inv=1.0/(along.x*across.y-along.y*across.x)
+    let lift=origin.y-la_xy(basis,0.0,0.0,1.0).y
+    TripCar{p:la_xy(v,p.x,p.y,0.0),along:along,across:across,zoom:v.zoom,size:size,lift:lift,
+        inv:inv,du: -across.x*inv*lift,dw:along.x*inv*lift}
+}
+
+@inline(always)
+priv fn trip_point(c:TripCar,u:f64,w:f64,z:f64)->MapPin {
+    MapPin{x:c.p.x+u*c.along.x+w*c.across.x,y:c.p.y+u*c.along.y+w*c.across.y-z*c.lift}
+}
+
+@inline(always)
+priv fn trip_local(c:TripCar,x:f64,y:f64)->MapPin {
+    MapPin{x:(x*c.across.y-y*c.across.x)*c.inv,y:(y*c.along.x-x*c.along.y)*c.inv}
+}
+
+// Simple call for a tangent-only replay. The turn-aware version also
+// accepts the simulation clock and an explicit signal from the route.
+fn trip_car(mut surface:[u32],v:LaView,p:MapPin,de:f64,dn:f64,light:BasinLight,braking:bool) {
+    trip_car_turn(mut surface,v,p,de,dn,light,braking,0,0)
+}
+
+fn trip_car_turn(mut surface:[u32],v:LaView,p:MapPin,de:f64,dn:f64,
+        light:BasinLight,braking:bool,turn:i32,now:i64) {
+    if surface.len()!=1280*832 || v.zoom<0.25 || v.zoom>64.0 || !std.f64.is_finite(v.zoom) {return}
+    let len=de*de+dn*dn
+    if len<0.00000001 || !std.f64.is_finite(len) {return}
+    let scale=1.0/std.f64.sqrt(len)
+    let c=trip_car_pose(v,p,de*scale,dn*scale)
+    if !grand_in(c.p,11.0*c.size+3.0) {return}
+    let ink=trip_car_ink(light,braking,turn,now)
+    if light.strength>0 {trip_car_cast(mut surface,c,light)}
+    trip_car_lights(mut surface,c,ink)
+    trip_car_shell(mut surface,c,ink)
+}

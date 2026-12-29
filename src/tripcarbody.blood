@@ -1,0 +1,114 @@
+namespace projector
+
+@derive(Copy)
+struct TripCoat {
+    roof:u32,hood:u32,body:u32,side:u32,glass:u32,shine:u32,trim:u32,tire:u32
+    head:u32,tail:u32,night:i32,braking:bool,indicator:i32
+}
+
+priv fn trip_car_ink(l:BasinLight,braking:bool,turn:i32,now:i64)->TripCoat {
+    let indicator=if (now%750+750)%750<380 {std.num.clamp(turn, -1,1)} else {0i32}
+    TripCoat{roof:sun_pixel(0xfff6cc,0xedc18a,l.sky),hood:sun_pixel(0xff6821,0xee6125,l.sky),
+        body:sun_pixel(0xeb4519,0xcc4622,l.sky),side:sun_pixel(0xb52c17,0x85271b,l.sky),
+        glass:sun_pixel(0x112f42,0x0d1a2a,l.sky),shine:sun_pixel(0x589dc4,0x397da1,l.sky),
+        trim:sun_pixel(0xc9c5b7,0x8d8180,l.sky),tire:0x171925,
+        head:sun_pixel(0xfffbdc,0xfff8c6,l.sky),
+        tail:if braking {0xff2c16u32} else {sun_pixel(0xb11719,0xdf3226,l.sky)},
+        night:grand_night(l),braking:braking,indicator:indicator}
+}
+
+// At the ground-plane sample (u,w), climbing one metre along the
+// viewing ray adds (du,dw). Intersect the tapered cabin, then the
+// lower body. This keeps the near side, windshield, rear glass and
+// tires correctly ordered throughout a bend.
+@inline(always)
+priv fn trip_hit(z:f64,space:f64,rate:f64)->f64 {
+    if rate>0.0000001 && rate*z>space {space/rate} else {z}
+}
+
+@inline(always)
+priv fn trip_car_sample(c:TripCar,s:TripCoat,u:f64,w:f64,back:u32)->u32 {
+    let z=1.60f64
+    z=trip_hit(z,2.21-u,c.du+1.10)
+    z=trip_hit(z,2.66+u,0.80-c.du)
+    z=trip_hit(z,1.04-w,c.dw+0.17)
+    z=trip_hit(z,1.04+w,0.17-c.dw)
+    if z>=0.87 {
+        let x=u+c.du*z
+        let y=std.f64.abs(w+c.dw*z)
+        if x<=2.211-1.10*z && x>=0.8*z-2.661 && y<=1.041-0.17*z {
+            if z>=1.599 {
+                if y>0.68 {return s.hood}
+                return s.roof
+            }
+            if s.braking && x< -1.42 && z>1.41 && y<0.53 {return s.tail}
+            if y>1.03-0.17*z {
+                if std.f64.abs(x+0.48)<0.087 || x< -1.42 || z<0.99 {return s.side}
+                return s.glass
+            }
+            if y>0.72 || z<0.92 {return s.body}
+            if x>0.3 && z>1.22 {return s.shine}
+            return s.glass
+        }
+    }
+    z=trip_hit(0.87,2.38-u,c.du)
+    z=trip_hit(z,2.38+u, -c.du)
+    z=trip_hit(z,0.96-w,c.dw)
+    z=trip_hit(z,0.96+w, -c.dw)
+    if z<0.16 {return back}
+    let x=u+c.du*z
+    let y=w+c.dw*z
+    let a=std.f64.abs(x)
+    let b=std.f64.abs(y)
+    if a>2.381 || b>0.961 || a+b>3.14 {return back}
+    if b>0.921 && z<0.82 {
+        let dx=a-1.46
+        let dz=z-0.36
+        let r=dx*dx+dz*dz
+        if r<0.044 {return s.trim}
+        if r<0.158 {return s.tire}
+    }
+    if a>1.97 && b>0.34 && z>0.39 {
+        if s.indicator!=0 && s.indicator.to_f64()*y>0.56 {return 0xffbd2bu32}
+        return if x>0.0 {s.head} else {s.tail}
+    }
+    if z<0.33 {return s.tire}
+    if z<0.867 {
+        if x>2.29 && b<0.54 {return s.glass}
+        if x< -2.27 && b<0.19 {return s.trim}
+        if z<0.47 {return s.side}
+        if b>0.91 && std.f64.abs(x+0.48)<0.045 {return s.side}
+        return s.body
+    }
+    if b>0.8 {return s.body}
+    if x>1.18 {return s.hood}
+    s.body
+}
+
+// Integrate the four quarter-sample rays before ASCII fitting. This
+// avoids flicker as either an axle or a camera crosses a pixel edge.
+priv fn trip_car_shell(mut g:[u32],c:TripCar,s:TripCoat) {
+    let width=std.f64.abs(c.along.x)*2.4+std.f64.abs(c.across.x)+1.0
+    let h=std.f64.abs(c.along.y)*2.4+std.f64.abs(c.across.y)+1.0
+    let left=std.num.max(0,std.f64.floor(c.p.x-width).to_i32())
+    let right=std.num.min(1280,std.f64.ceil(c.p.x+width).to_i32())
+    let top=std.num.max(0,std.f64.floor(c.p.y-h-c.lift*1.61).to_i32())
+    let foot=std.num.min(832,std.f64.ceil(c.p.y+h).to_i32())
+    for y in top..foot {
+        for x in left..right {
+            let k=(y*1280+x).to_u64()
+            let back=g[k]
+            let lo=0u32
+            let hi=0u32
+            for a in [ -0.25f64,0.25] {
+                for b in [ -0.25f64,0.25] {
+                    let q=trip_local(c,x.to_f64()-c.p.x+a,y.to_f64()-c.p.y+b)
+                    let ink=trip_car_sample(c,s,q.x,q.y,back)
+                    lo+=(ink&0xff00ff)
+                    hi+=(ink&0xff00)
+                }
+            }
+            g[k]=(((lo+0x020002)>>2)&0xff00ff)|(((hi+0x200)>>2)&0xff00)
+        }
+    }
+}
