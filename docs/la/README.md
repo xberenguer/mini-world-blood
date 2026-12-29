@@ -164,11 +164,21 @@ site. Only the explicit public filename list is staged. The browser
 checks the decompressed length, reconstructs each raw layer and verifies
 its SHA-256 before passing it to Blood.
 
-The [transport](../../web/la/transport.py) groups County outline fields
-into byte columns. Height and surface classes store differences from the
-row above. These changes save about 14 MB before counting the cost of
-embedding binary files in HTML. The 93 public views test both layouts
-against the same native frames.
+The [hosted encoder](../../web/la/transport.py) stores small building outlines
+as signed edge steps and a slope. Each axis reaches zero in the original
+outline, so the [worker](../../web/la/worker.js) can recover the starting
+point from the minimum on each axis. Wide and multi-ring buildings retain
+their original coordinate pairs. The ground layer groups differences in
+height, RGB565 channels and successive vegetation readings. Regional roads
+store differences between endpoints, retaining all four zone bits. The
+worker still reads the earlier `outline` and `surface` layouts.
+
+For the coastal survey, the 18 gzip files measured **85,729,925 bytes**,
+down from 98,596,988. Including the viewer, the staged site went from
+99,014,344 to 86,150,930 bytes, a saving of **12.27 MiB**. Sizes can vary
+with the gzip version. All 194,746,207 decoded survey bytes are identical.
+The offline page keeps the original survey and Wasm payloads. The 93 public
+views check both versions against the same native frames.
 
 ```sh
 python3 -BS web/la/test_stage.py
