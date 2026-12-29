@@ -1,4 +1,5 @@
 """Offline publication checks using synthetic survey files."""
+import base64
 import gzip
 import hashlib
 import io
@@ -11,6 +12,50 @@ from zipfile import ZipFile
 import assemble
 from region_transport import REGION_CONNECT, noaa_worker
 import stage
+import terrain_transport as terrain
+
+
+class TerrainTest(unittest.TestCase):
+    def test_only_complete_hosted_layers_are_transformed(self):
+        for header in (terrain.LAND, terrain.HEIGHT):
+            with self.assertRaisesRegex(ValueError, "terrain"):
+                terrain.hosted(header)
+            # A single-file viewer still sends the original gzip payload.
+            part = assemble.payload(header, None)
+            self.assertNotIn("data-codec", part)
+            encoded = part.split(">", 1)[1].split("<", 1)[0]
+            self.assertEqual(gzip.decompress(base64.b64decode(encoded)), header)
+            broken = bytearray(int.from_bytes(header[4:8], "little"))
+            broken[:64] = header
+            broken[40] ^= 1
+            with self.assertRaisesRegex(ValueError, "terrain"):
+                terrain.hosted(broken)
+        self.assertEqual(terrain.hosted(b"MWX1"), (None, b"MWX1"))
+
+    def test_height_wrap_preserves_anchor_corrections(self):
+        # The first group runs from -128 to +127. Its endpoints appear
+        # adjacent after wrapping. The second crosses the 255/0 boundary.
+        a = bytes((7, 2))*512 + bytes((128, 127))*2048
+        b = bytes((255, 4))*512 + bytes([1])*4096
+        anchors = bytes([128])*512 + bytes([255])*512
+        high = bytes([2])*512 + bytes([4])*512
+        first_row = bytes((135, 255)) + bytes((1, 255))*31
+        self.assertEqual(terrain.height_batch(a+b),
+                         anchors + high + first_row + bytes(8192-64))
+
+    def test_land_separates_materials_slopes_and_seasons(self):
+        materials = bytes(range(256))*8
+        elevations = bytearray()
+        for y in range(16):
+            for x in range(16):
+                elevations.extend(((250+x+y+2*x*y) & 255, (255+2*y) & 255))
+        first = materials + elevations + bytes(range(24))*4
+        packed = terrain.land_batch(first + bytes(2656))
+        low = bytes([250]) + bytes([1])*15 + (bytes([1])+bytes([2])*15)*15
+        high = bytes([255])*16 + bytes([2])*240
+        seasons = b"".join(bytes([1 if 7 <= k < 18 else k])*4 + bytes(4) for k in range(24))
+        self.assertEqual(packed, materials + bytes(2048) + low + bytes(256)
+                         + high + bytes(256) + seasons)
 
 
 class ReleaseTest(unittest.TestCase):
