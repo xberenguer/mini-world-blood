@@ -1,0 +1,128 @@
+namespace projector
+
+test "Pumpkin Park keeps its opening date, seasonal hours and four dated mornings" {
+    assert !pumpkin_beds_open(vegas_date(1698357599999))
+    assert pumpkin_beds_open(vegas_date(1698357600000))
+    let count=[0i32;4]
+    for day in vegas_january(2026)..vegas_january(2027) {
+        let t=vegas_date(day.to_i64()*86400000+68400000)
+        let date=t.month*100+t.day
+        let closed=t.weekday==0
+        for off in [101i32,119,216,525,619,704,907,1126,1224,1225] {
+            if date==off {closed=true}
+        }
+        let summer=date>=601 && date<=831
+        for slot in 0i32..96 {
+            t.hour=slot/4
+            t.minute=slot%4*15
+            let open=if summer {slot>=24 && slot<48} else {slot>=28 && slot<56}
+            let expected=if open && !closed {1i32} else {0}
+            if slot>=32 && slot<44 {
+                if date==1205 || date==1219 {expected=2}
+                if date==1212 || date==1226 {expected=3}
+            }
+            assert pumpkin_shift(t)==expected
+            let seen=false
+            for i in 0i32..15 {
+                let v=pumpkin_visit(t,0)
+                if v.age>=0 {
+                    assert expected>0 && v.shift==expected && v.age<150000
+                    if !seen {count[v.shift.to_u64()]+=1}
+                    seen=true
+                }
+                t.minute+=1
+            }
+        }
+    }
+    assert count[1]==1384 && count[2]==21 && count[3]==17
+    for year in [2024i32,2025,2027,2028] {
+        for date in [5i32,12,19,26] {
+            assert pumpkin_shift(VegasTime{year:year,month:12,day:date,hour:9})<=1
+        }
+    }
+}
+
+test "Pumpkin Park keeps the tub at the beds for two visits and at the tap for ten seconds" {
+    let start=1798304545000i64
+    assert pumpkin_visit(vegas_date(start),start).age<0
+    assert pumpkin_visit(vegas_date(start+57000),start+57000)==PumpkinVisit{age:57000,shift:3}
+    assert pumpkin_visit(vegas_date(start+150000),start+150000).age<0
+    for shift in 1i32..=3 {
+        let previous=PumpkinRound{}
+        for tick in 0i32..=1500 {
+            let age=tick*100
+            let r=pumpkin_round(PumpkinVisit{age:age,shift:shift})
+            if shift==1 {assert r.second==0}
+            if age>106000 && age<116000 {assert r.water>0}
+            else {assert r.water==0}
+            if age<=64000 {assert r.load==0}
+            if age>=92096 {assert r.load==256}
+            if age>=40000 && age<=96000 {assert pumpkin_trip(age)==40000}
+            if age>=106000 && age<=116000 {assert pumpkin_trip(age)==30000}
+            if tick>0 {
+                assert r.load>=previous.load
+                for (p,q) in [(r.worker,previous.worker),(r.tub,previous.tub),(r.other,previous.other)] {
+                    let dx=p.x-q.x
+                    let dy=p.y-q.y
+                    // At most 1.5 metres per second over a 100 ms step.
+                    assert valley_road_dot(dx,dy,dx,dy)<0.0225
+                }
+            }
+            previous=r
+        }
+    }
+    let v=pumpkin_round(PumpkinVisit{age:82000,shift:2})
+    let buyer=pumpkin_round(PumpkinVisit{age:82000,shift:3})
+    assert v.load>buyer.load && v.other.x<buyer.other.x
+}
+
+test "Pumpkin Park keeps wet beds and clips the rinse at signed crop edges" {
+    let ms=1798304655000i64
+    let t=vegas_date(ms)
+    let s=MapBox{left:8192,right:8240,top: -1488,bottom: -1448}
+    let base=0x496533u32
+    let frame=Vec.filled(CROP_SIZE,base)
+    let cut=Vec.filled(1281*40,base)
+    assert !valley_pumpkin(mut frame,s,ms,[],t,Conditions{})
+    assert !valley_pumpkin(mut frame[..20],s,ms,[],t,Conditions{})
+    assert !valley_pumpkin(mut frame,MapBox{},ms,[],t,Conditions{})
+    for c in frame {assert c==base}
+    let l=basin_light(t,Conditions{})
+    let v=pumpkin_visit(t,ms)
+    assert pumpkin_round(v).water==256
+    pumpkin_rows(mut frame,s,t,l)
+    pumpkin_rows(mut cut,s,t,l)
+    pumpkin_show(mut cut,s,v,l,valley_dry(Conditions{storm:true}))
+    let planted=0i32
+    for i in 0u64..cut.len() {
+        assert cut[i]==frame[i]
+        if cut[i]!=base {planted+=1}
+    }
+    assert planted>100
+    pumpkin_show(mut frame,s,v,l,256)
+    let active=0i32
+    for i in 0u64..cut.len() {if cut[i]!=frame[i] {active+=1}}
+    assert active>5
+    for edge in 0i32..4 {
+        let b=s
+        if edge==0 {b.left=8216} else if edge==1 {b.right=8216}
+        else if edge==2 {b.top= -1468} else {b.bottom= -1468}
+        for c in mut cut {c=base}
+        pumpkin_rows(mut cut,b,t,l)
+        pumpkin_show(mut cut,b,v,l,256)
+        for j in b.top..b.bottom {
+            for i in b.left..b.right {
+                assert cut[((j-b.top)*1281+i-b.left).to_u64()]==frame[((j-s.top)*1281+i-s.left).to_u64()]
+            }
+        }
+    }
+    for delta in [12000i64,0, -54000,0] {
+        for c in mut cut {c=base}
+        pumpkin_rows(mut cut,s,t,l)
+        let later=pumpkin_visit(vegas_date(ms+delta),ms+delta)
+        pumpkin_show(mut cut,s,later,l,256)
+        let same=true
+        for i in 0u64..cut.len() {if cut[i]!=frame[i] {same=false}}
+        assert same==(delta==0)
+    }
+}
