@@ -20,6 +20,22 @@ class DeltaRelief(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     fn(bad)
 
+    def test_north_predictor_and_negative_slope(self):
+        w = ridge.WIDTH
+        row = bytes((250, 99, 16, 2))*w
+        next_row = bytes((3, 5, 220, 3)) + bytes((4, 99, 16, 1))*(w-1)
+        packed = ridge.encode(row + next_row)
+        self.assertEqual(packed[w:w+4], bytes((15, 1, 0, 0)))
+        self.assertEqual(packed[3*w:3*w+2], bytes((162, 0)))
+        self.assertEqual(packed[5*w:5*w+2], bytes((204, 0)))
+        self.assertEqual(packed[7*w:7*w+2], bytes((1, 255)))
+        self.assertEqual(ridge.decode(packed), row + next_row)
+        data = (row + next_row)*13 + bytes((77, 0, 44, 7))
+        digest = hashlib.sha256(data).hexdigest()
+        out = BytesIO()
+        ridge.transcode(BytesIO(data), out, ridge.encode, len(data), digest)
+        ridge.transcode(BytesIO(out.getvalue()), None, ridge.decode, len(data), digest)
+
     def test_overlap_wraparound_and_actual_byte_count(self):
         data = bytes(range(251)) * 1048
         digest = hashlib.sha256(data).hexdigest()
@@ -38,7 +54,7 @@ class DeltaRelief(unittest.TestCase):
             src = root / (ridge.NAME + ".gz")
             good = gzip.compress(data, compresslevel=0)
             (root / "view.js").write_text("dataset.relief")
-            (root / "worker.js").write_text("ridge-d1.bin.gz")
+            (root / "worker.js").write_text("ridge-d2.bin.gz")
             (root / "vegas.wasm").write_bytes(b"\x00asm")
             doc = ('<html data-region="20261228c"><p id="region-size">add about '
                    '<strong>443 MB</strong></p>' + f'build={ridge.site_revision(root)}')

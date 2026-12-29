@@ -360,12 +360,14 @@ async function readStreets(job, original) {
   postMessage({ type: 'progress', layer: 6, loaded: job.loaded, total: job.total });
 }
 
-// The public download groups the four byte lanes in 65,536-sample
-// blocks. Adjacent byte differences compress well in gzip. The pack,
-// the raw registration checks and the final EOF gate in Blood are unchanged.
+// d1 uses four independent byte lanes in 65,536-sample blocks.
+// d2 uses 24 complete rows per block. The first row starts each lane,
+// then we add the row above. Lane zero also differences adjacent slopes.
+// Neither representation changes the bytes verified by Blood at EOF.
 let reliefPacked = false;
-function ridgeDecoder(size) {
-  const limit = 65536 * 4;
+function ridgeDecoder(size, rows = false) {
+  const stride = 8195 * 4;
+  const limit = rows ? 24 * stride : 65536 * 4;
   const packed = new Uint8Array(limit);
   const restored = new Uint8Array(limit);
   let used = 0, remaining = size;
@@ -382,9 +384,20 @@ function ridgeDecoder(size) {
       let j = 0;
       for (let lane = 0; lane < 4; lane++) {
         let previous = 0;
-        for (let k = lane; k < target; k += 4) {
+        const first = rows ? Math.min(target, stride) : target;
+        for (let k = lane; k < first; k += 4) {
           previous = (previous + packed[j++]) & 255;
           restored[k] = previous;
+        }
+        if (lane === 0) {
+          for (let k = first; k < target; k += 4) {
+            previous = (previous + packed[j++]) & 255;
+            restored[k] = restored[k - stride] + previous;
+          }
+        } else {
+          for (let k = first + lane; k < target; k += 4) {
+            restored[k] = restored[k - stride] + packed[j++];
+          }
         }
       }
       remaining -= target;
@@ -401,12 +414,14 @@ function* regionChunks(bytes) {
 
 async function readRegionFile(job, [name, size, part], cache = 'default') {
   const packed = part === 19 && reliefPacked;
-  const decode = packed ? ridgeDecoder(size) : undefined;
+  const rows = packed === 'd2';
+  const decode = packed ? ridgeDecoder(size, rows) : undefined;
+  const reliefPath = rows ? './ridge-d2.bin.gz' : './ridge-d1.bin.gz';
   const signal = job.controller.signal;
   const stale = () => job !== regionJob || signal.aborted;
   let response;
   try {
-    response = await fetch(packed ? './ridge-d1.bin.gz' : './' + name + '.bin.gz', {
+    response = await fetch(packed ? reliefPath : './' + name + '.bin.gz', {
       signal, mode: 'same-origin', credentials: 'omit', redirect: 'error', cache
     });
   } catch (error) {
@@ -1108,7 +1123,7 @@ self.onmessage = ({ data }) => {
       offeredHomes = data.lots;
       offeredDetails = data.details;
       offeredStreets = data.streets;
-      reliefPacked = offerRim && data.relief === 'd1';
+      reliefPacked = offerRim && (data.relief === 'd2' ? 'd2' : data.relief === 'd1');
       offeredInfill = data.infill;
       offeredColors = data.roofs;
       offeredCity = data.cityHomes;
