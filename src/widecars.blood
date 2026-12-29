@@ -244,9 +244,10 @@ fn wide_emit(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,r:RimRoute,lane:i
         trip:RimPass,step:RimMove,weight:i32) {
     let data=atlas.traffic[..]
     let time=step.clock
-    if time<0 || time>=r.length {return}
+    if time<0 || time>=r.length || !rim_visible_trip(trip,time) {return}
     let at=rim_seek(data,r,time)
     let p=rim_point_at(data,r,time,lane,at)
+    if trip.leg!=0 {p=rim_turn(data,trip,time,p)}
     if p.under {return}
     let u=wide_axis(p.x,VALLEY_TILE_LEFT,v.left,v.n)
     let w=wide_axis(p.y,VALLEY_TILE_TOP,v.top,v.n)
@@ -255,7 +256,7 @@ fn wide_emit(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,r:RimRoute,lane:i
     let y=std.f64.round(p.y).to_i32()
     if !rim_open(x,y) || x<VALLEY_TILE_LEFT || x>=VALLEY_TILE_RIGHT ||
             y<VALLEY_TILE_TOP || y>=VALLEY_TILE_BOTTOM {return}
-    let edge=std.num.min(time,r.length-time)
+    let edge=rim_fleet_edge(trip,time,r.length)
     let span=std.num.min(1520i64,r.length/4)
     let fade=if edge>=span {256i32} else {lamp_fade(edge.to_i32(),span.to_i32())}
     let flags=basin_pair(data,at+14)
@@ -328,13 +329,13 @@ fn wide_cursor(v:WideView,r:RimRoute,count:i64,first:i64,last:i64)->WideHead {
     WideHead{next:lo/group.step*group.step,lo:lo,hi:hi,count:count,group:group}
 }
 
-fn wide_advance(mut cursor:WideHead,r:RimRoute,h:RimHour,lane:i32,first:i64,last:i64) {
+fn wide_advance(data:[u8],mut cursor:WideHead,r:RimRoute,h:RimHour,lane:i32,first:i64,last:i64) {
     let seed=r.key+lane.to_i64()*37
     while cursor.next<cursor.hi {
         let (j,weight)=wide_ticket(cursor.group,seed,cursor.next,cursor.count)
         cursor.next+=cursor.group.step
         if weight==0 || j<cursor.lo || j>=cursor.hi {continue}
-        let trip=rim_pass(h,r,lane,cursor.count,j)
+        let trip=rim_booking(data,h,r,lane,cursor.count,j)
         if trip.stamp<first {continue}
         if trip.stamp>last {break}
         cursor.ticket=trip
@@ -372,7 +373,7 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
                 if count==0 {continue}
                 let cursor=wide_cursor(v,r,count,first-epoch,last-epoch)
                 while cursor.next<cursor.hi {
-                    wide_advance(mut cursor,r,hour,lane,first,last)
+                    wide_advance(data,mut cursor,r,hour,lane,first,last)
                     if cursor.weight==0 {break}
                     let step=rim_travel(data,r,cursor.ticket,count,v.phase,[])
                     if step.clock>=s.a.to_i64() && step.clock<=s.b.to_i64() {
@@ -388,7 +389,7 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
             if count==0 {continue}
             let k=lane.to_u64()
             heads[k]=wide_cursor(v,r,count,first-epoch,last-epoch)
-            wide_advance(mut heads[k],r,hour,lane,first,last)
+            wide_advance(data,mut heads[k],r,hour,lane,first,last)
         }
         while true {
             let best=last+1
@@ -408,7 +409,7 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
             if step.clock>=s.a.to_i64() && step.clock<=s.b.to_i64() {
                 wide_emit(mut taps,atlas,v,r,lane,trip,step,(gain*heads[k].weight+128)/256)
             }
-            wide_advance(mut heads[k],r,hour,lane,first,last)
+            wide_advance(data,mut heads[k],r,hour,lane,first,last)
         }
     }
 }
@@ -440,7 +441,7 @@ fn wide_reuse(work:WideCars,r:RidgeAtlas,masks:u64)->bool {
 // Optional at a camera handoff, outside the first timed frame. No output,
 // clock or base image is needed to build the visible route directory.
 fn wide_cars_prepare(mut work:WideCars,r:RidgeAtlas,left:i32,top:i32,n:i32)->bool {
-    if n<256 || n>3309 || r.traffic.len()!=RIM_SIZE || std.bytes.load_u32_le(r.traffic,32)!=56831826 {
+    if n<=128 || n>REGION_FIT || r.traffic.len()!=RIM_SIZE || std.bytes.load_u32_le(r.traffic,32)!=56831826 {
         return false
     }
     wide_windows(mut work,r.traffic,left,top,n)

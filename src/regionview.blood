@@ -10,6 +10,10 @@ const REGION_FINE:u64=8192*5376*3
 const REGION_DATA:u64=REGION_FINE+2048*1344*3
 
 struct RegionView {
+    wide:WideMap=WideMap{},sun:WideSun=WideSun{},relief:WideRelief=WideRelief{}
+    events:WideEvents=WideEvents{},cars:WideCars=WideCars{}
+    sky_at:i64= -1,sky_light:i32= -1,sky_goal:i64= -1,sky_level:i32= -1
+    strip_at:i64= -1,north_at:i64= -1,wall:Vec<u32>=Vec.filled(0,0u32)
     day:Vec<u8>=Vec.filled(0,0u8),night:Vec<u8>=Vec.filled(0,0u8)
     surface:Vec<u32>=Vec.filled(0,0u32),atlas:TravelAtlas=TravelAtlas{}
     x:i32=0,y:i32=0,n:i32=0,level:i32= -1,seen:i64=0
@@ -26,7 +30,7 @@ fn region_origin(pos:i32,lo:i32,hi:i32,size:i32,n:i32)->i32 {
     std.num.clamp((anchor-lo)*64-size*n/2,0,remaining)
 }
 
-// Fill only unvisited land and the brief fade into a newly rendered page.
+// Filter the survey before the same per-channel solar exposure as the city.
 // Use 16-bit lanes and one unsigned rounding step per interpolation.
 @inline(always)
 @overflow(wrap)
@@ -60,30 +64,8 @@ priv fn region_filter(raw:[u8],x:RegionTap,y:RegionTap,base:u64)->u64 {
     region_mix(top,low,y.k)
 }
 
-@overflow(wrap)
-fn region_unseen(mut dst:[u32],day:[u8],night:[u8],left:i32,top:i32,n:i32,level:i32,
-        u0:i32,u1:i32,v0:i32,v1:i32) {
-    let fine=n<1280
-    let unit=if fine {512i32} else {2048}
-    let w=REGION_X/unit
-    let h=REGION_Y/unit
-    let base=if fine {0u64} else {REGION_FINE}
-    let cols=[RegionTap{};1280]
-    for i in u0..u1 {cols[i.to_u64()]=region_tap(left+i*n,n,unit,w,3)}
-    for j in v0..v1 {
-        let v=region_tap(top+j*n,n,unit,h,3*w)
-        let offset=(1280*j).to_u64()
-        for i in u0.to_u64()..u1.to_u64() {
-            let u=cols[i]
-            let c=0u64
-            if level==256 {c=region_filter(day,u,v,base)}
-            else if level==0 {c=region_filter(night,u,v,base)}
-            else {c=region_mix(region_filter(night,u,v,base),region_filter(day,u,v,base),level.to_u64())}
-            if u.cover<256 || v.cover<256 {c=region_mix(0,c,(u.cover*v.cover+128)/256)}
-            dst[offset+i]=((c&0xff00ff)|((c>>24)&0xff00)).to_u32()
-        }
-    }
-}
+@inline(always)
+priv fn region_rgb(c:u64)->u32 {((c&0xff00ff)|((c>>24)&0xff00)).to_u32()}
 
 // An output pixel belongs to exactly one pane. The native source starts
 // on an even display pixel. Reserve one ground sample for that alignment.
@@ -132,7 +114,11 @@ fn region_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
     old.seen=city.now
     city.reported=0
     if old.surface.len()==0 {old.surface=Vec.filled(1280*832,0u32)}
-    if reset && !city.dial.running {old.atlas=TravelAtlas{}}
+    if reset && !city.dial.running {
+        old.atlas=TravelAtlas{}
+        old.strip_at= -1
+        old.north_at= -1
+    }
     travel_begin(mut old.atlas)
     let cols=[TravelCut{};26]
     let rows=[TravelCut{};26]
@@ -140,39 +126,35 @@ fn region_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
         cols[j.to_u64()]=travel_cut(x,n,1280,j)
         rows[j.to_u64()]=travel_cut(y,n,832,j)
     }
-    if changed && (x<0 || y<0) {
-        region_unseen(mut old.surface,old.day,old.night,x,y,n,level,0,1280,0,832)
+    // The solar and terrain buffers are shared by every scale. Nothing
+    // drawn with a temporary camera can land on the reusable backdrop.
+    if old.wide.day.len()!=WIDE_MID || old.wide.night.len()!=WIDE_MID {
+        city.lens.overview=move old
+        return false
     }
-    let next=travel_visible(mut old.atlas,cols,rows,n,level)
-    let core=old.atlas.pages[TRAVEL_CORE.to_u64()].touched==old.atlas.serial
-    // At 60 Hz the home panel and surrounding world have alternating
-    // slots. Coordinates and gesture state never select the render path.
-    if core && (old.atlas.serial-old.atlas.pages[TRAVEL_CORE.to_u64()].changed>=2 ||
-            old.atlas.pages[TRAVEL_CORE.to_u64()].scale==0) {
-        let _=travel_capture(mut city,mut old.atlas,TRAVEL_CORE,cols[15],rows[13],day,night,md,mn,rtc,t,sky,reports,level)
-    } else if next>=0 {
-        let k=next.to_u64()
-        let _=travel_capture(mut city,mut old.atlas,next,cols[k%26],rows[k/26],day,night,md,mn,rtc,t,sky,reports,level)
-    }
-    for k in 0u64..676 {
-        if old.atlas.pages[k].touched!=old.atlas.serial {continue}
-        let u=cols[k%26]
-        let v=rows[k/26]
-        let age=old.atlas.serial-old.atlas.pages[k].first
-        let s=old.atlas.pages[k].scale
-        if s==0 {
-            if changed || reset {region_unseen(mut old.surface,old.day,old.night,x,y,n,level,u.a,u.b,v.a,v.b)}
-            continue
-        }
-        if !changed && age>10 && old.atlas.pages[k].changed!=old.atlas.serial {continue}
-        if age<10 {region_unseen(mut old.surface,old.day,old.night,x,y,n,level,u.a,u.b,v.a,v.b)}
-        travel_blit(mut old.surface,old.atlas.pages[k].cells,s,u,v,n,std.num.min(256i64,26*(age+1)).to_u32())
+    let solar=wide_sun(mut old.sun,city.cache.south.solar,t,sky,city.now)
+    let terrain=wide_terrain(mut old,city.ridges,city.now,level,reset)
+    if changed || reset || terrain || solar {
+        wide_field(mut old.surface,old.day,old.night,old.wide,old.sun,x,y,n,level)
+        wide_relight(mut old.surface,old.relief,x,y,n)
     }
     old.x=x
     old.y=y
     old.n=n
     old.level=level
     copy_pixels(mut city.lens.field,0,old.surface,0,1280*832)
+    wide_cars(mut city.lens.field,mut old.cars,city.ridges,x,y,n,city.phase,t,level)
+    wide_events(mut city.lens.field,mut old.events,city.cache.south,x,y,n,city.now,city.phase,t,sky,level)
+    let live=wide_centre(mut city,mut old,cols[15],rows[13],rows[12],day,night,md,mn,rtc,t,sky,reports,reset)
+    if n<256 {
+        let next=travel_visible(mut old.atlas,cols,rows,n,level)
+        if !live && next>=0 {
+            let k=next.to_u64()
+            let _=travel_capture(mut city,mut old.atlas,next,cols[k%26],rows[k/26],day,night,md,mn,rtc,t,sky,reports,level)
+        }
+        travel_publish(mut old.atlas,n)
+        travel_details(mut city.lens.field,old.atlas,cols,rows,n,level)
+    }
     city.lens.overview=move old
     rain_light(mut city.lens.field,sky,city.now)
     let _=project(mut city.pixels,city.lens.field,mut city.keys,mut city.damage)

@@ -1,0 +1,87 @@
+namespace projector
+
+// The camera is measured in 1/128 map samples. A character covers 2.5 x
+// 3.5 samples at home. Filter the light field before expanding it to the
+// glyph grid so distant light energy survives sub-pixel movement.
+const WIDE_MID:u64=4096*2688*3
+
+struct WideMap {
+    day:Vec<u8>=Vec.filled(0,0u8),night:Vec<u8>=Vec.filled(0,0u8)
+}
+
+// Rebuild the middle octave once from the validated 4x exposures. Do not
+// keep another copy of the large, registered base on disk.
+@overflow(wrap)
+fn wide_half(src:[u8])->Vec<u8> {
+    if src.len()<REGION_FINE {return Vec.filled(0,0u8)}
+    let out=Vec.filled(WIDE_MID,0u8)
+    for y in 0u64..2688 {
+        let row=y*8192*6
+        for x in 0u64..4096 {
+            let i=row+x*6
+            let j=(4096*y+x)*3
+            for k in 0u64..3 {
+                let v=src[i+k].to_u32()+src[i+k+3].to_u32()+src[i+k+24576].to_u32()+src[i+k+24579].to_u32()
+                out[j+k]=((v+2)>>2).to_u8()
+            }
+        }
+    }
+    out
+}
+
+fn wide_fraction(n:i32,start:i32,stop:i32)->u32 {
+    let u=std.num.clamp((n-start)*256/(stop-start),0,256)
+    ((u*u*(768-2*u)+32768)/65536).to_u32()
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn wide_photo(day:[u8],night:[u8],u:RegionTap,v:RegionTap,base:u64,level:i32,bands:SkyBands,
+        sun:WideSun,wx:i32,wy:i32,unit:i32)->u32 {
+    if level==0 {return region_rgb(region_filter(night,u,v,base))}
+    let lit=wide_shade(sun,region_rgb(region_filter(day,u,v,base)),wx,wy,unit)
+    if level==256 {return lit}
+    sun_pixel(lit,region_rgb(region_filter(night,u,v,base)),bands)
+}
+
+// One reconstruction lattice per scale, aligned to world sample centres.
+// Each visibility mask is computed in original coordinates, including
+// the partially covered pixels at the outside limits of the world.
+@overflow(wrap)
+priv fn wide_pass(mut dst:[u32],day:[u8],night:[u8],base:u64,unit:i32,
+        x:i32,y:i32,n:i32,level:i32,amount:u32,sun:WideSun) {
+    let nx=REGION_X/unit
+    let ny=REGION_Y/unit
+    let stride=nx*3
+    let bands=sky_bands(level*256)
+    let cols=[RegionTap{};640]
+    let world=[0i32;640]
+    let step=2*n
+    let width=if n>2048 {32i32} else {unit/128}
+    for i in 0i32..640 {world[i.to_u64()]=VALLEY_TILE_LEFT+(x+i*step+n)/128}
+    for i in 0i32..640 {cols[i.to_u64()]=region_tap(x+i*step,step,unit,nx,3)}
+    for j in 0i32..416 {
+        let v=region_tap(y+j*step,step,unit,ny,stride)
+        let row=j.to_u64()*2560
+        let wy=VALLEY_TILE_TOP+(y+j*step+n)/128
+        for i in 0u64..640 {
+            let u=cols[i]
+            let c=wide_photo(day,night,u,v,base,level,bands,sun,world[i],wy,width)
+            if u.cover<256 || v.cover<256 {c=twilight(c,0,((u.cover*v.cover+128)/256).to_u32())}
+            let at=row+2*i
+            if amount<256 {c=twilight(c,dst[at],amount)}
+            dst[at]=c
+            dst[at+1]=c
+            dst[at+1280]=c
+            dst[at+1281]=c
+        }
+    }
+}
+
+fn wide_field(mut dst:[u32],day:[u8],night:[u8],w:WideMap,sun:WideSun,x:i32,y:i32,n:i32,level:i32) {
+    let mid=wide_fraction(n,456,660)
+    let slow=wide_fraction(n,912,1320)
+    if mid<256 {wide_pass(mut dst,day,night,0,512,x,y,n,level,256,sun)}
+    if mid>0 && slow<256 {wide_pass(mut dst,w.day,w.night,0,1024,x,y,n,level,mid,sun)}
+    if slow>0 {wide_pass(mut dst,day,night,REGION_FINE,2048,x,y,n,level,slow,sun)}
+}

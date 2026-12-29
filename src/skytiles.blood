@@ -182,7 +182,9 @@ fn travel_capture(mut city:WindowCity,mut a:TravelAtlas,id:i32,u:TravelCut,v:Tra
     city.pan=camera
     lens_pane(mut city,owner)
     if owner==0 {travel_light(mut a.pages[id.to_u64()].shadow,mut city.cache.south.solar)}
+    city.cache.compact=owner==1 && city.lens.width>=256
     let ok=zoom_draw(mut city,day,night,md,mn,rtc,t,sky,reports)
+    city.cache.compact=false
     if owner==0 {travel_light(mut a.pages[id.to_u64()].shadow,mut city.cache.south.solar)}
     lens_pane(mut city,owner)
     city.pan=keep
@@ -190,7 +192,9 @@ fn travel_capture(mut city:WindowCity,mut a:TravelAtlas,id:i32,u:TravelCut,v:Tra
     if !ok {return false}
     let k=id.to_u64()
     let s=travel_step(city.lens.width)
-    if a.pages[k].scale==0 {a.pages[k].first=if owner!=0 {a.serial-12} else {a.serial}}
+    // The Strip is live. The northern film is also drawn independently. A fresh
+    // ordinary page stays private until its neighbours are ready too.
+    if a.pages[k].scale==0 {a.pages[k].first=if owner==1 { -12i64} else {0}}
     travel_size(mut a,id,s)
     if city.cache.plain {travel_reduce(mut a.pages[k].cells,city.view,s)}
     else {travel_reduce(mut a.pages[k].cells,city.lens.rgb,s)}
@@ -237,4 +241,79 @@ fn travel_visible(mut a:TravelAtlas,cols:[TravelCut],rows:[TravelCut],n:i32,leve
         }
     }
     best
+}
+
+// A page at first=0 has been requested, but has never been displayed.
+// Never publish a rectangular patch of the wide survey by itself. Existing
+// views keep their light and motion when another strip enters on a drag.
+// At close range the fine map is essential to resolve individual vehicles.
+fn travel_publish(mut a:TravelAtlas,n:i32) {
+    if n>128 {
+        for p in a.pages {
+            if p.touched==a.serial && p.scale==0 {return}
+        }
+    }
+    for i in 0u64..a.pages.len() {
+        if a.pages[i].touched==a.serial && a.pages[i].scale!=0 && a.pages[i].first==0 {
+            a.pages[i].first=a.serial
+        }
+    }
+}
+
+test "Wide camera stages the whole visible set and never waits for offscreen terrain" {
+    let a=TravelAtlas{}
+    travel_begin(mut a)
+    for i in [41u64,42,67,68,TRAVEL_CORE.to_u64()] {a.pages[i].touched=a.serial}
+    a.pages[TRAVEL_CORE.to_u64()].scale=8
+    a.pages[TRAVEL_CORE.to_u64()].first= -12
+    for i in [41u64,42,67] {
+        a.pages[i].scale=8
+        travel_publish(mut a,1414)
+        assert a.pages[41].first==0 && a.pages[i].first==0 && a.pages[TRAVEL_CORE.to_u64()].first<0
+    }
+    travel_begin(mut a)
+    for i in [41u64,42,67] {a.pages[i].touched=a.serial}
+    travel_publish(mut a,1414)
+    for i in [41u64,42,67] {assert a.pages[i].first==2}
+    travel_begin(mut a)
+    a.pages[42].touched=a.serial
+    a.pages[68].touched=a.serial
+    travel_publish(mut a,3309)
+    assert a.pages[42].first==2 && a.pages[68].first==0
+    a.pages[68].scale=16
+    travel_publish(mut a,3309)
+    assert a.pages[42].first==2 && a.pages[68].first==3
+}
+
+// Native survey detail and its fine movement become visible as a group.
+// Never composite stale lighting after an accelerated time jump. The
+// Strip and its video run at all scales and never use this blend.
+fn travel_details(mut dst:[u32],a:TravelAtlas,cols:[TravelCut],rows:[TravelCut],n:i32,level:i32) {
+    let detail=256u32-wide_fraction(n,170,256)
+    if detail==0 {return}
+    for k in 0u64..a.pages.len() {
+        if k==TRAVEL_CORE.to_u64() {continue}
+        let page=a.pages[k]
+        if page.touched!=a.serial || page.scale==0 || page.first==0 {continue}
+        let age=std.num.clamp(a.serial-page.first+1,0,12).to_i32()
+        let light=std.i32.abs(level-page.light)
+        let weight=(detail*wide_fraction(age,0,12)*(256-wide_fraction(light,0,5))+32768)>>16
+        if weight>0 {travel_blit(mut dst,page.cells,page.scale,cols[k%26],rows[k/26],n,weight)}
+    }
+}
+
+test "Near camera presents new neighbours on one frame while protecting the live Strip" {
+    let a=TravelAtlas{}
+    travel_begin(mut a)
+    a.pages[54].touched=a.serial
+    a.pages[55].touched=a.serial
+    a.pages[55].scale=1
+    travel_publish(mut a,224)
+    assert a.pages[54].first==0 && a.pages[55].first==0
+    travel_begin(mut a)
+    a.pages[54].touched=a.serial
+    a.pages[55].touched=a.serial
+    a.pages[54].scale=1
+    travel_publish(mut a,224)
+    assert a.pages[54].first==2 && a.pages[55].first==2
 }
