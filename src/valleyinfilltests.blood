@@ -1,0 +1,92 @@
+namespace projector
+
+// Small numeric spans only. No release files are needed by these guards.
+priv fn test_infill_span(n:u64,x:i32,y:i32)->Vec<u8> {
+    let col=x-VALLEY_TILE_LEFT
+    let row=y-VALLEY_TILE_TOP
+    let i=(row/256*128+col/256).to_u64()
+    let data=Vec.filled(n,0u8)
+    let header=[0x31424c56u32,128,84,1,1,8,256,8]
+    for k in 0u64..8 {std.bytes.store_u32_le_slice(mut data,4*k,header[k])}
+    for j in i+1..10753 {std.bytes.store_u32_le_slice(mut data,32+4*j,1)}
+    let span=[(col%256).to_u8(),(row%256).to_u8(),8,42,6,1,0,1]
+    for k in 0u64..8 {data[LOT_START+k]=span[k]}
+    data
+}
+
+test "Eastern infill never authorizes a VLT1 body in the old city" {
+    let data=test_infill_span(LOT_START+8,4608,100)
+    assert lot_rows(data,40,true) && !lot_rows(data,40,false)
+    assert !valley_infill_valid(data) && !valley_lots_valid(data)
+    assert !infill_pair(VALLEY_STREET_BASE,lot_next_size())
+    assert !infill_pair(VALLEY_STREET_MAX,VALLEY_LOTS_SIZE)
+    assert infill_pair(VALLEY_STREET_MAX,lot_next_size())
+    let invalid=test_infill_span(infill_limit(),4608,100)
+    assert !valley_infill_valid(invalid)
+    let center=test_infill_span(LOT_START+8,400,300)
+    assert !lot_rows(center,40,true)
+    let outer=test_infill_span(LOT_START+8,5021,200)
+    assert lot_rows(outer,40,true) && lot_rows(outer,40,false)
+    data[LOT_START+5]=4
+    assert !lot_rows(data,40,true)
+    data[LOT_START+5]=0
+    data[LOT_START+4]=41
+    assert !lot_rows(data,40,true)
+    assert infill_east(3359, -1650,8,40) && infill_east(4883,1533,8,40)
+    assert !infill_east(3358, -1650,8,40) && !infill_east(4884,1533,8,40)
+    assert !infill_east(3359, -1651,8,40) && !infill_east(3359,1534,8,40)
+}
+
+test "Eastern infill shades only open receivers and takes the stronger obstruction once" {
+    let src=0xd4b288u32
+    let ground=[src;6]
+    let data=Vec.filled(SOLAR_BASE,0u8)
+    let shade=Vec.filled(SUN_TILES,0u8)
+    let x=4609i32
+    let y=100i32
+    let dx=(x-NORTH_LEFT)/2
+    let dy=(y-NORTH_TOP)/2
+    let k=32u64+(dy*SOLAR_W*2+2*dx).to_u64()
+    data[k+1]=3
+    data[k+3]=2
+    data[k+5]=3
+    shade[0]=255
+    shade[1]=102
+    let grid=SolarGrid{data:.Some(move data),shade:.Some(move shade),x:dx,y:dy,bands:3,strength:100}
+    let marks=[64u32,82,82,80,0,EAST_SURFACE]
+    solar_east(mut ground,x,y,grid,marks)
+    assert ground[0]==solar_tone(src,100) && ground[1]==solar_tone(src,100)
+    assert ground[2]==src && ground[3]==solar_tone(src,80)
+    assert ground[4]==src && ground[5]==0
+    let reset=[src;6]
+    solar_east(mut reset,x,y,SolarGrid{},marks)
+    assert reset[0]==src && reset[3]==src && reset[5]==0
+}
+
+test "Eastern infill keeps a raised eave across the lookahead and clears stale slots" {
+    let raw=test_infill_span(infill_limit(),4606,256)
+    let e=EastHouses{}
+    let t=1798488000000i64
+    assert east_prepare(mut e,raw,[],3328, -1,t,Conditions{})
+    let base=0x010203u32
+    let a=[base;12]
+    east_row(mut a,4604,254,e,SolarGrid{})
+    assert a[0]==base && a[1]==base && a[2]!=base && a[4]!=base && a[9]!=base && a[10]==base
+    assert !east_prepare(mut e,raw,[],3329,0,t+1000,Conditions{})
+    let b=[base;8]
+    east_row(mut b,4606,254,e,SolarGrid{})
+    for i in 0u64..8 {assert b[i]==a[i+2]}
+    assert east_prepare(mut e,raw,[],3329,0,t+1000,Conditions{clouds:7})
+    assert east_prepare(mut e,raw,[],3329,0,1798520400000,Conditions{})
+    let night=[base;8]
+    east_row(mut night,4606,254,e,SolarGrid{})
+    assert night[0]!=base && night[0]!=b[0]
+    assert east_prepare(mut e,raw,[],3329,0,t,Conditions{})
+    let noon=[base;8]
+    east_row(mut noon,4606,254,e,SolarGrid{})
+    for i in 0u64..8 {assert noon[i]==b[i]}
+    assert east_prepare(mut e,[],[],3329,0,t,Conditions{})
+    let absent=[base;8]
+    east_row(mut absent,4606,254,e,SolarGrid{})
+    assert absent[0]==base && absent[7]==base
+}
