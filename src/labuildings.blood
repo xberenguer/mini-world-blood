@@ -5,6 +5,7 @@ namespace projector
 // Projection, lighting and occlusion are shared by every target.
 const LA_BUILDING_BYTES:u64=903656
 const LA_PARK_BUILDING_BYTES:u64=1055000
+const LA_SOUTH_BUILDING_BYTES:u64=1019104
 const LAB_FIRST:u64=64+256*16
 const LAB_LIMIT:u64=640
 
@@ -30,10 +31,14 @@ priv fn lab_word(d:[u8],p:u64)->u64 {
 }
 
 priv fn lab_header(d:[u8])->bool {
-    if d.len()!=LA_BUILDING_BYTES && d.len()!=LA_PARK_BUILDING_BYTES {return false}
+    if d.len()!=LA_BUILDING_BYTES && d.len()!=LA_PARK_BUILDING_BYTES &&
+            d.len()!=LA_SOUTH_BUILDING_BYTES {return false}
     let words=if d.len()==LA_PARK_BUILDING_BYTES {
         [0x3142414cu32,LA_PARK_BUILDING_BYTES.to_u32(),32611,LA_ORIGIN_E.to_u32(),LA_ORIGIN_N.to_u32(),
             383788,3771064,2000,250,16,10,14480,14580,14857,174952,260]
+    } else if d.len()==LA_SOUTH_BUILDING_BYTES {
+        [0x3142414cu32,LA_SOUTH_BUILDING_BYTES.to_u32(),32611,LA_ORIGIN_E.to_u32(),LA_ORIGIN_N.to_u32(),
+            382538,3766064,2000,250,16,10,13941,14237,14598,167952,475]
     } else {
         [0x3142414cu32,LA_BUILDING_BYTES.to_u32(),32611,LA_ORIGIN_E.to_u32(),LA_ORIGIN_N.to_u32(),
             385288,3768814,2000,250,16,10,7637,9229,10270,168458,590]
@@ -59,6 +64,10 @@ fn la_building_valid(data:[u8])->bool {
 
 fn la_park_building_valid(data:[u8])->bool {
     data.len()==LA_PARK_BUILDING_BYTES && lab_valid(data,0x270c8438)
+}
+
+fn la_south_building_valid(data:[u8])->bool {
+    data.len()==LA_SOUTH_BUILDING_BYTES && lab_valid(data,0xa9dc2378)
 }
 
 priv fn lab_valid(data:[u8],crc:u32)->bool {
@@ -494,6 +503,26 @@ fn la_buildings_draw(mut ground:[u32],mut depth:[u16],data:[u8],v:LaView,l:Basin
     la_building_relief(mut ground,depth,v,l)
 }
 
+// Each complete County footprint belongs to its first survey. The
+// additional packs omit earlier owners, so one common depth field can
+// preserve projecting wings and shadows on both sides of each seam.
+fn la_building_districts(mut ground:[u32],mut depth:[u16],city:[u8],park:[u8],south:[u8],
+        v:LaView,l:BasinLight) {
+    if ground.len()!=1280*832 || depth.len()!=ground.len() || !lab_finite(v,l) {return}
+    let civic=city.len()==LA_BUILDING_BYTES && lab_header(city)
+    let echo=park.len()==LA_PARK_BUILDING_BYTES && lab_header(park)
+    let extension=south.len()==LA_SOUTH_BUILDING_BYTES && lab_header(south)
+    if !civic && !echo && !extension {return}
+    if civic {la_building_shadows(mut depth,city,v,l)}
+    if echo {la_building_shadows(mut depth,park,v,l)}
+    if extension {la_building_shadows(mut depth,south,v,l)}
+    la_building_light(mut ground,mut depth,l)
+    if civic {la_building_bodies(mut ground,mut depth,city,v,l)}
+    if echo {la_building_bodies(mut ground,mut depth,park,v,l)}
+    if extension {la_building_bodies(mut ground,mut depth,south,v,l)}
+    la_building_relief(mut ground,depth,v,l)
+}
+
 // A cast toward a receiver h metres below also descends 0.2725*h
 // working samples at unit zoom. Walk parallel screen rays with a running
 // maximum height relative to that sun plane. This second sweep is only
@@ -578,12 +607,15 @@ test "LA roof occlusion follows the projected sun and preserves the ground and h
 test "LA blocks reject mismatched or absent packs before sampling" {
     assert !la_building_valid([])
     assert !la_park_building_valid([])
+    assert !la_south_building_valid([])
     let data=Vec.filled(LA_BUILDING_BYTES,0u8)
     assert !la_building_valid(data)
     assert !la_park_building_valid(data)
+    assert !la_south_building_valid(data)
     let grid=Vec.filled(1280*832,0x968571u32)
     let depth=Vec.filled(1280*832,0u16)
     la_buildings_draw(mut grid,mut depth,data,LaView{},BasinLight{})
+    la_building_districts(mut grid,mut depth,[],[],data,LaView{},BasinLight{})
     assert grid[0]==0x968571 && depth[0]==0
 }
 
