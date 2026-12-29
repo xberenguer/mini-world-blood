@@ -1,0 +1,80 @@
+namespace projector
+
+// Project the two surveyed shoulders onto the normal of the road,
+// then intersect that interval with one sensor cell. Positive side
+// points left (toward the median). A road 0.4 cells wide contributes
+// 0.4 in total even when its centre falls between two samples.
+@inline
+priv fn atlas_strip_area(side:f64,left:f64,right:f64)->u32 {
+    let lo=std.f64.max(side-0.5, -right)
+    let hi=std.f64.min(side+0.5,left)
+    (256.0*std.f64.clamp(hi-lo,0.0,1.0)+0.5).to_u32()
+}
+
+// I15B follows the measured road in trip order. Use its chainage and
+// asymmetric taper right down to fractions of a cell, without sampling
+// a lane stripe as if it covered the entire carriageway. The road and
+// the light at street scale are still owned by trip_pave.
+priv fn atlas_trunk_area(mut g:[u32],old:[u32],box:AtlasDriveBox,p:MapPin,q:MapPin,
+        a:I15Pin,b:I15Pin,color:u32,z:f64,wa:f64,wb:f64,detail:u32) {
+    let dx=q.x-p.x
+    let dy=q.y-p.y
+    let len=std.f64.sqrt(dx*dx+dy*dy)
+    let span=b.metre-a.metre
+    if len<0.000001 || span<=0.01 || box.right<=box.x || box.bottom<=box.y {return}
+    let inv=1.0/len
+    let scale=(0.277079*0.195327+0.267761*0.186376)*z*z*span*inv
+    let step=width_gradient(dx,dy,1.0)
+    let city=a.stage==0 || a.stage==7
+    let inner=if city {0.55f64} else {1.0}
+    let outer=if city {0.65f64} else {2.5}
+    let start=trip_taper(a.metre)
+    let end=trip_taper(b.metre)
+    let j=0u64
+    for y in box.y..box.bottom {
+        let ey=y.to_f64()-p.y
+        for x in box.x..box.right {
+            let ex=x.to_f64()-p.x
+            let prior=old[j]
+            j+=1
+            let f=ex*step.x+ey*step.y
+            if f<0.0 || f>=1.0 {continue}
+            let side=(ex*dy-ey*dx)*inv
+            let w=ridge_lerp(wa,wb,f)
+            let left=ridge_lerp(inner+ridge_lerp(start.x,end.x,f),JEAN_HALF,w)
+            let right=ridge_lerp(outer+ridge_lerp(start.y,end.y,f),JEAN_HALF,w)
+            let gain=atlas_strip_area(side,scale*left,scale*right)
+            let at=(y*1280+x).to_u64()
+            let fill=twilight(color,prior,gain)
+            g[at]=if detail==0 {fill} else {twilight(g[at],fill,detail)}
+        }
+    }
+}
+
+test "A narrow asymmetric road keeps its area through every subpixel phase" {
+    for phase in 0i32..64 {
+        let f=phase.to_f64()/64.0
+        let total=0u32
+        for i in 0i32..5 {
+            total+=atlas_strip_area(i.to_f64()-2.0-f,0.3125,0.125)
+        }
+        assert total==112
+    }
+    assert atlas_strip_area(0.5,0.3125,0.125)==80
+    assert atlas_strip_area(-0.5,0.3125,0.125)==32
+    assert atlas_strip_area(0.0,2.0,1.0)==256
+}
+
+test "Regional pavement survives without extending the individual traffic budget" {
+    assert atlas_pavement_gain(PLANET_NEAR/18073.26)==256
+    for alt in [26200.0f64,32500.0,48000.0] {
+        let q=EarthView{lat:35.774611,lon: -115.337603,alt:alt}
+        let .Some(l)=atlas_pavement_lens(q) else {assert false;return}
+        assert l.warp && atlas_pavement_gain(l.v.zoom)>0
+        assert atlas_drive_lens(q) is .None
+        assert atlas_traffic_plan([],[],q) is .None
+        assert jean_power(l.v.zoom)==0
+    }
+    assert atlas_pavement_lens(EarthView{lat:35.774611,lon: -115.337603,alt:60000.0}) is .None
+    assert atlas_pavement_gain(ATLAS_PAVEMENT_MIN)==0
+}

@@ -8,6 +8,12 @@ The 2026-12-29 report showed a straight line through the desert. At 35.772907° 
 - Check sunrise, noon, late afternoon, darkness and a summer date. Compare the cold and settled views. Drag across the join in both directions at street and district scales, then inspect after release. The two divided roads, airport, boulevard and dirt fork should neither end nor duplicate as the field changes. Check for a new horizon across soil, missing shoulders, bright strips and white flashes. Leave open desert dark.
 - In future editions verify the footprint, class codes, point order, lane offsets and survey identifiers again. Recompute the physical ties before accepting a changed CRC or road edition. Keep the earlier tests when adding new boundary crossings.
 
+## Regional coverage
+
+At 35.774611° N, 115.337603° W the divided road remains visible after the last individually timed cars become too small to draw. The previous visibility curve left the corridor pavement at about 11% strength at 18,073 m and removed it entirely by 26,200 m. Represent each carriageway by the fraction of a sensor cell covered between its shoulders. Blend lane detail back in as it resolves. Fade the remaining fraction smoothly to zero by about 56 km. The timetable and the threshold for drawing individual cars stay unchanged. The wider southern terrain blend uses the same camera and clock throughout a drag.
+
+The release check uses a blank receiver so that a dark patch of desert cannot pass for a road. For each direction separately, find the position along its mapped path that projects onto each tested row. Check all 38 rows at 18,073.26 m and 25 rows at 26,200 m just south of the edge. Test the final image against the surrounding desert as well. The white receiver measures coverage only. It cannot measure the contrast after lighting and terrain are applied.
+
 ## Work hidden by the other survey
 
 At the reported view the valley covers the first 448 corridor rows completely. The corridor can skip the terrain under those rows. The upper part of the clamped valley image also falls above the screen. Skip only whole sample pairs there. Keep both interpolation samples and the full blend across the road and airfield. Use the same camera and time for moving vehicles, signs, page scheduling and shadows throughout the drag.

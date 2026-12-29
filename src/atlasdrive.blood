@@ -17,7 +17,17 @@ struct AtlasDriveLens {
 // Even at the first nonzero opacity the whole sensor is inside the
 // planar part of the lens. Reject the rest of the planet before UTM.
 priv fn atlas_drive_lens(q:EarthView)->Option<AtlasDriveLens> {
-    if !(q.alt>=PLANET_NEAR && q.alt<PLANET_NEAR/0.12 &&
+    if q.alt>=PLANET_NEAR/0.12 {return .None}
+    atlas_pavement_lens(q)
+}
+
+// A divided highway can still cover part of a sensor sample after the
+// richer street layers and the last individually timed trips disappear.
+// Keep their original lens and budget. Only extend the mapped pavement.
+const ATLAS_PAVEMENT_MIN:f64=0.054
+
+priv fn atlas_pavement_lens(q:EarthView)->Option<AtlasDriveLens> {
+    if !(q.alt>=PLANET_NEAR && q.alt<PLANET_NEAR/ATLAS_PAVEMENT_MIN &&
             q.lat>33.5 && q.lat<36.65 && q.lon> -118.9 && q.lon< -114.7) {return .None}
     let z=PLANET_NEAR/q.alt
     let strip=strip_xy(q.lat,q.lon)
@@ -126,6 +136,10 @@ priv fn atlas_drive_gain(z:f64,lo:f64,hi:f64)->u32 {
     (256.0*roof_curve((z-lo)/(hi-lo))+0.5).to_u32()
 }
 
+priv fn atlas_pavement_gain(z:f64)->u32 {
+    atlas_drive_gain(z,ATLAS_PAVEMENT_MIN,0.15)
+}
+
 // TRS1 class widths, lane counts, palette and ordering from trip_secondary.
 // Only the scale fade and the Strip transition need a separate traversal.
 priv fn atlas_drive_band(mut g:[u32],a:MapPin,b:MapPin,length2:f64,
@@ -161,7 +175,7 @@ priv fn atlas_drive_streets(mut g:[u32],s:[u8],data:[u8],links:[u16],
     let flags=[0u8,0,4,32,36]
     let kind=[1u8,2,4,5,7]
     let gain=[atlas_drive_gain(z,0.42,0.66),atlas_drive_gain(z,0.30,0.50),
-        atlas_drive_gain(z,0.23,0.43),atlas_drive_gain(z,0.17,0.37),atlas_drive_gain(z,0.12,0.34)]
+        atlas_drive_gain(z,0.23,0.43),atlas_drive_gain(z,0.17,0.37),atlas_pavement_gain(z)]
     let tracks=jean_tracks_corridor(mut g,l,mesh,sun,gain[1])
     // 256 m times the sum of the two absolute x coefficients = 139.48.
     let pad=152.0*z+4.0+(if l.warp {64.0} else {0.0})
@@ -242,9 +256,15 @@ priv fn atlas_drive_pave(mut g:[u32],mut old:[u32],l:AtlasDriveLens,mesh:[MapPin
         start.de=de*factor;start.dn=dn*factor
         end.east=w.x;end.north=w.y
     }
-    let box=atlas_drive_save(mut old,g,p,q,pad,if adjust {0u32} else {power})
-    trip_pave(mut g,v,start,end,ink)
-    if adjust {jean_shoulders(mut g,old,box,v,start,end,ink,left.weight,right.weight)}
+    let detail=atlas_drive_gain(v.zoom,0.19,0.34)
+    let box=atlas_drive_save(mut old,g,p,q,pad,if adjust || detail<256 {0u32} else {power})
+    if detail>0 {
+        trip_pave(mut g,v,start,end,ink)
+        if adjust {jean_shoulders(mut g,old,box,v,start,end,ink,left.weight,right.weight)}
+    }
+    if detail<256 {
+        atlas_trunk_area(mut g,old,box,p,q,a,b,ink.road,v.zoom,left.weight,right.weight,detail)
+    }
     atlas_drive_fade(mut g,old,box,power)
 }
 
@@ -405,8 +425,8 @@ priv fn atlas_drive_upper(mut g:[u32],route:[u8],l:AtlasDriveLens,mesh:[MapPin],
 fn atlas_drive_mesh(mut g:[u32],route:[u8],streets:[u8],q:EarthView,ms:i64,phase:i64,
         mesh:[MapPin])->bool {
     if g.len()!=1280*832 || route.len()!=I15_BYTES || streets.len()!=TRIP_STREET_BYTES {return false}
-    let .Some(l)=atlas_drive_lens(q) else {return false}
-    let power=atlas_drive_gain(l.v.zoom,0.12,0.34)
+    let .Some(l)=atlas_pavement_lens(q) else {return false}
+    let power=atlas_pavement_gain(l.v.zoom)
     if power==0 || i15_count(route)==0 || std.bytes.load_u32_le(streets,0)!=0x31535254 ||
         !atlas_drive_tiles(streets,l) {return false}
     let (light,_)=trip_light(ms,l.v)
