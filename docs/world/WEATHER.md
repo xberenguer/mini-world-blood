@@ -121,8 +121,8 @@ network request. The packaged replays run without contacting those providers.
 
 ## Offline and native use
 
-Download [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/Earth.html), [Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/Los-Angeles.html)
-or [I-15.html](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/I-15.html) and open that file in a desktop browser.
+Download [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/Earth.html), [Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/storm-replay-20261229/Los-Angeles.html)
+or [I-15.html](https://github.com/xberenguer/mini-world-blood/releases/download/storm-replay-20261229/I-15.html) and open that file in a desktop browser.
 For native checks, extract [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/observations.zip) into
 a separate local data directory. Keep its source notice. The LA and drive
 commands also need the [LA survey](../la/README.md#rebuild-the-viewer)
