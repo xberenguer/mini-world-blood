@@ -10,6 +10,9 @@ struct TravelPage {
     shadow:TravelLight=TravelLight{}
     cells:Vec<u32>=Vec.filled(0,0u32),scale:i32=0
     touched:i64=0,changed:i64=0,first:i64=0,light:i32= -1
+    // The ground is immutable between exposures. Only the moving layer
+    // needs to revisit it, even when several cameras share the timeline.
+    crop:Vec<u32>=Vec.with_capacity<u32>(0),origin:u64=0,level:i32= -1,season:i32= -1
 }
 struct TravelAtlas {
     pages:Vec<TravelPage>=Vec.with_capacity<TravelPage>(0)
@@ -133,8 +136,8 @@ fn travel_blit(mut dst:[u32],raw:[u32],s:i32,u:TravelCut,v:TravelCut,n:i32,amoun
         for i in u.a.to_u64()..u.b.to_u64() {
             let x=table[i]
             let c=region_mix(travel_pair(raw,y.a,x),travel_pair(raw,y.b,x),y.k)
-            let q=((c&0xff00ff)|((c>>24)&0xff00)).to_u32()
-            dst[at+i]=if amount>=256 {q} else {twilight(q,dst[at+i],amount)}
+            let final=if amount>=256 {c} else {region_mix(zoom_pack(dst[at+i]),c,amount.to_u64())}
+            dst[at+i]=region_rgb(final)
         }
     }
 }
@@ -163,6 +166,22 @@ fn travel_light(mut cache:TravelLight,mut grid:SolarGrid) {
     cache.x=x;cache.y=y;cache.strength=strength;cache.epoch=epoch
 }
 
+fn travel_exposure(light:i32)->i32 {((light+128)/256)*256}
+
+fn travel_ground(mut page:TravelPage,mut map:South) {
+    travel_light(mut page.shadow,mut map.solar)
+    if map.current.len()!=CROP_SIZE {return}
+    if page.crop.len()==0 {page.crop=Vec.filled(CROP_SIZE,0u32)}
+    lens_exchange(mut page.crop,mut map.current)
+    let key=map.origin
+    let hour=map.level
+    map.origin=page.origin
+    map.level=if page.season==map.solar.plants.date {page.level} else { -1}
+    page.origin=key
+    page.level=hour
+    page.season=map.solar.plants.date
+}
+
 // The video plate has its own exposure and horizon. The survey directly
 // above it carries a second video facade. Never rotate either through
 // a stale overview while a finger is down or the camera is moving.
@@ -180,17 +199,18 @@ fn travel_capture(mut city:WindowCity,mut a:TravelAtlas,id:i32,u:TravelCut,v:Tra
         }
     }
     if a.waiting==id {a.waiting= -1}
+    let reuse=valley_city_inside(window)
     let keep=city.pan.clone()
     let seen=city.reported
     let owner=if id==TRAVEL_CORE {1i32} else if id==TRAVEL_NORTH {2} else {0}
     city.pan=camera
     city.pan.road_backdrop=owner!=1
     lens_pane(mut city,owner)
-    if owner==0 {travel_light(mut a.pages[id.to_u64()].shadow,mut city.cache.south.solar)}
+    if owner==0 && reuse {travel_ground(mut a.pages[id.to_u64()],mut city.cache.south)}
     city.cache.compact=owner==1 && city.lens.width>128
     let ok=zoom_draw(mut city,day,night,md,mn,rtc,t,sky,reports)
     city.cache.compact=false
-    if owner==0 {travel_light(mut a.pages[id.to_u64()].shadow,mut city.cache.south.solar)}
+    if owner==0 && reuse {travel_ground(mut a.pages[id.to_u64()],mut city.cache.south)}
     lens_pane(mut city,owner)
     city.pan=keep
     city.reported=std.num.max(seen,city.reported)
@@ -238,7 +258,7 @@ fn travel_visible(mut a:TravelAtlas,cols:[TravelCut],rows:[TravelCut],n:i32,leve
         if score>max_score {max_score=score;best=i}
     }
     // Bounded history for reversals. Do not evict anything on screen.
-    if words>1280*832*18 && shield<words {
+    if words>1280*832*10 && shield<words {
         for i in 0u64..676 {
             if a.pages[i].touched!=a.serial && a.pages[i].scale!=0 {
                 a.pages[i]=TravelPage{}
@@ -288,6 +308,23 @@ test "Wide camera stages the whole visible set and never waits for offscreen ter
     a.pages[68].scale=16
     travel_publish(mut a,3309)
     assert a.pages[42].first==2 && a.pages[68].first==3
+}
+
+// A proof of full coverage for the fast path. Check visible cuts,
+// not the last camera's touched list. A newly exposed sliver, a change
+// of light or a pending fade immediately brings back the base field.
+fn travel_covered(a:TravelAtlas,cols:[TravelCut],rows:[TravelCut],n:i32,level:i32)->bool {
+    if n>170 || n<=128 || a.pages.len()!=676 {return false}
+    let area=0i32
+    for k in 0u64..676 {
+        let u=cols[k%26]
+        let v=rows[k/26]
+        if u.a>=u.b || v.a>=v.b {continue}
+        let p=a.pages[k]
+        if p.scale!=1 || p.first==0 || p.first+11>a.serial || p.light!=level {return false}
+        area+=(u.b-u.a)*(v.b-v.a)
+    }
+    area==1280*832
 }
 
 // Native survey detail and its fine movement become visible as a group.

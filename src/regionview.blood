@@ -18,7 +18,7 @@ struct RegionView {
     strip_at:i64= -1,north_at:i64= -1,wall:Vec<u32>=Vec.filled(0,0u32)
     day:Vec<u8>=Vec.filled(0,0u8),night:Vec<u8>=Vec.filled(0,0u8)
     surface:Vec<u32>=Vec.filled(0,0u32),atlas:TravelAtlas=TravelAtlas{}
-    x:i32=0,y:i32=0,n:i32=0,level:i32= -1,seen:i64=0
+    x:i32=0,y:i32=0,n:i32=0,level:i32= -1,seen:i64=0,painted:bool=false
 }
 
 fn region_ready(r:RegionView)->bool {
@@ -42,6 +42,9 @@ priv fn region_mix(a:u64,b:u64,k:u64)->u64 {
 
 @inline(always)
 priv fn region_pixel(raw:[u8],i:u64)->u64 {
+    // The fine and coarse RGB planes have a footer. The very last
+    // texel of the middle plane ends exactly at the slice boundary.
+    if i+4<=raw.len() {return zoom_pack(std.bytes.load_u32_le(raw,i))}
     raw[i].to_u64()|(raw[i+1].to_u64()<<32)|(raw[i+2].to_u64()<<16)
 }
 
@@ -136,26 +139,33 @@ fn region_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
     }
     let solar=wide_sun(mut old.sun,city.cache.south.solar,t,sky,city.now)
     let terrain=wide_terrain(mut old,city.ridges,city.now,level,reset)
-    if changed || reset || terrain || solar {
+    // An opaque, settled set of native panels covers the survey exactly.
+    // Never shade the entire city just to overwrite it behind the panels.
+    let covered=travel_covered(old.atlas,cols,rows,n,level)
+    if !covered && (!old.painted || changed || reset || terrain || solar) {
         wide_field(mut old.surface,old.day,old.night,old.wide,old.sun,x,y,n,level)
         wide_relight(mut old.surface,old.relief,x,y,n)
     }
+    old.painted= !covered
     old.x=x
     old.y=y
     old.n=n
     old.level=level
-    copy_pixels(mut city.lens.field,0,old.surface,0,1280*832)
-    wide_events(mut city.lens.field,mut old.events,city.cache.south,x,y,n,city.now,city.phase,t,sky,level)
-    let live=wide_centre(mut city,mut old,cols[15],rows[13],rows[12],day,night,md,mn,rtc,t,sky,reports,reset)
+    if !covered {
+        copy_pixels(mut city.lens.field,0,old.surface,0,1280*832)
+        wide_events(mut city.lens.field,mut old.events,city.cache.south,x,y,n,city.now,city.phase,t,sky,level)
+    }
     if n<256 {
         let next=travel_visible(mut old.atlas,cols,rows,n,level)
-        if !live && next>=0 {
+        if next>=0 {
             let k=next.to_u64()
             let _=travel_capture(mut city,mut old.atlas,next,cols[k%26],rows[k/26],day,night,md,mn,rtc,t,sky,reports,level)
         }
         travel_publish(mut old.atlas,n)
         travel_details(mut city.lens.field,old.atlas,cols,rows,n,level)
     }
+    // A retained northern panel must not cover the fresh west video wall.
+    let _=wide_centre(mut city,mut old,cols[15],rows[13],rows[12],day,night,md,mn,rtc,t,sky,reports,reset)
     urban_frame(mut city.lens.field,mut old.urban,city.cache.south,x,y,n,cols[15],rows[13],
         city.now,city.phase,t,level)
     wide_cars(mut city.lens.field,mut old.cars,city.ridges,x,y,n,city.phase,t,level)
