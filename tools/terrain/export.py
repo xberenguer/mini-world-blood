@@ -18,6 +18,8 @@ DETAILS = ("mountain-details.bin", 23180, "f87797b44e6cfedf0f73fb472ea114b23e31b
 DETAILS_DIR = "mountain-details-" + DETAILS[2]
 STREETS = ("mountain-streets.bin", 2567228, "c2b1a870b511854a6db22d2f5992c605574e41a2e5a7f30263f375bd64fe8b1f")
 STREETS_DIR = "mountain-streets-" + STREETS[2]
+INFILL = ("mountain-infill.bin", 422276, "1c12935caaad23dff412d47237c35677d8d647aa3b22ddb606ab3ba84457e10c")
+INFILL_DIR = "mountain-infill-" + INFILL[2]
 
 # Raw local names match ridge_load. Public names are bound to decoded content.
 SUPPLEMENTS = (
@@ -81,7 +83,7 @@ def export(folder, destination, entries=SURVEY):
             with (folder / name).open("rb") as src, target.open("xb") as dest:
                 with gzip.GzipFile(fileobj=dest, filename="", mode="wb", compresslevel=6, mtime=0) as gz:
                     copy_checked(src, size, pin, gz)
-            if target.name != name + ".gz" or entries in ((HOMES,), (DETAILS,), (STREETS,)):
+            if target.name != name + ".gz" or entries in ((HOMES,), (DETAILS,), (STREETS,), (INFILL,)):
                 wire = hashlib.sha256()
                 with target.open("rb") as stream:
                     while chunk := stream.read(1048576):
@@ -106,14 +108,17 @@ if __name__ == "__main__":
                        help="export/check the new standalone lots.bin.gz in its own directory")
     group.add_argument("--streets-only", action="store_true",
                        help="export/check the expanded mountain-streets.bin.gz in its own directory")
+    group.add_argument("--infill-only", action="store_true",
+                       help="export/check the eastern building survey in its own directory")
     group.add_argument("--details-only", action="store_true",
                        help="export/check the standalone mountain-details.bin.gz")
     group.add_argument("--supplements-only", action="store_true",
                         help="export/check the two optional 20261228c assets separately")
     args = parser.parse_args()
-    entries = ((STREETS,) if args.streets_only else (DETAILS,) if args.details_only else (HOMES,) if args.homes_only
+    entries = ((INFILL,) if args.infill_only else
+               (STREETS,) if args.streets_only else (DETAILS,) if args.details_only else (HOMES,) if args.homes_only
                else SUPPLEMENTS if args.supplements_only else SURVEY)
-    if (args.details_only or args.streets_only) and args.directory.is_symlink():
+    if (args.details_only or args.streets_only or args.infill_only) and args.directory.is_symlink():
         parser.error("Expected an unlinked archive directory")
     try:
         if args.check:

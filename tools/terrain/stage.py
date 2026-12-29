@@ -11,7 +11,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from export import DETAILS, DETAILS_DIR, HOMES, HOMES_DIR, STREETS, STREETS_DIR, SUPPLEMENTS, SURVEY, asset, copy_checked
+from export import (DETAILS, DETAILS_DIR, HOMES, HOMES_DIR, INFILL, INFILL_DIR,
+                    STREETS, STREETS_DIR, SUPPLEMENTS, SURVEY, asset, copy_checked)
 
 SUPPLEMENT_VERSION = "20261228c"
 # Pin each optional transport independently from the uncompressed survey.
@@ -39,6 +40,10 @@ STREETS_BASE = "https://github.com/xberenguer/mini-world-blood/releases/download
 STREETS_ARCHIVE = (1252516, "e4063d80c28ed4dfc1ab88451bc6835347eb9ef0e3f3cafb181f4ead96dbf799")
 STREETS_KEY = STREETS_DIR + "/" + STREETS[0]
 STREETS_MARKER = f'data-streets="{STREETS_DIR}"'
+INFILL_BASE = "https://github.com/xberenguer/mini-world-blood/releases/download/vegas-east-buildings-20261229"
+INFILL_ARCHIVE = (256522, "5d817168cc1c1b806984497215e16700a0d1aafc9df5c00e8ecacc2a01134812")
+INFILL_KEY = INFILL_DIR + "/" + INFILL[0]
+INFILL_MARKER = f'data-infill="{INFILL_DIR}"'
 ARCHIVES = {
     "season.bin": (1281794, "d2cef0c05b73918ed13588d6485277bb59d6038e3fd0f5cdec67b8e623bf9999"),
     "mountain-roads.bin": (1081445, "98a3009eec55c4081423a8923b952abd48d21177c1f1f8a145de6b3df826f5ec"),
@@ -63,6 +68,8 @@ def download(name, target, size):
         base, name = DETAILS_BASE, DETAILS[0]
     elif name == STREETS_KEY:
         base, name = STREETS_BASE, STREETS[0]
+    elif name == INFILL_KEY:
+        base, name = INFILL_BASE, INFILL[0]
     subprocess.run([
         "curl", "-q", "--fail", "--silent", "--show-error", "--location",
         "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5",
@@ -133,6 +140,31 @@ def streets_pins():
     return checked_pins([(STREETS_KEY, *STREETS[1:])], {STREETS_KEY: STREETS_ARCHIVE})
 
 
+def infill_pins():
+    if (INFILL[0] != "mountain-infill.bin" or type(INFILL[1]) is not int or
+            not 43044 < INFILL[1] <= 1048576 or (INFILL[1] - 43044) % 8 or
+            not re.fullmatch("[0-9a-f]{64}", INFILL[2]) or INFILL_DIR != "mountain-infill-" + INFILL[2]):
+        raise ValueError("Check the eastern building edition")
+    return checked_pins([(INFILL_KEY, *INFILL[1:])], {INFILL_KEY: INFILL_ARCHIVE})
+
+
+def check_infill_host():
+    root = Path(__file__).resolve().parents[2]
+    js = regular(root / "web/worker.js").read_text()
+    native = regular(root / "src/valleyinfill.blood").read_text()
+    block = re.search(r"const infillFile\s*=\s*\{([^}]+)\}", js)
+    fields = dict(re.findall(r"\b(bytes|crc32c|sha256):\s*'?([0-9a-fA-Fx]+)'?\s*(?:,|$)", block[1])) if block else {}
+    crc = re.search(r"^const INFILL_CRC:u32=(0x[0-9a-fA-F]+)$", native, re.M)
+    spans = re.search(r"^const INFILL_SPANS:u32=(\d+)$", native, re.M)
+    if (not crc or not spans or not 0 < int(crc[1], 0) <= 0xffffffff or
+            43044 + 8 * int(spans[1]) != INFILL[1] or
+            int(fields.get("bytes", "0"), 0) != INFILL[1] or fields.get("sha256") != INFILL[2] or
+            int(fields.get("crc32c", "0"), 0) != int(crc[1], 0) or
+            "dataset.infill" not in regular(root / "web/view.js").read_text() or
+            "INFILL_CRC" not in regular(root / "web/bridge.blood.in").read_text()):
+        raise ValueError("Check the eastern building viewer, worker pins and bridge")
+
+
 def check_streets_host():
     root = Path(__file__).resolve().parents[2]
     js = regular(root / "web/worker.js").read_text()
@@ -195,7 +227,7 @@ def supplement_page(doc, wire_size):
                      "Regional elevation from USGS 3DEP."))
 
 
-def stage(mode, folder, source=None, *, supplements=False, homes=False, details=False, streets=False):
+def stage(mode, folder, source=None, *, supplements=False, homes=False, details=False, streets=False, infill=False):
     if mode not in ("site", "native") or not folder.is_dir() or folder.is_symlink():
         raise ValueError("Choose an existing non-linked directory")
     checkout = Path(__file__).resolve().parents[2]
@@ -205,6 +237,8 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
         raise ValueError("Expected a directory of verified archives")
     if details and not supplements:
         raise ValueError("Regional details require --supplements")
+    if infill and not (homes and streets and supplements):
+        raise ValueError("Eastern buildings require --homes, --streets and --supplements")
     site = mode == "site"
     snapshot = site_inputs(folder, supplements=supplements) if site else None
     entries = list(SURVEY)
@@ -230,6 +264,22 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
                         f'data-region="{SUPPLEMENT_VERSION}"' not in doc):
                     raise ValueError("Mismatched streets edition on the source page")
         entries.insert(0, (STREETS_KEY, *STREETS[1:]))
+    if infill:
+        pins.update(infill_pins())
+        if site:
+            check_infill_host()
+            if (os.path.lexists(folder / INFILL_DIR) or "data-infill=" in page or
+                    os.path.lexists(folder / (INFILL[0] + ".gz"))):
+                raise ValueError("Expected a fresh eastern building destination")
+        if source is not None:
+            directory = source / INFILL_DIR
+            if directory.is_symlink() or not directory.is_dir():
+                raise ValueError("Expected a regular eastern building archive directory")
+            if os.path.lexists(source / "index.html"):
+                doc = regular(source / "index.html").read_text()
+                if doc.count("data-infill=") != 1 or INFILL_MARKER not in doc:
+                    raise ValueError("Mismatched eastern building edition on the source page")
+        entries.insert(0, (INFILL_KEY, *INFILL[1:]))
     if details:
         pins.update(details_pins())
         if site:
@@ -290,6 +340,11 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
                 page = page.replace("Regional elevation from USGS 3DEP.",
                     "Additional residential streets from © OpenStreetMap contributors, ODbL. "
                     "Private roads are shown for context only.<br>Regional elevation from USGS 3DEP.")
+            if infill:
+                page = page.replace(STREETS_MARKER, STREETS_MARKER + " " + INFILL_MARKER)
+                page = page.replace("view.js?v=20261229a", "view.js?v=20261229b")
+                page = page.replace("Regional elevation from USGS 3DEP.",
+                    "Eastern buildings checked against USDA NAIP 2024.<br>Regional elevation from USGS 3DEP.")
             if homes:
                 page = page.replace("Regional elevation from USGS 3DEP.",
                     "Expanded building footprints and estimated heights from "
@@ -302,6 +357,8 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
             raise ValueError(f"Will not overwrite {name}")
     with tempfile.TemporaryDirectory(dir=folder, prefix=".regional-") as tmp:
         scratch = Path(tmp)
+        if infill:
+            (scratch / INFILL_DIR).mkdir()
         if streets:
             (scratch / STREETS_DIR).mkdir()
         if details:
@@ -339,7 +396,7 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
         directories = {}
         try:
             for name in names:
-                if name in (HOMES_KEY + ".gz", DETAILS_KEY + ".gz", STREETS_KEY + ".gz"):
+                if name in (HOMES_KEY + ".gz", DETAILS_KEY + ".gz", STREETS_KEY + ".gz", INFILL_KEY + ".gz"):
                     # Create only our own new directory. Never follow a pre-existing link.
                     directory = folder / Path(name).parent
                     directory.mkdir()
@@ -394,9 +451,11 @@ if __name__ == "__main__":
                         help="add the independently pinned roadside details to --supplements")
     parser.add_argument("--streets", action="store_true",
                         help="offer regional residential streets on a c site or select them for native use")
+    parser.add_argument("--infill", action="store_true",
+                        help="add the eastern gaps survey to --homes --streets --supplements")
     args = parser.parse_args()
     try:
         stage(args.mode, args.directory, args.source, supplements=args.supplements,
-              homes=args.homes, details=args.details, streets=args.streets)
+              homes=args.homes, details=args.details, streets=args.streets, infill=args.infill)
     except (OSError, EOFError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")

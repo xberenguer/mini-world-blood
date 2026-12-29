@@ -187,8 +187,12 @@ if [[ $mode == site ]]; then
                 stage_args+=(--details)
                 regional_option="${regional_option}-details"
             fi
-        elif grep -Eq 'data-(lots|details|streets)=' "$maps/index.html"; then
-            echo "Homes, streets and road details require a c site" >&2
+            if grep -Fq 'data-infill=' "$maps/index.html"; then
+                stage_args+=(--infill)
+                regional_option="${regional_option}-infill"
+            fi
+        elif grep -Eq 'data-(lots|details|streets|infill)=' "$maps/index.html"; then
+            echo "Homes, streets, road details and infill require a c site" >&2
             exit 3
         fi
         python3 -B "$root/tools/terrain/stage.py" "${stage_args[@]}"
