@@ -83,6 +83,10 @@ February 6, 2024. Two hours later [Villa Parke](VILLAPARKE.md) is
 missing its usual Tuesday market. Compare it with the following week.
 Each view opens at the event time with the weather archive loaded.
 
+Compare [the Stough Canyon trailhead](STOUGH.md) before and during the
+March 2026 heat closure. Look for the red notices across the walking
+route. The readout gives the air temperature at the nearby BUR station.
+
 ## Along the freeways
 
 Select an image to open the same camera and time. Press **Play** to follow the traffic.

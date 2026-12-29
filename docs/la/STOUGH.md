@@ -6,6 +6,13 @@ its end in single file. On March 20, red notices mark the entrance
 and the trail is empty. The paved approach to the Nature Center stays
 clear, with two cars still beside the turnout.
 
+| March 16 · BUR 91 °F | March 20 · BUR 97 °F |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1773698400000,-5710000,17775000,14000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-stough.webp"><img src="../gallery/weather-la-stough.gif" alt="Walkers use the path beside the vehicle gate below Stough Canyon"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1774044000000,-5710000,17775000,14000,wx"><img src="../gallery/weather-la-stough-closed.webp" alt="A red sign closes the pedestrian gap next to the gate during the March heat advisory"></a> |
+
+Select a frame to open that date. The temperatures are station readings at BUR,
+4.9 km from the trail. The closure follows the city notice.
+
 ## Three afternoons at 3 PM Pacific
 
 Use the [regional weather archive](../world/WEATHERARCHIVE.md). These

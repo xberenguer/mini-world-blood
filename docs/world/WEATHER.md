@@ -202,6 +202,17 @@ The reports describe the events. Traffic positions, people, equipment and
 other individual movements are simulated. The [three local sky samples](INCIDENTSKY.md)
 have their own observation times and end points.
 
+## A trail closes in the heat
+
+| March 16 · BUR 91 °F | March 20 · BUR 97 °F |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1773698400000,-5710000,17775000,14000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-stough.webp"><img src="../gallery/weather-la-stough.gif" alt="Walkers use the path beside the vehicle gate below Stough Canyon"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1774044000000,-5710000,17775000,14000,wx"><img src="../gallery/weather-la-stough-closed.webp" alt="A red sign closes the pedestrian gap next to the gate during the March heat advisory"></a> |
+
+The [Stough Canyon trailhead](../la/STOUGH.md) in Burbank at 3 PM PDT.
+The satellite and radar cells look clear on both afternoons. Check the
+gap beside the metal gate and the walkers on the road. The closure
+follows a dated notice from the city.
+
 ## How far away was the thermometer?
 
 LA and Drive show the reporting station beside its air temperature.

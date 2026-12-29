@@ -147,6 +147,19 @@ async function frame(ms,east,north,zoom,reports) {
       assert.equal(await frame(ms,...gate),expected);
       assert.deepEqual(last.weather.slice(10,12),[0,100]);
     }
+    // Same measured sky, different trail order. Rewind must restore
+    // both the walkers and the earlier thermometer at the airport.
+    for (const [ms,air,expected] of [
+      [1773698400000,910,'869113b3e5fe30dd40b63de60a19deb7281cd694897027f3cdab92ee54cb0db9'],
+      [1773698400250,910,'6f4acb5ddd463408f1bd37827b795f1f4562a48220bf33b79ba6bffe40ee6c49'],
+      [1774044000000,970,'49735a968d99bca6e3da24417a0372b81f4547f54d85ca2f57693949f158a920'],
+      [1774044000250,970,'49735a968d99bca6e3da24417a0372b81f4547f54d85ca2f57693949f158a920'],
+      [1773698400000,910,'869113b3e5fe30dd40b63de60a19deb7281cd694897027f3cdab92ee54cb0db9']
+    ]) {
+      assert.equal(await frame(ms,-5710000,17775000,14000),expected);
+      assert.deepEqual(last.weather.slice(10,12),[0,0]);
+      assert.deepEqual(last.temperature,[4,air,4945,420]);
+    }
     const hondo=[17858516,1758471,7000];
     assert.equal(await frame(1707170160000,...hondo),'568e8e1ab7803a72551e9b2d398a064a3255d12ce17adbac491470e9cecd6492');
     assert.deepEqual(last.weather.slice(10,12),[180,100]);
