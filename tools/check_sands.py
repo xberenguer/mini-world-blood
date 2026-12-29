@@ -23,7 +23,7 @@ ARMS = (
 SPANS = {111380640: (570, 183), 155133287: (562, 224), 155133670: (607, 198)}
 
 
-def survey(path):
+def crossing_data(path, ids, *, extra=(), project=xy):
     with path.open('rb') as source:
         if file_digest(source, 'sha256').hexdigest() != SHA:
             raise ValueError('expected the 2026-12-26 Nevada extract')
@@ -32,10 +32,14 @@ def survey(path):
         objects = osmium.FileProcessor(path, kind, thread_pool=osmium.io.ThreadPool(1))
         return objects.with_filter(osmium.filter.IdFilter(list(ids)))
 
-    ids = set(SPANS) | {road for road, *_ in ARMS}
     ways = {w.id: (dict(w.tags), [n.ref for n in w.nodes]) for w in read(osmium.osm.WAY, ids)}
-    refs = {ref for _, names in ways.values() for ref in names}
-    points = {n.id: (dict(n.tags), xy(n)) for n in read(osmium.osm.NODE, refs)}
+    refs = {ref for _, names in ways.values() for ref in names}.union(extra)
+    points = {n.id: (dict(n.tags), project(n)) for n in read(osmium.osm.NODE, refs)}
+    return ways, points
+
+
+def survey(path):
+    ways, points = crossing_data(path, set(SPANS) | {road for road, *_ in ARMS})
     for road, signal, count, turns, (dx, dy) in ARMS:
         tags, line = ways[road]
         light, (x, y) = points[signal]

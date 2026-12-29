@@ -480,3 +480,25 @@ Next, compare mapped pavement colors at the same addresses, verify street
 traffic and crossings, and investigate the remaining rejected outlines.
 Keep the [shared desktop checks](../AGENTS.md#keep-a-managed-desktop-current-across-machines)
 in the handoff after each merge.
+
+### South Strip rides and Flamingo crossings
+
+Look for [six new replays](EVENTS.md#rides-and-crossings). Taxi trains
+crest the Big Apple Coaster, two trams pass near Luxor, and friends wave
+from the bridge at MGM Grand. On Flamingo, follow the brake lights at
+Howard Hughes, two through signals above I-15 and Route 202 passengers
+at the Rio and Valley View stops. The guides distinguish mapped paths,
+timetable data and operating hours from simulated visitors and signals.
+
+Both releases passed 505 ASCII frames, with 1,952 guarded tests on
+macOS and 1,947 on Linux. The 48 fixed views matched macOS, Linux
+and WebAssembly, including 44 city views that also matched without the
+regional download. Two window launches animated through four backing
+sizes. Home matched after the four corners and the Summerlin boundary.
+Verified 24 distinct website files and 31 repository gallery files.
+The Howard Hughes and I-15 crossings matched the pinned Nevada extract.
+Both Route 202 curbs matched the 238 westbound and 242 eastbound RTC
+templates checked against the published schedule.
+
+Next, inspect eastbound lane placement on West Flamingo, prepare the
+street material study and revisit the TI boardwalk on the north Strip.

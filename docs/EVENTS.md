@@ -1,10 +1,10 @@
-# 179 things to look for in Las Vegas
+# 185 things to look for in Las Vegas
 
 **Try the winter rink at [Fontainebleau](#the-strat-fontainebleau-and-the-convention-center) (38), then the summer pool on the same deck (42).** For a surprise that lasts only seconds, catch the photo at the Welcome sign (69) or the Town Square balloon drop (80).
 
 **Click a bold date to replay it in the browser.** The replay links open the city at the indicated camera and Las Vegas time. The clock runs at normal speed. Reload to start again, or use **Now** to return to the present at the same spot. Times and crowds describe a simulation. They do not establish what happened on the street.
 
-[Regional replays](#beyond-the-old-city-limits) · [Tropicana and nearby stops](#tropicana-and-nearby-stops) · [Open the city](https://xberenguer.github.io/mini-world-blood/) · [Chance encounters](#streets-crossings-and-roadside-surprises) · [Winter rink and summer pool](#the-strat-fontainebleau-and-the-convention-center) · [Recent additions](#more-places-to-visit) · [Neon and the growing year](#neon-and-the-growing-year) · [West valley replays](#three-west-valley-replays) · [Replay examples](#replay-an-exact-moment)
+[Rides and crossings](#rides-and-crossings) · [Regional replays](#beyond-the-old-city-limits) · [Tropicana and nearby stops](#tropicana-and-nearby-stops) · [Open the city](https://xberenguer.github.io/mini-world-blood/) · [Chance encounters](#streets-crossings-and-roadside-surprises) · [Winter rink and summer pool](#the-strat-fontainebleau-and-the-convention-center) · [Recent additions](#more-places-to-visit) · [Neon and the growing year](#neon-and-the-growing-year) · [West valley replays](#three-west-valley-replays) · [Replay examples](#replay-an-exact-moment)
 
 | Winter at Fontainebleau | Two cars stop on I-15 |
 | :---: | :---: |
@@ -366,6 +366,21 @@ The positions of people, wildlife and vehicles are estimates.
 | 178 | [Henderson on I‑11](OUTERHOMES.md#past-college-drive) | Watch headlights pass below Horizon Drive toward College Drive as the two carriageways curve. **[Dec 28, 2026 at 17:29:28](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,16640,-1344)** |
 | 179 | [The Horizon Drive exit](OUTERHOMES.md#take-exit-20) | Look for a turn signal on northbound I‑11. Follow the car down the ramp as it slows twice. **[Dec 28, 2026 at 17:29:28](https://xberenguer.github.io/mini-world-blood/#view=1798507768300,16640,-1344)** |
 
+## Rides and crossings
+
+| [MGM Grand, summer morning](LAZYRIVER.md) | [Flamingo over I-15](FLAMINGORAMPS.md) |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1786205298200,1360,1060"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/lazy-river.webp?v=28r1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/lazy-river.gif?v=28r1" alt="Small colored tubes drift around the island. A red shirt moves from the lower bridge up and right to the next crossing." width="360"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798402268054,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/ramp-pair.webp?v=29f1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/ramp-pair.gif?v=29f1" alt="Two westbound queues approach the same stop bar from the upper right, then take turns entering the crossing." width="640"></picture></a> |
+
+| No. | Where | What to watch in Las Vegas time |
+| --- | --- | --- |
+| 180 | [Big Apple Coaster](COASTER.md) | Follow three yellow taxi cars up the lift at New York-New York and down toward Tropicana. **[Aug 08, 2026 at 11:00:56](https://xberenguer.github.io/mini-world-blood/#view=1786212056000,1009,795)** |
+| 181 | [Two trams at Luxor](TRAM.md) | Watch the trains pass above the driveway. Look for a guest in red at the next stop. **[Dec 29, 2026 at 12:08:13](https://xberenguer.github.io/mini-world-blood/#view=1798574893800,1360,1060)** |
+| 182 | [A wave from the bridge](LAZYRIVER.md) | Follow two friends around the MGM Grand lazy river. The bridges hide them for a moment. **[Aug 08, 2026 at 09:08:38](https://xberenguer.github.io/mini-world-blood/#view=1786205318000,1360,1060)** |
+| 183 | [Brake lights at Howard Hughes](HOWARD.md) | Watch the front pair stop behind the new crossing on East Flamingo. **[Dec 27, 2026 at 20:23:40](https://xberenguer.github.io/mini-world-blood/#view=1798431820072,0,0)** |
+| 184 | [Two signals over I-15](FLAMINGORAMPS.md) | Follow the amber lamps on Flamingo. The stream below continues when the cars above stop. **[Dec 27, 2026 at 20:48:44](https://xberenguer.github.io/mini-world-blood/#view=1798433324554,0,0)** |
+| 185 | [Route 202 at Valley View](RIO202.md) | Find the blue and white coach on West Flamingo and watch the riders at the curb. **[Dec 27, 2026 at 21:26:24](https://xberenguer.github.io/mini-world-blood/#view=1798435584000,0,0)** |
+
 ## What actually reaches the screen
 
 - **Shared renderer.** The desktop and [browser bridge](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/web/bridge.blood.in) reach [draw_view](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/living.blood#L284) through [window_observations](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/windowcity.blood) or the Linux [run_city](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/living.blood) loop. Original Strip activity goes through [panel_services](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/living.blood#L38) and [scheduled_foreground](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/guests.blood#L305). Extended scenes use [district_view](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/farview.blood#L77) and [cached_district_layer](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/regional.blood#L40). Neighborhood overlays can skip a mismatched survey. Tiny effects may blend into surrounding printable cells or be hidden by a roof. The final pass is [ASCII](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/asciifinish.blood).
@@ -394,7 +409,7 @@ Each bold date opens a [browser replay](BROWSER.md#replay-a-moment). On a prepar
 ```
 
 <details>
-<summary>Show the 212 city replay times and cameras</summary>
+<summary>Show the 218 city replay times and cameras</summary>
 
 Replace the three numbers in the command with one row below. They give Unix milliseconds, horizontal pan and vertical pan. Each browser link uses the same three values, separated by commas. The table includes selected test moments from [valley activity](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/valleyactivity.blood#L39), [event checks](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/eventcheck.blood#L5) and the linked scene notes.
 
@@ -612,6 +627,12 @@ Replace the three numbers in the command with one row below. They give Unix mill
 | 163 | Turquoise disc from the short tee | `1774728003900 6072 365` |
 | 164 | Flushed | `1798437512000 0 0` |
 | 165 | Crying | `1798437558000 0 0` |
+| 180 | Big Apple Coaster | `1786212056000 1009 795` |
+| 181 | Two trams at Luxor | `1798574893800 1360 1060` |
+| 182 | A wave from the bridge | `1786205318000 1360 1060` |
+| 183 | Brake lights at Howard Hughes | `1798431820072 0 0` |
+| 184 | Two signals over I-15 | `1798433324554 0 0` |
+| 185 | Route 202 at Valley View | `1798435584000 0 0` |
 
 </details>
 

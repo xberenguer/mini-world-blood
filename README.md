@@ -2,7 +2,7 @@
 
 An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas keeps local time, down to the queues at traffic lights and the last fountain show at midnight.
 
-**[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · **[Full map](https://xberenguer.github.io/mini-world-blood/?region=full)** · [179 things to find](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
+**[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · **[Full map](https://xberenguer.github.io/mini-world-blood/?region=full)** · [185 things to find](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
 
 [Valley coverage](docs/VALLEYPLAN.md) · [57 city animations](docs/WATCH.md) · [56 Sphere designs in pictures](docs/SPHERE-SHOWS.md) · [Replays by date](docs/REPLAYS.md) · [City details](docs/DETAILS.md) · [Ideas](docs/IDEAS.md)
 
@@ -27,6 +27,12 @@ The [browser view](docs/BROWSER.md) runs the same Blood scene at Las Vegas time.
 | Rio | High Roller |
 |:---:|:---:|
 | <a href="https://xberenguer.github.io/mini-world-blood/gallery/rio.gif?v=two-expressions-1"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rio.webp?v=two-expressions-1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rio.gif?v=two-expressions-1" alt="Violet and blue light travels up the two curved Rio towers" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/high-roller.gif?v=two-expressions-1"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/high-roller.webp?v=two-expressions-1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/high-roller.gif?v=two-expressions-1" alt="Colored cabin lights rotate around the High Roller observation wheel" width="100%"></picture></a> |
+
+| [Big Apple Coaster](docs/COASTER.md) | [Mandalay Bay tram](docs/TRAM.md) |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1786212056000,1009,795"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/apple-coaster.webp?v=28a1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/apple-coaster.gif?v=28a1" alt="A yellow train drops down the left side of the hotel, runs across the bottom and climbs toward the red rooftop loop." width="360"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798574893800,1360,1060"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/bay-tram.webp?v=28t1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bay-tram.gif?v=28t1" alt="Two blue trains pass diagonally alongside Luxor. The train moving down to the right stops under a silver canopy while a rider crosses the footbridge." width="360"></picture></a> |
+
+[A lap of the MGM Grand lazy river](docs/LAZYRIVER.md) · [Three stops on Flamingo](docs/EVENTS.md#rides-and-crossings)
 
 Watch [a blush turn to tears](docs/WATCH.md#sphere-expressions) on the Sphere. Play [Flushed](https://xberenguer.github.io/mini-world-blood/#view=1798437512000,0,0) and [Crying](https://xberenguer.github.io/mini-world-blood/#view=1798437558000,0,0), then follow the water into [BEPIS](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,0,0). You can also [pick one of 56 simulated shows](docs/SPHERE-SHOWS.md) or [watch the countdown through midnight](https://xberenguer.github.io/mini-world-blood/#view=1798790391000,0,0). The [public ASCII edition](docs/SPHERE.md#bepis) can share a cycle with verified local recordings. See the [Paris tower, hotel and Strip lighting notes](docs/STRIP-LIGHTS.md). Each clip shows a continuous interval. The examples span different times and seasons. The two Rio towers share a lighting sequence, while the High Roller follows its own opening hours.
 
