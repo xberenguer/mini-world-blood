@@ -94,6 +94,11 @@ async function frame(ms,east,north,zoom,reports) {
     await frame(t,...beach,null);
     assert.notEqual(fresh,await frame(t+3500,...beach,'archive'));
     assert.equal(await frame(t,...beach),fresh);
+    const pool=[-13271000,-14659000,7000];
+    assert.equal(await frame(1707162960000,...pool),'2bb62b4a11525a93cdf04a25dcff1b03ca16ab7b530a711381ec0953567e5ff6');
+    assert.equal(await frame(1707767760000,...pool),'7fc72e5337f51f42d1803e8bb81ccbd3859b78656c5a5f8adb1273d9eaf19c88');
+    assert.equal(await frame(1707767764800,...pool),'4cf3ada1020f7f539c860494f67835681455ca9d22e71a4528cf67c66aa44dcf');
+    assert.equal(await frame(1707767760000,...pool),'7fc72e5337f51f42d1803e8bb81ccbd3859b78656c5a5f8adb1273d9eaf19c88');
     const underpass=[245000,-3268000,12500];
     assert.equal(await frame(1707113639000,...underpass),'b641cb5e298def0779264f33d75a73a8dbacedb66ea08ed0aa50816b454e1c26');
     assert.equal(await frame(1707113710000,...underpass),'a90fa2635a11a3e822191ee71e4e5803a8b9f75c39e9bde4a171094c93b5c527');
