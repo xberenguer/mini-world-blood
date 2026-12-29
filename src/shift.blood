@@ -30,8 +30,28 @@ fn clock_next(queue:u64)->i32 {
 // dropped frames and the keyboard repeat preference cannot change distance.
 @derive(Copy)
 struct CityDial {
+    // The host samples wall time once before dispatch. In calendar mode
+    // value and origin are full signed UTC deltas, including whole days.
+    wall:i64=0,calendar:bool=false
     value:i64=0,origin:i64=0,start:i64=0,pulse:i64=0
     contact:u64=0,direction:i64=0,running:bool=false,notify:bool=false,serial:i32=0,home:bool=false
+}
+
+// Complete Pacific years start at 2020 local midnight in web replay.
+// Native view proofs and west traffic stop at 2100-01-01 00:00 UTC.
+const DIAL_FIRST:i64=1577865600000
+const DIAL_LAST:i64=4102444800000
+
+fn dial_wall(mut d:CityDial,real:i64) {
+    d.wall=real
+    // After ticking up to a limit, step back from the displayed instant.
+    if d.calendar && real>=DIAL_FIRST && real<=DIAL_LAST {
+        d.value=std.num.clamp(d.value,DIAL_FIRST-real,DIAL_LAST-real)
+    }
+}
+
+fn dial_live(d:CityDial)->bool {
+    !d.calendar && d.value==0 && !d.running
 }
 
 fn city_moment(real:i64,value:i64)->i64 {
@@ -40,7 +60,41 @@ fn city_moment(real:i64,value:i64)->i64 {
 }
 
 fn selected_time(real:i64,dial:CityDial)->i64 {
+    if dial.calendar {return std.num.clamp(real+dial.value,DIAL_FIRST,DIAL_LAST)}
     city_moment(real,dial.value)
+}
+
+// Resolve the same Las Vegas wall time 14 civil days away. Start with
+// the source offset so a repeated autumn hour stays on the same side.
+// If neither offset is possible, move spring's missing 02:mm to 03:mm.
+// This conversion runs only on a key press, never on a frame tick.
+priv fn dial_fortnight(mut d:CityDial,key:u64) {
+    if d.wall<DIAL_FIRST || d.wall>DIAL_LAST {return}
+    let now=selected_time(d.wall,d)
+    let days=if key==7 {-14i64} else {14}
+    let first=now+days*86400000
+    let source=vegas_date(now).offset
+    let offset=vegas_date(first).offset
+    let target=first
+    if source!=offset {
+        let fixed=first+(source-offset).to_i64()*60000
+        target=if vegas_date(fixed).offset==offset {fixed} else {std.num.max(first,fixed)}
+    }
+    // Refuse partial jumps. A key at the limit still disarms a hold.
+    finish_dial(mut d)
+    if target<DIAL_FIRST || target>DIAL_LAST {return}
+    d.contact=(d.contact+1)%4294967296
+    d.calendar=true
+    d.value=target-d.wall
+    d.notify=true
+}
+
+// A replay can cross midnight in either direction. Only the ordinary
+// one-day preview wraps. Stop a held key at either replay boundary.
+priv fn dial_move(mut d:CityDial,value:i64) {
+    if !d.calendar {d.value=value%86400000;return}
+    d.value=std.num.clamp(value,DIAL_FIRST-d.wall,DIAL_LAST-d.wall)
+    if d.value!=value {finish_dial(mut d)}
 }
 
 fn dial_distance(age:i64)->i64 {
@@ -65,13 +119,15 @@ fn dial_tick(mut d:CityDial,ms:i64) {
     if !d.running {return}
     if ms<d.start || ms-d.pulse>=350 {finish_dial(mut d);return}
     let moved=dial_distance(ms-d.start)
-    d.value=(d.origin+d.direction*moved)%86400000
+    let value=d.origin+d.direction*moved
+    dial_move(mut d,value)
     if moved>=86340000 {finish_dial(mut d)}
 }
 
 fn dial_key(mut d:CityDial,key:u64,ms:i64) {
     // Camera home is independent of the time, phase and held keys.
     if key==6 {d.home=true;return}
+    if key==7 || key==8 {dial_fortnight(mut d,key);return}
     if key==5 {finish_dial(mut d);return}
     if key==4 {
         if d.direction==0 {return}
@@ -86,10 +142,11 @@ fn dial_key(mut d:CityDial,key:u64,ms:i64) {
     if key<1 || key>3 {return}
     d.contact=(d.contact+1)%4294967296
     finish_dial(mut d)
-    if key==3 {d.value=0}
+    if key==3 {d.calendar=false;d.value=0;d.origin=0}
     else {
         d.direction=if key==1 {-1i64} else {1}
-        d.value=(d.value+d.direction*60000)%86400000
+        let value=d.value+d.direction*60000
+        dial_move(mut d,value)
         d.origin=d.value
         d.pulse=ms
     }
@@ -97,11 +154,11 @@ fn dial_key(mut d:CityDial,key:u64,ms:i64) {
 }
 
 // Command-F6 and the top-row alias arrive as the same one-shot
-// shortcut. Use the existing rolling day so minute steps, holds,
-// weather, aircraft and scheduled events all see the same instant.
+// shortcut. Only an already live clock opens the half-day preview.
+// A calendar round trip with zero elapsed offset still exits to live.
 // The absolute command used by other hosts and SIGWINCH stays idempotent.
 fn clock_shortcut(mut d:CityDial,key:u64,ms:i64) {
-    let opposite=key==3 && d.value==0 && d.direction==0 && !d.running
+    let opposite=key==3 && dial_live(d) && d.direction==0
     dial_key(mut d,key,ms)
     if opposite {d.value= -43200000}
 }
@@ -111,7 +168,7 @@ fn clock_shortcut(mut d:CityDial,key:u64,ms:i64) {
 // old input on startup. A stale previous session never changes the time.
 fn dial_packet(mut d:CityDial,raw:[u8],ms:i64,initial:bool) {
     if raw.len()<2 || raw.len()>33 {return}
-    for i in 1u64..raw.len() {if raw[i]<1 || raw[i]>6 {return}}
+    for i in 1u64..raw.len() {if raw[i]<1 || raw[i]>8 {return}}
     let serial=raw[0].to_i32()
     let n=((serial+256-d.serial)%256).to_u64()
     d.serial=serial
@@ -260,6 +317,7 @@ fn clock_requests(queue:u64,mut d:CityDial,ms:i64,dir:i32,mut last:u64) needs {E
 fn motion_time(real:i64,dial:CityDial,monotonic:i64)->i64 {
     if !dial.running {return selected_time(real,dial)}
     let age=std.num.clamp(monotonic-dial.start,0i64,18000i64)
-    let start=city_moment(real-age,dial.origin)
-    start+dial.direction*(age*3+dial_distance(age)/450)
+    let travel=dial.direction*(age*3+dial_distance(age)/450)
+    if dial.calendar {return std.num.clamp(real-age+dial.origin+travel,DIAL_FIRST,DIAL_LAST)}
+    city_moment(real-age,dial.origin)+travel
 }

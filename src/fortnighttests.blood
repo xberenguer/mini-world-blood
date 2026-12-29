@@ -1,0 +1,130 @@
+namespace projector
+
+test "Fortnight preserves Pacific time through spring, autumn, leap day and New Year" {
+    // Mar 2-16 at 17:56:23.456, Oct 31-Nov 14 at 17:40, Feb 15-29,
+    // Feb 29-Mar 14 and Dec 31-Jan 14. Both directions keep all digits.
+    for pair in [(1804038983456i64,1805244983456i64),(1825029600000,1826242800000),
+            (1834261440000,1835471040000),(1835471040000,1836677040000),
+            (1798790340000,1799999940000)] {
+        let d=CityDial{}
+        dial_wall(mut d,pair.0)
+        dial_key(mut d,8,100)
+        assert d.calendar && !dial_live(d) && d.direction==0 && !d.running
+        assert selected_time(pair.0,d)==pair.1 && motion_time(pair.0+1417,d,1517)==pair.1+1417
+        dial_wall(mut d,pair.0+1417)
+        dial_key(mut d,7,1517)
+        assert selected_time(pair.0+1417,d)==pair.0+1417 && !dial_live(d)
+        clock_shortcut(mut d,3,1518)
+        assert dial_live(d) && !d.calendar && d.contact==3 && d.notify
+    }
+}
+
+test "Fortnight resolves skipped and repeated Pacific hours from either side" {
+    // Mar 14 2027 02:31 does not exist. Nov 7 01:30 occurs twice.
+    for row in [(1803810660123i64,8u64,1805020260123i64),(1806226260123,7,1805020260123),
+            (1824366600123,8,1825576200123),(1826789400123,7,1825579800123)] {
+        let d=CityDial{}
+        dial_wall(mut d,row.0)
+        dial_key(mut d,row.1,0)
+        assert selected_time(row.0,d)==row.2
+    }
+}
+
+test "Fortnight reaches the Dec 29 Ethel M snow start once and leaves it behind" {
+    // docs/GARDEN.md. Start Dec 15 at 17:29:59.999 and let the dial tick.
+    let real=1797384599999i64
+    let d=CityDial{}
+    dial_wall(mut d,real)
+    dial_packet(mut d,[254u8,7,8],0,true)
+    assert dial_live(d) && !d.notify
+    dial_packet(mut d,[255u8,8],1,false)
+    dial_packet(mut d,[255u8,8],2,false)
+    let at=selected_time(real,d)
+    assert at==1798594199999 && d.contact==1 && !dial_live(d)
+    assert garden_show(vegas_date(at),Conditions{}).snow==0
+    assert garden_show(vegas_date(selected_time(real+1,d)),Conditions{}).snow>0
+    dial_wall(mut d,real+1)
+    dial_packet(mut d,[0u8,8,8],3,false)
+    assert selected_time(real+1,d)==1799803800000 && d.contact==2
+    assert !garden_show(vegas_date(selected_time(real+1,d)),Conditions{}).lights
+    dial_packet(mut d,[2u8,7,7],4,false)
+    assert d.value==0 && !dial_live(d)
+    dial_packet(mut d,[3u8,3],5,false)
+    assert dial_live(d) && d.value==0 && selected_time(real+1,d)==real+1
+}
+
+test "Fortnight minute taps cross midnight and holds animate on the selected date" {
+    let real=1797580740000i64
+    let d=CityDial{}
+    dial_wall(mut d,real)
+    dial_key(mut d,8,0)
+    dial_key(mut d,2,0)
+    assert selected_time(real,d)==1798790400000
+    for key in [1u64,2] {
+        let held=d
+        let sign=if key==1 {-1i64} else {1}
+        dial_key(mut held,key,0)
+        let start=1798790400000i64+sign*60000
+        dial_wall(mut held,real+250)
+        dial_key(mut held,4,250)
+        assert motion_time(real+250,held,250)==start+250
+        dial_wall(mut held,real+500)
+        dial_tick(mut held,500)
+        let at=selected_time(real+500,held)
+        assert held.running && at==start+500+sign*dial_distance(250)
+        assert motion_time(real+500,held,500)==start+250+sign*(750+dial_distance(250)/450)
+        let released=held
+        dial_key(mut released,5,500)
+        assert !released.running && motion_time(real+517,released,517)==at+17
+        let prior=held.contact
+        dial_key(mut held,7,500)
+        dial_key(mut held,4,501)
+        assert !held.running && held.direction==0 && held.contact==prior+1
+        assert selected_time(real+500,held)==at-1209600000
+        assert motion_time(real+501,held,501)==at-1209600000+1
+        clock_shortcut(mut held,3,501)
+        assert dial_live(held) && motion_time(real+501,held,501)==real+501
+    }
+}
+
+test "Fortnight starts at the displayed rolling minute and respects packet recovery" {
+    let real=1797384600000i64
+    let d=CityDial{}
+    dial_key(mut d,8,0)
+    assert dial_live(d) && !d.notify
+    dial_wall(mut d,real)
+    dial_packet(mut d,[2u8,2,8],1,false)
+    assert selected_time(real,d)==real-86340000+1209600000
+    dial_packet(mut d,[4u8,7,9],2,false)
+    assert d.serial==2 && d.contact==2
+    dial_packet(mut d,[51u8,6,7,3,8],3,false)
+    assert d.home && d.serial==51 && selected_time(real,d)==1798594200000
+    dial_packet(mut d,[91u8,7,7,7],4,false)
+    assert selected_time(real,d)==1798594200000
+}
+
+test "Fortnight refuses partial jumps and keeps replay inside native time limits" {
+    for edge in [1577865600000i64,4102444800000] {
+        let low=edge==1577865600000
+        let key=if low {7u64} else {8}
+        let sign=if low {-1i64} else {1}
+        let d=CityDial{}
+        let real=edge-sign*1209600000
+        dial_wall(mut d,real)
+        dial_key(mut d,key,0)
+        assert selected_time(real,d)==edge && !dial_live(d)
+        d.notify=false
+        dial_key(mut d,key,1)
+        assert !d.notify && d.contact==1 && selected_time(real,d)==edge
+        let outward=if low {1u64} else {2}
+        dial_key(mut d,outward,2)
+        assert selected_time(real,d)==edge && d.direction==0
+        assert selected_time(real+sign,d)==edge && motion_time(real+sign,d,3)==edge
+        dial_wall(mut d,real+sign*61000)
+        let inward=if low {2u64} else {1}
+        dial_key(mut d,inward,3)
+        assert selected_time(real+sign*61000,d)==edge-sign*60000
+        dial_key(mut d,3,4)
+        assert dial_live(d) && selected_time(real,d)==real
+    }
+}
