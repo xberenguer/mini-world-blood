@@ -7,7 +7,8 @@ extern service Browser {
     fn next(mut events:[i32])->i32="vegas_web_next"
     fn data(layer:i32,mut bytes:[u8])->i32="vegas_web_data"
     fn plates(mut strip:[u32],mut margins:[u32])->i32="vegas_web_plates"
-    fn picture(colors:[u32],now:i64,x:i32,y:i32,shift:i64,place:i32,layer:i32,art:i32,leds:i32,trips:i32,walls:i32,request:i32,observed:i64,view:i32)="vegas_web_present"
+    fn picture(colors:[u32],now:i64,x:i32,y:i32,shift:i64,place:i32,layer:i32,art:i32,leds:i32,trips:i32,walls:i32,request:i32,observed:i64,
+        view:i32,history:i32,site:i32,lat:i32,lon:i32)="vegas_web_present"
 }
 
 fn web_south()->South needs {Browser} {
@@ -414,7 +415,7 @@ fn web_contact(x:i32,y:i32,stamp:u32)->u64 {
 
 // Ordinary previews keep their rolling day. A link can start years away
 // and the selected date stays with the clock until an explicit Now.
-struct WebClock {shift:i64=0,replay:bool=false}
+struct WebClock {shift:i64=0,replay:bool=false,historic:bool=false}
 
 fn web_select(mut city:WindowCity,mut input:MacInput,mut clock:WebClock,shift:i64,ms:i64) {
     mac_release(mut input)
@@ -447,6 +448,7 @@ fn web_view(mut city:WindowCity,mut nav:MacNavigation,mut input:MacInput,mut clo
     web_select(mut city,mut input,mut clock,at-real,ms)
     city.cache.south.sphere_visit=sphere_link(at,x,y)
     clock.replay=true
+    clock.historic=events.len()>272 && events[272]==1
     0
 }
 
@@ -509,7 +511,7 @@ fn web_clock(dial:CityDial,keys:[u64],mut clock:WebClock,ms:i64)->i64 {
     let offset=clock.shift
     for k in keys {
         dial_key(mut sample,k,ms)
-        if k==1 {offset-=60000} else if k==2 {offset+=60000} else if k==3 {offset=0;clock.replay=false}
+        if k==1 {offset-=60000} else if k==2 {offset+=60000} else if k==3 {offset=0;clock.replay=false;clock.historic=false}
     }
     let previous=sample.value
     let direction=sample.direction
@@ -528,6 +530,36 @@ fn web_rgba(mut dst:[u32],pixels:[u32]) {
     for i in 0u64..pixels.len() {
         dst[i]=web_swap(pixels[i])
     }
+}
+
+// Data parts 60 and 61 are shared by the two city pages. Stage both
+// records before applying either. They never touch the live NWS cache.
+fn web_archive(mut archive:VegasArchive)->bool needs {Browser} {
+    let bytes=Vec.filled(412707,0u8)
+    if Browser.data(60,mut bytes)!=1 {return false}
+    let book=region_book()
+    if !region_load(mut book,bytes) {return false}
+    let grid=Vec.filled(17697096,0u8)
+    if Browser.data(61,mut grid)!=1 || !region_scans_valid(grid) {return false}
+    archive.book=move book
+    archive.scans=move grid
+    true
+}
+
+// web_clock splits a multi-day offset from the rolling native dial.
+// Use the settled scene instant to query the book, and the actual
+// machine clock only as a guard against future records.
+fn web_observed(archive:VegasArchive,pan:Pan,dial:CityDial,real:i64,ms:i64)->VegasSky {
+    if dial.running || ms>real {return VegasSky{}}
+    vegas_select(archive.book,archive.scans,pan,ms,ms,CityDial{},true,Conditions{})
+}
+
+fn web_history_code(s:VegasSkySource,requested:bool,state:i32)->i32 {
+    if !requested {return 0}
+    if state!=1 {return -1}
+    if s.at<=0 {return -2}
+    // 1 for a station, 2 for radar, 4 for the satellite cloud retrieval.
+    (if s.site<REGION_SITES {1i32} else {0})+(if s.radar {2} else {0})+(if s.clouds {4} else {0})
 }
 
 // Part 10 carries an individual response, never a map or a local file.
@@ -576,7 +608,10 @@ pub fn browser()->i32 needs {Browser} {
     // follow the queue. Older workers retain the built-in west film and east glass.
     // Words 266–267 are zero for older workers and for a fresh visit.
     // A worker without replay links also leaves 268–271 zero.
-    let events=[0i32;272]
+    // Only an explicit dated weather link sets word 272.
+    let events=[0i32;273]
+    let archive=VegasArchive{}
+    let history_state=0i32
     let weather=NwsBrowser{}
     let blank=[0u64;1]
     let nav=MacNavigation{}
@@ -790,15 +825,25 @@ pub fn browser()->i32 needs {Browser} {
         // remains a preview even if its instant happens to match the host.
         let gate=if clock.replay && clock.shift==0 {1i64} else {clock.shift}
         let sample=web_weather(mut weather,events,real,gate,city.dial)
+        let wanted=clock.replay && clock.historic
+        if wanted && history_state==0 && events[272]==1 {
+            history_state=if web_archive(mut archive) {1i32} else { -1}
+        }
+        let selected=if wanted {web_observed(archive,city.pan,city.dial,real,city.now)}
+            else {VegasSky{sky:sample.sky}}
+        let source=selected.source
+        let history=web_history_code(source,wanted,history_state)
+        let point=vegas_weather_point(city.pan)
+        let (lat,lon)=region_earth_link(std.f64.round(point.x).to_i32(),std.f64.round(point.y).to_i32())
         // ridge_scene owns the clamped solar crop for a mixed frame.
         if art!=1 && (!city.pan.mountains || valley_city_inside(valley_tiles(city.pan.x,city.pan.y,false))) {
-            web_sunlight_at(mut city,day,night,md,mn,sample.sky)
+            web_sunlight_at(mut city,day,night,md,mn,selected.sky)
         }
-        window_observations(mut city,day,night,md,mn,rtc,wall,sample.sky,Observations{})
+        window_selected(mut city,day,night,md,mn,rtc,wall,selected,Observations{})
         web_rgba(mut canvas,city.pixels)
         Browser.picture(canvas,city.now,city.pan.x,city.pan.y,clock.shift,nav.choice.to_i32(),layer,art,leds,
-            (rtc.times.len()/12).to_i32(),walls,sample.request,sample.observed,
-            if waiting>0 {waiting} else if clock.replay {1} else {0})
+            (rtc.times.len()/12).to_i32(),walls,sample.request,if wanted {source.at} else {sample.observed},
+            if waiting>0 {waiting} else if clock.replay {1} else {0},history,source.site.to_i32(),lat,lon)
     }
     0
 }

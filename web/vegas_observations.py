@@ -1,0 +1,64 @@
+"""Link Vegas to the two shared observation streams already checked in LA."""
+from gzip import GzipFile
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+import re
+import sys
+from tempfile import NamedTemporaryFile
+
+from observations import FIELD, REPORTS
+
+
+def find_layer(folder, page, pin):
+    _, size, digest = pin
+    pattern = (rf'data-size="{size}" data-archive="([0-9a-f]{{64}})" '
+               rf'data-codec="raw" data-digest="{digest}"')
+    hits = re.findall(pattern, page)
+    if len(hits) != 1:
+        raise ValueError("Expected one shared LA observation layer")
+    key = hits[0]
+    src = folder / (key + ".gz")
+    if src.is_symlink() or not src.is_file() or src.stat().st_size > size+65536:
+        raise ValueError("Invalid weather layer")
+    wire = src.read_bytes()
+    if sha256(wire).hexdigest() != key:
+        raise ValueError("Unexpected gzip digest")
+    with GzipFile(fileobj=BytesIO(wire)) as stream:
+        raw = stream.read(size+1)
+    if len(raw) != size or sha256(raw).hexdigest() != digest:
+        raise ValueError("Unexpected observation data")
+    return key
+
+
+def stage(site):
+    root = Path(__file__).resolve().parents[1]
+    la = site / "la"
+    source = la / "index.html"
+    target = site / "index.html"
+    if (site.resolve().is_relative_to(root) or site.is_symlink() or la.is_symlink()
+            or any(p.is_symlink() or not p.is_file() or p.stat().st_size > 4*1024*1024
+                   for p in (source, target))):
+        raise ValueError("Use a fresh external site with the two hosted pages")
+    city = target.read_text(encoding="utf-8")
+    sky = source.read_text(encoding="utf-8")
+    tag = '<html lang="en"'
+    if city.count(tag) != 1 or 'data-observations=' in city or city.count('id="weather-views"') != 1:
+        raise ValueError("The Vegas weather menu is missing or already linked")
+    pair = ":".join(find_layer(la, sky, pin) for pin in (REPORTS, FIELD))
+    new = city.replace(tag, f'{tag} data-observations="{pair}"')
+    with NamedTemporaryFile("w", encoding="utf-8", dir=site, delete=False) as temp:
+        temp.write(new)
+    staged = Path(temp.name)
+    try:
+        staged.chmod(0o644)
+        staged.replace(target)
+    finally:
+        staged.unlink(missing_ok=True)
+    print("Vegas shares both verified LA observation layers")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        raise SystemExit("Usage: vegas_observations.py SITE")
+    stage(Path(sys.argv[1]))

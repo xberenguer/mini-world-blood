@@ -18,6 +18,56 @@ let transferring = 0, sliced = false, prepared = false;
 const northCast = ['northcast', 360036, 12];
 let wantsCast = false;
 let nextDraw = Infinity, replay;
+// A weather bookmark asks only for the two already published LA files.
+// The page can specify their gzip digests, never arbitrary paths. Check
+// decoded hashes even on hosts that transparently decompress the files.
+let historyFiles, historyJob, historyInstalled = false;
+const historicLayers = [
+  [60, 412707, 'f9708114739093268f19cda069b59f3392c41404cff426a701c8296f566afd07'],
+  [61, 17697096, 'f398e515ab28abfd69a7c2826586ceeaebfa89537c062d9377b0b3f472d79a0e']
+];
+function cancelHistory() {
+  if (!historyJob) return;
+  historyJob.abort();
+  historyJob = undefined;
+  postMessage({ type: 'observations', loading: false });
+}
+async function beginView(view) {
+  cancelHistory();
+  if (view?.[3] !== 1 || historyInstalled || maps.has(61)) {
+    replay = view;
+    return;
+  }
+  if (!historyFiles) {
+    replay = view.slice(0, 3);
+    postMessage({ type: 'observations', missing: true });
+    return;
+  }
+  // Request both grids before applying the linked clock. Manual input
+  // while they are loading cancels the jump, including on slow links.
+  replay = undefined;
+  const job = historyJob = new AbortController();
+  const timeout = setTimeout(() => job.abort(), 30000);
+  postMessage({ type: 'observations', loading: true });
+  try {
+    const parts = await Promise.all(historicLayers.map(([, size, digest], i) =>
+      editionBytes('la/' + historyFiles[i] + '.gz', size, digest, job.signal)));
+    if (historyJob !== job) return;
+    if (job.signal.aborted) throw new Error('Weather archive timed out');
+    for (const [i, [part]] of historicLayers.entries()) maps.set(part, parts[i]);
+    replay = view;
+    postMessage({ type: 'observations', loading: false });
+  } catch {
+    if (historyJob !== job) return;
+    job.abort();
+    replay = view.slice(0, 3);
+    postMessage({ type: 'observations', missing: true });
+  } finally {
+    clearTimeout(timeout);
+    if (historyJob === job) historyJob = undefined;
+  }
+}
+
 let bepisFetch;
 
 // Level 6 is opt-in. Blood owns validation, staging and the final atlas.
@@ -957,13 +1007,14 @@ const env = {
     if (length >= 272 && replay) {
       const [at, x, y] = replay;
       words.set([Math.floor(at / 86400000), at % 86400000, x, y], 268);
+      if (length >= 273 && replay[3] === 1) words[272] = 1;
     }
     incoming = 0;
     artworkChanged = false;
     for (let i = 0; i < words[3]; i++) words.set(events.shift(), 8 + 4 * i);
     return 1;
   },
-  vegas_web_present(pointer, length, now, x, y, shift, place, layer, art, leds, trips, walls = 0, request, observed, viewState = 0) {
+  vegas_web_present(pointer, length, now, x, y, shift, place, layer, art, leds, trips, walls = 0, request, observed, viewState = 0, history = 0, site, lat, lon) {
     if (length !== 2560 * 1664) throw new Error('Unexpected frame size.');
     // A WebAssembly allocation can replace its memory buffer between frames.
     const view = new Uint8ClampedArray(wasm.memory.buffer, pointer, length * 4);
@@ -971,6 +1022,10 @@ const env = {
     frame.maxLayer = supportsRegion ? 6 : layers.length - 1;
     if (viewState <= 1) replay = undefined;
     frame.view = viewState;
+    if (history > 0 || history === -2) historyInstalled = true;
+    if (history === -1) { historyInstalled = false; maps.delete(60); maps.delete(61); }
+    if (history) { frame.history = history; frame.station = site; }
+    if (lat !== undefined) { frame.lat = lat; frame.lon = lon; }
     if (request < 0) cancelWeather();
     if (request > 0) readWeather(request);
     if (observed !== undefined) frame.observed = Number(observed);
@@ -992,6 +1047,7 @@ function suspend() {
 }
 
 function stop(error) {
+  cancelHistory();
   cancelWeather();
   bepisFetch?.abort();
   maps.delete(14);
@@ -1197,7 +1253,10 @@ self.onmessage = ({ data }) => {
       offeredPavement = data.cityPavement;
       offeredGround = data.cityGround;
       buildRevision = data.build;
-      replay = data.view;
+      if (typeof data.observations === 'string' && /^[0-9a-f]{64}:[0-9a-f]{64}$/.test(data.observations)) {
+        historyFiles = data.observations.split(':');
+      }
+      beginView(data.view);
       hidden = data.hidden;
       start(data.canvas, data.edition, data.illustrated).catch(stop);
       break;
@@ -1214,15 +1273,16 @@ self.onmessage = ({ data }) => {
       weatherOptIn = data.enabled === true ? ++weatherGeneration : 0;
       break;
     case 'view':
-      replay = data.view;
+      beginView(data.view);
       // The active download can finish and stay useful. Do not start
       // further sheets for a canceled jump or restore its camera.
-      if (!replay) {
+      if (!data.view) {
         requested = Math.max(level, 1);
         cancelRegion();
       }
       break;
     case 'input':
+      cancelHistory();
       replay = undefined;
       // A drag provides its full displacement, so only its latest sample is needed.
       if (data.event[0] === 2 && events.at(-1)?.[0] === 2) events.pop();

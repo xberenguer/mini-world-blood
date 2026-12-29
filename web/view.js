@@ -59,6 +59,7 @@ let maxLayer = 4;
 const edition = document.documentElement.dataset.edition;
 const illustrated = new URL(location.href).searchParams.get('map') !== 'survey';
 const lotEdition = region && regionVersion === '20261228c' ? document.documentElement.dataset.lots : undefined;
+const observations = document.documentElement.dataset.observations;
 const detailTag = region && regionVersion === '20261228c' ? document.documentElement.dataset.details : undefined;
 const detailEdition = /^mountain-details-[0-9a-f]{64}$/.test(detailTag) ? detailTag : undefined;
 const streetTag = region && regionVersion === '20261228c' ? document.documentElement.dataset.streets : undefined;
@@ -83,6 +84,37 @@ const worker = new Worker(new URL(workerScript, import.meta.url));
 const tell = data => worker.postMessage(data);
 const weather = byId('weather'), weatherTip = byId('weather-tip');
 const weatherOff = weatherTip.textContent;
+const archiveNote = byId('history-note');
+const weatherViews = byId('weather-views');
+if (weatherViews && observations) weatherViews.disabled = weatherViews.hidden = false;
+let worldPoint, loadingArchive = false;
+const stormViews = {
+  rain:'#view=1707170160000,384,302,wx',
+  clear:'#view=1707774960000,384,302,wx',
+  wind:'#view=1641009613500,384,302,wx'
+};
+function describeHistory(data) {
+  if (!archiveNote || loadingArchive) return;
+  const flags = data.history || 0;
+  if (city.dataset.weather===String(flags) && city.dataset.station===String(data.station)) return;
+  city.dataset.weather = String(flags);
+  city.dataset.station = String(data.station);
+  if (flags < 1) {
+    archiveNote.hidden = !flags;
+    if (flags) archiveNote.textContent = flags === -1 ? 'Replay data unavailable. Showing simulated weather.' :
+      'No observations for this time and place. Showing simulated weather.';
+    return;
+  }
+  const station = ['HND','LAS','VGT','LSV','BVU'][data.station-27];
+  const sources = [];
+  if (flags & 1) sources.push(station ? 'near K'+station : 'station reports');
+  if (flags & 2) sources.push('NOAA radar');
+  if (flags & 4) sources.push('GOES-West clouds');
+  const note = 'Weather replay · '+sources.join(' · ');
+  if (archiveNote.textContent!==note) archiveNote.textContent=note;
+  archiveNote.hidden=false;
+  clock.title=note;
+}
 let lastReport = 0;
 weather.checked = false;
 weather.onchange = () => {
@@ -120,8 +152,12 @@ function send(code, a, b = 0, time = performance.now()) {
 function linkedView() {
   const pattern = region ? /^#view=(\d{13}),([+-]?\d{1,5}),([+-]?\d{1,5})$/
     : /^#view=(\d{13}),(-1\d{4}|-?\d{1,4}),(-?\d{1,4})$/;
-  const match = pattern.exec(location.hash);
-  return match?.slice(1).map(Number);
+  const archive = location.hash.endsWith(',wx');
+  const match = pattern.exec(archive ? location.hash.slice(0,-3) : location.hash);
+  if (!match) return;
+  const view = match.slice(1).map(Number);
+  if (archive) view.push(1);
+  return view;
 }
 
 let entry = linkedView(), edgeLoad = false;
@@ -259,7 +295,10 @@ function present(data) {
     if (waiting) loadDestination(waiting);
     else if (!deferred) loading.hidden = true;
   }
-  if (weather.checked && data.observed && lastReport !== data.observed) {
+  if (data.history && weather.checked) {
+    lastReport = 0;
+    if (weatherTip.textContent!==weatherOff) weatherTip.textContent=weatherOff;
+  } else if (weather.checked && data.observed && lastReport !== data.observed) {
     lastReport = data.observed;
     weatherTip.textContent = lastReport > 0
       ? 'NWS · KLAS observed ' + reportTime.format(lastReport) + '.'
@@ -296,9 +335,12 @@ function present(data) {
       loadDestination(5);
     }
   }
+  worldPoint = data;
+  describeHistory(data);
   const minute = Math.floor(data.now / 60000);
   const preview = data.shift !== 0 || data.view === 1;
-  const mode = preview ? 'Preview' : 'Live';
+  const mode = data.history>0 ? 'Replay' : preview ? 'Preview' : 'Live';
+  if (!data.history && clock.title !== 'Las Vegas local time') clock.title = 'Las Vegas local time';
   if (minute !== lastMinute || status.textContent !== mode) {
     clock.dateTime = new Date(data.now).toISOString();
     clock.textContent = (preview ? previewDate : format).format(data.now);
@@ -306,7 +348,7 @@ function present(data) {
     lastMinute = minute;
   }
   if (status.textContent !== mode) {
-    status.dataset.state = mode.toLowerCase();
+    status.dataset.state = preview ? 'preview' : 'live';
     status.textContent = mode;
     byId('live').hidden = !preview;
   }
@@ -350,6 +392,13 @@ function present(data) {
 }
 
 worker.onmessage = ({ data }) => {
+  if (data.type === 'observations') {
+    loadingArchive = !!data.loading;
+    if (loadingArchive) notice('Loading weather replay…');
+    else if (data.missing) notice('Weather data unavailable. Showing the scene without observations.');
+    else if (error.textContent === 'Loading weather replay…') error.hidden = true;
+    return;
+  }
   if (data.type === 'bepis') byId('bepis-guide').hidden = false;
   if (data.type === 'frame') present(data);
   if (data.type === 'progress' && data.layer === 6) {
@@ -391,7 +440,7 @@ worker.postMessage({ type: 'start', canvas, edition, illustrated, region: region
   relief: region && regionVersion === '20261228c' ? document.documentElement.dataset.relief : undefined,
   roofs: colorEdition, cityHomes: cityEdition, cityPavement: pavementEdition, cityGround: groundEdition, build: revision,
   supplements: region && regionVersion === '20261228c' ? regionVersion : undefined,
-  hidden: document.hidden, view: entry }, canvas ? [canvas] : []);
+  hidden: document.hidden, observations, view: entry }, canvas ? [canvas] : []);
 
 function cancelPointer() {
   if (!pointer) return;
@@ -511,17 +560,37 @@ byId('home').onclick = () => navigate(10);
 // Only an explicit selection leaves the city. At the south end of
 // the valley, offer the same stretch of pavement across the old limit.
 function driveLink() {
-  const ms = Date.parse(clock.dateTime);
+  const ms = worldPoint?.now ?? Date.parse(clock.dateTime);
   const atJean = Math.abs(Number(city.dataset.x) - 12425) < 1080 && Number(city.dataset.y) >= 18500;
   const start = atJean ? 42240000 : 0;
-  return ms >= 1577865600000 && ms < 4102387200000 ? './drive/#drive=' + [ms, start, 7000].join(',') : './drive/';
+  return ms >= 1577865600000 && ms < 4102387200000 ? './drive/#drive=' + [ms, start, 7000].join(',') + archiveSuffix() : './drive/';
+}
+const archiveSuffix = () => worldPoint?.history>0 ? ',wx' : '';
+function globeLink() {
+  const f = worldPoint;
+  if (!Number.isInteger(f?.lat) || !Number.isInteger(f?.lon)) return './earth/';
+  return './earth/#view='+[f.now,f.lat,f.lon,450000,1].join(',');
+}
+const laLink = () => worldPoint ? './la/#view='+worldPoint.now+',0,0,3300'+archiveSuffix() : './la/';
+for (const [key,link] of [['earth',globeLink],['la',laLink]]) {
+  const anchor = byId(key);
+  if (anchor) anchor.onclick = () => { anchor.href = link(); };
 }
 const tripLink = byId('drive');
 if (tripLink) tripLink.onclick = () => { tripLink.href = driveLink(); };
 place.onchange = () => {
-  if (place.value === 'drive') {
+  if (observations && Object.hasOwn(stormViews,place.value)) {
+    const hash = stormViews[place.value];
     place.value = '';
-    location.assign(driveLink());
+    if (location.hash === hash) openReplay();
+    else location.hash = hash;
+    city.focus({ preventScroll: true });
+    return;
+  }
+  if (['drive','earth','la'].includes(place.value)) {
+    const link = place.value === 'drive' ? driveLink() : place.value === 'la' ? laLink() : globeLink();
+    place.value = '';
+    location.assign(link);
     return;
   }
   const chosen = destinations.find(row => row[0] === Number(place.value));
