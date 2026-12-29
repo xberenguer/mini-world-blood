@@ -1,5 +1,9 @@
 # Ground cover in Los Angeles
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1574000,2160000,4000"><img src="../gallery/la-lake.webp" alt="Echo Park Lake and the neighborhoods surrounding it" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 The two [building districts](BUILDINGS.md) share one 2 m grid. Every one of the 6,906,250 cells holds a material category. Together they cover 27.625 km². The release carries no imagery, source colors, personal details, addresses or point cloud. Its renderer uses a separate illustrative palette for daylight, twilight and night. Roads, shadows, buildings and activities can draw over it.
 
 ## Data and permission

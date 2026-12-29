@@ -18,6 +18,16 @@ Choose **Full map** in the viewer, then **Load map** to add the outer neighborho
 
 The [browser view](docs/BROWSER.md) runs the same Blood scene at Las Vegas time. The illustrated edition uses [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira, map data © Google, and [RTC Southern Nevada](https://www.rtcsnv.com/ways-to-travel/transit-services/for-developers/) bus schedules. [Explore the street survey](https://xberenguer.github.io/mini-world-blood/?map=survey) to see the underlying terrain. Traffic is simulated. Live desktop reports can change the vehicles and weather you see. This is an independent project.
 
+## Across Los Angeles
+
+[Explore the 128 × 96 km map](docs/la/BASIN.md) from the San Gabriels to the coast. At street level, [Holiday Ice](docs/la/PEACOCKPLACE.md) opens for the winter and [the Coliseum](docs/la/COLISEUM.md) fills on game days. Select a picture to open that view, then press **Play**.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1288000,-8814000,19"><img src="docs/gallery/la-basin.webp" alt="The whole survey from the Santa Monica coast to the San Gabriel Mountains" width="100%"></a>
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798428735000,-2136000,-1032000,20000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/la-holiday.webp"><img src="docs/gallery/la-holiday.gif" alt="Skaters circling the holiday tree at L.A. Live" width="100%"></picture></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](docs/la/SOURCES.md)
+
 ## On the Strip
 
 [Play the fountains](https://xberenguer.github.io/mini-world-blood/#view=1798437795200,0,0) · [Find the Rio](https://xberenguer.github.io/mini-world-blood/#view=1798437930000,0,0) · [Ride the High Roller](https://xberenguer.github.io/mini-world-blood/#view=1798437724000,0,0) · [Catch the fireworks](https://xberenguer.github.io/mini-world-blood/#view=1798790456600,-1540,-3212)

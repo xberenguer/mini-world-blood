@@ -1,5 +1,9 @@
 # Greater Los Angeles
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1288000,-8814000,19"><img src="../gallery/la-basin.webp" alt="The whole survey from the Santa Monica coast to the San Gabriel Mountains" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 [Full region in daylight](https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1288000,-8814000,19) · [Same view after dark](https://xberenguer.github.io/mini-world-blood/la/#view=1798430436217,-1288000,-8814000,19) · [LAX](https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-15417000,-12240000,435) · [Mount Wilson](https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,17356000,18795000,147)
 
 The basin camera looks across the first 64 × 48 km window. Full region
@@ -22,6 +26,18 @@ roads, rows of homes and industrial roofs. A neighborhood visible
 from afar can still lack individual buildings, traffic or signs. At the
 coast, water color is an estimate based on distance to shore. There is
 no live description of shipping or water depth.
+
+## The coast
+
+Santa Monica Pier separates the two stretches of beach. At the same
+time of day in Long Beach, the much taller waterfront blocks cast long
+shadows toward the harbor.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-23449000,-4540000,880"><img src="../gallery/la-coast.webp" alt="Santa Monica beach, pier and rows of homes" width="100%"></a>
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,4328000,-32076000,1540"><img src="../gallery/la-longbeach.webp" alt="Downtown Long Beach and the curves of the waterfront" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
 
 ## Alignment and time
 

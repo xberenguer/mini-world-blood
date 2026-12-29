@@ -1,5 +1,9 @@
 # Two trains at Union Station
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798606566000,755000,242000,22000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-union.webp"><img src="../gallery/la-union.gif" alt="Two A Line trains leaving Union Station in opposite directions" width="100%"></picture></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 At 8:54:42 PM Pacific on December 29, 2026, two light rail trains share the island before their modeled 8:56 departures. Watch for red tail lamps, the amber strip along the platform edge and people changing places by the cab. The second view catches the trains pulling apart.
 
 The close camera is `(755, 242, 25)` in local metres east and north of City Hall, then zoom. The integrated viewer takes UTC milliseconds, offsets in millimetres and zoom in thousandths.

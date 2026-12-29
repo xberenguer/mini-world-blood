@@ -1,5 +1,9 @@
 # Holiday ice at L.A. Live
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798428735000,-2136000,-1032000,20000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-holiday.webp"><img src="../gallery/la-holiday.gif" alt="Skaters circling the holiday tree at L.A. Live" width="100%"></picture></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 On the evening of December 27, watch the inner pair glide around the tree as faster skaters pass outside them. Across the walkway, the holiday market is in its final hours. Revisit the same spot a day later for skating alone, then return in January for the six permanent towers and pedestrian plaza.
 
 The camera is `(-2136, -1032, 20)`, metres east and north of City Hall followed by zoom. These commands use UTC milliseconds, offsets in millimetres and zoom in thousandths.

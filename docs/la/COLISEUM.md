@@ -1,5 +1,9 @@
 # Los Angeles Memorial Coliseum
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1793501280000,-4207000,-4353000,7000"><img src="../gallery/la-coliseum.webp" alt="The Coliseum field illuminated during the October 31 home game" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 Return to October 31, 2026 at 7:48 PM Pacific. The rim lights are on, the squads break from huddles on the sunken field and a flame rises above the central arch. Compare the same seats in December sunshine and on a quiet evening.
 
 The overview is `(-4207, -4353, 7)`, metres east and north of City Hall followed by zoom. These commands use UTC milliseconds, offsets in millimetres and zoom in thousandths. The first camera frames Exposition Park. The last two look across midfield and up to the cauldron.

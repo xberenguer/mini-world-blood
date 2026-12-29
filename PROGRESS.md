@@ -4,6 +4,24 @@
 
 [See the growing year](https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-2880,3984) · [More scene guides](docs/DETAILS.md)
 
+## 29 December 2026
+
+### From Downtown LA to the coast
+
+[Explore Los Angeles](docs/la/README.md) or open the
+[offline neighborhood release](https://github.com/xberenguer/mini-world-blood/releases/tag/la-neighborhoods-20261229).
+The [regional pass](docs/la/BASINBUILDINGS.md) adds 2,641,552 building
+records to the three central districts. The 128 × 96 km ground extends
+beyond the building survey. [Freeway traffic](tools/terrain/LA_REGIONAL_TRAFFIC.md)
+uses measured traffic volumes. [Holiday Ice](docs/la/PEACOCKPLACE.md)
+and [Coliseum game days](docs/la/COLISEUM.md) follow dated schedules.
+
+All 49 public frames matched on macOS, Linux and Chromium. Both native
+builds passed 101 targeted tests. The offline viewer and data archive
+matched the files retrieved from GitHub. Next up are the remaining
+county boundaries, LAX, the Bunker Hill cultural district and the
+camera transition between the [Earth and city](docs/world/README.md).
+
 ## 28 December 2026
 
 ### Freeway lights and bridge edges

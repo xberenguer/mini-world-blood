@@ -51,13 +51,32 @@ def read_shots():
     return shots
 
 
+def la_shots():
+    result = {}
+    for row in (ROOT / "tools/la-shots.txt").read_text().splitlines():
+        name, *fields = row.split()
+        require(re.fullmatch(r"la-[a-z0-9-]+", name) and name not in result, name)
+        ms, e, n, col, line, w, h, count, step, fps, poster, zoom = map(int, fields)
+        require(-65288000 <= e <= 62712000 and -56814000 <= n <= 39186000, name)
+        require(0 <= col < col+w <= 512 and 1 <= line < line+h <= 237, name)
+        require(16 <= zoom <= 32000 and 0 <= poster < count <= 160, name)
+        require(1 <= fps <= 99 and 1 <= step <= 604800000 and count*w*h <= 1600000, name)
+        require(1577836800000 <= ms <= ms+(count-1)*step <= 4102444800000, name)
+        result[name] = (f"{SITE}la/#view={ms},{e},{n},{zoom}", count)
+    require(result, "Empty Los Angeles capture list")
+    return result
+
+
 def canonical(value):
     return value.split("?", 1)[0]
 
 
 class Guide(HTMLParser):
-    def __init__(self, path, shots):
+    def __init__(self, path, shots, district=None):
         super().__init__()
+        self.la = district or {}
+        self.la_used = set()
+        self.deep = path.parent.name == "la"
         self.page = path.name
         self.shots = shots
         self.link = ""
@@ -90,12 +109,20 @@ class Guide(HTMLParser):
         if url == DAY_RELEASE:
             url = GALLERY + "strip-day.gif"
         if not url.startswith(GALLERY):
-            archive = "docs/gallery/" if self.page == "README.md" else "gallery/"
+            archive = ("../gallery/" if self.deep else
+                       "docs/gallery/" if self.page == "README.md" else "gallery/")
             if url.startswith(archive):
                 path = ROOT / "docs" / "gallery" / url[len(archive):]
                 require(path.is_file() and path.parent == ROOT / "docs" / "gallery",
                         f"{at} missing archive file")
                 require(args.get("alt", "").strip(), f"{at} missing alt text")
+                if path.stem.startswith("la-"):
+                    require(path.stem in self.la, f"{at} unknown LA capture")
+                    replay, count = self.la[path.stem]
+                    require(self.link == replay, f"{at} mismatched LA replay")
+                    require(path.suffix == (".gif" if count > 1 else ".webp"),
+                            f"{at} mismatched LA capture type")
+                    self.la_used.add(path.stem)
                 if path.suffix == ".gif":
                     require(canonical(self.poster) == url[:-4] + ".webp"
                             and path.with_suffix(".webp").is_file(),
@@ -152,19 +179,26 @@ def main():
     parser.add_argument("--coverage", action="store_true", help="require images in every guide")
     args = parser.parse_args()
     shots = read_shots()
+    district = la_shots()
+    district_used = set()
     guides = sorted((ROOT / "docs").glob("*.md"))
+    guides += sorted(p for p in (ROOT / "docs/la").glob("*.md") if p.name != "SOURCES.md")
     guides += [ROOT / name for name in ("README.md", "MAP.md", "DATA.md", "DEVELOPMENT.md", "PROGRESS.md")]
     images = 0
     used = set()
     for path in guides:
-        page = Guide(path, shots)
+        page = Guide(path, shots, district)
         page.feed(path.read_text())
         page.close()
         if args.coverage:
             require(page.count, f"{path.name} has no registered footage")
         used.update(page.used)
+        district_used.update(page.la_used)
         images += page.count
-    print(f"{len(guides)} guides, {images} images, {len(used)} unique Pages cameras and crops.")
+    if args.coverage:
+        require(district_used == set(district), f"Missing LA guides for {set(district)-district_used}")
+    print(f"{len(guides)} guides, {images} images, {len(used)} Pages and "
+          f"{len(district_used)} LA cameras and crops.")
     if args.gallery:
         check_output(args.gallery, shots)
 

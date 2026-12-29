@@ -1,5 +1,9 @@
 # Roof colors in the detailed Los Angeles districts
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1057000,-265000,2350"><img src="../gallery/la-skyline.webp" alt="Daylight on the glass and granite towers of the Financial District" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 LAM1 is a small optional table of observed daytime colors and confidence weights for the [LAB1 buildings](BUILDINGS.md). The three geometry files stay unchanged. The table supplies 22,678 measured tiers across 22,223 of 36,058 buildings. The uppermost surveyed tiers of 38 out of 50 buildings at least 100 m tall have a measurement. If evidence is insufficient, the [shared reader](../../src/laroofs.blood) leaves the existing finish in place. Special landmark finishes such as City Hall can override a reading.
 
 ## Evidence
