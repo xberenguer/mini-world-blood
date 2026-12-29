@@ -65,6 +65,10 @@ contributors. Keep the camera under the viewer's control.
   skaters on the Fontainebleau pool deck. Check that the scene is missing.
   Use public evidence for the location, date or operating hours. Identify
   modeled motion, timing and attendance in the documentation.
+* Judge changes at the zoom people use to explore the district. Show
+  a before and after from the same position. If a feature is too small
+  to see even at maximum viewer zoom, spend the time on visible streets,
+  building silhouettes, motion or lighting instead.
 * Show what happens before, during and after the moment. Keep rare events
   rare. A published date must not become an annual event by accident.
   Simulated choices should replay at the same clock and conditions.

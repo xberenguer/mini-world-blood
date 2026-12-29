@@ -50,7 +50,7 @@ def script(name):
     return text
 
 
-def assemble(wasm, maps, target):
+def assemble(wasm, maps, target, *, online=False):
     if (wasm.is_symlink() or not wasm.is_file() or not 8 <= wasm.stat().st_size <= 10*1024*1024
             or target.resolve().is_relative_to(BASE.parents[1])):
         raise ValueError("Need a regular Wasm module and an output outside Git")
@@ -58,7 +58,15 @@ def assemble(wasm, maps, target):
     if not code.startswith(b"\0asm\1\0\0\0"):
         raise ValueError("Invalid Wasm")
     html = (BASE / "index.html").read_text(encoding="utf-8")
-    parts = [blob(code)] + [blob(survey(maps, p)) for p in PINS]
+    parts = [blob(code)]
+    if online:
+        from transport import hosted
+        if html.count("connect-src 'none'") != 1:
+            raise ValueError("Invalid offline policy")
+        html = html.replace("connect-src 'none'", "connect-src 'self'")
+        parts.extend(hosted(target.parent, pin[0], survey(maps, pin)) for pin in PINS)
+    else:
+        parts.extend(blob(survey(maps, pin)) for pin in PINS)
     for mark, value in [("__LA_INPUTS__", "\n".join(parts)), ("__LA_WORKER__", script("worker.js")),
                         ("__LA_VIEW__", script("view.js"))]:
         if html.count(mark) != 1:

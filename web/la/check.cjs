@@ -7,7 +7,36 @@ const {join} = require('node:path');
 const {pathToFileURL} = require('node:url');
 const {chromium} = require('playwright');
 const [file, checks] = process.argv.slice(2);
-const url = pathToFileURL(file).href;
+const hosted = process.env.LA_HOSTED === '1';
+const requested = new Set();
+let url = pathToFileURL(file).href;
+// Exercise the deployed directory through an isolated loopback origin.
+// Only serve the assembled HTML and hash-named layers next to it.
+async function serve() {
+  const {createServer} = require('node:http');
+  const {createReadStream} = require('node:fs');
+  const {dirname} = require('node:path');
+  const app = createServer((req,res) => {
+    const layer = /^\/la\/([0-9a-f]{64}\.gz)$/.exec(req.url);
+    if (req.method !== 'GET' || (!layer && req.url !== '/la/')) {
+      res.writeHead(404).end();
+      return;
+    }
+    const stream = createReadStream(layer ? join(dirname(file),layer[1]) : file);
+    stream.on('error', () => res.destroy());
+    res.setHeader('Content-Type',layer ? 'application/gzip' : 'text/html; charset=utf-8');
+    if (layer) {
+      requested.add(layer[1]);
+      // Both pre-decompressed responses and actual archives must work.
+      if (parseInt(layer[1][0],16) < 8) res.setHeader('Content-Encoding','gzip');
+      res.setHeader('Cache-Control','public, max-age=86400, immutable');
+    }
+    stream.pipe(res);
+  });
+  await new Promise((resolve,reject) => app.once('error',reject).listen(0,'127.0.0.1',resolve));
+  url = 'http://127.0.0.1:'+app.address().port+'/la/';
+  return app;
+}
 const samples = {
   hall:[1798408836217,0,0,3300], noon:[1798408836217,-560700,203800,1100],
   night:[1798426884121,-560700,203800,1350], lake:[1798408836217,-1600000,2200000,2800],
@@ -74,8 +103,12 @@ const state = page => page.evaluate(() => ({...document.querySelector('canvas').
 const wait = (p, expected) => p.waitForFunction(expected,null,{timeout:15000});
 async function test(browser) {
   const errors = [];
-  const ctx = await browser.newContext({viewport:{width:1250,height:820},offline:true});
-  ctx.on('request',req => { if (/^https?:/.test(req.url())) errors.push('network request'); });
+  const ctx = await browser.newContext({viewport:{width:1250,height:820},offline:!hosted});
+  ctx.on('request',req => {
+    if (/^https?:/.test(req.url()) && !(hosted && req.url().startsWith(url))) {
+      errors.push('external network request');
+    }
+  });
   async function open(fragment = '') {
     const p = await ctx.newPage();
     p.on('pageerror',e => errors.push(e.message));
@@ -185,7 +218,7 @@ async function test(browser) {
   await p.reload();
   await wait(p,() => document.querySelector('canvas').dataset.zoom === '3300');
   await p.close();
-  console.log('offline, LA summer and winter, live time, pause, pan, zoom, click, animation, resize and restart passed');
+  console.log((hosted ? 'hosted' : 'offline')+', LA summer and winter, live time, pause, pan, zoom, click, animation, resize and restart passed');
   p = await open('#view='+samples.hall.join(','));
   await p.click('#options');
   await p.setInputFiles('#files',{name:'unrelated.jpg',mimeType:'image/jpeg',buffer:Buffer.from('invalid')});
@@ -203,11 +236,18 @@ async function test(browser) {
   await p.close();
   await ctx.close();
   assert.deepEqual(errors,[]);
+  if (hosted) assert.equal(requested.size,15);
   console.log('no external requests or script errors');
 }
 (async () => {
   const browser = await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH || undefined,
     args:['--disable-extensions','--disable-background-networking','--disable-sync','--no-first-run']});
-  try { await test(browser); }
-  finally { await browser.close(); }
+  let app;
+  try {
+    if (hosted) app = await serve();
+    await test(browser);
+  } finally {
+    await browser.close();
+    app?.close();
+  }
 })().catch(e => {console.error(e);process.exitCode = 1;});

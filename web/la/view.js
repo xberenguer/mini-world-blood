@@ -292,12 +292,18 @@ async function openViewer() {
   const files = [...document.querySelectorAll('script[data-size]')].map(t => {
     const size = Number(t.dataset.size), encoded = t.textContent.trim();
     t.remove();
+    if (t.dataset.archive) {
+      const {archive,codec,digest} = t.dataset;
+      if (!/^[0-9a-f]{64}$/.test(archive) || encoded) throw new Error('Invalid survey URL.');
+      const url = new URL('./'+archive+'.gz', location.href);
+      return {size,href:url.href,codec,digest};
+    }
     if (Uint8Array.fromBase64) return {size,bytes:Uint8Array.fromBase64(encoded).buffer};
     const raw = atob(encoded), bytes = new Uint8Array(raw.length);
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
     return {size,bytes:bytes.buffer};
   });
-  const transfer = files.map(f => f.bytes);
+  const transfer = files.filter(f => f.bytes).map(f => f.bytes);
   const message = {kind:'start',files};
   if (!replay && canvas.transferControlToOffscreen && typeof OffscreenCanvas !== 'undefined') {
     message.canvas = canvas.transferControlToOffscreen();

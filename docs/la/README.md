@@ -137,6 +137,33 @@ is a folder of native PPM hashes, one per line in `atlas-NAME.sha` for
 the views in [the browser test](../../web/la/check.cjs). The optional
 `LA_PERSONAL` directory enables a separate local-only file test.
 
+## Hosted data
+
+The single-file download runs offline. The hosted page loads the same
+15 public surveys alongside the viewer. Map files come from the same
+site. Only the explicit public filename list is staged. The browser
+checks the decompressed length, reconstructs each raw layer and verifies
+its SHA-256 before passing it to Blood.
+
+The [transport](../../web/la/transport.py) groups County outline fields
+into byte columns. Height and surface classes store differences from the
+row above. These changes save about 14 MB before counting the cost of
+embedding binary files in HTML. The 49 public views test both layouts
+against the same native frames.
+
+```sh
+python3 -BS web/la/test_stage.py
+node tests/la-transport.cjs
+mkdir "$work/site"
+python3 -BS web/la/stage.py "$work/la-survey.zip" "$work/losangeles.wasm" "$work/site"
+node tests/la.cjs "$work/site/la/index.html"
+LA_HOSTED=1 node web/la/check.cjs "$work/site/la/index.html"
+```
+
+The last command serves only the staged page and its registered layers
+on an ephemeral loopback port. It exercises both raw gzip files and HTTP
+responses whose content encoding is gzip.
+
 Tests matched 49 public frames byte for byte across macOS,
 Linux and Chromium. The offline browser tests cover animation, fixed
 time, live time, winter and summer conversion, pause, four-way drag,

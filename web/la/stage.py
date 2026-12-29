@@ -42,7 +42,7 @@ def stage(archive, wasm, site):
         public = folder / "la"
         public.mkdir(mode=0o755)
         index = public / "index.html"
-        assemble(wasm, folder, index)
+        assemble(wasm, folder, index, online=True)
         index.chmod(0o644)
         public.rename(target)
 
