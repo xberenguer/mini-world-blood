@@ -1,4 +1,4 @@
-# 186 things to look for in Las Vegas
+# 189 things to look for in Las Vegas
 
 **Try the winter rink at [Fontainebleau](#the-strat-fontainebleau-and-the-convention-center) (38), then the summer pool on the same deck (42).** For a surprise that lasts only seconds, catch the photo at the Welcome sign (69) or the Town Square balloon drop (80).
 
@@ -381,6 +381,9 @@ The positions of people, wildlife and vehicles are estimates.
 | 184 | [Two signals over I-15](FLAMINGORAMPS.md) | Follow the amber lamps on Flamingo. The stream below continues when the cars above stop. **[Dec 27, 2026 at 20:48:44](https://xberenguer.github.io/mini-world-blood/#view=1798433324554,0,0)** |
 | 185 | [Route 202 at Valley View](RIO202.md) | Find the blue and white coach on West Flamingo and watch the riders at the curb. **[Dec 27, 2026 at 21:26:24](https://xberenguer.github.io/mini-world-blood/#view=1798435584000,0,0)** |
 | 186 | [Treasure Island bridge](COVE.md) | Look for a pause by the rail on the way to Gilley’s. On the way out, the pair tries four dance steps. **[Dec 29, 2026 at 20:01:30](https://xberenguer.github.io/mini-world-blood/#view=1798603290000,0,0)** |
+| 187 | [Palazzo Drive](PALAZZO.md) | Follow two guests with suitcases as a car yields before the glass canopy. **[Dec 29, 2026 at 15:00:07.875](https://xberenguer.github.io/mini-world-blood/#view=1798585207875,0,0)** |
+| 188 | [Route 202 at the Strip](STRIP202.md) | Watch the coaches arrive on either side of the pedestrian bridge while through traffic passes. **[Dec 29, 2026 at 08:09:56.5](https://xberenguer.github.io/mini-world-blood/#view=1798560596500,0,0)** |
+| 189 | [Horseman’s Park](BARRELS.md) | Watch one evening run around three red barrels south of the barns on East Flamingo Road. **[May 08, 2026 at 19:50](https://xberenguer.github.io/mini-world-blood/#view=1778295000000,6680,-3328)** |
 
 ## What actually reaches the screen
 
@@ -410,7 +413,7 @@ Each bold date opens a [browser replay](BROWSER.md#replay-a-moment). On a prepar
 ```
 
 <details>
-<summary>Show the 221 city replay times and cameras</summary>
+<summary>Show the 228 city replay times and cameras</summary>
 
 Replace the three numbers in the command with one row below. They give Unix milliseconds, horizontal pan and vertical pan. Each browser link uses the same three values, separated by commas. The table includes selected test moments from [valley activity](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/valleyactivity.blood#L39), [event checks](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/eventcheck.blood#L5) and the linked scene notes.
 
@@ -637,6 +640,13 @@ Replace the three numbers in the command with one row below. They give Unix mill
 | 186 | Photograph at the railing | `1798599440000 0 0` |
 | 186 | Four steps on the bridge | `1798603290000 0 0` |
 | 186 | Sunset ceremony on the ship in 2025 | `1753584900000 0 0` |
+| 187 | A pair under the canopy | `1798585207875 0 0` |
+| 187 | Palazzo Drive at night | `1798603200000 0 0` |
+| 188 | Two buses on the Strip | `1798560596500 0 0` |
+| 188 | Passing a queue on January 1 | `1798871216250 0 0` |
+| 189 | Daylight practice | `1778284800000 6680 -3328` |
+| 189 | Race under the lights | `1778295000000 6680 -3328` |
+| 189 | Third barrel | `1778295020100 6680 -3328` |
 
 </details>
 
