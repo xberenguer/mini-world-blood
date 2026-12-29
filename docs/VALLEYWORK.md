@@ -95,7 +95,7 @@ The [neighborhood release](https://github.com/xberenguer/mini-world-blood/releas
 | --- | ---: |
 | `city-ground-3c47e267af70bbd1b9bdd2abf2b1ddd6405daa5bb7e8c36d2f23d232f8b2f2a4/city-ground.bin.gz` | 1,601,111 |
 | `city-pavement-3119a94db010eb7c8a63c622da39e80310fdbd67f2a0e54ec99e59f82707b571/city-pavement.bin.gz` | 562,680 |
-| `city-homes-8bfa438d8f7fad137f4bff9e7abeb464730527f14127ed5d2566beb7ff5eee00/city-homes.bin.gz` | 1,341,188 |
+| `city-homes-a130ac349c1c728d70d28d6f24196f6f1241cd87c3a3371614f58be298f78eaf/city-homes.bin.gz` | 1,398,955 |
 | `mountain-infill-b60b37a0d99c10368983c01e4e17bf82f52b7ced43c56bb47927dbc52aa1bb2e/mountain-infill.bin.gz` | 332,470 |
 | `mountain-roofs-5b6dca9cb5c23d0ff99592dd7fdc901d65bc0a861ad191d6e121e21660b3ee65/mountain-roofs.bin.gz` | 308,912 |
 

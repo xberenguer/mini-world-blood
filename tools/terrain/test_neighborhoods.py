@@ -39,7 +39,8 @@ class Pins(unittest.TestCase):
             with patch.object(stage.subprocess, "run") as run:
                 stage.download(key, Path("test"), wires[key][0])
                 args = run.call_args.args[0]
-                self.assertEqual(args[-1], stage.INFILL_BASE + "/" + entry[0] + ".gz")
+                base = stage.CITY_BASE if key == stage.CITY_KEY else stage.INFILL_BASE
+                self.assertEqual(args[-1], base + "/" + entry[0] + ".gz")
                 self.assertEqual(int(args[args.index("--max-filesize") + 1]), wires[key][0])
 
     def test_mismatched_host_pin_or_path_fails(self):

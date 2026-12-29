@@ -94,9 +94,9 @@ const colorFile = {
   sha256: '5b6dca9cb5c23d0ff99592dd7fdc901d65bc0a861ad191d6e121e21660b3ee65',
 };
 const cityFile = {
-  bytes: 2067272,
-  crc32c: 0x9d5fd928,
-  sha256: '8bfa438d8f7fad137f4bff9e7abeb464730527f14127ed5d2566beb7ff5eee00',
+  bytes: 2149680,
+  crc32c: 0x0fd41313,
+  sha256: 'a130ac349c1c728d70d28d6f24196f6f1241cd87c3a3371614f58be298f78eaf',
 };
 const pavementFile = {
   bytes: 1466928,
