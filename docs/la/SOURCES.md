@@ -1,5 +1,7 @@
 # Los Angeles survey credits
 
+Keep the [terrain notices](../world/REGIONAL-TERRAIN.md) with this survey.
+
 Keep these credits with the eighteen public numeric layers in this edition. This
 is an independent simulation. Source organizations do not endorse it.
 For the data definitions and reproduction steps, see the

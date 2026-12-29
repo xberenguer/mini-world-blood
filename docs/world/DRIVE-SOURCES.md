@@ -1,5 +1,7 @@
 # Las Vegas to Los Angeles survey credits
 
+Keep the [terrain notices](REGIONAL-TERRAIN.md) with this survey.
+
 [Drive guide and build instructions](https://github.com/xberenguer/mini-world-blood/blob/main/docs/world/DRIVE.md) · [Public source inventory](https://github.com/xberenguer/mini-world-blood/tree/main/tools/terrain)
 
 The release contains eight derived numerical layers. The car, weathering,
