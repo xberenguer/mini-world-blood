@@ -1,0 +1,112 @@
+namespace projector
+
+// Aliante Park Pond in North Las Vegas. Adults can cross year round.
+// A brood follows the bend in single file on some spring crossings.
+// All visits and the local brood window are modeled.
+const ALIANTE_SWIM:i32=90000
+const ALIANTE_LAG:i32=7100
+
+@derive(Copy,Eq)
+struct AlianteSwim {age:i32= -1,birds:i32=0,reverse:bool=false,bend:i32=0}
+
+priv fn aliante_swim(t:VegasTime,ms:i64)->AlianteSwim {
+    let minute=t.hour*60+t.minute
+    if t.year<2003 || minute<360 || minute>=t.sunset-10 {return AlianteSwim{}}
+    let block=minute/12*12
+    let key=auto_seed((t.year*512+t.month*32+t.day).to_i64(),24960+block)
+    let warm=t.month>=5 && t.month<=9
+    let chance=if warm && block>=660 && block<960 {24i32} else {54}
+    if key/10000>=chance {return AlianteSwim{}}
+    let start=block+1+key%7
+    if start<t.dawn+10 || start+3>t.sunset-10 {return AlianteSwim{}}
+    let date=t.month*100+t.day
+    let brood=date>=415 && date<=630 && key/100%10<7
+    let n=if brood {4+key/10%3} else {1+key/10%2}
+    let age=(minute-start)*60000+(ms%60000).to_i32()
+    if age<0 || age>=ALIANTE_SWIM+(n-1)*ALIANTE_LAG {return AlianteSwim{}}
+    AlianteSwim{age:age,birds:n,reverse:key/1000%2!=0,bend:key%5-2}
+}
+
+// One row of three adjacent BSN1 blocks. All 16 x 8 samples under
+// the marks are water in the larger lobe of way 545580051.
+// © OpenStreetMap contributors, ODbL 1.0.
+priv fn aliante_pond(data:[u8])->bool {
+    let tile=basin_tile(data,56,29)
+    if tile==0 || basin_pair(data,tile)!=5 {return false}
+    let p=tile+BASIN_BLOCK+16384+596*192
+    if p+576>data.len() {return false}
+    for i in 596u64..599 {
+        if basin_pair(data,tile+8+2*i)!=i+1 {return false}
+    }
+    std.hash.crc32c(data[p..p+576])==0x2d4c3915u32
+}
+
+// Each follower reaches the same turn a few seconds later. A small
+// sideways drift widens the line in mid-pond and narrows at the bank.
+priv fn aliante_path(a:AlianteSwim,bird:i32,age:i32)->MapPin {
+    let u=age.to_f64()/ALIANTE_SWIM.to_f64()
+    if a.reverse {u=1.0-u}
+    let spread=[0.0f64,0.18, -0.16, -0.09,0.17, -0.12]
+    let bend=a.bend.to_f64()*0.31+spread[bird.to_u64()]
+    MapPin{x: -4440.30+13.55*u,y: -3178.43-4.01*u+4.0*u*(1.0-u)*bend}
+}
+
+priv fn aliante_bird(mut grid:[u32],s:MapBox,a:AlianteSwim,bird:i32,light:i32)->bool {
+    let age=a.age-bird*ALIANTE_LAG
+    if age<=0 || age>=ALIANTE_SWIM {return false}
+    let gain=light*std.num.min(256,std.num.min(age,ALIANTE_SWIM-age)/20)/256
+    let p=aliante_path(a,bird,age)
+    let ahead=if a.reverse { -1.0f64} else {1.0}
+    let young=a.birds>=4 && bird>0
+    let stroke=std.f64.sin((age%1700).to_f64()*std.f64.PI/850.0)
+    let hit=false
+    // Trace the wake back down the actual curved route. Broaden the
+    // adult wake and leave a short, faint pair of ripples behind young.
+    let reach=if young {1i32} else {3}
+    for i in 1i32..=reach {
+        let then=age-i*3350
+        if then<=0 {continue}
+        let q=aliante_path(a,bird,then)
+        let width=i.to_f64()*0.32+stroke*0.08
+        let fade=gain*std.num.min(256,then/12)/256
+        let foam=if young {fade*3/8} else {fade*(6-i)/5}
+        for side in [ -1.0f64,1.0] {
+            if basin_ink(mut grid,s,q.x,q.y+side*width,0x91f5ff,foam) {hit=true}
+        }
+    }
+    if young {
+        if basin_ink(mut grid,s,p.x,p.y+0.26,0x633e22,gain) {hit=true}
+        if basin_ink(mut grid,s,p.x,p.y-0.08,0xffbc31,gain) {hit=true}
+        if basin_ink(mut grid,s,p.x+ahead*0.12,p.y-0.38,0xffca45,gain) {hit=true}
+        if basin_ink(mut grid,s,p.x,p.y-0.27,0xffd254,gain) {hit=true}
+        if basin_ink(mut grid,s,p.x,p.y-0.53-stroke*0.04,0xffe785,gain) {hit=true}
+    } else {
+        let coat=if bird==0 {0xd58f39u32} else {0xd3d4c7}
+        let head=if bird==0 {0x5a331eu32} else {0x0b774e}
+        if basin_ink(mut grid,s,p.x-ahead*0.38,p.y,coat,gain) {hit=true}
+        if basin_ink(mut grid,s,p.x,p.y-0.12,0xfde4b2,gain) {hit=true}
+        if basin_ink(mut grid,s,p.x+ahead*0.29,p.y-0.42,head,gain) {hit=true}
+        if basin_ink(mut grid,s,p.x+ahead*0.62,p.y-0.39,0xffbd44,gain) {hit=true}
+        if basin_ink(mut grid,s,p.x-ahead*0.25,p.y-0.47,0xffe3ab,gain) {hit=true}
+        if basin_ink(mut grid,s,p.x-ahead*0.36,p.y-0.06,0xfff4e0,gain) {hit=true}
+        if basin_ink(mut grid,s,p.x+ahead*0.47,p.y-0.68-stroke*0.06,0xfff3d9,gain) {hit=true}
+    }
+    hit
+}
+
+fn valley_aliante(mut grid:[u32],s:MapBox,ms:i64,data:[u8],t:VegasTime,sky:Conditions)->bool {
+    if s.left>= -4425 || s.right<= -4441 || s.top>= -3176 || s.bottom<= -3184 ||
+        s.left<VALLEY_TILE_LEFT || s.right>VALLEY_TILE_RIGHT || s.top<VALLEY_TILE_TOP ||
+        s.bottom>VALLEY_TILE_BOTTOM || s.left>=s.right || s.top>=s.bottom ||
+        s.right-s.left>1281 || s.bottom-s.top>833 || grid.len()!=CROP_SIZE ||
+        ms<0 || ms>253402300799999 {return false}
+    let a=aliante_swim(t,ms)
+    if a.birds==0 {return false}
+    let light=t.daylight*valley_dry(sky)/256
+    if light<=0 || !aliante_pond(data) {return false}
+    let hit=false
+    for i in 0i32..a.birds {
+        if aliante_bird(mut grid,s,a,i,light) {hit=true}
+    }
+    hit
+}

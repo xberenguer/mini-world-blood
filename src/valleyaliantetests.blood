@@ -1,0 +1,134 @@
+namespace projector
+
+test "Aliante swimmers include adults all year and broods on selected spring visits" {
+    let starts=[1709226960000i64,1776178920000,1776265560000,1779638820000,
+        1781397720000,1782831780000,1782918300000,1793552640000,1798390920000]
+    let count=[2i32,1,6,5,6,6,1,2,1]
+    for i in 0u64..starts.len() {
+        let end=ALIANTE_SWIM+(count[i]-1)*ALIANTE_LAG
+        for age in [ -1i32,0,1,54000,59999,60000,end-1,end,54000] {
+            let stamp=starts[i]+age.to_i64()
+            let a=aliante_swim(vegas_date(stamp),stamp)
+            if age<0 || age>=end {assert a.birds==0}
+            else {assert a.birds==count[i] && a.age==age}
+        }
+    }
+    for ms in [1772982000000i64,1779634800000,1793548800000,1798790400000] {
+        assert aliante_swim(vegas_date(ms),ms).birds==0
+    }
+    let adults=[0i32;12]
+    let young=[0i32;12]
+    for day in 0i64..365 {
+        let t=vegas_date(1767297600000+day*86400000)
+        let prior= -1i32
+        for minute in 0i32..1440 {
+            t.hour=minute/60
+            t.minute=minute%60
+            let a=aliante_swim(t,0)
+            if a.birds==0 {continue}
+            if a.age==0 {
+                assert minute/12!=prior
+                prior=minute/12
+                if a.birds>=4 {young[(t.month-1).to_u64()]+=1}
+                else {adults[(t.month-1).to_u64()]+=1}
+            }
+            assert minute/12==prior && minute>=360 && minute>=t.dawn+10 && minute<t.sunset-10
+            assert a.birds==1 || a.birds==2 || (a.birds>=4 && a.birds<=6)
+            if a.birds>=4 {assert t.month*100+t.day>=415 && t.month*100+t.day<=630}
+        }
+    }
+    for i in 0u64..12 {
+        assert adults[i]>0
+        assert (young[i]>0)==(i>=3 && i<=5)
+    }
+}
+
+test "Aliante ducks follow the bend in both directions at swimming speed" {
+    for bend in -2i32..=2 {
+        for backwards in [false,true] {
+            let a=AlianteSwim{birds:6,bend:bend,reverse:backwards}
+            for i in 0i32..6 {
+                let p=aliante_path(a,i,0)
+                let total=0.0f64
+                for tick in 1i32..=90 {
+                    let q=aliante_path(a,i,tick*1000)
+                    let x=q.x-p.x
+                    let y=q.y-p.y
+                    assert (x<0.0)==backwards
+                    let distance=std.f64.sqrt(valley_road_dot(x,y,x,y))
+                    assert distance>0.38 && distance<0.51
+                    assert q.x>= -4440.31 && q.x<= -4426.74 && q.y>= -3182.45 && q.y<= -3178.42
+                    total+=distance
+                    p=q
+                }
+                assert total>38.0 && total<40.0
+            }
+        }
+    }
+}
+
+test "Aliante wakes and bills stay inside the registered water through a whole crossing" {
+    let wide=MapBox{left: -4448,right: -4416,top: -3192,bottom: -3168}
+    let frame=Vec.filled(1281*24,0u32)
+    for bend in -2i32..=2 {
+        for reverse in [false,true] {
+            let a=AlianteSwim{birds:6,reverse:reverse,bend:bend}
+            for tick in 0i32..=180 {
+                for i in 0i32..6 {
+                    a.age=tick*500+i*ALIANTE_LAG
+                    let seen=aliante_bird(mut frame,wide,a,i,256)
+                    assert seen==(tick>0 && tick<180)
+                }
+            }
+        }
+    }
+    let painted=0i32
+    for j in wide.top..wide.bottom {for i in wide.left..wide.right {
+        let at=((j-wide.top)*1281+i-wide.left).to_u64()
+        if frame[at]==0 {continue}
+        painted+=1
+        assert i>= -4441 && i<= -4426 && j>= -3184 && j<= -3177
+    }}
+    assert painted>50
+}
+
+test "Aliante replay respects crops and skips missing terrain or rain" {
+    let ms=1781397774000i64
+    let t=vegas_date(ms)
+    let active=aliante_swim(t,ms)
+    assert active.birds==6 && active.age==54000 && !active.reverse
+    let s=MapBox{left: -4441,top: -3184,right: -4425,bottom: -3176}
+    let base=0x08302eu32
+    let frame=Vec.filled(CROP_SIZE,base)
+    assert !valley_aliante(mut frame,s,ms,[],t,Conditions{})
+    assert !valley_aliante(mut frame[..12],s,ms,[],t,Conditions{})
+    assert !valley_aliante(mut frame,MapBox{},ms,[],t,Conditions{})
+    let wet=valley_dry(Conditions{interpolated:true,wet:256})
+    for k in 0i32..active.birds {assert !aliante_bird(mut frame,s,active,k,wet)}
+    for c in frame {assert c==base}
+    for k in 0i32..active.birds {assert aliante_bird(mut frame,s,active,k,256)}
+    let crop=Vec.filled(1281*8,base)
+    for edge in 0i32..4 {
+        let b=s
+        if edge==0 {b.left= -4435} else if edge==1 {b.right= -4435}
+        else if edge==2 {b.top= -3180} else {b.bottom= -3180}
+        for c in mut crop {c=base}
+        let any=false
+        for k in 0i32..active.birds {
+            if aliante_bird(mut crop,b,active,k,256) {any=true}
+        }
+        assert any
+        for j in b.top..b.bottom {for i in b.left..b.right {
+            assert crop[((j-b.top)*1281+i-b.left).to_u64()]==
+                frame[((j-s.top)*1281+i-s.left).to_u64()]
+        }}
+    }
+    for dt in [17000i64,0, -10000,0] {
+        let a=aliante_swim(vegas_date(ms+dt),ms+dt)
+        for c in mut crop {c=base}
+        for k in 0i32..a.birds {let _=aliante_bird(mut crop,s,a,k,256)}
+        let same=true
+        for i in 0u64..crop.len() {if crop[i]!=frame[i] {same=false}}
+        assert same==(dt==0)
+    }
+}

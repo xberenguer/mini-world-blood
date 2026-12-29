@@ -73,8 +73,8 @@ walkway, reflected light and cropped edges. On one Mac, 63 views matched
 when repeated and redrawn from scratch, including a rewind and one-pixel
 pans. At 6 PM, 94 cells in the harbor crop changed from `e83ae53`. At
 7 PM the same crop matched the earlier build. Recheck the berth positions
-after a shoreline update. Next, check seasonal activity in a
-[Henderson neighborhood park](OUTERHOMES.md#past-college-drive).
+after a shoreline update. In Henderson, look for a
+[pickup game on the grass](OUTERHOMES.md#a-pass-on-the-grass).
 
 ## Location evidence
 
