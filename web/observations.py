@@ -1,5 +1,7 @@
 """Strict allow-list for the optional public observation archive."""
 import hashlib
+from pathlib import Path
+import stat
 from io import BytesIO
 from zipfile import ZipFile
 
@@ -23,6 +25,11 @@ ARCHIVE_SHA = "6070b89a3e6d244530e76e375e5392b2241e8df4c6115519732775fe09a4e37c"
 
 def unpack_weather(path, output, layers):
     """Copy just the requested, verified inputs to an empty staging area."""
+    if (output.is_symlink() or not output.is_dir()
+            or output.resolve().is_relative_to(Path(__file__).resolve().parents[1])):
+        raise ValueError("Use an external staging directory")
+    if not layers or any(layer not in REGIONAL_PINS for layer in layers) or len(set(layers)) != len(layers):
+        raise ValueError("Unknown observation layer selection")
     if path.is_symlink() or not path.is_file() or path.stat().st_size != ARCHIVE_SIZE:
         raise ValueError("Wrong observation archive or path")
     raw = path.read_bytes()
@@ -31,6 +38,8 @@ def unpack_weather(path, output, layers):
     with ZipFile(BytesIO(raw)) as z:
         if z.namelist() != [p[0] for p in REGIONAL_PINS] + ["SOURCES.md"]:
             raise ValueError("Unexpected observation layers")
+        if any(not stat.S_ISREG(entry.external_attr >> 16) for entry in z.infolist()):
+            raise ValueError("Observation archive requires regular files")
         for name, n, sha in layers:
             if z.getinfo(name).file_size != n:
                 raise ValueError(f"Wrong length for {name}")
