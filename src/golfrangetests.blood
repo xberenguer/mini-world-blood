@@ -1,0 +1,176 @@
+namespace projector
+
+priv fn range_at(ms:i64)->RangeClock {
+    range_clock(vegas_date(ms),DistrictClock{now:ms,phase:ms})
+}
+
+test "Topgolf Las Vegas carries Friday and Saturday play over midnight and follows posted exceptions" {
+    for midnight in [1798272000000i64,1798358400000,1798790400000] {
+        let before=range_at(midnight-1)
+        let after=range_at(midnight)
+        assert before.play==256 && before.busy && after.busy
+        assert after.day==before.day && after.ms==before.ms+1
+        assert range_at(midnight+3570000).play==256 && range_at(midnight+3600000).play==0
+        assert range_at(midnight-1)==before
+    }
+    for midnight in [1798444800000i64,1798531200000] {
+        let opening=midnight-14*3600000
+        assert range_at(opening).play==0 && range_at(opening+15000).play==128
+        assert range_at(opening+30000).play==256 && range_at(midnight-30000).play==256
+        assert range_at(midnight).play==0 && range_at(midnight+1800000).play==0
+    }
+    for open in [1772989200000i64,1793556000000] { // Both 2026 clock changes.
+        assert range_at(open-1).play==0 && range_at(open+30000).play==256
+    }
+    assert range_at(1709244000000).play==256 // Leap day
+    assert range_at(1830650400000).play==256 && range_at(1893486600000).play==0
+    let early=1799109000000i64
+    let late=1799128800000i64
+    assert range_at(early-30000).play==256 && range_at(early).play==0
+    assert range_at(late-30000).play==0 && range_at(late+15000).ms==15000
+    assert range_at(late+30000).play==256 && range_at(1659295800000).play==0
+}
+
+test "Topgolf Las Vegas allows rain and fades under a modeled storm hold" {
+    let ms=1798408830000i64
+    let t=vegas_date(ms)
+    for sky in [Conditions{rain:true},Conditions{storm:true},Conditions{interpolated:true,storm_light:93}] {
+        let gate=range_clock(t,DistrictClock{now:ms,phase:ms,sky:sky})
+        assert gate.play==(if sky.storm {0i32} else if sky.rain {256} else {163})
+    }
+}
+
+test "Topgolf Las Vegas lofts from four decks, clears the roof and can reach all eleven goals" {
+    let cups=range_cups()
+    let goals=[false;11]
+    let levels=[false;4]
+    let good=false
+    let miss=false
+    let origin=range_origin()
+    for lane in 0i32..17 {
+        for k in 0i32..208 {
+            let seed=auto_seed(k.to_i64(),lane)
+            let s=range_drive(cups,lane,0,seed)
+            let goal=cups[s.target.to_u64()]
+            let (a,b,h)=range_ball(s,2.0,0)
+            let (x,y,z)=range_ball(s,2.0,s.flight)
+            assert a==s.e && b==s.n && h==s.z && range_clear(a,b,h)==0
+            assert z==0.0 && s.flight>1500 && s.flight<5500
+            let dx=x-goal.e
+            let dy=y-goal.n
+            let r=std.f64.sqrt(dx*dx+dy*dy)
+            assert s.score==(r<=goal.r+0.0001)
+            let f=s.flight.to_f64()/1000.0
+            assert std.f64.abs(8.0*s.rise/(f*f)-9.80665)<0.01
+            goals[s.target.to_u64()]=true
+            levels[(seed/103%4).to_u64()]=true
+            if s.score {good=true} else {miss=true}
+            for wind in [ -3.7f64,3.7] {
+                for i in 0i32..26 {
+                    let (e,n,w)=range_ball(s,wind,s.flight*i/20)
+                    if range_clear(e,n,w)==0 {continue}
+                    let p=site_point(origin,e,n,w)
+                    assert p.x>=2428.65 && p.x<2558.35 && p.y>=1004.3 && p.y<1127.96
+                }
+            }
+        }
+    }
+    assert good && miss
+    for seen in goals {assert seen}
+    for seen in levels {assert seen}
+}
+
+test "Topgolf Las Vegas pickup stays clear of the targets through both turns" {
+    let (a,b,h)=range_picker(0)
+    let (e,n,t)=range_picker(108000)
+    assert std.f64.abs(a-e)+std.f64.abs(b-n)<0.001 && std.f64.abs(t-h-std.f64.TAU)<0.001
+    let cups=range_cups()
+    for i in 1i32..=1080 {
+        let (x,y,z)=range_picker(i*100)
+        let dx=x-a
+        let dy=y-b
+        let step=std.f64.sqrt(dx*dx+dy*dy)
+        assert step>0.21 && step<0.22 && std.f64.abs(z-h)<0.05
+        for cup in cups {
+            let u=x-cup.e
+            let v=y-cup.n
+            assert std.f64.sqrt(u*u+v*v)>cup.r+2.9
+        }
+        a=x
+        b=y
+        h=z
+    }
+}
+
+test "Topgolf Las Vegas cart casts a shadow at both solstices and none at night" {
+    let a=Vec.filled(2560*1664,0xaaaaaau32)
+    let b=Vec.filled(2560*1664,0xaaaaaau32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    for ms in [1797915630000i64,1782068430000,1797883230000] {
+        let d=range_at(ms)
+        let t=vegas_date(ms)
+        let sun=air_sun(t,conditions_light(t,Conditions{}))
+        for c in mut a {c=0xaaaaaa}
+        for c in mut b {c=0xaaaaaa}
+        range_cart(mut a,mut keys,mut tiles,Pan{},range_origin(),d,t.daylight,sun)
+        range_cart(mut b,mut keys,mut tiles,Pan{},range_origin(),d,t.daylight,AircraftSun{})
+        let delta=0i32
+        for y in 1004i32..1130 {
+            for x in 2428i32..2560 {
+                let i=(y*2560+x).to_u64()
+                if a[i]!=b[i] {delta+=1}
+            }
+        }
+        assert tiles!=0 && (delta>0)==(t.hour==12)
+    }
+}
+
+test "Topgolf Las Vegas checks the plate, clips on Home and South and repaints printable cells" {
+    let ms=1798426831600i64
+    let t=vegas_date(ms)
+    let clock=DistrictClock{now:ms,phase:ms}
+    let d=range_clock(t,clock)
+    let p=ridge_pan(1240,284)
+    assert range_visible(p) && range_visible(Pan{})
+    for q in [ridge_pan(-132,0),ridge_pan(2560,0),ridge_pan(0,-660),ridge_pan(0,1130)] {
+        assert !range_visible(q)
+    }
+    let blank=0x343657u32
+    let frame=Vec.filled(2560*1664,blank)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    clear_damage(mut keys)
+    golf_range(mut frame,mut keys,mut tiles,[],p,t,clock)
+    golf_range(mut frame,mut keys,mut tiles,Vec.filled(1280*832,blank),p,t,clock)
+    assert tiles==0
+    range_paint(mut frame,mut keys,mut tiles,p,d,t,clock.sky)
+    assert tiles!=0
+    let other=Vec.filled(frame.len(),blank)
+    let next=Vec.filled(patch_cells(),1u64)
+    for q in [Pan{},ridge_pan(1241,285),ridge_pan(-63,0),ridge_pan(2479,0),
+              ridge_pan(1240,-595),ridge_pan(1240,1063)] {
+        for c in mut other {c=blank}
+        range_paint(mut other,mut next,mut tiles,q,d,t,clock.sky)
+        for y in 1004i32..1130 {
+            for x in 2428i32..2560 {
+                let u=x-q.x
+                let v=y-q.y
+                if u<0 || v<0 || u>=2560 || v>=1664 {continue}
+                assert other[(v*2560+u).to_u64()]==frame[((y-p.y)*2560+x-p.x).to_u64()]
+            }
+        }
+    }
+    let changed=0i32
+    for i in 0u64..frame.len() {
+        if frame[i]==blank {continue}
+        let x=(i%2560).to_i32()
+        let y=(i/2560).to_i32()
+        assert x+p.x>=2428 && x+p.x<2560 && y+p.y>=1004 && y+p.y<1130
+        assert keys[(512*((y+1)/7)+x/5).to_u64()]==0
+        changed+=1
+    }
+    assert changed>600 && changed<1800
+    ascii_finish(mut frame,keys)
+    assert ascii_frame(frame)
+}

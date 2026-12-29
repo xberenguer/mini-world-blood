@@ -1,0 +1,107 @@
+namespace projector
+
+test "Blue Willow matches both signed SX stop lists on all three schedules" {
+    // The half-open lookup window is 68 s. Sample each window once.
+    let counts=[74i32,73,60,61,60,60]
+    let orders=[35658703i32, -18590132,35742077, -11253636,36870466, -7353826]
+    let index=0u64
+    for service in 1i32..=3 {
+        for west in [true,false] {
+            let count=0i32
+            let order=0i32
+            let previous=0i64
+            for k in 0i64..1430 {
+                let hit=willow_day(service,west,0,k*68000)
+                if hit.due==0 {continue}
+                assert hit.due-previous>=600000
+                previous=hit.due
+                count+=1
+                let value=(hit.due/1000).to_i32()
+                order+=count*(if hit.profile==1 {-value} else {value})
+            }
+            assert count==counts[index] && order==orders[index]
+            index+=1
+        }
+    }
+}
+
+test "Blue Willow respects service days, overnight tails and Pacific clock changes" {
+    for start in [1787468400000i64,1793520000000,1798704000000,1798790400000,1805007600000,1818831600000] {
+        let first=willow_call(start+6679000,false)
+        let last=willow_call(start+96233000,true)
+        assert first.origin==start && first.due==start+6679000
+        assert last.origin==start && last.due==start+96233000
+    }
+    assert willow_call(1798704000000+43441000,false).due!=0
+    assert willow_call(1798790400000+45509000,false).due!=0
+    for t in [0i64,1787478233000,1818924679000,1999999999999] {
+        assert willow_call(t,false).due==0 && willow_call(t,true).due==0
+    }
+    assert willow_run(TerminalCall{},false).size==0
+    assert !willow_reaches(no_extension(),summerlin_pan( -8862,3752))
+}
+
+test "Blue Willow keeps the crossing clear while waiting and meets both far curbs" {
+    let t=1798491029000i64
+    for west in [false,true] {
+        let post=if west {strip_xy(36.144526, -115.320625)} else {strip_xy(36.144284, -115.31945)}
+        for profile in [0i32,1] {
+            let run=willow_run(TerminalCall{due:t,profile:profile},west)
+            let pos=terminal_position(run,t)
+            assert pos.brake && pos.doors && pos.speed==0.0 && pos.at-9.0>17.0
+            let door=gate_metres(willow_point(west,pos.at+7.0),post)
+            assert gate_sq(door)<1.1*1.1
+            let line=terminal_position(run,t-22000)
+            assert line.brake==(profile==1) && !line.doors
+            if profile==1 {assert line.at+9.0< -15.1 && line.speed==0.0}
+            let first=run.knots[0].at
+            let last=run.knots[run.size-1].at
+            let prev=terminal_position(run,first)
+            assert prev.power==0 && terminal_position(run,last).power==0
+            for k in 1i64..(last-first)/100 {
+                let phase=first+100*k
+                let now=terminal_position(run,phase)
+                assert now.speed>=0.0 && now.speed<13.0 && now.at>=prev.at && now.at-prev.at<1.3
+                assert std.f64.abs(now.speed-prev.speed)<0.25
+                assert now.doors==(phase>t-3000 && phase<t+3000)
+                let a=willow_point(west,now.at)
+                let b=willow_point(west,now.at+1.0)
+                assert (a.x>b.x)==west && (a.y<b.y)==west
+                prev=now
+            }
+        }
+    }
+}
+
+test "Blue Willow shows both directions, keeps their brakes distinct and obeys Summerlin cover" {
+    let t=1798491029000i64
+    let p=summerlin_pan( -8863,3753)
+    let east=willow_coach(p,t,false)
+    let west=willow_coach(p,t,true)
+    assert east.visible && east.sx && east.doors && east.brake
+    assert west.visible && west.sx && !west.doors && west.brake
+    assert !willow_coach(p,t+180000,false).visible && !willow_coach(p,t+180000,true).visible
+    assert !willow_coach(summerlin_pan(0,0),t,false).visible
+    assert willow_coach(p,t+21000,true).doors && willow_coach(p,t,false)==east
+    let mask=Pan{x:p.x+2*WEST_WIDTH,y:p.y}
+    let plain=0x102137u32
+    let pix=Vec.filled(2560*1664,plain)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let cover=Vec.filled(WEST_SUN_BYTES,0u8)
+    let tiles=0u64
+    for bus in [east,west] {
+        let x=bus.dots[9].x/256
+        let y=bus.dots[9].y/256
+        west_bus_ink(mut pix,mut keys,mut tiles,cover,mask,bus,256,256)
+        for j in y-11..=y+11 {
+            for i in x-11..=x+11 {
+                assert pix[(j*2560+i).to_u64()]==plain
+                let k=2*((mask.y+j-2*NORTH_TOP)/4*WEST_SUN_W+(mask.x+i-2*WEST_LEFT)/4).to_u64()+1
+                cover[k]=15
+            }
+        }
+        tiles=0
+        west_bus_ink(mut pix,mut keys,mut tiles,cover,mask,bus,0,256)
+        assert tiles!=0 && pix[(y*2560+x).to_u64()]!=plain
+    }
+}

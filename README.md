@@ -2,7 +2,7 @@
 
 An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas keeps local time, down to the queues at traffic lights and the last fountain show at midnight.
 
-**[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · **[Full map](https://xberenguer.github.io/mini-world-blood/?region=full)** · [189 things to find](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
+**[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · **[Full map](https://xberenguer.github.io/mini-world-blood/?region=full)** · [195 things to find](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
 
 **[Download the Los Angeles preview](https://github.com/xberenguer/mini-world-blood/releases/download/la-preview-20261229/Los-Angeles.html)** · [Downtown and Echo Park guide](docs/la/README.md) · [Earth and the Mojave](docs/world/README.md)
 
@@ -12,7 +12,7 @@ An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas ke
 
 [A day in 17 seconds](https://xberenguer.github.io/mini-world-blood/gallery/strip-day.gif?v=day-hold-2) · [Full frame](https://xberenguer.github.io/mini-world-blood/gallery/vegas.webp?v=two-expressions-1) · [Replay the opening view](https://xberenguer.github.io/mini-world-blood/#view=1798437724000,0,0) · [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira · Map data © Google and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)
 
-Choose **Full map** in the viewer, then **Load map** to add the outer neighborhoods, mountains and Lake Mead at your current position. The extra download is about 443 MB.
+Choose **Full map** in the viewer, then **Load map** to add the outer neighborhoods, mountains and Lake Mead at your current position. The extra download is about 353 MB.
 
 [Watch the skaters at Fontainebleau](https://xberenguer.github.io/mini-world-blood/#view=1798428600000,-368,-1243) or [visit the same deck in summer](https://xberenguer.github.io/mini-world-blood/#view=1782070200000,-368,-1243). Click or drag to move. Tap a time arrow for one minute, hold to speed up, or pick a time on the clock. Reload a replay to start it again. **Now** returns to live Vegas time without moving the camera. Try **Destinations → City tour** to explore hands-free.
 
@@ -68,7 +68,7 @@ Watch the fairways green up in spring. The small putting greens hold their color
 
 [Explore Summerlin](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-11518,-1368) · [Hope Valley Street](https://xberenguer.github.io/mini-world-blood/#view=1798412115000,1250,4736) · [More neighborhoods](docs/INNERBLOCKS.md)
 
-The original map now includes [**34,999 more building outlines**](docs/INNERGAPS.md) along residential streets. The small city download includes their roofs, windows and moving shadows, plus [measured road colors](docs/PAVEMENT.md) and [3.7 million ground samples](docs/GROUND.md) across seven city surveys. Choose **Full map** for [outer neighborhoods](docs/RIMBLOCKS.md), [measured roof colors](docs/ROOFCOLORS.md) and [I‑11 through Henderson](docs/OUTERHOMES.md#past-college-drive). The regional download adds 443 MB.
+The original map now includes [**34,999 more building outlines**](docs/INNERGAPS.md) along residential streets. The small city download includes their roofs, windows and moving shadows, plus [measured road colors](docs/PAVEMENT.md) and [3.7 million ground samples](docs/GROUND.md) across seven city surveys. Choose **Full map** for [outer neighborhoods](docs/RIMBLOCKS.md), [measured roof colors](docs/ROOFCOLORS.md) and [I‑11 through Henderson](docs/OUTERHOMES.md#past-college-drive). The regional download adds 353 MB.
 
 ## New Year’s Eve
 

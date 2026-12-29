@@ -1,0 +1,116 @@
+namespace projector
+
+// The STRAT's Big Shot uses the straight part of the existing mast.
+// CPP describes the guides from elevation 281 to 317 metres. The
+// advertised ride height differs. See docs/BIGSHOT.md.
+const SHOT_RISE:f64=36.0
+
+@overflow(wrap)
+fn shot_registered(day:[u32],night:[u32])->bool {
+    if day.len()<NORTH_BAND || night.len()<NORTH_BAND {return false}
+    let box=north_box(true)
+    let h=14695981039346656037u64
+    for y in box.top..box.bottom {
+        for x in box.left..box.right {
+            let k=((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()
+            let pair=(day[k]&0xffffff).to_u64()|((night[k]&0xffffff).to_u64()<<24)
+            h=(h^pair)*1099511628211
+        }
+    }
+    h==0x90e6aee2a2bec4fd
+}
+
+// Rounded velocity changes at every turning point. A 0.70 s air
+// launch gives about 3.9 g apparent at first and a top speed just
+// below 45 mph. The smaller rebounds give way to a slow final descent.
+// End time (ms), height (m), acceleration and braking time (ms).
+priv fn shot_steps()->[(i32,f64,i32,i32);10] {
+    [(3170,SHOT_RISE,700,2060),(6290,3.8,1670,950),(8710,23.0,830,1410),
+        (11150,3.2,1370,860),(13050,13.2,710,1060),(14950,2.8,1070,710),
+        (16450,8.6,670,820),(17950,3.2,810,650),(19150,5.6,510,650),
+        (24800,0.0,900,1600)]
+}
+
+priv fn shot_lift(age:i32)->f64 {
+    if age<=0 || age>=24800 {return 0.0}
+    let start=0i32
+    let last=0.0
+    for (end,top,accel,brake) in shot_steps() {
+        if age<end {
+            let t=(age-start).to_f64()
+            let s=(end-age).to_f64()
+            let a=accel.to_f64()
+            let b=brake.to_f64()
+            let span=(end-start).to_f64()-0.5*(a+b)
+            let k=if t<a {0.5*t*t/a} else if s<b {span-0.5*s*s/b} else {t-0.5*a}
+            return last+(top-last)*k/span
+        }
+        start=end
+        last=top
+    }
+    0.0
+}
+
+@derive(Copy,Eq)
+struct ShotLoad {age:i32=0,party:i32=0,first:i32=0,power:i32=0,signal:i32=0}
+
+priv fn shot_open(t:VegasTime)->bool {
+    if t.year<2026 || t.weekday==2 || t.weekday==3 || t.hour<14 || t.hour>=22 {return false}
+    // Hold regular dispatches during the Dec 31 party at the top.
+    !(t.year==2026 && t.month==12 && t.day==31 && t.hour>=20)
+}
+
+priv fn shot_load(t:VegasTime,clock:DistrictClock)->ShotLoad {
+    if !shot_open(t) {return ShotLoad{}}
+    let wind=breeze(clock.sky)
+    let x=wind.0.to_f64()
+    let y=wind.1.to_f64()/0.69
+    let gust=std.f64.sqrt(0.5*(x*x+y*y)).to_i32()
+    let power=valley_dry(clock.sky)*(256-lamp_fade(gust-1170,450))/256
+    if power<=0 {return ShotLoad{}}
+    // Faster turnover in the 2 PM offer and on weekend evenings.
+    // A short irregular delay leaves room to board and unload.
+    let busy=(t.weekday==0 || t.weekday>=5) && t.hour>=18
+    let span=if t.hour==14 {150000i32} else if busy {180000} else {240000}
+    let hour=minute_ms(t,clock.now).to_i32()%3600000
+    let key=(t.year*512+t.month*32+t.day).to_i64()
+    let seed=auto_seed(key,t.hour*40+hour/span)
+    let age=hour%span-50000-seed%31*1000
+    if age<= -17500 || age>=42100 {return ShotLoad{}}
+    let size=if busy || t.hour==14 {12i32+seed/31%5} else {6+seed/31%11}
+    let signal=lamp_fade(std.num.min(age+3700,1200-age),950)*power/256
+    ShotLoad{age:age,party:size,first:seed/155%16,power:power,signal:signal}
+}
+
+priv fn shot_seat(load:ShotLoad,i:i32)->i32 {
+    let n=(i*5+load.first)%16
+    if n>=load.party {return 0}
+    let age=std.num.min(load.age+17500-n*690,42100-load.age-n*650)
+    load.power*lamp_fade(age,1600)/256
+}
+
+// OSM way 135457469, © OpenStreetMap contributors, ODbL 1.0.
+// This is the north_sites survey centre in display coordinates.
+// Keep the crown and the roof's existing shadow in the survey.
+priv fn shot_base()->MapPin {
+    MapPin{x:2.0*274.698343+0.5,y:0.5-2.0*496.05243-0.55*281.0}
+}
+
+priv fn shot_visible(p:Pan)->bool {
+    p.north && south_overlap(p,270,-587,280,-569)
+}
+
+fn shot_ride(mut pix:[u32],mut keys:[u64],mut tiles:u64,map:South,p:Pan,t:VegasTime,clock:DistrictClock) {
+    if !shot_visible(p) || t.year<2026 || newyear_age(clock.now)>=0 {return}
+    let .Some(n)=map.north else {return}
+    if !n.bigshot {return}
+    let ride=shot_load(t,clock)
+    let at=shot_base()
+    shot_guides(mut pix,mut keys,mut tiles,p,at,t,ride.signal)
+    let h=shot_lift(ride.age)
+    if h>0.0 && ride.power<256 {
+        shot_car(mut pix,mut keys,mut tiles,p,at,t,ShotLoad{},0.0,256-ride.power)
+    }
+    let k=if h>0.0 {ride.power} else {256i32}
+    shot_car(mut pix,mut keys,mut tiles,p,at,t,ride,h,k)
+}
