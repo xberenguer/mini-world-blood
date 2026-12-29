@@ -1,5 +1,9 @@
 # Walt Disney Concert Hall
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-590000,155000,5450"><img src="../gallery/la-grand.webp" alt="Sunlight picks out the folded edges of the concert hall roof" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 Start on Bunker Hill at 1×. Look for the bright saddle roof across Grand Avenue, then move closer to see the raised garden on the left. The last two cameras compare an ordinary evening with the reception on December 31, 2026.
 
 ```sh

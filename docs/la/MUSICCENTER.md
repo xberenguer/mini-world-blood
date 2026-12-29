@@ -1,5 +1,9 @@
 # Jerry Moss Plaza and the Music Center
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1783741200000,-490000,392000,14000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-music.webp"><img src="../gallery/la-music.gif" alt="Dancers on Jerry Moss Plaza during a July evening" width="100%"></picture></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 Start on July 10, 2026 at 8:40 PM Pacific. Follow the light across the dancers between the circular Mark Taper Forum and the curved roof of the Dorothy Chandler Pavilion. Compare July 3 at the same time to see the illuminated fountain. Revisit after the August 14 finale, then watch the outdoor tree light up on November 30.
 
 ```sh

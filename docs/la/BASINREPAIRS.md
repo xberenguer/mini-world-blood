@@ -1,5 +1,9 @@
 # Recovering lost Los Angeles building outlines
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798390800000,-23142800,-4138100,3550"><img src="../gallery/la-santa.webp" alt="Roads and surveyed low roofs on the west side of Los Angeles" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 The initial `la-basin-repairs.bin` is the reproducible first step for the [expanded northern edition](NORTHBUILDINGS.md). This step adds **204 surveyed buildings** whose narrow openings or corners failed the original half-metre conversion. It preserves all 104 courtyards across 42 buildings. Together the source outlines cover 426,355 m². The [three district files](BUILDINGS.md), [two Los Angeles regional files](BASINBUILDINGS.md) and [Orange County file](ORANGEBUILDINGS.md) keep their original geometry, hashes and preparation commands. The [LAX terminal](../../tools/terrain/LAX.md#terminal-complex-and-courtyards) has its own measured tiers and is excluded here.
 
 ## Sources and coverage

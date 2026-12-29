@@ -83,7 +83,51 @@ const samples = {
   games:[1793501280000,-4207000,-4353000,7000],
   gates:[1793501280000,-4207000,-4353000,2350],
   empty:[1798574835000,-4207000,-4353000,6000],
-  lanes:[1798513200000,-17647000,-2258000,4000]
+  lanes:[1798513200000,-17647000,-2258000,4000],
+  oclow:[1798408836217,34280000,-35176000,2850],
+  ocbay:[1798408836217,16653000,-37055000,4750],
+  ocam:[1798390800000,34280000,-35176000,2850],
+  ocnight:[1798428735000,34280000,-35176000,2850],
+  laxday:[1798478546000,-15417000,-12240000,435],
+  laxnight:[1798514508000,-15417000,-12240000,435],
+  laxterminal:[1798514508000,-15300000,-12000000,1600],
+  laxtakeoff:[1798514508000,-15021000,-12709000,5000],
+  vermont:[1778872035000,-3730000,-3690000,2350],
+  bloom:[1778872035000,-4571000,-3649000,7000],
+  jefferson:[1778872035000,-3995000,-3197000,7000],
+  jeffwinter:[1768075635000,-3995000,-3197000,7000],
+  jefffall:[1796674035000,-3995000,-3197000,7000],
+  grands:[1798574835000,-590000,155000,2350],
+  sunset:[1798770600000,-590000,155000,5000],
+  westam:[1798390800000,-3200000,-300000,3300],
+  westpm:[1798412400000,-3200000,-300000,3300],
+  westnight:[1798428735000,-3200000,-300000,3300],
+  glendale:[1798408836217,-2500000,12500000,4500],
+  glendam:[1798390800000,-2500000,12500000,4500],
+  glendpm:[1798412400000,-2500000,12500000,4500],
+  glendnight:[1798428735000,-2500000,12500000,4500],
+  pasadena:[1798408836217,12500000,11500000,4410],
+  pasam:[1798390800000,12500000,11500000,4410],
+  westlate:[1798412400000,-7480000,-45000,5200],
+  westearly:[1798390800000,-7480000,-45000,5200],
+  civicshow:[1790394000000,-302000,242000,2350],
+  civicquiet:[1790480400000,-302000,242000,2350],
+  music:[1783741200000,-490000,392000,2350],
+  dance:[1783741200000,-490000,392000,7000],
+  fountain:[1783136400000,-490000,392000,7000],
+  winterlights:[1796089680000,-490000,392000,7000],
+  concert:[1798408836217,-590000,155000,5450],
+  nightconcert:[1798574835000,-590000,155000,5450],
+  deck:[1798478546000,-17634000,-2260000,12500],
+  bridgepm:[1798514508000,-17634000,-2260000,12500],
+  resid:[1798478546000,-3583000,-5500000,3700],
+  resid2:[1798478546000,2208000,2186000,3700],
+  marina:[1798408836217,-19814000,-10050000,1530],
+  holly:[1798408836217,-9600000,5320000,1600],
+  santa:[1798390800000,-23142800,-4138100,3550],
+  housewinter:[1798389000000,-7480000,-45000,5200],
+  housesummer:[1782068400000,-7480000,-45000,5200],
+  danceclose:[1783741200000,-490000,392000,14000]
 };
 const digest = page => page.evaluate(async () => {
   const canvas = document.querySelector('canvas');
@@ -176,6 +220,10 @@ async function test(browser) {
   await p.mouse.move(x-58,y+30);
   await p.mouse.up();
   await wait(p,() => document.querySelector('canvas').dataset.east !== '4328000');
+  await p.selectOption('#place','houses');
+  await wait(p,() => document.querySelector('canvas').dataset.east === '-7480000');
+  await p.selectOption('#place','terminal');
+  await wait(p,() => document.querySelector('canvas').dataset.east === '-15300000');
   await p.selectOption('#place','skyline');
   await wait(p,() => document.querySelector('canvas').dataset.east === '-1057000');
   await p.selectOption('#place','boats');
@@ -190,6 +238,15 @@ async function test(browser) {
     assert(overflow<=1,'horizontal overflow '+width+' by '+overflow);
   }
   await p.setViewportSize({width:1100,height:740});
+  for (const [name,clock,east] of [['houseam',1798390800000,-7480000],
+      ['housepm',1798412400000,-7480000],['jet',1798514506500,-15021000],
+      ['dance',1783741200000,-490000]]) {
+    await p.selectOption('#place',name);
+    await p.waitForFunction(({clock,east}) => {
+      const data = document.querySelector('canvas').dataset;
+      return +data.east === east && +data.ms >= clock && +data.ms < clock + 20000;
+    },{clock,east},{timeout:15000});
+  }
   await p.selectOption('#place','countdown');
   await wait(p,() => document.querySelector('canvas').dataset.zoom === '6500');
   const replay = await state(p);

@@ -1,5 +1,9 @@
 # The Grand LA
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-590000,155000,5450"><img src="../gallery/la-grand.webp" alt="The Grand across the avenue from the curved concert hall" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 Across the avenue from [Walt Disney Concert Hall](CONCERTHALL.md), a silver hotel and a taller residential tower rise in steps over a pedestrian plaza. Start with the whole district. Compare the pair at noon and on the evening of December 31, then move closer to see clusters of windows go dark overnight.
 
 ```sh

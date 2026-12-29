@@ -1,5 +1,9 @@
 # Orange County building outlines
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,34280000,-35176000,2850"><img src="../gallery/la-orange.webp" alt="Varying roof shapes on a surveyed Orange County block" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 The optional `la-orange-buildings.bin` layer extends the [regional buildings](BASINBUILDINGS.md) into western Orange County. It uses the same City Hall origin and camera. A separate directory covers 392000–448000 E and 3712000–3760000 N in WGS84 / UTM zone 11N. Only entire outlines inside both the regional map and the Census Orange County boundary can appear. This rectangle cuts through the county, especially in the east and south. Other gaps include rejected measurements, changes since the surveys, and small buildings below the projected size threshold.
 
 ## Sources and dates

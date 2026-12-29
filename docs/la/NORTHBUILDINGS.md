@@ -1,5 +1,11 @@
 # Measured heights north of Downtown
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798390800000,-2500000,12500000,4500"><img src="../gallery/la-glendale.webp" alt="Morning light falls on low-rise blocks in Glendale" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,12500000,11500000,4410"><img src="../gallery/la-pasadena.webp" alt="Short walls in Pasadena and the gaps between houses" width="100%"></a>
+
 The expanded `la-basin-repairs.bin` keeps the [initial 204 outlines](BASINREPAIRS.md) verbatim, adds **9,383 surveyed footprints** and gives **2,607 previously flat roofs** a measured height. The 11,990 additions and corrections cover 3,322,334.5 m². Of these, 10,062 have an area of 60–350 m² with axis-aligned box sides between 5 and 36 m. Size alone cannot establish residential use. Their new wall and roof finishes are illustrative unless the earlier layer already carried a color sample.
 
 ## Dated sources

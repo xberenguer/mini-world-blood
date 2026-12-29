@@ -1,5 +1,9 @@
 # Eight fountains and a citywide evening
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1790394000000,-302000,242000,2350"><img src="../gallery/la-ferraro.webp" alt="A civic evening at the lighted Ferraro water court" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 At 8:40 PM Pacific on Friday, September 25, 2026, follow the lights from the John Ferraro Building across [Jerry Moss Plaza](MUSICCENTER.md) and [Grand Park](GRANDPARK.md) to the crown of City Hall. Compare the next evening, then move in on the water and revisit it after midnight. The final two views show the different summer and winter shadows at 1 PM.
 
 ```sh

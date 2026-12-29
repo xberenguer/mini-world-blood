@@ -1,5 +1,9 @@
 # Los Angeles tree cover through the year
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1778872035000,-4571000,-3649000,7000"><img src="../gallery/la-bloom.webp" alt="Violet flowering trees along the southern streets" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 At noon on May 15, 2026, compare downtown streets with the green slopes around Echo Park. Move south for the tree-lined blocks near USC. Violet clusters line parts of [South Vermont Avenue](https://www.openstreetmap.org/way/398780878) and [West Jefferson Boulevard](https://www.openstreetmap.org/way/586604962). The last three views revisit West Jefferson in May, December and January.
 
 ```sh
