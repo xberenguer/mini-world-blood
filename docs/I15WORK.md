@@ -8,7 +8,7 @@ This December shift is simulated. Compare [the parked truck at setup](https://xb
 
 Look along northbound I-15 between Tropicana and Flamingo. The white cab and amber service bed face northwest. Follow the two lime vests above the truck. One worker brings cable from the cab while the other guides a small pavement cutter under a cool work light.
 
-[NDOT’s September 10, 2025 notice](https://www.dot.nv.gov/Home/Components/News/News/8538/395) scheduled the northbound reduction to two lanes for pavement loop detector installation, from 8 p.m. on September 11 to 6 a.m. on September 12 Pacific. The existing [road calendar](../src/closures.blood) represents the reduction by diverting one of the two illustrated northbound streams. Its later maintenance windows are simulated. The equipment, positions, people, timing within a shift and vehicle movements are illustrative on **all** dates.
+[NDOT's September 10, 2025 notice](https://www.dot.nv.gov/Home/Components/News/News/8538/395) scheduled the northbound reduction to two lanes for pavement loop detector installation, from 8 p.m. on September 11 to 6 a.m. on September 12 Pacific. The existing [road calendar](../src/closures.blood) represents the reduction by diverting lane 5 and leaving two northbound through positions. Its later maintenance windows are simulated. The equipment, positions, people, timing within a shift and vehicle movements are illustrative on **all** dates.
 
 ## Where to look
 
