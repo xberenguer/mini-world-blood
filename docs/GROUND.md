@@ -1,5 +1,17 @@
 # Surveyed ground in the original city
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-12420,-1470"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/ground-summerlin.webp?v=1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/ground-summerlin.gif?v=1" alt="The afternoon sun fades over open ground between the streets at the edge of Summerlin." width="580"></picture></a>
+
+[Summerlin at noon](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-12420,-1470) · [Wide view](https://xberenguer.github.io/mini-world-blood/gallery/ground-summerlin-view.webp?v=1) · [After dark](https://xberenguer.github.io/mini-world-blood/#view=1798434115000,-12420,-1470)
+
+Watch the open ground along the edge of the neighborhood as daylight fades. The clip advances six minutes per frame through 6:24 pm. Roof and street lighting continue to use the original night samples.
+
+| Eastern side streets | Open ground in the south |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,6420,1408"><img src="https://xberenguer.github.io/mini-world-blood/gallery/ground-east.webp?v=1" alt="Roofs and warm open blocks south of the eastern approach." width="360"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,3900,3068"><img src="https://xberenguer.github.io/mini-world-blood/gallery/ground-desert.webp?v=1" alt="A road crosses ground with gradual changes in brightness in the south valley." width="360"></a> |
+
+## Coverage
+
 The December 29, 2026 UTC preparation assigns daylight tones to
 **3,712,869 of 11,951,443** verified open ground samples. The illustrated
 Strip, roads, parking, water, registered sites, planted surfaces, roofs,
@@ -100,6 +112,16 @@ all 3,712,869 by 49,152. Check broader soil at
 `-12420 -1470`, `-10728 4736`, `3900 3068` and `6420 1408`.
 These views still include unmeasured ground. Recheck the observations
 and masks when the source imagery, roofs, geometry or daylight bake changes.
+
+## Install
+
+The city and full browser downloads share a [1.60 MB survey](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-ground-20261229). To add only this file to an existing prepared map, run the following command from the source directory. Use the [full installation](VALLEYWORK.md#download-prepared-data) for a new map.
+
+```sh
+python3 -BS tools/terrain/stage.py ground ../prepared-city
+```
+
+The [Blood renderer](../src/cityground.blood) applies this file only when the original city and its solar survey agree. It reads the visible part of each row once per new exposure. A stationary camera at a fixed light level reuses the previous result. Missing or incompatible files leave the original colors intact.
 
 ## VGM1
 

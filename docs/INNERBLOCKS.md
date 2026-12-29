@@ -1,20 +1,20 @@
 # Restoring streets with missing houses
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-11518,-1368"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/city-bossa.webp?v=29p1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-bossa.gif?v=29p1" alt="The light changes over the homes and long avenue at Bossa Nova Drive in Summerlin." width="580"></picture></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-11518,-1368"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/city-bossa.webp?v=29g1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-bossa.gif?v=29g1" alt="The light changes over the homes and long avenue at Bossa Nova Drive in Summerlin." width="580"></picture></a>
 
 [Bossa Nova Drive at noon](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-11518,-1368) · December 28, 2026 · The clip follows the same block from 6 a.m. to midnight in 15-minute steps. Select a picture to open its camera. The original city can show every example here without downloading the mountains.
 
 | Living Rose Street | Hope Valley Street |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798412115000,7122,3160"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-rose.webp?v=29p1" alt="A daylight crop of the houses off Living Rose Street." width="362"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798412115000,1250,4736"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-hope.webp?v=29p1" alt="Small roofs fill the streets near Hope Valley and Anticline." width="362"></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798412115000,7122,3160"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-rose.webp?v=29g1" alt="A daylight crop of the houses off Living Rose Street." width="362"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798412115000,1250,4736"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-hope.webp?v=29g1" alt="Small roofs fill the streets near Hope Valley and Anticline." width="362"></a> |
 
 | Florrie Avenue | Elm Drive |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798412115000,4738,-3128"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-florrie.webp?v=29p1" alt="New roof outlines along the northern streets near Florrie Avenue." width="362"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798412115000,2530,-3328"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-elm.webp?v=29p1" alt="The junctions and nearby buildings in the Elm Drive neighborhood." width="362"></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798412115000,4738,-3128"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-florrie.webp?v=29g1" alt="New roof outlines along the northern streets near Florrie Avenue." width="362"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798412115000,2530,-3328"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-elm.webp?v=29g1" alt="The junctions and nearby buildings in the Elm Drive neighborhood." width="362"></a> |
 
 | Palace Monaco Avenue after dark | Eastern survey at noon |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798434115000,-5294,2632"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-monaco.webp?v=29p1" alt="Warm and unlit windows on side streets near Palace Monaco Avenue." width="362"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,7226,1408"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-east.webp?v=29p1" alt="East side streets and roofs at the former travel limit." width="362"></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798434115000,-5294,2632"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-monaco.webp?v=29g1" alt="Warm and unlit windows on side streets near Palace Monaco Avenue." width="362"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,7226,1408"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-east.webp?v=29g1" alt="East side streets and roofs at the former travel limit." width="362"></a> |
 
 ## What changed
 
@@ -156,7 +156,7 @@ The [numeric release](https://github.com/xberenguer/mini-world-blood/releases/ta
 python3 -B tools/terrain/stage.py city ../prepared-city
 ```
 
-For [surveyed street colors](PAVEMENT.md), add `--pavement`. For the regional atlas as well, use the [full installation](VALLEYWORK.md#download-prepared-data). A missing or mismatched file leaves the earlier city available. Each installed survey must match the registered elevation or map checksums before it receives any new roofs. The worker checks the decoded SHA-256. Both hosts check the header, CRC32C, tile order, building heights and projected bounds in Blood.
+Add `--pavement` for [street colors](PAVEMENT.md) and `--ground` for [yards and open ground](GROUND.md). For the regional atlas as well, use the [full installation](VALLEYWORK.md#download-prepared-data). A missing or mismatched file leaves the earlier city available. Each installed survey must match the registered elevation or map checksums before it receives any new roofs. The worker checks the decoded SHA-256. Both hosts check the header, CRC32C, tile order, building heights and projected bounds in Blood.
 
 ### Light at the map edge
 

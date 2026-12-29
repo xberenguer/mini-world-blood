@@ -1,12 +1,12 @@
 # Measured road tones
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-11518,-1368"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/city-bossa.webp?v=29p1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-bossa.gif?v=29p1" alt="The light changes over the homes and long avenue at Bossa Nova Drive in Summerlin." width="580"></picture></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-11518,-1368"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/city-bossa.webp?v=29g1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-bossa.gif?v=29g1" alt="The light changes over the homes and long avenue at Bossa Nova Drive in Summerlin." width="580"></picture></a>
 
 [Watch the light change in Summerlin](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-11518,-1368) · Follow the broad diagonal avenue past Bossa Nova Drive. At midday each surveyed stretch keeps a quarter of its original texture. The rest comes from one of three road colors measured in 2024.
 
 | East side at noon | Living Rose Street |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,7226,1408"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-east.webp?v=29p1" alt="East side streets and roofs at the former travel limit." width="362"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798412115000,7122,3160"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-rose.webp?v=29p1" alt="A daylight crop of the houses off Living Rose Street." width="362"></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,7226,1408"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-east.webp?v=29g1" alt="East side streets and roofs at the former travel limit." width="362"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798412115000,7122,3160"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-rose.webp?v=29g1" alt="A daylight crop of the houses off Living Rose Street." width="362"></a> |
 
 ## Coverage
 
@@ -38,7 +38,7 @@ python3 -BS tools/terrain/stage.py pavement ../prepared-city
 
 The [download](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-pavement-20261229) is 562,680 bytes. For a new installation, see [all layer options](VALLEYWORK.md#download-prepared-data).
 
-[Blood](../src/citypavement.blood) reads only the spans that the camera or changing sky has exposed. It blends the measured color into the day sample before computing twilight. The lamp and night samples stay intact. Controls at the Strip and at night on both sides of the city matched the original frames byte for byte. This survey changes road brightness. The [house outlines](INNERBLOCKS.md) and [outer roads](REGIONALTRAFFIC.md) come from separate files.
+[Blood](../src/citypavement.blood) reads only the spans that the camera or changing sky has exposed. It blends the measured color into the day sample before computing twilight. The lamp and night samples stay intact. Controls at the Strip and at night on both sides of the city matched the original frames byte for byte. This survey changes road brightness. The [house outlines](INNERBLOCKS.md), [open ground](GROUND.md) and [outer roads](REGIONALTRAFFIC.md) come from separate files.
 
 ## Ground and exposure checks
 
