@@ -10,8 +10,10 @@ this derivative. Never use it for weather alerts or navigation.
 
 Use Python 3.11+, NumPy, pyproj and Rasterio with GDAL GRIB2 and netCDF
 support. Tested with Rasterio 1.5.2 and GDAL 3.12.2. Choose a fresh directory
-`$work` outside the checkout. The three [pinned scenes](../../tools/weather/mojave_events.txt)
-use 47,209,239 bytes of source data together. Add `--offline` to replay cached
+`$work` outside the checkout. The fifteen [pinned scenes](../../tools/weather/mojave_events.txt)
+list 242,784,875 bytes of input objects before deduplication. Fourteen
+are historical samples for the cities and the route. The last is a
+separate test of publication time. Add `--offline` to replay cached
 scenes. The last command separately samples current conditions once.
 
 ```sh
