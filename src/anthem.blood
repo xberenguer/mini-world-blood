@@ -1,0 +1,103 @@
+namespace projector
+
+// Bicentennial Parkway at Anthem Highlands Drive in Henderson. These
+// are unique route keys in the checksum-locked December VFO1 survey.
+// Keep the existing tickets, lane allocation, roads and deck masks.
+const ANTHEM_WEST:i64=1489270602
+const ANTHEM_EAST:i64=294934084
+const ANTHEM_NORTH:i64=755172026
+const ANTHEM_SOUTH:i64=2118634043
+
+// Nearest points on the two directional polylines to the TRINA station.
+// Free-flow path times in ms. Queues may move a crossing into the next hour.
+@inline
+fn anthem_anchor(key:i64,original:i64)->i64 {
+    match key {ANTHEM_WEST=>6821,ANTHEM_EAST=>104910,_=>original}
+}
+
+// NDOT 0031546, March 11-18 2025. Join Tuesday at 11:00. Allocate
+// 7 x 10,700 using the directional annual split 4,036 : 6,711 and round
+// cumulative hourly shares within each direction, starting Sunday.
+// https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0031546.pdf
+fn anthem_hour(west:bool,index:u64)->i64 {
+    let week=if west {
+        [
+            25i32,10,4,16,10,25,56,126,172,280,304,269,254,239,218,212,235,214,188,121,94,69,35,25,
+            9,6,9,11,32,60,143,253,288,244,257,267,291,262,259,275,224,199,203,128,82,62,31,25,
+            15,10,6,7,28,62,145,254,309,260,288,300,278,318,294,380,287,278,210,170,88,65,20,13,
+            6,5,4,7,23,92,252,468,385,384,344,298,286,321,290,355,298,396,320,182,134,62,24,21,
+            5,7,7,8,20,86,247,474,373,279,233,241,245,284,243,320,247,264,215,132,100,33,36,18,
+            16,5,11,10,23,77,189,443,343,280,297,379,303,312,307,318,284,277,221,152,119,56,48,36,
+            20,11,9,12,19,23,66,139,221,277,328,307,307,286,249,257,243,265,206,143,110,70,44,30]
+    } else {
+        [
+            52i32,23,15,8,13,16,56,127,202,262,347,455,472,470,441,435,418,402,372,336,246,154,71,41,
+            23,25,6,9,11,30,96,141,238,303,350,440,478,419,467,495,558,573,489,362,269,146,63,39,
+            26,20,10,12,14,21,86,161,239,263,380,432,472,479,648,739,674,743,576,428,312,179,78,33,
+            21,4,8,8,8,31,114,400,324,302,375,437,439,459,684,665,743,572,589,514,333,196,80,39,
+            27,11,13,15,9,26,112,372,311,325,363,366,403,449,580,639,660,709,574,397,311,166,89,48,
+            31,22,9,22,16,29,110,374,341,367,435,547,514,538,581,664,662,652,563,465,294,208,104,69,
+            40,38,13,11,23,13,53,132,254,330,381,450,546,499,489,551,553,475,438,353,282,210,120,92]
+    }
+    week[index].to_i64()
+}
+
+// The four signal nodes have distinct OSM IDs. Share the eastbound
+// clock across the two carriageways and shift the cross street by half
+// the simulated 95 s cycle. Do not retime other signals on these routes.
+const ANTHEM_MAIN:i64=78116
+const ANTHEM_SIDE:i64=ANTHEM_MAIN-47500
+
+fn anthem_signal(route:i64,signal:i64)->i64 {
+    if (route==ANTHEM_EAST && signal==29289616) ||
+            (route==ANTHEM_WEST && signal==230339014) {return ANTHEM_MAIN}
+    if route==ANTHEM_NORTH && signal==374796586 {return ANTHEM_SIDE}
+    0
+}
+
+// All four through movements narrow to one effective slot apiece in
+// VFO1. Use the FHWA's 1.89 s saturation headway rounded to 1.9 s.
+// Reconstruct in ticket order. If the next slot falls on red, it heads
+// a new queue. Never compress a platoon twice at consecutive signals.
+fn anthem_wait(mut previous:i64,at:i64,bias:i64)->i64 {
+    let ready=std.num.max(at,previous+1900)
+    previous=ready+std.num.max(0i64,54000-(ready+bias)%95000)
+    previous-at
+}
+
+// At 22 departures per full green the busiest direction needs extra
+// history. In 11 cycles plus 56 s of upstream delay the 743/h peak
+// supplies at most 228 cars plus two partial four-ticket groups. This
+// is less than 242 spaces. Include one more cycle for the leading cut.
+fn anthem_lookback(route:i64,pad:i64)->i64 {
+    if route==ANTHEM_EAST {return std.num.max(pad,12i64*95000)}
+    if route==ANTHEM_WEST || route==ANTHEM_NORTH || route==ANTHEM_SOUTH {
+        return std.num.max(pad,5i64*95000)
+    }
+    pad
+}
+
+// rim_wait can start a queued car 1.5 s early, plus up to 365 ms
+// of driver variation. Show green 2 s before nominal discharge and
+// amber from 1 s before the approach closes. Allow 1.5 s of all red.
+fn anthem_hue(ms:i64,bias:i64)->u32 {
+    let t=(ms+bias)%95000
+    if t<3000 || t>=94000 {0xffbf30}
+    else if t<52000 {0xff3231}
+    else {0x44ffad}
+}
+
+// Near-side indicators at the mapped approaches, shifted to the right
+// curb by an estimated 4.25/7.5/5.5/2.5 m. Same lattice as the cars,
+// before the dial blend, camera interpolation and whole-frame ASCII fit.
+fn anthem_lamps(mut out:[u32],v:RimView,bits:[u8]) {
+    if v.x>7383 || v.y>3338 || v.x+1280<7357 || v.y+832<3318 {return}
+    let pan=Pan{x:v.x*2,y:v.y*2}
+    let main=anthem_hue(v.phase,ANTHEM_MAIN)
+    let side=anthem_hue(v.phase,ANTHEM_SIDE)
+    for lamp in [(7369.89f64,3321.39f64,main),(7370.50,3335.03,main),
+            (7380.13,3329.28,side),(7360.07,3325.59,side)] {
+        let p=RoadPoint{x:lamp.0,y:lamp.1,dx:0.0,dy:0.0}
+        road_fleet_lamp(mut out,pan,p,lamp.2,396-v.day/3,bits,false)
+    }
+}
