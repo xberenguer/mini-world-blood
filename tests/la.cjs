@@ -8,7 +8,7 @@ const ascii = require('./printable.cjs');
 const html = fs.readFileSync(process.argv[2],'utf8');
 const files = [...html.matchAll(/<script type="application\/octet-stream" data-size="(\d+)">([^<]+)<\/script>/g)]
   .map(m => ({size:+m[1],bytes:Uint8Array.from(Buffer.from(m[2],'base64')).buffer}));
-assert.equal(files.length,11);
+assert.equal(files.length,13);
 assert(html.includes("connect-src 'none'"));
 assert(!html.includes('__LA_'));
 assert.equal(html.match(/<script id="host" type="text\/plain">([\s\S]*?)<\/script>/)[1],
@@ -40,6 +40,9 @@ async function frame(ms,east,north,zoom) {
   await ask({kind:'start',files},'ready');
   const hall = [1798408836217,0,0,3300];
   const original = await frame(...hall);
+  const wide = await frame(1798408836217,-1288000,-8814000,19);
+  assert.notEqual(wide,await frame(1798430436217,-1288000,-8814000,19));
+  assert.equal(wide,await frame(1798408836217,-1288000,-8814000,19));
   const board = await frame(1798606482000,755000,242000,25000);
   assert.notEqual(board,await frame(1798606573000,755000,242000,25000));
   const south = await frame(1798408836217,-3937000,-3430000,4100);

@@ -1,13 +1,15 @@
 # Explore Los Angeles
 
 [Explore Los Angeles in your browser](https://xberenguer.github.io/mini-world-blood/la/)
-or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/la-districts-20261229/Los-Angeles.html)
+or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/la-region-20261229/Los-Angeles.html)
 and open it in a recent desktop browser. The file works offline. No install,
 account or local artwork is needed. Start at City Hall at 2 PM Pacific on
 December 27, 2026. **Live** returns to the current time in Los Angeles.
 
 | Choose | Try this |
 | --- | --- |
+| [Full region](BASIN.md) | See the whole 128 × 96 km area in daylight. Select **Region after dark** for the night view. |
+| LA basin | Zoom in on the 64 × 48 km central area. Try the LAX, Hollywood Hills, Long Beach and Mount Wilson presets. |
 | Downtown | [Open a 7 PM replay](https://xberenguer.github.io/mini-world-blood/la/#view=1798426884121,-560700,203800,1350) and press Play. Compare the cool office towers, white City Hall crown and warm streetlights. |
 | [Angels Flight](ANGELSFLIGHT.md) | In daylight, watch the two cars pass on the hillside. |
 | [Hollywood Freeway](../../tools/terrain/LA_ROADS.md#us-101-through-traffic) | Watch the headlights disappear beneath the downtown bridges. |
@@ -29,9 +31,10 @@ Dated replays set the event time and start playback. **Pause** freezes time whil
 The three districts cover **42.0625 km²** from Echo Park through the Civic
 Center and South Park to Exposition Park. They contain [36,058 building outlines](BUILDINGS.md),
 [688.917 km of carriageways and 15,695 selected lights](../../tools/terrain/LA_ROADS.md)
-and [10,515,625 two-metre land-cover cells](COVER.md). Detailed streets and buildings
-end at the survey boundary, where only the wider regional backdrop remains.
-Greater Los Angeles and the street-level drive to Las Vegas are unfinished.
+and [10,515,625 two-metre land-cover cells](COVER.md). Outside the detailed districts,
+[regional terrain and 883,534 road segments](BASIN.md) cover 12,288 km².
+Individual buildings beyond these districts and continuous street detail
+along the drive to Las Vegas are in progress.
 The [globe and the Mojave](../world/README.md) have separate views in this edition.
 
 Measured locations and estimated behaviour play different roles. Vehicle
@@ -70,9 +73,9 @@ No wallpaper or image derived from one is in the release.
 
 ## Native reproduction
 
-For fixed-frame tests, download the [ten public numeric layers](https://github.com/xberenguer/mini-world-blood/releases/download/la-districts-20261229/la-survey.zip)
+For fixed-frame tests, download the [twelve public numeric layers](https://github.com/xberenguer/mini-world-blood/releases/download/la-region-20261229/la-survey.zip)
 and keep the [source notices](SOURCES.md) alongside them. Use the
-[release source](https://github.com/xberenguer/mini-world-blood/tree/la-districts-20261229).
+[release source](https://github.com/xberenguer/mini-world-blood/tree/la-region-20261229).
 From the repository root, with Blood and the normal platform dependencies
 installed, put the files in a fresh directory outside your checkout.
 
@@ -114,7 +117,7 @@ is a folder of native PPM hashes, one per line in `atlas-NAME.sha` for
 the views in [the browser test](../../web/la/check.cjs). The optional
 `LA_PERSONAL` directory enables a separate local-only file test.
 
-Tests matched 21 public frames byte for byte across macOS,
+Tests matched 31 public frames byte for byte across macOS,
 Linux and Chromium. The offline browser tests cover animation, fixed
 time, live time, winter and summer conversion, pause, four-way drag,
 click, zoom, resize and restart. See [credits](SOURCES.md) for the

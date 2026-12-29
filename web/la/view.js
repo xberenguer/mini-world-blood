@@ -2,6 +2,10 @@
 const $ = id => document.getElementById(id);
 const canvas = $('canvas'), main = canvas.parentElement;
 const places = {
+  region:[-1288000,-8814000,19], basin:[-1288000,-814000,38], hills:[-7165000,9000000,335],
+  lax:[-15417000,-12240000,435], santa:[-23449000,-4540000,280], port:[-706000,-34733000,185],
+  pasadena:[9200000,10288000,220], valley:[-20742000,15386000,105], wilson:[17356000,18795000,147],
+  longbeach:[4328000,-32076000,380], ana:[34315000,-34515000,195],
   hall:[0,0,3300], park:[-206000,157000,4300], center:[-560700,203800,1100], bunker:[-700000,95000,3600],
   skyline:[-1057000,-265000,2350], bank:[-1057000,-172000,5200], wells:[-830000,-10000,6100],
   wilshire:[-1580000,-271000,5400], broadway:[-242000,-11000,11000], arena:[-2265000,-1166000,3800],
@@ -12,6 +16,7 @@ const places = {
 };
 const replays = {
   trains:[1798606482000,[755000,242000,25000]],
+  wideNight:[1798430436217,places.region],
   nyela:[1798790390000,places.park],
   countdown:[1798790394000,[62000,43000,6500]],
   autumn:[1792893600000,places.park]
@@ -24,7 +29,7 @@ let paused = !!replay, live = false, start = performance.now();
 let stamp = replay ? clamp(replay[0],first,last) : 1798408836217;
 let ready = false, busy = false, changed = true, timer, context;
 let art = 0, plates, personal = false, serial = 0;
-let zoom, queue = [], worker;
+let zoom, continuousZoom, queue = [], worker;
 const readTime = () => live ? Date.now() : clamp(Math.round(stamp + (paused ? 0 : performance.now()-start)),first,last);
 const pacific = new Intl.DateTimeFormat('en-US', {timeZone:'America/Los_Angeles',
   hourCycle:'h23', year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -99,8 +104,11 @@ function receive({data}) {
   canvas.dataset.frame = ++serial;
   canvas.dataset.personal = String(personal);
   $('note').textContent = '';
-  $('scale').textContent = Number((data.zoom/1000).toFixed(2))+'×';
-  $('edition').textContent = personal && data.day > 56 && data.zoom < 9500 ? 'Personal + survey' : 'Street survey';
+  $('scale').textContent = Number((data.zoom/1000).toFixed(data.zoom < 100 ? 3 : 2))+'×';
+  const near = data.zoom >= 210 && data.east >= -4750000 && data.east <= 2000000 &&
+    data.north >= -4750000 && data.north <= 4250000;
+  $('edition').textContent = near ? (personal && data.day > 56 && data.zoom < 9500 ?
+    'Personal + survey' : 'Street survey') : 'Greater LA';
   showTime(readTime());
   busy = false;
   if (changed || queue.length) request();
@@ -112,13 +120,15 @@ document.onvisibilitychange = () => {
 };
 function jump(name,view = places[name]) {
   $('place').value = name;
-  zoom = view[2];
+  continuousZoom = zoom = view[2];
   queue = [[1,...view,0,0,0,0]];
   request();
 }
 function move(x,y,dx,dy,factor = 1) {
   $('place').value = 'personal';
-  const z = clamp(Math.round(zoom*factor),550,32000);
+  // Preserve sub-step wheel motion at the widest scale.
+  continuousZoom = clamp(continuousZoom*factor,16,32000);
+  const z = Math.round(continuousZoom);
   const prior = queue.at(-1);
   const cmd = [2,0,0,z,...[x,y,dx,dy].map(n => Math.round(n*1000))];
   // Merge same-scale drags while the last frame is still painting.
@@ -264,8 +274,8 @@ $('remove').onclick = () => {
 
 async function openViewer() {
   showTime(stamp);
-  if (replay) jump('personal',[clamp(replay[1],-4750000,2000000),
-    clamp(replay[2],-4750000,4250000),clamp(replay[3],550,32000)]);
+  if (replay) jump('personal',[clamp(replay[1],-65288000,62712000),
+    clamp(replay[2],-56814000,39186000),clamp(replay[3],16,32000)]);
   else jump('hall');
   if (!window.DecompressionStream || !window.Worker || !window.WebAssembly) {
     throw new Error('Open this file in a current browser with WebAssembly and gzip support.');
@@ -275,9 +285,14 @@ async function openViewer() {
   URL.revokeObjectURL(url);
   worker.onerror = e => fail(e.message || 'Unable to load the renderer.');
   worker.onmessage = receive;
-  const files = [...document.querySelectorAll('script[data-size]')].map(t => ({
-    size:Number(t.dataset.size), bytes:Uint8Array.from(atob(t.textContent.trim()),c => c.charCodeAt(0)).buffer
-  }));
+  const files = [...document.querySelectorAll('script[data-size]')].map(t => {
+    const size = Number(t.dataset.size), encoded = t.textContent.trim();
+    t.remove();
+    if (Uint8Array.fromBase64) return {size,bytes:Uint8Array.fromBase64(encoded).buffer};
+    const raw = atob(encoded), bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return {size,bytes:bytes.buffer};
+  });
   const transfer = files.map(f => f.bytes);
   const message = {kind:'start',files};
   if (!replay && canvas.transferControlToOffscreen && typeof OffscreenCanvas !== 'undefined') {

@@ -1,0 +1,170 @@
+namespace projector
+
+// LAG1. A 128 × 96 km sheet in UTM zone 11N. Both ground levels
+// contain a north-first field of class/height words followed by RGB565.
+// The last section keeps the original 200 m MJV1 monthly observations.
+const LA_BASIN_BYTES:u64=58372868
+const LA_BASIN_SEASONS:u64=51000064
+const LA_WEST:f64= -65288.0
+const LA_NORTH:f64=39186.0
+const LA_EAST:f64=62712.0
+const LA_SOUTH:f64= -56814.0
+
+fn la_basin_valid(d:[u8])->bool {
+    if d.len()!=LA_BASIN_BYTES {return false}
+    let head=[0x3147414cu32,LA_BASIN_BYTES.to_u32(),32611,320000,3808000,4000,3000,
+        32,128,640,480,200,2021,2024,2025,1]
+    for i in 0u64..head.len() {
+        if std.bytes.load_u32_le(d,i*4)!=head[i] {return false}
+    }
+    std.bytes.load_u32_le(d,LA_BASIN_BYTES-4)==0x85436709 &&
+        std.hash.crc32c(d[..LA_BASIN_BYTES-4])==0x85436709
+}
+
+@derive(Copy)
+struct LaGrid {
+    start:u64=64,colors:u64=24000064,width:u64=4000,height:u64=3000,step:f64=32.0
+}
+
+fn la_grid(wide:bool)->LaGrid {
+    if wide {return LaGrid{start:48000064,colors:49500064,width:1000,height:750,step:128.0}}
+    LaGrid{}
+}
+
+@inline
+priv fn la_half(d:[u8],at:u64)->u32 {
+    d[at].to_u32()+(d[at+1].to_u32()<<8)
+}
+
+@inline
+priv fn la_rgb565(c:u32)->u32 {
+    let r=c>>11
+    let g=(c>>5)&63
+    let b=c&31
+    ((r*8+r/4)<<16)|((g*4+g/16)<<8)|(b*8+b/4)
+}
+
+@inline
+priv fn la_area_mix(a:u32,b:u32,c:u32,d:u32,x:u32,y:u32)->u32 {
+    twilight(twilight(d,c,x),twilight(b,a,x),y)
+}
+
+@inline
+priv fn la_area_rgb(d:[u8],p:u64,w:u64,u:u32,v:u32)->u32 {
+    la_area_mix(la_rgb565(la_half(d,p)),la_rgb565(la_half(d,p+2)),
+        la_rgb565(la_half(d,p+w)),la_rgb565(la_half(d,p+w+2)),u,v)
+}
+
+// A regional night sample measures emitted light over a 200 m footprint.
+// Interpolate low-frequency sky glow, then distribute it using the local
+// surface and street grid. Ocean cells never inherit adjacent harbour light.
+@inline
+priv fn la_area_glow(d:[u8],u:f64,v:f64)->i32 {
+    let x=std.f64.clamp(u/200.0-0.5,0.0,638.999999)
+    let y=std.f64.clamp(v/200.0-0.5,0.0,478.999999)
+    let at=LA_BASIN_SEASONS+4+(x.to_u64()+640*y.to_u64())*24
+    let a=(x-x.to_u64().to_f64())
+    let b=(y-y.to_u64().to_f64())
+    let top=d[at].to_f64()*(1.0-a)+d[at+24].to_f64()*a
+    let bottom=d[at+15360].to_f64()*(1.0-a)+d[at+15384].to_f64()*a
+    std.f64.round(top+(bottom-top)*b).to_i32()
+}
+
+@inline
+priv fn la_basin_dark(color:u32,kind:u32,night:i32,z:f64)->u32 {
+    if kind==8 {return 0x030911}
+    let level=std.num.clamp(night-23,0,140)
+    let lum=((color>>8)&255).to_i32()
+    let built=if kind==5 {std.num.clamp(155+(lum-131)*3,48,255)}
+        else if kind==6 {62} else {18}
+    let distant=std.f64.round(224.0-152.0*roof_curve((z-0.035)/0.56)).to_i32()
+    let strength=level*level/68*built/256*distant/256
+    let warm=twilight(0xffefd9,0xf29b53,std.num.clamp((night-88)*4,0,236).to_u32())
+    twilight(warm,0x070b15,std.num.clamp(strength,0,233).to_u32())
+}
+
+// Monthly EVI and snow come from the containing 200 m observation.
+// A tree canopy, dry grass, asphalt and seawater respond differently
+// to the same seasonal signal.
+@inline
+priv fn la_season_ink(color:u32,kind:u32,point:MojaveSample)->u32 {
+    if kind==8 {return color}
+    let c=color
+    if kind<=4 && point.months>0 {
+        let green=std.num.clamp(((point.green-0.15)*386.0).to_i32(), -36,117)
+        let tint=if green>0 {0x477036u32} else {0xad874c}
+        let amount=if green>0 {green} else { -2*green}
+        let strength=if kind==1 {amount/2} else {amount}
+        c=twilight(tint,c,strength.to_u32())
+    }
+    if point.snow>0.0 && point.height>700 {
+        c=twilight(0xe6edf0,c,std.f64.min(232.0,point.snow*270.0).to_u32())
+    }
+    c
+}
+
+@inline
+priv fn la_area_color(d:[u8],grid:LaGrid,u:f64,v:f64,z:f64,light:BasinLight,
+        sun:MojaveSun,phase:MojavePhase)->u32 {
+    if u<0.0 || u>=128000.0 || v<0.0 || v>=96000.0 {return 0x060912}
+    let x=std.f64.clamp(u/grid.step-0.5,0.0,grid.width.to_f64()-1.000001)
+    let y=std.f64.clamp(v/grid.step-0.5,0.0,grid.height.to_f64()-1.000001)
+    let fx=x-x.to_u64().to_f64()
+    let fy=y-y.to_u64().to_f64()
+    let i=2*(x.to_u64()+grid.width*y.to_u64())
+    let pitch=2*grid.width
+    let kind=la_half(d,grid.start+i+(if fx>=0.5 {2u64} else {0})+
+        (if fy>=0.5 {pitch} else {0}))>>12
+    let base=la_area_rgb(d,grid.colors+i,pitch,(256.0*fx).to_u32(),(256.0*fy).to_u32())
+    let night=0u32
+    if light.level<65536 {
+        night=la_basin_dark(base,kind,la_area_glow(d,u,v),z)
+        if light.level==0 {return night}
+    }
+    let p=grid.start+i
+    let a=(la_half(d,p)&4095).to_f64()
+    let b=(la_half(d,p+2)&4095).to_f64()
+    let c=(la_half(d,p+pitch)&4095).to_f64()
+    let e=(la_half(d,p+pitch+2)&4095).to_f64()
+    let east=((b-a)*(1.0-fy)+(e-c)*fy)/grid.step
+    let north=((a-c)*(1.0-fx)+(b-e)*fx)/grid.step
+    let site=LA_BASIN_SEASONS+24*((u/200.0).to_u64()+640*(v/200.0).to_u64())
+    let phase_color=la_season_ink(base,kind,mojave_sample(d,site,phase))
+    let diffuse=mojave_incidence(sun,east,north)
+    let factor=if kind==8 {0.0f64} else if kind==5 {0.30} else {0.85}
+    let contrast=std.f64.clamp((diffuse-sun.up)*factor, -0.54,0.43)
+    let daylight=std.f64.clamp(sun.up*1.65,0.0,1.0)
+    let exposure=0.77+0.32*daylight+contrast*light.strength.to_f64()/100.0
+    let lit=brighten(phase_color,(256.0*exposure).to_u32())
+    sun_pixel(lit,night,light.sky)
+}
+
+fn la_area_ground(mut ground:[u32],data:[u8],v:LaView,light:BasinLight,ms:i64) {
+    if data.len()!=LA_BASIN_BYTES || ground.len()!=1280*832 || v.zoom<=0.0 {return}
+    let grid=la_grid(v.zoom<0.046)
+    let sun=mojave_sun(mojave_sky(ms),LA_ORIGIN_E+v.east.to_i32(),LA_ORIGIN_N+v.north.to_i32())
+    let phase=mojave_phase(ms)
+    for y in 0i32..832 {
+        let row=y.to_u64()*1280
+        for x in 0i32..1280 {
+            let p=la_ground(v,x.to_f64(),y.to_f64())
+            ground[row+x.to_u64()]=la_area_color(data,grid,p.x-LA_WEST,LA_NORTH-p.y,
+                v.zoom,light,sun,phase)
+        }
+    }
+}
+
+test "LA basin grid owns all planar words and its seasonal tail" {
+    assert !la_basin_valid([]) && !la_basin_valid(b"LAG1")
+    let a=la_grid(false)
+    let b=la_grid(true)
+    assert a.start+2*a.width*a.height==a.colors
+    assert a.colors+2*a.width*a.height==b.start
+    assert b.start+2*b.width*b.height==b.colors
+    assert b.colors+2*b.width*b.height==LA_BASIN_SEASONS
+    assert LA_BASIN_SEASONS+640*480*24+4==LA_BASIN_BYTES
+    assert la_rgb565(0xffff)==0xffffff && la_rgb565(0x07e0)==0x00ff00
+    assert la_rgb565(0xf800)==0xff0000 && la_rgb565(0x001f)==0xff
+    assert la_basin_dark(0xbebebe,8,155,0.019)==la_basin_dark(0x313131,8,0,0.019)
+    assert la_basin_dark(0xbebebe,5,136,0.019)!=la_basin_dark(0xbebebe,5,0,0.019)
+}

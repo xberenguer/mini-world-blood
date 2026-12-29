@@ -26,7 +26,17 @@ const samples = {
   usc:[1798408836217,-3937000,-3430000,4100],
   bowl:[1798408836217,-4203000,-4353000,5200],
   trains:[1798606482000,755000,242000,25000],
-  depart:[1798606573000,755000,242000,15000]
+  depart:[1798606573000,755000,242000,15000],
+  big:[1798408836217,-1288000,-8814000,19],
+  core:[1798408836217,-1288000,-814000,38],
+  nightwide:[1798430436217,-1288000,-8814000,19],
+  metro:[1798408836217,-4800000,-2400000,79],
+  santamonica:[1798408836217,-23449000,-4540000,280],
+  lax:[1798408836217,-15417000,-12240000,435],
+  hills:[1798408836217,-7165000,9000000,340],
+  longbeach:[1798408836217,4328000,-32076000,380],
+  port:[1798426884121,-706000,-34733000,175],
+  wilson:[1798408836217,17356000,18795000,147]
 };
 const digest = page => page.evaluate(async () => {
   const canvas = document.querySelector('canvas');
@@ -102,6 +112,21 @@ async function test(browser) {
   await wait(p,() => Math.abs(+document.querySelector('canvas').dataset.east)>1000);
   await p.mouse.wheel(0,-180);
   await wait(p,() => +document.querySelector('canvas').dataset.zoom > 3300);
+  await p.selectOption('#place','region');
+  await wait(p,() => +document.querySelector('canvas').dataset.zoom === 19);
+  const wide = await state(p);
+  assert.deepEqual([wide.east,wide.north],['-1288000','-8814000']);
+  for (let i=0;i<6;i++) await p.mouse.wheel(0,-4);
+  await wait(p,() => +document.querySelector('canvas').dataset.zoom === 20);
+  await p.selectOption('#place','longbeach');
+  await wait(p,() => document.querySelector('canvas').dataset.north === '-32076000');
+  await p.mouse.move(x,y);
+  await p.mouse.down();
+  await p.mouse.move(x-58,y+30);
+  await p.mouse.up();
+  await wait(p,() => document.querySelector('canvas').dataset.east !== '4328000');
+  await p.selectOption('#place','skyline');
+  await wait(p,() => document.querySelector('canvas').dataset.east === '-1057000');
   await p.selectOption('#place','boats');
   await wait(p,() => +document.querySelector('canvas').dataset.zoom === 15000);
   for (const width of [1440,1000,820,768,486,393,360,320]) {
