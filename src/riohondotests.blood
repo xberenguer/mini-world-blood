@@ -1,15 +1,26 @@
 namespace projector
 
 test "Rio Hondo admits the local hourly analysis only after its archived release" {
-    let first=RIO_RELEASE[0].0
-    assert rio_current(first-1).issued==0 && rio_current(RIO_END).issued==0
-    assert rio_current(first+86400000).speed==0.0 && rio_current(first+366*86400000).flow==0.0
+    for date in 0u64..3 {
+        let first=RIO_RELEASE[date*9].0
+        assert rio_current(first-1).issued==0 && rio_current(RIO_END[date]).issued==0
+        assert rio_current(first).issued==first && rio_current(first).travel==0.0
+        assert rio_current(first+366*86400000).flow==0.0
+        assert rio_current(RIO_END[date]-1).issued==RIO_RELEASE[date*9+8].0
+    }
     let t=1707170160000i64
     let r=rio_current(t)
     assert r.issued==1707169392000 && std.f64.abs(r.speed-1.62)<0.000001
     assert std.f64.abs(r.flow-69.53)<0.000001
     assert std.f64.abs(rio_current(t+1000).travel-r.travel-1.62)<0.000001
+    let prior=rio_current(t-86400000)
+    let later=rio_current(t+604800000)
+    assert prior.issued==1707083093000 && later.issued==1707774378000
+    assert std.f64.abs(prior.flow-1.68)<0.000001 && std.f64.abs(later.flow-7.92)<0.000001
+    assert std.f64.abs(prior.speed-0.51)<0.000001 && std.f64.abs(later.speed-0.85)<0.000001
+    assert rio_current(t+86400000).speed==0.0
     for i in 1u64..RIO_RELEASE.len() {
+        if i%9==0 {continue}
         let (stamp,q,v)=RIO_RELEASE[i]
         let a=rio_current(stamp-1)
         let b=rio_current(stamp)
@@ -30,7 +41,7 @@ test "Rio Hondo preserves the bridge, foreground and static color on a replay se
     let g=Vec.filled(1280*832,dry)
     let h=Vec.filled(1280*832,dry)
     let depth=Vec.filled(1280*832,0u16)
-    for ms in [RIO_RELEASE[0].0-1,RIO_END,t+604800000] {rio_hondo(mut g,[],v,256,ms,.Both)}
+    for ms in [RIO_RELEASE[0].0-1,RIO_END[1],t+86400000] {rio_hondo(mut g,[],v,256,ms,.Moving)}
     rio_hondo(mut g,[],LaView{east:405500.0,north:v.north,zoom:7.0},256,t,.Both)
     rio_hondo(mut g,[],v,257,t,.Both)
     rio_hondo(mut g,depth[..40],v,256,t,.Both)
@@ -74,4 +85,35 @@ test "Rio Hondo preserves the bridge, foreground and static color on a replay se
     rio_hondo(mut g,[],v,256,t,.Bed)
     rio_hondo(mut g,[],v,256,t,.Moving)
     for k in 0u64..g.len() {assert g[k]==h[k]}
+}
+
+test "Rio Hondo keeps the surveyed floor, scales the current and never borrows another day's flow" {
+    let v=LaView{east:403146.516,north:3770572.471,zoom:3.5}
+    let t=1707170160000i64
+    let air=0x184e72u32
+    let g=Vec.filled(1280*832,air)
+    let h=Vec.filled(1280*832,air)
+    let s=Vec.filled(1280*832,air)
+    rio_hondo(mut s,[],v,256,t+86400000,.Both)
+    let bed=0u64
+    let last=0u64
+    for ms in [t+86400000,t-86400000,t+604800000,t] {
+        for k in 0u64..g.len() {g[k]=air;h[k]=air}
+        rio_hondo(mut g,[],v,256,ms,.Bed)
+        rio_hondo(mut h,[],v,256,ms,.Both)
+        let moving=0u64
+        for k in 0u64..g.len() {
+            if g[k]!=air {bed+=1}
+            if ms==t+86400000 {assert s[k]==h[k]}
+            if g[k]!=h[k] {moving+=1;assert s[k]!=air}
+        }
+        if ms==t+86400000 {assert moving==0 && bed>32000}
+        else {assert moving>last+100}
+        last=moving
+        rio_hondo(mut g,[],v,256,ms,.Moving)
+        for k in 0u64..g.len() {assert g[k]==h[k]}
+    }
+    for k in 0u64..g.len() {g[k]=air}
+    rio_hondo(mut g,[],v,256,RIO_RELEASE[0].0-1,.Both)
+    for k in 0u64..g.len() {assert g[k]==s[k]}
 }

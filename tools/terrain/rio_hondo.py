@@ -255,10 +255,9 @@ def main():
             analysis_rows[key] = analysis(*values)
         else:
             raise ValueError(key)
-    assert len(points) == 26 and len(analysis_rows) == 11
-    for date, row in (("2024020421", (168, 51)), ("2024021221", (792, 85))):
-        assert analysis_rows.pop(date)[1:] == row
-    verify("RIO_RELEASE", [analysis_rows[f"20240205{h}"] for h in range(14, 23)])
+    assert len(points) == 26 and len(analysis_rows) == 27
+    verify("RIO_RELEASE", [analysis_rows[f"202402{day:02d}{hour}"]
+                           for day in (4, 5, 12) for hour in range(14, 23)])
     xyz = np.vstack(points)
     encoded, bed = bed_geometry(xyz, flow, here)
     verify("RIO_BED", encoded)
