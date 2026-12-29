@@ -20,12 +20,12 @@ priv fn trip_opposite_focus(v:LaView,north:[u8],driver:I15Pin)->f64 {
 }
 
 priv fn trip_opposite_path(v:LaView,north:[u8],streets:[u8],driver:I15Pin,
-        pose:TripCar,p:TripPass,fade:f64)->TripOther {
+        pose:TripCar,p:TripPass,fade:f64,turn:i32)->TripOther {
     let r=if p.truck {10.0f64} else {2.4}
     let mid=trip_opposite_axle(north,streets,p.at,p.side)
     if mid.fade<=0.0 {return TripOther{}}
-    let a=trip_opposite_axle(north,streets,p.at-r,p.side)
-    let b=trip_opposite_axle(north,streets,p.at+r,p.side)
+    let a=trip_barstow_axle(north,streets,p, -r,turn)
+    let b=trip_barstow_axle(north,streets,p,r,turn)
     let quality=std.f64.min(mid.fade,std.f64.min(a.fade,b.fade))
     if quality<=0.0 {return TripOther{}}
     let drift=std.f64.max(std.f64.abs(a.shift-mid.shift),std.f64.abs(b.shift-mid.shift))
@@ -54,8 +54,8 @@ priv fn trip_opposite_path(v:LaView,north:[u8],streets:[u8],driver:I15Pin,
     if !p.truck {return TripOther{car:car,light:light}}
     // Survey each articulated truck along I15N. The outward vehicle
     // helper takes I15B stations and must never be used on this pack.
-    let joint=trip_opposite_axle(north,streets,p.at+5.4,p.side)
-    let centre=trip_opposite_axle(north,streets,p.at-2.3,p.side)
+    let joint=trip_barstow_axle(north,streets,p,5.4,turn)
+    let centre=trip_barstow_axle(north,streets,p, -2.3,turn)
     if joint.fade<=0.0 || centre.fade<=0.0 {return TripOther{}}
     let adjust=trip_hitch(a.ground,centre.ground,joint.ground)
     if adjust.x*adjust.x+adjust.y*adjust.y>0.25 {return TripOther{}}
@@ -66,6 +66,11 @@ priv fn trip_opposite_path(v:LaView,north:[u8],streets:[u8],driver:I15Pin,
 
 priv fn trip_opposite_pack(mut visible:[TripOther],v:LaView,north:[u8],streets:[u8],
         driver:I15Pin,now:i64)->u64 {
+    trip_opposite_queue(mut visible,v,north,streets,driver,now,[])
+}
+
+priv fn trip_opposite_queue(mut visible:[TripOther],v:LaView,north:[u8],streets:[u8],
+        driver:I15Pin,now:i64,slots:[TripMerge])->u64 {
     if (driver.stage!=2 && driver.stage!=4) || !(v.zoom>=1.5 && v.zoom<=14.0) ||
             i15_return_count(north)==0 || streets.len()!=TRIP_STREET_BYTES ||
             !std.f64.is_finite(driver.metre) || now<TRIP_FIRST || now>TRIP_LAST {return 0}
@@ -87,7 +92,10 @@ priv fn trip_opposite_pack(mut visible:[TripOther],v:LaView,north:[u8],streets:[
     let count=0u64
     for lane in 0i32..3 {
         let from=trip_north_clock(low,lane,false)
-        let until=trip_north_clock(high,lane,false)
+        let turn=slots.len()==256 && lane<2
+        // Delayed vehicles can be in the camera even when their free
+        // positions are downstream. The replay guard checks the bound.
+        let until=trip_north_clock(high,lane,false)+(if turn {60.0f64} else {0.0})
         let first=std.f64.floor((phase-until)/1.5).to_i32()-1
         let last=std.f64.ceil((phase-from)/1.5).to_i32()+1
         for j in first..last {
@@ -95,16 +103,20 @@ priv fn trip_opposite_pack(mut visible:[TripOther],v:LaView,north:[u8],streets:[
             let seed=grain(key,1491+lane)
             let elapsed=phase-1.5*j.to_f64()-trip_north_offset(key,lane)
             if elapsed<from || elapsed>until {continue}
-            let at=trip_north_clock(elapsed,lane,true)
+            let free=trip_north_clock(elapsed,lane,true)
+            let (at,brake)=trip_barstow_move(slots,now,key,lane,free)
+            if turn && (at<low || at>high) {continue}
             let truck=trip_north_truck(key,lane)
-            let weight=trip_north_admit(at,rates,lane,key,truck)
+            let sample=if turn {trip_barstow_rates_at(at)} else {at}
+            let weight=trip_north_admit(sample,rates,lane,key,truck)
             if weight<=0.0 {continue}
             let q=i15_return_sample(north,at)
             if q.stage!=stage || !grand_in(la_xy(v,q.east,q.north,0.0),23.0*v.zoom+2.0) {continue}
-            let side=(1-lane).to_f64()*3.66
+            let side=if turn {trip_barstow_side(at,lane)} else {(1-lane).to_f64()*3.66}
             let entry=roof_curve((std.f64.min(at-start,stop-at)-30.0)/85.0)
-            let request=TripPass{at:at,side:side,truck:truck,seed:seed}
-            let item=trip_opposite_path(v,north,streets,driver,pose,request,weight*entry)
+            let request=TripPass{at:at,side:side,truck:truck,seed:seed,brake:brake}
+            let item=trip_opposite_path(v,north,streets,driver,pose,request,weight*entry,
+                if turn {lane} else { -1i32})
             if item.car.alpha==0 {continue}
             if count==visible.len() {return count}
             let k=count
@@ -123,14 +135,18 @@ priv fn trip_opposite_pack(mut visible:[TripOther],v:LaView,north:[u8],streets:[
 // nonempty pack once on load. No mutable clock state or frame allocation.
 fn trip_opposing(mut surface:[u32],v:LaView,north:[u8],streets:[u8],driver:I15Pin,
         light:BasinLight,now:i64)->u64 {
-    trip_opposing_scene(mut surface,v,north,streets,driver,light,now,false)
+    trip_opposing_scene(mut surface,v,north,streets,driver,light,now,false,false)
 }
 
 priv fn trip_opposing_scene(mut surface:[u32],v:LaView,north:[u8],streets:[u8],driver:I15Pin,
-        light:BasinLight,now:i64,held:bool)->u64 {
+        light:BasinLight,now:i64,held:bool,barstow:bool)->u64 {
     if surface.len()!=1280*832 {return 0}
     let visible=[TripOther{};224]
-    let count=trip_opposite_pack(mut visible,v,north,streets,driver,now)
+    let count=if barstow {
+        let slots=[TripMerge{};256]
+        trip_barstow_slots(mut slots)
+        trip_opposite_queue(mut visible,v,north,streets,driver,now,slots)
+    } else {trip_opposite_pack(mut visible,v,north,streets,driver,now)}
     if held {
         for i in 0u64..count {
             let p=visible[i].car
