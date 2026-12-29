@@ -144,6 +144,23 @@ Run `blood test --release --guard -k Pointer` for [late and batched events](src/
 
 The calendar clock drives the [Rio bookings](src/venue.blood), [arena occupancy](src/arenagames.blood) and date-dependent closures. The motion clock governs short effects, vehicle dispatch and signal timing under a hold. On release both motion phases use the same calendar, visible ground and exposure. The previous phase fades over 500 ms. Aircraft that occupy the same stand throughout receive a single outline. Both phases mark the changed road, sign and aircraft groups for restoration. A camera change or exposure change requests a fresh projection.
 
+## Road verification before release
+
+Build and run `blood test --release --guard`. Then run the exact candidate
+from its prepared data directory. Each command must exit successfully.
+
+```sh
+./projector --road-check
+./projector --ascii-check
+```
+
+The [road verification record](docs/ROADCHECKS.md) gives the expected
+results, negative controls and remaining evidence gaps. Keep the logs
+with the candidate revision and data manifest. Test the installed path,
+including a replay after a cold start, and keep the previous verified
+release available. The first command is an offline audit. The normal
+wallpaper does no week or year scans while drawing a frame.
+
 ## Offline verification
 
 Run `python3 tools/vegas_check.py` from the checkout with Blood 0.0.22. The helper assembles a temporary package without either native window host or network bindings. It fails if a source boundary moves. [The Blood entry point](tools/offline.blood.in) runs the same fixed-time proofs as the Linux host with an empty timetable, a central view and registered side lighting. Python prepares the test data and compares the PPM hashes. The same command exercises 56 animated frames with a pan, rewind, release and live reset. The tests do not open a window or use saved history. See [the development log](PROGRESS.md) for measured counts on specific revisions.

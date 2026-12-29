@@ -1,0 +1,321 @@
+namespace projector
+
+test "Atlas road week retains both directions of every historical section without rounding drift" {
+    for (daily,profile) in [(46000i32,0i32),(41500,1),(39000,1),(184000,2),(211000,2)] {
+        let sum=0i32
+        for t in 0i32..168 {
+            sum+=fleet_volume(daily,profile,false,t)+fleet_volume(daily,profile,true,t)
+        }
+        assert sum==7*daily
+    }
+    assert fleet_volume(46000,0,true,108)==2037
+    assert fleet_volume(46000,0,false,108)==1854
+    assert fleet_volume(184000,2,true,108)==5314
+    assert fleet_volume(184000,2,false,108)==5287
+}
+
+test "Atlas road estimated splits conserve traffic and keep unmeasured freight on the right" {
+    for n in 1i32..=7 {
+        for loads in [0i32,1,73,715,3001,5459,6800,7400,12007] {
+            for bp in [0i32,300,1757,2294] {
+                let out=0i32
+                for lane in -3i32..=4 {
+                    let cars=fleet_quota(loads,bp,n,lane,false)
+                    let trucks=fleet_quota(loads,bp,n,lane,true)
+                    assert trucks>=0 && trucks<=FLEET_HEAVY
+                    if lane<=0 {assert trucks==0}
+                    assert cars>=0 && cars<=FLEET_SLOTS-(if lane>0 {FLEET_HEAVY} else {0})
+                    out+=cars+trucks
+                }
+                assert out==std.num.min(n*FLEET_SLOTS,loads)
+            }
+        }
+    }
+}
+
+test "Atlas road stations integrate both directions through the whole visible route" {
+    for stage in [2u32,3,4,5] {
+        for lane in -3i32..=3 {
+            let prior= -1.0f64
+            for i in 0u64..380 {
+                let m=i.to_f64()*961.15
+                let stamp=fleet_clock(stage,lane,m,false)
+                assert stamp>prior && std.f64.abs(fleet_clock(stage,lane,stamp,true)-m)<0.000001
+                prior=stamp
+            }
+        }
+    }
+}
+
+// Count actual candidate admissions through a given meter during one
+// Pacific hour. Recompute its windows as the other counter times advance.
+priv fn fleet_counter(leg:u32,k:u64,t:i64)->i32 {
+    let at=fleet_meter(leg,k)
+    let total=0i32
+    let count=fleet_width(at,leg)
+    for lane in ( -((count-1)/2))..=(count/2) {
+        let salt=fleet_salt(leg,lane)
+        let shift=std.f64.round(fleet_clock(leg,lane,at,false)*1000.0).to_i64()
+        let bias=(grain(salt,2199)%1440).to_i64()+180
+        let first=(t-shift-bias+FLEET_TICK-1)/FLEET_TICK
+        let job=fleet_duty(leg,lane,first)
+        let prior=0.0f64
+        let flags=[false;2000]
+        let heavy=0i32
+        for j in first..first+2000 {
+            if j*FLEET_TICK>=job.epoch {job=fleet_duty(leg,lane,j)}
+            assert job.first<=j && j<job.first+job.length
+            let pass=fleet_pass(mut job,j,salt,t+1800000)
+            let key=(if lane>0 && !job.truck {job.rank+FLEET_HEAVY} else if lane<=0 && job.truck {FLEET_SLOTS-1-job.rank} else {job.rank}).to_u64()
+            assert key<2000 && !flags[key]
+            flags[key]=true
+            if j>first {assert prior-pass.at>25.0}
+            prior=pass.at
+            let admission=fleet_placement(job,at).y
+            assert admission==0.0 || admission==1.0
+            if admission==1.0 {
+                total+=1
+                if pass.truck {heavy+=1}
+            }
+        }
+        if k<2 {
+            let key=336*k+(if leg==3 {0u64} else {168})+fleet_hour(t).to_u64()
+            let mix=ATLAS_TMAS_RIGS[key]
+            let expected=if lane==1 {mix.0} else if lane==0 {mix.1} else {mix.2}
+            assert heavy==expected
+        }
+    }
+    total
+}
+
+test "Atlas road tickets preserve the metered Friday noon flow on both sides of Primm and Cajon" {
+    // Representative Friday using the historical weekday medians.
+    let t=1798228800000i64
+    assert fleet_hour(t)==108
+    assert fleet_counter(3,0,t)==2037 && fleet_counter(2,0,t)==1854
+    assert fleet_counter(3,1,t)==1890 && fleet_counter(2,1,t)==1656
+    assert fleet_counter(3,2,t)==5314 && fleet_counter(2,2,t)==5287
+}
+
+test "Atlas road every hour of the paired Jean and Primm week admits its exact traffic and rig counts" {
+    let monday=1798228800000i64-108*3600000
+    for h in 0i32..168 {
+        let t=monday+h.to_i64()*3600000
+        assert fleet_hour(t)==h
+        for leg in [2u32,3] {
+            assert fleet_counter(leg,0,t)==fleet_volume(46000,0,leg==3,h)
+            assert fleet_counter(leg,1,t)==fleet_volume(41500,1,leg==3,h)
+        }
+    }
+}
+
+test "Atlas road depth ordering grows beyond 320 and reuses capacity without reviving old cars" {
+    let pool=AtlasRoadPool{}
+    let rows=[0u64;896]
+    for i in 0i32..2100 {
+        let item=AtlasTrafficPass{pass:TripPass{depth:(grain(i,1986)%81000).to_f64()*0.012}}
+        fleet_store(mut pool,mut rows,item)
+    }
+    let n=0u64
+    let prev= -1.0f64
+    for row in rows {
+        let at=row
+        while at>0 {
+            let p=pool.items[at-1]
+            assert p.pass.depth>=prev && n<2100
+            prev=p.pass.depth
+            n+=1
+            at=p.next
+        }
+    }
+    assert pool.n==2100 && n==pool.n
+    pool.n=0
+    rows=[0u64;896]
+    fleet_store(mut pool,mut rows,AtlasTrafficPass{})
+    assert pool.n==1 && rows[32]==1 && pool.items[0].next==0 && pool.items.len()==2100
+}
+
+test "Atlas road window includes short interior lanes and excludes remote demand" {
+    assert fleet_window_lanes(3,9145.0,11500.0)==7
+    assert fleet_window_lanes(3,10010.0,10014.0)==7
+    assert fleet_window_lanes(3,9980.0,10012.0)==4
+    assert fleet_window_lanes(3,117000.0,120000.0)==2
+    assert fleet_window_lanes(3,22150.0,22970.0)==0
+    assert fleet_window_lanes(5,60992.056,62093.782)==6
+    assert fleet_window_lanes(4,360178.46,361280.0)==5
+    assert fleet_window_lanes(2,60000.0,61000.0)==3
+    assert fleet_window_lanes(2,71510.0,74420.0)==6
+    for r in ATLAS_NORTH_LANES {
+        assert fleet_window_lanes(3,r.0-1.0,r.0+1.0)>=r.1
+    }
+}
+
+test "Atlas road gaps fade out on the supported side without sliding into another lane" {
+    for (edge,direction) in [(22125.0f64, -1.0f64),(22995.0,1.0)] {
+        for rig in [false,true] {
+            let t=AtlasTicket{leg:3,lane:1,truck:rig,h2:108}
+            let previous=0.0f64
+            for i in -1i32..=25 {
+                let sample=fleet_placement(t,edge+i.to_f64()*direction)
+                assert sample.x==3.66
+                assert sample.y>=previous && sample.y<=1.0
+                if i<=2 || (rig && i<=10) {assert sample.y==0.0}
+                previous=sample.y
+            }
+            assert previous==1.0
+        }
+    }
+}
+
+test "Atlas road measured lane shares conserve all 672 counter hours and honor lane limits" {
+    for key in 0u64..672 {
+        let n=if key>=336 && key<504 {2i32} else {3}
+        let profile=if key<336 {0i32} else {1}
+        let volume=fleet_volume(if profile==0 {46000i32} else {41500},profile,key%336<168,(key%168).to_i32())
+        let total=0i32
+        let left=0i32
+        let right=0i32
+        for lane in -3i32..=3 {
+            let cars=fleet_meter_quota(volume,n,lane,false,key)
+            let rigs=fleet_meter_quota(volume,n,lane,true,key)
+            assert cars>=0 && rigs>=0 && rigs<=fleet_rig_slots(lane)
+            assert cars<=FLEET_SLOTS-fleet_rig_slots(lane)
+            if lane!=1 && key>=336 {assert rigs==0}
+            if lane==1 {right=cars+rigs}
+            if lane==2-n {left=cars+rigs}
+            if lane>=2-n && lane<=1 {assert cars>0}
+            if lane<2-n || lane>1 {assert cars+rigs==0}
+            total+=cars+rigs
+        }
+        let (a,b)=ATLAS_TMAS_OUTER[key]
+        assert total==volume
+        assert std.f64.abs((right*10000-a*volume).to_f64())<=5000.0
+        assert std.f64.abs((left*10000-b*volume).to_f64())<=5000.0
+    }
+}
+
+test "Atlas road Jean five-axle daily means and Primm estimates survive weekly apportionment" {
+    let expected=[(18655i32,5124i32,266i32),(19110,5530,119),(33431,0,0),(33210,0,0)]
+    for week in 0u64..4 {
+        let sum=[0i32;3]
+        let n=if week==2 {2i32} else {3}
+        let profile=(week/2).to_i32()
+        for hour in 0u64..168 {
+            let key=week*168+hour
+            let v=fleet_volume(if profile==0 {46000i32} else {41500},profile,week%2==0,hour.to_i32())
+            for slot in 0u64..3 {
+                sum[slot]+=fleet_meter_quota(v,n,1-slot.to_i32(),true,key)
+            }
+        }
+        assert sum[0]==expected[week].0 && sum[1]==expected[week].1 && sum[2]==expected[week].2
+    }
+}
+
+test "Atlas road lane counts stay local to the Jean and state line counter sections" {
+    let jean=AtlasTicket{leg:3,lane:1,h0:108}
+    let cal=(139253.0f64,38000i32,1i32,1534i32)
+    let nv=(297082.5f64,46000i32,0i32,1757i32)
+    let cars=fleet_lane_quota(jean,2037,3,nv,108)
+    jean.truck=true
+    assert cars+fleet_lane_quota(jean,2037,3,nv,108)==371
+    jean.truck=false
+    assert fleet_lane_quota(jean,2037,2,nv,108)==fleet_quota(2037,1757,2,1,false)
+    assert fleet_lane_quota(jean,1700,3,cal,108)==fleet_quota(1700,1534,3,1,false)
+}
+
+test "Atlas road Cherry through lanes hold their positions and demand as three ramps merge" {
+    let volumes=0i32
+    for (q,paved) in [(10034.0f64,4i32),(10035.0,7),(10070.0,7),(10105.0,6),(10425.0,5),(11185.0,4)] {
+        assert opposite_lanes(q,2)==paved && fleet_width(q,3)==4
+        // The centre shifts right but the posted yellow edge stays put.
+        let offset=1.83*(paved-width_through(q,paved)).to_f64()
+        assert std.f64.abs(width_half(paved)-offset-width_half(4))<0.00001
+        let total=0i32
+        let lanes=fleet_window_lanes(3,q-0.05,q+0.05)
+        for lane in ( -((lanes-1)/2))..=(lanes/2) {
+            let job=AtlasTicket{leg:3,lane:lane,h2:108}
+            let spot=fleet_placement(job,q)
+            if lane< -1 || lane>2 {assert spot.y==0.0}
+            else {assert std.f64.abs(spot.x-(lane.to_f64()-0.5)*3.66)<0.00001}
+            let section=ATLAS_NORTH_FLOW[5]
+            let request=fleet_volume(section.1,section.2,true,108)
+            total+=fleet_lane_quota(job,request,4,section,108)
+            job.truck=true
+            total+=fleet_lane_quota(job,request,4,section,108)
+        }
+        assert total==4419
+        volumes+=total
+    }
+    assert volumes==6*4419
+}
+
+test "Atlas admitted passenger stays below 55 mph until clear of Mountain Pass" {
+    // f71d98f put this admitted car at 75612 m moving at 67.96 mph.
+    let j=999013004i64
+    let salt=fleet_salt(2, -1)
+    let duty=fleet_duty(2, -1,j)
+    let t=1798225974834i64
+    let p=fleet_pass(mut duty,j,salt,t)
+    assert !p.truck && duty.rank==498 && p.seed==57567
+    assert p.at>75610.0 && p.at<75614.0
+    assert fleet_placement(duty,p.at).y==1.0 && trip_inspection(p.at,false)==1.0
+    let b=fleet_pass(mut duty,j,salt,t+100)
+    let a=fleet_pass(mut duty,j,salt,t-100)
+    assert b.at<75625.0 && a.at>75600.0
+    assert b.at>a.at && b.at-a.at<=0.2*55.0*0.44704
+    assert fleet_pass(mut duty,j,salt,t).at==p.at
+    assert trip_inspection(73160.0,false)==0.0 && trip_inspection(73530.0,false)==0.0
+}
+
+test "Atlas speed transitions invert smoothly without moving the counter samples" {
+    for leg in [2u32,3] {
+        let n=if leg==3 {FLEET_NB_SPEED.len()} else {FLEET_SB_SPEED.len()}
+        for lane in -3i32..=3 {
+            for i in 0u64..3 {
+                let m=fleet_meter(leg,i)
+                assert fleet_drift(leg,17,m)==m && fleet_drift(leg,51113,m)==m
+            }
+            for k in 0u64..n-1 {
+                let (m,v)=fleet_band(leg,lane,k)
+                let w=fleet_band(leg,lane,k+1).1
+                let half=if leg==3 && m==296450.079 {0.65f64} else {7.0}
+                for s in [m-v*half,m,m+w*half] {
+                    let t=fleet_clock(leg,lane,s,false)
+                    let at=fleet_clock(leg,lane,t,true)
+                    assert std.f64.abs(at-s)<0.000001
+                    let u=at-fleet_clock(leg,lane,t-0.01,true)
+                    let z=fleet_clock(leg,lane,t+0.01,true)-at
+                    assert u>0.0 && z>0.0 && std.f64.abs(z-u)<0.00015
+                }
+            }
+        }
+    }
+    // Distinct speed histories between counters, common position at a block seam.
+    let a=fleet_drift(2,171,159904.0)-fleet_drift(2,171,159903.0)
+    let b=fleet_drift(2,249,159904.0)-fleet_drift(2,249,159903.0)
+    assert a>0.0 && b>0.0 && std.f64.abs(a-b)>0.001
+    assert fleet_drift(2,171,159872.0)==159872.0
+}
+
+test "Atlas inspection clocks respect the 35 and 55 mph runs in each lane" {
+    for lane in -2i32..=3 {
+        for (s,mph) in [(73160.0f64,35.0f64),(73344.0,35.0),(73530.0,35.0),
+                (74525.0,55.0),(75600.0,55.0),(75625.0,55.0)] {
+            let t=fleet_clock(2,lane,s,false)
+            let a=fleet_clock(2,lane,t-0.02,true)
+            let b=fleet_clock(2,lane,t+0.02,true)
+            assert b>a && (b-a)*1.0101<0.04*mph*0.44704
+        }
+    }
+}
+
+test "Atlas speed retiming preserves original millisecond meter offsets" {
+    // The SB booth is upstream of Cajon. NB Primm lies 17.921 m past a change.
+    let cajon=[11266378i64,11798493,13890819]
+    let primm=[10368295i64,10866485,12735457]
+    for lane in -1i32..=1 {
+        let i=(lane+1).to_u64()
+        assert std.f64.round(1000.0*fleet_clock(2,lane,fleet_meter(2,2),false)).to_i64()==cajon[i]
+        assert std.f64.round(1000.0*fleet_clock(3,lane,fleet_meter(3,1),false)).to_i64()==primm[i]
+    }
+}

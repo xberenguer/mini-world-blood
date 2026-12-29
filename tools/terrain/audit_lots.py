@@ -5,10 +5,10 @@ import numpy as np
 import shapely
 
 if __package__:
-    from .export import HOMES, STREETS, SURVEY
+    from .export import FOOTPRINT_SURVEY, HOMES, LOT_INFILL, STREETS, SURVEY
     from .lots import OLD, WIDTH, checked, ground, surfaces, unpack
 else:
-    from export import HOMES, STREETS, SURVEY
+    from export import FOOTPRINT_SURVEY, HOMES, LOT_INFILL, STREETS, SURVEY
     from lots import OLD, WIDTH, checked, ground, surfaces, unpack
 
 
@@ -30,7 +30,7 @@ def editions(folder):
     # File size chooses a pin. Only the full digest admits a layer.
     for original in SURVEY:
         name = original[0]
-        for update in (HOMES, STREETS, SUBDIVISIONS):
+        for update in (HOMES, LOT_INFILL, STREETS, SUBDIVISIONS, FOOTPRINT_SURVEY[2]):
             if name == update[0] and (folder/name).stat().st_size == update[1]:
                 yield update
                 break

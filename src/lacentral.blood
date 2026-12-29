@@ -1,0 +1,382 @@
+namespace projector
+
+// Downtown LAR1. Requires the caller's la_roads_valid load gate.
+// Records and direction match coverage.csv (OSM contributors, ODbL).
+// 0 Main NB, 1 Third WB, 2 Spring SB, 3 Fifth WB, 4/5 Welcome NB/SB,
+// 6/7 Council EB/WB. The route checksum covers both words of every
+// record in order, including lane inventory, grade and bridge flags.
+@overflow(wrap)
+priv fn lac_chain(mut path:[LaKnot],roads:[u8],reverse:bool,ids:[u64],expected:u64)->u64 {
+    if path.len()<=ids.len() || ids.len()==0 || !la_road_header(roads) {return 0}
+    let signature=0u64
+    let last=LaKnot{}
+    for i in 0u64..ids.len() {
+        if ids[i]>=LA_ROAD_COUNT {return 0}
+        let at=LA_ROAD_START+16*ids[i]
+        signature=(signature^std.bytes.load_u64_le(roads,at))*1099511628211u64
+        signature=(signature^std.bytes.load_u64_le(roads,at+8))*1099511628211u64
+        if roads[at+11]&66!=0 || roads[at+12]<2 || (reverse && roads[at+11]&4!=0) {return 0}
+        let start=if reverse {at+4} else {at}
+        let end=if reverse {at} else {at+4}
+        let e=la_metres(roads,start)
+        let n=la_metres(roads,start+2)
+        if i>0 && (e!=last.east || n!=last.north) {return 0}
+        let de=la_metres(roads,end)-e
+        let dn=la_metres(roads,end+2)-n
+        if de==0.0 && dn==0.0 {return 0}
+        path[i]=LaKnot{east:e,north:n,metres:last.metres,record:ids[i]}
+        last=LaKnot{east:e+de,north:n+dn,metres:last.metres+std.f64.sqrt(de*de+dn*dn)}
+    }
+    if signature!=expected {return 0}
+    path[ids.len()]=last
+    ids.len()+1
+}
+
+priv fn lac_path(mut path:[LaKnot],roads:[u8],r:u64)->u64 {
+    if r==0 {
+        return lac_chain(mut path,roads,false,[
+            7522u64,7911,7912,7913,7514,7515,7516,7517,7518,7476,9552,
+            9553,9511,9551,9506,7863,7864,7865,7866,6167,6168,6169,
+            6170,7777,7778,7779,7780,7781,7482,7483,7484,7485,7480,
+            7481],0x77b1255fcf102ab5u64)
+    }
+    if r==1 {
+        return lac_chain(mut path,roads,false,[
+            6780u64,6781,6782,6783,6784,6785,7387,7388,7389,7381,7382,
+            7383,7852,7853,6642,6643,6644,7735,7736],0x01275280c3fcf1cfu64)
+    }
+    if r==2 {
+        return lac_chain(mut path,roads,false,[
+            7525u64,7526,8042,8043,7950,7951,7718,7719,7720,7721,7722,
+            7723,7724,7832,7833,7834,7835,7729,7730],0x1b6d0d9ef810bf9bu64)
+    }
+    if r==3 {
+        return lac_chain(mut path,roads,false,[6791u64,6792,6793,6794,6795,6796,6797,6798,6918,6919,6920],0x6f9c28b48f8b6cfau64)
+    }
+    if r==4 {
+        return lac_chain(mut path,roads,false,[1470u64,1471,1472,1473,1474,1475],0xc619f9687d7d4f7au64)
+    }
+    if r==5 {
+        return lac_chain(mut path,roads,true,[1475u64,1474,1473,1472,1471,1470],0x86fedb04adc516eau64)
+    }
+    if r==6 {
+        return lac_chain(mut path,roads,true,[978u64,977,976,975,974,973,972,971],0xff95636df71c10d0u64)
+    }
+    if r==7 {
+        return lac_chain(mut path,roads,false,[971u64,972,973,974,975,976,977,978],0x2773b2865974d5c0u64)
+    }
+    0
+}
+
+// HPMS 2024 AADT, one observation per route. Repeated junctions
+// on a section are cross-checks. No turning fraction is measured.
+fn lac_aadt(r:u64)->i64 {
+    let annual=[16676i64,34398,18734,23371]
+    if r<4 {annual[r]} else {0}
+}
+
+// Paired arm minima per hour, LADOT 2015-07-28 H1/H3 and H2/H4.
+// These are upper bounds for a through-only scenario.
+priv fn lac_local(r:u64,k:u64)->i64 {
+    if r==4 {
+        let totals=[0u8,2,0,0,1,2,1,6,4,2,5,5,4,3,4,5,6,3,7,5,3,5,5,3]
+        return totals[k].to_i64()
+    }
+    if r==5 {
+        let totals=[3u8,2,3,1,0,2,0,11,5,4,2,3,4,8,4,3,3,7,6,9,4,10,7,3]
+        return totals[k].to_i64()
+    }
+    if r==6 {
+        let totals=[3u8,4,3,0,0,2,5,6,8,5,7,8,11,9,11,8,16,8,19,11,15,10,7,3]
+        return totals[k].to_i64()
+    }
+    if r==7 {
+        let totals=[2u8,4,2,0,1,5,6,14,14,5,6,11,4,5,6,6,9,15,9,10,7,6,11,2]
+        return totals[k].to_i64()
+    }
+    0
+}
+
+priv fn lac_interval(p:[i64],k:u64,volume:i64)->i64 {
+    (p[k+1]*volume+p[24]/2)/p[24]-(p[k]*volume+p[24]/2)/p[24]
+}
+
+// Pacific hourly prefix sums. Shape only. Broadway Thursday N/S,
+// Saturday N/S, First at Spring H6 W, Saturday Broadway combined.
+priv fn lac_share(profile:u64,k:u64,volume:i64)->i64 {
+    if profile==0 {
+        let p=[0i64,104,177,253,289,330,429,652,1079,1556,1936,2299,2753,
+            3202,3697,4250,4852,5651,6546,7382,7910,8202,8448,8654,8815]
+        return lac_interval(p,k,volume)
+    }
+    if profile==1 {
+        let p=[0i64,70,116,140,169,237,411,908,1578,2310,2998,3543,4020,
+            4463,4905,5289,5744,6231,6719,7083,7339,7545,7740,7894,8009]
+        return lac_interval(p,k,volume)
+    }
+    if profile==2 {
+        let p=[0i64,218,418,582,662,734,822,948,1126,1350,1699,2122,2631,
+            3273,3924,4534,5151,5799,6431,6966,7397,7792,8144,8563,8863]
+        return lac_interval(p,k,volume)
+    }
+    if profile==3 {
+        let p=[0i64,147,237,315,360,390,457,565,711,918,1231,1627,1953,
+            2301,2658,2988,3317,3678,4152,4625,4983,5299,5648,5963,6186]
+        return lac_interval(p,k,volume)
+    }
+    if profile==4 {
+        let p=[0i64,90,155,182,205,251,372,851,1756,2525,3345,4014,4588,
+            5144,5685,6185,6747,7387,8213,8980,9427,9696,9965,10183,10316]
+        return lac_interval(p,k,volume)
+    }
+    if profile==5 {
+        let p=[0i64,365,655,897,1022,1124,1279,1513,1837,2268,2930,3749,4584,
+            5574,6582,7522,8468,9477,10583,11591,12380,13091,13792,14526,15049]
+        return lac_interval(p,k,volume)
+    }
+    0
+}
+
+fn lac_count(r:u64,h:RimHour)->i64 {
+    let k=h.index%24
+    if r>=4 {return lac_local(r,k)}
+    let weekday=[0u64,4,1,4]
+    let weekend=[2u64,5,3,5]
+    let shape=if h.index<24 || h.index>=144 {weekend[r]} else {weekday[r]}
+    // Scenario only. Retain one third for a continuous trip, represent
+    // one of two inventory through lanes. Round once before allocation.
+    lac_share(shape,k,(lac_aadt(r)+3)/6)
+}
+
+fn lac_pass(r:u64,h:RimHour,n:i64,j:i64)->RimPass {
+    let key=800000000000i64+(8*h.key+r.to_i64())*1024+j
+    let start=3600000*j/n
+    let span=3600000*(j+1)/n-start
+    let shift=span*(250000+auto_seed(key,2917).to_i64()/2)/1000000
+    RimPass{ticket:key,stamp:h.key*3600000+start+shift,paint:auto_seed(key,1451)/100}
+}
+
+// Station in cm equals travel time in ms at 10 m/s. The 13 m
+// setback and these phases are model assumptions. No lamps drawn.
+// NB/SB phase [0,47), WB [52,85), in a shared 90 second cycle.
+priv fn lac_gate(cm:i64,offset:i64,west:bool)->LaBroadStop {
+    LaBroadStop{position:cm-1300,offset:if west {(offset+38000)%90000} else {offset},
+        green:if west {33000i64} else {47000}}
+}
+
+fn lac_stops(mut stops:[LaBroadStop],r:u64)->u64 {
+    if stops.len()<3 {return 0}
+    if r==0 {
+        // Temple and Cesar Chavez. The combined Aliso/Arcadia
+        // inventory does not locate a separate controller.
+        stops[0]=lac_gate(9633,0,false)
+        stops[1]=lac_gate(68011,32000,false)
+        return 2
+    }
+    if r==2 {
+        stops[0]=lac_gate(11493,3000,false)
+        stops[1]=lac_gate(31590,73000,false)
+        return 2
+    }
+    if r!=1 && r!=3 {return 0}
+    let broad=[LaBroadStop{};12]
+    la_broadway_stops(mut broad,false)
+    if r==1 {
+        stops[0]=lac_gate(7838,3000,true)
+        stops[1]=lac_gate(20230,broad[7].offset,true)
+        stops[2]=lac_gate(32892,68000,true)
+        return 3
+    }
+    stops[0]=lac_gate(11437,broad[4].offset,true)
+    stops[1]=lac_gate(24049,49000,true)
+    2
+}
+
+// Broadway discharge and smooth braking on shorter variable paths.
+// Process even the already departed tickets during queue warm-up.
+fn lac_move(mut slots:[LaBroadQueue],stops:[LaBroadStop],stamp:i64,now:i64)->LaBroadMove {
+    let pos=LaBroadMove{clock:now-stamp}
+    let previous=0i64
+    for i in 0u64..stops.len() {
+        let gate=stops[i]
+        let arrival=stamp+pos.delay+gate.position
+        let first=slots[i].release+2000
+        let leave=std.num.max(first,arrival)
+        let phase=la_broadway_phase(gate,leave+87900)
+        if phase>=gate.green-3100 {leave+=90000-phase}
+        let wait=leave-arrival
+        // Each departing 6.9 m space consumes 2.00-0.69 s of delay.
+        // Stop counting the front of the queue as it clears. A late
+        // arrival must not park behind an already departed platoon.
+        let rank=if wait>0 && leave==first {std.num.min(slots[i].rank+1,wait/1310)} else {0i64}
+        slots[i]=LaBroadQueue{release:leave,rank:rank}
+        if wait>0 {
+            let stop=gate.position-690*rank
+            pos.spill=std.num.max(pos.spill,previous-stop)
+            let step=rim_wait(pos.clock,std.num.max(previous,stop),wait,100,true)
+            pos.clock=step.clock
+            pos.brake=std.num.max(pos.brake,step.brake)
+            pos.delay+=wait
+        }
+        previous=gate.position+3700
+    }
+    pos
+}
+
+// Local free speed 8 m/s. Station times are measured along the
+// directed chain to node 122992438. No turns or conflicting stop on
+// Council. At most 19 tickets/hour there, each inside the middle half
+// of its slot. Even the first and last are >47 s from the hour seam.
+fn lac_cross(r:u64)->i64 {
+    let times=[17362i64,16790,11891,11918]
+    times[r-4]
+}
+
+fn lac_gap(h:RimHour,want:i64)->i64 {
+    let at=want
+    // A second sweep catches a second car in the other direction.
+    // Same-direction crossings are at least 94 s apart.
+    for sweep in 0i32..2 {
+        let prior=at
+        for r in 6u64..8 {
+            let n=lac_count(r,h)
+            for j in 0i64..n {
+                let cross=lac_pass(r,h,n,j).stamp+lac_cross(r)
+                if cross>=at+6000 {break}
+                if cross>at-6000 {at=cross+6000}
+            }
+        }
+        if prior==at {break}
+    }
+    at
+}
+
+fn lac_residential(r:u64,h:RimHour,stamp:i64,now:i64)->LaBroadMove {
+    if r>=6 {return LaBroadMove{clock:now-stamp}}
+    let center=lac_cross(r)
+    let wait=lac_gap(h,stamp+center+5000)-stamp-center
+    let step=rim_wait(now-stamp,center-1000,wait,80,false)
+    LaBroadMove{clock:step.clock,brake:step.brake,delay:wait}
+}
+
+// Use the middle lane on odd counts and the interior lane left of
+// centre on even counts, away from right-side bus and turn lanes.
+// Average the offset over 24 m to avoid a jump at a width change.
+priv fn lac_side(roads:[u8],path:[LaKnot],r:u64,s:f64)->f64 {
+    if r>=4 {return 1.9375}
+    let lo=std.f64.max(0.0,s-12.0)
+    let hi=std.f64.min(path[path.len()-1].metres,s+12.0)
+    let sum=0.0
+    for i in 0u64..path.len()-1 {
+        if path[i].metres>=hi {break}
+        if path[i+1].metres<=lo {continue}
+        let at=LA_ROAD_START+16*path[i].record
+        let lanes=roads[at+12]
+        if lanes%2==0 {
+            let span=std.f64.min(hi,path[i+1].metres)-std.f64.max(lo,path[i].metres)
+            sum-=span*roads[at+8].to_f64()/(16.0*lanes.to_f64())
+        }
+    }
+    sum/(hi-lo)
+}
+
+fn lac_pin(roads:[u8],path:[LaKnot],r:u64,s:f64)->LaVehiclePin {
+    let a=la_road_sample(path,s-2.4)
+    let b=la_road_sample(path,s+2.4)
+    let e=b.x-a.x
+    let n=b.y-a.y
+    let inv=1.0/std.f64.sqrt(e*e+n*n)
+    let aft=lac_side(roads,path,r,s-2.4)*inv
+    let fore=lac_side(roads,path,r,s+2.4)*inv
+    let de=e+n*(fore-aft)
+    let dn=n-e*(fore-aft)
+    let unit=1.0/std.f64.sqrt(de*de+dn*dn)
+    LaVehiclePin{east:0.5*(a.x+b.x+n*(aft+fore)),north:0.5*(a.y+b.y-e*(aft+fore)),
+        de:de*unit,dn:dn*unit}
+}
+
+// Padded unit-zoom extrema of the registered path vertices. Do not
+// change admissions, clock or lane based on the camera.
+fn lac_visible(org:MapPin,z:f64,r:u64)->bool {
+    let x0=[ -4.0f64, -111.0, -7.0, -97.0, -882.0, -882.0, -871.0, -871.0]
+    let x1=[27.0f64,28.0,6.0,9.0, -803.0, -803.0, -816.0, -816.0]
+    let y0=[ -207.0f64,143.0,114.0,254.0,41.0,41.0,48.0,48.0]
+    let y1=[ -2.0f64,152.0,207.0,262.0,92.0,92.0,84.0,84.0]
+    let pad=8.0*z+6.0
+    org.x+x1[r]*z>= -pad && org.x+x0[r]*z<1280.0+pad &&
+        org.y+y1[r]*z>= -pad && org.y+y0[r]*z<832.0+pad
+}
+
+fn lac_fade(s:f64,length:f64)->f64 {
+    la_101_taper((std.f64.min(s,length-s)-7.0)/12.0)
+}
+
+// LRS1 minor arterials resolve over .030-.080. Welcome and Council
+// require the downtown paint, available from .21. Avoid motion on
+// empty terrain during the switch. The trip clock is never reset.
+fn lac_scale(r:u64,z:f64)->f64 {
+    if r>=4 {la_101_taper((z-0.21)/0.10)}
+    else {la_101_taper((z-0.030)/0.050)}
+}
+
+priv fn lac_draw(mut view:[u32],depth:[u16],roads:[u8],v:LaView,ms:i64,light:i32,
+        r:u64,path:[LaKnot],prev:RimHour,hour:RimHour)->i32 {
+    let controls=[LaBroadStop{};3]
+    let slots=[LaBroadQueue{};3]
+    let gates=lac_stops(mut controls,r)
+    let length=path[path.len()-1].metres
+    let speed=if r<4 {0.01f64} else {0.008}
+    let tail=length+7.0
+    let decks=[LaDeck{};1]
+    let seen=0i32
+    // Six complete cycles include already cleared traffic for warm-up.
+    // Local counts and headways permit a much shorter history.
+    let history=if r<4 {540000i64} else {75000}
+    for h in [prev,hour] {
+        let age=ms-h.key*3600000
+        if h.key<0 || age>3600000+history {continue}
+        let n=lac_count(r,h)
+        let first=std.num.max(0i64,(age-history)*n/3600000)
+        for j in first..n {
+            let pass=lac_pass(r,h,n,j)
+            if pass.stamp>ms {break}
+            let pos=if r<4 {lac_move(mut slots,controls[0..gates],pass.stamp,ms)}
+                else {lac_residential(r,h,pass.stamp,ms)}
+            let s=pos.clock.to_f64()*speed
+            if s>length {continue}
+            if s>tail-6.9 {s=tail-6.9;pos.brake=256}
+            tail=s
+            let opacity=lac_fade(s,length)*lac_scale(r,v.zoom)
+            if opacity<=0.0 {continue}
+            let pin=lac_pin(roads,path,r,s)
+            // Main rides the same deck as the road paint. US 101's
+            // underpass masks apply only to the vehicles below it.
+            if la_vehicle_paint(mut view,depth,decks[0..0],v,pin,pass,1,light,pos.brake,opacity) {
+                if r==0 || r==2 {
+                    la_broadway_lamps(mut view,depth,v,pin,pass,light,pos.brake,opacity)
+                }
+                seen+=1
+            }
+        }
+    }
+    seen
+}
+
+fn la_central_traffic(mut view:[u32],depth:[u16],roads:[u8],v:LaView,ms:i64,day:i32)->i32 {
+    if view.len()!=1280*832 || depth.len()!=view.len() ||
+            !std.f64.is_finite(v.zoom) || !std.f64.is_finite(v.east) || !std.f64.is_finite(v.north) ||
+            v.zoom<0.029 || v.zoom>256.0 || ms<0 || ms>253402300799999 {return 0}
+    let org=la_xy(v,0.0,0.0,0.0)
+    let knots=[LaKnot{};35]
+    let seen=0i32
+    let hour=rim_hour(ms/3600000)
+    let prev=if hour.key>0 {rim_hour(hour.key-1)} else {RimHour{key: -1}}
+    for r in 0u64..8 {
+        if lac_scale(r,v.zoom)<=0.0 || !lac_visible(org,v.zoom,r) {continue}
+        let count=lac_path(mut knots,roads,r)
+        if count<2 {continue}
+        seen+=lac_draw(mut view,depth,roads,v,ms,std.num.clamp(day,0,256),
+            r,knots[0..count],prev,hour)
+    }
+    seen
+}

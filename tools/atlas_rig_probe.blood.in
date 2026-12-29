@@ -1,0 +1,79 @@
+namespace projector
+
+// Standalone pre-ASCII owner check. Uses the scheduled ticket in both
+// directions of replay. Only opposite.bin is read. No wall clock or output files.
+fn barstow_box(data:[u8],a:MapPin,b:MapPin,lo:f64,hi:f64,half:f64)->bool {
+    let mid=corridor_mix(a,b,0.5)
+    let u=width_unit(a,b)
+    let spans=0i32
+    // The signed clearance is linear over each clipped surveyed chord.
+    for i in 1364u64..1369 {
+        let p=opposite_chord(data,i,opposite_distance(data,i),2)
+        let q=opposite_chord(data,i,opposite_distance(data,i+1),2)
+        let x=(p.east-mid.x)*u.x+(p.north-mid.y)*u.y
+        let y=(q.east-mid.x)*u.x+(q.north-mid.y)*u.y
+        if y<=x {return false}
+        if x>hi || y<lo {continue}
+        for t in [std.f64.max(lo,x),std.f64.min(hi,y)] {
+            let f=(t-x)/(y-x)
+            let e=ridge_lerp(p.east,q.east,f)-mid.x
+            let n=ridge_lerp(p.north,q.north,f)-mid.y
+            let side=n*u.x-e*u.y
+            if side-half<0.10 || side+half>4.26 {return false}
+        }
+        spans+=1
+    }
+    spans>0
+}
+
+pub fn main()->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let data=la_read("opposite.bin",OPP_BYTES)
+    if !opposite_valid(data) {return 1}
+    let v=LaView{east:498743.85,north:3860376.46,zoom:1.0}
+    let lens=AtlasDriveLens{q:EarthView{},v:v,warp:false,radius:2600.0,west:0,east:0,south:0,north:0}
+    let g=Vec.filled(1280*832,0u32)
+    let save=Vec.filled(121*48*48,0u32)
+    let j=999013057i64
+    for order in 0u64..2 {
+        for k in 0u64..121 {
+            let i=if order==0 {k} else {120-k}
+            let dt=(i.to_i64()-48)*30
+            let phase=1798228804405i64+dt
+            let job=fleet_duty(3,1,j)
+            let pass=fleet_pass(mut job,j,fleet_salt(3,1),phase)
+            let spot=fleet_placement(job,pass.at)
+            if !pass.truck || pass.seed!=58885 || job.rank!=236 || spot.x!=1.83 || spot.y!=1.0 {return 2}
+            if std.f64.abs(pass.at-116237.569-0.0223*dt.to_f64())>0.001 {return 3}
+            pass.alpha=256
+            pass.side=spot.x
+            let item=AtlasTrafficPass{pass:pass,back:2}
+            let pin=fleet_pin(data,pass.at,2)
+            if !atlas_traffic_place(mut item,pin,lens,[]) {return 4}
+            let p=item.pass
+            if p.at!=pass.at || p.seed!=pass.seed || !p.truck || p.alpha!=256 {return 5}
+            if (i==0 || i==120) && p.side!=pass.side {return 6}
+            let r=fleet_rig(data,p,2)
+            let original=corridor_mix(highway_axle(data,p.at-10.0,p.side,2),highway_axle(data,p.at+5.4,p.side,2),0.5)
+            let mid=corridor_mix(r.rear,r.hitch,0.5)
+            let dx=mid.x-original.x
+            let dy=mid.y-original.y
+            if dx*dx+dy*dy>0.250001 {return 7}
+            if !barstow_box(data,r.rear,r.hitch, -7.70,7.63,1.25) {return 8}
+            if !barstow_box(data,r.hitch,r.nose, -2.18,2.29,1.22) {return 9}
+            atlas_traffic_body(mut g,data,item,BasinLight{})
+            let ink=0u64
+            for y in 0u64..48 {
+                for x in 0u64..48 {
+                    let at=(392+y)*1280+616+x
+                    let key=(i*48+y)*48+x
+                    if order==0 {save[key]=g[at]} else if save[key]!=g[at] {return 10}
+                    if g[at]!=0 {ink+=1;g[at]=0}
+                }
+            }
+            if ink==0 {return 11}
+        }
+    }
+    for px in g {if px!=0 {return 12}}
+    std.sys.Stdio.eprintln("Barstow PASS | 121 poses at 1x and exact reverse replay")
+    0
+}

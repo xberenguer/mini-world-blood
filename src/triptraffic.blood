@@ -80,17 +80,65 @@ priv fn trip_hitch(rear:MapPin,middle:MapPin,hitch:MapPin)->MapPin {
     MapPin{x:nx*k,y:ny*k}
 }
 
+@derive(Copy)
+struct FleetRig {
+    rear:MapPin=MapPin{},hitch:MapPin=MapPin{},nose:MapPin=MapPin{}
+}
+
+priv fn highway_axle(data:[u8],at:f64,side:f64,back:u32)->MapPin {
+    // The independent drive preserves its original surveyed chord.
+    if back==1 {return trip_axle(data,at,side)}
+    let p=fleet_pin(data,at,back)
+    MapPin{x:p.east+side*p.dn,y:p.north-side*p.de}
+}
+
 priv fn trip_semi(mut g:[u32],v:LaView,data:[u8],p:TripPass,l:BasinLight) {
-    let rear=trip_axle(data,p.at-10.0,p.side)
-    let hitch=trip_axle(data,p.at+5.4,p.side)
-    let nose=trip_axle(data,p.at+10.0,p.side)
-    let adjust=trip_hitch(rear,trip_axle(data,p.at-2.3,p.side),hitch)
+    fleet_paint_rig(mut g,v,p,l,fleet_rig(data,p,1))
+}
+
+// OPP1 northbound vertices 1366/1367. Only the outside truck stream
+// traverses this two-lane S bend. Use trailer centre station and release
+// over one box length once the last corner of the box clears each knot.
+priv fn barstow_fit(back:u32,at:f64)->f64 {
+    if back!=2 {return 0.0}
+    let m=at-2.3
+    let margin=std.f64.min(m-116235.275,116250.060-m)
+    roof_curve((margin+23.1)/15.4)
+}
+
+priv fn fleet_rig(data:[u8],p:TripPass,back:u32)->FleetRig {
+    let rear=highway_axle(data,p.at-10.0,p.side,back)
+    let hitch=highway_axle(data,p.at+5.4,p.side,back)
+    let nose=highway_axle(data,p.at+10.0,p.side,back)
+    let adjust=trip_hitch(rear,highway_axle(data,p.at-2.3,p.side,back),hitch)
+    let fit=barstow_fit(back,p.at)
+    if fit>0.0 {
+        // Same 0.50 m limit as trip_opposite_path, without dropping a
+        // ticket. Keep the 15.4 m and 4.6 m axes joined at one hitch.
+        let d2=adjust.x*adjust.x+adjust.y*adjust.y
+        if d2>0.25 {
+            let scale=0.5/std.f64.sqrt(d2)
+            adjust.x*=scale
+            adjust.y*=scale
+        }
+        let mid=corridor_mix(rear,hitch,0.5)
+        let u=width_unit(rear,hitch)
+        rear=corridor_mix(rear,MapPin{x:mid.x-7.7*u.x,y:mid.y-7.7*u.y},fit)
+        hitch=corridor_mix(hitch,MapPin{x:mid.x+7.7*u.x,y:mid.y+7.7*u.y},fit)
+        let joint=MapPin{x:hitch.x+adjust.x,y:hitch.y+adjust.y}
+        let f=width_unit(joint,nose)
+        nose=corridor_mix(nose,MapPin{x:joint.x+4.6*f.x,y:joint.y+4.6*f.y},fit)
+    }
     rear.x+=adjust.x
     rear.y+=adjust.y
     hitch.x+=adjust.x
     hitch.y+=adjust.y
-    let box=trip_rig_pose(v,rear,hitch)
-    let cab=trip_rig_pose(v,hitch,nose)
+    FleetRig{rear:rear,hitch:hitch,nose:nose}
+}
+
+priv fn fleet_paint_rig(mut g:[u32],v:LaView,p:TripPass,l:BasinLight,rig:FleetRig) {
+    let box=trip_rig_pose(v,rig.rear,rig.hitch)
+    let cab=trip_rig_pose(v,rig.hitch,rig.nose)
     if cab.p.y<box.p.y {trip_tractor(mut g,v,cab,p,l)}
     trip_trailer(mut g,v,box,p,l)
     if cab.p.y>=box.p.y {trip_tractor(mut g,v,cab,p,l)}

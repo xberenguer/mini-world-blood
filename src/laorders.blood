@@ -1,0 +1,109 @@
+namespace projector
+
+// NYELA access published by The Music Center and Gloria Molina Grand
+// Park, checked Dec 29 2026. Pacific, half-open UTC milliseconds. No
+// annual recurrence. The party clock is different from road access.
+const LA_SPRING_BLOCK:i64=1798466400000
+const LA_PARK_BLOCK:i64=1798678800000
+const LA_PARK_RETURN:i64=1798812000000
+const LA_SPRING_RETURN:i64=1798869600000
+
+@derive(Copy,Eq)
+enum LaAccess {Open,Spring,Park}
+fn la_road_access(selected:i64)->LaAccess {
+    if selected<LA_SPRING_BLOCK || selected>=LA_SPRING_RETURN {return .Open}
+    if selected>=LA_PARK_BLOCK && selected<LA_PARK_RETURN {.Park} else {.Spring}
+}
+
+// The graph is edition-checked before use. Bounds are directional
+// vertex indices. [first,end) are the closed outgoing edges. A zero
+// end denotes an unaffected path. No inferred box around the event.
+@derive(Copy,Eq)
+struct LaStreetCut {first:u64=0,end:u64=0,slot:u64=0}
+
+fn la_street_cut(id:u64,access:LaAccess)->LaStreetCut {
+    if access==.Open {return LaStreetCut{}}
+    if id==138494 { // Spring SB, initially only Temple to First.
+        return LaStreetCut{first:23,end:if access==.Park {38} else {33},slot:0}
+    }
+    if access!=.Park {return LaStreetCut{}}
+    // First EB Grand to Olive and Olive SB First to 2nd retain
+    // Conrad ingress and egress respectively. None of the generic
+    // through tickets has a confirmed hotel origin or destination.
+    match id {
+        125273=>LaStreetCut{first:150,end:182,slot:1}, // First WB
+        154241=>LaStreetCut{first:37,end:69,slot:2},   // First EB
+        154248=>LaStreetCut{first:203,end:226,slot:3}, // Hill NB
+        160459=>LaStreetCut{first:61,end:84,slot:4},   // Hill SB
+        175776=>LaStreetCut{first:0,end:6,slot:5},     // Olive SB
+        156248=>LaStreetCut{first:17,end:20,slot:6},   // Olive NB south piece
+        175775=>LaStreetCut{first:0,end:2,slot:7},     // Olive NB north piece
+        _=>LaStreetCut{}
+    }
+}
+
+// Keep the surveyed clock in absolute path coordinates for the binary
+// search and for each gate. Start the open continuation at its own
+// origin, with a distinct dispatch sequence and no wait behind the cut.
+// Both arms retain the usual local profile as a proxy. Neither is an
+// observed diversion, and no journey passes through the closed links.
+priv fn la_open_route(data:LaStreetData,id:u64,first:u64,end:u64)->RimRoute {
+    let r=la_street_route(data,id)
+    if first==0 && end==0 {return r}
+    let last=if end==0 {r.points-1} else {end}
+    if first>=last || last>=r.points {return RimRoute{}}
+    r.first+=first
+    r.points=last-first+1
+    r.anchor=la_street_clock(data.demand,r.first)
+    r.length=la_street_clock(data.demand,r.first+r.points-1)
+    if first>0 {
+        // Spring's two continuations start five edges apart.
+        r.key+=LA_TRIP_PATHS.to_i64()*(if id==138494 && first==38 {2i64} else {1})
+    }
+    while r.stops>0 && la_trip_read(data.demand,r.signals).to_i64()<r.anchor {
+        r.signals+=12
+        r.stops-=1
+    }
+    while r.stops>0 && la_trip_read(data.demand,r.signals+12*(r.stops-1)).to_i64()>=r.length {r.stops-=1}
+    r
+}
+
+@derive(Copy)
+struct LaBroadArm {begin:i64=0,end:i64=LA_BROADWAY_END}
+
+// The south end is the common origin in LAR1. 2nd and Temple are
+// vertices 45 and 60. Split before constructing the two queue clocks.
+fn la_broad_arm(access:LaAccess,south:bool,beyond:bool)->LaBroadArm {
+    if access!=.Park {return LaBroadArm{}}
+    if beyond {return LaBroadArm{begin:if south {LA_BROADWAY_END-117755} else {164348}}}
+    LaBroadArm{end:if south {LA_BROADWAY_END-164348} else {117755}}
+}
+
+// Project the civil release back onto the independent motion clock.
+// Three preceding hours is the full history available to an LST line.
+// Never restore cars whose transit would have crossed a closed link.
+@derive(Copy)
+struct LaOpening {cut:LaStreetCut=LaStreetCut{},motion:i64=0}
+
+priv fn la_opening(id:u64,selected:i64,phase:i64)->LaOpening {
+    if selected>=LA_PARK_RETURN && selected<LA_PARK_RETURN+10800000 {
+        return LaOpening{cut:la_street_cut(id,.Park),motion:phase-(selected-LA_PARK_RETURN)}
+    }
+    if selected>=LA_SPRING_RETURN && selected<LA_SPRING_RETURN+10800000 {
+        return LaOpening{cut:la_street_cut(id,.Spring),motion:phase-(selected-LA_SPRING_RETURN)}
+    }
+    LaOpening{}
+}
+
+priv fn la_was_admitted(data:[u8],line:LaStreetLine,ride:CityRide,reopen:LaOpening)->bool {
+    if reopen.cut.end==0 || line.limit!=0 {return true}
+    // Already admitted local trips on the far side finish normally.
+    if line.begin==reopen.cut.end {return ride.trip.stamp<reopen.motion}
+    if ride.trip.stamp>=reopen.motion {return true}
+    if line.begin>=reopen.cut.first {return false}
+    let r=line.r
+    let at=la_street_clock(data,r.first+reopen.cut.first-line.begin)
+    // Unlike the four-second paint shortcut this samples the full
+    // control history, including any wait upstream of the closure.
+    rim_travel(data,r,ride.trip,ride.n,reopen.motion-1,line.gates).clock<at
+}

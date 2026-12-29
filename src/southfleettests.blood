@@ -1,0 +1,168 @@
+namespace projector
+
+test "South road additional tracks preserve the original streams and fit one signal wave" {
+    let count=0i32
+    let keys=[false;56]
+    for id in 0i32..SOUTH_ROUTES {
+        let r=south_route(id)
+        let fallback=id==SOUTH_I15_SB || id==SOUTH_I15_NB
+        assert south_tracks(r)==r.lanes+(if fallback {0i32} else if id>=SOUTH_KLAS_IN {2} else {1})
+        for lane in 0i32..south_tracks(r) {
+            let q=south_queue(r,lane)
+            let k=(q.stream-400).to_u64()
+            assert q.stream==400+4*id+lane && !keys[k]
+            keys[k]=true
+            let slot=south_track_slot(r,lane)
+            if lane<r.lanes {
+                assert q.origin==0 && q.duration==south_duration(r.length,q.speed)
+                assert slot==r.slot && south_book_slot(id,lane,false)==id*SOUTH_BOOK_LANES+lane
+            } else {
+                // First to twenty-fifth ticket, even at opposite jitter limits.
+                assert 24*slot-slot/3>=SOUTH_CYCLE
+                assert 23*SOUTH_HEADWAY+q.speed/4<SOUTH_GREEN
+                let start=south_track_first(r,lane)
+                let stop=south_track_last(r,lane)
+                if lane==2 && id==SOUTH_KLAS_IN {
+                    assert r.gates[1].metre<start && r.gates[2].metre>start
+                } else {assert r.gates[0].metre>start}
+                let protected=false
+                for g in r.gates[..r.stops] {
+                    if g.metre>start && g.metre<stop {protected=true}
+                }
+                assert protected
+                assert !fallback
+                count+=1
+            }
+            assert q.duration-q.origin+q.span+slot<SOUTH_EVENT_TAIL
+        }
+    }
+    assert count==14
+    let airport=south_route(SOUTH_KLAS_OUT)
+    assert south_track_first(airport,1)==984 && terminal_start(airport,0)==360000
+    assert south_track_last(south_route(SOUTH_KLAS_IN),1)==2051
+    assert south_track_first(south_route(SOUTH_SINATRA_NB),1)==801
+    assert south_track_last(south_route(SOUTH_SINATRA_SB),1)==3084
+}
+
+test "South road queue slots stay disjoint with and without the surveyed freeway" {
+    for through in [false,true] {
+        let used=[false;42]
+        let cold=0i32
+        for id in 0i32..SOUTH_ROUTES {
+            if through && (id==SOUTH_I15_SB || id==SOUTH_I15_NB) {continue}
+            let r=south_route(id)
+            for lane in 0i32..south_tracks(r) {
+                let slot=south_book_slot(id,lane,through)
+                if slot<0 {
+                    assert lane==2 && (id>=SOUTH_KLAS_IN ||
+                        (!through && (id==SOUTH_TROP_EAST_EB || id==SOUTH_TROP_EAST_WB)))
+                    cold+=1
+                    continue
+                }
+                assert slot<42 && !used[slot.to_u64()]
+                used[slot.to_u64()]=true
+                if lane<r.lanes {assert slot==id*SOUTH_BOOK_LANES+lane}
+                if id>=SOUTH_TROP_EAST_EB && lane==2 {assert slot==10 || slot==11}
+            }
+        }
+        assert cold==(if through {2i32} else {4})
+        for id in SOUTH_TROP_EAST_EB..SOUTH_ROUTES {
+            assert !used[(id*SOUTH_BOOK_LANES+2).to_u64()]
+        }
+    }
+}
+
+test "South road directional positions clear the RTC axis and stay continuous through lane drops" {
+    let d=SouthDemand{before:0,current:0,after:0,elapsed:0}
+    for id in 0i32..SOUTH_ROUTES {
+        let r=south_route(id)
+        for lane in 0i32..south_tracks(r) {
+            let first=south_track_first(r,lane)
+            let last=south_track_last(r,lane)
+            let prev=south_position(r,lane,first.to_f64(),d)
+            for m in first..last {
+                let offset=south_position(r,lane,m.to_f64(),d)
+                assert std.f64.abs(offset-prev)<0.15
+                prev=offset
+                // Offsets stay within south_cars_visible's eight-sample border.
+                let line=south_point(r,m.to_f64(),0.0)
+                let pos=south_point(r,m.to_f64(),offset)
+                assert std.f64.abs(pos.x-line.x)<3.5 && std.f64.abs(pos.y-line.y)<3.5
+                if lane>0 {
+                    for other in 0i32..lane {
+                        let delta=offset-south_position(r,other,m.to_f64(),d)
+                        assert std.f64.abs(delta)>=2.99
+                    }
+                }
+                if (id==SOUTH_TROP_EAST_WB && m>=2685 && m<=4080) ||
+                        (id==SOUTH_TROP_EAST_EB && m>=580 && m<=1806) {
+                    assert RTC202_BRIDGE_RIGHT-offset>2.8
+                }
+                if (id==SOUTH_TROP_EAST_EB && m>=717 && m<=812) ||
+                        (id==SOUTH_TROP_EAST_WB && m>=3783 && m<=3811) {
+                    assert offset> -3.5
+                }
+                if id==SOUTH_KLAS_IN && m>=1789 && m<=1850 {assert offset<5.25}
+                if id==SOUTH_KLAS_OUT && m>=2605 && m<=2740 {assert offset>=3.5}
+            }
+        }
+    }
+    let bands=[SouthBand{};16]
+    let west=south_route(SOUTH_TROP_WEST_WB)
+    assert south_fleet_bands(mut bands,west,2,751)==2
+    assert south_fleet_bands(mut bands,west,2,546)==1
+    assert south_fleet_bands(mut bands,west,2,840)==0
+    let strip=south_route(SOUTH_STRIP_SB)
+    assert south_fleet_bands(mut bands,strip,2,1390)<0
+}
+
+test "South road work drains spare tracks before gear appears and admits only new departures on reopening" {
+    let cars=[SouthCar{};256]
+    for dates in [(1711432800000i64,1711470600000i64),(1792566000000,1792652400000),(1795420800000,1798704000000)] {
+        let start=dates.0
+        let finish=dates.1
+        let job=tropicana_work(start,vegas_date(start))
+        for id in SOUTH_TROP_EAST_EB..=SOUTH_SINATRA_NB {
+            if !tropicana_route(id,job.site) {continue}
+            let r=south_route(id)
+            for at in [start-SOUTH_EVENT_TAIL.to_i64()-1,start-1,start,start+90000,finish-1,finish,finish+30000] {
+                let w=south_track_work(at,tropicana_work(at,vegas_date(at)))
+                let d=SouthDemand{before:10000,current:10000,after:10000,elapsed:0,site:w.site,shift:w.shift}
+                let n=south_lane(mut cars,r,r.lanes,at,d)
+                if at<start-SOUTH_EVENT_TAIL.to_i64() {assert n>0;continue}
+                if at<=finish {assert n==0;continue}
+                assert n>0
+                let head=south_track_first(r,r.lanes).to_f64()+30.0*r.speed.to_f64()/1000.0
+                for c in cars[..n] {assert c.metres<=head+0.02}
+            }
+        }
+    }
+}
+
+test "South road station cuts use directional through positions and preserve the event budget" {
+    // Nearest points on the directional surveys. Paradise uses a proxy
+    // on 1007546300 south of Tropicana. Coordinates are model estimates
+    // in cm from the survey axis, not measured lane widths.
+    let cut=[1355i32,3182,0,0,3396,867,1664,3028,715,2489,2259,434,1497,1965]
+    let left=[-525i32,-175,0,0,-525,-525,-525,-730,-175,-175,-350,-175,-525,-350]
+    for id in 0i32..SOUTH_ROUTES {
+        let k=id.to_u64()
+        let r=south_route(id)
+        let d=south_demand(r,south_clock(1798507800000,(0,0)))
+        // Inverse ratio of dispatch frequencies before saturation.
+        let base=r.lanes*SOUTH_EXTRA_SLOT
+        let total=base+(r.tracks-r.lanes)*r.slot
+        assert d.bonus*total<=10000*base && (d.bonus+1)*total>10000*base
+        if cut[k]==0 {assert d.bonus==10000;continue}
+        for lane in 0i32..south_tracks(r) {
+            assert south_track_first(r,lane)<cut[k] && cut[k]<south_track_last(r,lane)
+            let i=if id>=SOUTH_KLAS_IN {
+                if lane==2 {0i32} else {lane+1}
+            } else if r.lanes==2 {
+                if lane==0 {0i32} else if lane==1 {2} else {1}
+            } else if id==SOUTH_SINATRA_SB {1-lane} else {lane}
+            let cm=100.0*south_position(r,lane,cut[k].to_f64(),d)
+            assert std.f64.abs(cm-(left[k]+i*350).to_f64())<1.0
+        }
+    }
+}

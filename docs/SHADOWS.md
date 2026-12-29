@@ -1,5 +1,7 @@
 # Sun and building shadows
 
+[Light on glass and water](REFLECTIONS.md) covers reflected sunlight, night lights and fountain spray.
+
 [Compare winter and summer](WATCH.md#follow-the-sun) · [Open the map](https://xberenguer.github.io/mini-world-blood/) · [Seasonal plants](GARDENS.md)
 
 | Allegiant Stadium | Ethel Pearson Park |
@@ -23,6 +25,73 @@ A [temporary mask](../src/mapcast.blood) stores four bits per terrain half-sampl
 With the December 26 Nevada extract all 28,016,640 daylight values, road metadata, horizon tiles and 595,785 ground corrections matched the preceding bake at `db9a017`. The canopy and mast require separate compositing on partially covered samples. The change affected 1,045,023 southern, 2,848,389 northern and 2,401,007 outer night values including the lamp halo. Affected sites retain checks for the complete earlier and new color pairs. Rebuild the three survey files even when running without the companion. Simply adding a new sun file to old exposures cannot change an old night bake.
 
 Run `blood test --release --guard -k 'Day casts' -k 'Solar field' -k 'Survey water'` for synthetic checks. A tower on a test street changes the daylight pavement without affecting either the lamp buffer or the final night samples. Use the tests matching `Illustration` to check active casts on the painted surface and lamps in both packed sides at dusk.
+
+## Silverado Ranch Park
+
+The [original planting brush](../src/streetscape.blood) darkens a copy
+of each crown three half-samples to the left. This precedes the SUN1
+building correction. On the December 26, 2026 valley survey, sample
+(4025, 2578) has day color `#6c643b`. Replaying the same park grain
+without that offset gives `#9e935b`.
+
+The [park pass](../src/ranchshade.blood) checks the paired files and
+the corrected 130 by 125 window at (3990, 2565). It requires exact
+day color, open ground and a matching source crown for every removed
+tap. An offline comparison found 1,133 matches, including 411 bare
+ground samples. The park walk still reads the unchanged map. The
+stronger of building and leaf coverage shades daylight once before
+the lamp blend. The original planting is inferred. The effective
+height of 3 / 0.55 m uses the modeled crown radius. Individual tree
+heights and species are unmeasured.
+
+Run `blood test --release --guard -k 'Silverado shade'` and compare
+`--view-proof` at pan `6900 4400`. Expected display positions are
+before the 5 by 7 character fit. Check a full-cell crop at
+`1080 727 260 245`, pan to `6901 4401`, then return and rewind.
+
+| Pacific time in 2026 | UTC milliseconds | Expected cue |
+| --- | ---: | --- |
+| June 21, 8 AM | 1782054000000 | Shade near (1150, 762) |
+| June 21, noon | 1782068400000 | Short shade near (1150, 756) |
+| June 21, 4 PM | 1782082800000 | Shade near (1158, 754), old left mark clear |
+| Dec 21, noon | 1797883200000 | Longer shade near (1150, 754) |
+| Dec 21, 5 PM and 10 PM | 1797901200000, 1797919200000 | No solar cast, lamps intact |
+
+Unmatched ground, older maps, other planting and the source night
+exposure remain unchanged. Recheck the window after any survey update.
+
+## Regional ground south of the city
+
+On a [regional tile](../src/valleyridge.blood) cache miss, project
+[lot shadows](../src/valleylots.blood) into the existing depth mask.
+The [basin pass](../src/valleybasin.blood) converts its 2 by 2 coverage
+to direct-light strength, compares the lot weight at each native sample
+and tones the finished ground once. Existing roofs and water still
+exclude lot paint. Streetlight pools and raised surfaces follow. Both
+VLT1 editions share this path. At night the lot search skips solar rays.
+
+Compare `--mountain-proof 1797868800000 6900 5700` with the preceding
+build using the December 26 BSN1 survey, regional streets, the
+1,139,714-span lot edition and clear sky. Inspect crop `1060 797 130 98`
+near display (1112, 838). Native (4006, 3269) is (166, 197) in section
+(89, 54), BSN1 word `0x111313`. The winter cast from VLT1 span 1023161
+starts at (167, 197), height 3. These are calculated RGB values in the
+clean tile before foreground activity and the 5 by 7 character fit.
+
+| Pacific time in 2026 | UTC milliseconds | Basin / lot | Before | After |
+| --- | ---: | ---: | --- | --- |
+| Dec 21, 8 AM | 1797868800000 | 84 / 80 | `#4d413e` | `#745f55` |
+| June 21, 8 AM | 1782054000000 | 100 / 74 | `#4f4342` | `#72615a` |
+| June 21, noon | 1782068400000 | 0 / 0 | `#c7a891` | `#c7a891` |
+| June 21, 4 PM | 1782082800000 | 70 / 0 | `#897569` | `#897569` |
+| Dec 21, 10 PM | 1797919200000 | 0 / 0 | `#090a11` | `#090a11` |
+
+Run `blood test --release --guard -k 'Regional shade' -k 'Outer roofs'`.
+Pan one half-step to `6901 5701`, return and rewind. Compare fresh
+tiles, cached frames and a minute rollover on both builds. In (89, 54)
+the shorter surface search inspects 66 span records. It replaces a
+separate scan of 65,536 material samples. A depth stencil refresh can
+still scan the mask. No extra full-tile shadow pass runs.
 
 ## Registered central surfaces
 
@@ -79,3 +148,36 @@ The [clock](../src/time.blood) evaluates the Sun at the selected UTC instant, in
 At local noon on level ground a vertical 10 m post would cast approximately 2.8 m on June 21 and 17.2 m on December 21. The shortest shadow of each day comes at solar transit, which can differ from noon on the clock. The [annual regression tests](../src/solarannualtests.blood) use 48 calculated 2027 reference times, including transit, and exercise ground offsets, aircraft, twilight, midnight and the spring and autumn clock changes.
 
 The airport test uses a January 2026 dusk and April 2027 dawn when the simulated taxi crosses civil twilight. The departure keeps its original runway.
+
+## The gold tower and nearby low roofs
+
+The [published building height](https://enclos.com/project/trump-international-hotel-tower/)
+of 189.6 m places the upper shaft at height code 104. The old footprint
+had code 123 over the whole site. The [revised silhouette](../src/towershape.blood)
+uses the July 2022 [USGS Clark County point cloud](https://s3-us-west-2.amazonaws.com/usgs-lidar-public/NV_ClarkCo_2_B22/ept.json)
+to separate the shaft from the lower roofs. A center sample enters the
+shaft within a half width of 41.8, 40.3, 29.7 or 20.2 m at distances up
+to 6.2, 15, 16.7 or 18.1 m from the long axis. This estimate keeps 72
+tall tiles among 215. Lower heights use the 90th percentile of the lower
+returns above estimated grade, with two neighboring samples at gaps.
+Thin railings and mixed edges have less precision. A mismatch in the
+source tiles or the open ground bits leaves the survey unchanged.
+
+The [registered surfaces](../src/stripcasts.blood) and [material checks](../src/castbalance.blood)
+use the original daytime plate once. A confirmed cast on asphalt or a
+low roof is lifted toward adjacent exposed paint at the same height.
+The estimate preserves texture. Supported pale caps also receive new
+casts. A ray to the sun starts at each roof's elevation, so a rooftop
+cannot shade itself or inherit the ground's shadow. The direct term
+goes to zero after sunset. Night lights keep their own exposure.
+Ambiguous walls, trees, recesses, glazing and mismatched artwork stay
+out of the paint repair. The output is an estimate of unshaded material.
+The original layered artwork is unavailable.
+
+Check morning, noon, afternoon, twilight and darkness at both solstices.
+Inspect west of the tower at (327,182), (346,185) and (356,185), then
+repeat with a held camera, a changed field and a cold replay. The fixed
+purple band should disappear. A moving cast may cross the same surface
+once. Compare [pedestrian bridges and freeway spans](PORTALSUN.md) on
+both sides of each deck. Check the ground while the sun is disabled and
+retain the original color of parapet faces and openings.

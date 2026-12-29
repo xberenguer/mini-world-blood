@@ -56,8 +56,10 @@ A high sun gives short shadows. The shadow length tapers near the horizon
 and the direct lighting vanishes at night. Seasonal vegetation color and
 snow use the [same monthly series as the Mojave](../world/MOJAVEPACK.md).
 The regional night view distributes observed 2025 radiance over the
-different land classes. The streets add modeled lighting. The survey
-does not resolve which windows or businesses were illuminated.
+different land classes. The survey does not resolve which windows or
+businesses were illuminated. The detailed districts include selected
+lamp positions. The [desktop regional roads](../../src/laregionalroads.blood)
+reflect the available light. The LRS1 layer contains no fixture positions.
 
 ## Night light along the runways
 

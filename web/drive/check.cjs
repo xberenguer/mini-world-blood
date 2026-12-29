@@ -297,7 +297,7 @@ async function testSections(open) {
       f=await move(()=>p.click('#out'));
       assert.deepEqual([+f.start,+f.elapsed,+f.metres,+f.speed],[early,t,metres,0]);
       f=await move(()=>p.click('#weather'));
-      assert.deepEqual([+f.incident,+f.total,+f.speed],[0,15900469,29921]);
+      assert.deepEqual([+f.incident,+f.total,+f.speed],[0,15906364,29921]);
       assert.ok(Math.abs(+f.metres-metres)<25);
     }
   }
@@ -310,6 +310,41 @@ async function testSections(open) {
   assert.deepEqual([+f.origin,+f.elapsed,+f.metres],[0,0,0]);
   await testJumps(p,wetFrame);
   await p.close();
+}
+
+async function testBaker(open) {
+  const p=await open('#drive=1798389000000,142004660,14000');
+  const move=mover(p);
+  const link=hash=>move(()=>p.evaluate(value=>{location.hash=value;},hash));
+  const car=await state(p);
+  assert.equal(car.camera,'car');
+  assert.equal(await digest(p),'5053ba337864f9c760aeb95a177e3c2b53440dfa63bbeb3b02bf0a3aa844c9aa');
+  const f=await move(()=>p.selectOption('#stop','baker'));
+  assert.equal(f.camera,'baker');
+  for (const k of ['start','elapsed','metres','total','speed','stage']) assert.equal(f[k],car[k],k);
+  assert.deepEqual([+f.east,+f.north],[584322,3903010]);
+  assert.match(await p.textContent('#placeName'),/car on I-15/);
+  const day=await digest(p);
+  assert.equal(day,'b78d3e4baa11a540d97bd86062271e3a2ed97fdce5404d4e4af3099c8fe74ef3');
+  if (hosted) await wait(p,()=>location.hash==='#trip=1798389000000,5227291,14000,baker');
+  await link('#drive=1784174400000,142004660,14000,baker');
+  assert.equal(await digest(p),'944d8589b471d97577076a65e42e09db83a2b6de7253ac066055986805fb5178');
+  await link('#section=1798389000000,142004660,0,14000,baker');
+  assert.equal(await digest(p),'7bc52aa4adddf59bc295f21dfedf8d3c94be10fcc6692fc06194e9173aad3e40');
+  await link('#trip=1798389000000,5227803,14000,baker');
+  assert.equal(await digest(p),'2aeb7796feb98668c00e0f70fca9da94435ec0555c48e2a6aff33a7c72d2d909');
+  for (const mm of [138880000,144285000]) {
+    const off=await link('#drive=1798389000000,'+mm+',1500,baker');
+    assert.equal(off.camera,'car');
+    const carFrame=await digest(p);
+    await link('#drive=1798389000000,'+mm+',1500');
+    assert.equal(await digest(p),carFrame);
+  }
+  await link('#trip=1798389000000,5227291,14000,baker');
+  assert.equal(await digest(p),day);
+  assert.equal((await move(()=>p.selectOption('#stop','142020000'))).camera,'car');
+  await p.close();
+  console.log('Baker Boulevard · native day, night, distance, elapsed, section, both joins and rewind');
 }
 
 async function test(browser) {
@@ -335,6 +370,7 @@ async function test(browser) {
     assert.equal(await p.textContent('#play')==='Pause',false);
     return p;
   }
+  await testBaker(open);
   await testSections(open);
   if (focused) {
     await ctx.close();
@@ -354,7 +390,7 @@ async function test(browser) {
   }
   const p=await open('#drive=9999999999999,999999999,1500');
   let f=await state(p);
-  assert.deepEqual([+f.start,+f.elapsed,+f.zoom,+f.total],[departure,0,7000,15877788]);
+  assert.deepEqual([+f.start,+f.elapsed,+f.zoom,+f.total],[departure,0,7000,15883682]);
   const init=await digest(p);
   const move=mover(p);
   await p.focus('canvas');
@@ -475,7 +511,7 @@ async function test(browser) {
       ['primm-again',6,2340000,61450000,0,'3b8c534392b13d9f0ceefb272a7a587794e43f234c7221c4371f00e869e09f20'],
       ['barstow-flood',3,8520000,242036258,25053,'970bef6625b8d6ff87d532ef6de098a00fc7f4b170eb64c811a82343904730f5'],
       ['halloran-hold',1,4530000,111810000,0,'0aeeb58db6384449fb7b9139a058bdf509842b9aaec2b6c9833f38a8e3bd11c0'],
-      ['halloran-go',1,13379000,111810000,0,'20592c06f144d0f94d9f88b0133420ce29cc8a3863ac76e5e399b5545b4d4e4b']
+      ['halloran-go',1,13379000,111810000,0,'418c8d970bd0290944c6d299e5e10eb941d384f90b41df888d46c5dec923a72b']
     ];
     for (const [key,incident,elapsed,metres,speed,sha] of closures) {
       f=await move(()=>p.selectOption('#stop',key));
@@ -496,7 +532,7 @@ async function test(browser) {
     assert.equal(await digest(p),closures.at(-1)[5]);
     f=await move(()=>p.click('#weather'));
     assert.equal(f.incident,'0');
-    assert.equal(+f.total,16552264);
+    assert.equal(+f.total,16558158);
     assert.ok(Math.abs(+f.metres-111810000)<25,'Opt-out preserves the displayed distance');
     assert.equal(await digest(p),'8a6caed87dc857d64607f942c49f68a3b7a8aa7a3c276de1ac26520088c78098');
     const archives=[

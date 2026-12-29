@@ -1,5 +1,11 @@
 # Sphere playback
 
+## Local wallpaper, December 28
+
+After BEPIS, Ohio crosses the glass three times from left to right. The next leading shore appears as the previous one leaves. The centers pass at 10.2, 28.8 and 47.4 seconds. At 57.4 seconds the third pass gives way to Flushed. The coast still moves 12 degrees per second. The water, clouds and glint keep one continuous clock throughout.
+
+The figures and links below describe the published gallery. Its timing can differ from this local edition.
+
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798437517000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/flushed.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/flushed.gif?v=vegas1" alt="The illuminated face on the Sphere changes expression above the parking lot." width="480"></picture></a>
 
 [Replay Flushed](https://xberenguer.github.io/mini-world-blood/#view=1798437517000,0,0) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/flushed-view.webp?v=vegas1) · [Browse every design](SPHERE-SHOWS.md). Blood draws this simulated show.
@@ -31,6 +37,8 @@ The public illustrated edition plays a cola parody automatically. Watch the ice 
 The [drawing book](../src/bepis.blood) contains 2,699 printable grids at 30 frames per second. The camera movement is registered against the curved display. Each drawing has 64 columns and 58 rows. A character picks a color from a 95-entry palette. The [glass and reflections](../src/localled.blood) are drawn into the city before the final 5 × 7 character pass. Small lettering can merge at this scale. The book contains no audio, source video, surrounding skyline, local recordings or private maps.
 
 The second edition restores the image to the edge of the glass. The previous packing mask left a black ring around the reel. The original 2,556 samples in each frame, the palette, reflected light and timing are unchanged. The extra 327 samples come from the same drawing before that mask was applied. The full-width artwork moves under the water as Crying ends.
+
+The player now centers the last partial LED sample on the edge of the glass during BEPIS. A narrow blue fringe along the top and right is compared with adjacent ink from the same drawing, preserving solid blues, the lettering and the transparent margin. The visible return during the turn uses the drawing itself. Each handoff eases over six exposures. The original drawing book, motion clock, foreground mask and Ohio passes are unchanged.
 
 The [three-second reveal](https://xberenguer.github.io/mini-world-blood/#view=1798437597000,0,0) uses the first 90 drawings of the book. The clock advances at 30 frames per second throughout. The last drawing of the reveal is already unobstructed. The existing BEPIS link lands on the next drawing, three seconds into the reel. The two faces and the book now run for about 174.97 seconds in total.
 

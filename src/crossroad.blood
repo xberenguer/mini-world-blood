@@ -1,0 +1,79 @@
+namespace projector
+
+// Points and hidden spans are the ones on the existing drawing.
+// Distances use the registered metric. Free speeds are estimates below
+// the posted 45 mph on D.I. and 35 mph on the slower mixed sections.
+// Use the approach side to place the existing 11.8-sample stop lines.
+@derive(Copy)
+struct CrossRoad {
+    at:[i32;37]=[0i32;37],last:u64=0,duration:i32=0
+    gates:[BoulevardGate;6]=[BoulevardGate{};6],lights:u64=0
+    edge:[i32;3]=[0i32;3],parts:u64=1
+}
+fn cross_road(path:[i32],lane:i32)->CrossRoad {
+    let r=CrossRoad{last:path.len()/3-1}
+    let speed=if lane<8 {18.5} else {14.0}
+    for j in 1u64..=r.last {
+        let x=(path[j*3]-path[j*3-3]).to_f64()
+        let y=(path[j*3+1]-path[j*3-2]).to_f64()
+        r.at[j]=r.at[j-1]+std.f64.round(std.f64.sqrt(valley_road_dot(x,y,x,y))*1000.0/speed).to_i32()
+    }
+    r.duration=r.at[r.last]
+    let back=lane%2==1
+    for j in 1u64..r.last {
+        let i=if back {r.last-j} else {j}
+        let flag=path[3*i+2]
+        if flag<=0 {continue}
+        let at=if back {r.duration-r.at[i]} else {r.at[i]}
+        let left=11.8f64
+        let step=j
+        while left>0.0 && step>0 {
+            let k=if back {r.last-step} else {step-1}
+            let len=path_len(path,3*k)
+            at-=std.f64.round(std.f64.min(left/len,1.0)*(r.at[k+1]-r.at[k]).to_f64()).to_i32()
+            left-=len
+            step-=1
+        }
+        r.gates[r.lights]=BoulevardGate{at:at,signal:lane_signal(flag,lane)}
+        r.lights+=1
+    }
+    if lane==9 {
+        // The linked westbound ramp pair can occupy the second slot.
+        // Merge behind cover before the pair can move abreast.
+        r.parts=2
+        r.edge[1]=r.duration-(r.at[13]+r.at[14])/2
+    }
+    r.edge[r.parts]=r.duration
+    r
+}
+
+// Additional ranks, counting from the median after the linked roster.
+// OSM Nevada, Dec 26 2026, © OpenStreetMap contributors (ODbL).
+// 0037064 spans 1411622397 / 101682110. D.I. main line 14307445 /
+// 74116846 has three, excluding Highland's exit, merge and frontage.
+// Paradise 1020182246 has two each way and one shared centre lane.
+// At Flamingo 1426772140 / 1021864478 and 1021044317 / 1003968231
+// give three each way. Keep three beyond Koval, excluding the bus slot.
+// Through rank 2 by the westbound ramp belongs to the original pair.
+fn cross_rank(lane:i32,stage:u64,track:i32)->i32 {
+    if lane==10 || lane==11 {return 1}
+    if lane==9 && stage==1 {return 2}
+    track%2+1
+}
+
+// Follow the actual side phases, including the westbound offsets,
+// local 74 s signals and opposing eastern-edge signals.
+// Allow the entire integration ramp on green. No side street borrows
+// a north-south split, and a short tail goes to the next opening.
+fn cross_green(ready:i64,signal:i32,id:i32)->i64 {
+    let radius=BOULEVARD_RAMP.to_i64()
+    let arrival=ready-radius
+    let wait=signal_wait(arrival,signal)
+    let end=ready+radius
+    if wait==0 {
+        wait=signal_wait(end,signal)
+        if wait==0 {return ready}
+        arrival=end
+    }
+    arrival+wait.to_i64()+radius+(210+auto_seed(id.to_i64(),signal)%380).to_i64()
+}

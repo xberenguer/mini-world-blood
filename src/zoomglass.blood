@@ -1,0 +1,317 @@
+namespace projector
+
+// Width relative to the normal field is n/128.
+// Input is raw colour before any glyphs, measured in 1/64 display pixels.
+// Each band owns [first,stop) destination samples on one axis.
+@derive(Copy)
+struct ZoomBand {
+    first:i32=0,stop:i32=0,pan:i32=0,local:i32=0,step:i32=0
+}
+
+// centre and both half-open world bounds are in display pixels.
+// Pass legal bounds of the loaded map, never pan maxima as world maxima.
+// Native 128 stays on the ordinary compositor, including odd Home offsets.
+fn zoom_band(centre:i32,lo:i32,hi:i32,size:i32,n:i32,part:i32)->ZoomBand {
+    if (size!=1280 && size!=832) || n<32 || n>240 || n==128 ||
+        lo< -40000 || hi>40000 || lo>=hi || lo%2!=0 || hi%2!=0 ||
+        hi-lo<size*2 || (hi-lo)*64<size*n {return ZoomBand{}}
+    let count=if n<128 {1i32} else {2i32}
+    if part<0 || part>=count {return ZoomBand{}}
+    let length=size/count
+    let first=part*length
+    let span=size*n
+    let origin=std.num.clamp(std.num.clamp(centre,lo,hi)*64-span/2,lo*64,hi*64-span)
+    let start=origin+first*n
+    // Snap the camera, never the reconstruction footprint. Round a
+    // nonnegative displacement so west and north do not truncate to zero.
+    let spare=2*(start-lo*64)+length*n-size*128
+    let pan=lo+std.num.min(hi-lo-size*2,2*(std.num.max(0,spare+128)/256))
+    let offset=start-pan*64
+    if offset<0 || offset+length*n>size*128 {return ZoomBand{}}
+    ZoomBand{first:first,stop:first+length,pan:pan,local:offset,step:n}
+}
+
+// Exact box reference for native base samples (unit 128) or raw
+// display detail (64). Caller has checked all bounds once per band.
+// Weights sum to n*n. Even at 240, 255*n*n fits in a u32.
+priv fn zoom_colour(raw:[u32],pitch:i32,unit:i32,x:i32,y:i32,n:i32)->u32 {
+    let red=0u32
+    let green=0u32
+    let blue=0u32
+    let endx=(x+n+unit-1)/unit
+    let endy=(y+n+unit-1)/unit
+    for j in y/unit..endy {
+        let dy=std.num.min(y+n,(j+1)*unit)-std.num.max(y,j*unit)
+        for i in x/unit..endx {
+            let dx=std.num.min(x+n,(i+1)*unit)-std.num.max(x,i*unit)
+            let w=(dx*dy).to_u32()
+            let c=raw[(j*pitch+i).to_u64()]
+            red+=((c>>16)&255)*w
+            green+=((c>>8)&255)*w
+            blue+=(c&255)*w
+        }
+    }
+    let d=(n*n).to_u32()
+    (((red+d/2)/d)<<16)|(((green+d/2)/d)<<8)|((blue+d/2)/d)
+}
+
+priv fn zoom_band_ok(a:ZoomBand,size:i32)->bool {
+    if a.step<32 || a.step>240 || a.step==128 || a.first<0 || a.stop>size ||
+        a.first>=a.stop || a.local<0 || a.local>size*128 {return false}
+    a.local+(a.stop-a.first)*a.step<=size*128
+}
+
+// At a settled stop divide every length by 16. The box is now 2..15
+// units across and source samples are 8 (base) or 4 (detail) units wide.
+// Store only the two edge weights. Every interior sample has full weight.
+@derive(Copy)
+struct ZoomSpan {
+    first:u16=0,last:u16=0,head:u16=0,tail:u16=0
+}
+
+priv fn zoom_span(at:u64,n:u64,unit:u64)->ZoomSpan {
+    let first=at/unit
+    let last=(at+n-1)/unit
+    let head=std.num.min(n,(first+1)*unit-at)
+    let tail=if first==last {0u64} else {at+n-last*unit}
+    ZoomSpan{first:first.to_u16(),last:last.to_u16(),head:head.to_u16(),tail:tail.to_u16()}
+}
+
+// Blue, red and green occupy independent 16-bit lanes. Discard BGRx's
+// high byte. Even after rounding the largest lane is 255*225+112.
+@inline(always)
+priv fn zoom_pack(pixel:u32)->u64 {
+    let c=pixel.to_u64()
+    (c&0xff00ff)|((c&0xff00)<<24)
+}
+
+// scale = ceil(2^24 / area). The reciprocal error on a biased sum
+// is below 57488/2^24 < 1/225, too small to reach the next integer.
+// Each scaled lane fits 32 bits, so blue and green share a multiply.
+@inline(always)
+@overflow(wrap)
+priv fn zoom_resolve(sum:u64,scale:u64)->u32 {
+    let bg=(sum&0xffff0000ffffu64)*scale
+    let r=((sum>>16)&65535)*scale
+    (((bg>>24)&255)|((bg>>48)&0xff00)|((r>>8)&0xff0000)).to_u32()
+}
+
+// Accumulate the vertical overlap once per covered source column.
+// Keep one unrounded row and reuse the same horizontal spans for all rows.
+@overflow(wrap)
+priv fn zoom_settled(mut dst:[u32],src:[u32],x:ZoomBand,y:ZoomBand,pitch:u64,unit:u64) {
+    let n=x.step.to_u64()/16
+    let area=n*n
+    let bias=(area/2)*0x100010001u64
+    let scale=(16777216u64+area-1)/area
+    let width=(x.stop-x.first).to_u64()
+    let origin=x.local.to_u64()/16
+    let left=origin/unit
+    let right=(origin+width*n+unit-1)/unit
+    let columns=[ZoomSpan{};1280]
+    for i in 0u64..width {columns[i]=zoom_span(origin+i*n,n,unit)}
+    let row=[0u64;2560]
+    let k=(n-1)/unit
+    let rest=if k>0 {n-(k-1)*unit} else {n}
+    for j in y.first..y.stop {
+        let v=y.local.to_u64()/16+(j-y.first).to_u64()*n
+        let t=zoom_span(v,n,unit)
+        let top=t.first.to_u64()
+        let bottom=t.last.to_u64()
+        let a=top*pitch
+        let b=bottom*pitch
+        if top==bottom {
+            for i in left..right {row[i]=zoom_pack(src[a+i])*n}
+        } else {
+            // At most three full rows between the edges. Combine them
+            // before weighting, writing each scratch column only once.
+            let gap=bottom-top
+            for i in left..right {
+                let sum=zoom_pack(src[a+i])*t.head.to_u64()+zoom_pack(src[b+i])*t.tail.to_u64()
+                if gap>1 {
+                    let middle=zoom_pack(src[a+pitch+i])
+                    if gap>2 {middle+=zoom_pack(src[a+2*pitch+i])}
+                    if gap>3 {middle+=zoom_pack(src[a+3*pitch+i])}
+                    sum+=middle*unit
+                }
+                row[i]=sum
+            }
+        }
+        let out=(1280*j+x.first).to_u64()
+        for i in 0u64..width {
+            let p=columns[i]
+            let lo=p.first.to_u64()
+            let head=p.head.to_u64()
+            let tail=p.tail.to_u64()
+            let sum=row[lo]*head+row[p.last.to_u64()]*tail
+            // last-first is k or k+1. The first k-1 interiors are full.
+            // At lo+k the remaining interior weight is either zero or unit.
+            // All three conditions are constant across the whole pane.
+            if k>0 {sum+=row[lo+k]*(rest-head-tail)}
+            if k>1 {sum+=row[lo+1]*unit}
+            if k>2 {sum+=row[lo+2]*unit}
+            dst[out+i]=zoom_resolve(sum+bias,scale)
+        }
+    }
+}
+
+// A trackpad can settle on any integer field. Cache exact overlaps
+// once per column, including odd offsets. Vertical sums fit 16 bits,
+// horizontal sums fit 24. Q40 gives exact final rounding even at
+// 240^2, since 255.5 * (240^2)^2 is less than 2^40.
+@derive(Copy)
+struct ZoomWide {rb:u64=0,g:u64=0}
+
+@overflow(wrap)
+priv fn zoom_fraction(mut dst:[u32],src:[u32],x:ZoomBand,y:ZoomBand,pitch:u64,unit:u64) {
+    let n=x.step.to_u64()
+    let d=n*n
+    let ratio=((1u64<<40)+d-1)/d
+    let width=(x.stop-x.first).to_u64()
+    let origin=x.local.to_u64()
+    let left=origin/unit
+    let right=(origin+width*n+unit-1)/unit
+    let columns=[ZoomSpan{};1280]
+    for i in 0u64..width {columns[i]=zoom_span(origin+i*n,n,unit)}
+    let row=[ZoomWide{};2560]
+    let k=(n-1)/unit
+    let rest=if k>0 {n-(k-1)*unit} else {n}
+    for j in y.first..y.stop {
+        let t=zoom_span(y.local.to_u64()+(j-y.first).to_u64()*n,n,unit)
+        let a=t.first.to_u64()*pitch
+        let b=t.last.to_u64()*pitch
+        let gap=b-a
+        for i in left..right {
+            let pair=zoom_pack(src[a+i])*t.head.to_u64()
+            if gap>0 {pair+=zoom_pack(src[b+i])*t.tail.to_u64()}
+            if gap>pitch {
+                let middle=zoom_pack(src[a+pitch+i])
+                if gap>2*pitch {middle+=zoom_pack(src[a+2*pitch+i])}
+                if gap>3*pitch {middle+=zoom_pack(src[a+3*pitch+i])}
+                pair+=middle*unit
+            }
+            row[i]=ZoomWide{rb:(pair&65535)|((pair&0xffff0000)<<16),g:pair>>32}
+        }
+        let out=(1280*j+x.first).to_u64()
+        for i in 0u64..width {
+            let p=columns[i]
+            let a=p.first.to_u64()
+            let b=p.last.to_u64()
+            let h=p.head.to_u64()
+            let t=p.tail.to_u64()
+            let rb=row[a].rb*h+row[b].rb*t
+            let g=row[a].g*h+row[b].g*t
+            if k>0 {
+                let w=rest-h-t
+                rb+=row[a+k].rb*w
+                g+=row[a+k].g*w
+            }
+            if k>1 {rb+=row[a+1].rb*unit;g+=row[a+1].g*unit}
+            if k>2 {rb+=row[a+2].rb*unit;g+=row[a+2].g*unit}
+            let red=(((rb>>32)+d/2)*ratio)>>40
+            let blue=(((rb&0xffffffff)+d/2)*ratio)>>40
+            dst[out+i]=((red<<16)|((((g+d/2)*ratio)>>40)<<8)|blue).to_u32()
+        }
+    }
+}
+
+// Submit each owned rectangle once. Do not alias src and dst.
+// Only call project on the assembled destination after all parts succeed.
+fn zoom_take(mut dst:[u32],src:[u32],x:ZoomBand,y:ZoomBand)->bool {
+    if dst.len()!=1280*832 || !zoom_band_ok(x,1280) || !zoom_band_ok(y,832) ||
+        x.step!=y.step || (src.len()!=1280*832 && src.len()!=2560*1664) {return false}
+    let detail=src.len()==2560*1664
+    let pitch=if detail {2560i32} else {1280i32}
+    let unit=if detail {64i32} else {128i32}
+    if x.step%16==0 && x.local%16==0 && y.local%16==0 {
+        zoom_settled(mut dst,src,x,y,pitch.to_u64(),unit.to_u64()/16)
+        return true
+    }
+    zoom_fraction(mut dst,src,x,y,pitch.to_u64(),unit.to_u64())
+    true
+}
+
+test "Zoom ownership is contiguous across negative and odd display positions" {
+    for c in [-37888i32,-1,0,1,1778,27648] {
+        for n in [129i32,159,192,239,240] {
+            let a=zoom_band(c,-37888,27648,1280,n,0)
+            let b=zoom_band(c,-37888,27648,1280,n,1)
+            assert a.stop==640 && b.first==640 && b.stop==1280
+            assert a.pan%2==0 && b.pan%2==0
+            assert a.pan*64+a.local+640*n==b.pan*64+b.local
+            assert a.local+640*n<=2560*64 && b.local+640*n<=2560*64
+        }
+    }
+    let a=zoom_band(-1,-21504,21504,832,239,0)
+    let b=zoom_band(-1,-21504,21504,832,239,1)
+    assert a.pan*64+a.local+416*239== -64 && b.pan*64+b.local== -64
+    assert zoom_band(1280,0,2560,1280,64,0).local==640*64
+    assert zoom_band(1280,0,2560,1280,129,0).stop==0
+    assert zoom_band(1280,0,2560,1280,128,0).stop==0
+}
+
+test "Zoom integrates raw RGB before glyph selection with one rounding" {
+    let c=[0xff0000u32,0x00ff00,0x0000ff,0xffffff]
+    assert zoom_colour(c,2,64,0,0,64)==0xff0000
+    assert zoom_colour(c,2,64,0,0,128)==0x808080
+    assert zoom_colour(c,2,128,64,64,128)==0x808080
+    let w=[0xffffffu32;25]
+    assert zoom_colour(w,5,64,63,63,240)==0xffffff
+    let tiny=[0u32;1]
+    assert !zoom_take(mut tiny,c,ZoomBand{},ZoomBand{})
+}
+
+test "Zoom packed reciprocal preserves every possible channel sum and rounding tie" {
+    for n in 2u64..16 {
+        if n==8 {continue}
+        let area=n*n
+        let half=area/2
+        let scale=(16777216u64+area-1)/area
+        for b in 0u64..=(255*area) {
+            let r=255*area-b
+            let g=(17*b+33)%(255*area+1)
+            let packed=b|(r<<16)|(g<<32)
+            let want=((b+half)/area)|(((r+half)/area)<<16)|(((g+half)/area)<<8)
+            assert zoom_resolve(packed+half*0x100010001u64,scale)==want.to_u32()
+        }
+    }
+}
+
+test "Zoom settled panes match the scalar box at both pitches and every edge phase" {
+    let dst=Vec.filled(1280*832,0xffffffffu32)
+    for unit in [128i32,64] {
+        let pitch=1280*128/unit
+        let height=832*128/unit
+        let src=Vec.filled((pitch*height).to_u64(),0u32)
+        // The largest nine-sample interval plus its offset fits 36 taps.
+        // Include colour in the ignored high byte and hit the final pixel.
+        for j in height-36..height {
+            for i in pitch-36..pitch {
+                let p=(j*pitch+i).to_u64()
+                src[p]=((p*0x9e3779b9u64)&0xffffffff).to_u32()
+            }
+        }
+        for n in 32i32..=240 {
+            if n==128 {continue}
+            // Also cover the fractional spans for fractional starts and steps.
+            for dx in [0i32,16,32,48,64,80,96,112,1] {
+                for dy in [0i32,16,32,48,64,80,96,112,7] {
+                    let x=ZoomBand{first:640,stop:649,step:n,local:1280*128-9*n-dx}
+                    let y=ZoomBand{first:416,stop:425,step:n,local:832*128-9*n-dy}
+                    assert zoom_take(mut dst,src,x,y)
+                    for j in y.first..y.stop {
+                        let base=(1280*j+x.first).to_u64()
+                        assert dst[base-1]==0xffffffff && dst[base+9]==0xffffffff
+                        for i in 0i32..9 {
+                            let v=y.local+(j-y.first)*n
+                            let k=base+i.to_u64()
+                            assert dst[k]==zoom_colour(src,pitch,unit,x.local+i*n,v,n)
+                            dst[k]=0xffffffff
+                        }
+                    }
+                    assert dst[1280*415+640]==0xffffffff && dst[1280*425+640]==0xffffffff
+                }
+            }
+        }
+    }
+}

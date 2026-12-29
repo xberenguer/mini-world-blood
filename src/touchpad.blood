@@ -1,0 +1,173 @@
+namespace projector
+
+// Pinch events share the pointer queue so a contact cannot overtake a
+// release in the same display frame. Bit 31 is unused by both the legacy
+// and timestamped drag formats. Scale is relative to the gesture start.
+const CAMERA_PINCH:u64=0x80000000
+const PINCH_RATE:i32=65536
+
+fn pinch_message(phase:i32,fingers:i32,scale:f64,x:i32,y:i32)->u64 {
+    if phase<0 || phase>3 || fingers!=2 {return 0}
+    if phase==1 && !(scale>0.0 && scale<=1024.0) {return 0}
+    let ratio=if phase==1 {
+        std.num.max(1,std.f64.round(scale*PINCH_RATE.to_f64()).to_i32())
+    } else {PINCH_RATE}
+    let px=std.num.clamp(x,0,2559).to_u64()
+    let py=std.num.clamp(y,0,1663).to_u64()
+    CAMERA_PINCH|phase.to_u64()|(ratio.to_u64()<<2)|(px<<32)|(py<<44)
+}
+
+struct MapPinch {
+    active:bool=false,changed:bool=false,width:i32=128
+    x:i32=0,y:i32=0,px:i32=1280,py:i32=832
+}
+
+// Keep the same world point under the pointer. Work in the renderer's
+// 1/64 pixel units and invert its edge correction. At a clamped edge
+// use the nearest reachable position. Never integrate rounded deltas.
+fn pinch_axis(pos:i32,lo:i32,hi:i32,size:i32,from:i32,to:i32,point:i32)->i32 {
+    if from==to || hi<=lo {return pos}
+    let want=region_origin(pos,lo,hi,size,from)+(from-to)*point/2
+    let middle=lo+(want+size*to/2+32)/64-size
+    let guess=std.num.clamp(middle,lo,hi)
+    if to>256 || region_origin(guess,lo,hi,size,to)==want {return guess}
+    let left=lo
+    let right=hi
+    while left<right {
+        let m=left+(right-left)/2
+        if region_origin(m,lo,hi,size,to)<want {left=m+1} else {right=m}
+    }
+    if left>lo && std.i32.abs(region_origin(left-1,lo,hi,size,to)-want)<
+            std.i32.abs(region_origin(left,lo,hi,size,to)-want) {return left-1}
+    left
+}
+
+fn pinch_width(start:i32,ratio:i32,full:bool,p:Pan)->i32 {
+    if ratio<1 {return start}
+    let limit=if full {REGION_FIT} else {
+        std.num.min(224,std.num.min((right_stop(p)-left_stop(p)+2560)*64/1280,
+            (bottom_stop(p)-top_stop(p)+1664)*64/832))
+    }
+    let field=(start.to_i64()*PINCH_RATE.to_i64()+ratio.to_i64()/2)/ratio.to_i64()
+    std.num.clamp(field.to_i32(),128,limit)
+}
+
+fn pinch_event(mut grab:MapPinch,mut p:Pan,mut lens:CityLens,event:u64) {
+    let phase=event&3
+    if phase==0 {
+        grab=MapPinch{}
+        if !p.extended || p.held {return}
+        if p.home_distance!=0 {p.home_distance=0;p.tx=p.x;p.ty=p.y;p.sx=p.x;p.sy=p.y}
+        grab=MapPinch{active:true,width:lens.width,x:p.x,y:p.y,
+            px:((event>>32)&4095).to_i32(),py:((event>>44)&4095).to_i32()}
+        return
+    }
+    if !grab.active {return}
+    if phase==2 {grab.active=false;return}
+    let ratio=((event>>2)&0x1fffffff).to_i32()
+    if phase==3 {
+        grab.active=false
+        if !grab.changed {return}
+    } else if !grab.changed && std.i32.abs(ratio-PINCH_RATE)<960 {return}
+    let width=if phase==3 {grab.width}
+        else {pinch_width(grab.width,ratio,p.mountains && region_ready(lens.overview),p)}
+    if width==lens.width && width==lens.target {return}
+    grab.changed=true
+    let x=pinch_axis(grab.x,left_stop(p),right_stop(p),1280,grab.width,width,grab.px)
+    let y=pinch_axis(grab.y,top_stop(p),bottom_stop(p),832,grab.width,width,grab.py)
+    p.home_distance=0;p.glide=BorderGlide{}
+    p.sx=x;p.sy=y;p.x=x;p.y=y;p.tx=x;p.ty=y
+    // Follow the fingers directly. The next key can still ease to any
+    // neighboring preset from the exact field left by this contact.
+    lens.width=width;lens.from=width;lens.target=width;lens.began= -1
+}
+
+test "Wallpaper grab starts in the middle, including after a long pause" {
+    for width in [32i32,71,128,192,224,702] {
+        let p=ridge_pan(130,-50)
+        let x=p.x
+        let y=p.y
+        hand_contact(mut p,timed_message(1,1249,760,100),1,width)
+        tick_pan(mut p,2300)
+        assert p.held && !p.moved && !p.scrolling && p.x==x && p.y==y
+        hand_contact(mut p,timed_message(3,1, -1,2400),2301,width)
+        tick_pan(mut p,2800)
+        assert !p.held && !p.scrolling && p.x==x && p.y==y
+        hand_contact(mut p,timed_message(1,200,1463,3100),3000,width)
+        hand_contact(mut p,timed_message(2, -11,15,4100),4000,width)
+        assert p.held && p.moved && !p.scrolling
+        hand_contact(mut p,timed_message(3, -256,128,4400),4300,width)
+        tick_pan(mut p,6000)
+        assert !p.held && p.x==x+2*width && p.y==y-width
+        assert p.tx==p.x && p.ty==p.y && p.glide.total==0
+    }
+}
+
+test "Wallpaper pinch follows the initial point, reverses, and accepts a cancellation" {
+    let p=ridge_pan(0,0)
+    let a=MapPinch{}
+    let l=CityLens{}
+    pinch_event(mut a,mut p,mut l,pinch_message(0,2,1.0,1800,532))
+    assert a.active && !a.changed
+    pinch_event(mut a,mut p,mut l,pinch_message(1,2,1.01,1800,532))
+    assert !a.changed && p.x==0 && p.y==0
+    pinch_event(mut a,mut p,mut l,pinch_message(1,2,2.0,1630,710))
+    assert !a.changed && p.x==0 && p.y==0 && l.width==128
+    for _ in 0i32..4 {
+        pinch_event(mut a,mut p,mut l,pinch_message(1,2,2.0,1630,710))
+        assert p.x==0 && p.y==0 && l.width==128
+    }
+    pinch_event(mut a,mut p,mut l,pinch_message(1,2,0.8,1300,716))
+    assert p.x== -130 && p.y==75 && l.width==160 && l.target==160
+    pinch_event(mut a,mut p,mut l,pinch_message(3,2,0.0,0,0))
+    assert !a.active && p.x==0 && p.y==0 && l.width==128 && l.target==128
+    pinch_event(mut a,mut p,mut l,pinch_message(1,2,2.5,64,74))
+    assert l.width==128
+    pinch_event(mut a,mut p,mut l,pinch_message(0,2,1.0,1280,832))
+    pinch_event(mut a,mut p,mut l,pinch_message(1,2,4.25,530,333))
+    pinch_event(mut a,mut p,mut l,pinch_message(2,2,1.0,0,0))
+    assert !a.active && p.x==0 && p.y==0 && l.width==128 && l.target==128
+    pinch_event(mut a,mut p,mut l,pinch_message(0,2,1.0,1800,532))
+    pinch_event(mut a,mut p,mut l,pinch_message(1,2,0.8,1600,544))
+    pinch_event(mut a,mut p,mut l,pinch_message(2,2,1.0,0,0))
+    assert p.x== -130 && p.y==75 && l.width==160
+    pinch_event(mut a,mut p,mut l,pinch_message(0,2,1.0,1800,532))
+    pinch_event(mut a,mut p,mut l,pinch_message(1,2,2.0,1080,300))
+    pinch_event(mut a,mut p,mut l,pinch_message(2,2,1.0,0,0))
+    assert !a.active && p.x==0 && p.y==0 && l.width==128 && l.target==128
+}
+
+test "Wallpaper pinch preserves the other input formats and camera bounds" {
+    assert pinch_message(1,1,1.2,100,300)==0 && pinch_message(1,3,1.2,0,0)==0
+    assert pinch_message(4,2,1.0,0,0)==0 && pinch_message(1,2,0.0,0,0)==0
+    assert pinch_message(1,2, -1.0,0,0)==0 && pinch_message(1,2,9999.0,0,0)==0
+    for event in [timed_message(2,8191, -8192,4294967295),message(3,8191,8191)] {
+        assert event&CAMERA_PINCH==0
+    }
+    let p=ridge_pan(0,0)
+    for width in 128i32..=REGION_FIT {
+        assert pinch_width(width,1024*PINCH_RATE,true,p)==128
+        assert pinch_width(width,PINCH_RATE,true,p)==width
+        assert region_stop(width,1,true,p)>=128
+        assert region_stop(width,-1,true,p)<=REGION_FIT
+    }
+    assert pinch_width(128,1,true,p)==REGION_FIT
+    assert pinch_width(REGION_FIT,2*PINCH_RATE,true,p)==1655
+    assert pinch_width(128,1,false,p)==224
+    for width in [32i32,54,96,128,192,224,255,256,257,980,REGION_FIT] {
+        for goal in [32i32,62,96,128,192,224,256,257,1350,REGION_FIT] {
+            for ix in [RIDGE_LEFT,RIDGE_LEFT+489, -300,0,RIDGE_RIGHT-82,RIDGE_RIGHT] {
+                for x in [0i32,532,1280,2450,2559] {
+                    let a=pinch_axis(ix,RIDGE_LEFT,RIDGE_RIGHT,1280,width,goal,x)
+                    assert a>=RIDGE_LEFT && a<=RIDGE_RIGHT
+                    if goal==width {assert a==ix}
+                    let lo=region_origin(RIDGE_LEFT,RIDGE_LEFT,RIDGE_RIGHT,1280,goal)
+                    let hi=region_origin(RIDGE_RIGHT,RIDGE_LEFT,RIDGE_RIGHT,1280,goal)
+                    let want=region_origin(ix,RIDGE_LEFT,RIDGE_RIGHT,1280,width)+(width-goal)*x/2
+                    let expected=std.num.clamp(want,lo,hi)
+                    assert std.i32.abs(region_origin(a,RIDGE_LEFT,RIDGE_RIGHT,1280,goal)-expected)<=96
+                }
+            }
+        }
+    }
+}

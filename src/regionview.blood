@@ -1,0 +1,192 @@
+namespace projector
+
+// One tick is 1/128 of a ground sample, or 1/64 of a display pixel.
+// Fit both axes uniformly. The two tiny gutters belong to the view, not
+// to the world. Keep the 1x pan untouched so that zooming back is exact.
+const REGION_X:i32=(RIDGE_RIGHT-RIDGE_LEFT+2560)*64
+const REGION_Y:i32=(RIDGE_BOTTOM-RIDGE_TOP+1664)*64
+const REGION_FIT:i32=(REGION_Y+831)/832
+const REGION_FINE:u64=8192*5376*3
+const REGION_DATA:u64=REGION_FINE+2048*1344*3
+const REGION_FILE:u64=REGION_DATA+12
+
+struct RegionView {
+    wide:WideMap=WideMap{},sun:WideSun=WideSun{},relief:WideRelief=WideRelief{}
+    urban:UrbanTraffic=UrbanTraffic{}
+    events:WideEvents=WideEvents{},cars:WideCars=WideCars{}
+    sky_at:i64= -1,sky_light:i32= -1,sky_goal:i64= -1,sky_level:i32= -1
+    strip_at:i64= -1,north_at:i64= -1,wall:Vec<u32>=Vec.filled(0,0u32)
+    day:Vec<u8>=Vec.filled(0,0u8),night:Vec<u8>=Vec.filled(0,0u8)
+    surface:Vec<u32>=Vec.filled(0,0u32),atlas:TravelAtlas=TravelAtlas{}
+    x:i32=0,y:i32=0,n:i32=0,level:i32= -1,seen:i64=0,painted:bool=false,first_row:i32=0
+}
+
+fn region_ready(r:RegionView)->bool {
+    r.day.len()==REGION_FILE && r.night.len()==REGION_FILE
+}
+
+fn region_origin(pos:i32,lo:i32,hi:i32,size:i32,n:i32)->i32 {
+    let remaining=(hi-lo+2*size)*64-size*n
+    if remaining<=0 {return remaining/2}
+    let anchor=if n<=256 {lens_anchor(pos,lo,hi,size,n)} else {pos+size}
+    std.num.clamp((anchor-lo)*64-size*n/2,0,remaining)
+}
+
+// Filter the survey before the same per-channel solar exposure as the city.
+// Use 16-bit lanes and one unsigned rounding step per interpolation.
+@inline(always)
+@overflow(wrap)
+priv fn region_mix(a:u64,b:u64,k:u64)->u64 {
+    ((a*(256-k)+b*k+0x8000800080u64)>>8)&0xff00ff00ffu64
+}
+
+@inline(always)
+priv fn overview_pixel(raw:[u8],i:u64)->u64 {
+    // The fine and coarse RGB planes have a footer. The very last
+    // texel of the middle plane ends exactly at the slice boundary.
+    if i+4<=raw.len() {return zoom_pack(std.bytes.load_u32_le(raw,i))}
+    raw[i].to_u64()|(raw[i+1].to_u64()<<32)|(raw[i+2].to_u64()<<16)
+}
+
+@derive(Copy)
+struct RegionTap {a:u64=0,b:u64=0,k:u64=0,cover:u64=0}
+
+fn region_tap(start:i32,n:i32,unit:i32,count:i32,stride:i32)->RegionTap {
+    let length=unit*count
+    let covered=std.num.max(0,std.num.min(length,start+n)-std.num.max(0,start))
+    let centre=std.num.clamp(2*start+n-unit,0,2*(length-unit))
+    let i=centre/(unit*2)
+    RegionTap{a:(i*stride).to_u64(),b:(std.num.min(i+1,count-1)*stride).to_u64(),
+        k:((centre%(unit*2))*128/unit).to_u64(),cover:((covered*256+n/2)/n).to_u64()}
+}
+
+@inline(always)
+priv fn region_filter(raw:[u8],x:RegionTap,y:RegionTap,base:u64)->u64 {
+    let a=base+x.a
+    let b=base+x.b
+    let top=region_mix(overview_pixel(raw,a+y.a),overview_pixel(raw,b+y.a),x.k)
+    let low=region_mix(overview_pixel(raw,a+y.b),overview_pixel(raw,b+y.b),x.k)
+    region_mix(top,low,y.k)
+}
+
+@inline(always)
+priv fn region_rgb(c:u64)->u32 {((c&0xff00ff)|((c>>24)&0xff00)).to_u32()}
+
+// An output pixel belongs to exactly one pane. The native source starts
+// on an even display pixel. Reserve one ground sample for that alignment.
+@derive(Copy)
+struct RegionSpan {a:i32=0,b:i32=0,pan:i32=0,local:i32=0}
+
+fn region_count(size:i32,n:i32)->i32 {
+    let limit=(size*128-128)/n
+    (size+limit-1)/limit
+}
+
+fn region_span(start:i32,total:i32,size:i32,n:i32,part:i32,count:i32)->RegionSpan {
+    let a=std.num.max(size*part/count,std.num.max(0,n-1-start)/n)
+    let b=std.num.min(size*(part+1)/count,(total-start)/n)
+    if a>=b {return RegionSpan{}}
+    let first=start+n*a
+    let pan=std.num.clamp(first/128,0,total/128-size)
+    RegionSpan{a:a,b:b,pan:2*pan,local:first-pan*128}
+}
+
+// Integrate exact source footprints, never glyphs. Even the widest field
+// has 255*3309^2+3309^2/2 < 2^32. Use a single live camera per refresh.
+fn region_transfer(mut dst:[u32],raw:[u32],x:RegionSpan,y:RegionSpan,n:i32) {
+    let detail=raw.len()==2560*1664
+    let pitch=if detail {2560i32} else {1280}
+    let unit=if detail {64i32} else {128}
+    for j in y.a..y.b {
+        let v=y.local+(j-y.a)*n
+        for i in x.a..x.b {
+            let u=x.local+(i-x.a)*n
+            dst[(1280*j+i).to_u64()]=zoom_colour(raw,pitch,unit,u,v,n)
+        }
+    }
+}
+
+fn region_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
+        rtc:Timetable,t:VegasTime,sky:Conditions,reports:Observations,present:bool,first:i32)->bool {
+    let n=city.lens.width
+    let x=region_origin(city.pan.x,RIDGE_LEFT,RIDGE_RIGHT,1280,n)
+    let y=region_origin(city.pan.y,RIDGE_TOP,RIDGE_BOTTOM,832,n)
+    let level=(conditions_light(t,sky)+128)/256
+    let old=move city.lens.overview
+    city.lens.overview=RegionView{n:n}
+    let changed=old.n!=n || old.x!=x || old.y!=y || old.level!=level
+    let reset=old.seen!=0 && (city.now<old.seen || city.now-old.seen>1500)
+    old.seen=city.now
+    city.reported=0
+    if old.surface.len()==0 {old.surface=Vec.filled(1280*832,0u32)}
+    if reset && !city.dial.running {
+        old.atlas=TravelAtlas{}
+        old.strip_at= -1
+        old.north_at= -1
+    }
+    travel_begin(mut old.atlas)
+    let cols=[TravelCut{};26]
+    let rows=[TravelCut{};26]
+    for j in 0i32..26 {
+        cols[j.to_u64()]=travel_cut(x,n,1280,j)
+        rows[j.to_u64()]=travel_cut(y,n,832,j)
+    }
+    // The solar and terrain buffers are shared by every scale. Nothing
+    // drawn with a temporary camera can land on the reusable backdrop.
+    if old.wide.day.len()!=WIDE_MID || old.wide.night.len()!=WIDE_MID {
+        city.lens.overview=move old
+        return false
+    }
+    let solar=wide_sun(mut old.sun,city.cache.south.solar,t,sky,city.now)
+    let terrain=wide_terrain(mut old,city.ridges,city.now,level,reset)
+    // An opaque, settled set of native panels covers the survey exactly.
+    // Never shade the entire city just to overwrite it behind the panels.
+    let covered=travel_covered(old.atlas,cols,rows,n,level)
+    // A drag back toward town may expose earlier rows without changing
+    // the clamped map origin. Never promote an unpainted row to a hit.
+    let start=if present {0i32} else {first}
+    if !covered && (!old.painted || changed || reset || terrain || solar || start<old.first_row) {
+        wide_field(mut old.surface,old.day,old.night,old.wide,old.sun,x,y,n,level,old.relief,old.sky_at,old.sky_light,start)
+        wide_relight_from(mut old.surface,old.relief,x,y,n,start)
+        old.first_row=start
+    }
+    old.painted= !covered
+    old.x=x
+    old.y=y
+    old.n=n
+    old.level=level
+    if !covered {
+        let offset=start.to_u64()*1280
+        copy_pixels(mut city.lens.field,offset,old.surface,offset,1280*832-offset)
+        wide_events(mut city.lens.field,mut old.events,city.cache.south,x,y,n,city.now,city.phase,t,sky,level)
+    }
+    if n<256 {
+        let next=travel_visible(mut old.atlas,cols,rows,n,level)
+        if next>=0 {
+            let k=next.to_u64()
+            let _=travel_capture(mut city,mut old.atlas,next,cols[k%26],rows[k/26],day,night,md,mn,rtc,t,sky,reports,level)
+        }
+        travel_publish(mut old.atlas,n)
+    }
+    urban_collect(mut old.urban,city.cache.south,x,y,n,cols[15],rows[13],
+        city.now,city.phase,t,level,city.cache.join)
+    if n<256 {
+        // Keep page scheduling, signals and both video walls on the
+        // original camera. Clip only the final copy of their samples.
+        let visible=[TravelCut{};26]
+        for i in 0u64..26 {visible[i]=travel_after(rows[i],start,n)}
+        travel_details(mut city.lens.field,mut old.atlas,cols,visible,n,level,
+            mut old.urban.ink.heads,city.cache.join.weight)
+    }
+    // A retained northern panel must not cover the fresh west video wall.
+    let _=wide_centre(mut city,mut old,cols[15],rows[13],rows[12],day,night,md,mn,rtc,t,sky,reports,reset)
+    urban_paint(mut city.lens.field,old.urban.ink.taps)
+    let centre=MapPin{x:VALLEY_TILE_LEFT.to_f64()+(x+640*n).to_f64()/128.0,y:VALLEY_TILE_TOP.to_f64()+(y+416*n).to_f64()/128.0}
+    jean_airfield(mut city.lens.field,centre,128.0/n.to_f64(),sky_bands(level*256))
+    jean_tracks_native(mut city.lens.field,centre,128.0/n.to_f64(),city.now)
+    wide_cars(mut city.lens.field,mut old.cars,city.ridges,x,y,n,city.phase,t,level)
+    city.lens.overview=move old
+    rain_light(mut city.lens.field,sky,city.now)
+    if present {let _=project(mut city.pixels,city.lens.field,mut city.keys,mut city.damage)}
+    true
+}

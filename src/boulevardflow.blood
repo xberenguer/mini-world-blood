@@ -1,0 +1,317 @@
+namespace projector
+
+// Additional through movements on the illustrated plate only. NDOT
+// 0030270 is one historical screenline, in section 25 north of Flamingo.
+// Continuing these journeys to the plate ends is an estimate. No invented
+// destinations, turns, return legs, bus runs or live observations.
+const BOULEVARD_GROUP:i64=150000
+const BOULEVARD_RAMP:i32=1100
+
+@derive(Copy)
+struct BoulevardGate {at:i32=0,signal:i32=0}
+@derive(Copy)
+struct BoulevardRoad {
+    at:[i32;53]=[0i32;53]
+    gates:[BoulevardGate;12]=[BoulevardGate{};12]
+}
+
+// Use the registered ground metric, including its cross term. Route
+// coordinates are free travel milliseconds at 12.5 m/s (about 28 mph).
+// Measure the old 11.8-sample setback on the approaching side of each
+// knot, even when it crosses a short chord on the northbound approach.
+fn boulevard_road(path:[i32])->BoulevardRoad {
+    let road=BoulevardRoad{}
+    for j in 1u64..53 {
+        let k=3*j
+        let x=(path[k]-path[k-3]).to_f64()
+        let y=(path[k+1]-path[k-2]).to_f64()
+        road.at[j]=road.at[j-1]+std.f64.round(80.0*std.f64.sqrt(valley_road_dot(x,y,x,y))).to_i32()
+    }
+    let index=0u64
+    for lane in 0i32..2 {
+        for j in 1u64..52 {
+            let knot=if lane==0 {j} else {52-j}
+            let flag=path[3*knot+2]
+            if flag<=0 {continue}
+            let at=if lane==0 {road.at[knot]} else {road.at[52]-road.at[knot]}
+            let remaining=11.8f64
+            let step=j
+            while remaining>0.0 && step>0 {
+                let part=if lane==0 {step-1} else {52-step}
+                let length=path_len(path,3*part)
+                let fraction=std.f64.min(1.0,remaining/length)
+                at-=std.f64.round(fraction*(road.at[part+1]-road.at[part]).to_f64()).to_i32()
+                remaining-=length
+                step-=1
+            }
+            road.gates[index]=BoulevardGate{at:at,signal:lane_signal(flag,lane)}
+            index+=1
+        }
+    }
+    road
+}
+
+// Sixteen original tickets and 1/24 of a counter hour have exactly
+// the same duration. Estimate the station hour at dispatch, allowing
+// two groups southbound and one northbound for the intervening signals.
+// Integer differences conserve all 24 bins, including quiet hours.
+fn boulevard_quota(group:i64,lane:i32,forced:i32,mut hours:[DispatchHour])->i32 {
+    let station=group+(if lane==0 {2i64} else {1})
+    let d=dispatch_clock(mut hours,station*BOULEVARD_GROUP)
+    let count=street_count(lane,if forced>=0 {forced} else {d.hour},d.weekday)
+    let g=(station%24).to_i32()
+    count*(g+1)/24-count*g/24
+}
+
+fn boulevard_primary(group:i64,lane:i32,forced:i32,local:FirstLight,other:FirstLight,mut hours:[DispatchHour])->i32 {
+    dated_boulevard_primary(group,lane,forced,local,other,mut hours,0)
+}
+fn dated_boulevard_primary(group:i64,lane:i32,forced:i32,local:FirstLight,other:FirstLight,mut hours:[DispatchHour],delta:i64)->i32 {
+    let unused=AccessRange{lower:0,upper:0}
+    bounded_boulevard_primary(group,lane,forced,local,other,mut hours,delta,mut unused)
+}
+fn bounded_boulevard_primary(group:i64,lane:i32,forced:i32,local:FirstLight,other:FirstLight,
+        mut hours:[DispatchHour],delta:i64,mut valid:AccessRange)->i32 {
+    let first=driver_ticket(group*BOULEVARD_GROUP,lane)
+    let accepted=0i32
+    for i in 0i64..16 {
+        let trip=bounded_trip(first+i,lane,local,other,forced,mut hours,delta,mut valid)
+        if trip.id!=0 {accepted+=1}
+    }
+    accepted
+}
+
+// A hold at route position 'at' delays the remainder of a trip until
+// clock = wall time - origin. Store only increases of origin. Each
+// booking owns one contiguous slice, including inherited queue tails.
+@derive(Copy,Eq)
+struct BoulevardHold {at:i32=0,origin:i64=0}
+@derive(Copy,Eq)
+struct BoulevardTrip {
+    // finish is the final time intercept. Add the remaining route
+    // coordinate and any frontage drag to obtain an exit timestamp.
+    start:i64=0,finish:i64=0,id:i32=0,lane:i32=0,rank:i32=0
+    first:u64=0,last:u64=0
+}
+struct BoulevardCache {
+    cross:CrossCache=CrossCache{}
+    // The same motion group can straddle different selected dates.
+    // Key both the linked subtraction and the added starts by their offset.
+    group:i64= -1,forced:i32= -2,gate_delta:i64=0
+    gate_range:AccessRange=AccessRange{lower:0,upper:0}
+    merge_range:AccessRange=AccessRange{},red_reviewed:bool=false
+    road:BoulevardRoad=BoulevardRoad{}
+    trips:Vec<BoulevardTrip>=Vec.with_capacity<BoulevardTrip>(0)
+    holds:Vec<BoulevardHold>=Vec.with_capacity<BoulevardHold>(0)
+}
+
+// Most reservations revisit the same six cycles. Reuse an interval
+// only while it contains this absolute arrival, in either order.
+@derive(Copy)
+struct BoulevardCycle {start:i64=0,green:i64=0,end:i64=0}
+
+// Both sides of a crossing need a clear smoothing radius. The earlier
+// cutoff at Fashion Show / Wynn leaves the old gated right-turn window
+// to the linked roster. Startup reaction is estimated per queue head.
+fn boulevard_green(ready:i64,signal:i32,id:i32,setback:i32,mut cycle:BoulevardCycle)->i64 {
+    if ready<cycle.start || ready>=cycle.end {
+        let w=signal_window(signal,ready)
+        cycle.start=ready-w.phase
+        cycle.green=cycle.start+w.red
+        cycle.end=cycle.start+w.cycle
+    }
+    let pad=BOULEVARD_RAMP.to_i64()
+    let end=cycle.end-pad-setback.to_i64()-(if signal==11 {8500i64} else {0})
+    if ready>=cycle.green+pad && ready<end {return ready}
+    let open=if ready<end {cycle.green} else {cycle.end+signal_wait(cycle.end,signal).to_i64()}
+    open+pad+(210+auto_seed(id.to_i64(),signal)%410).to_i64()
+}
+
+fn boulevard_hold(mut holds:Vec<BoulevardHold>,first:u64,at:i32,origin:i64) {
+    let n=holds.len()
+    if n>first && holds[n-1].at==at {holds[n-1].origin=origin}
+    else {holds.push(BoulevardHold{at:at,origin:origin})}
+}
+
+// A following car inherits the lead's entire time/distance boundary,
+// translated back by one parked pitch and delayed by its reaction time.
+// A signal can only tighten that boundary. A tail that would land inside
+// an upstream box waits behind its line instead, then rechecks *that*
+// green. This also allows a late arrival to stop twice across cycles.
+// Near saturation the two added lines must clear up to 36 cars each in
+// a 46 s Sands split. Headways and 8.6-9.1 m parked pitches are model
+// parameters, not measured discharge rates.
+fn boulevard_follow(mut holds:Vec<BoulevardHold>,gates:[BoulevardGate],lead:BoulevardTrip,
+        trip:BoulevardTrip,frontage:i32,mut merge:i64,mut cycles:[BoulevardCycle],delta:i64,
+        mut valid:AccessRange,shift:i64,rule:RedReview)->BoulevardTrip {
+    let car=trip
+    car.first=holds.len()
+    let i=lead.first
+    let origin=car.start
+    let entry=car.start+delta
+    let draw=auto_seed(car.start,car.id)
+    let pitch=690+draw%36
+    let gap=(if car.lane==0 {1320i64} else {1175})+(draw/36%55).to_i64()
+    for gate in gates {
+        // Do not move a through queue 95 m upstream for a turn that
+        // cannot be booked. Share the same dated permission as lane 0.
+        let setback=fashion_setback(rule,entry,car.lane,gate.signal)
+        let line=gate.at-setback
+        // Leave room for the intersection, trailing half-body and ramp.
+        while i<lead.last && holds[i].at-pitch<=gate.at+6200 {
+            let front=holds[i]
+            i+=1
+            if front.origin+gap<=origin {continue}
+            origin=front.origin+gap
+            boulevard_hold(mut holds,car.first,std.num.min(front.at-pitch,line),origin)
+        }
+        let ready=origin+line.to_i64()
+        let release=boulevard_green(ready,gate.signal,car.id,setback,mut cycles[gate.signal.to_u64()])
+        // In the older two-lane Bellagio restriction, enter the box
+        // only with a zipper slot. Decide at projected frontage entry
+        // (the same instant as frontage_drag), not at the start of a
+        // long red. A 950 ms slot leaves 712 ms even at 3/4 speed.
+        if car.lane==0 && gate.signal==4 {
+            let enter=release+(frontage-gate.at).to_i64()
+            if release<merge+950 && entry_restricted(mut valid,enter,shift,BELLAGIO_TWO_BEGIN,BELLAGIO_TWO_END) {
+                release=boulevard_green(merge+950,gate.signal,car.id,0,mut cycles[4])
+            }
+            merge=std.num.max(merge,release)
+        }
+        if release>ready {
+            origin=release-line.to_i64()
+            boulevard_hold(mut holds,car.first,line,origin)
+        }
+    }
+    car.last=holds.len()
+    car.finish=origin
+    car
+}
+
+// A pair of independently timed queues serves the continuous through
+// tracks. The outside pair reserves its zipper order for the full trip:
+// alternate tickets can fan out where a fourth through rank exists,
+// then rejoin without a duplicate, a disappearing car or a coach slot.
+fn boulevard_book(mut cache:BoulevardCache,path:[i32],group:i64,forced:i32) {
+    dated_boulevard_book(mut cache,path,group,forced,0)
+}
+fn dated_boulevard_book(mut cache:BoulevardCache,path:[i32],group:i64,forced:i32,delta:i64) {
+    projected_boulevard_book(mut cache,path,group,forced,delta,delta)
+}
+
+// The NYE eligibility offset can be zero during a Bellagio seek.
+// Only a change in two-lane merge eligibility can alter these holds.
+fn projected_boulevard_book(mut cache:BoulevardCache,path:[i32],group:i64,forced:i32,delta:i64,projection:i64) {
+    reviewed_boulevard_book(mut cache,path,group,forced,delta,projection,red_review(.FashionSouthToDrive))
+}
+
+priv fn reviewed_boulevard_book(mut cache:BoulevardCache,path:[i32],group:i64,forced:i32,
+        delta:i64,projection:i64,rule:RedReview) {
+    let allowed=fashion_reviewed(rule)
+    if cache.group==group && cache.forced==forced && cache.red_reviewed==allowed &&
+            delta>=cache.gate_range.lower && delta<cache.gate_range.upper &&
+            projection>=cache.merge_range.lower && projection<cache.merge_range.upper {
+        cache.gate_delta=delta
+        return
+    }
+    let valid=AccessRange{}
+    cache.red_reviewed=allowed
+    cache.gate_delta=delta
+    cache.group=group
+    cache.forced=forced
+    cache.trips.truncate(0)
+    cache.holds.truncate(0)
+    if cache.road.at[52]==0 {cache.road=boulevard_road(path)}
+    let hours=[DispatchHour{};41]
+    let cycles=[BoulevardCycle{};14]
+    let first=std.num.max(0i64,group-16)
+    let cut=boulevard_cut(path,first)
+    // The curb gap and setback have their own projected clocks. Keep
+    // exact offsets whenever a reviewed turn could use them.
+    if allowed {cut.valid=AccessRange{lower:delta,upper:delta+1}}
+    for lane in 0i32..2 {
+        let local=first_light(path,lane)
+        let other=first_light(path,lane^1)
+        let base=6*lane.to_u64()
+        let leads=[BoulevardTrip{};2]
+        let merge=0i64
+        // Rebuild at fixed absolute boundaries. Warm up well before the
+        // oldest active car. Only retain trips touching this 150 s interval.
+        for batch in first..=group {
+            let t=batch*BOULEVARD_GROUP
+            let demand=boulevard_quota(batch,lane,forced,mut hours)
+            // Demand, identity, green phases and queue ages use motion.
+            // Only eligibility moves, for both the subtracted and added trips.
+            // An exit before the station must not use one of its slots.
+            // Northbound traffic crosses 0030270 before the Wynn turn.
+            let linked=if lane==0 {boulevard_cut_primary(mut cut,batch,forced,local,other,mut hours,delta,!allowed)}
+                else {bounded_boulevard_primary(batch,lane,forced,local,other,mut hours,delta,mut cut.valid)}
+            let n=demand-linked
+            if n<=0 {continue}
+            let seed=auto_seed(batch,500+lane)
+            for j in 0i32..n {
+                let id=5000000+(batch%9216).to_i32()*160+lane*80+j
+                // The first and last entries leave a complete headway
+                // even when two adjacent batches start on the same track.
+                let shift=std.num.clamp(240+auto_seed(batch,id)%520,
+                    if j==0 {350} else {240},if j==n-1 {650} else {759})
+                let start=t+((1000*j+shift)*150/n).to_i64()
+                strip_gate_bound(mut cut.valid,start,delta,id)
+                if strip_diversion(dispatch_clock(mut hours,start+delta),id) {continue}
+                let track=(j+seed)%2
+                let rank=if track==0 {1i32} else {2+(j/2+seed/2)%2}
+                let slot=track.to_u64()
+                let car=boulevard_follow(mut cache.holds,cache.road.gates[base..base+6],leads[slot],
+                    BoulevardTrip{start:start,id:id,lane:lane,rank:rank},cache.road.at[32],mut merge,mut cycles,delta,
+                    mut valid,projection,rule)
+                leads[slot]=car
+                if car.finish+cache.road.at[52].to_i64()+10000>group*BOULEVARD_GROUP {
+                    cache.trips.push(car)
+                }
+            }
+        }
+    }
+    cache.gate_range=cut.valid
+    cache.merge_range=valid
+}
+
+// Average the exact piecewise-linear trip over +/- 1.1 s. This is the
+// quadratic stop/start of rim_wait with equal ramps. Integrate overlapping
+// ramps together: even two very close stops cannot reverse a car. Using
+// one kernel on every trip preserves the translated lead bound above.
+fn boulevard_move(holds:[BoulevardHold],car:BoulevardTrip,ms:i64)->RimMove {
+    let r=BOULEVARD_RAMP
+    let clock=ms-car.start
+    let whole=0i32
+    let area=0i32
+    let stopped=0i32
+    for i in car.first..car.last {
+        let mark=holds[i]
+        let from=clock.to_i32()-mark.at
+        if from<= -r {break}
+        clock=ms-mark.origin
+        let to=clock.to_i32()-mark.at
+        if to>=r {continue}
+        let a=std.num.min(from,r)
+        let b=std.num.max(to,-r)
+        // Parts completely before the averaging window are finished.
+        // Recover the unspent portion of a partially integrated delay.
+        whole+=a-to
+        area+=(a-b)*(2*r+a+b)
+        stopped+=a-b
+    }
+    RimMove{clock:clock+(whole-(area+2*r)/(4*r)).to_i64(),brake:stopped*128/r}
+}
+
+fn boulevard_motion(holds:[BoulevardHold],times:[i32],car:BoulevardTrip,ms:i64)->RimMove {
+    dated_boulevard_motion(holds,times,car,ms,0)
+}
+fn dated_boulevard_motion(holds:[BoulevardHold],times:[i32],car:BoulevardTrip,ms:i64,shift:i64)->RimMove {
+    let m=boulevard_move(holds,car,ms)
+    if car.lane==0 && m.clock>times[32].to_i64()-1500 {
+        let drag=frontage_drag(car.finish+times[32].to_i64()+shift,m.clock.to_i32()-times[32],times[35]-times[32])
+        m.clock-=drag.0.to_i64()
+        m.brake=std.num.max(m.brake,drag.1)
+    }
+    m
+}

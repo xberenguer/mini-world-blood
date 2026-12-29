@@ -175,3 +175,74 @@ right angles and a changing solar vector. Check both harbor cameras
 above. Pan across the angled open slips on the right at Hemenway and
 the joined center walk at Callville. Compare a morning, an afternoon
 and a night at the same pan before refreshing the shoreline.
+
+### December 22 and 25 recheck
+
+An additional comparison of 10 m red and near infrared reflectance on
+December 22 and 25, 2026 recovered the two fields at Hemenway. This
+edition keeps the original 43 and 16 strokes as shoreline exclusions.
+It splits the open and covered stretches at the Boat Harbor's central
+walk, preserves the bright extension on the south side and adds the
+smaller bright group by the diagonal marina landing. Some strokes
+include several structures. Coverage, slip spacing and finishes are
+estimates. The additional deck edges have no assumed fixtures.
+
+Five open traces follow the persistent narrow returns near
+[the outer harbor](https://www.openstreetmap.org/way/539950409),
+[the inner marina](https://www.openstreetmap.org/way/539950408) and
+[its eastern edge](https://www.openstreetmap.org/way/539950407).
+At 10 m intervals the center was brighter than both 30 m flanks by
+over 0.004 in the lower of bands B04 and B08 on at least three of
+four dates at 37/38, 20/20, 27/28, 19/20 and 24/24 samples.
+Allow 10–20 m alignment uncertainty. The model omits a weaker sixth
+return (10/17). No bridge or driving connection crosses the channel.
+
+The optional [LMD1 survey](../tools/terrain/mead.py) corrects water
+classes under land before rendering. All four visits contribute to the
+evidence. It corrects a static map and is independent of the preview
+clock. Elevation is retained. A new water level or relocation of a
+marina calls for a new survey, a mask check and fresh day and night
+overviews. Contains modified Copernicus Sentinel data (2026) and
+© OpenStreetMap contributors (ODbL).
+
+### Water colour and fishing access
+
+[mead_colour.py](../tools/terrain/mead_colour.py) uses the same four
+visits plus blue reflectance. A sample needs two usable dates. The
+water hues use the difference between green and near infrared, and
+blue and red, with a shorter pale-bottom response near the shore.
+This is an estimate. The model has no depth soundings. Bright floating
+objects are rejected, and mixed cells use adjacent open water. Dry
+nearshore mineral material uses red, green and blue ratios on bare,
+low-slope ground. The detailed [local ground survey](MEADGROUND.md)
+takes priority around the two harbors. Both resolutions feed the same
+sun calculation. Neither material contributes light after dark.
+
+Near [fishing access](https://www.openstreetmap.org/way/813012049) five
+small, isolated groups of 1, 23, 15, 3 and 1 water labels sit on slopes at
+351.1–367.2 m, well above the connected lake. At the shoulder sample
+(11900, −4274) four December near-infrared measurements exceeded
+green by at least 0.0097. Shortwave infrared was 0.1506 and 0.1286,
+versus 0.0034 and 0.0045 over open water. USDA NAIP 2024 tile
+m_3611458_se_11_060_20240516 has a dark, neutral ground response
+at the road. These controls are checked on the exact registered ridge
+after LMD1. Only the low four land-cover bits change. The change
+preserves the road and all 43 measured elevations. Forty samples retain
+their local soil codes. Three have no soil code and use bare ground.
+
+### Western cover and Boulder Beach
+
+At the western end of the floating cover, two fragments of the older
+built-up class cut out 82 samples. Eleven label changes are guarded by
+the full original words. Their flat survey elevations, missing soil,
+four December water observations and the continuous pier agree. The
+adjacent landing and detached service building are separate controls.
+Where two continuous roof sections meet, their partial shade combines
+before darkening the water. Low sun can reveal the join. Verify it at
+`1798499200000 25088 -9400` and again at night.
+
+The bright green rectangle at the Boulder Beach tile boundary is a
+different issue. All 143 overlapping samples were nonvegetated in four
+December passes. Only the green daylight ink of this measured bare
+surface changes. It retains the night response, roads and sun exposure.
+The pale strip near the shore is present in independent aerial data.

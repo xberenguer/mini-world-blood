@@ -1,0 +1,69 @@
+namespace projector
+
+// Manual travel is specified in display pixels. The press captures the
+// visible width once so the cumulative GTK/AppKit delta is rounded only
+// once, even when a zoom or frame boundary falls within a drag. Cardinal
+// menu/key commands still use their discrete geographic steps.
+fn hand_delta(px:i32,width:i32)->i32 {
+    if width==0 {return px}
+    let n=px*width
+    if n<0 { -((-n+64)/128)} else {(n+64)/128}
+}
+
+fn hand_contact(mut p:Pan,event:u64,now:i64,width:i32) {
+    let direct=event&CAMERA_BEARING==0 && p.extended
+    pan_event(mut p,event,now,if direct {std.num.clamp(width,32,4096)} else {0})
+}
+
+// Start on mouse-down, not on button-up. Match both axes to the map
+// bearing. A hold reaches a screen speed of 1,280 px/s. The short ramp
+// leaves room to begin dragging without a lurch.
+fn hand_motion(p:Pan,age:i64)->(i32,i32,f64,f64) {
+    let ms=std.num.clamp(age,0i64,300000).to_i32()
+    let q=if ms<=220 {edge_ramp(0.0,1.10,ms,60)} else {
+        let next=edge_ramp(1.10,1.28,ms-220,200)
+        (209.0+next.0,next.1)
+    }
+    let bearing=camera_grid(p.dx,p.dy)
+    let scale=p.hand.to_f64()/128.0
+    let x=p.sx+std.f64.round(q.0*bearing.x*scale).to_i32()
+    let y=p.sy+std.f64.round(q.0*bearing.y*scale).to_i32()
+    let a=std.num.clamp(x,left_stop(p),right_stop(p))
+    let b=std.num.clamp(y,top_stop(p),bottom_stop(p))
+    (a,b,if a==x {q.1*bearing.x*scale} else {0.0},if b==y {q.1*bearing.y*scale} else {0.0})
+}
+
+// The target of a short tap is measured from this press, never from the
+// previous destination. Holds and drags end at the released position.
+// Only the untravelled fraction of a tap gets a short monotone finish.
+fn hand_release(mut p:Pan,age:i64,now:i64) {
+    let hold=age>=BORDER_HOLD
+    let shown=std.num.max(0i64,now-p.down)
+    if hold || shown<=age+18 {tick_hold(mut p,age)}
+    p.scrolling=hold
+    let tx=p.x
+    let ty=p.y
+    if !hold {
+        let dx=p.dx*p.hand
+        let dy=std.f64.round(camera_step_y(p.dx,p.dy).to_f64()*p.hand.to_f64()/320.0).to_i32()
+        if (p.sx+dx-p.x)*p.dx>0 {tx=std.num.clamp(p.sx+dx,left_stop(p),right_stop(p))}
+        if (p.sy+dy-p.y)*p.dy>0 {ty=std.num.clamp(p.sy+dy,top_stop(p),bottom_stop(p))}
+    }
+    p.tx=tx;p.ty=ty;p.sx=p.x;p.sy=p.y
+    if tx==p.x && ty==p.y {p.glide=BorderGlide{};return}
+    let remaining=std.num.max(std.i32.abs(tx-p.x),std.i32.abs(ty-p.y))
+    let span=std.num.clamp((remaining*256+p.hand-1)/p.hand,16,88)
+    p.glide=BorderGlide{from_x:p.glide.vx,from_y:p.glide.vy,total:span}
+}
+
+priv fn hand_axis(a:i32,b:i32,velocity:f64,span:i32,f:f64)->i32 {
+    let distance=(b-a).to_f64()
+    let tangent=std.f64.clamp(velocity*span.to_f64(),std.f64.min(0.0,2.0*distance),std.f64.max(0.0,2.0*distance))
+    a+std.f64.round(f*(tangent*(1.0-f)*(1.0-f)+distance*f*(3.0-2.0*f))).to_i32()
+}
+fn hand_finish(mut p:Pan,t:i32) {
+    let f=t.to_f64()/p.glide.total.to_f64()
+    let x=hand_axis(p.sx,p.tx,p.glide.from_x,p.glide.total,f)
+    let y=hand_axis(p.sy,p.ty,p.glide.from_y,p.glide.total,f)
+    pan_position(mut p,x,y)
+}

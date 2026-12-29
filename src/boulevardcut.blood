@@ -1,0 +1,90 @@
+namespace projector
+
+// Keep the advance curb reservation identical in the renderer and ledger.
+fn fashion_booked(trip:CarTrip,ms:i64,arrival:i32,previous:i32,available:i32,
+        stop:SignalStop,veto:bool,delta:i64)->bool {
+    trip.home && !trip.show && dated_fashion_red_gap(ms,arrival,previous,available,stop,veto,delta) &&
+        service_vehicle(trip.id)==0 && fashion_walk_clear()
+}
+
+// 0030270, 545 ft north of Flamingo, crosses both directions of section
+// 25. Only the linked southbound Fashion Show exit leaves before it.
+// Replay the linked reservations on a cold booking, never on a warm draw.
+// No paint, brake profiles or vehicle buffers. Use dated_batch's clocks,
+// downstream slots and turn checks, including its selected-calendar veto.
+struct BoulevardCut {
+    epoch:i64=0,prior:i64=0
+    valid:AccessRange=AccessRange{}
+    gates:[BoulevardGate;6]=[BoulevardGate{};6]
+    spaces:[i32;6]=[0i32;6],cursor:[i32;6]=[0i32;6]
+    passed:[i32;144]=[-2000000i32;144]
+    last:[i32;6]=[-2000000i32;6],depth:[i32;6]=[0i32;6]
+}
+
+fn boulevard_cut(path:[i32],first:i64)->BoulevardCut {
+    let q=BoulevardCut{epoch:first*BOULEVARD_GROUP}
+    let pace=lane_pace(0)
+    let elapsed=0i32
+    let s=0u64
+    for j in 1u64..53 {
+        let seconds=path_len(path,3*(j-1))*1000.0/pace.to_f64()
+        elapsed+=std.f64.round(seconds*1000.0).to_i32()
+        let flag=path[j*3+2]
+        if flag<=0 {continue}
+        let line=elapsed-11800000/pace
+        let signal=lane_signal(flag,0)
+        q.gates[s]=BoulevardGate{at:line,signal:signal}
+        if s>0 {q.spaces[s]=strip_spaces(line-q.gates[s-1].at,pace,signal)}
+        s+=1
+    }
+    // Match the primary replay horizon before the first 16-ticket group.
+    q.prior=((elapsed+152000+s.to_i32()*155000)/(3600000/lane_slots(0))+1).to_i64()
+    q
+}
+
+// A release is all the next approach needs. street_mark costs exactly
+// stop.crossing-arrival, independent of its subsequent brake animation.
+fn boulevard_reaches_cut(mut q:BoulevardCut,trip:CarTrip,delta:i64,veto:bool)->bool {
+    let clock=(trip.start-q.epoch).to_i32()
+    for s in 0u64..6 {
+        let g=q.gates[s]
+        let arrival=clock+g.at
+        let available=if s<5 {q.passed[(s+1)*24+q.cursor[s+1].to_u64()]} else {-2000000i32}
+        let limit=if s>0 {q.spaces[s]-1} else {16}
+        let stop=booked_ticket(q.epoch,g.signal,arrival,q.last[s],q.depth[s],available,limit,trip.id)
+        let exits=false
+        if g.signal==11 {
+            if fashion_booked(trip,q.epoch,arrival,q.last[s],available,stop,veto,delta) {
+                stop=fashion_red_stop(arrival,q.last[s],limit)
+                exits=true
+            } else {
+                exits=drive_delay(trip,0,11,q.epoch+stop.crossing.to_i64())>=0
+            }
+        }
+        q.last[s]=stop.crossing
+        q.depth[s]=stop.rank
+        if s>0 {
+            q.passed[s*24+q.cursor[s].to_u64()]=stop.crossing
+            q.cursor[s]=(q.cursor[s]+1)%q.spaces[s]
+        }
+        // Its place at Fashion still delays followers, but this driver
+        // consumes neither a downstream queue place nor a station slot.
+        if exits {return false}
+        clock=stop.crossing-g.at
+    }
+    true
+}
+
+fn boulevard_cut_primary(mut q:BoulevardCut,batch:i64,forced:i32,local:FirstLight,other:FirstLight,
+        mut hours:[DispatchHour],delta:i64,veto:bool)->i32 {
+    let first=driver_ticket(batch*BOULEVARD_GROUP,0)
+    let accepted=0i32
+    let begin=first-q.prior
+    q.prior=0
+    for ticket in begin..first+16 {
+        let trip=bounded_trip(ticket,0,local,other,forced,mut hours,delta,mut q.valid)
+        if trip.id==0 {continue}
+        if boulevard_reaches_cut(mut q,trip,delta,veto) && ticket>=first {accepted+=1}
+    }
+    accepted
+}

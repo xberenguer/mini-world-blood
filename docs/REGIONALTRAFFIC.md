@@ -1,5 +1,7 @@
 # Traffic and streetlights in the expanded valley
 
+[Whole-map road checks and unresolved access gaps](ROADNETWORK.md) · [Desktop release checks](ROADCHECKS.md)
+
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798418773000,11837,14084"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-sloan-dusk.webp?v=28c1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-sloan-dusk.gif?v=28c1" alt="White headlights and red tail lamps on the separate I-15 carriageways. South Las Vegas Boulevard follows a different line at right." width="640"></picture></a>
 
 [Visit the southern corridor at dusk](https://xberenguer.github.io/mini-world-blood/#view=1798418773000,11837,14084) · [Full frame](https://xberenguer.github.io/mini-world-blood/gallery/regional-sloan-dusk-view.webp?v=28c1) · [Same camera at 10 pm](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,11837,14084) · [Sloan bend in daylight](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,11244,11580)
@@ -9,9 +11,72 @@ At this camera the two freeway carriageways each have three mapped lanes. South 
 ## How the cars get there
 
 * The map follows the [registered pavement](MOUNTAINROADS.md) using the same oblique projection and December 26 Nevada survey. The expansion adds 41,663 directional routes on top of the existing city fleets. The 42,169 streams are schedules for generating traffic. They do not describe the number of cars visible at once.
-* Both directions near Sloan use measured hourly lane patterns. The next 170 routes use a short count or a matched hourly profile. The renderer now uses directional counts on [two more routes in Henderson](#a-signal-near-aventura-park). The remaining 41,489 routes use estimates, including some constrained by annual counts. Quiet roads, ramps and freeways have different demand. There is no live vehicle feed.
+* In the VFO1 baseline, both directions near Sloan use measured hourly lane patterns. Another 170 directions use a short count or matched hourly profile. The other 41,491 use estimates, some constrained by annual counts.
+* The [Henderson replay](#a-signal-near-aventura-park) replaces two of those estimates with directional counts on the existing routes. That leaves 41,489 estimated directions with the override. The number of routes stays the same. Quiet roads, ramps and freeways have different demand. There is no live vehicle feed.
 * Every driver has a departure slot, lane, speed and lamp settings. A car keeps its identity as it crosses a section boundary. Short changes in lane alignment ease through successive bends. Where mapped, traffic passes behind a bridge deck and reappears on the other side. A queue releases progressively. Typical signal timing here is simulated. The model does not know every turn restriction, phase plan or driveway.
 * The original city owns its existing roads. Some rural tracks, access-controlled roads and incomplete junctions are held out. A road drawn in the background need not carry traffic. A quiet view may also be between arrivals.
+
+### Desktop verification
+
+Run `./projector --road-check` with the packaged files. The
+[desktop check](ROADCHECKS.md#coverage-by-system) covers 3,746 controls,
+ten directional access holds and 124 reduced directions. The original
+schedule has 90,795,106 weekly entries. Both directions at Anthem used
+the same 53,200 weekly entries in profile 124. The [release check](../src/roadcheck.blood)
+compares all 168 hours of each replacement with the [Anthem allocation](../src/anthemtests.blood).
+Replacing those two schedules with 28,128 westbound and 46,772 eastbound
+gives **90,763,606** weekly entries. The check also reconstructs the original
+total to catch an unrelated change elsewhere. A single trip
+can cross several links. In 236 directions, multiple streams share a
+position along part of the route.
+
+For the adjoining [Jean survey boundary](world/JEAN.md#release-checks),
+check all six lanes at both scales. Inside the city, use the
+[arterial counters](ARTERIALS.md) and keep the
+[Spring Mountain and Sands shortfall](ROADCHECKS.md#counter-and-branch-checks)
+separate from outer-valley demand.
+
+## Where a road leads
+
+The [local demand review](../tools/quiet_roads.py) changes 62 pairs of
+unmetered directions in the registered regional inventory. It considers
+legal network connections, barriers, length, service and driveway contacts
+and nearby development. A crossing on another level provides no access.
+Counted roads, plausible through routes and ambiguous map cuts keep their
+profiles. A fractional daily carry lets an hour have no car. These are
+estimates, including where the model has only indirect evidence.
+
+A [directed access check](../src/rimaccess.blood) also holds modeled
+through trips on five disconnected pieces. Viento Puntero Drive
+(240203826) and Los Feliz Street (438650324) have a barrier and only
+construction links beyond the isolated piece. South Kiel Street
+(1186358527) has a proposed connection. Edwards Bay Court (1472499740)
+and Dean Harbor Court (1472499741) depend on a construction approach.
+These are OpenStreetMap way numbers in the December 26 snapshot.
+Check access again with each survey. Private activity remains unknown.
+
+At camera `11947 16460` the [Knight Ranch Road turn](https://www.openstreetmap.org/node/137146536)
+leads away from South Las Vegas Boulevard. The mapped branch reaches
+a [gate](https://www.openstreetmap.org/node/3303032720). Tracks continue,
+but we found no corresponding [NDOT count](https://gis.dot.nv.gov/trina/)
+or paved through route. The default class profile gave it 570 movements
+per day. The [visit model](../src/rimvisit.blood) replaces that profile.
+One existing southbound driver can turn, wait at the far end and rejoin
+an existing northbound slot. The approach includes four upstream signals.
+The 2025 count stations 0030011 and 0035360 are near Sloan, well north
+of this turn. Neither measures turning traffic here.
+
+The estimate uses one visit per thousand eligible southbound slots on
+weekdays and three per thousand at weekends, from 8 AM until 4 PM local
+time, at most one departure per hour. These are scenario choices. The
+2026 replay has 388 round trips, 139 days without a visit and the same
+839,500 boulevard slots. At `1798485708512` a vehicle turns off, returning
+at `1798489790454`. The second trip that day leaves at `1798501265844` and
+rejoins at `1798505278867`. At `1798518101000` the branch is empty.
+The [full-year check](../src/roadvisits.blood) preserves the ticket through
+both turns, compares the queued arrival and checks opposing clearance.
+The 2.5-second selection margin is an estimate. Sixty visits used a
+different eligible booking to keep the turn clear.
 
 ## A flood closure at Alexander and Puebla
 
@@ -250,6 +315,14 @@ The isolated extension took a median 54 microseconds at dusk and 6 microseconds 
 
 ## What the lights measure
 
+The [regional night pass](../src/valleyroadnight.blood) reconstructs
+diffuse pavement, shoulders and affected open ground from daytime
+materials before drawing mapped fixtures and vehicles. It removes bright
+edges and repeated lamp marks in the old night palette. Compare I-15,
+South Las Vegas Boulevard and Knight Ranch Road with Exit 27. There
+are no verified fixtures reaching the Knight Ranch view in this edition.
+Actual lighting is unknown there.
+
 The [seasonal grid](TERRAIN-BUILD.md) uses [VIIRS night measurements](https://eogdata.mines.edu/products/vnl/) to estimate the brightness of a neighborhood. Those measurements cover hundreds of meters. They set ambient light and help scale the windows on the [additional buildings](OUTERHOMES.md). Terrain can stay dark next to a busy freeway.
 
 The [city inventory](https://mapdata.lasvegasnevada.gov/clvgis/rest/services/Transportation/Streetlights/MapServer/0) gives much finer positions. Of 54,460 records reviewed, 7,468 matched the selected roads outside the earlier city. This includes 7,434 entries labeled CLV and 34 labeled CNTY. The renderer uses measured positions and models the glow. It does not infer a working bulb, its exact color, brightness or operating schedule from the record. Other municipalities are only partly covered. Missing records leave local lighting uncertain.
@@ -260,7 +333,7 @@ The [city inventory](https://mapdata.lasvegasnevada.gov/clvgis/rest/services/Tra
 
 [Full frame](https://xberenguer.github.io/mini-world-blood/gallery/regional-north-mast-view.webp?v=28e1) · [Look down the northern freeway at 10 PM](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,-6400,-9930) · [Follow I-15](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,-3180,-10570) · [Compare the rural stretch near Sloan](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,11837,14084) · [Inspect a raised crossing by day](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,12420,-1064)
 
-The [road detail layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-details-20261228) puts another 300 mapped lights outside the original city. That brings the total to 7,768 regional light positions. Of 6,490 tagged candidates, 213 passed with an explicit high mast tag and 87 use the smaller pool. These include three lighting towers with unknown mounting height. The [selection tests](../tools/outer_lights.py) check distance to surveyed roads, nearby structures, conflicting tags and existing illumination. A lamp record can be missing even where the road has lights.
+The [road detail layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-details-20261228) puts another 300 mapped lights outside the original city. The two packed inventories contain 7,768 positions. A separate [supplement](../src/exitlights.blood) places 16 additional mapped I-15 median fixtures at Exit 27 for this exact edition, bringing the registered total to 7,784. The [release check](ROADCHECKS.md#fixed-lighting) guards against duplicate light contributions. Of 6,490 tagged candidates, 213 passed with an explicit high mast tag and 87 use the smaller pool. These include three lighting towers with unknown mounting height. The [selection tests](../tools/outer_lights.py) check distance to surveyed roads, nearby structures, conflicting tags and existing illumination. A lamp record can be missing even where the road has lights.
 
 The median distance from a selected high mast to the nearest additional light is about 80 m. A small bright core sits at the recorded point. We model dimmer illumination on nearby ground-level pavement out to 60 m, tapering to zero. We use the road coverage before fitting the roofs to the scene. The intensity, color and falloff are estimates. Separate satellite measurements supply the broader neighborhood glow.
 
@@ -280,7 +353,7 @@ The VXD1 file is a derived database © [OpenStreetMap contributors](https://www.
 
 ## Try it locally
 
-After preparing the [base region](VALLEYWORK.md#download-prepared-data), use a new directory when staging a replacement. From the repository root run the command below to fetch all nine verified numeric files. Use an empty destination and keep the old one until you have checked the new view.
+After preparing the [base region](VALLEYWORK.md#download-prepared-data), use a new directory when staging a replacement. From the repository root run the command below to fetch the nine files for this traffic comparison. Use an empty destination and keep the old one until you have checked the new view.
 
 ```sh
 mkdir region-new

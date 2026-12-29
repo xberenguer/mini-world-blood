@@ -1,8 +1,11 @@
 """Isolated CLI and camera mailbox checks. No system or GTK session needed."""
+import io
 import json
 import os
 import re
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -20,10 +23,23 @@ class Destinations(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
+    def test_every_stop_has_a_unique_cli_target(self):
+        names = [name.strip().casefold() for _, name, _ in places.STOPS]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual([r[0] for r in places.matches("Jean")], [51, 129])
+        self.assertEqual([r[0] for r in places.matches("south of Jean")], [129])
+
     def test_shared_regional_ids(self):
         source = Path(places.__file__).resolve().parents[1] / "src" / "valleypan.blood"
         shared = {int(k) for k in re.findall(r"^\s*(\d+)=>ridge_pan\(", source.read_text(), re.M)}
-        self.assertEqual({row[0] for row in places.STOPS if row[0] >= 41}, shared)
+        self.assertEqual({row[0] for row in places.STOPS if 41 <= row[0] < 101}, shared)
+
+    def test_atlas_destinations(self):
+        src = Path(places.__file__).resolve().parents[1] / "src" / "atlaslive.blood"
+        registered = set(map(int, re.findall(r"^const PLACE_\w+:i64=(\d+)", src.read_text(), re.M)))
+        self.assertEqual({row[0] for row in places.STOPS if row[0] >= 101}, registered)
+        for query, code in (("LA Basin", 113), ("LAX", 115), ("Mount Wilson", 122)):
+            self.assertEqual([r[0] for r in places.matches(query) if r[1] == query], [code])
 
     def test_explicit_replays_share_mac_ids_without_overwriting_clock(self):
         menu = (Path(places.__file__).resolve().parents[1] / "src" / "macmenu.blood").read_text()
@@ -54,7 +70,7 @@ class Destinations(unittest.TestCase):
             self.assertIn("#view=" + ",".join(marker.groups()) + ",wx", web, name)
 
     def test_ids_and_filter(self):
-        ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 33)) | set(range(41, 66))
+        ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 34)) | set(range(41, 66)) | set(range(101, 136))
         self.assertEqual({row[0] for row in places.STOPS}, ids)
         self.assertEqual(len(places.STOPS), len(ids))
         self.assertEqual([r[0] for r in places.matches("MEAD lake")], [50, 48, 49, 47, 58])
@@ -68,12 +84,63 @@ class Destinations(unittest.TestCase):
         with self.assertRaises(ValueError):
             places.publish(20)
 
+    def test_silverado_ranch_park(self):
+        park = (33, "Silverado Ranch Park", "South valley")
+        for query in ("Silverado", "ranch park", "PARK south silverado"):
+            self.assertEqual(places.matches(query), [park])
+        self.assertEqual(places.matches("Silverton"), [(18, "Silverton", "South valley")])
+        self.assertEqual(places.matches("South Point"), [(19, "South Point", "South valley")])
+        request, inode, _ = places.publish(park[0])
+        self.assertEqual(json.loads(request.read_text())["place"], 33)
+        self.assertEqual(list(self.root.iterdir()), [request])
+        # Without the required city maps the reader leaves the request untouched.
+        with self.assertRaisesRegex(OSError, "required map files"):
+            places.accepted((request, inode, time.monotonic() - 1))
+        self.assertFalse(request.exists())
+
+    def test_release_picker_lists_the_park_and_dispatches_its_own_id(self):
+        # Releases install the picker outside the source tree. List without GTK
+        # or a desktop session, using the launcher's isolated interpreter mode.
+        picker = self.root / "vegas_places.py"
+        picker.write_bytes(Path(places.__file__).read_bytes())
+        listing = subprocess.check_output([sys.executable, "-IB", picker, "--list"],
+                                          cwd=self.root, env={}, text=True, timeout=5)
+        self.assertEqual(listing.splitlines(), [f"{name} · {area}" for _, name, area in places.STOPS])
+        self.assertEqual(listing.splitlines().count("Silverado Ranch Park · South valley"), 1)
+
+        # Simulate consumption in the private test directory only.
+        def consume(request):
+            path = request[0]
+            self.assertEqual(path, self.root / "vegas-ascii.place")
+            self.assertEqual(json.loads(path.read_text())["place"], 33)
+            path.unlink()
+            return True
+
+        with patch.object(sys, "argv", [str(picker), "--go", "Silverado"]), \
+                patch.object(places, "accepted", side_effect=consume) as reader, \
+                patch.object(sys, "stdout", new_callable=io.StringIO) as output:
+            self.assertEqual(places.main(), 0)
+            reader.assert_called_once()
+            self.assertEqual(output.getvalue(), "Silverado Ranch Park\n")
+        self.assertEqual(list(self.root.iterdir()), [picker])
+
+    def test_park_is_a_shared_valley_destination(self):
+        root = Path(places.__file__).resolve().parents[1]
+        blood = (root / "src/places.blood").read_text()
+        mac = (root / "src/macmenu.blood").read_text()
+        js = (root / "web/view.js").read_text()
+        self.assertIn("33=>valley_pan(6840,4402)", blood)
+        self.assertEqual(mac.count('mac_action(menu,q,c"Silverado Ranch Park",33)'), 1)
+        self.assertIn("[33, 'Silverado Ranch Park', 3]", js)
+        self.assertEqual(js.count("Silverado Ranch Park"), 1)
+
     def test_road_stop_search(self):
         for query, code in (("Sloan", 63), ("bend I15", 63), ("Las Vegas Boulevard", 64),
                             ("BLVD I-15", 64), ("Apex", 65), ("Garnet", 65), ("US93", 65),
                             ("US-93 interstate 15", 65)):
             self.assertEqual([r[0] for r in places.matches(query)], [code])
-        self.assertEqual([r[0] for r in places.matches("I-15")], [63, 64, 65])
+        for query in ("I-15", "i15", "interstate 15"):
+            self.assertEqual([r[0] for r in places.matches(query)], [*range(129, 136), 63, 64, 65])
         self.assertEqual(places.matches("")[0][0], 10)
 
     def test_road_stop_hosts_and_regional_links(self):

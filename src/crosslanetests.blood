@@ -1,0 +1,205 @@
+namespace projector
+
+test "Arterial through tickets preserve weekly totals and charge each occupied slot once" {
+    let totals=[145887i32,183105,149088,139799,112162,85920]
+    let hours=[DispatchHour{};41]
+    for lane in 6i32..12 {
+        let seen=0i32
+        let max_group=0i32
+        for j in 0i64..2688 {
+            let start=1767513600000i64+j*CROSS_GROUP
+            let n=cross_quota(start,lane,-1,mut hours)
+            seen+=n
+            max_group=std.num.max(n,max_group)
+        }
+        assert max_group<256 && seen==totals[(lane-6).to_u64()]
+    }
+    let t=1798506000000i64
+    let plans=CrossCache{}
+    cross_book(mut plans,t,-1)
+    let a=north_path()
+    let b=flamingo_path()
+    let c=east_path()
+    for lane in 6i32..12 {
+        let k=(lane-6).to_u64()
+        let path=if lane<8 {a[..]} else if lane<10 {b[..]} else {c[..]}
+        let n=cross_linked(t,lane,-1,first_light(path,lane),first_light(path,lane^1),mut hours)
+        let extra=0i32
+        for car in plans.trips[plans.index[k]..plans.index[k+1]] {
+            if car.start>=t {extra+=1}
+        }
+        assert n>0 && extra>0 && extra+n==cross_quota(t,lane,-1,mut hours)
+    }
+}
+
+test "Arterial queue release stays green and each moving identity survives a cold boundary" {
+    let t=1798506000000i64
+    let left=CrossCache{}
+    let right=CrossCache{}
+    cross_book(mut left,t-1,-1)
+    cross_book(mut right,t,-1)
+    let signals=0i32
+    let stopped=0i32
+    for k in 0u64..6 {
+        let road=right.roads[k]
+        let at=left.index[k]
+        for a in right.trips[right.index[k]..right.index[k+1]] {
+            let car=a
+            if car.start<t {
+                while at<left.index[k+1] && left.trips[at].id!=car.id {at+=1}
+                assert at<left.index[k+1]
+                let prior=left.trips[at]
+                assert prior.start==car.start && prior.finish==car.finish && prior.rank==car.rank
+                let m=boulevard_move(left.holds,prior,t)
+                let n=boulevard_move(right.holds,car,t)
+                assert m.clock==n.clock && m.brake==n.brake
+                if m.brake==256 {stopped+=1}
+                at+=1
+            }
+            for gate in road.gates[..road.lights] {
+                let base=car.start
+                for j in car.first..car.last {
+                    let hold=right.holds[j]
+                    if hold.at>gate.at {assert hold.at>=gate.at+6200;break}
+                    base=hold.origin
+                }
+                let d=base+gate.at.to_i64()
+                assert signal_wait(d-1100,gate.signal)==0 && signal_wait(d+1100,gate.signal)==0
+                signals+=1
+            }
+        }
+    }
+    assert signals>100 && stopped>5
+}
+
+test "Arterial ranks exclude the coach slot and merge without crossing a covered deck" {
+    for j in 0i32..12 {
+        assert cross_rank(10,0,j)==1 && cross_rank(11,0,j)==1
+        assert cross_rank(8,0,j)<=2 && cross_rank(9,1,j)==2
+        assert cross_rank(7,0,j)==j%2+1
+    }
+    let buf=Vec.filled(1280*832,0u32)
+    let pos=RoadPoint{x:272.0,y:380.0,dx:0.8,dy: -0.6,under:true}
+    boulevard_ink(mut buf,pos,10000001,123,256,0,256,0)
+    assert buf[380*1280+272]==0
+    pos.under=false
+    boulevard_ink(mut buf,pos,10000001,123,256,0,256,0)
+    assert buf[380*1280+272]!=0
+    let sides=Vec.filled(199*832,0u32)
+    for x in [-1i32,1280] {
+        pos.x=x.to_f64()
+        assert !boulevard_ink(mut sides,pos,10000001,123,256,0,0,0)
+        assert boulevard_ink(mut sides,pos,10000001,123,256,0,256,0)
+    }
+    assert sides[380*199+98]!=0 && sides[380*199+99]!=0
+}
+
+
+test "Arterial detour uses selected date and leaves both local approaches open" {
+    let t=1798506000000i64
+    let shut=1798776180000i64
+    let path=flamingo_path()
+    for lane in 8i32..10 {
+        let r=cross_road(path,lane)
+        let gate=replay_lane_gate(shut,t,lane,path,r.at)
+        let entry=t-90000
+        assert routed_around(gate,entry,r.at[17])
+        assert !routed_around(gate,entry,r.at[12]) && !routed_around(gate,entry,r.at[23])
+        assert !routed_around(replay_lane_gate(t,shut,lane,path,r.at),entry,r.at[17])
+    }
+}
+
+test "Arterial reservations reproduce the same cameras after a dated seek and rewind" {
+    let phase=1798506211849i64
+    let cache=BoulevardCache{}
+    let slots=Vec.filled(14*192,Reservation{})
+    let probe=Vec.filled(0,0u32)
+    let sides=Vec.filled(0,0u32)
+    for selected in [phase,1798776180000,1798769410000,phase] {
+        let cold=BoulevardCache{}
+        let empty=Vec.filled(0,Reservation{})
+        let a=TrafficHistory{}
+        let b=TrafficHistory{}
+        let closed=party_closure(vegas_date(selected))
+        dated_routes(mut probe,phase,50,-1,[],0,closed,mut a,mut slots,mut sides,PlateClip{},false,mut cache,selected)
+        dated_routes(mut probe,phase,50,-1,[],0,closed,mut b,mut empty,mut sides,PlateClip{},false,mut cold,selected)
+        assert a==b && a.visible>200 && a.active>a.visible && a.braking>5
+    }
+}
+
+
+test "Arterial dispatch changes hour only on request and restores old identities on rewind" {
+    let cache=CrossCache{}
+    let t=1798506123456i64
+    cross_book(mut cache,t,17)
+    let initial=cache.trips.len()
+    let sample=cache.trips[initial/2]
+    cross_book(mut cache,t,4)
+    assert cache.trips.len()<initial
+    cross_book(mut cache,t+86400000,-1)
+    cross_book(mut cache,t,17)
+    assert cache.trips.len()==initial && cache.trips[initial/2]==sample
+}
+
+test "Arterial westbound zipper reserves its exit and holds all following vehicles outside the boxes" {
+    for t in [1798506000000i64,1797642000000,1798333200000] {
+        let cache=CrossCache{}
+        cross_book(mut cache,t,-1)
+        let road=cache.roads[3]
+        let last=0i64
+        let queued=0i32
+        for car in cache.trips[cache.index[3]..cache.index[4]] {
+            let origin=car.start
+            for j in car.first..car.last {
+                let hold=cache.holds[j]
+                if hold.at>road.edge[1] {break}
+                if hold.at==road.edge[1] {queued+=1}
+                origin=hold.origin
+            }
+            assert origin>=last+1540
+            last=origin
+        }
+        assert last>0 && queued>0
+    }
+}
+
+// Restart at every boundary of a normal Pacific week. Comparing a live
+// queue with an independent cold rebuild catches both dropped tails
+// and extra cars after a seek. A Friday 5 PM sample alone misses the
+// shortest turnarounds on the Saturday ramp approach.
+test "Arterial queues preserve moving identities through all 2688 weekly group boundaries" {
+    let left=CrossCache{}
+    let right=CrossCache{}
+    let start=1767513600000i64
+    cross_book(mut left,start-1,-1)
+    for step in 0i64..2688 {
+        let t=start+step*CROSS_GROUP
+        if step%2==0 {
+            cross_book(mut right,t,-1)
+            assert cross_continuous(left,right,t)
+        } else {
+            cross_book(mut left,t,-1)
+            assert cross_continuous(right,left,t)
+        }
+    }
+}
+
+priv fn cross_continuous(a:CrossCache,b:CrossCache,t:i64)->bool {
+    for k in 0u64..6 {
+        let j=b.index[k]
+        let n=b.index[k+1]
+        let span=b.roads[k].duration.to_i64()
+        for car in a.trips[a.index[k]..a.index[k+1]] {
+            if car.finish+span<t {continue}
+            if j==n {return false}
+            let next=b.trips[j]
+            if car.id!=next.id || car.start!=next.start || car.finish!=next.finish || car.rank!=next.rank {return false}
+            let before=boulevard_move(a.holds,car,t)
+            let after=boulevard_move(b.holds,next,t)
+            if before.clock!=after.clock || before.brake!=after.brake {return false}
+            j+=1
+        }
+        if j<n && b.trips[j].start<t {return false}
+    }
+    true
+}

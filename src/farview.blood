@@ -80,7 +80,7 @@ fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p
     let far=far_available(pan,p.south)
     // The full crop is cheaper than restoring every group individually
     // during a diffuse glow. Compare it with the last projected camera.
-    let held=far && p.far && clock.rain.light==0 && p.x==pan.x && p.y==pan.y && p.south.level==level
+    let held=!p.capturing && far && p.far && clock.rain.light==0 && p.x==pan.x && p.y==pan.y && p.south.level==level
     p.far=far
     p.prepared=false
     p.aligned=false
@@ -168,6 +168,9 @@ fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p
     if ball_visible(pan) && p.south.valley is .Some(v) && v.ball is .Some(park) {
         ball_ground(mut view,mut marks[..extent],park,pan,level,t,clock.sky,p.south.solar.plants)
     }
+    if ranch_visible(pan) && p.south.valley is .Some(v) && v.ranch is .Some(light) {
+        meyer_lights(mut view,mut marks[..extent],light,pan,ranch_use(t,clock.sky,3).light)
+    }
     let books=if john_visible(pan) {john_books(t,clock)} else {JohnBooks{}}
     let john_light=if john_visible(pan) && p.south.valley is .Some(v) && v.john is .Some(parish) {
         john_ground(mut view,mut marks[..extent],parish,pan,t,clock.sky,level)
@@ -175,7 +178,7 @@ fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p
     let point_light=if point_visible(pan) && p.south.valley is .Some(v) && v.point is .Some(hotel) {
         point_ground_mask(mut view,mut marks[..extent],hotel,pan,t,clock.sky,level)
     } else {Vec.filled(0,0u8)}
-    rwglass(mut view,mut marks[..extent],p.south,pan,clock.phase,level)
+    rwglass(mut view,mut marks[..extent],p.south,pan,clock.phase,level,mut p.optics,t)
     if p.south.survey_time>0 {
         desertpanels_view(mut view,mut marks[..extent],pan,clock.now,t)
     }
@@ -226,9 +229,14 @@ fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p
         if pan.north && pan.y<0 && north_ready(p.south) {
             if p.prior_rows.len()==0 {p.prior_rows=Vec.filled(14*192,Reservation{})}
             let _=scheduled_north(mut p.prior_view,mut marks[..extent],p.south,pan,clock.now,join.outgoing,t,mut p.roads[..0])
-            north_driving(mut p.prior_view,pan,join.outgoing,t,mut p.prior_rows,mut marks[..extent])
+            dated_north_driving(mut p.prior_view,pan,join.outgoing,t,mut p.prior_rows,mut marks[..extent],clock.now)
         }
         // The outgoing clock must leave the current lane reservations intact.
+        if p.south.north is .Some(district) && district.arterial is .Some(extra) {
+            let layer=UrbanPass{}
+            let _=city_traffic(mut p.prior_view,mut marks[..extent],p.south,pan,extra,join.outgoing,t,
+                mut layer,mut p.prior_arterial)
+        }
         if west {let _=scheduled_west(mut p.prior_view,mut marks[..extent],p.south,pan,join.outgoing,t,mut p.roads[..0])}
         if hacienda {let _=scheduled_hacienda(mut p.prior_view,mut marks[..extent],p.south,pan,join.outgoing,t,mut p.roads[..0])}
         if belt {let _=belt_flow(mut p.prior_view,mut marks[..extent],pan,join.outgoing,t.daylight)}
@@ -241,7 +249,11 @@ fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p
     }
     if pan.north && pan.y<0 && north_ready(p.south) {
         let _=scheduled_north(mut view,mut marks[..extent],p.south,pan,clock.now,clock.phase,t,mut p.roads[..])
-        north_driving(mut view,pan,clock.phase,t,mut p.bookings,mut marks[..extent])
+        dated_north_driving(mut view,pan,clock.phase,t,mut p.bookings,mut marks[..extent],clock.now)
+    }
+    if p.south.north is .Some(district) && district.arterial is .Some(extra) {
+        let layer=UrbanPass{}
+        let _=city_traffic(mut view,mut marks[..extent],p.south,pan,extra,clock.phase,t,mut layer,mut p.arterial)
     }
     if west {let _=scheduled_west(mut view,mut marks[..extent],p.south,pan,clock.phase,t,mut p.roads[..])}
     if hacienda {let _=scheduled_hacienda(mut view,mut marks[..extent],p.south,pan,clock.phase,t,mut p.roads[..])}
@@ -258,7 +270,9 @@ fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p
     let west202=gold202_pass(clock.now,pan,true)
     let bridge202=rtc202bridge_visible(pan,clock.now)
     let practice=if club_live(pan,clock.now) && p.south.north is .Some(n) {n.practice} else {false}
-    if held {
+    if p.capturing {
+        lens_rgb(mut pix,view,mut prev,mut tiles)
+    } else if held {
         for y in 0u64..832 {
             let bits=marks[y]
             if bits==0 {continue}
@@ -274,7 +288,7 @@ fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p
                 golf.power==0 && !practice && !spring_active(parks) && old.size==0 && batch.size==0 &&
                 old.buses.size==0 && batch.buses.size==0 &&
                 old.buses.count==0 && batch.buses.count==0 && old.calls.size==0 && batch.calls.size==0 &&
-                disc.power==0 && fair.canvas==0 && shuttle.power==0 && !decatur && !orleans &&
+                !ranch_visible(pan) && disc.power==0 && fair.canvas==0 && shuttle.power==0 && !decatur && !orleans &&
                 !tropicana && train==0 && !shore_active(shore) && !skate && rainbow.light==0 &&
                 !parade.booked && forest.lights==0 && !shop.open && dogs.lead==0 && !karts && !neon &&
                 pond.power==0 && launch.power==0 && !gateway_reaches(p.south,pan) &&
@@ -389,11 +403,28 @@ fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p
     if town_visible(pan) && p.south.valley is .Some(v) && v.town is .Some(park) {
         town_foreground(mut pix,mut prev,mut tiles,park,pan,clock,t,level,join)
     }
-    if riding && p.south.solar.data is .Some(sun) {
-        barrel_draw(mut pix,mut prev,mut tiles,pan,sun,t,barrel_meet(t,clock))
+    if riding && p.south.valley is .Some(v) && barrel_registered(v.bytes) && p.south.solar.data is .Some(_) {
+        barrel_draw(mut pix,mut prev,mut tiles,pan,p.south.solar,t,barrel_meet(t,clock))
     }
-    if harmony.display>0 {harmony_draw(mut pix,mut prev,mut tiles,pan,t,harmony)}
+    if ranch_visible(pan) && p.south.valley is .Some(v) && v.ranch is .Some(_) {
+        ranch_foreground(mut pix,mut prev,mut tiles,pan,clock,t,join)
+    }
+    if ranch_visible(pan) && p.south.valley is .Some(v) && v.dogs {
+        ranch_dog_draw(mut pix,mut prev,mut tiles,pan,t,clock,join)
+    }
+    if ranch_visible(pan) && p.south.valley is .Some(v) && v.hub {
+        let skate_power=ranch_skating(t,clock.sky)
+        let prior=if join.outgoing==clock.phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+        if prior>0 {ranch_skater(mut pix,mut prev,mut tiles,pan,t,join.outgoing,skate_power*prior/256)}
+        if prior<256 {ranch_skater(mut pix,mut prev,mut tiles,pan,t,clock.phase,skate_power*(256-prior)/256)}
+    }
+    if ranch_visible(pan) && p.south.valley is .Some(v) && v.center is .Some(center) {
+        ranch_center_draw(mut pix,mut prev,mut tiles,center,pan,t,level)
+    }
     if meeting {silverado_meeting_draw(mut pix,mut prev,mut tiles,pan,clock)}
+    if harmony.display>0 && p.south.valley is .Some(v) && v.harmonies {
+        harmony_draw(mut pix,mut prev,mut tiles,pan,t,harmony)
+    }
     if disc.power>0 && p.south.valley is .Some(v) && disc_registered(v.bytes) {
         disc_draw(mut pix,mut prev,mut tiles,pan,t,disc)
     }

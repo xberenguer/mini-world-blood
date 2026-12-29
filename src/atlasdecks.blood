@@ -1,0 +1,84 @@
+namespace projector
+
+// OPP1 00524ffc and I15B 03e629dd. OSM contributors, ODbL 1.0,
+// SoCal 2026-12-28, and FHWA NBI 2025-06-20. Keys are I15B cm.
+// Signed extent along the existing upper axis, toward the verified
+// opposite crossing only. For bends return a local UTM endpoint.
+// Ranchero and SR 210 retain ONE registered width and stop where
+// both mapped paths still exist. No individual width or median claim.
+priv fn atlas_deck_tip(d:TripSpan)->MapPin {
+    let key=std.f64.round(d.metre*100.0).to_i32()
+    if key==24226936 {return MapPin{x:83.745,y:4.213}}
+    if key==29537604 {return MapPin{x:36.434,y: -16.423}}
+    if key==35018494 {return MapPin{x:78.885,y:2.584}}
+    if key==35074580 {return MapPin{x:87.615,y:5.818}}
+    let t=match key {
+        7041437=> -52.7,7835339=> -36.2,8635271=> -39.4,10040855=> -48.0,
+        11192576=> -45.3,12152157=>46.1,14227920=> -42.6,15257386=>40.8,
+        16215635=>46.5,16827439=> -38.2,18248741=> -45.5,19529746=>49.1,
+        20195703=>50.0,20690439=> -58.5,21965217=> -50.4,22303038=>56.4,
+        24121989=> -36.5,24272202=> -35.6,24370026=> -46.5,29687253=>40.7,
+        30155369=>50.2,31002853=> -32.6,31082748=> -67.0,31315004=> -54.2,
+        32527043=> -68.0,35050710=> -86.0,36096384=>41.7,
+        _=>0.0
+    }
+    MapPin{x:t*d.de,y:t*d.dn}
+}
+
+// joins bit 0 and bit 1 mark an internal start and end respectively.
+@derive(Copy)
+struct AtlasDeckPiece {
+    a:MapPin=MapPin{},b:MapPin=MapPin{},metres:f64=0.0,phase:f64=0.0,joins:u8=0,skew:f64=0.0
+}
+
+// Use the original pin on the lower road and preserve the other end.
+// Retain the finite turns between the pin and the far traffic lanes.
+// Strip correction and sun displacement apply at every knot.
+priv fn atlas_deck_parts(mut parts:[AtlasDeckPiece],d:TripSpan,p:I15Pin,tip:MapPin,
+        v:LaView,lens:Option<AtlasDriveLens>,mesh:[MapPin],shift:MapPin)->u64 {
+    let nodes=[MapPin{};5]
+    let axis=MapPin{x:d.de*d.reach,y:d.dn*d.reach}
+    let t=tip.x*d.de+tip.y*d.dn
+    nodes[0]=if t< -d.reach {tip} else {MapPin{x: -axis.x,y: -axis.y}}
+    let count=1u64
+    if std.f64.abs(t)>d.reach {
+        if d.metre==242269.36 {
+            nodes[1]=MapPin{x:73.545,y:4.134}
+            nodes[2]=MapPin{x:50.216,y:3.315}
+            nodes[3]=MapPin{x:26.229,y:1.964}
+            count=4
+        } else if d.metre==295376.04 {
+            nodes[1]=MapPin{x:10.704,y: -4.401}
+            count=2
+        } else if d.metre==350184.94 {
+            nodes[1]=MapPin{x:46.386,y:2.741}
+            nodes[2]=MapPin{x:14.717,y:1.319}
+            count=3
+        } else if d.metre==350745.80 {
+            nodes[1]=MapPin{x:14.013,y: -0.281}
+            nodes[2]=MapPin{x:47.049,y:1.454}
+            count=3
+        }
+    }
+    nodes[count]=if t>d.reach {tip} else {axis}
+    let e=p.east+shift.x
+    let n=p.north+shift.y
+    let a=trip_shade_pin(v,lens,mesh,e+nodes[0].x,n+nodes[0].y)
+    let phase=0.0
+    for i in 0u64..count {
+        let k=nodes[i+1]
+        let b=trip_shade_pin(v,lens,mesh,e+k.x,n+k.y)
+        let dx=k.x-nodes[i].x
+        let dy=k.y-nodes[i].y
+        let length=if std.f64.abs(t)<=d.reach {2.0*d.reach} else {std.f64.sqrt(dx*dx+dy*dy)}
+        let joins=(if i>0 {1u8} else {0})|(if i+1<count {2u8} else {0})
+        parts[i]=AtlasDeckPiece{a:a,b:b,metres:length,phase:phase,joins:joins}
+        phase+=length
+        a=b
+    }
+    // Keep the same dash stations when moving the start of the line.
+    if t< -d.reach {
+        for i in 0u64..count {parts[i].phase+=2.0*d.reach-phase}
+    }
+    count
+}

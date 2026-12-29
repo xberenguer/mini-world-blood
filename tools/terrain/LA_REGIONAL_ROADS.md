@@ -70,8 +70,14 @@ Three fresh macOS release builds produced identical bytes for all nine printable
 
 ## Night lighting at street scale
 
-Between zoom 0.24 and 0.80 the amber overview fades to dark pavement with separate lamp cores and reflected pools. Daylight and the wider overviews retain the earlier colors. The road pass caches the effect and uses the same LED and sodium palette as the [detailed LA districts](LA_ROADS.md). Each light stays within regional pavement and outside the active detailed areas.
+LRS1 has no registered lamp inventory. The [regional road renderer](../../src/laregionalroads.blood) uses darker pavement under ambient night light. Do not infer fixed fixtures from road class, grid spacing, street density or a passing vehicle. Keep the [detailed district inventories](LA_ROADS.md) in their own surveyed areas. Check a dark freeway, a bright district edge and a quiet surface street at zoom 0.36 and 1.0. Check that a moving headlight leaves no permanent pool.
 
-Regional fixture positions and colors are illustrative. The [City of Los Angeles street lighting guidelines](https://ladot.lacity.org/sites/default/files/2022-08/bsl-street-lighhting-design-standards-and-guidelines.pdf#page=7) distinguish local streets, collectors and major roads. In the three detailed districts, the typical nearest same-side separation in the selected city records was about 27–29 m for primary and secondary roads and 50 m for residential and unclassified streets. The comparison used the closest road axis and a 4 m lateral tolerance. The model uses spacings of 28–50 m along a staggered UTM grid, alternates shoulders and dims sparse tiles by local street count. Freeway and ramp lighting uses a modeled 42 m interval. These values cannot identify individual poles, measured illumination or outages.
+The earlier illustrative lamp model used staggered spacing of 28-50 m and
+a 42 m freeway interval. The [city guidelines](https://ladot.lacity.org/sites/default/files/2022-08/bsl-street-lighhting-design-standards-and-guidelines.pdf#page=7)
+and district spacing describe road classes and typical distances. They
+cannot locate individual regional lamps. Use the [freeway replay](LA_REGIONAL_TRAFFIC.md)
+to check for stray pools during the transition from zoom 0.24 to 0.80.
 
-Run the [freeway replay](LA_REGIONAL_TRAFFIC.md) to see the transition in the night views at zoom 0.36 and 1.0. All nine overview and daylight reference frames and the eight wide or daylight traffic frames matched the preceding renderer byte for byte.
+## Registered crossings
+
+For Monterey Park, [twenty reviewed crossings](../../src/montereywalk.blood) use their existing LRS1 axes and the estimated road widths. Pair shared-road positions, skip unmarked legs and draw beneath any bridge. The join at SR 60 must not move a crosswalk onto the deck. The west and east Arlight crossings at Wilcox and both more easterly ones at Lupine share a single record. Retain all four. Follow the [release checks](../../docs/ROADCHECKS.md#turns-signs-and-crossings) before changing records, widths or grade.

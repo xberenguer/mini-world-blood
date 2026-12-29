@@ -1,7 +1,7 @@
 namespace projector
 
-// The compositor sees exactly the border. Nothing listens globally and the
-// application never requests keyboard focus or space for a panel.
+// Only the outer 200 pixels supply a diagonal bearing. The entire
+// exposed background is a grab surface. No keyboard focus is requested.
 fn direction(x:i32,y:i32)->(i32,i32) {
     if x<0 || x>=2560 || y<0 || y>=1664 {return (0,0)}
     if x>=200 && x<2360 && y>=200 && y<1464 {return (0,0)}
@@ -22,6 +22,13 @@ extern service Edge {
 
     fn rect(r:u64,@ptr box:[i32])->i32="cairo_region_union_rectangle"
     fn inside(r:u64,x:i32,y:i32)->i32="cairo_region_contains_point"
+    fn touchpad()->u64="gtk_event_controller_legacy_new"
+    fn event_kind(event:u64)->i32="gdk_event_get_event_type"
+    fn fingers(event:u64)->u32="gdk_touchpad_event_get_n_fingers"
+    fn pinch_phase(event:u64)->i32="gdk_touchpad_event_get_gesture_phase"
+    fn pinch_scale(event:u64)->f64="gdk_touchpad_event_get_pinch_scale"
+    @c_symbol("vegas_gesture_pinch") fn pinch()->std.ffi.CFn<fn(u64,u64,u64)->i32>
+    fn listen(g:u64,name:std.ffi.CStr,handler:std.ffi.CFn<fn(u64,u64,u64)->i32>,q:u64,d:u64,flags:u32)->u64="g_signal_connect_data"
     fn gesture()->u64="gtk_gesture_drag_new"
     fn event_time(g:u64)->u32="gtk_event_controller_get_current_event_time"
     fn current(g:u64)->u64="gtk_event_controller_get_current_event"
@@ -42,9 +49,8 @@ extern service Edge {
     fn connect(g:u64,name:std.ffi.CStr,handler:std.ffi.CFn<fn(u64,f64,f64,u64)->()>,q:u64,d:u64,flags:u32)->u64="g_signal_connect_data"
     fn remove(g:u64,id:u64)="g_signal_handler_disconnect"
 }
-fn border(r:u64)->bool needs {Edge} {
-    Edge.rect(r,[0i32,0,2560,200])==0 && Edge.rect(r,[0i32,1464,2560,200])==0 &&
-    Edge.rect(r,[0i32,200,200,1264])==0 && Edge.rect(r,[2360i32,200,200,1264])==0
+fn map_input(r:u64)->bool needs {Edge} {
+    Edge.rect(r,[0i32,0,2560,1664])==0
 }
 // GTK delivers all three events on the main thread. Preserve a complete
 // click even if press and release fall in the same frame-clock interval.
@@ -105,10 +111,59 @@ fn drag_sample(s:MotionSample,end:u32,offset_x:f64,offset_y:f64,slop:i32)->u64 {
     event
 }
 
+// GTK reports subpixel positions. At a regional scale a display pixel
+// spans hundreds of metres. A short prefix carries the residual on each
+// axis without stealing bits from either coordinate or the 32-bit clock.
+// These two words are queued together on GTK's main thread. The older
+// native controller continues to use the exact original integer events.
+fn camera_fraction(x:f64,y:f64,ix:i32,iy:i32)->u64 {
+    let a=std.f64.round((x-ix.to_f64())*256.0).to_i32()
+    let b=std.f64.round((y-iy.to_f64())*256.0).to_i32()
+    if (a==0 && b==0) || std.i32.abs(a)>256 || std.i32.abs(b)>256 {return 0}
+    message(4,a,b)
+}
+fn camera_prefix(word:u64)->bool {
+    word>>32==4 && word&(CAMERA_PINCH|CAMERA_BEARING|0xc000)==0
+}
+fn camera_offset(word:u64)->MapPin {
+    MapPin{x:(((word>>16)&16383).to_i32()-8192).to_f64()/512.0,
+           y:((word&16383).to_i32()-8192).to_f64()/512.0}
+}
+priv fn precise_send(q:u64,event:u64,x:f64,y:f64,ix:i32,iy:i32) needs {Edge} {
+    let extra=camera_fraction(x,y,ix,iy)
+    if extra!=0 {Edge.send(q,extra)}
+    Edge.send(q,event)
+}
+
+// GTK4 reports a cumulative scale for a GDK_TOUCHPAD_PINCH (22).
+// Filter at the layer surface. Wheel scrolling and three/four finger
+// compositor gestures remain unclaimed. No global input device is read.
+@target(os: "linux")
+@c_fn("vegas_gesture_pinch")
+fn gesture_pinch(g:u64,event:u64,q:u64)->i32 {
+    if g==0 || event==0 || q==0 {return 0}
+    provide {Edge} {
+        if Edge.event_kind(event)!=22 || Edge.fingers(event)!=2 {return 0}
+        let x=[1280.0f64]
+        let y=[832.0f64]
+        let phase=Edge.pinch_phase(event)
+        if phase==0 {let _=Edge.position(event,mut x,mut y)}
+        let scale=if phase==1 {Edge.pinch_scale(event)} else {1.0}
+        let word=pinch_message(phase,2,scale,x[0].to_i32(),y[0].to_i32())
+        if word==0 {return 0}
+        if phase==0 {precise_send(q,word,x[0],y[0],x[0].to_i32(),y[0].to_i32())}
+        else {Edge.send(q,word)}
+    }
+    1
+}
+
 @target(os: "linux")
 @c_fn("vegas_gesture_begin")
 fn gesture_begin(g:u64,x:f64,y:f64,q:u64) {
-    provide {Edge} {if g!=0 {Edge.send(q,timed_message(1,x.to_i32(),y.to_i32(),Edge.event_time(g)))}}
+    provide {Edge} {
+        if g!=0 {precise_send(q,timed_message(1,x.to_i32(),y.to_i32(),Edge.event_time(g)),
+            x,y,x.to_i32(),y.to_i32())}
+    }
 }
 priv fn earlier_motion(g:u64,x:f64,y:f64,q:u64,end:u32) needs {Edge} {
     let event=Edge.current(g)
@@ -143,20 +198,30 @@ fn gesture_motion(g:u64,x:f64,y:f64,q:u64) {
     provide {Edge} {
         let stamp=Edge.event_time(g)
         earlier_motion(g,x,y,q,stamp)
-        Edge.send(q,timed_message(2,std.f64.round(x).to_i32(),std.f64.round(y).to_i32(),stamp))
+        let dx=std.f64.round(x).to_i32()
+        let dy=std.f64.round(y).to_i32()
+        precise_send(q,timed_message(2,dx,dy,stamp),x,y,dx,dy)
     }
 }
 @target(os: "linux")
 @c_fn("vegas_gesture_end")
 fn gesture_end(g:u64,x:f64,y:f64,q:u64) {
-    provide {Edge} {if g!=0 {Edge.send(q,timed_message(3,std.f64.round(x).to_i32(),std.f64.round(y).to_i32(),Edge.event_time(g)))}}
+    if g==0 {return}
+    provide {Edge} {
+        let dx=std.f64.round(x).to_i32()
+        let dy=std.f64.round(y).to_i32()
+        precise_send(q,timed_message(3,dx,dy,Edge.event_time(g)),x,y,dx,dy)
+    }
 }
 
 struct Pan {
+    // Only set on an internal survey camera. Visible moving traffic is
+    // composed once at the final scale on the current motion clock.
+    road_backdrop:bool=false
     x:i32=0,y:i32=0, tx:i32=0,ty:i32=0, sx:i32=0,sy:i32=0
     when:i64=0, dx:i32=0,dy:i32=0,held:bool=false,moved:bool=false,extended:bool=false,north:bool=false,valley:bool=false,west:bool=false,summerlin:bool=false,mountains:bool=false
-    down:i64=0,scrolling:bool=false,press:u32=0,home_distance:i32=0
-    glide:BorderGlide=BorderGlide{}
+    down:i64=0,scrolling:bool=false,press:u32=0,home_distance:i32=0,home_field:i32=128
+    hand:i32=0,glide:BorderGlide=BorderGlide{}
 }
 // Returning home cancels the press, its tap target and any outstanding
 // edge glide. A late button-up cannot start another trip. The world
@@ -167,35 +232,76 @@ fn home_camera(mut pan:Pan,mut dial:CityDial,now:i64)->bool {
     if pan.home_distance>0 {return true}
     let x=pan.x
     let y=pan.y
-    let distance=std.f64.round(std.f64.sqrt((x*x+y*y).to_f64())).to_i32()
+    let distance=std.f64.round(std.f64.sqrt(x.to_f64()*x.to_f64()+y.to_f64()*y.to_f64())).to_i32()
     pan=Pan{extended:pan.extended,north:pan.north,valley:pan.valley,west:pan.west,summerlin:pan.summerlin,mountains:pan.mountains,when:now,
         x:x,y:y,sx:x,sy:y,home_distance:distance}
     true
 }
 
-// The two axes share a clock and a scale. A nearby trip lands quickly,
-// and even a trip across the valley goes only 36 pixels past the Strip.
-// Each arc meets the next at zero velocity. Sample elapsed time directly
-// so a slow frame or wake from sleep never changes the landing point.
-fn home_travel(distance:i32)->i32 {240+std.num.min(420,distance/10)}
-fn home_axis(start:i32,peak:i32,age:i32,travel:i32)->i32 {
-    if age<travel {return start+pan_ease(age,0,travel,peak-start)}
-    let back=std.f64.round(-peak.to_f64()/6.0).to_i32()
-    if age<travel+144 {return peak+pan_ease(age,travel,144,back-peak)}
-    back+pan_ease(age,travel+144,106, -back)
+// One animation on the host display clock. Position and the logarithm
+// of magnification use the same minimum-jerk curve, with zero velocity
+// and acceleration at either end. The city clock may move independently.
+fn home_travel(distance:i32)->i32 {300+std.num.min(450,distance/15)}
+
+fn home_duration(p:Pan)->i32 {
+    let levels=std.f64.abs(std.f64.ln(p.home_field.to_f64()/128.0))
+    std.num.max(home_travel(p.home_distance),300+std.f64.round(177.0*levels).to_i32())
 }
-fn tick_home(mut p:Pan,now:i64) {
-    let travel=home_travel(p.home_distance)
-    if now-p.when>=travel.to_i64()+250 {
-        p.x=0;p.y=0;p.sx=0;p.sy=0;p.home_distance=0
-        return
+
+fn home_start_axis(pos:i32,lo:i32,hi:i32,size:i32,n:i32)->i32 {
+    if n==128 {return pos}
+    // A full-world view can retain a pan far outside the box of visible
+    // centres. Recover what is actually on the display, including gutters.
+    let offset=region_origin(pos,lo,hi,size,n)+size*n/2
+    lo+(offset+32)/64-size
+}
+
+fn home_view(mut city:WindowCity,ms:i64)->bool {
+    let active=city.pan.home_distance!=0
+    if !home_camera(mut city.pan,mut city.dial,ms) {return false}
+    if active {return true}
+    let n=city.lens.width
+    // Stop any unfinished keyboard tween at the last displayed frame.
+    city.lens.target=n;city.lens.from=n;city.lens.began= -1
+    if n!=128 {
+        let a=home_start_axis(city.pan.x,left_stop(city.pan),right_stop(city.pan),1280,n)
+        let b=home_start_axis(city.pan.y,top_stop(city.pan),bottom_stop(city.pan),832,n)
+        city.pan.sx=a;city.pan.sy=b
+        city.pan.home_field=n
+        city.pan.home_distance=std.num.max(1,city.pan.home_distance)
     }
-    let age=std.num.max(0i64,now-p.when).to_i32()
-    let scale= -36.0/std.num.max(450,p.home_distance).to_f64()
-    let px=std.f64.round(p.sx.to_f64()*scale).to_i32()
-    // In the original south-only map home is the northern boundary.
-    let py=if p.north {std.f64.round(p.sy.to_f64()*scale).to_i32()} else {0i32}
-    pan_position(mut p,home_axis(p.sx,px,age,travel),home_axis(p.sy,py,age,travel))
+    true
+}
+
+fn home_coordinate(d:i32,f:f64)->i32 {
+    std.f64.round(d.to_f64()*f).to_i32()
+}
+
+fn home_step(mut p:Pan,now:i64)->i32 {
+    let travel=home_duration(p)
+    if now-p.when>=travel.to_i64() {
+        p.x=0;p.y=0;p.sx=0;p.sy=0;p.home_distance=0;p.home_field=128
+        return 128
+    }
+    if now<=p.when {return p.home_field}
+    let a=(now-p.when).to_f64()/travel.to_f64()
+    let ease=a*a*a*(10.0+a*(6.0*a-15.0))
+    let remain=1.0-ease
+    let n=p.home_field.to_f64()
+    let ratio=if p.home_field==128 {1.0} else {std.f64.exp(std.f64.ln(128.0/n)*ease)}
+    // A point moves in screen space while the view magnifies. Account for
+    // both effects here, so the Strip does not shoot away before returning.
+    let f=remain*ratio
+    pan_position(mut p,home_coordinate(p.sx,f),home_coordinate(p.sy,f))
+    std.f64.round(n*ratio).to_i32()
+}
+
+fn tick_home(mut p:Pan,now:i64) {let _=home_step(mut p,now)}
+
+fn tick_view(mut p:Pan,mut l:CityLens,now:i64) {
+    if p.home_distance==0 {tick_pan(mut p,now);return}
+    let field=home_step(mut p,now)
+    l.width=field;l.from=field;l.target=field;l.began= -1
 }
 
 const BORDER_HOLD:i64=165
@@ -206,7 +312,7 @@ fn pan_position(mut p:Pan,x:i32,y:i32) {
 fn tick_pan(mut p:Pan,now:i64) {
     if p.home_distance>0 {tick_home(mut p,now);return}
     if p.held {
-        if !p.moved {tick_hold(mut p,now-p.down)}
+        if !p.moved && (p.dx!=0 || p.dy!=0) {tick_hold(mut p,now-p.down)}
         return
     }
     if p.glide.total>0 {tick_glide(mut p,now)}
@@ -219,21 +325,29 @@ fn nudge(current:i32,dir:i32)->i32 {
     // Make the exact original framing reachable after any free drag.
     if (current<0 && next>0) || (current>0 && next<0) {0} else {next}
 }
+// Fixed geographic steps for menu navigation and scripted camera tours.
 fn gesture_event(mut p:Pan,event:u64,now:i64) {
+    pan_event(mut p,event,now,0)
+}
+fn pan_event(mut p:Pan,event:u64,now:i64,width:i32) {
     let kind=gesture_kind(event)
     let x=((event>>16)&16383).to_i32()-8192
     let y=(event&16383).to_i32()-8192
     if kind==1 {
         let dir=if event&CAMERA_BEARING!=0 {(x,y)} else {direction(x,y)}
-        let active=dir.0!=0 || dir.1!=0
+        // A direct pointer can grab even where no bearing exists.
+        // Keep the old zero-bearing release for synthetic navigation.
+        let grab=width>0 && x>=0 && x<2560 && y>=0 && y<1664 && event&CAMERA_BEARING==0
+        let active=dir.0!=0 || dir.1!=0 || grab
         if !active && !p.held {return}
         if p.glide.total>0 {tick_glide(mut p,now)}
         // A fresh edge contact inherits the current speed. A focus
         // cancellation or grabbing the home spring stops the old action.
-        if p.held || p.home_distance>0 {
+        if p.held || p.home_distance>0 || p.hand>0 || width>0 {
             p.home_distance=0;p.tx=p.x;p.ty=p.y
             p.glide=BorderGlide{}
         }
+        p.hand=if active {width} else {0}
         p.dx=dir.0;p.dy=dir.1;p.held=active
         p.moved=false;p.scrolling=false;p.down=now
         p.press=if active {gesture_stamp(event)} else {0}
@@ -244,7 +358,7 @@ fn gesture_event(mut p:Pan,event:u64,now:i64) {
     if !p.held {return}
     let native=gesture_age(p.press,event)
     let age=if native>=0 {native} else {now-p.down}
-    let hold=age>=BORDER_HOLD
+    let hold=age>=BORDER_HOLD && (p.dx!=0 || p.dy!=0)
     if !p.moved {p.scrolling=hold}
     let slop=if hold {10i32} else {5}
     if !p.moved && (std.i32.abs(x)>=slop || std.i32.abs(y)>=slop) {
@@ -257,12 +371,13 @@ fn gesture_event(mut p:Pan,event:u64,now:i64) {
         p.moved=true;p.glide=BorderGlide{}
     }
     if p.moved {
-        pan_position(mut p,p.sx-x,p.sy-y)
+        pan_position(mut p,p.sx-hand_delta(x,p.hand),p.sy-hand_delta(y,p.hand))
         p.tx=p.x;p.ty=p.y
     }
     if kind!=3 {return}
     p.held=false;p.press=0;p.when=now
-    if p.moved {return}
+    if p.moved || (p.dx==0 && p.dy==0) {return}
+    if p.hand>0 {hand_release(mut p,age,now);return}
     // Event time decides the target, frame time decides what is visible.
     // Never rewind a preview to the release timestamp or skip ahead to
     // the destination when a press and release reach us in one frame.
@@ -286,31 +401,49 @@ fn gesture_event(mut p:Pan,event:u64,now:i64) {
     }
     start_glide(mut p)
 }
-fn handle_border(mut p:Pan,q:u64,now:i64) needs {Edge,std.sys.Stdio} {
+fn handle_border(mut p:Pan,q:u64,now:i64,width:i32) needs {Edge,std.sys.Stdio} {
+    let pad=MapPinch{}
+    let lens=CityLens{width:width,target:width}
+    handle_map(mut p,mut lens,mut pad,q,now)
+}
+fn handle_map(mut p:Pan,mut lens:CityLens,mut pad:MapPinch,q:u64,now:i64) needs {Edge,std.sys.Stdio} {
     while true {
         let event=Edge.read(q)
         if event==0 {break}
+        if camera_prefix(event) {continue}
+        if event&CAMERA_PINCH!=0 {
+            let ending=pad.active && pad.changed && (event&3)>=2
+            pinch_event(mut pad,mut p,mut lens,event)
+            if ending {std.sys.Stdio.eprintln("Camera zoom · field ${lens.width}/128 · centre ${p.x+1280},${p.y+832} · pinch")}
+            continue
+        }
+        if gesture_kind(event)==1 {pad.active=false}
         let age=gesture_age(p.press,event)
-        gesture_event(mut p,event,now)
+        let width=lens.width
+        if width>=REGION_FIT && !p.held {continue}
+        hand_contact(mut p,event,now,width)
         if gesture_kind(event)==3 {
             let action=if p.moved {"drag"} else if p.scrolling {"hold"} else {"click"}
             if age>=0 {std.sys.Stdio.eprintln("Camera ${action} to ${p.tx},${p.ty} · pointer ${age} ms")}
             else {std.sys.Stdio.eprintln("Camera ${action} to ${p.tx},${p.ty}")}
         }
     }
-    tick_pan(mut p,now)
+    tick_view(mut p,mut lens,now)
 }
 
-test "Four diagonal targets cover exactly the 200 px border with click-through center" {
+test "The whole wallpaper accepts grabs and only the 200 px edge has diagonal targets" {
     if std.os.target() is .Linux {
         provide {Back,Edge} {
             let r=Back.empty()
             defer Back.clear(r)
-            assert border(r)
+            assert map_input(r)
             for x in [-1i32,0,199,200,1279,1280,2359,2360,2559,2560] {
                 for y in [-1i32,0,199,200,831,832,1463,1464,1663,1664] {
                     let d=direction(x,y)
-                    assert (Edge.inside(r,x,y)!=0)==(d.0!=0 || d.1!=0)
+                    let inside=x>=0 && y>=0 && x<2560 && y<1664
+                    assert (Edge.inside(r,x,y)!=0)==inside
+                    let edge=inside && (x<200 || y<200 || x>=2360 || y>=1464)
+                    assert (d.0!=0 && d.1!=0)==edge
                 }
             }
         }
@@ -356,24 +489,24 @@ test "Rapid clicks survive a shared frame and a returning drag never turns into 
             gesture_begin(g,2400.0,202.0,q)
             gesture_end(g,1.0,1.0,q)
         }
-        handle_border(mut p,q,0)
+        handle_border(mut p,q,0,128)
         tick_pan(mut p,160)
         assert p.x>0 && p.x<100 && p.tx==200 && p.y==0
         gesture_begin(g,1300.0,128.0,q)
         gesture_motion(g,440.0,360.0,q)
-        handle_border(mut p,q,161)
+        handle_border(mut p,q,161,128)
         let grip=p.sx
         assert p.x== -198 && p.y==0
         gesture_end(g,0.0,0.0,q)
-        handle_border(mut p,q,321)
+        handle_border(mut p,q,321,128)
         assert p.x==grip && p.y==0 && p.tx==grip && p.ty==0
         let east=south_pan(0,0)
         Edge.send(q,timed_message(1,2450,1590,0xffffffc4))
-        handle_border(mut east,q,500)
-        handle_border(mut east,q,670)
+        handle_border(mut east,q,500,128)
+        handle_border(mut east,q,670,128)
         Edge.send(q,timed_message(3,0,0,60))
-        handle_border(mut east,q,700)
-        assert !east.held && !east.scrolling && east.tx==320 && east.ty==233
+        handle_border(mut east,q,700,128)
+        assert !east.held && !east.scrolling && east.tx==128 && east.ty==93
     }
 }
 

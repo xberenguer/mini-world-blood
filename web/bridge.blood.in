@@ -8,7 +8,7 @@ extern service Browser {
     fn data(layer:i32,mut bytes:[u8])->i32="vegas_web_data"
     fn plates(mut strip:[u32],mut margins:[u32])->i32="vegas_web_plates"
     fn picture(colors:[u32],now:i64,x:i32,y:i32,shift:i64,place:i32,layer:i32,art:i32,leds:i32,trips:i32,walls:i32,request:i32,observed:i64,
-        view:i32,history:i32,site:i32,lat:i32,lon:i32,grid:i32)="vegas_web_present"
+        view:i32,history:i32,site:i32,lat:i32,lon:i32,grid:i32,zoom_percent:i32)="vegas_web_present"
 }
 
 fn web_south()->South needs {Browser} {
@@ -297,7 +297,10 @@ fn web_install(mut map:South,part:i32,move s:WebSheet)->bool {
             map.solar.plants.sunset_pitches=s.pitches
             map.solar.plants.valley=.Some(move s.rows)
         }
-        if map.valley is .Some(v) {map.joined=valley_join(v.bytes,map.route,map.survey_time)}
+        if map.valley is .Some(v) {
+            ranch_attach(mut map.solar,v)
+            map.joined=valley_join(v.bytes,map.route,map.survey_time)
+        }
     } else if part==4 {
         west_install(mut map,move s.west)
         map.solar.plants.west=.Some(move s.rows)
@@ -486,9 +489,9 @@ fn web_dispatch(mut city:WindowCity,mut nav:MacNavigation,mut input:MacInput,mut
         if code==1 {
             if nav.choice==13 {mac_navigate(mut nav,mut city,MAC_MANUAL,ms)}
             nav.choice=MAC_MANUAL
-            gesture_event(mut city.pan,web_contact(a,b,stamp),ms)
+            hand_contact(mut city.pan,web_contact(a,b,stamp),ms,city.lens.width)
         } else if code==2 || code==3 {
-            gesture_event(mut city.pan,timed_message(code.to_u64(),a,b,stamp),ms)
+            hand_contact(mut city.pan,timed_message(code.to_u64(),a,b,stamp),ms,city.lens.width)
         } else if code==4 {
             // Web presses use the same key queue, pulse cadence, acceleration,
             // release and focus-loss timeouts as a native window.
@@ -500,6 +503,8 @@ fn web_dispatch(mut city:WindowCity,mut nav:MacNavigation,mut input:MacInput,mut
         } else if code==6 && a>=0 && a<1440 {
             let base=if clock.replay {clock.shift} else {0i64}
             web_select(mut city,mut input,mut clock,base+web_pick_time(real+base,a),ms)
+        } else if code==7 && b==0 && a>= -1 && a<=1 {
+            zoom_request(mut city,a)
         }
     }
 }
@@ -730,14 +735,14 @@ pub fn browser()->i32 needs {Browser} {
     let extras=regional && Browser.data(27,mut signal[..0])==RIM_SIZE.to_i32() &&
         Browser.data(30,mut signal[..0])==RIM_POLES.to_i32() &&
         Browser.data(29,mut signal[..0])==1
-    // The legacy probe stays exact. Only a matched c pair can substitute
-    // part 32 for 24. Split the unsigned CRC into two positive i32 probes.
-    let roofs=extras && web_ridge_size(32)>0 &&
-        Browser.data(33,mut signal[..0])==web_ridge_size(32).to_i32() &&
-        Browser.data(34,mut signal[..0])==(LOT_NEXT_CRC&65535).to_i32() &&
-        Browser.data(35,mut signal[..0])==(LOT_NEXT_CRC>>16).to_i32() &&
+    // Confirm just the offered edition. Keep part 24 as the legacy fallback.
+    let roof_part=if extras {web_lot_part(Browser.data(33,mut signal[..0]))} else {0}
+    let roof_crc=if roof_part==66 {LOT_INFILL_CRC} else {LOT_NEXT_CRC}
+    let roofs=roof_part!=0 &&
+        Browser.data(34,mut signal[..0])==(roof_crc&65535).to_i32() &&
+        Browser.data(35,mut signal[..0])==(roof_crc>>16).to_i32() &&
         Browser.data(36,mut signal[..0])==1
-    // Details are independent of part 32. An older worker returns zero.
+    // Details are independent of the lots edition. An older worker returns zero.
     let details=extras && web_rim_size(37)>0 &&
         Browser.data(38,mut signal[..0])==RIM_DETAILS.to_i32() &&
         Browser.data(39,mut signal[..0])==(RIM_DETAIL_CRC&65535).to_i32() &&
@@ -745,11 +750,12 @@ pub fn browser()->i32 needs {Browser} {
         Browser.data(41,mut signal[..0])==1
     // Negotiate the alternate street survey independently of homes and
     // lamps. Only before the first street byte may the edition change.
+    let prior=regional && Browser.data(68,mut signal[..0])==web_ridge_size(67).to_i32()
     let streets=extras && Browser.data(43,mut signal[..0])==VALLEY_STREET_MAX.to_i32() &&
         Browser.data(44,mut signal[..0])==(VALLEY_STREET_CRC&65535).to_i32() &&
         Browser.data(45,mut signal[..0])==(VALLEY_STREET_CRC>>16).to_i32() &&
         Browser.data(46,mut signal[..0])==1
-    let infill=streets && roofs && web_rim_size(47)>0 &&
+    let infill=streets && roofs && roof_part==32 && web_rim_size(47)>0 &&
         Browser.data(48,mut signal[..0])==infill_limit().to_i32() &&
         Browser.data(49,mut signal[..0])==(INFILL_CRC&65535).to_i32() &&
         Browser.data(50,mut signal[..0])==(INFILL_CRC>>16).to_i32() &&
@@ -773,6 +779,7 @@ pub fn browser()->i32 needs {Browser} {
     let art=web_ground(mut day,mut night,mut md,mut mn,mut city.cache.south,mut rim)
     city.cache.south.solar.survey_center=art!=1
     let bepis_done=web_bepis(mut city)
+    let zoom_ready=0i32
     while true {
         let action=Browser.next(mut events)
         if action<=0 {break}
@@ -804,9 +811,10 @@ pub fn browser()->i32 needs {Browser} {
             }
             continue
         }
-        if (action>=16 && action<=20) || action==24 || action==32 || action==42 {
+        if (action>=16 && action<=20) || action==24 || action==32 || action==42 || action==66 || action==67 {
             if action==42 && streets && incoming.part==18 && incoming.raw.len()==0 {incoming.part=42}
-            if action==32 && roofs && incoming.part==24 && incoming.raw.len()==0 {incoming.part=32}
+            if action==67 && prior && incoming.part==18 && incoming.raw.len()==0 {incoming.part=67}
+            if roofs && action==roof_part && incoming.part==24 && incoming.raw.len()==0 {incoming.part=roof_part}
             let status=if regional && layer==5 && summerlin_ready(city.cache.south) {
                 web_ridge_input(mut incoming,action)
             } else {WebRead.Rejected}
@@ -864,6 +872,7 @@ pub fn browser()->i32 needs {Browser} {
             } else {city.cache.strip_sun.key=StripSunKey{}}
             city.cache.south.solar.survey_center=art!=1
             city.cache.south.level= -1
+            city.lens.holds=LensHolds{}
             city.cache.valid=false
             city.cache.aligned=false
             city.cache.prepared=false
@@ -919,6 +928,15 @@ pub fn browser()->i32 needs {Browser} {
         if keys.len()>0 {city.cache.south.sphere_visit=DomeCut{}}
         let wall=real+web_clock(city.dial,keys,mut clock,ms)
         if !window_start(mut city,day,night,md,mn,wall,ms,keys,blank[..0]) {return 2}
+        // Probe only after all taps in this frame. A canceled step needs
+        // no memory. Refuse a failed reservation before zoom_tick can draw.
+        if zoom_ready<65 && city.lens.target!=128 {
+            let part=if city.lens.target>128 {65i32} else {64}
+            if part>zoom_ready {
+                if Browser.data(part,mut signal[..0])==1 {zoom_ready=part}
+                else {zoom_request(mut city,0)}
+            }
+        }
         // The NWS gate treats any nonzero shift as a preview. A replay
         // remains a preview even if its instant happens to match the host.
         let gate=if clock.replay && clock.shift==0 {1i64} else {clock.shift}
@@ -957,7 +975,8 @@ pub fn browser()->i32 needs {Browser} {
         web_rgba(mut canvas,city.pixels)
         Browser.picture(canvas,city.now,city.pan.x,city.pan.y,clock.shift,nav.choice.to_i32(),layer,art,leds,
             (rtc.times.len()/12).to_i32(),walls,sample.request,if wanted {source.at} else {sample.observed},
-            if waiting>0 {waiting} else if clock.replay {1} else {0},history,source.site.to_i32(),lat,lon,grid_code)
+            if waiting>0 {waiting} else if clock.replay {1} else {0},history,source.site.to_i32(),lat,lon,grid_code,
+            (12800+city.lens.width/2)/city.lens.width)
     }
     0
 }
@@ -1184,4 +1203,37 @@ test "Web replay holds cross whole days without changing the plain clock's rolli
         let plain=WebClock{shift:sign*86340000}
         assert web_clock(CityDial{value:plain.shift},[tap],mut plain,0)==0 && plain.shift==0
     }
+}
+
+test "Web zoom steps and reset leave the replay, camera, tour and clock input alone" {
+    let city=window_city()
+    city.pan=valley_pan(320,224)
+    let nav=MacNavigation{choice:13,start_ms:500}
+    let input=mac_input()
+    let clock=WebClock{shift: -123456,replay:true}
+    let words=[0i32;272]
+    words[3]=1
+    words[8]=7
+    let normal=city.lens.width
+    for direction in [1i32,1,0,-1,2,0] {
+        let previous=city.lens.target
+        words[9]=direction
+        web_dispatch(mut city,mut nav,mut input,mut clock,words,1000,1798428600000)
+        if direction==1 {assert city.lens.target<previous}
+        else if direction== -1 {assert city.lens.target>previous}
+        else if direction==0 {assert city.lens.target==normal}
+        else {assert city.lens.target==previous}
+    }
+    // Neither a malformed command nor the empty next frame resets a tap.
+    words[3]=2
+    words[9]=1
+    words[12]=7
+    words[13]=0
+    words[14]=1
+    web_dispatch(mut city,mut nav,mut input,mut clock,words,1001,1798428600001)
+    words[3]=0
+    web_dispatch(mut city,mut nav,mut input,mut clock,words,1002,1798428600002)
+    assert city.lens.target<normal && city.lens.width==normal
+    assert nav.choice==13 && nav.start_ms==500 && city.pan.x==320 && city.pan.y==224
+    assert clock.replay && clock.shift== -123456 && input.keys.count==0 && input.pointer.count==0
 }

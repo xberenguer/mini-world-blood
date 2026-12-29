@@ -1,9 +1,9 @@
 namespace projector
 
-// Offline native frame or a short fixed-camera sequence. Keep this diagnostic out of the
+// Offline native frames, independent camera cuts or a fixed-camera sequence. Keep this diagnostic out of the
 // portable and web source sets along with both desktop entry points.
 @derive(Copy,Eq)
-struct ViewProof {ms:i64,x:i32,y:i32,mountains:bool=false,weather:bool=false,
+struct ViewProof {ms:i64,x:i32,y:i32,mountains:bool=false,lens:i32=128,weather:bool=false,
     frames:i32=1,step:i64=0,left:i32=0,top:i32=0,width:i32=2560,height:i32=1664}
 
 // At most 13 decimal digits fit the simulation horizon. Check the
@@ -27,9 +27,31 @@ priv fn view_integer(s:str,lo:i64,hi:i64)->Option<i64> {
 fn view_proof_usage()->u8 needs {std.sys.Stdio} {
     std.sys.Stdio.eprintln("Use --view-proof TIMEMS PANX PANY · UTC ms 1577836800000..4102444800000 · x ${PAN_WEST}..${PAN_FAR_EAST} (down to ${PAN_FAR_WEST} with matching west.bin, or ${PAN_SUMMERLIN} with both v2 western maps) · y ${PAN_NORTH}..${PAN_FAR_SOUTH}")
     std.sys.Stdio.eprintln("Use --mountain-proof TIMEMS PANX PANY with the regional survey · x ${RIDGE_LEFT}..${RIDGE_RIGHT} · y ${RIDGE_TOP}..${RIDGE_BOTTOM}")
+    std.sys.Stdio.eprintln("Use --mountain-views TIMEMS X Y [TIMEMS X Y ...] · 1..48 independent full regional views in argument order")
     std.sys.Stdio.eprintln("Use --weather-proof TIMEMS PANX PANY with the regional survey and local station archive")
     std.sys.Stdio.eprintln("Use --mountain-sequence TIMEMS PANX PANY COUNT STEPMS LEFT TOP WIDTH HEIGHT · 1..240 frames · up to 384 MiB RGB")
+    std.sys.Stdio.eprintln("Use --zoom-views TIMEMS X Y FIELD [TIMEMS X Y FIELD ...] or --zoom-sequence with an extra FIELD after HEIGHT · 32..3309 in 128ths with a registered overview")
     return 1
+}
+
+fn view_proof_mode(args:[str])->bool {
+    args.len()>0 && (args[0]=="--prepare-overview" || args[0]=="--view-proof" || args[0]=="--weather-proof" || args[0]=="--mountain-proof" ||
+        args[0]=="--mountain-sequence" || args[0]=="--mountain-views" ||
+        args[0]=="--zoom-views" || args[0]=="--zoom-sequence")
+}
+
+priv fn proof_triplet(values:[str],wide:bool)->Option<ViewProof> {
+    if values.len()!=3 {return .None}
+    let l=if wide {RIDGE_LEFT} else {PAN_SUMMERLIN}
+    let r=if wide {RIDGE_RIGHT} else {PAN_FAR_EAST}
+    let t=if wide {RIDGE_TOP} else {PAN_NORTH}
+    let b=if wide {RIDGE_BOTTOM} else {PAN_FAR_SOUTH}
+    // Use the same UTC interval as valid_ledger. Check each coordinate
+    // before narrowing it or passing it to the clamping pan constructor.
+    let .Some(ms)=view_integer(values[0],1577836800000,4102444800000) else {return .None}
+    let .Some(x)=view_integer(values[1],l.to_i64(),r.to_i64()) else {return .None}
+    let .Some(y)=view_integer(values[2],t.to_i64(),b.to_i64()) else {return .None}
+    .Some(ViewProof{ms:ms,x:x.to_i32(),y:y.to_i32(),mountains:wide})
 }
 
 fn view_proof_args(args:[str])->Option<ViewProof> {
@@ -37,16 +59,9 @@ fn view_proof_args(args:[str])->Option<ViewProof> {
     if !sequence && args.len()!=4 {return .None}
     let wide=sequence || args[0]=="--mountain-proof" || args[0]=="--weather-proof"
     if !wide && args[0]!="--view-proof" {return .None}
-    let l=if wide {RIDGE_LEFT} else {PAN_SUMMERLIN}
-    let r=if wide {RIDGE_RIGHT} else {PAN_FAR_EAST}
-    let t=if wide {RIDGE_TOP} else {PAN_NORTH}
-    let b=if wide {RIDGE_BOTTOM} else {PAN_FAR_SOUTH}
-    // Use the same UTC interval as valid_ledger. Check each coordinate
-    // before narrowing it or passing it to the clamping pan constructor.
-    let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return .None}
-    let .Some(x)=view_integer(args[2],l.to_i64(),r.to_i64()) else {return .None}
-    let .Some(y)=view_integer(args[3],t.to_i64(),b.to_i64()) else {return .None}
-    let q=ViewProof{ms:ms,x:x.to_i32(),y:y.to_i32(),mountains:wide,weather:args[0]=="--weather-proof"}
+    let .Some(position)=proof_triplet(args[1..4],wide) else {return .None}
+    let q=position
+    q.weather=args[0]=="--weather-proof"
     if sequence {
         let .Some(n)=view_integer(args[4],1,240) else {return .None}
         let .Some(step)=view_integer(args[5],1,86400000) else {return .None}
@@ -54,7 +69,7 @@ fn view_proof_args(args:[str])->Option<ViewProof> {
         let .Some(ay)=view_integer(args[7],0,1663) else {return .None}
         let .Some(w)=view_integer(args[8],1,2560-ax) else {return .None}
         let .Some(h)=view_integer(args[9],1,1664-ay) else {return .None}
-        if ms+(n-1)*step>4102444800000 || 3*n*w*h>384*1024*1024 {return .None}
+        if q.ms+(n-1)*step>4102444800000 || 3*n*w*h>384*1024*1024 {return .None}
         q.frames=n.to_i32()
         q.step=step
         q.left=ax.to_i32()
@@ -65,7 +80,130 @@ fn view_proof_args(args:[str])->Option<ViewProof> {
     .Some(q)
 }
 
-fn view_proof(q:ViewProof,day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->u8 needs {std.sys.Fs,std.sys.Stdio} {
+// A one-cut job is still numbered. Validate even the last triplet before
+// either host opens any survey data or writes its first output file.
+struct ViewProofJob {shots:Vec<ViewProof>,cuts:bool,bake:bool=false}
+
+fn view_proof_job(args:[str])->Option<ViewProofJob> {
+    if args.len()==2 && args[0]=="--prepare-overview" {
+        let .Some(at)=view_integer(args[1],1577836800000,4102444800000) else {return .None}
+        let q=ViewProof{ms:at,x:0,y:0,mountains:true}
+        return .Some(ViewProofJob{shots:Vec.filled(1,q),cuts:false,bake:true})
+    }
+    if args.len()>0 && args[0]=="--zoom-views" {
+        if args.len()<5 || args.len()>193 || (args.len()-1)%4!=0 {return .None}
+        let n=(args.len()-1)/4
+        let shots=Vec.with_capacity<ViewProof>(n)
+        for i in 0u64..n {
+            let start=1u64+4u64*i
+            let .Some(q)=proof_triplet(args[start..start+3],true) else {return .None}
+            let .Some(width)=view_integer(args[start+3],32,REGION_FIT.to_i64()) else {return .None}
+            q.lens=width.to_i32()
+            shots.push(q)
+        }
+        return .Some(ViewProofJob{shots:move shots,cuts:true})
+    }
+    if args.len()>0 && args[0]=="--zoom-sequence" {
+        if args.len()!=11 {return .None}
+        let .Some(width)=view_integer(args[10],32,REGION_FIT.to_i64()) else {return .None}
+        let inner=["--mountain-sequence",args[1].clone(),args[2].clone(),args[3].clone(),
+            args[4].clone(),args[5].clone(),args[6].clone(),args[7].clone(),args[8].clone(),args[9].clone()]
+        let .Some(q)=view_proof_args(inner) else {return .None}
+        q.lens=width.to_i32()
+        return .Some(ViewProofJob{shots:Vec.filled(1,q),cuts:false})
+    }
+    if args.len()>0 && args[0]=="--mountain-views" {
+        if args.len()<4 || args.len()>145 || (args.len()-1)%3!=0 {return .None}
+        let n=(args.len()-1)/3
+        let shots=Vec.with_capacity<ViewProof>(n)
+        for i in 0u64..n {
+            let start=1u64+3u64*i
+            let .Some(q)=proof_triplet(args[start..start+3],true) else {return .None}
+            shots.push(q)
+        }
+        return .Some(ViewProofJob{shots:move shots,cuts:true})
+    }
+    let .Some(q)=view_proof_args(args) else {return .None}
+    .Some(ViewProofJob{shots:Vec.filled(1,q),cuts:false})
+}
+
+// Reset temporal and display state in place. Do not clone or reload the
+// verified plates, terrain, optional layers, timetable or screen programs.
+// Like --tour-check, zero glyph keys force every output cell to be painted.
+priv fn proof_cut(mut city:WindowCity) {
+    if city.cache.capturing {lens_end(mut city)}
+    city.dial=CityDial{}
+    city.bus=CoachView{}
+    city.memory=blank_ledger()
+    city.rooms=RoomClock{}
+    city.edge=WingCache{}
+    city.level= -1
+    city.damage=0
+    city.now=0
+    city.phase=0
+    city.reported=0
+    for k in mut city.keys {k=0}
+    proof_projection(mut city.cache)
+    // Force the normal cold tile path, including lot stencils. Preserve
+    // allocated storage but no earlier tile's identity or exposure.
+    ridge_forget(mut city.ridges)
+    // Interior city-only sections can skip the tile painter altogether.
+    // The traffic sampler addresses raw stencil bits, not the identity.
+    for value in mut city.ridges.lot_bits {value=0}
+}
+
+priv fn proof_projection(mut p:ProjectionCache) {
+    p.join=MotionJoin{}
+    p.apm=ApmHold{}
+    p.panels=landmark_panels()
+    p.tray=empty_tray()
+    p.yard=YardCache{}
+    p.strip_sun=StripSun{}
+    p.clean_level= -1
+    p.clean_date=0
+    p.x=0
+    p.y=0
+    p.prepared=false
+    p.dense=false
+    p.aligned=false
+    p.valid=false
+    p.far=false
+    p.dirty=[0u64;832]
+    p.letters=Vec.filled(0,0u32)
+    p.stands=Vec.filled(0,StandStamp{})
+    p.roads=Vec.filled(0,SouthBook{})
+    for k in mut p.fits {k=0}
+    for i in 0u64..p.bookings.len() {p.bookings[i]=Reservation{}}
+    for i in 0u64..p.outings.len() {p.outings[i]=Outing{}}
+    p.south.level= -1
+    p.south.origin=0
+    p.south.solar.epoch= -1
+    p.south.solar.x=0
+    p.south.solar.y=0
+    p.south.solar.strength=0
+    p.south.solar.shade=.None
+    p.south.solar.canopy_cache=CanopyCache{}
+    p.south.solar.i15_cache=I15DeckCache{}
+    p.south.solar.plants.date=0
+    p.south.solar.plants.light=0
+    p.south.solar.plants.ink=[GrowingInk{};14]
+}
+
+// Direct placement replaces every Pan field, including target, origin and
+// glide. Only a literal catalogue triple can request a Sphere replay.
+priv fn proof_place(mut city:WindowCity,q:ViewProof,west:bool,outer:bool) {
+    city.cache.south.sphere_visit=sphere_link(q.ms,q.x,q.y)
+    city.pan=if q.mountains {ridge_pan(q.x,q.y)} else if outer {summerlin_pan(q.x,q.y)}
+        else if west {west_pan(q.x,q.y)} else {valley_pan(q.x,q.y)}
+}
+
+priv fn proof_output(numbered:bool,i:i32)->str {
+    if numbered {"view-proof-${i}.ppm"} else {"view-proof.ppm"}
+}
+
+fn view_proof(job:ViewProofJob,day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->u8 needs {std.sys.Fs,std.sys.Stdio,std.sys.Clock} {
+    if job.shots.len()==0 || job.shots.len()>48 {return view_proof_usage()}
+    let q=job.shots[0]
     if !valley_ready(map) || map.solar.data is .None {
         std.sys.Stdio.eprintln("Need prepared south.bin, north.bin, valley.bin and matching sun.bin for --view-proof")
         return 3
@@ -82,8 +220,6 @@ fn view_proof(q:ViewProof,day:[u32],night:[u32],md:[u32],mn:[u32],move map:South
     }
     let city=window_city()
     city.cache.south=map
-    city.cache.south.sphere_visit=sphere_link(q.ms,q.x,q.y)
-    city.pan=if outer {summerlin_pan(q.x,q.y)} else if west {west_pan(q.x,q.y)} else {valley_pan(q.x,q.y)}
     if q.mountains {
         if !outer {
             std.sys.Stdio.eprintln("Need both western maps and the regional terrain for --mountain-proof")
@@ -94,19 +230,31 @@ fn view_proof(q:ViewProof,day:[u32],night:[u32],md:[u32],mn:[u32],move map:South
             std.sys.Stdio.eprintln("Need matching ridge.bin, season.bin and mountain-roads.bin for --mountain-proof")
             return 3
         }
-        city.pan=ridge_pan(q.x,q.y)
     }
     let archive=vegas_archive(q.weather)
     if q.weather {vegas_wash(mut city.ridges,archive.public_replay)}
     // Local timetable only. With no keys, pointer or held dial, both
     // the scene and LED phase use the requested millisecond directly.
     let rtc=rtc_load()
+    if job.bake {return prepare_region(mut city,day,night,md,mn,rtc,q.ms)}
+    for item in job.shots {
+        if item.lens>128 {city.lens.overview=overview_load(city.ridges,city.cache.south.solar);break}
+    }
     let box=MapBox{left:q.left,top:q.top,right:q.left+q.width,bottom:q.top+q.height}
-    for i in 0..q.frames {
-        let time=q.ms+i.to_i64()*q.step
-        // Reuse the actual live cache after frame zero. A static view may
-        // legitimately keep the previous pixels with an empty damage list.
-        let ok=if q.weather {
+    let frames=if job.cuts {job.shots.len().to_i32()} else {q.frames}
+    for i in 0..frames {
+        let first=i==0 || job.cuts
+        if first {
+            if i>0 {proof_cut(mut city)}
+            q=job.shots[i.to_u64()]
+            proof_place(mut city,q,west,outer)
+            city.lens.width=q.lens
+            city.lens.target=q.lens
+        }
+        // Only --mountain-sequence advances by a step and retains history.
+        let time=if job.cuts {q.ms} else {q.ms+i.to_i64()*q.step}
+        let start=std.sys.Clock.now()
+        let rendered=if q.weather {
             if !window_start(mut city,day,night,md,mn,time,0,[],[]) {return 4}
             let weather=vegas_select(archive.book,archive.scans,city.pan,time,time,city.dial,true,Conditions{})
             if weather.source.at<=0 {
@@ -118,14 +266,20 @@ fn view_proof(q:ViewProof,day:[u32],night:[u32],md:[u32],mn:[u32],move map:South
             window_selected(mut city,day,night,md,mn,rtc,time,weather,Observations{})
             true
         } else {window_frame(mut city,day,night,md,mn,rtc,time,0,[],[])}
-        if !ok ||
+        if i==0 {mirror_report(city.cache.optics)}
+        let cost=(std.sys.Clock.now()-start)/1000
+        if !rendered || city.lens.width!=q.lens || city.cache.capturing!=(q.lens!=128) ||
                 city.now!=time || city.phase!=time || city.pan.x!=q.x || city.pan.y!=q.y ||
                 !city.pan.valley || city.pan.mountains!=q.mountains ||
-                (i==0 && city.damage==0) || !ascii_frame(city.pixels) {
+                (job.cuts && (city.pan.home_distance!=0 || city.pan.tx!=q.x || city.pan.ty!=q.y)) ||
+                (first && city.damage==0) || !ascii_frame(city.pixels) {
             std.sys.Stdio.eprintln("Could not verify native ASCII frame ${i}")
             return 4
         }
-        let name=if q.step==0 {"view-proof.ppm"} else {"view-proof-${i}.ppm"}
+        if q.lens!=128 {
+            std.sys.Stdio.eprintln("Lens ${q.lens}/128 · ${cost} us · ${city.ridges.misses} terrain misses")
+        }
+        let name=proof_output(job.cuts || q.step!=0,i)
         if ppm_write(name,city.pixels,box,true)!=0 {
             std.sys.Stdio.eprintln("Cannot write ${name}")
             return 5
@@ -222,6 +376,99 @@ test "Mountain sequences are time bounded, camera exact and cropped in native di
     assert view_proof_args(["--mountain-sequence","1798437600000","0","0","2","0","1","1","1","1"]) is .None
     assert view_proof_args(["--mountain-sequence","1798437600000","0","0","2","1","1","1","2560","1663"]) is .None
     assert view_proof_args(["--mountain-sequence","1798437600000","0","0","2","1","1","1","2559","1664"]) is .None
+}
+
+test "Mountain views preserve order, repeats, both UTC limits and numbered single shots" {
+    assert view_proof_mode(["--mountain-views"])
+    assert !view_proof_mode([]) && !view_proof_mode(["--city"])
+    let .Some(batch)=view_proof_job(["--mountain-views",
+        "4102444800000","25088","19840","1577836800000","-37888","-21504",
+        "1798432081000","0","0","1798432081000","0","0"]) else {assert false;return}
+    assert batch.cuts && batch.shots.len()==4
+    assert batch.shots[0]==ViewProof{ms:4102444800000,x:RIDGE_RIGHT,y:RIDGE_BOTTOM,mountains:true}
+    assert batch.shots[1]==ViewProof{ms:1577836800000,x:RIDGE_LEFT,y:RIDGE_TOP,mountains:true}
+    assert batch.shots[2]==batch.shots[3]
+    let .Some(one)=view_proof_job(["--mountain-views","1798437600123","-13701","601"]) else {assert false;return}
+    let .Some(old)=view_proof_job(["--mountain-proof","1798437600123","-13701","601"]) else {assert false;return}
+    assert one.cuts && !old.cuts && one.shots.len()==1 && one.shots[0]==old.shots[0]
+    assert proof_output(one.cuts,0)=="view-proof-0.ppm" && proof_output(old.cuts,0)=="view-proof.ppm"
+    let .Some(seq)=view_proof_job(["--mountain-sequence","1798437600123","0","0","2","9","2","1","4","3"]) else {assert false;return}
+    assert !seq.cuts && seq.shots.len()==1 && seq.shots[0].step==9 && seq.shots[0].width==4
+}
+
+test "Mountain views preflight one through 48 triples and reject malformed tails" {
+    assert view_proof_job(["--mountain-views"]) is .None
+    assert view_proof_job(["--mountain-views","1798437600000","1"]) is .None
+    assert view_proof_job(["--mountain-views","1798437600000","0","0","file.ppm"]) is .None
+    for t in ["1577836799999","4102444800001","9223372036854775808","1798437600000x"] {
+        assert view_proof_job(["--mountain-views","1798437600000","0","0",t.clone(),"0","0"]) is .None
+    }
+    for x in ["-37889","25089","+1","-","3.0"," 2"] {
+        assert view_proof_job(["--mountain-views","1798437600000","0","0","1798437600000",x.clone(),"0"]) is .None
+    }
+    for y in ["-21505","19841","--1","99999999999999999",""] {
+        assert view_proof_job(["--mountain-views","1798437600000","0","0","1798437600000","0",y.clone()]) is .None
+    }
+    let args=Vec.with_capacity<str>(148)
+    args.push("--mountain-views")
+    for i in 0i32..49 {
+        args.push("1798437600000")
+        args.push("-1")
+        args.push("1")
+        if i==47 {
+            let .Some(batch)=view_proof_job(args) else {assert false;return}
+            assert batch.cuts && batch.shots.len()==48 && proof_output(true,i)=="view-proof-47.ppm"
+        }
+    }
+    assert view_proof_job(args) is .None
+}
+
+test "Cut clears stale controls, history, terrain and glyph keys before the exact requested clock" {
+    // No file access or full-size display needed to exercise window_controls.
+    let city=WindowCity{base:Vec.filled(0,0u32),frame:Vec.filled(0,0u32),view:Vec.filled(0,0u32),
+        wings:Vec.filled(0,0u32),sides:Vec.filled(0,0u32),pixels:Vec.filled(0,0u32),
+        keys:Vec.filled(1,23u64),cache:projection_cache(),memory:blank_ledger(),alternate:blank_ledger()}
+    let home=ViewProof{ms:1798432081000,x:0,y:0,mountains:true}
+    let away=ViewProof{ms:1798432080999,x: -13701,y:601,mountains:true}
+    proof_place(mut city,home,true,true)
+    assert city.cache.south.sphere_visit.span>0
+    city.dial.home=true
+    city.dial.running=true
+    city.pan.home_distance=400
+    city.rooms.last=home.ms
+    city.bus.last=home.ms
+    city.cache.join.weight=128
+    city.cache.bookings[0].ticket=47
+    city.cache.south.solar.epoch=88
+    city.cache.south.level=100
+    city.cache.valid=true
+    city.ridges.stored[4]=123
+    city.ridges.lot_ids[4]=321
+    city.ridges.lot_bits=Vec.filled(1,255u8)
+    city.ridges.details=Vec.filled(1,8u8)
+    for q in [away,away,home] {
+        proof_cut(mut city)
+        proof_place(mut city,q,true,true)
+        window_controls(mut city,q.ms,0,[],[])
+        assert city.now==q.ms && city.phase==q.ms && city.cache.join.weight==0
+        assert city.pan.mountains && city.pan.x==q.x && city.pan.y==q.y
+        assert city.pan.tx==q.x && city.pan.ty==q.y && city.pan.home_distance==0
+        assert (city.cache.south.sphere_visit.span>0)==(q.x==0)
+        assert city.rooms.last==0 && city.bus.last==0 && city.cache.bookings[0].ticket== -1
+        assert city.cache.south.solar.epoch== -1 && city.cache.south.level== -1
+        assert !city.cache.valid && city.keys[0]==0 && city.ridges.details[0]==8
+        assert city.ridges.lot_bits[0]==0
+        assert city.ridges.stored[4]==0 && city.ridges.lot_ids[4]==0
+    }
+}
+
+test "Zoom proof checks every position, field width and recording limit" {
+    let .Some(a)=view_proof_job(["--zoom-views","1798394981000","-228","-1289","64",
+        "1798474296000","13363","19840","224"]) else {assert false;return}
+    assert a.cuts && a.shots.len()==2 && a.shots[0].lens==64 && a.shots[1].lens==224
+    assert view_proof_job(["--zoom-views","1798394981000","-228","-1289","31"]) is .None
+    assert view_proof_job(["--zoom-views","1798394981000","-228","-1289","3310"]) is .None
+    assert view_proof_job(["--zoom-sequence","1798394981000","-228","-1289","240","17","0","0","2560","1664","64"]) is .None
 }
 
 fn mojave_args(args:[str])->Option<MojaveView> {
@@ -443,7 +690,7 @@ fn region_files(mut book:RegionBook,scans:[u8],ms:i64)->bool needs {std.sys.Fs,s
 }
 
 fn la_local_map(move hall:Vec<u32>,move lake:Vec<u32>)->LaSurvey needs {std.sys.Fs} {
-    LaSurvey{basin:la_read("la-basin.bin",LA_BASIN_BYTES),
+    LaSurvey{street:la_street_read(),basin:la_read("la-basin.bin",LA_BASIN_BYTES),
         blocks:la_read("la-basin-buildings.bin",LA_BASIN_BUILDING_BYTES),
         ring:la_read("la-basin-ring.bin",LA_BASIN_RING_BYTES),
         orange:la_read("la-orange-buildings.bin",LA_ORANGE_BUILDING_BYTES),
@@ -459,7 +706,7 @@ fn la_local_map(move hall:Vec<u32>,move lake:Vec<u32>)->LaSurvey needs {std.sys.
         southroads:la_read("la-south-roads.bin",LA_SOUTH_ROAD_BYTES),
         southcover:la_read("la-south-cover.bin",LA_SOUTH_COVER_BYTES),
         southblocks:la_read("la-south-buildings.bin",LA_SOUTH_BUILDING_BYTES),
-        roofs:la_read("la-roofs.bin",LA_ROOF_BYTES),
+        nearby:la_near_read(),roofs:la_read("la-roofs.bin",LA_ROOF_BYTES),
         relief:la_read("la-ground.bin",LA_GROUND_BYTES),roads:la_read("la-roads.bin",LA_ROAD_BYTES),
         echo:la_read("la-echo-roads.bin",LA_ECHO_ROAD_BYTES),
         buildings:la_read("la-buildings.bin",LA_BUILDING_BYTES),

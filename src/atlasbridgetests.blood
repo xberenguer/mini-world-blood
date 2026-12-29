@@ -1,0 +1,87 @@
+namespace projector
+
+test "Atlas bridge union retires exact slots and keeps eight measured gaps" {
+    let skip=[false;66]
+    atlas_bridge_skip(mut skip)
+    let pieces=TRIP_BRIDGES.len()
+    let gaps=0u64
+    let original=0u64
+    for i in 0u64..TRIP_SPANS.len() {
+        if skip[i] {continue}
+        let d=TRIP_SPANS[i]
+        let tip=atlas_deck_tip(d)
+        original+=1
+        if tip.x!=0.0 || tip.y!=0.0 {gaps+=1}
+        let parts=[AtlasDeckPiece{};4]
+        pieces+=atlas_deck_parts(mut parts,d,I15Pin{},tip,LaView{},.None,[],MapPin{})
+    }
+    assert skip[29] && !skip[26] && !skip[34] && !skip[37]
+    assert original==37 && gaps==8 && pieces==84
+}
+
+test "Atlas shadow backwalls agree with all four surveyed corners throughout the fade" {
+    for c in TRIP_BRIDGES {
+        for z in [0.13f64,0.23,0.34,0.66,1.0] {
+            let v=LaView{east:c.east,north:c.north,zoom:z}
+            let p=trip_bridge_bed(v,c)
+            let b=atlas_bridge_slab(v,c)
+            for end in [ -1.0f64,1.0] {
+                for side in [ -1.0f64,1.0] {
+                    let k=trip_backwall(p,end*0.5*c.length,side*0.5*RETURN_SPANS[c.span].width)
+                    let x=k.x-b.a.x
+                    let y=k.y-b.a.y
+                    let r=y*b.c-x*b.s
+                    let along=x*b.c+y*b.s-r*b.skew
+                    assert std.f64.abs(std.f64.abs(r)+0.5-b.radius)<0.000001
+                    assert std.f64.abs(along-0.5*(end+1.0)*b.length)<0.000001
+                }
+            }
+        }
+    }
+}
+
+test "Atlas bridge collector keeps Baker and its off-ramp aligned with the sun" {
+    let c=TRIP_BRIDGES[29]
+    let .Some(l)=atlas_drive_lens(planet_degrees(c.east,c.north,PLANET_NEAR)) else {assert false;return}
+    assert !l.warp && c.legacy==15
+    assert !atlas_deck_lens(l,[],false).extensions && !atlas_deck_lens(l,[],true).bridges
+    assert atlas_bridge_driver(l.v,[]) is .None
+    l.v=LaView{east:c.east,north:c.north}
+    l.bridges=true
+    l.extensions=true
+    let span=AtlasDriveRange{low:c.metre-1.0,high:c.metre+1.0}
+    let bands=[TripShadeBand{};84]
+    for delta in [MapPin{},MapPin{x: -8.0,y:9.0}] {
+        let offset=MapPin{x:delta.x/TRIP_SHADE_RISE,y:delta.y/TRIP_SHADE_RISE}
+        // The separate off-ramp is on screen at (575,746) at 1x.
+        assert trip_shade_collect(mut bands,[],l.v,.Some(l),[],span,offset)==2
+        let b=bands[1]
+        let at=la_xy(l.v,c.east+delta.x,c.north+delta.y,0.0)
+        assert std.f64.abs(b.a.x+b.c*b.length*0.5-at.x)<0.000001
+        assert std.f64.abs(b.a.y+b.s*b.length*0.5-at.y)<0.000001
+    }
+}
+
+test "Trip driver uses the registered backwalls for every matching I15N slab" {
+    let north=return_example()
+    let bands=[TripShadeBand{};84]
+    // Exclude every surviving local crossing to isolate the measured set.
+    let span=AtlasDriveRange{low:0.0,high:0.0}
+    for c in TRIP_BRIDGES {
+        let v=LaView{east:c.east,north:c.north,zoom:3.5}
+        let lens=atlas_bridge_driver(v,north)
+        let .Some(l)=lens else {assert false;return}
+        assert !l.warp && l.bridges && !l.extensions
+        for delta in [MapPin{},MapPin{x: -9.0,y:13.0}] {
+            let turn=MapPin{x:delta.x/TRIP_SHADE_RISE,y:delta.y/TRIP_SHADE_RISE}
+            let n=trip_shade_collect(mut bands,[],v,lens,[],span,turn)
+            let p=la_xy(v,c.east+delta.x,c.north+delta.y,0.0)
+            let hits=0u64
+            for b in bands[..n] {
+                if std.f64.abs(p.x-b.a.x-0.5*b.c*b.length)<0.000001 &&
+                        std.f64.abs(p.y-b.a.y-0.5*b.s*b.length)<0.000001 {hits+=1}
+            }
+            assert hits==1
+        }
+    }
+}

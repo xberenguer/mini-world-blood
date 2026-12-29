@@ -19,6 +19,7 @@ test "Eastern infill never authorizes a VLT1 body in the old city" {
     assert lot_rows(data,40,true) && !lot_rows(data,40,false)
     assert !valley_infill_valid(data) && !valley_lots_valid(data)
     assert !infill_pair(VALLEY_STREET_BASE,lot_next_size())
+    assert !infill_pair(VALLEY_STREET_PRIOR,lot_next_size())
     assert !infill_pair(VALLEY_STREET_MAX,VALLEY_LOTS_SIZE)
     assert infill_pair(VALLEY_STREET_MAX,lot_next_size())
     let invalid=test_infill_span(infill_limit(),4608,100)
@@ -258,7 +259,7 @@ test "City homes cast across each map edge without introducing any exterior roof
         let col=tx/256
         let row=ty/256
         assert house_edge(col,row) && lot_neighbors(spans,col,row)
-        let l=BasinLight{strength:90,shift:MapPin{x:dx.to_f64(),y:dy.to_f64()}}
+        let l=BasinLight{level:65536,strength:90,shift:MapPin{x:dx.to_f64(),y:dy.to_f64()}}
         let blank=0x111111u32
         let out=Vec.filled(65536,blank)
         let mask=Vec.filled(65536,0u8)
@@ -268,7 +269,15 @@ test "City homes cast across each map edge without introducing any exterior roof
         for i in 0u64..65536 {assert out[i]==blank && mask[i]<128}
         let dark=Vec.filled(65536,0u8)
         let _=lot_coats(mut out,mut dark,spans,[],col,row,BasinLight{},[],40,[],ROOF_CAST)
+        // Even a residual strength cannot cast at night. Crossing
+        // weights enter the shared basin mask, never its facade pass.
+        let night=l
+        night.level=0
+        assert !lot_group(mut out,mut dark,[],[],[],spans,[],col,row,night,[],40,.Shadows)
+        assert !lot_group(mut out,mut dark,[],[],[],spans,[],col,row,l,[],40,.Surfaces)
         for i in 0u64..65536 {assert dark[i]==0}
+        assert lot_group(mut out,mut dark,[],[],[],spans,[],col,row,l,[],40,.Shadows)
+        for i in 0u64..65536 {assert dark[i]==mask[i] && out[i]==blank}
     }
     assert !house_edge(0,0) && !house_edge(74,42)
 }
@@ -322,4 +331,27 @@ fn test_city_change(a:u64,b:u64) {
     assert east_prepare(mut e,first,[], -5377, -10,now+300,Conditions{})
     east_row(mut again, -4098,254,e,SolarGrid{})
     assert old[0]!=0 && new[0]!=0 && old[0]!=new[0] && old[0]==again[0]
+}
+
+test "A complete neutral December registration enables city materials on the same five sheets" {
+    let map=no_extension()
+    map.survey_time=1798320081
+    let sun=Vec.filled(SOLAR_BASE,0u8)
+    let h=[0x314e5553u32,1798320081,557152606,3635120216,1956967931]
+    for i in 0u64..h.len() {std.bytes.store_u32_le_slice(mut sun,4*i,h[i])}
+    map.solar.data=.Some(move sun)
+    map.solar.bands=3
+    map.solar.canopy_edition=CanopyEdition{sun:2745241252,west:2186164117,summerlin:2338484650}
+    map.north=.Some(North{light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32)})
+    map.valley=.Some(Valley{bytes:Vec.filled(0,0u8)})
+    map.west=.Some(Vec.filled(0,0u8))
+    assert !neutral_housing_grid(mut map,h[2])
+    map.summerlin=.Some(Vec.filled(0,0u8))
+    assert !neutral_housing_grid(mut map,CITY_SOUTH)
+    map.solar.canopy_edition.west=CITY_WEST
+    assert !neutral_housing_grid(mut map,h[2])
+    assert !map.summerlin_houses && !map.west_houses
+    map.solar.canopy_edition.west=2186164117
+    assert neutral_housing_grid(mut map,h[2])
+    assert map.west_houses && map.summerlin_houses
 }

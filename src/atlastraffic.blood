@@ -1,0 +1,460 @@
+namespace projector
+
+// Desktop companion pass for f734d27. I15B survey and lane profile
+// © OpenStreetMap contributors, ODbL 1.0. See I15ROUTE, I15PROFILE,
+// TRIPCAR and CAJON. Departures and freight are modeled, never live.
+// The independent static underlay remains usable without this file.
+@derive(Copy)
+struct AtlasTraffic {
+    north:AtlasDriveRange=AtlasDriveRange{},east:AtlasDriveRange=AtlasDriveRange{}
+    lens:AtlasDriveLens,lo:f64=TRIP_END,hi:f64=0.0,rail:bool=false,jean:bool=false
+}
+
+// Inverse of the native Vegas south edge and the wide LA east edge on
+// this exact I15B: 43824.72761 m and 361457.74558 m. Keep even the rig,
+// its shadow and lamps clear of the native sheets. Do not paint stages
+// 0/1, the Ontario connector, the downtown exit or either street grid.
+const ATLAS_FLOW_START:f64=44000.0
+const ATLAS_FLOW_END:f64=361280.0
+
+// Find all visible chainages, including long chords with both vertices
+// outside. Bounds affect enumeration only, never clocks, opacity or keys.
+priv fn atlas_traffic_chord(mut plan:AtlasTraffic,a:I15Pin,b:I15Pin) {
+    if a.stage!=2 && a.stage!=4 {return}
+    let l=plan.lens
+    let dx=l.v.east-a.east
+    let dy=l.v.north-a.north
+    let d=dx*a.dn-dy*a.de
+    if std.f64.abs(d)>l.radius {return}
+    let u=dx*a.de+dy*a.dn
+    let half=std.f64.sqrt(std.f64.max(0.0,l.radius*l.radius-d*d))+0.05
+    let lo=std.f64.max(a.metre,a.metre+u-half)
+    let hi=std.f64.min(b.metre,a.metre+u+half)
+    if lo>=hi {return}
+    let pad=40.0*l.v.zoom+4.0+(if l.warp {40.0} else {0.0})
+    if atlas_drive_clip(la_xy(l.v,a.east,a.north,0.0),la_xy(l.v,b.east,b.north,0.0),pad) {return}
+    plan.lo=std.f64.min(plan.lo,lo)
+    plan.hi=std.f64.max(plan.hi,hi)
+}
+
+// Admit a broad plan only for a supported pair in the Jean window.
+// Its empty ranges and rail flag leave the independent fleets asleep.
+fn atlas_traffic_start(l:AtlasDriveLens,paired:bool)->Option<AtlasTraffic> {
+    let join=paired && jean_power(l.v.zoom)>0 && jean_window(l)
+    if !join && jean_only(l.v.zoom) {return .None}
+    .Some(AtlasTraffic{lens:l,jean:join})
+}
+
+// Compute once on a pose or immutable pack change, after atlas_drive_valid.
+// No stored cursor. A panned view gets the same departures as a direct seek.
+fn atlas_traffic_plan(route:[u8],opposite:[u8],q:EarthView)->Option<AtlasTraffic> {
+    let .Some(l)=atlas_drive_lens(q) else {return .None}
+    // The drive loader already validated the optional opposite axis.
+    // Recheck its exact edition only at the Jean handoff, on a new pose.
+    let paired=opposite.len()==OPP_BYTES && (!jean_window(l) || opposite_valid(opposite))
+    let .Some(p)=atlas_traffic_start(l,paired) else {return .None}
+    if !i15_route_valid(route) {return .None}
+    if jean_only(l.v.zoom) {return .Some(p)}
+    let i=I15_HEADER[10].to_u64()
+    let last=I15_HEADER[13].to_u64()
+    while i<last {
+        let j=std.num.min(i+32,last)
+        let start=i15_distance(route,i)
+        let stop=i15_distance(route,j)
+        if start>=ATLAS_FLOW_END {break}
+        if stop>ATLAS_FLOW_START {
+            let a=i15_chord(route,i,start)
+            let r=l.radius+stop-start+1.0
+            if std.f64.abs(a.east-l.v.east)<r && std.f64.abs(a.north-l.v.north)<r {
+                for k in i+1..=j {
+                    let b=i15_chord(route,k,i15_distance(route,k))
+                    atlas_traffic_chord(mut p,a,b)
+                    a=b
+                }
+            }
+        }
+        i=j
+    }
+    p.lo=std.f64.max(p.lo,ATLAS_FLOW_START)
+    p.hi=std.f64.min(p.hi,ATLAS_FLOW_END)
+    let box=atlas_traffic_rail_box(l.v)
+    p.rail=box.x<box.right && box.y<box.bottom
+    if paired {
+        p.north=opposite_window(opposite,l,2)
+        p.east=opposite_window(opposite,l,4)
+    }
+    if !p.rail && !atlas_road_visible(p) {return .None}
+    .Some(p)
+}
+
+@derive(Copy)
+struct AtlasTrafficPass {
+    pass:TripPass=TripPass{},eye:LaView=LaView{}
+    back:u32=0,next:u64=0
+    // A nonempty range is one already filtered Jean vehicle, sorted
+    // in the same depth pass as the corridor instead of painted last.
+    tap_start:u32=0,tap_end:u32=0
+}
+
+// Keep the upstream four-ray car, headlight pools and articulated
+// hitch in one coordinate basis. In the Jean transition translate
+// each local view to the measured screen point of the axle midpoint.
+priv fn atlas_traffic_place(mut item:AtlasTrafficPass,pin:I15Pin,l:AtlasDriveLens,mesh:[MapPin])->bool {
+    let v=l.v
+    // Keep ground, lights, depth and both bodies on the same guide.
+    if item.back==2 && item.pass.truck && item.pass.side==1.83 {
+        let fit=barstow_fit(item.back,item.pass.at)
+        if fit>0.0 {
+            // First elbow uses the lane's free half-width (1.83-1.25).
+            // Ease to half the rendered 0.70 m edge inset at the second.
+            let turn=roof_curve((item.pass.at-2.3-116235.275)/(116250.060-116235.275))
+            item.pass.side+=fit*ridge_lerp(0.58,0.35,turn)
+        }
+    }
+    let g=MapPin{x:pin.east+pin.dn*item.pass.side,y:pin.north-pin.de*item.pass.side}
+    let screen=atlas_drive_pin(l,mesh,g.x,g.y)
+    if !grand_in(screen,31.0*v.zoom+3.0) {return false}
+    if l.warp {
+        let u=la_ground(v,screen.x,screen.y)
+        v.east+=g.x-u.x
+        v.north+=g.y-u.y
+    }
+    item.eye=v
+    item.pass.ground=g
+    item.pass.de=pin.de
+    item.pass.dn=pin.dn
+    item.pass.depth=screen.y
+    true
+}
+
+// Upstream trip_cajon has a 1.5x driver guard. Keep its surveyed
+// components, clocks, edge tapers, ordering and true scale below 1x.
+// The 52 knots project to [-636.10,517.94] x [-20.57,114.01] relative
+// to the first bridge. Include the wash, grove, rolling stock and casts.
+priv fn atlas_traffic_rail_box(v:LaView)->AtlasDriveBox {
+    let p=la_xy(v,457233.33,3795942.64,0.0)
+    AtlasDriveBox{x:std.num.max(0,std.f64.floor(p.x-680.0*v.zoom-5.0).to_i32()),
+        y:std.num.max(0,std.f64.floor(p.y-96.0*v.zoom-5.0).to_i32()),
+        right:std.num.min(1280,std.f64.ceil(p.x+570.0*v.zoom+5.0).to_i32()),
+        bottom:std.num.min(832,std.f64.ceil(p.y+166.0*v.zoom+5.0).to_i32())}
+}
+
+priv fn atlas_traffic_cajon(mut g:[u32],base:[u32],v:LaView,l:BasinLight,now:i64) {
+    let power=atlas_drive_gain(v.zoom,0.34,0.60)
+    if power==0 {return}
+    if grand_in(la_xy(v,457277.85,3795928.65,0.0),64.0*v.zoom+4.0) {
+        cajon_wash(mut g,v,l)
+    }
+    let lo=1800.0f64
+    let hi= -1800.0f64
+    for i in 1u64..CAJON_PATH.len() {
+        let a=CAJON_PATH[i-1]
+        let b=CAJON_PATH[i]
+        let p=la_xy(v,0.5*(a.1+b.1),0.5*(a.2+b.2),0.0)
+        if !grand_in(p,(17.0+0.20*(b.0-a.0))*v.zoom+4.0) {continue}
+        lo=std.f64.min(lo,a.0)
+        hi=b.0
+        cajon_track(mut g,v,l,a.0,b.0)
+    }
+    if lo<=hi && now>=TRIP_FIRST && now<=TRIP_LAST {
+        cajon_freight(mut g,v,l,now,lo,hi)
+    }
+    if power>=256 {return}
+    let box=atlas_traffic_rail_box(v)
+    for y in box.y..box.bottom {
+        let row=(1280*y).to_u64()
+        for x in box.x..box.right {
+            let i=row+x.to_u64()
+            if g[i]!=base[i] {g[i]=twilight(g[i],base[i],power)}
+        }
+    }
+}
+
+// The clean underlay already contains the upper deck. Restore exactly
+// its protected footprint including the antialiased fringe. Both the
+// tire and light passes are below it. Repainting a blended deck would
+// let the lower vehicle show through or darken the rim on an empty road.
+priv fn atlas_traffic_cover(mut g:[u32],base:[u32],a:MapPin,b:MapPin,half:f64,across:f64) {
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    let len=std.f64.sqrt(dx*dx+dy*dy)
+    if len<0.000001 {return}
+    let c=dx/len
+    let s=dy/len
+    let edge=std.f64.max(0.29,half*across)+std.f64.max(0.22,0.78*across)+0.500001
+    if atlas_drive_clip(a,b,edge) {return}
+    let left=std.num.max(0,std.f64.floor(std.f64.min(a.x,b.x)-edge).to_i32())
+    let right=std.num.min(1280,std.f64.ceil(std.f64.max(a.x,b.x)+edge).to_i32()+1)
+    let top=std.num.max(0,std.f64.floor(std.f64.min(a.y,b.y)-edge).to_i32())
+    let bottom=std.num.min(832,std.f64.ceil(std.f64.max(a.y,b.y)+edge).to_i32()+1)
+    for y in top..bottom {
+        let dv=y.to_f64()-a.y
+        for x in left..right {
+            let du=x.to_f64()-a.x
+            let at=c*du+s*dv
+            if at< -0.500001 || at>len+0.500001 {continue}
+            let side=c*dv-s*du
+            let tail=std.f64.max(0.0,std.f64.max( -at,at-len))
+            if side*side+tail*tail<=edge*edge {
+                let k=(1280*y+x).to_u64()
+                g[k]=base[k]
+            }
+        }
+    }
+}
+
+priv fn atlas_traffic_decks(mut g:[u32],base:[u32],route:[u8],mesh:[MapPin],plan:AtlasTraffic) {
+    let l=plan.lens
+    let parts=[AtlasDeckPiece{};4]
+    let skip=[false;66]
+    if l.bridges {
+        atlas_bridge_skip(mut skip)
+        atlas_bridge_cover(mut g,base,l,mesh)
+    }
+    for i in 0u64..TRIP_SPANS.len() {
+        if skip[i] {continue}
+        let deck=TRIP_SPANS[i]
+        // Opposite-only frames need not have a southbound departure window.
+        let outside=deck.metre<plan.lo-250.0 || deck.metre>plan.hi+250.0
+        let tip=if l.extensions {atlas_deck_tip(deck)} else {MapPin{}}
+        if outside && tip.x==0.0 && tip.y==0.0 {continue}
+        let p=i15_sample(route,deck.metre)
+        if outside && (std.f64.abs(p.east-l.v.east)>l.radius ||
+                std.f64.abs(p.north-l.v.north)>l.radius) {continue}
+        let n=atlas_deck_parts(mut parts,deck,p,tip,l.v,.Some(l),mesh,MapPin{})
+        for part in parts[..n] {
+            let dx=part.b.x-part.a.x
+            let dy=part.b.y-part.a.y
+            let scale=std.f64.sqrt((dx*dx+dy*dy)/(part.metres*part.metres))
+            if !(scale>0.000001) {continue}
+            let across=(0.277079*0.195327+0.267761*0.186376)*l.v.zoom*l.v.zoom/scale
+            atlas_traffic_cover(mut g,base,part.a,part.b,0.5*deck.width,across)
+        }
+    }
+}
+
+// A 0.5x passenger can fit between all four upstream rays. Integrate
+// four translated evaluations of those same rays on a small local patch.
+// +/-1/8 plus +/-1/4 gives the exact 4x4 pattern. Trucks use polygon
+// faces, so their offsets are +/-1/4 for 2x2 coverage. No magnification.
+// All shadows and beams already belong to the clean patch underneath.
+// The projected pair of rear lamps can be narrower than one working
+// sample. Integrate its footprint after the roof and before nearer cars,
+// overpasses and buildings. The ground pool is a separate, dimmer source.
+priv fn atlas_rear(mut g:[u32],c:TripCar,length:f64,opacity:i32,night:i32,stopping:bool) {
+    if opacity<=0 || (night==0 && !stopping) {return}
+    let size=std.f64.sqrt(c.along.x*c.along.x+c.along.y*c.along.y)
+    if size<=0.0 {return}
+    let face=std.f64.round(10.0*c.along.y/size).to_i32()
+    let day=256-night
+    let brake=if stopping {256i32} else {0}
+    let rear=car_lamps(face,day,0).1*night/256+stop_gain(face,day,brake)
+    let power=rear*opacity/256
+    if power<=2 {return}
+    let p=trip_point(c, -length,0.0,0.70)
+    if !grand_in(p,2.0) {return}
+    let hue=rear_glass(brake,day)
+    let x0=std.f64.floor(p.x).to_i32()
+    let y0=std.f64.floor(p.y).to_i32()
+    // At very wide scales the source occupies a fraction of a cell.
+    // Keep the filter subpixel-continuous and diminish its total energy.
+    let gain=power.to_f64()*std.f64.min(1.0,1.32*c.zoom)
+    for y in std.num.max(0,y0-1)..std.num.min(832,y0+3) {
+        let dy=y.to_f64()-p.y
+        for x in std.num.max(0,x0-1)..std.num.min(1280,x0+3) {
+            let dx=x.to_f64()-p.x
+            let v=1.0-0.40*(dy*dy+dx*dx)
+            if v<=0.0 {continue}
+            let idx=(1280*y+x).to_u64()
+            g[idx]=plus_light(g[idx],hue,(v*v*gain+0.5).to_i32())
+        }
+    }
+}
+
+priv fn atlas_traffic_body(mut g:[u32],route:[u8],item:AtlasTrafficPass,l:BasinLight) {
+    let v=item.eye
+    let pass=item.pass
+    let power=if pass.truck {256u32} else {256u32-atlas_drive_gain(v.zoom,0.60,0.78)}
+    if power==0 {
+        trip_neighbor(mut g,v,pass,l)
+        atlas_rear(mut g,trip_pose_at(v,pass.ground,pass.de,pass.dn,v.zoom),2.25,pass.alpha,grand_night(l),pass.brake)
+        return
+    }
+    let p=la_xy(v,pass.ground.x,pass.ground.y,0.0)
+    let mid=MapPin{x:std.f64.floor(p.x),y:std.f64.floor(p.y)}
+    let radius=if pass.truck {7.0f64} else {3.0}
+    let old=[0u32;225]
+    let box=atlas_drive_save(mut old,g,mid,mid,radius,0)
+    if box.right<=box.x || box.bottom<=box.y {return}
+    let redblue=[0u32;225]
+    let green=[0u32;225]
+    // Geometry is in metres. Only the pixel sample changes across rays.
+    let rig=if pass.truck {fleet_rig(route,pass,item.back)} else {FleetRig{}}
+    let offset=if pass.truck {0.25f64} else {0.125}
+    for x in [ -offset,offset] {
+        for y in [ -offset,offset] {
+            let step=gate_metres(MapPin{x:x,y:y},MapPin{})
+            let eye=v
+            eye.east+=step.x/v.zoom
+            eye.north+=step.y/v.zoom
+            if pass.truck {fleet_paint_rig(mut g,eye,pass,l,rig)}
+            else {trip_neighbor(mut g,eye,pass,l)}
+            let i=0u64
+            for row in box.y..box.bottom {
+                for col in box.x..box.right {
+                    let k=(1280*row+col).to_u64()
+                    redblue[i]+=g[k]&0xff00ff
+                    green[i]+=g[k]&0xff00
+                    g[k]=old[i]
+                    i+=1
+                }
+            }
+        }
+    }
+    if power<256 {trip_neighbor(mut g,v,pass,l)}
+    let i=0u64
+    for row in box.y..box.bottom {
+        for col in box.x..box.right {
+            let k=(1280*row+col).to_u64()
+            let rgb=(((redblue[i]+0x020002)>>2)&0xff00ff)|(((green[i]+0x200)>>2)&0xff00)
+            g[k]=if power==256 {rgb} else {twilight(rgb,g[k],power)}
+            i+=1
+        }
+    }
+    if pass.truck {
+        atlas_rear(mut g,trip_rig_pose(v,rig.rear,rig.hitch),7.7,pass.alpha,grand_night(l),pass.brake)
+    } else {
+        atlas_rear(mut g,trip_pose_at(v,pass.ground,pass.de,pass.dn,v.zoom),2.25,pass.alpha,grand_night(l),pass.brake)
+    }
+}
+
+// A slot is only a redraw hint. Use the actual motion_time for painting
+// and the actual UTC ms for the sky, even after a pause or reverse seek.
+fn atlas_traffic_tick(plan:Option<AtlasTraffic>,phase:i64)->i64 {
+    let .Some(p)=plan else {return -1}
+    if !atlas_road_visible(p) {
+        if !p.rail || phase<TRIP_FIRST || phase>TRIP_LAST {return -1}
+        let train=cajon_clock(phase)
+        let tail=train.nose-3.0*CAJON_DIESEL-train.wells.to_f64()*CAJON_WELL
+        if train.nose< -1780.0 || tail>1473.0 {return -1}
+    }
+    phase/33
+}
+
+// g and base are distinct. The host can reuse its otherwise idle near-
+// scale basin buffer for g. Always start from the clean static field.
+// On false use base unchanged. No drive camera, timetable or frame cache.
+fn atlas_traffic_paint(mut g:[u32],base:[u32],route:[u8],opposite:[u8],mut pool:AtlasRoadPool,mesh:[MapPin],
+        plan:Option<AtlasTraffic>,ms:i64,phase:i64)->bool {
+    atlas_traffic_join(mut g,base,route,opposite,mut pool,mesh,plan,ms,phase,[],Conditions{},RegionAir{})
+}
+
+// The desktop supplies the already registered VFO1 even outside the
+// native sheet. Keep the original path for standalone and missing packs.
+fn atlas_traffic_join(mut g:[u32],base:[u32],route:[u8],opposite:[u8],mut pool:AtlasRoadPool,
+        mesh:[MapPin],plan:Option<AtlasTraffic>,ms:i64,phase:i64,traffic:[u8],sky:Conditions,air:RegionAir)->bool {
+    let .Some(p)=plan else {return false}
+    if g.len()!=1280*832 || base.len()!=g.len() || !i15_route_valid(route) {return false}
+    let rows=[0u64;896]
+    pool.n=0
+    p.jean=p.jean && phase>=7200000 && opposite.len()==OPP_BYTES && jean_registered(traffic)
+    if p.jean {jean_taps(mut pool,mut rows,traffic,route,opposite,mesh,p.lens,ms,phase,sky)}
+    let first=pool.n
+    if !jean_only(p.lens.v.zoom) {
+        atlas_road_pack(mut pool,mut rows,route,opposite,mesh,p,phase)
+    }
+    let count=pool.n
+    if count==0 && !p.rail {return false}
+    copy_pixels(mut g,0,base,0,base.len())
+    let (light,_)=trip_sky_light(ms,p.lens.v,air.sky)
+    if p.rail {atlas_traffic_cajon(mut g,base,p.lens.v,light,phase)}
+    for i in first..count {
+        let item=pool.items[i]
+        trip_traffic_ground(mut g,item.eye,item.pass,light,ms,air)
+    }
+    for row in 0u64..rows.len() {
+        let link=rows[row]
+        while link>0 {
+            let item=pool.items[link-1]
+            if item.tap_end>0 {
+                for k in item.tap_start.to_u64()..item.tap_end.to_u64() {
+                    let tap=pool.jean[k]
+                    let i=tap.at.to_u64()
+                    g[i]=wide_over(g[i],tap.keep,tap.add)
+                }
+            } else if item.back>0 {atlas_traffic_body(mut g,opposite,item,light)}
+            else {atlas_traffic_body(mut g,route,item,light)}
+            link=item.next
+        }
+    }
+    if count!=0 {atlas_traffic_decks(mut g,base,route,mesh,p)}
+    true
+}
+
+
+// No external assets or launch modes are needed by these tests.
+test "Atlas traffic excludes incomplete inputs, city ends, station and absent passing lanes" {
+    let q=planet_degrees(584261.93,3902638.05,PLANET_NEAR)
+    assert atlas_traffic_plan([],[],q) is .None
+    let fixture=Vec.filled(I15_BYTES,0u8)
+    for i in 0u64..I15_HEADER.len() {std.bytes.store_u32_le_slice(mut fixture,4*i,I15_HEADER[i])}
+    assert i15_count(fixture)==3680
+    assert atlas_traffic_plan(fixture,[],q) is .None
+    assert atlas_traffic_tick(.None,1781640083500)== -1
+    for d in [43824.73f64,44000.0,73344.0,359491.17] {
+        assert fleet_fade(2,d,false,ATLAS_FLOW_START,359491.17)==0.0
+    }
+    assert fleet_fade(4,361457.75,false,360178.46,ATLAS_FLOW_END)==0.0
+    assert fleet_fade(2,72500.0,true,ATLAS_FLOW_START,359491.17)==0.0
+    assert fleet_fade(3,72500.0,true,133.494,315069.035)==1.0
+    assert fleet_placement(AtlasTicket{lane: -1},187000.0).y==0.0
+    assert fleet_placement(AtlasTicket{lane:1},187000.0).y==1.0
+    assert atlas_drive_gain(0.34,0.34,0.60)==0
+}
+
+test "Atlas traffic protects the whole private upper road band including transposed edges" {
+    let clean=Vec.filled(1280*832,0u32)
+    let work=Vec.filled(1280*832,0u32)
+    let ink=LaStroke{kind:7,flags:37,lanes:3,half:6.5,phase:0.0,first:true,last:true,
+        body:0xbcbcbc,curb:0xeeeeee,paint:0xfefefe,median:0xdeb753}
+    let a=MapPin{x:640.33,y:416.58}
+    for b in [MapPin{x:647.91,y:388.59},MapPin{x:602.12,y:411.64},MapPin{x:661.84,y:438.02}] {
+        la_band(mut work,a,b,ink,0.36,0.32)
+        assert work[416*1280+640]!=0 || work[417*1280+640]!=0 || work[417*1280+641]!=0
+        work[390*1280+605]=0x987654
+        atlas_traffic_cover(mut work,clean,a,b,6.5,0.32)
+        assert work[390*1280+605]==0x987654
+        work[390*1280+605]=0
+        for y in 380u64..445 {
+            for x in 595u64..670 {assert work[y*1280+x]==0}
+        }
+    }
+}
+
+test "I-15 rear lamps survive subpixel motion, turn with the car and respect daylight and frame edges" {
+    let g=Vec.filled(1280*832,0u32)
+    let v=LaView{zoom:1.0}
+    let c=trip_pose_at(v,MapPin{},0.7071,0.7071,1.0)
+    let k=416u64*1280+640
+    atlas_rear(mut g[..],c,0.0,256,0,false)
+    assert g[k]==0
+    atlas_rear(mut g[..],c,0.0,0,256,false)
+    assert g[k]==0
+    atlas_rear(mut g[..],c,0.0,256,256,false)
+    let running=g[k]
+    assert (running>>16)>85 && ((running>>8)&255)<40
+    g[k]=0
+    atlas_rear(mut g[..],c,0.0,256,256,true)
+    assert (g[k]>>16)>(running>>16)
+    g[k]=0
+    c.along.y= -c.along.y
+    atlas_rear(mut g[..],c,0.0,256,256,false)
+    assert (g[k]>>16)<10
+    c.along.y= -c.along.y
+    c.p=MapPin{x:0.5,y:0.70*c.lift}
+    atlas_rear(mut g[..],c,0.0,256,256,false)
+    assert g[0]==g[1] && (g[0]>>16)>50 && g[1279]==0
+    c.p=MapPin{x:1279.6,y:831.7}
+    atlas_rear(mut g[..],c,0.0,256,256,false)
+    assert g[1280*832-1]!=0 && g[831*1280]==0
+}

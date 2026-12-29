@@ -1,0 +1,121 @@
+namespace projector
+
+struct CrossCache {
+    batch:i64= -1,forced:i32= -2
+    roads:[CrossRoad;6]=[CrossRoad{};6],index:[u64;7]=[0u64;7]
+    trips:Vec<BoulevardTrip>=Vec.with_capacity<BoulevardTrip>(0)
+    holds:Vec<BoulevardHold>=Vec.with_capacity<BoulevardHold>(0)
+}
+
+// Follow the previous car on this physical rank. Carry its complete
+// piecewise travel boundary back by a parked pitch. Reserve the whole
+// box before releasing from the preceding light. At a zipper, admission
+// to the next rank is itself a constraint on the incoming lane. Save
+// that hold in the incoming history as well, so a tail can reach the
+// earlier signal but cannot stop in its intersection.
+fn cross_follow(mut holds:Vec<BoulevardHold>,road:CrossRoad,mut fronts:[BoulevardTrip],
+        ticket:BoulevardTrip)->BoulevardTrip {
+    let car=ticket
+    car.first=holds.len()
+    let draw=auto_seed(car.start,car.id)
+    let pitch=if car.lane<8 {515i32} else {658+draw%40}
+    let origin=car.start
+    let prior=4u64
+    for stage in 0u64..road.parts {
+        let start=road.edge[stage]
+        let end=road.edge[stage+1]
+        let rank=cross_rank(car.lane,stage,car.rank)
+        let slot=stage*2+(rank-1).to_u64()
+        let lead=fronts[slot]
+        // Discharge and parked gaps are modeled, not survey speeds.
+        let gap=1540i64+(draw/40%111).to_i64()
+        let i=lead.first
+        if stage==0 && lead.start!=0 {
+            origin=std.num.max(origin,lead.start+gap)
+            car.start=origin
+        }
+        let entered=origin
+        if stage>0 && lead.start!=0 {
+            origin=std.num.max(origin,lead.start+gap)
+            while i<lead.last && holds[i].at-pitch<=start {
+                origin=std.num.max(origin,holds[i].origin+gap)
+                i+=1
+            }
+            if origin>entered {
+                boulevard_hold(mut holds,car.first,start,origin)
+                if prior<4 {fronts[prior].last=holds.len()}
+            }
+        }
+        let first=holds.len()
+        let entry=origin
+        for s in 0u64..=road.lights {
+            let light=s<road.lights
+            let gate=if light {road.gates[s]} else {BoulevardGate{at:end}}
+            if light && (gate.at<start || gate.at>=end) {continue}
+            while i<lead.last && holds[i].at-pitch<=gate.at+6200 {
+                let front=holds[i]
+                i+=1
+                if front.origin+gap<=origin {continue}
+                origin=front.origin+gap
+                boulevard_hold(mut holds,car.first,std.num.min(front.at-pitch,gate.at),origin)
+            }
+            if light {
+                let ready=origin+gate.at.to_i64()
+                let release=cross_green(ready,gate.signal,car.id)
+                if release>ready {
+                    origin=release-gate.at.to_i64()
+                    boulevard_hold(mut holds,car.first,gate.at,origin)
+                }
+            }
+        }
+        fronts[slot]=BoulevardTrip{start:entry,first:first,last:holds.len()}
+        prior=slot
+    }
+    car.finish=origin
+    car.last=holds.len()
+    car
+}
+
+fn cross_reserve(mut cache:CrossCache,lane:i32,path:[i32]) {
+    let k=(lane-6).to_u64()
+    if cache.roads[k].duration==0 {cache.roads[k]=cross_road(path,lane)}
+    let road=cache.roads[k]
+    let hours=[DispatchHour{};41]
+    let faces=[BoulevardTrip{};4]
+    let a=first_light(path,lane)
+    let b=first_light(path,lane^1)
+    let first=cache.batch*CROSS_GROUP
+    // Rebuild from an absolute window, independent of frame count and
+    // clip. Store only bookings touching the current 225 s interval.
+    let warm=if lane<8 {1i64} else if lane>=10 {3} else {9}
+    for group in std.num.max(0i64,cache.batch-warm)..=cache.batch {
+        let t=group*CROSS_GROUP
+        let linked=cross_linked(t,lane,cache.forced,a,b,mut hours)
+        let count=std.num.max(0,cross_quota(t,lane,cache.forced,mut hours)-linked)
+        let seed=auto_seed(group,lane+801)
+        for j in 0i32..count {
+            let id=10000000+(group%4096).to_i32()*2048+(lane-6)*256+j
+            let jitter=auto_seed(group,id)%631+180
+            let start=t+((1000*j+jitter)*225/count).to_i64()
+            let car=cross_follow(mut cache.holds,road,mut faces,
+                BoulevardTrip{start:start,lane:lane,rank:seed+j,id:id})
+            if car.finish+road.duration.to_i64()>=first {cache.trips.push(car)}
+        }
+    }
+    cache.index[k+1]=cache.trips.len()
+}
+fn cross_book(mut cache:CrossCache,phase:i64,forced:i32) {
+    let batch=phase/CROSS_GROUP
+    if cache.batch==batch && cache.forced==forced {return}
+    cache.batch=batch
+    cache.forced=forced
+    cache.trips.truncate(0)
+    cache.holds.truncate(0)
+    let a=north_path()
+    let b=flamingo_path()
+    let c=east_path()
+    for lane in 6i32..12 {
+        let path=if lane<8 {a[..]} else if lane<10 {b[..]} else {c[..]}
+        cross_reserve(mut cache,lane,path)
+    }
+}

@@ -1,0 +1,89 @@
+namespace projector
+
+// Cache ticket decisions for four seconds. All clocks, brakes and
+// predecessor constraints are still sampled at the requested millisecond.
+// Stagger the intervals by road so ordinary refreshes do not all coincide.
+const CITY_TICKET_SPAN:i64=4000
+@derive(Copy)
+struct CityRide {
+    trip:RimPass,n:i64,shift:i64=0,mode:i32=0,hint:u32=0,point:u64=0
+}
+struct CityAgenda {
+    start:i64= -10000,gates:[RimGate;48]=[RimGate{};48]
+    rides:Vec<CityRide>=Vec.with_capacity<CityRide>(0)
+}
+struct CityBook {lines:Vec<CityAgenda>=Vec.with_capacity<CityAgenda>(0)}
+
+fn city_ticket_free(r:RimRoute,trip:RimPass,n:i64,ms:i64)->i64 {
+    let age=ms-trip.stamp
+    age+r.anchor+rim_advance(age,trip.ticket,n)
+}
+
+// Each rim_wait is nondecreasing and never advances faster than
+// its input. Its accumulated delay cannot decrease. Reuse a constant
+// delay only if the free and actual increments agree at both ends.
+// A vehicle held at the same stop throughout has a constant brake.
+// All approaches, releases and uncertain intervals use the full solver.
+fn city_ride(data:[u8],r:RimRoute,trip:RimPass,n:i64,start:i64,gates:[RimGate],raw:RimMove)->CityRide {
+    let pass=CityRide{trip:trip,n:n}
+    if raw.brake!=0 && raw.brake!=256 {return pass}
+    let first=city_ticket_free(r,trip,n,start)
+    let end=start+CITY_TICKET_SPAN
+    let last=rim_travel(data,r,trip,n,end,gates)
+    if raw.brake!=last.brake {return pass}
+    if raw.brake==256 && raw.clock==last.clock {
+        pass.mode=2
+        pass.shift=raw.clock
+    } else if raw.brake==0 && first-raw.clock==city_ticket_free(r,trip,n,end)-last.clock {
+        pass.mode=1
+        pass.shift=first-raw.clock
+    }
+    pass
+}
+
+fn city_traffic_move(data:[u8],r:RimRoute,ride:CityRide,ms:i64,gates:[RimGate])->RimMove {
+    if ride.mode==1 {return RimMove{clock:city_ticket_free(r,ride.trip,ride.n,ms)-ride.shift}}
+    if ride.mode==2 {return RimMove{clock:ride.shift,brake:256}}
+    rim_travel(data,r,ride.trip,ride.n,ms,gates)
+}
+
+fn city_tickets(mut line:CityAgenda,data:[u8],r:RimRoute,ms:i64) {
+    line.start=ms-(ms+r.key)%CITY_TICKET_SPAN
+    line.rides.truncate(0)
+    rim_gates(data,r,mut line.gates)
+    // At most 54 s lost per control. Beyond the end each predecessor
+    // can shift a follower by 189 ms. At <=950 tickets/h this costs
+    // under 5% of the lookback, plus two partial groups and advance.
+    let span=r.length+54000*r.stops.to_i64()
+    let first=line.start+r.anchor-span-span*6/100-5000
+    let last=line.start+CITY_TICKET_SPAN+r.anchor+600
+    for hour in first/3600000..=last/3600000 {
+        let h=rim_hour(hour)
+        let epoch=hour*3600000
+        let n=rim_count(data,r,h,0)
+        if n==0 {continue}
+        let lo=std.num.max(0i64,(first-epoch)*n/3600000/4*4)
+        let hi=std.num.min(n,((last-epoch)*n/3600000/4+1)*4)
+        for j in lo..hi {
+            let trip=rim_pass(h,r,0,n,j)
+            if trip.stamp<first || trip.stamp>last {continue}
+            let raw=rim_travel(data,r,trip,n,line.start,line.gates)
+            // Drop a prefix only when even the last possible follower
+            // cannot inherit an on-road constraint from these tickets.
+            let remaining=(last-trip.stamp)*950/3600000+12
+            if line.rides.len()==0 && raw.clock>=r.length+189*remaining {continue}
+            let ride=city_ride(data,r,trip,n,line.start,line.gates,raw)
+            line.rides.push(ride)
+        }
+    }
+}
+
+// Reuse only a proven bracket, including on a rewind. During an
+// ordinary frame most cars remain on the same or following chord.
+fn city_bracket(data:[u8],r:RimRoute,at:u64,age:i64)->u64 {
+    if at!=0 && std.bytes.load_u32_le(data,at+8).to_i64()<=age {
+        if age<std.bytes.load_u32_le(data,at+24).to_i64() {return at}
+        if at+32<r.signals && age<std.bytes.load_u32_le(data,at+40).to_i64() {return at+16}
+    }
+    rim_seek(data,r,age)
+}

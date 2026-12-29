@@ -28,6 +28,11 @@ to inspect the radar between Jean and Baker. Near LA, compare the
 [Read the nearby station temperature](SHADOWMTNS.md) during the snowy Halloran hold
 or above the dry lakebed at Ivanpah. The air station can be miles from the car.
 
+On the [connected desktop](DESKTOP.md), verify both carriageways
+across the [Jean survey boundary](JEAN.md#release-checks). The
+[road verification record](../ROADCHECKS.md) separates traffic
+reservations from crossings and visible vehicles.
+
 ## Controls
 
 | To | Use |
@@ -144,6 +149,11 @@ incomplete. A vehicle's display size is exaggerated at the wider views
 to keep it legible on the character grid.
 
 ## Reproduce a frame
+
+Use matching versions of the viewer and data. For an earlier four-layer
+comparison, keep the [original offline viewer](https://github.com/xberenguer/mini-world-blood/releases/download/drive-i15-20261229/I-15.html)
+and its [four-layer survey](https://github.com/xberenguer/mini-world-blood/releases/download/drive-i15-20261229/drive-survey.zip)
+together. The steps below use the eight-layer release linked at the top.
 
 Build the [native viewer](../../README.md#build). Extract the eight survey
 files to an empty directory and run the executable there. The first command

@@ -1,0 +1,172 @@
+namespace projector
+
+// At ordinary scale the city streams paint into a single camera. With
+// the wider lens, several disjoint precincts can be visible together.
+// Give their queue histories independent storage, and emit only moving
+// samples into the shared pre-ASCII field. The admission logic stays in
+// the native lane routines, including closures and turn reservations.
+struct UrbanPass {
+    left:i32=0,top:i32=0,n:i32=0
+    lens:MotorLens=MotorLens{n:128,level:0,day:0,area:1.0,clip:WideClip{}}
+    taps:Vec<WideTap>=Vec.with_capacity<WideTap>(0)
+    heads:Vec<TravelSignal>=Vec.with_capacity<TravelSignal>(0)
+    join:MotionJoin=MotionJoin{}
+}
+
+struct UrbanTraffic {
+    arterial:CityBook=CityBook{}
+    ink:UrbanPass=UrbanPass{}
+    south:Vec<SouthBook>=Vec.with_capacity<SouthBook>(0)
+    north:Vec<SouthBook>=Vec.with_capacity<SouthBook>(0)
+    west:Vec<SouthBook>=Vec.with_capacity<SouthBook>(0)
+    durango:Vec<SouthBook>=Vec.with_capacity<SouthBook>(0)
+    stadium:Vec<SouthBook>=Vec.with_capacity<SouthBook>(0)
+    rows:Vec<Reservation>=Vec.with_capacity<Reservation>(0)
+}
+
+fn urban_inside(f:UrbanPass,x:i32,y:i32,right:i32,bottom:i32)->bool {
+    let a=(x-VALLEY_TILE_LEFT)*128-f.left
+    let b=(right+1-VALLEY_TILE_LEFT)*128-f.left
+    let c=(y-VALLEY_TILE_TOP)*128-f.top
+    let d=(bottom+1-VALLEY_TILE_TOP)*128-f.top
+    if a>=1280*f.n || b<=0 || c>=832*f.n || d<=0 {return false}
+    let clip=f.lens.clip
+    // Only the live central plate owns the pixels inside this cut.
+    a<clip.a*f.n || b>clip.b*f.n || c<clip.c*f.n || d>clip.d*f.n
+}
+
+fn urban_road(f:UrbanPass,r:SouthRoad,pan:Pan)->bool {
+    if f.n==0 {return south_in_frame(r,pan)}
+    r.lanes>0 && urban_inside(f,r.left,r.top,r.right,r.bottom)
+}
+
+fn urban_mark(mut f:UrbanPass,p:RoadPoint,car:SouthCar,fade:i32,cover:[u8],bands:[SouthBand])->bool {
+    if p.under || fade<=0 {return false}
+    let u=wide_axis(p.x,VALLEY_TILE_LEFT,f.left,f.n)
+    let w=wide_axis(p.y,VALLEY_TILE_TOP,f.top,f.n)
+    if u< -1024 || w< -1024 || u>1284*256 || w>836*256 {return false}
+    let x=std.f64.round(2.0*p.x).to_i32()
+    let y=std.f64.round(2.0*p.y).to_i32()
+    if cover.len()!=0 && !road_ground_open(cover,x,y) {return false}
+    let vis=if bands.len()==0 {fade} else {fade*south_exposure(bands,x,y)/256}
+    if vis<=0 {return false}
+    let before=f.taps.len()
+    motor_mark(mut f.taps,f.lens,u,w,p,car,vis)
+    before!=f.taps.len()
+}
+
+priv fn urban_west(mut a:UrbanTraffic,map:South,motion:i64,t:VegasTime) {
+    let .Some(raw)=map.west else {return}
+    let .Some(tiles)=map.solar.west else {return}
+    if !west_header(raw,map.survey_time) {return}
+    let wash=urban_inside(a.ink,-2119,-865,-1266,-281) && washington_registered(raw)
+    let rancho=urban_inside(a.ink,-2799,-1019,-2211,-926) && west_traffic_stamp(raw,true)==0x6728f09a4ab2082b
+    let off=[0u32]
+    let bits=[0u64]
+    if wash || rancho {
+        if a.west.len()==0 {a.west=Vec.filled(10,SouthBook{})}
+        let _=west_project(mut off[..0],mut bits[..0],tiles,Pan{},motion,t,mut a.west,
+            if wash {0} else {2},if rancho {4} else {2},RoadShade{},map.survey_time==1798320081,mut a.ink)
+    }
+    if urban_inside(a.ink,-1464,2558,-903,2973) && durango_registered(raw) {
+        if a.durango.len()==0 {a.durango=Vec.filled(6,SouthBook{})}
+        let _=west_project(mut off[..0],mut bits[..0],tiles,Pan{},motion,t,mut a.durango,4,6,
+            RoadShade{},false,mut a.ink)
+    }
+}
+
+priv fn urban_stadium(mut a:UrbanTraffic,map:South,motion:i64,t:VegasTime) {
+    let .Some(valley)=map.valley else {return}
+    let .Some(tiles)=map.solar.data else {return}
+    let raw=valley.bytes[..]
+    if raw.len()<32 || !hacienda_traffic_sun(tiles,std.bytes.load_u64_le(raw,24),map.solar.bands) {return}
+    let h=urban_inside(a.ink,-367,1784,261,2231) && hacienda_traffic_registered(raw,false)
+    let r=urban_inside(a.ink,-152,1941,475,2388) && hacienda_traffic_registered(raw,true)
+    if !h && !r {return}
+    if a.stadium.len()==0 {a.stadium=Vec.filled(north_car_slot(7)+1,SouthBook{})}
+    let off=[0u32]
+    let bits=[0u64]
+    let _=stadium_project(mut off[..0],mut bits[..0],tiles[..SOLAR_BASE],Pan{},motion,t,
+        hacienda_traffic_shadow(t,0),mut a.stadium,h,r,mut a.ink)
+}
+
+// The original short survey also owns its two through streams.
+priv fn urban_through(map:South)->bool {
+    if map.joined is .Some(r) {return i15_route_rows(r)!=0}
+    i15_route_rows(map.route)!=0
+}
+
+// Only the live home plate cuts a hole in the freeway pass. Keep the
+// regional gutters, including the part of Cliff west of Summerlin.
+priv fn urban_highways(left:i32,top:i32,n:i32,col:TravelCut,row:TravelCut,motion:i64,t:VegasTime,level:i32)->WideView {
+    let v=wide_view(left,top,n,motion,t,level,false)
+    v.motor.clip.a=col.a
+    v.motor.clip.b=col.b
+    v.motor.clip.c=row.a
+    v.motor.clip.d=row.b
+    v
+}
+
+fn urban_frame(mut dst:[u32],mut a:UrbanTraffic,map:South,left:i32,top:i32,n:i32,
+        col:TravelCut,row:TravelCut,selected:i64,motion:i64,t:VegasTime,level:i32) {
+    if dst.len()!=1280*832 {return}
+    urban_collect(mut a,map,left,top,n,col,row,selected,motion,t,level,MotionJoin{})
+    urban_paint(mut dst,a.ink.taps)
+}
+
+// Collect once. Signal aspects enter the native filter before the live
+// central plate. Vehicles still composite after it, at their old depth.
+fn urban_collect(mut a:UrbanTraffic,map:South,left:i32,top:i32,n:i32,col:TravelCut,row:TravelCut,
+        selected:i64,motion:i64,t:VegasTime,level:i32,join:MotionJoin) {
+    a.ink.taps.truncate(0)
+    a.ink.heads.truncate(0)
+    a.ink.join=join
+    if n<=128 || n>REGION_FIT || motion<=0 {return}
+    // Include Cliff's west end and the last lamps at the south edge.
+    let pad=4*n+128
+    if left+1280*n+pad<(-6513-VALLEY_TILE_LEFT)*128 || left>=(VALLEY_RIGHT-VALLEY_TILE_LEFT)*128 ||
+            top+832*n<=(NORTH_TOP-VALLEY_TILE_TOP)*128 || top-pad>=(VALLEY_BASE-VALLEY_TILE_TOP)*128 {return}
+    let v=urban_highways(left,top,n,col,row,motion,t,level)
+    let bounds=v.clip
+    let cut=WideClip{x0:std.num.max(0,bounds.a),x1:std.num.min(1280,bounds.b),
+        y0:std.num.max(0,bounds.c),y1:std.num.min(832,bounds.d),a:col.a,b:col.b,c:row.a,d:row.b}
+    a.ink.left=left
+    a.ink.top=top
+    a.ink.n=n
+    a.ink.lens=v.motor
+    a.ink.lens.clip=cut
+    wide_i15(mut a.ink.taps,v,map,t)
+    if n<256 {travel_other_heads(mut a.ink,map,motion,t)}
+    if cut.x0<cut.x1 && cut.y0<cut.y1 {urban_streets(mut a,map,selected,motion,t)}
+}
+
+fn urban_paint(mut dst:[u32],taps:[WideTap]) {
+    for tap in taps {
+        let i=tap.at.to_u64()
+        dst[i]=wide_over(dst[i],tap.keep,tap.add)
+    }
+}
+
+priv fn urban_streets(mut a:UrbanTraffic,map:South,selected:i64,motion:i64,t:VegasTime) {
+    let off=[0u32]
+    let bits=[0u64]
+    if urban_inside(a.ink,60,-108,2557,1654) {
+        if a.south.len()==0 {a.south=Vec.filled((SOUTH_BOOK_LANES*SOUTH_ROUTES).to_u64(),SouthBook{})}
+        let through=urban_through(map)
+        let _=south_project(mut off[..0],Pan{},selected,motion,t,south_event(selected),
+            mut bits[..0],through,mut a.south,mut a.ink)
+    }
+    if a.ink.top< -VALLEY_TILE_TOP*128 && north_ready(map) {
+        if a.north.len()==0 {a.north=Vec.filled(north_car_slot(NORTH_STREAMS-1)+1,SouthBook{})}
+        let _=north_project(mut off[..0],mut bits[..0],map,Pan{},selected,motion,t,mut a.north,mut a.ink)
+        if urban_inside(a.ink,300,-441,525,0) {
+            if a.rows.len()==0 {a.rows=Vec.filled(14*192,Reservation{})}
+            continuation_project(mut off[..0],Pan{},motion,t,mut a.rows,mut bits[..0],mut a.ink,selected)
+        }
+    }
+    if map.north is .Some(district) && district.arterial is .Some(extra) {
+        let _=city_traffic(mut off[..0],mut bits[..0],map,Pan{},extra,motion,t,mut a.ink,mut a.arterial)
+    }
+    urban_west(mut a,map,motion,t)
+    urban_stadium(mut a,map,motion,t)
+}

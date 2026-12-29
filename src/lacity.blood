@@ -4,15 +4,18 @@ const LA_PICTURE:u64=3840*2160
 const LA_GROUND_BYTES:u64=221220
 
 struct LaSurvey {
+    street:LaStreetData=LaStreetData{}
     basin:Vec<u8>,regional:Vec<u8>,blocks:Vec<u8>,ring:Vec<u8>,orange:Vec<u8>,repairs:Vec<u8>,freeway:Vec<u8>
     plants:Vec<u8>=Vec.filled(0,0u8)
-    yards:Vec<u8>,river:Vec<u8>,sepground:Vec<u8>,scans:Vec<u8>
+    yards:Vec<u8>,nearby:Vec<u8>=Vec.filled(0,0u8)
+    river:Vec<u8>=Vec.filled(0,0u8),sepground:Vec<u8>=Vec.filled(0,0u8),scans:Vec<u8>=Vec.filled(0,0u8)
     relief:Vec<u8>,cover:Vec<u8>,roads:Vec<u8>,echo:Vec<u8>,buildings:Vec<u8>,park:Vec<u8>
     southroads:Vec<u8>,southcover:Vec<u8>,southblocks:Vec<u8>,roofs:Vec<u8>
     hall:Vec<u32>,lake:Vec<u32>
 }
 
 struct LaScene {
+    street:LaStreetBook=LaStreetBook{}
     base:Vec<u32>,surface:Vec<u32>,depth:Vec<u16>,pixels:Vec<u32>,keys:Vec<u64>
     stamp:i64= -1,pose:LaView=LaView{},light:BasinLight=BasinLight{}
     reports:RegionNow=RegionNow{},wind:RegionWind=RegionWind{},air:RegionAir=RegionAir{}
@@ -21,7 +24,7 @@ struct LaScene {
 
 fn la_new_scene()->LaScene {
     LaScene{base:Vec.filled(1280*832,0u32),surface:Vec.filled(1280*832,0u32),
-        depth:Vec.filled(1280*832,0u16),keys:Vec.filled(512*238,0u64),
+        depth:Vec.filled(1280*832,0u16),keys:Vec.filled(patch_cells(),0u64),
         pixels:Vec.filled(2560*1664,0u32)}
 }
 
@@ -58,9 +61,18 @@ fn la_valid(map:LaSurvey)->bool {
 fn la_sunlight(ms:i64)->BasinLight {la_sky_light(ms,Conditions{})}
 
 fn la_sky_light(ms:i64,weather:Conditions)->BasinLight {
-    let t=la_date(ms)
+    la_camera_light(ms,LaView{},weather)
+}
+
+fn la_camera_sun(ms:i64,v:LaView)->BasinLight {
+    la_camera_light(ms,v,Conditions{})
+}
+
+fn la_camera_light(ms:i64,v:LaView,weather:Conditions)->BasinLight {
+    let place=planet_degrees(LA_ORIGIN_E.to_f64()+v.east,LA_ORIGIN_N.to_f64()+v.north,PLANET_NEAR)
+    let t=la_location_date(ms,place.lat,place.lon)
     // Rotate from true east/north to the UTM axes used by the streets.
-    let sun=mojave_sun(mojave_sky(ms),LA_ORIGIN_E,LA_ORIGIN_N)
+    let sun=mojave_sun(mojave_sky(ms),LA_ORIGIN_E+v.east.to_i32(),LA_ORIGIN_N+v.north.to_i32())
     t.cast_east=(sun.east* -1000000.0).to_i32()
     t.cast_north=(sun.north* -1000000.0).to_i32()
     t.sun_up=(sun.up*1000000.0).to_i32()
@@ -156,6 +168,13 @@ fn la_wallpapers(mut ground:[u32],hall:[u32],lake:[u32],v:LaView,light:BasinLigh
     }
 }
 
+fn la_overlap(v:LaView)->bool {
+    // A camera may be outside the survey while one corner still crosses it.
+    let reach=2340.0/v.zoom
+    v.east>=LA_WEST-reach && v.east<=LA_EAST+reach &&
+        v.north>=LA_SOUTH-reach && v.north<=LA_NORTH+reach
+}
+
 // In the overview, regional streets continue through the three districts.
 // Avoid switching on a block of unresolved local lamps or roof outlines.
 fn la_detail_visible(v:LaView)->bool {
@@ -183,24 +202,40 @@ fn la_geography(v:LaView)->LaView {
     LaView{east:v.east+LA_ORIGIN_E.to_f64(),north:v.north+LA_ORIGIN_N.to_f64(),zoom:v.zoom}
 }
 
-fn la_scene_finish(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64)->bool {
+// Both the stream and standalone view need the weather on the surface.
+// The caller owns the final ASCII conversion after any atlas compositing.
+fn la_scene_finish(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64) {
     if frame.reports.count>0 || frame.scan.mask!=0 {
         region_finish(mut frame.surface,la_geography(v),ms,(frame.light.level+128)/256,
             frame.reports,frame.wind,frame.air,map.scans,frame.scan)
     }
-    convert(mut frame.pixels,frame.surface,mut frame.keys)>=0
 }
 
-fn la_backdrop(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64) {
+fn la_view_air(frame:LaScene,map:LaSurvey,v:LaView)->RegionAir {
+    if frame.reports.count==0 && frame.scan.mask==0 {return RegionAir{}}
     let p=la_geography(v)
-    frame.air=region_local(frame.reports,frame.wind,map.scans,frame.scan,p.east,p.north)
+    region_local(frame.reports,frame.wind,map.scans,frame.scan,p.east,p.north)
+}
+
+fn la_backdrop(mut frame:LaScene,map:LaSurvey,v:LaView,selected:i64) {
+    let air=la_view_air(frame,map,v)
+    la_backdrop_weather(mut frame,map,v,selected,air)
+}
+
+fn la_backdrop_weather(mut frame:LaScene,map:LaSurvey,v:LaView,selected:i64,air:RegionAir) {
+    let ms=la_ground_time(selected)
+    let p=la_geography(v)
+    frame.air=air
     let wet=region_wet(frame.air)
-    let light=la_sky_light(ms,frame.air.sky)
+    let light=la_camera_light(ms,v,frame.air.sky)
     let day=(light.level+128)/256
     let wide_map=map.basin.len()==LA_BASIN_BYTES
-    // Reuse the previous surface as temporary storage on a redraw.
-    // la_render overwrites it from base before any moving layer reads it.
     if wide_map {
+        // The interactive frame already owns a surface. Background workers
+        // return only color and depth, so give them just the scratch needed.
+        let plants=map.plants.len()==LA_FREEWAY_PLANT_BYTES && v.zoom>=1.5 && day>0
+        let scratch=if plants {TRIP_STEP*TRIP_STEP} else if light.level<65536 {65536u64} else {0}
+        if frame.surface.len()<scratch {frame.surface=Vec.filled(scratch,0u32)}
         la_area_ground(mut frame.base,mut frame.surface,map.basin,map.yards,v,light,ms)
         la_freeway_plants(mut frame.base,mut frame.surface,map.plants,map.basin,p,light,day.to_u32(),ms)
         rio_hondo(mut frame.base,[],p,day.to_u32(),ms,.Bed)
@@ -231,7 +266,7 @@ fn la_backdrop(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64) {
         frame.light=light
         return
     }
-    la_cover_districts(mut frame.base,map.cover,map.southcover,v,light)
+    la_cover_districts(mut frame.base,map.cover,map.southcover,map.nearby,v,light)
     la_yard_trees(mut frame.base,mut frame.depth,map.yards,map.cover,map.southcover,v,light,ms)
     la_canopy(mut frame.base,map.cover,map.southcover,v,light,ms)
     la_echo_park(mut frame.base,v,light,ms)
@@ -246,9 +281,9 @@ fn la_backdrop(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64) {
         let strips=la_lax_runways_at(mut frame.base,v,day,ms)
         la_ballona_banks(mut frame.base,frame.depth,v,light,ms)
     }
-    let streets=la_wet_roads(mut frame.base,map.roads,v,day,wet)
-    let more=la_wet_echo_roads(mut frame.base,map.echo,v,day,wet)
-    let south=la_wet_south_roads(mut frame.base,map.southroads,v,day,wet)
+    let streets=la_wet_roads_lit(mut frame.base,map.roads,v,day,mut frame.depth,light,wet)
+    let more=la_wet_echo_roads_lit(mut frame.base,map.echo,v,day,mut frame.depth,light,wet)
+    let south=la_wet_south_roads_lit(mut frame.base,map.southroads,v,day,mut frame.depth,light,wet)
     la_area_blocks(mut frame.base,mut frame.depth,map.buildings,map.park,map.southblocks,
         map.roofs,map.blocks,map.ring,map.orange,map.repairs,v,light)
     if map.southblocks.len()==LA_SOUTH_BUILDING_BYTES {
@@ -273,10 +308,14 @@ priv fn la_ground_time(ms:i64)->i64 {ms-ms%10000}
 // Moving layers, reports and scan availability keep the exact clock.
 // A changed report or scan still invalidates the ground immediately.
 fn la_render(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64)->bool {
-    if frame.base.len()!=1280*832 || frame.surface.len()!=frame.base.len() {return false}
+    la_paint(mut frame,map,v,ms,ms) && convert(mut frame.pixels,frame.surface,mut frame.keys)>=0
+}
+
+fn la_paint(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64,phase:i64)->bool {
+    if frame.base.len()!=1280*832 || frame.surface.len()!=frame.base.len() ||
+            frame.depth.len()!=frame.base.len() {return false}
     if !std.f64.is_finite(v.zoom) || !std.f64.is_finite(v.east) || !std.f64.is_finite(v.north) ||
-            v.zoom<0.016 || v.zoom>48.0 || v.east<LA_WEST || v.east>LA_EAST ||
-            v.north<LA_SOUTH || v.north>LA_NORTH || ms<1577836800000 || ms>4102444800000 {return false}
+            v.zoom<0.012 || v.zoom>48.0 || !la_overlap(v) || ms<1577836800000 || ms>4102444800000 {return false}
     if map.basin.len()!=LA_BASIN_BYTES && (v.zoom<0.25 || std.f64.abs(v.east)>5000.0 ||
             std.f64.abs(v.north)>5000.0) {return false}
     let scan=if frame.observed {region_scan_at(map.scans,ms)} else {RegionScan{}}
@@ -287,42 +326,64 @@ fn la_render(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64)->bool {
     let ground=la_ground_time(ms)
     if frame.stamp!=ground || v.zoom!=frame.pose.zoom ||
             v.east!=frame.pose.east || v.north!=frame.pose.north {
-        la_backdrop(mut frame,map,v,ground)
+        la_backdrop(mut frame,map,v,ms)
     }
-    for i in 0u64..frame.base.len() {frame.surface[i]=frame.base[i]}
+    la_activity(mut frame,map,v,ms,phase)
+}
+
+// Cars, moving signs, boats and rail always sample the user's current
+// clock and pose. Neither belongs in a retained landscape image.
+fn la_activity(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64,phase:i64)->bool {
+    la_prepare_streets(mut frame.street,map,v,phase,(frame.light.level+128)/256,la_district_mask(map,v),ms)
+    la_paint_activity(mut frame,map,v,ms,phase)
+}
+
+priv fn la_paint_activity(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64,phase:i64)->bool {
+    copy_pixels(mut frame.surface,0,frame.base,0,1280*832)
+    let day=(frame.light.level+128)/256
+    let wet=region_wet(frame.air)
     if map.basin.len()==LA_BASIN_BYTES {
-        rio_hondo(mut frame.surface,frame.depth,la_geography(v),((frame.light.level+128)/256).to_u32(),ms,.Moving)
-        monte_la(mut frame.surface,frame.depth,la_geography(v),ms,(frame.light.level+128)/256,region_wet(frame.air))
+        let p=la_geography(v)
+        rio_hondo(mut frame.surface,frame.depth,p,day.to_u32(),ms,.Moving)
+        monte_la(mut frame.surface,frame.depth,p,ms,day,wet)
     }
     let moving=la_regional_traffic_wet(mut frame.surface,frame.depth,map.regional,map.freeway,
-        v,ms,(frame.light.level+128)/256,la_district_mask(map,v),region_wet(frame.air))
+        v,phase,day,la_district_mask(map,v),wet)
     if map.basin.len()==LA_BASIN_BYTES {
-        la_veterans(mut frame.surface,frame.depth,v,frame.light,ms,region_wet(frame.air))
-        la_villa(mut frame.surface,frame.depth,v,frame.light,ms,region_wet(frame.air))
+        la_veterans(mut frame.surface,frame.depth,v,frame.light,ms,wet)
+        la_villa(mut frame.surface,frame.depth,v,frame.light,ms,wet)
         la_wiseburn_laps(mut frame.surface,frame.depth,v,frame.light,ms)
         la_buena_rides(mut frame.surface,frame.depth,v,frame.light,ms)
         la_griffith_run(mut frame.surface,frame.depth,v,frame.light,ms)
         la_stough_trail(mut frame.surface,frame.depth,v,frame.light,ms)
         la_ballona(mut frame.surface,frame.depth,v,frame.light,ms)
         la_cabrillo(mut frame.surface,frame.depth,v,frame.light,ms,frame.reports,frame.wind,map.scans,frame.scan)
-        let aircraft=la_lax_aircraft_wet(mut frame.surface,frame.depth,v,ms,
-            (frame.light.level+128)/256,region_wet(frame.air))
+        let aircraft=la_lax_aircraft_wet(mut frame.surface,frame.depth,v,phase,day,wet)
     }
-    if !la_detail_visible(v) {return la_scene_finish(mut frame,map,v,ms)}
-    la_civic_display(mut frame.surface,frame.depth,map.buildings,v,ms)
-    la_grand_lights(mut frame.surface,frame.depth,v,frame.light,ms,map.hall.len()==LA_PICTURE)
-    la_music_plaza(mut frame.surface,frame.depth,v,frame.light,ms,map.hall.len()==LA_PICTURE)
-    la_ferraro_jets(mut frame.surface,frame.depth,v,frame.light,ms,map.hall.len()==LA_PICTURE)
-    let cars=la_wet_traffic(mut frame.surface,frame.depth,map.roads,v,ms,(frame.light.level+128)/256,
-        region_wet(frame.air))
-    la_echo_weather(mut frame.surface,frame.depth,v,frame.light,ms,frame.pier)
-    la_angels_flight(mut frame.surface,frame.depth,v,frame.light,ms)
-    if map.southblocks.len()==LA_SOUTH_BUILDING_BYTES {
-        la_coliseum_life(mut frame.surface,frame.depth,v,frame.light,ms)
-        la_live_ice(mut frame.surface,frame.depth,v,frame.light,ms)
+    let local=la_paint_cars(mut frame.surface,frame.depth,v,day,
+        frame.street.cars,frame.street.under[..frame.street.masks])
+    let central=la_central_traffic(mut frame.surface,frame.depth,map.roads,v,phase,day)
+    let districts=la_detail_visible(v)
+    if districts {
+        la_civic_display(mut frame.surface,frame.depth,map.buildings,v,ms)
+        la_grand_lights(mut frame.surface,frame.depth,v,frame.light,ms,map.hall.len()==LA_PICTURE)
+        la_music_plaza(mut frame.surface,frame.depth,v,frame.light,ms,map.hall.len()==LA_PICTURE)
+        la_ferraro_jets(mut frame.surface,frame.depth,v,frame.light,ms,map.hall.len()==LA_PICTURE)
     }
-    la_union_station(mut frame.surface,frame.depth,v,frame.light,ms,map.hall.len()==LA_PICTURE)
+    // Regional traffic excludes US 101. Keep it and Broadway on the same
+    // phase and selected date at both zoom levels, with one admission pass.
+    let cars=dated_la_wet_traffic(mut frame.surface,frame.depth,map.roads,v,phase,day,ms,wet)
+    if districts {
+        la_echo_weather(mut frame.surface,frame.depth,v,frame.light,ms,frame.pier)
+        la_angels_flight(mut frame.surface,frame.depth,v,frame.light,ms)
+        if map.southblocks.len()==LA_SOUTH_BUILDING_BYTES {
+            la_coliseum_life(mut frame.surface,frame.depth,v,frame.light,ms)
+            la_live_ice(mut frame.surface,frame.depth,v,frame.light,ms)
+        }
+        la_union_station(mut frame.surface,frame.depth,v,frame.light,ms,map.hall.len()==LA_PICTURE)
+    }
     la_scene_finish(mut frame,map,v,ms)
+    true
 }
 
 // Apply a screen-space grab and zoom with a fixed ground point under

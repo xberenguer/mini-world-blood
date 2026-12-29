@@ -18,9 +18,9 @@ test "The public reel and mixed-rate local pack share one tick clock" {
     let a=led_fixture(false)
     let span=24*5005i64+30*4000
     assert led_duration(a)==span
-    let public_span=FACES_SPAN+BEPIS_SPAN
+    let public_span=FACES_SPAN+BEPIS_PLAY
     let cycle=public_span+span
-    let t0=SPHERE_EPOCH+86967
+    let t0=SPHERE_EPOCH+88467
     let at=sphere_phase(t0,cycle)-public_span
     assert at==40 && led_at(a,at,[],true)==(32u64,256u32)
     assert led_at(a,24*5005-1,[],true).0==32+23*LED_STRIDE
@@ -69,8 +69,8 @@ test "One explicit catalogue visit survives a pan and expires without shuffling"
 test "The running player crosses 89 to 90 with the glass, mask and reflection intact" {
     // Put the first sample in the last clear exposure of the draining pool.
     // The next exposure moves it without rewinding to drawing zero.
-    let land=DRAIN_SPAN-BEPIS_STEP
-    let first=BEPIS_HEAD+(land/BEPIS_STEP).to_u64()*3778
+    assert bepis_angle(BEPIS_LAND)==0.0
+    let first=BEPIS_HEAD+BEPIS_CENTER.to_u64()*3778
     let data=Vec.filled(first+2*3778,32u8)
     let paint=[102u8,54,51,99,48,48]
     for i in 0u64..6 {
@@ -80,10 +80,10 @@ test "The running player crosses 89 to 90 with the glass, mask and reflection in
     data[first]=65
     data[first+3778]=65
     let spot=first+8+30*65+32
-    data[spot]=126
-    data[spot+1]=126
-    // Give 90 a positive witness absent from both 0 and 89.
-    data[spot+3778+2]=126
+    for i in 0u64..3 {
+        data[spot+65*i]=126
+        data[spot+65*i+1]=126
+    }
     let day=Vec.filled(1280*274,0x303030u32)
     let center=172u64*1280+890
     day[center+1]=0xffffff
@@ -96,38 +96,105 @@ test "The running player crosses 89 to 90 with the glass, mask and reflection in
     let cells=[0u32;3712]
     assert bepis_reveal(mut cells,data,356000)==0xf63c00
     assert cells[30*64+32]==0xf63c00
-    assert bepis_reveal(mut cells,data,360000)==0
-    assert cells[30*64+32]==0 && cells[30*64+34]==0xf63c00
+    let amount=94u32
+    let left=twilight(0,0xf63c00,amount)
+    let right=twilight(0xf63c00,0,amount)
+    assert bepis_reveal(mut cells,data,360000)==0xf63c00
+    assert cells[30*64+32]==left && cells[30*64+34]==right
     let edition:Option<Vec<u8>> = .Some(move data)
     sphere_player(mut out,day,SPHERE_EPOCH-1,VegasTime{},.None,edition,DomeCut{})
     assert out[center]==twilight(day[center],0xf63c00,5)
     assert out[center+1]==spill[center+1] && spill[center+1]!=0
     assert out[211*1280+889]!=0 && out[246*1280+886]!=0
     sphere_player(mut out,day,SPHERE_EPOCH,VegasTime{},.None,edition,DomeCut{})
-    assert out[center]==twilight(day[center],0,5)
-    assert out[center+2]==twilight(day[center+2],0xf63c00,5)
+    assert out[center]==twilight(day[center],left,5)
+    assert out[center+2]==twilight(day[center+2],right,5)
     sphere_player(mut out,day,SPHERE_EPOCH-33,VegasTime{},.None,edition,DomeCut{})
     assert out[center]==twilight(day[center],0xf63c00,5)
     assert out[center+2]==twilight(day[center+2],0,5)
 }
 
-test "Drawings advance behind the receding water and match a rewind" {
-    // An alternating pair of swatches on the exposed upper glass
-    // catches a frozen decoder even if the surface itself moves.
-    let data=Vec.filled(BEPIS_HEAD+91*3778,32u8)
-    let white=8u64+94*6
-    for i in 0u64..6 {data[white+i]=102}
-    for n in 0u64..91 {
-        let start=BEPIS_HEAD+n*3778
-        data[start]=65
-        for i in 0u64..6 {data[start+1+i]=if n%2==0 {102u8} else {48u8}}
-        data[start+8+10*65+32]=if n%2==0 {126u8} else {32u8}
+test "The same stripe moves under the water and after it clears, even on a seek" {
+    // One bright meridian on dark glass. At equal angles on either
+    // side of the waterline it must land on mirror-image samples.
+    let first=BEPIS_HEAD+BEPIS_CENTER.to_u64()*3778
+    let data=Vec.filled(first+3778,32u8)
+    data[first]=65
+    for i in 0u64..6 {data[8+94*6+i]=102}
+    for j in 0u64..58 {data[first+8+j*65+32]=126}
+    let before=[0u32;3712]
+    let after=[0u32;3712]
+    for d in [1i64,4,7,10,14,2,10] {
+        bepis_reveal(mut before,data,(BEPIS_LAND-d)*BEPIS_STEP)
+        bepis_reveal(mut after,data,(BEPIS_LAND+d)*BEPIS_STEP)
+        let mark=0u32
+        for x in 0u64..9 {
+            let a=before[20*64+32-x]
+            let b=after[20*64+32+x]
+            assert a==b
+            if x>0 {mark+=a&255}
+        }
+        assert mark>0
+        if d>=4 {assert before[20*64+32]==0 && after[20*64+32]==0}
     }
-    let q=[0u32;3712]
-    for n in [63i64,64,65,77,78,88,89,90,89,77,64] {
-        let hue=bepis_reveal(mut q,data,n*BEPIS_STEP)
-        let color=if n%2==0 {0xffffffu32} else {0u32}
-        assert q[10*64+32]==color
-        if n>=89 {assert hue==color}
+}
+
+test "Yaw stays linear through the drain and the book continues in real time" {
+    assert BEPIS_LAND==89 && BEPIS_CENTER==44
+    for n in 1i64..BEPIS_NATIVE {
+        assert std.f64.abs(bepis_angle(n)-bepis_angle(n-1)-0.0129)<0.0000001
     }
+    assert BEPIS_LAND*BEPIS_STEP-BEPIS_LEAD==BEPIS_CENTER*BEPIS_STEP
+    assert BEPIS_NATIVE*BEPIS_STEP-BEPIS_LEAD==79*BEPIS_STEP
+    assert BEPIS_PLAY-BEPIS_LEAD-BEPIS_STEP==(BEPIS_FRAMES-1)*BEPIS_STEP
+}
+
+test "BEPIS filters the sampled rim once inside the glass and preserves the foreground" {
+    let first=BEPIS_HEAD+BEPIS_CENTER.to_u64()*3778
+    let book=Vec.filled(first+3778,32u8)
+    book[first]=65
+    for k in 0u64..6 {book[8+94*6+k]=102}
+    // White at the two nearly tangent samples, the left shoulder and centre.
+    for i in [4u64*65+15,4*65+49,40*65+3,30*65+32] {book[first+8+i]=126}
+    let day=Vec.filled(1280*274,0x303030u32)
+    day[146*1280+907]=0xffffff
+    let base=0x141420u32
+    let out=Vec.filled(day.len(),base)
+    let edition:Option<Vec<u8>> = .Some(move book)
+    sphere_player(mut out,day,SPHERE_EPOCH-1,VegasTime{daylight:256},.None,edition,DomeCut{})
+    let white=twilight(0x303030,0xffffff,56)
+    assert out[146*1280+873]==twilight(white,base,129)
+    assert out[182*1280+861]==twilight(white,base,185)
+    assert out[172*1280+890]==white
+    assert out[146*1280+907]==base && out[141*1280+890]==base
+    // A space retains its original black glass even on a partially covered rim.
+    assert out[162*1280+919]==twilight(twilight(0x303030,0,56),base,49)
+    assert bepis_edge( -1,256)==0.0 && bepis_edge(0,256)==0.0
+    assert bepis_edge(BEPIS_PLAY,256)==0.0 && bepis_edge(DRAIN_SPAN,0)==0.0
+    assert bepis_edge(3*BEPIS_STEP,256)==0.25
+    assert bepis_edge(BEPIS_PLAY-3*BEPIS_STEP,256)==0.25
+    assert bepis_edge(DRAIN_SPAN,256)==0.5
+}
+
+test "The BEPIS fringe follows the ink but spares the blue pour and interior lettering" {
+    let blue=0x1819a3u32
+    let white=0xf2f0e8u32
+    let red=0xe55149u32
+    for ink in [white,red,blue] {
+        let d=[ink;3712]
+        d[32]=blue
+        d[25*64+62]=blue
+        d[29*64+32]=blue
+        d[29*64+2]=blue
+        d[21*64+59]=0
+        d[34*64+61]=red
+        bepis_border(mut d)
+        assert d[32]==ink && d[25*64+62]==ink
+        assert d[29*64+32]==blue && d[29*64+2]==blue
+        assert d[21*64+59]==0 && d[34*64+61]==red
+    }
+    let black=[0u32;3712]
+    black[32]=blue
+    bepis_border(mut black)
+    assert black[32]==blue
 }

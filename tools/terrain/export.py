@@ -14,6 +14,8 @@ import tempfile
 # Separate release. Keep SURVEY and its six-file consumers unchanged.
 HOMES = ("lots.bin", 9160756, "77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef")
 HOMES_DIR = "lots-" + HOMES[2]
+# Offline validation only. Keep the public staging and export lists unchanged.
+LOT_INFILL = ("lots.bin", 9204708, "18146620de1ed79a98517a1ef59f8cac4b8a6c050eb50679c157b61c2cf6a608")
 DETAILS = ("mountain-details.bin", 23180, "f87797b44e6cfedf0f73fb472ea114b23e31ba94f157a3e767196ffdf370db20")
 DETAILS_DIR = "mountain-details-" + DETAILS[2]
 STREETS = ("mountain-streets.bin", 2567228, "c2b1a870b511854a6db22d2f5992c605574e41a2e5a7f30263f375bd64fe8b1f")
@@ -37,7 +39,7 @@ SUPPLEMENTS = (
 
 
 def asset(name, digest):
-    if name in ("mountain-traffic.bin", "mountain-lamps.bin"):
+    if name in ("mountain-traffic.bin", "mountain-lamps.bin", "mountain-streets.bin"):
         return f"{name[:-4]}-{digest}.bin"
     return name
 
@@ -45,10 +47,20 @@ def asset(name, digest):
 SURVEY = (
     ("season.bin", 4149144, "0a6172df74983a69ff90f17c754d03903e6d4cb19c19f2f4e1f0433745dce321"),
     ("mountain-roads.bin", 2149888, "3cdbf2b86f988a9e30b528a4347b888cd71f42b2cfd50ff228a46a1288ab0a13"),
-    ("mountain-streets.bin", 1665044, "009acc00dbc9a9b7d121dcc4cca4590998e6ad8b319199f0c6fbc78756fc0b59"),
+    ("mountain-streets.bin", 2534420, "416178196b9d13c6f96c47749f69b781bfb2a34e14803f3224b7338fb918d04e"),
     ("ridge.bin", 352548900, "c6b17916630d5b31a7addf90ad0c2bd529ff23842efa2ee7bb0019f29c8712f2"),
     ("basin.bin", 401313492, "a29d891b7703517cfb97a8b04c539471fc9b982d91368861aca02df17a2c26b1"),
     ("lots.bin", 8482508, "01b42c809f653e28ea32269e97d6e51588bf50d5967a31ada44cd7d21ed47fae"),
+)
+
+
+# Both published footprint editions were prepared against the first VST1.
+# Rebuilding either footprint file with the later street exclusions changes
+# the input set, even if all prior streets remain in the new map.
+FOOTPRINT_SURVEY = (
+    *SURVEY[:2],
+    ("mountain-streets.bin", 1665044, "009acc00dbc9a9b7d121dcc4cca4590998e6ad8b319199f0c6fbc78756fc0b59"),
+    *SURVEY[3:],
 )
 
 

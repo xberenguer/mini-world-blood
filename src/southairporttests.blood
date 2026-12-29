@@ -1,0 +1,86 @@
+namespace projector
+
+test "South road airport sections use only the hourly excess and keep both existing clocks" {
+    let start=1797237000000i64
+    for id in [SOUTH_KLAS_IN,SOUTH_KLAS_OUT] {
+        let r=south_route(id)
+        let area=0i64
+        let empty=0i32
+        let busy=0i32
+        assert south_airport_section(r) && south_tracks(r)==3 && r.tracks==2
+        for h in 0i64..168 {
+            let at=start+h*3600000
+            let clock=south_clock(at,(0,0))
+            let d=south_demand(r,clock)
+            let local=south_airport_demand(d)
+            let rate=(south_day_rate(id,clock.current)*r.peak+500)/1000
+            assert d.current==std.num.min(9600,rate)
+            assert local.current>=0 && local.current<=9600
+            // Compare offered volumes in units common to the two
+            // original frequencies and the single extra frequency.
+            let offered=rate*(r.slot+6150)
+            let base=d.current*(r.slot+6150)
+            let used=base+local.current*r.slot
+            assert used<=offered && (local.current==9600 || offered-used<r.slot)
+            if rate<=9600 {assert local.current==0;empty+=1}
+            if local.current==9600 {busy+=1}
+            area+=local.current.to_i64()
+            let depart=at-610013
+            let prior=south_airport_demand(south_demand(r,south_clock(depart,(0,0))))
+            assert south_chance(prior,0)==south_chance(local,610013)
+        }
+        assert empty>0 && busy>0
+        assert area*360/6150==(if id==SOUTH_KLAS_IN {67092i64} else {50705})
+        let cars=[SouthCar{};256]
+        let t=1798461000000i64
+        let quiet=south_demand(r,south_clock(t,(0,0)))
+        assert south_lane(mut cars,r,2,t,quiet)==0
+        let rush=1798507800000i64
+        let d=south_demand(r,south_clock(rush,(0,0)))
+        assert south_lane(mut cars,r,2,rush,d)>0
+        let original=d
+        original.excess=SouthExcess{}
+        let check=[SouthCar{};256]
+        for lane in 0i32..2 {
+            let n=south_lane(mut cars,r,lane,rush,d)
+            assert n>0 && n==south_lane(mut check,r,lane,rush,original)
+            for i in 0u64..n {
+                assert cars[i].ticket==check[i].ticket && cars[i].metres==check[i].metres
+                assert cars[i].brake==check[i].brake && cars[i].paint==check[i].paint
+            }
+        }
+    }
+}
+
+test "South road airport sections stay between the signed through and bus or turn boundaries" {
+    let a=south_route(SOUTH_KLAS_IN)
+    let b=south_route(SOUTH_KLAS_OUT)
+    assert south_track_first(a,2)==662 && south_track_last(a,2)==1789
+    assert south_track_first(b,2)==1688 && south_track_last(b,2)==2564
+    let d=SouthDemand{before:10000,current:10000,after:10000,elapsed:0}
+    // Bounds halfway to the adjacent signed turn-only positions.
+    // Paradise at Naples, the Tropicana double left and Bell Drive.
+    for lane in 0i32..3 {
+        for m in 824i32..867 {assert south_position(a,lane,m.to_f64(),d)> -5.25}
+        for m in 1248i32..1349 {
+            let x=south_position(a,lane,m.to_f64(),d)
+            assert x> -5.25 && x<8.75
+        }
+        for m in 1349i32..1418 {assert south_position(a,lane,m.to_f64(),d)> -3.5}
+        for m in 1589i32..1789 {assert south_position(a,lane,m.to_f64(),d)<5.25}
+        // University Center at Tropicana, Thomas and Mack, then Naples.
+        for m in 1688i32..1858 {assert south_position(b,lane,m.to_f64(),d)> -3.5}
+        for m in 1996i32..2053 {assert south_position(b,lane,m.to_f64(),d)<5.25}
+        for m in 2464i32..2526 {assert south_position(b,lane,m.to_f64(),d)> -5.25}
+    }
+    // Check through the last approach signal. Beyond it the drawn
+    // axis itself shifts right relative to 1003040920. No added
+    // track continues to median link 1380466044.
+    assert b.gates[2].metre==2769
+    assert south_position(b,1,2563.0,d)<6.0
+    assert south_position(b,0,2564.0,d)>2.8
+    for m in 2564i32..=b.gates[2].metre {
+        assert south_position(b,0,m.to_f64(),d)>1.75
+        assert south_position(b,1,m.to_f64(),d)>5.25
+    }
+}

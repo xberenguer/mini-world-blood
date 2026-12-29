@@ -26,7 +26,8 @@ fn service_layers(mut out:[u32],day:[u32],ms:i64,phase:i64,t:VegasTime,sky:Condi
     clipped_services(mut out,day,ms,phase,t,sky,buses,count,mut rows,mut sides,PlateClip{},true)
 }
 fn clipped_services(mut out:[u32],day:[u32],ms:i64,phase:i64,t:VegasTime,sky:Conditions,buses:[Coach],count:i32,mut rows:[Reservation],mut sides:[u32],clip:PlateClip,plate_weather:bool) {
-    panel_services(mut out,day,ms,phase,t,sky,buses,count,mut rows,mut sides,clip,plate_weather,.None,.None,DomeCut{},.None)
+    let blank=BoulevardCache{}
+    panel_services(mut out,day,ms,phase,t,sky,buses,count,mut rows,mut blank,mut sides,clip,plate_weather,.None,.None,DomeCut{},.None,[])
 }
 // The selected date controls the mapped Strip stops. A held clock or
 // outgoing release can still carry a fleet from before the RTC detour.
@@ -35,7 +36,7 @@ priv fn deuce_plate_count(t:VegasTime,count:i32)->i32 {
     if diverted(t) {0} else {count}
 }
 
-fn panel_services(mut out:[u32],day:[u32],ms:i64,phase:i64,t:VegasTime,sky:Conditions,buses:[Coach],count:i32,mut rows:[Reservation],mut sides:[u32],clip:PlateClip,plate_weather:bool,leds:Option<LedPack>,edition:Option<Vec<u8>>,visit:DomeCut,planets:Option<PlanetShow>) {
+fn panel_services(mut out:[u32],day:[u32],ms:i64,phase:i64,t:VegasTime,sky:Conditions,buses:[Coach],count:i32,mut rows:[Reservation],mut boulevard:BoulevardCache,mut sides:[u32],clip:PlateClip,plate_weather:bool,leds:Option<LedPack>,edition:Option<Vec<u8>>,visit:DomeCut,planets:Option<PlanetShow>,lake:[u8]) {
     // The Wynn receiver spans (595,107) through (666,148). The Rio
     // glass starts at y=658 with a 14-sample halo. The Sphere's widest pool
     // at (889,185) has radius 88 and includes only the interior.
@@ -53,7 +54,7 @@ fn panel_services(mut out:[u32],day:[u32],ms:i64,phase:i64,t:VegasTime,sky:Condi
     // Keep departures, signal phases and queues on one road clock. Forcing
     // the dial hour here would reseed whole lines of cars on each hour.
     i15_assistance(mut out,ms,phase,t)
-    clipped_routes(mut out,phase,t.daylight,-1,buses,deuce_plate_count(t,count),party_closure(t),mut log,mut rows,mut sides,clip,diverted(t))
+    dated_routes(mut out,phase,t.daylight,-1,buses,deuce_plate_count(t,count),party_closure(t),mut log,mut rows,mut sides,clip,diverted(t),mut boulevard,ms)
     resort_rooms_at(mut out,phase,t.daylight,ms)
     dream_lake_at(mut out,ms,phase,t)
     bellagio_stone(mut out,256-t.daylight)
@@ -65,10 +66,13 @@ fn panel_services(mut out:[u32],day:[u32],ms:i64,phase:i64,t:VegasTime,sky:Condi
     roller_at(mut out,ms,phase,t)
     sphere_parking(mut out,ms,t)
     coupe_evening(mut out,ms,t)
-    aria_arrivals(mut out,phase,t)
+    aria_at(mut out,phase,ms,t)
     venue_traffic(mut out,ms,t)
     if clip.left<=976 && clip.top<=272 && clip.right>801 && clip.bottom>97 {sphere_player_cached(mut out,day,phase,t,leds,edition,visit,planets)}
-    bellagio_lake(mut out,day,ms,t,sky,clip)
+    if clip.left<894 && clip.right>812 && clip.top<593 && clip.bottom>526 &&
+            bellagio_chop(sky,ms) {bellagio_crests(mut out,day,sky,ms,t.daylight)}
+    let age=show_age(t,ms)
+    if age>0 && !above_lake(clip.bottom*2,sky) {lake_pass(mut out,age,t.daylight,sky,ms-age,0,0,lake,wave_time(phase))}
     if plate_weather {rain_light(mut out,sky,ms)}
     party(mut out,ms,t)
     newyear_mgm(mut out,mut sides,ms)
@@ -93,7 +97,7 @@ fn view_coaches(mut coachview:CoachView,now:i64,phase:i64,t:VegasTime,rtc:Timeta
     let size=if n>0 {reconcile(mut fleet,original,estimates,n)} else {original}
     let _=glide_coaches(mut coachview,mut fleet,size,phase)
 }
-fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool,margin_day:[u32],margin_night:[u32],move map:South,inq:std.sync.Channel<NoaaRequest>,outq:std.sync.Channel<NoaaReply>,serial:std.sync.Atomic<u64>,regional:bool)->i32 needs {Weather,Routes,Back,Monitor,Plate,Edge,Diary,Gst,std.sys.Stdio,std.sys.Fs} {
+fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool,margin_day:[u32],margin_night:[u32],move map:South,inq:std.sync.Channel<NoaaRequest>,outq:std.sync.Channel<NoaaReply>,serial:std.sync.Atomic<u64>,regional:bool)->i32 needs {std.tasks.Tasks,Weather,Routes,Back,Monitor,Plate,Edge,Diary,Gst,std.sys.Stdio,std.sys.Fs,std.sys.Env} {
     let rtc=rtc_load()
     let fd=lock_state()
     if fd== -2 {std.sys.Stdio.eprintln("City already has an active writer");return 2}
@@ -119,10 +123,13 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     let runtime=if fd>=0 {Gst.open(Edge.runtime_dir(),0x280000)} else {-1i32}
     defer close_feed(runtime)
     let places=PlaceInput{last:place_inode(runtime)}
+    let zoom=zoom_reader(runtime)
     let last_inode=dial_inode(runtime)
     if last_inode!=0 {read_dial(mut city.dial,0,true)}
-    city.dial.value=take_update(runtime,last_inode,Back.now()/1000)
-    std.sys.Stdio.eprintln("City clock ready · one minute per tap · hold enabled ${runtime>=0} · offset ms ${city.dial.value}")
+    let selection=take_update(runtime,last_inode,Back.now()/1000,vegas_now())
+    city.dial.value=selection.0
+    city.dial.calendar=selection.2
+    std.sys.Stdio.eprintln("City clock ready · one minute per tap · fortnight keys 7/8 · hold enabled ${runtime>=0} · calendar ${city.dial.calendar} · offset ms ${city.dial.value}")
     let gesture=Edge.gesture()
     Edge.primary(gesture,1)
     Edge.phase(gesture,1)
@@ -133,18 +140,31 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     defer Edge.remove(gesture,begin)
     defer Edge.remove(gesture,motion)
     defer Edge.remove(gesture,finish)
+    let touch=Edge.touchpad()
+    Edge.phase(touch,1)
+    let pinch=Edge.listen(touch,c"event",Edge.pinch(),queue,0,0)
+    Edge.attach(window,touch)
+    defer Edge.remove(touch,pinch)
+    let pad=MapPinch{}
+    let atlas=atlas_idle()
     let rim=Back.empty()
     defer Back.clear(rim)
-    let ready=begin!=0 && motion!=0 && finish!=0 && border(rim) && margin_day.len()==1280*832 && margin_night.len()==margin_day.len()
+    let ready=begin!=0 && motion!=0 && finish!=0 && pinch!=0 && map_input(rim) && margin_day.len()==1280*832 && margin_night.len()==margin_day.len()
     if ready {
         city.pan=available_camera(city.memory,city.cache.south.current.len()==CROP_SIZE,north_ready(city.cache.south),
             valley_ready(city.cache.south),west_ready(city.cache.south),summerlin_ready(city.cache.south))
         if city.pan.summerlin {
             city.ridges=ridge_load()
+            if ridge_ready(city.ridges) {city.lens.overview=overview_load(city.ridges,city.cache.south.solar)}
             city.pan=regional_camera(city.memory,city.pan,ridge_ready(city.ridges))
         }
         Back.input(Back.surface(window),rim)
-        std.sys.Stdio.eprintln("Camera ready · 200 px border · four diagonals · fixed scale · tap, hold or drag")
+        std.sys.Stdio.eprintln("Camera ready · drag anywhere · four diagonal edge holds · two-finger pinch")
+        if selection.1>128 && region_ready(city.lens.overview) {
+            let n=selection.1
+            city.lens.width=n;city.lens.from=n;city.lens.target=n
+            std.sys.Stdio.eprintln("Camera zoom · field ${n}/128 · centre ${city.pan.x+1280},${city.pan.y+832} · restored")
+        }
     } else {
         city.pan=Pan{}
         std.sys.Stdio.eprintln("Camera unavailable · using the click-through center view")
@@ -167,7 +187,9 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     let sky=if online {remembered_sky(city.memory,wall)} else {Conditions{}}
     let first=vegas_select(archive.book,archive.scans,city.pan,wall,city.now,city.dial,online,sky)
     city.level=conditions_light(vegas_date(city.now),first.sky)
+    mirror_build(mut city.cache.optics,city.cache.south,day,night)
     window_selected(mut city,day,night,margin_day,margin_night,rtc,wall,first,live)
+    mirror_report(city.cache.optics)
     live.flights.tracking=online
     let buffers=PicturePool{}
     defer {if std.os.target() is .Linux {release_pictures(mut buffers)}}
@@ -178,6 +200,8 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     if !ring_init(mut gpu) {ring_end(mut gpu,0)}
     defer ring_end(mut gpu,picture)
     if deliver_picture(mut gpu,mut buffers,picture,builder,city.pixels,city.keys)==0 {return 1}
+    // Only a completed delivery changes which frame the three slots refer to.
+    let atlas_front=false
     if gpu.b!=0 {std.sys.Stdio.eprintln("Using shared GL textures")}
     else {std.sys.Stdio.eprintln("Using memory textures")}
     Back.show(window,1)
@@ -199,6 +223,26 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     let overflight=false
     let next_sample=wall+2000
     let saving=fd>=0 && ready
+    // Validate once after the first picture, outside the gesture path.
+    if ready && city.pan.mountains && region_ready(city.lens.overview) {let _=atlas_load(mut atlas)}
+    // The immutable survey is shared, never copied across the render boundary.
+    let survey=move atlas.map
+    atlas.map=la_empty_survey()
+    let parallel=std.tasks.Tasks.width()>2
+    let threaded=std.tasks.Tasks.width()>1 && survey.basin.len()==LA_BASIN_BYTES
+    let orders=std.sync.Channel<LaOrder>.new(1)
+    let edges=std.sync.Channel<LaOrder>.new(1)
+    let results=std.sync.Channel<LaSheet>.new(4)
+    // Reserve room for the display, two scenery workers and the
+    // intercity roof task before taking a slot for local traffic.
+    let streets=LaStreetPool{enabled:threaded && std.tasks.Tasks.width()>4,
+        requests:std.sync.Channel<LaStreetRequest>.new(1),
+        replies:std.sync.Channel<LaStreetBook>.new(1)}
+    let status=0i32
+    scope {
+        let vehicles=fork {if streets.enabled {la_street_worker(streets,survey)}}
+        let job=fork {if threaded {la_worker(survey,orders,results)}}
+        let guard=fork {if parallel && threaded {la_worker(survey,edges,results)}}
     while Back.visible(window)!=0 && Back.valid(monitor)!=0 {
         let _=Back.pump(0,1)
         let counter=Back.frame(clock)
@@ -208,35 +252,78 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         // Sample both camera actions at the display's animation time,
         // independent of how late this turn of the input loop ran.
         let camera_ms=Back.frame_time(clock)/1000
-        handle_border(mut city.pan,queue,camera_ms)
+        planet_handle(mut atlas,mut city.pan,mut city.lens,mut pad,queue,camera_ms)
+        let resume=atlas.restore
+        atlas.restore=false
         let real=vegas_now()
         let monotonic=Back.now()/1000
+        dial_wall(mut city.dial,real)
+        let calendar=city.dial.calendar
         let previous=city.dial.replay+city.dial.value
         let held=city.dial.running
         clock_requests(time_queue,mut city.dial,monotonic,runtime,mut last_inode)
         if city.pan.summerlin && !city.pan.held && !city.dial.home {
             let code=take_place(runtime,mut places,monotonic,city.pan.mountains,archive.public_replay,city.ridges.flamingo_active)
             if vegas_offered(code,comparisons) && vegas_replay(mut city,code,real,camera_ms) {
+                resume=atlas.input.mode!=0
+                planet_position(mut city.pan,mut city.lens,city.pan.x,city.pan.y,128)
                 stop_weather(mut req)
                 close_observations(mut live)
                 std.sys.Stdio.eprintln("Weather replay ${code} · ${city.pan.x},${city.pan.y} · return to current time with the normal reset")
-            } else if code!=0 && linux_place(mut city.pan,mut city.dial,code,camera_ms) {
-                std.sys.Stdio.eprintln("Camera destination ${code} · ${city.pan.x},${city.pan.y}")
+            } else if atlas_code(code) && code!=PLACE_VEGAS {
+                atlas_save(mut atlas,city.pan,city.lens)
+                if atlas_open(mut atlas,code) {
+                    pad.active=false
+                    if code==PLACE_EARTH && places.resume {
+                        atlas.input.pose.globe=places.view
+                        atlas.input.dirty=true
+                        places.resume=false
+                        planet_log(places.view)
+                    }
+                }
+            } else if code==10 && atlas.input.mode!=0 {
+                city.dial.home=true
+            } else if code!=0 {
+                resume=atlas.input.mode!=0
+                if resume {planet_position(mut city.pan,mut city.lens,atlas.back_x,atlas.back_y,atlas.field)}
+                if code!=PLACE_VEGAS && linux_place(mut city.pan,mut city.dial,code,camera_ms) {
+                    if code!=10 {planet_position(mut city.pan,mut city.lens,city.pan.x,city.pan.y,128)}
+                    std.sys.Stdio.eprintln("Camera destination ${code} · ${city.pan.x},${city.pan.y}")
+                }
             }
         }
-        if home_camera(mut city.pan,mut city.dial,camera_ms) {
+        if city.dial.home && atlas.input.mode!=0 {
+            city.dial.home=false
+            pad.active=false
+            if atlas.flight.span==0 {
+                planet_depart(mut atlas,camera_ms)
+                let span=atlas.flight.span
+                std.sys.Stdio.eprintln("Atlas · flying to the Strip · ${span} ms")
+            }
+        }
+        if resume {
+            atlas.flight=PlanetFlight{}
+            atlas.input=AtlasInput{};atlas.began= -1;atlas.was_map=false
+            pad.active=false
+            std.sys.Stdio.eprintln("Atlas · returning to Las Vegas")
+        }
+        if home_view(mut city,camera_ms) {
+            pad.active=false
             std.sys.Stdio.eprintln("Camera home to 0,0")
         }
+        city.zoom_keys=zoom_requests(mut zoom,monotonic.to_u64())
+        if city.zoom_keys.count>0 {pad.active=false}
+        planet_keys(mut atlas,mut city,monotonic)
         release_motion(mut city.cache.join,city.dial,real,monotonic)
         let live_time=current_clock(city.dial)
-        let shifted=city.dial.notify && (previous!=city.dial.replay+city.dial.value || held)
+        let shifted=city.dial.notify && (previous!=city.dial.replay+city.dial.value || calendar!=city.dial.calendar || held)
         if shifted || city.dial.running {city.bus.last=0}
         if city.dial.notify {
             let offset=city.dial.replay+city.dial.value
             let minutes=offset/60000
             let elapsed=(selected_time(real,city.dial)-real)/60000
             let when=vegas_date(selected_time(real,city.dial))
-            std.sys.Stdio.eprintln("City offset ${minutes} min · Vegas ${when.year}-${when.month}-${when.day} ${when.hour}:${when.minute} · UTC offset ${when.offset} min · elapsed ${elapsed} min · offset ms ${offset}")
+            std.sys.Stdio.eprintln("City offset ${minutes} min · Vegas ${when.year}-${when.month}-${when.day} ${when.hour}:${when.minute} · UTC offset ${when.offset} min · elapsed ${elapsed} min · calendar ${city.dial.calendar} · offset ms ${offset}")
         }
         // The dial is sampled on every frame. Its origin belongs only
         // to the acceleration curve, never to the city or its schedules.
@@ -251,6 +338,40 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         effective=soften(before,sky,real-changed)
         noaa_update(mut grid,inq,outq,serial,archive.scans,real,city.now,city.dial,regional)
         let selected=vegas_downloads(archive,grid.data,live.recent,city.pan,real,city.now,city.dial,online,effective)
+        if atlas.input.mode!=0 {
+            let arrived=planet_advance(mut atlas,camera_ms)
+            let box=planet_window(atlas.input.pose.globe)
+            if arrived {
+                box=PlanetWindow{near:true,inside:true}
+                std.sys.Stdio.eprintln("Camera home to 0,0")
+            }
+            if atlas.input.from_native && atlas.input.pinch && planet_unchanged(atlas.input) {
+                box=PlanetWindow{x:atlas.back_x,y:atlas.back_y,n:atlas.field,near:true,inside:true}
+            }
+            if !arrived {planet_retain(mut box,atlas.back_x,atlas.back_y,atlas.field)}
+            if box.near {planet_position(mut city.pan,mut city.lens,box.x,box.y,box.n)}
+            if box.inside {
+                resume= !atlas.was_map
+                atlas.was_map=true
+                if !atlas.input.drag && !atlas.input.pinch && atlas.began<0 && atlas.flight.span==0 {
+                    atlas.input=AtlasInput{}
+                    atlas.was_map=false
+                    std.sys.Stdio.eprintln("Atlas · joined Las Vegas · field ${box.n}/128 · centre ${box.x+1280},${box.y+832}")
+                }
+            } else {
+                atlas.was_map=false
+                if box.near {
+                    window_selected_layers(mut city,day,night,margin_day,margin_night,rtc,real,selected,live,false,valley_first_row(box))
+                }
+                let weather=selected.sky
+                atlas_observe(mut atlas,archive.book,survey.scans,city.now,online)
+                let produced=atlas_frame(mut atlas,survey,orders,edges,results,streets,threaded,parallel,city.now,city.phase,monotonic,box,city.lens.field,city.ridges.traffic,weather)
+                let .Some(n)=atlas_submission(produced,atlas_front,atlas.scene.keys) else {continue}
+                if deliver_picture(mut gpu,mut buffers,picture,builder,atlas.scene.pixels,atlas.scene.keys[..n])==0 {status=1;break}
+                atlas_front=true
+                continue
+            }
+        }
         window_selected(mut city,day,night,margin_day,margin_night,rtc,real,selected,live)
         if !logged && live_time {
             let t=vegas_date(city.now)
@@ -265,11 +386,15 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
             std.sys.Stdio.eprintln("adsb.fi · first airborne report rendered inside the active camera")
         }
         let was_gl=gpu.b!=0
-        if city.damage!=0 && deliver_picture(mut gpu,mut buffers,picture,builder,city.pixels,city.keys)==0 {return 1}
+        // Neither scene can describe damage relative to the other.
+        if resume || atlas_front {
+            if deliver_picture(mut gpu,mut buffers,picture,builder,city.pixels,[])==0 {status=1;break}
+            atlas_front=false
+        } else if city.damage!=0 && deliver_picture(mut gpu,mut buffers,picture,builder,city.pixels,city.keys)==0 {status=1;break}
         if was_gl && gpu.b==0 {std.sys.Stdio.eprintln("Continuing with memory textures")}
         // Update at most once per two-minute slot or after a finished
         // gesture. Keep FS work out of the interaction and first refresh.
-        if saving && city.dial.replay==0 && !city.pan.held && city.pan.glide.total==0 && city.pan.x==city.pan.tx && city.pan.y==city.pan.ty && Back.now()/1000-city.pan.when>=1300 {
+        if saving && city.dial.replay==0 && atlas.flight.span==0 && !city.pan.held && city.pan.glide.total==0 && city.pan.x==city.pan.tx && city.pan.y==city.pan.ty && Back.now()/1000-city.pan.when>=1300 {
             let checkpoint=linux_checkpoint(city.pan)
             let moved=camera_moved(city.memory,checkpoint)
             if (moved || (live_time && real>=next_sample)) && real>=city.memory.epoch && (live_time || city.memory.epoch>0) {
@@ -289,7 +414,21 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
             }
         }
     }
-    0
+        std.sync.Channel.close(orders)
+        std.sync.Channel.close(edges)
+        std.sync.Channel.close(results)
+        std.sync.Channel.close(streets.requests)
+        std.sync.Channel.close(streets.replies)
+        std.tasks.Task.join_ok(move vehicles)
+        std.tasks.Task.join_ok(move guard)
+        std.tasks.Task.join_ok(move job)
+    }
+    std.sync.Channel.release(move orders)
+    std.sync.Channel.release(move edges)
+    std.sync.Channel.release(move results)
+    std.sync.Channel.release(move streets.requests)
+    std.sync.Channel.release(move streets.replies)
+    status
 }
 
 // The optional gauge record belongs to the public weather replay only.
@@ -319,11 +458,11 @@ fn vegas_archive(enabled:bool)->VegasArchive needs {std.sys.Fs} {
 }
 
 fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now:i64,phase:i64,t:VegasTime,sky:Conditions,rtc:Timetable,pan:Pan,rooms:[RoomReturn],live:Observations,mut coachview:CoachView,mut pix:[u32],mut prev:[u64],mut tiles:u64,mut snapshot:ProjectionCache,mut sides:[u32])->i32 {
-    view_coaches(mut coachview,now,phase,t,rtc,live)
+    if !snapshot.capturing {view_coaches(mut coachview,now,phase,t,rtc,live)}
     // The centered plate already fills the screen. For any shifted
     // camera draw the same atmosphere once over the assembled view.
     let center=pan.x==0 && pan.y==0
-    let rain=if center {Rain{}} else {rain_at(sky,now)}
+    let rain=if center || snapshot.capturing {Rain{}} else {rain_at(sky,now)}
     let district=DistrictClock{now:now,phase:phase,rain:rain,terminal:live.terminal,sky:sky}
     // Keep coach continuity and the history count even when the original
     // streets are out of frame. All other city marks are reconstructed
@@ -340,11 +479,12 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
         shot_ride(mut pix,mut prev,mut tiles,snapshot.south,pan,t,district)
         plaza_watch(mut pix,mut prev,mut tiles,snapshot.south,pan,now,t)
         apple_coaster(mut pix,mut prev,mut tiles,day,snapshot.south.dark,pan,t,district)
-        ascii_repaint(mut pix,prev,mut snapshot.fits)
+        if !snapshot.capturing {ascii_repaint(mut pix,prev,mut snapshot.fits)}
         return seen_far
     }
     snapshot.far=false
-    let clip=plate_clip(pan,snapshot.south.current.len(),pan.north && north_ready(snapshot.south))
+    let visible=plate_clip(pan,snapshot.south.current.len(),pan.north && north_ready(snapshot.south))
+    let clip=mirror_guard(visible,snapshot.optics)
     let aligned=pan.y==0 && (pan.x==0 || pan.x==200)
     if snapshot.prepared {
         snapshot.prepared=false
@@ -354,6 +494,8 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
         restore_plate(mut frame,base,clip)
     }
     caesars_asphalt(mut frame,day,t,sky,clip,snapshot.south.solar)
+    // Pass the held-page flag through both clocks to the east curb heads.
+    clip.road_backdrop=pan.road_backdrop
     // Render a trip only once. At the centre no margin work is needed.
     let extent=if pan.x==0 {0u64} else {sides.len()}
     restore_sides(mut sides,wings,pan.x)
@@ -367,16 +509,17 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
         restore_sides(mut snapshot.prior_sides,wings,pan.x)
         let previous=[Coach{};16]
         let count=rtc_active(mut previous,rtc.calendar,rtc.times,vegas_date(join.outgoing),join.outgoing)
-        panel_services(mut view,day,now,join.outgoing,t,sky,previous,count,mut snapshot.prior_rows,mut snapshot.prior_sides[..extent],clip,center,
-            snapshot.south.leds,snapshot.south.bepis,snapshot.south.sphere_visit,snapshot.south.planets)
+        panel_services(mut view,day,now,join.outgoing,t,sky,previous,count,mut snapshot.prior_rows,mut snapshot.prior_boulevard,mut snapshot.prior_sides[..extent],clip,center && !snapshot.capturing,
+            snapshot.south.leds,snapshot.south.bepis,snapshot.south.sphere_visit,snapshot.south.planets,snapshot.optics.lake)
     }
-    panel_services(mut frame,day,now,phase,t,sky,coachview.vehicles,coachview.size,mut snapshot.bookings,mut sides[..extent],clip,center,
-            snapshot.south.leds,snapshot.south.bepis,snapshot.south.sphere_visit,snapshot.south.planets)
+    panel_services(mut frame,day,now,phase,t,sky,coachview.vehicles,coachview.size,mut snapshot.bookings,mut snapshot.boulevard,mut sides[..extent],clip,center && !snapshot.capturing,
+            snapshot.south.leds,snapshot.south.bepis,snapshot.south.sphere_visit,snapshot.south.planets,snapshot.optics.lake)
     if join.weight!=0 {
         join_pixels(mut frame,view,join.weight)
         join_pixels(mut sides[..extent],snapshot.prior_sides[..extent],join.weight)
     }
     home_lights(mut frame,rooms,now,t.daylight)
+    mirror_center(mut snapshot.optics,mut frame,visible,t,phase,conditions_light(t,sky),snapshot.south.solar)
     // At y=0 a pan into the original east margin can see the beam
     // before the southern map enters the viewport.
     if pan.x>0 && !beyond_plate(pan) && snapshot.south.current.len()==CROP_SIZE {
@@ -390,6 +533,18 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
         world_view(mut view,frame,sides,mut snapshot.south,pan,conditions_light(t,sky))
         seen=district_view(mut view,mut pix,mut prev,mut tiles,mut snapshot,pan,conditions_light(t,sky),
             points,count,district,t,live.flights)
+    } else if snapshot.capturing {
+        if center {copy_pixels(mut view,0,frame,0,view.len())}
+        else {viewport(mut view,frame,sides,pan.x,pan.y)}
+        if count>0 {seen=aircraft_in_view(mut view,points,count,now,t.daylight,pan.x,pan.y)}
+        // At a reduced overview scale there is no second full-resolution
+        // foreground. Keep the moving cars, shows, flights and glass and
+        // go directly to the box filter, before any character is built.
+        if center && snapshot.compact {
+            snapshot.plain=true
+            return seen
+        }
+        lens_rgb(mut pix,view,mut prev,mut tiles)
     } else if snapshot.dense || rain.wet>0 || rain.light>0 {
         // A wet margin needs the complete viewport, including its wing.
         // Keep sparse projection here unless the exposure changed sharply.
@@ -431,7 +586,7 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
     golf_range(mut pix,mut prev,mut tiles,day,pan,t,district)
     grand_river(mut pix,mut prev,mut tiles,day,pan,t,district)
     apple_coaster(mut pix,mut prev,mut tiles,day,snapshot.south.dark,pan,t,district)
-    ascii_repaint(mut pix,prev,mut snapshot.fits)
+    if !snapshot.capturing {ascii_repaint(mut pix,prev,mut snapshot.fits)}
     seen
 }
 fn city_check(day:[u32],night:[u32])->i32 needs {Back,std.sys.Clock,std.sys.Stdio,std.sys.Fs} {

@@ -1,12 +1,12 @@
 namespace projector
 
-// Lake Mead, measured again on 10 and 15 December 2026. Coordinates are
+// Lake Mead, measured again on 10, 15, 22 and 25 December 2026. Coordinates are
 // signed strip_xy samples. Keep this layer on the relief tile, before
 // cutting out the city and fitting the shared printable font.
 // Contains OpenStreetMap and modified Copernicus Sentinel data.
 // See docs/HARBORS.md for registration, attribution and uncertainty.
 priv fn mead_site(x:i32,y:i32)->i32 {
-    if x>13300-256 && x<13612 && y> -4540-256 && y< -4354 {return 1}
+    if x>13252-256 && x<13650 && y> -4555-256 && y< -4352 {return 1}
     if x>11680-256 && x<11936 && y> -7870-256 && y< -7750 {return 2}
     0
 }
@@ -87,16 +87,20 @@ priv fn mead_berth(t:MeadTile,water:u32,seed:i32,pitch:f64,s:f64,r:f64,span:f64)
     let end=if i%2==0 {f} else {pitch-f}
     let k=seed+i*47+(if port {205} else {0})
     let p=(k*k%997)*73%103
-    let length=if pitch>5.1 {12.2} else {9.15}
+    let length=if pitch>=6.0 {14.3} else if pitch>5.1 {12.2} else {9.15}
     if end<0.85 && v<length+0.35 {
         return if v>length-0.4 {t.walk} else {t.pile}
     }
-    if p<17 {return water}
+    let wide=pitch>=6.0
+    if p<(if wide {8} else {17}) {return water}
     let h=(v-1.55)/(length-0.7-(p%6).to_f64()*0.31)
     if h<0.0 || h>1.0 {return water}
-    let beam=(pitch-1.5)*0.5*std.f64.min(1.0,(1.0-h)*3.8)
+    let beam=(pitch-(if wide {1.0} else {1.5}))*0.5*std.f64.min(1.0,(1.0-h)*3.8)
     if std.f64.abs(end-(pitch+0.7)*0.5)>beam {return water}
-    if h>0.16 && h<0.49 && (p%4)!=1 {return t.trim}
+    if h>0.16 && h<0.49 && (p%4)!=1 {
+        if wide && p%3!=0 {return if p%2==0 {t.roof} else {t.edge}}
+        return t.trim
+    }
     if p%7==0 {return t.roof}
     t.boat
 }
@@ -122,6 +126,27 @@ priv fn mead_wet(t:MeadTile,mask:[u8],x:i32,y:i32)->bool {
     (mask[4*(8195*v+u).to_u64()+2]&15)==7
 }
 
+// Only two continuous projected rows change width at a shared end.
+// Combine their complementary coverage before quantizing the cast.
+// A ramp extends 1.5 m. The small change of bearing displaces either
+// edge by <0.3 m, so a two-metre check covers both soft tips.
+priv fn mead_join(a:i32,b:i32,c:i32,d:i32,u:f64,v:f64,alpha:u32)->u32 {
+    let first=c==13354 && d== -4437 || c==13375 && d== -4519
+    let next=if c==13354 && d== -4437 {berth_axis(50.0,2.0)}
+        else if c==13375 && d== -4519 {berth_axis(59.0,5.0)}
+        else if a==13354 && b== -4437 {berth_axis(-29.0, -1.0)}
+        else if a==13375 && b== -4519 {berth_axis(-41.0, -3.0)}
+        else {return alpha}
+    let x=if first {u-(c-a).to_f64()} else {u}
+    let y=if first {v-(d-b).to_f64()} else {v}
+    let width=if !first {13.5} else if c==13375 {6.8} else {10.35}
+    let s=x*next.tx+y*next.ty
+    let r=std.f64.abs(x*next.nx+y*next.ny)
+    let other=mead_falloff(std.f64.min(s,width-r))
+    if other==0 {return alpha}
+    if first {0u32} else {std.num.min(256u32,alpha+other)}
+}
+
 // Inverse sampling produces straight edges at any bearing. Every
 // structure is registered to a world axis, never a section boundary.
 priv fn mead_line(mut out:[u32],t:MeadTile,mask:[u8],a:i32,b:i32,c:i32,d:i32,kind:i32,p:MeadCast,raw:[u8]) {
@@ -137,12 +162,17 @@ priv fn mead_line(mut out:[u32],t:MeadTile,mask:[u8],a:i32,b:i32,c:i32,d:i32,kin
     let ax=berth_axis((c-a).to_f64(),(d-b).to_f64())
     if ax.span==0.0 {return}
     let seed=(a*19-b*47)%893
-    let pitch=if seed%4==1 || b< -7000 {5.7} else {4.65}
-    let width=if ax.span>250.0 {12.2} else if ax.span<100.0 {8.1} else {10.35}
+    // Only broad, consistently bright slip rows get the larger modeled
+    // footprint. Preserve the narrow water runs beside the main walks.
+    let broad=a>=13490 && (b<= -4440 || b== -4437 || b== -4424 || b== -4396)
+    let pitch=if broad {6.1} else if a>=13422 || seed%4==1 || b< -7000 {5.7} else {4.65}
+    let bright=kind==2 && (b== -4531 || b== -4522 || a==13370 || a==13371 || a==13325 || a>=13505)
+    let width=if bright && a<13505 {13.5} else if bright {12.0} else if a==13375 {6.8}
+        else if ax.span>250.0 {12.2} else if ax.span<100.0 {8.1} else {10.35}
     // Ridges sit just above the eaves, with the front edge left in relief.
     let lift=1.15
     let side=ax.nx*p.dx+ax.ny*p.dy
-    let hw=if kind==2 {width+6.0} else if kind==0 {5.0} else {15.5}
+    let hw=if kind>=3 {4.5} else if kind==2 {width+6.0} else if kind==0 {5.0} else {15.5}
     for y in y0..=y1 {
         let v=(y-b).to_f64()-dy
         for x in x0..=x1 {
@@ -156,9 +186,23 @@ priv fn mead_line(mut out:[u32],t:MeadTile,mask:[u8],a:i32,b:i32,c:i32,d:i32,kin
             if shade {
                 let opacity=mead_falloff(std.f64.min(tip,width-std.f64.abs(r)))
                 if opacity==0 {continue}
+                if tip<2.0 {
+                    opacity=mead_join(a,b,c,d,u,v,opacity)
+                    if opacity==0 {continue}
+                }
                 let source=mead_origin(x-std.f64.round(dx).to_i32(),y-std.f64.round(dy).to_i32())
                 if (raw[source+2]&15)!=7 {continue}
                 out[k]=brighten(water,256-(opacity.to_f64()*p.opacity/256.0+0.5).to_u32())
+            } else if kind>=3 {
+                let barrier=kind==3
+                let dist=std.f64.abs(r)
+                let w=if barrier {0.95} else {1.65}
+                let mix=mead_falloff(std.f64.min(tip+w,w-dist))
+                if mix>0 {
+                    let deck=if barrier {twilight(t.boat,t.edge,if a>=13626 || a>=13389 && a<13485 {95} else {29})}
+                        else if dist<1.1 {t.walk} else {t.edge}
+                    out[k]=twilight(deck,water,mix)
+                }
             } else if kind==1 {
                 out[k]=mead_pixel(t,water,seed,pitch,ax,s,r)
             } else if kind==0 {
@@ -183,7 +227,8 @@ priv fn mead_line(mut out:[u32],t:MeadTile,mask:[u8],a:i32,b:i32,c:i32,d:i32,kin
                     else if edge<1.2 {t.edge}
                     else if across*side>0.0 {twilight(t.edge,t.roof,61)}
                     else {t.roof}
-                out[k]=twilight(color,face,alpha)
+                let finish=if bright && edge>=1.2 {twilight(t.boat,color,173)} else {color}
+                out[k]=twilight(finish,face,alpha)
             }
         }
     }
@@ -199,6 +244,7 @@ priv fn mead_sweep(mut out:[u32],x:i32,y:i32,light:i32,mask:[u8],site:i32,p:Mead
         roof:mead_tone(0x223142,0xbcced1,day),edge:mead_tone(0x111f2b,0x657c89,day),
         light:mead_tone(0xffc368,0xf0e2b3,day)}
     if site==1 {
+        hemenway_waterfront(mut out,t,mask,p,raw)
         // Las Vegas Boat Harbor and Lake Mead Marina at Hemenway.
         for r in [
             [13313i32,-4531,13307,-4436,2],[13334,-4522,13434,-4514,2],
@@ -225,7 +271,7 @@ priv fn mead_sweep(mut out:[u32],x:i32,y:i32,light:i32,mask:[u8],site:i32,p:Mead
             [13517,-4400,13509,-4388,0],[13523,-4418,13528,-4416,0],
             [13513,-4400,13516,-4398,0],[13505,-4386,13507,-4384,0],
             [13533,-4400,13525,-4385,0]
-        ] {mead_line(mut out,t,mask,r[0],r[1],r[2],r[3],r[4],p,raw)}
+        ] {hemenway_row(mut out,t,mask,r[0],r[1],r[2],r[3],r[4],p,raw)}
     } else {
         // Callville Bay. Leave the older inland approach empty.
         for r in [
@@ -327,4 +373,15 @@ fn valley_harbors(mut out:[u32],x:i32,y:i32,sky:MojaveSky,raw:[u8]) {
         p.project=false
     }
     mead_sweep(mut out,x,y,light,raw[start..],site,p,raw)
+}
+
+test "Mead joined covers combine fractional tips into one exposure" {
+    // At each shared endpoint both tapers have half coverage.
+    assert mead_join(13325,-4438,13354,-4437,29.0,1.0,128)==0
+    assert mead_join(13354,-4437,13404,-4435,0.0,0.0,128)==256
+    assert mead_join(13334,-4522,13375,-4519,41.0,3.0,128)==0
+    assert mead_join(13375,-4519,13434,-4514,0.0,0.0,128)==256
+    // Keep the exposed shoulder where the next roof is narrower.
+    assert mead_join(13334,-4522,13375,-4519,40.7,6.0,117)==117
+    assert mead_join(13342,-4417,13366,-4418,24.0, -1.0,128)==128
 }

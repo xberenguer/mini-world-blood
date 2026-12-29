@@ -1,0 +1,104 @@
+namespace projector
+
+// City of Monterey Park speed layer (12 Oct 2026) and sign inventory.
+// The interval is an outgoing LST1 segment, [first,end), only where the
+// entire segment was matched and the source speed was missing. Other
+// directions of an OSM way can have different bounds. See ROADCHECKS.md.
+fn mp_limit(id:u64,i:u64)->i32 {
+    if id==91866 || id==156106 {
+        // Wilcox. Lines 17 and 48, signs 6123 and 6113. No coverage
+        // through Riggin. Do not carry the last sign across that gap.
+        if id==91866 {
+            if i>=44 && i<71 {return 25}
+            if i>=78 && i<84 {return 35}
+        } else {
+            if i>=64 && i<74 {return 35}
+            if i>=81 && i<108 {return 25}
+        }
+    }
+    // E Markland 19, E Riggin 32.
+    if (id==31230 && i>=8 && i<25) || (id==63384 && i<18) {return 25}
+    if (id==153500 && i>=26 && i<40) || (id==161593 && i>=2 && i<17) {return 30}
+    // Fulton 20 and 33. The short transition remains unresolved.
+    if (id==161592 && i>=1 && i<22) || (id==161602 && i>=51 && i<69) {return 25}
+    if (id==161592 && i>=25 && i<33) || (id==161602 && i>=40 && i<48) {return 30}
+    0
+}
+
+const MP_ROUTES:[u64;8]=[31230,63384,91866,153500,156106,161592,161593,161602]
+const MP_DEMAND:u32=0x6f6c5297
+
+// Re-time only the in-memory LAD1 clock, once at load. Keep packed LST1,
+// daily demand, lanes, controller ids and all unreviewed segment durations
+// unchanged. The revised cumulative time must reach every downstream gate
+// and the route end as well as the distance/time inverse used on screen.
+priv fn mp_route(paths:[u8],mut d:[u8],id:u64,r:RimRoute)->bool {
+    let adjust=0i64
+    let prior=0i64
+    let last= -2001i64
+    let gates=0u64
+    for j in 1u64..r.points {
+        let i=r.first+j
+        let old=la_street_clock(d,i)
+        let cm=la_street_mark(paths,i)
+        let mph=mp_limit(id,j-1)
+        // Same 87 percent nominal pace as the LAD1 builder for a posted limit.
+        let kph=mph.to_f64()*1.609344*0.87
+        if mph>0 {
+            let attr=la_trip_read(paths,LA_TRIP_POINTS+20*(i-1)+16)&0xffffff
+            if paths[LA_TRIP_ATTR+16*attr+11]!=0 {return false}
+            let span=cm-la_street_mark(paths,i-1)
+            let dt=std.f64.round(36.0*span.to_f64()/kph).to_i64()
+            if dt<1 {return false}
+            adjust+=dt-(old-prior)
+        }
+        prior=old
+        let now=old+adjust
+        if now<=0 {return false}
+        std.bytes.store_u32_le_slice(mut d,LA_TRIP_RUN+4*i,now.to_u32())
+        // LAD1 keeps the first consecutive gate in a 20 m approach
+        // cluster. A retained mark stands 4.3 m before its vertex.
+        if (paths[LA_TRIP_POINTS+20*i+19]&7)==0 {continue}
+        if cm-last>2000 {
+            if gates>=r.stops {return false}
+            let k=r.signals+gates*12
+            let mark=la_trip_read(d,k).to_i64()+adjust
+            if mph>0 {
+                mark=std.num.max(0i64,now-std.f64.round(15480.0/kph).to_i64())
+                let speed=std.f64.round(kph/0.36).to_u32()
+                let kind=std.bytes.load_u32_le(d,k+8)&0xffff0000
+                std.bytes.store_u32_le_slice(mut d,k+8,kind|speed)
+            }
+            if mark<0 || mark>now {return false}
+            std.bytes.store_u32_le_slice(mut d,k,mark.to_u32())
+            gates+=1
+        }
+        last=cm
+    }
+    if gates!=r.stops || prior!=r.length {return false}
+    std.bytes.store_u32_le_slice(mut d,r.week+4,(r.length+adjust).to_u32())
+    true
+}
+
+fn mp_retime(mut data:LaStreetData)->bool {
+    for id in MP_ROUTES {
+        let r=la_street_route(data,id)
+        if !mp_route(data.paths,mut data.demand,id,r) {return false}
+    }
+    std.hash.crc32c(data.demand)==MP_DEMAND
+}
+
+test "Municipal limits leave the Wilcox and Fulton transitions and excluded directions alone" {
+    let n=0i32
+    for id in MP_ROUTES {
+        for i in 0u64..152 {if mp_limit(id,i)>0 {n+=1}}
+    }
+    assert n==189
+    assert mp_limit(91866,70)==25 && mp_limit(91866,71)==0 && mp_limit(91866,77)==0
+    assert mp_limit(91866,78)==35 && mp_limit(91866,83)==35 && mp_limit(91866,84)==0
+    assert mp_limit(156106,73)==35 && mp_limit(156106,74)==0 && mp_limit(156106,81)==25
+    assert mp_limit(161602,47)==30 && mp_limit(161602,48)==0 && mp_limit(161602,51)==25
+    assert mp_limit(161592,21)==25 && mp_limit(161592,22)==0 && mp_limit(161592,25)==30
+    assert mp_limit(153500,25)==0 && mp_limit(153500,26)==30
+    assert mp_limit(153682,125)==0
+}

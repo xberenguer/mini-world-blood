@@ -1,0 +1,105 @@
+namespace projector
+
+// The December Valley lane survey at West Cactus Avenue. OSM I-15 way
+// 619101590, northbound, five lanes. Each native sample has four zone-10
+// halves, a set exposure bit and independently observed crown ink in the
+// instrumented survey. The saved direction word includes its lane mask.
+fn i15_cactus_marks()->[(i32,i32,u32);11] {
+    [(4053i32,3134i32,0x01fc5907u32),(4054,3134,0x01fc5907),(4052,3135,0x00385906),
+     (4069,3143,0x700058fd),(4068,3144,0x3e0058fc),(4069,3144,0x3e0058fc),
+     (4066,3145,0x3fc058fb),(4067,3145,0x3fc058fb),(4068,3145,0x3fc058fb),
+     (4069,3145,0x3fc058fb),(4067,3146,0x7ff058fa)]
+}
+
+fn i15_cactus_open(x:i32,y:i32,word:u32)->bool {
+    if y<3134 || y>3146 {return false}
+    let bit=x-(valley_x(word,(y-832).to_u64())+8)/16+8
+    bit>=0 && bit<16 && ((word>>(16+bit).to_u32())&1)!=0
+}
+
+// After valley_survey_lanes has recorded every visibility bit, return
+// these samples to the ordinary pavement class used by landscaping.
+// Check the whole set first. Neither pass changes the route or color.
+fn i15_cactus_pave(mut zones:[u8],cols:i32,left:i32,top:i32,tail:[u32],stamp:i64)->bool {
+    if stamp!=1798320081 || tail.len()!=3328 || cols<36 || cols>12032 ||
+        left< -995 || left>4052 || top<0 || top>3134 {return false}
+    let marks=i15_cactus_marks()
+    let at=[0u64;11]
+    let stride=cols.to_u64()
+    for j in 0u64..11 {
+        let (x,y,word)=marks[j]
+        if tail[(1664+y-MAP_H).to_u64()]!=word || !i15_cactus_open(x,y,word) {return false}
+        let u=(2*(x-left)).to_u64()
+        if u+1>=stride {return false}
+        let k=(2*(y-top)).to_u64()*stride+u
+        if k+stride+1>=zones.len() || zones[k]!=10 || zones[k+1]!=10 ||
+            zones[k+stride]!=10 || zones[k+stride+1]!=10 {return false}
+        at[j]=k
+    }
+    for k in at {
+        zones[k]=1
+        zones[k+1]=1
+        zones[k+stride]=1
+        zones[k+stride+1]=1
+    }
+    true
+}
+
+// CNP1 addresses half-sample lanes relative to (-6243,-1664). Filter
+// only the corresponding source halves of the checked replacement. A
+// canopy outside the pavement remains free to cast across these lanes.
+@inline
+fn i15_cactus_bits(bits:u8,u:i32,v:i32)->u8 {
+    if v<9596 || v>=9622 || u<20584 || u>20624 {return bits}
+    let y=v/2-1664
+    let out=bits
+    for pin in i15_cactus_marks() {
+        if pin.1!=y {continue}
+        let dx=2*(pin.0+6243)-u
+        if dx>=0 && dx<=6 {out=out&(255u8^(3u8<<dx.to_u8()))}
+    }
+    out
+}
+
+test "I15 deck Cactus marks preserve lane ownership and reject a bad final sample atomically" {
+    let tail=[0u32;3328]
+    let marks=i15_cactus_marks()
+    for pin in marks {
+        tail[(1664+pin.1-MAP_H).to_u64()]=pin.2
+        assert i15_cactus_open(pin.0,pin.1,pin.2)
+        assert !i15_cactus_open(pin.0,pin.1,pin.2&65535)
+    }
+    let keep=tail
+    let zones=[10u8;936]
+    zones[25*36+31]=8
+    assert !i15_cactus_pave(mut zones,36,4052,3134,tail,1798320081)
+    assert zones[2]==10 && zones[3]==10
+    zones[25*36+31]=10
+    assert !i15_cactus_pave(mut zones,36,4052,3134,tail,0)
+    assert i15_cactus_pave(mut zones,36,4052,3134,tail,1798320081)
+    let corrected=0i32
+    for z in zones {if z==1 {corrected+=1}}
+    assert corrected==44
+    for j in 0u64..3328 {assert keep[j]==tail[j]}
+    assert !i15_cactus_pave(mut zones,36,4052,3134,tail,1798320081)
+}
+
+test "I15 deck filters exactly the eleven registered Cactus canopy sources" {
+    let n=0i32
+    for y in 9594i32..9624 {
+        for col in 2572i32..2580 {
+            let u=8*col
+            let b=i15_cactus_bits(255,u,y)
+            for j in 0i32..8 {
+                let hit=(b&(1u8<<j.to_u8()))==0
+                let marked=false
+                for pin in i15_cactus_marks() {
+                    if (u+j)/2-6243==pin.0 && y/2-1664==pin.1 {marked=true}
+                }
+                assert hit==marked
+                if hit {n+=1}
+            }
+        }
+    }
+    assert n==44
+}

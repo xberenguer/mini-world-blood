@@ -4,7 +4,7 @@
 
 [Start south of Home](https://xberenguer.github.io/mini-world-blood/#view=1798437700000,560,350) · This slowed replay uses the Home key. Your camera only moves when you ask it to.
 
-Returning home springs back to the original Strip and Sphere view in about half a second nearby or just under a second from across the valley. The zoom stays fixed. Grab the border mid-flight to take control again. The selected time keeps running. A held edge stops, and releasing the mouse leaves the camera at home.
+Returning home moves and zooms together to the original Strip and Sphere view. The camera eases into motion and stops without bouncing. A nearby trip takes about a third of a second, and a trip from the full valley takes just under a second. Grab the wallpaper mid-flight to take control again. The selected time keeps running. A held edge stops, and releasing the mouse leaves the camera at home.
 
 ## macOS
 
@@ -15,13 +15,14 @@ The desktop layer passes clicks through to Finder. Open **LV** in the menu bar t
 | Move left or right | Move map → Left or Right | Tap or hold A or D |
 | Move up or down | Move map → Up or Down | Tap or hold W or S |
 | Center on the Strip | Central Strip | H or Home |
+| Zoom out, restore 1× or zoom in | — | Command with minus, 0 or plus |
 | Stop the tour here | Move map → Hold this view | The window starts in manual mode |
 | Restart the tour | Tour the map | Available in desktop mode |
 | Return to live time | Return to current time | L |
 
 Menu and keyboard commands move along one axis. On the extended map a step moves 320 display pixels across or 224 vertically, with a stop at the center when crossing either axis. A direction at the map limit stays there. The opposite direction always moves back. Choose a named district to jump farther. Without the southern map, only the side margins are available. Without registered margins, the view stays centered.
 
-The window uses the physical W, A, S, D and H positions on a US keyboard. The arrow keys control time. Switching windows cancels a held key. No global shortcut, accessibility permission or wallpaper setting is required.
+The focused map uses the physical W, A, S, D and H positions on a US keyboard. For plus, press Command + Shift + equals. Each zoom press sends one request. Holding a key does not repeat it. The arrow keys control time. Switching windows cancels a held key. No global shortcut, accessibility permission or wallpaper setting is required.
 
 ### Resuming a desktop view on macOS
 
@@ -33,6 +34,10 @@ Only launches with `--at X Y` print a line such as `Held view 6072 365` to stand
 
 On the full desktop map, open **Vegas Places**, type part of a name and press Enter. You can also select a row with the mouse. Try **Hemenway Harbor**, **Callville Bay**, **Calico Hills** or **Las Vegas Motor Speedway**. Search for **Hemenway** to pick the floating docks or the park in Boulder City. The clock stays where you set it. Command + F3 brings you back to the Strip.
 
+Search for **Silverado** to jump to **Silverado Ranch Park** in the South valley at pan `(6840, 4402)`. **South Point** remains a separate stop. With the valley map, choose the park from **LV** on macOS or **Destinations** on the web.
+
+Use **−**, **1×** and **+** beside the search box to zoom out, return to normal magnification or zoom in. The picker stays open. Press **Tab** from search to reach the controls. With a control or a result focused, type **−**, **0** or **+**. While editing a search, the same keys enter text as usual.
+
 To open the same picker from a checkout, run `python3 tools/vegas_places.py`. It uses GTK 4 with PyGObject. The command-line options only need Python 3.
 
 ```sh
@@ -40,24 +45,28 @@ python3 tools/vegas_places.py --list
 python3 tools/vegas_places.py --go "Callville Bay"
 ```
 
-The desktop needs the complete Summerlin map. Eleven additional stops also need the [regional files](VALLEYWORK.md). Requests expire after three seconds. The picker sends only a named location through a private file in `XDG_RUNTIME_DIR`. It leaves display scale, shortcuts and the clock queue alone.
+The Linux picker needs the complete Summerlin map. That covers Silverado Ranch Park. For regional stops such as Hemenway Harbor, add the [regional files](VALLEYWORK.md). Requests expire after three seconds. The picker sends named locations and zoom requests through separate private files in `XDG_RUNTIME_DIR`. It leaves desktop display scale, shortcuts and the clock queue alone.
+
+Keep [vegas_zoom.py](../tools/vegas_zoom.py) beside [vegas_places.py](../tools/vegas_places.py). A launcher can send a single tap with `/usr/bin/python3 -ISB tools/vegas_zoom.py +`, substituting `-` or `0` for zoom out or reset. Neither file installs a shortcut. The active wallpaper reads zoom requests by default. To disable the reader, start the projector with `MINI_WORLD_ZOOM_KEYS=0`.
 
 ## Returning to a saved view on Linux
 
-On a regional installation, let go of the border and leave the view still for about two seconds. The next start resumes there, even at Lake Mead. Returning to the Strip and letting it settle replaces that saved view.
+On a regional installation, release the pointer and leave the view still for about two seconds. The next start resumes there, even at Lake Mead. Returning to the Strip and letting it settle replaces that saved view.
 
 With fewer map layers the camera opens at the nearest available edge. A routine history update keeps the original coordinates for the next full launch. Moving to a different place on the smaller map replaces them. Older releases can still read the shorter camera path.
 
 ## Moving around
 
-Each half of the 200-pixel border points to its nearest corner. The center passes through. Only the exposed part of the wallpaper receives input. The same split applies in the focused Mac window after fitting the image.
+On the Linux wallpaper, click and drag from any exposed point. A click in the center stays still until you drag. Spreading two fingers on the trackpad zooms toward the pointer. The original **1×** view is the closest scale for all interactive controls. Pinching zooms out, up to the whole map when the regional survey is installed. At the boundaries the camera stops where the imagery runs out. Only gestures over the wallpaper are handled. Windows in front keep their normal input and no keyboard focus is requested.
+
+Each half of the 200-pixel border still points to its nearest corner. Press there to step diagonally or hold to keep traveling. A drag takes over in any direction. The focused macOS window retains its own edge controls.
 
 | Press in the border | Left half | Right half |
 | --- | --- | --- |
 | Top half | ↖ Up left | ↗ Up right |
 | Bottom half | ↙ Down left | ↘ Down right |
 
-On the 2560 × 1664 canvas the right half starts at x = 1280 and the lower half starts at y = 832. Taps and holds follow the two street directions in the projected map. A tap moves 320 pixels across. The up-right and down-left pair moves 215 pixels vertically. The up-left and down-right pair moves 233 pixels vertically. Where the map extends through the center, a diagonal tap crosses it at full length. At an outer limit only the available distance remains. The original south-only extension still stops at the center on a return tap. The initial press fixes the direction, even if the pointer drifts over a dividing line. Hold for continuous travel and release to coast briefly. A tap and a hold start the same way, and both carry the current speed through release. Repeated taps add destinations without raising the speed limit. A diagonal hold slows as it reaches a map boundary and keeps sliding on the remaining axis. Drag from the border for direct placement.
+On the 2560 × 1664 canvas the right half starts at x = 1280 and the lower half starts at y = 832. Taps and holds follow the two street directions in the projected map. On Linux at ordinary scale a tap moves 128 pixels across and about 86 or 93 pixels vertically. Zooming changes the ground distance of a drag or a tap. Where the map extends through the center, a diagonal tap crosses it at full length. At an outer limit only the available distance remains. The original south-only extension still stops at the center on a return tap. The initial press fixes the direction, even if the pointer drifts over a dividing line. Hold for continuous travel and release to coast briefly. A tap and a hold start the same way, and both carry the current speed through release. Repeated taps add destinations without raising the speed limit. A diagonal hold slows as it reaches a map boundary and keeps sliding on the remaining axis. Drag from the border for direct placement.
 
 A sustained hold accelerates to 1,280 pixels per second on the 2,560-pixel canvas. A short tap uses a gentler glide. Releases ease to a stop. The Linux camera uses the display frame clock.
 
@@ -73,6 +82,33 @@ Use your own connector name, a height from 1 to 200 and a dim percentage from 1 
 
 ## Omarchy
 
+**Command + F11** goes back 14 Las Vegas calendar days. **Command + F12**
+goes forward 14. A tap makes one jump. Hold for 0.42 seconds to keep
+stepping in the same direction. Steps accelerate to one every 0.18 seconds.
+Release the key or Command to stop. A continuous hold stops after 18 seconds.
+Pinch to zoom. The preview keeps ticking until
+reset or an ordinary restart. The operating system clock stays unchanged.
+
+A jump preserves local hours, minutes and seconds. A skipped spring hour
+moves forward to the first valid hour with the same minutes. A repeated
+autumn hour uses the source UTC offset where possible. Minute taps and
+holds can cross midnight in this mode. Jumps that would leave the range
+from Jan 1, 2020 Pacific to Jan 1, 2100 UTC are ignored. The calendar
+shows simulated weather and activity where observations are unavailable.
+
+The [Omarchy shortcut block](../tools/omarchy/vegas.lua) contains all the
+bindings, including the minute controls on Command + F1 and Command + F2.
+It uses the Omarchy Lua helpers in the user bindings file. Replace the old
+Vegas block as a unit, after checking for conflicts. Use a single writer
+for the shared queue. The examples below are for camera-only setups.
+
+Linux hosts using the ordered time queue should send code 7 for earlier
+and 8 for later. Accept event bytes 1 through 8 when resuming the queue.
+Disable system repeat on the modified F keys and their volume aliases.
+A single timer controls calendar repeats and stops on key release.
+On an Apple top row these aliases are XF86AudioLowerVolume and
+XF86AudioRaiseVolume. Leave unmodified volume keys alone.
+
 On an Apple keyboard with the Live Vegas shortcuts, **Command + F6** returns any time adjustment to live. From live, the same press shows exactly 12 elapsed hours earlier. Press again to return to the current instant. The alternate time keeps advancing. Near a daylight saving change, the local clock labels can differ by 11 or 13 hours. Live aircraft, weather and arrival updates stay out of the preview. Camera position and system time stay unchanged.
 
 The existing shortcut file uses one event with code 3 for both F6 and XF86DoNotDisturb. Keep key repeat off. Each press in an intact input sequence is applied in order. If the shortcut queue overflows, the last retained F6 restores live before subsequent inputs. SIGWINCH and the Mac menu’s Return to current time command always restore live.
@@ -81,7 +117,7 @@ The optional **Super + F3** binding below uses Command as Super on an Apple keyb
 
 Check `omarchy menu keybindings --print` for conflicts before adding bindings to `~/.config/hypr/bindings.lua`. Some Apple keyboards send `XF86LaunchA` for the top-row key. Use only the chords that are free on your machine.
 
-If your clock controls already have an `emit` function that writes [the shared input queue](../src/shift.blood), add these lines in its scope. Accept event bytes 1 through 6 when restoring the queue after a reload. Home is a one-shot action and never sends a clock release.
+If your clock controls already have an `emit` function that writes [the shared input queue](../src/shift.blood), add these lines in its scope. Accept event bytes 1 through 8 when restoring the queue after a reload. Home is a one-shot action and never sends a clock release.
 
 ```lua
 -- Return to the Strip without sending a time-control release.
@@ -106,7 +142,7 @@ local function emit(code)
     f:close()
     if not data or #data < 2 or #data > 33 then return end
     for i = 2, #data do
-      if data:byte(i) < 1 or data:byte(i) > 6 then return end
+      if data:byte(i) < 1 or data:byte(i) > 8 then return end
     end
     seq, events = data:byte(1), data:sub(2)
   end

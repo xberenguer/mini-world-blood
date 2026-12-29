@@ -6,16 +6,24 @@ const SUN_W:i32=768
 const SUN_H:i32=544
 const SUN_TILES:u64=768*544
 struct SolarGrid {
+    optical:Vec<Reflector>=Vec.with_capacity<Reflector>(0)
     data:Option<Vec<u8>> = .None
     // Signed x remains relative to the SUN1 origin, including west of it.
     west:Option<Vec<u8>> = .None
     summerlin:Option<Vec<u8>> = .None
+    canopy:Option<Vec<u8>> = .None
+    canopy_edition:CanopyEdition=CanopyEdition{}
+    canopy_cache:CanopyCache=CanopyCache{}
+    i15_decks:Option<Vec<u8>> = .None
+    i15_cache:I15DeckCache=I15DeckCache{}
+    ranch:RanchLight=RanchLight{},campus:bool=false,dogs:bool=false
     strength:i32=0,epoch:i64= -1,x:i32=0,y:i32=0
     // Ordinary horizon, optionally followed by one byte of short tips per tile.
     shade:Option<Vec<u8>> = .None
     // A survey-only centre has no illustration to protect. A streaming
     // host can also encounter a map file from a different generation.
     survey_center:bool=false,bands:i32=3
+    east:EastHouses=EastHouses{}
     plants:GrowingMap=GrowingMap{}
     landmarks:NorthSites=NorthSites{}
 }
@@ -223,10 +231,23 @@ fn solar_update(mut grid:SolarGrid,p:Pan,t:VegasTime,sky:Conditions,now:i64)->bo
     let cloud=if sky.interpolated {std.num.clamp(sky.cover,0,2048)} else {std.num.clamp(sky.clouds,0,8)*256}
     let direct=roof_curve(t.sun_up.to_f64()/260000.0)*(1.0-0.82*cloud.to_f64()/2048.0)
     let strength=std.f64.round(100.0*direct).to_i32()
-    let season=growing_update(mut grid.plants,t,conditions_light(t,sky))
+    let light=conditions_light(t,sky)
+    let season=growing_update(mut grid.plants,t,light)
+    if grid.ranch.cells is .Some(_) && grid.ranch.level!=light {
+        grid.ranch.level=light
+        grid.ranch.sky=sky_bands(light)
+    }
     let changed=strength!=grid.strength || season
     grid.strength=strength
-    if strength==0 {return changed}
+    if strength==0 {
+        if grid.canopy_cache.counts.len()!=0 {grid.canopy_cache=CanopyCache{}}
+        if grid.i15_cache.rows.len()!=0 {grid.i15_cache=I15DeckCache{}}
+        return changed
+    }
+    let pavement=grid.i15_decks is .Some(_)
+    let reset=(grid.canopy is .Some(_) && (!canopy_matches(grid.canopy_cache,grid.x,grid.y,grid.survey_center) ||
+        grid.canopy_cache.key.pavement!=pavement)) ||
+        (pavement && !i15_deck_matches(grid.i15_cache,grid.x,grid.y))
     let epoch=now/10000
     let left=if grid.summerlin is .Some(_) { -2*WEST_SUN_W}
         else if grid.west is .Some(_) { -WEST_SUN_W} else {0i32}
@@ -235,12 +256,13 @@ fn solar_update(mut grid:SolarGrid,p:Pan,t:VegasTime,sky:Conditions,now:i64)->bo
     let y=(p.y-PAN_NORTH)/4
     // survey_crop repeats its final column and row at the valley limits.
     // Keep the full lookahead at every interior origin, including half steps.
-    if grid.epoch==epoch && x>=grid.x && y>=grid.y &&
+    if !reset && grid.epoch==epoch && x>=grid.x && y>=grid.y &&
             std.num.min(x+641,SOLAR_W)<=grid.x+SUN_W &&
             std.num.min(y+417,SOLAR_H)<=grid.y+SUN_H {return changed}
     grid.x=std.num.clamp(x-64,left,SOLAR_W-SUN_W)
     grid.y=std.num.clamp(y-64,0,SOLAR_H-SUN_H)
     let sun=solar_shift(vegas_date(epoch*10000+5000),1.0)
+    if grid.ranch.cells is .Some(_) {grid.ranch.ray=ranch_ray(sun)}
     let tips=solar_tips(sun)
     let size=if (tips[2]|tips[3]|tips[4]|tips[5])==0 {SUN_TILES} else {2*SUN_TILES}
     let shade=Vec.filled(size,0u8)
@@ -252,8 +274,20 @@ fn solar_update(mut grid:SolarGrid,p:Pan,t:VegasTime,sky:Conditions,now:i64)->bo
         // The optional second plane belongs to short contact tips.
         nc_project(mut shade[..(SUN_W*SUN_H).to_u64()],grid.x,grid.y,grid.landmarks,sun)
     }
+    if grid.bands>=3 && grid.campus && ranch_dedicated(t) {
+        ranch_cast(mut shade[..SUN_TILES],grid.x,grid.y,sun)
+    }
+    if grid.bands>=3 && grid.dogs {
+        ranch_dog_cast(mut shade[..SUN_TILES],grid.x,grid.y,sun)
+    }
     grid.shade=.Some(shade)
-    let fresh=grid.epoch!=epoch
+    if grid.canopy is .Some(raw) {
+        canopy_update_roads(mut grid.canopy_cache,raw,grid.x,grid.y,grid.survey_center,sun,pavement)
+    }
+    if grid.i15_decks is .Some(raw) && raw.len()==I15_DECK_FILE {
+        i15_deck_update(mut grid.i15_cache,raw[64..I15_PROOF],grid.x,grid.y,sun)
+    }
+    let fresh=reset || grid.epoch!=epoch
     grid.epoch=epoch
     fresh || changed
 }
@@ -265,11 +299,24 @@ fn solar_tone(c:u32,weight:i32)->u32 {
 }
 
 fn solar_row(mut dst:[u32],x:i32,y:i32,grid:SolarGrid) {
-    solar_receivers(mut dst,x,y,grid,[])
+    let sky=if grid.i15_decks is .Some(_) {sky_bands(grid.plants.light)} else {SkyBands{r:0,g:0,b:0}}
+    solar_survey_row(mut dst,x,y,grid,sky)
+}
+
+fn solar_survey_row(mut dst:[u32],x:i32,y:i32,grid:SolarGrid,sky:SkyBands) {
+    growing_row(mut dst,x,y,grid.plants)
+    if dst.len()==0 {return}
+    if grid.i15_decks is .Some(raw) {i15_deck_paint(mut dst,x,y,sky,raw)}
+    if grid.strength>0 {solar_receivers(mut dst,x,y,grid,[])}
+    // At twilight the old daylight stamp still needs removal even
+    // after the direct ray has gone. Night and the source stay intact.
+    if y>=RANCH_Y && y<RANCH_Y+RANCH_H && x<RANCH_X+RANCH_W &&
+            x+dst.len().to_i32()>RANCH_X && grid.bands>=3 && grid.ranch.level>0 {
+        ranch_row(mut dst,x,y,grid)
+    }
 }
 
 priv fn solar_receivers(mut dst:[u32],x:i32,y:i32,grid:SolarGrid,marks:[u32]) {
-    growing_row(mut dst,x,y,grid.plants)
     if grid.strength==0 || dst.len()==0 {return}
     let .Some(data)=grid.data else {return}
     let .Some(shade)=grid.shade else {return}
@@ -291,9 +338,9 @@ priv fn solar_receivers(mut dst:[u32],x:i32,y:i32,grid:SolarGrid,marks:[u32]) {
     }
 }
 
-// New homes share receivers with the original city, including the two
-// west sheets. Combine casts before shading. Never darken a road twice.
+// Merge new casts with all three receiver sheets before shading.
 fn solar_east(mut dst:[u32],x:i32,y:i32,grid:SolarGrid,marks:[u32]) {
+    growing_row(mut dst,x,y,grid.plants)
     solar_receivers(mut dst,x,y,grid,marks)
     // When SUN1 is unavailable no receiver has been verified. Preserve
     // the roofs but leave other surfaces at their existing exposure.
@@ -313,6 +360,11 @@ priv fn solar_samples(mut dst:[u32],x:i32,y:i32,grid:SolarGrid,shade:[u8],tiles:
     if first>=last {return}
     let row=y-NORTH_TOP
     let base=(row/2-grid.y)*SUN_W-ox
+    let leaves=grid.canopy is .Some(_) && canopy_matches(grid.canopy_cache,grid.x,grid.y,grid.survey_center)
+    let line=(row-2*grid.y)*SUN_W-ox
+    let decks=if grid.i15_decks is .Some(_) && i15_deck_matches(grid.i15_cache,grid.x,grid.y) {
+        i15_deck_walk(grid.i15_cache.rows,start-2*ox,row-2*grid.y,first.to_u64(),last.to_u64())
+    } else {I15DeckWalk{next:last.to_u64()}}
     for i in first.to_u64()..last.to_u64() {
         let col=start+i.to_i32()
         let u=col/2
@@ -321,6 +373,8 @@ priv fn solar_samples(mut dst:[u32],x:i32,y:i32,grid:SolarGrid,shade:[u8],tiles:
         let w=if shade.len()==2*SUN_TILES && tiles[2*u.to_u64()]==0 {
             solar_weight(shade,at,col,row)
         } else {shade[at].to_i32()}
+        if i==decks.next {w=i15_deck_weight(mut decks,grid.i15_cache.rows,w)}
+        if leaves {w=canopy_weight(grid.canopy_cache.counts,(line+u).to_u64(),col,w)}
         let extra=if i<marks.len() && marks[i]<128 {marks[i].to_i32()} else {0i32}
         if w==0 && extra==0 {continue}
         let bit=(col%2+2*(row%2)).to_u8()
@@ -337,6 +391,50 @@ priv fn solar_samples(mut dst:[u32],x:i32,y:i32,grid:SolarGrid,shade:[u8],tiles:
         }
         if power>0 {dst[i]=solar_tone(dst[i],power)}
     }
+}
+
+test "I15 deck, canopy and roof shade use one maximum at the west join and no solar tone at night" {
+    let ink=0x98a0b2u32
+    let west=Vec.filled(WEST_SUN_BYTES,0u8)
+    west[(2*WEST_SUN_W-1).to_u64()]=15
+    let tiles=Vec.filled(SOLAR_BASE,0u8)
+    tiles[33]=13
+    tiles[35]=15
+    let shade=Vec.filled(SUN_TILES,0u8)
+    shade[0]=72
+    shade[1]=255
+    let counts=Vec.filled(CANOPY_SIZE,0u8)
+    counts[0]=0xcc
+    let rows=Vec.filled(I15_DECK_ROWS+5,(I15_DECK_ROWS+5).to_u32())
+    rows[0]=I15_DECK_ROWS.to_u32()
+    for i in 0u64..5 {
+        rows[I15_DECK_ROWS+i]=(i.to_u32()<<8)|[255u32,20,121,255,192][i]
+    }
+    let grid=SolarGrid{data:.Some(tiles),west:.Some(west),x: -1,strength:100,shade:.Some(shade),
+        canopy:.Some(Vec.filled(0,0u8)),canopy_cache:CanopyCache{key:CanopyKey{x: -1},counts:move counts},
+        i15_cache:I15DeckCache{x: -1,rows:move rows}}
+    let before=[ink;6]
+    solar_row(mut before,NORTH_LEFT-2,NORTH_TOP,grid)
+    assert before[0]==solar_tone(ink,56) && before[4]==ink
+    // Inject a cache at the sampling boundary. The separate loader tests
+    // reject any unregistered file before one can get this far.
+    grid.i15_decks=.Some(Vec.filled(I15_DECK_FILE,0u8))
+    grid.canopy_cache.key.pavement=true
+    let row=[ink;6]
+    solar_row(mut row,NORTH_LEFT-2,NORTH_TOP,grid)
+    assert row[0]==solar_tone(ink,100) && row[1]==solar_tone(ink,56)
+    assert row[2]==solar_tone(ink,100) && row[3]==ink
+    assert row[4]==solar_tone(ink,75) && row[5]==ink
+    let page=TravelLight{}
+    travel_light(mut page,mut grid)
+    assert grid.i15_cache.rows.len()==0 && i15_deck_matches(page.i15_cache,-1,0)
+    travel_light(mut page,mut grid)
+    assert grid.i15_decks is .Some(_) && i15_deck_matches(grid.i15_cache,-1,0)
+    assert solar_update(mut grid,valley_pan(PAN_WEST,PAN_NORTH),VegasTime{},Conditions{},1798434000000)
+    assert grid.i15_cache.rows.len()==0 && grid.strength==0
+    let dark=[ink;6]
+    solar_row(mut dark,NORTH_LEFT-2,NORTH_TOP,grid)
+    for value in dark {assert value==ink}
 }
 
 test "A pinned valley camera keeps its cached horizon at the east and south limits" {

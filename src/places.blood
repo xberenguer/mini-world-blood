@@ -23,16 +23,44 @@ fn city_place(choice:i64)->Pan {
         30=>summerlin_pan(-10080,-700),
         31=>valley_pan(-1052,3036),
         32=>west_pan(-2880,3984),
+        33=>valley_pan(6840,4402),
         _=>south_pan(0,0)
     }
 }
 
 @derive(Copy)
-struct PlaceInput {last:u64=0,after:i64=0}
+struct PlaceInput {last:u64=0,after:i64=0,resume:bool=false,view:EarthView=EarthView{}}
+
+// A one-shot update handoff, subject to the same inode and monotonic
+// freshness checks as an ordinary place. No location history on disk.
+priv fn place_view(raw:str)->Option<EarthView> {
+    let doc=try {std.json.Doc.parse(raw)?} catch {std.json.Bad {..}=>return .None}
+    let row=doc.root()
+    let .Some(lat)=row.get("lat") else {return .None}
+    let .Some(lon)=row.get("lon") else {return .None}
+    let .Some(a)=lat.as_i64() else {return .None}
+    let .Some(o)=lon.as_i64() else {return .None}
+    let h=report_int(row,"cm")
+    if a< -90000000 || a>90000000 || o< -180000000 || o>180000000 ||
+        h<300748 || h>1560000000 {return .None}
+    let alt=if h==300748 {PLANET_NEAR} else {h.to_f64()/100.0}
+    .Some(EarthView{lat:a.to_f64()/1000000.0,lon:o.to_f64()/1000000.0,alt:alt})
+}
+
+test "One-shot Earth resume accepts a measured camera within its bounds" {
+    let raw="{\"lat\":34036383,\"lon\":-118126208,\"cm\":300748}"
+    let .Some(q)=place_view(raw) else {assert false;return}
+    assert q.lat==34.036383 && q.lon== -118.126208 && q.alt==PLANET_NEAR
+    assert place_view(raw.replace("300748","300747")) is .None
+    assert place_view(raw.replace("300748","1560000001")) is .None
+    assert place_view(raw.replace("34036383","90000001")) is .None
+    assert place_view(raw.replace("lon","x")) is .None
+    assert place_view("{}") is .None
+}
 
 fn place_available(code:i64,regional:bool)->bool {
     code==10 || code==11 || code==12 || (code>=14 && code<=19) ||
-        (code>=22 && code<=32) || (code>=RIDGE_FIRST_PLACE && code<=RIDGE_LAST_PLACE && regional)
+        (code>=22 && code<=33) || (code>=RIDGE_FIRST_PLACE && code<=RIDGE_LAST_PLACE && regional)
 }
 
 fn place_packet(raw:str,ms:i64,regional:bool)->i64 {
@@ -46,7 +74,7 @@ fn destination_packet(raw:str,ms:i64,regional:bool,archive:bool,wash:bool)->i64 
     let at=report_int(row,"monotonic_ms")
     if at<=0 || at>ms || ms-at>=3000 {return 0}
     let code=report_int(row,"place")
-    if place_available(code,regional) {return code}
+    if place_available(code,regional) || (regional && atlas_code(code)) {return code}
     if !archive {return 0}
     let q=vegas_marker(code)
     if q.at!=0 && (!q.outer || regional) && (!q.gauge || wash) {code} else {0}

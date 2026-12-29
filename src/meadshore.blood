@@ -1,0 +1,223 @@
+namespace projector
+
+// LMD1 is a sparse correction to one full, already validated ridge.
+// A span is first sample (27 bits) plus length-1 (5 bits). Only dry
+// bank samples labelled water may change. Preserve surveyed elevations,
+// prior soil codes and working docks. See tools/terrain/mead.py.
+const MEAD_SIZE:u64=461204
+const MEAD_CRC:u32=0x6cc13521
+
+priv fn mead_validate(data:[u8],patch:[u8],stride:u64)->bool {
+    if data.len()%4!=0 || patch.len()<16 || stride==0 ||
+            std.bytes.load_u32_le(patch,0)!=0x31444d4c {return false}
+    let spans=std.bytes.load_u32_le(patch,4).to_u64()
+    let changes=std.bytes.load_u32_le(patch,8).to_u64()
+    let fills=std.bytes.load_u32_le(patch,12).to_u64()
+    if spans==0 || spans>changes || changes>data.len()/4 || fills>changes ||
+            patch.len()!=16+4*spans+2*fills {return false}
+    let tail=16+4*spans
+    let previous=0u64
+    let count=0u64
+    for i in 0u64..spans {
+        let record=std.bytes.load_u32_le(patch,16+4*i)
+        let start=(record&0x07ffffff).to_u64()
+        let end=start+1+(record>>27).to_u64()
+        if start<previous || end>data.len()/4 || start/stride!=(end-1)/stride {return false}
+        for j in start..end {
+            let material=basin_pair(data,4*j+2)
+            if material%16!=7 || basin_pair(data,4*j)>=4100 {return false}
+            let code=material/16
+            if code==0 {
+                if tail>=patch.len() {return false}
+                code=basin_pair(patch,tail)
+                tail+=2
+            }
+            if code>4095 || code%32==0 {return false}
+        }
+        count+=end-start
+        previous=end
+    }
+    count==changes && tail==patch.len()
+}
+
+priv fn mead_apply(mut data:[u8],patch:[u8],stride:u64)->bool {
+    if !mead_validate(data,patch,stride) {return false}
+    let spans=std.bytes.load_u32_le(patch,4).to_u64()
+    let tail=16+4*spans
+    for i in 0u64..spans {
+        let record=std.bytes.load_u32_le(patch,16+4*i)
+        let start=(record&0x07ffffff).to_u64()
+        for j in start..start+1+(record>>27).to_u64() {
+            let pos=4*j+2
+            let code=basin_pair(data,pos)/16
+            if code==0 {
+                code=basin_pair(patch,tail)
+                tail+=2
+            }
+            data[pos]=(code*16+5).to_u8()
+            data[pos+1]=(code/16).to_u8()
+        }
+    }
+    true
+}
+
+fn mead_shore(mut data:[u8],patch:[u8])->bool {
+    data.len()==RIDGE_GRID && patch.len()==MEAD_SIZE &&
+        std.hash.crc32c(patch)==MEAD_CRC && mead_apply(mut data,patch,RIDGE_WIDTH)
+}
+
+// Five isolated groups on the dry slope by the fishing access road.
+// Compare the whole signed x=11900..11928, y=-4348..-4274 survey window
+// after LMD1 before editing any cell. Preserve soil, elevation and banks.
+priv fn mead_shoulder(mut data:[u8],first:u64,stride:u64,expected:u32)->bool {
+    if stride<8 || first>data.len()/4 || stride>(data.len()/4-first)/37 {return false}
+    let raw=[0u8;1216]
+    for v in 0u64..38 {
+        let offset=(first+v*stride)*4
+        if offset+32>data.len() {return false}
+        for i in 0u64..32 {raw[32*v+i]=data[offset+i]}
+    }
+    if std.hash.crc32c(raw)!=expected {return false}
+    for v in 0u64..38 {
+        for u in 0u64..8 {
+            let i=(first+v*stride+u)*4+2
+            if (data[i]&15)==7 {data[i]-=2}
+        }
+    }
+    true
+}
+
+priv fn mead_fishing(mut data:[u8])->bool {
+    data.len()==RIDGE_GRID && mead_shoulder(mut data,26256297,RIDGE_WIDTH,0x56ad73ea)
+}
+
+test "Fishing access validates the entire shoulder before changing water labels on dry slopes" {
+    let data=[0u8;1368]
+    let raw=[0u8;1216]
+    for v in 0u64..38 {
+        data[v*36+2]=0x87
+        data[v*36+6]=0x97
+        data[v*36+10]=0x44
+        raw[v*32+2]=0x97
+        raw[v*32+6]=0x44
+    }
+    let crc=std.hash.crc32c(raw)
+    let initial=data
+    assert !mead_shoulder(mut data,2,9,crc)
+    data[1367]=1
+    assert !mead_shoulder(mut data,1,9,crc)
+    data[1367]=0
+    assert data==initial
+    assert mead_shoulder(mut data,1,9,crc)
+    for v in 0u64..38 {
+        assert data[v*36+2]==0x87 && data[v*36+6]==0x95 && data[v*36+10]==0x44
+    }
+    assert !mead_shoulder(mut data,1,9,crc)
+}
+
+// Window starting at mead_origin(13324, -4440) after checked LMD1.
+// Two isolated WorldCover built-up fragments interrupt the registered
+// floating cover at (13325, -4438). All eleven words have the original
+// flat 329.6 m height, no soil and no live dry material. Require the
+// whole pattern before releasing their nearest-knot mask. Keep the bare
+// knot at (13328, -4432), the landing and shoreline structure unchanged.
+priv fn mead_western(mut window:[u8])->bool {
+    let pitch=8195u64
+    let knots=[5u64,pitch+4,pitch+5,pitch+6,2*pitch+1,2*pitch+5,2*pitch+6,
+        3*pitch,3*pitch+1,3*pitch+2,3*pitch+5]
+    if window.len()<4*(3*pitch+6) {return false}
+    for k in knots {
+        if std.bytes.load_u32_le(window,k*4)!=0x00040ce0 {return false}
+    }
+    for k in knots {window[k*4+2]=7}
+    true
+}
+
+fn mead_load(mut data:[u8])->bool needs {std.sys.Fs,std.sys.Stdio} {
+    let patch=try {std.sys.Fs.read_regular_bounded_nofollow("mead.bin",MEAD_SIZE)?}
+        catch {std.sys.IoError {..}=>return false}
+    if mead_shore(mut data,patch.view_of()) {
+        if !mead_western(mut data[mead_origin(13324, -4440)..]) {
+            std.sys.Stdio.eprintln("Lake Mead - incompatible western cover controls")
+        }
+        if !mead_fishing(mut data) {std.sys.Stdio.eprintln("Lake Mead · incompatible fishing access controls")}
+        std.sys.Stdio.eprintln("Lake Mead · measured banks · modified Copernicus Sentinel data · Dec 10–25, 2026")
+        true
+    } else {
+        std.sys.Stdio.eprintln("Lake Mead · using original shore · incompatible mead.bin")
+        false
+    }
+}
+
+test "Lake Mead restores dry material without mutating water, slope or the previous valid map on bad input" {
+    let data=[0u8;32]
+    for i in 0u64..8 {data[4*i]=83;data[4*i+1]=12;data[4*i+2]=7}
+    data[10]=0x97
+    data[11]=0x46
+    let original=data
+    let patch=[0u8;28]
+    for p in [(0u64,0x31444d4cu32),(4,2),(8,3),(12,2),(16,0x08000001),(20,6),(24,0x0fff0123)] {
+        std.bytes.store_u32_le_slice(mut patch,p.0,p.1)
+    }
+    assert !mead_shore(mut data,patch)
+    assert !mead_apply(mut data,patch[..27],4)
+    for value in [1u32,2,8,0x08000003,0x08000006,0xffffffff] {
+        let bad=patch
+        std.bytes.store_u32_le_slice(mut bad,20,value)
+        assert !mead_apply(mut data,bad,4)
+        assert data==original
+    }
+    for value in [0u32,0x01200123,0x00111000,0x00111111] {
+        let bad=patch
+        std.bytes.store_u32_le_slice(mut bad,24,value)
+        assert !mead_apply(mut data,bad,4)
+        assert data==original
+    }
+    data[26]=6
+    assert !mead_apply(mut data,patch,4) && data[6]==7
+    data=original
+    data[25]=17
+    assert !mead_apply(mut data,patch,4) && data[6]==7
+    data=original
+    assert mead_apply(mut data,patch,4)
+    for i in 0u64..8 {
+        assert basin_pair(data,4*i)==basin_pair(original,4*i)
+        let expected=match i {1=>0x1235u64,2=>0x4695,6=>0xfff5,_=>7}
+        assert basin_pair(data,4*i+2)==expected
+    }
+    assert !mead_apply(mut data,patch,4)
+}
+
+test "Mead western cover restores both clipped groups and preserves nearby dry ground" {
+    let raw=mead_test_grid()
+    let start=mead_origin(13312, -4608)
+    let west=mead_origin(13324, -4440)-start
+    let bare=mead_origin(13328, -4432)-start
+    std.bytes.store_u32_le_slice(mut raw,bare,0x00050ce0)
+    let knots=[(13344i32, -4440i32),(13340, -4438),(13344, -4438),(13348, -4438),
+        (13328, -4436),(13344, -4436),(13348, -4436),(13324, -4434),(13328, -4434),
+        (13332, -4434),(13344, -4434)]
+    for q in knots {std.bytes.store_u32_le_slice(mut raw,mead_origin(q.0,q.1)-start,0x00040ce0)}
+    let late=mead_origin(13344, -4434)-start
+    assert !mead_western(mut raw[west..late+3])
+    raw[late]=0xe1
+    assert !mead_western(mut raw[west..])
+    assert raw[mead_origin(13344, -4440)-start+2]==4
+    raw[late]=0xe0
+    let before=Vec.filled(65536,0u32)
+    let after=Vec.filled(65536,0u32)
+    mead_rows(mut before,13312, -4608,256,raw,1)
+    assert mead_western(mut raw[west..])
+    for q in knots {assert std.bytes.load_u32_le(raw,mead_origin(q.0,q.1)-start)==0x00070ce0}
+    assert std.bytes.load_u32_le(raw,bare)==0x00050ce0
+    mead_rows(mut after,13312, -4608,256,raw,1)
+    let restored=0i32
+    for k in 0u64..65536 {
+        if before[k]!=after[k] {
+            assert before[k]==0 && after[k]!=0
+            restored+=1
+        }
+    }
+    assert restored==82
+    assert !mead_western(mut raw[west..])
+}

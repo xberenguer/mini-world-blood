@@ -15,7 +15,8 @@ class Pins(unittest.TestCase):
         name, size, digest = export.STREETS
         self.assertEqual((name, size), ("mountain-streets.bin", 2567228))
         self.assertEqual(stage.STREETS_KEY, f"mountain-streets-{digest}/{name}")
-        self.assertEqual(export.SURVEY[2][:2], (name, 1665044))
+        self.assertEqual(export.FOOTPRINT_SURVEY[2][:2], (name, 1665044))
+        self.assertEqual(export.SURVEY[2][:2], (name, 2534420))
         self.assertNotEqual(export.SURVEY[2][2], digest)
         size, _ = stage.streets_pins()[stage.STREETS_KEY]
         self.assertEqual(size, 1252516)

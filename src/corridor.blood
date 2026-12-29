@@ -1,0 +1,250 @@
+namespace projector
+
+// MJC1: exact four geographic fields of the 200 m survey plus the
+// independent 2025 night sample. No invented monthly or snow codes.
+const CORRIDOR_LENGTH:u64=32+1920*1600*5+4
+struct Corridor {
+    data:Vec<u8>=Vec.filled(0,0u8),colors:Vec<u32>=Vec.filled(0,0u32)
+    solar:[MojaveSun;806]=[MojaveSun{};806]
+    mesh:[MapPin;1107]=[MapPin{};1107],pose:EarthView=EarthView{alt:0.0}
+    slot:i64= -1,epoch:u32=0,exposure:u32=256,feather:f64=0.0
+}
+fn corridor_valid(bytes:[u8])->bool {
+    if bytes.len()!=CORRIDOR_LENGTH {return false}
+    let header=[0x31434a4du32,5,1920,1600,200,32611,320000,4032000]
+    for i in 0u64..8 {
+        if std.bytes.load_u32_le(bytes,i*4)!=header[i] {return false}
+    }
+    let end=CORRIDOR_LENGTH-4
+    std.bytes.load_u32_le(bytes,end)==0x8c0a1092 && std.hash.crc32c(bytes[..end])==0x8c0a1092
+}
+// A byte tag has 255 usable values. Clear one disjoint stripe before
+// each new tag. Every address is cleared once between equal tags,
+// including arbitrary clock jumps, with no full-plane clear on wrap.
+priv fn corridor_advance(mut colors:[u32],old:u32)->u32 {
+    let tag=if old==255 {1u32} else {old+1}
+    let first=colors.len()*(tag-1).to_u64()/255
+    let end=colors.len()*tag.to_u64()/255
+    for i in first..end {colors[i]=0}
+    tag
+}
+
+fn corridor_time(mut c:Corridor,ms:i64) {
+    if c.slot==ms/30000 {return}
+    c.slot=ms/30000
+    c.epoch=corridor_advance(mut c.colors,c.epoch)
+    let sky=mojave_sky(ms)
+    for y in 0i32..26 {
+        for x in 0i32..31 {
+            c.solar[(y*31+x).to_u64()]=mojave_sun(sky,320000+x*12800,4032000-y*12800)
+        }
+    }
+}
+
+// Lazy illumination per measured cell. The upper byte identifies this
+// instant even when the same cell contributes to thousands of glyphs.
+@inline(always)
+fn corridor_light(mut c:Corridor,x:i32,y:i32)->u32 {
+    let i=(1920*y+x).to_u64()
+    let packed=c.colors[i]
+    if packed>>24==c.epoch {return packed&0xffffff}
+    corridor_miss(mut c,x,y,i)
+}
+
+priv fn corridor_miss(mut c:Corridor,x:i32,y:i32,i:u64)->u32 {
+    let k=((y>>6)*31+(x>>6)).to_u64()
+    let a=((x&63).to_f64()+0.5)/64.0
+    let b=((y&63).to_f64()+0.5)/64.0
+    let sun=mojave_sun_mix(mojave_sun_mix(c.solar[k],c.solar[k+1],a),
+        mojave_sun_mix(c.solar[k+31],c.solar[k+32],a),b)
+    let p=32+i*5
+    let pair=c.data[p+2].to_i32()
+    let point=MojaveSample{height:mojave_height(c.data,p),primary:pair&15,
+        secondary:pair>>4,weight:c.data[p+3].to_i32(),night:c.data[p+4].to_i32()}
+    let de=0.0
+    let dn=0.0
+    if point.primary!=7 && sun.up> -0.12 {
+        let e=if x<1919 {mojave_height(c.data,p+5)} else {point.height}
+        let w=if x>0 {mojave_height(c.data,p-5)} else {point.height}
+        let n=if y>0 {mojave_height(c.data,p-9600)} else {point.height}
+        let s=if y<1599 {mojave_height(c.data,p+9600)} else {point.height}
+        de=(e-w).to_f64()*0.0025
+        dn=(n-s).to_f64()*0.0025
+    }
+    let rgb=mojave_ground(point,sun,de,dn,1.0)
+    c.colors[i]=rgb|(c.epoch<<24)
+    rgb
+}
+fn corridor_pin(q:EarthView,lens:EarthLens,axes:PlanetAxes,utm:MapPin,x:i32,y:i32)->MapPin {
+    if q.alt<PLANET_LEVEL && q.lat<34.85 && q.lat>33.0 && q.lon< -116.8 && q.lon> -119.7 {
+        let local=gate_metres(MapPin{x:x.to_f64(),y:y.to_f64()},MapPin{x:640.0,y:416.0})
+        let m=q.alt/PLANET_NEAR
+        return MapPin{x:(utm.x+local.x*m-320100.0)/200.0,y:(4031900.0-utm.y-local.y*m)/200.0}
+    }
+    let p=planet_axis(axes,x.to_f64(),y.to_f64())
+    let hit=earth_ray(lens,p.x,p.y)
+    if hit.limb<0.0 || hit.lat<30.0 || hit.lat>40.0 || hit.lon< -123.0 || hit.lon> -111.0 {
+        return MapPin{x: -4096.0,y: -4096.0}
+    }
+    let zone=planet_grab(q,utm,hit,x.to_f64(),y.to_f64())
+    MapPin{x:(zone.x-320100.0)/200.0,y:(4031900.0-zone.y)/200.0}
+}
+@inline
+fn corridor_mix(a:MapPin,b:MapPin,t:f64)->MapPin {
+    MapPin{x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t}
+}
+
+// Preserve both RGB rounding stages while processing all three
+// channels together. The high byte belongs to the lighting cache.
+@inline(always)
+priv fn corridor_texel(nw:u32,ne:u32,sw:u32,se:u32,a:u32,b:u32)->u32 {
+    let top=region_mix(zoom_pack(nw),zoom_pack(ne),a.to_u64())
+    let low=region_mix(zoom_pack(sw),zoom_pack(se),a.to_u64())
+    region_rgb(region_mix(top,low,b.to_u64()))
+}
+
+@inline(always)
+priv fn corridor_swatch(mut c:Corridor,p:MapPin)->u32 {
+    let x=p.x.to_i32()
+    let y=p.y.to_i32()
+    let a=((p.x-x.to_f64())*256.0+0.5).to_u32()
+    let b=((p.y-y.to_f64())*256.0+0.5).to_u32()
+    let nw=corridor_light(mut c,x,y)
+    let ne=corridor_light(mut c,x+1,y)
+    let sw=corridor_light(mut c,x,y+1)
+    let se=corridor_light(mut c,x+1,y+1)
+    let color=corridor_texel(nw,ne,sw,se,a,b)
+    // Night eye adaptation precedes the geographic feather.
+    if c.exposure<256 {twilight(color,0x0a0e18,c.exposure)} else {color}
+}
+
+@inline(always)
+fn corridor_lookup(mut c:Corridor,p:MapPin,base:u32,gain:f64)->u32 {
+    if p.x<0.0 || p.y<0.0 || p.x>=1919.0 || p.y>=1599.0 {return base}
+    let east=std.f64.min(p.x,1919.0-p.x)
+    let north=std.f64.min(p.y,1599.0-p.y)
+    let mix=256u32
+    if east<c.feather || north<c.feather || gain!=1.0 {
+        let strength=roof_curve(east/c.feather)*roof_curve(north/c.feather)
+        mix=(std.f64.clamp(gain*strength,0.0,1.0)*256.0+0.5).to_u32()
+        if mix==0 {return base&0xffffff}
+    }
+    let light=corridor_swatch(mut c,p)
+    if mix==256 {return light}
+    twilight(light,base,mix)
+}
+
+// A missing ray is not a point in the desert. Interpolating even one
+// missing corner projects long false stripes through an otherwise valid cell.
+@inline
+fn corridor_cell(a:MapPin,b:MapPin,c:MapPin,d:MapPin)->bool {
+    a.x!= -4096.0 && b.x!= -4096.0 && c.x!= -4096.0 && d.x!= -4096.0
+}
+
+test "Invalid globe rays never map across the regional survey" {
+    let p=MapPin{x:400.0,y:823.0}
+    let bad=MapPin{x: -4096.0,y: -4096.0}
+    assert corridor_cell(p,p,p,p)
+    assert !corridor_cell(bad,p,p,p) && !corridor_cell(p,bad,p,p)
+    assert !corridor_cell(p,p,bad,p) && !corridor_cell(p,p,p,bad)
+}
+
+// Sun direction is independent of the ray geometry. Reuse only an
+// identical pose, with the same guard and exact corridor_pin solves.
+fn corridor_same(c:Corridor,q:EarthView)->bool {
+    q.alt>0.0 && c.pose.alt==q.alt && c.pose.lat==q.lat && c.pose.lon==q.lon
+}
+
+fn corridor_mesh(mut c:Corridor,q:EarthView) {
+    if corridor_same(c,q) {return}
+    let lens=earth_lens(q)
+    let axes=planet_axes(q.alt)
+    let center=if q.alt<255000.0 {planet_utm(q)} else {MapPin{}}
+    for y in 0i32..27 {
+        for x in 0i32..41 {
+            c.mesh[(41*y+x).to_u64()]=corridor_pin(q,lens,axes,center,x*32,y*32)
+        }
+    }
+    c.pose=q
+}
+
+// The entire bilinear cell stays inside its four coordinate bounds.
+// Skip only a shared outside half-plane. In the flat interior hoist
+// both feather tests and the final rounded weight out of the pixel loop.
+priv fn corridor_weight(a:MapPin,b:MapPin,c:MapPin,d:MapPin,feather:f64,gain:f64)->i32 {
+    let left=std.f64.min(std.f64.min(a.x,b.x),std.f64.min(c.x,d.x))
+    let right=std.f64.max(std.f64.max(a.x,b.x),std.f64.max(c.x,d.x))
+    let top=std.f64.min(std.f64.min(a.y,b.y),std.f64.min(c.y,d.y))
+    let bottom=std.f64.max(std.f64.max(a.y,b.y),std.f64.max(c.y,d.y))
+    if right< -0.000001 || bottom< -0.000001 || left>1919.000001 || top>1599.000001 {return -2}
+    let pad=feather+0.000001
+    if left<pad || top<pad || right>1919.0-pad || bottom>1599.0-pad {return -1}
+    (gain*256.0+0.5).to_i32()
+}
+
+// The corridor remains independently renderable with no LA pack.
+fn corridor_paint(mut out:[u32],mut c:Corridor,q:EarthView) {
+    if c.data.len()!=CORRIDOR_LENGTH || q.alt>=1240000.0 ||
+        std.f64.abs(q.lat-35.0)>19.0 || std.f64.abs(q.lon+117.0)>25.0 {return}
+    corridor_mesh(mut c,q)
+    corridor_time(mut c,q.ms)
+    let gain=1.0-roof_curve((q.alt-195000.0)/1045000.0)
+    c.feather=70.0+465.0*roof_curve((q.alt-40000.0)/480000.0)
+    c.exposure=corridor_exposure(q.alt,c.solar[13*31+15].up)
+    for j in 0u64..26 {
+        for k in 0u64..40 {
+            let t=j*41+k
+            let nw=c.mesh[t]
+            let ne=c.mesh[t+1]
+            let sw=c.mesh[t+41]
+            let se=c.mesh[t+42]
+            if !corridor_cell(nw,ne,sw,se) {continue}
+            let weight=corridor_weight(nw,ne,sw,se,c.feather,gain)
+            if weight== -2 {continue}
+            let top=32*(j*1280+k)
+            for y in 0u64..32 {
+                let f=y.to_f64()/32.0
+                let a=corridor_mix(nw,sw,f)
+                let b=corridor_mix(ne,se,f)
+                let start=top+y*1280
+                if weight>0 {
+                    for i in 0u64..32 {
+                        let m=corridor_mix(a,b,i.to_f64()/32.0)
+                        let light=corridor_swatch(mut c,m)
+                        out[start+i]=if weight==256 {light} else {twilight(light,out[start+i],weight.to_u32())}
+                    }
+                } else if weight==0 {
+                    for i in 0u64..32 {out[start+i]=out[start+i]&0xffffff}
+                } else if std.f64.max(a.x,b.x)>=0.0 && std.f64.max(a.y,b.y)>=0.0 &&
+                        std.f64.min(a.x,b.x)<1919.0 && std.f64.min(a.y,b.y)<1599.0 {
+                    for i in 0u64..32 {
+                        let m=corridor_mix(a,b,i.to_f64()/32.0)
+                        out[start+i]=corridor_lookup(mut c,m,out[start+i],gain)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The city replaces the coarse night survey around 78 to 104 km.
+// Move the eye adaptation earlier and distribute it across three
+// successive doublings of scale. Never modify daylight exposure.
+fn corridor_exposure(alt:f64,up:f64)->u32 {
+    let night=1.0-roof_curve((up+0.19)/0.30)
+    let stops=std.f64.ln(std.f64.max(1.0,alt/60000.0))/2.0794415416798357
+    let detailed=1.0-roof_curve(stops)
+    std.f64.round(256.0*(1.0-0.946*night*detailed)).to_u32()
+}
+
+test "F3 night approach eases the satellite radiance before individual lamps take over" {
+    let prev=256u32
+    for i in 0i32..65 {
+        let h=480000.0*std.f64.exp( -0.05*i.to_f64())
+        assert corridor_exposure(h,0.2)==256
+        let value=corridor_exposure(h, -0.25)
+        assert value<=prev && prev-value<=10
+        prev=value
+    }
+    assert prev==14 && corridor_exposure(PLANET_LEVEL, -0.25)<60
+}

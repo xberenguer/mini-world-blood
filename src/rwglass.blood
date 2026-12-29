@@ -4,7 +4,7 @@ namespace projector
 // First facade row at each x from 343 through 430. Intersect the near
 // chain (vertices 11 through 1) at integer x, subtract the survey rise
 // of 113 half-samples, then round inward. Leave the podium untouched.
-priv fn rwglass_crown()->[i32;88] {
+fn rwglass_crown()->[i32;88] {
     [
         -81i32,-81,-81,-81,-81,-81,-80,-81,-82,-84,-85,-87,-88,-89,-90,-91,
         -92,-93,-94,-95,-96,-97,-97,-98,-99,-99,-100,-101,-101,-102,-102,-103,
@@ -17,14 +17,14 @@ priv fn rwglass_crown()->[i32;88] {
 
 // Match the roof and a separate 3x3 sample of each wall in both
 // exposures. A map with different glass needs a fresh registration.
-priv fn rwglass_registered(n:North)->bool {
+fn rwglass_registered(n:North)->bool {
     newyear_registered(n,newyear_roof(1)) &&
         newyear_registered(n,NewYearRoof{x:362,y: -75,rank:2,stamp:0x4f92181239fe63df}) &&
         newyear_registered(n,NewYearRoof{x:429,y: -75,rank:2,stamp:0x09c592fccba0e998})
 }
 
-// Use only the exposure belonging to this physical wall. No substitute
-// on an uncovered surface. Keep a true black pixel distinct from absence.
+// Each wall has its own projection and animation. Honor black samples
+// and leave uncovered windows and the crown to their material shaders.
 priv fn rwglass_video(frame:[u8],x:i32,z:i32)->Option<u32> {
     if !rwglass_mesh(x,z) {return .None}
     let east=x>=429
@@ -37,15 +37,25 @@ priv fn rwglass_video(frame:[u8],x:i32,z:i32)->Option<u32> {
 
 // z is depth below the local crown. The two displays are about 25
 // samples high. Omit paired window openings in the west mesh only.
-priv fn rwglass_mesh(x:i32,z:i32)->bool {
+fn rwglass_mesh(x:i32,z:i32)->bool {
     if z<13 || z>=38 {return false}
     if x==429 || x==430 {return true}
     x>=350 && x<=372 && !((x-350)%4<2 && (z-13)%3==1)
 }
 
 priv fn rwglass_pane(x:i32,z:i32,day:u32,night:u32,sky:SkyBands,frame:[u8])->u32 {
+    rwglass_finish(x,z,day,night,sky,frame,false)
+}
+priv fn rwglass_lit(x:i32,z:i32,day:u32,night:u32,sky:SkyBands,frame:[u8],book:MirrorBook)->u32 {
+    if book.ruby.len()!=4400 {return rwglass_pane(x,z,day,night,sky,frame)}
+    let flux=book.ruby[((x-343)*50+z).to_u64()]
+    if flux.reflected.r==0 && flux.sun==0 && flux.energy==0 {return rwglass_pane(x,z,day,night,sky,frame)}
+    let color=rwglass_finish(x,z,day,night,sky,frame,true)
+    ray_apply(book.table,book.back,color,flux)
+}
+priv fn rwglass_finish(x:i32,z:i32,day:u32,night:u32,sky:SkyBands,frame:[u8],traced:bool)->u32 {
     let rim=z==0 || x==343 || x==349 || x==374 || x==430
-    let reflection=std.num.max(0,23-std.i32.abs(x-365)*3)+std.num.max(0,26-std.i32.abs(x-408)*2)
+    let reflection=if traced {0i32} else {std.num.max(0,23-std.i32.abs(x-365)*3)+std.num.max(0,26-std.i32.abs(x-408)*2)}
     let glass=if rim {0xb82728u32} else {tint(0x713b3e,reflection+(48-z)/4)}
     let sun=twilight(glass,day,if rim {202} else {148})
     // Keep the room pattern behind the bronze glass. Transmitted
@@ -128,13 +138,14 @@ test "Resorts World retains the last half step on both sides of the facade" {
 }
 
 // One motion-time pass before the motion fork and printable projection.
-fn rwglass(mut view:[u32],mut marks:[u64],map:South,pan:Pan,ms:i64,level:i32) {
+fn rwglass(mut view:[u32],mut marks:[u64],map:South,pan:Pan,ms:i64,level:i32,mut book:MirrorBook,t:VegasTime) {
     if !pan.north || !pan.extended || !rwglass_intersects(pan.x,pan.y) ||
         view.len()!=1280*832 || !north_ready(map) {return}
     let .Some(n)=map.north else {return}
     if !rwglass_registered(n) {return}
+    mirror_north(mut book,map.solar,t,level)
     let sky=sky_bands(level)
-    let empty=[0u8]
+    let return_film=[0u8;150]
     let film=[0u8;1725]
     let west=if map.rw_west is .Some(b) {
         let i=wall_at(b,ms)
@@ -146,9 +157,12 @@ fn rwglass(mut view:[u32],mut marks:[u64],map:South,pan:Pan,ms:i64,level:i32) {
     let east=if map.rw_east is .Some(b) {
         let i=wall_at(b,ms)
         b[i..i+150]
-    } else {empty[..0]}
+    } else {
+        east_film(mut return_film[..],ms)
+        return_film[..]
+    }
     if pan.x%2!=0 || pan.y%2!=0 {
-        rwglass_mixed(mut view,mut marks,n,pan,sky,level,west,east)
+        rwglass_mixed(mut view,mut marks,n,pan,sky,level,west,east,book)
         return
     }
     // Aligned cameras have one source per destination. Unpainted guard
@@ -169,7 +183,7 @@ fn rwglass(mut view:[u32],mut marks:[u64],map:South,pan:Pan,ms:i64,level:i32) {
             let night=n.dark[at]
             let old=rwglass_base(day,night,sky,level)
             if view[dest]!=old {continue}
-            let next=rwglass_pane(x,y-start,day,night,sky,frame)
+            let next=rwglass_lit(x,y-start,day,night,sky,frame,book)
             if old==next {continue}
             view[dest]=next
             if marks.len()==832 {marks[row]=marks[row]|bit}
@@ -178,7 +192,7 @@ fn rwglass(mut view:[u32],mut marks:[u64],map:South,pan:Pan,ms:i64,level:i32) {
 }
 
 priv fn rwglass_mixed(mut view:[u32],mut marks:[u64],n:North,pan:Pan,sky:SkyBands,
-        level:i32,west:[u8],east:[u8]) {
+        level:i32,west:[u8],east:[u8],book:MirrorBook) {
     let crown=rwglass_crown()
     let before=[0u32;6840]
     let after=[0u32;6840]
@@ -197,7 +211,7 @@ priv fn rwglass_mixed(mut view:[u32],mut marks:[u64],n:North,pan:Pan,sky:SkyBand
             let night=n.dark[at]
             before[k]=rwglass_base(day,night,sky,level)
             let z=y-start
-            after[k]=if z>=0 && z<50 {rwglass_pane(x,z,day,night,sky,frame)} else {before[k]}
+            after[k]=if z>=0 && z<50 {rwglass_lit(x,z,day,night,sky,frame,book)} else {before[k]}
         }
     }
     rwglass_place(mut view,mut marks,pan,before,after)
@@ -386,6 +400,77 @@ test "Resorts World built-in west film keeps all six scenes and the 40 ms clock 
         for dt in [39i64,130000,-130000,1300000000000] {
             west_film(mut b[..],ms+dt)
             for k in 0u64..1725 {assert a[k]==b[k]}
+        }
+    }
+}
+
+
+// No need to redraw 1,064,960 neighbouring samples to advance 4,400
+// panes. Share the native frame lookup and reflection model. The caller
+// averages the stepped silhouette before turning light into characters.
+fn wide_wall(mut pixels:[u32],map:South,ms:i64,t:VegasTime,level:i32,
+        mut book:MirrorBook,sun:WideSun)->bool {
+    if !north_ready(map) || pixels.len()!=88*73 {return false}
+    let .Some(n)=map.north else {return false}
+    if !rwglass_registered(n) {return false}
+    mirror_facade(mut book,map.solar,t,level,sun.strength,sun.epoch)
+    let sky=sky_bands(level)
+    let return_film=[0u8;150]
+    let film=[0u8;1725]
+    let west=if map.rw_west is .Some(b) {
+        let i=wall_at(b,ms)
+        b[i..i+1725]
+    } else {
+        west_film(mut film[..],ms)
+        film[..]
+    }
+    let east=if map.rw_east is .Some(b) {
+        let i=wall_at(b,ms)
+        b[i..i+150]
+    } else {
+        east_film(mut return_film[..],ms)
+        return_film[..]
+    }
+    let crown=rwglass_crown()
+    for col in 0i32..88 {
+        let x=343+col
+        let frame=if x>=429 {east} else {west}
+        let start=crown[col.to_u64()]
+        for z in 0i32..50 {
+            let y=start+z
+            let at=((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()
+            let c=rwglass_lit(x,z,n.light[at],n.dark[at],sky,frame,book)
+            pixels[((y+103)*88+col).to_u64()]=(c&0xffffff)|0x1000000
+        }
+    }
+    true
+}
+
+test "Resorts World east companion lights both columns at every exposure including the loop" {
+    let a=[0u8;150]
+    let b=[0u8;150]
+    east_film(mut a[..], -1)
+    for i in 0i64..750 {
+        east_film(mut b[..],i*40)
+        for col in 429i32..431 {
+            let moved=0i32
+            for z in 13i32..38 {
+                let .Some(now)=rwglass_video(b,col,z) else {assert false;return}
+                let .Some(prior)=rwglass_video(a,col,z) else {assert false;return}
+                if now!=prior {moved+=1}
+            }
+            assert moved>0
+        }
+        assert rwglass_video(b,350,20) is .None
+        assert rwglass_video(b,429,12) is .None
+        assert rwglass_video(b,430,38) is .None
+        let _=std.slice.copy_from(mut a[..],b[..])
+    }
+    for t in [0i64,12320,21080,29960] {
+        east_film(mut a[..],t)
+        for dt in [39i64,30000,-30000,1800000000000] {
+            east_film(mut b[..],t+dt)
+            for k in 0u64..150 {assert a[k]==b[k]}
         }
     }
 }

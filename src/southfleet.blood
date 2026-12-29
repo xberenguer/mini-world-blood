@@ -1,0 +1,180 @@
+namespace projector
+
+// SouthRoad.lanes remains the number of surveyed groups with their
+// original deck cuts, work tapers and curb signals. These are the
+// independent dispatch tracks within that survey, never extra demand.
+// OpenStreetMap, Nevada 2026-12-26. The narrower adjoining sections
+// control, not the largest lane tag on an intersection approach.
+fn south_tracks(r:SouthRoad)->i32 {
+    if south_airport_section(r) {return r.tracks+1}
+    if r.tracks>0 {r.tracks} else {r.lanes}
+}
+
+// Use the shortest existing arterial interval (East Tropicana). Even
+// with the full one-third-slot jitter, no 144 s interval contains more
+// than 24 tickets. Leave original phases and driver keys unchanged.
+const SOUTH_EXTRA_SLOT:i32=6150
+fn south_track_slot(r:SouthRoad,lane:i32)->i32 {
+    if lane>=r.lanes && lane<south_tracks(r) {SOUTH_EXTRA_SLOT} else {r.slot}
+}
+fn south_slot_weight(r:SouthRoad)->i32 {
+    r.lanes*SOUTH_EXTRA_SLOT+(r.tracks-r.lanes)*r.slot
+}
+
+// North and Hacienda own every third position from East Tropicana
+// onwards. Only when the surveyed freeway replaces the fallback,
+// cache the two extra Tropicana queues in vacant I-15 slots 10/11.
+// A change of stream invalidates a booking in either direction.
+fn south_book_slot(id:i32,lane:i32,through:bool)->i32 {
+    if lane<0 || lane>=SOUTH_BOOK_LANES {return -1}
+    if lane<2 || id<SOUTH_TROP_EAST_EB {return id*SOUTH_BOOK_LANES+lane}
+    if through && id<=SOUTH_TROP_EAST_WB {
+        return SOUTH_I15_NB*SOUTH_BOOK_LANES+1+(id-SOUTH_TROP_EAST_EB)
+    }
+    -1
+}
+
+// The short extra tracks start and end at actual changes of pavement.
+// No second queue on the one-lane Russell departure, through an airport
+// split, or in a turn-only pocket. No turn or continuation is assigned.
+fn south_track_first(r:SouthRoad,lane:i32)->i32 {
+    if lane<r.lanes {return 0}
+    // Nevada 2026-12-26. Widening after Harmon on Paradise (1030276000)
+    // and after the end of the 108 trace on University Center (1007327773).
+    if lane==2 && r.id==SOUTH_KLAS_IN {return 662}
+    if lane==2 && r.id==SOUTH_KLAS_OUT {return 1688}
+    if r.id==SOUTH_SINATRA_NB {return 801} // 664763911 after the ramp
+    if r.id==SOUTH_KLAS_OUT {return 984} // 1454088254 joins 1454088258
+    0
+}
+fn south_track_last(r:SouthRoad,lane:i32)->i32 {
+    if lane<r.lanes {return r.length}
+    // End before the signed Airport split and dedicated bus lane
+    // (1512296085), or the three Harmon left-only lanes (1433959221).
+    if lane==2 && r.id==SOUTH_KLAS_IN {return 1789}
+    if lane==2 && r.id==SOUTH_KLAS_OUT {return 2564}
+    if r.id==SOUTH_SINATRA_SB {return 3084} // 1057102418, two left-only
+    if r.id==SOUTH_KLAS_IN {return 2051} // 1447286604, Paradise splits
+    r.length
+}
+
+// A full reconstruction horizon before a job is a conservative drain.
+// Use the departure clock, including for a seek into or out of the job.
+// This window is only for the extra track. Never transfer its tickets
+// into the existing OYO donor/receiver pair or change a crew's clock.
+fn south_track_work(selected:i64,job:TropicanaWork)->TropicanaWork {
+    if job.site!=0 {return job}
+    let at=selected+SOUTH_EVENT_TAIL.to_i64()
+    let soon=tropicana_work(at,vegas_date(at))
+    if soon.site==0 || soon.shift.elapsed<0 {return TropicanaWork{}}
+    soon.shift.elapsed-=SOUTH_EVENT_TAIL
+    soon.shift.power=0
+    soon
+}
+
+// In the existing masks the middle track can be under either lip of
+// a skew deck. Take both limits. A one-group survey keeps its one cut.
+fn south_fleet_bands(mut bands:[SouthBand],r:SouthRoad,lane:i32,m:i32)->i32 {
+    if lane<r.lanes {return south_bands(mut bands,r,lane,m)}
+    let a=south_bands(mut bands,r,0,m)
+    if a<0 || r.lanes==1 {return a}
+    let b=south_bands(mut bands[a.to_u64()..],r,1,m)
+    if b<0 {-1} else {a+b}
+}
+
+// Model the transition between adjacent signed through groups over
+// the approach, without a lateral jump when the underlying way splits.
+// Values are chainage in metres and rightward offset in centimetres.
+fn south_bias(m:f64,knots:[i32])->f64 {
+    let last=knots.len()-2
+    if m<=knots[0].to_f64() {return knots[1].to_f64()/100.0}
+    if m>=knots[last].to_f64() {return knots[last+1].to_f64()/100.0}
+    let a=0u64
+    let b=last
+    while b>a+2 {
+        let k=(a+b)/4*2
+        if m<knots[k].to_f64() {b=k} else {a=k}
+    }
+    let t=(m-knots[a].to_f64())/(knots[b]-knots[a]).to_f64()
+    (knots[a+1].to_f64()+(knots[b+1]-knots[a+1]).to_f64()*t*t*(3.0-2.0*t))/100.0
+}
+
+// Offsets relative to south_survey, which already displaced the two
+// sides of undivided ways. Same 3.5 m nominal pitch as outer_network.
+// Exclude dedicated turns and the bus lane at Paradise. The short
+// blends and choice between equally usable lanes are estimates.
+fn south_axis(id:i32,m:f64)->f64 {
+    match id {
+        SOUTH_STRIP_SB=>south_bias(m,[180i32,0,300,350,430,350,450,330,515,-175,732,-175,790,0,860,-175,
+            1560,-175,1600,0,1625,0,1670,-175,1750,-350,1809,-175,1900,-350,2046,-350,2110,0,3060,0,3135,-175,
+            3260,-175,3320,0,3380,-175,3530,-175,3580,0,3630,0,3695,350,3719,350,3780,0,4120,0,4200,-175]),
+        SOUTH_STRIP_NB=>south_bias(m,[0i32,350,25,350,86,0,302,0,363,350,425,350,486,0,622,0,682,350,
+            758,350,819,0,940,0,988,175,1040,0,1100,0,1140,175,1200,0,1611,0,1650,175,1720,0,
+            2180,0,2260,350,2330,350,2410,0,2780,0,2820,175,2870,175,2920,-175,3110,-175,
+            3175,175,3270,175,3330,-175,3700,-175,3825,350,4010,350,4090,0]),
+        SOUTH_TROP_WEST_EB=>south_bias(m,[219i32,0,256,0,300,175,348,0,934,0,995,350,1045,350,1105,0,1360,0,
+            1410,175,1460,0,1538,-115,1592,0,1760,0,1790,-80,1840,175,1868,175,1925,0,1988,-240,2028,-240,2096,-205,2140,175,2190,175,2240,0,
+            2570,0,2650,175,2714,175,2774,0,2980,0,3030,-165,3150,-175,3430,-175,3520,350,3600,350,3690,0]),
+        SOUTH_TROP_WEST_WB=>south_bias(m,[0i32,175,80,0,597,0,652,350,693,350,810,-175,1110,-175,1260,0,1315,0,1360,-175,
+            1400,-175,1470,350,1515,350,1576,0,1970,0,2020,175,2070,175,2144,-140,2180,-140,2248,-140,2300,175,
+            2380,175,2440,0,2480,-85,2530,0,2670,0,2714,-115,2760,175,2810,175,2870,0,3067,0,3127,350,3137,350,3198,0,3930,0,4010,-140,4060,0]),
+        // Reserve RTC 202's outside 5.8 m axis from Koval to Paradise.
+        SOUTH_TROP_EAST_EB=>south_bias(m,[0i32,-175,350,-175,420,175,450,175,514,-175,665,-175,710,-5,818,-5,865,-175,1715,-175,
+            1775,-60,1820,-175,1880,-175,1930,-350,2025,-350,2085,0,2205,0,2270,175,2415,175,
+            2460,0,2518,-115,2580,0,3090,0,3160,350,3215,350,3275,0,3550,0,3607,125,3650,0,3950,0,4010,175,4080,0]),
+        SOUTH_TROP_EAST_WB=>south_bias(m,[1317i32,0,1377,350,1434,350,1494,0,1580,0,1620,140,1652,0,
+            2150,0,2220,175,2270,175,2320,0,2460,0,2530,175,2600,175,2690,-175,2980,-175,3025,-380,3200,-350,3250,-175,3720,-175,3780,-5,
+            3900,-5,3970,-175,4290,-175,4360,175,4420,0]),
+        SOUTH_SINATRA_SB=>south_bias(m,[0i32,175,75,350,86,350,147,0,288,0,349,350,394,350,455,0,
+            570,0,615,175,659,175,705,0,830,0,874,175,905,175,950,0,3010,0,3090,175]),
+        SOUTH_SINATRA_NB=>south_bias(m,[735i32,175,801,0,862,0,923,-175,1630,-175,1690,0,
+            2660,0,2720,-175,2835,-175,2870,0,2920,-175,3085,-175,3140,0]),
+        SOUTH_RUSSELL_EB=>south_bias(m,[180i32,0,240,175,301,175,368,0,530,0,600,95,1050,95,1100,175,
+            1150,175,1210,0,1285,0,1325,95,1460,95,1520,175,1600,0,1980,0,2045,175,2120,175,
+            2200,-175,2270,-175,2340,175,2450,175,2520,0]),
+        SOUTH_RUSSELL_WB=>south_bias(m,[531i32,0,582,-175,696,-175,770,175,818,175,880,0,1050,0,
+            1100,175,1210,0,1270,95,1380,95,1425,0,1470,175,1515,175,1570,0,1670,95,2100,95,2160,0,2310,0,2355,175,2420,0]),
+        SOUTH_KLAS_IN=>south_bias(m,[0i32,145,297,145,325,275,365,175,420,145,560,175,720,0,764,0,824,175,
+            1290,175,1348,350,1418,350,1480,0,1590,0,1640,-175,1820,-175,1900,0,2051,0,2130,175,
+            2350,175,2430,0,2650,0,2710,175,3500,175]),
+        SOUTH_KLAS_OUT=>south_bias(m,[0i32,175,360,175,425,0,620,0,690,175,925,175,984,0,
+            1050,0,1200,0,1300,175,1620,175,1687,350,1857,350,1920,175,2030,175,2090,350,
+            2464,350,2494,225,2526,350,2564,442,2605,525,2740,525,2830,0,2920,145,3510,145,3650,145,3750,0,3780,0,3840,145]),
+        _=>0.0
+    }
+}
+
+// On three-track streets the middle stream gets the spare identity.
+// Preserve both outer tickets and the paired eastbound OYO transfer.
+fn south_position(r:SouthRoad,lane:i32,m:f64,d:SouthDemand)->f64 {
+    if r.id==SOUTH_I15_SB || r.id==SOUTH_I15_NB {return south_offset(r,lane)}
+    let centre=south_axis(r.id,m)
+    // On the airport approaches, use the signed through position to
+    // the left of the pair. Keep the pair on the right toward Harmon.
+    let pitch=if lane==2 && south_airport_section(r) {-5.25} else if r.lanes==2 {
+        // At the double lefts at Koval, use a 3 m display pitch to
+        // clear both turn pockets and the original RTC 202 envelope.
+        let pitch=if r.id==SOUTH_TROP_EAST_EB && m>665.0 && m<865.0 {
+            south_bias(m,[665i32,350,710,300,818,300,865,350])
+        } else if r.id==SOUTH_TROP_EAST_WB && m>3720.0 && m<3970.0 {
+            south_bias(m,[3720i32,350,3780,300,3900,300,3970,350])
+        } else {3.5}
+        if lane==0 {-pitch} else if lane==1 {pitch} else {0.0}
+    } else if r.id==SOUTH_KLAS_OUT && m>2526.0 && m<2605.0 {
+        // Taper the pair to a 3.04 m display pitch across the shift
+        // from four through positions to two beside three left pockets.
+        let half=south_bias(m,[2526i32,175,2564,152,2605,175])
+        if lane==0 {-half} else {half}
+    } else if (lane==0)==(r.id==SOUTH_SINATRA_SB) {1.75} else {-1.75}
+    let at=centre+pitch
+    if d.shift.power==0 {return at}
+    if d.site==0 {
+        let drift=workzone_offset(r.id,m,d.shift.power)
+        // Keep the registered 1.35 m outer limit inside a formed bay.
+        return at+drift*std.f64.max(1.0,(centre+3.5-1.35)/1.60)
+    }
+    let scale=workzone_taper(tropicana_block(r.id,d.site),m)*d.shift.power.to_f64()/256.0
+    if scale<=0.0 {return at}
+    let w=TropicanaWork{site:d.site,shift:d.shift}
+    at+(south_offset(r,lane)-at)*scale+tropicana_offset(r.id,lane,m,w)
+}

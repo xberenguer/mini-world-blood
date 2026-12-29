@@ -14,11 +14,15 @@ A pulse opens into spinning rings, three lanes of traveling lights, a rising arc
 
 This original animation is an artistic interpretation. The venue’s current advertising schedule is unknown. To rebuild all 3,250 exposures independently, run `python3 tools/motion/west.py new-directory` with NumPy and FFmpeg. The [generator](../tools/motion/west.py) needs no footage. Its decoded RGB stream has SHA-256 `46ba836336a42e10530dc2fa2e2463f6d62e5e7a42d4397933c220fd849ae8bd`.
 
-## Recorded motion
+## Separate animated walls
+
+On the connected desktop, the native [Blood player](../src/westfilm.blood) uses two independent sequences. The west wall runs a 130-second, 23 × 25 animation. The slender return wall runs a separate 30-second, 2 × 25 animation. Both advance at 25 exposures per second on the same selected clock in street and wide views. The colors and movement are original artwork. They make no claim about what is on the real screens today. A frame check covers both sides of the loop, including the narrow return wall.
+
+## Optional recorded motion
 
 The West and East walls have independent video inputs. A video made for one wall never substitutes for the other. The [West Tower supplier](https://strinkovisualdesign.com/) documents a Tekion takeover designed for this screen. The available creative has 3,898 frames at 30 fps. Its campaign date is unverified. A replay of the commissioned work makes no claim about today's schedule. [TiVo](https://www.linkedin.com/posts/tivo_ces2026-tivo-contentdiscovery-activity-7416599891713564672-HMBd) and [Samsung](https://biz.chosun.com/en/en-it/2026/01/04/DZL5GYQ3ORCWTIEGJZLJHIUT3Q/) photographs inform the layout only.
 
-The [player](../src/wallmedia.blood) follows the selected motion clock, with the same 120 kHz precision as the [Sphere](SPHERE.md). At startup the west loop runs unless a valid west recording takes its place. The east wall shows glass and rooms until it has a matching input. A true black pixel in a valid exposure remains black.
+The [player](../src/wallmedia.blood) follows the selected motion clock, with the same 120 kHz precision as the [Sphere](SPHERE.md). On the connected desktop, a missing or invalid recording selects that wall’s own drawn animation. In the [public west-wall release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-west-wall-20261229), the west loop runs by default and the east wall shows glass and rooms until it has a matching input. A black sample in a valid recording remains black. The display mask keeps the architectural glass, roof markers and rooms outside the active area.
 
 ## Private input
 

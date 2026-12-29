@@ -103,7 +103,7 @@ The [NYELA schedule](https://grandparkla.org/nyela/) lists a City Hall countdown
 
 ## South Park, USC and Exposition Park
 
-The third 4 km square is centered on (−2750, −2750), or 382538 E, 3766064 N. It adds 14.4375 km² outside the earlier districts. The total area becomes 42.0625 km². The [additional inventory](../tools/terrain/la_south_sources.txt) uses the same County and USGS products, credits, dates and terms as the first two districts.
+The third 4 km square is centered on (−2750, −2750), or 382538 E, 3766064 N. It adds 14.4375 km² outside the earlier districts. The total area becomes 42.0625 km². The [additional inventory](../../tools/terrain/la_south_sources.txt) uses the same County and USGS products, credits, dates and terms as the first two districts.
 
 From 15,659 County records, the additional survey removes 829 identifiers already owned by the Civic pack and 177 separate courtyard records. The latter stay open as holes in their parent polygons. Of 14,653 remaining candidates, 52 fall below 2 m and another 658 fall below 15 m². Two tall outlines lacked support in newer elevation data. The training set had fewer than one elevated return in fifteen for each site. Independently, only 2 of 95 and 1 of 12 withheld points reach 2.3 m above local ground. Both sites remain open.
 
@@ -123,3 +123,14 @@ python3 -B tools/terrain/check_la_buildings.py "$work/la-south-buildings.bin.gz"
 The third pack uses the same LAB1 format. `la_building_districts` combines shadows first, then draws bodies in a shared depth field. An empty slot leaves that district out. The staged shadow and body functions accept each verified district independently. The installation can add the new pair of survey files without altering the previous files.
 
 A native proof kept all 28 earlier frame hashes without the extension. The Civic day and night controls at (33, 21) zoom 6 and the lake at (−1600, 2200) zoom 3 also matched with the extension present. Additional cameras checked the Convention Center at (−2450, −1340) zoom 5, the Coliseum at (−4170, −4330) zoom 4 and the overlap corner at (−2000, −2000) zoom 6.1. At (−3200, −300) zoom 10 no surveyed building or material entered the uncovered gap.
+
+## Road decks on the connected desktop
+
+A tagged bridge casts along the same local solar vector as a building.
+The encoded grade determines which lower surfaces can receive the shadow.
+One level uses the shared Nevada portal estimate of about 5.45 m. Actual
+clearance is unknown. Relative layer tags alone do not create a bridge.
+A shared mask combines deck and roof shade once. The road keeps its
+pavement, lane markings and recorded lamps at night, with no solar cast.
+The standalone drawing helpers with only a brightness argument omit
+casts because they have no sun direction.

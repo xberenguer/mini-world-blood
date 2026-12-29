@@ -1,0 +1,167 @@
+namespace projector
+
+// Reuse the route's absolute UTM tiles at the free camera scale. The free
+// camera can see well beyond the survey. Missing tiles remain ordinary
+// Mojave terrain, with no substitute houses, windows or night emitters.
+struct AtlasDriveScene {
+    ground:AtlasGround=AtlasGround{}
+    widths:Vec<u16>=Vec.filled(0,0u16)
+    layer:AtlasRoofs=AtlasRoofs{}
+    foreground:bool=false
+}
+
+priv fn atlas_drive_tile_view(lens:Option<AtlasDriveLens>,mesh:[MapPin],v:LaView,o:MapPin)->LaView {
+    let .Some(l)=lens else {return v}
+    if !l.warp {return v}
+    // Align the centre of this 250 m cell to the same inverse mesh as the
+    // highway. Both footprint and moving solar cast use this one transform.
+    let at=MapPin{x:o.x+125.0,y:o.y+125.0}
+    let p=atlas_drive_pin(l,mesh,at.x,at.y)
+    let u=la_ground(v,p.x,p.y)
+    LaView{east:v.east+at.x-u.x,north:v.north+at.y-u.y,zoom:v.zoom}
+}
+
+priv fn atlas_drive_solids(data:[u8],v:LaView,light:BasinLight)->bool {
+    if !trb_header(data) {return false}
+    // Include buildings beyond the view that can cast onto it. A directory
+    // lookup avoids full-frame clears and relief scans on open desert.
+    let shadow=if light.strength>0 {
+        400.0*std.f64.max(std.f64.abs(light.shift.x),std.f64.abs(light.shift.y))
+    } else {0.0}
+    let r=2500.0/v.zoom+800.0+shadow*4.0
+    if v.east>382000.0-r && v.east<389000.0+r &&
+            v.north>3765000.0-r && v.north<3773000.0+r {return true}
+    let lo=lah_bound(v.north-3760000.0-r,980)
+    let hi=lah_bound(v.north-3760000.0+r+250.0,980)
+    let left=lah_bound(v.east-380000.0-r,1160)
+    let right=lah_bound(v.east-380000.0+r+250.0,1160)
+    for i in trb_search(data,lo*4640)..trb_search(data,hi*4640) {
+        let col=lab_word(data,64+20*i)/4%1160
+        if col>=left && col<right {return true}
+    }
+    false
+}
+
+// Roof and cast geometry depends only on the registered camera and sun.
+// A worker can resolve it while the other thread prepares roads and land.
+// Copying the finished pixels back never changes the order of the layers.
+struct AtlasRoofs {
+    rgb:Vec<u32>=Vec.filled(0,0u32)
+    z:Vec<u16>=Vec.filled(0,0u16)
+    shadow:Vec<u16>=Vec.filled(0,0u16)
+}
+
+priv fn atlas_drive_roofs(mut layer:AtlasRoofs,data:[u8],l:AtlasDriveLens,mesh:[MapPin],light:BasinLight) {
+    if layer.rgb.len()!=1280*832 {
+        layer.rgb=Vec.filled(1280*832,0u32)
+        layer.z=Vec.filled(1280*832,0u16)
+        layer.shadow=Vec.filled(1280*832,0u16)
+    } else {
+        for z in mut layer.z {z=0}
+        for s in mut layer.shadow {s=0}
+    }
+    if light.strength>0 && (light.shift.x!=0.0 || light.shift.y!=0.0) {
+        trb_pass(mut layer.rgb,mut layer.shadow,data,l.v,light,true,.Some(l),mesh)
+    }
+    trb_pass(mut layer.rgb,mut layer.z,data,l.v,light,false,.Some(l),mesh)
+    la_building_relief(mut layer.rgb,layer.z,l.v,light)
+}
+
+priv fn atlas_drive_resolve(mut g:[u32],layer:AtlasRoofs,gain:u32,light:BasinLight) {
+    if layer.z.len()!=g.len() || layer.shadow.len()!=g.len() || layer.rgb.len()!=g.len() {return}
+    let strength=std.num.clamp(light.strength,0,100).to_u32()
+    for i in 0u64..g.len() {
+        let mask=layer.shadow[i]
+        let solid=layer.z[i]>0
+        if !solid && mask==0 {continue}
+        let color=if solid {layer.rgb[i]} else {la_shaded_ground(g[i],mask,strength)}
+        g[i]=if gain==256 {color} else {twilight(color,g[i],gain)}
+    }
+}
+
+priv fn atlas_drive_worker(queue:std.sync.Channel<AtlasRoofs>,data:[u8],l:AtlasDriveLens,
+        mesh:[MapPin],light:BasinLight)->AtlasRoofs {
+    let layer=match queue.try_recv() {.Ok(c)=>move c,_=>AtlasRoofs{}}
+    atlas_drive_roofs(mut layer,data,l,mesh,light)
+    layer
+}
+
+priv fn atlas_drive_floor(mut g:[u32],mut state:AtlasDriveScene,map:TripMap,l:AtlasDriveLens,
+        ms:i64,phase:i64,mesh:[MapPin],light:BasinLight,power:u32,hidden:i32)->AtlasDriveRange {
+    if l.warp {atlas_ground_mesh(mut g,mut state.ground,map,l.v,ms,mesh,hidden)}
+    else {atlas_ground(mut g,mut state.ground,map,l.v,ms)}
+    if l.warp {jean_airfield(mut g,strip_xy(l.q.lat,l.q.lon),l.v.zoom,light.sky)}
+    if map.opposite.len()==OPP_BYTES && state.widths.len()==0 {
+        state.widths=atlas_width_index(map.opposite)
+    }
+    atlas_drive_lower(mut g,map.route,map.streets,l,ms,phase,mesh,light,power,map.opposite,state.widths,map.wash)
+}
+
+// The open drive only supplies ground-level traffic. Where a raised wall
+// or roof is in front, restore its original lit color, including at night.
+fn atlas_drive_occlude(mut g:[u32],base:[u32],state:AtlasDriveScene) {
+    if !state.foreground || state.layer.z.len()!=g.len() || base.len()!=g.len() {return}
+    for i in 0u64..g.len() {
+        if state.layer.z[i]>0 {g[i]=base[i]}
+    }
+}
+
+priv fn atlas_drive_begin(mut state:AtlasDriveScene,map:TripMap,q:EarthView)->Option<AtlasDriveLens> {
+    state.foreground=false
+    let .Some(l)=atlas_pavement_lens(q) else {return .None}
+    if map.streets.len()!=TRIP_STREET_BYTES || map.land.len()!=TRIP_LAND_BYTES ||
+        i15_count(map.route)==0 || std.bytes.load_u32_le(map.streets,0)!=0x31535254 ||
+        !atlas_drive_tiles(map.streets,l) {return .None}
+    .Some(atlas_deck_lens(l,map.north,map.opposite.len()==OPP_BYTES))
+}
+
+fn atlas_drive_sheet(mut g:[u32],mut state:AtlasDriveScene,map:TripMap,
+        q:EarthView,ms:i64,phase:i64,mesh:[MapPin],hidden:i32,sky:Conditions)->bool needs {std.tasks.Tasks} {
+    let .Some(l)=atlas_drive_begin(mut state,map,q) else {return false}
+    let power=atlas_pavement_gain(l.v.zoom)
+    if g.len()!=1280*832 || power==0 {return false}
+    let gain=atlas_drive_gain(l.v.zoom,0.22,0.44)
+    let (light,_)=trip_sky_light(ms,l.v,sky)
+    let span=AtlasDriveRange{}
+    // Keep the existing sequential path for a narrow task pool.
+    if gain==0 || !atlas_drive_solids(map.buildings,l.v,light) {
+        gain=0
+        span=atlas_drive_floor(mut g,mut state,map,l,ms,phase,mesh,light,power,hidden)
+    } else if std.tasks.Tasks.width()>3 {
+        let queue=std.sync.Channel<AtlasRoofs>.new(1)
+        let _=queue.try_send(move state.layer)
+        state.layer=AtlasRoofs{}
+        scope {
+            let work=fork {atlas_drive_worker(queue,map.buildings,l,mesh,light)}
+            span=atlas_drive_floor(mut g,mut state,map,l,ms,phase,mesh,light,power,hidden)
+            state.layer=std.tasks.Task.join_ok(move work)
+        }
+        std.sync.Channel.close(queue)
+        std.sync.Channel.release(move queue)
+    } else {
+        span=atlas_drive_floor(mut g,mut state,map,l,ms,phase,mesh,light,power,hidden)
+        atlas_drive_roofs(mut state.layer,map.buildings,l,mesh,light)
+    }
+    // After the join, both serial and parallel paths have this frame's
+    // receiver mask. A zero gain disables any retained mask from a prior view.
+    atlas_drive_upper(mut g,map.route,l,mesh,span,light,power,state.layer.shadow,state.layer.z,gain)
+    atlas_baker(mut g,l.v,ms,state.layer.shadow,gain,map.land,map.heights)
+    if gain>0 {
+        atlas_drive_resolve(mut g,state.layer,gain,light)
+        state.foreground=true
+    }
+    true
+}
+
+test "Atlas drive keeps foreground solids in front of moving lanes and clears them on departure" {
+    let g=[4u32,5,6,7]
+    let base=[0x122332u32,0x919aaa,0x11,0]
+    let city=AtlasDriveScene{foreground:true,layer:AtlasRoofs{z:Vec.filled(4,0u16)}}
+    city.layer.z[2]=70
+    atlas_drive_occlude(mut g,base,city)
+    assert g[0]==4 && g[1]==5 && g[2]==0x11 && g[3]==7
+    assert atlas_drive_begin(mut city,atlas_empty_drive(),EarthView{}) is .None
+    g[2]=6
+    atlas_drive_occlude(mut g,base,city)
+    assert !city.foreground && g[2]==6
+}

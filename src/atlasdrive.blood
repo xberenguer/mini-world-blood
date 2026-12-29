@@ -1,0 +1,440 @@
+namespace projector
+
+// Optional I15B + TRS1 layer for the desktop's 1280 x 832 MJC1 underlay.
+// Survey, sources and attribution as in I15ROUTE, I15PROFILE and MOUNTAINPASS.
+// Validate once per change of either immutable input. No I/O or mutable cache.
+fn atlas_drive_valid(route:[u8],streets:[u8])->bool {
+    i15_route_valid(route) && trip_index_valid(streets,true)
+}
+
+@derive(Copy)
+struct AtlasDriveLens {
+    q:EarthView,v:LaView,warp:bool,radius:f64
+    west:i32,east:i32,south:i32,north:i32
+    bridges:bool=false,extensions:bool=false,north_decks:bool=false
+}
+
+// Even at the first nonzero opacity the whole sensor is inside the
+// planar part of the lens. Reject the rest of the planet before UTM.
+priv fn atlas_drive_lens(q:EarthView)->Option<AtlasDriveLens> {
+    if q.alt>=PLANET_NEAR/0.12 {return .None}
+    atlas_pavement_lens(q)
+}
+
+// A divided highway can still cover part of a sensor sample after the
+// richer street layers and the last individually timed trips disappear.
+// Keep their original lens and budget. Only extend the mapped pavement.
+const ATLAS_PAVEMENT_MIN:f64=0.054
+
+priv fn atlas_pavement_lens(q:EarthView)->Option<AtlasDriveLens> {
+    if !(q.alt>=PLANET_NEAR && q.alt<PLANET_NEAR/ATLAS_PAVEMENT_MIN &&
+            q.lat>33.5 && q.lat<36.65 && q.lon> -118.9 && q.lon< -114.7) {return .None}
+    let z=PLANET_NEAR/q.alt
+    let strip=strip_xy(q.lat,q.lon)
+    let warp=std.f64.abs(strip.x+2560.0)<25500.0+640.0/z &&
+        std.f64.abs(strip.y)<16750.0+416.0/z
+    if warp && planet_window(q).inside {return .None}
+    let center=planet_utm(q)
+    let v=LaView{east:center.x,north:center.y,zoom:z}
+    // Max component of gate_metres at a sensor corner is <2275 m at 1x.
+    // Allow for the Strip blend, deck caps and the inspection approach.
+    let r=2500.0/z+100.0
+    let x=v.east-TRIP_WEST.to_f64()
+    let y=v.north-TRIP_SOUTH.to_f64()
+    if x< -r || x>294912.0+r || y< -r || y>245760.0+r {return .None}
+    .Some(AtlasDriveLens{q:q,v:v,warp:warp,radius:r,
+        west:std.num.max(0,std.f64.floor((x-r)/512.0).to_i32()),
+        east:std.num.min(576,std.f64.floor((x+r)/512.0).to_i32()+1),
+        south:std.num.max(0,std.f64.floor((y-r)/512.0).to_i32()),
+        north:std.num.min(480,std.f64.floor((y+r)/512.0).to_i32()+1)})
+}
+
+priv fn atlas_drive_tiles(s:[u8],l:AtlasDriveLens)->bool {
+    for row in l.south..l.north {
+        for col in l.west..l.east {
+            if trip_tile(s,col,row)!=0 {return true}
+        }
+    }
+    false
+}
+
+// In the transition south of the Vegas sheet, invert the SAME bilinear
+// knots as corridor_paint. The plain API can also use the continuous
+// inverse when the host does not expose its mesh. No Earth rays here.
+priv fn atlas_drive_ground(l:AtlasDriveLens,mesh:[MapPin],p:MapPin)->MapPin {
+    if mesh.len()!=1107 {
+        return planet_grab(l.q,MapPin{x:l.v.east,y:l.v.north},EarthHit{},p.x,p.y)
+    }
+    let x=std.f64.clamp(p.x/32.0,0.0,39.999999).to_u64()
+    let y=std.f64.clamp(p.y/32.0,0.0,25.999999).to_u64()
+    let k=41*y+x
+    let t=p.y/32.0-y.to_f64()
+    let a=corridor_mix(mesh[k],mesh[k+41],t)
+    let b=corridor_mix(mesh[k+1],mesh[k+42],t)
+    let m=corridor_mix(a,b,p.x/32.0-x.to_f64())
+    MapPin{x:320100.0+200.0*m.x,y:4031900.0-200.0*m.y}
+}
+
+priv fn atlas_drive_pin(l:AtlasDriveLens,mesh:[MapPin],e:f64,n:f64)->MapPin {
+    let p=la_xy(l.v,e,n,0.0)
+    if !l.warp {return p}
+    for j in 0..4 {
+        let a=atlas_drive_ground(l,mesh,p)
+        let d=gate_pixels(e-a.x,n-a.y)
+        p.x+=d.x*l.v.zoom
+        p.y+=d.y*l.v.zoom
+        if std.f64.abs(d.x)+std.f64.abs(d.y)<0.0001 {break}
+    }
+    p
+}
+
+@inline
+priv fn atlas_drive_clip(a:MapPin,b:MapPin,pad:f64)->bool {
+    (a.x< -pad && b.x< -pad) || (a.y< -pad && b.y< -pad) ||
+        (a.x>1280.0+pad && b.x>1280.0+pad) || (a.y>832.0+pad && b.y>832.0+pad)
+}
+
+// Blend just the current primitive during its scale transition. At full
+// strength skip all copies. One bounded scratch slice for the whole pass.
+@derive(Copy)
+struct AtlasDriveBox {
+    x:i32=0,y:i32=0,right:i32=0,bottom:i32=0
+}
+
+priv fn atlas_drive_save(mut old:[u32],g:[u32],a:MapPin,b:MapPin,pad:f64,power:u32)->AtlasDriveBox {
+    if power>=256 {return AtlasDriveBox{}}
+    let box=AtlasDriveBox{
+        x:std.num.max(0,std.f64.floor(std.f64.min(a.x,b.x)-pad).to_i32()),
+        y:std.num.max(0,std.f64.floor(std.f64.min(a.y,b.y)-pad).to_i32()),
+        right:std.num.min(1280,std.f64.ceil(std.f64.max(a.x,b.x)+pad).to_i32()+1),
+        bottom:std.num.min(832,std.f64.ceil(std.f64.max(a.y,b.y)+pad).to_i32()+1)}
+    if box.right<=box.x || box.bottom<=box.y ||
+        ((box.right-box.x)*(box.bottom-box.y)).to_u64()>old.len() {return AtlasDriveBox{}}
+    let i=0u64
+    for y in box.y..box.bottom {
+        let row=(1280*y).to_u64()
+        for x in box.x..box.right {old[i]=g[row+x.to_u64()];i+=1}
+    }
+    box
+}
+
+priv fn atlas_drive_fade(mut g:[u32],old:[u32],box:AtlasDriveBox,power:u32) {
+    if power>=256 {return}
+    let i=0u64
+    for y in box.y..box.bottom {
+        let row=(1280*y).to_u64()
+        for x in box.x..box.right {
+            let k=row+x.to_u64()
+            if g[k]!=old[i] {g[k]=twilight(g[k],old[i],power)}
+            i+=1
+        }
+    }
+}
+
+@inline
+priv fn atlas_drive_gain(z:f64,lo:f64,hi:f64)->u32 {
+    (256.0*roof_curve((z-lo)/(hi-lo))+0.5).to_u32()
+}
+
+priv fn atlas_pavement_gain(z:f64)->u32 {
+    atlas_drive_gain(z,ATLAS_PAVEMENT_MIN,0.15)
+}
+
+// TRS1 class widths, lane counts, palette and ordering from trip_secondary.
+// Only the scale fade and the Strip transition need a separate traversal.
+priv fn atlas_drive_band(mut g:[u32],a:MapPin,b:MapPin,length2:f64,
+        style:LaStroke,z:f64,power:u32,cut:u64) {
+    if power==0 || length2<0.0001 {return}
+    let pad=std.f64.ceil((style.half+1.0)*0.55*z)+2.0
+    if atlas_drive_clip(a,b,pad) {return}
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    let scale=std.f64.sqrt((dx*dx+dy*dy)/length2)
+    if !(scale>0.000001) {return}
+    let across=(0.277079*0.195327+0.267761*0.186376)*z*z/scale
+    let ink=style
+    ink.opacity=power
+    // Keep the signed Q16 exterior, including its phase and zoom fade.
+    if cut!=0 && trip_bridge_band(mut g,cut,a,b,ink,scale,across) {return}
+    la_band(mut g,a,b,ink,scale,across)
+}
+
+priv fn atlas_drive_streets(mut g:[u32],s:[u8],data:[u8],links:[u16],
+        l:AtlasDriveLens,mesh:[MapPin],day:u32) {
+    let v=l.v
+    let z=v.zoom
+    let widths=data.len()==OPP_BYTES && links.len()==WIDTH_SLOTS
+    let sun=if l.warp {jean_light(l.q.ms)} else {JeanLight{}}
+    if !widths && !l.bridges && !l.warp && z>=0.66 {
+        trip_secondary(mut g,s,v,day)
+        return
+    }
+    let pavement=[0x9e9082u32,0x837e78,0x797777,0x78777a,0x777678]
+    let wide=[2.05f64,3.85,3.25,7.10,6.2]
+    let lanes=[1i32,2,1,4,3]
+    let flags=[0u8,0,4,32,36]
+    let kind=[1u8,2,4,5,7]
+    let gain=[atlas_drive_gain(z,0.42,0.66),atlas_drive_gain(z,0.30,0.50),
+        atlas_drive_gain(z,0.23,0.43),atlas_drive_gain(z,0.17,0.37),atlas_pavement_gain(z)]
+    let tracks=jean_tracks_corridor(mut g,l,mesh,sun,gain[1])
+    // 256 m times the sum of the two absolute x coefficients = 139.48.
+    let pad=152.0*z+4.0+(if l.warp {64.0} else {0.0})
+    for row in l.south..l.north {
+        for col in l.west..l.east {
+            let tile=trip_tile(s,col,row)
+            if tile==0 || tile>TRIP_TILES {continue}
+            let e=(TRIP_WEST+col*512).to_f64()
+            let n=(TRIP_SOUTH+row*512).to_f64()
+            if !grand_in(la_xy(v,e+256.0,n+256.0,0.0),pad) {continue}
+            let first=std.bytes.load_u32_le(s,TRIP_BASE+(tile-1)*4).to_u64()
+            let last=std.bytes.load_u32_le(s,TRIP_BASE+tile*4).to_u64()
+            if first>=last || last>212074 {continue}
+            for i in first..last {
+                let at=581108+8*i
+                let x=basin_pair(s,at)
+                let id=x>>13
+                if id>=5 || gain[id]==0 {continue}
+                if tracks && id==1 && jean_track_replaces(i) {continue}
+                let ex=e+(x&8191).to_f64()*0.1
+                let ny=n+basin_pair(s,at+2).to_f64()*0.1
+                let u=e+basin_pair(s,at+4).to_f64()*0.1
+                let w=n+basin_pair(s,at+6).to_f64()*0.1
+                let a=atlas_drive_pin(l,mesh,ex,ny)
+                let b=atlas_drive_pin(l,mesh,u,w)
+                if atlas_drive_clip(a,b,12.0*z+3.0) {continue}
+                let ink=LaStroke{kind:kind[id],flags:flags[id],lanes:lanes[id],half:wide[id],
+                    phase:0.0,first:false,last:false,
+                    body:twilight(pavement[id],if id<2 {0x1c1c26u32} else {0x24252f},day),
+                    curb:twilight(0xb7ab9d,0x2a2930,day),paint:twilight(0xe1dbcb,0x696868,day),
+                    median:twilight(0xe2b463,0x736345,day)}
+                if l.warp {
+                    let k=jean_influence((ex+u)*0.5,(ny+w)*0.5)
+                    if k>0 {jean_paving(mut ink,sun,k)}
+                }
+                if id==4 && i>=189430 && i<=189432 {
+                    jean_north_piece(mut g,l,mesh,s,data,links,i,MapPin{x:ex,y:ny},MapPin{x:u,y:w},ink,gain[id])
+                    continue
+                }
+                if widths && id==4 && atlas_width_piece(mut g,s,data,links,l,mesh,i,
+                        MapPin{x:ex,y:ny},MapPin{x:u,y:w},a,b,ink,gain[id]) {continue}
+                // All 245 registered cuts are in classes 1 through 3.
+                let cut=if l.bridges && id>0 && id<4 {i} else {0u64}
+                atlas_drive_band(mut g,a,b,(u-ex)*(u-ex)+(w-ny)*(w-ny),ink,z,gain[id],cut)
+            }
+        }
+    }
+}
+
+// Reuse the survey taper, shoulders and chainage-based paint. Near Jean,
+// express the corrected chord in the planar painter's basis. Its dot
+// product with the new vector must still equal the original chainage.
+priv fn atlas_drive_pave(mut g:[u32],mut old:[u32],l:AtlasDriveLens,mesh:[MapPin],
+        a:I15Pin,b:I15Pin,ink:TripSurface,power:u32) {
+    let v=l.v
+    let left=JeanAxis{point:MapPin{x:a.east,y:a.north}}
+    let right=JeanAxis{point:MapPin{x:b.east,y:b.north}}
+    if a.stage==2 && b.metre>43483.36 && a.metre<44000.0 {
+        left=jean_axis(left.point,false)
+        right=jean_axis(right.point,false)
+    }
+    let adjust=left.weight>0.0 || right.weight>0.0
+    let p=atlas_drive_pin(l,mesh,left.point.x,left.point.y)
+    let q=atlas_drive_pin(l,mesh,right.point.x,right.point.y)
+    let pad=9.0*v.zoom+4.0
+    if atlas_drive_clip(p,q,pad) {return}
+    let start=a
+    let end=b
+    if l.warp || adjust {
+        let u=la_ground(v,p.x,p.y)
+        let w=la_ground(v,q.x,q.y)
+        let de=w.x-u.x
+        let dn=w.y-u.y
+        let square=de*de+dn*dn
+        if square<0.0001 {return}
+        let factor=(b.metre-a.metre)/square
+        start.east=u.x;start.north=u.y
+        start.de=de*factor;start.dn=dn*factor
+        end.east=w.x;end.north=w.y
+    }
+    let detail=atlas_drive_gain(v.zoom,0.19,0.34)
+    let box=atlas_drive_save(mut old,g,p,q,pad,if adjust || detail<256 {0u32} else {power})
+    if detail>0 {
+        trip_pave(mut g,v,start,end,ink)
+        if adjust {jean_shoulders(mut g,old,box,v,start,end,ink,left.weight,right.weight)}
+    }
+    if detail<256 {
+        atlas_trunk_area(mut g,old,box,p,q,a,b,ink.road,v.zoom,left.weight,right.weight,detail)
+    }
+    atlas_drive_fade(mut g,old,box,power)
+}
+
+@derive(Copy)
+struct AtlasDriveRange {low:f64=1000000000.0,high:f64= -1.0}
+
+// The camera is free. A nearest knot can be kilometres from the viewport
+// on a straight or on the wrong side of a flyover. Cull by path length
+// in groups of 32 and keep every intersecting chord, in original order.
+priv fn atlas_drive_trunk(mut g:[u32],mut old:[u32],route:[u8],l:AtlasDriveLens,
+        mesh:[MapPin],day:u32,power:u32)->AtlasDriveRange {
+    let span=AtlasDriveRange{}
+    let sun=if l.warp {jean_light(l.q.ms)} else {JeanLight{}}
+    let count=I15_HEADER[5].to_u64()
+    let r=l.radius
+    let v=l.v
+    let i=0u64
+    while i<count-1 {
+        let j=std.num.min(i+32,count-1)
+        let a=i15_chord(route,i,i15_distance(route,i))
+        let stop=i15_distance(route,j)
+        let reach=r+stop-a.metre+1.0
+        if std.f64.abs(a.east-v.east)<=reach && std.f64.abs(a.north-v.north)<=reach {
+            span.low=std.f64.min(span.low,a.metre)
+            span.high=stop
+            for k in i..j {
+                let b=i15_chord(route,std.num.min(k+1,count-2),i15_distance(route,k+1))
+                if std.f64.min(a.east,b.east)<=v.east+r && std.f64.max(a.east,b.east)>=v.east-r &&
+                    std.f64.min(a.north,b.north)<=v.north+r && std.f64.max(a.north,b.north)>=v.north-r {
+                    let ink=trip_surface(day,a.metre<22500.0 || a.metre>348000.0)
+                    if l.warp {
+                        let gain=jean_influence((a.east+b.east)*0.5,(a.north+b.north)*0.5)
+                        if gain>0 {jean_asphalt(mut ink,sun,gain)}
+                    }
+                    let p=a
+                    let step=if k>=423 && k<=426 {8.0} else {32.0}
+                    while p.metre+step<b.metre {
+                        let q=i15_chord(route,k,p.metre+step)
+                        if q.metre<=p.metre {break}
+                        atlas_drive_pave(mut g,mut old,l,mesh,p,q,ink,power)
+                        p=q
+                    }
+                    atlas_drive_pave(mut g,mut old,l,mesh,p,b,ink,power)
+                }
+                a=b
+            }
+        }
+        i=j
+    }
+    span
+}
+
+// Registered I15N decks first, then the surviving I15B patches in order.
+priv fn atlas_drive_decks(mut g:[u32],route:[u8],l:AtlasDriveLens,mesh:[MapPin],
+        span:AtlasDriveRange,day:u32,power:u32) {
+    let parts=[AtlasDeckPiece{};4]
+    let old=[0u32;512]
+    let skip=[false;66]
+    if l.bridges {
+        atlas_bridge_skip(mut skip)
+        atlas_bridge_faces(mut g,l,mesh,day,power)
+    }
+    for i in 0u64..TRIP_SPANS.len() {
+        if skip[i] {continue}
+        let deck=TRIP_SPANS[i]
+        if deck.metre<span.low || deck.metre>span.high {continue}
+        let p=i15_sample(route,deck.metre)
+        let tip=if l.extensions {atlas_deck_tip(deck)} else {MapPin{}}
+        let n=atlas_deck_parts(mut parts,deck,p,tip,l.v,.Some(l),mesh,MapPin{})
+        let ink=LaStroke{kind:7,flags:37,lanes:std.num.clamp((deck.width/3.8).to_i32(),1,10),
+            half:deck.width*0.5,phase:0.0,first:true,last:true,
+            body:twilight(0x85827e,0x2b2931,day),curb:twilight(0xc5bcb1,0x4a4749,day),
+            paint:twilight(0xe6e2d6,0x868486,day),median:twilight(0xdfac5c,0x8e714d,day)}
+        // Blend each bend once, even where two end caps touch. These
+        // four traces are monotone on both screen axes (<=399 samples).
+        let box=AtlasDriveBox{}
+        let alpha=power
+        if n>1 && power<256 {
+            let pad=std.f64.ceil((ink.half+1.0)*0.55*l.v.zoom)+2.0
+            box=atlas_drive_save(mut old,g,parts[0].a,parts[n-1].b,pad,power)
+            if box.right>box.x {alpha=256}
+        }
+        for part in parts[..n] {
+            ink.phase=part.phase
+            atlas_drive_band(mut g,part.a,part.b,part.metres*part.metres,ink,l.v.zoom,alpha,0)
+        }
+        if alpha!=power {atlas_drive_fade(mut g,old,box,power)}
+    }
+}
+
+// Keep the civil clock for staffing and the caller's reversible phase
+// for the alternating pair. A Pacific hour is an exact multiple of 1200 ms.
+priv fn atlas_drive_clock(ms:i64,phase:i64)->i64 {
+    ms-(ms%1200+1200)%1200+(phase%1200+1200)%1200
+}
+
+// -1 outside the station. This is the only sub-second invalidation key.
+// Check the cheap angular gate before asking for a projected location.
+fn atlas_drive_pulse(q:EarthView,phase:i64)->i32 {
+    if !(q.alt>=PLANET_NEAR && q.alt<PLANET_NEAR/0.50 &&
+        std.f64.abs(q.lat-35.51622334)<0.05 && std.f64.abs(q.lon+115.43132418)<0.06) {return -1}
+    let .Some(l)=atlas_drive_lens(q) else {return -1}
+    if atlas_drive_gain(l.v.zoom,0.50,0.70)==0 ||
+        !grand_in(la_xy(l.v,642245.29,3931424.09,0.0),24.0*l.v.zoom+4.0) {return -1}
+    ((phase%1200+1200)%1200/600).to_i32()
+}
+
+priv fn atlas_drive_station(mut g:[u32],mut old:[u32],route:[u8],v:LaView,
+        light:BasinLight,ms:i64,phase:i64) {
+    let power=atlas_drive_gain(v.zoom,0.50,0.70)
+    let reach=83.0*v.zoom+4.0
+    if power==0 || !grand_in(la_xy(v,642245.29,3931424.09,0.0),reach) {return}
+    let pin=i15_sample(route,TRIP_CHECKPOINT)
+    if pin.stage!=2 || std.f64.abs(pin.east-642245.29)>1.0 ||
+        std.f64.abs(pin.north-3931424.09)>1.0 {return}
+    // trip_checkpoint enforces the separate driver's 1.5x minimum.
+    // Here all components, including the canopy cast, use the atlas scale.
+    let c=trip_pose_at(v,MapPin{x:pin.east,y:pin.north},pin.de,pin.dn,v.zoom)
+    let box=atlas_drive_save(mut old,g,c.p,c.p,reach,power)
+    trip_apron(mut g,v,c,light)
+    if grand_in(c.p,58.0*v.zoom+4.0) {
+        trip_station_shade(mut g,c,light)
+        trip_bollards(mut g,v,c,light)
+    }
+    if grand_in(c.p,24.0*v.zoom+4.0) {
+        trip_station_build(mut g,v,c,light,atlas_drive_clock(ms,phase))
+    }
+    atlas_drive_fade(mut g,old,box,power)
+}
+
+// Keep the road pass independent of roof work. The station is more
+// than 2.9 km from the nearest crossing and has its own canopy cast.
+priv fn atlas_drive_lower(mut g:[u32],route:[u8],streets:[u8],source:AtlasDriveLens,ms:i64,
+        phase:i64,mesh:[MapPin],light:BasinLight,power:u32,data:[u8],links:[u16],wash:[u8])->AtlasDriveRange {
+    let l=source
+    l.q.ms=ms
+    let day=((light.level+128)/256).to_u32()
+    let old=[0u32;16384]
+    let pulse=atlas_arroyo_plan(wash,l.v,ms)
+    let _=atlas_arroyo_bed(mut g,l.v,wash,day,pulse)
+    atlas_drive_streets(mut g,streets,data,links,l,mesh,day)
+    let _=atlas_arroyo_fords(mut g,l.v,wash,day,pulse,ms)
+    let span=atlas_drive_trunk(mut g,mut old,route,l,mesh,day,power)
+    atlas_drive_station(mut g,mut old,route,l.v,light,ms,phase)
+    span
+}
+
+priv fn atlas_drive_upper(mut g:[u32],route:[u8],l:AtlasDriveLens,mesh:[MapPin],
+        span:AtlasDriveRange,light:BasinLight,power:u32,mask:[u16],solid:[u16],gain:u32) {
+    trip_shade_spans(mut g,route,l.v,.Some(l),mesh,span,light,power,mask,solid,gain)
+    let day=((light.level+128)/256).to_u32()
+    atlas_drive_decks(mut g,route,l,mesh,span,day,power)
+}
+
+// Call on the freshly rebuilt backdrop, before planet_wash / planet_overlay.
+// mesh is either the current q's a.ground.mesh (preferred) or empty.
+// true means a registered tile was processed, not necessarily a changed pixel.
+fn atlas_drive_mesh(mut g:[u32],route:[u8],streets:[u8],q:EarthView,ms:i64,phase:i64,
+        mesh:[MapPin])->bool {
+    if g.len()!=1280*832 || route.len()!=I15_BYTES || streets.len()!=TRIP_STREET_BYTES {return false}
+    let .Some(l)=atlas_pavement_lens(q) else {return false}
+    let power=atlas_pavement_gain(l.v.zoom)
+    if power==0 || i15_count(route)==0 || std.bytes.load_u32_le(streets,0)!=0x31535254 ||
+        !atlas_drive_tiles(streets,l) {return false}
+    let (light,_)=trip_light(ms,l.v)
+    let span=atlas_drive_lower(mut g,route,streets,l,ms,phase,mesh,light,power,[],[],[])
+    atlas_drive_upper(mut g,route,l,mesh,span,light,power,[],[],0)
+    true
+}
+
+fn atlas_drive_paint(mut g:[u32],route:[u8],streets:[u8],q:EarthView,ms:i64,phase:i64)->bool {
+    atlas_drive_mesh(mut g,route,streets,q,ms,phase,[])
+}

@@ -1,8 +1,17 @@
 namespace projector
 
-struct TripCapture {start:i64,position:i64,zoom:f64,distance:bool,weather:bool=false,origin:i64=0}
+struct TripCapture {start:i64,position:i64,zoom:f64,distance:bool,weather:bool=false,origin:i64=0,baker:bool=false}
 
 fn trip_capture(args:[str])->Option<TripCapture> {
+    if args.len()<4 {return .None}
+    let baker=args[args.len()-1]=="--baker"
+    let end=if baker {args.len()-1} else {args.len()}
+    let .Some(q)=trip_capture_base(args[..end]) else {return .None}
+    q.baker=baker
+    .Some(q)
+}
+
+priv fn trip_capture_base(args:[str])->Option<TripCapture> {
     if args.len()>=5 && args[0]=="--drive-section" {
         if args.len()!=5 && (args.len()!=6 || args[5]!="--weather") {return .None}
         let .Some(stamp)=view_integer(args[1],TRIP_FIRST,TRIP_LAST) else {return .None}
@@ -41,7 +50,7 @@ fn trip_station_archive()->bool needs {std.sys.Fs} {
 
 fn trip_proof(args:[str])->u8 needs {std.sys.Stdio,std.sys.Fs} {
     let .Some(q)=trip_capture(args) else {
-        std.sys.Stdio.eprintln("Use --drive-view UTC_START_MS ELAPSED_MS ZOOM, --drive-at UTC_START_MS METRES_MM ZOOM or --drive-section UTC_ORIGIN_MS METRES_MM ELAPSED_MS ZOOM [--weather] · zoom 1500..14000")
+        std.sys.Stdio.eprintln("Use --drive-view UTC_START_MS ELAPSED_MS ZOOM, --drive-at UTC_START_MS METRES_MM ZOOM or --drive-section UTC_ORIGIN_MS METRES_MM ELAPSED_MS ZOOM [--weather] [--baker] · zoom 1500..14000")
         return 1
     }
     let map=trip_files()
@@ -50,6 +59,7 @@ fn trip_proof(args:[str])->u8 needs {std.sys.Stdio,std.sys.Fs} {
         return 3
     }
     let frame=trip_frame()
+    frame.baker=q.baker
     let bundled=q.weather && trip_station_archive()
     let replay=bundled && (trip_halloran_window(q.start) || trip_barstow_window(q.start) ||
         trip_primm_window(q.start) || trip_jean_window(q.start))
@@ -117,6 +127,9 @@ fn trip_proof(args:[str])->u8 needs {std.sys.Stdio,std.sys.Fs} {
         std.sys.Stdio.eprintln("Cannot write drive.ppm")
         return 5
     }
+    if baker_tracking(frame.baker,frame.car.pin.metre) {
+        std.sys.Stdio.eprintln("Camera on Baker Boulevard · distance and speed refer to the car on I-15")
+    }
     let seconds=frame.car.elapsed
     let total=trip_total(frame.plan)
     let dist=std.f64.round(frame.car.pin.metre*1000.0).to_i64()
@@ -132,6 +145,7 @@ fn trip_proof(args:[str])->u8 needs {std.sys.Stdio,std.sys.Fs} {
 fn trip_check()->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Clock} {
     let map=trip_files()
     if !trip_map_valid(map) || map.buildings.len()!=TRIP_BUILDING_BYTES {return 1}
+    if !atlas_drive_probe(map.route,map.streets) {return 12}
     let frame=trip_frame()
     let start=1798389000000i64
     if !trip_prepare(mut frame,map.route,start) {return 2}
@@ -203,6 +217,14 @@ fn trip_check()->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Clock} {
     std.sys.Stdio.eprintln("I-15 · 427324 metre stations · all eight stages · 1 s forward pass · ${total} ms to LA")
     std.sys.Stdio.eprintln("I-15 · ${count} full ASCII frames · exact rewind at the valley edge · ${avg} µs per frame")
     0
+}
+
+test "The Baker camera is optional on distance, time, weather and section captures" {
+    let .Some(t)=trip_capture(["--drive-at","1798389000000","142004660","14000","--baker"]) else {assert false;return}
+    assert t.baker && !t.weather && t.distance
+    assert trip_capture(["--drive-view","1798389000000","4520","1500","--weather","--baker"]) is .Some(_)
+    assert trip_capture(["--drive-section","1798389000000","142004660","0","14000","--baker"]) is .Some(_)
+    assert trip_capture(["--drive-view","1798389000000","4520","1500","--baker","--baker"]) is .None
 }
 
 test "Trip camera fixed frames require a bounded time, metre seek and zoom" {

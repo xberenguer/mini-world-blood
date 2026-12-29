@@ -1,0 +1,262 @@
+namespace projector
+
+// Field width in 128ths of the ordinary camera. Magnification is its
+// reciprocal. All hosts share these stops, the anchor and the scene clock.
+// Default construction costs no extra frame buffers at normal scale.
+struct CityLens {
+    overview:RegionView=RegionView{}
+    holds:LensHolds=LensHolds{}
+    width:i32=128,target:i32=128,from:i32=128,began:i64= -1
+    rgb:Vec<u32>=Vec.filled(0,0u32),marks:Vec<u64>=Vec.filled(0,0u64)
+    field:Vec<u32>=Vec.filled(0,0u32),damage:u64=0
+}
+
+fn region_stop(width:i32,direction:i32,full:bool,p:Pan)->i32 {
+    let stops=[128i32,160,192,224,256,320,384,512,640,768,1024,1280,1536,2048,2560,3072,REGION_FIT]
+    let next=128i32
+    if direction>0 {
+        next=128
+        for n in stops {if n<width {next=n}}
+    } else if direction<0 {
+        next=if full {REGION_FIT} else {224}
+        for n in stops {if n>width && n<next {next=n}}
+        if !full && next>128 && (!p.extended || (right_stop(p)-left_stop(p)+2560)*64<1280*next ||
+                (bottom_stop(p)-top_stop(p)+1664)*64<832*next) {next=128}
+    }
+    next
+}
+
+fn zoom_request(mut city:WindowCity,direction:i32) {
+    let full=city.pan.mountains && region_ready(city.lens.overview)
+    let width=city.lens.target
+    let next=region_stop(width,direction,full,city.pan)
+    if width==next {return}
+    city.lens.from=city.lens.width
+    city.lens.target=next
+    city.lens.began= -1
+}
+
+fn zoom_consume(mut city:WindowCity) {
+    for i in 0u64..city.zoom_keys.count {
+        let step=zoom_step(city.zoom_keys,i)
+        zoom_request(mut city,step)
+    }
+    city.zoom_keys=ZoomKeys{}
+}
+
+// A clock preview must never scrub a keyboard gesture. Smoothstep the
+// field using wall elapsed time and finish on the exact requested stop.
+fn zoom_tick(mut l:CityLens,real:i64) {
+    if l.width==l.target {return}
+    if l.began<0 {l.began=real}
+    if real<l.began || real-l.began>=190 {l.width=l.target;return}
+    let elapsed=(real-l.began).to_i32()
+    let a=elapsed*elapsed*(570-2*elapsed)
+    let den=190i32*190*190
+    let d=std.i32.abs(l.target-l.from)
+    let k=((a.to_i64()*d.to_i64()+(den/2).to_i64())/den.to_i64()).to_i32()
+    l.width=if l.target<l.from {l.from-k} else {l.from+k}
+}
+
+@overflow(wrap)
+fn lens_rgb(mut raw:[u32],base:[u32],mut marks:[u64],mut tiles:u64) {
+    // Foreground lighting, aircraft, tiny walkers and resort details are
+    // composited on raw colour. No previously printed glyphs enter the lens.
+    clear_damage(mut marks)
+    tiles=0
+    for y in 0u64..832 {
+        let at=y*5120
+        let row=base[y*1280..y*1280+1280]
+        for x in 0u64..1280 {
+            let c=row[x]
+            raw[at+2*x]=c
+            raw[at+2*x+1]=c
+            raw[at+2560+2*x]=c
+            raw[at+2560+2*x+1]=c
+        }
+    }
+}
+
+priv fn lens_cut(mut p:ProjectionCache) {
+    p.prepared=false
+    p.far=false
+    p.valid=false
+    p.aligned=false
+    p.apm=ApmHold{}
+    p.plain=false
+}
+
+fn lens_end(mut city:WindowCity) {
+    city.lens.holds=LensHolds{}
+    city.lens.overview.n=0
+    ridge_wide(mut city.ridges,false)
+    city.cache.capturing=false
+    lens_cut(mut city.cache)
+    city.cache.clean_level= -1
+    city.cache.strip_sun.key=StripSunKey{}
+    city.edge=WingCache{}
+    city.level= -1
+    for k in mut city.keys {k=0}
+}
+
+priv fn zoom_draw(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
+        rtc:Timetable,t:VegasTime,sky:Conditions,reports:Observations)->bool {
+    lens_cut(mut city.cache)
+    infill_crop(mut city.cache.south,city.ridges,city.pan,city.now,sky)
+    if city.pan.mountains && !valley_city_inside(valley_tiles(city.pan.x,city.pan.y,false)) {
+        ridge_wide(mut city.ridges,city.lens.width>128 && city.lens.width<=224 && city.lens.overview.n==0)
+        return ridge_scene(mut city,t,sky,reports)
+    }
+    if city.cache.south.solar.survey_center && md.len()!=0 {
+        web_sunlight_at(mut city,day,night,md,mn,sky)
+    }
+    let exact=conditions_light(t,sky)
+    let light=if city.lens.overview.n>128 {travel_exposure(exact)} else {exact}
+    city_exposure(mut city.cache,mut city.base,mut city.frame,day,night,mut city.wings,md,mn,
+        mut city.edge,city.pan,city.level,light,t,sky,city.now)
+    city.level=light
+    let stays=if current_clock(city.dial) {city.rooms.stays[..city.rooms.size]} else {city.visits.stays[..city.visits.size]}
+    city.reported=draw_view(mut city.frame,mut city.view,city.base,day,city.wings,city.now,city.phase,t,
+        sky,rtc,city.pan,stays,reports,mut city.bus,mut city.lens.rgb,mut city.lens.marks,
+        mut city.lens.damage,mut city.cache,mut city.sides)
+    true
+}
+
+// Preserve the point under the centre of the screen. In the final half
+// viewport, interpolate to the true edge so an enlarged view can reach
+// buildings at the edge of the map without changing the saved pan.
+fn lens_anchor(pos:i32,lo:i32,last:i32,size:i32,n:i32)->i32 {
+    let centre=pos+size
+    if last<=lo || n==128 {return centre}
+    let zone=std.num.min(size,(last-lo)/2)
+    let near=std.num.min(pos-lo,last-pos)
+    if zone<=0 || near>=zone {return centre}
+    let delta=size*(n-128)/128
+    let shift=delta*std.num.clamp(zone-near,0,zone)/zone
+    if pos-lo<last-pos {centre+shift} else {centre-shift}
+}
+
+fn zoom_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
+        rtc:Timetable,t:VegasTime,sky:Conditions,reports:Observations,present:bool,first:i32)->bool {
+    let original=city.pan.clone()
+    let n=city.lens.width
+    let l=if md.len()==0 {0i32} else {left_stop(original)}
+    let r=if md.len()==0 {0i32} else {right_stop(original)}
+    let top=top_stop(original)
+    let bottom=bottom_stop(original)
+    let overview=n>128 && n<=REGION_FIT && md.len()!=0 && original.mountains &&
+        region_ready(city.lens.overview) && ridge_ready(city.ridges)
+    if !overview && (n<32 || n>224 || n==128 || (r-l+2560)*64<1280*n || (bottom-top+1664)*64<832*n) {
+        city.lens.target=128
+        city.lens.width=128
+        return false
+    }
+    let cx=lens_anchor(original.x,l,r,1280,n)
+    let cy=lens_anchor(original.y,top,bottom,832,n)
+    let count=if n<128 {1i32} else {2}
+    if city.lens.rgb.len()==0 {
+        city.lens.rgb=Vec.filled(2560*1664,0u32)
+        city.lens.marks=Vec.filled(patch_cells(),0u64)
+        city.lens.field=Vec.filled(1280*832,0u32)
+    }
+    if !city.cache.capturing {
+        city.cache.capturing=true
+        for k in mut city.keys {k=0}
+    }
+    // One set of observations, one coach update, no extra control reads.
+    // A half-frame is never submitted if the terrain was unavailable.
+    view_coaches(mut city.bus,city.now,city.phase,t,rtc,reports)
+    if overview {
+        if city.lens.overview.n==0 {
+            city.lens.holds=LensHolds{}
+            ridge_wide(mut city.ridges,false)
+        }
+        return region_scene(mut city,day,night,md,mn,rtc,t,sky,reports,present,first)
+    }
+    city.lens.overview.n=0
+    let misses=0i32
+    let any_seen=false
+    for j in 0..count {
+        let v=zoom_band(cy,top,bottom+1664,832,n,j)
+        for i in 0..count {
+            let u=zoom_band(cx,l,r+2560,1280,n,i)
+            if u.step==0 || v.step==0 {return false}
+            city.pan=Pan{x:u.pan,y:v.pan,sx:u.pan,sy:v.pan,tx:u.pan,ty:v.pan,
+                extended:original.extended,north:original.north,valley:original.valley,
+                west:original.west,summerlin:original.summerlin,mountains:original.mountains}
+            city.ridges.misses=0
+            lens_pane(mut city,2*j+i)
+            let ok=zoom_draw(mut city,day,night,md,mn,rtc,t,sky,reports)
+            lens_pane(mut city,2*j+i)
+            city.pan=original.clone()
+            if !ok {return false}
+            misses+=city.ridges.misses
+            if city.reported>0 {any_seen=true}
+            if city.cache.plain {
+                if !zoom_take(mut city.lens.field,city.view,u,v) {return false}
+            } else if !zoom_take(mut city.lens.field,city.lens.rgb,u,v) {return false}
+        }
+    }
+    city.ridges.misses=misses
+    // A single airborne-report indicator, even when a flight straddles
+    // more than one camera. No host uses this value as a traffic counter.
+    city.reported=if any_seen {1i32} else {0}
+    rain_light(mut city.lens.field,sky,city.now)
+    let _=project(mut city.pixels,city.lens.field,mut city.keys,mut city.damage)
+    true
+}
+
+test "Camera zoom steps are clamped, reversible and independent of the Vegas clock" {
+    let c=window_city()
+    c.pan=ridge_pan(1090,793)
+    c.dial.value= -43200000
+    let time=1798394981000i64
+    c.now=time+c.dial.value
+    for target in [128i32,128] {
+        let last=c.lens.width
+        zoom_request(mut c,1)
+        assert c.lens.target==target
+        for i in 0i64..=190 {
+            zoom_tick(mut c.lens,time+i)
+            assert c.lens.width>=target && c.lens.width<=last
+            last=c.lens.width
+        }
+        assert c.lens.width==target
+        time+=220
+    }
+    for target in [160i32,192,224,224] {
+        zoom_request(mut c,-1)
+        zoom_tick(mut c.lens,time)
+        zoom_tick(mut c.lens,time+191)
+        assert c.lens.width==target
+        time+=221
+    }
+    assert c.pan.x==1090 && c.pan.y==793 && c.dial.value== -43200000
+    for i in 0i32..8 {zoom_request(mut c,1)}
+    zoom_tick(mut c.lens,time)
+    zoom_tick(mut c.lens,time+95)
+    assert c.lens.width==176
+    zoom_request(mut c,0)
+    zoom_tick(mut c.lens,time+190)
+    assert c.lens.width==128 && c.lens.target==128
+    assert zoom_press(mut c.zoom_keys,ZOOM_OUT)
+    assert zoom_press(mut c.zoom_keys,ZOOM_RESET)
+    assert zoom_press(mut c.zoom_keys,ZOOM_IN)
+    zoom_consume(mut c)
+    assert c.lens.target==128 && c.zoom_keys.count==0
+    zoom_tick(mut c.lens,time+200)
+    zoom_tick(mut c.lens,time+180)
+    assert c.lens.width==128
+}
+
+test "Camera zoom reaches both outer edges while the interior center stays fixed" {
+    for n in [32i32,48,64,80,96,128,160,192,224] {
+        for size in [832i32,1280] {
+            let lo= -21504i32
+            let hi=19840i32
+            assert lens_anchor(lo,lo,hi,size,n)==lo+size*n/128
+            assert lens_anchor(hi,lo,hi,size,n)==hi+2*size-size*n/128
+            assert lens_anchor(-95,lo,hi,size,n)==size-95
+        }
+    }
+}

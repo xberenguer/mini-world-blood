@@ -1,0 +1,87 @@
+namespace projector
+
+// Mainline tickets continue from the illustrated contact at y=832.
+// Use an unshifted survey for cover. Only the final optical footprint
+// knows the camera, including its fractional origin and panel cutout.
+priv fn wide_i15_mark(mut taps:Vec<WideTap>,v:WideView,p:RoadPoint,car:SouthCar,power:i32) {
+    if power<=0 {return}
+    let u=wide_axis(p.x,VALLEY_TILE_LEFT,v.left,v.n)
+    let w=wide_axis(p.y,VALLEY_TILE_TOP,v.top,v.n)
+    motor_mark(mut taps,v.motor,u,w,p,car,power)
+}
+
+priv fn wide_i15_flow(mut taps:Vec<WideTap>,v:WideView,route:[u32],box:MapBox) {
+    let rows=i15_route_rows(route)
+    if rows==0 {return}
+    let top=std.num.max(0,box.top-832-12)
+    let bottom=std.num.min(rows.to_i32()-1,box.bottom-832+12)
+    if top>bottom || box.left>i15_center(route[rows..],bottom.to_u64())+8 ||
+            box.right<i15_center(route[..rows],top.to_u64())-8 {return}
+    let ms=v.phase
+    let hours=[DispatchHour{};41]
+    let gate=LaneGate{work:overnight_work(ms),drain:36890}
+    let calls=[freeway_call(ms,false),freeway_call(ms,true)]
+    for lane in 2i32..6 {
+        let reverse=lane%2==1
+        let d=if reverse {rows} else {0}
+        let line=route[d..d+rows]
+        let pace=lane_pace(lane)
+        let anchor=ms-i15_contact(lane).0
+        // Same margins as i15_window and freeway_layer, with a variable
+        // view height. Preserve the old short survey's final clock.
+        let times=if rows==I15_JOIN_ROWS {
+            (i15_road_time(line,lane,top)-2000,i15_road_time(line,lane,bottom)+2000)
+        } else {(-2000i64,(1230000000/pace).to_i64())}
+        let call=call_traffic(calls[(lane%2).to_u64()],ms,line,lane)
+        if call.event.start!=0 {
+            if reverse {times=(times.0-5600,times.1)}
+            else {times=(times.0,times.1+5600)}
+            if lane<4 {wide_i15_stops(mut taps,v,line,call)}
+        }
+        if lane<4 && ms>=7200000 {
+            let mid=i15_middle_span(line,ms,lane-2,top,bottom,calls[(lane-2).to_u64()])
+            while true {
+                let (car,p,brake)=i15_middle_next(mut mid,line,ms)
+                if car.id==0 {break}
+                let x=std.f64.round(p.x).to_i32()
+                let y=std.f64.round(p.y).to_i32()
+                if x<box.left || x>box.right || y<box.top || y>box.bottom {continue}
+                let power=i15_cover_power(line,Pan{},x,y)
+                wide_i15_mark(mut taps,v,p,SouthCar{ticket:car.id.to_i64(),paint:car.paint,brake:brake},power)
+            }
+        }
+        let first=driver_ticket(anchor+(if reverse {times.0} else {-times.1}),lane)
+        let last=driver_ticket(anchor+(if reverse {times.1} else {-times.0}),lane)
+        for ticket in first..=last {
+            let car=driver_trip(ticket,lane,FirstLight{},FirstLight{},-1,mut hours)
+            if car.id==0 || (lane==5 && routed_around(gate,car.start,0)) {continue}
+            let age=if reverse {car.start-anchor} else {anchor-car.start}
+            if age<times.0 || age>times.1 {continue}
+            let at=i15_progress(age.to_i32(),car.id,pace)
+            let travel=if call.event.start!=0 {call_progress(call,at,lane<4)} else {(at,0i32)}
+            let p=i15_pose(line,lane,travel.0.to_f64()*pace.to_f64()/1000000.0)
+            if call.event.start!=0 {call_steer(mut p,call,line,lane)}
+            let x=std.f64.round(p.x).to_i32()
+            let y=std.f64.round(p.y).to_i32()
+            if x<box.left || x>box.right || y<box.top || y>box.bottom {continue}
+            let power=i15_cover_power(line,Pan{},x,y)
+            wide_i15_mark(mut taps,v,p,SouthCar{ticket:ticket,paint:car.paint,brake:travel.1},power)
+        }
+    }
+}
+
+// Append to the current pre-ASCII traffic pass. No route grouping,
+// retained positions, tile reads, outgoing dial pass or 1x ownership.
+fn wide_i15(mut taps:Vec<WideTap>,v:WideView,map:South,t:VegasTime) {
+    if v.n<=128 || v.n>REGION_FIT || v.phase<0 || v.phase>253402300799999 {return}
+    let c=v.motor.clip
+    if c.x0>=c.x1 || c.y0>=c.y1 || (c.x0>=c.a && c.x1<=c.b && c.y0>=c.c && c.y1<=c.d) {return}
+    // Include the complete motor_mark footprint before rejecting roads.
+    let box=MapBox{left:VALLEY_TILE_LEFT+(v.left+(c.x0-4)*v.n)/128-1,
+        right:VALLEY_TILE_LEFT+(v.left+(c.x1+4)*v.n)/128+1,
+        top:VALLEY_TILE_TOP+(v.top+(c.y0-4)*v.n)/128-1,
+        bottom:VALLEY_TILE_TOP+(v.top+(c.y1+4)*v.n)/128+1}
+    wide_i15_links(mut taps,v,map,t,box)
+    let route=if map.joined is .Some(r) {r[..]} else {map.route[..]}
+    wide_i15_flow(mut taps,v,route,box)
+}

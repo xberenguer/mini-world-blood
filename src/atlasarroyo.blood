@@ -1,0 +1,100 @@
+namespace projector
+
+// e691eaf TCW1, desktop path only. Keep the public drive's 1.5x gate.
+// See docs/world/CAJONWASH.md. USGS 11063510, 3DEP, NWS San Diego,
+// Census and © OpenStreetMap contributors, ODbL 1.0.
+// Use the displayed UTC, never motion_time or the trip departure clock.
+
+@inline
+priv fn atlas_arroyo_time(ms:i64)->bool {
+    ms>=1707004800000 && ms<=1707350400000
+}
+
+priv fn atlas_arroyo_visible(v:LaView)->bool {
+    // Rounded outward from both TCW1 polylines, including the 13 m bank.
+    v.zoom>0.34 && v.zoom<=1.0 &&
+        lah_visible(v,457495.0,3786500.0,462595.0,3790320.0,MapPin{},3.0)
+}
+
+// Compute once in the static pass. No reading, no flow. Wetness 0 follows
+// trip_render. The survey supplies bank geometry and the historic pulse.
+fn atlas_arroyo_plan(raw:[u8],v:LaView,ms:i64)->WashPulse {
+    if !atlas_arroyo_time(ms) || !atlas_arroyo_visible(v) || !trip_wash_valid(raw) {
+        return WashPulse{}
+    }
+    let p=wash_pulse(raw,0,ms)
+    p.alpha=(p.alpha*atlas_drive_gain(v.zoom,0.34,0.66).to_i32()+128)/256
+    p
+}
+
+// Optional atlas_frame dirty predicate. At 1x the archived maximum moves
+// <0.73 working pixels/s. Also retire the last wet image when seeking out.
+// Route clock and motion keys remain independent. No tasks, locks or I/O.
+fn atlas_arroyo_refresh(raw:[u8],q:EarthView,ms:i64,last:i64)->bool {
+    if raw.len()!=TRIP_WASH_BYTES || last/1000==ms/1000 ||
+        (!atlas_arroyo_time(ms) && !atlas_arroyo_time(last)) {return false}
+    let .Some(l)=atlas_drive_lens(q) else {return false}
+    if !atlas_arroyo_visible(l.v) || !trip_wash_valid(raw) {return false}
+    wash_pulse(raw,0,ms).alpha>0 || wash_pulse(raw,0,last).alpha>0
+}
+
+// Pass the same immutable validated bytes, view and pulse to both draws.
+// After ground/vegetation, before atlas_drive_streets. Do not overpaint
+// either of the Devore freeways or their connector with animated water.
+fn atlas_arroyo_bed(mut g:[u32],v:LaView,raw:[u8],day:u32,p:WashPulse)->u64 {
+    if p.alpha<=0 || g.len()!=1280*832 || raw.len()!=TRIP_WASH_BYTES {return 0}
+    let n=wash_run(mut g,v,raw,day,p,0,174)
+    n+wash_run(mut g,v,raw,day,p,175,185)
+}
+
+// Immediately after atlas_drive_streets, before the I15B trunk. Only
+// the two TCW1 Keenbrook intersections are allowed on top of TRS1. The
+// NWS report did not distinguish the two or establish a flood duration.
+fn atlas_arroyo_fords(mut g:[u32],v:LaView,raw:[u8],day:u32,p:WashPulse,ms:i64)->u64 {
+    if p.alpha<=0 || g.len()!=1280*832 || raw.len()!=TRIP_WASH_BYTES ||
+        !grand_in(la_xy(v,457775.0,3790155.0,0.0),34.0*v.zoom+2.0) {return 0}
+    let report=std.bytes.load_u32_le(raw,28).to_i64()*1000
+    if ms<=report-900000 || ms>=report+900000 {return 0}
+    let elapsed=(ms-report).to_f64()
+    let power=std.f64.round(p.alpha.to_f64()*roof_curve(1.0-std.f64.abs(elapsed)/900000.0)).to_i32()
+    if power<=0 {return 0}
+    let hits=0u64
+    for i in [48u64,56u64] {
+        let e=457000.0+0.1*basin_pair(raw,i).to_f64()
+        let n=3786000.0+0.1*basin_pair(raw,i+2).to_f64()
+        if !grand_in(la_xy(v,e,n,0.0),7.0*v.zoom+1.0) {continue}
+        let de=wash_signed(raw,i+4)
+        let dn=wash_signed(raw,i+6)
+        let r=p.width*(if i==48 {11.5f64} else {5.0})
+        let a=la_xy(v,e-5.7*de,n-5.7*dn,0.0)
+        let b=la_xy(v,e+5.7*de,n+5.7*dn,0.0)
+        let x=la_xy(v,e-r*dn,n+r*de,0.0)
+        let y=la_xy(v,e+r*dn,n-r*de,0.0)
+        let dx=x.x-y.x
+        let dy=x.y-y.y
+        let width=std.f64.sqrt(dx*dx+dy*dy)
+        la_brush(mut g,[],v,a,b,width,twilight(0x746753,0x354147,day),power*7/8,false)
+        let phase=p.travel/3.8
+        for j in 0i32..3 {
+            let k=(phase-std.f64.floor(phase)+j.to_f64())/3.0
+            let front=wash_lerp(a,b,k)
+            la_brush(mut g,[],v,MapPin{x:front.x+0.35*dx,y:front.y+0.35*dy},
+                MapPin{x:front.x-0.35*dx,y:front.y-0.35*dy},0.11*v.zoom,
+                twilight(0xded4b5,0x67727a,day),power*3/4,false)
+        }
+        hits+=1
+    }
+    hits
+}
+
+test "Atlas arroyo uses the real UTC envelope with no weather fallback or loop" {
+    let v=LaView{east:457775.0,north:3790155.0,zoom:1.0}
+    assert atlas_arroyo_visible(v)
+    assert !atlas_arroyo_visible(LaView{east:584336.89,north:3902989.84,zoom:1.0})
+    assert !atlas_arroyo_time(1707004799999) && atlas_arroyo_time(1707004800000)
+    assert atlas_arroyo_time(1707350400000) && !atlas_arroyo_time(1707350400001)
+    assert atlas_arroyo_plan([],v,1707121800000).alpha==0
+    let bad=Vec.filled(TRIP_WASH_BYTES,0u8)
+    assert atlas_arroyo_plan(bad,v,1707121800000).alpha==0
+    assert !atlas_arroyo_refresh(bad,EarthView{},1798394227803,1798394226803)
+}

@@ -1,0 +1,133 @@
+namespace projector
+
+// Run on the released surveys. A ticket appearing in the schedule is
+// insufficient: require a nonempty paint contribution at its actual
+// projected position on every tick across the former clipping interval.
+priv fn jean_has_car(pool:AtlasRoadPool,a:MapPin)->bool {
+    for k in 0u64..pool.n {
+        let item=pool.items[k]
+        if std.f64.abs(item.pass.depth-a.y)>0.00001 {continue}
+        for j in item.tap_start.to_u64()..item.tap_end.to_u64() {
+            let t=pool.jean[j]
+            if std.f64.abs((t.at%1280).to_f64()-a.x)<2.0 &&
+                std.f64.abs((t.at/1280).to_f64()-a.y)<2.0 && t.add!=0 {return true}
+        }
+    }
+    false
+}
+
+priv fn jean_crossing(data:[u8],route:[u8],opposite:[u8],p:AtlasTraffic,mesh:[MapPin],
+        north:bool,lane:i32)->bool needs {std.sys.Stdio} {
+    let id=if north {28775u64} else {30939}
+    let r=rim_route(data,id)
+    let boundary=if north {93392i64} else {998544}
+    let target=1798557071000i64+r.anchor-boundary
+    let h=rim_hour(target/3600000)
+    let count=rim_count(data,r,h,lane)
+    if count<=0 {return false}
+    let index=(target%3600000)*count/3600000
+    let trip=rim_booking(data,h,r,lane,count,index)
+    let edge=trip.stamp-r.anchor+boundary
+    let origin=strip_xy(p.lens.q.lat,p.lens.q.lon)
+    let pool=AtlasRoadPool{}
+    let axis=if north {opposite} else {route}
+    let last=MapPin{}
+    let start=0.0f64
+    let finish=0.0f64
+    for j in -80i64..81 {
+        let phase=edge+100*j
+        let step=rim_travel(data,r,trip,count,phase,[])
+        let d=jean_distance(north,step.clock)
+        let position=rim_point(data,r,step.clock,lane)
+        let a=jean_pixel(p.lens,mesh,axis,origin,position,north,d,lane-1)
+        let rows=[0u64;896]
+        pool.n=0
+        jean_taps(mut pool,mut rows,data,route,opposite,mesh,p.lens,phase,phase,Conditions{})
+        if !jean_has_car(pool,a) {
+            std.sys.Stdio.eprintln("Jean absent paint route ${id} lane ${lane} tick ${j} at ${d}")
+            return false
+        }
+        if j== -80 {start=d}
+        else {
+            let dy=(if north {last.y-a.y} else {a.y-last.y})/p.lens.v.zoom
+            if dy<0.35 || dy>1.2 || std.f64.abs(last.x-a.x)>0.8*p.lens.v.zoom {
+                std.sys.Stdio.eprintln("Jean discontinuity route ${id} lane ${lane} tick ${j} dy ${dy}")
+                return false
+            }
+        }
+        last=a
+        finish=d
+    }
+    if north {start>225.0 && finish< -225.0} else {start< -225.0 && finish>225.0}
+}
+
+// Use a blank receiver to isolate coverage from the colour of the desert.
+// Trace both registered axes beyond the valley edge, including a scale
+// at which the traffic and fine street passes have already stopped.
+priv fn jean_regional(route:[u8],streets:[u8],opposite:[u8])->bool needs {std.sys.Stdio} {
+    if !trip_index_valid(streets,true) {return false}
+    let links=atlas_width_index(opposite)
+    if links.len()!=WIDTH_SLOTS {return false}
+    for alt in [18073.26f64,26200.0] {
+        let q=EarthView{lat:35.774611,lon: -115.337603,alt:alt,ms:1798565700000}
+        let .Some(l)=atlas_pavement_lens(q) else {return false}
+        let z=l.v.zoom
+        let c=Corridor{}
+        corridor_mesh(mut c,q)
+        let (light,_)=trip_light(q.ms,l.v)
+        let field=Vec.filled(1280*832,0xffffffu32)
+        let _=atlas_drive_lower(mut field,route,streets,l,q.ms,q.ms,c.mesh,light,
+            atlas_pavement_gain(z),opposite,links,[])
+        let o=strip_xy(q.lat,q.lon)
+        let edge=416.0+(JEAN_EDGE-o.y)*z
+        let first=std.f64.ceil(edge+3.0).to_i32()
+        let end=std.f64.ceil(edge+246.0*z).to_i32()
+        if first<0 || end>832 || end-first!=(if alt==26200.0 {25} else {38}) {return false}
+        for north in [false,true] {
+            for row in first..end {
+                // The valley chord ends near the edge. Follow the bends
+                // of each independent survey instead of extrapolating it.
+                let low=0.0f64
+                let high=1200.0f64
+                let p=MapPin{}
+                for j in 0..15 {
+                    let d=(low+high)*0.5
+                    let raw=if north {opposite_sample(opposite,JEAN_NB-d,2)} else {i15_sample(route,JEAN_SB+d)}
+                    if raw.stage!=2 {return false}
+                    let pin=atlas_jean_vehicle(raw,north)
+                    p=atlas_drive_pin(l,c.mesh,pin.east,pin.north)
+                    if p.y<row.to_f64() {low=d} else {high=d}
+                }
+                let col=std.f64.round(p.x).to_i32()
+                if std.f64.abs(p.y-row.to_f64())>0.01 || col<0 || col>=1280 ||
+                        (field[(row*1280+col).to_u64()]&255)>240 {
+                    std.sys.Stdio.eprintln("Jean missing axis at ${alt} north ${north} row ${row} col ${p.x}")
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+fn road_check_jean(data:[u8])->bool needs {std.sys.Fs,std.sys.Stdio} {
+    let route=la_read("i15-route.bin",I15_BYTES)
+    let opposite=la_read("opposite.bin",OPP_BYTES)
+    if !jean_registered(data) || !i15_route_valid(route) || !opposite_valid(opposite) {return false}
+    for alt in [4253.67f64,6014.96] {
+        let q=EarthView{lat:35.772907,lon: -115.332713,alt:alt}
+        let .Some(p)=atlas_traffic_plan(route,opposite,q) else {return false}
+        if !p.jean {return false}
+        let c=Corridor{}
+        corridor_mesh(mut c,q)
+        for north in [false,true] {
+            for lane in 0i32..3 {
+                if !jean_crossing(data,route,opposite,p,c.mesh,north,lane) {return false}
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("Jean I-15 | 3 + 3 lanes | 161 paint samples per ticket at each of 2 scales | VFO1 to I15B + OPP1")
+    if !jean_regional(route,la_read("i15-streets.bin",TRIP_STREET_BYTES),opposite) {return false}
+    std.sys.Stdio.eprintln("Jean I-15 | both carriageways | 38 rows at 18 km and 25 rows at 26 km")
+    true
+}

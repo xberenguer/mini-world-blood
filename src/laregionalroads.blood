@@ -32,34 +32,29 @@ fn la_regional_owned(e:f64,n:f64,active:u32)->bool {
 @derive(Copy)
 struct LaRegionalStyle {
     color:u32,edge:u32,opacity:f64,radius:f64,inner:f64
-    pitch:f64,lamp:u32,light:f64
     close:f64=0.0,border:f64=0.0,road:u32=0,curb:u32=0,seal:u32=0
     stripe:u32=0,dash:f64=0.0,order:u8=0,ends:u8=0,approach:f64=0.0,cast:u8=0
-    walk:f64=0.0,gap:f64=0.0,foot:u32=0,strip:u32=0
+    divided:f64=0.0
     film:f64=0.0,standing:f64=0.0,alameda:f64=0.0
+    walk:f64=0.0,gap:f64=0.0,foot:u32=0,strip:u32=0
 }
 
 // Topology and priorities are fixed. Fade in successive classes as
 // the camera can resolve parallel streets and interchange ramps.
 fn la_regional_style(k:u64,z:f64,day:u32)->LaRegionalStyle {
     let day_color=[0x514e55u32,0x716961,0x837a71,0x766f6d,0x8c8378,0x75716e]
-    let night_color=[0xffb459u32,0xc48a56,0x93765c,0x8e6c4f,0x746056,0x484451]
+    // LRS1 has no fixtures. Pavement reflects available light at all scales.
     let paving=[0x30313cu32,0x34313a,0x312e39,0x2f2e39,0x2d2c37,0x272833]
-    let span=[42.0f64,28.0,32.0,42.0,38.0,50.0]
-    let power=[80u8,100,80,80,68,35]
-    let brightness=[1.0f64,1.0,0.93,0.82,0.81,0.64]
     let minimum=[0.71f64,0.34,0.30,0.32,0.26,0.26]
     let metres=[7.35f64,8.6,7.6,3.2,5.8,3.85]
     let start=[0.003f64,0.012,0.030,0.061,0.089,0.21]
     let end=[0.016f64,0.041,0.080,0.120,0.180,0.52]
     let fade=la_101_taper((z-start[k])/(end[k]-start[k]))
     let radius=std.f64.max(minimum[k],metres[k]*z*0.32)
-    let close=la_101_taper((z-0.24)/0.56)
-    let light=close*brightness[k]*la_101_taper((204.0-day.to_f64())/150.0)
-    let color=twilight(day_color[k],la_101_ink(night_color[k],paving[k],close),day)
-    let edge=twilight(0x827e77,la_101_ink(0x463831,0x544b43,close),day)
+    let color=twilight(day_color[k],paving[k],day)
+    let edge=twilight(0x827e77,0x544b43,day)
     let inner=if k==0 && radius>1.45 {radius-0.85} else {radius}
-    // Keep the amber overview. Reveal pavement, compact gutter and
+    // Reveal pavement, compact gutter and
     // concrete lip only when a street spans multiple working samples.
     let surface=[0x595b61u32,0x4b4b52,0x565659,0x525155,0x5b5857,0x605e60]
     let widths=[0.96f64,0.83,0.82,0.54,0.68,0.58]
@@ -69,7 +64,7 @@ fn la_regional_style(k:u64,z:f64,day:u32)->LaRegionalStyle {
     let seal=twilight(0x37373e,0x1c1c27,day)
     let dash=if k==0 {la_101_taper((z-1.20)/1.55)} else {0.0}
     LaRegionalStyle{color:color,edge:edge,radius:radius,inner:inner,opacity:fade,
-        pitch:span[k],lamp:la_fixture(1,power[k]),light:light,close:finish,
+        close:finish,
         border:std.f64.max(0.44,widths[k]*0.32*z),road:road,curb:curb,seal:seal,
         stripe:twilight(0xf3ead9,0x938879,day),dash:dash,order:if k==0 {64u8} else {0}}
 }
@@ -165,6 +160,14 @@ fn la_street_profile(s:LaRegionalStyle,k:u64,scale:f64,density:f64,day:u32,
     result.radius=s.radius+(half[k]*scale-s.radius)*amount+result.walk
     result.foot=twilight(0xc3b6a3,0x514e57,day)
     result.strip=twilight(0x89836b,0x35333c,day)
+    // The first sliver of walk selects a different pavement sampler.
+    // Bring its gutter, setback and walk in with the existing curb fade.
+    // Mix once per ground section, leaving resolved streets and decks alone.
+    if result.walk>0.0 && s.close<1.0 {
+        result.seal=la_101_ink(s.road,s.seal,s.close)
+        result.strip=la_101_ink(s.road,result.strip,s.close)
+        result.foot=la_101_ink(s.road,result.foot,s.close)
+    }
     result.border=std.f64.max(0.48,0.45*scale)
     result
 }
@@ -271,69 +274,6 @@ priv fn la_street_section(field:[f64],s:LaRegionalStyle,k:u64,v:LaView,
     la_street_profile(s,k,la_street_scale(v,a,b,p,q),density,day,local)
 }
 
-@derive(Copy)
-struct LaRegionalRow {
-    dx:f64=0.0,dy:f64=0.0,base:f64=0.0,step:f64=0.0,unit:f64=0.0,side:f64=0.0
-    core:f64=0.0,rim:f64=0.0,pool:f64=0.0,group:f64=0.0,drift:f64=0.0
-    image:f64=0.0
-}
-
-// LRS1 has no pole inventory. Anchor a modeled string to the dominant
-// UTM axis, slightly staggered on parallel streets. Reversing, splitting
-// at a tile edge or moving the camera preserves positions on a straight.
-priv fn la_regional_row(v:LaView,a:MapPin,b:MapPin,style:LaRegionalStyle)->LaRegionalRow {
-    if style.light<=0.0 {return LaRegionalRow{}}
-    let p=la_ground(v,a.x,a.y)
-    let q=la_ground(v,b.x,b.y)
-    let east=std.f64.round(q.x-p.x)
-    let north=std.f64.round(q.y-p.y)
-    let axial=std.f64.abs(east)>=std.f64.abs(north)
-    let length=if axial {east+0.125*north} else {north-0.125*east}
-    if length==0.0 {return LaRegionalRow{}}
-    let e=std.f64.round(p.x)
-    let n=std.f64.round(p.y)
-    let base=5.25+(if axial {e+0.125*n} else {n-0.125*e})
-    let cross=if axial {n-0.125*e} else {e+0.125*n}
-    let slope=(if axial {north-0.125*east} else {east+0.125*north})/length
-    let x=b.x-a.x
-    let y=b.y-a.y
-    let pixels=std.f64.sqrt(x*x+y*y)
-    let unit=pixels*style.pitch/length
-    let core=std.f64.max(1.25,0.60*v.zoom)
-    let rim=std.f64.max(1.75,1.53*v.zoom)
-    let reach=std.f64.max(2.0,6.2*v.zoom)
-    LaRegionalRow{dx:x/pixels,dy:y/pixels,base:base/style.pitch,
-        step:1.0/unit,unit:unit,side:(if length<0.0 { -0.74} else {0.74})*style.radius,
-        group:1024.0+(cross-base*slope)/113.0,drift:style.pitch*slope/113.0,
-        core:1.0/(core*core),rim:1.0/(rim*rim),pool:1.0/(reach*reach),image:2.32*v.zoom}
-}
-
-// Match the core, halo and road reflection of the central LA fixtures.
-// The stroke already limits the footprint to exposed regional pavement.
-priv fn la_regional_glow(row:LaRegionalRow,style:LaRegionalStyle,color:u32,x:f64,y:f64)->u32 {
-    let where=row.base+(x*row.dx+y*row.dy)*row.step
-    let id=std.f64.round(where)
-    let along=(where-id)*row.unit
-    let side=if id.to_i32()%2==0 {row.side} else { -row.side}
-    let across=y*row.dx-x*row.dy-side
-    let d2=along*along+across*across
-    let fall=1.0-d2*row.pool
-    if fall<=0.0 {return color}
-    let halo=std.f64.max(0.0,1.0-d2*row.rim)
-    let dot=std.f64.max(0.0,1.0-d2*row.core)
-    // Adjacent posts tend to share a family. Select the hue at the
-    // bulb's location so it stays the same across road link boundaries.
-    let group=(row.group+id*row.drift).to_i32()
-    let tone=(7*group+5*((id.to_i32()+4096)/6))%13
-    let lamp=if tone==0 {la_fixture(2,100)} else if tone<=6 {la_fixture(1,42)}
-        else if tone==7 {la_fixture(1,140)} else {style.lamp}
-    let shine=0.86*dot+0.38*halo*halo+0.31*fall*fall
-    if style.film>0.0 && std.f64.abs(across+side)<style.radius-style.walk-style.border {
-        shine+=la_regional_reflection(row,style,along,across)
-    }
-    la_101_ink(color,lamp,style.light*shine)
-}
-
 // Choose the nearest of four survey axes for the station along an
 // S1100 mainline. The 12 ft mark / 36 ft gap follows the 2026 California
 // MUTCD, Fig. 3A-102(CA), sheet 2, detail 12. The rhythm
@@ -374,8 +314,10 @@ priv fn la_regional_pavement(s:LaRegionalStyle,d:f64,along:f64,mark:MapPin,radiu
     let color=la_101_ink(s.road,s.seal,0.73*gutter*s.close)
     color=la_101_ink(color,s.curb,lip*s.close)
     if s.dash>0.0 && mark.y!=0.0 {
-        let lanes=if s.approach>0.0 {s.approach} else {s.radius}
-        let lateral=std.f64.abs(d-0.25*lanes)
+        // A single structural deck can carry two surveyed axes. Continue
+        // the approach markings on each roadway, never on the median.
+        let lanes=if s.approach>0.0 {s.approach-s.divided} else {s.radius}
+        let lateral=std.f64.abs(std.f64.abs(d-s.divided)-0.25*lanes)
         let half=std.f64.max(0.35,0.020*lanes)
         if lateral<half+0.5 {
             let station=mark.x+along*mark.y
@@ -398,6 +340,13 @@ priv fn la_regional_line(mut view:[u32],v:LaView,a:MapPin,b:MapPin,style:LaRegio
 // street. The scratch byte ranks covered pavement above edge material.
 priv fn la_regional_stroke(mut view:[u32],mut cover:[u8],v:LaView,a:MapPin,b:MapPin,
         style:LaRegionalStyle,mask:u32) {
+    // Ordinary pavement and fascia do not queue shadow edges.
+    let unused=[0u64;1]
+    la_regional_band(mut view,mut cover,mut unused,v,a,b,style,mask)
+}
+
+priv fn la_regional_band(mut view:[u32],mut cover:[u8],mut fringe:[u64],v:LaView,
+        a:MapPin,b:MapPin,style:LaRegionalStyle,mask:u32) {
     let flip=std.f64.abs(b.y-a.y)>std.f64.abs(b.x-a.x)
     let x=if flip {a.y} else {a.x}
     let y=if flip {a.x} else {a.y}
@@ -414,7 +363,6 @@ priv fn la_regional_stroke(mut view:[u32],mut cover:[u8],v:LaView,a:MapPin,b:Map
     let ymax=if flip {1280.0} else {832.0}
     let i0=std.f64.max(0.0,low-half).to_i32()
     let i1=std.f64.min(xmax,high+half+1.0).to_i32()
-    let lamps=la_regional_row(v,a,b,style)
     let mark=if style.dash>0.0 || style.standing>0.0 {la_regional_mark(v,a,b)} else {MapPin{}}
     let skin=style.close>0.0 || style.ends!=0
     let priority=cover.len()==view.len()
@@ -461,11 +409,24 @@ priv fn la_regional_stroke(mut view:[u32],mut cover:[u8],v:LaView,a:MapPin,b:Map
             }
             let id=(row*1280+col).to_u64()
             if style.cast!=0 {
-                // One sun, one cast. Neighboring spans overlap at their
-                // joins. A second pass must not darken the same ground.
-                if cover[id]==255 || (style.cast==1 && cover[id]>=128) ||
-                        (style.cast==2 && cover[id]<128) {continue}
-                if d<radius {cover[id]=255}
+                // Ground ranks end at 127 and decks start at 129. Reserve
+                // 128 while a partial cast waits for any stronger overlap.
+                let rank=cover[id]
+                if rank==255 || (style.cast==1 && rank>128) ||
+                        (style.cast==2 && rank<128) {continue}
+                if d>radius-0.5 {
+                    // Keep RGB intact. The high byte holds the same rounded
+                    // weight as la_mix (at most 110 for full sun).
+                    let weight=(style.opacity*(radius+0.5-d)*256.0+0.5).to_u32()
+                    if weight==0 || (rank==128 && weight<=(view[id]>>24)) {continue}
+                    let y=row.to_u64()
+                    fringe[y]=fringe[y]|(1u64<<(col.to_u64()/20))
+                    view[id]=(view[id]&0xffffff)|(weight<<24)
+                    cover[id]=128
+                    continue
+                }
+                // Full coverage supersedes a queued edge. la_mix writes RGB.
+                cover[id]=255
             } else if priority {
                 let limit=if style.order==0 {style.border*1.5+1.0} else {half}
                 // Through pavement wins over perpendicular sidewalks.
@@ -487,17 +448,21 @@ priv fn la_regional_stroke(mut view:[u32],mut cover:[u8],v:LaView,a:MapPin,b:Map
             if style.alameda>0.0 && d<radius-style.border {
                 color=la_alameda_water(color,style.alameda,la_ground(v,col.to_f64(),row.to_f64()))
             }
-            if lamps.step!=0.0 {
-                color=la_regional_glow(lamps,style,color,col.to_f64()-a.x,row.to_f64()-a.y)
-            }
             la_mix(mut view,id,color,style.opacity*std.f64.min(1.0,radius+0.5-d))
         }
     }
 }
 
+// One opacity for road, shadow and moving occlusion, including overlaps.
+@inline
+fn la_regional_grade(z:f64)->f64 {
+    la_101_taper((z-0.36)/0.45)
+}
+
 @derive(Copy)
 struct LaRegionalBridge {
     a:MapPin=MapPin{},b:MapPin=MapPin{},half:f64=0.0,tier:u64=0,under:u32=0,ends:u8=0,walk:f64=0.0
+    lower_street:u32=0,divided:f64=0.0
 }
 
 // FHWA National Bridge Inventory, 20 June 2025, USDOT/BTS NTAD:
@@ -508,13 +473,18 @@ struct LaRegionalBridge {
 // carriageways in LRS1. The inventory point can refer to just one of them.
 // Preserve the LRS1 survey at grade. Heights used for shadows are modeled.
 fn la_regional_bridges(mut out:[LaRegionalBridge],data:[u8],v:LaView)->u64 {
-    if v.zoom<=0.36 || out.len()<16 || !la_regional_road_header(data) {return 0}
+    if la_regional_grade(v.zoom)<=0.0 || out.len()<18 || !la_regional_road_header(data) {return 0}
     // Tile, line, tier, lower LRT1 pair bits, station cm, span dm, width dm.
     // 53 1628 carries I-10 over I-405. Divide its width between roadways.
     // 53 0905, 0904, 0906, 0907 and 0908 carry streets over I-110.
     // 53 1373, 1379 and 1374 carry streets over I-5 east of Civic.
     // 53 1630G takes the N405-W10 connector over both interstates. Only
     // the matched central links of the 398.4 m connector are raised here.
+    // SR 60 additions use 2026 FHWA NBI BF02 and BG05/06 in feet.
+    // 53 1774 carries Greenwood over both directions of SR 60 (pair 13).
+    // The private bridge way 23395874 clips to 0..62.34 m on record 433542.
+    // 53 1694 carries both directions OVER Wilcox. Caltrans gives 45.4 m
+    // length and 41.7 m full width. One deck, no inferred open median.
     let survey=[
         [427u32,417533,0,2,70099,750,178],[427u32,417536,0,2,77757,750,178],
         [399u32,375913,4,256,15577,725,219],[399u32,375908,4,256,15337,796,219],
@@ -524,15 +494,40 @@ fn la_regional_bridges(mut out:[LaRegionalBridge],data:[u8],v:LaView)->u64 {
         [464u32,492586,5,2048,44628,613,147],
         [427u32,417933,3,3,0,0,104],[427u32,417931,3,3,0,0,104],
         [427u32,417925,3,3,0,0,104],[427u32,417913,3,3,0,0,104],
-        [427u32,417907,3,3,0,0,104],[427u32,417897,3,3,0,0,104]]
+        [427u32,417907,3,3,0,0,104],[427u32,417897,3,3,0,0,104],
+        [435u32,433542,2,8192,3117,623,130],[435u32,433201,0,0,14301,454,417]]
     let count=0u64
     for row in survey {
         let key=(row[0]<<20)|row[1]
         let p=la_highway_pin(data,key,0.0)
         let q=la_highway_pin(data,key,1.0)
         let span=row[5].to_f64()*0.1
+        let divided=0.0
+        let lower=0u32
         if span>0.0 {
-            let start=row[4].to_f64()*0.01-span*0.5
+            let mid=row[4].to_f64()*0.01
+            let start=mid-span*0.5
+            if row[1]==433201 {
+                // The two LRS1 records run east in storage, including
+                // reversed WB link 4589. Bisect the two intersections
+                // with Wilcox instead of centering at the inventory pin.
+                let w=la_highway_pin(data,(435u32<<20)|433205,0.0)
+                let e=p.east+mid*p.de
+                let n=p.north+mid*p.dn
+                let de=w.east+143.43*w.de-e
+                let dn=w.north+143.43*w.dn-n
+                p.de+=w.de
+                p.dn+=w.dn
+                let len=std.f64.sqrt(p.de*p.de+p.dn*p.dn)
+                if len<0.001 {continue}
+                p.de=p.de/len
+                p.dn=p.dn/len
+                divided=0.5*std.f64.abs(p.de*dn-p.dn*de)
+                p.east=e+de*0.5
+                p.north=n+dn*0.5
+                start= -span*0.5
+                lower=433538
+            }
             p.east+=start*p.de
             p.north+=start*p.dn
             q.east=p.east+span*p.de
@@ -555,11 +550,11 @@ fn la_regional_bridges(mut out:[LaRegionalBridge],data:[u8],v:LaView)->u64 {
         // the two curb margins. Leave freeway and connector paint alone.
         let roadway=match row[1] {
             375913|375908|375888=>15.2f64,375906=>15.4,
-            375775|491150=>24.4,491411=>18.3,492586=>12.1,_=>0.0
+            375775|491150=>24.4,491411=>18.3,492586=>12.1,433542=>10.8,_=>0.0
         }
         let walk=if roadway>0.0 {half-0.5*scale*roadway} else {0.0}
         out[count]=LaRegionalBridge{a:a,b:b,half:half,tier:row[2].to_u64(),
-            under:row[3],ends:ends,walk:walk}
+            under:row[3],ends:ends,walk:walk,lower_street:lower,divided:divided*scale}
         count+=1
     }
     count
@@ -568,10 +563,22 @@ fn la_regional_bridges(mut out:[LaRegionalBridge],data:[u8],v:LaView)->u64 {
 // Reuse the downtown per-sample cover test, including partially hidden
 // lights and trucks. The higher roadway never hides its own traffic.
 fn la_regional_cover(mut decks:[LaDeck],spans:[LaRegionalBridge],path:u64)->u64 {
+    if path>=LA_FLOW_COUNT {return 0}
+    la_grade_cover(mut decks,spans,1u32<<(path/2).to_u32(),0)
+}
+
+// Only call with a regional (source 0) LRS1 key. A district record or
+// the upper street can occupy the same screen samples without being below.
+fn la_regional_street_cover(mut decks:[LaDeck],spans:[LaRegionalBridge],key:u64)->u64 {
+    if key==0 || key>=LA_REGIONAL_RECORDS {return 0}
+    la_grade_cover(mut decks,spans,0,key.to_u32())
+}
+
+priv fn la_grade_cover(mut decks:[LaDeck],spans:[LaRegionalBridge],bit:u32,key:u32)->u64 {
     let count=0u64
-    let bit=1u32<<(path/2).to_u32()
     for s in spans {
-        if s.under&bit==0 || count>=decks.len() {continue}
+        if s.under&bit==0 && (key==0 || s.lower_street!=key) {continue}
+        if count>=decks.len() {break}
         let x=s.b.x-s.a.x
         let y=s.b.y-s.a.y
         let length=std.f64.sqrt(x*x+y*y)
@@ -580,6 +587,37 @@ fn la_regional_cover(mut decks:[LaDeck],spans:[LaRegionalBridge],path:u64)->u64 
         count+=1
     }
     count
+}
+
+// Resolve each receiver before painting the next level. The upper
+// connector and the lower spans share a single ground shadow.
+priv fn la_regional_casts(mut view:[u32],mut cover:[u8],v:LaView,
+        spans:[LaRegionalBridge],day:u32,light:BasinLight,fade:f64,upper:bool) {
+    let fringe=[0u64;832]
+    for s in spans {
+        if upper && s.tier!=3 {continue}
+        let rise=if !upper && s.tier==3 {11.6*v.zoom} else {5.8*v.zoom}
+        let dx=rise*light.shift.x
+        let dy=rise*light.shift.y
+        let shade=LaRegionalStyle{radius:s.half,inner:s.half,color:0x191925,edge:0,
+            opacity:fade*light.strength.to_f64()*0.0043,ends:s.ends,
+            approach:la_regional_style(s.tier,v.zoom,day).radius+s.divided,cast:if upper {2u8} else {1}}
+        la_regional_band(mut view,mut cover,mut fringe,v,MapPin{x:s.a.x+dx,y:s.a.y+dy},
+            MapPin{x:s.b.x+dx,y:s.b.y+dy},shade,0)
+    }
+    // Only revisit the 20-sample groups touched by fractional coverage.
+    for y in 0u64..832 {
+        let bits=fringe[y]
+        while bits!=0 {
+            let start=y*1280+20*std.u64.trailing_zeros(bits)
+            bits=bits&(bits-1)
+            for id in start..start+20 {
+                if cover[id]!=128 {continue}
+                view[id]=twilight(0x191925,view[id],view[id]>>24)
+                cover[id]=255
+            }
+        }
+    }
 }
 
 // Draw the sun cast first, then the exposed edge and road. At I-10
@@ -592,28 +630,17 @@ priv fn la_regional_crossings(mut view:[u32],mut cover:[u8],v:LaView,
 
 priv fn la_regional_decks(mut view:[u32],mut cover:[u8],v:LaView,
         spans:[LaRegionalBridge],day:u32,light:BasinLight,wet:LaWetness) {
-    let fade=la_101_taper((v.zoom-0.36)/0.45)
+    let fade=la_regional_grade(v.zoom)
     for upper in [false,true] {
+        if day>0 && light.strength>0 {
+            la_regional_casts(mut view,mut cover,v,spans,day,light,fade,upper)
+        }
         for s in spans {
             if (s.tier==3)!=upper {continue}
             let rim=std.f64.max(0.45,0.22*v.zoom)
             let face=LaRegionalStyle{radius:s.half,inner:s.half,color:0x191925,edge:0,
-                opacity:fade*0.78,pitch:0.0,lamp:0,light:0.0,ends:s.ends,
-                approach:la_regional_style(s.tier,v.zoom,day).radius}
-            if day>0 && light.strength>0 {
-                // A connector casts a shorter shadow onto the raised
-                // interstate below it than onto the valley floor.
-                let shade=face
-                shade.opacity=fade*light.strength.to_f64()*0.0043
-                for target in 1u8..(if upper {3u8} else {2}) {
-                    let rise=if upper && target==1 {11.6*v.zoom} else {5.8*v.zoom}
-                    let dx=rise*light.shift.x
-                    let dy=rise*light.shift.y
-                    shade.cast=target
-                    la_regional_stroke(mut view,mut cover,v,MapPin{x:s.a.x+dx,y:s.a.y+dy},
-                        MapPin{x:s.b.x+dx,y:s.b.y+dy},shade,0)
-                }
-            }
+                opacity:fade*0.78,ends:s.ends,
+                approach:la_regional_style(s.tier,v.zoom,day).radius+s.divided}
             la_regional_line(mut view,v,MapPin{x:s.a.x,y:s.a.y+rim},
                 MapPin{x:s.b.x,y:s.b.y+rim},face,0)
         }
@@ -624,13 +651,14 @@ priv fn la_regional_decks(mut view:[u32],mut cover:[u8],v:LaView,
             top.order=if upper {191u8} else {128}
             top.opacity=fade
             top.ends=s.ends
-            top.approach=top.radius
+            top.approach=top.radius+s.divided
+            top.divided=s.divided
             if s.walk>0.0 {
                 top.walk=s.walk
                 top.foot=twilight(0xbab1a3,0x55535b,day)
                 top.strip=top.foot
                 top.border=std.f64.max(0.48,0.16*v.zoom)
-            } else {top.border=std.f64.max(top.border,0.12*s.half)}
+            } else {top.border=std.f64.max(top.border,0.12*(s.half-s.divided))}
             top.radius=s.half
             top.curb=twilight(0xd6ccb7,0x716e70,day)
             la_regional_stroke(mut view,mut cover,v,s.a,s.b,top,0)
@@ -679,17 +707,11 @@ fn la_regional_roads_wet(mut view:[u32],data:[u8],v:LaView,lighting:BasinLight,a
         let p=la_xy(v,e+2000.0,n+2000.0,0.0)
         if p.x< -padx || p.x>=1280.0+padx || p.y< -pady || p.y>=832.0+pady {continue}
         let mask=if e<=3000.0 && e>= -11000.0 && n<=7000.0 && n>= -11000.0 {active&7} else {0u32}
-        // A sparse rural tile gets dimmer lighting. Local line
-        // count is only a proxy for urban development.
-        let index=64+(6*tile+5)*4
-        let local=std.bytes.load_u32_le(data,index+4).to_f64()-std.bytes.load_u32_le(data,index).to_f64()
-        let density=la_101_taper((local-120.0)/880.0)
         for k in 0u64..6 {
             let tier=5-k
             let style=la_regional_style(tier,z,light)
-            style.light*=density
-            if style.opacity<=0.0 {continue}
             la_regional_film(mut style,light,wet)
+            if style.opacity<=0.0 {continue}
             let index=64+(6*tile+tier)*4
             let begin=std.bytes.load_u32_le(data,index).to_u64()
             let end=std.bytes.load_u32_le(data,index+4).to_u64()
@@ -728,7 +750,6 @@ fn la_regional_roads_wet(mut view:[u32],data:[u8],v:LaView,lighting:BasinLight,a
                 if alley==1 {
                     shape.radius=std.f64.max(0.36,2.0*la_alley_scale(v,a,b))
                     shape.border=0.28
-                    shape.light=0.0
                 }
                 let reach=shape.radius+1.0
                 if reach<pad && ((a.x< -reach && b.x< -reach) || (a.y< -reach && b.y< -reach) ||
@@ -739,7 +760,8 @@ fn la_regional_roads_wet(mut view:[u32],data:[u8],v:LaView,lighting:BasinLight,a
             }
         }
     }
-    let spans=[LaRegionalBridge{};16]
+    mp_crosswalks(mut view,data,cover,v,light,field)
+    let spans=[LaRegionalBridge{};18]
     let count=la_regional_bridges(mut spans,data,v)
     if count>0 {la_regional_decks(mut view,mut cover,v,spans[..count],light,lighting,wet)}
     seen

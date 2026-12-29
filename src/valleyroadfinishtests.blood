@@ -110,7 +110,7 @@ test "Dark verge support uses fixed world edges and protects the old city and br
     assert valley_road_code([],255,255)==0
     let field=[19u8;8385]
     assert valley_road_code(field,255,255)==19
-    assert valley_road_night([],0,0)==0x10131b
+    assert valley_road_night([],0,0)==0x070912
 }
 
 test "Verge correction keeps daylight pavement and interpolates the reduced night endpoint" {
@@ -218,4 +218,76 @@ test "Night pavement protects unlit ground, old city, raised decks and existing 
         std.bytes.store_u32_le_slice(mut palette,64,paint)
         assert valley_glint_colour(palette,q,dim,127,200,116)==0x05050a
     }
+}
+
+test "Jean interchange keeps both mapped carriageways beneath bare ground at full density" {
+    // World centres at y=10525. The original x=6908 was off the road.
+    for x in [6916i32,6927] {
+        for density in [44i32,53,70,255] {
+            let full=basin_weight(x,10525,density,0)
+            assert full>=160
+            assert basin_substrate(full,0,0)==full
+            assert basin_substrate(full,0,127)==0
+            assert basin_substrate(full,0,255)==0
+            let last=full
+            for i in 0u32..128 {
+                let ink=basin_substrate(full,0,i.to_u8())
+                assert ink<=last && ink==basin_substrate(full,0,(i+128).to_u8())
+                last=ink
+            }
+        }
+    }
+    for kind in 1i32..16 {
+        assert basin_substrate(256,kind,127)==256
+        assert basin_substrate(205,kind,255)==205
+    }
+}
+
+test "Jean major-only profiles preserve both cores and the median at either light endpoint" {
+    // VRD1 section 10725, offsets 27 and 36 in Q64. OSM contributors, ODbL.
+    // Restrict this fixture to the two spans crossing absolute y=21050.
+    let raw=Vec.filled(VALLEY_ROAD_DATA+24+4,0u8)
+    let header=[0x31445256u32,1798320081,18944,10752,128,84,256,2]
+    for j in 0u64..8 {std.bytes.store_u32_le_slice(mut raw,4*j,header[j])}
+    for i in 10725u64..VALLEY_ROAD_SECTIONS {
+        std.bytes.store_u32_le_slice(mut raw,36+4*i,2)
+    }
+    let xy=[ -453i32, -304,718,3172,2131,5313,820,1399]
+    for j in 0u64..2 {
+        let at=VALLEY_ROAD_DATA+12*j
+        let n=4*j
+        std.bytes.store_u32_le_slice(mut raw,at,valley_roads_pair(xy[n],xy[n+1]))
+        std.bytes.store_u32_le_slice(mut raw,at+4,valley_roads_pair(xy[n+2],xy[n+3]))
+        std.bytes.store_u32_le_slice(mut raw,at+8,0x08070092)
+    }
+    valley_roads_seal(mut raw)
+    assert valley_roads_valid(raw)
+    let bg=0xa07144u32
+    for up in [1.0f64, -1.0,1.0] {
+        let ink=Vec.filled(65536,bg)
+        let field=Vec.filled(65536,0u8)
+        let sun=MojaveSun{up:up}
+        valley_street_profile(mut ink,raw,[],6912,10496,sun,[],mut field)
+        let want=if up>0.0 {brighten(0x716d68,290)} else {valley_road_asphalt(0)}
+        let row=29u64*256
+        for j in [4u64,15] {
+            let density=if j==4 {53i32} else {55}
+            let w=basin_weight(6912+j.to_i32(),10525,density,0)
+            assert field[row+j]==127 && ink[row+j]==want
+            assert basin_substrate(w,0,field[row+j])==0
+            assert basin_substrate(w,1,field[row+j])==w
+        }
+        assert field[row+9]==0 && ink[row+9]==bg
+        assert basin_substrate(200,0,field[row+9])==200
+    }
+}
+
+test "A local stroke crossing the east city cut cannot clear the last city sample" {
+    let local=valley_street_fixture(4864,0,29,128,true,false)
+    let p=Vec.filled(65536,0u8)
+    let ink=Vec.filled(65536,0u32)
+    valley_street_profile(mut ink,[],local,4864,0,MojaveSun{up: -1.0},[],mut p)
+    let inside=128u64*256+28
+    assert p[inside]==0 && basin_substrate(256,0,p[inside])==256
+    assert p[inside+1]==127 && basin_substrate(256,0,p[inside+1])==0
 }

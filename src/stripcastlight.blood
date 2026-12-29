@@ -1,0 +1,279 @@
+namespace projector
+
+// Share the ten-second solar midpoint and SUN1 height units. Trace
+// raised receivers from their own grade tile. Rounding two absolute
+// shear coordinates independently can switch a roof on and off while
+// the sun moves smoothly past a single obstruction.
+@derive(Copy)
+struct StripRay {
+    across:bool=false,step:i32=0,shear:i32=0,reach:i32=0
+}
+
+priv fn strip_ray(sun:MapPin)->StripRay {
+    let across=std.f64.abs(sun.x)>std.f64.abs(sun.y)
+    let a=if across {sun.x} else {sun.y}
+    let b=if across {sun.y} else {sun.x}
+    if std.f64.abs(a)<0.000001 {return StripRay{}}
+    let step=if a>0.0 { -1i32} else {1}
+    StripRay{across:across,step:step,shear:std.f64.round(65536.0*step.to_f64()*b/a).to_i32(),
+        reach:std.f64.round(std.f64.abs(a)*256.0/1.1).to_i32()}
+}
+
+// Interpolate COVERAGE on the two neighboring rays, never heights.
+// Subtract the receiver elevation first so the roof cannot shadow
+// itself. Take one maximum over all blockers, with no ground pass.
+priv fn strip_above(raw:[u8],u:i32,v:i32,rise:i32,ray:StripRay)->i32 {
+    let along=if ray.across {u} else {v}
+    let side=if ray.across {v} else {u}
+    let length=if ray.across {SOLAR_W} else {SOLAR_H}
+    let width=if ray.across {SOLAR_H} else {SOLAR_W}
+    let stride=if ray.across {SOLAR_W} else {1i32}
+    let last=(ray.reach*(255-rise)+127)/256
+    let cover=0i32
+    for d in 1i32..=last {
+        let line=along+ray.step*d
+        let cross=side*65536+ray.shear*d
+        if line<0 || line>=length || cross<0 || cross>=(width-1)*65536 {break}
+        let low=cross/65536
+        let tile=if ray.across {low*SOLAR_W+line} else {line*SOLAR_W+low}
+        let a=raw[32+2*tile.to_u64()].to_i32()-rise
+        let b=raw[32+2*(tile+stride).to_u64()].to_i32()-rise
+        if a<=0 && b<=0 {continue}
+        let left=std.num.clamp(a*ray.reach-256*d+128,0,255)
+        let right=std.num.clamp(b*ray.reach-256*d+128,0,255)
+        let f=cross%65536
+        cover=std.num.max(cover,(left*(65536-f)+right*f+32768)/65536)
+        if cover==255 {return 255}
+    }
+    cover
+}
+
+// Recover the material first, even on a cloudy day or at sunset.
+// Then subtract the direct component once using the same solar response
+// as the adjoining ground. Never re-expose a prior decal or another pass.
+priv fn strip_relight(dst:u32,c:u32,night:u32,k:SkyBands,delta:u32,direct:i32,cover:i32,ambient:u32)->u32 {
+    if (dst&0xffffff)!=sun_pixel(c,night,k) {return dst}
+    let clear=(c&0xffffff)+delta
+    let power=(std.num.clamp(direct,0,100)*cover+127)/255
+    let surface=if power>0 {solar_tone(clear,power)} else {clear}
+    let dark=if luma(night)>=luma(ambient) {night} else {ambient}
+    (dst&0xff000000)|sun_pixel(surface,dark,k)
+}
+
+fn strip_recover(mut dst:[u32],day:[u32],night:[u32],mask:[u8],grid:SolarGrid,level:i32,mut lifts:[StripLift]) {
+    if lifts.len()==0 || grid.survey_center ||
+            day.len()!=1280*832 || dst.len()!=day.len() || night.len()!=day.len() ||
+            mask.len()!=1479*832 {return}
+    let .Some(raw)=grid.data else {return}
+    if !strip_survey(raw) {return}
+    let bands=sky_bands(level)
+    if grid.strength<=0 || level<=0 {
+        // solar_update does not allocate a horizon before sunrise and
+        // its previous camera rectangle may be anywhere in the city.
+        for p in lifts {
+            if p.delta==0 || mask[(1479*p.y+p.x-MAP_LEFT).to_u64()]!=0 {continue}
+            let i=(1280*p.y+p.x).to_u64()
+            dst[i]=strip_relight(dst[i],day[i],night[i],bands,p.delta,0,0,p.ambient)
+        }
+        return
+    }
+    let .Some(shade)=grid.shade else {return}
+    if grid.epoch<0 || !solar_plane_size(shade.len()) {return}
+    let ray=strip_ray(solar_shift(vegas_date(grid.epoch*10000+5000),1.0))
+    if ray.reach==0 {return}
+    let prev=SUN_TILES
+    let height=0i32
+    let above=0i32
+    for j in 0u64..lifts.len() {
+        let p=lifts[j]
+        let col=p.x-NORTH_LEFT
+        let row=p.y+(p.rise+1)/2-NORTH_TOP
+        let u=col/2
+        let v=row/2
+        if u<grid.x || u>=grid.x+SUN_W || v<grid.y || v>=grid.y+SUN_H {continue}
+        if mask[(1479*p.y+p.x-MAP_LEFT).to_u64()]!=0 {continue}
+        let tile=((v-grid.y)*SUN_W+u-grid.x).to_u64()
+        let cover=0i32
+        if p.rise==0 {
+            cover=solar_weight(shade,tile,col,row)
+        } else if p.epoch==grid.epoch {
+            // Coverage at the same world tile is independent of
+            // cloud, sky level and lens pane. Clip before reusing it.
+            cover=p.cover
+        } else {
+            if prev!=tile || height!=p.rise {
+                above=strip_above(raw,u,v,p.rise,ray)
+                prev=tile
+                height=p.rise
+            }
+            cover=above
+            lifts[j].cover=cover
+            lifts[j].epoch=grid.epoch
+        }
+        let i=(1280*p.y+p.x).to_u64()
+        dst[i]=strip_relight(dst[i],day[i],night[i],bands,p.delta,grid.strength,cover,p.ambient)
+    }
+}
+
+test "Strip restoration removes the fixed cast at every level, leaves one solar response and keeps lamps" {
+    let c=0xff312d43u32
+    let lamp=0xf1a926u32
+    let delta=0x453c23u32
+    let flags=0xb7000000u32
+    let floor=0x202433u32
+    for level in [0i32,5000,32768,57000,65536] {
+        let k=sky_bands(level)
+        let old=flags|sun_pixel(c,lamp,k)
+        let full=strip_relight(old,c,lamp,k,delta,100,0,floor)
+        assert full==(flags|sun_pixel(0x766966,lamp,k))
+        for direct in [0i32,18,100] {
+            for cover in [0i32,128,255] {
+                let power=(direct*cover+127)/255
+                let clear=if power>0 {solar_tone(0x766966,power)} else {0x766966u32}
+                let result=strip_relight(old,c,lamp,k,delta,direct,cover,floor)
+                assert result==(flags|sun_pixel(clear,lamp,k))
+            }
+        }
+        assert strip_relight(full,c,lamp,k,delta,100,0,floor)==full
+        assert strip_relight(old^1,c,lamp,k,delta,100,0,floor)==(old^1)
+        if level==0 {
+            assert full==(flags|lamp)
+            assert strip_relight(flags,c,0,k,delta,0,0,floor)==(flags|floor)
+        }
+    }
+}
+
+test "Strip restoration sees over the roof itself and stops at a higher obstruction" {
+    let raw=Vec.filled(32+16*SOLAR_W.to_u64(),0u8)
+    let x=3i32
+    let y=3i32
+    let east=strip_ray(MapPin{x: -1.1})
+    let west=strip_ray(MapPin{x:1.1})
+    let a=32u64+2*(y*SOLAR_W+x+1).to_u64()
+    // Saturated at grade. Look from the illuminated cap instead.
+    raw[a]=9
+    assert strip_above(raw,x,y,9,east)==0
+    raw[a]=10
+    assert strip_above(raw,x,y,9,east)==128
+    raw[a+2]=12
+    assert strip_above(raw,x,y,9,east)==255
+    assert strip_above(raw,x,y,9,west)==0
+    let shallow=strip_ray(MapPin{y:0.06875})
+    let b=32u64+2*(2*SOLAR_W+3).to_u64()
+    raw[b]=21
+    assert strip_above(raw,x,y,9,shallow)==64
+    raw[b]=9
+    assert strip_above(raw,x,y,9,shallow)==0
+    // The obstruction at x=2, y=2 covers the whole ray, then half.
+    raw[b-2]=11
+    assert strip_above(raw,x,y,9,strip_ray(MapPin{x:1.1,y:1.1}))==255
+    assert strip_above(raw,x,y,9,strip_ray(MapPin{x:0.55,y:1.1}))==128
+    assert strip_above(raw,x,y,9,strip_ray(MapPin{x:0.275,y:1.1}))==64
+}
+
+test "Strip restoration shares the clean and dense paths, short tips and both grid formats" {
+    let day=Vec.filled(1280*832,0xff312d43u32)
+    let night=Vec.filled(day.len(),0xfb9422u32)
+    let dst=Vec.filled(day.len(),0u32)
+    let mask=Vec.filled(1479*832,0u8)
+    let raw=Vec.filled(SOLAR_BASE+4,0u8)
+    std.bytes.store_u32_le_slice(mut raw,0,0x314e5553)
+    std.bytes.store_u32_le_slice(mut raw,4,1798320081)
+    assert !strip_survey(raw)
+    std.bytes.store_u32_le_slice(mut raw,8,139595251)
+    assert strip_survey(raw) && strip_survey(raw[..SOLAR_BASE])
+    assert !strip_survey(raw[..SOLAR_BASE-1]) && !strip_survey(raw[..SOLAR_BASE+1])
+    let absent=strip_lifts(day,mask,raw)
+    assert absent.len()==0
+    let a=StripLift{x:327,y:182,rise:0,delta:0x453c23}
+    let b=StripLift{x:328,y:182,rise:0,delta:0x453c23}
+    let i=182u64*1280+327
+    let m=(182*1479+327-MAP_LEFT).to_u64()
+    let t=vegas_date(1782068400000)
+    let cache=projection_cache()
+    cache.strip_sun.lifts.push(a)
+    cache.strip_sun.lifts.push(b)
+    let back=Vec.filled(day.len(),0u32)
+    let shade=Vec.filled(2*SUN_TILES,0u8)
+    shade[SUN_TILES]=7
+    cache.south.solar=SolarGrid{x:(327-NORTH_LEFT)/2,y:(182-NORTH_TOP)/2,
+        strength:100,epoch:178206840,shade:.Some(move shade),data:.Some(move raw)}
+    let k=sky_bands(65536)
+    let tip=strip_relight(0x312d43,day[i],night[i],k,a.delta,100,56,0)
+    assert tip>0x312d43 && tip<0x766966
+    prepare_surface(mut cache,mut back,mut dst,day,night,t,0,65536,mask)
+    assert cache.prepared && dst[i]==tip && dst[i+1]==0x766966 && dst[i-1]==0x312d43
+    prepare_surface(mut cache,mut back,mut dst,day,night,t,65536,65536,mask)
+    assert !cache.prepared && back[i]==dst[i] && back[i+1]==dst[i+1]
+    cache.south.solar.shade=.Some(Vec.filled(SUN_TILES,255u8))
+    let taps=[a,b]
+    expose_surface(mut dst,day,night,t,65536,mask,cache.south.solar,[],mut taps)
+    assert dst[i]==solar_tone(0x766966,100) && dst[i+1]==dst[i]
+    dst[i]=0x312d43
+    dst[i+1]=0x312d43
+    cache.south.solar.shade=.Some(Vec.filled(SUN_TILES,0u8))
+    mask[m]=250
+    strip_recover(mut dst,day,night,mask,cache.south.solar,65536,mut taps)
+    assert dst[i]==0x312d43 && dst[i+1]==0x766966
+    mask[m]=0
+    cache.south.solar.x+=1
+    strip_recover(mut dst,day,night,mask,cache.south.solar,65536,mut taps)
+    assert dst[i]==0x312d43
+    cache.south.solar.x-=1
+    cache.south.solar.survey_center=true
+    strip_recover(mut dst,day,night,mask,cache.south.solar,65536,mut taps)
+    assert dst[i]==0x312d43
+    cache.south.solar.survey_center=false
+    for epoch in [ -1i64,179791920] {
+        cache.south.solar.epoch=epoch
+        strip_recover(mut dst,day,night,mask,cache.south.solar,65536,mut taps)
+        assert dst[i]==0x312d43
+    }
+    cache.south.solar.epoch=178206840
+    cache.south.solar.shade=.None
+    strip_recover(mut dst,day,night,mask,cache.south.solar,65536,mut taps)
+    assert dst[i]==0x312d43 && day[i]==0xff312d43 && night[i]==0xfb9422
+}
+
+test "Strip restoration reuses a roof across panes and clouds, refreshes from winter to summer and rewinds" {
+    let day=Vec.filled(1280*832,0xff535674u32)
+    let night=Vec.filled(day.len(),0xffcc82u32)
+    let dst=Vec.filled(day.len(),0x535674u32)
+    let mask=Vec.filled(1479*832,0u8)
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    std.bytes.store_u32_le_slice(mut raw,0,0x314e5553)
+    std.bytes.store_u32_le_slice(mut raw,4,1798320081)
+    std.bytes.store_u32_le_slice(mut raw,8,139595251)
+    let u=(346-NORTH_LEFT)/2
+    let v=(185+5-NORTH_TOP)/2
+    // Synthetic roof. Its neighbors block ground in December, but
+    // only the taller obstruction three tiles east can cover the cap.
+    for y in v-1..=v+1 {for x in u-1..=u+1 {raw[32+2*(y*SOLAR_W+x).to_u64()]=7}}
+    raw[32+2*(v*SOLAR_W+u+3).to_u64()]=24
+    raw[32+2*((v+1)*SOLAR_W+u+3).to_u64()]=24
+    let taps=[StripLift{x:345,y:185,rise:9,delta:0x6b5e3f},StripLift{x:346,y:185,rise:9,delta:0x6b5e3f}]
+    let i=185u64*1280+346
+    let grid=SolarGrid{x:u,y:v,data:.Some(move raw)}
+    for epoch in [179839080i64,179840160,178206840,179839080] {
+        grid.epoch=epoch
+        let blocked=epoch==179839080
+        let t=vegas_date(epoch*10000+5000)
+        for pane in [0i32,1] {
+            grid.x=u-pane
+            let plane=Vec.filled(SUN_TILES,0u8)
+            if grid.data is .Some(field) {solar_sweep(mut plane,field,grid.x,grid.y,solar_shift(t,1.0))}
+            if epoch!=178206840 {assert plane[pane.to_u64()]==255}
+            grid.shade=.Some(move plane)
+            for direct in [100i32,18] {
+                grid.strength=direct
+                dst[i-1]=0x535674
+                dst[i]=0x535674
+                strip_recover(mut dst,day,night,mask,grid,65536,mut taps)
+                let want=if blocked {solar_tone(0xbeb4b3,direct)} else {0xbeb4b3u32}
+                assert dst[i]==want && dst[i-1]==want
+                assert taps[0].epoch==epoch && taps[1].epoch==epoch
+                assert taps[0].cover==taps[1].cover && (taps[0].cover==255)==blocked
+            }
+        }
+    }
+}

@@ -1,0 +1,113 @@
+namespace projector
+
+test "Canopy accepts only the complete matching neutral survey" {
+    let edition=CanopyEdition{sun:2745241252,west:2186164117,summerlin:2338484650}
+    let data=Vec.filled(SOLAR_BASE,0u8)
+    let h=[0x314e5553u32,1798320081,557152606,3635120216,1956967931]
+    for i in 0u64..h.len() {std.bytes.store_u32_le_slice(mut data,4*i,h[i])}
+    assert canopy_registered(edition,data,h[2])
+    assert !canopy_registered(edition,data[..SOLAR_BASE-1],h[2])
+    assert !canopy_registered(edition,data,h[2]^1)
+    for i in 0u64..h.len() {
+        data[4*i]^=1
+        assert !canopy_registered(edition,data,h[2])
+        data[4*i]^=1
+    }
+    edition.west^=1
+    assert !canopy_registered(edition,data,h[2])
+    edition.west^=1
+    edition.summerlin=0
+    assert !canopy_registered(edition,data,h[2])
+    edition.summerlin=2338484650
+    edition.sun^=1
+    assert !canopy_registered(edition,data,h[2])
+    assert !canopy_valid(data[..0]) && !canopy_valid(data[..CANOPY_FILE-1])
+}
+
+test "Canopy phases clip signed lanes and reject every occupied half-sample" {
+    let field=Vec.filled(CANOPY_SIZE,0u32)
+    let counts=Vec.filled(CANOPY_SIZE,0u8)
+    let pitch=CANOPY_PITCH.to_u64()
+    for phase in [1u32,256,65536] {
+        canopy_plot(mut field,-6,0,255,phase)
+        canopy_plot(mut field,4*SUN_W-1,0,255,phase)
+        canopy_plot(mut field,6,1,15,phase)
+        canopy_plot(mut field,6,1,15,phase)
+        canopy_plot(mut field,-8,1,255,phase)
+        canopy_plot(mut field,0,-1,255,phase)
+        canopy_plot(mut field,0,4*SUN_H,255,phase)
+    }
+    assert field[0]==0x030303 && field[pitch-1]==0x808080
+    assert field[pitch]==0xc0c0c0 && field[pitch+1]==0x030303
+    canopy_plot(mut field,0,0,1,0x01000000)
+    canopy_plot(mut field,8,1,3,0x01000000)
+    canopy_resolve(mut counts,field)
+    assert counts[0]==3 && counts[1]==96 && counts[2]==0
+    assert counts[SUN_W.to_u64()-1]==48 && counts[SUN_W.to_u64()]==0
+    assert canopy_weight(counts,0,0,0)==36 && canopy_weight(counts,0,1,0)==0
+    assert canopy_weight(counts,1,3,56)==72 && canopy_weight(counts,1,3,95)==95
+    assert canopy_weight(counts,1,3,255)==255
+}
+
+test "Canopy leaves the illustrated plate free of hidden survey casters" {
+    assert canopy_visible(255,12280,3328,false)==255
+    assert canopy_visible(255,12288,3328,false)==0
+    assert canopy_visible(255,15240,4991,false)==192
+    assert canopy_visible(255,15248,4991,false)==255
+    assert canopy_visible(255,12288,4992,false)==255
+    assert canopy_visible(255,12288,3328,true)==255
+}
+
+test "Canopy crosses the west seam from outside the camera and swaps independently" {
+    // One radius-two lane ending at -868. The synthetic directory is
+    // intentionally too short in records for the production reader.
+    let raw=Vec.filled(CANOPY_FILE,0u8)
+    for i in 336u64..=696*608 {std.bytes.store_u32_le_slice(mut raw,64+4*i,1)}
+    raw[CANOPY_START]=192
+    raw[CANOPY_START+1]=13
+    assert !canopy_records(raw)
+    let sun=MapPin{x:0.3225294311671417/2.0}
+    let a=CanopyCache{}
+    let b=CanopyCache{}
+    canopy_update(mut a,raw,0,0,false,sun)
+    assert a.counts[0]==6
+    canopy_update(mut b,raw,-1,0,false,sun)
+    assert b.counts[1]==a.counts[0] && b.counts[0]==0
+    canopy_swap(mut a,mut b)
+    assert a.key.x== -1 && a.counts[1]==6 && b.key.x==0 && b.counts[0]==6
+    canopy_update(mut a,raw,-1,0,false,MapPin{})
+    assert a.counts.len()==0 && b.counts[0]==6
+    canopy_update(mut b,raw[..0],0,0,false,sun)
+    assert b.counts.len()==0
+}
+
+test "Canopy uses the Vegas sun with a short parked body and three crown heights" {
+    let t=1782068405000i64
+    let dawn=solar_shift(vegas_date(t-4*3600000),1.0)
+    let noon=solar_shift(vegas_date(t),1.0)
+    let pm=solar_shift(vegas_date(t+4*3600000),1.0)
+    let winter=solar_shift(vegas_date(1798401605000i64),1.0)
+    let night=solar_shift(vegas_date(t+12*3600000),1.0)
+    let earlier=0i32
+    for kind in 1i32..=4 {
+        let a=canopy_ray(dawn,kind)
+        let b=canopy_ray(pm,kind)
+        let c=canopy_ray(winter,kind)
+        let d=canopy_ray(noon,kind)
+        assert a.x<0 && b.x>0 && a.y>0 && b.y<0
+        assert c.x<earlier && c.x<d.x
+        assert canopy_ray(night,kind)==CanopyRay{}
+        earlier=c.x
+    }
+    let ray=CanopyRay{x: -12,y:3}
+    let car=canopy_steps(ray,true)
+    let crown=canopy_steps(ray,false)
+    assert crown.len()==1 && crown[0].planes==0x010101
+    assert crown[0].x== -4 && crown[0].y==1
+    let path=[0u32;4]
+    for step in car {
+        assert step.x<0 && step.x>= -4 && step.y>=0 && step.y<=1
+        path[(-step.x-1).to_u64()]|=step.planes
+    }
+    for seen in path {assert seen==0x010101}
+}

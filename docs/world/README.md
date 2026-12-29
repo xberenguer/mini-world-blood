@@ -76,7 +76,7 @@ carriageway, lane profile and dated closures remain the reference drive.
 | 4. Make each route drivable | Verify each carriageway, ramp, crossing level, permitted turns, closure period and road profile. Add detailed ground strips around accepted roads. | Run the same vehicle continuously from an origin to a destination, in each supported direction. Check merges, waits, time jumps, replay, return trips and road closures. |
 | 5. Fill out the region | Work outwards to local connectors, town streets and trailheads. Add drainage, rock, vegetation, land use, buildings, night lights and activity from dated evidence. | Check coverage by area and connected road length. Compare the same camera across seasons and weather. Retest Linux, macOS and the browser as each layer lands. |
 
-The regional viewer now supports steps 1–3 with 50 m relief, 10,436.1 km of mapped edges and seven comparison paths. The 319 separate components include roads clipped at survey boundaries. For step 4, check Baker Boulevard first. Its 5.39 km branch fits inside the existing detailed ground survey. Next, check the Foothill Freeway and I-605, the National Trails Highway through Helendale, and I-215 through San Bernardino. Confirm ramp direction and turns before moving a simulated car onto any of them.
+The regional viewer now supports steps 1–3 with 50 m relief, 10,436.1 km of mapped edges and seven comparison paths. The 319 separate components include roads clipped at survey boundaries. For step 4, [follow the 5.39 km Baker Boulevard branch](BAKER.md#follow-the-boulevard) inside the existing detailed ground survey. The car stays on I-15 while the camera follows the surveyed ramps. Resolve the split and merge positions, lane choices and intersection controls before diverting traffic. Next, check the Foothill Freeway and I-605, the National Trails Highway through Helendale, and I-215 through San Bernardino. Confirm ramp direction and turns before moving a simulated car onto any of them.
 
 Use one clock and geographic reference across the region. Load detail
 near the camera, keep the existing offline view working and preserve
@@ -117,10 +117,14 @@ No local files, screenshots, survey grids or wallpaper bytes are in Git.
 The first fixed frames exercise the globe, poles, date line and regional
 view. At this milestone the global chart has one sample per eight arc minutes,
 about 15 km at the equator. Zooming into the chart alone cannot reveal streets.
-The [offline Los Angeles viewer](../la/README.md) adds two close districts.
-The globe, regional map, LA and Las Vegas currently have separate cameras.
-Next, hold the selected geographic point across all four and check
-pan, transitions, time, restart and web parity.
+The [Los Angeles viewer](../la/README.md) adds three detailed districts
+and regional coverage. The [road and lighting survey](../../tools/terrain/LA_ROADS.md)
+and [Angels Flight](../la/ANGELSFLIGHT.md) register against City Hall.
+
+The public viewers have separate cameras. The [Linux wallpaper](DESKTOP.md)
+holds one geographic focus across the globe, the Mojave and both cities.
+Check pan, transitions, time, restart and web parity. At the southern
+Las Vegas boundary, repeat the [Jean road checks](JEAN.md#release-checks).
 
 Keep simulation, shading, geographic projection and the final glyph pass
 in shared Blood. Keep each viewer anchored until its user moves it. Share

@@ -1,0 +1,305 @@
+namespace projector
+
+// Additional reflected-light receivers on the registered illustration.
+// Classification is done once, on the immutable paint. Never classify
+// transient car lights, passing clouds, the current shadow or a night sky.
+// Each pixel has a single owner, even where two decks project together.
+priv fn old_ground(c:u32)->bool {
+    let r=((c>>16)&255).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    g>=37 && g<=79 && r-g>= -3 && r-g<=11 && b-g>=13 && b-g<=26 && b-r>=7
+}
+
+priv fn old_cap(c:u32)->bool {
+    let r=((c>>16)&255).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    g>=74 && g<=142 && r-g>= -10 && r-g<=10 && b-g>=9 && b-g<=34
+}
+
+priv fn pale_cap(c:u32)->bool {
+    let r=((c>>16)&255).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    g>=149 && g<=228 && r-g>= -2 && r-g<=27 && b-g>= -25 && b-g<=4
+}
+
+priv fn balance_cell(raw:[u8],x:i32,y:i32)->u64 {
+    32u64+2*((y-NORTH_TOP)/2*SOLAR_W+(x-NORTH_LEFT)/2).to_u64()
+}
+
+priv fn balance_plane(raw:[u8],x:i32,y:i32,z:i32)->bool {
+    let a=balance_cell(raw,x,y+(z+1)/2)
+    if z==0 {return raw[a]==0 && raw[a+1]==15}
+    raw[a].to_i32()==z
+}
+
+// Require a planar patch at the back-projected height. Reject the
+// front wall and any ambiguous overlapping caps. High-rise glazing is
+// separately registered and can never supply a flat roof reference.
+priv fn cap_grade(raw:[u8],x:i32,y:i32)->i32 {
+    let i=balance_cell(raw,x,y)
+    let bit=((x-NORTH_LEFT)%2+2*(y%2)).to_u8()
+    if (raw[i+1]&(1u8<<bit))!=0 {return 0}
+    let z=0i32
+    for s in 1i32..=11 {
+        let h=raw[balance_cell(raw,x,y+s)].to_i32()
+        if h==0 || (h+1)/2!=s {continue}
+        if z!=0 {return 0}
+        z=h
+    }
+    z
+}
+
+// Two search directions fit the old exposure. They establish evidence
+// for a missing patch of the same material only. Runtime visibility is
+// always computed independently from the current Las Vegas sun.
+priv fn old_obstruction(raw:[u8],x:i32,y:i32,z:i32)->bool {
+    let base=y+(z+1)/2
+    for d in 2i32..=127 {
+        let a=raw[balance_cell(raw,x+d,base-(d+1)/3)].to_i32()
+        let b=raw[balance_cell(raw,x+d,base-(d+5)/10)].to_i32()
+        if std.num.max(a,b)>=2*d+z {return true}
+    }
+    false
+}
+
+// Do not bleed a neighbor through a tree, facade, retaining wall, lane
+// marking, another level or a second shadow. Use the nearest clean
+// pavement or cap in each of eight directions on the same plane.
+priv fn cast_reference(day:[u32],raw:[u8],x:i32,y:i32,z:i32)->u32 {
+    let n=0i32
+    let red=0i32
+    let green=0i32
+    let blue=0i32
+    for pass in [(-1i32,0i32),(1,0),(0,1),(0,-1),(1,1),(-1,1),(1,-1),(-1,-1)] {
+        let previous=0i32
+        for d in 1i32..=16 {
+            let u=x+d*pass.0
+            let v=y+d*pass.1
+            if u<0 || u>=1280 || v<0 || v>=832 || !balance_plane(raw,u,v,z) {break}
+            let c=day[(1280*v+u).to_u64()]
+            let r=((c>>16)&255).to_i32()
+            let g=((c>>8)&255).to_i32()
+            let b=(c&255).to_i32()
+            if g+23<previous || r-g< -11 || r-g>27 || b-g>34 || b-g< -25 {break}
+            previous=std.num.max(g,previous)
+            if z==0 {
+                if g<34 || g>150 || b-g>28 {break}
+                if g<98 || r-g<9 || b-g>0 || b-g< -17 {continue}
+            } else {
+                if g<70 || g>228 {break}
+                if !pale_cap(c) {continue}
+            }
+            red+=r
+            green+=g
+            blue+=b
+            n+=1
+            break
+        }
+    }
+    if n==0 {return 0}
+    rgb_lamp(red/n,green/n,blue/n)
+}
+
+// Remove most of the local colour loss while retaining the texture,
+// including joints, roof detail and residual contact at the building.
+priv fn material_gap(c:u32,lit:u32,dark:u32,weight:i32)->u32 {
+    let delta=0u32
+    for bit in [0u32,8,16] {
+        let src=((c>>bit)&255).to_i32()
+        let base=((dark>>bit)&255).to_i32()
+        let ref=((lit>>bit)&255).to_i32()
+        let lift=std.num.clamp(ref+(src-base)/3-src,0,255-src)
+        delta|=((lift*weight+128)/256).to_u32()<<bit
+    }
+    delta
+}
+
+priv fn preserve_plate(x:i32,y:i32)->bool {
+    (x>=475 && x<535 && y>=42 && y<71) ||
+    (x>=1063 && x<1118 && y>=594 && y<626) ||
+    (x>=637 && x<676 && y>=490 && y<529) ||
+    (x>=681 && x<711 && y>=532 && y<563) ||
+    (x>=724 && x<754 && y>=500 && y<537) ||
+    (x>=1228 && x<1244 && y>=410 && y<460)
+}
+
+// Three roof planes and the road west of the tower fit the local step
+// exactly. Include mixed penumbra along that road, where the common
+// pavement test cannot distinguish the remaining shade from asphalt.
+priv fn gold_balance(raw:[u8],x:i32,y:i32,c:u32)->StripLift {
+    let no=StripLift{x:x,y:y,rise: -1,delta:0}
+    let r=((c>>16)&255).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    if x>=316 && x<=339 && y>=174 && y<=190 && balance_plane(raw,x,y,0) {
+        let half=g>=51 && g<=103 && r-g>=0 && r-g<=17 && b-g>=4 && b-g<=23
+        if (half || old_ground(c)) && (y>=181 || x<=330) {
+            let strength=if x>=333 || x<318 {186i32} else {240}
+            let gap=material_gap(c,0x81726d,0x484051,strength)
+            return StripLift{x:x,y:y,rise:0,delta:gap}
+        }
+    }
+    let level=0i32
+    let lit=0u32
+    let dark=0u32
+    if x>=337 && x<=368 && y>=181 && y<=202 && raw[balance_cell(raw,x,y+5)]==7 {
+        level=9
+        lit=0xcac1bb
+        dark=0x545976
+    } else if x>=302 && x<=315 && y>=171 && y<=190 && balance_plane(raw,x,y,5) {
+        level=5
+        lit=0xc8b6aa
+        dark=0x5e596d
+    } else if x>=328 && x<=350 && y>=157 && y<=176 && balance_plane(raw,x,y,4) {
+        level=4
+        lit=0xcdbfb6
+        dark=0x6b657a
+    }
+    if level==0 {return no}
+    if pale_cap(c) {return StripLift{x:x,y:y,rise:level,delta:0}}
+    if !old_cap(c) {return no}
+    StripLift{x:x,y:y,rise:level,delta:material_gap(c,lit,dark,235)}
+}
+
+// On this plate the code-3 roof is entirely cool on its south side.
+// Its exposed reference is the other code-3 cap on the same footprint
+// (325..329,158..161). Use the measured means with the existing weaker
+// lift for separated references. Keep the code-4 balance at the step.
+priv fn gold_roof_gap(c:u32,z:i32)->u32 {
+    if z==4 || (z==5 && !old_cap(c)) {
+        let r=((c>>16)&255).to_i32()
+        let g=((c>>8)&255).to_i32()
+        let b=(c&255).to_i32()
+        // Four mixed-light samples at y=191 lead into the exposed
+        // cap at y=192. Keep the weaker edge correction so none of
+        // the restored channels overshoots its paired reference.
+        if z==5 {
+            if g<113 || g>151 || r-g<12 || r-g>15 || b-g<10 || b-g>17 {return 0}
+            return material_gap(c,0xc8b8af,0x645c70,152)
+        }
+        if g<100 || g>198 || r-g<9 || r-g>16 || b-g<6 || b-g>26 {return 0}
+        return material_gap(c,0xcdbfb6,0x6b657a,235)
+    }
+    if !old_cap(c) {return 0}
+    if z==3 {return material_gap(c,0xfaeee1,0x807a8f,199)}
+    // Three paired samples of the small cap at y=190 and y=192.
+    if z==5 {return material_gap(c,0xc8b8af,0x645c70,199)}
+    0
+}
+
+// Seeded only at a matching receiver, then evaluated on the immutable
+// center. Candidate work runs at plate registration, never per frame.
+fn extend_receivers(mut lifts:Vec<StripLift>,day:[u32],mask:[u8],raw:[u8]) {
+    let free=Vec.filled(1479*832,1u8)
+    protect_windows(mut free)
+    for k in 0u64..lifts.len() {
+        let p=lifts[k]
+        free[(1479*p.y+p.x-MAP_LEFT).to_u64()]=0
+    }
+    let gold=lot_stamp(day,MapBox{left:298,top:148,right:378,bottom:215})==0x3c2bd8306f8d2ebau64
+    let roofs=gold && gold_roof_survey(raw)
+    for y in 1i32..831 {for x in 1i32..1279 {
+        let m=(1479*y+x-MAP_LEFT).to_u64()
+        if mask[m]!=0 || free[m]==0 || preserve_plate(x,y) {continue}
+        let i=(1280*y+x).to_u64()
+        let c=day[i]
+        if !strip_unclaimed(x,y,c) {continue}
+        if gold && x>=302 && x<=368 && y>=157 && y<=202 {
+            if roofs {
+                let z=gold_roof_step(x,y)
+                if z>0 && cap_grade(raw,x,y)==z {
+                    let gap=gold_roof_gap(c,z)
+                    if gap!=0 {lifts.push(StripLift{x:x,y:y,rise:z,delta:gap});continue}
+                }
+            }
+            let lift=gold_balance(raw,x,y,c)
+            if lift.rise>=0 {lifts.push(lift);continue}
+        }
+        let asphalt=old_ground(c) && balance_plane(raw,x,y,0)
+        let clear=pale_cap(c)
+        if !asphalt && !old_cap(c) && !clear {continue}
+        let z=if asphalt {0i32} else {cap_grade(raw,x,y)}
+        if !asphalt && z==0 {continue}
+        let near=0i32
+        let same=0i32
+        for row in y-1..=y+1 {for col in x-1..=x+1 {
+            if !balance_plane(raw,col,row,z) {continue}
+            same+=1
+            let pixel=day[(1280*row+col).to_u64()]
+            if (asphalt && old_ground(pixel)) ||
+               (clear && pale_cap(pixel)) ||
+               (!asphalt && !clear && old_cap(pixel)) {near+=1}
+        }}
+        if same<6 || near<4 {continue}
+        if clear {
+            if near>=7 && same==9 {lifts.push(StripLift{x:x,y:y,rise:z,delta:0})}
+            continue
+        }
+        if !old_obstruction(raw,x,y,z) {continue}
+        let reference=cast_reference(day,raw,x,y,z)
+        if reference==0 || luma(reference)-luma(c)<24 {continue}
+        let dark=if asphalt {0x39354au32} else {0x625e76}
+        let weight=if same<=6 || near<=4 {152i32} else if near<6 {199} else {232}
+        let gap=material_gap(c,reference,dark,weight)
+        if gap>0 {lifts.push(StripLift{x:x,y:y,rise:z,delta:gap})}
+    }}
+}
+
+test "Repeated ground and roof in the Strip need their own grade and uninterrupted material references" {
+    let data=Vec.filled(SOLAR_BASE,0u8)
+    let day=Vec.filled(1280*832,0u32)
+    for x in 326i32..=336 {
+        data[balance_cell(data,x,185)+1]=15
+        day[(185*1280+x).to_u64()]=0x363149
+    }
+    let a=185u64*1280+333
+    day[a]=0x81726d
+    assert old_ground(day[a-6]) && !old_ground(day[a])
+    assert cast_reference(day,data,327,185,0)==0x81726d
+    assert !old_obstruction(data,327,185,0)
+    data[balance_cell(data,366,181)]=104
+    assert old_obstruction(data,327,185,0)
+    day[a-2]=0x3b582a
+    assert cast_reference(day,data,327,185,0)==0
+    day[a-2]=0x484051
+    data[balance_cell(data,331,185)]=5
+    assert cast_reference(day,data,327,185,0)==0
+    assert cap_grade(data,346,185)==0
+    data[balance_cell(data,346,189)]=7
+    assert cap_grade(data,346,185)==7
+    data[balance_cell(data,346,190)]=7
+    assert gold_balance(data,346,185,0x545976).rise==9
+    assert gold_balance(data,346,185,0xcac1bb).delta==0
+    assert gold_balance(data,346,185,0x127384).rise== -1
+    data[balance_cell(data,346,185)+1]=15
+    assert cap_grade(data,346,185)==0
+}
+
+test "Gold roof keeps the local texture and excludes glass, foliage and unregistered heights" {
+    assert gold_roof_gap(0x857c93,3)==0x5c593d
+    assert gold_roof_gap(0x9f95a4,4)==0x3a351d
+    assert gold_roof_gap(0x696176,5)==0x4b442e
+    for z in [3i32,4,5] {
+        assert gold_roof_gap(0x3f4432,z)==0 && gold_roof_gap(0xd49955,z)==0
+        assert gold_roof_gap(0xfdefe5,z)==0
+    }
+    assert gold_roof_gap(0x857c93,0)==0 && gold_roof_gap(0x857c93,9)==0
+}
+
+test "Gold roof keeps the west transition between the shaded core and exposed cap" {
+    let edge=[0x807182u32,0x7f7384,0x948694,0xa597a1]
+    let ref=[0xc4b0a9u32,0xc3b1a9,0xc9b8b1,0xcdc0b4]
+    let core=[0u32,0x5d556a,0x696176,0x665d71]
+    for i in 0u64..4 {
+        let c=edge[i]+gold_roof_gap(edge[i],5)
+        assert luma(c)>=luma(core[i]+gold_roof_gap(core[i],5))
+        for k in [0u32,8,16] {
+            let v=(c>>k)&255
+            assert v>((edge[i]>>k)&255) && v<((ref[i]>>k)&255)
+        }
+        assert gold_roof_gap(ref[i],5)==0
+    }
+}

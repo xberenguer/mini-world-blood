@@ -1,0 +1,76 @@
+namespace projector
+
+// CLP1 is a private, optional bake input. Coordinates are Q64 from the
+// north-west corner of the old survey. No database is loaded in playback.
+const CITY_POLES:u64=16839
+const CITY_POLE_FILE:u64=16+CITY_POLES*8
+fn city_poles_valid(raw:[u8])->bool {
+    if raw.len()!=CITY_POLE_FILE || std.bytes.load_u32_le(raw,0)!=0x31504c43 ||
+            std.bytes.load_u32_le(raw,4)!=1798320081 || std.bytes.load_u32_le(raw,8)!=20261228 ||
+            std.bytes.load_u32_le(raw,12).to_u64()!=CITY_POLES || std.hash.crc32c(raw)!=0x3008752a {return false}
+    let last=0u64
+    for i in 0u64..CITY_POLES {
+        let k=16+8*i
+        let x=std.bytes.load_u32_le(raw,k)
+        let y=std.bytes.load_u32_le(raw,k+4)
+        let point=std.bytes.load_u64_le(raw,k)
+        if x<384 || x>=((VALLEY_RIGHT-SUMMERLIN_LEFT-6)*64).to_u32() ||
+                y<384 || y>=((VALLEY_BASE-NORTH_TOP-6)*64).to_u32() || point<=last {return false}
+        last=point
+    }
+    true
+}
+
+// A conservative ground-only approximation, not measured photometry.
+// Use the inverse survey metric for a 13 m pool. Keep the reported centre,
+// even at a sheet boundary. Never snap a fixture onto the road or a roof.
+fn city_pool(mut f:MapField,u:i32,v:i32,airport:[u64])->bool {
+    let cols=f.cols/2
+    let rows=f.rows/2
+    if u< -352 || v< -288 || u>=cols*64+288 || v>=rows*64+224 {return false}
+    // Translate first so negative coordinates at the guard use floor.
+    let cx=(u+416)/64-6
+    let cy=(v+416)/64-6
+    if cx>=0 && cy>=0 && cx<cols && cy<rows {
+        let center=(cy*cols+cx).to_u64()
+        if f.city[center]==CITY_COVER || taxi_marked(f.vgt_quiet,center) || taxi_marked(airport,center) {return false}
+    }
+    let hit=false
+    for y in std.num.max(0,cy-4)..std.num.min(rows,cy+5) {
+        let dy=(y*64-v).to_f64()/64.0
+        for x in std.num.max(0,cx-5)..std.num.min(cols,cx+6) {
+            let k=(y*cols+x).to_u64()
+            if f.city[k]==CITY_COVER || taxi_marked(f.vgt_quiet,k) || taxi_marked(airport,k) {continue}
+            let dx=(x*64-u).to_f64()/64.0
+            let q=6.735696431*dx*dx+13.72010950*dy*dy-0.12199648*dx*dy
+            if q>=169.0 {continue}
+            let wash=1.0-q/169.0
+            let core=std.f64.max(0.0,1.0-q/18.0)
+            let energy=(0.5+24.0*wash*wash+100.0*core*core).to_i32()
+            if energy>0 {
+                f.glow[k]=plus_light(f.glow[k],0xfff3dd,energy)
+                hit=true
+            }
+        }
+    }
+    hit
+}
+
+fn city_road_mask(mut f:MapField,poles:[u8],left:i32,top:i32,airport:[u64])->Vec<u64> {
+    if f.city.len()==0 {
+        if f.vgt_quiet.len()>0 {return f.vgt_quiet.clone()}
+        let mask=Vec.filled(airport.len(),0u64)
+        for k in 0u64..airport.len() {mask[k]=airport[k]}
+        return mask
+    }
+    city_visible(mut f)
+    if poles.len()==CITY_POLE_FILE {
+        for i in 0u64..CITY_POLES {
+            let k=16+8*i
+            let u=std.bytes.load_u32_le(poles,k).to_i32()-(left-SUMMERLIN_LEFT)*64
+            let v=std.bytes.load_u32_le(poles,k+4).to_i32()-(top-NORTH_TOP)*64
+            city_pool(mut f,u,v,airport)
+        }
+    }
+    city_quiet(f,airport)
+}

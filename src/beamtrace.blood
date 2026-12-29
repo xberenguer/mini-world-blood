@@ -1,0 +1,136 @@
+namespace projector
+
+// The origin of a cell is its top-left edge. Each column is solid from
+// grade to its measured roof. Heights, distances and ray steps are metres.
+// The observer may be outside the light field, so distinguish a miss past
+// the boundary from a clear line to a source inside it.
+@derive(Copy)
+struct BeamGrid {
+    x:f64=0.0,y:f64=0.0,pitch:f64=1.0,step:f64=1.0,registered:bool=false
+    width:i32,height:i32,base:u64=0,bytes:u64=1
+}
+@derive(Copy)
+struct BeamHit {
+    x:f64=0.0,y:f64=0.0,z:f64=0.0
+    t:f64=0.0,normal:Beam=Beam{}
+    kind:i32=0 // 0 clear to limit, 1 street, 2 roof, 3 facade, 4 outside survey
+}
+fn beam_grid()->BeamGrid {
+    BeamGrid{x:NORTH_LEFT.to_f64()-0.5,y:NORTH_TOP.to_f64()-0.5,pitch:2.0,
+        step:1.0/0.55,registered:true,width:SOLAR_W,height:SOLAR_H,base:32,bytes:2}
+}
+
+@inline
+fn beam_inside(g:BeamGrid,x:i32,y:i32)->bool {x>=0 && y>=0 && x<g.width && y<g.height}
+
+@inline
+fn beam_ceiling(raw:[u8],g:BeamGrid,x:i32,y:i32)->f64 {
+    let k=g.base+g.bytes*(y*g.width+x).to_u64()
+    if k>=raw.len() {return 0.0}
+    raw[k].to_f64()*g.step
+}
+
+// Intersect the next cell boundary exactly. A fixed step march would
+// tunnel through narrow walls and miss a roof near the end of a segment.
+fn beam_trace(raw:[u8],g:BeamGrid,ox:f64,oy:f64,oz:f64,dir:Beam,limit:f64,skin:f64)->BeamHit {
+    if limit<=0.0 || beam_dot(dir,dir)<0.0000001 {return BeamHit{}}
+    let d=beam_ground(dir)
+    let u=std.f64.floor((ox-g.x)/g.pitch).to_i32()
+    let v=std.f64.floor((oy-g.y)/g.pitch).to_i32()
+    let sx=if d.x>0.0 {1i32} else { -1}
+    let sy=if d.y>0.0 {1i32} else { -1}
+    let dx=if std.f64.abs(d.x)<0.0000000001 {1.0e12} else {g.pitch/std.f64.abs(d.x)}
+    let dy=if std.f64.abs(d.y)<0.0000000001 {1.0e12} else {g.pitch/std.f64.abs(d.y)}
+    let bx=u+if sx>0 {1} else {0}
+    let by=v+if sy>0 {1} else {0}
+    let tx=if dx>=1.0e12 {1.0e12} else {std.f64.max(0.0,(g.x+g.pitch*bx.to_f64()-ox)/d.x)}
+    let ty=if dy>=1.0e12 {1.0e12} else {std.f64.max(0.0,(g.y+g.pitch*by.to_f64()-oy)/d.y)}
+    let t=0.0f64
+    let wall=0i32
+    let origin=skin>0.0
+    let start_cap=0.0f64
+    while t<limit {
+        if !beam_inside(g,u,v) {
+            return BeamHit{x:ox+d.x*t,y:oy+d.y*t,z:oz+dir.z*t,t:t,kind:4}
+        }
+        let cap=beam_ceiling(raw,g,u,v)
+        let last=std.f64.min(tx,std.f64.min(ty,limit))
+        if t==0.0 {start_cap=cap}
+        let first=t
+        let stop=last
+        let normal=Beam{}
+        let measured=false
+        // Resolve the actual facade within this column. The DDA still
+        // owns the back, the roof, the adjacent podium and open ground.
+        if g.registered && cap>=187.0 && cap<=206.0 && last>t {
+            let x=ox+d.x*t
+            let y=oy+d.y*t
+            let plane=beam_front(std.f64.round(cap/g.step).to_i32(),x,y)
+            if plane.valid {
+                let gap=beam_dot(beam_inverse(0.0,y-plane.grade),plane.normal)
+                let speed=beam_dot(dir,plane.normal)
+                if gap>= -0.0001 && speed>=0.0 {
+                    cap=0.0
+                } else if speed< -0.000001 && gap>=0.0 {
+                    first=t-gap/speed
+                    if first>=last {cap=0.0;first=t}
+                    else {normal=plane.normal;measured=true}
+                } else if gap>0.0 {cap=0.0}
+                else if speed>0.000001 {stop=std.f64.min(last,t-gap/speed)}
+            }
+        }
+        let z=oz+dir.z*first
+        // A launch bias ends at a gap or a change of height, even if
+        // the next obstruction touches the same footprint.
+        if cap<z-0.00001 || cap==0.0 || cap!=start_cap || first>=skin {origin=false}
+        if !origin && cap>0.0 && z<cap-0.00001 && stop>first+0.00000001 {
+            let n=if measured {normal} else if wall==1 {Beam{e:0.277079,n: -0.267761}}
+                else {Beam{e: -0.186376,n: -0.195327}}
+            if beam_dot(n,dir)>0.0 {n=beam_reverse(n)}
+            return BeamHit{x:ox+d.x*first,y:oy+d.y*first,z:z,t:first,normal:beam_unit(n),kind:3}
+        }
+        if dir.z< -0.00000001 && !origin {
+            let hit=(cap-oz)/dir.z
+            if hit>0.00001 && hit>=first-0.000000001 && hit<=stop && hit<limit {
+                return BeamHit{x:ox+d.x*hit,y:oy+d.y*hit,z:cap,t:hit,normal:Beam{z:1.0},
+                    kind:if cap==0.0 {1} else {2}}
+            }
+        }
+        if last>=limit {break}
+        t=last
+        if tx<=last {u+=sx;tx+=dx;wall=1}
+        if ty<=last {v+=sy;ty+=dy;wall=2}
+    }
+    BeamHit{t:limit,x:ox+d.x*limit,y:oy+d.y*limit,z:oz+dir.z*limit}
+}
+
+test "Optical first hit resolves roof, nearest occluder, finite light and open grade" {
+    let grid=BeamGrid{width:8,height:6}
+    let plan=[0u8;48]
+    plan[19]=7;plan[21]=24
+    let across=beam_unit(beam_inverse(1.0,0.0))
+    let x=beam_ground(across).x
+    let side=beam_trace(plan,grid,0.2,2.5,3.2,across,99.0,0.0)
+    assert side.kind==3 && std.f64.abs(side.x-3.0)<0.000001 && beam_dot(side.normal,across)< -0.99
+    assert std.f64.abs(side.t-2.8/x)<0.00001
+    assert beam_trace(plan,grid,0.2,2.5,3.2,across,2.79/x,0.0).kind==0
+    let far=beam_trace(plan,grid,0.2,2.5,8.0,across,99.0,0.0)
+    assert far.kind==3 && std.f64.abs(far.x-5.0)<0.000001
+    let above=beam_trace(plan,grid,3.7,2.2,14.0,Beam{z: -1.0},50.0,0.0)
+    assert above.kind==2 && above.z==7.0 && above.t==7.0
+    let street=beam_trace(plan,grid,0.5,2.2,8.5,Beam{z: -1.0},12.0,0.0)
+    assert street.kind==1 && street.z==0.0 && street.t==8.5
+    assert beam_trace(plan,grid,0.5,2.2,0.0,Beam{z:1.0},12.0,0.0).kind==0
+    assert beam_trace(plan,grid,0.5,2.2,9.0,beam_reverse(across),12.0,0.0).kind==4
+}
+
+test "Optical near bias stops at a gap and exact corners do not occlude" {
+    let grid=BeamGrid{width:4,height:4}
+    let plan=[0u8;16]
+    plan[0]=5;plan[1]=5;plan[4]=5;plan[10]=9
+    let dir=beam_unit(beam_inverse(1.0,1.0))
+    let r=beam_trace(plan,grid,0.25,0.25,2.5,dir,44.0,20.0)
+    assert r.kind==3 && std.f64.abs(r.x-2.0)<0.00001
+    plan[0]=0;plan[10]=0
+    assert beam_trace(plan,grid,0.25,0.25,2.5,dir,44.0,0.0).kind==4
+}

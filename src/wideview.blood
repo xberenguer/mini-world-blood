@@ -1,0 +1,68 @@
+namespace projector
+
+// Rebuild the horizon off the visible surface. Publish only a complete
+// solution. Seeks have no meaningful previous sky. The current direction
+// and the exact exposure always precede the first frame of a new clock.
+fn wide_terrain(mut old:RegionView,r:RidgeAtlas,now:i64,level:i32,reset:bool)->bool {
+    let target=now/30000*30000
+    let fresh=reset || old.sky_at<0 || target<old.sky_at || target-old.sky_at>30000 ||
+        ((level==0)!=(old.sky_light==0))
+    if fresh {
+        wide_sky(mut old.relief,r,target,vegas_date(target),level)
+        old.sky_at=target
+        old.sky_light=level
+        old.sky_goal= -1
+        return true
+    }
+    if old.sky_goal<0 {
+        if target==old.sky_at && std.i32.abs(old.sky_light-level)<4 {return false}
+        old.sky_goal=target
+        old.sky_level=level
+    }
+    let ms=old.sky_goal
+    if !wide_refresh(mut old.relief,r,ms,vegas_date(ms),old.sky_level,24) {return false}
+    old.sky_at=ms
+    old.sky_light=old.sky_level
+    old.sky_goal= -1
+    true
+}
+
+// The central hotels and the north tower screens remain on their own
+// motion clocks. Always resample the current camera even on a held frame.
+fn wide_centre(mut city:WindowCity,mut old:RegionView,col:TravelCut,south:TravelCut,north:TravelCut,
+        day:[u32],night:[u32],md:[u32],mn:[u32],rtc:Timetable,t:VegasTime,sky:Conditions,
+        reports:Observations,reset:bool)->bool {
+    if col.a>=col.b {return false}
+    let main=south.a<south.b
+    let high=north.a<north.b
+    // Render the actual phase, including on a stationary camera. The
+    // host already controls idle cadence. Do not quantize advancing cars.
+    let due=city.phase-old.strip_at
+    // Repaint on the film clock boundary, including time reversals.
+    // Waiting for 40 ms of elapsed time loses frames at 60 Hz.
+    let next=city.phase/40!=old.north_at/40
+    let centre=old.atlas.pages[TRAVEL_CORE.to_u64()]
+    let need=main && (reset || due<0 || centre.scale==0 || std.i32.abs(centre.light-old.level)>2 ||
+        centre.scale!=travel_step(old.n) || due>0)
+    if need && travel_capture(mut city,mut old.atlas,TRAVEL_CORE,col,south,day,night,md,mn,rtc,t,sky,reports,old.level) {
+        old.strip_at=city.phase
+    }
+    let page=old.atlas.pages[TRAVEL_CORE.to_u64()]
+    if main && page.scale!=0 {
+        travel_blit(mut city.lens.field,page.cells,page.scale,col,south,old.n,256)
+    }
+    if !high {return need}
+    let box=MapBox{left:343,top: -103,right:431,bottom: -30}
+    if !wide_event_visible(box,old.x,old.y,old.n) {return need}
+    if old.wall.len()==0 {old.wall=Vec.filled(88*73,0u32)}
+    if reset || next || old.north_at<0 {
+        if !wide_wall(mut old.wall,city.cache.south,city.phase,t,conditions_light(t,sky),
+                mut city.cache.optics,old.sun) {
+            old.north_at= -1
+            return need
+        }
+        old.north_at=city.phase
+    }
+    wide_event_composite(mut city.lens.field,old.wall,88,box,old.x,old.y,old.n,true)
+    need
+}

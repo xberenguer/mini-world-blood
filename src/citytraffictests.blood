@@ -1,0 +1,71 @@
+namespace projector
+
+test "VUC1 holds bad registrations and deck edges on signed half pans" {
+    assert !city_traffic_valid([])
+    let buf=Vec.filled(CITY_TRAFFIC_SIZE,0u8)
+    assert !city_traffic_valid(buf)
+    let deck=[RimDeck{x: -3.0,y: -3.0,dx:1.0,dy:0.0,inv:0.1,half:0.5}]
+    assert city_deck_light(deck, -5, -5)==0
+    assert city_deck_light(deck, -7, -7)==0
+    assert city_deck_light(deck, -7, -10)==256
+}
+
+test "VUC1 all four ground openings must clear a half pan" {
+    let bits=Vec.filled(WEST_SUN_BYTES-1,0u8)
+    let x=2*SUMMERLIN_LEFT
+    let y=2*NORTH_TOP
+    bits[0]=15
+    assert road_ground_open(bits,x+1,y+1)
+    assert !road_ground_open(bits,x-1,y)
+    assert !road_ground_open(bits,x+3,y)
+    for i in 0u8..4 {
+        bits[0]=15-(1u8<<i)
+        assert !road_ground_open(bits,x+1,y+1)
+        assert road_ground_open(bits,x,y)==(i!=0)
+    }
+}
+
+test "VUC1 uses one physical vertex and a finite pitch across it" {
+    let data=[0u8;48]
+    std.bytes.store_u32_le_slice(mut data,16,128)
+    std.bytes.store_u32_le_slice(mut data,24,1000)
+    std.bytes.store_u32_le_slice(mut data,32,256)
+    std.bytes.store_u32_le_slice(mut data,36,64)
+    std.bytes.store_u32_le_slice(mut data,40,2000)
+    let r=RimRoute{length:2000,points:3}
+    let p=city_traffic_point(data,rim_seek(data,r,999),999)
+    let q=city_traffic_point(data,rim_seek(data,r,1000),1000)
+    let z=city_traffic_point(data,rim_seek(data,r,1001),1001)
+    assert p.x<q.x && q.x<z.x && q.x==2.0 && q.y==0.0
+    assert z.y>0.0 && z.y<0.002
+    assert city_bracket(data,r,16,999)==0
+    assert city_bracket(data,r,16,1001)==16
+    let tail=rim_tail(data,r,1400)
+    assert tail>0 && tail<1000
+}
+
+test "VUC1 cached movements retain the solver clock and brakes across a seek" {
+    let data=[0u8;348]
+    std.bytes.store_u32_le_slice(mut data,0,30000)
+    std.bytes.store_u32_le_slice(mut data,4,71)
+    data[8]=150
+    data[10]=1
+    for j in 0u64..168 {data[12+j*2]=180}
+    let r=RimRoute{stops:1,key:7,week:12,count:1,rank:5,anchor:40000,length:120000}
+    let line=CityAgenda{}
+    for now in [1798527826000i64,1798506000000,1798527826000] {
+        city_tickets(mut line,data,r,now)
+        assert line.rides.len()>0 && line.start<=now && line.start+CITY_TICKET_SPAN>now
+        let last=0i64
+        for ride in line.rides {
+            assert ride.trip.stamp-last>=1829
+            last=ride.trip.stamp
+            for dt in [0i64,1,32,1234,2097,3999] {
+                let ms=line.start+dt
+                let a=city_traffic_move(data,r,ride,ms,line.gates)
+                let b=rim_travel(data,r,ride.trip,ride.n,ms,line.gates)
+                assert a.clock==b.clock && a.brake==b.brake
+            }
+        }
+    }
+}

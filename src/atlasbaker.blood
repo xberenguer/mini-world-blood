@@ -1,0 +1,251 @@
+namespace projector
+
+// Desktop companion to tripbaker.blood, e691eaf. Same OSM triangle
+// (way 1374836733), measured 134 ft height, palette and camera. See
+// docs/world/BAKER.md. © OpenStreetMap contributors, ODbL 1.0.
+// No temperature source here. Leave the channel recessed, with no
+// level, ticks, digits or tip. Do not call the seasonal fallback.
+
+@inline
+priv fn atlas_baker_swap(p:MapPin,flip:bool)->MapPin {
+    if flip {MapPin{x:p.y,y:p.x}} else {p}
+}
+
+// The shadow is the swept triangle. Intersect its six end edges and
+// three generators with four slices of each major-axis sample. Integrate
+// the transverse coverage before tinting once. A binary mask would lose
+// much of a subpixel-width cast while panning.
+priv fn atlas_baker_cast(mut g:[u32],v:LaView,mask:[u16],d:MapPin,power:i32) {
+    if power<=0 || !std.f64.is_finite(d.x) || !std.f64.is_finite(d.y) {return}
+    let flip=std.f64.abs(d.y)>std.f64.abs(d.x)
+    let step=atlas_baker_swap(d,flip)
+    if std.f64.abs(step.x)<0.0001 {return}
+    let a=atlas_baker_swap(baker_face(v,0.0,0.0),flip)
+    let b=atlas_baker_swap(baker_face(v,1.0,0.0),flip)
+    let c=atlas_baker_swap(baker_vertex(v,0.68,1.52,0.0),flip)
+    let u=MapPin{x:a.x+step.x,y:a.y+step.y}
+    let w=MapPin{x:b.x+step.x,y:b.y+step.y}
+    let t=MapPin{x:c.x+step.x,y:c.y+step.y}
+    let from=[a,b,c,u,w,t,a,b,c]
+    let to=[b,c,a,w,t,u,u,w,t]
+    let major=if flip {832.0f64} else {1280.0}
+    let minor=if flip {1280i32} else {832}
+    let lo=std.f64.clamp(std.f64.min(a.x,u.x)-2.0,0.0,major).to_i32()
+    let hi=std.f64.clamp(std.f64.max(a.x,u.x)+3.0,0.0,major).to_i32()
+    let slope=step.y/step.x
+    for i in lo..hi {
+        let centre=a.y+(i.to_f64()-a.x)*slope
+        if centre< -4.0 || centre>minor.to_f64()+4.0 {continue}
+        let base=std.f64.floor(centre).to_i32()-4
+        let coverage=[0.0f64;9]
+        for h in [ -0.375f64, -0.125,0.125,0.375] {
+            let x=i.to_f64()+h
+            let low=centre+8.0
+            let high=centre-8.0
+            for j in 0u64..9 {
+                let p=from[j]
+                let q=to[j]
+                if (p.x<=x)==(q.x<=x) {continue}
+                let y=p.y+(x-p.x)*(q.y-p.y)/(q.x-p.x)
+                low=std.f64.min(low,y)
+                high=std.f64.max(high,y)
+            }
+            if high<=low {continue}
+            for k in 0u64..9 {
+                let y=base.to_f64()+k.to_f64()
+                coverage[k]+=std.f64.max(0.0,std.f64.min(y+0.5,high)-std.f64.max(y-0.5,low))
+            }
+        }
+        for j in 0i32..9 {
+            let z=base+j
+            if z<0 || z>=minor || coverage[j.to_u64()]<=0.0 {continue}
+            let k=(if flip {1280*i+z} else {1280*z+i}).to_u64()
+            if mask.len()==g.len() && mask[k]!=0 {continue}
+            let alpha=std.f64.round(0.25*coverage[j.to_u64()]*power.to_f64()).to_u32()
+            g[k]=twilight(0x252841,g[k],alpha)
+        }
+    }
+}
+
+@derive(Copy)
+struct AtlasBakerInk {
+    enamel:u32,trim:u32,dark:u32,cap:u32,edge:u32,red:u32,bright:u32
+}
+
+// Coordinates in the projected 1x basis, relative to the first corner
+// of the southwest face. In this orthographic view the rear vertex
+// lies horizontally between the two front corners.
+priv fn atlas_baker_sample(x:f64,y:f64,b:MapPin,c:MapPin,ink:AtlasBakerInk,bg:u32)->u32 {
+    let dx=x-b.x*0.5
+    let dy=y-b.y*0.5+0.2725*4.7
+    let xx=dx*dx
+    let yy=dy*dy
+    if xx/(1.02*1.02)+yy/(0.95*0.95)<=1.0 {
+        if xx/(0.31*0.31)+yy/(0.30*0.30)<=1.0 {return ink.bright}
+        if xx/(0.81*0.81)+yy/(0.76*0.76)<=1.0 {return ink.red}
+        if xx/(0.95*0.95)+yy/(0.87*0.87)<=1.0 {return ink.edge}
+        return ink.dark
+    }
+    if x<0.0 || x>b.x {return bg}
+    let f=x/b.x
+    let h=(b.y*f-y)/0.2725
+    if h<0.0 {return bg}
+    if h>BAKER_TOP {
+        let top=if x<=c.x {c.y*x/c.x} else {ridge_lerp(c.y,b.y,(x-c.x)/(b.x-c.x))}
+        if y<top-0.2725*BAKER_TOP {return bg}
+        return ink.cap
+    }
+    if std.f64.min(f,1.0-f)*b.x<0.04*b.x+0.065 {return ink.trim}
+    if h>=5.5 && h<=36.8 && std.f64.abs(dx)<0.28 {return ink.dark}
+    if h>=37.0 && h<=40.0 {
+        if std.f64.abs(h-38.5)*0.2725<=0.175 && f>=0.23 && f<=0.77 {return ink.bright}
+        return ink.dark
+    }
+    ink.enamel
+}
+
+// At 1x the face spans 0.976 working pixels. Resolve only the few
+// affected samples. No minimum billboard size and no full-frame buffer.
+priv fn atlas_baker_body(mut g:[u32],v:LaView,l:BasinLight,gain:u32) {
+    let z=v.zoom
+    let a=baker_face(v,0.0,0.0)
+    let r=baker_face(v,1.0,0.0)
+    let rear=baker_vertex(v,0.68,1.52,0.0)
+    let b=MapPin{x:(r.x-a.x)/z,y:(r.y-a.y)/z}
+    let c=MapPin{x:(rear.x-a.x)/z,y:(rear.y-a.y)/z}
+    let hub=baker_face(v,0.5,4.7)
+    let ink=AtlasBakerInk{enamel:sun_pixel(0xf4e7d0,0x6b4544,l.sky),
+        trim:sun_pixel(0xb85a47,0xff3d1f,l.sky),dark:sun_pixel(0x3f2f29,0x450f17,l.sky),
+        cap:sun_pixel(0xd3bdaa,0x7a3831,l.sky),edge:sun_pixel(0xfff0cd,0xffb585,l.sky),
+        red:sun_pixel(0xfe1711,0xff2a17,l.sky),bright:sun_pixel(0xff391a,0xff571a,l.sky)}
+    let night=grand_night(l)*gain.to_i32()/256
+    if night>0 {
+        la_brush(mut g,[],v,baker_face(v,0.5,5.5),baker_face(v,0.5,BAKER_TOP),
+            3.2*z,0xc72d19,night/8,false)
+        grand_halo(mut g,[],hub,2.62*z,0xff3b15,night)
+    }
+    let left=std.f64.clamp(std.f64.floor(hub.x-1.02*z-0.5),0.0,1280.0).to_i32()
+    let right=std.f64.clamp(std.f64.ceil(hub.x+1.02*z+0.5),0.0,1280.0).to_i32()
+    let top=std.f64.clamp(std.f64.floor(rear.y-0.2725*z*BAKER_TOP-0.5),0.0,832.0).to_i32()
+    let bottom=std.f64.clamp(std.f64.ceil(a.y+0.5),0.0,832.0).to_i32()
+    let inv=1.0/z
+    for y in top..bottom {
+        for x in left..right {
+            let at=(1280*y+x).to_u64()
+            let bg=g[at]
+            let red=0u32
+            let green=0u32
+            let blue=0u32
+            // One ray in each 8x8 stratum, staggered on both axes.
+            for j in 0i32..8 {
+                for i in 0i32..8 {
+                    let dx=((8*i+j).to_f64()+0.5)/64.0-0.5
+                    let dy=((8*j+(i*3)%8).to_f64()+0.5)/64.0-0.5
+                    let rgb=atlas_baker_sample((x.to_f64()+dx-a.x)*inv,(y.to_f64()+dy-a.y)*inv,b,c,ink,bg)
+                    red+=(rgb>>16)&255
+                    green+=(rgb>>8)&255
+                    blue+=rgb&255
+                }
+            }
+            let rgb=(((red+32)/64)<<16)|(((green+32)/64)<<8)|((blue+32)/64)
+            g[at]=if gain==256 {rgb} else {twilight(rgb,bg,gain)}
+        }
+    }
+}
+
+// Follow the tip ray down to the registered TRH1 ground. One 8 m
+// interval per native cell, with a linear root for the final interval.
+// Without a surveyed receiver, use the local horizontal plane.
+priv fn atlas_baker_ray(land:[u8],heights:[u8],s:MojaveSun)->f64 {
+    if !(s.up>0.01) {return 0.0}
+    let flat=BAKER_TOP/s.up
+    if land.len()!=TRIP_LAND_BYTES || heights.len()!=TRIP_HEIGHT_BYTES {return flat}
+    let p=baker_base()
+    let ground=trip_ground_height(land,heights,p.x,p.y)
+    if ground==0.0 {return flat}
+    let above=BAKER_TOP
+    let steps=std.f64.ceil(1.5*flat/8.0).to_i32()
+    for i in 1i32..=steps {
+        let length=std.f64.min(8.0*i.to_f64(),1.5*flat)
+        let h=trip_ground_height(land,heights,p.x-length*s.east,p.y-length*s.north)
+        if h==0.0 {return flat}
+        let gap=ground+BAKER_TOP-length*s.up-h
+        if gap<=0.0 {
+            return ridge_lerp(8.0*(i-1).to_f64(),length,above/(above-gap))
+        }
+        above=gap
+    }
+    flat
+}
+
+// Call AFTER atlas_drive_upper, BEFORE resolving TRB1 bodies. A zero
+// roof gain means the previous view's mask must not be consulted.
+// Time is UTC at the scene. Use the actual landmark for the ephemeris.
+fn atlas_baker(mut g:[u32],v:LaView,ms:i64,mask:[u16],roof_gain:u32,land:[u8],heights:[u8]) {
+    if g.len()!=1280*832 || !(v.zoom>0.24 && v.zoom<=1.0) {return}
+    let gain=atlas_drive_gain(v.zoom,0.24,0.54)
+    if gain==0 {return}
+    let p=baker_vertex(v,0.0,0.0,0.0)
+    // The shared direct strength rounds to zero below solar up 0.01.
+    // At larger elevations this bound covers even a cast entering alone.
+    if !grand_in(p,2400.0*v.zoom+4.0) {return}
+    let site=baker_base()
+    let (light,sun)=trip_light(ms,LaView{east:site.x,north:site.y,zoom:v.zoom})
+    if light.strength>0 && sun.up>0.01 {
+        let scale=atlas_baker_ray(land,heights,sun)*v.zoom
+        let d=MapPin{x:(0.267761*sun.north-0.277079*sun.east)*scale,
+            y:(0.186376*sun.east+0.195327*sun.north)*scale}
+        let end=MapPin{x:p.x+d.x,y:p.y+d.y}
+        let power=(std.num.clamp(light.strength,0,100)*6*gain.to_i32()+640)/1280
+        if !atlas_drive_clip(p,end,2.0) {
+            if roof_gain>0 {atlas_baker_cast(mut g,v,mask,d,power)}
+            else {atlas_baker_cast(mut g,v,[],d,power)}
+        }
+    }
+    if grand_in(p,13.0*v.zoom+3.0) {atlas_baker_body(mut g,v,light,gain)}
+}
+
+
+test "Atlas Baker stays 134 feet tall at 1x and the night indicator has no invented level" {
+    let v=LaView{east:584336.89,north:3902989.84,zoom:1.0}
+    let p=baker_face(v,0.0,0.0)
+    let b=baker_face(v,1.0,0.0)
+    let c=baker_vertex(v,0.68,1.52,0.0)
+    let tip=baker_face(v,0.0,BAKER_TOP)
+    assert std.f64.abs(b.x-p.x-0.97615144)<0.00001
+    assert std.f64.abs(p.y-tip.y-11.129772)<0.00001
+    let side=MapPin{x:b.x-p.x,y:b.y-p.y}
+    let rear=MapPin{x:c.x-p.x,y:c.y-p.y}
+    let ink=AtlasBakerInk{enamel:1,trim:2,dark:3,cap:4,edge:5,red:6,bright:7}
+    for h in [10.0f64,23.0,36.0] {
+        assert atlas_baker_sample(side.x*0.5,side.y*0.5-0.2725*h,side,rear,ink,0)==ink.dark
+    }
+    assert atlas_baker_ray([],[],MojaveSun{})==0.0
+}
+
+test "Atlas Baker casts once in December daylight, disappears at night and leaves the shop mask alone" {
+    let v=LaView{east:584336.89,north:3902989.84,zoom:1.0}
+    let g=Vec.filled(1280*832,0x998877u32)
+    let mask=Vec.filled(g.len(),65535u16)
+    let day=1798394227803i64
+    let night=1784179436907i64
+    atlas_baker(mut g,v,day,mask,256,[],[])
+    for y in 405i32..416 {
+        for x in 605i32..632 {assert g[(1280*y+x).to_u64()]==0x998877}
+    }
+    for k in mut g {k=0x998877}
+    atlas_baker(mut g,v,night,[],0,[],[])
+    assert g[410*1280+640]!=0x998877
+    for y in 405i32..416 {
+        for x in 605i32..632 {assert g[(1280*y+x).to_u64()]==0x998877}
+    }
+    for k in mut g {k=0x998877}
+    atlas_baker(mut g,v,day,mask,0,[],[])
+    let changed=0u64
+    for y in 405i32..416 {
+        for x in 605i32..632 {
+            if g[(1280*y+x).to_u64()]!=0x998877 {changed+=1}
+        }
+    }
+    assert changed>10
+}

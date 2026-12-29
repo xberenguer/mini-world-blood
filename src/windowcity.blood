@@ -9,6 +9,7 @@ struct WindowCity {
     cache:ProjectionCache,edge:WingCache=WingCache{},level:i32= -1
     memory:Ledger,alternate:Ledger,rooms:RoomClock=RoomClock{},visits:RoomClock=RoomClock{}
     ridges:RidgeAtlas=ridge_empty()
+    zoom_keys:ZoomKeys=ZoomKeys{},lens:CityLens=CityLens{}
     pan:Pan=Pan{},dial:CityDial=CityDial{},bus:CoachView=CoachView{}
     now:i64=0,phase:i64=0,reported:i32=0
 }
@@ -26,16 +27,20 @@ fn window_city()->WindowCity {
 // Call once per refresh, even on frames with no input. Deliver local key
 // codes in arrival order, including short presses released between frames.
 fn window_controls(mut city:WindowCity,real:i64,ms:i64,keys:[u64],pointer:[u64]) {
-    for event in pointer {gesture_event(mut city.pan,event,ms)}
-    tick_pan(mut city.pan,ms)
+    for event in pointer {
+        if city.lens.width<REGION_FIT || city.pan.held {hand_contact(mut city.pan,event,ms,city.lens.width)}
+    }
+    tick_view(mut city.pan,mut city.lens,ms)
+    dial_wall(mut city.dial,real)
+    let calendar=city.dial.calendar
     let previous=city.dial.replay+city.dial.value
     let held=city.dial.running
     city.dial.notify=false
     for k in keys {dial_key(mut city.dial,k,ms)}
-    let _=home_camera(mut city.pan,mut city.dial,ms)
+    let _=home_view(mut city,ms)
     if city.dial.direction!=0 && !city.dial.running && ms-city.dial.pulse>=500 {finish_dial(mut city.dial)}
     dial_tick(mut city.dial,ms)
-    if city.dial.running || (city.dial.notify && (held || previous!=city.dial.replay+city.dial.value)) {city.bus.last=0}
+    if city.dial.running || (city.dial.notify && (held || previous!=city.dial.replay+city.dial.value || calendar!=city.dial.calendar)) {city.bus.last=0}
     release_motion(mut city.cache.join,city.dial,real,ms)
     city.now=selected_time(real,city.dial)
     city.phase=motion_time(real,city.dial,ms)
@@ -94,7 +99,7 @@ fn window_start(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],real
     true
 }
 
-fn current_clock(dial:CityDial)->bool {dial.replay==0 && dial.value==0 && !dial.running}
+fn current_clock(dial:CityDial)->bool {dial_live(dial)}
 
 // The host supplies observations on the wall clock. One gate protects
 // all consumers, including the first frame of a hold and the return to live.
@@ -102,26 +107,41 @@ fn window_observations(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u3
     window_selected(mut city,day,night,md,mn,rtc,real,VegasSky{sky:sky},reports)
 }
 
-// Only verified historical weather can cross the preview boundary.
-// Neither current aircraft and buses nor the weather source is saved.
+// During the transition to Earth the compositor needs the lit road
+// surface. Only the final composite needs to be converted to glyphs.
+fn window_layers(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],rtc:Timetable,
+        real:i64,sky:Conditions,reports:Observations,present:bool,first:i32) {
+    window_selected_layers(mut city,day,night,md,mn,rtc,real,VegasSky{sky:sky},reports,present,first)
+}
+
 fn window_selected(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
         rtc:Timetable,real:i64,selected:VegasSky,reports:Observations) {
+    window_selected_layers(mut city,day,night,md,mn,rtc,real,selected,reports,true,0)
+}
+
+// Preview uses only verified historical sky data and no live bus or plane observations.
+fn window_selected_layers(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
+        rtc:Timetable,real:i64,selected:VegasSky,reports:Observations,present:bool,first:i32) {
+    zoom_consume(mut city)
+    zoom_tick(mut city.lens,real)
     if selected.dust.flow.amount>0.0 || city.cache.south.dust.amount>0.0 {
         vegas_dust_select(mut city.cache,selected,city.pan,real,city.now,city.dial)
     }
     advance_rooms(mut city.rooms,mut city.memory,real)
     let t=vegas_date(city.now)
     if current_clock(city.dial) {
-        window_scene(mut city,day,night,md,mn,rtc,t,selected.sky,reports)
+        window_scene(mut city,day,night,md,mn,rtc,t,selected.sky,reports,present,first)
     } else {
         preview_rooms(mut city.visits,mut city.alternate,city.now,t)
         let replay= !city.dial.running && city.now==selected_time(real,city.dial) &&
             selected.source.at==selected.sky.at && vegas_fresh(selected.source.at,city.now)
-        window_scene(mut city,day,night,md,mn,rtc,t,if replay {selected.sky} else {Conditions{}},Observations{})
+        window_scene(mut city,day,night,md,mn,rtc,t,if replay {selected.sky} else {Conditions{}},Observations{},present,first)
     }
 }
 
-priv fn window_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],rtc:Timetable,t:VegasTime,sky:Conditions,reports:Observations) {
+priv fn window_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],rtc:Timetable,t:VegasTime,sky:Conditions,reports:Observations,present:bool,first:i32) {
+    if city.lens.width!=128 && zoom_scene(mut city,day,night,md,mn,rtc,t,sky,reports,present,first) {return}
+    if city.cache.capturing {lens_end(mut city)}
     city.ridges.flamingo_drawn=false
     infill_crop(mut city.cache.south,city.ridges,city.pan,city.now,sky)
     if city.pan.mountains {

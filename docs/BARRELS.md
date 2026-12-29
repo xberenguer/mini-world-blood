@@ -90,3 +90,29 @@ measured 86 to 129 microseconds per active arena draw, excluding
 the rest of the district and glyph fit. The public ride produced
 103 distinct crops across 104 frames. The wider illustrated crop
 also passed the gallery capture check.
+
+## Checks for this integration
+
+Set pan `6680 -3328` with the Valley map and matching sunlight data.
+The east gate is at the upper right of the outdoor main arena.
+
+For one evening ride use public whole-cell crop `238 35 36 21`,
+104 frames at 300 ms from `1778295000000`. The wider `232 35 48 21`
+has room for both illustrated credits. For the slower practice
+ride use 128 frames from `1778284800000` with the same step.
+
+The permanent dirt replaces ground that already received sunlight. It
+takes one exposure from the same solar field, averaging up to four
+source samples at half steps. A mixed roof and ground tile keeps its
+original horizon. Compare the empty arena on Dec 27, 2026 at 15:30 PST
+(`1798414200000`) with midday and night. Look near display pixel
+`1272 334` at the stated pan. Check the dirt and the adjacent lip before
+glyph fitting, then inspect the whole cell. Check pan `6680 -3329` on
+the regional map as well as the ordinary northern limit.
+
+Use `tools/gallery.sh survey MAPS` with a prepared public survey directory
+and `./projector --ascii-check` with the matching illustrated city.
+The camera list includes practice, the break, racing and the next day.
+Compare fresh and held views and check motion and frame cost on desktop
+and web before marking [desktop replay D181](EVENTS.md#two-park-dates-and-three-regional-details)
+as reviewed.

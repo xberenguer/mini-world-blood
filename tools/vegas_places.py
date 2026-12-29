@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Jump to a named camera on a running Live Vegas Linux desktop."""
+"""Visit a place or zoom the camera on a running Live Vegas Linux desktop."""
 import argparse
 import json
 import os
 from pathlib import Path
+import runpy
 import stat
 import tempfile
 import time
@@ -12,6 +13,41 @@ import time
 # IDs are shared with the desktop menu. Positions live in Blood.
 STOPS = (
     (10, "Central Strip", "Las Vegas"),
+    (101, "Earth", "World"),
+    (102, "Downtown Los Angeles", "Los Angeles"),
+    (103, "Echo Park", "Los Angeles"),
+    (104, "Angels Flight", "Los Angeles"),
+    (106, "Grand Park", "Los Angeles"),
+    (107, "Union Station", "Los Angeles"),
+    (108, "Broadway", "Los Angeles"),
+    (109, "Financial District", "Los Angeles"),
+    (110, "South Park", "Los Angeles"),
+    (111, "USC", "Los Angeles"),
+    (112, "Exposition Park", "Los Angeles"),
+    (113, "LA Basin", "Los Angeles"),
+    (114, "Greater Los Angeles", "Los Angeles"),
+    (115, "LAX", "Los Angeles"),
+    (116, "Santa Monica", "Los Angeles"),
+    (117, "Port of Los Angeles", "Los Angeles"),
+    (118, "Long Beach", "Los Angeles"),
+    (119, "Hollywood Hills", "Los Angeles"),
+    (120, "Pasadena", "Los Angeles"),
+    (121, "San Fernando Valley", "Los Angeles"),
+    (122, "Mount Wilson", "Los Angeles"),
+    (123, "Anaheim", "Los Angeles"),
+    (124, "West of Downtown", "Los Angeles"),
+    (125, "West LA interchange", "Los Angeles"),
+    (126, "LA Live", "Los Angeles"),
+    (127, "Los Angeles Memorial Coliseum", "Los Angeles"),
+    (128, "SR 60 at Wilcox Avenue", "Los Angeles"),
+    (129, "I-15 south of Jean", "I-15"),
+    (130, "Primm Boulevard", "I-15"),
+    (131, "Mountain Pass inspection station", "I-15"),
+    (132, "Baker", "I-15"),
+    (133, "Barstow", "I-15"),
+    (134, "Victorville", "I-15"),
+    (135, "Cajon Pass", "I-15"),
+    (105, "Last Vegas view", "Las Vegas"),
     (50, "Hemenway Harbor", "Lake Mead"),
     (48, "Callville Bay", "Lake Mead"),
     (49, "Boulder Beach", "Lake Mead"),
@@ -45,6 +81,7 @@ STOPS = (
     (17, "Sunset Park", "South valley"),
     (18, "Silverton", "South valley"),
     (19, "South Point", "South valley"),
+    (33, "Silverado Ranch Park", "South valley"),
     (23, "Ethel M Cactus Garden", "Henderson"),
     (31, "St John the Baptist", "El Camino"),
     (26, "North Las Vegas Airport", "West valley"),
@@ -81,14 +118,17 @@ REPLAYS = (
 )
 
 ROAD_ALIASES = {63: "i15 interstate 15", 64: "i15 interstate 15 las vegas blvd",
-                65: "i15 interstate 15 us93 us-93 apex garnet"}
+                65: "i15 interstate 15 us93 us-93 apex garnet",
+                **{k: "i15 interstate 15" for k, _, region in STOPS if region == "I-15"}}
 
 
 def matches(text):
     words = text.casefold().split()
-    return [row for row in STOPS + REPLAYS
+    results = [row for row in STOPS + REPLAYS
             if all(w in (" ".join(row[1:]).casefold() + " " + ROAD_ALIASES.get(row[0], ""))
                    for w in words)]
+    # Keep the original town shortcut first when a highway stop also matches.
+    return sorted(results, key=lambda row: row[1].casefold() != text.strip().casefold())
 
 
 def publish(code):
@@ -136,6 +176,64 @@ def accepted(request):
     raise OSError("Open the updated wallpaper with the required map files.")
 
 
+def zoom_controls(Gtk, Gdk, window, keys, bar, box, report):
+    # Load the adjacent helper once, including under python3 -I. Each
+    # click then appends directly, without a child process or a new window.
+    helper = Path(__file__).resolve().with_name("vegas_zoom.py")
+    try:
+        send = runpy.run_path(str(helper))["publish"]
+    except FileNotFoundError:
+        # A picker copied on its own can still handle named destinations.
+        bar.set_visible(False)
+        return
+    labels = {"-": "Zoom Out", "0": "Reset to 1×", "+": "Zoom In"}
+
+    def zoom(button, action):
+        if not bar.is_sensitive():
+            return
+        if button:
+            button.grab_focus()
+        try:
+            send(os.environ.get("XDG_RUNTIME_DIR", ""), action)
+        except (OSError, ValueError):
+            report("Could not queue zoom. Check the desktop session and try again.", True)
+            return
+        report(f"{labels[action]} requested  ·  − / 0 / + to zoom  ·  Esc to close")
+
+    for action, text in (("-", "−"), ("0", "1×"), ("+", "+")):
+        button = Gtk.Button(label=text)
+        button.add_css_class("zoom")
+        button.set_tooltip_text(f"{labels[action]} ({action})")
+        button.update_property([Gtk.AccessibleProperty.LABEL], [labels[action]])
+        button.connect("clicked", zoom, action)
+        bar.append(button)
+
+    pressed = set()
+    actions = {Gdk.KEY_minus: "-", Gdk.KEY_0: "0", Gdk.KEY_plus: "+"}
+
+    def press(_, value, code, modifiers):
+        # The search entry contains its own text widget. Accept key events
+        # only inside the controls or results, including their descendants.
+        focus = window.get_focus()
+        if not window.is_active() or not bar.is_sensitive() or not focus or not (
+                focus == box or focus.is_ancestor(box) or focus.is_ancestor(bar)):
+            return False
+        if code in pressed:
+            return True
+        action = actions.get(value)
+        mods = modifiers & Gtk.accelerator_get_default_mod_mask()
+        # On US keyboards Shift is needed to type the plus character.
+        if not action or (mods and not (action == "+" and mods == Gdk.ModifierType.SHIFT_MASK)):
+            return False
+        pressed.add(code)
+        zoom(None, action)
+        return True
+
+    keys.connect("key-pressed", press)
+    keys.connect("key-released", lambda _, value, code, mods: pressed.discard(code))
+    window.connect("notify::is-active", lambda *_: pressed.clear())
+
+
 def picker():
     import gi
     gi.require_version("Gdk", "4.0")
@@ -161,6 +259,10 @@ def picker():
         .vegas .query { background: #242b35; color: #fff; border: 1px solid #364556;
                         border-radius: 9px; min-height: 36px; padding: 0 8px; }
         .vegas .query:focus-within { outline: none; border-color: #74b9ec; }
+        .vegas .zoom { background: #242b35; color: #8acaff; border: none;
+                       border-radius: 8px; min-width: 32px; padding: 0 3px; font-size: 16px; }
+        .vegas .zoom:hover { background: #303e4f; }
+        .vegas .zoom:active { background: #264563; color: #fff; }
         .vegas list { background: transparent; }
         .vegas list row { min-height: 40px; padding: 1px 11px; border-radius: 8px;
                           background: transparent; color: #eef4fa; }
@@ -187,9 +289,14 @@ def picker():
         body.set_margin_end(15)
         body.set_margin_top(2)
         window.set_child(body)
-        search = Gtk.SearchEntry(placeholder_text="Search the Strip, Lake Mead, replays…")
+        toolbar = Gtk.Box(spacing=7)
+        body.append(toolbar)
+        search = Gtk.SearchEntry(placeholder_text="Search the Strip, Lake Mead, Red Rock, replays…",
+                                 hexpand=True)
         search.add_css_class("query")
-        body.append(search)
+        toolbar.append(search)
+        zoom_bar = Gtk.Box(spacing=4)
+        toolbar.append(zoom_bar)
         scroll = Gtk.ScrolledWindow(vexpand=True)
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
@@ -226,7 +333,8 @@ def picker():
                 box.select_row(box.get_row_at_index(0))
                 scroll.get_vadjustment().set_value(0)
                 count = "1 place" if len(rows) == 1 else f"{len(rows)} places"
-                report(f"{count}    ·    ↑ ↓ to choose    ·    Enter to visit    ·    Esc to close")
+                hint = "  ·  Tab to zoom" if zoom_bar.get_visible() else ""
+                report(f"{count}  ·  ↑ ↓ to choose  ·  Enter to visit{hint}  ·  Esc to close")
             else:
                 report("No matches. Try a place or an area like Lake Mead.")
 
@@ -276,6 +384,7 @@ def picker():
 
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        zoom_controls(Gtk, Gdk, window, keys, zoom_bar, box, report)
         keys.connect("key-pressed", key)
         window.add_controller(keys)
         box.connect("row-activated", visit)

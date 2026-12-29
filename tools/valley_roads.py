@@ -12,8 +12,6 @@ from pathlib import Path
 import re
 import struct
 
-import osmium
-
 
 SHA = "9c3bddcb5d2fcbc0c648e59301325a34def8986118c1943c26db9afa77ee3c25"
 OUTPUT_SHA = "3cdbf2b86f988a9e30b528a4347b888cd71f42b2cfd50ff228a46a1288ab0a13"
@@ -115,6 +113,7 @@ def append(bins, start, end, dm, kind, flags):
 
 
 def roads(pbf):
+    import osmium
     with pbf.open("rb") as source:
         if hashlib.file_digest(source, "sha256").hexdigest() != SHA:
             raise ValueError("Expected the pinned 2026-12-26 Nevada PBF")

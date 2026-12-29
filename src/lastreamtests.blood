@@ -1,0 +1,136 @@
+namespace projector
+
+test "LA pages keep a shared world origin and reproject roofs at the same scale as streets" {
+    for i in 0i32..3 {
+        let v=LaView{east:10750.973,north: -2052.009,zoom:if i==0 {1.0} else if i==1 {0.25} else {0.016}}
+        for j in 0i32..2 {
+            let page=la_order(v,2000,j==1)
+            let origin=la_xy(page.pose,0.0,0.0,0.0)
+            assert std.f64.abs(std.f64.round(origin.x)-origin.x)<0.00000001
+            assert std.f64.abs(std.f64.round(origin.y)-origin.y)<0.00000001
+            assert la_complete(la_rect(page,v))
+            assert la_current(page,v,9999,j==1) && !la_current(page,v,10000,j==1)
+            let shifted=la_move(v,644.0,417.0,32.0, -24.0,v.zoom)
+            let r=la_rect(page,shifted)
+            let a=la_xy(shifted,v.east+32.0,v.north-88.0,109.5)
+            let b=la_xy(page.pose,v.east+32.0,v.north-88.0,109.5)
+            assert std.f64.abs(r.x+r.scale*a.x-b.x)<0.00000001
+            assert std.f64.abs(r.y+r.scale*a.y-b.y)<0.00000001
+            if j==0 {
+                assert la_ready(page,v,2000,true)
+                assert la_ready(page,shifted,2000,false)
+                assert !la_ready(page,shifted,2000,true)
+            }
+        }
+    }
+    assert !la_complete(la_rect(LaOrder{},LaView{}))
+}
+
+test "LA page lookahead stops on a jump, a rest, a long gap or a sudden zoom" {
+    let v=LaView{east:10750.973,north: -2052.009}
+    assert la_ahead(v,v,16,false).east==v.east
+    assert la_ahead(v,LaView{},16,false).north==v.north
+    let prev=la_move(v,640.0,416.0, -12.0, -5.0,1.0)
+    let near=la_ahead(v,prev,17,false)
+    let far=la_ahead(v,prev,17,true)
+    let a=la_xy(near,v.east,v.north,0.0)
+    let b=la_xy(far,v.east,v.north,0.0)
+    assert std.f64.abs(a.x-688.0)<0.00001 && std.f64.abs(a.y-436.0)<0.00001
+    assert b.x>a.x && b.y>a.y
+    assert la_ahead(v,prev,131,true).east==v.east
+    assert la_ahead(v,prev,1,false).north==v.north
+    assert la_ahead(v,LaView{east:v.east,north:v.north,zoom:0.52},17,false).zoom==v.zoom
+}
+
+test "LA page fast pan agrees with the scalar sampler across both clamped edges and a diagonal seam" {
+    let p=LaSheet{rgb:Vec.filled(2560,0u32),z:Vec.filled(2560,0u16)}
+    for i in 0u64..2560 {
+        p.rgb[i]=((i*123571+i*i*191)&0xffffff).to_u32()
+        p.z[i]=(i+14).to_u16()
+    }
+    let f=LaScene{base:Vec.filled(1280,0u32),surface:Vec.filled(0,0u32),
+        depth:Vec.filled(1280,0u16),pixels:Vec.filled(0,0u32),keys:Vec.filled(0,0u64)}
+    for n in 0i32..6 {
+        let x=(n-2).to_f64()*0.1875
+        let y=n.to_f64()/8.0
+        let r=LaRect{x:x,y:y,right:1280,bottom:1}
+        la_transfer(mut f,p,r,LaRect{},LaView{},false)
+        let w=(y*256.0).to_u32()
+        for j in 0u64..1280 {
+            let s=std.f64.clamp(j.to_f64()+x,0.0,1279.0)
+            let a=std.num.min(1278u64,s.to_u64())
+            let k=((s-a.to_f64())*256.0).to_u32()
+            let lower=twilight(p.rgb[a+1281],p.rgb[a+1280],k)
+            let upper=twilight(p.rgb[a+1],p.rgb[a],k)
+            assert f.base[j]==twilight(lower,upper,w)
+            assert f.depth[j]==p.z[(s+0.5).to_u64()+(y+0.5).to_u64()*1280]
+        }
+    }
+    let r=LaRect{left:20,right:1270,top:12,bottom:800}
+    let m=la_interior(r)
+    assert m.left==52 && m.right==1250 && m.top==36 && m.bottom==768
+    assert la_edge(r.left,r.right,m.left,m.right,20)==0
+    assert la_edge(r.left,r.right,m.left,m.right,36)==128
+    assert la_edge(r.left,r.right,m.left,m.right,51)<256
+    assert la_edge(r.left,r.right,m.left,m.right,52)==256
+    assert la_edge(r.left,r.right,m.left,m.right,1269)==0
+}
+
+test "LA page overview culling leaves every visible ground sample and a resampling margin" {
+    let v=LaView{east:38012.73,north: -28451.19,zoom:0.018}
+    let covered=0i32
+    for row in 0i32..104 {
+        let y=row*8
+        let (a,b)=la_span(v,y)
+        for col in 0i32..160 {
+            let x=col*8
+            let p=la_ground(v,x.to_f64(),y.to_f64())
+            if p.x>=LA_WEST && p.x<=LA_EAST && p.y>=LA_SOUTH && p.y<=LA_NORTH {
+                assert a<=std.num.max(0,x-3) && b>=std.num.min(1280,x+4)
+                covered+=1
+            }
+        }
+    }
+    assert covered>100 && covered<160*104
+}
+
+test "LA cached pan rows retain fractional lighting and foreground depth across skips and soft edges" {
+    let samples=1280u64*99
+    let p=LaSheet{rgb:Vec.filled(samples,0u32),z:Vec.filled(samples,0u16)}
+    for i in 0u64..samples {
+        p.rgb[i]=((i*123571+i*i*191)&0xffffff).to_u32()
+        p.z[i]=((i*17+11)&65535).to_u16()
+    }
+    for soft in [false,true] {
+        let fast=LaScene{base:Vec.filled(samples,0x528761u32),surface:Vec.filled(0,0u32),
+            depth:Vec.filled(samples,7u16),pixels:Vec.filled(0,0u32),keys:Vec.filled(0,0u64)}
+        let reference=LaScene{base:Vec.filled(samples,0x528761u32),surface:Vec.filled(0,0u32),
+            depth:Vec.filled(samples,7u16),pixels:Vec.filled(0,0u32),keys:Vec.filled(0,0u64)}
+        for step in 0i32..4 {
+            let x=(step-2).to_f64()*0.1875
+            let y=step.to_f64()*0.125
+            let r=LaRect{x:x,y:y,left:if soft {20} else {0},right:if soft {1260} else {1280},bottom:96}
+            let skip=LaRect{left:69+step*32,right:900+step*113,top:15,bottom:59}
+            la_transfer(mut fast,p,r,skip,LaView{},soft)
+            // Force the scalar zoom loop. At these phases the perturbation
+            // stays below both the next 1/256 step and nearest depth tap.
+            r.scale=1.000000002
+            la_transfer(mut reference,p,r,skip,LaView{},soft)
+            for k in 0u64..samples {
+                assert fast.base[k]==reference.base[k] && fast.depth[k]==reference.depth[k]
+            }
+        }
+    }
+}
+
+test "LA street interval hints cannot change a boundary, reverse seek or separate arm" {
+    let times=Vec.filled(LA_TRIP_RUN+64,0u8)
+    for i in 0u64..16 {std.bytes.store_u32_le_slice(mut times,LA_TRIP_RUN+4*i,(i*i*1001).to_u32())}
+    for clock in [0i64,1001,49049,49048,120120,11999,1001,225225,243000,0] {
+        for hint in [0u64,4,5,6,7,8,14,15,4294967295] {
+            assert la_street_segment(times,0,15,clock,hint)==la_street_seek(times,0,15,clock)
+            assert la_street_segment(times,5,11,clock,hint)==la_street_seek(times,5,11,clock)
+        }
+    }
+    assert la_street_segment(times,0,15,49049,6)==7
+}

@@ -140,17 +140,17 @@ priv fn la_cover_bilinear(data:[u8],other:[u8],ink:[u32],u:f64,w:f64,south:bool)
 }
 
 fn la_cover(mut ground:[u32],data:[u8],v:LaView,light:BasinLight) {
-    la_cover_districts(mut ground,data,[],v,light)
+    la_cover_districts(mut ground,data,[],[],v,light)
 }
 
-fn la_cover_districts(mut ground:[u32],core:[u8],south:[u8],v:LaView,light:BasinLight) {
+fn la_cover_districts(mut ground:[u32],core:[u8],south:[u8],nearby:[u8],v:LaView,light:BasinLight) {
     if la_cover_header(core) {
-        if la_south_cover_header(south) {la_cover_draw(mut ground,core,south,v,light)}
-        else {la_cover_draw(mut ground,core,[],v,light)}
-    } else if la_south_cover_header(south) {la_cover_draw(mut ground,[],south,v,light)}
+        if la_south_cover_header(south) {la_cover_draw(mut ground,core,south,nearby,v,light)}
+        else {la_cover_draw(mut ground,core,[],nearby,v,light)}
+    } else if la_south_cover_header(south) {la_cover_draw(mut ground,[],south,nearby,v,light)}
 }
 
-priv fn la_cover_draw(mut ground:[u32],data:[u8],south:[u8],v:LaView,light:BasinLight) {
+priv fn la_cover_draw(mut ground:[u32],data:[u8],south:[u8],nearby:[u8],v:LaView,light:BasinLight) {
     if ground.len()!=1280*832 || !std.f64.is_finite(v.east) ||
             !std.f64.is_finite(v.north) || !std.f64.is_finite(v.zoom) ||
             v.zoom<=0.0 || v.zoom>10000.0 {return}
@@ -160,33 +160,43 @@ priv fn la_cover_draw(mut ground:[u32],data:[u8],south:[u8],v:LaView,light:Basin
     let dx=(nx.x-origin.x)*0.5
     let dy=(nx.y-origin.y)*0.5
     let extra=south.len()!=0
-    let west=if extra { -625.0f64} else {0.0}
-    let low=if extra { -1375.0f64} else {0.0}
+    let apron=nearby.len()==LA_NEAR_BYTES
+    let west=if apron { -1546.0f64} else if extra { -625.0f64} else {0.0}
+    let low=if apron { -2443.0f64} else if extra { -1375.0f64} else {0.0}
+    let east=if apron {3318.0f64} else {2750.0}
+    let high=if apron {3317.0f64} else {3125.0}
     for row in 0i32..832 {
         let p=la_ground(v,640.0,row.to_f64())
         let a=(p.x+3500.0)*0.5
         let b=(p.y+2000.0)*0.5
-        if a<west-640.0*std.f64.abs(dx) || a>2750.0+640.0*std.f64.abs(dx) ||
-                b<low-640.0*std.f64.abs(dy) || b>3125.0+640.0*std.f64.abs(dy) {continue}
+        if a<west-640.0*std.f64.abs(dx) || a>east+640.0*std.f64.abs(dx) ||
+                b<low-640.0*std.f64.abs(dy) || b>high+640.0*std.f64.abs(dy) {continue}
         for col in 0i32..1280 {
             let along=(col-640).to_f64()
             let u=a+along*dx
             let w=b+along*dy
-            if u<west || u>=2750.0 || w<low || w>=3125.0 {continue}
+            if u<west || u>=east || w<low || w>=high {continue}
             let c=0u32
-            if extra && u<1375.0 && w<625.0 && (u<750.0 || w<0.0) {
+            let weight=230u32
+            if extra && u>= -625.0 && w>= -1375.0 && u<1375.0 && w<625.0 && (u<750.0 || w<0.0) {
                 let su=u+625.0
                 let sw=w+1375.0
                 if v.zoom>=1.5 {c=la_cover_bilinear(south,data,ink,su,sw,true)}
                 else {c=ink[la_cover_code(south,la_south_cover_index(su.to_i32(),sw.to_i32()))]}
-            } else {
-                if data.len()==0 || u<0.0 || w<0.0 {continue}
+            } else if data.len()!=0 && u>=0.0 && w>=0.0 &&
+                    la_cover_index(u.to_i32(),w.to_i32())>=0 {
                 if v.zoom>=1.5 {c=la_cover_bilinear(data,south,ink,u,w,false)}
                 else {c=ink[la_cover_code(data,la_cover_index(u.to_i32(),w.to_i32()))]}
+            } else if apron {
+                c=ink[la_near_key(nearby,u,w)]
+                // Ease only the outside 256 m into the regional base.
+                // Existing district edges are internal and stay at full strength.
+                let gap=std.f64.min(std.f64.min(u-west,east-u),std.f64.min(w-low,high-w))
+                if gap<128.0 {weight=(230.0*roof_curve(gap/128.0)+0.5).to_u32()}
             }
             if c==0 {continue}
             let index=(row*1280+col).to_u64()
-            ground[index]=twilight(c,ground[index],230)
+            ground[index]=twilight(c,ground[index],weight)
         }
     }
 }

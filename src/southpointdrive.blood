@@ -3,11 +3,15 @@ namespace projector
 @derive(Copy)
 struct PointCar {u:f64=0.0,v:f64=0.0,x:f64=0.0,y:f64=0.0,amount:i32=0}
 
+// Spacing of the existing five car and seven shuttle samples in metres.
+const POINT_CAR_STEP:f64=0.93
+const POINT_SHUTTLE_STEP:f64=1.05
+
 // The private one-way lane passes below the east porte-cochère. OSM
 // 1030290736, 775419092, 1030290737, 775419093 and 775419094.
 fn point_valet(ms:i32)->PointCar {
     if ms<0 || ms>=76000 {return PointCar{}}
-    point_valet_lane(point_valet_run(ms))
+    point_valet_body(point_valet_run(ms),2.0*POINT_CAR_STEP)
 }
 
 priv fn point_valet_run(ms:i32)->f64 {
@@ -32,6 +36,27 @@ priv fn point_valet_lane(d:f64)->PointCar {
     let edge=std.f64.min(d,185.2-d)
     PointCar{u:lane[i+1]+x*(d-lane[i]),v:lane[i+2]+y*(d-lane[i]),
         x:x,y:y,amount:lamp_fade((edge*1000.0).to_i32(),5600)}
+}
+
+// As on Route 117, fit one rigid body between two points on the drive.
+// Model the wheelbase as two thirds of the painted length. Keep the
+// station clock and fades, including the two straight, clipped ends.
+priv fn point_valet_body(d:f64,half:f64)->PointCar {
+    let car=point_valet_lane(d)
+    if car.amount==0 {return car}
+    let reach=half*2.0/3.0
+    if d>=reach && d+reach<185.2 {
+        let a=point_valet_lane(d-reach)
+        let b=point_valet_lane(d+reach)
+        car.u=(a.u+b.u)*0.5
+        car.v=(a.v+b.v)*0.5
+        car.x=b.u-a.u
+        car.y=b.v-a.v
+    }
+    let size=std.f64.sqrt(car.x*car.x+car.y*car.y)
+    car.x=car.x/size
+    car.y=car.y/size
+    car
 }
 
 // https://southpointcasino.com/hotel/airport-shuttle, checked Dec 27.
@@ -64,6 +89,15 @@ fn point_shuttle_station(delta:i32)->f64 {
     if d>=177.0 { -1.0} else {d}
 }
 
+// Fade each rear sample from the survey edge instead of switching
+// the tail lamp on at centre strength. The exit fades as one body.
+priv fn point_shuttle_sample(car:PointCar,d:f64,k:i32)->PointCar {
+    let offset=k.to_f64()*POINT_SHUTTLE_STEP
+    let edge=std.f64.min(std.f64.min(d,177.0-d),d+offset)
+    PointCar{u:car.u+car.x*offset,v:car.v+car.y*offset,
+        amount:lamp_fade((edge*1000.0).to_i32(),5600)}
+}
+
 @derive(Copy,Eq)
 struct PointVisit {
     arrive:i32=0,leave:i32=0
@@ -89,8 +123,14 @@ fn point_visit(t:VegasTime,bay:i32)->PointVisit {
         let enter=if t.day==12 {24300i32} else if t.day==16 {25920} else {27420}
         return PointVisit{arrive:enter,leave:if t.day==12 {69600i32} else {62400}}
     }
-    let games=point_games(t)
     let s=t.hour*3600+t.minute*60+t.second
+    if bay==2 && point_eve(t) {
+        // Leave ten seconds either side of the estimated peaks to
+        // separate both walks from other groups using the crossing.
+        let visit=PointVisit{arrive:POINT_NOON_IN-10,leave:POINT_NOON_OUT+10}
+        if s>=visit.arrive && s<visit.leave+40 {return visit}
+    }
+    let games=point_games(t)
     for i in 0i32..games.1 {
         if i%2!=bay {continue}
         let tip=games.0*60+i*7200
@@ -101,7 +141,7 @@ fn point_visit(t:VegasTime,bay:i32)->PointVisit {
     // Use the existing peaks ten minutes before 20:00 doors and ten
     // after the 00:30 finish. Both ends are seconds from today's local
     // midnight, so the same car has a negative arrival on January 1.
-    if bay==1 && ((t.year==2026 && t.month==12 && t.day==31) ||
+    if bay==1 && (point_eve(t) ||
             (t.year==2027 && t.month==1 && t.day==1)) {
         let midnight=if t.year==2026 {86400i32} else {0}
         let enter=midnight-4*3600-600

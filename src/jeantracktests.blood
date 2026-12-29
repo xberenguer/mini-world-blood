@@ -1,0 +1,94 @@
+namespace projector
+
+test "Jean tracks meet at the OSM fork and the southern crossing" {
+    let fork=strip_xy(35.7726414, -115.3417300)
+    let cross=strip_xy(35.7698740, -115.3508288)
+    for p in [JEAN_TRACK_KINGSTON[9],JEAN_TRACK_BRANCH[0]] {
+        assert std.f64.abs(p.x-fork.x)+std.f64.abs(p.y-fork.y)<0.001
+    }
+    for p in [JEAN_TRACK_WEST[24],JEAN_TRACK_KINGSTON[15]] {
+        assert std.f64.abs(p.x-cross.x)+std.f64.abs(p.y-cross.y)<0.001
+    }
+    let a=JEAN_TRACK_WEST[10]
+    let b=JEAN_TRACK_WEST[11]
+    let c=JEAN_TRACK_KINGSTON[8]
+    let d=JEAN_TRACK_KINGSTON[9]
+    assert std.f64.abs(jean_x(10752.0,a.x,a.y,b.x,b.y)-6492.66)<0.01
+    assert std.f64.abs(jean_x(10752.0,c.x,c.y,d.x,d.y)-6769.50)<0.01
+}
+
+test "Jean tracks replace only the selected TRS1 chains" {
+    let count=0i32
+    for i in 189300u64..189800 {
+        if jean_track_replaces(i) {count+=1}
+    }
+    assert count==49
+    for i in [189398u64,189405,189421,189454,189455,189456,189503,189641,189724] {
+        assert jean_track_replaces(i)
+    }
+    for i in [189397u64,189404,189420,189426,189428,189429,189431,189502,189509,189642,189725] {
+        assert !jean_track_replaces(i)
+    }
+}
+
+// Isolate three actual little-endian TRS1 records in their original
+// tiles. Exercise the street pass directly, outside pack validation.
+priv fn jean_track_fixture(mut s:[u8],cell:u64,tile:u32,i:u32,a:u32,b:u32) {
+    std.bytes.store_u32_le_slice(mut s,cell,tile)
+    let slot=TRIP_BASE+4*(tile.to_u64()-1)
+    std.bytes.store_u32_le_slice(mut s,slot,i)
+    std.bytes.store_u32_le_slice(mut s,slot+4,i+1)
+    let at=581108+8*i.to_u64()
+    std.bytes.store_u32_le_slice(mut s,at,a)
+    std.bytes.store_u32_le_slice(mut s,at+4,b)
+}
+
+test "Jean daylight keeps each track once through the overlay and leaves the boulevard alone" {
+    let q=EarthView{lat:35.772907,lon: -115.332713,alt:4253.67,ms:1782241200000}
+    let .Some(l)=atlas_drive_lens(q) else {assert false;return}
+    let c=Corridor{}
+    corridor_mesh(mut c,q)
+    let s=Vec.filled(TRIP_STREET_BYTES,0u8)
+    jean_track_fixture(mut s,444632,6292,189503,9059,244516907)
+    jean_track_fixture(mut s,443482,6284,189456,103163333,269814659)
+    jean_track_fixture(mut s,442332,6276,189428,6500024,41029369)
+    let g=Vec.filled(1280*832,0u32)
+    atlas_drive_streets(mut g,s,[],[],l,c.mesh,256)
+    // The previous strokes occupied x=275 and 480 at sensor row 504.
+    assert g[504*1280+275]==0 && g[504*1280+480]==0
+    assert g[526*1280+755]!=0
+    assert g[527*1280+487]!=0 && g[677*1280+384]!=0
+    // Each exit must land at the first retained TRS1 endpoint through
+    // the actual corridor mesh, including the far end of Kingston.
+    for tie in [MapPin{x:648979.7,y:3959408.9},MapPin{x:648483.6,y:3959504.2},
+                MapPin{x:649806.8,y:3959512.9}] {
+        let tip=atlas_drive_pin(l,c.mesh,tie.x,tie.y)
+        let x=std.f64.round(tip.x).to_u64()
+        let y=std.f64.round(tip.y).to_u64()
+        assert x<1280 && y<832 && g[1280*y+x]!=0
+    }
+    let native=Vec.filled(1280*832,0u32)
+    jean_tracks_native(mut native,strip_xy(q.lat,q.lon),l.v.zoom,q.ms)
+    for k in [504u64*1280+280,504*1280+478,514*1280+284,514*1280+481,
+              526*1280+291,526*1280+486] {
+        assert native[k]!=0 && native[k]==g[k]
+    }
+    assert native[526*1280+755]==0
+}
+
+test "Jean tracks share the local street scale and carry no night paint or lamps" {
+    let p=JEAN_TRACK_KINGSTON[8]
+    assert !jean_track_visible(MapPin{},1.0)
+    assert !jean_track_visible(p,0.30) && jean_track_visible(p,0.31)
+    assert atlas_drive_gain(0.30,0.30,0.50)==0 && atlas_drive_gain(0.50,0.30,0.50)==256
+    let dark=jean_track_style(JeanLight{day:0,gain:125},true,0.0)
+    assert dark.body==valley_road_asphalt(0) && dark.curb==dark.body
+    assert dark.paint==0 && dark.median==0 && dark.lanes==1
+    let day=JeanLight{day:256,gain:256}
+    assert jean_track_style(day,false,0.0).body!=jean_track_style(day,true,0.0).body
+    let tie=jean_track_style(day,true,1.0)
+    let road=tie
+    road.kind=2
+    jean_paving(mut road,day,256)
+    assert tie.body==road.body && tie.curb==road.curb && tie.half==3.85
+}

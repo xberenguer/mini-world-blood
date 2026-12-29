@@ -124,7 +124,13 @@ const nextLots = {
   crc32c: 0x768290ac,      // LOT_NEXT_CRC, unsigned
   sha256: '77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef',     // lowercase raw SHA-256, also the directory suffix
 };
-let newerLots = false, offeredHomes;
+// Opt-in only. An unmarked site and a mismatched bridge retain the root file.
+const infillLots = {
+  bytes: 9204708,
+  crc32c: 0x80c6f2b5,
+  sha256: '18146620de1ed79a98517a1ef59f8cac4b8a6c050eb50679c157b61c2cf6a608',
+};
+let newerLots, offeredHomes;
 // Keep these three pins in sync with RIM_DETAILS, RIM_DETAIL_CRC and
 // the data-details suffix. Only this locally pinned digest forms the path.
 // The SHA-256 covers decoded bytes. Blood checks the same edition and layout.
@@ -224,12 +230,17 @@ function cityAdvertised() {
     Number.isInteger(crc32c) && crc32c > 0 && crc32c <= 0xffffffff &&
     /^[0-9a-f]{64}$/.test(sha256) && offeredCity === 'city-homes-' + sha256;
 }
+// The earlier 20261228f site shipped a single flat residential file.
+// Its name, size and native CRC differ from both public street options.
+const priorStreetFile = ['mountain-streets-416178196b9d13c6f96c47749f69b781bfb2a34e14803f3224b7338fb918d04e', 2534420, 67];
+let priorStreets = false;
 const regionFiles = [
   ['season', 4149144, 16], ['mountain-roads', 2149888, 17],
   ['mountain-streets', 1665044, 18], ['ridge', 352548900, 19], ['basin', 401313492, 20],
   lots
 ];
 const regionTotal = regionFiles.reduce((n, file) => n + file[1], 0);
+const priorRegionTotal = regionTotal + priorStreetFile[1] - regionFiles[2][1];
 const MiB = 1024 * 1024;
 let offerRegion = false, offeredLots = false, supportsRegion = false, wantRegion = false, regionJob, regionAck;
 
@@ -700,11 +711,11 @@ async function readRegionFile(job, [name, size, part], cache = 'default') {
     // A network failure before headers can still leave a verified original
     // in the HTTP cache. Do not issue another network request or retry a
     // canceled job. A damaged stream below still rejects the whole batch.
-    if (part !== 32 || stale() || error?.name !== 'TypeError') throw error;
+    if ((part !== 32 && part !== 66) || stale() || error?.name !== 'TypeError') throw error;
     job.total -= size - lots[1];
     return readRegionFile(job, lots, 'only-if-cached');
   }
-  if (!stale() && part === 32 && response.status === 404) {
+  if (!stale() && (part === 32 || part === 66) && response.status === 404) {
     response.body?.cancel().catch(() => {});
     job.total -= size - lots[1];
     return readRegionFile(job, lots);
@@ -822,10 +833,22 @@ async function readSupplement(job, file) {
   }
 }
 
+// Reserve only on demand. A successful grow may replace memory.buffer,
+// so never retain a typed view across this boundary.
+let lensBytes = 0;
+function reserveBytes(bytes) {
+  const memory = wasm.memory;
+  const pages = Math.ceil((bytes - memory.buffer.byteLength) / 65536);
+  try {
+    if (pages > 0) memory.grow(pages);
+    return memory.buffer.byteLength >= bytes;
+  } catch { return false; }
+}
+
 async function loadRegion() {
   const job = regionJob = { controller: new AbortController(), loaded: 0, reported: 0, reserved: false };
   rimEOF = 0;
-  job.total = regionTotal;
+  job.total = priorStreets ? priorRegionTotal : regionTotal;
   function expire() {
     if (job !== regionJob) return;
     const left = job.last + 90000 - performance.now();
@@ -838,64 +861,42 @@ async function loadRegion() {
   try {
     // Reserve before the first request. WebAssembly linear memory cannot
     // shrink, but a canceled allocation can be reused on a later attempt.
-    const memory = wasm.memory;
-    const pages = (1408 * MiB - memory.buffer.byteLength) / 65536;
-    if (pages > 0) memory.grow(pages);
-    if (memory.buffer.byteLength < 1408 * MiB) throw new Error('Insufficient memory');
+    if (!reserveBytes(1408 * MiB + lensBytes)) throw new Error('Insufficient memory');
     job.reserved = true;
-    let extras = false;
-    if (supportsRim) {
-      // The three bounded vectors, outgoing crop and lot bits fit 16 MiB.
-      // web/mountains.blood.in checks this budget independently.
-      try {
-        const extra = (1424 * MiB - memory.buffer.byteLength) / 65536;
-        if (extra > 0) memory.grow(extra);
-        extras = memory.buffer.byteLength >= 1424 * MiB;
-      } catch { /* Keep the six-file reservation. */ }
-      if (extras) job.total += rimFiles[0][1] + rimFiles[1][1];
-    }
+    // The three bounded vectors, outgoing crop and lot bits fit 16 MiB.
+    // Preserve the six-file fallback even after a previous zoom.
+    const extras = supportsRim && reserveBytes(1424 * MiB + lensBytes);
+    if (extras) job.total += rimFiles[0][1] + rimFiles[1][1];
     const details = extras && supportsDetails && detailAdvertised();
     if (details) job.total += detailFile.bytes;
     let roofs = lots;
     if (extras && newerLots) {
-      const delta = nextLots.bytes - lots[1];
-      const pages = Math.ceil((1424 * MiB + delta - memory.buffer.byteLength) / 65536);
-      try {
-        if (pages > 0) memory.grow(pages);
-        if (memory.buffer.byteLength >= 1424 * MiB + delta) {
-          roofs = ['lots-' + nextLots.sha256 + '/lots', nextLots.bytes, 32];
-          job.total += delta;
-        }
-      } catch { /* Keep the original lots reservation. */ }
+      const delta = newerLots.bytes - lots[1];
+      if (reserveBytes(1424 * MiB + lensBytes + delta)) {
+        roofs = ['lots-' + newerLots.sha256 + '/lots', newerLots.bytes, newerLots === infillLots ? 66 : 32];
+        job.total += delta;
+      }
     }
     let streets = false;
     if (extras && supportsStreets) {
       const delta = streetFile.bytes - regionFiles[2][1];
-      const budget = 1424 * MiB + roofs[1] - lots[1] + delta;
-      try {
-        const pages = Math.ceil((budget - memory.buffer.byteLength) / 65536);
-        if (pages > 0) memory.grow(pages);
-        streets = memory.buffer.byteLength >= budget;
-        if (streets) job.total += delta;
-      } catch { /* Keep the original street reservation. */ }
+      streets = reserveBytes(1424 * MiB + lensBytes + roofs[1] - lots[1] + delta);
+      if (streets) job.total += delta;
     }
     // Only a fully matched pair can earn the extra reservation. The
     // shared city cache is allocated lazily on the first occupied view.
     let infill = false;
-    if (streets && roofs !== lots && supportsInfill) {
-      const budget = (1424 + 9) * MiB + roofs[1] - lots[1] + streetFile.bytes - regionFiles[2][1];
-      try {
-        const pages = Math.ceil((budget - memory.buffer.byteLength) / 65536);
-        if (pages > 0) memory.grow(pages);
-        infill = memory.buffer.byteLength >= budget;
-        if (infill) job.total += infillFile.bytes + (supportsColors ? colorFile.bytes : 0);
-      } catch { /* Existing streets and lots still fit. */ }
+    if (streets && roofs[2] === 32 && supportsInfill) {
+      const budget = (1424 + 9) * MiB + lensBytes + roofs[1] - lots[1] + streetFile.bytes - regionFiles[2][1];
+      infill = reserveBytes(budget);
+      if (infill) job.total += infillFile.bytes + (supportsColors ? colorFile.bytes : 0);
     }
     job.last = job.yieldAfter = performance.now();
     expire();
     postMessage({ type: 'progress', layer: 6, loaded: 0, total: job.total });
     for (const file of regionFiles) {
       if (streets && file[2] === 18) await readStreets(job, file);
+      else if (priorStreets && file[2] === 18) await readRegionFile(job, priorStreetFile);
       else await readRegionFile(job, file === lots ? roofs : file);
       if (job !== regionJob) return;
     }
@@ -1011,6 +1012,19 @@ async function extend() {
 
 const env = {
   vegas_web_data(part, pointer, length) {
+    // A wider view also needs three temporary city surfaces. Reserve
+    // each tier once, even if the regional map was already requested.
+    if ((part === 64 || part === 65) && length === 0) {
+      const bytes = (37 + (part === 65 ? 29 : 0)) * MiB;
+      if (lensBytes >= bytes) return 1;
+      if (!reserveBytes(wasm.memory.buffer.byteLength + bytes - lensBytes)) {
+        postMessage({ type: 'zoom-unavailable' });
+        return 0;
+      }
+      lensBytes = bytes;
+      return 1;
+    }
+    if (part === 68 && length === 0) return priorStreets ? priorStreetFile[1] : 0;
     // Keep 13 separate from the North cast length probe on 12.
     // Modern Blood asks once at startup and acknowledges the final
     // step after decoding, validating and indexing an extension.
@@ -1045,14 +1059,15 @@ const env = {
     }
     // Probe only after the c bridge confirms both supplements. No I/O.
     if (length === 0 && part >= 33 && part <= 36) {
-      const bytes = nextLots.bytes, crc32c = nextLots.crc32c, sha256 = nextLots.sha256;
+      const pin = offeredHomes === 'lots-' + infillLots.sha256 ? infillLots : nextLots;
+      const { bytes, crc32c, sha256 } = pin;
       if (!supportsRim || offeredHomes !== 'lots-' + sha256 || !Number.isInteger(bytes) || bytes <= lots[1] || bytes > 0x7fffffff ||
           (bytes - lots[1]) % 8 || !Number.isInteger(crc32c) || crc32c <= 0 || crc32c > 0xffffffff ||
           !/^[0-9a-f]{64}$/.test(sha256)) return 0;
       if (part === 33) return bytes;
       if (part === 34) return crc32c & 65535;
       if (part === 35) return crc32c >>> 16;
-      newerLots = true;
+      newerLots = pin;
       return 1;
     }
     // Independently of the lots edition, require all four probes in order.
@@ -1075,7 +1090,7 @@ const env = {
       return 1;
     }
     if (length === 0 && part >= 48 && part <= 51) {
-      if (!supportsStreets || !newerLots || !infillAdvertised() || part !== infillProbe) return 0;
+      if (!supportsStreets || newerLots !== nextLots || !infillAdvertised() || part !== infillProbe) return 0;
       infillProbe++;
       if (part === 48) return infillFile.bytes;
       if (part === 49) return infillFile.crc32c & 65535;
@@ -1099,7 +1114,7 @@ const env = {
     }
     if (length === 0 && ((transferring >= 16 && transferring <= 20) ||
         transferring === 24 || transferring === 26 || transferring === 31 || transferring === 32 || transferring === 37 ||
-        transferring === 42 || transferring === 47 || transferring === 52)) {
+        transferring === 42 || transferring === 47 || transferring === 52 || transferring === 66 || transferring === 67)) {
       if (part === 23) return regionJob?.reserved ? 1 : 0;
       if (part === 21 || part === 22) {
         regionAck = part;
@@ -1175,7 +1190,7 @@ const env = {
     for (let i = 0; i < words[3]; i++) words.set(events.shift(), 8 + 4 * i);
     return 1;
   },
-  vegas_web_present(pointer, length, now, x, y, shift, place, layer, art, leds, trips, walls = 0, request, observed, viewState = 0, history = 0, site, lat, lon, grid) {
+  vegas_web_present(pointer, length, now, x, y, shift, place, layer, art, leds, trips, walls = 0, request, observed, viewState = 0, history = 0, site, lat, lon, grid, zoomPercent) {
     if (length !== 2560 * 1664) throw new Error('Unexpected frame size.');
     // A WebAssembly allocation can replace its memory buffer between frames.
     const view = new Uint8ClampedArray(wasm.memory.buffer, pointer, length * 4);
@@ -1183,6 +1198,10 @@ const env = {
     frame.maxLayer = supportsRegion ? 6 : layers.length - 1;
     if (viewState <= 1) replay = undefined;
     frame.view = viewState;
+    // A cached unversioned zoom-only renderer used slot 16 for percent.
+    // It has neither station data nor the current zoom reservation probes.
+    if (arguments.length === 16) history = 0;
+    if (zoomPercent !== undefined) frame.zoomPercent = zoomPercent;
     if (history > 0 || history === -2) historyInstalled = true;
     if (history === -1) { historyInstalled = false; maps.delete(60); maps.delete(61); }
     if (history) { frame.history = history; frame.station = site; }
@@ -1359,7 +1378,8 @@ async function loadCityLayer(name, pin, part, signal) {
 
 async function start(canvas, edition, illustrated) {
   screen = canvas?.getContext('2d', { alpha: false });
-  const code = groundAdvertised() || pavementAdvertised() ? './vegas.wasm?v=20261229v'
+  const code = priorStreets ? './vegas.wasm?v=20261228f&bridge=68'
+    : groundAdvertised() || pavementAdvertised() ? './vegas.wasm?v=20261229v'
     : cityAdvertised() || colorsAdvertised() ? './vegas.wasm?v=20261229i'
     : infillAdvertised() ? './vegas.wasm?v=20261229h'
     : streetAdvertised() ? './vegas.wasm?v=20261229a'
@@ -1413,6 +1433,8 @@ self.onmessage = ({ data }) => {
       offerRim = offerRegion && data.supplements === '20261228c';
       offeredHomes = data.lots;
       offeredDetails = data.details;
+      priorStreets = offerRegion && !data.streets && !data.build &&
+        (data.priorStreets === true || self.location?.search === '?v=20261228f');
       offeredStreets = data.streets;
       reliefPacked = offerRim && (data.relief === 'd2' || data.relief === 'd2b1' || data.relief === 'd3b1'
         ? data.relief : data.relief === 'd1');
@@ -1460,8 +1482,12 @@ self.onmessage = ({ data }) => {
       break;
     case 'input':
       if (data.event[0] === 4 || data.event[0] === 6) stageGrid(null);
-      cancelHistory();
-      replay = undefined;
+      // Zoom does not change the selected place or clock. Keep both the
+      // pending bookmark and its in-flight station/grid archive.
+      if (data.event[0] !== 7) {
+        cancelHistory();
+        replay = undefined;
+      }
       // A drag provides its full displacement, so only its latest sample is needed.
       if (data.event[0] === 2 && events.at(-1)?.[0] === 2) events.pop();
       events.push(data.event);

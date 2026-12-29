@@ -181,7 +181,7 @@ For example, `./projector --view-proof 1798467062000 4160 789` follows a simulat
 
 | Pacific time | Place and moment | What moves | Camera · focus | Play · frame arguments |
 |---|---|---|---|---|
-| 7:59:15 AM | **South Strip** · The cone line fades at shift end | The last planned southbound restriction ends at 8 AM. The model fades the cone lights over the final 90 seconds. *Work planned work · modeled clearing* | (1600, 1120) · (1093, 682) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1799423955000,1600,1120) · `1799423955000 1600 1120` |
+| 7:59:15 AM | **South Strip** · The cone line fades at shift end | The last planned southbound restriction ends at 8 AM. The model fades the cone lights over the final 90 seconds. *Planned work · modeled clearing* | (1600, 1120) · (1093, 682) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1799423955000,1600,1120) · `1799423955000 1600 1120` |
 | 7:34:03.375 PM | **Sphere** · Eagles · from parking to the plaza | The first modeled parking arrival is followed by a group of three starting the walk to the plaza. *Parking pass · modeled walk* | (0, 0) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1799465643375,0,0) · `1799465643375 0 0` |
 
 ## Sunday, January 10, 2027
@@ -194,7 +194,7 @@ For example, `./projector --view-proof 1798467062000 4160 789` follows a simulat
 
 | Pacific time | Place and moment | What moves | Camera · focus | Play · frame arguments |
 |---|---|---|---|---|
-| 6:55:36 AM | **South Point** · On foot across the service lane | The model sends a pair of walkers across the hotel service lane before the 7 AM opening. *Scheduled · modeled motion* | (6400, 4736) · (1279, 786) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1799765736000,6400,4736) · `1799765736000 6400 4736` |
+| 6:55:12 AM | **South Point** · On foot across the service lane | Watch two walkers cross toward the hotel before the Silver Dollar Circuit's 7 AM doors. *Scheduled · modeled motion* | (6400, 4736) · (1294, 773) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1799765712000,6400,4736) · `1799765712000 6400 4736` |
 
 ## Friday, January 15, 2027
 

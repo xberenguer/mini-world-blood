@@ -1,0 +1,81 @@
+namespace projector
+
+// Keep only extra light. Never paste a second roof, shadow, path or tree
+// over the map. Subtract channels separately to avoid borrowing across RGB.
+priv fn wide_event_emission(lit:u32,base:u32)->u32 {
+    rgb_lamp((lit>>16).to_i32()-(base>>16).to_i32(),
+        ((lit>>8)&255).to_i32()-((base>>8)&255).to_i32(),
+        (lit&255).to_i32()-(base&255).to_i32())
+}
+
+priv fn wide_event_stadium(mut dst:[u32],mut scratch:WideEvents,left:i32,top:i32,n:i32,
+        ms:i64,t:VegasTime,level:i32) {
+    let box=MapBox{left:1217,top:1141,right:1315,bottom:1240}
+    if !wide_event_visible(box,left,top,n) {return}
+    let state=stadium_flow(stadium_window(ms,t))
+    if state.gates==0 && state.field==0 {return}
+    // Traffic may be changing while both lighting cues hold steady.
+    state.entry=0
+    state.exit=0
+    let sun=stadium_sun(t)
+    let changed=scratch.light!=level || scratch.sun!=sun
+    if changed || scratch.state!=state {
+        let p=Pan{x:2400,y:2200,extended:true}
+        let bands=sky_bands(level*256)
+        if changed {
+            if scratch.base.len()==0 {scratch.base=Vec.filled(9702,0u32)}
+            stadium_shell(mut scratch.base,p,bands,StadiumState{},sun)
+            scratch.sun=sun
+            scratch.light=level
+        }
+        if scratch.bowl.len()==0 {scratch.bowl=Vec.filled(9702,0u32)}
+        stadium_shell(mut scratch.bowl,p,bands,state,sun)
+        for k in 0u64..9702 {
+            scratch.bowl[k]=wide_event_emission(scratch.bowl[k],scratch.base[k])
+        }
+        scratch.state=state
+    }
+    wide_event_patch(mut dst,scratch.bowl,98,box,left,top,n)
+}
+
+// Registered Ethel M garden only. The two palettes share footprints in
+// half-samples. Use their even alignment and the original lamp groups.
+// The seasonal gate, short evenings and exceptions live in garden_show.
+priv fn wide_event_garden(mut dst:[u32],mut scratch:WideEvents,map:South,left:i32,top:i32,n:i32,
+        phase:i64,t:VegasTime,sky:Conditions,level:i32) {
+    let box=MapBox{left:GARDEN_X/2,top:GARDEN_Y/2,right:(GARDEN_X+GARDEN_W)/2,
+        bottom:(GARDEN_Y+GARDEN_H)/2}
+    if !wide_event_visible(box,left,top,n) || !garden_show(t,sky).lights {return}
+    let .Some(v)=map.valley else {return}
+    let .Some(site)=v.garden else {return}
+    let end=site.regular.first[1]
+    if end==0 || end!=site.holiday.first[1] || end>site.cells.len() ||
+            end>site.regular.colors.len() || end>site.holiday.colors.len() {return}
+    let stride=GARDEN_W/2
+    if scratch.beds.len()==0 {scratch.beds=Vec.filled((GARDEN_W*GARDEN_H/4).to_u64(),0u32)}
+    else {for pixel in mut scratch.beds {pixel=0}}
+    let bands=sky_bands(level*256)
+    for k in 0u64..end {
+        if site.cells[k]==0 {continue}
+        let a=site.regular.colors[k]
+        let b=site.holiday.colors[k]
+        if a.night==b.night {continue}
+        let x=(a.x-GARDEN_X)/2
+        let y=(a.y-GARDEN_Y)/2
+        let light=wide_event_emission(sun_pixel(b.day,b.night,bands),sun_pixel(a.day,a.night,bands))
+        scratch.beds[(y*stride+x).to_u64()]=ink_tone(light,a.alpha)
+    }
+    let shine=[177u32;17]
+    for k in 0i64..5 {shine[k.to_u64()]=garden_shine(phase,k).to_u32()}
+    for mark in site.marks {
+        let tile=mark.tile
+        if tile.lamp==0 {continue}
+        let x=(mark.x-GARDEN_X)/2
+        let y=(mark.y-GARDEN_Y)/2
+        let k=(y*stride+x).to_u64()
+        // Each foreground bulb covers one of four native half-samples.
+        let delta=wide_event_emission(tile.lamp,sun_pixel(tile.day,tile.holiday,bands))
+        scratch.beds[k]=add_rgb(scratch.beds[k],ink_tone(delta,shine[mark.group]/4))
+    }
+    wide_event_patch(mut dst,scratch.beds,stride,box,left,top,n)
+}

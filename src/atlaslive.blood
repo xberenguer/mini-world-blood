@@ -1,0 +1,444 @@
+namespace projector
+
+// A single wallpaper surface. The Vegas camera, clock and registered
+// surveys stay owned by run_city. Atlas workspaces exist only on demand.
+const PLACE_EARTH:i64=101
+const PLACE_LA:i64=102
+const PLACE_ECHO:i64=103
+const PLACE_ANGELS:i64=104
+const PLACE_VEGAS:i64=105
+const PLACE_GRAND:i64=106
+const PLACE_UNION:i64=107
+const PLACE_BROADWAY:i64=108
+const PLACE_FINANCIAL:i64=109
+const PLACE_SOUTH:i64=110
+const PLACE_USC:i64=111
+const PLACE_EXPO:i64=112
+const PLACE_LA_BASIN:i64=113
+const PLACE_LA_LA_REGION:i64=114
+const PLACE_LA_LAX:i64=115
+const PLACE_LA_SANTA:i64=116
+const PLACE_LA_PORT:i64=117
+const PLACE_LA_BEACH:i64=118
+const PLACE_LA_HOLLYWOOD:i64=119
+const PLACE_LA_PASADENA:i64=120
+const PLACE_LA_VALLEY:i64=121
+const PLACE_LA_WILSON:i64=122
+const PLACE_LA_ANAHEIM:i64=123
+const PLACE_LA_WESTSIDE:i64=124
+const PLACE_LA_INTERCHANGE:i64=125
+const PLACE_LA_ICE:i64=126
+const PLACE_LA_BOWL:i64=127
+const PLACE_LA_WILCOX:i64=128
+const PLACE_I15_JEAN:i64=129
+const PLACE_I15_PRIMM:i64=130
+const PLACE_I15_MOUNTAIN:i64=131
+const PLACE_I15_BAKER:i64=132
+const PLACE_I15_BARSTOW:i64=133
+const PLACE_I15_VICTORVILLE:i64=134
+const PLACE_I15_CAJON:i64=135
+
+// Metres along the signed I15B path. Look up the actual position using
+// the same survey as the drive. Zoom is still the ordinary city lens.
+priv fn atlas_road_destination(code:i64,route:[u8])->EarthView {
+    if code<PLACE_I15_JEAN || code>PLACE_I15_CAJON || i15_count(route)==0 {return EarthView{}}
+    let stops=[43818.50f64,62006.22,73344.0,142279.20,243700.26,296872.53,326650.0]
+    let pin=i15_sample(route,stops[(code-PLACE_I15_JEAN).to_u64()])
+    planet_degrees(pin.east,pin.north,PLANET_NEAR)
+}
+
+fn atlas_empty_drive()->TripMap {
+    TripMap{heights:Vec.filled(0,0u8),north:Vec.filled(0,0u8),
+        plants:Vec.filled(0,0u8),wash:Vec.filled(0,0u8),
+        route:Vec.filled(0,0u8),land:Vec.filled(0,0u8),
+        streets:Vec.filled(0,0u8),buildings:Vec.filled(0,0u8)}
+}
+
+fn atlas_code(code:i64)->bool {code>=PLACE_EARTH && code<=PLACE_I15_CAJON}
+
+@derive(Copy)
+struct AtlasLook {
+    globe:EarthView=EarthView{lat:34.053762,lon: -118.242921}
+    town:LaView=LaView{}
+}
+struct AtlasInput {
+    mode:i64=0,pose:AtlasLook=AtlasLook{},start:AtlasLook=AtlasLook{}
+    from_native:bool=false,x:f64=640.0,y:f64=416.0,drag:bool=false,pinch:bool=false,dirty:bool=true
+}
+struct AtlasSession {
+    drive:TripMap=atlas_empty_drive(),drive_ready:bool=false,drive_pulse:i32= -1
+    report_second:i64= -1,road_air:RegionAir=RegionAir{}
+    road_pool:AtlasRoadPool=AtlasRoadPool{}
+    road_scene:AtlasDriveScene=AtlasDriveScene{},road_sheet:bool=false,hidden:i32=0
+    road_plan:Option<AtlasTraffic>=.None,road_tick:i64= -1
+    orbit:LaOrbit=LaOrbit{}
+    input:AtlasInput=AtlasInput{},chart:Vec<u8>,map:LaSurvey,scene:LaScene
+    surveyed:bool=false,land:LaStream=LaStream{},last:i64= -1,refresh:i64= -1,base:Vec<u32>=Vec.filled(0,0u32)
+    // Only a complete flat LA frame leaves matching surface pixels and keys.
+    local_surface:bool=false
+    basin:Vec<u32>=Vec.filled(0,0u32),regional:Vec<u8>=Vec.filled(0,0u8)
+    ground:Corridor=Corridor{},was_map:bool=false,restore:bool=false
+    field:i32=128,back_x:i32=0,back_y:i32=0
+    flight:PlanetFlight=PlanetFlight{}
+    last_zoom:f64=0.0,from_zoom:f64=0.0,began:i64= -1
+}
+
+fn la_empty_survey()->LaSurvey {
+    LaSurvey{orange:Vec.filled(0,0u8),yards:Vec.filled(0,0u8),repairs:Vec.filled(0,0u8),
+            basin:Vec.filled(0,0u8),regional:Vec.filled(0,0u8),freeway:Vec.filled(0,0u8),
+            blocks:Vec.filled(0,0u8),ring:Vec.filled(0,0u8),relief:Vec.filled(0,0u8),cover:Vec.filled(0,0u8),
+            roads:Vec.filled(0,0u8),echo:Vec.filled(0,0u8),buildings:Vec.filled(0,0u8),
+            southroads:Vec.filled(0,0u8),southcover:Vec.filled(0,0u8),
+            nearby:Vec.filled(0,0u8),southblocks:Vec.filled(0,0u8),roofs:Vec.filled(0,0u8),
+            park:Vec.filled(0,0u8),hall:Vec.filled(0,0u32),lake:Vec.filled(0,0u32)}
+}
+
+fn atlas_idle()->AtlasSession {
+    AtlasSession{chart:Vec.filled(0,0u8),
+        map:la_empty_survey(),
+        scene:LaScene{base:Vec.filled(0,0u32),surface:Vec.filled(0,0u32),depth:Vec.filled(0,0u16),
+            keys:Vec.filled(0,0u64),pixels:Vec.filled(0,0u32)}}
+}
+
+fn atlas_camera(code:i64)->AtlasInput {
+    let p=AtlasInput{mode:code}
+    if code==PLACE_ECHO {p.pose.town=LaView{east: -1574.0,north:2160.0,zoom:1.0}}
+    else if code==PLACE_ANGELS {p.pose.town=LaView{east: -677.355,north: -259.460,zoom:1.0}}
+    else if code==PLACE_LA {p.pose.town=LaView{zoom:1.0}}
+    else if code==PLACE_GRAND {p.pose.town=LaView{east: -206.0,north: 157.0,zoom:1.0}}
+    else if code==PLACE_UNION {p.pose.town=LaView{east: 651.4,north: 246.6,zoom:1.0}}
+    else if code==PLACE_BROADWAY {p.pose.town=LaView{east: -242.0,north: -11.0,zoom:1.0}}
+    else if code==PLACE_FINANCIAL {p.pose.town=LaView{east: -1057.0,north: -265.0,zoom:1.0}}
+    else if code==PLACE_SOUTH {p.pose.town=LaView{east: -2265.0,north: -1166.0,zoom:1.0}}
+    else if code==PLACE_USC {p.pose.town=LaView{east: -3937.0,north: -3430.0,zoom:1.0}}
+    else if code==PLACE_EXPO {p.pose.town=LaView{east: -4203.0,north: -4353.0,zoom:1.0}}
+    else if code==PLACE_LA_BASIN {p.pose.town=LaView{east: -1288.0,north: -814.0,zoom:0.038}}
+    else if code==PLACE_LA_LA_REGION {p.pose.town=LaView{east: -1288.0,north: -8814.0,zoom:0.019}}
+    else if code==PLACE_LA_LAX {p.pose.town=LaView{east: -15417.0,north: -12240.0,zoom:0.435}}
+    else if code==PLACE_LA_SANTA {p.pose.town=LaView{east: -23449.0,north: -4540.0,zoom:0.28}}
+    else if code==PLACE_LA_PORT {p.pose.town=LaView{east: -706.0,north: -34733.0,zoom:0.185}}
+    else if code==PLACE_LA_BEACH {p.pose.town=LaView{east: 4328.0,north: -32076.0,zoom:0.38}}
+    else if code==PLACE_LA_HOLLYWOOD {p.pose.town=LaView{east: -7165.0,north: 9000.0,zoom:0.335}}
+    else if code==PLACE_LA_PASADENA {p.pose.town=LaView{east: 9200.0,north: 10288.0,zoom:0.22}}
+    else if code==PLACE_LA_VALLEY {p.pose.town=LaView{east: -20742.0,north: 15386.0,zoom:0.105}}
+    else if code==PLACE_LA_WILSON {p.pose.town=LaView{east: 17356.0,north: 18795.0,zoom:0.147}}
+    else if code==PLACE_LA_ANAHEIM {p.pose.town=LaView{east: 34315.0,north: -34515.0,zoom:0.195}}
+    else if code==PLACE_LA_WESTSIDE {p.pose.town=LaView{east: -3200.0,north: -300.0,zoom:1.0}}
+    else if code==PLACE_LA_INTERCHANGE {p.pose.town=LaView{east: -17647.0,north: -2258.0,zoom:1.0}}
+    else if code==PLACE_LA_ICE {p.pose.town=LaView{east: -2136.0,north: -1032.0,zoom:1.0}}
+    else if code==PLACE_LA_BOWL {p.pose.town=LaView{east: -4207.0,north: -4353.0,zoom:1.0}}
+    else if code==PLACE_LA_WILCOX {p.pose.town=LaView{east:10750.973,north: -2052.009}}
+    if code!=PLACE_EARTH {p.pose.globe=planet_town(p.pose.town)}
+    p
+}
+
+fn atlas_load(mut a:AtlasSession)->bool needs {std.sys.Fs,std.sys.Stdio} {
+    if a.chart.len()==0 {
+        let chart=la_read("earth.bin",EARTH_FILE)
+        if !earth_valid(chart) {std.sys.Stdio.eprintln("Atlas · unavailable Earth survey");return false}
+        a.chart=move chart
+        let southwest=la_read("pacific.bin",PACIFIC_SIZE)
+        if pacific_valid(southwest) {
+            a.regional=move southwest
+            std.sys.Stdio.eprintln("Atlas · Southwest · four seasonal NASA grids and 2025 VIIRS at one arcminute")
+        }
+        let land=la_read("corridor.bin",CORRIDOR_LENGTH)
+        if corridor_valid(land) {
+            a.ground.data=move land
+            a.ground.colors=Vec.filled(1920*1600,0u32)
+            std.sys.Stdio.eprintln("Atlas · Mojave · 200 m elevation, land cover and 2025 radiance")
+        }
+        if a.ground.data.len()==CORRIDOR_LENGTH {
+            let drive=trip_files()
+            if trip_map_valid(drive) {
+                let extra=la_read("opposite.bin",OPP_BYTES)
+                if opposite_valid(extra) {
+                    drive.opposite=move extra
+                    std.sys.Stdio.eprintln("Atlas · I-15 north and I-10 east · 5063 matched road pieces")
+                } else if extra.len()!=0 {
+                    std.sys.Stdio.eprintln("Atlas · held mismatched opposing carriageway")
+                }
+                a.drive=move drive
+                a.drive_ready=true
+                if a.drive.heights.len()>0 && a.drive.plants.len()>0 &&
+                        a.drive.north.len()>0 && a.drive.wash.len()>0 {
+                    std.sys.Stdio.eprintln("Atlas · Mojave · registered relief, vegetation, crossings and wash")
+                }
+                std.sys.Stdio.eprintln("Atlas · I-15 · Flamingo to Broadway · 427.324 km")
+            } else if drive.route.len()>0 {
+                std.sys.Stdio.eprintln("Atlas · rejected mixed or incomplete drive survey")
+            }
+        }
+        let map=la_local_map(Vec.filled(0,0u32),Vec.filled(0,0u32))
+        if la_valid(map) {
+            if map.street.paths.len()>0 {std.sys.Stdio.eprintln("Atlas · Los Angeles street schedules loaded")}
+            if map.basin.len()==LA_BASIN_BYTES {
+                a.basin=Vec.filled(1280*832,0u32)
+                a.orbit=la_orbit_load(map.basin)
+                std.sys.Stdio.eprintln("Atlas · Greater Los Angeles · 128 × 96 km · regional terrain and roads")
+            }
+            a.surveyed=true
+            a.map=move map
+        } else {std.sys.Stdio.eprintln("Atlas · rejected Los Angeles survey")}
+        a.scene=la_new_scene()
+        a.base=Vec.filled(1280*832,0u32)
+    }
+    true
+}
+fn atlas_open(mut a:AtlasSession,code:i64)->bool needs {std.sys.Fs,std.sys.Stdio} {
+    if !atlas_code(code) || code==PLACE_VEGAS || !atlas_load(mut a) {return false}
+    if code!=PLACE_EARTH && !a.surveyed {return false}
+    if code>=PLACE_I15_JEAN && !a.drive_ready {return false}
+    a.began= -1
+    a.flight=PlanetFlight{}
+    a.was_map=false
+    a.input=atlas_camera(code)
+    if code>=PLACE_I15_JEAN {a.input.pose.globe=atlas_road_destination(code,a.drive.route)}
+    a.last= -1
+    a.refresh= -1
+    a.scene.stamp= -1
+    std.sys.Stdio.eprintln("Atlas · selected ${code} · drag and pinch · Command F3 returns to Las Vegas")
+    true
+}
+
+// Invert the target ray in an equatorial frame. Holding this point
+// stationary through changes of altitude avoids screen-space drift.
+fn atlas_anchor(q:EarthView,x:f64,y:f64,dx:f64,dy:f64,ratio:f64)->EarthView {
+    let dest=q
+    dest.alt=std.f64.clamp(q.alt/ratio,PLANET_NEAR,PLANET_FAR)
+    let ground=earth_ray(earth_lens(q),x,y)
+    if ground.limb<0.0 {return dest}
+    // The equatorial tangent has a finite limit. Beyond the disk keep
+    // its bearing and evaluate that limit without stepping back inside.
+    let u=(x+dx-640.0)/EARTH_FOCAL
+    let v=(416.0-y-dy)/EARTH_FOCAL
+    let above=dest.alt/EARTH_RADIUS
+    let far=above*(2.0+above)
+    let s=far*(u*u+v*v)
+    let t=far/(1.0+above+std.f64.sqrt(std.f64.max(0.0,1.0-s)))
+    let k=t/std.f64.sqrt(std.f64.max(1.0,s))
+    let e=k*u
+    let n=k*v
+    let z=1.0+above-t
+    // The ray can see past a pole. Preserve the original meridian's
+    // sign for the entire gesture, including at the latitude limit.
+    let vertical=std.f64.sin(ground.lat*EARTH_RAD)
+    let adjacent=std.f64.sqrt(std.f64.max(0.0,ground.cos_lat*ground.cos_lat-e*e))
+    if std.f64.cos((ground.lon-q.lon)*EARTH_RAD)<0.0 {adjacent= -adjacent}
+    let north=std.f64.atan2(vertical,adjacent)-std.f64.atan2(n,z)
+    dest.lat=std.f64.clamp(north/EARTH_RAD, -90.0,90.0)
+    // A polar parallel smaller than one sample in radius cannot
+    // resolve yaw reliably. Ease its rotation to zero at the pole.
+    let span=ground.cos_lat*EARTH_RADIUS*EARTH_FOCAL/q.alt
+    let lon=ground.lon-std.f64.atan2(e,adjacent)/EARTH_RAD
+    dest.lon=earth_wrap(q.lon+earth_wrap(lon-q.lon)*roof_curve(span))
+    dest
+}
+
+fn atlas_move(mut p:AtlasInput,dx:f64,dy:f64,ratio:f64) {
+    p.pose.globe=planet_anchor(p.start.globe,p.x,p.y,dx,dy,ratio)
+    let q=p.pose.globe
+    if q.alt<PLANET_LEVEL && q.lat>33.0 && q.lat<35.0 && q.lon> -119.0 && q.lon< -117.0 {
+        p.pose.town=planet_la(q)
+    }
+    p.dirty=true
+}
+fn atlas_event(mut p:AtlasInput,event:u64) {
+    atlas_packet(mut p,event,MapPin{})
+}
+
+fn atlas_packet(mut p:AtlasInput,event:u64,fine:MapPin) {
+    if event&CAMERA_PINCH!=0 {
+        let phase=event&3
+        if phase==0 {
+            if p.drag {return}
+            p.start=p.pose
+            p.x=((event>>32)&4095).to_f64()*0.5+fine.x
+            p.y=((event>>44)&4095).to_f64()*0.5+fine.y
+            p.pinch=true
+        } else if p.pinch {
+            if phase==1 {
+                let ratio=((event>>2)&0x1fffffff).to_f64()/PINCH_RATE.to_f64()
+                if ratio>0.0 {atlas_move(mut p,0.0,0.0,ratio)}
+            } else {
+                if phase==3 {p.pose=p.start}
+                p.pinch=false;p.dirty=true
+            }
+        }
+        return
+    }
+    let kind=gesture_kind(event)
+    let x=(((event>>16)&16383).to_i32()-8192).to_f64()*0.5+fine.x
+    let y=((event&16383).to_i32()-8192).to_f64()*0.5+fine.y
+    if kind==1 {
+        p.start=p.pose;p.x=x;p.y=y;p.drag=true;p.pinch=false
+        // A drag from the sky still works as a grab of the globe.
+        if atlas_surface_ray(p.pose.globe,x,y).limb<0.0 {
+            p.x=640.0;p.y=416.0
+        }
+    } else if p.drag {
+        atlas_move(mut p,x,y,1.0)
+        if kind==3 {p.drag=false}
+    }
+}
+fn atlas_keys(mut p:AtlasInput,keys:ZoomKeys) {
+    for i in 0u64..keys.count {
+        let step=zoom_step(keys,i)
+        p.start=p.pose;p.x=640.0;p.y=416.0;p.pinch=false;p.drag=false
+        if step==0 {
+            atlas_move(mut p,0.0,0.0,p.pose.globe.alt/PLANET_NEAR)
+            p.dirty=true
+        } else {atlas_move(mut p,0.0,0.0,if step>0 {1.41421356f64} else {0.70710678})}
+    }
+}
+
+test "Live Earth retains the selected point during drags and pinches" {
+    let p=atlas_camera(PLACE_EARTH)
+    let start=atlas_surface_ray(p.pose.globe,742.0,375.0)
+    atlas_event(mut p,timed_message(1,1484,750,1))
+    atlas_event(mut p,timed_message(2,46,52,3))
+    atlas_event(mut p,timed_message(3,46,52,4))
+    let final=atlas_surface_ray(p.pose.globe,765.0,401.0)
+    assert !p.drag && std.f64.abs(start.lat-final.lat)<0.00001 && std.f64.abs(start.lon-final.lon)<0.00001
+    atlas_event(mut p,pinch_message(0,2,1.0,1530,802))
+    atlas_event(mut p,pinch_message(1,2,1.85,0,0))
+    let near=atlas_surface_ray(p.pose.globe,765.0,401.0)
+    assert std.f64.abs(start.lat-near.lat)<0.00001 && std.f64.abs(start.lon-near.lon)<0.00001
+    assert p.pose.globe.alt<6500000.0
+    atlas_event(mut p,pinch_message(3,2,1.0,0,0))
+    assert !p.pinch && p.pose.globe.alt==11700000.0
+}
+
+// A deferred scene has no new pixels. Otherwise return the key slice
+// length for delivery. Zero forces every slot to forget the Vegas image.
+// Only a complete patch layout can prove an unchanged atlas frame.
+priv fn atlas_submission(ready:bool,front:bool,keys:[u64])->Option<u64> {
+    if !ready {return .None}
+    if !front || keys.len()!=patch_cells() {return .Some(0u64)}
+    for i in 512u64*238..damage_cells() {
+        if keys[i]!=0 {return .Some(keys.len())}
+    }
+    .None
+}
+
+test "Atlas delivery waits for a finished frame and invalidates every slot on entry" {
+    let keys=Vec.filled(patch_cells(),0u64)
+    assert atlas_submission(false,false,keys) is .None
+    assert atlas_submission(true,true,keys) is .None
+    mark_damage(mut keys,511,237)
+    assert atlas_submission(false,true,keys) is .None
+    let .Some(n)=atlas_submission(true,true,keys) else {assert false;return}
+    assert n==patch_cells()
+    let .Some(first)=atlas_submission(true,false,keys) else {assert false;return}
+    assert first==0
+    if std.os.target() is .MacOs {return}
+    let rows=[0u64;714]
+    stage_picture(mut rows,keys[..first])
+    for mask in rows {assert mask==0xffffffffffffffffu64}
+}
+
+test "Atlas dense pans retire stale damage then resume exact stationary updates" {
+    let s=la_new_scene()
+    assert atlas_project(mut s.pixels,s.base,mut s.keys,false)==512*238
+    s.base[0]=0xffffff
+    assert atlas_project(mut s.pixels,s.base,mut s.keys,false)==1
+    assert s.keys[patch_rows()]==1
+    assert atlas_project(mut s.pixels,s.base,mut s.keys,true)==0
+    assert atlas_submission(true,true,s.keys) is .None
+    s.base[1280*832-1]=0xffffff
+    assert atlas_project(mut s.pixels,s.base,mut s.keys,true)==1
+    for i in 0u64..224 {assert damaged(s.keys,i)}
+    for i in patch_rows()..patch_cells() {assert s.keys[i]==0xffffffffffffffffu64}
+    let fresh=la_new_scene()
+    assert convert(mut fresh.pixels,s.base,mut fresh.keys)==512*238
+    for i in 0u64..s.pixels.len() {assert fresh.pixels[i]==s.pixels[i]}
+    assert atlas_project(mut s.pixels,s.base,mut s.keys,false)==0
+    assert atlas_submission(true,true,s.keys) is .None
+    s.base[0]=0
+    assert atlas_project(mut s.pixels,s.base,mut s.keys,false)==1
+    assert s.keys[patch_rows()]==1 && damaged(s.keys,0)
+    for i in patch_rows()+1..patch_cells() {assert s.keys[i]==0}
+    for i in 1u64..224 {assert !damaged(s.keys,i)}
+}
+
+@target(os: "linux")
+test "Atlas sparse delivery copies clipped erasures and restores an identical atlas after Vegas" {
+    provide {Back,Plate} {
+        let s=la_new_scene()
+        let buffers=PicturePool{}
+        defer release_pictures(mut buffers)
+        let b=picture_builder()
+        assert b!=0
+        defer Back.unref(b)
+        let full=s.pixels.len()*4
+        let got=Vec.filled(s.pixels.len(),0u32)
+        assert convert(mut s.pixels,s.base,mut s.keys)==512*238
+        assert upload_picture(mut buffers,0,b,s.pixels,[])==full
+        let held=Back.retain(Back.previous(b))
+        s.base[0]=0xffffff
+        assert convert(mut s.pixels,s.base,mut s.keys)==1
+        let .Some(a)=atlas_submission(true,true,s.keys) else {assert false;return}
+        assert upload_picture(mut buffers,0,b,s.pixels,s.keys[..a])==full
+        Back.unref(held)
+        // Slot zero missed the top band. Only the bottom changes now.
+        s.base[1280*832-1]=0xffffff
+        assert convert(mut s.pixels,s.base,mut s.keys)==1
+        let .Some(c)=atlas_submission(true,true,s.keys) else {assert false;return}
+        let copied=upload_picture(mut buffers,0,b,s.pixels,s.keys[..c])
+        assert copied==2*6*40*4
+        assert picture_matches(Back.previous(b),s.pixels,mut got)
+        s.base[0]=0
+        s.base[1280*832-1]=0
+        assert convert(mut s.pixels,s.base,mut s.keys)==2
+        let .Some(erase)=atlas_submission(true,true,s.keys) else {assert false;return}
+        assert upload_picture(mut buffers,0,b,s.pixels,s.keys[..erase])==copied
+        assert picture_matches(Back.previous(b),s.pixels,mut got)
+        // A different displayed image owns the slots during the hold.
+        got[0]=0x334455
+        assert upload_picture(mut buffers,0,b,got,[])==full
+        assert atlas_submission(false,false,s.keys) is .None
+        assert convert(mut s.pixels,s.base,mut s.keys)==0
+        let .Some(back)=atlas_submission(true,false,s.keys) else {assert false;return}
+        assert back==0
+        assert upload_picture(mut buffers,0,b,s.pixels,s.keys[..back])==full
+        assert picture_matches(Back.previous(b),s.pixels,mut got)
+        assert atlas_submission(true,true,s.keys) is .None
+    }
+}
+
+test "An atlas return invalidates all three retained picture slots" {
+    if std.os.target() is .MacOs {return}
+    let rows=[0u64;714]
+    stage_picture(mut rows,[])
+    for mask in rows {assert mask==0xffffffffffffffffu64}
+}
+
+test "Atlas destinations use fresh requests separate from Nevada coordinates" {
+    let raw="{\"place\":101,\"monotonic_ms\":12000}"
+    for id in PLACE_EARTH..=PLACE_LA_BOWL {
+        let msg=raw.replace("101","${id}")
+        assert place_packet(msg,12020,true)==id && !place_available(id,true)
+        assert place_packet(msg,15000,true)==0 && place_packet(msg,12020,false)==0
+    }
+}
+
+test "All desktop landmarks have the Vegas metric basis and its 1x maximum" {
+    for stop in PLACE_LA..=PLACE_LA_BOWL {
+        if stop==PLACE_VEGAS {continue}
+        let p=atlas_camera(stop)
+        let v=p.pose.town
+        let ground=planet_la(p.pose.globe)
+        assert std.f64.abs(ground.east-v.east)<0.001 && std.f64.abs(ground.north-v.north)<0.001
+        assert v.zoom>0.0 && v.zoom<=1.0
+        if stop<=PLACE_EXPO {assert v.zoom==1.0}
+        atlas_event(mut p,pinch_message(0,2,1.0,1342,876))
+        atlas_event(mut p,pinch_message(1,2,128.0,0,0))
+        atlas_event(mut p,pinch_message(2,2,1.0,0,0))
+        atlas_keys(mut p,ZoomKeys{count:1,plus:1})
+        let close=p.pose.town
+        assert close.zoom==1.0
+        let end=la_xy(close,close.east+112.0,close.north+90.0,0.0)
+        let lv=gate_pixels(112.0,90.0)
+        assert std.f64.abs(end.x-640.0-lv.x)<0.0000001 && std.f64.abs(end.y-416.0-lv.y)<0.0000001
+    }
+}

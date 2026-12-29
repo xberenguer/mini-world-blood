@@ -1,0 +1,104 @@
+# One continuous Earth on the Linux wallpaper
+
+The desktop uses one geographic focus and the same clock through both
+city views, the Mojave and the globe. Pinch inward to pull away. Drag to
+recenter, then spread two fingers over the place you want to approach.
+The downtown LA area and Echo Park occupy only a portion of the basin.
+Use Vegas Places to go straight to a surveyed landmark. Command + F3
+flies to the Las Vegas Strip from the current view. The closest city view always uses the
+Las Vegas projection. The upstream diagnostic commands retain their
+original scales for inspecting survey data.
+
+## Returning to the Strip
+
+From orbit or another region, Command + F3 and the Central Strip
+destination share one animation. Translation and scale follow one
+smooth curve. The route crosses the shorter longitude interval, including
+at the date line. From street level across a long distance, the camera
+pulls away to cross the intervening land. From maximum altitude it
+only descends. Animation time comes from the display, independent of
+the season and time of day. Each refresh can advance the trip by up to
+48 milliseconds so a missed frame cannot swallow the descent.
+
+A repeat press keeps the route in progress. A fresh drag, pinch,
+destination or zoom request takes control. Last Vegas view still
+restores the saved city view directly. Verify both actions from orbit,
+the poles, Los Angeles and within the valley. Check the night exposure
+as city lights resolve into individual sources, the heading during the
+whole trip and the exact centre and 1× field on arrival.
+
+## Registration and coverage
+
+The shared local projection uses two oblique ground vectors. Their
+determinant is 0.104025233969. Each working sample covers about
+9.61 square metres at the closest scale. The same two ground vectors
+set the viewing angle in every frame. A radial correction keeps the globe
+circular at the horizon. It changes no bearing and preserves the scale at
+the centre. Both gestures and rendering use that projection. The globe uses a
+mean radius of 6,371,008.8 m. Altitude is a field-of-view parameter,
+not an observed flight height. Camera registration uses the original
+Strip affine, the regional WGS84 UTM zone 11 survey and the LA City
+Hall origin. Road tests convert all 397 [Census points](MOJAVEROAD.md)
+to geography and back. They test numerical alignment. They do not
+establish lane or building accuracy along the route.
+
+The [global layer](README.md) includes 12 historical NASA months and
+a 2016 night composite. Its samples are about 15 km at the equator.
+Zooming past available observations enlarges measured terrain. No
+generated street grid fills gaps.
+
+The optional corridor.bin MJC1 edition is an independent five-byte
+subset of the [Mojave fields](MOJAVEPACK.md). Use tools/pack_corridor.py
+with the two registered GLO-90 and ESA WorldCover grids, the local
+2025 VIIRS median grid, the published LA terrain and a new output path.
+It stores only height, the two leading cover classes, their relative
+weight and log-scaled radiance. It has no unverified seasonal codes.
+All 9,216 overlapping LA samples must agree with the published terrain.
+The byte digest for the radiance floats differs from the main survey.
+This edition uses the same five months, verifies the quantized night
+codes separately and does not substitute for the full MJV1 file.
+The regional color cache updates from the selected sun in 30 s bins.
+Aggregate light is attenuated close to the ground. Relative nighttime
+brightness is estimated. See also the [LA credits](../la/SOURCES.md).
+
+## Southwest at regional distances
+
+The optional PAC2 zoom level spans the western United States and adjacent
+areas. Its cells are one arcminute across, eight per axis in an EAR1
+cell. The angular rectangle starts at global column 2752, row 2560 and
+contains 2048 × 1536 cells. The desktop blends near the outside edges
+and out toward orbit. The date selects colour before any solar shading.
+
+NASA Earth Observatory, Reto Stöckli, [Blue Marble Next Generation base
+maps](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-map/).
+January, April, July and October 2004 give historical season colours.
+These are composites, with no claims about current vegetation or snow.
+
+This product was made utilizing [VIIRS Nighttime Lights](https://eogdata.mines.edu/products/vnl/)
+data produced by the Earth Observation Group, Payne Institute for Public
+Policy, Colorado School of Mines. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+[Elvidge et al. 2017](https://doi.org/10.1080/01431161.2017.1342050).
+The raw [Esri service](https://di-lawimagery1.img.arcgis.com/arcgis/rest/services/NighttimeLightsMDNB/ImageServer)
+provided the 2025 Suomi NPP monthly observations for January through
+October and December. November was unavailable. The local median retains
+zeros. It has no cloud-count weighting. The display uses a logarithmic
+response and suppresses dim background light. These regional measurements
+describe combined outdoor light and cannot establish fixture positions.
+
+Run tools/pack_pacific.py with the four pinned arrays, the independent
+radiance.npy and an output file. The packer verifies the input hashes.
+The renderer verifies header and CRC before use. If the pack is absent
+or damaged the original Earth survey still works.
+
+## Extra LA ground
+
+The optional la-near.bin layer applies the existing material palette to
+70.00406 km² adjoining the three detailed districts. It uses derived
+two-metre classes from USDA Farm Production and Conservation Business
+Center, Geospatial Enterprise Operations, [NAIP California imagery](https://catalog.data.gov/dataset/national-agriculture-imagery-program-naip-imagery)
+acquired May 6, 2024. Ambiguous hard surfaces use neutral material.
+The 35 samples without reliable near-infrared data keep the lower layer.
+The packet excludes every registered district cell and carries no fixed
+illumination, building geometry or traffic. Its outermost 256 m blend
+into the regional terrain. Its SHA-256 is
+515b6bce2043bb33df468546b436cdb76c5b9bac2bcbd4e979b1ba173f76be6f.

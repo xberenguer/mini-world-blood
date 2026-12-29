@@ -2,6 +2,8 @@
 const byId = id => document.getElementById(id);
 const city = byId('city'), status = byId('status'), clock = byId('clock');
 const place = byId('place'), help = byId('help'), art = byId('art');
+const zoom = byId('zoom');
+let lastZoom;
 const loading = byId('loading'), error = byId('error');
 const dialog = byId('region'), stopRegion = byId('region-stop'), edgeButton = byId('region-edge');
 const regionVersion = document.documentElement.dataset.region;
@@ -11,7 +13,7 @@ const destinations = [
   [14, 'The STRAT', 2], [22, 'Fontainebleau', 2], [15, 'Fremont Street', 2],
   [12, 'Harry Reid Airport', 1], [25, 'Allegiant Stadium', 3], [24, 'UNLV', 2],
   [16, 'Town Square', 3], [17, 'Sunset Park', 3], [18, 'Silverton', 3],
-  [19, 'South Point', 3], [23, 'Cactus Garden', 3],
+  [19, 'South Point', 3], [33, 'Silverado Ranch Park', 3], [23, 'Cactus Garden', 3],
   [31, 'St John the Baptist', 3], [32, 'Spanish Trail', 4],
   [26, 'North Las Vegas Airport', 4], [27, 'Springs Preserve', 4], [28, 'Lake Sahara', 4],
   [29, 'Las Vegas Ballpark', 5], [30, 'Desert Shores', 5]
@@ -77,7 +79,12 @@ const pavementTag = document.documentElement.dataset.cityPavement;
 const pavementEdition = /^city-pavement-[0-9a-f]{64}$/.test(pavementTag) ? pavementTag : undefined;
 const build = document.documentElement.dataset.build;
 const revision = /^[0-9a-f]{24}$/.test(build) ? build : undefined;
-const workerPath = groundEdition || pavementEdition ? './worker.js?v=20261229v' : cityEdition || colorEdition ? './worker.js?v=20261229i' : infillEdition ? './worker.js?v=20261229h' : streetEdition ? './worker.js?v=20261229a' : detailEdition ? './worker.js?v=20261228e' : lotEdition ? './worker.js?v=20261228d' :
+// The earlier residential release used a flat, content-named VST1
+// instead of the public base file. Only that marked page can request it.
+const priorStreets = region && !streetEdition && !revision &&
+  !!document.querySelector?.('script[src="./view.js?v=20261228f"]');
+// Don't reuse the old zoom-only worker with the weather-aware frame layout.
+const workerPath = priorStreets ? './worker.js?v=20261228f&bridge=68' : groundEdition || pavementEdition ? './worker.js?v=20261229v' : cityEdition || colorEdition ? './worker.js?v=20261229i' : infillEdition ? './worker.js?v=20261229h' : streetEdition ? './worker.js?v=20261229a' : detailEdition ? './worker.js?v=20261228e' : lotEdition ? './worker.js?v=20261228d' :
   regionVersion === '20261228c' ? './worker.js?v=20261228c' : './worker.js';
 // A code-only update can leave every map hash unchanged.
 const workerScript = revision ? workerPath + (workerPath.includes('?') ? '&' : '?') + 'build=' + revision : workerPath;
@@ -394,6 +401,12 @@ function present(data) {
     loading.hidden = true;
     if (!navigator.connection?.saveData && data.view !== 6) explore(2);
   }
+  // A cached worker or renderer may predate the zoom controls.
+  if (zoom && data.zoomPercent > 0 && lastZoom !== data.zoomPercent) {
+    if (!lastZoom) zoom.hidden = byId('zoom-help').hidden = false;
+    lastZoom = data.zoomPercent;
+    zoom.setAttribute('aria-label', `Map zoom, ${lastZoom}%`);
+  }
   layer = data.layer;
   if (offerOnArrival) {
     offerOnArrival = false;
@@ -524,6 +537,9 @@ worker.onmessage = ({ data }) => {
   }
   if (data.type === 'bepis') byId('bepis-guide').hidden = false;
   if (data.type === 'frame') present(data);
+  if (data.type === 'zoom-unavailable' && loading.hidden && !dialog?.open) {
+    notice('Not enough memory to zoom. You can keep exploring at 1×.');
+  }
   if (data.type === 'progress' && data.layer === 6) {
     if (!regionPending() || stopRegion.hidden) return;
     const progress = byId('progress');
@@ -559,7 +575,7 @@ worker.onmessage = ({ data }) => {
 worker.onerror = () => notice('The city worker stopped. Reload in a current browser to retry.', true);
 const canvas = city.transferControlToOffscreen?.();
 worker.postMessage({ type: 'start', canvas, edition, illustrated, region: region && '20261228b',
-  lots: lotEdition, details: detailEdition, streets: streetEdition, infill: infillEdition,
+  lots: lotEdition, details: detailEdition, streets: streetEdition, priorStreets, infill: infillEdition,
   relief: region && regionVersion === '20261228c' ? document.documentElement.dataset.relief : undefined,
   roofs: colorEdition, cityHomes: cityEdition, cityPavement: pavementEdition, cityGround: groundEdition, build: revision,
   supplements: region && regionVersion === '20261228c' ? regionVersion : undefined,
@@ -684,6 +700,13 @@ picker.onchange = () => {
   send(6, 60 * h + m);
 };
 picker.onblur = () => { lastMinute = undefined; };
+// Native clicks cover touch, mouse, keyboard and assistive activation.
+// Leave the time keys and browser zoom shortcuts alone.
+if (zoom) {
+  byId('zoom-in').onclick = () => send(7, 1);
+  byId('zoom-reset').onclick = () => send(7, 0);
+  byId('zoom-out').onclick = () => send(7, -1);
+}
 byId('home').onclick = () => navigate(10);
 // Only an explicit selection leaves the city. At the south end of
 // the valley, offer the same stretch of pavement across the old limit.

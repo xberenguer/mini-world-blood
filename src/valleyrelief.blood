@@ -118,6 +118,25 @@ fn ridge_soil(k:i32,z:i32,c:u32,local:RidgeSeason)->u32 {
 
 @inline
 fn ridge_knot(raw:[u8],u:i32,v:i32,sun:MojaveSun,s:RidgeSeason)->u32 {
+    ridge_optical(raw,u,v,sun,s,[],[],0)
+}
+
+// The flat reference and directional response must agree across both
+// land surveys. The caller owns its slope, occlusion and night radiance.
+@inline
+priv fn ridge_irradiance(body:u32,alt:f64,beam:f64)->u32 {
+    let low=desert_fraction(1.0-alt*2.65)
+    let ambient=0.32+0.11*desert_fraction(alt*2.0)
+    let luminance=ambient+0.78*beam
+    let shadow=1.0-beam
+    let red=((body>>16).to_f64()*luminance*(1.0+low*0.30)).to_i32()
+    let green=(((body>>8)&255).to_f64()*luminance*(1.0-low*0.06)+4.0*shadow).to_i32()
+    let blue=((body&255).to_f64()*luminance*(1.0-low*0.31)+15.0*shadow).to_i32()
+    rgb_lamp(red,green,blue)
+}
+
+@inline
+fn ridge_optical(raw:[u8],u:i32,v:i32,sun:MojaveSun,s:RidgeSeason,colours:[u8],bank:[u8],point:u64)->u32 {
     let at=ridge_offset(u,v)
     let h=ridge_dm(raw,at)
     let z=h.to_f64()*0.1
@@ -128,20 +147,15 @@ fn ridge_knot(raw:[u8],u:i32,v:i32,sun:MojaveSun,s:RidgeSeason)->u32 {
     let b=(ridge_dm(raw,at+4*RIDGE_WIDTH)-ridge_dm(raw,at-4*RIDGE_WIDTH)).to_f64()/40.0
     let east=0.277079*a-0.186376*b
     let north= -0.267761*a-0.195327*b
-    let face=if k==7 {sun.up} else {mojave_incidence(sun,east,north)}
     let exposure=desert_fraction(0.78-0.35*east+0.26*north)
     if sun.up<= -0.12 {return ridge_night(k,s,key,exposure,u,v)}
-    let body=ridge_soil(k,h/10,c>>4,s)
+    let pigment=mead_colour(colours,u,v)
+    let surface=mead_surface_optical(bank,point,k,h/10,c>>4,s,east,north,pigment)
+    let face=if k==7 {sun.up} else {mojave_incidence(sun,surface.east,surface.north)}
+    let body=surface.body
     let beam=if face>0.0 {ridge_visibility(raw,sun,u,v,z)*desert_fraction(face)} else {0.0}
     let daylight=desert_fraction((sun.up+0.12)*5.0)
-    let low=desert_fraction(1.0-sun.up*2.65)
-    let ambient=0.32+0.11*desert_fraction(sun.up*2.0)
-    let luminance=ambient+0.78*beam
-    let shadow=1.0-beam
-    let red=((body>>16).to_f64()*luminance*(1.0+low*0.30)).to_i32()
-    let green=(((body>>8)&255).to_f64()*luminance*(1.0-low*0.06)+4.0*shadow).to_i32()
-    let blue=((body&255).to_f64()*luminance*(1.0-low*0.31)+15.0*shadow).to_i32()
-    let ground=rgb_lamp(red,green,blue)
+    let ground=ridge_irradiance(body,sun.up,beam)
     if k==7 {
         // Dark clear water with soft, discontinuous nearshore scattering.
         let edge=0.0f64
@@ -152,7 +166,7 @@ fn ridge_knot(raw:[u8],u:i32,v:i32,sun:MojaveSun,s:RidgeSeason)->u32 {
             }
         }
         let clear=desert_tint(0x1c3944,0x546e67,edge)
-        ground=brighten(clear,(177.0+99.0*beam).to_u32())
+        ground=brighten(mead_finish(clear,pigment),(177.0+99.0*beam).to_u32())
     }
     if daylight>=1.0 {return ground}
     desert_tint(ridge_night(k,s,key,exposure,u,v),ground,daylight*daylight*(3.0-2.0*daylight))

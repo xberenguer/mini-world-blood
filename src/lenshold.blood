@@ -1,0 +1,84 @@
+namespace projector
+
+// Four adjacent viewpoints share one copy of the real world, the input
+// stream and the clocks. Only the sun solution and unoccupied ground are
+// local to a pane. The first one uses the host storage. The other three
+// are lazy, never needed at 1×, for closeups, or for distant terrain.
+struct LensSurface {
+    base:Vec<u32>=Vec.filled(0,0u32),wings:Vec<u32>=Vec.filled(0,0u32)
+    clean:i32= -1,date:i32=0,sun:StripSunKey=StripSunKey{},edge:WingCache=WingCache{}
+    crop:Vec<u32>=Vec.filled(0,0u32),level:i32= -1,origin:u64=0
+    strength:i32=0,epoch:i64= -1,x:i32=0,y:i32=0
+    shade:Option<Vec<u8>> = .None
+    canopy_cache:CanopyCache=CanopyCache{}
+    i15_cache:I15DeckCache=I15DeckCache{}
+    season:i32=0
+}
+struct LensHolds {
+    east:LensSurface=LensSurface{},south:LensSurface=LensSurface{},corner:LensSurface=LensSurface{}
+}
+
+priv fn lens_exchange(mut a:Vec<u32>,mut b:Vec<u32>) {
+    let tmp=move a
+    a=move b
+    b=move tmp
+}
+priv fn lens_surface(mut h:LensSurface,mut p:ProjectionCache,mut base:Vec<u32>,
+                      mut wings:Vec<u32>,mut edge:WingCache) {
+    if h.base.len()!=base.len() || h.crop.len()!=p.south.current.len() || h.wings.len()!=wings.len() {
+        h=LensSurface{base:Vec.filled(base.len(),0u32),wings:Vec.filled(wings.len(),0u32),
+            crop:Vec.filled(p.south.current.len(),0u32)}
+    }
+    lens_exchange(mut base,mut h.base)
+    lens_exchange(mut wings,mut h.wings)
+    lens_exchange(mut p.south.current,mut h.crop)
+    let e=move edge
+    edge=move h.edge
+    h.edge=move e
+    let shade=move p.south.solar.shade
+    p.south.solar.shade=move h.shade
+    h.shade=move shade
+    canopy_swap(mut h.canopy_cache,mut p.south.solar.canopy_cache)
+    i15_deck_swap(mut h.i15_cache,mut p.south.solar.i15_cache)
+    let clean=p.clean_level
+    let date=p.clean_date
+    let sun=p.strip_sun.key
+    p.clean_level=h.clean
+    p.clean_date=h.date
+    p.strip_sun.key=h.sun
+    h.clean=clean
+    h.date=date
+    h.sun=sun
+    let level=p.south.level
+    let origin=p.south.origin
+    // Plant colours are shared. A new date on the first pane also
+    // invalidates any other pane that retained the previous day's crop.
+    p.south.level=if h.season==p.south.solar.plants.date {h.level} else { -1}
+    p.south.origin=h.origin
+    h.level=level
+    h.origin=origin
+    h.season=p.south.solar.plants.date
+    let t=p.south.solar.epoch
+    let x=p.south.solar.x
+    let y=p.south.solar.y
+    let strength=p.south.solar.strength
+    p.south.solar.epoch=h.epoch
+    p.south.solar.x=h.x
+    p.south.solar.y=h.y
+    p.south.solar.strength=h.strength
+    h.epoch=t
+    h.x=x
+    h.y=y
+    h.strength=strength
+}
+fn lens_pane(mut city:WindowCity,k:i32) {
+    if k==0 {return}
+    let w=valley_tiles(city.pan.x,city.pan.y,false)
+    if city.pan.mountains && !valley_city_inside(w) {
+        let box=valley_city_box(w)
+        if box.left==box.right {return}
+    }
+    if k==1 {lens_surface(mut city.lens.holds.east,mut city.cache,mut city.base,mut city.wings,mut city.edge)}
+    if k==2 {lens_surface(mut city.lens.holds.south,mut city.cache,mut city.base,mut city.wings,mut city.edge)}
+    if k==3 {lens_surface(mut city.lens.holds.corner,mut city.cache,mut city.base,mut city.wings,mut city.edge)}
+}

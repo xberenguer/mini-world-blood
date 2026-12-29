@@ -48,7 +48,11 @@ def inventory(folder, *, scope=clear.in_scope, minimum=.90):
 
 
 def check_inputs(city, streets, mask):
-    for name, size, digest in (*CITY, *export.SURVEY[:5], export.HOMES, *export.SUPPLEMENTS, export.DETAILS):
+    # Older local surveys may have the 207,613-stroke street sheet.
+    # Keep both source pins independent of the clearance sheet below.
+    size = (city / "mountain-streets.bin").stat().st_size
+    survey = export.FOOTPRINT_SURVEY if size == export.FOOTPRINT_SURVEY[2][1] else export.SURVEY
+    for name, size, digest in (*CITY, *survey[:5], export.HOMES, *export.SUPPLEMENTS, export.DETAILS):
         lots.checked(city / name, size, digest)
     lots.checked(streets, *STREETS)
     lots.checked(mask, *east_mask.MASK[1:])

@@ -1,0 +1,193 @@
+namespace projector
+
+// Release audit, outside the renderer. An approach is a directional use
+// of a control. Several approaches can refer to one physical junction.
+fn road_approaches(d:[u8],r:RimRoute,mut kinds:[u64])->bool {
+    if r.signals+12*r.stops>d.len() {return false}
+    let prior=0i64
+    for j in 0u64..r.stops {
+        let k=r.signals+12*j
+        let at=la_trip_read(d,k).to_i64()
+        let kind=d[k+10].to_u64()
+        if kind==0 || kind>3 || d[k+11]>1 || basin_pair(d,k+8)==0 ||
+                at<prior || at>r.length {return false}
+        kinds[kind]+=1
+        prior=at
+    }
+    true
+}
+
+fn road_tally(name:str,kinds:[u64],signal:u64,stop:u64,yield_count:u64)->bool needs {std.sys.Stdio} {
+    std.sys.Stdio.eprintln("${name} | signals ${kinds[1]} | STOP ${kinds[2]} | yield ${kinds[3]}")
+    kinds[1]==signal && kinds[2]==stop && kinds[3]==yield_count
+}
+
+// S Maryland Pkwy, Saint Louis to Oakey. A conservative nominal pace
+// neither determines the flasher state nor authorizes a faster replay.
+const MARYLAND_BASE:i64=30
+const MARYLAND_FLASHING:i64=15
+
+fn road_school(d:[u8])->bool needs {std.sys.Stdio} {
+    let a=city_traffic_route(d,96+48*38)
+    let b=city_traffic_route(d,96+48*88)
+    if a.key!=771632873 || b.key!=1812855021 || a.points<=29 || b.points<=165 {return false}
+    // Way, start and end vertex, cumulative arrival times in ms.
+    for (way,i,j,t,u) in [
+        (1036533733u64,11u64,16u64,20352i64,50512i64),
+        (1036533734,16,21,50512,68982),(1036533735,21,22,68982,71075),
+        (1036533736,22,28,71075,80121),(14323192,143,158,168495,219665),
+        (1036535350,158,164,219665,228293)] {
+        let r=if i<100 {a} else {b}
+        if la_trip_read(d,r.first+16*i+8).to_i64()!=t || la_trip_read(d,r.first+16*j+8).to_i64()!=u {
+            std.sys.Stdio.eprintln("Maryland school approach moved at way ${way}")
+            return false
+        }
+    }
+    // The four signal marks precede their actual vertices. Crossings
+    // carry no second traffic stop. Keep both sides of each divided road.
+    let controls=0i32
+    for (i,t,at) in [(9u64,18537i64,17694i64),(10,18883,0),(12,22063,0),
+            (26,78207,76714),(27,78700,0),(29,81469,0),
+            (141,166822,165957),(142,167309,0),(144,170163,0),
+            (162,225988,224496),(163,226677,0),(165,229906,0)] {
+        let r=if i<100 {a} else {b}
+        if la_trip_read(d,r.first+16*i+8).to_i64()!=t {return false}
+        if at==0 {continue}
+        for j in 0u64..r.stops {
+            let k=r.signals+12*j
+            if la_trip_read(d,k).to_i64()==at && d[k+10]==1 {controls+=1}
+        }
+    }
+    std.sys.Stdio.eprintln("Maryland | 6 ways | ${MARYLAND_BASE} mph base, ${MARYLAND_FLASHING} flashing, activation unknown | 8 crossing points, ${controls} controls")
+    controls==4
+}
+
+// Confirm the actual outgoing tangent of an existing through-only path.
+// No general turn permission follows from an uninterrupted green clock.
+priv fn mp_through(d:LaStreetData,i:u64)->bool {
+    let at=LA_TRIP_POINTS+20*i
+    let x=la_trip_read(d.paths,at).to_i64()
+    let y=la_trip_read(d.paths,at+4).to_i64()
+    let a=x-la_trip_read(d.paths,at-20).to_i64()
+    let b=y-la_trip_read(d.paths,at-16).to_i64()
+    let c=la_trip_read(d.paths,at+20).to_i64()-x
+    let e=la_trip_read(d.paths,at+24).to_i64()-y
+    let dot=a*c+b*e
+    let cross=a*e-b*c
+    dot>0 && cross*10<dot && cross*10> -dot
+}
+
+// Monterey Park signal inventory. Check the exact direction and incoming way.
+// SIG156 Garfield NB no right. SIG157 SB and SIG159 NB no left.
+// SIG250 Wilcox SB no left and no turn on red (sign 6106).
+fn mp_approaches(map:LaSurvey)->bool needs {std.sys.Stdio} {
+    let d=map.street
+    let bans=0i32
+    // Path, incoming vertex, way, LRS record, LAD mark, phase key, type, city signal.
+    for (id,v,way,lrs,index,key,kind,sign) in [
+        (153682u64,124u64,95887524u64,430526u64,9u64,24273u64,1u64,156u64),
+        (170298,137,1363296885,430550,11,24273,1,157),
+        (76622,19,397504708,430540,1,24273,1,158),
+        (153500,24,397516725,430687,3,17449,1,154),
+        (153682,136,803235396,430567,11,17449,1,152),
+        (170298,123,397489471,430567,9,17449,1,153),
+        (161593,16,4061455,430684,1,17449,1,155),
+        (132614,16,397503435,430523,1,75907,1,161),
+        (153682,122,59197943,430512,8,75907,1,159),
+        (170298,142,95887524,430512,12,75907,1,160),
+        (153682,133,803235395,430550,10,72055,1,0),
+        (170298,130,397489458,430550,10,37129,1,0),
+        (31230,18,13349138,435264,1,3159,2,0),
+        (63384,6,13349138,435264,0,88099,2,0),
+        (153500,35,4061455,433561,4,38678,2,0),
+        (156106,77,608002005,433555,8,50421,2,0),
+        (91866,75,13391355,433555,8,50421,2,0),
+        (161593,7,608002004,433561,0,38678,2,0),
+        (156106,63,406198178,433538,7,69400,1,249),
+        (91866,83,397490339,433546,9,69400,1,250),
+        (76622,9,13384911,433291,0,69400,1,251),
+        (132614,30,1049158836,433287,2,92923,1,280),
+        (156106,61,405638552,433538,6,92923,1,278),
+        (91866,87,397490333,433538,10,92923,1,279),
+        (169857,9,608204526,433288,0,92923,1,281)] {
+        let r=la_street_route(d,id)
+        if v==0 || r.points<=v || index>=r.stops {return false}
+        let i=r.first+v
+        let k=r.signals+index*12
+        let at=LA_TRIP_POINTS+20*(i-1)
+        let attr=la_trip_read(d.paths,at+16)&0xffffff
+        if la_trip_read(d.paths,LA_TRIP_ATTR+16*attr)!=way || (la_trip_read(d.paths,at+12)&0x3fffff)!=lrs ||
+                la_trip_read(d.demand,k+4)!=key || d.demand[k+10].to_u64()!=kind {return false}
+        let mark=la_trip_read(d.demand,k).to_i64()
+        let t=la_street_clock(d.demand,i)
+        if mark>=t || t-mark>5000 {return false}
+        if sign==156 || sign==157 || sign==159 || sign==250 {
+            if i+1>=r.first+r.points || kind!=1 || !mp_through(d,i) {return false}
+            bans+=1
+        }
+    }
+    let segments=0i64
+    let distance=0i64
+    // Compare arrival offsets, route tails and the inverse function used to
+    // find a car in a fresh viewport. Raw LAD1 remains unchanged on disk.
+    for id in MP_ROUTES {
+        let r=la_street_route(d,id)
+        let tail=r.first+r.points-1
+        if la_street_clock(d.demand,tail)!=r.length {return false}
+        for j in 0u64..r.points-1 {
+            let mph=mp_limit(id,j)
+            if mph==0 {continue}
+            let i=r.first+j
+            let begin=la_street_mark(d.paths,i)
+            let end=la_street_mark(d.paths,i+1)
+            let t=la_street_clock(d.demand,i)
+            let u=la_street_clock(d.demand,i+1)
+            let dt=std.f64.round((end-begin).to_f64()*36.0/(mph.to_f64()*1.609344*0.87)).to_i64()
+            if dt<=0 || dt!=u-t || la_street_at(d,r.first,tail,begin)!=t ||
+                    la_street_seek(d.demand,r.first,tail,u-1)!=i {return false}
+            segments+=1
+            distance+=end-begin
+        }
+    }
+    std.sys.Stdio.eprintln("Monterey Park | 25 controls, ${bans} restricted approaches | ${segments} signed segments, ${distance} directed cm")
+    bans==4 && segments==189 && distance==676385
+}
+
+// Independent local pins (cm). Verify record orientation, approach
+// registration and the renderer path. Measurements refer to the art,
+// not centimetre precision in the field.
+fn road_walk_register(data:[u8])->bool needs {std.sys.Stdio} {
+    let pins=[(1035600i32, -202417i32),(1035600, -199814),(1036603, -201009),
+        (1033891, -201000),(1065751, -168351),(1063223, -165706),(1063185, -167143),
+        (1083967, -245600),(1086358, -245591),(1084034, -236200),(1086512, -236200),
+        (1085416, -246496),(1085600, -234936),(1071917, -174788),(1073164, -176160),
+        (1071459, -175800),(1073448, -175800),(1089913, -175800),(1091703, -175800),
+        (1091114, -174891)]
+    if data.len()!=LA_REGIONAL_ROAD_BYTES || pins.len()!=MP_WALKS.len() {return false}
+    let bars=0i32
+    for k in 0u64..MP_WALKS.len() {
+        let (j,cm,ladder)=MP_WALKS[k]
+        let key=mp_key(j)
+        let tile=(key>>20).to_u64()
+        let index=64+(tile*6+mp_tier(j))*4
+        if la_trip_read(data,index)>j || la_trip_read(data,index+4)<=j {return false}
+        let p=la_highway_pin(data,key,0.0)
+        let e=p.east*100.0+p.de*cm.to_f64()
+        let n=p.north*100.0+p.dn*cm.to_f64()
+        if !std.f64.is_finite(e) || !std.f64.is_finite(n) ||
+                std.f64.abs(e-pins[k].0.to_f64())>1.5 || std.f64.abs(n-pins[k].1.to_f64())>1.5 {return false}
+        if ladder {bars+=1}
+    }
+    // A change of deck rank must still hide the paint. Keep the test
+    // buffer independent of the regional ground and of the live cache.
+    let v=LaView{east:10700.0,north: -2050.0,zoom:2.2}
+    let frame=Vec.filled(1280*832,0u32)
+    let field=[1.0f64;768]
+    let cover=Vec.filled(1280*832,45u8)
+    let sites=mp_crosswalks(mut frame,data,cover,v,256,field)
+    if sites!=20 || bars!=10 {return false}
+    for i in 0u64..cover.len() {cover[i]=129}
+    if mp_crosswalks(mut frame,data,cover,v,256,field)!=0 {return false}
+    std.sys.Stdio.eprintln("Monterey Park | ${sites} marked crossings, ${bars} ladders, 0 on a test deck")
+    true
+}

@@ -1,0 +1,72 @@
+namespace projector
+
+// One continuous slope field for reflected spray, shoreline and sky.
+// Split a long timestamp first to retain sub-second motion after years.
+fn wave_time(ms:i64)->u32 {
+    (((ms%3800+3800)%3800)*1024/3800).to_u32()+(((ms%2360+2360)%2360)*1024/2360).to_u32()*1024
+}
+
+fn wave_place(x:i32,y:i32)->u32 {
+    ((x*55+y*97)%1024+(x*173+y*39)%1024*1024).to_u32()
+}
+
+fn water_slope(phase:u32,place:u32)->i32 {
+    let a=wave_slope((phase&1023)+(place&1023))
+    let b=wave_slope((phase>>10)+(place>>10))
+    (a*5+b*3)/8
+}
+
+fn lake_normal(s:i32)->Beam {
+    let a=std.i32.abs(s).to_f64()/256.0
+    if s<0 {return beam_unit(Beam{e: -0.061*a,n:0.023*a,z:1.0})}
+    beam_unit(Beam{e:0.049*a,n: -0.032*a,z:1.0})
+}
+
+@derive(Copy)
+struct DropImage {x:f64,y:f64,reflectance:f64}
+
+// Solve the reflection point backwards from the same ballistic droplet
+// as the direct view. Its height is already in projected sample units.
+// At rest, spray at y-height has its mirror at y+height. A tilted patch
+// moves that intersection both laterally and along the view direction.
+fn drop_image(x:f64,y:f64,height:f64,normal:Beam)->DropImage {
+    let eye=beam_view()
+    let ray=beam_mirror(eye,normal)
+    if ray.z<=0.0 || height<0.0 {return DropImage{x:x,y:y,reflectance:0.0}}
+    let travel=height/(0.275*ray.z)
+    let d=beam_ground(ray)
+    let fresnel=beam_fresnel(beam_dot(eye,normal),1.333)
+    DropImage{x:x-travel*d.x,y:y-travel*d.y,reflectance:fresnel}
+}
+
+fn moving_drop(x:f64,y:f64,height:f64,phase:u32)->DropImage {
+    let a=((x*55.0+(y+height)*97.0).to_i32()%1024).to_u32()
+    let b=((x*173.0+(y+height)*39.0).to_i32()%1024).to_u32()
+    drop_image(x,y,height,lake_normal(water_slope(phase,a+b*1024)))
+}
+
+fn lake_ink(mut buf:[u32],wet:[u8],x:i32,y:i32,c:u32,power:i32) {
+    if wet.len()==110*84 {
+        if x<795 || y<516 || x>=905 || y>=600 || wet[((y-516)*110+x-795).to_u64()]==0 {return}
+    }
+    jet_glimmer(mut buf,x,y,c,power)
+}
+
+test "A moving jet and its ray image share a waterline and never reflect onto dry land" {
+    let p=drop_image(830.8,551.0,12.5,lake_normal(0))
+    assert std.f64.abs(p.x-830.8)<0.0001 && std.f64.abs(p.y-563.5)<0.0001
+    assert p.reflectance>0.02 && p.reflectance<0.04
+    let a=drop_image(824.0,540.0,0.0,lake_normal(168))
+    assert a.x==824.0 && a.y==540.0
+    let b=drop_image(830.8,551.0,12.5,lake_normal(240))
+    assert b.x<830.8 && b.y>551.0
+    let frame=Vec.filled(1280*832,0u32)
+    let wet=[0u8;9240]
+    let j=1280u64*552+822
+    lake_ink(mut frame,wet,822,552,0xffeec3,170)
+    assert frame[j]==0
+    wet[36*110+27]=1
+    lake_ink(mut frame,wet,822,552,0xffeec3,170)
+    assert frame[j]!=0 && frame[j+1]==0
+    assert wave_time(0)==wave_time(224200) && wave_time(11)!=wave_time(19)
+}

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Offline check of the six prepared region files. No art or desktop needed.
 set -euo pipefail
-if [[ $# != 1 && ( $# != 2 || ${2:-} != --homes ) ]]; then
-    echo "Usage: $0 REGIONAL_DIRECTORY [--homes]" >&2
+if [[ $# != 1 && ( $# != 2 || ( ${2:-} != --homes && ${2:-} != --infill ) ) ]]; then
+    echo "Usage: $0 REGIONAL_DIRECTORY [--homes|--infill]" >&2
     exit 2
 fi
 root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)

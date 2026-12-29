@@ -1,0 +1,143 @@
+namespace projector
+
+// IEC sRGB, nearest 12-bit linear radiance for the 256 channel values.
+// u=c/255, below 0.04045 use u/12.92, else ((u+0.055)/1.055)^2.4.
+// All energy multiplication and reflection mixing follows this lookup.
+fn ray_linear()->[u32;256] {
+    [
+        0u32,1,2,4,5,6,7,9,10,11,12,14,15,16,18,20,
+        21,23,25,27,29,31,33,35,37,40,42,45,48,50,53,56,
+        59,62,66,69,72,76,79,83,87,91,95,99,103,107,112,116,
+        121,126,131,136,141,146,151,156,162,168,173,179,185,191,197,204,
+        210,216,223,230,237,244,251,258,265,273,280,288,296,304,312,320,
+        329,337,346,354,363,372,381,390,400,409,419,428,438,448,458,469,
+        479,490,500,511,522,533,544,555,567,578,590,602,614,626,639,651,
+        664,676,689,702,715,728,742,755,769,783,797,811,825,840,854,869,
+        884,899,914,929,945,960,976,992,1008,1024,1041,1057,1074,1091,1108,1125,
+        1142,1159,1177,1195,1213,1231,1249,1267,1286,1304,1323,1342,1361,1381,1400,1420,
+        1440,1459,1480,1500,1520,1541,1562,1582,1603,1625,1646,1668,1689,1711,1733,1755,
+        1778,1800,1823,1846,1869,1892,1916,1939,1963,1987,2011,2035,2059,2084,2109,2133,
+        2159,2184,2209,2235,2260,2286,2312,2339,2365,2392,2419,2446,2473,2500,2527,2555,
+        2583,2611,2639,2668,2696,2725,2754,2783,2812,2841,2871,2901,2931,2961,2991,3022,
+        3052,3083,3114,3146,3177,3209,3240,3272,3304,3337,3369,3402,3435,3468,3501,3535,
+        3568,3602,3636,3670,3705,3739,3774,3809,3844,3879,3915,3950,3986,4022,4059,4095
+    ]
+}
+
+fn ray_encode(table:[u32])->Vec<u8> {
+    let back=Vec.filled(4096,0u8)
+    let value=0u64
+    for k in 0u64..back.len() {
+        while value<255 && table[value]+table[value+1]<2*k.to_u32() {value+=1}
+        back[k]=value.to_u8()
+    }
+    back
+}
+
+@derive(Copy)
+struct RayTones {
+    r:u32=0,g:u32=0,b:u32=0
+}
+
+fn ray_weights(p:Reflector)->RayTones {
+    let f=beam_fresnel(beam_dot(p.normal,beam_view()),ray_eta(p.kind))
+    let tint=ray_coat(p.kind)
+    let w=4096.0*p.coverage
+    RayTones{r:std.f64.round((f+(1.0-f)*tint.e)*w).to_u32(),
+        g:std.f64.round((f+(1.0-f)*tint.n)*w).to_u32(),b:std.f64.round((f+(1.0-f)*tint.z)*w).to_u32()}
+}
+
+// Clear line to the moving sun. The finite top of the survey gives an
+// early exit at high elevation. Check the full column for a low sun.
+fn ray_solar(raw:[u8],p:Reflector,sun:Beam)->u32 {
+    if sun.z<=0.0 || beam_dot(p.normal,sun)<=0.0 {return 0}
+    let alpha=ray_roughness(p.kind)
+    let spec=beam_specular(beam_view(),p.normal,sun,alpha,ray_eta(p.kind))
+    let energy=std.f64.min(2.0,4.8*spec*p.coverage)
+    if energy<0.00025 {return 0}
+    let o=ray_origin(p)
+    let distance=std.f64.min(8500.0,(465.0-p.z)/sun.z)
+    let hit=beam_trace(raw,beam_grid(),o.x,o.y,o.z,sun,distance,if p.kind==.Water {0.08f64} else {6.0})
+    if hit.kind!=0 {return 0}
+    std.f64.round(4096.0*energy).to_u32()
+}
+
+@derive(Copy)
+struct RayFlux {
+    wet:bool=false,reflected:RayTones=RayTones{},primary:u32=0,secondary:u32=0,bounce:u32=0
+    side:u32=0,facet:u32=0,tilted:u32=0,other:u32=0,glint:u32=1024
+    sun:u32=0,sunlight:u32=0,bulb:u32=0,energy:u32=0
+    bulb2:u32=0,near:u32=0,bulb3:u32=0,far:u32=0
+}
+
+@inline
+priv fn linear_channel(table:[u32],color:u32,shift:u32)->u32 {
+    table[((color>>shift)&255).to_u64()]
+}
+
+// The unreflected fraction belongs to the lit interior or pool bed.
+// Preserve self-emission on a window, LED or jet. Bright specular
+// highlights roll off into the display range at the end of the pass.
+@inline
+priv fn ray_channel(table:[u32],back:[u8],color:u32,q:RayFlux,w:u32,shift:u32,hold:u32)->u32 {
+    let base=linear_channel(table,color,shift)
+    let first=linear_channel(table,q.primary,shift)
+    let light=if q.bounce==0 {first} else {
+        (first*(4096-q.bounce)+linear_channel(table,q.secondary,shift)*q.bounce+2048)>>12
+    }
+    if q.facet>0 {
+        let side=linear_channel(table,q.side,shift)
+        if q.other>0 {
+            side=(side*(4096-q.other)+linear_channel(table,q.tilted,shift)*q.other+2048)>>12
+        }
+        light=(light*(4096-q.facet)+side*q.facet+2048)>>12
+    }
+    let transmit=if light>=base {4096-w} else {4096-(w*hold>>8)}
+    let reflected=if light>=base {w} else {w*hold>>8}
+    let energy=linear_channel(table,q.sunlight,shift)*q.sun+linear_channel(table,q.bulb,shift)*q.energy
+    if q.near!=0 {energy+=linear_channel(table,q.bulb2,shift)*q.near}
+    if q.far!=0 {energy+=linear_channel(table,q.bulb3,shift)*q.far}
+    if q.wet {energy=(energy>>10)*q.glint}
+    let sum=(base*transmit+light*reflected+energy+2048)>>12
+    let knee=std.num.max(3328u32,base)
+    let output=if sum<=knee {sum} else {
+        let over=sum-knee
+        let left=4095-knee
+        knee+over*left/(over+left)
+    }
+    back[output.to_u64()].to_u32()
+}
+
+fn ray_apply(table:[u32],back:[u8],color:u32,q:RayFlux)->u32 {
+    let m=std.num.max((color>>16)&255,std.num.max((color>>8)&255,color&255))
+    let hold=if m<=144 {256u32} else {(255-m)*256/111}
+    let w=q.reflected
+    let r=ray_channel(table,back,color,q,w.r,16,hold)
+    let g=ray_channel(table,back,color,q,w.g,8,hold)
+    let b=ray_channel(table,back,color,q,w.b,0,hold)
+    (color&0xff000000)|(r<<16)|(g<<8)|b
+}
+
+test "Glass energy is linear and flat black, hot windows and neutral mixes retain their flags" {
+    let linear=ray_linear()
+    let encode=ray_encode(linear)
+    for c in 0u32..256 {
+        let pixel=0xab000000|c*65793
+        assert ray_apply(linear,encode,pixel,RayFlux{})==pixel
+    }
+    let q=RayFlux{primary:0xffffff,reflected:RayTones{r:2048,g:2048,b:2048}}
+    let gray=ray_apply(linear,encode,0x99000000,q)
+    assert gray==0x99bcbcbc
+    q.primary=0
+    assert ray_apply(linear,encode,0xffffffff,q)==0xffffffff
+    q.secondary=0xffffff
+    q.bounce=2048
+    let quarter=ray_apply(linear,encode,0,q)
+    assert quarter==0x898989
+    q.bulb=0xffebcd
+    q.energy=6144
+    q.sun=8192
+    q.sunlight=0xffffff
+    assert ray_apply(linear,encode,0xffffffff,q)==0xffffffff
+    assert luma(ray_apply(linear,encode,0,q))>230
+}

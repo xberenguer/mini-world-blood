@@ -1,0 +1,119 @@
+namespace projector
+
+// OPP1. Independent Census TIGER/Line axes at millimetre offsets in
+// EPSG:32611. Distances increase WITH each stream. Never mirror the I15B
+// position across an arbitrary median. See docs/world/OPPOSITE.md.
+const OPP_BYTES:u64=98712
+const OPP_START:u64=256
+
+priv fn opposite_distance(data:[u8],i:u64)->f64 {
+    std.bytes.load_u32_le(data,OPP_START+16*i).to_f64()*0.001
+}
+
+// Called once, only after validating the matching I15B and TRS1 inputs.
+fn opposite_valid(data:[u8])->bool {
+    if data.len()!=OPP_BYTES {return false}
+    let header=[0x3150504fu32,98712,32611,1000,380928,3763200,65415645,47936746,
+        128,2,64,256,4027,16,64688,5063,4,84940,3387,4,98488,7,32]
+    for i in 0u64..header.len() {
+        if std.bytes.load_u32_le(data,i*4)!=header[i] {return false}
+    }
+    std.hash.crc32c(data)==0x00524ffc
+}
+
+priv fn opposite_chord(data:[u8],i:u64,q:f64,stage:u32)->I15Pin {
+    let start=opposite_distance(data,i)
+    let end=opposite_distance(data,i+1)
+    if !(q>=start && q<=end && end>start) {return I15Pin{}}
+    let a=OPP_START+16*i
+    let e=std.bytes.load_u32_le(data,a+4).to_f64()
+    let n=std.bytes.load_u32_le(data,a+8).to_f64()
+    let dx=std.bytes.load_u32_le(data,a+20).to_f64()-e
+    let dy=std.bytes.load_u32_le(data,a+24).to_f64()-n
+    let norm=std.f64.sqrt(dx*dx+dy*dy)
+    if norm<1.0 {return I15Pin{}}
+    let f=(q-start)/(end-start)
+    I15Pin{metre:q,east:380928.0+(e+f*dx)*0.001,north:3763200.0+(n+f*dy)*0.001,
+        de:dx/norm,dn:dy/norm,stage:stage}
+}
+
+priv fn opposite_index(data:[u8],q:f64,stage:u32)->u64 {
+    let lo=if stage==2 {0u64} else {3256u64}
+    let hi=if stage==2 {3255u64} else {4026u64}
+    while lo+1<hi {
+        let mid=(lo+hi)/2
+        if opposite_distance(data,mid)<=q {lo=mid} else {hi=mid}
+    }
+    lo
+}
+
+fn opposite_sample(data:[u8],q:f64,stage:u32)->I15Pin {
+    if data.len()!=OPP_BYTES || (stage!=2 && stage!=4) {return I15Pin{}}
+    opposite_chord(data,opposite_index(data,q,stage),q,stage)
+}
+
+test "Atlas opposite requires the pinned survey and does not cross the highway break" {
+    assert !opposite_valid([]) && opposite_sample([],1.0,2).stage==0
+    let blank=Vec.filled(OPP_BYTES,0u8)
+    assert !opposite_valid(blank)
+    assert opposite_sample(blank,100.0,2).stage==0
+    assert opposite_sample(blank,100.0,4).stage==0
+    assert opposite_sample(blank,100.0,3).stage==0
+    assert opposite_index(blank,1.0,2)<3255
+    assert opposite_index(blank,0.0,4)>=3256
+}
+
+priv fn opposite_lane_index(runs:[(f64,i32,i32)],q:f64)->u64 {
+    let i=0u64
+    let j=runs.len()
+    while i+1<j {
+        let k=(i+j)/2
+        if runs[k].0<=q {i=k} else {j=k}
+    }
+    i
+}
+
+fn opposite_lanes(q:f64,stage:u32)->i32 {
+    if stage==2 && q>=0.0 && q<=315069.035 {
+        return ATLAS_NORTH_LANES[opposite_lane_index(ATLAS_NORTH_LANES,q)].1
+    }
+    if stage==4 && q>=60992.0 && q<62094.0 {
+        return ATLAS_EAST_LANES[opposite_lane_index(ATLAS_EAST_LANES,q)].1
+    }
+    0
+}
+
+priv fn opposite_window(data:[u8],l:AtlasDriveLens,stage:u32)->AtlasDriveRange {
+    if data.len()!=OPP_BYTES {return AtlasDriveRange{}}
+    let p=AtlasTraffic{lens:l}
+    let low=if stage==2 {133.494f64} else {60992.056}
+    let high=if stage==2 {315069.035f64} else {62093.782}
+    let i=opposite_index(data,low,stage)
+    let last=opposite_index(data,high,stage)+1
+    while i<last {
+        let j=std.num.min(i+32,last)
+        let start=opposite_distance(data,i)
+        let stop=opposite_distance(data,j)
+        let a=opposite_chord(data,i,start,stage)
+        let r=l.radius+stop-start+1.0
+        if std.f64.abs(a.east-l.v.east)<r && std.f64.abs(a.north-l.v.north)<r {
+            for k in i..j {
+                let left=opposite_chord(data,k,opposite_distance(data,k),stage)
+                let right=opposite_chord(data,k,opposite_distance(data,k+1),stage)
+                atlas_traffic_chord(mut p,left,right)
+            }
+        }
+        i=j
+    }
+    AtlasDriveRange{low:std.f64.max(p.lo,low),high:std.f64.min(p.hi,high)}
+}
+
+test "Atlas opposite leaves the I-215 evidence gap open and separates the Primm and Cajon profiles" {
+    assert opposite_lanes(297068.02,2)==2
+    assert opposite_lanes(309312.90,2)==3
+    assert opposite_lanes(32280.50,2)==4
+    assert opposite_lanes(150000.0,2)==2
+    assert opposite_lanes(22124.99,2)>0 && opposite_lanes(22125.0,2)==0
+    assert opposite_lanes(22994.99,2)==0 && opposite_lanes(22995.0,2)>0
+    assert opposite_lanes(61000.0,4)==5 && opposite_lanes(62094.0,4)==0
+}

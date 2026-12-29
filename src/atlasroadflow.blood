@@ -1,0 +1,520 @@
+namespace projector
+
+// A physical vehicle has one ticket in the clock of its direction and
+// lane. Its type, paint and position never depend on the set in view.
+// A tick is a candidate, not a car. Each load admits only a subset.
+const FLEET_SLOTS:i32=2000
+const FLEET_TICK:i64=1800
+const FLEET_HEAVY:i32=500
+
+struct AtlasRoadPool {
+    reserved:[JeanLane;6]=[JeanLane{};6]
+    jean:Vec<WideTap>=Vec.filled(0,WideTap{at:0,keep:0,add:0})
+    items:Vec<AtlasTrafficPass>=Vec.filled(0,AtlasTrafficPass{}),n:u64=0
+}
+
+priv fn atlas_road_visible(p:AtlasTraffic)->bool {
+    p.jean || p.lo<p.hi || p.north.low<p.north.high || p.east.low<p.east.high
+}
+
+// Reuse a high water mark. Sort only within one screen scanline. The
+// depth list references stable indices, even if an append relocates storage.
+priv fn fleet_store(mut pool:AtlasRoadPool,mut rows:[u64],item:AtlasTrafficPass) {
+    let key=std.num.clamp(std.f64.floor(item.pass.depth).to_i32()+32,0,895).to_u64()
+    let at=rows[key]
+    let before=0u64
+    while at>0 && pool.items[at-1].pass.depth<=item.pass.depth {
+        before=at
+        at=pool.items[at-1].next
+    }
+    if pool.n==pool.items.len() {pool.items.push(item)}
+    else {pool.items[pool.n]=item}
+    pool.items[pool.n].next=at
+    pool.n+=1
+    if before==0 {rows[key]=pool.n} else {pool.items[before-1].next=pool.n}
+}
+
+// Five shifts on a 40 by 50 grid form a permutation for every chosen
+// lane and hour. An admission target N therefore gets exactly N tickets,
+// with runs and gaps and no frame-to-frame randomness.
+priv fn fleet_order(j:i64,salt:i32)->i32 {
+    let index=((j%2000+2000)%2000).to_i32()
+    let s=grain(salt,3101)
+    let x=index%40
+    let y=index/40
+    x=(x+grain(y,s))%40
+    y=(y+grain(x,s+1))%50
+    x=(x+grain(y,s+2))%40
+    y=(y+grain(x,s+3))%50
+    x=(x+grain(y,s+4))%40
+    y*40+x
+}
+
+// Measure hourly shape at a counter, scale the full 336 direction-hours
+// together. Neither dividing by two nor multiplying by lanes is valid.
+priv fn fleet_volume(aadt:i32,profile:i32,north:bool,week_hour:i32)->i32 {
+    let index=336*profile+week_hour+(if north {0i32} else {168})
+    let full=ATLAS_TMAS_WEEK[profile.to_u64()].to_i64()
+    let total=7*(if aadt<0 { -aadt} else {aadt}).to_i64()
+    let c=ATLAS_TMAS_CDF[(336*profile).to_u64()]
+    let lo=(ATLAS_TMAS_CDF[index.to_u64()]-c).to_i64()
+    let hi=(ATLAS_TMAS_CDF[index.to_u64()+1]-c).to_i64()
+    // Round boundaries, not each bin. The 336 bins sum to exactly 7x AADT.
+    ((total*hi+full/2)/full-(total*lo+full/2)/full).to_i32()
+}
+
+// lane 0 follows the driver. Positive lanes are to its right. Keep a
+// fixed subset of the right-hand tickets for articulated vehicles.
+// When the mix is infeasible, conserve total flow up to capacity first.
+priv fn fleet_quota(request:i32,bp:i32,lanes:i32,lane:i32,truck:bool)->i32 {
+    if lanes<1 || lane< -((lanes-1)/2) || lane>lanes/2 {return 0}
+    let outside=lanes/2
+    let inside=lanes-outside
+    let n=std.num.clamp(request,0,lanes*FLEET_SLOTS)
+    let cap=outside*FLEET_HEAVY
+    let heavy=std.num.clamp((n*bp+5000)/10000,
+        std.num.max(0,n-(lanes*FLEET_SLOTS-cap)),std.num.min(n,cap))
+    if truck {
+        if lane<=0 {return 0}
+        return (heavy+outside-lane)/outside
+    }
+    let cars=n-heavy
+    let right=std.num.clamp((n*outside+lanes/2)/lanes-heavy,
+        std.num.max(0,cars-inside*FLEET_SLOTS),std.num.min(cars,outside*(FLEET_SLOTS-FLEET_HEAVY)))
+    if lane>0 {return (right+outside-lane)/outside}
+    (cars-right+inside-1+lane)/inside
+}
+
+// The two Jean directions peak at 96 and 5 modeled five-axle
+// vehicles in the middle and left lanes. Use the high end of the
+// permutation so ordinary passenger ranks keep their existing order.
+priv fn fleet_rig_slots(lane:i32)->i32 {
+    if lane>0 {FLEET_HEAVY} else if lane==0 {96} else if lane== -1 {5} else {0}
+}
+
+// Modeled lane paces. Each row gives the virtual end in metres and
+// the slow and fast reference speeds in m/s.
+// Mapped speed context comes from docs/world/I15PROFILE.md,
+// ATLAS_NORTH_LANES and ATLAS_EAST_LANES. Keep unverified gaps hidden.
+// © OpenStreetMap contributors, ODbL. No live or inferred speed limits.
+const FLEET_SB_SPEED:[(f64,f64,f64);10]=[
+    (71500.0f64,24.3f64,30.6f64),(73020.0,18.0,21.0),
+    (73670.0,15.4,15.4),(75800.0,18.0,21.0),
+    (238000.0,24.3,30.8),(255000.0,22.3,26.6),
+    (280000.0,24.3,30.8),(309000.0,22.3,26.6),
+    (339000.0,19.5,24.3),(430000.0,22.3,26.6)]
+const FLEET_NB_SPEED:[(f64,f64,f64);7]=[
+    (21000.0f64,22.3f64,26.6f64),(49200.0,19.5,24.3),
+    (78800.0,22.3,26.6),(104000.0,24.3,30.8),
+    (121000.0,22.3,26.6),(296450.079,24.3,30.8),(360000.0,25.3,30.8)]
+
+@inline
+priv fn fleet_rate(lane:i32,slow:f64,fast:f64)->f64 {
+    if lane>0 {slow-0.64*(lane-1).to_f64()}
+    else if lane==0 {fast-1.72} else if lane== -1 {fast-0.42} else {fast}
+}
+
+@inline
+priv fn fleet_band(leg:u32,lane:i32,k:u64)->(f64,f64) {
+    let (end,slow,fast)=if leg==3 {FLEET_NB_SPEED[k]} else {FLEET_SB_SPEED[k]}
+    if leg==2 && k==2 {return (end,slow)}
+    let v=fleet_rate(lane,slow,fast)
+    if leg==2 && (k==1 || k==3) {
+        // Match the original lane time for the 4100 m approach and
+        // the following 200 m of open road. Reserve 650 m
+        // at 15.4 m/s around the 35 mph inspection lane, still masked.
+        // The other 3650 m stay below 55 mph. Even the fastest recovery
+        // starts after 75625 m (75800 - 7 * 22.881 > 75639).
+        let after=fleet_rate(lane,FLEET_SB_SPEED[4].1,FLEET_SB_SPEED[4].2)
+        return (end,3650.0/(4100.0/v+200.0/after-650.0/15.4))
+    }
+    (end,v)
+}
+
+// Integral of smoothstep velocity, relative to the old clock corner.
+// At +/-half it joins both linear pieces in position, speed and
+// acceleration. Only forward distance queries inside a ramp need Newton.
+@inline
+priv fn fleet_ramp(v:f64,w:f64,half:f64,t:f64)->f64 {
+    let u=(t+half)/(2.0*half)
+    v*t+(w-v)*half*u*u*u*(2.0-u)
+}
+
+priv fn fleet_seconds(v:f64,w:f64,half:f64,x:f64)->f64 {
+    let t=if x<0.0 {x/v} else {x/w}
+    for _ in 0..4 {
+        let u=(t+half)/(2.0*half)
+        let speed=v+(w-v)*u*u*(3.0-2.0*u)
+        t-=(fleet_ramp(v,w,half,t)-x)/speed
+    }
+    t
+}
+
+priv fn fleet_clock(leg:u32,lane:i32,x:f64,inverse:bool)->f64 {
+    if leg==4 || leg==5 {
+        let v=std.f64.clamp(25.44-lane.to_f64()*1.35,21.0,28.5)
+        return if inverse {x*v} else {x/v}
+    }
+    let total=0.0f64
+    let prev=0.0f64
+    let rest=x
+    let n=if leg==3 {FLEET_NB_SPEED.len()} else {FLEET_SB_SPEED.len()}
+    for k in 0u64..n {
+        let (end,v)=fleet_band(leg,lane,k)
+        let ds=end-prev
+        let dt=ds/v
+        let a=if inverse {dt} else {ds}
+        let b=if inverse {ds} else {dt}
+        // Only 17.921 m to the NB Primm counter. Its 1 m/s step
+        // takes 1.30 s and finishes before the measurement line.
+        let half=if leg==3 && end==296450.079 {0.65f64} else {7.0}
+        let d=rest-a
+        let before=if inverse {half} else {half*v}
+        if k+1==n || d<= -before {
+            return total+(if inverse {rest*v} else {rest/v})
+        }
+        if inverse {
+            if d<half {
+                let w=fleet_band(leg,lane,k+1).1
+                return total+b+fleet_ramp(v,w,half,d)
+            }
+        } else {
+            let w=fleet_band(leg,lane,k+1).1
+            if d<half*w {return total+b+fleet_seconds(v,w,half,d)}
+        }
+        rest=d
+        total+=b
+        prev=end
+    }
+    0.0
+}
+
+@derive(Copy)
+struct AtlasTicket {
+    leg:u32=2,lane:i32=0,truck:bool=false,rank:i32=0,epoch:i64=0
+    h0:i32=0,h1:i32=0,h2:i32=0
+    from:i64=0,first:i64=0,length:i64=1,rotation:i64=0,bias:i64=0
+}
+
+// Evaluate the profile at the time THIS vehicle passes its measuring
+// point. An hour rollover on the user's clock cannot replace the fleet.
+priv fn fleet_hour(ms:i64)->i32 {
+    let v=vegas_date(ms)
+    ((v.weekday+6)%7)*24+v.hour
+}
+
+priv fn fleet_meter(leg:u32,i:u64)->f64 {
+    if leg==2 {[49764.44f64,62606.50,327445.82][i]}
+    else if leg==3 {[309312.90f64,296468.0,32280.50][i]}
+    else if leg==4 {360963.84f64} else {61365.0f64}
+}
+
+priv fn fleet_duty(leg:u32,lane:i32,j:i64)->AtlasTicket {
+    let t=j*FLEET_TICK
+    let salt=fleet_salt(leg,lane)
+    let bias=(grain(salt,2199)%1440).to_i64()+180
+    let job=AtlasTicket{leg:leg,lane:lane,from:t-3600000,epoch:t+3600000,bias:bias}
+    for i in 0..3 {
+        let station=fleet_meter(leg,i)
+        let shift=std.f64.round(fleet_clock(leg,lane,station,false)*1000.0).to_i64()
+        let stamp=t+shift+bias
+        let h=fleet_hour(stamp)
+        job.from=std.num.max(job.from,t-stamp%3600000)
+        job.epoch=std.num.min(job.epoch,t+3600000-stamp%3600000)
+        if i==0 {job.h0=h} else if i==1 {job.h1=h} else {job.h2=h}
+    }
+    // Rotate only within the intersection of all meter-hour windows.
+    // Every full counter-hour still sees a permutation of 0..1999.
+    job.first=(job.from+FLEET_TICK-1)/FLEET_TICK
+    job.length=(job.epoch+FLEET_TICK-1)/FLEET_TICK-job.first
+    job.rotation=grain((job.first%1000000000).to_i32(),salt+59).to_i64()%job.length
+    job
+}
+
+// Only use a measured distribution in its own counter section, with
+// the same direction and lane count. The FHWA lane number starts at
+// the right shoulder. The ticket's positive offsets point to that side.
+priv fn fleet_meter_quota(request:i32,n:i32,lane:i32,truck:bool,key:u64)->i32 {
+    let (right,left)=ATLAS_TMAS_OUTER[key]
+    let volume=std.num.clamp(request,0,n*FLEET_SLOTS)
+    let outer=std.num.clamp((volume*right+5000)/10000,
+        std.num.max(0,volume-(n-1)*FLEET_SLOTS),std.num.min(FLEET_SLOTS,volume))
+    if lane>1 || lane<2-n {return 0}
+    let rest=volume-outer
+    let inside=if n==2 {rest} else {std.num.clamp((volume*left+5000)/10000,
+        std.num.max(0,rest-FLEET_SLOTS),std.num.min(FLEET_SLOTS,rest))}
+    let count=if lane==1 {outer} else if lane==2-n {inside} else {rest-inside}
+    let mix=ATLAS_TMAS_RIGS[key]
+    let target=if lane==1 {mix.0} else if lane==0 {mix.1} else {mix.2}
+    let cap=fleet_rig_slots(lane)
+    let heavy=std.num.clamp(target,std.num.max(0,count-(FLEET_SLOTS-cap)),std.num.min(count,cap))
+    if truck {heavy} else {count-heavy}
+}
+
+priv fn fleet_lane_quota(q:AtlasTicket,need:i32,n:i32,section:(f64,i32,i32,i32),hour:i32)->i32 {
+    if section.2==0 && n==3 &&
+            ((q.leg==2 && section.0==45280.0) || (q.leg==3 && section.0==297082.5)) {
+        let key=if q.leg==2 {168+hour} else {hour}
+        return fleet_meter_quota(need,n,q.lane,q.truck,key.to_u64())
+    }
+    if section.2==1 && ((q.leg==2 && n==3 && section.0==62006.22) ||
+            (q.leg==3 && n==2 && section.0==296450.079)) {
+        let key=if q.leg==2 {504+hour} else {336+hour}
+        return fleet_meter_quota(need,n,q.lane,q.truck,key.to_u64())
+    }
+    fleet_quota(need,section.3,n,q.lane,q.truck)
+}
+
+priv fn fleet_cut(q:AtlasTicket,n:i32,section:(f64,i32,i32,i32))->f64 {
+    let hour=if section.2==0 {q.h0} else if section.2==1 {q.h1} else {q.h2}
+    let need=fleet_volume(section.1,section.2,(q.leg&1)!=0,hour)
+    let quota=fleet_lane_quota(q,need,n,section,hour)
+    if q.rank<quota {1.0} else {0.0}
+}
+
+// Keep the meter cross section at its complete volume, even when
+// one endpoint lies only a few metres from the counter.
+priv fn fleet_blend(leg:u32,s:f64,bound:f64)->f64 {
+    let center=bound
+    for i in 0u64..3 {
+        let m=fleet_meter(leg,i)
+        if m<bound && m+40.0>bound {center=m+40.0}
+        if m>=bound && m-40.0<bound {center=m-40.0}
+    }
+    roof_curve((s-center+40.0)/80.0)
+}
+
+priv fn fleet_level(q:AtlasTicket,s:f64,n:i32,sections:[(f64,i32,i32,i32)])->f64 {
+    let i=0u64
+    let hi=sections.len()
+    while i+1<hi {
+        let k=(i+hi)/2
+        if s<sections[k].0 {hi=k} else {i=k}
+    }
+    let main=fleet_cut(q,n,sections[i])
+    // A subset continues across a boundary with no opacity change. Only
+    // the differing admissions fade through the short unsurveyed merge.
+    if i>0 && s-sections[i].0<80.0 {
+        return ridge_lerp(fleet_cut(q,n,sections[i-1]),main,fleet_blend(q.leg,s,sections[i].0))
+    }
+    if i+1<sections.len() && sections[i+1].0-s<80.0 {
+        return ridge_lerp(main,fleet_cut(q,n,sections[i+1]),fleet_blend(q.leg,s,sections[i+1].0))
+    }
+    main
+}
+
+priv fn fleet_density(q:AtlasTicket,s:f64,n:i32)->f64 {
+    if n<=0 {return 0.0}
+    if q.leg==2 {return fleet_level(q,s,n,ATLAS_SOUTH_FLOW)}
+    if q.leg==3 {return fleet_level(q,s,n,ATLAS_NORTH_FLOW)}
+    // West leg of I-10 at Ontario. Keep the opposing connector separate.
+    fleet_cut(q,n,(0.0f64,226000i32,2i32,300i32))
+}
+
+priv fn fleet_width(s:f64,leg:u32)->i32 {
+    if (leg&1)==0 {return trip_lane_count(s)}
+    let n=opposite_lanes(s,leg-1)
+    if leg==3 {width_through(s,n)} else {n}
+}
+
+// Bound candidate work by the actual road in this view. Look on both
+// sides of the window for a taper. A brief wider section in the middle
+// must count even when both endpoints have fewer lanes.
+priv fn fleet_margin(leg:u32)->f64 {
+    if (leg&1)==0 {28.0f64} else {22.0}
+}
+
+priv fn fleet_window_lanes(leg:u32,a:f64,b:f64)->i32 {
+    if !(b>a) {return 0}
+    let pad=fleet_margin(leg)
+    let left=a-pad
+    let right=b+pad
+    let peak=if leg==3 {opposite_lanes(left,2)} else {fleet_width(left,leg)}
+    if (leg&1)==0 {
+        for row in TRIP_LANES {
+            if row.0>right {break}
+            if row.0>left && row.1>peak {peak=row.1}
+        }
+    } else if leg==3 {
+        for row in ATLAS_NORTH_LANES {
+            if row.0>right {break}
+            if row.0>left && row.1>peak {peak=row.1}
+        }
+    } else {
+        for row in ATLAS_EAST_LANES {
+            if row.0>right {break}
+            if row.0>left && row.1>peak {peak=row.1}
+        }
+    }
+    peak
+}
+
+// Keep each taper shorter than the shortest auxiliary lane. On the NB survey the route is
+// the middle of the carriageway, while I15B follows the driver's lane.
+priv fn fleet_placement(q:AtlasTicket,at:f64)->MapPin {
+    let pad=fleet_margin(q.leg)
+    let a=fleet_width(at-pad,q.leg)
+    let b=fleet_width(at+pad,q.leg)
+    let weight=fleet_density(q,at,a)
+    let shift=if a%2==0 {0.5f64} else {0.0}
+    if a!=b {
+        let lo=at-pad
+        let hi=at+pad
+        for _ in 0..9 {
+            let m=0.5*(lo+hi)
+            if fleet_width(m,q.leg)==a {lo=m} else {hi=m}
+        }
+        // Zero means there is no reliable alignment. Keep the footprint,
+        // fade and lateral centre entirely on the supported pavement.
+        if a==0 || b==0 {
+            let n=if a==0 {b} else {a}
+            let side=if n%2==0 {0.5f64} else {0.0}
+            let clearance=if q.truck {10.6f64} else {2.8}
+            let distance=if a==0 {at-hi} else {lo-at}
+            let k=roof_curve((distance-clearance)/(pad-clearance))
+            return MapPin{x:(q.lane.to_f64()-side)*3.66,y:k*fleet_density(q,at,n)}
+        }
+        let f=roof_curve((at-lo+pad)/(pad*2.0))
+        weight=ridge_lerp(weight,fleet_density(q,at,b),f)
+        shift=ridge_lerp(shift,if b%2==0 {0.5f64} else {0.0},f)
+    }
+    if (q.leg&1)==0 {shift=0.0}
+    else if fleet_width(at,q.leg)==0 {weight=0.0}
+    MapPin{x:(q.lane.to_f64()-shift)*3.66,y:weight}
+}
+
+priv fn fleet_raw(data:[u8],at:f64,back:u32)->I15Pin {
+    if back==0 {i15_sample(data,at)} else {opposite_sample(data,at,back)}
+}
+
+// Use a short central tangent, including the exact vertex, so an
+// offset lane cannot jump sideways by a metre at one Census knot.
+priv fn fleet_pin(data:[u8],at:f64,back:u32)->I15Pin {
+    let p=I15Pin{}
+    if back==0 {
+        let i=i15_index(data,at)
+        p=i15_chord(data,i,at)
+        if at>=i15_distance(data,i)+5.0 && at<=i15_distance(data,i+1)-5.0 {return p}
+    } else {
+        let i=opposite_index(data,at,back)
+        p=opposite_chord(data,i,at,back)
+        if at>=opposite_distance(data,i)+5.0 && at<=opposite_distance(data,i+1)-5.0 {return p}
+    }
+    let a=fleet_raw(data,at-5.0,back)
+    let b=fleet_raw(data,at+5.0,back)
+    if p.stage!=a.stage || p.stage!=b.stage {return p}
+    let dx=b.east-a.east
+    let dy=b.north-a.north
+    let d=std.f64.sqrt(dx*dx+dy*dy)
+    if d>1.0 {p.de=dx/d;p.dn=dy/d}
+    p
+}
+
+priv fn fleet_salt(leg:u32,lane:i32)->i32 {
+    113+leg.to_i32()*19+lane
+}
+
+// Individual passenger pace varies by ticket and 128 m road interval.
+// Zero displacement, slope and curvature at every boundary. The maximum
+// speed change is 1.01%. Leave counter intervals and rig clearances exact.
+priv fn fleet_drift(leg:u32,seed:i32,s:f64)->f64 {
+    if s<=0.0 {return s}
+    let block=std.f64.floor(s/128.0)
+    let left=block*128.0
+    for i in 0u64..3 {
+        let meter=fleet_meter(leg,i)
+        if meter>=left && meter<left+128.0 {return s}
+    }
+    let u=(s-left)/128.0
+    let k=4.0*u*(1.0-u)
+    let amp=(grain(seed,block.to_i32()).to_f64()-32768.0)*(0.375/32768.0)
+    s+amp*k*k*k
+}
+
+priv fn fleet_pass(mut q:AtlasTicket,j:i64,salt:i32,phase:i64)->TripPass {
+    let number=(j%1000000000).to_i32()
+    let seed=grain(number,salt+420)
+    let k=q.first+(j-q.first+q.rotation)%q.length
+    let rank=fleet_order(k,salt)
+    if q.lane>0 {
+        q.truck=rank<FLEET_HEAVY
+        q.rank=if q.truck {rank} else {rank-FLEET_HEAVY}
+    } else {
+        // Only the Jean counter admits these extra trucks. Other
+        // sections have no truck demand in the middle or left lanes.
+        let inverse=FLEET_SLOTS-1-rank
+        q.truck=(q.leg==2 || q.leg==3) && inverse<fleet_rig_slots(q.lane)
+        q.rank=if q.truck {inverse} else {rank}
+    }
+    let spread=if q.truck {0.16f64} else {0.28}
+    let jitter=(grain(number,salt+160).to_f64()/65536.0-0.5)*spread
+    let t=j*FLEET_TICK
+    let nudge=std.f64.clamp(jitter,(q.from-t).to_f64()*0.001,(q.epoch-1-t).to_f64()*0.001)
+    let elapsed=(phase-t-q.bias).to_f64()*0.001-nudge
+    let at=fleet_clock(q.leg,q.lane,elapsed,true)
+    if q.leg==2 && at>72000.0 && at<74700.0 {
+        // Compress only the departure jitter near the slow booth.
+        // Even adjacent candidates keep >25 m, including both drifts.
+        let u=std.f64.min(1.0,std.f64.min(at-72000.0,74700.0-at)/750.0)
+        let ease=u*u*u*(10.0-u*(15.0-6.0*u))
+        at=fleet_clock(2,q.lane,elapsed+0.625*nudge*ease,true)
+    }
+    if !q.truck {at=fleet_drift(q.leg,seed,at)}
+    TripPass{at:at,truck:q.truck,seed:seed}
+}
+
+priv fn fleet_fade(leg:u32,at:f64,truck:bool,start:f64,end:f64)->f64 {
+    let r=if truck {10.2f64} else {2.5}
+    let fade=roof_curve((std.f64.min(at-start,end-at)-r)/90.0)
+    if leg==2 {fade*=trip_inspection(at,truck)}
+    fade
+}
+
+priv fn fleet_assemble(mut pool:AtlasRoadPool,mut rows:[u64],data:[u8],mesh:[MapPin],p:AtlasTraffic,
+        phase:i64,leg:u32,lo:f64,hi:f64,start:f64,end:f64) {
+    let a=std.f64.max(lo,start)
+    let b=std.f64.min(hi,end)
+    // Cull only the all-Vegas portion. Keep absolute clocks, station
+    // times and the original end fades for every other section.
+    if p.jean {
+        if leg==2 {a=std.f64.max(a,JEAN_SB+1800.0)}
+        if leg==3 {b=std.f64.min(b,JEAN_NB-1800.0)}
+    }
+    if !(b>a) {return}
+    let back=if (leg&1)==1 {leg-1} else {0u32}
+    let mask=atlas_drive_gain(p.lens.v.zoom,0.34,0.60)
+    let lanes=fleet_window_lanes(leg,a,b)
+    if lanes==0 {return}
+    for lane in ( -((lanes-1)/2))..=(lanes/2) {
+        let salt=fleet_salt(leg,lane)
+        let first=(phase-(1000.0*fleet_clock(leg,lane,b,false)).to_i64())/FLEET_TICK-2
+        let last=(phase-(1000.0*fleet_clock(leg,lane,a,false)).to_i64())/FLEET_TICK+2
+        let task=fleet_duty(leg,lane,first)
+        for j in first..last {
+            if j*FLEET_TICK>=task.epoch {task=fleet_duty(leg,lane,j)}
+            let pass=fleet_pass(mut task,j,salt,phase)
+            if pass.at<a || pass.at>b {continue}
+            let spot=fleet_placement(task,pass.at)
+            if spot.y<=0.0 {continue}
+            let fade=fleet_fade(leg,pass.at,pass.truck,start,end)
+            if p.jean {fade*=jean_corridor(mut pool.reserved,leg,pass.at,lane,pass.truck)}
+            pass.alpha=std.f64.round(mask.to_f64()*spot.y*fade).to_i32()
+            if pass.alpha<=0 {continue}
+            pass.side=spot.x
+            let pin=fleet_pin(data,pass.at,back)
+            if pin.stage!=(leg&6) {continue}
+            let item=AtlasTrafficPass{pass:pass,back:back}
+            if atlas_traffic_place(mut item,pin,p.lens,mesh) {fleet_store(mut pool,mut rows,item)}
+        }
+    }
+}
+
+priv fn atlas_road_pack(mut pool:AtlasRoadPool,mut rows:[u64],route:[u8],opposite:[u8],
+        mesh:[MapPin],p:AtlasTraffic,phase:i64) {
+    fleet_assemble(mut pool,mut rows,route,mesh,p,phase,2,p.lo,p.hi,ATLAS_FLOW_START,359491.17)
+    fleet_assemble(mut pool,mut rows,route,mesh,p,phase,4,p.lo,p.hi,360178.46,ATLAS_FLOW_END)
+    if opposite.len()==OPP_BYTES {
+        fleet_assemble(mut pool,mut rows,opposite,mesh,p,phase,3,p.north.low,p.north.high,133.494,315069.035)
+        fleet_assemble(mut pool,mut rows,opposite,mesh,p,phase,5,p.east.low,p.east.high,60992.056,62093.782)
+    }
+}

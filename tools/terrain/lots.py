@@ -234,12 +234,12 @@ def encode(shapes, elevations=None):
 
 def build(source, folder, output):
     if __package__:
-        from .export import SURVEY
+        from .export import FOOTPRINT_SURVEY
     else:
-        from export import SURVEY
+        from export import FOOTPRINT_SURVEY
     if output.resolve().is_relative_to(Path(__file__).resolve().parents[2]):
         raise ValueError("Keep the numeric layer outside Git")
-    for name, size, sha in SURVEY[:5]:
+    for name, size, sha in FOOTPRINT_SURVEY[:5]:
         checked(folder/name, size, sha)
     result = encode(select(folder, outlines(source)))
     name, size, digest = ORIGINAL

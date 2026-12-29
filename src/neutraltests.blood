@@ -1,0 +1,89 @@
+namespace projector
+
+test "Neutral overview keeps exposure and season without a second sun or warm window clock" {
+    let a=vegas_date(1797876000000)
+    let b=vegas_date(1797890400000)
+    assert a.sunlight==65536 && b.sunlight==65536 && a.cast_east!=b.cast_east
+    for ms in [1797876000000i64,1797890400000,1782068400000,1797919200000] {
+        let real=vegas_date(ms)
+        let t=neutral_stamp(real)
+        assert t.sun_up==0 && t.cast_east==0 && t.cast_north==0
+        assert t.sunlight==real.sunlight && t.daylight==real.daylight
+        assert t.year==real.year && t.month==real.month && t.day==real.day
+        let l=neutral_basin(real)
+        assert l.strength==0 && l.pitch_x==0 && l.pitch_y==0 && l.windows==0
+        assert l.shift.x==0.0 && l.shift.y==0.0 && l.level==real.sunlight
+        assert lot_sun(l,40).steps==0
+        let day=real.sunlight==65536
+        let road=valley_road_exposure(neutral_asphalt(l.level))
+        assert road.0==(if day {256u32} else {0})
+        if day {assert road.1==256}
+        let sun=neutral_relief(l.level)
+        assert sun.east==0.0 && sun.north==0.0
+        assert ridge_visibility([],sun,0,0,0.0)==(if day {1.0} else {0.0})
+        assert mojave_incidence(sun,0.2,0.4)==mojave_incidence(sun,-0.2,-0.4)
+        let noon=vegas_date(neutral_noon(ms,real))
+        assert noon.hour==12 && noon.minute==0 && noon.second==0 && noon.day==real.day
+    }
+    assert vegas_date(1797919200000).sunlight==0
+}
+
+test "Neutral overview uses one season anchor on each side of the repeated hour" {
+    let a=1793521800000i64
+    let b=a+3600000
+    let first=vegas_date(a)
+    let second=vegas_date(b)
+    assert first.hour==1 && second.hour==1 && first.offset!=second.offset
+    assert neutral_noon(a,first)==neutral_noon(b,second)
+}
+
+test "Neutral overview registered towers cannot project from zenith or double the Paris correction" {
+    let t=neutral_stamp(vegas_date(1782068400000))
+    t.sun_up=1000000
+    let ray=solar_shift(t,162.0)
+    assert ray.x==0.0 && ray.y==0.0
+    for x in 595i32..667 {assert roof_cover(wynn_band(x,ray),120.0)==0.0}
+    let s=paris_sun(t,Conditions{})
+    s.direct=0.0
+    let c=0x554a5du32
+    let gain=paris_recovery(c,950,514,true)
+    assert gain>0 && s.fade==1.0
+    let clear=paris_exposure(c,c,gain,0.0,s)
+    assert clear!=c && paris_exposure(c,c,gain,95.0,s)==clear
+    assert paris_exposure(c,c,0,95.0,s)==c
+}
+
+test "Neutral overview checks the outer row index and refuses changed material tags" {
+    let target=[0u8;192]
+    let src=[0u8;192]
+    for i in 0u64..64 {
+        target[i*3+2]=((i%15)*16).to_u8()
+        src[i*3]=17
+        src[i*3+1]=49
+        src[i*3+2]=target[i*3+2]|15
+    }
+    src[191]=src[191]^16
+    assert !neutral_packet(mut target,src) && target[0]==0
+    src[191]=src[191]^16
+    assert !neutral_packet(mut target,src[..191])
+    assert neutral_packet(mut target,src)
+    for j in 0u64..192 {assert target[j]==src[j]}
+    let index=Vec.filled(NEUTRAL_TABLE,0u8)
+    let header=[0x3142534eu32,1798320081,0x220e5087,128,84,4153,121215040,533]
+    for k in 0u64..8 {std.bytes.store_u32_le_slice(mut index,k*4,header[k])}
+    let crc=std.hash.crc32c(index[..NEUTRAL_TABLE-4])
+    std.bytes.store_u32_le_slice(mut index,NEUTRAL_TABLE-4,crc)
+    assert neutral_directory(index) && !neutral_directory(index[..NEUTRAL_TABLE-1])
+    index[32]=1
+    assert !neutral_directory(index)
+}
+
+test "Neutral overview mixed corner writes the last source cell without the lookahead" {
+    let grid=[0u32;2562]
+    let raw=[1u32,2,3,4,5,6,7,8]
+    let s=MapBox{left: -7523,top: -1665,right: -6243,bottom: -833}
+    let box=MapBox{left: -6245,top: -1665,right: -6243,bottom: -1663}
+    neutral_copy(mut grid,s,box,raw,-6246,-1665,4)
+    assert grid[1277]==0 && grid[1278]==2 && grid[1279]==3 && grid[1280]==0
+    assert grid[2558]==0 && grid[2559]==6 && grid[2560]==7 && grid[2561]==0
+}

@@ -1,0 +1,81 @@
+namespace projector
+
+test "Ray visibility rejects a lamp hidden by a closer wall, keeps a wall beyond it and refuses a lamp below water" {
+    let plan=[0u8;48]
+    let g=BeamGrid{width:6,height:8}
+    let o=RayOrigin{x:2.5,y:5.7,z:0.1,normal:Beam{z:1.0}}
+    let lamp=RayLamp{p:RayOrigin{x:2.5,y:2.95,z:10.1},power:1.0,source:RaySource{kind:1}}
+    let clear=ray_light(plan,g,o,lamp,beam_view(),.Water)
+    assert clear>0.0
+    plan[8]=28
+    assert ray_light(plan,g,o,lamp,beam_view(),.Water)==clear
+    plan[20]=22
+    assert ray_light(plan,g,o,lamp,beam_view(),.Water)==0.0
+    plan[20]=1
+    assert ray_light(plan,g,o,lamp,beam_view(),.Water)==clear
+    lamp.p.z= -10.0
+    assert ray_light(plan,g,o,lamp,beam_view(),.Water)==0.0
+}
+
+test "Ray launch ignores its connected surface only as far as the next roof" {
+    let plan=[5u8,5,18,0]
+    let grid=BeamGrid{width:4,height:1}
+    let dir=beam_unit(beam_inverse(1.0,0.0))
+    let hit=beam_trace(plan,grid,0.1,0.5,4.7,dir,50.0,12.0)
+    assert hit.kind==3 && std.f64.abs(hit.x-2.0)<0.00001
+    let plane=bronze_ground(580.0,true)
+    let raw=[106u8;4]
+    let exact=BeamGrid{width:2,height:2,pitch:2.0,step:1.0/0.55,x:579.0,y:plane.grade-2.0,registered:true}
+    let step=beam_unit(beam_inverse(0.0,-1.0))
+    let arc=beam_trace(raw,exact,580.0,plane.grade+0.75,75.0,step,15.0,0.0)
+    assert arc.kind==3 && std.f64.abs(arc.y-plane.grade)<0.00001
+    assert beam_dot(arc.normal,plane.normal)>0.99999
+    let sky=beam_trace(raw,exact,580.0,plane.grade,75.0,beam_reverse(step),5.0,0.0)
+    assert sky.kind==0
+}
+
+test "Ray receiver reads current emissions and holds the same offscreen source through a camera cut" {
+    let p=Reflector{x:100,y:0,z:110.0,normal:Beam{e: -1.0},kind:.Gold}
+    let stamp=RaySource{index:101,night:0x422323,day:0xb3ac9a,kind:1}
+    let cell=RayCell{receiver:p,weights:ray_weights(p),path:SpecPath{primary:stamp},
+        lamp:LampRay{source:stamp,energy:2471},solar:8192}
+    let frame=[0u32;280]
+    frame[101]=0xd38322
+    let night=ray_signal(cell,sky_bands(0),frame,0,0,0,0x111111)
+    assert night.primary==frame[101] && night.bulb==frame[101] && night.energy==2471 && night.sun==0
+    frame[101]=0x773399
+    let noon=ray_signal(cell,sky_bands(65536),frame,0,65536,80,0xfffffe)
+    assert noon.primary==frame[101] && noon.energy==0 && noon.sun==6554
+    cell.path.primary.index=245
+    frame[245]=0xfe02cc
+    let beyond=ray_signal(cell,sky_bands(0),frame,0,0,0,0x111111)
+    assert beyond.primary==stamp.night
+    let g=mirror_guard(PlateClip{left:70,top:2,right:1176,bottom:500},MirrorBook{strip:1})
+    assert g.top==0 && g.left==0 && g.bottom==644 && g.right==1280
+}
+
+test "Ray colors stay linear across two mirror paths, three area emitters and a moving wave" {
+    let table=ray_linear()
+    let back=ray_encode(table)
+    let q=RayFlux{wet:true,reflected:RayTones{r:4096,g:4096,b:4096},
+        primary:0xffffff,secondary:0x000000,bounce:2048,side:0,facet:2048}
+    assert ray_apply(table,back,0,q)==0x898989
+    q.other=2048
+    q.tilted=0xffffff
+    assert ray_apply(table,back,0,q)==0xbcbcbc
+    q.primary=0;q.other=0
+    q.bulb=0xff0000;q.bulb2=0x00ff00;q.bulb3=0x0000ff
+    q.energy=4096;q.near=4096;q.far=4096
+    let a=ray_apply(table,back,0xab000000,q)
+    assert a>>24==0xab && luma(a)>230 && ((a>>16)&255)==(a&255)
+    q.glint=768
+    assert luma(ray_apply(table,back,0,q))<luma(a&0xffffff)
+    let lo=256i32
+    let hi= -256i32
+    for time in 0i64..4800 {
+        let w=water_slope(wave_time(time),wave_place(866,570))
+        assert w>= -256 && w<=256
+        lo=std.num.min(w,lo);hi=std.num.max(w,hi)
+    }
+    assert hi-lo>350
+}

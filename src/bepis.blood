@@ -38,6 +38,48 @@ priv fn bepis_colour(data:[u8],at:u64)->u32 {
     }
     c
 }
+// A narrow blue crescent in the printed edition stays in the same
+// place as different drawings pass it. Measure the surplus against
+// the adjacent ink of this frame. White, red, black and contiguous
+// blue fields keep their own samples. Never key the rest of the dome.
+@inline
+priv fn bepis_blue(c:u32)->i32 {
+    (c&255).to_i32()-std.num.max((c>>16)&255,(c>>8)&255).to_i32()
+}
+priv fn bepis_border(mut d:[u32]) {
+    for row in 0u64..42 {
+        let y=row.to_f64()-32.3
+        for col in 2u64..63 {
+            let i=64*row+col
+            let ink=d[i]
+            let excess=bepis_blue(ink)
+            if excess<=14 {continue}
+            let x=col.to_f64()-31.15
+            let r2=x*x+y*y
+            if r2<29.0*29.0 {continue}
+            // A fixed interior ring makes this independent of the
+            // order of the loop, including subpixel interpolation.
+            let r=std.f64.sqrt(r2)
+            let from=31.15+x*27.55/r
+            let line=32.3+y*27.55/r
+            let u=from.to_u64()
+            let v=line.to_u64()
+            let p=v*64+u
+            if d[p]==0 || d[p+1]==0 || d[p+64]==0 || d[p+65]==0 {continue}
+            let k=((from-u.to_f64())*256.0+0.5).to_u32()
+            let h=((line-v.to_f64())*256.0+0.5).to_u32()
+            let a=twilight(d[p+1],d[p],k)
+            let b=twilight(d[p+65],d[p+64],k)
+            let inner=twilight(b,a,h)
+            let delta=excess-std.num.max(0,bepis_blue(inner))
+            if delta<=12 {continue}
+            let mask=dome_mix((r-29.0)/1.2)*dome_mix((delta-12).to_f64()/50.0)
+            let arc=dome_mix(std.f64.min((0.35*x-y+3.0)/6.0,(10.0-y)/3.0))
+            d[i]=twilight(inner,ink,(mask*arc+32768)/65536)
+        }
+    }
+}
+
 fn bepis_samples(mut drawing:[u32],data:[u8],at:i64)->u32 {
     let head=BEPIS_HEAD+(at/BEPIS_STEP).to_u64()*(8+58*65)
     let bank=data[head]
@@ -52,23 +94,179 @@ fn bepis_samples(mut drawing:[u32],data:[u8],at:i64)->u32 {
             if ch>=32 && ch<=126 {drawing[y*64+x]=palette[ch.to_u64()-32]}
         }
     }
+    bepis_border(mut drawing)
     bepis_colour(data,head+1)
 }
 
 fn bepis_draw(mut out:[u32],day:[u32],t:VegasTime,data:[u8],at:i64,gain:u32) {
     let drawing=[0u32;3712]
     let hue=bepis_reveal(mut drawing,data,at)
-    led_glass(mut out,day,t,gain,hue,[],drawing)
+    led_expose(mut out,day,t,gain,hue,[],drawing,bepis_edge(at,gain))
 }
 
-// Water is a part of the running reel. Do not stop, seek or subtract
-// its duration. Land on the untouched last exposure of the reveal so
-// the rim and reflected light also advance in lockstep across the join.
+// The first clear exposure is also the face-on drawing. Shift the
+// book by exactly this difference, with no change to its 30 Hz clock.
+const BEPIS_LAND:i64=DRAIN_SPAN/BEPIS_STEP-1
+const BEPIS_CENTER:i64=44
+const BEPIS_LEAD:i64=(BEPIS_LAND-BEPIS_CENTER)*BEPIS_STEP
+const BEPIS_PLAY:i64=BEPIS_SPAN+BEPIS_LEAD
+const BEPIS_RETURN:i64=BEPIS_LAND+15
+const BEPIS_NATIVE:i64=BEPIS_LAND+35
+
+// The book reaches the glass boundary. Centre the one-sample feather
+// on that boundary instead of leaving a strip of dark backing inside it.
+// Ease back to the common aperture over six frames at either handoff.
+priv fn bepis_edge(at:i64,gain:u32)->f64 {
+    if at<=0 || at>=BEPIS_PLAY || gain==0 {return 0.0}
+    let distance=std.num.min(at,BEPIS_PLAY-at)
+    let ramp=dome_mix(distance.to_f64()/(6*BEPIS_STEP).to_f64())
+    (ramp*gain).to_f64()/131072.0
+}
+
+// Fit the leading edge of the B on the original moving stripe. At
+// 30 Hz the angular step is about 0.0129 radians. Continue that same
+// rotation backward under the water, including before drawing zero.
+fn bepis_angle(n:i64)->f64 {
+    (n-BEPIS_LAND).to_f64()*0.0129
+}
+
+// Keep the same white stripe and give the five silhouettes separate
+// counters at the native 25-cell width. Work on the glass samples, before
+// the water, spill, occlusion and the single shared ASCII pass.
+@inline
+priv fn bepis_box(x:f64,y:f64,hw:f64,hh:f64)->f64 {
+    std.f64.max(std.f64.abs(x)-hw,std.f64.abs(y)-hh)
+}
+@inline
+priv fn bepis_bowl(x:f64,y:f64,w:f64,h:f64)->f64 {
+    let u=std.f64.abs(x)-w+0.65
+    let v=std.f64.abs(y)-h+0.65
+    std.f64.max(std.f64.max(u,v),0.707*(u+v))-0.65
+}
+
+priv fn bepis_letter(x:f64,y:f64)->f64 {
+    // One em is five rows. Preserve the shape of the two bowls on B
+    // and the open lower right of P when the badge is moving.
+    let ay=std.f64.abs(y)
+    if x<4.45 {
+        let stem=bepis_box(x-0.50,y,0.50,2.5)
+        let half=if y<0.0 {1.78} else {1.91}
+        let lobes=bepis_bowl(x-half,ay-1.23,half,1.27)
+        let eye=bepis_box(x-half,ay-1.05,0.98,0.61)
+        return std.f64.min(stem,std.f64.max(lobes,-eye))
+    }
+    if x<8.88 {
+        let stem=bepis_box(x-5.41,y,0.60,2.5)
+        let cross=bepis_box(x-6.42,y,1.61,0.49)
+        let edge=bepis_box(x-6.55,ay-2.0,1.74,0.50)
+        return std.f64.min(stem,std.f64.min(cross,edge))
+    }
+    if x<13.47 {
+        let stem=bepis_box(x-9.85,y,0.54,2.5)
+        let ring=bepis_bowl(x-11.17,y+0.86,1.86,1.64)
+        let gap=bepis_box(x-11.21,y+0.90,0.89,0.68)
+        return std.f64.min(stem,std.f64.max(ring,-gap))
+    }
+    if x<15.7 {return bepis_box(x-14.60,y,0.57,2.5)}
+    let curve=if y<0.0 {x-18.05} else {18.05-x}
+    let shell=bepis_bowl(curve,ay-1.23,1.95,1.27)
+    let hole=bepis_box(curve-0.74,ay-1.0,1.59,0.53)
+    std.f64.max(shell,-hole)
+}
+
+priv fn bepis_readable(mut out:[u32]) {
+    // Restrict the ink to the white band below the red cap.
+    let cap=out[11*64+32]
+    if cap>>16<((cap>>8)&255)+55 {return}
+    for i in 3i32..62 {
+        let dx=(i-32).to_f64()
+        let x=10.0+dx*0.40
+        let center=34.0+0.048*dx-0.0025*dx*dx
+        let shade=face_clamp(1.0-std.f64.abs(dx+6.0)*0.066)
+        let dark=twilight(0x15264a,0x040c20,dome_mix(shade))
+        for j in 21i32..47 {
+            let y=(j.to_f64()-center)/3.61
+            if std.f64.abs(y)>3.48 {continue}
+            let at=(j*64+i).to_u64()
+            let c=out[at]
+            if c==0 || c>>16>((c>>8)&255)+34 || (c&255)>(c>>16)+55 {continue}
+            let ink=face_clamp(0.5-3.2*bepis_letter(x,y))
+            let paper=twilight(0xfbfaff,0xe9eaf4,dome_mix(shade))
+            let colour=twilight(dark,paper,dome_mix(ink))
+            let edge=face_clamp(3.48-std.f64.abs(y))
+            out[at]=twilight(colour,c,dome_mix(edge))
+        }
+    }
+}
+
+// The opening and the ocean exit share the same radius and center.
+// Interpolate across the ink but never carry the unlit packing margin
+// into a visible rim sample.
+@inline
+priv fn bepis_between(a:u32,b:u32,k:u32,rim:bool)->u32 {
+    if rim && a==0 {return b}
+    if rim && b==0 {return a}
+    twilight(b,a,k)
+}
+
+// The original stripe tips as it turns. Project onto a tilted axis
+// (12:5), rotate in its perpendicular plane, then undo the tilt.
+// After center the original exposures return at native frame rate.
+// The lighting mixes over twenty exposures. The rotation never eases.
+priv fn bepis_turn(mut out:[u32],data:[u8],at:i64)->u32 {
+    let n=at/BEPIS_STEP
+    let face=[0u32;3712]
+    let hue=bepis_samples(mut face,data,BEPIS_CENTER*BEPIS_STEP)
+    bepis_readable(mut face)
+    let angle=bepis_angle(n)
+    let c=std.f64.cos(angle)
+    let s=std.f64.sin(angle)
+    let mix=0u32
+    if n>BEPIS_RETURN {
+        let q=(n-BEPIS_RETURN).to_f64()/(BEPIS_NATIVE-BEPIS_RETURN).to_f64()
+        mix=dome_mix(q)
+        let live=bepis_samples(mut out,data,at-BEPIS_LEAD)
+        hue=twilight(live,hue,mix)
+    }
+    for j in 0u64..58 {
+        let y=j.to_f64()-29.8
+        let width2=30.9*30.9-y*y
+        for i in 0u64..64 {
+            let p=j*64+i
+            let x=i.to_f64()-32.0
+            let z=std.f64.sqrt(std.f64.max(0.0,width2-x*x))
+            let cross=(12.0*z+5.0*y)/13.0
+            let axis=(12.0*y-5.0*z)/13.0
+            let depth=x*s+cross*c
+            let facing=(12.0*depth-5.0*axis)/13.0
+            let from=std.num.clamp(32.0+c*x-s*cross,0.0,62.99999)
+            let row=std.num.clamp(29.8+(12.0*axis+5.0*depth)/13.0,0.0,56.99999)
+            let u=from.to_u64()
+            let v=row.to_u64()
+            let k=((from-u.to_f64())*256.0+0.5).to_u32()
+            let h=((row-v.to_f64())*256.0+0.5).to_u32()
+            let l=v*64+u
+            let edge=facing<10.0 && face[p]!=0
+            let a=bepis_between(face[l],face[l+1],k,edge)
+            let b=bepis_between(face[l+64],face[l+65],k,edge)
+            let ink=bepis_between(a,b,h,edge)
+            if edge && ink==0 {ink=face[p]}
+            if facing<0.0 && face[p]!=0 {
+                let rim=face[p]
+                ink=twilight(rim,ink,dome_mix(-facing/2.5))
+            }
+            out[p]=if mix==0 {ink} else {twilight(out[p],ink,mix)}
+        }
+    }
+    hue
+}
+
 fn bepis_reveal(mut drawing:[u32],data:[u8],at:i64)->u32 {
-    if at>=DRAIN_SPAN-BEPIS_STEP {return bepis_samples(mut drawing,data,at)}
+    if at>=BEPIS_NATIVE*BEPIS_STEP {return bepis_samples(mut drawing,data,at-BEPIS_LEAD)}
+    if at>=BEPIS_LAND*BEPIS_STEP {return bepis_turn(mut drawing,data,at)}
     let ms=39000+(at/120).to_i32()
     let label=[0u32;3712]
-    let hue=bepis_samples(mut label,data,at)
+    let hue=bepis_turn(mut label,data,at)
     let water=tear_pool(mut drawing,label,ms)
     twilight(hue,water,dome_mix(crying_ease(ms,41000,DRAIN_LAND)))
 }

@@ -218,9 +218,14 @@ fn basin_shadows(mut shade:[u8],raw:[u8],ix:i32,iy:i32,l:BasinLight,survey:[u8])
 
 @inline
 fn basin_colour(data:[u8],q:u32,l:BasinLight,profile:u8)->u32 {
+    basin_tinted(data,q,l,profile,0)
+}
+
+@inline
+priv fn basin_tinted(data:[u8],q:u32,l:BasinLight,profile:u8,tone:u8)->u32 {
     let day=std.bytes.load_u32_le(data,64+4*(q&1023).to_u64())&0xffffff
     if l.level==0 {return std.bytes.load_u32_le(data,4160+4*((q>>10)&1023).to_u64())&0xffffff}
-    if profile!=0 {day=valley_road_finish(day,q>>20,profile)}
+    if profile!=0 {day=hill_day(day,q>>20,profile,tone)}
     let ink=day
     if l.level<65536 {
         let night=std.bytes.load_u32_le(data,4160+4*((q>>10)&1023).to_u64())&0xffffff
@@ -231,29 +236,52 @@ fn basin_colour(data:[u8],q:u32,l:BasinLight,profile:u8)->u32 {
     ink
 }
 
-// Shade the final material once, including the terrain under a partly
-// transparent verge. Building surfaces already include facade shading.
+// BSN1 stores 0..255 coverage. VLT1 stores the already attenuated
+// strength. Compare in the same units and apply one tone to the
+// finished material, including terrain under a partly transparent verge.
 @inline
-fn basin_cast(ink:u32,kind:i32,shade:u8,l:BasinLight)->u32 {
-    if shade==0 || kind==3 || l.level==0 || l.strength==0 {return ink}
-    solar_tone(ink,(shade.to_i32()*l.strength+127)/255)
+priv fn basin_expose(ink:u32,kind:i32,shade:u8,lot:u8,l:BasinLight)->u32 {
+    if (shade|lot)==0 || kind==3 || l.level==0 || l.strength==0 {return ink}
+    let power=(shade.to_i32()*l.strength+127)/255
+    if kind!=2 && lot<128 {power=std.num.max(power,lot.to_i32())}
+    if power==0 {ink} else {solar_tone(ink,power)}
 }
 
-// A missing 8 x 8 packet means open ground. Its sixteen mask values
+@inline
+fn basin_cast(ink:u32,kind:i32,shade:u8,l:BasinLight)->u32 {
+    basin_expose(ink,kind,shade,0,l)
+}
+
+// Reuse the lot depth mask. Set the same reservations as lot_reserve
+// while BSN1 already has the material in hand, including retired docks.
+@inline
+priv fn basin_lot(mut lots:[u8],off:u64,kind:i32)->u8 {
+    if lots.len()==0 {return 0}
+    if kind==2 || kind==3 {lots[off]=255;return 0}
+    lots[off]
+}
+
+// A missing 8 x 8 packet means open ground. Its sixteen BSN1 values
 // still cover the relief and road pixels already drawn underneath.
-fn basin_blank_cast(mut out:[u32],shade:[u8],gx:i32,gy:i32,l:BasinLight) {
+// A VLT1 shadow may touch only one of the four taps in a pair of rows.
+priv fn basin_blank_joint(mut out:[u32],shade:[u8],gx:i32,gy:i32,l:BasinLight,lots:[u8]) {
     for j in 0i32..4 {
         let row=4*gy+j
         for i in 0i32..4 {
             let col=4*gx+i
             let s=shade[(row*128+col).to_u64()]
-            if s==0 {continue}
             let k=(row*512+col*2).to_u64()
+            if s==0 && (lots.len()==0 || (lots[k]|lots[k+1]|lots[k+256]|lots[k+257])==0) {continue}
             for d in [0u64,1,256,257] {
-                out[k+d]=basin_cast(out[k+d],0,s,l)
+                let lot=if lots.len()==0 {0u8} else {lots[k+d]}
+                out[k+d]=basin_expose(out[k+d],0,s,lot,l)
             }
         }
     }
+}
+
+fn basin_blank_cast(mut out:[u32],shade:[u8],gx:i32,gy:i32,l:BasinLight) {
+    basin_blank_joint(mut out,shade,gx,gy,l,[])
 }
 
 // Blend open ground according to measured development. Roads, windows
@@ -271,6 +299,19 @@ fn basin_weight(px:i32,py:i32,local:i32,kind:i32)->u32 {
     if kind==1 {return std.num.max(ground,205).to_u32()}
     if kind==4 {return std.num.max(ground,134).to_u32()}
     ground.to_u32()
+}
+
+// A sparse neighbourhood block includes bare substrate between its marks.
+// That substrate may reach full opacity even where its old road brush
+// stopped mid-link (both directions of I-15 at Jean). Defer to the current
+// stroke over bare ground only. The stroke already covers the terrain by
+// the measured fraction, so taper the extra wash quadratically at its edge.
+// This never clears the material, vegetation, buildings, water or shadow.
+@inline
+priv fn basin_substrate(weight:u32,kind:i32,profile:u8)->u32 {
+    if kind!=0 || profile==0 {return weight}
+    let clear=127u32-(profile&127).to_u32()
+    (weight*clear*clear+8064)/16129
 }
 
 // Restrict the pilot to the audited Sloan road tiles. Leave the rail
@@ -309,7 +350,14 @@ priv fn valley_verge_ink(data:[u8],q:u32,l:BasinLight,road:u8,ground:u32,mix:u32
     sun_pixel(day,night,l.sky)
 }
 
-fn basin_neighborhoods(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight,survey:[u8],profile:[u8],night:[u8])->bool {
+fn basin_neighborhoods(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight,survey:[u8],profile:[u8],night:[u8],paired:bool)->bool {
+    let empty=[0u8]
+    basin_layers(mut out,data,x,y,l,survey,profile,night,paired,[],mut empty[..0])
+}
+
+priv fn basin_layers(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight,survey:[u8],profile:[u8],
+        night:[u8],paired:bool,land:[u8],mut lots:[u8])->bool {
+    if lots.len()!=0 && lots.len()!=65536 {return false}
     if data.len()==0 {return true}
     if out.len()!=65536 || data.len()!=BASIN_SIZE {return false}
     let ix=(x-VALLEY_TILE_LEFT)/256
@@ -317,22 +365,60 @@ fn basin_neighborhoods(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight,survey:[
     let at=basin_tile(data,ix,iy)
     let active=l.strength>0 && l.level>0
     if at==0 && !active {return true}
-    let start=at+BASIN_BLOCK+(if at!=0 && basin_pair(data,at)>0 {16384u64} else {0})
     let shade=[0u8;16384]
-    let harbor=old_harbor_tile(x,y)
-    let verge=night.len()==65*129 && at!=0 && basin_pair(data,at)==0 && valley_verge_tile(x,y)
-    let glint=l.level<65536 && profile.len()==65536 && night.len()==65*129 && !valley_verge_tile(x,y)
     if active {basin_shadows(mut shade,data,ix,iy,l,survey)}
+    let base=boulder_begin(out,land,x,y,l.level)
+    if !basin_section(mut out,data,at,x,y,l,survey,profile,night,paired,shade,mut lots) {return false}
+    if base.first!=0 {boulder_finish(mut out,land,base,profile,shade,lots,l)}
+    true
+}
+
+// One dry patch across the x=12800 seam, outside the BBD1 strokes.
+// The BSN1 kind-1 day ink is green. All 143 intersecting Sentinel cells
+// were nonvegetated on Dec 10, 15, 22 and 25, 2026. Median May 2024
+// NAIP Y, R-G and G-B at 651 screened samples were 191.5, 8.25, 15.75.
+// Retain the ground through the original 205/256 mask. The night
+// endpoint in this open tile uses the original road_night_tint albedo.
+priv fn boulder_dry(x:i32,y:i32,day:u32,ink:u32,l:BasinLight,code:i32)->u32 {
+    if x<12784 || x>12831 || y< -4147 || y> -4119 || l.level<=0 {return ink}
+    let g=(day>>8)&255
+    if g<=day>>16 || g<=(day&255) {return ink}
+    // The measured centre is neutral. The outer few metres retain
+    // warmer, darker soil, particularly along the west and south.
+    let dx=std.num.min(x-12784,12831-x)
+    let dy=std.num.min(y+4147,-4119-y)
+    let core=std.num.min(256,std.num.min(dx*48,dy*40)).to_u32()
+    let pale=twilight(0xc7bfaf,0xc3b59f,core)
+    if l.level==65536 {pale} else {sun_pixel(pale,road_night_albedo(day,code),l.sky)}
+}
+
+// The caller has checked the sheet and projected the two solar masks.
+// Keep the material pass independent of the full regional directory.
+priv fn basin_section(mut out:[u32],data:[u8],at:u64,x:i32,y:i32,l:BasinLight,survey:[u8],
+        profile:[u8],night:[u8],paired:bool,shade:[u8],mut lots:[u8])->bool {
+    let active=l.strength>0 && l.level>0
+    let start=at+BASIN_BLOCK+(if at!=0 && basin_pair(data,at)>0 {16384u64} else {0})
+    let dry=l.level>0 && y== -4352 && (x==12544 || x==12800)
+    let harbor=old_harbor_tile(x,y)
+    let verge=paired && night.len()==65*129 && at!=0 && basin_pair(data,at)==0 && valley_verge_tile(x,y)
+    // The 25 source knots bound all interpolated light codes in ridge_tile_detail.
+    let toned=profile.len()==131072
+    let painted=profile.len()==65536 || toned
+    let glint=paired && l.level<65536 && painted && valley_glint_tile(night,x,y)
+    let finish=paired && (l.level>0 || glint)
+    let diffuse=l.level<65536 && (rim_open(x,y) || rim_open(x+255,y+255))
     for gy in 0i32..32 {
         for gx in 0i32..32 {
             let gid=if at==0 {0u64} else {basin_pair(data,at+8+2*(32*gy+gx).to_u64())}
             if gid==0 {
-                if active {basin_blank_cast(mut out,shade,gx,gy,l)}
+                if active {basin_blank_joint(mut out,shade,gx,gy,l,lots)}
                 continue
             }
             let p=start+(gid-1)*192
             if p+192>=data.len() {return false}
             let a=at+2056+(33*gy+gx).to_u64()
+            let glow=RoadGlow{}
+            let beside=diffuse && painted && road_glow_corridor(profile,gx*8,gy*8)
             for row in 0i32..8 {
                 let py=gy*8+row
                 let left=(8-row)*data[a].to_i32()+row*data[a+33].to_i32()
@@ -342,28 +428,78 @@ fn basin_neighborhoods(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight,survey:[
                     let off=(py*256+px).to_u64()
                     let word=std.bytes.load_u32_le(data,p+3*(row*8+col).to_u64())&0xffffff
                     let kind=(word>>20).to_i32()
+                    let lot=basin_lot(mut lots,off,kind)
                     if harbor && old_harbor_mark(x+px,y+py,survey) {continue}
                     let density=((8-col)*left+col*right+32)/64
-                    let weight=basin_weight(x+px,y+py,density,kind)
+                    // Bare substrate always yields to the painted profile. Preserve
+                    // the legacy unpaired colour for existing finished materials.
+                    let road=if painted && (kind==0 || finish) {profile[off]} else {0u8}
+                    let weight=basin_substrate(basin_weight(x+px,y+py,density,kind),kind,road)
+                    if kind==4 && l.level>0 && weight==134 && painted && survey.len()==RIDGE_GRID {
+                        let knot=ridge_offset((x+px-VALLEY_TILE_LEFT)/4,(y+py-VALLEY_TILE_TOP)/2)
+                        if road_glow_land(survey,knot) {
+                            weight=road_glow_weight(mut glow,data,word,x+px,y+py,density,l.level,weight,profile)
+                        }
+                    }
                     let cast=shade[(py/2*128+px/2).to_u64()]
-                    if weight==0 && cast==0 {continue}
+                    if weight==0 && (cast|lot)==0 {continue}
                     let ground=out[off]
                     if weight>0 {
-                        let road=if profile.len()==65536 {profile[off]} else {0u8}
                         let mix=0u32
                         if verge && (kind==4 || kind==11 || (l.level<65536 && kind<=1)) {
                             mix=valley_verge_mix(x+px,y+py,valley_road_code(night,px,py),density)
                         }
-                        let color=if mix>0 {valley_verge_ink(data,word,l,road,ground,mix)}
+                        let tone=if toned && road!=0 {profile[65536+off]} else {0u8}
+                        let color=if diffuse && road_night_surface(kind,beside,density) && rim_open(x+px,y+py) {
+                                let code=valley_road_code(night,px,py)
+                                let plain=road_night_tint(data,word,l,road,tone,code,density,
+                                    glint && valley_glint_core(x+px,y+py,kind,road,density))
+                                // Do not replace a string of false lamps with
+                                // regularly spaced dark discs in bare terrain.
+                                if (kind==11 || kind==4) && density<64 {
+                                    let open=std.num.min(256,(64-density)*8).to_u32()
+                                    mix=std.num.max(mix,(open*(65536-l.level).to_u32())>>16)
+                                }
+                                if mix>0 && (kind==11 || kind==4) {
+                                    let c=std.bytes.load_u32_le(data,64+4*(word&1023).to_u64())&0xffffff
+                                    let green=(c>>8)&255
+                                    if kind==11 || (green>(c>>16) && green>(c&255)+5) {plain=twilight(ground,plain,mix)}
+                                }
+                                plain
+                            } else if mix>0 {valley_verge_ink(data,word,l,road,ground,mix)}
                             else if glint && valley_glint_core(x+px,y+py,kind,road,density) {
-                                valley_glint_colour(data,word,l,road,density,valley_road_code(night,px,py))
-                            } else {basin_colour(data,word,l,road)}
+                                valley_glint_tinted(data,word,l,road,density,valley_road_code(night,px,py),tone)
+                            } else {basin_tinted(data,word,l,road,tone)}
+                        if dry && kind==1 && density==22 {
+                            let day=std.bytes.load_u32_le(data,64+4*(word&1023).to_u64())&0xffffff
+                            color=boulder_dry(x+px,y+py,day,color,l,valley_road_code(night,px,py))
+                        }
                         ground=if weight==256 {color} else {twilight(color,ground,weight)}
                     }
-                    out[off]=basin_cast(ground,kind,cast,l)
+                    out[off]=basin_expose(ground,kind,cast,lot,l)
                 }
             }
         }
     }
+    if x==6144 && y==6400 && active && at!=0 {sloan_walls(mut out,data,at,start,l)}
     true
+}
+
+test "Boulder dry patch keeps roads, old night and both sides of the signed seam" {
+    let green=0x3a7532u32
+    let day=BasinLight{}
+    assert boulder_dry(12799, -4133,green,green,day,0)==0xc7bfaf
+    assert boulder_dry(12800, -4133,green,green,day,0)==0xc7bfaf
+    assert boulder_dry(12807, -4133,green,green,day,0)==0xc7bfaf
+    assert boulder_dry(12784, -4133,green,green,day,0)==0xc3b59f
+    assert boulder_dry(12831, -4133,green,green,day,0)==0xc3b59f
+    for p in [(12783i32, -4147i32),(12832, -4133),(12807, -4148),(12807, -4118)] {
+        assert boulder_dry(p.0,p.1,green,green,day,0)==green
+    }
+    assert boulder_dry(12807, -4133,0x9c8479,0x645751,day,0)==0x645751
+    let dark=road_night_albedo(green,46)
+    assert boulder_dry(12807, -4133,green,dark,BasinLight{level:0},46)==dark
+    let half=BasinLight{level:32768,sky:SkyBands{r:43000,g:32000,b:28000}}
+    let ink=sun_pixel(green,dark,half.sky)
+    assert boulder_dry(12807, -4133,green,ink,half,46)==sun_pixel(0xc7bfaf,dark,half.sky)
 }

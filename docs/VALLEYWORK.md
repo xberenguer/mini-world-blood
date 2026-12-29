@@ -30,12 +30,22 @@ windows, two land-cover tiles, 67 paired spectral windows and 127 available
 MODIS composites are reproducible inputs. This is a typical seasonal
 landscape. It does not claim current snow, lake levels or plant conditions.
 
+The table lists the December 28 desktop export with its residential
+street file. Two other street files serve different steps.
+
+| Street selection | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Original footprint and road-join input | 1,665,044 | `009acc00dbc9a9b7d121dcc4cca4590998e6ad8b319199f0c6fbc78756fc0b59` |
+| December 29 public `--streets` selection | 2,567,228 | `c2b1a870b511854a6db22d2f5992c605574e41a2e5a7f30263f375bd64fe8b1f` |
+
+Use one street file at a time. Each digest identifies decoded bytes.
+
 | Public layer | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `ridge.bin` | 352,548,900 | `c6b17916630d5b31a7addf90ad0c2bd529ff23842efa2ee7bb0019f29c8712f2` |
 | `season.bin` | 4,149,144 | `0a6172df74983a69ff90f17c754d03903e6d4cb19c19f2f4e1f0433745dce321` |
 | `mountain-roads.bin` | 2,149,888 | `3cdbf2b86f988a9e30b528a4347b888cd71f42b2cfd50ff228a46a1288ab0a13` |
-| `mountain-streets.bin` | 1,665,044 | `009acc00dbc9a9b7d121dcc4cca4590998e6ad8b319199f0c6fbc78756fc0b59` |
+| `mountain-streets.bin` | 2,534,420 | `416178196b9d13c6f96c47749f69b781bfb2a34e14803f3224b7338fb918d04e` |
 | `basin.bin` | 401,313,492 | `a29d891b7703517cfb97a8b04c539471fc9b982d91368861aca02df17a2c26b1` |
 | `lots.bin` | 8,482,508 | `01b42c809f653e28ea32269e97d6e51588bf50d5967a31ada44cd7d21ed47fae` |
 
@@ -54,9 +64,23 @@ python3 -B tools/valley_streets.py "$survey/nevada-latest.osm.pbf" "$survey/moun
 tools/prepare-neighborhoods.sh "$survey"
 python3 -B tools/terrain/lots.py "$survey/Nevada.geojson" "$survey" "$survey/lots.bin"
 python3 -B tools/terrain/audit_lots.py "$survey"
+```
+
+For the [December 29 expanded survey](MOUNTAINSTREETS.md#reproduce-the-expanded-edition),
+leave the original file in `$survey` for the subdivision and circuit checks.
+For the December 28 desktop export only, continue with the commands below
+in a separate copy of that directory using the matching export tool.
+
+```sh
+# Keep a copy of the footprint preparation input before staging the desktop edition.
+mv "$survey/mountain-streets.bin" "$survey/original-streets.bin"
+python3 -B tools/valley_streets.py "$survey/nevada-latest.osm.pbf" "$survey/mountain-roads.bin" "$survey/mountain-streets.bin" --residences
+python3 -B tools/test_valley_access.py --subset "$survey/original-streets.bin" "$survey/mountain-streets.bin"
 python3 -B tools/terrain/export.py "$survey" --to ../regional-gzip
 python3 -B tools/terrain/export.py ../regional-gzip --check
 ```
+
+Both published footprint editions and the road-join analysis use the [original street file](MOUNTAINSTREETS.md). Run those preparation steps before replacing the local street file or keep a separate input folder. The later street overlay can reveal further clashes. See the [whole-map checks](ROADNETWORK.md).
 
 The Blood preparation reads 6,922,086 points and 829,962 ways from
 [Geofabrik's December 26 Nevada data](https://download.geofabrik.de/north-america/us/nevada.html).
@@ -105,6 +129,12 @@ The [neighborhood release](https://github.com/xberenguer/mini-world-blood/releas
 `--ground` adds [daylight tones for open ground](GROUND.md).
 To stage all three city files use `python3 -B tools/terrain/stage.py city ../prepared-city --pavement --ground`.
 For the earlier nine-file installation, omit `--infill`, `--neighborhoods`, `--pavement` and `--ground`.
+
+For the December 28 desktop edition, use the [earlier digest-named
+street archive](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-residential-streets-20261228)
+with its matching installer. The [private outer infill](OUTERINFILL.md)
+has a separate offline verification path and does not change the
+published downloads.
 
 ## Exploring the full rectangle
 

@@ -1,0 +1,146 @@
+namespace projector
+
+// ULN1 is an optional companion for one private CNP1 + DKS1 edition.
+// The two word planes and three packed planes retain their existing
+// pitches. The dictionary holds RGB differences modulo 2^24.
+const URBAN_NIGHT_FILE:u64=40613161
+const URBAN_NIGHT_CRC:u32=0xa5177bc4
+const URBAN_DECK_CRC:u32=0xa78a5705
+const URBAN_FIRST:u64=64+5*24
+const URBAN_TABLE:u64=4*16384
+
+fn urban_night_header(raw:[u8])->bool {
+    if raw.len()!=URBAN_NIGHT_FILE || raw.len()<URBAN_FIRST+4 {return false}
+    let header=[0x314e4c55u32,1798320081,11136,4864,6243,1664,557152606,3635120216,
+        1956967931,2186164117,2338484650,2745241252,CANOPY_CRC,URBAN_DECK_CRC,0x3008752a,5]
+    for i in 0u64..header.len() {if std.bytes.load_u32_le(raw,4*i)!=header[i] {return false}}
+    let sizes=[SOUTH_SIZE,NORTH_SIZE,VALLEY_SIZE,WEST_AREA,WEST_AREA]
+    let start=URBAN_FIRST
+    for i in 0u64..sizes.len() {
+        let p=64+24*i
+        let end=std.bytes.load_u32_le(raw,p).to_u64()
+        let count=std.bytes.load_u32_le(raw,p+8).to_u64()
+        if end<=start+URBAN_TABLE || end>raw.len()-4 || std.bytes.load_u32_le(raw,p+4).to_u64()!=sizes[i] ||
+            count==0 || count>sizes[i] || std.bytes.load_u32_le(raw,p+12)!=0 {return false}
+        start=end
+    }
+    start==raw.len()-4 && std.bytes.load_u32_le(raw,start)==URBAN_NIGHT_CRC &&
+        std.hash.crc32c(raw[..start])==URBAN_NIGHT_CRC
+}
+
+// Check the original exposure at every touched pixel before writing
+// any sheet. Marked gaps include all later night registration probes,
+// the illustrated plate, guideways, hotel interiors and deck receivers.
+@overflow(wrap)
+priv fn urban_night_walk(mut words:[u32],mut bgr:[u8],block:[u8],count:u64,stamp:u64,paint:bool)->bool {
+    let packed=words.len()==0
+    if block.len()<=URBAN_TABLE || bgr.len()%3!=0 || (!packed && bgr.len()!=0) {return false}
+    let size=if packed {bgr.len()/3} else {words.len()}
+    let hash=14695981039346656037u64
+    let at=0u64
+    let changed=0u64
+    let p=URBAN_TABLE
+    while p<block.len() {
+        let code=block[p].to_u64()
+        p+=1
+        if code>=224 && code<255 {
+            let skip=code-223
+            if code==254 {
+                if p+4>block.len() {return false}
+                skip=std.bytes.load_u32_le(block,p).to_u64()
+                if skip<31 {return false}
+                p+=4
+            }
+            if skip>size-at {return false}
+            at+=skip
+            continue
+        }
+        if at>=size {return false}
+        let delta=0u32
+        if code==255 {
+            if p+3>block.len() {return false}
+            delta=block[p].to_u32()|(block[p+1].to_u32()<<8)|(block[p+2].to_u32()<<16)
+            p+=3
+        } else {
+            let key=code
+            if code>=160 {
+                if p>=block.len() {return false}
+                key=(code-160)*256+block[p].to_u64()
+                if key<160 {return false}
+                p+=1
+            }
+            delta=std.bytes.load_u32_le(block,4*key)
+        }
+        if delta==0 || delta>0xffffff {return false}
+        let j=3*at
+        let old=if packed {bgr[j].to_u32()|(bgr[j+1].to_u32()<<8)|(bgr[j+2].to_u32()<<16)} else {words[at]}
+        if paint {
+            let next=(old+delta)&0xffffff
+            if packed {
+                bgr[j]=(next&255).to_u8()
+                bgr[j+1]=((next>>8)&255).to_u8()
+                bgr[j+2]=(next>>16).to_u8()
+            } else {words[at]=next}
+        } else {
+            hash=(hash^old.to_u64())*1099511628211
+        }
+        changed+=1
+        at+=1
+    }
+    at==size && changed==count && (paint || hash==stamp)
+}
+
+priv fn urban_night_plane(mut words:[u32],mut bgr:[u8],raw:[u8],sheet:u64,paint:bool)->bool {
+    let p=64+24*sheet
+    let start=if sheet==0 {URBAN_FIRST} else {std.bytes.load_u32_le(raw,p-24).to_u64()}
+    let end=std.bytes.load_u32_le(raw,p).to_u64()
+    urban_night_walk(mut words,mut bgr,raw[start..end],std.bytes.load_u32_le(raw,p+8).to_u64(),
+        std.bytes.load_u64_le(raw,p+16),paint)
+}
+
+priv fn urban_night_pass(mut map:South,raw:[u8],paint:bool)->bool {
+    let none=[0u32]
+    let empty=[0u8]
+    if !urban_night_plane(mut map.dark,mut empty[..0],raw,0,paint) {return false}
+    let .Some(n)=move map.north else {map.north=.None;return false}
+    let north=urban_night_plane(mut n.dark,mut empty[..0],raw,1,paint)
+    map.north=.Some(move n)
+    if !north {return false}
+    let .Some(v)=move map.valley else {map.valley=.None;return false}
+    let east=urban_night_plane(mut none[..0],mut v.bytes[32+3*VALLEY_SIZE..32+6*VALLEY_SIZE],raw,2,paint)
+    map.valley=.Some(move v)
+    if !east {return false}
+    let .Some(w)=move map.west else {map.west=.None;return false}
+    let west=urban_night_plane(mut none[..0],mut w[32+3*WEST_AREA..WEST_CAST],raw,3,paint)
+    map.west=.Some(move w)
+    if !west {return false}
+    let .Some(s)=move map.summerlin else {map.summerlin=.None;return false}
+    let last=urban_night_plane(mut none[..0],mut s[32+3*WEST_AREA..WEST_CAST],raw,4,paint)
+    map.summerlin=.Some(move s)
+    last
+}
+
+fn urban_night_apply(mut map:South,raw:[u8])->bool {
+    if !urban_night_header(raw) || !summerlin_ready(map) {return false}
+    let .Some(sun)=map.solar.data else {return false}
+    let .Some(decks)=map.solar.i15_decks else {return false}
+    let .Some(cover)=map.solar.canopy else {return false}
+    if sun.len()!=SOLAR_BASE || !canopy_registered(map.solar.canopy_edition,sun,std.bytes.load_u32_le(sun,8)) ||
+            !canopy_valid(cover) || !i15_deck_header(decks) ||
+            std.bytes.load_u32_le(decks,I15_DECK_FILE-4)!=URBAN_DECK_CRC ||
+            !i15_deck_sources(map,decks) || !urban_night_pass(mut map,raw,false) {return false}
+    // Same immutable stream and plane lengths. No fallible operations
+    // between the validated pass and the stores.
+    urban_night_pass(mut map,raw,true)
+}
+
+fn urban_night_load(mut map:South) needs {std.sys.Fs,std.sys.Stdio} {
+    if map.solar.canopy is .None || map.solar.i15_decks is .None {return}
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("urban-night.bin",URBAN_NIGHT_FILE)?}
+        catch {std.sys.IoError {..}=>return}
+    if urban_night_apply(mut map,bytes.view_of()) {
+        std.sys.Stdio.eprintln("Old city night - City of Las Vegas streetlights and OpenStreetMap contributors")
+    } else {
+        std.sys.Stdio.eprintln("Ignoring damaged or mismatched urban-night.bin")
+    }
+}

@@ -1,6 +1,6 @@
 namespace projector
 
-// Two original programmes for the same glass. The camera faces a unit
+// The Ohio performance and the reference lens share a unit
 // sphere with x right, y down, z toward the eye. Camera light stays put
 // as the ground turns. Prepare once per player, never once per exposure.
 @derive(Copy)
@@ -8,6 +8,8 @@ struct PlanetRay {
     sea:u32=0,fields:u32=0,island:u32=0
     lon:u16=0,row:u16=0,width:u16=0,blend:u16=0
     sun:u16=0
+    // Depth in Q10 LEDs for the turn from BEPIS.
+    depth:u16=0
 }
 
 // A front-hemisphere longitude interval on one Ohio subrow.
@@ -110,6 +112,7 @@ priv fn planet_ray(x:f64,y:f64,c:f64,s:f64)->PlanetRay {
         lon:((u*65536.0+0.5).to_u32()&65535).to_u16(),
         row:(v*256.0+0.5).to_u32().to_u16(),width:width.to_u16(),
         blend:if width==1 {0u16} else {planet_gain(size-1.0).to_u16()},
+        depth:(z*30.9*1024.0+0.5).to_u16(),
         sun:((level*(256-air))>>8).to_u16()}
 }
 
@@ -146,7 +149,9 @@ priv fn planet_arcs()->Option<Vec<PlanetArc>> {
 }
 
 fn planet_prepare()->Option<PlanetShow> {
-    let .Some(levels)=planet_levels() else {return .None}
+    // Keep the world grid available to offline reference tests only.
+    // Neither the desktop nor the WebAssembly player needs a land atlas.
+    let levels=Vec.with_capacity<u8>(0)
     let .Some(arcs)=planet_arcs() else {return .None}
     let rays=Vec.with_capacity<PlanetRay>(3712)
     let pitch=11.0*std.f64.PI/180.0
@@ -190,9 +195,9 @@ priv fn planet_continent(map:[u8],ray:PlanetRay,shift:u32)->u32 {
     k+(k>>7)
 }
 
-// The yaw excursion is bounded at +/-1.74 radians. No arc reaches the
-// back meridian. Clip a hidden endpoint to its own limb, so a completely
-// hidden interval contributes zero and a grazing one stays continuous.
+// Clip each hidden endpoint to its own limb. When an interval wraps
+// the back meridian its left projection lies beyond the right one,
+// so planet_section excludes it. A grazing edge stays continuous.
 @inline
 priv fn planet_limb(x:f64,z:f64,r:f64,c:f64,s:f64)->f64 {
     let u=c*x+s*z
@@ -238,15 +243,28 @@ priv fn planet_glitter(dx:f64,dy:f64)->u32 {
     (47.0*b+161.0*core*core+0.5).to_u32()
 }
 
-// Local ticks and span use the same clock. Earth is a periodic turn.
-// Ohio is a finite pass: enter at the left, ease through the frontal
-// view without stopping, leave on the right. Caller owns the handoffs.
+// The clock is uniform across the frontal meridian. With no reference
+// grid a lens can only show Ohio or its open water.
 fn planet_frame(mut pix:[u32],show:PlanetShow,at:i64,span:i64,ohio:bool)->Option<u32> {
-    if pix.len()!=3712 || show.rays.len()!=3712 || show.levels.len()!=65408 ||
+    planet_surface(mut pix,show,at,span,ohio,at, -1)
+}
+
+// Longitude of the water and time along the land passes are separate.
+// Merge the partial edges before integrating the row. This preserves
+// one atmosphere, reflection, foam and antialiasing pass on the glass.
+fn planet_surface(mut pix:[u32],show:PlanetShow,at:i64,span:i64,ohio:bool,
+                  shore:i64,next:i64)->Option<u32> {
+    if ohio && (shore<0 || shore>span || next>span) {return .None}
+    let world= !ohio && show.levels.len()==65408
+    if pix.len()!=3712 || show.rays.len()!=3712 ||
        show.vapour.len()!=8192 || show.arcs.len()==0 || span<=0 || at<0 || at>span {return .None}
-    let phase=if !ohio && at==span {0.0} else {at.to_f64()/span.to_f64()}
-    let u=2.0*phase-1.0
-    let yaw=1.74*u*(0.145+0.855*u*u)
+    let phase=if at==span {0.0} else {at.to_f64()/span.to_f64()}
+    let land_phase=if shore==span {0.0} else {shore.to_f64()/span.to_f64()}
+    let yaw=std.f64.TAU*(land_phase-0.5)
+    let both=ohio && next>=0
+    let other=if both {std.f64.TAU*(next.to_f64()/span.to_f64()-0.5)} else {0.0}
+    let nc=if both {std.f64.cos(other)} else {1.0}
+    let ns=if both {std.f64.sin(other)} else {0.0}
     let c=std.f64.cos(yaw)
     let s=std.f64.sin(yaw)
     let roll=std.f64.TAU*phase
@@ -254,8 +272,7 @@ fn planet_frame(mut pix:[u32],show:PlanetShow,at:i64,span:i64,ohio:bool)->Option
     let drift=std.f64.cos(roll)
     // Central meridian starts at 24 E and moves west as Earth turns.
     let shift=((65536.0*(1.0+24.0/360.0-phase)+0.5).to_u32()&65535)
-    let wind=if ohio {((1.0-0.5*yaw/std.f64.TAU-0.09*phase)*65536.0).to_u32()&65535}
-        else {((shift+4096+(1800.0+1770.0*breeze).to_u32())&65535)}
+    let wind=(shift+4096+(1800.0+1770.0*breeze).to_u32())&65535
     let spark_x=22.6+2.7*breeze
     let spark_y=23.4+1.6*drift
     let red=0u32
@@ -265,7 +282,11 @@ fn planet_frame(mut pix:[u32],show:PlanetShow,at:i64,span:i64,ohio:bool)->Option
     let cursor=0u64
     for j in 0u64..58 {
         let line=[0i32;65]
-        if ohio {cursor=planet_section(mut line,show.arcs,j,cursor,c,s)}
+        if ohio {
+            let start=cursor
+            cursor=planet_section(mut line,show.arcs,j,start,c,s)
+            if both {cursor=planet_section(mut line,show.arcs,j,start,nc,ns)}
+        }
         let area=0i32
         let dy=j.to_f64()-spark_y
         for i in 0u64..64 {
@@ -274,7 +295,7 @@ fn planet_frame(mut pix:[u32],show:PlanetShow,at:i64,span:i64,ohio:bool)->Option
             if ohio {area+=line[i]}
             if ray.width==0 {pix[k]=0;continue}
             let land=if ohio {std.num.clamp((area+4)/8,0,256).to_u32()}
-                else {planet_continent(show.levels,ray,shift)}
+                else if world {planet_continent(show.levels,ray,shift)} else {0u32}
             let water=ray.sea
             if land<256 {
                 let shine=planet_glitter(i.to_f64()-spark_x,dy)
@@ -290,7 +311,7 @@ fn planet_frame(mut pix:[u32],show:PlanetShow,at:i64,span:i64,ohio:bool)->Option
                 let cloud_y=std.num.clamp((ray.row.to_i32()-128)/2,0,16128).to_u32()
                 let cloud_x=(ray.lon.to_u32()+wind)&65535
                 let mist=planet_read(show.vapour,0,128,16128,cloud_x,cloud_y)
-                let thin=if ohio {38u32} else {118u32}
+                let thin=if world {118u32} else {38u32}
                 let alpha=(mist*ray.sun.to_u32()*thin+32768)>>16
                 if alpha>0 {color=twilight(0xedffff,color,alpha)}
             }

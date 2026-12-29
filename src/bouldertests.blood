@@ -1,0 +1,78 @@
+namespace projector
+
+// A synthetic decoded tile with two runs. The loader must reject it as
+// an edition. Exercise only the bounded run reader and material pass.
+priv fn boulder_fixture()->Vec<u8> {
+    let raw=Vec.filled(BOULDER_BYTES,0u8)
+    std.bytes.store_u32_le_slice(mut raw,72,0x987650)
+    raw[76]=192
+    raw[77]=128
+    std.bytes.store_u32_le_slice(mut raw,80,0x80848a)
+    raw[84]=150
+    std.bytes.store_u32_le_slice(mut raw,192,0xf0003000)
+    std.bytes.store_u32_le_slice(mut raw,200,0x00030002)
+    // Three mixed cells at the end of a row, then one half-covered stroke.
+    std.bytes.store_u32_le_slice(mut raw,384,0x1f0200fd)
+    std.bytes.store_u32_le_slice(mut raw,388,0x28000100)
+    raw
+}
+
+test "Boulder rejects mismatched relief, crossing runs and invalid coverage" {
+    let raw=boulder_fixture()
+    assert !boulder_valid(raw) && !boulder_valid(raw[..391])
+    assert boulder_samples(raw,raw[384..392],3)==4
+    assert boulder_samples(raw,raw[384..392],2)==0
+    assert boulder_samples(raw,raw[384..391],3)==0
+    raw[386]=3
+    assert boulder_samples(raw,raw[384..392],4)==0
+    raw[386]=2
+    std.bytes.store_u32_le_slice(mut raw,388,0x280000ff)
+    assert boulder_samples(raw,raw[384..392],3)==0
+    for code in [0x0fu8,0x20,0xf1] {
+        raw[387]=code
+        assert boulder_samples(raw,raw[384..388],0)==0
+    }
+}
+
+test "Boulder preserves road and lot masks and shades incoming material once" {
+    let raw=boulder_fixture()
+    let out=Vec.filled(65536,0x121314u32)
+    let profile=Vec.filled(131072,0u8)
+    let lots=Vec.filled(65536,0u8)
+    let shade=Vec.filled(16384,0u8)
+    let l=BasinLight{strength:96}
+    profile[253]=1
+    lots[254]=255
+    lots[255]=77
+    shade[127]=255
+    shade[0]=0
+    lots[256]=55
+    out[255]=0xc09060
+    let b=boulder_begin(out,raw,12288,-4096,l.level)
+    assert b.first==384 && b.after==392 && b.relief.len()==3
+    // The intervening basin pass has already lit the old surface.
+    out[255]=0x443322
+    boulder_finish(mut out,raw,b,profile,shade,lots,l)
+    let mix=twilight(solar_tone(0xc09060,96),solar_tone(0x987650,96),128)
+    assert out[255]==twilight(mix,0x443322,192)
+    assert out[256]==twilight(solar_tone(0x80848a,55),0x121314,80)
+    assert out[252]==0x121314 && out[253]==0x121314 && out[254]==0x121314 && out[257]==0x121314
+}
+
+test "Boulder fades with the sky and leaves night and unrelated tiles intact" {
+    let raw=boulder_fixture()
+    let out=Vec.filled(65536,0x102030u32)
+    let shade=Vec.filled(16384,0u8)
+    assert boulder_begin(out,raw,12032,-4096,65536).first==0
+    assert boulder_begin(out,[],12288,-4096,65536).first==0
+    let night=boulder_begin(out,raw,12288,-4096,0)
+    assert night.first==0 && night.relief.len()==0
+    boulder_finish(mut out,raw,night,[],shade,[],BasinLight{level:0})
+    assert out[255]==0x102030 && out[256]==0x102030
+    let l=BasinLight{level:32768,sky:sky_bands(32768)}
+    let b=boulder_begin(out,raw,12288,-4096,l.level)
+    boulder_finish(mut out,raw,b,[],shade,[],l)
+    let dusk=sun_pixel(0x987650,0x102030,l.sky)
+    assert out[255]==twilight(twilight(0x102030,dusk,64),0x102030,192)
+    assert out[256]==twilight(sun_pixel(0x80848a,0x102030,l.sky),0x102030,80)
+}

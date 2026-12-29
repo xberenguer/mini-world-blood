@@ -693,7 +693,7 @@ test('show timeout and fatal worker guard discard even a late successful respons
 // synchronous Wasm boundary so the low-memory CI run needs no public data.
 const regionOrder = ['season', 'mountain-roads', 'mountain-streets', 'ridge', 'basin', 'lots'];
 
-function regionalFixture({ version = '20261228b', supports = true, memory = true, edition, probe = 'both', intervals, roof, detail, street, infill, color, deadlines, hash } = {}) {
+function regionalFixture({ version = '20261228b', supports = true, memory = true, edition, probe = 'both', intervals, roof, detail, street, infill, color, usePrior = false, deadlines, hash } = {}) {
   const requests = [], posts = [], calls = [];
   const host = {
     self: {}, AbortController, performance, DecompressionStream, clearTimeout,
@@ -702,7 +702,7 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
       ms === 5000 && deadlines ? deadlines.push(fn) :
       ms === 15000 && intervals ? intervals.push(fn) :
       ms === 15000 && probe === 'timeout' ? setTimeout(fn, 0) : setTimeout(fn, ms),
-    postMessage: event => posts.push(event), calls, memory, version, supports, edition, probe, roof, detail, street, infill, color,
+    postMessage: event => posts.push(event), calls, memory, version, supports, edition, probe, roof, detail, street, infill, color, usePrior,
     crypto: { subtle: { digest: hash ?? ((algorithm, data) => {
       assert.equal(algorithm, 'SHA-256');
       return createHash('sha256').update(data).digest();
@@ -715,7 +715,7 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
     if (street) Object.assign(streetFile, street.pin);
     if (infill) Object.assign(infillFile, infill.pin);
     if (color) Object.assign(colorFile, color.pin);
-    self.onmessage({data: {type: 'start', region: version, supplements: edition, details: detail?.tag, streets: street?.tag, infill: infill?.tag, roofs: color?.tag,
+    self.onmessage({data: {type: 'start', region: version, supplements: edition, priorStreets: usePrior, details: detail?.tag, streets: street?.tag, infill: infill?.tag, roofs: color?.tag,
       lots: roof?.edition ?? (roof && 'lots-' + roof.sha256), hidden: false}});
     level = requested = 5;
     running = true;
@@ -724,6 +724,8 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
     Object.defineProperty(buffer, 'byteLength', {value: 512 * MiB, writable: true});
     let used = 0, previous = 0;
     wasm = { memory: {buffer, grow(pages) {
+      if (typeof memory === 'number' && buffer.byteLength + pages * 65536 > memory * MiB)
+        throw new RangeError('capacity');
       if (memory === 'streets' && buffer.byteLength + pages * 65536 > 1426 * MiB) throw new RangeError('infill');
       if (memory === 'rim' && buffer.byteLength >= 1424 * MiB) throw new RangeError('roof');
       if (!memory || (memory === 'six' && buffer.byteLength >= 1408 * MiB)) throw new RangeError('capacity');
@@ -743,7 +745,7 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
       if (part === 42 && street?.bridge === 'silent') return;
       if (part === 47 && infill?.bridge === 'silent') return;
       if (part === 52 && color?.bridge === 'silent') return;
-      if (used === (part === 52 ? 256 : part === 47 ? 43052 : part === 32 || part === 42 ? 12 : 4)) {
+      if (used === (part === 52 ? 256 : part === 47 ? 43052 : part === 32 || part === 42 || part === 66 ? 12 : 4)) {
         env.vegas_web_data(new Uint8Array(buffer)[0] === 255 ? 22 : 21, 0, 0);
         used = 0;
       }
@@ -758,11 +760,13 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
       env.vegas_web_data(29, 0, 0);
     }
     if (roof) {
-      Object.assign(nextLots, roof);
-      if (env.vegas_web_data(33, 0, 0) === 8482516 &&
-          env.vegas_web_data(34, 0, 0) === 0x1234 &&
-          env.vegas_web_data(35, 0, 0) === 0xfeed) env.vegas_web_data(36, 0, 0);
-      nextLots.bytes = 12;
+      const pin = roof.infill ? infillLots : nextLots;
+      Object.assign(pin, roof);
+      const infillBridge = roof.infill && !roof.oldBridge;
+      if (env.vegas_web_data(33, 0, 0) === (infillBridge ? 8482524 : 8482516) &&
+          env.vegas_web_data(34, 0, 0) === (infillBridge ? 0xf2b5 : 0x1234) &&
+          env.vegas_web_data(35, 0, 0) === (infillBridge ? 0x80c6 : 0xfeed)) env.vegas_web_data(36, 0, 0);
+      pin.bytes = 12;
     }
     if (detail && detail.bridge !== 'old') {
       if (detail.bridge === 'confirm-only') env.vegas_web_data(41, 0, 0);
@@ -799,6 +803,10 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
     }
     for (const file of rimFiles) file[1] = 4;
     globalThis.take = () => env.vegas_web_data(28, 0, 0);
+    globalThis.zoom = (part = 64) => env.vegas_web_data(part, 0, 0);
+    globalThis.size = () => wasm.memory.buffer.byteLength / MiB;
+    globalThis.prior = env.vegas_web_data(68, 0, 0);
+    priorStreetFile[1] = 4;
     for (const file of regionFiles) file[1] = 4;
     globalThis.status = () => ({incoming, level, regionJob, failed, supportsRegion});
   `, host);
@@ -818,7 +826,8 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
     request.resolve({ status, headers: { get: () => encoding }, body });
     return controller;
   }
-  return { start, send, cancel, supply, requests, posts, calls, status: host.status, take: host.take };
+  return { start, send, cancel, supply, requests, posts, calls, status: host.status,
+    take: host.take, zoom: host.zoom, size: host.size, prior: host.prior };
 }
 
 test('region requires a current site, a current bridge, consent and sufficient memory', () => {
@@ -1084,12 +1093,11 @@ test('active slow region additions continue across multiple timeout intervals', 
   f.cancel();
 });
 
-test('only matched c hosts substitute the pinned larger VLT1 and wait for EOF', async () => {
-  const roof = { bytes: 8482516, crc32c: 0xfeed1234, sha256: 'a'.repeat(64) };
+async function checkOptionalLots(roof, part) {
   const path = 'lots-' + roof.sha256 + '/lots';
-  for (const options of [{edition:'20261228b'}, {memory:'rim'}, {roof:{...roof, bytes:8482524}},
+  for (const options of [{edition:'20261228b'}, {memory:'rim'}, {roof:{...roof, bytes:roof.bytes + 8}},
                          {roof:{...roof, edition:''}}, {roof:{...roof, edition:'lots-' + 'f'.repeat(64)}},
-                         {roof:{...roof, crc32c:0xfeed1235}}, {roof:{...roof, sha256:''}}]) {
+                         {roof:{...roof, crc32c:roof.crc32c + 1}}, {roof:{...roof, sha256:''}}]) {
     const f = await throughSurvey({roof, ...options});
     assert.equal(f.calls.at(-1), 24);
     f.cancel();
@@ -1120,7 +1128,7 @@ test('only matched c hosts substitute the pinned larger VLT1 and wait for EOF', 
     }
     await turn();
     if (mode === 'valid' || mode === 'missing' || mode === 'offline') {
-      assert.equal(f.calls.at(-1), mode === 'valid' ? 32 : 24);
+      assert.equal(f.calls.at(-1), mode === 'valid' ? part : 24);
       for (const name of [rimTraffic, rimLights]) { f.supply(name, 404); await turn(); }
       assert.equal(f.status().incoming, 6);
     } else {
@@ -1130,6 +1138,18 @@ test('only matched c hosts substitute the pinned larger VLT1 and wait for EOF', 
     }
     f.cancel();
   }
+}
+
+test('only matched c hosts substitute the pinned larger VLT1 and wait for EOF', async () => {
+  await checkOptionalLots({bytes:8482516, crc32c:0xfeed1234, sha256:'a'.repeat(64)}, 32);
+});
+
+test('infill needs its own matched bridge, bounded chunks and EOF', async () => {
+  const roof = {infill:true, bytes:8482524, crc32c:0x80c6f2b5, sha256:'b'.repeat(64)};
+  const old = await throughSurvey({roof:{...roof, oldBridge:true}});
+  assert.equal(old.calls.at(-1), 24);
+  old.cancel();
+  await checkOptionalLots(roof, 66);
 });
 
 // A synthetic four-byte detail pack shares the real region transport.
@@ -1279,6 +1299,9 @@ test('a hung detail file, canceled digest or late callback cannot publish into a
 
 test('page offer and deployed worker pins agree without fetching or exposing arbitrary URLs', () => {
   const view = readFileSync(new URL('../web/view.js', import.meta.url), 'utf8');
+  const stage = readFileSync(new URL('../tools/terrain/stage.py', import.meta.url), 'utf8');
+  const build = stage.match(/^VIEW_BUILD = "([^"]+)"$/m)?.[1];
+  assert.equal(build, '20261228f');
   const pins = vm.runInNewContext(source + '\ndetailFile', {self:{}});
   assert.match(pins.sha256,/^[0-9a-f]{64}$/);
   assert.ok(Number.isInteger(pins.bytes) && pins.bytes > 0 && pins.bytes < 204800);
@@ -1299,6 +1322,25 @@ test('page offer and deployed worker pins agree without fetching or exposing arb
       view.slice(view.indexOf("worker.postMessage({ type: 'start'"),view.indexOf('function cancelPointer')) +
       '({message,workerPath})',host);
     if (match) assert.equal(offered.workerPath,'./worker.js?v=20261228e');
+    if (open) {
+      // Keep the flat page marker but isolate the weather-aware worker and Wasm.
+      const legacy = { ...host, document: { ...host.document,
+        querySelector: selector => selector === 'script[src="./view.js?v=20261228f"]' } };
+      const flat = vm.runInNewContext(
+        view.slice(view.indexOf('const regionVersion ='),view.indexOf('const destinations =')) +
+        view.slice(view.indexOf('const lotEdition ='),view.indexOf('const worker = new Worker')) +
+        'let message; const worker = {postMessage: m => message=m};' +
+        view.slice(view.indexOf("worker.postMessage({ type: 'start'"),view.indexOf('function cancelPointer')) +
+        '({message,workerPath})',legacy);
+      assert.equal(flat.workerPath,'./worker.js?v=' + build + '&bridge=68');
+      assert.equal(flat.message.priorStreets,true);
+      const urls = [];
+      const startup = { self: {}, AbortController,
+        fetch(url) { urls.push(url); return new Promise(() => {}); } };
+      vm.runInNewContext(source, startup);
+      startup.self.onmessage({data:flat.message});
+      assert.deepEqual(urls.filter(url => url.includes('vegas.wasm')), ['./vegas.wasm?v=' + build + '&bridge=68']);
+    }
     const probes = vm.runInNewContext(source + `
       start=async()=>{};
       self.onmessage({data:message});
@@ -1331,6 +1373,20 @@ async function streetStart(options = {}) {
   await smallFiles(f, regionOrder.slice(0, 2));
   return f;
 }
+
+test('the earlier residential site keeps its pinned flat street file and separate action', async () => {
+  const f = regionalFixture({usePrior:true});
+  assert.equal(f.prior,2534420);
+  assert.equal(f.requests.length,0);
+  f.start();
+  assert.equal(f.posts[0].total,771178352);
+  const order = regionOrder.slice();
+  order[2] = 'mountain-streets-416178196b9d13c6f96c47749f69b781bfb2a34e14803f3224b7338fb918d04e';
+  await smallFiles(f,order);
+  assert.deepEqual(f.calls,[16,17,67,19,20,24]);
+  assert.equal(f.status().incoming,6);
+  f.cancel();
+});
 
 test('expanded streets require a matching host, ordered probes, consent and spare memory', async () => {
   const p = streetPin();
@@ -1833,6 +1889,37 @@ test('historic clock waits for both verified files, tolerates proxy decompressio
   assert.deepEqual(f.posts.map(p => p.loading),[true,false]);
 });
 
+test('cached zoom-only frames cannot claim weather observations', () => {
+  const frames = [];
+  const render = vm.runInNewContext(source + `
+    wasm = { memory: { buffer: new ArrayBuffer(0) } };
+    ({ present: env.vegas_web_present, historic: () => historyInstalled })
+  `, { self: {}, postMessage: frame => frames.push(frame),
+    Uint8ClampedArray: class { slice() { return new Uint8Array(0); } } });
+  const base = [0,2560*1664,0,0,0,0,10,1,0,0,0,0,0,0,0];
+  render.present(...base,133);
+  assert.equal(frames[0].history,undefined);
+  assert.equal(render.historic(),false);
+  render.present(...base,1,7,0,0,0,133);
+  assert.equal(frames[1].history,1);
+  assert.equal(frames[1].station,7);
+  assert.equal(frames[1].zoomPercent,133);
+  assert.equal(render.historic(),true);
+});
+
+test('a zoom step keeps the selected observation files and replay clock', async () => {
+  const f = archiveFixture();
+  const ready = f.beginView(f.view);
+  f.send({type:'input',event:[7,1,0,1]});
+  for (const [i,j] of f.jobs.entries()) {
+    assert.ok(!j.options.signal.aborted);
+    reply(j,f.input[i]);
+  }
+  await ready;
+  assert.deepEqual([...f.current()],f.view);
+  assert.ok(f.maps.has(60) && f.maps.has(61));
+});
+
 test('manual camera input or a replacement bookmark wins over delayed replay downloads', async () => {
   for (const mode of ['input','view']) {
     const f = archiveFixture();
@@ -1872,5 +1959,221 @@ test('a timeout or a corrupt part discards both files and lets the next replay r
     for (const i of [0,1]) reply(f.jobs[2+i],f.input[i]);
     await retry;
     assert.deepEqual([...f.current()],f.view);
+  }
+});
+
+test('zoom waits while hidden, drains in order and preserves pending replay and LED input', async () => {
+  const f = publicFixture();
+  await turn();
+  f.send({ type: 'visibility', hidden: true });
+  f.send({ type: 'view', view: [1798502400123, -9728, 3780] });
+  f.send({ type: 'leds', bytes: Uint8Array.of(1, 2) });
+  f.send({ type: 'wall', part: 7, bytes: new Uint8Array(20) });
+  const taps = Array.from({ length: 131 }, (_, i) => [7, [1, -1, 0][i % 3], 0, 100 + i]);
+  for (const event of taps) f.send({ type: 'input', event });
+  assert.equal(f.timers.size, 0);
+  assert.equal(f.frames.length, 1);
+  const words = new Int32Array(f.memory.buffer, 0, 272);
+  for (const n of [64, 64, 3, 0]) {
+    if (f.frames.length === 1) f.send({ type: 'visibility', hidden: false });
+    else f.fire(1000 / 30);
+    assert.equal(words[3], n);
+    assert.deepEqual([...words.slice(8, 8 + 4 * n)], taps.splice(0, n).flat());
+    assert.deepEqual([...words.slice(268)], [20816, 123, -9728, 3780]);
+    assert.equal(words[7], 2);
+    assert.equal(words[264], 20);
+    assert.equal(f.timers.size, 1);
+  }
+  f.send({ type: 'input', event: [4, 1, 2, 500] });
+  f.fire(1000 / 30);
+  assert.deepEqual([...words.slice(268)], [0, 0, 0, 0]);
+});
+
+test('a zoom tap separates drag samples without losing it or the pointer release', async () => {
+  const f = publicFixture();
+  await turn();
+  const events = [[1, 510, 368, 0], [2, 2, 4, 1], [2, 3, 5, 2], [7, 1, 0, 3], [2, 4, 6, 4], [3, 5, 7, 5]];
+  for (const event of events) f.send({ type: 'input', event });
+  f.fire(1000 / 30);
+  const words = new Int32Array(f.memory.buffer, 0, 272);
+  assert.equal(words[3], 5);
+  assert.deepEqual([...words.slice(8, 28)], events.filter((_, i) => i !== 1).flat());
+});
+
+function cameraFixture(region) {
+  const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+  const view = readFileSync(new URL('../web/view.js', import.meta.url), 'utf8');
+  const nodes = {}, handlers = {}, sent = [], layers = [], options = [];
+  for (const [, tag, id, rest] of html.matchAll(/<(\w+)[^>]*?\bid="([^"]+)"([^>]*)>/g)) {
+    nodes[id] = {
+      dataset: {}, hidden: /\bhidden\b/.test(rest),
+      label: rest.match(/aria-label="([^"]+)"/)?.[1],
+      focus() {}, addEventListener() {}, removeAttribute(name) { delete this[name]; },
+      matches: selector => selector.split(', ').includes(tag),
+      click() { this.onclick({ detail: 0 }); },
+      setAttribute(name, value) { this[name] = value; },
+    };
+  }
+  nodes.place.add = option => options.push(option);
+  nodes.place.append = group => options.push(...group.options);
+  nodes.region.showModal = () => assert.fail('Unexpected regional download prompt');
+  let worker;
+  const buttons = ['zoom-in', 'zoom-reset', 'zoom-out'].map(id => nodes[id]);
+  vm.runInNewContext(view.replaceAll('import.meta.url', 'location.href'), {
+    document: { documentElement: { dataset: { region } }, getElementById: id => nodes[id],
+      createElement: () => ({ options: [], append(option) { this.options.push(option); } }),
+      querySelectorAll: () => buttons, addEventListener: (name, fn) => { handlers[name] = fn; } },
+    window: { addEventListener() {} }, navigator: { connection: { saveData: true } },
+    location: { href: 'https://local.invalid/', hash: '' }, URL, performance,
+    Option: class { constructor(label, code) { this.label = label; this.value = String(code); } },
+    clearTimeout() {}, setTimeout() {},
+    Worker: class {
+      constructor() { worker = this; }
+      postMessage(data) {
+        if (data.type === 'input') sent.push([...data.event].slice(0, 3));
+        if (data.type === 'layers') layers.push(data.count);
+      }
+    },
+  });
+  const frame = (zoomPercent, layer = 1) => worker.onmessage({ data: { type: 'frame', layer,
+    maxLayer: region ? 6 : 4, art: 0, x: 0, y: 0, now: 1798502400123, shift: 0, zoomPercent } });
+  const choose = value => {
+    nodes.place.value = value;
+    nodes.place.onchange();
+    assert.equal(nodes.place.value, '');
+  };
+  return { nodes, handlers, buttons, worker, frame, sent, layers, options, choose };
+}
+
+test('Silverado Ranch Park waits for the valley and jumps once on an explicit retry', () => {
+  for (const region of [undefined, '20261228b', '20261228c']) {
+    const { nodes, worker, frame, sent, layers, options, choose } = cameraFixture(region);
+    frame(133, 2);
+    const park = options.filter(o => o.label === 'Silverado Ranch Park');
+    assert.deepEqual(park.map(o => o.value), ['33']);
+    assert.equal(options.filter(o => o.value === '33').length, 1);
+    choose(park[0].value);
+    assert.deepEqual(layers, [3]);
+    assert.deepEqual(sent, []);
+    worker.onmessage({ data: { type: 'unavailable', index: 3 } });
+    assert.match(nodes.error.textContent, /retry/);
+    frame(133, 2);
+    assert.deepEqual(layers, [3]);
+    assert.deepEqual(sent, []);
+    choose('33');
+    assert.deepEqual(sent, []);
+    frame(133, 3);
+    frame(133, 3);
+    assert.deepEqual(sent, [[5, 33, 0]]);
+    choose('19');
+    choose('33');
+    assert.deepEqual(sent, [[5, 33, 0], [5, 19, 0], [5, 33, 0]]);
+    assert.deepEqual(layers, [3, 3]);
+  }
+});
+
+test('Home cancels a pending Silverado Ranch Park jump even if the valley arrives later', () => {
+  const { nodes, frame, choose, layers, sent } = cameraFixture();
+  frame(100);
+  choose('33');
+  nodes.home.click();
+  frame(100, 3);
+  assert.deepEqual(layers, [3]);
+  assert.deepEqual(sent, [[5, 10, 0]]);
+});
+
+test('camera buttons use native activation and leave browser and clock key handling intact', () => {
+  const { nodes, handlers, buttons, worker, frame, sent } = cameraFixture();
+  assert.ok(buttons.every(b => b.disabled && b.matches('button')));
+  assert.deepEqual(buttons.map(b => b.label), ['Zoom in', 'Reset zoom to 1×', 'Zoom out']);
+  frame(); // A cached renderer has no lens.
+  assert.ok(nodes.zoom.hidden && nodes['zoom-help'].hidden);
+  frame(100);
+  assert.ok(!nodes.zoom.hidden && !nodes['zoom-help'].hidden && buttons.every(b => !b.disabled));
+  for (const button of buttons) button.click();
+  assert.deepEqual(sent.splice(0), [[7, 1, 0], [7, 0, 0], [7, -1, 0]]);
+  frame(133);
+  assert.match(nodes.zoom['aria-label'], /133%/);
+  nodes.loading.hidden = false;
+  worker.onmessage({ data: { type: 'zoom-unavailable' } });
+  assert.ok(!nodes.loading.hidden && nodes.error.hidden);
+  nodes.loading.hidden = true;
+  worker.onmessage({ data: { type: 'zoom-unavailable' } });
+  assert.match(nodes.error.textContent, /1×/);
+  assert.ok(buttons.every(b => !b.disabled));
+  for (const key of ['+', '-', '0']) {
+    for (const modifier of ['ctrlKey', 'metaKey']) {
+      handlers.keydown({ key, [modifier]: true, target: nodes.city, preventDefault: assert.fail });
+    }
+  }
+  handlers.keydown({ key: ' ', target: buttons[0], preventDefault: assert.fail });
+  for (const key of ['+', '-', '0', 'ArrowRight']) {
+    handlers.keydown({ key, code: key, target: nodes.city, preventDefault() {} });
+    handlers.keyup({ code: key });
+  }
+  assert.deepEqual(sent, [[4, 1, 0], [4, 1, 1], [4, -1, 0], [4, -1, 1], [4, 0, 0], [5, 101, 0]]);
+});
+
+test('lens reserves 37 MiB once, before or after the regional map, including retries', async () => {
+  const f = regionalFixture({ edition: '20261228c' });
+  assert.equal(f.size(), 512);
+  assert.equal(f.zoom(), 1);
+  assert.equal(f.size(), 549);
+  for (let i = 0; i < 2; i++) {
+    f.start();
+    assert.equal(f.size(), 1424 + 37);
+    assert.equal(f.zoom(), 1);
+    assert.equal(f.size(), 1424 + 37);
+    f.cancel();
+  }
+  const g = await throughSurvey();
+  await finishRim(g);
+  assert.equal(g.status().incoming, 6);
+  assert.equal(g.size(), 1424);
+  assert.equal(g.zoom(), 1);
+  assert.equal(g.size(), 1424 + 37);
+  assert.equal(g.zoom(65), 1);
+  assert.equal(g.size(), 1424 + 66);
+  assert.equal(g.take(), 3);
+  g.cancel();
+});
+
+test('wide lens adds 29 MiB only once, and a failed upgrade leaves closeups available', () => {
+  for (const limit of [577, 578]) {
+    const f = regionalFixture({ memory: limit });
+    assert.equal(f.zoom(), 1);
+    assert.equal(f.size(), 549);
+    for (let i = 0; i < 2; i++) {
+      assert.equal(f.zoom(65), +(limit === 578));
+      if (limit === 577) assert.equal(f.posts.at(-1).type, 'zoom-unavailable');
+      assert.equal(f.zoom(), 1);
+      assert.equal(f.size(), limit === 577 ? 549 : 578);
+      assert.equal(f.status().failed, false);
+    }
+  }
+});
+
+test('insufficient lens capacity keeps the city usable and optional map files fall back', () => {
+  const f = regionalFixture({ edition: '20261228c', memory: 1424 });
+  f.start();
+  assert.equal(f.zoom(), 0);
+  assert.equal(f.posts.at(-1).type, 'zoom-unavailable');
+  assert.equal(f.size(), 1424);
+  assert.equal(f.status().failed, false);
+  assert.equal(f.requests[0].options.signal.aborted, false);
+  f.cancel();
+
+  const roof = { bytes: 8482516, crc32c: 0xfeed1234, sha256: 'a'.repeat(64) };
+  for (const [part, extra] of [[64, 37], [65, 66]]) {
+    for (const [limit, size] of [[1407, 512], [1408, 1408], [1424, 1424], [1425, 1424 + 1/16]]) {
+      const g = regionalFixture({ edition: '20261228c', roof, memory: limit + extra });
+      assert.equal(g.zoom(part), 1);
+      g.start();
+      assert.equal(g.size(), size + extra);
+      assert.equal(g.requests.length, limit < 1408 ? 0 : 1);
+      if (limit < 1408) assert.equal(g.posts.at(-1).reason, 'memory');
+      assert.equal(g.status().failed, false);
+      g.cancel();
+    }
   }
 });

@@ -105,6 +105,12 @@ remains available to reproduce this study. Its `mountain-infill.bin.gz` is
 256,522 bytes. The native loader recognizes either checksum. Use the
 first edition as the input for the historical reconstruction below.
 
+To reproduce the earlier ten-file installation, keep the original
+`mountain-infill.bin.gz` in the archive directory under
+`mountain-infill-1c12935caaad23dff412d47237c35677d8d647aa3b22ddb606ab3ba84457e10c/`.
+Use that release's installer and matching expanded streets and footprints.
+The current installer expects the later survey under its own digest.
+
 The [shared renderer](../src/valleyinfill.blood) shades only eligible
 ground. Overlapping shadows use the stronger obstruction. The eastern
 cache holds up to 30 sections and allocates 7.5 MiB on first use. The

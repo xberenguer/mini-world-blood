@@ -11,6 +11,7 @@ struct StripSunKey {
 
 struct StripSun {
     receivers:Option<Vec<u8>> = .None
+    lifts:Vec<StripLift>=Vec.with_capacity<StripLift>(0)
     key:StripSunKey=StripSunKey{}
 }
 
@@ -67,6 +68,11 @@ priv fn sun_material(c:u32)->u8 {
     if g-r>=4 && g-b>10 && g<146 {return 2}
     if b-r>=10 && g-r>=12 && b>=57 && g-b>= -9 && g-b<=40 && r<129 {return 3}
     0
+}
+
+// A zero mask can also mean a rejected edge of an ordinary material.
+fn strip_unclaimed(x:i32,y:i32,c:u32)->bool {
+    sun_material(c)==0 && !strip_keep(x,y)
 }
 
 // Store 1 byte per visible sample including the wings. The 740th tile
@@ -211,6 +217,7 @@ fn strip_light(mut dst:[u32],day:[u32],night:[u32],first:i32,pitch:i32,offset:i3
 // even when the selected sky colour is exactly the same at both ends.
 fn city_exposure(mut cache:ProjectionCache,mut base:[u32],mut frame:[u32],day:[u32],night:[u32],
         mut wings:[u32],md:[u32],mn:[u32],mut edge:WingCache,pan:Pan,last:i32,level:i32,t:VegasTime,sky:Conditions,now:i64) {
+    if !cache.optics.registered {mirror_build(mut cache.optics,cache.south,day,night)}
     if far_light(mut cache,pan,last,level) {return}
     if cache.south.solar.survey_center || cache.south.solar.data is .None || !sun_artwork(day) {
         if cache.strip_sun.key.level>=0 {
@@ -232,12 +239,10 @@ fn city_exposure(mut cache:ProjectionCache,mut base:[u32],mut frame:[u32],day:[u
         cache.aligned=false
         edge=WingCache{}
     }
-    if !active {
-        prepare_light(mut cache,mut base,mut frame,day,night,mut wings,md,mn,mut edge,pan,t,last,level)
-        return
-    }
     if cache.strip_sun.receivers is .None && cache.south.solar.data is .Some(raw) {
-        cache.strip_sun.receivers=.Some(strip_receivers(day,md,raw))
+        let mask=strip_receivers(day,md,raw)
+        cache.strip_sun.lifts=strip_lifts(day,mask,raw)
+        cache.strip_sun.receivers=.Some(move mask)
     }
     let .Some(mask)=cache.strip_sun.receivers else {return}
     prepare_surface(mut cache,mut base,mut frame,day,night,t,last,level,mask)
@@ -404,15 +409,19 @@ priv fn approach_free(h:u8,bits:u8,m:u8)->bool {
 // the local pass if any registered facade can enter the rectangle.
 // Signed spans and all rows bound every integer-interpolated centre.
 priv fn approach_overlap(sites:[i32])->bool {
+    strip_windows(sites,MapBox{left:488,top:51,right:529,bottom:65})
+}
+
+fn strip_windows(sites:[i32],box:MapBox)->bool {
     if sites.len()%6!=0 {return true}
     for i in 0u64..sites.len()/6 {
         let k=6*i
         let x=sites[k]
         let end=x+sites[k+2]
-        if std.num.min(x,end)>528 || std.num.max(x,end)<488 {continue}
+        if std.num.min(x,end)>=box.right || std.num.max(x,end)<box.left {continue}
         let y=sites[k+1]
         let far=y+sites[k+3]
-        if std.num.min(y,far)<=64 && std.num.max(y,far)+3*(sites[k+4]-1)>=51 {return true}
+        if std.num.min(y,far)<box.bottom && std.num.max(y,far)+3*(sites[k+4]-1)>=box.top {return true}
     }
     false
 }

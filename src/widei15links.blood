@@ -1,0 +1,94 @@
+namespace projector
+
+// These two connections already have their own surveyed deck bands.
+// Match south_exposure's doubled lattice before optical reduction.
+priv fn wide_i15_pass(mut taps:Vec<WideTap>,v:WideView,p:RoadPoint,car:SouthCar,decks:[SouthBand]) {
+    let power=south_exposure(decks,std.f64.round(2.0*p.x).to_i32(),std.f64.round(2.0*p.y).to_i32())
+    wide_i15_mark(mut taps,v,p,car,power)
+}
+
+// Same short signal pulse, position and road mask as belt_indicator.
+priv fn wide_i15_signal(mut taps:Vec<WideTap>,v:WideView,p:RoadPoint,west:bool,age:i64,
+        day:i32,decks:[SouthBand]) {
+    if age< -4500 || age>=900 || (age+4500)%720>=350 {return}
+    let side=if west {-0.72} else {0.72}
+    let x=p.x-side*p.dy-0.48*p.dx
+    let y=p.y+side*p.dx-0.48*p.dy
+    let light=south_exposure(decks,std.f64.round(2.0*x).to_i32(),std.f64.round(2.0*y).to_i32())
+    let power=std.f64.round(v.motor.area*((194-day/4)*light/256).to_f64()).to_i32()
+    let u=wide_axis(x,VALLEY_TILE_LEFT,v.left,v.n)
+    let w=wide_axis(y,VALLEY_TILE_TOP,v.top,v.n)
+    motor_glow(mut taps,v.motor.clip,u,w,0,0,0xff901c,power,0)
+}
+
+priv fn wide_i15_belt(mut taps:Vec<WideTap>,v:WideView,day:i32) {
+    let clock=belt_clock(v.phase)
+    let centre=v.phase/BELT_SLOT
+    let strips=[SouthBand{};4]
+    for direction in 0i32..2 {
+        let road=belt_route(direction)
+        let west=direction!=0
+        for group in 0i32..2 {
+            let lane=2*direction+group
+            let main=belt_line(road,if group==0 {-3.4} else {3.4},.None)
+            let branch=if group==0 {BeltLine{}} else {belt_branch(main,west)}
+            for ticket in centre-52..=centre+52 {
+                let at=belt_time(ticket,lane)
+                let trip=belt_trip(clock,ticket,lane,at)
+                if trip==0 {continue}
+                let paint=auto_seed(ticket,480+lane)/100
+                let key=ticket*4+lane.to_i64()
+                let motion=belt_position(lane,trip==2,v.phase-at,paint,belt_preference(key))
+                let s=motion.metres
+                if s<0.0 || s>(if motion.branch {branch.length} else {main.length}).to_f64() {continue}
+                let p=if motion.branch {belt_pose(branch,s,west)} else {belt_pose(main,s,false)}
+                let id=if motion.branch {direction+2} else {direction}
+                let n=belt_cover(mut strips,id,s.to_i32())
+                let car=SouthCar{ticket:key,metres:s,paint:paint,brake:motion.brake}
+                wide_i15_pass(mut taps,v,p,car,strips[..n])
+                if trip==2 {wide_i15_signal(mut taps,v,p,west,v.phase-at,day,strips[..n])}
+            }
+        }
+    }
+}
+
+priv fn wide_i15_cliff(mut taps:Vec<WideTap>,v:WideView) {
+    let decks=cliff_decks()
+    let start=v.phase-42000
+    let end=v.phase+42000
+    for hour in start/3600000..=end/3600000 {
+        let epoch=hour*3600000
+        let local=vegas_date(epoch)
+        for north in [false,true] {
+            let total=cliff_hour(local,north)
+            let road=cliff_road(north)
+            for lane in 0i32..3 {
+                let n=cliff_slots(hour,total,lane)
+                let first=std.num.max(0i64,(start-epoch)*n/3600000)
+                let limit=std.num.min(n,(end-epoch)*n/3600000+1)
+                if first>=limit {continue}
+                let path=belt_line(road,3.6*(lane-1).to_f64(),.None)
+                for j in first..limit {
+                    let trip=cliff_trip(hour,north,lane,n,j)
+                    let s=cliff_distance(trip,v.phase,north,lane)
+                    if s<0.0 || s>path.length.to_f64() {continue}
+                    let car=SouthCar{ticket:trip.ticket,metres:s,paint:trip.paint}
+                    wide_i15_pass(mut taps,v,belt_pose(path,s,false),car,decks)
+                }
+            }
+        }
+    }
+}
+
+priv fn wide_i15_links(mut taps:Vec<WideTap>,v:WideView,map:South,t:VegasTime,box:MapBox) {
+    // Apply the ordinary registration gates at the near corner of the
+    // visible intersection, even when one view spans the entire county.
+    let belt=Pan{x:2*std.num.max(box.left,1810),y:2*std.num.max(box.top,987),valley:true}
+    if box.right>=1810 && box.bottom>=987 && belt_visible(belt) && belt_registered(map) {
+        wide_i15_belt(mut taps,v,t.daylight)
+    }
+    let cliff=Pan{x:2*std.num.max(box.left,-6513),y:2*std.num.max(box.top,493),mountains:true,summerlin:true}
+    if v.phase>=42000 && box.right>= -6513 && box.bottom>=493 && cliff_ready(cliff,map) {
+        wide_i15_cliff(mut taps,v)
+    }
+}

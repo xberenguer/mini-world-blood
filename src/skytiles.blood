@@ -1,0 +1,373 @@
+namespace projector
+
+// A page is a fixed ordinary camera in the real map, never a rectangle
+// relative to the last pointer position. Page (15,13) is the entire home
+// plate. Clip the outermost pages to the edge of the registered map.
+const TRAVEL_COLS:i32=26
+const TRAVEL_CORE:i32=13*26+15
+const TRAVEL_NORTH:i32=12*26+15
+struct TravelPage {
+    shadow:TravelLight=TravelLight{}
+    cells:Vec<u32>=Vec.filled(0,0u32),scale:i32=0
+    touched:i64=0,changed:i64=0,first:i64=0,light:i32= -1
+    // The ground is immutable between exposures. Only the moving layer
+    // needs to revisit it, even when several cameras share the timeline.
+    crop:Vec<u32>=Vec.with_capacity<u32>(0),origin:u64=0,level:i32= -1,season:i32= -1
+}
+struct TravelAtlas {
+    pages:Vec<TravelPage>=Vec.with_capacity<TravelPage>(0)
+    serial:i64=0,waiting:i32= -1
+}
+
+fn travel_begin(mut a:TravelAtlas) {
+    if a.pages.len()==0 {
+        for i in 0i32..676 {a.pages.push(TravelPage{})}
+    }
+    a.serial+=1
+}
+
+fn travel_size(mut a:TravelAtlas,i:i32,scale:i32) {
+    let k=i.to_u64()
+    if a.pages[k].scale!=scale {
+        a.pages[k].cells=Vec.filled((1280/scale*832/scale).to_u64(),0u32)
+        a.pages[k].scale=scale
+    }
+    a.pages[k].touched=a.serial
+}
+
+fn travel_step(n:i32)->i32 {
+    if n<256 {1} else if n<512 {2} else if n<1024 {4} else if n<2048 {8} else {16}
+}
+
+@derive(Copy)
+struct TravelCut {a:i32=0,b:i32=0,pan:i32=0,at:i32=0}
+
+fn travel_after(cut:TravelCut,first:i32,n:i32)->TravelCut {
+    if cut.a>=cut.b || first<=cut.a {return cut}
+    let a=std.num.min(cut.b,first)
+    TravelCut{a:a,b:cut.b,pan:cut.pan,at:cut.at+(a-cut.a)*n}
+}
+
+// Assign sample centres once, even for a negative origin or a one-pixel
+// sliver of the last page. Subpixel alignment belongs to the filter.
+fn travel_cut(start:i32,n:i32,size:i32,axis:i32)->TravelCut {
+    let dx=if size==1280 {256i32} else {64}
+    let total=if size==1280 {REGION_X} else {REGION_Y}
+    let origin=(axis*size-dx)*128
+    let pan=std.num.clamp(origin,0,total-size*128)
+    let lo=std.num.max(0,origin)
+    let hi=std.num.min(total,origin+size*128)
+    let a=std.num.clamp((lo-start+n-1-n/2)/n,0,size)
+    let b=std.num.clamp((hi-start+n-1-n/2)/n,0,size)
+    TravelCut{a:a,b:b,pan:pan/64,at:start+a*n-pan}
+}
+
+// Reduce the *composited* raw image, including moving foreground, once
+// when it changes. Separate RGB lanes have 24, 24 and 16 available bits.
+// Sum rows in 16-bit lanes, then widen for the largest footprint.
+@overflow(wrap)
+fn travel_reduce(mut dst:[u32],src:[u32],s:i32) {
+    let hi=src.len()==2560*1664
+    let size=if hi {2*s} else {s}
+    let pitch=if hi {2560u64} else {1280u64}
+    let span=size.to_u64()
+    let cols=(1280/s).to_u64()
+    let rows=(832/s).to_u64()
+    if span==1 {copy_pixels(mut dst,0,src,0,dst.len());return}
+    if span==2 {
+        // Round once at the four-sample centre, including odd values.
+        for j in 0u64..rows {
+            let p=2*j*pitch
+            let b=j*cols
+            for i in 0u64..cols {
+                let k=p+2*i
+                let q=(zoom_pack(src[k])+zoom_pack(src[k+1])+zoom_pack(src[k+pitch])+
+                    zoom_pack(src[k+pitch+1])+0x200020002u64)>>2
+                dst[b+i]=((q&0xff00ff)|((q>>24)&0xff00)).to_u32()
+            }
+        }
+        return
+    }
+    if span==4 {
+        // Four by four still fits 16 bits per channel.
+        for j in 0u64..rows {
+            let p=j*4*pitch
+            let b=j*cols
+            for i in 0u64..cols {
+                let sum=0x800080008u64
+                for v in 0u64..4 {
+                    let k=p+v*pitch+i*4
+                    sum+=zoom_pack(src[k])+zoom_pack(src[k+1])+zoom_pack(src[k+2])+zoom_pack(src[k+3])
+                }
+                dst[b+i]=(((sum>>4)&0xff00ff)|((sum>>28)&0xff00)).to_u32()
+            }
+        }
+        return
+    }
+    let bits=std.u64.trailing_zeros(span*span)
+    let half=span*span/2
+    for j in 0u64..rows {
+        let p=j*span*pitch
+        for i in 0u64..cols {
+            let base=p+i*span
+            let rb=half*0x100000001
+            let green=half
+            for v in 0u64..span {
+                let k=base+v*pitch
+                let row=0u64
+                for u in 0u64..span {row+=zoom_pack(src[k+u])}
+                rb+=(row&65535)|((row&0xffff0000)<<16)
+                green+=row>>32
+            }
+            dst[j*cols+i]=(((rb>>bits)&255)|(((rb>>bits)>>16)&0xff0000)|((green>>bits)<<8)).to_u32()
+        }
+    }
+}
+
+@inline(always)
+priv fn travel_pair(raw:[u32],k:u64,x:RegionTap)->u64 {
+    region_mix(zoom_pack(raw[k+x.a]),zoom_pack(raw[k+x.b]),x.k)
+}
+
+@overflow(wrap)
+fn travel_blit(mut dst:[u32],raw:[u32],s:i32,u:TravelCut,v:TravelCut,n:i32,amount:u32) {
+    let cols=1280/s
+    let rows=832/s
+    let step=s*128
+    let table=[RegionTap{};1280]
+    for i in u.a..u.b {table[i.to_u64()]=region_tap(u.at+(i-u.a)*n,n,step,cols,1)}
+    for j in v.a..v.b {
+        let y=region_tap(v.at+(j-v.a)*n,n,step,rows,cols)
+        let at=(1280*j).to_u64()
+        for i in u.a.to_u64()..u.b.to_u64() {
+            let x=table[i]
+            let c=region_mix(travel_pair(raw,y.a,x),travel_pair(raw,y.b,x),y.k)
+            let final=if amount>=256 {c} else {region_mix(zoom_pack(dst[at+i]),c,amount.to_u64())}
+            dst[at+i]=region_rgb(final)
+        }
+    }
+}
+
+// The solar horizon is time- and position-dependent. Hold one per
+// visible city page, exchanging ownership around the ordinary renderer.
+struct TravelLight {
+    canopy_cache:CanopyCache=CanopyCache{}
+    i15_cache:I15DeckCache=I15DeckCache{}
+    shade:Option<Vec<u8>> = .None,epoch:i64= -1,strength:i32=0,x:i32=0,y:i32=0
+}
+
+fn travel_light(mut cache:TravelLight,mut grid:SolarGrid) {
+    let ink=move grid.shade
+    grid.shade=move cache.shade
+    cache.shade=move ink
+    canopy_swap(mut cache.canopy_cache,mut grid.canopy_cache)
+    i15_deck_swap(mut cache.i15_cache,mut grid.i15_cache)
+    let x=grid.x
+    let y=grid.y
+    let strength=grid.strength
+    let epoch=grid.epoch
+    grid.x=cache.x;grid.y=cache.y
+    grid.strength=cache.strength
+    grid.epoch=cache.epoch
+    cache.x=x;cache.y=y;cache.strength=strength;cache.epoch=epoch
+}
+
+fn travel_exposure(light:i32)->i32 {((light+128)/256)*256}
+
+fn travel_ground(mut page:TravelPage,mut map:South) {
+    travel_light(mut page.shadow,mut map.solar)
+    if map.current.len()!=CROP_SIZE {return}
+    if page.crop.len()==0 {page.crop=Vec.filled(CROP_SIZE,0u32)}
+    lens_exchange(mut page.crop,mut map.current)
+    let key=map.origin
+    let hour=map.level
+    map.origin=page.origin
+    map.level=if page.season==map.solar.plants.date {page.level} else { -1}
+    page.origin=key
+    page.level=hour
+    page.season=map.solar.plants.date
+}
+
+// The video plate has its own exposure and horizon. The survey directly
+// above it carries a second video facade. Never rotate either through
+// a stale overview while a finger is down or the camera is moving.
+fn travel_capture(mut city:WindowCity,mut a:TravelAtlas,id:i32,u:TravelCut,v:TravelCut,
+        day:[u32],night:[u32],md:[u32],mn:[u32],rtc:Timetable,t:VegasTime,sky:Conditions,
+        reports:Observations,level:i32)->bool {
+    let camera=ridge_pan(RIDGE_LEFT+u.pan,RIDGE_TOP+v.pan)
+    let window=valley_tiles(camera.x,camera.y,false)
+    if !valley_city_inside(window) {
+        city.ridges.air=ridge_clouds(sky)
+        let budget=if city.dial.running {30i32} else {5}
+        let n=if city_housing_ready(city.cache.south) {city_span_length(city.cache.south.houses.len())} else {0u64}
+        if !ridge_fill_budget(mut city.ridges,window,city.now/60000*60000,false,true,city.now,budget,
+                city.cache.south.houses[..n]) {
+            a.waiting=id
+            return false
+        }
+    }
+    if a.waiting==id {a.waiting= -1}
+    let reuse=valley_city_inside(window)
+    let keep=city.pan.clone()
+    let seen=city.reported
+    let owner=if id==TRAVEL_CORE {1i32} else if id==TRAVEL_NORTH {2} else {0}
+    city.pan=camera
+    city.pan.road_backdrop=owner!=1
+    lens_pane(mut city,owner)
+    if owner==0 && reuse {travel_ground(mut a.pages[id.to_u64()],mut city.cache.south)}
+    city.cache.compact=owner==1 && city.lens.width>128
+    let ok=zoom_draw(mut city,day,night,md,mn,rtc,t,sky,reports)
+    city.cache.compact=false
+    if owner==0 && reuse {travel_ground(mut a.pages[id.to_u64()],mut city.cache.south)}
+    lens_pane(mut city,owner)
+    city.pan=keep
+    city.reported=std.num.max(seen,city.reported)
+    if !ok {return false}
+    let k=id.to_u64()
+    let s=travel_step(city.lens.width)
+    // The Strip is live. The northern film is also drawn independently. A fresh
+    // ordinary page stays private until its neighbours are ready too.
+    if a.pages[k].scale==0 {a.pages[k].first=if owner==1 { -12i64} else {0}}
+    travel_size(mut a,id,s)
+    if city.cache.plain {travel_reduce(mut a.pages[k].cells,city.view,s)}
+    else {travel_reduce(mut a.pages[k].cells,city.lens.rgb,s)}
+    a.pages[k].changed=a.serial
+    a.pages[k].light=level
+    true
+}
+
+fn travel_visible(mut a:TravelAtlas,cols:[TravelCut],rows:[TravelCut],n:i32,level:i32)->i32 {
+    let best= -1i32
+    let max_score= -1i64
+    let s=travel_step(n)
+    let words=0u64
+    let shield=0u64
+    for i in 0i32..676 {
+        let k=i.to_u64()
+        let u=cols[k%26]
+        let v=rows[k/26]
+        let count=a.pages[k].cells.len()
+        words+=count
+        if u.a==u.b || v.a==v.b {continue}
+        shield+=count
+        a.pages[k].touched=a.serial
+        if i==TRAVEL_CORE {continue}
+        let age=a.serial-a.pages[k].changed
+        // Fill the centre and newly exposed strips before cycling older
+        // terrain. A pan never restarts a scan or invalidates a page.
+        let stale=a.pages[k].scale==0
+        let size=((u.b-u.a)*(v.b-v.a)).to_i64()
+        let rank=if stale {2000000i64+size} else if a.pages[k].scale>s {1000000}
+            else {std.i32.abs(a.pages[k].light-level).to_i64()*1024}
+        let priority=if i==TRAVEL_NORTH && (stale || age>=4) {5000000i64} else {0}
+        let pending=if i==a.waiting {4000000i64} else {0}
+        let proximity=if stale {std.num.max(0,2048-std.i32.abs(u.a+u.b-1280)-std.i32.abs(v.a+v.b-832))} else {0i32}
+        let score=rank+priority+pending+proximity.to_i64()+std.num.min(500000i64,age)*2
+        if score>max_score {max_score=score;best=i}
+    }
+    // Bounded history for reversals. Do not evict anything on screen.
+    if words>1280*832*10 && shield<words {
+        for i in 0u64..676 {
+            if a.pages[i].touched!=a.serial && a.pages[i].scale!=0 {
+                a.pages[i]=TravelPage{}
+            }
+        }
+    }
+    best
+}
+
+// A page at first=0 has been requested, but has never been displayed.
+// Never publish a rectangular patch of the wide survey by itself. Existing
+// views keep their light and motion when another strip enters on a drag.
+// At close range the fine map is essential to resolve individual vehicles.
+fn travel_publish(mut a:TravelAtlas,n:i32) {
+    if n>128 {
+        for p in a.pages {
+            if p.touched==a.serial && p.scale==0 {return}
+        }
+    }
+    for i in 0u64..a.pages.len() {
+        if a.pages[i].touched==a.serial && a.pages[i].scale!=0 && a.pages[i].first==0 {
+            a.pages[i].first=a.serial
+        }
+    }
+}
+
+test "Wide camera stages the whole visible set and never waits for offscreen terrain" {
+    let a=TravelAtlas{}
+    travel_begin(mut a)
+    for i in [41u64,42,67,68,TRAVEL_CORE.to_u64()] {a.pages[i].touched=a.serial}
+    a.pages[TRAVEL_CORE.to_u64()].scale=8
+    a.pages[TRAVEL_CORE.to_u64()].first= -12
+    for i in [41u64,42,67] {
+        a.pages[i].scale=8
+        travel_publish(mut a,1414)
+        assert a.pages[41].first==0 && a.pages[i].first==0 && a.pages[TRAVEL_CORE.to_u64()].first<0
+    }
+    travel_begin(mut a)
+    for i in [41u64,42,67] {a.pages[i].touched=a.serial}
+    travel_publish(mut a,1414)
+    for i in [41u64,42,67] {assert a.pages[i].first==2}
+    travel_begin(mut a)
+    a.pages[42].touched=a.serial
+    a.pages[68].touched=a.serial
+    travel_publish(mut a,3309)
+    assert a.pages[42].first==2 && a.pages[68].first==0
+    a.pages[68].scale=16
+    travel_publish(mut a,3309)
+    assert a.pages[42].first==2 && a.pages[68].first==3
+}
+
+// A proof of full coverage for the fast path. Check visible cuts,
+// not the last camera's touched list. A newly exposed sliver, a change
+// of light or a pending fade immediately brings back the base field.
+fn travel_covered(a:TravelAtlas,cols:[TravelCut],rows:[TravelCut],n:i32,level:i32)->bool {
+    if n>170 || n<=128 || a.pages.len()!=676 {return false}
+    let area=0i32
+    for k in 0u64..676 {
+        let u=cols[k%26]
+        let v=rows[k/26]
+        if u.a>=u.b || v.a>=v.b {continue}
+        let p=a.pages[k]
+        if p.scale!=1 || p.first==0 || p.first+11>a.serial || p.light!=level {return false}
+        area+=(u.b-u.a)*(v.b-v.a)
+    }
+    area==1280*832
+}
+
+// Native survey detail and its fine movement become visible as a group.
+// Never composite stale lighting after an accelerated time jump. The
+// Strip and its video run at all scales and never use this blend.
+fn travel_details(mut dst:[u32],mut a:TravelAtlas,cols:[TravelCut],rows:[TravelCut],n:i32,level:i32,
+        mut heads:[TravelSignal],join:u32) {
+    let detail=256u32-wide_fraction(n,170,256)
+    if detail==0 {return}
+    for k in 0u64..a.pages.len() {
+        if k==TRAVEL_CORE.to_u64() {continue}
+        let page=a.pages[k]
+        if page.touched!=a.serial || page.scale==0 || page.first==0 {continue}
+        let age=std.num.clamp(a.serial-page.first+1,0,12).to_i32()
+        let light=std.i32.abs(level-page.light)
+        let weight=(detail*wide_fraction(age,0,12)*(256-wide_fraction(light,0,5))+32768)>>16
+        if weight==0 {continue}
+        if page.scale==1 && heads.len()!=0 {
+            travel_signal_blit(mut dst,mut a.pages[k].cells,cols[k%26],rows[k/26],n,weight,mut heads,join)
+        } else {travel_blit(mut dst,page.cells,page.scale,cols[k%26],rows[k/26],n,weight)}
+    }
+}
+
+test "Near camera presents new neighbours on one frame while protecting the live Strip" {
+    let a=TravelAtlas{}
+    travel_begin(mut a)
+    a.pages[54].touched=a.serial
+    a.pages[55].touched=a.serial
+    a.pages[55].scale=1
+    travel_publish(mut a,224)
+    assert a.pages[54].first==0 && a.pages[55].first==0
+    travel_begin(mut a)
+    a.pages[54].touched=a.serial
+    a.pages[55].touched=a.serial
+    a.pages[54].scale=1
+    travel_publish(mut a,224)
+    assert a.pages[54].first==2 && a.pages[55].first==2
+}

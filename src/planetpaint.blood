@@ -1,0 +1,501 @@
+namespace projector
+
+// Limit the number of sky and ground rays to what can be seen under
+// the glyph grid. This depends on the optical field, never on whether
+// a pointer is held. The same detail survives the release frame.
+@inline
+fn planet_sample(chart:[u8],regional:[u8],l:EarthLens,axes:PlanetAxes,phase:MojavePhase,air:f64,x:i32,y:i32)->u32 {
+    let pos=planet_axis(axes,x.to_f64(),y.to_f64())
+    let p=earth_ray(l,pos.x,pos.y)
+    if p.limb<0.0 {return 0x010307u32}
+    earth_survey(chart,regional,p,phase,air)
+}
+fn planet_sky(mut dst:[u32],chart:[u8],regional:[u8],q:EarthView) {
+    let l=earth_lens(q)
+    let axes=planet_axes(q.alt)
+    let phase=mojave_phase(q.ms)
+    let air=roof_curve(q.alt/2200000.0)
+    let hop=if q.alt>5400000.0 {2i32} else if q.alt>1800000.0 {3} else if q.alt>600000.0 {5} else {10}
+    let last=[0u32;1280]
+    let next=[0u32;1280]
+    let y=0i32
+    while y<832+hop {
+        let x=0i32
+        let a=planet_sample(chart,regional,l,axes,phase,air,0,y)
+        while x<1280 {
+            let b=planet_sample(chart,regional,l,axes,phase,air,x+hop,y)
+            let end=std.num.min(x+hop,1280)
+            for i in x..end {next[i.to_u64()]=twilight(b,a,((i-x)*256/hop).to_u32())}
+            x+=hop
+            a=b
+        }
+        if y>0 {
+            for j in (y-hop)..std.num.min(832,y) {
+                let w=((j-y+hop)*256/hop).to_u32()
+                let row=j.to_u64()*1280
+                for k in 0u64..1280 {dst[row+k]=twilight(next[k],last[k],w)}
+            }
+        }
+        last=next
+        y+=hop
+    }
+}
+
+// Keep the detailed region attached to the land even when the camera
+// is above a neighbouring tile. The outer edges go to zero before a
+// survey ends, and the same rule applies to a still or moving camera.
+fn planet_fade(z:f64,wide:bool)->f64 {
+    if !wide {return roof_curve((z-0.25)*4.0)}
+    let low=PLANET_NEAR/PLANET_LA_LIMIT
+    roof_curve((z-low)/(0.021-low))
+}
+
+fn planet_margin(z:f64,wide:bool)->f64 {
+    if wide {return 1200.0+std.f64.min(5600.0,166.0/z)}
+    3000.0
+}
+@inline
+fn planet_inset(e:f64,n:f64,wide:bool)->f64 {
+    if !wide {return 9375.0-std.f64.max(std.f64.abs(e),std.f64.abs(n))}
+    std.f64.min(std.f64.min(e-LA_WEST,LA_EAST-e),std.f64.min(n-LA_SOUTH,LA_NORTH-n))
+}
+
+// On this planar lens easting increases across a scan line and northing
+// decreases. Copy the exterior and skip the interior in one operation.
+// Keep a sample of slack at both boundaries so rounding can never turn
+// a partial pixel into a fully exposed or fully covered one.
+@inline
+priv fn planet_strip(mut out:[u32],under:[u32],row:u64,origin:MapPin,e:f64,n:f64,
+        first:i32,last:i32,width:f64,wide:bool,fade:f64) {
+    for x in first..last {
+        let edge=planet_inset(origin.x+e*x.to_f64(),origin.y+n*x.to_f64(),wide)
+        let k=row+x.to_u64()
+        if edge<=0.0 {out[k]=under[k];continue}
+        if edge>=width && fade>=1.0 {continue}
+        out[k]=earth_tint(under[k],out[k],fade*roof_curve(edge/width))
+    }
+}
+
+fn planet_wash(mut out:[u32],under:[u32],v:LaView,wide:bool) {
+    let fade=planet_fade(v.zoom,wide)
+    let width=planet_margin(v.zoom,wide)
+    let a=la_ground(v,0.0,0.0)
+    let b=la_ground(v,1280.0,0.0)
+    let e=(b.x-a.x)/1280.0
+    let n=(b.y-a.y)/1280.0
+    for y in 0i32..832 {
+        let row=y.to_u64()*1280
+        let start=la_ground(v,0.0,y.to_f64())
+        if !wide || fade<1.0 || e<=0.0 || n>=0.0 {
+            planet_strip(mut out,under,row,start,e,n,0,1280,width,wide,fade)
+            continue
+        }
+        let lo=std.f64.max((LA_WEST-start.x)/e,(LA_NORTH-start.y)/n)
+        let hi=std.f64.min((LA_EAST-start.x)/e,(LA_SOUTH-start.y)/n)
+        let first=std.f64.clamp(lo,0.0,1280.0).to_i32()
+        let last=std.f64.clamp(hi+1.0,0.0,1280.0).to_i32()
+        if first>=last {copy_pixels(mut out,row,under,row,1280);continue}
+        if first>0 {copy_pixels(mut out,row,under,row,first.to_u64())}
+        if last<1280 {
+            let at=row+last.to_u64()
+            copy_pixels(mut out,at,under,at,(1280-last).to_u64())
+        }
+        let left=std.f64.max((LA_WEST+width-start.x)/e,(LA_NORTH-width-start.y)/n)
+        let right=std.f64.min((LA_EAST-width-start.x)/e,(LA_SOUTH+width-start.y)/n)
+        let x0=std.f64.clamp(left+1.0,first.to_f64(),last.to_f64()).to_i32()
+        let x1=std.f64.clamp(right,x0.to_f64(),last.to_f64()).to_i32()
+        planet_strip(mut out,under,row,start,e,n,first,x0,width,true,1.0)
+        planet_strip(mut out,under,row,start,e,n,x1,last,width,true,1.0)
+    }
+}
+
+// The working frame is already lit. Keep both 8-bit interpolation
+// rounds in the original order, including the last half-texel.
+@inline
+priv fn valley_sample(field:[u32],i:u64,a:u32,b:u32)->u32 {
+    twilight(twilight(field[i+1281],field[i+1280],a),twilight(field[i+1],field[i],a),b)
+}
+
+// Resample the moving valley BEFORE conversion to glyphs. The margin
+// belongs to the lower-resolution survey. Do not repeat edge texels.
+// At y=10668..10752 the registered TRL1 footprint with a full ring of
+// neighboring 512 m pages is x=6428..7474. Taper inside that interval
+// so other roads retain their original coverage even in the same view.
+const JEAN_WEST:f64=6428.0
+const JEAN_EAST:f64=7474.0
+priv fn planet_jean_band(x:f64)->u32 {
+    (256.0*roof_curve(std.f64.min(x-JEAN_WEST,JEAN_EAST-x)/132.0)+0.5).to_u32()
+}
+
+// Where the detailed ground ends, the 200 m survey may show the same
+// desert at a different exposure. Distribute that difference across
+// the existing overlap. Keep distinct structures, vehicle lamps and
+// darker pavement on the original narrow fade outside the road ties.
+// These are display weights in ground coordinates. Taper over the outer
+// 1024 samples on each side. No additional road coverage is inferred.
+const JEAN_TONE_WEST:f64=JEAN_WEST-1536.0
+const JEAN_TONE_EAST:f64=JEAN_EAST+1536.0
+@inline
+priv fn valley_tone_share(a:u32,b:u32)->u32 {
+    let r=std.i32.abs(((a>>16)&255).to_i32()-((b>>16)&255).to_i32())
+    let g=std.i32.abs(((a>>8)&255).to_i32()-((b>>8)&255).to_i32())
+    let bl=std.i32.abs((a&255).to_i32()-(b&255).to_i32())
+    let gap=std.num.max(r,std.num.max(g,bl))
+    std.num.clamp(56-gap,0,32).to_u32()*8
+}
+
+@derive(Copy)
+struct ValleyEdges {
+    origin:MapPin,f:f64,west:f64,east:f64,top:f64,bottom:f64,
+    x0:f64,y0:f64,weight:f64,soft:f64,south:f64,handoff:f64
+}
+
+// The backdrop and compositor need exactly the same subpixel origin
+// and the same allowance for the shoulder at the survey boundary.
+priv fn valley_edges(w:PlanetWindow,alt:f64)->ValleyEdges {
+    let weight=1.0-roof_curve((alt-PLANET_NEAR*REGION_FIT.to_f64()/128.0)/(PLANET_LEVEL-PLANET_NEAR*REGION_FIT.to_f64()/128.0))
+    let soft=std.f64.min(22.0+202.0*roof_curve((alt-16000.0)/82000.0),2.0+3.0*std.f64.max(0.0,w.spill))
+    let x0=640.0+w.dx-640.0*w.scale
+    let y0=416.0+w.dy-416.0*w.scale
+    let first=planet_origin(w.x,w.y,w.n)
+    let f=w.n.to_f64()/128.0
+    let lo=(RIDGE_LEFT.to_f64()/2.0-first.x)/f+640.0
+    let hi=((RIDGE_RIGHT.to_f64()/2.0+1280.0)-first.x)/f+640.0
+    let top=(RIDGE_TOP.to_f64()/2.0-first.y)/f+416.0
+    let bottom=((RIDGE_BOTTOM.to_f64()/2.0+832.0)-first.y)/f+416.0
+    // The southern surveys share about 3 km of registered road. Blend
+    // the last 84 ground rows (~320 m along the motorway), independent
+    // of zoom, within the shared motion and elevation coverage. Keep
+    // the narrow margin when the view has only just left the valley.
+    // Where the 32 m terrain gives way to the regional surface the
+    // original margin can be only a handful of 200 m samples. Blend
+    // over a longer distance there. Preserve the street and globe ends.
+    let z=PLANET_NEAR/std.f64.max(PLANET_NEAR,alt)
+    let district=roof_curve((alt-9000.0)/11000.0)*roof_curve((z-ATLAS_PAVEMENT_MIN)/0.047)
+    let allowance=2.0+3.0*std.f64.max(0.0,w.spill)
+    let south=std.f64.min(soft+98.0*district,allowance)
+    let handoff=std.f64.max(south,std.f64.min(84.0/f,allowance))
+    ValleyEdges{origin:first,f:f,west:lo,east:hi,top:top,bottom:bottom,
+        x0:x0,y0:y0,weight:weight,soft:soft,south:south,handoff:handoff}
+}
+
+// The clamped native camera can extend above the screen. Keep both
+// interpolation taps, rounding down to the even start of a survey pair.
+fn valley_first_row(w:PlanetWindow)->i32 {
+    if !w.near || w.inside || w.n<=128 || w.n>REGION_FIT || w.scale<=0.0 {return 0}
+    let y0=416.0+w.dy-416.0*w.scale
+    let first=std.f64.clamp((0.5-y0)/w.scale-0.5,0.0,830.99999)
+    first.to_i32()/2*2
+}
+
+// Only elide whole 32-row strips covered across every column. Never
+// cut a horizontal donor row in two, including the airfield shoulders.
+// Keep the wider road fade even if the road survey later misses.
+priv fn valley_opaque_rows(w:PlanetWindow,alt:f64)->i32 {
+    if !w.near || w.inside || w.scale<=0.0 || w.n<128 || w.n>REGION_FIT {return 0}
+    let r=valley_edges(w,alt)
+    if r.weight!=1.0 {return 0}
+    let left=(0.5-r.x0)/w.scale
+    let right=(1279.5-r.x0)/w.scale
+    let top=(0.5-r.y0)/w.scale
+    if left<0.0 || right>=1280.0 || left<r.west+r.soft+1.0 || right>r.east-r.soft-1.0 ||
+            top<0.0 || top<r.top+r.soft+1.0 {return 0}
+    let stop=r.y0+std.f64.min(831.0,r.bottom-r.handoff-1.0)*w.scale
+    std.f64.clamp(stop,0.0,832.0).to_i32()/32*32
+}
+
+fn planet_overlay(mut out:[u32],under:[u32],valley:[u32],w:PlanetWindow,alt:f64,roads:bool) {
+    copy_pixels(mut out,0,under,0,1280*832)
+    if !w.near || valley.len()!=1280*832 {return}
+    let r=valley_edges(w,alt)
+    let weight=r.weight
+    if weight<=0.0 {return}
+    let soft=r.soft
+    let handoff=if roads {r.handoff} else {r.south}
+    let x0=r.x0
+    let y0=r.y0
+    let west=std.f64.max(0.0,x0).to_i32()
+    let east=std.f64.min(1280.0,x0+1280.0*w.scale+1.0).to_i32()
+    let north=std.f64.max(0.0,y0).to_i32()
+    let south=std.f64.min(832.0,y0+832.0*w.scale+1.0).to_i32()
+    if west>=east || north>=south {return}
+    let first=r.origin
+    let f=r.f
+    let lo=r.west
+    let hi=r.east
+    let top=r.top
+    let bottom=r.bottom
+    let road=[0u32;1280]
+    let tone=[0u32;1280]
+    let crossing=handoff>r.south && bottom<832.0+handoff &&
+        first.x+640.0*f>JEAN_TONE_WEST && first.x-640.0*f<JEAN_TONE_EAST
+    // The pose is separable. Source columns and the west/east fade
+    // are identical on all 832 rows. The interior has one opacity per
+    // row, while the two margins still need both independent fades.
+    let source=[0u64;1280]
+    let blend=[0u32;1280]
+    let fade=[0.0f64;1280]
+    let first_x=east
+    let last_x=west
+    let middle=east
+    let limit=west
+    for x in west..east {
+        let xx=(x.to_f64()+0.5-x0)/w.scale
+        if xx<0.0 || xx>=1280.0 {continue}
+        let fx=std.f64.clamp(xx-0.5,0.0,1278.99999)
+        let j=x.to_u64()
+        source[j]=fx.to_u64()
+        blend[j]=((fx-source[j].to_f64())*256.0).to_u32()
+        fade[j]=roof_curve(std.f64.min(xx-lo,hi-xx)/soft)
+        if crossing {
+            let ground=first.x+(xx-640.0)*f
+            road[j]=planet_jean_band(ground)
+            let distance=std.f64.min(ground-JEAN_TONE_WEST,JEAN_TONE_EAST-ground)
+            tone[j]=(256-road[j])*(256.0*roof_curve(distance/1024.0)+0.5).to_u32()
+        }
+        first_x=std.num.min(first_x,x)
+        last_x=x+1
+        if fade[j]==1.0 {
+            middle=std.num.min(middle,x)
+            limit=x+1
+        }
+    }
+    if first_x>=last_x {return}
+    if middle>=limit {middle=last_x;limit=last_x}
+    for y in north..south {
+        let yy=(y.to_f64()+0.5-y0)/w.scale
+        if yy<0.0 || yy>=832.0 {continue}
+        let fy=std.f64.clamp(yy-0.5,0.0,830.99999)
+        let line=fy.to_u64()*1280
+        let b=((fy-fy.to_u64().to_f64())*256.0).to_u32()
+        let row=y.to_u64()*1280
+        let vertical=roof_curve(std.f64.min((yy-top)/soft,(bottom-yy)/r.south))
+        let alpha=(weight*vertical*256.0+0.5).to_u32()
+        if crossing && bottom>yy && bottom-yy<handoff {
+            let low=(weight*256.0*roof_curve((bottom-yy)/handoff)+0.5).to_u32()
+            // Only the southern edge can be present at this scale. A
+            // neighboring column outside the survey has zero correction.
+            for j in first_x.to_u64()..last_x.to_u64() {
+                let rgb=valley_sample(valley,line+source[j],blend[j],b)
+                let share=road[j]
+                if tone[j]>0 {
+                    let diffuse=valley_tone_share(rgb,under[row+j])
+                    share+=(tone[j]*diffuse+32768)>>16
+                }
+                let k=(alpha*(256-share)+low*share+128)>>8
+                out[row+j]=twilight(rgb,under[row+j],k)
+            }
+            continue
+        }
+        // At the valley boundary the two grids are often almost 1:1.
+        // Use four lanes only while the four source pairs are adjacent.
+        // A skipped or repeated column still uses the scalar equation.
+        let at=middle.to_u64()
+        let end=limit.to_u64()
+        while at<end {
+            let i=line+source[at]
+            if at+4<=end && source[at]+1==source[at+1] && source[at]+2==source[at+2] && source[at]+3==source[at+3] {
+                let a=std.simd.u32x4.load_slice(blend,at)
+                let up=twilight_four(std.simd.u32x4.load_slice(valley,i+1),std.simd.u32x4.load_slice(valley,i),a)
+                let down=twilight_four(std.simd.u32x4.load_slice(valley,i+1281),std.simd.u32x4.load_slice(valley,i+1280),a)
+                let rgb=la_four(down,up,b)
+                if alpha<256 {rgb=la_four(rgb,std.simd.u32x4.load_slice(under,row+at),alpha)}
+                std.simd.u32x4.store_slice(rgb,mut out,row+at)
+                at+=4
+            } else {
+                let rgb=valley_sample(valley,i,blend[at],b)
+                out[row+at]=if alpha==256 {rgb} else {twilight(rgb,under[row+at],alpha)}
+                at+=1
+            }
+        }
+        for side in 0i32..2 {
+            let left=if side==0 {first_x} else {limit}
+            let right=if side==0 {middle} else {last_x}
+            for j in left.to_u64()..right.to_u64() {
+                let rgb=valley_sample(valley,line+source[j],blend[j],b)
+                out[row+j]=earth_tint(under[row+j],rgb,weight*(vertical*fade[j]))
+            }
+        }
+    }
+}
+
+// The LA overlap guard is too narrow for the 200 m road survey. At
+// 115.04292 W it cut through the Vegas view and changed the background
+// sampler during an eastbound drag. Keep the same grid through the last
+// visible valley corner and out to the actual MJC1 footprint.
+priv fn planet_survey_view(q:EarthView,valley:bool,drive:bool)->bool {
+    if q.alt>=PLANET_LA_LIMIT {return false}
+    if std.f64.abs(q.lat-34.05376)<2.6 && std.f64.abs(q.lon+118.24292)<3.2 {return true}
+    if !drive || q.alt>PLANET_LEVEL {return false}
+    if valley {return true}
+    // Same geographic rejection as corridor_pin. The projected distance
+    // to a screen corner uses the conservative bound from la_overlap.
+    if q.lat<30.0 || q.lat>40.0 || q.lon< -123.0 || q.lon> -111.0 {return false}
+    let pos=planet_utm(q)
+    let reach=2340.0*q.alt/PLANET_NEAR
+    pos.x>=320000.0-reach && pos.x<=704000.0+reach &&
+        pos.y>=3712000.0-reach && pos.y<=4032000.0+reach
+}
+
+// During a camera move almost every group changes. Keep the glyph
+// history but copy the resulting picture as one run, without building
+// thousands of near-full runs. A settled camera resumes exact damage.
+fn atlas_project(mut out:[u32],src:[u32],mut keys:[u64],displaced:bool)->i32 {
+    if !displaced || keys.len()!=patch_cells() {return convert(mut out,src,mut keys)}
+    let n=convert(mut out,src,mut keys[..512*238])
+    clear_damage(mut keys)
+    if n>0 {
+        for i in 512u64*238..damage_cells()-1 {keys[i]=0xffffffffffffffff}
+        keys[damage_cells()-1]=0xffffffff
+        for i in patch_rows()..patch_cells() {keys[i]=0xffffffffffffffff}
+    }
+    n
+}
+
+// The road overlay and curved projection own the basin scratch space
+// outside the LA interior. Inside it, rotate buffers before painting
+// the new surface. The previous composite needs no extra copy.
+fn atlas_rotate(mut a:AtlasSession,interior:bool,dirty:bool)->bool {
+    let compare=a.local_surface && interior && !dirty &&
+        a.basin.len()==1280*832 && a.scene.surface.len()==1280*832
+    // A deferred arrival must not leave a stale comparison available.
+    a.local_surface=false
+    if compare {
+        let previous=move a.scene.surface
+        a.scene.surface=move a.basin
+        a.basin=move previous
+    }
+    compare
+}
+
+fn atlas_surface(mut a:AtlasSession,interior:bool,displaced:bool,compare:bool)->i32 {
+    a.local_surface=interior
+    if compare {
+        let rows=projection_changes(mut a.basin,a.scene.surface,false)
+        let tiles=0u64
+        return project_groups(mut a.scene.pixels,a.scene.surface,mut a.scene.keys,mut tiles,rows)
+    }
+    atlas_project(mut a.scene.pixels,a.scene.surface,mut a.scene.keys,displaced)
+}
+
+// The clock belongs to the simulation. Each worker receives one bounded
+// local sky sample, never a copy of an archive or an independently timed feed.
+fn atlas_observe(mut a:AtlasSession,book:RegionBook,scans:[u8],ms:i64,enabled:bool) {
+    let q=a.input.pose.globe
+    let changed=a.report_second!=ms/1000 || a.scene.observed!=enabled
+    if !changed && !a.input.dirty {return}
+    let reports=if !enabled {RegionNow{}} else if changed {region_now(book,ms)} else {a.scene.reports}
+    let scan=if !enabled {RegionScan{}} else if changed {region_scan_at(scans,ms)} else {a.scene.scan}
+    let update=reports!=a.scene.reports || scan!=a.scene.scan
+    a.report_second=ms/1000
+    let v=if q.alt>0.0 {planet_la(q)} else {LaView{}}
+    la_observe(mut a.scene,book,reports,scans,v,ms,enabled)
+    a.scene.scan=scan
+    if update {
+        // Do not accept a late dry page after jumping to a recorded storm.
+        a.land.edition+=1
+        a.land.pending.ms= -1;a.land.guard.ms= -1
+        a.land.detail.job.ms= -1;a.land.margin.job.ms= -1
+        a.scene.stamp= -1;a.last= -1
+    }
+    a.road_air=RegionAir{}
+    if enabled && q.alt>0.0 && q.alt<=PLANET_LEVEL && (reports.count>0 || scan.mask!=0) {
+        let loc=planet_utm(q)
+        a.road_air=region_local(reports,a.scene.wind,scans,scan,loc.x,loc.y)
+    }
+}
+
+fn atlas_frame(mut a:AtlasSession,map:LaSurvey,orders:std.sync.Channel<LaOrder>,edges:std.sync.Channel<LaOrder>,
+        results:std.sync.Channel<LaSheet>,streets:LaStreetPool,threaded:bool,parallel:bool,ms:i64,phase:i64,wall:i64,w:PlanetWindow,valley:[u32],traffic:[u8],sky:Conditions)->bool needs {std.tasks.Tasks} {
+    let displaced=a.input.dirty
+    let view=a.input.pose.globe
+    view.ms=ms
+    let pulse=if a.drive_ready {atlas_drive_pulse(view,phase)} else { -1i32}
+    let dirty=a.input.dirty || a.last<0 || ms/10000!=a.last/10000 || pulse!=a.drive_pulse ||
+        (a.drive_ready && atlas_arroyo_refresh(a.drive.wash,view,ms,a.last))
+    let local=false
+    let v=LaView{}
+    let wide=map.basin.len()==LA_BASIN_BYTES
+    let regional=false
+    if map.relief.len()>0 && planet_survey_view(view,w.near,wide && a.drive_ready) {
+        v=planet_la(view)
+        if wide {
+            // Small border for the curved part of the projection.
+            v.zoom*=1.0-0.055*roof_curve((view.alt-PLANET_LEVEL)/150000.0)
+            local=la_overlap(v)
+            regional=a.drive_ready && view.alt<=PLANET_LEVEL
+        }
+        else {local=v.zoom>0.25 && std.f64.abs(v.east)<20000.0 && std.f64.abs(v.north)<20000.0}
+    }
+    let hidden=if !local && regional && valley.len()==1280*832 {valley_opaque_rows(w,view.alt)} else {0}
+    if a.hidden!=hidden {dirty=true}
+    if !dirty && !w.near && (!local || (wall-a.refresh<32 && ms/1000==a.last/1000)) &&
+            atlas_traffic_tick(a.road_plan,phase)==a.road_tick {return false}
+    let selecting=(a.last<0 || a.land.arrival>=0) && !a.input.drag && !a.input.pinch && a.flight.span==0
+    a.last=ms;a.refresh=wall;a.input.dirty=false
+    let core=local && planet_fade(v.zoom,wide)>=1.0 &&
+        planet_inset(v.east,v.north,wide)>2340.0/v.zoom+planet_margin(v.zoom,wide)
+    let joined=false
+    if !core && dirty {
+        // Outside the wider sheet even the 200 m corridor feathers
+        // away. Rebuild its underlay so it cannot retain an old frame.
+        // At city scales most sky samples and much of the 200 m ground
+        // are hidden behind the detailed road. Reuse the bounded sensor
+        // pass across the desert too. Its flat coverage test uses the
+        // actual LA-relative camera, never a default origin.
+        if (local || regional) && wide {
+            joined=planet_la_layers(mut a.base,mut a.ground,a.chart,a.regional,view,v,
+                mut a.orbit,map.basin,hidden)
+        } else {
+            if wide || !local || a.ground.data.len()!=CORRIDOR_LENGTH {planet_sky(mut a.base,a.chart,a.regional,view)}
+            corridor_paint(mut a.base,mut a.ground,view)
+        }
+    }
+    if wide && dirty && !joined {la_orbit_under(mut a.base,mut a.orbit,map.basin,view)}
+    // Keep the clean surveyed backdrop separate. Moving objects can rewind,
+    // disappear or leave the field without leaving traces in the next frame.
+    if dirty {
+        a.hidden=hidden
+        a.drive_pulse=pulse
+        a.road_plan=.None
+        a.road_sheet=false
+        if !core && a.drive_ready &&
+            atlas_drive_sheet(mut a.base,mut a.road_scene,a.drive,
+                view,ms,phase,a.ground.mesh,hidden,a.road_air.sky) {
+            a.road_sheet=true
+            let plan=atlas_traffic_plan(a.drive.route,a.drive.opposite,view)
+            a.road_plan=atlas_deck_plan(plan,a.drive.north,a.drive.opposite.len()==OPP_BYTES)
+        }
+    }
+    a.road_tick=atlas_traffic_tick(a.road_plan,phase)
+    let moving=false
+    if a.road_tick>=0 && view.alt<=PLANET_LEVEL {
+        // At this altitude the curved LA compositor cannot own basin.
+        if a.basin.len()!=a.base.len() {a.basin=Vec.filled(1280*832,0u32)}
+        moving=atlas_traffic_join(mut a.basin,a.base,a.drive.route,a.drive.opposite,mut a.road_pool,a.ground.mesh,
+            a.road_plan,ms,phase,traffic,sky,a.road_air)
+        if moving {atlas_drive_occlude(mut a.basin,a.base,a.road_scene)}
+    }
+    let interior=core && wide && view.alt<=PLANET_LEVEL && !moving
+    let compare=atlas_rotate(mut a,interior,dirty)
+    let painted=false
+    if local {
+        if threaded && wide {
+            painted=la_stream(mut a.scene,mut a.land,map,orders,edges,results,streets,parallel,v,ms,phase,wall,dirty,selecting)
+            if !painted {return false}
+        } else {painted=la_paint(mut a.scene,map,v,ms,phase)}
+    }
+    if painted {
+        if wide && view.alt>PLANET_LEVEL {
+            planet_basin_mesh(mut a.basin,a.scene.surface,a.base,view,v,a.ground.mesh)
+            return atlas_project(mut a.scene.pixels,a.basin,mut a.scene.keys,displaced)>=0
+        }
+        if moving {planet_wash(mut a.scene.surface,a.basin,v,wide)}
+        else if !core {planet_wash(mut a.scene.surface,a.base,v,wide)}
+    } else if !w.near {
+        if moving {return atlas_project(mut a.scene.pixels,a.basin,mut a.scene.keys,displaced)>=0}
+        return atlas_project(mut a.scene.pixels,a.base,mut a.scene.keys,displaced)>=0
+    } else if moving {planet_overlay(mut a.scene.surface,a.basin,valley,w,view.alt,a.road_sheet)}
+    else {planet_overlay(mut a.scene.surface,a.base,valley,w,view.alt,a.road_sheet)}
+    atlas_surface(mut a,interior && painted,displaced,compare && painted)>=0
+}

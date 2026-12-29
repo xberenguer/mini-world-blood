@@ -1,0 +1,122 @@
+namespace projector
+
+test "Portal sun leaves the approaches out of both permanent exposures" {
+    let a=0xe4807970u32
+    let b=0x9f38302au32
+    let day=Vec.filled(1280*832,a)
+    let night=Vec.filled(day.len(),b)
+    road_relief(mut day,mut night)
+    // D.I., ramp, Spring Mountain street and west pedestrian bridge.
+    for i in [287u64*1280+146,372*1280+252,384*1280+265,518*1280+786] {
+        assert day[i]==a && night[i]==b
+    }
+    let rim=287u64*1280+148
+    assert luma(day[rim])>luma(a) && luma(night[rim])>luma(b)
+}
+
+test "Portal sun projects a finite slab, leaves a gap and preserves both signed edges" {
+    let near=portal_step(MapPin{x:1.0})
+    let east=portal_step(MapPin{x:20.0})
+    let half=portal_step(MapPin{x:20.5})
+    let west=portal_step(MapPin{x: -20.5})
+    let decks=freeway_decks()
+    for d in decks {
+        for y in (d.y-22)..=(d.y+22) {for x in (d.x-22)..=(d.x+22) {
+            assert (deck_depth(d,x,y)>=0)==(freeway_gap(x,y)==0)
+            if freeway_gap(x,y)==0 {
+                assert portal_cover(.Freeway,d,near,near,x,y)==0
+            }
+        }}
+        assert portal_cover(.Freeway,d,east,east,d.x+20,d.y)==255
+    }
+    let sign=portal_step(MapPin{x:19.0,y:15.0})
+    assert portal_cover(.Freeway,decks[1],sign,sign,643,655)==0
+    let d=decks[0]
+    let face=portal_step(MapPin{x: -2.0})
+    assert portal_cover(.Freeway,d,face,face,147,287)==0
+    assert portal_cover(.Freeway,d,east,east,164,287)==0
+    assert portal_cover(.Freeway,d,east,east,174,309)==0
+    assert portal_cover(.Freeway,d,half,half,168,287)==128
+    assert portal_cover(.Freeway,d,west,west,140,287)==128
+}
+
+test "Portal sun separates the curved ramp, elevated freeway, ground and walks" {
+    let near=portal_step(MapPin{y:1.0})
+    let one=portal_step(MapPin{y:4.0})
+    let two=portal_step(MapPin{y:8.0})
+    let d=PortalDeck{}
+    assert portal_cover(.Spring,d,near,near,280,374)==0
+    assert portal_cover(.Spring,d,one,two,280,378)==255
+    assert portal_cover(.Spring,d,one,two,280,382)==0
+    assert portal_cover(.Spring,d,one,two,250,373)==0
+    assert portal_cover(.Spring,d,one,two,250,377)==255
+    assert portal_cover(.Spring,d,one,two,280,396)==255
+    assert portal_cover(.Walk,d,near,near,564,182)==0
+    assert portal_cover(.Walk,d,one,two,564,186)==255
+    assert portal_cover(.Walk,d,one,two,564,190)==0
+}
+
+test "Portal sun follows the Vegas clock and replaces only weaker daylight coverage" {
+    let a=0xe4927f79u32
+    let b=0x9fff1122u32
+    let day=Vec.filled(1280*832,a)
+    let night=Vec.filled(day.len(),b)
+    let frame=day.clone()
+    let mask=Vec.filled(1479*832,0u8)
+    let m=(287i32*1479+145-MAP_LEFT).to_u64()
+    let at=287u64*1280+145
+    for j in [m-1,m,m+9,m+17] {mask[j]=250}
+    // At the west edge of this solar window on Dec 28 at 08:00 PST.
+    let grid=SolarGrid{x:(145-NORTH_LEFT)/2,y:(287-NORTH_TOP)/2,epoch:179847360,
+        strength:81,shade:.Some(Vec.filled(SUN_TILES,0u8))}
+    portal_day(mut frame,day,night,mask,grid,65536)
+    assert frame[at]==a
+    day[442*1280+732]=0xff29273d
+    day[443*1280+732]=0xff847474
+    day[465*1280+765]=0xff2b2f49
+    day[450*1280+1050]=0xff97857c
+    portal_day(mut frame,day,night,mask,grid,65536)
+    let morning=frame[at]
+    assert morning==(0xe4000000|solar_tone(a,79))
+    // Outside window, outside mask, on top and on the other approach.
+    for j in [at-1,at+1,at+9,at+17] {assert frame[j]==a}
+    // At noon the top-to-ground registration leaves 151/255 coverage.
+    grid.epoch=179848800
+    grid.strength=100
+    portal_day(mut frame,day,night,mask,grid,65536)
+    assert frame[at]==(0xe4000000|solar_tone(a,58))
+    frame[at]=a
+    grid.epoch=178209000
+    portal_day(mut frame,day,night,mask,grid,65536)
+    assert frame[at]==a && frame[at+17]==(0xe4000000|solar_tone(a,98))
+    grid.epoch=179847360
+    grid.strength=81
+    grid.shade=.Some(Vec.filled(2*SUN_TILES,255u8))
+    let previous=0xe43b3a41u32
+    frame[at]=previous
+    portal_day(mut frame,day,night,mask,grid,65536)
+    assert frame[at]==previous
+    grid.shade=.Some(Vec.filled(SUN_TILES,80u8))
+    portal_day(mut frame,day,night,mask,grid,65536)
+    assert frame[at]==morning
+    grid.strength=18
+    portal_day(mut frame,day,night,mask,grid,32768)
+    assert frame[at]==(0xe4000000|sun_pixel(solar_tone(a,18),b,sky_bands(32768)))
+    frame[at]=a
+    portal_day(mut frame,day,night,mask,grid,0)
+    assert frame[at]==a
+    grid.strength=0
+    portal_day(mut frame,day,night,mask,grid,65536)
+    assert frame[at]==a
+    grid.strength=100
+    grid.survey_center=true
+    portal_day(mut frame,day,night,mask,grid,65536)
+    assert frame[at]==a
+    grid.survey_center=false
+    // A bright sky mix alone cannot enable a cast below the horizon.
+    for epoch in [179850453i64,178210440] {
+        grid.epoch=epoch
+        portal_day(mut frame,day,night,mask,grid,65536)
+        assert frame[at]==a
+    }
+}

@@ -1,0 +1,387 @@
+namespace projector
+
+// A metro's surveys may grow, the display is still one 512 x 238 grid.
+// Keep one request in flight and one replaceable target. The display
+// thread owns the live overlays. The worker only knows about scenery.
+@derive(Copy)
+struct LaOrder {
+    pose:LaView=LaView{},ms:i64= -1,wide:bool=false,air:RegionAir=RegionAir{},edition:u64=0
+}
+struct LaSheet {
+    job:LaOrder=LaOrder{}
+    rgb:Vec<u32>=Vec.filled(0,0u32),z:Vec<u16>=Vec.filled(0,0u16)
+}
+struct LaStream {
+    detail:LaSheet=LaSheet{},margin:LaSheet=LaSheet{}
+    edition:u64=0
+    pending:LaOrder=LaOrder{},last:i64= -1,guard:LaOrder=LaOrder{},queued:i64= -1
+    prev:LaView=LaView{},tick:i64= -1,still:i64= -1,arrival:i64= -1
+}
+
+fn la_worker(map:LaSurvey,orders:std.sync.Channel<LaOrder>,results:std.sync.Channel<LaSheet>) {
+    while true {
+        let q=try {orders.recv()?} catch {std.sync.ChannelClosed=>return}
+        let f=LaScene{base:Vec.filled(1280*832,0u32),depth:Vec.filled(1280*832,0u16),
+            surface:Vec.filled(0,0u32),pixels:Vec.filled(0,0u32),keys:Vec.filled(0,0u64)}
+        la_backdrop_weather(mut f,map,q.pose,q.ms,q.air)
+        let page=LaSheet{job:q,rgb:move f.base,z:move f.depth}
+        let _=results.try_send(move page)
+    }
+}
+
+// A horizontal movement in this projection translates roof and ground
+// together. Anchor texels in the common survey grid, so a refresh never
+// moves windows or recasts a shadow from a new screen-space origin.
+fn la_order(v:LaView,ms:i64,wide:bool)->LaOrder {
+    let z=if wide {std.f64.max(0.012,v.zoom*0.625)} else {v.zoom}
+    let q=LaView{east:v.east,north:v.north,zoom:z}
+    let origin=la_xy(q,0.0,0.0,0.0)
+    let p=la_ground(q,640.0+origin.x-std.f64.round(origin.x),
+        416.0+origin.y-std.f64.round(origin.y))
+    LaOrder{pose:LaView{east:p.x,north:p.y,zoom:z},ms:ms,wide:wide}
+}
+
+fn la_current(job:LaOrder,v:LaView,ms:i64,wide:bool)->bool {
+    if job.ms<0 || job.wide!=wide || ms/10000!=job.ms/10000 {return false}
+    let want=if wide {std.f64.max(0.012,v.zoom*0.625)} else {v.zoom}
+    if std.f64.abs(job.pose.zoom/want-1.0)>(if wide {0.125f64} else {0.065}) {return false}
+    let center=la_xy(job.pose,v.east,v.north,0.0)
+    std.f64.abs(center.x-640.0)<108.0 && std.f64.abs(center.y-416.0)<72.0
+}
+
+fn la_ready(job:LaOrder,target:LaView,ms:i64,settled:bool)->bool {
+    if !la_current(job,target,ms,false) {return false}
+    if !settled {return true}
+    let c=la_xy(job.pose,target.east,target.north,0.0)
+    std.f64.abs(job.pose.zoom-target.zoom)<0.0000001 &&
+        std.f64.abs(c.x-640.0)<0.51 && std.f64.abs(c.y-416.0)<0.51
+}
+
+// Project the same camera forward a few display ticks for the margin.
+// Never predict the position of the displayed frame or an animated object.
+// Ignore jumps to a named place and gaps in presentation.
+fn la_ahead(v:LaView,prior:LaView,dt:i64,wide:bool)->LaView {
+    if dt<5 || dt>65 {return v}
+    let q=la_xy(v,prior.east,prior.north,0.0)
+    let r=v.zoom/prior.zoom
+    if r<0.70 || r>1.35 || std.f64.abs(q.x-640.0)>176.0 ||
+        std.f64.abs(q.y-416.0)>134.0 {return v}
+    let k=(if wide {125.0f64} else {68.0})/dt.to_f64()
+    let x=std.f64.clamp((640.0-q.x)*k, -240.0,240.0)
+    let y=std.f64.clamp((416.0-q.y)*k, -168.0,168.0)
+    let z=std.f64.clamp(v.zoom*std.f64.clamp(1.0+(r-1.0)*k,0.5,1.44),0.012,1.0)
+    let p=la_ground(v,640.0+x,416.0+y)
+    LaView{east:p.x,north:p.y,zoom:z}
+}
+
+fn la_post(orders:std.sync.Channel<LaOrder>,q:LaOrder)->bool {
+    let _=orders.try_recv()
+    orders.try_send(q) is .Ok(_)
+}
+
+fn la_schedule(mut s:LaStream,orders:std.sync.Channel<LaOrder>,edges:std.sync.Channel<LaOrder>,
+        parallel:bool,v:LaView,ms:i64,wall:i64,frame:LaScene,map:LaSurvey) {
+    let target=la_ahead(v,s.prev,wall-s.tick,false)
+    let outer=la_ahead(v,s.prev,wall-s.tick,true)
+    // Centre a final, native-scale page once the camera comes to rest.
+    // Repeated animation ticks must never keep re-requesting that page.
+    if s.still<0 || v.east!=s.prev.east || v.north!=s.prev.north || v.zoom!=s.prev.zoom {s.still=wall}
+    let settled=wall-s.still>80
+    s.tick=wall
+    s.prev=v
+    let first= !la_ready(s.detail.job,target,ms,settled)
+    let need=first && (!la_ready(s.pending,target,ms,settled) || wall-s.last>=400)
+    let guard= !la_current(s.margin.job,outer,ms,true) &&
+        (!la_current(s.guard,outer,ms,true) || wall-s.queued>=400)
+    if need {
+        let q=la_order(target,ms,false)
+        q.air=la_view_air(frame,map,q.pose)
+        q.edition=s.edition
+        if la_post(orders,q) {s.pending=q;s.last=wall}
+    }
+    if guard && (parallel || !first) {
+        let q=la_order(outer,ms,true)
+        q.air=la_view_air(frame,map,q.pose)
+        q.edition=s.edition
+        if (if parallel {la_post(edges,q)} else {la_post(orders,q)}) {s.guard=q;s.queued=wall}
+    }
+}
+
+// Map output sample centres to the immutable source. Depth is measured
+// in physical units, so the nearest column can be used without rescaling.
+@derive(Copy)
+struct LaRect {
+    x:f64=0.0,y:f64=0.0,scale:f64=1.0
+    left:i32=0,right:i32=0,top:i32=0,bottom:i32=0
+}
+
+fn la_rect(q:LaOrder,v:LaView)->LaRect {
+    if q.ms<0 {return LaRect{}}
+    let s=q.pose.zoom/v.zoom
+    if s<0.22 || s>2.6 {return LaRect{}}
+    let a=la_xy(q.pose,v.east,v.north,0.0)
+    let x=a.x-640.0*s
+    let y=a.y-416.0*s
+    LaRect{x:x,y:y,scale:s,
+        left:std.f64.clamp(std.f64.ceil((-0.5-x)/s),0.0,1280.0).to_i32(),
+        right:std.f64.clamp(std.f64.ceil((1279.5-x)/s),0.0,1280.0).to_i32(),
+        top:std.f64.clamp(std.f64.ceil((-0.5-y)/s),0.0,832.0).to_i32(),
+        bottom:std.f64.clamp(std.f64.ceil((831.5-y)/s),0.0,832.0).to_i32()}
+}
+
+fn la_complete(r:LaRect)->bool {
+    r.left==0 && r.top==0 && r.right==1280 && r.bottom==832
+}
+
+@inline(always)
+priv fn la_texel(a:[u32],i:u64,u:u32,w:u32)->u32 {
+    twilight(twilight(a[i+1281],a[i+1280],u),twilight(a[i+1],a[i],u),w)
+}
+
+// Panning at fixed scale has a single subpixel phase across an entire
+// scan line. Four independent lanes use exactly the rounding of twilight.
+@inline(always)
+@overflow(wrap)
+priv fn la_four(a:simd<u32,4>,b:simd<u32,4>,q:u32)->simd<u32,4> {
+    twilight_four(a,b,std.simd.u32x4.splat(q))
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn twilight_four(a:simd<u32,4>,b:simd<u32,4>,k:simd<u32,4>)->simd<u32,4> {
+    let rb=std.simd.u32x4.splat(0xff00ff)
+    let g=std.simd.u32x4.splat(0xff00)
+    let m=std.simd.u32x4.splat(256)-k
+    let bits=std.simd.u32x4.splat(8)
+    let c=((a&rb)*k+(b&rb)*m+std.simd.u32x4.splat(0x800080))>>bits
+    let d=((a&g)*k+(b&g)*m+std.simd.u32x4.splat(0x8000))>>bits
+    (c&rb)|(d&g)
+}
+
+@inline(always)
+priv fn la_four_row(rgb:[u32],off:u64,k:u32)->simd<u32,4> {
+    la_four(std.simd.u32x4.load_slice(rgb,off+1),std.simd.u32x4.load_slice(rgb,off),k)
+}
+
+// Previous row's horizontal interpolation at the same subpixel phase.
+// Retain only the strip actually computed. This is local to one page.
+struct LaScan {
+    row:u64=0,start:u64=0,count:u64=0
+    data:[u32;1280]=[0u32;1280]
+}
+
+priv fn la_run(mut scan:LaScan,mut out:[u32],mut z:[u16],p:LaSheet,first:u64,last:u64,dest:u64,
+        row:u64,line:u64,w:u32,x0:[u64],xn:[u64],weight:[u32],pan:bool) {
+    if last<=first {return}
+    let k=first
+    if pan && last-first>=8 {
+        // The two clamped border columns may have a different phase.
+        let start=first+1
+        let stop=last-1
+        if x0[start]+(stop-1-start)==x0[stop-1] && xn[start]+(stop-1-start)==xn[stop-1] &&
+                weight[start]==weight[stop-1] {
+            out[dest+k]=la_texel(p.rgb,row+x0[k],weight[k],w)
+            z[dest+k]=p.z[line+xn[k]]
+            let off=row+x0[start]
+            let d=line+xn[start]
+            let u=weight[start]
+            let count=(stop-start)/8*8
+            let _=std.slice.copy_from(mut z[dest+start..dest+start+count],p.z[d..d+count])
+            let reuse=scan.row==row && scan.start==start && scan.count>=count
+            for t in 0u64..count/4 {
+                let j=4*t
+                let i=off+j
+                let top=if reuse {std.simd.u32x4.load_slice(scan.data,j)} else {la_four_row(p.rgb,i,u)}
+                let bottom=la_four_row(p.rgb,i+1280,u)
+                std.simd.u32x4.store_slice(bottom,mut scan.data,j)
+                std.simd.u32x4.store_slice(la_four(bottom,top,w),mut out,dest+start+j)
+            }
+            scan.row=row+1280
+            scan.start=start
+            scan.count=count
+            k=start+count
+        }
+    }
+    for j in k..last {
+        out[dest+j]=la_texel(p.rgb,row+x0[j],weight[j],w)
+        z[dest+j]=p.z[line+xn[j]]
+    }
+}
+
+// No sample outside this convex strip can survive the registered
+// survey mask. Include a halo for the bilinear curved-Earth resample.
+fn la_span(v:LaView,y:i32)->(i32,i32) {
+    let a=la_ground(v,0.0,y.to_f64())
+    let left=std.f64.max((LA_WEST-a.x)/0.195327,(a.y-LA_NORTH)/0.186376)
+    let right=std.f64.min((LA_EAST-a.x)/0.195327,(a.y-LA_SOUTH)/0.186376)
+    let mul=v.zoom*(0.277079*0.195327+0.267761*0.186376)
+    (std.f64.clamp(left*mul-4.0,0.0,1280.0).to_i32(),
+     std.f64.clamp(right*mul+5.0,0.0,1280.0).to_i32())
+}
+
+// The cached page and the wider survey are views of the same ground.
+// Only the border that is leaving the screen needs two samples. Let the
+// border grow from zero as the camera moves, including diagonal drags.
+fn la_interior(r:LaRect)->LaRect {
+    let m=r
+    m.left+=std.num.min(32,r.left*2)
+    m.right-=std.num.min(32,(1280-r.right)*2)
+    m.top+=std.num.min(32,r.top*2)
+    m.bottom-=std.num.min(32,(832-r.bottom)*2)
+    m
+}
+
+@inline
+priv fn la_edge(a:i32,b:i32,lo:i32,hi:i32,x:i32)->i32 {
+    if x<lo {return (x-a)*256/(lo-a)}
+    if x>=hi {return (b-1-x)*256/(b-hi)}
+    256
+}
+
+priv fn la_border(mut f:LaScene,p:LaSheet,r:LaRect,m:LaRect,y:i32,left:i32,right:i32,
+        row:u64,line:u64,w:u32,x0:[u64],xn:[u64],weight:[u32]) {
+    let vertical=la_edge(r.top,r.bottom,m.top,m.bottom,y)
+    let dest=y.to_u64()*1280
+    for x in left..right {
+        let k=std.num.min(vertical,la_edge(r.left,r.right,m.left,m.right,x)).to_u32()
+        let a=k*k*(768-2*k)>>16
+        let j=x.to_u64()
+        let rgb=la_texel(p.rgb,row+x0[j],weight[j],w)
+        f.base[dest+j]=twilight(rgb,f.base[dest+j],a)
+        // Heights are geometry. Never blend a roof height down to the road.
+        if a>=128 {f.depth[dest+j]=p.z[line+xn[j]]}
+    }
+}
+
+fn la_transfer(mut f:LaScene,p:LaSheet,r:LaRect,skip:LaRect,vw:LaView,soft:bool) {
+    if r.left>=r.right || r.top>=r.bottom {return}
+    let m=la_interior(r)
+    let x0=[0u64;1280]
+    let xn=[0u64;1280]
+    let weight=[0u32;1280]
+    for x in r.left..r.right {
+        let u=std.f64.clamp(r.x+r.scale*x.to_f64(),0.0,1279.0)
+        let k=x.to_u64()
+        x0[k]=std.num.min(u.to_u64(),1278u64)
+        xn[k]=(u+0.5).to_u64()
+        weight[k]=((u-x0[k].to_f64())*256.0+0.5).to_u32()
+    }
+    let scan=LaScan{}
+    for y in r.top..r.bottom {
+        let v=std.f64.clamp(r.y+r.scale*y.to_f64(),0.0,831.0)
+        let row=std.num.min(v.to_u64(),830u64)*1280
+        let w=((v-(row/1280).to_f64())*256.0+0.5).to_u32()
+        let line=(v+0.5).to_u64()*1280
+        let dest=y.to_u64()*1280
+        let first=r.left
+        let last=r.right
+        if vw.zoom<0.082 {
+            let (a,b)=la_span(vw,y)
+            first=std.num.max(first,a)
+            last=std.num.min(last,b)
+            if first>=last {continue}
+        }
+        if soft {
+            if y<m.top || y>=m.bottom || m.left>=m.right || m.left>=last || m.right<=first {
+                la_border(mut f,p,r,m,y,first,last,row,line,w,x0,xn,weight)
+                continue
+            }
+            if first<m.left {
+                la_border(mut f,p,r,m,y,first,m.left,row,line,w,x0,xn,weight)
+                first=m.left
+            }
+            if last>m.right {
+                la_border(mut f,p,r,m,y,m.right,last,row,line,w,x0,xn,weight)
+                last=m.right
+            }
+        }
+        let cut=y>=skip.top && y<skip.bottom && skip.left<skip.right
+        let end=if cut {std.num.min(last,skip.left)} else {last}
+        let pan=std.f64.abs(r.scale-1.0)<0.000000001
+        la_run(mut scan,mut f.base,mut f.depth,p,first.to_u64(),end.to_u64(),dest,
+            row,line,w,x0,xn,weight,pan)
+        if cut {
+            la_run(mut scan,mut f.base,mut f.depth,p,std.num.max(first,skip.right).to_u64(),last.to_u64(),
+                dest,row,line,w,x0,xn,weight,pan)
+        }
+    }
+}
+
+priv fn la_render_sheets(mut f:LaScene,s:LaStream,map:LaSurvey,hi:LaRect,lo:LaRect,v:LaView,ms:i64) {
+    if !la_complete(hi) {
+        if !la_complete(lo) {
+            la_land_preview(mut f.base,map.basin,v,f.light,ms)
+            for i in 0u64..f.depth.len() {f.depth[i]=0}
+        }
+        la_transfer(mut f,s.margin,lo,la_interior(hi),v,false)
+    }
+    la_transfer(mut f,s.detail,hi,LaRect{},v,!la_complete(hi))
+}
+
+struct LaStreetRequest {book:LaStreetBook,v:LaView,day:i32,ms:i64,phase:i64}
+struct LaStreetPool {
+    enabled:bool,requests:std.sync.Channel<LaStreetRequest>,replies:std.sync.Channel<LaStreetBook>
+}
+
+// Exactly one outstanding request. Completing it before drawing a
+// frame preserves the clock, occlusion order and view even on a seek.
+fn la_street_worker(pool:LaStreetPool,map:LaSurvey) {
+    while true {
+        let q=try {pool.requests.recv()?} catch {std.sync.ChannelClosed=>return}
+        la_prepare_streets(mut q.book,map,q.v,q.phase,q.day,la_district_mask(map,q.v),q.ms)
+        let _=pool.replies.send(move q.book)
+    }
+}
+
+fn la_stream(mut f:LaScene,mut s:LaStream,map:LaSurvey,orders:std.sync.Channel<LaOrder>,
+        edges:std.sync.Channel<LaOrder>,results:std.sync.Channel<LaSheet>,streets:LaStreetPool,
+        parallel:bool,v:LaView,ms:i64,phase:i64,wall:i64,dirty:bool,selecting:bool)->bool {
+    let change=dirty || f.stamp<0
+    for _ in 0i32..4 {
+        let .Ok(page)=results.try_recv() else {break}
+        if page.job.edition!=s.edition {continue}
+        if page.job.wide {s.margin=move page} else {s.detail=move page}
+        change=true
+    }
+    la_schedule(mut s,orders,edges,parallel,v,ms,wall,f,map)
+    if change {
+        let hi=la_rect(s.detail.job,v)
+        let lo=la_rect(s.margin.job,v)
+        // A named jump may hold the previous complete surface briefly.
+        // Never stall input, the presentation loop or a continuous gesture.
+        if selecting && f.stamp<0 && !la_complete(hi) && !la_complete(lo) {
+            if s.arrival<0 {s.arrival=wall}
+            if wall-s.arrival<144 {return false}
+        }
+        s.arrival= -1
+        f.air=la_view_air(f,map,v)
+        f.light=la_camera_light(la_ground_time(ms),v,f.air.sky)
+        // No extra scheduling for a stationary camera or a sparse view.
+        // The last query size only chooses where to do identical work.
+        let moved=f.pose.east!=v.east || f.pose.north!=v.north || f.pose.zoom!=v.zoom
+        let overlap=streets.enabled && moved && !selecting && f.stamp>=0 &&
+            ms>=f.stamp && ms-f.stamp<=1500 && v.zoom>0.12 && f.street.grid.hits.len()>=1200
+        if overlap {
+            let q=LaStreetRequest{book:move f.street,v:v,day:(f.light.level+128)/256,ms:ms,phase:phase}
+            f.street=LaStreetBook{}
+            // An unavailable channel must not consume the camera change.
+            // The synchronous path can rebuild a cold book if necessary.
+            overlap=streets.requests.try_send(move q) is .Ok(_)
+        }
+        la_render_sheets(mut f,s,map,hi,lo,v,ms)
+        f.pose=v
+        if overlap {
+            // This frame has exactly one owner for its street book.
+            // Recover with the current camera and clock on close.
+            let book=try {streets.replies.recv()?} catch {std.sync.ChannelClosed=>{
+                f.stamp=ms
+                return la_activity(mut f,map,v,ms,phase)
+            }}
+            f.street=move book
+            f.stamp=ms
+            return la_paint_activity(mut f,map,v,ms,phase)
+        }
+        f.stamp=ms
+    }
+    la_activity(mut f,map,v,ms,phase)
+}

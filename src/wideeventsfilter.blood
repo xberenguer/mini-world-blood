@@ -1,0 +1,77 @@
+namespace projector
+
+// A patch is a half-open box of ordinary world samples. Camera origins
+// are in region_origin ticks from the northwest corner of the survey.
+fn wide_event_visible(box:MapBox,left:i32,top:i32,n:i32)->bool {
+    if n<128 || n>REGION_FIT || left< -REGION_X || left>REGION_X ||
+            top< -REGION_Y || top>REGION_Y || box.left>=box.right || box.top>=box.bottom ||
+            box.left<VALLEY_TILE_LEFT || box.right>VALLEY_TILE_RIGHT ||
+            box.top<VALLEY_TILE_TOP || box.bottom>VALLEY_TILE_BOTTOM {return false}
+    (box.left-VALLEY_TILE_LEFT)*128<left+1280*n && (box.right-VALLEY_TILE_LEFT)*128>left &&
+        (box.top-VALLEY_TILE_TOP)*128<top+832*n && (box.bottom-VALLEY_TILE_TOP)*128>top
+}
+
+// pixels[0] is the northwest sample of box. Integrate RGB light, including
+// the fractional area on both edges of every moving footprint. Uncovered
+// space contributes zero. Divide once by the entire destination area so
+// the last sliver fades as it leaves the viewport. No glyph-space stamps.
+fn wide_event_patch(mut dst:[u32],pixels:[u32],stride:i32,box:MapBox,left:i32,top:i32,n:i32) {
+    wide_event_composite(mut dst,pixels,stride,box,left,top,n,false)
+}
+
+// A screen replaces the fraction of the footprint it covers. Bit 24
+// distinguishes a black pixel on the film from open air above the roof.
+fn wide_event_composite(mut dst:[u32],pixels:[u32],stride:i32,box:MapBox,left:i32,top:i32,n:i32,solid:bool) {
+    if dst.len()!=1280*832 || !wide_event_visible(box,left,top,n) {return}
+    let w=box.right-box.left
+    let h=box.bottom-box.top
+    if stride<w || (h-1).to_u64()*stride.to_u64()+w.to_u64()>pixels.len() {return}
+    let x=(box.left-VALLEY_TILE_LEFT)*128-left
+    let y=(box.top-VALLEY_TILE_TOP)*128-top
+    let first=std.num.max(0,x)/n
+    let last=std.num.min(1280,(x+128*w+n-1)/n)
+    // 255 * 3309^2 plus half the denominator fits in one unsigned lane.
+    let area=(n*n).to_u32()
+    for j in std.num.max(0,y)/n..std.num.min(832,(y+128*h+n-1)/n) {
+        let v=j*n-y
+        let a=std.num.max(0,v)
+        let b=std.num.min(128*h,v+n)
+        for i in first..last {
+            let u=i*n-x
+            let lo=std.num.max(0,u)
+            let hi=std.num.min(128*w,u+n)
+            let covered=0u32
+            let r=area/2
+            let g=area/2
+            let blue=area/2
+            for row in a/128..(b+127)/128 {
+                let dy=std.num.min(b,row*128+128)-std.num.max(a,row*128)
+                let start=row.to_u64()*stride.to_u64()
+                for col in lo/128..(hi+127)/128 {
+                    let raw=pixels[start+col.to_u64()]
+                    let c=raw&0xffffff
+                    if (solid && raw&0x1000000==0) || (!solid && c==0) {continue}
+                    let dx=std.num.min(hi,col*128+128)-std.num.max(lo,col*128)
+                    let weight=(dx*dy).to_u32()
+                    if solid {covered+=weight}
+                    r+=(c>>16)*weight
+                    g+=((c>>8)&255)*weight
+                    blue+=(c&255)*weight
+                }
+            }
+            let k=(j*1280+i).to_u64()
+            if solid {
+                if covered==0 {continue}
+                let old=dst[k]
+                let remain=area-covered
+                r+=((old>>16)&255)*remain
+                g+=((old>>8)&255)*remain
+                blue+=(old&255)*remain
+                dst[k]=((r/area)<<16)|((g/area)<<8)|(blue/area)
+                continue
+            }
+            if r<area && g<area && blue<area {continue}
+            dst[k]=add_rgb(dst[k],((r/area)<<16)|((g/area)<<8)|(blue/area))
+        }
+    }
+}

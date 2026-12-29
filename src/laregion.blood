@@ -155,6 +155,15 @@ priv fn la_basin_dark(kind:u32,night:i32,distant:i32,weight:i32)->u32 {
     twilight(warm,0x070b15,std.num.clamp(strength,0,233).to_u32())
 }
 
+// The orbit aggregates one class and one measured color per sample.
+// Its zoom is always below the first distance transition (0.035).
+@inline
+priv fn la_orbit_dark(color:u32,kind:u32,night:i32)->u32 {
+    let green=((color>>8)&255).to_i32()
+    let urban=std.num.clamp(155+(green-131)*3,48,255)
+    la_basin_dark(kind,night,224,la_terrain_weight(kind,urban))
+}
+
 // Both the interpolated glow and the weighted land response are bytes.
 // For a fixed view every non-water class uses the same transfer function
 // on that pair. Rebuild it only when redrawing the nighttime background.
@@ -192,7 +201,8 @@ priv fn la_season_ink(color:u32,kind:u32,point:MojaveSample)->u32 {
 
 @inline
 priv fn la_area_color(mut block:LaNightBlock,d:[u8],grid:LaGrid,yards:[u8],fade:f64,
-        u:f64,v:f64,scale:f64,tint:[u32],light:BasinLight,sun:MojaveSun,phase:MojavePhase)->u32 {
+        u:f64,v:f64,scale:f64,tint:[u32],distant:i32,light:BasinLight,
+        sun:MojaveSun,phase:MojavePhase)->u32 {
     if u<0.0 || u>=128000.0 || v<0.0 || v>=96000.0 {return 0x060912}
     let x=std.f64.clamp(u*scale-0.5,0.0,grid.width.to_f64()-1.000001)
     let y=std.f64.clamp(v*scale-0.5,0.0,grid.height.to_f64()-1.000001)
@@ -223,7 +233,9 @@ priv fn la_area_color(mut block:LaNightBlock,d:[u8],grid:LaGrid,yards:[u8],fade:
             // Move from centre-relative fractions to the containing cell.
             la_ground_weight(block,kind,green,(tx.to_i32()+128)&255,(ty.to_i32()+128)&255)
         }
-        night=if kind==8 {la_basin_dark(8,0,0,0)} else {tint[(glow*256+weight).to_u64()]}
+        // The sparse stream preview has fewer samples than the lookup table.
+        night=if kind==8 || tint.len()==0 {la_basin_dark(kind,glow,distant,weight)}
+            else {tint[(glow*256+weight).to_u64()]}
         if dark {return night}
     }
     let site=LA_BASIN_SEASONS+24*((u/200.0).to_u64()+640*(v/200.0).to_u64())
@@ -248,6 +260,11 @@ priv fn la_area_color(mut block:LaNightBlock,d:[u8],grid:LaGrid,yards:[u8],fade:
     sun_pixel(lit,night,light.sky)
 }
 
+@inline
+priv fn la_night_distance(z:f64)->i32 {
+    std.f64.round(224.0-152.0*roof_curve((z-0.035)/0.56)).to_i32()
+}
+
 fn la_area_ground(mut ground:[u32],mut tint:[u32],data:[u8],yards:[u8],
         v:LaView,light:BasinLight,ms:i64) {
     if data.len()!=LA_BASIN_BYTES || ground.len()!=1280*832 || v.zoom<=0.0 {return}
@@ -255,7 +272,7 @@ fn la_area_ground(mut ground:[u32],mut tint:[u32],data:[u8],yards:[u8],
     let fade=if yards.len()==LA_YARD_BYTES {172.0*roof_curve((v.zoom-0.17)/0.53)} else {0.0}
     let sun=mojave_sun(mojave_sky(ms),LA_ORIGIN_E+v.east.to_i32(),LA_ORIGIN_N+v.north.to_i32())
     let phase=mojave_phase(ms)
-    let distant=std.f64.round(224.0-152.0*roof_curve((v.zoom-0.035)/0.56)).to_i32()
+    let distant=la_night_distance(v.zoom)
     if light.level<65536 && !la_night_tints(mut tint,distant) {return}
     // Both grid steps (32 m, 128 m) have exact binary reciprocals.
     let scale=1.0/grid.step
@@ -268,7 +285,7 @@ fn la_area_ground(mut ground:[u32],mut tint:[u32],data:[u8],yards:[u8],
         for x in 0i32..1280 {
             let p=la_ground_axes(v,col[x.to_u64()],b)
             ground[row+x.to_u64()]=la_area_color(mut block,data,grid,yards,fade,p.x-LA_WEST,LA_NORTH-p.y,
-                scale,tint,light,sun,phase)
+                scale,tint,distant,light,sun,phase)
         }
     }
 }
@@ -284,6 +301,42 @@ test "LA basin grid owns all planar words and its seasonal tail" {
     assert LA_BASIN_SEASONS+640*480*24+4==LA_BASIN_BYTES
     assert la_rgb565(0xffff)==0xffffff && la_rgb565(0x07e0)==0x00ff00
     assert la_rgb565(0xf800)==0xff0000 && la_rgb565(0x001f)==0xff
+    assert la_orbit_dark(0xbebebe,8,155)==la_orbit_dark(0x313131,8,0)
+    assert la_orbit_dark(0xbebebe,5,136)!=la_orbit_dark(0xbebebe,5,0)
     assert la_basin_dark(8,155,224,255)==la_basin_dark(8,0,224,0)
     assert la_basin_dark(5,136,224,255)!=la_basin_dark(5,0,224,255)
+}
+
+// First exposure of newly revealed territory. Always use the georeferenced
+// elevation, measured night light and seasonal colors. Never stretch the
+// last city over new coordinates or block a drag waiting for a full survey.
+fn la_land_preview(mut ground:[u32],data:[u8],v:LaView,l:BasinLight,ms:i64) {
+    if data.len()!=LA_BASIN_BYTES || ground.len()!=1280*832 || v.zoom<=0.0 {return}
+    let grid=la_grid(v.zoom<0.046)
+    let scale=1.0/grid.step
+    let distant=la_night_distance(v.zoom)
+    let block=LaNightBlock{}
+    let sun=mojave_sun(mojave_sky(ms),LA_ORIGIN_E+v.east.to_i32(),LA_ORIGIN_N+v.north.to_i32())
+    let phase=mojave_phase(ms)
+    let prev=[0u32;1280]
+    let cur=[0u32;1280]
+    for j in 0i32..105 {
+        let a=0u32
+        for k in 0i32..161 {
+            let p=la_ground(v,(k*8).to_f64(),(j*8).to_f64())
+            let b=la_area_color(mut block,data,grid,[],0.0,p.x-LA_WEST,LA_NORTH-p.y,
+                scale,[],distant,l,sun,phase)
+            if k>0 {
+                for i in 0u64..8 {cur[(k-1).to_u64()*8+i]=twilight(b,a,i.to_u32()*32)}
+            }
+            a=b
+        }
+        if j!=0 {
+            for i in 0u64..8 {
+                let row=((j-1).to_u64()*8+i)*1280
+                for x in 0u64..1280 {ground[row+x]=twilight(cur[x],prev[x],i.to_u32()*32)}
+            }
+        }
+        prev=cur
+    }
 }

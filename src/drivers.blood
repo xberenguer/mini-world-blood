@@ -97,6 +97,14 @@ fn dispatch_clock(mut hours:[DispatchHour],ms:i64)->VegasTime {
 // Hotel and fountain requests are local estimates. Make the choice at
 // dispatch and honour it for both legs, even after the hour or date changes.
 fn driver_trip(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:i32,mut hours:[DispatchHour])->CarTrip {
+    gated_trip(ticket,lane,local,opposite,forced,mut hours,0)
+}
+fn gated_trip(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:i32,mut hours:[DispatchHour],delta:i64)->CarTrip {
+    let unused=AccessRange{lower:0,upper:0}
+    bounded_trip(ticket,lane,local,opposite,forced,mut hours,delta,mut unused)
+}
+fn bounded_trip(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:i32,
+        mut hours:[DispatchHour],delta:i64,mut span:AccessRange)->CarTrip {
     let plan=car_plan(ticket,lane)
     let profile=auto_seed(5401,plan.id)
     let out=if plan.home {opposite} else {local}
@@ -124,7 +132,21 @@ fn driver_trip(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:i
         let interest=demand+profile%13-6+request-break_time
         let take=auto_seed(first,plan.id+13)%100<interest
         // A leg must not be booked on the Strip while it is diverted.
-        if (lane<2 || lane>=12) && (strip_diversion(d,plan.id) || strip_diversion(dispatch_clock(mut hours,home),plan.id)) {take=false}
+        if lane<2 || lane>=12 {
+            // Test both ends of the same booking on the selected calendar.
+            // Keep demand, dispatch, return spacing and all lights on motion.
+            // Retain completed rotations. They determine the same driver
+            // history and starting offset on both sides of a slow join.
+            let shift=if turn==plan.shift {delta} else {0i64}
+            // Previous rotations never move. For a willing driver bound
+            // BOTH legs before either one can reject the booking.
+            if take && turn==plan.shift && span.lower<span.upper {
+                strip_gate_bound(mut span,start,delta,plan.id)
+                strip_gate_bound(mut span,home,delta,plan.id)
+            }
+            let leave=if shift==0 {d} else {dispatch_clock(mut hours,start+shift)}
+            if strip_diversion(leave,plan.id) || strip_diversion(dispatch_clock(mut hours,home+shift),plan.id) {take=false}
+        }
         if !take {
             if turn==plan.shift {return CarTrip{}}
             continue
@@ -199,22 +221,40 @@ struct QueuePlan {
     pair:i32=0,curb:bool=false
     // One-based stop index and per-mille coast on the eastbound approach.
     koval:u8=0,coast:u8=0
-    seat:u8=0 // One-based full Koval follower, including non-coasting cars.
+    seat:u8=0 // One-based full follower stop at Koval or on the Sands cross street.
     size:u64=0,marks:[QueueMark;6]=[QueueMark{};6]
 }
 // The ring preserves both accepted and skipped bookings. Only the first
 // row of each lane uses batch, the newest ticket in its complete replay.
 @derive(Copy)
 struct Reservation {
-    ticket:i64= -1,trip:CarTrip=CarTrip{},demand:i32= -1,batch_hour:i32= -1,batch:i64= -1,plan:QueuePlan=QueuePlan{},north:bool=false,coach_veto:bool=false
+    ticket:i64= -1,trip:CarTrip=CarTrip{},demand:i32= -1,batch_hour:i32= -1,batch:i64= -1,plan:QueuePlan=QueuePlan{},north:bool=false,coach_veto:bool=false,red_reviewed:bool=false
+    // Even a rejected ticket remembers its eligibility clock. The newest
+    // slot also identifies the projection used by the whole batch.
+    gate_delta:i64=0
+    // Disjoint uses. Lane 8 stores its batch's Koval coast window.
+    // Lanes 0, 1, 12 and 13 store one projected interval per ticket.
+    access_range:AccessRange=AccessRange{}
 }
 fn booking(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:i32,mut hours:[DispatchHour],mut rows:[Reservation])->CarTrip {
+    gated_booking(ticket,lane,local,opposite,forced,mut hours,mut rows,0)
+}
+fn gated_booking(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:i32,mut hours:[DispatchHour],mut rows:[Reservation],delta:i64)->CarTrip {
     if rows.len()!=14*192 || ticket<0 {
-        return driver_trip(ticket,lane,local,opposite,forced,mut hours)
+        return gated_trip(ticket,lane,local,opposite,forced,mut hours,delta)
     }
     let k=lane.to_u64()*192+(ticket%192).to_u64()
-    if rows[k].ticket!=ticket || rows[k].demand!=forced {
-        rows[k]=Reservation{ticket:ticket,demand:forced,trip:driver_trip(ticket,lane,local,opposite,forced,mut hours)}
+    if rows[k].ticket==ticket && rows[k].demand==forced {
+        if rows[k].gate_delta==delta {return rows[k].trip}
+        // Reuse only the trip. A different ticket can still change its
+        // queue, so the lane's exact projection check stays in force.
+        if (lane<2 || lane>=12) && delta>=rows[k].access_range.lower && delta<rows[k].access_range.upper {
+            rows[k].gate_delta=delta
+            return rows[k].trip
+        }
     }
-    rows[k].trip
+    let valid=AccessRange{}
+    let trip=bounded_trip(ticket,lane,local,opposite,forced,mut hours,delta,mut valid)
+    rows[k]=Reservation{ticket:ticket,demand:forced,gate_delta:delta,trip:trip,access_range:valid}
+    trip
 }

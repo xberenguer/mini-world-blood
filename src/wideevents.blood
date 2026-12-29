@@ -1,0 +1,124 @@
+namespace projector
+
+// Persistent raw light only. The existing full-stride painters share one
+// lazily allocated black plate. Retain the narrow Luxor strip at x=256,
+// use x<192 for the canopy and individual salvos, and x>=448 for party.
+// No camera position or background survives in this scratch space.
+struct WideEvents {
+    plate:Vec<u32>=Vec.filled(0,0u32),beam:i32= -1
+    bowl:Vec<u32>=Vec.filled(0,0u32),base:Vec<u32>=Vec.filled(0,0u32)
+    state:StadiumState=StadiumState{},sun:StadiumSun=StadiumSun{},light:i32= -1
+    beds:Vec<u32>=Vec.filled(0,0u32)
+}
+
+priv fn wide_event_blank(mut plate:Vec<u32>,x:i32,y:i32,w:i32,h:i32) {
+    if plate.len()==0 {plate=Vec.filled(1280*832,0u32);return}
+    for j in y..y+h {
+        let start=(j*1280+x).to_u64()
+        for k in start..start+w.to_u64() {plate[k]=0}
+    }
+}
+
+// The beam and beacon use the same elapsed sunset clock as the normal
+// camera. Keep the whole column even if the tip is outside this crop.
+priv fn wide_event_luxor(mut dst:[u32],mut scratch:WideEvents,left:i32,top:i32,n:i32,ms:i64,t:VegasTime) {
+    let box=MapBox{left:1294,top:421,right:1332,bottom:950}
+    if !wide_event_visible(box,left,top,n) {return}
+    let power=luxor_beam(ms,t)
+    if power<=0 {return}
+    if scratch.beam!=power {
+        wide_event_blank(mut scratch.plate,256,0,38,529)
+        let p=Pan{x:2*(box.left-256),y:2*box.top,extended:true}
+        let empty=[0u64;1]
+        luxor_beacon(mut scratch.plate,p,ms,t)
+        luxor_sky(mut scratch.plate,mut empty[..0],p,ms,t,false)
+        scratch.beam=power
+    }
+    wide_event_patch(mut dst,scratch.plate[256..],1280,box,left,top,n)
+}
+
+priv fn wide_event_fremont(mut dst:[u32],mut scratch:WideEvents,map:South,left:i32,top:i32,n:i32,
+        ms:i64,phase:i64,t:VegasTime) {
+    let box=MapBox{left: -214,top: -1221,right: -50,bottom: -1171}
+    if !wide_event_visible(box,left,top,n) || canopy_age(ms,t)<=0 {return}
+    let .Some(north)=map.north else {return}
+    let .Some(points)=north.lamps else {return}
+    if points.len()==0 {return}
+    wide_event_blank(mut scratch.plate,0,0,164,50)
+    let empty=[0u64;1]
+    let p=Pan{x:2*box.left,y:2*box.top,north:true,extended:true}
+    fremont_show(mut scratch.plate,mut empty[..0],map,p,ms,phase,t,MotionJoin{})
+    wide_event_patch(mut dst,scratch.plate,1280,box,left,top,n)
+}
+
+// The five original sites share party's choreography. These disjoint
+// windows include the trails and falling stars, including overlapping
+// shells over ARIA and Planet Hollywood. Do not count a shared pixel twice.
+priv fn wide_event_party(mut dst:[u32],mut scratch:WideEvents,left:i32,top:i32,n:i32,ms:i64,t:VegasTime) {
+    let areas=[MapBox{left:448,top:96,right:800,bottom:312},
+        MapBox{left:576,top:336,right:760,bottom:544},
+        MapBox{left:840,top:400,right:1080,bottom:752}]
+    if !wide_event_visible(areas[0],left,top,n) && !wide_event_visible(areas[1],left,top,n) &&
+            !wide_event_visible(areas[2],left,top,n) {return}
+    for b in areas {wide_event_blank(mut scratch.plate,b.left,b.top,b.right-b.left,b.bottom-b.top)}
+    party(mut scratch.plate,ms,t)
+    for b in areas {
+        let k=(b.top*1280+b.left).to_u64()
+        wide_event_patch(mut dst,scratch.plate[k..],1280,b,left,top,n)
+    }
+}
+
+// Shift the original emitter into a single patch. In particular MGM
+// crosses x=1280 without a duplicate or a gap at the old east margin.
+priv fn wide_event_roof(mut dst:[u32],mut scratch:WideEvents,roof:NewYearRoof,
+        left:i32,top:i32,n:i32,age:i32) {
+    let box=MapBox{left:roof.x-96,top:roof.y-152,right:roof.x+96,bottom:roof.y+56}
+    if !wide_event_visible(box,left,top,n) || (roof.rank==9 && age>=PLAZA_SHOW_MS) {return}
+    wide_event_blank(mut scratch.plate,0,0,192,208)
+    let sides=[0u32;1]
+    let marks=[0u64;832]
+    newyear_salvo(mut scratch.plate,mut sides[..0],mut marks,roof,2*box.left,2*box.top,age)
+    // Use the painter's twenty-sample groups. Delay and flight depend on
+    // the roof, so most rows of a salvo are usually clear.
+    let groups=0u64
+    let first=208i32
+    let last=0i32
+    for j in 0i32..208 {
+        let bits=marks[j.to_u64()]
+        if bits==0 {continue}
+        groups=groups|bits
+        first=std.num.min(first,j)
+        last=j+1
+    }
+    if groups==0 {return}
+    let x=20*std.u64.trailing_zeros(groups).to_i32()
+    let end=20i32
+    while groups>1 {groups=groups>>1;end+=20}
+    let patch=MapBox{left:box.left+x,top:box.top+first,
+        right:box.left+std.num.min(192,end),bottom:box.top+last}
+    wide_event_patch(mut dst,scratch.plate[(first*1280+x).to_u64()..],1280,patch,left,top,n)
+}
+
+// Called on a fresh copy of the region surface before weather and project.
+// ms selects the event. phase only advances motion within an active show.
+fn wide_events(mut dst:[u32],mut scratch:WideEvents,map:South,left:i32,top:i32,n:i32,
+        ms:i64,phase:i64,t:VegasTime,sky:Conditions,level:i32) {
+    if dst.len()!=1280*832 || n<128 || n>REGION_FIT || level<0 || level>256 ||
+            ms<0 || ms>253402300799999 {return}
+    if map.current.len()==CROP_SIZE {
+        wide_event_luxor(mut dst,mut scratch,left,top,n,ms,t)
+        wide_event_stadium(mut dst,mut scratch,left,top,n,ms,t,level)
+    }
+    wide_event_fremont(mut dst,mut scratch,map,left,top,n,ms,phase,t)
+    wide_event_garden(mut dst,mut scratch,map,left,top,n,phase,t,sky,level)
+    let age=newyear_age(ms)
+    if age<0 {return}
+    wide_event_party(mut dst,mut scratch,left,top,n,ms,t)
+    wide_event_roof(mut dst,mut scratch,newyear_roof(0),left,top,n,age)
+    if !north_ready(map) {return}
+    let .Some(north)=map.north else {return}
+    for i in 1i32..=NEWYEAR_PLAZA {
+        let roof=newyear_roof(i)
+        if newyear_registered(north,roof) {wide_event_roof(mut dst,mut scratch,roof,left,top,n,age)}
+    }
+}

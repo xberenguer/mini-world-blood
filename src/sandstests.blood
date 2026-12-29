@@ -107,13 +107,11 @@ test "Spring Mountain passes beneath both freeway decks while I-15 remains above
     assert !roof_visible(RoadPoint{x:646.0,y:188.0,dx:1.0,dy:0.0,under:true},5)
 }
 
-test "Avenue lights, roofs and responders stay under the arch, towers and elevated walkways" {
+test "Moving lights, roofs and responders stay under the arch, towers and elevated walkways" {
     let buf=Vec.filled(1280*832,0u32)
     let id=100000i32
     while service_vehicle(id)==0 {id=id+1}
     let ms=1798358400000i64
-    let p=sands_path()
-    curb_lamps(mut buf,p,12)
     let sample=[539240i32,561214,563228,575218,606194,608201,610200,629194,644188,274390]
     for q in sample {
         let x=q/1000
@@ -149,6 +147,67 @@ test "Each curb signal on Sands follows its direction and keeps a clear lens" {
                     assert dx*dx+dy*dy>=3.3*3.3
                 }
             }
+        }
+    }
+}
+
+test "Sands followers stay still under brake in both directions and leave on their own tickets" {
+    // Dec 28, 2026. The westbound stop is first on the route. The
+    // eastbound motorcycle has waited at both upstream signals.
+    let path=sands_path()
+    let rows=Vec.filled(14*192,Reservation{})
+    let bare=[Reservation{};1]
+    let sides=Vec.filled(0,0u32)
+    let buf=Vec.filled(1280*832,0u32)
+    for lane in [12i32,13] {
+        let east=lane==12
+        let open=if east {1798507626100i64} else {1798507619600}
+        let roll=if east {2146i64} else {3274}
+        let crossing=if east {8363i64} else {13824}
+        let ticket=if east {175862505i64} else {175862521}
+        let index=lane.to_u64()*192+(ticket%192).to_u64()
+        let flag=lane_signal(14,lane)
+        assert signal_wait(open-1,flag)==1 && signal_wait(open+crossing,flag)==0
+        // Sample only this body on the shared street plate. Nearby cars
+        // are already moving by the last millisecond of the hold.
+        let x=if east {551i32} else {639}
+        let y=if east {231i32} else {185}
+        let clip=PlateClip{left:x,top:y,right:x+2,bottom:y+2}
+        let base=(y*1280+x).to_u64()
+        let held=[0u32;4]
+        for dt in [0i64,roll-1,roll,roll+120,roll+600,crossing, -1,roll] {
+            let now=open+dt
+            let log=TrafficHistory{}
+            clipped_lane(mut buf,now,0,-1,path,lane,2.0,mut log,mut rows,mut sides,clip)
+            let r=rows[index]
+            assert r.ticket==ticket && r.trip.id==(if east {280313} else {280505})
+            assert r.plan.seat==(if east {3u8} else {1}) && r.plan.coast==0
+            let m=r.plan.marks[r.plan.seat.to_u64()-1]
+            assert r.trip.start+(m.reach+m.cost-m.launch).to_i64()==open+roll
+            let free=StreetFree{}
+            let motion=street_replay(r.plan,(now-r.trip.start).to_i32(),mut free)
+            if dt<=roll {
+                assert free.slack==0 && motion.1==256
+                assert motion.0==(if east {170660} else {2531})
+            } else {assert motion.1==0}
+            if dt==crossing {assert motion.0==(if east {176448} else {12672})}
+            let warm=[0u32;4]
+            for j in 0u64..4 {
+                let k=base+j/2*1280+j%2
+                warm[j]=buf[k]
+                buf[k]=0
+            }
+            clipped_lane(mut buf,now,0,-1,path,lane,2.0,mut log,mut bare,mut sides,clip)
+            let changed=false
+            for j in 0u64..4 {
+                let k=base+j/2*1280+j%2
+                assert buf[k]==warm[j]
+                if dt==0 {held[j]=buf[k]}
+                if buf[k]!=held[j] {changed=true}
+                buf[k]=0
+            }
+            if dt<=roll {assert !changed && held[2]!=0}
+            if dt==roll+600 {assert changed}
         }
     }
 }

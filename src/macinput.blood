@@ -4,18 +4,30 @@ namespace projector
 // the next refresh. Reuse each queue's storage after window_frame.
 struct MacQueue {events:Vec<u64>,count:u64=0}
 struct MacInput {
-    keys:MacQueue,pointer:MacQueue,quit:bool=false
+    keys:MacQueue,pointer:MacQueue,zoom:MacQueue,quit:bool=false
     active:u64=0,pressed:i64=0,due:i64=0,expires:i64=0
     bearing:i64=0,captured:bool=false,start_x:f64=0.0,start_y:f64=0.0
 }
 
 fn mac_input()->MacInput {
-    MacInput{keys:MacQueue{events:Vec.filled(8,0u64)},pointer:MacQueue{events:Vec.filled(16,0u64)}}
+    MacInput{keys:MacQueue{events:Vec.filled(8,0u64)},pointer:MacQueue{events:Vec.filled(16,0u64)},
+        zoom:MacQueue{events:Vec.filled(8,0u64)}}
 }
 fn mac_push(mut q:MacQueue,event:u64) {
     if q.count==q.events.len() {q.events.push(event)}
     else {q.events[q.count]=event}
     q.count=q.count+1
+}
+// Drain a bounded frame without dropping the rest of an AppKit burst.
+// mac_clear only clears the other queues, which are passed as whole slices.
+fn mac_take_zoom(mut input:MacInput)->ZoomKeys {
+    let keys=ZoomKeys{}
+    for event in input.zoom.events[..input.zoom.count] {
+        if !zoom_press(mut keys,event) {break}
+    }
+    for i in keys.count..input.zoom.count {input.zoom.events[i-keys.count]=input.zoom.events[i]}
+    input.zoom.count-=keys.count
+    keys
 }
 fn mac_clear(mut input:MacInput) {
     input.keys.count=0
@@ -30,9 +42,9 @@ fn mac_release(mut input:MacInput) {
 fn mac_blur(mut input:MacInput) {
     mac_release(mut input)
     if input.captured || input.bearing!=0 {
-        // A press in the interior drops the camera grab without turning
-        // an interrupted click into a nudge.
-        mac_push(mut input.pointer,message(1,1280,832))
+        // A zero bearing cancels without generating a nudge. A press
+        // in the interior is a real drag start, including on focus loss.
+        mac_push(mut input.pointer,bearing_press(0,0,0))
         input.captured=false
         input.bearing=0
     }
@@ -55,6 +67,19 @@ fn mac_edge(code:i64,stamp:u32)->u64 {
 }
 
 fn mac_window_key(mut input:MacInput,key:u16,down:bool,repeated:bool,ms:i64,flags:u64,ready:bool)->bool {
+    // mac_event checked focus. Only Command with US +, 0 or -.
+    // Ignore Caps Lock, reject other modifiers and leave key-ups to AppKit.
+    if ready && down && (key==24 || key==29 || key==27) {
+        let command=1u64<<20
+        let chord=if key==24 {command|(1u64<<17)} else {command}
+        if (flags&(127u64<<17))==chord {
+            if !repeated {
+                let action=match key {24=>ZOOM_IN,29=>ZOOM_RESET,_=>ZOOM_OUT}
+                mac_push(mut input.zoom,action)
+            }
+            return true
+        }
+    }
     let code=mac_bearing(key)
     let home=key==4 || key==115
     if code==0 && !home {return mac_key(mut input,key,down,repeated,ms)}
@@ -363,4 +388,57 @@ test "Mac window takes a new map direction and a mouse grab without stale releas
     assert mac_mouse_at(mut input,2,620.0,800.0,540)
     window_controls(mut city,100360,540,[],input.pointer.events[..input.pointer.count])
     assert city.pan.x==x-500 && !city.pan.held
+}
+
+test "Command zoom and reset preserve held arrows, movement and normal typing" {
+    let input=mac_input()
+    let cmd=1u64<<20
+    let shift=1u64<<17
+    for key in [24u16,27,29] {
+        let chord=if key==24 {cmd|shift} else {cmd}
+        for flags in [0u64,shift,chord|(1u64<<18),chord|(1u64<<19),chord|(1u64<<23)] {
+            assert !mac_window_key(mut input,key,true,false,5,flags,true)
+        }
+        assert !mac_window_key(mut input,key,true,false,6,chord,false)
+        assert !mac_window_key(mut input,key,false,false,7,chord,true)
+    }
+    assert !mac_window_key(mut input,27,true,false,8,cmd|shift,true)
+    assert !mac_window_key(mut input,29,true,false,8,cmd|shift,true)
+    assert !mac_window_key(mut input,24,true,false,8,cmd,true)
+    assert mac_window_key(mut input,123,true,false,10,0,true)
+    assert mac_window_key(mut input,0,true,false,12,0,true)
+    assert mac_window_key(mut input,27,true,false,20,cmd,true)
+    assert mac_window_key(mut input,27,true,true,21,cmd,true)
+    assert mac_window_key(mut input,29,true,false,22,cmd,true)
+    assert mac_window_key(mut input,29,true,true,23,cmd,true)
+    assert mac_window_key(mut input,24,true,false,30,cmd|shift,true)
+    let keys=mac_take_zoom(mut input)
+    assert keys.count==3 && zoom_step(keys,0)== -1 && zoom_step(keys,1)==0 && zoom_step(keys,2)==1
+    assert input.active==1 && input.keys.count==1 && input.pointer.count==1 && input.bearing==MAC_LEFT
+    mac_clear(mut input)
+    assert mac_take_zoom(mut input).count==0 && input.active==1 && input.bearing==MAC_LEFT
+}
+
+test "Mac zoom bursts keep undisplayed taps in AppKit order across refreshes" {
+    let input=mac_input()
+    let cmd=1u64<<20
+    let codes=[24u16,27,29]
+    let expected=[1i32,-1,0]
+    for i in 0u64..131 {
+        let code=codes[i%3]
+        let flags=if code==24 {cmd|(1u64<<17)} else {cmd}
+        assert mac_window_key(mut input,code,true,false,i.to_i64(),flags,true)
+        assert !mac_window_key(mut input,code,false,false,i.to_i64(),flags,true)
+    }
+    let done=0u64
+    for n in [64u64,64,3,0] {
+        let keys=mac_take_zoom(mut input)
+        assert keys.count==n
+        for i in 0u64..n {
+            assert zoom_step(keys,i)==expected[done%3]
+            done+=1
+        }
+        mac_clear(mut input)
+    }
+    assert done==131 && input.zoom.count==0
 }

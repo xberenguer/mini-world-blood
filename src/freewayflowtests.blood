@@ -1,0 +1,126 @@
+namespace projector
+
+test "I-15 through bookings keep both counted cuts and the original attendance distinct" {
+    assert freeway_count(4,16,6)==8720 && freeway_count(5,16,6)==9083
+    assert freeway_count(2,16,6)==6096 && freeway_count(3,16,6)==5828
+    assert i15_middle_volume(0,16,6)==1158 && i15_middle_volume(1,16,6)==1107
+    let sums=[0i64;2]
+    let added=[0i32;2]
+    for d in 0i32..7 {
+        let days=if d==1 {209i64} else if d==5 {52i64} else if d==6 {104i64} else {0i64}
+        for h in 0i32..24 {
+            let maxima=[7516i32,6519,9451,9917]
+            for lane in 2i32..6 {
+                let count=freeway_count(lane,h,d)
+                assert measured_flow(lane/2,lane%2==1,h,d)==count*95/maxima[(lane-2).to_u64()]
+                sums[(lane/2-1).to_u64()]+=count.to_i64()*days
+            }
+            for side in 0i32..2 {
+                let n=i15_middle_volume(side,h,d)
+                assert n>=182 && n<=1370
+                added[side.to_u64()]+=n
+            }
+        }
+    }
+    assert sums[0]==82230295 && sums[1]==114652802
+    assert added[0]==155576 && added[1]==136823
+}
+
+test "I-15 middle clock preserves absolute hour identities and headway" {
+    let first=1797724800000i64
+    for side in 0i32..2 {
+        let prior=0i64
+        for hour in first/3600000..first/3600000+168 {
+            let start=hour*3600000
+            let row=i15_middle_hour(hour,side,start,start+3599999,-1)
+            assert row.next==0 && row.end==row.count
+            while row.next<row.end {
+                let car=i15_middle_trip(mut row)
+                assert i15_middle_driver(car.id) && car.id%8==6
+                assert car.start>=start && car.start<start+3600000
+                assert car.start-prior>=2101
+                prior=car.start
+            }
+        }
+    }
+    // The repeated 1 AM keeps the shape and has a fresh absolute ID.
+    let a=i15_middle_hour(1793520000000/3600000,0,1793520000000,1793523599999,-1)
+    let b=i15_middle_hour(1793523600000/3600000,0,1793523600000,1793527199999,-1)
+    assert a.count==b.count && i15_middle_trip(mut a).id!=i15_middle_trip(mut b).id
+}
+
+test "I-15 middle stream holds both directions through the illustrated and surveyed contacts" {
+    let path=freeway_path()
+    let times=i15_middle_times(path)
+    assert times[36]==159475
+    let .Some(full)=valley_link(valley_test_core(),valley_test_tail()) else {assert false;return}
+    for side in 0i32..2 {
+        let h=1797724800000i64/3600000
+        let hour=i15_middle_hour(h,side,h*3600000,(h+1)*3600000,-1)
+        let trip=i15_middle_trip(mut hour)
+        let join=i15_middle_join(side)
+        let direction=if side==0 {1i64} else {-1}
+        let stamp=trip.start+direction*(join-i15_middle_cut(side)).to_i64()
+        assert i15_middle_clock(side,trip.start,trip.start)==i15_middle_cut(side)
+        assert i15_middle_clock(side,stamp,trip.start)==join
+        for id in [trip.id,7001262,9374910,10992886] {
+            for mark in [i15_middle_cut(side),i15_middle_second(side),join] {
+                for dt in -50i32..=50 {assert i15_middle_progress(mark+dt,id,side)==mark+dt}
+            }
+        }
+        let first=i15_middle_point(path,times,i15_middle_cut(side),side)
+        let other=i15_middle_point(path,times,i15_middle_second(side),side)
+        let u=if side==0 {427.7847} else {433.9517}
+        let v=if side==0 {805.0639} else {798.9855}
+        assert std.f64.abs(first.x-u)<0.006 && std.f64.abs(other.y-v)<0.006
+        let base=side.to_u64()*I15_JOIN_ROWS
+        let line=full[base..base+I15_JOIN_ROWS]
+        let a=i15_middle_point(path,times,join,side)
+        let mid=i15_middle_span(line,stamp,side,0,36,FreewayCall{})
+        let seen=0i32
+        while true {
+            let (car,p,brake)=i15_middle_next(mut mid,line,stamp)
+            if car.id==0 {break}
+            if car.id!=trip.id {continue}
+            assert car.start==trip.start && car.paint==trip.paint && brake==0
+            assert std.f64.abs(a.x-p.x)<0.006 && std.f64.abs(a.y-p.y)<0.006
+            assert a.dx*p.dx+a.dy*p.dy>0.99
+            seen+=1
+        }
+        assert seen==1
+        let prev=i15_middle_pose(line,side,0)
+        for j in 1i32..=4800 {
+            let p=i15_middle_pose(line,side,j*100)
+            let y=p.y-832.0
+            let lo=i15_trace(line,if side==0 {2} else {5},y)
+            let hi=i15_trace(line,if side==0 {4} else {3},y)
+            assert p.x>lo+2.2 && p.x<hi-2.2
+            assert p.x>prev.x && p.y>prev.y && (p.dy>0.0)==(side==0)
+            prev=p
+        }
+    }
+}
+
+test "I-15 middle cars clear the detector party and stay beneath the deck" {
+    let path=freeway_path()
+    let times=i15_middle_times(path)
+    let crew=detector_plate(path)
+    for t in times[30]..times[31] {
+        let p=i15_middle_point(path,times,t,1)
+        let across=(p.y-crew.y)*crew.dx-(p.x-crew.x)*crew.dy
+        assert across>1.624
+    }
+    let dark=Vec.filled(1280*832,0x202020u32)
+    let hidden=RoadPoint{x:624.0,y:640.0,dx:0.8,dy:0.6,freeway:true}
+    assert !compact_road_ink(mut dark,hidden,I15_MIDDLE_BASE,12,0,0,256,0,true)
+    for j in 637u64..644 {
+        for i in 621u64..628 {assert dark[1280*j+i]==0x202020}
+    }
+    let tile=[0x202020u32;20480]
+    let p=RoadPoint{x:7.5,y:7.5,dx:0.8,dy:0.6}
+    assert !boulevard_ink(mut tile,p,5000000,12,0,0,256,0)
+    assert compact_road_ink(mut tile,p,I15_MIDDLE_BASE,12,0,0,256,0,true)
+    for j in 0u64..tile.len() {
+        if tile[j]!=0x202020 {assert j%1280>=5 && j%1280<=10 && j/1280>=5 && j/1280<=10}
+    }
+}

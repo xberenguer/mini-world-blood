@@ -1,0 +1,149 @@
+namespace projector
+
+test "Boulevard 0030270 crosses each painted rank in section 25 before Wynn and after Fashion" {
+    let path=strip_path()
+    let a=strip_xy(36.11621417,-115.1728719)
+    // An east-west line through the station. Invert the linear part of
+    // strip_xy up to a common positive factor, measuring south as positive.
+    for off in [-3.55f64,-2.25,-0.95,0.0,0.95,2.25,3.55,4.85] {
+        for f in [0.45f64,0.62] {
+            let p=lane_point(path,75,f,1.0,off,0.0)
+            let south=0.277079*(p.y-a.y)+0.186376*(p.x-a.x)
+            if f<0.5 {assert south<0.0} else {assert south>0.0}
+        }
+    }
+    let q=boulevard_cut(path,0)
+    assert q.prior==145 && q.gates[1].signal==11 && q.gates[1].at==36342
+    assert q.gates[4].at<138294 && q.gates[5].at>138294
+}
+
+// Compare against the actual linked queue, including an exit that has
+// been booked but has not reached its driveway at the end of the group.
+fn check_boulevard_cut(mut cache:BoulevardCache,ticket:i64,lane:i32,red:bool,reserved:bool) {
+    let path=strip_path()
+    let group=ticket_time(ticket,lane)/BOULEVARD_GROUP
+    let start=group*BOULEVARD_GROUP
+    let now=start+BOULEVARD_GROUP-1
+    let first=driver_ticket(start,lane)
+    let empty=Vec.filled(0,0u32)
+    let sides=Vec.filled(0,0u32)
+    let rows=Vec.filled(14*192,Reservation{})
+    let log=TrafficHistory{}
+    let rule=if red || reserved {red_fixture(.FashionSouthToDrive)} else {red_review(.FashionSouthToDrive)}
+    reviewed_batch(mut empty,now,0,-1,path,lane,strip_car_offset(),mut log,mut rows,mut sides,
+        false,PlateClip{},reserved,now,rule)
+    let base=lane.to_u64()*192
+    let focus=rows[base+(ticket%192).to_u64()]
+    assert focus.ticket==ticket && focus.trip.id>0
+    assert focus.plan.curb==red
+    let candidate=ticket==191877575 || ticket==191877613
+    if candidate && !red {
+        assert focus.plan.branch<0 && focus.plan.turn==0
+        assert rows[base].coach_veto==reserved && rows[base].red_reviewed==reserved
+    } else {assert focus.plan.turn==11}
+    let admitted=0i32
+    let through=0i32
+    for j in first..first+16 {
+        let row=rows[base+(j%192).to_u64()]
+        assert row.ticket==j
+        if row.trip.id==0 {continue}
+        admitted+=1
+        let cut=if lane==0 {138294i32} else {127352}
+        if row.plan.branch<0 || row.plan.branch>=cut {through+=1}
+    }
+    service_boulevard_draw(mut empty,now,0,-1,path,[],0,mut log,PlateClip{},mut cache,now,reserved,rule)
+    assert cache.red_reviewed==red
+    let hours=[DispatchHour{};41]
+    let actual=through
+    for car in cache.trips {
+        if car.lane==lane && car.start>=start {actual+=1}
+    }
+    assert actual==boulevard_quota(group,lane,-1,mut hours)
+    if ticket==191877535 {
+        // A green turn during the detour releases after this group ends.
+        assert focus.trip.id==107327 && focus.trip.start==1798765491440
+        let release=focus.trip.start+(focus.plan.branch+focus.plan.delay).to_i64()
+        let w=signal_window(11,release)
+        assert release==1798765527782 && release-now==27783
+        assert w.phase>=w.red && w.cycle-w.phase==6218
+        assert admitted==11 && through==10 && actual-through==48
+    }
+    if candidate {
+        assert admitted==(if ticket==191877575 {8i32} else {9})
+        assert through==admitted-(if red {1i32} else {0}) && actual==58
+    }
+}
+
+test "Boulevard 0030270 deducts only counter-bound tickets including advance Fashion decisions" {
+    let cache=BoulevardCache{}
+    // 107039 and 107231 exit SB before the cut. 107310 passes NB first.
+    check_boulevard_cut(mut cache,191849599,0,false,false)
+    check_boulevard_cut(mut cache,191849791,0,false,false)
+    check_boulevard_cut(mut cache,191849870,1,false,false)
+    check_boulevard_cut(mut cache,191877535,0,false,false)
+    for ticket in [191877575i64,191877613] {
+        for reserved in [false,true,false] {
+            check_boulevard_cut(mut cache,ticket,0,!reserved,reserved)
+        }
+        // Same unobstructed curb, now with the actual unknown review.
+        check_boulevard_cut(mut cache,ticket,0,false,false)
+    }
+}
+
+priv fn check_cut_residuals(midnight:i64,total:i32,charged:i32) {
+    // A southbound station cohort begins two groups before local midnight.
+    let path=strip_path()
+    let first=midnight/BOULEVARD_GROUP-2
+    let q=boulevard_cut(path,first)
+    let hours=[DispatchHour{};41]
+    let local=first_light(path,0)
+    let other=first_light(path,1)
+    let roster=0i32
+    let bound=0i32
+    let extra=0i32
+    let admitted=0i32
+    let cache=BoulevardCache{}
+    for group in first..first+576 {
+        let n=boulevard_cut_primary(mut q,group,-1,local,other,mut hours,0,true)
+        let quota=boulevard_quota(group,0,-1,mut hours)
+        let original=boulevard_primary(group,0,-1,local,other,mut hours)
+        assert n<=original && n<=quota
+        if n<original {
+            // Rebuild an exit at its first, next and last retained group.
+            for age in [0i64,1,16] {
+                let start=group-16+age
+                let cold=boulevard_cut(path,start)
+                let replay=0i32
+                for j in start..=group {
+                    replay=boulevard_cut_primary(mut cold,j,-1,local,other,mut hours,0,true)
+                }
+                assert replay==n
+            }
+        }
+        roster+=original
+        bound+=n
+        extra+=quota-n
+        // Both cohorts end before reopening. Only 60 groups span
+        // the stagger. Count booked starts there using the actual scheduler.
+        let at=group*BOULEVARD_GROUP
+        if at<FASHION_CLOSING {admitted+=quota-n}
+        else if at<FLAMINGO_CLOSE {
+            boulevard_book(mut cache,path,group,-1)
+            for car in cache.trips {
+                if car.lane==0 && car.start>=at {admitted+=1}
+            }
+        }
+    }
+    // The residual is a budget before the NYE stagger can reject extras.
+    assert roster==total && bound==charged && bound+extra==20929
+    if midnight==1798704000000 {assert admitted==11869 && extra-admitted==5780}
+    else {assert admitted==15766}
+}
+
+test "Boulevard 0030270 Monday residuals exclude pre-cut exits from station demand" {
+    check_cut_residuals(1798444800000,5181,5163)
+}
+
+test "Boulevard 0030270 NYE keeps the 17 green exits out of the counter" {
+    check_cut_residuals(1798704000000,3297,3280)
+}

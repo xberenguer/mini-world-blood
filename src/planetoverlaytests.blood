@@ -1,0 +1,139 @@
+namespace projector
+
+test "The regional blend widens only the south edge and preserves both end views" {
+    for alt in [4253.67f64,18073.26,26200.0,72000.0] {
+        let q=EarthView{lat:35.774611,lon: -115.337603,alt:alt}
+        let w=planet_window(q)
+        let r=valley_edges(w,alt)
+        assert r.handoff>=r.south && r.south>=r.soft
+        assert r.handoff<=2.0+3.0*std.f64.max(0.0,w.spill)
+        if alt==4253.67 || alt==72000.0 {assert r.south==r.soft}
+        else {assert r.south>r.soft+60.0}
+    }
+}
+
+// Paint every omitted sample in a conspicuous colour. Neither clipped
+// source may reach the display, including during the wider road fade.
+test "A pan across Jean elides only hidden terrain on both surveys" {
+    let over=Vec.filled(1280*832,0u32)
+    let under=Vec.filled(1280*832,0u32)
+    let out=Vec.filled(1280*832,0u32)
+    let view=EarthView{lat:35.772907,lon: -115.332713,alt:4253.67}
+    let original=planet_window(view)
+    assert valley_opaque_rows(original,view.alt)==448
+    assert valley_first_row(original)>=306 && valley_first_row(original)<=314
+    assert valley_opaque_rows(original,PLANET_LEVEL)==0
+    let edge=original
+    edge.dx=200.0
+    assert valley_opaque_rows(edge,view.alt)==0
+    for travel in [0.0f64,0.8,1.35,2.1,0.15, -0.4] {
+        let q=atlas_anchor(view,655.0,410.0, -100.5*travel, -302.5*travel,1.0)
+        let w=planet_window(q)
+        if !w.near || w.inside {continue}
+        let top=valley_first_row(w)
+        let hidden=valley_opaque_rows(w,q.alt)
+        assert top>=0 && top<=830 && top%2==0
+        assert hidden>=0 && hidden<=832 && hidden%32==0
+        for k in 0u64..over.len() {
+            over[k]=if k<top.to_u64()*1280 {0xff00ffu32} else {0u32}
+            under[k]=if k<hidden.to_u64()*1280 {0x00ff00u32} else {0u32}
+        }
+        for roads in [false,true] {
+            planet_overlay(mut out,under,over,w,q.alt,roads)
+            for c in out {assert c==0}
+        }
+    }
+}
+
+test "Clipped valley details keep their original texels throughout a return pan" {
+    for n in [130i32,183,255] {
+        let start=REGION_Y-832*n
+        for row in 23i32..26 {
+            let v=travel_cut(start,n,832,row)
+            for lower in [0i32,12,310,686,828,0] {
+                let after=travel_after(v,lower,n)
+                assert after.pan==v.pan && after.b==v.b
+                for j in v.a..v.b {
+                    assert (j>=after.a)==(j>=lower)
+                    if j>=after.a {assert after.at+(j-after.a)*n==v.at+(j-v.a)*n}
+                }
+            }
+        }
+    }
+}
+
+// Fingerprints of the scalar overlay in ba3f4e5. Generated with the same
+// two coloured ramps, independently of the cached column and row weights.
+// Check every pixel, including margins with no fully opaque interior.
+test "Valley overlay retains lit road samples through clipped and fading views" {
+    let under=Vec.filled(1280*832,0u32)
+    let field=Vec.filled(1280*832,0u32)
+    let out=Vec.filled(1280*832,0u32)
+    for k in 0u64..under.len() {
+        under[k]=((k*137631+1827)%16777216).to_u32()
+        field[k]=((k*8301423+799537)%16777216).to_u32()
+    }
+    let views=[
+        PlanetWindow{near:true,n:3066,dx: -214.5,dy: -245.26,scale:1.00032,spill:246.0},
+        PlanetWindow{near:true,n:2299,dx:237.1,dy:64.8125,scale:1.000762,spill:237.5},
+        PlanetWindow{near:true,n:REGION_FIT,dx: -639.85,dy: -416.1,scale:0.726,spill:514.1},
+        PlanetWindow{near:true,n:REGION_FIT,dx:865.1,dy:519.027,scale:0.41,spill:873.5},
+        PlanetWindow{near:true,n:REGION_FIT}]
+    let full=[600994803u64,3354119770,145492001,2553378040,2003192589]
+    let fading=[42177035u64,3037459968,1215321713,3356414294,1171700359]
+    for i in 0u64..5 {
+        for alt in [72000.0f64,83201.4] {
+            planet_overlay(mut out,under,field,views[i],alt,true)
+            let sum=0u64
+            for k in 0u64..out.len() {sum=(sum*65537+out[k].to_u64())%4294967291}
+            if alt==72000.0 {assert sum==full[i]}
+            else {assert sum==fading[i]}
+        }
+    }
+    planet_overlay(mut out,under,field,views[0],PLANET_LEVEL,true)
+    for k in 0u64..out.len() {assert out[k]==under[k]}
+    planet_overlay(mut out,under,[],views[0],72000.0,false)
+    for k in 0u64..out.len() {assert out[k]==under[k]}
+}
+
+test "Valley survey grid spans the eastbound crossing and stops beyond the Mojave" {
+    // Step over the old LA longitude guard by a single microdegree.
+    for lon in [ -115.042921f64, -115.042919, -114.82, -114.52] {
+        for alt in [16000.0f64,54000.0,72000.0,83201.4] {
+            let q=EarthView{lat:36.1177,lon:lon,alt:alt}
+            let w=planet_window(q)
+            assert planet_survey_view(q,w.near,true)
+            assert !la_overlap(planet_la(q))
+        }
+    }
+    let east=EarthView{lat:36.1177,lon: -114.82,alt:72000.0}
+    assert !planet_survey_view(east,true,false)
+    assert planet_survey_view(east,false,true)
+    east.alt=PLANET_LEVEL+1.0
+    assert !planet_survey_view(east,false,true)
+    assert !planet_survey_view(EarthView{lat:36.0,lon: -112.0,alt:54000.0},false,true)
+    assert !planet_survey_view(EarthView{lat:12.0,lon: -70.0,alt:72000.0},false,true)
+    assert planet_survey_view(EarthView{lat:34.05376,lon: -118.24292,alt:72000.0},false,false)
+}
+
+test "Adjacent desert shares its exposure without smearing a light off the registered road" {
+    let q=EarthView{lat:35.772907,lon: -115.332713,alt:4253.67}
+    let w=planet_window(q)
+    let r=valley_edges(w,q.alt)
+    let row=(r.y0+(r.bottom-0.5*r.handoff)*w.scale).to_u64()
+    let cell=row*1280+24
+    let color=0x998877u32
+    let terrain=Vec.filled(1280*832,color)
+    let base=Vec.filled(1280*832,0x998863u32)
+    let out=Vec.filled(1280*832,0u32)
+    assert valley_tone_share(color,0x998863)==256
+    assert valley_tone_share(color,0x99b077)==128
+    assert valley_tone_share(color,0xffffee)==0
+    planet_overlay(mut out,base,terrain,w,q.alt,false)
+    assert out[cell]==color
+    planet_overlay(mut out,base,terrain,w,q.alt,true)
+    assert (out[cell]&255)>=107 && (out[cell]&255)<=111
+    base[cell]=0xffffee
+    planet_overlay(mut out,base,terrain,w,q.alt,true)
+    assert out[cell]==color
+}

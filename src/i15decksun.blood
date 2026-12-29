@@ -1,0 +1,240 @@
+namespace projector
+
+// Private, sparse half-sample rows. Offsets are in runs. Each run
+// stores x0, exclusive x1 and the top surface (two high bits plus one).
+// Code 4 protects a raised surface with no verified casting footprint.
+// Coordinates start at Summerlin and NORTH_TOP, exactly as in CNP1.
+const I15_DECK_H:i32=9728
+const I15_DECK_W:i32=22272
+const I15_DECK_START:u64=4*(9728+1)
+const I15_DECK_BYTES:u64=120620
+const I15_DECK_CRC:u32=0x9094ee04
+const I15_DECK_HALF:i32=4*SUN_W
+const I15_DECK_ROWS:u64=1089
+
+fn i15_deck_rows(raw:[u8])->bool {
+    if raw.len()<I15_DECK_START || (raw.len()-I15_DECK_START)%4!=0 ||
+        std.bytes.load_u32_le(raw,0)!=0 {return false}
+    let count=(raw.len()-I15_DECK_START)/4
+    let start=0u64
+    for y in 0u64..9728 {
+        let end=std.bytes.load_u32_le(raw,4*(y+1)).to_u64()
+        if end<start || end>count {return false}
+        let prior=0i32
+        for j in start..end {
+            let w=std.bytes.load_u32_le(raw,I15_DECK_START+4*j)
+            let a=(w&32767).to_i32()
+            let b=((w>>15)&32767).to_i32()
+            if a<prior || b<=a || b>I15_DECK_W {return false}
+            if y>=3328 && y<4992 && a<15246 && b>12288 {return false}
+            prior=b
+        }
+        start=end
+    }
+    start==count
+}
+
+@derive(Copy,Eq)
+struct I15DeckRay {x:i32=0,y:i32=0}
+
+// Use the same estimated level separation as the illustrated portals.
+// Survey ways already lie in their ground registration. Only the
+// relative solar displacement belongs here, with no vertical camera lift.
+fn i15_deck_ray(sun:MapPin)->I15DeckRay {
+    I15DeckRay{x:std.f64.round(512.0*PORTAL_RISE*sun.x).to_i32(),
+               y:std.f64.round(512.0*PORTAL_RISE*sun.y).to_i32()}
+}
+
+@derive(Copy)
+struct I15Slide {x:i32=0,y:i32=0,fx:i32=0,fy:i32=0}
+
+fn i15_slide(ray:I15DeckRay,levels:i32)->I15Slide {
+    // One unit is 1/256 of a half-sample. The four-degree limit
+    // keeps three levels below 65536 units on either axis.
+    let u=ray.x*levels
+    let v=ray.y*levels
+    let x=(65536+u)/256-256
+    let y=(65536+v)/256-256
+    I15Slide{x:x,y:y,fx:u-256*x,fy:v-256*y}
+}
+
+@inline
+priv fn i15_intervals(raw:[u8],y:i32)->(u64,u64) {
+    if y<0 || y>=I15_DECK_H {return (0,0)}
+    let j=4*y.to_u64()
+    (std.bytes.load_u32_le(raw,j).to_u64(),std.bytes.load_u32_le(raw,j+4).to_u64())
+}
+
+// Only the receiving half-row is temporary. Never attach a solid
+// column to a bridge or fill in the open space below a displaced deck.
+priv fn i15_surfaces(mut top:[u8],raw:[u8],left:i32,y:i32)->(i32,i32) {
+    let (a,b)=i15_intervals(raw,y)
+    let lo=I15_DECK_HALF
+    let hi=0i32
+    for j in a..b {
+        let w=std.bytes.load_u32_le(raw,I15_DECK_START+4*j)
+        let start=(w&32767).to_i32()-left
+        if start>=I15_DECK_HALF {break}
+        let end=((w>>15)&32767).to_i32()-left
+        if end<=0 {continue}
+        let x0=std.num.max(0,start)
+        let x1=std.num.min(I15_DECK_HALF,end)
+        let z=(w>>30).to_u8()+1
+        for i in x0.to_u64()..x1.to_u64() {top[i]=z}
+        lo=std.num.min(lo,x0)
+        hi=std.num.max(hi,x1)
+    }
+    (lo,hi)
+}
+
+// The translated endpoints split their area between adjacent columns.
+// Interior half-samples have unit width. The two source rows contribute
+// complementary weights. Sum fragments only within one physical level.
+priv fn i15_translate(mut sums:[u32],top:[u8],raw:[u8],left:i32,y:i32,
+                      slide:I15Slide,drop:i32,dy:i32)->(i32,i32) {
+    let fy=if dy==0 {256-slide.fy} else {slide.fy}
+    if fy==0 {return (I15_DECK_HALF,0)}
+    let (a,b)=i15_intervals(raw,y-slide.y-dy)
+    let lo=I15_DECK_HALF
+    let hi=0i32
+    for j in a..b {
+        let w=std.bytes.load_u32_le(raw,I15_DECK_START+4*j)
+        let start=(w&32767).to_i32()+slide.x-left
+        if start>=I15_DECK_HALF {break}
+        let z=(w>>30).to_i32()+1
+        if z==4 || z<drop {continue}
+        let stop=((w>>15)&32767).to_i32()+slide.x-left
+        if stop<0 {continue}
+        let target=(z-drop).to_u8()
+        let offset=((z-1)*I15_DECK_HALF).to_u64()
+        let x0=std.num.max(0,start)
+        let x1=std.num.min(I15_DECK_HALF,stop+1)
+        for x in x0..x1 {
+            let i=x.to_u64()
+            if top[i]!=target {continue}
+            let fx=if x==start {256-slide.fx} else if x==stop {slide.fx} else {256}
+            sums[offset+i]+=(fx*fy).to_u32()
+        }
+        lo=std.num.min(lo,x0)
+        hi=std.num.max(hi,x1)
+    }
+    (lo,hi)
+}
+
+struct I15DeckCache {
+    x:i32=0,y:i32=0,ray:I15DeckRay=I15DeckRay{}
+    // Native row offsets followed by sorted (local x << 8) | weight.
+    rows:Vec<u32>=Vec.filled(0,0u32)
+}
+
+@inline
+fn i15_deck_matches(cache:I15DeckCache,x:i32,y:i32)->bool {
+    cache.rows.len()>=I15_DECK_ROWS && cache.x==x && cache.y==y
+}
+
+fn i15_deck_swap(mut a:I15DeckCache,mut b:I15DeckCache) {
+    let saved=move a
+    a=move b
+    b=move saved
+}
+
+// Source spans can be outside the camera, including across sheet joins.
+// Take one maximum over competing levels on each half of the receiver,
+// then resolve coverage over the four halves. No stationary underlay.
+fn i15_deck_update(mut cache:I15DeckCache,raw:[u8],ox:i32,oy:i32,sun:MapPin) {
+    let ray=i15_deck_ray(sun)
+    if raw.len()<I15_DECK_START || ox< -2*WEST_SUN_W || oy<0 || ox>SOLAR_W-SUN_W ||
+        oy>SOLAR_H-SUN_H || ray.x< -16384 || ray.x>16384 || ray.y< -16384 || ray.y>16384 {
+        cache=I15DeckCache{}
+        return
+    }
+    if i15_deck_matches(cache,ox,oy) && cache.ray==ray {return}
+    let left=4*(ox+2*WEST_SUN_W)
+    let top=4*oy
+    let slides=[i15_slide(ray,1),i15_slide(ray,2),i15_slide(ray,3)]
+    let levels=[0u8;3072]
+    let sums=[0u32;9216]
+    let row=[0u32;1536]
+    let out=Vec.filled(I15_DECK_ROWS,0u32)
+    for j in 0i32..2*SUN_H {
+        let offset=out.len().to_u32()
+        out[j.to_u64()]=offset
+        let first=2*SUN_W
+        let end=0i32
+        for dy in 0i32..2 {
+            let y=top+2*j+dy
+            let range=i15_surfaces(mut levels,raw,left,y)
+            let lo=I15_DECK_HALF
+            let hi=0i32
+            for d in 1i32..=3 {
+                let slide=slides[(d-1).to_u64()]
+                for side in 0i32..2 {
+                    let span=i15_translate(mut sums,levels,raw,left,y,slide,d,side)
+                    lo=std.num.min(lo,span.0)
+                    hi=std.num.max(hi,span.1)
+                }
+            }
+            if range.0<range.1 {
+                for i in range.0.to_u64()..range.1.to_u64() {levels[i]=0}
+            }
+            if lo>=hi {continue}
+            first=std.num.min(first,lo/2)
+            end=std.num.max(end,(hi+1)/2)
+            for k in lo.to_u64()..hi.to_u64() {
+                row[k/2]+=std.num.max(sums[k],std.num.max(sums[3072+k],sums[6144+k]))
+                sums[k]=0
+                sums[3072+k]=0
+                sums[6144+k]=0
+            }
+        }
+        if first>=end {continue}
+        let plate=top+2*j>=3328 && top+2*j<4992
+        for x in first..end {
+            let i=x.to_u64()
+            let amount=(row[i]*255+131072)/262144
+            row[i]=0
+            if amount==0 || (plate && left+2*x>=12288 && left+2*x<15246) {continue}
+            out.push((x.to_u32()<<8)|amount)
+        }
+    }
+    let total=out.len().to_u32()
+    out[I15_DECK_ROWS-1]=total
+    cache=I15DeckCache{x:ox,y:oy,ray:ray,rows:move out}
+}
+
+@derive(Copy)
+struct I15DeckWalk {next:u64=0,at:u64=0,end:u64=0,base:i32=0}
+
+@inline
+fn i15_deck_walk(rows:[u32],base:i32,y:i32,first:u64,last:u64)->I15DeckWalk {
+    let it=I15DeckWalk{next:last}
+    if rows.len()<I15_DECK_ROWS || y<0 || y>=2*SUN_H || first>=last {return it}
+    let at=y.to_u64()
+    let lo=rows[at].to_u64()
+    let hi=rows[at+1].to_u64()
+    if lo>=hi || hi>rows.len() {return it}
+    let target=base+first.to_i32()
+    let stop=hi
+    while lo<hi {
+        let mid=(lo+hi)/2
+        if (rows[mid]>>8).to_i32()<target {lo=mid+1} else {hi=mid}
+    }
+    if lo<stop {
+        it.base=base
+        it.next=((rows[lo]>>8).to_i32()-base).to_u64()
+        it.at=lo
+        it.end=stop
+    }
+    it
+}
+
+// The caller has already applied short tips and CNP1. Advance the row
+// even where a building is fully opaque. The single material/strength
+// operation remains in solar_samples, after the ordinary receiver mask.
+@inline
+fn i15_deck_weight(mut it:I15DeckWalk,rows:[u32],weight:i32)->i32 {
+    let amount=(rows[it.at]&255).to_i32()
+    it.at+=1
+    it.next=if it.at<it.end {((rows[it.at]>>8).to_i32()-it.base).to_u64()} else {0xffffffffu64}
+    std.num.max(weight,amount)
+}

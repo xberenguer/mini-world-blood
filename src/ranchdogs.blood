@@ -1,0 +1,187 @@
+namespace projector
+
+// Silverado Ranch, south of the curved lot. USDA NAIP 126221 (May 16,
+// 2024), checked against 386560 (June 11, 2022). Decimetres from the
+// park origin. Grass boundaries only. Internal use is unassigned.
+fn ranch_dog_lawn(e:f64,n:f64)->i32 {
+    if e>=57.0 && e<=83.7 && n<= -103.4 && n>= -142.8 && site_inside([
+            655i32,-1034,709,-1040,746,-1059,764,-1101,819,-1137,837,-1155,
+            837,-1307,831,-1397,806,-1422,740,-1428,661,-1391,600,-1361,
+            576,-1319,570,-1270,576,-1186,588,-1131,612,-1071],e,n) {return 1}
+    if e>=1.8 && e<=40.6 && n<= -143.4 && n>= -174.8 && site_inside([
+            18i32,-1639,127,-1573,236,-1494,309,-1440,346,-1434,388,-1458,
+            406,-1488,394,-1537,376,-1585,364,-1664,352,-1688,327,-1706,
+            255,-1730,170,-1748,55,-1748,36,-1718],e,n) {return 2}
+    if e>=44.9 && e<=83.7 && n<= -141.6 && n>= -173.6 && site_inside([
+            473i32,-1458,534,-1416,564,-1416,637,-1452,697,-1482,770,-1506,
+            819,-1530,837,-1555,831,-1682,813,-1712,788,-1736,716,-1730,
+            618,-1700,485,-1676,455,-1658,449,-1615,461,-1573,461,-1524],e,n) {return 3}
+    0
+}
+
+// The aerial gives only roof edges. Estimate two half-samples of lift
+// (3.64 m) for the two open covers. Both casts use this same footprint.
+const RANCH_DOG_LIFT:i32=2
+
+fn ranch_dog_cover(m:MapPin)->u32 {
+    if m.x>=37.0 && m.x<=44.0 && m.y>= -161.2 && m.y<= -153.4 &&
+            site_inside([379i32,-1534,440,-1540,434,-1612,370,-1606],m.x,m.y) {return 0x44767a}
+    if m.x>=62.2 && m.x<=71.9 && m.y>= -147.9 && m.y<= -139.1 &&
+            site_inside([646i32,-1391,719,-1425,694,-1479,622,-1449],m.x,m.y) {return 0x397468}
+    0
+}
+
+priv fn ranch_dog_top(o:MapPin,x:i32,y:i32)->u32 {
+    // 428980028 already has three half-samples of relief and a caster.
+    // Use its mapped rim (© OpenStreetMap contributors, ODbL 1.0).
+    if x>=8260 && x<=8266 && y>=5229 && y<=5234 {
+        let m=site_base(o,x,y+3)
+        if site_inside([458i32,-1299,494,-1307,505,-1342,481,-1369,444,-1362,
+                433,-1327],m.x,m.y) {return 0x366f77}
+    }
+    if x<8268 || x>8284 || y<5226 || y>5247 {return 0}
+    ranch_dog_cover(site_base(o,x,y+RANCH_DOG_LIFT))
+}
+
+// Same geometry, exact day patches after solar_clear. The first survey
+// matches both the live pack and control. The second omits plant stamps.
+priv fn ranch_dog_matches(stamp:u64)->bool {
+    stamp==0x3e3b86e7ea8ec899u64 || stamp==0x1c853b69f4e96da6u64
+}
+
+// Only the decoded daylight surface. Keep the registered lawn palette
+// for seasonal changes. The May wear pattern is transient.
+fn ranch_dog_material(mut raw:[u8])->bool {
+    let stamp=site_stamp(raw,[4132i32,2609,4137,2610,4139,2613,4137,2617,4146,2617,
+        4131,2623,4129,2628,4136,2621,4130,2615],3,3)
+    if !ranch_dog_matches(stamp) {return false}
+    let o=harmony_origin()
+    for y in 2606i32..2633 {
+        let row=32+3*site_offset(4127,y,25)
+        for x in 4127i32..4152 {
+            let fine=grain(x,y)%9-4
+            let sum=0u32
+            let hits=0u32
+            for j in 0i32..2 {
+                for i in 0i32..2 {
+                    let u=2*x+i
+                    let v=2*y+j
+                    let c=ranch_dog_top(o,u,v)
+                    if c==0 {
+                        let q=site_base(o,u,v)
+                        let lawn=ranch_dog_lawn(q.x,q.y)
+                        if lawn==0 {continue}
+                        let bias=match lawn {1=>1i32,2=> -4,_=> -12}
+                        c=day_grade(tint(0x799143,bias+fine))
+                    } else {c=tint(c,fine)}
+                    hits+=1
+                    sum=twilight(c,sum,256/hits)
+                }
+            }
+            if hits==0 {continue}
+            let at=row+3*(x-4127).to_u64()
+            let old=std.bytes.load_u32_le(raw,at)&0xffffff
+            spring_day(mut raw,at,twilight(sum,old,hits*64))
+        }
+    }
+    true
+}
+
+// Project only the roofs, leaving air below them. Inverse-sample each
+// 4x4 solar tile once and merge with the horizon before lighting.
+fn ranch_dog_cast(mut shade:[u8],ox:i32,oy:i32,sun:MapPin) {
+    if shade.len()<SUN_TILES || (sun.x==0.0 && sun.y==0.0) {return}
+    let scale=2.0*RANCH_DOG_LIFT.to_f64()/0.55
+    let dx=sun.x*scale
+    let dy=sun.y*scale
+    let left=(8268-2*NORTH_LEFT+std.f64.floor(dx).to_i32())/4-ox
+    let top=(5228-2*NORTH_TOP+std.f64.floor(dy).to_i32())/4-oy
+    if left>=SUN_W || top>=SUN_H || left+6<=0 || top+7<=0 {return}
+    let o=harmony_origin()
+    for j in std.num.max(0,top)..std.num.min(SUN_H,top+7) {
+        for i in std.num.max(0,left)..std.num.min(SUN_W,left+6) {
+            let hits=0i32
+            for k in 0i32..16 {
+                let x=4*(ox+i)+2*NORTH_LEFT+k%4
+                let y=4*(oy+j)+2*NORTH_TOP+k/4
+                if ranch_dog_cover(site_metres(o,x.to_f64()-dx,y.to_f64()-dy))!=0 &&
+                        ranch_dog_top(o,x,y)==0 {hits+=1}
+            }
+            let at=(j*SUN_W+i).to_u64()
+            shade[at]=std.num.max(shade[at],((hits*255+8)/16).to_u8())
+        }
+    }
+}
+
+// A possible nine-minute visit within a twenty-minute slot. Only the
+// shared park hours are fixed. Attendance, the heat cutoff and motion
+// are illustrative, independent of the ballfield maintenance calendar.
+fn ranch_dog_visit(t:VegasTime,clock:DistrictClock)->i32 {
+    if t.sun_up<=0 || t.daylight<=0 || t.hour<6 || t.hour>=23 {return 0}
+    let ms=minute_ms(t,clock.now).to_i32()
+    let age=(ms+300000)%1200000
+    if age>=540000 {return 0}
+    let date=t.year*10000+t.month*100+t.day
+    let slot=(ms+300000)/1200000
+    let chance=if t.weekday==0 || t.weekday==6 {65i32} else {48}
+    if grain(date,428980018+slot)%100>=chance {return 0}
+    let sky=if clock.sky.interpolated {clock.sky} else {settled(clock.sky)}
+    if sky.storm_light>0 || sky.wet>=128 {return 0}
+    let mild=lamp_fade(930-breeze_heat(t,ms),90)
+    let dry=256-lamp_fade(sky.wet,128)
+    let day=lamp_fade(t.sun_up/1000,115)*t.daylight/256
+    let edge=std.num.min(ms-21600000,82800000-ms)
+    let fade=lamp_fade(std.num.min(edge,std.num.min(age,540000-age)),12000)
+    fade*day/256*dry/256*mild/256
+}
+
+@derive(Copy)
+struct RanchDog {at:MapPin,face:f64,step:f64,sniff:f64,wag:f64}
+
+// On the north lawn, run out, nose down, turn and trot back on the
+// other side. The stride follows distance and stops during the sniff.
+fn ranch_dog_pose(phase:i64)->RanchDog {
+    let age=((phase%24000+24000)%24000).to_i32()
+    let away=pressure(age,1800,7600)
+    let back=pressure(age,13100,8000)
+    let angle=std.f64.PI*(away+back)
+    let u=std.f64.cos(angle)
+    let v=std.f64.sin(angle)
+    let speed=4.0*(away*(1.0-away)+back*(1.0-back))
+    let at=MapPin{x:70.5-5.5*u+3.6*v,y: -124.5+7.5*u+2.65*v}
+    RanchDog{at:at,step:speed*std.f64.sin(angle*24.0),
+        face:1.0-2.0*pressure(age,10800,1000)+2.0*pressure(age,22200,950),
+        sniff:pressure(age,8800,750)-pressure(age,11650,1100),
+        wag:std.f64.sin(std.f64.TAU*age.to_f64()/600.0)}
+}
+
+fn ranch_dog_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,t:VegasTime,
+        clock:DistrictClock,join:MotionJoin) {
+    if !p.valley || p.x>=8297 || p.x+2560<=8242 || p.y>=5240 || p.y+1664<=5200 ||
+            pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let power=ranch_dog_visit(t,clock)
+    if power<=0 {return}
+    // Hold the handler's stance. Draw a single dog even across a seek.
+    ranch_walker(mut pix,mut keys,mut tiles,p,t,MapPin{x:64.0,y: -112.0},0xff632b,power,190)
+    let phase=clock.phase
+    if join.outgoing!=phase && join.weight>0 && join.weight<=256 {
+        let delta=((join.outgoing%24000-phase%24000+60000)%24000)-12000
+        phase+=delta*join.weight.to_i64()/256
+    }
+    let dog=ranch_dog_pose(phase)
+    let q=site_point(harmony_origin(),dog.at.x,dog.at.y,0.0)
+    park_shadow(mut pix,mut keys,mut tiles,p,t,q,0.54,power/2)
+    let rise=0.19*std.f64.abs(dog.step)
+    for side in [ -1.0f64,1.0] {
+        let foot=MapPin{x:q.x+side*(0.55+0.39*dog.step),y:q.y+0.26}
+        park_dot(mut pix,mut keys,mut tiles,p,foot,0x452914,power*3/4)
+    }
+    for dx in [ -0.84f64, -0.42,0.0,0.42,0.84] {
+        let body=MapPin{x:q.x+dx,y:q.y-0.49-rise+dx*dog.sniff*dog.face*0.22}
+        park_dot(mut pix,mut keys,mut tiles,p,body,0xffdf9a,power)
+    }
+    let head=MapPin{x:q.x+1.08*dog.face,y:q.y-0.94-rise+0.91*dog.sniff}
+    let tail=MapPin{x:q.x-1.24*dog.face,y:q.y-0.97+0.37*dog.wag}
+    park_dot(mut pix,mut keys,mut tiles,p,head,0xbc682f,power)
+    park_dot(mut pix,mut keys,mut tiles,p,tail,0xfff7db,power)
+}

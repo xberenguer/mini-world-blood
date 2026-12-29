@@ -1,0 +1,258 @@
+namespace projector
+
+// The registered Knight Ranch approach has a single connection, no
+// count station, a gated reach and no through roster. Tie each visit to
+// two *existing* slots at the South Las Vegas Boulevard count line.
+// Longitude and latitude of node 137146536 agree for all four directions.
+// Travel time, ticket, colour and ownership are independent of the camera.
+const KNIGHT_OUT:u64=28187
+const KNIGHT_BACK:u64=28188
+const VEGAS_NORTH:u64=28774
+const VEGAS_SOUTH:u64=35919
+
+@inline
+fn visit_leg(id:u64,flags:u8)->i32 {
+    if flags==8 {
+        if id==KNIGHT_OUT {return 1}
+        if id==KNIGHT_BACK {return 2}
+    } else if flags==4 {
+        if id==VEGAS_SOUTH {return 3}
+        if id==VEGAS_NORTH {return 4}
+    }
+    0
+}
+
+// Access estimate, not a measured turning rate. 675 southbound slots
+// from 08:00 to 16:00 on the paired count profile. One chance per 1,000
+// weekday slots and three per 1,000 on weekends. At most one turn in an
+// hour. No new departure queue at night. Both legs use the same draw.
+fn visit_draw(h:RimHour,south:i64,north:i64)->bool {
+    if h.index%24<8 || h.index%24>=16 || south<40 || north<40 {return false}
+    let out=if h.index/24==0 || h.index/24==6 {3i64} else {1i64}
+    auto_seed(h.key,1493).to_i64()<south*out*1000
+}
+
+@inline
+fn visit_hour(h:RimHour,leg:i32)->RimHour {
+    if leg==2 || leg==4 {return RimHour{key:h.key-1,index:(h.index+167)%168}}
+    h
+}
+
+fn visit_requested(data:[u8],h:RimHour)->bool {
+    if data.len()!=RIM_SIZE || h.index>=168 || h.index%24<8 || h.index%24>=16 {return false}
+    let south=basin_pair(data,RIM_WEEKS+336*291+2*h.index)
+    let north=basin_pair(data,RIM_WEEKS+336*178+2*(h.index+1))
+    visit_draw(h,south.to_i64(),north.to_i64())
+}
+
+// Choose actual driver slots, not the same minute of every hour.
+// Leave room on both ends for a four-driver group, the road approach,
+// signals and a positive stay. Hour keys also distinguish repeated times.
+@inline
+fn visit_slot(h:RimHour,n:i64,back:bool)->i64 {
+    let f=65i64+auto_seed(h.key,1499).to_i64()%464
+    if back {
+        let low=std.num.max(426i64,f+278)
+        f=low+auto_seed(h.key,1511).to_i64()%(962-low)
+    }
+    (n*f)/1000
+}
+
+// At the T junction the clock offsets from the counters are +521396
+// and -521401 ms. Each time is read relative to the corresponding route's
+// first point. The junction is 556284 ms from both local anchors. The
+// following hour owns the northbound return appointment.
+fn visit_trip(leg:i32,h:RimHour,south:RimRoute,north:RimRoute,a:i64,b:i64,j:i64)->RimPass {
+    let trip=rim_pass(h,south,0,a,j)
+    if leg==1 {trip.stamp+=521396+556284}
+    if leg==2 || leg==4 {
+        let next=RimHour{key:h.key+1,index:h.index+1}
+        trip.stamp=rim_pass(next,north,0,b,visit_slot(h,b,true)).stamp
+        if leg==2 {trip.stamp-=521401+556284}
+    }
+    trip.leg=leg
+    trip
+}
+
+// At this VFO1 T, the northbound signals are past the counter. Check
+// actual opposing slots in the turn hour, not next hour's return slot.
+// The estimated 2.5 s margin covers the 0.9 s half-turn and up to
+// 0.365 s of rim_advance. Decline a candidate straddling an hour edge.
+priv fn visit_clear(h:RimHour,north:RimRoute,n:i64,turn:i64)->bool {
+    let aim=turn+521401
+    let dt=aim-h.key*3600000
+    if n<=0 || dt<2500 || dt+2500>=3600000 {return false}
+    let lo=(dt-2500)*n/3600000/4*4
+    let hi=std.num.min(n,((dt+2500)*n/3600000/4+1)*4)
+    for j in lo..hi {
+        let other=rim_pass(h,north,0,n,j)
+        if std.i64.abs(other.stamp-aim)<2500 {return false}
+    }
+    true
+}
+
+@derive(Copy)
+struct RimChoice {index:i64= -1,turn:i64=0}
+
+// All four owners make the same bounded choice, regardless of zoom
+// or which feeder is visible. A rejected pair leaves both through slots.
+fn visit_select(data:[u8],h:RimHour)->RimChoice {
+    if !visit_requested(data,h) {return RimChoice{}}
+    let south=rim_route(data,VEGAS_SOUTH)
+    let north=rim_route(data,VEGAS_NORTH)
+    let a=basin_pair(data,south.week+h.index*2).to_i64()
+    let b=basin_pair(data,north.week+(h.index+1)*2).to_i64()
+    let n=basin_pair(data,north.week+h.index*2).to_i64()
+    let preferred=visit_slot(h,a,false)
+    let end=visit_trip(4,h,south,north,a,b,preferred).stamp-521401
+    let gates=[RimGate{};24]
+    rim_gates(data,south,mut gates)
+    for offset in [0i64, -1,1, -2,2] {
+        let j=preferred+offset
+        if j<0 || j>=a {continue}
+        let entry=visit_trip(3,h,south,north,a,b,j)
+        // The last signal is 742 s before the turn, clear of four reds.
+        let nominal=entry.stamp+521396
+        let arrival=rim_travel(data,south,entry,a,nominal,gates)
+        let turn=nominal+891344-arrival.clock
+        if (turn+556284)/3600000!=h.key || end-turn<2*1112566+600000 {continue}
+        if visit_clear(h,north,n,turn) {return RimChoice{index:j,turn:turn}}
+    }
+    RimChoice{}
+}
+
+fn visit_allowed(data:[u8],h:RimHour)->bool {
+    visit_select(data,h).index>=0
+}
+
+@inline
+fn rim_booking(data:[u8],h:RimHour,r:RimRoute,lane:i32,n:i64,j:i64)->RimPass {
+    let leg=r.leg
+    if leg!=0 && lane==0 {
+        let first=visit_hour(h,leg)
+        if first.index%24>=8 && first.index%24<16 &&
+                (leg!=3 || std.i64.abs(j-visit_slot(first,n,false))<=2) &&
+                (leg!=4 || j==visit_slot(first,n,true)) {
+            let pick=visit_select(data,first)
+            if pick.index>=0 && (leg!=3 || j==pick.index) {
+                let south=rim_route(data,VEGAS_SOUTH)
+                let north=rim_route(data,VEGAS_NORTH)
+                let a=basin_pair(data,south.week+first.index*2).to_i64()
+                let b=basin_pair(data,north.week+(first.index+1)*2).to_i64()
+                let trip=visit_trip(leg,first,south,north,a,b,pick.index)
+                if leg==1 {trip.stamp=pick.turn+556284}
+                return trip
+            }
+        }
+    }
+    rim_pass(h,r,lane,n,j)
+}
+
+test "Knight rejects an opposing passage before choosing a different feeder ticket" {
+    let h=rim_hour(492836)
+    let north=RimRoute{key:726622657,anchor:1022517,count:1,rank:4,leg:4}
+    assert visit_slot(h,89,false)==12
+    assert rim_pass(h,north,0,137,61).stamp==1774211243825
+    assert !visit_clear(h,north,137,1774210721918)
+    assert visit_clear(h,north,137,1774210718374)
+    assert !visit_clear(h,north,137,h.key*3600000-521401)
+    assert !visit_allowed([],h)
+}
+
+// Keep the through profile and its measured time slot. Remove the two
+// unused pieces south of the turn. Half-open intervals own the join once.
+@inline
+fn rim_visible_trip(trip:RimPass,time:i64)->bool {
+    (trip.leg!=3 || time<891344) && (trip.leg!=4 || time>=501116)
+}
+
+@inline
+fn rim_fleet_edge(trip:RimPass,time:i64,length:i64)->i64 {
+    if trip.leg==1 {return length-time}
+    if trip.leg==2 {return time}
+    std.num.min(time,length-time)
+}
+
+test "A Knight Ranch visit borrows the same two count slots without spawning through cars" {
+    let a=RimRoute{key:2017595189,anchor:369948,count:1,rank:4,leg:3}
+    let b=RimRoute{key:726622657,anchor:1022517,count:1,rank:4,leg:4}
+    let visits=0i64
+    for hour in 0i64..8760 {
+        let h=RimHour{key:490000+hour,index:(hour%168).to_u64()}
+        let south=[42i64,79,113,107,110,89,68,67][h.index%8]
+        let north=[55i64,79,108,128,137,119,112,97][h.index%8]
+        if !visit_draw(h,south,north) {continue}
+        assert h.index%24>=8 && h.index%24<16
+        visits+=1
+        let slot=visit_slot(h,south,false)
+        let entry=visit_trip(3,h,a,b,south,north,slot)
+        let turn=visit_trip(1,h,a,b,south,north,slot)
+        let back=visit_trip(2,h,a,b,south,north,slot)
+        let exit=visit_trip(4,h,a,b,south,north,slot)
+        let next=RimHour{key:h.key+1,index:h.index+1}
+        assert visit_hour(next,2).key==h.key && visit_hour(next,4).index==h.index
+        assert entry.stamp==rim_pass(h,a,0,south,visit_slot(h,south,false)).stamp
+        assert exit.stamp==rim_pass(next,b,0,north,visit_slot(h,north,true)).stamp
+        assert turn.ticket==entry.ticket && turn.ticket==back.ticket && back.ticket==exit.ticket
+        assert turn.paint==back.paint && turn.paint==entry.paint && back.paint==exit.paint
+        assert turn.stamp/3600000==h.key && back.stamp/3600000==next.key
+        assert turn.stamp-556284==entry.stamp-a.anchor+891344
+        assert back.stamp+556284==exit.stamp-b.anchor+501116
+        assert back.stamp-556282>turn.stamp+556282+600000
+        assert rim_visible_trip(entry,891343) && !rim_visible_trip(entry,891344)
+        assert !rim_visible_trip(exit,501115) && rim_visible_trip(exit,501116)
+    }
+    assert visits>270 && visits<530
+    assert visit_leg(28187,2)==0 && visit_leg(28775,2)==0 && visit_leg(28774,4)==4
+}
+
+// Carry the position and heading over the offset between lane centres.
+// One curve is evaluated from either side of the shared survey node. The
+// same profile is used in the close and distant views. All four chords
+// are visible at grade and longer than the interpolation window.
+fn rim_turn(data:[u8],trip:RimPass,age:i64,point:RoadPoint)->RoadPoint {
+    let t=match trip.leg {
+        1=>age, 2=>age-1112566, 3=>age-891344, 4=>age-501116, _=>return point
+    }
+    if t<= -900 || t>=900 {return point}
+    let inbound=trip.leg==2 || trip.leg==4
+    let a=rim_route(data,if inbound {KNIGHT_BACK} else {VEGAS_SOUTH})
+    let b=rim_route(data,if inbound {VEGAS_NORTH} else {KNIGHT_OUT})
+    let at=if inbound {a.length} else {891344i64}
+    let bt=if inbound {501116i64} else {0}
+    let p=rim_point(data,a,at-900,0)
+    let c=rim_point(data,a,at-300,0)
+    let d=rim_point(data,b,bt+300,0)
+    let q=rim_point(data,b,bt+900,0)
+    rim_turn_curve(p,c,d,q,(t+900).to_f64()/1800.0)
+}
+
+priv fn rim_turn_curve(p:RoadPoint,c:RoadPoint,d:RoadPoint,q:RoadPoint,t:f64)->RoadPoint {
+    let u=1.0-t
+    let a=u*u*u
+    let b=3.0*u*u*t
+    let e=3.0*u*t*t
+    let f=t*t*t
+    let dx=u*u*(c.x-p.x)+2.0*u*t*(d.x-c.x)+t*t*(q.x-d.x)
+    let dy=u*u*(c.y-p.y)+2.0*u*t*(d.y-c.y)+t*t*(q.y-d.y)
+    let norm=std.f64.sqrt(dx*dx+dy*dy)
+    if norm<0.000001 {return p}
+    RoadPoint{x:a*p.x+b*c.x+e*d.x+f*q.x,y:a*p.y+b*c.y+e*d.y+f*q.y,dx:dx/norm,dy:dy/norm}
+}
+
+test "A side road turn carries position and tangent continuously across the seam" {
+    let p=RoadPoint{x:0.0,y:1.0,dx:0.0,dy:0.0}
+    let c=RoadPoint{x:0.0,y:4.0,dx:0.0,dy:0.0}
+    let d=RoadPoint{x:1.0,y:5.0,dx:0.0,dy:0.0}
+    let q=RoadPoint{x:2.0,y:5.0,dx:0.0,dy:0.0}
+    let start=rim_turn_curve(p,c,d,q,0.0)
+    assert start.x==0.0 && start.y==1.0 && start.dy==1.0
+    let prev=start
+    for i in 1i32..101 {
+        let curr=rim_turn_curve(p,c,d,q,i.to_f64()/100.0)
+        assert curr.x>=prev.x && curr.y>=prev.y && curr.x-prev.x<0.1 && curr.y-prev.y<0.1
+        assert std.f64.abs(curr.dx*curr.dx+curr.dy*curr.dy-1.0)<0.000001
+        prev=curr
+    }
+    assert prev.x==2.0 && prev.y==5.0 && prev.dx==1.0
+}

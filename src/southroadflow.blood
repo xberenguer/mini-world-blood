@@ -20,7 +20,7 @@ fn south_clock(phase:i64,pressure:(i32,i32))->SouthClock {
 struct SouthDemand {
     before:i32,current:i32,after:i32,elapsed:i32
     event:ArenaGame=ArenaGame{},route:i32=0,stadium:StadiumWindow=StadiumWindow{}
-    shift:StripShift=StripShift{},site:i32=0
+    shift:StripShift=StripShift{},site:i32=0,bonus:i32=10000,excess:SouthExcess=SouthExcess{}
 }
 
 // Keep the fixture until the last possible pre-end ticket leaves the
@@ -54,12 +54,21 @@ fn south_bonus(id:i32,ingress:i32,egress:i32)->i32 {
 }
 fn south_rate(r:SouthRoad,t:VegasTime,surge:i32)->i32 {
     let relative=south_day_rate(r.id,t)
-    std.num.clamp((r.peak*relative+500)/1000+surge,0,10000)
+    let base=std.num.min(9600,(r.peak*relative+500)/1000)
+    std.num.clamp(base+surge,0,10000)
 }
 fn south_demand(r:SouthRoad,c:SouthClock)->SouthDemand {
-    let surge=south_surge(r.id,c)
-    SouthDemand{before:south_rate(r,c.before,surge),current:south_rate(r,c.current,surge),
-        after:south_rate(r,c.after,surge),elapsed:c.elapsed}
+    // Spread the existing event allocation over the new slot pool.
+    // Opening an additional track does not imply extra spectators.
+    let bonus=if r.tracks>r.lanes {10000*r.lanes*SOUTH_EXTRA_SLOT/south_slot_weight(r)} else {10000}
+    let surge=south_surge(r.id,c)*bonus/10000
+    let d=SouthDemand{before:south_rate(r,c.before,surge),current:south_rate(r,c.current,surge),
+        after:south_rate(r,c.after,surge),elapsed:c.elapsed,bonus:bonus}
+    if south_airport_section(r) {
+        d.excess=SouthExcess{before:south_airport_excess(r,c.before),current:south_airport_excess(r,c.current),
+            after:south_airport_excess(r,c.after)}
+    }
+    d
 }
 @inline
 fn south_chance(d:SouthDemand,age:i32)->i32 {
@@ -72,7 +81,7 @@ fn south_chance(d:SouthDemand,age:i32)->i32 {
         let g=d.event
         g.age-=age
         let pulse=arena_demand(g)
-        let extra=south_bonus(d.route,pulse.0,pulse.1)
+        let extra=south_bonus(d.route,pulse.0,pulse.1)*d.bonus/10000
         here=std.num.min(10000,here+extra)
         near=std.num.min(10000,near+extra)
     }
@@ -82,7 +91,7 @@ fn south_chance(d:SouthDemand,age:i32)->i32 {
         w.age-=age
         w.finish-=age
         let wave=stadium_flow(w)
-        let bonus=stadium_surge(d.route,wave.entry,wave.exit)
+        let bonus=stadium_surge(d.route,wave.entry,wave.exit)*d.bonus/10000
         here=std.num.min(10000,here+bonus)
         near=std.num.min(10000,near+bonus)
     }
@@ -110,6 +119,7 @@ fn south_wait(now:i64,g:SouthGate,ready:i32)->i32 {
     if phase<SOUTH_GREEN {0} else {SOUTH_CYCLE-phase}
 }
 fn south_speed(road:SouthRoad,lane:i32)->i32 {
+    if lane>=road.lanes {return road.speed}
     if road.lanes==3 {return road.speed+(1-lane)*2400}
     if road.lanes==2 {return road.speed+if lane==0 {400} else {-400}}
     road.speed
@@ -167,14 +177,15 @@ struct SouthCar {ticket:i64=0,metres:f64=0.0,paint:i32=0,brake:i32=0}
 // including vehicles that have already passed out of view.
 struct SouthQueue {
     speed:i32,gap:i32,duration:i32,span:i32,stream:i32
-    front:i32,pedal:i32=0,count:u64=0,runout:i32=0
+    front:i32,pedal:i32=0,count:u64=0,runout:i32=0,origin:i32=0
 }
 fn south_queue(road:SouthRoad,lane:i32)->SouthQueue {
     let speed=south_speed(road,lane)
-    let duration=south_duration(road.length,speed)
+    let origin=south_duration(south_track_first(road,lane),speed)
+    let duration=south_duration(south_track_last(road,lane),speed)
     let span=if road.stops>0 {(road.stops.to_i32()+2)*SOUTH_CYCLE} else {0}
     let runout=terminal_start(road,lane)
-    SouthQueue{speed:speed,gap:10700000/speed,duration:duration,span:span,runout:runout,
+    SouthQueue{speed:speed,gap:10700000/speed,duration:duration,span:span,runout:runout,origin:origin,
         stream:400+road.id*4+lane,front:duration+2*span+60000}
 }
 @inline
@@ -186,7 +197,7 @@ fn south_follow(mut cars:[SouthCar],mut q:SouthQueue,ticket:i64,travel:i32,brake
     let safe=follow_gap(at,brake,q.front-q.gap,q.pedal)
     q.front=safe.0
     q.pedal=safe.1
-    if q.front<0 || q.front>=q.duration {return true}
+    if q.front<q.origin || q.front>=q.duration {return true}
     if q.count>=cars.len() {return false}
     cars[q.count]=SouthCar{ticket:ticket,metres:q.front.to_f64()*q.speed.to_f64()/1000000.0,
         paint:auto_seed(ticket,q.stream+159)/100,brake:q.pedal}
@@ -233,19 +244,34 @@ fn south_split(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sou
         record:bool,mut rides:[SouthRide],mut used:u64,mut life:i32,take:i64,mut moved:bool)->u64 {
     moved=false
     let split=take>0 && road.id==WEST_ROAD_FIRST+1 && lane==1 && road.stops==3
-    if lane<0 || lane>=road.lanes {life=0;return 0}
+    if lane<0 || lane>=south_tracks(road) {life=0;return 0}
     let q=south_queue(road,lane)
     let speed=q.speed
     let gap=q.gap
-    let horizon=q.duration+q.span+road.slot
-    let entry=south_entry(road.id)
+    let spacing=south_track_slot(road,lane)
+    let horizon=q.duration-q.origin+q.span+spacing
+    // A track beginning at a downstream merge does not enter through
+    // the surveyed upstream intersection or inherit its reservations.
+    let entry=if q.origin>0 {-1i32} else {south_entry(road.id)}
+    let begin_gate=0u64
+    let gates=road.stops
+    let section=lane==2 && south_airport_section(road)
+    let rates=if section {south_airport_demand(demand)} else {demand}
+    if section {
+        let start=south_track_first(road,lane)
+        while begin_gate<gates && road.gates[begin_gate].metre<=start {begin_gate+=1}
+    }
+    if lane>=road.lanes {
+        let end=south_track_last(road,lane)
+        while gates>0 && road.gates[gates-1].metre>end {gates-=1}
+    }
     let upstream=SignalStop{crossing: -4000000}
     let line=[0i32;10]
     let run=[0i32;10]
     let storage=[24i32;10]
     let previous=[SignalStop{crossing: -4000000};10]
     let space=[-4000000i32;240]
-    for i in 0u64..road.stops {
+    for i in begin_gate..gates {
         // The centre stops three metres short of the surveyed line.
         line[i]=south_duration(road.gates[i].metre-3,speed)
         // Keep the Valley View turn decision and both possible work
@@ -254,10 +280,10 @@ fn south_split(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sou
             (road.id==SOUTH_STRIP_NB && (i==6 || i==7))
         let turn=(road.id==WEST_ROAD_FIRST || road.id==WEST_ROAD_FIRST+1) && i==1
         if !work && !turn {
-            let begin=if i==0 {0i32} else {line[i-1]}
+            let begin=if i==begin_gate {q.origin} else {line[i-1]}
             run[i]=line[i]-begin-7000
         }
-        if i>0 || entry>=0 {
+        if i>begin_gate || entry>=0 {
             let block=road.gates[i].metre-(if i==0 {0} else {road.gates[i-1].metre})
             storage[i]=std.num.clamp((block-56)*10/107,1,24)
         }
@@ -266,25 +292,30 @@ fn south_split(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sou
     // contribute at most 40 seconds of extra travel within two blocks.
     let plan=if demand.shift.finish>0 {south_works(road.id,demand.site,speed,line[..])} else {RoadWorks{}}
     let working=plan.exit>0
-    let merge=demand.site==TROP_RAIL && road.id==SOUTH_TROP_EAST_EB
+    let drain=lane>=road.lanes && demand.site!=0
+    let merge=!drain && demand.site==TROP_RAIL && road.id==SOUTH_TROP_EAST_EB
     let ordinal=0i32
     let stream=q.stream
-    let slot=road.slot.to_i64()
+    let slot=spacing.to_i64()
     let clock=motion+86400000-auto_seed(4197,stream).to_i64()%slot
     let last=clock/slot
-    let first=last-(horizon/road.slot+2).to_i64()
+    let first=last-(horizon/spacing+2).to_i64()
     // A new slot can change the entire queue, even if its jittered
     // departure has yet to arrive. Never reuse across that boundary.
-    if record {life=road.slot-(clock-last*slot).to_i32()}
+    if record {life=spacing-(clock-last*slot).to_i32()}
     for ticket in first..=last {
         let random=auto_seed(ticket,stream)
-        let age=(clock-ticket*slot).to_i32()-random%(road.slot/3)
-        let draw=if merge {tropicana_inlet(demand,lane,age,ticket,random,stream,road.slot)} else {random}
-        if !road_admitted(age,horizon,draw,demand,record,mut life) {continue}
-        let ride=SouthRide{ticket:ticket,travel:age}
-        let travel=age
-        // Signed dispatch relative to this frame, adjusted at each gate.
-        let departure= -age
+        let age=(clock-ticket*slot).to_i32()-random%(spacing/3)
+        if drain {
+            let at=demand.shift.elapsed-age
+            if at>= -SOUTH_EVENT_TAIL && at<demand.shift.finish {continue}
+        }
+        let draw=if merge {tropicana_inlet(demand,lane,age,ticket,random,stream,spacing)} else {random}
+        if !road_admitted(age,horizon,draw,rates,record,mut life) {continue}
+        let travel=age+q.origin
+        let ride=SouthRide{ticket:ticket,travel:travel}
+        // The upstream release and local time now share route chainage.
+        let departure= -travel
         let brake=0i32
         if entry>=0 {
             let open=if storage[0]<24 {space[(ordinal%storage[0]).to_u64()]} else {-4000000i32}
@@ -298,8 +329,8 @@ fn south_split(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sou
         let first_block=StripDelay{}
         let second_block=StripDelay{}
         let leaving=split && ticket==take
-        let stops=if leaving {1u64} else {road.stops}
-        for i in 0u64..stops {
+        let stops=if leaving {1u64} else {gates}
+        for i in begin_gate..stops {
             if working && i==plan.exit {
                 // The surviving OYO lane passes workers on the median
                 // at an estimated 40% of the normal group speed.
@@ -314,7 +345,7 @@ fn south_split(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sou
             // At most 24 slots enter per arterial cycle. Larger blocks
             // already fit the entire wave. A fixed reservation count
             // there would throttle long stretches of free-flow traffic.
-            let open=if i+1<road.stops && storage[i+1]<24 {space[(i+1)*24+(ordinal%storage[i+1]).to_u64()]} else {-4000000i32}
+            let open=if i+1<gates && storage[i+1]<24 {space[(i+1)*24+(ordinal%storage[i+1]).to_u64()]} else {-4000000i32}
             let launch=south_launch(motion,road.gates[i],arrival,previous[i],open)
             let stop=arterial_stop(launch,arrival,previous[i],storage[i]-1,gap,speed)
             if launch!=arrival {

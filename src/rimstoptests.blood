@@ -1,0 +1,95 @@
+namespace projector
+
+test "Four simultaneous STOPs retain ID order and hidden predecessors" {
+    let data=[0u8;12]
+    std.bytes.store_u32_le_slice(mut data,0,20000)
+    std.bytes.store_u32_le_slice(mut data,4,71)
+    data[8]=89
+    data[10]=2
+    let r=RimRoute{key:127,count:1,rank:1,stops:1}
+    let h=RimHour{key:499584}
+    let trip=rim_pass(h,r,0,8,0)
+    let line=rim_stop_line(20000,89)
+    let at=trip.stamp+line+16*89
+    // Pre-position four small test streams at a common first arrival.
+    // No survey, read beyond this single gate or synthetic CRC needed.
+    let q=RimStopQueue{site:3,last:at}
+    for i in 0u64..4 {
+        let peer=RimRoute{key:124+i.to_i64(),count:1,rank:1}
+        let p=rim_pass(h,peer,0,8,0)
+        q.arms[i]=RimStopArm{at:at,key:p.ticket,n:8,hour:h.key,shift:at-p.stamp}
+    }
+    assert rim_stop_best(q.arms)==0
+    let want=rim_stop_dwell(q.arms[0].key,71)+3*RIM_STOP_CLEAR-rim_stop_dwell(trip.ticket,71)
+    assert rim_stop_delay(data,[],3,r,trip,mut q)==want
+    assert rim_stop_delay(data,[],3,r,trip,mut q)==want
+    assert q.arms[3].j==0 && rim_stop_best(q.arms)==3
+    let leave=at+rim_stop_dwell(trip.ticket,71)+want
+    let rest=rim_queued(data,r,trip,8,leave,[],3,[],mut q)
+    assert rest.brake==256 && rest.clock==line
+    // A STOP in an unrelated consumer of the common clock is unchanged.
+    assert rim_stop_site(data,r)==RIM_STOP_NONE
+    let old=rim_travel(data,r,trip,8,trip.stamp+20000+16*89+440,[])
+    assert old.clock==20000 && old.brake==256
+}
+
+test "First STOP arrival, dwell and clearance stay monotone at both wave extremes" {
+    for v in [89i64,112,134] {
+        let line=rim_stop_line(20000,v)
+        let pause=40*v+1959+12780
+        let arrive=line+16*v
+        let leave=line+pause-24*v
+        for wave in [ -365i64,365] {
+            let last=0i64
+            for t in 13999i64..=leave+RIM_STOP_CLEAR+3000 {
+                let now=rim_stop_clock(t+wave,t,line,pause,v)
+                if t<=14000 || t>=leave+RIM_STOP_CLEAR+2920 {assert now==t+wave}
+                let p=rim_wait(now,line,pause,v,false)
+                assert p.clock>=last
+                if t>=arrive && t<=leave {assert p.brake==256 && p.clock==line}
+                if t==leave+RIM_STOP_CLEAR {assert (p.clock-line)*v>=200000}
+                last=p.clock
+            }
+        }
+    }
+}
+
+test "Four-way STOP history dominates both partial groups and both local hour changes" {
+    let h=RIM_STOP_HISTORY
+    assert RIM_STOP_CLEAR*504<3600000
+    assert (h-1959)*3600000>RIM_STOP_CLEAR*(32*3600000+504*(h+2))
+    assert RIM_STOP_PAD>=146000+40*134+365
+    let hours=[rim_hour(492489),rim_hour(492490),rim_hour(498200),rim_hour(498201)]
+    for k in hours {
+        let a=rim_stop_hour(hours,k.key)
+        let b=rim_stop_hour([],k.key)
+        assert a.index==b.index && a.key==b.key
+    }
+    assert hours[0].index==1 && hours[1].index==3
+    assert hours[2].index==hours[3].index && hours[2].key!=hours[3].key
+}
+
+test "A released STOP shifts the later signal decision and keeps the same ticket" {
+    let d=[0u8;24]
+    std.bytes.store_u32_le_slice(mut d,0,20000)
+    std.bytes.store_u32_le_slice(mut d,4,71)
+    d[8]=112
+    d[10]=2
+    std.bytes.store_u32_le_slice(mut d,12,80000)
+    std.bytes.store_u32_le_slice(mut d,16,812)
+    d[20]=134
+    d[22]=1
+    let r=RimRoute{rank:3,count:1,stops:2}
+    let gates=[RimGate{};2]
+    rim_gates(d,r,mut gates)
+    let ticket=170i64
+    let pause=40*112+rim_stop_dwell(ticket,71)
+    // Place the original approach 1 s before the red edge.
+    let t=95*10000000i64+94000-pause-gates[1].offset
+    let trip=RimPass{ticket:ticket,stamp:t}
+    let phase=t+pause+80000+10000
+    let free=rim_motion(d,r,trip,50,phase,gates,0)
+    let held=rim_motion(d,r,trip,50,phase,gates,4500)
+    assert free.clock>89000 && held.clock==80000 && held.brake==256
+    assert trip.stamp==t && trip.ticket==ticket
+}

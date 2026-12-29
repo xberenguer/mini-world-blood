@@ -1,0 +1,67 @@
+namespace projector
+
+// Optional numeric ground outside the three districts of 94137eb.
+// USDA NAIP, California, 6 May 2024. No elevation, water or fixture inference.
+const LA_NEAR_BYTES:u64=8750572
+
+fn la_near_valid(raw:[u8])->bool {
+    if raw.len()!=LA_NEAR_BYTES {return false}
+    let header=[0x314e414cu32,8750572,32611,385288,3768814,378696,3761928,
+        2,4864,5760,7,17501015,20240506,16,0,0]
+    for i in 0u64..16 {
+        if std.bytes.load_u32_le(raw,4*i)!=header[i] {return false}
+    }
+    raw[LA_NEAR_BYTES-1]<16 && std.hash.crc32c(raw)==0x4efaf02b
+}
+
+// Uses the existing fixed-length, non-following map reader in viewproof.blood.
+fn la_near_read()->Vec<u8> needs {std.sys.Fs} {
+    let raw=la_read("la-near.bin",LA_NEAR_BYTES)
+    if la_near_valid(raw) {return raw}
+    Vec.filled(0,0u8)
+}
+
+@inline
+priv fn la_near_span(x:i32,row:i32,lo:i32,hi:i32,stride:i32,first:i32)->i32 {
+    if x>=lo && x<hi {return -1}
+    first+row*stride+x-(if x>=hi {hi-lo} else {0i32})
+}
+
+// South-to-north indices in the new 2 m grid. No row padding.
+@inline
+fn la_near_index(x:i32,y:i32)->i32 {
+    if x<0 || x>=4864 || y<0 || y>=5760 {return -1}
+    if y<1068 {return y*4864+x}
+    if y<2443 {return la_near_span(x,y-1068,921,2921,2864,5194752)}
+    if y<3068 {return la_near_span(x,y-2443,921,4296,1489,9132752)}
+    if y<3568 {return la_near_span(x,y-3068,2296,4296,2864,10063377)}
+    if y<4443 {return la_near_span(x,y-3568,1546,4296,2114,11495377)}
+    if y<5568 {return la_near_span(x,y-4443,1546,3546,2864,13345127)}
+    16567127+(y-5568)*4864+x
+}
+
+// Use only after the registered layer declines this sample. u,w are the
+// original Civic floating-point coordinates, before the south adjustment.
+@inline
+fn la_near_key(raw:[u8],u:f64,w:f64)->u64 {
+    if raw.len()!=LA_NEAR_BYTES || !(u>= -1546.0 && u<3318.0 && w>= -2443.0 && w<3317.0) {return 0}
+    let i=la_near_index(std.f64.floor(u).to_i32()+1546,std.f64.floor(w).to_i32()+2443)
+    if i<0 {return 0}
+    let b=raw[64+(i/2).to_u64()]
+    if i&1==0 {(b&15).to_u64()} else {(b>>4).to_u64()}
+}
+
+test "LA near surface never owns the registered districts" {
+    assert !la_near_valid([]) && la_near_key([], -1200.5, -1250.25)==0
+    assert la_near_index(0,0)==0 && la_near_index(4863,5759)==17501014
+    assert la_near_index(-1,55)== -1 && la_near_index(4864,15)== -1
+    assert la_near_index(0,5760)== -1 && la_near_index(0, -1)== -1
+    assert la_near_index(921,1068)== -1 && la_near_index(2920,2442)== -1
+    assert la_near_index(2921,1068)==la_near_index(920,1068)+1
+    assert la_near_index(921,2443)== -1 && la_near_index(4295,3067)== -1
+    assert la_near_index(4296,2443)==la_near_index(920,2443)+1
+    assert la_near_index(2295,3068)>=0 && la_near_index(2296,3068)== -1
+    assert la_near_index(1546,3568)== -1 && la_near_index(4296,3568)>=0
+    assert la_near_index(3545,5567)== -1 && la_near_index(3546,5567)>=0
+    assert la_near_index(0,5568)==16567127
+}

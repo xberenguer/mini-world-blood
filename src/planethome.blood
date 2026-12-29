@@ -1,0 +1,140 @@
+namespace projector
+
+// Camera flight in the upper half plane. Height is the actual optical
+// scale. Travelling one view-width has the same cost at every altitude.
+// A nearby return simply descends. A distant street-level start pulls
+// back just enough to cross the intervening ground before descending.
+@derive(Copy)
+struct PlanetFlight {
+    origin:EarthView=EarthView{},target:EarthView=EarthView{}
+    delta:f64=0.0,arc:f64=0.0,span:i64=0,elapsed:i64=0,stamp:i64=0
+}
+
+fn planet_route(from:EarthView,ms:i64)->PlanetFlight {
+    let home=planet_vegas(0,0,128)
+    home.ms=from.ms
+    let delta=earth_wrap(home.lon-from.lon)
+    // Unwrap the shorter longitude interval once, including at either
+    // pole. Never infer a heading from a near-zero cross product.
+    let dx=EARTH_RADIUS*EARTH_RAD*delta*std.f64.cos((home.lat+from.lat)*0.5*EARTH_RAD)
+    let dy=EARTH_RADIUS*EARTH_RAD*(home.lat-from.lat)
+    let distance=1.36*std.f64.sqrt(dx*dx+dy*dy)
+    // Keep the entire arc below the far stop without clipping its peak.
+    let cap=PLANET_FAR*1.92-0.92*from.alt
+    let k=distance/cap
+    let length=distance/std.f64.sqrt(std.f64.sqrt(1.0+k*k*k*k))
+    let dh=from.alt-home.alt
+    let c=1.0+(length*length+dh*dh)/(2.0*from.alt*home.alt)
+    let arc=std.f64.ln(c+std.f64.sqrt((c-1.0)*(c+1.0)))
+    let travel=std.f64.round(390.0+211.0*arc+3.1*std.f64.abs(delta)).to_i64()
+    PlanetFlight{origin:from,target:home,delta:delta,arc:arc,stamp:ms,span:travel}
+}
+
+priv fn planet_sinh(t:f64)->f64 {
+    if t<0.0001 {return t*(1.0+t*t/6.0)}
+    let e=std.f64.exp(t)
+    (e-1.0/e)*0.5
+}
+
+// Integrate smoothstep velocity over the two ramps. The longer landing
+// ramp settles to zero velocity and acceleration exactly at the Strip.
+priv fn planet_ramp(t:f64,r:f64)->f64 {
+    let k=t/r
+    r*k*k*k*(1.0-0.5*k)
+}
+fn planet_progress(t:f64)->f64 {
+    if t<=0.0 {return 0.0}
+    if t>=1.0 {return 1.0}
+    if t<0.21 {return planet_ramp(t,0.21)/0.73}
+    if t>0.67 {return 1.0-planet_ramp(1.0-t,0.33)/0.73}
+    (t-0.105)/0.73
+}
+
+fn planet_along(route:PlanetFlight,fraction:f64)->EarthView {
+    if fraction<=0.0 {return route.origin}
+    if fraction>=1.0 || route.arc<0.000000001 {return route.target}
+    let u=planet_progress(fraction)
+    let a=planet_sinh((1.0-u)*route.arc)/route.origin.alt
+    let b=planet_sinh(u*route.arc)/route.target.alt
+    let k=b/(a+b)
+    let h=planet_sinh(route.arc)/(a+b)
+    EarthView{ms:route.origin.ms,lat:route.origin.lat+(route.target.lat-route.origin.lat)*k,
+        lon:earth_wrap(route.origin.lon+route.delta*k),alt:std.f64.clamp(h,PLANET_NEAR,PLANET_FAR)}
+}
+
+fn planet_depart(mut a:AtlasSession,ms:i64) {
+    if a.flight.span!=0 {return}
+    a.flight=planet_route(a.input.pose.globe,ms)
+    a.began= -1
+    a.input=AtlasInput{mode:PLACE_EARTH,pose:a.input.pose,dirty:true}
+}
+
+fn planet_advance(mut a:AtlasSession,ms:i64)->bool {
+    if a.flight.span==0 {return false}
+    // A cold region or a missed refresh must not skip a portion of
+    // the approach. Camera time is independent of the simulation clock.
+    let dt=std.num.clamp(ms-a.flight.stamp,0,48)
+    if dt<=0 {return false}
+    a.flight.stamp=ms
+    a.flight.elapsed+=dt
+    let t=a.flight.elapsed.to_f64()/a.flight.span.to_f64()
+    a.input.pose.globe=planet_along(a.flight,t)
+    a.input.dirty=true
+    if a.flight.elapsed<a.flight.span {return false}
+    a.flight=PlanetFlight{}
+    true
+}
+
+test "F3 crosses the globe and the date line without a bearing or zoom discontinuity" {
+    let home=planet_vegas(0,0,128)
+    for lat in [ -90.0f64, -36.119627,0.0,34.053762,36.119627,80.0,90.0] {
+        for lon in [ -180.0f64, -118.242921, -115.173984,64.826016,141.757285,179.99] {
+            for high in [PLANET_NEAR,104000.0,9700000.0,PLANET_FAR] {
+                let start=EarthView{lat:lat,lon:lon,alt:high,ms:1000}
+                let r=planet_route(start,2200)
+                let q=planet_along(r,0.0)
+                assert q.lat==lat && q.lon==lon && q.alt==high && q.ms==1000
+                let peaks=0i32
+                let rising=true
+                for i in 1i32..512 {
+                    let p=planet_along(r,i.to_f64()/511.0)
+                    assert p.ms==1000 && p.alt>=PLANET_NEAR && p.alt<=PLANET_FAR
+                    assert std.f64.abs(earth_wrap(p.lon-home.lon))<=std.f64.abs(earth_wrap(q.lon-home.lon))+0.0000001
+                    assert std.f64.abs(p.lat-home.lat)<=std.f64.abs(q.lat-home.lat)+0.0000001
+                    assert std.f64.abs(std.f64.ln(p.alt/q.alt))<0.06
+                    if p.alt<q.alt-0.001 && rising {peaks+=1;rising=false}
+                    if p.alt>q.alt+0.001 {rising=true}
+                    if high==PLANET_FAR {assert p.alt<=q.alt+0.001}
+                    q=p
+                }
+                assert peaks<=1 && q.lat==home.lat && q.lon==home.lon && q.alt==home.alt
+                let box=planet_window(q)
+                assert box.inside && box.x==0 && box.y==0 && box.n==128
+            }
+        }
+    }
+}
+
+test "F3 pans while zooming and settles at street scale even across late refreshes" {
+    let a=atlas_idle()
+    a.input=atlas_camera(PLACE_EARTH)
+    a.input.pose.globe=EarthView{lat:90.0,lon:141.757285,alt:PLANET_FAR}
+    a.began=200
+    a.input.pinch=true
+    planet_depart(mut a,3200)
+    assert !a.input.pinch && !a.input.drag && a.began<0
+    assert !planet_advance(mut a,3200)
+    assert !planet_advance(mut a,3350)
+    assert a.flight.elapsed==48 && a.input.pose.globe.alt<PLANET_FAR && a.input.pose.globe.lat<90.0
+    planet_depart(mut a,3380)
+    assert a.flight.elapsed==48
+    let arrived=0i32
+    for i in 1i64..300 {
+        if planet_advance(mut a,3350+16*i) {arrived+=1}
+    }
+    assert arrived==1 && a.flight.span==0 && a.input.pose.globe.alt==PLANET_NEAR
+    let la=atlas_camera(PLACE_LA).pose.globe
+    let r=planet_route(la,0)
+    let mid=planet_along(r,0.45)
+    assert mid.alt>180000.0 && mid.lon>la.lon && mid.lon<r.target.lon
+}

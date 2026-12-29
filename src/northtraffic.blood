@@ -135,21 +135,35 @@ priv fn boulevard_car(mut out:[u32],mut tile:[u32],pan:Pan,point:RoadPoint,
 }
 
 fn north_driving(mut view:[u32],pan:Pan,ms:i64,t:VegasTime,mut rows:[Reservation],mut marks:[u64]) {
-    if !pan.north || !pan.extended || pan.y>=0 || pan.y< -2530 || pan.x>1030 ||
-        view.len()!=1280*832 || rows.len()!=14*192 || ms<0 || party_closure(t) {return}
+    dated_north_driving(mut view,pan,ms,t,mut rows,mut marks,ms)
+}
+fn dated_north_driving(mut view:[u32],pan:Pan,ms:i64,t:VegasTime,mut rows:[Reservation],mut marks:[u64],selected:i64) {
+    let stream=UrbanPass{}
+    continuation_project(mut view,pan,ms,t,mut rows,mut marks,mut stream,selected)
+}
+
+fn continuation_project(mut view:[u32],pan:Pan,ms:i64,t:VegasTime,mut rows:[Reservation],mut marks:[u64],mut stream:UrbanPass,selected:i64) {
+    if (stream.n==0 && (!pan.north || !pan.extended || pan.y>=0 || pan.y< -2530 || pan.x>1030 ||
+        view.len()!=1280*832)) || rows.len()!=14*192 || ms<0 || party_closure(t) {return}
     let day=std.num.clamp(t.daylight,0,256)
-    let visible=service_fade(ms,false)
+    let visible=service_fade(selected,false)
     if visible==0 {return}
     let sx=349.0-pan.x.to_f64()*0.5
     let sy= -375.0-pan.y.to_f64()*0.5
-    if sx>= -2.0 && sx<=1281.0 && sy>= -2.0 && sy<=833.0 {
+    if pan.road_backdrop {return}
+    if stream.n>0 && stream.n<256 {
+        let hue=boulevard_lamp(ms)
+        let prior=if stream.join.weight==0 {hue} else {boulevard_lamp(stream.join.outgoing)}
+        let p=RoadPoint{x:349.0,y: -375.0,dx:0.0,dy:0.0}
+        travel_head(mut stream,p,hue,prior,(174-day/4)*visible/256,[],false,false,2)
+    } else if stream.n==0 && sx>= -2.0 && sx<=1281.0 && sy>= -2.0 && sy<=833.0 {
         moving_spot(mut view,sx,sy,2,boulevard_lamp(ms),(174-day/4)*visible/256)
         region_mark(mut marks,sx.to_i32(),sy.to_i32(),3)
     }
     let road=strip_path()
     // Match panel_services: diversion suppresses the entire plate fleet.
     let reserved= !diverted(t)
-    let veto=fashion_cache_veto(ms,reserved)
+    let veto=fashion_cache_veto(selected,reserved)
     let tile=[0u32;20480]
     for lane in 0i32..2 {
         let base=lane.to_u64()*192
@@ -157,12 +171,14 @@ fn north_driving(mut view:[u32],pan:Pan,ms:i64,t:VegasTime,mut rows:[Reservation
         // Fully northern cameras skip the native plate. Regenerate the
         // same two booking batches on a dispatch or curb eligibility change.
         if rows[base].batch!=newest || rows[base].batch_hour!= -1 ||
-                (lane==0 && (!rows[base].north || rows[base].coach_veto!=veto)) {
+                rows[base+(newest%192).to_u64()].gate_delta!=strip_gate_delta(selected,ms,lane) ||
+                (lane==0 && (!rows[base].north || rows[base].coach_veto!=veto ||
+                    rows[base].red_reviewed!=fashion_reviewed(red_review(.FashionSouthToDrive)))) {
             let probe=Vec.filled(0,0u32)
             let log=TrafficHistory{}
             let empty=Vec.filled(0,0u32)
-            clipped_batch(mut probe,ms,day,-1,road,lane,strip_car_offset(),mut log,mut rows,mut empty,
-                true,PlateClip{},reserved)
+            dated_batch(mut probe,ms,day,-1,road,lane,strip_car_offset(),mut log,mut rows,mut empty,
+                true,PlateClip{},reserved,selected)
         }
         let clocks=boulevard_clocks(road,lane)
         let duration=clocks.duration
@@ -212,6 +228,13 @@ fn north_driving(mut view:[u32],pan:Pan,ms:i64,t:VegasTime,mut rows:[Reservation
             // clears it before fading short of the next pedestrian gate.
             let end=if lane==0 {374.0} else {425.0}
             let fade=std.num.clamp(((end+pos.y)*16.0).to_i32(),0,visible)
+            if stream.n>0 {
+                if fade>0 && boulevard_clear(std.f64.round(pos.x*2.0).to_i32(),std.f64.round(pos.y*2.0).to_i32()) {
+                    let car=SouthCar{ticket:ticket,paint:trip.paint,brake:pedal}
+                    let _=urban_mark(mut stream,pos,car,fade,[],[])
+                }
+                continue
+            }
             if fade>0 {boulevard_car(mut view,mut tile,pan,pos,trip,ms,day,pedal,fade,mut marks)}
         }
     }

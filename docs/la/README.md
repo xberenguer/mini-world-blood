@@ -109,7 +109,15 @@ include buildings too small to draw or built after the survey.
 [Freeway traffic](../../tools/terrain/LA_REGIONAL_TRAFFIC.md) follows
 30 paths across 1,044.54 km of roadway. The clock and published counts
 influence flow. There is no live vehicle tracking.
-The [globe and the Mojave](../world/README.md) have separate views in this edition.
+The public viewer opens separately from [Earth and the Mojave](../world/README.md).
+
+The [Linux wallpaper](../world/DESKTOP.md) keeps one camera across the
+two cities. Its [local street schedules](LOCALTRIPS.md) and
+[road checks](../ROADCHECKS.md#coverage-by-system) are separate from
+the public viewer's freeway survey. The desktop checks cover 4,954
+freeway links and distinguish 177,836 fully scheduled street directions
+from seven partial schedules. Coverage varies by road and direction.
+See also [bridge shadows](BUILDINGS.md#road-decks-on-the-connected-desktop).
 
 Measured locations and estimated behaviour play different roles. Vehicle
 movements, boats, window occupancy, lamp brightness and lighting colours
@@ -248,7 +256,11 @@ The last command serves only the staged page and its registered layers
 on an ephemeral loopback port. It exercises both raw gzip files and HTTP
 responses whose content encoding is gzip.
 
-Tests matched 93 public frames byte for byte across macOS,
+The [coastal edition](https://github.com/xberenguer/mini-world-blood/tree/la-coastal-20261229)
+checked 49 public frames. Its [offline viewer](https://github.com/xberenguer/mini-world-blood/releases/download/la-coastal-20261229/Los-Angeles.html)
+uses the earlier survey without the weather archive.
+
+The weather edition matched 93 public frames byte for byte across macOS,
 Linux and Chromium. The offline browser tests cover animation, fixed
 time, live time, winter and summer conversion, pause, four-way drag,
 click, zoom, resize and restart. See [credits](SOURCES.md) for the

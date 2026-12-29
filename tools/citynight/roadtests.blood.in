@@ -1,0 +1,93 @@
+namespace projector
+
+test "Urban night removes the spaced road sources without changing landscaping" {
+    let pts=[MapPin{x: -95.0,y:32.0},MapPin{x: -39.0,y:32.0}]
+    for kind in [MapKind.Street,MapKind.Road,MapKind.Freeway,MapKind.Slip,MapKind.Taxi] {
+        let w=MapWay{kind:kind}
+        let old=terrain_sheet(64,64)
+        let fresh=terrain_sheet(64,64)
+        city_paving(mut fresh)
+        roadside(mut old,w,pts)
+        roadside(mut fresh,w,pts)
+        for k in 0u64..old.ground.len() {assert old.ground[k]==fresh.ground[k]}
+        let lit=false
+        for k in 0u64..old.glow.len() {
+            lit=lit || old.glow[k]!=0
+            if kind==.Taxi {assert old.glow[k]==fresh.glow[k]}
+            else {assert fresh.glow[k]==0}
+        }
+        assert lit
+    }
+}
+
+test "Urban night crossing uses the winning pavement through both axes" {
+    let f=terrain_sheet(64,64)
+    city_paving(mut f)
+    let ew=[MapPin{x: -94.0,y:32.0},MapPin{x: -40.0,y:32.0}]
+    let ns=[MapPin{x: -67.0,y:5.0},MapPin{x: -67.0,y:59.0}]
+    for casing in [true,false] {
+        lay_road(mut f,ew,MapWay{kind:.Street},casing,false)
+        lay_road(mut f,ns,MapWay{kind:.Road},casing,false)
+    }
+    let cross=32u64*64+32
+    assert f.city[cross]==15
+    let quiet=city_road_mask(mut f,[],0,0,[])
+    for k in [cross,cross-17,cross+17,cross-17*64,cross+17*64] {assert taxi_marked(quiet,k)}
+    assert !taxi_marked(quiet,0)
+    // An actual overlying non-road wins, including all four subpixels.
+    lay_road(mut f,ew,MapWay{kind:.Tram,width:6},false,false)
+    assert f.city[cross]==0
+}
+
+test "Urban night masks three-step edge triggers and preserves roofs, banks and taxi lights" {
+    let f=terrain_sheet(16,16)
+    city_paving(mut f)
+    let k=8u64*16+8
+    f.zone[16*32+16]=1
+    city_mark(mut f,16,16,true)
+    f.zone[18*32]=8
+    city_mark(mut f,0,18,true)
+    f.vgt_quiet=Vec.filled(4,0u64)
+    f.vgt_quiet[1]=4
+    let airport=[2u64,0,0,0]
+    let q=city_road_mask(mut f,[],0,0,airport)
+    assert taxi_marked(q,k) && taxi_marked(q,k-3) && taxi_marked(q,k-48)
+    assert !taxi_marked(q,k-1) && !taxi_marked(q,k-16) && !taxi_marked(q,k+3)
+    assert !taxi_marked(q,9*16-3) && taxi_marked(q,9*16)
+    assert taxi_marked(q,1) && taxi_marked(q,66)
+    // West is now hidden by a facade projected from further south.
+    f.height[20*32+10]=6u32<<24
+    f.zone[10*32+16]=MAP_POND
+    let protected=city_road_mask(mut f,[],0,0,airport)
+    assert !taxi_marked(protected,k-3) && !taxi_marked(protected,k-48)
+    assert taxi_marked(protected,k)
+    let day=Vec.filled(256,0xb7a794u32)
+    day[k]=0x372420
+    let night=Vec.filled(256,0u32)
+    night[k]=0xedc381
+    let prior=night.clone()
+    survey_night(day,mut night,16,16,0,0,q)
+    survey_night(day,mut prior,16,16,0,0,[])
+    assert luma(prior[k-3])>luma(night[k-3])
+    assert luma(night[k])>120
+}
+
+test "Urban night keeps subpixel municipal positions and rejects obstructed cores" {
+    let f=terrain_sheet(24,24)
+    city_paving(mut f)
+    let k=12u64*24+12
+    f.zone[24*48+22]=MAP_POOL
+    f.height[24*48+25]=4u32<<24
+    city_visible(mut f)
+    assert !city_pool(mut f,12*64,12*64,[])
+    assert !city_pool(mut f,11*64,12*64,[])
+    for c in f.glow {assert c==0}
+    let airport=[0u64;9]
+    airport[(k+1)/64]=1u64<<((k+1)%64)
+    assert !city_pool(mut f,13*64,12*64,airport)
+    assert city_pool(mut f,13*64+20,12*64,[])
+    assert f.glow[k]==0 && f.glow[k-1]==0
+    assert luma(f.glow[k+1])>luma(f.glow[k+2]) && luma(f.glow[k+2])>0
+    assert f.glow[k+7]==0 && f.glow[k+1+4*24]==0
+    assert !city_poles_valid([]) && !city_poles_valid([0u8;16])
+}

@@ -93,7 +93,7 @@ test "Horseman's Park changes dust and footing with weather and blocks a hidden 
 }
 
 test "Horseman's Park keeps lights and rider aligned through an edge crop and rewind" {
-    let sun=Vec.filled(SOLAR_BASE,255u8)
+    let grid=SolarGrid{data:.Some(Vec.filled(SOLAR_BASE,255u8))}
     let pix=Vec.filled(2560*1664,0u32)
     let keys=Vec.filled(patch_cells(),1u64)
     let ref=Vec.filled(100*77,0u32)
@@ -107,7 +107,7 @@ test "Horseman's Park keeps lights and rider aligned through an edge crop and re
         let tiles=0u64
         for k in mut keys {k=1}
         clear_damage(mut keys)
-        barrel_draw(mut pix,mut keys,mut tiles,p,sun,vegas_date(ms),barrel_at(ms))
+        barrel_draw(mut pix,mut keys,mut tiles,p,grid,vegas_date(ms),barrel_at(ms))
         let changed=0i32
         let count=0i32
         for j in 0u64..ref.len() {
@@ -131,4 +131,65 @@ test "Horseman's Park keeps lights and rider aligned through an edge crop and re
     }
     ascii_finish(mut pix,keys)
     assert ascii_frame(pix)
+
+    // A dirt sample beside the lip on Dec 27 at 15:30 PST. Move the
+    // synthetic horizon on and off while keeping the actual pose fixed.
+    let winter=1798414200000i64
+    let field=Vec.filled(SUN_TILES,0u8)
+    grid.x=SOLAR_W-SUN_W
+    let col=(7952-2*NORTH_LEFT)/2
+    let row=( -2994-2*NORTH_TOP)/2
+    field[((row/2)*SUN_W+col/2-grid.x).to_u64()]=255
+    grid.shade=.Some(field)
+    let bare=0u32
+    let lip=0u32
+    for step in 0i32..5 {
+        let p=valley_pan(6680+step%2, -3328+step%2)
+        let tiles=0u64
+        grid.bands=if step==3 {2i32} else {3}
+        grid.strength=if step==0 || step==4 {0i32} else {73}
+        barrel_draw(mut pix,mut keys,mut tiles,p,grid,vegas_date(winter),barrel_at(winter))
+        let k=(( -2994-p.y)*2560+7952-p.x).to_u64()
+        if step==0 {bare=pix[k];lip=pix[k+1]}
+        assert bare!=0 && lip!=0 && pix[k+1]==lip
+        if step==1 || step==2 {
+            assert pix[k]==solar_tone(bare,73) && pix[k]!=bare
+        } else {assert pix[k]==bare}
+    }
+}
+
+test "Horseman's Park averages four horizon cells across negative Y without double shading" {
+    // The even corner is the last column and row of one SUN1 tile.
+    // Half a sample to the right and down touches four different tiles.
+    let x=7960i32
+    let y= -3014i32
+    let col=(x-2*NORTH_LEFT)/4
+    let row=(y-2*NORTH_TOP)/4
+    let left=SOLAR_W-SUN_W
+    let i=(row*SUN_W+col-left).to_u64()
+    let mask=Vec.filled(SOLAR_BASE,0u8)
+    let k=32+2*(row*SOLAR_W+col).to_u64()
+    let stride=2*SOLAR_W.to_u64()
+    for off in [k,k+2,k+stride,k+stride+2] {mask[off+1]=15}
+    assert barrel_open(mask,x+1,y+1)
+    let field=Vec.filled(2*SUN_TILES,0u8)
+    let below=i+SUN_W.to_u64()
+    field[SUN_TILES+i]=15
+    field[i+1]=255
+    field[below]=128
+    field[SUN_TILES+below+1]=48
+    let g=SolarGrid{x:left,strength:100,shade:.Some(field)}
+    assert barrel_power(g,mask,x,y)==22
+    assert barrel_power(g,mask,x+2,y)==100
+    assert barrel_power(g,mask,x,y+2)==50
+    assert barrel_power(g,mask,x+2,y+2)==9
+    assert barrel_power(g,mask,x+1,y+1)==45
+    // A mixed-height tile ignores short tips. A missing neighbour
+    // invalidates the whole interpolation, never just one quarter of it.
+    mask[k]=1
+    assert barrel_power(g,mask,x,y)==0 && barrel_power(g,mask,x+1,y+1)==40
+    mask[k+stride+3]=0
+    assert !barrel_open(mask,x+1,y+1)
+    g.y=row+1
+    assert barrel_power(g,mask,x+2,y)==0
 }

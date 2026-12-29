@@ -1,0 +1,96 @@
+namespace projector
+
+test "NYE pair eligibility follows both selected legs without moving the trip clock" {
+    let road=strip_path()
+    let south=first_light(road,0)
+    let north=first_light(road,1)
+    let phase=1798795800000i64
+    let hours=[DispatchHour{};41]
+    for delta in [-23400000i64,-14400000,0,3600000,86400000] {
+        let actual=strip_gate_delta(phase+delta,phase,0)
+        assert actual==delta
+        let cut=0i32
+        let allowed=0i32
+        let newest=driver_ticket(phase,0)
+        for ticket in newest-510..newest+310 {
+            let plan=car_plan(ticket,0)
+            if plan.home {continue}
+            let a=gated_trip(ticket,0,south,north,-1,mut hours,actual)
+            let b=gated_trip(ticket+plan.visit,1,north,south,-1,mut hours,actual)
+            assert a.id==b.id && a.paint==b.paint
+            if a.id==0 {cut+=1;continue}
+            if delta==0 {assert a.start>=1798797600000}
+            allowed+=1
+            assert b.previous==a.start && b.wait==driver_red(a.start,south) && a.start<b.start
+            assert b.home && !a.home && b.prior==a.prior+1
+            assert !strip_diversion(vegas_date(a.start+delta),a.id)
+            assert !strip_diversion(vegas_date(b.start+delta),b.id)
+            assert a.start>=ticket_time(ticket,0) && a.start<ticket_time(ticket+1,0)
+        }
+        assert cut>0
+        if delta>=0 {assert allowed>0}
+    }
+    for lane in 2i32..12 {assert strip_gate_delta(phase+3600000,phase,lane)==0}
+    for lane in [0i32,1,12,13] {
+        assert strip_gate_delta(phase,phase+3600000,lane)== -3600000
+        assert strip_gate_delta(phase-5*86400000,phase-6*86400000,lane)==0
+        assert strip_gate_delta(phase+5*86400000,phase+6*86400000,lane)==0
+    }
+}
+
+test "NYE gate projections retain prior rotations and exact dispatch positions" {
+    let path=sands_path()
+    let a=first_light(path,12)
+    let b=first_light(path,13)
+    let hours=[DispatchHour{};41]
+    // A selected date one day earlier changes eligibility during a
+    // prior rotation. It must not change a surviving booking today.
+    let phase=1798857000000i64
+    let newest=driver_ticket(phase,12)
+    let common=0i32
+    for ticket in newest-1000..newest+1000 {
+        let plan=car_plan(ticket,12)
+        if plan.home {continue}
+        let same=driver_trip(ticket,12,a,b,-1,mut hours)
+        let shifted=gated_trip(ticket,12,a,b,-1,mut hours,-86400000)
+        let home=gated_trip(ticket+plan.visit,13,b,a,-1,mut hours,-86400000)
+        assert shifted.id==home.id
+        if same.id==0 || shifted.id==0 {continue}
+        assert shifted==same && home.previous==same.start
+        common+=1
+    }
+    assert common>20
+    // Exact buffer around the current 6-hour visit plus ticket ring.
+    let beginning=1798767000000i64-7*3600000
+    let finish=1798797600000i64+7*3600000
+    for lane in [0i32,1,12,13] {
+        assert lane_slots(lane)>192
+        assert strip_gate_delta(beginning-1,beginning-2,lane)==0
+        assert strip_gate_delta(beginning,beginning-2,lane)==2
+        assert strip_gate_delta(finish,finish-1,lane)==1
+        assert strip_gate_delta(finish+1,finish,lane)==0
+    }
+}
+
+test "NYE rejected tickets can reopen and rewind inside the same cached slot" {
+    let road=strip_path()
+    let south=first_light(road,0)
+    let north=first_light(road,1)
+    let motion=1798795800000i64
+    let newest=driver_ticket(motion,0)
+    let hours=[DispatchHour{};41]
+    let rows=Vec.filled(14*192,Reservation{})
+    let restored=0i32
+    for ticket in newest-96..newest {
+        let k=(ticket%192).to_u64()
+        assert booking(ticket,0,south,north,-1,mut hours,mut rows).id==0
+        let after=gated_booking(ticket,0,south,north,-1,mut hours,mut rows,3600000)
+        assert after==gated_trip(ticket,0,south,north,-1,mut hours,3600000)
+        if after.id!=0 {restored+=1}
+        assert rows[k].ticket==ticket && rows[k].gate_delta==3600000
+        assert booking(ticket,0,south,north,-1,mut hours,mut rows).id==0
+        assert rows[k].gate_delta==0
+        assert gated_booking(ticket,0,south,north,-1,mut hours,mut rows,3600000)==after
+    }
+    assert restored>0
+}

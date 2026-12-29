@@ -6,6 +6,28 @@
 
 ## 29 December 2026
 
+### Combined desktop and Baker verification
+
+This tree joins the Linux desktop work in #174 and the [Baker
+camera](docs/world/BAKER.md#follow-the-boulevard) in #175. The regional
+desktop controls in [Desktop](docs/world/DESKTOP.md) apply to Linux.
+The Mac wallpaper still presents the Vegas camera. The Mac command line
+can render LA, the drive and Earth separately.
+
+The Apple Silicon release passed 2,985 guarded tests, 656 full printable
+frames, five fixed views with rewind and two 96-frame resize runs. Two
+signed window runs passed with four backing sizes. In the last run one
+submission gap reached 66 ms. The browser worker and local Chrome build
+completed the drive, including 48 reference views and the Baker camera.
+The Spring Street stop changes the default journey to 15,883,682 ms.
+The updated timing and frame checks use native Blood output.
+
+Next, connect the Cocoa window to the shared atlas and LA survey without
+changing click-through or the held Vegas view. Invalidate cached upload
+rows on both scene transitions. Exercise zoom, drag, return to the Strip,
+restart, missing maps and the weather clock in a signed build before
+claiming desktop parity. Check Linux and the published viewer separately.
+
 ### Beyond I-15
 
 [Explore the Mojave offline](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-regional-20261229/Regional.html) or compare
@@ -19,7 +41,14 @@ All 25 new road frames matched on macOS and Linux. The offline browser
 test matched 52 native views and repeated selections, including recovery
 from disconnected stops. The 200 m survey and the older 50 m corridor
 file remain usable. [Next steps](docs/world/README.md#connect-the-valleys-passes-and-roads-between-the-two-cities)
-start with checking the ramps and directions through Baker.
+continue with the [Baker Boulevard camera](docs/world/BAKER.md#follow-the-boulevard).
+
+The optional camera follows 109 points between two southbound ramps.
+It passes within 25 m of the thermometer. All 45 Baker captures matched
+on Mac and Linux. The browser reproduced the same day, night, section
+and elapsed views. Both joins preserve the freeway timetable and ordinary
+view. Before the car can take this branch, reconcile the surveyed ramp
+ends, verify lanes and implement the signal and through stop.
 
 ### Earth and the 96 regional skies
 

@@ -65,22 +65,104 @@ fn la_highway_count(path:LaHighway,h:RimHour)->i64 {
     (total+(h.key+path.id)%2)/2
 }
 
-fn la_highway_pass(path:LaHighway,h:RimHour,n:i64,j:i64)->RimPass {
-    let ticket=h.key*1048576+path.id*16384+j
-    let start=3598000*j/n
-    let width=3598000*(j+1)/n-start
-    let stamp=h.key*3600000+1000+start+width*auto_seed(ticket,769).to_i64()/1000000
-    RimPass{ticket:ticket,stamp:stamp,paint:auto_seed(ticket,1069)/100}
+// The demand is the original hourly budget. A schedule is a clock,
+// never an observation of lane count. At most 2300 starts per clock
+// leave room for both headway and continuous driver variation.
+// The clocks partition every j exactly.
+const LA_CLOCK_CAP:i64=2300
+
+@inline
+fn la_clock_count(n:i64)->i64 {(n+LA_CLOCK_CAP-1)/LA_CLOCK_CAP}
+
+@inline
+fn la_clock_size(n:i64,clocks:i64,r:i64)->i64 {(n+clocks-1-r)/clocks}
+
+@derive(Copy)
+struct LaRoadStream {
+    base:i64,seed:i64,origin:i64,clocks:i64,rank:i64,size:i64
+    gap:i64,swing:i64,minimum:i64,wave:f64
 }
 
-// Invert the common speed integral to bound the admissions capable
-// of reaching a visible span. The two admission margins are in ms.
-fn la_highway_cut(flow:LaFlow,d:f64,n:i64)->i64 {
+fn la_road_stream(path:LaHighway,h:RimHour,n:i64,r:i64)->LaRoadStream {
+    let clocks=la_clock_count(n)
+    let size=la_clock_size(n,clocks,r)
+    let gap=la_clock_gap(size)
+    // Cubic interpolation changes by at most 1.5/64 per ticket.
+    // Leave room for integer rounding and two opposite driver waves.
+    let swing=7*(gap-1500)
+    let minimum=gap-(3*swing+63)/64-1
+    let wave=(minimum-1500).to_f64()/730.0
+    LaRoadStream{base:h.key*1048576+path.id*16384,origin:h.key*3600000,
+        seed:(path.id*37+h.key*191+r*13)*8192,clocks:clocks,rank:r,
+        size:size,gap:gap,swing:swing,minimum:minimum,wave:wave}
+}
+
+// Use 1.68 s where it fits. Even the busiest clock keeps at least
+// 1529 ms and leaves 36 ms of slack per start for unequal Rim gaps.
+@inline
+fn la_clock_gap(size:i64)->i64 {std.num.min(1680i64,3600000/size-36)}
+
+// Dephase equal-volume lanes over 64 starts without letting a
+// reservation cross either hour edge. Maximum shift is 1260 ms.
+@inline
+fn la_clock_point(stream:LaRoadStream,block:i64)->f64 {
+    if block==0 || (block+1)*64>=stream.size {return 0.0}
+    (auto_seed(stream.seed+block,1951)-500000).to_f64()*0.000002
+}
+
+fn la_clock_shift(stream:LaRoadStream,k:i64)->i64 {
+    let a=la_clock_point(stream,k/64)
+    let b=la_clock_point(stream,k/64+1)
+    let f=la_101_taper((k%64).to_f64()/64.0)
+    ((a+(b-a)*f)*stream.swing.to_f64()).to_i64()
+}
+
+// Each clock has its own ordered Rim gaps. The hourly ordinal j and
+// the paint stay identical at every station, camera and zoom.
+fn la_highway_pass(stream:LaRoadStream,k:i64)->RimPass {
+    let ticket=stream.base+stream.clocks*k+stream.rank
+    let stamp=stream.origin+rim_pass_offset(stream.seed,stream.size,k,stream.gap)
+    RimPass{ticket:ticket,stamp:stamp+la_clock_shift(stream,k),paint:auto_seed(ticket,1069)/100}
+}
+
+// Invert the shared speed integral for one ordered clock. The ordinal
+// only locates the enclosing group because actual gaps are unequal.
+fn la_highway_cut(flow:LaFlow,d:f64,size:i64)->i64 {
     let x=d-flow.base
     if x<=0.0 {return 0}
     let a=flow.rate
+    if x>=3600.0*(a+3600.0*flow.delta) {return size}
     let t=2.0*x/(a+std.f64.sqrt(std.f64.max(0.0,a*a+4.0*flow.delta*x)))
-    std.num.clamp(((1000.0*t-1000.0)*n.to_f64()/3598000.0).to_i64(),0i64,n)
+    std.num.clamp((t*size.to_f64()/3600.0).to_i64(),0i64,size)
+}
+
+// At most 17 m of progression plus 0.24 x 0.365 s at 24.5 m/s.
+// Include both partial groups and filter by the final station.
+const LA_TRAVEL_PAD:f64=20.0
+// Add 1.26 seconds at 24.5 m/s for the nominal group inversion only.
+const LA_SEARCH_PAD:f64=52.0
+
+fn la_highway_window(flow:LaFlow,near:f64,far:f64,size:i64)->(i64,i64) {
+    let first=la_highway_cut(flow,near-LA_SEARCH_PAD,size)/4*4
+    let last=la_highway_cut(flow,far+LA_SEARCH_PAD,size)/4*4+4
+    (first,std.num.min(size,last))
+}
+
+@derive(Copy)
+struct LaRoadTime {
+    ms:i64,metres:f64,speed:f64
+}
+
+fn la_road_time(flow:LaFlow,ms:i64)->LaRoadTime {
+    let seconds=(ms-flow.hour.key*3600000).to_f64()*0.001
+    LaRoadTime{ms:ms,metres:la_101_distance(flow,ms),speed:flow.rate+2.0*flow.delta*seconds}
+}
+
+// Always use the current speed for the small driver correction, even
+// for an earlier hour's ticket. Age zero remains the exact admission.
+fn la_highway_station(flow:LaFlow,now:LaRoadTime,pass:RimPass,stream:LaRoadStream)->f64 {
+    let slip=rim_advance_ms(now.ms-pass.stamp,pass.ticket,stream.size)
+    now.metres-la_101_distance(flow,pass.stamp)+now.speed*0.001*stream.wave*slip
 }
 
 // Each link has the regional road index in the low twenty bits,
@@ -102,4 +184,211 @@ fn la_highway_pin(roads:[u8],key:u32,t:f64)->LaVehiclePin {
     let u=if reverse {1.0-t} else {t}
     let inv=(if reverse { -1.0} else {1.0})/std.f64.sqrt(de*de+dn*dn)
     LaVehiclePin{east:e+a+u*de,north:n+b+u*dn,de:de*inv,dn:dn*inv}
+}
+
+// The registration is replaceable without changing bookings. Runs are
+// half-open LRT1 stations in metres, increasing in travel direction.
+// Only use centered, continuous general lanes on the reviewed edition.
+// A zero count keeps the original single representative axis.
+@derive(Copy)
+struct LaLaneRun {
+    first:f64=0.0,end:f64=0.0,count:i32=0,before:i32=0,after:i32=0
+}
+
+// OpenStreetMap contributors, ODbL 1.0, 2026-12-29. LRT1 stations
+// in cm on the 2026 Census axes. See openstreetmap.org/copyright.
+// The last field is the usable centered subset. Width alone never
+// establishes a lane count.
+// Reject unresolved roles, auxiliary assignments, discontinuities,
+// cramped peers and sharp turns. Keep the same pitch at every zoom.
+// SR 60 at Wilcox: four GP on each side, supported by 2024 HPMS
+// and Caltrans ML 773222/773221 and 773232/773233. Station evidence
+// crosses the 434/435 seam even on partially known link 4590.
+const LA_LANE_HEAD:[u64;31]=[
+    0u64,6,10,26,41,46,52,69,83,86,88,95,105,105,105,110,114,118,120,122,123,127,129,134,140,143,145,157,166,173,179
+]
+const LA_LANE_SPANS:[(i32,i32,i32);179]=[
+    // I-10 path 0
+    (875538i32,992143i32,2i32),(992143,1122103,3),(1122103,1238593,2),(1538607,1657519,2),
+    (1670759,1884193,2),(2287987,2426104,3),
+    // I-10 path 1
+    (146292,288611,3),(1043379,1216879,2),(1307702,1444607,2),(1444607,1579593,3),
+    // I-405 path 2
+    (281455,382287,3),(506767,687105,3),(691479,839342,3),(850733,1036880,3),
+    (1068896,1182587,3),(1222571,1409867,3),(1738655,1956194,2),(2044592,2259293,3),
+    (2344860,2499992,3),(2572236,2677535,3),(3018187,3119776,3),(4797369,4914380,3),
+    (5030538,5217998,3),(5222728,5363995,3),(6191753,6347328,3),(7400337,7503721,3),
+    // I-405 path 3
+    (1552471,1698211,3),(1701380,1811331,3),(2476302,2664920,3),(2947587,3064932,3),
+    (3439803,3632487,3),(3638725,3789743,3),(3850731,3954865,3),(4528918,4649356,2),
+    (5105334,5296287,2),(5320493,5509403,2),(5595220,5939344,2),(6485091,6653564,3),
+    (6657192,7049375,3),(7220866,7327651,3),(7572296,7693640,2),
+    // I-105 path 4
+    (746308,955483,3),(1014179,1140157,2),(1498714,1977224,2),(2333229,2523197,2),
+    (2598665,2699756,2),
+    // I-105 path 5
+    (572959,727582,2),(935622,1080452,2),(1139387,1521319,2),(1629605,1765355,2),
+    (2006077,2114552,3),(2411322,2527897,2),
+    // I-210 path 6
+    (0,730016,3),(816265,961795,3),(2571924,2721033,4),(2835690,2998318,4),
+    (3175388,3302481,4),(3317465,3574151,4),(4160153,4344163,4),(4365744,4516638,4),
+    (4549795,4655632,4),(4655632,4779629,3),(4847956,5248353,3),(5452086,5614958,3),
+    (5873301,5975802,4),(6057964,6234688,3),(6257324,6503647,3),(6509578,6660119,3),
+    (6920397,7040318,3),
+    // I-210 path 7
+    (114259,754280,3),(810130,1061661,3),(1198973,1335122,3),(1441444,1563681,3),
+    (1599251,1861153,3),(2534875,2676911,4),(2697733,2866481,4),(3472622,3694978,4),
+    (3708204,3861328,4),(3884179,3984352,4),(3997925,4212087,4),(4394099,4527230,4),
+    (4544636,5340923,4),(6328181,6992669,3),
+    // I-5 path 8
+    (1161576,1334610,2),(1339100,1443210,2),(1444944,2117038,2),
+    // I-5 path 9
+    (722686,985416,2),(987697,1413382,2),
+    // I-605 path 10
+    (0,633096,3),(714626,835457,2),(1042205,1150964,3),(1179835,1322805,3),
+    (1595915,2068620,3),(2822482,3184057,3),(3345190,4062146,2),
+    // I-605 path 11
+    (51981,257572,2),(458776,800251,2),(1009612,1297518,3),(1427685,1662167,3),
+    (1676550,2270674,3),(2273938,2499523,3),(2760218,2872817,3),(3231318,3403289,3),
+    (3499550,3774968,3),(3818301,4077901,3),
+    // SR 118 path 14
+    (12028,133029,2),(524676,704668,3),(903293,1018442,3),(1550119,1848211,3),
+    (1905368,2216722,3),
+    // SR 118 path 15
+    (21256,212118,3),(705000,976640,3),(1472316,1624182,3),(1786240,1951531,3),
+    // I-110 path 16
+    (1175344,1283614,2),(2204987,2354881,2),(2358225,2841335,2),(3023257,3200114,2),
+    // I-110 path 17
+    (161708,348531,2),(478335,1167122,2),
+    // I-710 near Willow. Three mapped through lanes each way,
+    // ML 774389/774411, six combined HPMS. Local peer gap >=16 m
+    // on whole links including 245 m beyond both ends.
+    // I-710 path 18
+    (2940141,3103353,3),
+    // I-710 SB after the Willow on-ramp. Ways 864135845 and 185741148,
+    // ML 777263/777254. Stop before the unmasked PCH bridge on 3350.
+    (3149954,3266389,3),
+    // I-710 path 19
+    (852430,1005776,3),
+    // I-5 path 20
+    (10139,225345,3),(225345,424086,4),(424086,583265,3),(583265,889793,4),
+    // I-5 path 21
+    (0,358612,4),(358612,685656,3),
+    // I-5 path 22
+    (108558,282855,3),(380514,523228,3),(1760712,1910633,3),(1910633,2029869,2),
+    (2583244,2696581,3),
+    // I-5 path 23
+    (0,276642,2),(747309,854622,2),(854622,1049938,3),(1999640,2320676,3),
+    (2326636,2540950,3),(2544249,2694447,3),
+    // SR 91 path 24
+    (7828,128157,2),(212615,347412,3),(941221,1140592,3),
+    // SR 91 path 25
+    (416896,519612,3),(595847,699561,3),
+    // SR 60 path 26
+    (104309,337424,3),(816722,1047769,4),(1047769,1189237,3),(1410941,1521349,4),
+    (1521349,1770271,3),(1964675,2507258,4),(2608643,2791450,3),(2834794,3443500,3),
+    (3447069,3616494,3),(4006340,4140568,3),(4140568,4243208,2),(4253401,4445861,2),
+    // SR 60 path 27
+    (41984,484458,3),(842062,1404280,3),(1412362,1661683,3),(1714350,2128155,3),
+    (2323730,2432099,4),(2432099,2580433,3),(2772073,3480159,3),(3480159,3693060,4),
+    (3947137,4080348,4),
+    // I-10 path 28
+    (118992,299511,3),(350671,594838,3),(632423,772000,3),(865746,1019278,3),
+    (3212653,3465615,4),(3744734,4033977,4),(4033977,4176734,2),
+    // I-10 path 29
+    (118484,231710,2),(231710,694079,4),(1739135,1895208,3),(2804150,2972512,2),
+    (3609154,3915179,3),(3997973,4259871,3)
+]
+
+fn la_lane_run(path:LaHighway,s:f64)->LaLaneRun {
+    if path.id<0 || path.id>=30 || s<0.0 {return LaLaneRun{}}
+    let id=path.id.to_u64()
+    let lo=LA_LANE_HEAD[id]
+    let end=LA_LANE_HEAD[id+1]
+    let hi=end
+    while lo<hi {
+        let mid=(lo+hi)/2
+        if s<LA_LANE_SPANS[mid].1.to_f64()*0.01 {hi=mid} else {lo=mid+1}
+    }
+    if lo>=end {return LaLaneRun{}}
+    let span=LA_LANE_SPANS[lo]
+    let first=span.0.to_f64()*0.01
+    if s<first {return LaLaneRun{}}
+    // All touching entries also share a source way or a signed node.
+    let run=LaLaneRun{first:first,end:span.1.to_f64()*0.01,count:span.2}
+    if lo>LA_LANE_HEAD[id] && LA_LANE_SPANS[lo-1].1==span.0 {
+        run.before=LA_LANE_SPANS[lo-1].2
+    }
+    if lo+1<end && LA_LANE_SPANS[lo+1].0==span.1 {
+        run.after=LA_LANE_SPANS[lo+1].2
+    }
+    run
+}
+
+@derive(Copy)
+struct LaLaneMove {station:f64,side:f64=0.0,gain:f64=1.0}
+
+// Rank zero remains an unbroken representative on unknown pavement.
+// A position is used only once. Existing ranks divide cyclically among
+// their own disjoint positions when the verified section has extra room.
+@inline
+fn la_lane_index(stream:LaRoadStream,k:i64,count:i32)->i32 {
+    let places=std.num.max(1i32,count).to_i64()
+    if stream.rank>=places {return -1}
+    if stream.clocks>=places {return stream.rank.to_i32()}
+    let choices=(places-1-stream.rank)/stream.clocks+1
+    (stream.rank+stream.clocks*(k%choices)).to_i32()
+}
+
+// Ranks expand from the inside outward, alternating sides. At a
+// connected 4 -> 3 cut all three continuing ranks retain their order.
+@inline
+fn la_lane_side(count:i32,index:i32)->f64 {
+    let rank=if index%2==0 { -index} else {index+1}
+    1.77*(rank-(if count%2==0 {1i32} else {0})).to_f64()
+}
+
+// Positive side is left of the signed travel direction. Surviving
+// ranks keep moving through connected changes. A split clock returns
+// to a common reference before its allocation changes. Other cars
+// fade only on fully separated paths, never into the central car.
+fn la_lane_move(run:LaLaneRun,s:f64,stream:LaRoadStream,k:i64,pass:RimPass)->LaLaneMove {
+    if run.count<2 || run.count>4 || s<run.first || s>=run.end {
+        return LaLaneMove{station:s,gain:if stream.rank==0 {1.0} else {0.0}}
+    }
+    let index=la_lane_index(stream,k,run.count)
+    if index<0 {return LaLaneMove{station:s,gain:0.0}}
+    let side=la_lane_side(run.count,index)
+    let edge=std.f64.min(s-run.first,run.end-s)
+    let gain=1.0
+    let lateral=side
+    if edge<245.0 {
+        let other=if s-run.first<run.end-s {run.before} else {run.after}
+        let common=if other>0 && std.num.max(other,run.count).to_i64()<=stream.clocks {
+            std.num.min(other,run.count)
+        } else {1i32}
+        if stream.rank<common.to_i64() {
+            let at=la_lane_side(common,stream.rank.to_i32())
+            lateral=at+(side-at)*la_101_taper(edge/150.0)
+        } else {gain=la_101_taper((edge-150.0)/95.0)}
+    }
+    // A shared progression preserves order. A split clock gives each
+    // position a distinct Rim subclock within a bounded phase window.
+    // Split neighbors have at least two full start gaps between them.
+    // A lane can gradually gain and give back a few metres. Smooth
+    // the change over 630 m. Its phase is independent of the hour.
+    let cycle=(s-run.first+index.to_f64()*247.0)/630.0
+    let segment=cycle.to_i64()
+    let swing=1.0-2.0*la_101_taper(cycle-segment.to_f64())
+    let shift=(if segment%2==0 {swing} else { -swing})*9.0*side/(1.77*(run.count-1).to_f64())
+    if stream.rank+stream.clocks<run.count.to_i64() && k>0 && k+1<stream.size {
+        let parts=(run.count.to_i64()-1-stream.rank)/stream.clocks+1
+        let size=la_clock_size(stream.size,parts,k%parts)
+        let seed=stream.seed+(index.to_i64()+1)*9973
+        let offset=rim_pass_offset(seed,size,k/parts,1680)
+        let phase=(pass.stamp-stream.origin-offset).to_f64()
+        shift+=std.f64.clamp(phase*0.009, -8.0,8.0)
+    }
+    let free=la_101_taper((edge-155.0)/330.0)
+    LaLaneMove{station:s+shift*free,side:lateral,gain:gain}
 }

@@ -88,7 +88,19 @@ fn west_streams(mut view:[u32],mut marks:[u64],cover:[u8],pan:Pan,motion:i64,
 
 priv fn west_traffic_range(mut view:[u32],mut marks:[u64],cover:[u8],pan:Pan,motion:i64,
         t:VegasTime,mut books:[SouthBook],first:i32,limit:i32,shade:RoadShade,registered:bool)->i32 {
-    if view.len()!=1280*832 || cover.len()!=WEST_SUN_BYTES {return 0}
+    let stream=UrbanPass{}
+    west_project(mut view,mut marks,cover,pan,motion,t,mut books,first,limit,shade,registered,mut stream)
+}
+
+fn west_project(mut view:[u32],mut marks:[u64],cover:[u8],pan:Pan,motion:i64,
+        t:VegasTime,mut books:[SouthBook],first:i32,limit:i32,shade:RoadShade,registered:bool,mut stream:UrbanPass)->i32 {
+    reviewed_west(mut view,mut marks,cover,pan,motion,t,mut books,first,limit,shade,
+        registered,mut stream,red_review(.WashingtonEastToValleySouth))
+}
+
+priv fn reviewed_west(mut view:[u32],mut marks:[u64],cover:[u8],pan:Pan,motion:i64,
+        t:VegasTime,mut books:[SouthBook],first:i32,limit:i32,shade:RoadShade,registered:bool,mut stream:UrbanPass,rule:RedReview)->i32 {
+    if (stream.n==0 && view.len()!=1280*832) || cover.len()!=WEST_SUN_BYTES {return 0}
     let clock=south_clock(motion,(0,0))
     let day=std.num.clamp(t.daylight,0,256)
     let left=pan.x.to_f64()*0.5-4.0
@@ -99,12 +111,13 @@ priv fn west_traffic_range(mut view:[u32],mut marks:[u64],cover:[u8],pan:Pan,mot
     for id in first..limit {
         let line=if id<4 {NorthLine{road:west_road(id),count:west_count(id)}}
             else {NorthLine{road:durango_road(id-4),count:durango_count(id-4)}}
-        if !south_in_frame(line.road,pan) || (id>=4 && !south_cars_visible(line.road,pan)) {continue}
+        if !urban_road(stream,line.road,pan) || (stream.n==0 && id>=4 && !south_cars_visible(line.road,pan)) {continue}
         let demand=north_demand(line,clock)
         for lane in 0i32..line.road.lanes {
+            if pan.road_backdrop {break}
             let slot=west_car_slot(id,lane)
             let turn=if registered && id==1 && lane==1 {
-                valley_plan(line,motion,mut books)
+                valley_plan(line,motion,mut books,rule)
             } else {ValleyTurn{}}
             let moved=false
             let count=if turn.car.ticket>0 && slot<books.len() {
@@ -114,15 +127,19 @@ priv fn west_traffic_range(mut view:[u32],mut marks:[u64],cover:[u8],pan:Pan,mot
             } else if slot<books.len() {
                 booked_south(mut cars,line.road,lane,motion,demand,mut books[slot])
             } else {south_lane(mut cars,line.road,lane,motion,demand)}
-            if moved {total+=valley_draw(mut view,mut marks,cover,pan,day,turn,motion,shade)}
+            if moved {total+=turn_project(mut view,mut marks,cover,pan,day,turn,motion,shade,mut stream)}
             let segment=line.road.size-2
             let offset=west_offset(id,lane)
             for j in 0u64..count {
                 let car=cars[j]
                 let p=south_lane_point(line.road,car.metres,offset,mut segment)
-                if p.x<left || p.y<top || p.x>left+1288.0 || p.y>top+840.0 {continue}
+                if (stream.n==0 && (p.x<left || p.y<top || p.x>left+1288.0 || p.y>top+840.0)) {continue}
                 let fade=south_sight(line.road,lane,car.metres.to_i32())
                 if fade==0 {continue}
+                if stream.n>0 {
+                    if urban_mark(mut stream,p,car,fade,cover,[]) {total+=1}
+                    continue
+                }
                 let shadow=shade.power>0 && durango_shadow(mut view,cover,pan,p,shade,fade)
                 let drawn=road_car_pixels(mut view,pan,p,car,day,fade,bands[..0],cover)
                 if drawn {total+=1}
@@ -131,17 +148,20 @@ priv fn west_traffic_range(mut view:[u32],mut marks:[u64],cover:[u8],pan:Pan,mot
                 }
             }
         }
+        if pan.road_backdrop || stream.n>=256 {continue}
         let curb=west_offset(id,line.road.lanes-1)+2.7
         for i in 0u64..line.road.stops {
             let g=line.road.gates[i]
             let p=south_point(line.road,g.metre.to_f64(),curb)
-            if p.x<left || p.y<top || p.x>left+1288.0 || p.y>top+840.0 {continue}
-            let hue=south_signal(south_phase(motion,g))
-            road_lamp(mut view,pan,p,hue,290-day/3,cover)
-            region_mark(mut marks,p.x.to_i32()-pan.x/2,p.y.to_i32()-pan.y/2,4)
+            if stream.n==0 && (p.x<left || p.y<top || p.x>left+1288.0 || p.y>top+840.0) {continue}
+            travel_gate(mut view,mut marks,pan,p,g,motion,290-day/3,cover,mut stream)
         }
     }
     total
+}
+
+fn washington_registered(raw:[u8])->bool {
+    surface_matches(west_traffic_stamp(raw,false),0xa39aa7313f0467a1,0xd385b51df0627a05)
 }
 
 fn scheduled_west(mut view:[u32],mut marks:[u64],map:South,pan:Pan,motion:i64,
@@ -155,7 +175,7 @@ fn scheduled_west(mut view:[u32],mut marks:[u64],map:South,pan:Pan,motion:i64,
         return west_streams(mut view,mut marks,tiles,pan,motion,t,mut books,4,6,
             durango_shade(t,map.solar.strength))
     }
-    let washington=west_corridor_visible(pan,false) && west_traffic_stamp(raw,false)==0xa39aa7313f0467a1
+    let washington=west_corridor_visible(pan,false) && washington_registered(raw)
     let rancho=west_corridor_visible(pan,true) && west_traffic_stamp(raw,true)==0x6728f09a4ab2082b
     west_registered(mut view,mut marks,tiles,pan,motion,t,mut books,washington,rancho,
         map.survey_time==1798320081u64,map.solar.strength)

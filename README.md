@@ -128,6 +128,15 @@ Watch the fairways green up in spring. The small putting greens hold their color
 
 The original map now includes [**41,542 more building outlines**](docs/INNERDEPTH.md) along residential streets. The small city download includes their roofs, windows and moving shadows, plus [measured road colors](docs/PAVEMENT.md) and [3.7 million ground samples](docs/GROUND.md) across seven city surveys. Choose **Full map** for [outer neighborhoods](docs/RIMBLOCKS.md), [measured roof colors](docs/ROOFCOLORS.md) and [I‑11 through Henderson](docs/OUTERHOMES.md#past-college-drive). The regional download adds 293 MB.
 
+Explore [214,334 outer building outlines](docs/OUTERHOMES.md) and
+[watch the headlights on I-15](docs/REGIONALTRAFFIC.md). On the
+[connected Linux wallpaper](docs/world/DESKTOP.md), follow the same
+camera south through [Jean](docs/world/JEAN.md#release-checks) to Los
+Angeles. The [road checks](docs/ROADCHECKS.md) distinguish scheduled
+trips, crossings and visible cars. The [three arterial replays](docs/ARTERIALS.md)
+use historical counts. [Spring Mountain and Sands](docs/ROADCHECKS.md#counter-and-branch-checks)
+still lack the turn counts needed to reconcile both sides of the Strip.
+
 ## New Year’s Eve
 
 | Fontainebleau | Fremont Street |
@@ -221,11 +230,11 @@ With the north map, choose **LV → North Strip & The STRAT**, **Downtown & Frem
 
 ### Linux
 
-Run `./projector --city` offline or `./projector --city-weather` for [optional live data](DATA.md). The wallpaper needs Wayland layer shell and defaults to `eDP-1` at 2560 × 1664. Set `MINI_WORLD_OUTPUT` to another connector name if needed. Within 200 pixels of an exposed edge, tap to move one step, hold to keep moving or drag to position the view. Every half-edge moves diagonally toward its nearest corner. See [the four click areas](docs/CAMERA.md#moving-around).
+Run `./projector --city` offline or `./projector --city-weather` for [optional live data](DATA.md). The wallpaper needs Wayland layer shell and defaults to `eDP-1` at 2560 × 1664. Set `MINI_WORLD_OUTPUT` to another connector name if needed. Drag anywhere on the exposed wallpaper. Spread two fingers over the map to zoom in around the pointer or pinch to zoom out. A click in the middle leaves the map still. Within 200 pixels of an edge, tap for a diagonal step or hold to travel toward the nearest corner. See [the four click areas](docs/CAMERA.md#moving-around).
 
 Once the clock is ready, it accepts `SIGUSR1` for one minute earlier, `SIGUSR2` for one minute later and `SIGWINCH` for live time. No global shortcuts are installed.
 
-[Optional Super + F3 shortcut](docs/CAMERA.md) · On an Apple keyboard, press **Command + F3** when configured.
+[Optional clock and camera shortcuts](docs/CAMERA.md#omarchy) · Tap **Command + F11 / F12** to step two weeks earlier or later. Hold to keep stepping. **Command + F6** returns from preview to live time. · On an Apple keyboard, press **Command + F3** when configured.
 
 Hosts can send action `6` to return to the original Strip and Sphere framing at `(0, 0)`. It cancels an edge hold, drag or glide, leaves the map loaded and preserves the selected time. On Linux the action uses the same [ordered input queue](src/shift.blood) as the clock controls. The window host can pass it to `window_controls`.
 

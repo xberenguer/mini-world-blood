@@ -1,0 +1,141 @@
+namespace projector
+
+// Aventura Park, northern multipurpose pitch. Practice is a simulation,
+// independent of bookings, actual team rosters or a particular match.
+const AVENTURA_SPAN:i32=272000
+
+@derive(Copy)
+struct AventuraRun {age:i32= -1,style:i32=0}
+
+priv fn aventura_run(t:VegasTime,ms:i64)->AventuraRun {
+    if ms<0 || ms>253402300799999 || t.hour!=16 || t.weekday<1 || t.weekday>5 ||
+        (t.month!=3 && t.month!=4 && t.month!=9 && t.month!=10) || t.daylight<=0 {
+        return AventuraRun{}
+    }
+    let key=auto_seed((t.year*512+t.month*32+t.day).to_i64(),47190)
+    if key>=210000 {return AventuraRun{}}
+    let first=12+key%31
+    if 960+first<t.dawn+30 || 960+first+5>t.sunset-30 {return AventuraRun{}}
+    let age=(t.minute-first)*60000+(ms%60000).to_i32()
+    if age<0 || age>=AVENTURA_SPAN {return AventuraRun{}}
+    AventuraRun{age:age,style:key/31%8}
+}
+
+// Twelve BSN1 blocks enclose every possible tap. Fail closed if the
+// north pitch is missing, repacked or changed. The palette is pinned
+// when the host validates the atlas. No per-frame scan of a map tile.
+priv fn aventura_pitch(data:[u8])->bool {
+    let tile=basin_tile(data,103,55)
+    if tile==0 || basin_pair(data,tile)!=5 {return false}
+    let first=tile+BASIN_BLOCK+16384+576*192
+    if first+68*192>data.len() {return false}
+    let stamp=[0x8b548866u32,0xd35c2c81,0x41b2829e]
+    for j in 0u64..3 {
+        for k in 0u64..4 {
+            let i=576+32*j+k
+            if basin_pair(data,tile+8+2*i)!=i+1 {return false}
+        }
+        let p=first+32*j*192
+        if std.hash.crc32c(data[p..p+768])!=stamp[j] {return false}
+    }
+    true
+}
+
+// Positions in nominal east/north metres about an interior point.
+// Open out from the middle, keep moving into space, then regroup.
+priv fn aventura_player(age:i32,i:i32,style:i32)->MapPin {
+    let t=age.to_f64()*0.001
+    let phase=i.to_f64()*1.53+style.to_f64()*0.72
+    let side=if i==0 || i==3 { -1.0f64} else {1.0}
+    let end=if i<2 { -1.0f64} else {1.0}
+    let f=std.f64.clamp(std.num.min(age,AVENTURA_SPAN-age).to_f64()/8000.0,0.0,1.0)
+    let open=f*f*(3.0-2.0*f)
+    let swing=4.0*std.f64.sin(0.123*t+style.to_f64())
+    let wide=18.0+4.5*std.f64.sin(0.354*t+phase)
+    let deep=10.5+2.8*std.f64.sin(0.467*t+phase*1.43)
+    MapPin{x:side*(10.0+open*(wide-10.0))+swing*open,y:end*(6.0+open*(deep-6.0))}
+}
+
+priv fn aventura_project(p:MapPin)->MapPin {
+    MapPin{x:7437.723211+0.277079*p.x-0.267761*p.y,
+        y:3484.547966-0.186376*p.x-0.195327*p.y}
+}
+
+priv fn aventura_foot(age:i32,i:i32,style:i32)->MapPin {
+    let p=aventura_player(age,i,style)
+    MapPin{x:p.x*0.94,y:p.y*0.93}
+}
+
+// 8 s to spread out, 32 exchanges, 8 s to come back together. Start
+// around the box, switch across it, then reverse the passing direction.
+// Meet the moving receiver at the end of the beat, even after a seek.
+priv fn aventura_ball(age:i32,style:i32)->MapPin {
+    let order=[0i32,1,2,3,0,1,2,3,0,2,1,3,2,0,3,1,0,
+        3,2,1,0,2,3,1,2,0,1,3,2,1,0,3,0]
+    let shift=style%4
+    if age<8000 || age>=264000 {return aventura_foot(age,shift,style)}
+    // Different receiving and carrying intervals keep the return passes
+    // from locking to a metronome. All intervals exceed the flight time.
+    let marks=[8000i32,15100,23800,30600,40000,47900,57200,63600,72000,
+        81500,88300,96500,103000,113000,120200,129600,136000,
+        143000,151900,159500,167600,177300,184400,193200,200000,
+        209800,216300,225900,233300,240000,248600,255100,264000]
+    let k=0u64
+    while k<31 && age>=marks[k+1] {k+=1}
+    let a=(order[k]+shift)%4
+    let b=(order[k+1]+shift)%4
+    let arrival=marks[k+1]
+    let finish=aventura_foot(arrival,b,style)
+    let from=aventura_foot(arrival,a,style)
+    let dx=finish.x-from.x
+    let dy=finish.y-from.y
+    let travel=1500+(60.0*std.f64.sqrt(dx*dx+dy*dy)).to_i32()
+    let start=arrival-travel
+    if age<=start {return aventura_foot(age,a,style)}
+    let kick=aventura_foot(start,a,style)
+    let f=(age-start).to_f64()/travel.to_f64()
+    let u=f*(1.0+0.24*(1.0-f))
+    MapPin{x:kick.x+u*(finish.x-kick.x),y:kick.y+u*(finish.y-kick.y)}
+}
+
+// Use the same fractional grid fit as other small regional subjects.
+// Tiny contrast accents indicate shirts and ball, no floodlights or
+// new markings. Draw only on the freshly copied, pre-ASCII surface.
+fn valley_aventura(mut grid:[u32],s:MapBox,ms:i64,data:[u8],t:VegasTime,sky:Conditions)->bool {
+    if s.left>=7456 || s.right<=7424 || s.top>=3496 || s.bottom<=3472 ||
+        s.left<VALLEY_TILE_LEFT || s.right>VALLEY_TILE_RIGHT || s.top<VALLEY_TILE_TOP ||
+        s.bottom>VALLEY_TILE_BOTTOM || s.left>=s.right || s.top>=s.bottom ||
+        s.right-s.left>1281 || s.bottom-s.top>833 || grid.len()!=CROP_SIZE {return false}
+    let r=aventura_run(t,ms)
+    if r.age<=0 {return false}
+    let fade=std.num.min(256,std.num.min(r.age,AVENTURA_SPAN-r.age)*256/4000)
+    let gain=std.num.min(fade,std.num.clamp(t.daylight,0,256))*valley_dry(sky)/256
+    if gain<=0 || !aventura_pitch(data) {return false}
+    aventura_paint(mut grid,s,r,gain)
+}
+
+priv fn aventura_paint(mut grid:[u32],s:MapBox,r:AventuraRun,gain:i32)->bool {
+    if gain<=0 || gain>256 {return false}
+    let shirts=[0xff5123u32,0x13eaff,0xffce1f,0xff5496]
+    let hit=false
+    for i in 0i32..4 {
+        let p=aventura_project(aventura_player(r.age,i,r.style))
+        let c=shirts[i.to_u64()]
+        if basin_ink(mut grid,s,p.x,p.y+0.15,0x142534,gain) {hit=true}
+        if basin_ink(mut grid,s,p.x,p.y-0.31,c,gain) {hit=true}
+        if basin_ink(mut grid,s,p.x,p.y-0.64,c,gain*3/4) {hit=true}
+    }
+    let ball=aventura_project(aventura_ball(r.age,r.style))
+    if aventura_touch(mut grid,s,ball,gain) {hit=true}
+    hit
+}
+
+priv fn aventura_touch(mut grid:[u32],s:MapBox,ball:MapPin,gain:i32)->bool {
+    let hit=false
+    if basin_ink(mut grid,s,ball.x,ball.y+0.22,0x193529,gain*2/3) {hit=true}
+    if basin_ink(mut grid,s,ball.x,ball.y-0.09,0xfffce7,gain) {hit=true}
+    // Lift fractional coverage on the very same four taps. A fully
+    // covered sample keeps the original colour. No halo or trail.
+    if basin_ink(mut grid,s,ball.x,ball.y-0.09,0xfffce7,gain*5/8) {hit=true}
+    hit
+}

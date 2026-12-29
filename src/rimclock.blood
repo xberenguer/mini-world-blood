@@ -15,32 +15,58 @@ fn rim_hour(hour:i64)->RimHour {
 
 @inline
 fn rim_count(data:[u8],r:RimRoute,h:RimHour,lane:i32)->i64 {
+    if r.pending {return 0}
     let at=r.week+2*h.index
     if r.exact {return basin_pair(data,at+336*lane.to_u64()).to_i64()}
+    if r.leg==1 || r.leg==2 {
+        return if lane==0 && visit_allowed(data,visit_hour(h,r.leg)) {1} else {0}
+    }
     let count=if r.key==ANTHEM_EAST || r.key==ANTHEM_WEST {
         anthem_hour(r.key==ANTHEM_WEST,h.index)
     } else {basin_pair(data,at).to_i64()}
+    if r.percent<100 && r.rank==1 {
+        // Fixed origin per civil day and direction. Reconstruct the
+        // fractional carry from the profile so a seek needs no history.
+        // Divide between lanes only once, after admitting whole cars.
+        let hour=h.index%24
+        let used=0i64
+        for i in 0u64..hour {used+=basin_pair(data,at-2*(i+1)).to_i64()}
+        let carry=(used*r.percent+auto_seed(997*r.key+h.key-hour.to_i64(),1481).to_i64()/10000)%100
+        count=(count*r.percent+carry)/100
+    }
     let extra=(r.key+h.key+lane.to_i64())%r.count.to_i64()
     (count+extra)/r.count.to_i64()
 }
 
 @derive(Copy)
 struct RimPass {
-    stamp:i64=0,ticket:i64=0,paint:i32=0
+    stamp:i64=0,ticket:i64=0,paint:i32=0,leg:i32=0
+}
+
+@inline
+fn rim_pass_key(h:RimHour,r:RimRoute,lane:i32)->i64 {
+    (r.key*37+h.key*191+lane.to_i64()*13)*8192
 }
 
 // Distribute free time among a group, leaving a minimum gap at both
 // ends. The ordered random offsets create clusters and open stretches.
 // A counter fixes the number passing within its hour, not their spacing.
 fn rim_pass(h:RimHour,r:RimRoute,lane:i32,n:i64,j:i64)->RimPass {
+    let key=rim_pass_key(h,r,lane)
+    let ticket=key+j
+    let stamp=rim_pass_offset(key,n,j,if r.rank>=6 {1230i64} else {1830})
+    RimPass{ticket:ticket,paint:auto_seed(ticket,1447)/100,stamp:h.key*3600000+stamp}
+}
+
+// Ordered time within an hour. The caller owns the identity, count,
+// and minimum start spacing of this particular stream.
+fn rim_pass_offset(key:i64,n:i64,j:i64,minimum:i64)->i64 {
     let group=j/4*4
     let k=j-group
     let size=std.num.min(4i64,n-group)
-    let key=(r.key*37+h.key*191+lane.to_i64()*13)*8192
-    let ticket=key+j
     let first=group*3600000/n
     let width=(group+size)*3600000/n-first
-    let gap=std.num.min(width/size,if r.rank>=6 {1230i64} else {1830})
+    let gap=std.num.min(width/size,minimum)
     let a=auto_seed(key+group,1403)
     let b=if size>=2 {auto_seed(key+group,1411)} else {1000000}
     let c=if size>=3 {auto_seed(key+group,1429)} else {1000000}
@@ -55,8 +81,7 @@ fn rim_pass(h:RimHour,r:RimRoute,lane:i32,n:i64,j:i64)->RimPass {
         2=>std.num.max(std.num.max(low,m),std.num.min(high,p)),
         _=>std.num.max(high,p)
     }
-    let stamp=first+gap*k+gap/2+(width-gap*size)*roll.to_i64()/1000000
-    RimPass{ticket:ticket,paint:auto_seed(ticket,1447)/100,stamp:h.key*3600000+stamp}
+    first+gap*k+gap/2+(width-gap*size)*roll.to_i64()/1000000
 }
 
 @derive(Copy)
@@ -68,7 +93,13 @@ struct RimMove {
 // passing through a slower driver in the same lane. Ease into a wave
 // over a few seconds, preserving each reservation at the count line.
 fn rim_advance(ms:i64,key:i64,n:i64)->i64 {
-    let phase=std.i64.abs(ms)
+    let advance=std.f64.round(rim_advance_ms(std.i64.abs(ms),key,n)).to_i64()
+    if ms<0 { -advance} else {advance}
+}
+
+// The regional LA camera uses the continuous result directly. Vegas
+// retains the same signed nearest millisecond on its existing clocks.
+fn rim_advance_ms(phase:i64,key:i64,n:i64)->f64 {
     let period=5300+auto_seed(key,1423).to_i64()%6300
     let k=phase/period
     let f=(phase%period).to_f64()/period.to_f64()
@@ -76,8 +107,7 @@ fn rim_advance(ms:i64,key:i64,n:i64)->i64 {
     let b=auto_seed(key+k+1,1571)-500000
     let v=a.to_f64()+(b-a).to_f64()*f*f*(3.0-2.0*f)
     let bound=std.num.min(365i64,436000/n)
-    let advance=std.f64.round(v*bound.to_f64()/500000.0).to_i64()
-    if ms<0 { -advance} else {advance}
+    v*bound.to_f64()/500000.0
 }
 
 // Approach and release at zero speed. Clock is measured in free-flow
@@ -192,9 +222,31 @@ fn rim_gates(data:[u8],r:RimRoute,mut gates:[RimGate]) {
 // Model opposite movements together where mapped approaches end at
 // the same signal node. STOP is a complete halt. Give-way has only a
 // short hesitation in the absence of a documented cross-traffic feed.
-fn rim_travel(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64,gates:[RimGate],mut previous:i64)->RimMove {
+fn rim_travel(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64,gates:[RimGate])->RimMove {
+    let site=rim_stop_site(data,r)
+    if site==RIM_STOP_NONE {return rim_motion(data,r,trip,n,phase,gates, -1)}
+    let queue=RimStopQueue{}
+    rim_queued(data,r,trip,n,phase,gates,site,[],mut queue)
+}
+
+// A negative extra selects the original control path. A coordinated
+// first STOP changes the local mark and carries its hold downstream.
+fn rim_motion(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64,gates:[RimGate],extra:i64)->RimMove {
+    let previous=0i64
+    rim_control_motion(data,r,trip,n,phase,gates,extra,mut previous)
+}
+
+// Ordered windows carry discharge times across tickets. Single-ticket
+// callers keep the original entry point and the registered STOP sites.
+fn rim_travel_controlled(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64,
+        gates:[RimGate],mut previous:i64)->RimMove {
+    rim_control_motion(data,r,trip,n,phase,gates, -1,mut previous)
+}
+
+priv fn rim_control_motion(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64,
+        gates:[RimGate],extra:i64,mut previous:i64)->RimMove {
     let age=phase-trip.stamp
-    let pos=age+r.anchor+rim_advance(age,trip.ticket,n)
+    let pos=age+r.anchor+(if trip.leg==0 {rim_advance(age,trip.ticket,n)} else {0i64})
     // Decide each signal once on the ticket timeline. Instantaneous
     // speed variation must never change a previous red into a green.
     let origin=trip.stamp-r.anchor
@@ -228,7 +280,12 @@ fn rim_travel(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64,gates:[RimGate],
             pause=std.num.min(54000i64,54000+3*elapsed/10-arrival)
             if pause<=0 {continue}
         } else if kind==2 {
-            pause=std.num.max(2500i64,speed*40)+880+auto_seed(trip.ticket+key,1459).to_i64()%1080
+            pause=std.num.max(2500i64,speed*40)+rim_stop_dwell(trip.ticket,key)
+            if j==0 && extra>=0 {
+                mark=rim_stop_line(mark,speed)
+                pause+=extra
+                pos=rim_stop_clock(pos,age+r.anchor,mark,pause,speed)
+            }
         } else {
             pause=580+auto_seed(trip.ticket+key,1471).to_i64()%1150
         }

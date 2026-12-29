@@ -1,0 +1,130 @@
+namespace projector
+
+test "LA NYELA applies only this edition of the street order in both seek directions" {
+    let stamp=[1798466400000i64,1798678800000,1798812000000,1798869600000]
+    let states=[LaAccess.Open,.Spring,.Park,.Spring,.Open]
+    for step in [0u64,1,2,3,3,2,1,0] {
+        let t=stamp[step]
+        assert la_road_access(t-1)==states[step]
+        assert la_road_access(t)==states[step+1] && la_road_access(t+1)==states[step+1]
+        assert la_road_access(t-365*86400000i64)==.Open && la_road_access(t+365*86400000i64)==.Open
+    }
+}
+
+test "LA NYELA limits ordinary access to the specified directional edges only" {
+    let ids=[138494u64,125273,154241,154248,160459,175776,156248,175775]
+    let first=[23u64,150,37,203,61,0,17,0]
+    let end=[38u64,182,69,226,84,6,20,2]
+    for access in [LaAccess.Open,.Spring,.Park] {
+        let blocked=0u64
+        for i in 0u64..ids.len() {
+            let cut=la_street_cut(ids[i],access)
+            if access==.Open || (access==.Spring && i>0) {assert cut.end==0;continue}
+            assert cut.first==first[i] && cut.slot==i
+            assert cut.end==(if access==.Park {end[i]} else {33u64})
+            blocked+=cut.end-cut.first
+        }
+        assert blocked==(if access==.Open {0u64} else if access==.Spring {10} else {136})
+        // Temple, both grades of 2nd, Main and Grand stay open.
+        for id in [154106u64,168441,143103,152958,138446,147354,154181,154169,161823] {
+            assert la_street_cut(id,access).end==0
+        }
+    }
+}
+
+test "LA NYELA Broadway schedules each open end independently including signal queues" {
+    let quarters=0i64
+    let totals=[0i64;2]
+    for south in [false,true] {
+        let stops=[LaBroadStop{};12]
+        la_broadway_stops(mut stops,south)
+        let lead=la_broad_arm(.Park,south,false)
+        let far=la_broad_arm(.Park,south,true)
+        assert lead.begin==0 && far.end==179316 && far.begin-lead.end==46593
+        assert lead.end==(if south {14968i64} else {117755})
+        assert far.begin==(if south {61561i64} else {164348})
+        let normal=la_broad_arm(.Spring,south,false)
+        assert normal.begin==0 && normal.end==179316
+        let releases=[LaBroadQueue{};12]
+        let entry=LA_PARK_BLOCK+3000
+        let onset=la_broad_arm_move(mut releases,stops,entry,entry,far)
+        assert onset.clock==far.begin
+        for i in 0u64..12 {
+            if stops[i].position<far.begin {assert releases[i].release== -90000}
+            else {assert releases[i].release>=entry}
+        }
+        for quarter in LA_PARK_BLOCK/900000..LA_PARK_RETURN/900000 {
+            if !south {quarters+=1}
+            let n=la_broadway_count(quarter,south)
+            totals[if south {1u64} else {0}]+=n
+            for j in 0i64..n {
+                let pass=la_broad_arm_pass(quarter,south,n,j,false)
+                let next=la_broad_arm_pass(quarter,south,n,j,true)
+                assert pass.ticket!=next.ticket && pass.stamp==la_broadway_pass(quarter,south,n,j).stamp
+                assert next.stamp>=quarter*900000 && next.stamp<(quarter+1)*900000
+            }
+        }
+    }
+    // Baseline admissions in the interval, never observed diversions.
+    assert quarters==148 && totals[0]==8332 && totals[1]==6107
+}
+
+test "LA NYELA reopens using the selected date and the moving clock" {
+    let phase=1798678804000i64
+    let selected=1798812000000i64
+    let opened=la_opening(175776,selected,phase)
+    assert opened.motion==phase && opened.cut.first==0 && opened.cut.end==6
+    let full=LaStreetLine{}
+    let old=LaStreetLine{begin:6}
+    for d in [1974i64,1,0,-1] {
+        let ride=CityRide{trip:RimPass{stamp:phase-d,ticket:986651942945,paint:0},n:34}
+        assert la_was_admitted([],full,ride,opened)==(d<=0)
+        assert la_was_admitted([],old,ride,opened)==(d>0)
+    }
+    // No ordinary admission before the user-selected time. If the
+    // motion clock advances separately, the equivalent release shifts.
+    assert la_opening(175776,selected+1974,phase).motion==phase-1974
+    assert la_opening(175776,selected-1,phase).cut.end==0
+    assert la_opening(175776,selected+10800000,phase).cut.end==0
+    assert la_opening(138494,selected,phase).cut.end==38
+    assert la_opening(138494,1798869600000,phase).cut.end==33
+    assert la_opening(175776,1798869600000,phase).cut.end==0
+}
+
+// Check both sides of each cut with the real Broadway stops and queues.
+// This checks the input to the paint loop, independent of visibility.
+test "LA NYELA Broadway release has rejected and surviving approaches and local starts" {
+    let R=LA_PARK_RETURN
+    let q=R/900000
+    for south in [false,true] {
+        let stops=[LaBroadStop{};12]
+        la_broadway_stops(mut stops,south)
+        let before=la_broad_arm(.Park,south,false)
+        let slots=[LaBroadQueue{};12]
+        let checked=0i32
+        for quarter in q-2..q {
+            let n=la_broadway_count(quarter,south)
+            for j in 0i64..n {
+                let pass=la_broad_arm_pass(quarter,south,n,j,false)
+                let saved=slots
+                let pre=la_broad_arm_move(mut slots,stops,pass.stamp,R-1,before)
+                let k=j-(if south {37i64} else {21i64})
+                if quarter!=q-1 || k<0 || k>1 {continue}
+                let offset=if south {[-53261i64,3599]} else {[-10667i64,75320]}
+                let clocks=if south {[68228i64,13469]} else {[128421i64,76096]}
+                let E=R+offset[k.to_u64()]
+                assert pre.clock==clocks[k.to_u64()] && (pre.clock<before.end)==(k==1)
+                let a=saved
+                let b=saved
+                assert la_broad_arm_move(mut a,stops,pass.stamp,E-1,before).clock==before.end-1
+                assert la_broad_arm_move(mut b,stops,pass.stamp,E,before).clock==before.end
+                checked+=1
+            }
+        }
+        assert checked==2
+        let prior=la_broadway_count(q-1,south)
+        let next=la_broadway_count(q,south)
+        assert la_broad_arm_pass(q-1,south,prior,prior-1,true).stamp==R-(if south {8301i64} else {27034})
+        assert la_broad_arm_pass(q,south,next,0,true).stamp==R+(if south {4262i64} else {3091})
+    }
+}

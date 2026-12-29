@@ -225,3 +225,102 @@ test "South Point shuttle holds under cover then clears before the transit lane"
     assert exit.u>172.0 && exit.u<185.0 && exit.v< -75.0
     assert point_shuttle_station(21000)<0.0
 }
+
+test "South Point valet cars and the airport shuttle keep both lamps continuous around the exit" {
+    // The former single-segment heading turned 31.8 degrees at 155.1 m.
+    // Check both ends every 17 ms, from the canopy to the east straight.
+    for shuttle in [false,true] {
+        let half=if shuttle {3.0*POINT_SHUTTLE_STEP} else {2.0*POINT_CAR_STEP}
+        let prev=PointCar{}
+        for i in 0i32..589 {
+            let age=60000+i*17
+            let d=point_valet_run(age)
+            let raw=point_valet_lane(d)
+            let car=if shuttle {point_valet_body(point_shuttle_station(age-52000),half)}
+                else {point_valet(age)}
+            let u=car.u-raw.u
+            let v=car.v-raw.v
+            assert car.amount==256 && u*u+v*v<0.67*0.67
+            assert std.f64.abs(car.x*car.x+car.y*car.y-1.0)<0.000001
+            if i>0 {
+                assert car.x*prev.x+car.y*prev.y>0.99975
+                for end in [-1.0f64,1.0] {
+                    let x=car.u-prev.u+end*half*(car.x-prev.x)
+                    let y=car.v-prev.v+end*half*(car.y-prev.y)
+                    assert x*x+y*y<0.065*0.065 && x*car.x+y*car.y>0.0
+                }
+            }
+            if shuttle {
+                let nose=point_shuttle_sample(car,d,3)
+                let tail=point_shuttle_sample(car,d,-3)
+                let x=nose.u-tail.u
+                let y=nose.v-tail.v
+                assert nose.amount==256 && tail.amount==256
+                assert std.f64.abs(x*x+y*y-6.3*6.3)<0.000001
+            }
+            prev=car
+        }
+    }
+}
+
+test "South Point shuttle rear lamp fades in at the surveyed entrance without a flash" {
+    let previous=0i32
+    for ms in 0i32..2101 {
+        let d=point_shuttle_station(ms-90000)
+        let car=point_valet_body(d,3.0*POINT_SHUTTLE_STEP)
+        let tail=point_shuttle_sample(car,d,-3)
+        assert tail.amount>=previous && tail.amount<=previous+1
+        if d<3.15 {assert tail.amount==0}
+        assert tail.amount<=point_shuttle_sample(car,d,0).amount
+        previous=tail.amount
+    }
+    assert previous==256
+}
+
+test "South Point valet exit stays visible and marks printable cells at all four camera phases" {
+    let .Some(site)=point_model(0x176f9b437a4162c8u64) else {assert false;return}
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let ref=[0u32;120]
+    // Same bend at 12:01:04.348 on Dec 28 and 19:15:12.348 on Dec 27.
+    for shuttle in [false,true] {
+        for i in 0i32..4 {
+            let p=valley_pan(6428+i%2,4736-i/2)
+            let bits=0u64
+            for k in mut keys {k=1}
+            clear_damage(mut keys)
+            if shuttle {
+                point_shuttle_paint(mut pix,mut keys,mut bits,site,p,12348,sky_bands(0),256)
+            } else {
+                point_car(mut pix,mut keys,mut bits,site,p,point_valet(64348),point_paint(0,sky_bands(65536)),true,256)
+            }
+            let hits=0i32
+            for j in 0u64..ref.len() {
+                let x=7712+j.to_i32()%12-p.x
+                let y=5542+j.to_i32()/12-p.y
+                let k=(y*2560+x).to_u64()
+                if i==0 {ref[j]=pix[k]}
+                assert pix[k]==ref[j]
+                if pix[k]==0 {continue}
+                assert point_mask(site,x+p.x,y+p.y)==.Open
+                let col=x/5
+                let row=(y+1)/7
+                assert keys[(row*512+col).to_u64()]==0
+                assert damaged(keys,(row/17*16+col/32).to_u64())
+                assert (bits&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+                if !shuttle || i!=3 {pix[k]=0}
+                hits+=1
+            }
+            assert hits>0
+        }
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+    let visible=false
+    for y in 804i32..818 {
+        for x in 1280i32..1300 {
+            if pix[(2560*y+x).to_u64()]!=0 {visible=true}
+        }
+    }
+    assert visible
+}
