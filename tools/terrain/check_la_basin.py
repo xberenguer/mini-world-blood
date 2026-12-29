@@ -1,0 +1,196 @@
+"""Verify LAH1 basin buildings without image or GIS dependencies."""
+import argparse
+from collections import Counter
+from dataclasses import dataclass
+import gzip
+import hashlib
+import io
+from pathlib import Path
+import struct
+
+if __package__:
+    from .check_la_buildings import crc32c
+else:
+    from check_la_buildings import crc32c
+
+HEADER = struct.Struct("<4s15I")
+TILE = struct.Struct("<IHH4h")
+BUILDING = struct.Struct("<BBHhhH")
+NARROW = struct.Struct("<BB")
+WIDE = struct.Struct("<HH")
+COORDINATES = 32611, 385288, 3768814
+CORE_EXTENT = 352000, 3744000, 416000, 3792000
+RING_EXTENT = 320000, 3712000, 448000, 3808000
+
+
+@dataclass(frozen=True)
+class Edition:
+    size: int
+    sha256: str
+    compressed: int
+    transport: str
+    crc: int
+    extent: tuple
+    buildings: int
+    populated: int
+    observed: int
+    single: int
+    flat: int
+
+    def header(self):
+        x0, y0, x1, y1 = self.extent
+        return (b"LAH1", self.size, *COORDINATES, *self.extent, 250,
+                (x1-x0)//250, (y1-y0)//250, 2, self.buildings,
+                self.populated, int(self.extent == CORE_EXTENT))
+
+
+CORE = Edition(
+    65594942, "7dc0e38f9715d8de343730ef7771c2e93704f22ef3dabac79057ad9452f279ea",
+    45625745, "9afffa21be127e8015223bcdd0c6f0a35cf7c612af16a041db69a120ae470c8d",
+    0x9e8a200c, CORE_EXTENT, 2026778, 33593, 339855, 218302, 11716)
+RING = Edition(
+    23873988, "ce5f7cf9d67391f6b239fd789f81d1bb9d20ddf609fe60c8b6851c4b7294cbc0",
+    15114777, "c439da68581437438f6aba6008f059654d9819b3ddc8d55834f8eb89f3a4ee18",
+    0x18db5b3e, RING_EXTENT, 614774, 16530, 144582, 101913, 3)
+
+
+def verified(path, edition):
+    if (path.is_symlink() or not path.is_file() or
+            path.stat().st_size not in (edition.size, edition.compressed)):
+        raise ValueError("Expected a regular LAH1 file of the registered size")
+    raw = path.read_bytes()
+    if len(raw) == edition.compressed:
+        if hashlib.sha256(raw).hexdigest() != edition.transport:
+            raise ValueError("Unregistered LAH1 transport")
+        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as src:
+            raw = src.read(edition.size+1)
+    if (len(raw) != edition.size or hashlib.sha256(raw).hexdigest() != edition.sha256
+            or crc32c(raw) != edition.crc):
+        raise ValueError("Unregistered LAH1 edition")
+    return raw
+
+
+def record(raw, pos, previous, totals):
+    if pos+BUILDING.size > len(raw):
+        raise ValueError("Truncated LAH1 record")
+    extent, simple, flags, west, south, rgb = BUILDING.unpack_from(raw, pos)
+    pos += BUILDING.size
+    height = flags & 4095
+    if (not 1 <= extent <= previous or flags & 12288 or height > 4000 or
+            0 < height < 20 or not rgb and (flags & 16384 or not height)):
+        raise ValueError("Bad size order, roof support or height")
+    knot = WIDE if flags & 32768 else NARROW
+    if simple:
+        lengths = (simple,)
+    else:
+        if pos+2 > len(raw):
+            raise ValueError("Missing ring count")
+        count, = struct.unpack_from("<H", raw, pos)
+        pos += 2
+        if not 1 <= count <= 640//3 or pos+2*count > len(raw):
+            raise ValueError("Invalid ring table")
+        lengths = struct.unpack_from(f"<{count}H", raw, pos)
+        pos += 2*count
+        if len(lengths) == 1 and lengths[0] < 256:
+            raise ValueError("Noncanonical simple ring")
+    n = sum(lengths)
+    if min(lengths) < 3 or n > 640 or pos+n*knot.size > len(raw):
+        raise ValueError("Missing or oversized building outline")
+    xmin = ymin = 65535
+    xmax = ymax = area = 0
+    for count in lengths:
+        end = pos + count*knot.size
+        x, y = knot.unpack_from(raw, end-knot.size)
+        twice = 0
+        for a, b in knot.iter_unpack(raw[pos:end]):
+            if a == x and b == y:
+                raise ValueError("Repeated vertex in LAH1")
+            if a < xmin:
+                xmin = a
+            if a > xmax:
+                xmax = a
+            if b < ymin:
+                ymin = b
+            if b > ymax:
+                ymax = b
+            twice += x*b-y*a
+            x, y = a, b
+        if not twice:
+            raise ValueError("Empty ring in LAH1")
+        area += twice
+        pos = end
+    if area >= 0 or xmin or ymin or not xmax or not ymax:
+        raise ValueError("Inconsistent origin, area or ring orientation")
+    span = max(xmax, ymax)
+    if (extent != min(255, max((span+1)//2, (height+9)//10)) or
+            bool(flags & 32768) != (span > 255)):
+        raise ValueError("Incorrect culling extent or vertex width")
+    if not (0 <= 2*west+xmax < 1000 and 0 <= 2*south+ymax < 1000):
+        raise ValueError("Building not owned by its midpoint tile")
+    totals["buildings"] += 1
+    totals["vertices"] += n
+    totals["rings"] += len(lengths)
+    totals["observed"] += bool(rgb)
+    totals["single"] += bool(flags & 16384)
+    totals["flat"] += not height
+    totals["wide"] += knot == WIDE
+    return pos, extent, height, west, south, west+xmax, south+ymax
+
+
+def audit(raw, edition):
+    if len(raw) != edition.size or len(raw) < 64 or HEADER.unpack_from(raw) != edition.header():
+        raise ValueError("Unregistered LAH1 projection, extent or counts")
+    columns, rows = edition.header()[10:12]
+    pos = HEADER.size + columns*rows*TILE.size
+    if pos > len(raw):
+        raise ValueError("Missing LAH1 directory")
+    totals = Counter()
+    for tile in range(columns*rows):
+        offset, num, peak, *bounds = TILE.unpack_from(raw, HEADER.size + tile*TILE.size)
+        if offset != pos or num > 256:
+            raise ValueError("Bad LAH1 tile pointer or count")
+        if not num:
+            if peak or any(bounds):
+                raise ValueError("Empty tile has geometry")
+            continue
+        x = edition.extent[0] + 250*(tile % columns)
+        y = edition.extent[1] + 250*(tile // columns)
+        in_core = CORE_EXTENT[0] <= x < CORE_EXTENT[2] and CORE_EXTENT[1] <= y < CORE_EXTENT[3]
+        if in_core != (edition.extent == CORE_EXTENT):
+            raise ValueError("Tile reused between regions")
+        totals["populated"] += 1
+        altitude, previous = 0, 255
+        west = south = 65535
+        east = north = -65535
+        for _ in range(num):
+            pos, previous, h, x0, y0, x1, y1 = record(raw, pos, previous, totals)
+            west, south = min(west,x0), min(south,y0)
+            east, north = max(east,x1), max(north,y1)
+            altitude = max(altitude, h)
+        if bounds != [west, south, east, north] or peak != altitude:
+            raise ValueError(f"Incorrect culling box or peak in tile {tile}")
+        if min(west, south) < -1000 or max(east, north) > 1500:
+            raise ValueError("Projection margin insufficient")
+        if (2*x + west < 2*RING_EXTENT[0] or 2*y + south < 2*RING_EXTENT[1] or
+                2*x + east > 2*RING_EXTENT[2] or 2*y + north > 2*RING_EXTENT[3]):
+            raise ValueError("Outline outside the regional survey")
+        totals["peak_dm"] = max(totals["peak_dm"], altitude)
+    for key in ("buildings", "populated", "observed", "single", "flat"):
+        if totals[key] != getattr(edition, key):
+            raise ValueError(f"Incorrect LAH1 {key} total")
+    if pos != len(raw):
+        raise ValueError("Unclaimed LAH1 bytes")
+    return totals
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("path", type=Path)
+    parser.add_argument("--ring", action="store_true")
+    args = parser.parse_args()
+    edition = RING if args.ring else CORE
+    print(args.path.name, audit(verified(args.path, edition), edition))
+
+
+if __name__ == "__main__":
+    main()
