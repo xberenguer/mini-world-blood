@@ -243,6 +243,33 @@ async function test(browser) {
     if (checks) assert.equal(await digest(p),readFileSync(join(checks,name+'.sha'),'utf8').trim());
   }
   if (!await p.locator('#history').evaluate(el=>el.disabled)) {
+    const closures=[
+      ['barstow-flood',3,8520000,242036258,25053,'ce0a0135041333d636d402dc4331aac9c31e3471ecb5d53ac524b2d62e9c5fa3'],
+      ['halloran-hold',1,4530000,111810000,0,'fa3a3217ddbc2e7d0552c1d039bc5ee4639d6c513bb7dfd833a118341c54ef65'],
+      ['halloran-go',1,13379000,111810000,0,'d7f6c99ff37eb3437c1fa1f3ff308a08a812cbce35f1cada859f6403c1a6baf4']
+    ];
+    for (const [key,incident,elapsed,metres,speed,sha] of closures) {
+      f=await move(()=>p.selectOption('#stop',key));
+      assert.deepEqual([+f.incident,+f.elapsed,+f.metres,+f.speed],[incident,elapsed,metres,speed],key);
+      assert.match(await p.getAttribute('#placeName','title'),/February 2024 replay/);
+      assert.equal(await digest(p),sha,key);
+    }
+    if (hosted) {
+      await wait(p,()=>location.hash==='#trip=1707392700000,13379000,14000,wx');
+      const held=await open(new URL(p.url()).hash);
+      assert.equal(await digest(held),closures.at(-1)[5]);
+      await held.close();
+    }
+    await p.focus('canvas');
+    f=await move(()=>p.keyboard.press('ArrowRight'));
+    assert.deepEqual([+f.incident,+f.elapsed,+f.speed],[2,13389000,14400]);
+    f=await move(()=>p.keyboard.press('ArrowLeft'));
+    assert.equal(await digest(p),closures.at(-1)[5]);
+    f=await move(()=>p.click('#weather'));
+    assert.equal(f.incident,'0');
+    assert.equal(+f.total,16552264);
+    assert.ok(Math.abs(+f.metres-111810000)<25,'Opt-out preserves the displayed distance');
+    assert.equal(await digest(p),'8a6caed87dc857d64607f942c49f68a3b7a8aa7a3c276de1ac26520088c78098');
     const archives=[
       ['ford-rain','4.90 mm/h','cef55e576a26ed44942ed02e345b8fbc4a9394ca932992733d0af6ae25a5fdc0'],
       ['desert-rain','0.80 mm/h','c0c27c7b6bdc7af3e88dec3d2f20fe5c7c554605df55cb678e9030e84a2ffb97'],
