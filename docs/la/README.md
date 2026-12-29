@@ -23,7 +23,7 @@ The two clock arrows move 15 minutes. Hold Shift to move an hour.
 The two overlapping districts cover **27.625 km²**, including the Civic
 Center, downtown and Echo Park. They contain [22,117 building outlines](BUILDINGS.md),
 [418.451 km of carriageways and 9,688 selected lights](../../tools/terrain/LA_ROADS.md)
-and 6,906,250 two-metre land-cover cells. Detailed streets and buildings
+and [6,906,250 two-metre land-cover cells](COVER.md). Detailed streets and buildings
 end at the survey boundary, where only the wider regional backdrop remains.
 Greater Los Angeles and the street-level drive to Las Vegas are unfinished.
 The [globe and the Mojave](../world/README.md) have separate views in this edition.
