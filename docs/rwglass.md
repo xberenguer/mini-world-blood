@@ -2,15 +2,19 @@
 
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798437930000,-400,-880"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rw-glass-night.webp?v=vegas1" alt="Dim windows and a red roofline run along the curved bronze facade of Resorts World" width="744"></a>
 
-[Open the tower after dark](https://xberenguer.github.io/mini-world-blood/#view=1798437930000,-400,-880) · The public view shows the glass and rooms. Neither wall plays a recorded campaign.
+[Open the tower after dark](https://xberenguer.github.io/mini-world-blood/#view=1798437930000,-400,-880) · The web preview can differ from the native player. The public animation uses original drawings, with no advertising footage.
 
 The [2026 fact sheet](https://www.rwlasvegas.com/wp-content/uploads/2026/02/03.2026-Fact-Sheet.pdf#page=2) lists two separate building displays, 100,000 square feet on the west tower and 19,000 on the east. The [exterior specifications](https://www.rwlasvegas.com/wp-content/uploads/2025/03/CCW-00054-Update-Convention-Branding-Guide.pdf#page=3) give the west wall 2,069 × 1,788 LEDs at 50 mm pitch, about 340 × 294 feet. The east wall is about 64 × 300 feet. [Enclos](https://enclos.com/project/resorts-world-las-vegas/) describes the bronze curtain wall.
 
-## Recorded motion
+## Separate animated walls
+
+The native [Blood player](../src/westfilm.blood) uses two independent sequences. The west wall runs a 130-second, 23 × 25 animation. The slender return wall runs a separate 30-second, 2 × 25 animation. Both advance at 25 exposures per second on the same selected clock in street and wide views. The colors and movement are original artwork. They make no claim about what is on the real screens today. A frame check covers both sides of the loop, including the narrow return wall.
+
+## Optional recorded motion
 
 The West and East walls have independent video inputs. A video made for one wall never substitutes for the other. The [West Tower supplier](https://strinkovisualdesign.com/) documents a Tekion takeover designed for this screen. The available creative has 3,898 frames at 30 fps. Its campaign date is unverified. A replay of the commissioned work makes no claim about today's schedule. [TiVo](https://www.linkedin.com/posts/tivo_ces2026-tivo-contentdiscovery-activity-7416599891713564672-HMBd) and [Samsung](https://biz.chosun.com/en/en-it/2026/01/04/DZL5GYQ3ORCWTIEGJZLJHIUT3Q/) photographs inform the layout only.
 
-The [player](../src/wallmedia.blood) follows the selected motion clock, with the same 120 kHz precision as the [Sphere](SPHERE.md). A missing or invalid input leaves the architectural glass, roof markers and rooms. A true black pixel in a valid exposure remains black. There is no drawn campaign, slideshow or automatic dissolve.
+The [player](../src/wallmedia.blood) follows the selected motion clock, with the same 120 kHz precision as the [Sphere](SPHERE.md). A missing or invalid recording selects that wall’s own drawn animation. A black sample in a valid recording remains black. The display mask keeps the architectural glass, roof markers and rooms outside the active area.
 
 ## Private input
 
