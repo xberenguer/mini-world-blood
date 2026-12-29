@@ -1,0 +1,163 @@
+namespace projector
+
+// One illustrative westbound passage per six-hour window, with a
+// different speed, train length and start time in each. The first
+// replay in the guide has the lead unit halfway over Crowder Creek.
+// This is an animation clock, not a timetable or a live train feed.
+const CAJON_FIRST:i64=1798400766000
+const CAJON_WINDOW:i64=21600000
+const CAJON_DIESEL:f64=22.4
+// Three articulated platforms share 203 feet 9.75 inches over couplers.
+const CAJON_WELL:f64=20.70735
+
+@derive(Copy)
+struct CajonFreight {nose:f64,speed:f64,salt:i32,wells:i32}
+
+priv fn cajon_clock(now:i64)->CajonFreight {
+    let elapsed=now-CAJON_FIRST
+    let slot=std.f64.floor(elapsed.to_f64()/CAJON_WINDOW.to_f64()+0.5).to_i32()
+    let jitter=88*(grain(slot,317)-grain(0,317)).to_i64()
+    let delta=elapsed-CAJON_WINDOW*slot.to_i64()-jitter
+    let salt=grain(slot,981)
+    let speed=8.1+(salt%201).to_f64()*0.01
+    CajonFreight{nose:delta.to_f64()*0.001*speed,speed:speed,salt:salt,
+        wells:3*(23+grain(slot,642)%11)}
+}
+
+priv fn cajon_vehicle(v:LaView,s:f64,diesel:bool)->TripCar {
+    let wheel=if diesel {6.92f64} else {9.74}
+    let c=cajon_axis(v,s-wheel,s+wheel)
+    c.p=trip_point(c,wheel,0.0,0.0)
+    c
+}
+
+priv fn cajon_freight(mut g:[u32],v:LaView,l:BasinLight,now:i64,lo:f64,hi:f64) {
+    let train=cajon_clock(now)
+    let first=train.nose-3.0*CAJON_DIESEL
+    let tail=first-train.wells.to_f64()*CAJON_WELL
+    if train.nose<lo-32.0 || tail>hi+32.0 {return}
+    let start=if first<=hi+32.0 {0i32} else {((first-hi-32.0)/CAJON_WELL).to_i32()+3}
+    let end=std.num.clamp(((first-lo+32.0)/CAJON_WELL).to_i32()+4,3,3+train.wells)
+    if start>=end {return}
+    // Shadows go down before any vehicle. Then work back from the
+    // part of the bend farthest from the camera on each side.
+    for pass in 0i32..3 {
+        if pass==0 && l.strength<=0 {continue}
+        for j in start..end {
+            let i=if pass==2 {end-1-(j-start)} else {j}
+            let diesel=i<3
+            let span=if diesel {CAJON_DIESEL} else {CAJON_WELL}
+            let s=if diesel {train.nose-(i.to_f64()+0.5)*span}
+                else {first-((i-3).to_f64()+0.5)*span}
+            let alpha=cajon_edge(s)
+            if alpha==0 {continue}
+            let c=cajon_vehicle(v,s,diesel)
+            if !grand_in(c.p,15.0*v.zoom+4.0) {continue}
+            let key=grain(train.salt,i)
+            if pass==0 {
+                let h=if diesel {4.72f64} else if key%11==0 {3.41} else {6.27}
+                let shadow=cajon_shadow(c,l,h)
+                trip_gate_panel(mut g,shadow, -span*0.46, -1.39,span*0.46,1.39,0.0,
+                    0x171c2a,alpha*std.num.clamp(l.strength,0,100)/190)
+                continue
+            }
+            if (pass==1 && c.du>0.0) || (pass==2 && c.du<=0.0) {continue}
+            if diesel {
+                cajon_diesel(mut g,v,c,l,i,alpha)
+            } else {
+                cajon_well(mut g,v,c,l,key,i%3,alpha)
+                if i==train.wells+2 && now%975<384 {
+                    let mark=trip_point(c, -9.99,1.17,1.26)
+                    grand_halo(mut g,[],mark,0.78*v.zoom,0xff3d19,alpha)
+                    la_oval(mut g,[],mark,v.zoom*0.14+0.4,v.zoom*0.11+0.4,0xff6c32,alpha)
+                }
+            }
+        }
+    }
+}
+
+// A low-slung well with articulated truck centres at the platform
+// joints. The two domestic boxes sit inside the sill and above it.
+priv fn cajon_well(mut g:[u32],v:LaView,c:TripCar,l:BasinLight,key:i32,joint:i32,alpha:i32) {
+    let iron=sun_pixel(0x403735,0x131824,l.sky)
+    let frame=sun_pixel(0xb38a46,0x57452d,l.sky)
+    trip_crate(mut g,c,1.22,0.49,1.05, -10.30,10.30,iron,iron,iron,alpha)
+    let side=if c.dw<0.0 { -1.47f64} else {1.47}
+    let two=key%11!=0
+    let palette=[0x967263u32,0x3d6e82,0x8f4538,0xe2ddd1,0x3d7970,0xccc2ac,
+        0x4f6885,0xd4d2cd,0x934f39,0xc39958,0x3d5864,0xcfcfbd]
+    for k in 0i32..2 {
+        if k==1 && !two {break}
+        let paint=palette[(if k==0 {key%12} else {(key/29)%12}).to_u64()]
+        let body=sun_pixel(paint,twilight(paint,0x111a29,93),l.sky)
+        let end=tint(body, -10)
+        let z=0.52+2.90*k.to_f64()
+        let top=tint(body,if l.level>25000 {27i32} else {10})
+        trip_crate(mut g,c,1.30,z,z+2.87, -8.08,8.08,top,body,end,alpha)
+        if v.zoom>=3.4 {
+            let edge=if side<0.0 { -1.31f64} else {1.31}
+            trip_gate_line(mut g,v,c, -8.07,edge,8.07,edge,z+0.04,0.10,iron,alpha*3/4)
+            trip_gate_line(mut g,v,c, -8.07,edge,8.07,edge,z+2.81,0.06,top,alpha)
+            if v.zoom>=6.0 {
+                for j in 0i32..10 {
+                    let u= -7.48+1.66*j.to_f64()
+                    la_brush(mut g,[],v,trip_point(c,u,edge,z+0.18),trip_point(c,u,edge,z+2.66),
+                        0.065*v.zoom,iron,alpha/3,false)
+                }
+            }
+        }
+    }
+    trip_gate_box(mut g,c,side,0.10,0.45,1.08, -9.73,9.73,frame,frame,iron,alpha)
+    if v.zoom>=3.0 {
+        for u in [ -9.52f64,9.52] {trip_wheel(mut g,c,u,alpha)}
+        let pad=if joint==2 { -8.76f64} else {9.03}
+        trip_gate_panel(mut g,c,pad-0.35, -1.28,pad+0.35,1.28,1.22,frame,alpha)
+    }
+}
+
+priv fn cajon_diesel(mut g:[u32],v:LaView,c:TripCar,l:BasinLight,id:i32,alpha:i32) {
+    let steel=sun_pixel(0x30353a,0x171d27,l.sky)
+    let stone=sun_pixel(0xcfbeb0,0x706b66,l.sky)
+    let cab=sun_pixel(0xd4b060,0x9c7941,l.sky)
+    let paint=[0xa64c35u32,0x406877,0xa7783e]
+    let base=paint[id.to_u64()]
+    let body=sun_pixel(base,twilight(base,0x202532,111),l.sky)
+    let glass=sun_pixel(0x184457,0x354452,l.sky)
+    let side=if c.dw<0.0 { -1.56f64} else {1.56}
+    trip_crate(mut g,c,1.55,0.44,1.31, -11.06,11.06,steel,steel,steel,alpha)
+    trip_crate(mut g,c,1.14,1.31,4.17, -9.94,4.35,steel,body,body,alpha)
+    trip_crate(mut g,c,1.57,1.31,3.04,4.25,10.07,cab,body,cab,alpha)
+    trip_crate(mut g,c,1.56,3.04,4.37,4.25,8.12,glass,glass,glass,alpha)
+    trip_crate(mut g,c,1.60,4.37,4.77,4.04,8.32,stone,cab,cab,alpha)
+    if v.zoom>=2.5 {
+        for u in [ -8.29f64, -6.92, -5.55,5.55,6.92,8.29] {trip_wheel(mut g,c,u,alpha)}
+        for u in [ -8.30f64, -6.12, -3.94] {
+            let p=trip_point(c,u,0.0,4.24)
+            la_oval(mut g,[],p,v.zoom*0.33,v.zoom*0.22,0x111924,alpha)
+            la_oval(mut g,[],p,v.zoom*0.14,v.zoom*0.09,stone,alpha)
+        }
+        trip_gate_line(mut g,v,c, -10.34,side,10.34,side,1.49,0.10,cab,alpha)
+        trip_gate_line(mut g,v,c, -10.30,side,3.9,side,2.45,0.06,stone,alpha*3/4)
+    }
+    if id!=0 {return}
+    let night=grand_night(l)
+    let glow=night*alpha/256
+    if glow>0 {
+        for j in 0i32..4 {
+            let t=j.to_f64()
+            let u=10.6+4.1*t
+            let w=1.26+t*0.81
+            la_plane(mut g,[],trip_point(c,u, -w,0.21),trip_point(c,u,w,0.21),
+                trip_point(c,u+4.1,w+0.81,0.21),trip_point(c,u+4.1, -w-0.81,0.21),
+                0xffdc99,glow*(4-j)/14)
+        }
+    }
+    for w in [ -1.07f64,1.07] {
+        let p=trip_point(c,10.41,w,1.86)
+        if glow>0 {grand_halo(mut g,[],p,1.08*v.zoom,0xffc35a,glow)}
+        la_oval(mut g,[],p,0.15*v.zoom+0.35,0.12*v.zoom+0.35,0xffefba,alpha)
+    }
+    let lamp=trip_point(c,8.30,0.0,4.16)
+    grand_halo(mut g,[],lamp,1.28*v.zoom,0xffc766,glow)
+    la_oval(mut g,[],lamp,0.17*v.zoom+0.22,0.15*v.zoom+0.22,0xfff5cd,alpha)
+}

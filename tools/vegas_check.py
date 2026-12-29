@@ -16,11 +16,12 @@ import tempfile
 # The source mixes pure declarations with the Linux
 # host in these files. Select whole declarations in a throwaway package.
 # Anchors deliberately fail on layout changes rather than changing the repo.
-OMIT = {"back", "main", "viewproof", "pacing", "review", "onepic", "texring", "sweep", "mac", "macimage", "macwindow", "macmenu",
+OMIT = {"back", "main", "viewproof", "tripproof", "pacing", "review", "onepic", "texring", "sweep", "mac", "macimage", "macwindow", "macmenu",
         "macfeed", "macfeedtests", "macreports", "macstartup", "macanchor"}
 REMOVE = {
     # Keep the shared road edition and registration check for I-11.
     "valleyload": [("fn ridge_load(", None)],
+    "tourcheck": [("fn tour_check(", "priv fn ridge_route(")],
     "statusbar": [("fn mount_city(", "test ")],
     "maccheck": [("const MAC_CHECK_LEVEL:", None)],
     "camera": [("extern service Film", "fn edge_side("),
@@ -30,7 +31,7 @@ REMOVE = {
     "history": [("extern service Diary", "@derive(")],
     "living": [("fn run_city(", "fn draw_view("), ("fn city_check(", None)],
     "margins": [("fn prepare_margins(", "fn shade_margins(")],
-    "plate": [("extern service Plate", "fn proof_time(")],
+    "plate": [("extern service Plate", "fn proof_time("), ("fn la_photo_linux(", None)],
     "shift": [("@target(", "@derive("), ("fn dial_inode(", "fn motion_time(")],
     "stream": [("extern service Gst", "fn source_width("), ("fn stream_open(", None)],
     "tiles": [("fn mount_tiles(", "test ")],
@@ -72,13 +73,15 @@ def test_pattern():
     period = bytes(range(256)) + bytes(range(170, 5, -3))
     return (period * (3691584 // len(period) + 1))[:3691584]
 
+# Reference frames from 5e7042c, reproduced on macOS and Linux.
+# The registered input stays local. Only the output checksums are public.
 SYNTHETIC = {
-    "--show-proof": "acee10ff537d8777ef7082536327818c08cf0e8fcad101a80d1f90b70bde90ae",
-    "--nye-proof": "3a7fba8462ec7a6c5543b193b07a3ef9ec312466942e848b3560917381e40490",
+    "--show-proof": "5a0e348eb9c3404a920a8316b8dd4a4d894c4f640ee353781c7d94fb664f2f00",
+    "--nye-proof": "8c6bf4843c931388455773d5f25b8b95519a86c5ab48fca3577938f00fe7eb16",
 }
 CITY = {
-    "--show-proof": "2eb2eee0f6c3e2314fe52b9356e19c894034c3f9219b998f6f36b469d17115ae",
-    "--nye-proof": "9a1453f92df343eb3f6210c34eac35e438c88b8659b056262c2ad610c162ae1c",
+    "--show-proof": "1e103624e360f98c20aa0438526d551671946d22ae4d7952de0bc2cd60ef4fab",
+    "--nye-proof": "470e14d3fdd8afac83edae19f28747b41f54e1697988985779e3f241a060d68c",
 }
 RGB = "887085f2748ee4a02fa30f6504d4e1772d7885676c51962d15c229c54995ca33"
 

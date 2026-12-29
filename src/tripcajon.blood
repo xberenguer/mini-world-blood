@@ -1,0 +1,143 @@
+namespace projector
+
+// Cajon Subdivision, Main 3. © OpenStreetMap contributors, ODbL 1.0.
+// Downhill metres from the upstream end of the Crowder Creek bridge,
+// absolute UTM 11N easting and northing. See docs/world/CAJON.md.
+const CAJON_PATH:[(f64,f64,f64);52]=[
+    ( -1747.59f64,455745.51f64,3796778.64f64),( -1676.81,455800.78,3796734.41),
+    ( -1614.76,455852.25,3796699.77),( -1549.81,455908.29,3796666.93),
+    ( -1502.50,455950.72,3796645.99),( -1453.63,455995.61,3796626.69),
+    ( -1367.23,456076.21,3796595.57),( -1204.18,456228.35,3796536.93),
+    ( -1160.80,456267.47,3796518.17),( -1119.95,456300.78,3796494.53),
+    ( -1079.78,456331.94,3796469.18),( -1054.44,456349.57,3796450.97),
+    ( -1029.51,456366.20,3796432.41),( -978.95,456399.17,3796394.07),
+    ( -852.30,456481.08,3796297.47),( -726.58,456562.93,3796202.04),
+    ( -676.58,456598.26,3796166.66),( -643.45,456623.86,3796145.64),
+    ( -610.74,456651.96,3796128.89),( -577.01,456682.74,3796115.11),
+    ( -541.75,456716.05,3796103.54),( -364.31,456885.20,3796049.95),
+    ( -209.06,457033.10,3796002.72),( -113.75,457124.14,3795974.53),
+    (0.00,457233.33,3795942.64),(93.33,457322.37,3795914.66),
+    (119.81,457347.56,3795906.51),(142.45,457368.08,3795896.95),
+    (166.95,457389.81,3795885.63),(191.57,457410.53,3795872.32),
+    (213.47,457428.26,3795859.48),(234.23,457444.23,3795846.21),
+    (257.02,457460.96,3795830.73),(280.63,457477.16,3795813.56),
+    (303.85,457491.85,3795795.58),(324.32,457504.07,3795779.15),
+    (343.92,457514.80,3795762.76),(364.69,457525.04,3795744.68),
+    (381.02,457532.04,3795729.93),(453.19,457564.11,3795665.28),
+    (471.69,457571.94,3795648.51),(580.53,457616.17,3795549.06),
+    (667.39,457650.97,3795469.48),(761.72,457689.12,3795383.21),
+    (776.03,457694.86,3795370.10),(923.68,457753.61,3795234.64),
+    (1080.38,457816.56,3795091.15),(1104.38,457826.04,3795069.09),
+    (1149.09,457844.14,3795028.21),(1290.14,457900.46,3794898.89),
+    (1320.85,457914.13,3794871.40),(1440.63,457960.74,3794761.05)
+]
+
+// The atlas puts the terrain texture at z=0. Add local relief only.
+// A 1.99% measured fall within the 93.33 m span and a mean 3.5 m
+// drop to the wash. Blend back to ballast at either surveyed approach.
+priv fn cajon_rise(s:f64)->f64 {
+    if s>= -113.75 && s<=166.95 {
+        if s<0.0 {return 0.28+4.15*(1.0+s/113.75)}
+        if s<=93.33 {return 4.43-s*0.0199}
+        return 0.28+(4.15-93.33*0.0199)*(166.95-s)/(166.95-93.33)
+    }
+    // A second short bridge over an intermittent tributary to the south.
+    if s>=923.68 && s<=1149.09 {
+        return 0.28+1.25*std.f64.min(1.0,std.f64.min((s-923.68)/156.70,(1149.09-s)/44.71))
+    }
+    0.28
+}
+
+priv fn cajon_at(s:f64)->MapPin {
+    let lo=0u64
+    let hi=CAJON_PATH.len()-1
+    while lo+1<hi {
+        let i=(lo+hi)/2
+        if CAJON_PATH[i].0>s {hi=i} else {lo=i}
+    }
+    let a=CAJON_PATH[lo]
+    let b=CAJON_PATH[hi]
+    let t=(s-a.0)/(b.0-a.0)
+    MapPin{x:a.1+t*(b.1-a.1),y:a.2+t*(b.2-a.2)}
+}
+
+// Use a chord through the two wheel trucks for a rail vehicle. Pitch
+// everything on the same chord, including stacked boxes and headlights.
+priv fn cajon_axis(v:LaView,s:f64,t:f64)->TripCar {
+    let a=cajon_at(s)
+    let b=cajon_at(t)
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    let length=std.f64.sqrt(dx*dx+dy*dy)
+    let c=trip_pose_at(v,a,dx/length,dy/length,v.zoom)
+    c.p.y-=c.lift*cajon_rise(s)
+    c.along.y-=(cajon_rise(t)-cajon_rise(s))*c.lift/length
+    c
+}
+
+// End the close survey gradually, before the SR 138 overpass at
+// -1859 m. Keep the core and both creek spans fully opaque.
+priv fn cajon_edge(s:f64)->i32 {
+    (256.0*roof_curve(std.f64.min(s+1747.59,1440.63-s)/320.0)).to_i32()
+}
+
+priv fn cajon_track(mut g:[u32],v:LaView,l:BasinLight,a:f64,b:f64) {
+    let c=cajon_axis(v,a,b)
+    let m=(a+b)*0.5
+    let len=b-a
+    let alpha=cajon_edge(m)
+    let deck=a==0.0 || a==1080.38
+    if deck {
+        cajon_bridge(mut g,v,c,l,len,a==0.0)
+    } else {
+        // Raised shoulder and the top of the ballast bed.
+        let face=sun_pixel(0x866e56,0x292731,l.sky)
+        let left=trip_point(c,0.0,2.36,0.0)
+        let right=trip_point(c,len,2.36,0.0)
+        la_plane(mut g,[],left,right,trip_point(c,len,3.38, -cajon_rise(b)),
+            trip_point(c,0.0,3.38, -cajon_rise(a)),face,alpha*3/4)
+        trip_gate_panel(mut g,c, -0.12, -2.48,len+0.12,2.48, -0.01,
+            sun_pixel(0x9a9084,0x3b3c45,l.sky),alpha)
+    }
+    let ties=sun_pixel(0x594737,0x141a28,l.sky)
+    let bright=sun_pixel(0xddd9ce,0x6f7886,l.sky)
+    let steel=sun_pixel(0x34373d,0x161d2f,l.sky)
+    if v.zoom>=3.6 {
+        let step=if v.zoom>=9.0 {0.61f64} else {1.22}
+        let u=std.f64.ceil(a/step)*step-a
+        while u<len {
+            trip_gate_line(mut g,v,c,u, -1.32,u,1.32,0.05,0.085,ties,alpha*7/8)
+            u+=step
+        }
+    } else {
+        trip_gate_panel(mut g,c,0.0, -1.43,len,1.43,0.05,ties,alpha*3/4)
+    }
+    for w in [ -0.7175f64,0.7175] {
+        trip_gate_line(mut g,v,c, -0.08,w,len+0.08,w,0.11,0.16,steel,alpha)
+        trip_gate_line(mut g,v,c, -0.08,w,len+0.08,w,0.28,0.067,bright,alpha*7/8)
+    }
+}
+
+// Place the railway after the road base. The creek and trail pass
+// underneath. The nearest point on the freeway is still 43.2 m away.
+fn trip_cajon(mut g:[u32],v:LaView,light:BasinLight,now:i64) {
+    if g.len()!=1280*832 || !(v.zoom>=1.5 && v.zoom<=14.0) ||
+            !grand_in(la_xy(v,457233.33,3795942.64,0.0),712.0*v.zoom+4.0) {return}
+    if grand_in(la_xy(v,457277.85,3795928.65,0.0),64.0*v.zoom+4.0) {
+        cajon_wash(mut g,v,light)
+    }
+    let lo=1800.0f64
+    let hi= -1800.0f64
+    for i in 1u64..CAJON_PATH.len() {
+        let a=CAJON_PATH[i-1]
+        let b=CAJON_PATH[i]
+        let p=la_xy(v,0.5*(a.1+b.1),0.5*(a.2+b.2),0.0)
+        if !grand_in(p,(17.0+0.20*(b.0-a.0))*v.zoom+4.0) {continue}
+        lo=std.f64.min(lo,a.0)
+        hi=b.0
+        cajon_track(mut g,v,light,a.0,b.0)
+    }
+    if lo<=hi && now>=TRIP_FIRST && now<=TRIP_LAST {
+        cajon_freight(mut g,v,light,now,lo,hi)
+    }
+}

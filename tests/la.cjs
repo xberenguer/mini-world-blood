@@ -8,7 +8,7 @@ const ascii = require('./printable.cjs');
 const html = fs.readFileSync(process.argv[2],'utf8');
 const base = 'https://example.invalid/la/';
 const requests = new Map();
-const files = [...html.matchAll(/<script type="application\/octet-stream" data-size="(\d+)"(?: data-archive="([0-9a-f]{64})" data-codec="(raw|outline|surface)" data-digest="([0-9a-f]{64})")?>([^<]*)<\/script>/g)]
+const files = [...html.matchAll(/<script type="application\/octet-stream" data-size="(\d+)"(?: data-archive="([0-9a-f]{64})" data-codec="(raw|outline|surface|edges|relief|links)" data-digest="([0-9a-f]{64})")?>([^<]*)<\/script>/g)]
   .map(([,size,archive,codec,digest,body]) => {
     if (!archive) return {size:+size,bytes:Uint8Array.from(Buffer.from(body,'base64')).buffer};
     assert.equal(body,'');

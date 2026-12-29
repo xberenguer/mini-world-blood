@@ -116,6 +116,52 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             transport.lanes(b"zzz", 2)
 
+    def test_edges_preserve_nonzero_first_vertices_and_unmodified_rings(self):
+        header = bytearray(64)
+        tile = bytes(range(16))
+        small = bytes((63, 3, 42, 0)) + bytes(6)
+        ring = bytes((126, 126, 4, 0, 0, 0))
+        wide = bytes((140, 0, 42, 128)) + bytes(6)
+        holes = struct.pack("<HHH", 2, 3, 3) + bytes(range(24))
+        large = bytes((99, 3, 40, 64)) + bytes(6)
+        exact = bytes((99, 0, 0, 198, 180, 178))
+        payload = small + ring + wide + holes + large + exact
+        struct.pack_into("<4sI", header, 0, b"LAH1", 80 + len(payload))
+        struct.pack_into("<4I", header, 40, 1, 1, 2, 3)
+        raw = bytes(header) + tile + payload
+        tagged = small[:3] + bytes([16]) + small[4:]
+        # A negative slope, signed step and a corner outside the origin.
+        expected = bytes((226, 0, 130, 4, 252, 252))
+        pairs = expected[:2] + holes[:2] + exact[:2] + expected[2:] + holes[2:] + exact[2:]
+        packed = (bytes(header) + tile + transport.lanes(tagged + wide + large, 10)
+                  + pairs[::2] + pairs[1::2])
+        self.assertEqual(transport.buildings(raw, edges=True), packed)
+        self.assertEqual(transport.edge_deltas(bytes((0, 0, 126, 126, 0, 122)), 63),
+                         bytes((17, 0, 126, 63, 252, 128)))
+        self.assertIsNone(transport.edge_deltas(bytes((2, 1, 0, 5, 6, 8)), 8))
+        self.assertIsNone(transport.edge_deltas(bytes((0, 0, 9, 1, 4, 4)), 4))
+        for bit in (16, 32):
+            with self.assertRaisesRegex(ValueError, "Reserved"):
+                transport.buildings(raw[:83] + bytes([bit]) + raw[84:], edges=True)
+
+    def test_regional_links_wrap_and_preserve_zone_bits(self):
+        start, count = 18500, 883534
+        head = bytearray(start)
+        head[:4] = b"LRS1"
+        struct.pack_into("<2I", head, 52, count, start)
+        def segment(x, y, east, north, zone):
+            return (x | (y << 11) | (east << 22) | (north << 33) | (zone << 44)).to_bytes(6, "little")
+        sample = (bytes(head) + segment(2047, 2046, 1, 1, 14)
+                  + segment(1, 1, 1, 1, 0)*(count-1))
+        packed = transport.links(sample)
+        self.assertEqual(len(packed), len(sample))
+        self.assertEqual(packed[:start], head)
+        self.assertEqual(packed[start::count], bytes((127, 126, 130, 131, 192, 128)))
+        self.assertEqual(packed[start+1::count], bytes((128, 128, 128, 128, 0, 0)))
+        for bad in (sample[:-1], b"x" + sample[1:], sample[:52] + bytes(4) + sample[56:]):
+            with self.assertRaisesRegex(ValueError, "LRS1"):
+                transport.links(bad)
+
     def test_invalid_surveys_leave_no_output(self):
         self.archive.write_bytes(bytes(self.archive.stat().st_size))
         with self.assertRaisesRegex(ValueError, "Wrong LA survey"):

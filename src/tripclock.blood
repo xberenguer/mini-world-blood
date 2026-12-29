@@ -1,0 +1,172 @@
+namespace projector
+
+// The same car from the Strip to the Civic Center. Use 10 m speed stations
+// and shorten only the very last interval. Time is in seconds internally.
+// The route and timetable never depend on a wall-clock tick or a render.
+const TRIP_END:f64=427323.74
+const TRIP_STATIONS:u64=42734
+const TRIP_FIRST:i64=1577836800000
+const TRIP_LAST:i64=4102444800000
+
+@derive(Copy)
+struct TripStation {arrival:f64=0.0,leave:f64=0.0,speed:f64=0.0}
+
+@derive(Copy)
+struct TripDrive {
+    pin:I15Pin=I15Pin{},elapsed:i64=0,speed:f64=0.0,braking:bool=false,turn:i32=0
+}
+
+@inline
+fn trip_station(i:u64)->f64 {
+    std.f64.min(TRIP_END,i.to_f64()*10.0)
+}
+
+// Envelopes for the through lanes. These are ordinary simulated speeds,
+// not reported traffic or advice for navigating a real highway.
+fn trip_cruise(stage:u32,s:f64,hour:f64)->f64 {
+    if stage==0 {return if s<700.0 {12.5} else {8.5}}
+    if stage==1 {return if s<975.0 {9.0} else {18.0}}
+    if stage==3 {return 15.8}
+    if stage==6 {return 11.0}
+    if stage==7 {return 9.3}
+    if s>=73160.0 && s<73530.0 {
+        // Passenger booths at the Mountain Pass agricultural station.
+        return if s>73285.0 && s<73375.0 {5.0} else {13.4}
+    }
+    if s>=74525.0 && s<75625.0 {return 23.5}
+    let urban=if s<21020.0 || s>=348715.0 {1.0}
+        else if (s>236000.0 && s<249000.0) || (s>273000.0 && s<308000.0) {0.42} else {0.0}
+    let peak=std.f64.max(0.0,1.0-std.f64.min(std.f64.abs(hour-8.0)/2.1,
+        std.f64.abs(hour-17.0)/2.8))
+    let base=if s>=424975.0 {20.2} else if stage==5 {22.2}
+        else if stage==4 {26.6} else if s<21020.0 || s>=348715.0 {27.7}
+        else if s>317000.0 && s<339000.0 {25.7} else {30.05}
+    let pulse=0.37*std.f64.sin(s/1351.0)+0.25*std.f64.sin(s/4320.0)
+    base*(1.0-urban*peak*0.31)+pulse
+}
+
+fn trip_hold(i:u64)->f64 {
+    // Model two signal waits and a short inspection. No toll or lane
+    // closure is inferred from the presence of a mapped crossing.
+    if i==83 {return 16.0}
+    if i==7333 {return 6.0}
+    if i==42683 {return 12.0}
+    0.0
+}
+
+// Limit sharp bends by the change in ground direction over a 20 m chord.
+// A forward and backward pass then enforce attainable acceleration and
+// braking on every interval, including the partial interval at arrival.
+fn trip_timetable(mut stops:[TripStation],route:[u8],departure:i64)->bool {
+    if stops.len()!=TRIP_STATIONS || i15_length(route)!=TRIP_END ||
+        departure<TRIP_FIRST || departure>TRIP_LAST {return false}
+    let start=vegas_date(departure)
+    let hh=start.hour.to_f64()+start.minute.to_f64()/60.0+start.second.to_f64()/3600.0
+    let prev=0.0
+    let p=i15_sample(route,0.0)
+    let q=i15_sample(route,10.0)
+    stops[0]=TripStation{}
+    for i in 1u64..TRIP_STATIONS-1 {
+        let s=trip_station(i)
+        let r=i15_sample(route,trip_station(i+1))
+        let hour=hh+s/102600.0
+        let v=trip_cruise(q.stage,s,if hour>=24.0 {hour-24.0} else {hour})
+        let ax=q.east-p.east
+        let ay=q.north-p.north
+        let bx=r.east-q.east
+        let by=r.north-q.north
+        let chord=std.f64.sqrt((ax*ax+ay*ay)*(bx*bx+by*by))
+        if chord<0.01 {return false}
+        let curvature=std.f64.sqrt(std.f64.max(0.0,2.0-2.0*(ax*bx+ay*by)/chord))
+        if curvature>0.0 {v=std.f64.min(v,std.f64.sqrt(22.0/curvature))}
+        // 1.6 m/s² away from a stop. Integrate v² = u² + 2aΔx.
+        v=if trip_hold(i)>0.0 {0.0} else {std.f64.min(v,std.f64.sqrt(prev*prev+32.0))}
+        stops[i]=TripStation{speed:v}
+        prev=v
+        p=q
+        q=r
+    }
+    let k=TRIP_STATIONS-1
+    stops[k]=TripStation{}
+    while k>0 {
+        let limit=std.f64.sqrt(stops[k].speed*stops[k].speed+4.4*(trip_station(k)-trip_station(k-1)))
+        k-=1
+        if stops[k].speed>limit {stops[k].speed=limit}
+    }
+    for i in 1u64..TRIP_STATIONS {
+        let a=stops[i-1]
+        let sum=a.speed+stops[i].speed
+        if !(sum>0.0) {return false}
+        let t=a.leave+2.0*(trip_station(i)-trip_station(i-1))/sum
+        stops[i].arrival=t
+        stops[i].leave=t+trip_hold(i)
+    }
+    true
+}
+
+fn trip_total(stops:[TripStation])->i64 {
+    if stops.len()!=TRIP_STATIONS {return 0}
+    std.f64.ceil(stops[TRIP_STATIONS-1].arrival*1000.0).to_i64()
+}
+
+// Inverse of the constant-acceleration segment below. Use the first
+// arrival when a requested landmark coincides with a wait.
+fn trip_at_metres(stops:[TripStation],metres:f64)->i64 {
+    if stops.len()!=TRIP_STATIONS || !(metres>0.0) {return 0}
+    if metres>=TRIP_END {return trip_total(stops)}
+    let i=(metres/10.0).to_u64()
+    let a=stops[i]
+    let b=stops[i+1]
+    let x=metres-trip_station(i)
+    if x<=0.0 {return std.f64.round(a.arrival*1000.0).to_i64()}
+    let f=x/(trip_station(i+1)-trip_station(i))
+    let speed=std.f64.sqrt((1.0-f)*a.speed*a.speed+f*b.speed*b.speed)
+    std.f64.round((a.leave+2.0*x/(a.speed+speed))*1000.0).to_i64()
+}
+
+fn trip_indicator(s:f64)->i32 {
+    if (s>753.0 && s<900.0) || (s>=426800.0 && s<426881.0) {return -1}
+    if (s>=359280.0 && s<359585.0) || (s>=426305.0 && s<426765.0) {return 1}
+    0
+}
+
+fn trip_drive(route:[u8],stops:[TripStation],elapsed:i64)->TripDrive {
+    let end=trip_total(stops)
+    if end<=0 {return TripDrive{}}
+    let ms=std.num.clamp(elapsed,0i64,end)
+    let t=ms.to_f64()/1000.0
+    if ms==end {
+        return TripDrive{pin:i15_sample(route,TRIP_END),elapsed:end,braking:true}
+    }
+    let i=0u64
+    let hi=TRIP_STATIONS-1
+    while i+1<hi {
+        let m=(i+hi)/2
+        if t<stops[m].arrival {hi=m} else {i=m}
+    }
+    let a=stops[i]
+    let b=stops[i+1]
+    let time=std.f64.max(0.0,t-a.leave)
+    let accel=(b.speed-a.speed)/(b.arrival-a.leave)
+    let speed=std.f64.max(0.0,a.speed+accel*time)
+    let s=std.f64.min(trip_station(i+1),trip_station(i)+(speed+a.speed)*time*0.5)
+    let p=i15_sample(route,s)
+    // Smooth the displayed heading over a wheelbase. Keep the centre
+    // precisely on the measured line even in a tight turn.
+    let from=i15_sample(route,s-2.4)
+    let to=i15_sample(route,s+2.4)
+    let x=to.east-from.east
+    let y=to.north-from.north
+    let m=std.f64.sqrt(x*x+y*y)
+    if m>0.01 {p.de=x/m;p.dn=y/m}
+    TripDrive{pin:p,elapsed:ms,speed:speed,braking:t<a.leave || accel< -0.45,
+        turn:trip_indicator(s)}
+}
+
+// A modest look ahead. The target is sampled on the same road so bends
+// ease into view. Seeking or restarting has no camera history to clear.
+fn trip_camera(route:[u8],car:TripDrive,zoom:f64)->LaView {
+    let p=car.pin
+    let q=i15_sample(route,p.metre+230.0/zoom)
+    LaView{east:p.east+(q.east-p.east)*0.66,north:p.north+(q.north-p.north)*0.66,zoom:zoom}
+}

@@ -67,6 +67,21 @@ def la_shots():
     return result
 
 
+def drive_shots():
+    result = {}
+    for row in (ROOT / "tools/drive-shots.txt").read_text().splitlines():
+        name, *fields = row.split()
+        require(re.fullmatch(r"drive-[a-z0-9-]+", name) and name not in result, name)
+        ms, mm, reserved, col, line, w, h, count, step, fps, poster, zoom = map(int, fields)
+        require(1577865600000 <= ms < 4102387200000 and 0 <= mm <= 427323740, name)
+        require(reserved == 0 and 0 <= col < col+w <= 512 and 1 <= line < line+h <= 237, name)
+        require(1500 <= zoom <= 14000 and 0 <= poster < count <= 160, name)
+        require(1 <= fps <= 99 and 1 <= step <= 604800000 and count*w*h <= 1600000, name)
+        result[name] = (f"{SITE}drive/#drive={ms},{mm},{zoom}", count)
+    require(result, "Empty drive capture list")
+    return result
+
+
 def canonical(value):
     return value.split("?", 1)[0]
 
@@ -74,9 +89,9 @@ def canonical(value):
 class Guide(HTMLParser):
     def __init__(self, path, shots, district=None):
         super().__init__()
-        self.la = district or {}
-        self.la_used = set()
-        self.deep = path.parent.name == "la"
+        self.local = district or {}
+        self.local_used = set()
+        self.deep = path.parent.name in ("la", "world")
         self.page = path.name
         self.shots = shots
         self.link = ""
@@ -116,13 +131,13 @@ class Guide(HTMLParser):
                 require(path.is_file() and path.parent == ROOT / "docs" / "gallery",
                         f"{at} missing archive file")
                 require(args.get("alt", "").strip(), f"{at} missing alt text")
-                if path.stem.startswith("la-"):
-                    require(path.stem in self.la, f"{at} unknown LA capture")
-                    replay, count = self.la[path.stem]
-                    require(self.link == replay, f"{at} mismatched LA replay")
+                if path.stem.startswith(("la-", "drive-")):
+                    require(path.stem in self.local, f"{at} unknown local capture")
+                    replay, count = self.local[path.stem]
+                    require(self.link == replay, f"{at} mismatched local replay")
                     require(path.suffix == (".gif" if count > 1 else ".webp"),
-                            f"{at} mismatched LA capture type")
-                    self.la_used.add(path.stem)
+                            f"{at} mismatched local capture type")
+                    self.local_used.add(path.stem)
                 if path.suffix == ".gif":
                     require(canonical(self.poster) == url[:-4] + ".webp"
                             and path.with_suffix(".webp").is_file(),
@@ -179,10 +194,11 @@ def main():
     parser.add_argument("--coverage", action="store_true", help="require images in every guide")
     args = parser.parse_args()
     shots = read_shots()
-    district = la_shots()
+    district = {**la_shots(), **drive_shots()}
     district_used = set()
     guides = sorted((ROOT / "docs").glob("*.md"))
     guides += sorted(p for p in (ROOT / "docs/la").glob("*.md") if p.name != "SOURCES.md")
+    guides.append(ROOT / "docs/world/DRIVE.md")
     guides += [ROOT / name for name in ("README.md", "MAP.md", "DATA.md", "DEVELOPMENT.md", "PROGRESS.md")]
     images = 0
     used = set()
@@ -193,12 +209,12 @@ def main():
         if args.coverage:
             require(page.count, f"{path.name} has no registered footage")
         used.update(page.used)
-        district_used.update(page.la_used)
+        district_used.update(page.local_used)
         images += page.count
     if args.coverage:
-        require(district_used == set(district), f"Missing LA guides for {set(district)-district_used}")
+        require(district_used == set(district), f"Missing local guides for {set(district)-district_used}")
     print(f"{len(guides)} guides, {images} images, {len(used)} Pages and "
-          f"{len(district_used)} LA cameras and crops.")
+          f"{len(district_used)} LA and drive cameras and crops.")
     if args.gallery:
         check_output(args.gallery, shots)
 

@@ -508,7 +508,22 @@ picker.onchange = () => {
 };
 picker.onblur = () => { lastMinute = undefined; };
 byId('home').onclick = () => navigate(10);
+// Only an explicit selection leaves the city. At the south end of
+// the valley, offer the same stretch of pavement across the old limit.
+function driveLink() {
+  const ms = Date.parse(clock.dateTime);
+  const atJean = Math.abs(Number(city.dataset.x) - 12425) < 1080 && Number(city.dataset.y) >= 18500;
+  const start = atJean ? 42240000 : 0;
+  return ms >= 1577865600000 && ms < 4102387200000 ? './drive/#drive=' + [ms, start, 7000].join(',') : './drive/';
+}
+const tripLink = byId('drive');
+if (tripLink) tripLink.onclick = () => { tripLink.href = driveLink(); };
 place.onchange = () => {
+  if (place.value === 'drive') {
+    place.value = '';
+    location.assign(driveLink());
+    return;
+  }
   const chosen = destinations.find(row => row[0] === Number(place.value));
   if (chosen) navigate(chosen[0], chosen[2]);
   place.value = '';

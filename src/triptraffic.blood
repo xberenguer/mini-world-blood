@@ -1,0 +1,90 @@
+namespace projector
+
+// Other vehicles are at the map scale, with quieter paint and shorter
+// pools of light than the featured car. Complete the road pass before
+// drawing any body so one vehicle never paints through another.
+priv fn trip_traffic_ground(mut g:[u32],v:LaView,p:TripPass,l:BasinLight) {
+    let c=trip_pose_at(v,p.ground,p.de,p.dn,v.zoom)
+    let length=if p.truck {9.92f64} else {2.31}
+    let half=if p.truck {1.22f64} else {0.91}
+    let alpha=p.alpha*std.num.clamp(l.strength,0,100)/212
+    if alpha>0 && std.f64.is_finite(l.shift.x) && std.f64.is_finite(l.shift.y) {
+        let span=v.zoom*(if p.truck {3.98f64} else {1.43})
+        let q=trip_local(c,span*std.f64.clamp(l.shift.x, -6.0,6.0),span*std.f64.clamp(l.shift.y, -6.0,6.0))
+        let x=if q.x<0.0 { -length} else {length}
+        let y=if q.y<0.0 { -half} else {half}
+        let corner=trip_point(c,x,y,0.0)
+        let a=trip_point(c, -x,y,0.0)
+        let b=trip_point(c,x, -y,0.0)
+        let end=trip_point(c,x+q.x,y+q.y,0.0)
+        la_plane(mut g,[],corner,a,trip_point(c, -x, -y,0.0),b,0x151d2c,alpha)
+        la_plane(mut g,[],corner,a,trip_point(c,q.x-x,q.y+y,0.0),end,0x151d2c,alpha)
+        la_plane(mut g,[],corner,b,trip_point(c,q.x+x,q.y-y,0.0),end,0x151d2c,alpha)
+    }
+    let light=grand_night(l)*p.alpha/256
+    if light<4 {return}
+    let far=length+9.6
+    la_plane(mut g,[],trip_point(c,length, -half,0.0),trip_point(c,far, -1.82,0.0),
+        trip_point(c,far,1.82,0.0),trip_point(c,length,half,0.0),0xffe7b6,light/9)
+    grand_halo(mut g,[],trip_point(c,length+1.10,0.0,0.0),0.94*v.zoom,0xffe1a9,light/2)
+    grand_halo(mut g,[],trip_point(c, -length,0.0,0.0),0.84*v.zoom,0xfd452b,light/3)
+}
+
+priv fn trip_neighbor(mut g:[u32],v:LaView,p:TripPass,l:BasinLight) {
+    let paint=[0x7b94a4u32,0xc9cac5,0xa18e7d,0x677769,0x66788a,0xb3b5ba]
+    let base=paint[(p.seed%6).to_u64()]
+    let ink=trip_car_ink(l,false,0,0)
+    ink.hood=sun_pixel(base,twilight(base,0x283241,124),l.sky)
+    ink.roof=tint(ink.hood,15)
+    ink.body=tint(ink.hood, -18)
+    ink.side=tint(ink.hood, -36)
+    ink.shine=sun_pixel(0x53768e,0x24445f,l.sky)
+    ink.head=sun_pixel(0xc3c4bd,0xf1d3af,l.sky)
+    ink.tail=sun_pixel(0x832f28,0xb93422,l.sky)
+    trip_shell_alpha(mut g,trip_pose_at(v,p.ground,p.de,p.dn,v.zoom),ink,p.alpha)
+}
+
+// A cab and trailer share one hitch. Their individual chords follow
+// different points on the surveyed bend. Positive lateral offset is
+// the outer (driver's right) side of this one carriageway.
+priv fn trip_axle(data:[u8],at:f64,side:f64)->MapPin {
+    let pin=i15_sample(data,at)
+    MapPin{x:pin.east+side*pin.dn,y:pin.north-side*pin.de}
+}
+
+priv fn trip_rig_pose(v:LaView,a:MapPin,b:MapPin)->TripCar {
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    let scale=1.0/std.f64.max(0.001,std.f64.sqrt(dx*dx+dy*dy))
+    let p=MapPin{x:(a.x+b.x)*0.5,y:(a.y+b.y)*0.5}
+    trip_pose_at(v,p,dx*scale,dy*scale,v.zoom)
+}
+
+// A straight trailer is a chord of the offset lane. In a tight bend,
+// divide its midpoint error equally between the centre and both ends.
+// Only the transverse component changes so the trailer keeps its length.
+// The tractor takes the adjusted hitch as the start of its own chord.
+priv fn trip_hitch(rear:MapPin,middle:MapPin,hitch:MapPin)->MapPin {
+    let nx=hitch.y-rear.y
+    let ny=rear.x-hitch.x
+    let dx=middle.x-(rear.x+hitch.x)*0.5
+    let dy=middle.y-(rear.y+hitch.y)*0.5
+    let k=0.5*(nx*dx+ny*dy)/std.f64.max(0.001,nx*nx+ny*ny)
+    MapPin{x:nx*k,y:ny*k}
+}
+
+priv fn trip_semi(mut g:[u32],v:LaView,data:[u8],p:TripPass,l:BasinLight) {
+    let rear=trip_axle(data,p.at-10.0,p.side)
+    let hitch=trip_axle(data,p.at+5.4,p.side)
+    let nose=trip_axle(data,p.at+10.0,p.side)
+    let adjust=trip_hitch(rear,trip_axle(data,p.at-2.3,p.side),hitch)
+    rear.x+=adjust.x
+    rear.y+=adjust.y
+    hitch.x+=adjust.x
+    hitch.y+=adjust.y
+    let box=trip_rig_pose(v,rear,hitch)
+    let cab=trip_rig_pose(v,hitch,nose)
+    if cab.p.y<box.p.y {trip_tractor(mut g,v,cab,p,l)}
+    trip_trailer(mut g,v,box,p,l)
+    if cab.p.y>=box.p.y {trip_tractor(mut g,v,cab,p,l)}
+}

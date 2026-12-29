@@ -1,0 +1,146 @@
+namespace projector
+
+// A straight southwest fixture with the eight stage boundaries but
+// no survey coordinates. Only the production pack passes the load CRC.
+priv fn trip_example()->Vec<u8> {
+    let data=Vec.filled(I15_BYTES,0u8)
+    for i in 0u64..I15_HEADER.len() {
+        std.bytes.store_u32_le_slice(mut data,i*4,I15_HEADER[i])
+    }
+    let points=[0u64,86526,134305,35949117,36017846,42230025,42646615,42665255,42732374]
+    for stage in 0u64..8 {
+        let first=I15_HEADER[8+stage].to_u64()
+        let end=if stage<7 {I15_HEADER[9+stage].to_u64()} else {I15_HEADER[5].to_u64()-1}
+        for i in first..=end {
+            let m=points[stage]+(points[stage+1]-points[stage])*(i-first)/(end-first)
+            let at=64+i*12
+            std.bytes.store_u32_le_slice(mut data,at,m.to_u32()|(stage.to_u32()<<29))
+            let run=std.f64.round(m.to_f64()*std.f64.sqrt(0.5)).to_u32()
+            std.bytes.store_u32_le_slice(mut data,at+4,66500000-run)
+            std.bytes.store_u32_le_slice(mut data,at+8,400000000-run)
+        }
+    }
+    data
+}
+
+test "Trip companions keep a continuous forward clock and a sparse right-lane truck mix" {
+    for side in [true,false] {
+        for distance in [22000.0f64,238000.0,255000.0,280000.0,309000.0,339000.0,422000.0] {
+            let t=trip_progress(distance,side,false)
+            assert std.f64.abs(trip_progress(t,side,true)-distance)<0.000001
+            let delta=trip_progress(t+0.5,side,true)-trip_progress(t-0.5,side,true)
+            assert delta>19.0 && delta<31.1
+        }
+    }
+    for stage in [2u32,4] {
+        let count=0i32
+        for key in 0i32..4096 {
+            assert !trip_freight(key,stage,false)
+            if trip_freight(key,stage,true) {count+=1}
+        }
+        if stage==2 {assert count>=530 && count<=700}
+        else {assert count>=185 && count<=310}
+    }
+}
+
+test "Trip companions give a right-lane truck room during a full pass and keep the wide driver legible" {
+    let data=trip_example()
+    assert !i15_route_valid(data)
+    let near=[TripPass{};64]
+    let same= -1i32
+    for delta in [0i64,8000,16000,8000,0] {
+        let s=142275.81+29.5*delta.to_f64()/1000.0
+        let driver=i15_sample(data,s)
+        let v=LaView{east:driver.east,north:driver.north,zoom:7.0}
+        let n=trip_pack(mut near,v,data,driver,1781640083500+delta)
+        let found=false
+        for i in 0u64..n {
+            let q=near[i]
+            assert q.side==3.66 && q.dn<0.0 && q.de==q.dn
+            let pin=i15_sample(data,q.at)
+            let across=(q.ground.x-pin.east)*pin.dn-(q.ground.y-pin.north)*pin.de
+            assert std.f64.abs(across-3.66)<0.000001
+            if i>0 {assert near[i-1].depth<q.depth && q.at-near[i-1].at>90.0}
+            if !q.truck || std.f64.abs(q.at-s)>50.0 {continue}
+            if same<0 {same=q.seed}
+            assert q.seed==same && q.alpha==256
+            assert std.f64.abs((q.at-s)-(41.90731-5.2*delta.to_f64()/1000.0))<0.01
+            if delta==8000 {assert trip_clearance(1.5,q.at-s,q.side,true)==0}
+            found=true
+        }
+        assert found
+    }
+}
+
+test "Trip companions never use a ramp, street, truck checkpoint or closed passing lane" {
+    let data=trip_example()
+    let near=[TripPass{};64]
+    for s in [0.0f64,865.26,1214.6,73050.0,73345.2,73600.0,359710.0,422301.0,426503.0,427323.74] {
+        let d=i15_sample(data,s)
+        assert trip_pack(mut near,LaView{east:d.east,north:d.north,zoom:1.5},data,d,0)==0
+    }
+    for s in [71580.0f64,75640.0,72500.0,74400.0] {
+        assert trip_inspection(s,true)==0.0 && trip_inspection(s,false)==1.0
+    }
+    for (first,last) in [(88285.0f64,110700.0f64),(140330.0,170230.0),(176425.0,241770.0)] {
+        assert trip_left_open(first)==0.0 && trip_left_open(last)==0.0
+        assert trip_left_open(first-200.0)==1.0 && trip_left_open(last+200.0)==1.0
+        let s=(first+last)/2.0
+        let d=i15_sample(data,s)
+        let n=trip_pack(mut near,LaView{east:d.east,north:d.north,zoom:1.5},data,d,0)
+        assert n>0 && n<64
+        for k in 0u64..n {assert near[k].side==3.66}
+    }
+}
+
+test "Trip companions leave a quiet road unchanged and restore printable traffic after panning and seeking" {
+    let data=trip_example()
+    let g=Vec.filled(1280*832,0x2b3445u32)
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let ms=1790394048500i64
+    let l=basin_light(la_date(ms),Conditions{})
+    let s=142275.81f64
+    let d=i15_sample(data,s)
+    let v=LaView{east:d.east,north:d.north,zoom:7.0}
+    assert project(mut out,g,mut keys,mut tiles)==512*238
+    trip_companions(mut g,v,[],s,l,ms)
+    trip_companions(mut g[..16],v,data,s,l,ms)
+    trip_companions(mut g,v,data,73345.2,l,ms)
+    trip_companions(mut g,v,data,378000.0,l,ms)
+    assert project(mut out,g,mut keys,mut tiles)==0
+    trip_companions(mut g,v,data,s,l,ms)
+    assert project(mut out,g,mut keys,mut tiles)>20 && ascii_frame(out)
+    let replay=keys[0..512*238].to_vec()
+    for (dx,dt) in [(0.0f64,900i64),(215.0,1400),(0.0, -380),(0.0,0)] {
+        for ink in mut g {ink=0x2b3445}
+        let pan=LaView{east:d.east+dx,north:d.north,zoom:7.0}
+        trip_companions(mut g,pan,data,s,l,ms+dt)
+        assert project(mut out,g,mut keys,mut tiles)>0 && ascii_frame(out)
+        assert project(mut out,g,mut keys,mut tiles)==0
+    }
+    for i in 0u64..512*238 {assert replay[i]==keys[i]}
+}
+
+test "Trip companions balance the trailer at a bend without sliding the hitch along the trailer" {
+    let rear=MapPin{x:0.0,y:0.0}
+    let front=MapPin{x:15.4,y:0.0}
+    let mid=MapPin{x:7.8,y:0.88}
+    let shift=trip_hitch(rear,mid,front)
+    assert shift.x==0.0 && std.f64.abs(shift.y-0.44)<0.000001
+    assert shift.y+1.25<1.83
+    let straight=trip_hitch(rear,MapPin{x:7.6,y:0.0},front)
+    assert straight.x==0.0 && straight.y==0.0
+}
+
+test "Trip companions avoid projected overlap between a foreground trailer roof and the driver" {
+    let v=LaView{zoom:7.0}
+    let diagonal=std.f64.sqrt(0.5)
+    let side=trip_car_pose(v,MapPin{},diagonal, -diagonal)
+    let end=trip_car_pose(v,MapPin{}, -diagonal, -diagonal)
+    assert trip_cell_space(side,0.0,3.66,true)==0.0
+    assert trip_cell_space(side,18.0,3.66,true)>0.0 && trip_cell_space(side,18.0,3.66,true)<1.0
+    assert trip_cell_space(side,31.0,3.66,true)==1.0
+    assert trip_cell_space(end,0.0,3.66,true)==1.0
+}

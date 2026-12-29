@@ -1,0 +1,185 @@
+namespace projector
+
+// TRL1 and TRS1 share a sparse 512 m index. All points are absolute
+// WGS84 / UTM zone 11N metres, including the city street approaches.
+const TRIP_LAND_BYTES:u64=19198144
+const TRIP_STREET_BYTES:u64=2277700
+const TRIP_WEST:i32=380928
+const TRIP_SOUTH:i32=3763200
+const TRIP_BASE:u64=553024
+const TRIP_TILES:u64=7020
+const TRIP_BLOCK:u64=2656
+const TRIP_STEP:u64=416
+
+fn trip_index_valid(raw:[u8],street:bool)->bool {
+    if raw.len()!=(if street {TRIP_STREET_BYTES} else {TRIP_LAND_BYTES}) {return false}
+    let header=[0x314c5254u32,19198144,32611,380928,3763200,576,480,512,7020,553024,
+        2656,8,32,4,2024,2021]
+    if street {
+        header[0]=0x31535254;header[1]=2277700;header[10]=581108
+        header[11]=212074;header[12]=8;header[13]=10;header[14]=2026;header[15]=0
+    }
+    for j in 0u64..16 {if std.bytes.load_u32_le(raw,4*j)!=header[j] {return false}}
+    let count=0u64
+    for i in 0u64..576*480 {
+        let n=basin_pair(raw,64+i*2)
+        if n!=0 {count+=1;if count!=n {return false}}
+    }
+    if count!=TRIP_TILES {return false}
+    if street {
+        let last=0u32
+        for i in 0u64..TRIP_TILES+1 {
+            let n=std.bytes.load_u32_le(raw,TRIP_BASE+i*4)
+            if n<last || n>212074 || (i==0 && n!=0) {return false}
+            last=n
+        }
+        if last!=212074 {return false}
+    }
+    std.hash.crc32c(raw)==(if street {0x02db74eau32} else {0xa7743ed1})
+}
+
+@inline
+fn trip_tile(raw:[u8],col:i32,row:i32)->u64 {
+    if col<0 || row<0 || col>=576 || row>=480 {return 0}
+    basin_pair(raw,64+2*(row*576+col).to_u64())
+}
+
+// Unlike the fixed city camera this one crosses more than three
+// degrees of longitude. Move the ephemeris together with the car.
+fn trip_light(ms:i64,v:LaView)->(BasinLight,MojaveSun) {
+    let x=std.f64.round(v.east).to_i32()
+    let y=std.f64.round(v.north).to_i32()
+    let (lat,lon,_,_)=mojave_basis(x,y)
+    let t=pacific_date(ms,lat*180.0/std.f64.PI,4.0*(117.0-lon*180.0/std.f64.PI-115.1728))
+    let s=mojave_sun(mojave_sky(ms),x,y)
+    t.cast_east=(s.east* -1000000.0).to_i32()
+    t.cast_north=(s.north* -1000000.0).to_i32()
+    t.sun_up=(s.up*1000000.0).to_i32()
+    let l=basin_light(t,Conditions{})
+    if s.up>0.0 {
+        let k=1.0/std.f64.max(0.07,s.up)
+        l.shift=MapPin{x:(0.267761*s.north-0.277079*s.east)*k,
+            y:(0.186376*s.east+0.195327*s.north)*k}
+        l.pitch_x=lot_pitch(l.shift.x,l.strength)
+        l.pitch_y=lot_pitch(l.shift.y,l.strength)
+    }
+    (l,s)
+}
+
+@inline
+fn trip_height(d:[u8],x:i32,y:i32,edge:f64)->f64 {
+    let tile=trip_tile(d,x>>4,y>>4)
+    if tile==0 {return edge}
+    let at=TRIP_BASE+(tile-1)*TRIP_BLOCK+2048+2*((y&15)*16+(x&15)).to_u64()
+    let q=basin_pair(d,at).to_i32()
+    (if q>=32768 {q-65536} else {q}).to_f64()*0.25
+}
+
+priv fn trip_shade(d:[u8],x:i32,y:i32,sun:MojaveSun)->f64 {
+    if sun.up<0.0 {return 256.0}
+    let h=trip_height(d,x,y,0.0)
+    let e=(trip_height(d,x+1,y,h)-trip_height(d,x-1,y,h))/64.0
+    let n=(trip_height(d,x,y+1,h)-trip_height(d,x,y-1,h))/64.0
+    let side=(sun.up-e*sun.east-n*sun.north)/std.f64.sqrt(1.0+e*e+n*n)
+    let bias=std.f64.clamp((side-sun.up)*315.0, -115.0,59.0)
+    256.0+bias*std.f64.min(1.0,sun.up/0.15)
+}
+
+priv fn trip_paint(k:u32,m:MojaveSample,day:u32)->u32 {
+    let surface=[0x365762u32,0x485a3b,0x8c805e,0x7b8d4c,0xb8a278,0xa99661,
+        0x777374,0xa8a098,0xcdc0af,0x67574d,0x927963,0xb99f81,
+        0xb48966,0x91877d,0xd0b392,0xe4d2b3]
+    let paint=surface[k.to_u64()]
+    if k>0 && k<=5 {
+        let dry=[0u32,0x716746,0xa68b65,0x978a52,0xb89a6d,0xbd9564]
+        let lush=[0u32,0x3f603c,0x72784c,0x658445,0x82934d,0x799453]
+        let green=if m.months==0 {0.25} else {desert_fraction((m.green-0.04)*2.15)}
+        paint=desert_tint(dry[k.to_u64()],lush[k.to_u64()],green)
+    }
+    if k!=0 && m.snow>0.0 {paint=desert_tint(paint,0xe1e4e1,0.85*m.snow)}
+    let urban=k>=6 && k<=8
+    let after=if urban {twilight(0x2f2630,0x101420,std.num.clamp(m.night,0,188).to_u32())}
+        else if k==0 {0x040812u32} else if k==1 {0x070c10} else {0x10111b}
+    twilight(paint,after,day)
+}
+
+// Resolve one palette per climate quadrant, once per row crossing.
+// This keeps the full 8 m survey separate from the moving ASCII frame.
+fn trip_land(mut g:[u32],mut sheet:[u32],mut slopes:[f64],d:[u8],v:LaView,
+        sun:MojaveSun,ms:i64,day:u32)->bool {
+    if d.len()!=TRIP_LAND_BYTES || sheet.len()<TRIP_STEP*TRIP_STEP ||
+        slopes.len()<110*110 || g.len()!=1280*832 || v.zoom<1.5 || v.zoom>14.0 {return false}
+    let rad=std.f64.ceil(2350.0/v.zoom/8.0).to_i32()+3
+    let west=((v.east-380928.0)/8.0).to_i32()-rad
+    let south=((v.north-3763200.0)/8.0).to_i32()-rad
+    let side=rad*2+2
+    let x0=(west>>2)-1
+    let y0=(south>>2)-1
+    let span=(side>>2)+5
+    for r in 0i32..span {
+        for c in 0i32..span {
+            slopes[(r*110+c).to_u64()]=trip_shade(d,x0+c,y0+r,sun)
+        }
+    }
+    let phase=mojave_phase(ms)
+    let paint=[0u32;16]
+    for j in 0i32..side {
+        let y=south+j
+        let dy=(y.to_f64()-1.5)*0.25
+        let iy=std.f64.floor(dy).to_i32()
+        let fy=dy-iy.to_f64()
+        let key=0u64
+        let base=0u64
+        for i in 0i32..side {
+            let x=west+i
+            if i==0 || (x&31)==0 {
+                let id=trip_tile(d,x>>6,y>>6)
+                base=if id==0 {0u64} else {TRIP_BASE+(id-1)*TRIP_BLOCK}
+                if id!=0 {
+                    key=base+2560+24*(((y&32)>>4)+((x&32)>>5)).to_u64()
+                    let month=mojave_sample(d,key,phase)
+                    for k in 0u64..16 {paint[k]=trip_paint(k.to_u32(),month,day)}
+                }
+            }
+            let pos=j.to_u64()*TRIP_STEP+i.to_u64()
+            // Only the unused corners of this rectangular working sheet
+            // can miss the angular footprint around a route point.
+            if base==0 {sheet[pos]=0x1000000;continue}
+            let b=d[base+((y&63)*32+((x&63)>>1)).to_u64()].to_u32()
+            let kind=if (x&1)==0 {b&15} else {b>>4}
+            let dx=(x.to_f64()-1.5)*0.25
+            let ix=std.f64.floor(dx).to_i32()
+            let fx=dx-ix.to_f64()
+            let a=((iy-y0)*110+ix-x0).to_u64()
+            let shade=ridge_lerp(ridge_lerp(slopes[a],slopes[a+1],fx),
+                ridge_lerp(slopes[a+110],slopes[a+111],fx),fy)
+            sheet[pos]=brighten(paint[kind.to_u64()],shade.to_u32())
+        }
+    }
+    let step=1.0/(v.zoom*(0.277079*0.195327+0.267761*0.186376)*8.0)
+    let de=step*0.195327
+    let dn= -step*0.186376
+    let left=(v.east-380928.0)/8.0-west.to_f64()-0.5-640.0*de
+    let low=(v.north-3763200.0)/8.0-south.to_f64()-0.5-640.0*dn
+    for row in 0u64..832 {
+        let offset=(416.0-row.to_f64())*step
+        let e=left+offset*0.267761
+        let n=low+offset*0.277079
+        for col in 0u64..1280 {
+            let u=e.to_u64()
+            let w=n.to_u64()
+            let a=w*TRIP_STEP+u
+            let x=((e-u.to_f64())*256.0).to_u32()
+            let y=((n-w.to_f64())*256.0).to_u32()
+            let p=sheet[a]
+            let q=sheet[a+1]
+            let r=sheet[a+TRIP_STEP]
+            let s=sheet[a+TRIP_STEP+1]
+            if (p|q|r|s)>0xffffff {return false}
+            g[row*1280+col]=twilight(twilight(s,r,x),twilight(q,p,x),y)
+            e+=de
+            n+=dn
+        }
+    }
+    true
+}

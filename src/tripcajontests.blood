@@ -1,0 +1,135 @@
+namespace projector
+
+test "Cajon Main 3 measures from the creek span and follows the descending curve" {
+    let a=cajon_at(0.0)
+    let mid=cajon_at(46.665)
+    let b=cajon_at(93.33)
+    assert a.x==457233.33 && a.y==3795942.64
+    assert std.f64.abs(mid.x-457277.85)<0.01 && std.f64.abs(mid.y-3795928.65)<0.01
+    assert b.x==457322.37 && b.y==3795914.66
+    assert std.f64.abs((cajon_rise(0.0)-cajon_rise(93.33))/93.33-0.0199)<0.00001
+    assert cajon_edge(CAJON_PATH[0].0)==0 && cajon_edge(CAJON_PATH[51].0)==0
+    for i in 1u64..CAJON_PATH.len() {
+        let p=CAJON_PATH[i-1]
+        let q=CAJON_PATH[i]
+        assert q.0>p.0
+        let x=q.1-p.1
+        let y=q.2-p.2
+        assert std.f64.abs(std.f64.sqrt(x*x+y*y)-(q.0-p.0))<0.025
+    }
+    let v=LaView{east:mid.x,north:mid.y,zoom:7.0}
+    for k in -1730i32..1430 {
+        let s=k.to_f64()
+        let c=cajon_vehicle(v,s,false)
+        let p=cajon_at(s)
+        let q=la_xy(v,p.x,p.y,cajon_rise(s))
+        let diff=trip_local(c,c.p.x-q.x,c.p.y-q.y)
+        assert std.f64.abs(diff.y)<0.92 && c.along.x>0.0
+    }
+}
+
+test "Cajon Main 3 varies trains by clock and leaves long quiet intervals between them" {
+    let ms=CAJON_FIRST
+    assert cajon_clock(ms).nose==0.0
+    let t=cajon_clock(ms+5903)
+    assert t.nose>51.4 && t.nose<51.6 && t.wells==96
+    let last=0i64
+    for k in -600i64..600 {
+        let now=ms+k*CAJON_WINDOW
+        let p=cajon_clock(now)
+        let crossing=now-std.f64.round(1000.0*p.nose/p.speed).to_i64()
+        assert p.speed>=8.1 && p.speed<=10.1
+        assert p.wells%3==0 && p.wells>=69 && p.wells<=99
+        assert cajon_clock(crossing).nose==0.0
+        assert cajon_clock(crossing-240000).nose< -1747.59
+        assert cajon_clock(crossing+480000).nose>1440.63+CAJON_WELL*p.wells.to_f64()+67.2
+        assert crossing-last>15000000
+        last=crossing
+    }
+    assert cajon_clock(ms+5903).nose==t.nose
+}
+
+test "Cajon Main 3 skips distant and invalid views and keeps the driver corridor clear" {
+    let g=Vec.filled(1280*832,0x827568u32)
+    let ms=CAJON_FIRST+5903
+    let v=LaView{east:457340.45,north:3795961.52,zoom:7.0}
+    let (l,_)=trip_light(ms,v)
+    trip_cajon(mut g,LaView{east:642245.29,north:3931424.09,zoom:1.5},l,ms)
+    trip_cajon(mut g[..512],v,l,ms)
+    trip_cajon(mut g,LaView{east:v.east,north:v.north,zoom:0.0},l,ms)
+    for ink in g {assert ink==0x827568}
+    for zoom in [1.5f64,3.5,7.0,14.0] {
+        v.zoom=zoom
+        for direction in [ -1.0f64,1.0] {
+            l.strength=93
+            l.shift=MapPin{x:1.7*direction,y:2.6*direction}
+            for ink in mut g {ink=0x827568}
+            trip_cajon(mut g,v,l,ms)
+            for (east,north) in [(457204.10f64,3796023.99f64),(457340.45,3795961.52),
+                                  (457422.43,3795916.09)] {
+                let p=la_xy(v,east,north,0.0)
+                if !grand_in(p,0.0) {continue}
+                let r=(zoom*2.8).to_i32()
+                let x=p.x.to_i32()
+                let y=p.y.to_i32()
+                for row in std.num.max(0,y-r)..std.num.min(832,y+r+1) {
+                    for col in std.num.max(0,x-r)..std.num.min(1280,x+r+1) {
+                        assert g[(1280*row+col).to_u64()]==0x827568
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "Cajon Main 3 marks active, passing and quiet ASCII at district and closer zoom" {
+    let g=Vec.filled(1280*832,0x928064u32)
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let ms=CAJON_FIRST+5903
+    for z in [1.5f64,3.5,7.0,14.0] {
+        let v=LaView{east:457340.45,north:3795961.52,zoom:z}
+        let (l,_)=trip_light(ms,v)
+        let light=l.strength
+        assert light>0
+        for dt in [ -720000i64,0,1900,660000] {
+            for ink in mut g {ink=0x928064}
+            trip_cajon(mut g,v,l,ms+dt)
+            let n=project(mut out,g,mut keys,mut tiles)
+            assert n>36 && ascii_frame(out)
+            assert project(mut out,g,mut keys,mut tiles)==0
+        }
+        let quiet=keys[0..512*238].to_vec()
+        for ink in mut g {ink=0x928064}
+        trip_cajon(mut g,v,l,ms-720000)
+        assert project(mut out,g,mut keys,mut tiles)==0
+        for k in 0u64..512*238 {assert keys[k]==quiet[k]}
+    }
+}
+
+test "Cajon Main 3 keeps night lamps, pan, clipping and rewind deterministic" {
+    let g=Vec.filled(1280*832,0x141724u32)
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let ms=1798446514575i64
+    let v=LaView{east:457277.85,north:3795928.65,zoom:7.0}
+    let (l,_)=trip_light(ms,v)
+    assert l.strength==0 && grand_night(l)>225
+    trip_cajon(mut g,v,l,ms)
+    let bright=0i32
+    for ink in g {if ((ink>>16)&255)>200 {bright+=1}}
+    assert bright>3
+    assert project(mut out,g,mut keys,mut tiles)==512*238 && ascii_frame(out)
+    let first=keys[0..512*238].to_vec()
+    for (x,y,dt) in [(640.0f64,416.0f64,350i64),(20.0,222.0,1200),
+            (1250.0,11.0,9800),(800.0,810.0,80000),(640.0,416.0,0)] {
+        let p=la_ground(v,x,y)
+        let pan=LaView{east:2.0*v.east-p.x,north:2.0*v.north-p.y,zoom:v.zoom}
+        for ink in mut g {ink=0x141724}
+        trip_cajon(mut g,pan,l,ms+dt)
+        assert project(mut out,g,mut keys,mut tiles)>0 && ascii_frame(out)
+    }
+    for i in 0u64..512*238 {assert first[i]==keys[i]}
+}

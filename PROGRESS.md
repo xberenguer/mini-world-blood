@@ -6,6 +6,34 @@
 
 ## 29 December 2026
 
+### Drive from the Las Vegas Strip to City Hall in LA
+
+[Start at Flamingo Road](https://xberenguer.github.io/mini-world-blood/drive/) or
+[see the checkpoint and freight train](docs/world/DRIVE.md). The same car
+follows 427,323.74 m of connected pavement. The 7,020 tiles contain
+classified ground at 8 m, terrain at 32 m, seasonal samples, street
+geometry and 119,261 measured roof solids. This is an opt-in trip. The
+regular desktop and city maps keep their manual cameras.
+
+Both native hosts passed 128 focused tests and checked all 427,324
+metre positions, 78 full ASCII frames and a forward run sampled every
+second. All 26 comparison frames matched on macOS, Linux, offline
+Chromium and staged Chromium. Both browser players arrived at Broadway
+at 900×. Checks included a rewind through Jean, the six-second station
+hold, Cajon freight, daylight saving time, resize, restart, malformed
+downloads, and all 73 public gallery files.
+
+To make room on the website, five LA layers use lossless predictors.
+All 18 decoded hashes and 93 reference frames matched the original
+viewer. Staging saved 12,863,414 bytes including the page. A local cold
+decode rose from 1.38 to 2.04 seconds. The work runs once per load.
+
+Next, improve the land between towns. Resolve drainage, cuts, ridges,
+plants and shadows at finer scales. Use independently dated weather
+for LA and the valley with explicit gaps on replay, preserve the
+offline view and align cloud cover across map scales. Survey the other
+carriageway before introducing an interactive return journey.
+
 ### Shadows from low roofs, airport traffic and the edges of LA
 
 [Compare the same street at 9 AM and 3 PM](docs/la/YARDS.md). The

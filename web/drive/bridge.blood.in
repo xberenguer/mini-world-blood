@@ -1,0 +1,41 @@
+namespace projector
+
+// One loaded vehicle and survey. The host supplies UTC departure time,
+// elapsed time (or a distance seek) and zoom. It displays only the
+// completed printable frame and uses the reported motion for controls.
+extern service DriveHost {
+    fn read(part:i32,mut bytes:[u8])->i32="drive_web_read"
+    fn step(mut request:[i32])->i32="drive_web_step"
+    fn show(pixels:[u32],elapsed:i32,total:i32,metre_mm:i32,speed_mm:i32,stage:i32,
+        east:i32,north:i32,height:i32)="drive_web_show"
+}
+
+@export("drive_web_run")
+pub fn interstate()->i32 needs {DriveHost} {
+    let map=TripMap{route:Vec.filled(I15_BYTES,0u8),land:Vec.filled(TRIP_LAND_BYTES,0u8),
+        streets:Vec.filled(TRIP_STREET_BYTES,0u8),buildings:Vec.filled(TRIP_BUILDING_BYTES,0u8)}
+    if DriveHost.read(0,mut map.route)!=1 || DriveHost.read(1,mut map.land)!=1 ||
+            DriveHost.read(2,mut map.streets)!=1 || DriveHost.read(3,mut map.buildings)!=1 ||
+            !trip_map_valid(map) {return 1}
+    let f=trip_frame()
+    let rgba=Vec.filled(2560*1664,0u32)
+    let cmd=[0i32;5]
+    while DriveHost.step(mut cmd)>0 {
+        let start=cmd[0].to_i64()*86400000+cmd[1].to_i64()
+        if !trip_prepare(mut f,map.route,start) {return 2}
+        let t=if cmd[2]==1 {trip_at_metres(f.plan,cmd[3].to_f64()/1000.0)} else {cmd[3].to_i64()}
+        if !trip_render(mut f,map,start,t,cmd[4].to_f64()/1000.0) {return 3}
+        for i in 0u64..rgba.len() {
+            let c=f.pixels[i]
+            rgba[i]=0xff000000u32|((c&255)<<16)|(c&65280)|((c>>16)&255)
+        }
+        let p=f.car.pin
+        let e=std.f64.round(p.east).to_i32()
+        let n=std.f64.round(p.north).to_i32()
+        let h=trip_height(map.land,(e-TRIP_WEST)/32,(n-TRIP_SOUTH)/32,0.0)
+        DriveHost.show(rgba,f.car.elapsed.to_i32(),trip_total(f.plan).to_i32(),
+            std.f64.round(p.metre*1000.0).to_i32(),std.f64.round(f.car.speed*1000.0).to_i32(),
+            p.stage.to_i32(),e,n,std.f64.round(h).to_i32())
+    }
+    0
+}

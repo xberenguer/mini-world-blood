@@ -1,0 +1,236 @@
+'use strict';
+// node web/drive/check.cjs /path/to/I-15.html [native digest directory]
+// Set DRIVE_HOSTED=1 for drive/index.html with its four adjacent .gz layers.
+const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const {join} = require('node:path');
+const {pathToFileURL} = require('node:url');
+const {chromium} = require('playwright');
+const [file, checks] = process.argv.slice(2);
+const hosted = process.env.DRIVE_HOSTED === '1';
+const requested = new Set();
+let corrupt=false;
+let url = pathToFileURL(file).href;
+// Exercise the deployed directory through an isolated loopback origin.
+// Only serve the assembled HTML and hash-named layers next to it.
+async function serve() {
+  const {createServer} = require('node:http');
+  const {createReadStream} = require('node:fs');
+  const {dirname} = require('node:path');
+  const app = createServer((req,res) => {
+    const layer = /^\/drive\/([0-9a-f]{64}\.gz)$/.exec(req.url);
+    if (req.method !== 'GET' || (!layer && req.url !== '/drive/')) {
+      res.writeHead(404).end();
+      return;
+    }
+    if (corrupt && layer) { res.writeHead(200).end('broken'); return; }
+    const stream = createReadStream(layer ? join(dirname(file),layer[1]) : file);
+    stream.on('error', () => res.destroy());
+    res.setHeader('Content-Type',layer ? 'application/gzip' : 'text/html; charset=utf-8');
+    if (layer) {
+      requested.add(layer[1]);
+      // Both pre-decompressed responses and actual archives must work.
+      if (parseInt(layer[1][0],16) < 8) res.setHeader('Content-Encoding','gzip');
+      res.setHeader('Cache-Control','public, max-age=86400, immutable');
+    }
+    stream.pipe(res);
+  });
+  await new Promise((resolve,reject) => app.once('error',reject).listen(0,'127.0.0.1',resolve));
+  url = 'http://127.0.0.1:'+app.address().port+'/drive/';
+  return app;
+}
+const digest = page => page.evaluate(async () => {
+  const canvas = document.querySelector('canvas');
+  const rgba = canvas.getContext('2d').getImageData(0,0,2560,1664).data;
+  const header = new TextEncoder().encode('P6\n2560 1664\n255\n');
+  const ppm = new Uint8Array(header.length+2560*1664*3);
+  ppm.set(header);
+  for (let i=0,j=header.length;i<rgba.length;i+=4) {
+    ppm[j++] = rgba[i];
+    ppm[j++] = rgba[i+1];
+    ppm[j++] = rgba[i+2];
+  }
+  return [...new Uint8Array(await crypto.subtle.digest('SHA-256',ppm))]
+    .map(v => v.toString(16).padStart(2,'0')).join('');
+});
+const state = page => page.evaluate(() => ({...document.querySelector('canvas').dataset}));
+const cases = [
+  ['strip',0,2400,1798389000000],
+  ['ramp',875000,6500,1798389000000],
+  ['jean',43824730,5200,1798389000000],
+  ['jeanwide',42242210,1500,1798389000000],
+  ['primm',62006220,2300,1798389000000],
+  ['booth',73295000,8600,1798389000000],
+  ['baker',142275810,7000,1798389000000],
+  ['barstow',243698850,3200,1798389000000],
+  ['cajon',325265300,1500,1798389000000],
+  ['ontario',359867000,6600,1798389000000],
+  ['freeway',399367000,9800,1798389000000],
+  ['spring',426466150,6300,1798389000000],
+  ['la',427323740,3100,1798389000000],
+  ['max',49301450,14000,1798389000000],
+  ['dark',46000100,7000,1798438000000],
+  ['urban',393440200,4900,1798438000000],
+  ['station',73330000,14000,1781640000000],
+  ['late',73330000,14000,1790394000000],
+  ['early',42242500,7000,1798389000000],
+  ['edge',43826000,7000,1798389000000],
+  ['pass',72550000,1500,1798389000000],
+  ['primmnight',62200000,5300,1798438000000],
+  ['exit',426779860,11000,1798389000000],
+  ['freight',326650000,7000,1798389000000],
+  ['freightwide',326650000,1500,1798389000000],
+  ['freightlate',326650000,7000,1798434933568]
+];
+const END = 427323740;
+const departure = 1798389000000;
+const wait = (p,fn,arg) => p.waitForFunction(fn,arg,{timeout:18000});
+async function test(browser) {
+  const ctx=await browser.newContext({offline:!hosted,viewport:{width:1280,height:800}});
+  const errors=[];
+  ctx.on('request',req=>{
+    if (/^https?:/.test(req.url()) && !(hosted && req.url().startsWith(url))) errors.push('external request');
+  });
+  async function open(fragment='') {
+    const p=await ctx.newPage();
+    p.on('pageerror',err=>errors.push(err.message));
+    await p.goto(url+fragment);
+    await wait(p,()=>document.querySelector('canvas').dataset.id || document.querySelector('canvas').hidden);
+    assert.ok(await p.locator('canvas').isVisible(),await p.textContent('#message'));
+    assert.equal(await p.textContent('#play')==='Pause',false);
+    return p;
+  }
+  for (const [name,mm,z,ms] of cases) {
+    const p=await open('#drive='+[ms,mm,z].join(','));
+    const f=await state(p);
+    assert.deepEqual([+f.start,+f.zoom],[ms,z],name);
+    assert.ok(Math.abs(+f.metres-mm)<=25,name+' missed station');
+    const sha=await digest(p);
+    if (checks) assert.equal(sha,readFileSync(join(checks,name+'.sha'),'utf8').trim(),name);
+    console.log(name,sha);
+    await p.close();
+  }
+  const p=await open('#drive=9999999999999,999999999,1500');
+  let f=await state(p);
+  assert.deepEqual([+f.start,+f.elapsed,+f.zoom,+f.total],[departure,0,7000,15877788]);
+  const init=await digest(p);
+  const move=async fn=>{
+    const old=await state(p);
+    await fn();
+    await wait(p,id=>+document.querySelector('canvas').dataset.id>id,+old.id);
+    return state(p);
+  };
+  await p.focus('canvas');
+  f=await move(()=>p.keyboard.press('ArrowRight'));
+  assert.equal(+f.elapsed,10000);
+  f=await move(()=>p.keyboard.press('Shift+ArrowRight'));
+  assert.equal(+f.elapsed,70000);
+  f=await move(()=>p.keyboard.press('ArrowLeft'));
+  assert.equal(+f.elapsed,60000);
+  f=await move(()=>p.keyboard.press('Home'));
+  assert.equal(await digest(p),init);
+  await p.evaluate(()=>{
+    const el=document.querySelector('#progress');
+    for (let i=0;i<140;i++) {el.value=43824100+i;el.dispatchEvent(new Event('input'));}
+    document.querySelector('#in').click();
+  });
+  await wait(p,()=>document.querySelector('canvas').dataset.zoom==='9800');
+  assert.ok(Math.abs(+(await state(p)).metres-43824239)<24);
+  await move(()=>p.click('#scale'));
+  assert.equal((await state(p)).zoom,'7000');
+  await p.selectOption('#rate','5');
+  await p.click('#play');
+  await wait(p,()=>Number(document.querySelector('canvas').dataset.metres)>43895000);
+  await p.click('#play');
+  await p.waitForTimeout(350);
+  f=await state(p);
+  assert.equal(await p.textContent('#play'),'Resume');
+  await p.waitForTimeout(240);
+  assert.deepEqual(await state(p),f);
+  if (hosted) {
+    assert.ok(p.url().endsWith('#trip='+[f.start,f.elapsed,f.zoom].join(',')));
+    const held=await digest(p);
+    await p.reload();
+    await wait(p,()=>document.querySelector('canvas').dataset.id);
+    assert.equal(await digest(p),held);
+  }
+  await move(()=>p.selectOption('#stop','62006220'));
+  assert.match(await p.textContent('#placeName'),/Primm/);
+  await p.click('#depart');
+  await p.fill('#date','2026-03-08');
+  await p.fill('#hours','02:30');
+  await p.click('#apply');
+  assert.ok(await p.isVisible('#invalid'));
+  await p.fill('#hours','03:30');
+  f=await move(()=>p.click('#apply'));
+  assert.equal(+f.start,Date.parse('2026-03-08T10:30:00Z'));
+  assert.ok(Math.abs(+f.metres-62006220)<40);
+  await p.click('#depart');
+  await p.click('#now');
+  await p.click('#cancel');
+  assert.equal(+(await state(p)).start,+f.start);
+  for (const [width,height] of [[360,760],[390,844],[844,390],[1280,800]]) {
+    await p.setViewportSize({width,height});
+    assert.ok(await p.evaluate(()=>{
+      const c=document.querySelector('canvas'),r=c.getBoundingClientRect();
+      return c.width===2560 && c.height===1664 && r.height>90 && r.width>260 &&
+        document.documentElement.scrollWidth<=innerWidth && document.documentElement.scrollHeight<=innerHeight+1;
+    }),'layout '+width+'x'+height);
+    assert.equal(+(await state(p)).elapsed,+f.elapsed);
+  }
+  await p.click('#depart');
+  await p.fill('#date','2026-12-27');
+  await p.fill('#hours','08:30');
+  await move(()=>p.click('#apply'));
+  await move(()=>p.click('#restart'));
+  assert.equal(await digest(p),init);
+  await p.selectOption('#rate','900');
+  await p.click('#play');
+  const trip=await p.evaluate(()=>new Promise((resolve,reject)=>{
+    const el=document.querySelector('canvas');
+    let frames=0,largest=0,last=-1,dist=-1,stages=new Set();
+    const timeout=setTimeout(()=>reject(new Error('Arrival timeout')),36000);
+    function step() {
+      const f=el.dataset,t=+f.elapsed,d=+f.metres;
+      if (t<last || d<dist) return reject(new Error('Clock or mileage reversed'));
+      if (t>last) {frames++;largest=Math.max(largest,t-last);stages.add(+f.stage);}
+      last=t;dist=d;
+      if (t<+f.total) return requestAnimationFrame(step);
+      clearTimeout(timeout);resolve({frames,largest,stages:[...stages],distance:d});
+    }
+    step();
+  }));
+  assert.equal(trip.distance,END);
+  assert.ok(trip.frames>18 && trip.stages.includes(2) && trip.stages.includes(4));
+  assert.equal(await p.textContent('#play'),'Replay');
+  assert.equal(await p.textContent('#eta'),'Arrived');
+  assert.match(await p.getAttribute('#destination','href'),/\/la\/#view=/);
+  assert.equal(+(await state(p)).speed,0);
+  await p.selectOption('#rate','1');
+  await p.click('#play');
+  await wait(p,()=>+document.querySelector('canvas').dataset.elapsed<2000);
+  await p.click('#play');
+  await p.waitForTimeout(250);
+  await move(()=>p.click('#restart'));
+  assert.equal(await digest(p),init);
+  await p.close();
+  await ctx.close();
+  assert.deepEqual(errors,[]);
+  if (hosted) {
+    assert.equal(requested.size,4);
+    corrupt=true;
+    const bad=await browser.newPage();
+    await bad.goto(url);
+    await wait(bad,()=>document.querySelector('canvas').hidden);
+    assert.ok(await bad.isDisabled('#play') && await bad.isVisible('#message'));
+    await bad.close();
+  }
+  console.log('PASS',hosted?'hosted':'offline',cases.length,'frames, resize, seek, time, rewind, replay',JSON.stringify(trip));
+}
+(async()=>{
+  const app=hosted ? await serve() : null;
+  try {
+    const browser=await chromium.launch({executablePath:process.env.CHROME_PATH || undefined});
+    try {await test(browser);} finally {await browser.close();}
+  } finally {app?.close();}
+})().catch(err=>{console.error(err);process.exitCode=1;});
