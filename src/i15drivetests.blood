@@ -1,0 +1,62 @@
+namespace projector
+
+priv fn drive_example()->Vec<u8> {
+    let bytes=Vec.filled(I15_BYTES,0u8)
+    for i in 0u64..I15_HEADER.len() {
+        std.bytes.store_u32_le_slice(mut bytes,4*i,I15_HEADER[i])
+    }
+    // A 3/4/5 chord then a turn at 5.01 m. Unused positions are zero.
+    for i in 3u64..3644 {
+        std.bytes.store_u32_le_slice(mut bytes,64+12*i,0x20000000u32+1201+i.to_u32())
+    }
+    for row in [(0u64,0u32,65000000u32,399000000u32),
+                (1,0x20000000+501,64999700,398999600),
+                (2,0x20000000+1201,64999000,398999600),
+                (3644,0xe0000000+42730038,38500000,376900000),
+                (3645,0xe0000000+42731538,38500000,376898500)] {
+        let at=64+row.0*12
+        std.bytes.store_u32_le_slice(mut bytes,at,row.1)
+        std.bytes.store_u32_le_slice(mut bytes,at+4,row.2)
+        std.bytes.store_u32_le_slice(mut bytes,at+8,row.3)
+    }
+    bytes
+}
+
+test "I-15 drive rejects missing, damaged and mislabeled packs" {
+    assert !i15_route_valid([]) && i15_length([])==0.0 && i15_count([])==0
+    assert i15_sample([],50.0).de==0.0 && i15_point([],50).dn==0.0
+    let bytes=drive_example()
+    assert i15_count(bytes)==3646 && !i15_route_valid(bytes)
+    assert i15_point(bytes,4).dn==0.0
+    for i in 0u64..I15_HEADER.len() {
+        bytes[i*4]^=1
+        assert i15_count(bytes)==0 && i15_length(bytes)==0.0
+        assert i15_sample(bytes,123.0).east==0.0
+        bytes[i*4]^=1
+    }
+}
+
+test "I-15 drive interpolates centimetres and hands each turn to the outgoing stage" {
+    let data=drive_example()
+    let p=i15_sample(data,2.505)
+    assert p.east==649998.5 && p.north==3989998.0 && p.stage==0
+    assert std.f64.abs(p.de+0.6)<0.0000001 && std.f64.abs(p.dn+0.8)<0.0000001
+    let q=i15_point(data,1)
+    let t=i15_sample(data,q.metre)
+    assert q.metre==5.01 && q.de== -1.0 && q.dn==0.0 && q.stage==1
+    assert q.east==t.east && q.north==t.north && t.de==q.de && t.stage==q.stage
+    assert i15_sample(data,q.metre-0.0001).stage==0
+    assert i15_sample(data,q.metre+0.75).east==q.east-0.75
+}
+
+test "I-15 drive holds each end on a seek without reversing its tangent" {
+    let data=drive_example()
+    let first=i15_sample(data, -0.1)
+    let end=i15_sample(data,9000000.0)
+    assert first.metre==0.0 && first.east==650000.0 && first.north==3990000.0
+    assert end.metre==i15_length(data) && end.stage==7 && end.dn== -1.0
+    assert end.north==3768985.0 && end.east==385000.0
+    assert end.metre==i15_point(data,1000000).metre
+    assert i15_sample(data,end.metre-0.625).north==end.north+0.625
+    assert i15_sample(data,0.0).de==first.de
+}
