@@ -174,6 +174,15 @@ scrub reach 16. This is a shading choice based on the measured slope.
 It adds no lamps and does not model the Moon. The adjustment fades out
 near city ground and before the first visible artificial glow.
 
+A [monthly VIIRS sample](https://www.arcgis.com/home/item.html?id=edabcbb5407547f5bc883018eb6e7986)
+covers 15 arc seconds, about 375 × 463 metres here. A bright sample can
+come from only part of that area. On open ground the night shader uses
+it for a subtle change in colour below the first printable dot.
+Developed areas, mapped road lights and moving vehicles retain separate
+lighting. Look [south of the city](https://xberenguer.github.io/mini-world-blood/#view=1798516992000,10887,9262)
+to see the effect along the I-15 corridor. The time and traffic form a
+modelled replay. Local illumination and lamp output are estimates.
+
 Compare the northeast corner at dusk on December 27, 2026, then at
 2 a.m. and 9:30 a.m. Pacific the next day. Save each proof separately.
 

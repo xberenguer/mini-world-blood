@@ -121,9 +121,59 @@ The [New Year's at Noon listing](https://southpointcasino.com/nye) supplies a mi
 
 The [showroom](https://southpointcasino.com/entertainment/showroom) and [individual tickets](https://www.ticketmaster.com/south-point-showroom-at-south-point-tickets-las-vegas/venue/189411) add selected 7 PM dates through April 1. Separate 10 PM starts have an approach only. The busier of two overlapping arrival waves sets the peak. March 17 and 18 remain open questions because published times disagree.
 
+### Walking to the showroom in March 2027
+
+[Watch the turn](https://xberenguer.github.io/mini-world-blood/#view=1805849806000,6400,4736) at 5:56:46 PM on March 23.
+Follow the pair from the north row to the first crossing.
+[They wait](https://xberenguer.github.io/mini-world-blood/#view=1805849851900,6400,4736) for the 5:58 PM [Route 117](RTC117.md)
+coach, then [walk on](https://xberenguer.github.io/mini-world-blood/#view=1805849880000,6400,4736). At the
+[same time on Saturday](https://xberenguer.github.io/mini-world-blood/#view=1806195451900,6400,4736) there is no conflicting
+coach. On [Monday, March 29](https://xberenguer.github.io/mini-world-blood/#view=1806368251900,6400,4736) the bus runs without this pair.
+
+The [showroom](https://southpointcasino.com/entertainment/showroom/)
+and dated tickets agree on 7 PM starts. Each ticket gives 6 PM doors.
+All times are local. The [model](../src/southpointdrive.blood) moves
+one car to 5:56:23 PM, allowing 217 seconds to park and walk. It stays
+through the 6:35 PM peak. That lead time, the crossing pause and the
+8:42 PM departure are estimates. This change ends March 31.
+
+<details>
+<summary>Individual doors checked December 28, 2026</summary>
+
+| Showroom listing | March tickets by local date |
+| --- | --- |
+| The Bronx Wanderers | [5](https://www.ticketmaster.com/the-bronx-wanderers-las-vegas-nevada-03-05-2027/event/17006589B03E19F4), [6](https://www.ticketmaster.com/the-bronx-wanderers-las-vegas-nevada-03-06-2027/event/17006589B0411A04), [7](https://www.ticketmaster.com/the-bronx-wanderers-las-vegas-nevada-03-07-2027/event/17006589B0431A17) |
+| Herman's Hermits starring Peter Noone | [9](https://www.ticketmaster.com/hermans-hermits-starring-peter-noone-las-vegas-nevada-03-09-2027/event/1700658A9F18F076), [10](https://www.ticketmaster.com/hermans-hermits-starring-peter-noone-las-vegas-nevada-03-10-2027/event/1700658A9F19F07E), [11](https://www.ticketmaster.com/hermans-hermits-starring-peter-noone-las-vegas-nevada-03-11-2027/event/1700658A9F1CF085) |
+| ForJoury | [16](https://www.ticketmaster.com/forjoury-tribute-to-foreigner-journey-las-vegas-nevada-03-16-2027/event/1700658AA21FF8BD) |
+| The Fourmers | [23](https://www.ticketmaster.com/the-fourmers-reuniting-vegas-jersey-boys-las-vegas-nevada-03-23-2027/event/1700658AA4C4FDBF), [24](https://www.ticketmaster.com/the-fourmers-reuniting-vegas-jersey-boys-las-vegas-nevada-03-24-2027/event/1700658AA4C7FDCB), [25](https://www.ticketmaster.com/the-fourmers-reuniting-vegas-jersey-boys-las-vegas-nevada-03-25-2027/event/1700658AA4C9FDCE) |
+| Neil Diamond Legacy Concert | [26](https://www.ticketmaster.com/neil-diamond-legacy-concert-las-vegas-nevada-03-26-2027/event/1700658AA94A1375), [27](https://www.ticketmaster.com/neil-diamond-legacy-concert-las-vegas-nevada-03-27-2027/event/1700658AA94D139A), [28](https://www.ticketmaster.com/neil-diamond-legacy-concert-las-vegas-nevada-03-28-2027/event/1700658AA95013A8) |
+| The Righteous Brothers | [30](https://www.ticketmaster.com/the-righteous-brothers-hall-of-fame-las-vegas-nevada-03-30-2027/event/1700658AAD651D23), [31](https://www.ticketmaster.com/the-righteous-brothers-hall-of-fame-las-vegas-nevada-03-31-2027/event/1700658AAD671D28) |
+
+Hold March [17](https://www.ticketmaster.com/forjoury-tribute-to-foreigner-journey-las-vegas-nevada-03-17-2027/event/1700658AA221F8C1) and [18](https://www.ticketmaster.com/forjoury-tribute-to-foreigner-journey-las-vegas-nevada-03-18-2027/event/1700658AA223F8C3). The tickets list 7:07 PM doors
+and 8:07 PM starts, while the resort lists 7 PM starts. Recheck the
+two listings before adding those nights. No automatic annual repeat.
+
+</details>
+
 ## New Year's Eve 2026
 
-The [published resort schedule](https://southpointcasino.com/nye) lists doors at 8 PM in the Grand Ballroom, 9 PM in the Exhibit Hall and 9:30 PM in the Showroom. The final sets end at 12:30 AM, 1 AM and 12:15 AM respectively on January 1. The model applies bounded entrance and departure weights to existing visitor routes, including the calendar change. The number and precise timing of walkers, drivers and passengers are estimates.
+The [resort schedule](https://southpointcasino.com/nye) lists doors at
+8 PM in the Grand Ballroom, 9 PM in the Exhibit Hall and 9:30 PM in
+the Showroom. The last Ballroom act ends at 12:15 AM on January 1.
+The program ends at 12:30 AM. The Exhibit Hall finishes at 1 AM and
+the Showroom at 12:15 AM. The busiest overlapping arrival sets the
+traffic peak.
+
+[Follow one car](https://xberenguer.github.io/mini-world-blood/#view=1798775423000,6400,4736) into the north row at 7:50 PM.
+[Two walkers](https://xberenguer.github.io/mini-world-blood/#view=1798775526000,6400,4736) cross the drive, then the hotel
+[hides them](https://xberenguer.github.io/mini-world-blood/#view=1798775533000,6400,4736). Compare the stall just
+[before midnight](https://xberenguer.github.io/mini-world-blood/#view=1798790399000,6400,4736) and
+[at midnight](https://xberenguer.github.io/mini-world-blood/#view=1798790400000,6400,4736).
+The pair [returns](https://xberenguer.github.io/mini-world-blood/#view=1798792710500,6400,4736) before the car
+[backs out](https://xberenguer.github.io/mini-world-blood/#view=1798792809000,6400,4736) and [clears the aisle](https://xberenguer.github.io/mini-world-blood/#view=1798792840000,6400,4736).
+The [simulated visit](../src/pointballroomtests.blood) allows ten
+minutes before doors and ten after the finish. The people, parking
+space and movements are estimates for this night only.
 
 ## Getting to the doors
 
