@@ -1,6 +1,6 @@
 # Vegas to Los Angeles on Earth
 
-Open **Vegas Places**. Search for Jean, Primm Boulevard, Mountain Pass
+Open **Vegas Places**. Search for I-15 south of Jean, Primm Boulevard, Mountain Pass
 inspection station, Baker, Barstow, Victorville or Cajon Pass. Drag from
 there or pinch with the pointer over the wallpaper. **Last Vegas view**
 returns to your saved camera. SR 60 at Wilcox Avenue is a separate LA test

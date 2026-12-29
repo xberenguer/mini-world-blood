@@ -40,7 +40,7 @@ STOPS = (
     (126, "LA Live", "Los Angeles"),
     (127, "Los Angeles Memorial Coliseum", "Los Angeles"),
     (128, "SR 60 at Wilcox Avenue", "Los Angeles"),
-    (129, "Jean", "I-15"),
+    (129, "I-15 south of Jean", "I-15"),
     (130, "Primm Boulevard", "I-15"),
     (131, "Mountain Pass inspection station", "I-15"),
     (132, "Baker", "I-15"),
@@ -97,14 +97,17 @@ STOPS = (
 
 
 ROAD_ALIASES = {63: "i15 interstate 15", 64: "i15 interstate 15 las vegas blvd",
-                65: "i15 interstate 15 us93 us-93 apex garnet"}
+                65: "i15 interstate 15 us93 us-93 apex garnet",
+                **{k: "i15 interstate 15" for k, _, region in STOPS if region == "I-15"}}
 
 
 def matches(text):
     words = text.casefold().split()
-    return [row for row in STOPS
+    results = [row for row in STOPS
             if all(w in (" ".join(row[1:]).casefold() + " " + ROAD_ALIASES.get(row[0], ""))
                    for w in words)]
+    # Keep the original town shortcut first when a highway stop also matches.
+    return sorted(results, key=lambda row: row[1].casefold() != text.strip().casefold())
 
 
 def publish(code):

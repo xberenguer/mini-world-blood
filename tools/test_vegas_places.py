@@ -23,6 +23,12 @@ class Destinations(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
+    def test_every_stop_has_a_unique_cli_target(self):
+        names = [name.strip().casefold() for _, name, _ in places.STOPS]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual([r[0] for r in places.matches("Jean")], [51, 129])
+        self.assertEqual([r[0] for r in places.matches("south of Jean")], [129])
+
     def test_shared_regional_ids(self):
         source = Path(places.__file__).resolve().parents[1] / "src" / "valleypan.blood"
         shared = {int(k) for k in re.findall(r"^\s*(\d+)=>ridge_pan\(", source.read_text(), re.M)}
@@ -36,7 +42,7 @@ class Destinations(unittest.TestCase):
             self.assertEqual([r[0] for r in places.matches(query) if r[1] == query], [code])
 
     def test_ids_and_filter(self):
-        ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 34)) | set(range(41, 66)) | set(range(101, 128))
+        ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 34)) | set(range(41, 66)) | set(range(101, 136))
         self.assertEqual({row[0] for row in places.STOPS}, ids)
         self.assertEqual(len(places.STOPS), len(ids))
         self.assertEqual([r[0] for r in places.matches("MEAD lake")], [50, 48, 49, 47, 58])
@@ -105,7 +111,8 @@ class Destinations(unittest.TestCase):
                             ("BLVD I-15", 64), ("Apex", 65), ("Garnet", 65), ("US93", 65),
                             ("US-93 interstate 15", 65)):
             self.assertEqual([r[0] for r in places.matches(query)], [code])
-        self.assertEqual([r[0] for r in places.matches("I-15")], [63, 64, 65])
+        for query in ("I-15", "i15", "interstate 15"):
+            self.assertEqual([r[0] for r in places.matches(query)], [*range(129, 136), 63, 64, 65])
         self.assertEqual(places.matches("")[0][0], 10)
 
     def test_road_stop_hosts_and_regional_links(self):
