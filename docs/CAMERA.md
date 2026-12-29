@@ -81,8 +81,10 @@ Use your own connector name, a height from 1 to 200 and a dim percentage from 1 
 ## Omarchy
 
 **Command + F11** goes back 14 Las Vegas calendar days. **Command + F12**
-goes forward 14. With the Live Vegas bindings each press sends a single
-event, even when held. Pinch to zoom. The preview keeps ticking until
+goes forward 14. A tap makes one jump. Hold for 0.42 seconds to keep
+stepping in the same direction. Steps accelerate to one every 0.18 seconds.
+Release the key or Command to stop. A continuous hold stops after 18 seconds.
+Pinch to zoom. The preview keeps ticking until
 reset or an ordinary restart. The operating system clock stays unchanged.
 
 A jump preserves local hours, minutes and seconds. A skipped spring hour
@@ -92,9 +94,16 @@ holds can cross midnight in this mode. Jumps that would leave the range
 from Jan 1, 2020 Pacific to Jan 1, 2100 UTC are ignored. The calendar
 shows simulated weather and activity where observations are unavailable.
 
+The [Omarchy shortcut block](../tools/omarchy/vegas.lua) contains all the
+bindings, including the minute controls on Command + F1 and Command + F2.
+It uses the Omarchy Lua helpers in the user bindings file. Replace the old
+Vegas block as a unit, after checking for conflicts. Use a single writer
+for the shared queue. The examples below are for camera-only setups.
+
 Linux hosts using the ordered time queue should send code 7 for earlier
 and 8 for later. Accept event bytes 1 through 8 when resuming the queue.
-Disable repeat for both modified F keys and both modified volume aliases.
+Disable system repeat on the modified F keys and their volume aliases.
+A single timer controls calendar repeats and stops on key release.
 On an Apple top row these aliases are XF86AudioLowerVolume and
 XF86AudioRaiseVolume. Leave unmodified volume keys alone.
 
@@ -106,7 +115,7 @@ The optional **Super + F3** binding below uses Command as Super on an Apple keyb
 
 Check `omarchy menu keybindings --print` for conflicts before adding bindings to `~/.config/hypr/bindings.lua`. Some Apple keyboards send `XF86LaunchA` for the top-row key. Use only the chords that are free on your machine.
 
-If your clock controls already have an `emit` function that writes [the shared input queue](../src/shift.blood), add these lines in its scope. Accept event bytes 1 through 6 when restoring the queue after a reload. Home is a one-shot action and never sends a clock release.
+If your clock controls already have an `emit` function that writes [the shared input queue](../src/shift.blood), add these lines in its scope. Accept event bytes 1 through 8 when restoring the queue after a reload. Home is a one-shot action and never sends a clock release.
 
 ```lua
 -- Return to the Strip without sending a time-control release.
@@ -131,7 +140,7 @@ local function emit(code)
     f:close()
     if not data or #data < 2 or #data > 33 then return end
     for i = 2, #data do
-      if data:byte(i) < 1 or data:byte(i) > 6 then return end
+      if data:byte(i) < 1 or data:byte(i) > 8 then return end
     end
     seq, events = data:byte(1), data:sub(2)
   end

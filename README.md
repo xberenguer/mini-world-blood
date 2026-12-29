@@ -153,7 +153,7 @@ Run `./projector --city` offline or `./projector --city-weather` for [optional l
 
 Once the clock is ready, it accepts `SIGUSR1` for one minute earlier, `SIGUSR2` for one minute later and `SIGWINCH` for live time. No global shortcuts are installed.
 
-[Optional clock and camera shortcuts](docs/CAMERA.md#omarchy) · **Command + F11 / F12** step two weeks earlier or later. **Command + F6** returns from preview to live time. · On an Apple keyboard, press **Command + F3** when configured.
+[Optional clock and camera shortcuts](docs/CAMERA.md#omarchy) · Tap **Command + F11 / F12** to step two weeks earlier or later. Hold to keep stepping. **Command + F6** returns from preview to live time. · On an Apple keyboard, press **Command + F3** when configured.
 
 Hosts can send action `6` to return to the original Strip and Sphere framing at `(0, 0)`. It cancels an edge hold, drag or glide, leaves the map loaded and preserves the selected time. On Linux the action uses the same [ordered input queue](src/shift.blood) as the clock controls. The window host can pass it to `window_controls`.
 
