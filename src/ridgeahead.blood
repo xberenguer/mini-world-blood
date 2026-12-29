@@ -1,0 +1,95 @@
+namespace projector
+
+// The 7 by 5 ring holds up to six visible columns and five rows.
+// Both the ink and vehicle occlusion bits belong to that same slot.
+// Never overwrite a visible slot, even across a diagonal or a city join.
+@inline
+fn ridge_spare(p:MapBox,col:i32,row:i32)->bool {
+    let dx=(col+7-p.left)%7
+    let dy=(row+5-p.top)%5
+    dx>=p.right-p.left || dy>=p.bottom-p.top
+}
+
+// Once per inner-city frame, remember only the camera origin. Start
+// preparing terrain before the *first* section enters across a join.
+// A wholly city crop skips every regional copy in ridge_fill_frame.
+fn ridge_approach(mut r:RidgeAtlas,w:ValleyTiles,now:i64,sky:Conditions,houses:[u8]) {
+    r.misses=0
+    let dx=w.x-r.last_x
+    let dy=w.y-r.last_y
+    if r.tracked && ridge_motion(dx,dy) && !valley_city_inside(ridge_predict(w,dx,dy)) &&
+            ridge_ready(r) {
+        r.air=ridge_clouds(sky)
+        let _=ridge_fill_blocks(mut r,w,now/60000*60000,false,true,now,houses)
+    }
+    r.last_x=w.x
+    r.last_y=w.y
+    r.tracked=true
+}
+
+priv fn ridge_motion(dx:i32,dy:i32)->bool {
+    (dx!=0 || dy!=0) && dx>= -36 && dx<=36 && dy>= -36 && dy<=36
+}
+
+priv fn ridge_predict(w:ValleyTiles,dx:i32,dy:i32)->ValleyTiles {
+    valley_tiles(w.x+std.num.clamp(dx*14, -360,360),w.y+std.num.clamp(dy*14, -360,360),false)
+}
+
+// First frame with positive overlap. Camera offsets are display pixels,
+// so each 256-sample tile occupies a half-open interval of 512 pixels.
+@inline
+priv fn ridge_arrival(start:i32,size:i32,step:i32,edge:i32)->i32 {
+    if edge>=start+size {
+        if step<=0 {return 15}
+        return (edge-start-size)/step+1
+    }
+    if edge+512<=start {
+        if step>=0 {return 15}
+        return (start-edge-512)/(-step)+1
+    }
+    0
+}
+
+// Look along the whole drag. A diagonal may clip a corner for one frame
+// and leave it again before the projected endpoint. Pick the section that
+// would enter soonest. Only one spare slot may be changed in this frame.
+fn ridge_ahead(w:ValleyTiles,x:i32,y:i32,stored:[u64],light:BasinLight)->ValleyTile {
+    let dx=w.x-x
+    let dy=w.y-y
+    if !ridge_motion(dx,dy) || stored.len()!=35 {return ValleyTile{}}
+    let next=ridge_predict(w,dx,dy)
+    let inside=valley_city_inside(w)
+    if valley_city_inside(next) {return ValleyTile{}}
+    let a=w.tiles
+    let b=next.tiles
+    if !inside && b.left>=a.left && b.right<=a.right && b.top>=a.top && b.bottom<=a.bottom {
+        return ValleyTile{}
+    }
+    let urgent=15i32
+    let chosen=ValleyTile{}
+    for row in std.num.min(a.top,b.top)..std.num.max(a.bottom,b.bottom) {
+        for col in std.num.min(a.left,b.left)..std.num.max(a.right,b.right) {
+            if !inside && !ridge_spare(a,col,row) {continue}
+            let slot=(row%5*7+col%7).to_u64()
+            let id=(row*VALLEY_TILE_COLS+col+1).to_u64()
+            let old=stored[slot]
+            if old==ridge_key(id,(old&16384)!=0,light) {continue}
+            let enter=std.num.max(ridge_arrival(w.x,2560,dx,2*VALLEY_TILE_LEFT+col*512),
+                ridge_arrival(w.y,1664,dy,2*VALLEY_TILE_TOP+row*512))
+            if enter>=urgent {continue}
+            // For a city join, a previously clipped tile may only start
+            // showing outside terrain after the window crosses the join.
+            let visit=if col>=b.left && col<b.right && row>=b.top && row<b.bottom {next}
+                else {valley_tiles(w.x+dx*enter,w.y+dy*enter,false)}
+            let p=visit.tiles
+            if col<p.left || col>=p.right || row<p.top || row>=p.bottom {continue}
+            let k=((row-p.top)*(p.right-p.left)+col-p.left).to_u64()
+            let tile=valley_tile(visit,k)
+            if tile.count==0 {continue}
+            chosen=tile
+            urgent=enter
+            if enter<=1 {return chosen}
+        }
+    }
+    chosen
+}
