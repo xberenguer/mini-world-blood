@@ -1,0 +1,113 @@
+namespace projector
+
+test "Seastrand accepts trees for one winter and a seek counts every prior trip that day" {
+    let visits=0i32
+    let days=0i32
+    for day in vegas_january(2025)..vegas_january(2029) {
+        let t=vegas_date(day.to_i64()*86400000+68400000)
+        let date=t.year*10000+t.month*100+t.day
+        let winter=date>=20261223 && date<=20270120
+        for hour in 0i32..24 {
+            t.hour=hour
+            assert seastrand_open(t)==(winter && hour>=6 && hour<23)
+            if !winter || hour<8 || hour>=23 {assert seastrand_drop(t,0)==TreeDrop{}}
+        }
+        if !winter {continue}
+        days+=1
+        let count=0i32
+        let age= -1i32
+        for sec in 28800i32..57600 {
+            t.hour=sec/3600
+            t.minute=sec/60%60
+            t.second=sec%60
+            let v=seastrand_drop(t,0)
+            if age==141000 {count+=1}
+            assert v.before==count
+            if v.age==0 {assert age== -1;visits+=1}
+            else if v.age>0 {assert v.age==age+1000 && v.age<142000}
+            else {assert age<0 || age==141000}
+            age=v.age
+        }
+        t.hour=17
+        assert seastrand_drop(t,0)==TreeDrop{before:count}
+        if date>=20261226 && date<=20270105 {assert count>=4 && count<=8}
+    }
+    assert days==29 && visits==109
+}
+
+test "Seastrand turns into a bay, unloads once and leaves on the next aisle" {
+    for k in 0i32..8 {
+        let c=seastrand_truck(0)
+        let p=seastrand_carry(0,k,c)
+        assert c.w==7.0 && c.dw==1.0 && c.s== -20.8
+        for tick in 1i32..=1420 {
+            let age=tick*100
+            let next=seastrand_truck(age)
+            let q=seastrand_carry(age,k,next)
+            let dw=next.w-c.w
+            let ds=next.s-c.s
+            // At most 2 m/s in the lot. No movement while unloading.
+            assert dw*dw+ds*ds<0.04 && next.s>=c.s-0.00001
+            assert next.w>=7.0 && next.w<=28.0
+            if age>=18000 && age<=124000 {
+                assert next.w==28.0 && std.f64.abs(next.s+10.4)<0.00001
+            }
+            for (a,b) in [(p.driver,q.driver),(p.helper,q.helper),(p.tree,q.tree)] {
+                let x=b.x-a.x
+                let y=b.y-a.y
+                assert valley_road_dot(x,y,x,y)<0.06
+                assert b.x> -3734.0 && b.x< -3706.0 && b.y> -3230.0 && b.y< -3203.0
+            }
+            assert q.height<=p.height
+            if age>=87000 {
+                let end=seastrand_stack(k)
+                assert std.f64.abs(q.tree.x-end.x)<0.00001 && std.f64.abs(q.tree.y-end.y)<0.00001
+                assert std.f64.abs(q.height)<0.00001
+            }
+            p=q
+            c=next
+        }
+        assert c.w==7.0 && c.dw== -1.0 && c.s==0.0
+    }
+}
+
+test "Seastrand keeps the load after departure, clips at signed edges and rewinds" {
+    let start=1798490810000i64
+    let ms=start+53000
+    let t=vegas_date(ms)
+    let v=seastrand_drop(t,ms)
+    assert v==TreeDrop{age:53000,before:3}
+    assert seastrand_drop(vegas_date(start-1),start-1)==TreeDrop{before:3}
+    assert seastrand_drop(vegas_date(start+142000),start+142000)==TreeDrop{before:4}
+    let s=MapBox{left: -3736,right: -3704,top: -3232,bottom: -3200}
+    let base=0x926664u32
+    let whole=Vec.filled(CROP_SIZE,base)
+    let side=Vec.filled(1281*32,base)
+    assert !valley_seastrand(mut whole,s,ms,[],t,Conditions{})
+    assert !valley_seastrand(mut whole[..12],s,ms,[],t,Conditions{})
+    assert !valley_seastrand(mut whole,MapBox{},ms,[],t,Conditions{})
+    for c in whole {assert c==base}
+    let light=basin_light(t,Conditions{})
+    seastrand_show(mut whole,s,v,light,256)
+    let cells=0i32
+    for c in whole {if c!=base {cells+=1}}
+    assert cells>20
+    for edge in 0i32..4 {
+        let b=s
+        if edge==0 {b.left= -3723} else if edge==1 {b.right= -3723}
+        else if edge==2 {b.top= -3221} else {b.bottom= -3221}
+        for c in mut side {c=base}
+        seastrand_show(mut side,b,v,light,256)
+        for y in b.top..b.bottom {
+            for x in b.left..b.right {
+                assert side[((y-b.top)*1281+x-b.left).to_u64()]==whole[((y-s.top)*1281+x-s.left).to_u64()]
+            }
+        }
+    }
+    for c in mut whole {c=base}
+    for c in mut side {c=base}
+    seastrand_show(mut whole,s,TreeDrop{age:142000,before:3},light,256)
+    seastrand_tree(mut side,s,seastrand_stack(3),0.0,256)
+    for i in 0u64..side.len() {assert side[i]==whole[i]}
+    assert seastrand_drop(vegas_date(ms),ms)==v
+}

@@ -54,6 +54,10 @@ The [tests](../src/valleyaliantetests.blood) cover the full year, both direction
 
 </details>
 
+## After Christmas at Seastrand Park
+
+At [the eastern lot](SEASTRAND.md), two people lift a tree out of a gold pickup. [Follow it to the pile](https://xberenguer.github.io/mini-world-blood/#view=1798490810000,-8719,-7264) on December 28. Come back a few minutes later to see what stayed behind.
+
 ## East along Warm Springs
 
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,15104,-4416"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-warm-springs.webp?v=28n1" alt="An older Henderson street grid meets curving subdivisions above a green park." width="840"></a>
