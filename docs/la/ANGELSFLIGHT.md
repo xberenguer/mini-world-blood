@@ -33,3 +33,5 @@ The [USGS Los Angeles B23 tile](https://www.sciencebase.gov/catalog/item/684e258
 Run `blood test --release --guard -k 'LA Angels Flight'` for the [five checks](../../src/laangelstests.blood). A focused Mac replay combined the first public building survey and the railway over a plain background. All 362 selections matched repeat and fresh draws and passed the printable ASCII check. Day and night trips changed at every half-second step over 75 seconds. On an otherwise empty frame the median cost of the railway before fitting was 9 µs at zoom 1, 0.31 ms at zoom 16 and below 0.1 µs outside the camera. These checks cover the layer in isolation from the host apps and the road renderer.
 
 The next discovery is Echo Park Lake, northwest of downtown.
+
+For the lake district, follow the [Echo Park swan boats](ECHOPARK.md).

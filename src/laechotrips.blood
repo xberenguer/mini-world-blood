@@ -1,0 +1,106 @@
+namespace projector
+
+const ECHO_START:i32=32400000
+const ECHO_SLOT:i32=240000
+const ECHO_TRIP:i32=3360000
+
+@derive(Copy,Eq)
+enum EchoLights { Pearl, Summer, Halloween, Playoffs, December }
+
+priv fn echo_theme(day:i32)->EchoLights {
+    if day>=20260731 && day<=20260907 {return .Summer}
+    if day>=20261001 && day<=20261031 {
+        let n=day%100
+        if n==3 || n==4 || n==6 || n==7 || n==11 || n==12 || n==14 || n==15 {return .Playoffs}
+        return .Halloween
+    }
+    if day>=20261205 && day<=20261230 {return .December}
+    .Pearl
+}
+
+@derive(Copy)
+struct EchoHours {
+    ms:i32,close:i32,theme:EchoLights,weekend:bool
+    lamps:i32=0,open:i32=0,pressure:i32=0,day:i32=0
+}
+
+// Wheel Fun Rentals, Echo Park. Night rides start at sunset and
+// dispatch stops one hour before closing. See docs/la/ECHOPARK.md
+// for the published window and assumptions outside it.
+priv fn echo_hours(t:VegasTime,now:i64)->EchoHours {
+    let md=t.month*100+t.day
+    let weekend=t.weekday==0 || t.weekday>=5 || holiday(t)
+    let late=md>=306 && (md<=906 || (md<=1031 && weekend))
+    let close=if late {82800000i32} else {79200000}
+    let day=t.year*10000+md
+    let ms=minute_ms(t,now).to_i32()
+    if day<20190601 {close=t.sunset*60000}
+    if day<20180303 || (day>=20210325 && day<20210526) {close=0}
+    let open=lamp_fade(std.num.min(ms-ECHO_START,close-ms),24000)
+    let twilight_ms=ms-t.sunset*60000
+    let lamps=std.num.min(open,lamp_fade(twilight_ms,30000))
+    // A single surveyed plume. The pump envelope is illustrative.
+    let pressure=lamp_fade(std.num.min(ms-21600000,close-ms),43000)
+    EchoHours{ms:ms,close:close,lamps:lamps,open:open,theme:echo_theme(day),weekend:weekend,
+        day:day,pressure:pressure}
+}
+
+// Local cubic ease at the pier and a quadratic B-spline over the deep
+// part of the lake. Three loops in 56 minutes. The last four minutes
+// of an hour are left for disembarking and turning around the boat.
+@derive(Copy)
+struct EchoBoat {east:f64,north:f64,dx:f64,dy:f64}
+
+priv fn echo_course(age:i32,id:i32)->EchoBoat {
+    let pts=[
+         -1577i32,2199, -1587,2177, -1588,2151, -1591,2123, -1594,2098, -1593,2073, -1593,2048,
+         -1598,2023, -1601,1998, -1603,1973, -1618,1951, -1640,1963, -1643,1989, -1645,2016,
+         -1645,2041, -1641,2065, -1644,2092, -1655,2117, -1661,2142, -1655,2168, -1650,2193,
+         -1656,2219, -1648,2240, -1627,2254, -1603,2252, -1580,2259, -1560,2245, -1567,2220
+    ]
+    let phase=age.to_f64()/40000.0+0.5
+    let index=phase.to_u64()
+    let u=phase-index.to_f64()
+    let a=((index+27)%28)*2
+    let b=(index%28)*2
+    let c=((index+1)%28)*2
+    let first=0.5*(1.0-u)*(1.0-u)
+    let last=0.5*u*u
+    let mid=1.0-first-last
+    let e=pts[a].to_f64()*first+pts[b].to_f64()*mid+pts[c].to_f64()*last
+    let n=pts[a+1].to_f64()*first+pts[b+1].to_f64()*mid+pts[c+1].to_f64()*last
+    let vx=(pts[b]-pts[a]).to_f64()*(1.0-u)+(pts[c]-pts[b]).to_f64()*u
+    let vy=(pts[b+1]-pts[a+1]).to_f64()*(1.0-u)+(pts[c+1]-pts[b+1]).to_f64()*u
+    let len=std.f64.sqrt(vx*vx+vy*vy)
+    let dx=vx/len
+    let dy=vy/len
+    let seed=(id%4096).to_f64()*0.001534
+    let t=age.to_f64()
+    let drift=3.1*std.f64.sin(seed+t*0.000012)+1.9*std.f64.cos(t*0.000019-seed)
+    let q=std.f64.min(1.0,std.num.min(age,ECHO_TRIP-age).to_f64()/52000.0)
+    let away=q*q*(3.0-2.0*q)
+    EchoBoat{east: -1572.8+(e-dy*drift+1572.8)*away,
+        north:2199.9+(n+dx*drift-2199.9)*away,dx:dx,dy:dy}
+}
+
+// Booking density is invented. The opening and last departure are
+// occupied. Weekdays have more gaps than weekends or evening runs.
+priv fn echo_ticket(h:EchoHours,slot:i32)->i32 {
+    let start=ECHO_START+slot*ECHO_SLOT
+    if slot<0 || start>h.close-3600000 || h.ms<start || h.ms>=start+ECHO_TRIP {return -1}
+    let id=grain(slot,h.day)
+    let demand=if h.weekend || start>=61200000 {91i32} else if start>=43200000 {76} else {51}
+    if slot==0 || start==h.close-3600000 || id%100<demand {id} else { -1}
+}
+
+priv fn echo_fleet(mut g:[u32],d:[u16],v:LaView,l:BasinLight,h:EchoHours) {
+    if h.open<=0 {return}
+    let last=(h.ms-ECHO_START)/ECHO_SLOT
+    for slot in std.num.max(0,last-13)..=last {
+        let id=echo_ticket(h,slot)
+        if id<0 {continue}
+        let age=h.ms-ECHO_START-slot*ECHO_SLOT
+        let fade=lamp_fade(std.num.min(age,ECHO_TRIP-age),8000)
+        echo_swan(mut g,d,v,l,h,echo_course(age,id),id,fade)
+    }
+}
