@@ -2,8 +2,8 @@ namespace projector
 
 // A pure camera translation moves each unmasked vehicle, including all
 // its lighting, by the same number of working samples as the road.
-priv fn la_probe_motion(roads:[u8],depth:[u16],mut first:[u32],mut second:[u32])->bool {
-    let v=LaView{east: -532.0,north:992.0,zoom:12.0}
+priv fn la_probe_motion(roads:[u8],depth:[u16],mut first:[u32],mut second:[u32],v:LaView)->bool {
+    for i in 0u64..first.len() {first[i]=0;second[i]=0}
     let offset=la_ground(v,720.0,464.0)
     let pan=LaView{east:offset.x,north:offset.y,zoom:v.zoom}
     let a=la_traffic(mut first,depth,roads,v,1798513200000,0)
@@ -68,6 +68,35 @@ priv fn la_probe_lanes(roads:[u8])->bool {
     true
 }
 
+// Both Broadway lanes stay within the surveyed carriageway. A fully
+// occluding depth field must hide cars, signals and their night halos.
+priv fn la_probe_broadway(roads:[u8],mut depth:[u16],mut view:[u32],v:LaView)->bool {
+    let path=[LaKnot{};66]
+    if la_broadway_path(mut path,roads)!=66 || std.f64.abs(path[65].metres-1793.165)>0.001 {return false}
+    let j=0u64
+    let tick=0i64
+    while tick<177000 {
+        let at=tick.to_f64()*0.01
+        while path[j+1].metres<at {j+=1}
+        let half=roads[LA_ROAD_START+16*path[j].record+8].to_f64()/16.0
+        let q=la_road_sample(path,at)
+        for south in [false,true] {
+            let t=if south {LA_BROADWAY_END-tick} else {tick}
+            let p=la_broadway_pin(path,south,t,false)
+            let side=(p.east-q.x)*p.dn-(p.north-q.y)*p.de
+            if side<2.7 || side+1.1>=half || (p.dn<0.0)!=south {return false}
+        }
+        tick+=25
+    }
+    for i in 0u64..view.len() {view[i]=0x212129;depth[i]=1}
+    if la_traffic(mut view,depth,roads,v,1798513200000,0)!=0 {return false}
+    for i in 0u64..view.len() {
+        if view[i]!=0x212129 {return false}
+        depth[i]=0
+    }
+    true
+}
+
 // Road-only replay. The background is neutral. The combined application
 // supplies its own building depth. Validate only the final 5x7 cells.
 pub fn main()->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Clock} {
@@ -80,18 +109,23 @@ pub fn main()->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Clock} {
     let view=Vec.filled(1280*832,0u32)
     let saved=Vec.filled(1280*832,0u32)
     let depth=Vec.filled(1280*832,0u16)
-    if !la_probe_motion(roads,depth,mut view,mut saved) {return 3}
+    if !la_probe_motion(roads,depth,mut view,mut saved,LaView{east: -532.0,north:992.0,zoom:12.0}) {return 3}
+    let first=LaView{east: -242.0,north: -11.0,zoom:11.0}
+    if !la_probe_motion(roads,depth,mut view,mut saved,first) {return 12}
+    if !la_probe_broadway(roads,mut depth,mut view,first) {return 13}
     let pix=Vec.filled(2560*1664,0u32)
     let keys=Vec.filled(patch_cells(),0u64)
     let tiles=0u64
-    for index in 0i32..4 {
+    for index in 0i32..6 {
         let v=match index {
             0|1=>LaView{east: -532.0,north:992.0,zoom:12.0},
             2=>LaView{east:150.0,north:278.0,zoom:22.0},
-            _=>LaView{east:0.0,north:400.0,zoom:42.0}
+            3=>LaView{east:0.0,north:400.0,zoom:42.0},
+            4=>first,
+            _=>LaView{east: -475.0,north: -304.0,zoom:9.0}
         }
-        let day=if index==1 {0i32} else {256}
-        let ms=if day==0 {1798513200000i64} else {1798473600000}
+        let day=if index==1 || index==4 {0i32} else {256}
+        let ms=if index==5 {1798499700000i64} else if day==0 {1798513200000i64} else {1798473600000}
         for p in mut cache {p=if day==0 {0x17171fu32} else {0xb9ac97u32}}
         if la_roads(mut cache,roads,v,day)==0 {return 4}
         let start=0i32
@@ -111,7 +145,7 @@ pub fn main()->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Clock} {
             if step==3 && (count!=start || changed!=0) {return 6}
             if step==1 && changed<500 {return 7}
             if step>=2 {continue}
-            let expected=[48i32,37,23,12]
+            let expected=[48i32,37,23,12,9,5]
             if count<=0 || (step==0 && count!=expected[index.to_u64()]) {return 8}
             let _=project(mut pix,view,mut keys,mut tiles)
             if !ascii_frame(pix) {return 9}

@@ -1,0 +1,145 @@
+namespace projector
+
+// A contiguous section of the existing downtown road edition. Start
+// south of 7th, fade before Aliso and never run onto the freeway.
+fn la_broadway_path(mut path:[LaKnot],roads:[u8])->u64 {
+    la_knots(mut path,roads,[
+        4770u64,4771,4772,4773,4774,4775,5557,5558,5559,4878,4879,4880,4881,
+        4939,4940,4941,4942,4943,4944,5186,5187,5188,4932,4933,4934,4935,
+        4936,4937,4938,4925,4926,4927,4928,4929,4930,4931,5555,5556,4921,
+        4922,5715,5716,5717,5673,5674,5643,5644,4923,4924,5143,5144,4949,
+        4950,4951,4952,4953,4954,4955,5641,5642,5645,5646,4658,4659,4660],false)
+}
+
+fn la_broadway_pin(path:[LaKnot],south:bool,clock:i64,mast:bool)->LaVehiclePin {
+    let s=(if south {LA_BROADWAY_END-clock} else {clock}).to_f64()*0.01
+    let a=la_road_sample(path,s-2.0)
+    let b=la_road_sample(path,s+2.0)
+    let e=b.x-a.x
+    let n=b.y-a.y
+    let inv=(if south { -1.0} else {1.0})/std.f64.sqrt(e*e+n*n)
+    // Stay in the right half of the carriageway. The first 168 m
+    // have three lanes in total, widening across the 7th Street node.
+    let widen=la_101_taper((s-145.0)/60.0)
+    let side=if mast {5.0+3.1*widen} else {2.88+0.47*widen}
+    LaVehiclePin{east:0.5*(a.x+b.x)+n*side*inv,north:0.5*(a.y+b.y)-e*side*inv,
+        de:e*inv,dn:n*inv}
+}
+
+// Head-on views lose the pair of narrow bulbs during the final 5x7
+// projection. Integrate their direct light at the projected lenses.
+// The farther lamps still illuminate the pavement via la_vehicle_paint.
+priv fn la_broadway_lamps(mut view:[u32],depth:[u16],v:LaView,p:LaVehiclePin,
+        pass:RimPass,day:i32,brake:i32,opacity:f64) {
+    if day==256 && brake==0 {return}
+    let south=p.dn<0.0
+    let m=la_101_motor(pass,1,day,if south {1.0} else { -1.0})
+    let ink=if south {m.head} else {rear_glass(brake,day)}
+    let strength=if south {m.night} else {0.82*m.night+0.56*brake.to_f64()/256.0}
+    let alpha=strength*opacity*std.f64.min(1.0,v.zoom)
+    let d=(m.length-0.06)*(if south {1.0} else { -1.0})
+    let radius=0.85+0.061*v.zoom
+    let bound=3.3*radius
+    for side in [ -0.68f64,0.68] {
+        let w=m.side*side
+        let pos=la_xy(v,p.east+d*p.de-w*p.dn,p.north+d*p.dn+w*p.de,0.76)
+        if pos.x< -bound || pos.y< -bound || pos.x>=1280.0+bound || pos.y>=832.0+bound {continue}
+        let x0=std.f64.max(0.0,pos.x-bound).to_i32()
+        let x1=std.f64.min(1280.0,pos.x+bound+1.0).to_i32()
+        let y0=std.f64.max(0.0,pos.y-bound).to_i32()
+        let y1=std.f64.min(832.0,pos.y+bound+1.0).to_i32()
+        for y in y0..y1 {
+            let b=y.to_f64()-pos.y
+            for x in x0..x1 {
+                let idx=(1280*y+x).to_u64()
+                if depth[idx]!=0 {continue}
+                let a=x.to_f64()-pos.x
+                let r=std.f64.sqrt(a*a+b*b)
+                let glow=std.f64.max(0.0,1.0-r/bound)
+                let focus=std.f64.clamp(radius+0.4-r,0.0,1.0)
+                view[idx]=la_101_ink(view[idx],ink,alpha*(focus+0.47*glow*glow))
+            }
+        }
+    }
+}
+
+priv fn la_broadway_signal(mut view:[u32],depth:[u16],v:LaView,p:LaVehiclePin,
+        stop:LaBroadStop,ms:i64,day:i32) {
+    let pos=la_xy(v,p.east,p.north,3.9)
+    let z=v.zoom*0.2725
+    let r=0.90+0.18*z
+    let bound=3.5*r
+    if pos.x< -bound || pos.x>=1280.0+bound || pos.y< -4.0*z-bound ||
+            pos.y>=832.0+bound+z {return}
+    let phase=la_broadway_phase(stop,ms)
+    let lamp=if phase<stop.green {1i32} else if phase<stop.green+3000 {0} else { -1}
+    let ink=if lamp>0 {0x41f2afu32} else if lamp==0 {0xffc04c} else {0xff4229}
+    let x0=std.f64.max(0.0,pos.x-bound).to_i32()
+    let x1=std.f64.min(1280.0,pos.x+bound+1.0).to_i32()
+    let y0=std.f64.max(0.0,pos.y-bound-z).to_i32()
+    let y1=std.f64.min(832.0,pos.y+bound+4.0*z+1.0).to_i32()
+    let glow=(256-day).to_f64()/346.0
+    for y in y0..y1 {
+        let dy=y.to_f64()-pos.y
+        let b=dy-0.44*z*lamp.to_f64()
+        for x in x0..x1 {
+            let idx=(1280*y+x).to_u64()
+            if depth[idx]!=0 {continue}
+            let a=std.f64.abs(x.to_f64()-pos.x)
+            let color=view[idx]
+            if dy>0.0 && dy<3.9*z {color=la_101_ink(color,0x53565b,0.42+0.098*z-a)}
+            let box=std.f64.max(a-0.30*z,std.f64.abs(dy)-0.72*z)
+            color=la_101_ink(color,0x191923,0.5-box)
+            let d=std.f64.sqrt(a*a+b*b)
+            let power=std.f64.max(0.0,1.0-d/bound)
+            color=la_101_ink(color,ink,power*power*glow)
+            view[idx]=la_101_ink(color,ink,std.f64.min(1.0,v.zoom)*(r+0.33-d))
+        }
+    }
+}
+
+fn la_broadway(mut view:[u32],depth:[u16],roads:[u8],v:LaView,ms:i64,day:i32)->i32 {
+    // Projected extrema of the 66 vertices with ten samples of padding
+    // at unit zoom for lane offsets, signal heads and headlight pools.
+    let org=la_xy(v,0.0,0.0,0.0)
+    if org.x-3.0*v.zoom< -2.0 || org.x-91.0*v.zoom>1282.0 ||
+            org.y+421.0*v.zoom< -2.0 || org.y-82.0*v.zoom>834.0 {return 0}
+    let knots=[LaKnot{};66]
+    if la_broadway_path(mut knots,roads)!=66 {return 0}
+    let decks=[LaDeck{};1]
+    let seen=0i32
+    let current=ms/900000
+    for south in [false,true] {
+        let stops=[LaBroadStop{};12]
+        let slots=[LaBroadQueue{};12]
+        la_broadway_stops(mut stops,south)
+        let tail=LA_BROADWAY_END+1000
+        // Reconstruct the queue in admission order. Two prior quarters
+        // include a full warm-up even just after a quarter boundary.
+        for quarter in std.num.max(0i64,current-2)..current+1 {
+            let n=la_broadway_count(quarter,south)
+            for j in 0i64..n {
+                let pass=la_broadway_pass(quarter,south,n,j)
+                if pass.stamp>ms {break}
+                let pos=la_broadway_move(mut slots,stops,pass.stamp,ms)
+                if pos.clock>LA_BROADWAY_END {continue}
+                if pos.clock>tail-690 {pos.clock=tail-690;pos.brake=256}
+                tail=pos.clock
+                let at=if south {LA_BROADWAY_END-pos.clock} else {pos.clock}
+                let fade=std.num.min(at,177000-at)
+                if fade<=0 {continue}
+                let pin=la_broadway_pin(knots,south,pos.clock,false)
+                let opacity=std.f64.min(1.0,fade.to_f64()/5000.0)
+                if la_vehicle_paint(mut view,depth,decks[0..0],v,pin,pass,1,day,pos.brake,opacity) {
+                    la_broadway_lamps(mut view,depth,v,pin,pass,day,pos.brake,opacity)
+                    seen+=1
+                }
+            }
+        }
+        for stop in stops {
+            let pin=la_broadway_pin(knots,south,stop.position+300,true)
+            la_broadway_signal(mut view,depth,v,pin,stop,ms,day)
+        }
+    }
+    seen
+}

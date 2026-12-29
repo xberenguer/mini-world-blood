@@ -108,13 +108,42 @@ The pilot applies a modeled three-quarter through share to that reference sectio
 
 On these segments the static median and broken lane paint use the same lateral offsets as the drivers. Adjacent projected lines meet on their angle bisector so an endpoint cannot paint across the next marking. At `LaView{east:0.0,north:400.0,zoom:42.0}` the Hill Street overpass crosses a particularly tight pair of carriageways. This is an illustration of through movement on tagged roads. The individual lane markings and widths are estimates.
 
+## Broadway through traffic
+
+The same call now covers one lane each way between 7th and Temple on 65 connected downtown road segments. At First Street use `LaView{east: -242.0,north: -11.0,zoom:11.0}` and compare UTC milliseconds `1798513200000` and `1798513207500` for the evening release. At Third use `LaView{east: -475.0,north: -304.0,zoom:9.0}`. The cars fade in and out within the measured path, before the next control at Aliso. The lamp pairs face the camera according to travel direction. Building depth hides the signal heads, cars and their lights.
+
+### Historical counts
+
+[Los Angeles Department of Transportation traffic data](https://maps.lacity.org/lahub/rest/services/LADOT/MapServer/21) provides the underlying counts. The weekday references are the 96 quarter-hour northbound values [south of First](https://navigatela.lacity.org/dot/traffic_data/automatic_counts/BROADWAY.1st.150416.S-AUTO.pdf) and southbound values [north of First](https://navigatela.lacity.org/dot/traffic_data/automatic_counts/BROADWAY.1st.14150416.N-AUTO.pdf) on Thursday, April 16, 2015. The weekend reference uses both directions [between Third and Fourth](https://navigatela.lacity.org/dot/traffic_data/automatic_counts/BROADWAY.3RD.4TH.140201-AUTO.pdf) on Saturday, February 1, 2014.
+
+The [March 23, 2017 manual count at First](https://navigatela.lacity.org/dot/traffic_data/manual_counts/8526_1STBRO170323.pdf) records 2,683 through movements out of 3,994 northbound approaches and 1,830 out of 3,057 southbound during 7–10 a.m. and 3–6 p.m. Apply these fractions to each interval and round to nearest. Pacific time selects the interval and UTC time identifies each admission.
+
+| Reference day | Counted north / south | Simulated through trips north / south |
+| --- | ---: | ---: |
+| Thursday | 8,815 / 8,009 | 5,922 / 4,795 |
+| Saturday | 8,863 / 6,186 | 5,954 / 3,702 |
+
+These are illustrative flows. Applying the same fractions across blocks, hours and years is an assumption. Current traffic, turning movements, service schedules and protected arrows are outside this model.
+
+### Signal locations and timing
+
+[City signal locations](https://maps.lacity.org/lahub/rest/services/LADOT/MapServer/30) 4463, 3823, 3597, 4437, 4633, 4169, 2428 and 147 correspond to 7th through 1st and Temple. Compare against the road snapshot and these © OpenStreetMap contributors signal nodes. Project each to distance along the connected route from local (−1081.875, −1068.625) metres. The Overpass snapshot has the same base time as the downtown roads.
+
+```text
+[out:json][timeout:30];node["highway"="traffic_signals"](34.0341,-118.2831,34.0936,-118.2193);out body;
+```
+
+The two midblock controls south of 5th use OSM nodes 9615046582 and 9615046585. City sites 4171 and 1680 each have two directional nodes (9684313828 and 9684313829, 8873643376 and 473884418). Each pair shares one clock. Overlapping city records at 4th, 5th and 6th add no extra stop.
+
+The 90-second cycle, offsets, stop distances, lamp placement and speeds are simulated. Through traffic gets 47 seconds of green at streets or 69 seconds at midblock crossings, followed by three seconds of amber. The first release reserves 2.1 seconds after green and the last reserves one second before amber. Cars approach at up to 10 m/s, wait 6.9 m apart and discharge at least two seconds apart. The release guard tests both directions over a Thursday and a Saturday and checks that every modeled queue fits beyond the previous crossing.
+
 ### Replay checks
 
 ```sh
 tools/check_la_roads.sh /tmp/la-roads.bin /tmp/la-traffic-frames --traffic
 ```
 
-This standalone check uses a neutral background and no buildings. It requires a new output directory. It tests the opposing inner lanes at 0.25 m increments for at least 3.60 m between sampled centers. It checks all six paths at each of the nine overpasses, then verifies a shift of 80 by 48 working samples across 940,800 overlapping samples. The probe also jumps five hours away and compares the restored traffic field to its original value. Each pair of saved frames advances 500 ms.
+This standalone check uses a neutral background and no buildings. It requires a new output directory. It tests the opposing inner lanes at 0.25 m increments for at least 3.60 m between sampled centers. It checks all six paths at each of the nine overpasses, then verifies a shift of 80 by 48 working samples across 940,800 overlapping samples. At Broadway it checks the two streams against the road edge every 0.25 m, repeats the camera shift and covers the full frame with a depth mask. The probe also jumps five hours away and compares the restored traffic field to its original value. Each pair of saved frames advances 500 ms.
 
 | Frames | Camera | Start UTC milliseconds | Vehicles changing the field, first frame | Working samples changed after 500 ms |
 | --- | --- | ---: | ---: | ---: |
@@ -122,8 +151,10 @@ This standalone check uses a neutral background and no buildings. It requires a 
 | 2 and 3 | Four Level evening | 1798513200000 | 37 | 29,576 |
 | 4 and 5 | Spring Street | 1798473600000 | 23 | 33,932 |
 | 6 and 7 | Hill Street | 1798473600000 | 12 | 52,462 |
+| 8 and 9 | First and Broadway | 1798513200000 | 9 | 3,126 |
+| 10 and 11 | Third and Broadway | 1798499700000 | 5 | 963 |
 
-Each frame passed the printable 5×7 cell check. All eight frames repeated byte for byte in three local macOS release builds.
+Each frame passed the printable 5×7 cell check. All twelve frames repeated byte for byte in three local macOS release builds. The first eight match the original freeway replay.
 
 ## Street lighting after dusk
 

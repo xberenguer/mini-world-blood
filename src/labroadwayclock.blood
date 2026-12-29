@@ -1,0 +1,121 @@
+namespace projector
+
+// Fifteen-minute approach totals. Thursday sheets on Broadway on the
+// approach to 1st, and a Saturday between 3rd and 4th. See LA_ROADS.md.
+// Index from the Pacific quarter of day, including the two 1 a.m. hours.
+fn la_broadway_total(weekend:bool,south:bool,k:u64)->i64 {
+    if !weekend && !south {
+        let totals=[
+            29u8,29,24,22,21,13,19,20,23,26,18,9,10,10,12,4,7,6,8,20,16,18,25,40,
+            34,38,80,71,103,89,121,114,126,111,110,130,80,108,103,89,89,87,88,99,114,122,93,125,
+            99,112,130,108,127,135,114,119,131,138,138,146,136,146,152,168,162,180,224,233,217,249,234,195,
+            227,207,204,198,163,138,127,100,82,79,63,68,61,70,60,55,60,52,55,39,33,51,36,41]
+        return totals[k].to_i64()
+    }
+    if !weekend {
+        let totals=[
+            21u8,16,17,16,13,10,12,11,7,4,9,4,7,3,11,8,11,9,8,40,27,33,45,69,
+            79,126,124,168,180,166,177,147,178,188,194,172,181,174,170,163,163,149,120,113,103,106,130,138,
+            116,114,99,114,109,107,109,117,87,94,98,105,94,112,126,123,100,106,142,139,134,119,128,107,
+            101,91,88,84,70,66,62,58,65,50,41,50,42,57,35,61,44,41,38,31,24,30,37,24]
+        return totals[k].to_i64()
+    }
+    if !south {
+        let totals=[
+            53u8,61,43,61,45,46,42,67,41,51,40,32,22,18,23,17,17,21,12,22,16,22,31,19,
+            21,27,34,44,38,37,47,56,58,52,59,55,70,82,89,108,108,97,122,96,116,136,131,126,
+            141,146,181,174,171,163,148,169,155,169,156,130,153,164,133,167,185,171,163,129,138,160,161,173,
+            149,127,144,115,107,121,96,107,105,105,93,92,86,69,97,100,88,115,119,97,87,76,72,65]
+        return totals[k].to_i64()
+    }
+    let totals=[
+        46u8,34,44,23,24,20,25,21,30,23,11,14,20,11,7,7,4,3,12,11,12,10,18,27,
+        18,24,33,33,29,23,41,53,53,54,48,52,52,61,94,106,106,112,90,88,72,82,79,93,
+        96,88,77,87,84,96,78,99,85,93,83,69,86,92,73,78,90,74,81,116,130,115,109,120,
+        107,140,123,103,97,96,92,73,75,85,87,69,74,83,89,103,75,79,87,74,81,57,40,45]
+    totals[k].to_i64()
+}
+
+// March 2017 manual through shares at First Street. The Thursday
+// and Saturday counts remain historical references. Only a fraction
+// is represented by this pair of continuous lanes.
+fn la_broadway_count(quarter:i64,south:bool)->i64 {
+    let t=vegas_date(quarter*900000)
+    let index=(4*t.hour+t.minute/15).to_u64()
+    let n=la_broadway_total(t.weekday==0 || t.weekday==6,south,index)
+    if south {(n*1830+1528)/3057} else {(n*2683+1997)/3994}
+}
+
+fn la_broadway_pass(quarter:i64,south:bool,n:i64,j:i64)->RimPass {
+    let ticket=2048*quarter+(if south {1024i64} else {0})+j
+    let start=900000*j/n
+    let width=900000*(j+1)/n-start
+    let at=quarter*900000+start+1000+(width-2000)*auto_seed(ticket,3419).to_i64()/1000000
+    RimPass{ticket:ticket,paint:auto_seed(ticket,1447)/100,stamp:at}
+}
+
+const LA_BROADWAY_END:i64=179316
+
+@derive(Copy)
+struct LaBroadStop {
+    position:i64=0,offset:i64=0,green:i64=0
+}
+
+@derive(Copy)
+struct LaBroadQueue {release:i64= -90000,rank:i64=0}
+
+// Milliseconds at 10 m/s, beginning at the south end of the survey.
+// The paired directional nodes refer to one crossing each. A single
+// simulated 90-second controller drives both approaches. Offset and
+// stop distance are modelled, not LADOT controller settings.
+fn la_broadway_stops(mut stops:[LaBroadStop],south:bool) {
+    let centers=if south {
+        [16834i64,27257,37084,47138,57066,77396,88953,97593,117752,135100,151244,164347]
+    } else {
+        [16834i64,27257,37084,47138,57066,77396,86777,97593,117752,135100,149800,164347]
+    }
+    let back=[1300i64,590,1300,590,1300,1300,420,1300,1230,1450,420,1500]
+    let offset=[85i64,8,76,85,62,0,85,81,18,0,87,0]
+    for j in 0u64..12 {
+        let i=if south {11-j} else {j}
+        let at=if south {LA_BROADWAY_END-centers[i]} else {centers[i]}
+        stops[j]=LaBroadStop{position:at-back[i],offset:1000*offset[i],
+            green:if back[i]<800 {69000i64} else {47000}}
+    }
+}
+
+fn la_broadway_phase(stop:LaBroadStop,ms:i64)->i64 {
+    (ms+stop.offset)%90000
+}
+
+@derive(Copy)
+struct LaBroadMove {
+    clock:i64=0,brake:i32=0,delay:i64=0,spill:i64=0
+}
+
+fn la_broadway_move(mut slots:[LaBroadQueue],stops:[LaBroadStop],stamp:i64,now:i64)->LaBroadMove {
+    let pos=LaBroadMove{clock:now-stamp}
+    let previous=0i64
+    for i in 0u64..12 {
+        let gate=stops[i]
+        let arrival=stamp+pos.delay+gate.position
+        let first=slots[i].release+2000
+        let leave=std.num.max(first,arrival)
+        // Protect the accelerating start and the final second of green.
+        let phase=la_broadway_phase(gate,leave+87900)
+        if phase>=gate.green-3100 {leave+=90000-phase}
+        let wait=leave-arrival
+        let rank=if wait>0 && leave==first {slots[i].rank+1} else {0i64}
+        slots[i]=LaBroadQueue{release:leave,rank:rank}
+        if wait>0 {
+            let stop=gate.position-690*rank
+            pos.spill=std.num.max(pos.spill,previous-stop)
+            let step=rim_wait(pos.clock,std.num.max(previous,stop),wait,100,true)
+            pos.clock=step.clock
+            pos.brake=std.num.max(pos.brake,step.brake)
+            pos.delay+=wait
+        }
+        previous=gate.position+if gate.green==69000 {1900i64} else {3700}
+    }
+    pos
+}
