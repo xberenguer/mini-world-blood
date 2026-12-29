@@ -141,6 +141,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     Edge.attach(window,touch)
     defer Edge.remove(touch,pinch)
     let pad=MapPinch{}
+    let atlas=atlas_idle()
     let rim=Back.empty()
     defer Back.clear(rim)
     let ready=begin!=0 && motion!=0 && finish!=0 && pinch!=0 && map_input(rim) && margin_day.len()==1280*832 && margin_night.len()==margin_day.len()
@@ -221,7 +222,17 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         // Sample both camera actions at the display's animation time,
         // independent of how late this turn of the input loop ran.
         let camera_ms=Back.frame_time(clock)/1000
-        handle_map(mut city.pan,mut city.lens,mut pad,queue,camera_ms)
+        if atlas.input.mode==0 {
+            handle_map(mut city.pan,mut city.lens,mut pad,queue,camera_ms)
+        } else {
+            while true {
+                let word=Edge.read(queue)
+                if word==0 {break}
+                atlas_event(mut atlas.input,word)
+                if word&CAMERA_PINCH==0 && gesture_kind(word)==3 {std.sys.Stdio.eprintln("Atlas · drag released")}
+            }
+        }
+        let resume=false
         let real=vegas_now()
         let monotonic=Back.now()/1000
         dial_wall(mut city.dial,real)
@@ -231,15 +242,31 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         clock_requests(time_queue,mut city.dial,monotonic,runtime,mut last_inode)
         if city.pan.summerlin && !city.pan.held && !city.dial.home {
             let code=take_place(runtime,mut places,monotonic,city.pan.mountains)
-            if code!=0 && linux_place(mut city.pan,mut city.dial,code,camera_ms) {
-                std.sys.Stdio.eprintln("Camera destination ${code} · ${city.pan.x},${city.pan.y}")
+            if atlas_code(code) && code!=PLACE_VEGAS {
+                if atlas_open(mut atlas,code) {pad.active=false}
+            } else if code!=0 {
+                resume=atlas.input.mode!=0
+                if code!=PLACE_VEGAS && linux_place(mut city.pan,mut city.dial,code,camera_ms) {
+                    std.sys.Stdio.eprintln("Camera destination ${code} · ${city.pan.x},${city.pan.y}")
+                }
             }
+        }
+        if resume || (city.dial.home && atlas.input.mode!=0) {
+            resume=true
+            atlas=atlas_idle()
+            pad.active=false
+            std.sys.Stdio.eprintln("Atlas · returning to Las Vegas")
         }
         if home_view(mut city,camera_ms) {
             pad.active=false
             std.sys.Stdio.eprintln("Camera home to 0,0")
         }
         city.zoom_keys=zoom_requests(mut zoom,monotonic.to_u64())
+        if atlas.input.mode!=0 && city.zoom_keys.count>0 {
+            atlas_keys(mut atlas.input,city.zoom_keys)
+            city.zoom_keys=ZoomKeys{}
+            std.sys.Stdio.eprintln("Atlas · zoom changed")
+        }
         if city.zoom_keys.count>0 {
             pad.active=false
             zoom_consume(mut city)
@@ -267,6 +294,12 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         }
         if report!=sky.at {before=effective;changed=real}
         effective=soften(before,sky,real-changed)
+        if atlas.input.mode!=0 {
+            if atlas_frame(mut atlas,city.now,monotonic) {
+                if deliver_picture(mut gpu,mut buffers,picture,builder,atlas.scene.pixels,atlas.scene.keys)==0 {return 1}
+            }
+            continue
+        }
         window_observations(mut city,day,night,margin_day,margin_night,rtc,real,effective,live)
         if !logged && live_time {
             let t=vegas_date(city.now)
@@ -281,7 +314,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
             std.sys.Stdio.eprintln("adsb.fi · first airborne report rendered inside the active camera")
         }
         let was_gl=gpu.b!=0
-        if city.damage!=0 && deliver_picture(mut gpu,mut buffers,picture,builder,city.pixels,city.keys)==0 {return 1}
+        if (resume || city.damage!=0) && deliver_picture(mut gpu,mut buffers,picture,builder,city.pixels,city.keys)==0 {return 1}
         if was_gl && gpu.b==0 {std.sys.Stdio.eprintln("Continuing with memory textures")}
         // Update at most once per two-minute slot or after a finished
         // gesture. Keep FS work out of the interaction and first refresh.

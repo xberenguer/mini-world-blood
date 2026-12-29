@@ -1,0 +1,179 @@
+namespace projector
+
+// A single wallpaper surface. The Vegas camera, clock and registered
+// surveys stay owned by run_city. Atlas workspaces exist only on demand.
+const PLACE_EARTH:i64=101
+const PLACE_LA:i64=102
+const PLACE_ECHO:i64=103
+const PLACE_ANGELS:i64=104
+const PLACE_VEGAS:i64=105
+
+fn atlas_code(code:i64)->bool {code>=PLACE_EARTH && code<=PLACE_VEGAS}
+
+@derive(Copy)
+struct AtlasLook {
+    globe:EarthView=EarthView{lat:34.053762,lon: -118.242921}
+    town:LaView=LaView{}
+}
+struct AtlasInput {
+    mode:i64=0,pose:AtlasLook=AtlasLook{},start:AtlasLook=AtlasLook{}
+    x:f64=640.0,y:f64=416.0,drag:bool=false,pinch:bool=false,dirty:bool=true
+}
+struct AtlasSession {
+    input:AtlasInput=AtlasInput{},chart:Vec<u8>,map:LaSurvey,scene:LaScene
+    last:i64= -1,refresh:i64= -1
+}
+
+fn atlas_idle()->AtlasSession {
+    AtlasSession{chart:Vec.filled(0,0u8),
+        map:LaSurvey{relief:Vec.filled(0,0u8),cover:Vec.filled(0,0u8),
+            roads:Vec.filled(0,0u8),echo:Vec.filled(0,0u8),buildings:Vec.filled(0,0u8),
+            park:Vec.filled(0,0u8),hall:Vec.filled(0,0u32),lake:Vec.filled(0,0u32)},
+        scene:LaScene{base:Vec.filled(0,0u32),surface:Vec.filled(0,0u32),depth:Vec.filled(0,0u16),
+            keys:Vec.filled(0,0u64),pixels:Vec.filled(0,0u32)}}
+}
+
+fn atlas_camera(code:i64)->AtlasInput {
+    let p=AtlasInput{mode:code}
+    if code==PLACE_ECHO {p.pose.town=LaView{east: -1574.0,north:2160.0,zoom:4.0}}
+    else if code==PLACE_ANGELS {p.pose.town=LaView{east: -677.355,north: -259.460,zoom:16.0}}
+    else if code==PLACE_LA {p.pose.town=LaView{zoom:1.5}}
+    p
+}
+
+fn atlas_open(mut a:AtlasSession,code:i64)->bool needs {std.sys.Fs,std.sys.Stdio} {
+    if !atlas_code(code) || code==PLACE_VEGAS {return false}
+    if code==PLACE_EARTH {
+        if a.chart.len()==0 {
+            let chart=la_read("earth.bin",EARTH_FILE)
+            if !earth_valid(chart) {std.sys.Stdio.eprintln("Atlas · unavailable Earth survey");return false}
+            a.chart=move chart
+        }
+    } else if a.map.relief.len()==0 {
+        let map=la_local_map(Vec.filled(0,0u32),Vec.filled(0,0u32))
+        if !la_valid(map) {std.sys.Stdio.eprintln("Atlas · unavailable LA survey");return false}
+        a.map=move map
+    }
+    if a.scene.surface.len()==0 {a.scene=la_new_scene()}
+    a.input=atlas_camera(code)
+    a.last= -1
+    a.refresh= -1
+    a.scene.stamp= -1
+    std.sys.Stdio.eprintln("Atlas · selected ${code} · drag and pinch · Command F3 returns to Las Vegas")
+    true
+}
+
+// Invert the target ray in an equatorial frame. Holding this point
+// stationary through changes of altitude avoids screen-space drift.
+fn atlas_anchor(q:EarthView,x:f64,y:f64,dx:f64,dy:f64,ratio:f64)->EarthView {
+    let dest=q
+    dest.alt=std.f64.clamp(q.alt/ratio,1100000.0,15600000.0)
+    let ground=earth_ray(earth_lens(q),x,y)
+    if ground.limb<0.0 {return dest}
+    let r=EarthView{alt:dest.alt,ms:q.ms,lat:0.0,lon:0.0}
+    let hit=earth_ray(earth_lens(r),x+dx,y+dy)
+    if hit.limb<0.0 {
+        // A grab can leave the limb. A finite pan remains possible
+        // up to the last visible tangent without flipping hemispheres.
+        let radius=EARTH_FOCAL/std.f64.sqrt(earth_lens(r).far)
+        let u=x+dx-640.0
+        let v=y+dy-416.0
+        let k=radius*0.99999/std.f64.sqrt(u*u+v*v)
+        hit=earth_ray(earth_lens(r),640.0+u*k,416.0+v*k)
+        if hit.limb<0.0 {return dest}
+    }
+    let e=hit.cos_lat*std.f64.sin(hit.lon*EARTH_RAD)
+    let n=std.f64.sin(hit.lat*EARTH_RAD)
+    let z=hit.cos_lat*std.f64.cos(hit.lon*EARTH_RAD)
+    let vertical=std.f64.sin(ground.lat*EARTH_RAD)
+    let adjacent=std.f64.sqrt(std.f64.max(0.0,z*z+n*n-vertical*vertical))
+    let north=std.f64.atan2(vertical,adjacent)-std.f64.atan2(n,z)
+    dest.lat=std.f64.clamp(north/EARTH_RAD, -90.0,90.0)
+    dest.lon=earth_wrap(ground.lon-std.f64.atan2(e,adjacent)/EARTH_RAD)
+    dest
+}
+
+fn atlas_move(mut p:AtlasInput,dx:f64,dy:f64,ratio:f64) {
+    if p.mode==PLACE_EARTH {
+        p.pose.globe=atlas_anchor(p.start.globe,p.x,p.y,dx,dy,ratio)
+    } else {
+        p.pose.town=la_move(p.start.town,p.x,p.y,dx,dy,p.start.town.zoom*ratio)
+    }
+    p.dirty=true
+}
+fn atlas_event(mut p:AtlasInput,event:u64) {
+    if event&CAMERA_PINCH!=0 {
+        let phase=event&3
+        if phase==0 {
+            if p.drag {return}
+            p.start=p.pose
+            p.x=((event>>32)&4095).to_f64()*0.5
+            p.y=((event>>44)&4095).to_f64()*0.5
+            p.pinch=true
+        } else if p.pinch {
+            if phase==1 {
+                let ratio=((event>>2)&0x1fffffff).to_f64()/PINCH_RATE.to_f64()
+                if ratio>0.0 {atlas_move(mut p,0.0,0.0,ratio)}
+            } else {
+                if phase==3 {p.pose=p.start}
+                p.pinch=false;p.dirty=true
+            }
+        }
+        return
+    }
+    let kind=gesture_kind(event)
+    let x=(((event>>16)&16383).to_i32()-8192).to_f64()*0.5
+    let y=((event&16383).to_i32()-8192).to_f64()*0.5
+    if kind==1 {
+        p.start=p.pose;p.x=x;p.y=y;p.drag=true;p.pinch=false
+        // A drag from the sky still works as a grab of the globe.
+        if p.mode==PLACE_EARTH && earth_ray(earth_lens(p.pose.globe),x,y).limb<0.0 {
+            p.x=640.0;p.y=416.0
+        }
+    } else if p.drag {
+        atlas_move(mut p,x,y,1.0)
+        if kind==3 {p.drag=false}
+    }
+}
+fn atlas_keys(mut p:AtlasInput,keys:ZoomKeys) {
+    for i in 0u64..keys.count {
+        let step=zoom_step(keys,i)
+        p.start=p.pose;p.x=640.0;p.y=416.0;p.pinch=false;p.drag=false
+        if step==0 {
+            if p.mode==PLACE_EARTH {p.pose.globe.alt=11700000.0}
+            else {p.pose.town.zoom=1.0}
+            p.dirty=true
+        } else {atlas_move(mut p,0.0,0.0,if step>0 {1.41421356f64} else {0.70710678})}
+    }
+}
+
+fn atlas_frame(mut a:AtlasSession,ms:i64,wall:i64)->bool {
+    let earth=a.input.mode==PLACE_EARTH
+    if !a.input.dirty && a.last>=0 {
+        if earth && ms/10000==a.last/10000 {return false}
+        if !earth && wall-a.refresh<32 && ms/1000==a.last/1000 {return false}
+    }
+    a.last=ms;a.refresh=wall;a.input.dirty=false
+    if !earth {return la_render(mut a.scene,a.map,a.input.pose.town,ms)}
+    let view=a.input.pose.globe
+    view.ms=ms
+    earth_surface(mut a.scene.surface,a.chart,view) &&
+        convert(mut a.scene.pixels,a.scene.surface,mut a.scene.keys)>=0
+}
+
+test "Live Earth retains the selected point during drags and pinches" {
+    let p=atlas_camera(PLACE_EARTH)
+    let start=earth_ray(earth_lens(p.pose.globe),742.0,375.0)
+    atlas_event(mut p,timed_message(1,1484,750,1))
+    atlas_event(mut p,timed_message(2,46,52,3))
+    atlas_event(mut p,timed_message(3,46,52,4))
+    let final=earth_ray(earth_lens(p.pose.globe),765.0,401.0)
+    assert !p.drag && std.f64.abs(start.lat-final.lat)<0.00001 && std.f64.abs(start.lon-final.lon)<0.00001
+    atlas_event(mut p,pinch_message(0,2,1.0,1530,802))
+    atlas_event(mut p,pinch_message(1,2,1.85,0,0))
+    let near=earth_ray(earth_lens(p.pose.globe),765.0,401.0)
+    assert std.f64.abs(start.lat-near.lat)<0.00001 && std.f64.abs(start.lon-near.lon)<0.00001
+    assert p.pose.globe.alt<6500000.0
+    atlas_event(mut p,pinch_message(3,2,1.0,0,0))
+    assert !p.pinch && p.pose.globe.alt==11700000.0
+}

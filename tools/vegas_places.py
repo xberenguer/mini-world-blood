@@ -13,6 +13,8 @@ import time
 # IDs are shared with the desktop menu. Positions live in Blood.
 STOPS = (
     (10, "Central Strip", "Las Vegas"),
+    (101, "Earth", "World"),
+    (105, "Last Vegas view", "Las Vegas"),
     (50, "Hemenway Harbor", "Lake Mead"),
     (48, "Callville Bay", "Lake Mead"),
     (49, "Boulder Beach", "Lake Mead"),
