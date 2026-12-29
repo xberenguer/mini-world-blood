@@ -35,7 +35,7 @@ function stageGrid(grid) {
 }
 const historicLayers = [
   [60, 611729, '0162347e823f3ac9bcd420def5eb9b8286bf120751186eb0c6b216d746b48541'],
-  [61, 88485480, '5eaed202f5392b78bddf1af6cb11b1e8b88dc827ffb712848182751388a65bd8']
+  [61, 94384512, 'a2c743d4800ad20c7c9e79a97f87dd22c673fce5d9e6b6d72d2d3002004b58b6']
 ];
 function cancelHistory() {
   if (!historyJob) return;

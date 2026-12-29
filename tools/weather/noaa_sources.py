@@ -14,7 +14,7 @@ from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(__file__).with_name("mojave_events.txt")
-DIGEST = "e5603503f5b37539fd03c7322091725ea878468bf008043df3199379aefbce08"
+DIGEST = "fea6e4f7baad396b1df9bf97d5556d1c6c4059c3359431a94773550ee722225f"
 RADAR = ("PrecipRate_00.00", "MergedReflectivityQCComposite_00.50")
 CLOUD = ("ACMC", "CODC", "ACHA2KMC")
 SERVERS = ("https://noaa-mrms-pds.s3.amazonaws.com/", "https://noaa-goes18.s3.amazonaws.com/")

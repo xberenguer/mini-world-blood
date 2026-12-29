@@ -26,10 +26,10 @@ STORM = 1707170160
 class Selection(unittest.TestCase):
     def test_public_replay_includes_only_pinned_measurements(self):
         times = noaa.replay_times()
-        self.assertEqual(len(times), 90)
-        for first in (1707069120, 1709488320):
-            self.assertTrue({first+480*i for i in range(12)}.issubset(times))
-        self.assertTrue({1707694080, 1707694560}.issubset(times))
+        self.assertEqual(len(times), 96)
+        for first in (1707068640, 1709487840):
+            self.assertTrue({first+480*i for i in range(14)}.issubset(times))
+        self.assertTrue({1706997360, 1707083760, 1707694080, 1707694560}.issubset(times))
         self.assertTrue({1693696200, 1693696560, 1707094800, 1707166560, 1707173760}.issubset(times))
         self.assertTrue(all(a < b for a, b in zip(times, times[1:])))
         self.assertIn(1693696920, times)

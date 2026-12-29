@@ -23,7 +23,7 @@ unsuitable for travel, weather warnings or flood assessment.
   [Exact requests and input checksums](https://github.com/xberenguer/mini-world-blood/blob/main/tools/weather/regional_reports.py)
   allow a repeat build. A report can describe the prior hour's
   precipitation even if no rain is falling now.
-* `regional-skies.bin` concatenates 90 MWX1 observations in increasing time
+* `regional-skies.bin` concatenates 96 MWX1 observations in increasing time
   order. NOAA [Multiple Radar Multiple Sensor](https://registry.opendata.aws/noaa-mrms-pds/)
   precipitation estimates and composite radar reflectivity are independent
   of [GOES-West](https://registry.opendata.aws/noaa-goes/) satellite cloud
@@ -37,8 +37,10 @@ unsuitable for travel, weather warnings or flood assessment.
   Buena Park closure on February 5, 2024 at 01:00 UTC (5 p.m. local
   time on February 4), and three El Monte comparisons that afternoon
   at 20:56, 21:56 and 22:56 UTC. Compare Griffith Park before and after the race postponement
-  on February 4 and March 3, 2024 every eight minutes between 17:52 and
-  19:20 UTC. The February 11 flyover has scans at 23:28 and 23:36 UTC.
+  on February 4 and March 3, 2024 every eight minutes between 17:44 and
+  19:28 UTC. The February 11 flyover has scans at 23:28 and 23:36 UTC.
+  Ballona Creek and the Rio Hondo also have 21:56 UTC snapshots on
+  February 3 and 4 respectively.
   Each instrument keeps its own timestamp. Radar is valid for at most ten
   minutes. Cloud products are valid for at most twenty minutes.
   A product may have reached the archive later. The live feed also checks
@@ -80,6 +82,17 @@ unsuitable for travel, weather warnings or flood assessment.
   [GMT Earth Relief](https://www.generic-mapping-tools.org/remote-datasets/earth-relief.html),
   SRTM15+ V2.7, [Tozer et al. (2019)](https://doi.org/10.1029/2019EA000658).
   No current city lighting or new terrain is implied by a weather update.
+* `la-freeway-plants.bin` extracts ground and plant samples in eastern
+  Los Angeles from the [I-15 verge survey](https://github.com/xberenguer/mini-world-blood/blob/main/docs/world/TRIPPLANTS.md).
+  The source includes USDA [National Agriculture Imagery Program](https://catalog.data.gov/dataset/national-agriculture-imagery-program-naip-imagery)
+  measurements, USGS 3DEP relief and [ESA WorldCover](https://doi.org/10.5281/zenodo.7254221).
+  © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel
+  data (2021) processed by ESA WorldCover consortium under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+  Plant silhouettes, changes with the seasons and response to
+  wet weather are modeled. The file contains numerical classifications.
+  The [extraction guide](https://github.com/xberenguer/mini-world-blood/blob/main/docs/world/FREEWAYPLANTS.md)
+  describes the footprint, source layers and comparison points.
 * `la-sepulveda-ground.bin` covers both banks. Service ways and paths
   are derived from © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
   made available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
