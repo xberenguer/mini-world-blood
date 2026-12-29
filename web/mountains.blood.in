@@ -8,7 +8,7 @@ namespace projector
 // the batch. Probe 23 checks that the worker reserved linear memory.
 // Only the worker sees HTTP EOF. It requests publication on a normal
 // frame after all six exact lengths, checksums and EOFs have passed.
-// Supplemental data is never moved on an ACK. Keep all three files
+// Supplemental data is never moved on an ACK. Keep all four files
 // independent until the normal level-6 frame reports each complete EOF.
 struct WebRimFile {
     raw:Vec<u8>=Vec.filled(0,0u8)
@@ -19,6 +19,7 @@ struct WebRidges {
     traffic:WebRimFile=WebRimFile{}
     lamps:WebRimFile=WebRimFile{}
     details:WebRimFile=WebRimFile{}
+    infill:WebRimFile=WebRimFile{}
     part:i32=16,crc:u32=0
     raw:Vec<u8>=Vec.filled(0,0u8)
     atlas:RidgeAtlas=ridge_empty()
@@ -94,6 +95,10 @@ fn web_rim_size(part:i32)->u64 {
         26=>RIM_SIZE,31=>RIM_POLES,
         37=>if RIM_DETAILS>0 && RIM_DETAILS<200*1024 && RIM_DETAIL_CRC!=0 &&
             RIM_SIZE+RIM_POLES+4*CROP_SIZE+LOT_SLOTS+RIM_DETAILS<=16*1048576 {RIM_DETAILS} else {0u64},
+        // The worker reserves a separate 9 MiB for the new vector and
+        // the city crop cache. A browser with an older limit skips both.
+        47=>if infill_limit()>LOT_START && infill_limit()<=1048576 &&
+            infill_limit()+4*EAST_WORDS<=9*1048576 {infill_limit()} else {0u64},
         _=>0
     }
 }
@@ -101,7 +106,7 @@ fn web_rim_size(part:i32)->u64 {
 fn web_rim_accept(part:i32,start:u64,n:i32)->bool {
     let size=web_rim_size(part)
     // The worker checks decoded SHA-256 first, then sends one bounded payload.
-    if part==37 {return start==0 && n>0 && n.to_u64()==size}
+    if part==37 || part==47 {return start==0 && n>0 && n.to_u64()==size}
     start<size && n>0 && n<=1048576 && n.to_u64()<=size-start
 }
 
@@ -117,14 +122,14 @@ fn web_rim_input(mut f:WebRimFile,part:i32)->WebRead needs {Browser} {
     if f.raw.len()<size {return .More}
     f.ready=match part {
         26=>rim_checked(f.raw),31=>rim_poles_checked(f.raw),
-        37=>rim_details_checked(f.raw),_=>false
+        37=>rim_details_checked(f.raw),47=>valley_infill_valid(f.raw),_=>false
     }
     if f.ready {return .Checked}
     .Rejected
 }
 
 fn web_rim_commit(mut s:WebRidges,eof:i32) {
-    if s.part==25 && s.raw.len()==0 && eof>=0 && eof<=7 {
+    if s.part==25 && s.raw.len()==0 && eof>=0 && eof<=15 {
         if (eof&1)!=0 && s.traffic.ready && s.traffic.raw.len()==RIM_SIZE {
             s.atlas.traffic=move s.traffic.raw
         }
@@ -134,10 +139,15 @@ fn web_rim_commit(mut s:WebRidges,eof:i32) {
         if (eof&4)!=0 && s.details.ready && web_rim_size(37)>0 && s.details.raw.len()==RIM_DETAILS {
             s.atlas.details=move s.details.raw
         }
+        if (eof&8)!=0 && s.infill.ready && web_rim_size(47)>0 && s.infill.raw.len()==infill_limit() &&
+                infill_pair(s.atlas.streets.len(),s.atlas.lots.len()) {
+            s.atlas.infill=move s.infill.raw
+        }
     }
     s.traffic=WebRimFile{}
     s.lamps=WebRimFile{}
     s.details=WebRimFile{}
+    s.infill=WebRimFile{}
 }
 
 test "Supplemental files cannot replace the six surveys or bypass the EOF check" {
@@ -168,7 +178,7 @@ test "Regional detail bytes have an independent validation and commit bit" {
         assert !web_rim_accept(37,0,q)
     }
     assert !web_rim_accept(37,1,n.to_i32()) && !web_rim_accept(37,0xffffffffffffffff,1)
-    for mask in [-1i32,0,1,2,3,4,5,6,7,8] {
+    for mask in -1i32..17 {
         let s=WebRidges{part:25}
         s.details.raw=Vec.filled(n,0u8)
         assert !rim_details_checked(s.details.raw)
@@ -177,7 +187,7 @@ test "Regional detail bytes have an independent validation and commit bit" {
         s.lamps.raw=Vec.filled(RIM_POLES,0u8)
         s.lamps.ready=true
         web_rim_commit(mut s,mask)
-        let valid=mask>=0 && mask<=7
+        let valid=mask>=0 && mask<=15
         assert (s.atlas.details.len()==n)==(valid && (mask&4)!=0)
         assert (s.atlas.poles.len()==RIM_POLES)==(valid && (mask&2)!=0)
         assert s.details.raw.len()==0 && !s.details.ready
@@ -191,6 +201,31 @@ test "Regional detail bytes have an independent validation and commit bit" {
     early.details.ready=true
     web_rim_commit(mut early,4)
     assert early.atlas.details.len()==0 && early.details.raw.len()==0
+}
+
+test "Web eastern roofs need exact input, both compatible surveys and independent EOF" {
+    let n=web_rim_size(47)
+    assert n==infill_limit() && n+4*EAST_WORDS<=9*1048576
+    assert web_rim_accept(47,0,n.to_i32()) && !web_rim_accept(47,1,n.to_i32())
+    assert !web_rim_accept(47,0,n.to_i32()-1) && !web_rim_accept(47,0,n.to_i32()+1)
+    for mask in [-1i32,0,7,8,15,16,24] {
+        let s=WebRidges{part:25}
+        s.infill.raw=Vec.filled(n,0u8)
+        assert !valley_infill_valid(s.infill.raw)
+        s.infill.ready=true
+        s.atlas.streets=Vec.filled(VALLEY_STREET_MAX,0u8)
+        s.atlas.lots=Vec.filled(lot_next_size(),0u8)
+        web_rim_commit(mut s,mask)
+        assert (s.atlas.infill.len()==n)==(mask==8 || mask==15)
+        assert s.infill.raw.len()==0 && !s.infill.ready
+    }
+    let older=WebRidges{part:25}
+    older.infill.raw=Vec.filled(n,0u8)
+    older.infill.ready=true
+    older.atlas.streets=Vec.filled(VALLEY_STREET_BASE,0u8)
+    older.atlas.lots=Vec.filled(lot_next_size(),0u8)
+    web_rim_commit(mut older,8)
+    assert older.atlas.infill.len()==0
 }
 
 fn web_ridge_publish(mut city:WindowCity,move s:WebRidges)->bool {

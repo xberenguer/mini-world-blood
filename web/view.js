@@ -63,7 +63,9 @@ const detailTag = region && regionVersion === '20261228c' ? document.documentEle
 const detailEdition = /^mountain-details-[0-9a-f]{64}$/.test(detailTag) ? detailTag : undefined;
 const streetTag = region && regionVersion === '20261228c' ? document.documentElement.dataset.streets : undefined;
 const streetEdition = /^mountain-streets-[0-9a-f]{64}$/.test(streetTag) ? streetTag : undefined;
-const workerPath = streetEdition ? './worker.js?v=20261229a' : detailEdition ? './worker.js?v=20261228e' : lotEdition ? './worker.js?v=20261228d' :
+const infillTag = streetEdition && lotEdition ? document.documentElement.dataset.infill : undefined;
+const infillEdition = /^mountain-infill-[0-9a-f]{64}$/.test(infillTag) ? infillTag : undefined;
+const workerPath = infillEdition ? './worker.js?v=20261229b' : streetEdition ? './worker.js?v=20261229a' : detailEdition ? './worker.js?v=20261228e' : lotEdition ? './worker.js?v=20261228d' :
   regionVersion === '20261228c' ? './worker.js?v=20261228c' : './worker.js';
 const worker = new Worker(new URL(workerPath, import.meta.url));
 const tell = data => worker.postMessage(data);
@@ -367,7 +369,7 @@ worker.onmessage = ({ data }) => {
 worker.onerror = () => notice('The city worker stopped. Reload in a current browser to retry.', true);
 const canvas = city.transferControlToOffscreen?.();
 worker.postMessage({ type: 'start', canvas, edition, illustrated, region: region && '20261228b',
-  lots: lotEdition, details: detailEdition, streets: streetEdition,
+  lots: lotEdition, details: detailEdition, streets: streetEdition, infill: infillEdition,
   supplements: region && regionVersion === '20261228c' ? regionVersion : undefined,
   hidden: document.hidden, view: entry }, canvas ? [canvas] : []);
 

@@ -693,7 +693,7 @@ test('show timeout and fatal worker guard discard even a late successful respons
 // synchronous Wasm boundary so the low-memory CI run needs no public data.
 const regionOrder = ['season', 'mountain-roads', 'mountain-streets', 'ridge', 'basin', 'lots'];
 
-function regionalFixture({ version = '20261228b', supports = true, memory = true, edition, probe = 'both', intervals, roof, detail, street, deadlines, hash } = {}) {
+function regionalFixture({ version = '20261228b', supports = true, memory = true, edition, probe = 'both', intervals, roof, detail, street, infill, deadlines, hash } = {}) {
   const requests = [], posts = [], calls = [];
   const host = {
     self: {}, AbortController, performance, DecompressionStream, clearTimeout,
@@ -702,7 +702,7 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
       ms === 5000 && deadlines ? deadlines.push(fn) :
       ms === 15000 && intervals ? intervals.push(fn) :
       ms === 15000 && probe === 'timeout' ? setTimeout(fn, 0) : setTimeout(fn, ms),
-    postMessage: event => posts.push(event), calls, memory, version, supports, edition, probe, roof, detail, street,
+    postMessage: event => posts.push(event), calls, memory, version, supports, edition, probe, roof, detail, street, infill,
     crypto: { subtle: { digest: hash ?? ((algorithm, data) => {
       assert.equal(algorithm, 'SHA-256');
       return createHash('sha256').update(data).digest();
@@ -713,15 +713,17 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
     start = async () => {};
     if (detail) Object.assign(detailFile, detail.pin);
     if (street) Object.assign(streetFile, street.pin);
-    self.onmessage({data: {type: 'start', region: version, supplements: edition, details: detail?.tag, streets: street?.tag,
+    if (infill) Object.assign(infillFile, infill.pin);
+    self.onmessage({data: {type: 'start', region: version, supplements: edition, details: detail?.tag, streets: street?.tag, infill: infill?.tag,
       lots: roof?.edition ?? (roof && 'lots-' + roof.sha256), hidden: false}});
     level = requested = 5;
     running = true;
     // Four bytes per ordinary file, twelve for the larger VLT1 fixture.
-    const buffer = new ArrayBuffer(12);
+    const buffer = new ArrayBuffer(infill ? 43052 : 12);
     Object.defineProperty(buffer, 'byteLength', {value: 512 * MiB, writable: true});
     let used = 0, previous = 0;
     wasm = { memory: {buffer, grow(pages) {
+      if (memory === 'streets' && buffer.byteLength + pages * 65536 > 1426 * MiB) throw new RangeError('infill');
       if (memory === 'rim' && buffer.byteLength >= 1424 * MiB) throw new RangeError('roof');
       if (!memory || (memory === 'six' && buffer.byteLength >= 1408 * MiB)) throw new RangeError('capacity');
       buffer.byteLength += pages * 65536;
@@ -738,7 +740,8 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
       used += count;
       if (part === 37 && detail?.bridge === 'silent') return;
       if (part === 42 && street?.bridge === 'silent') return;
-      if (used === (part === 32 || part === 42 ? 12 : 4)) {
+      if (part === 47 && infill?.bridge === 'silent') return;
+      if (used === (part === 47 ? 43052 : part === 32 || part === 42 ? 12 : 4)) {
         env.vegas_web_data(new Uint8Array(buffer)[0] === 255 ? 22 : 21, 0, 0);
         used = 0;
       }
@@ -773,6 +776,14 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
                env.vegas_web_data(44, 0, 0) === 0x8765 &&
                env.vegas_web_data(45, 0, 0) === 0xf321 && street.bridge !== 'partial') {
         env.vegas_web_data(46, 0, 0);
+      }
+      if (infill && infill.bridge !== 'old') {
+        if (infill.bridge === 'confirm-only') env.vegas_web_data(51, 0, 0);
+        else if (env.vegas_web_data(48, 0, 0) === 43052 &&
+                 env.vegas_web_data(49, 0, 0) === 0x8765 &&
+                 env.vegas_web_data(50, 0, 0) === 0xf321 && infill.bridge !== 'partial') {
+          env.vegas_web_data(51, 0, 0);
+        }
       }
       streetFile.bytes = 12;
     }
@@ -1397,5 +1408,67 @@ test('rejected or missing Blood street ACK fails the current batch without mixin
     assert.equal(f.status().level,5);
     assert.equal(f.requests.length,0);
     f.cancel();
+  }
+});
+
+const eastBytes = new Uint8Array(43052).fill(3);
+const eastRoof = { bytes: 8482516, crc32c: 0xfeed1234, sha256: 'a'.repeat(64) };
+function eastPin(bytes = eastBytes) {
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  return { pin: { bytes: 43052, crc32c: 0xf3218765, sha256 }, tag: 'mountain-infill-' + sha256 };
+}
+async function eastStart(mode, options = {}) {
+  const f = await streetStart({ roof: eastRoof, infill: eastPin(), ...options });
+  const streets = f.supply(streetPin().tag + '/mountain-streets', mode === 'old-streets' ? 404 : 200);
+  if (streets) { streets.enqueue(streetBytes); streets.close(); }
+  await turn();
+  if (!streets) await smallFiles(f, ['mountain-streets']);
+  await smallFiles(f, ['ridge', 'basin']);
+  const homes = f.supply('lots-' + eastRoof.sha256 + '/lots', mode === 'old-homes' ? 404 : 200);
+  if (homes) { homes.enqueue(streetBytes); homes.close(); }
+  await turn();
+  if (!homes) await smallFiles(f, ['lots']);
+  await finishRim(f);
+  return f;
+}
+
+test('eastern roofs require both mounted editions, ordered probes and enough extra memory', async () => {
+  for (const mode of ['old-streets', 'old-homes']) {
+    const f = await eastStart(mode);
+    assert.ok(!f.calls.includes(47));
+    await checkPublished(f, 3);
+  }
+  const pin = eastPin();
+  for (const options of [{ memory: 'streets' }, ...[{ tag: '' }, { tag: pin.tag + '/bad' },
+    { bridge: 'partial' }, { bridge: 'confirm-only' }, { bridge: 'old' },
+    { pin: { ...pin.pin, bytes: 43051 } }, { pin: { ...pin.pin, crc32c: 9 } }]
+    .map(change => ({ infill: { ...pin, ...change } }))]) {
+    const f = await eastStart('', options);
+    assert.ok(f.calls.includes(42) && f.calls.includes(32) && !f.calls.includes(47));
+    await checkPublished(f, 3);
+  }
+});
+
+test('eastern roofs wait for EOF and an ACK, and a failed supplement preserves the base scene', async () => {
+  for (const mode of ['good', 'timeout', 'absent', 'digest', 'short', 'long', 'silent', 'reject']) {
+    const bytes = eastBytes.slice(), deadlines = [];
+    if (mode === 'reject') bytes[0] = 255;
+    const infill = { ...eastPin(bytes), bridge: mode };
+    const f = await eastStart(mode, { infill, deadlines });
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.requests[0].options.referrerPolicy, 'no-referrer');
+    const stream = f.supply(infill.tag + '/mountain-infill', mode === 'absent' ? 404 : 200);
+    if (mode === 'digest') bytes[30] ^= 1;
+    if (mode === 'timeout') deadlines.at(-1)();
+    else if (stream) {
+      stream.enqueue(mode === 'short' ? bytes.subarray(1) : bytes);
+      if (mode === 'long') stream.enqueue(tinyRoad);
+      await turn();
+      assert.ok(!f.calls.includes(47));
+      // The size guard cancels the reader as soon as the excess arrives.
+      if (mode !== 'long') stream.close();
+    }
+    await checkPublished(f, mode === 'good' ? 11 : 3);
+    assert.equal(f.calls.includes(47), ['good', 'silent', 'reject'].includes(mode));
   }
 });
