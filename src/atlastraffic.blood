@@ -238,12 +238,46 @@ priv fn atlas_traffic_decks(mut g:[u32],base:[u32],route:[u8],mesh:[MapPin],plan
 // +/-1/8 plus +/-1/4 gives the exact 4x4 pattern. Trucks use polygon
 // faces, so their offsets are +/-1/4 for 2x2 coverage. No magnification.
 // All shadows and beams already belong to the clean patch underneath.
+// The projected pair of rear lamps can be narrower than one working
+// sample. Integrate its footprint after the roof and before nearer cars,
+// overpasses and buildings. The ground pool is a separate, dimmer source.
+priv fn atlas_rear(mut g:[u32],c:TripCar,length:f64,opacity:i32,night:i32,stopping:bool) {
+    if opacity<=0 || (night==0 && !stopping) {return}
+    let size=std.f64.sqrt(c.along.x*c.along.x+c.along.y*c.along.y)
+    if size<=0.0 {return}
+    let face=std.f64.round(10.0*c.along.y/size).to_i32()
+    let day=256-night
+    let brake=if stopping {256i32} else {0}
+    let rear=car_lamps(face,day,0).1*night/256+stop_gain(face,day,brake)
+    let power=rear*opacity/256
+    if power<=2 {return}
+    let p=trip_point(c, -length,0.0,0.70)
+    if !grand_in(p,2.0) {return}
+    let hue=rear_glass(brake,day)
+    let x0=std.f64.floor(p.x).to_i32()
+    let y0=std.f64.floor(p.y).to_i32()
+    // At very wide scales the source occupies a fraction of a cell.
+    // Keep the filter subpixel-continuous and diminish its total energy.
+    let gain=power.to_f64()*std.f64.min(1.0,1.32*c.zoom)
+    for y in std.num.max(0,y0-1)..std.num.min(832,y0+3) {
+        let dy=y.to_f64()-p.y
+        for x in std.num.max(0,x0-1)..std.num.min(1280,x0+3) {
+            let dx=x.to_f64()-p.x
+            let v=1.0-0.40*(dy*dy+dx*dx)
+            if v<=0.0 {continue}
+            let idx=(1280*y+x).to_u64()
+            g[idx]=plus_light(g[idx],hue,(v*v*gain+0.5).to_i32())
+        }
+    }
+}
+
 priv fn atlas_traffic_body(mut g:[u32],route:[u8],item:AtlasTrafficPass,l:BasinLight) {
     let v=item.eye
     let pass=item.pass
     let power=if pass.truck {256u32} else {256u32-atlas_drive_gain(v.zoom,0.60,0.78)}
     if power==0 {
         trip_neighbor(mut g,v,pass,l)
+        atlas_rear(mut g,trip_pose_at(v,pass.ground,pass.de,pass.dn,v.zoom),2.25,pass.alpha,grand_night(l),pass.brake)
         return
     }
     let p=la_xy(v,pass.ground.x,pass.ground.y,0.0)
@@ -286,6 +320,11 @@ priv fn atlas_traffic_body(mut g:[u32],route:[u8],item:AtlasTrafficPass,l:BasinL
             g[k]=if power==256 {rgb} else {twilight(rgb,g[k],power)}
             i+=1
         }
+    }
+    if pass.truck {
+        atlas_rear(mut g,trip_rig_pose(v,rig.rear,rig.hitch),7.7,pass.alpha,grand_night(l),pass.brake)
+    } else {
+        atlas_rear(mut g,trip_pose_at(v,pass.ground,pass.de,pass.dn,v.zoom),2.25,pass.alpha,grand_night(l),pass.brake)
     }
 }
 
@@ -390,4 +429,32 @@ test "Atlas traffic protects the whole private upper road band including transpo
             for x in 595u64..670 {assert work[y*1280+x]==0}
         }
     }
+}
+
+test "I-15 rear lamps survive subpixel motion, turn with the car and respect daylight and frame edges" {
+    let g=Vec.filled(1280*832,0u32)
+    let v=LaView{zoom:1.0}
+    let c=trip_pose_at(v,MapPin{},0.7071,0.7071,1.0)
+    let k=416u64*1280+640
+    atlas_rear(mut g[..],c,0.0,256,0,false)
+    assert g[k]==0
+    atlas_rear(mut g[..],c,0.0,0,256,false)
+    assert g[k]==0
+    atlas_rear(mut g[..],c,0.0,256,256,false)
+    let running=g[k]
+    assert (running>>16)>85 && ((running>>8)&255)<40
+    g[k]=0
+    atlas_rear(mut g[..],c,0.0,256,256,true)
+    assert (g[k]>>16)>(running>>16)
+    g[k]=0
+    c.along.y= -c.along.y
+    atlas_rear(mut g[..],c,0.0,256,256,false)
+    assert (g[k]>>16)<10
+    c.along.y= -c.along.y
+    c.p=MapPin{x:0.5,y:0.70*c.lift}
+    atlas_rear(mut g[..],c,0.0,256,256,false)
+    assert g[0]==g[1] && (g[0]>>16)>50 && g[1279]==0
+    c.p=MapPin{x:1279.6,y:831.7}
+    atlas_rear(mut g[..],c,0.0,256,256,false)
+    assert g[1280*832-1]!=0 && g[831*1280]==0
 }
