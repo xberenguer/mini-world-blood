@@ -5,9 +5,27 @@ city views, the Mojave and the globe. Pinch inward to pull away. Drag to
 recenter, then spread two fingers over the place you want to approach.
 The downtown LA area and Echo Park occupy only a portion of the basin.
 Use Vegas Places to go straight to a surveyed landmark. Command + F3
-returns to the Las Vegas Strip. The closest city view always uses the
+flies to the Las Vegas Strip from the current view. The closest city view always uses the
 Las Vegas projection. The upstream diagnostic commands retain their
 original scales for inspecting survey data.
+
+## Returning to the Strip
+
+From orbit or another region, Command + F3 and the Central Strip
+destination share one animation. Translation and scale follow one
+smooth curve. The route crosses the shorter longitude interval, including
+at the date line. From street level across a long distance, the camera
+pulls away to cross the intervening land. From maximum altitude it
+only descends. Animation time comes from the display, independent of
+the season and time of day. Each refresh can advance the trip by up to
+48 milliseconds so a missed frame cannot swallow the descent.
+
+A repeat press keeps the route in progress. A fresh drag, pinch,
+destination or zoom request takes control. Last Vegas view still
+restores the saved city view directly. Verify both actions from orbit,
+the poles, Los Angeles and within the valley. Check the night exposure
+as city lights resolve into individual sources, the heading during the
+whole trip and the exact centre and 1× field on arrival.
 
 ## Registration and coverage
 
