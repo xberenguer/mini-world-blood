@@ -16,7 +16,7 @@ const files = [...html.matchAll(/<script type="application\/octet-stream" data-s
     requests.set(href, archive);
     return {size:+size,href,digest};
   });
-assert.equal(files.length,5);
+assert.equal(files.length,9);
 assert.equal(files[0].href,undefined);
 assert.equal(requests.size, files[1].href ? files.length-1 : 0);
 assert(html.includes(requests.size ? "connect-src 'self'" : "connect-src 'none'"));
@@ -64,21 +64,21 @@ async function frame(distance,zoom,sha,start=1798389000000) {
 (async()=>{
   await ask({kind:'load',files},'ready');
   assert.equal(requests.size,0);
-  const start=await frame(0,2400,'00b55d79b146e39174ec32234037eb5ff85a4b4cff966b9026de8722c7743a86');
+  const start=await frame(0,2400,'073efb760ee63ea6ee5d621d9034d70b307fa05b818ef9dd11adb5c66c13e4e3');
   assert.equal(start.total,15877788);
-  const jean='34d809a239a19eba8e2a927a7c938433cb0f110b76010ca1e5aa726f6e0492c4';
+  const jean='d1b1a12b8be264865ea22ad6df6b9639594a9a043ab78e87b51a1d03a11308be';
   const old=await frame(43824730,5200,jean);
-  const after=await frame(43826000,7000,'ddace9db9aad8dbc5719aed03b5f958f68ea7e813206ae20b38ddb45503a8bf2');
+  const after=await frame(43826000,7000,'acbea769353b077a4b0ba65627958a023f7a8680e9d262daabebe6de45c9e92d');
   assert.equal(old.stage,2);
   assert.equal(after.stage,2);
   assert(after.elapsed>old.elapsed);
-  const held=await frame(73330000,14000,'9b3154cd92c0993ffd79107a958545e9cfe09d2720c8a281f73a52025ec19814',1781640000000);
+  const held=await frame(73330000,14000,'4e153575aaa5de151e04b210ee0fdc5f73a5c358bd6f82e49b5903c27458f7af',1781640000000);
   const same=await ask({kind:'render',id:2,start:held.start,zoom:held.zoom,seek:false,position:held.elapsed+3000},'frame');
   assert.equal(same.metres,held.metres);
   assert.equal(same.speed,0);
   assert(ascii(same.pixels)>1000);
-  await frame(326650000,7000,'f34eb6f5b21a7a1c64a8682ad6ff1e7a2b4a3f29eb55052459817164cc624553');
-  const end=await frame(427323740,3100,'6be84a100b6a8aa6b24cd95ec238209b00ac78e0cb383dc2515f956205ecbfac');
+  await frame(326650000,7000,'2bceb949903fe1825722508a0efb3a0be07dfa81a2deeee791e84bc5d3a60fff');
+  const end=await frame(427323740,3100,'017d1c11cf9afef44830af098bac4d0cded3f78589f3262406daba754bdb9137');
   assert.deepEqual([end.elapsed,end.stage,end.speed],[start.total,7,0]);
   assert.equal((await frame(43824730,5200,jean)).elapsed,old.elapsed);
   console.log('I-15 verified from Flamingo to City Hall, including Jean, Mountain Pass, Cajon and rewind');

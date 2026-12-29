@@ -45,6 +45,7 @@ function segment(d,stage) {
   if (km<219) return 'I-15 south · Mojave Desert';
   if (km<259) return 'I-15 south · Barstow';
   if (km<302) return 'I-15 south · Victorville';
+  if (km>=337.4 && km<338) return 'I-15 south · Cajon Wash';
   if (km<338) return 'I-15 south · Cajon Pass';
   return 'I-15 south · Ontario';
 }
@@ -183,7 +184,12 @@ $('play').onclick=toggle;
 $('restart').onclick=()=>jump(0);
 $('rate').onchange=()=>{if (playing && lastFrame) {offset=lastFrame.elapsed;anchor=performance.now();}};
 $('stop').onchange=event=>{
-  if (event.target.value!=='') jump(Number(event.target.value));
+  const value=event.target.value;
+  if (value==='wash' || value==='washdry') {
+    start=value==='wash' ? 1707150697747 : 1707755497747;
+    zoom=14000;
+    jump(337770120);
+  } else if (/^\d+$/.test(value)) jump(Number(value));
   event.target.selectedIndex=0;
 };
 $('progress').oninput=e=>jump(Number(e.target.value));
@@ -238,7 +244,7 @@ async function init() {
   const nodes=document.querySelectorAll('script[type="application/octet-stream"]');
   const files=Array.from(nodes,el=>{
     const {size,digest,archive}=el.dataset;
-    if (!/^[a-f0-9]{64}$/.test(digest) || !Number.isSafeInteger(+size) || +size<=0 || +size>32000000) {
+    if (!/^[a-f0-9]{64}$/.test(digest) || !Number.isSafeInteger(+size) || +size<=0 || +size>35942464) {
       throw new Error('Invalid layer manifest.');
     }
     if (archive) {

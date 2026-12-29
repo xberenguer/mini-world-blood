@@ -1,6 +1,6 @@
 'use strict';
 // Blood alone advances the vehicle, illuminates the terrain and renders
-// the glyphs. The worker owns the four immutable arrays and the Wasm heap.
+// the glyphs. The worker owns the eight immutable arrays and the Wasm heap.
 let wasm, stack, map, request, ready = false, stopped = false;
 const imports = {
   drive_web_read(slot, pointer, size) {
@@ -80,7 +80,7 @@ self.onmessage = async ({data}) => {
   if (stopped) return;
   try {
     if (data.kind === 'load' && !wasm) {
-      if (data.files.length !== 5) throw new Error('Missing drive data.');
+      if (data.files.length !== 9) throw new Error('Missing drive data.');
       const [code,...surveys] = await Promise.all(data.files.map(unpack));
       map = surveys;
       const instance = await WebAssembly.instantiate(code,{env:imports});
