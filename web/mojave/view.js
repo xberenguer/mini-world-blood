@@ -46,9 +46,11 @@ const names = ['Tree cover', 'Shrubland', 'Grassland', 'Cropland', 'Built area',
   'Snow or ice', 'Water', 'Wetland', 'Mangroves', 'Moss and lichen'];
 const scales = [300, 240, 200, 150, 100, 75, 50, 35, 25];
 const view = { kind: 'view', ms: 1768507200000, east: 512000, north: 3886000,
-  scale: 300, metre: -1, route: false, serial: 0 };
+  scale: 300, metre: -1, route: false, serial: 0, choice: 0, roads: false, pins: [] };
+const peaks = [[617169, 4014930], [491996, 4002697], [516234, 3773258], [529666, 3741657]];
+let distance = 432981, required = 0;
 let worker, busy = false, ready = false;
-const size = 73728068, reliefSize = 6647616;
+const size = 73728068, reliefSize = 6647616, wideSize = 47893416, networkSize = 1172868;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 function local(ms) {
   const p = Object.fromEntries(pacific.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
@@ -94,7 +96,45 @@ function unavailable(reason) {
 function send() {
   if (busy || !ready) return;
   busy = true;
-  worker.postMessage(view);
+  // Keep the intermediate via point from becoming a temporary destination.
+  const pins = view.pins.length < required ? view.pins.slice(0, 1) : view.pins;
+  worker.postMessage({ ...view, pins });
+}
+function radius() {
+  return Math.min(7500, view.scale * 20);
+}
+function showPath() {
+  const picking = view.pins.length < required;
+  const length = view.metre < 0 ? distance : view.metre;
+  $('track').disabled = distance <= 0;
+  $('track').max = Math.max(0, distance);
+  $('track').value = Math.max(0, view.metre);
+  $('track').setAttribute('aria-label', required ? 'Distance from first point' : 'Distance from Las Vegas');
+  $('km').textContent = distance < 0 ? 'No path' : distance === 0 ? '—' :
+    (length / 1000).toFixed(view.choice || view.metre >= 0 ? 1 : 0) + ' km';
+  $('road').disabled = distance <= 0;
+  $('roads').setAttribute('aria-pressed', String(view.roads));
+  $('clear').hidden = !required;
+  $('clear').disabled = !view.pins.length;
+  canvas.classList.toggle('pick', picking);
+  if (picking) {
+    const next = !view.pins.length ? 'start' : view.pins.length + 1 === required ? 'end' : 'via point';
+    $('hint').textContent = 'Pick the ' + next + ' within ' + radius() + ' m of a road vertex.';
+  } else if (distance < 0) {
+    $('hint').textContent = 'No connected path. Clear and try closer to the roads.';
+  } else {
+    $('hint').textContent = distance ? 'Map distances only. Use the slider to follow the line.' : 'Finding the path…';
+  }
+}
+function choosePath(value) {
+  view.choice = Math.min(value, 8);
+  view.metre = -1;
+  view.pins = [];
+  required = value >= 8 ? value - 6 : 0;
+  distance = value === 0 ? 432981 : 0;
+  view.route = true;
+  view.roads = true;
+  $('choice').value = String(value);
 }
 function request() {
   view.serial++;
@@ -103,15 +143,19 @@ function request() {
   $('minus').disabled = view.scale === 300;
   $('road').setAttribute('aria-pressed', String(view.route));
   $('road').textContent = view.route ? 'Hide road' : 'Show road';
-  $('track').value = Math.max(0, view.metre);
-  $('km').textContent = view.metre === -1 ? '433 km' : (view.metre / 1000).toFixed(1) + ' km';
+  showPath();
   send();
 }
 function display(data) {
   if (data.kind === 'error') return unavailable(data.message);
   if (data.kind === 'ready') {
+    $('paths').hidden = $('pathNote').hidden = !data.network;
+    $('detailNote').textContent = data.wide
+      ? 'At close range in daylight, 50 m measurements shade ridges and gullies throughout the survey.'
+      : data.relief ? 'The 50 m relief file adds detail near I-15 in close daylight views.' : '';
+    view.roads = data.network;
     ready = true;
-    return send();
+    return request();
   }
   if (data.kind !== 'picture') return;
   busy = false;
@@ -119,6 +163,8 @@ function display(data) {
   if (data.bytes) scene.putImageData(new ImageData(data.bytes, 2560, 1664), 0, 0);
   fitScreen();
   $('cover').hidden = true;
+  distance = data.distance;
+  showPath();
   view.east = data.east;
   view.north = data.north;
   const altitude = data.height.toLocaleString('en-US') + ' m';
@@ -133,7 +179,7 @@ const unpack = s => {
   for (let i = 0; i < raw.length; i++) a[i] = raw.charCodeAt(i);
   return a;
 };
-function start(pack, compressed, relief = null) {
+function start(pack, compressed, relief = null, network = null) {
   if (worker) worker.terminate();
   ready = busy = false;
   busyState('Opening the survey', 'Checking the local measurements and preparing sunlight.');
@@ -146,7 +192,8 @@ function start(pack, compressed, relief = null) {
     const module = unpack($('engine').textContent);
     const transfer = [module.buffer, pack.buffer];
     if (relief) transfer.push(relief.buffer);
-    worker.postMessage({ kind: 'load', module, pack, compressed, relief }, transfer);
+    if (network) transfer.push(network.buffer);
+    worker.postMessage({ kind: 'load', module, pack, compressed, relief, network }, transfer);
   } catch (e) {
     unavailable(e.message);
   }
@@ -157,13 +204,15 @@ $('file').onchange = async () => {
   if (!files.length) return;
   $('file').value = '';
   const file = files.find(f => f.size === size);
-  const relief = files.find(f => f.size === reliefSize);
-  if (!file || files.length !== (relief ? 2 : 1)) {
-    return unavailable('Select mojave.bin, optionally together with mojave-relief.bin.');
+  const relief = files.find(f => f.size === reliefSize || f.size === wideSize);
+  const network = files.find(f => f.size === networkSize);
+  if (!file || files.length !== 1 + Number(!!relief) + Number(!!network)) {
+    return unavailable('Select mojave.bin with optional mojave-relief.bin and mojave-network.bin.');
   }
   try {
     start(new Uint8Array(await file.arrayBuffer()), false,
-          relief ? new Uint8Array(await relief.arrayBuffer()) : null);
+          relief ? new Uint8Array(await relief.arrayBuffer()) : null,
+          network ? new Uint8Array(await network.arrayBuffer()) : null);
   }
   catch (e) { unavailable(e.message); }
 };
@@ -203,7 +252,27 @@ function zoom(direction, fx = 0, fy = 0) {
 $('where').onchange = () => {
   const metre = Number($('where').value);
   if (metre === -1) home();
-  if (metre >= 0) routePlace(metre);
+  if (metre >= 0) {
+    if (view.choice) choosePath(0);
+    routePlace(metre);
+  }
+  if (metre <= -10) {
+    manual(...peaks[-10 - metre], 25);
+    $('where').value = String(metre);
+  }
+};
+$('choice').onchange = () => {
+  choosePath(Number($('choice').value));
+  if (required) request();
+  else home();
+};
+$('clear').onclick = () => {
+  choosePath(Number($('choice').value));
+  request();
+};
+$('roads').onclick = () => {
+  view.roads = !view.roads;
+  request();
 };
 $('track').oninput = () => {
   $('where').value = '-3';
@@ -249,7 +318,12 @@ canvas.onpointerup = e => {
     const box = canvas.getBoundingClientRect();
     const dx = ((e.clientX - box.left) / box.width - 0.5) * view.scale * 1280;
     const dy = ((e.clientY - box.top) / box.height - 0.5) * view.scale * 832;
-    manual(view.east + dx, view.north - dy, view.scale === 300 ? 150 : view.scale);
+    if (view.pins.length < required) {
+      view.pins.push([Math.round(view.east + dx), Math.round(view.north - dy), radius()]);
+      request();
+    } else {
+      manual(view.east + dx, view.north - dy, view.scale === 300 ? 150 : view.scale);
+    }
   }
   drag = null;
 };
@@ -288,10 +362,13 @@ if (embedded.textContent.length) {
     const bytes = unpack(embedded.textContent);
     const detail = $('relief');
     const relief = detail.textContent.length ? unpack(detail.textContent) : null;
+    const lines = $('network');
+    const network = lines.textContent.length ? unpack(lines.textContent) : null;
     embedded.remove();
     detail.remove();
-    start(bytes, true, relief);
+    lines.remove();
+    start(bytes, true, relief, network);
   } catch (e) { unavailable(e.message); }
 } else {
-  unavailable('Select mojave.bin, optionally with mojave-relief.bin. Both files stay on this device.');
+  unavailable('Select mojave.bin and any relief and road files. They stay on this device.');
 }

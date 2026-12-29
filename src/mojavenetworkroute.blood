@@ -1,0 +1,193 @@
+namespace projector
+
+// Paths are regional diagrams on the validated, undirected MJN1 graph.
+// Use explicit surveyed waypoints for an alternative. Neither a limited
+// access turn nor a road crossing is inferred from nearby coordinates.
+struct MojavePath {
+    vertices:Vec<u64>=Vec.filled(0,0u64),metres:f64=0.0
+}
+
+@derive(Copy)
+struct MojaveVisit {previous:u64,slot:u64,metres:f64=0.0,score:f64=0.0}
+
+@inline
+priv fn network_length(a:MojaveNetworkNode,b:MojaveNetworkNode)->f64 {
+    let x=(a.east-b.east).to_f64()
+    let y=(a.north-b.north).to_f64()
+    std.f64.sqrt(x*x+y*y)
+}
+
+// One heap slot per frontier vertex. A smaller label moves in place,
+// so a dense interchange cannot make the queue exceed the node count.
+@inline
+priv fn network_before(nodes:[MojaveVisit],a:u64,b:u64)->bool {
+    nodes[a].score<nodes[b].score || (nodes[a].score==nodes[b].score && a<b)
+}
+
+priv fn network_raise(mut heap:[u64],mut nodes:[MojaveVisit],v:u64,start:u64) {
+    let p=start
+    while p!=0 {
+        let up=(p-1)/2
+        let u=heap[up]
+        if !network_before(nodes,v,u) {break}
+        heap[p]=u
+        nodes[u].slot=p
+        p=up
+    }
+    heap[p]=v
+    nodes[v].slot=p
+}
+
+priv fn network_remove(mut heap:[u64],mut nodes:[MojaveVisit],end:u64) {
+    if end==0 {return}
+    let v=heap[end]
+    let p=0u64
+    while 2*p+1<end {
+        let down=2*p+1
+        if down+1<end && network_before(nodes,heap[down+1],heap[down]) {down+=1}
+        let u=heap[down]
+        if !network_before(nodes,u,v) {break}
+        heap[p]=u
+        nodes[u].slot=p
+        p=down
+    }
+    heap[p]=v
+    nodes[v].slot=p
+}
+
+// A* in metres. Straight-line distance to the destination cannot exceed
+// the length of any remaining survey polyline. There are no speed weights.
+priv fn network_leg(data:[u8],src:u64,dst:u64,mut nodes:[MojaveVisit],mut heap:[u64],
+        mut route:MojavePath)->bool {
+    let n=nodes.len()
+    let base=64+16*n
+    let m=std.bytes.load_u32_le(data,48).to_u64()
+    let goal=mojave_network_node(data,dst)
+    if !mojave_network_range(goal,m) {return false}
+    for i in 0u64..n {nodes[i]=MojaveVisit{previous:n,slot:n}}
+    nodes[src].previous=src
+    nodes[src].slot=0
+    heap[0]=src
+    let size=1u64
+    while size!=0 {
+        let u=heap[0]
+        if u==dst {
+            // Reuse the queue as a reverse stack, dropping the shared
+            // waypoint only after the complete leg has been recovered.
+            let at=u
+            let len=0u64
+            while at!=src {
+                if at>=n || len>=n {return false}
+                heap[len]=at
+                len+=1
+                at=nodes[at].previous
+            }
+            while len>0 {
+                len-=1
+                route.vertices.push(heap[len])
+            }
+            route.metres+=nodes[u].metres
+            return true
+        }
+        size-=1
+        network_remove(mut heap,mut nodes,size)
+        nodes[u].slot=n+1
+        let a=mojave_network_node(data,u)
+        if !mojave_network_range(a,m) {return false}
+        for j in a.first..a.first+a.degree {
+            let v=std.bytes.load_u32_le(data,base+8*j).to_u64()
+            if v>=n {return false}
+            let old=nodes[v]
+            if old.slot==n+1 {continue}
+            let b=mojave_network_node(data,v)
+            if !mojave_network_range(b,m) {return false}
+            let length=nodes[u].metres+network_length(a,b)
+            if old.slot<n && length>=old.metres {continue}
+            let slot=if old.slot<n {old.slot} else {size}
+            if old.slot==n {size+=1}
+            nodes[v]=MojaveVisit{previous:u,slot:slot,metres:length,score:length+network_length(b,goal)}
+            network_raise(mut heap,mut nodes,v,slot)
+        }
+    }
+    false
+}
+
+// Compute only when a choice changes. A failed leg discards its prefix.
+// Distinct nodes at the same coordinates never create an implicit join.
+fn mojave_network_path(data:[u8],stops:[u64])->MojavePath {
+    let n=mojave_network_count(data)
+    if n==0 || stops.len()<2 {return MojavePath{}}
+    for i in stops {if i>=n {return MojavePath{}}}
+    let nodes=Vec.filled(n,MojaveVisit{previous:n,slot:n})
+    let heap=Vec.filled(n,0u64)
+    let path=MojavePath{}
+    path.vertices.push(stops[0])
+    for i in 1u64..stops.len() {
+        if stops[i-1]==stops[i] {continue}
+        if !network_leg(data,stops[i-1],stops[i],mut nodes,mut heap,mut path) {return MojavePath{}}
+    }
+    if path.vertices.len()==1 {return MojavePath{}}
+    path
+}
+
+// Reject invalid IDs, broken pairs and disconnected hints before
+// drawing anything. Callers pass a path, not just the via points.
+priv fn network_chain(data:[u8],path:[u64])->bool {
+    let n=mojave_network_count(data)
+    if n==0 || path.len()<2 {return false}
+    let base=64+16*n
+    let m=std.bytes.load_u32_le(data,48).to_u64()
+    let a=mojave_network_node(data,path[0])
+    if !mojave_network_range(a,m) {return false}
+    for i in 1u64..path.len() {
+        let v=path[i]
+        if v>=n || v==path[i-1] {return false}
+        let found=false
+        for j in a.first..a.first+a.degree {
+            if std.bytes.load_u32_le(data,base+8*j).to_u64()==v {found=true;break}
+        }
+        if !found {return false}
+        let b=mojave_network_node(data,v)
+        if !mojave_network_range(b,m) || (a.east==b.east && a.north==b.north) {return false}
+        a=b
+    }
+    true
+}
+
+// Follow the actual edges, clamping both ends. (0,0) is outside MJN1.
+fn mojave_network_at(data:[u8],path:[u64],metres:f64)->(i32,i32) {
+    if !network_chain(data,path) {return (0,0)}
+    let left=std.f64.max(0.0,metres)
+    let a=mojave_network_node(data,path[0])
+    for i in 1u64..path.len() {
+        let b=mojave_network_node(data,path[i])
+        let length=network_length(a,b)
+        if left<=length {
+            let t=left/length
+            let x=std.f64.round(a.east.to_f64()+(b.east-a.east).to_f64()*t).to_i32()
+            let y=std.f64.round(a.north.to_f64()+(b.north-a.north).to_f64()*t).to_i32()
+            return (x,y)
+        }
+        left-=length
+        a=b
+    }
+    (a.east,a.north)
+}
+
+fn mojave_network_trace(data:[u8],path:[u64],view:MojaveView,mut surface:[u32])->bool {
+    if surface.len()!=1280*832 || !network_chain(data,path) {return false}
+    let q=mojave_camera(view)
+    let west=q.east-q.scale*640
+    let top=q.north+q.scale*416
+    let a=mojave_network_node(data,path[0])
+    for i in 1u64..path.len() {
+        let b=mojave_network_node(data,path[i])
+        let x0=mojave_network_pixel(a.east-west,q.scale)
+        let y0=mojave_network_pixel(top-a.north,q.scale)
+        let x1=mojave_network_pixel(b.east-west,q.scale)
+        let y1=mojave_network_pixel(top-b.north,q.scale)
+        mojave_network_line(mut surface,x0,y0,x1,y1,0xffcc68,256,true)
+        a=b
+    }
+    true
+}

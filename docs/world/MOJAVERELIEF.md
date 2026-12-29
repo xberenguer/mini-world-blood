@@ -1,5 +1,91 @@
 # Closer views of the Mojave passes
 
+[Open the full survey offline](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-regional-20261229/Regional.html) · [Numerical packs and checksums](https://github.com/xberenguer/mini-world-blood/releases/tag/mojave-regional-20261229) · [Road comparisons](MOJAVENETWORK.md)
+
+## Beyond the road corridor
+
+**Charleston Peak, Nevada.** Follow the sunlit ridge down the middle.
+Smaller spurs now break up the bright slope, and narrow shadows run
+between them. Both views use December 28, 2026 at 10 a.m. Pacific.
+
+| Original corridor · MJR1 | Full region · MJR2 |
+| --- | --- |
+| <a href="../gallery/mojave-charleston-mjr1.webp"><img src="../gallery/mojave-charleston-mjr1.webp" alt="Broad green and brown slopes below Charleston Peak in the original regional view" width="100%"></a> | <a href="../gallery/mojave-charleston-mjr2.webp"><img src="../gallery/mojave-charleston-mjr2.webp" alt="Fine dark ravines divide the sunlit shoulder below Charleston Peak at the same hour" width="100%"></a> |
+
+**Telescope Peak, California.** On the east side of the Panamint Range,
+look for the narrow lit ribs inside the larger shadow near the centre.
+This pair uses the same clock and scale as Charleston Peak.
+
+| Original corridor · MJR1 | Full region · MJR2 |
+| --- | --- |
+| <a href="../gallery/mojave-telescope-mjr1.webp"><img src="../gallery/mojave-telescope-mjr1.webp" alt="A smooth dark band between the rounded slopes east of Telescope Peak" width="100%"></a> | <a href="../gallery/mojave-telescope-mjr2.webp"><img src="../gallery/mojave-telescope-mjr2.webp" alt="Sunlit ribs and branching gullies on the same east slope of the Panamint Range" width="100%"></a> |
+
+The original **MJR1** selects blocks within 21 km of the regional
+itinerary. Both cameras sit entirely outside those blocks, so the left
+column shows the 200 m base terrain. **MJR2** samples the full
+**384 × 320 km** region at 50 m spacing. The sun, camera, vegetation and
+200 m base grid stay fixed across each pair. The shading models the
+light on the measured surface. It cannot establish whether a wash holds
+water.
+
+### Replay both peaks
+
+Use a directory containing `mojave.bin` and one edition of
+`mojave-relief.bin`. These UTM 11N cameras show 32 km across at 25 m
+per displayed sample. Each command writes `mojave.ppm`. The gallery
+keeps 144 × 64 complete ASCII cells from each frame, with the route
+and historical weather layers off.
+
+```sh
+./projector --mojave-view 1798480800000 617169 4014930 25
+./projector --mojave-view 1798480800000 491996 4002697 25
+```
+
+### Rebuild the full survey and comparisons
+
+Start with the [base survey](MOJAVEPACK.md) in `$base` and the nine
+[Copernicus GLO-30](https://registry.opendata.aws/copernicus-dem/)
+sheets in `$glo30` from the [original recipe](#reproduction-and-checks).
+MJR2 adds [twelve pinned sheets](../../tools/mojave_extent_inputs.txt).
+Both editions use the [same Copernicus credits and conditions](#data-notices).
+Choose four new directories outside the checkout for `$extra`, `$old`,
+`$full` and `$pictures`.
+
+```sh
+(
+  set -e
+  mkdir "$extra" "$old" "$full"
+  while read -r name size digest; do
+    case "$name" in Copernicus_DSM_COG_10_*.tif)
+      curl -fsS "https://copernicus-dem-30m.s3.amazonaws.com/${name%.tif}/$name" -o "$extra/$name"
+    esac
+  done < tools/mojave_extent_inputs.txt
+  python3 tools/pack_mojave_relief.py "$old/mojave-relief.bin" \
+    --build "$base/mojave.bin" "$glo30"
+  python3 tools/pack_mojave_extent.py "$full/mojave-relief.bin" \
+    --build "$base/mojave.bin" "$glo30" "$extra"
+  python3 tools/pack_mojave_extent.py "$full/mojave-relief.bin"
+  tools/gallery.sh render --mojave "$base" "$old" "$full" "$pictures"
+  tools/gallery.sh check --mojave
+)
+```
+
+The [full packer](../../tools/pack_mojave_extent.py) checks the lengths
+and hashes of all 21 sheets. It stores 46,677 blocks with nonzero
+corrections and omits 1,323 all-zero blocks. A side table preserves 13
+differences beyond the ordinary signed range of −127 to +127 metres.
+The 47,893,416-byte MJR2 file has SHA-256
+`9538332808efaac5a9177ad51c7fc33c94d049a04f8454ccc0eb0191ef181511`.
+
+The [gallery recipes](../../tools/mojave-shots.txt) use identical crop
+coordinates for both editions. Rendering checks the full frames and
+the decoded WebPs. The focused check verifies the committed copies.
+On these cameras, panning 2 km east and 1.75 km north left the complete
+overlapping cells pixel-identical. At Charleston Peak the editions
+also matched at midnight and in the 100 m daytime overview.
+
+## Original corridor download and examples
+
 [Download Regional.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-days-20261229/Regional.html) · [Native survey and relief files](https://github.com/xberenguer/mini-world-blood/releases/download/weather-days-20261229/mojave-survey.zip)
 
 Open the HTML file in a desktop browser to explore the terrain offline.
@@ -52,7 +138,7 @@ node tests/mojave.cjs "$out/Choose.html" "$out/mojave.bin" "$out/mojave-relief.b
 
 ## Coverage and interpretation
 
-The new MJR1 layer adds **50 m elevation differences** for close daylight
+The original MJR1 layer adds **50 m elevation differences** for close daylight
 views along the 432.981 km regional itinerary. Its 6,398 occupied tiles
 span 16,378.88 km² including tapered edges. Land cover, seasonal colour,
 recurring snow, night lights and the point readout retain their original
@@ -104,6 +190,10 @@ the applicable licence. Keep the relevant notices and require downstream
 distributors to observe the same obligations.
 
 ## Sampling and lighting
+
+The first three steps describe MJR1. MJR2 uses the same 50 m sites and
+200 m reference surface across every block, without the route taper.
+Both editions share the daylight and shadow calculations.
 
 1. In EPSG:32611, choose the 1,600 m blocks whose centres are within
    21 km of route samples spaced every 80 m, including the endpoint.
@@ -175,7 +265,7 @@ establish the location of a waterline or the presence of flowing water.
 
 ## Reproduction and checks
 
-The packer reads only the nine `Copernicus_DSM_COG_10_*` files listed in
+The MJR1 packer reads only the nine `Copernicus_DSM_COG_10_*` files listed in
 the drive inventory. It uses Python 3.12, NumPy 2.3.5, SciPy 1.18.1,
 Pillow 13.0.0 and pyproj 3.8.0. Keep survey inputs and outputs outside
 Git. The independent check also takes the directory containing

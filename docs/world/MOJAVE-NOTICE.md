@@ -3,6 +3,14 @@
 Keep this notice with the survey files. It applies to the following
 numerical products and their displays.
 
+* `mojave-relief.bin` (MJR2) uses the same two elevation sources as
+  MJR1. It samples 21 GLO-30 sheets, including 12 additional sheets,
+  across the full 384 × 320 km rectangle. Differences are recorded at
+  50 m spacing against the MJV1 surface. It replaces MJR1 for this view.
+* `mojave-network.bin` (MJN1) contains projected and simplified road
+  centerlines and junctions derived from the three U.S. Census Bureau
+  2026 TIGER/Line All Roads files below. These geographic traces do
+  not include direction of travel, legal access or turn restrictions.
 * `mojave-relief.bin` (MJR1) stores 50 m elevation differences between
   [Copernicus GLO-30](https://registry.opendata.aws/copernicus-dem/) and the GLO-90-derived
   surface in MJV1. The selection and taper follow a route derived from

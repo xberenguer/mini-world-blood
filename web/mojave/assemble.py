@@ -16,10 +16,10 @@ def pinned(path, size, digest):
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     if h.hexdigest() != digest:
-        raise ValueError("The relief file requires the matching MJV1 and MJR1 surveys")
+        raise ValueError("The regional viewer requires matching survey files")
 
 
-def assemble(engine, output, survey=None, relief=None):
+def assemble(engine, output, survey=None, relief=None, network=None):
     base = Path(__file__).resolve().parent
     if output.exists() or output.is_symlink():
         raise FileExistsError("Choose a new output path")
@@ -31,10 +31,15 @@ def assemble(engine, output, survey=None, relief=None):
         with survey.open('rb') as stream:
             if stream.read(4) != b'MJV1':
                 raise ValueError("Expected an MJV1 survey")
-    if relief is not None:
+    if relief is not None or network is not None:
         if survey is None:
-            raise ValueError("Use --survey with --relief")
+            raise ValueError("Use --survey with --relief or --network")
         pinned(survey, 73728068, 'ddfd043542e19119b5ea3479d9e28307e28c530c2d6919344c4846f39e30334a')
+    if network is not None:
+        pinned(network, 1172868, 'fbc0069a6f34fd7c20b840eff059f6359daa1db7b9551d2340ca613f9763a577')
+    if relief is not None and relief.stat().st_size == 47893416:
+        pinned(relief, 47893416, '9538332808efaac5a9177ad51c7fc33c94d049a04f8454ccc0eb0191ef181511')
+    elif relief is not None:
         pinned(relief, 6647616, '9f4d0730661a6664ed0a1d3c359fd167efe0e068b65de47db7a7b837a7727fb4')
     html = (base / 'atlas.html').read_text(encoding='utf-8')
     def script(name):
@@ -49,7 +54,8 @@ def assemble(engine, output, survey=None, relief=None):
             raise ValueError(key)
         html = html.replace(key, value)
     left, tail = html.split('__ATLAS_PACK__')
-    middle, right = tail.split('__ATLAS_RELIEF__')
+    middle, tail = tail.split('__ATLAS_RELIEF__')
+    after_relief, right = tail.split('__ATLAS_NETWORK__')
     with tempfile.TemporaryDirectory(dir=output.parent) as root:
         page = Path(root) / 'viewer'
         with page.open('wb') as out:
@@ -61,6 +67,10 @@ def assemble(engine, output, survey=None, relief=None):
             if relief is not None:
                 payload = gzip.compress(relief.read_bytes(), compresslevel=5, mtime=0)
                 out.write(base64.b64encode(payload))
+            out.write(after_relief.encode('utf-8'))
+            if network is not None:
+                payload = gzip.compress(network.read_bytes(), compresslevel=5, mtime=0)
+                out.write(base64.b64encode(payload))
             out.write(right.encode('utf-8'))
         os.link(page, output)
 
@@ -70,6 +80,7 @@ if __name__ == '__main__':
     parser.add_argument('engine', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--survey', type=Path, help='Embed a local numerical MJV1 pack for personal use')
-    parser.add_argument('--relief', type=Path, help='Add the matching optional MJR1 daytime detail')
+    parser.add_argument('--relief', type=Path, help='Add the matching optional MJR1 or MJR2 daytime detail')
+    parser.add_argument('--network', type=Path, help='Add the optional MJN1 road network')
     args = parser.parse_args()
-    assemble(args.engine, args.output, args.survey, args.relief)
+    assemble(args.engine, args.output, args.survey, args.relief, args.network)
