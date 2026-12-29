@@ -88,6 +88,7 @@ def check_maps(root):
         size, crc = SUNS[digest]
         f.seek(size-4)
         require(f.read(5) == struct.pack("<I", crc), "SUN1 trailer")
+    return digest
 
 
 def source(root):
