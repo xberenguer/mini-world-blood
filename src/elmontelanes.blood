@@ -1,0 +1,216 @@
+namespace projector
+
+// I-10 managed carriageways over Rio Hondo, 5 February 2024.
+// © OpenStreetMap contributors, ODbL 1.0. See docs/world/ELMONTE.md.
+// Centimetres from each line's perpendicular to the replay camera,
+// then east and north in cm from (403000,3770000), EPSG:32611.
+const MONTE_WEST:[(i32,i32,i32);25]=[
+    (-74094i32,81856i32,27847i32),(-63823,71739,29619),(-58091,66150,30891),
+    (-51836,60147,32650),(-48762,57260,33704),(-45693,54391,34797),
+    (-42012,51030,36296),(-37710,47150,38154),(-17874,29704,47595),
+    (-10891,23580,50948),(-9005,21898,51803),(5250,9601,59013),
+    (16752,-370,64747),(22171,-5256,67088),(23437,-6419,67592),
+    (29140,-11904,69152),(34067,-16674,70384),(38689,-21234,71142),
+    (40390,-22914,71407),(46022,-28544,71579),(56920,-39428,71035),
+    (59100,-41606,70958),(66317,-48823,70877),(75357,-57840,70230),
+    (82236,-64706,69810)
+]
+const MONTE_EAST:[(i32,i32,i32);29]=[
+    (-71788i32,-55692i32,68376i32),(-57536,-41440,68350),(-55494,-39398,68340),
+    (-54650,-38554,68334),(-45897,-29801,68330),(-42215,-26121,68201),
+    (-38829,-22743,67969),(-37642,-21560,67873),(-33625,-17578,67346),
+    (-29130,-13150,66572),(-25328,-9449,65702),(-21055,-5377,64407),
+    (-16781,-1395,62856),(-12601,2381,61060),(-6670,7634,58308),
+    (-1798,11961,56067),(7894,20470,51427),(18336,29702,46548),
+    (31793,41557,40181),(39009,47922,36782),(42772,51326,35176),
+    (48195,56328,33084),(52357,60261,31720),(56210,63943,30584),
+    (60208,67796,29519),(61605,69159,29216),(67513,74951,28048),
+    (73619,80987,27124),(74413,81769,26988)
+]
+
+// Use the same survey in both views. The eastbound and westbound
+// lines bend independently where the busway leaves the freeway.
+priv fn monte_axis(path:[(i32,i32,i32)],s:f64)->MapPin {
+    let lo=0u64
+    let hi=path.len()-1
+    while lo+1<hi {
+        let mid=(lo+hi)/2
+        if 100.0*s<path[mid].0.to_f64() {hi=mid} else {lo=mid}
+    }
+    let (a,x,y)=path[lo]
+    let (b,e,n)=path[hi]
+    let t=(100.0*s-a.to_f64())/(b-a).to_f64()
+    MapPin{x:403000.0+0.01*(x.to_f64()+(e-x).to_f64()*t),
+        y:3770000.0+0.01*(y.to_f64()+(n-y).to_f64()*t)}
+}
+
+priv fn monte_point(west:bool,s:f64)->MapPin {
+    if west {monte_axis(MONTE_WEST,s)} else {monte_axis(MONTE_EAST,s)}
+}
+
+// The mapped single-to-double change is at the east end of the WB
+// bridge. EB drops to one at the west end. Ease the lateral change
+// across the approach and keep the inner through lane uninterrupted.
+priv fn monte_split(west:bool,s:f64)->f64 {
+    if west {roof_curve((s+110.0)/85.0)*roof_curve((590.0-s)/105.0)}
+    else {roof_curve(( -66.7-s)/104.0)}
+}
+
+priv fn monte_width(s:f64)->f64 {roof_curve((668.0-std.f64.abs(s))/128.0)}
+
+priv fn monte_tangent(west:bool,s:f64)->MapPin {
+    let a=monte_point(west,s-12.0)
+    let b=monte_point(west,s+12.0)
+    let de=b.x-a.x
+    let dn=b.y-a.y
+    let h=std.f64.sqrt(de*de+dn*dn)
+    MapPin{x:de/h,y:dn/h}
+}
+
+priv fn monte_offset(p:MapPin,d:MapPin,lateral:f64)->MapPin {
+    MapPin{x:p.x+d.y*lateral,y:p.y-d.x*lateral}
+}
+
+priv fn monte_lane(west:bool,s:f64,outer:bool)->MapPin {
+    let offset=monte_split(west,s)*(if outer {1.68f64} else { -1.68})
+    monte_offset(monte_point(west,s),monte_tangent(west,s),offset)
+}
+
+priv fn monte_visible(v:LaView)->bool {
+    v.zoom>0.45 && std.f64.abs(v.east-403146.516)<780.0+2400.0/v.zoom &&
+        std.f64.abs(v.north-3770572.471)<340.0+2400.0/v.zoom
+}
+
+@derive(Copy)
+struct MonteBand {l:MapPin,r:MapPin,m:MapPin,edge:MapPin}
+
+priv fn monte_row(v:LaView,west:bool,s:f64)->MonteBand {
+    let p=monte_point(west,s)
+    let d=monte_tangent(west,s)
+    let half=1.94+1.71*monte_split(west,s)
+    let l=monte_offset(p,d, -half)
+    let r=monte_offset(p,d,half)
+    let e=monte_offset(p,d,half+0.42)
+    MonteBand{l:la_xy(v,l.x,l.y,0.0),r:la_xy(v,r.x,r.y,0.0),
+        m:la_xy(v,p.x,p.y,0.0),edge:la_xy(v,e.x,e.y,0.0)}
+}
+
+// Roads live below the moving vehicles. Limit the pavement to the
+// surveyed stretch, fading it into the regional highway at either end.
+priv fn monte_paving(mut g:[u32],v:LaView,day:u32,damp:i32) {
+    if !monte_visible(v) {return}
+    let ink=trip_surface(day,true)
+    trip_wet_style(mut ink,day,damp)
+    let tone=roof_curve((v.zoom-0.45)/1.15)
+    let line=0.060*v.zoom
+    for west in [true,false] {
+        let a=monte_row(v,west, -46.0*14.64)
+        for i in -46i32..46 {
+            let s=i.to_f64()*14.64
+            let b=monte_row(v,west,s+14.64)
+            let alpha=std.f64.round(256.0*tone*monte_width(s+7.32)).to_i32()
+            if alpha>0 && grand_in(a.m,v.zoom*8.0+4.0) {
+                la_plane(mut g,[],a.l,a.r,b.r,b.l,ink.road,alpha)
+                la_plane(mut g,[],a.r,a.edge,b.edge,b.r,ink.edge,alpha)
+                la_brush(mut g,[],v,a.l,b.l,line,ink.yellow,alpha*3/4,false)
+                la_brush(mut g,[],v,a.r,b.r,line,ink.paint,alpha*3/4,false)
+                la_brush(mut g,[],v,a.edge,b.edge,line,ink.paint,alpha/2,false)
+                let split=monte_split(west,s)
+                if split>0.9 {
+                    let t=MapPin{x:ridge_lerp(a.m.x,b.m.x,0.25),y:ridge_lerp(a.m.y,b.m.y,0.25)}
+                    la_brush(mut g,[],v,a.m,t,line,ink.paint,alpha*2/3,false)
+                }
+            }
+            a=b
+        }
+    }
+    monte_access(mut g,v,ink,tone)
+    monte_rails(mut g,v,day)
+}
+
+// NBI 53 0657. One flared concrete deck with a closed median.
+// q runs along I-10 between skewed backwalls. The
+// centre section is 57.2 m wide. Use the same local normal as the
+// channel survey and a longitudinal shear of tan(38 degrees).
+const MONTE_SECTIONS:[(f64,f64,f64);3]=[
+    ( -100.0f64, -44.85f64,11.62f64),( -28.5, -46.5,10.7),(43.0, -49.87,10.6)
+]
+
+priv fn monte_deck(v:LaView,q:f64,w:f64,z:f64)->MapPin {
+    let t=q-0.7812856265067174*w
+    la_xy(v,403146.516-0.86602540378444*t+0.5*w,
+        3770572.471+0.5*t+0.86602540378444*w,z)
+}
+
+// The Baldwin entrance crosses the river on this same deck before
+// merging into the eastbound lanes. The regional roads combine it
+// with the freeway too early. Extend the last part of the ramp between
+// the two registered roads. There is no separate ramp count for 2024.
+priv fn monte_access(mut g:[u32],v:LaView,ink:TripSurface,tone:f64) {
+    // q, mapped ramp axis, outer shoulder and inner apron in metres.
+    let sections=[
+        (128.5f64, -61.6f64, -62.0f64, -57.9f64),
+        (117.7, -54.7, -57.0, -49.0),(105.3, -51.4, -54.2, -44.0),
+        (42.7, -43.7, -47.4, -33.4),( -106.0, -37.4, -40.9, -33.0),
+        ( -171.3, -28.9, -33.4, -31.5)]
+    let fade=[0.44f64,0.82,1.0,1.0,0.88]
+    for i in 0u64..5 {
+        let (q,c,x,y)=sections[i]
+        let (p,d,h,j)=sections[i+1]
+        let a=monte_deck(v,q,x,0.0)
+        let b=monte_deck(v,p,h,0.0)
+        let w=(256.0*fade[i]*tone).to_i32()
+        la_plane(mut g,[],a,b,monte_deck(v,p,j,0.0),monte_deck(v,q,y,0.0),ink.road,w)
+        la_brush(mut g,[],v,a,b,v.zoom*0.06,ink.paint,w*2/3,false)
+        if i<4 {
+            la_brush(mut g,[],v,monte_deck(v,q,c+1.88,0.0),monte_deck(v,p,d+1.88,0.0),
+                v.zoom*0.06,ink.paint,w*2/3,false)
+        }
+    }
+}
+
+// Under the road surfaces. A short exposed edge and its shadow
+// keep the channel visible up to the outside of the crossing.
+priv fn monte_slab(mut g:[u32],v:LaView,day:u32,damp:i32) {
+    if !monte_visible(v) {return}
+    let ink=trip_surface(day,true)
+    trip_wet_style(mut ink,day,damp)
+    let body=twilight(ink.road,ink.rail,216)
+    let shadow=twilight(0x353138,0x080913,day)
+    let weight=(256.0*roof_curve((v.zoom-0.45)/1.15)).to_i32()
+    for i in 0u64..2 {
+        let (q,l,r)=MONTE_SECTIONS[i]
+        let (p,x,y)=MONTE_SECTIONS[i+1]
+        let a=monte_deck(v,q,l,0.0)
+        let b=monte_deck(v,p,x,0.0)
+        let c=monte_deck(v,p,y,0.0)
+        let d=monte_deck(v,q,r,0.0)
+        let e=monte_deck(v,q,l, -1.35)
+        let f=monte_deck(v,p,x, -1.35)
+        la_brush(mut g,[],v,e,f,0.42*v.zoom,shadow,weight/2,false)
+        la_plane(mut g,[],a,b,f,e,ink.shade,weight)
+        la_plane(mut g,[],a,b,c,d,body,weight)
+    }
+}
+
+// Lidar returns place the centre barrier about 0.98 m above the
+// crossfall. The exact widths, end treatments and colors are modeled.
+priv fn monte_rails(mut g:[u32],v:LaView,day:u32) {
+    let cap=twilight(0xd8cfbd,0x6f6967,day)
+    let wall=twilight(0x8d8984,0x33333a,day)
+    let seam=twilight(0x38363a,0x070a10,day)
+    let weight=(256.0*roof_curve((v.zoom-1.0)/1.8)).to_i32()
+    for i in 0u64..2 {
+        let (q,l,r)=MONTE_SECTIONS[i]
+        let (p,x,y)=MONTE_SECTIONS[i+1]
+        for (a,b,h) in [(l,x,0.83f64),(r,y,0.83),( -15.37, -15.37,0.98)] {
+            let f=monte_deck(v,q,a,0.0)
+            let t=monte_deck(v,p,b,0.0)
+            let u=monte_deck(v,q,a,h)
+            let w=monte_deck(v,p,b,h)
+            la_brush(mut g,[],v,f,t,0.28*v.zoom,seam,weight*3/4,false)
+            la_plane(mut g,[],f,t,w,u,wall,weight)
+            la_brush(mut g,[],v,u,w,0.12*v.zoom,cap,weight,false)
+        }
+    }
+}

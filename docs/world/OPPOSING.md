@@ -7,6 +7,8 @@ inspection lanes and city streets do not generate oncoming vehicles.
 This layer simulates traffic. It does not track individual trips.
 On February 22, 2023, compare [the sparse traffic south of Jean](IVANPAHFLOW.md)
 with [the queue at Primm](PRIMM.md).
+At [El Monte](ELMONTE.md), follow the inside eastbound stream across
+the shared Rio Hondo deck and see the westbound ExpressLanes diverge.
 
 ## Load and draw
 

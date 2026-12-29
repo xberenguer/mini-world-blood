@@ -1,0 +1,114 @@
+namespace projector
+
+test "El Monte follows two surveyed directions and their lane transitions" {
+    let w=monte_point(true,0.0)
+    let e=monte_point(false,0.0)
+    assert std.f64.abs(w.x-403141.3)<1.0 && std.f64.abs(w.y-3770563.6)<1.0
+    assert std.f64.abs(e.x-403135.7)<1.0 && std.f64.abs(e.y-3770552.3)<1.0
+    assert monte_split(true, -120.0)==0.0 && monte_split(true,0.0)==1.0
+    assert monte_split(false, -180.0)==1.0 && monte_split(false,0.0)==0.0
+    for west in [true,false] {
+        for outer in [false,true] {
+            if outer && !west {continue}
+            let p=monte_lane(west, -660.0,outer)
+            for i in -6599i32..=6600 {
+                let q=monte_lane(west,i.to_f64()*0.1,outer)
+                let d=(q.x-p.x)*(q.x-p.x)+(q.y-p.y)*(q.y-p.y)
+                assert d>0.009 && d<0.011
+                assert (q.x<p.x)==west
+                p=q
+            }
+        }
+    }
+}
+
+test "El Monte uses the same weekday profile on both Mondays and keeps hour seams clear" {
+    for west in [true,false] {
+        let previous=0i64
+        let daily=0i64
+        for k in 0i64..24 {
+            let h=rim_hour(474200+k)
+            let n=monte_count(h,west)
+            assert n==monte_count(rim_hour(h.key+168),west)
+            assert n>0 && n<=869
+            if k==13 {assert n==784}
+            if k==8 || k==17 {assert n==869}
+            for j in 0i64..n {
+                let p=monte_ticket(h,n,j,west)
+                assert p.stamp/3600000==h.key && p.stamp-previous>=1650
+                previous=p.stamp
+            }
+            daily+=n
+        }
+        assert daily==14314
+    }
+}
+
+test "El Monte cars move through both edges without jumping or disappearing" {
+    let v=LaView{east:403146.516,north:3770572.471,zoom:1.95}
+    let a=[TripPass{};18]
+    let b=[TripPass{};18]
+    for west in [true,false] {
+        let previous=0u64
+        for i in -500i64..=500 {
+            let count=monte_stream(mut b,v,1707170400000+100*i,west)
+            assert count>=7 && count<18
+            for j in 0u64..count {
+                let p=b[j]
+                assert (p.de<0.0)==west && std.f64.abs(p.at)<580.0
+                if j>0 {assert b[j-1].at-p.at>39.0}
+                if i> -500 && p.alpha>2 {
+                    let matched=false
+                    for k in 0u64..previous {
+                        if a[k].seed!=p.seed {continue}
+                        assert std.f64.abs(p.at-a[k].at-p.speed*0.1)<0.00001
+                        assert std.i32.abs(p.alpha-a[k].alpha)<9
+                        matched=true
+                    }
+                    assert matched
+                }
+            }
+            previous=count
+            a=b
+        }
+    }
+}
+
+test "El Monte preserves the opposing stream and eases both ends of the lane correction" {
+    let q=TripMatch{ground:MapPin{x:403130.0,y:3770544.0},shift: -4.2,fade:0.69}
+    for at in [18381.77f64,19581.77,184700.0] {
+        let a=monte_east_axle(at,q)
+        assert a.ground.x==q.ground.x && a.ground.y==q.ground.y
+    }
+    let at=monte_east_axle(18981.77,q)
+    let axis=monte_lane(false,0.0,false)
+    assert at.shift==q.shift && at.fade==q.fade
+    assert at.ground.x==axis.x && at.ground.y==axis.y
+    assert monte_east_axle(18981.77,TripMatch{}).fade==0.0
+}
+
+test "El Monte deck keeps the median closed and leaves the river visible outside the rails" {
+    let dry=0x356888u32
+    let g=Vec.filled(1280*832,dry)
+    let v=LaView{east:403146.516,north:3770572.471,zoom:7.0}
+    let away=LaView{east:402000.0,north:3770572.471,zoom:7.0}
+    monte_slab(mut g,away,256,0)
+    monte_paving(mut g,away,256,0)
+    for k in 0u64..g.len() {assert g[k]==dry}
+    monte_slab(mut g,v,256,0)
+    for s in [ -87.0f64, -28.5,30.0] {
+        for i in -43i32..=9 {
+            let a=monte_deck(v,s,i.to_f64(),0.0)
+            assert g[std.f64.round(a.y).to_u64()*1280+std.f64.round(a.x).to_u64()]!=dry
+        }
+        for i in [ -60.0f64,20.0] {
+            let a=monte_deck(v,s,i,0.0)
+            assert g[std.f64.round(a.y).to_u64()*1280+std.f64.round(a.x).to_u64()]==dry
+        }
+    }
+    let a=monte_deck(v,0.0, -15.37,0.7)
+    let k=std.f64.round(a.y).to_u64()*1280+std.f64.round(a.x).to_u64()
+    let deck=g[k]
+    monte_paving(mut g,v,256,0)
+    assert g[k]!=deck
+}
