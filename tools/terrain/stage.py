@@ -53,8 +53,8 @@ INFILL_BASE = "https://github.com/xberenguer/mini-world-blood/releases/download/
 INFILL_ARCHIVE = (332470, "aeb48be27c145ed25e4478a1e9b0648ef522e10727dcb74b922a012472ad6404")
 INFILL_KEY = INFILL_DIR + "/" + INFILL[0]
 INFILL_MARKER = f'data-infill="{INFILL_DIR}"'
-CITY_BASE = "https://github.com/xberenguer/mini-world-blood/releases/download/vegas-city-homes-20261229"
-CITY_ARCHIVE = (1398955, "71caacb89f8e65a6635e63c4e5a691cffd4df70b0cb70e5d6d649f1c3409584f")
+CITY_BASE = "https://github.com/xberenguer/mini-world-blood/releases/download/vegas-city-depth-20261229"
+CITY_ARCHIVE = (1589613, "88c86b413cfc7dadf27d6bc6ee8ef4fdb586b4ffce871f4ff4b7e133e2ec48eb")
 ROOFS_ARCHIVE = (308912, "36378ae89b171a8c2f70c6b0a502e09dac8856272873d180a3b37c1eccc34e06")
 CITY_KEY = CITY_DIR + "/" + CITY[0]
 ROOFS_KEY = ROOFS_DIR + "/" + ROOFS[0]
