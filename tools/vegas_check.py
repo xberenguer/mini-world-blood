@@ -21,6 +21,7 @@ OMIT = {"back", "main", "viewproof", "tripproof", "pacing", "review", "onepic", 
 REMOVE = {
     # Keep the shared road edition and registration check for I-11.
     "valleyload": [("fn ridge_load(", None)],
+    "tourcheck": [("fn tour_check(", "priv fn ridge_route(")],
     "statusbar": [("fn mount_city(", "test ")],
     "maccheck": [("const MAC_CHECK_LEVEL:", None)],
     "camera": [("extern service Film", "fn edge_side("),
@@ -30,7 +31,7 @@ REMOVE = {
     "history": [("extern service Diary", "@derive(")],
     "living": [("fn run_city(", "fn draw_view("), ("fn city_check(", None)],
     "margins": [("fn prepare_margins(", "fn shade_margins(")],
-    "plate": [("extern service Plate", "fn proof_time(")],
+    "plate": [("extern service Plate", "fn proof_time("), ("fn la_photo_linux(", None)],
     "shift": [("@target(", "@derive("), ("fn dial_inode(", "fn motion_time(")],
     "stream": [("extern service Gst", "fn source_width("), ("fn stream_open(", None)],
     "tiles": [("fn mount_tiles(", "test ")],
