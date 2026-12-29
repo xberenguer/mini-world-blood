@@ -306,6 +306,103 @@ test "Live Earth retains the selected point during drags and pinches" {
     assert !p.pinch && p.pose.globe.alt==11700000.0
 }
 
+// A deferred scene has no new pixels. Otherwise return the key slice
+// length for delivery. Zero forces every slot to forget the Vegas image.
+// Only a complete patch layout can prove an unchanged atlas frame.
+priv fn atlas_submission(ready:bool,front:bool,keys:[u64])->Option<u64> {
+    if !ready {return .None}
+    if !front || keys.len()!=patch_cells() {return .Some(0u64)}
+    for i in 512u64*238..damage_cells() {
+        if keys[i]!=0 {return .Some(keys.len())}
+    }
+    .None
+}
+
+test "Atlas delivery waits for a finished frame and invalidates every slot on entry" {
+    let keys=Vec.filled(patch_cells(),0u64)
+    assert atlas_submission(false,false,keys) is .None
+    assert atlas_submission(true,true,keys) is .None
+    mark_damage(mut keys,511,237)
+    assert atlas_submission(false,true,keys) is .None
+    let .Some(n)=atlas_submission(true,true,keys) else {assert false;return}
+    assert n==patch_cells()
+    let .Some(first)=atlas_submission(true,false,keys) else {assert false;return}
+    assert first==0
+    if std.os.target() is .MacOs {return}
+    let rows=[0u64;714]
+    stage_picture(mut rows,keys[..first])
+    for mask in rows {assert mask==0xffffffffffffffffu64}
+}
+
+test "Atlas dense pans retire stale damage then resume exact stationary updates" {
+    let s=la_new_scene()
+    assert atlas_project(mut s.pixels,s.base,mut s.keys,false)==512*238
+    s.base[0]=0xffffff
+    assert atlas_project(mut s.pixels,s.base,mut s.keys,false)==1
+    assert s.keys[patch_rows()]==1
+    assert atlas_project(mut s.pixels,s.base,mut s.keys,true)==0
+    assert atlas_submission(true,true,s.keys) is .None
+    s.base[1280*832-1]=0xffffff
+    assert atlas_project(mut s.pixels,s.base,mut s.keys,true)==1
+    for i in 0u64..224 {assert damaged(s.keys,i)}
+    for i in patch_rows()..patch_cells() {assert s.keys[i]==0xffffffffffffffffu64}
+    let fresh=la_new_scene()
+    assert convert(mut fresh.pixels,s.base,mut fresh.keys)==512*238
+    for i in 0u64..s.pixels.len() {assert fresh.pixels[i]==s.pixels[i]}
+    assert atlas_project(mut s.pixels,s.base,mut s.keys,false)==0
+    assert atlas_submission(true,true,s.keys) is .None
+    s.base[0]=0
+    assert atlas_project(mut s.pixels,s.base,mut s.keys,false)==1
+    assert s.keys[patch_rows()]==1 && damaged(s.keys,0)
+    for i in patch_rows()+1..patch_cells() {assert s.keys[i]==0}
+    for i in 1u64..224 {assert !damaged(s.keys,i)}
+}
+
+@target(os: "linux")
+test "Atlas sparse delivery copies clipped erasures and restores an identical atlas after Vegas" {
+    provide {Back,Plate} {
+        let s=la_new_scene()
+        let buffers=PicturePool{}
+        defer release_pictures(mut buffers)
+        let b=picture_builder()
+        assert b!=0
+        defer Back.unref(b)
+        let full=s.pixels.len()*4
+        let got=Vec.filled(s.pixels.len(),0u32)
+        assert convert(mut s.pixels,s.base,mut s.keys)==512*238
+        assert upload_picture(mut buffers,0,b,s.pixels,[])==full
+        let held=Back.retain(Back.previous(b))
+        s.base[0]=0xffffff
+        assert convert(mut s.pixels,s.base,mut s.keys)==1
+        let .Some(a)=atlas_submission(true,true,s.keys) else {assert false;return}
+        assert upload_picture(mut buffers,0,b,s.pixels,s.keys[..a])==full
+        Back.unref(held)
+        // Slot zero missed the top band. Only the bottom changes now.
+        s.base[1280*832-1]=0xffffff
+        assert convert(mut s.pixels,s.base,mut s.keys)==1
+        let .Some(c)=atlas_submission(true,true,s.keys) else {assert false;return}
+        let copied=upload_picture(mut buffers,0,b,s.pixels,s.keys[..c])
+        assert copied==2*6*40*4
+        assert picture_matches(Back.previous(b),s.pixels,mut got)
+        s.base[0]=0
+        s.base[1280*832-1]=0
+        assert convert(mut s.pixels,s.base,mut s.keys)==2
+        let .Some(erase)=atlas_submission(true,true,s.keys) else {assert false;return}
+        assert upload_picture(mut buffers,0,b,s.pixels,s.keys[..erase])==copied
+        assert picture_matches(Back.previous(b),s.pixels,mut got)
+        // A different displayed image owns the slots during the hold.
+        got[0]=0x334455
+        assert upload_picture(mut buffers,0,b,got,[])==full
+        assert atlas_submission(false,false,s.keys) is .None
+        assert convert(mut s.pixels,s.base,mut s.keys)==0
+        let .Some(back)=atlas_submission(true,false,s.keys) else {assert false;return}
+        assert back==0
+        assert upload_picture(mut buffers,0,b,s.pixels,s.keys[..back])==full
+        assert picture_matches(Back.previous(b),s.pixels,mut got)
+        assert atlas_submission(true,true,s.keys) is .None
+    }
+}
+
 test "An atlas return invalidates all three retained picture slots" {
     if std.os.target() is .MacOs {return}
     let rows=[0u64;714]
