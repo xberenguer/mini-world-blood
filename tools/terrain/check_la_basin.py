@@ -1,4 +1,4 @@
-"""Verify LAH1 basin buildings without image or GIS dependencies."""
+"""Verify LAH1 and LAP1 basin buildings without image or GIS dependencies."""
 import argparse
 from collections import Counter
 from dataclasses import dataclass
@@ -37,12 +37,14 @@ class Edition:
     observed: int
     single: int
     flat: int
+    sparse: bool = False
 
     def header(self):
         x0, y0, x1, y1 = self.extent
-        return (b"LAH1", self.size, *COORDINATES, *self.extent, 250,
+        region = 2 if self.extent == ORANGE_EXTENT else int(self.extent == CORE_EXTENT)
+        return (b"LAP1" if self.sparse else b"LAH1", self.size, *COORDINATES, *self.extent, 250,
                 (x1-x0)//250, (y1-y0)//250, 2, self.buildings,
-                self.populated, 2 if self.extent == ORANGE_EXTENT else int(self.extent == CORE_EXTENT))
+                self.populated, 3 if self.sparse else region)
 
 
 CORE = Edition(
@@ -57,21 +59,25 @@ ORANGE = Edition(
     14053602, "e09660b40012df7b1a35aeff4a9aac06d9975ea45443025d21532c9f303576d3",
     9710323, "cb42fef99b811c2cf1a79eb0f66a27ec73f73f328212cc0e3c12e6133fd01e9e",
     0x734c8144, ORANGE_EXTENT, 621106, 17314, 263791, 164646, 534)
+REPAIRS = Edition(
+    30276, "438daa33b7b57926d9f748f993b73bf481f61d197596679c8a4f8ab83cba8022",
+    25183, "a1c1eb645ce35a4bf43137fff52700ee35ab75554648758ccc40082d6140bfc2",
+    0xd355646f, RING_EXTENT, 204, 203, 204, 0, 5, sparse=True)
 
 
 def verified(path, edition):
     if (path.is_symlink() or not path.is_file() or
             path.stat().st_size not in (edition.size, edition.compressed)):
-        raise ValueError("Expected a regular LAH1 file of the registered size")
+        raise ValueError("Expected a regular building file of the registered size")
     raw = path.read_bytes()
     if len(raw) == edition.compressed:
         if hashlib.sha256(raw).hexdigest() != edition.transport:
-            raise ValueError("Unregistered LAH1 transport")
+            raise ValueError("Unregistered building transport")
         with gzip.GzipFile(fileobj=io.BytesIO(raw)) as src:
             raw = src.read(edition.size+1)
     if (len(raw) != edition.size or hashlib.sha256(raw).hexdigest() != edition.sha256
             or crc32c(raw) != edition.crc):
-        raise ValueError("Unregistered LAH1 edition")
+        raise ValueError("Unregistered building edition")
     return raw
 
 
@@ -144,24 +150,36 @@ def record(raw, pos, previous, totals):
 
 def audit(raw, edition):
     if len(raw) != edition.size or len(raw) < 64 or HEADER.unpack_from(raw) != edition.header():
-        raise ValueError("Unregistered LAH1 projection, extent or counts")
+        raise ValueError("Unregistered building projection, extent or counts")
     columns, rows = edition.header()[10:12]
-    pos = HEADER.size + columns*rows*TILE.size
+    count = edition.populated if edition.sparse else columns*rows
+    stride = TILE.size + 4 if edition.sparse else TILE.size
+    pos = HEADER.size + count*stride
     if pos > len(raw):
-        raise ValueError("Missing LAH1 directory")
+        raise ValueError("Missing building directory")
     totals = Counter()
-    for tile in range(columns*rows):
-        offset, num, peak, *bounds = TILE.unpack_from(raw, HEADER.size + tile*TILE.size)
+    last = -1
+    for i in range(count):
+        p = HEADER.size + i*stride
+        tile = i
+        if edition.sparse:
+            tile, = struct.unpack_from("<I", raw, p)
+            if not last < tile < columns*rows:
+                raise ValueError("Unsorted or out-of-bounds LAP1 tile")
+            last = tile
+            p += 4
+        offset, num, peak, *bounds = TILE.unpack_from(raw, p)
         if offset != pos or num > 256:
-            raise ValueError("Bad LAH1 tile pointer or count")
+            raise ValueError("Bad building tile pointer or count")
         if not num:
-            if peak or any(bounds):
+            if edition.sparse or peak or any(bounds):
                 raise ValueError("Empty tile has geometry")
             continue
         x = edition.extent[0] + 250*(tile % columns)
         y = edition.extent[1] + 250*(tile // columns)
         in_core = CORE_EXTENT[0] <= x < CORE_EXTENT[2] and CORE_EXTENT[1] <= y < CORE_EXTENT[3]
-        if edition.extent != ORANGE_EXTENT and in_core != (edition.extent == CORE_EXTENT):
+        if (not edition.sparse and edition.extent != ORANGE_EXTENT and
+                in_core != (edition.extent == CORE_EXTENT)):
             raise ValueError("Tile reused between regions")
         totals["populated"] += 1
         altitude, previous = 0, 255
@@ -182,9 +200,9 @@ def audit(raw, edition):
         totals["peak_dm"] = max(totals["peak_dm"], altitude)
     for key in ("buildings", "populated", "observed", "single", "flat"):
         if totals[key] != getattr(edition, key):
-            raise ValueError(f"Incorrect LAH1 {key} total")
+            raise ValueError(f"Incorrect building {key} total")
     if pos != len(raw):
-        raise ValueError("Unclaimed LAH1 bytes")
+        raise ValueError("Unclaimed building bytes")
     return totals
 
 
@@ -194,8 +212,9 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--ring", action="store_true")
     group.add_argument("--orange", action="store_true")
+    group.add_argument("--repairs", action="store_true")
     args = parser.parse_args()
-    edition = ORANGE if args.orange else RING if args.ring else CORE
+    edition = REPAIRS if args.repairs else ORANGE if args.orange else RING if args.ring else CORE
     print(args.path.name, audit(verified(args.path, edition), edition))
 
 

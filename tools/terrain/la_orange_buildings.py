@@ -91,14 +91,19 @@ def existing(folder, county):
     return sh.STRtree(keep)
 
 
-def streets(path):
+def streets(path, sectors=None):
     """Decode published LRS1 centerlines in the same half-metre grid."""
     raw = pinned(path, 5319704, STREETS)
     starts = np.frombuffer(raw, offset=64, count=768*6+1, dtype="<u4")
     records = np.frombuffer(raw, offset=18500, dtype=[("low", "<u4"), ("high", "<u2")])
     tiles = np.repeat(np.arange(len(starts)-1)//6, np.diff(starts).astype(int))
     # Include the neighbouring 4 km sectors for overhanging footprints.
-    keep = (tiles % 32 >= 17) & (tiles//32 <= 12)
+    if sectors is None:
+        keep = (tiles % 32 >= 17) & (tiles//32 <= 12)
+    else:
+        selected = {s+dx+32*dy for s in sectors for dx in (-1, 0, 1)
+                    for dy in (-1, 0, 1) if 0 <= s % 32+dx < 32}
+        keep = np.isin(tiles, sorted(selected))
     tiles, records = tiles[keep], records[keep]
     low, high = records["low"], records["high"].astype("u4")
     a, b = low & 2047, (low >> 11) & 2047

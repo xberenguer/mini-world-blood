@@ -21,7 +21,7 @@ The two Los Angeles County LAH1 layers add **2,641,552 County building records**
 | Raw bytes | 65,594,942 | 23,873,988 |
 | Gzip bytes | 45,625,745 | 15,114,777 |
 
-The 36,058 more detailed buildings remain in LAB1. The combined total is 2,677,610. A County outline can include several adjoining structures or a secondary wing. These records carry no occupancy information.
+The 36,058 more detailed buildings remain in LAB1. These five files contain 2,677,610 buildings. A separate [sparse repair file](BASINREPAIRS.md) restores 204 more outlines with no changes to these files. A County outline can include several adjoining structures or a secondary wing. These records carry no occupancy information.
 
 ## Sources
 
