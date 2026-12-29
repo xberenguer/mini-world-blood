@@ -1,5 +1,9 @@
 # Road verification record
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798594166884,13568,5824"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-anthem-signal.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-anthem-signal.gif?v=28r2" alt="Red tail lamps line up on Bicentennial Parkway and clear in stages." width="500"></picture></a>
+
+The Anthem signal shows the difference between a queue and a daily count.
+
 Review date 29 December 2026. The target is one real road system at every scale. This record covers the desktop renderer, from the original Las Vegas streets through the Mojave to Greater Los Angeles. Apply it to every extension. The guided drive, web previews and packaged desktop have separate rendering paths. Repeat the checks on each before claiming parity.
 
 A count describes a place, direction and time interval. A scheduled movement is the model assigning a vehicle to a path. One vehicle may occupy multiple links. A crossing is a passage at a reference line. A drawing is a visible sample after occlusion and zoom filters. Report each separately. No live traffic feed drives these replays.

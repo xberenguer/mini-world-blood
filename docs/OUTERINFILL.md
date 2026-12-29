@@ -1,5 +1,9 @@
 # Private outer infill
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798466400000,7236,1408"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-east-blocks.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-east-blocks.gif?v=28r2" alt="Long shadows move across roofs along the eastern survey boundary." width="500"></picture></a>
+
+The public survey shows the roof pattern before the private infill is added.
+
 This optional lots.bin adds 1,033 registered outlines to the 214,334 edition.
 It replaces one VLT1 file in a private test directory. The two published
 editions, download defaults and detail-layer CRC stay unchanged.

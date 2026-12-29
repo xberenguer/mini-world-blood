@@ -1,5 +1,9 @@
 # LA street traffic on the desktop
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-3200000,-300000,3300"><img src="../gallery/la-neighborhood.webp" alt="Residential streets and apartment courts west of Downtown LA." width="690"></a>
+
+These are the streets served by the local trip layer. The replay gives a geographic reference for the desktop schedules.
+
 The local street layer schedules 177,836 complete routes plus seven [partial routes](#partial-street-schedules). Of 178,399 paths in the raw Greater Los Angeles survey, 563 had been withheld in full for overlapping pavement. Of these, 556 remain fully withheld. Each of the seven reviewed routes stops at its overlap boundary or starts beyond it. Downtown's eight movements, Broadway, US 101 and the regional freeway clocks have their own coverage. A route means an oriented path through mapped road segments. A trip can traverse many segments. This is a simulation of movement.
 
 ## Where the numbers come from

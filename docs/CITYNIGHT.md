@@ -1,5 +1,9 @@
 # Private old-city night correction
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437600000,6072,365"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sunset-dark.webp?v=vegas1" alt="Dark park grounds with lit roads at Sunset Park." width="690"></a>
+
+Use the edge of the park to compare unlit ground against nearby lamps. This public camera shows the baseline.
+
 `urban-night.bin` is optional. The native [Summerlin loader](../src/summerlin.blood#L65) offers it once after CNP1 and DKS1 registration, before seasonal registration. Omit it to restore the original exposure. Keep the six neutral survey files, canopy, deck companion, artwork and model registrations unchanged. No regional, browser, overview, vehicle or frame-time code changes.
 
 ## Inputs and limits

@@ -1,5 +1,9 @@
 # A cart, a practice and afternoon light
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1797291000000,22136,-16342"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-callville.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-callville.gif?v=28r2" alt="The shoreline and marina at Callville Bay." width="560"></picture></a>
+
+Start at the marina to find the first of the three locations.
+
 [Replays 182–184](EVENTS.md#two-park-dates-and-three-regional-details)
 use the optional [regional map](VALLEYPLAN.md). These are review targets.
 The December 28, 2026 project records supply the locations and references.

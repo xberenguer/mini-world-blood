@@ -6,6 +6,28 @@
 
 ## 29 December 2026
 
+### Combined desktop and Baker verification
+
+This tree joins the Linux desktop work in #174 and the [Baker
+camera](docs/world/BAKER.md#follow-the-boulevard) in #175. The regional
+desktop controls in [Desktop](docs/world/DESKTOP.md) apply to Linux.
+The Mac wallpaper still presents the Vegas camera. The Mac command line
+can render LA, the drive and Earth separately.
+
+The Apple Silicon release passed 2,985 guarded tests, 656 full printable
+frames, five fixed views with rewind and two 96-frame resize runs. Two
+signed window runs passed with four backing sizes. In the last run one
+submission gap reached 66 ms. The browser worker and local Chrome build
+completed the drive, including 48 reference views and the Baker camera.
+The Spring Street stop changes the default journey to 15,883,682 ms.
+The updated timing and frame checks use native Blood output.
+
+Next, connect the Cocoa window to the shared atlas and LA survey without
+changing click-through or the held Vegas view. Invalidate cached upload
+rows on both scene transitions. Exercise zoom, drag, return to the Strip,
+restart, missing maps and the weather clock in a signed build before
+claiming desktop parity. Check Linux and the published viewer separately.
+
 ### Beyond I-15
 
 [Explore the Mojave offline](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-regional-20261229/Regional.html) or compare

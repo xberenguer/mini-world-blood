@@ -1,5 +1,9 @@
 # Lake Mead ground materials
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1797364800000,22136,-16342"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-callville-noon.webp?v=28r2" alt="Daylight on Callville Bay and the shoreline around its marina." width="690"></a>
+
+Compare the public shoreline with the optional material grids below.
+
 Hemenway and Callville use two optional, independently checked native
 grids. Keep the original [ridge](TERRAIN-BUILD.md), the [LMD1 shore
 correction](../tools/terrain/mead.py) and both MGD1 files outside Git.

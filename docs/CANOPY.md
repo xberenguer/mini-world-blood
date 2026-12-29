@@ -1,5 +1,9 @@
 # Survey trees and parked cars
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798466400000,-10931,-2497"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/homes-summerlin.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/homes-summerlin.gif?v=vegas1" alt="Sunlight moves across the rooflines and streets in Summerlin." width="580"></picture></a>
+
+Compare roofs and streets first. The public view uses the base survey, so the optional tree and parking estimates may be absent.
+
 The optional native companion uses inferred detail from the survey brush.
 It contains no live counts, vehicle identities or artwork. Keep both survey
 bakes, the generated companion and the private checks outside Git.

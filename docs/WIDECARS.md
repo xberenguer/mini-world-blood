@@ -1,5 +1,9 @@
 # Regional traffic in the overview
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,9984,8880"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-sloan.webp?v=28r2" alt="Regional roads around Sloan at the southern valley edge." width="690"></a>
+
+Trace the road alignments at Sloan before checking traffic at a wider scale.
+
 The overlay uses the registered [VFO1 traffic](REGIONALTRAFFIC.md) outside
 the illustrated city. It has no feed, route generator or new demand table.
 One aggregate represents existing simulated tickets in a single direction,

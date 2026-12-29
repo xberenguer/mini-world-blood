@@ -1,5 +1,9 @@
 # Count-supported old-city through traffic
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798942500000,1740,1408"><img src="https://xberenguer.github.io/mini-world-blood/gallery/traffic.webp?v=vegas1" alt="Traffic on the approach to the stadium before a game." width="690"></a>
+
+The stadium approach gives a point of comparison for local and through traffic. The counter locations are listed below.
+
 At field 128, centre (3759,-1009) means signed pan (2479,-1841).
 The old-city map owns this entire field. Its local Strip, northern and
 southern streams miss these streets. Regional VFO1 both rejects the

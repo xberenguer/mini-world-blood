@@ -1,5 +1,9 @@
 # I-15 through the illustrated and surveyed city
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437600000,1360,1060"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/marquees-i15.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/marquees-i15.gif?v=vegas1" alt="I-15 traffic passes between the stadium sign and Mandalay Bay." width="285"></picture></a>
+
+Follow one pair of headlights past the signs on the illustrated section of I-15.
+
 The same freeway crosses two NDOT stations. Four original streams start
 from linked outward and return bookings. Their 960 and 720 hourly slots
 per direction, multiplied by attendance, cannot reproduce freeway totals.

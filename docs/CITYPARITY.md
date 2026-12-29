@@ -1,5 +1,9 @@
 # Las Vegas to Los Angeles feature parity
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437724000,0,0"><img src="https://xberenguer.github.io/mini-world-blood/gallery/strip.webp?v=vegas1" alt="The High Roller and fountains in the Las Vegas night view." width="690"></a>
+
+Compare the Strip at night with the [Los Angeles skyline](la/README.md).
+
 **Review snapshot · 29 December 2026 · Ohio `38ab911`**
 
 The reference target is the **Linux wallpaper at 1×**. The baseline covers source and pinned survey data. The checks below still need a release build, real playback and timings. Record macOS and browser results separately.

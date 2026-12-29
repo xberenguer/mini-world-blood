@@ -1,5 +1,9 @@
 # Flamingo Road at Las Vegas Boulevard, New Year's Eve 2026
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798560591000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rtc-202-strip.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rtc-202-strip.gif?v=vegas1" alt="Coaches pull away on opposite sides of the Strip pedestrian bridges." width="255"></picture></a>
+
+This is the ordinary crossing. Compare it with the December 31 restrictions below.
+
 The [Dec 21 visitor guide](https://www.visitlasvegas.com/experience/post/cue-the-fireworks/)
 puts the pedestrian Strip between Russell and Sahara. Vehicle restrictions
 may begin at 17:30 Pacific on Dec 31. Full closure is expected by 20:00.

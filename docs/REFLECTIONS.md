@@ -1,5 +1,9 @@
 # Light on glass and water
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437930000,-400,-880"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rw-glass-night.webp?v=vegas1" alt="Light on the glass at Resorts World after sunset." width="310"></a>
+
+Compare the illuminated panels with the glass beside them.
+
 Look near the top of the Home view. The concave face at Wynn looks in
 different directions along its length. Encore curves the other way.
 The white roof of the gold tower and the two Resorts World video meshes

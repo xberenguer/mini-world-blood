@@ -1,5 +1,9 @@
 # Three roads across the illustrated Strip
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798682527000,1740,1408"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/strip-green.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/strip-green.gif?v=vegas1" alt="Brake lights clear at Russell Road on Las Vegas Boulevard." width="450"></picture></a>
+
+Watch the signal release one queue at a time. Compare the movement with the hourly counts below.
+
 [Road checks](ROADCHECKS.md) exercise both directions at named counter locations. These are estimates of historical traffic at Pacific local time. The replay has no live count feed or origin and destination survey.
 
 ## How to reproduce the volumes

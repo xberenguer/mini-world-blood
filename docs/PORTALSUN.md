@@ -1,5 +1,9 @@
 # Sunlight at the illustrated Strip crossings
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437724000,0,0"><img src="https://xberenguer.github.io/mini-world-blood/gallery/strip-day.webp?v=vegas1" alt="A day of moving sunlight across the central Las Vegas Strip." width="690"></a>
+
+Use the moving shadows to check which deck should shade the lanes below.
+
 The original 1280 by 832 plate owns the shapes. The Nevada extract
 dated 2026-12-26 confirms the crossing order. Positions below are in
 central source samples. The OSM way IDs identify the evidence.

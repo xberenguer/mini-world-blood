@@ -1,5 +1,9 @@
 # Boulder Beach and Hemenway ground
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1797364800000,25032,-9710"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-harbor-noon.webp?v=28r2" alt="Exposed shoreline and rows of slips at Hemenway Harbor." width="690"></a>
+
+Use the public harbor view to locate the shoreline. The extra ground samples below require the optional companion.
+
 The optional BBD1 companion adds daylight ground materials to detailed tiles and
 the neutral overview baker. Place the same `boulder.bin` beside `mead.bin` for
 both. Rebuild the day overview when adding or removing it. The night endpoint
