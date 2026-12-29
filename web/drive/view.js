@@ -222,6 +222,9 @@ $('rate').onchange=()=>{if (playing && lastFrame) {offset=lastFrame.elapsed;anch
 $('stop').onchange=event=>{
   const value=event.target.value;
   const replays={
+    'jean-dry':[1693090466798,39553500,14000],
+    'jean-rain':[1693695266798,39553500,14000],
+    'jean-clear':[1694300066798,39553500,14000],
     'ford-rain':[1707109961109,332499700,1500],
     'desert-rain':[1707150697747,135999900,2220],
     'wash-rain':[1707150697747,337770120,5200],
@@ -313,9 +316,12 @@ document.addEventListener('visibilitychange',()=>{if (document.hidden && playing
 async function init() {
   if (!ctx || !globalThis.DecompressionStream || !crypto.subtle) throw new Error('Use a recent browser with WebAssembly and gzip support.');
   const nodes=document.querySelectorAll('script[type="application/octet-stream"]');
-  const files=Array.from(nodes,el=>{
+  // The full historical sky can be larger than the terrain. Validate
+  // each layer against the exact edition selected by the assembler.
+  if (nodes.length!==driveSizes.length) throw new Error('Missing drive layer.');
+  const files=Array.from(nodes,(el,i)=>{
     const {size,digest,archive}=el.dataset;
-    if (!/^[a-f0-9]{64}$/.test(digest) || !Number.isSafeInteger(+size) || +size<=0 || +size>35942464) {
+    if (!/^[a-f0-9]{64}$/.test(digest) || size!==String(driveSizes[i])) {
       throw new Error('Invalid layer manifest.');
     }
     if (archive) {
