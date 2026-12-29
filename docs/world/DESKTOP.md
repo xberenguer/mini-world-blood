@@ -71,3 +71,16 @@ Run tools/pack_pacific.py with the four pinned arrays, the independent
 radiance.npy and an output file. The packer verifies the input hashes.
 The renderer verifies header and CRC before use. If the pack is absent
 or damaged the original Earth survey still works.
+
+## Extra LA ground
+
+The optional la-near.bin layer applies the existing material palette to
+70.00406 km² adjoining the three detailed districts. It uses derived
+two-metre classes from USDA Farm Production and Conservation Business
+Center, Geospatial Enterprise Operations, [NAIP California imagery](https://catalog.data.gov/dataset/national-agriculture-imagery-program-naip-imagery)
+acquired May 6, 2024. Ambiguous hard surfaces use neutral material.
+The 35 samples without reliable near-infrared data keep the lower layer.
+The packet excludes every registered district cell and carries no fixed
+illumination, building geometry or traffic. Its outermost 256 m blend
+into the regional terrain. Its SHA-256 is
+515b6bce2043bb33df468546b436cdb76c5b9bac2bcbd4e979b1ba173f76be6f.
