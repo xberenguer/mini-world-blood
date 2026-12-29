@@ -1,5 +1,11 @@
 # A windy night at Bellagio
 
+| Dec 31, 2021 · 8 p.m. PST | 8:15 p.m. · simulated return |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1641009613500,384,302,wx"><img src="gallery/weather-vegas-hold.webp" alt="Bellagio Lake during the cancelled 8 p.m. show" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1641010513500,384,302,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-fountains.webp"><img src="gallery/weather-vegas-fountains.gif" alt="Simulated curtain of jets on the next quarter hour" width="100%"></picture></a> |
+
+[Still frame](gallery/weather-vegas-fountains.webp) · [Other weather replays](world/WEATHER.md)
+
 The [resort schedule](https://bellagio.mgmresorts.com/en/entertainment/fountains-of-bellagio.html)
 allows weather cancellations. The [Las Vegas Review-Journal](https://neon.reviewjournal.com/new-years-eve-in-vegas/winds-threaten-but-dont-stop-las-vegas-new-years-eve-fireworks-2505476/)
 reported that the **8 p.m. show on December 31, 2021** was cancelled.

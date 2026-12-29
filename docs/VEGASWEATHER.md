@@ -1,10 +1,17 @@
 # Local weather in the Las Vegas desktop view
 
+| Feb 5, 2024 · 1:56 p.m. PST | Feb 12 · the same hour |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707170160000,384,302,wx"><img src="gallery/weather-vegas-rain.webp" alt="Rain in the Las Vegas street survey near Bellagio" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707774960000,384,302,wx"><img src="gallery/weather-vegas-clear.webp" alt="The same stretch of the Strip a week later" width="100%"></a> |
+
+Click a picture to open the public street survey with archived observations. [Weather guide](world/WEATHER.md) · [Wind hold](BELLAGIOWIND.md)
+
 With `--city-weather` or `--desktop-live` and live feeds enabled, put either
 or both regular files in the working directory before startup.
 
 * `regional-weather.csv` supplies station reports (up to 512 KiB).
-* `regional-skies.bin` supplies up to eight MWX1 scans.
+* `regional-replay.csv` supplies the public replay set if no local report file is present.
+* `regional-skies.bin` supplies 18 MWX1 scans in the public edition.
 
 Each file is checked independently. An invalid, missing or linked file
 contributes nothing. Loading adds no network requests. Going offline
