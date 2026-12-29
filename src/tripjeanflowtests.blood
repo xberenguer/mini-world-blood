@@ -1,0 +1,93 @@
+namespace projector
+
+test "Jean flood uses all six observed northbound quarters without changing previous Saturdays" {
+    let r=trip_example()
+    let f=trip_frame()
+    let start=1693701103391i64
+    let mark=JEAN_FLOW_DRIVER
+    assert trip_prepare_replay(mut f,r,start,true)
+    let dt=trip_at_metres(f.plan,mark)
+    for stamp in [JEAN_FLOW_FIRST,1693702800000,1693704740000,JEAN_FLOW_LAST-1] {
+        assert trip_jean_flow_focus(true,f.plan,stamp-dt,mark)==stamp
+        assert trip_jean_flow_focus(false,f.plan,stamp-dt,mark)==0
+        assert trip_jean_flow_focus(true,f.plan,stamp-dt,mark-4600.0)==0
+    }
+    for stamp in [1693098000000i64,1694307600000,1693696920000,JEAN_FLOW_FIRST-1,JEAN_FLOW_LAST] {
+        assert trip_jean_flow_focus(true,f.plan,stamp-dt,mark)==0
+    }
+}
+
+test "Jean flood counts each observed ticket once and preserves the same admission while visible" {
+    let expected=[46i32,69,51,12,6,2,11,12,3,48,109,103,74,158,152,111,218,249]
+    let phase=trip_period(JEAN_FLOW_FIRST,24)
+    for lane in 0i32..3 {
+        let clock=trip_north_clock(TRIP_JEAN_PIN,lane,false)
+        let start=std.f64.floor((phase-clock)/1.5).to_i32()-2
+        let previous= -200.0f64
+        let radius=0.0f64
+        for b in 0i32..6 {
+            let k=(3*b+lane).to_u64()
+            let count=0i32
+            let last=0i32
+            let next=65536i32
+            let first=start+b*600
+            for j in first..first+605 {
+                let key=(j%65536+65536)%65536
+                let s=clock+1.5*j.to_f64()+trip_north_offset(key,lane)-phase
+                let dt=std.f64.round(s*1000.0).to_i64()
+                if dt<0 || dt/900000!=b.to_i64() {continue}
+                let stamp=JEAN_FLOW_FIRST+dt
+                let rank=grain(key,1968+lane)
+                let weight=trip_jean_flow_admit(stamp,stamp,clock,key,lane,0.5)
+                if weight==1.0 {
+                    count+=1
+                    last=std.num.max(last,rank)
+                    let r=if trip_north_truck(key,lane) {10.2f64} else {2.5}
+                    // The speed map's worst derivative is above 0.72.
+                    assert 0.72*(24.2+lane.to_f64()*3.2)*(s-previous)>r+radius
+                    previous=s
+                    radius=r
+                } else {
+                    assert weight==0.0
+                    next=std.num.min(next,rank)
+                }
+                for lag in [ -120001i64, -1,1,119999] {
+                    let age=clock+lag.to_f64()/1000.0
+                    assert trip_jean_flow_admit(stamp+60000,stamp+lag,age,key,lane,0.5)==weight
+                    assert trip_jean_flow_admit(stamp-120000,stamp+lag,age,key,lane,0.5)==0.5
+                }
+            }
+            assert count==expected[k] && last<next
+            assert (last+next+1)/2==JEAN_FLOW_CUT[k]
+        }
+    }
+}
+
+test "Jean flood lane speeds change continuously and keep the detector at its measured position" {
+    let pin=TRIP_JEAN_PIN
+    for lane in 0i32..3 {
+        let base=24.2+lane.to_f64()*3.2
+        for stamp in [JEAN_FLOW_FIRST-1,JEAN_FLOW_FIRST,JEAN_FLOW_LAST,JEAN_FLOW_LAST+1] {
+            assert trip_jean_flow_speed(stamp,lane)==base
+            if stamp!=JEAN_FLOW_FIRST {
+                assert trip_jean_flow_admit(stamp,stamp,trip_north_clock(pin,lane,false),0,lane,0.3)==0.3
+            }
+        }
+        for k in 0i64..6 {
+            let mid=JEAN_FLOW_FIRST+k*900000+450000
+            assert trip_jean_flow_move(pin,lane,mid).0==pin
+            let d=trip_jean_flow_move(pin+base*0.01,lane,mid).0-pin
+            assert std.f64.abs(d*100.0-JEAN_FLOW_MPS[(3*k+lane.to_i64()).to_u64()])<0.0001
+            for i in -1200i32..1201 {
+                let x=pin+i.to_f64()
+                let y=trip_jean_flow_move(x,lane,mid).0
+                assert std.f64.abs(y-x)<120.0
+                assert trip_jean_flow_move(x+1.0,lane,mid).0-y>0.72
+            }
+        }
+        for i in 0i64..5400 {
+            let ms=JEAN_FLOW_FIRST+i*1000
+            assert std.f64.abs(trip_jean_flow_speed(ms,lane)-trip_jean_flow_speed(ms+1000,lane))<0.1
+        }
+    }
+}
