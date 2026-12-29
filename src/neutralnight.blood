@@ -1,0 +1,111 @@
+namespace projector
+
+// Private --prepare-overview only. ULN1 comes from the neutral street
+// brush. Its gaps hold every DKS1 deck sample, the illustrated plate,
+// model registrations and all night surfaces finished during attachment.
+// Both western CRCs are pinned in neutral_western. The replay SUN1
+// binds the three other files, including their different deck finishes.
+const NEUTRAL_ULN_SIZE:u64=40613161
+
+priv fn neutral_lamp_edition(sun:[u8])->bool {
+    sun.len()==21286668 && std.bytes.load_u32_le(sun,8)==0xe5ac6e57 &&
+        std.bytes.load_u32_le(sun,12)==0xcce42817 && std.bytes.load_u32_le(sun,16)==0x01b94d9c &&
+        std.bytes.load_u32_le(sun,sun.len()-4)==0x68ccdf78
+}
+
+// Validate every changed source RGB before writing any sheet. Values
+// are modular RGB24 differences. No inversion of bloom or exposure.
+@overflow(wrap)
+priv fn neutral_lamp_plane(mut words:[u32],mut bytes:[u8],raw:[u8],sheet:u64,paint:bool)->bool {
+    let d=64+24*sheet
+    let start=if sheet==0 {184u64} else {std.bytes.load_u32_le(raw,d-24).to_u64()}
+    let end=std.bytes.load_u32_le(raw,d).to_u64()
+    let packed=words.len()==0
+    let area=if packed {bytes.len()/3} else {words.len()}
+    if start<184 || start+65536>=end || end>raw.len()-4 ||
+            std.bytes.load_u32_le(raw,d+4).to_u64()!=area {return false}
+    let pos=start+65536
+    let at=0u64
+    let count=0u64
+    let hash=14695981039346656037u64
+    while pos<end {
+        let code=raw[pos].to_u64()
+        pos+=1
+        if code>=224 && code<255 {
+            let skip=code-223
+            if code==254 {
+                if pos+4>end {return false}
+                skip=std.bytes.load_u32_le(raw,pos).to_u64()
+                if skip<31 {return false}
+                pos+=4
+            }
+            if skip>area-at {return false}
+            at+=skip
+            continue
+        }
+        if at>=area {return false}
+        let delta=0u32
+        if code==255 {
+            if pos+3>end {return false}
+            delta=std.bytes.load_u32_le(raw,pos)&0xffffff
+            pos+=3
+        } else {
+            let key=code
+            if key>=160 {
+                if pos>=end {return false}
+                key=256*(key-160)+raw[pos].to_u64()
+                pos+=1
+            }
+            delta=std.bytes.load_u32_le(raw,start+4*key)
+        }
+        if delta==0 || delta>0xffffff {return false}
+        let j=3*at
+        let old=if packed {bytes[j].to_u32()|(bytes[j+1].to_u32()<<8)|(bytes[j+2].to_u32()<<16)} else {words[at]}
+        if !paint {hash=(hash^old.to_u64())*1099511628211}
+        else {
+            let c=(old+delta)&0xffffff
+            if packed {
+                bytes[j]=(c&255).to_u8()
+                bytes[j+1]=((c>>8)&255).to_u8()
+                bytes[j+2]=(c>>16).to_u8()
+            } else {words[at]=c}
+        }
+        at+=1
+        count+=1
+    }
+    at==area && count==std.bytes.load_u32_le(raw,d+8).to_u64() &&
+        (paint || hash==std.bytes.load_u64_le(raw,d+16))
+}
+
+priv fn neutral_lamp_pass(mut map:South,raw:[u8],paint:bool)->bool {
+    let empty=[0u8]
+    let none=[0u32]
+    if !neutral_lamp_plane(mut map.dark,mut empty[..0],raw,0,paint) {return false}
+    let .Some(n)=move map.north else {map.north=.None;return false}
+    let north=neutral_lamp_plane(mut n.dark,mut empty[..0],raw,1,paint)
+    map.north=.Some(move n)
+    if !north {return false}
+    let .Some(v)=move map.valley else {map.valley=.None;return false}
+    let valley=neutral_lamp_plane(mut none[..0],mut v.bytes[32+3*VALLEY_SIZE..32+6*VALLEY_SIZE],raw,2,paint)
+    map.valley=.Some(move v)
+    if !valley {return false}
+    let .Some(w)=move map.west else {map.west=.None;return false}
+    let west=neutral_lamp_plane(mut none[..0],mut w[32+3*WEST_AREA..WEST_CAST],raw,3,paint)
+    map.west=.Some(move w)
+    if !west {return false}
+    let .Some(s)=move map.summerlin else {map.summerlin=.None;return false}
+    let last=neutral_lamp_plane(mut none[..0],mut s[32+3*WEST_AREA..WEST_CAST],raw,4,paint)
+    map.summerlin=.Some(move s)
+    last
+}
+
+priv fn neutral_city_night(mut map:South,sun:[u8])->bool needs {std.sys.Fs} {
+    if !neutral_lamp_edition(sun) || !summerlin_ready(map) {return false}
+    let file=try {std.sys.Fs.read_regular_bounded_nofollow("urban-night.bin",NEUTRAL_ULN_SIZE)?}
+        catch {std.sys.IoError{..}=>return false}
+    let raw=file.view_of()
+    raw.len()==NEUTRAL_ULN_SIZE && std.bytes.load_u32_le(raw,0)==0x314e4c55 &&
+        std.bytes.load_u32_le(raw,4)==1798320081 && std.bytes.load_u32_le(raw,raw.len()-4)==0xa5177bc4 &&
+        std.hash.crc32c(raw[..raw.len()-4])==0xa5177bc4 &&
+        neutral_lamp_pass(mut map,raw,false) && neutral_lamp_pass(mut map,raw,true)
+}
