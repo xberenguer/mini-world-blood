@@ -1,0 +1,270 @@
+namespace projector
+
+// SPV1, a short approved USGS hydrograph. Never infer a river stage
+// from the weather, or apply this station to an unrelated reach.
+const LA_SEPULVEDA_BYTES:u64=1556
+const SEP_FIRST:i64=1706947200000
+const SEP_STEP:i64=900000
+const SEP_LAST:i64=SEP_FIRST+384*SEP_STEP
+
+fn la_sepulveda_valid(data:[u8])->bool {
+    data.len()==LA_SEPULVEDA_BYTES && std.bytes.load_u32_le(data,0)==0x31565053 &&
+        std.bytes.load_u32_le(data,4)==11092450 && std.bytes.load_u32_le(data,8)==1706947200 &&
+        std.bytes.load_u32_le(data,12)==900 && std.hash.crc32c(data)==0x5fe5d5c0
+}
+
+@derive(Copy)
+struct SepWater {observed:bool=false,rise:f64=0.0,current:f64=0.0}
+
+// A local NAVD88 surface of 199.93 m at the survey reference section.
+// Adjust the exposed wall by the measured difference there. Preserve
+// the surveyed fall and width, even when the approved series is absent.
+priv fn sep_water(word:u32)->SepWater {
+    let feet=(65513+(word>>20)).to_f64()*0.01
+    let cfs=(word&0xfffff).to_f64()*0.1
+    SepWater{observed:true,rise:feet*0.3048-199.93,
+        current:std.f64.sqrt(std.f64.min(cfs/17400.0,1.0))}
+}
+
+priv fn sep_read(data:[u8],ms:i64)->SepWater {
+    if ms<SEP_FIRST || ms>SEP_LAST || !la_sepulveda_valid(data) {return SepWater{}}
+    let i=((ms-SEP_FIRST)/SEP_STEP).to_u64()
+    sep_water(std.bytes.load_u32_le(data,16+i*4))
+}
+
+@derive(Copy)
+struct SepSlice {
+    s:f64,edge:MapPin,lip:MapPin,water:MapPin,far:MapPin,near:MapPin,depth:f64
+}
+
+priv fn sep_section(v:LaView,i:u64,rise:f64)->SepSlice {
+    let (s,x,y,e,n,w,h)=SEP_SECTION[i]
+    let mid=la_xy(v, -20480.0+0.1*x.to_f64(),12257.0+0.1*y.to_f64(),0.0)
+    let dx=v.zoom*(0.277079*e.to_f64()-0.267761*n.to_f64())/1000.0
+    let dy=v.zoom*( -0.186376*e.to_f64()-0.195327*n.to_f64())/1000.0
+    let r=w.to_f64()*0.01
+    let d=h.to_f64()*0.01-rise
+    let lip=MapPin{x:mid.x+dx*r,y:mid.y+dy*r}
+    SepSlice{s:s.to_f64(),lip:lip,edge:MapPin{x:mid.x-dx*r,y:mid.y-dy*r},
+        water:MapPin{x:lip.x,y:lip.y+0.2725*v.zoom*d},
+        far:MapPin{x:mid.x+dx*(r+3.1),y:mid.y+dy*(r+3.1)},
+        near:MapPin{x:mid.x-dx*(r+3.1),y:mid.y-dy*(r+3.1)},depth:d}
+}
+
+@inline
+priv fn sep_mix(a:MapPin,b:MapPin,u:f64)->MapPin {
+    MapPin{x:a.x+u*(b.x-a.x),y:a.y+u*(b.y-a.y)}
+}
+
+priv fn sep_visible(v:LaView)->bool {
+    if v.zoom<0.23 || v.zoom>48.0 {return false}
+    let p=la_xy(v, -20510.0,12300.0,0.0)
+    let x=383.0*v.zoom+3.0
+    let y=196.0*v.zoom+3.0
+    p.x>= -x && p.x<=1280.0+x && p.y>= -y && p.y<=832.0+y
+}
+
+@derive(Copy)
+struct SepInk {
+    walk:u32,wall:u32,dark:u32,foam:u32,rim:u32,water:u32,low:u32
+}
+
+priv fn sep_ink(light:BasinLight,r:SepWater)->SepInk {
+    let sky=light.sky
+    let s=roof_curve((r.current-0.06)/0.78)
+    let water=earth_tint(0x426f71,0x897156,s)
+    SepInk{walk:sun_pixel(0xa3937b,0x262837,sky),wall:sun_pixel(0x978973,0x212836,sky),
+        rim:sun_pixel(0xe4d7b6,0x646278,sky),dark:sun_pixel(0x393637,0x080e1b,sky),
+        foam:sun_pixel(earth_tint(0x9abdbb,0xfff4d9,s),0x778c9e,sky),
+        water:sun_pixel(water,earth_tint(0x132939,0x413946,s),sky),
+        low:sun_pixel(earth_tint(0x1f4247,0x513f34,s),0x0a1622,sky)}
+}
+
+priv fn sep_strip(mut g:[u32],a:MapPin,b:MapPin,p:MapPin,q:MapPin,
+        lower:f64,upper:f64,ink:u32,power:i32) {
+    la_plane(mut g,[],sep_mix(a,p,lower),sep_mix(b,q,lower),
+        sep_mix(b,q,upper),sep_mix(a,p,upper),ink,power)
+}
+
+// Clip to the exposed reach between the far waterline and the top
+// of the near wall. Sunlight from either side leaves an opposing cast.
+priv fn sep_wall_shadow(mut g:[u32],v:LaView,l:BasinLight,a:SepSlice,b:SepSlice,power:i32) {
+    if l.strength<=0 {return}
+    let dx=b.water.x-a.water.x
+    let dy=b.water.y-a.water.y
+    let width=dx*(a.edge.y-a.water.y)-dy*(a.edge.x-a.water.x)
+    if width<0.0001 {return}
+    let ratio=std.f64.clamp(v.zoom*a.depth*(dx*l.shift.y-dy*l.shift.x)/width, -1.0,1.0)
+    let start=if ratio>0.0 {0.0f64} else {1.0+ratio}
+    let end=if ratio>0.0 {ratio} else {1.0f64}
+    sep_strip(mut g,a.water,b.water,a.edge,b.edge,start,end,0x0a1221,power*l.strength/260)
+}
+
+priv fn sep_surface(mut g:[u32],v:LaView,a:SepSlice,b:SepSlice,c:SepInk,
+        r:SepWater,ms:i64,power:i32) {
+    if v.zoom<0.8 {return}
+    let seed=a.s.to_i32()
+    let flow=r.current
+    let count=(3.0+flow*18.0).to_i32()
+    let phase=if r.observed {(ms-SEP_FIRST).to_f64()*(0.000007+0.000052*flow)} else {0.0}
+    for j in 0i32..count {
+        let h=grain(seed,j)
+        let k=grain(j,seed)
+        let u=phase*(0.84+0.000005*k.to_f64())+h.to_f64()/65536.0
+        let t=u-std.f64.floor(u)
+        let w=0.09+(k&255).to_f64()*0.0032
+        let p=sep_mix(a.water,a.edge,w)
+        let q=sep_mix(b.water,b.edge,w)
+        let t0=std.f64.max(0.0,t-0.04)
+        let t1=std.f64.min(1.0,t+0.05+((h>>8)&7).to_f64()*0.013)
+        let shine=if h&8==0 {c.low} else {c.foam}
+        let fade=std.f64.min(1.0,6.0*std.f64.min(t,1.0-t))
+        let alpha=(power.to_f64()*(0.26+0.56*flow)*fade).to_i32()
+        la_brush(mut g,[],v,sep_mix(p,q,t0),sep_mix(p,q,t1),
+            std.f64.max(0.48,v.zoom*(0.05+0.118*flow)),shine,alpha,false)
+    }
+}
+
+priv fn sep_ribbon(mut g:[u32],v:LaView,l:BasinLight,a:SepSlice,b:SepSlice,
+        c:SepInk,r:SepWater,ms:i64) {
+    let pad=7.0*v.zoom+2.0
+    if a.lip.x>1280.0+pad || b.edge.x< -pad ||
+            std.f64.max(a.edge.y,b.edge.y)< -pad ||
+            std.f64.min(a.lip.y,b.lip.y)>832.0+pad {return}
+    let strength=roof_curve((v.zoom-0.23)/0.65)
+    let power=std.f64.round(256.0*strength).to_i32()
+    if power<1 {return}
+    la_plane(mut g,[],a.far,b.far,b.lip,a.lip,c.walk,power*3/4)
+    la_plane(mut g,[],a.lip,b.lip,b.water,a.water,c.wall,power)
+    sep_strip(mut g,a.lip,b.lip,a.water,b.water,0.78,1.0,c.dark,power/2)
+    la_plane(mut g,[],a.water,b.water,b.edge,a.edge,c.water,power)
+    sep_strip(mut g,a.water,b.water,a.edge,b.edge,0.0,0.125,c.low,power*2/3)
+    sep_strip(mut g,a.water,b.water,a.edge,b.edge,0.49,0.76,c.foam,power/9)
+    sep_surface(mut g,v,a,b,c,r,ms,power)
+    sep_wall_shadow(mut g,v,l,a,b,power)
+    la_plane(mut g,[],a.edge,b.edge,b.near,a.near,c.walk,power*3/4)
+    if v.zoom<0.9 {return}
+    let cap=std.f64.max(0.65,v.zoom*0.19)
+    la_brush(mut g,[],v,a.lip,b.lip,cap,c.rim,power*7/8,false)
+    la_brush(mut g,[],v,a.edge,b.edge,cap,c.rim,power*7/8,false)
+    la_brush(mut g,[],v,a.far,b.far,cap*0.61,c.dark,power*2/3,false)
+    la_brush(mut g,[],v,a.near,b.near,cap*0.61,c.dark,power*2/3,false)
+    if v.zoom>=3.5 {
+        let count=std.f64.ceil((b.s-a.s)/8.0).to_i32()
+        for i in 0i32..count {
+            let t=i.to_f64()/count.to_f64()
+            la_brush(mut g,[],v,sep_mix(a.lip,b.lip,t),sep_mix(a.water,b.water,t),
+                0.046*v.zoom,c.dark,power/2,false)
+        }
+    }
+}
+
+// Deck corners from B23 returns. The main road network will draw lanes,
+// lights and traffic on this grade. Only the river sits below it.
+priv fn sep_rail(mut g:[u32],v:LaView,p:MapPin,q:MapPin,c:SepInk,foot:bool) {
+    let w=std.f64.max(0.5,v.zoom*0.086)
+    let h=0.28*v.zoom
+    let a=MapPin{x:p.x,y:p.y-h}
+    let b=MapPin{x:q.x,y:q.y-h}
+    la_brush(mut g,[],v,p,q,w*1.5,c.dark,240,false)
+    la_brush(mut g,[],v,a,b,w,c.rim,246,false)
+    if v.zoom<3.0 {return}
+    let spans=if foot {7i32} else {9}
+    for k in 0i32..=spans {
+        let t=k.to_f64()/spans.to_f64()
+        let u=sep_mix(p,q,t)
+        la_brush(mut g,[],v,u,sep_mix(a,b,t),w,c.dark,222,false)
+        if foot && k<spans {
+            la_brush(mut g,[],v,u,sep_mix(a,b,(k+1).to_f64()/spans.to_f64()),w,c.wall,241,false)
+        }
+    }
+}
+
+priv fn sep_decks(mut g:[u32],v:LaView,l:BasinLight,c:SepInk) {
+    // Two ramps, both I-405 directions, service footbridge, Sepulveda
+    // Boulevard and Kester Avenue. Each row goes clockwise from upstream.
+    for (x1,y1,x2,y2,x3,y3,x4,y4,foot) in [
+        ( -20822.0f64,12449.7f64, -20807.4f64,12436.9f64, -20818.3f64,12422.5f64, -20832.9f64,12435.3f64,false),
+        ( -20763.2,12402.7, -20719.3,12372.0, -20718.6,12350.4, -20764.0,12381.1,false),
+        ( -20465.8,12259.2, -20464.5,12258.7, -20470.2,12244.7, -20471.5,12245.2,true),
+        ( -20450.6,12254.8, -20419.4,12243.5, -20419.3,12224.3, -20450.5,12235.6,false),
+        ( -19646.0,11965.0, -19621.8,11952.1, -19621.5,11926.9, -19645.8,11940.1,false)] {
+        let a=la_xy(v,x1,y1,0.0)
+        let b=la_xy(v,x2,y2,0.0)
+        let p=la_xy(v,x3,y3,0.0)
+        let q=la_xy(v,x4,y4,0.0)
+        // The skewed I-405 deck can intersect a clip while its first
+        // corner is over 26 projected units beyond the opposite edge.
+        let shadow=3.0*v.zoom
+        let margin=shadow+3.0
+        if std.f64.max(std.f64.max(a.x,b.x),std.f64.max(p.x,q.x))< -margin ||
+                std.f64.min(std.f64.min(a.x,b.x),std.f64.min(p.x,q.x))>1280.0+margin ||
+                std.f64.max(std.f64.max(a.y,b.y),std.f64.max(p.y,q.y))< -margin ||
+                std.f64.min(std.f64.min(a.y,b.y),std.f64.min(p.y,q.y))>832.0+margin {continue}
+        let dx=std.f64.clamp(l.shift.x*4.0*v.zoom, -shadow,shadow)
+        let dy=std.f64.clamp(l.shift.y*4.0*v.zoom, -shadow,shadow)
+        if l.strength>0 {
+            la_plane(mut g,[],MapPin{x:a.x+dx,y:a.y+dy},MapPin{x:b.x+dx,y:b.y+dy},
+                MapPin{x:p.x+dx,y:p.y+dy},MapPin{x:q.x+dx,y:q.y+dy},0x0a1320,l.strength)
+        }
+        let depth=v.zoom*(if foot {0.12f64} else {0.37})
+        la_plane(mut g,[],a,q,MapPin{x:q.x,y:q.y+depth},MapPin{x:a.x,y:a.y+depth},c.dark,253)
+        la_plane(mut g,[],q,p,MapPin{x:p.x,y:p.y+depth},MapPin{x:q.x,y:q.y+depth},c.dark,252)
+        la_plane(mut g,[],a,b,p,q,if foot {c.walk} else {twilight(c.wall,c.dark,118)},256)
+        if v.zoom>=0.9 {
+            sep_rail(mut g,v,b,p,c,foot)
+            sep_rail(mut g,v,a,q,c,foot)
+        }
+    }
+}
+
+priv fn sep_draw(mut ground:[u32],v:LaView,light:BasinLight,ms:i64,r:SepWater) {
+    sep_grove(mut ground,v,light)
+    let c=sep_ink(light,r)
+    let a=sep_section(v,0,r.rise)
+    for i in 1u64..SEP_SECTION.len() {
+        let b=sep_section(v,i,r.rise)
+        sep_ribbon(mut ground,v,light,a,b,c,r,ms)
+        a=b
+    }
+    sep_decks(mut ground,v,light,c)
+    sep_outlet(mut ground,v,light,c)
+}
+
+fn la_sepulveda(mut ground:[u32],v:LaView,light:BasinLight,ms:i64,record:[u8]) {
+    if !sep_visible(v) || ground.len()!=1280*832 {return}
+    // Match la_backdrop's cache clock even when arriving via a pan.
+    let stamp=(ms/10000)*10000
+    sep_draw(mut ground,v,light,stamp,sep_read(record,stamp))
+}
+
+// A short outlet apron around the control house already supplied by LAH1.
+// The relief is local to the crossing. No gate operation is inferred.
+priv fn sep_outlet(mut g:[u32],v:LaView,l:BasinLight,c:SepInk) {
+    let top=la_xy(v, -21110.8,12829.4,10.0)
+    let reach=std.f64.max(std.f64.abs(l.shift.x),std.f64.abs(l.shift.y))
+    if !grand_in(top,(18.0+10.0*reach)*v.zoom+5.0) {return}
+    let a=la_xy(v, -21101.9,12816.3,0.0)
+    let b=la_xy(v, -21123.5,12801.1,0.0)
+    let q=la_xy(v, -21133.0,12813.7,0.0)
+    let h=0.2725*10.0*v.zoom
+    let r=MapPin{x:a.x,y:a.y-h}
+    let s=MapPin{x:b.x,y:b.y-h}
+    let t=MapPin{x:q.x,y:q.y-h}
+    if l.strength>0 {
+        let dx=10.0*v.zoom*l.shift.x
+        let dy=10.0*v.zoom*l.shift.y
+        la_plane(mut g,[],q,b,MapPin{x:b.x+dx,y:b.y+dy},MapPin{x:q.x+dx,y:q.y+dy},
+            0x122335,l.strength*6/5)
+    }
+    la_plane(mut g,[],q,t,s,b,c.wall,256)
+    la_plane(mut g,[],a,b,s,r,c.dark,256)
+    la_plane(mut g,[],t,top,r,s,c.walk,256)
+    let w=std.f64.max(0.68,v.zoom*0.145)
+    for i in 0i32..=8 {
+        let x=i.to_f64()/8.0
+        la_brush(mut g,[],v,sep_mix(a,b,x),sep_mix(r,s,x),w,c.wall,249,false)
+    }
+    la_brush(mut g,[],v,t,s,w,c.rim,248,false)
+    la_brush(mut g,[],v,r,s,w,c.rim,248,false)
+}
