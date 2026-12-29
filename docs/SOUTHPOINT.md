@@ -157,7 +157,23 @@ two listings before adding those nights. No automatic annual repeat.
 
 ## New Year's Eve 2026
 
-The [published resort schedule](https://southpointcasino.com/nye) lists doors at 8 PM in the Grand Ballroom, 9 PM in the Exhibit Hall and 9:30 PM in the Showroom. The final sets end at 12:30 AM, 1 AM and 12:15 AM respectively on January 1. The model applies bounded entrance and departure weights to existing visitor routes, including the calendar change. The number and precise timing of walkers, drivers and passengers are estimates.
+The [resort schedule](https://southpointcasino.com/nye) lists doors at
+8 PM in the Grand Ballroom, 9 PM in the Exhibit Hall and 9:30 PM in
+the Showroom. The last Ballroom act ends at 12:15 AM on January 1.
+The program ends at 12:30 AM. The Exhibit Hall finishes at 1 AM and
+the Showroom at 12:15 AM. The busiest overlapping arrival sets the
+traffic peak.
+
+[Follow one car](https://xberenguer.github.io/mini-world-blood/#view=1798775423000,6400,4736) into the north row at 7:50 PM.
+[Two walkers](https://xberenguer.github.io/mini-world-blood/#view=1798775526000,6400,4736) cross the drive, then the hotel
+[hides them](https://xberenguer.github.io/mini-world-blood/#view=1798775533000,6400,4736). Compare the stall just
+[before midnight](https://xberenguer.github.io/mini-world-blood/#view=1798790399000,6400,4736) and
+[at midnight](https://xberenguer.github.io/mini-world-blood/#view=1798790400000,6400,4736).
+The pair [returns](https://xberenguer.github.io/mini-world-blood/#view=1798792710500,6400,4736) before the car
+[backs out](https://xberenguer.github.io/mini-world-blood/#view=1798792809000,6400,4736) and [clears the aisle](https://xberenguer.github.io/mini-world-blood/#view=1798792840000,6400,4736).
+The [simulated visit](../src/pointballroomtests.blood) allows ten
+minutes before doors and ten after the finish. The people, parking
+space and movements are estimates for this night only.
 
 ## Getting to the doors
 

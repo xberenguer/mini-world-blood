@@ -1,0 +1,166 @@
+namespace projector
+
+test "South Point ballroom keeps one car across Pacific midnight" {
+    let arrive=1798775400000i64
+    let midnight=1798790400000i64
+    let leave=1798792800000i64
+    let before=PointVisit{arrive:71400,leave:88800}
+    let after=PointVisit{arrive: -15000,leave:2400}
+    let eve=vegas_date(arrive)
+    let day=vegas_date(leave)
+    assert eve.year==2026 && eve.month==12 && eve.day==31 && eve.offset== -480
+    assert day.year==2027 && day.month==1 && day.day==1 && day.offset== -480
+    assert eve.hour==19 && eve.minute==50 && day.hour==0 && day.minute==40
+    assert point_demand(eve)==PointDemand{arrivals:96}
+    assert point_demand(day)==PointDemand{departures:96}
+    assert point_visit(vegas_date(arrive-1),1)==PointVisit{}
+    assert point_visit(eve,1)==before && point_visit(day,1)==after
+    assert point_visit(vegas_date(leave+39999),1)==after
+    assert point_visit(vegas_date(leave+40000),1)==PointVisit{}
+    assert point_park(1,before,71423000).x>0.0
+    assert point_park(1,after,2409000).y>0.0
+    assert point_park(1,after,2429000).v>60.0
+    assert point_park(1,after,2440000).amount==0
+    // Seek in either direction through midnight, the other two rooms'
+    // doors and the finish. Only the selected date sets the parked pose.
+    for now in [midnight,midnight-1,leave-600000,arrive+600000,midnight+1,
+            midnight-180*60000,midnight-150*60000,midnight+15*60000,midnight] {
+        let t=vegas_date(now)
+        let visit=point_visit(t,1)
+        assert visit==(if now<midnight {before} else {after})
+        let ms=((now-midnight+86400000)%86400000).to_i32()
+        let car=point_park(1,visit,ms)
+        assert car.amount==256 && car.u==231.5 && car.v==36.3 && car.x==1.0 && car.y==0.0
+        assert point_visit(t,0)==PointVisit{} && point_visit(t,2)==PointVisit{}
+    }
+    for delta in [ -365i64,7,365] {
+        for now in [arrive,midnight,leave] {
+            assert point_visit(vegas_date(now+delta*86400000),1)==PointVisit{}
+        }
+    }
+}
+
+test "South Point ballroom pair clears the valet lane and holiday coach" {
+    let arrive=1798775400000i64
+    let leave=1798792800000i64
+    let call=rtc117_call(arrive+180000)
+    assert call.due==arrive+180000 && call.profile==5 && call.due-call.origin==1193*60000
+    let run=rtc117_run(call)
+    for exit in [false,true] {
+        let now=if exit {leave} else {arrive}
+        let visit=point_visit(vegas_date(now),1)
+        let pause=point_pause(visit,71.0,exit)
+        assert pause==(if exit {0i32} else {10446})
+        let start=if exit {leave-10200-pause.to_i64()} else {arrive+36600+pause.to_i64()}
+        let crossed=false
+        for j in 0i32..=970 {
+            let age=j*100
+            let at=if exit {start-age.to_i64()} else {start+age.to_i64()}
+            assert point_party_age(visit,at,age,exit,71.0)==age
+            assert point_shuttle_due(at)==0
+            let valet=point_valet((at%45000).to_i32())
+            let pos=terminal_position(run,at)
+            for i in 0i32..2 {
+                let d=(age-i*1450).to_f64()*0.00131-71.0
+                if d<= -71.0 || d>=53.6 {continue}
+                let a=point_walk(3,d)
+                let b=point_walk(3,d+0.8)
+                let side=if i==0 { -0.52f64} else {0.52}
+                let u=a.x+side*(b.y-a.y)
+                let v=a.y-side*(b.x-a.x)
+                if std.f64.abs(d-41.6)<0.1 {crossed=true}
+                if std.f64.abs(valet.v-v)<4.5 {assert std.f64.abs(valet.u-u)>4.0}
+                // The next outbound group follows along the shared
+                // crossing, then continues east on its own footway.
+                if exit && d>=0.0 {assert point_passage(at,5,true,0)-d>1.5}
+                if pos.power>0 {assert rtc117_bus(pos.at).u-u>90.0}
+            }
+        }
+        assert crossed
+    }
+}
+
+test "South Point ballroom replays the parked car and both walks in printable ASCII" {
+    let .Some(site)=point_model(0x176f9b437a4162c8u64) else {assert false;return}
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let fits=Vec.filled(4096,0u64)
+    let raw=Vec.filled(64*84,0u32)
+    let final=Vec.filled(raw.len(),0u32)
+    // Isolate dated parking. Keep the real lot renderer and roof mask.
+    let flow=PointFlow{lot:0,deck:0,enter:0,leave:0,valet:0}
+    let sky=sky_bands(0)
+    let midnight=1798790400000i64
+    let arrive=1798775400000i64
+    let leave=1798792800000i64
+    // The property masks the last metres of the walk to the doors.
+    // Keep the real occlusion in both directions. Check the exposed
+    // stretch as well as the portion behind the hotel.
+    let door=point_walk(3,41.6)
+    let face=point_pin(door.x,door.y,1.64)
+    for dx in 0i32..2 {
+        for dy in 0i32..2 {
+            let part=point_mask(site,std.f64.floor(face.x).to_i32()+dx,std.f64.floor(face.y).to_i32()+dy)
+            assert part==.Casino || part==.Tile || part==.Valet
+        }
+    }
+    let shots=[(midnight,6400i32,4736i32),(midnight-1,6400,4736),(midnight+1,6401,4736),
+        (midnight,6400,4735),(midnight-1,6401,4735),(midnight,7694-2560,4736),
+        (midnight,6400,5480-1664),(leave-96000,6400,4736),(leave-89500,6400,4736),
+        (leave+9000,6400,4736),
+        (leave+40000,6400,4736),(arrive+133000,6400,4736),
+        (arrive+126000,6400,4736),(arrive+23000,6400,4736),
+        (arrive-1,6400,4736),(midnight+86400000,6400,4736),(midnight,6400,4736)]
+    for i in 0u64..shots.len() {
+        let shot=shots[i]
+        let now=shot.0
+        let p=valley_pan(shot.1,shot.2)
+        let still=std.i64.abs(now-midnight)<=1
+        let active=now>=arrive && now<leave+40000
+        let walking=now==arrive+126000 || now==leave-89500
+        let hidden=now==arrive+133000 || now==leave-96000
+        site.rtc117=i>0
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        point_parking_rows(mut pix,mut keys,mut tiles,site,p,vegas_date(now),flow,sky,now)
+        let hits=0i32
+        for j in 0u64..raw.len() {
+            let x=7648+j.to_i32()%64-p.x
+            let y=5450+j.to_i32()/64-p.y
+            if x>=2560 || y>=1664 {continue}
+            let c=pix[(2560*y+x).to_u64()]
+            if i==0 {raw[j]=c}
+            if still || hidden {assert c==raw[j]}
+            if c==0 {continue}
+            hits+=1
+            let col=x/5
+            let row=(y+1)/7
+            assert point_mask(site,p.x+x,p.y+y)==.Open
+            assert keys[(row*512+col).to_u64()]==0 && damaged(keys,(row/17*16+col/32).to_u64())
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+        }
+        assert (hits>0)==active && (tiles!=0)==active
+        if i==0 {ascii_finish(mut pix,keys)}
+        else {ascii_repaint(mut pix,keys,mut fits)}
+        if i==0 || p.y<4735 || walking {assert ascii_frame(pix)}
+        let row_ink=false
+        let crossing=false
+        let changed=false
+        for j in 0u64..final.len() {
+            let x=7648+j.to_i32()%64-p.x
+            let y=5450+j.to_i32()/64-p.y
+            if x>=2560 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==0 {final[j]=pix[k]}
+            if final[j]!=pix[k] {changed=true}
+            if pix[k]!=0 {
+                if y+p.y<5500 {row_ink=true} else {crossing=true}
+            }
+            pix[k]=0
+        }
+        assert row_ink==active && crossing==walking
+        if p.x==6400 && p.y==4736 {assert changed==(!still && !hidden)}
+    }
+    for c in pix {assert c==0}
+}
