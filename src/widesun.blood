@@ -1,0 +1,506 @@
+namespace projector
+
+// The wide view samples unlit survey daylight, before sky interpolation.
+// Coordinates are native map samples. One SUN1 tile spans 2 x 2 samples,
+// and one projection cell spans 4 x 4 tiles. The origin is the top left
+// of Summerlin, including when only the central sheet is installed.
+const WS_COLS:i32=(VALLEY_RIGHT-SUMMERLIN_LEFT)/8
+const WS_ROWS:i32=(VALLEY_BASE-NORTH_TOP)/8
+const WS_AREA:u64=1392*608
+const WS_PITCH:i32=2048
+const WS_PAD:i32=320
+const WS_ZERO:i32=WS_PAD*WS_PITCH+WS_PAD
+const WS_BYTES:u64=2048*1248
+const WS_HALF:u64=1024*306
+const WS_FAR:u64=1024*(306+154)
+
+struct WideSun {
+    epoch:i64= -1,strength:i32=0,bands:i32=0,left:i32=0
+    edition:u64=0,upper:u64=0
+    // Packed native visibility, then just the nonempty caster cells.
+    ground:Vec<u64>=Vec.filled(0,0u64)
+    aperture:Vec<u8>=Vec.filled(0,0u8)
+    sources:Vec<u32>=Vec.filled(0,0u32)
+    towers:Vec<u32>=Vec.filled(0,0u32)
+    field:Vec<u8>=Vec.filled(0,0u8)
+    peak:i32=0
+}
+
+// A nibble is one SUN1 tile, a 16-bit lane one 4 x 4 quadrant.
+// Both western files can have unrelated airport data in the top nibble.
+priv fn ws_sheet(mut w:WideSun,data:[u8],width:i32,left:i32,
+        a:i32,b:i32,top:i32,bottom:i32) {
+    let roots=[0u32;65]
+    for i in 1u64..65 {roots[i]=std.f64.round(std.f64.sqrt(i.to_f64())).to_u32()}
+    let row=2*width.to_u64()
+    for v in top..bottom {
+        for u in a..b {
+            let start=(v*4*width+u*4).to_u64()*2
+            let open=0u64
+            let high=0u32
+            let volume=0u32
+            for j in 0u64..4 {
+                let i=start+j*row
+                for k in 0u64..4 {
+                    let at=i+2*k
+                    let z=data[at].to_u32()
+                    let bits=(data[at+1]&15).to_u64()
+                    let shift=32*(j/2)+16*(k/2)+8*(j%2)+4*(k%2)
+                    open|=bits<<shift
+                    if z==0 || bits==15 {continue}
+                    high=std.num.max(high,z)
+                    volume+=z*(4-std.u64.popcount(bits).to_u32())
+                }
+            }
+            let x=left+u
+            let cell=(v*WS_COLS+x).to_u64()
+            w.ground[cell]=open
+            w.aperture[cell]=std.u64.popcount(open).to_u8()
+            if high==0 {continue}
+            // Keep the maximum for reach. Estimate the transverse width
+            // from equivalent occupied area at that height. A narrow
+            // tower beside low roofs must not project a solid 8 x 8 box.
+            let area=std.num.max(1u32,(volume+high/2)/high)
+            let span=roots[area.to_u64()]
+            let pos=(WS_ZERO+v*WS_PITCH+x).to_u32()
+            let code=pos|(high<<24)|((span-1)<<21)
+            if high<=8 {w.sources.push(code)} else {w.towers.push(code)}
+            w.peak=std.num.max(w.peak,high.to_i32())
+        }
+    }
+}
+
+priv fn ws_clear(mut w:WideSun)->bool {
+    if w.bands==0 {return false}
+    w=WideSun{}
+    true
+}
+
+// Optional prewarm on a fully installed SolarGrid. Its loader has
+// validated the full files. Read the calibrated private planes only,
+// never SUN1 repairs, cached camera shade, or the old daylight plate.
+// Discard the work with its grid if replacing geometry in place.
+fn wide_prepare(mut w:WideSun,g:SolarGrid)->bool {
+    let .Some(raw)=g.data else {return ws_clear(mut w)}
+    if raw.len()<SOLAR_BASE || g.bands<1 ||
+            !solar_grid_matches(raw,std.bytes.load_u32_le(raw,4).to_u64()) {return ws_clear(mut w)}
+    let bands=std.num.min(3,g.bands)
+    let left=NORTH_LEFT
+    if bands==3 && g.west is .Some(west) && west.len()==WEST_SUN_BYTES {
+        left=WEST_LEFT
+        if g.summerlin is .Some(outer) && outer.len()==WEST_SUN_BYTES {left=SUMMERLIN_LEFT}
+    }
+    let edition=std.bytes.load_u64_le(raw,4)
+    let upper=std.bytes.load_u64_le(raw,12)
+    if w.bands==bands && w.left==left && w.edition==edition && w.upper==upper {return false}
+    w=WideSun{bands:bands,left:left,edition:edition,upper:upper,
+        ground:Vec.filled(WS_AREA,0u64),aperture:Vec.filled(WS_AREA+WS_FAR,0u8),
+        sources:Vec.with_capacity<u32>(WS_AREA/2),towers:Vec.with_capacity<u32>(8192),
+        field:Vec.filled(WS_BYTES+WS_FAR,0u8)}
+    if left==SUMMERLIN_LEFT && g.summerlin is .Some(outer) {
+        ws_sheet(mut w,outer,WEST_SUN_W,0,0,WEST_SUN_W/4,0,WS_ROWS)
+    }
+    if left<=WEST_LEFT && g.west is .Some(west) {
+        ws_sheet(mut w,west,WEST_SUN_W,WEST_SUN_W/4,0,WEST_SUN_W/4,0,WS_ROWS)
+    }
+    let a=if bands==1 {(MAP_LEFT-NORTH_LEFT)/8} else {0i32}
+    let b=if bands<3 {(MAP_RIGHT-NORTH_LEFT)/8} else {SOLAR_W/4}
+    let top=if bands==1 { -NORTH_TOP/8} else {0i32}
+    let end=if bands<3 {(MAP_H-NORTH_TOP)/8} else {WS_ROWS}
+    ws_sheet(mut w,raw[32..SOLAR_BASE],SOLAR_W,2*WEST_SUN_W/4,a,b,top,end)
+    ws_mips(mut w.aperture,WS_AREA,0,WS_COLS.to_u64(),[])
+    true
+}
+
+// A swept unit square has three immediate neighbors. Most buildings
+// never reach a fourth. Compute exact fractional areas once per height
+// and reuse them for every caster, including across both sheet joins.
+@derive(Copy)
+struct WideTip {
+    along:u32=0,side:u32=0,corner:u32=0,first:u64=0,end:u64=0
+}
+@derive(Copy)
+struct WideReach {offset:i32,area:u32}
+
+priv fn ws_area(a:f64)->u32 {
+    std.f64.round(255.0*std.f64.max(0.0,std.f64.min(1.0,a))).to_u32()
+}
+
+// Average of clamp(y,0,1) over a line rising from a to b.
+priv fn ws_ramp(a:f64,b:f64)->f64 {
+    if b<=0.0 {return 0.0}
+    if a>=1.0 {return 1.0}
+    if a>=0.0 && b<=1.0 {return (a+b)*0.5}
+    let top=if b>1.0 {b-0.5} else {b*b*0.5}
+    let bottom=if a>0.0 {a*a*0.5} else {0.0}
+    (top-bottom)/(b-a)
+}
+
+// Rotate or reflect the lattice indices only. In the first octant the
+// swept vertical interval at x is [s*max(0,x-1),1+s*min(x,length)].
+// Integrating each intersection avoids thin broken diagonal stripes.
+// Never include the original caster square.
+priv fn ws_trace(mut tail:Vec<WideReach>,length:f64,s:f64,step:i32,cross:i32)->WideTip {
+    if length<=1.0 {
+        let b=s*length
+        return WideTip{along:ws_area(length*(1.0-b*0.5)),
+            side:ws_area(b*(1.0-length*0.5)),corner:ws_area(length*b)}
+    }
+    let head=WideTip{side:ws_area(s*0.5),first:tail.len()}
+    for i in 1i32..=length.to_i32()+1 {
+        let x=i.to_f64()
+        let span=std.f64.min(1.0,length+1.0-x)
+        if span<=0.0 {break}
+        let rise=std.f64.max(0.0,std.f64.min(1.0,length-x))
+        let low=s*(x-1.0)
+        let high=1.0+s*std.f64.min(x,length)
+        let top=high+rise*s
+        for j in low.to_i32()..=top.to_i32() {
+            let t=j.to_f64()
+            let a=rise*ws_ramp(high-t,top-t)+(span-rise)*std.f64.min(1.0,top-t)
+            let b=span*ws_ramp(low-t,low+s*span-t)
+            let weight=ws_area(a-b)
+            if weight==0 {continue}
+            if i==1 && j==0 {head.along=weight}
+            else if i==1 && j==1 {head.corner=weight}
+            else {tail.push(WideReach{offset:i*step+j*cross,area:weight})}
+        }
+    }
+    head.end=tail.len()
+    head
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn ws_put(mut field:[u8],index:i32,area:u32,width:u32) {
+    let i=index.to_u64()
+    field[i]=std.num.max(field[i],((area*width+4)>>3).to_u8())
+}
+
+// For the common short buildings there are at most 64 combinations
+// of reach and width. Prepare actual bytes before visiting the map.
+priv fn ws_stamp(tip:WideTip,span:u32,mut tail:Vec<WideReach>)->WideTip {
+    let first=tail.len()
+    for k in tip.first..tip.end {
+        let tap=tail[k]
+        let v=(tap.area*span+4)>>3
+        if v>0 {tail.push(WideReach{offset:tap.offset,area:v})}
+    }
+    WideTip{along:(tip.along*span+4)>>3,side:(tip.side*span+4)>>3,
+        corner:(tip.corner*span+4)>>3,first:first,end:tail.len()}
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn ws_hit(mut field:[u8],index:i32,value:u32) {
+    let i=index.to_u64()
+    field[i]=std.num.max(field[i],value.to_u8())
+}
+
+priv fn ws_project(mut field:[u8],sources:[u32],towers:[u32],peak:i32,sun:MapPin) {
+    for value in mut field {value=0}
+    let x=std.f64.abs(sun.x)
+    let y=std.f64.abs(sun.y)
+    let a=std.f64.max(x,y)
+    // solar_shift caps the vector at sun_up=70000. Even code 255
+    // projects at most 320 cells. Padding keeps all writes on one sheet
+    // of memory without clipping inner loops or wrapping edge pixels.
+    if peak<=0 || peak>255 || a<0.000001 || a*peak.to_f64()>4.4*WS_PAD.to_f64() {return}
+    let dx=if sun.x<0.0 { -1i32} else {1}
+    let dy=if sun.y<0.0 { -WS_PITCH} else {WS_PITCH}
+    let step=if x>=y {dx} else {dy}
+    let cross=if x>=y {dy} else {dx}
+    let slope=std.f64.min(x,y)/a
+    let tips=[WideTip{};256]
+    let tail=Vec.with_capacity<WideReach>(1024)
+    for h in 1i32..=peak {
+        tips[h.to_u64()]=ws_trace(mut tail,a*h.to_f64()/4.4,slope,step,cross)
+    }
+    let small=[WideTip{};72]
+    for h in 1u64..=std.num.min(8i32,peak).to_u64() {
+        for j in 0u64..8 {small[h*8+j]=ws_stamp(tips[h],j.to_u32()+1,mut tail)}
+    }
+    for packet in sources {
+        let start=(packet&0x1fffff).to_i32()
+        let tip=small[(packet>>21).to_u64()]
+        ws_hit(mut field,start+step,tip.along)
+        ws_hit(mut field,start+cross,tip.side)
+        ws_hit(mut field,start+step+cross,tip.corner)
+        for k in tip.first..tip.end {
+            ws_hit(mut field,start+tail[k].offset,tail[k].area)
+        }
+    }
+    for packet in towers {
+        let start=(packet&0x1fffff).to_i32()
+        let tip=tips[(packet>>24).to_u64()]
+        let width=((packet>>21)&7)+1
+        ws_put(mut field,start+step,tip.along,width)
+        ws_put(mut field,start+cross,tip.side,width)
+        ws_put(mut field,start+step+cross,tip.corner,width)
+        for k in tip.first..tip.end {
+            ws_put(mut field,start+tail[k].offset,tail[k].area,width)
+        }
+    }
+}
+
+// The 16 and 32 sample levels use exact 2 x 2 averages at each step.
+// Both are padded by one sample for the same four-tap reconstruction.
+// Build ground fractions once. Build shade levels only on a new epoch.
+priv fn ws_mips(mut plane:[u8],base:u64,start:u64,stride:u64,air:[u8]) {
+    let offset=start
+    let step=stride
+    let next=base+1025
+    for n in [2u64,4] {
+        let filtered=n==2 && air.len()>=WS_AREA
+        for y in 0u64..WS_ROWS.to_u64()/n {
+            let row=offset+2*y*step
+            let dst=next+y*1024
+            if filtered {
+                // Average the actual amount of shaded ground. A roof
+                // in one quadrant cannot shade the road in another.
+                for x in 0u64..WS_COLS.to_u64()/2 {
+                    let p=2*(y*WS_COLS.to_u64()+x)
+                    let q=p+WS_COLS.to_u64()
+                    let a=row+2*x
+                    let b=a+step
+                    let sum=air[p].to_u32()*plane[a].to_u32()+air[p+1].to_u32()*plane[a+1].to_u32()+
+                        air[q].to_u32()*plane[b].to_u32()+air[q+1].to_u32()*plane[b+1].to_u32()
+                    plane[dst+x]=((sum+128)>>8).to_u8()
+                }
+                continue
+            }
+            for x in 0u64..WS_COLS.to_u64()/n {
+                let i=row+2*x
+                let sum=plane[i].to_u32()+plane[i+1].to_u32()+plane[i+step].to_u32()+plane[i+step+1].to_u32()
+                plane[dst+x]=((sum+2)>>2).to_u8()
+            }
+        }
+        offset=next
+        next+=WS_HALF
+        step=1024
+    }
+}
+
+// True invalidates a prepared exposure, including the transition to
+// no sunlight. Clouds change the scalar without retracing geometry.
+// Neither camera position nor zoom is part of the solar cache key.
+fn wide_sun(mut w:WideSun,g:SolarGrid,t:VegasTime,sky:Conditions,now:i64)->bool {
+    let cloud=if sky.interpolated {std.num.clamp(sky.cover,0,2048)} else {std.num.clamp(sky.clouds,0,8)*256}
+    let direct=roof_curve(t.sun_up.to_f64()/260000.0)*(1.0-0.82*cloud.to_f64()/2048.0)
+    let strength=std.f64.round(100.0*direct).to_i32()
+    let previous=w.strength
+    if strength==0 || now<0 {
+        w.strength=0
+        return previous!=0
+    }
+    let changed=wide_prepare(mut w,g)
+    if w.bands==0 {return previous!=0}
+    let epoch=now/10000
+    w.strength=strength
+    if !changed && epoch==w.epoch {return previous!=strength}
+    let sun=solar_shift(vegas_date(epoch*10000+5000),1.0)
+    ws_project(mut w.field[..WS_BYTES],w.sources,w.towers,w.peak,sun)
+    ws_mips(mut w.field,WS_BYTES,WS_ZERO.to_u64(),WS_PITCH.to_u64(),w.aperture)
+    w.epoch=epoch
+    true
+}
+
+// Incoming coordinates are integer map sample centres. A footprint of
+// two uses one native nibble, four uses a quadrant. Larger footprints
+// have prefiltered visibility. Closed surfaces cannot inherit shade
+// interpolated from nearby roads, even at an integer cell boundary.
+@inline(always)
+@overflow(wrap)
+priv fn ws_filter(field:[u8],start:u64,stride:u64,x:u32,y:u32,n:u32)->u32 {
+    let a=x+n/2
+    let b=y+n/2
+    let at=start+(b/n).to_u64()*stride+(a/n).to_u64()
+    let i=a&(n-1)
+    let j=b&(n-1)
+    let top=field[at].to_u32()*(n-i)+field[at+1].to_u32()*i
+    let bottom=field[at+stride].to_u32()*(n-i)+field[at+stride+1].to_u32()*i
+    (top*(n-j)+bottom*j)
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn ws_power(w:WideSun,x:u32,y:u32,unit:i32)->u32 {
+    let direct=w.strength.to_u32()
+    if unit>=16 {
+        if unit>=32 {
+            let i=(y/32*1024+x/32).to_u64()+1025+WS_HALF
+            let air=w.aperture[WS_AREA+i].to_u32()
+            if air==0 {return 0}
+            let shade=ws_filter(w.field,WS_BYTES+WS_HALF,1024,x,y,32)
+            return (shade*direct+131072)>>18
+        }
+        let i=(y/16*1024+x/16).to_u64()+1025
+        let air=w.aperture[WS_AREA+i].to_u32()
+        if air==0 {return 0}
+        let shade=ws_filter(w.field,WS_BYTES,1024,x,y,16)
+        return (shade*direct+32768)>>16
+    }
+    let cell=(y/8*WS_COLS.to_u32()+x/8).to_u64()
+    let air=0u32
+    if unit<8 {
+        let q=((y&4)*8+(x&4)*4).to_u64()
+        let bits=w.ground[cell]>>q
+        if unit<=2 {
+            let b=((y&2)*4+(x&2)*2).to_u64()
+            air=std.u64.popcount((bits>>b)&15).to_u32()*16
+        } else {air=std.u64.popcount(bits&65535).to_u32()*4}
+    } else {air=w.aperture[cell].to_u32()}
+    if air==0 {return 0}
+    let shade=ws_filter(w.field,(WS_ZERO-WS_PITCH-1).to_u64(),WS_PITCH.to_u64(),x,y,8)
+    (shade*air*direct+524288)>>20
+}
+
+@inline(always)
+fn wide_shade(w:WideSun,c:u32,x:i32,y:i32,unit:i32)->u32 {
+    if w.strength<=0 || x<w.left || x>=VALLEY_RIGHT || y<NORTH_TOP || y>=VALLEY_BASE {return c}
+    if w.bands<3 && (x>=MAP_RIGHT || y>=MAP_H || (w.bands==1 && (x<MAP_LEFT || y<0))) {return c}
+    let power=ws_power(w,(x-SUMMERLIN_LEFT).to_u32(),(y-NORTH_TOP).to_u32(),unit)
+    if power==0 {return c}
+    (c&0xff000000)|solar_tone(c,power.to_i32())
+}
+
+test "Wide sun integrates tips and long diagonals without shading the casting cell" {
+    let tail=Vec.with_capacity<WideReach>(0)
+    let short=ws_trace(mut tail,0.5,0.5,1,WS_PITCH)
+    assert short.along==112 && short.side==48 && short.corner==32 && tail.len()==0
+    let start=2*WS_PITCH+2
+    let packet=start.to_u32()|(2u32<<24)|(7u32<<21)
+    let field=Vec.filled(5*2048,0u8)
+    for x in [ -1i32,1] {for y in [ -1i32,1] {
+        let sx=4.4*x.to_f64()
+        let sy=4.4*y.to_f64()
+        ws_project(mut field,[packet,packet],[],2,MapPin{x:sx,y:sy})
+        let a=x+y*WS_PITCH
+        assert field[start.to_u64()]==0 && field[(start-a).to_u64()]==0
+        assert field[(start+x).to_u64()]==128 && field[(start+a).to_u64()]==255
+        assert field[(start+2*a).to_u64()]==255 && field[(start+2*a-x).to_u64()]==128
+        assert field[(start+2*x).to_u64()]==0
+    }}
+    // Four of eight samples across. Crossing a longer cast takes
+    // the stronger fraction once. An empty solar vector clears both.
+    let narrow=start.to_u32()|(4u32<<24)|(3u32<<21)
+    let high=start.to_u32()|(12u32<<24)|(5u32<<21)
+    ws_project(mut field,[narrow],[],4,MapPin{x:1.1})
+    assert field[(start+1).to_u64()]==128
+    ws_project(mut field,[narrow],[high],12,MapPin{x:1.1})
+    assert field[(start+1).to_u64()]==191 && field[(start+3).to_u64()]==191
+    ws_project(mut field,[narrow],[high],12,MapPin{})
+    assert field[(start+1).to_u64()]==0
+}
+
+test "Wide sun packs four native quadrants and ignores the unrelated high bits" {
+    let data=[0u8;64]
+    for j in 0u64..4 {for i in 0u64..4 {
+        let p=2*(j*8+i)
+        data[p+1]=0xf0|(4*j+i).to_u8()
+        data[p+8]=10
+        data[p+9]=0xf0
+    }}
+    data[0]=8
+    data[54]=123
+    let w=WideSun{ground:Vec.filled(2,0u64),aperture:Vec.filled(2,0u8)}
+    ws_sheet(mut w,data,8,0,0,2,0,1)
+    assert w.ground[0]==0xfebadc9876325410u64 && w.ground[1]==0
+    assert w.aperture[0]==32 && w.aperture[1]==0
+    assert w.sources.len()==1 && w.towers.len()==1 && w.peak==10
+    assert w.sources[0]>>24==8 && ((w.sources[0]>>21)&7)==1
+    assert w.towers[0]>>24==10 && ((w.towers[0]>>21)&7)==7
+    assert (w.towers[0]&0x1fffff)==WS_ZERO.to_u32()+1
+}
+
+test "Wide sun shades only visible ground and preserves flags at both western seams" {
+    let w=WideSun{bands:3,left:SUMMERLIN_LEFT,strength:100,
+        field:Vec.filled(WS_BYTES+WS_FAR,0u8),
+        ground:Vec.filled(WS_COLS.to_u64(),0u64),aperture:Vec.filled(WS_AREA+WS_FAR,0u8)}
+    let c=0xb7aa9675u32
+    let y=NORTH_TOP+4
+    for seam in [WEST_LEFT,NORTH_LEFT] {
+        let col=(seam-SUMMERLIN_LEFT)/8
+        let center=col.to_u64()
+        // A 4 x 4 tile patch immediately west casts east. Two of
+        // four native samples in the receiving tile are open.
+        let packet=(WS_ZERO+col-1).to_u32()|(4u32<<24)|(7u32<<21)
+        ws_project(mut w.field[..WS_BYTES],[packet],[],4,MapPin{x:1.1})
+        w.ground[center]=3u64<<48
+        w.aperture[center]=2
+        let x=seam+4
+        assert wide_shade(w,c,x,y,2)==(0xb7000000|solar_tone(c,50))
+        assert wide_shade(w,c,x,y,4)==(0xb7000000|solar_tone(c,12))
+        assert wide_shade(w,c,x,y,8)==(0xb7000000|solar_tone(c,3))
+        assert wide_shade(w,c,x+2,y,2)==c
+        // Reverse the same ray without rebuilding a sheet at the seam.
+        let opposite=packet+1
+        ws_project(mut w.field[..WS_BYTES],[opposite],[],4,MapPin{x: -1.1})
+        w.ground[center-1]=0xffffffffffffffffu64
+        assert wide_shade(w,c,x,y,2)==c
+        assert wide_shade(w,c,x-8,y,2)==(0xb7000000|solar_tone(c,100))
+        assert wide_shade(w,c,x-9,y,2)==(0xb7000000|solar_tone(c,87))
+    }
+    assert wide_shade(w,c,SUMMERLIN_LEFT-1,y,2)==c && wide_shade(w,c,VALLEY_RIGHT,y,2)==c
+    assert wide_shade(w,c,0,NORTH_TOP-1,8)==c && wide_shade(w,c,0,VALLEY_BASE,8)==c
+}
+
+test "Wide sun keeps closed roofs out of both coarser levels before filtering" {
+    let f=Vec.filled(WS_BYTES+WS_FAR,0u8)
+    let vis=Vec.filled(WS_AREA,0u8)
+    let i=WS_ZERO.to_u64()
+    let a=1025u64+WS_BYTES
+    let b=a+WS_HALF
+    f[i]=255
+    vis[1]=64
+    ws_mips(mut f,WS_BYTES,i,WS_PITCH.to_u64(),vis)
+    assert f[a]==0 && f[b]==0
+    f[i+1]=255
+    ws_mips(mut f,WS_BYTES,i,WS_PITCH.to_u64(),vis)
+    assert f[a]==64 && f[b]==16
+    assert ws_filter(f,WS_BYTES,1024,8,8,16)==64*256
+    assert ws_filter(f,WS_BYTES+WS_HALF,1024,16,16,32)==16*1024
+}
+
+test "Wide sun reuses calibrated relief for pan and clouds and clears night, mismatches and rewind" {
+    let w=WideSun{}
+    let winter=1797872400000i64
+    let summer=1782082800000i64
+    let night=1797919200000i64
+    let c=0xa89575u32
+    let x=MAP_LEFT+20*8+4
+    let y=20i32*8+4
+    assert !wide_sun(mut w,SolarGrid{},vegas_date(winter),Conditions{},winter)
+    assert !wide_prepare(mut w,SolarGrid{data:.Some(Vec.filled(32,0u8))})
+    assert wide_shade(w,c,x,y,4)==c
+    let data=Vec.filled(SOLAR_BASE,0u8)
+    std.bytes.store_u32_le_slice(mut data,0,0x314e5553)
+    std.bytes.store_u32_le_slice(mut data,4,1798320081)
+    let u=(x-4-NORTH_LEFT)/2
+    let v=(y-4-NORTH_TOP)/2
+    for j in -8i32..12 {for i in -8i32..12 {
+        let p=32+2*((v+j)*SOLAR_W+u+i).to_u64()
+        if i>=0 && i<4 && j>=0 && j<4 {data[p]=64} else {data[p+1]=15}
+    }}
+    let g=SolarGrid{data:.Some(move data),bands:1}
+    assert wide_prepare(mut w,g) && !wide_prepare(mut w,g)
+    assert w.towers.len()==1 && w.sources.len()==0
+    assert wide_sun(mut w,g,vegas_date(winter),Conditions{},winter)
+    assert w.strength==100 && w.epoch==winter/10000
+    assert wide_shade(w,c,x,y,4)==c && wide_shade(w,c,x+8,y,4)==c
+    let before=wide_shade(w,c,x-8,y,4)
+    assert before==solar_tone(c,95)
+    assert !wide_sun(mut w,g,vegas_date(winter),Conditions{},winter+9999)
+    assert wide_sun(mut w,g,vegas_date(winter),Conditions{clouds:8},winter)
+    assert w.strength==18 && wide_shade(w,c,x-8,y,4)==solar_tone(c,17)
+    assert !wide_sun(mut w,g,vegas_date(winter),Conditions{interpolated:true,cover:2048},winter)
+    assert wide_sun(mut w,g,vegas_date(summer),Conditions{},summer)
+    assert wide_shade(w,c,x-8,y,4)==c && wide_shade(w,c,x+8,y,4)==solar_tone(c,63)
+    assert wide_sun(mut w,g,vegas_date(night),Conditions{},night)
+    for n in [2i32,4,8,16,32] {assert wide_shade(w,c,x+8,y,n)==c}
+    assert !wide_sun(mut w,g,vegas_date(night),Conditions{},night)
+    assert wide_sun(mut w,g,vegas_date(winter),Conditions{},winter)
+    assert wide_shade(w,c,x-8,y,4)==before
+    assert wide_sun(mut w,SolarGrid{},vegas_date(winter),Conditions{},winter)
+    assert w.field.len()==0 && wide_shade(w,c,x-8,y,4)==c
+}
