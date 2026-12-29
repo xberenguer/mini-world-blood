@@ -1,0 +1,250 @@
+namespace projector
+
+test "Wide events integrate fractional coverage, guard stride and retain both map edges" {
+    let out=Vec.filled(1280*832,0x010203u32)
+    let left=(0-VALLEY_TILE_LEFT)*128
+    let top=(0-VALLEY_TILE_TOP)*128
+    let box=MapBox{left:0,top:0,right:2,bottom:2}
+    let raw=[0xfc8040u32,0xfc8040,0xffffff,0xfc8040,0xfc8040]
+    wide_event_patch(mut out,raw,3,box,left-128,top-128,256)
+    for k in [0u64,1,1280,1281] {assert out[k]==0x402213}
+    wide_event_patch(mut out,raw,3,box,left+128,top+128,256)
+    assert out[0]==0x7f4223
+    wide_event_patch(mut out,raw[..4],3,box,left,top,256)
+    wide_event_patch(mut out,raw,1,box,left,top,256)
+    wide_event_patch(mut out,raw,3,box,left,top,0)
+    wide_event_patch(mut out,raw,3,box,left,top,REGION_FIT+1)
+    assert out[0]==0x7f4223 && out[2]==0x010203
+    assert !wide_event_visible(box,left+256,top,256)
+    assert !wide_event_visible(box,left,top-832*256,256)
+    wide_event_patch(mut out,raw,3,box,left-1279*256,top-831*256,256)
+    assert out[1280*832-1]==0xfd8243
+    let full=Vec.filled(27*27,0xffffffu32)
+    wide_event_patch(mut out,full,27,MapBox{right:27,bottom:27},left,top,REGION_FIT)
+    assert out[0]==0xffffff && out[1]!=0x402213 && out[2]==0x010203
+}
+
+test "Wide events stay lazy by day and clear the sunset beam on rewind" {
+    let frame=Vec.filled(1280*832,0u32)
+    let scratch=WideEvents{}
+    let map=no_extension()
+    map.current=Vec.filled(CROP_SIZE,0u32)
+    let x=region_origin(0,RIDGE_LEFT,RIDGE_RIGHT,1280,640)
+    let y=region_origin(0,RIDGE_TOP,RIDGE_BOTTOM,832,640)
+    for ms in [1807841639000i64,1807848016000,1807870440000,1807848016000,1807841639000] {
+        let t=vegas_date(ms)
+        wide_events(mut frame,mut scratch,map,x,y,640,ms,ms,t,Conditions{},t.daylight)
+        let active=ms==1807848016000
+        if scratch.beam== -1 {assert scratch.plate.len()==0}
+        let amount=0i32
+        for j in 0i32..832 {
+            for i in 0i32..1280 {
+                let k=(j*1280+i).to_u64()
+                if frame[k]==0 {continue}
+                assert i>=770 && i<=778 && j>=417 && j<=522
+                amount+=1
+                frame[k]=0
+            }
+        }
+        if active {assert amount>100} else {assert amount==0}
+        assert scratch.bowl.len()==0 && scratch.beds.len()==0
+    }
+}
+
+// Compare individual roofs against their normal-scale painter before
+// sampling them together at the overview stops.
+test "Wide events keep five original launches and five shifted salvos at their world coordinates" {
+    let scratch=WideEvents{}
+    let normal=Vec.filled(1280*832,0u32)
+    let wide=Vec.filled(1280*832,0u32)
+    let x=(0-VALLEY_TILE_LEFT)*128
+    let y=(0-VALLEY_TILE_TOP)*128
+    let none=[0u32;1]
+    let marks=[0u64;1]
+    for which in -1i32..=4 {
+        let roof=newyear_roof(which)
+        let age=if which==0 {477600i32} else if which==4 {56600} else {3000}
+        let ms=NEWYEAR_2027+age.to_i64()
+        if which<0 {
+            party(mut normal,ms,vegas_date(ms))
+            wide_event_party(mut wide,mut scratch,x,y,128,ms,vegas_date(ms))
+        } else {
+            let u=roof.x-640
+            let v=roof.y-416
+            newyear_salvo(mut normal,mut none[..0],mut marks[..0],roof,2*u,2*v,age)
+            wide_event_roof(mut wide,mut scratch,roof,x+128*u,y+128*v,128,age)
+        }
+        let lit=0i32
+        for k in 0u64..normal.len() {
+            assert normal[k]==wide[k]
+            if wide[k]!=0 {lit+=1;wide[k]=0;normal[k]=0}
+        }
+        assert lit>40
+    }
+    wide_event_roof(mut wide,mut scratch,newyear_roof(4),x-640*128,y-1500*128,128,64000)
+    for c in wide {assert c==0}
+}
+
+test "Wide events preserve fireworks motion through ASCII projection at one fifth and full fit" {
+    let scratch=WideEvents{}
+    let raw=Vec.filled(1280*832,0x101820u32)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let map=no_extension()
+    let tiles=0u64
+    for n in [640i32,REGION_FIT] {
+        let x=region_origin(0,RIDGE_LEFT,RIDGE_RIGHT,1280,n)
+        let y=region_origin(0,RIDGE_TOP,RIDGE_BOTTOM,832,n)
+        for age in [-1i64,3000,3200,480000,3000,31536003000] {
+            let ms=NEWYEAR_2027+age
+            for c in mut raw {c=0x101820}
+            wide_events(mut raw,mut scratch,map,x,y,n,ms,ms-7200000,vegas_date(ms),Conditions{},0)
+            let count=project(mut pix,raw,mut keys,mut tiles)
+            if age>=0 {assert count>0 && tiles!=0}
+            assert ascii_frame(pix)
+            if age<0 || age>=480000 {
+                for c in raw {assert c==0x101820}
+            } else if n==640 {
+                // Includes the east half of MGM. Without a registered
+                // north pack the northern and Plaza launches stay dark.
+                let sites=[543i32,246,704,260,668,488,989,550,931,693,1268,687]
+                for i in 0u64..6 {
+                    let lit=false
+                    let cx=(sites[i*2]+2560)/5
+                    let cy=(sites[i*2+1]+1664)/5
+                    for j in cy-26..=cy {
+                        for col in cx-14..=cx+14 {
+                            if raw[(j*1280+col).to_u64()]!=0x101820 {lit=true}
+                        }
+                    }
+                    assert lit
+                }
+                for k in 0u64..330*1280 {assert raw[k]==0x101820}
+            }
+        }
+    }
+}
+
+test "Wide events keep the Fremont mask moving, pan by one sample and clear at seven minutes" {
+    let map=no_extension()
+    let lamps=Vec.with_capacity<FremontLamp>(1200)
+    // Use only the existing canopy's fully covered lamp positions.
+    for y in -1221i32.. -1171 {
+        for x in -214i32.. -50 {
+            let c=[0u32;4]
+            for i in 0i32..4 {
+                let u=x.to_f64()+if i%2==0 {-0.25} else {0.25}
+                let v=y.to_f64()+if i<2 {-0.25} else {0.25}
+                c[i.to_u64()]=fremont_sample(u,v).day
+            }
+            let lamp=fremont_lamp(x,y,avg(avg(c[0],c[2]),avg(c[1],c[3])))
+            if lamp.strength>0 {lamps.push(lamp)}
+        }
+    }
+    assert lamps.len()>600
+    let scratch=WideEvents{}
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(1280*832,0u32)
+    let x=region_origin(0,RIDGE_LEFT,RIDGE_RIGHT,1280,640)+17
+    let y=region_origin(0,RIDGE_TOP,RIDGE_BOTTOM,832,640)+9
+    let ms=1807848016000i64
+    let t=vegas_date(ms)
+    wide_events(mut a,mut scratch,map,x,y,640,ms,ms,t,Conditions{},0)
+    assert scratch.plate.len()==0
+    map.north=.Some(North{light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32),lamps:.Some(lamps)})
+    wide_events(mut a,mut scratch,map,x,y,640,ms,ms,t,Conditions{},0)
+    wide_events(mut b,mut scratch,map,x+640,y,640,ms,ms,t,Conditions{},0)
+    let moved=0i32
+    for k in 1u64..a.len() {
+        assert b[k-1]==a[k]
+        if a[k]!=0 {moved+=1}
+        b[k-1]=0
+    }
+    assert moved>20
+    wide_events(mut b,mut scratch,map,x,y,640,ms,ms+4000,t,Conditions{},0)
+    let changed=0i32
+    for k in 0u64..a.len() {if a[k]!=b[k] {changed+=1};b[k]=0}
+    assert changed>15
+    let end=1807848420000i64
+    wide_events(mut b,mut scratch,map,x,y,640,end,ms,vegas_date(end),Conditions{},0)
+    for c in b {assert c==0}
+}
+
+test "Wide events use the stadium fixture wash without drawing a second stadium" {
+    let scratch=WideEvents{}
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(1280*832,0u32)
+    let ms=1800926100000i64
+    let t=vegas_date(ms)
+    let x=region_origin(0,RIDGE_LEFT,RIDGE_RIGHT,1280,640)
+    let y=region_origin(0,RIDGE_TOP,RIDGE_BOTTOM,832,640)
+    wide_event_stadium(mut a,mut scratch,x,y,640,ms,t,t.daylight)
+    assert scratch.state.gates==256 && scratch.state.field==256 && !scratch.state.concert
+    let lit=0i32
+    for j in 0i32..832 {
+        for i in 0i32..1280 {
+            if a[(j*1280+i).to_u64()]==0 {continue}
+            assert i>=755 && i<=774 && j>=561 && j<=580
+            lit+=1
+        }
+    }
+    assert lit>70
+    let quiet=ms+86400000
+    wide_event_stadium(mut b,mut scratch,x,y,640,quiet,vegas_date(quiet),t.daylight)
+    for c in b {assert c==0}
+    let concert=1823141400000i64
+    wide_event_stadium(mut b,mut scratch,x,y,640,concert,vegas_date(concert),0)
+    assert scratch.state.concert
+    let changed=0i32
+    for k in 0u64..a.len() {if a[k]!=b[k] {changed+=1};b[k]=0}
+    assert changed>70
+    wide_event_stadium(mut b,mut scratch,x,y,640,ms,t,t.daylight)
+    for k in 0u64..a.len() {assert a[k]==b[k]}
+}
+
+test "Wide events use the registered Ethel M holiday beds only on active nights" {
+    let scratch=WideEvents{}
+    let map=no_extension()
+    let out=Vec.filled(1280*832,0u32)
+    let last=1799042399000i64
+    let x=region_origin(7226,RIDGE_LEFT,RIDGE_RIGHT,1280,640)
+    let y=region_origin(-1400,RIDGE_TOP,RIDGE_BOTTOM,832,640)
+    wide_event_garden(mut out,mut scratch,map,x,y,640,last,vegas_date(last),Conditions{},0)
+    assert scratch.beds.len()==0
+    map.valley=.Some(Valley{bytes:Vec.filled(0,0u8),garden:garden_model(0x981a9599a7f94164u64)})
+    for stamp in [last,last+1000,last+86400000,last,1798428600000,1798246800000] {
+        let active=stamp==last || stamp==1798428600000
+        wide_event_garden(mut out,mut scratch,map,x,y,640,stamp,vegas_date(stamp),Conditions{},0)
+        let pixels=0i32
+        for k in 0u64..out.len() {
+            if out[k]!=0 {pixels+=1;out[k]=0}
+        }
+        if active {assert pixels>25 && pixels<=154} else {assert pixels==0}
+    }
+}
+
+test "Wide events place all five supplemental salvos at fractional zoom and full survey fit" {
+    let scratch=WideEvents{}
+    let field=Vec.filled(1280*832,0u32)
+    for n in [640i32,731,REGION_FIT] {
+        let left=region_origin(17,RIDGE_LEFT,RIDGE_RIGHT,1280,n)
+        let top=region_origin(-9,RIDGE_TOP,RIDGE_BOTTOM,832,n)
+        for i in 0i32..=NEWYEAR_PLAZA {
+            let roof=newyear_roof(i)
+            let x=(roof.x-VALLEY_TILE_LEFT)*128-left
+            let y=(roof.y-VALLEY_TILE_TOP)*128-top
+            wide_event_roof(mut field,mut scratch,roof,left,top,n,3000)
+            let lit=0i32
+            for k in 0u64..field.len() {
+                if field[k]==0 {continue}
+                let u=k.to_i32()%1280*n
+                let v=k.to_i32()/1280*n
+                assert u<x+80*128 && u+n>x-80*128
+                assert v<y+48*128 && v+n>y-148*128
+                field[k]=0
+                lit+=1
+            }
+            assert lit>0
+        }
+    }
+}
