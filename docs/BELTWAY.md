@@ -40,6 +40,12 @@ The [movement model](../src/beltmotion.blood) assigns an entire trip to one slot
 
 ## One rainy Monday between Gilespie Street and Las Vegas Boulevard
 
+| February 5, 2024 · 9:18 a.m. | February 12 · same clock |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707153494900,3757,2132,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-highway.webp"><img src="gallery/weather-vegas-highway.gif" alt="The westbound stream bunches on the diagonal freeway toward the bottom left" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707758294900,3757,2132,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-highway-dry.webp"><img src="gallery/weather-vegas-highway-dry.gif" alt="More room between westbound cars one week later" width="100%"></picture></a> |
+
+[Storm still](gallery/weather-vegas-highway.webp) · [Dry still](gallery/weather-vegas-highway-dry.webp) · Follow the westbound cars down and left. The detector measured aggregate flow. Individual cars and the exact timing within the quarter are simulated.
+
 [RTC FAST and NDOT](https://bugatti.nvfast.org/About.aspx) recorded slower
 westbound traffic during the 09:15 quarter on February 5. The
 [airport observations](https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=LAS&data=wxcodes,vsby,p01i&sts=2024-01-08T12:00Z&ets=2024-03-04T21:00Z&tz=Etc%2FUTC&format=onlycomma&latlon=yes&missing=M&trace=T&report_type=3,4)
