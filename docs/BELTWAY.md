@@ -8,6 +8,10 @@ Look just right of center in the full view. Follow the red lights toward the upp
 
 At Town Square, follow the Bruce Woodbury Beltway under [I-15](VALLEYROADS.md). An eastbound driver can signal right and take Exit 10 toward Harry Reid International Airport. A returning driver signals left and accelerates into a gap in westbound traffic. The [RED LINE](TERMINAL.md) keeps its own service times and lane.
 
+[Watch westbound cars bunch up as they leave the Gilespie Street underpass](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707153494900,3757,2132,wx)
+at 09:18 PST on February 5, 2024. Follow the cars moving toward the lower
+left. [Compare the same minute one week later](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707758294900,3757,2132,wx).
+
 ## Where the cars run
 
 The [survey](../src/beltmap.blood) follows 24 directed mainline ways and 20 ramp or connector ways from the December 26, 2026 [Geofabrik Nevada extract](https://download.geofabrik.de/north-america/us/nevada.html), 21:21 UTC. Geometry and road tags are derived from © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/).
@@ -34,10 +38,66 @@ For legibility, show about one vehicle in six. Allocate 60% of each direction to
 
 The [movement model](../src/beltmotion.blood) assigns an entire trip to one slot at the fork, with at least 2.476 seconds between reservations. A held clock and its release replay each slot at its own motion time. Hourly counts interpolate between half-hour marks in UTC order to follow both Pacific clock changes. Travel speeds are simulated using the tagged 65 mph beltway and 45 mph ramp limits as references. Cars ease through the loop and slow near the 35 mph approach. Each trip keeps its profile, paint and timing variation through a split or merge. No live locations, observations or network access are required.
 
+## One rainy Monday between Gilespie Street and Las Vegas Boulevard
+
+[RTC FAST and NDOT](https://bugatti.nvfast.org/About.aspx) recorded slower
+westbound traffic during the 09:15 quarter on February 5. The
+[airport observations](https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=LAS&data=wxcodes,vsby,p01i&sts=2024-01-08T12:00Z&ets=2024-03-04T21:00Z&tz=Etc%2FUTC&format=onlycomma&latlon=yes&missing=M&trace=T&report_type=3,4)
+about 910 m away show rain and mist at 08:56 and 09:56 PST. Traffic and
+rain coincided. These records establish neither a cause nor a lane closure.
+
+* In [Freeway Flow Sensors](https://bugatti.nvfast.org/Detectors.aspx)
+  select Las Vegas, 215 WB, detector `25_2_97`, Volume Time Series Plot and
+  View Table. Enter February 5, 2024 for both dates, include Monday and
+  start the table at 08:00. Use the 09:15 rows for lanes 3, 4 and 5.
+  Each had positive speed, 15 polls and no failures, as required by the
+  [polling check](https://bugatti.nvfast.org/Help/Help_Detectors.htm).
+  Repeat for January 8 and 29, February 12 and 26, and March 4.
+  These five Mondays within four weeks had dry airport reports from
+  05:00 through 11:59 and excluded [federal holidays](https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/).
+  The day after the [Super Bowl](https://www.nfl.com/news/super-bowl-lviii-event-info-overview)
+  is only one comparison.
+* Estimate density from the sum of each lane's volume divided by its
+  speed, using equal intervals. Dividing total volume by that sum gives
+  a representative speed. Westbound speed was 34 mph against 54–68 mph
+  on the five dry Mondays. On February 5, density was 1.40–3.53 times
+  as high and mean lane occupancy exceeded all five dry values.
+  Eastbound detector `26_1_97`
+  showed a smaller difference, 57 mph against 68–69 mph. The 09:00
+  westbound density comparisons disagree. By 09:30 westbound speed was
+  back near 59 mph. Only the 09:15 westbound quarter affects the replay.
+* As at [Russell Road](RUSSELLFLOW.md), the public table omits the time
+  zone and whether a label starts or ends an interval. Use the label as
+  its Pacific start, UTC milliseconds `[1707153300000, 1707154200000)`.
+  The clock controls the effect even with weather off. The public FAST
+  table credits © Nevada Department of Transportation. The viewer stores
+  one rounded model coefficient and no detector records.
+
+The pin projects to metre 1,537 of the westbound survey, about 13 m
+from that centerline and 37 m from eastbound. [The model](../src/beltfast.blood)
+uses the smallest estimated density increase, cutting spacing by 28.5%
+within 95 nominal metres of the pin. It eases in and out over 90 seconds.
+Braking, the affected length and recovery are modeled. Cars briefly run
+faster on either side to preserve their scheduled slots. The adjustment
+ends by 555 m from the pin, clear of the airport merge and Las Vegas
+Boulevard. The ordinary vehicle supply stays fixed, so the model cannot
+also match the detector's absolute speeds and passing counts.
+
 ## Checks and next steps
 
 <details>
 <summary>Replays, lane checks and rendering cost</summary>
+
+For [the February checks](../src/beltfasttests.blood), run
+`blood test --engine native --release --guard -k 'Beltway FAST'` and
+`./projector --weather-proof 1707153494900 3757 2132` with the
+[weather archive](VEGASWEATHER.md). Use `--view-proof` for ordinary sky.
+A 10 Hz check across the quarter retained all 322 modeled crossings.
+For the middle twelve minutes the number of car observations within
+65 m of the pin increased by a factor of 1.40. The smallest sampled
+same-lane center gap was 32.5 m. Two 720-frame runs with the camera
+still and moving took 0.11–0.20 ms per frame for the active beltway
+layer on one Mac. The five dry dates kept their original pixels.
 
 Run `blood test --release --guard -k 'Beltway'` without local maps. With a registered [valley survey](VALLEYROADS.md#prepare-and-check), use `./projector --valley-check` to compare the three Town Square frames. For a closer look, use camera (3555, 1945) at Unix milliseconds `1798556400000` for the weekday morning peak and `1798610400000` for late evening.
 
