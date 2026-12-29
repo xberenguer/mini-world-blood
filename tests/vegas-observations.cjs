@@ -11,16 +11,23 @@ const index=readFileSync(join(root,'index.html'),'utf8');
 const pins=/data-observations="([0-9a-f]{64}):([0-9a-f]{64})"/.exec(index);
 assert(pins,'Need a staged Vegas viewer with archived weather');
 const tables=pins.slice(1).map(key=>'la/'+key+'.gz');
-let corrupt=false;
+const gauge=/data-wash="([0-9a-f]{64})"/.exec(index);
+const outer=process.argv[3]==='--outer';
+const fileGauge=gauge && 'wash-'+gauge[1]+'.bin';
+let corrupt=false, countGauge=0;
 const seen=[],errors=[];
 const server=createServer((request,response)=>{
   const file=new URL(request.url,'http://localhost/').pathname.slice(1)||'index.html';
-  if (request.method!=='GET' || (!tables.includes(file) &&
+  const allowed=outer && (file===fileGauge ||
+    /^(?:ridge-d2|basin-b1|lots|mountain-(?:roads|streets|(?:traffic|lamps)-[a-f0-9]{64}))\.bin\.gz$/.test(file) ||
+    /^lots-[a-f0-9]{64}\/lots\.bin\.gz$/.test(file));
+  if (request.method!=='GET' || (!allowed && !tables.includes(file) &&
       !/^(?:index\.html|view\.(?:js|css)|worker\.js|vegas\.wasm|deuce\.json|bepis\.txt\.gz|(?:strip|sun|south|north|northcast|west|summerlin|valley|season)\.bin\.gz|(?:city|mountain)-[a-z]+-[0-9a-f]{64}\/[a-z-]+(?:\.bin)?\.gz)$/.test(file))) {
     errors.push('Unexpected file '+file);
     response.writeHead(404).end();
     return;
   }
+  if (file===fileGauge) countGauge++;
   if (tables.includes(file)) {
     seen.push(file);
     if (corrupt && file===tables[1]) {
@@ -30,7 +37,7 @@ const server=createServer((request,response)=>{
     if (file===tables[0]) response.setHeader('Content-Encoding','gzip');
   }
   const mime={html:'text/html; charset=utf-8',js:'text/javascript',json:'application/json',
-    css:'text/css',wasm:'application/wasm',gz:'application/gzip'};
+    bin:'application/octet-stream',css:'text/css',wasm:'application/wasm',gz:'application/gzip'};
   response.setHeader('Content-Type',mime[file.split('.').at(-1)]);
   const stream=createReadStream(join(root,file));
   stream.on('error',()=>response.writeHead(404).end());
@@ -89,6 +96,33 @@ async function run(browser,url) {
     await wait(p,()=>document.querySelector('#status').textContent==='Replay');
     assert.equal((await state(p))[3].weather,'7');
     assert.equal(seen.length,8);
+    assert.equal(countGauge,0);
+    if (outer) {
+      assert(fileGauge);
+      await p.setViewportSize({width:1120,height:780});
+      await p.selectOption('#place','wash-low');
+      await p.waitForSelector('#region[open]');
+      assert.equal(countGauge,0);
+      await p.click('#region-load');
+      await p.waitForFunction(()=>document.querySelector('#history-note').textContent.includes('USGS flow') ||
+        document.querySelector('#region').open || !document.querySelector('#error').hidden,null,{timeout:150000});
+      for (const [id,date] of [['wash-low','2024-02-03T21:45'],['wash-peak','2024-02-05T18:55']]) {
+        if (id!=='wash-low') await p.selectOption('#place',id);
+        await wait(p,at=>document.querySelector('#clock').dateTime.startsWith(at),date);
+        const [,stamp,note,v]=await state(p);
+        assert.equal(v.x,'4069');
+        assert.equal(v.y,'-4620');
+        assert.match(note,/USGS flow/);
+        console.log(id,stamp,note);
+      }
+      assert.equal(countGauge,1);
+      await p.selectOption('#place','rain');
+      await wait(p,()=>document.querySelector('#city').dataset.x==='384');
+      assert.doesNotMatch((await state(p))[2],/USGS/);
+      await p.click('#live');
+      await wait(p,()=>document.querySelector('#status').textContent==='Live');
+      assert.equal((await state(p))[3].weather,'0');
+    }
     assert.deepEqual(errors,[]);
     console.log('Vegas storm, clear sky, wind hold, clock, damage, retry, resize and restart passed');
   } catch (e) {

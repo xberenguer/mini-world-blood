@@ -1606,9 +1606,9 @@ test('a code-only release refreshes both the worker and Wasm without changing ma
       view.slice(view.indexOf('const lotEdition ='),view.indexOf('const worker = new Worker')) +
       '({workerScript,revision,pavementEdition})', host);
     assert.equal(choice.pavementEdition, pavement);
-    assert.equal(choice.workerScript, './worker.js?v=20261229p' + expected);
-    const code = vm.runInNewContext(source + "\nreleasePath('./vegas.wasm?v=20261229p',build)", {self:{},build});
-    assert.equal(code, './vegas.wasm?v=20261229p' + expected);
+    assert.equal(choice.workerScript, './worker.js?v=20261229q' + expected);
+    const code = vm.runInNewContext(source + "\nreleasePath('./vegas.wasm?v=20261229q',build)", {self:{},build});
+    assert.equal(code, './vegas.wasm?v=20261229q' + expected);
   }
 });
 

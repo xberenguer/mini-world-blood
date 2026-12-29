@@ -211,6 +211,31 @@ class SharedReports(unittest.TestCase):
             vegas.stage(self.site)
         self.assertEqual(self.target.read_text(), self.page)
 
+    def test_gauge_requires_an_exact_regular_file_and_never_replaces_data(self):
+        raw = b"WSH1sample"
+        src = self.la / "flamingo-wash.bin"
+        dst = self.site / ("wash-" + sha256(raw).hexdigest() + ".bin")
+        with patch.object(vegas, "WASH", pin(src.name, raw)):
+            for case in (b"", raw[:-1], raw+b"!", b"x"+raw[1:]):
+                src.write_bytes(case)
+                with self.assertRaises(ValueError):
+                    vegas.stage(self.site, src)
+                self.assertFalse(dst.exists())
+                self.assertEqual(self.target.read_text(), self.page)
+            src.unlink()
+            dst.write_bytes(raw)
+            src.symlink_to(dst)
+            with self.assertRaises(ValueError):
+                vegas.stage(self.site, src)
+            src.unlink()
+            src.write_bytes(raw)
+            with self.assertRaises(FileExistsError):
+                vegas.stage(self.site, src)
+            dst.unlink()
+            vegas.stage(self.site, src)
+            self.assertEqual(dst.read_bytes(), raw)
+            self.assertIn(f'data-wash="{sha256(raw).hexdigest()}"', self.target.read_text())
+
     def test_page_cannot_be_a_link(self):
         outside = self.site / "original"
         self.target.rename(outside)

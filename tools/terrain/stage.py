@@ -505,7 +505,7 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
                     tags.append(GROUND_MARKER)
                 tags.append(f'data-build="{revision}"')
                 page = page.replace(CITY_MARKER, " ".join(tags))
-                page = page.replace("view.js?v=20261229i", f"view.js?v=20261229p&amp;build={revision}")
+                page = page.replace("view.js?v=20261229i", f"view.js?v=20261229q&amp;build={revision}")
                 credits = "City buildings and roof colors checked against USDA NAIP 2024."
                 if pavement:
                     credits = credits.replace("buildings and roof colors", "buildings, roof colors and pavement")

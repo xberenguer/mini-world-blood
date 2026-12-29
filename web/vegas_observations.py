@@ -9,6 +9,8 @@ from tempfile import NamedTemporaryFile
 
 from observations import FIELD, REPORTS
 
+WASH = ("flamingo-wash.bin", 2540, "ce22b7322c867c010ddec11bfe869d11dd478b90a847b8f2302ccbc79e0ec390")
+
 
 def find_layer(folder, page, pin):
     _, size, digest = pin
@@ -31,7 +33,7 @@ def find_layer(folder, page, pin):
     return key
 
 
-def stage(site):
+def stage(site, gauge=None):
     root = Path(__file__).resolve().parents[1]
     la = site / "la"
     source = la / "index.html"
@@ -46,7 +48,20 @@ def stage(site):
     if city.count(tag) != 1 or 'data-observations=' in city or city.count('id="weather-views"') != 1:
         raise ValueError("The Vegas weather menu is missing or already linked")
     pair = ":".join(find_layer(la, sky, pin) for pin in (REPORTS, FIELD))
-    new = city.replace(tag, f'{tag} data-observations="{pair}"')
+    attributes = f'data-observations="{pair}"'
+    if gauge is not None:
+        name, size, digest = WASH
+        if ('data-wash=' in city or gauge.name != name or gauge.is_symlink() or
+                not gauge.is_file() or gauge.stat().st_size != size):
+            raise ValueError("Expected a matching USGS gauge file")
+        with gauge.open("rb") as source:
+            data = source.read(size + 1)
+        if len(data) != size or sha256(data).hexdigest() != digest:
+            raise ValueError("Unexpected USGS record")
+        with (site / f"wash-{digest}.bin").open("xb") as out:
+            out.write(data)
+        attributes += f' data-wash="{digest}"'
+    new = city.replace(tag, f'{tag} {attributes}')
     with NamedTemporaryFile("w", encoding="utf-8", dir=site, delete=False) as temp:
         temp.write(new)
     staged = Path(temp.name)
@@ -59,6 +74,6 @@ def stage(site):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("Usage: vegas_observations.py SITE")
-    stage(Path(sys.argv[1]))
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit("Usage: vegas_observations.py SITE [flamingo-wash.bin]")
+    stage(Path(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) == 3 else None)

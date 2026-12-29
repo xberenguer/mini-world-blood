@@ -32,8 +32,33 @@ function cancelHistory() {
   historyJob = undefined;
   postMessage({ type: 'observations', loading: false });
 }
+// Keep the optional gauge separate. Even a missing file must never
+// delay the clock, suppress rain or trigger a full-map download.
+const gaugeDigest = 'ce22b7322c867c010ddec11bfe869d11dd478b90a847b8f2302ccbc79e0ec390';
+let gaugeOffered = false, gaugeJob, gaugeReady = false, gaugeFailed = false;
+async function readGauge() {
+  if (!gaugeOffered || gaugeJob || gaugeReady || gaugeFailed) return;
+  const job = gaugeJob = new AbortController();
+  const timeout = setTimeout(() => job.abort(), 12000);
+  try {
+    const input = await editionBytes('wash-' + gaugeDigest + '.bin', 2540, gaugeDigest, job.signal);
+    if (job !== gaugeJob || job.signal.aborted) return;
+    maps.set(62, input);
+    gaugeReady = true;
+  } catch {
+    if (job === gaugeJob) gaugeFailed = true;
+  } finally {
+    clearTimeout(timeout);
+    if (job === gaugeJob) gaugeJob = undefined;
+  }
+}
+function cancelGauge() {
+  if (gaugeJob) gaugeJob.abort();
+  gaugeJob = undefined;
+}
 async function beginView(view) {
   cancelHistory();
+  gaugeFailed = false;
   if (view?.[3] !== 1 || historyInstalled || maps.has(61)) {
     replay = view;
     return;
@@ -1004,6 +1029,7 @@ const env = {
     }
     // Like the wall clock, a linked instant travels as two exact i32s.
     // Resubmit only while Blood is waiting for a checked map extension.
+    if (length >= 274 && maps.has(62)) words[273] = 1;
     if (length >= 272 && replay) {
       const [at, x, y] = replay;
       words.set([Math.floor(at / 86400000), at % 86400000, x, y], 268);
@@ -1025,6 +1051,9 @@ const env = {
     if (history > 0 || history === -2) historyInstalled = true;
     if (history === -1) { historyInstalled = false; maps.delete(60); maps.delete(61); }
     if (history) { frame.history = history; frame.station = site; }
+    if (historyInstalled && history !== 0 && history !== -1 && layer === 6) {
+      if (!gaugeReady && !gaugeFailed && !gaugeJob && gaugeOffered) readGauge();
+    } else if (gaugeJob) cancelGauge();
     if (lat !== undefined) { frame.lat = lat; frame.lon = lon; }
     if (request < 0) cancelWeather();
     if (request > 0) readWeather(request);
@@ -1190,7 +1219,7 @@ async function loadCityLayer(name, pin, part, signal) {
 
 async function start(canvas, edition, illustrated) {
   screen = canvas?.getContext('2d', { alpha: false });
-  const code = groundAdvertised() || pavementAdvertised() ? './vegas.wasm?v=20261229p'
+  const code = groundAdvertised() || pavementAdvertised() ? './vegas.wasm?v=20261229q'
     : cityAdvertised() || colorsAdvertised() ? './vegas.wasm?v=20261229i'
     : infillAdvertised() ? './vegas.wasm?v=20261229h'
     : streetAdvertised() ? './vegas.wasm?v=20261229a'
@@ -1255,6 +1284,7 @@ self.onmessage = ({ data }) => {
       buildRevision = data.build;
       if (typeof data.observations === 'string' && /^[0-9a-f]{64}:[0-9a-f]{64}$/.test(data.observations)) {
         historyFiles = data.observations.split(':');
+        gaugeOffered = data.wash === gaugeDigest;
       }
       beginView(data.view);
       hidden = data.hidden;

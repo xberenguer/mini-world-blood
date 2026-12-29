@@ -60,6 +60,7 @@ const edition = document.documentElement.dataset.edition;
 const illustrated = new URL(location.href).searchParams.get('map') !== 'survey';
 const lotEdition = region && regionVersion === '20261228c' ? document.documentElement.dataset.lots : undefined;
 const observations = document.documentElement.dataset.observations;
+const wash = region && observations ? document.documentElement.dataset.wash : undefined;
 const detailTag = region && regionVersion === '20261228c' ? document.documentElement.dataset.details : undefined;
 const detailEdition = /^mountain-details-[0-9a-f]{64}$/.test(detailTag) ? detailTag : undefined;
 const streetTag = region && regionVersion === '20261228c' ? document.documentElement.dataset.streets : undefined;
@@ -76,7 +77,7 @@ const pavementTag = document.documentElement.dataset.cityPavement;
 const pavementEdition = /^city-pavement-[0-9a-f]{64}$/.test(pavementTag) ? pavementTag : undefined;
 const build = document.documentElement.dataset.build;
 const revision = /^[0-9a-f]{24}$/.test(build) ? build : undefined;
-const workerPath = groundEdition || pavementEdition ? './worker.js?v=20261229p' : cityEdition || colorEdition ? './worker.js?v=20261229i' : infillEdition ? './worker.js?v=20261229h' : streetEdition ? './worker.js?v=20261229a' : detailEdition ? './worker.js?v=20261228e' : lotEdition ? './worker.js?v=20261228d' :
+const workerPath = groundEdition || pavementEdition ? './worker.js?v=20261229q' : cityEdition || colorEdition ? './worker.js?v=20261229i' : infillEdition ? './worker.js?v=20261229h' : streetEdition ? './worker.js?v=20261229a' : detailEdition ? './worker.js?v=20261228e' : lotEdition ? './worker.js?v=20261228d' :
   regionVersion === '20261228c' ? './worker.js?v=20261228c' : './worker.js';
 // A code-only update can leave every map hash unchanged.
 const workerScript = revision ? workerPath + (workerPath.includes('?') ? '&' : '?') + 'build=' + revision : workerPath;
@@ -93,6 +94,14 @@ const stormViews = {
   clear:'#view=1707774960000,384,302,wx',
   wind:'#view=1641009613500,384,302,wx'
 };
+if (wash) {
+  for (const [id,when] of [['wash-low',1706996700000],['wash-peak',1707159329000]]) {
+    const option = byId(id);
+    if (!option) continue;
+    option.hidden = option.disabled = false;
+    stormViews[id] = '#view='+when+',4069,-4620,wx';
+  }
+}
 function describeHistory(data) {
   if (!archiveNote || loadingArchive) return;
   const flags = data.history || 0;
@@ -112,6 +121,7 @@ function describeHistory(data) {
   if (flags & 1) sources.push(station ? 'near K'+station : 'station reports');
   if (flags & 2) sources.push('NOAA radar');
   if (flags & 4) sources.push('GOES-West clouds');
+  if (flags & 8) sources.push('USGS flow');
   const note = 'Weather replay · '+sources.join(' · ');
   if (archiveNote.textContent!==note) archiveNote.textContent=note;
   archiveNote.hidden=false;
@@ -442,7 +452,7 @@ worker.postMessage({ type: 'start', canvas, edition, illustrated, region: region
   relief: region && regionVersion === '20261228c' ? document.documentElement.dataset.relief : undefined,
   roofs: colorEdition, cityHomes: cityEdition, cityPavement: pavementEdition, cityGround: groundEdition, build: revision,
   supplements: region && regionVersion === '20261228c' ? regionVersion : undefined,
-  hidden: document.hidden, observations, view: entry }, canvas ? [canvas] : []);
+  hidden: document.hidden, observations, wash, view: entry }, canvas ? [canvas] : []);
 
 function cancelPointer() {
   if (!pointer) return;
