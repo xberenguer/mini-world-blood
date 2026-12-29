@@ -13,8 +13,12 @@ DATES = {"20240516", "20240519", "20240601"}
 
 
 def windows():
-    lines = INVENTORY.read_bytes().replace(b"\r\n", b"\n")
-    if hashlib.sha256(lines).hexdigest() != MANIFEST:
+    return read_windows(INVENTORY, MANIFEST)
+
+
+def read_windows(inventory, manifest):
+    lines = inventory.read_bytes().replace(b"\r\n", b"\n")
+    if hashlib.sha256(lines).hexdigest() != manifest:
         raise ValueError("Unexpected outer observation inventory")
     rows = {}
     for line in lines.decode("ascii").splitlines():
@@ -33,11 +37,14 @@ def windows():
 
 
 def fetch(folder):
+    fetch_windows(folder, windows())
+
+
+def fetch_windows(folder, registry):
     if folder.is_symlink() or folder.resolve().is_relative_to(east_naip.ROOT):
         raise ValueError("Use a private verification cache outside Git")
     folder.mkdir(exist_ok=True, parents=True)
     count = 0
-    registry = windows()
     for key, (rgb, nir) in registry.items():
         count += len(east_naip.read(folder, key, True, rgb, fetch=True))
         count += len(east_naip.read(folder, key, False, nir, fetch=True))
