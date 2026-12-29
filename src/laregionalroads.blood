@@ -335,6 +335,13 @@ priv fn la_regional_line(mut view:[u32],v:LaView,a:MapPin,b:MapPin,style:LaRegio
 // street. The scratch byte ranks covered pavement above edge material.
 priv fn la_regional_stroke(mut view:[u32],mut cover:[u8],v:LaView,a:MapPin,b:MapPin,
         style:LaRegionalStyle,mask:u32) {
+    // Ordinary pavement and fascia do not queue shadow edges.
+    let unused=[0u64;1]
+    la_regional_band(mut view,mut cover,mut unused,v,a,b,style,mask)
+}
+
+priv fn la_regional_band(mut view:[u32],mut cover:[u8],mut fringe:[u64],v:LaView,
+        a:MapPin,b:MapPin,style:LaRegionalStyle,mask:u32) {
     let flip=std.f64.abs(b.y-a.y)>std.f64.abs(b.x-a.x)
     let x=if flip {a.y} else {a.x}
     let y=if flip {a.x} else {a.y}
@@ -397,11 +404,24 @@ priv fn la_regional_stroke(mut view:[u32],mut cover:[u8],v:LaView,a:MapPin,b:Map
             }
             let id=(row*1280+col).to_u64()
             if style.cast!=0 {
-                // One sun, one cast. Neighboring spans overlap at their
-                // joins. A second pass must not darken the same ground.
-                if cover[id]==255 || (style.cast==1 && cover[id]>=128) ||
-                        (style.cast==2 && cover[id]<128) {continue}
-                if d<radius {cover[id]=255}
+                // Ground ranks end at 127 and decks start at 129. Reserve
+                // 128 while a partial cast waits for any stronger overlap.
+                let rank=cover[id]
+                if rank==255 || (style.cast==1 && rank>128) ||
+                        (style.cast==2 && rank<128) {continue}
+                if d>radius-0.5 {
+                    // Keep RGB intact. The high byte holds the same rounded
+                    // weight as la_mix (at most 110 for full sun).
+                    let weight=(style.opacity*(radius+0.5-d)*256.0+0.5).to_u32()
+                    if weight==0 || (rank==128 && weight<=(view[id]>>24)) {continue}
+                    let y=row.to_u64()
+                    fringe[y]=fringe[y]|(1u64<<(col.to_u64()/20))
+                    view[id]=(view[id]&0xffffff)|(weight<<24)
+                    cover[id]=128
+                    continue
+                }
+                // Full coverage supersedes a queued edge. la_mix writes RGB.
+                cover[id]=255
             } else if priority {
                 let limit=if style.order==0 {style.border*1.5+1.0} else {half}
                 // Through pavement wins over perpendicular sidewalks.
@@ -508,6 +528,37 @@ fn la_regional_cover(mut decks:[LaDeck],spans:[LaRegionalBridge],path:u64)->u64 
     count
 }
 
+// Resolve each receiver before painting the next level. The upper
+// connector and the lower spans share a single ground shadow.
+priv fn la_regional_casts(mut view:[u32],mut cover:[u8],v:LaView,
+        spans:[LaRegionalBridge],day:u32,light:BasinLight,fade:f64,upper:bool) {
+    let fringe=[0u64;832]
+    for s in spans {
+        if upper && s.tier!=3 {continue}
+        let rise=if !upper && s.tier==3 {11.6*v.zoom} else {5.8*v.zoom}
+        let dx=rise*light.shift.x
+        let dy=rise*light.shift.y
+        let shade=LaRegionalStyle{radius:s.half,inner:s.half,color:0x191925,edge:0,
+            opacity:fade*light.strength.to_f64()*0.0043,ends:s.ends,
+            approach:la_regional_style(s.tier,v.zoom,day).radius,cast:if upper {2u8} else {1}}
+        la_regional_band(mut view,mut cover,mut fringe,v,MapPin{x:s.a.x+dx,y:s.a.y+dy},
+            MapPin{x:s.b.x+dx,y:s.b.y+dy},shade,0)
+    }
+    // Only revisit the 20-sample groups touched by fractional coverage.
+    for y in 0u64..832 {
+        let bits=fringe[y]
+        while bits!=0 {
+            let start=y*1280+20*std.u64.trailing_zeros(bits)
+            bits=bits&(bits-1)
+            for id in start..start+20 {
+                if cover[id]!=128 {continue}
+                view[id]=twilight(0x191925,view[id],view[id]>>24)
+                cover[id]=255
+            }
+        }
+    }
+}
+
 // Draw the sun cast first, then the exposed edge and road. At I-10
 // the higher connector can therefore shade the lower bridge. Only
 // the narrow fascia remains beneath the rail when the sun is down.
@@ -515,26 +566,15 @@ priv fn la_regional_crossings(mut view:[u32],mut cover:[u8],v:LaView,
         spans:[LaRegionalBridge],day:u32,light:BasinLight) {
     let fade=la_101_taper((v.zoom-0.36)/0.45)
     for upper in [false,true] {
+        if day>0 && light.strength>0 {
+            la_regional_casts(mut view,mut cover,v,spans,day,light,fade,upper)
+        }
         for s in spans {
             if (s.tier==3)!=upper {continue}
             let rim=std.f64.max(0.45,0.22*v.zoom)
             let face=LaRegionalStyle{radius:s.half,inner:s.half,color:0x191925,edge:0,
                 opacity:fade*0.78,ends:s.ends,
                 approach:la_regional_style(s.tier,v.zoom,day).radius}
-            if day>0 && light.strength>0 {
-                // A connector casts a shorter shadow onto the raised
-                // interstate below it than onto the valley floor.
-                let shade=face
-                shade.opacity=fade*light.strength.to_f64()*0.0043
-                for target in 1u8..(if upper {3u8} else {2}) {
-                    let rise=if upper && target==1 {11.6*v.zoom} else {5.8*v.zoom}
-                    let dx=rise*light.shift.x
-                    let dy=rise*light.shift.y
-                    shade.cast=target
-                    la_regional_stroke(mut view,mut cover,v,MapPin{x:s.a.x+dx,y:s.a.y+dy},
-                        MapPin{x:s.b.x+dx,y:s.b.y+dy},shade,0)
-                }
-            }
             la_regional_line(mut view,v,MapPin{x:s.a.x,y:s.a.y+rim},
                 MapPin{x:s.b.x,y:s.b.y+rim},face,0)
         }
