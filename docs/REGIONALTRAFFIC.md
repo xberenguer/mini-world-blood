@@ -47,6 +47,10 @@ A separate release probe sampled the four route clocks every 100 ms for one hour
 
 ## Cheyenne Avenue at Commerce Street
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798592430000,-4304,-5300"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-commerce.webp?v=29b"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-commerce.gif?v=29b" alt="Cheyenne traffic clears in several lanes before cars on Commerce cross the intersection." width="705"></picture></a>
+
+[Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-commerce-view.webp?v=29b) · One modeled cycle at 12× speed. Select the clip to replay at normal speed.
+
 [Wait on Commerce](https://xberenguer.github.io/mini-world-blood/#view=1798592420000,-4304,-5300) · [Cross Cheyenne](https://xberenguer.github.io/mini-world-blood/#view=1798592430000,-4304,-5300) · [Watch Cheyenne flow again](https://xberenguer.github.io/mini-world-blood/#view=1798592485000,-4304,-5300)
 
 At 5:00:20 PM PST on Tuesday, December 29, 2026, look at the center of this North Las Vegas crossing. Seven modeled cars wait southbound and three northbound. Ten seconds later, three cars from each direction are crossing. At 5:01:25, Cheyenne has the green. Its three lanes in each direction can leave together. If a lane runs out of green, later arrivals in neighboring lanes wait too. Otherwise those cars could stop inside the intersection while waiting for their turn at the next merge.
