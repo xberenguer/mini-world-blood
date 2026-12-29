@@ -140,6 +140,12 @@ The 564 m route follows [the split](https://www.openstreetmap.org/way/1442039443
 
 Follow [Bicentennial and Anthem Highlands](https://www.openstreetmap.org/node/13464809372) near the center. [Aventura Park](https://www.openstreetmap.org/way/728287429) is lower in the full frame. The roads and building outlines share the same oblique projection as the Strip.
 
+## At the eastern edge
+
+[Watch a day on the eastern blocks](EASTBLOCKS.md) or [open the noon view](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,7236,1408).
+The additional survey fills 8,201 gaps within the older eastern sheet and
+16 just outside. The buildings are separate from the outer totals below.
+
 ## What the data can tell us
 
 The expanded map adds **214,334 building outlines** beyond the central city. [Overture Maps](https://docs.overturemaps.org/guides/buildings/) provides a height for 140,470 of these, including estimates from imagery. For the other 73,864, roof area and shape guide a simple height model. Wall finishes, roof colors and lit windows remain illustrative. An outline can represent a house, apartments or a business.

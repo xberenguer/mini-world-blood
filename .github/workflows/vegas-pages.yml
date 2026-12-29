@@ -30,6 +30,10 @@ on:
         description: Offer the expanded registered street survey (requires regional_supplements)
         type: boolean
         default: false
+      regional_infill:
+        description: Add surveyed eastern buildings (requires regional_streets and regional_homes)
+        type: boolean
+        default: false
       published_district:
         description: Reuse the seven verified public district files instead of rebuilding from source
         type: boolean
@@ -97,12 +101,13 @@ jobs:
           ref: ${{ inputs.revision }}
           persist-credentials: false
       - name: Verify optional regional handoff prerequisites
-        if: inputs.regional_supplements || inputs.regional_homes || inputs.regional_details || inputs.regional_streets
+        if: inputs.regional_supplements || inputs.regional_homes || inputs.regional_details || inputs.regional_streets || inputs.regional_infill
         env:
           ENABLED: ${{ inputs.illustrated && inputs.district && inputs.regional_supplements }}
           HOMES: ${{ inputs.regional_homes }}
           DETAILS: ${{ inputs.regional_details }}
           STREETS: ${{ inputs.regional_streets }}
+          INFILL: ${{ inputs.regional_infill }}
         run: |
           set -euo pipefail
           test "$ENABLED" = true
@@ -119,6 +124,11 @@ jobs:
           if [[ "$STREETS" == true ]]; then
             test -s tools/terrain/test_streets.py
             (cd tools/terrain && python3 -BS -c 'import stage; stage.streets_pins(); stage.check_streets_host()')
+          fi
+          if [[ "$INFILL" == true ]]; then
+            [[ "$STREETS" == true && "$HOMES" == true ]]
+            test -s tools/terrain/test_infill.py
+            (cd tools/terrain && python3 -BS -c 'import stage; stage.infill_pins(); stage.check_infill_host()')
           fi
       - name: Install the pinned compiler and Wasm tools
         working-directory: ${{ runner.temp }}
@@ -221,6 +231,7 @@ jobs:
           HOMES: ${{ inputs.regional_homes }}
           DETAILS: ${{ inputs.regional_details }}
           STREETS: ${{ inputs.regional_streets }}
+          INFILL: ${{ inputs.regional_infill }}
         run: |
           set -euo pipefail
           python3 -B tools/terrain/test_stage.py
@@ -240,6 +251,10 @@ jobs:
             if [[ "$STREETS" == true ]]; then
               python3 -BS tools/terrain/test_streets.py
               args+=(--streets)
+            fi
+            if [[ "$INFILL" == true ]]; then
+              python3 -BS tools/terrain/test_infill.py
+              args+=(--infill)
             fi
             python3 -B tools/terrain/stage.py "${args[@]}"
             if [[ "$HOMES" == true ]]; then
@@ -263,10 +278,22 @@ jobs:
               subdir=$(cd tools/terrain && python3 -BS -c 'import export; print(export.STREETS_DIR)')
               site="$RUNNER_TEMP/site"
               grep -Fq "data-streets=\"$subdir\"" "$site/index.html"
-              grep -Fq 'src="./view.js?v=20261229a"' "$site/index.html"
+              if [[ "$INFILL" != true ]]; then
+                grep -Fq 'src="./view.js?v=20261229a"' "$site/index.html"
+              fi
               test ! -L "$site/$subdir"
               diff -u <(printf '%s\n' mountain-streets.bin.gz) <(find "$site/$subdir" -mindepth 1 -printf '%P\n')
               python3 -B tools/terrain/export.py "$site/$subdir" --streets-only --check
+            fi
+            if [[ "$INFILL" == true ]]; then
+              subdir=$(cd tools/terrain && python3 -BS -c 'import export; print(export.INFILL_DIR)')
+              site="$RUNNER_TEMP/site"
+              grep -Fq "data-infill=\"$subdir\"" "$site/index.html"
+              grep -Fq 'src="./view.js?v=20261229b"' "$site/index.html"
+              test ! -L "$site/$subdir"
+              test ! -e "$site/mountain-infill.bin.gz"
+              diff -u <(printf '%s\n' mountain-infill.bin.gz) <(find "$site/$subdir" -mindepth 1 -printf '%P\n')
+              python3 -B tools/terrain/export.py "$site/$subdir" --infill-only --check
             fi
             grep -Fq 'data-region="20261228c"' "$RUNNER_TEMP/site/index.html"
             python3 -B tools/terrain/export.py "$RUNNER_TEMP/site" --supplements-only --check

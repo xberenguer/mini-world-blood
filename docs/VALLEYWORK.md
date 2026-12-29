@@ -76,18 +76,23 @@ To skip the source bake, download the [December 2026 map layers](https://github.
 
 ```sh
 mkdir ../valley-layers
-python3 -B tools/terrain/stage.py native ../valley-layers --supplements --homes --details --streets
+python3 -B tools/terrain/stage.py native ../valley-layers --supplements --homes --details --streets --infill
 ```
 
 The [traffic, streetlight and pavement layers](REGIONALTRAFFIC.md#freeway-lighting-and-pavement) add 4,835,757 compressed bytes. For an offline install, add `--source /path/to/archives` with the five base archives, `lots-77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef/lots.bin.gz` and both hash-named supplements. Include [`mountain-details.bin.gz`](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-details-20261228) at the archive root or omit `--details`. Omit `--homes` for the original footprint archive at `lots.bin.gz`. Omit all four flags for the six original layers. Place the verified contents in a separate prepared city directory. The browser uses the same decoded bytes in [an optional download](BROWSER.md#mountains-and-lake-mead).
 
 The [expanded street edition](MOUNTAINSTREETS.md#residential-subdivisions)
-adds 440,028 bytes to a normal compressed download. Omit `--streets` for
+adds 440,028 bytes to a normal compressed download. Omit both `--streets` and `--infill` for
 the original. For offline installation, put the expanded
 `mountain-streets.bin.gz` under
 `mountain-streets-c2b1a870b511854a6db22d2f5992c605574e41a2e5a7f30263f375bd64fe8b1f/`.
 This keeps the base archive in the root for older clients. Use a fresh output
 directory. Only one decoded `mountain-streets.bin` is installed.
+
+The [eastern building survey](EASTBLOCKS.md#install-the-buildings) adds
+8,217 verified outlines for another 256,522 compressed bytes. Pass
+`--infill` with `--streets --homes --supplements`. Omit `--infill` for the
+nine-file installation. Older viewers can still use the base survey.
 
 ## Exploring the full rectangle
 
@@ -288,3 +293,40 @@ files passed the glyph audit.
 The prior release at `f0d69c5` deployed the street survey and marina
 and Anthem clips. The worker and WebAssembly program from Pages matched
 all 19 native street test frames with the same pinned public maps.
+
+### Eastern neighborhoods
+
+The [eastern survey](EASTBLOCKS.md) adds 8,217 outlines. The old city
+accounts for 8,201. Sixteen more sit on the adjoining terrain. This is
+a gap count, with no assumptions about addresses or occupancy. The
+installer checks the [separate numeric archive](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-east-buildings-20261229).
+A public download on December 29 matched both the staged archive and
+the decoded data. The gallery is a real 97-frame day at 15-minute steps.
+
+The following checks used `07a06db` and the new archive.
+
+* Passed 1,861 guarded tests on macOS and 1,856 on ARM64 Linux. Both
+  checked 430 ASCII frames. All 43 full frames matched the staged
+  WebAssembly worker. These included half steps, the old eastern camera
+  limit, summer and winter mornings, noon, evening, night, leap day,
+  a year change and repeated locations. The worker replayed every view
+  and returned to live time.
+* Passed 77 additional web and regional guards, 113 preparation tests,
+  48 worker tests, seven gallery files and 31 archive checks. All ten
+  layers matched after conversion from the site to the native layout.
+  Ten views without the file matched the prior executable. Short, oversized,
+  linked and damaged files all left the prior scene intact.
+* One signed Mac run presented 96 updates across four sizes in 1.618 s
+  with one submission interval above 25 ms. The desktop restarted with
+  the same camera and the optional tour off.
+* In an isolated Mac timing run, 120 measured frames after 30 warmups
+  averaged 0.14 ms while stationary at `7226 1408` and 4.99 ms panning
+  from `6034 1408` toward the eastern limit. Crossing the join averaged
+  6.44 ms, with a 29.1 ms worst frame. These cover the renderer only.
+  The new survey uses 422,276 bytes and its optional inner tile cache
+  adds 7.5 MiB when used.
+
+Next, look for clear sites beyond the original city on all four sides.
+Use newer imagery where a 2021 classification missed subsequent
+construction. Keep surveying open industrial land separately from homes.
+Profile the long frames when the view crosses a tile or the sun changes.
