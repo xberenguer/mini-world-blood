@@ -407,3 +407,26 @@ buttons, click to move, animation, resize, live time and Home passed.
 Next, check street and hotel changes against the dated evidence on
 Las Vegas Boulevard. Compare east-side building colors to measured
 samples and leave unverified locations on their existing palette.
+
+### December 29 · The Strip in three places
+
+[The Mirage site](GUITAR.md) now moves from closure through slab, decks,
+glazing and exposed steel. Follow the [Sands queues](SANDS.md) north to
+the four approaches, or [watch a wave](MANDALAY.md) at the south end.
+The new materials and movement use the existing Blood projector.
+The weekly sequence uses 129 dates. The opening date remains
+uncertain, so the job stays at the last observed shape.
+
+Revision `3cd1dea` passed 1,887 macOS and 1,882 Linux release guard tests.
+The two hosts and a staged WebAssembly worker produced 28 identical RGB
+frames, including shifted views, daylight, night, dates before closing,
+rewind, crest and off-season. The worker repeated each frame, checked
+every character and returned to live time. Both native checks covered
+430 frames each. The six new gallery recipes passed printable mask checks
+and the 31 archive checks passed. The signed Mac window animated and
+resized on restart. The central Strip kept its camera on activation.
+
+Next, expose full coverage at the first browser view. Check the large
+roads-only gaps in the original west, Summerlin, south and north sheets
+against the current outlines and imagery. Revisit the steel crown, reclad
+and crane when new site photographs establish the next construction stage.
