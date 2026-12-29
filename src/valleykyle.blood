@@ -1,0 +1,166 @@
+namespace projector
+
+// The Old Town volunteer firehouse. The roof and forecourt are ordinary
+// scenery. Only the September 2023 reconstruction adds a water truck.
+// Evidence, survey registration and assumptions in docs/KYLEWATER.md.
+priv fn kyle_registered(roads:[u8])->bool {
+    let row=valley_roads(roads, -15360,5120)
+    if row.count!=75 {return false}
+    // Eight adjoining segments of Kyle Canyon Road, from west to east.
+    let p=VALLEY_ROAD_DATA+12*(row.first+14)
+    std.hash.crc32c(roads[p..p+96])==0xdb79a08bu32
+}
+
+// East and north metres from the county fire station point at
+// (36.25994047, -115.64504239), projected once through strip_xy.
+priv fn kyle_xy(e:f64,n:f64)->MapPin {
+    MapPin{x: -15277.157118+0.277079*e-0.267761*n,y:5275.278865-0.186376*e-0.195327*n}
+}
+
+priv fn kyle_house(mut grid:[u32],s:MapBox,l:BasinLight) {
+    let pavement=sun_pixel(0xd9cebf,0x212330,l.sky)
+    let wall=sun_pixel(0x683924,0x19151e,l.sky)
+    let doors=sun_pixel(0xffe4b5,0x51402f,l.sky)
+    let west=sun_pixel(0xb6794d,0x262029,l.sky)
+    let east=sun_pixel(0xdca56d,0x322731,l.sky)
+    // Pale concrete stops short of the road. Leave the indentation
+    // behind the east end, where the tree cover reaches the turnout.
+    for i in -10i32..=20 {
+        let e=i.to_f64()
+        for j in -15i32..= -6 {
+            if i>=7 && i<13 && j> -10 {continue}
+            let p=kyle_xy(e,j.to_f64()-0.13*e)
+            let _=basin_ink(mut grid,s,p.x,p.y,pavement,112)
+        }
+    }
+    if l.strength>0 {
+        for k in 1i32..=5 {
+            let u=k.to_f64()
+            for i in -4i32..=1 {
+                for j in -2i32..=2 {
+                    let p=kyle_xy(i.to_f64()*2.0,j.to_f64()*2.0)
+                    let _=basin_ink(mut grid,s,p.x+l.shift.x*u,p.y+l.shift.y*u,0x1d1b23,l.strength/2)
+                }
+            }
+        }
+    }
+    for i in -8i32..=3 {
+        let e=i.to_f64()
+        let p=kyle_xy(e, -5.0-0.09*e)
+        let bay=if (i>= -7 && i<= -5) || (i>= -1 && i<=1) {doors} else {wall}
+        let _=basin_ink(mut grid,s,p.x,p.y,wall,232)
+        let _=basin_ink(mut grid,s,p.x,p.y-0.54,bay,254)
+    }
+    for i in -8i32..=3 {
+        let e=i.to_f64()
+        let lift=1.76-0.08*std.f64.abs(e+2.5)
+        for j in -5i32..=5 {
+            let p=kyle_xy(e,j.to_f64()-0.09*e)
+            let _=basin_ink(mut grid,s,p.x,p.y-lift,if i< -2 {west} else {east},204)
+        }
+    }
+}
+
+// Sept 3 through Sept 9 PDT, 08:00 to 18:00. Reconstruct a sample
+// week after the first report. Neither hours nor visits were logged.
+priv fn kyle_service(ms:i64)->bool {
+    if ms<1693724400000 || ms>=1694329200000 {return false}
+    let hour=(ms-1693724400000)/3600000%24
+    hour>=8 && hour<18
+}
+
+priv fn kyle_visit(ms:i64)->i32 {
+    if !kyle_service(ms) {return -1}
+    let k=auto_seed(ms/900000,5283)
+    if k>=400000 {return -1}
+    let age=(ms%900000).to_i32()-(15+k%696)*1000
+    if age<0 || age>=184000 { -1} else {age}
+}
+
+// A compact fit to the eight strokes of way 571835248, © OpenStreetMap
+// contributors (ODbL 1.0). The pickup leaves the westbound lane,
+// bends into the turnout, then rejoins.
+priv fn kyle_north(e:f64)->f64 {
+    let lane=if e> -2.0 { -18.7-0.176*e} else if e> -28.0 { -18.55-0.10*e} else { -14.35+0.05*e}
+    let apron=1.0-roof_curve(std.f64.abs(e)/(if e>0.0 {27.0f64} else {22.0}))
+    lane+apron*( -11.4-lane)
+}
+
+// Slow to a stop over six seconds and stand clear of the road for 145 s.
+priv fn kyle_stop(age:i32)->MapPin {
+    let sec=std.num.clamp(age,0,184000).to_f64()/1000.0
+    let e=if sec<17.0 {
+        let left=17.0-sec
+        if left<6.0 {left*left/3.0} else {4.0*left-12.0}
+    } else if sec<=162.0 {0.0} else {
+        let time=sec-162.0
+        if time<6.0 { -time*time/3.0} else {12.0-4.0*time}
+    }
+    MapPin{x:e,y:kyle_north(e)}
+}
+
+// At this scale, exaggerate the section of both vehicles and the
+// bright open drum. Wheel and tank bands follow the road grade.
+priv fn kyle_truck(mut grid:[u32],s:MapBox,p:MapPin,slope:f64,bulk:bool,l:BasinLight,gain:i32) {
+    let lo=if bulk { -6i32} else { -4}
+    let height=if bulk {2.26f64} else {1.52}
+    let body=sun_pixel(if bulk {0x008ee8u32} else {0xeb2411},0x182739,l.sky)
+    let top=sun_pixel(if bulk {0xffffffu32} else {0xff6c1e},0x313747,l.sky)
+    let shade=sun_pixel(0x101c31,0x15151b,l.sky)
+    let shift=if bulk {3.2f64} else {1.8}
+    let step=1.36/std.f64.sqrt(1.0+slope*slope)
+    let dx=(0.277079-0.267761*slope)*step
+    let dy=( -0.186376-0.195327*slope)*step
+    for j in lo..= -lo {
+        let x=p.x+j.to_f64()*dx
+        let y=p.y+j.to_f64()*dy
+        let _=basin_ink(mut grid,s,x+l.shift.x*shift,y+l.shift.y*shift,shade,gain*l.strength/130)
+        let _=basin_ink(mut grid,s,x,y+0.29,shade,gain)
+        let _=basin_ink(mut grid,s,x,y-0.25,shade,gain)
+    }
+    for j in lo..= -lo {
+        let x=p.x+j.to_f64()*dx
+        let y=p.y+j.to_f64()*dy
+        let cab=if bulk {j>3} else {j< -1}
+        let rise=if cab {height-0.25} else {height}
+        let _=basin_ink(mut grid,s,x,y-0.72,body,gain)
+        let _=basin_ink(mut grid,s,x,y-rise+0.69,if cab {shade} else {body},gain)
+        let _=basin_ink(mut grid,s,x,y-rise,if cab {body} else {top},gain)
+    }
+    if !bulk {
+        let _=basin_ink(mut grid,s,p.x+2.5*dx,p.y+2.5*dy-1.46,0x034ed1,gain)
+        let _=basin_ink(mut grid,s,p.x+2.5*dx,p.y+2.5*dy-1.93,0x7bdcff,gain)
+    }
+}
+
+priv fn kyle_scene(mut grid:[u32],s:MapBox,ms:i64,l:BasinLight)->bool {
+    kyle_house(mut grid,s,l)
+    if !kyle_service(ms) {return false}
+    let supply=kyle_xy(15.9, -11.0)
+    kyle_truck(mut grid,s,supply, -0.14,true,l,256)
+    let age=kyle_visit(ms)
+    if age<0 {return true}
+    let q=kyle_stop(age)
+    let truck=kyle_xy(q.x,q.y)
+    let a=std.num.min(256,std.num.min(age,184000-age)*256/2600)
+    if age>=21500 && age<157500 {
+        for j in 0i32..6 {
+            let u=j.to_f64()/5.0
+            let _=basin_ink(mut grid,s,truck.x+1.0+u*(supply.x-truck.x-3.0),
+                truck.y-2.0+u*(supply.y-truck.y+2.2)+3.4*u*(1.0-u),0x092b53,224)
+        }
+    }
+    kyle_truck(mut grid,s,truck,kyle_north(q.x+0.5)-kyle_north(q.x-0.5),false,l,a)
+    true
+}
+
+// The result indicates a modeled water truck. The registered building
+// remains visible outside the sampled week, including after sunset.
+fn valley_kyle(mut grid:[u32],s:MapBox,ms:i64,roads:[u8],t:VegasTime,sky:Conditions)->bool {
+    if s.left>= -15238 || s.right<= -15312 || s.top>=5306 || s.bottom<=5248 ||
+        s.left<VALLEY_TILE_LEFT || s.top<VALLEY_TILE_TOP || s.right>VALLEY_TILE_RIGHT ||
+        s.bottom>VALLEY_TILE_BOTTOM || s.left>=s.right || s.top>=s.bottom ||
+        s.right-s.left>1281 || s.bottom-s.top>833 || grid.len()!=CROP_SIZE ||
+        ms<0 || ms>253402300799999 || !kyle_registered(roads) {return false}
+    kyle_scene(mut grid,s,ms,basin_light(t,sky))
+}

@@ -1,0 +1,239 @@
+namespace projector
+
+// Rio Hondo under I-10 at El Monte. NOAA NWM v3 reach 22515012.
+// Each UTC release is followed by hundredths of m3/s and m/s.
+// See docs/world/RIOHONDO.md for the analyses and the survey bounds.
+const RIO_RELEASE:[(i64,i32,i32);27]=[
+    (1707058404000,245,58),(1707061439000,249,59),(1707065198000,241,58),
+    (1707068917000,225,57),(1707072429000,211,55),(1707075875000,180,52),
+    (1707079667000,172,52),(1707083093000,168,51),(1707086862000,177,52),
+    (1707144294000,9842,178),(1707148018000,9314,175),(1707151712000,8963,173),
+    (1707155098000,8482,171),(1707158955000,8382,170),(1707162431000,8539,171),
+    (1707165956000,7472,165),(1707169392000,6953,162),(1707173177000,7390,165),
+    (1707749106000,817,86),(1707752920000,818,86),(1707756317000,823,86),
+    (1707760079000,823,86),(1707764107000,811,86),(1707767139000,801,86),
+    (1707770885000,790,85),(1707774378000,792,85),(1707777897000,775,85)]
+
+// Three independent 14-22 UTC series. An analysis never rolls over
+// to another date. No time-varying water outside these short windows.
+const RIO_END:[i64;3]=[1707087600000,1707174000000,1707778800000]
+
+priv fn rio_window(ms:i64)->u64 {
+    for i in 0u64..3 {
+        if ms>=RIO_RELEASE[i*9].0 && ms<RIO_END[i] {return i}
+    }
+    3
+}
+
+// USGS 3DEP channel floor, inset 2 m on both sides. Right and left
+// endpoints relative to 402000 E, 3770000 N, then cumulative distance
+// along the fitted middle. All five values are UTM decimetres.
+const RIO_BED:[(i32,i32,i32,i32,i32);33]=[
+    (13801,6861,13964,6540,0),(13628,6760,13794,6433,201),
+    (13457,6654,13621,6332,401),(13284,6553,13448,6232,601),
+    (13110,6454,13273,6134,802),(12932,6362,13096,6042,1002),
+    (12754,6272,12917,5952,1202),(12575,6182,12735,5868,1402),
+    (12393,6099,12556,5779,1602),(12210,6017,12374,5697,1802),
+    (12027,5936,12191,5615,2002),(11845,5854,12008,5533,2202),
+    (11664,5773,11824,5453,2402),(11484,5692,11640,5372,2601),
+    (11303,5611,11456,5292,2801),(11122,5531,11272,5212,3000),
+    (10944,5449,11087,5132,3199),(10778,5362,10900,5055,3393),
+    (10603,5274,10713,4984,3591),(10423,5185,10526,4913,3791),
+    (10243,5096,10341,4835,3992),(10063,5008,10155,4764,4191),
+    (9880,4926,9967,4693,4392),(9699,4838,9780,4623,4592),
+    (9518,4751,9593,4553,4792),(9332,4679,9406,4482,4992),
+    (9145,4608,9218,4413,5192),(8957,4539,9028,4350,5392),
+    (8767,4477,8840,4282,5592),(8576,4416,8650,4219,5792),
+    (8385,4355,8459,4158,5993),(8195,4294,8268,4097,6193),
+    (8006,4235,8077,4037,6392)]
+
+@derive(Copy)
+struct RioCurrent {
+    issued:i64=0,travel:f64=0.0,speed:f64=0.0,flow:f64=0.0
+}
+
+// Admit each hourly analysis at the archive object's Last-Modified
+// instant. Blend forward for eight minutes. Integrating the same ramps
+// keeps the ripples continuous and permits deterministic time jumps.
+priv fn rio_current(ms:i64)->RioCurrent {
+    let window=rio_window(ms)
+    if window==3 {return RioCurrent{}}
+    let first=window*9
+    let (start,q,v)=RIO_RELEASE[first]
+    let r=RioCurrent{issued:start,flow:q.to_f64()*0.01,speed:v.to_f64()*0.01}
+    r.travel=(ms-start).to_f64()*0.001*r.speed
+    for j in (first+1)..(first+9) {
+        let (stamp,amount,speed)=RIO_RELEASE[j]
+        if stamp>ms {break}
+        let age=(ms-stamp).to_f64()*0.001
+        let dt=std.f64.min(480.0,age)
+        let delta=speed.to_f64()*0.01-r.speed
+        r.travel+=delta*(dt*dt/960.0+(age-dt))
+        r.speed+=delta*dt/480.0
+        r.flow=ridge_lerp(r.flow,amount.to_f64()*0.01,dt/480.0)
+        r.issued=stamp
+    }
+    r
+}
+
+@derive(Copy,Eq)
+enum RioLayer { Bed,Moving,Both }
+
+@derive(Copy)
+struct RioInk {
+    bank:u32,water:u32,dark:u32,foam:u32,rim:u32
+    floor:u32,reach:f64,core:f64,cover:f64,glint:f64,travel:f64,fine:f64,animate:bool
+}
+
+@derive(Copy)
+struct RioPoint {x:f64=0.0,y:f64=0.0,m:f64=0.0,u:f64=0.0,half:f64=0.0,deck:f64=0.0}
+
+priv fn rio_bank(v:LaView,id:u64,right:bool)->RioPoint {
+    let (e,n,x,y,s)=RIO_BED[id]
+    let de=(e-x).to_f64()*0.05
+    let dn=(n-y).to_f64()*0.05
+    let half=std.f64.sqrt(de*de+dn*dn)
+    let u=if right { -1.0-13.0/half} else {1.0+13.0/half}
+    let east=402000.0+0.05*(e+x).to_f64()-u*de
+    let north=3770000.0+0.05*(n+y).to_f64()-u*dn
+    let p=la_xy(v,east,north,0.0)
+    let deck=0.5*(east-403146.516)+0.86602540378444*(north-3770572.471)
+    RioPoint{x:p.x,y:p.y,m:s.to_f64()*0.1,u:u,half:half,deck:deck}
+}
+
+// A darker edge and directional highlights suggest a sediment-rich
+// current. Advection follows distance along the surveyed bends.
+@inline
+@overflow(wrap)
+priv fn rio_ripple(c:RioInk,m:f64,u:f64,base:u32,end:f64)->u32 {
+    let t=m-c.travel
+    let a=region_noise(t*0.102,u*12.0,713)
+    let bend=u*23.0+(a-0.5)*1.3
+    let b=region_noise(t*0.34,bend,1121)
+    let k=(a-0.48)*0.82+c.fine*(b-0.48)*0.54
+    let margin=if end>=89.0 {1.0} else {roof_curve((end-65.0)/24.0)}
+    let power=c.glint*margin*std.f64.min(1.0,5.0*(0.84-std.f64.abs(u)))
+    let q=if k>0.0 {k*k*500.0} else { -k*180.0}
+    twilight(if k>0.0 {c.foam} else {c.dark},base,(power*q+0.5).to_u32())
+}
+
+// Interpolate chainage m and signed transverse coordinate u on each
+// scanline. Both viewers draw the bed before structures and streets.
+// A moving highlight can touch only unmodified interior water samples.
+@overflow(wrap)
+priv fn rio_section(mut g:[u32],depth:[u16],a:RioPoint,b:RioPoint,
+        p:RioPoint,q:RioPoint,c:RioInk,moving:bool) {
+    let ring=[a,b,q,p,a]
+    let lo=832.0f64
+    let hi=0.0f64
+    for r in ring {lo=std.f64.min(lo,r.y);hi=std.f64.max(hi,r.y)}
+    for y in std.num.max(0,std.f64.ceil(lo).to_i32())..std.num.min(832,std.f64.ceil(hi).to_i32()) {
+        let left=RioPoint{x:1000000.0}
+        let right=RioPoint{x: -1000000.0}
+        for i in 0u64..4 {
+            let s=ring[i]
+            let t=ring[i+1]
+            if (s.y<=y.to_f64())==(t.y<=y.to_f64()) {continue}
+            let v=(y.to_f64()-s.y)/(t.y-s.y)
+            let point=RioPoint{x:ridge_lerp(s.x,t.x,v),y:y.to_f64(),
+                m:ridge_lerp(s.m,t.m,v),u:ridge_lerp(s.u,t.u,v),
+                half:ridge_lerp(s.half,t.half,v),deck:ridge_lerp(s.deck,t.deck,v)}
+            if point.x<left.x {left=point}
+            if point.x>right.x {right=point}
+        }
+        if right.x<=left.x || right.x<0.0 || left.x>1279.0 ||
+            (left.deck>= -50.0 && left.deck<=12.0 && right.deck>= -50.0 && right.deck<=12.0) {continue}
+        let protected=std.f64.max(left.deck,right.deck)>= -50.0 && std.f64.min(left.deck,right.deck)<=12.0
+        let scale=1.0/(right.x-left.x)
+        let row=y.to_u64()*1280
+        for x in std.num.max(0,std.f64.ceil(left.x).to_i32())..std.num.min(1280,std.f64.ceil(right.x).to_i32()) {
+            let index=row+x.to_u64()
+            if depth.len()!=0 && depth[index]!=0 {continue}
+            let s=(x.to_f64()-left.x)*scale
+            // Exclude the bridge deck and busway measured by class 17
+            // returns, including the visible median between road strokes.
+            if protected {
+                let deck=ridge_lerp(left.deck,right.deck,s)
+                if deck>= -50.0 && deck<=12.0 {continue}
+            }
+            let u=ridge_lerp(left.u,right.u,s)
+            let edge=std.f64.abs(u)
+            if moving && edge>=c.core {continue}
+            let m=ridge_lerp(left.m,right.m,s)
+            let end=std.f64.min(m,639.2-m)
+            // Interior water is fully opaque whenever the current moves.
+            let z=if c.reach<0.9 {edge/c.reach} else {edge}
+            let base=if edge<c.reach {twilight(c.bank,c.water,(z*z*193.0).to_u32())} else {0u32}
+            if edge<c.core && end>65.0 && c.cover==1.0 {
+                if c.animate {
+                    let cross=if c.reach<0.9 {u*0.84/c.core} else {u}
+                    if !moving || g[index]==base {g[index]=rio_ripple(c,m,cross,base,end)}
+                } else {g[index]=base}
+            } else if !moving {
+                let fade=if end>=64.0 {1.0} else {roof_curve(end/64.0)}
+                if edge>=0.84 {
+                    // Coarse ground pixels mix the pool and the sloping
+                    // walls. Neutralise that blue fringe outside the bed.
+                    let d=(edge-1.0)*ridge_lerp(left.half,right.half,s)
+                    let back=g[index]
+                    let cool=roof_curve(((back&255).to_f64()-((back>>16)&255).to_f64()+2.0)/30.0)
+                    let mix=fade*roof_curve((13.0-d)/5.0)*(0.51+0.44*cool)
+                    let wall=twilight(c.rim,c.bank,(roof_curve(d/10.0)*256.0).to_u32())
+                    g[index]=twilight(wall,back,(mix*256.0+0.5).to_u32())
+                }
+                // The measured channel continues between observations.
+                // Keep the concrete neutral when the current is unknown.
+                if edge<1.0 {
+                    let tone=region_noise(m*0.06,u*3.5,921)
+                    let slab=twilight(c.bank,c.floor,(12.0+tone*42.0+edge*edge*58.0).to_u32())
+                    let cover=fade*roof_curve((1.0-edge)*6.25)
+                    g[index]=twilight(slab,g[index],(cover*256.0+0.5).to_u32())
+                }
+                if edge<c.reach && c.cover>0.0 {
+                    let alpha=fade*c.cover*roof_curve((c.reach-edge)*12.0)
+                    g[index]=twilight(base,g[index],(0.5+alpha*256.0).to_u32())
+                }
+            }
+        }
+    }
+}
+
+// The LA backdrop holds for ten seconds. The Drive uses the same
+// bed clock in its combined pass. The current keeps exact UTC time.
+fn rio_hondo(mut g:[u32],depth:[u16],v:LaView,day:u32,ms:i64,layer:RioLayer) {
+    if !(v.zoom>=0.25 && v.zoom<=48.0) ||
+        day>256 || g.len()!=1280*832 || (depth.len()!=0 && depth.len()!=g.len()) {return}
+    let radius=2400.0/v.zoom+380.0
+    if !(std.f64.abs(v.east-403100.0)<radius && std.f64.abs(v.north-3770500.0)<radius) {return}
+    let stamp=ms-ms%10000
+    let window=rio_window(stamp)
+    let age=if window<3 {
+        std.num.min(stamp-RIO_RELEASE[9*window].0,RIO_END[window]-stamp).to_f64()*0.001
+    } else {0.0}
+    let moving=layer==.Moving
+    let animate=layer!=.Bed && age>900.0 && v.zoom>=0.8
+    if moving && !animate {return}
+    let flow=rio_current(stamp).flow
+    // Illustrative wetted fraction. The model reports discharge and
+    // velocity on this reach, not a measured waterline at the bridge.
+    let storm=flow>=65.0
+    let reach=if storm {0.93+0.07*roof_curve((flow-65.0)/38.0)}
+              else {0.13+0.8*std.f64.sqrt(flow/65.0)}
+    let core=if storm {0.84} else {reach-0.09}
+    let ink=RioInk{bank:twilight(0x746a61,0x181824,day),
+        floor:twilight(0xb8b2a7,0x232532,day),
+        water:twilight(if storm {0x97938a} else {0x647777},0x2b303d,day),
+        rim:twilight(0xc4b8a7,0x383947,day),dark:twilight(0x3e3630,0x090e1f,day),
+        foam:twilight(0xfff8e3,0x8895a2,day),reach:reach,core:core,
+        cover:roof_curve(age/900.0),glint:roof_curve((age-900.0)/300.0)*(if storm {1.0} else {0.5}),
+        travel:rio_current(ms).travel,fine:roof_curve((v.zoom-1.4)/4.0),animate:animate}
+    let a=rio_bank(v,0,true)
+    let b=rio_bank(v,0,false)
+    for j in 1u64..RIO_BED.len() {
+        let p=rio_bank(v,j,true)
+        let q=rio_bank(v,j,false)
+        rio_section(mut g,depth,a,b,p,q,ink,moving)
+        a=p
+        b=q
+    }
+}

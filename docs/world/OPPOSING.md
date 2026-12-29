@@ -5,7 +5,10 @@ freeways already in the [outbound road grid](I15ROUTE.md). I-15 north
 is visible in outbound stage 2 and I-10 east in stage 4. Connectors,
 inspection lanes and city streets do not generate oncoming vehicles.
 This layer simulates traffic. It does not track individual trips.
-For the paired February 2023 detector readings, see [the queue at Primm](PRIMM.md).
+On February 22, 2023, compare [the sparse traffic south of Jean](IVANPAHFLOW.md)
+with [the queue at Primm](PRIMM.md).
+At [El Monte](ELMONTE.md), follow the inside eastbound stream across
+the shared Rio Hondo deck and see the westbound ExpressLanes diverge.
 
 ## Load and draw
 

@@ -158,7 +158,7 @@ async function synthetic() {
 
 async function archive(path,dirs) {
   const all=readFileSync(path);
-  assert.equal(sha(all),'3f07737eaf9a0a3de2b4bc88370866f265419aee3c2051e301204b794069398f');
+  assert.equal(sha(all),'d7d87d1bbafac78988b15342891794cfb8b3e7051d7966cf2c43151da5f720ef');
   const lines=readFileSync(join(__dirname,'../tools/weather/mojave_events.txt'),'utf8').trim().split('\n');
   let n=0;
   for(const line of lines) {
@@ -183,7 +183,7 @@ async function archive(path,dirs) {
     }
     n++;
   }
-  assert(n===59 || n===60);
+  assert(n===64 || n===65);
   console.log('MRMS offline parity:',n,'scans,',n*122880,'rates.');
 }
 

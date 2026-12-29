@@ -4,12 +4,19 @@ namespace projector
 // never started. Exercise the real camera, vehicle and ASCII conversion.
 pub fn main()->u8 {provide {std.sys.Host} {return opposing_probe()}}
 
+// Ordinary Barstow traffic shifts both through lanes by up to 1.83 m
+// towards the median. A changing offset there keeps the same lane.
+priv fn opposing_lane(side:f64)->i32 {
+    if side>0.0 {0} else if side>= -1.83 {1} else {2}
+}
+
 priv fn opposing_probe()->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Clock} {
     let south=la_read("i15-route.bin",I15_BYTES)
     let north=la_read("i15-return.bin",I15_RETURN_BYTES)
     let roads=la_read("i15-streets.bin",TRIP_STREET_BYTES)
     if !i15_route_valid(south) || !i15_return_valid(north) ||
             !trip_index_valid(roads,true) {return 1}
+    if !opposing_ivanpah(south,north,roads) {return 19}
     let daylight=1781640083500i64
     let visible=[TripOther{};224]
     let most=0u64
@@ -29,8 +36,9 @@ priv fn opposing_probe()->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Clock} {
             if (p.stage!=3 && p.stage!=5) || p.stage+d.stage!=7 ||
                     p.de*q.de+p.dn*q.dn<0.96 {return 4}
             if j>0 && q.depth<visible[j-1].car.depth {return 5}
-            if q.truck {rigs+=1;if q.side<0.0 {return 6}}
-            if q.side<0.0 && return_lane_count(q.at)<3 {return 7}
+            let lane=opposing_lane(q.side)
+            if q.truck {rigs+=1;if lane==2 {return 6}}
+            if lane>=return_lane_count(q.at) || q.side!=trip_barstow_side(q.at,lane,false) {return 7}
             let spot=trip_opposite_axle(north,roads,q.at,q.side)
             if spot.fade<=0.0 || spot.ground.x!=q.ground.x || spot.ground.y!=q.ground.y ||
                     std.f64.abs(spot.shift)>16.0 {return 8}
@@ -38,7 +46,7 @@ priv fn opposing_probe()->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Clock} {
             if body<=0.0 || (ground<=0.0 && visible[j].light>0) {return 9}
             for k in 0u64..j {
                 let other=visible[k].car
-                if other.side==q.side && std.f64.abs(other.at-q.at)<23.0 {return 10}
+                if opposing_lane(other.side)==lane && std.f64.abs(other.at-q.at)<23.0 {return 10}
             }
         }
     }
@@ -98,6 +106,44 @@ priv fn opposing_probe()->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Clock} {
         if n==0 || changed==0 {return 17}
     }
     0
+}
+
+// The counter model admits 131 ordinary vehicles. Check each at
+// the actual road match, with the driver passing the detector at
+// the same instant. Include body and lights on both sides of arrival.
+priv fn opposing_ivanpah(south:[u8],north:[u8],roads:[u8])->bool needs {std.sys.Stdio} {
+    let d=i15_sample(south,IVANPAH_DRIVER)
+    let phase=trip_period(IVANPAH_FIRST,24)
+    let visible=[TripOther{};224]
+    let passed=0i32
+    for lane in 0i32..3 {
+        let travel=trip_north_clock(IVANPAH_NORTH,lane,false)
+        let first=std.f64.floor((phase-travel)/1.5).to_i32()-2
+        for j in first..first+7205 {
+            let key=(j%65536+65536)%65536
+            let sec=travel+1.5*j.to_f64()+trip_north_offset(key,lane)-phase
+            let stamp=IVANPAH_FIRST+std.f64.round(sec*1000.0).to_i64()
+            if stamp<IVANPAH_FIRST || stamp>=IVANPAH_LAST ||
+                    !trip_ivanpah_keep(stamp,stamp,travel,key,lane,trip_north_truck(key,lane)) {continue}
+            for zoom in [1.5f64,7.0,14.0] {
+                let v=trip_camera(south,TripDrive{pin:d},zoom)
+                for dt in [ -400i64,0,400] {
+                    let at=trip_north_clock(travel+dt.to_f64()/1000.0,lane,true)
+                    let n=trip_opposite_queue(mut visible,v,north,roads,d,stamp+dt,[],stamp)
+                    let hits=0i32
+                    for k in 0u64..n {
+                        let p=visible[k].car
+                        if p.seed==grain(key,1491+lane) && std.f64.abs(p.at-at)<0.017 &&
+                                p.alpha>=128 && visible[k].light>=128 {hits+=1}
+                    }
+                    if hits!=1 {return false}
+                }
+            }
+            passed+=1
+        }
+    }
+    std.sys.Stdio.eprintln("Ivanpah · ${passed} northbound passages visible at all three scales")
+    passed==131
 }
 
 // Count the vehicles that cross one fixed northbound station during

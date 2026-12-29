@@ -33,6 +33,46 @@ def references(folder):
                (mean(0, 6)-mean(0, -6))/96)
 
 
+def shadow_probes(folder, fine):
+    """Check three daytime sight lines against the separate USGS terrain."""
+    table = np.memmap(folder / "i15-land.bin", mode="r", offset=64, dtype="<u2", shape=(480, 576))
+    records = np.memmap(folder / "i15-height.bin", mode="r", offset=64, dtype="u1", shape=(7020, 5120))
+
+    def ground(east, north):
+        x, y = (east-380928)/8-.5, (north-3763200)/8-.5
+        i, j = np.floor(x).astype(int), np.floor(y).astype(int)
+
+        def at(x, y):
+            keys = table[y//64, x//64]
+            if not keys.all():
+                raise ValueError("sight line outside the drive survey")
+            tiles = records[keys-1]
+            offsets = np.arange(len(x))
+            anchors = tiles[:, :1024].copy().view("<u2")[offsets, (y%64//4)*32+x%64//2]
+            delta = tiles[offsets, 1024+(y%64)*64+x%64].view("i1")
+            return (anchors.astype("i4")+delta)/4
+
+        a, b = x-i, y-j
+        return ((1-a)*at(i, j)+a*at(i+1, j))*(1-b)+((1-a)*at(i, j+1)+a*at(i+1, j+1))*b
+
+    # Site centre, local east/north/up solar vector in millionths at
+    # 2026-12-28 16 UTC, expected obstruction in metres (MJR1, TRH1).
+    for e, n, de, dn, up, expected, check in [
+        (461075, 3790725, 775142, -604962, 182145, 29.35, 31.52),
+        (631475, 3924375, 770290, -608734, 189993, 27.64, 29.48),
+        (605875, 3917975, 771035, -608558, 187516, 24.72, 28.59),
+    ]:
+        def gap(step):
+            t = np.arange(0, 401, step)/max(abs(de), abs(dn))
+            x, y = e+t*de, n+t*dn
+            z = ground(x, y) if step == 8 else fine((x-320000)/50-.5, (4032000-y)/50-.5)
+            return (z-z[0]-up*t).max()
+        a, b = gap(50), gap(8)
+        if abs(a-expected) > .02 or abs(b-check) > .02:
+            raise ValueError(f"review the sight line from {e} E, {n} N")
+        print(f"{e} E {n} N, ridge above ray {a:.2f} m (regional) and {b:.2f} m (drive)")
+
+
 def coverage(ids, delta, sources):
     """Check route registration, optional source support and sparse seams."""
     x, y = mjr.corridor()
@@ -84,6 +124,9 @@ def audit(older, detail, drive, sources=None):
     ids = np.frombuffer(payload, "<u2", 48000, 64).reshape(200, 240)
     delta = np.frombuffer(payload, "i1", offset=mjr.BASE).reshape(-1, 32, 32)
     coverage(ids, delta, sources)
+    raw = np.memmap(older, mode="r", offset=64, dtype="u1", shape=(25, 30, 64, 64, 24))
+    cover = raw[..., 2].transpose(0, 2, 1, 3).copy().reshape(1600, 1920) & 15
+    conflicts = np.zeros_like(cover)
     count = np.zeros(4)
     sums = np.zeros((4, 4))
 
@@ -110,11 +153,25 @@ def audit(older, detail, drive, sources=None):
         new_n = (fine(u, v-1)-fine(u, v+1))/100
         errors = [np.abs(height(x, y)-h), np.abs(fine(u, v)-h),
                   np.hypot(e-old_e, n-old_n), np.hypot(e-new_e, n-new_n)]
+        # Each reference is a disjoint 32 m mean. A single return,
+        # bridge or localized height outlier cannot flag a whole site.
+        i = (east-320000)//200
+        j = (4032000-north)//200
+        failed = (errors[1] > 25.00001) & (ids[j//8, i//8] > 0)
+        np.add.at(conflicts, (j[failed], i[failed]), 1)
         for k, selected in enumerate([np.ones_like(h, bool), np.hypot(e, n) > .15,
                                       np.hypot(east-456287, north-3796833) <= 12000,
                                       np.hypot(east-609743, north-3918392) <= 12000]):
             count[k] += selected.sum()
             sums[k] += [error[selected].sum() for error in errors]
+    # Urban, ice and water already exclude near-field shadows.
+    blocked = np.flatnonzero((conflicts >= 4) & ~np.isin(cover, [4, 6, 7]))
+    source = (mjr.TOOLS.parent / "src/mojaverelief.blood").read_text()
+    table = source.split("const MJR_DISPUTED:", 1)[1].split("=[", 1)[1].split("]", 1)[0]
+    if not len(blocked) or blocked.tolist() != [int(v) for v in table.split(",")]:
+        raise ValueError(f"review repeated surface disagreement in cells {blocked.tolist()}")
+    print(f"{len(blocked)} dry cells with four or more height differences over 25 m")
+    shadow_probes(drive, fine)
     if count[0] != 1010880 or np.any(count == 0):
         raise ValueError("recheck reference sample locations")
     for name, size, values in zip(("All", "Grade > 15%", "Cajon", "Halloran"), count, sums):

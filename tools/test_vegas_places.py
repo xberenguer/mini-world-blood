@@ -27,7 +27,7 @@ class Destinations(unittest.TestCase):
 
     def test_explicit_replays_share_mac_ids_without_overwriting_clock(self):
         menu = (Path(places.__file__).resolve().parents[1] / "src" / "macmenu.blood").read_text()
-        self.assertEqual([row[0] for row in places.matches("replay")], list(range(201, 214)))
+        self.assertEqual([row[0] for row in places.matches("replay")], list(range(201, 217)))
         clock = self.root / "vegas-ascii.clock"
         clock.write_bytes(b"clock")
         for number, name, _ in places.REPLAYS:
@@ -48,7 +48,7 @@ class Destinations(unittest.TestCase):
             if code <= 205:
                 continue
             marker = re.search(
-                rf"{code}=>VegasReplay\{{at:(\d+),place:true,x: ?(-?\d+),y: ?(-?\d+)\}}",
+                rf"{code}=>VegasReplay\{{at:(\d+),place:true,(?:outer:true,)?x: ?(-?\d+),y: ?(-?\d+)\}}",
                 menus)
             self.assertIsNotNone(marker, name)
             self.assertIn("#view=" + ",".join(marker.groups()) + ",wx", web, name)

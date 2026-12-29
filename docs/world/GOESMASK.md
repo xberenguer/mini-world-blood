@@ -64,11 +64,11 @@ both complete chunk indexes and coalesces adjacent ACM and DQF ranges.
 It allows at most 12 ranges of up to 128 KiB each, 950,000 bytes total
 and two 2,500 × 1,500 byte planes after decompression. If the index
 exceeds this budget the decoder reads only the regional chunks.
-Across 59 archived scans and one publication-time check, the largest
+Across 64 archived scans and one publication-time check, the largest
 transfer for the two masks together was 692,290 bytes.
 
 Run the network-free worker test with Node 22 or newer. The optional
-second form compares every fraction and central class to the 59 MWX1
+second form compares every fraction and central class to the 64 MWX1
 records in `regional-skies.bin`, using locally retained source files from
 [the inventory](../../tools/weather/mojave_events.txt). It also checks
 the separate 2026 sample if available.
@@ -78,8 +78,8 @@ node tests/weather-goes.cjs
 node tests/weather-goes.cjs /path/to/regional-skies.bin /path/to/noaa-cache
 ```
 
-The 59 regional scans matched 7,249,920 cloud fractions and centre
-classes. Each took 108,053 to 126,497 mask bytes, excluding the catalogue. Additional checks on 4 January 2023,
+The 64 regional scans matched 7,864,320 cloud fractions and centre
+classes. Each took 107,423 to 126,825 mask bytes, excluding the catalogue. Additional checks on 4 January 2023,
 14 August 2025 and 29 December 2026 matched the
 [Python mask computation](../../tools/weather/mojave_observation.py)
 on all sites. The earliest scan took 10 ranges totaling 107,927 bytes.

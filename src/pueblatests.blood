@@ -1,0 +1,87 @@
+namespace projector
+
+test "Puebla uses only the reported Saturday minute and four registered route clocks" {
+    let t=vegas_date(PUEBLA_START)
+    assert t.year==2023 && t.month==9 && t.day==2 && t.weekday==6
+    assert t.hour==16 && t.minute==10 && t.second==0 && t.offset== -420
+    assert puebla_event(PUEBLA_START) && puebla_event(PUEBLA_END-1)
+    for time in [PUEBLA_START-1,PUEBLA_END,PUEBLA_START-86400000,PUEBLA_START+604800000] {
+        let ready=0i64
+        assert !puebla_event(time) && puebla_wait(mut ready,time)==0 && ready==0
+    }
+    assert !puebla_window(PUEBLA_START-1) && !puebla_window(PUEBLA_END+420000)
+    assert puebla_arm(146605808)==17097 && puebla_arm(676994295)==63548
+    assert puebla_arm(1464884203)==268568 && puebla_arm(979572008)==0
+    assert puebla_arm(274096842)== -1 && puebla_arm(667334491)== -1
+}
+
+test "Puebla defers four westbound departures and keeps the following tickets in order" {
+    let r=RimRoute{key:PUEBLA_WEST,anchor:147357,rank:3,count:1}
+    let h=rim_hour(PUEBLA_START/3600000)
+    let ready=0i64
+    let previous=PUEBLA_START-20000
+    let blocked=0i32
+    for j in 52i64..=58 {
+        let driver=rim_pass(h,r,0,255,j)
+        let entry=driver.stamp-r.anchor
+        let release=entry+puebla_wait(mut ready,entry)
+        if puebla_event(entry) {blocked+=1}
+        if j>=53 && j<=57 {assert release==PUEBLA_END+(j-52)*2000}
+        else {assert release==entry}
+        assert !puebla_event(release) && release-previous>=2000
+        previous=release
+    }
+    assert blocked==4 && ready==0
+}
+
+test "Puebla stops both through approaches and the last Alexander arrivals without reversing" {
+    let h=rim_hour(PUEBLA_START/3600000)
+    // Anchor, simulated hourly volume, first affected ticket and the
+    // ordinary signal delay to the end of the eastbound approach.
+    for (key,anchor,n,j,lag) in [(PUEBLA_NORTH,75951i64,85i64,15i64,0i64),
+            (PUEBLA_SOUTH,4694,85,14,0),(PUEBLA_EAST,121262,255,30,86996)] {
+        let r=RimRoute{key:key,anchor:anchor,rank:3,count:1}
+        let trip=rim_pass(h,r,0,n,j)
+        let mark=puebla_arm(key)
+        let previous= -100000i64
+        let stopped=false
+        for tick in 0i64..=1800 {
+            let now=PUEBLA_START+40*tick
+            let age=now-trip.stamp
+            let free=age+anchor+rim_advance(age,trip.ticket,n)-lag
+            let ready=0i64
+            let p=puebla_hold(mut ready,mark,trip,n,now,RimMove{clock:free})
+            assert p.clock>=previous && (tick==0 || p.clock-previous<=50)
+            assert p.clock<=free
+            if puebla_event(now) {
+                assert p.clock<=mark-1850
+                if p.brake==256 && p.clock==mark-1850 {stopped=true}
+            }
+            previous=p.clock
+        }
+        assert stopped && previous>mark
+    }
+}
+
+test "Puebla closure marks stay registered under a pan and leave covered lots alone" {
+    let src=MapBox{left: -802,top: -4177}
+    let v=rim_frame(src,PUEBLA_START+58500,256,RoadShade{})
+    let out=Vec.filled(CROP_SIZE,0u32)
+    puebla_marks(mut out,v,[])
+    let other=Vec.filled(CROP_SIZE,0u32)
+    let cover=Vec.filled(LOT_SLOTS,255u8)
+    puebla_marks(mut other,v,cover)
+    for time in [PUEBLA_START-1,PUEBLA_END,PUEBLA_START+360000] {
+        puebla_marks(mut other,rim_frame(src,time,256,RoadShade{}),[])
+    }
+    let touched=0i32
+    for k in 0u64..CROP_SIZE {
+        assert other[k]==0
+        if out[k]!=0 {touched+=1}
+    }
+    assert touched==36
+    let edge=rim_frame(MapBox{left: -1439,top: -4591},v.phase,256,RoadShade{})
+    puebla_marks(mut other,edge,[])
+    let original=out[(( -3759-v.y)*1281-159-v.x).to_u64()]
+    assert original!=0 && other[CROP_SIZE-1]==original
+}

@@ -1,0 +1,70 @@
+namespace projector
+
+// East Alexander Road at Puebla Street, Sep 2, 2023. The county's
+// closure appears in a 16:10 PDT update. Limit the road control to
+// that minute. Vehicles already delayed retain their time to clear.
+// See docs/PUEBLA.md for which details are simulated.
+const PUEBLA_START:i64=1693696200000
+const PUEBLA_END:i64=1693696260000
+const PUEBLA_NORTH:i64=146605808
+const PUEBLA_SOUTH:i64=676994295
+const PUEBLA_EAST:i64=1464884203
+const PUEBLA_WEST:i64=979572008
+
+priv fn puebla_event(ms:i64)->bool {ms>=PUEBLA_START && ms<PUEBLA_END}
+
+// Return the registered junction clock on each approach. The two
+// Puebla routes continue past it. Alexander ends here, so the west
+// branch starts at zero and has no upstream road on which to wait.
+priv fn puebla_arm(key:i64)->i64 {
+    match key {
+        PUEBLA_NORTH=>17097,PUEBLA_SOUTH=>63548,
+        PUEBLA_EAST=>268568,PUEBLA_WEST=>0,_=> -1
+    }
+}
+
+// Allow the delayed westbound departures to travel the full route
+// and clear both ordinary signals. No new holds start after 16:10.
+priv fn puebla_window(ms:i64)->bool {ms>=PUEBLA_START && ms<PUEBLA_END+420000}
+
+// Keep each blocked ticket in arrival order. Two seconds between
+// releases allows a full stop before motion resumes. A later arrival
+// that needs no delay ends the chain.
+priv fn puebla_wait(mut ready:i64,arrival:i64)->i64 {
+    if ready==0 && !puebla_event(arrival) {return 0}
+    let next=std.num.max(PUEBLA_END,ready)+2000
+    if arrival>=next {ready=0;return 0}
+    ready=next
+    next-arrival
+}
+
+priv fn puebla_hold(mut ready:i64,mark:i64,trip:RimPass,n:i64,phase:i64,step:RimMove)->RimMove {
+    let stop=mark-1850
+    if step.clock<stop-10000 {return step}
+    // Any preceding signal has already cleared by this point. Subtract
+    // the driver's short speed variation from the predicted arrival.
+    let arrival=phase+stop-step.clock+rim_advance(phase-trip.stamp,trip.ticket,n)
+    let wait=puebla_wait(mut ready,arrival)
+    if wait==0 {return step}
+    rim_wait(step.clock,stop,wait,134,true)
+}
+
+// Three approaches and the separate westbound exit. Round the
+// lane centres to the same world grid as the road. The closure
+// marks are symbols, with a dark edge for the light pavement.
+priv fn puebla_marks(mut out:[u32],v:RimView,bits:[u8]) {
+    if !puebla_event(v.phase) || out.len()!=CROP_SIZE || v.x> -158 || v.x+1280< -170 ||
+            v.y> -3756 || v.y+832< -3767 {return}
+    for (x,y,dx,dy) in [( -159i32, -3759i32,1i32, -1i32),( -166, -3765,1, -1),
+            ( -166, -3758,1,1),( -169, -3760,0,1)] {
+        for i in -1i32..=1 {
+            for j in -1i32..=1 {
+                let u=x+i*dx-v.x+(1-dx)*j
+                let row=y+i*dy-v.y+dx*j
+                if u<0 || u>1280 || row<0 || row>832 || lot_blocks(bits,u+v.x,row+v.y) {continue}
+                let at=(row*1281+u).to_u64()
+                out[at]=if j==1 {0x292433u32} else if i==0 && j<0 {0xfffdeb} else {0xff3505}
+            }
+        }
+    }
+}

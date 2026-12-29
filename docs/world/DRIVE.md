@@ -1,6 +1,6 @@
 # From Flamingo Road to Los Angeles City Hall
 
-**[Take the drive](https://xberenguer.github.io/mini-world-blood/drive/)** · [Download one offline HTML file](https://github.com/xberenguer/mini-world-blood/releases/download/weather-routes-20261229/I-15.html) · [Numerical survey](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-drive-20261229/drive-survey.zip)
+**[Take the drive](https://xberenguer.github.io/mini-world-blood/drive/)** · [Download one offline HTML file](https://github.com/xberenguer/mini-world-blood/releases/download/weather-valley-20261229/I-15.html) · [Numerical survey](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-drive-20261229/drive-survey.zip)
 
 Press **Drive** to follow the orange car west from the Strip. Take I-15 south
 past Jean, Primm, Baker, Barstow and Victorville. Descend Cajon Pass and take
@@ -15,6 +15,10 @@ The first clip starts 6.23 m before the old survey limit. The second follows
 the passenger lanes rather than the separate truck branch. Choose a picture
 to open its starting point, then press **Resume**. The inspection pause lasts
 six simulated seconds. Lane lights and stop times are modeled.
+
+[The quiet hour south of Jean](IVANPAHFLOW.md) compares a gap in the
+northbound headlights with the next visible passing car. The lane totals
+come from a permanent counter. Individual trips are simulated.
 
 ## Controls
 
@@ -77,6 +81,17 @@ The flood report applied to a side road. Traffic stays on the interstate.
 Look for the freight train below I-15. It follows a surveyed bend of the
 BNSF line. Trains visit at simulated times and leave long gaps. The track,
 bridge and creek banks stay visible between trains.
+
+## Over Rio Hondo
+
+In the **Weather** menu choose **Feb 5 · Rio Hondo crossing**. The
+westbound car reaches the bridge at 1:56 p.m. Compare February 12 at
+the same hour. The [model of the current](RIOHONDO.md) follows a
+different clock from the [surveyed freeway and traffic](ELMONTE.md).
+
+| February 5 · 1:56 p.m. | February 12 · 1:56 p.m. |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707155352111,407991200,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-drive-rio.webp"><img src="../gallery/weather-drive-rio.gif" alt="The westbound car crossing Rio Hondo in rain on February 5" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707760152111,407991200,7000,wx"><img src="../gallery/weather-drive-rio-week.webp" alt="The same crossing from above a week later" width="100%"></a> |
 
 ## At the far end
 
@@ -155,7 +170,7 @@ python3 -B tools/terrain/check_trip_streets.py "$route" "$roads" "$out/i15-stree
 
 For a browser build, use the [web toolchain](../BROWSER.md).
 The offline file loads its own Wasm and numerical layers. The web release
-uses eight same-origin map downloads plus three [weather layers](https://github.com/xberenguer/mini-world-blood/releases/download/weather-crossings-20261229/observations.zip).
+uses eight same-origin map downloads plus three [weather layers](https://github.com/xberenguer/mini-world-blood/releases/download/weather-rivers-20261229/observations.zip).
 For the offline build, put the verified regional files beside the survey files.
 For the staged site, supply the archive path as `weather`. The Pages
 workflow builds LA first and passes `--share-weather` to the drive.

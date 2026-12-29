@@ -10,8 +10,8 @@ this derivative. Never use it for weather alerts or navigation.
 
 Use Python 3.11+, NumPy, pyproj and Rasterio with GDAL GRIB2 and netCDF
 support. Tested with Rasterio 1.5.2 and GDAL 3.12.2. Choose a fresh directory
-`$work` outside the checkout. The 59 [historical scenes](../../tools/weather/mojave_events.txt)
-use 290 NOAA source references (903,839,993 bytes before deduplication).
+`$work` outside the checkout. The 64 [historical scenes](../../tools/weather/mojave_events.txt)
+use 315 NOAA source references (982,570,680 bytes before deduplication).
 The five February and March 2023 scans lack the 2 km cloud-height
 product. They keep that slot empty. The
 additional publication-time test stays outside the viewer. Build the two
@@ -107,6 +107,46 @@ The 500 m eastward pan moves the same terrain left by 40 output pixels,
 exactly eight glyphs. The tests check the two sides of a cell edge,
 missing and clear observations and movement across the 150 m scale change.
 
+## Rain at the edge of a shower
+
+| February 5 · Edge of the shower | February 12 · Clear |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,25711500,1511360,3500,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-showers.webp"><img src="../gallery/weather-la-showers.gif" alt="Rain over part of the streets near the edge of an east LA radar cell" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707774960000,25711500,1511360,3500,wx"><img src="../gallery/weather-la-showers-clear.webp" alt="The same streets in dry weather one week later" width="100%"></a> |
+
+In the first view the camera sits just inside a dry cell. The wet cell
+beside it still gets rain. Compare a week later at the same local hour.
+
+The drive and LA place each visible part of a rain streak or snowflake
+over its own 1 km radar cell. Wind and the animation clock stay continuous
+across the frame. A station can still take precedence within 2 km.
+A missing rate allows local station evidence, including precipitation
+type, to fill in. Zero is a measured rate. The surface can stay damp
+after the drops stop. These are simulated drops, and the cell edge
+cannot establish a shower boundary to metre accuracy.
+
+The following pairs hold observation time fixed by adjusting the drive
+departure or moving the LA camera. Use the [drive](DRIVE.md) and
+LA surveys with both regional files. At Mountain Pass
+on September 3, 2023 at 01:32:20 UTC, the car crosses from 7.2 mm/h into
+a dry cell. At Cajon on September 2 at 02:05 UTC the rates are zero and
+1.1 mm/h. East of LA on February 5, 2024 at 21:56 UTC they are zero and
+4.9 mm/h. GOES-West reports 100% cloud at each of these positions.
+Watch the wet part of the view persist as the central reading changes.
+
+The Mountain Pass commands are camera tests. An [I-15 closure near Primm](https://www.ktnv.com/news/flood-watch-stay-updated-as-las-vegas-could-experience-rain-gusty-winds)
+that evening complicates a trip from Las Vegas. The test times do not
+establish that a car could have made the trip.
+
+```sh
+./projector --drive-at 1693701416093 85415950 3500 --weather
+./projector --drive-at 1693701416020 85417950 3500 --weather
+./projector --drive-at 1693608197750 333128740 3500 --weather
+./projector --drive-at 1693608197664 333130740 3500 --weather
+./projector --la-weather 1707170160000 25711500 1511360 3500
+./projector --la-weather 1707170160000 25712500 1511360 3500
+blood test --engine native --release --guard -k 'Regional rain'
+```
+
 ## Filtering and controls
 
 The four-state [mask](https://www.ncei.noaa.gov/access/metadata/landing-page/bin/iso?id=gov.noaa.ncdc%3AC01503)
@@ -147,7 +187,7 @@ same precipitation observation. You can append more input pairs.
 tools/weather/check_mrms.sh rate.grib2.gz snapshot.bin
 ```
 
-The check compares all 122,880 rates per observation. All 59 archived
-scans matched 7,249,920 cells, including 1,680,964 with precipitation
+The check compares all 122,880 rates per observation. All 64 archived
+scans matched 7,864,320 cells, including 1,875,687 with precipitation
 and three unknowns. Missing data stays distinct from a measured zero.
 Raw products and snapshots stay outside Git.

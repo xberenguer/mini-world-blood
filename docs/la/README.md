@@ -1,7 +1,7 @@
 # Explore Los Angeles
 
 [Explore Los Angeles in your browser](https://xberenguer.github.io/mini-world-blood/la/)
-or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-routes-20261229/Los-Angeles.html)
+or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-valley-20261229/Los-Angeles.html)
 and open it in a recent desktop browser. The file works offline. No install,
 account or local artwork is needed. Start at City Hall at 2 PM Pacific on
 December 27, 2026. **Live** returns to the current time in Los Angeles.
@@ -41,6 +41,20 @@ Drag or use the arrow keys. A click recentres the view. Use the wheel,
 two fingers or **+** and **−** to zoom. **Home** returns to City Hall.
 The two clock arrows move 15 minutes. Hold Shift to move an hour.
 Dated replays set the event time and start playback. **Pause** freezes time while you explore. The camera only moves on input.
+
+## When the park closes
+
+Select **Feb 5 · Buena Park closed** or **Feb 12 · Boardwalk rides**
+under Weather and press **Play**. Look for the train on the left and
+the drop tower in the middle. [What the closure report confirms](BUENAPARK.md).
+
+| February 5 · Park closed | February 12 · Simulated ride |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,22136000,-23274000,4200,wx"><img src="../gallery/weather-la-buena-rain.webp" alt="Rain across the two motionless towers and the empty track" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707774960000,22136000,-23274000,4200,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-buena.webp"><img src="../gallery/weather-la-buena.gif" alt="A violet train climbs the arch, turns and returns to the launch area" width="100%"></picture></a> |
+
+At the same local hour, the [I-10 bridge over Rio Hondo](../world/ELMONTE.md)
+looks different too. Choose **Rio Hondo** on February 4, 5 and 12 to
+compare the water before, during and after peak runoff.
 
 ## From the freeway to the pool
 
@@ -140,7 +154,7 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 
 ## Native reproduction
 
-Download [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/weather-crossings-20261229/observations.zip) for the optional station, river and radar layers. See [the weather guide](../world/WEATHER.md) for the matching clocks and source terms.
+Download [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/weather-rivers-20261229/observations.zip) for the optional station, river and radar layers. See [the weather guide](../world/WEATHER.md) for the matching clocks and source terms.
 
 For fixed-frame tests, download the [eighteen public numeric layers](https://github.com/xberenguer/mini-world-blood/releases/download/la-coastal-20261229/la-survey.zip)
 and keep the [source notices](SOURCES.md) alongside them. Use the

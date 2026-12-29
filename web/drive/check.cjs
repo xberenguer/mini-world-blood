@@ -294,17 +294,21 @@ async function test(browser) {
     assert.equal(await digest(p),'8a6caed87dc857d64607f942c49f68a3b7a8aa7a3c276de1ac26520088c78098');
     const archives=[
       ['primm-dust','100% cloud','3d16e4571c428e52bcb1953fe4977894838907a1768286a828e1148d322744b6'],
+      ['ivanpah-lull','100% cloud','5f0632226c5ee85628d7a448d7d3794e65b0d5f848473834705e1103a20912a4'],
+      ['ivanpah-count','100% cloud','7e99779aa7cfcbce91e7f58e3eebd297f52de0b980f671e78253f51b40388292'],
+      ['rio','1.80 mm/h','f1a39e1347be8483242a84efd2ddcd48945822c9ffbc4c11f902d02d05250522'],
+      ['rio-week','0% cloud','69f34f4cea8998be130c58fefd9fd8c5773088c68998b06be87d643638a5d8f4'],
       ['primm-vicinity','0% cloud','b4283ade587e616d4d34a10a91638ae3465b94c9f0f3c75ad9d6b85e66766f7a'],
       ['jean-dry','0% cloud','e46ca495c69d0d27daf4a90d2fb41ff99bb8c555edefb7f1a1aa057f0df32ee1'],
       ['jean-rain','13.00 mm/h','7c5c4c1ec020e2f3fb6fa4806908b4532aa51ff9aaa55a8d426ba228444abc2b'],
       ['jean-clear','0% cloud','9c4043b7efde486dae3e93205446b3e073c79ff8da2305546767ba1eddb07eb8'],
-      ['ford-rain','4.90 mm/h','85be71d517c0f35a6fd9e6fb98b620d19e401b07de2a70961217ab0832b2b9f5'],
-      ['desert-rain','0.80 mm/h','5cd93c26898fc5173ff0e8fda658efe242a4afe3ba120e32357f1fa5388c70be'],
+      ['ford-rain','4.90 mm/h','410c98a0fd20b69acc194d690e53ee603bf1e8824218e6fd521d2c21660ef3c7'],
+      ['desert-rain','0.80 mm/h','a56ccb662504970e06650d616b74e5e380c76aab880c3a386455b3e6f529ac7f'],
       ['pass-snow','100% cloud','65d4e58297bc76770772aa61c1c409b17c7bff940fdc361583209d8e7c20d2bd'],
       ['pass-feb9','100% cloud','ec558b5c7da906dbbfe63ee17433b5c35b4a043067a32236f25284f6ee74bb5d'],
       ['pass-feb12','NOAA','c5f80f2e6d7408b3cc501a8509b4bbea6548ddca91c0043ceba2f477bfa19992'],
       ['wash-sun','0% cloud','3eafaa8a3931944009ff42d9f5e615630998546a8763d1d2cddab452a795965e'],
-      ['wash-rain','4.00 mm/h','be07672499f518de76b8055dca1816506b2c915916ec7f78d441441e8f971a36']
+      ['wash-rain','4.00 mm/h','f7b5e95c886a792e0d61bc7a2ac384f8c4a58964a2b6b3cf71eb06c73437d9b2']
     ];
     for (const [key,rate,sha] of archives) {
       await move(()=>p.selectOption('#stop',key));

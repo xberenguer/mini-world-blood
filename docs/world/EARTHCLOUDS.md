@@ -24,7 +24,7 @@ GFS estimates cover outside the observed area. The ASCII cloud
 texture is simulated. A white cloud alone cannot tell you if it
 was raining on the road.
 
-The eight Earth times are a subset of the 59 [regional captures](WEATHER.md).
+The eight Earth times are a subset of the 64 [regional captures](WEATHER.md).
 For each one, the US-wide and local cloud grids use the same
 satellite scan. Blood checks the request, scan and posting times as
 it opens the archive. Moving the camera reuses those checked grids.
@@ -127,7 +127,7 @@ Satellite and model differences averaged 21–28 points over the overlap.
 They represent different times, spatial footprints and methods. At the
 nighttime Las Vegas airport control GFS gave 79% and GOES gave 0%.
 
-Across 59 archived scans and one publication-time check, the browser matched all 3,686,400 quarter-degree cells,
+Across 64 archived scans and one publication-time check, the browser matched all 3,993,600 quarter-degree cells,
 including unknowns, against the [Python producer](../../tools/weather/earth_clouds.py).
 Replaying the two February NOAA inputs with the bundled observations
 disabled reproduced the full 11,700 km comparison frames byte for byte.

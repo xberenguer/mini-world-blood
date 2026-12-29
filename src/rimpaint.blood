@@ -102,6 +102,9 @@ fn rim_head(data:[u8],r:RimRoute,h:RimHour,lane:i32,first:i64,last:i64)->RimHead
 fn rim_ordered(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
         begin:i64,end:i64,bits:[u8])->i32 {
     let pad=anthem_lookback(r.key,90000*r.stops.to_i64()+26000*r.count.to_i64()+9000)
+    let puebla=if puebla_window(v.phase) {puebla_arm(r.key)} else { -1i64}
+    let ready=0i64
+    if puebla>=0 {pad+=70000}
     let cheyenne=r.key==CHEYENNE_WEST || r.key==CHEYENNE_EAST
     let previous=[0i64;3]
     let close=0i64
@@ -134,8 +137,10 @@ fn rim_ordered(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
             if head.j<head.hi {head.trip=rim_pass(h,r,lane,head.n,head.j)}
             heads[k]=head
             if trip.stamp<first {continue}
+            if puebla==0 {trip.stamp+=puebla_wait(mut ready,trip.stamp-r.anchor)}
             let slot=if cheyenne {k} else {0u64}
             let raw=rim_travel(data,r,trip,head.n,v.phase,gates,mut previous[slot])
+            if puebla>0 {raw=puebla_hold(mut ready,puebla,trip,head.n,v.phase,raw)}
             if cheyenne && previous[slot]>close {close=cheyenne_cycle(mut previous,slot)}
             let step=rim_follow(data,r,mut front,lane,raw)
             count+=rim_show(mut out,data,v,box,r,begin,end,lane,trip,step,bits)
@@ -147,7 +152,7 @@ fn rim_ordered(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
 fn rim_stream(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
         begin:i64,end:i64,bits:[u8])->i32 {
     // No stop or merge in this edition's measured Sloan through lanes.
-    if r.stops!=0 || (r.count>1 && !r.exact) {
+    if r.stops!=0 || (r.count>1 && !r.exact) || (puebla_window(v.phase) && puebla_arm(r.key)>0) {
         return rim_ordered(mut out,data,v,box,r,begin,end,bits)
     }
     let previous=0i64
@@ -182,12 +187,17 @@ struct RimSpan {
 }
 
 fn rim_flow(mut out:[u32],data:[u8],w:ValleyTiles,phase:i64,day:i32,shade:RoadShade)->i32 {
-    rim_flow_cover(mut out,data,w,phase,day,shade,[])
+    rim_flow_cover(mut out,data,w,phase,phase,day,shade,[])
 }
 
-fn rim_flow_cover(mut out:[u32],data:[u8],w:ValleyTiles,phase:i64,day:i32,shade:RoadShade,bits:[u8])->i32 {
+fn rim_flow_cover(mut out:[u32],data:[u8],w:ValleyTiles,phase:i64,selected:i64,
+        day:i32,shade:RoadShade,bits:[u8])->i32 {
     if data.len()!=RIM_SIZE || out.len()!=CROP_SIZE || phase<7200000 || w.count>30 {return 0}
     let v=rim_frame(w.source,phase,day,shade)
+    // During an accelerated calendar scrub, only the four affected
+    // streams follow the selected clock through the dated control.
+    let split=phase!=selected && (puebla_window(selected) || puebla_window(phase))
+    let calendar=if split {rim_frame(w.source,selected,day,shade)} else {v}
     // Coalesce only visible windows, never an entire route by default.
     // Retain exact tile ownership across the detailed city boundary.
     let crop=MapBox{left:w.source.left-5,right:w.source.right+5,
@@ -236,14 +246,17 @@ fn rim_flow_cover(mut out:[u32],data:[u8],w:ValleyTiles,phase:i64,day:i32,shade:
                 if s.route==id+1 {
                     if !s.used {
                         spans[id%128]=RimSpan{route:id+1,used:true}
-                        n+=rim_ordered(mut out,data,v,crop,rim_route(data,id),s.lo,s.hi,bits)
+                        let route=rim_route(data,id)
+                        let clock=if split && puebla_arm(route.key)>=0 {calendar} else {v}
+                        n+=rim_ordered(mut out,data,clock,crop,route,s.lo,s.hi,bits)
                     }
                     continue
                 }
                 let r=rim_route(data,id)
                 let a=std.bytes.load_u32_le(data,q+4).to_i64()
                 let b=std.bytes.load_u32_le(data,q+8).to_i64()
-                n+=rim_stream(mut out,data,v,box,r,a,b,bits)
+                let clock=if split && puebla_arm(r.key)>=0 {calendar} else {v}
+                n+=rim_stream(mut out,data,clock,box,r,a,b,bits)
             }
         }
     }
@@ -251,6 +264,7 @@ fn rim_flow_cover(mut out:[u32],data:[u8],w:ValleyTiles,phase:i64,day:i32,shade:
     anthem_lamps(mut out,v,bits)
     commerce_lamps(mut out,v,bits)
     rim_pair_lamps(mut out,v,bits)
+    puebla_marks(mut out,calendar,bits)
     n
 }
 
@@ -269,8 +283,8 @@ fn rim_drive(mut city:WindowCity,w:ValleyTiles,t:VegasTime,level:i32) {
     if join.weight!=0 {
         if city.ridges.outgoing.len()!=CROP_SIZE {city.ridges.outgoing=Vec.filled(CROP_SIZE,0u32)}
         copy_pixels(mut city.ridges.outgoing,0,city.ridges.grid,0,CROP_SIZE)
-        let _=rim_flow_cover(mut city.ridges.outgoing,city.ridges.traffic,w,join.outgoing,t.daylight,shade,city.ridges.lot_bits[..cover])
+        let _=rim_flow_cover(mut city.ridges.outgoing,city.ridges.traffic,w,join.outgoing,city.now,t.daylight,shade,city.ridges.lot_bits[..cover])
     }
-    let _=rim_flow_cover(mut city.ridges.grid,city.ridges.traffic,w,city.phase,t.daylight,shade,city.ridges.lot_bits[..cover])
+    let _=rim_flow_cover(mut city.ridges.grid,city.ridges.traffic,w,city.phase,city.now,t.daylight,shade,city.ridges.lot_bits[..cover])
     if join.weight!=0 {join_pixels(mut city.ridges.grid,city.ridges.outgoing,join.weight)}
 }

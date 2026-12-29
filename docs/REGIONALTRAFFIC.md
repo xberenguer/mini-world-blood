@@ -13,6 +13,10 @@ At this camera the two freeway carriageways each have three mapped lanes. South 
 * Every driver has a departure slot, lane, speed and lamp settings. A car keeps its identity as it crosses a section boundary. Short changes in lane alignment ease through successive bends. Where mapped, traffic passes behind a bridge deck and reappears on the other side. A queue releases progressively. Typical signal timing here is simulated. The model does not know every turn restriction, phase plan or driveway.
 * The original city owns its existing roads. Some rural tracks, access-controlled roads and incomplete junctions are held out. A road drawn in the background need not carry traffic. A quiet view may also be between arrivals.
 
+## A flood closure at Alexander and Puebla
+
+[Watch cars stop at the three approaches](PUEBLA.md) during a September 2023 Clark County closure report. The replay follows the minute of the bulletin and tracks each delayed car as traffic resumes.
+
 ## A signal near Aventura Park
 
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798594212884,13568,5824"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-anthem-signal.webp?v=29a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-anthem-signal.gif?v=29a" alt="Red tail lamps line up on Bicentennial. The queue clears in stages as the signal changes." width="750"></picture></a>
