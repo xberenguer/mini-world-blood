@@ -14,6 +14,8 @@ import tempfile
 # Separate release. Keep SURVEY and its six-file consumers unchanged.
 HOMES = ("lots.bin", 9160756, "77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef")
 HOMES_DIR = "lots-" + HOMES[2]
+# Offline validation only. Keep the public staging and export lists unchanged.
+INFILL = ("lots.bin", 9204708, "18146620de1ed79a98517a1ef59f8cac4b8a6c050eb50679c157b61c2cf6a608")
 DETAILS = ("mountain-details.bin", 23180, "f87797b44e6cfedf0f73fb472ea114b23e31ba94f157a3e767196ffdf370db20")
 DETAILS_DIR = "mountain-details-" + DETAILS[2]
 

@@ -5,10 +5,10 @@ import numpy as np
 import shapely
 
 if __package__:
-    from .export import FOOTPRINT_SURVEY, HOMES, SURVEY
+    from .export import FOOTPRINT_SURVEY, HOMES, INFILL, SURVEY
     from .lots import OLD, WIDTH, checked, ground, surfaces, unpack
 else:
-    from export import FOOTPRINT_SURVEY, HOMES, SURVEY
+    from export import FOOTPRINT_SURVEY, HOMES, INFILL, SURVEY
     from lots import OLD, WIDTH, checked, ground, surfaces, unpack
 
 
@@ -23,7 +23,9 @@ def audit(folder):
     # Select the input edition, then verify every size and SHA-256 below.
     streets = (folder/'mountain-streets.bin').stat().st_size
     edition = FOOTPRINT_SURVEY if streets == FOOTPRINT_SURVEY[2][1] else SURVEY
-    entries = (*edition[:5], HOMES) if (folder/'lots.bin').stat().st_size == HOMES[1] else edition
+    size = (folder/'lots.bin').stat().st_size
+    layer = next((spec for spec in (HOMES, INFILL) if size == spec[1]), edition[5])
+    entries = (*edition[:5], layer)
     for name, size, digest in entries:
         checked(folder/name, size, digest)
     data = (folder/'lots.bin').read_bytes()

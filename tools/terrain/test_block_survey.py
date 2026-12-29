@@ -177,9 +177,9 @@ class Survey(CombinedFixture, unittest.TestCase):
             def open(self, mode):
                 raise AssertionError('write before pin validation')
 
-        self.replace(block,'SURVEY',[('synthetic',0,'')]*5+[('lots.bin',len(raw),'0'*64)])
-        self.replace(lots,'ORIGINAL',block.SURVEY[5])
-        self.replace(block,'HOMES',block.SURVEY[5])
+        wrong=('lots.bin',len(raw),'0'*64)
+        self.replace(lots,'ORIGINAL',wrong)
+        self.replace(block,'HOMES',wrong)
         self.replace(lots,'checked',lambda *a: None)
         self.replace(lots,'outlines',lambda a: shape)
         self.replace(lots,'select',lambda folder, a: a)

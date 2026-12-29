@@ -2,7 +2,7 @@ namespace projector
 
 // Travel level 6 is a single transaction after Summerlin. The worker
 // negotiates the lots size (25) and capability (15) before rendering.
-// Actions 16..20, then 24 carry bounded chunks in survey order. Action
+// Actions 16..20, then one of 24, 32 or 44 carry bounded chunks. Action
 // 15 drops staging. Acknowledgments 21 and 22 accept a file or reject
 // the batch. Probe 23 checks that the worker reserved linear memory.
 // Only the worker sees HTTP EOF. It requests publication on a normal
@@ -28,8 +28,18 @@ fn web_ridge_size(part:i32)->u64 {
         16=>RIDGE_CLIMATE,17=>RIDGE_ROAD_SIZE,18=>VALLEY_STREET_MAX,
         19=>RIDGE_GRID,20=>BASIN_SIZE,24=>VALLEY_LOTS_SIZE,
         32=>if lot_next_size()>VALLEY_LOTS_SIZE && lot_next_size()<=2147483647 {lot_next_size()} else {0u64},
+        44=>if lot_infill_size()>lot_next_size() && lot_infill_size()<=2147483647 {lot_infill_size()} else {0u64},
         _=>0
     }
+}
+
+// Match a single optional edition before probing its CRC. Part 24 stays
+// available for a cached original if the optional file never starts.
+fn web_lot_part(bytes:i32)->i32 {
+    if bytes<=0 {return 0}
+    if bytes.to_u64()==web_ridge_size(32) {return 32}
+    if bytes.to_u64()==web_ridge_size(44) {return 44}
+    0
 }
 
 fn web_ridge_accept(part:i32,start:u64,count:i32)->bool {
@@ -48,6 +58,7 @@ fn web_ridge_check(s:WebRidges)->bool {
         24=>valley_lots_valid(s.raw) &&
             (lot_next_size()!=VALLEY_LOTS_SIZE || std.hash.crc32c(s.raw)==0xa8a4dd93),
         32=>valley_lots_valid(s.raw),
+        44=>valley_lots_valid(s.raw),
         _=>false
     }
 }
@@ -68,7 +79,7 @@ fn web_ridge_advance(mut s:WebRidges,start:u64)->WebRead {
     else {s.atlas.lots=move s.raw}
     s.raw=Vec.filled(0,0u8)
     s.crc=0
-    s.part=if s.part==20 {24} else if s.part==32 {25} else {s.part+1}
+    s.part=if s.part==20 {24} else if s.part==32 || s.part==44 {25} else {s.part+1}
     .Checked
 }
 
@@ -201,6 +212,17 @@ fn web_ridge_publish(mut city:WindowCity,move s:WebRidges)->bool {
     city.ridges=move s.atlas
     city.pan.mountains=true
     true
+}
+
+test "Web infill retains both earlier lengths and cannot spill into the original transfer" {
+    let n=web_ridge_size(44)
+    assert n==9204708 && web_lot_part(n.to_i32())==44
+    assert web_lot_part(9160756)==32 && web_lot_part(8482508)==0
+    assert web_lot_part(0)==0 && web_lot_part(-1)==0 && web_lot_part(9204707)==0
+    assert web_ridge_accept(44,0,1048576) && web_ridge_accept(44,n-1,1)
+    assert !web_ridge_accept(44,0,1048577) && !web_ridge_accept(44,n-1,2)
+    assert !web_ridge_accept(44,n,1) && !web_ridge_accept(32,n-1,1)
+    assert !web_ridge_check(WebRidges{part:44})
 }
 
 test "Web mountain budgets reject empty, oversized, extra and reversed chunks before allocation" {

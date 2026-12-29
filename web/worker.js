@@ -38,7 +38,13 @@ const nextLots = {
   crc32c: 0x768290ac,      // LOT_NEXT_CRC, unsigned
   sha256: '77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef',     // lowercase raw SHA-256, also the directory suffix
 };
-let newerLots = false, offeredHomes;
+// Opt-in only. An unmarked site and a mismatched bridge retain the root file.
+const infillLots = {
+  bytes: 9204708,
+  crc32c: 0x80c6f2b5,
+  sha256: '18146620de1ed79a98517a1ef59f8cac4b8a6c050eb50679c157b61c2cf6a608',
+};
+let newerLots, offeredHomes;
 // Keep these three pins in sync with RIM_DETAILS, RIM_DETAIL_CRC and
 // the data-details suffix. Only this locally pinned digest forms the path.
 // The SHA-256 covers decoded bytes. Blood checks the same edition and layout.
@@ -245,11 +251,11 @@ async function readRegionFile(job, [name, size, part], cache = 'default') {
     // A network failure before headers can still leave a verified original
     // in the HTTP cache. Do not issue another network request or retry a
     // canceled job. A damaged stream below still rejects the whole batch.
-    if (part !== 32 || stale() || error?.name !== 'TypeError') throw error;
+    if ((part !== 32 && part !== 44) || stale() || error?.name !== 'TypeError') throw error;
     job.total -= size - lots[1];
     return readRegionFile(job, lots, 'only-if-cached');
   }
-  if (!stale() && part === 32 && response.status === 404) {
+  if (!stale() && (part === 32 || part === 44) && response.status === 404) {
     response.body?.cancel().catch(() => {});
     job.total -= size - lots[1];
     return readRegionFile(job, lots);
@@ -398,9 +404,9 @@ async function loadRegion() {
     if (details) job.total += detailFile.bytes;
     let roofs = lots;
     if (extras && newerLots) {
-      const delta = nextLots.bytes - lots[1];
+      const delta = newerLots.bytes - lots[1];
       if (reserveBytes(1424 * MiB + lensBytes + delta)) {
-        roofs = ['lots-' + nextLots.sha256 + '/lots', nextLots.bytes, 32];
+        roofs = ['lots-' + newerLots.sha256 + '/lots', newerLots.bytes, newerLots === infillLots ? 44 : 32];
         job.total += delta;
       }
     }
@@ -551,14 +557,15 @@ const env = {
     }
     // Probe only after the c bridge confirms both supplements. No I/O.
     if (length === 0 && part >= 33 && part <= 36) {
-      const bytes = nextLots.bytes, crc32c = nextLots.crc32c, sha256 = nextLots.sha256;
+      const pin = offeredHomes === 'lots-' + infillLots.sha256 ? infillLots : nextLots;
+      const { bytes, crc32c, sha256 } = pin;
       if (!supportsRim || offeredHomes !== 'lots-' + sha256 || !Number.isInteger(bytes) || bytes <= lots[1] || bytes > 0x7fffffff ||
           (bytes - lots[1]) % 8 || !Number.isInteger(crc32c) || crc32c <= 0 || crc32c > 0xffffffff ||
           !/^[0-9a-f]{64}$/.test(sha256)) return 0;
       if (part === 33) return bytes;
       if (part === 34) return crc32c & 65535;
       if (part === 35) return crc32c >>> 16;
-      newerLots = true;
+      newerLots = pin;
       return 1;
     }
     // Independently of the lots edition, require all four probes in order.
@@ -577,7 +584,8 @@ const env = {
       return checked;
     }
     if (length === 0 && ((transferring >= 16 && transferring <= 20) ||
-        transferring === 24 || transferring === 26 || transferring === 31 || transferring === 32 || transferring === 37)) {
+        transferring === 24 || transferring === 26 || transferring === 31 || transferring === 32 ||
+        transferring === 37 || transferring === 44)) {
       if (part === 23) return regionJob?.reserved ? 1 : 0;
       if (part === 21 || part === 22) {
         regionAck = part;

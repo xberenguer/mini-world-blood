@@ -738,7 +738,7 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
       if (!count || !env.vegas_web_data(part, used, count)) throw new Error('no chunk');
       used += count;
       if (part === 37 && detail?.bridge === 'silent') return;
-      if (used === (part === 32 ? 12 : 4)) {
+      if (used === (part === 32 || part === 44 ? 12 : 4)) {
         env.vegas_web_data(new Uint8Array(buffer)[0] === 255 ? 22 : 21, 0, 0);
         used = 0;
       }
@@ -753,11 +753,13 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
       env.vegas_web_data(29, 0, 0);
     }
     if (roof) {
-      Object.assign(nextLots, roof);
-      if (env.vegas_web_data(33, 0, 0) === 8482516 &&
-          env.vegas_web_data(34, 0, 0) === 0x1234 &&
-          env.vegas_web_data(35, 0, 0) === 0xfeed) env.vegas_web_data(36, 0, 0);
-      nextLots.bytes = 12;
+      const pin = roof.infill ? infillLots : nextLots;
+      Object.assign(pin, roof);
+      const infillBridge = roof.infill && !roof.oldBridge;
+      if (env.vegas_web_data(33, 0, 0) === (infillBridge ? 8482524 : 8482516) &&
+          env.vegas_web_data(34, 0, 0) === (infillBridge ? 0xf2b5 : 0x1234) &&
+          env.vegas_web_data(35, 0, 0) === (infillBridge ? 0x80c6 : 0xfeed)) env.vegas_web_data(36, 0, 0);
+      pin.bytes = 12;
     }
     if (detail && detail.bridge !== 'old') {
       if (detail.bridge === 'confirm-only') env.vegas_web_data(41, 0, 0);
@@ -1057,12 +1059,11 @@ test('active slow region additions continue across multiple timeout intervals', 
   f.cancel();
 });
 
-test('only matched c hosts substitute the pinned larger VLT1 and wait for EOF', async () => {
-  const roof = { bytes: 8482516, crc32c: 0xfeed1234, sha256: 'a'.repeat(64) };
+async function checkOptionalLots(roof, part) {
   const path = 'lots-' + roof.sha256 + '/lots';
-  for (const options of [{edition:'20261228b'}, {memory:'rim'}, {roof:{...roof, bytes:8482524}},
+  for (const options of [{edition:'20261228b'}, {memory:'rim'}, {roof:{...roof, bytes:roof.bytes + 8}},
                          {roof:{...roof, edition:''}}, {roof:{...roof, edition:'lots-' + 'f'.repeat(64)}},
-                         {roof:{...roof, crc32c:0xfeed1235}}, {roof:{...roof, sha256:''}}]) {
+                         {roof:{...roof, crc32c:roof.crc32c + 1}}, {roof:{...roof, sha256:''}}]) {
     const f = await throughSurvey({roof, ...options});
     assert.equal(f.calls.at(-1), 24);
     f.cancel();
@@ -1093,7 +1094,7 @@ test('only matched c hosts substitute the pinned larger VLT1 and wait for EOF', 
     }
     await turn();
     if (mode === 'valid' || mode === 'missing' || mode === 'offline') {
-      assert.equal(f.calls.at(-1), mode === 'valid' ? 32 : 24);
+      assert.equal(f.calls.at(-1), mode === 'valid' ? part : 24);
       for (const name of [rimTraffic, rimLights]) { f.supply(name, 404); await turn(); }
       assert.equal(f.status().incoming, 6);
     } else {
@@ -1103,6 +1104,18 @@ test('only matched c hosts substitute the pinned larger VLT1 and wait for EOF', 
     }
     f.cancel();
   }
+}
+
+test('only matched c hosts substitute the pinned larger VLT1 and wait for EOF', async () => {
+  await checkOptionalLots({bytes:8482516, crc32c:0xfeed1234, sha256:'a'.repeat(64)}, 32);
+});
+
+test('infill needs its own matched bridge, bounded chunks and EOF', async () => {
+  const roof = {infill:true, bytes:8482524, crc32c:0x80c6f2b5, sha256:'b'.repeat(64)};
+  const old = await throughSurvey({roof:{...roof, oldBridge:true}});
+  assert.equal(old.calls.at(-1), 24);
+  old.cancel();
+  await checkOptionalLots(roof, 44);
 });
 
 // A synthetic four-byte detail pack shares the real region transport.

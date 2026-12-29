@@ -1,5 +1,24 @@
 namespace projector
 
+// Check a world foot in the validated file, including spans crossing from
+// the previous section. Only used by the opt-in offline infill check.
+fn pan_foot_height(data:[u8],x:i32,y:i32)->u8 {
+    let u=x-VALLEY_TILE_LEFT
+    let v=y-VALLEY_TILE_TOP
+    let col=u/256
+    for i in std.num.max(0,col-1)..(col+1) {
+        let tile=(v/256*128+i).to_u64()
+        for j in lot_index(data,tile)..lot_index(data,tile+1) {
+            let p=LOT_START+8*j
+            let left=i*256+data[p].to_i32()
+            if data[p+1].to_i32()==v%256 && left<=u && u<left+data[p+2].to_i32() {
+                return data[p+4]
+            }
+        }
+    }
+    0
+}
+
 // Work in survey coordinates before city overlays and the ASCII pass. The
 // 1281st sample in each row is valid only for half-pixel horizontal pans.
 fn pan_proof_check(expected_lots:u64)->u8 needs {std.sys.Fs,std.sys.Stdio} {
@@ -8,16 +27,24 @@ fn pan_proof_check(expected_lots:u64)->u8 needs {std.sys.Fs,std.sys.Stdio} {
         std.sys.Stdio.eprintln("Expected all six compatible regional files")
         return 2
     }
+    let infill=expected_lots==lot_infill_size()
+    if infill && (pan_foot_height(r.lots,4896,2405)!=5 ||
+            pan_foot_height(r.lots,7226,-1475)!=4 || pan_foot_height(r.lots,7516,-1302)!=4 ||
+            pan_foot_height(r.lots,-6247,508)!=0 || pan_foot_height(r.lots,4897,-1379)!=0) {
+        std.sys.Stdio.eprintln("Unexpected infill heights or vetoed edge footprint")
+        return 9
+    }
     let hits=0u64
     let moved=0u64
     let pairs=0u64
     let places=RIDGE_LAST_PLACE-RIDGE_FIRST_PLACE+1
+    let stops=places+(if infill {13i64} else {8})
     // Pacific winter morning, winter night and summer morning under clouds.
     for light in 0i32..3 {
         let now=if light==0 {1798479000000i64} else if light==1 {1798452000000i64} else {1781968220550i64}
         let minute=now/60000*60000
         r.air=ridge_clouds(Conditions{clouds:if light==2 {5} else {0}})
-        for n in 0i64..(places+8) {
+        for n in 0i64..stops {
             // Include the two incomplete subdivisions, four corners and both city edges.
             let focus=match (n-places) {
                 0=>ridge_pan(-6988,-7324),
@@ -28,6 +55,11 @@ fn pan_proof_check(expected_lots:u64)->u8 needs {std.sys.Fs,std.sys.Stdio} {
                 5=>ridge_pan(RIDGE_RIGHT,RIDGE_BOTTOM),
                 6=>ridge_pan(-12489,601),
                 7=>ridge_pan(7223,603),
+                8=>ridge_pan(8513,3978),
+                9=>ridge_pan(13173,-3781),
+                10=>ridge_pan(13751,-3437),
+                11=>ridge_pan(-13774,185),
+                12=>ridge_pan(8514,-3591),
                 _=>ridge_place(RIDGE_FIRST_PLACE+n)
             }
             let home=valley_tiles(focus.x,focus.y,false)
@@ -67,7 +99,7 @@ fn pan_proof_check(expected_lots:u64)->u8 needs {std.sys.Fs,std.sys.Stdio} {
     }
     // Every unclamped interior stop exercises eight real moves. An extreme
     // corner still has a horizontal, vertical and diagonal or half-step move.
-    if pairs!=(places+8).to_u64()*27 || moved<(places+8).to_u64()*9 || hits==0 {return 8}
+    if pairs!=stops.to_u64()*27 || moved<stops.to_u64()*9 || hits==0 {return 8}
     0
 }
 pub fn main()->u8 {
@@ -75,6 +107,7 @@ pub fn main()->u8 {
         let args=std.os.args()
         if args.len()==0 {return pan_proof_check(VALLEY_LOTS_SIZE)}
         if args.len()==1 && args[0]=="--homes" {return pan_proof_check(9160756u64)}
+        if args.len()==1 && args[0]=="--infill" {return pan_proof_check(9204708u64)}
         return 2
     }
 }
