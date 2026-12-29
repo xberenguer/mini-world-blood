@@ -6,6 +6,33 @@
 
 ## 29 December 2026
 
+### Shadows from low roofs, airport traffic and the edges of LA
+
+[Compare the same street at 9 AM and 3 PM](docs/la/YARDS.md). The
+[coastal edition](https://github.com/xberenguer/mini-world-blood/releases/tag/la-coastal-20261229)
+adds 621,106 Orange County building records, 9,383 northern outlines,
+the first 204 repaired outlines, and 2,619 additional measured heights
+for existing northern records. Heights and finishes can still be absent.
+The [northern audit](docs/la/NORTHBUILDINGS.md) lists the remaining holes.
+
+The 48 × 24 km yard layer distinguishes material at 8 m and overhead
+foliage in 4 m quadrants. It complements the finer central districts.
+[Grand Avenue](docs/la/CONCERTHALL.md), [Dance DTLA](docs/la/MUSICCENTER.md),
+[Ferraro](docs/la/FERRARO.md) and [LAX](tools/terrain/LAX.md) have dated
+replays. Aircraft traffic and the action at the events are modeled.
+
+Checked the two native hosts and offline browser against 93 public
+frames, with a separate local-only artwork pass. All 34 LA gallery
+files passed the complete-cell test. The Las Vegas browser decodes
+the original ridge data from a lossless row difference, saving
+26,681,796 bytes on the hosted site.
+
+Next, carry one car from West Flamingo Road to North Broadway on
+the continuous I-15, I-10 and US 101 route. Keep the existing city
+cameras stationary until the user chooses a drive. Expand measured
+canopy toward the north and east, then revisit the remaining LA
+outlines where dated heights can be verified.
+
 ### From Downtown LA to the coast
 
 [Explore Los Angeles](docs/la/README.md) or open the

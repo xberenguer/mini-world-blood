@@ -1652,8 +1652,45 @@ test('terrain delta reconstruction is byte exact across fragmented lanes, tiles 
   }
   assert.throws(() => [...ridgeDecoder(3)(Uint8Array.of(0, 0, 0))], /Misaligned/);
 });
+test('north-predicted elevation and slope lanes survive arbitrary network boundaries', () => {
+  const { ridgeDecoder } = reliefWorker();
+  const stride = 4 * 8195, blockSize = stride * 24;
+  const raw = Uint8Array.from({ length: 2*blockSize + stride + 36 },
+    (_, i) => (i*79 + (i >> 9) - ((i/stride)|0) * (i % 31)) & 255);
+  const packed = new Uint8Array(raw.length);
+  let next = 0;
+  for (let base = 0; base < raw.length; base += blockSize) {
+    const stop = Math.min(raw.length, base+blockSize);
+    for (let lane = 0; lane < 4; lane++) {
+      for (let i = base+lane; i < stop; i += 4) {
+        // Independent stencil, including the first sample of the second row.
+        const first = i-base < stride;
+        let delta = raw[i];
+        if (!first) delta -= raw[i-stride];
+        if (i-base >= 4 && (first || lane === 0)) delta -= raw[i-4];
+        if (lane === 0 && i-base >= stride+4) delta += raw[i-stride-4];
+        packed[next++] = delta;
+      }
+    }
+  }
+  assert.equal(next, raw.length);
+  for (const step of [997, stride-1, blockSize-1, packed.length]) {
+    let cursor = 0;
+    const decode = ridgeDecoder(raw.length, true);
+    for (let k = 0; k < packed.length; k += step) {
+      for (const restored of decode(packed.subarray(k, k+step))) {
+        assert.ok(restored.length <= 1048576);
+        assert.ok(Buffer.from(restored).equals(raw.subarray(cursor, cursor+restored.length)));
+        cursor += restored.length;
+      }
+    }
+    assert.equal(cursor, raw.length);
+    assert.throws(() => [...decode(new Uint8Array(1))], /Oversize/);
+  }
+});
+
 test('packed terrain transfers only full verified-size chunks and rejects a missing or extra byte', async () => {
-  for (const mode of ['short', 'long', 'valid', 'legacy']) {
+  for (const mode of ['short', 'long', 'valid', 'd2', 'legacy']) {
     const raw = Uint8Array.of(4, 255, 9, 1, 255, 0, 9, 0);
     const expected = mode === 'legacy' ? raw : packRelief(raw);
     const input = mode === 'short' ? expected.slice(0,-1) :
@@ -1670,7 +1707,7 @@ test('packed terrain transfers only full verified-size chunks and rejects a miss
           s.enqueue(input.slice(0, 3)); s.enqueue(input.slice(3)); s.close();
         } }) };
     };
-    c.decodeRelief = mode !== 'legacy';
+    c.decodeRelief = mode === 'd2' ? 'd2' : mode !== 'legacy';
     const done = vm.runInContext(`
       reliefPacked = decodeRelief;
       regionJob = { controller: new AbortController(), loaded:0, yieldAfter:Infinity, reported:0 };
@@ -1683,6 +1720,7 @@ test('packed terrain transfers only full verified-size chunks and rejects a miss
       await done;
       assert.deepEqual(stage, [...raw]);
     }
-    assert.deepEqual(urls, [mode === 'legacy' ? './ridge.bin.gz' : './ridge-d1.bin.gz']);
+    assert.deepEqual(urls, [mode === 'legacy' ? './ridge.bin.gz' :
+      mode === 'd2' ? './ridge-d2.bin.gz' : './ridge-d1.bin.gz']);
   }
 });

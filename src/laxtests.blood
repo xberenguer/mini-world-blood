@@ -1,0 +1,101 @@
+namespace projector
+
+test "LA LAX runway endpoints match the four published lengths after projection" {
+    let lengths=[2720.01f64,3317.03,3938.10,3381.04]
+    for i in 0u64..4 {
+        let r=lax_strip(i)
+        assert std.f64.abs(r.length-lengths[i])<0.03
+        assert r.de< -0.99 && r.dn< -0.10 && r.dn> -0.11
+        let p=lax_xy(r,r.length,0.0)
+        assert p.x<r.e && p.y<r.n
+        if r.arrival {
+            assert r.near==0.0 && r.far==0.0
+            assert r.exit+430.0<r.length
+            assert lax_turn(r,190.0)*r.side==81.0
+        } else {assert r.near>240.0 && r.far>160.0}
+    }
+}
+
+test "LA LAX west flow conserves LAWA daily traffic and spaces runway use" {
+    let dep=0i64
+    let arr=0i64
+    for i in 0u64..4 {
+        let last=0i64
+        for h in 0u64..24 {
+            let key=499400+h.to_i64()
+            let n=lax_hour(i,h)
+            if lax_strip(i).arrival {arr+=n} else {dep+=n}
+            for j in 0i64..n {
+                let (ms,id)=lax_stamp(i,key,j,n)
+                assert ms>=key*3600000 && ms<(key+1)*3600000
+                assert ms-last>110000 && id/512==key
+                last=ms
+            }
+        }
+    }
+    assert dep==713 && arr==694
+    assert lax_hour(0,9)+lax_hour(3,9)==40
+    assert lax_hour(0,3)+lax_hour(3,3)==1
+}
+
+test "LA LAX jets roll on their assigned axes before approaching a rapid exit or lifting off" {
+    let large=false
+    let small=false
+    for i in 0u64..4 {
+        let r=lax_strip(i)
+        for id in 4400i64..4420 {
+            let prev=lax_flight(r,id, -115.0)
+            if prev.model.length>5200 {large=true} else {small=true}
+            for k in -459i64..513 {
+                let t=k.to_f64()/4.0
+                let p=lax_flight(r,id,t)
+                let de=p.e-prev.e
+                let dn=p.n-prev.n
+                assert de*de+dn*dn<22.0*22.0 && de*r.de+dn*r.dn>= -0.00001
+                assert p.z>=0.0 && p.weight>=0.0 && p.weight<=1.0
+                assert std.f64.abs(p.de*p.de+p.dn*p.dn-1.0)<0.000001
+                if p.weight>0.0 {
+                    let s=(p.e-r.e)*r.de+(p.n-r.n)*r.dn
+                    let cross=(p.n-r.n)*r.de-(p.e-r.e)*r.dn
+                    let exit=r.exit+(if p.model.length>5200 {200.0} else {0.0})
+                    let taxi=if r.arrival && s>exit {lax_turn(r,s-exit)} else {0.0}
+                    assert std.f64.abs(cross-taxi)<0.00001
+                    if p.z==0.0 {assert s>=0.0 && s<=r.length}
+                    if !r.arrival && t>54.0 {assert p.z>0.0}
+                    if r.arrival && t<0.0 {assert p.z>0.0}
+                }
+                prev=p
+            }
+        }
+    }
+    assert large && small
+}
+
+test "LA LAX public overview moves, rewinds, respects depth and leaves downtown alone" {
+    let v=LaView{east: -15417.0,north: -12240.0,zoom:0.435}
+    let view=Vec.filled(1280*832,0x2c3138u32)
+    let saved=Vec.filled(1280*832,0u32)
+    let base=Vec.filled(1280*832,0u32)
+    let depth=Vec.filled(1280*832,0u16)
+    assert la_lax_runways(mut view,LaView{},0)==0
+    assert la_lax_runways(mut view,v,0)==4
+    for i in 0u64..view.len() {base[i]=view[i]}
+    let ms=1798514508000i64
+    for k in 0i64..4 {
+        for i in 0u64..view.len() {
+            view[i]=base[i]
+            depth[i]=if k==3 {65535u16} else {0}
+        }
+        let n=la_lax_aircraft(mut view,depth,v,ms+(if k==1 {2000i64} else {0}),0)
+        if k==3 {assert n==0} else {assert n==4}
+        let changed=0i32
+        for i in 0u64..view.len() {
+            assert view[i]<=0xffffff
+            if k==0 {saved[i]=view[i]}
+            if view[i]!=(if k==1 || k==2 {saved[i]} else {base[i]}) {changed+=1}
+        }
+        if k<2 {assert changed>250} else {assert changed==0}
+    }
+    assert la_lax_aircraft(mut view,depth,LaView{},ms,0)==0
+    assert la_lax_aircraft(mut view,[],v,ms,0)==0
+}

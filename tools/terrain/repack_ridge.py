@@ -16,18 +16,30 @@ from export import SURVEY
 from stage import regular, site_revision
 
 NAME, SIZE, DIGEST = next(item for item in SURVEY if item[0] == "ridge.bin")
-BLOCK = 65536 * 4
-ARCHIVE = "ridge-d1.bin.gz"
-FLAG = 'data-relief="d1"'
+WIDTH = 8195
+BLOCK = WIDTH * 24 * 4
+ARCHIVE = "ridge-d2.bin.gz"
+FLAG = 'data-relief="d2"'
 
 
 def encode(raw):
+    """The first row starts each plane. Following rows predict from the north.
+
+    The lower height byte also differences adjacent residuals so a constant
+    slope leaves zeros. Every operation wraps around in one byte.
+    """
     if not raw or len(raw) % 4 or len(raw) > BLOCK:
         raise ValueError("Bad relief block")
     out = bytearray()
-    for start in range(4):
-        lane = raw[start::4]
-        out.extend((v - p) & 255 for v, p in zip(lane, b"\0" + lane))
+    for axis in range(4):
+        lane = raw[axis::4]
+        vertical = bytes((v - u) & 255 for v, u in zip(lane[WIDTH:], lane))
+        first = lane[:WIDTH]
+        if axis == 0:
+            first += vertical
+        out.extend((v - u) & 255 for v, u in zip(first, b"\0" + first))
+        if axis != 0:
+            out.extend(vertical)
     return out
 
 
@@ -38,9 +50,15 @@ def decode(packed):
     raw = bytearray(len(packed))
     for axis in range(4):
         value = 0
-        for j, delta in enumerate(packed[n*axis:n*(axis+1)]):
-            value = (value + delta) & 255
-            raw[axis + 4*j] = value
+        lane = bytearray(n)
+        for i, delta in enumerate(packed[n*axis:n*(axis+1)]):
+            if i < WIDTH:
+                value = (value + delta) & 255
+                lane[i] = value
+            else:
+                value = (value + delta) & 255 if axis == 0 else delta
+                lane[i] = (lane[i-WIDTH] + value) & 255
+        raw[axis::4] = lane
     return raw
 
 

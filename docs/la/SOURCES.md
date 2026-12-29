@@ -1,9 +1,9 @@
 # Los Angeles survey credits
 
-Keep these credits with the fifteen public numeric layers in this edition. This
+Keep these credits with the eighteen public numeric layers in this edition. This
 is an independent simulation. Source organizations do not endorse it.
 For the data definitions and reproduction steps, see the
-[Los Angeles guide](https://github.com/xberenguer/mini-world-blood/tree/la-neighborhoods-20261229/docs/la).
+[Los Angeles guide](https://github.com/xberenguer/mini-world-blood/tree/la-coastal-20261229/docs/la).
 
 ## Roads and streetlights
 
@@ -12,7 +12,7 @@ contributors](https://www.openstreetmap.org/copyright) distributed under
 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Changes
 include clipping, simplification, lane and surface classification and
 transformation to local UTM offsets. The database is available in full
-in [la-survey.zip](https://github.com/xberenguer/mini-world-blood/releases/download/la-neighborhoods-20261229/la-survey.zip).
+in [la-survey.zip](https://github.com/xberenguer/mini-world-blood/releases/download/la-coastal-20261229/la-survey.zip).
 Road and Echo Park outlines and selected building material tags use
 OpenStreetMap. Lamp positions and
 families come from the [City of Los Angeles Bureau of Street Lighting](https://maps.lacity.org/lahub/rest/services/Bureau_of_Street_Lighting/MapServer/0).
@@ -27,6 +27,11 @@ Geometry is selected, reprojected and simplified. Corridor matches and
 display priorities are added.
 
 ## Buildings and ground
+
+* Orange County Public Works [Building Footprints](https://www.ocgis.com/arcpub/rest/services/Map_Layers/Building_Footprints/FeatureServer/0), [CC0](https://www.arcgis.com/sharing/rest/content/items/8db4b58e6bbf4f6cac676f477348be48?f=json), and USGS [Orange County 2011 lidar](https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_OrangeCo_2011/ept.json). Reprojected and filtered against survey coverage, street geometry and the Census county boundary.
+* Additional County of Los Angeles outlines and height checks use USGS [Los Angeles B23 lidar](https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_LosAngeles_1_B23/ept.json). Heights derived from laser returns can miss parts of a roof.
+* County of Los Angeles Public Works [LARIAC7 tree canopy, 2023–24](https://image.gis.lacounty.gov/image/rest/services/LARIAC7/TREE_CANOPY_2024/ImageServer), [County terms](https://egis-lacounty.hub.arcgis.com/pages/terms-of-use). The yard layer summarizes the canopy mask and 2024 USDA NAIP visible and near-infrared bands as four-metre coverage flags and eight-metre materials. Tree species around USC use [StreetsLA](https://streets.lacity.gov/resources/tree-inventory) via [Matt Stiles, May 3, 2026](https://github.com/stiles/la-trees#treekeeper).
+* LAX runway geometry uses [FAA airport data via AirNav](https://www.airnav.com/airport/klax) and the [FAA airport diagram, cycle 2613](https://aeronav.faa.gov/d-tpp/2613/00237AD.PDF). Flights and ground movements are simulated.
 
 * County of Los Angeles, LARIAC, Pictometry and EagleView,
   [Countywide Building Outlines](https://www.arcgis.com/home/item.html?id=e6a1e375e12a4fe6849d896a26ec028a),

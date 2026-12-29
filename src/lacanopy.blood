@@ -1,0 +1,174 @@
+namespace projector
+
+// Signed 2 m cells relative to City Hall. Resolve the three LAC1
+// windows to their unique owner, including the odd South row width.
+@inline
+@overflow(wrap)
+priv fn canopy_nibble(data:[u8],p:i32)->i32 {
+    let a=data[64+(p>>1).to_u64()].to_i32()
+    if p&1==0 {a&15} else {a>>4}
+}
+
+@inline
+@overflow(wrap)
+priv fn canopy_code(city:[u8],south:[u8],x:i32,y:i32)->i32 {
+    if y< -2375 || y>=2125 || x< -2375 || x>=1000 {return 0}
+    if y< -1000 {
+        if x>= -375 || south.len()==0 {return 0}
+        return canopy_nibble(south,(y+2375)*2000+x+2375)
+    }
+    if y<125 {
+        if x>= -1000 {return canopy_nibble(city,(y+1000)*2000+x+1000)}
+        if y>= -375 || south.len()==0 {return 0}
+        return canopy_nibble(south,2750000+(y+1000)*1375+x+2375)
+    }
+    if x< -1750 {return 0}
+    if y<1000 {return canopy_nibble(city,2250000+(y-125)*2750+x+1750)}
+    if x>=250 {return 0}
+    canopy_nibble(city,4656250+(y-1000)*2000+x+1750)
+}
+
+@inline
+priv fn canopy_cover(city:[u8],south:[u8],x:i32,y:i32)->bool {
+    let kind=canopy_code(city,south,x,y)
+    kind==12 || kind==13
+}
+
+@inline
+@overflow(wrap)
+priv fn canopy_near(city:[u8],south:[u8],x:i32,y:i32)->i32 {
+    let total=0i32
+    if canopy_cover(city,south,x-1,y) {total+=1}
+    if canopy_cover(city,south,x+1,y) {total+=1}
+    if canopy_cover(city,south,x,y-1) {total+=1}
+    if canopy_cover(city,south,x,y+1) {total+=1}
+    total
+}
+
+@derive(Copy)
+struct CanopySun {
+    top:[u32;5],shade:[u32;5],dx:f64,dy:f64,fade:i32,bloom:i32,
+    xx:f64,xy:f64,yx:f64,yy:f64
+}
+
+priv fn canopy_sun(v:LaView,l:BasinLight,t:VegasTime)->CanopySun {
+    // Illustrative broadleaf mix. Keep a green majority through the
+    // winter. Only part of the deciduous group flowers in spring.
+    let day=(t.month-1)*31+t.day
+    let spring=lamp_fade(std.num.min(day-33,203-day),55).to_u32()
+    let late=if day<45 {day+372} else {day}
+    let autumn=lamp_fade(std.num.min(late-283,398-late),46).to_u32()
+    let leaf=lamp_fade(std.num.min(day-37,359-day),55).to_u32()
+    let bloom=lamp_fade(std.num.min(day-101,185-day),29).to_u32()
+    let evergreen=twilight(0x9fbf4f,0x839747,spring)
+    let dense=twilight(0x7bb464,0x699759,spring)
+    let canopy=twilight(0xb6c953,0x96914e,leaf)
+    let crowns=[evergreen,dense,twilight(0xbac36a,0x91a559,spring),
+        twilight(0xd69941,canopy,autumn),twilight(0xb699e3,canopy,bloom)]
+    let under=[0x29432bu32,0x1c4136,0x314633,twilight(0x66341b,0x36452c,autumn),
+        twilight(0x624f84,0x314637,bloom)]
+    let top=[0u32;5]
+    let shade=[0u32;5]
+    for i in 0u64..5 {
+        let night=if i==4 {twilight(0x493e62,0x334836,bloom)} else {0x314c3cu32}
+        top[i]=sun_pixel(crowns[i],night,l.sky)
+        shade[i]=sun_pixel(under[i],0x0d1921,l.sky)
+    }
+    let length=std.f64.sqrt(l.shift.x*l.shift.x+l.shift.y*l.shift.y+0.0081)
+    let direct=l.strength.to_f64()*0.0036/length
+    let k=0.5/(v.zoom*(0.277079*0.195327+0.267761*0.186376))
+    CanopySun{bloom:bloom.to_i32(),xx:0.195327*k,xy: -0.267761*k,
+        yx: -0.186376*k,yy: -0.277079*k,top:top,shade:shade,dx: -l.shift.x*direct-0.07,dy: -l.shift.y*direct-0.11,
+        fade:std.num.clamp(((v.zoom-0.75)*920.0).to_i32(),0,230)}
+}
+
+@overflow(wrap)
+priv fn canopy_cluster(mut g:[u32],city:[u8],south:[u8],v:LaView,s:CanopySun,
+        x:i32,y:i32,kind:i32,neighbors:i32,seed:i32,flower:bool) {
+    let p=la_xy(v,(x*2+1).to_f64(),(y*2+1).to_f64(),0.0)
+    let radius=3.54+(neighbors-2).to_f64()*0.74+((seed>>5)%9).to_f64()*0.134
+    let w=radius*0.379*v.zoom
+    let h=w*(0.78+(seed%16).to_f64()*0.009)
+    let center=p.y-0.28*w
+    if !grand_in(p,w*1.25+1.0) {return}
+    let species=if flower {4i32} else if seed%3==0 {3}
+        else if seed%7==0 {2} else {kind-12}
+    let fade=if flower {s.fade*s.bloom/256} else {s.fade}
+    let high=s.top[species.to_u64()]
+    let low=s.shade[species.to_u64()]
+    let left=std.num.max(0,std.f64.ceil(p.x-w).to_i32())
+    let right=std.num.min(1280,std.f64.ceil(p.x+w).to_i32())
+    let top=std.num.max(0,std.f64.ceil(center-h).to_i32())
+    let base=std.num.min(832,std.f64.ceil(center+h).to_i32())
+    let iw=1.0/w
+    let ih=1.0/h
+    for j in top..base {
+        let yy=j.to_f64()-p.y
+        let east=(x+4096).to_f64()+0.5+yy*s.xy
+        let north=(y+4096).to_f64()+0.5+yy*s.yy
+        let dy=(j.to_f64()-center)*ih
+        let row=1.0-dy*dy
+        for i in left..right {
+            let xx=i.to_f64()-p.x
+            let dx=xx*iw
+            let k=row-dx*dx
+            if k<=0.0 {continue}
+            // Every written sample needs its own measured tree class.
+            // This includes the shaded edge, even when it lies on a
+            // district seam or a patch of low lawn beside the crown.
+            // Local inverse of la_xy, in two-metre cells. A positive
+            // bias makes truncation equal to floor west of City Hall.
+            let u=(east+xx*s.xx).to_i32()-4096
+            let z=(north+xx*s.yx).to_i32()-4096
+            if !canopy_cover(city,south,u,z) {continue}
+            let lit=std.f64.clamp(0.11+k*0.68+dx*s.dx+dy*s.dy,0.0,1.0)
+            let ink=twilight(high,low,(lit*256.0).to_u32())
+            let amount=std.num.min(fade,(k*830.0).to_i32())
+            let at=(j*1280+i).to_u64()
+            g[at]=twilight(ink,g[at],amount.to_u32())
+        }
+    }
+}
+
+// Visit only the visible fraction of each northing row. A stable
+// candidate inside each 8 m square keeps the same crown through zoom,
+// clipping and camera moves. Require two neighboring tree votes.
+@overflow(wrap)
+fn la_canopy(mut g:[u32],city:[u8],south:[u8],v:LaView,l:BasinLight,ms:i64) {
+    if g.len()!=1280*832 || city.len()!=3453189 || (south.len()!=0 && south.len()!=1804752) ||
+            v.zoom<=0.75 || v.zoom>256.0 || !std.f64.is_finite(v.zoom) ||
+            !std.f64.is_finite(v.east) || !std.f64.is_finite(v.north) {return}
+    let margin=5.0*v.zoom+2.0
+    let near=la_ground(v,1280.0+margin,832.0+margin)
+    let far=la_ground(v, -margin, -margin)
+    let west=if south.len()>0 { -4750.0f64} else { -3500.0}
+    let bottom=if south.len()>0 { -4750.0f64} else { -2000.0}
+    if far.y<bottom || near.y>=4250.0 || la_ground(v,1280.0+margin, -margin).x<west ||
+            la_ground(v, -margin,832.0+margin).x>=2000.0 {return}
+    let high=std.f64.floor(std.f64.min(far.y,4249.9)/8.0).to_i32()
+    let low=std.f64.floor(std.f64.max(near.y,bottom)/8.0).to_i32()
+    let sun=canopy_sun(v,l,la_date(ms))
+    let sx=(640.0+margin)/v.zoom
+    let sy=(416.0+margin)/v.zoom
+    for row in 0i32..=high-low {
+        let by=high-row
+        let north=(8*by+4).to_f64()-v.north
+        let left=v.east+std.f64.max((0.267761*north-sx)/0.277079,
+            ( -0.195327*north-sy)/0.186376)
+        let right=v.east+std.f64.min((0.267761*north+sx)/0.277079,
+            ( -0.195327*north+sy)/0.186376)
+        if left>=2000.0 || right<west || left>right {continue}
+        let start=std.f64.floor(std.f64.max(left,west)/8.0).to_i32()
+        let last=std.f64.floor(std.f64.min(right,1999.9)/8.0).to_i32()
+        for bx in start..=last {
+            let seed=grain(bx,by)
+            let x=4*bx+(seed&3)
+            let y=4*by+((seed>>2)&3)
+            let kind=canopy_code(city,south,x,y)
+            if kind!=12 && kind!=13 {continue}
+            let count=canopy_near(city,south,x,y)
+            if count>=2 {canopy_cluster(mut g,city,south,v,sun,x,y,kind,count,seed,false)}
+        }
+    }
+    if sun.bloom>0 {canopy_blossom(mut g,city,south,v,sun,near.y,far.y)}
+}

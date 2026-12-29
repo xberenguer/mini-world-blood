@@ -1,7 +1,7 @@
 # Explore Los Angeles
 
 [Explore Los Angeles in your browser](https://xberenguer.github.io/mini-world-blood/la/)
-or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/la-neighborhoods-20261229/Los-Angeles.html)
+or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/la-coastal-20261229/Los-Angeles.html)
 and open it in a recent desktop browser. The file works offline. No install,
 account or local artwork is needed. Start at City Hall at 2 PM Pacific on
 December 27, 2026. **Live** returns to the current time in Los Angeles.
@@ -12,6 +12,13 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 
 | Choose | Try this |
 | --- | --- |
+| [Low-rise streets](YARDS.md) | Compare **Morning shadows** and **Afternoon shadows**. Both open the same block. |
+| [Northern buildings](NORTHBUILDINGS.md) | Visit Glendale and Pasadena to see the additional roof outlines. |
+| [Orange County blocks](ORANGEBUILDINGS.md) | Explore the 621,106 additional surveyed records in the southeast. |
+| [Grand Avenue](GRANDLA.md) | Compare the stepped towers with [Walt Disney Concert Hall](CONCERTHALL.md). |
+| [Dance DTLA](MUSICCENTER.md) | Start the July 10 replay on Jerry Moss Plaza or try the [Ferraro evening](FERRARO.md). |
+| [LAX](../../tools/terrain/LAX.md) | Select **Evening takeoff at LAX** and follow the aircraft across the runway. |
+| [Jacarandas in May](CANOPY.md) | Look for violet crowns west of USC. |
 | [Full region](BASIN.md) | See the whole 128 × 96 km area in daylight. Select **Region after dark** for the night view. |
 | LA basin | Zoom in on the 64 × 48 km central area. Try the LAX, Hollywood Hills, Long Beach and Mount Wilson presets. |
 | Downtown | [Open a 7 PM replay](https://xberenguer.github.io/mini-world-blood/la/#view=1798426884121,-560700,203800,1350) and press Play. Compare the cool office towers, white City Hall crown and warm streetlights. |
@@ -91,11 +98,23 @@ day and fade out on close inspection and at night. **Use survey** or
 reload to remove them. The application stores and uploads neither file.
 No wallpaper or image derived from one is in the release.
 
+## Flight and street level
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798514506500,-15021000,-12709000,5000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-takeoff.webp"><img src="../gallery/la-takeoff.gif" alt="Simulated aircraft accelerating along a lit runway at LAX" width="100%"></picture></a>
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798514508000,-15300000,-12000000,1600"><img src="../gallery/la-terminal.webp" alt="Airport roads and the terminal courtyards after dark" width="100%"></a>
+
+[See the airport model](../../tools/terrain/LAX.md) · [Check the I-10 and I-405 crossing](../../tools/terrain/LA_REGIONAL_TRAFFIC.md)
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798478546000,-17634000,-2260000,12500"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-bridge.webp"><img src="../gallery/la-bridge.gif" alt="Traffic crosses on separate decks at I-10 and I-405" width="100%"></picture></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 ## Native reproduction
 
-For fixed-frame tests, download the [fifteen public numeric layers](https://github.com/xberenguer/mini-world-blood/releases/download/la-neighborhoods-20261229/la-survey.zip)
+For fixed-frame tests, download the [eighteen public numeric layers](https://github.com/xberenguer/mini-world-blood/releases/download/la-coastal-20261229/la-survey.zip)
 and keep the [source notices](SOURCES.md) alongside them. Use the
-[release source](https://github.com/xberenguer/mini-world-blood/tree/la-neighborhoods-20261229).
+[release source](https://github.com/xberenguer/mini-world-blood/tree/la-coastal-20261229).
 From the repository root, with Blood and the normal platform dependencies
 installed, put the files in a fresh directory outside your checkout.
 
@@ -140,7 +159,7 @@ the views in [the browser test](../../web/la/check.cjs). The optional
 ## Hosted data
 
 The single-file download runs offline. The hosted page loads the same
-15 public surveys alongside the viewer. Map files come from the same
+18 public surveys alongside the viewer. Map files come from the same
 site. Only the explicit public filename list is staged. The browser
 checks the decompressed length, reconstructs each raw layer and verifies
 its SHA-256 before passing it to Blood.
@@ -148,7 +167,7 @@ its SHA-256 before passing it to Blood.
 The [transport](../../web/la/transport.py) groups County outline fields
 into byte columns. Height and surface classes store differences from the
 row above. These changes save about 14 MB before counting the cost of
-embedding binary files in HTML. The 49 public views test both layouts
+embedding binary files in HTML. The 93 public views test both layouts
 against the same native frames.
 
 ```sh
@@ -164,7 +183,7 @@ The last command serves only the staged page and its registered layers
 on an ephemeral loopback port. It exercises both raw gzip files and HTTP
 responses whose content encoding is gzip.
 
-Tests matched 49 public frames byte for byte across macOS,
+Tests matched 93 public frames byte for byte across macOS,
 Linux and Chromium. The offline browser tests cover animation, fixed
 time, live time, winter and summer conversion, pause, four-way drag,
 click, zoom, resize and restart. See [credits](SOURCES.md) for the
