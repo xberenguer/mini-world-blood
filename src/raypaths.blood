@@ -68,6 +68,9 @@ fn ray_path(raw:[u8],map:South,day:[u32],night:[u32],faces:[Reflector],index:[u3
     let g=beam_grid()
     let ray=beam_mirror(eye,origin.normal)
     let h=beam_trace(raw,g,origin.x,origin.y,origin.z,ray,1450.0,skin)
+    // A launch surface that cannot be separated from another pane
+    // at this resolution has no trustworthy reflected color.
+    if h.kind==3 && h.t<3.0 {return SpecPath{}}
     let first=ray_colour(h,day,night,map,ray)
     let path=SpecPath{primary:first}
     if first.index<0 || first.index.to_u64()>=index.len() || h.t<2.0 {return path}
@@ -100,30 +103,42 @@ struct RayLamp {p:RayOrigin=RayOrigin{},source:RaySource=RaySource{},power:f64=0
 @derive(Copy)
 struct LampRay {source:RaySource=RaySource{},energy:u32=0}
 
-fn ray_lamps(raw:[u8],night:[u32])->Vec<RayLamp> {
-    let lamps=Vec.filled(80*52,RayLamp{})
+// Eight-sample tiles, including the first 192 northern rows so
+// emitters behind the Strip boundary can reach Resorts World too.
+const RAY_LAMPS:u64=160*128
+
+fn ray_lamps(raw:[u8],night:[u32],map:South)->Vec<RayLamp> {
+    let lamps=Vec.filled(RAY_LAMPS,RayLamp{})
     if night.len()!=1280*832 {return lamps}
-    let eye=beam_view()
-    let back=beam_reverse(eye)
+    let back=beam_reverse(beam_view())
     let grid=beam_grid()
-    for u in 0i32..80 {for v in 0i32..52 {
+    for v in 0i32..128 {for u in 0i32..160 {
         let peak=93i32
         let x=0i32
         let y=0i32
-        for b in 16*v..16*v+16 {for a in 16*u..16*u+16 {
-            let power=luma(night[(1280*b+a).to_u64()])
-            if power>peak {peak=power;x=a;y=b}
-        }}
+        let emit=0u32
+        for b in 8*v-192..8*v-184 {
+            for a in 8*u..8*u+8 {
+                let c=0u32
+                if b>=0 {c=night[(1280*b+a).to_u64()]}
+                else if map.north is .Some(n) {
+                    let k=((b-NORTH_TOP)*NORTH_COLS+a-NORTH_LEFT).to_u64()
+                    if k<n.dark.len() {c=n.dark[k]}
+                }
+                let power=luma(c)
+                if power>peak {peak=power;x=a;y=b;emit=c}
+            }
+        }
         if peak<=93 {continue}
         let h=beam_trace(raw,grid,x.to_f64(),y.to_f64()+132.0,480.0,back,690.0,0.0)
         if h.kind==0 || h.kind==4 {continue}
-        // The window or lamp must face into the air immediately in
-        // front of its mounting surface. Street light height is modeled.
-        let height=if h.kind==1 {6.0f64} else {h.z+0.4}
-        let at=1280*y+x
-        let source=RaySource{index:at,night:night[at.to_u64()],kind:h.kind}
-        let point=RayOrigin{x:h.x,y:h.y,z:height,normal:h.normal}
-        lamps[(80*v+u).to_u64()]=RayLamp{p:point,source:source,power:peak.to_f64()/255.0}
+        // Place the emitter just outside the mounting surface.
+        let offset=beam_ground(h.normal)
+        let height=if h.kind==1 {6.0f64} else {h.z+h.normal.z*0.28}
+        let at=if y>=0 {1280*y+x} else { -2}
+        let source=RaySource{index:at,night:emit,kind:h.kind}
+        let point=RayOrigin{x:h.x+offset.x*0.28,y:h.y+offset.y*0.28,z:height,normal:h.normal}
+        lamps[(160*v+u).to_u64()]=RayLamp{p:point,source:source,power:peak.to_f64()/255.0}
     }}
     lamps
 }
@@ -143,7 +158,11 @@ fn ray_light(raw:[u8],g:BeamGrid,o:RayOrigin,lamp:RayLamp,eye:Beam,kind:Glazing)
     if area==0.0 {return 0.0}
     let alpha=if kind==.Water {0.164f64} else {0.102}
     let spec=beam_specular(eye,o.normal,light,alpha,ray_eta(kind))
-    let power=spec*area*(if kind==.Water {235.0f64} else {485.0})/(r2+9.0)
+    // The tile is an area source. Its estimated incident radiance
+    // accounts for highlights already compressed on the display plate.
+    let omega=std.f64.min(1.0,area*138.0/(r2+9.0))
+    let gain=if kind==.Water {5.0f64} else {3.7}
+    let power=spec*omega*gain
     if power<0.00035 {return 0.0}
     let range=std.f64.sqrt(r2)
     let skin=if kind==.Water {0.08f64} else {5.5}
@@ -152,23 +171,27 @@ fn ray_light(raw:[u8],g:BeamGrid,o:RayOrigin,lamp:RayLamp,eye:Beam,kind:Glazing)
     std.f64.min(1.5,power)
 }
 
-fn ray_nearby(raw:[u8],lamps:[RayLamp],p:Reflector)->LampRay {
-    if lamps.len()!=4160 || p.y< -48 {return LampRay{}}
+fn ray_nearby(raw:[u8],lamps:[RayLamp],p:Reflector)->[LampRay;3] {
+    let wins=[LampRay{};3]
+    if lamps.len()!=RAY_LAMPS {return wins}
     let o=ray_origin(p)
     let eye=beam_view()
     let g=beam_grid()
-    let best=0.0f64
-    let win=LampRay{}
-    for v in std.num.max(0,p.y/16-4)..std.num.min(52,p.y/16+5) {
-        for u in std.num.max(0,p.x/16-5)..std.num.min(80,p.x/16+6) {
-            let lamp=lamps[(v*80+u).to_u64()]
+    let rank=[0.0f64;3]
+    for v in std.num.max(0,(p.y+192)/8-9)..std.num.min(128,(p.y+192)/8+10) {
+        for u in std.num.max(0,p.x/8-11)..std.num.min(160,p.x/8+12) {
+            let lamp=lamps[(v*160+u).to_u64()]
             if lamp.power<=0.0 {continue}
             let radiance=ray_light(raw,g,o,lamp,eye,p.kind)
-            if radiance*lamp.power>best {
-                best=radiance*lamp.power
-                win=LampRay{source:lamp.source,energy:std.f64.round(radiance*4096.0*p.coverage).to_u32()}
-            }
+            let score=radiance*lamp.power
+            if score<=rank[2] {continue}
+            let ray=LampRay{source:lamp.source,energy:std.f64.round(radiance*4096.0*p.coverage).to_u32()}
+            if score>rank[1] {
+                wins[2]=wins[1];rank[2]=rank[1]
+                if score>rank[0] {wins[1]=wins[0];rank[1]=rank[0];wins[0]=ray;rank[0]=score}
+                else {wins[1]=ray;rank[1]=score}
+            } else {wins[2]=ray;rank[2]=score}
         }
     }
-    win
+    wins
 }

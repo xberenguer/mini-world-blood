@@ -1,5 +1,7 @@
 # Sun and building shadows
 
+[Light on glass and water](REFLECTIONS.md) covers reflected sunlight, night lights and fountain spray.
+
 [Compare winter and summer](WATCH.md#follow-the-sun) · [Open the map](https://xberenguer.github.io/mini-world-blood/) · [Seasonal plants](GARDENS.md)
 
 | Allegiant Stadium | Ethel Pearson Park |

@@ -6,10 +6,11 @@ namespace projector
 struct RayCell {
     receiver:Reflector,weights:RayTones
     path:SpecPath,west:SpecPath=SpecPath{},east:SpecPath=SpecPath{}
-    lamp:LampRay=LampRay{},solar:u32=0,ripple:u32=0
+    lamp:LampRay=LampRay{},near:LampRay=LampRay{},far:LampRay=LampRay{},solar:u32=0,ripple:u32=0
 }
 
 struct MirrorBook {
+    lake:Vec<u8>=Vec.filled(0,0u8)
     registered:bool=false,epoch:i64= -1
     table:Vec<u32>=Vec.filled(0,0u32),back:Vec<u8>=Vec.filled(0,0u8)
     cells:Vec<RayCell>=Vec.with_capacity<RayCell>(0),result:Vec<u32>=Vec.filled(0,0u32)
@@ -24,6 +25,19 @@ priv fn count_path(mut book:MirrorBook,p:SpecPath) {
     if p.bounce>0 {book.seconds+=1}
 }
 
+fn ray_open_water(raw:[u8],p:Reflector)->bool {
+    if p.kind!=.Water {return true}
+    let g=beam_grid()
+    let o=ray_origin(p)
+    let u=std.f64.floor((o.x-g.x)/g.pitch).to_i32()
+    let v=std.f64.floor((o.y-g.y)/g.pitch).to_i32()
+    if !beam_inside(g,u,v) {return false}
+    let top=beam_ceiling(raw,g,u,v)
+    // Sub-grid deck tolerances apply only to known elevated sites.
+    // Do not guess a water plane inside an opaque building.
+    top<=p.z || (p.z>1.0 && top-p.z<3.0)
+}
+
 fn mirror_build(mut book:MirrorBook,map:South,day:[u32],night:[u32]) {
     if book.registered || day.len()!=1280*832 || night.len()!=day.len() {return}
     let .Some(raw)=map.solar.data else {return}
@@ -34,9 +48,12 @@ fn mirror_build(mut book:MirrorBook,map:South,day:[u32],night:[u32]) {
         if map.solar.optical.len()>0 {
             for p in map.solar.optical {
                 let c=day[(1280*p.y+p.x).to_u64()]&0xffffff
-                if c==p.paint {faces.push(p)}
+                if c==p.paint && ray_open_water(raw,p) {faces.push(p)}
             }
-        } else {mirror_strip(day,mut faces)}
+        } else {
+            let registered=mirror_template(day)
+            for p in registered {if ray_open_water(raw,p) {faces.push(p)}}
+        }
     }
     book.strip=faces.len()
     if map.north is .Some(n) && rwglass_registered(n) {
@@ -54,7 +71,7 @@ fn mirror_build(mut book:MirrorBook,map:South,day:[u32],night:[u32]) {
         let p=faces[i]
         indices[(1280*p.y+p.x).to_u64()]=i.to_u32()+1
     }
-    let lamps=ray_lamps(raw,night)
+    let lamps=ray_lamps(raw,night,map)
     let cells=Vec.with_capacity<RayCell>(faces.len())
     let eye=beam_view()
     for p in faces {
@@ -62,20 +79,25 @@ fn mirror_build(mut book:MirrorBook,map:South,day:[u32],night:[u32]) {
         let skin=if p.kind==.Water {0.08f64} else {6.0}
         let path=ray_path(raw,map,day,night,faces,indices,o,eye,skin)
         count_path(mut book,path)
-        let sample=RayCell{receiver:p,weights:ray_weights(p),path:path,lamp:ray_nearby(raw,lamps,p)}
-        if sample.lamp.energy>0 {book.lamps+=1}
+        let direct=ray_nearby(raw,lamps,p)
+        let sample=RayCell{receiver:p,weights:ray_weights(p),path:path,lamp:direct[0],near:direct[1],far:direct[2]}
+        for lamp in direct {if lamp.energy>0 {book.lamps+=1}}
         if p.kind==.Water {
             book.water+=1
             // Three resolved mirror directions, mixed by an advecting
             // wave on a 2-D surface. Never wobble the source picture.
             let tilt=o
-            tilt.normal=beam_unit(Beam{e: -0.061,n:0.023,z:1.0})
+            tilt.normal=lake_normal(-256)
             sample.west=ray_path(raw,map,day,night,faces,indices,tilt,eye,skin)
-            tilt.normal=beam_unit(Beam{e:0.049,n: -0.032,z:1.0})
+            tilt.normal=lake_normal(256)
             sample.east=ray_path(raw,map,day,night,faces,indices,tilt,eye,skin)
             count_path(mut book,sample.west)
             count_path(mut book,sample.east)
-            sample.ripple=((55*p.x+97*p.y+(p.x%7)*(p.y%5))%1024).to_u32()
+            sample.ripple=wave_place(p.x,p.y)
+            if p.x>=795 && p.x<905 && p.y>=516 && p.y<600 {
+                if book.lake.len()==0 {book.lake=Vec.filled(110*84,0u8)}
+                book.lake[((p.y-516)*110+p.x-795).to_u64()]=1
+            }
         } else if p.kind==.Gold {book.gold+=1}
         else if p.kind==.Bronze {book.bronze+=1}
         else {book.red+=1}
@@ -114,6 +136,17 @@ priv fn ray_read(src:RaySource,c:Reflector,sky:SkyBands,frame:[u32])->u32 {
     sun_pixel(src.day,src.night,sky)
 }
 
+// Smooth triangle, 1024 phases per turn. Two different directions
+// and periods avoid a rigid sweep across an entire lake.
+@inline
+fn wave_slope(phase:u32)->i32 {
+    let k=phase%1024
+    let t=if k<512 {k} else {1024-k}
+    let v=std.i32.abs(t.to_i32()-256).to_u32()
+    let d=(v*v*(768-2*v)>>16).to_i32()
+    if t<256 { -d} else {d}
+}
+
 priv fn ray_signal(cell:RayCell,sky:SkyBands,frame:[u32],phase:u32,day:u32,solar:u32,light:u32)->RayFlux {
     let p=cell.receiver
     let wet=p.kind==.Water
@@ -126,21 +159,30 @@ priv fn ray_signal(cell:RayCell,sky:SkyBands,frame:[u32],phase:u32,day:u32,solar
         q.secondary=ray_read(cell.path.secondary,p,sky,frame)
     }
     if wet {
-        // Triangle values are smoothed to zero slope at both extrema.
-        let k=(phase+cell.ripple)%1024
-        let t=if k<512 {k} else {1024-k}
-        let v=std.i32.abs(t.to_i32()-256).to_u32()
-        let reflect=v*v*(768-2*v)>>16
-        let side=if t<256 {cell.west} else {cell.east}
+        let slope=water_slope(phase,cell.ripple)
+        let reflect=std.i32.abs(slope).to_u32()
+        let side=if slope<0 {cell.west} else {cell.east}
         if side.primary.index!= -3 {
-            let other=ray_read(side.primary,p,sky,frame)
-            if side.bounce>0 {other=twilight(ray_read(side.secondary,p,sky,frame),other,side.bounce/16)}
-            q.primary=twilight(other,q.primary,reflect*3/4)
+            q.side=ray_read(side.primary,p,sky,frame)
+            q.facet=reflect*12
+            if side.bounce>0 {
+                q.tilted=ray_read(side.secondary,p,sky,frame)
+                q.other=side.bounce
+            }
         }
+        q.glint=(1024+slope).to_u32()
     }
     if cell.lamp.energy>0 && day<65536 {
         q.bulb=ray_read(cell.lamp.source,p,sky,frame)
         q.energy=(cell.lamp.energy*(65536-day))>>16
+        if cell.near.energy>0 {
+            q.bulb2=ray_read(cell.near.source,p,sky,frame)
+            q.near=(cell.near.energy*(65536-day))>>16
+        }
+        if cell.far.energy>0 {
+            q.bulb3=ray_read(cell.far.source,p,sky,frame)
+            q.far=(cell.far.energy*(65536-day))>>16
+        }
     }
     q
 }
@@ -158,7 +200,7 @@ fn mirror_center(mut book:MirrorBook,mut frame:[u32],clip:PlateClip,t:VegasTime,
     mirror_sun(mut book,grid)
     let sky=sky_bands(level)
     let sunlight=mirror_spectrum(t)
-    let water=((phase%3800)*1024/3800).to_u32()
+    let water=wave_time(phase)
     let solar=std.num.clamp(grid.strength,0,100).to_u32()
     let k=std.num.clamp(level,0,65536).to_u32()
     for i in 0u64..book.strip {
