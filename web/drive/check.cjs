@@ -235,6 +235,17 @@ async function test(browser) {
   await p.waitForTimeout(250);
   await move(()=>p.click('#restart'));
   assert.equal(await digest(p),init);
+  const playa=[
+    ['ivanpah-bare',1693247673314,'144a855ba117330ad11a043015b1aa6b623b4af7a9743c3500b431700b4ea2d9'],
+    ['ivanpah-pools',1694111672933,'5e583ae2db14f43256e8fb73cea6c44acfa0ce07d749fd2080fde9f0bec2e0ef']
+  ];
+  for (const [name,scan,sha] of [...playa,playa[0]]) {
+    f=await move(()=>p.selectOption('#stop',name));
+    assert.deepEqual([+f.start + +f.elapsed,+f.metres,+f.zoom],[scan,64249992,3500],name);
+    assert.equal(await p.textContent('#placeName'),'I-15 south · Ivanpah Dry Lake');
+    assert.equal(await p.getAttribute('#weather','aria-pressed'),'false');
+    assert.equal(await digest(p),sha,name);
+  }
   for (const [name,departure] of [['wash',1707150697747],['washdry',1707755497747]]) {
     f=await move(()=>p.selectOption('#stop',name));
     assert.equal(+f.start,departure);

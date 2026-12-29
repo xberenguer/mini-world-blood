@@ -1,0 +1,53 @@
+namespace projector
+
+// Sentinel-2A tile 11SPV, September 7 2023 at 18:34:32.933 UTC.
+// One observation, with a short hold and a last-15-minute freshness
+// taper. No forecast of how long the water stayed or when it dried.
+const IVANPAH_SCAN:i64=1694111672933
+const IVANPAH_END:i64=IVANPAH_SCAN+3600000
+const IVANPAH_X:i32=(643904-TRIP_WEST)/8
+const IVANPAH_Y:i32=(3935744-TRIP_SOUTH)/8
+
+priv fn ivanpah_ground(mut sheet:[u32],profile:[i32],land:[u8],west:i32,south:i32,
+        side:i32,ms:i64,day:u32,beam:f64)->u64 {
+    if ms<IVANPAH_SCAN || ms>=IVANPAH_END || side<1 || side>400 ||
+            west<=IVANPAH_X-side || west>=IVANPAH_X+216 ||
+            south<=IVANPAH_Y-side || south>=IVANPAH_Y+736 || day>256 ||
+            !std.f64.is_finite(beam) || beam<0.0 || beam>1.0 ||
+            sheet.len()<TRIP_STEP*TRIP_STEP || profile.len()<TRIP_STEP*TRIP_STEP ||
+            land.len()!=TRIP_LAND_BYTES {return 0}
+    let fade=roof_curve((IVANPAH_END-ms).to_f64()/900000.0)
+    let weight=(fade*day.to_f64()).to_u32()
+    if weight==0 {return 0}
+    // Preserve the sunlit mineral hue and underlying slope. Only
+    // multiply-supported class-6 cells receive a muted sky reflection.
+    let sky=twilight(0x829098,0x898988,(beam*256.0).to_u32())
+    let changed=0u64
+    for run in IVANPAH_RUNS {
+        let x=IVANPAH_X+(run>>21).to_i32()
+        let i=x-west
+        if i<0 {continue}
+        if i>=side {break}
+        let first=IVANPAH_Y+((run>>11)&1023).to_i32()-south
+        let stop=std.num.min(side,first+1+((run>>5)&63).to_i32())
+        if stop<=0 || first>=side {continue}
+        let ink=weight*((run>>1)&3)/3
+        let gain=196+((run>>3)&3)*9
+        for j in std.num.max(0,first)..stop {
+            let y=south+j
+            let pos=j.to_u64()*TRIP_STEP+i.to_u64()
+            let h=profile[pos+8*TRIP_STEP+8]
+            if h<3176 || h>3180 || sheet[pos]>0xffffff {continue}
+            let id=trip_tile(land,x>>6,y>>6)
+            if id==0 || id>TRIP_TILES {continue}
+            let at=TRIP_BASE+(id-1)*TRIP_BLOCK+((y&63)*32+((x&63)>>1)).to_u64()
+            let kind=(land[at].to_u32()>>((x&1)*4).to_u32())&15
+            if kind<14 {continue}
+            let tone=brighten(sheet[pos],gain)
+            if (run&1)!=0 {tone=twilight(sky,tone,94)}
+            let paint=twilight(tone,sheet[pos],ink)
+            if paint!=sheet[pos] {sheet[pos]=paint;changed+=1}
+        }
+    }
+    changed
+}

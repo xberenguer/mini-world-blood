@@ -38,6 +38,7 @@ function segment(d,stage) {
   if (km<20) return 'I-15 south · Las Vegas';
   if (km<51) return 'I-15 south · Jean';
   if (km<63) return 'I-15 south · Primm';
+  if (km>=63.8 && km<68.7) return 'I-15 south · Ivanpah Dry Lake';
   if (km<72.7) return 'I-15 south · California';
   if (km<73.8) return 'Mountain Pass inspection';
   if (km>=110.5 && km<112.5) return 'I-15 south · Halloran Summit';
@@ -249,6 +250,11 @@ $('stop').onchange=event=>{
     zoom=scale;
     weather.archive();
     jump(distance);
+  } else if (value==='ivanpah-bare' || value==='ivanpah-pools') {
+    // Departure plus 2,324,950 ms reaches each actual Sentinel-2A overpass.
+    start=value==='ivanpah-bare' ? 1693245348364 : 1694109347983;
+    zoom=3500;
+    jump(64250000);
   } else if (value==='wash' || value==='washdry') {
     start=value==='wash' ? 1707150697747 : 1707755497747;
     zoom=14000;
