@@ -13,6 +13,16 @@ weather_only=0
 vegas_weather=0
 gauge=0
 valley_weather=0
+mojave_only=0
+if [[ $mode == render && $# == 6 && $2 == --mojave ]]; then
+    mojave_only=1
+    corridor=$(cd -- "$4" && pwd -P)
+    extent=$(cd -- "$5" && pwd -P)
+    set -- render "$3" "$6"
+elif [[ $mode == check && $# == 2 && $2 == --mojave ]]; then
+    mojave_only=1
+    set -- check
+fi
 if [[ $mode == render && $# == 5 && ( $2 == --vegas-gauge || $2 == --vegas-valley ) ]]; then
     vegas_weather=1
     if [[ $2 == --vegas-gauge ]]; then gauge=1; else valley_weather=1; fi
@@ -50,7 +60,7 @@ elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check | tools/gallery.sh survey MAPS | tools/gallery.sh render [--la|--drive|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check [--mojave] | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render [--la|--drive|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -61,13 +71,48 @@ cp "$root"/src/*.blood "$work/src/"
 sed '/^pub fn main(/,/^}/d' "$root/src/main.blood" > "$work/src/main.blood"
 sed '/linux: Link/d' "$root/package.blood" > "$work/package.blood"
 cp "$root/web/terrain.blood.in" "$work/src/terrain.blood"
-cp "$root/tools/gallery.blood.in" "$work/src/gallery.blood"
+if (( mojave_only )) && [[ $mode == render ]]; then
+    # Use the native full-frame command and its printable-grid check verbatim.
+    sed '/if args\[0\]=="--verify"/i\
+        if args[0]=="--mojave-view" {return mojave_proof(args)}
+' "$root/tools/gallery.blood.in" > "$work/src/gallery.blood"
+else
+    cp "$root/tools/gallery.blood.in" "$work/src/gallery.blood"
+fi
 cp "$root/tools/galleryflight.blood.in" "$work/src/galleryflight.blood"
 cd "$work"
 blood build projector.main --release -o gallery
 gallery="$work/gallery"
 cd "$work/capture"
-if (( weather_only )); then
+if (( mojave_only )) && [[ $mode == render ]]; then
+    # Both folders start empty. Copy exactly one verified base and the
+    # two named editions. No other local surveys or overlays are opened.
+    python3 -BS - "$maps" "$corridor" "$extent" "$root/tools/terrain" <<'PYMJR'
+from pathlib import Path
+import os
+import sys
+sys.path.insert(0, sys.argv[4])
+from export import copy_checked
+
+def take(folder, target, size, digest):
+    source = Path(folder) / target.name
+    if source.is_symlink() or not source.is_file() or source.stat().st_size != size:
+        raise ValueError("Missing or invalid " + target.name)
+    with source.open("rb") as src, target.open("xb") as out:
+        copy_checked(src, size, digest, out)
+
+old, new = Path("mjr1"), Path("mjr2")
+old.mkdir()
+new.mkdir()
+take(sys.argv[1], old / "mojave.bin", 73728068,
+     "ddfd043542e19119b5ea3479d9e28307e28c530c2d6919344c4846f39e30334a")
+os.link(old / "mojave.bin", new / "mojave.bin")
+take(sys.argv[2], old / "mojave-relief.bin", 6647616,
+     "9f4d0730661a6664ed0a1d3c359fd167efe0e068b65de47db7a7b837a7727fb4")
+take(sys.argv[3], new / "mojave-relief.bin", 47893416,
+     "9538332808efaac5a9177ad51c7fc33c94d049a04f8454ccc0eb0191ef181511")
+PYMJR
+elif (( weather_only )); then
     # Only pinned public editions, even when a working directory also
     # contains a current report, a local overlay or an optional map.
     python3 -BS - "$root/web" "$maps" <<'PYWX'
@@ -290,7 +335,9 @@ encode() {
 
 # name, epoch ms, pan x/y, first column/row, width/height in cells,
 # frame count, simulation step in ms, playback fps, still frame index.
-if (( gauge )); then
+if (( mojave_only )); then
+    cp "$root/tools/mojave-shots.txt" shots
+elif (( gauge )); then
     cp "$root/tools/vegas-gauge-shots.txt" shots
 elif (( valley_weather )); then
     cp "$root/tools/vegas-valley-shots.txt" shots
@@ -376,11 +423,15 @@ vegas 1798437724000 0 0 0 1 512 236 1 100 10 0
 winter 1798428600000 -368 -1243 154 76 204 86 1 100 10 0
 SHOTS
 fi
-# A final field identifies LA and drive zoom in thousandths. The regular
-# Vegas archive command and Pages manifests remain independent.
-if [[ $mode == check ]]; then cat "$root/tools/la-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" "$root/tools/vegas-gauge-shots.txt" "$root/tools/vegas-valley-shots.txt" >> shots; fi
+# A final field identifies LA and drive zoom in thousandths or the
+# Mojave sampling pitch in metres. The regular Vegas archive command
+# and Pages manifests remain independent.
+if [[ $mode == check && $mojave_only == 0 ]]; then cat "$root/tools/la-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" "$root/tools/vegas-gauge-shots.txt" "$root/tools/vegas-valley-shots.txt" "$root/tools/mojave-shots.txt" >> shots; fi
 while read -r name ms x y col row cols rows frames step fps poster zoom; do
-    if [[ $name == weather-vegas-* ]]; then
+    if [[ $name == mojave-* ]]; then
+        [[ $name =~ -mjr[12]$ && $frames == 1 && $zoom == 25 ]]
+        [[ $col =~ ^[0-9]+$ && $row =~ ^[0-9]+$ ]]
+    elif [[ $name == weather-vegas-* ]]; then
         # Optional last field 0 replays a timed event without the skies.
         [[ ( -z $zoom || $zoom == 0 ) && ( $mode == check || $vegas_weather == 1 ) ]]
     elif [[ $name == weather-* ]]; then
@@ -404,9 +455,26 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
     echo "$name"
     width=$((5*cols))
     height=$((7*rows))
+    if [[ $name == mojave-* ]]; then
+        (( col + cols <= 512 && row >= 1 && row + rows <= 237 ))
+    fi
     echo "$name.webp" >> expected
     if (( frames > 1 )); then echo "$name.gif" >> expected; fi
     if [[ $mode != check ]]; then
+        if (( mojave_only )); then
+            # The first and last rows lose one pixel each on the full
+            # screen. Retain complete 5 x 7 cells only, without resampling.
+            [[ $name == mojave-* ]]
+            edition=${name##*-}
+            (cd "$edition" && "$gallery" --mojave-view "$ms" "$x" "$y" "$zoom")
+            "$ff" -nostdin -loglevel error -xerror -i "$edition/mojave.ppm" \
+                -vf "crop=$width:$height:$((5*col)):$((7*row-1)):exact=1" \
+                -frames:v 1 -update 1 frame-0.ppm
+            rm "$edition/mojave.ppm"
+            encode "$name" "$width" "$height" "$frames" "$fps" "$poster"
+            rm frame-0.ppm
+            continue
+        fi
         # Bash 3.2 treats an empty array as unset with nounset enabled.
         args=("$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step")
         if (( la_only || drive_only || weather_only )); then args+=("$zoom"); fi
@@ -432,6 +500,7 @@ done < shots
 # Also reject unregistered images, including new files with other extensions.
 shopt -s dotglob nullglob
 files=("$out"/*)
+if [[ $mode == check && $mojave_only == 1 ]]; then files=("$out"/mojave-*); fi
 (( ${#files[@]} > 0 ))
 for file in "${files[@]}"; do [[ -f "$file" && ! -L "$file" ]]; done
 printf '%s\n' "${files[@]##*/}" | sort > actual
