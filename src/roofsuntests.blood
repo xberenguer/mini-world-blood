@@ -1,0 +1,68 @@
+namespace projector
+
+test "Roof survey checks the full source identity and rejects duplicate or orphan repairs" {
+    let sun=Vec.filled(SOLAR_BASE,0u8)
+    let raw=Vec.filled(0,0u8)
+    for k in [ROOF_MAGIC,0u32,0,0,0,1947,2,1,101,0x05050505,203,0xffffffff,101,0x696468,0xede2d8] {
+        raw.push_u32_le(k)
+    }
+    let crc=std.hash.crc32c(raw)
+    raw.push_u32_le(crc)
+    assert roof_decode(raw,sun,1947) is .None
+    for variant in 0u64..4 {
+        raw[44]=4
+        raw[40]=if variant==0 {101u8} else {203}
+        raw[48]=if variant==1 {199u8} else {101}
+        raw[4]=if variant==2 {1u8} else {0}
+        raw.truncate(60)
+        let c=std.hash.crc32c(raw)
+        raw.push_u32_le(c)
+        let decoded=roof_decode(raw,sun,1947)
+        if variant<3 {assert decoded is .None}
+        else {
+            assert decoded is .Some(_)
+            assert roof_decode(raw,sun,1948) is .None
+            raw[52]^=1
+            assert roof_decode(raw,sun,1947) is .None
+        }
+    }
+}
+
+test "Roof daylight corrections preserve replaced art and never rewrite a nonmatching sample" {
+    let raw=Vec.filled(0,0u8)
+    let index=((0-NORTH_TOP)*VALLEY_W+MAP_LEFT-NORTH_LEFT).to_u32()
+    for i in 0u32..2 {
+        raw.push_u32_le(index+i)
+        raw.push_u32_le(0x696468)
+        raw.push_u32_le(0xede2d8)
+    }
+    let pixels=[0x696468u32,0x69557f]
+    let spare=[0u8]
+    solar_repairs(raw,0,mut pixels,mut spare[..0])
+    assert pixels[0]==0xede2d8 && pixels[1]==0x69557f
+}
+
+test "A moving shadow reaches a low roof below a tower, misses the higher roof and leaves walls alone" {
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    let limits=Vec.filled(SUN_TILES,0i32)
+    let shade=Vec.filled(SUN_TILES,0u8)
+    let rows=Vec.filled(VALLEY_H.to_u64()+1,3u32)
+    for i in 0u64..=10 {rows[i]=0}
+    let faces=Vec.filled(0,0u64)
+    faces.push((0x04040404u64<<32)|20)
+    faces.push((0x0c0c0c0cu64<<32)|21)
+    faces.push((0xffff0404u64<<32)|22)
+    let roofs=RoofReceivers{rows:move rows,faces:move faces}
+    let empty=[0u8]
+    raw[32+2*(6*SOLAR_W+7).to_u64()]=10
+    let east=MapPin{x:1.1,y:0.0}
+    solar_horizon_full(mut shade,mut limits,raw,empty[..0],empty[..0],0,0,east)
+    roof_field(mut roofs,limits,0,0,east)
+    let i=(10*2*SUN_W+20).to_u64()
+    assert roofs.shade[i]==255 && roofs.shade[i+1]==0 && roofs.shade[i+2]==128
+    for h in mut limits {h=0}
+    let west=MapPin{x: -1.1,y:0.0}
+    solar_horizon_full(mut shade,mut limits,raw,empty[..0],empty[..0],0,0,west)
+    roof_field(mut roofs,limits,0,0,west)
+    assert roofs.shade[i]==0
+}
