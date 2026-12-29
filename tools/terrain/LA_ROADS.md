@@ -107,3 +107,20 @@ The [Caltrans Traffic Census Program](https://dot.ca.gov/programs/traffic-operat
 The pilot applies a modeled three-quarter through share to that reference section and carries those streams along the whole path. A regular 24-hour day produces 165,750 simulated admissions, with a weekday peak of 10,125 across six lanes. Weekday and weekend curves, even directional split and truck placement on the outer through lane are assumptions. The hourly figures are simulated. Pacific clock changes skip or repeat an hour while ticket identity follows elapsed UTC time. The same instant is reproducible after a jump or camera change.
 
 On these segments the static median and broken lane paint use the same lateral offsets as the drivers. Adjacent projected lines meet on their angle bisector so an endpoint cannot paint across the next marking. At `LaView{east:0.0,north:400.0,zoom:42.0}` the Hill Street overpass crosses a particularly tight pair of carriageways. This is an illustration of through movement on tagged roads. The individual lane markings and widths are estimates.
+
+### Replay checks
+
+```sh
+tools/check_la_roads.sh /tmp/la-roads.bin /tmp/la-traffic-frames --traffic
+```
+
+This standalone check uses a neutral background and no buildings. It requires a new output directory. It tests the opposing inner lanes at 0.25 m increments for at least 3.60 m between sampled centers. It checks all six paths at each of the nine overpasses, then verifies a shift of 80 by 48 working samples across 940,800 overlapping samples. The probe also jumps five hours away and compares the restored traffic field to its original value. Each pair of saved frames advances 500 ms.
+
+| Frames | Camera | Start UTC milliseconds | Vehicles changing the field, first frame | Working samples changed after 500 ms |
+| --- | --- | ---: | ---: | ---: |
+| 0 and 1 | Four Level morning | 1798473600000 | 48 | 26,285 |
+| 2 and 3 | Four Level evening | 1798513200000 | 37 | 29,576 |
+| 4 and 5 | Spring Street | 1798473600000 | 23 | 33,932 |
+| 6 and 7 | Hill Street | 1798473600000 | 12 | 52,462 |
+
+Each frame passed the printable 5×7 cell check. All eight frames repeated byte for byte in three local macOS release builds.
