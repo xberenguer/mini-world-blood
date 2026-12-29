@@ -1,0 +1,84 @@
+namespace projector
+
+test "Russell checks all four registered arms and ignores mismatched controls" {
+    let data=Vec.filled(RIM_LANES,0u8)
+    for arm in [(773u64,2062339827i64,614340658u32,184060u32,134u8,RUSSELL_NS),
+            (1040,519105047,979527165,87685,134,RUSSELL_NS),
+            (1119,2059369423,897241021,61403,171,RUSSELL_EW),
+            (3132,1874787371,1826128226,64185,156,RUSSELL_EW)] {
+        let at=RIM_MARKS+12*arm.0
+        std.bytes.store_u32_le_slice(mut data,at,arm.3)
+        std.bytes.store_u32_le_slice(mut data,at+4,arm.2)
+        data[at+8]=arm.4
+        data[at+10]=1
+        data[at+11]=if arm.5==RUSSELL_NS {0u8} else {1}
+        let route=RimRoute{signals:at,stops:1,key:arm.1,count:1}
+        let gates=[RimGate{};1]
+        rim_gates(data,route,mut gates)
+        let mark=arm.3.to_i64()
+        let signal=arm.2.to_i64()
+        assert gates[0].red==56000 && gates[0].offset==(mark+arm.5)%95000
+        assert rim_pair_gate(at,route,signal+1,mark).red==0
+        assert rim_pair_gate(at+12,route,signal,mark).red==0
+        let edge=1798592400000i64/95000*95000-arm.5
+        let trip=RimPass{ticket:841,stamp:edge+16000-mark}
+        let previous=0i64
+        let wait=rim_travel(data,route,trip,360,edge+37000,gates,mut previous)
+        assert wait.clock==mark && wait.brake==256 && previous==edge+56000
+        previous=0
+        let clear=rim_travel(data,route,trip,360,edge+62000,gates,mut previous)
+        assert clear.clock>mark+4000 && clear.brake==0
+        route.count=2
+        assert rim_pair_gate(at,route,signal,mark).red==0
+        route.count=1
+        route.key+=1
+        assert rim_pair_gate(at,route,signal,mark).red==0
+    }
+}
+
+test "Russell meters each ticket and leaves enough time to cross before the opposing green" {
+    let edge=1798592400000i64/95000*95000-RUSSELL_EW
+    let both=0i64
+    let open=0i64
+    for t in edge..edge+95000 {
+        let main=rim_pair_hue(t,RUSSELL_EW)
+        let side=rim_pair_hue(t,RUSSELL_NS)
+        assert main==0xff3231 || side==0xff3231
+        if main==0xff3231 && side==0xff3231 {both+=1}
+        if main==0x44ffad {open+=1}
+        let previous=0i64
+        let wait=rim_discharge(mut previous,t,RUSSELL_EW,56000)
+        assert wait>=0 && wait<=56000
+        assert rim_pair_hue(previous-1865,RUSSELL_EW)!=0xff3231
+        assert rim_pair_hue(previous+3500,RUSSELL_NS)==0xff3231
+    }
+    assert open==40000 && both==7000
+    let previous=0i64
+    for j in 0i64..23 {
+        let arrival=edge+1850*j
+        let wait=rim_discharge(mut previous,arrival,RUSSELL_EW,56000)
+        assert arrival+wait==edge+56000+95000*(j/21)+1900*(j%21)
+    }
+}
+
+test "Russell indicators keep the last interpolation sample and respect covered lots" {
+    let t=1798592400000i64/95000*95000-RUSSELL_EW+65000
+    let v=rim_frame(MapBox{left: -2283,top:2974},t,0,RoadShade{})
+    let raw=Vec.filled(CROP_SIZE,0u32)
+    rim_pair_lamps(mut raw,v,[])
+    let corner=0u32
+    for p in [( -1650i32,3389i32,true),( -1637,3390,true),
+            ( -1644,3385,false),( -1643,3394,false)] {
+        let ink=raw[((p.1-v.y)*1281+p.0-v.x).to_u64()]
+        if p.2 {assert ((ink>>8)&255)>(ink>>16)}
+        else {assert (ink>>16)>((ink>>8)&255)}
+        if p.0== -1650 {corner=ink}
+    }
+    let cover=Vec.filled(LOT_SLOTS,255u8)
+    let other=Vec.filled(CROP_SIZE,0u32)
+    rim_pair_lamps(mut other,v,cover)
+    for c in other {assert c==0}
+    let moved=rim_frame(MapBox{left: -1650-1280,top:3389-832},t,0,RoadShade{})
+    rim_pair_lamps(mut other,moved,[])
+    assert other[CROP_SIZE-1]==corner && corner!=0
+}
