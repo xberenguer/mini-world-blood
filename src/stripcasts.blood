@@ -1,0 +1,288 @@
+namespace projector
+
+// The illustration has no spare unshaded image. Register a surface AND
+// a short path to exposed material on the same plane. Both have to
+// survive road relief, joins and the local RGB stamp. The offsets below
+// locate references only. They never determine a direction of sunlight.
+@derive(Copy)
+struct StripLift {
+    x:i32,y:i32,rise:i32,delta:u32
+    epoch:i64= -1,cover:i32=0
+}
+
+@derive(Copy)
+struct CastSite {
+    box:MapBox,dx:i32,dy:i32,rise:i32,dark:u32,clear:u32,stamp:u64
+}
+
+priv fn cast_site(x:i32,y:i32,end:i32,bottom:i32,dx:i32,dy:i32,rise:i32,
+        dark:u32,clear:u32,stamp:u64)->CastSite {
+    CastSite{box:MapBox{left:x,top:y,right:end,bottom:bottom},dx:dx,dy:dy,rise:rise,
+        dark:dark,clear:clear,stamp:stamp}
+}
+
+// Half-open search windows, reference offset, receiver height in SUN1
+// codes, local shaded and exposed RGB, then the enclosing lot_stamp.
+// The registered City 1 painting and survey have different materials.
+// No survey color or transient repair list is used as a replacement.
+priv fn cast_sites()->[CastSite;22] {
+    [
+        // West of Trump. July 2022 returns at x346 and x356 give a
+        // level roof about 16.5 m up (code 9). The two farther caps
+        // follow SUN1. The road has both a core and a warmer shoulder.
+        cast_site(345,182,359,187,-3,7,9,0x545976,0xcac1bb,0xf104131feb721830u64),
+        cast_site(303,181,315,190,-4,-7,5,0x5e596d,0xc8b6aa,0xb7dfe13a37b6bd71u64),
+        cast_site(334,170,344,174,-2,-8,4,0x6b657a,0xcdbfb6,0x14247d0a31d71904u64),
+        cast_site(325,179,332,190,4,12,0,0x353046,0x81726d,0x75861d04706ee24fu64),
+        cast_site(318,179,328,190,5,12,0,0x524754,0x81726d,0xbd5100a6155fb43bu64),
+        // East of the Venetian lagoon and the two low diagonals.
+        // Split at the bends so the references stay off the freeway.
+        cast_site(665,310,678,316,-2,6,0,0x3b374c,0x9b867b,0xd1be358f85a12a23u64),
+        cast_site(489,511,506,520,-5,3,0,0x2b293e,0x8b7b75,0xfc0d7c5ccd0856cau64),
+        cast_site(497,520,519,532,-5,3,0,0x2b293e,0x8b7b75,0x6a620b8df7887decu64),
+        cast_site(513,532,527,539,-5,3,0,0x2b293e,0x8b7b75,0x1e4d7aa42218eb87u64),
+        cast_site(533,545,548,556,-3,3,0,0x332f44,0x8b7b75,0xd8c3a278d6593e42u64),
+        cast_site(544,556,561,566,-7,0,0,0x332f44,0x857672,0x023f22a9f2f73a43u64),
+        // Other continuous paved areas. Leave joins, islands, walls
+        // and the existing hand-registered local passes out.
+        cast_site(867,461,881,475,-7,-3,0,0x2e2d45,0x917f76,0x92b3a02941088b41u64),
+        cast_site(767,718,775,723,-6,0,0,0x413c4f,0x98897f,0x23b80fa62711befbu64),
+        cast_site(1144,555,1159,561,10,-10,0,0x433c50,0x8c7970,0xd2ad7483427e9eb4u64),
+        cast_site(888,702,900,711,-10,-10,0,0x3b364c,0x91817b,0xbd7f649868e80dc4u64),
+        // Raised receivers with a continuous registered roof path.
+        cast_site(506,261,514,273,-9,-3,10,0x51516b,0xcfbdb1,0x44ffc3f535e7aa95u64),
+        cast_site(692,334,701,339,5,5,8,0x716f87,0xebd6c5,0xe0a8837316dca310u64),
+        cast_site(748,390,763,398,-2,8,10,0x6e687c,0xe2ceb9,0x1614bc2e87995f83u64),
+        cast_site(1179,595,1195,602,5,5,8,0x51526e,0xc6b4aa,0x0973aa573439f834u64),
+        cast_site(802,698,822,709,13,10,15,0x5f5c6f,0xc8b8a9,0xc73fbcaa542ba1aau64),
+        cast_site(1225,699,1241,709,-9,6,12,0x534e63,0xd7c2ae,0x63e6bd5e30cac7f2u64),
+        cast_site(998,711,1011,716,4,7,7,0x4e526f,0xc8b6ad,0x8e3cd38d56debbeeu64)
+    ]
+}
+
+priv fn cast_bounds(s:CastSite)->MapBox {
+    MapBox{left:s.box.left+std.num.min(s.dx,0),right:s.box.right+std.num.max(s.dx,0),
+        top:s.box.top+std.num.min(s.dy,0),bottom:s.box.bottom+std.num.max(s.dy,0)}
+}
+
+fn strip_survey(raw:[u8])->bool {
+    // Both native (trimmed) and streamed SUN1 have passed the loader CRC.
+    solar_grid_matches(raw,1798320081) && std.bytes.load_u32_le(raw,8)==139595251
+}
+
+priv fn cast_material(c:u32,s:CastSite)->bool {
+    let r=((c>>16)&255).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    let dark=((s.dark>>8)&255).to_i32()
+    if g<dark-15 {return false}
+    if s.rise>0 {
+        return g>=74 && g<=142 && r-g>= -10 && r-g<=10 && b-g>=9 && b-g<=34
+    }
+    if g>dark+18 {return false}
+    // The two overlapping road windows have disjoint chroma ranges.
+    if dark>=65 {return g>=57 && g<=91 && r-g>=3 && r-g<=16 && b-g>=4 && b-g<=16 && b-r<8}
+    g>=37 && g<=78 && r-g>= -3 && r-g<=9 && b-g>=15 && b-g<=26 && b-r>=8
+}
+
+priv fn cast_peer(c:u32,roof:bool)->bool {
+    let r=((c>>16)&255).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    if roof {return r-g>= -2 && r-g<=27 && b-g>= -25 && b-g<=4}
+    r-g>=8 && r-g<=25 && b-g>= -15 && b-g<=0
+}
+
+priv fn cast_address(x:i32,y:i32)->u64 {
+    32u64+2*((y-NORTH_TOP)/2*SOLAR_W+(x-NORTH_LEFT)/2).to_u64()
+}
+
+priv fn cast_flat(raw:[u8],x:i32,y:i32)->bool {
+    let q=cast_address(x,y)
+    raw[q]==0 && raw[q+1]==15
+}
+
+priv fn cast_step(d:i32,n:i32)->i32 {
+    if d<0 {(d-n/2)/n} else {(d+n/2)/n}
+}
+
+// Test every intervening color and tile up to the first good peer.
+// Reject a different material or a second dark edge across the path.
+// A building under a roof is expected, a ground bit on its face is not.
+priv fn cast_path(day:[u32],raw:[u8],x:i32,y:i32,s:CastSite,span:i32)->bool {
+    let n=std.num.max(std.i32.abs(s.dx),std.i32.abs(s.dy))
+    let best=0i32
+    for j in 0i32..=n {
+        let u=x+cast_step(j*s.dx,n)
+        let v=y+cast_step(j*s.dy,n)
+        if s.rise==0 {
+            if !cast_flat(raw,u,v) {return false}
+        } else {
+            // The measured 16.5 m roof projects up 4.54 samples.
+            // Its footprint is still code 7 in the older SUN1.
+            let z=if s.rise==9 {7i32} else {s.rise}
+            if raw[cast_address(u,v+(s.rise+1)/2)].to_i32()!=z {return false}
+            let bit=((u-NORTH_LEFT)%2+2*(v%2)).to_u8()
+            if j==0 && (raw[cast_address(u,v)+1]&(1u8<<bit))!=0 {return false}
+        }
+        let c=day[(v*1280+u).to_u64()]
+        let f=std.num.clamp(luma(c)-luma(s.dark),0,span)
+        if f+span*2/5<best {return false}
+        best=std.num.max(best,f)
+        let near=true
+        for shift in [0u32,8,16] {
+            let a=((s.dark>>shift)&255).to_i32()
+            let b=((s.clear>>shift)&255).to_i32()
+            let v0=((c>>shift)&255).to_i32()
+            if std.i32.abs((v0-a)*span-(b-a)*f)>21*span {return false}
+            if std.i32.abs(v0-b)>18 {near=false}
+        }
+        if j>0 && near && cast_peer(c,s.rise>0) {return true}
+    }
+    false
+}
+
+// A joint can interrupt an oblique path. An axial comparison is
+// allowed only inside the same stamped box, with all the same checks.
+priv fn cast_supported(day:[u32],raw:[u8],x:i32,y:i32,s:CastSite,span:i32)->bool {
+    if cast_path(day,raw,x,y,s,span) {return true}
+    if s.dx==0 || s.dy==0 {return false}
+    let axial=s
+    if std.i32.abs(s.dx)<=std.i32.abs(s.dy) {axial.dx=0} else {axial.dy=0}
+    cast_path(day,raw,x,y,axial,span)
+}
+
+// Retain texture by adding the local difference, capped at the exposed
+// reference. Taper mixed edges and keep a darker margin by obstacles.
+priv fn cast_delta(c:u32,s:CastSite,span:i32,open:i32)->u32 {
+    let loss=std.num.min(span,luma(s.clear)-luma(c))
+    if loss<=0 || open<6 {return 0}
+    let factor=(loss*232+span/2)/span
+    if open<8 {factor=factor*3/5}
+    let delta=0u32
+    for shift in [0u32,8,16] {
+        let a=((s.dark>>shift)&255).to_i32()
+        let b=((s.clear>>shift)&255).to_i32()
+        let gap=b-((c>>shift)&255).to_i32()
+        let lift=std.num.min(gap,((b-a)*factor+128)/256)
+        if lift<=0 {return 0}
+        delta|=lift.to_u32()<<shift
+    }
+    delta
+}
+
+priv fn cast_register(mut lifts:Vec<StripLift>,day:[u32],mask:[u8],raw:[u8],homes:[i32],s:CastSite) {
+    let area=cast_bounds(s)
+    let span=luma(s.clear)-luma(s.dark)
+    if area.left<1 || area.right>1279 || area.top<1 || area.bottom+(s.rise+1)/2>831 ||
+            span<=0 || (s.dx==0 && s.dy==0) || strip_windows(homes,area) ||
+            lot_stamp(day,area)!=s.stamp {return}
+    // Keep all samples of one raised tile adjacent, even for odd
+    // back-projections. They share a single walk on a new solar tick.
+    let offset=(s.rise+1)/2
+    for row in (s.box.top+offset)/2..=(s.box.bottom-1+offset)/2 {
+        let first=2*row-offset
+        for x in s.box.left..s.box.right {for y in std.num.max(s.box.top,first)..std.num.min(s.box.bottom,first+2) {
+            if mask[(1479*y+x-MAP_LEFT).to_u64()]!=0 {continue}
+            let c=day[(y*1280+x).to_u64()]
+            if !strip_unclaimed(x,y,c) || !cast_material(c,s) || !cast_supported(day,raw,x,y,s,span) {continue}
+            let open=8i32
+            if s.rise==0 {
+                for v in y-1..=y+1 {for u in x-1..=x+1 {
+                    if !cast_flat(raw,u,v) {open-=1}
+                }}
+            }
+            let delta=cast_delta(c,s,span,open)
+            if delta!=0 {lifts.push(StripLift{x:x,y:y,rise:s.rise,delta:delta})}
+        }}
+    }
+}
+
+// Once per immutable plate, alongside strip_receivers. No scanning,
+// stamping or material inference on stationary frames or solar ticks.
+fn strip_lifts(day:[u32],mask:[u8],raw:[u8])->Vec<StripLift> {
+    if !strip_survey(raw) || !sun_artwork(day) || mask.len()!=1479*832 {return Vec.with_capacity<StripLift>(0)}
+    let lifts=Vec.with_capacity<StripLift>(1153)
+    let homes=home_sites()
+    let sites=cast_sites()
+    for s in sites {cast_register(mut lifts,day,mask,raw,homes,s)}
+    lifts
+}
+
+test "Strip restoration checks the roof plane, ground path, marks, windows, stamp and ownership" {
+    let day=Vec.filled(1280*832,0u32)
+    let mask=Vec.filled(1479*832,0u8)
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    let lift=Vec.with_capacity<StripLift>(0)
+    let road=cast_site(327,182,328,183,0,2,0,0x353046,0x81726d,0)
+    let i=182u64*1280+327
+    let m=(182*1479+327-MAP_LEFT).to_u64()
+    day[i]=0xff312d43
+    day[i+1280]=0x483e4e
+    day[i+2560]=0x7f706a
+    for y in 181i32..185 {for x in 326i32..329 {raw[cast_address(x,y)+1]=15}}
+    road.stamp=lot_stamp(day,cast_bounds(road))
+    assert cast_step(-10,6)== -2 && cast_step(10,6)==2
+    assert !cast_material(0x242031,road) && !cast_material(0x483e4e,road)
+    assert !cast_material(0x124e60,road) && !cast_material(0xd49955,road)
+    let span=luma(road.clear)-luma(road.dark)
+    let delta=cast_delta(day[i],road,span,8)
+    assert delta==0x453c23 && cast_delta(day[i],road,span,5)==0
+    assert cast_delta(day[i],road,span,7)<delta
+    mask[m]=250
+    cast_register(mut lift,day,mask,raw,[],road)
+    mask[m]=0
+    cast_register(mut lift,day,mask,raw,[330i32,180,-6,3,1,3],road)
+    day[i+1280]+=1
+    cast_register(mut lift,day,mask,raw,[],road)
+    day[i+1280]=0x124e60
+    assert !cast_path(day,raw,327,182,road,span)
+    day[i+1280]=0x483e4e
+    let q=cast_address(327,184)
+    raw[q]=1
+    cast_register(mut lift,day,mask,raw,[],road)
+    raw[q]=0
+    raw[q+1]=7
+    cast_register(mut lift,day,mask,raw,[],road)
+    assert lift.len()==0
+    raw[q+1]=15
+    cast_register(mut lift,day,mask,raw,[],road)
+    assert lift.len()==1 && lift[0].delta==delta && lift[0].rise==0
+
+    let roof=cast_site(346,185,347,186,0,2,9,0x545976,0xcac1bb,0)
+    let j=185u64*1280+346
+    day[j]=0x535674
+    day[j+1280]=0x7b7c8d
+    day[j+2560]=0xc6bdbc
+    roof.stamp=lot_stamp(day,cast_bounds(roof))
+    raw[cast_address(346,190)]=7
+    cast_register(mut lift,day,mask,raw,[],roof)
+    raw[cast_address(346,192)]=7
+    raw[cast_address(346,185)+1]=8
+    cast_register(mut lift,day,mask,raw,[],roof)
+    assert lift.len()==1
+    raw[cast_address(346,185)+1]=1
+    cast_register(mut lift,day,mask,raw,[],roof)
+    assert lift.len()==2 && lift[1].rise==9 && lift[1].delta==0x6b5e3f
+    assert day[i]==0xff312d43 && day[j]==0x535674 && mask[m]==0
+}
+
+test "Strip restoration windows avoid local casts and keep contact, glass, pool and margins" {
+    let sites=cast_sites()
+    let homes=home_sites()
+    for s in sites {
+        let a=cast_bounds(s)
+        assert a.left>0 && a.top>0 && a.right<=1279 && a.bottom+(s.rise+1)/2<=831
+        assert !strip_windows(homes,a) && s.stamp!=0 && luma(s.clear)>luma(s.dark)
+        assert s.dx!=0 || s.dy!=0
+        for y in s.box.top..s.box.bottom {for x in s.box.left..s.box.right {
+            assert strip_unclaimed(x,y,s.dark)
+            assert !(x>=475 && x<535 && y>=42 && y<71)
+            assert !(x>=1063 && x<1118 && y>=594 && y<626)
+        }}
+        for p in [(359i32,181i32),(330,190),(333,187),(354,178),(379,130),(379,145),
+                (401,160),(635,297),(1223,417),(1223,451),(1317,679)] {
+            assert p.0<s.box.left || p.0>=s.box.right || p.1<s.box.top || p.1>=s.box.bottom
+        }
+    }
+}
