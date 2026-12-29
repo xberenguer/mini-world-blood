@@ -1,0 +1,44 @@
+# Blowing dust near Harry Reid International Airport
+
+Compare the same [I-15 drive](DRIVE.md) at **5.75 km and 7×** on February 22, 2023 UTC.
+At [05:46 UTC](https://xberenguer.github.io/mini-world-blood/drive/#drive=1677044459241,5750000,7000,wx)
+look for streaks moving nearly straight up the screen, across both carriageways
+and under the raised crossing. At [09:00 UTC](https://xberenguer.github.io/mini-world-blood/drive/#drive=1677056099241,5750000,7000,wx)
+the airport reported dust only in the vicinity. The local streaks are absent.
+
+Use a [weather archive](WEATHERARCHIVE.md) that includes the February 22
+station and regional observations. The timestamps below are departures.
+The car reaches the crossing 300.759 seconds later.
+
+```sh
+./projector --drive-at 1677044459241 5750000 7000 --weather
+./projector --drive-at 1677056099241 5750000 7000 --weather
+```
+
+## Evidence and limits
+
+* At 05:46 the nearest reporting site, LAS, is 1,583 m away. The latest
+  [routine or special airport report](https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=LAS&data=metar&sts=2023-02-22T04%3A00Z&ets=2023-02-22T09%3A05Z&tz=Etc%2FUTC&format=onlycomma&latlon=no&missing=M&trace=T&report_type=3%2C4)
+  was at 04:56 UTC. It recorded blowing dust, visibility of three statute
+  miles and wind from 220° true at 35 knots gusting to 55. The next report
+  at 05:56 gave 16 knots and six miles. [Clark County, figure 3.3-7](https://www.clarkcountynv.gov/adobe/assets/urn%3Aaaid%3Aaem%3Aa96b04b0-dffd-4803-a020-8a406b3ae89b/original/as/20230221-highwinddust-ee-narrative.pdf#page=94)
+  also records that evening's visibility minimum on February 21 local time.
+* At 05:46 MRMS measured zero rain at the car and GOES-West reported
+  full cloud cover there. The [ground layer](../../src/regionaldust.blood)
+  uses the station dust code. Reduced visibility, overcast and wind
+  alone cannot trigger it. It requires a known wind direction, at least
+  18 knots and visibility below six miles. It abstains on fog, haze,
+  precipitation, recent wet ground at the site or a positive radar rate
+  at the car. A newer report always replaces the earlier one.
+* The wind transports the broad pattern at 18.01 m/s in the first replay.
+  Correcting for grid convergence gives 11.31 m/s east and 14.01 m/s north
+  on the UTM grid. The gust spread bends the finer streaks. The shapes,
+  colour, contrast and five-kilometre support radius are illustrative.
+  No individual source of sediment or local concentration was measured.
+  Strength falls to zero from two to five kilometres and from 50 to 60
+  minutes after observation, independently of the regional haze.
+* At 7×, a fixed camera projects one second of wind travel about nine
+  output pixels left and 68 up. A moving camera from 300.759 to 301.759
+  seconds shifts the pattern about 83 left and 119 up. Both agreed to the
+  nearest pixel in a comparison of the finished ASCII frames with and
+  without the layer. Vehicles, buildings and decks draw above the dust.

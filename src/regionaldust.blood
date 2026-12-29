@@ -1,0 +1,96 @@
+namespace projector
+
+// The weather layer already applies a broad visibility tint. Resolve
+// low windblown streaks on the ground only near a reporting station.
+// Their shape and contrast are illustrative. No emitter is inferred.
+@derive(Copy)
+struct RegionDust {
+    east:f64=0.0,north:f64=0.0,de:f64=0.0,dn:f64=0.0
+    travel:f64=0.0,shear:f64=0.0,amount:f64=0.0
+}
+
+// Use the same latest report as the host. Never search older entries
+// for a positive code after a negative, missing or weaker observation.
+fn region_dust_flow(reports:RegionNow,air:RegionAir,ms:i64)->RegionDust {
+    let i=air.site
+    if reports.count<=0 || i>=REGION_SITES || air.range_m<0 || air.range_m>7600 ||
+        air.snow>0 || air.sky.rain || air.sky.wet>0 || air.observed.rate>0 {return RegionDust{}}
+    let r=reports.rows[i]
+    if r.at<=0 || r.at>ms || ms-r.at>=3600000 || !r.dust || r.unknown || r.fog!=0 ||
+        r.rain!=0 || r.snow!=0 || r.trace || r.hundredths>0 || reports.surface[i]>0 ||
+        r.knots<18 || r.knots>260 || r.direction<=0 || r.direction>360 ||
+        r.feet_visibility<0 || r.feet_visibility>=31680 {return RegionDust{}}
+    let e=REGION_SOURCES[i].1
+    let n=REGION_SOURCES[i].2
+    // METAR wind is FROM true north. Rotate the downwind vector into
+    // grid east and north at the station, once per frame.
+    let angle=r.direction.to_f64()*std.f64.PI/180.0
+    let (_,_,s,c)=mojave_basis(e,n)
+    let x= -std.f64.sin(angle)
+    let y= -std.f64.cos(angle)
+    let age=(ms-r.at).to_f64()*0.001
+    let speed=r.knots.to_f64()
+    let shear=roof_curve((r.gust-r.knots).to_f64()/25.0)
+    let weight=roof_curve((3600.0-age)/600.0)*
+        roof_curve((31680.0-r.feet_visibility.to_f64())/21120.0)*roof_curve((speed-15.0)/18.0)
+    RegionDust{east:e.to_f64(),north:n.to_f64(),de:x*c-y*s,dn:x*s+y*c,
+        travel:age*speed*(1852.0/3600.0),shear:shear,amount:104.0*weight}
+}
+
+// World metres, never screen space. Transport the broad eddies at
+// sustained wind speed. Small differences in flow bend the streaks.
+// The gust spread affects the curl, never the measured advection rate.
+fn region_dust_at(f:RegionDust,p:MapPin,fine:f64)->u32 {
+    let e=p.x-f.east
+    let n=p.y-f.north
+    let rr=e*e+n*n
+    if f.amount<=0.0 || rr>=25000000.0 {return 0}
+    let a=e*f.de+n*f.dn-f.travel
+    let b=n*f.de-e*f.dn
+    let face=region_noise(a/84.0,b/29.0,97)
+    let bend=(region_noise((a+f.travel*0.11)/38.0,b/21.0,241)-0.5)*(5.0+f.shear*7.0)
+    let sheet=region_noise(a/39.0,(b+bend)/7.6,63)
+    let narrow=region_noise((a-f.travel*0.06)/19.0,(b+0.72*bend)/2.7,109)
+    let body=roof_curve((sheet-0.32)/0.59)
+    let tail=roof_curve((narrow-0.49)/0.43)
+    let w=roof_curve((25000000.0-rr)/21000000.0)
+    let plume=(0.26+0.74*face)*(0.09+0.63*body+0.28*fine*tail)
+    (f.amount*w*plume+0.5).to_u32()
+}
+
+// Absolute UTM centre, oblique projection. Sample before vehicles and
+// foreground geometry. Two adjacent rows suffice for the soft edge.
+fn region_ground_dust(mut g:[u32],v:LaView,ms:i64,day:u32,reports:RegionNow,air:RegionAir) {
+    if reports.count<=0 || g.len()!=1280*832 || v.zoom<1.0 || v.zoom>48.0 || day>256 {return}
+    let f=region_dust_flow(reports,air,ms)
+    if f.amount<0.5 {return}
+    let tint=twilight(0xd9bb8c,0x79604b,day)
+    let fine=roof_curve((v.zoom-1.5)/4.5)
+    let grid=[0u32;642]
+    for j in 0u64..209 {
+        let row=(j&1)*321
+        let b=(416.0-j.to_f64()*4.0)/v.zoom
+        for i in 0u64..321 {
+            let p=la_ground_axes(v,(i.to_f64()*4.0-640.0)/v.zoom,b)
+            grid[row+i]=region_dust_at(f,p,fine)
+        }
+        if j==0 {continue}
+        for dy in 0u64..4 {
+            let y=dy.to_u32()
+            let start=((j-1)*4+dy)*1280
+            for i in 0u64..320 {
+                let a=321-row+i
+                let z=row+i
+                let left=grid[a]*(4-y)+grid[z]*y
+                let right=grid[a+1]*(4-y)+grid[z+1]*y
+                if (left|right)==0 {continue}
+                for dx in 0u64..4 {
+                    let x=dx.to_u32()
+                    let opacity=(left*(4-x)+right*x+8)>>4
+                    let k=start+i*4+dx
+                    if g[k]!=0x060912 {g[k]=twilight(tint,g[k],opacity)}
+                }
+            }
+        }
+    }
+}
