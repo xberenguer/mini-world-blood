@@ -1,0 +1,106 @@
+namespace projector
+
+// Only the registered Grand Prix Plaza roof carries this inlay.
+fn paddock_registered(day:[u32])->bool {
+    lot_stamp(day,MapBox{left:1228,top:410,right:1244,bottom:460})==0x4a12eeeef1c882c1
+}
+
+// Original upright block letters in roof samples. Read from the southwest
+// along the long edge. Three square-ended bars per letter, four rows apart.
+priv fn pit_block(along:i32,across:i32)->bool {
+    if across<0 || across>=12 {return false}
+    if along>=3 && along<21 {
+        return along<7 || across<3 || (along<17 && across>=5 && across<8)
+    }
+    if along>=25 && along<46 {
+        return along<29 || along>=42 || across>=9
+    }
+    false
+}
+
+// Muted field and trim, with zero indicating exposed roof.
+priv fn pit_material(u:i32,v:i32)->u32 {
+    if !pit_block(u,v) {return 0}
+    let inside=pit_block(u-1,v) && pit_block(u+1,v) && pit_block(u,v-1) && pit_block(u,v+1)
+    if inside {0x82504du32} else {0x9a534c}
+}
+
+fn paddock_roof(mut day:[u32],mut night:[u32]) {
+    if night.len()!=1280*832 || !paddock_registered(day) {return}
+    pit_surface(mut day,mut night)
+}
+
+priv fn pit_surface(mut day:[u32],mut night:[u32]) {
+    for y in 410i32..460 {
+        // The roof shifts west one sample every 25 rows. Blend only the
+        // two neighbouring columns at each row centre, once during load.
+        let u=459-y
+        let shift=(2*u+1)*256/50
+        let mix=(shift%256).to_u32()
+        for x in 1228i32..1244 {
+            let at=(1280*y+x).to_u64()
+            let c=day[at]&0xffffff
+            // Clear both parts of the old red sign, including dark infill.
+            // Protect the plant and parapet outside the registered panel.
+            let old=y>=421 && y<459 && y<=453+(x-1228)/2 && x<=1241+(y-421)/15 &&
+                x>=1228+(y-421)/18 && (c>>16)>((c>>8)&255)+12
+            let v=x-1230+shift/256
+            let a=pit_material(u,v)
+            let b=pit_material(u,v+1)
+            if old || a!=0 || b!=0 {
+                let base=if old {0xa6a495u32} else {c}
+                day[at]=twilight(if b==0 {base} else {b},if a==0 {base} else {a},mix)
+                night[at]=roof_night(day[at])
+            }
+        }
+    }
+}
+
+test "Paddock block letters keep a clear gap and an open U" {
+    let count=0i32
+    for u in 0i32..50 {
+        for v in 0i32..12 {
+            let ink=pit_block(u,v)
+            if ink {count+=1}
+            if u>=21 && u<25 {assert !ink}
+            if u>=29 && u<42 {assert ink==(v>=9)}
+        }
+    }
+    assert count==255
+    assert pit_block(4,11) && pit_block(20,1) && pit_block(16,6)
+    assert !pit_block(10,4) && !pit_block(17,6) && !pit_block(10,10)
+    assert pit_block(25,0) && pit_block(45,0) && !pit_block(46,0)
+    assert !pit_block(5, -1) && !pit_block(5,12)
+}
+
+test "Paddock red stays in the muted plate range and has no emissive night treatment" {
+    let inside=pit_material(4,4)
+    let edge=pit_material(3,4)
+    assert inside==0x82504d && edge==0x9a534c
+    assert roof_night(inside)==0x161323 && roof_night(edge)==0x1a1424
+    for c in [inside,edge] {
+        assert luma(night_exposure(roof_night(c)))<=luma(night_exposure(roof_night(0xa6a495)))
+    }
+    assert luma(inside)<luma(edge)
+}
+
+test "Paddock rejects unrelated plates and clears old paint beneath both letters" {
+    assert !paddock_registered([])
+    let day=Vec.filled(1280*832,0xffa6a495u32)
+    let night=Vec.filled(day.len(),0xeeeeeeu32)
+    let f=454u64*1280+1234
+    let open=447u64*1280+1239
+    let gap=436u64*1280+1235
+    let bowl=425u64*1280+1234
+    let foot=425u64*1280+1239
+    let outside=432u64*1280+1243
+    for i in [f,open,gap,bowl,foot] {day[i]=0xff884d46}
+    paddock_roof(mut day,mut night)
+    for i in [f,open,gap,bowl,foot] {assert day[i]==0xff884d46 && night[i]==0xeeeeee}
+    pit_surface(mut day,mut night)
+    assert day[f]==0x82504d
+    for i in [open,gap,bowl] {assert day[i]==0xa6a495}
+    assert luma(day[foot])>luma(0x82504d) && luma(day[foot])<luma(0x9a534c)
+    for i in [f,open,gap,bowl,foot] {assert night[i]==roof_night(day[i])}
+    assert day[outside]==0xffa6a495 && night[outside]==0xeeeeee
+}

@@ -1,0 +1,168 @@
+namespace projector
+
+priv fn harmony_at(ms:i64)->HarmonyDay {
+    harmony_day(vegas_date(ms),DistrictClock{now:ms,phase:ms})
+}
+
+test "Silverado Harmonies stays for one installation and leaves the transfer date empty" {
+    let first=1771164000000i64
+    let last=1775023200000i64
+    assert harmony_at(first-1).display==0 && harmony_at(first).display==0
+    assert harmony_at(first+300000).display==128 && harmony_at(first+600000).display==256
+    assert harmony_at(last-600000).display==256 && harmony_at(last-300000).display==128
+    assert harmony_at(last).display==0 && harmony_at(last+1).display==0
+    // The two venues share April 1. No instrument returns to Silverado
+    // at either midnight, during the transfer, or for the May event.
+    let transfer=1775026800000i64
+    let after=1775113200000i64
+    for ms in [1709236800000i64,1771095600000,transfer-1,transfer,1775048400000,
+            1775066400000,1775109600000,after-1,after,1775134800000,1778022000000,
+            1778911200000,1803495600000] {
+        assert harmony_at(ms)==HarmonyDay{}
+    }
+    for ms in [1772963999999i64,1772964000000] {
+        let d=harmony_at(ms)
+        assert d.display==256 && d.visit==0 && d.crowd==0
+    }
+    let count=0i32
+    for i in 0i64..48 {
+        let ms=1771095600000i64+i*86400000
+        if harmony_at(ms).display>0 {count+=1}
+    }
+    assert count==45
+}
+
+test "Silverado Harmonies separates the unveiling, ordinary turns and wet hours" {
+    let event=1771959600000i64
+    assert harmony_at(event-180000).crowd==0 && harmony_at(event).crowd==256
+    assert harmony_at(event+900000).crowd==0 && harmony_at(event+86400000).crowd==0
+    let later=1772992815500i64
+    assert harmony_at(later).crowd==0 && harmony_at(later).visit==256
+    let quiet=harmony_at(1774980615500)
+    assert quiet.display==256 && quiet.visit==0 && quiet.crowd==0
+    let ms=event+15500
+    for w in [Conditions{rain:true},Conditions{storm:true}] {
+        let d=harmony_day(vegas_date(ms),DistrictClock{now:ms,phase:ms,sky:w})
+        assert d.display==256 && d.visit==0 && d.crowd==0 && d.stop== -1
+    }
+    let sky=Conditions{interpolated:true,wet:128}
+    let half=harmony_day(vegas_date(ms),DistrictClock{now:ms,phase:ms+123456,sky:sky})
+    assert half.visit==128 && half.crowd==128 && half.age==15500 && half.stop==0
+}
+
+test "Silverado Harmonies crosses the connector and pauses for each hand crank" {
+    let start=1771959600000i64
+    let times=[10000i32,40000,88000,118000]
+    let active=[0i32;4]
+    let last=harmony_walk(0)
+    for j in 0i32..=1410 {
+        let age=j*100
+        let d=harmony_at(start+age.to_i64())
+        let a=harmony_walk(age)
+        let q=site_point(harmony_origin(),a.x,a.y,0.0)
+        assert q.x>=8139.0 && q.x<8201.0 && q.y>5179.0 && q.y<5223.0
+        assert (last.x-a.x)*(last.x-a.x)+(last.y-a.y)*(last.y-a.y)<0.029
+        last=a
+        if d.stop>=0 {
+            let k=d.stop.to_u64()
+            let piece=harmony_site(d.stop)
+            let crank=harmony_crank(d.turn)
+            assert d.turn==age-times[k] && d.turn>=0 && d.turn<11000
+            assert piece.x-a.x>1.0 && piece.x-a.x<1.8 && std.f64.abs(piece.y-a.y)<0.4
+            assert std.f64.abs(crank.x)<=1.25 && std.f64.abs(crank.y)<=0.96
+            assert a.x==harmony_walk(age+100).x && a.y==harmony_walk(age+100).y
+            active[k]+=1
+        }
+    }
+    for count in active {assert count==110}
+    assert harmony_at(start+141000).visit==0
+    assert harmony_crank(0).y>0.94 && harmony_crank(5500).y< -0.94
+    assert std.f64.abs(harmony_crank(11000).x)<0.0001
+}
+
+test "Silverado Harmonies marks clipped stands and rewinds to the same public gathering" {
+    assert !harmony_registered([]) && !harmony_visible(south_pan(0,0))
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let ref=Vec.filled(68*52,0u32)
+    let at=1771959615500i64
+    for i in 0i32..10 {
+        let p=match i {
+            4=>valley_pan(8154-2560,4400),5=>valley_pan(6900,5193-1664),
+            6=>valley_pan(8180-2560,5206-1664),_=>valley_pan(6900+i%2,4400-(i/2)%2)
+        }
+        let ms=match i {7=>at+108000,8=>1775066400000i64,_=>at}
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        harmony_draw(mut pix,mut keys,mut tiles,p,vegas_date(ms),harmony_at(ms))
+        let changed=0i32
+        let count=0i32
+        for j in 0u64..ref.len() {
+            let x=8136+(j%68).to_i32()-p.x
+            let y=5174+(j/68).to_i32()-p.y
+            if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+            let k=(y*2560+x).to_u64()
+            if i==0 {ref[j]=pix[k]}
+            if pix[k]!=ref[j] {changed+=1}
+            if pix[k]==0 {continue}
+            count+=1
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(512*row+col).to_u64()]==0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            if i<9 {pix[k]=0}
+        }
+        if i==7 || i==8 {assert changed>20} else {assert changed==0}
+        if i==8 {assert count==0} else {assert count>40}
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+}
+
+test "Silverado Harmonies keeps the sunlit tip inside a clipped camera and clears it at night" {
+    // Feb 24 at 06:42, 17:10 and 20:00 PST. Every stand is outside
+    // these crops. Only the morning or afternoon shadow can reach in.
+    let morning=1771944120000i64
+    let afternoon=1771981800000i64
+    let night=1771992000000i64
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    for side in [false,true] {
+        let p=if side {valley_pan(8136-2560,4400)} else {valley_pan(6900,5174-1664)}
+        for ms in [morning,afternoon,night,morning] {
+            let tiles=0u64
+            let d=harmony_at(ms)
+            assert d.display==256
+            harmony_draw(mut pix,mut keys,mut tiles,p,vegas_date(ms),d)
+            assert (tiles!=0)==(if side {ms==morning} else {ms==afternoon})
+        }
+    }
+}
+
+test "Silverado Harmonies turns the harp handle in printable cells while the visitor stands still" {
+    let p=valley_pan(6900,4400)
+    let first=1771959615500i64
+    let reference=[0u32;210]
+    // Same solar second and walking position. Compare six whole cells
+    // around the hand, then seek back to the original crank angle.
+    for i in 0i32..3 {
+        let ms=if i==1 {first+400} else {first}
+        let pix=Vec.filled(2560*1664,0u32)
+        let keys=Vec.filled(patch_cells(),1u64)
+        let tiles=0u64
+        let d=harmony_at(ms)
+        assert d.stop==0 && d.visit==256
+        harmony_draw(mut pix,mut keys,mut tiles,p,vegas_date(ms),d)
+        ascii_finish(mut pix,keys)
+        assert ascii_frame(pix)
+        let changed=false
+        for j in 0u64..210 {
+            let c=pix[(776+j/15)*2560+1245+j%15]
+            if i==0 {reference[j]=c}
+            if c!=reference[j] {changed=true}
+        }
+        assert changed==(ms!=first)
+    }
+}
