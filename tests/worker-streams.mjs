@@ -693,7 +693,7 @@ test('show timeout and fatal worker guard discard even a late successful respons
 // synchronous Wasm boundary so the low-memory CI run needs no public data.
 const regionOrder = ['season', 'mountain-roads', 'mountain-streets', 'ridge', 'basin', 'lots'];
 
-function regionalFixture({ version = '20261228b', supports = true, memory = true, edition, probe = 'both', intervals, roof, detail, street, infill, deadlines, hash } = {}) {
+function regionalFixture({ version = '20261228b', supports = true, memory = true, edition, probe = 'both', intervals, roof, detail, street, infill, color, deadlines, hash } = {}) {
   const requests = [], posts = [], calls = [];
   const host = {
     self: {}, AbortController, performance, DecompressionStream, clearTimeout,
@@ -702,7 +702,7 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
       ms === 5000 && deadlines ? deadlines.push(fn) :
       ms === 15000 && intervals ? intervals.push(fn) :
       ms === 15000 && probe === 'timeout' ? setTimeout(fn, 0) : setTimeout(fn, ms),
-    postMessage: event => posts.push(event), calls, memory, version, supports, edition, probe, roof, detail, street, infill,
+    postMessage: event => posts.push(event), calls, memory, version, supports, edition, probe, roof, detail, street, infill, color,
     crypto: { subtle: { digest: hash ?? ((algorithm, data) => {
       assert.equal(algorithm, 'SHA-256');
       return createHash('sha256').update(data).digest();
@@ -714,7 +714,8 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
     if (detail) Object.assign(detailFile, detail.pin);
     if (street) Object.assign(streetFile, street.pin);
     if (infill) Object.assign(infillFile, infill.pin);
-    self.onmessage({data: {type: 'start', region: version, supplements: edition, details: detail?.tag, streets: street?.tag, infill: infill?.tag,
+    if (color) Object.assign(colorFile, color.pin);
+    self.onmessage({data: {type: 'start', region: version, supplements: edition, details: detail?.tag, streets: street?.tag, infill: infill?.tag, roofs: color?.tag,
       lots: roof?.edition ?? (roof && 'lots-' + roof.sha256), hidden: false}});
     level = requested = 5;
     running = true;
@@ -741,7 +742,8 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
       if (part === 37 && detail?.bridge === 'silent') return;
       if (part === 42 && street?.bridge === 'silent') return;
       if (part === 47 && infill?.bridge === 'silent') return;
-      if (used === (part === 47 ? 43052 : part === 32 || part === 42 ? 12 : 4)) {
+      if (part === 52 && color?.bridge === 'silent') return;
+      if (used === (part === 52 ? 256 : part === 47 ? 43052 : part === 32 || part === 42 ? 12 : 4)) {
         env.vegas_web_data(new Uint8Array(buffer)[0] === 255 ? 22 : 21, 0, 0);
         used = 0;
       }
@@ -783,6 +785,14 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
                  env.vegas_web_data(49, 0, 0) === 0x8765 &&
                  env.vegas_web_data(50, 0, 0) === 0xf321 && infill.bridge !== 'partial') {
           env.vegas_web_data(51, 0, 0);
+        }
+      }
+      if (color && color.bridge !== 'old') {
+        if (color.bridge === 'confirm-only') env.vegas_web_data(56, 0, 0);
+        else if (env.vegas_web_data(53, 0, 0) === 256 &&
+                 env.vegas_web_data(54, 0, 0) === 0x5678 &&
+                 env.vegas_web_data(55, 0, 0) === 0xabcd && color.bridge !== 'partial') {
+          env.vegas_web_data(56, 0, 0);
         }
       }
       streetFile.bytes = 12;
@@ -1470,5 +1480,108 @@ test('eastern roofs wait for EOF and an ACK, and a failed supplement preserves t
     }
     await checkPublished(f, mode === 'good' ? 11 : 3);
     assert.equal(f.calls.includes(47), ['good', 'silent', 'reject'].includes(mode));
+  }
+});
+
+const colorBytes = new Uint8Array(256).fill(62);
+function paintPin(bytes = colorBytes) {
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  return { pin: { bytes: 256, crc32c: 0xabcd5678, sha256 }, tag: 'mountain-roofs-' + sha256 };
+}
+async function colorStart(mode, options) {
+  const f = await eastStart(mode, options);
+  if (f.requests.length) {
+    const stream = f.supply(eastPin().tag + '/mountain-infill', mode === 'missing' ? 404 : 200);
+    if (stream) { stream.enqueue(eastBytes); stream.close(); }
+    await turn();
+  }
+  return f;
+}
+test('regional paint requires matching input, ordered probes and a committed infill candidate', async () => {
+  for (const mode of ['old-streets', 'old-homes', 'missing']) {
+    const f = await colorStart(mode, { color: paintPin() });
+    await checkPublished(f, 3);
+    assert.ok(!f.calls.includes(52));
+  }
+  const pin = paintPin();
+  for (const change of [{ tag: pin.tag + '/bad' }, { bridge: 'partial' }, { bridge: 'old' },
+    { bridge: 'confirm-only' }, { pin: { ...pin.pin, bytes: 40 } }, { pin: { ...pin.pin, crc32c: 1 } }]) {
+    const f = await colorStart('', { color: { ...pin, ...change } });
+    await checkPublished(f, 11);
+    assert.ok(f.calls.includes(47) && !f.calls.includes(52));
+  }
+});
+
+test('paint is optional and needs exact size, decoded digest, acknowledgement and EOF', async () => {
+  for (const mode of ['good', 'absent', 'timeout', 'short', 'long', 'digest', 'silent', 'reject']) {
+    const bytes = colorBytes.slice(), deadlines = [];
+    if (mode === 'reject') bytes[0] = 255;
+    const color = { ...paintPin(bytes), bridge: mode };
+    const f = await colorStart(mode, { color, deadlines });
+    assert.equal(f.requests.length, 1);
+    const input = f.supply(color.tag + '/mountain-roofs', mode === 'absent' ? 404 : 200);
+    if (mode === 'digest') bytes[1] ^= 1;
+    if (mode === 'timeout') deadlines.at(-1)();
+    else if (input) {
+      input.enqueue(mode === 'short' ? bytes.subarray(1) : bytes);
+      if (mode === 'long') input.enqueue(tinyRoad);
+      await turn();
+      assert.ok(!f.calls.includes(52));
+      if (mode !== 'long') input.close();
+    }
+    await checkPublished(f, mode === 'good' ? 27 : 11);
+    assert.equal(f.calls.includes(52), ['good', 'silent', 'reject'].includes(mode));
+  }
+});
+
+test('original city homes use only the pinned directory and never request the regional download', async () => {
+  for (const mode of ['missing-tag', 'untrusted', 'oversize', 'abort', 'missing', 'short', 'long', 'wrong', 'ok']) {
+    const bytes = new Uint8Array(99648).fill(7);
+    const pin = { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+    const tag = 'city-homes-' + pin.sha256;
+    const controller = new AbortController();
+    const requests = [];
+    const host = {
+      self: {}, AbortController, performance, clearTimeout, setTimeout, DecompressionStream, pin, tag, mode,
+      signal: controller.signal,
+      crypto: { subtle: { digest: (algorithm, data) => createHash('sha256').update(data).digest() } },
+      fetch: async (url, options) => {
+        requests.push({url, options});
+        if (mode === 'abort') controller.abort();
+        if (mode === 'missing') return {status: 404};
+        if (mode === 'wrong') bytes[7] ^= 1;
+        const body = new ReadableStream({ start(c) {
+          c.enqueue(mode === 'short' ? bytes.subarray(0, bytes.length - 1) : bytes);
+          if (mode === 'long') c.enqueue(bytes.subarray(0, 1));
+          c.close();
+        }});
+        return { status: 200, headers: { get: () => 'gzip' }, body };
+      },
+    };
+    vm.runInNewContext(source + `
+      Object.assign(cityFile, pin);
+      if (mode === 'oversize') cityFile.bytes = 5 * MiB;
+      offeredCity = mode === 'missing-tag' ? undefined : mode === 'untrusted' ? tag + '/extra' : tag;
+      wasm = {memory: {buffer: new ArrayBuffer(99648)}};
+      globalThis.get = () => loadCityHomes(signal);
+      globalThis.take = n => env.vegas_web_data(57, 0, n);
+      globalThis.status = () => ({wantRegion, regionJob, level});
+    `, host);
+    await host.get();
+    assert.equal(host.status().level, 0);
+    assert.equal(host.status().wantRegion, false);
+    assert.equal(host.status().regionJob, undefined);
+    if (['missing-tag', 'untrusted', 'oversize'].includes(mode)) assert.equal(requests.length, 0);
+    else {
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0].url, './' + tag + '/city-homes.bin.gz');
+      assert.equal(requests[0].options.mode, 'same-origin');
+      assert.equal(requests[0].options.credentials, 'omit');
+      assert.equal(requests[0].options.redirect, 'error');
+    }
+    assert.equal(host.take(0), mode === 'ok' ? bytes.length : 0);
+    assert.equal(host.take(bytes.length - 1), 0);
+    assert.equal(host.take(bytes.length), Number(mode === 'ok'));
+    assert.equal(host.take(0), 0);
   }
 });

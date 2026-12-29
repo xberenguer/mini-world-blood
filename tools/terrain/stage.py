@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from export import (DETAILS, DETAILS_DIR, HOMES, HOMES_DIR, INFILL, INFILL_DIR,
+from export import (CITY, CITY_DIR, ROOFS, ROOFS_DIR, DETAILS, DETAILS_DIR, HOMES, HOMES_DIR, INFILL, INFILL_DIR,
                     STREETS, STREETS_DIR, SUPPLEMENTS, SURVEY, asset, copy_checked)
 
 SUPPLEMENT_VERSION = "20261228c"
@@ -44,6 +44,12 @@ INFILL_BASE = "https://github.com/xberenguer/mini-world-blood/releases/download/
 INFILL_ARCHIVE = (332470, "aeb48be27c145ed25e4478a1e9b0648ef522e10727dcb74b922a012472ad6404")
 INFILL_KEY = INFILL_DIR + "/" + INFILL[0]
 INFILL_MARKER = f'data-infill="{INFILL_DIR}"'
+CITY_ARCHIVE = (1341188, "f8dc42dc26b16c54e10134f229d9337f443b4c1a57d17086985b154be8395060")
+ROOFS_ARCHIVE = (308912, "36378ae89b171a8c2f70c6b0a502e09dac8856272873d180a3b37c1eccc34e06")
+CITY_KEY = CITY_DIR + "/" + CITY[0]
+ROOFS_KEY = ROOFS_DIR + "/" + ROOFS[0]
+CITY_MARKER = f'data-city-homes="{CITY_DIR}"'
+ROOFS_MARKER = f'data-roofs="{ROOFS_DIR}"'
 ARCHIVES = {
     "season.bin": (1281794, "d2cef0c05b73918ed13588d6485277bb59d6038e3fd0f5cdec67b8e623bf9999"),
     "mountain-roads.bin": (1081445, "98a3009eec55c4081423a8923b952abd48d21177c1f1f8a145de6b3df826f5ec"),
@@ -68,8 +74,8 @@ def download(name, target, size):
         base, name = DETAILS_BASE, DETAILS[0]
     elif name == STREETS_KEY:
         base, name = STREETS_BASE, STREETS[0]
-    elif name == INFILL_KEY:
-        base, name = INFILL_BASE, INFILL[0]
+    elif name in (INFILL_KEY, CITY_KEY, ROOFS_KEY):
+        base, name = INFILL_BASE, Path(name).name
     subprocess.run([
         "curl", "-q", "--fail", "--silent", "--show-error", "--location",
         "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5",
@@ -146,6 +152,44 @@ def infill_pins():
             not re.fullmatch("[0-9a-f]{64}", INFILL[2]) or INFILL_DIR != "mountain-infill-" + INFILL[2]):
         raise ValueError("Check the regional building edition")
     return checked_pins([(INFILL_KEY, *INFILL[1:])], {INFILL_KEY: INFILL_ARCHIVE})
+
+
+def neighborhood_pins():
+    if (CITY[0] != "city-homes.bin" or type(CITY[1]) is not int or
+            not 99640 < CITY[1] <= 4*1048576 or (CITY[1] - 99640) % 8 or
+            ROOFS[0] != "mountain-roofs.bin" or type(ROOFS[1]) is not int or
+            not 64 < ROOFS[1] <= 1048576 or ROOFS[1] + INFILL[1] + 4*30*65536 > 9*1048576):
+        raise ValueError("Check the neighborhood file lengths")
+    for data, directory, key in ((CITY, CITY_DIR, CITY_KEY), (ROOFS, ROOFS_DIR, ROOFS_KEY)):
+        if (not re.fullmatch("[0-9a-f]{64}", data[2]) or directory != data[0][:-4] + "-" + data[2] or
+                key != directory + "/" + data[0]):
+            raise ValueError("Check the neighborhood release paths")
+    return checked_pins([(CITY_KEY, *CITY[1:]), (ROOFS_KEY, *ROOFS[1:])],
+                        {CITY_KEY: CITY_ARCHIVE, ROOFS_KEY: ROOFS_ARCHIVE})
+
+
+def check_neighborhood_host():
+    root = Path(__file__).resolve().parents[2]
+    js = regular(root / "web/worker.js").read_text()
+    view = regular(root / "web/view.js").read_text()
+    bridge = regular(root / "web/bridge.blood.in").read_text()
+    for data, field, obj, file, crc, count, probe in (
+        (CITY, "cityHomes", "cityFile", "cityhouses", "CITY_CRC", "CITY_SPANS", "city_housing_valid"),
+        (ROOFS, "roofs", "colorFile", "valleycolors", "ROOF_CRC", "ROOF_COLORS", "ROOF_CRC"),
+    ):
+        native = regular(root / f"src/{file}.blood").read_text()
+        size = re.search(rf"^const {count}:u(?:32|64)=(\d+)$", native, re.M)
+        pin = re.search(rf"^const {crc}:u32=(0x[0-9a-fA-F]+)$", native, re.M)
+        block = re.search(r"const " + obj + r"\s*=\s*\{([^}]+)\}", js)
+        vals = dict(re.findall(r"\b(bytes|crc32c|sha256):\s*'?([0-9a-fA-Fx]+)'?\s*(?:,|$)", block[1])) if block else {}
+        casts = re.search(r"^const CITY_CASTS:u32=(\d+)$", native, re.M)
+        if (not size or not pin or not 0 < int(pin[1], 0) <= 0xffffffff or
+                (data == CITY and (not casts or 99640 + 8*(int(size[1]) + int(casts[1])) != data[1])) or
+                (data == ROOFS and int(size[1]) != data[1]) or
+                int(vals.get("bytes", "0"), 0) != data[1] or vals.get("sha256") != data[2] or
+                int(vals.get("crc32c", "0"), 0) != int(pin[1], 0) or
+                f"dataset.{field}" not in view or probe not in bridge):
+            raise ValueError(f"Check the viewer, worker pins and bridge for {field}")
 
 
 def check_infill_host():
@@ -227,8 +271,9 @@ def supplement_page(doc, wire_size):
                      "Regional elevation from USGS 3DEP."))
 
 
-def stage(mode, folder, source=None, *, supplements=False, homes=False, details=False, streets=False, infill=False):
-    if mode not in ("site", "native") or not folder.is_dir() or folder.is_symlink():
+def stage(mode, folder, source=None, *, supplements=False, homes=False, details=False, streets=False, infill=False,
+          neighborhoods=False):
+    if mode not in ("site", "native", "city") or not folder.is_dir() or folder.is_symlink():
         raise ValueError("Choose an existing non-linked directory")
     checkout = Path(__file__).resolve().parents[2]
     if folder.resolve().is_relative_to(checkout):
@@ -239,9 +284,14 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
         raise ValueError("Regional details require --supplements")
     if infill and not (homes and streets and supplements):
         raise ValueError("Eastern buildings require --homes, --streets and --supplements")
+    if neighborhoods and not infill:
+        raise ValueError("Regional roof colors require --infill")
+    city_only = mode == "city"
+    if city_only and (homes or streets or supplements or infill or details or neighborhoods):
+        raise ValueError("City mode installs just city-homes.bin")
     site = mode == "site"
     snapshot = site_inputs(folder, supplements=supplements) if site else None
-    entries = list(SURVEY)
+    entries = [] if city_only else list(SURVEY)
     pins = dict(ARCHIVES)
     page = snapshot[1] if site else None
     if streets:
@@ -280,6 +330,27 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
                 if doc.count("data-infill=") != 1 or INFILL_MARKER not in doc:
                     raise ValueError("Mismatched eastern building edition on the source page")
         entries.insert(0, (INFILL_KEY, *INFILL[1:]))
+    if neighborhoods or city_only:
+        pins.update(neighborhood_pins())
+        if site:
+            check_neighborhood_host()
+        parts = [(CITY, CITY_DIR, CITY_KEY, CITY_MARKER)]
+        if neighborhoods:
+            parts.append((ROOFS, ROOFS_DIR, ROOFS_KEY, ROOFS_MARKER))
+        for data, directory, key, marker in parts:
+            attr = marker.split("=")[0] + "="
+            if site and (os.path.lexists(folder / directory) or attr in page or
+                         os.path.lexists(folder / (data[0] + ".gz"))):
+                raise ValueError(f"Expected a fresh destination for {data[0]}")
+            if source is not None:
+                path = source / directory
+                if path.is_symlink() or not path.is_dir():
+                    raise ValueError(f"Expected a regular archive directory for {data[0]}")
+                if os.path.lexists(source / "index.html"):
+                    doc = regular(source / "index.html").read_text()
+                    if doc.count(attr) != 1 or marker not in doc:
+                        raise ValueError(f"Mismatched neighborhood edition for {data[0]}")
+            entries.insert(0, (key, *data[1:]))
     if details:
         pins.update(details_pins())
         if site:
@@ -326,6 +397,10 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
             if streets:
                 # A normal load requests just one street survey.
                 wire -= min(pins[STREETS[0]][0], pins[STREETS_KEY][0])
+            if neighborhoods:
+                # City homes arrive at startup. Only the regional colors
+                # count toward the extra download offered by Full map.
+                wire -= pins[CITY_KEY][0]
             page = supplement_page(page, wire)
             if details:
                 marker = HOMES_MARKER if homes else f'data-region="{SUPPLEMENT_VERSION}"'
@@ -345,6 +420,11 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
                 page = page.replace("view.js?v=20261229a", "view.js?v=20261229h")
                 page = page.replace("Regional elevation from USGS 3DEP.",
                     "Eastern buildings checked against USDA NAIP 2024.<br>Regional elevation from USGS 3DEP.")
+            if neighborhoods:
+                page = page.replace(INFILL_MARKER, f"{INFILL_MARKER} {CITY_MARKER} {ROOFS_MARKER}")
+                page = page.replace("view.js?v=20261229h", "view.js?v=20261229i")
+                page = page.replace("Eastern buildings checked against USDA NAIP 2024.",
+                    "City buildings and roof colors checked against USDA NAIP 2024.")
             if homes:
                 page = page.replace("Regional elevation from USGS 3DEP.",
                     "Expanded building footprints and estimated heights from "
@@ -357,6 +437,10 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
             raise ValueError(f"Will not overwrite {name}")
     with tempfile.TemporaryDirectory(dir=folder, prefix=".regional-") as tmp:
         scratch = Path(tmp)
+        if neighborhoods or city_only:
+            (scratch / CITY_DIR).mkdir()
+        if neighborhoods:
+            (scratch / ROOFS_DIR).mkdir()
         if infill:
             (scratch / INFILL_DIR).mkdir()
         if streets:
@@ -396,7 +480,8 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
         directories = {}
         try:
             for name in names:
-                if name in (HOMES_KEY + ".gz", DETAILS_KEY + ".gz", STREETS_KEY + ".gz", INFILL_KEY + ".gz"):
+                if name in (HOMES_KEY + ".gz", DETAILS_KEY + ".gz", STREETS_KEY + ".gz",
+                            INFILL_KEY + ".gz", CITY_KEY + ".gz", ROOFS_KEY + ".gz"):
                     # Create only our own new directory. Never follow a pre-existing link.
                     directory = folder / Path(name).parent
                     directory.mkdir()
@@ -440,7 +525,8 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("site", "native"))
+    parser.add_argument("mode", choices=("site", "native", "city"),
+                        help="city installs original city homes without the regional map")
     parser.add_argument("directory", type=Path)
     parser.add_argument("--source", type=Path, help="offline directory with all requested release archives")
     parser.add_argument("--supplements", action="store_true",
@@ -452,10 +538,13 @@ if __name__ == "__main__":
     parser.add_argument("--streets", action="store_true",
                         help="offer regional residential streets on a c site or select them for native use")
     parser.add_argument("--infill", action="store_true",
-                        help="add the eastern gaps survey to --homes --streets --supplements")
+                        help="add surveyed gaps to --homes --streets --supplements")
+    parser.add_argument("--neighborhoods", action="store_true",
+                        help="include original city homes and measured regional roof colors with --infill")
     args = parser.parse_args()
     try:
         stage(args.mode, args.directory, args.source, supplements=args.supplements,
-              homes=args.homes, details=args.details, streets=args.streets, infill=args.infill)
+              homes=args.homes, details=args.details, streets=args.streets, infill=args.infill,
+              neighborhoods=args.neighborhoods)
     except (OSError, EOFError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")

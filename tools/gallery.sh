@@ -191,7 +191,11 @@ if [[ $mode == site ]]; then
                 stage_args+=(--infill)
                 regional_option="${regional_option}-infill"
             fi
-        elif grep -Eq 'data-(lots|details|streets|infill)=' "$maps/index.html"; then
+            if grep -Eq 'data-(city-homes|roofs)=' "$maps/index.html"; then
+                stage_args+=(--neighborhoods)
+                regional_option="${regional_option}-neighborhoods"
+            fi
+        elif grep -Eq 'data-(lots|details|streets|infill|city-homes|roofs)=' "$maps/index.html"; then
             echo "Homes, streets, road details and infill require a c site" >&2
             exit 3
         fi

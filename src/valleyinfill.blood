@@ -50,16 +50,29 @@ const EAST_SURFACE:u32=0x1000000
 
 struct EastHouses {
     ink:Vec<u32>=Vec.filled(0,0u32)
-    ids:[i32;30]=[0i32;30],bytes:u64=0,color_bytes:u64=0
+    ids:[i32;30]=[0i32;30],bytes:u64=0,color_bytes:u64=0,adjacent_bytes:u64=0
     minute:i64= -1,clouds:i32= -1,left:i32=0,top:i32=0
 }
 
 @inline
 fn east_slot(col:i32,row:i32)->u64 {((row%5)*6+col%6).to_u64()}
 
-priv fn east_section(mut ink:[u32],data:[u8],colors:[u8],climate:[u8],col:i32,row:i32,light:BasinLight) {
+// The regional file can also cast into the old survey. Only consider
+// border sections. Its inner outlines are already in the city file.
+fn house_edge(col:i32,row:i32)->bool {
+    let x=col*256+VALLEY_TILE_LEFT
+    let y=row*256+VALLEY_TILE_TOP
+    x+256>SUMMERLIN_LEFT-48 && x<VALLEY_RIGHT+48 && y+256>NORTH_TOP-48 && y<VALLEY_BASE+48 &&
+        (x<SUMMERLIN_LEFT+48 || x+256>VALLEY_RIGHT-48 || y<NORTH_TOP+48 || y+256>VALLEY_BASE-48)
+}
+
+priv fn east_section(mut ink:[u32],data:[u8],colors:[u8],climate:[u8],adjacent:[u8],col:i32,row:i32,light:BasinLight) {
     let depth=[0u8;65536]
-    let any=lot_coats(mut ink,mut depth,data,[],col,row,light,climate,40,colors,ROOF_EXTRA)
+    let source=if data.len()==city_span_size() {ROOF_INLINE} else {ROOF_EXTRA}
+    let any=lot_coats(mut ink,mut depth,data,[],col,row,light,climate,40,colors,source)
+    if light.strength>0 && adjacent.len()>0 && house_edge(col,row) {
+        lot_coats(mut ink,mut depth,adjacent,[],col,row,light,climate,40,[],ROOF_CAST)
+    }
     for i in 0u64..65536 {
         let mark=depth[i].to_u32()
         ink[i]=if any && mark>=128 {EAST_SURFACE|(ink[i]&0xffffff)} else {mark}
@@ -69,11 +82,16 @@ priv fn east_section(mut ink:[u32],data:[u8],colors:[u8],climate:[u8],col:i32,ro
 // Return true when even the retained part of the crop needs rebuilding.
 // Moving by one sample with the same light can reuse all old sections.
 fn east_prepare(mut east:EastHouses,data:[u8],climate:[u8],left:i32,top:i32,now:i64,sky:Conditions)->bool {
-    east_painted(mut east,data,[],climate,left,top,now,sky)
+    east_painted(mut east,data,[],climate,[],left,top,now,sky)
 }
 
-fn east_painted(mut east:EastHouses,data:[u8],colors:[u8],climate:[u8],left:i32,top:i32,now:i64,sky:Conditions)->bool {
-    if !infill_size(data.len()) || left+1281<=MAP_RIGHT+2-48 || top>=MAP_H-2+48 {
+fn east_painted(mut east:EastHouses,data:[u8],colors:[u8],climate:[u8],adjacent:[u8],
+        left:i32,top:i32,now:i64,sky:Conditions)->bool {
+    let city=data.len()==city_span_size()
+    let west=if city {SUMMERLIN_LEFT} else {MAP_RIGHT+2-48}
+    let south=if city {VALLEY_BASE} else {MAP_H-2+48}
+    if (!city && !infill_size(data.len())) || left+1281<=west || top>=south ||
+            left>=VALLEY_RIGHT || top+833<=NORTH_TOP {
         if east.minute<0 {return false}
         east.minute= -1
         return true
@@ -81,21 +99,23 @@ fn east_painted(mut east:EastHouses,data:[u8],colors:[u8],climate:[u8],left:i32,
     let minute=now/60000
     let clouds=ridge_clouds(sky)
     let count=if data.len()==infill_limit() {colors.len()} else {0u64}
-    let change=east.minute!=minute || east.clouds!=clouds.cover || east.bytes!=data.len() || east.color_bytes!=count
+    let change=east.minute!=minute || east.clouds!=clouds.cover || east.bytes!=data.len() || east.color_bytes!=count ||
+        east.adjacent_bytes!=adjacent.len()
     if !change && east.left==left && east.top==top {return false}
     if change {
         for i in 0u64..30 {east.ids[i]=0}
         east.color_bytes=count
+        east.adjacent_bytes=adjacent.len()
         east.bytes=data.len()
         east.minute=minute
         east.clouds=clouds.cover
     }
     east.left=left
     east.top=top
-    let x=std.num.max(MAP_RIGHT+2-48,left)-VALLEY_TILE_LEFT
-    let y=top-VALLEY_TILE_TOP
+    let x=std.num.max(west,left)-VALLEY_TILE_LEFT
+    let y=std.num.max(NORTH_TOP,top)-VALLEY_TILE_TOP
     let last=std.num.min(left+1281,VALLEY_RIGHT)-VALLEY_TILE_LEFT
-    let end=std.num.min(top+833,MAP_H-2+48)-VALLEY_TILE_TOP
+    let end=std.num.min(top+833,south)-VALLEY_TILE_TOP
     let light=BasinLight{}
     let prepared=false
     for row in y/256..(end+255)/256 {
@@ -103,14 +123,17 @@ fn east_painted(mut east:EastHouses,data:[u8],colors:[u8],climate:[u8],left:i32,
             let slot=east_slot(col,row)
             let id=1+row*128+col
             if east.ids[slot]==id || east.ids[slot]== -id {continue}
-            if !lot_neighbors(data,col,row) {east.ids[slot]= -id;continue}
+            if !lot_neighbors(data,col,row) && !(adjacent.len()>0 && house_edge(col,row) && lot_neighbors(adjacent,col,row)) {
+                east.ids[slot]= -id
+                continue
+            }
             if !prepared {
                 light=basin_light(vegas_date(minute*60000),clouds)
                 prepared=true
                 if east.ink.len()!=EAST_WORDS {east.ink=Vec.filled(EAST_WORDS,0u32)}
             }
             let at=slot*65536
-            east_section(mut east.ink[at..at+65536],data,colors[..count],climate,col,row,light)
+            east_section(mut east.ink[at..at+65536],data,colors[..count],climate,adjacent,col,row,light)
             east.ids[slot]=id
         }
     }
@@ -120,26 +143,39 @@ fn east_painted(mut east:EastHouses,data:[u8],colors:[u8],climate:[u8],left:i32,
 fn infill_crop(mut map:South,r:RidgeAtlas,pan:Pan,now:i64,sky:Conditions) {
     // Leave the ordinary Strip path alone. The last cached column may
     // become the first visible one after a single half-sample move.
-    if map.east.minute<0 && (r.infill.len()==0 || pan.x<2*(MAP_RIGHT+2-48-1280) ||
+    if !beyond_plate(pan) {return}
+    let city=city_housing_ready(map)
+    if !city && map.east.minute<0 && (r.infill.len()==0 || pan.x<2*(MAP_RIGHT+2-48-1280) ||
             pan.x>=2*VALLEY_RIGHT || pan.y<=2*(NORTH_TOP-832) || pan.y>=2*(MAP_H-2+48)) {return}
     let w=valley_tiles(pan.x,pan.y,false)
     // The mixed renderer clamps the city independently of its outer view.
     let left=std.num.clamp(w.source.left,SUMMERLIN_LEFT,VALLEY_RIGHT-1280)
     let top=std.num.clamp(w.source.top,NORTH_TOP,VALLEY_BASE-832)
-    let n=if w.source.left<VALLEY_RIGHT && w.source.bottom>NORTH_TOP &&
-            w.source.top<VALLEY_BASE {r.infill.len()} else {0u64}
-    if east_painted(mut map.east,r.infill[..n],r.colors,r.climate,left,top,now,sky) {map.level= -1}
+    let inside=w.source.left<VALLEY_RIGHT && w.source.right>SUMMERLIN_LEFT &&
+        w.source.bottom>NORTH_TOP && w.source.top<VALLEY_BASE
+    if inside && city {
+        let cut=city_span_size()
+        let border=city_cast_start()
+        if east_painted(mut map.east,map.houses[..cut],[],map.houses[cut..border],
+                map.houses[border..],left,top,now,sky) {map.level= -1}
+        return
+    }
+    let n=if inside {r.infill.len()} else {0u64}
+    if east_painted(mut map.east,r.infill[..n],r.colors,r.climate,[],left,top,now,sky) {map.level= -1}
 }
 
 fn east_row(mut dst:[u32],x:i32,y:i32,east:EastHouses,grid:SolarGrid) {
-    if east.minute<0 || east.ink.len()!=EAST_WORDS || y<NORTH_TOP || y>=MAP_H-2+48 ||
-            x+dst.len().to_i32()<=MAP_RIGHT+2-48 || dst.len()>1281 {
+    let city=east.bytes==city_span_size()
+    let west=if city {SUMMERLIN_LEFT} else {MAP_RIGHT+2-48}
+    let south=if city {VALLEY_BASE} else {MAP_H-2+48}
+    if east.minute<0 || east.ink.len()!=EAST_WORDS || y<NORTH_TOP || y>=south ||
+            x+dst.len().to_i32()<=west || dst.len()>1281 {
         if grid.strength>0 || grid.plants.light>0 {solar_row(mut dst,x,y,grid)}
         return
     }
     let row=y-VALLEY_TILE_TOP
     let marks=[0u32;1281]
-    let at=std.num.max(x,MAP_RIGHT+2-48)
+    let at=std.num.max(x,west)
     let end=std.num.min(x+dst.len().to_i32(),VALLEY_RIGHT)
     while at<end {
         let u=at-VALLEY_TILE_LEFT

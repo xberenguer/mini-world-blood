@@ -85,6 +85,33 @@ function infillAdvertised() {
     Number.isInteger(crc32c) && crc32c > 0 && crc32c <= 0xffffffff &&
     /^[0-9a-f]{64}$/.test(sha256) && offeredInfill === 'mountain-infill-' + sha256;
 }
+// Measured roof tones index a specific pair of regional span streams.
+// City roofs carry their own tones and compact night data. Loading them
+// neither requests the outer atlas nor grants consent for that download.
+const colorFile = {
+  bytes: 600733,
+  crc32c: 0x57a1acb2,
+  sha256: '5b6dca9cb5c23d0ff99592dd7fdc901d65bc0a861ad191d6e121e21660b3ee65',
+};
+const cityFile = {
+  bytes: 2067272,
+  crc32c: 0x9d5fd928,
+  sha256: '8bfa438d8f7fad137f4bff9e7abeb464730527f14127ed5d2566beb7ff5eee00',
+};
+let offeredColors, colorProbe = 53, supportsColors = false, offeredCity;
+function colorsAdvertised() {
+  const { bytes, crc32c, sha256 } = colorFile;
+  return infillAdvertised() && Number.isInteger(bytes) && bytes > 64 && bytes <= 1048576 &&
+    bytes + infillFile.bytes + 30 * 256 * 256 * 4 <= 9 * 1048576 &&
+    Number.isInteger(crc32c) && crc32c > 0 && crc32c <= 0xffffffff &&
+    /^[0-9a-f]{64}$/.test(sha256) && offeredColors === 'mountain-roofs-' + sha256;
+}
+function cityAdvertised() {
+  const { bytes, crc32c, sha256 } = cityFile;
+  return Number.isInteger(bytes) && bytes > 99640 && bytes <= 4 * 1048576 && (bytes - 99640) % 8 === 0 &&
+    Number.isInteger(crc32c) && crc32c > 0 && crc32c <= 0xffffffff &&
+    /^[0-9a-f]{64}$/.test(sha256) && offeredCity === 'city-homes-' + sha256;
+}
 const regionFiles = [
   ['season', 4149144, 16], ['mountain-roads', 2149888, 17],
   ['mountain-streets', 1665044, 18], ['ridge', 352548900, 19], ['basin', 401313492, 20],
@@ -391,11 +418,11 @@ async function readPinnedRegion(job, signal, name, pin) {
 
 async function readSmallSupplement(job, signal, file) {
   const infill = file === infillFile;
-  const name = infill ? 'mountain-infill' : 'mountain-details';
+  const name = infill ? 'mountain-infill' : file === colorFile ? 'mountain-roofs' : 'mountain-details';
   const bytes = await readPinnedRegion(job, signal, name, file);
   if (job !== regionJob || signal.aborted || failed) return;
   regionAck = 0;
-  transfer(infill ? 47 : 37, bytes);
+  transfer(infill ? 47 : file === colorFile ? 52 : 37, bytes);
   if (failed || regionAck !== 21) throw new Error('Rejected ' + name);
   job.loaded += bytes.length;
   postMessage({ type: 'progress', layer: 6, loaded: job.loaded, total: job.total });
@@ -405,7 +432,7 @@ async function readSmallSupplement(job, signal, file) {
 // A late read holds the old signal even after we start the next file.
 async function readSupplement(job, file) {
   const controller = job.controller = new AbortController();
-  const small = file === detailFile || file === infillFile;
+  const small = file === detailFile || file === infillFile || file === colorFile;
   let timeout;
   try {
     const deadline = new Promise(resolve => {
@@ -499,8 +526,8 @@ async function loadRegion() {
         if (streets) job.total += delta;
       } catch { /* Keep the original street reservation. */ }
     }
-    // Only a fully matched pair can earn this extra reservation. The
-    // 7.5 MiB ring stays unallocated until the camera reaches the east.
+    // Only a fully matched pair can earn the extra reservation. The
+    // shared city cache is allocated lazily on the first occupied view.
     let infill = false;
     if (streets && roofs !== lots && supportsInfill) {
       const budget = (1424 + 9) * MiB + roofs[1] - lots[1] + streetFile.bytes - regionFiles[2][1];
@@ -508,7 +535,7 @@ async function loadRegion() {
         const pages = Math.ceil((budget - memory.buffer.byteLength) / 65536);
         if (pages > 0) memory.grow(pages);
         infill = memory.buffer.byteLength >= budget;
-        if (infill) job.total += infillFile.bytes;
+        if (infill) job.total += infillFile.bytes + (supportsColors ? colorFile.bytes : 0);
       } catch { /* Existing streets and lots still fit. */ }
     }
     job.last = job.yieldAfter = performance.now();
@@ -538,6 +565,15 @@ async function loadRegion() {
         if (ok) accepted |= 8;
         else {
           job.total -= infillFile.bytes;
+          postMessage({ type: 'progress', layer: 6, loaded: job.loaded, total: job.total });
+        }
+      }
+      if (infill && supportsColors) {
+        const ok = (accepted & 8) && await readSupplement(job, colorFile);
+        if (job !== regionJob || failed) return;
+        if (ok) accepted |= 16;
+        else {
+          job.total -= colorFile.bytes;
           postMessage({ type: 'progress', layer: 6, loaded: job.loaded, total: job.total });
         }
       }
@@ -694,6 +730,15 @@ const env = {
       supportsInfill = true;
       return 1;
     }
+    if (length === 0 && part >= 53 && part <= 56) {
+      if (!supportsInfill || !colorsAdvertised() || part !== colorProbe) return 0;
+      colorProbe++;
+      if (part === 53) return colorFile.bytes;
+      if (part === 54) return colorFile.crc32c & 65535;
+      if (part === 55) return colorFile.crc32c >>> 16;
+      supportsColors = true;
+      return 1;
+    }
     if (part === 28 && length === 0) {
       const checked = supportsRim ? rimEOF : 0;
       rimEOF = 0;
@@ -701,7 +746,7 @@ const env = {
     }
     if (length === 0 && ((transferring >= 16 && transferring <= 20) ||
         transferring === 24 || transferring === 26 || transferring === 31 || transferring === 32 || transferring === 37 ||
-        transferring === 42 || transferring === 47)) {
+        transferring === 42 || transferring === 47 || transferring === 52)) {
       if (part === 23) return regionJob?.reserved ? 1 : 0;
       if (part === 21 || part === 22) {
         regionAck = part;
@@ -717,7 +762,7 @@ const env = {
       if (part === 9 || level === 3) streamed.add(part);
       return bytes?.length ?? (transferring === part ? -1 : 0);
     }
-    if ((part === 4 || part === 2 || part === 14) && length === 0) return bytes?.length ?? 0;
+    if ((part === 4 || part === 2 || part === 14 || part === 57) && length === 0) return bytes?.length ?? 0;
     // Only the two fixed-size raster decoders can request subspans.
     const span = part === 2 || (part === 3 && transferring === 13);
     if (!bytes || length > bytes.length || (!span && length !== bytes.length)) return 0;
@@ -916,9 +961,26 @@ async function loadEdition(illustrated, signal) {
   await Promise.allSettled([bus, strip]);
 }
 
+async function loadCityHomes(signal) {
+  if (!cityAdvertised()) return;
+  const file = 'city-homes-' + cityFile.sha256 + '/city-homes.bin.gz';
+  try {
+    const response = await fetch('./' + file, {
+      signal, mode: 'same-origin', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer'
+    });
+    if (signal.aborted || response.status !== 200 || !response.body) {
+      response.body?.cancel().catch(() => {});
+      return;
+    }
+    const bytes = await decodeEdition(response, file, cityFile.bytes, cityFile.sha256, signal);
+    if (!signal.aborted) maps.set(57, bytes);
+  } catch { /* The original city stays usable offline or after a failed validation. */ }
+}
+
 async function start(canvas, edition, illustrated) {
   screen = canvas?.getContext('2d', { alpha: false });
-  const code = infillAdvertised() ? './vegas.wasm?v=20261229h'
+  const code = cityAdvertised() || colorsAdvertised() ? './vegas.wasm?v=20261229i'
+    : infillAdvertised() ? './vegas.wasm?v=20261229h'
     : streetAdvertised() ? './vegas.wasm?v=20261229a'
     : detailAdvertised() ? './vegas.wasm?v=20261228e'
     : offerRim && offeredHomes === 'lots-' + nextLots.sha256 ? './vegas.wasm?v=20261228d'
@@ -931,6 +993,7 @@ async function start(canvas, edition, illustrated) {
   // A linked view can use a verified show immediately on the first frame.
   const optional = new AbortController();
   const sunlight = readLayer(0, optional.signal).catch(() => {});
+  const houses = loadCityHomes(optional.signal);
   const plates = edition === 'city1' ? loadEdition(illustrated, optional.signal) : null;
   const required = Promise.all([loadCode, readLayer(1)]);
   const show = edition === 'city1' || edition === 'bepis' ? loadBepis() : null;
@@ -943,7 +1006,7 @@ async function start(canvas, edition, illustrated) {
   const deadline = new Promise(resolve => {
     grace = setTimeout(() => { optional.abort(); resolve(); }, 2500);
   });
-  await Promise.all([sunlight, plates, Promise.race([show, deadline])]);
+  await Promise.all([sunlight, plates, Promise.race([show, deadline]), Promise.race([houses, deadline])]);
   clearTimeout(grace);
   wasm = instance.exports;
   wasm.__wasm_call_ctors?.();
@@ -952,6 +1015,7 @@ async function start(canvas, edition, illustrated) {
   if (!stack) throw new Error('No memory for the city.');
   new Uint32Array(wasm.memory.buffer, stack, 2).set([stack + 8, stack + bytes]);
   suspend();
+  maps.delete(57); // An older bridge or an unregistered map cannot keep these bytes.
   if (!supportsRegion) wantRegion = false;
   running = true;
   draw();
@@ -967,6 +1031,8 @@ self.onmessage = ({ data }) => {
       offeredDetails = data.details;
       offeredStreets = data.streets;
       offeredInfill = data.infill;
+      offeredColors = data.roofs;
+      offeredCity = data.cityHomes;
       replay = data.view;
       hidden = data.hidden;
       start(data.canvas, data.edition, data.illustrated).catch(stop);
