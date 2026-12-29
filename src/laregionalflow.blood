@@ -1,0 +1,105 @@
+namespace projector
+
+// LRT1. References into the separately validated LRS1 road edition.
+// Each link reuses the projected endpoints in that edition.
+const LA_REGIONAL_TRAFFIC_BYTES:u64=40656
+const LA_FLOW_COUNT:u64=30
+const LA_FLOW_LINKS:u64=4954
+const LA_FLOW_START:u64=1024
+
+priv fn la_regional_flow_header(data:[u8])->bool {
+    if data.len()!=LA_REGIONAL_TRAFFIC_BYTES {return false}
+    let header=[0x3154524cu32,0xfbb8594e,2024,30,4954,64,1024,32,8,100,0,0,0,0,0,0]
+    for i in 0u64..header.len() {
+        if std.bytes.load_u32_le(data,i*4)!=header[i] {return false}
+    }
+    true
+}
+
+fn la_regional_traffic_valid(data:[u8])->bool {
+    la_regional_flow_header(data) && std.hash.crc32c(data)==0xaab1e4c3
+}
+
+@derive(Copy)
+struct LaHighway {
+    id:i64=0,first:u64=0,end:u64=0,length:f64=0.0,daily:i64=0,peak:i64=0
+}
+
+fn la_highway(data:[u8],i:u64)->LaHighway {
+    let at=64+32*i
+    LaHighway{id:i.to_i64(),first:std.bytes.load_u32_le(data,at).to_u64(),
+        end:std.bytes.load_u32_le(data,at+4).to_u64(),
+        length:std.bytes.load_u32_le(data,at+8).to_f64()*0.01,
+        daily:std.bytes.load_u32_le(data,at+12).to_i64(),
+        peak:std.bytes.load_u32_le(data,at+16).to_i64()}
+}
+
+@inline
+fn la_link_end(data:[u8],i:u64)->f64 {
+    std.bytes.load_u32_le(data,LA_FLOW_START+i*8+4).to_f64()*0.01
+}
+
+@inline
+fn la_link_key(data:[u8],i:u64)->u32 {
+    std.bytes.load_u32_le(data,LA_FLOW_START+i*8)
+}
+
+// The daily sum and the weekday peak are from the same Caltrans
+// reference section. Use the shape of the local 101 model in other
+// hours. Compute differences of cumulative totals to conserve counts.
+fn la_highway_count(path:LaHighway,h:RimHour)->i64 {
+    let k=h.index%24
+    let weekday=h.index>=24 && h.index<144
+    let total=path.peak
+    if !weekday || (k!=8 && k!=17) {
+        let units=if weekday {1940i64} else {2210}
+        let budget=if weekday {path.daily-2*path.peak} else {path.daily}
+        let before=0i64
+        for j in 0u64..k {
+            if weekday && (j==8 || j==17) {continue}
+            before+=la_101_hundreds(RimHour{index:h.index-k+j})
+        }
+        let after=before+la_101_hundreds(h)
+        total=(after*budget+units/2)/units-(before*budget+units/2)/units
+    }
+    (total+(h.key+path.id)%2)/2
+}
+
+fn la_highway_pass(path:LaHighway,h:RimHour,n:i64,j:i64)->RimPass {
+    let ticket=h.key*1048576+path.id*16384+j
+    let start=3598000*j/n
+    let width=3598000*(j+1)/n-start
+    let stamp=h.key*3600000+1000+start+width*auto_seed(ticket,769).to_i64()/1000000
+    RimPass{ticket:ticket,stamp:stamp,paint:auto_seed(ticket,1069)/100}
+}
+
+// Invert the common speed integral to bound the admissions capable
+// of reaching a visible span. The two admission margins are in ms.
+fn la_highway_cut(flow:LaFlow,d:f64,n:i64)->i64 {
+    let x=d-flow.base
+    if x<=0.0 {return 0}
+    let a=flow.rate
+    let t=2.0*x/(a+std.f64.sqrt(std.f64.max(0.0,a*a+4.0*flow.delta*x)))
+    std.num.clamp(((1000.0*t-1000.0)*n.to_f64()/3598000.0).to_i64(),0i64,n)
+}
+
+// Each link has the regional road index in the low twenty bits,
+// its tile in the next ten, and the direction relative to the canonical
+// endpoint order in bit 30. Project only the selected carriageway.
+fn la_highway_pin(roads:[u8],key:u32,t:f64)->LaVehiclePin {
+    let at=LA_REGIONAL_START+6*(key&0xfffff).to_u64()
+    if at+6>roads.len() {return LaVehiclePin{}}
+    let tile=(key>>20)&1023
+    let e=(tile%32).to_f64()*4000.0-65288.0
+    let n=(tile/32).to_f64()*4000.0-56814.0
+    let low=std.bytes.load_u32_le(roads,at)
+    let high=roads[at+4].to_u32()+256*roads[at+5].to_u32()
+    let a=2.0*(low&2047).to_f64()
+    let b=2.0*((low>>11)&2047).to_f64()
+    let de=2.0*((low>>22)|((high&1)<<10)).to_f64()-a
+    let dn=2.0*((high>>1)&2047).to_f64()-b
+    let reverse=key&0x40000000!=0
+    let u=if reverse {1.0-t} else {t}
+    let inv=(if reverse { -1.0} else {1.0})/std.f64.sqrt(de*de+dn*dn)
+    LaVehiclePin{east:e+a+u*de,north:n+b+u*dn,de:de*inv,dn:dn*inv}
+}

@@ -6,7 +6,7 @@ The regional index covers UTM 11N easting 320000–448000 and northing 3712000�
 
 Read at most `LA_REGIONAL_ROAD_BYTES` for `la-regional-roads.bin`. Keep the bytes only if `la_regional_roads_valid(data)` succeeds. The pinned file is 5,319,704 bytes, CRC32C `fbb8594e`, SHA-256 `1737d176752c3f37b7a3ea4947d5d44d993255d6c5e6f4fb016a769f2ede11b7`. Absence leaves the independent detailed scene available.
 
-Call `la_regional_roads(mut view,data,v,day,active)` once when refreshing cached ground. Draw it after broad land cover and before the detailed roads, buildings, moving traffic and final 5×7 pass. Use the common City Hall `LaView`, working field of 1280 × 832 RGB samples, and light level 0–256. The return value counts submitted segments after camera and tier selection.
+Call `la_regional_roads(mut view,data,v,day,active)` once when refreshing cached ground. Draw it after broad land cover and before the detailed roads, buildings, moving traffic and final 5×7 pass. Use the common City Hall `LaView`, working field of 1280 × 832 RGB samples, and light level 0–256. The return value counts submitted segments after camera and tier selection. [Regional freeway traffic](LA_REGIONAL_TRAFFIC.md) is an optional moving layer that references this exact edition.
 
 Pass `active=0` at overview scales. When detail is painted, sum the flags for the active road districts and invalidate the cache on any change.
 

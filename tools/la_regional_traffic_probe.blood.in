@@ -1,0 +1,139 @@
+namespace projector
+
+// Every route points to distinct primary records in the matching road
+// edition. Check directed joins and the cumulative distance in centimetres.
+priv fn la_probe_highways(roads:[u8],survey:[u8])->bool {
+    let seen=Vec.filled(LA_REGIONAL_RECORDS,false)
+    let previous=0u64
+    for i in 0u64..LA_FLOW_COUNT {
+        let path=la_highway(survey,i)
+        if path.first!=previous || path.end<=path.first || path.end>LA_FLOW_LINKS {return false}
+        previous=path.end
+        let last=LaVehiclePin{}
+        let station=0.0
+        for j in path.first..path.end {
+            let key=la_link_key(survey,j)
+            let tile=((key>>20)&1023).to_u64()
+            let record=(key&0xfffff).to_u64()
+            if tile>=768 || record>=LA_REGIONAL_RECORDS || seen[record] {return false}
+            seen[record]=true
+            let at=64+24*tile
+            if record<std.bytes.load_u32_le(roads,at).to_u64() ||
+                    record>=std.bytes.load_u32_le(roads,at+4).to_u64() {return false}
+            let a=la_highway_pin(roads,key,0.0)
+            let b=la_highway_pin(roads,key,1.0)
+            if j>path.first && (a.east!=last.east || a.north!=last.north) {return false}
+            let de=b.east-a.east
+            let dn=b.north-a.north
+            station+=std.f64.sqrt(de*de+dn*dn)
+            if std.f64.abs(station-la_link_end(survey,j))>0.005001 {return false}
+            last=b
+        }
+        if path.length!=la_link_end(survey,path.end-1) || path.length>=80000.0 {return false}
+        if i%2==0 {
+            let other=la_highway(survey,i+1)
+            if path.daily!=other.daily || path.peak!=other.peak {return false}
+            for day in [0u64,1,6] {
+                let total=0i64
+                let peak=0i64
+                for hour in 0u64..24 {
+                    let h=RimHour{index:24*day+hour,key:499000+hour.to_i64()}
+                    let a=la_highway_count(path,h)
+                    let b=la_highway_count(other,h)
+                    if a<=0 || b<=0 || a>10000 || b>10000 {return false}
+                    total+=a+b
+                    peak=std.num.max(peak,a+b)
+                }
+                if total!=path.daily || peak>path.peak || (day==1 && peak!=path.peak) {return false}
+            }
+        }
+    }
+    previous==LA_FLOW_LINKS
+}
+
+pub fn main()->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Clock} {
+    let data=try {std.sys.Fs.read_regular_bounded_nofollow("la-regional-roads.bin",LA_REGIONAL_ROAD_BYTES)?}
+        catch {std.sys.IoError{..}=>return 1}
+    let raw=try {std.sys.Fs.read_regular_bounded_nofollow("la-regional-traffic.bin",LA_REGIONAL_TRAFFIC_BYTES)?}
+        catch {std.sys.IoError{..}=>return 1}
+    let roads=data.view_of()
+    let survey=raw.view_of()
+    if !la_regional_roads_valid(roads) || !la_regional_traffic_valid(survey) {return 2}
+    let cache=Vec.filled(1280*832,0u32)
+    let view=Vec.filled(1280*832,0u32)
+    let saved=Vec.filled(1280*832,0u32)
+    let depth=Vec.filled(1280*832,0u16)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    if !la_probe_highways(roads,survey) {return 11}
+    let samples=0i64
+    for index in 0i32..14 {
+        let v=match index {
+            0=>LaView{east: -1288.0,north: -8814.0,zoom:0.019},
+            1=>LaView{east: -1288.0,north: -814.0,zoom:0.038},
+            2=>LaView{east: -1375.0,north: -250.0,zoom:0.36},
+            3|4=>LaView{east: -17647.0,north: -2258.0,zoom:1.0},
+            5=>LaView{east: -11776.0,north: -13590.0,zoom:2.0},
+            6=>LaView{east: -17647.0,north: -2258.0,zoom:4.0},
+            7=>LaView{east: -17647.0,north: -2258.0,zoom:6.0},
+            8=>LaView{east: -1375.0,north: -250.0,zoom:0.22},
+            9=>LaView{east: -1375.0,north: -250.0,zoom:0.30},
+            10=>LaView{east: -1375.0,north: -250.0,zoom:0.13},
+            11=>LaView{east: -3702.0,north: -13847.0,zoom:0.75},
+            12=>LaView{east: -3702.0,north: -13847.0,zoom:1.7},
+            _=>LaView{east: -3702.0,north: -13847.0,zoom:8.0}
+        }
+        let active=if index==2 || index==9 {7u32} else {0}
+        let day=if index==0 || index==2 || index==4 || index==6 || index==8 || index==10 || index==12 {0i32} else {256}
+        let ms=if day==0 {1798513200000i64} else {1798473600000}
+        let backing=if day==0 {0x17171fu32} else {0xb9ac97u32}
+        for p in mut cache {p=backing}
+        if la_regional_roads(mut cache,roads,v,day,active)==0 {return 3}
+        let initial=0i32
+        // Sweep 48 non-repeating times per camera after the jump check.
+        for step in 0i32..53 {
+            let time=if step>=5 {1798513200000i64+(step-5).to_i64()*3827107}
+                else {match step {1=>ms+2000,2=>ms-18000000,_=>ms}}
+            for i in 0u64..view.len() {
+                view[i]=cache[i]
+                depth[i]=if step==4 {1u16} else {0}
+            }
+            let start=std.sys.Clock.now()
+            let count=la_regional_traffic(mut view,depth,roads,survey,v,time,day,active)
+            let us=(std.sys.Clock.now()-start)/1000
+            let changed=0i32
+            let outside=0i32
+            let painted=0i32
+            for i in 0u64..view.len() {
+                if view[i]>0xffffff {return 4}
+                if step==0 {saved[i]=view[i]}
+                if saved[i]!=view[i] {changed+=1}
+                if view[i]!=cache[i] {
+                    painted+=1
+                    if cache[i]==backing {outside+=1}
+                    if active!=0 {
+                        let q=la_ground(v,(i%1280).to_f64(),(i/1280).to_f64())
+                        if la_regional_owned(q.x,q.y,active) {return 8}
+                    }
+                }
+            }
+            if step==0 {initial=count}
+            if step==3 && (changed!=0 || count!=initial) {return 9}
+            if step==4 && (count!=0 || painted!=0) {return 10}
+            if outside!=0 {return 12}
+            if step>=5 {samples+=painted.to_i64()}
+            if step>1 || index>=6 {continue}
+            let frame=2*index+step
+            std.sys.Stdio.eprintln("LA ${frame} · ${count} cars · ${painted} painted · ${changed} changed · ${outside} outside · ${us} us")
+            let expected=[419i32,420,961,961,68,66,253,255,219,219,155,155]
+            if count!=expected[frame.to_u64()] || (step==1 && changed<300) {return 5}
+            let _=project(mut pix,view,mut keys,mut tiles)
+            if !ascii_frame(pix) {return 6}
+            if ppm_frame("la-road-${frame}.ppm",pix)!=0 {return 7}
+        }
+    }
+    std.sys.Stdio.eprintln("LA regional sweep · 672 frames · ${samples} changed samples on roads")
+    if samples<900000 {return 13}
+    0
+}
