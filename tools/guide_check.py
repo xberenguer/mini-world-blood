@@ -85,7 +85,7 @@ def drive_shots():
 def weather_shots():
     """Keep each illustrated observation tied to its exact place and clock."""
     result = {}
-    for sheet in ("weather", "vegas-weather", "vegas-gauge"):
+    for sheet in ("weather", "vegas-weather", "vegas-gauge", "vegas-valley"):
         for row in (ROOT / f"tools/{sheet}-shots.txt").read_text().splitlines():
             name, *fields = row.split()
             require(re.fullmatch(r"weather-(earth|la|drive|vegas)-[a-z0-9-]+", name)
@@ -94,11 +94,13 @@ def weather_shots():
             require(0 <= col < col+w <= 512 and 1 <= line < line+h <= 237, name)
             require(0 <= poster < count <= 160 and 1 <= fps <= 99 and count*w*h <= 1600000, name)
             require(1 <= step <= 604800000 and 1577836800000 <= ms <= ms+(count-1)*step <= 4102444800000, name)
-            if sheet in ("vegas-weather", "vegas-gauge"):
+            if sheet in ("vegas-weather", "vegas-gauge", "vegas-valley"):
                 require(name.startswith("weather-vegas-") and (not scale or (sheet == "vegas-weather" and scale == [0])), name)
                 if sheet == "vegas-gauge":
                     require((x, y) == (4069, -4620) and
                             1706988600000 <= ms <= ms+(count-1)*step <= 1707177600000, name)
+                elif sheet == "vegas-valley":
+                    require(-37888 <= x <= 25088 and -21504 <= y <= 19840, name)
                 else:
                     require(-12486 <= x <= 7226 and -3328 <= y <= 4736, name)
                 url = f"?map=survey#view={ms},{x},{y}" + ("" if scale == [0] else ",wx")
