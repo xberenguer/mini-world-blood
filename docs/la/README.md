@@ -6,7 +6,7 @@ and open it in a recent desktop browser. The file works offline. No install,
 account or local artwork is needed. Start at City Hall at 2 PM Pacific on
 December 27, 2026. **Live** returns to the current time in Los Angeles.
 
-Choose **February 2024 · Weather** to open a scene with archived conditions and press **Play**. Try the [Coliseum races](COLISEUM.md#a-saturday-race-before-the-february-2024-storm), [I-405 flooding](SAWTELLE.md) and [LA River](SEPULVEDAGROUND.md). Compare [all four viewers](../world/WEATHER.md) at the same time.
+Choose **February 2024 · Weather** to open a scene with archived conditions and press **Play**. Try the [Coliseum races](COLISEUM.md#a-saturday-race-before-the-february-2024-storm), [I-405 flooding](SAWTELLE.md), [LA River](SEPULVEDAGROUND.md), [Long Beach sandbag pickup](VETERANS.md) and [Ballona Creek](BALLONA.md). Compare [all four viewers](../world/WEATHER.md) at the same time.
 
 <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1057000,-265000,2350"><img src="../gallery/la-skyline.webp" alt="Daylight on the glass and granite towers of the Financial District" width="100%"></a>
 
