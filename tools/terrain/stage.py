@@ -40,8 +40,8 @@ STREETS_BASE = "https://github.com/xberenguer/mini-world-blood/releases/download
 STREETS_ARCHIVE = (1252516, "e4063d80c28ed4dfc1ab88451bc6835347eb9ef0e3f3cafb181f4ead96dbf799")
 STREETS_KEY = STREETS_DIR + "/" + STREETS[0]
 STREETS_MARKER = f'data-streets="{STREETS_DIR}"'
-INFILL_BASE = "https://github.com/xberenguer/mini-world-blood/releases/download/vegas-east-buildings-20261229"
-INFILL_ARCHIVE = (256522, "5d817168cc1c1b806984497215e16700a0d1aafc9df5c00e8ecacc2a01134812")
+INFILL_BASE = "https://github.com/xberenguer/mini-world-blood/releases/download/vegas-rim-buildings-20261229"
+INFILL_ARCHIVE = (332470, "aeb48be27c145ed25e4478a1e9b0648ef522e10727dcb74b922a012472ad6404")
 INFILL_KEY = INFILL_DIR + "/" + INFILL[0]
 INFILL_MARKER = f'data-infill="{INFILL_DIR}"'
 ARCHIVES = {
@@ -144,7 +144,7 @@ def infill_pins():
     if (INFILL[0] != "mountain-infill.bin" or type(INFILL[1]) is not int or
             not 43044 < INFILL[1] <= 1048576 or (INFILL[1] - 43044) % 8 or
             not re.fullmatch("[0-9a-f]{64}", INFILL[2]) or INFILL_DIR != "mountain-infill-" + INFILL[2]):
-        raise ValueError("Check the eastern building edition")
+        raise ValueError("Check the regional building edition")
     return checked_pins([(INFILL_KEY, *INFILL[1:])], {INFILL_KEY: INFILL_ARCHIVE})
 
 
@@ -342,7 +342,7 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
                     "Private roads are shown for context only.<br>Regional elevation from USGS 3DEP.")
             if infill:
                 page = page.replace(STREETS_MARKER, STREETS_MARKER + " " + INFILL_MARKER)
-                page = page.replace("view.js?v=20261229a", "view.js?v=20261229b")
+                page = page.replace("view.js?v=20261229a", "view.js?v=20261229c")
                 page = page.replace("Regional elevation from USGS 3DEP.",
                     "Eastern buildings checked against USDA NAIP 2024.<br>Regional elevation from USGS 3DEP.")
             if homes:

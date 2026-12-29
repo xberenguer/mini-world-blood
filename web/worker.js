@@ -73,9 +73,9 @@ function streetAdvertised() {
 // VLB1 is supplemental. Require the surveyed streets and lots that
 // the preparation masks were checked against, including after fallback.
 const infillFile = {
-  bytes: 422276,
-  crc32c: 0x802682d7,
-  sha256: '1c12935caaad23dff412d47237c35677d8d647aa3b22ddb606ab3ba84457e10c',
+  bytes: 536028,
+  crc32c: 0xf8ddebc7,
+  sha256: 'b60b37a0d99c10368983c01e4e17bf82f52b7ced43c56bb47927dbc52aa1bb2e',
 };
 let offeredInfill, infillProbe = 48, supportsInfill = false;
 function infillAdvertised() {
@@ -918,7 +918,7 @@ async function loadEdition(illustrated, signal) {
 
 async function start(canvas, edition, illustrated) {
   screen = canvas?.getContext('2d', { alpha: false });
-  const code = infillAdvertised() ? './vegas.wasm?v=20261229b'
+  const code = infillAdvertised() ? './vegas.wasm?v=20261229c'
     : streetAdvertised() ? './vegas.wasm?v=20261229a'
     : detailAdvertised() ? './vegas.wasm?v=20261228e'
     : offerRim && offeredHomes === 'lots-' + nextLots.sha256 ? './vegas.wasm?v=20261228d'

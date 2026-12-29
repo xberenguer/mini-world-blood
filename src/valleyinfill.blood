@@ -3,16 +3,19 @@ namespace projector
 // VLB1 adds only measured gaps on top of a particular VLT1/VST1 pair.
 // Neither a legacy road survey nor VLT1 alone enables the inner spans.
 // Overture Maps, Microsoft and © OpenStreetMap contributors (ODbL).
-const INFILL_FOOTPRINTS:u32=8217
-const INFILL_SPANS:u32=47404
-const INFILL_SAMPLES:u32=205203
-const INFILL_CRC:u32=0x802682d7
+// Preserve the smaller 8,217-building release, including its original
+// checksum. A mixed header or a raw truncation never selects that edition.
+const EAST_BYTES:u64=422276
+const INFILL_FOOTPRINTS:u32=10906
+const INFILL_SPANS:u32=61623
+const INFILL_SAMPLES:u32=265413
+const INFILL_CRC:u32=0xf8ddebc7
 
 @inline
 fn infill_limit()->u64 {LOT_START+8*INFILL_SPANS.to_u64()}
 
 @inline
-fn infill_size(n:u64)->bool {n==infill_limit()}
+fn infill_size(n:u64)->bool {n==EAST_BYTES || n==infill_limit()}
 
 fn infill_pair(streets:u64,lots:u64)->bool {
     streets==VALLEY_STREET_MAX && lots==lot_next_size()
@@ -27,11 +30,14 @@ fn infill_east(x:i32,y:i32,w:i32,h:i32)->bool {
 
 fn valley_infill_valid(data:[u8])->bool {
     if !infill_size(data.len()) {return false}
-    let header=[0x31424c56u32,128,84,INFILL_FOOTPRINTS,INFILL_SPANS,INFILL_SAMPLES,256,8]
+    let east=data.len()==EAST_BYTES
+    let header=if east {[0x31424c56u32,128,84,8217,47404,205203,256,8]}
+        else {[0x31424c56u32,128,84,INFILL_FOOTPRINTS,INFILL_SPANS,INFILL_SAMPLES,256,8]}
     for i in 0u64..8 {
         if std.bytes.load_u32_le(data,4*i)!=header[i] {return false}
     }
-    std.hash.crc32c(data)==INFILL_CRC && lot_rows(data,40,true)
+    let crc=if east {0x802682d7u32} else {INFILL_CRC}
+    std.hash.crc32c(data)==crc && lot_rows(data,40,true)
 }
 
 // The original city uses a sliding, already exposed crop. Prepare a
@@ -44,7 +50,7 @@ const EAST_SURFACE:u32=0x1000000
 
 struct EastHouses {
     ink:Vec<u32>=Vec.filled(0,0u32)
-    ids:[i32;30]=[0i32;30]
+    ids:[i32;30]=[0i32;30],bytes:u64=0
     minute:i64= -1,clouds:i32= -1,left:i32=0,top:i32=0
 }
 
@@ -70,10 +76,11 @@ fn east_prepare(mut east:EastHouses,data:[u8],climate:[u8],left:i32,top:i32,now:
     }
     let minute=now/60000
     let clouds=ridge_clouds(sky)
-    let change=east.minute!=minute || east.clouds!=clouds.cover
+    let change=east.minute!=minute || east.clouds!=clouds.cover || east.bytes!=data.len()
     if !change && east.left==left && east.top==top {return false}
     if change {
         for i in 0u64..30 {east.ids[i]=0}
+        east.bytes=data.len()
         east.minute=minute
         east.clouds=clouds.cover
     }

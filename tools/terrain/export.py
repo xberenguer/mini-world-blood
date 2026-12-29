@@ -18,7 +18,7 @@ DETAILS = ("mountain-details.bin", 23180, "f87797b44e6cfedf0f73fb472ea114b23e31b
 DETAILS_DIR = "mountain-details-" + DETAILS[2]
 STREETS = ("mountain-streets.bin", 2567228, "c2b1a870b511854a6db22d2f5992c605574e41a2e5a7f30263f375bd64fe8b1f")
 STREETS_DIR = "mountain-streets-" + STREETS[2]
-INFILL = ("mountain-infill.bin", 422276, "1c12935caaad23dff412d47237c35677d8d647aa3b22ddb606ab3ba84457e10c")
+INFILL = ("mountain-infill.bin", 536028, "b60b37a0d99c10368983c01e4e17bf82f52b7ced43c56bb47927dbc52aa1bb2e")
 INFILL_DIR = "mountain-infill-" + INFILL[2]
 
 # Raw local names match ridge_load. Public names are bound to decoded content.

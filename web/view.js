@@ -65,7 +65,7 @@ const streetTag = region && regionVersion === '20261228c' ? document.documentEle
 const streetEdition = /^mountain-streets-[0-9a-f]{64}$/.test(streetTag) ? streetTag : undefined;
 const infillTag = streetEdition && lotEdition ? document.documentElement.dataset.infill : undefined;
 const infillEdition = /^mountain-infill-[0-9a-f]{64}$/.test(infillTag) ? infillTag : undefined;
-const workerPath = infillEdition ? './worker.js?v=20261229b' : streetEdition ? './worker.js?v=20261229a' : detailEdition ? './worker.js?v=20261228e' : lotEdition ? './worker.js?v=20261228d' :
+const workerPath = infillEdition ? './worker.js?v=20261229c' : streetEdition ? './worker.js?v=20261229a' : detailEdition ? './worker.js?v=20261228e' : lotEdition ? './worker.js?v=20261228d' :
   regionVersion === '20261228c' ? './worker.js?v=20261228c' : './worker.js';
 const worker = new Worker(new URL(workerPath, import.meta.url));
 const tell = data => worker.postMessage(data);
