@@ -6,7 +6,7 @@ test "South road additional tracks preserve the original streams and fit one sig
     for id in 0i32..SOUTH_ROUTES {
         let r=south_route(id)
         let fallback=id==SOUTH_I15_SB || id==SOUTH_I15_NB
-        assert south_tracks(r)==r.lanes+(if fallback {0i32} else {1})
+        assert south_tracks(r)==r.lanes+(if fallback {0i32} else if id>=SOUTH_KLAS_IN {2} else {1})
         for lane in 0i32..south_tracks(r) {
             let q=south_queue(r,lane)
             let k=(q.stream-400).to_u64()
@@ -20,14 +20,23 @@ test "South road additional tracks preserve the original streams and fit one sig
                 // First to twenty-fifth ticket, even at opposite jitter limits.
                 assert 24*slot-slot/3>=SOUTH_CYCLE
                 assert 23*SOUTH_HEADWAY+q.speed/4<SOUTH_GREEN
-                assert r.gates[0].metre>south_track_first(r,lane)
+                let start=south_track_first(r,lane)
+                let stop=south_track_last(r,lane)
+                if lane==2 && id==SOUTH_KLAS_IN {
+                    assert r.gates[1].metre<start && r.gates[2].metre>start
+                } else {assert r.gates[0].metre>start}
+                let protected=false
+                for g in r.gates[..r.stops] {
+                    if g.metre>start && g.metre<stop {protected=true}
+                }
+                assert protected
                 assert !fallback
                 count+=1
             }
             assert q.duration-q.origin+q.span+slot<SOUTH_EVENT_TAIL
         }
     }
-    assert count==12
+    assert count==14
     let airport=south_route(SOUTH_KLAS_OUT)
     assert south_track_first(airport,1)==984 && terminal_start(airport,0)==360000
     assert south_track_last(south_route(SOUTH_KLAS_IN),1)==2051
@@ -45,7 +54,8 @@ test "South road queue slots stay disjoint with and without the surveyed freeway
             for lane in 0i32..south_tracks(r) {
                 let slot=south_book_slot(id,lane,through)
                 if slot<0 {
-                    assert !through && (id==SOUTH_TROP_EAST_EB || id==SOUTH_TROP_EAST_WB) && lane==2
+                    assert lane==2 && (id>=SOUTH_KLAS_IN ||
+                        (!through && (id==SOUTH_TROP_EAST_EB || id==SOUTH_TROP_EAST_WB)))
                     cold+=1
                     continue
                 }
@@ -55,7 +65,7 @@ test "South road queue slots stay disjoint with and without the surveyed freeway
                 if id>=SOUTH_TROP_EAST_EB && lane==2 {assert slot==10 || slot==11}
             }
         }
-        assert cold==(if through {0i32} else {2})
+        assert cold==(if through {2i32} else {4})
         for id in SOUTH_TROP_EAST_EB..SOUTH_ROUTES {
             assert !used[(id*SOUTH_BOOK_LANES+2).to_u64()]
         }
@@ -134,19 +144,21 @@ test "South road station cuts use directional through positions and preserve the
     // on 1007546300 south of Tropicana. Coordinates are model estimates
     // in cm from the survey axis, not measured lane widths.
     let cut=[1355i32,3182,0,0,3396,867,1664,3028,715,2489,2259,434,1497,1965]
-    let left=[-525i32,-175,0,0,-525,-525,-525,-730,-175,-175,-350,-175,-175,-350]
+    let left=[-525i32,-175,0,0,-525,-525,-525,-730,-175,-175,-350,-175,-525,-350]
     for id in 0i32..SOUTH_ROUTES {
         let k=id.to_u64()
         let r=south_route(id)
         let d=south_demand(r,south_clock(1798507800000,(0,0)))
         // Inverse ratio of dispatch frequencies before saturation.
         let base=r.lanes*SOUTH_EXTRA_SLOT
-        let total=base+(south_tracks(r)-r.lanes)*r.slot
+        let total=base+(r.tracks-r.lanes)*r.slot
         assert d.bonus*total<=10000*base && (d.bonus+1)*total>10000*base
         if cut[k]==0 {assert d.bonus==10000;continue}
         for lane in 0i32..south_tracks(r) {
             assert south_track_first(r,lane)<cut[k] && cut[k]<south_track_last(r,lane)
-            let i=if r.lanes==2 {
+            let i=if id>=SOUTH_KLAS_IN {
+                if lane==2 {0i32} else {lane+1}
+            } else if r.lanes==2 {
                 if lane==0 {0i32} else if lane==1 {2} else {1}
             } else if id==SOUTH_SINATRA_SB {1-lane} else {lane}
             let cm=100.0*south_position(r,lane,cut[k].to_f64(),d)

@@ -20,7 +20,7 @@ fn south_clock(phase:i64,pressure:(i32,i32))->SouthClock {
 struct SouthDemand {
     before:i32,current:i32,after:i32,elapsed:i32
     event:ArenaGame=ArenaGame{},route:i32=0,stadium:StadiumWindow=StadiumWindow{}
-    shift:StripShift=StripShift{},site:i32=0,bonus:i32=10000
+    shift:StripShift=StripShift{},site:i32=0,bonus:i32=10000,excess:SouthExcess=SouthExcess{}
 }
 
 // Keep the fixture until the last possible pre-end ticket leaves the
@@ -62,8 +62,13 @@ fn south_demand(r:SouthRoad,c:SouthClock)->SouthDemand {
     // Opening an additional track does not imply extra spectators.
     let bonus=if r.tracks>r.lanes {10000*r.lanes*SOUTH_EXTRA_SLOT/south_slot_weight(r)} else {10000}
     let surge=south_surge(r.id,c)*bonus/10000
-    SouthDemand{before:south_rate(r,c.before,surge),current:south_rate(r,c.current,surge),
+    let d=SouthDemand{before:south_rate(r,c.before,surge),current:south_rate(r,c.current,surge),
         after:south_rate(r,c.after,surge),elapsed:c.elapsed,bonus:bonus}
+    if south_airport_section(r) {
+        d.excess=SouthExcess{before:south_airport_excess(r,c.before),current:south_airport_excess(r,c.current),
+            after:south_airport_excess(r,c.after)}
+    }
+    d
 }
 @inline
 fn south_chance(d:SouthDemand,age:i32)->i32 {
@@ -248,7 +253,14 @@ fn south_split(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sou
     // A track beginning at a downstream merge does not enter through
     // the surveyed upstream intersection or inherit its reservations.
     let entry=if q.origin>0 {-1i32} else {south_entry(road.id)}
+    let begin_gate=0u64
     let gates=road.stops
+    let section=lane==2 && south_airport_section(road)
+    let rates=if section {south_airport_demand(demand)} else {demand}
+    if section {
+        let start=south_track_first(road,lane)
+        while begin_gate<gates && road.gates[begin_gate].metre<=start {begin_gate+=1}
+    }
     if lane>=road.lanes {
         let end=south_track_last(road,lane)
         while gates>0 && road.gates[gates-1].metre>end {gates-=1}
@@ -259,7 +271,7 @@ fn south_split(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sou
     let storage=[24i32;10]
     let previous=[SignalStop{crossing: -4000000};10]
     let space=[-4000000i32;240]
-    for i in 0u64..gates {
+    for i in begin_gate..gates {
         // The centre stops three metres short of the surveyed line.
         line[i]=south_duration(road.gates[i].metre-3,speed)
         // Keep the Valley View turn decision and both possible work
@@ -268,10 +280,10 @@ fn south_split(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sou
             (road.id==SOUTH_STRIP_NB && (i==6 || i==7))
         let turn=(road.id==WEST_ROAD_FIRST || road.id==WEST_ROAD_FIRST+1) && i==1
         if !work && !turn {
-            let begin=if i==0 {q.origin} else {line[i-1]}
+            let begin=if i==begin_gate {q.origin} else {line[i-1]}
             run[i]=line[i]-begin-7000
         }
-        if i>0 || entry>=0 {
+        if i>begin_gate || entry>=0 {
             let block=road.gates[i].metre-(if i==0 {0} else {road.gates[i-1].metre})
             storage[i]=std.num.clamp((block-56)*10/107,1,24)
         }
@@ -299,7 +311,7 @@ fn south_split(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sou
             if at>= -SOUTH_EVENT_TAIL && at<demand.shift.finish {continue}
         }
         let draw=if merge {tropicana_inlet(demand,lane,age,ticket,random,stream,spacing)} else {random}
-        if !road_admitted(age,horizon,draw,demand,record,mut life) {continue}
+        if !road_admitted(age,horizon,draw,rates,record,mut life) {continue}
         let travel=age+q.origin
         let ride=SouthRide{ticket:ticket,travel:travel}
         // The upstream release and local time now share route chainage.
@@ -318,7 +330,7 @@ fn south_split(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sou
         let second_block=StripDelay{}
         let leaving=split && ticket==take
         let stops=if leaving {1u64} else {gates}
-        for i in 0u64..stops {
+        for i in begin_gate..stops {
             if working && i==plan.exit {
                 // The surviving OYO lane passes workers on the median
                 // at an estimated 40% of the normal group speed.
