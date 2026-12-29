@@ -1,0 +1,202 @@
+'use strict';
+// Optional Playwright check on a fresh, temporary browser context.
+// node tests/earth-browser.cjs /path/to/Earth.html (or the staged index.html)
+const assert = require('node:assert/strict');
+const {readFileSync,createReadStream} = require('node:fs');
+const {createServer} = require('node:http');
+const {dirname,join} = require('node:path');
+const {pathToFileURL} = require('node:url');
+const {chromium} = require('playwright');
+const file = process.argv[2], html = readFileSync(file,'utf8');
+const archives = [...html.matchAll(/data-archive="([a-f0-9]{64})"/g)].map(m => m[1]+'.gz');
+const hosted = archives.length>0;
+const weather = html.includes('data-size="2076616"');
+let url = pathToFileURL(file).href;
+const seen = new Set();
+let block = '';
+async function serve() {
+  const app = createServer((req,res) => {
+    const folder = '/earth/', name = req.url.slice(folder.length);
+    if (req.method !== 'GET' || !req.url.startsWith(folder) ||
+        (name && (!archives.includes(name) || name===block))) return res.writeHead(404).end();
+    const stream = createReadStream(name ? join(dirname(file),name) : file);
+    stream.on('error',()=>res.destroy());
+    res.setHeader('Content-Type',name ? 'application/gzip' : 'text/html; charset=utf-8');
+    if (name) {
+      seen.add(name);
+      // Exercise both pre-decoded and ordinary gzip responses.
+      if (archives.indexOf(name)%2===0) res.setHeader('Content-Encoding','gzip');
+    }
+    stream.pipe(res);
+  });
+  await new Promise((resolve,reject)=>app.once('error',reject).listen(0,'127.0.0.1',resolve));
+  url = 'http://127.0.0.1:'+app.address().port+'/earth/';
+  return app;
+}
+const digest = page => page.evaluate(async () => {
+  const rgba = document.querySelector('canvas').getContext('2d').getImageData(0,0,2560,1664).data;
+  const header = new TextEncoder().encode('P6\n2560 1664\n255\n');
+  const ppm = new Uint8Array(header.length+2560*1664*3);
+  ppm.set(header);
+  for (let i=0,j=header.length; i<rgba.length; i+=4) {
+    ppm[j++]=rgba[i]; ppm[j++]=rgba[i+1]; ppm[j++]=rgba[i+2];
+  }
+  return [...new Uint8Array(await crypto.subtle.digest('SHA-256',ppm))]
+    .map(v=>v.toString(16).padStart(2,'0')).join('');
+});
+const state = p => p.evaluate(()=>({...document.querySelector('#canvas').dataset}));
+async function settle(p,prev=0) {
+  await p.waitForFunction(last=>{
+    const d=document.querySelector('#canvas').dataset;
+    return (+d.frame>last && d.draft==='false') || document.querySelector('#note').textContent.includes('Could not');
+  },prev,{timeout:20000});
+  assert.equal(await p.textContent('#note'),'');
+  return state(p);
+}
+async function change(p,action) {
+  const f = +(await state(p)).frame;
+  await action();
+  return settle(p,f);
+}
+const epoch='1707170160000', control='1707774960000';
+const start = '#view='+epoch+',35000000,-117000000,11700000,1';
+const base = '85a40f7ae2cc343ec7bbe8944d1a47718c56ad5c2ed3688be8cb6c4d684851ec';
+// A known screen ray intersects the same ground point after a wheel step.
+function ray(view,x,y) {
+  const rad=Math.PI/180, h=+view.alt/6371008.8, d=h*(2+h), a=+view.lat*rad/1e6;
+  const u=(x-640)/970, v=(416-y)/970, t=d/(1+h+Math.sqrt(1-d*(u*u+v*v)));
+  const localX=t*u, localY=t*v, z=1+h-t;
+  return [Math.asin(Math.sin(a)*z+Math.cos(a)*localY)/rad,
+    +view.lon/1e6+Math.atan2(localX,Math.cos(a)*z-Math.sin(a)*localY)/rad];
+}
+async function test(browser) {
+  const errors = [];
+  const ctx = await browser.newContext({viewport:{width:1280,height:832},offline:!hosted,hasTouch:true});
+  ctx.on('request',req => {
+    if (/^https?:/.test(req.url()) && !(hosted && req.url().startsWith(url))) errors.push('external request');
+  });
+  const open = async fragment => {
+    const p = await ctx.newPage();
+    p.on('pageerror',e=>errors.push(e.message));
+    await p.goto(url+fragment);
+    await settle(p);
+    return p;
+  };
+  let p = await open(start);
+  const first = await state(p);
+  assert.equal(first.ms,epoch);
+  assert.equal(first.weather,weather ? '1' : '0');
+  assert.equal(first.frame,'1');
+  assert.equal(await digest(p),weather ?
+    '3e3b3a28cd363c817a83f56e689c6542e68aab5d040fe27424d56f20ed34c7f1' : base);
+  if (weather) {
+    await change(p,()=>p.click('#clouds'));
+    assert.equal(await digest(p),base);
+    const dry = await change(p,()=>p.selectOption('#archive',control));
+    assert.equal(dry.ms,control);
+    assert.equal(await digest(p),'515a389bf13886c1d2d030082e86d15c58fa60ff61442eb15c09d7cd431508d7');
+    await change(p,()=>p.selectOption('#archive',epoch));
+    await change(p,()=>p.selectOption('#place','mojave'));
+    assert.equal(await digest(p),'191cc1d90b3f623a91780aa0ed31c3aeb67ca686cacc5de68c901446fc6e0827');
+  }
+  await change(p,()=>p.fill('#date','2024-02-06'));
+  assert.equal((await state(p)).weather,'0');
+  assert.match(await p.textContent('#source'),/No observations/);
+  assert.equal(await p.isVisible('#la'),hosted);
+  if (hosted) {
+    const city = await change(p,()=>p.selectOption('#place','la'));
+    assert.equal(await p.getAttribute('#la','href'),'../la/#view='+city.ms+',0,0,380');
+    const vegas = await change(p,()=>p.selectOption('#place','vegas'));
+    assert.equal(await p.getAttribute('#vegas','href'),'../#view='+vegas.ms+',382,196');
+    assert.equal(await p.getAttribute('#drive','href'),'../drive/#drive='+vegas.ms+',0,7000');
+    assert.equal(seen.size,archives.length);
+  }
+  await change(p,()=>p.click('#home'));
+  await p.focus('#canvas');
+  const right = await change(p,()=>p.keyboard.press('ArrowRight'));
+  assert(+right.lon>-117000000);
+  await change(p,()=>p.keyboard.press('Home'));
+  const box = await p.locator('#canvas').boundingBox();
+  await p.evaluate(()=>{
+    const canvas=document.getElementById('canvas');
+    canvas.addEventListener('wheel',e=>{
+      const b=canvas.getBoundingClientRect();
+      window.anchor=[(e.clientX-b.left)*1280/b.width,(e.clientY-b.top)*832/b.height];
+    },{once:true});
+  });
+  await p.mouse.move(box.x+box.width*.60,box.y+box.height*.48);
+  const zoom = await change(p,()=>p.mouse.wheel(0,-180));
+  assert(+zoom.alt<11700000 && +zoom.lon>-117000000,JSON.stringify(zoom));
+  const anchor = await p.evaluate(()=>window.anchor);
+  const a = ray(first,...anchor), b = ray(zoom,...anchor);
+  assert(Math.hypot(a[0]-b[0],a[1]-b[1])<.0001,JSON.stringify({a,b,anchor,zoom}));
+  const drag = await change(p,async()=>{
+    await p.mouse.down();
+    await p.mouse.move(box.x+box.width*.68,box.y+box.height*.49,{steps:8});
+    await p.mouse.up();
+  });
+  assert(+drag.lon<+zoom.lon);
+  assert(p.url().endsWith('#view='+[drag.ms,drag.lat,drag.lon,drag.alt,1].join(',')));
+  const afterDrag = await digest(p);
+  await p.reload();
+  await settle(p);
+  assert.equal(await digest(p),afterDrag);
+  const cdp = await ctx.newCDPSession(p);
+  const touch = (type,d)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:d ?
+    [1,-1].map((sign,id)=>({id,x:box.x+box.width/2+sign*d,y:box.y+box.height/2})) : []});
+  const pinch = await change(p,async()=>{
+    await touch('touchStart',40);
+    await touch('touchMove',60);
+    await touch('touchEnd',0);
+  });
+  await cdp.detach();
+  assert(+pinch.alt<+drag.alt);
+  await p.selectOption('#place','target');
+  assert(await p.isVisible('#coordinates'));
+  await p.fill('#lat','90.001');
+  assert(!await p.locator('#position').evaluate(form=>form.checkValidity()));
+  await p.fill('#lat','-3.141592');
+  await p.fill('#lon','180');
+  await p.fill('#alt','9000000');
+  const chosen = await change(p,()=>p.click('#position button[type=submit]'));
+  assert.deepEqual([+chosen.lat,+chosen.lon,+chosen.alt],[-3141592,-180000000,9000000]);
+  const fit = () => p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    const b=document.querySelector('canvas').getBoundingClientRect();
+    resolve(document.body.scrollWidth<=innerWidth && b.height>=140 && b.x>=-1 &&
+      b.right<=innerWidth+1 && b.top>0 && b.bottom<innerHeight && Math.abs(b.width/b.height-1280/832)<.002);
+  }))));
+  for (const [width,height] of [[320,560],[390,844],[571,480],[844,390],[980,680],[1280,800]]) {
+    await p.setViewportSize({width,height});
+    assert(await fit(),'Layout at '+width+'×'+height);
+  }
+  await p.click('#about');
+  assert(await p.isVisible('#info'));
+  await p.click('#close');
+  await p.close();
+  // The default path uses the worker-owned canvas where available.
+  p = await open('');
+  const idle = await state(p);
+  assert.deepEqual([idle.lat,idle.lon,idle.alt],['35000000','-117000000','11700000']);
+  await p.waitForTimeout(400);
+  assert.deepEqual(await state(p),idle);
+  await change(p,()=>p.click('#in'));
+  await p.close();
+  if (hosted && weather) {
+    block = archives[2];
+    p = await open(start);
+    assert.equal(await digest(p),base);
+    assert.match(await p.textContent('#source'),/unavailable/);
+    await p.close();
+  }
+  await ctx.close();
+  assert.deepEqual(errors,[]);
+  console.log('Earth browser controls, stationary camera, replay and sizing passed.',
+    hosted?'Hosted':'Offline',weather?'with clouds':'without clouds');
+}
+(async()=>{
+  const app = hosted && await serve();
+  try {
+    const browser = await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH});
+    try {await test(browser);} finally {await browser.close();}
+  } finally {if (app) app.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

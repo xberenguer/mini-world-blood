@@ -1,0 +1,97 @@
+'use strict';
+// node tests/earth.cjs /path/to/Earth.html (or the staged Earth index.html)
+// The exact release worker runs in memory. No web server or external access.
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const assert = require('node:assert/strict');
+const ascii = require('./printable.cjs');
+const file = process.argv[2], html = fs.readFileSync(file,'utf8');
+const requests = new Map();
+const files = [...html.matchAll(/<script type="application\/octet-stream" data-size="(\d+)" data-digest="([a-f0-9]{64})"(?: data-archive="([a-f0-9]{64})")?>([^<]*)<\/script>/g)]
+  .map(([,size,digest,archive,body]) => {
+    if (!archive) return {size:+size,digest,bytes:Buffer.from(body,'base64')};
+    assert.equal(body,'');
+    const href = 'https://example.invalid/earth/'+archive+'.gz';
+    requests.set(href,archive);
+    return {size:+size,href,digest};
+  });
+const clouds = files.length === 5;
+assert(clouds || files.length === 2);
+assert.equal(files[0].href,undefined);
+assert.equal(requests.size,files[1].href ? files.length-1 : 0);
+assert(html.includes(requests.size ? "connect-src 'self'" : "connect-src 'none'"));
+assert(!html.includes('__EARTH_'));
+assert.equal(html.match(/<script id="host" type="text\/plain">([\s\S]*?)<\/script>/)[1],
+  fs.readFileSync(path.join(__dirname,'../web/earth/worker.js'),'utf8'));
+globalThis.fetch = async (url,opts) => {
+  assert.deepEqual(opts,{mode:'same-origin',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
+  const archive = requests.get(url.href);
+  assert(archive,'Unlisted or repeated request');
+  requests.delete(url.href);
+  const wire = fs.readFileSync(path.join(path.dirname(file),archive+'.gz'));
+  assert.equal(crypto.createHash('sha256').update(wire).digest('hex'),archive);
+  return new Response(wire);
+};
+if (!globalThis.crypto) globalThis.crypto = crypto.webcrypto;
+let last;
+globalThis.self = globalThis;
+globalThis.postMessage = out => {last = out;};
+require('../web/earth/worker.js');
+
+async function ask(data,kind) {
+  last = null;
+  await self.onmessage({data});
+  assert.equal(last?.kind,kind,last?.message);
+  return last;
+}
+const storm = 1707170160000, clear = 1707774960000;
+const orbit = [1,35000000,-117000000,11700000,0,0];
+const noCloud = '85a40f7ae2cc343ec7bbe8944d1a47718c56ad5c2ed3688be8cb6c4d684851ec';
+const overcast = '3e3b3a28cd363c817a83f56e689c6542e68aab5d040fe27424d56f20ed34c7f1';
+
+async function frame(commands,ms=storm,weather=true,draft=false) {
+  const out = await ask({kind:'view',ms,commands,weather,draft},'frame');
+  assert.equal(out.ms,ms);
+  assert.equal(out.draft,draft);
+  assert.equal(!!out.weather,clouds && weather && [storm,clear].includes(ms) && out.alt>12500);
+  assert(ascii(out.bytes)>1000);
+  const rgb = Buffer.allocUnsafe(2560*1664*3);
+  for (let i=0,j=0; i<out.bytes.length; i+=4) {
+    rgb[j++] = out.bytes[i];
+    rgb[j++] = out.bytes[i+1];
+    rgb[j++] = out.bytes[i+2];
+  }
+  out.sha = crypto.createHash('sha256').update('P6\n2560 1664\n255\n').update(rgb).digest('hex');
+  delete out.bytes;
+  console.log(ms,out.lat,out.lon,out.alt,draft?'preview':'full',Math.round(out.elapsed)+'ms',out.sha);
+  return out;
+}
+(async () => {
+  assert.equal((await ask({kind:'start',files},'ready')).weather,clouds);
+  assert.equal(requests.size,0);
+  // Hashes of the native Blood renderer, including its binary PPM header.
+  const first = await frame([orbit]);
+  assert.equal(first.sha,clouds ? overcast : noCloud);
+  assert.equal((await frame([],storm,false)).sha,noCloud);
+  if (clouds) {
+    assert.equal((await frame([],clear)).sha,'515a389bf13886c1d2d030082e86d15c58fa60ff61442eb15c09d7cd431508d7');
+    assert.equal((await frame([[1,35100000,-117000000,560000,0,0]])).sha,
+      '191cc1d90b3f623a91780aa0ed31c3aeb67ca686cacc5de68c901446fc6e0827');
+    const date = await frame([[1,51000000,180000000,2800000,0,0]],clear);
+    assert.equal(date.lon,-180000000);
+    assert.equal(date.sha,'ca10e972ae33a63c08cd85724ff71148d5ad3811f02cbac1528589e398c9f007');
+  }
+  const other = await frame([orbit],storm+60000);
+  assert.equal(other.sha,(await frame([],storm+60000,false)).sha);
+  const preview = await frame([[2,780000,400000,730000,438000,9300000]],storm,true,true);
+  assert.notEqual(preview.lon,first.lon);
+  const reverse = await frame([[2,730000,438000,780000,400000,11700000]],storm,true,true);
+  assert.deepEqual([reverse.lat,reverse.lon,reverse.alt],orbit.slice(1,4));
+  assert.equal((await frame([orbit])).sha,first.sha);
+  const moved = await frame([[2,780000,400000,730000,438000,9300000]]);
+  const reopened = await frame([[1,moved.lat,moved.lon,moved.alt,0,0]]);
+  assert.equal(moved.sha,reopened.sha);
+  await ask({kind:'view',ms:storm,weather:true,draft:false,commands:Array(33).fill(orbit)},'error');
+  console.log('Earth worker, public survey, replay, camera and printable glyphs passed.');
+})().catch(e=>{console.error(e);process.exitCode=1;});

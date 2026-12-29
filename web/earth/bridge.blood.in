@@ -1,0 +1,159 @@
+namespace projector
+
+// The host supplies verified numerical inputs, UTC and gestures. Only a
+// complete printable frame crosses back, including during an active drag.
+extern service EarthHost {
+    fn read(part:i32,mut bytes:[u8])->i32="earth_web_read"
+    fn step(mut cmd:[i32])->i32="earth_web_step"
+    fn show(pixels:[u32],lat:i32,lon:i32,alt:i32,east:i32,north:i32,
+        vegas_x:i32,vegas_y:i32,weather:i32)="earth_web_show"
+}
+
+// Move a point on the visible sphere under a new screen position. Orient
+// the target ray in an equatorial frame, then solve its latitude rotation.
+// At the poles two solutions are possible. Prefer the nearer camera.
+// In space, wheel movement changes only altitude. Drags can still pan.
+fn earth_web_move(q:EarthView,x:f64,y:f64,tx:f64,ty:f64,alt:f64)->EarthView {
+    let next=EarthView{ms:q.ms,lat:q.lat,lon:q.lon,alt:std.f64.clamp(alt,50.0,15600000.0)}
+    if x==tx && y==ty && (next.alt==q.alt || (x==640.0 && y==416.0)) {return next}
+    let old=earth_lens(q)
+    let p=earth_ray(old,x,y)
+    let dx=tx-640.0
+    let dy=ty-416.0
+    if p.limb<0.0 {
+        if x==tx && y==ty {return next}
+        p=earth_ray(old,640.0,416.0)
+        dx=tx-x
+        dy=ty-y
+    }
+    let base=earth_lens(EarthView{ms:q.ms,lat:0.0,lon:0.0,alt:next.alt})
+    let r2=(dx*dx+dy*dy)*base.far/(EARTH_FOCAL*EARTH_FOCAL)
+    if r2>=1.0 {
+        let k=0.999999/std.f64.sqrt(r2)
+        dx*=k
+        dy*=k
+    }
+    let ray=earth_ray(base,640.0+dx,416.0+dy)
+    let z=ray.cos_lat*std.f64.cos(ray.lon*EARTH_RAD)
+    let e=ray.cos_lat*std.f64.sin(ray.lon*EARTH_RAD)
+    let n=std.f64.sin(ray.lat*EARTH_RAD)
+    let beta=std.f64.atan2(n,z)/EARTH_RAD
+    let sine=std.f64.sin(p.lat*EARTH_RAD)/std.f64.sqrt(z*z+n*n)
+    // A pole cannot follow a sideways drag on a north-up map. When the
+    // target latitude is unreachable, use finite changes of the meridian
+    // instead of introducing a quarter-turn at every pointer event.
+    if std.f64.abs(sine)>1.0 && std.f64.abs(e)>0.00000000001 {
+        let degrees=next.alt/(EARTH_RADIUS*EARTH_FOCAL*EARTH_RAD)
+        next.lat=std.f64.clamp(q.lat+(ty-y)*degrees,-90.0,90.0)
+        next.lon=earth_wrap(q.lon-(tx-x)*degrees)
+        return next
+    }
+    let angle=std.f64.asin(std.f64.clamp(sine,-1.0,1.0))/EARTH_RAD
+    let a=angle-beta
+    let b=(if angle<0.0 { -180.0} else {180.0})-angle-beta
+    if std.f64.abs(b)<=90.0 && (std.f64.abs(a)>90.0 || std.f64.abs(b-q.lat)<std.f64.abs(a-q.lat)) {a=b}
+    next.lat=std.f64.clamp(a,-90.0,90.0)
+    let phi=next.lat*EARTH_RAD
+    let horizontal=std.f64.cos(phi)*z-std.f64.sin(phi)*n
+    if std.f64.abs(e)+std.f64.abs(horizontal)>0.00000000001 {
+        next.lon=earth_wrap(p.lon-std.f64.atan2(e,horizontal)/EARTH_RAD)
+    }
+    next
+}
+
+// Every command consists of six signed words. Preserve their order when
+// multiple gestures arrive in the middle of the previous projection.
+fn earth_web_camera(q:EarthView,c:[i32])->EarthView {
+    if c[0]==1 {
+        return EarthView{ms:q.ms,lat:std.f64.clamp(c[1].to_f64()/1000000.0,-90.0,90.0),
+            lon:earth_wrap(c[2].to_f64()/1000000.0),alt:std.num.clamp(c[3],50,15600000).to_f64()}
+    }
+    let x=c[1].to_f64()/1000.0
+    let y=c[2].to_f64()/1000.0
+    if c[0]==2 {return earth_web_move(q,x,y,c[3].to_f64()/1000.0,c[4].to_f64()/1000.0,c[5].to_f64())}
+    if c[0]==3 {return earth_focus(q,x,y)}
+    q
+}
+
+// While a gesture continues, use the same rays and shading every four
+// samples, before conversion. The settled frame always uses the full grid.
+fn earth_web_preview(mut surface:[u32],data:[u8],q:EarthView,models:[u8],masks:[u8],scans:[u8]) {
+    let frame=earth_cloud_frame(q,models,masks,scans)
+    let lens=earth_lens(q)
+    let phase=mojave_phase(q.ms)
+    let air=roof_curve(q.alt/2200000.0)
+    for y in 0u64..208 {
+        for x in 0u64..320 {
+            let p=earth_ray(lens,(4*x+2).to_f64(),(4*y+2).to_f64())
+            let color=0x010307u32
+            if p.limb>=0.0 {
+                color=earth_ground(data,p,phase,air)
+                if frame.model!=0 || frame.mask!=0 || frame.scan.mask&4!=0 {
+                    let cloud=earth_cloud_grid(frame,p,models,masks)
+                    if frame.scan.mask&4!=0 {cloud=earth_local_cloud(frame,p,cloud,scans)}
+                    color=earth_cloud_light(color,p,cloud,frame)
+                }
+            }
+            let at=y*5120+x*4
+            for j in 0u64..4 {
+                for i in 0u64..4 {surface[at+j*1280+i]=color}
+            }
+        }
+    }
+}
+
+@export("earth_web_run")
+pub fn earth_browser()->i32 needs {EarthHost} {
+    let data=Vec.filled(EARTH_FILE,0u8)
+    if EarthHost.read(0,mut data)!=1 || !earth_valid(data) {return 1}
+    let models=Vec.filled(2*EARTH_MODEL_BYTES,0u8)
+    let masks=Vec.filled(2*EARTH_MASK_BYTES,0u8)
+    let scans=Vec.filled(2*REGION_SCAN_BYTES,0u8)
+    let bundled=EarthHost.read(1,mut models)==1
+    if bundled && (EarthHost.read(2,mut masks)!=1 || EarthHost.read(3,mut scans)!=1 ||
+            !earth_models_valid(models) || !earth_masks_valid(masks) || !region_scans_valid(scans)) {return 2}
+    let surface=Vec.filled(1280*832,0u32)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let rgba=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(512*238,0u64)
+    let q=EarthView{}
+    let cmd=[0i32;197]
+    while EarthHost.step(mut cmd)>0 {
+        q.ms=cmd[0].to_i64()*86400000+cmd[1].to_i64()
+        if q.ms<1577836800000 || q.ms>=4102444800000 || cmd[4]<0 || cmd[4]>32 {return 3}
+        for i in 0u64..cmd[4].to_u64() {q=earth_web_camera(q,cmd[5+6*i..11+6*i])}
+        // Preserve sub-step drags. A settled frame and its share link use
+        // exactly the same signed millionths of a degree as the native CLI.
+        if cmd[3]==0 {
+            q.lat=std.f64.round(q.lat*1000000.0)/1000000.0
+            q.lon=earth_wrap(std.f64.round(q.lon*1000000.0)/1000000.0)
+        }
+        let active=bundled && cmd[2]!=0 && (q.ms==1707170160000 || q.ms==1707774960000) && q.alt>12500.0
+        if cmd[3]!=0 {
+            if active {earth_web_preview(mut surface,data,q,models,masks,scans)}
+            else {earth_web_preview(mut surface,data,q,[],[],[])}
+        } else if active {
+            if !earth_cloud_surface(mut surface,data,q,models,masks,scans) {return 4}
+        } else if !earth_surface(mut surface,data,q) {return 4}
+        let changed=convert(mut pixels,surface,mut keys)
+        if changed<0 {return 4}
+        if changed>0 {
+            for i in 0u64..pixels.len() {
+                let c=pixels[i]
+                rgba[i]=0xff000000u32|((c&255)<<16)|(c&65280)|((c>>16)&255)
+            }
+        }
+        let east=0i32
+        let north=0i32
+        if q.lat>=33.4 && q.lat<=36.6 && q.lon>= -119.2 && q.lon<= -114.6 {
+            let utm=earth_weather_utm(q.lat,q.lon)
+            east=std.f64.round(utm.0).to_i32()
+            north=std.f64.round(utm.1).to_i32()
+        }
+        let pin=strip_xy(q.lat,q.lon)
+        EarthHost.show(rgba,std.f64.round(q.lat*1000000.0).to_i32(),std.f64.round(q.lon*1000000.0).to_i32(),
+            q.alt.to_i32(),east,north,std.f64.round(2.0*pin.x-1280.0).to_i32(),
+            std.f64.round(2.0*pin.y-832.0).to_i32(),if active {1} else {0})
+    }
+    0
+}
