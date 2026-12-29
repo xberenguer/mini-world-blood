@@ -1,0 +1,138 @@
+namespace projector
+
+test "LA wet regional streets preserve the amber overview and curb geometry" {
+    for day in [0u32,256] {
+        for tier in 0u64..6 {
+            for zoom in [0.25f64,1.25,7.0] {
+                let dry=la_regional_style(tier,zoom,day)
+                let s=dry
+                la_regional_film(mut s,day,la_wetness(0.0,1.0))
+                assert s.film==0.0 && s.road==dry.road && s.stripe==dry.stripe
+                la_regional_film(mut s,day,la_wetness(0.78,0.0))
+                assert s.light==dry.light && s.curb==dry.curb && s.radius==dry.radius
+                if zoom<=0.36 {assert s.film==0.0 && s.road==dry.road}
+                else {assert s.film>0.0 && s.road<dry.road && s.stripe<dry.stripe}
+            }
+        }
+    }
+}
+
+test "LA wet regional reflections stay on the same side of the lamp after a pan" {
+    let reference=0u32
+    for v in [LaView{zoom:4.0},LaView{east:7.4,north:6.5,zoom:4.0}] {
+        let s=la_regional_style(0,v.zoom,0)
+        la_regional_film(mut s,0,la_wetness(1.0,0.9))
+        let a=la_xy(v, -56.0,0.0,0.0)
+        let b=la_xy(v,128.0,0.0,0.0)
+        let row=la_regional_row(v,a,b,s)
+        let p=la_xy(v,36.75,0.0,0.0)
+        let x=p.x+row.dy*row.side
+        let y=p.y-row.dx*row.side+0.92*row.image
+        let ink=la_regional_glow(row,s,s.road,x-a.x,y-a.y)
+        let reversed=la_regional_row(v,b,a,s)
+        assert ink==la_regional_glow(reversed,s,s.road,x-b.x,y-b.y)
+        if reference!=0 {assert reference==ink}
+        reference=ink
+        let matte=s
+        matte.film=0.0
+        assert ink>la_regional_glow(row,matte,s.road,x-a.x,y-a.y)
+        s.walk=s.radius
+        assert la_regional_glow(row,s,s.road,x-a.x,y-a.y)==la_regional_glow(row,matte,s.road,x-a.x,y-a.y)
+    }
+}
+
+test "LA wet Sawtelle interpolation needs rain on the reported date and registered lanes" {
+    let rain=la_wetness(1.0,0.9)
+    let now=1707109920000i64
+    assert la_sawtelle_level(now,LaWetness{})==0.0
+    assert la_sawtelle_level(now,la_wetness(0.7,0.0))==0.0
+    assert la_sawtelle_level(1707109319999,rain)==0.0
+    assert la_sawtelle_level(1707110460000,rain)==0.0
+    assert la_sawtelle_level(now+86400000,rain)==0.0
+    assert la_sawtelle_level(now,rain)==1.0
+    let rising=la_sawtelle_level(1707109350000,rain)
+    assert rising>0.0 && rising<1.0 && rising==la_sawtelle_level(1707109359999,rain)
+    assert rising==la_sawtelle_level(1707110430000,rain)
+    assert la_sawtelle_link(417558,0x827e8539,0xd45)
+    assert la_sawtelle_link(417559,0x8376adf6,0xd61)
+    assert !la_sawtelle_link(417557,0x827e8539,0xd45)
+    assert !la_sawtelle_link(417558,0x827e8538,0xd45)
+    assert !la_sawtelle_link(417559,0x8376adf6,0xd60)
+    let s=la_regional_style(0,2.35,0)
+    s.standing=1.0
+    let station= -16936.0*0.70710678
+    assert la_sawtelle_water(s.road,s,station,0.4)!=s.road
+    for side in [ -1.0f64,1.0] {
+        assert la_sawtelle_water(s.road,s,station+190.0*side,0.4)==s.road
+    }
+}
+
+test "LA wet regional road pass isolates the extra water to the pinned 405 geometry" {
+    // One through link in its original slot. All other index ranges are
+    // empty. Production callers also validate the full data CRC at load.
+    let data=Vec.filled(LA_REGIONAL_ROAD_BYTES,0u8)
+    let header=[0x3153524cu32,32611,2026,320000,3712000,448000,3808000,
+        4000,32,24,6,6,2,883534,18500,20240703]
+    for i in 0u64..header.len() {std.bytes.store_u32_le_slice(mut data,4*i,header[i])}
+    for i in 0u64..768*6+1 {
+        std.bytes.store_u32_le_slice(mut data,64+4*i,if i<=427*6 {417558u32} else {417559})
+    }
+    let at=LA_REGIONAL_START+6*417558
+    let view=Vec.filled(1280*832,0u32)
+    let v=LaView{east: -18263.3,north: -1323.2,zoom:4.8}
+    let storm=1707109920000i64
+    for low in [0x827e8539u32,0x827e853a] {
+        std.bytes.store_u32_le_slice(mut data,at,low)
+        std.bytes.store_u32_le_slice(mut data,at+4,0xd45)
+        let samples=[0u32;4]
+        for i in 0u64..4 {
+            let rain=if i<2 {LaWetness{}} else {la_wetness(1.0,0.9)}
+            let ms=if i%2==0 {storm+86400000} else {storm}
+            assert la_regional_roads_wet(mut view,data,v,BasinLight{level:0},0,ms,rain)==1
+            assert view[0]==0 && view[400*1280+640]==0
+            samples[i]=view[416*1280+640]
+        }
+        assert samples[0]==samples[1] && samples[1]!=samples[2]
+        assert (samples[2]!=samples[3])==(low==0x827e8539)
+    }
+}
+
+test "LA wet regional traffic clips wakes to open depth and the correct bridge level" {
+    let plain=0x30313cu32
+    let wet=Vec.filled(1280*832,plain)
+    let dry=Vec.filled(wet.len(),plain)
+    let depth=Vec.filled(wet.len(),0u16)
+    let pin=LaVehiclePin{de:0.6,dn: -0.8}
+    let pass=RimPass{paint:17,ticket:1995}
+    let track=LaWetTrack{wet:la_wetness(1.0,0.9),speed:22.0,ms:1707109920000}
+    let span=LaRegionalBridge{a:MapPin{x:550.0,y:416.0},b:MapPin{x:730.0,y:416.0},half:45.0,under:2}
+    let decks=[LaDeck{};2]
+    let n=la_regional_cover(mut decks,[span],2)
+    assert n==1
+    for z in [1.25f64,4.8,7.0] {
+        let v=LaView{zoom:z}
+        for day in [0i32,256] {
+            assert !la_highway_weather(mut wet,depth,v,pin,pass,day,1.0,90.0,90.0,decks[..n],track)
+            for y in 370u64..460 {
+                for x in 590u64..690 {
+                    assert wet[y*1280+x]==plain
+                    if x%4==2 {depth[y*1280+x]=32}
+                }
+            }
+            assert la_highway_weather(mut wet,depth,v,pin,pass,day,1.0,90.0,90.0,[],track)
+            assert la_highway_paint(mut dry,depth,v,pin,pass,day,1.0,90.0,90.0,[])
+            let count=0i32
+            for y in 370u64..460 {
+                for x in 590u64..690 {
+                    let id=y*1280+x
+                    if wet[id]!=dry[id] {count+=1}
+                    if depth[id]!=0 {assert wet[id]==plain}
+                    depth[id]=0
+                    wet[id]=plain
+                    dry[id]=plain
+                }
+            }
+            assert count>0
+        }
+    }
+}
