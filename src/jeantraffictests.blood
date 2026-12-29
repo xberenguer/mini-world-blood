@@ -1,0 +1,322 @@
+namespace projector
+
+test "Jean is a world interval even without a Vegas tile or ordinary corridor window" {
+    let q=EarthView{lat:35.772907,lon: -115.332713,alt:4253.67}
+    let .Some(l)=atlas_drive_lens(q) else {assert false;return}
+    assert planet_window(q).n==183 && jean_window(l)
+    let p=AtlasTraffic{lens:l,jean:true}
+    assert atlas_road_visible(p) && atlas_traffic_tick(.Some(p),1798557071000)>=0
+    p.jean=false
+    assert !atlas_road_visible(p)
+    let below=planet_nevada(7165.0,11250.0,PLANET_NEAR)
+    assert !planet_window(below).near
+    let .Some(a)=atlas_drive_lens(below) else {assert false;return}
+    assert jean_window(a)
+    a.q=planet_nevada(7165.0,13300.0,PLANET_NEAR)
+    assert !jean_window(a)
+    assert !jean_registered([])
+}
+
+test "Jean three signed lanes transfer once, keep both old guard bands full and preserve the meters" {
+    for lane in -1i32..=1 {
+        let last=0.0f64
+        for i in 0i32..=250 {
+            let d=10.0*i.to_f64()
+            let w=jean_atlas(d,lane)
+            assert w>=last && w<=1.0
+            if d<=1800.0 {assert w==0.0}
+            if d>=2400.0 {assert w==1.0}
+            let vegas=1.0-w
+            assert std.f64.abs(vegas+jean_share(2,JEAN_SB+d,lane)-1.0)<0.000001
+            assert std.f64.abs(vegas+jean_share(3,JEAN_NB-d,lane)-1.0)<0.000001
+            last=w
+        }
+        assert jean_atlas(2100.0+200.0*lane.to_f64(),lane)==0.5
+        assert jean_share(2,ATLAS_FLOW_START,lane)==0.0
+        assert jean_share(3,315069.035,lane)==0.0
+        for leg in [2u32,3,4,5] {
+            assert jean_share(leg,fleet_meter(leg,0),lane)==1.0
+        }
+    }
+}
+
+// Pinned VFO1, Tuesday at 07:11:11 PST, zero-based middle lane.
+// The SB lookback includes 06:00 tickets even on a 07:00 camera.
+// No pack allocation needed for the stop-free, exact reservation path.
+priv fn jean_probe(north:bool,phase:i64,hour:i64,count:i64,index:i64)->RimMove {
+    let r=RimRoute{key:if north {1691640534i64} else {1376794894},
+        anchor:if north {722797i64} else {370909},count:3,rank:7,exact:true}
+    let t=vegas_date(phase)
+    let v=wide_view(0,0,183,phase,t,180,false)
+    let (first,last)=jean_times(phase,r,north)
+    let expected=rim_pass(rim_hour(hour),r,1,count,index)
+    let hits=0i32
+    let motion=RimMove{}
+    for h in v.hours {
+        if h.key!=hour {continue}
+        let start=h.key*3600000
+        let head=wide_cursor(v,r,count,first-start,last-start,true)
+        while head.next<head.hi {
+            wide_advance([],mut head,r,h,1,first,last)
+            if head.weight==0 {break}
+            if head.ticket.ticket!=expected.ticket {continue}
+            assert head.weight==256 && head.ticket.stamp==expected.stamp
+            assert head.ticket.paint==expected.paint
+            motion=rim_travel([],r,head.ticket,count,phase,[])
+            hits+=1
+        }
+    }
+    assert hits==1
+    motion
+}
+
+test "Jean old gap keeps the same directed reservations across native and atlas frames and seeks" {
+    let now=1798557071000i64
+    let south=jean_probe(false,now,499599,409,4)
+    assert south.clock==1004522
+    assert jean_probe(false,now-6000,499599,409,4).clock==998473
+    assert jean_probe(true,now+6000,499599,207,75).clock==87951
+    assert jean_probe(true,now+12000,499599,207,75).clock==93938
+    assert jean_probe(false,now,499598,363,361).clock==1058578
+    for north in [false,true] {
+        let start=if north {now+5000} else {now-6500}
+        let prev=0.0f64
+        for i in 0i64..=80 {
+            let ms=start+100*i
+            let a=if north {jean_probe(true,ms,499599,207,75)}
+                else {jean_probe(false,ms,499599,409,4)}
+            let d=jean_distance(north,a.clock)
+            assert jean_atlas(d,0)==0.0
+            if i==0 {assert (d>170.0)==north}
+            else {
+                let delta=if north {prev-d} else {d-prev}
+                assert delta>2.0 && delta<4.2
+            }
+            if i==80 {assert (d<0.0)==north}
+            prev=d
+        }
+    }
+    assert jean_probe(false,now,499599,409,4).clock==south.clock
+}
+
+test "Jean feather has the native ticket centre through fractional zoom" {
+    for height in [PLANET_NEAR,4253.67,6200.0] {
+        let q=EarthView{lat:35.772907,lon: -115.332713,alt:height}
+        let .Some(l)=atlas_drive_lens(q) else {assert false;return}
+        let w=planet_window(q)
+        let left=region_origin(w.x,RIDGE_LEFT,RIDGE_RIGHT,1280,w.n)
+        let top=region_origin(w.y,RIDGE_TOP,RIDGE_BOTTOM,832,w.n)
+        let p=RoadPoint{x:6992.78,y:10751.0,dx:0.32,dy:0.95,freeway:true}
+        let a=jean_pixel(l,[],[],strip_xy(q.lat,q.lon),p,false,0.0,0)
+        let x=wide_axis(p.x,VALLEY_TILE_LEFT,left,w.n).to_f64()/256.0
+        let y=wide_axis(p.y,VALLEY_TILE_TOP,top,w.n).to_f64()/256.0
+        assert std.f64.abs(a.x-(639.5+w.dx+(x-639.5)*w.scale))<0.003
+        assert std.f64.abs(a.y-(415.5+w.dy+(y-415.5)*w.scale))<0.003
+    }
+}
+
+test "Jean 1x after the sheet leaves view uses both surveyed axes and keeps right to driver right" {
+    // I15B 437..438 and OPP1 2890..2891 at d=1650 m. Relocate just the
+    // matching chords to the end of zeroed search tables, no external I/O.
+    let q=planet_nevada(7145.0,11185.9,PLANET_NEAR)
+    let .Some(l)=atlas_drive_lens(q) else {assert false;return}
+    assert !planet_window(q).near && jean_window(l)
+    let origin=strip_xy(q.lat,q.lon)
+    for north in [false,true] {
+        let axis=Vec.filled(if north {OPP_BYTES} else {I15_BYTES},0u8)
+        if north {
+            let line=[313439225u32,268517944,194830018,45629774,313609168,268603010,194977139]
+            for k in 0u64..line.len() {std.bytes.store_u32_le_slice(mut axis,256+16*3254+4*k,line[k])}
+        } else {
+            let line=[1078279555u32,64954510,395826426,1078345818,64921425,395769014]
+            for k in 0u64..line.len() {std.bytes.store_u32_le_slice(mut axis,64+12*3678+4*k,line[k])}
+        }
+        let p=RoadPoint{x:if north {7148.776f64} else {7137.693},y:11185.95,dx:0.0,dy:1.0}
+        let mid=jean_pixel(l,[],axis,origin,p,north,1650.0,0)
+        let right=jean_pixel(l,[],axis,origin,p,north,1650.0,1)
+        let left=jean_pixel(l,[],axis,origin,p,north,1650.0, -1)
+        assert std.f64.abs(mid.x-(if north {645.688f64} else {633.404}))<0.15
+        assert std.f64.abs(mid.y-416.0)<0.15
+        assert (right.x>mid.x)==north && (mid.x>left.x)==north
+        assert std.f64.abs(right.x-left.x)>2.5
+    }
+}
+
+test "Jean Tuesday 07 exact three lane quotas arrive intact before the handoff" {
+    // Per-lane VFO1 inputs, in pack order. Bookings in this counter
+    // hour can cross the edge in a different hour, on either side.
+    let h=rim_hour(499599)
+    assert h.index==55
+    let epoch=h.key*3600000
+    let v=wide_view(0,0,183,epoch,vegas_date(epoch),180,false)
+    for north in [false,true] {
+        let r=RimRoute{key:if north {1691640534i64} else {1376794894},
+            anchor:if north {722797i64} else {370909},count:3,rank:7,exact:true}
+        let counts=if north {[113i64,207,249]} else {[264i64,409,226]}
+        let total=0i32
+        for lane in 0i32..3 {
+            let n=counts[lane.to_u64()]
+            let head=wide_cursor(v,r,n,0,3600000,true)
+            let key=rim_pass_key(h,r,lane)
+            let seen=0i64
+            while head.next<head.hi {
+                wide_advance([],mut head,r,h,lane,epoch,epoch+3599999)
+                if head.weight==0 {break}
+                assert head.weight==256 && head.ticket.ticket==key+seen
+                let phase=head.ticket.stamp-r.anchor+(if north {93392i64} else {998544})
+                let (lo,hi)=jean_times(phase,r,north)
+                assert lo<=head.ticket.stamp && hi>=head.ticket.stamp
+                let step=rim_travel([],r,head.ticket,n,phase,[])
+                let d=jean_distance(north,step.clock)
+                assert std.f64.abs(d)<12.0 && jean_atlas(d,lane-1)==0.0
+                seen+=1
+            }
+            assert seen==n
+            total+=seen.to_i32()
+        }
+        assert total==(if north {569i32} else {899})
+    }
+}
+
+test "Jean stays at valley strength through half scale and keeps the grouped survey below the convoy cutoff" {
+    let ms=1798557078000i64
+    let h=rim_hour(499598)
+    let r=RimRoute{key:1376794894,anchor:370909,count:3,rank:7,exact:true}
+    let trip=rim_pass(h,r,1,363,361)
+    for alt in [6015.0f64,9022.0,12000.0,20000.0] {
+        let q=EarthView{lat:35.772907,lon: -115.332713,alt:alt}
+        let .Some(l)=atlas_drive_lens(q) else {assert false;return}
+        let z=l.v.zoom
+        assert jean_window(l) && jean_power(z)>0 && jean_only(z)==(alt>=9022.0)
+        assert atlas_traffic_plan([],[],q) is .None
+        let .Some(plan)=atlas_traffic_start(l,true) else {assert false;return}
+        assert plan.jean && atlas_traffic_tick(.Some(plan),ms)==ms/33
+        if alt>=9022.0 {
+            assert atlas_traffic_start(l,false) is .None
+            assert !plan.rail && plan.hi<=plan.lo && plan.north.high<=plan.north.low
+            assert plan.east.high<=plan.east.low
+        } else {
+            let .Some(regular)=atlas_traffic_start(l,false) else {assert false;return}
+            assert !regular.jean
+        }
+        let w=planet_window(q)
+        assert w.n==std.f64.ceil(128.0/z).to_i32()+1
+        let v=wide_view(0,0,w.n,ms,vegas_date(ms),180,false)
+        let (a,b)=jean_times(ms,r,false)
+        let head=wide_cursor(v,r,363,a-h.key*3600000,b-h.key*3600000,true)
+        let found=0i32
+        while head.next<head.hi {
+            wide_advance([],mut head,r,h,1,a,b)
+            if head.weight==0 {break}
+            if head.ticket.ticket!=trip.ticket {continue}
+            found+=1
+            if alt==6015.0 {assert w.n==258 && head.weight==256 && jean_power(z)==256}
+            if alt==9022.0 {assert w.n==385 && head.weight==512 && jean_power(z)==255}
+            if alt<=9022.0 {
+                let motor=v.motor
+                motor.clip=WideClip{}
+                let taps=Vec.with_capacity<WideTap>(64)
+                let car=SouthCar{ticket:trip.ticket,paint:trip.paint,brake:0}
+                let point=RoadPoint{x:6992.78,y:10752.0,dx:0.32,dy:0.95,freeway:true}
+                motor_mark(mut taps,motor,640*256,416*256,point,car,
+                    jean_weight(head.weight,jean_power(z),0.0,0))
+                assert taps.len()>0
+            }
+            for d in [ -360.0f64, -320.0,0.0,171.0,1799.0] {
+                assert jean_weight(head.weight,jean_power(z),d,0)>0
+            }
+            assert jean_weight(head.weight,jean_power(z),2400.0,0)==0
+        }
+        // Beyond the first grouping step a different sibling may own this light.
+        if alt<=9022.0 {assert found==1}
+    }
+    assert jean_power(0.12)==0 && jean_only(0.34)
+    assert atlas_drive_lens(EarthView{lat:35.772907,lon: -115.332713,alt:26000.0}) is .None
+}
+
+test "Jean expanded bounds retain both ends of the former ticket window and lane clearance" {
+    for north in [false,true] {
+        let r=RimRoute{anchor:if north {722797i64} else {370909}}
+        let phase=1798557078000i64
+        let (first,last)=jean_times(phase,r,north)
+        let edge=phase+r.anchor-(if north {93392i64} else {998544})
+        assert first<=edge-(if north {12000i64} else {77000})-600
+        assert last>=edge+(if north {77000i64} else {12000})+600
+        let a=jean_distance(north,phase+r.anchor-first-365)
+        let b=jean_distance(north,phase+r.anchor-last+365)
+        assert std.f64.min(a,b)< -420.0 && std.f64.max(a,b)>2484.0
+    }
+}
+
+// The two clocks use different ticket numbers. Replay the actual old
+// middle-lane pair before projecting either car or clipping to a camera.
+priv fn jean_pair(phase:i64,index:i64,j:i64)->f64 {
+    let v=jean_probe(false,phase,499598,363,index)
+    let d=jean_distance(false,v.clock)
+    let job=fleet_duty(2,0,j)
+    let pass=fleet_pass(mut job,j,fleet_salt(2,0),phase)
+    let a=pass.at-JEAN_SB
+    let lanes=[JeanLane{};6]
+    jean_reserve(mut lanes[1],false,0,d)
+    let admission=fleet_placement(job,pass.at).y
+    let share=jean_corridor(mut lanes,2,pass.at,0,pass.truck)
+    if index==361 && phase==1798557078000 {
+        assert std.f64.abs(d-2106.98)<0.02
+        assert std.f64.abs(a-2126.93)<0.02
+        assert share<jean_atlas(a,0)
+    }
+    if index==357 && phase==1798557048055 {
+        assert admission==1.0 && jean_atlas(a,0)>0.0
+        assert std.f64.abs(d-a)<8.0 && jean_weight(256,256,d,0)>0
+        assert share==0.0
+    }
+    if std.f64.abs(d-a)<=16.0 && d<=2200.0 {assert share==0.0}
+    share*admission
+}
+
+test "Jean rejects competing admitted middle lane bodies before painting in either replay order" {
+    for (index,j,ms) in [(361i64,999197492i64,1798557078000i64),(357,999197477,1798557048055)] {
+        let samples=[0.0f64;41]
+        for i in 0u64..41 {
+            samples[i]=jean_pair(ms+(i.to_i64()-20)*100,index,j)
+        }
+        for k in 0u64..41 {
+            let i=40-k
+            assert samples[i]==jean_pair(ms+(i.to_i64()-20)*100,index,j)
+        }
+    }
+}
+
+test "Jean independent signed cursors keep a rig clear and restore the next lane and station" {
+    for north in [false,true] {
+        let leg=if north {3u32} else {2u32}
+        let lanes=[JeanLane{};6]
+        let slot=jean_slot(north,0)
+        for i in 0i32..5 {
+            let d=if north {2010.0+42.0*i.to_f64()} else {2178.0-42.0*i.to_f64()}
+            jean_reserve(mut lanes[slot],north,0,d)
+        }
+        for i in 0i32..301 {
+            let d=if north {1980.0+i.to_f64()} else {2280.0-i.to_f64()}
+            let at=if north {JEAN_NB-d} else {JEAN_SB+d}
+            let gain=jean_corridor(mut lanes,leg,at,0,true)
+            if d>=2010.0 && d<=2178.0 {assert gain==0.0}
+            if d>=2244.0 {assert gain==1.0}
+            assert std.f64.abs(jean_corridor(mut lanes,leg,at, -1,false)-jean_atlas(d, -1))<0.00001
+        }
+        assert lanes[slot].next<=lanes[slot].size
+        assert jean_corridor(mut lanes,leg,fleet_meter(leg,0),0,true)==1.0
+    }
+}
+
+test "Jean taps share the subrow depth order with nearer and farther corridor bodies" {
+    let pool=AtlasRoadPool{}
+    let rows=[0u64;896]
+    fleet_store(mut pool,mut rows,AtlasTrafficPass{pass:TripPass{depth:416.5},tap_end:3})
+    fleet_store(mut pool,mut rows,AtlasTrafficPass{pass:TripPass{depth:416.7,seed:2}})
+    fleet_store(mut pool,mut rows,AtlasTrafficPass{pass:TripPass{depth:416.2,seed:1}})
+    let far=pool.items[rows[448]-1]
+    let car=pool.items[far.next-1]
+    let near=pool.items[car.next-1]
+    assert far.pass.seed==1 && car.tap_end==3 && near.pass.seed==2 && near.next==0
+}

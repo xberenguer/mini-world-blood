@@ -13,6 +13,7 @@ const WIDE_HOLD:u64=0x8000000000000000
 
 struct WideRelief {
     terrain:Vec<u64>=Vec.filled(0,0u64)
+    soil:Vec<u64>=Vec.filled(0,0u64)
     light:Vec<u64>=Vec.filled(0,0u64)
     next:Vec<u64>=Vec.filled(0,0u64)
     edge:Vec<f64>=Vec.filled(0,0.0f64)
@@ -110,6 +111,7 @@ priv fn wide_site(raw:[u8],u:i32,v:i32)->u64 {
     let leaf=0u32
     let bright=0u32
     let count=0u32
+    let desert=0u64
     for j in [ -12i32, -4,4,12] {
         let row=std.num.clamp(v+j,0,10752)
         for i in [ -6i32, -2,2,6] {
@@ -119,6 +121,10 @@ priv fn wide_site(raw:[u8],u:i32,v:i32)->u64 {
             z+=h
             dx+=if i>0 {h} else { -h}
             dy+=if j>0 {h} else { -h}
+            // Count open scrub, grass, bare ground and lichen in the
+            // same 16 observations used to filter this normal. Store the
+            // fraction above the normal, below WIDE_MIXED and WIDE_HOLD.
+            desert+=(0x426u64>>((sample>>16)&15).to_u64())&1
             let code=sample>>20
             if (code&31)==0 {continue}
             rock+=code&31
@@ -138,8 +144,61 @@ priv fn wide_site(raw:[u8],u:i32,v:i32)->u64 {
         soil=(rock+half)/count|(((leaf+half)/count)<<5)|(((bright+half)/count)<<9)
     }
     let k=raw[ridge_offset(u,v)+2]&15
-    ((z+8)/16).to_u64()|(k.to_u64()<<16)|(soil.to_u64()<<20)|
+    let city=basin_weight(VALLEY_TILE_LEFT+u*4,VALLEY_TILE_TOP+v*2,0,0)
+    desert=(desert*(256-city).to_u64()+128)>>8
+    ((z+8)/16).to_u64()|(desert<<56)|(k.to_u64()<<16)|(soil.to_u64()<<20)|
         (wide_unit(e*inv)<<32)|(wide_unit(n*inv)<<40)|(wide_unit(inv)<<48)
+}
+
+// Use the surrounding arid fraction for dry road cuttings too. Class
+// four can receive the surrounding light but cannot contribute to the
+// fraction. Never grade a block containing a water or wetland knot.
+priv fn wide_soil_block(raw:[u8],x:i32,y:i32)->bool {
+    let at=ridge_offset(x/4,y/2)+2
+    for row in 0u64..4 {
+        let p=at+4*RIDGE_WIDTH*row
+        if ((0x436u32>>(raw[p]&15).to_u32())&1)==0 ||
+            ((0x436u32>>(raw[p+4]&15).to_u32())&1)==0 {return false}
+    }
+    true
+}
+
+// Rejecting a whole occupied block leaves a rectangular wash around
+// sparse roads. Check the high nibble in each of the 64 BSN1 words.
+// Substrate, roadway and scrub verge receive the same light. One building,
+// water or other planting sample protects the complete 8 by 8 block.
+priv fn wide_substrate(data:[u8],p:u64)->bool {
+    for j in 0u64..64 {
+        if (0x813u32>>((data[p+3*j+2]>>4).to_u32()))&1==0 {return false}
+    }
+    true
+}
+
+priv fn wide_soil_map(mut w:WideRelief,r:RidgeAtlas) {
+    w.soil=Vec.filled(WIDE_SITES,0u64)
+    if r.basin.len()!=BASIN_SIZE {return}
+    for y in 0i32..336 {
+        for x in 0i32..512 {
+            let k=(513*y+x).to_u64()
+            let field=w.terrain[k]|w.terrain[k+1]|w.terrain[k+513]|w.terrain[k+514]
+            if field&WIDE_HOLD==0 || ((field>>56)&31)==0 {continue}
+            let p=basin_tile(r.basin,x/4,y/4)
+            let start=p+BASIN_BLOCK+(if p!=0 && basin_pair(r.basin,p)>0 {16384u64} else {0})
+            let mask=0u64
+            for j in 0i32..8 {
+                for i in 0i32..8 {
+                    if !wide_soil_block(r.base,x*64+8*i,y*64+8*j) {continue}
+                    if p!=0 {
+                        let off=8*(y&3)*32+8*(x&3)+32*j+i
+                        let gid=basin_pair(r.basin,p+8+2*off.to_u64())
+                        if gid!=0 && !wide_substrate(r.basin,start+(gid-1)*192) {continue}
+                    }
+                    mask|=1u64<<(8*j+i).to_u64()
+                }
+            }
+            w.soil[k]=mask
+        }
+    }
 }
 
 // Optional bounded warm-up. Call at atlas load (337) or in small row
@@ -166,6 +225,7 @@ fn wide_prepare(mut w:WideRelief,r:RidgeAtlas,rows:i32)->bool {
     w.rows=end
     if end!=337 {return false}
     wide_buffers(mut w)
+    wide_soil_map(mut w,r)
     true
 }
 

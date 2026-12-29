@@ -1,0 +1,101 @@
+namespace projector
+
+// Independent samples from I15B 425 and OPP1 2899 at ground y=10752.
+// Expected positions are the intersections of the two VRD1 chords.
+test "Jean preserves station direction and the registered median at the southern edge" {
+    let q=EarthView{lat:35.772907,lon: -115.332713,alt:4253.67}
+    let .Some(l)=atlas_drive_lens(q) else {assert false;return}
+    let c=Corridor{}
+    corridor_mesh(mut c,q)
+    let center=strip_xy(q.lat,q.lon)
+    for north in [false,true] {
+        let pin=if north {
+            I15Pin{metre:315237.618269,east:650342.984889,north:3959588.700580,
+                de:0.505350135,dn:0.862914388,stage:2}
+        } else {
+            I15Pin{metre:43824.727634,east:650320.465608,north:3959609.362903,
+                de: -0.500454988,dn: -0.865762557,stage:2}
+        }
+        let m=atlas_jean_vehicle(pin,north)
+        let x=if north {7003.238243} else {6992.784442}
+        let e=if north {650339.878573} else {650319.844288}
+        let n=if north {3959591.550738} else {3959609.932991}
+        assert m.metre==pin.metre && m.stage==pin.stage
+        assert std.f64.abs(m.east-e)+std.f64.abs(m.north-n)<0.005
+        assert std.f64.abs(m.de*m.de+m.dn*m.dn-1.0)<0.000001
+        assert m.de*pin.de+m.dn*pin.dn>0.999
+        let projected=atlas_drive_pin(l,c.mesh,m.east,m.north)
+        assert std.f64.abs(projected.x-640.0-(x-center.x)*l.v.zoom)<0.01
+        assert std.f64.abs(projected.y-416.0-(10752.0-center.y)*l.v.zoom)<0.01
+        let wrong=jean_axis(MapPin{x:pin.east,y:pin.north},!north)
+        assert wrong.weight==0.0 && wrong.point.x==pin.east
+        let hold=pin
+        hold.metre=if north {315069.035} else {44000.0}
+        // The unguarded geometry itself must be back on the original
+        // chord before the station guard takes ownership.
+        let join=if north {MapPin{x:650258.514256,y:3959442.807899}}
+            else {MapPin{x:650232.662349,y:3959457.679240}}
+        let axis=jean_axis(join,north)
+        assert axis.weight==0.0 && axis.point.x==join.x && axis.point.y==join.y
+        let raw=atlas_jean_vehicle(hold,north)
+        assert raw.east==pin.east && raw.north==pin.north && raw.de==pin.de && raw.dn==pin.dn
+    }
+}
+
+test "Jean follows northbound TRS1 189431 inside the chord without OPP1" {
+    let a=MapPin{x:650312.3,y:3959536.4}
+    let b=MapPin{x:650416.0,y:3959713.4}
+    let t=(10767.97437657-10752.0)/(10767.97437657-10713.93904)
+    let point=jean_axis(corridor_mix(a,b,t),true)
+    assert std.f64.abs(point.weight-1.0)<0.000000001
+    assert std.f64.abs(point.point.x-650339.878573)<0.005
+    assert std.f64.abs(point.point.y-3959591.550738)<0.005
+    assert jean_axis_gain(10688.0)==0.0 && jean_axis_gain(10720.0)==1.0
+    assert jean_axis_gain(10752.0)==1.0 && jean_axis_gain(10772.0)==0.5
+    assert jean_axis_gain(10792.0)==0.0 && jean_axis_gain(10796.35553)==0.0
+    let q=EarthView{lat:35.772907,lon: -115.332713,alt:4253.67}
+    let .Some(l)=atlas_drive_lens(q) else {assert false;return}
+    let c=Corridor{}
+    corridor_mesh(mut c,q)
+    let ink=LaStroke{kind:7,flags:36,lanes:3,half:6.2,phase:0.0,first:false,last:false,
+        body:0x808080,paint:0xffffff,curb:0,median:0xffff00,opacity:256}
+    let g=Vec.filled(1280*832,0u32)
+    jean_north_piece(mut g,l,c.mesh,[],[],[],189431,a,b,ink,256)
+    assert g[526*1280+652]!=0 && g[526*1280+648]==0
+}
+
+test "Jean both shoulders reach 7.3 metres and restore the saved outside sample" {
+    let v=LaView{east:650320.0,north:3959610.0,zoom:1.0}
+    let ink=trip_surface(256,false)
+    let g=Vec.filled(1280*417,0u32)
+    let old=[0x112233u32;1]
+    let box=AtlasDriveBox{x:640,y:416,right:641,bottom:417}
+    for side in [ -7.2f64,7.2,8.3] {
+        let a=I15Pin{metre:43824.0,east:v.east-4.0,north:v.north+side,de:1.0,stage:2}
+        let b=I15Pin{metre:43832.0,east:v.east+4.0,north:v.north+side,de:1.0,stage:2}
+        g[416*1280+640]=if side<0.0 {ink.gravel} else {ink.edge}
+        jean_shoulders(mut g,old,box,v,a,b,ink,1.0,1.0)
+        if side>8.0 {assert g[416*1280+640]==old[0]}
+        else {assert g[416*1280+640]==ink.edge}
+    }
+}
+
+test "Jean northbound widens both edges without promoting the unresolved lane count" {
+    let ink=LaStroke{kind:7,flags:36,lanes:3,half:6.2,phase:0.0,first:false,last:false,
+        body:0x808080,paint:0xffffff,curb:0,median:0xffff00,opacity:256}
+    let axis=WidthAxis{stage:2,first:0,past:4156,vertex:0,
+        low:133.494,high:315069.035,hold:22125.0,resume:22995.0}
+    let q=MapPin{x:315176.982,y:315382.185}
+    let profile=width_profile(axis,q)
+    assert profile==0
+    for weight in [0.0f64,1.0] {
+        let g=Vec.filled(1280*64,0u32)
+        let band=WidthBand{a:MapPin{x:8.0,y:32.0},b:MapPin{x:24.0,y:32.0},
+            begin:MapPin{x:1.0},end:MapPin{x:1.0},q:q,axis:axis,profile:profile,
+            gradient:MapPin{x:(q.y-q.x)/16.0},across:1.0,jean_a:weight,jean_b:weight}
+        width_band(mut g,band,ink)
+        assert g[32*1280+16]==ink.body
+        assert (g[25*1280+16]!=0)==(weight>0.0)
+        assert (g[39*1280+16]!=0)==(weight>0.0)
+    }
+}

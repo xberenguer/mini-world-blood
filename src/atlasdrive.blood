@@ -150,6 +150,7 @@ priv fn atlas_drive_streets(mut g:[u32],s:[u8],data:[u8],links:[u16],
     let v=l.v
     let z=v.zoom
     let widths=data.len()==OPP_BYTES && links.len()==WIDTH_SLOTS
+    let sun=if l.warp {jean_light(l.q.ms)} else {JeanLight{}}
     if !widths && !l.bridges && !l.warp && z>=0.66 {
         trip_secondary(mut g,s,v,day)
         return
@@ -161,6 +162,7 @@ priv fn atlas_drive_streets(mut g:[u32],s:[u8],data:[u8],links:[u16],
     let kind=[1u8,2,4,5,7]
     let gain=[atlas_drive_gain(z,0.42,0.66),atlas_drive_gain(z,0.30,0.50),
         atlas_drive_gain(z,0.23,0.43),atlas_drive_gain(z,0.17,0.37),atlas_drive_gain(z,0.12,0.34)]
+    let tracks=jean_tracks_corridor(mut g,l,mesh,sun,gain[1])
     // 256 m times the sum of the two absolute x coefficients = 139.48.
     let pad=152.0*z+4.0+(if l.warp {64.0} else {0.0})
     for row in l.south..l.north {
@@ -178,6 +180,7 @@ priv fn atlas_drive_streets(mut g:[u32],s:[u8],data:[u8],links:[u16],
                 let x=basin_pair(s,at)
                 let id=x>>13
                 if id>=5 || gain[id]==0 {continue}
+                if tracks && id==1 && jean_track_replaces(i) {continue}
                 let ex=e+(x&8191).to_f64()*0.1
                 let ny=n+basin_pair(s,at+2).to_f64()*0.1
                 let u=e+basin_pair(s,at+4).to_f64()*0.1
@@ -190,6 +193,14 @@ priv fn atlas_drive_streets(mut g:[u32],s:[u8],data:[u8],links:[u16],
                     body:twilight(pavement[id],if id<2 {0x1c1c26u32} else {0x24252f},day),
                     curb:twilight(0xb7ab9d,0x2a2930,day),paint:twilight(0xe1dbcb,0x696868,day),
                     median:twilight(0xe2b463,0x736345,day)}
+                if l.warp {
+                    let k=jean_influence((ex+u)*0.5,(ny+w)*0.5)
+                    if k>0 {jean_paving(mut ink,sun,k)}
+                }
+                if id==4 && i>=189430 && i<=189432 {
+                    jean_north_piece(mut g,l,mesh,s,data,links,i,MapPin{x:ex,y:ny},MapPin{x:u,y:w},ink,gain[id])
+                    continue
+                }
                 if widths && id==4 && atlas_width_piece(mut g,s,data,links,l,mesh,i,
                         MapPin{x:ex,y:ny},MapPin{x:u,y:w},a,b,ink,gain[id]) {continue}
                 // All 245 registered cuts are in classes 1 through 3.
@@ -206,13 +217,20 @@ priv fn atlas_drive_streets(mut g:[u32],s:[u8],data:[u8],links:[u16],
 priv fn atlas_drive_pave(mut g:[u32],mut old:[u32],l:AtlasDriveLens,mesh:[MapPin],
         a:I15Pin,b:I15Pin,ink:TripSurface,power:u32) {
     let v=l.v
-    let p=atlas_drive_pin(l,mesh,a.east,a.north)
-    let q=atlas_drive_pin(l,mesh,b.east,b.north)
+    let left=JeanAxis{point:MapPin{x:a.east,y:a.north}}
+    let right=JeanAxis{point:MapPin{x:b.east,y:b.north}}
+    if a.stage==2 && b.metre>43483.36 && a.metre<44000.0 {
+        left=jean_axis(left.point,false)
+        right=jean_axis(right.point,false)
+    }
+    let adjust=left.weight>0.0 || right.weight>0.0
+    let p=atlas_drive_pin(l,mesh,left.point.x,left.point.y)
+    let q=atlas_drive_pin(l,mesh,right.point.x,right.point.y)
     let pad=9.0*v.zoom+4.0
     if atlas_drive_clip(p,q,pad) {return}
     let start=a
     let end=b
-    if l.warp {
+    if l.warp || adjust {
         let u=la_ground(v,p.x,p.y)
         let w=la_ground(v,q.x,q.y)
         let de=w.x-u.x
@@ -224,8 +242,9 @@ priv fn atlas_drive_pave(mut g:[u32],mut old:[u32],l:AtlasDriveLens,mesh:[MapPin
         start.de=de*factor;start.dn=dn*factor
         end.east=w.x;end.north=w.y
     }
-    let box=atlas_drive_save(mut old,g,p,q,pad,power)
+    let box=atlas_drive_save(mut old,g,p,q,pad,if adjust {0u32} else {power})
     trip_pave(mut g,v,start,end,ink)
+    if adjust {jean_shoulders(mut g,old,box,v,start,end,ink,left.weight,right.weight)}
     atlas_drive_fade(mut g,old,box,power)
 }
 
@@ -238,6 +257,7 @@ struct AtlasDriveRange {low:f64=1000000000.0,high:f64= -1.0}
 priv fn atlas_drive_trunk(mut g:[u32],mut old:[u32],route:[u8],l:AtlasDriveLens,
         mesh:[MapPin],day:u32,power:u32)->AtlasDriveRange {
     let span=AtlasDriveRange{}
+    let sun=if l.warp {jean_light(l.q.ms)} else {JeanLight{}}
     let count=I15_HEADER[5].to_u64()
     let r=l.radius
     let v=l.v
@@ -255,9 +275,14 @@ priv fn atlas_drive_trunk(mut g:[u32],mut old:[u32],route:[u8],l:AtlasDriveLens,
                 if std.f64.min(a.east,b.east)<=v.east+r && std.f64.max(a.east,b.east)>=v.east-r &&
                     std.f64.min(a.north,b.north)<=v.north+r && std.f64.max(a.north,b.north)>=v.north-r {
                     let ink=trip_surface(day,a.metre<22500.0 || a.metre>348000.0)
+                    if l.warp {
+                        let gain=jean_influence((a.east+b.east)*0.5,(a.north+b.north)*0.5)
+                        if gain>0 {jean_asphalt(mut ink,sun,gain)}
+                    }
                     let p=a
-                    while p.metre+32.0<b.metre {
-                        let q=i15_chord(route,k,p.metre+32.0)
+                    let step=if k>=423 && k<=426 {8.0} else {32.0}
+                    while p.metre+step<b.metre {
+                        let q=i15_chord(route,k,p.metre+step)
                         if q.metre<=p.metre {break}
                         atlas_drive_pave(mut g,mut old,l,mesh,p,q,ink,power)
                         p=q
@@ -352,8 +377,10 @@ priv fn atlas_drive_station(mut g:[u32],mut old:[u32],route:[u8],v:LaView,
 
 // Keep the road pass independent of roof work. The station is more
 // than 2.9 km from the nearest crossing and has its own canopy cast.
-priv fn atlas_drive_lower(mut g:[u32],route:[u8],streets:[u8],l:AtlasDriveLens,ms:i64,
+priv fn atlas_drive_lower(mut g:[u32],route:[u8],streets:[u8],source:AtlasDriveLens,ms:i64,
         phase:i64,mesh:[MapPin],light:BasinLight,power:u32,data:[u8],links:[u16],wash:[u8])->AtlasDriveRange {
+    let l=source
+    l.q.ms=ms
     let day=((light.level+128)/256).to_u32()
     let old=[0u32;16384]
     let pulse=atlas_arroyo_plan(wash,l.v,ms)

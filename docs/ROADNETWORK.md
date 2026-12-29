@@ -25,6 +25,10 @@ Keep the following cases as release controls.
 | Southern Highlands Exit 27 and a city light | Preserve inventoried lights at their coordinates while suppressing procedural ones. |
 | New region, inner city and every join | Test both directions, legal access, camera motion, daylight and night. Track unresolved links, dispatch limits and rendering losses. |
 
+## I-15 south of Jean
+
+Use the [Jean registration record](world/JEAN.md) for the Las Vegas to Mojave join. Match center, pavement width, soil exposure, lane assignment and ticket clock before a new road enters service. Keep the same traffic through the clipping boundary. Where independent counters describe the next stretch, record the handoff and test for a doubled or missing stream. Apply the same checks at the next city and rural boundary.
+
 ## Daylight road edges near Lake Mead
 
 At pan `25088 -8035`, follow both sides of the highway through source samples `(13706,-3508)` and `(13706,-3507)`. The two samples share the same coarse terrain cell and development density. The neighborhood pack tags the first as part of a lamp disc. Its old daylight blend used 134 parts in 256 of neighborhood color against 8 on the adjacent ground.

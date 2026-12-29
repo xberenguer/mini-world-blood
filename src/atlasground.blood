@@ -17,7 +17,7 @@ struct AtlasGroundLevel {
 
 @derive(Copy)
 struct AtlasGroundLight {
-    sky:MojaveSky=MojaveSky{},phase:MojavePhase=MojavePhase{},day:u32=0,lit:bool=false
+    sky:MojaveSky=MojaveSky{},phase:MojavePhase=MojavePhase{},day:u32=0,lit:bool=false,dark:bool=false
 }
 
 struct AtlasGround {
@@ -52,13 +52,13 @@ priv fn atlas_ground_time(mut state:AtlasGround,v:LaView,ms:i64) {
     let slot=ms/10000
     if state.light.day==day && state.light.lit==lit {
         if state.clock==slot {return}
-        // At full night trip_paint uses only the fixed class and the
-        // survey's radiance byte. Keep both levels until first light.
-        if state.clock>=0 && !lit && day==0 {state.clock=slot;return}
+        // The full corridor spans several degrees of longitude. Leave
+        // twilight active until the last visible weather knot is dark.
+        if state.clock>=0 && state.light.dark && sun.up<= -0.14 && day==0 {state.clock=slot;return}
     }
     state.clock=slot
     let stamp=slot*10000
-    state.light=AtlasGroundLight{sky:mojave_sky(stamp),phase:mojave_phase(stamp),day:day,lit:lit}
+    state.light=AtlasGroundLight{sky:mojave_sky(stamp),phase:mojave_phase(stamp),day:day,lit:lit,dark:sun.up<= -0.14 && day==0}
     for k in mut state.fine.slot {k=0}
     for k in mut state.broad.slot {k=0}
 }
@@ -102,11 +102,23 @@ priv fn atlas_ground_alpha(line:[f64],u:f64)->u64 {
     (255.0*f+0.5).to_u64()
 }
 
+// Expose TRL1 reflectance under the same direct and sky response
+// as the Vegas ridge. The 8 m and 32 m normal filters below apply
+// only the departure from flat ground.
+priv fn atlas_land_ink(k:u32,m:MojaveSample,up:f64)->u32 {
+    let night=0x090b14u32
+    if up<= -0.12 {return night}
+    let surface=trip_paint(k,m,256)
+    let color=ridge_irradiance(surface,up,desert_fraction(up))
+    if up>=0.08 {return color}
+    desert_tint(night,color,roof_curve((up+0.12)*5.0))
+}
+
 // Sixteen material palettes at the surrounding 256 m weather centers.
 // Interpolate the color of the same class, never the class number.
 // A missing weather neighbor falls back to the adjacent surveyed
 // quadrant. Its influence is confined to the outer feather.
-priv fn atlas_ground_palettes(mut paint:[u64],ids:[u64],d:[u8],l:AtlasGroundLight) {
+priv fn atlas_ground_palettes(mut paint:[u64],ids:[u64],d:[u8],l:AtlasGroundLight,tx:i32,ty:i32) {
     for y in -1i32..3 {
         for x in -1i32..3 {
             let i=24+7*(y>>1)+(x>>1)
@@ -122,12 +134,50 @@ priv fn atlas_ground_palettes(mut paint:[u64],ids:[u64],d:[u8],l:AtlasGroundLigh
             }
             let at=TRIP_BASE+(id-1)*TRIP_BLOCK+2560+24*q.to_u64()
             let month=mojave_sample(d,at,l.phase)
+            // A borrowed weather center has the same UTM location on
+            // every page, including a missing quadrant at the perimeter.
+            let east=TRIP_WEST+512*tx+256*x+128
+            let north=TRIP_SOUTH+512*ty+256*y+128
+            let share=jean_influence(east.to_f64(),north.to_f64())
+            let up=if share==0 || l.dark { -1.0} else {mojave_sun(l.sky,east,north).up}
             let base=(5+4*y+x).to_u64()*16
             for k in 0u64..16 {
-                paint[base+k]=zoom_pack(trip_paint(k.to_u32(),month,l.day))
+                let original=trip_paint(k.to_u32(),month,l.day)
+                let bare=k>=9 || k==2 || k==4 || k==5
+                let color=if share==0 || !bare {original}
+                    else {twilight(atlas_land_ink(k.to_u32(),month,up),original,share)}
+                paint[base+k]=zoom_pack(color)
             }
         }
     }
+}
+
+// TRL1 classes 6..8 include the coarse roadbed. The I15B and OPP1
+// centrelines stay 15..21 m either side of this UTM reference in
+// easting on the straight section. Match only the diffuse receiver
+// between and beside those lanes. Stop before the bend and exit.
+// This is a light mask, never a substitute for either road geometry.
+@inline
+priv fn jean_bed(e:i32,n:i32)->u64 {
+    // At the runway ends the same developed classes cover the taxiway
+    // return. Shield it from the generic urban yard exposure too. The
+    // buffers select existing TRL1 material, they do not set pavement
+    // width. Ends and parallel are from OSM way 197666636.
+    if n>=3958980 && n<=3959440 && e>=650560 && e<=650840 {
+        let x=e.to_f64()-650626.64
+        let y=n.to_f64()-3959156.17
+        let parallel=std.f64.abs(x-0.593*std.f64.max(y,0.0))
+        let link=std.f64.abs(y+52.0+0.56*x)
+        let first=std.f64.min(roof_curve((49.0-parallel)/20.0),roof_curve((y+95.0)/32.0))
+        let end=std.f64.min(roof_curve((x+48.0)/22.0),roof_curve((172.0-x)/32.0))
+        let second=roof_curve((48.0-link)/20.0)*end
+        return (256.0*std.f64.max(first,second)*roof_curve((282.0-y)/80.0)+0.5).to_u64()
+    }
+    let d=(n-3959610).to_f64()
+    let across=std.f64.abs((e-650338).to_f64()-0.575*d)
+    if across>=49.0 || d<= -2400.0 || d>=800.0 {return 0}
+    let end=std.f64.min((d+2400.0)/600.0,(800.0-d)/320.0)
+    (256.0*roof_curve(end)*roof_curve((49.0-across)/16.0)+0.5).to_u64()
 }
 
 // At 16 m the two rows of each pair cover four real 8 m classes.
@@ -177,7 +227,17 @@ priv fn atlas_ground_fill(mut dst:[u64],mut profile:[i32],map:TripMap,
     let support=[0.0f64;25]
     atlas_ground_support(mut support,ids)
     let paint=[0u64;256]
-    atlas_ground_palettes(mut paint,ids,d,l)
+    atlas_ground_palettes(mut paint,ids,d,l,tx,ty)
+    let e0=TRIP_WEST+512*tx
+    let n0=TRIP_SOUTH+512*ty
+    let road=(n0+528>3957210 && n0-16<3960410 &&
+        std.f64.abs((e0+256-650338).to_f64()-0.575*(n0+256-3959610).to_f64())<480.0) ||
+        (n0+528>=3958980 && n0-16<=3959440 && e0+528>=650560 && e0-16<=650840)
+    let median=[0u64;16]
+    if road {
+        let up=if l.dark { -1.0} else {mojave_sun(l.sky,650320,3959610).up}
+        for k in 6u64..9 {median[k]=zoom_pack(atlas_land_ink(k.to_u32(),MojaveSample{},up))}
+    }
     let measured=step==1 && l.lit && map.heights.len()==TRIP_HEIGHT_BYTES
     let plants=measured && map.plants.len()==TRIP_PLANT_BYTES
     let slopes=[256.0f64;324]
@@ -240,6 +300,27 @@ priv fn atlas_ground_fill(mut dst:[u64],mut profile:[i32],map:TripMap,
             } else {
                 let b=d[at+32].to_u64()
                 color=region_mix(atlas_ground_pair(row,q,a,b),atlas_ground_pair(row,q+16,a,b),u)
+            }
+            if road {
+                let bed=jean_bed(e0+sx*4,n0+sy*4)
+                if bed>0 {
+                    if step==1 {
+                        let kind=if (x&1)==0 {a&15} else {a>>4}
+                        if kind>=6 && kind<=8 {color=region_mix(color,median[kind],bed)}
+                    } else {
+                        // Retain all unselected 8 m components, including
+                        // any water or vegetation in the same 16 m cell.
+                        let sample=a|(d[at+32].to_u64()<<8)
+                        let sum=0u64
+                        let changes=false
+                        for h in 0u64..4 {
+                            let k=(sample>>(h*4))&15
+                            if k>=6 && k<=8 {sum+=median[k];changes=true}
+                            else {sum+=region_mix(row[q+k],row[q+k+16],u)}
+                        }
+                        if changes {color=region_mix(color,((sum+0x200020002u64)>>2)&0xff00ff00ffu64,bed)}
+                    }
+                }
             }
             if measured {
                 let kind=if (x&1)==0 {a&15} else {a>>4}

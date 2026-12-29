@@ -1,0 +1,206 @@
+namespace projector
+
+// The registered VFO1 route clocks run past the last Vegas tile. At
+// y=10752 interpolate the centre knots of 30939 and 28775 respectively.
+// Distances increase with each survey, but d always points OUT of Vegas.
+// The far ties are the same ordinates on I15B and OPP1 at VFO1 ages
+// 1066321 and 3227 ms. Use the ties only to register the two axes. The
+// reservation, vehicle, lane and advance always come from the Vegas clock.
+const JEAN_SB:f64=43824.72761
+const JEAN_NB:f64=315237.6183
+
+fn jean_distance(north:bool,age:i64)->f64 {
+    if north {(93391.65-age.to_f64())*((JEAN_NB-312413.401)/(93391.65-3227.0))}
+    else {(age.to_f64()-998544.35)*((45948.028-JEAN_SB)/(1066321.0-998544.35))}
+}
+
+// Only a cull. Include up to 84 ground rows of the Vegas feather, all
+// three lanes, the whole handoff and a guard for the warped mesh.
+// In particular, a view entirely beyond the sheet still needs this pass.
+fn jean_window(l:AtlasDriveLens)->bool {
+    if !l.warp {return false}
+    let o=strip_xy(l.q.lat,l.q.lon)
+    std.f64.abs(o.x-7100.0)<200.0+640.0/l.v.zoom &&
+        std.f64.abs(o.y-11020.0)<440.0+416.0/l.v.zoom
+}
+
+// Match the actual survey visibility below the ordinary motor cutoff.
+// A zero corridor gain must never enumerate independent departures.
+fn jean_power(z:f64)->u32 {
+    atlas_drive_gain(z,0.12,0.34)
+}
+
+fn jean_only(z:f64)->bool {
+    atlas_drive_gain(z,0.34,0.60)==0
+}
+
+// Registration has already checked the CRC at load. Never suppress an
+// atlas lane when its matching pair is unavailable or the pack changes.
+fn jean_registered(data:[u8])->bool {
+    if data.len()!=RIM_SIZE || std.bytes.load_u32_le(data,32)!=56831826 {return false}
+    for (id,key) in [(28775u64,1691640534i64),(30939,1376794894)] {
+        let r=rim_route(data,id)
+        if r.key!=key || !r.exact || r.rank!=7 || r.count!=3 || r.stops!=0 ||
+            r.pending || r.leg!=0 {return false}
+    }
+    true
+}
+
+// The two counters have different clocks and totals. Exchange optical
+// ownership one lane at a time, beyond the 45280 / 313821 section cuts,
+// before either VFO1 endpoint (~2925 m). No fabricated common tickets.
+// Lane is signed, positive right, on both carriageways.
+fn jean_atlas(d:f64,lane:i32)->f64 {
+    roof_curve((d-2000.0-200.0*lane.to_f64())/200.0)
+}
+
+fn jean_share(leg:u32,at:f64,lane:i32)->f64 {
+    if leg==2 {return jean_atlas(at-JEAN_SB,lane)}
+    if leg==3 {return jean_atlas(JEAN_NB-at,lane)}
+    1.0
+}
+
+// Increasing reservation times put both fleets in decreasing order of
+// distance along travel. Reserve the Jean lane BEFORE clipping to the
+// sensor, including the shoulders of the opacity ramp. The width here is
+// 324 m. In the pinned profiles the minimum 1230 ms reservation spacing
+// minus two 365 ms advances still leaves >15.6 m between centres.
+@derive(Copy)
+struct JeanLane {
+    at:[f64;32]=[0.0f64;32],size:u64=0,next:u64=0
+}
+
+fn jean_slot(north:bool,lane:i32)->u64 {
+    (lane+(if north {4i32} else {1})).to_u64()
+}
+
+fn jean_reserve(mut line:JeanLane,north:bool,lane:i32,d:f64) {
+    let start=2000.0+200.0*lane.to_f64()
+    if d<start-40.0 || d>start+284.0 {return}
+    if line.size<line.at.len() {
+        line.at[line.size]=if north { -d} else {d}
+        line.size+=1
+    }
+}
+
+// Merge two sorted lanes with one forward cursor, reset on every seek.
+// A competing convoy yields the space occupied by a VFO1 ticket. Leave
+// at least 16 m centre to centre, 24 m for the articulated footprint.
+// Ease the clearance over 12 m and retire the reservation only after an
+// entire rig is beyond the last possible Vegas centre. No clock changes.
+fn jean_clear(mut line:JeanLane,north:bool,lane:i32,d:f64,truck:bool)->f64 {
+    let end=2200.0+200.0*lane.to_f64()
+    if line.size==0 || d>=end+44.0 {return 1.0}
+    let x=if north { -d} else {d}
+    let i=line.next
+    while i<line.size && line.at[i]>x {i+=1}
+    line.next=i
+    let gap=if i==line.size {100.0f64} else {x-line.at[i]}
+    if i>0 {gap=std.f64.min(gap,line.at[i-1]-x)}
+    let near=roof_curve((gap-(if truck {24.0f64} else {16.0}))/12.0)
+    near+(1.0-near)*roof_curve((d-end-24.0)/20.0)
+}
+
+fn jean_corridor(mut lanes:[JeanLane],leg:u32,at:f64,lane:i32,truck:bool)->f64 {
+    if leg!=2 && leg!=3 {return 1.0}
+    let north=leg==3
+    let d=if north {JEAN_NB-at} else {at-JEAN_SB}
+    if d>=2444.0 {return 1.0}
+    let share=jean_share(leg,at,lane)
+    if share==0.0 || lane< -1 || lane>1 {return share}
+    share*jean_clear(mut lanes[jean_slot(north,lane)],north,lane,d,truck)
+}
+
+// Start in exactly the pixel-centre basis of wide_axis + planet_overlay.
+// Correct the small lateral discrepancy gradually onto the atlas lane,
+// using its real survey tangent and the same mesh as the pavement.
+fn jean_pixel(l:AtlasDriveLens,mesh:[MapPin],axis:[u8],origin:MapPin,
+        point:RoadPoint,north:bool,d:f64,lane:i32)->MapPin {
+    let z=l.v.zoom
+    let a=MapPin{x:639.5+(point.x-origin.x+0.5)*z,y:415.5+(point.y-origin.y+0.5)*z}
+    if d<=0.0 {return a}
+    let raw=if north {fleet_pin(axis,JEAN_NB-d,2)} else {fleet_pin(axis,JEAN_SB+d,0)}
+    let pin=atlas_jean_vehicle(raw,north)
+    let side=3.66*lane.to_f64()
+    let b=atlas_drive_pin(l,mesh,pin.east+pin.dn*side,pin.north-pin.de*side)
+    corridor_mix(a,b,roof_curve(d/150.0))
+}
+
+fn jean_weight(weight:i32,power:u32,d:f64,lane:i32)->i32 {
+    if d< -420.0 || d>=2400.0 {return 0}
+    let share=1.0-jean_atlas(d,lane)
+    std.f64.round(weight.to_f64()*share*power.to_f64()/256.0).to_i32()
+}
+
+fn jean_times(phase:i64,r:RimRoute,north:bool)->(i64,i64) {
+    let edge=if north {93392i64} else {998544}
+    // 14 s covers the original interior and 84 ground rows plus filter
+    // support. 80 s reaches 2484 m, including the last clearance guard.
+    let first=phase+r.anchor-edge-(if north {14000i64} else {80000})-600
+    let last=phase+r.anchor-edge+(if north {80000i64} else {14000})+600
+    (first,last)
+}
+
+// Same lane/hour cursor and signed advance as wide_lane. Do not query the
+// clipped tile directory here. Both routes are exact with no stops, turns
+// or queue predecessors. The 600 ms guard exceeds rim_advance's 365 ms.
+fn jean_direction(mut pool:AtlasRoadPool,mut rows:[u64],data:[u8],axis:[u8],mesh:[MapPin],
+        l:AtlasDriveLens,v:WideView,north:bool) {
+    let r=rim_route(data,if north {28775u64} else {30939})
+    let origin=strip_xy(l.q.lat,l.q.lon)
+    let (first,last)=jean_times(v.phase,r,north)
+    let gain=jean_power(l.v.zoom)
+    for hour in v.hours {
+        let epoch=hour.key*3600000
+        if first>=epoch+3600000 || last<epoch {continue}
+        for lane in 0i32..3 {
+            let count=rim_count(data,r,hour,lane)
+            if count==0 {continue}
+            let head=wide_cursor(v,r,count,first-epoch,last-epoch,true)
+            while head.next<head.hi {
+                wide_advance(data,mut head,r,hour,lane,first,last)
+                if head.weight==0 {break}
+                let trip=head.ticket
+                let step=rim_travel(data,r,trip,count,v.phase,[])
+                let d=jean_distance(north,step.clock)
+                if d< -420.0 || d>2484.0 {continue}
+                if d>=1760.0 {
+                    let slot=jean_slot(north,lane-1)
+                    jean_reserve(mut pool.reserved[slot],north,lane-1,d)
+                }
+                let weight=jean_weight(head.weight,gain,d,lane-1)
+                if weight<=0 {continue}
+                let p=rim_point(data,r,step.clock,lane)
+                if p.under {continue}
+                let a=jean_pixel(l,mesh,axis,origin,p,north,d,lane-1)
+                let car=SouthCar{ticket:trip.ticket,paint:trip.paint,brake:step.brake}
+                let begin=pool.jean.len()
+                motor_mark(mut pool.jean,v.motor,std.f64.round(a.x*256.0).to_i32(),
+                    std.f64.round(a.y*256.0).to_i32(),p,car,weight)
+                if pool.jean.len()>begin {
+                    let item=AtlasTrafficPass{pass:TripPass{depth:a.y},
+                        tap_start:begin.to_u32(),tap_end:pool.jean.len().to_u32()}
+                    fleet_store(mut pool,mut rows,item)
+                }
+            }
+        }
+    }
+}
+
+// The overlay mixes two images of the SAME ticket inside its feather.
+// Never add the taps to the already composited Vegas field. Keep them
+// under the ordinary deck and foreground passes, even on a Jean-only tick.
+fn jean_taps(mut pool:AtlasRoadPool,mut rows:[u64],data:[u8],route:[u8],opposite:[u8],mesh:[MapPin],
+        l:AtlasDriveLens,ms:i64,phase:i64,sky:Conditions) {
+    pool.jean.truncate(0)
+    for i in 0u64..6 {
+        pool.reserved[i].size=0
+        pool.reserved[i].next=0
+    }
+    let t=vegas_date(ms)
+    let n=std.f64.ceil(128.0/l.v.zoom).to_i32()+1
+    let v=wide_view(0,0,n,phase,t,(conditions_light(t,sky)+128)/256,false)
+    v.motor.clip=WideClip{}
+    jean_direction(mut pool,mut rows,data,opposite,mesh,l,v,true)
+    jean_direction(mut pool,mut rows,data,route,mesh,l,v,false)
+}

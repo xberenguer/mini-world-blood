@@ -43,16 +43,53 @@ priv fn wide_sample(a:[u8],b:[u8],u:RegionTap,v:RegionTap,x:RegionTap,y:RegionTa
     region_rgb(region_mix(first,region_filter(b,x,y,next),mix))
 }
 
+// The mask for protecting a road from replacement by a low resolution
+// slope is much wider than the asphalt. Preserve the actual survey in
+// those cells, but expose bare soil under the same sky as its neighbors.
+// RGN2 day was captured with a vertical sun (flat gain 0.43+0.78).
+priv fn wide_soil_sky(mut lut:[u32],up:f64) {
+    for k in 0u64..256 {
+        let c=((100*k+60)/121).to_u32()
+        lut[k]=ridge_irradiance(c*0x010101,up,desert_fraction(up))
+    }
+}
+
+@inline(always)
+priv fn wide_open(terrain:[u64],soil:[u64],x:i32,y:i32)->u32 {
+    if x<0 || x>=32768 || y<0 || y>=21504 {return 0}
+    let index=(y>>6).to_u64()*513+(x>>6).to_u64()
+    let u=(x&63).to_u64()
+    let v=(y&63).to_u64()
+    let bit=(v>>3)*8+(u>>3)
+    if (soil[index]>>bit)&1==0 {return 0}
+    let a=terrain[index]>>56
+    let b=terrain[index+1]>>56
+    let c=terrain[index+513]>>56
+    let d=terrain[index+514]>>56
+    let top=(a&31)*(64-u)+(b&31)*u
+    let low=(c&31)*(64-u)+(d&31)*u
+    ((top*(64-v)+low*v+128)>>8).to_u32()
+}
+
+@inline(always)
+priv fn wide_soil_color(c:u32,lut:[u32])->u32 {
+    (lut[((c>>16)&255).to_u64()]&0xff0000)|(lut[((c>>8)&255).to_u64()]&0xff00)|(lut[(c&255).to_u64()]&255)
+}
+
 // Reconstruct both mip levels in the same walk. Transfer shadows and
 // daylight once, after the raw colour interpolation. In particular, no
 // second frame-sized pass or intermediate lighting can reach the display.
 @overflow(wrap)
 priv fn wide_pass(mut dst:[u32],day:[u8],night:[u8],base:u64,next_day:[u8],next_night:[u8],
-        next:u64,unit:i32,x:i32,y:i32,n:i32,level:i32,mix:u64,sun:WideSun) {
+        next:u64,unit:i32,x:i32,y:i32,n:i32,level:i32,mix:u64,sun:WideSun,terrain:[u64],cover:[u64],up:f64,cloud:f64) {
     let nx=REGION_X/unit
     let ny=REGION_Y/unit
     let stride=nx*3
     let bands=sky_bands(level*256)
+    let shade=level>0 && terrain.len()==WIDE_SITES && cover.len()==WIDE_SITES
+    let lut=[0u32;256]
+    if shade {wide_soil_sky(mut lut,up)}
+    let direct=(256.0*cloud*roof_curve((up+0.12)*5.0)+0.5).to_u32()
     let cols=[RegionTap{};640]
     let beside=[RegionTap{};640]
     let world=[0i32;640]
@@ -75,9 +112,19 @@ priv fn wide_pass(mut dst:[u32],day:[u8],night:[u8],base:u64,next_day:[u8],next_
                 let raw=wide_sample(day,next_day,u,v,beside[i],low,base,next,mix)
                 c=wide_shade_mix(sun,raw,world[i],wy,width,mix.to_u32())
             }
+            let exposed=c
+            let dark=0u32
             if level<256 {
-                let dark=wide_sample(night,next_night,u,v,beside[i],low,base,next,mix)
+                dark=wide_sample(night,next_night,u,v,beside[i],low,base,next,mix)
                 c=if level==0 {dark} else {sun_pixel(c,dark,bands)}
+            }
+            if shade {
+                let k=wide_open(terrain,cover,world[i]-VALLEY_TILE_LEFT,wy-VALLEY_TILE_TOP)
+                if k>0 {
+                    let soil=wide_soil_color(exposed,lut)
+                    let lit=if direct==256 {soil} else {twilight(soil,dark,direct)}
+                    c=if k==256 {lit} else {twilight(lit,c,k)}
+                }
             }
             if u.cover<256 || v.cover<256 {c=twilight(c,0,((u.cover*v.cover+128)/256).to_u32())}
             let at=row+2*i
@@ -89,10 +136,13 @@ priv fn wide_pass(mut dst:[u32],day:[u8],night:[u8],base:u64,next_day:[u8],next_
     }
 }
 
-fn wide_field(mut dst:[u32],day:[u8],night:[u8],w:WideMap,sun:WideSun,x:i32,y:i32,n:i32,level:i32) {
+fn wide_field(mut dst:[u32],day:[u8],night:[u8],w:WideMap,sun:WideSun,x:i32,y:i32,n:i32,level:i32,relief:WideRelief,ms:i64,light:i32) {
+    let t=vegas_date(ms)
+    let up=t.sun_up.to_f64()/1000000.0
+    let cloud=std.f64.min(1.0,light.to_f64()/std.num.max(1,t.daylight).to_f64())
     let mid=wide_fraction(n,456,660)
     let slow=wide_fraction(n,912,1320)
-    if mid<256 {wide_pass(mut dst,day,night,0,w.day,w.night,0,512,x,y,n,level,mid.to_u64(),sun)}
-    else if slow<256 {wide_pass(mut dst,w.day,w.night,0,day,night,REGION_FINE,1024,x,y,n,level,slow.to_u64(),sun)}
-    else {wide_pass(mut dst,day,night,REGION_FINE,day,night,REGION_FINE,2048,x,y,n,level,0,sun)}
+    if mid<256 {wide_pass(mut dst,day,night,0,w.day,w.night,0,512,x,y,n,level,mid.to_u64(),sun,relief.terrain,relief.soil,up,cloud)}
+    else if slow<256 {wide_pass(mut dst,w.day,w.night,0,day,night,REGION_FINE,1024,x,y,n,level,slow.to_u64(),sun,relief.terrain,relief.soil,up,cloud)}
+    else {wide_pass(mut dst,day,night,REGION_FINE,day,night,REGION_FINE,2048,x,y,n,level,0,sun,relief.terrain,relief.soil,up,cloud)}
 }

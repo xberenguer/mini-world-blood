@@ -1,0 +1,72 @@
+namespace projector
+
+// FAA NASR 0L7, effective 2026-12-24. See docs/world/JEAN.md.
+// Native map coordinates are survey samples, not screen pixels. The
+// parallel strips on the east of I-15 are 75 and 60 feet wide respectively.
+@derive(Copy)
+struct JeanRunway {top:MapPin,end:MapPin,half:f64}
+
+const JEAN_RUNWAYS:[JeanRunway;2]=[
+    JeanRunway{top:MapPin{x:7126.87,y:10452.81},end:MapPin{x:7240.49,y:10822.99},half:11.430},
+    JeanRunway{top:MapPin{x:7178.75,y:10504.16},end:MapPin{x:7270.14,y:10801.89},half:9.144}
+]
+
+@inline
+priv fn jean_shoulder(g:[u32],row:u64,x:f64)->u32 {
+    let u=std.f64.clamp(x,0.0,1278.999999)
+    let a=u.to_u64()
+    twilight(g[row+a+1],g[row+a],((u-a.to_f64())*256.0+0.5).to_u32())
+}
+
+// Remove the old, much wider raster stroke before covering it with the
+// true cross section. Sample the two verges outside the 19-sample band
+// but inside the separation from its neighbor. This preserves the
+// taxiway and the connections, without repeating the dark shoulder.
+priv fn jean_strip(mut g:[u32],strip:JeanRunway,center:MapPin,z:f64,ink:u32,gain:u32) {
+    let a=strip.top
+    let b=strip.end
+    let span=b.y-a.y
+    let dx=(b.x-a.x)/span
+    let length=gate_metres(b,a)
+    let metres=std.f64.sqrt(length.x*length.x+length.y*length.y)
+    let across=gate_metres(MapPin{x:1.0},MapPin{})
+    let side=std.f64.abs(across.x*length.y-across.y*length.x)/metres
+    let along=(across.x*length.x+across.y*length.y)/metres
+    let start=std.num.max(0,std.f64.floor(416.0+(a.y-19.0-center.y)*z).to_i32())
+    let stop=std.num.min(832,std.f64.ceil(416.0+(b.y+15.0-center.y)*z).to_i32())
+    let scale=1.0/z
+    let width=strip.half/side
+    for j in start..stop {
+        let y=center.y+(j.to_f64()-416.0)*scale
+        let t=(y-a.y)/span
+        let x=640.0+(a.x+dx*(y-a.y)-center.x)*z
+        let west=std.num.max(0,std.f64.floor(x-16.0*z-1.0).to_i32())
+        let east=std.num.min(1280,std.f64.ceil(x+11.0*z+1.0).to_i32())
+        if west>=east {continue}
+        let row=j.to_u64()*1280
+        let left=jean_shoulder(g,row,x-17.5*z)
+        let right=jean_shoulder(g,row,x+13.5*z)
+        let old=ridge_lerp(4.8,2.6,desert_fraction(t))
+        for i in west..east {
+            let k=row+i.to_u64()
+            let u=(i.to_f64()-x)*scale
+            let v=t*metres+u*along
+            let remaining=std.f64.min(v,metres-v)
+            let clear=roof_curve((remaining+58.0)/32.0)*roof_curve((12.0-std.f64.abs(u+old))/2.4)
+            let area=desert_fraction((width-std.f64.abs(u))*z+0.5)*desert_fraction(remaining*span*z/metres+0.5)
+            let base=desert_tint(left,right,(u+17.5)/31.0)
+            let surface=desert_tint(desert_tint(g[k],base,clear),ink,area)
+            g[k]=if gain==256 {surface} else {twilight(surface,g[k],gain)}
+        }
+    }
+}
+
+// The same measured endpoints on the native, overview and corridor
+// planes. No fixed glow. Pilot-controlled lighting has no live feed.
+fn jean_airfield(mut g:[u32],center:MapPin,z:f64,light:SkyBands) {
+    if g.len()!=1280*832 || z<=0.08 || std.f64.abs(center.y-10640.0)>210.0+416.0/z ||
+        std.f64.abs(center.x-7200.0)>100.0+640.0/z {return}
+    let ink=sun_pixel(0x483c3d,valley_road_asphalt(0),light)
+    let gain=atlas_drive_gain(z,0.08,0.21)
+    for strip in JEAN_RUNWAYS {jean_strip(mut g,strip,center,z,ink,gain)}
+}

@@ -1,0 +1,163 @@
+namespace projector
+
+// VRD1 section 10725 offsets 30/31 SB and 33/34 NB, Q64 ground
+// samples. Continue past the final vertex on VFO1 routes 30939/28775.
+// OpenStreetMap contributors, ODbL 1.0. Full width 146 dm on both.
+// Both registrations are in survey space. No camera-dependent offsets.
+const JEAN_EDGE:f64=10752.0
+const JEAN_HALF:f64=7.30
+
+priv fn jean_x(y:f64,a:f64,b:f64,c:f64,d:f64)->f64 {
+    a+(c-a)*((y-b)/(d-b))
+}
+
+priv fn jean_ridge_x(y:f64,north:bool)->f64 {
+    if north {
+        if y<10701.328125 {return jean_x(y,6965.78125,10640.171875,6986.265625,10701.328125)}
+        if y<=10762.484375 {return jean_x(y,6986.265625,10701.328125,7006.75,10762.484375)}
+        return jean_x(y,7006.75,10762.484375,7100.09375,11042.6875)
+    }
+    if y<10708.53125 {return jean_x(y,6959.828125,10654.203125,6978.140625,10708.53125)}
+    if y<=10762.84375 {return jean_x(y,6978.140625,10708.53125,6996.4375,10762.84375)}
+    jean_x(y,6996.4375,10762.84375,7008.96875,10801.828125)
+}
+
+// Model choice. Full alignment for the last 32 ground samples. Relax
+// over 40 (~152 m), before OPP1 315069.035 and I15B 44000.
+priv fn jean_axis_gain(y:f64)->f64 {
+    roof_curve((y-JEAN_EDGE+64.0)/32.0)*roof_curve((JEAN_EDGE+40.0-y)/40.0)
+}
+
+@derive(Copy)
+struct JeanAxis {point:MapPin,weight:f64=0.0}
+
+priv fn jean_axis(p:MapPin,north:bool)->JeanAxis {
+    let q=planet_degrees(p.x,p.y,PLANET_NEAR)
+    let here=strip_xy(q.lat,q.lon)
+    let w=jean_axis_gain(here.y)
+    if w<=0.0 {return JeanAxis{point:p}}
+    let x=jean_ridge_x(here.y,north)
+    // The observed axes stay within 3 samples. Never cross the median.
+    if std.f64.abs(x-here.x)>3.0 {return JeanAxis{point:p}}
+    let pos=planet_nevada(ridge_lerp(here.x,x,w),here.y,PLANET_NEAR)
+    JeanAxis{point:planet_utm(pos),weight:w}
+}
+
+// Optional hook before computing an axle offset if the traffic window
+// extends into this band. Both travel directions have stage 2.
+fn atlas_jean_vehicle(pin:I15Pin,north:bool)->I15Pin {
+    if pin.stage!=2 {return pin}
+    if north {
+        if pin.metre<=315069.035 || pin.metre>=315528.380 {return pin}
+    } else if pin.metre<=43483.36 || pin.metre>=44000.0 {return pin}
+    let p=jean_axis(MapPin{x:pin.east,y:pin.north},north)
+    if p.weight<=0.0 {return pin}
+    let a=jean_axis(MapPin{x:pin.east-pin.de*0.25,y:pin.north-pin.dn*0.25},north)
+    let b=jean_axis(MapPin{x:pin.east+pin.de*0.25,y:pin.north+pin.dn*0.25},north)
+    let u=width_unit(a.point,b.point)
+    I15Pin{east:p.point.x,north:p.point.y,de:u.x,dn:u.y,metre:pin.metre,stage:pin.stage}
+}
+
+// Keep trip_pave's original chainage, stripes and palette. Adjust only
+// the outside shoulder limits. Restore the saved underlying sample when
+// a shoulder narrows. The oblique painter scales both dot products.
+priv fn jean_shoulders(mut g:[u32],old:[u32],box:AtlasDriveBox,v:LaView,
+        a:I15Pin,b:I15Pin,ink:TripSurface,wa:f64,wb:f64) {
+    let length=b.metre-a.metre
+    if length<=0.01 || box.right<=box.x || box.bottom<=box.y {return}
+    let target=JEAN_HALF*std.f64.sqrt(a.de*a.de+a.dn*a.dn)
+    let edge=trip_edges(a.metre)
+    let index=0u64
+    for y in box.y..box.bottom {
+        for x in box.x..box.right {
+            let prior=old[index]
+            index+=1
+            let p=la_ground(v,x.to_f64(),y.to_f64())
+            let e=p.x-a.east
+            let n=p.y-a.north
+            let t=e*a.de+n*a.dn
+            if t<0.0 || t>length {continue}
+            let side=e*a.dn-n*a.de
+            let outer=if side<0.0 {edge.x+1.0} else {edge.y+2.5}
+            let d=std.f64.abs(side)
+            let limit=ridge_lerp(outer,target,ridge_lerp(wa,wb,t/length))
+            if d<=std.f64.min(outer,limit) || d>std.f64.max(outer,limit)+0.95 {continue}
+            let at=(y*1280+x).to_u64()
+            if d>limit+0.95 {g[at]=prior}
+            else if d<=limit {g[at]=ink.edge}
+            else {g[at]=if d<limit+0.28 {ink.shade} else {ink.gravel}}
+        }
+    }
+}
+
+// NB follows TRS1 even outside the OPP1 traffic window. The three
+// affected records all run in travel order. Retain the measured parent
+// stations when present and the original class-4 fallback otherwise.
+// Bisect each short join so only one segment owns the shared samples.
+priv fn jean_north_piece(mut g:[u32],l:AtlasDriveLens,mesh:[MapPin],s:[u8],data:[u8],
+        links:[u16],id:u64,a:MapPin,b:MapPin,ink:LaStroke,power:u32) {
+    let have=data.len()==OPP_BYTES && links.len()==WIDTH_SLOTS
+    let refid=if have {atlas_width_ref(data,links,id)} else {WIDTH_PIECES}
+    let axis=WidthAxis{stage:0,first:0,past:0,vertex:0,low:0.0,high:0.0,hold:0.0,resume:0.0}
+    let q=MapPin{x:0.0,y:1.0}
+    if refid<WIDTH_PIECES {
+        axis=width_axis(data,refid)
+        q=width_limits(data,axis,refid,a,b)
+    }
+    let steps=if id==189431 {32i32} else {24}
+    let left=jean_axis(a,true)
+    let p=atlas_drive_pin(l,mesh,left.point.x,left.point.y)
+    let u=jean_axis(corridor_mix(a,b,1.0/steps.to_f64()),true)
+    let r=atlas_drive_pin(l,mesh,u.point.x,u.point.y)
+    let begin=width_unit(p,r)
+    // At the two internal TRS1 boundaries share the very same bisector
+    // across records, including when the optional OPP1 pack is absent.
+    if id>189430 && s.len()==TRIP_STREET_BYTES {
+        let prev=width_neighbor(s,id-1,a,true)
+        let count=if id==189432 {32.0} else {24.0}
+        let h=jean_axis(corridor_mix(prev,a,(count-1.0)/count),true)
+        let before=atlas_drive_pin(l,mesh,h.point.x,h.point.y)
+        begin=width_join(width_unit(before,p),begin)
+    }
+    let style=ink
+    style.opacity=power
+    for i in 0i32..steps {
+        let next=u
+        let end=width_unit(p,r)
+        let after=r
+        if i+1<steps {
+            let world=if i+2==steps {b} else {corridor_mix(a,b,(i+2).to_f64()/steps.to_f64())}
+            next=jean_axis(world,true)
+            after=atlas_drive_pin(l,mesh,next.point.x,next.point.y)
+            end=width_join(end,width_unit(r,after))
+        } else if id<189432 && s.len()==TRIP_STREET_BYTES {
+            let following=width_neighbor(s,id+1,b,false)
+            let count=if id==189430 {32.0} else {24.0}
+            let h=jean_axis(corridor_mix(b,following,1.0/count),true)
+            let tail=atlas_drive_pin(l,mesh,h.point.x,h.point.y)
+            end=width_join(end,width_unit(r,tail))
+        }
+        let dx=r.x-p.x
+        let dy=r.y-p.y
+        let len=std.f64.sqrt(dx*dx+dy*dy)
+        if len>0.000001 && !atlas_drive_clip(p,r,8.0*l.v.zoom+3.0) {
+            let f=q.x+(q.y-q.x)*i.to_f64()/steps.to_f64()
+            let t=q.x+(q.y-q.x)*(i+1).to_f64()/steps.to_f64()
+            let span=MapPin{x:f,y:t}
+            let profile=if refid<WIDTH_PIECES {width_profile(axis,span)} else {0i32}
+            let de=u.point.x-left.point.x
+            let dn=u.point.y-left.point.y
+            let metres=std.f64.sqrt(de*de+dn*dn)
+            let scale=(0.277079*0.195327+0.267761*0.186376)*l.v.zoom*l.v.zoom/len
+            let band=WidthBand{a:p,b:r,begin:begin,end:end,q:span,axis:axis,
+                profile:profile,gradient:width_gradient(dx,dy,t-f),across:scale*metres,
+                jean_a:left.weight,jean_b:u.weight}
+            width_band(mut g,band,style)
+        }
+        left=u
+        u=next
+        begin=end
+        p=r
+        r=after
+    }
+}
