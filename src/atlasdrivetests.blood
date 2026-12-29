@@ -1,0 +1,110 @@
+namespace projector
+
+// Portable tests. trip_station_fixture is the upstream test chord through
+// the measured inspection lane. No packed bytes are linked into the tests.
+test "Atlas drive rejects missing inputs, global scales and the native Strip" {
+    let g=[0x435261u32;4]
+    assert !atlas_drive_valid([],[])
+    assert !atlas_drive_paint(mut g,[],[],EarthView{},0,0)
+    for p in g {assert p==0x435261}
+    let far=EarthView{lat:35.51622334,lon: -115.43132418,alt:PLANET_NEAR/0.11}
+    let strip=EarthView{lat:36.11475702,lon: -115.17335000,alt:PLANET_NEAR}
+    for q in [far,strip,EarthView{},EarthView{lat:40.0,lon: -117.0,alt:PLANET_NEAR}] {
+        let .None=atlas_drive_lens(q) else {assert false;return}
+        assert atlas_drive_pulse(q,0)== -1
+    }
+    assert atlas_drive_gain(0.12,0.12,0.34)==0
+    assert atlas_drive_gain(0.23,0.12,0.34)==128
+    assert atlas_drive_gain(0.34,0.12,0.34)==256
+}
+
+test "Atlas drive follows the absolute city basis and the Jean mesh at fractional zoom" {
+    for z in [0.16f64,0.5,1.0] {
+        let q=planet_degrees(620257.507,3923088.971,PLANET_NEAR/z)
+        let .Some(l)=atlas_drive_lens(q) else {assert false;return}
+        assert !l.warp && std.f64.abs(l.v.zoom-z)<0.000001
+        let p=atlas_drive_pin(l,[],620257.507+100.0,3923088.971-40.0)
+        let d=gate_pixels(100.0, -40.0)
+        assert std.f64.abs(p.x-640.0-z*d.x)<0.0001
+        assert std.f64.abs(p.y-416.0-z*d.y)<0.0001
+        let j=planet_degrees(647184.67,3951055.444,PLANET_NEAR/z)
+        let .Some(k)=atlas_drive_lens(j) else {assert false;return}
+        assert k.warp
+        let c=Corridor{}
+        corridor_mesh(mut c,j)
+        for screen in [MapPin{x:1.0,y:1.0},MapPin{x:635.4,y:441.6},MapPin{x:1279.0,y:831.0}] {
+            let at=atlas_drive_ground(k,c.mesh,screen)
+            let b=atlas_drive_pin(k,c.mesh,at.x,at.y)
+            assert std.f64.abs(b.x-screen.x)+std.f64.abs(b.y-screen.y)<0.001
+            let h=planet_grab(j,MapPin{x:k.v.east,y:k.v.north},EarthHit{},screen.x,screen.y)
+            let a=atlas_drive_pin(k,[],h.x,h.y)
+            assert std.f64.abs(a.x-screen.x)+std.f64.abs(a.y-screen.y)<0.001
+        }
+    }
+}
+
+test "Atlas drive fades only the clipped operation and leaves the rest of its backing intact" {
+    let field=[0x111111u32;1280]
+    let old=[0u32;12]
+    let a=MapPin{x: -8.0,y: -2.0}
+    let b=MapPin{x:3.0,y:0.0}
+    let box=atlas_drive_save(mut old,field,a,b,0.0,128)
+    field[3]=0x555555
+    field[4]=0x777777
+    atlas_drive_fade(mut field,old,box,128)
+    assert field[0]==0x111111 && field[3]==0x333333 && field[4]==0x777777
+}
+
+test "Atlas drive keeps Mountain Pass at one city scale and rewinds both amber ends" {
+    let v=LaView{east:642245.29,north:3931424.09,zoom:1.0}
+    let q=planet_degrees(v.east,v.north,PLANET_NEAR)
+    let route=trip_station_fixture()
+    assert !i15_route_valid(route)
+    let ms=1790396654304i64
+    let (l,_)=trip_light(ms,v)
+    let g=Vec.filled(1280*832,0x181b24u32)
+    let old=[0u32;1]
+    for (phase,side) in [(0i64,0i32),(599,0),(600,1),(1200,0),( -1,1),(0,0)] {
+        assert atlas_drive_pulse(q,phase)==side
+        let t=atlas_drive_clock(ms,phase)
+        assert la_date(t).hour==la_date(ms).hour && la_date(t).weekday==la_date(ms).weekday
+        for ink in mut g {ink=0x181b24}
+        atlas_drive_station(mut g,mut old,route,v,l,ms,phase)
+        assert g[410*1280+643]==(if side==0 {0xffcc39u32} else {0xa7571e})
+        assert g[414*1280+630]==(if side==1 {0xffcc39u32} else {0xa7571e})
+        assert g[0]==0x181b24 && g[831*1280+1279]==0x181b24
+    }
+}
+
+// Optional post-load check with the two real inputs. No filesystem access.
+fn atlas_drive_probe(route:[u8],streets:[u8])->bool {
+    if !atlas_drive_valid(route,streets) {return false}
+    let pin=i15_sample(route,73344.0)
+    if pin.stage!=2 || std.f64.abs(pin.east-642245.28763)>0.0001 ||
+            std.f64.abs(pin.north-3931424.09440)>0.0001 {return false}
+    let ms=1790396654304i64
+    let g=Vec.filled(1280*832,0x181b24u32)
+    let q=planet_degrees(pin.east,pin.north,PLANET_NEAR)
+    if !atlas_drive_paint(mut g,route,streets,q,ms,0) ||
+            g[410*1280+643]!=0xffcc39 || g[414*1280+630]!=0xa7571e {return false}
+    // The midpoint of the 5,493.8 m chord has no nearby vertex.
+    let p=i15_sample(route,97304.43)
+    let center=planet_degrees(p.east,p.north,PLANET_NEAR)
+    for ink in mut g {ink=0x181b24}
+    if !atlas_drive_paint(mut g,route,streets,center,ms,0) || g[416*1280+640]==0x181b24 {return false}
+    !atlas_drive_paint(mut g,route,streets,planet_degrees(514000.0,3960000.0,PLANET_NEAR),ms,0)
+}
+
+test "Atlas road stops use the city lens and ignore invalid or old navigation requests" {
+    let a=atlas_camera(PLACE_LA_WILCOX)
+    let v=planet_la(a.pose.globe)
+    assert std.f64.abs(v.east-10750.973)<0.001 && std.f64.abs(v.north+2052.009)<0.001
+    assert v.zoom==1.0
+    for code in PLACE_LA_WILCOX..=PLACE_I15_CAJON {
+        let raw="{\"place\":${code},\"monotonic_ms\":1000}"
+        assert place_packet(raw,1000,true)==code
+        assert place_packet(raw,4000,true)==0 && place_packet(raw,1000,false)==0
+    }
+    assert !atlas_code(PLACE_I15_CAJON+1)
+    assert atlas_road_destination(999,[]).alt==EarthView{}.alt
+}
