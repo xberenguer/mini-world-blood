@@ -2,6 +2,7 @@
 import argparse
 import csv
 import hashlib
+import json
 import math
 import struct
 from pathlib import Path
@@ -16,7 +17,7 @@ SOURCES = {
     "06037": "ad60fa2d60de84a5f51625f14980f985764550442089c0d052701c0a89beb9d1",
 }
 # FIPS, LINEARID, first and last source vertices (inclusive), outgoing stage.
-# The split at I-5 is on one continuous record. A crossing does not imply a turn.
+# The downtown split is on one continuous record. A crossing does not imply a turn.
 LEGS = [
     ("32003", 110686709735, 1, 11, 0),       # W Flamingo, west of Las Vegas Blvd
     ("32003", 1106072573245, 0, 16, 0),
@@ -28,8 +29,8 @@ LEGS = [
     ("06071", 1102341945889, 0, 14, 3),
     ("06071", 11015922199662, 324, 0, 4),    # I-10 west
     ("06037", 11042973271873, 517, 37, 4),
-    ("06037", 11041743145179, 0, 99, 4),
-    ("06037", 11041743145179, 99, 137, 5),   # downtown spur
+    ("06037", 11041743145179, 0, 59, 4),
+    ("06037", 11041743145179, 59, 137, 5),   # downtown spur
     ("06037", 1109072947921, 75, 120, 5),    # US 101 north
     ("06037", 1104454037607, 0, 22, 6),      # exit 2C
     ("06037", 1101576694465, 7, 6, 7),       # N Spring southbound
@@ -37,7 +38,7 @@ LEGS = [
     ("06037", 1106080861275, 5, 0, 7),       # N Broadway southbound
 ]
 UTM = Transformer.from_crs(4269, 32611, always_xy=True)
-SHA256 = "2b05ec9ea48fee3497019a25fd138f7042a070d3f3749094a7b48a0d7dcafe4f"
+SHA256 = "5d928252207f7e5a27746472d64eab631b180f9f068a5c2bd1bb03dfb12c75c6"
 HEADER = struct.Struct("<4s15I")
 RECORD = struct.Struct("<III")
 
@@ -84,7 +85,34 @@ def curve(controls, steps):
         yield row[0]
 
 
-def drive(lines):
+# © OpenStreetMap contributors (ODbL 1.0), 2026-12-29. See I15ROUTE.md.
+STATION = (93554613, 508262726, 971201221, 971201220, 971201232, 807701919,
+           971201265, 971201270, 807701920, 971201246, 807701916, 807701918)
+
+
+def read_station(directory):
+    """Passenger I-15 through the Mt. Pass inspection station, excluding I-15 Truck."""
+    survey = json.loads((directory / "i15-station.json").read_bytes())
+    ways = {w["id"]: w for w in survey["elements"] if w["type"] == "way"}
+    project = Transformer.from_crs(4326, 32611, always_xy=True)
+    points = []
+    previous = None
+    for k in STATION:
+        w = ways[k]
+        t = w["tags"]
+        if (t["highway"], t["ref"], t["oneway"]) != ("motorway", "I 15", "yes"):
+            raise ValueError(f"check passenger direction on {k}")
+        path = [project.transform(p["lon"], p["lat"]) for p in w["geometry"]]
+        if points:
+            if w["nodes"][0] != previous or path[0] != points[-1]:
+                raise ValueError(f"broken inspection lane at {k}")
+            path = path[1:]
+        points.extend(path)
+        previous = w["nodes"][-1]
+    return points
+
+
+def drive(lines, station):
     # Store the outgoing LINEARID, source vertex and stage at each point.
     raw = []
     for _, k, start, end, stage in LEGS:
@@ -97,6 +125,12 @@ def drive(lines):
     xy = [UTM.transform(*lines[k][v]) for k, v, _ in raw]
     for i, (k, v, stage) in enumerate(raw):
         p = xy[i]
+        if k == 11020508601175 and v in (11, 12):
+            # Census carries a straight line past the active inspection plaza.
+            if v == 11:
+                for q in station:
+                    yield q, stage
+            continue
         if k == 11020508601175 and v in (1051, 1292):
             # Isolated lateral excursions at Barstow and north of Victorville.
             # Keep both neighbours. Caltrans offsets are in the route guide.
@@ -134,11 +168,11 @@ def drive(lines):
             yield q, stage if j >= 6 else raw[i - 1][2]
 
 
-def vertices(lines):
+def vertices(lines, station):
     result = []
     distance = 0.0
     previous = None
-    for (e, n), stage in drive(lines):
+    for (e, n), stage in drive(lines, station):
         if previous is not None:
             distance += math.dist(previous, (e, n))
         result.append((round(distance * 100), round(e * 100), round(n * 100), stage))
@@ -149,7 +183,7 @@ def vertices(lines):
 def pack(rows):
     starts = [next(i for i, r in enumerate(rows) if r[3] == s) for s in range(8)]
     length = rows[-1][0]
-    header = HEADER.pack(b"I15A", 32611, 2026, 100, RECORD.size, len(rows), length,
+    header = HEADER.pack(b"I15B", 32611, 2026, 100, RECORD.size, len(rows), length,
                          HEADER.size, *starts)
     return header + b"".join(RECORD.pack(m | (s << 29), e, n) for m, e, n, s in rows)
 
@@ -160,7 +194,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--csv", type=Path)
     args = parser.parse_args()
-    rows = vertices(read_lines(args.directory))
+    rows = vertices(read_lines(args.directory), read_station(args.directory))
     data = pack(rows)
     digest = hashlib.sha256(data).hexdigest()
     if digest != SHA256:
