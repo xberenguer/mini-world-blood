@@ -32,7 +32,7 @@ on the hosted page or the standalone HTML file.
 
 ## Cloud comparison
 
-The Cloud archive menu includes eight [dated skies](EARTHCLOUDS.md#a-storm-over-the-mojave).
+[Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-earth-history-20261229/Earth.html) includes [96 recorded instants](EARTHCLOUDS.md#all-96-comparisons). The eight named comparisons appear first in the Cloud archive menu. On the hosted site, check the menu for the additional dates before using a link for a newer replay.
 Compare 5 and 12 February 2024 at 21:56 UTC, or three Saturdays in
 2023 at 23:22 UTC. **Clouds** toggles the layer at the same camera
 and time. Try moving the February 6 comparison ahead from 18:00 to
@@ -152,7 +152,9 @@ To include the optional regional ground, add
 It works with or without the cloud comparisons and adds about 646 KB
 compressed. Keep the original `earth.bin` and observation packs unchanged.
 
-For the [eight comparisons](EARTHCLOUDS.md), use the
+For all 96 times, add `--history "$work/history"` to the staging commands below. The [history supplement](EARTHCLOUDS.md#all-96-comparisons) contains the forecast and satellite files. The full regional observations supply the local sky values.
+
+For the [eight original comparisons](EARTHCLOUDS.md), use the
 [observation archive](https://github.com/xberenguer/mini-world-blood/releases/download/weather-foothills-20261229/observations.zip).
 The staging tool verifies it, pairs the eight exact MWX1 records with
 the matching Earth fields and leaves the full regional file intact.

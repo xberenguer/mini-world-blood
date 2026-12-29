@@ -6,6 +6,17 @@
 
 ## 29 December 2026
 
+### Earth and the 96 regional skies
+
+[Download the offline globe](https://github.com/xberenguer/mini-world-blood/releases/download/weather-earth-history-20261229/Earth.html) and
+[compare two satellite scans](docs/world/EARTHCLOUDS.md#all-96-comparisons)
+in a single forecast hour. All 96 recorded instants matched native Blood
+in the browser test view. The 36 scans posted after scene time carry a
+replay label. The wider and local satellite grids expire together.
+Lossless Vegas and I-15 terrain transport frees room for the extra observations.
+Check a live Pages deployment against the published digests and watch
+cold-start time on slower devices before adding another archive.
+
 ### Stough Canyon and the Halloran queue
 
 Compare [Burbank's open trail and heat closure](docs/la/STOUGH.md).

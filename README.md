@@ -8,7 +8,7 @@ An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas ke
 
 **[Drive from Vegas to LA](https://xberenguer.github.io/mini-world-blood/drive/)** · [Download the offline drive](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/I-15.html) · [Route and controls](docs/world/DRIVE.md) · [Cajon Wash in February 2024](docs/world/DRIVE.md#cajon-wash)
 
-**[Explore Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · [Offline globe](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/Earth.html) · [Weather and historical replays](docs/world/WEATHER.md)
+**[Explore Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · [Offline globe](https://github.com/xberenguer/mini-world-blood/releases/download/weather-earth-history-20261229/Earth.html) · [Weather and historical replays](docs/world/WEATHER.md)
 
 [Valley coverage](docs/VALLEYPLAN.md) · [57 city animations](docs/WATCH.md) · [56 Sphere designs in pictures](docs/SPHERE-SHOWS.md) · [Replays by date](docs/REPLAYS.md) · [City details](docs/DETAILS.md) · [Ideas](docs/IDEAS.md)
 
