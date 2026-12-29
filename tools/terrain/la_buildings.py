@@ -1,4 +1,4 @@
-"""Prepare LA Civic Center or Echo Park as tile-indexed LAB1 geometry."""
+"""Prepare a Los Angeles district as tile-indexed LAB1 geometry."""
 import argparse
 from collections import Counter
 import gzip
@@ -158,15 +158,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sources", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--echo-park", action="store_true")
+    la_sources.selector(parser)
     args = parser.parse_args()
-    data = la_sources.buildings(args.sources, args.echo_park)
-    points, offsets = la_sources.measurements(args.sources, *data[1:], park=args.echo_park)
+    data = la_sources.buildings(args.sources, args.district)
+    points, offsets = la_sources.measurements(args.sources, *data[1:], district=args.district)
     print("Interior 3DEP returns", len(points), "over", np.count_nonzero(np.diff(offsets)), "outlines")
     district = profiles(*data, points, offsets)
     args.output.mkdir(parents=True, exist_ok=True)
-    name = "la-echo-buildings.bin" if args.echo_park else "la-buildings.bin"
-    write_pack(args.output / name, pack(district, PARK if args.echo_park else CENTER))
+    write_pack(args.output / args.district.filename, pack(district, args.district.center))
 
 
 if __name__ == "__main__":

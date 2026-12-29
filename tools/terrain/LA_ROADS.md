@@ -94,6 +94,32 @@ The probe checks the 36 road ends on the shared boundary in both directions. Eac
 | 9 | Western join | −2,000, 1,300 | 4 | 474 |
 | 10 | Both districts | −750, 1,125 | 0.34 | 16,011 |
 
+## Optional South Park roads
+
+This third 4 km window has UTM center (382538, 3766064), or (−2750, −2750) metres from City Hall. The original district owns the 1,250 × 1,250 m overlap, leaving 14.4375 km² of new coverage. All 34 shared road ends match the downtown edition on position, width, lane count, class, flags and grade. The largest difference in dash phase at those joins is 0.246 m.
+
+**Loading.** Preserve the existing Civic and Echo files. The additional numerical file is `la-south-roads.bin` at 176,410 bytes. Its SHA-256 is `76db0dc4e44c8bf37dc5f13c8cfa1793f072ee14ab13a136695293fa73afc6a9` and CRC32C is `9c0e208e`. Bound input by `LA_SOUTH_ROAD_BYTES`, check `la_south_roads_valid(data)` once and retain the validated bytes. Skip this layer for a missing or invalid add-on. Call `la_south_roads(mut view,data,v,day)` after the other roads and before buildings when refreshing the static cache. Use the same City Hall camera and light level. Invalidate that cache if the enabled district set changes.
+
+The © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) snapshot uses the same timestamp and ODbL terms as downtown. Of 12,423 ways returned, 2,099 contribute 8,767 segments over 270.466 km. These include 714 elevated bridge and three hidden tunnel segments. Construction on West Pico Boulevard between Figueroa Street and L.A. Live Way is omitted from the open network, consistent with the [Convention Center's December 2025 through March 2028 closure notice](https://www.laconventioncenter.com/visit/visit/getting-here). The December 29 [Bureau of Street Lighting](https://maps.lacity.org/lahub/rest/services/Bureau_of_Street_Lighting/MapServer/0) responses at offsets 0, 4000 and 8000 contain 8,364 records. The selection keeps 6,007 distinct positions.
+
+```sh
+python3 tools/pack_la_roads.py --plan -2750 -2750
+python3 tools/pack_la_roads.py --south SOUTH_INPUT /tmp/la-south-roads.bin
+tools/check_la_roads.sh /tmp/la-roads.bin /tmp/la-three-frames /tmp/la-echo-roads.bin /tmp/la-south-roads.bin
+```
+
+The first command prints the exact Overpass query and lighting envelope. All other light query parameters match downtown. Planning is offline. For another window, pass its City Hall offsets in whole metres, review both responses and pin their hashes, date and final pack digest in `DISTRICTS`. Append the window after its predecessors. The packer subtracts the union of earlier intersecting squares in Q8 before rounding road endpoints to Q4. A fixture exactly on a shared boundary belongs to the earliest window. Each new edition also needs a validated loader and a seam check against every adjacent edition.
+
+The probe with both optional packs renders the eleven original views unchanged, verifies joins in both directions and checks six more printable 5×7 frames. Three clean macOS release builds reproduced all seventeen byte for byte.
+
+| Index | Check | Local east, north in m | Zoom | Visible segments including edge padding |
+| --- | --- | --- | ---: | ---: |
+| 11 | Figueroa at 11th Street | −2,074, −1,091 | 4 | 431 |
+| 12 and 13 | Santa Monica and Harbor freeways by day and night | −2,892, −1,700 | 3 | 1,307 |
+| 14 | Figueroa at Exposition Boulevard | −3,686, −3,890 | 3 | 762 |
+| 15 | Southwest corner of the downtown square | −2,000, −2,000 | 4 | 724 |
+| 16 | All three districts | −1,375, −250 | 0.28 | 24,775 |
+
 ## US 101 through traffic
 
 Call `la_traffic(mut view,depth,roads,v,ms,day)` on a fresh copy of the cached 1280×832 ground, streets and buildings. The u16 building depth uses zero for open ground. The pilot reads the same validated downtown road edition. It returns the number of vehicles that changed a working pixel. Finish the scene before the 5×7 pass.
@@ -108,13 +134,42 @@ The pilot applies a modeled three-quarter through share to that reference sectio
 
 On these segments the static median and broken lane paint use the same lateral offsets as the drivers. Adjacent projected lines meet on their angle bisector so an endpoint cannot paint across the next marking. At `LaView{east:0.0,north:400.0,zoom:42.0}` the Hill Street overpass crosses a particularly tight pair of carriageways. This is an illustration of through movement on tagged roads. The individual lane markings and widths are estimates.
 
+## Broadway through traffic
+
+The same call now covers one lane each way between 7th and Temple on 65 connected downtown road segments. At First Street use `LaView{east: -242.0,north: -11.0,zoom:11.0}` and compare UTC milliseconds `1798513200000` and `1798513207500` for the evening release. At Third use `LaView{east: -475.0,north: -304.0,zoom:9.0}`. The cars fade in and out within the measured path, before the next control at Aliso. The lamp pairs face the camera according to travel direction. Building depth hides the signal heads, cars and their lights.
+
+### Historical counts
+
+[Los Angeles Department of Transportation traffic data](https://maps.lacity.org/lahub/rest/services/LADOT/MapServer/21) provides the underlying counts. The weekday references are the 96 quarter-hour northbound values [south of First](https://navigatela.lacity.org/dot/traffic_data/automatic_counts/BROADWAY.1st.150416.S-AUTO.pdf) and southbound values [north of First](https://navigatela.lacity.org/dot/traffic_data/automatic_counts/BROADWAY.1st.14150416.N-AUTO.pdf) on Thursday, April 16, 2015. The weekend reference uses both directions [between Third and Fourth](https://navigatela.lacity.org/dot/traffic_data/automatic_counts/BROADWAY.3RD.4TH.140201-AUTO.pdf) on Saturday, February 1, 2014.
+
+The [March 23, 2017 manual count at First](https://navigatela.lacity.org/dot/traffic_data/manual_counts/8526_1STBRO170323.pdf) records 2,683 through movements out of 3,994 northbound approaches and 1,830 out of 3,057 southbound during 7–10 a.m. and 3–6 p.m. Apply these fractions to each interval and round to nearest. Pacific time selects the interval and UTC time identifies each admission.
+
+| Reference day | Counted north / south | Simulated through trips north / south |
+| --- | ---: | ---: |
+| Thursday | 8,815 / 8,009 | 5,922 / 4,795 |
+| Saturday | 8,863 / 6,186 | 5,954 / 3,702 |
+
+These are illustrative flows. Applying the same fractions across blocks, hours and years is an assumption. Current traffic, turning movements, service schedules and protected arrows are outside this model.
+
+### Signal locations and timing
+
+[City signal locations](https://maps.lacity.org/lahub/rest/services/LADOT/MapServer/30) 4463, 3823, 3597, 4437, 4633, 4169, 2428 and 147 correspond to 7th through 1st and Temple. Compare against the road snapshot and these © OpenStreetMap contributors signal nodes. Project each to distance along the connected route from local (−1081.875, −1068.625) metres. The Overpass snapshot has the same base time as the downtown roads.
+
+```text
+[out:json][timeout:30];node["highway"="traffic_signals"](34.0341,-118.2831,34.0936,-118.2193);out body;
+```
+
+The two midblock controls south of 5th use OSM nodes 9615046582 and 9615046585. City sites 4171 and 1680 each have two directional nodes (9684313828 and 9684313829, 8873643376 and 473884418). Each pair shares one clock. Overlapping city records at 4th, 5th and 6th add no extra stop.
+
+The 90-second cycle, offsets, stop distances, lamp placement and speeds are simulated. Through traffic gets 47 seconds of green at streets or 69 seconds at midblock crossings, followed by three seconds of amber. The first release reserves 2.1 seconds after green and the last reserves one second before amber. Cars approach at up to 10 m/s, wait 6.9 m apart and discharge at least two seconds apart. The release guard tests both directions over a Thursday and a Saturday and checks that every modeled queue fits beyond the previous crossing.
+
 ### Replay checks
 
 ```sh
 tools/check_la_roads.sh /tmp/la-roads.bin /tmp/la-traffic-frames --traffic
 ```
 
-This standalone check uses a neutral background and no buildings. It requires a new output directory. It tests the opposing inner lanes at 0.25 m increments for at least 3.60 m between sampled centers. It checks all six paths at each of the nine overpasses, then verifies a shift of 80 by 48 working samples across 940,800 overlapping samples. The probe also jumps five hours away and compares the restored traffic field to its original value. Each pair of saved frames advances 500 ms.
+This standalone check uses a neutral background and no buildings. It requires a new output directory. It tests the opposing inner lanes at 0.25 m increments for at least 3.60 m between sampled centers. It checks all six paths at each of the nine overpasses, then verifies a shift of 80 by 48 working samples across 940,800 overlapping samples. At Broadway it checks the two streams against the road edge every 0.25 m, repeats the camera shift and covers the full frame with a depth mask. The probe also jumps five hours away and compares the restored traffic field to its original value. Each pair of saved frames advances 500 ms.
 
 | Frames | Camera | Start UTC milliseconds | Vehicles changing the field, first frame | Working samples changed after 500 ms |
 | --- | --- | ---: | ---: | ---: |
@@ -122,12 +177,14 @@ This standalone check uses a neutral background and no buildings. It requires a 
 | 2 and 3 | Four Level evening | 1798513200000 | 37 | 29,576 |
 | 4 and 5 | Spring Street | 1798473600000 | 23 | 33,932 |
 | 6 and 7 | Hill Street | 1798473600000 | 12 | 52,462 |
+| 8 and 9 | First and Broadway | 1798513200000 | 9 | 3,126 |
+| 10 and 11 | Third and Broadway | 1798499700000 | 5 | 963 |
 
-Each frame passed the printable 5×7 cell check. All eight frames repeated byte for byte in three local macOS release builds.
+Each frame passed the printable 5×7 cell check. All twelve frames repeated byte for byte in three local macOS release builds. The first eight match the original freeway replay.
 
 ## Street lighting after dusk
 
-The two districts share 9,688 selected fixtures. The Bureau of Street Lighting inventory classifies 8,972 as LED and 634 as high-pressure sodium. The remaining 82 use the other lamp families accepted by the packer. Each fixture uses its surveyed position. The [Bureau's notes on streetlights](https://www.lalights.lacity.org/residents/stlighting_and_benefits_of_stlights.html) describe a range of LED colors, generally on the warmer side. In this illustration sodium is amber and LED colors run from warm to cooler white according to the nominal power group. The color assignment, reach and brightness are simulated. The inventory does not specify the color temperature of each selected fixture.
+The original downtown and Echo Park districts share 9,688 selected fixtures. The Bureau of Street Lighting inventory classifies 8,972 as LED and 634 as high-pressure sodium. The remaining 82 use the other lamp families accepted by the packer. Each fixture uses its surveyed position. The [Bureau's notes on streetlights](https://www.lalights.lacity.org/residents/stlighting_and_benefits_of_stlights.html) describe a range of LED colors, generally on the warmer side. In this illustration sodium is amber and LED colors run from warm to cooler white according to the nominal power group. The color assignment, reach and brightness are simulated. The inventory does not specify the color temperature of each selected fixture.
 
 The city's [street lighting design guidelines, page 7](https://ladot.lacity.org/sites/default/files/2022-08/bsl-street-lighhting-design-standards-and-guidelines.pdf#page=7) distinguish local, collector and major streets and give higher illumination targets to intersections. The renderer applies that ordering where major roads and collectors cross at grade. It excludes bridge crossings from the extra boost and keeps broad reflections off covered or explicitly unlit stretches. Only the short glow at the fixture can extend onto a sidewalk. No lamp outages or measured lux levels are inferred.
 

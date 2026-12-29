@@ -1,29 +1,35 @@
 # Explore Los Angeles
 
-[Download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/la-preview-20261229/Los-Angeles.html)
+[Explore Los Angeles in your browser](https://xberenguer.github.io/mini-world-blood/la/)
+or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/la-districts-20261229/Los-Angeles.html)
 and open it in a recent desktop browser. The file works offline. No install,
 account or local artwork is needed. Start at City Hall at 2 PM Pacific on
 December 27, 2026. **Live** returns to the current time in Los Angeles.
 
 | Choose | Try this |
 | --- | --- |
-| Downtown | Set the clock to 7 PM. Compare the cool office towers, white City Hall crown and warm streetlights. |
+| Downtown | [Open a 7 PM replay](https://xberenguer.github.io/mini-world-blood/la/#view=1798426884121,-560700,203800,1350) and press Play. Compare the cool office towers, white City Hall crown and warm streetlights. |
 | [Angels Flight](ANGELSFLIGHT.md) | In daylight, watch the two cars pass on the hillside. |
 | [Hollywood Freeway](../../tools/terrain/LA_ROADS.md#us-101-through-traffic) | Watch the headlights disappear beneath the downtown bridges. |
 | [Echo Park Lake](ECHOPARK.md) | Look for the fountain in daylight and the lit boats in the evening. |
+| [Grand Park](GRANDPARK.md) | Try a weekday lunch, the autumn exhibition or the two lawns on New Year’s Eve. |
+| City Hall countdown | In Dated replays, start six seconds before 2027. Lights move over the visible walls while the crowd faces City Hall. |
+| [Financial District](https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1057000,-265000,2350) | Compare the light piers on U.S. Bank Tower with the red granite on the two Wells Fargo Center towers. |
+| [Union Station](UNIONSTATION.md) | Choose **A Line crossing** under Dated replays. Watch two trains arrive, board and depart. |
+| [USC](https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-3937000,-3430000,4100) | Follow the campus south to the Coliseum. Its bowl has measured tiers. Individual stands and the playing surface still need work. |
 | Bunker Hill | Compare morning and afternoon shadows. The sun follows the selected date and time. |
 
 Drag or use the arrow keys. A click recentres the view. Use the wheel,
 two fingers or **+** and **−** to zoom. **Home** returns to City Hall.
 The two clock arrows move 15 minutes. Hold Shift to move an hour.
-**Pause** freezes time while you explore. The camera only moves on input.
+Dated replays set the event time and start playback. **Pause** freezes time while you explore. The camera only moves on input.
 
 ## What is mapped
 
-The two overlapping districts cover **27.625 km²**, including the Civic
-Center, downtown and Echo Park. They contain [22,117 building outlines](BUILDINGS.md),
-[418.451 km of carriageways and 9,688 selected lights](../../tools/terrain/LA_ROADS.md)
-and [6,906,250 two-metre land-cover cells](COVER.md). Detailed streets and buildings
+The three districts cover **42.0625 km²** from Echo Park through the Civic
+Center and South Park to Exposition Park. They contain [36,058 building outlines](BUILDINGS.md),
+[688.917 km of carriageways and 15,695 selected lights](../../tools/terrain/LA_ROADS.md)
+and [10,515,625 two-metre land-cover cells](COVER.md). Detailed streets and buildings
 end at the survey boundary, where only the wider regional backdrop remains.
 Greater Los Angeles and the street-level drive to Las Vegas are unfinished.
 The [globe and the Mojave](../world/README.md) have separate views in this edition.
@@ -32,6 +38,24 @@ Measured locations and estimated behaviour play different roles. Vehicle
 movements, boats, window occupancy, lamp brightness and lighting colours
 are simulated. Map inputs come from different years. Construction and
 demolition since a survey can change what is there today.
+
+## What gives Downtown its color
+
+The [facade renderer](../../src/lafacades.blood) assigns materials to
+14 towers by their survey indices and building identifiers. The color
+families draw on the [U.S. Bank Tower](https://www.laconservancy.org/learn/historic-places/u-s-bank-tower/),
+[Wells Fargo Center](https://www.laconservancy.org/learn/historic-places/wells-fargo-center/),
+[Figueroa at Wilshire](https://enclos.com/project/figueroa-at-wilshire/)
+and OpenStreetMap building tags. Glass, reflections, bay spacing and
+window occupancy are estimates. Other towers use repeatable material
+families. As windows shrink below a sample, Blood blends their area
+with the surrounding stone or metal.
+
+The optional roof layer uses 2024 aerial observations on 22,678 of
+38,046 surveyed tiers, covering 22,223 distinct buildings. Samples near
+an edge, in deep shadow or spanning multiple materials can be unreliable.
+A zero confidence value leaves the default finish intact. These daylight
+samples supply roof colors only. Night lighting is simulated separately.
 
 ## Optional personal illustration
 
@@ -46,9 +70,9 @@ No wallpaper or image derived from one is in the release.
 
 ## Native reproduction
 
-For fixed-frame tests, download the [six public numeric layers](https://github.com/xberenguer/mini-world-blood/releases/download/la-preview-20261229/la-survey.zip)
+For fixed-frame tests, download the [ten public numeric layers](https://github.com/xberenguer/mini-world-blood/releases/download/la-districts-20261229/la-survey.zip)
 and keep the [source notices](SOURCES.md) alongside them. Use the
-[release source](https://github.com/xberenguer/mini-world-blood/tree/la-preview-20261229).
+[release source](https://github.com/xberenguer/mini-world-blood/tree/la-districts-20261229).
 From the repository root, with Blood and the normal platform dependencies
 installed, put the files in a fresh directory outside your checkout.
 
@@ -90,8 +114,8 @@ is a folder of native PPM hashes, one per line in `atlas-NAME.sha` for
 the views in [the browser test](../../web/la/check.cjs). The optional
 `LA_PERSONAL` directory enables a separate local-only file test.
 
-Initial checks matched six public frames byte for byte across macOS,
-Linux and browser. The offline browser tests cover animation, fixed
+Tests matched 21 public frames byte for byte across macOS,
+Linux and Chromium. The offline browser tests cover animation, fixed
 time, live time, winter and summer conversion, pause, four-way drag,
 click, zoom, resize and restart. See [credits](SOURCES.md) for the
 inputs. The next step is to keep a selected point anchored between

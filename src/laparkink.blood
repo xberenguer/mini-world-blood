@@ -1,0 +1,80 @@
+namespace projector
+
+priv fn la_ring_xy(v:LaView,pts:[i16],i:u64,origin:MapPin)->MapPin {
+    la_xy(v,pts[i].to_f64()/16.0+origin.x,pts[i+1].to_f64()/16.0+origin.y,0.0)
+}
+
+// Bucket both sides of every edge in the fixed projection. Each
+// ground row has at most six intersections for these rings. Half-open
+// vertical spans count shared vertices once. Keep endpoints beyond
+// either horizontal clip plane until their parity has been applied.
+priv fn la_ground_ring(mut g:[u32],v:LaView,pts:[i16],origin:MapPin,anchor:MapPin,
+        ink:u32,gleam:u32,water:bool) {
+    let cuts=[0u16;6656]
+    let counts=[0u8;832]
+    let first=832i32
+    let last=0i32
+    let prev=la_ring_xy(v,pts,0,origin)
+    for i in 1u64..pts.len()/2 {
+        let a=prev
+        let b=la_ring_xy(v,pts,2*i,origin)
+        prev=b
+        let lo=std.num.max(0,std.f64.ceil(std.f64.min(a.y,b.y)).to_i32())
+        let hi=std.num.min(832,std.f64.ceil(std.f64.max(a.y,b.y)).to_i32())
+        if hi<=lo {continue}
+        first=std.num.min(lo,first)
+        last=std.num.max(hi,last)
+        let k=(b.x-a.x)/(b.y-a.y)
+        for y in lo..hi {
+            let x=std.f64.clamp(std.f64.ceil(a.x+(y.to_f64()-a.y)*k),0.0,1280.0).to_u16()
+            let r=y.to_u64()
+            let n=counts[r].to_u64()
+            if n>=8 {continue}
+            let p=r*8+n
+            while p>r*8 && cuts[p-1]>x {cuts[p]=cuts[p-1];p-=1}
+            cuts[p]=x
+            counts[r]+=1
+        }
+    }
+    if last<=first {return}
+    let sx=std.f64.round((if water {1152.0f64} else {1860.0})/v.zoom).to_i32()
+    let sy=std.f64.round((if water {11520.0f64} else {2840.0})/v.zoom).to_i32()
+    let ox=std.f64.round(anchor.x*sx.to_f64()).to_i32()
+    let oy=std.f64.round(anchor.y*sy.to_f64()).to_i32()
+    for y in first..last {
+        let r=y.to_u64()
+        let row=(y*sy-oy)>>12
+        for j in 0u64..counts[r].to_u64()/2 {
+            let p=r*8+j*2
+            let a=cuts[p].to_i32()
+            let b=cuts[p+1].to_i32()
+            // Paint a complete, ground-aligned swath per hash. At high
+            // zoom a single piece can span dozens of working samples.
+            let x=a
+            while x<b {
+                let u=(x*sx-ox)>>12
+                let stop=std.num.min(b,((u+1)*4096+ox+sx-1)/sx)
+                let mix=(grain(u,row)&63).to_u32()
+                let tone=twilight(gleam,ink,mix)
+                for k in (y*1280+x).to_u64()..(y*1280+stop).to_u64() {g[k]=tone}
+                x=stop
+            }
+        }
+    }
+}
+
+priv fn la_oval(mut g:[u32],d:[u16],p:MapPin,rx:f64,ry:f64,ink:u32,alpha:i32) {
+    if rx<0.22 || ry<0.22 || alpha<=0 || p.x+rx<0.0 || p.x-rx>=1280.0 {return}
+    let top=std.num.max(0,std.f64.ceil(p.y-ry).to_i32())
+    let bottom=std.num.min(832,std.f64.ceil(p.y+ry).to_i32())
+    for y in top..bottom {
+        let dy=(y.to_f64()-p.y)/ry
+        let span=rx*std.f64.sqrt(std.f64.max(0.0,1.0-dy*dy))
+        let lo=std.num.max(0,std.f64.ceil(p.x-span).to_i32())
+        let hi=std.num.min(1280,std.f64.ceil(p.x+span).to_i32())
+        for x in lo..hi {
+            let k=(1280*y+x).to_u64()
+            if d.len()==0 || d[k]==0 {g[k]=twilight(ink,g[k],alpha.to_u32())}
+        }
+    }
+}

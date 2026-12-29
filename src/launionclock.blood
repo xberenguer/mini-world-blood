@@ -1,0 +1,86 @@
+namespace projector
+
+// A small cadence model for one station, calibrated against the public
+// December 2026 passenger timetable. A call is a nominal departure.
+// All values are Pacific local minutes. Shoulders and extras are modeled.
+priv fn union_weekend(t:VegasTime)->bool {
+    let md=t.month*100+t.day
+    t.weekday==0 || t.weekday==6 || md==101 || md==704 || md==1225 ||
+        (t.weekday==1 && ((md>=525 && md<=531) || (md>=901 && md<=907))) ||
+        (t.weekday==4 && md>=1122 && md<=1128)
+}
+
+// Each triple is first, last, spacing. Evaluate one candidate per
+// period even when seeking backwards across a long service day.
+priv fn union_due(ms:i32,periods:[i16])->i32 {
+    let best= -1i32
+    for i in 0u64..periods.len()/3 {
+        let start=periods[i*3].to_i32()
+        let last=periods[i*3+1].to_i32()
+        let step=periods[i*3+2].to_i32()
+        if ms<start*60000-198000 || ms>last*60000+66000 {continue}
+        let stop=start+std.num.max(0,(ms/60000-start+step/2)/step)*step
+        if stop<=last && ms>=stop*60000-198000 && ms<stop*60000+66000 {
+            best=stop
+        }
+    }
+    best
+}
+
+priv fn union_minute(ms:i32,north:bool,weekend:bool,roses:bool)->i32 {
+    // After-midnight tails of all three regular service days agree.
+    // The 2026-27 all-night extension is specific to this one date.
+    if ms<(if north {3360000i32} else {2400000}) {
+        return if north {union_due(ms,[13i16,53,20])} else {union_due(ms,[16i16,36,20])}
+    }
+    if roses && ms<23280000 {
+        if north {return union_due(ms,[73i16,233,20,240,240,10,253,253,10,264,384,10])}
+        return union_due(ms,[56i16,216,20,234,354,10,369,369,10,383,383,10])
+    }
+    if north {
+        if weekend {
+            return union_due(ms,[240i16,240,10,253,253,10,274,394,20,408,1218,10,
+                1230,1242,12,1256,1256,10,1273,1433,20])
+        }
+        return union_due(ms,[240i16,240,10,253,253,10,274,334,20,352,352,10,
+            368,528,8,538,888,10,896,1168,8,1178,1218,10,1230,1242,12,
+            1256,1256,10,1273,1433,20])
+    }
+    if weekend {
+        return union_due(ms,[234i16,354,20,369,369,10,383,1133,10,1145,1169,12,
+            1180,1190,10,1202,1226,12,1239,1239,10,1256,1436,20])
+    }
+    union_due(ms,[233i16,233,10,254,314,20,329,344,15,358,542,8,
+        552,892,10,901,1149,8,1159,1199,10,1211,1223,12,1238,1238,10,1256,1436,20])
+}
+
+@derive(Copy)
+struct UnionCall {
+    north:bool,age:i32=0,cars:i32=0,center:f64=0.0,door:i32=0,id:i32=0
+}
+
+priv fn union_distance(ms:i32,limit:f64)->f64 {
+    // A four to ten second launch, then a constant speed in the yard.
+    let t=ms.to_f64()*0.001
+    let ramp=limit/1.06
+    if t<ramp {0.53*t*t} else {limit*(t-0.5*ramp)}
+}
+
+priv fn union_call(t:VegasTime,ms:i32,north:bool)->UnionCall {
+    let day=t.year*10000+t.month*100+t.day
+    let roses=day==20270101
+    let minute=union_minute(ms,north,union_weekend(t),roses)
+    if minute<0 || day<20230616 {return UnionCall{north:north}}
+    let age=ms-minute*60000
+    let id=day%10000*1440+minute
+    let cars=if (minute<330 || minute>=1260) && !roses {2i32} else {3}
+    // Through trains slow to a 90-second pause. The south throat
+    // bends into the viaduct at the lower speed of the two approaches.
+    let u=if age< -90000 {
+        if north { -union_distance( -90000-age,6.45)} else {union_distance( -90000-age,10.45)}
+    } else if age>0 {
+        if north {union_distance(age,10.45)} else { -union_distance(age,4.40)}
+    } else {0.0f64}
+    let door=lamp_fade(std.num.min(age+88750, -2200-age),1900)
+    UnionCall{north:north,age:age,cars:cars,center:u,door:door,id:id}
+}

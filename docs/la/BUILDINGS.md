@@ -90,3 +90,32 @@ A native Blood proof checked 121,856 printable cells at each of 18 poses. Reprod
 City Hall's upper piers and cornices turn white above the warmer lower stonework. See the [restoration lighting designer](https://hlblighting.com/project/los-angeles-city-hall/). The glass ring on [U.S. Bank Tower](https://www.latimes.com/entertainment-arts/story/2020-03-06/architect-henry-cobb-los-angeles-skyline-crown-library-tower) and the [programmable Wilshire Grand sail](https://www.lightingdesignalliance.com/portfolio-item/wilshire-grand-tower/) use white and blue respectively. The two towers use a coordinate seed plus the surveyed tier height. Only the existing wall faces light up. The colors illustrate normal evenings, with no live events or signs. The lighting state controls groups of adjacent bays, quieter floors and warmer lobbies. No occupancy data is collected.
 
 In the native proof, 14 daylight frames retained their previous RGB hashes. All 28 poses retained their occupied depth sample count and peak height. At (-640, -225), zoom 2 and window level 79, the share of pixels above weighted brightness 112 rose from 5.09% to 10.59% in the central 1000 × 770 crop. At (62, 43), zoom 6.5, it fell from 16.77% at level 79 to 9.70% at level 8. The comparison uses fixed light and 0.21 R + 0.72 G + 0.07 B to estimate on-screen brightness.
+
+### Gloria Molina Grand Park, New Year's Eve 2026
+
+The [NYELA schedule](https://grandparkla.org/nyela/) lists a City Hall countdown at 11:55 p.m. and the first post-midnight set at 12:02 a.m. Pacific. Only during that interval on December 31, 2026 and January 1, 2027, the renderer adds original abstract light to the surveyed City Hall walls. Color bands rise into gold at midnight and shift toward turquoise. This is a simulation independent of the show's production. It includes no media from the event.
+
+`la_civic_display` takes the current surface, read-only height buffer, Civic LAB1 pack, camera and UTC milliseconds. Apply it once to a fresh copy of the static scene before activities. In a native proof at (62, 43) and zoom 6.5 the effect changed 29,565 working samples at midnight. No ground, terrace roof heights or samples before the start or from the end changed. The 28 control frames without the effect retained their previous hashes.
+
+## South Park, USC and Exposition Park
+
+The third 4 km square is centered on (−2750, −2750), or 382538 E, 3766064 N. It adds 14.4375 km² outside the earlier districts. The total area becomes 42.0625 km². The [additional inventory](../tools/terrain/la_south_sources.txt) uses the same County and USGS products, credits, dates and terms as the first two districts.
+
+From 15,659 County records, the additional survey removes 829 identifiers already owned by the Civic pack and 177 separate courtyard records. The latter stay open as holes in their parent polygons. Of 14,653 remaining candidates, 52 fall below 2 m and another 658 fall below 15 m². Two tall outlines lacked support in newer elevation data. The training set had fewer than one elevated return in fifteen for each site. Independently, only 2 of 95 and 1 of 12 withheld points reach 2.3 m above local ground. Both sites remain open.
+
+The 253 elevation tiles include 9,983,848 returns, of which 3,566,602 survive the building and elevation bounds. The pack has 13,941 buildings. Of these, 13,762 use the County profile, 145 have terraces, 10 have elevated decks and 24 have a lower measured roof. The 296 additional tiers include six levels on the 71,808 m² Convention Center outline, five on the nearby arena, and four on the Coliseum bowl. These are simplified elevations from the dated survey. Later construction may differ.
+
+All 13,941 Q4 footprints matched the quantized outlines. Relative to the unrounded survey the 50th, 95th and maximum symmetric area differences were 0.435%, 0.991% and 9.269%. For 24 outlines the bounds changed over 12 cm, up to 3.772 m on a thin extension. Tests on 336,072 withheld points in 339 buildings over 15 m gave a mean absolute height error of 2.501 m, down from 11.833 m. On 303,869 points in the adjusted subset the figures were 2.318 m and 12.639 m.
+
+Add these commands to the earlier reproduction steps.
+
+```sh
+python3 -B tools/terrain/la_sources.py "$cache" --download --south
+python3 -B tools/terrain/la_buildings.py "$cache" "$work" --south
+python3 -B tools/terrain/check_la_buildings.py "$work/la-south-buildings.bin" --south --sources "$cache"
+python3 -B tools/terrain/check_la_buildings.py "$work/la-south-buildings.bin.gz" --south
+```
+
+The third pack uses the same LAB1 format. `la_building_districts` combines shadows first, then draws bodies in a shared depth field. An empty slot leaves that district out. The staged shadow and body functions accept each verified district independently. The installation can add the new pair of survey files without altering the previous files.
+
+A native proof kept all 28 earlier frame hashes without the extension. The Civic day and night controls at (33, 21) zoom 6 and the lake at (−1600, 2200) zoom 3 also matched with the extension present. Additional cameras checked the Convention Center at (−2450, −1340) zoom 5, the Coliseum at (−4170, −4330) zoom 4 and the overlap corner at (−2000, −2000) zoom 6.1. At (−3200, −300) zoom 10 no surveyed building or material entered the uncovered gap.

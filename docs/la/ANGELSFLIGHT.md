@@ -35,3 +35,5 @@ Run `blood test --release --guard -k 'LA Angels Flight'` for the [five checks](.
 The next discovery is Echo Park Lake, northwest of downtown.
 
 For the lake district, follow the [Echo Park swan boats](ECHOPARK.md).
+
+Walk toward City Hall for the [illuminated paths of Gloria Molina Grand Park](GRANDPARK.md).

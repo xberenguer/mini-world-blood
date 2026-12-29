@@ -1,19 +1,20 @@
 # Los Angeles survey credits
 
-Keep these credits with the six public numeric layers in this edition. This
+Keep these credits with the ten public numeric layers in this edition. This
 is an independent simulation. Source organizations do not endorse it.
 For the data definitions and reproduction steps, see the
-[Los Angeles guide](https://github.com/xberenguer/mini-world-blood/tree/la-preview-20261229/docs/la).
+[Los Angeles guide](https://github.com/xberenguer/mini-world-blood/tree/la-districts-20261229/docs/la).
 
 ## Roads and streetlights
 
-The two road files contain a derived database © [OpenStreetMap
+The three district road files contain a derived database © [OpenStreetMap
 contributors](https://www.openstreetmap.org/copyright) distributed under
 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Changes
 include clipping, simplification, lane and surface classification and
 transformation to local UTM offsets. The database is available in full
-in [la-survey.zip](https://github.com/xberenguer/mini-world-blood/releases/download/la-preview-20261229/la-survey.zip).
-Road and Echo Park outlines use OpenStreetMap. Lamp positions and
+in [la-survey.zip](https://github.com/xberenguer/mini-world-blood/releases/download/la-districts-20261229/la-survey.zip).
+Road and Echo Park outlines and selected building material tags use
+OpenStreetMap. Lamp positions and
 families come from the [City of Los Angeles Bureau of Street Lighting](https://maps.lacity.org/lahub/rest/services/Bureau_of_Street_Lighting/MapServer/0).
 Simulated US 101 traffic uses [Caltrans Traffic Census](https://dot.ca.gov/programs/traffic-operations/census) reference counts.
 
@@ -29,7 +30,8 @@ Simulated US 101 traffic uses [Caltrans Traffic Census](https://dot.ca.gov/progr
 * USDA Farm Production and Conservation Business Center, Geospatial
   Enterprise Operations, [National Agriculture Imagery Program](https://catalog.data.gov/dataset/national-agriculture-imagery-program-naip-imagery),
   California, May 6, 2024. Public domain. Ground samples are two-metre
-  classifications. The original photography is excluded.
+  classifications. A per-tier estimate supplies a roof color and confidence
+  where interior samples agree. The original photography is excluded.
 
 ## Regional background
 

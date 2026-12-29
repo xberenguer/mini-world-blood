@@ -16,6 +16,20 @@ from tools.terrain import la_cover_sources as source
 
 
 class InventoryTests(unittest.TestCase):
+    def test_south_needs_only_two_new_windows_and_no_new_elevation(self):
+        rows = list(source.windows(source.SOUTH))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(sum(a[0] + b[0] for _, a, b in rows), 10434565)
+        self.assertEqual(len(list(source.observations(source.SOUTH))), 3)
+        tiles = list(source.lidar(source.SOUTH))
+        self.assertEqual(len(tiles), 116)
+        self.assertEqual(sum(n for _, n, *_ in tiles), 3531184)
+        self.assertEqual(sum(size for _, _, size, _ in tiles), 35800618)
+        y, x = np.ogrid[:2000, :2000]
+        earlier = source.inside(x - 625, y - 1375)
+        later = source.inside(x, y, source.SOUTH)
+        np.testing.assert_array_equal(earlier, ~later)
+
     def test_windows_and_elevation_have_fixed_coverage(self):
         rows = list(source.windows())
         self.assertEqual(len(rows), 7)
@@ -118,6 +132,21 @@ class MaterialTests(unittest.TestCase):
 
 
 class WireTests(unittest.TestCase):
+    def test_south_records_share_bytes_across_odd_width_rows(self):
+        square = np.ones((2000, 2000), dtype=np.uint8)
+        square[1375:, 1375:] = 0
+        square[1375, 1374] = 8
+        square[1376, 0] = 13
+        square[1999, 1374] = 9
+        raw = cover.pack(square, source.SOUTH)
+        self.assertEqual(struct.unpack_from("<4s15I", raw), check.SOUTH_HEADER)
+        self.assertEqual(raw[64 + 2751374//2], 0xd8)
+        self.assertEqual(raw[-1], 9)
+        np.testing.assert_array_equal(check.grid(raw, True), square)
+        square[1375, 1375] = 4
+        with self.assertRaises(ValueError):
+            cover.pack(square, source.SOUTH)
+
     def setUp(self):
         self.grid = np.zeros((3125, 2750), np.uint8)
         self.grid[:1125, 750:] = 1

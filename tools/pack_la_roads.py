@@ -1,13 +1,15 @@
-"""Compile the LA Civic Center and Echo Park road and street-light layers offline.
+"""Compile pinned Los Angeles road and street-light layers offline.
 
 Road geometry © OpenStreetMap contributors, ODbL 1.0. Light positions from
 the City of Los Angeles Bureau of Street Lighting. See tools/terrain/LA_ROADS.md.
 """
 from argparse import ArgumentParser
 from collections import defaultdict
+from datetime import datetime
 from fractions import Fraction
+from functools import cache
 from hashlib import sha256
-from itertools import pairwise
+from itertools import pairwise, product
 import json
 from math import dist
 from pathlib import Path
@@ -30,9 +32,23 @@ ECHO_FILES = {
     'light-0.json': '5b149e234225052cac2538786b1e332a093d950d4c37aee0e358c70793b45775',
     'light-4000.json': '7364d9011a02b6f7e7c048a8d0a3eef02b0bca37176c640424ab4d13c169644a',
 }
+SOUTH_FILES = {
+    'roads.json': '4a0ecadc08c3fbbacb2d3b277d1a7f05022f19e91856ad4810891d80b1ffcaa9',
+    'light-0.json': 'b3b6bc6303212dbea49854a2bee1c27fc80e8ec62c7d4589a18ccafc42ddcacd',
+    'light-4000.json': '36d7b365e465752cca4e14beba5af7dd8c1647a6c8a2c29f4101ddfbbdd4cbb3',
+    'light-8000.json': 'be76e969a6ea1009ab7ed7bd3a67322018b90d5501578c01ac59b991d53ff2b7',
+}
 GRID = Transformer.from_crs(4326, 32611, always_xy=True)
 ORIGIN = (385288, 3768814)
 ECHO = (383788, 3771064)
+SOUTH = (382538, 3766064)
+# Append new windows in ownership order. Pin the input digests, the
+# lighting snapshot date and the exact packet, without changing older rows.
+DISTRICTS = {
+    ORIGIN: (FILES, 20261229, 'fb4eebbd3cf34488b7f269287561e7a05a5ccd303bd4b9e22a129fa7fbdea58d'),
+    ECHO: (ECHO_FILES, 20261229, '0f22d077bd859db7851e4a2296e60b828810df35e3008c970b7184bea6f43ced'),
+    SOUTH: (SOUTH_FILES, 20261229, '76db0dc4e44c8bf37dc5f13c8cfa1793f072ee14ab13a136695293fa73afc6a9'),
+}
 LIMIT = 2000
 CLASSES = {'service': 1, 'residential': 2, 'unclassified': 2, 'tertiary': 3,
            'tertiary_link': 3, 'secondary': 4, 'secondary_link': 4, 'primary': 5,
@@ -42,10 +58,35 @@ HEADER, ROAD, LIGHT = Struct('<24I'), Struct('<hhhhBBbBBBH'), Struct('<hhBB')
 BRIDGE, TUNNEL, ONE, LIT, CONCRETE, LANES, COVER, UNLIT = (1 << i for i in range(8))
 
 
+@cache
+def earlier(origin):
+    """All earlier 4 km windows that touch this one, including a shared edge."""
+    owners = []
+    for center in DISTRICTS:
+        if center == origin:
+            break
+        if all(abs(x-y) <= 2*LIMIT for x, y in zip(center, origin)):
+            owners.append(center)
+    return tuple(owners)
+
+
+def plan(east, north):
+    """Describe the two public requests offline, before accepting a new district."""
+    e, n = center = ORIGIN[0]+east, ORIGIN[1]+north
+    m = LIMIT+150
+    corners = [GRID.transform(e+x, n+y, direction='INVERSE', errcheck=True)
+               for x, y in product((-m, m), repeat=2)]
+    lon, lat = zip(*corners)
+    box = ','.join(f'{v:.7f}' for v in (min(lat), min(lon), max(lat), max(lon)))
+    print(f'UTM 11N {center}, earlier windows {earlier(center)}')
+    print(f'[out:json][timeout:60];way["highway"]({box});out body geom;')
+    print(f'geometry={e-LIMIT},{n-LIMIT},{e+LIMIT},{n+LIMIT}')
+
+
 def read(folder, name, files):
     with (folder/name).open('rb') as f:
-        data = f.read(10 << 20)
-    if sha256(data).hexdigest() != files[name]:
+        data = f.read((10 << 20)+1)
+    if len(data) > 10 << 20 or sha256(data).hexdigest() != files[name]:
         raise ValueError(f'expected pinned LA extract {name}')
     return json.loads(data)
 
@@ -73,7 +114,7 @@ def interval(a, b):
 
 
 def pieces(a, b, origin):
-    """Clip Q8 geometry and subtract the first square before rounding to Q4."""
+    """Clip Q8 geometry and subtract earlier windows before rounding to Q4."""
     shift = tuple((x-y)*256 for x, y in zip(origin, ORIGIN))
     u = tuple(x-y for x, y in zip(a, shift))
     v = tuple(x-y for x, y in zip(b, shift))
@@ -81,10 +122,13 @@ def pieces(a, b, origin):
     if not span:
         return
     cuts = [span]
-    if origin != ORIGIN:
-        common = interval(a, b)
+    for center in earlier(origin):
+        de, dn = ((x-y)*256 for x, y in zip(center, ORIGIN))
+        common = interval((a[0]-de, a[1]-dn), (b[0]-de, b[1]-dn))
         if common:
-            cuts = [(span[0], min(span[1], common[0])), (max(span[0], common[1]), span[1])]
+            lo, hi = common
+            cuts = [(u, v) for left, right in cuts
+                    for u, v in ((left, min(right, lo)), (max(left, hi), right)) if u < v]
     for start, end in cuts:
         if start < end:
             q = tuple(round((x+t*(y-x))/16) for t in (start, end) for x, y in zip(u, v))
@@ -178,8 +222,8 @@ def lights(features, segments, origin=ORIGIN):
         if not source:
             continue
         x, y = (round(16*(pos[k]-v)) for k, v in zip('xy', origin))
-        if (origin != ORIGIN and abs(x+16*(origin[0]-ORIGIN[0])) <= LIMIT*16 and
-                abs(y+16*(origin[1]-ORIGIN[1])) <= LIMIT*16):
+        if any(abs(x+16*(origin[0]-e)) <= LIMIT*16 and abs(y+16*(origin[1]-n)) <= LIMIT*16
+               for e, n in earlier(origin)):
             continue
         if max(abs(x), abs(y)) <= LIMIT*16 and near(grid, x, y):
             kind = {'LED': 1, 'HPS': 2}.get(source[2], 3)
@@ -187,39 +231,54 @@ def lights(features, segments, origin=ORIGIN):
     return sorted(found)
 
 
-def pack(roads, lamps, origin=ORIGIN):
+def pack(roads, lamps, origin=ORIGIN, osm_epoch=1798490168, light_date=20261229):
     bounds = [sum(r[6] < grade for r in roads) for grade in range(-3, 5)]
     if not roads or bounds[0] != 0 or bounds[-1] != len(roads):
         raise ValueError('missing network or invalid grade')
     header = HEADER.pack(int.from_bytes(b'LAR1', 'little'), 32611, *origin, LIMIT, 16, 8,
-                         1798490168, 20261229, len({r[10] for r in roads}), len(roads), len(lamps),
+                         osm_epoch, light_date, len({r[10] for r in roads}), len(roads), len(lamps),
                          sum(bool(r[7] & BRIDGE) for r in roads), sum(bool(r[7] & TUNNEL) for r in roads),
                          ROAD.size, LIGHT.size, *bounds)
     return header + b''.join(ROAD.pack(*r) for r in roads) + b''.join(LIGHT.pack(*l) for l in lamps)
 
 
 def build(folder, origin=ORIGIN):
-    files = ECHO_FILES if origin == ECHO else FILES
-    roads = geometry(read(folder, 'roads.json', files)['elements'], origin)
-    points = [f for name in files if name.startswith('light-')
-              for f in read(folder, name, files)['features']]
-    data = pack(roads, lights(points, roads, origin), origin)
-    expected = {
-        ORIGIN: 'fb4eebbd3cf34488b7f269287561e7a05a5ccd303bd4b9e22a129fa7fbdea58d',
-        ECHO: '0f22d077bd859db7851e4a2296e60b828810df35e3008c970b7184bea6f43ced',
-    }
-    if sha256(data).hexdigest() != expected[origin]:
+    files, date, expected = DISTRICTS[origin]
+    snapshot = read(folder, 'roads.json', files)
+    epoch = int(datetime.fromisoformat(snapshot['osm3s']['timestamp_osm_base']).timestamp())
+    roads = geometry(snapshot['elements'], origin)
+    points = []
+    for name in (key for key in files if key.startswith('light-')):
+        page = read(folder, name, files)
+        if int(name[6:-5]) != len(points):
+            raise ValueError('non-contiguous lighting pages')
+        points.extend(page['features'])
+    if not points or page.get('exceededTransferLimit') or len({f['attributes']['OBJECTID'] for f in points}) != len(points):
+        raise ValueError('partial lighting survey or duplicate source IDs')
+    data = pack(roads, lights(points, roads, origin), origin, epoch, date)
+    if sha256(data).hexdigest() != expected:
         raise ValueError('projection or road record drift')
     return data
 
 
 if __name__ == '__main__':
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument('inputs', type=Path)
-    parser.add_argument('output', type=Path)
-    parser.add_argument('--echo', action='store_true', help='add the northwestern district')
+    parser.add_argument('inputs', nargs='?', type=Path)
+    parser.add_argument('output', nargs='?', type=Path)
+    district = parser.add_mutually_exclusive_group()
+    district.add_argument('--echo', dest='origin', action='store_const', const=ECHO)
+    district.add_argument('--south', dest='origin', action='store_const', const=SOUTH)
+    district.add_argument('--plan', type=int, nargs=2, metavar=('EAST', 'NORTH'),
+                          help='print the query and envelope for a City Hall offset in metres')
     args = parser.parse_args()
-    data = build(args.inputs, ECHO if args.echo else ORIGIN)
+    if args.plan:
+        if args.inputs or args.output:
+            parser.error('--plan takes only two local coordinates')
+        plan(*args.plan)
+        raise SystemExit
+    if not args.inputs or not args.output:
+        parser.error('an input directory and new output file are required')
+    data = build(args.inputs, args.origin or ORIGIN)
     print(HEADER.unpack_from(data))
     print(f'{len(data)} bytes, CRC32C {crc32c(data):08x}, SHA256 {sha256(data).hexdigest()}')
     with args.output.open('xb') as output:

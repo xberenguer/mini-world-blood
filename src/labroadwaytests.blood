@@ -1,0 +1,86 @@
+namespace projector
+
+test "LA traffic on Broadway preserves historical interval totals and signal discharge" {
+    // Pacific midnight Thursday 17 December and Saturday 19 December 2026.
+    for day in [1997216i64,1997408] {
+        for south in [false,true] {
+            let stops=[LaBroadStop{};12]
+            let slots=[LaBroadQueue{};12]
+            la_broadway_stops(mut stops,south)
+            let prior=0i64
+            let total=0i64
+            let samples=0i64
+            let weekday=day==1997216
+            for q in day..day+96 {
+                let n=la_broadway_count(q,south)
+                total+=n
+                samples+=la_broadway_total(!weekday,south,(q-day).to_u64())
+                for j in 0i64..n {
+                    let pass=la_broadway_pass(q,south,n,j)
+                    assert pass.stamp>=q*900000 && pass.stamp<(q+1)*900000
+                    assert pass.stamp-prior>=2000
+                    prior=pass.stamp
+                    let prev=slots[11].release
+                    let pos=la_broadway_move(mut slots,stops,pass.stamp,pass.stamp+400000)
+                    assert pos.spill==0 && pos.delay<150000 && pos.clock>LA_BROADWAY_END
+                    assert slots[11].release-prev>=2000
+                    for i in 0u64..12 {
+                        let phase=la_broadway_phase(stops[i],slots[i].release)
+                        assert phase>=2100 && phase<stops[i].green-1000
+                    }
+                }
+            }
+            if weekday {
+                assert samples==(if south {8009i64} else {8815})
+                assert total==(if south {4795i64} else {5922})
+            } else {
+                assert samples==(if south {6186i64} else {8863})
+                assert total==(if south {3702i64} else {5954})
+            }
+        }
+    }
+}
+
+test "LA traffic on Broadway uses Pacific hours and unique tickets across clock changes" {
+    for south in [false,true] {
+        let a=1992800i64
+        let n=la_broadway_count(a,south)
+        assert n==la_broadway_count(a+4,south)
+        let early=la_broadway_pass(a,south,n,0)
+        let late=la_broadway_pass(a+4,south,n,0)
+        assert early.ticket!=late.ticket && early.stamp<late.stamp
+        let t=vegas_date(1969959i64*900000)
+        let u=vegas_date(1969960i64*900000)
+        assert t.hour==1 && t.minute==45 && u.hour==3 && u.minute==0
+        let m=la_broadway_total(true,south,12)
+        assert la_broadway_count(1969960,south)==(if south {(m*1830+1528)/3057} else {(m*2683+1997)/3994})
+    }
+}
+
+test "LA traffic on Broadway brakes, queues and leaves only after green in both directions" {
+    for south in [false,true] {
+        let gates=[LaBroadStop{};12]
+        let other=[LaBroadStop{};12]
+        la_broadway_stops(mut gates,south)
+        la_broadway_stops(mut other,!south)
+        for i in 0u64..12 {
+            assert gates[i].offset==other[11-i].offset && gates[i].green==other[11-i].green
+            if i>0 {assert gates[i].position-gates[i-1].position>7000}
+        }
+        let gate=gates[0]
+        let red=960000-gate.offset
+        let stamp=red-gate.position
+        for delta in [10000i64,30000,36000] {
+            let slots=[LaBroadQueue{};12]
+            let first=la_broadway_move(mut slots,gates,stamp,red+delta)
+            let second=la_broadway_move(mut slots,gates,stamp+3500,red+delta)
+            if delta<=30000 {
+                assert first.clock==gate.position && first.brake==256
+                assert second.clock==gate.position-690 && second.brake==256
+            } else {
+                assert first.clock>gate.position && second.clock>gate.position
+                assert first.brake==0 && second.brake==0
+            }
+        }
+    }
+}

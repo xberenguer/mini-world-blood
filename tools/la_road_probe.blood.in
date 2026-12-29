@@ -5,36 +5,46 @@ namespace projector
 pub fn main()->u8 {
     provide {std.sys.Host} {
         let args=std.os.args()
-        if args.len()==0 {return la_probe([])}
-        if args.len()!=1 || args[0]!="--echo" {return 1}
+        if args.len()==0 {return la_probe([],[])}
+        if args.len()!=1 || (args[0]!="--echo" && args[0]!="--both") {return 1}
         let extra=try {std.sys.Fs.read_regular_bounded_nofollow("la-echo-roads.bin",LA_ECHO_ROAD_BYTES)?}
             catch {std.sys.IoError{..}=>return 1}
         if !la_echo_roads_valid(extra.view_of()) {return 2}
-        return la_probe(extra.view_of())
+        if args[0]=="--echo" {return la_probe(extra.view_of(),[])}
+        let south=try {std.sys.Fs.read_regular_bounded_nofollow("la-south-roads.bin",LA_SOUTH_ROAD_BYTES)?}
+            catch {std.sys.IoError{..}=>return 1}
+        if !la_south_roads_valid(south.view_of()) {return 2}
+        return la_probe(extra.view_of(),south.view_of())
     }
 }
 
 // Each edge point in the shared interval must meet exactly one
 // matching endpoint in the other packet, including the lane profile.
-priv fn la_probe_edges(a:[u8],b:[u8],extra:bool)->bool {
-    let a_end=if extra {LA_ECHO_LIGHT_START} else {LA_LIGHT_START}
-    let b_end=if extra {LA_LIGHT_START} else {LA_ECHO_LIGHT_START}
-    let east=if extra { -1500.0} else {0.0}
-    let north=if extra {2250.0} else {0.0}
+priv fn la_probe_edges(a:[u8],b:[u8],extra:bool,south:bool)->bool {
+    let lights=if south {LA_SOUTH_LIGHT_START} else {LA_ECHO_LIGHT_START}
+    let de=if south { -2750.0} else { -1500.0}
+    let dn=if south { -2750.0} else {2250.0}
+    let a_end=if extra {lights} else {LA_LIGHT_START}
+    let b_end=if extra {LA_LIGHT_START} else {lights}
+    let east=if extra {de} else {0.0}
+    let north=if extra {dn} else {0.0}
     let count=0i32
     let at=LA_ROAD_START
     while at<a_end {
         for i in [at,at+4] {
             let x=la_metres(a,i)+east
             let y=la_metres(a,i+2)+north
-            if !((x== -2000.0 && y>=250.0 && y<=2000.0) ||
+            if south {
+                if !((x== -2000.0 && y>= -2000.0 && y<= -750.0) ||
+                        (y== -2000.0 && x>= -2000.0 && x<= -750.0)) {continue}
+            } else if !((x== -2000.0 && y>=250.0 && y<=2000.0) ||
                     (y==2000.0 && x>= -2000.0 && x<=500.0)) {continue}
             let matches=0i32
             let pos=LA_ROAD_START
             while pos<b_end {
                 if std.bytes.load_u32_le(a,at+8)==std.bytes.load_u32_le(b,pos+8) && a[at+12]==b[pos+12] {
                     for j in [pos,pos+4] {
-                        if la_metres(b,j)==x+1500.0+east && la_metres(b,j+2)==y-2250.0+north {
+                        if la_metres(b,j)==x-de+east && la_metres(b,j+2)==y-dn+north {
                             matches+=1
                         }
                     }
@@ -46,25 +56,32 @@ priv fn la_probe_edges(a:[u8],b:[u8],extra:bool)->bool {
         }
         at+=16
     }
-    count==36
+    count==(if south {34i32} else {36})
 }
 
-priv fn la_probe(echo:[u8])->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Clock} {
+priv fn la_probe(echo:[u8],south:[u8])->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Clock} {
     let data=try {std.sys.Fs.read_regular_bounded_nofollow("la-roads.bin",LA_ROAD_BYTES)?}
         catch {std.sys.IoError{..}=>return 1}
     let roads=data.view_of()
     if !la_roads_valid(roads) {return 2}
-    if echo.len()!=0 && (!la_probe_edges(roads,echo,false) || !la_probe_edges(echo,roads,true)) {
+    if echo.len()!=0 && (!la_probe_edges(roads,echo,false,false) || !la_probe_edges(echo,roads,true,false)) {
         std.sys.Stdio.eprintln("LA roads disagree at the Echo Park boundary")
+        return 8
+    }
+    if south.len()!=0 && (!la_probe_edges(roads,south,false,true) || !la_probe_edges(south,roads,true,true)) {
+        std.sys.Stdio.eprintln("LA roads disagree at the South Park boundary")
         return 8
     }
     let view=Vec.filled(1280*832,0u32)
     if echo.len()!=0 && (la_roads_valid(echo) || la_echo_roads_valid(roads) ||
             la_echo_roads(mut view,echo,LaView{zoom:5.0},0)!=0) {return 9}
+    if south.len()!=0 && (la_roads_valid(south) || la_echo_roads_valid(south) ||
+            la_south_roads_valid(roads) || la_south_roads_valid(echo) ||
+            la_south_roads(mut view,south,LaView{zoom:5.0},0)!=0) {return 9}
     let pix=Vec.filled(2560*1664,0u32)
     let keys=Vec.filled(patch_cells(),0u64)
     let tiles=0u64
-    let stop=if echo.len()==0 {6i32} else {11}
+    let stop=if echo.len()==0 {6i32} else if south.len()==0 {11} else {17}
     for index in 0i32..stop {
         let v=match index {
             0=>LaView{zoom:0.5},
@@ -75,9 +92,14 @@ priv fn la_probe(echo:[u8])->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Clock} {
             6|7=>LaView{east: -1600.0,north:2200.0,zoom:3.0},
             8=>LaView{east: -2000.0,north:2000.0,zoom:5.0},
             9=>LaView{east: -2000.0,north:1300.0,zoom:4.0},
-            _=>LaView{east: -750.0,north:1125.0,zoom:0.34}
+            10=>LaView{east: -750.0,north:1125.0,zoom:0.34},
+            11=>LaView{east: -2074.0,north: -1091.0,zoom:4.0},
+            12|13=>LaView{east: -2892.0,north: -1700.0,zoom:3.0},
+            14=>LaView{east: -3686.0,north: -3890.0,zoom:3.0},
+            15=>LaView{east: -2000.0,north: -2000.0,zoom:4.0},
+            _=>LaView{east: -1375.0,north: -250.0,zoom:0.28}
         }
-        let day=if index==3 || index==5 || index==7 {0i32} else {256}
+        let day=if index==3 || index==5 || index==7 || index==13 {0i32} else {256}
         let backing=if day==0 {0x17171fu32} else {0xb9ac97u32}
         let elapsed=0u64
         let count=0i32
@@ -87,13 +109,18 @@ priv fn la_probe(echo:[u8])->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Clock} {
             count=la_roads(mut view,roads,v,day)
             if index>=6 {
                 let added=la_echo_roads(mut view,echo,v,day)
+                if index<11 && added==0 {return 7}
+                count+=added
+            }
+            if index>=11 {
+                let added=la_south_roads(mut view,south,v,day)
                 if added==0 {return 7}
                 count+=added
             }
             let end=std.sys.Clock.now()
             if repetition>0 {elapsed+=end-begin}
         }
-        let expected=[9846i32,6841,787,787,358,399,937,937,420,474,16011]
+        let expected=[9846i32,6841,787,787,358,399,937,937,420,474,16011,431,1307,1307,762,724,24775]
         if count!=expected[index.to_u64()] {return 3}
         for c in view {if c>0xffffff {return 4}}
         let _=project(mut pix,view,mut keys,mut tiles)
