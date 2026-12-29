@@ -201,3 +201,84 @@ test "Mountain sequences are time bounded, camera exact and cropped in native di
     assert view_proof_args(["--mountain-sequence","1798437600000","0","0","2","1","1","1","2560","1663"]) is .None
     assert view_proof_args(["--mountain-sequence","1798437600000","0","0","2","1","1","1","2559","1664"]) is .None
 }
+
+fn mojave_args(args:[str])->Option<MojaveView> {
+    if (args.len()!=5 && args.len()!=6) || args[0]!="--mojave-view" ||
+            (args.len()==6 && args[5]!="--route") {return .None}
+    let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return .None}
+    let .Some(east)=view_integer(args[2],320000,704000) else {return .None}
+    let .Some(north)=view_integer(args[3],3712000,4032000) else {return .None}
+    let .Some(scale)=view_integer(args[4],25,300) else {return .None}
+    .Some(mojave_camera(MojaveView{ms:ms,east:east.to_i32(),north:north.to_i32(),
+        scale:scale.to_i32(),route:args.len()==6}))
+}
+
+fn mojave_proof(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let .Some(q)=mojave_args(args) else {
+        std.sys.Stdio.eprintln("Use --mojave-view TIMEMS EAST NORTH SCALE [--route] · UTM zone 11N · metres per sample 25..300")
+        return 1
+    }
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("mojave.bin",MOJAVE_FILE)?}
+        catch {std.sys.IoError {..}=>{
+            std.sys.Stdio.eprintln("Need a local mojave.bin survey in the working directory")
+            return 3
+        }}
+    let data=std.bytes.Bytes.into_vec(move bytes)
+    if !mojave_valid(data) {
+        std.sys.Stdio.eprintln("Invalid or incomplete mojave.bin")
+        return 3
+    }
+    let atlas=mojave_atlas()
+    if !mojave_frame(mut atlas,data,q) || !ascii_frame(atlas.pixels) {
+        std.sys.Stdio.eprintln("Could not verify all 121,856 ASCII cells")
+        return 4
+    }
+    if ppm_write("mojave.ppm",atlas.pixels,MapBox{left:0,top:0,right:2560,bottom:1664},true)!=0 {
+        std.sys.Stdio.eprintln("Cannot write mojave.ppm")
+        return 5
+    }
+    std.sys.Stdio.eprintln("mojave.ppm · 2560 × 1664 ASCII · UTC ms ${q.ms} · UTM 11N ${q.east} ${q.north} · ${q.scale} m per sample · route ${q.route}")
+    0
+}
+
+// Integer microdegrees preserve street locations across native and web runs.
+fn earth_args(args:[str])->Option<EarthView> {
+    if args.len()!=5 || args[0]!="--earth-view" {return .None}
+    let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return .None}
+    let .Some(lat)=view_integer(args[2],-90000000,90000000) else {return .None}
+    let .Some(lon)=view_integer(args[3],-180000000,180000000) else {return .None}
+    let .Some(alt)=view_integer(args[4],50,15600000) else {return .None}
+    .Some(EarthView{ms:ms,lat:lat.to_f64()/1000000.0,
+        lon:lon.to_f64()/1000000.0,alt:alt.to_f64()})
+}
+
+fn earth_proof(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let .Some(q)=earth_args(args) else {
+        std.sys.Stdio.eprintln("Use --earth-view TIMEMS LAT_MICRODEG LON_MICRODEG ALT_METRES")
+        return 1
+    }
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("earth.bin",EARTH_FILE)?}
+        catch {std.sys.IoError {..}=>{
+            std.sys.Stdio.eprintln("Place the EAR1 earth.bin survey in the working directory")
+            return 3
+        }}
+    let data=std.bytes.Bytes.into_vec(move bytes)
+    if !earth_valid(data) {
+        std.sys.Stdio.eprintln("Invalid or incomplete earth.bin")
+        return 3
+    }
+    let screen=Vec.filled(1280*832,0u32)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(512*238,0u64)
+    if !earth_surface(mut screen,data,q) || convert(mut pixels,screen,mut keys)<0 ||
+            !ascii_frame(pixels) {
+        std.sys.Stdio.eprintln("Earth projection failed printable ASCII verification")
+        return 4
+    }
+    if ppm_write("earth.ppm",pixels,MapBox{left:0,top:0,right:2560,bottom:1664},true)!=0 {
+        std.sys.Stdio.eprintln("Cannot write earth.ppm")
+        return 5
+    }
+    std.sys.Stdio.eprintln("earth.ppm · 2560 × 1664 ASCII · UTC ms ${q.ms}")
+    0
+}

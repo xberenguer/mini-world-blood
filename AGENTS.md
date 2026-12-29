@@ -124,3 +124,15 @@ irrigation and night lighting where observations support them.
   regional pack leaves existing views and offline use intact.
 * Verify all new terrain through the same printable ASCII checks. Track
   startup cost, memory, travel across joins, date jumps and redraw cost.
+
+## Earth and local cities
+
+Keep [world navigation](docs/world/README.md) centred on the selected
+latitude and longitude through every zoom. The user moves the camera.
+UTC moves the light. Maintain worldwide coverage at the best measured
+scale available. Build the first detailed layers in Las Vegas, Los Angeles
+and the Mojave corridor, using real coordinates and seasonal data.
+Check pole and date line crossings, boundaries between resolutions,
+independent city timing and parity on Mac, Linux and web.
+Leave permitted personal wallpapers and any derivatives on the user's
+machine. Share source, public numeric data instructions and tests.
