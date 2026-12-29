@@ -1,0 +1,117 @@
+namespace projector
+
+test "NOAA desktop waits for a settled selection, cancels a seek and honors a local replay" {
+    let input=std.sync.Channel.new<NoaaRequest>(1)
+    let output=std.sync.Channel.new<NoaaReply>(1)
+    let serial=std.sync.Atomic.new(0u64)
+    defer std.sync.Channel.release(move input)
+    defer std.sync.Channel.release(move output)
+    let cache=NoaaCache{}
+    let t=1707170160000i64
+    let d=CityDial{}
+    noaa_update(mut cache,input,output,serial,[],t,t,d,false)
+    assert !cache.active && input.try_recv() is .Err(_)
+    noaa_update(mut cache,input,output,serial,[],t,t,d,true)
+    noaa_update(mut cache,input,output,serial,[],t+799,t+799,d,true)
+    assert cache.pending==0 && input.try_recv() is .Err(_)
+    noaa_update(mut cache,input,output,serial,[],t+800,t+800,d,true)
+    let .Ok(req)=input.try_recv() else {assert false;return}
+    assert req.live && req.ms==t+800 && noaa_current(req,serial)
+    // The reply arrives behind a clock change and cannot reappear.
+    d.value= -3600000
+    let past=t+d.value
+    noaa_update(mut cache,input,output,serial,[],t+1000,past+1000,d,true)
+    assert !noaa_current(req,serial) && cache.pending==0 && !cache.live
+    let stale=NoaaReply{request:req,scan:Vec.filled(128,3u8)}
+    assert output.try_send(move stale) is .Ok(_)
+    noaa_update(mut cache,input,output,serial,[],t+2799,past+2799,d,true)
+    assert input.try_recv() is .Err(_) && cache.data.len()==0
+    noaa_update(mut cache,input,output,serial,[],t+2800,past+2800,d,true)
+    let .Ok(replay)=input.try_recv() else {assert false;return}
+    assert !replay.live && replay.serial!=req.serial && replay.ms==past+2800
+    let event=NoaaObject{at:past,posted:past/1000+184}
+    let rate=Vec.filled(122880,110u16)
+    let packed=noaa_encode(replay,t,event,NoaaObject{},rate,[],[])
+    assert region_scan_valid(packed)
+    let r=NoaaReply{request:replay,scan:packed.clone()}
+    assert output.try_send(move r) is .Ok(_)
+    noaa_update(mut cache,input,output,serial,[],t+3200,past+3200,d,true)
+    assert cache.data.len()==REGION_SCAN_BYTES && cache.pending==0
+    assert cache.due==past+123200
+    noaa_update(mut cache,input,output,serial,packed,t+3300,past+3300,d,true)
+    assert !cache.active && cache.pending==0 && cache.data.len()==0
+    assert !noaa_current(replay,serial)
+    noaa_update(mut cache,input,output,serial,[],t+3400,past+3400,d,true)
+    d.running=true
+    noaa_update(mut cache,input,output,serial,[],t+6000,past+6000,d,true)
+    assert !cache.active && input.try_recv() is .Err(_)
+    noaa_stop(input,output,serial)
+}
+
+test "NOAA desktop limits retry traffic across a jump, failure, opt out and wake" {
+    let input=std.sync.Channel.new<NoaaRequest>(1)
+    let output=std.sync.Channel.new<NoaaReply>(1)
+    let serial=std.sync.Atomic.new(0u64)
+    defer std.sync.Channel.release(move input)
+    defer std.sync.Channel.release(move output)
+    let cache=NoaaCache{}
+    let t=1707170160000i64
+    let d=CityDial{}
+    noaa_update(mut cache,input,output,serial,[],t,t,d,true)
+    noaa_update(mut cache,input,output,serial,[],t+1000,t+1000,d,true)
+    let .Ok(req)=input.try_recv() else {assert false;return}
+    let empty=NoaaReply{request:req}
+    assert output.try_send(move empty) is .Ok(_)
+    noaa_update(mut cache,input,output,serial,[],t+1100,t+1100,d,true)
+    assert cache.pending==0 && cache.due==t+91100
+    noaa_update(mut cache,input,output,serial,[],t+91100,t+91100,d,true)
+    assert cache.pending!=0
+    noaa_update(mut cache,input,output,serial,[],t+91101,t+91101,d,false)
+    assert input.try_recv() is .Err(_) && serial.load(.Acquire)==0
+    noaa_update(mut cache,input,output,serial,[],t+100000,t+100000,d,true)
+    noaa_update(mut cache,input,output,serial,[],t+2000000,t+2000000,d,true)
+    assert cache.active && cache.pending==0 && cache.due==t+2000800
+    noaa_update(mut cache,input,output,serial,[],t,t,d,true)
+    assert cache.active && cache.due==t+800
+    noaa_update(mut cache,input,output,serial,[],t,t+1,d,true)
+    assert !cache.active
+    noaa_stop(input,output,serial)
+}
+
+test "NOAA desktop prioritizes recorded observations, expires independently and keeps dry cells" {
+    let t=1707170160000i64
+    let q=NoaaRequest{serial:1,ms:t}
+    let o=NoaaObject{at:t,posted:t/1000+176}
+    let content=noaa_encode(q,t,o,NoaaObject{},Vec.filled(122880,220u16),[],[])
+    let book=region_book()
+    let archive=VegasArchive{}
+    let d=CityDial{}
+    let a=vegas_downloads(archive,content,book,Pan{},t,t,d,true,Conditions{})
+    assert a.source.radar && a.sky.wet>0 && a.sky.interpolated
+    assert vegas_ledger_sky(a.sky,t)==Conditions{}
+    let b=vegas_downloads(archive,content,book,Pan{},t+600001,t+600001,d,true,Conditions{})
+    assert !b.source.radar && b.sky.at==0
+    archive.scans=noaa_encode(q,t,o,NoaaObject{},Vec.filled(122880,0u16),[],[])
+    let c=vegas_downloads(archive,content,book,Pan{},t,t,d,true,Conditions{})
+    assert c.source.radar && c.sky.wet==0
+    assert !vegas_downloads(archive,content,book,Pan{},t,t,d,false,Conditions{}).source.radar
+}
+
+test "NOAA desktop worker shuts down on an empty inbox and ignores revoked requests" {
+    provide {std.sys.Host,std.tasks.PoolTasks} {
+        let input=std.sync.Channel.new<NoaaRequest>(1)
+        let output=std.sync.Channel.new<NoaaReply>(1)
+        let serial=std.sync.Atomic.new(0u64)
+        let started=std.sync.Latch.new(1)
+        scope {
+            let worker=fork {noaa_worker(input,output,serial,started)}
+            started.count_down()
+            let _=input.try_send(NoaaRequest{ms:1707170160000,serial:9})
+            noaa_stop(input,output,serial)
+            std.tasks.Task.join_ok(move worker)
+        }
+        assert output.try_recv() is .Err(_)
+        std.sync.Channel.release(move input)
+        std.sync.Channel.release(move output)
+    }
+}

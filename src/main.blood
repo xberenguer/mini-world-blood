@@ -1,6 +1,6 @@
 namespace projector
 
-fn backdrop(sink:u64,mut source:[u32],day:[u32],night:[u32],start_light:i32,animate:bool,online:bool,md:[u32],mn:[u32],move map:South)->i32 needs {Back,Gst,Monitor,Weather,Routes,Plate,Edge,Diary,std.sys.Stdio,std.sys.Fs,std.sys.Env} {
+fn backdrop(sink:u64,mut source:[u32],day:[u32],night:[u32],start_light:i32,animate:bool,online:bool,md:[u32],mn:[u32],move map:South)->i32 needs {Back,Gst,Monitor,Weather,Routes,Plate,Edge,Diary,std.sys.Stdio,std.sys.Fs,std.sys.Env,std.sys.Clock,std.sys.Process,std.tasks.Tasks} {
     if Back.init()==0 || Back.supported()==0 {
         std.sys.Stdio.eprintln("The projector requires Wayland layer shell")
         return 1
@@ -44,7 +44,24 @@ fn backdrop(sink:u64,mut source:[u32],day:[u32],night:[u32],start_light:i32,anim
     defer Back.clear(empty)
     Back.input(surface,empty)
 
-    if animate {return run_city(window,laptop,picture,day,night,online,md,mn,move map)}
+    if animate {
+        let inq=std.sync.Channel.new<NoaaRequest>(1)
+        let outq=std.sync.Channel.new<NoaaReply>(1)
+        let serial=std.sync.Atomic.new(0u64)
+        let started=std.sync.Latch.new(1)
+        let active=online && std.tasks.Tasks.width()>1
+        let code=scope {
+            let weather=fork {if active {noaa_worker(inq,outq,serial,started)}}
+            started.count_down()
+            let exit=run_city(window,laptop,picture,day,night,online,md,mn,move map,inq,outq,serial,active)
+            noaa_stop(inq,outq,serial)
+            std.tasks.Task.join_ok(move weather)
+            exit
+        }
+        std.sync.Channel.release(move inq)
+        std.sync.Channel.release(move outq)
+        return code
+    }
     let pix=Vec.filled(2560*1664,0u32)
     let prev=Vec.filled(patch_cells(),0u64)
     let scratch=Vec.filled(160*119,0u32)
@@ -166,7 +183,7 @@ pub fn main()->u8 {
     if std.os.target() is .MacOs {
         provide {std.sys.Host,Cocoa,MacImage,MacFeedNet,Film,Back,std.tasks.PoolTasks} {return mac_main()}
     }
-    provide {std.Unsafe} {provide {std.sys.Host,Diary,Edge,Film,Back,Gst,Plate,Monitor,Weather,Routes} {
+    provide {std.Unsafe} {provide {std.sys.Host,Diary,Edge,Film,Back,Gst,Plate,Monitor,Weather,Routes,std.tasks.PoolTasks} {
         let empty=Vec.filled(0,0u32)
         let args=std.os.args()
         if args.len()>0 && args[0]=="--noaa-check" {return noaa_check(args)}
