@@ -1,0 +1,96 @@
+namespace projector
+
+test "NYE Flamingo gates keep trip ages through both cutoffs and either seek direction" {
+    let path=flamingo_path()
+    let times=[0i32;64]
+    let shut=1798776000000i64
+    let resume=1798797600000i64
+    for lane in 8i32..10 {
+        for j in 1u64..path.len()/3 {
+            times[j]=times[j-1]+std.f64.round(path_len(path,3*j-3)*1000000.0/lane_pace(lane).to_f64()).to_i32()
+        }
+        // The ten-minute lead and tail allow a car to finish a turn.
+        // Neither changes the selected time for the amber markers.
+        for edge in [shut-600000,shut,resume,resume+600000] {
+            for step in [-1i64,0,1] {
+                let now=edge+step
+                let direct=lane_gate(now,lane,path,times)
+                let active=now>=shut-600000 && now<resume+600000
+                assert (direct.work.origin==3)==active
+                for motion in [now,shut-1800000,shut+1800000,resume+3600000,now-86400000,now+86400000] {
+                    let g=replay_lane_gate(now,motion,lane,path,times)
+                    assert g.work.origin==direct.work.origin
+                    if !active {continue}
+                    assert g.lower==times[13] && g.upper==times[22] && g.drain==600000
+                    assert g.work.begin-motion==shut-now && g.work.end-motion==resume-now
+                    for entry in [shut-600001,shut-600000,now-90000,resume-1,resume] {
+                        let start=motion-(now-entry)
+                        let blocked=entry>=shut-600000 && entry<resume
+                        assert !routed_around(g,start,g.lower-1) && !routed_around(g,start,g.upper+1)
+                        assert routed_around(g,start,g.lower)==blocked && routed_around(g,start,g.upper)==blocked
+                    }
+                }
+            }
+        }
+        // A motion sample from the party cannot carry a gate into another year.
+        for now in [shut-365*86400000i64,shut+365*86400000i64] {
+            assert replay_lane_gate(now,shut,lane,path,times).work.origin==0
+        }
+    }
+    // Preserve the independent maintenance and crew clock on I-15.
+    let road=freeway_path()
+    let work=1798443900000i64
+    for j in 1u64..road.len()/3 {times[j]=j.to_i32()*1000}
+    for lane in 2i32..6 {
+        assert replay_lane_gate(work,shut,lane,road,times).work.origin==0
+        let g=replay_lane_gate(shut,work,lane,road,times)
+        assert g.work==lane_gate(work,lane,road,times).work
+        assert (g.work.origin==1)==(lane==5)
+    }
+}
+
+test "NYE Flamingo lamps follow the selected fade through a real hold and release" {
+    let path=flamingo_path()
+    let times=[0i32;64]
+    for j in 1u64..path.len()/3 {times[j]=j.to_i32()*1000}
+    let base=0x121617u32
+    let actual=Vec.filled(1280*832,base)
+    let direct=Vec.filled(actual.len(),base)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(512*238,0u64)
+    let shut=1798776000000i64
+    let resume=1798797600000i64
+    assert convert(mut pixels,direct,mut keys)==512*238
+    for sign in [1i64,-1] {
+        let selected=if sign==1 {shut+4250} else {resume-4250}
+        let real=selected-sign*dial_distance(1000)
+        let d=CityDial{calendar:true,wall:real,running:true,start:1000,pulse:2000,direction:sign}
+        dial_tick(mut d,2000)
+        let join=MotionJoin{}
+        release_motion(mut join,d,real,2000)
+        assert d.running && selected_time(real,d)==selected && !party_closure(vegas_date(join.previous))
+        dial_key(mut d,5,2001)
+        for delta in [1i64,251,501] {
+            release_motion(mut join,d,real+delta,2000+delta)
+            let now=selected_time(real+delta,d)
+            let outgoing=if join.weight==0 {now} else {join.outgoing}
+            assert join.weight==if delta==1 {256u32} else if delta==251 {128} else {0}
+            for lane in 8i32..10 {
+                let g=replay_lane_gate(now,outgoing,lane,path,times)
+                work_lamps(mut actual,g,path,outgoing,lane,2.0)
+                work_lamps(mut direct,lane_gate(now,lane,path,times),path,now,lane,2.0)
+            }
+            let changed=0i32
+            for i in 0u64..actual.len() {
+                assert actual[i]==direct[i]
+                if actual[i]!=base {changed+=1}
+            }
+            assert changed>0
+            join_pixels(mut direct,actual,join.weight)
+            assert convert(mut pixels,direct,mut keys)>0 && ascii_frame(pixels)
+            assert convert(mut pixels,actual,mut keys)==0
+            for i in 0u64..actual.len() {actual[i]=base;direct[i]=base}
+            assert convert(mut pixels,direct,mut keys)>0
+        }
+    }
+}

@@ -97,6 +97,9 @@ fn dispatch_clock(mut hours:[DispatchHour],ms:i64)->VegasTime {
 // Hotel and fountain requests are local estimates. Make the choice at
 // dispatch and honour it for both legs, even after the hour or date changes.
 fn driver_trip(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:i32,mut hours:[DispatchHour])->CarTrip {
+    gated_trip(ticket,lane,local,opposite,forced,mut hours,0)
+}
+fn gated_trip(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:i32,mut hours:[DispatchHour],delta:i64)->CarTrip {
     let plan=car_plan(ticket,lane)
     let profile=auto_seed(5401,plan.id)
     let out=if plan.home {opposite} else {local}
@@ -124,7 +127,15 @@ fn driver_trip(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:i
         let interest=demand+profile%13-6+request-break_time
         let take=auto_seed(first,plan.id+13)%100<interest
         // A leg must not be booked on the Strip while it is diverted.
-        if (lane<2 || lane>=12) && (strip_diversion(d,plan.id) || strip_diversion(dispatch_clock(mut hours,home),plan.id)) {take=false}
+        if lane<2 || lane>=12 {
+            // Test both ends of the same booking on the selected calendar.
+            // Keep demand, dispatch, return spacing and all lights on motion.
+            // Retain completed rotations. They determine the same driver
+            // history and starting offset on both sides of a slow join.
+            let shift=if turn==plan.shift {delta} else {0i64}
+            let leave=if shift==0 {d} else {dispatch_clock(mut hours,start+shift)}
+            if strip_diversion(leave,plan.id) || strip_diversion(dispatch_clock(mut hours,home+shift),plan.id) {take=false}
+        }
         if !take {
             if turn==plan.shift {return CarTrip{}}
             continue
@@ -207,14 +218,20 @@ struct QueuePlan {
 @derive(Copy)
 struct Reservation {
     ticket:i64= -1,trip:CarTrip=CarTrip{},demand:i32= -1,batch_hour:i32= -1,batch:i64= -1,plan:QueuePlan=QueuePlan{},north:bool=false,coach_veto:bool=false
+    // Even a rejected ticket remembers its eligibility clock. The newest
+    // slot also identifies the projection used by the whole batch.
+    gate_delta:i64=0
 }
 fn booking(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:i32,mut hours:[DispatchHour],mut rows:[Reservation])->CarTrip {
+    gated_booking(ticket,lane,local,opposite,forced,mut hours,mut rows,0)
+}
+fn gated_booking(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:i32,mut hours:[DispatchHour],mut rows:[Reservation],delta:i64)->CarTrip {
     if rows.len()!=14*192 || ticket<0 {
-        return driver_trip(ticket,lane,local,opposite,forced,mut hours)
+        return gated_trip(ticket,lane,local,opposite,forced,mut hours,delta)
     }
     let k=lane.to_u64()*192+(ticket%192).to_u64()
-    if rows[k].ticket!=ticket || rows[k].demand!=forced {
-        rows[k]=Reservation{ticket:ticket,demand:forced,trip:driver_trip(ticket,lane,local,opposite,forced,mut hours)}
+    if rows[k].ticket!=ticket || rows[k].demand!=forced || rows[k].gate_delta!=delta {
+        rows[k]=Reservation{ticket:ticket,demand:forced,gate_delta:delta,trip:gated_trip(ticket,lane,local,opposite,forced,mut hours,delta)}
     }
     rows[k].trip
 }
