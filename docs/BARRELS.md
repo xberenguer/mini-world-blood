@@ -1,16 +1,14 @@
 # Three turns at Horseman's Park
 
-Set pan `6680 -3328` with the Valley map and matching sunlight data.
-The dirt oval near the middle of the view is the outdoor main arena
-at 5800 East Flamingo Road. The east gate is at its upper right.
-Watch the rider slow into each red barrel, switch the direction of
-the turn, then accelerate through the timing line and back to the gate.
-Dust follows the hooves on a dry run.
+| [Practice at 5 pm](https://xberenguer.github.io/mini-world-blood/#view=1778284800000,6680,-3328) | [Race at 7:50 pm](https://xberenguer.github.io/mini-world-blood/#view=1778295000000,6680,-3328) |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1778284800000,6680,-3328"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/barrels-practice.webp?v=1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/barrels-practice.gif?v=1" alt="A rider circles three barrels in daylight practice." width="360"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1778295000000,6680,-3328"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/barrels.webp?v=1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/barrels.gif?v=1" alt="A horse turns tightly under the arena lights before running back through the timer." width="360"></picture></a> |
 
-For one evening ride use public whole-cell crop `238 35 36 21`,
-104 frames at 300 ms from `1778295000000`. The wider `232 35 48 21`
-has room for both illustrated credits. For the slower practice
-ride use 128 frames from `1778284800000` with the same step.
+**Friday, May 8, 2026** · In the left clip the simulated rider has more time to make the same turns. The right clip shows one run twenty minutes into the evening session. Both play at three times normal speed.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1778295020100,6680,-3328"><img src="https://xberenguer.github.io/mini-world-blood/gallery/barrels-view.webp?v=1" alt="The outdoor arena just south of the barns on East Flamingo Road." width="720"></a>
+
+Open the [wide view](https://xberenguer.github.io/mini-world-blood/#view=1778295020100,6680,-3328) and look near the upper middle for the lit arena at 5800 East Flamingo Road. The gate is on the upper right. Follow the rider around each red barrel and back across the timing line. Dust follows the hooves on a dry run. Compare the [empty arena](https://xberenguer.github.io/mini-world-blood/#view=1778281200000,6680,-3328) an hour before practice.
 
 | Las Vegas time on Friday, May 8, 2026 | UTC milliseconds | What to watch |
 | --- | --- | --- |
@@ -86,7 +84,7 @@ Run `./projector --survey-check` on public maps and
 `./projector --ascii-check` with the matching illustrated plates.
 Both cover practice, the break, a race and the next day.
 
-The local macOS release passed 1,605 guards with two Linux tests
+The initial standalone macOS release passed 1,605 guards with two Linux tests
 skipped. Each ASCII check covered 441 frames. A private release probe
 measured 86 to 129 microseconds per active arena draw, excluding
 the rest of the district and glyph fit. The public ride produced
