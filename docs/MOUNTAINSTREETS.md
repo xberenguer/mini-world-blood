@@ -48,6 +48,18 @@ Two paired native runs alternated the old and new draw order between sections. E
 
 ## Residential subdivisions
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-1024,7616"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-subdivision.webp?v=29a" width="840" alt="Residential loops between rows of roofs on the edge of the golf course in the southwest valley."></a>
+
+[Open the full frame](https://xberenguer.github.io/mini-world-blood/gallery/regional-subdivision.webp?v=29a) · [Explore at noon](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-1024,7616)
+
+Install the [expanded street survey](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-streets-20261229)
+with the [native installer](VALLEYWORK.md#download-prepared-data) or
+[web staging command](BROWSER.md#mountains-and-lake-mead). Both validate the
+new 2,567,228-byte file and retain support for the original 1,665,044-byte
+file. The loader checks the exact size and both checksums, then verifies
+the internal section index. The street edition has its own cache key.
+Changing the clock or camera does not choose a different survey.
+
 The expanded edition keeps the original 135,165 records and adds
 **1,611.797 km** of mapped streets across 883 sections. Compare the same view
 at pan `9216 -3648` or `-1024 7616` with both editions. The city rectangle
@@ -70,6 +82,10 @@ from 1,556.183 km of subdivision geometry. A gap can reflect disagreement
 between the sources. No replacement route is inferred.
 
 ### Connected service streets
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-512,-8064"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-sunrise-loops.webp?v=29a" width="840" alt="Sunrise Manor at noon with the mapped street connections through a residential park."></a>
+
+[Open the full frame](https://xberenguer.github.io/mini-world-blood/gallery/regional-sunrise-loops.webp?v=29a) · [Explore Sunrise Manor](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-512,-8064)
 
 At pan `-512 -8064` in Sunrise Manor, 2.51 km of unnamed roads form loops
 with three connections to existing streets. These bring another 136

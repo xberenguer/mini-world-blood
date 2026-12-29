@@ -76,10 +76,18 @@ To skip the source bake, download the [December 2026 map layers](https://github.
 
 ```sh
 mkdir ../valley-layers
-python3 -B tools/terrain/stage.py native ../valley-layers --supplements --homes --details
+python3 -B tools/terrain/stage.py native ../valley-layers --supplements --homes --details --streets
 ```
 
-The [traffic, streetlight and pavement layers](REGIONALTRAFFIC.md#freeway-lighting-and-pavement) add 4,835,757 compressed bytes. For an offline install, add `--source /path/to/archives` with the five base archives, `lots-77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef/lots.bin.gz` and both hash-named supplements. Include [`mountain-details.bin.gz`](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-details-20261228) at the archive root or omit `--details`. Omit `--homes` for the original footprint archive at `lots.bin.gz`. Omit all three flags for the six original layers. Place the verified contents in a separate prepared city directory. The browser uses the same decoded bytes in [an optional download](BROWSER.md#mountains-and-lake-mead).
+The [traffic, streetlight and pavement layers](REGIONALTRAFFIC.md#freeway-lighting-and-pavement) add 4,835,757 compressed bytes. For an offline install, add `--source /path/to/archives` with the five base archives, `lots-77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef/lots.bin.gz` and both hash-named supplements. Include [`mountain-details.bin.gz`](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-details-20261228) at the archive root or omit `--details`. Omit `--homes` for the original footprint archive at `lots.bin.gz`. Omit all four flags for the six original layers. Place the verified contents in a separate prepared city directory. The browser uses the same decoded bytes in [an optional download](BROWSER.md#mountains-and-lake-mead).
+
+The [expanded street edition](MOUNTAINSTREETS.md#residential-subdivisions)
+adds 440,028 bytes to a normal compressed download. Omit `--streets` for
+the original. For offline installation, put the expanded
+`mountain-streets.bin.gz` under
+`mountain-streets-c2b1a870b511854a6db22d2f5992c605574e41a2e5a7f30263f375bd64fe8b1f/`.
+This keeps the base archive in the root for older clients. Use a fresh output
+directory. Only one decoded `mountain-streets.bin` is installed.
 
 ## Exploring the full rectangle
 
