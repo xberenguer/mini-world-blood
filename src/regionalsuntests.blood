@@ -1,0 +1,163 @@
+namespace projector
+
+// VLT1 edition with 1,139,714 spans. Keep the three rows at ordinals
+// 1023159..1023161 in their original section (89,54).
+priv fn regional_sun_rows()->Vec<u8> {
+    let rows=Vec.filled(LOT_START+24,0u8)
+    for i in 7002u64..10753 {std.bytes.store_u32_le_slice(mut rows,32+4*i,3)}
+    let spans=[165u8,195,1,228,3,0,0,3,166,196,2,228,3,0,1,3,167,197,2,228,3,0,2,3]
+    for i in 0u64..24 {rows[LOT_START+i]=spans[i]}
+    rows
+}
+
+// One 8-square fixture. The receiver at (166,197) keeps its actual
+// BSN1 palette word, density and colors. Two synthetic neighbors reuse
+// those colors to isolate the water and existing-building protections.
+priv fn regional_sun_packet()->Vec<u8> {
+    let at=8256u64
+    let p=at+BASIN_BLOCK
+    let data=Vec.filled(p+196,0u8)
+    let word=0x111313u32
+    std.bytes.store_u32_le_slice(mut data,64+4*(word&1023).to_u64(),0xc7a891)
+    std.bytes.store_u32_le_slice(mut data,4160+4*((word>>10)&1023).to_u64(),0x090a11)
+    data[at+8+2*(24*32+20)]=1
+    for i in [0u64,1,33,34] {data[at+2056+24*33+20+i]=189}
+    for i in 0u64..64 {std.bytes.store_u32_le_slice(mut data,p+3*i,word)}
+    data[p+3*43+2]=0x21
+    data[p+3*44+2]=0x31
+    data
+}
+
+test "Regional shade at 4006 3269 keeps the stronger winter obstruction exactly once" {
+    let rows=regional_sun_rows()
+    let packet=regional_sun_packet()
+    let light=basin_light(vegas_date(1797868800000),Conditions{})
+    assert light.level==56903 && light.strength==84
+    let pin=197u64*256+166
+    let k=98u64*128+83
+    let shade=Vec.filled(16384,0u8)
+    // At height code 4 the second step from (85,98) is fully shaded.
+    shade[k]=255
+    shade[k-1]=255
+    let bare=basin_colour(packet,0x111313,light,0)
+    assert bare==0xb6947c
+    let single=solar_tone(bare,84)
+    assert single==0x745f55 && solar_tone(single,80)==0x4d413e
+    let road=Vec.filled(65536,127u8)
+    for limit in [11i32,40] {
+        let pixels=Vec.filled(65536,0xabcdefu32)
+        let mask=Vec.filled(65536,0u8)
+        assert lot_spans(mut pixels,mut mask,rows,[],89,54,light,[],limit,.Shadows)
+        assert pixels[pin]==0xabcdef && mask[pin]==80 && mask[pin-3]>0
+        let n=if limit==40 {65536u64} else {0}
+        assert basin_section(mut pixels,packet,8256,3840,3072,light,[],road[..n],[],true,shade,mut mask)
+        assert pixels[pin]==single
+        assert mask[pin-3]==255 && mask[pin-2]==255
+        assert pixels[pin-3]==bare && pixels[pin-2]==bare
+        assert lot_spans(mut pixels,mut mask,rows,[],89,54,light,[],limit,.Surfaces)
+        assert mask[pin+1]==128 && mask[pin+1-256]==129
+        let bits=Vec.filled(LOT_BITS,0u8)
+        lot_finish(mut pixels,mask,false,mut bits)
+        assert pixels[pin]==single && pixels[pin-2]==bare && bits[pin/8]==0
+    }
+}
+
+test "Regional shade resolves partial coverage on sparse ground and preserves darkness" {
+    let ink=0xc7a891u32
+    let out=Vec.filled(65536,ink)
+    let shade=Vec.filled(16384,0u8)
+    let mask=Vec.filled(65536,0u8)
+    let light=BasinLight{strength:84}
+    shade[16383]=85
+    mask[65278]=80
+    mask[65279]=28
+    mask[65535]=14
+    mask[65533]=61
+    basin_blank_joint(mut out,shade,31,31,light,mask)
+    assert out[65278]==solar_tone(ink,80) && out[65533]==solar_tone(ink,61)
+    for i in [65279u64,65534,65535] {assert out[i]==solar_tone(ink,28)}
+    assert out[65277]==ink && out[65023]==ink
+    assert basin_expose(ink,2,85,80,light)==solar_tone(ink,28)
+    assert basin_expose(ink,3,255,80,light)==ink
+    assert basin_expose(ink,1,255,80,BasinLight{level:0,strength:84})==ink
+    let rows=regional_sun_rows()
+    let packet=regional_sun_packet()
+    let night=basin_light(vegas_date(1797919200000),Conditions{})
+    assert night.level==0 && night.strength==0
+    let depth=Vec.filled(65536,0u8)
+    assert !lot_spans(mut out,mut depth,rows,[],89,54,night,[],40,.Shadows)
+    assert basin_section(mut out,packet,8256,3840,3072,night,[],[],[],false,shade,mut depth)
+    assert lot_spans(mut out,mut depth,rows,[],89,54,night,[],40,.Surfaces)
+    assert out[197*256+166]==0x090a11 && depth[197*256+166]==0
+}
+
+test "Regional shade keeps a lone caster and lifted roof identical across a four-tile corner" {
+    let rows=Vec.filled(LOT_START+8,0u8)
+    for i in 129u64..10753 {std.bytes.store_u32_le_slice(mut rows,32+4*i,1)}
+    let span=[254u8,12,8,63,40,3,0,1]
+    for i in 0u64..8 {rows[LOT_START+i]=span[i]}
+    let shade=Vec.filled(16384,0u8)
+    let light=basin_light(vegas_date(1797897600000),Conditions{clouds:5})
+    assert light.strength>0 && light.strength<100
+    let hits=0i32
+    let roofs=0i32
+    for row in 0i32..2 {
+        for col in 0i32..2 {
+            let blank=0xc5a788u32
+            let a=Vec.filled(65536,blank)
+            let b=Vec.filled(65536,blank)
+            let first=Vec.filled(LOT_BITS,0u8)
+            let next=Vec.filled(LOT_BITS,0u8)
+            let mask=Vec.filled(65536,0u8)
+            // With no BSN1 obstruction the result must match the
+            // independent, single-layer draw including every depth bit.
+            lot_paint_cover(mut a,rows,[],col,row,light,[],40,mut first)
+            assert lot_spans(mut b,mut mask,rows,[],col,row,light,[],40,.Shadows)
+            assert basin_section(mut b,[],0,VALLEY_TILE_LEFT+col*256,VALLEY_TILE_TOP+row*256,
+                light,[],[],[],false,shade,mut mask)
+            assert lot_spans(mut b,mut mask,rows,[],col,row,light,[],40,.Surfaces)
+            lot_finish(mut b,mask,false,mut next)
+            for i in 0u64..65536 {
+                assert a[i]==b[i]
+                if mask[i]>0 && mask[i]<128 && b[i]!=blank {hits+=1}
+            }
+            for i in 0u64..LOT_BITS {
+                assert first[i]==next[i]
+                roofs+=coverage(next[i].to_u64())
+            }
+        }
+    }
+    assert hits>0 && roofs==8*12
+}
+
+test "Regional shade moves off the receiver at summer noon and leaves a lamp pool intact" {
+    let pin=197u64*256+166
+    let rows=regional_sun_rows()
+    let pixels=Vec.filled(65536,0u32)
+    let day=0xc7a891u32
+    for stamp in [1782054000000i64,1782068400000,1782082800000] {
+        let l=basin_light(vegas_date(stamp),Conditions{})
+        let mask=Vec.filled(65536,0u8)
+        assert lot_spans(mut pixels,mut mask,rows,[],89,54,l,[],40,.Shadows)
+        let morning=stamp==1782054000000
+        assert mask[pin]==(if morning {74u8} else {0})
+        // Independent BSN1 coverage at the same three instants.
+        let shade=if morning {255u8} else if stamp==1782082800000 {179} else {0}
+        let want=if morning {0x72615au32} else if shade==0 {day} else {0x897569}
+        assert basin_expose(day,1,shade,mask[pin],l)==want
+    }
+    // Synthetic low light and a single pool added after the ground pass.
+    let low=BasinLight{level:33000,sky:sky_bands(33000),strength:20,shift:MapPin{x: -2.0}}
+    let depth=Vec.filled(65536,0u8)
+    assert lot_spans(mut pixels,mut depth,rows,[],89,54,low,[],40,.Shadows)
+    assert depth[pin]>0
+    pixels[pin]=basin_expose(day,1,255,depth[pin],low)
+    let before=pixels[pin]
+    rim_pool(mut pixels,3840,3072,166*64,197*64,128)
+    let lit=pixels[pin]
+    assert luma(lit)>luma(before)
+    assert lot_spans(mut pixels,mut depth,rows,[],89,54,low,[],40,.Surfaces)
+    let bits=Vec.filled(LOT_BITS,0u8)
+    lot_finish(mut pixels,depth,false,mut bits)
+    assert pixels[pin]==lit
+}

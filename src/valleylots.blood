@@ -329,50 +329,34 @@ priv fn lot_paint(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,l:BasinLight,
     lot_paint_cover(mut out,data,basin,ix,iy,l,climate,limit,mut none[..0])
 }
 
-priv fn lot_paint_cover(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,
-        l:BasinLight,climate:[u8],limit:i32,mut bits:[u8]) {
-    let none=[0u8;1]
-    lot_layers(mut out,data,none[..0],basin,ix,iy,l,climate,limit,mut bits)
-}
+// Standalone drawing has no basin pass. The regional renderer instead
+// projects into the same mask before BSN1 and draws the raised surfaces
+// after the lamps. The foreground pass needs no solar rays or long halo.
+@derive(Copy,Eq)
+enum LotPass {Standalone,Shadows,Surfaces}
 
-// Both surveys compete for the same depth and shadow mask. A second
-// pass over the finished colors would double the shade on some roads.
-priv fn lot_layers(mut out:[u32],data:[u8],infill:[u8],basin:[u8],ix:i32,iy:i32,
-        l:BasinLight,climate:[u8],limit:i32,mut bits:[u8]) {
-    let mask=[0u8;65536]
-    let touched=lot_coats(mut out,mut mask,data,basin,ix,iy,l,climate,limit)
-    if infill.len()>=LOT_START {
-        let extra=lot_coats(mut out,mut mask,infill,basin,ix,iy,l,climate,40)
-        touched=touched || extra
-    }
-    let save=bits.len()==LOT_BITS
-    if touched && (l.strength>0 || save) {
-        for i in 0u64..65536 {
-            // Keep the first sample above the road clear for vehicle height.
-            if save && mask[i]>=130 && mask[i]<255 {
-                bits[i/8]=bits[i/8]|(1u8<<(i%8).to_u8())
-            }
-            if l.strength>0 && mask[i]>0 && mask[i]<128 {out[i]=solar_tone(out[i],mask[i].to_i32())}
-        }
-    }
-}
-
-fn lot_coats(mut out:[u32],mut mask:[u8],data:[u8],basin:[u8],ix:i32,iy:i32,
-        l:BasinLight,climate:[u8],limit:i32)->bool {
-    if data.len()<LOT_START || (limit!=11 && limit!=40) {return false}
+priv fn lot_spans(mut out:[u32],mut mask:[u8],data:[u8],basin:[u8],ix:i32,iy:i32,
+        l:BasinLight,climate:[u8],limit:i32,pass:LotPass)->bool {
+    if data.len()<LOT_START || (limit!=11 && limit!=40) || mask.len()!=65536 {return false}
+    let casts=pass!=.Surfaces && l.strength>0 && l.level>0
+    if pass==.Shadows && !casts {return false}
     let count=(data.len()-LOT_START)/8
     let rays=[LotSun{};41]
     // Even at night a roof can come from row 12 of the section below.
     let reach=lot_lift(limit)
-    let last=if l.strength>0 {limit} else {2i32}
+    let last=if casts {limit} else {2i32}
     for h in 3i32..last+1 {
         let r=lot_sun(l,h)
         rays[h.to_u64()]=r
         reach=std.num.max(reach,r.steps)
     }
     let touched=false
-    for row in std.num.max(0,iy-1)..std.num.min(84,iy+2) {
-        for col in std.num.max(0,ix-1)..std.num.min(128,ix+2) {
+    let north=if casts {std.num.max(0,iy-1)} else {iy}
+    let margin=if casts {reach} else {0i32}
+    // Roof lift only moves upward. Spans can extend to the right.
+    let east=if casts {ix+2} else {ix+1}
+    for row in north..std.num.min(84,iy+2) {
+        for col in std.num.max(0,ix-1)..std.num.min(128,east) {
             let i=(row*128+col).to_u64()
             let start=lot_index(data,i)
             let end=lot_index(data,i+1)
@@ -386,16 +370,17 @@ fn lot_coats(mut out:[u32],mut mask:[u8],data:[u8],basin:[u8],ix:i32,iy:i32,
                 if y>=256+reach {break}
                 let x=dx+data[k].to_i32()
                 let w=data[k+2].to_i32()
-                if x+w<= -reach || x>=256+reach {continue}
+                if x+w<= -margin || x>=256+margin {continue}
                 let h=data[k+4].to_u64()
                 if h<3 || h>limit.to_u64() {continue}
                 // A neighboring section can be occupied yet contribute
                 // no wall, eave or shadow here. Decode only on first use.
                 if !touched {
-                    lot_reserve(mut mask,basin,basin_tile(basin,ix,iy))
+                    if pass==.Standalone {lot_reserve(mut mask,basin,basin_tile(basin,ix,iy))}
                     touched=true
                 }
-                if l.strength>0 {lot_shadow(mut mask,x,y,w,rays[h],l.strength)}
+                if casts {lot_shadow(mut mask,x,y,w,rays[h],l.strength)}
+                if pass==.Shadows {continue}
                 // Only the newer edition opts flat spans into wall ambient.
                 // Keep the ground midpoint stable through clipping and lift.
                 let code=if l.level<65536 && (limit==40 || data[k+5]<2) {
@@ -406,6 +391,26 @@ fn lot_coats(mut out:[u32],mut mask:[u8],data:[u8],basin:[u8],ix:i32,iy:i32,
         }
     }
     touched
+}
+
+priv fn lot_finish(mut out:[u32],mask:[u8],tone:bool,mut bits:[u8]) {
+    let save=bits.len()==LOT_BITS
+    if !tone && !save {return}
+    for i in 0u64..65536 {
+        // Keep the first sample above the road clear for vehicle height.
+        if save && mask[i]>=130 && mask[i]<255 {
+            bits[i/8]=bits[i/8]|(1u8<<(i%8).to_u8())
+        }
+        if tone && mask[i]>0 && mask[i]<128 {out[i]=solar_tone(out[i],mask[i].to_i32())}
+    }
+}
+
+priv fn lot_paint_cover(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,
+        l:BasinLight,climate:[u8],limit:i32,mut bits:[u8]) {
+    let mask=[0u8;65536]
+    if lot_spans(mut out,mut mask,data,basin,ix,iy,l,climate,limit,.Standalone) {
+        lot_finish(mut out,mask,l.strength>0 && l.level>0,mut bits)
+    }
 }
 
 // A three-row directory check keeps distant desert tiles independent
@@ -445,7 +450,10 @@ fn valley_lots_infill(mut out:[u32],data:[u8],infill:[u8],basin:[u8],ix:i32,iy:i
         // editions share the larger search bound, never a weaker load gate.
         let limit=if data.len()==lot_next_size() {40i32} else {11i32}
         let n=if extra {infill.len()} else {0u64}
-        lot_layers(mut out,data,infill[..n],basin,ix,iy,l,climate,limit,mut bits)
+        let mask=[0u8;65536]
+        if lot_group(mut out,mut mask,data,infill[..n],basin,ix,iy,l,climate,limit,.Standalone) {
+            lot_finish(mut out,mask,l.strength>0 && l.level>0,mut bits)
+        }
     }
 }
 
@@ -555,4 +563,14 @@ test "Outer roofs hide regional car paint lamps and contact shadows on the same 
     assert !lot_blocks(wide,wx+11*256,wy+8*256)
     assert road_fleet_pixels(mut view,camera,point,car,0,256,[],wide,false)
     assert view[k]!=0x334455
+}
+
+// Both inventories share the exact same cast and depth mask. Neither a
+// second exposure nor a second round of shade belongs on a shared street.
+fn lot_group(mut out:[u32],mut mask:[u8],data:[u8],infill:[u8],basin:[u8],ix:i32,iy:i32,
+        l:BasinLight,climate:[u8],limit:i32,pass:LotPass)->bool {
+    let base=lot_spans(mut out,mut mask,data,basin,ix,iy,l,climate,limit,pass)
+    if !infill_size(infill.len()) || data.len()!=lot_next_size() {return base}
+    let extra=lot_spans(mut out,mut mask,infill,basin,ix,iy,l,climate,40,pass)
+    base || extra
 }

@@ -60,17 +60,38 @@ before the 5 by 7 character fit. Check a full-cell crop at
 Unmatched ground, older maps, other planting and the source night
 exposure remain unchanged. Recheck the window after any survey update.
 
-### Open check south of the city survey
+## Regional ground south of the city
 
-Use `--mountain-proof 1797868800000 6900 5700` with the regional streets,
-BSN1 and the 1,139,714-span VLT1 edition. At display (1112, 838), native
-(4006, 3269), the archived ground is kind 1 in section (89, 54).
-At 8 AM Pacific on Dec 21 the clear-sky calculation gives a weight of 84
-from [the basin](../src/valleybasin.blood) and another 80 from
-[the lot](../src/valleylots.blood) at local (167, 197), height 3.
-These passes still tone the same ground in sequence. Check before the
-character fit and compare with darkness at `1797919200000`. This
-regional overlap is outside the park correction.
+On a [regional tile](../src/valleyridge.blood) cache miss, project
+[lot shadows](../src/valleylots.blood) into the existing depth mask.
+The [basin pass](../src/valleybasin.blood) converts its 2 by 2 coverage
+to direct-light strength, compares the lot weight at each native sample
+and tones the finished ground once. Existing roofs and water still
+exclude lot paint. Streetlight pools and raised surfaces follow. Both
+VLT1 editions share this path. At night the lot search skips solar rays.
+
+Compare `--mountain-proof 1797868800000 6900 5700` with the preceding
+build using the December 26 BSN1 survey, regional streets, the
+1,139,714-span lot edition and clear sky. Inspect crop `1060 797 130 98`
+near display (1112, 838). Native (4006, 3269) is (166, 197) in section
+(89, 54), BSN1 word `0x111313`. The winter cast from VLT1 span 1023161
+starts at (167, 197), height 3. These are calculated RGB values in the
+clean tile before foreground activity and the 5 by 7 character fit.
+
+| Pacific time in 2026 | UTC milliseconds | Basin / lot | Before | After |
+| --- | ---: | ---: | --- | --- |
+| Dec 21, 8 AM | 1797868800000 | 84 / 80 | `#4d413e` | `#745f55` |
+| June 21, 8 AM | 1782054000000 | 100 / 74 | `#4f4342` | `#72615a` |
+| June 21, noon | 1782068400000 | 0 / 0 | `#c7a891` | `#c7a891` |
+| June 21, 4 PM | 1782082800000 | 70 / 0 | `#897569` | `#897569` |
+| Dec 21, 10 PM | 1797919200000 | 0 / 0 | `#090a11` | `#090a11` |
+
+Run `blood test --release --guard -k 'Regional shade' -k 'Outer roofs'`.
+Pan one half-step to `6901 5701`, return and rewind. Compare fresh
+tiles, cached frames and a minute rollover on both builds. In (89, 54)
+the shorter surface search inspects 66 span records. It replaces a
+separate scan of 65,536 material samples. A depth stencil refresh can
+still scan the mask. No extra full-tile shadow pass runs.
 
 ## Registered central surfaces
 

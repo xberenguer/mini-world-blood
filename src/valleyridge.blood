@@ -81,11 +81,12 @@ fn ridge_wide(mut r:RidgeAtlas,wide:bool) {
 // The 25 climate samples overlap the neighbouring sections at their
 // edges. The direct light and gradient depend only on the global knot.
 fn ridge_tile(mut out:[u32],raw:[u8],climate:[u8],roads:[u8],streets:[u8],basin:[u8],x:i32,y:i32,l:RidgeSky,local:BasinLight)->bool {
-    ridge_tile_detail(mut out,raw,climate,roads,streets,basin,x,y,l,local,[])
+    let empty=[0u8]
+    ridge_tile_detail(mut out,raw,climate,roads,streets,basin,x,y,l,local,[],mut empty[..0])
 }
 
 priv fn ridge_tile_detail(mut out:[u32],raw:[u8],climate:[u8],roads:[u8],streets:[u8],
-        basin:[u8],x:i32,y:i32,l:RidgeSky,local:BasinLight,details:[u8])->bool {
+        basin:[u8],x:i32,y:i32,l:RidgeSky,local:BasinLight,details:[u8],mut lots:[u8])->bool {
     if x<VALLEY_TILE_LEFT || x>=VALLEY_TILE_RIGHT || y<VALLEY_TILE_TOP || y>=VALLEY_TILE_BOTTOM ||
         x%256!=0 || y%256!=0 || out.len()!=65536 || raw.len()!=RIDGE_GRID || climate.len()!=RIDGE_CLIMATE {return false}
     let origins=[RidgeSeason{};25]
@@ -139,9 +140,45 @@ priv fn ridge_tile_detail(mut out:[u32],raw:[u8],climate:[u8],roads:[u8],streets
     let sun=ridge_sun(l.sky,x+128,y+128)
     let first=if details.len()==RIM_DETAILS {RIM_JOINS} else {0u64}
     let last=if details.len()==RIM_DETAILS {RIM_JOINS+402} else {0u64}
-    if !valley_road_neighborhood(mut out,roads,streets,x,y,sun,lamps,basin,local,raw,
-            details[first..last],details) {return false}
+    if !valley_road_layers(mut out,roads,streets,x,y,sun,lamps,basin,local,raw,
+            details[first..last],details,mut lots) {return false}
     valley_harbors(mut out,x,y,l.sky,raw)
+    true
+}
+
+// One cold section. BSN1 finishes ground and both solar weights
+// before the existing lamp pools, harbor detail and elevated surfaces.
+priv fn ridge_ground(mut r:RidgeAtlas,a:ValleyTile,off:u64,length:u64,details:u64,
+        sky:RidgeSky,light:BasinLight,mut lots:[u8])->bool {
+    if !ridge_tile_detail(mut r.ink[off..off+65536],r.base,r.climate,r.roads,r.streets,
+            r.basin[..length],a.x,a.y,sky,light,r.details[..details],mut lots) {return false}
+    let col=(a.x-VALLEY_TILE_LEFT)/256
+    let row=(a.y-VALLEY_TILE_TOP)/256
+    rim_pole_tile(mut r.ink[off..off+65536],r.poles,col,row,light.level)
+    if details!=0 {rim_detail_tile(mut r.ink[off..off+65536],r.details,col,row,light.level)}
+    true
+}
+
+// The original 256-square lot mask serves three jobs in order. Project
+// the daylight rays, reserve basin water and roofs in the material pass,
+// then write depth over the spent weights. No RGB history or second
+// full-section shadow pass is required.
+priv fn ridge_lot_tile(mut r:RidgeAtlas,a:ValleyTile,off:u64,details:u64,
+        sky:RidgeSky,light:BasinLight,lo:u64,hi:u64)->bool {
+    let col=(a.x-VALLEY_TILE_LEFT)/256
+    let row=(a.y-VALLEY_TILE_TOP)/256
+    let limit=if r.lots.len()==lot_next_size() {40i32} else {11i32}
+    let mask=[0u8;65536]
+    // In daylight the long shadow search also bounds the surface search.
+    // In darkness only the surfaces are needed.
+    let near=light.strength==0 || light.level==0 ||
+        lot_group(mut r.ink[off..off+65536],mut mask,r.lots,r.infill,r.basin,col,row,light,r.climate,limit,.Shadows)
+    let size=if near {65536u64} else {0}
+    if !ridge_ground(mut r,a,off,BASIN_SIZE,details,sky,light,mut mask[..size]) {return false}
+    for i in lo..hi {r.lot_bits[i]=0}
+    if !near {return true}
+    let drawn=lot_group(mut r.ink[off..off+65536],mut mask,r.lots,r.infill,r.basin,col,row,light,r.climate,limit,.Surfaces)
+    if drawn && hi>lo {lot_finish(mut r.ink[off..off+65536],mask,false,mut r.lot_bits[lo..hi])}
     true
 }
 
@@ -258,17 +295,18 @@ fn ridge_fill_work(mut r:RidgeAtlas,w:ValleyTiles,ms:i64,force:bool,city:bool,no
             ridge_store(mut r,slot,0)
             let length=if receiver {r.basin.len()} else {0u64}
             let limit=if details {RIM_DETAILS} else {0u64}
-            if !ridge_tile_detail(mut r.ink[off..off+65536],r.base,r.climate,r.roads,r.streets,
-                    r.basin[0..length],a.x,a.y,l,exposure,r.details[0..limit]) {return false}
-            rim_pole_tile(mut r.ink[off..off+65536],r.poles,col,row,exposure.level)
-            if details {rim_detail_tile(mut r.ink[off..off+65536],r.details,col,row,exposure.level)}
             // Only new geography needs a fresh stencil. The ink still
             // repaints on every ordinary exposure or minute cache miss.
             let save=cover && r.lot_ids[slot]!=a.id.to_u16()
             let lo=if save {slot*LOT_BITS} else {0u64}
             let hi=if save {lo+LOT_BITS} else {0u64}
-            valley_lots_infill(mut r.ink[off..off+65536],r.lots,r.infill,r.basin,col,row,exposure,r.climate,
-                mut r.lot_bits[lo..hi])
+            if length==BASIN_SIZE && (lots_near(r.lots,col,row) || lot_neighbors(r.infill,col,row)) {
+                if !ridge_lot_tile(mut r,a,off,limit,l,exposure,lo,hi) {return false}
+            } else {
+                let empty=[0u8]
+                if !ridge_ground(mut r,a,off,length,limit,l,exposure,mut empty[..0]) {return false}
+                for i in lo..hi {r.lot_bits[i]=0}
+            }
             if save {r.lot_ids[slot]=a.id.to_u16()}
             r.misses+=1
             ridge_store(mut r,slot,key)
