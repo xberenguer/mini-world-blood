@@ -13,8 +13,13 @@ from pyproj import Transformer
 import shapefile
 import shapely
 
-import valley_roads as roads
-import valley_streets as streets
+if __package__:
+    from . import valley_roads as roads, valley_streets as streets
+    from .terrain.export import STREETS
+else:
+    import valley_roads as roads
+    import valley_streets as streets
+    from terrain.export import STREETS
 
 
 PLACES = "9842a490c27930be50f19cbc21b0c623f16b6d1d40f2e4cb1b0b2b5c7b2f7d83"
@@ -23,9 +28,9 @@ PROJECT = Transformer.from_crs(4326, 32611, always_xy=True)
 TIGER = Transformer.from_crs(4269, 32611, always_xy=True)
 
 
-def verify(path, digest):
+def verify(path, *digests):
     with path.open("rb") as f:
-        if hashlib.file_digest(f, "sha256").hexdigest() != digest:
+        if hashlib.file_digest(f, "sha256").hexdigest() not in digests:
             raise ValueError(f"Unexpected input for {path.name}")
 
 
@@ -82,7 +87,7 @@ if __name__ == "__main__":
     verify(args.places, PLACES)
     verify(args.urban, URBAN)
     verify(args.roads, roads.OUTPUT_SHA)
-    verify(args.streets, streets.OUTPUT_SHA)
+    verify(args.streets, streets.OUTPUT_SHA, STREETS[2])
     major = segments(args.roads.read_bytes())
     local = segments(args.streets.read_bytes()[16:])
     old = rectangle(streets.LEFT, streets.TOP, streets.RIGHT, streets.BOTTOM)

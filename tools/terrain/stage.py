@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from export import DETAILS, DETAILS_DIR, HOMES, HOMES_DIR, SUPPLEMENTS, SURVEY, asset, copy_checked
+from export import DETAILS, DETAILS_DIR, HOMES, HOMES_DIR, STREETS, STREETS_DIR, SUPPLEMENTS, SURVEY, asset, copy_checked
 
 SUPPLEMENT_VERSION = "20261228c"
 # Pin each optional transport independently from the uncompressed survey.
@@ -35,6 +35,10 @@ DETAILS_ARCHIVE = (1887, "f4a0799aa4aea27c02890e597ca4cf37bf9c87e9e752c9283b6228
 DETAILS_CRC = 0xec70b081
 DETAILS_KEY = DETAILS_DIR + "/" + DETAILS[0]
 DETAILS_MARKER = f'data-details="{DETAILS_DIR}"'
+STREETS_BASE = "https://github.com/xberenguer/mini-world-blood/releases/download/vegas-outer-streets-20261229"
+STREETS_ARCHIVE = (1252516, "e4063d80c28ed4dfc1ab88451bc6835347eb9ef0e3f3cafb181f4ead96dbf799")
+STREETS_KEY = STREETS_DIR + "/" + STREETS[0]
+STREETS_MARKER = f'data-streets="{STREETS_DIR}"'
 ARCHIVES = {
     "season.bin": (1281794, "d2cef0c05b73918ed13588d6485277bb59d6038e3fd0f5cdec67b8e623bf9999"),
     "mountain-roads.bin": (1081445, "98a3009eec55c4081423a8923b952abd48d21177c1f1f8a145de6b3df826f5ec"),
@@ -57,6 +61,8 @@ def download(name, target, size):
         base, name = HOMES_BASE, "lots.bin"
     elif name == DETAILS_KEY:
         base, name = DETAILS_BASE, DETAILS[0]
+    elif name == STREETS_KEY:
+        base, name = STREETS_BASE, STREETS[0]
     subprocess.run([
         "curl", "-q", "--fail", "--silent", "--show-error", "--location",
         "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5",
@@ -119,6 +125,31 @@ def details_pins():
     return checked_pins([(DETAILS_KEY, *DETAILS[1:])], {DETAILS_KEY: DETAILS_ARCHIVE})
 
 
+def streets_pins():
+    if (STREETS[0] != "mountain-streets.bin" or type(STREETS[1]) is not int or
+            not 1665044 < STREETS[1] <= 6300000 or (STREETS[1] - 1665044) % 12 or
+            not re.fullmatch("[0-9a-f]{64}", STREETS[2]) or STREETS_DIR != "mountain-streets-" + STREETS[2]):
+        raise ValueError("Check the expanded street edition")
+    return checked_pins([(STREETS_KEY, *STREETS[1:])], {STREETS_KEY: STREETS_ARCHIVE})
+
+
+def check_streets_host():
+    root = Path(__file__).resolve().parents[2]
+    js = regular(root / "web/worker.js").read_text()
+    native = regular(root / "src/valleystreets.blood").read_text()
+    block = re.search(r"const streetFile\s*=\s*\{([^}]+)\}", js)
+    fields = dict(re.findall(r"\b(bytes|crc32c|sha256):\s*'?([0-9a-fA-Fx]+)'?\s*(?:,|$)", block[1])) if block else {}
+    crc = re.search(r"^const VALLEY_STREET_CRC:u32=(0x[0-9a-fA-F]+)$", native, re.M)
+    records = re.search(r"^const VALLEY_STREET_MAX:u64=16\+VALLEY_ROAD_DATA\+(\d+)\*12\+4$", native, re.M)
+    if (not crc or not records or not 0 < int(crc[1], 0) <= 0xffffffff or
+            43064 + 12 * int(records[1]) != STREETS[1] or
+            int(fields.get("bytes", "0"), 0) != STREETS[1] or fields.get("sha256") != STREETS[2] or
+            int(fields.get("crc32c", "0"), 0) != int(crc[1], 0) or
+            "dataset.streets" not in regular(root / "web/view.js").read_text() or
+            "VALLEY_STREET_CRC" not in regular(root / "web/bridge.blood.in").read_text()):
+        raise ValueError("Check the street viewer, worker pins and bridge")
+
+
 def check_details_host():
     web = Path(__file__).resolve().parents[2] / "web"
     js = regular(web / "worker.js").read_text()
@@ -164,7 +195,7 @@ def supplement_page(doc, wire_size):
                      "Regional elevation from USGS 3DEP."))
 
 
-def stage(mode, folder, source=None, *, supplements=False, homes=False, details=False):
+def stage(mode, folder, source=None, *, supplements=False, homes=False, details=False, streets=False):
     if mode not in ("site", "native") or not folder.is_dir() or folder.is_symlink():
         raise ValueError("Choose an existing non-linked directory")
     checkout = Path(__file__).resolve().parents[2]
@@ -179,6 +210,26 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
     entries = list(SURVEY)
     pins = dict(ARCHIVES)
     page = snapshot[1] if site else None
+    if streets:
+        if site and not supplements:
+            raise ValueError("Expanded streets require a c site with --supplements")
+        pins.update(streets_pins())
+        if site:
+            check_streets_host()
+            if os.path.lexists(folder / STREETS_DIR) or "data-streets=" in page:
+                raise ValueError("Expected a fresh streets destination")
+        else:
+            entries = [row for row in entries if row[0] != STREETS[0]]
+        if source is not None:
+            directory = source / STREETS_DIR
+            if directory.is_symlink() or not directory.is_dir():
+                raise ValueError("Expected a regular street archive directory")
+            if os.path.lexists(source / "index.html"):
+                doc = regular(source / "index.html").read_text()
+                if (doc.count("data-streets=") != 1 or STREETS_MARKER not in doc or
+                        f'data-region="{SUPPLEMENT_VERSION}"' not in doc):
+                    raise ValueError("Mismatched streets edition on the source page")
+        entries.insert(0, (STREETS_KEY, *STREETS[1:]))
     if details:
         pins.update(details_pins())
         if site:
@@ -222,6 +273,9 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
                 # Each client requests one footprint payload. Budget the larger.
                 wire -= min(pins["lots.bin"][0], pins[HOMES_KEY][0])
                 page = page.replace(f'data-region="{VERSION}"', f'data-region="{VERSION}" {HOMES_MARKER}')
+            if streets:
+                # A normal load requests just one street survey.
+                wire -= min(pins[STREETS[0]][0], pins[STREETS_KEY][0])
             page = supplement_page(page, wire)
             if details:
                 marker = HOMES_MARKER if homes else f'data-region="{SUPPLEMENT_VERSION}"'
@@ -229,6 +283,13 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
                 page = page.replace("view.js?v=20261228c", "view.js?v=20261228e")
             elif homes:
                 page = page.replace("view.js?v=20261228c", "view.js?v=20261228d")
+            if streets:
+                marker = f'data-region="{SUPPLEMENT_VERSION}"'
+                page = page.replace(marker, marker + " " + STREETS_MARKER)
+                page = re.sub(r"view\.js\?v=20261228[cde]", "view.js?v=20261229a", page)
+                page = page.replace("Regional elevation from USGS 3DEP.",
+                    "Additional residential streets from © OpenStreetMap contributors, ODbL. "
+                    "Private roads are shown for context only.<br>Regional elevation from USGS 3DEP.")
             if homes:
                 page = page.replace("Regional elevation from USGS 3DEP.",
                     "Expanded building footprints and estimated heights from "
@@ -241,6 +302,8 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
             raise ValueError(f"Will not overwrite {name}")
     with tempfile.TemporaryDirectory(dir=folder, prefix=".regional-") as tmp:
         scratch = Path(tmp)
+        if streets:
+            (scratch / STREETS_DIR).mkdir()
         if details:
             (scratch / DETAILS_DIR).mkdir()
         if homes:
@@ -276,7 +339,7 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
         directories = {}
         try:
             for name in names:
-                if name in (HOMES_KEY + ".gz", DETAILS_KEY + ".gz"):
+                if name in (HOMES_KEY + ".gz", DETAILS_KEY + ".gz", STREETS_KEY + ".gz"):
                     # Create only our own new directory. Never follow a pre-existing link.
                     directory = folder / Path(name).parent
                     directory.mkdir()
@@ -329,9 +392,11 @@ if __name__ == "__main__":
                         help="add the new c site archive, or select that edition for native use")
     parser.add_argument("--details", action="store_true",
                         help="add the independently pinned roadside details to --supplements")
+    parser.add_argument("--streets", action="store_true",
+                        help="offer regional residential streets on a c site or select them for native use")
     args = parser.parse_args()
     try:
         stage(args.mode, args.directory, args.source, supplements=args.supplements,
-              homes=args.homes, details=args.details)
+              homes=args.homes, details=args.details, streets=args.streets)
     except (OSError, EOFError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")

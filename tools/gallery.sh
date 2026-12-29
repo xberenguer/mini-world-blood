@@ -176,6 +176,9 @@ if [[ $mode == site ]]; then
         if grep -Fq 'data-region="20261228c"' "$maps/index.html"; then
             stage_args+=(--supplements)
             regional_option=--regional-supplements
+            if grep -Fq 'data-streets=' "$maps/index.html"; then
+                stage_args+=(--streets)
+            fi
             if grep -Fq 'data-lots=' "$maps/index.html"; then
                 stage_args+=(--homes)
                 regional_option=--regional-homes
@@ -184,8 +187,8 @@ if [[ $mode == site ]]; then
                 stage_args+=(--details)
                 regional_option="${regional_option}-details"
             fi
-        elif grep -Eq 'data-(lots|details)=' "$maps/index.html"; then
-            echo "Homes and road details require a c site" >&2
+        elif grep -Eq 'data-(lots|details|streets)=' "$maps/index.html"; then
+            echo "Homes, streets and road details require a c site" >&2
             exit 3
         fi
         python3 -B "$root/tools/terrain/stage.py" "${stage_args[@]}"

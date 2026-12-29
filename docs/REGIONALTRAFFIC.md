@@ -15,6 +15,10 @@ At this camera the two freeway carriageways each have three mapped lanes. South 
 
 ## A signal near Aventura Park
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798594212884,13568,5824"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-anthem-signal.webp?v=29a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-anthem-signal.gif?v=29a" alt="Red tail lamps line up on Bicentennial. The queue clears in stages as the signal changes." width="750"></picture></a>
+
+One simulated signal cycle at 10× speed. Open the image to watch the queue in real time.
+
 [Watch the queue form](https://xberenguer.github.io/mini-world-blood/#view=1798594166884,13568,5824) · [See the red light](https://xberenguer.github.io/mini-world-blood/#view=1798594212884,13568,5824) · [Watch the green](https://xberenguer.github.io/mini-world-blood/#view=1798594218884,13568,5824) · [Check again after 38 seconds](https://xberenguer.github.io/mini-world-blood/#view=1798594256884,13568,5824) · [Compare 2 AM](https://xberenguer.github.io/mini-world-blood/#view=1798538400000,13568,5824)
 
 Just left of center, follow the red tail lamps up the diagonal on Bicentennial Parkway. At 5:30:12 PM PST on Tuesday, December 29, 2026, 19 modeled eastbound vehicles and four westbound vehicles wait at Anthem Highlands Drive. The two directions get green together six seconds later. Watch the line shorten from the front. Several vehicles can share a character at this scale.

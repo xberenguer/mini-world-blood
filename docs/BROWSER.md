@@ -34,12 +34,22 @@ At Calico Hills, move east toward Summerlin. The old streets and the new terrain
 For an illustrated build with the western and district surveys already staged, run the following command from the project root. Use a new site directory outside Git. The [release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-region-20261228) provides five layers. The installer also fetches the [original building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-lots-20261228). Add `--source /path/to/archives` to use local copies of the same gzip files.
 
 ```sh
-python3 -B tools/terrain/stage.py site "$site" --supplements --homes --details
+python3 -B tools/terrain/stage.py site "$site" --supplements --homes --details --streets
 ```
 
 The [expanded building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-homes-20261228) goes in `lots-77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef/lots.bin.gz` in an offline archive directory. Keep `lots.bin.gz` in the root as well. The website keeps both building archives for compatibility. A visitor downloads a single building layer after the page, worker and renderer agree on the edition. Omit `--homes` for the original outlines. Omit all three flags for the original six layers without traffic.
 
 The [road details](REGIONALTRAFFIC.md#freeway-lighting-and-pavement) require `--supplements` and work with either building edition. Keep `mountain-details.bin.gz` in the archive root when installing offline. The installer stages it under its content hash on the website. Only viewers that recognize that edition request the file.
+
+The [street update](MOUNTAINSTREETS.md#residential-subdivisions) uses
+`regional_streets` in the release workflow or `--streets` on a site with
+`--supplements`. Keep both [archive names](VALLEYWORK.md#download-prepared-data).
+After permission for regional travel, current workers and Blood agree
+on the replacement size and CRC before reserving the extra 902,184 bytes.
+The worker checks the new file through gzip EOF and SHA-256 before sending
+any street bytes. A missing or damaged download falls back to the base streets.
+Once a transfer starts, a rejected chunk discards the batch. Older viewers,
+or browsers without the extra memory, can still request the six original files.
 
 The installer checks the compressed and decoded sizes and hashes before it adds the menu to the generated page. The worker reads the six base files and optional supplements from the same origin in sequence. Blood accepts each layer into staging, checks its length and content, then attaches the set at a frame boundary. A missing, damaged or oversized response leaves the previous map in place. A stalled transfer expires after 90 seconds without progress. Offline checks run with `python3 -B tools/terrain/test_stage.py`, `python3 -B tools/terrain/test_homes.py`, `python3 -B tools/terrain/test_details.py` and `node --max-old-space-size=64 tests/worker-streams.mjs`.
 

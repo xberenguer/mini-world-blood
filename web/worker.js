@@ -55,6 +55,21 @@ function detailAdvertised() {
     typeof sha256 === 'string' && /^[0-9a-f]{64}$/.test(sha256) &&
     offeredDetails === 'mountain-details-' + sha256;
 }
+// VST1 changes the third survey file only. Keep the six-file URL intact
+// for older publications, low-memory browsers and rejected downloads.
+const streetFile = {
+  bytes: 2567228,
+  crc32c: 0xd7fc0694,
+  sha256: 'c2b1a870b511854a6db22d2f5992c605574e41a2e5a7f30263f375bd64fe8b1f',
+};
+let offeredStreets, streetProbe = 43, supportsStreets = false;
+function streetAdvertised() {
+  const { bytes, crc32c, sha256 } = streetFile;
+  return offerRim && Number.isInteger(bytes) && bytes > 1665044 && bytes <= 6300000 &&
+    (bytes - 1665044) % 12 === 0 && Number.isInteger(crc32c) && crc32c > 0 &&
+    crc32c <= 0xffffffff && /^[0-9a-f]{64}$/.test(sha256) &&
+    offeredStreets === 'mountain-streets-' + sha256;
+}
 const regionFiles = [
   ['season', 4149144, 16], ['mountain-roads', 2149888, 17],
   ['mountain-streets', 1665044, 18], ['ridge', 352548900, 19], ['basin', 401313492, 20],
@@ -233,6 +248,49 @@ function cancelRegion() {
   if (!failed) transfer(15, null);
 }
 
+// A failed optional street download must leave the original survey
+// available. Check decoded length, complete gzip EOF and digest before
+// sending *any* bytes to Blood. Once sending has started, any bad ACK
+// rejects the transaction like a bad core file.
+async function readStreets(job, original) {
+  const signal = job.controller.signal;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const stale = () => signal.aborted || job !== regionJob || failed;
+  if (stale()) return;
+  signal.addEventListener('abort', abort, { once: true });
+  const timeout = setTimeout(abort, 15000);
+  let bytes;
+  try {
+    const expired = new Promise(resolve =>
+      controller.signal.addEventListener('abort', () => resolve(undefined), { once: true }));
+    bytes = await Promise.race([
+      readPinnedRegion(job, controller.signal, 'mountain-streets', streetFile), expired
+    ]);
+  } catch {
+    controller.abort();
+  } finally {
+    signal.removeEventListener('abort', abort);
+    clearTimeout(timeout);
+  }
+  if (stale()) return;
+  if (!bytes) {
+    job.total -= streetFile.bytes - original[1];
+    return readRegionFile(job, original);
+  }
+  for (let start = 0; start < bytes.length; start += MiB) {
+    const chunk = bytes.subarray(start, start + MiB);
+    regionAck = 0;
+    transfer(42, chunk);
+    const done = start + chunk.length === bytes.length;
+    if (failed || regionAck !== (done ? 21 : 0)) throw new Error('Rejected street survey');
+    job.loaded += chunk.length;
+  }
+  job.last = performance.now();
+  job.reported = job.loaded;
+  postMessage({ type: 'progress', layer: 6, loaded: job.loaded, total: job.total });
+}
+
 async function readRegionFile(job, [name, size, part], cache = 'default') {
   const signal = job.controller.signal;
   const stale = () => job !== regionJob || signal.aborted;
@@ -300,18 +358,22 @@ async function readRegionFile(job, [name, size, part], cache = 'default') {
   }
 }
 
-// Consume the complete bounded gzip stream and check its raw digest before
-// the only transfer. A cancelled reader or delayed digest cannot touch a retry.
-async function readDetails(job, signal) {
-  const file = 'mountain-details-' + detailFile.sha256 + '/mountain-details.bin.gz';
+// Both small versioned files are verified before any state changes.
+// Use the local pin to form the path, never a string from the page.
+async function readPinnedRegion(job, signal, name, pin) {
+  const file = name + '-' + pin.sha256 + '/' + name + '.bin.gz';
   const response = await fetch('./' + file, {
     signal, mode: 'same-origin', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer'
   });
   if (job !== regionJob || signal.aborted || response.status !== 200 || !response.body) {
     response.body?.cancel().catch(() => {});
-    throw new Error('Missing regional details');
+    throw new Error('Missing regional file');
   }
-  const bytes = await decodeEdition(response, file, detailFile.bytes, detailFile.sha256, signal);
+  return decodeEdition(response, file, pin.bytes, pin.sha256, signal);
+}
+
+async function readDetails(job, signal) {
+  const bytes = await readPinnedRegion(job, signal, 'mountain-details', detailFile);
   if (job !== regionJob || signal.aborted || failed) return;
   regionAck = 0;
   transfer(37, bytes);
@@ -406,11 +468,23 @@ async function loadRegion() {
         }
       } catch { /* Keep the original lots reservation. */ }
     }
+    let streets = false;
+    if (extras && supportsStreets) {
+      const delta = streetFile.bytes - regionFiles[2][1];
+      const budget = 1424 * MiB + roofs[1] - lots[1] + delta;
+      try {
+        const pages = Math.ceil((budget - memory.buffer.byteLength) / 65536);
+        if (pages > 0) memory.grow(pages);
+        streets = memory.buffer.byteLength >= budget;
+        if (streets) job.total += delta;
+      } catch { /* Keep the original street reservation. */ }
+    }
     job.last = job.yieldAfter = performance.now();
     expire();
     postMessage({ type: 'progress', layer: 6, loaded: 0, total: job.total });
     for (const file of regionFiles) {
-      await readRegionFile(job, file === lots ? roofs : file);
+      if (streets && file[2] === 18) await readStreets(job, file);
+      else await readRegionFile(job, file === lots ? roofs : file);
       if (job !== regionJob) return;
     }
     clearTimeout(job.timeout);
@@ -561,13 +635,22 @@ const env = {
       supportsDetails = true;
       return 1;
     }
+    if (length === 0 && part >= 43 && part <= 46) {
+      if (!supportsRim || !streetAdvertised() || part !== streetProbe) return 0;
+      streetProbe++;
+      if (part === 43) return streetFile.bytes;
+      if (part === 44) return streetFile.crc32c & 65535;
+      if (part === 45) return streetFile.crc32c >>> 16;
+      supportsStreets = true;
+      return 1;
+    }
     if (part === 28 && length === 0) {
       const checked = supportsRim ? rimEOF : 0;
       rimEOF = 0;
       return checked;
     }
     if (length === 0 && ((transferring >= 16 && transferring <= 20) ||
-        transferring === 24 || transferring === 26 || transferring === 31 || transferring === 32 || transferring === 37)) {
+        transferring === 24 || transferring === 26 || transferring === 31 || transferring === 32 || transferring === 37 || transferring === 42)) {
       if (part === 23) return regionJob?.reserved ? 1 : 0;
       if (part === 21 || part === 22) {
         regionAck = part;
@@ -725,7 +808,7 @@ async function decodeEdition(response, file, length, expected, signal) {
       }
       if (signal?.aborted) throw new Error('Canceled edition');
       if (chunk.done) break;
-      // Bound pathological fragmentation on the optional details reader.
+      // Bound pathological fragmentation on bounded regional reads.
       if (signal && !chunk.value.length) throw new Error('Empty regional chunk');
       if (chunk.value.length > length - at) throw new Error('Oversize city layer');
       bytes.set(chunk.value, at);
@@ -784,7 +867,8 @@ async function loadEdition(illustrated, signal) {
 
 async function start(canvas, edition, illustrated) {
   screen = canvas?.getContext('2d', { alpha: false });
-  const code = detailAdvertised() ? './vegas.wasm?v=20261228e'
+  const code = streetAdvertised() ? './vegas.wasm?v=20261229a'
+    : detailAdvertised() ? './vegas.wasm?v=20261228e'
     : offerRim && offeredHomes === 'lots-' + nextLots.sha256 ? './vegas.wasm?v=20261228d'
     : offerRim ? './vegas.wasm?v=20261228c' : './vegas.wasm';
   const loadCode = fetch(code).then(async response => {
@@ -829,6 +913,7 @@ self.onmessage = ({ data }) => {
       offerRim = offerRegion && data.supplements === '20261228c';
       offeredHomes = data.lots;
       offeredDetails = data.details;
+      offeredStreets = data.streets;
       replay = data.view;
       hidden = data.hidden;
       start(data.canvas, data.edition, data.illustrated).catch(stop);
