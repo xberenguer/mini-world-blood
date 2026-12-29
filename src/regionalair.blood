@@ -3,6 +3,29 @@ namespace projector
 @derive(Copy,Eq)
 struct RegionNow {
     rows:[RegionReport;32]=[RegionReport{};32],count:i32=0
+    surface:[i32;32]=[0i32;32]
+}
+
+// A gauge total describes the preceding interval. It can leave a wet
+// surface but cannot start a shower. Use a bounded look-back, not mutable
+// per-frame state, so arriving via a seek gives the same drying road.
+priv fn region_surface(book:RegionBook,site:u64,ms:i64)->i32 {
+    if site>=REGION_SITES || ms<=0 {return 0}
+    let base=site*REGION_PER_SITE
+    let i=book.count[site]
+    let film=0i32
+    while i>0 {
+        i-=1
+        let r=book.samples[base+i]
+        if r.at>ms {continue}
+        let age=ms-r.at
+        if age>=REGION_TTL {break}
+        let amount=if r.hundredths>0 {std.num.min(192,52+r.hundredths*13)}
+            else if r.trace {22i32} else {0i32}
+        let damp=std.num.max(amount,if r.rain>0 {std.num.min(238,80+r.rain*3/4)} else {0})
+        film=std.num.max(film,damp*(90-(age/60000).to_i32())/90)
+    }
+    film
 }
 
 fn region_now(book:RegionBook,ms:i64)->RegionNow {
@@ -10,7 +33,7 @@ fn region_now(book:RegionBook,ms:i64)->RegionNow {
     if book.size>0 {
         for i in 0u64..REGION_SITES {
             let r=region_latest(book,i,ms)
-            if r.at!=0 {now.rows[i]=r;now.count+=1}
+            if r.at!=0 {now.rows[i]=r;now.count+=1;now.surface[i]=region_surface(book,i,ms)}
         }
     }
     now
@@ -23,7 +46,8 @@ fn region_now(book:RegionBook,ms:i64)->RegionNow {
 struct RegionAir {
     sky:Conditions=Conditions{},site:u64=REGION_SITES,range_m:i32= -1
     snow:i32=0,mist:i32=0,dust:i32=0,low:i32=0,confidence:i32=0
-    east:f64=0.0,north:f64=0.0
+    east:f64=0.0,north:f64=0.0,surface:i32=0
+    observed:RegionReturn=RegionReturn{}
 }
 
 @derive(Copy)
@@ -58,6 +82,7 @@ fn region_air(current:RegionNow,wind:RegionWind,x:f64,y:f64)->RegionAir {
     let clouds=0.0
     let layer=0.0
     let damp=0.0
+    let pavement=0.0
     let snow=0.0
     let mist=0.0
     let dust=0.0
@@ -79,21 +104,23 @@ fn region_air(current:RegionNow,wind:RegionWind,x:f64,y:f64)->RegionAir {
             a.sky.at=r.at
         }
         let cut=1.0-d/radius
+        let local=if radius<200000000.0 {region_halo(d,64000000.0,radius)} else {1.0}
         let w=cut*cut/std.f64.max(1.0,d)
         let nearby=region_halo(d,64000000.0,std.f64.min(radius,676000000.0))
         if r.cloud>=0 {
             layer+=w
-            clouds+=r.cloud.to_f64()*w
+            clouds+=r.cloud.to_f64()*w*local
             if r.ceiling>=0 {
-                low+=w*std.f64.clamp((8500.0-r.ceiling.to_f64())/8000.0,0.0,1.0)
+                low+=w*local*std.f64.clamp((8500.0-r.ceiling.to_f64())/8000.0,0.0,1.0)
             }
         }
         if r.knots==0 || (r.knots>0 && r.direction>=0) {
             wind_total+=w
-            a.east+=wind.east[i]*w
-            a.north+=wind.north[i]*w
+            a.east+=wind.east[i]*w*local
+            a.north+=wind.north[i]*w*local
         }
         damp+=w*nearby*r.rain.to_f64()
+        pavement+=w*nearby*current.surface[i].to_f64()
         snow+=w*nearby*r.snow.to_f64()
         if r.thunder {thunder+=w*nearby}
         if r.dust {dust+=w*nearby}
@@ -119,6 +146,7 @@ fn region_air(current:RegionNow,wind:RegionWind,x:f64,y:f64)->RegionAir {
         a.low=std.f64.round(256.0*fade*low/layer).to_i32()
     }
     a.sky.wet=std.f64.round(damp/total).to_i32()
+    a.surface=std.f64.round(pavement/total).to_i32()
     a.sky.storm_light=std.f64.round(thunder*256.0/total).to_i32()
     a.snow=std.f64.round(snow/total).to_i32()
     a.mist=std.f64.round(mist/total).to_i32()

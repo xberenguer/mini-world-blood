@@ -5,7 +5,7 @@ const LA_GROUND_BYTES:u64=221220
 
 struct LaSurvey {
     basin:Vec<u8>,regional:Vec<u8>,blocks:Vec<u8>,ring:Vec<u8>,orange:Vec<u8>,repairs:Vec<u8>,freeway:Vec<u8>
-    yards:Vec<u8>
+    yards:Vec<u8>,river:Vec<u8>,scans:Vec<u8>
     relief:Vec<u8>,cover:Vec<u8>,roads:Vec<u8>,echo:Vec<u8>,buildings:Vec<u8>,park:Vec<u8>
     southroads:Vec<u8>,southcover:Vec<u8>,southblocks:Vec<u8>,roofs:Vec<u8>
     hall:Vec<u32>,lake:Vec<u32>
@@ -15,6 +15,7 @@ struct LaScene {
     base:Vec<u32>,surface:Vec<u32>,depth:Vec<u16>,pixels:Vec<u32>,keys:Vec<u64>
     stamp:i64= -1,pose:LaView=LaView{},light:BasinLight=BasinLight{}
     reports:RegionNow=RegionNow{},wind:RegionWind=RegionWind{},air:RegionAir=RegionAir{}
+    observed:bool=false,scan:RegionScan=RegionScan{}
 }
 
 fn la_new_scene()->LaScene {
@@ -24,6 +25,8 @@ fn la_new_scene()->LaScene {
 }
 
 fn la_valid(map:LaSurvey)->bool {
+    if (map.river.len()!=0 && !la_sepulveda_valid(map.river)) ||
+            (map.scans.len()!=0 && !region_scans_valid(map.scans)) {return false}
     let d=map.relief
     if d.len()!=LA_GROUND_BYTES || std.bytes.load_u32_le(d,LA_GROUND_BYTES-4)!=0xf0273805 ||
             std.hash.crc32c(d[..LA_GROUND_BYTES-4])!=0xf0273805 {return false}
@@ -163,8 +166,9 @@ fn la_district_mask(map:LaSurvey,v:LaView)->u32 {
     if map.southroads.len()==LA_SOUTH_ROAD_BYTES {7} else {3}
 }
 
-fn la_weather(mut frame:LaScene,current:RegionNow) {
-    if current!=frame.reports {
+fn la_weather(mut frame:LaScene,current:RegionNow,enabled:bool) {
+    if current!=frame.reports || enabled!=frame.observed {
+        frame.observed=enabled
         frame.reports=current
         frame.wind=region_wind(current)
         frame.stamp= -1
@@ -175,17 +179,18 @@ fn la_geography(v:LaView)->LaView {
     LaView{east:v.east+LA_ORIGIN_E.to_f64(),north:v.north+LA_ORIGIN_N.to_f64(),zoom:v.zoom}
 }
 
-fn la_scene_finish(mut frame:LaScene,v:LaView,ms:i64)->bool {
-    if frame.reports.count>0 {
+fn la_scene_finish(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64)->bool {
+    if frame.reports.count>0 || frame.scan.mask!=0 {
         region_finish(mut frame.surface,la_geography(v),ms,(frame.light.level+128)/256,
-            frame.reports,frame.wind,frame.air)
+            frame.reports,frame.wind,frame.air,map.scans,frame.scan)
     }
     convert(mut frame.pixels,frame.surface,mut frame.keys)>=0
 }
 
 fn la_backdrop(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64) {
     let p=la_geography(v)
-    frame.air=region_air(frame.reports,frame.wind,p.east,p.north)
+    frame.air=region_local(frame.reports,frame.wind,map.scans,frame.scan,p.east,p.north)
+    let wet=region_wet(frame.air)
     let light=la_sky_light(ms,frame.air.sky)
     let day=(light.level+128)/256
     let wide_map=map.basin.len()==LA_BASIN_BYTES
@@ -195,6 +200,7 @@ fn la_backdrop(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64) {
     let districts=la_detail_visible(v)
     if !districts && wide_map {
         la_yard_trees(mut frame.base,mut frame.depth,map.yards,[],[],v,light,ms)
+        la_sepulveda(mut frame.base,v,light,ms,map.river)
         let count=la_regional_roads_lit(mut frame.base,map.regional,v,light,0)
         let strips=la_lax_runways(mut frame.base,v,day)
         // A tower can remain readable long after individual lanes and
@@ -217,12 +223,13 @@ fn la_backdrop(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64) {
     if map.southblocks.len()==LA_SOUTH_BUILDING_BYTES {la_live_plaza(mut frame.base,v,light,ms)}
     if wide_map {
         let mask=la_district_mask(map,v)
+        la_sepulveda(mut frame.base,v,light,ms,map.river)
         let count=la_regional_roads_lit(mut frame.base,map.regional,v,light,mask)
         let strips=la_lax_runways(mut frame.base,v,day)
     }
-    let streets=la_roads(mut frame.base,map.roads,v,day)
-    let more=la_echo_roads(mut frame.base,map.echo,v,day)
-    let south=la_south_roads(mut frame.base,map.southroads,v,day)
+    let streets=la_wet_roads(mut frame.base,map.roads,v,day,wet)
+    let more=la_wet_echo_roads(mut frame.base,map.echo,v,day,wet)
+    let south=la_wet_south_roads(mut frame.base,map.southroads,v,day,wet)
     la_area_blocks(mut frame.base,mut frame.depth,map.buildings,map.park,map.southblocks,
         map.roofs,map.blocks,map.ring,map.orange,map.repairs,v,light)
     if map.southblocks.len()==LA_SOUTH_BUILDING_BYTES {
@@ -247,6 +254,11 @@ fn la_render(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64)->bool {
             v.north<LA_SOUTH || v.north>LA_NORTH || ms<1577836800000 || ms>4102444800000 {return false}
     if map.basin.len()!=LA_BASIN_BYTES && (v.zoom<0.25 || std.f64.abs(v.east)>5000.0 ||
             std.f64.abs(v.north)>5000.0) {return false}
+    let scan=if frame.observed {region_scan_at(map.scans,ms)} else {RegionScan{}}
+    if scan!=frame.scan {
+        frame.scan=scan
+        frame.stamp= -1
+    }
     if frame.stamp/10000!=ms/10000 || v.zoom!=frame.pose.zoom ||
             v.east!=frame.pose.east || v.north!=frame.pose.north {
         la_backdrop(mut frame,map,v,ms)
@@ -257,12 +269,13 @@ fn la_render(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64)->bool {
     if map.basin.len()==LA_BASIN_BYTES {
         let aircraft=la_lax_aircraft(mut frame.surface,frame.depth,v,ms,(frame.light.level+128)/256)
     }
-    if !la_detail_visible(v) {return la_scene_finish(mut frame,v,ms)}
+    if !la_detail_visible(v) {return la_scene_finish(mut frame,map,v,ms)}
     la_civic_display(mut frame.surface,frame.depth,map.buildings,v,ms)
     la_grand_lights(mut frame.surface,frame.depth,v,frame.light,ms,map.hall.len()==LA_PICTURE)
     la_music_plaza(mut frame.surface,frame.depth,v,frame.light,ms,map.hall.len()==LA_PICTURE)
     la_ferraro_jets(mut frame.surface,frame.depth,v,frame.light,ms,map.hall.len()==LA_PICTURE)
-    let cars=la_traffic(mut frame.surface,frame.depth,map.roads,v,ms,(frame.light.level+128)/256)
+    let cars=la_wet_traffic(mut frame.surface,frame.depth,map.roads,v,ms,(frame.light.level+128)/256,
+        region_wet(frame.air))
     la_echo_boats(mut frame.surface,frame.depth,v,frame.light,ms)
     la_angels_flight(mut frame.surface,frame.depth,v,frame.light,ms)
     if map.southblocks.len()==LA_SOUTH_BUILDING_BYTES {
@@ -270,7 +283,7 @@ fn la_render(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64)->bool {
         la_live_ice(mut frame.surface,frame.depth,v,frame.light,ms)
     }
     la_union_station(mut frame.surface,frame.depth,v,frame.light,ms,map.hall.len()==LA_PICTURE)
-    la_scene_finish(mut frame,v,ms)
+    la_scene_finish(mut frame,map,v,ms)
 }
 
 // Apply a screen-space grab and zoom with a fixed ground point under

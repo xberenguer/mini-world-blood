@@ -43,14 +43,38 @@ fn region_cloud(x:f64,y:f64,ms:i64,wx:RegionAir)->f64 {
     let a=region_vapour(x-dt*wx.east,y-dt*wx.north,e.to_i32())
     let b=region_vapour(x+(1200.0-dt)*wx.east,y+(1200.0-dt)*wx.north,e.to_i32()+1)
     let mass=ridge_lerp(a,b,blend*blend*(3.0-2.0*blend))
+    // The cloud classification locates gaps. Texture is limited to
+    // unresolved variation within a scan cell. Never invent a clear hole
+    // through a thick, observed deck or cloud a measured clear cell.
+    if wx.observed.cover>=0 {
+        let m=wx.observed
+        let density=if m.depth<0 {0.76}
+            else {0.23+0.77*m.depth.to_f64()/(400.0+m.depth.to_f64())}
+        return total*std.f64.clamp(density*(0.77+mass*0.46),0.0,1.0)
+    }
     let field=std.f64.clamp(0.5+(mass-0.5)*3.6+(total-0.5)*2.4,0.0,1.0)
     field*field*(3.0-2.0*field)*(0.39+0.61*mass)*std.f64.min(1.0,4.0*total)
+}
+
+// Trace toward the sun, with the measured cloud top as an upper bound
+// on possible drift. This estimates a shadow, not a measured cloud base.
+// An unobserved neighbour cannot cast a shadow onto a clear location.
+priv fn region_shadow(b:[u8],scan:RegionScan,wx:RegionAir,e:f64,n:f64,
+        sun:MojaveSun,cloud:f64)->f64 {
+    if scan.mask&20!=20 || wx.observed.cover<0 || sun.up<=0.08 {return cloud}
+    let height=if wx.observed.top>0 {wx.observed.top.to_f64()} else {2100.0}
+    let scale=std.f64.min(18000.0,0.64*height/sun.up)
+    let up=region_echo(b,scan,e+sun.east*scale,n+sun.north*scale)
+    if up.cover<0 || (up.state>=2 && up.top<0) {return cloud}
+    let shade=if up.state<2 {0.0} else {0.38+0.0055*up.cover.to_f64()}
+    ridge_lerp(cloud,shade,std.f64.clamp((sun.up-0.08)*2.7,0.0,0.68))
 }
 
 // Three bounded weights share the same bilinear grid. The darkest
 // ground reflects less daylight when wet. At regional scale the haze
 // and cloud tops sit in front of everything below, even the roads.
-priv fn region_veil(wx:RegionAir,e:f64,n:f64,ms:i64,high:f64,day:i32)->u32 {
+priv fn region_veil(wx:RegionAir,e:f64,n:f64,ms:i64,high:f64,day:i32,b:[u8],scan:RegionScan,
+        sun:MojaveSun)->u32 {
     if wx.sky.at==0 {return 0}
     let fog=wx.mist.to_f64()/256.0
     let low=wx.low.to_f64()/256.0
@@ -58,8 +82,9 @@ priv fn region_veil(wx:RegionAir,e:f64,n:f64,ms:i64,high:f64,day:i32)->u32 {
     let cloud=region_cloud(e,n,ms,wx)
     let cap=std.f64.clamp((cloud-0.28)*1.89,0.0,1.0)
     let veil=fog*(46.0+24.0*high)+high*cap*(138.0+38.0*low)+rain*(8.0+13.0*high)
-    let shade=(cloud*(30.0+17.0*low)+fog*15.0+rain*32.0)*(0.21+day.to_f64()*0.003)
-    let wet=wx.sky.wet/2
+    let shadow=region_shadow(b,scan,wx,e,n,sun,cloud)
+    let shade=(shadow*(30.0+17.0*low)+fog*15.0+rain*32.0)*(0.21+day.to_f64()*0.003)
+    let wet=std.num.max(wx.surface,wx.sky.wet)/2
     let opacity=std.num.clamp(std.f64.round(veil).to_i32(),0,206)
     let dark=std.num.clamp(std.f64.round(shade).to_i32(),0,100)
     (dark.to_u32()<<16)|(opacity.to_u32()<<8)|wet.to_u32()
@@ -87,39 +112,45 @@ priv fn region_pixel(c:u32,mask:u32,sky:u32)->u32 {
     twilight(sky,toned,haze)
 }
 
-fn region_finish(mut g:[u32],v:LaView,ms:i64,day:i32,now:RegionNow,wind:RegionWind,air:RegionAir) {
-    if now.count==0 || g.len()!=1280*832 || v.zoom<0.016 || v.zoom>48.0 || ms<=0 {return}
+fn region_finish(mut g:[u32],v:LaView,ms:i64,day:i32,now:RegionNow,wind:RegionWind,air:RegionAir,
+        b:[u8],scan:RegionScan) {
+    if (now.count==0 && scan.mask==0) || g.len()!=1280*832 || v.zoom<0.016 || v.zoom>48.0 || ms<=0 {return}
     let high=std.f64.clamp((0.59-v.zoom)/0.56,0.0,1.0)
-    let pitch=if v.zoom<0.22 {16i32} else if v.zoom<1.0 {32} else {64}
+    let sun=mojave_sun(mojave_sky(ms),v.east.to_i32(),v.north.to_i32())
+    let pitch=if v.zoom<0.064 && scan.mask!=0 {8i32} else if v.zoom<0.22 {16} else if v.zoom<1.0 {32} else {64}
     let cols=1280/pitch
     let rows=832/pitch
-    let grid=[0u32;4293]
-    let visible=false
-    for j in 0i32..rows+1 {
-        for i in 0i32..cols+1 {
-            let p=la_ground(v,(i*pitch).to_f64(),(j*pitch).to_f64())
-            let s=region_air(now,wind,p.x,p.y)
-            let ink=region_veil(s,p.x,p.y,ms,high,day)
-            grid[(j*81+i).to_u64()]=ink
-            if ink!=0 {visible=true}
-        }
-    }
+    // Keep only adjacent rows on the stack at the finest zoom.
+    let grid=[0u32;322]
     let colour=twilight(0xc7d0d7,0x2c3544,day.to_u32())
     if air.dust>0 {colour=twilight(twilight(0xc6a976,0x363041,day.to_u32()),
         colour,std.num.min(224,air.dust).to_u32())}
-    if visible {
-        for y in 0i32..832 {
-            let row=(y/pitch)*81
+    let prev=false
+    for j in 0i32..rows+1 {
+        let row=(j%2)*161
+        let visible=false
+        for i in 0i32..cols+1 {
+            let p=la_ground(v,(i*pitch).to_f64(),(j*pitch).to_f64())
+            let s=region_local(now,wind,b,scan,p.x,p.y)
+            let ink=region_veil(s,p.x,p.y,ms,high,day,b,scan,sun)
+            grid[(row+i).to_u64()]=ink
+            if ink!=0 {visible=true}
+        }
+        let draw=j>0 && (prev || visible)
+        prev=visible
+        if !draw {continue}
+        for y in (j-1)*pitch..j*pitch {
             let fy=((y%pitch)*(256/pitch)).to_u32()
             for i in 0i32..cols {
-                let a=(row+i).to_u64()
-                let lo=twilight(grid[a+81],grid[a],fy)
-                let hi=twilight(grid[a+82],grid[a+1],fy)
+                let a=(161-row+i).to_u64()
+                let z=(row+i).to_u64()
+                let lo=twilight(grid[z],grid[a],fy)
+                let hi=twilight(grid[z+1],grid[a+1],fy)
                 if (lo|hi)==0 {continue}
                 let start=(1280*y+i*pitch).to_u64()
-                for j in 0i32..pitch {
-                    let k=start+j.to_u64()
-                    let ink=twilight(hi,lo,(j*(256/pitch)).to_u32())
+                for t in 0i32..pitch {
+                    let k=start+t.to_u64()
+                    let ink=twilight(hi,lo,(t*(256/pitch)).to_u32())
                     if g[k]!=0x060912 {g[k]=region_pixel(g[k],ink,colour)}
                 }
             }
