@@ -918,7 +918,7 @@ async function loadEdition(illustrated, signal) {
 
 async function start(canvas, edition, illustrated) {
   screen = canvas?.getContext('2d', { alpha: false });
-  const code = infillAdvertised() ? './vegas.wasm?v=20261229b'
+  const code = infillAdvertised() ? './vegas.wasm?v=20261229f'
     : streetAdvertised() ? './vegas.wasm?v=20261229a'
     : detailAdvertised() ? './vegas.wasm?v=20261228e'
     : offerRim && offeredHomes === 'lots-' + nextLots.sha256 ? './vegas.wasm?v=20261228d'
