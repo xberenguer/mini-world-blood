@@ -1,0 +1,162 @@
+namespace projector
+
+priv fn cable_pin(a:[i32],d:f64)->MapPin {
+    let lo=0u64
+    let hi=a.len()/4-1
+    while hi>lo+1 {
+        let mid=(lo+hi)/2
+        if d<a[mid*4].to_f64() {hi=mid} else {lo=mid}
+    }
+    let i=lo*4
+    let f=std.num.clamp((d-a[i].to_f64())/(a[i+4]-a[i]).to_f64(),0.0,1.0)
+    let e=a[i+1].to_f64()+f*(a[i+5]-a[i+1]).to_f64()
+    let n=a[i+2].to_f64()+f*(a[i+6]-a[i+2]).to_f64()
+    let h=a[i+3].to_f64()+f*(a[i+7]-a[i+3]).to_f64()
+    site_point(site_origin(36.1, -115.174),0.1*e,0.1*n,0.1*h)
+}
+
+// Limits are conservative at the two end portals. The projected east
+// wing of Excalibur covers the first long gap. Only the western train
+// passes under the station roof at Luxor. Units are decimetres.
+priv fn cable_clear(east:bool,d:f64)->bool {
+    if d<310.0 || d>7880.0 {return false}
+    if d<=590.0 {return true}
+    if east {return d>=1940.0}
+    d>=2070.0 && (d<=4970.0 || d>=5320.0) && d<=7860.0
+}
+
+priv fn cable_span(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        a:[i32],first:i32,end:i32,sky:SkyBands) {
+    let steel=sun_pixel(0xd1edff,0x698fae,sky)
+    let web=sun_pixel(0x101932,0x101020,sky)
+    let pier=sun_pixel(0x394e60,0x354051,sky)
+    // Split the long diagonals into short spans for bounded cell repair.
+    let start=first
+    while start<end {
+        let next=std.num.min(start+140,end)
+        let u=cable_pin(a,start.to_f64())
+        let v=cable_pin(a,next.to_f64())
+        if v.x+3.0>=p.x.to_f64() && u.x-3.0<(p.x+2560).to_f64() &&
+                v.y+7.0>=p.y.to_f64() && u.y-2.0<(p.y+1664).to_f64() {
+            let base=MapPin{x:u.x,y:u.y+2.0}
+            let far=MapPin{x:v.x,y:v.y+2.0}
+            let post=start%280<140 && start>=2070
+            rail_repair(mut keys,mut tiles,p,u,v,1,if post {6i32} else {2})
+            if post {
+                let foot=MapPin{x:u.x,y:u.y+(if start>6700 {4.8f64} else {3.7})}
+                rail_line(mut pix,p,base,foot,pier,165)
+            }
+            rail_line(mut pix,p,base,far,web,246)
+            rail_line(mut pix,p,MapPin{x:u.x,y:u.y+1.0},MapPin{x:v.x,y:v.y+1.0},web,213)
+            if post {rail_line(mut pix,p,base,v,pier,146)}
+            else {rail_line(mut pix,p,u,far,pier,146)}
+            rail_line(mut pix,p,u,v,steel,243)
+        }
+        start=next
+    }
+}
+
+// Five articulated cabins on the same rope. The platform length is
+// about 21.5 m. Reverse the two end lights without turning the train.
+priv fn cable_train(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        a:[i32],east:bool,trip:CableTrip,sky:SkyBands) {
+    if trip.m<0 {return}
+    let d=cable_distance(trip.m,east,trip.local)
+    let paint=sun_pixel(0x0053a7,0x287cd1,sky)
+    let window=sun_pixel(0x0f1b35,0xffd584,sky)
+    let roof=sun_pixel(0xf1f8ff,0xcceaff,sky)
+    for car in -2i32..=2 {
+        let mid=d+car.to_f64()*43.0
+        let u=cable_pin(a,mid-20.0)
+        let v=cable_pin(a,mid+20.0)
+        if !cable_clear(east,mid) && !cable_clear(east,mid-20.0) &&
+                !cable_clear(east,mid+20.0) {continue}
+        rail_repair(mut keys,mut tiles,p,u,v,3,6)
+        for j in 0i32..=5 {
+            let f=j.to_f64()/5.0
+            if !cable_clear(east,mid-20.0+40.0*f) {continue}
+            let x=u.x+f*(v.x-u.x)-p.x.to_f64()
+            let y=u.y+f*(v.y-u.y)-p.y.to_f64()
+            let head=car==2 && j==5
+            let end=head || (car== -2 && j==0)
+            let lamp=if head==trip.north {0xff300eu32} else {0xffffc9}
+            for h in 0i32..6 {
+                let c=if h==0 || j==0 {0x081632u32} else if h==5 {roof}
+                    else if h==3 || h==4 {window} else {paint}
+                // Sloping sides and pale ridge echo the pyramid.
+                let width=if h<=2 {2i32} else if h<=4 {1} else {0}
+                for side in -width..=width {
+                    let hue=if end && h>=1 && h<=3 {lamp} else {c}
+                    plume_dot(mut pix,x+0.91*side.to_f64(),y-0.94*h.to_f64(),hue,252)
+                }
+            }
+        }
+    }
+}
+
+// Age since the local arrived. The west train crosses this distance
+// twice each circuit but the off-peak run south bypasses the station.
+priv fn cable_exchange(trip:CableTrip)->i32 {
+    if !trip.local || trip.m<0 {return -1000000}
+    if trip.north {121350-trip.m} else {trip.m-96350}
+}
+
+priv fn cable_luxor(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        a:[i32],trip:CableTrip,sky:SkyBands) {
+    if !south_overlap(p,1353,925,1373,943) {return}
+    let roof=sun_pixel(0xe2e8f0,0x8e9eb0,sky)
+    let trim=sun_pixel(0x242735,0x181023,sky)
+    let age=cable_exchange(trip)
+    // Way 1228777220 runs 29.56 m east to the centre of the platform.
+    let from=site_point(site_origin(36.0954784, -115.1740722),0.0,0.0,6.4)
+    let to=site_point(site_origin(36.0954779, -115.1737438),0.0,0.0,6.4)
+    rail_repair(mut keys,mut tiles,p,from,to,4,5)
+    rail_line(mut pix,p,MapPin{x:from.x,y:from.y+1.0},MapPin{x:to.x,y:to.y+1.0},trim,193)
+    rail_line(mut pix,p,from,to,roof,210)
+    let u=cable_pin(a,4970.0)
+    let v=cable_pin(a,5320.0)
+    rail_repair(mut keys,mut tiles,p,u,v,3,5)
+    let doors=age>=1500 && age<22500
+    for h in 0i32..6 {
+        let x=if h<3 { -1.0f64} else {0.0}
+        let hue=if h>=3 {roof} else if h==1 && doors {0xffce59u32} else {trim}
+        let b=MapPin{x:u.x+x,y:u.y+0.5-h.to_f64()}
+        let c=MapPin{x:v.x+x,y:v.y+0.5-h.to_f64()}
+        rail_line(mut pix,p,b,c,hue,248)
+    }
+    // One guest walks out from the pyramid and waits. A second exits
+    // through the other side of the queue. Allow about 22 s to cross.
+    for boarding in [true,false] {
+        if boarding && (age< -24000 || age>=8300) {continue}
+        if !boarding && (age<2600 || age>24600) {continue}
+        let f=if boarding {std.num.min(1.0,(age+24000).to_f64()/22000.0)}
+            else {(24600-age).to_f64()/22000.0}
+        let x=from.x+f*(to.x-from.x)-p.x.to_f64()
+        let y=from.y+f*(to.y-from.y)-p.y.to_f64()+(if boarding { -0.8f64} else {0.8})
+        let shirt=if boarding {0xff1000u32} else {0x00ffff}
+        for i in -2i32..=2 {
+            let j=x+i.to_f64()*0.79
+            plume_dot(mut pix,j,y,0x0f1731,210)
+            plume_dot(mut pix,j,y-1.0,shirt,255)
+            plume_dot(mut pix,j,y-2.0,shirt,255)
+            if i>= -1 && i<=1 {plume_dot(mut pix,j,y-3.0,shirt,224)}
+        }
+        plume_dot(mut pix,x,y-3.8,0xffefd1,248)
+    }
+}
+
+fn cable_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,day:CableDay,sky:SkyBands) {
+    if pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    for east in [true,false] {
+        let a=cable_route(east)
+        let trip=cable_trip(day,east)
+        cable_span(mut pix,mut keys,mut tiles,p,a,310,590,sky)
+        if east {cable_span(mut pix,mut keys,mut tiles,p,a,1940,7880,sky)}
+        else {
+            cable_span(mut pix,mut keys,mut tiles,p,a,2070,4970,sky)
+            cable_span(mut pix,mut keys,mut tiles,p,a,5320,7860,sky)
+        }
+        cable_train(mut pix,mut keys,mut tiles,p,a,east,trip,sky)
+        if !east {cable_luxor(mut pix,mut keys,mut tiles,p,a,trip,sky)}
+    }
+}

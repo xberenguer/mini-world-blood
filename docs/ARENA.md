@@ -6,6 +6,8 @@
 
 The [local calendar](../src/arenagames.blood) covers 31 upcoming hockey games as of December 27, 2026. It uses the arena's [22 Golden Knights dates](https://www.t-mobilearena.com/teams/detail/vegas-golden-knights) and [nine Vanguards dates](https://www.t-mobilearena.com/events/vegas-vanguards) through April 10, 2027. The [December 26 Boston game](https://www.thepwhl.com/en/news/2026/december/26/dec-26-boston-at-vegas-pregame-primer) is also available for replay. All starts are Pacific local time. Entries do not repeat. Unlisted dates add no arena traffic.
 
+Above the garage, [three yellow coaster cars](COASTER.md) round the south end of New York-New York and dive onto the casino roof.
+
 ## Published information and estimates
 
 * The [New York Sirens game on December 29](https://www.t-mobilearena.com/events/detail/new-york-sirens-vs-pwhl-las-vegas) starts at 19:00, with doors at 18:00. The [St. Louis Blues game on December 31](https://www.t-mobilearena.com/events/detail/st-louis-blues-vs-vegas-golden-knights) starts at noon, with doors at 10:45. The simulation applies these 60 and 75 minute leads to the other fixtures in each league. Door times can vary.

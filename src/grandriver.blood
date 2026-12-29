@@ -1,0 +1,166 @@
+namespace projector
+
+// MGM Grand Pool Complex. Local season and hours from the 2026
+// listings in docs/LAZYRIVER.md. Gate the scene on the surveyed
+// layout, and fade out in poor weather without asserting a closure.
+@derive(Copy,Eq)
+struct RiverDay {elapsed:i32=0,span:i32=0,power:i32=0,seed:i32=0,step:i32=0}
+
+priv fn river_day(t:VegasTime,ms:i64,sky:Conditions)->RiverDay {
+    if t.month<4 || t.month>10 || t.daylight==0 || t.year*10000+t.month*100+t.day<20220801 {
+        return RiverDay{}
+    }
+    let autumn=t.month==10
+    let open=if autumn {10i32} else {9}
+    let close=if autumn {17i32} else {18}
+    if t.hour<open || t.hour>=close {return RiverDay{}}
+    let age=minute_ms(t,ms).to_i32()-open*3600000
+    let span=(close-open)*3600000
+    let power=valley_dry(sky)*lamp_fade(std.num.min(age,span-age),12000)/256*t.daylight/256
+    if power<=0 {return RiverDay{}}
+    let date=t.year*512+t.month*32+t.day
+    let busy=t.weekday==5 || t.weekday==6 || t.weekday==0 || holiday(t)
+    let summer=t.month>=6 && t.month<=8
+    let step=(if busy {33000i32} else {48000})+(if summer {0i32} else {16000})
+    RiverDay{elapsed:age,span:span,power:power,seed:auto_seed(date.to_i64(),9833019),step:step}
+}
+
+const RIVER_LAP:i32=600000
+const RIVER_EXIT:i32=RIVER_LAP+19000
+
+// The first pair starts under the bridge by the steps. Later parties
+// enter less often near opening and closing. Decide for a whole ride
+// at the moment of entry, and reserve time to leave the steps.
+priv fn river_board(d:RiverDay,slot:i32,id:i32)->i32 {
+    if slot<0 || d.step<=0 {return -1}
+    if slot==0 {return 16000}
+    let depart=slot*d.step+id%(d.step/3)
+    let left=d.span-depart-RIVER_EXIT
+    if left<0 {return -1}
+    let demand=46+lamp_fade(std.num.min(depart,left),4500000)*51/256
+    if (id/53)%100>=demand {return -1}
+    depart
+}
+
+priv fn river_cover(age:i32)->bool {
+    if age<=3000 || age>=RIVER_LAP-3000 || (age>=84462 && age<=109197) {return true}
+    std.i32.abs(age-263696)<3100 || std.i32.abs(age-443199)<3100 || std.i32.abs(age-501954)<3100
+}
+
+priv fn river_float(a:[i32],age:i32,id:i32)->MapPin {
+    let lo=0u64
+    let hi=a.len()/3-1
+    while lo+1<hi {
+        let mid=(lo+hi)/2
+        if age<a[mid*3] {hi=mid} else {lo=mid}
+    }
+    let i=lo*3
+    let f=(age-a[i]).to_f64()/(a[i+3]-a[i]).to_f64()
+    let east=a[i+1].to_f64()+f*(a[i+4]-a[i+1]).to_f64()
+    let north=a[i+2].to_f64()+f*(a[i+5]-a[i+2]).to_f64()
+    // Gentle eddies, within the spare clearance at the narrow bend.
+    let phase=(age+id).to_f64()*0.00012
+    site_point(site_origin(36.1049, -115.1669),east*0.01+0.23*std.f64.cos(phase),
+        north*0.01+0.23*std.f64.sin(phase),0.0)
+}
+
+priv fn river_wet(rows:[u64],x:i32,y:i32)->bool {
+    if y<1185 || y>=1234 {return false}
+    let row=rows[(y-1185).to_u64()]
+    let bit=x-2482-(row>>56).to_i32()
+    bit>=0 && bit<48 && (row&(1u64<<bit.to_u64()))!=0
+}
+
+// Preserve the palm crowns already in the registered daylight plate.
+priv fn river_palm(day:[u32],x:i32,y:i32)->bool {
+    let c=day[((y/2)*1280+x/2).to_u64()]
+    let g=(c>>8)&255
+    g>((c>>16)&255)+12 && g>(c&255)+16
+}
+
+priv fn river_surface(mut pix:[u32],day:[u32],p:Pan,rows:[u64],d:RiverDay,sky:SkyBands) {
+    let pale=sun_pixel(0x69f6e3,0x449cb1,sky)
+    let deep=sun_pixel(0x029acf,0x075163,sky)
+    for j in 0u64..rows.len() {
+        let y=1185+j.to_i32()
+        let v=y-p.y
+        if v<0 || v>=1664 {continue}
+        let x0=2482+(rows[j]>>56).to_i32()
+        let bits=rows[j]&0xffffffffffff
+        while bits!=0 {
+            let x=x0+std.u64.trailing_zeros(bits).to_i32()
+            bits=bits&(bits-1)
+            let u=x-p.x
+            if u<0 || u>=2560 || river_palm(day,x,y) {continue}
+            let i=(v*2560+u).to_u64()
+            let phase=(x*9+y*5+d.elapsed/117)%41
+            let gleam=std.i32.abs(phase-20)
+            let hue=twilight(pale,deep,(gleam*gleam/2).to_u32())
+            pix[i]=twilight(hue,pix[i],d.power.to_u32())
+        }
+    }
+}
+
+priv fn river_color(id:i32)->u32 {
+    let colors=[0xff1008u32,0xffda22,0xd83263,0xff7216,0x214db9,0xfff4df]
+    colors[(id%6).to_u64()]
+}
+
+priv fn river_tube(mut pix:[u32],day:[u32],p:Pan,rows:[u64],q:MapPin,id:i32,power:i32) {
+    let ring=river_color(id)
+    let cx=q.x.to_i32()
+    let cy=q.y.to_i32()
+    for y in cy-3..=cy+3 {
+        let v=y-p.y
+        if v<0 || v>=1664 {continue}
+        for x in cx-3..=cx+4 {
+            let u=x-p.x
+            if u<0 || u>=2560 || !river_wet(rows,x,y) || river_palm(day,x,y) {continue}
+            let dx=x.to_f64()-q.x
+            let dy=(y.to_f64()-q.y)*1.36
+            let r=dx*dx+dy*dy
+            if r>=9.61 {continue}
+            let i=(2560*v+u).to_u64()
+            let edge=std.num.clamp(((9.61-r)*94.0).to_i32(),0,256)
+            let hue=if r<0.54 {0x231521u32} else if dy< -2.5 {0xfff6db} else {ring}
+            pix[i]=twilight(hue,pix[i],(power*edge/256).to_u32())
+        }
+    }
+}
+
+priv fn river_party(mut pix:[u32],day:[u32],p:Pan,rows:[u64],d:RiverDay) {
+    let route=river_loop()
+    let visitor= -1i32
+    let shirt=0i32
+    let first=std.num.max(0,d.elapsed-RIVER_EXIT)/d.step
+    for slot in first..=d.elapsed/d.step {
+        let id=auto_seed(d.seed.to_i64(),slot)
+        let entry=river_board(d,slot,id)
+        if entry<0 {continue}
+        let elapsed=d.elapsed-entry
+        let leader=if slot==0 {0i32} else {id/7}
+        if slot%7==0 && elapsed>=490000 && elapsed<RIVER_EXIT {
+            visitor=elapsed
+            shirt=leader
+        }
+        let pair=slot==0 || id%3==0
+        for k in 0i32..(if pair {2i32} else {1}) {
+            let age=elapsed-6400*k
+            if river_cover(age) {continue}
+            let guest=leader+k
+            river_tube(mut pix,day,p,rows,river_float(route,age,guest),guest,d.power)
+        }
+    }
+    if visitor>=0 {river_friend(mut pix,p,visitor,shirt,d.power)}
+}
+
+fn grand_river(mut pix:[u32],mut keys:[u64],mut tiles:u64,day:[u32],p:Pan,t:VegasTime,clock:DistrictClock) {
+    if !south_overlap(p,1241,590,1280,619) || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let d=river_day(t,clock.now,clock.sky)
+    let box=MapBox{left:1241,top:590,right:1280,bottom:619}
+    if d.power<=0 || lot_stamp(day,box)!=0x155357ab66d764c5 {return}
+    let rows=river_rows()
+    festival_damage(mut keys,mut tiles,p,box)
+    river_surface(mut pix,day,p,rows,d,sky_bands(conditions_light(t,clock.sky)))
+    river_party(mut pix,day,p,rows,d)
+}
