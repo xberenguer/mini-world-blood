@@ -54,7 +54,7 @@ priv fn la_metres(data:[u8],at:u64)->f64 {
 struct LaStroke {
     body:u32,curb:u32,paint:u32,median:u32
     flags:u8,kind:u8,lanes:i32,phase:f64,half:f64
-    first:bool,last:bool,shade:u32
+    first:bool,last:bool,shade:u32,axis:La101Axis=La101Axis{}
 }
 
 // Width, shoulder, lamp colour and line style are an illustration.
@@ -107,16 +107,17 @@ priv fn la_band(mut view:[u32],a:MapPin,b:MapPin,style:LaStroke,scale:f64,
     let s=dv/length
     let w=if flip {832i32} else {1280}
     let h=if flip {1280i32} else {832}
-    let body=std.f64.max(0.29,style.half*across)
-    let edge=std.f64.max(0.22,across*0.78)
+    let half=std.f64.max(0.29,style.half*across)
+    let lip=std.f64.max(0.22,across*0.78)
     let shadow=if flip {shift*c-drop*s} else {drop*c-shift*s}
-    let r=body+edge
-    let reach=r+0.5+std.f64.abs(shadow)
+    let pilot=style.axis.start!=0.0
+    let wider=if pilot {2.6*across} else {0.0}
+    let reach=half+lip+wider+0.5+std.f64.abs(shadow)
     let lo=std.f64.max(0.0,std.f64.min(ax,ax+du)-reach).to_i32()
     let hi=std.f64.min(w.to_f64(),std.f64.max(ax,ax+du)+reach+1.0).to_i32()
-    let stripes=style.kind>=3 && style.kind!=6 && body>1.3
+    let stripes=style.kind>=3 && style.kind!=6 && half>1.3
     let freeway=style.kind>=7
-    let lane=2.0*body/style.lanes.to_f64()
+    let lane=2.0*half/style.lanes.to_f64()
     let line=std.f64.max(0.30,across*0.17)
     let flat=style.flags&65!=0
     for u in lo..hi {
@@ -130,7 +131,27 @@ priv fn la_band(mut view:[u32],a:MapPin,b:MapPin,style:LaStroke,scale:f64,
             let side=c*y-s*x
             let d=std.f64.abs(side)
             if d>=reach {continue}
-            if along<0.0 || along>length {
+            let body=half
+            let edge=lip
+            let left=0.0
+            let lateral=if flip {side} else { -side}
+            let station=0.0
+            if pilot {
+                // The shared bisector assigns each bend to just one
+                // segment. A rounded cap would erase the median paint.
+                if along<lateral*style.axis.begin || along>=length+lateral*style.axis.end {continue}
+                let south=style.axis.start<0.0
+                station=std.f64.abs(style.axis.start)-1.0+along/scale
+                if station>=la_101_entry(south) && station<=la_101_exit(south) {
+                    left=la_101_inside(south,station)*across
+                    if lateral>0.0 {
+                        body=std.f64.max(0.29,left+1.53*across)
+                        edge=std.f64.max(0.18,across*0.31)
+                    } else {
+                        body=std.f64.max(half,(3.54*(style.lanes-1).to_f64()+2.18)*across-left)
+                    }
+                }
+            } else if along<0.0 || along>length {
                 // Keep caps at bends but do not extend a raised deck
                 // over its approach or darken the road past a canopy.
                 if flat && ((style.first && along< -0.5) || (style.last && along>length+0.5)) {continue}
@@ -138,6 +159,7 @@ priv fn la_band(mut view:[u32],a:MapPin,b:MapPin,style:LaStroke,scale:f64,
                 d=std.f64.sqrt(side*side+tail*tail)
                 if d>=reach {continue}
             }
+            let r=body+edge
             let i=(if flip {u*1280+v} else {v*1280+u}).to_u64()
             if d<=body-0.5 {view[i]=style.body}
             else {
@@ -153,7 +175,12 @@ priv fn la_band(mut view:[u32],a:MapPin,b:MapPin,style:LaStroke,scale:f64,
                 }
                 la_mix(mut view,i,style.body,body+0.5-d)
             }
-            if !stripes || along<0.0 || along>length {continue}
+            if !stripes {continue}
+            if left>0.0 {
+                la_101_stripes(mut view,i,style,lateral,left,body,station,line,across)
+                continue
+            }
+            if along<0.0 || along>length {continue}
             // White broken lane lines emerge only when the lanes can
             // be resolved. The yellow divider follows two-way streets.
             if style.flags&4==0 && style.lanes>=2 && d<line+0.45 {
@@ -226,6 +253,9 @@ priv fn la_road_draw(mut view:[u32],roads:[u8],v:LaView,day:i32,lights:u64,count
     if std.f64.abs(v.east)>boundary || std.f64.abs(v.north)>boundary {return 0}
     let light=std.num.clamp(day,0,256)
     let seen=0i32
+    let axes=[La101Axis{};900]
+    let pilot=lights==LA_LIGHT_START
+    if pilot {la_101_axes(mut axes,roads)}
     let pad=10.0*v.zoom+2.0
     for layer in 0u64..7 {
         let first=std.bytes.load_u32_le(roads,64+layer*4).to_u64()
@@ -252,6 +282,7 @@ priv fn la_road_draw(mut view:[u32],roads:[u8],v:LaView,day:i32,lights:u64,count
             if scale<0.000001 {continue}
             let across=(0.277079*0.195327+0.267761*0.186376)*v.zoom*v.zoom/scale
             let style=la_stroke(roads,at,lights,light.to_u32())
+            if pilot && i>=9000 && i<9900 {style.axis=axes[i-9000]}
             seen+=1
             let deck=style.flags&1!=0
             let drop=if deck {(0.84+0.54*(layer.to_i32()-3).to_f64())*v.zoom} else {0.0}
