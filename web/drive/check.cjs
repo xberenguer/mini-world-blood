@@ -1,7 +1,7 @@
 'use strict';
 // node web/drive/check.cjs /path/to/I-15.html [native digest directory]
 // Set DRIVE_HOSTED=1 for drive/index.html with its adjacent .gz layers.
-// DRIVE_SECTIONS_ONLY=1 isolates the two Mountain Pass and Jean replays.
+// DRIVE_SECTIONS_ONLY=1 isolates Mountain Pass, Jean and navigation checks.
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
@@ -116,6 +116,91 @@ const mover=p=>async fn=>{
   return state(p);
 };
 
+async function testJumps(p,wetFrame) {
+  const move=mover(p);
+  const link=hash=>move(()=>p.evaluate(value=>{location.hash=value;},hash));
+  const source=async(enabled,archive=enabled)=>{
+    assert.equal(await p.getAttribute('#weather','aria-pressed'),String(enabled));
+    assert.equal((await p.getAttribute('#la','href')).endsWith(',wx'),archive);
+    if (!enabled) assert.ok(await p.isHidden('#weather-status'));
+  };
+  // These are same-document visits. The worker and the loaded survey
+  // must survive Back and Forward, even at a multi-hour stop.
+  const held='#trip=1693701103391,3636609,14000,wx';
+  const free='#drive=1693701103391,42300000,7000';
+  let f=await link('#section=1693704740000,85415950,0,3500,wx');
+  assert.deepEqual([+f.origin,+f.elapsed,+f.incident],[85415950,0,0]);
+  assert.equal(await digest(p),wetFrame);
+  await source(true);
+  f=await link(held);
+  assert.deepEqual([+f.origin,+f.elapsed,+f.metres,+f.speed,+f.incident],[0,3636609,42300000,0,7]);
+  const waiting=await digest(p);
+  f=await link(free);
+  assert.deepEqual([+f.elapsed,+f.metres,+f.speed,+f.incident],[1794327,42299985,29921,0]);
+  await source(false);
+  const moving=await digest(p);
+  f=await move(()=>p.evaluate(()=>history.back()));
+  assert.deepEqual([+f.elapsed,+f.incident],[3636609,7]);
+  assert.equal(await digest(p),waiting);
+  await source(true);
+  await move(()=>p.evaluate(()=>history.forward()));
+  assert.equal(await digest(p),moving);
+  await source(false);
+  f=await link(free+',wx');
+  assert.deepEqual([+f.elapsed,+f.metres,+f.speed,+f.incident],[1913392,42300000,0,7]);
+  await source(true);
+
+  // Supersede a blocked origin before the worker can answer. The new
+  // preset must see neither the diversion notice nor its weather.
+  const before=+f.id;
+  f=await move(()=>p.evaluate(()=>{
+    window.addEventListener('hashchange',()=>{
+      const select=document.querySelector('#stop');
+      select.value='wash';
+      select.dispatchEvent(new Event('change'));
+    },{once:true});
+    location.hash='#section=1693704740000,42300000,0,7000,wx';
+  }));
+  assert.deepEqual([+f.id,+f.start,+f.origin,+f.zoom,+f.incident],[before+2,1707150697747,0,14000,0]);
+  assert.equal(await p.textContent('#placeName'),'I-15 south · Cajon Wash');
+  await source(false);
+  const bridge=await digest(p);
+  await link('#drive=1707150697747,337770120,14000');
+  assert.equal(await digest(p),bridge);
+  for (const name of ['washdry','ivanpah-bare','ivanpah-pools']) {
+    await move(()=>p.selectOption('#stop','edge-wet'));
+    await source(true);
+    await move(()=>p.selectOption('#stop',name));
+    await source(false);
+  }
+
+  // An ordinary waypoint keeps the current weather. An explicit link
+  // chooses its own source, including when a local CSV was active.
+  await move(()=>p.selectOption('#stop','edge-dry'));
+  f=await move(()=>p.selectOption('#stop','810000'));
+  assert.ok(+f.origin===0 && Math.abs(+f.metres-810000)<25);
+  await source(true);
+  await link('#drive='+departure+',0,7000');
+  await source(false);
+  const header='station,valid,skyc1,skyc2,skyc3,skyc4,skyl1,skyl2,skyl3,skyl4,wxcodes,sknt,drct,gust,tmpf,vsby,p01i';
+  const empty=['LAS','2026-12-27 16:30',...Array(15).fill('M')].join(',');
+  await p.setInputFiles('#weather-file',{name:'station.csv',mimeType:'text/csv',
+    buffer:Buffer.from(header+'\n'+empty+'\n')});
+  await wait(p,()=>document.querySelector('#weather-status').title.includes('LAS'));
+  await move(()=>p.selectOption('#stop','810000'));
+  await source(true,false);
+  assert.match(await p.getAttribute('#weather-status','title'),/LAS/);
+  await move(()=>p.selectOption('#stop','wash'));
+  await source(true,false);
+  await link('#section=1693704740000,85415950,0,3500');
+  await source(false);
+  assert.notEqual(await digest(p),wetFrame);
+  // A malformed elapsed link must not opt into the bundled archive.
+  f=await link('#trip=1693701103391,86400001,14000,wx');
+  assert.deepEqual([+f.start,+f.origin,+f.elapsed,+f.zoom],[departure,0,0,7000]);
+  await source(false);
+}
+
 async function testSections(open) {
   const start=1693704740000, wet=85415950, dry=85417950;
   // A malformed link cannot opt in. A valid link inside a closure
@@ -223,6 +308,7 @@ async function testSections(open) {
   assert.deepEqual([+f.incident,+f.metres,+f.speed],[8,42301252,786]);
   f=await move(()=>p.click('#restart'));
   assert.deepEqual([+f.origin,+f.elapsed,+f.metres],[0,0,0]);
+  await testJumps(p,wetFrame);
   await p.close();
 }
 
@@ -253,7 +339,7 @@ async function test(browser) {
   if (focused) {
     await ctx.close();
     assert.deepEqual(errors,[]);
-    console.log('PASS',hosted?'hosted':'offline','section links, controls and Jean replays');
+    console.log('PASS',hosted?'hosted':'offline','section links, controls, Jean replays and history');
     return;
   }
   for (const [name,mm,z,ms] of cases) {
