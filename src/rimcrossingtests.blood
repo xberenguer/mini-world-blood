@@ -1,0 +1,119 @@
+namespace projector
+
+priv fn rim_test_mark(mut raw:[u8],at:u64,ms:u32,key:u32,speed:u8) {
+    std.bytes.store_u32_le_slice(mut raw,at,ms)
+    std.bytes.store_u32_le_slice(mut raw,at+4,key)
+    raw[at+8]=speed
+    raw[at+10]=1
+    raw[at+11]=1
+}
+
+test "Carey holds at the approach, clears the crosswalk, and keeps the next signal" {
+    let data=Vec.filled(RIM_LANES,0u8)
+    for arm in [(1845u64,700048092i64,1260284954u32,1466504912u32,24317u32,29023u32,156u8,1149338895u32,107556u32),
+            (2077,38454978,1218747877,727763436,81945,85545,179,1572758789,144326),
+            (2505,1253167986,1625527875,1165142644,226082,230143,156,1213739737,242780),
+            (2932,1611870736,1424707047,1735115223,916525,920093,179,1291228263,929332)] {
+        let at=RIM_MARKS+12*arm.0
+        rim_test_mark(mut data,at-12,arm.4,arm.2,arm.6)
+        rim_test_mark(mut data,at,arm.5,arm.3,arm.6)
+        rim_test_mark(mut data,at+12,arm.8,arm.7,arm.6)
+        let route=RimRoute{signals:at-12,stops:3,key:arm.1,count:1}
+        let gates=[RimGate{};3]
+        rim_gates(data,route,mut gates)
+        let stop=arm.4.to_i64()
+        let cross=arm.5.to_i64()
+        let down=arm.8.to_i64()
+        assert gates[0].red==0 && gates[0].offset==(stop+arm.2.to_i64()+48500)%95000
+        assert gates[1].red==RIM_SHARED_CROSSING && gates[2].red==0
+        let epoch=1798592400000i64/95000*95000-gates[0].offset
+        let trip=RimPass{ticket:562,stamp:epoch}
+        let previous=0i64
+        let wait=rim_travel(data,route,trip,510,epoch+stop+20000,gates,mut previous)
+        assert wait.clock==stop && wait.brake==256
+        let clear=rim_travel(data,route,trip,510,epoch+stop+60500,gates,mut previous)
+        assert clear.clock>cross+1000 && clear.brake==0
+
+        // Compare with two distinct controls throughout the entire cycle.
+        // Leaving a phantom gate in the inverse lag calculation also fails.
+        rim_test_mark(mut data,RIM_MARKS,arm.4,arm.2,arm.6)
+        rim_test_mark(mut data,RIM_MARKS+12,arm.8,arm.7,arm.6)
+        let reference=RimRoute{signals:RIM_MARKS,stops:2,key:arm.1,count:1}
+        let pair=[RimGate{};2]
+        rim_gates(data,reference,mut pair)
+        assert pair[1].offset==gates[2].offset && pair[1].lag==gates[2].lag
+        let red=false
+        for t in 0i64..95 {
+            let pass=RimPass{ticket:120+t,stamp:epoch+t*1000}
+            for sample in [cross+25000,down+33000,down+70000,down+120000] {
+                let now=pass.stamp+sample
+                let a=rim_travel(data,route,pass,510,now,gates,mut previous)
+                let b=rim_travel(data,reference,pass,510,now,pair,mut previous)
+                assert a.clock==b.clock && a.brake==b.brake
+                if a.clock==down && a.brake==256 {red=true}
+            }
+        }
+        assert red && previous==0
+        let exit=arm.3.to_i64()
+        assert !rim_exit_crossing(data,route,at,exit+1)
+        assert !rim_exit_crossing(data,route,at+12,exit)
+        assert !rim_exit_crossing(data,reference,RIM_MARKS,exit)
+        route.key+=1
+        assert !rim_exit_crossing(data,route,at,exit)
+        route.key=arm.1
+        data[at-2]=2
+        assert !rim_exit_crossing(data,route,at,exit)
+        rim_test_mark(mut data,at-12,arm.4,arm.2+1,arm.6)
+        rim_gates(data,route,mut gates)
+        assert gates[1].red==0 && gates[1].offset==(cross+exit+48500)%95000
+    }
+}
+
+test "Deer Springs and Water Street keep the last vehicle red before their zebra crossings" {
+    let data=Vec.filled(RIM_LANES,0u8)
+    for arm in [(939u64,12359033i64,966580255u32,711748071u32,207884u32,212268u32,134u8,127u8,1u8),
+            (744,1749591853,230886968,171957383,221762,226307,137,156,0)] {
+        let at=RIM_MARKS+12*arm.0
+        rim_test_mark(mut data,at-12,arm.4,arm.2,arm.6)
+        rim_test_mark(mut data,at,arm.5,arm.3,arm.7)
+        data[at-1]=arm.8
+        data[at+11]=arm.8
+        let route=RimRoute{signals:at-12,stops:2,key:arm.1,count:1}
+        let gates=[RimGate{};2]
+        rim_gates(data,route,mut gates)
+        let stop=arm.4.to_i64()
+        let cross=arm.5.to_i64()
+        let bias=arm.2.to_i64()+1000+47500*arm.8.to_i64()
+        assert gates[0].offset==(stop+bias)%95000 && gates[0].red==0
+        assert gates[1].red==RIM_SHARED_CROSSING
+        let epoch=1798592400000i64/95000*95000-gates[0].offset
+        let previous=0i64
+        let trip=RimPass{ticket:791,stamp:epoch}
+        let held=rim_travel(data,route,trip,110,epoch+stop+20000,gates,mut previous)
+        assert held.clock==stop && held.brake==256
+        let free=rim_travel(data,route,trip,110,epoch+stop+60500,gates,mut previous)
+        assert free.clock>cross+1000 && free.brake==0
+
+        // Removing the final crossing wait must match the full approach
+        // clock for every second of a cycle, including both red edges.
+        let approach=RimRoute{signals:at-12,stops:1,key:arm.1,count:1}
+        for t in 0i64..95 {
+            let pass=RimPass{ticket:201+t,stamp:epoch+1000*t}
+            for offset in [0i64,17000,45000,65000,110000] {
+                let now=pass.stamp+cross+offset
+                let a=rim_travel(data,route,pass,110,now,gates,mut previous)
+                let b=rim_travel(data,approach,pass,110,now,gates,mut previous)
+                assert a.clock==b.clock && a.brake==b.brake
+            }
+        }
+        assert previous==0
+        route.count=2
+        rim_gates(data,route,mut gates)
+        assert gates[1].red==0
+        route.count=1
+        route.signals=at
+        route.stops=1
+        rim_gates(data,route,mut gates)
+        assert gates[0].red==0
+    }
+}

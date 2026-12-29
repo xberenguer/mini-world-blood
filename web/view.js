@@ -260,11 +260,14 @@ function present(data) {
   const atEntry = data.view === 1 && data.x === entry?.[1] && data.y === entry?.[2];
   if (region && edgeButton && maxLayer >= 6) {
     // Only a click and a subsequent confirmation can load the region.
-    // Let a drag end first, and leave replay links and tours undisturbed.
+    // The last east-side camera is shared by the old and expanded maps.
+    // A link there can show the smaller city first, then opt into extra
+    // buildings without leaving the selected street or losing its clock.
+    const sharedEast = data.x === 7226 && !!infillEdition;
     const atLimit = (layer >= 2 && data.y === -3328) ||
       (layer >= 3 && (data.y === 4736 || data.x === 7226)) ||
       (layer === 5 && data.x === -12486);
-    const show = layer < 6 && atLimit && data.place === 104 && !atEntry && !waiting &&
+    const show = layer < 6 && atLimit && data.place === 104 && (!atEntry || sharedEast) && !waiting &&
       !deferred && !pointer && !edgeLoad && loading.hidden && error.hidden && !help.open;
     if (edgeButton.hidden === show) edgeButton.hidden = !show;
   }

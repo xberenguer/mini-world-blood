@@ -381,3 +381,29 @@ two through routes leaving Carey. The returning vehicles were unchanged.
 
 Next, compare Deer Springs and Water Street, then check the stop lines
 at Spring Mountain and Sands against actual approach geometry.
+
+### Winter stops and the east-side replay
+
+[Seastrand Park](SEASTRAND.md) has a seasonal tree collection. The
+[traffic notes](REGIONALTRAFFIC.md) explain the final crosswalk checks
+at Deer Springs and Water Street. The [eastern street](EASTBLOCKS.md)
+can now load its extra houses without a detour. A direct replay on the
+old limit offers **Explore farther** after the smaller survey arrives.
+
+On `bdf8aef` all 28 full frames matched on Mac, ARM64 Linux and the
+staged WebAssembly worker. The set includes opening dates, empty and
+occupied lots, both crossings, nighttime and three odd offsets. Both
+native hosts checked 430 ASCII frames. Guarded release tests passed
+1,875 on Mac and 1,870 on Linux. All ten regional files matched after
+conversion. Nine new gallery files and 31 archive examples passed.
+The signed Mac app submitted 96 updates across four sizes in 1.629 s,
+with one submission interval above 25 ms. It restarted at the held view.
+
+In an isolated Chrome session with the new interface and the published
+eastern data, canceling the offer made no regional download. Accepting it
+kept the camera at `7226 1408` and the same clock offset. Both time
+buttons, click to move, animation, resize, live time and Home passed.
+
+Next, check street and hotel changes against the dated evidence on
+Las Vegas Boulevard. Compare east-side building colors to measured
+samples and leave unverified locations on their existing palette.
