@@ -1,0 +1,148 @@
+namespace projector
+
+// Day and night paint for the four west-facing LAX corridors. Positions
+// and dimensions use the registered axes. Short strokes and point lights
+// broaden to subpixel coverage in the airport overview.
+priv fn lax_visible(v:LaView)->bool {
+    if !std.f64.is_finite(v.zoom) || !std.f64.is_finite(v.east) ||
+            !std.f64.is_finite(v.north) || v.zoom<=0.065 || v.zoom>48.0 {return false}
+    let reach=3350.0/v.zoom
+    std.f64.abs(v.east+15417.0)<12000.0+reach && std.f64.abs(v.north+12240.0)<4000.0+reach
+}
+
+@inline
+priv fn lax_interval(s:f64,step:f64)->f64 {
+    std.f64.abs(s-step*std.f64.round(s/step))
+}
+
+@inline
+priv fn lax_bleed(x:f64,y:f64,scale:f64)->f64 {
+    let delta=(x*x+y*y)*scale*scale
+    std.f64.max(0.0,1.0-delta*0.68)+0.30*std.f64.max(0.0,1.0-delta*0.13)
+}
+
+priv fn lax_paint(r:LaxStrip,s:f64,t:f64,k:f64,day:u32)->u32 {
+    let offset=std.f64.abs(t)
+    let margin=r.half-offset
+    let light=(256-day).to_f64()/256.0
+    let end=r.length-s
+    let start=s-r.near
+    let last=end-r.far
+    let stop=std.f64.min(start,last)
+    let ink=twilight(0x747278,0x242733,day)
+    if margin<0.0 {ink=twilight(0x998e80,0x33313a,day)}
+    if margin>0.0 {
+        let wheels=std.f64.max(0.0,1.0-std.f64.abs(offset-4.5)/4.0)
+        let rubber=la_101_taper((stop-90.0)/180.0)*(1.0-la_101_taper((stop-380.0)/600.0))
+        ink=la_101_ink(ink,0x101220,0.30*wheels*rubber)
+    }
+    let paint=0.45-std.f64.abs(margin-1.0)
+    if stop>=0.0 {
+        if stop<46.0 && offset<r.half-1.8 && offset>1.4 {
+            paint=std.f64.max(paint,0.91-lax_interval(offset-2.74,3.66))
+        }
+        if stop>=122.0 && lax_interval(start,60.96)<18.28 {
+            paint=std.f64.max(paint,0.53-offset)
+        }
+        if stop>=290.0 && stop<338.0 {
+            paint=std.f64.max(paint,2.9-std.f64.abs(offset-12.5))
+        }
+    } else if offset<=6.0 {
+        paint=std.f64.max(paint,0.7-lax_interval(stop-1.7*offset,60.96))
+    }
+    if std.f64.abs(stop)<1.8 && margin>0.0 {paint=1.0}
+    ink=la_101_ink(ink,twilight(0xfff9ed,0x677181,day),0.5+k*paint)
+    if light<=0.0 {return ink}
+    let lamp_scale=std.f64.min(k,0.68)
+    let edge=lax_bleed(lax_interval(s,60.96),margin,lamp_scale)
+    let center=lax_bleed(lax_interval(s,15.24),offset,lamp_scale)
+    let red=end<304.8 || (end<914.4 && lax_interval(s,30.48)<7.62)
+    ink=la_101_ink(ink,if red {0xff3824u32} else {0xf3faff},0.92*center*light)
+    ink=la_101_ink(ink,if end<609.6 {0xffbc51u32} else {0xfff5df},edge*light)
+    if margin>=0.0 && stop<9.0 {
+        let dot=lax_bleed(lax_interval(offset,4.57),stop,lamp_scale)
+        ink=la_101_ink(ink,if start<last {0x40ff97u32} else {0xff3926},dot*light)
+    }
+    ink
+}
+
+// Both approaches and their bank of edge lights remain inside a narrow
+// strip. Invert only the sloped working band that can touch pavement.
+priv fn lax_band(mut view:[u32],r:LaxStrip,v:LaView,day:u32)->bool {
+    let a=la_xy(v,r.e,r.n,0.0)
+    let fx=v.zoom*(0.277079*r.de-0.267761*r.dn)
+    let fy= -v.zoom*(0.186376*r.de+0.195327*r.dn)
+    let sx= -v.zoom*(0.277079*r.dn+0.267761*r.de)
+    let sy=v.zoom*(0.186376*r.dn-0.195327*r.de)
+    let inv=1.0/(fx*sy-sx*fy)
+    let k=0.32*v.zoom
+    let half=r.half+6.0
+    let end=if r.arrival { -732.0} else {0.0}
+    let pad=half*std.f64.abs(sx)+1.0
+    let along=half*std.f64.abs(sy-sx*fy/fx)+1.0
+    let x0=std.f64.max(0.0,a.x+fx*r.length-pad).to_i32()
+    let x1=std.f64.min(1280.0,a.x+fx*end+pad+1.0).to_i32()
+    let fade=la_101_taper((v.zoom-0.065)/0.125)
+    let seen=false
+    for x in x0..x1 {
+        let dx=x.to_f64()-a.x
+        let center=a.y+dx*fy/fx
+        let y0=std.f64.max(0.0,center-along).to_i32()
+        let y1=std.f64.min(832.0,center+along+1.0).to_i32()
+        for y in y0..y1 {
+            let dy=y.to_f64()-a.y
+            let s=(dx*sy-dy*sx)*inv
+            let t=(dy*fx-dx*fy)*inv
+            if s<end || s>r.length || std.f64.abs(t)>half {continue}
+            let i=(y*1280+x).to_u64()
+            if s<0.0 {
+                let span=if std.f64.abs(s+305.0)<5.0 {15.0} else {2.1}
+                let dot=lax_bleed(lax_interval(s,30.48),std.f64.max(0.0,std.f64.abs(t)-span),
+                    std.f64.min(k,0.82))
+                la_mix(mut view,i,0xfff1ce,fade*dot*(256-day).to_f64()/256.0)
+            } else {
+                seen=true
+                la_mix(mut view,i,lax_paint(r,s,t,k,day),fade)
+            }
+        }
+    }
+    seen
+}
+
+// The outer runways lead onto paired rapid exits. Keep the first part
+// visible until the aircraft fades before the inner runway crossing.
+priv fn lax_exits(mut view:[u32],r:LaxStrip,v:LaView,day:u32) {
+    let width=std.f64.max(0.68,3.75*v.zoom)
+    let style=LaRegionalStyle{color:twilight(0x908782,0x31313c,day),edge:0,opacity:1.0,
+        radius:width,inner:width,pitch:0.0,lamp:0,light:0.0}
+    for start in [r.exit,r.exit+200.0] {
+        let p=lax_xy(r,start,0.0)
+        let a=la_xy(v,p.x,p.y,0.0)
+        for roll in [28.0f64,56.0,190.0,210.0,230.0] {
+            let q=lax_xy(r,start+roll,lax_turn(r,roll))
+            let b=la_xy(v,q.x,q.y,0.0)
+            let amount=la_101_taper((v.zoom-0.065)/0.125)*la_101_taper((244.0-roll)/54.0)
+            style.opacity=amount
+            style.radius=width
+            style.color=twilight(0x908782,0x31313c,day)
+            la_regional_line(mut view,v,a,b,style,0)
+            style.radius=std.f64.max(0.26,0.12*v.zoom)
+            style.color=twilight(0xffce6d,0x39bb93,day)
+            style.opacity=amount*0.68
+            la_regional_line(mut view,v,a,b,style,0)
+            a=b
+        }
+    }
+}
+
+fn la_lax_runways(mut view:[u32],v:LaView,day:i32)->i32 {
+    if view.len()!=1280*832 || !lax_visible(v) {return 0}
+    let count=0i32
+    let light=std.num.clamp(day,0,256).to_u32()
+    for i in 0u64..4 {
+        let r=lax_strip(i)
+        if r.arrival {lax_exits(mut view,r,v,light)}
+        if lax_band(mut view,r,v,light) {count+=1}
+    }
+    count
+}
