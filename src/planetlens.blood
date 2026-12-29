@@ -84,6 +84,28 @@ fn planet_la(q:EarthView)->LaView {
     LaView{east:g.x-LA_ORIGIN_E.to_f64(),north:g.y-LA_ORIGIN_N.to_f64(),zoom:PLANET_NEAR/q.alt}
 }
 
+// Continuous version of corridor_pin, before its 200 m texture transform.
+// Keep fractional pointer coordinates. Only the ray uses planet_axis. The
+// local survey and the registered Strip both start in sensor coordinates.
+fn planet_grab(q:EarthView,center:MapPin,hit:EarthHit,x:f64,y:f64)->MapPin {
+    if q.alt>=PLANET_LEVEL+150000.0 {return planet_utm(EarthView{lat:hit.lat,lon:hit.lon})}
+    let gain=q.alt/PLANET_NEAR
+    let shift=gate_metres(MapPin{x:x,y:y},MapPin{x:640.0,y:416.0})
+    let local=MapPin{x:center.x+shift.x*gain,y:center.y+shift.y*gain}
+    let here=strip_xy(q.lat,q.lon)
+    here.x+=(x-640.0)*gain
+    here.y+=(y-416.0)*gain
+    let edge=std.f64.max(std.f64.abs(here.x+2560.0)/16384.0,std.f64.abs(here.y)/10752.0)
+    let blend=1.0-roof_curve((edge-1.0)*1.8)
+    if blend>0.0 {
+        let lv=planet_utm(planet_nevada(here.x,here.y,q.alt))
+        local=corridor_mix(local,lv,blend)
+    }
+    if q.alt<=PLANET_LEVEL {return local}
+    let zone=planet_utm(EarthView{lat:hit.lat,lon:hit.lon})
+    corridor_mix(zone,local,1.0-roof_curve((q.alt-PLANET_LEVEL)/150000.0))
+}
+
 fn planet_anchor(q:EarthView,x:f64,y:f64,dx:f64,dy:f64,ratio:f64)->EarthView {
     let alt=std.f64.clamp(q.alt/ratio,PLANET_NEAR,PLANET_FAR)
     if dx==0.0 && dy==0.0 && (q.alt==alt || (x==640.0 && y==416.0)) {
@@ -91,24 +113,59 @@ fn planet_anchor(q:EarthView,x:f64,y:f64,dx:f64,dy:f64,ratio:f64)->EarthView {
         still.alt=alt
         return still
     }
-    // Reverse the very same local transforms used by the city layers.
-    // This also preserves sub-metre grabs during a long pinch.
-    if alt<=PLANET_LEVEL && q.alt<=PLANET_LEVEL {
-        let sx=(x-640.0)*(q.alt-alt)/PLANET_NEAR-dx*alt/PLANET_NEAR
-        let sy=(y-416.0)*(q.alt-alt)/PLANET_NEAR-dy*alt/PLANET_NEAR
-        if std.f64.abs(q.lat-36.1142)<0.94 && std.f64.abs(q.lon+115.1728)<1.14 {
-            let point=strip_xy(q.lat,q.lon)
-            return planet_nevada(point.x+sx,point.y+sy,alt)
-        }
-        if q.lon> -120.0 && q.lon< -114.0 && q.lat>32.0 && q.lat<38.0 {
-            let at=planet_utm(q)
-            let shift=gate_metres(MapPin{x:sx,y:sy},MapPin{})
-            return planet_degrees(at.x+shift.x,at.y+shift.y,alt)
-        }
-    }
     let a=planet_axis(planet_axes(q.alt),x,y)
     let b=planet_axis(planet_axes(alt),x+dx,y+dy)
-    atlas_anchor(q,a.x,a.y,b.x-a.x,b.y-a.y,q.alt/alt)
+    let globe=PLANET_LEVEL+150000.0
+    if q.alt>=globe && alt>=globe {
+        return atlas_anchor(q,a.x,a.y,b.x-a.x,b.y-a.y,q.alt/alt)
+    }
+    // A distant camera may be outside the corridor while the grab is in it.
+    let hit=earth_ray(earth_lens(q),a.x,a.y)
+    if hit.limb<0.0 || hit.lat<30.0 || hit.lat>40.0 || hit.lon< -123.0 || hit.lon> -111.0 {
+        return atlas_anchor(q,a.x,a.y,b.x-a.x,b.y-a.y,q.alt/alt)
+    }
+    let held=if q.alt<globe {planet_grab(q,planet_utm(q),hit,x,y)}
+        else {planet_utm(EarthView{lat:hit.lat,lon:hit.lon})}
+    // Invert the destination ray about the actual grab, even if the
+    // camera started below the blend and ends all the way out in space.
+    let aim=planet_degrees(held.x,held.y,alt)
+    aim.ms=q.ms
+    let dest=atlas_anchor(aim,640.0,416.0,b.x-640.0,b.y-416.0,1.0)
+    if alt>=globe {return dest}
+
+    // In local metres a translation moves the sample by the same amount.
+    // Iterate only the small remaining registration and curvature error.
+    let center=planet_utm(dest)
+    for i in 0i32..12 {
+        let ray=earth_ray(earth_lens(dest),b.x,b.y)
+        if ray.limb<0.0 {break}
+        let at=planet_grab(dest,center,ray,x+dx,y+dy)
+        let e=held.x-at.x
+        let n=held.y-at.y
+        if std.f64.abs(e)<0.000001 && std.f64.abs(n)<0.000001 {break}
+        center.x+=e
+        center.y+=n
+        dest=planet_degrees(center.x,center.y,alt)
+        dest.ms=q.ms
+    }
+    dest
+}
+
+test "A grab holds the same corridor control through both ends of the projection blend" {
+    for start in [planet_nevada(-2560.0,0.0,PLANET_NEAR),planet_degrees(385288.0,3768814.0,PLANET_NEAR),
+            planet_nevada(-22100.0,700.0,PLANET_NEAR)] {
+        let a=corridor_pin(start,earth_lens(start),planet_axes(start.alt),planet_utm(start),1184,64)
+        assert a.x!= -4096.0
+        for h in [103999.9f64,104000.1,179000.0,253999.9,254000.1,420000.0] {
+            let q=planet_anchor(start,1184.0,64.0,32.0,32.0,start.alt/h)
+            let b=corridor_pin(q,earth_lens(q),planet_axes(q.alt),planet_utm(q),1216,96)
+            assert std.f64.abs(b.x-a.x)<0.000005 && std.f64.abs(b.y-a.y)<0.000005
+            let back=planet_anchor(q,1216.0,96.0, -32.0, -32.0,q.alt/start.alt)
+            let c=planet_utm(back)
+            let d=planet_utm(start)
+            assert std.f64.abs(c.x-d.x)<0.001 && std.f64.abs(c.y-d.y)<0.001
+        }
+    }
 }
 
 // Snap the visible middle to the nearest representable Vegas sample.
