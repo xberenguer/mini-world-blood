@@ -1,0 +1,134 @@
+namespace projector
+
+// Private BBD1. Read only with the checked BSN1, VRD1, VST1 and LMD1
+// editions. Source is © OpenStreetMap contributors and USDA NAIP,
+// USGS 3DEP and modified Copernicus Sentinel data. No road graph edits.
+const BOULDER_BYTES:u64=60348
+const BOULDER_CRC:u32=0x7010683e
+
+fn boulder_valid(raw:[u8])->bool {
+    if raw.len()!=BOULDER_BYTES {return false}
+    let header=[0x31444242u32,1798320081,0xc44aa639,0x6cc13521,0x220e5087,
+        0x58053670,0xd7fc0694,16,14990,49150,14,192,384,0,0,0]
+    for i in 0u64..16 {
+        if std.bytes.load_u32_le(raw,i*4)!=header[i] {return false}
+    }
+    if std.bytes.load_u32_le(raw,raw.len()-4)!=BOULDER_CRC ||
+            std.hash.crc32c(raw[..raw.len()-4])!=BOULDER_CRC {return false}
+    let at=384u64
+    let sum=0u64
+    let prev=0u32
+    for i in 0u64..16 {
+        let d=192+i*12
+        let tile=std.bytes.load_u32_le(raw,d)
+        if tile<=prev || (tile&0x00ff00ff)!=0 {return false}
+        prev=tile
+        if 384+4*std.bytes.load_u32_le(raw,d+4).to_u64()!=at {return false}
+        let after=at+4*basin_pair(raw,d+8)
+        if after<=at || after>raw.len()-4 {return false}
+        let hits=boulder_samples(raw,raw[at..after],basin_pair(raw,d+10))
+        if hits==0 {return false}
+        sum+=hits
+        at=after
+    }
+    at==raw.len()-4 && sum==49150
+}
+
+// Reject overlaps and row wraps before using any run as a tile index.
+// A nonempty tile must account for every retained relief sample.
+priv fn boulder_samples(raw:[u8],runs:[u8],retained:u64)->u64 {
+    if raw.len()<192 || runs.len()%4!=0 {return 0}
+    let limit=0u64
+    let need=0u64
+    let hits=0u64
+    let at=0u64
+    while at<runs.len() {
+        let start=basin_pair(runs,at)
+        let n=runs[at+2].to_u64()+1
+        let code=runs[at+3].to_u64()
+        if start<limit || start%256+n>256 || code<16 || code>=240 || code%16==0 {return 0}
+        if raw[69+8*(code/16)]!=0 {need+=n}
+        hits+=n
+        limit=start+n
+        at+=4
+    }
+    if need==retained {hits} else {0}
+}
+
+// Pass true only after LMD1 succeeded on the original ridge and the
+// original basin was validated. The caller has checked both road files.
+fn boulder_load(registered:bool,roads:[u8],streets:[u8])->Vec<u8> needs {std.sys.Fs} {
+    if !registered || streets.len()!=2567228 || !valley_street_pair(streets,roads) ||
+            std.bytes.load_u32_le(streets,8)!=0xd7fc0694 {return Vec.filled(0,0u8)}
+    let file=try {std.sys.Fs.read_regular_bounded_nofollow("boulder.bin",BOULDER_BYTES)?}
+        catch {std.sys.IoError{..}=>return Vec.filled(0,0u8)}
+    if !boulder_valid(file.view_of()) {return Vec.filled(0,0u8)}
+    std.bytes.Bytes.into_vec(move file)
+}
+
+// Capture unpainted relief only under graded ground and the launch.
+// All other tiles have zero retained samples. This is temporary per tile.
+struct BoulderBase {
+    first:u64=0,after:u64=0
+    relief:Vec<u32>=Vec.with_capacity<u32>(0)
+}
+
+fn boulder_begin(out:[u32],raw:[u8],x:i32,y:i32,level:i32)->BoulderBase {
+    if raw.len()!=BOULDER_BYTES || level<=0 || x<12032 || x>13312 || y< -4608 ||
+            y> -3584 || out.len()!=65536 {return BoulderBase{}}
+    for i in 0u64..16 {
+        let d=192+i*12
+        if basin_pair(raw,d).to_i32()!=x || basin_pair(raw,d+2).to_i32()-65536!=y {continue}
+        let at=384+4*std.bytes.load_u32_le(raw,d+4).to_u64()
+        let after=at+4*basin_pair(raw,d+8)
+        let count=basin_pair(raw,d+10)
+        let b=BoulderBase{first:at,after:after,relief:Vec.with_capacity<u32>(count)}
+        if count==0 {return b}
+        while at<after {
+            if raw[69+8*(raw[at+3].to_u64()/16)]!=0 {
+                let start=basin_pair(raw,at)
+                let last=start+raw[at+2].to_u64()+1
+                for k in start..last {b.relief.push(out[k])}
+            }
+            at+=4
+        }
+        return b
+    }
+    BoulderBase{}
+}
+
+// After basin_section, before rim details, permanent lamps, lots or docks.
+// out already holds its own live shadow. Expose only the two new inputs.
+// Mix toward the original lit sample at dusk. Never synthesize a lamp.
+fn boulder_finish(mut out:[u32],raw:[u8],b:BoulderBase,profile:[u8],
+        shade:[u8],lots:[u8],l:BasinLight) {
+    if b.first==0 || l.level<=0 || raw.len()!=BOULDER_BYTES || out.len()!=65536 ||
+            shade.len()!=16384 || (lots.len()!=0 && lots.len()!=65536) ||
+            (profile.len()!=0 && profile.len()<65536) {return}
+    let at=b.first
+    let next=0u64
+    while at<b.after {
+        let start=basin_pair(raw,at)
+        let last=start+raw[at+2].to_u64()+1
+        let code=raw[at+3].to_u32()
+        let p=64+8*(code/16).to_u64()
+        let day=std.bytes.load_u32_le(raw,p)
+        let weight=(raw[p+4].to_u32()*(code%16)+7)/15
+        let keep=raw[p+5].to_u32()
+        let earth=(keep*l.level.to_u32()+32768)>>16
+        for k in start..last {
+            let base=0u32
+            if keep!=0 {base=b.relief[next];next+=1}
+            if profile.len()!=0 && profile[k]!=0 {continue}
+            let lot=if lots.len()!=0 {lots[k]} else {0u8}
+            if lot>=128 {continue}
+            let cast=shade[(k/512)*128+(k%256)/2]
+            let ink=out[k]
+            let paint=basin_expose(day,1,cast,lot,l)
+            if l.level<65536 {paint=sun_pixel(paint,ink,l.sky)}
+            if earth!=0 {paint=twilight(basin_expose(base,0,cast,lot,l),paint,earth)}
+            out[k]=twilight(paint,ink,weight)
+        }
+        at+=4
+    }
+}
