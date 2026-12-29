@@ -91,7 +91,9 @@ opens longer gaps. Speed is assumed at 20.8–30.6 m/s depending on
 section and lane. A continuous distance clock preserves vehicle order
 through speed changes. The [Barstow crossing](BARSTOW.md) keeps its
 two lane centres even with weather off. Only the archived closure minute
-adds a northbound merge. The model has no live congestion input.
+adds a northbound merge. [North of Jean](JEAN.md), a measured September
+2023 slowdown changes speeds and spacing for one quarter-hour. The model
+has no live congestion input.
 
 ## Reproduce the checks
 
