@@ -1,0 +1,137 @@
+namespace projector
+
+test "LA orbit joined pass gates the exact local mesh and registered inputs" {
+    let sites=500u64*375
+    for z in [0.01325f64,0.015,0.018,0.019,0.02095,0.021,0.029,0.012] {
+        let q=planet_town(LaView{zoom:z})
+        let lens=earth_lens(q)
+        let axes=planet_axes(q.alt)
+        let f=la_orbit_join(q,lens,axes,sites,LA_BASIN_BYTES)
+        let inside=z>PLANET_NEAR/PLANET_LA_LIMIT && z<0.021
+        assert (f.live<1.0)==inside
+        if inside {
+            assert f.live==planet_fade(PLANET_NEAR/q.alt,true)
+            assert f.air==0.0 && f.a.g.step==256 && f.mix==0 && f.width==6800.0
+        }
+        assert la_orbit_join(q,lens,axes,0,LA_BASIN_BYTES).live==1.0
+        assert la_orbit_join(q,lens,axes,sites,LA_BASIN_BYTES-1).live==1.0
+    }
+    let away=EarthView{lat:36.1,lon: -115.2,alt:167000.0}
+    assert la_orbit_join(away,earth_lens(away),planet_axes(away.alt),sites,LA_BASIN_BYTES).live==1.0
+}
+
+test "LA orbit joined pass uses only provably opaque whole cells" {
+    let bad=MapPin{x: -4096.0,y: -4096.0}
+    let c=MapPin{x:334.0,y:1345.0}
+    assert la_orbit_zone(c,bad,c,c)== -1
+    assert la_orbit_box(33.5,400.0,1200.0,1450.0)==0
+    assert la_orbit_box(100.0,605.5,1200.0,1450.0)==0
+    assert la_orbit_box(100.0,400.0,1153.5,1450.0)==0
+    assert la_orbit_box(100.0,400.0,1200.0,1565.5)==0
+    let ground=Corridor{}
+    for v in [LaView{zoom:0.018},LaView{east:38012.73,north: -28451.19,zoom:0.018}] {
+        let q=planet_town(v)
+        corridor_mesh(mut ground,q)
+        let lens=earth_lens(q)
+        let axes=planet_axes(q.alt)
+        let center=planet_utm(q)
+        let cells=0i32
+        for j in 0u64..27 {
+            for i in 0u64..41 {
+                let k=j*41+i
+                let p=corridor_pin(q,lens,axes,center,i.to_i32()*32,j.to_i32()*32)
+                assert p.x==ground.mesh[k].x && p.y==ground.mesh[k].y
+                if j==26 || i==40 {continue}
+                let a=ground.mesh[k+1]
+                let b=ground.mesh[k+41]
+                let d=ground.mesh[k+42]
+                if la_orbit_zone(p,a,b,d)!=1 {continue}
+                cells+=1
+                for corner in [p,a,b,d] {
+                    let u=200.0*(corner.x+0.5)
+                    let w=200.0*(corner.y-1119.5)
+                    assert u>6800.0 && u<121200.0 && w>6800.0 && w<89200.0
+                }
+            }
+        }
+        assert cells>100 && cells<400
+    }
+}
+
+test "LA orbit joined pass preserves all 81 distant RGB values before the existing stretch" {
+    let sky=[0u32;9]
+    let grid=[0u32;81]
+    for k in 0u64..24 {
+        for i in 0u64..9 {
+            sky[i]=((k*1357911+i*i*2374521+i*77)&0xffffff).to_u32()|0xd1000000
+        }
+        planet_sky_grid(mut grid,sky)
+        for y in 0u64..9 {
+            for x in 0u64..9 {
+                assert grid[y*9+x]==planet_distant(sky,x,y)
+            }
+        }
+    }
+}
+
+test "LA orbit joined pass matches the old pixel sampler through the feather and rounding carries" {
+    let q=planet_town(LaView{zoom:0.018})
+    let f=la_orbit_join(q,earth_lens(q),planet_axes(q.alt),187500,LA_BASIN_BYTES)
+    let o=LaOrbit{ink:Vec.filled(500*375,0u32),slot:q.ms/10000}
+    for i in 0u64..o.ink.len() {
+        o.ink[i]=((i*732919+i*i*1781)&0xffffff).to_u32()|((i%65).to_u32()<<24)
+    }
+    let out=Vec.filled(32*1280,0xfeedbeefu32)
+    for a in [MapPin{x:300.0,y:1400.0},MapPin{x: -5.0,y:1148.0},
+            MapPin{x:598.0,y:1561.0},MapPin{x:80.0,y:1154.0},
+            MapPin{x:637.9,y:1462.9},MapPin{x:340.0,y:1586.0}] {
+        let b=MapPin{x:a.x+24.0,y:a.y+8.25}
+        let c=MapPin{x:a.x-17.0,y:a.y+29.625}
+        let d=MapPin{x:a.x+7.75,y:a.y+38.4375}
+        let zone=la_orbit_zone(a,b,c,d)
+        assert zone>=0
+        for j in 0u64..32 {
+            for i in 0u64..32 {out[17+j*1280+i]=(i*100399+j*12271).to_u32()}
+        }
+        la_orbit_patch(mut out,mut o,[],q.ms,f,17,a,b,c,d,zone)
+        for j in 0u64..32 {
+            let row=17+j*1280
+            assert out[row-1]==0xfeedbeef && out[row+32]==0xfeedbeef
+            let left=corridor_mix(a,c,j.to_f64()/32.0)
+            let right=corridor_mix(b,d,j.to_f64()/32.0)
+            for i in 0u64..32 {
+                let p=corridor_mix(left,right,i.to_f64()/32.0)
+                let old=la_orbit_pixel(o.ink,f,p,(i*100399+j*12271).to_u32())
+                assert out[row+i]==old
+            }
+        }
+    }
+    for f0 in [0.0f64,0.499999,0.5,0.500001,255.499999,255.5,255.500001,255.999999] {
+        let p=MapPin{x:(25728.0+f0)/200.0-0.5,y:(51328.0+f0)/200.0+1119.5}
+        assert la_orbit_interior(o.ink,p)==la_orbit_pixel(o.ink,f,p,0x4c153c)
+    }
+}
+
+test "LA orbit joined pass preserves truncated live coordinates and both RGB rounding stages" {
+    let src=Vec.filled(1280*8,0u32)
+    for i in 0u64..src.len() {src[i]=((i*67189+i*i*23017)&0xffffff).to_u32()|0x88000000}
+    let under=[0x7f234190u32;34]
+    let out=[0xdeadbeefu32;34]
+    let a=MapPin{x:1278.99999999,y:6.9999999}
+    let b=MapPin{x:0.0,y:0.0}
+    for k in [0u32,1,63,127,128,192,254,255,256] {
+        planet_basin_span(mut out,src,under,1,LaView{},a,b,1,k.to_f64()/256.0,6800.0,k)
+        assert out[0]==0xdeadbeef && out[33]==0xdeadbeef
+        for i in 0u64..32 {
+            let p=corridor_mix(a,b,i.to_f64()/32.0)
+            let x=p.x.to_u64()
+            let y=p.y.to_u64()
+            let u=((p.x-x.to_f64())*256.0).to_u32()
+            let v=((p.y-y.to_f64())*256.0).to_u32()
+            let at=1280*y+x
+            let old=corridor_texel(src[at],src[at+1],src[at+1280],src[at+1281],u,v)
+            assert planet_basin_texel(src,p)==old
+            assert out[1+i]==twilight(old,under[1+i],k)
+        }
+    }
+}

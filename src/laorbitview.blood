@@ -215,3 +215,88 @@ fn la_orbit_under(mut out:[u32],mut o:LaOrbit,data:[u8],q:EarthView) {
         j+=hop
     }
 }
+
+// Only the local, fully resolved 256 m grid uses this path. Reproduce
+// the visibility gates of la_orbit_under. A live value of 1 declines
+// the join, including the limiting case where fade rounded up to one.
+priv fn la_orbit_join(q:EarthView,lens:EarthLens,axes:PlanetAxes,sites:u64,bytes:u64)->LaOrbitFilter {
+    let off=LaOrbitFilter{live:1.0}
+    if sites==0 || bytes!=LA_BASIN_BYTES || q.alt<=PLANET_NEAR/0.021 ||
+            q.alt>=PLANET_LA_LIMIT {return off}
+    let f=la_orbit_field(q,lens,axes)
+    if f.left!=0 || f.top!=0 || f.right!=1280 || f.bottom!=832 ||
+            f.hop!=32 || f.limb<0.4 {return off}
+    let center=planet_utm(q)
+    if std.f64.abs(center.x-384000.0)>64000.0+q.alt ||
+            std.f64.abs(center.y-3760000.0)>48000.0+q.alt {return off}
+    let style=la_orbit_filter(q,f)
+    if style.air!=0.0 || style.mix!=0 || style.width!=6800.0 ||
+            style.a.g.base!=0 || style.a.g.step!=256 ||
+            style.a.g.w!=500 || style.a.g.h!=375 {return off}
+    style
+}
+
+// Bounds in MJC1 cell coordinates. The edge is 6800 / 200 = 34 cells.
+// A common exterior half-plane rejects the entire patch. All four
+// corners must be strictly inside the opaque core to discard its base.
+@inline
+priv fn la_orbit_box(left:f64,right:f64,top:f64,bottom:f64)->i32 {
+    if right< -0.500001 || left>639.500001 || bottom<1119.499999 || top>1599.500001 {return -1}
+    if left>33.500001 && right<605.499999 && top>1153.500001 && bottom<1565.499999 {return 1}
+    0
+}
+
+priv fn la_orbit_zone(a:MapPin,b:MapPin,c:MapPin,d:MapPin)->i32 {
+    if !corridor_cell(a,b,c,d) {return -1}
+    la_orbit_box(std.f64.min(std.f64.min(a.x,b.x),std.f64.min(c.x,d.x)),
+        std.f64.max(std.f64.max(a.x,b.x),std.f64.max(c.x,d.x)),
+        std.f64.min(std.f64.min(a.y,b.y),std.f64.min(c.y,d.y)),
+        std.f64.max(std.f64.max(a.y,b.y),std.f64.max(c.y,d.y)))
+}
+
+// In the opaque interior there is no partial last texel, haze, or
+// residual colour from below. Quantize exactly as la_orbit_texel.
+// A fraction rounding to 256 selects the adjacent texel at weight 0.
+@inline(always)
+priv fn la_orbit_interior(ink:[u32],p:MapPin)->u32 {
+    let u=200.0*(p.x+0.5)
+    let v=200.0*(p.y-1119.5)
+    let x=((u/256.0-0.5)*256.0+0.5).to_u32()
+    let y=((v/256.0-0.5)*256.0+0.5).to_u32()
+    let at=(500*(y>>8)+(x>>8)).to_u64()
+    corridor_texel(ink[at],ink[at+1],ink[at+500],ink[at+501],x&255,y&255)
+}
+
+// The same pair of vertical interpolations precedes every horizontal
+// interpolation as in la_orbit_under. Preserve its lazy ten-second light
+// update and the full per-pixel feather wherever the bounds are mixed.
+priv fn la_orbit_patch(mut out:[u32],mut o:LaOrbit,data:[u8],ms:i64,f:LaOrbitFilter,
+        at:u64,nw:MapPin,ne:MapPin,sw:MapPin,se:MapPin,zone:i32) {
+    for j in 0u64..32 {
+        let t=j.to_f64()/32.0
+        let a=corridor_mix(nw,sw,t)
+        let b=corridor_mix(ne,se,t)
+        let full=zone>0
+        if !full {
+            let left=std.f64.min(a.x,b.x)
+            let right=std.f64.max(a.x,b.x)
+            let top=std.f64.min(a.y,b.y)
+            let bottom=std.f64.max(a.y,b.y)
+            if right< -0.5 || left>=639.5 || bottom<1119.5 || top>=1599.5 {continue}
+            full=la_orbit_box(left,right,top,bottom)>0
+        }
+        if o.slot!=ms/10000 {la_orbit_time(mut o,data,ms)}
+        let row=at+j*1280
+        if full {
+            for i in 0u64..32 {
+                let p=corridor_mix(a,b,i.to_f64()/32.0)
+                out[row+i]=la_orbit_interior(o.ink,p)
+            }
+        } else {
+            for i in 0u64..32 {
+                let p=corridor_mix(a,b,i.to_f64()/32.0)
+                out[row+i]=la_orbit_pixel(o.ink,f,p,out[row+i])
+            }
+        }
+    }
+}
