@@ -1,0 +1,256 @@
+namespace projector
+
+// MGD1, native ridge knots only. Each optional grid is bound to the
+// original ridge and the corrected LMD1 shore. See docs/MEADGROUND.md.
+const MEAD_H_SIZE:u64=3943206
+const MEAD_C_SIZE:u64=1481766
+const MEAD_MATERIALS:u64=32+256*4
+const MEAD_GROUND_SHORE:u32=0x6cc13521
+
+priv fn mead_ground_header(data:[u8],h:bool)->bool {
+    if data.len()<32 || std.bytes.load_u32_le(data,0)!=0x3144474d ||
+        std.bytes.load_u32_le(data,20)!=0x00020004 ||
+        std.bytes.load_u32_le(data,24)!=RIDGE_GRID_CRC ||
+        std.bytes.load_u32_le(data,28)!=MEAD_GROUND_SHORE {return false}
+    // Origins (11264,-5120) and (11008,-8448) are signed strip_xy.
+    std.bytes.load_u32_le(data,4)==(if h {11264u32} else {11008}) &&
+        std.bytes.load_u32_le(data,8)==(if h {0xffffec00u32} else {0xffffdf00}) &&
+        std.bytes.load_u32_le(data,12)==(if h {641u32} else {385}) &&
+        std.bytes.load_u32_le(data,16)==(if h {1025u32} else {641})
+}
+
+fn mead_ground_valid(data:[u8],h:bool)->bool {
+    data.len()==(if h {MEAD_H_SIZE} else {MEAD_C_SIZE}) && mead_ground_header(data,h) &&
+        std.hash.crc32c(data)==(if h {0xb62c8e10u32} else {0x9b7a0e52})
+}
+
+// Called only after mead_shore succeeds. No access to the mutable ridge.
+fn mead_ground_read(h:bool)->Vec<u8> needs {std.sys.Fs,std.sys.Stdio} {
+    let file=if h {"H-ridge.bin"} else {"C-ridge.bin"}
+    let size=if h {MEAD_H_SIZE} else {MEAD_C_SIZE}
+    let data=try {std.sys.Fs.read_regular_bounded_nofollow(file,size)?}
+        catch {std.sys.IoError{..}=>return Vec.filled(0,0u8)}
+    if !mead_ground_valid(data.view_of(),h) {
+        std.sys.Stdio.eprintln("Lake Mead · using regional ground · incompatible ${file}")
+        return Vec.filled(0,0u8)
+    }
+    std.sys.Stdio.eprintln("Lake Mead · ${file} · USGS 3DEP · USDA NAIP 2024 · modified Copernicus Sentinel data 2026")
+    std.bytes.Bytes.into_vec(move data)
+}
+
+@derive(Copy)
+struct MeadRows {
+    first:u64=0,pitch:u64=0,step:u64=0,hemenway:bool=false
+}
+
+// One selection per 256-square source tile. Include the 65th column
+// and 129th row shared with adjacent tiles. The internal perimeter is
+// already feathered to zero. Preserve Hemenway's east map-edge guard.
+fn mead_rows(u:i32,v:i32,h:u64,c:u64)->MeadRows {
+    if h==MEAD_H_SIZE && u>=7552 && u<=8128 && v>=2816 && v<=3712 {
+        return MeadRows{first:MEAD_MATERIALS+6*((v-2816)*641+u-7552).to_u64(),
+            pitch:6*641,step:6,hemenway:true}
+    }
+    if c==MEAD_C_SIZE && u>=7488 && u<=7808 && v>=1152 && v<=1664 {
+        return MeadRows{first:MEAD_MATERIALS+6*((v-1152)*385+u-7488).to_u64(),
+            pitch:6*385,step:6}
+    }
+    MeadRows{}
+}
+
+@inline
+priv fn mead_grade(code:u8)->f64 {
+    let d=code.to_i32()-128
+    if d>96 {return 1.5+(d-96).to_f64()*0.125}
+    if d< -96 {return -1.5+(d+96).to_f64()*0.125}
+    d.to_f64()/64.0
+}
+
+@inline
+priv fn mead_diffuse(data:[u8],at:u64)->u32 {
+    let p=32+4*data[at+1].to_u64()
+    let y=data[at].to_u32()
+    let r=(y*data[p].to_u32()+64)>>7
+    let g=(y*data[p+1].to_u32()+64)>>7
+    let b=(y*data[p+2].to_u32()+64)>>7
+    (r<<16)|(g<<8)|b
+}
+
+// The measured mineral already includes its diffuse brightness. Retain
+// the existing vegetation curves, shrub gain and snow response. Local
+// dispersion (byte 3) describes the variation already present in tone.
+@inline
+priv fn mead_season(soil:u32,k:i32,c:u32,s:RidgeSeason)->u32 {
+    let body=soil
+    if (c&31)!=0 {
+        let leaf=((c>>5)&15).to_f64()*0.038
+        let green=0.42*s.green+0.58*leaf
+        if green>0.085 {
+            let shrub=if k==2 || k==10 {0x58652cu32} else {0x585c3e}
+            let gain=std.f64.clamp(1.0+((c>>9).to_f64()-3.2)*0.068,0.83,1.19)
+            body=desert_tint(body,brighten(shrub,(gain*256.0).to_u32()),(green-0.085)*3.4)
+        }
+    } else {
+        let green=desert_fraction(s.green)
+        let gain=std.f64.clamp(1.0+(s.albedo-4.0)*0.035,0.87,1.12)
+        let target=if k==1 {0x555f32u32} else if k==5 {0x78804b} else {0x607332}
+        let density=if k==1 {(green-0.065)*2.8} else if k==5 {(green-0.06)*2.5} else {(green-0.08)*2.2}
+        if density>0.0 {body=desert_tint(body,brighten(target,(gain*256.0).to_u32()),density)}
+    }
+    if s.snow>0.0 {body=desert_tint(body,0xe4eaed,s.snow*1.12)}
+    body
+}
+
+@derive(Copy)
+struct MeadSurface {body:u32,east:f64,north:f64}
+
+// The caller retains the actual height, night exposure, clock and
+// visibility ray. An empty record reaches the original soil unchanged.
+@inline(always)
+fn mead_surface(data:[u8],at:u64,k:i32,z:i32,c:u32,s:RidgeSeason,east:f64,north:f64)->MeadSurface {
+    if at>=MEAD_MATERIALS && (k==1 || k==2 || k==5 || k==10) && at<data.len() &&
+            data.len()-at>=6 && data[at+2]!=0 && data[at+1]!=0 {
+        let weight=data[at+2].to_u32()
+        let body=mead_season(mead_diffuse(data,at),k,c,s)
+        if weight<255 {body=twilight(body,ridge_soil(k,z,c,s),weight+(weight>>7))}
+        let a=east
+        let b=north
+        if data[at+4]!=0 && data[at+5]!=0 {
+            let e=mead_grade(data[at+4])
+            let n=mead_grade(data[at+5])
+            if weight==255 {a=e;b=n} else {
+                let t=weight.to_f64()/255.0
+                a=ridge_lerp(a,e,t)
+                b=ridge_lerp(b,n,t)
+            }
+        }
+        return MeadSurface{body:body,east:a,north:b}
+    }
+    MeadSurface{body:ridge_soil(k,z,c,s),east:east,north:north}
+}
+
+test "Mead ground binds native registration to the ridge, shore and payload" {
+    let header=[0u8;32]
+    for item in [(0u64,0x3144474du32),(4,11264),(8,0xffffec00),(12,641),(16,1025),
+            (20,0x00020004),(24,RIDGE_GRID_CRC),(28,MEAD_GROUND_SHORE)] {
+        std.bytes.store_u32_le_slice(mut header,item.0,item.1)
+    }
+    assert mead_ground_header(header,true) && !mead_ground_header(header,false)
+    assert !mead_ground_valid(header,true) && !mead_ground_header(header[..31],true)
+    for item in [(4u64,11008u32),(8,0xffffdf00),(12,385),(16,641)] {
+        std.bytes.store_u32_le_slice(mut header,item.0,item.1)
+    }
+    assert mead_ground_header(header,false) && !mead_ground_header(header,true)
+    for i in 0u64..32 {
+        let bad=header
+        bad[i]=bad[i]^1
+        assert !mead_ground_header(bad,false)
+    }
+    let wrong=Vec.filled(MEAD_C_SIZE,0u8)
+    for i in 0u64..32 {wrong[i]=header[i]}
+    assert !mead_ground_valid(wrong,false)
+}
+
+test "Mead ground selects 80 and 30 full tiles with identical shared edge addresses" {
+    let h=0i32
+    let c=0i32
+    for y in 0i32..84 {
+        for x in 0i32..128 {
+            let u=x*64
+            let v=y*128
+            let row=mead_rows(u,v,MEAD_H_SIZE,MEAD_C_SIZE)
+            if row.step==0 {
+                assert row.first==0 && row.pitch==0
+                continue
+            }
+            if row.hemenway {h+=1} else {c+=1}
+            let end=if row.hemenway {MEAD_H_SIZE} else {MEAD_C_SIZE}
+            assert row.step==6 && row.first>=MEAD_MATERIALS
+            assert row.first+128*row.pitch+65*row.step<=end
+            let right=mead_rows(u+64,v,MEAD_H_SIZE,MEAD_C_SIZE)
+            let below=mead_rows(u,v+128,MEAD_H_SIZE,MEAD_C_SIZE)
+            if right.step!=0 {assert right.first==row.first+64*row.step}
+            if below.step!=0 {assert below.first==row.first+128*row.pitch}
+            if right.step==0 && below.step==0 {assert row.first+128*row.pitch+65*row.step==end}
+        }
+    }
+    assert h==80 && c==30
+    assert mead_rows(7552,2816,MEAD_H_SIZE,0).first==MEAD_MATERIALS
+    assert mead_rows(7488,1152,0,MEAD_C_SIZE).first==MEAD_MATERIALS
+    assert mead_rows(7552,2816,MEAD_H_SIZE-1,MEAD_C_SIZE).step==0
+    assert mead_rows(7488,1152,MEAD_H_SIZE,MEAD_H_SIZE).step==0
+    assert mead_rows(8129,3712,MEAD_H_SIZE,0).step==0
+    assert mead_rows(7808,1665,0,MEAD_C_SIZE).step==0
+}
+
+test "Mead ground keeps surveyed tone, grade sign and missing dry bed slopes" {
+    let bank=[0u8;1074]
+    for p in [(127u64,0x006e7e8cu32),(128,0x006e7e8e),(125,0x006f7f89)] {
+        std.bytes.store_u32_le_slice(mut bank,32+4*p.0,p.1)
+    }
+    let samples=[161u8,127,255,3,125,127,206,128,255,24,0,0,174,125,255,35,0,0]
+    for i in 0u64..18 {bank[1056+i]=samples[i]}
+    let dry=RidgeSeason{}
+    let a=mead_surface(bank,1056,5,346,31,dry,0.5,0.25)
+    let b=mead_surface(bank,1062,5,329,0,dry,0.5,0.25)
+    let c=mead_surface(bank,1068,5,329,31,dry,0.5,0.25)
+    assert a.body==0xb09e8a && b.body==0xe5cbb1 && c.body==0xbaad97
+    assert a.east== -0.046875 && a.north== -0.015625
+    assert b.east==0.5 && b.north==0.25 && c.east==0.5 && c.north==0.25
+    let morning=MojaveSun{east:0.8,up:0.6}
+    let evening=MojaveSun{east: -0.8,up:0.6}
+    assert mojave_incidence(morning,a.east,a.north)>mojave_incidence(evening,a.east,a.north)
+    assert mead_grade(1)== -5.375 && mead_grade(255)==5.375 && mead_grade(128)==0.0
+    assert mead_grade(32)== -1.5 && mead_grade(224)==1.5
+    for i in 1i32..255 {assert mead_grade(i.to_u8())<mead_grade((i+1).to_u8())}
+}
+
+test "Mead ground leaves water, developed terrain, unsupported and empty sites unchanged" {
+    let bank=[0u8;1062]
+    std.bytes.store_u32_le_slice(mut bank,36,0x00808080)
+    bank[1056]=173
+    bank[1057]=1
+    bank[1058]=255
+    bank[1060]=155
+    bank[1061]=60
+    let s=RidgeSeason{green:0.23,albedo:4.0,snow:0.12}
+    for k in 0i32..16 {
+        let old=ridge_soil(k,348,1927,s)
+        let missing=mead_surface([],0,k,348,1927,s,0.25,0.125)
+        let short=mead_surface(bank[..1061],1056,k,348,1927,s,0.25,0.125)
+        assert missing.body==old && short.body==old
+        if k==1 || k==2 || k==5 || k==10 {continue}
+        let keep=mead_surface(bank,1056,k,348,1927,s,0.25,0.125)
+        assert keep.body==old && keep.east==0.25 && keep.north==0.125
+    }
+    bank[1058]=0
+    let empty=mead_surface(bank,1056,5,348,1927,s,0.25,0.125)
+    assert empty.body==ridge_soil(5,348,1927,s) && empty.east==0.25 && empty.north==0.125
+}
+
+test "Mead ground feathers both derivatives and retains seasonal cover without double gain" {
+    let bank=[0u8;1062]
+    std.bytes.store_u32_le_slice(mut bank,36,0x00808080)
+    bank[1056]=171
+    bank[1057]=1
+    bank[1058]=85
+    bank[1060]=160
+    bank[1061]=112
+    let dry=RidgeSeason{albedo:4.0}
+    let old=ridge_soil(5,370,31,dry)
+    let edge=mead_surface(bank,1056,5,370,31,dry,0.125,0.125)
+    assert edge.body==twilight(0xababab,old,85)
+    assert edge.east==0.25 && edge.north==0.0
+    bank[1058]=255
+    for c in [0u32,31,3615] {
+        let full=mead_surface(bank,1056,5,370,c,dry,0.125,0.125)
+        assert full.body==0xababab && full.east==0.5 && full.north== -0.25
+        bank[1059]=247
+        assert mead_surface(bank,1056,5,370,c,dry,0.0,0.0).body==full.body
+        let summer=RidgeSeason{green:1.0,albedo:4.0}
+        for k in [1i32,2,5,10] {
+            assert mead_season(full.body,k,c,summer)==ridge_soil(k,370,c,summer)
+            assert mead_season(full.body,k,c,RidgeSeason{snow:1.0})==0xe4eaed
+        }
+    }
+}
