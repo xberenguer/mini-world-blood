@@ -1,0 +1,102 @@
+namespace projector
+
+// Independent hourly GFS percentages and companion GOES-West observations.
+// See docs/world/EARTHCLOUDS.md. Times on the wire are unsigned UTC seconds.
+const EARTH_MODEL_BYTES:u64=1038308
+const EARTH_MASK_BYTES:u64=61508
+const EARTH_MAX_CLOUDS:u64=8
+
+@inline
+priv fn earth_cloud_word(b:[u8],k:u64)->i64 {
+    std.bytes.load_u32_le(b,k*4).to_i64()
+}
+
+priv fn earth_cloud_valid(b:[u8],model:bool)->bool {
+    let n=if model {EARTH_MODEL_BYTES} else {EARTH_MASK_BYTES}
+    if b.len()!=n {return false}
+    let expected=if model {[0x314c4345u32,1038308,4326,1440,721,4,1,1]}
+        else {[0x314d4345u32,61508,4326,384,160,4,1,18]}
+    for i in 0u64..8 {
+        if std.bytes.load_u32_le(b,4*i)!=expected[i] {return false}
+    }
+    let request=earth_cloud_word(b,8)
+    let start=earth_cloud_word(b,9)
+    let end=earth_cloud_word(b,10)
+    let origin=earth_cloud_word(b,11)
+    let arrival=earth_cloud_word(b,12)
+    if origin<=0 || arrival<origin || arrival>request || request<start || request>=end ||
+            earth_cloud_word(b,13)>1 {return false}
+    if model {
+        if origin%21600!=0 || start%3600!=0 || start<origin || start-origin>39600 ||
+                end-start!=3600 || earth_cloud_word(b,14)!=0 || earth_cloud_word(b,15)!=0 {return false}
+    } else if start<=origin || start-origin>300 || arrival<start || end-start!=1201 ||
+            earth_cloud_word(b,14)!=1420 || earth_cloud_word(b,15)!=144 {return false}
+    if std.hash.crc32c(b[..n-4])!=std.bytes.load_u32_le(b,n-4) {return false}
+    let valid=false
+    for i in 64u64..n-4 {
+        if b[i]<=100 {valid=true}
+        else if model || b[i]!=255 {return false}
+    }
+    if model {
+        // There is only one location at each pole, irrespective of longitude.
+        for i in 1u64..1440 {
+            if b[64+i]!=b[64] || b[n-1444+i]!=b[n-1444] {return false}
+        }
+    }
+    valid
+}
+
+priv fn earth_cloud_series(b:[u8],model:bool)->bool {
+    let n=if model {EARTH_MODEL_BYTES} else {EARTH_MASK_BYTES}
+    if b.len()==0 || b.len()%n!=0 || b.len()>EARTH_MAX_CLOUDS*n {return false}
+    let last=0i64
+    for j in 0u64..b.len()/n {
+        let slice=b[j*n..j*n+n]
+        let t=earth_cloud_word(slice,8)
+        if t<=last || !earth_cloud_valid(slice,model) {return false}
+        last=t
+    }
+    true
+}
+
+fn earth_models_valid(b:[u8])->bool {earth_cloud_series(b,true)}
+fn earth_masks_valid(b:[u8])->bool {earth_cloud_series(b,false)}
+
+// The latest requested packet holds until its own end time. Neither a
+// future request nor a later publication can illuminate an earlier frame.
+fn earth_cloud_index(b:[u8],ms:i64,model:bool)->u64 {
+    let n=if model {EARTH_MODEL_BYTES} else {EARTH_MASK_BYTES}
+    if ms<=0 || b.len()%n!=0 || b.len()>EARTH_MAX_CLOUDS*n {return 0}
+    let found=0u64
+    let last=0i64
+    for j in 0u64..b.len()/n {
+        let slice=b[j*n..j*n+n]
+        let at=earth_cloud_word(slice,8)*1000
+        if at<=last {return 0}
+        last=at
+        if ms>=at && ms<earth_cloud_word(slice,10)*1000 {found=j*n+64}
+    }
+    if found==0 || !earth_cloud_valid(b[found-64..found-64+n],model) {return 0}
+    found
+}
+
+@derive(Copy)
+struct EarthCloudFrame {
+    model:u64=0,mask:u64=0
+    scan:RegionScan=RegionScan{}
+    opacity:f64=0.0,local:f64=0.0
+}
+
+fn earth_cloud_frame(q:EarthView,models:[u8],masks:[u8],scans:[u8])->EarthCloudFrame {
+    // Let the camera pass below the layer. Avoid reducing a single kilometre
+    // measurement to an unstable subpixel mark from orbit.
+    let f=EarthCloudFrame{opacity:roof_curve((q.alt-12500.0)/47500.0),
+        local:roof_curve((2000000.0-q.alt)/1400000.0)}
+    if f.opacity<=0.0 {return f}
+    f.model=earth_cloud_index(models,q.ms,true)
+    f.mask=earth_cloud_index(masks,q.ms,false)
+    if f.local>0.0 && scans.len()>0 && region_scans_valid(scans) {
+        f.scan=region_scan_at(scans,q.ms)
+    }
+    f
+}

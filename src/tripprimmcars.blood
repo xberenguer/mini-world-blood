@@ -1,0 +1,119 @@
+namespace projector
+
+// Remove the ordinary southbound through streams locally. Use the
+// original stream on the approach and after the timed discharge.
+priv fn trip_primm_flow(q:TripPrimm,now:i64,at:f64)->f64 {
+    let place=roof_curve((at-59600.0)/600.0)*roof_curve((64200.0-at)/550.0)
+    let age=roof_curve((now-q.begin+3000).to_f64()/3000.0)*
+        roof_curve((q.release+PRIMM_CLEAR-now).to_f64()/10000.0)
+    1.0-place*age
+}
+
+// Offset the same moving trajectory for every departing row, including
+// the slower bend at the exit. Advancing earlier rows first preserves
+// at least their stopped gap without letting a follower overtake.
+priv fn trip_primm_row(data:[u8],plan:[TripStation],q:TripPrimm,lane:i32,rank:i32,
+        now:i64)->(f64,f64,bool) {
+    let waiting=if rank<0 {(61452.0f64,0.0f64,true)} else {trip_primm_position(lane,rank,now)}
+    let age=now-q.release-2000*(rank+1).to_i64()
+    if age<0 {return waiting}
+    let leave=std.f64.round(plan[q.hold].leave*1000.0).to_i64()
+    let p=trip_drive(data,plan,leave+age)
+    (waiting.0+p.pin.metre-trip_station(q.hold),p.speed,p.braking)
+}
+
+priv fn trip_primm_cars(mut cars:[TripPass],v:LaView,data:[u8],driver:I15Pin,
+        q:TripPrimm,plan:[TripStation],now:i64)->u64 {
+    if q.code==0 || plan.len()!=TRIP_STATIONS || driver.stage!=2 || now<q.begin-3000 || now>=q.release+PRIMM_CLEAR ||
+            driver.metre<57400.0 || driver.metre>66600.0 {return 0}
+    let focus=trip_car_pose(v,MapPin{x:driver.east,y:driver.north},driver.de,driver.dn)
+    let count=0u64
+    for lane in 0i32..3 {
+        let side=(lane-1).to_f64()*3.66
+        let (a,b,_,_)=trip_primm_lane(lane)
+        // Two lead vehicles are already downstream of the counter.
+        // No other admissions are inferred during the second hold.
+        let last=if q.code==4 {a+b} else {0i32}
+        for rank in -1i32..last {
+            if lane==1 && (rank== -1 || rank==q.slot) {continue}
+            let (at,speed,brake)=trip_primm_row(data,plan,q,lane,rank,now)
+            if at<=60200.0 || at>=62750.0 || std.f64.abs(at-driver.metre)>2210.0 {continue}
+            let p=i15_sample(data,at)
+            let ground=MapPin{x:p.east+side*p.dn,y:p.north-side*p.de}
+            let screen=la_xy(v,ground.x,ground.y,0.0)
+            if !grand_in(screen,30.0*v.zoom+2.0) {continue}
+            let gap=at-driver.metre
+            let alpha=trip_clearance(v.zoom,gap,side,false)
+            let space=trip_cell_space(focus,gap,side,false)
+            let weight=roof_curve((at-60200.0)/400.0)*roof_curve((62750.0-at)/450.0)*
+                (1.0-trip_primm_flow(q,now,PRIMM_MARK))
+            let power=std.f64.round(alpha.to_f64()*space*weight).to_i32()
+            if power==0 {continue}
+            if count==cars.len() {return count}
+            let k=count
+            while k>0 && cars[k-1].depth>screen.y {cars[k]=cars[k-1];k-=1}
+            cars[k]=TripPass{at:at,side:side,seed:grain(rank+1,3171+lane),alpha:power,
+                ground:ground,de:p.de,dn:p.dn,depth:screen.y,brake:brake,speed:speed}
+            count+=1
+        }
+    }
+    count
+}
+
+// Opposite FAST station 450_2_359. Only lanes 2 and 3 returned
+// records for these two quarters. Lane 1 has no assigned passages.
+// Avoid projecting the three-lane count back beyond the on-ramp.
+const PRIMM_NORTH:f64=365496.52
+
+priv fn trip_primm_crossing(index:i32)->(f64,f64,i32) {
+    let early=index<5
+    let middle=index==0 || index==5
+    let lane=if middle {1i32} else {0}
+    let speed=if early {if middle {31.2928f64} else {24.14016}}
+        else if middle {32.63392} else {23.69312}
+    let n=if middle {1i32} else if early {4} else {2}
+    let j=if middle {0i32} else if early {index-1} else {index-6}
+    let p=0.31+0.38*grain(index,4519).to_f64()/65536.0
+    ((if early { -900.0f64} else {0.0})+900.0*(j.to_f64()+p)/n.to_f64(),speed,lane)
+}
+
+priv fn trip_primm_north_fade(s:f64)->f64 {
+    roof_curve((s-PRIMM_NORTH+280.0)/120.0)*roof_curve((PRIMM_NORTH+1100.0-s)/280.0)
+}
+
+priv fn trip_primm_north(mut visible:[TripOther],n:u64,v:LaView,north:[u8],streets:[u8],
+        driver:I15Pin,ms:i64)->u64 {
+    if ms<PRIMM_MID-990000 || ms>=PRIMM_MID+990000 ||
+            driver.metre<58100.0 || driver.metre>63700.0 {return n}
+    let t=(ms-PRIMM_MID).to_f64()/1000.0
+    // Select departing tickets by time at the detector. The camera
+    // clock alone would make all the ordinary cars vanish together.
+    for i in 0u64..n {
+        let p=visible[i].car
+        let cross=t-(p.at-PRIMM_NORTH)/std.f64.max(10.0,p.speed)
+        let f=1.0-trip_primm_north_fade(p.at)*roof_curve((903.0-std.f64.abs(cross))/3.0)
+        visible[i].car.alpha=std.f64.round(p.alpha.to_f64()*f).to_i32()
+        visible[i].light=std.f64.round(visible[i].light.to_f64()*f).to_i32()
+    }
+    let pose=trip_car_pose(v,MapPin{x:driver.east,y:driver.north},driver.de,driver.dn)
+    let count=n
+    for index in 0i32..8 {
+        let (stamp,speed,lane)=trip_primm_crossing(index)
+        let at=PRIMM_NORTH+(t-stamp)*speed
+        let weight=trip_primm_north_fade(at)
+        if weight<=0.0 {continue}
+        let p=i15_return_sample(north,at)
+        if p.stage!=5 || !grand_in(la_xy(v,p.east,p.north,0.0),23.0*v.zoom+2.0) {continue}
+        let request=TripPass{at:at,side:(1-lane).to_f64()*3.66,speed:speed,seed:grain(index,4481)}
+        let item=trip_opposite_path(v,north,streets,driver,pose,request,weight,lane,false)
+        if item.car.alpha==0 || count>=visible.len() {continue}
+        let k=count
+        while k>0 && visible[k-1].car.depth>item.car.depth {
+            visible[k]=visible[k-1]
+            k-=1
+        }
+        visible[k]=item
+        count+=1
+    }
+    count
+}

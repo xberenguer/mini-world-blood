@@ -1,0 +1,136 @@
+namespace projector
+
+// North Las Vegas named Seastrand Park for one winter. The particular
+// lot, trips and clearing the pile overnight are modeled. See SEASTRAND.md.
+const SEASTRAND_SPAN:i32=142000
+
+@derive(Copy,Eq)
+struct TreeDrop {age:i32= -1,before:i32=0}
+
+priv fn seastrand_open(t:VegasTime)->bool {
+    ((t.year==2026 && t.month==12 && t.day>=23) ||
+        (t.year==2027 && t.month==1 && t.day<=20)) && t.hour>=6 && t.hour<23
+}
+
+priv fn seastrand_drop(t:VegasTime,ms:i64)->TreeDrop {
+    if !seastrand_open(t) || t.hour<8 {return TreeDrop{}}
+    let day=(t.year*512+t.month*32+t.day).to_i64()
+    let n=auto_seed(day,69400)
+    let count=if t.month==12 && t.day<26 {n%2}
+        else if t.month==12 || t.day<=5 {4+n%5} else {1+n%4}
+    // Divide the daylight trips among eight hours. Each completed slot
+    // contributes exactly one tree, even on a direct seek into the pile.
+    if count==0 || t.hour>=16 {return TreeDrop{before:count}}
+    let length=28800/count
+    let elapsed=minute_ms(t,ms).to_i32()-28800000
+    let slot=std.num.min(count-1,elapsed/(1000*length))
+    let start=slot*length+90+auto_seed(day,69401+slot)%(length-360)
+    let age=elapsed-1000*start
+    if age>=SEASTRAND_SPAN {return TreeDrop{before:slot+1}}
+    TreeDrop{age:std.num.max(age, -1),before:slot}
+}
+
+priv fn seastrand_registered(data:[u8])->bool {
+    valley_packets(data,59,29,397,4,[0xf084903au32,0xcaed8471,0x27a7c4aa,0x6cfa6938])
+}
+
+// Metres west along the center aisle, then south. North is negative.
+// Parking 1017983415, ways 556615022 and 556615024.
+// © OpenStreetMap contributors, ODbL 1.0.
+priv fn seastrand_ground(w:f64,s:f64)->MapPin {
+    MapPin{x: -3711.214-0.239*w+0.300*s,y: -3226.203+0.211*w+0.172*s}
+}
+
+@derive(Copy)
+struct ParkTruck {w:f64,s:f64,dw:f64,ds:f64}
+
+priv fn seastrand_truck(age:i32)->ParkTruck {
+    // Drive through a bay, turning on two five metre arcs. Measure
+    // backwards from the exit to reuse the same approach curve.
+    let back=age>SEASTRAND_SPAN/2
+    let u=valley_stride(std.num.min(age,SEASTRAND_SPAN-age),18000)
+    let d=(16.0+2.5*std.f64.PI+5.4)*u
+    let a=std.f64.min(std.f64.PI/2.0,std.f64.max(0.0,(d-16.0)/5.0))
+    let w=7.0+std.f64.min(d,16.0)+5.0*std.f64.sin(a)
+    let s=5.0*(1.0-std.f64.cos(a))+std.f64.max(0.0,d-16.0-2.5*std.f64.PI)
+    let sign=if back { -1.0f64} else {1.0}
+    ParkTruck{w:w,s:if back { -s} else {s-20.8},dw:sign*std.f64.cos(a),ds:std.f64.sin(a)}
+}
+
+priv fn seastrand_stack(k:i32)->MapPin {
+    seastrand_ground(59.0-3.8*(k/3).to_f64(), -14.8+2.8*(k%3).to_f64())
+}
+
+@derive(Copy)
+struct TreeCarry {driver:MapPin,helper:MapPin,tree:MapPin,height:f64}
+
+priv fn seastrand_carry(age:i32,k:i32,c:ParkTruck)->TreeCarry {
+    let end=seastrand_stack(k)
+    let rear=seastrand_ground(28.0, -14.35)
+    let dx=end.x-rear.x
+    let dy=end.y-rear.y
+    let carry=valley_stride(age-45000,37000)
+    let lift=valley_stride(age-37000,6500)
+    let down=valley_stride(age-82000,5000)
+    let bed=seastrand_ground(c.w-1.8*c.dw,c.s-1.8*c.ds)
+    let tree=MapPin{x:bed.x+(rear.x-bed.x)*lift+dx*carry,y:bed.y+(rear.y-bed.y)*lift+dy*carry}
+    let hands=[MapPin{};2]
+    for i in 0i32..2 {
+        let sign=if i==0 { -1.0f64} else {1.0}
+        let door=valley_stride(age-22000-i*1000,9000)-valley_stride(age-115000-i*1800,5800)
+        let p=seastrand_ground(28.0+sign*(1.8+0.45*door), -9.4-(4.95+0.95*sign)*door)
+        let walk=carry-valley_stride(age-88000-i*1800,26500)
+        hands[i.to_u64()]=MapPin{x:p.x+dx*walk-sign*(0.54+0.48*door),y:p.y+dy*walk}
+    }
+    TreeCarry{driver:hands[0],helper:hands[1],tree:tree,height:1.22-0.42*lift-0.8*down}
+}
+
+priv fn seastrand_tree(mut grid:[u32],s:MapBox,p:MapPin,h:f64,gain:i32) {
+    let y=p.y-h
+    for i in [ -0.64f64,0.0,0.64] {
+        let _=basin_ink(mut grid,s,p.x+i,p.y+0.48,0x1b281d,gain/2)
+        let _=basin_ink(mut grid,s,p.x+i,y+0.31,0x004719,gain)
+        let _=basin_ink(mut grid,s,p.x+i,y-0.21,0x008a26,gain)
+        let _=basin_ink(mut grid,s,p.x+i*0.67,y-0.64,0x07d335,gain)
+    }
+    let _=basin_ink(mut grid,s,p.x-0.88,y+0.14,0xffbd68,gain)
+    let _=basin_ink(mut grid,s,p.x+0.88,y-0.66,0x05ed4a,gain)
+}
+
+priv fn seastrand_show(mut grid:[u32],s:MapBox,v:TreeDrop,l:BasinLight,gain:i32) {
+    let age=v.age
+    let c=seastrand_truck(age)
+    let a=seastrand_carry(age,v.before,c)
+    let drive=gain*std.num.clamp(std.num.min(age,SEASTRAND_SPAN-age)/12,0,256)/256
+    let brake=std.num.clamp(std.num.min(age-12000,20000-age)/5,0,256)
+    for side in [ -1.6f64,0.0,1.6] {
+        for i in -3i32..=3 {
+            let d=i.to_f64()
+            let p=seastrand_ground(c.w+d*c.dw-side*c.ds,c.s+d*c.ds+side*c.dw)
+            let top=if i<= -1 {0x764220u32} else if i==0 {0x14366a} else {0xffbd00}
+            let _=basin_ink(mut grid,s,p.x,p.y+0.41,0x291923,drive)
+            let _=basin_ink(mut grid,s,p.x,p.y-0.22,0xff7800,drive)
+            let _=basin_ink(mut grid,s,p.x,p.y-0.84,top,drive)
+            if i== -3 {let _=basin_ink(mut grid,s,p.x,p.y-0.1,0xff0026,drive*brake/256)}
+        }
+    }
+    let first=std.num.clamp(std.num.min(age-21000,121000-age)/10,0,256)
+    let second=std.num.clamp(std.num.min(age-22000,123000-age)/10,0,256)
+    valley_walker(mut grid,s,a.driver,0x0039ff,gain*first/256,l)
+    valley_walker(mut grid,s,a.helper,0xff0066,gain*second/256,l)
+    seastrand_tree(mut grid,s,a.tree,a.height,if age<45000 {drive} else {gain})
+}
+
+fn valley_seastrand(mut grid:[u32],s:MapBox,ms:i64,data:[u8],t:VegasTime,sky:Conditions)->bool {
+    if s.left>= -3704 || s.right<= -3736 || s.top>= -3200 || s.bottom<= -3232 ||
+        s.left<VALLEY_TILE_LEFT || s.right>VALLEY_TILE_RIGHT || s.top<VALLEY_TILE_TOP ||
+        s.bottom>VALLEY_TILE_BOTTOM || s.left>=s.right || s.top>=s.bottom ||
+        s.right-s.left>1281 || s.bottom-s.top>833 || grid.len()!=CROP_SIZE ||
+        ms<0 || ms>253402300799999 || t.daylight<=0 {return false}
+    let v=seastrand_drop(t,ms)
+    if (v.before==0 && v.age<=0) || !seastrand_registered(data) {return false}
+    let gain=t.daylight*(192+valley_dry(sky)/4)/256
+    for k in 0i32..v.before {seastrand_tree(mut grid,s,seastrand_stack(k),0.0,gain)}
+    if v.age>0 {seastrand_show(mut grid,s,v,basin_light(t,sky),gain)}
+    true
+}

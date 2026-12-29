@@ -5,11 +5,17 @@ import numpy as np
 import shapely
 
 if __package__:
-    from .export import FOOTPRINT_SURVEY, HOMES, INFILL, SURVEY
+    from .export import FOOTPRINT_SURVEY, HOMES, LOT_INFILL, STREETS, SURVEY
     from .lots import OLD, WIDTH, checked, ground, surfaces, unpack
 else:
-    from export import FOOTPRINT_SURVEY, HOMES, INFILL, SURVEY
+    from export import FOOTPRINT_SURVEY, HOMES, LOT_INFILL, STREETS, SURVEY
     from lots import OLD, WIDTH, checked, ground, surfaces, unpack
+
+
+# Intermediate survey for offline comparisons only. The shipping street
+# file has its own independent pin in export.py.
+SUBDIVISIONS = ("mountain-streets.bin", 2536052,
+                "8a6103bc85beb4ef3dd4d5d706aa43beda20bb1e96dca80f181ecfbafb0773a7")
 
 
 def road_segments(path, skip):
@@ -19,14 +25,21 @@ def road_segments(path, skip):
     return index, pieces.reshape(-1,6)
 
 
+def editions(folder):
+    # The street and building updates can be installed independently.
+    # File size chooses a pin. Only the full digest admits a layer.
+    for original in SURVEY:
+        name = original[0]
+        for update in (HOMES, LOT_INFILL, STREETS, SUBDIVISIONS, FOOTPRINT_SURVEY[2]):
+            if name == update[0] and (folder/name).stat().st_size == update[1]:
+                yield update
+                break
+        else:
+            yield original
+
+
 def audit(folder):
-    # Select the input edition, then verify every size and SHA-256 below.
-    streets = (folder/'mountain-streets.bin').stat().st_size
-    edition = FOOTPRINT_SURVEY if streets == FOOTPRINT_SURVEY[2][1] else SURVEY
-    size = (folder/'lots.bin').stat().st_size
-    layer = next((spec for spec in (HOMES, INFILL) if size == spec[1]), edition[5])
-    entries = (*edition[:5], layer)
-    for name, size, digest in entries:
+    for name, size, digest in editions(folder):
         checked(folder/name, size, digest)
     data = (folder/'lots.bin').read_bytes()
     starts = np.frombuffer(data, '<u4', 10753, 32)

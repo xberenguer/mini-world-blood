@@ -1,0 +1,169 @@
+namespace projector
+
+// IEM ASOS service, UTC routine and special observations. We request
+// only unquoted, small fields. No remarks, identifiers for real people,
+// credentials or unbounded JSON input enter the renderer.
+const REGION_HEADER:str="station,valid,skyc1,skyc2,skyc3,skyc4,skyl1,skyl2,skyl3,skyl4,wxcodes,sknt,drct,gust,tmpf,vsby,p01i"
+const REGION_MISSING:i32= -99999999
+
+priv fn region_stamp(field:str)->i64 {
+    if field.len()!=16 || field.byte(10)!=32 || field.byte(4)!=45 ||
+            field.byte(7)!=45 || field.byte(13)!=58 {return 0}
+    let stamp=[0u8;20]
+    for i in 0u64..16 {
+        let b=field.byte(i)
+        if i!=4 && i!=7 && i!=10 && i!=13 && (b<48 || b>57) {return 0}
+        stamp[i]=b
+    }
+    stamp[10]=84;stamp[16]=58;stamp[17]=48;stamp[18]=48;stamp[19]=90
+    nws_stamp(std.text.from_utf8_slice(stamp) ?? "")
+}
+
+// Fixed hundredths avoid rounding differences between native and Wasm.
+fn region_number(raw:str,min:i32,max:i32)->Option<i32> {
+    if raw=="M" {return .Some(REGION_MISSING)}
+    let n=raw.len()
+    if n==0 || n>10 {return .None}
+    let negative=raw.byte(0)==45
+    let first=if negative {1u64} else {0}
+    let dot=n
+    let q=0i32
+    for i in first..n {
+        let b=raw.byte(i)
+        if b==46 && dot==n && i>first {dot=i;continue}
+        if b<48 || b>57 || q>999999 {return .None}
+        q=q*10+b.to_i32()-48
+    }
+    if first==n || dot==n-1 || (dot<n && n-dot>3) {return .None}
+    if dot==n {q*=100} else if n-dot==2 {q*=10}
+    if negative {q= -q}
+    if q<min || q>max {.None} else {.Some(q)}
+}
+
+priv fn region_layers(cols:[str],mut sample:RegionReport)->bool {
+    for j in 0u64..4 {
+        // IEM sometimes pads the two-letter vertical visibility code
+        // to the width of FEW/BKN/OVC. Keep the original report bytes.
+        let obscured=cols[2+j]=="VV" || cols[2+j]=="VV "
+        let c=match cols[2+j] {
+            "M"=> -1,"CLR"=>0,"SKC"=>0,"NSC"=>0,"FEW"=>2,"SCT"=>4,
+            "BKN"=>6,"OVC"=>8,"VV"=>8,"VV "=>8,_=>return false
+        }
+        let .Some(h)=region_number(cols[6+j],0,9000000) else {return false}
+        sample.cloud=std.num.max(sample.cloud,c)
+        if c>0 && h!=REGION_MISSING {
+            let feet=h/100
+            if !obscured && (sample.base<0 || feet<sample.base) {sample.base=feet}
+            if c>=6 && (sample.ceiling<0 || feet<sample.ceiling) {sample.ceiling=feet}
+        }
+    }
+    true
+}
+
+fn region_phenomena(raw:str,mut s:RegionReport)->bool {
+    // A bare M here means no present-weather group was supplied.
+    // The precipitation gauge is a separate, retrospective field.
+    if raw=="M" || raw=="NSW" {return true}
+    if raw.len()==0 || raw.len()>48 {return false}
+    let k=0u64
+    while k<raw.len() {
+        let rate=170i32
+        if raw.byte(k)==45 {rate=80;k+=1}
+        else if raw.byte(k)==43 {rate=256;k+=1}
+        let vicinity=false
+        let blowing=false
+        let start=k
+        while k<raw.len() && raw.byte(k)!=32 {
+            if k+1>=raw.len() {return false}
+            let a=raw.byte(k)
+            let b=raw.byte(k+1)
+            if a<65 || b<65 || a>90 || b>90 {return false}
+            if a==86 && b==67 {vicinity=true}
+            if a==66 && b==76 || a==68 && b==82 {blowing=true}
+            if !vicinity {
+                if a==82 && b==65 {s.rain=std.num.max(s.rain,rate)}
+                if a==68 && b==90 {s.rain=std.num.max(s.rain,rate/2)}
+                if !blowing && a==83 && (b==78 || b==71) {s.snow=std.num.max(s.snow,rate)}
+                if a==84 && b==83 {s.thunder=true}
+                if a==70 && b==71 {s.fog=std.num.max(s.fog,224)}
+                if a==66 && b==82 {s.fog=std.num.max(s.fog,98)}
+                if a==72 && b==90 {s.fog=std.num.max(s.fog,61)}
+                if (a==68 && (b==85 || b==83)) || (a==83 && (b==65 || b==83)) {s.dust=true}
+                if a==85 && b==80 {s.unknown=true}
+            }
+            k+=2
+        }
+        if k==start {return false}
+        if k<raw.len() {k+=1}
+    }
+    true
+}
+
+priv fn region_row(line:[u8])->(u64,RegionReport) {
+    let bad=(REGION_SITES,RegionReport{})
+    if line.len()<34 || line.len()>224 {return bad}
+    let cols=["","","","","","","","","","","","","","","","",""]
+    let j=0u64
+    let p=0u64
+    for k in 0u64..line.len()+1 {
+        if k==line.len() || line[k]==44 {
+            if j>=17 || k==p {return bad}
+            cols[j]=std.text.from_utf8_slice(line[p..k]) ?? ""
+            j+=1
+            p=k+1
+        }
+    }
+    if j!=17 {return bad}
+    let id=region_index(cols[0])
+    let s=RegionReport{at:region_stamp(cols[1])}
+    if id==REGION_SITES || s.at<=0 || !region_layers(cols,mut s) ||
+            !region_phenomena(cols[10],mut s) {return bad}
+    let .Some(speed)=region_number(cols[11],0,26000) else {return bad}
+    let .Some(dir)=region_number(cols[12],0,36000) else {return bad}
+    let .Some(gust)=region_number(cols[13],0,32000) else {return bad}
+    let .Some(f)=region_number(cols[14], -15000,16000) else {return bad}
+    let .Some(vis)=region_number(cols[15],0,16000) else {return bad}
+    if speed!=REGION_MISSING {s.knots=(speed+50)/100}
+    if dir!=REGION_MISSING {s.direction=dir/100}
+    if gust!=REGION_MISSING {s.gust=(gust+50)/100}
+    if f!=REGION_MISSING {s.tenths_f=f/10}
+    if vis!=REGION_MISSING {s.feet_visibility=(vis*5280+50)/100}
+    if cols[16]=="T" {s.trace=true;s.hundredths=0}
+    else {
+        let .Some(r)=region_number(cols[16],0,5000) else {return bad}
+        if r!=REGION_MISSING {s.hundredths=r}
+    }
+    (id,s)
+}
+
+// A failed download cannot overwrite a good history. Stage the
+// bounded import and swap only after a complete parse.
+fn region_load(mut book:RegionBook,raw:[u8])->bool {
+    if raw.len()<=REGION_HEADER.len() || raw.len()>REGION_REPLAY_BYTES {return false}
+    // Only allow a larger table for the bundled, checked replay. Live
+    // and imported single-day reports retain their bounded buffer.
+    if raw.len()>REGION_LIMIT && !region_public_replay(raw) {return false}
+    let site_limit=if raw.len()>REGION_LIMIT {REGION_PER_SITE} else {448u64}
+    let staged=region_book()
+    let row=0u64
+    let a=0u64
+    for p in 0u64..raw.len()+1 {
+        if p<raw.len() && raw[p]!=10 {continue}
+        let b=if p>a && raw[p-1]==13 {p-1} else {p}
+        if b>a {
+            let line=raw[a..b]
+            if row==0 {
+                if (std.text.from_utf8_slice(line) ?? "")!=REGION_HEADER {return false}
+            } else {
+                let (station,measurement)=region_row(line)
+                if station==REGION_SITES || !region_add(mut staged,station,measurement) ||
+                    staged.count[station]>site_limit {return false}
+            }
+            row+=1
+        }
+        a=p+1
+    }
+    if staged.size==0 {return false}
+    book=move staged
+    true
+}

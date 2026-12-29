@@ -8,7 +8,7 @@ The 215 crosses the edge of the original map in this frame. Trace either carriag
 
 [Open the map](https://xberenguer.github.io/mini-world-blood/) · [Five base layers](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-region-20261228) · [outer building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-homes-20261228) · [Preparing a native build](VALLEYWORK.md#download-prepared-data)
 
-On the web, choose **Mountains & Lake Mead** in Destinations or click a scene below. **Load map** adds 442 MB and reserves about 1.4 GiB of browser memory in total. Panning to the city edge offers **Explore farther** without changing the view. On a prepared Mac, open **LV → Mountains & Lake Mead**. Choose **Central Strip** to come back.
+On the web, choose [**Full map**](https://xberenguer.github.io/mini-world-blood/?region=full) to expand in place, choose **Mountains & Lake Mead** in Destinations or click a scene below. **Load map** adds 326 MB and reserves about 1.4 GiB of browser memory in total. Panning to the city edge offers **Full map** without changing the view. On a prepared Mac, open **LV → Mountains & Lake Mead**. Choose **Central Strip** to come back.
 
 The clips below show simulated trips and visits. Select a clip to open the same camera and starting time at normal speed. Each full view shows the area around the close-up.
 
@@ -25,6 +25,8 @@ The red and white lights follow separate lanes in the [Cliff Shadows traffic mod
 [Find the second cyclist](https://xberenguer.github.io/mini-world-blood/#view=1798393044000,-14394,7460) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-calico-view.webp?v=28r2) · 4.2× speed · Dec 27, 2026 · 9:37 AM PST
 
 Look for an orange jersey followed by a turquoise one on the [Scenic Drive climb](CALICO.md).
+
+In [Blue Diamond](BLUEDIAMOND.md), look below the ball field for a neighbor in red. [Watch two people carry a parcel](https://xberenguer.github.io/mini-world-blood/#view=1798313017000,-7331,10936) away from the village post office.
 
 ## Through the northwest
 
@@ -46,7 +48,7 @@ A wagon passes the lights at [Gilcrease Orchard](GILCREASE.md). At [the same spo
 
 [Start at three in the afternoon](https://xberenguer.github.io/mini-world-blood/#view=1798412400000,-9984,-5952) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-highlands-clock-view.webp?v=28n1) · 15 minutes per frame · Dec 27, 2026 · 3:00 PM PST
 
-Follow [four new neighborhood views](OUTERHOMES.md). Compare the last light on the roofs with the same blocks at 2 AM. The camera stays still while the clock advances.
+Follow [four new neighborhood views](OUTERHOMES.md). Compare the last light on the roofs with the same blocks at 2 AM. The camera stays still while the clock advances. On a June afternoon, follow [a line of ducklings across Aliante Park Pond](OUTERHOMES.md#a-line-of-ducklings-at-aliante).
 
 ## At the Speedway
 
@@ -74,7 +76,9 @@ Follow the pack through the banked turn at [Las Vegas Motor Speedway](SPEEDWAY.m
 
 [Follow I‑11 past College Drive](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,16640,-1344) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-college-view.webp?v=28h1) · Normal speed · Dec 28, 2026 · 5:29 PM PST
 
-The freeway curves past [McCullough Vista Park](OUTERHOMES.md#past-college-drive). Follow the two sets of headlights through Henderson, then continue toward the rail crossing.
+The freeway curves past [McCullough Vista Park](OUTERHOMES.md#past-college-drive). Rewind to [Sunday’s pickup game](OUTERHOMES.md#a-pass-on-the-grass) on the grass. At dusk, follow the headlights through Henderson toward the rail crossing.
+
+At [Clark County Museum on Boulder Highway](HERITAGE.md), two visitors stop for cocoa between rows of decorated houses. [Watch the handoff](https://xberenguer.github.io/mini-world-blood/#view=1797040710000,17814,-2884) on the first night of Heritage Holidays.
 
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1791047822000,21068,-2586"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-railroad-pass.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-railroad-pass.gif?v=28r2" alt="An orange engine leads three blue coaches across the freeway bridge at Railroad Pass." width="600"></picture></a>
 
@@ -105,6 +109,8 @@ The [boat](BOULDER.md) leaves a spreading wake. Across the basin the slips at [C
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1797291000000,22136,-16342"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-callville.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-callville.gif?v=28r2" alt="Daylight leaves the floating slips along the shore of Callville Bay and warm dock lights appear." width="840"></picture></a>
 
 [Watch dusk at Callville Bay](https://xberenguer.github.io/mini-world-blood/#view=1797291000000,22136,-16342) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-callville-view.webp?v=28r2) · 96 seconds per frame · Dec 14, 2026 · 3:30 PM PST
+
+At [Hemenway Harbor on December 5](https://xberenguer.github.io/mini-world-blood/#view=1796522400000,25032,-9710), look for four short rows of colored lights. That year's [Parade of Lights](HARBORS.md#the-boats-that-stayed-at-the-dock) took place at the docks.
 
 ## Above the valley
 

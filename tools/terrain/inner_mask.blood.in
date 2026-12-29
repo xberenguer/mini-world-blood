@@ -1,0 +1,170 @@
+namespace projector
+
+// Rehearse the real subpixel preparation for each original map plate.
+// The saved foreground is private. No colors or source tags are written.
+// A single landscaping shadow on warm bare ground has this exact transform.
+// Vehicles have a different shadow strength. Leaves, repeated darkening,
+// parked cars and mixed surfaces must continue to block the whole building.
+priv fn inner_shade(field:MapField,prior:u32,p:u64)->bool {
+    let z=field.zone[p]&15
+    let r=prior>>16
+    let g=(prior>>8)&255
+    let b=prior&255
+    field.height[p]==0 && (z==0 || z==6) && r>g && g>b &&
+        field.ground[p]==ground_tone(prior,195)
+}
+
+priv fn inner_write(field:MapField,prior:[u32],width:i32,height:i32,dx:i32,dy:i32,file:str,cover:[u8],shade:bool)->bool needs {std.sys.Fs} {
+    if cover.len()>0 && cover.len()!=(width*height).to_u64() {return false}
+    let mask=Vec.filled((width*height).to_u64(),0u8)
+    let cols=field.cols/2
+    for y in 0i32..height {
+        for x in 0i32..width {
+            let k=((y+dy)*cols+x+dx).to_u64()
+            let glow=field.glow[k]
+            let peak=std.num.max(glow>>16,std.num.max((glow>>8)&255,glow&255))
+            let flags=if peak>=20 {32u8} else {if peak>0 {64u8} else {0u8}}
+            let changed=0u8
+            for j in 0i32..2 {
+                for i in 0i32..2 {
+                    let p=(((y+dy)*2+j)*field.cols+(x+dx)*2+i).to_u64()
+                    let z=field.zone[p]&15
+                    if z==1 || z==9 || z==10 {flags=flags|1}
+                    if z==8 {flags=flags|2}
+                    if field.height[p]!=0 {flags=flags|4}
+                    if map_water(z) {flags=flags|8}
+                    if field.ground[p]!=prior[p] {
+                        flags=flags|16
+                        if shade && changed<255 {
+                            changed=if inner_shade(field,prior[p],p) {changed+1} else {255u8}
+                        }
+                    }
+                    if z==2 || z==3 || z==5 {flags=flags|128}
+                }
+            }
+            let at=(y*width+x).to_u64()
+            if cover.len()>0 && cover[at]!=0 {flags=flags|4}
+            mask[at]=if shade {changed} else {flags}
+        }
+    }
+    write_map_cache(file,mask.len(),mask)
+}
+
+priv fn inner_west(data:Survey,k:i32,file:str,shade:bool)->bool needs {std.sys.Fs} {
+    let h=VALLEY_H/4
+    let top=NORTH_TOP+k*h
+    let left=west_origin(data.summerlin)-128
+    let cols=WEST_WIDTH+256
+    let rows=h+256
+    let sheet=survey_cut(data,left,top-128,cols,rows)
+    let field=terrain_cut(cols,rows,left+128-WEST_LEFT,top-NORTH_TOP)
+    field.i15_tags=false
+    let airfield=!data.summerlin && vgt_sheet(data,mut sheet,top-128,rows)
+    if airfield {field.vgt_quiet=Vec.filled(((cols*rows+63)/64).to_u64(),0u64)}
+    draw_blocks(mut field,sheet)
+    spanish_course(mut field,sheet,left,top-128)
+    if airfield {vgt_pavement(mut field,left,top-128)}
+    let prior=field.ground.clone()
+    streetscape(mut field,sheet)
+    inner_write(field,prior,WEST_WIDTH,h,128,128,file,[],shade)
+}
+
+priv fn inner_north(data:Survey,west:bool,shade:bool)->bool needs {std.sys.Fs} {
+    let cols=if west {WEST_COLS+128} else {NORTH_COLS}
+    let rows=if west {MAP_H+128} else {NORTH_ROWS+128}
+    let top=if west {-128i32} else {NORTH_TOP}
+    let sheet=north_cut(data,top,cols,rows)
+    let sites=if west {NorthSites{}} else {north_sites(mut sheet)}
+    let field=terrain_sheet(cols,rows)
+    draw_blocks(mut field,sheet)
+    let prior=field.ground.clone()
+    north_streets(mut field,sheet,data,top)
+    // SUN1 precedes the canopy and tower. Include their projected
+    // silhouette and the extra lighting from the north artwork.
+    let cover=if west {Vec.filled(0,0u8)} else {north_shelter(field,sites)}
+    if !west {field.cast=Vec.filled(field.height.len()/2,0u8)}
+    if sites.canopy {fremont_cast(mut field)}
+    if sites.strat {strat_cast(mut field,sites)}
+    let width=if west {WEST_COLS} else {NORTH_COLS}
+    let file=if west {"nw.mask"} else {"north.mask"}
+    inner_write(field,prior,width,rows-128,0,if west {128} else {0},file,cover,shade)
+}
+
+priv fn inner_lower(data:Survey,shade:bool)->bool needs {std.sys.Fs} {
+    let left=NORTH_LEFT-128
+    let top=MAP_H-128
+    let cols=VALLEY_W+256
+    let rows=VALLEY_SOUTH+256
+    let sheet=survey_cut(data,left,top,cols,rows)
+    let field=terrain_sheet(cols,rows)
+    field.valley_lanes=true
+    field.street=valley_west_frame()
+    draw_blocks(mut field,sheet)
+    spanish_course(mut field,sheet,left,top)
+    let tail=[0u32;3328]
+    let lanes=valley_survey_lanes(mut tail,mut field,sheet)
+    let prior=field.ground.clone()
+    streetscape(mut field,sheet)
+    inner_write(field,prior,VALLEY_W,VALLEY_SOUTH,128,128,"lower.mask",[],shade)
+}
+
+priv fn inner_east_shade(data:Survey)->bool needs {std.sys.Fs} {
+    let height=NORTH_ROWS+MAP_H
+    let cols=VALLEY_EAST+256
+    let rows=height+256
+    let sheet=survey_cut(data,MAP_RIGHT-128,NORTH_TOP-128,cols,rows)
+    let field=terrain_sheet(cols,rows)
+    draw_blocks(mut field,sheet)
+    let prior=field.ground.clone()
+    streetscape(mut field,sheet)
+    inner_write(field,prior,VALLEY_EAST,height,128,128,"east-mask.bin",[],true)
+}
+
+priv fn inner_south(data:Survey,shade:bool)->bool needs {std.sys.Fs} {
+    let mask=rwy_available(data)
+    let field=map_terrain()
+    field.terminal=true
+    draw_blocks(mut field,data)
+    let terminal=terminal_survey(mut field,data)
+    let quiet=Vec.filled(if mask==15 {(SOUTH_SIZE+63)/64} else {0},0u64)
+    let apm=apm_survey(mut field,data)
+    if mask==15 {
+        let totals=taxi_fixtures(mut field,data)
+        taxi_resolve(mut field,mut quiet)
+    }
+    let route=i15_survey(mut field,data)
+    let decks=i15_capture(mut field,route)
+    let stands=Vec.with_capacity<GateStand>(128)
+    let gates=gate_survey(mut field,data,mut stands)
+    let prior=field.ground.clone()
+    streetscape(mut field,data)
+    let globe=globe_registered(data)
+    if globe is .Some(idx) {globe_field(mut field,idx,true)}
+    inner_write(field,prior,MAP_W,MAP_H,0,0,"south.mask",[],shade)
+}
+
+pub fn inner_mask(name:str,shade:bool)->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let data=survey()
+    data.valley=name=="lower" || name=="west" || name=="summerlin" || name=="east"
+    data.west=name=="west" || name=="summerlin"
+    data.summerlin=name=="summerlin"
+    data.north=name=="north"
+    if !read_survey(mut data) || data.timestamp!=NEVADA_SUPPLEMENT_STAMP.to_i64() {return 3}
+    if name=="west" || name=="lower" {
+        let extra=read_nevada_supplement("nevada-roofs.bin",NEVADA_SUPPLEMENT_STAMP)
+        if extra is .Some(roofs) {
+            if !district_append(mut data,roofs) {return 3}
+        } else {return 3}
+    }
+    if data.west {
+        for k in 0i32..4 {
+            if !inner_west(data,k,"${name}${k}.mask",shade) {return 3}
+        }
+        return 0
+    }
+    if data.north && inner_north(data,false,shade) && inner_north(data,true,shade) {return 0}
+    if name=="south" && inner_south(data,shade) {return 0}
+    if name=="lower" && inner_lower(data,shade) {return 0}
+    if name=="east" && shade && inner_east_shade(data) {return 0}
+    3
+}

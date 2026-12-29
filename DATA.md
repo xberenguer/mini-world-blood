@@ -10,7 +10,7 @@ This is a stylized view of Las Vegas. The time, geometry and schedules come from
 
 | What you see | Basis | Limit |
 | --- | --- | --- |
-| Local time and daylight | Pacific calendar, solar calculation and optional KLAS weather | Colors, shadows and effects are visual approximations |
+| Local time and daylight | Pacific calendar, solar calculation and [weather observations](docs/world/WEATHER.md) | Colors, shadows and effects are visual approximations |
 | City blocks and pavement | Original artwork and a [dated OpenStreetMap survey](MAP.md) | The artwork and current construction can differ |
 | Air traffic | [adsb.fi](https://adsb.fi/) in live mode | 18-second delay, subject to coverage. [Amber aircraft](docs/AIRPORT.md) follow simulated gate turns and runway assignments |
 | Deuce buses | RTC schedule and optional trip predictions | Interpolated positions between stops |
@@ -22,7 +22,7 @@ This is a stylized view of Las Vegas. The time, geometry and schedules come from
 | Downtown traffic | [Nevada DOT counts and the Fremont closure notice](docs/NORTHROADS.md) | Cars, queues, signal phases, turns and the extra Plaza hold are simulated |
 | Digital signs | [Lighting and display references](docs/STRIP-LIGHTS.md) | Sampled color, estimated brightness and local order. No live ad feed |
 
-No attendance, individual movement, private address or parking account is needed. Real observations are available only at the present time. The user can select another hour to explore the model.
+No attendance, individual movement, private address or parking account is needed. The [weather archive](docs/world/WEATHER.md) and a few [traffic counts](docs/RUSSELLFLOW.md) cover selected historical intervals. An event time may be recorded even when individual movements are simulated.
 
 ## Transit
 
@@ -40,9 +40,11 @@ The importer verifies the archive and the generated `deuce.json` against known h
 
 ## Live inputs
 
-On macOS and Linux, `--city-weather` can fetch [NOAA airport weather](https://aviationweather.gov/data/api/) for KLAS, [RTC trip updates](https://hub-rtcsnv.opendata.arcgis.com/pages/gtfs) and aircraft near Las Vegas from [adsb.fi](https://adsb.fi/). Flight data is for personal, noncommercial use under [adsb.fi’s terms](https://github.com/adsbfi/opendata#terms). Bus locations between stops are estimates. Shifted time omits current observations. [Airport movements](docs/AIRPORT.md) use an 18-second buffer. Reports can be late, partial or absent.
+On macOS and Linux, `--city-weather` can fetch [NOAA airport weather](https://aviationweather.gov/data/api/) for KLAS, KHND, KVGT, KLSV and KBVU, [RTC trip updates](https://hub-rtcsnv.opendata.arcgis.com/pages/gtfs) and aircraft near Las Vegas from [adsb.fi](https://adsb.fi/). Flight data is for personal, noncommercial use under [adsb.fi’s terms](https://github.com/adsbfi/opendata#terms). Bus locations between stops are estimates. Shifted time omits current observations. [Airport movements](docs/AIRPORT.md) use an 18-second buffer. Reports can be late, partial or absent.
 
-On macOS, `--desktop-live` starts a live tour. `--city`, `--desktop` and `--desktop-tour` start offline. Use **LV** in desktop mode to switch sources. Requests use fixed Las Vegas locations. The [Mac transport notes](docs/OBSERVATIONS.md) describe limits, storage and source credits. The platform hosts handle HTTPS. Shared Blood code parses and renders the observations.
+The live desktop modes also [read regional rain and cloud observations](docs/VEGASWEATHER.md#compare-live-and-historical-noaa-readings) from NOAA when the local archive has no matching grid. The archive host receives the requested time and IP address. Moving the camera does not send coordinates. Use `--noaa-check now` to test this source alone.
+
+On macOS, `--desktop-live` starts live feeds with a stationary camera. The tour is opt-in. `--city`, `--desktop` and `--desktop-tour` start offline. Use **LV** in desktop mode to switch sources. Requests use fixed Las Vegas locations. The [Mac transport notes](docs/OBSERVATIONS.md) describe limits, storage and source credits. The platform hosts handle HTTPS. Shared Blood code parses and renders the observations.
 
 Aircraft shape uses the reported [type](docs/jettypes.md) or a size estimate. One session may reuse confirmed dimensions for up to 30 minutes. The operator and a small set of dated commercial registrations can indicate [paint colors](docs/airpaint.md). Received registration strings and callsigns never enter playback or persistent storage. The feed does not report the current paint. The Mac **LV** menu and both hosts’ `--data-check` show aggregate regional coverage. Scheduled aircraft separately use compatible [stand and fleet estimates](docs/airpaint.md#simulated-arrivals-and-stays). They cannot receive a special paint assignment.
 

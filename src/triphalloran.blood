@@ -1,0 +1,118 @@
+namespace projector
+
+// NWS Las Vegas, 8 February 2024. 01:20–07:28 PST near Halloran
+// Summit. The stop location, extent and discharge are estimates.
+// Only the bundled replay can change the timetable. See HALLORAN.md.
+const HALLORAN_START:i64=1707384000000
+const HALLORAN_END:i64=1707406080000
+const HALLORAN_CHECK:f64=111925.76
+const HALLORAN_HOLD:u64=11181
+
+priv fn trip_halloran_window(start:i64)->bool {
+    start>=HALLORAN_START-7200000 && start<HALLORAN_END
+}
+
+// Only insert a stop if the ordinary trip would cross the surveyed
+// overpass during the reported closure. Respect the same acceleration
+// bounds as trip_timetable in both directions from the new zero speed.
+priv fn trip_halloran_delay(mut plan:[TripStation],start:i64)->bool {
+    if plan.len()!=TRIP_STATIONS || !trip_halloran_window(start) {return false}
+    let crossing=start+trip_at_metres(plan,HALLORAN_CHECK)
+    if crossing<HALLORAN_START || crossing>=HALLORAN_END {return false}
+    plan[HALLORAN_HOLD].speed=0.0
+    let k=HALLORAN_HOLD
+    while k>0 {
+        let v=plan[k].speed
+        let limit=std.f64.sqrt(v*v+44.0)
+        if plan[k-1].speed<=limit {break}
+        k-=1
+        plan[k].speed=limit
+    }
+    let first=k
+    k=HALLORAN_HOLD
+    while k+1<TRIP_STATIONS {
+        let v=plan[k].speed
+        let limit=std.f64.sqrt(v*v+32.0)
+        if plan[k+1].speed<=limit {break}
+        k+=1
+        plan[k].speed=limit
+    }
+    let release=(HALLORAN_END-start).to_f64()/1000.0
+    for i in first..TRIP_STATIONS {
+        let a=plan[i-1]
+        let travel=2.0*(trip_station(i)-trip_station(i-1))/(a.speed+plan[i].speed)
+        let arrival=a.leave+travel
+        plan[i].arrival=arrival
+        plan[i].leave=if i==HALLORAN_HOLD {std.f64.max(arrival,release)} else {arrival+trip_hold(i)}
+    }
+    true
+}
+
+// A contemporaneous report near 05:00 describes lane 3 open northbound.
+// Restrict the inner streams for that minute alone. Preserve the normal
+// outer stream, including its own pavement and bridge clearance checks.
+priv fn trip_halloran_north(now:i64,at:f64,lane:i32)->f64 {
+    let ms=now-1707397200000
+    if lane==0 || ms<0 || ms>=60000 {return 1.0}
+    let time=roof_curve(std.num.min(ms,60000-ms).to_f64()/5000.0)
+    let space=roof_curve((780.0-std.f64.abs(at-314629.90))/210.0)
+    1.0-time*space
+}
+
+// Stop all normal southbound streams near the waiting queue. Vehicles
+// accelerate from rest after release. Restore the usual through streams
+// only after the short, modeled discharge has faded.
+priv fn trip_halloran_control(now:i64,driver:f64)->bool {
+    now>=HALLORAN_START && now<HALLORAN_END+24000 &&
+        driver>108000.0 && driver<114000.0
+}
+
+priv fn trip_halloran_through(now:i64,at:f64)->f64 {
+    let fade=roof_curve((HALLORAN_END+24000-now).to_f64()/5000.0)
+    1.0-fade*roof_curve((1060.0-std.f64.abs(at-111810.0))/220.0)
+}
+
+priv fn trip_halloran_cars(mut q:[TripPass],v:LaView,data:[u8],driver:I15Pin,now:i64)->u64 {
+    if driver.stage!=2 || !trip_halloran_control(now,driver.metre) || i15_count(data)==0 {return 0}
+    let alpha=roof_curve((now-HALLORAN_START).to_f64()/3000.0)*
+        roof_curve((HALLORAN_END+19000-now).to_f64()/5500.0)
+    if alpha<=0.0 {return 0}
+    let focus=trip_car_pose(v,MapPin{x:driver.east,y:driver.north},driver.de,driver.dn)
+    let stop=trip_station(HALLORAN_HOLD)
+    let count=0u64
+    for lane in 0i32..3 {
+        let side=(1-lane).to_f64()*3.66
+        let cursor=stop+74.0-lane.to_f64()*3.9
+        for rank in 0i32..22 {
+            let seed=grain(rank,9815+lane)
+            let truck=lane==0 && (rank==0 || seed%6==2)
+            let radius=if truck {10.1f64} else {2.4}
+            cursor-=radius
+            let gap=cursor-stop
+            cursor-=radius+2.8+(seed%23).to_f64()*0.10
+            // The driver keeps the centre lane. Leave its slot empty.
+            if lane==1 && std.f64.abs(gap)<7.7 {continue}
+            let tail=if gap<0.0 {std.f64.min(0.0,driver.metre-stop)} else {0.0}
+            let delay=std.f64.max(0.0, -gap*0.116)
+            let t=std.f64.max(0.0,(now-HALLORAN_END).to_f64()/1000.0-delay)
+            let at=stop+gap+tail+0.80*t*t
+            if trip_lane_count(at)!=3 {continue}
+            let pin=i15_sample(data,at)
+            let ground=MapPin{x:pin.east+pin.dn*side,y:pin.north-pin.de*side}
+            let screen=la_xy(v,ground.x,ground.y,0.0)
+            if !grand_in(screen,30.0*v.zoom+2.0) {continue}
+            let space=trip_cell_space(focus,at-driver.metre,side,truck)
+            let power=trip_clearance(v.zoom,at-driver.metre,side,truck)
+            let join=if gap<0.0 {roof_curve((driver.metre-stop+42.0)/42.0)} else {1.0}
+            let weight=std.f64.round(power.to_f64()*alpha*space*join).to_i32()
+            if weight==0 {continue}
+            if count==q.len() {return count}
+            let k=count
+            while k>0 && q[k-1].depth>screen.y {q[k]=q[k-1];k-=1}
+            q[k]=TripPass{at:at,side:side,truck:truck,seed:seed,alpha:weight,
+                ground:ground,de:pin.de,dn:pin.dn,depth:screen.y,brake:t==0.0,speed:1.60*t}
+            count+=1
+        }
+    }
+    count
+}

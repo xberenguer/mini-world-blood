@@ -1,0 +1,220 @@
+namespace projector
+
+// TSN1. NOHRSC SNODAS, USNIC IMS and modified Copernicus Sentinel
+// data 2024. See docs/world/I15SNOW.md for resolution and time limits.
+const TRIP_SNOW_BYTES:u64=53078
+const TRIP_SNOW_FIRST:i64=1707458400000
+const TRIP_SNOW_END:i64=1707955200000
+
+fn trip_snow_valid(raw:[u8])->bool {
+    if raw.len()!=TRIP_SNOW_BYTES {return false}
+    let header=[0x314e5354u32,32611,1707458400,1707955200,20,8,628160,3923440,64,32,
+        606400,3915840,32,32,724,89]
+    for i in 0u64..header.len() {
+        if std.bytes.load_u32_le(raw,4*i)!=header[i] {return false}
+    }
+    std.hash.crc32c(raw)==0xda05c5d7
+}
+
+// 06 UTC estimates. Between two positive days interpolate model depth.
+// On loss of support, ease out during the last four hours before 00 UTC.
+// These ramps are visual, not measured snowfall or melt rates.
+priv fn snow_weight(raw:[u8],at:u64,ms:i64)->f64 {
+    if ms<TRIP_SNOW_FIRST || ms>=TRIP_SNOW_END {return 0.0}
+    let t=ms-TRIP_SNOW_FIRST
+    let i=(t/86400000).to_u64()
+    let h=(t%86400000).to_f64()/3600000.0
+    let mm=raw[at+i].to_f64()
+    if mm==0.0 {return 0.0}
+    let cover=roof_curve(t.to_f64()/7200000.0)
+    if i<5 && raw[at+i+1]!=0 {
+        mm=ridge_lerp(mm,raw[at+i+1].to_f64(),h/24.0)
+    } else {
+        cover*=roof_curve((18.0-h)/4.0)
+    }
+    cover*std.f64.min(1.0,std.f64.sqrt(mm/118.0))
+}
+
+// Coordinates within one 20 m classification grid. Missing tiles and
+// positions outside its window contribute zero, including across seams.
+@inline
+priv fn snow_code(raw:[u8],base:u64,width:i32,x:i32,y:i32)->u64 {
+    if x<0 || x>=width*8 || y<0 || y>=256 {return 0}
+    let tile=basin_pair(raw,base+2*((y>>3)*width+(x>>3)).to_u64())
+    if tile==0 || tile>724 {return 0}
+    let code=raw[6742+64*(tile-1)+((y&7)*8+(x&7)).to_u64()].to_u64()
+    if code<=89 {code} else {0u64}
+}
+
+// Limit the change in cover between adjacent sites. At an unsupported
+// boundary, fade strictly inwards over at most 6 * 20 m. The extra
+// 8 sites on each edge keep this result independent of the camera.
+priv fn snow_mask(mut mask:[u8],raw:[u8],weights:[u8],base:u64,width:i32,
+        x0:i32,y0:i32,span:i32)->bool {
+    let any=false
+    let last=span-1
+    for j in 1i32..last {
+        for i in 1i32..last {
+            let key=snow_code(raw,base,width,x0+i,y0+j)
+            let q=weights[key].to_u32()
+            if q==0 {continue}
+            let k=(176*j+i).to_u64()
+            let limit=46+std.num.min(mask[k-1],mask[k-176]).to_u32()
+            mask[k]=std.num.min(q,limit).to_u8()
+            any=true
+        }
+    }
+    if !any {return false}
+    for j in 1i32..last {
+        for i in 1i32..last {
+            let k=(176*(last-j)+(last-i)).to_u64()
+            let limit=46+std.num.min(mask[k+1],mask[k+176]).to_u32()
+            if limit<mask[k].to_u32() {mask[k]=limit.to_u8()}
+        }
+    }
+    true
+}
+
+@inline
+priv fn snow_amount(mask:[u8],e:i32,n:i32)->f64 {
+    let i=e/20
+    let j=n/20
+    let p=(j*176+i).to_u64()
+    // Blend to adjacent centres only inside a supported site.
+    if mask[p]==0 {return 0.0}
+    let dx=e%20-10
+    let dy=n%20-10
+    let x=if dx<0 {i-1} else {i+1}
+    let y=if dy<0 {j-1} else {j+1}
+    let u=std.f64.abs(dx.to_f64())*0.05
+    let v=std.f64.abs(dy.to_f64())*0.05
+    let a=ridge_lerp(mask[p].to_f64(),mask[(j*176+x).to_u64()].to_f64(),u)
+    let b=ridge_lerp(mask[(y*176+i).to_u64()].to_f64(),mask[(y*176+x).to_u64()].to_f64(),u)
+    ridge_lerp(a,b,v)/255.0
+}
+
+@inline
+priv fn snow_soil(kind:u32)->bool {kind!=0 && (kind<6 || kind>8)}
+
+// Apply to the 8 m TRH1 ground sheet only. Keep the same world-anchored
+// texture under camera motion. Roads, canopies and traffic are drawn later.
+fn trip_snow(mut sheet:[u32],profile:[i32],land:[u8],raw:[u8],v:LaView,sun:MojaveSun,
+        day:u32,ms:i64,beam:f64)->u64 {
+    if ms<=TRIP_SNOW_FIRST || ms>=TRIP_SNOW_END || raw.len()!=TRIP_SNOW_BYTES ||
+        !std.f64.is_finite(v.zoom) || v.zoom<1.5 || v.zoom>14.0 ||
+        !std.f64.is_finite(v.east) || !std.f64.is_finite(v.north) {return 0}
+    let halloran=v.east<620000.0
+    let x0=if halloran {606400i32} else {628160}
+    let y0=if halloran {3915840i32} else {3923440}
+    let width=if halloran {32i32} else {64}
+    let base=if halloran {4160u64} else {64}
+    let rad=trip_extent(v)
+    let rim=(rad*8+16).to_f64()
+    if v.east<x0.to_f64()-rim || v.east>(x0+width*160).to_f64()+rim ||
+        v.north<y0.to_f64()-rim || v.north>(y0+5120).to_f64()+rim ||
+        land.len()!=TRIP_LAND_BYTES || sheet.len()<TRIP_STEP*TRIP_STEP ||
+        profile.len()<TRIP_STEP*TRIP_STEP || day>256 || !std.f64.is_finite(beam) ||
+        beam<0.0 || beam>1.0 || !trip_snow_valid(raw) {return 0}
+    let weights=[0u8;90]
+    for i in 1u64..90 {
+        weights[i]=std.f64.round(255.0*snow_weight(raw,6208+6*(i-1),ms)).to_u8()
+    }
+    let west=((v.east-380928.0)/8.0).to_i32()-rad
+    let south=((v.north-3763200.0)/8.0).to_i32()-rad
+    let side=rad*2+2
+    let left=TRIP_WEST+8*west+4-x0
+    let bottom=TRIP_SOUTH+8*south+4-y0
+    let col=std.f64.floor(left.to_f64()/20.0).to_i32()-8
+    let row=std.f64.floor(bottom.to_f64()/20.0).to_i32()-8
+    let span20=(side*8+19)/20+16
+    let mask=[0u8;30976]
+    if span20>176 || !snow_mask(mut mask,raw,weights,base,width,col,row,span20) {return 0}
+    let snow=twilight(desert_tint(0xc4d1df,0xeff3f5,beam),0x252e40,day)
+    // 5th and 95th elevation percentiles of the supported sites on Feb 9.
+    let low=if halloran {1240.0} else {1393.0}
+    let span=if halloran {69.0} else {200.0}
+    let changed=0u64
+    for j in 0i32..side {
+        let y=south+j
+        let n=bottom+8*j-20*row
+        for i in 0i32..side {
+            let x=west+i
+            let e=left+8*i-20*col
+            let amount=snow_amount(mask,e,n)
+            if amount<=0.0 {continue}
+            let pos=j.to_u64()*TRIP_STEP+i.to_u64()
+            let p=pos+8*TRIP_STEP+8
+            if sheet[pos]>0xffffff || profile[p]==TRIP_VOID {continue}
+            let tile=trip_tile(land,x>>6,y>>6)
+            if tile==0 || tile>TRIP_TILES {continue}
+            let at=TRIP_BASE+(tile-1)*TRIP_BLOCK+((y&63)*32+((x&63)>>1)).to_u64()
+            let kind=(land[at].to_u32()>>((x&1)*4).to_u32())&15
+            if !snow_soil(kind) {continue}
+            let facet=trip_facet(profile,p,sun,kind)
+            let light=256.0+(facet-256).to_f64()*(0.26+0.60*beam)
+            let altitude=roof_curve((profile[p].to_f64()*0.25-low)/span)
+            let grit=(trip_grain(x,y)&255).to_f64()/255.0
+            let opacity=amount*(0.60+0.18*altitude+0.22*grit)
+            let paint=desert_tint(sheet[pos],brighten(snow,light.to_u32()),opacity)
+            if paint!=sheet[pos] {sheet[pos]=paint;changed+=1}
+        }
+    }
+    changed
+}
+
+test "Trip snow fades by the next unsupported analysis and never repeats" {
+    let d=[118u8,59,0,0,0,0]
+    let first=TRIP_SNOW_FIRST
+    assert snow_weight(d,0,first-1)==0.0 && snow_weight(d,0,first)==0.0
+    assert snow_weight(d,0,first+7200000)>0.95
+    let b=first+86400000
+    let a=snow_weight(d,0,b)
+    assert a>0.70 && a<0.71 && std.f64.abs(snow_weight(d,0,b-1)-a)<0.000001
+    assert snow_weight(d,0,b+16*3600000)==a*0.5
+    assert snow_weight(d,0,b+18*3600000)==0.0 && snow_weight(d,0,b+86400000)==0.0
+    let all=[118u8;6]
+    assert snow_weight(all,0,TRIP_SNOW_END-2*3600000)==0.5
+    assert snow_weight(all,0,TRIP_SNOW_END)==0.0
+    assert snow_weight(all,0,first+366*86400000)==0.0
+}
+
+test "Trip snow needs local support, preserves paved sites and checks both directory windows" {
+    let d=Vec.filled(TRIP_SNOW_BYTES,0u8)
+    assert !trip_snow_valid(d)
+    d[64]=1;d[66]=2;d[4160]=3
+    d[6742+7]=1;d[6742+64]=2;d[6742+128]=3
+    let w=[0u8,255,127,63]
+    assert snow_code(d,64,64,7,0)==1 && snow_code(d,64,64,8,0)==2
+    assert snow_code(d,4160,32,0,0)==3 && snow_code(d,4160,32,256,0)==0
+    assert snow_code(d,64,64,0,256)==0 && snow_code(d,64,64,-1,0)==0
+    let mask=[0u8;30976]
+    assert snow_mask(mut mask,d,w,64,64,-8,-8,32)
+    assert snow_amount(mask,310,170)==46.0/255.0 && snow_amount(mask,330,170)==46.0/255.0
+    assert snow_amount(mask,299,170)==0.0 && snow_amount(mask,310,180)==0.0
+    assert !snow_soil(0) && !snow_soil(6) && !snow_soil(7) && !snow_soil(8)
+    assert snow_soil(2) && snow_soil(3) && snow_soil(11)
+}
+
+test "Trip snow retains the same inward margin on a pan or zoom" {
+    let raw=Vec.filled(TRIP_SNOW_BYTES,0u8)
+    // Two tiles sharing an edge. Repeat a single tile so we know
+    // the exact distance to each unsupported neighbour.
+    for j in 0u64..2 {
+        for i in 0u64..2 {raw[64+2*(j*64+i)]=1}
+    }
+    for i in 0u64..64 {raw[6742+i]=1}
+    let a=[0u8;30976]
+    let b=[0u8;30976]
+    let w=[0u8,255]
+    assert snow_mask(mut a,raw,w,64,64,-8,-8,176)
+    assert snow_mask(mut b,raw,w,64,64,-12,-9,40)
+    assert snow_amount(a,310,310)==1.0
+    assert snow_amount(a,170,310)<snow_amount(a,190,310)
+    assert snow_amount(a,470,310)<snow_amount(a,450,310)
+    assert snow_amount(a,480,310)==0.0
+    for y in 0i32..41 {
+        for x in 0i32..41 {
+            assert snow_amount(a,160+8*x,160+8*y)==snow_amount(b,240+8*x,180+8*y)
+        }
+    }
+}

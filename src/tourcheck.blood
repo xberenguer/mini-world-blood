@@ -2,23 +2,32 @@ namespace projector
 
 // A display-independent timing of the actual window path. Compare a
 // final redraw from cleared glyph keys, outside each timed interval.
-fn tour_check(day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->i32 needs {std.sys.Clock,std.sys.Fs,std.sys.Stdio} {
+fn tour_check(day:[u32],night:[u32],md:[u32],mn:[u32],move map:South,regional:bool)->i32 needs {std.sys.Clock,std.sys.Fs,std.sys.Stdio} {
     let city=window_city()
     city.cache.south=map
     if city.cache.south.current.len()!=CROP_SIZE {
         std.sys.Stdio.eprintln("Need south.bin · run --south-prepare")
         return 3
     }
+    if regional {
+        city.ridges=ridge_load()
+        if !ridge_ready(city.ridges) || !summerlin_ready(city.cache.south) {
+            std.sys.Stdio.eprintln("Need the complete prepared valley and the regional map.")
+            return 7
+        }
+    }
+    let routes=["City","Held","Pan","Join","Outside","Dark","Dusk","Return","Tile",
+        "Mead","North","Reverse","South","Seam","Fast","Ridge","Jumps"]
     let names=["Center","Tropicana","KLAS","Southeast","East join","Moving","KLAS dusk","Return",
         "North Strip","Downtown","Fremont lights","North join","North moving","Back on Strip"]
     let locations=[south_pan(0,0),south_pan(1360,1060),south_pan(3430,765),
         south_pan(PAN_EAST,PAN_SOUTH),south_pan(2759,197),south_pan(1360,1060),
         south_pan(3438,986),south_pan(0,0),north_pan(-731,-1825),north_pan(-1540,-3212),
         north_pan(-1540,-3212),north_pan(-261,-833),north_pan(-731,-1825),north_pan(0,0)]
-    let views=if north_ready(city.cache.south) {names.len()} else {8u64}
-    let rtc=empty_rtc()
+    let views=if regional {routes.len()} else if north_ready(city.cache.south) {names.len()} else {8u64}
+    let rtc=if regional {rtc_load()} else {empty_rtc()}
     let reference=Vec.filled(city.pixels.len(),0u32)
-    let noon=1798401600000i64
+    let noon=if regional {1798488000000i64} else {1798401600000i64}
     let sunset=noon+(vegas_date(noon).sunset-720).to_i64()*60000
     std.sys.Stdio.eprintln("Window renderer · 120 frames per view · elapsed µs mean / p95 / worst · over 16.67 ms · changed")
     for i in 0u64..views {
@@ -26,13 +35,19 @@ fn tour_check(day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->i32 needs
         let total=0u64
         let slow=0u64
         let updates=0u64
-        let t=if i<6 || i==8 || i==9 {noon} else if i>=10 {noon+36000000} else {sunset}
+        let label=if regional {routes[i]} else {names[i]}
+        let misses=0i32
+        let peak=0i32
+        let t=if regional {
+            if i==5 {noon+32400000} else if i==6 {sunset-30000} else {noon}
+        } else if i<6 || i==8 || i==9 {noon} else if i>=10 {noon+36000000} else {sunset}
         let last=0i64
         let instant=0i64
         for j in 0i64..150 {
             let ms=(i.to_i64()*150+j)*1000/60
             let now=t+ms
-            city.pan=if i==5 {south_pan(1360+(j*2070/149).to_i32(),1060-(j*295/149).to_i32())}
+            city.pan=if regional {ridge_route(i,j.to_i32())}
+                else if i==5 {south_pan(1360+(j*2070/149).to_i32(),1060-(j*295/149).to_i32())}
                 else if i==12 {north_pan(-731-(j*809/149).to_i32(),-1825-(j*1387/149).to_i32())}
                 else {locations[i]}
             let start=std.sys.Clock.now()
@@ -46,11 +61,21 @@ fn tour_check(day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->i32 needs
                 at-=1
             }
             samples[at]=elapsed
+            if regional && !valley_city_bounds(city.pan.x,city.pan.y) {
+                misses+=city.ridges.misses
+                peak=std.num.max(peak,city.ridges.misses)
+            }
             total+=elapsed
             if elapsed>16666666 {slow+=1}
             if city.damage!=0 {updates+=1}
             last=ms
             instant=now
+        }
+        if regional {
+            if !ascii_frame(city.pixels) {return 6}
+            city.cache.south.east=EastHouses{}
+            city.cache.far=false
+            city.ridges.ms=0
         }
         copy_pixels(mut reference,0,city.pixels,0,city.pixels.len())
         for key in mut city.keys {key=0}
@@ -62,11 +87,35 @@ fn tour_check(day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->i32 needs
         if !window_frame(mut city,day,night,md,mn,rtc,instant,last,[],[]) {return 3}
         for k in 0u64..city.pixels.len() {
             if reference[k]!=city.pixels[k] {
-                std.sys.Stdio.eprintln("${names[i]} differs on redraw at pixel ${k}")
+                std.sys.Stdio.eprintln("${label} differs on redraw at pixel ${k}")
                 return 4
             }
         }
-        std.sys.Stdio.eprintln("${names[i]} · ${total/120000} / ${samples[113]/1000} / ${samples[119]/1000} · ${slow} · ${updates}")
+        if regional {
+            std.sys.Stdio.eprintln("${label} · visible tile misses ${misses} · peak ${peak}")
+        }
+        std.sys.Stdio.eprintln("${label} · ${total/120000} / ${samples[113]/1000} / ${samples[119]/1000} · ${slow} · ${updates}")
     }
     0
+}
+
+// Local, headless camera trace. These positions never run in a window.
+priv fn ridge_route(i:u64,m:i32)->Pan {
+    match i {
+        0=>ridge_pan(0,0),1=>ridge_pan(7226,1408),
+        2=>ridge_pan(6034+m*8,1408-m*5),
+        3=>ridge_pan(6540+m*9,2138-m*7),
+        4=>ridge_pan(9216, -3648),
+        5=>ridge_pan(7226,1408),6=>ridge_pan(7226,1408),
+        7=>ridge_pan(7506-m*9,1300+m*3),
+        8=>ridge_pan(7441+m*3,-3073+m*4),
+        9=>ridge_pan(21225+m*8,-8978-m*4),
+        10=>ridge_pan(-11941+m*9,-7510-m*5),
+        11=>ridge_pan(9517-std.i32.abs(m-73)*11, -7510+std.i32.abs(m-73)*8),
+        12=>ridge_pan(13231-m*9,6821+m*7),
+        13=>ridge_pan(-11637+m*12,2300-m*7),
+        14=>ridge_pan(-21423+m*35,-12361+m*22),
+        15=>ridge_pan(-33056-m*6,12106-m*3),
+        _=>ridge_pan(14000+m/20*957, -3800+m/20*519)
+    }
 }

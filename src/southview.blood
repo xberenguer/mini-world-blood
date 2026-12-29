@@ -88,6 +88,7 @@ fn survey_crop(mut map:South,left:i32,top:i32,level:i32) {
     } else {(top*MAP_W+left-MAP_LEFT).to_u64()}
     if map.level==level && map.origin==key {return}
     let d=crop_offset(map,left,top,level)
+    let surfaces=level>1 && (map.pavement.rows.len()!=0 || map.ground_tones.len()!=0)
     let west=std.num.clamp(MAP_LEFT-left,0,1281)
     let outside=std.num.clamp(WEST_LEFT-left,0,1281)
     let seam=std.num.clamp(NORTH_LEFT-left,0,1281)
@@ -111,6 +112,10 @@ fn survey_crop(mut map:South,left:i32,top:i32,level:i32) {
             let last=std.num.min(span.1,outside)
             let at=((row-NORTH_TOP)*WEST_WIDTH+left+first-SUMMERLIN_LEFT).to_u64()
             packed_span(mut map.current[dest+first.to_u64()..dest+last.to_u64()],b,at,WEST_AREA,level,sky)
+            if surfaces && map.summerlin_houses {
+                city_surface(mut map.current[dest+first.to_u64()..dest+last.to_u64()],map.pavement,map.ground_tones,
+                    left+first,row,level,sky,[],[],b,at,WEST_AREA)
+            }
             first=last
         }
         if first<seam && first<span.1 {
@@ -118,6 +123,10 @@ fn survey_crop(mut map:South,left:i32,top:i32,level:i32) {
             let last=std.num.min(span.1,seam)
             let at=((row-NORTH_TOP)*WEST_WIDTH+left+first-WEST_LEFT).to_u64()
             packed_span(mut map.current[dest+first.to_u64()..dest+last.to_u64()],b,at,WEST_AREA,level,sky)
+            if surfaces && map.west_houses {
+                city_surface(mut map.current[dest+first.to_u64()..dest+last.to_u64()],map.pavement,map.ground_tones,
+                    left+first,row,level,sky,[],[],b,at,WEST_AREA)
+            }
             first=last
         }
         if first<end && (row<0 || first<west) {
@@ -126,11 +135,19 @@ fn survey_crop(mut map:South,left:i32,top:i32,level:i32) {
             let src=if row<0 {((row-NORTH_TOP)*NORTH_COLS+left+first-NORTH_LEFT).to_u64()}
                 else {NORTH_BAND+(row*WEST_COLS+left+first-NORTH_LEFT).to_u64()}
             survey_span(mut map.current,dest+first.to_u64(),n.light,n.dark,src,(last-first).to_u64(),level)
+            if surfaces && map.solar.bands>=2 {
+                city_surface(mut map.current[dest+first.to_u64()..dest+last.to_u64()],map.pavement,map.ground_tones,
+                    left+first,row,level,sky,n.light,n.dark,[],src,0)
+            }
             first=last
         }
         if first<end {
             let src=(row*MAP_W+left+first-MAP_LEFT).to_u64()
             survey_span(mut map.current,dest+first.to_u64(),map.light,map.dark,src,(end-first).to_u64(),level)
+            if surfaces {
+                city_surface(mut map.current[dest+first.to_u64()..dest+end.to_u64()],map.pavement,map.ground_tones,
+                    left+first,row,level,sky,map.light,map.dark,[],src,0)
+            }
         }
         let next=std.num.max(first,end)
         if next<span.1 {
@@ -138,13 +155,18 @@ fn survey_crop(mut map:South,left:i32,top:i32,level:i32) {
             let at=if row>=MAP_H {VALLEY_BAND+((row-MAP_H)*VALLEY_W+left+next-NORTH_LEFT).to_u64()}
                 else {((row-NORTH_TOP)*VALLEY_EAST+left+next-MAP_RIGHT).to_u64()}
             packed_span(mut map.current[dest+next.to_u64()..dest+span.1.to_u64()],v.bytes,at,VALLEY_SIZE,level,sky)
+            if surfaces && map.solar.bands>=3 {
+                city_surface(mut map.current[dest+next.to_u64()..dest+span.1.to_u64()],map.pavement,map.ground_tones,
+                    left+next,row,level,sky,[],[],v.bytes,at,VALLEY_SIZE)
+            }
         }
-        // Registered deck repairs are all below the eastern infill.
-        // Restore the pavement in both exposures, even on an unlit row.
-        if span.0<span.1 && row>=911 && row<3147 && map.solar.i15_decks is .Some(_) {
+        // The registered I-15 pack and full city housing use different surveys.
+        // Restore deck exposures at night too, leaving the legacy east tiles intact.
+        if span.0<span.1 && row>=911 && row<3147 && map.solar.i15_decks is .Some(_) &&
+                (row>=MAP_H-2+48 || left+span.1<=MAP_RIGHT+2-48) {
             solar_survey_row(mut map.current[dest+span.0.to_u64()..dest+span.1.to_u64()],left+span.0,row,map.solar,sky)
-        } else if span.0<span.1 && (map.solar.east.minute>=0 || map.solar.strength>0 || map.solar.plants.light>0) {
-            east_row(mut map.current[dest+span.0.to_u64()..dest+span.1.to_u64()],left+span.0,row,map.solar.east,map.solar)
+        } else if span.0<span.1 && (map.east.minute>=0 || map.solar.strength>0 || map.solar.plants.light>0) {
+            east_row(mut map.current[dest+span.0.to_u64()..dest+span.1.to_u64()],left+span.0,row,map.east,map.solar)
         }
         // Clamp the unused lookahead at the rightmost camera limit.
         if limit<1281 {map.current[dest+1280]=map.current[dest+1279]}
@@ -215,5 +237,6 @@ fn world_view(mut view:[u32],frame:[u32],sides:[u32],mut south:South,pan:Pan,lig
         // A sub-level tick at sunrise must not expire every ground crop.
         let shade=if pan.road_backdrop {travel_exposure(light)} else {light}
         south_view(mut view,frame,sides,mut south,pan,shade)
+        if south.dust.amount>0.0 {vegas_dust_ground(mut view,south,pan,shade)}
     } else {viewport(mut view,frame,sides,pan.x,pan.y)}
 }

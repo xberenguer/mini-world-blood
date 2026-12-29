@@ -92,13 +92,15 @@ fn valley_lots_valid(data:[u8])->bool {
     lot_rows(data,limit,false)
 }
 
-// VLT1 and VLB1 share a span layout. Only the separately pinned VLB1
-// survey can paint within the eastern extension of the original city.
+// Every edition uses the same span layout. VIB1 can paint in the
+// registered city outside the illustration. VLB1 can reach the older
+// eastern band. Exterior VLT1 and VSC1 must stay outside both.
 fn lot_rows(data:[u8],limit:i32,infill:bool)->bool {
     if (limit!=11 && limit!=40) || data.len()<LOT_START || lot_index(data,0)!=0 {return false}
     let spans=std.bytes.load_u32_le(data,16)
     let coverage=std.bytes.load_u32_le(data,20)
     if data.len()!=LOT_START+8*spans.to_u64() {return false}
+    let city=infill && std.bytes.load_u32_le(data,0)==0x31424956
     let count=spans.to_u64()
     let total=coverage.to_u64()
     let at=0u64
@@ -112,13 +114,15 @@ fn lot_rows(data:[u8],limit:i32,infill:bool)->bool {
             let xy=basin_pair(data,k)
             let w=data[k+2].to_u64()
             if xy<low || w==0 || w>200 || (i%128)*256+(xy&255)+w>32768 ||
-                    !lot_height_ok(data[k+4],limit) || data[k+5]>3 ||
+                    !lot_height_ok(data[k+4],limit) || (if city {(data[k+5]&15)>3} else {data[k+5]>3}) ||
                     data[k+6]>=data[k+7] || data[k+7]>160 {return false}
             if limit==40 {
                 let x=VALLEY_TILE_LEFT+(i%128).to_i32()*256+(xy&255).to_i32()
                 let y=VALLEY_TILE_TOP+(i/128).to_i32()*256+(xy>>8).to_i32()
                 let height=data[k+4].to_i32()
-                if !lot_clear_span(x,y,w.to_i32(),height) &&
+                if city {
+                    if !city_house_span(x,y,w.to_i32(),height) {return false}
+                } else if !lot_clear_span(x,y,w.to_i32(),height) &&
                         !(infill && infill_east(x,y,w.to_i32(),height)) {return false}
             }
             samples+=w
@@ -235,6 +239,7 @@ fn lot_pitch(axis:f64,strength:i32)->i32 {
 // original ground span before clipping, even for a lifted eave drawn by
 // another section. A missing sample is distinct from a dark one.
 fn lot_field(data:[u8],x:i32,y:i32)->i32 {
+    if data.len()==CITY_NIGHT {return city_night_field(data,x,y)}
     if x<0 || y<0 || x>=32768 || y>=21504 {return -1}
     let p=24u64*((y/64)*513+x/64).to_u64()+4
     let below=p+24*513
@@ -249,15 +254,20 @@ fn lot_field(data:[u8],x:i32,y:i32)->i32 {
 // A low sun catches one pitch. Large flat roofs have a raised lip
 // and occasional vent, with no daylight facets in the night exposure.
 fn lot_draw(mut out:[u32],mut mask:[u8],data:[u8],k:u64,x:i32,y:i32,w:i32,l:BasinLight,code:i32) {
+    lot_roof_finish(mut out,mut mask,data,k,x,y,w,l,code,0)
+}
+
+fn lot_roof_finish(mut out:[u32],mut mask:[u8],data:[u8],k:u64,x:i32,y:i32,w:i32,l:BasinLight,code:i32,paint:u32) {
     let seed=data[k+3].to_i32()
     let height=data[k+4].to_i32()
-    let style=data[k+5].to_i32()
+    let style=(data[k+5]&15).to_i32()
     let row=data[k+6].to_i32()
     let rows=data[k+7].to_i32()
     let lift=lot_lift(height)
     let top=y-lift
     if y<0 || top>=256 || x+w<=0 || x>=256 {return}
     let coat=lot_coat(seed,style)
+    let roof=if paint==0 {coat} else {paint}
     let night=tint(0x1c1c29,(seed%19)-9)
     let pane=if seed%5==1 {0xa5a4a0u32} else {0xd8ac77}
     let dark=0x0a0a12u32
@@ -291,7 +301,7 @@ fn lot_draw(mut out:[u32],mut mask:[u8],data:[u8],k:u64,x:i32,y:i32,w:i32,l:Basi
                     bias=if (seed&8)==0 {side} else if row*2+1<=rows {l.pitch_y} else { -l.pitch_y}
                     if c==0 || c+1==w {bias+=7}
                 }
-                out[index]=sun_pixel(tint(coat,bias),night,l.sky)
+                out[index]=sun_pixel(tint(roof,bias),night,l.sky)
                 mask[index]=z
             }
         }
@@ -357,6 +367,19 @@ enum LotPass {Standalone,Shadows,Surfaces}
 
 priv fn lot_spans(mut out:[u32],mut mask:[u8],data:[u8],basin:[u8],ix:i32,iy:i32,
         l:BasinLight,climate:[u8],limit:i32,pass:LotPass)->bool {
+    lot_pass(mut out,mut mask,data,basin,ix,iy,l,climate,limit,pass,[],ROOF_BASE)
+}
+
+// City panels share the same projection and height limits. A border
+// inventory contributes only shadow weights, never a second facade.
+fn lot_coats(mut out:[u32],mut mask:[u8],data:[u8],basin:[u8],ix:i32,iy:i32,
+        l:BasinLight,climate:[u8],limit:i32,colors:[u8],base:u64)->bool {
+    let pass=if base==ROOF_CAST {LotPass.Shadows} else {LotPass.Standalone}
+    lot_pass(mut out,mut mask,data,basin,ix,iy,l,climate,limit,pass,colors,base)
+}
+
+priv fn lot_pass(mut out:[u32],mut mask:[u8],data:[u8],basin:[u8],ix:i32,iy:i32,
+        l:BasinLight,climate:[u8],limit:i32,pass:LotPass,colors:[u8],base:u64)->bool {
     if data.len()<LOT_START || (limit!=11 && limit!=40) || mask.len()!=65536 {return false}
     let casts=pass!=.Surfaces && l.strength>0 && l.level>0
     if pass==.Shadows && !casts {return false}
@@ -406,7 +429,8 @@ priv fn lot_spans(mut out:[u32],mut mask:[u8],data:[u8],basin:[u8],ix:i32,iy:i32
                 let code=if l.level<65536 && (limit==40 || data[k+5]<2) {
                     lot_field(climate,ix*256+x+(w-1)/2,iy*256+y)
                 } else { -1i32}
-                lot_draw(mut out,mut mask,data,k,x,y,w,l,code)
+                let finish=if base==ROOF_INLINE {roof_palette(data[k+5]>>4)} else {roof_color(colors,j,base)}
+                lot_roof_finish(mut out,mut mask,data,k,x,y,w,l,code,finish)
             }
         }
     }
@@ -462,16 +486,20 @@ fn valley_lots_cover(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,
 
 fn valley_lots_infill(mut out:[u32],data:[u8],infill:[u8],basin:[u8],ix:i32,iy:i32,
         l:BasinLight,climate:[u8],mut bits:[u8]) {
+    valley_lots_painted(mut out,data,infill,[],[],basin,ix,iy,l,climate,mut bits)
+}
+
+fn valley_lots_painted(mut out:[u32],data:[u8],infill:[u8],colors:[u8],houses:[u8],basin:[u8],ix:i32,iy:i32,
+        l:BasinLight,climate:[u8],mut bits:[u8]) {
     // Slot reuse can replace a dense neighborhood with desert.
     for i in 0u64..bits.len() {bits[i]=0}
     let extra=infill_size(infill.len()) && data.len()==lot_next_size() && lot_neighbors(infill,ix,iy)
-    if out.len()==65536 && basin.len()==BASIN_SIZE && (extra || lots_near(data,ix,iy)) {
+    if out.len()==65536 && basin.len()==BASIN_SIZE && (extra || houses.len()>0 || lots_near(data,ix,iy)) {
         // Only mounted, CRC-validated bytes reach this path. Equal-sized
         // editions share the larger search bound, never a weaker load gate.
         let limit=lot_render_limit(data.len())
-        let n=if extra {infill.len()} else {0u64}
         let mask=[0u8;65536]
-        if lot_group(mut out,mut mask,data,infill[..n],basin,ix,iy,l,climate,limit,.Standalone) {
+        if lot_group(mut out,mut mask,data,infill,colors,houses,basin,ix,iy,l,climate,limit,.Standalone) {
             lot_finish(mut out,mask,l.strength>0 && l.level>0,mut bits)
         }
     }
@@ -587,10 +615,17 @@ test "Outer roofs hide regional car paint lamps and contact shadows on the same 
 
 // Both inventories share the exact same cast and depth mask. Neither a
 // second exposure nor a second round of shade belongs on a shared street.
-fn lot_group(mut out:[u32],mut mask:[u8],data:[u8],infill:[u8],basin:[u8],ix:i32,iy:i32,
-        l:BasinLight,climate:[u8],limit:i32,pass:LotPass)->bool {
-    let base=lot_spans(mut out,mut mask,data,basin,ix,iy,l,climate,limit,pass)
-    if !infill_size(infill.len()) || data.len()!=lot_next_size() {return base}
-    let extra=lot_spans(mut out,mut mask,infill,basin,ix,iy,l,climate,40,pass)
-    base || extra
+fn lot_group(mut out:[u32],mut mask:[u8],data:[u8],infill:[u8],colors:[u8],houses:[u8],
+        basin:[u8],ix:i32,iy:i32,l:BasinLight,climate:[u8],limit:i32,pass:LotPass)->bool {
+    let n=if roof_pair(data.len(),infill.len()) {colors.len()} else {0u64}
+    let touched=lot_pass(mut out,mut mask,data,basin,ix,iy,l,climate,limit,pass,colors[..n],ROOF_BASE)
+    if infill_size(infill.len()) && data.len()==lot_next_size() {
+        let extra=lot_pass(mut out,mut mask,infill,basin,ix,iy,l,climate,40,pass,colors[..n],ROOF_EXTRA)
+        touched=touched || extra
+    }
+    if pass!=.Surfaces && houses.len()>0 && l.strength>0 && l.level>0 {
+        let crossing=lot_coats(mut out,mut mask,houses,basin,ix,iy,l,[],40,[],ROOF_CAST)
+        touched=touched || crossing
+    }
+    touched
 }

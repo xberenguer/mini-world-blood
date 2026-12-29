@@ -1,0 +1,96 @@
+namespace projector
+
+// Walk the actual route in reverse from its signal. Spring Mountain
+// and Sands both need part of the next segment to reach a stopped car.
+priv fn sands_lead(path:[i32],lane:i32)->RoadPoint {
+    let k=0u64
+    while path[k]!=582 || path[k+1]!=209 {k+=3}
+    let pace=lane_pace(lane)
+    let left=(11800000/pace*pace).to_f64()/1000000.0
+    let reverse=lane%2==1
+    if !reverse {k-=3}
+    while path_len(path,k)<left {
+        left-=path_len(path,k)
+        if reverse {k+=3} else {k-=3}
+    }
+    let f=left/path_len(path,k)
+    let dir=if reverse {-1.0f64} else {1.0}
+    let offset=if lane<2 {strip_car_offset()} else {2.0}
+    lane_point(path,k,if reverse {f} else {1.0-f},dir,offset,0.0)
+}
+
+priv fn sands_clear(a:SandsArm,p:RoadPoint,nose:f64)->bool {
+    // Check continuous clearance to the outer edge as well as the
+    // discrete samples directly ahead of the roof, in travel order.
+    let u=(582.0-p.x-nose*p.dx)*a.dx.to_f64()+(209.0-p.y-nose*p.dy)*a.dy.to_f64()
+    if u<2272.0+80.0 {return false}
+    let peak=0i32
+    for y in 198i32..221 {for x in 570i32..595 {
+        let dx=x.to_f64()-p.x
+        let dy=y.to_f64()-p.y
+        if std.f64.abs(dx*p.dy-dy*p.dx)>0.95 {continue}
+        let ink=sands_paint(a,x,y)
+        if ink==0 {continue}
+        let ahead=dx*p.dx+dy*p.dy
+        if ahead<nose {return false}
+        if ahead<nose+3.1 {peak=std.num.max(peak,ink)}
+    }}
+    peak>=150
+}
+
+test "Sands stop bars clear the four longest lead cars and both Deuce noses" {
+    let strip=strip_path()
+    let cross=sands_path()
+    for survey in [false,true] {
+        for i in 0u64..4 {
+            let a=sands_arm(i,survey)
+            let car=if i<2 {sands_lead(strip,i.to_i32())} else {sands_lead(cross,i.to_i32()+10)}
+            assert sands_clear(a,car,2.46)
+            if i<2 {
+                let gate=coach_gate(i==0,i+2)
+                let bus=curb_sample(strip,gate.y.to_f64(),if i==0 {1.0f64} else {-1.0},strip_coach_offset())
+                assert sands_clear(a,bus,4.5)
+            }
+        }
+    }
+}
+
+test "Sands paint preserves decks and the conflict zone and avoids a second survey lane guide" {
+    for survey in [false,true] {
+        let bars=[0i32;4]
+        let guides=[0i32;4]
+        for y in 176i32..244 {for x in 548i32..617 {
+            let free=true
+            for i in 0u64..4 {
+                let a=sands_arm(i,survey)
+                let ink=sands_paint(a,x,y)
+                if ink==0 {continue}
+                assert free && ink<=244 && !road_cover(x,y)
+                assert x>=558 && x<606 && y>=183 && y<240
+                let back=(582-x)*a.dx+(209-y)*a.dy
+                assert back>1888
+                if back<2272 {bars[i]+=1} else {guides[i]+=1}
+                free=false
+            }
+        }}
+        for i in 0u64..4 {
+            assert bars[i]>=6 && bars[i]<=9
+            if survey {assert guides[i]==0} else {assert guides[i]>=4}
+        }
+    }
+}
+
+test "Sands pavement rejects unknown plates and incomplete exposures" {
+    let day=Vec.filled(1280*832,0xb081726cu32)
+    let night=Vec.filled(day.len(),0xc01e2124u32)
+    let last=night.len()-1
+    for survey in [false,true] {
+        sands_pavement(mut day,mut night,survey)
+        sands_pavement(mut day,mut night[..last],survey)
+        sands_pavement(mut day[..last],mut night[..last],survey)
+    }
+    for y in 183u64..240 {for x in 558u64..606 {
+        let k=y*1280+x
+        assert day[k]==0xb081726c && night[k]==0xc01e2124
+    }}
+}

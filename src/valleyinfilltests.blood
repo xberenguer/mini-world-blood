@@ -18,8 +18,8 @@ test "Eastern infill never authorizes a VLT1 body in the old city" {
     let data=test_infill_span(LOT_START+8,4608,100)
     assert lot_rows(data,40,true) && !lot_rows(data,40,false)
     assert !valley_infill_valid(data) && !valley_lots_valid(data)
-    assert !infill_pair(VALLEY_STREET_PRIOR,lot_next_size())
     assert !infill_pair(VALLEY_STREET_BASE,lot_next_size())
+    assert !infill_pair(VALLEY_STREET_PRIOR,lot_next_size())
     assert !infill_pair(VALLEY_STREET_MAX,VALLEY_LOTS_SIZE)
     assert infill_pair(VALLEY_STREET_MAX,lot_next_size())
     let invalid=test_infill_span(infill_limit(),4608,100)
@@ -90,4 +90,245 @@ test "Eastern infill keeps a raised eave across the lookahead and clears stale s
     let absent=[base;8]
     east_row(mut absent,4606,254,e,SolarGrid{})
     assert absent[0]==base && absent[7]==base
+}
+
+test "Two exact infill editions and no silent same-minute reuse of an older mark" {
+    assert infill_size(EAST_BYTES) && infill_size(536028) && infill_limit()==536028
+    assert !infill_size(EAST_BYTES-1) && !infill_size(EAST_BYTES+8) && !infill_size(536029)
+    let old=test_infill_span(EAST_BYTES,4606,256)
+    let current=test_infill_span(infill_limit(),4620,256)
+    assert !valley_infill_valid(old) && !valley_infill_valid(current)
+    let e=EastHouses{}
+    let t=1798488000000i64
+    let base=0x102030u32
+    assert east_prepare(mut e,old,[],3350,0,t,Conditions{})
+    let a=[base;24]
+    east_row(mut a,4606,254,e,SolarGrid{})
+    assert a[0]!=base && a[14]==base
+    assert east_prepare(mut e,current,[],3350,0,t,Conditions{})
+    let b=[base;24]
+    east_row(mut b,4606,254,e,SolarGrid{})
+    assert b[0]==base && b[14]!=base
+    assert !east_prepare(mut e,current,[],3350,0,t,Conditions{})
+    assert east_prepare(mut e,old,[],3350,0,t,Conditions{})
+    let c=[base;24]
+    east_row(mut c,4606,254,e,SolarGrid{})
+    for j in 0u64..24 {assert c[j]==a[j]}
+}
+
+test "City homes reject the illustration, corrupt finishes and bodies beyond the five surveys" {
+    let raw=test_infill_span(LOT_START+8, -4098,256)
+    std.bytes.store_u32_le_slice(mut raw,0,0x31424956)
+    raw[LOT_START+5]=0xf3
+    assert lot_rows(raw,40,true) && !lot_rows(raw,40,false)
+    assert !city_housing_valid(raw) && !valley_infill_valid(raw)
+    raw[LOT_START+5]=0x84
+    assert !lot_rows(raw,40,true)
+    let empty=Vec.filled(city_housing_size(),0u8)
+    assert !city_housing_valid(empty) && !city_housing_valid(empty[..city_span_size()])
+    assert !city_house_span(MAP_LEFT-7,128,8,6) && city_house_span(MAP_LEFT-8,128,8,6)
+    assert !city_house_span(1379,1,8,6) && city_house_span(1380,1,8,6)
+    assert !city_house_span(100,833,8,6) && city_house_span(100,834,8,6)
+    assert city_house_span(100, -1,8,6) && !city_house_span(100,0,8,6)
+    assert !city_house_span(SUMMERLIN_LEFT+1,0,8,6) && city_house_span(SUMMERLIN_LEFT+2,0,8,6)
+    assert !city_house_span(VALLEY_RIGHT-9,999,8,6) && city_house_span(VALLEY_RIGHT-10,999,8,6)
+    assert !city_house_span(100,VALLEY_BASE-2,8,6) && city_house_span(100,VALLEY_BASE-3,8,6)
+    assert !city_house_span(100,NORTH_TOP+13,8,40) && city_house_span(100,NORTH_TOP+14,8,40)
+}
+
+test "City homes wait for the registered solar field and each installed map" {
+    let map=no_extension()
+    map.houses=Vec.filled(city_housing_size(),0u8)
+    assert !city_housing_ready(map)
+    let sun=Vec.filled(SOLAR_BASE+4,0u8)
+    let h=[0x314e5553u32,42,CITY_SOUTH,0x63585817,0xd5087c48]
+    for i in 0u64..5 {std.bytes.store_u32_le_slice(mut sun,4*i,h[i])}
+    assert !housing_grid(sun,42,CITY_SOUTH)
+    std.bytes.store_u32_le_slice(mut sun,SOLAR_BASE,0xd8946b68)
+    assert housing_grid(sun,42,CITY_SOUTH) && !housing_grid(sun,43,CITY_SOUTH)
+    assert !housing_grid(sun,42,CITY_SOUTH-1) && !housing_grid(sun[..SOLAR_BASE],42,CITY_SOUTH)
+    map.solar.data=.Some(move sun)
+    map.solar.bands=1
+    assert city_housing_ready(map)
+    map.north=.Some(North{light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32)})
+    assert !city_housing_ready(map)
+    map.solar.bands=2
+    assert city_housing_ready(map)
+    map.valley=.Some(Valley{bytes:Vec.filled(0,0u8)})
+    assert !city_housing_ready(map)
+    map.solar.bands=3
+    map.west=.Some(Vec.filled(0,0u8))
+    assert !city_housing_ready(map)
+    map.west_houses=true
+    assert city_housing_ready(map)
+    map.summerlin=.Some(Vec.filled(0,0u8))
+    assert !city_housing_ready(map)
+    map.summerlin_houses=true
+    assert city_housing_ready(map)
+}
+
+test "City homes keep identical night light at every lattice edge without the large atlas" {
+    let all=Vec.filled(RIDGE_CLIMATE,0u8)
+    let compact=Vec.filled(CITY_NIGHT,0u8)
+    for j in 0u64..77 {
+        for i in 0u64..176 {
+            let sample=((j*41+i*73)%256).to_u8()
+            compact[176*j+i]=sample
+            all[4+24*((142+j)*513+198+i)]=sample
+        }
+    }
+    for row in 142i32..218 {
+        for col in 198i32..373 {
+            for n in [0i32,1,21,32,63] {
+                let x=64*col+n
+                let y=64*row+63-n
+                assert lot_field(all,x,y)==lot_field(compact,x,y)
+            }
+        }
+    }
+    assert lot_field(compact,198*64-1,142*64)== -1 && lot_field(compact,373*64,142*64)== -1
+    assert lot_field(compact,198*64,142*64-1)== -1 && lot_field(compact,198*64,218*64)== -1
+}
+
+test "City homes retain crossing eaves across a Summerlin pan and a same minute edition swap" {
+    let raw=test_infill_span(city_span_size(), -4098,256)
+    std.bytes.store_u32_le_slice(mut raw,0,0x31424956)
+    raw[LOT_START+5]=0xe1
+    let e=EastHouses{}
+    let t=1798488000000i64
+    let base=0x030201u32
+    assert east_prepare(mut e,raw,[], -5377, -10,t,Conditions{})
+    let a=[base;2]
+    east_row(mut a, -4098,254,e,SolarGrid{})
+    assert a[0]!=base && a[1]!=base
+    assert !east_prepare(mut e,raw,[], -5370, -9,t+100,Conditions{})
+    let b=[base;10]
+    east_row(mut b, -4099,254,e,SolarGrid{})
+    assert b[0]==base && b[9]==base && b[1]==a[0] && b[2]==a[1] && b[8]!=base
+    let extra=test_infill_span(infill_limit(),4608,256)
+    assert east_painted(mut e,raw,[],[],extra, -5370, -9,t,Conditions{})
+    assert !east_painted(mut e,raw,[],[],extra, -5370, -9,t,Conditions{})
+    assert east_prepare(mut e,extra,[], -5370, -9,t,Conditions{})
+    let c=[base;10]
+    east_row(mut c, -4099,254,e,SolarGrid{})
+    for i in 0u64..10 {assert c[i]==base}
+    assert east_prepare(mut e,raw,[], -5370, -9,t,Conditions{})
+    east_row(mut c, -4099,254,e,SolarGrid{})
+    for i in 0u64..10 {assert c[i]==b[i]}
+}
+
+test "City homes combine western shadows once and leave the central illustration alone" {
+    let src=0xdbc9b7u32
+    let data=Vec.filled(SOLAR_BASE,0u8)
+    let west=Vec.filled((WEST_SUN_W*2*13).to_u64(),0u8)
+    let k=(12*WEST_SUN_W*2+40).to_u64()
+    west[k+1]=3
+    west[k+3]=2
+    let shade=Vec.filled(SUN_TILES,0u8)
+    shade[0]=255
+    let grid=SolarGrid{data:.Some(move data),summerlin:.Some(move west),shade:.Some(move shade),
+        x: -2*WEST_SUN_W+20,y:12,bands:3,strength:70}
+    let a=[src;4]
+    solar_east(mut a,SUMMERLIN_LEFT+40,NORTH_TOP+24,grid,[51u32,81,81,81])
+    assert a[0]==solar_tone(src,70) && a[1]==solar_tone(src,81)
+    assert a[2]==src && a[3]==solar_tone(src,81)
+    let demo=Vec.filled(SOLAR_BASE,0u8)
+    let center=((0-NORTH_TOP)/2*SOLAR_W*2+(0-NORTH_LEFT)/2*2).to_u64()
+    demo[32+center+1]=3
+    grid.data=.Some(move demo)
+    grid.x=(0-NORTH_LEFT)/2
+    grid.y=(0-NORTH_TOP)/2
+    let b=[src;2]
+    solar_east(mut b,0,0,grid,[90u32,99])
+    assert b[0]==src && b[1]==src
+}
+
+test "City homes cast across each map edge without introducing any exterior roof" {
+    let spots=[(VALLEY_RIGHT,48i32, -1i32,0i32),(SUMMERLIN_LEFT-8,48,1,0),
+        (1428,NORTH_TOP-1,0,1),(1428,VALLEY_BASE+2,0, -1)]
+    for point in spots {
+        let x=point.0
+        let y=point.1
+        let dx=point.2
+        let dy=point.3
+        let spans=test_infill_span(LOT_START+8,x,y)
+        std.bytes.store_u32_le_slice(mut spans,0,0x31435356)
+        assert lot_rows(spans,40,false)
+        let tx=x+(if dx==1 {8} else if dx<0 { -1} else {0})-VALLEY_TILE_LEFT
+        let ty=y+dy*3-VALLEY_TILE_TOP
+        let col=tx/256
+        let row=ty/256
+        assert house_edge(col,row) && lot_neighbors(spans,col,row)
+        let l=BasinLight{level:65536,strength:90,shift:MapPin{x:dx.to_f64(),y:dy.to_f64()}}
+        let blank=0x111111u32
+        let out=Vec.filled(65536,blank)
+        let mask=Vec.filled(65536,0u8)
+        let touched=lot_coats(mut out,mut mask,spans,[],col,row,l,[],40,[],ROOF_CAST)
+        let index=(ty%256*256+tx%256).to_u64()
+        assert touched && mask[index]>0 && mask[index]<128
+        for i in 0u64..65536 {assert out[i]==blank && mask[i]<128}
+        let dark=Vec.filled(65536,0u8)
+        let _=lot_coats(mut out,mut dark,spans,[],col,row,BasinLight{},[],40,[],ROOF_CAST)
+        // Even a residual strength cannot cast at night. Crossing
+        // weights enter the shared basin mask, never its facade pass.
+        let night=l
+        night.level=0
+        assert !lot_group(mut out,mut dark,[],[],[],spans,[],col,row,night,[],40,.Shadows)
+        assert !lot_group(mut out,mut dark,[],[],[],spans,[],col,row,l,[],40,.Surfaces)
+        for i in 0u64..65536 {assert dark[i]==0}
+        assert lot_group(mut out,mut dark,[],[],[],spans,[],col,row,l,[],40,.Shadows)
+        for i in 0u64..65536 {assert dark[i]==mask[i] && out[i]==blank}
+    }
+    assert !house_edge(0,0) && !house_edge(74,42)
+}
+
+test "Each VIB1 edition finds its own span directory and the identical night tail" {
+    assert city_housing_size()==2422456
+    assert city_second_size()+city_tail_size()==2149680 && city_first_size()+city_tail_size()==2067272
+    assert city_span_length(0)==0 && city_span_length(city_tail_size()-1)==0
+    let first=[0x31424956u32,128,84,41279,CITY_FIRST_SPANS,947149,256,8]
+    let second=[0x31424956u32,128,84,43200,CITY_SECOND_SPANS,988485,256,8]
+    let next=[0x31424956u32,128,84,CITY_FOOTPRINTS,CITY_SPANS,CITY_COVER,256,8]
+    let border=[0x31435356u32,128,84,0,CITY_CASTS,CITY_CAST_COVER,256,8]
+    for n in [city_first_size(),city_second_size(),city_span_size()] {
+        let total=n+city_tail_size()
+        assert city_span_length(total)==n && city_span_known(n)
+        assert city_span_length(total+1)==0 && city_span_length(total-1)==0
+        assert city_span_length(total-8)==0 && city_span_length(total+8)==0
+        let b=Vec.filled(total,0u8)
+        for k in 0u64..8 {std.bytes.store_u32_le_slice(mut b,n+CITY_NIGHT+4*k,border[k])}
+        for header in [first,second,next] {
+            for k in 0u64..8 {std.bytes.store_u32_le_slice(mut b,4*k,header[k])}
+            // A switched edition header or a plausible length alone is insufficient.
+            assert !city_housing_valid(b)
+        }
+    }
+}
+
+test "Switching city surveys within one minute replaces paint in both directions" {
+    test_city_change(city_first_size(),city_second_size())
+    test_city_change(city_first_size(),city_span_size())
+    test_city_change(city_second_size(),city_span_size())
+}
+
+fn test_city_change(a:u64,b:u64) {
+    let first=test_infill_span(a, -4098,256)
+    let next=test_infill_span(b, -4098,256)
+    std.bytes.store_u32_le_slice(mut first,0,0x31424956)
+    std.bytes.store_u32_le_slice(mut next,0,0x31424956)
+    first[LOT_START+5]=0xe1
+    next[LOT_START+5]=0xf3
+    let e=EastHouses{}
+    let now=1798488000000i64
+    let old=[0u32;2]
+    let new=[0u32;2]
+    let again=[0u32;2]
+    assert east_prepare(mut e,first,[], -5377, -10,now,Conditions{})
+    east_row(mut old, -4098,254,e,SolarGrid{})
+    assert east_prepare(mut e,next,[], -5377, -10,now+100,Conditions{})
+    east_row(mut new, -4098,254,e,SolarGrid{})
+    assert !east_prepare(mut e,next,[], -5377, -10,now+200,Conditions{})
+    assert east_prepare(mut e,first,[], -5377, -10,now+300,Conditions{})
+    east_row(mut again, -4098,254,e,SolarGrid{})
+    assert old[0]!=0 && new[0]!=0 && old[0]!=new[0] && old[0]==again[0]
 }

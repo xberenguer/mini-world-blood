@@ -27,11 +27,14 @@ struct RidgeAtlas {
     traffic:Vec<u8>=Vec.filled(0,0u8),outgoing:Vec<u32>=Vec.filled(0,0u32)
     base:Vec<u8>,climate:Vec<u8>,roads:Vec<u8>,ink:Vec<u32>
     basin:Vec<u8>=Vec.filled(0,0u8),air:Conditions=Conditions{}
+    flamingo:Vec<u8>=Vec.filled(0,0u8),flamingo_active:bool=false,flamingo_drawn:bool=false
     lots:Vec<u8>=Vec.filled(0,0u8)
+    colors:Vec<u8>=Vec.filled(0,0u8),color_bytes:u64=0,city_cast_bytes:u64=0
     infill:Vec<u8>=Vec.filled(0,0u8),infill_bytes:u64=0
     streets:Vec<u8>=Vec.filled(0,0u8),street_bytes:u64=0
     stored:[u64;35]=[0u64;35],extra_keys:Vec<u64>=Vec.filled(0,0u64),ms:i64=0
     grid:Vec<u32>,misses:i32=0
+    tracked:bool=false,last_x:i32=0,last_y:i32=0
 }
 
 @inline
@@ -63,6 +66,7 @@ fn ridge_atlas(move raw:Vec<u8>,move season:Vec<u8>,move roads:Vec<u8>)->RidgeAt
 fn ridge_forget(mut r:RidgeAtlas) {
     r.ms=0
     r.misses=0
+    r.tracked=false
     ridge_clear_ink(mut r)
     r.lot_ids=[0u16;88]
 }
@@ -172,7 +176,7 @@ priv fn ridge_ground(mut r:RidgeAtlas,a:ValleyTile,off:u64,length:u64,details:u6
 // then write depth over the spent weights. No RGB history or second
 // full-section shadow pass is required.
 priv fn ridge_lot_tile(mut r:RidgeAtlas,a:ValleyTile,off:u64,details:u64,
-        sky:RidgeSky,light:BasinLight,lo:u64,hi:u64)->bool {
+        sky:RidgeSky,light:BasinLight,lo:u64,hi:u64,houses:[u8])->bool {
     let col=(a.x-VALLEY_TILE_LEFT)/256
     let row=(a.y-VALLEY_TILE_TOP)/256
     let limit=lot_render_limit(r.lots.len())
@@ -180,12 +184,12 @@ priv fn ridge_lot_tile(mut r:RidgeAtlas,a:ValleyTile,off:u64,details:u64,
     // In daylight the long shadow search also bounds the surface search.
     // In darkness only the surfaces are needed.
     let near=light.strength==0 || light.level==0 ||
-        lot_group(mut r.ink[off..off+65536],mut mask,r.lots,r.infill,r.basin,col,row,light,r.climate,limit,.Shadows)
+        lot_group(mut r.ink[off..off+65536],mut mask,r.lots,r.infill,r.colors,houses,r.basin,col,row,light,r.climate,limit,.Shadows)
     let size=if near {65536u64} else {0}
     if !ridge_ground(mut r,a,off,BASIN_SIZE,details,sky,light,mut mask[..size]) {return false}
     for i in lo..hi {r.lot_bits[i]=0}
     if !near {return true}
-    let drawn=lot_group(mut r.ink[off..off+65536],mut mask,r.lots,r.infill,r.basin,col,row,light,r.climate,limit,.Surfaces)
+    let drawn=lot_group(mut r.ink[off..off+65536],mut mask,r.lots,r.infill,r.colors,[],r.basin,col,row,light,r.climate,limit,.Surfaces)
     if drawn && hi>lo {lot_finish(mut r.ink[off..off+65536],mask,false,mut r.lot_bits[lo..hi])}
     true
 }
@@ -249,15 +253,64 @@ fn ridge_lot_stencil(mode:i32)->bool {
     mode==4 || mode==5 || mode==7
 }
 
+// A prepared section uses the visible renderer, including overlapping
+// city shadows and regional roof colors. Publish its key after the ink
+// and vehicle occlusion bits are both ready.
+priv fn ridge_paint(mut r:RidgeAtlas,a:ValleyTile,col:i32,row:i32,slot:u64,
+        l:RidgeSky,exposure:BasinLight,cover:bool,details:bool,casts:bool,houses:[u8],budget:i32)->bool {
+    let off=slot*65536
+    let n=r.stored.len()
+    let previous=if slot<n {r.stored[slot]} else {r.extra_keys[slot-n]}
+    let border=casts && house_edge(col,row) && lot_neighbors(houses,col,row)
+    let receiver=if (previous&16383)==a.id {(previous&16384)!=0}
+        else {basin_receiver(r.basin,col,row,exposure) || lots_near(r.lots,col,row) ||
+              lot_neighbors(r.infill,col,row) || border ||
+              (r.poles.len()==RIM_POLES && col>=38 && col<=83 && row>=27 && row<=48) ||
+              (details && rim_detail_near(r.details,col,row))}
+    let key=ridge_key(a.id,receiver,exposure)
+    if previous!=key {
+        if budget>0 && r.misses>=budget {return false}
+        ridge_store(mut r,slot,0)
+        let length=if receiver {r.basin.len()} else {0u64}
+        let limit=if details {RIM_DETAILS} else {0u64}
+        // Only new geography needs a fresh stencil. The ink still
+        // repaints on every ordinary exposure or minute cache miss.
+        let save=cover && r.lot_ids[slot]!=a.id.to_u16()
+        let lo=if save {slot*LOT_BITS} else {0u64}
+        let hi=if save {lo+LOT_BITS} else {0u64}
+        if length==BASIN_SIZE && (border || lots_near(r.lots,col,row) || lot_neighbors(r.infill,col,row)) {
+            let near=if border && exposure.strength>0 {houses.len()} else {0u64}
+            if !ridge_lot_tile(mut r,a,off,limit,l,exposure,lo,hi,houses[..near]) {return false}
+        } else {
+            let empty=[0u8]
+            if !ridge_ground(mut r,a,off,length,limit,l,exposure,mut empty[..0]) {return false}
+            for i in lo..hi {r.lot_bits[i]=0}
+        }
+        if save {r.lot_ids[slot]=a.id.to_u16()}
+        if budget>=0 {r.misses+=1}
+        ridge_store(mut r,slot,key)
+    }
+    true
+}
+
 // now drives transient water only. Keep ms as the unchanged terrain key.
 fn ridge_fill_frame(mut r:RidgeAtlas,w:ValleyTiles,ms:i64,force:bool,city:bool,now:i64)->bool {
-    ridge_fill_work(mut r,w,ms,force,city,now,0)
+    ridge_fill_blocks(mut r,w,ms,force,city,now,[])
+}
+
+fn ridge_fill_blocks(mut r:RidgeAtlas,w:ValleyTiles,ms:i64,force:bool,city:bool,now:i64,houses:[u8])->bool {
+    ridge_fill_budget(mut r,w,ms,force,city,now,0,houses)
 }
 
 // Warm a fixed camera in bounded pieces. A positive budget touches only
 // validated cache slots. The presentation grid and glints are not written
 // until every required block is ready and the ordinary scene can draw it.
 fn ridge_fill_work(mut r:RidgeAtlas,w:ValleyTiles,ms:i64,force:bool,city:bool,now:i64,budget:i32)->bool {
+    ridge_fill_budget(mut r,w,ms,force,city,now,budget,[])
+}
+
+fn ridge_fill_budget(mut r:RidgeAtlas,w:ValleyTiles,ms:i64,force:bool,city:bool,now:i64,
+        budget:i32,houses:[u8])->bool {
     let slots=ridge_slots(r)
     if w.count==0 || w.count>30 || slots==0 || r.grid.len()!=CROP_SIZE ||
        !ridge_crop(w) {return false}
@@ -270,8 +323,12 @@ fn ridge_fill_work(mut r:RidgeAtlas,w:ValleyTiles,ms:i64,force:bool,city:bool,no
     // Invalidate both tag sets when the companion arrives or leaves.
     let details=r.details.len()==RIM_DETAILS && r.basin.len()==BASIN_SIZE &&
         valley_street_size(r.streets.len())
-    let reset=force || allocate || mode!=r.lot_mode || r.with_details!=details ||
-        r.street_bytes!=r.streets.len() || r.infill_bytes!=r.infill.len()
+    let casts=city_span_known(houses.len()) && infill_pair(r.streets.len(),r.lots.len())
+    let cast_bytes=if casts {houses.len()} else {0u64}
+    let reset=force || allocate || mode!=r.lot_mode || r.with_details!=details || r.city_cast_bytes!=cast_bytes ||
+        r.street_bytes!=r.streets.len() || r.infill_bytes!=r.infill.len() || r.color_bytes!=r.colors.len()
+    r.city_cast_bytes=cast_bytes
+    r.color_bytes=r.colors.len()
     r.infill_bytes=r.infill.len()
     r.street_bytes=r.streets.len()
     r.with_details=details
@@ -280,7 +337,8 @@ fn ridge_fill_work(mut r:RidgeAtlas,w:ValleyTiles,ms:i64,force:bool,city:bool,no
         r.lot_mode=mode
         for k in 0u64..slots {r.lot_ids[k]=0}
     }
-    if ms!=r.ms || reset {
+    let repaint=ms!=r.ms || reset
+    if repaint {
         r.ms=ms
         ridge_clear_ink(mut r)
     }
@@ -294,35 +352,7 @@ fn ridge_fill_work(mut r:RidgeAtlas,w:ValleyTiles,ms:i64,force:bool,city:bool,no
         let row=(a.y-VALLEY_TILE_TOP)/256
         let slot=ridge_slot(col,row,slots==RIDGE_WIDE_SLOTS)
         let off=slot*65536
-        let n=r.stored.len()
-        let previous=if slot<n {r.stored[slot]} else {r.extra_keys[slot-n]}
-        let receiver=if (previous&16383)==a.id {(previous&16384)!=0}
-            else {basin_receiver(r.basin,col,row,exposure) || lots_near(r.lots,col,row) ||
-                  lot_neighbors(r.infill,col,row) ||
-                  (r.poles.len()==RIM_POLES && col>=38 && col<=83 && row>=27 && row<=48) ||
-                  (details && rim_detail_near(r.details,col,row))}
-        let key=ridge_key(a.id,receiver,exposure)
-        if previous!=key {
-            if budget>0 && r.misses>=budget {return false}
-            ridge_store(mut r,slot,0)
-            let length=if receiver {r.basin.len()} else {0u64}
-            let limit=if details {RIM_DETAILS} else {0u64}
-            // Only new geography needs a fresh stencil. The ink still
-            // repaints on every ordinary exposure or minute cache miss.
-            let save=cover && r.lot_ids[slot]!=a.id.to_u16()
-            let lo=if save {slot*LOT_BITS} else {0u64}
-            let hi=if save {lo+LOT_BITS} else {0u64}
-            if length==BASIN_SIZE && (lots_near(r.lots,col,row) || lot_neighbors(r.infill,col,row)) {
-                if !ridge_lot_tile(mut r,a,off,limit,l,exposure,lo,hi) {return false}
-            } else {
-                let empty=[0u8]
-                if !ridge_ground(mut r,a,off,length,limit,l,exposure,mut empty[..0]) {return false}
-                for i in lo..hi {r.lot_bits[i]=0}
-            }
-            if save {r.lot_ids[slot]=a.id.to_u16()}
-            r.misses+=1
-            ridge_store(mut r,slot,key)
-        }
+        if !ridge_paint(mut r,a,col,row,slot,l,exposure,cover,details,casts,houses,budget) {return false}
         if budget>0 {continue}
         let size=(a.clip.right-a.clip.left).to_u64()
         for yy in a.clip.top..a.clip.bottom {
@@ -336,6 +366,24 @@ fn ridge_fill_work(mut r:RidgeAtlas,w:ValleyTiles,ms:i64,force:bool,city:bool,no
             mead_glint(mut r.grid,w.source,r.base,r.ink[off..off+65536],a,l.sky,now)
         }
     }
+    // A moving window typically needs a full row or column at once.
+    // Use one spare slot per hit-only frame to spread out that work.
+    // A jump, a minute change or a stationary camera buys no extra work.
+    // ridge_ahead checks spare slots in the 7x5 native ring only.
+    // The 11x8 ring already warms explicit travel pages under budget.
+    let track=budget==0 && slots==35 && city && !force && now>=0
+    if track && r.tracked && r.misses==0 && !repaint {
+        let a=ridge_ahead(w,r.last_x,r.last_y,r.stored,exposure)
+        if a.id!=0 {
+            let col=(a.x-VALLEY_TILE_LEFT)/256
+            let row=(a.y-VALLEY_TILE_TOP)/256
+            let slot=(row%5*7+col%7).to_u64()
+            let _=ridge_paint(mut r,a,col,row,slot,l,exposure,cover,details,casts,houses, -1)
+        }
+    }
+    r.tracked=track
+    r.last_x=w.x
+    r.last_y=w.y
     budget>0 || city || written==(w.source.right-w.source.left)*(w.source.bottom-w.source.top)
 }
 

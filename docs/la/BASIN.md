@@ -1,5 +1,9 @@
 # Greater Los Angeles
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1288000,-8814000,19"><img src="../gallery/la-basin.webp" alt="The whole survey from the Santa Monica coast to the San Gabriel Mountains" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 [Full region in daylight](https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1288000,-8814000,19) · [Same view after dark](https://xberenguer.github.io/mini-world-blood/la/#view=1798430436217,-1288000,-8814000,19) · [LAX](https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-15417000,-12240000,435) · [Mount Wilson](https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,17356000,18795000,147)
 
 The basin camera looks across the first 64 × 48 km window. Full region
@@ -23,6 +27,18 @@ from afar can still lack individual buildings, traffic or signs. At the
 coast, water color is an estimate based on distance to shore. There is
 no live description of shipping or water depth.
 
+## The coast
+
+Santa Monica Pier separates the two stretches of beach. At the same
+time of day in Long Beach, the much taller waterfront blocks cast long
+shadows toward the harbor.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-23449000,-4540000,880"><img src="../gallery/la-coast.webp" alt="Santa Monica beach, pier and rows of homes" width="100%"></a>
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,4328000,-32076000,1540"><img src="../gallery/la-longbeach.webp" alt="Downtown Long Beach and the curves of the waterfront" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 ## Alignment and time
 
 All coordinates use WGS84 / UTM zone 11N, EPSG 32611. Local offsets use
@@ -40,8 +56,21 @@ A high sun gives short shadows. The shadow length tapers near the horizon
 and the direct lighting vanishes at night. Seasonal vegetation color and
 snow use the [same monthly series as the Mojave](../world/MOJAVEPACK.md).
 The regional night view distributes observed 2025 radiance over the
-different land classes. The streets add modeled lighting. The survey
-does not resolve which windows or businesses were illuminated.
+different land classes. The survey does not resolve which windows or
+businesses were illuminated. The detailed districts include selected
+lamp positions. The [desktop regional roads](../../src/laregionalroads.blood)
+reflect the available light. The LRS1 layer contains no fixture positions.
+
+## Night light along the runways
+
+In the [4 February 2024 storm replay](../../tools/terrain/LAX.md#february-4-2024-storm)
+at 18:21 Pacific, look on both sides of runway 07R as the jet rolls
+east. Two isolated 32 m grassland cells sit among built surfaces at
+369168 E, 3755920 N and 369360 E, 3755664 N. The 200 m night survey
+cannot resolve an abrupt light change along either square. A quadratic
+filter blends each cell's response to the measured radiance with those
+of its eight neighbours. Terrain, land cover and the water boundary stay
+fixed. Runway lights and aircraft are drawn separately.
 
 ## Rebuilding LAG1
 

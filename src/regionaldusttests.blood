@@ -1,0 +1,99 @@
+namespace projector
+
+// Synthetic report and clock for the public LAS station.
+priv fn dust_las()->RegionNow {
+    let reports=RegionNow{count:1}
+    let r=RegionReport{at:1700000000000,direction:220,knots:36,gust:53,
+        feet_visibility:15840,hundredths:0}
+    assert region_phenomena("BLDU",mut r)
+    reports.rows[28]=r
+    reports
+}
+
+test "Regional dust requires a current local dry wind and short visibility" {
+    let t=1700003000000i64
+    let w=dust_las()
+    let air=region_air(w,region_wind(w),663809.0,3993356.0)
+    assert air.site==28 && air.range_m==1583
+    let f=region_dust_flow(w,air,t)
+    assert f.amount>80.0 && f.de>0.62 && f.de<0.64 && f.dn>0.77 && f.dn<0.79
+    assert std.f64.abs(f.travel-55560.0)<0.001
+    assert region_dust_flow(w,air,1699999999999).amount==0.0
+    assert region_dust_flow(w,air,t+300000).amount<f.amount
+    assert region_dust_flow(w,air,t+600000).amount==0.0
+    assert region_dust_flow(w,RegionAir{},t).amount==0.0
+    for k in 0i32..14 {
+        let v=dust_las()
+        let a=air
+        if k==0 {v.rows[28].knots=17}
+        if k==1 {v.rows[28].direction= -1}
+        if k==2 {v.rows[28].feet_visibility= -1}
+        if k==3 {v.rows[28].feet_visibility=31680}
+        if k==4 {v.rows[28].snow=64}
+        if k==5 {v.rows[28].rain=32}
+        if k==6 {v.rows[28].trace=true}
+        if k==7 {v.rows[28].fog=61}
+        if k==8 {v.rows[28].unknown=true}
+        if k==9 {v.surface[28]=1}
+        if k==10 {a.observed.rate=1}
+        if k==11 {a.snow=1}
+        if k==12 {a.sky.wet=1}
+        if k==13 {a.range_m=7700}
+        assert region_dust_flow(v,a,t).amount==0.0
+    }
+    for code in ["VCBLDU","HZ","-RA","UP"] {
+        let reports=dust_las()
+        let r=reports.rows[28]
+        r.dust=false
+        assert region_phenomena(code,mut r)
+        reports.rows[28]=r
+        assert region_dust_flow(reports,air,t).amount==0.0
+    }
+}
+
+test "Regional dust respects a newer negative and rewinds to the active report" {
+    let book=region_book()
+    let w=dust_las()
+    let r=w.rows[28]
+    assert region_add(mut book,28,r)
+    r.at+=900000
+    r.dust=false
+    assert region_add(mut book,28,r)
+    let air=RegionAir{site:28,range_m:1583}
+    assert region_dust_flow(region_now(book,r.at),air,r.at).amount==0.0
+    assert region_dust_flow(region_now(book,r.at-1),air,r.at-1).amount>0.0
+}
+
+test "Regional dust tracks the measured wind and fades before five kilometres" {
+    let w=dust_las()
+    let air=RegionAir{site:28,range_m:1583}
+    let f=region_dust_flow(w,air,1700003000000)
+    let next=region_dust_flow(w,air,1700003001000)
+    let step=next.travel-f.travel
+    let moved=0.0
+    let fixed=0.0
+    for y in 0i32..24 {
+        for x in 0i32..48 {
+            let p=MapPin{x:663681.0+x.to_f64()*6.0,y:3993271.0+y.to_f64()*7.0}
+            let value=region_dust_at(f,p,1.0).to_f64()
+            let q=MapPin{x:p.x+step*f.de,y:p.y+step*f.dn}
+            moved+=std.f64.abs(region_dust_at(next,q,1.0).to_f64()-value)
+            fixed+=std.f64.abs(region_dust_at(next,p,1.0).to_f64()-value)
+        }
+    }
+    assert fixed>1000.0 && moved*2.0<fixed
+    assert region_dust_at(f,MapPin{x:f.east,y:f.north+5000.0},1.0)==0
+}
+
+test "Regional dust works before the shared ASCII pass and preserves unknown ground" {
+    let w=dust_las()
+    let v=LaView{east:663809.0,north:3993356.0,zoom:7.0}
+    let air=RegionAir{site:28,range_m:1583}
+    let g=Vec.filled(1280*832,0x13131fu32)
+    g[35]=0x060912
+    region_ground_dust(mut g,v,1700003000000,0,w,air)
+    assert g[35]==0x060912
+    let changed=0i32
+    for i in 0u64..1280*832 {if g[i]!=0x13131f {changed+=1}}
+    assert changed>100000
+}

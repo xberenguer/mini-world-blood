@@ -1,0 +1,328 @@
+namespace projector
+
+// The station observations constrain coverage, layer height, weather
+// and visibility. They do not specify the outline of individual clouds.
+// Move a continuous multi-scale field in ground metres with the reported
+// surface wind. The view can cross a city boundary without a new seed.
+@inline
+@overflow(wrap)
+priv fn region_seed(x:i32,y:i32,t:i32)->f64 {
+    let a=x.to_u32()*0x9e3779b9u32+y.to_u32()*0x43d726c1u32+t.to_u32()*0x63718cafu32
+    a=(a^(a>>16))*0x7feb352du32
+    a=(a^(a>>15))*0x846ca68bu32
+    (a>>8).to_f64()/16777216.0
+}
+
+@inline
+fn region_noise(x:f64,y:f64,t:i32)->f64 {
+    let i=std.f64.floor(x).to_i32()
+    let j=std.f64.floor(y).to_i32()
+    let u=x-i.to_f64()
+    let v=y-j.to_f64()
+    u=u*u*(3.0-2.0*u)
+    v=v*v*(3.0-2.0*v)
+    ridge_lerp(ridge_lerp(region_seed(i,j,t),region_seed(i+1,j,t),u),
+        ridge_lerp(region_seed(i,j+1,t),region_seed(i+1,j+1,t),u),v)
+}
+
+priv fn region_vapour(e:f64,n:f64,t:i32)->f64 {
+    let a=region_noise(e/7500.0,n/5100.0,t)
+    let b=region_noise((0.8*e+0.6*n)/2470.0,(0.8*n-0.6*e)/1530.0,t+17)
+    let c=region_noise((0.6*e-0.8*n)/680.0,(0.8*e+0.6*n)/510.0,t+47)
+    0.51*a+0.32*b+0.17*c
+}
+
+// Only the veil and its sunward projection use this square. A is the
+// original containing MWX1 cell. B, C and D are the other three centres
+// surrounding the point. Interpolate optical effects, never class codes,
+// precipitation rates or the values a viewer reports for this location.
+@derive(Copy)
+struct RegionCloudSquare {
+    a:RegionReturn=RegionReturn{},b:RegionReturn=RegionReturn{}
+    c:RegionReturn=RegionReturn{},d:RegionReturn=RegionReturn{}
+    u:f64=0.0,v:f64=0.0
+}
+
+@inline
+priv fn region_cloud_centres(e:f64,n:f64)->(f64,f64,f64,f64) {
+    let x=320500.0+1000.0*std.f64.floor((e-320000.0)*0.001)
+    let y=3712500.0+1000.0*std.f64.floor((n-3712000.0)*0.001)
+    let east=if e<x {x-1000.0} else {x+1000.0}
+    let north=if n<y {y-1000.0} else {y+1000.0}
+    (x,y,east,north)
+}
+
+priv fn region_cloud_square(b:[u8],scan:RegionScan,e:f64,n:f64,m:RegionReturn)->RegionCloudSquare {
+    if m.cover<0 {return RegionCloudSquare{}}
+    let (x,y,east,north)=region_cloud_centres(e,n)
+    RegionCloudSquare{a:m,b:region_echo(b,scan,east,y),c:region_echo(b,scan,x,north),
+        d:region_echo(b,scan,east,north),u:std.f64.abs(e-x)*0.001,v:std.f64.abs(n-y)*0.001}
+}
+
+@inline
+priv fn region_cloud_mix(g:RegionCloudSquare,a:f64,b:f64,c:f64,d:f64)->f64 {
+    // A missing neighbour has no vote. A missing centre stays unknown.
+    if a<0.0 {return a}
+    let lo=ridge_lerp(a,if b<0.0 {a} else {b},g.u)
+    let hi=ridge_lerp(if c<0.0 {a} else {c},if d<0.0 {a} else {d},g.u)
+    ridge_lerp(lo,hi,g.v)
+}
+
+@inline
+priv fn region_cloud_cell(m:RegionReturn,texture:f64)->f64 {
+    if m.cover<0 {return -1.0}
+    if m.state==0 {return 0.0}
+    let density=if m.depth<0 {0.76}
+        else {0.23+0.77*m.depth.to_f64()/(400.0+m.depth.to_f64())}
+    region_cover_level(m).to_f64()/2048.0*std.f64.clamp(density*texture,0.0,1.0)
+}
+
+@inline
+priv fn region_cloud_taper(g:RegionCloudSquare,value:f64)->f64 {
+    if g.a.state==0 {return 0.0}
+    // A measured clear cell stays clear over its whole support. Taper
+    // toward that boundary on the cloud side, including diagonal contacts.
+    let edge=if g.d.state==0 {std.f64.min(g.u,g.v)} else {0.0}
+    if g.b.state==0 {edge=std.f64.max(edge,g.u)}
+    if g.c.state==0 {edge=std.f64.max(edge,g.v)}
+    let w=std.f64.clamp(2.0-4.0*edge,0.0,1.0)
+    value*w*w*(3.0-2.0*w)
+}
+
+priv fn region_cloud_mass(g:RegionCloudSquare,texture:f64)->f64 {
+    if g.a.cover<0 {return -1.0}
+    if g.a.state==0 {return 0.0}
+    let value=region_cloud_mix(g,region_cloud_cell(g.a,texture),region_cloud_cell(g.b,texture),
+        region_cloud_cell(g.c,texture),region_cloud_cell(g.d,texture))
+    region_cloud_taper(g,value)
+}
+
+priv fn region_cloud(x:f64,y:f64,ms:i64,wx:RegionAir,g:RegionCloudSquare)->f64 {
+    let total=wx.sky.cover.to_f64()/2048.0
+    if total<=0.0 {return 0.0}
+    let e=ms/1200000
+    let dt=(ms%1200000).to_f64()*0.001
+    let blend=dt/1200.0
+    // Crossfade two wind paths through their common endpoint. Never
+    // multiply a changing wind by the time elapsed since the Unix epoch.
+    let a=region_vapour(x-dt*wx.east,y-dt*wx.north,e.to_i32())
+    let b=region_vapour(x+(1200.0-dt)*wx.east,y+(1200.0-dt)*wx.north,e.to_i32()+1)
+    let mass=ridge_lerp(a,b,blend*blend*(3.0-2.0*blend))
+    // The cloud classification locates gaps. Texture is limited to
+    // unresolved variation within a scan cell. Never invent a clear hole
+    // through a thick, observed deck or cloud a measured clear cell.
+    if wx.observed.cover>=0 {return region_cloud_mass(g,0.77+mass*0.46)}
+    let field=std.f64.clamp(0.5+(mass-0.5)*3.6+(total-0.5)*2.4,0.0,1.0)
+    field*field*(3.0-2.0*field)*(0.39+0.61*mass)*std.f64.min(1.0,4.0*total)
+}
+
+@inline
+priv fn region_cast_cell(m:RegionReturn)->f64 {
+    if m.cover<0 || (m.state>=2 && m.top<0) {return -1.0}
+    if m.state<2 {return 0.0}
+    0.38+0.0055*m.cover.to_f64()
+}
+
+// Trace toward the sun, with the measured cloud top as an upper bound
+// on possible drift. This estimates a shadow, not a measured cloud base.
+// An unobserved neighbour cannot cast a shadow onto a clear location.
+priv fn region_shadow(b:[u8],scan:RegionScan,g:RegionCloudSquare,e:f64,n:f64,
+        sun:MojaveSun,cloud:f64)->f64 {
+    if scan.mask&20!=20 || g.a.cover<0 || sun.up<=0.08 {return cloud}
+    let height=if g.a.top>0 {region_cloud_mix(g,g.a.top.to_f64(),g.b.top.to_f64(),
+        g.c.top.to_f64(),g.d.top.to_f64())} else {2100.0}
+    let scale=std.f64.min(18000.0,0.64*height/sun.up)
+    let x=e+sun.east*scale
+    let y=n+sun.north*scale
+    let up=region_echo(b,scan,x,y)
+    let centre=region_cast_cell(up)
+    if centre<0.0 {return cloud}
+    let q=region_cloud_square(b,scan,x,y,up)
+    let shade=region_cloud_mix(q,centre,region_cast_cell(q.b),region_cast_cell(q.c),region_cast_cell(q.d))
+    ridge_lerp(cloud,shade,std.f64.clamp((sun.up-0.08)*2.7,0.0,0.68))
+}
+
+// Three bounded weights share the same bilinear grid. The darkest
+// ground reflects less daylight when wet. At regional scale the haze
+// and cloud tops sit in front of everything below, even the roads.
+priv fn region_veil(wx:RegionAir,e:f64,n:f64,ms:i64,high:f64,day:i32,b:[u8],scan:RegionScan,
+        sun:MojaveSun)->u32 {
+    if wx.sky.at==0 {return 0}
+    let fog=wx.mist.to_f64()/256.0
+    let low=wx.low.to_f64()/256.0
+    let rain=wx.sky.wet.to_f64()/256.0
+    let square=region_cloud_square(b,scan,e,n,wx.observed)
+    let cloud=region_cloud(e,n,ms,wx,square)
+    let cap=std.f64.clamp((cloud-0.28)*1.89,0.0,1.0)
+    let veil=fog*(46.0+24.0*high)+high*cap*(138.0+38.0*low)+rain*(8.0+13.0*high)
+    let shadow=region_shadow(b,scan,square,e,n,sun,cloud)
+    let shade=(shadow*(30.0+17.0*low)+fog*15.0+rain*32.0)*(0.21+day.to_f64()*0.003)
+    let wet=std.num.max(wx.surface,wx.sky.wet)/2
+    let opacity=std.num.clamp(std.f64.round(veil).to_i32(),0,206)
+    let dark=std.num.clamp(std.f64.round(shade).to_i32(),0,100)
+    (dark.to_u32()<<16)|(opacity.to_u32()<<8)|wet.to_u32()
+}
+
+@inline
+@overflow(wrap)
+priv fn region_pixel(c:u32,mask:u32,sky:u32)->u32 {
+    let shade=mask>>16
+    let haze=(mask>>8)&255
+    let damp=mask&255
+    let toned=twilight(0x071628,c,shade)
+    if damp>0 {
+        let red=(c>>16)&255
+        let green=(c>>8)&255
+        let blue=c&255
+        // Neutral dark surfaces darken more than vegetation, painted
+        // stripes or lit signs. No extra reflection on a glowing pixel.
+        let top=std.num.max(red,std.num.max(green,blue))
+        let spread=top-std.num.min(red,std.num.min(green,blue))
+        if spread<30 && top<173 {
+            toned=twilight(0x0d1726,toned,damp*(30-spread)/64)
+        }
+    }
+    twilight(sky,toned,haze)
+}
+
+fn region_finish(mut g:[u32],v:LaView,ms:i64,day:i32,now:RegionNow,wind:RegionWind,air:RegionAir,
+        b:[u8],scan:RegionScan) {
+    region_overlay(mut g,v,ms,day,now,wind,air,b,scan,0)
+}
+
+// Both the angled city view and north-up atlas use the same UTM samples.
+// A positive scale is metres per screen sample on the regional atlas.
+fn region_overlay(mut g:[u32],v:LaView,ms:i64,day:i32,now:RegionNow,wind:RegionWind,air:RegionAir,
+        b:[u8],scan:RegionScan,scale:i32) {
+    if (now.count==0 && scan.mask==0) || g.len()!=1280*832 || v.zoom<0.016 || v.zoom>48.0 || ms<=0 {return}
+    let high=if scale>0 {1.0} else {std.f64.clamp((0.59-v.zoom)/0.56,0.0,1.0)}
+    let sun=mojave_sun(mojave_sky(ms),v.east.to_i32(),v.north.to_i32())
+    let pitch=if scale>150 && scan.mask!=0 {4i32}
+        else if (v.zoom<0.064 || scale>64) && scan.mask!=0 {8}
+        else if scale>0 || v.zoom<0.22 {16} else if v.zoom<1.0 {32} else {64}
+    // On the north-up map, keep the veil's sampling lattice fixed in
+    // metres as the camera moves. Preserve the fractional sample phase
+    // in the bilinear weights, including pans smaller than one pixel.
+    let fixed=scale>0 && scan.mask&4!=0
+    let dx=if fixed {(v.east.to_i32()-320000)%(pitch*scale)} else {0}
+    let dy=if fixed {(4032000-v.north.to_i32())%(pitch*scale)} else {0}
+    let sx=if fixed {dx/scale} else {0}
+    let sy=if fixed {dy/scale} else {0}
+    let fx=if fixed {dx%scale*(256/pitch)/scale} else {0}
+    let fy=if fixed {dy%scale*(256/pitch)/scale} else {0}
+    let cols=1280/pitch+(if sx>0 {1} else {0})
+    let rows=832/pitch+(if sy>0 {1} else {0})
+    // Keep only adjacent rows, with one spare site per shifted edge.
+    let grid=[0u32;644]
+    let colour=twilight(0xc7d0d7,0x2c3544,day.to_u32())
+    if air.dust>0 {colour=twilight(twilight(0xc6a976,0x363041,day.to_u32()),
+        colour,std.num.min(224,air.dust).to_u32())}
+    let prev=false
+    for j in 0i32..rows+1 {
+        let row=(j%2)*322
+        let visible=false
+        for i in 0i32..cols+1 {
+            let p=if scale>0 {MapPin{x:v.east+((i*pitch-640)*scale-dx).to_f64()+scale.to_f64()*0.5,
+                y:v.north+((416-j*pitch)*scale+dy).to_f64()-scale.to_f64()*0.5}}
+                else {la_ground(v,(i*pitch).to_f64(),(j*pitch).to_f64())}
+            let s=region_local(now,wind,b,scan,p.x,p.y)
+            let ink=region_veil(s,p.x,p.y,ms,high,day,b,scan,sun)
+            grid[(row+i).to_u64()]=ink
+            if ink!=0 {visible=true}
+        }
+        let draw=j>0 && (prev || visible)
+        prev=visible
+        if !draw {continue}
+        for y in std.num.max(0,(j-1)*pitch-sy)..std.num.min(832,j*pitch-sy) {
+            let wy=(((y+sy)%pitch)*(256/pitch)+fy).to_u32()
+            for i in 0i32..cols {
+                let a=(322-row+i).to_u64()
+                let z=(row+i).to_u64()
+                let lo=twilight(grid[z],grid[a],wy)
+                let hi=twilight(grid[z+1],grid[a+1],wy)
+                if (lo|hi)==0 {continue}
+                let left=i*pitch-sx
+                for t in std.num.max(0, -left)..std.num.min(pitch,1280-left) {
+                    let k=(1280*y+left+t).to_u64()
+                    let ink=twilight(hi,lo,(t*(256/pitch)+fx).to_u32())
+                    if g[k]!=0x060912 {g[k]=region_pixel(g[k],ink,colour)}
+                }
+            }
+        }
+    }
+    if scale==0 {region_streaks(mut g,v,air,ms,now,wind,b,scan)}
+}
+
+test "Regional cloud optics meet across cells without interpolating radar or classes" {
+    let bytes=[0u8;3088]
+    for j in [0u64,3072] {
+        bytes[j+3]=78
+        bytes[j+7]=101 // valid, dry, state 3
+        bytes[j+8]=190
+        bytes[j+11]=44
+        bytes[j+15]=37 // valid, 1.90 mm/h, state 1
+    }
+    let s=RegionScan{at:1707774960000,mask:5}
+    let l=region_local(RegionNow{},RegionWind{},bytes,s,320999.0,4031000.0)
+    let r=region_local(RegionNow{},RegionWind{},bytes,s,321001.0,4031000.0)
+    assert l.observed.state==3 && l.observed.cover==78 && l.observed.rate==0 && !l.sky.rain
+    assert r.observed.state==1 && r.observed.cover==44 && r.observed.rate==190 && r.sky.rain
+    let west=region_cloud_square(bytes,s,320999.0,4031000.0,l.observed)
+    let east=region_cloud_square(bytes,s,321001.0,4031000.0,r.observed)
+    let a=region_cloud_mass(west,1.0)
+    let b=region_cloud_mass(east,1.0)
+    assert a>b && a-b<0.002 && b>0.4 && a<0.6
+    let center=region_cloud_square(bytes,s,320500.0,4031500.0,l.observed)
+    assert region_cloud_mass(center,1.0)==region_cloud_cell(l.observed,1.0)
+}
+
+test "Regional cloud optics respect clear centres, voids, depth and shadow support" {
+    let opaque=RegionReturn{state:3,cover:100,depth:4000,top:3700}
+    let clear=RegionReturn{state:0,cover:33}
+    let g=RegionCloudSquare{a:clear,b:opaque,c:opaque,d:opaque,u:0.49,v:0.49}
+    assert region_cloud_mass(g,1.0)==0.0 && region_cast_cell(clear)==0.0
+    g.a=RegionReturn{}
+    assert region_cloud_mass(g,1.0)<0.0
+    g.a=opaque
+    g.d=clear
+    assert region_cloud_mass(g,1.0)<0.01
+    g.d=RegionReturn{}
+    assert region_cloud_mass(g,1.0)>0.9
+    g.b=clear
+    assert region_cloud_mass(g,1.0)<0.01
+    assert region_cast_cell(opaque)>0.9 && region_cast_cell(RegionReturn{state:3,cover:100})<0.0
+    let thin=RegionReturn{state:3,cover:100,depth:50}
+    assert region_cloud_cell(thin,1.0)<region_cloud_cell(opaque,1.0)
+}
+
+test "Regional weather keeps the north-up sky registered across shifted rows and columns" {
+    let scan=RegionScan{mask:4,at:1707774960000}
+    let bytes=[0u8;6144]
+    for i in 0u64..768 {
+        bytes[8*i+3]=if i%2==0 {78u8} else {44u8}
+        bytes[8*i+7]=if i%2==0 {100u8} else {36u8}
+    }
+    let bg=0x62533au32
+    let first=Vec.filled(1280*832,bg)
+    let next=Vec.filled(1280*832,bg)
+    let air=RegionAir{}
+    let now=RegionNow{}
+    let wind=RegionWind{}
+    for k in [25i32,45,149,150,151,225,299] {
+        let v=LaView{east:(320031+640*k).to_f64(),north:(4031951-416*k).to_f64(),zoom:0.05}
+        for i in 0u64..1280*832 {first[i]=bg;next[i]=bg}
+        region_overlay(mut first,v,scan.at,256,now,wind,air,bytes,scan,k)
+        v.east+=5.0*k.to_f64()
+        v.north-=k.to_f64()
+        region_overlay(mut next,v,scan.at,256,now,wind,air,bytes,scan,k)
+        let changed=0i32
+        for y in 0u64..20 {
+            for x in 0u64..1275 {
+                let c=next[1280*y+x]
+                assert first[1280*(y+1)+x+5]==c
+                if c!=bg {changed+=1}
+            }
+        }
+        assert changed>100
+    }
+}

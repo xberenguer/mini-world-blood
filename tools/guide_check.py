@@ -40,7 +40,7 @@ def read_shots():
         if hold:
             require((count, step, fps) == (170, 100, 10), name)
         require(0 <= poster < count <= (170 if hold else 160) and 1 <= fps <= 99, name)
-        require(1 <= step <= 259200000 and 1577836800000 <= ms, name)
+        require(1 <= step <= 604800000 and 1577836800000 <= ms, name)
         require(ms + step*(count-1) <= 4102444800000, name)
         header = f"P7\nWIDTH {w*5}\nHEIGHT {h*7}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n"
         # gallery.sh verifies large sequences in groups of at most 120 MiB.
@@ -51,13 +51,89 @@ def read_shots():
     return shots
 
 
+def la_shots():
+    result = {}
+    for row in (ROOT / "tools/la-shots.txt").read_text().splitlines():
+        name, *fields = row.split()
+        require(re.fullmatch(r"la-[a-z0-9-]+", name) and name not in result, name)
+        ms, e, n, col, line, w, h, count, step, fps, poster, zoom = map(int, fields)
+        require(-65288000 <= e <= 62712000 and -56814000 <= n <= 39186000, name)
+        require(0 <= col < col+w <= 512 and 1 <= line < line+h <= 237, name)
+        require(16 <= zoom <= 32000 and 0 <= poster < count <= 160, name)
+        require(1 <= fps <= 99 and 1 <= step <= 604800000 and count*w*h <= 1600000, name)
+        require(1577836800000 <= ms <= ms+(count-1)*step <= 4102444800000, name)
+        result[name] = (f"{SITE}la/#view={ms},{e},{n},{zoom}", count)
+    require(result, "Empty Los Angeles capture list")
+    return result
+
+
+def drive_shots():
+    result = {}
+    for row in (ROOT / "tools/drive-shots.txt").read_text().splitlines():
+        name, *fields = row.split()
+        require(re.fullmatch(r"drive-[a-z0-9-]+", name) and name not in result, name)
+        ms, mm, reserved, col, line, w, h, count, step, fps, poster, zoom = map(int, fields)
+        require(1577865600000 <= ms < 4102387200000 and 0 <= mm <= 427323740, name)
+        require(reserved == 0 and 0 <= col < col+w <= 512 and 1 <= line < line+h <= 237, name)
+        require(1500 <= zoom <= 14000 and 0 <= poster < count <= 160, name)
+        require(1 <= fps <= 99 and 1 <= step <= 604800000 and count*w*h <= 1600000, name)
+        result[name] = (f"{SITE}drive/#drive={ms},{mm},{zoom}", count)
+    require(result, "Empty drive capture list")
+    return result
+
+
+def weather_shots():
+    """Keep each illustrated observation tied to its exact place and clock."""
+    result = {}
+    for sheet in ("weather", "vegas-weather", "vegas-gauge", "vegas-valley"):
+        for row in (ROOT / f"tools/{sheet}-shots.txt").read_text().splitlines():
+            name, *fields = row.split()
+            require(re.fullmatch(r"weather-(earth|la|drive|vegas)-[a-z0-9-]+", name)
+                    and name not in result, name)
+            ms, x, y, col, line, w, h, count, step, fps, poster, *scale = map(int, fields)
+            require(0 <= col < col+w <= 512 and 1 <= line < line+h <= 237, name)
+            require(0 <= poster < count <= 160 and 1 <= fps <= 99 and count*w*h <= 1600000, name)
+            require(1 <= step <= 604800000 and 1577836800000 <= ms <= ms+(count-1)*step <= 4102444800000, name)
+            if sheet in ("vegas-weather", "vegas-gauge", "vegas-valley"):
+                require(name.startswith("weather-vegas-") and (not scale or (sheet == "vegas-weather" and scale == [0])), name)
+                if sheet == "vegas-gauge":
+                    require((x, y) == (4069, -4620) and
+                            1706988600000 <= ms <= ms+(count-1)*step <= 1707177600000, name)
+                elif sheet == "vegas-valley":
+                    require(-37888 <= x <= 25088 and -21504 <= y <= 19840, name)
+                else:
+                    require(-12486 <= x <= 7226 and -3328 <= y <= 4736, name)
+                url = f"?map=survey#view={ms},{x},{y}" + ("" if scale == [0] else ",wx")
+            elif name.startswith("weather-la-"):
+                zoom, = scale
+                require(-65288000 <= x <= 62712000 and -56814000 <= y <= 39186000 and 16 <= zoom <= 32000, name)
+                url = f"la/#view={ms},{x},{y},{zoom},wx"
+            elif name.startswith("weather-drive-"):
+                zoom, = scale
+                require(y in (0, 1) and 0 <= x <= (86400000 if y else 427323740) and
+                        1500 <= zoom <= 14000, name)
+                mode = "trip" if y else "drive"
+                url = f"drive/#{mode}={ms},{x},{zoom},wx"
+            else:
+                altitude, = scale
+                require(name.startswith("weather-earth-") and count == 1 and 50 <= altitude <= 15600000, name)
+                require(-90000000 <= x <= 90000000 and -180000000 <= y <= 180000000, name)
+                url = f"earth/#view={ms},{x},{y},{altitude},1"
+            result[name] = (SITE + url, count)
+    require(result, "Empty weather capture list")
+    return result
+
+
 def canonical(value):
     return value.split("?", 1)[0]
 
 
 class Guide(HTMLParser):
-    def __init__(self, path, shots):
+    def __init__(self, path, shots, district=None):
         super().__init__()
+        self.local = district or {}
+        self.local_used = set()
+        self.deep = path.parent.name in ("la", "world")
         self.page = path.name
         self.shots = shots
         self.link = ""
@@ -90,12 +166,20 @@ class Guide(HTMLParser):
         if url == DAY_RELEASE:
             url = GALLERY + "strip-day.gif"
         if not url.startswith(GALLERY):
-            archive = "docs/gallery/" if self.page == "README.md" else "gallery/"
+            archive = ("../gallery/" if self.deep else
+                       "docs/gallery/" if self.page == "README.md" else "gallery/")
             if url.startswith(archive):
                 path = ROOT / "docs" / "gallery" / url[len(archive):]
                 require(path.is_file() and path.parent == ROOT / "docs" / "gallery",
                         f"{at} missing archive file")
                 require(args.get("alt", "").strip(), f"{at} missing alt text")
+                if path.stem.startswith(("la-", "drive-", "weather-")):
+                    require(path.stem in self.local, f"{at} unknown local capture")
+                    replay, count = self.local[path.stem]
+                    require(self.link == replay, f"{at} mismatched local replay")
+                    require(path.suffix == (".gif" if count > 1 else ".webp"),
+                            f"{at} mismatched local capture type")
+                    self.local_used.add(path.stem)
                 if path.suffix == ".gif":
                     require(canonical(self.poster) == url[:-4] + ".webp"
                             and path.with_suffix(".webp").is_file(),
@@ -152,19 +236,32 @@ def main():
     parser.add_argument("--coverage", action="store_true", help="require images in every guide")
     args = parser.parse_args()
     shots = read_shots()
+    district = {**la_shots(), **drive_shots(), **weather_shots()}
+    district_used = set()
     guides = sorted((ROOT / "docs").glob("*.md"))
+    guides += sorted(p for p in (ROOT / "docs/la").glob("*.md") if p.name != "SOURCES.md")
+    guides.extend(ROOT / "docs/world" / name for name in
+                  ("DRIVE.md", "WEATHER.md", "README.md", "I15SNOW.md", "EARTHCLOUDS.md",
+                   "HALLORAN.md", "BARSTOW.md", "HALLORANGROUND.md",
+                   "VICTORVILLE.md", "EARTHMOJAVE.md", "JEAN.md", "IVANPAH.md",
+                   "PRIMM.md", "TRIPDUST.md", "ELMONTE.md", "RIOHONDO.md",
+                   "IVANPAHFLOW.md", "MOJAVEWEATHER.md", "JEANFLOOD.md", "FREEWAYPLANTS.md", "SHADOWMTNS.md"))
     guides += [ROOT / name for name in ("README.md", "MAP.md", "DATA.md", "DEVELOPMENT.md", "PROGRESS.md")]
     images = 0
     used = set()
     for path in guides:
-        page = Guide(path, shots)
+        page = Guide(path, shots, district)
         page.feed(path.read_text())
         page.close()
         if args.coverage:
             require(page.count, f"{path.name} has no registered footage")
         used.update(page.used)
+        district_used.update(page.local_used)
         images += page.count
-    print(f"{len(guides)} guides, {images} images, {len(used)} unique Pages cameras and crops.")
+    if args.coverage:
+        require(district_used == set(district), f"Missing local guides for {set(district)-district_used}")
+    print(f"{len(guides)} guides, {images} images, {len(used)} Pages and "
+          f"{len(district_used)} local cameras and crops.")
     if args.gallery:
         check_output(args.gallery, shots)
 

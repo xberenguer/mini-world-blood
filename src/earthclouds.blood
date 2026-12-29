@@ -1,0 +1,138 @@
+namespace projector
+
+// Static world-space detail within a measured or modelled column. No wind
+// vectors are present, so moving time changes illumination only.
+@inline
+@overflow(wrap)
+priv fn earth_cloud_hash(n:u32)->f64 {
+    let h=(n^(n>>16))*0x7feb352du32
+    h=(h^(h>>15))*0x846ca68bu32
+    (h>>8).to_f64()/16777216.0
+}
+
+@inline
+@overflow(wrap)
+priv fn earth_cloud_plane(n:u32,a:f64,b:f64)->f64 {
+    let east=0x9e3779b9u32
+    let north=0x43d726c1u32
+    ridge_lerp(ridge_lerp(earth_cloud_hash(n),earth_cloud_hash(n+east),a),
+        ridge_lerp(earth_cloud_hash(n+north),earth_cloud_hash(n+east+north),a),b)
+}
+
+@inline
+@overflow(wrap)
+priv fn earth_cloud_grain(x:f64,y:f64,z:f64)->f64 {
+    let i=std.f64.floor(x)
+    let j=std.f64.floor(y)
+    let k=std.f64.floor(z)
+    let a=roof_curve(x-i)
+    let b=roof_curve(y-j)
+    let c=roof_curve(z-k)
+    let h=i.to_i32().to_u32()*0x9e3779b9u32+j.to_i32().to_u32()*0x43d726c1u32+
+        k.to_i32().to_u32()*0x63718cafu32
+    ridge_lerp(earth_cloud_plane(h,a,b),earth_cloud_plane(h+0x63718cafu32,a,b),c)
+}
+
+// Sample the unit sphere so there is no texture seam at 180 degrees
+// and no singularity where all longitudes meet.
+priv fn earth_cloud_folds(p:EarthHit,fine:f64)->f64 {
+    let lambda=p.lon*EARTH_RAD
+    let x=std.f64.cos(lambda)*p.cos_lat
+    let y=std.f64.sin(lambda)*p.cos_lat
+    let z=std.f64.sin(p.lat*EARTH_RAD)
+    let a=earth_cloud_grain(42.0*x,42.0*y,63.0*z)
+    let b=earth_cloud_grain(113.0*y+1.3*a,126.0*z,98.0*x)
+    let c=earth_cloud_grain(300.0*z+1.1*b,334.0*x,372.0*y)
+    let value=0.48*a+0.34*b+0.18*c
+    if fine>0.0 {
+        let d=earth_cloud_grain(989.0*x,1013.0*y,1253.0*z+1.5*c)
+        let e=earth_cloud_grain(3517.0*y+1.8*d,3289.0*z,2708.0*x)
+        value=ridge_lerp(value,0.16*b+0.24*c+0.33*d+0.27*e,fine)
+    }
+    value-0.5
+}
+
+priv fn earth_cloud_light(ground:u32,p:EarthHit,cloud:EarthCloud,frame:EarthCloudFrame)->u32 {
+    if cloud.cover<=0.0 || frame.opacity<=0.0 {return ground}
+    let c=cloud.cover
+    let up=p.sun.up
+    let sun=roof_curve((up+0.125)*4.3)
+    let daylight=std.f64.sqrt(std.f64.max(0.0,up))
+    let angle=roof_curve((up-0.035)*4.1)
+    let sunset=(1.0-angle)*roof_curve((up+0.10)*8.0)
+    let rim=(1.0-p.limb)*(1.0-p.limb)
+    let fold=earth_cloud_folds(p,frame.local)
+    let mass=desert_fraction(c+(2.1-1.7*c)*fold*c)
+    let surface=roof_curve(mass)
+    let shadow=desert_fraction(c+0.46*cloud.cast+0.20*cloud.slope)
+    let shade=angle*frame.opacity*shadow*(0.19+0.11*mass-0.095*frame.local)
+    let below=earth_tint(ground,0x10263f,shade)
+    // On the dark side a cool diffuse veil leaves the warm light field
+    // beneath it visible. At low sun the upper edges are lit first.
+    let high=desert_fraction(cloud.top/10500.0)
+    let relief=0.36*fold-0.12*cloud.slope+0.075*high
+    let light=desert_fraction(0.06+0.70*daylight+0.17*surface+relief)
+    let bright=earth_tint(0x6e86a3,0xfcfdff,light)
+    let edge=earth_tint(0x956b69,0xffc999,desert_fraction(0.41+surface*0.31+relief))
+    let mist=earth_tint(bright,edge,0.73*sunset)
+    let night=earth_tint(0x101c33,0x364760,desert_fraction(0.15+surface*0.40+relief))
+    let tint=earth_tint(night,mist,sun)
+    tint=earth_tint(tint,0x74a2d6,0.39*rim*sun)
+    let strength=(0.61+0.23*surface+0.26*fold-0.08*cloud.slope)*(0.77+0.23*sun)
+    strength*=1.0-0.22*frame.local*sun
+    earth_tint(below,tint,frame.opacity*cloud.opacity*mass*strength)
+}
+
+// Optional Earth entry point. This produces only the source samples.
+// The caller uses the normal single convert pass for the complete picture.
+fn earth_cloud_surface(mut surface:[u32],data:[u8],q:EarthView,
+        models:[u8],masks:[u8],scans:[u8])->bool {
+    if data.len()!=EARTH_FILE || surface.len()!=1280*832 {return false}
+    let frame=earth_cloud_frame(q,models,masks,scans)
+    earth_cloud_paint(mut surface,data,q,models,masks,scans,frame)
+}
+
+// The retrospective entry point supplies its own validated model offset.
+priv fn earth_cloud_paint(mut surface:[u32],data:[u8],q:EarthView,
+        models:[u8],masks:[u8],scans:[u8],frame:EarthCloudFrame)->bool {
+    earth_terrain_surface(mut surface,data,q,models,masks,scans,frame,[],false)
+}
+
+// The caller supplies a validated cloud frame and an optional plane for
+// this instant. Use the same rays for a 4x4 gesture preview and a settled
+// picture, then convert the complete surface to printable characters.
+fn earth_terrain_surface(mut surface:[u32],data:[u8],q:EarthView,
+        models:[u8],masks:[u8],scans:[u8],frame:EarthCloudFrame,plane:[u32],preview:bool)->bool {
+    if data.len()!=EARTH_FILE || surface.len()!=1280*832 {return false}
+    let weather=frame.opacity>0.0 && (frame.model!=0 || frame.mask!=0 || frame.scan.mask&4!=0)
+    let detail=if plane.len()==EARTH_MOJAVE_WORDS {roof_curve((2000000.0-q.alt)/1400000.0)} else {0.0}
+    if !weather && detail<=0.0 && !preview {return earth_surface(mut surface,data,q)}
+    let spread=std.f64.clamp(q.alt/(4.0*EARTH_FOCAL*200.0),0.0,1.5)
+    let lens=earth_lens(q)
+    let phase=mojave_phase(q.ms)
+    let air=roof_curve(q.alt/2200000.0)
+    let step=if preview {4u64} else {1}
+    for y in 0u64..832/step {
+        let row=y*step*1280
+        for x in 0u64..1280/step {
+            let p=earth_ray(lens,(x*step+step/2).to_f64(),(y*step+step/2).to_f64())
+            let color=0x010307u32
+            if p.limb>=0.0 {
+                color=earth_ground(data,p,phase,air)
+                if detail>0.0 {color=earth_mojave_local(plane,p,color,detail,spread)}
+                if weather {
+                    let cloud=earth_cloud_grid(frame,p,models,masks)
+                    if frame.scan.mask&4!=0 {cloud=earth_local_cloud(frame,p,cloud,scans)}
+                    color=earth_cloud_light(color,p,cloud,frame)
+                }
+            }
+            let at=row+x*step
+            if preview {
+                for j in 0u64..4 {
+                    for i in 0u64..4 {surface[at+j*1280+i]=color}
+                }
+            } else {surface[at]=color}
+        }
+    }
+    true
+}

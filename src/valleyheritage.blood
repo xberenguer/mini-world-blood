@@ -1,0 +1,176 @@
+namespace projector
+
+// Heritage Holidays at Clark County Museum. The two evenings and the
+// volunteer shifts are dated. The refreshment stand, volunteers,
+// parties and service rhythm here are a model. See docs/HERITAGE.md.
+const HERITAGE_FIRST:i64=1797037200000
+const HERITAGE_SPAN:i32=10800000
+const HERITAGE_SHIFT:i32=1800000
+
+@derive(Copy,Eq)
+struct HeritageNight {day:i32=0,age:i32=0,gain:i32=0}
+
+priv fn heritage_night(ms:i64)->HeritageNight {
+    if ms<HERITAGE_FIRST-HERITAGE_SHIFT.to_i64() ||
+        ms>=HERITAGE_FIRST+86400000+(HERITAGE_SPAN+HERITAGE_SHIFT).to_i64() {return HeritageNight{}}
+    let saturday=ms>=HERITAGE_FIRST+86400000-HERITAGE_SHIFT.to_i64()
+    let age=(ms-HERITAGE_FIRST).to_i32()-(if saturday {86400000i32} else {0})
+    let edge=std.num.min(age,HERITAGE_SPAN-age)+HERITAGE_SHIFT
+    if edge<=0 {return HeritageNight{}}
+    let gain=std.num.min(256,edge/1500)
+    HeritageNight{day:if saturday {12} else {11},age:age,gain:gain}
+}
+
+// Both sides of the y = -1024 seam, including the four house fronts.
+// Fail closed on a changed BSN1 block, even when only the far end of
+// the footway no longer agrees with this edition.
+priv fn heritage_registered(data:[u8])->bool {
+    let marks=[0xb7f52e62u32,0x5a0aef19,0x10487e50,0xa897ea97]
+    for r in 0i32..4 {
+        let tile=basin_tile(data,111,37+r/2)
+        if tile==0 || basin_pair(data,tile)!=5 {return false}
+        let first=(if r<2 {968u64} else {8u64})+32*(r%2).to_u64()
+        let p=tile+BASIN_BLOCK+16384+192*first
+        if p+576>data.len() {return false}
+        for k in first..first+3 {
+            if basin_pair(data,tile+8+2*k)!=k+1 {return false}
+        }
+        if std.hash.crc32c(data[p..p+576])!=marks[r.to_u64()] {return false}
+    }
+    true
+}
+
+@derive(Copy,Eq)
+struct HeritageParty {elapsed:i32= -1,wait:i32= -90000,reverse:bool=false,pair:bool=false}
+
+priv fn heritage_party(n:HeritageNight)->HeritageParty {
+    if n.day==0 || n.age<0 || n.age>=HERITAGE_SPAN {return HeritageParty{}}
+    let key=auto_seed(n.day.to_i64(),61843+n.age/90000)
+    let chance=if n.age<1800000 || n.age>=9000000 {58i32} else {86}
+    if key/10000>=chance {return HeritageParty{}}
+    let ms=n.age%90000-2000-key%5000
+    let reverse=key%2==0
+    HeritageParty{elapsed:ms,wait:ms-(if reverse {36000i32} else {22500}),
+        reverse:reverse,pair:key/100%10<6}
+}
+
+// West walk, way 1377065849, about 1.24 m/s. Step off the path to
+// reach the table, then step back before continuing toward the houses.
+// © OpenStreetMap contributors, ODbL 1.0.
+priv fn heritage_guest(a:HeritageParty,second:bool)->(MapPin,i32) {
+    let clock=a.elapsed-std.num.clamp(a.wait,0,12000)-(if second {4500i32} else {0})
+    let light=std.num.clamp(std.num.min(clock,58500-clock)/12,0,256)
+    let advance=std.num.clamp(clock,0,58500).to_f64()/3000.0
+    let y=if a.reverse { -1015.5-advance} else { -1035.0+advance}
+    // A companion turns toward the lights across the street.
+    let step=roof_curve(std.num.min(a.wait,12000-a.wait).to_f64()/2600.0)
+    let side=if second {0.85f64} else { -0.88}
+    (MapPin{x:9549.178-0.13784*(y+1035.295)+side*step,y:y},light)
+}
+
+// The runner brings a tray through the gap between two houses, waits
+// while the server reaches over, then returns for the next party.
+priv fn heritage_runner(wait:i32)->f64 {
+    let approach=roof_curve((wait+15000).to_f64()/15500.0)
+    let leave=roof_curve((wait-4500).to_f64()/15500.0)
+    9541.20+4.85*(approach-leave)
+}
+
+// Carry supplies to the stand before opening and clear them away
+// after closing. Each trip fits entirely within its own interval.
+priv fn heritage_staff(n:HeritageNight,a:HeritageParty)->f64 {
+    if n.age>=0 && n.age<HERITAGE_SPAN {return heritage_runner(a.wait)}
+    let clock=if n.age<0 {n.age+HERITAGE_SHIFT} else {HERITAGE_SPAN+HERITAGE_SHIFT-n.age}
+    let trip=auto_seed(n.day.to_i64(),62700+clock/225000)%140000
+    heritage_runner(clock%225000-28000-trip)
+}
+
+priv fn heritage_order(a:HeritageParty,p:MapPin)->MapPin {
+    let reach=roof_curve((a.wait-1000).to_f64()/2000.0)
+    let take=roof_curve((a.wait-4000).to_f64()/2500.0)
+    let x=heritage_runner(a.wait)+0.24
+    x+=(9546.86-x)*reach
+    MapPin{x:x+(p.x-0.13-x)*take,y: -1027.50+(p.y+1027.50)*take}
+}
+
+// A few colored bulbs at the Beckley and Goumond houses, Henderson
+// Townsite House and print shop. Keep them off the pedestrian path.
+priv fn heritage_lights(mut grid:[u32],s:MapBox,n:HeritageNight,daylight:i32) {
+    let x=[9540i32,9539,9553,9552]
+    let y=[ -1030i32, -1025, -1030, -1023]
+    let hue=[0xff3936u32,0xffbf34,0x19ffa1,0xffebae]
+    let dim=n.gain*(256-daylight/2)/256
+    for i in 0u64..4 {
+        for j in 0u64..4 {
+            let color=hue[(i*3+j/2)%4]
+            let px=(x[i]+j.to_i32()).to_f64()
+            let py=y[i].to_f64()
+            let _=basin_ink(mut grid,s,px,py-0.87,color,dim*3/4)
+            let _=basin_ink(mut grid,s,px,py-0.24,color,dim)
+            let _=basin_ink(mut grid,s,px,py+0.36,color,dim)
+            if j==0 || j==3 {
+                let _=basin_ink(mut grid,s,px,py+1.02,color,dim*3/4)
+                let _=basin_ink(mut grid,s,px,py-0.44,0xfff8cf,dim*3/4)
+            }
+        }
+    }
+    // A light under the canopy and a short table with red napkins.
+    for j in 0i32..4 {
+        let px=9544.92+j.to_f64()*0.60
+        let _=basin_ink(mut grid,s,px, -1028.41,0xffd683,dim)
+        let _=basin_ink(mut grid,s,px, -1027.87,0xeda148,dim/2)
+        let _=basin_ink(mut grid,s,px, -1027.18,0xcc2117,n.gain)
+    }
+}
+
+priv fn heritage_coat(mut grid:[u32],s:MapBox,p:MapPin,coat:u32,hat:u32,gain:i32) {
+    let _=basin_ink(mut grid,s,p.x,p.y+0.17,0x12111a,gain)
+    for offset in [ -0.41f64,0.41] {
+        let _=basin_ink(mut grid,s,p.x+offset,p.y-0.14,coat,gain)
+        let _=basin_ink(mut grid,s,p.x+offset,p.y-0.73,coat,gain)
+    }
+    let _=basin_ink(mut grid,s,p.x,p.y-0.42,coat,gain)
+    let _=basin_ink(mut grid,s,p.x,p.y-0.91,hat,gain)
+}
+
+priv fn heritage_show(mut grid:[u32],s:MapBox,n:HeritageNight,daylight:i32,dry:i32) {
+    heritage_lights(mut grid,s,n,daylight)
+    let party=heritage_party(n)
+    // The volunteers keep stocking the table even in wet weather.
+    let x=heritage_staff(n,party)
+    heritage_coat(mut grid,s,MapPin{x:x,y: -1027.50},0xff8f20,0xffea8a,n.gain)
+    heritage_coat(mut grid,s,MapPin{x:9546.65,y: -1027.50},0x16ff72,0xffef7d,n.gain)
+    if party.elapsed<=0 || dry==0 {return}
+    let gain=n.gain*dry/256
+    if party.pair {
+        let (friend,fade)=heritage_guest(party,true)
+        if fade>0 {heritage_coat(mut grid,s,friend,0xff30dc,0xffabd5,gain*fade/256)}
+    }
+    let (p,level)=heritage_guest(party,false)
+    if level<=0 {return}
+    let power=level*gain/256
+    heritage_coat(mut grid,s,p,0x00f8ff,0x7bfaff,power)
+    if party.wait<= -15000 {return}
+    // Red napkin, a pale cup and a wisp of steam. The guest keeps
+    // carrying the order when the volunteers turn back to the table.
+    let q=heritage_order(party,p)
+    let transfer=power*std.num.min(256,(party.wait+15000)/8)/256
+    let _=basin_ink(mut grid,s,q.x-0.45,q.y-0.04,0xff2242,transfer)
+    let _=basin_ink(mut grid,s,q.x+0.26,q.y-0.05,0xff2242,transfer)
+    let _=basin_ink(mut grid,s,q.x,q.y-0.22,0xf72720,transfer)
+    let _=basin_ink(mut grid,s,q.x,q.y-0.56,0xffffcd,transfer)
+    let steam=(party.elapsed%2350).to_f64()/2350.0
+    let glow=std.f64.round(transfer.to_f64()*steam*(1.0-steam)*2.0).to_i32()
+    let _=basin_ink(mut grid,s,q.x+0.39*steam,q.y-0.76-steam,0xe3f8ff,glow)
+}
+
+fn valley_heritage(mut grid:[u32],s:MapBox,ms:i64,data:[u8],t:VegasTime,sky:Conditions)->bool {
+    if s.left>=9560 || s.right<=9536 || s.top>= -1008 || s.bottom<= -1040 ||
+        s.left<VALLEY_TILE_LEFT || s.right>VALLEY_TILE_RIGHT || s.top<VALLEY_TILE_TOP ||
+        s.bottom>VALLEY_TILE_BOTTOM || s.left>=s.right || s.top>=s.bottom ||
+        s.right-s.left>1281 || s.bottom-s.top>833 || grid.len()!=CROP_SIZE {return false}
+    let n=heritage_night(ms)
+    if n.gain==0 || !heritage_registered(data) {return false}
+    heritage_show(mut grid,s,n,t.daylight,valley_dry(sky))
+    true
+}

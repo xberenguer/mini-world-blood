@@ -16,9 +16,10 @@ import tempfile
 # The source mixes pure declarations with the Linux
 # host in these files. Select whole declarations in a throwaway package.
 # Anchors deliberately fail on layout changes rather than changing the repo.
-OMIT = {"back", "main", "viewproof", "tripproof", "tourcheck", "pacing", "review", "onepic", "texring", "sweep", "mac", "macimage", "macwindow", "macmenu",
+OMIT = {"back", "main", "viewproof", "tripproof", "pacing", "review", "onepic", "texring", "sweep", "mac", "macimage", "macwindow", "macmenu",
         "macfeed", "macfeedtests", "macreports", "macstartup", "macanchor"}
 REMOVE = {
+    "tourcheck": [("fn tour_check(", "priv fn ridge_route(")],
     # Keep the shared road edition and registration check for I-11.
     "valleyload": [("fn ridge_load(", None)],
     "statusbar": [("fn mount_city(", "test ")],

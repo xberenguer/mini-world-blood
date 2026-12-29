@@ -1,0 +1,81 @@
+namespace projector
+
+// The four incoming tangents at (582,209) in strip_path and sands_path.
+// Positive back is upstream, positive across is to the driver's right.
+// Widths are the visible carriageway on each plate, in 1/256 samples.
+@derive(Copy)
+struct SandsArm {dx:i32,dy:i32,inner:i32,outer:i32,solid:i32,bend:i32,end:i32}
+
+fn sands_arm(i:u64,survey:bool)->SandsArm {
+    // South, north, east from Spring Mountain, west from Sands.
+    let dx=[93i32,-96,220,-238]
+    let dy=[238i32,-237,-132,95]
+    let curb=[1660i32,1640,1330,1130]
+    let median=[272i32,360,346,80]
+    let edge=[1670i32,1470,1620,1410]
+    let bend=[0i32,0,2985,2757]
+    let end=[24i32,30,20,23]
+    SandsArm{dx:dx[i],dy:dy[i],inner:if survey {median[i]} else {90},
+        outer:if survey {edge[i]} else {curb[i]},solid:if i==0 {2310} else {0},
+        bend:bend[i],end:if survey {2272} else {256*end[i]}}
+}
+
+fn sands_back(a:SandsArm,x:i32,y:i32)->i32 {(582-x)*a.dx+(209-y)*a.dy}
+
+fn sands_paint(a:SandsArm,x:i32,y:i32)->i32 {
+    let back=sands_back(a,x,y)
+    if back<=1888 || back>=a.end || road_cover(x,y) {return 0}
+    let across=(y-209)*a.dx-(x-582)*a.dy
+    // The nearest stopped centre is 11.8 samples back. Even the longest
+    // 4.92 sample car leaves a gap to the rear edge of this white bar.
+    if back<2272 {
+        let edge=std.num.min(across-a.inner,a.outer-across)
+        let bar=384-std.i32.abs(back-2080)*2
+        return std.num.clamp(std.num.min(edge,bar),0,244)
+    }
+    // The survey already has its own longitudinal markings. On the
+    // illustration the two side roads have room only for a yellow left
+    // edge. Follow the next knot at (572,215) or (592,205) up to its deck.
+    let u=back-2450
+    if a.bend>0 {
+        let slope=if a.dx>0 {14i32} else {12}
+        let median=48+std.num.max(0,back-a.bend)/slope
+        let edge=189-std.i32.abs(across-median)*5/4
+        return std.num.clamp(std.num.min(std.num.min(u,a.end-back),edge),0,165)
+    }
+    // Between the car and coach. The southbound turn pocket has a
+    // short solid lead, northbound starts with a broken line.
+    let fade=std.num.min(u,a.solid-u)
+    if u>=a.solid {
+        let tick=(u-a.solid+if a.solid==0 {0i32} else {820})%1570
+        fade=std.num.min(tick,765-tick)
+    }
+    let stroke=std.num.min(a.end-back,198-std.i32.abs(across-845)*5/4)
+    std.num.clamp(std.num.min(fade,stroke),0,169)
+}
+
+fn sands_pavement(mut day:[u32],mut night:[u32],survey:bool) {
+    // Four by four, entirely within the southbound approach. Changing a
+    // hotel or another junction cannot invalidate the paint. Stamping
+    // across the bar also keeps a second pass from brightening it again.
+    let key=if survey {1985128635120098477u64} else {17838047844152181517u64}
+    let box=MapBox{left:574,top:201,right:578,bottom:205}
+    if night.len()!=day.len() || lot_stamp(day,box)!=key {return}
+    for i in 0u64..4 {
+        let arm=sands_arm(i,survey)
+        for y in 183i32..240 {for x in 558i32..606 {
+            let ink=sands_paint(arm,x,y)
+            if ink==0 {continue}
+            let k=(y*1280+x).to_u64()
+            let a=day[k]
+            let b=night[k]
+            // Keep the hard afternoon shadow on the southbound asphalt.
+            let white=if (a&0xff0000)<0x560000 {0xb1acb6u32} else {0xfff5df}
+            let edge=arm.bend>0 && sands_back(arm,x,y)>=2272
+            let sun=if edge {0xffce5bu32} else {white}
+            let dusk=if edge {0xd8a657u32} else {0xd3c8ad}
+            day[k]=(a&0xff000000)|twilight(sun,a,ink.to_u32())
+            night[k]=(b&0xff000000)|twilight(dusk,b,(ink*4/5).to_u32())
+        }}
+    }
+}

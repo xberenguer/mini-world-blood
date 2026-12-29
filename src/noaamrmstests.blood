@@ -1,0 +1,72 @@
+namespace projector
+
+test "NOAA MRMS regional indices match the browser inverse at every cell" {
+    // CRC of all 384 x 320 little-endian Uint32 indices from the separate
+    // Krueger inversion in web/weather/region-grid.js and native-grid edges.
+    let cells=Vec.filled(122880*4,0u8)
+    for j in 0i32..320 {
+        for i in 0i32..384 {
+            let q=mrms_index(i,j)
+            assert q<428*290
+            std.bytes.store_u32_le_slice(mut cells,(j*384+i).to_u64()*4,q.to_u32())
+        }
+    }
+    assert mrms_index(0,0)==428 && mrms_index(383,319)==124112
+    assert std.hash.crc32(cells)==2192518587
+}
+
+test "NOAA MRMS byte predictors keep the two lanes separate through wraparound" {
+    let above=[3u8,76,18,46,254,83,0,1]
+    let want=[0u8,30,0,255,1,0,5,222]
+    let filters=[
+        [0u8,30,0,255,1,0,5,222],
+        [0u8,30,0,225,1,1,4,222],
+        [253u8,210,238,209,3,173,5,221],
+        [255u8,248,247,217,130,87,5,222],
+        [253u8,210,238,225,3,1,5,222]]
+    for mode in 0u64..5 {
+        let row=filters[mode]
+        mrms_reconstruct(mut row,above,mode.to_u8())
+        assert std.bytes.eq(row,want)
+    }
+}
+
+test "NOAA MRMS distinguishes no coverage, dry and intense rates" {
+    assert mrms_rate(0)==65535 && mrms_rate(20)==65535 && mrms_rate(29)==65535
+    assert mrms_rate(30)==0 && mrms_rate(31)==10 && mrms_rate(44)==140
+    assert mrms_rate(255)==2250 && mrms_rate(256)==2260 && mrms_rate(65535)==65534
+}
+
+test "NOAA MRMS rejects partial wrappers and unbounded input before allocation" {
+    let r=[0u8;235]
+    assert !mrms_product(r,1707159240) && mrms_read(r,1707159240) is .None
+    let f=[0u8;18]
+    f[0]=31;f[1]=139;f[2]=8;f[17]=255
+    assert mrms_read(f,1707159240) is .None
+    f[17]=0;f[15]=1
+    assert mrms_read(f,1707159240) is .None
+    assert mrms_idat([]) is .None && mrms_idat(r) is .None
+    assert mrms_inflate([]) is .None && mrms_window(mut f) is .None
+    let rate=[91u16;17]
+    assert !noaa_mrms_decode(f,1707159240,mut rate) && rate[0]==91
+}
+
+test "NOAA MRMS refuses a shifted product, wrong moment, bitmap and exchanged scales" {
+    let b=[0u8;300]
+    let prefix=[
+        0x47524942u32,0x0000d102,0,300,21,0x0100a100,0x00ff0103,0x07e80205,0x12360002,
+        0x07000000,0x48030001,0x75d72000,0x00000002,0x01006128,0xee010061,0x52b00100,
+        0x60ff2700,0x001b5800,0x000dac00,0x00000100,0x0f424003,0x4728380d,0xb5990830,
+        0x01314089,0x11e18f76,0x00002710,0x00002710,0,0x22040000,0x00000601,0x08006100,
+        0,0x00000066,0,0x00ff0100,0,0x00001505,0x0175d720,0x0029c1f0,0,0x00011000,
+        6,0x06ff0000,0x007e0700]
+    for j in 0u64..prefix.len() {std.bytes.store_u32_be_slice(mut b,j*4,prefix[j])}
+    std.bytes.store_u32_be_slice(mut b,296,0x37373737)
+    assert mrms_product(b,1707159240) && !mrms_product(b,1707159239)
+    for index in [0u64,7,15,20,26,31,35,38,44,50,56,62,66,67,75,84,90,92,105,108,119,
+                  121,131,132,144,153,157,158,161,162,169,170,174,299] {
+        b[index]^=1
+        assert !mrms_product(b,1707159240)
+        b[index]^=1
+    }
+}

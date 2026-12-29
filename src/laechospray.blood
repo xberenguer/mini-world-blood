@@ -3,9 +3,10 @@ namespace projector
 // The center spray reached 24.6 m above the water in the B23 pass.
 // Ballistic droplets slow at the crest then fall wider than the jet.
 // The two smaller feeds and their widths are illustrative.
-priv fn echo_spray(mut g:[u32],d:[u16],v:LaView,l:BasinLight,h:EchoHours) {
+priv fn echo_spray_wind(mut g:[u32],d:[u16],v:LaView,l:BasinLight,h:EchoHours,drift:MapPin) {
     let base=la_xy(v, -1620.4,2214.8,0.0)
-    let box=10.0*v.zoom+2.0
+    let driven=drift.x!=0.0 || drift.y!=0.0
+    let box=(if driven {14.0} else {10.0})*v.zoom+2.0
     if base.x< -box || base.y< -box || base.x>=1280.0+box || base.y>=832.0+box {return}
     let color=sun_pixel(0xe9fffa,0xbee3fd,l.sky)
     let foam=sun_pixel(0xb7e0dd,0x538bb0,l.sky)
@@ -16,17 +17,19 @@ priv fn echo_spray(mut g:[u32],d:[u16],v:LaView,l:BasinLight,h:EchoHours) {
     let sec=h.ms.to_f64()/1000.0
     let flow=h.pressure.to_f64()/256.0
     let wind=std.f64.sin(sec*0.65)*0.24+std.f64.sin(sec*0.163)*0.39
+    if driven {wind*=0.32}
     let high=24.1+0.36*std.f64.sin(sec*1.32)
+    let splash=if driven {echo_air(base,drift,3.1*flow)} else {base}
     // Widening, interrupted wave fronts near the splash zone.
     if v.zoom>=1.8 {
         for j in 0i32..3 {
             let cycle=(h.ms+j*2100)%6300
             let radius=(1.05+0.00082*cycle.to_f64())*flow*v.zoom
             let power=h.pressure*(6300-cycle)/14600
-            let last=echo_offset(base,radius,0.0)
+            let last=echo_offset(splash,radius,0.0)
             for k in 1i32..=20 {
                 let angle=k.to_f64()*0.314159265359
-                let p=echo_offset(base,radius*std.f64.cos(angle),radius*0.61*std.f64.sin(angle))
+                let p=echo_offset(splash,radius*std.f64.cos(angle),radius*0.61*std.f64.sin(angle))
                 if (k+j)%6!=1 {la_brush(mut g,d,v,last,p,0.092*v.zoom,foam,power,false)}
                 last=p
             }
@@ -39,15 +42,22 @@ priv fn echo_spray(mut g:[u32],d:[u16],v:LaView,l:BasinLight,h:EchoHours) {
         let crest=echo_offset(base,(wind+1.53*jet)*width*flow, -height*0.2725*v.zoom*flow)
         let low=echo_offset(base,x,0.0)
         let middle=echo_offset(base,0.51*(crest.x-base.x+x),0.49*(crest.y-base.y))
+        let duration=std.f64.sqrt(8.0*height/9.81)
+        if driven {
+            crest=echo_air(crest,drift,duration*0.50*flow)
+            middle=echo_air(middle,drift,duration*0.144*flow)
+        }
         let w=if k==0 {1.37*width} else {0.82*width}
         la_brush(mut g,d,v,low,middle,w,foam,h.pressure*4/5,false)
         la_brush(mut g,d,v,middle,crest,w*1.27,color,h.pressure*2/3,false)
-        la_brush(mut g,d,v,low,crest,w*0.48,color,h.pressure*9/10,false)
+        if driven {
+            la_brush(mut g,d,v,low,middle,w*0.48,color,h.pressure*9/10,false)
+            la_brush(mut g,d,v,middle,crest,w*0.48,color,h.pressure*9/10,false)
+        } else {la_brush(mut g,d,v,low,crest,w*0.48,color,h.pressure*9/10,false)}
         if v.zoom<1.3 {continue}
         let mist=w*(0.73+0.12*std.f64.sin(sec*2.2+jet))
         la_oval(mut g,d,crest,mist,mist*0.84,color,h.pressure/3)
         la_oval(mut g,d,echo_offset(crest,w*wind,0.75*w),mist*1.23,w*1.44,foam,h.pressure/5)
-        let duration=std.f64.sqrt(8.0*height/9.81)
         let count=if k==0 {32i32} else {14}
         for j in 0i32..count {
             let seed=grain(k,j)
@@ -59,9 +69,39 @@ priv fn echo_spray(mut g:[u32],d:[u16],v:LaView,l:BasinLight,h:EchoHours) {
             let dx=(age*2.6*jet+sideways*(1.52+6.72*a)+wind*age*2.28)*width
             let p=echo_offset(base,dx*flow, -lift*0.2725*v.zoom)
             let tail=echo_offset(p, -dx*0.047,(0.5-age)*w*2.21)
+            if driven {
+                p=echo_air(p,drift,duration*age*flow)
+                tail=echo_air(tail,drift,duration*std.f64.max(0.0,age-0.018)*flow)
+            }
             la_brush(mut g,d,v,p,tail,w*0.32,color,h.pressure/2,false)
         }
     }
-    la_brush(mut g,d,v,echo_offset(base, -2.36*width,0.0),echo_offset(base,2.36*width,0.0),
-        width*1.59,foam,h.pressure*3/4,false)
+    if driven {
+        // Wind scatters a little fine mist down the lee side of the
+        // central plume. Graduated contact patches connect the foot
+        // of the jet with the displaced landing zone.
+        let duration=std.f64.sqrt(8.0*high/9.81)
+        let force=std.f64.min(1.0,std.f64.sqrt(drift.x*drift.x+drift.y*drift.y)/v.zoom)
+        for j in 0i32..16 {
+            let seed=grain(j,h.day)
+            let clock=sec/duration+(seed%2048).to_f64()/2048.0
+            let t=clock-std.f64.floor(clock)
+            let a=0.45+0.55*t
+            let lift=4.0*a*(1.0-a)*high*flow*0.2725*v.zoom
+            let reach=width*(0.61+1.94*t)
+            let scatter=((seed/2048).to_f64()/15.5-1.0)*reach
+            let p=echo_air(echo_offset(base,scatter, -lift),drift,duration*a*flow)
+            let density=h.pressure.to_f64()*t*(1.0-t)*force*0.78
+            la_oval(mut g,d,p,reach*1.12,reach*1.53,color,density.to_i32())
+        }
+        for j in 0i32..7 {
+            let t=j.to_f64()/6.0
+            let p=echo_air(base,drift,(0.84+3.43*t)*flow)
+            let w=width*(1.03+0.92*t)
+            la_oval(mut g,d,p,1.38*w,w*0.74,foam,h.pressure/4)
+        }
+    } else {
+        la_brush(mut g,d,v,echo_offset(splash, -2.36*width,0.0),echo_offset(splash,2.36*width,0.0),
+            width*1.59,foam,h.pressure*3/4,false)
+    }
 }

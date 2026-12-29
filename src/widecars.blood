@@ -390,17 +390,25 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
     let data=atlas.traffic[..]
     let r=rim_route(data,s.id.to_u64())
     let precise=wide_freeway(r,data[RIM_ROUTES+32*s.id.to_u64()+28])
-    let ordered=r.stops!=0 || (r.count>1 && !r.exact)
-    // Keep the ordinary 54 s hold plus two seconds for the ramps.
-    // Coordinated STOPs need the near painter's longer queue margin.
     let site=rim_stop_site(data,r)
     let queue=RimStopQueue{}
-    let pad=if site!=RIM_STOP_NONE {rim_stop_pad(r)}
-        else if ordered {56000*r.stops.to_i64()+26000*r.count.to_i64()+9000} else {600i64}
-    let first=v.phase+r.anchor-s.b.to_i64()-pad
-    let last=v.phase+r.anchor-s.a.to_i64()+600
     let gates=[RimGate{};24]
     if r.stops>0 {rim_gates(data,r,mut gates)}
+    let puebla=if puebla_window(v.phase) {puebla_arm(r.key)} else { -1i64}
+    let ready=0i64
+    let cheyenne=r.key==CHEYENNE_WEST || r.key==CHEYENNE_EAST
+    let previous=[0i64;3]
+    let close=0i64
+    // Only these signed controls require every preceding ticket.
+    let controlled=puebla>=0 || r.key==ANTHEM_SOUTH
+    for j in 0u64..r.stops {if gates[j].red>0 {controlled=true;break}}
+    let ordered=controlled || r.stops!=0 || (r.count>1 && !r.exact)
+    let pad=if site!=RIM_STOP_NONE {rim_stop_pad(r)}
+        else if controlled {anthem_lookback(r.key,90000*r.stops.to_i64()+26000*r.count.to_i64()+9000)}
+        else if ordered {56000*r.stops.to_i64()+26000*r.count.to_i64()+9000} else {600i64}
+    if puebla>=0 {pad+=70000}
+    let first=v.phase+r.anchor-s.b.to_i64()-pad
+    let last=v.phase+r.anchor-s.a.to_i64()+600
     let front=[RimMove{clock:r.length+7200000};8]
     for hour in v.hours {
         let epoch=hour.key*3600000
@@ -429,7 +437,7 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
             heads[k]=wide_cursor(v,r,count,first-epoch,last-epoch,precise)
             // Keep every predecessor until after following, even when
             // the other three arms lie outside the painted road list.
-            if site!=RIM_STOP_NONE {heads[k].whole=true}
+            if controlled || site!=RIM_STOP_NONE {heads[k].whole=true}
             wide_advance(data,mut heads[k],r,hour,lane,first,last)
         }
         while true {
@@ -445,7 +453,13 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
             if lane<0 {break}
             let k=lane.to_u64()
             let trip=heads[k].ticket
-            let step=rim_queued(data,r,trip,heads[k].count,v.phase,gates,site,v.hours,mut queue)
+            if puebla==0 {trip.stamp+=puebla_wait(mut ready,trip.stamp-r.anchor)}
+            let slot=if cheyenne {k} else {0u64}
+            let step=if site==RIM_STOP_NONE {
+                rim_travel_controlled(data,r,trip,heads[k].count,v.phase,gates,mut previous[slot])
+            } else {rim_queued(data,r,trip,heads[k].count,v.phase,gates,site,v.hours,mut queue)}
+            if puebla>0 {step=puebla_hold(mut ready,puebla,trip,heads[k].count,v.phase,step)}
+            if cheyenne && previous[slot]>close {close=cheyenne_cycle(mut previous,slot)}
             step=rim_follow(data,r,mut front,lane,step)
             if step.clock>=s.a.to_i64() && step.clock<=s.b.to_i64() {
                 let weight=wide_weight(heads[k],r.key+lane.to_i64()*37)

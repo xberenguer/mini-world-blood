@@ -276,8 +276,15 @@ fn la_roads(mut view:[u32],roads:[u8],v:LaView,day:i32)->i32 {
     la_roads_lit(mut view,roads,v,day,mut off,BasinLight{})
 }
 fn la_roads_lit(mut view:[u32],roads:[u8],v:LaView,day:i32,mut depth:[u16],l:BasinLight)->i32 {
+    la_wet_roads_lit(mut view,roads,v,day,mut depth,l,LaWetness{})
+}
+fn la_wet_roads(mut view:[u32],roads:[u8],v:LaView,day:i32,wet:LaWetness)->i32 {
+    let off=[0u16;1]
+    la_wet_roads_lit(mut view,roads,v,day,mut off,BasinLight{},wet)
+}
+fn la_wet_roads_lit(mut view:[u32],roads:[u8],v:LaView,day:i32,mut depth:[u16],l:BasinLight,wet:LaWetness)->i32 {
     if !la_road_header(roads) {return 0}
-    la_road_draw(mut view,roads,v,day,LA_LIGHT_START,LA_LIGHT_COUNT,mut depth,l)
+    la_road_draw(mut view,roads,v,day,LA_LIGHT_START,LA_LIGHT_COUNT,mut depth,l,wet)
 }
 
 fn la_echo_roads(mut view:[u32],roads:[u8],v:LaView,day:i32)->i32 {
@@ -285,13 +292,20 @@ fn la_echo_roads(mut view:[u32],roads:[u8],v:LaView,day:i32)->i32 {
     la_echo_roads_lit(mut view,roads,v,day,mut off,BasinLight{})
 }
 fn la_echo_roads_lit(mut view:[u32],roads:[u8],v:LaView,day:i32,mut depth:[u16],l:BasinLight)->i32 {
+    la_wet_echo_roads_lit(mut view,roads,v,day,mut depth,l,LaWetness{})
+}
+fn la_wet_echo_roads(mut view:[u32],roads:[u8],v:LaView,day:i32,wet:LaWetness)->i32 {
+    let off=[0u16;1]
+    la_wet_echo_roads_lit(mut view,roads,v,day,mut off,BasinLight{},wet)
+}
+fn la_wet_echo_roads_lit(mut view:[u32],roads:[u8],v:LaView,day:i32,mut depth:[u16],l:BasinLight,wet:LaWetness)->i32 {
     if !la_echo_header(roads) || v.zoom<=0.0 {return 0}
     // Both inverse frame radii are less than 2,300 m at 1x. Avoid
     // visiting Echo records when the entire view falls in the overlap.
     let reach=40.0+2300.0/v.zoom
     if v.east-reach> -2000.0 && v.north+reach<2000.0 {return 0}
     let local=LaView{east:v.east+1500.0,north:v.north-2250.0,zoom:v.zoom}
-    la_road_draw(mut view,roads,local,day,LA_ECHO_LIGHT_START,LA_ECHO_LIGHT_COUNT,mut depth,l)
+    la_road_draw(mut view,roads,local,day,LA_ECHO_LIGHT_START,LA_ECHO_LIGHT_COUNT,mut depth,l,wet)
 }
 
 fn la_south_roads(mut view:[u32],roads:[u8],v:LaView,day:i32)->i32 {
@@ -299,20 +313,29 @@ fn la_south_roads(mut view:[u32],roads:[u8],v:LaView,day:i32)->i32 {
     la_south_roads_lit(mut view,roads,v,day,mut off,BasinLight{})
 }
 fn la_south_roads_lit(mut view:[u32],roads:[u8],v:LaView,day:i32,mut depth:[u16],l:BasinLight)->i32 {
+    la_wet_south_roads_lit(mut view,roads,v,day,mut depth,l,LaWetness{})
+}
+fn la_wet_south_roads(mut view:[u32],roads:[u8],v:LaView,day:i32,wet:LaWetness)->i32 {
+    let off=[0u16;1]
+    la_wet_south_roads_lit(mut view,roads,v,day,mut off,BasinLight{},wet)
+}
+fn la_wet_south_roads_lit(mut view:[u32],roads:[u8],v:LaView,day:i32,mut depth:[u16],l:BasinLight,wet:LaWetness)->i32 {
     if !la_south_header(roads) || v.zoom<=0.0 {return 0}
     let reach=40.0+2300.0/v.zoom
     if v.east-reach> -2000.0 && v.north-reach> -2000.0 {return 0}
     let local=LaView{east:v.east+2750.0,north:v.north+2750.0,zoom:v.zoom}
-    la_road_draw(mut view,roads,local,day,LA_SOUTH_LIGHT_START,LA_SOUTH_LIGHT_COUNT,mut depth,l)
+    la_road_draw(mut view,roads,local,day,LA_SOUTH_LIGHT_START,LA_SOUTH_LIGHT_COUNT,mut depth,l,wet)
 }
 
-priv fn la_road_draw(mut view:[u32],roads:[u8],v:LaView,day:i32,lights:u64,count:u64,mut depth:[u16],l:BasinLight)->i32 {
+priv fn la_road_draw(mut view:[u32],roads:[u8],v:LaView,day:i32,lights:u64,count:u64,mut depth:[u16],l:BasinLight,moisture:LaWetness)->i32 {
     if view.len()!=1280*832 ||
             !std.f64.is_finite(v.zoom) || !std.f64.is_finite(v.east) || !std.f64.is_finite(v.north) ||
             v.zoom<=0.0 || v.zoom>10000.0 {return 0}
     let boundary=2048.0+3000.0/v.zoom
     if std.f64.abs(v.east)>boundary || std.f64.abs(v.north)>boundary {return 0}
     let light=std.num.clamp(day,0,256)
+    let wet=la_wetness(moisture.surface,moisture.falling)
+    let damp=wet.surface>0.0 && v.zoom>=0.3
     let area=if light<224 {1280u64*832} else {0u64}
     let surface=Vec.filled(area,0u8)
     let seen=0i32
@@ -350,6 +373,7 @@ priv fn la_road_draw(mut view:[u32],roads:[u8],v:LaView,day:i32,lights:u64,count
             if scale<0.000001 {continue}
             let across=(0.277079*0.195327+0.267761*0.186376)*v.zoom*v.zoom/scale
             let style=la_stroke(roads,at,lights,light.to_u32())
+            if damp {la_wet_style(mut style,light.to_u32(),wet)}
             if pilot && i>=9000 && i<9900 {style.axis=axes[i-9000]}
             seen+=1
             if deck {la_deck_cast(mut depth,a,b,style,scale,across,grade,v.zoom,l)}
@@ -362,6 +386,7 @@ priv fn la_road_draw(mut view:[u32],roads:[u8],v:LaView,day:i32,lights:u64,count
             let at=lights+i*6
             let q=la_xy(v,la_metres(roads,at),la_metres(roads,at+2),0.0)
             la_lamp(mut view,surface,q,roads[at+4],roads[at+5],v.zoom,night)
+            if damp {la_wet_lamp(mut view,surface,q,roads[at+4],roads[at+5],v.zoom,night,wet)}
         }
     }
     seen

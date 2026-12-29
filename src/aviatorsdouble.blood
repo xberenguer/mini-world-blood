@@ -1,0 +1,78 @@
+namespace projector
+
+// Saturday, September 2, 2023. First recorded pitch and last completed
+// plate appearance of each half, in ms from 4 PM PDT. Game one ended
+// in the top of the seventh. See docs/AVIATORS.md for the public logs.
+const AVIATORS_FOUR:i64=1693695600000
+const AVIATORS_HALVES:[(i32,i32);27]=[
+    (268475,478565),(618595,829226),(955678,1196158),(1333180,1675740),
+    (1800126,2048984),(2178731,3073736),(3211740,3562572),(3698715,4425717),
+    (4546378,4729949),(4859011,5104756),(5239721,5443835),(5567108,5786799),
+    (5903018,6140031),
+    (9140611,9567686),(9695040,10345804),(10472229,10812453),(10948983,11202812),
+    (11337038,11730821),(11857777,12217785),(12373012,12626868),(12780479,13043115),
+    (13174944,13426594),(13557246,13771741),(13902725,14469466),(14612160,14973651),
+    (15133422,15395777),(15539936,15808313)]
+
+priv fn aviators_double_live(ms:i64)->bool {
+    let a=ms-AVIATORS_FOUR
+    (a>=AVIATORS_HALVES[0].0.to_i64() && a<AVIATORS_HALVES[12].1.to_i64()) ||
+        (a>=AVIATORS_HALVES[13].0.to_i64() && a<AVIATORS_HALVES[26].1.to_i64())
+}
+
+@derive(Copy)
+struct AviatorsSide {home:bool,elapsed:i32= -1,leaving:bool=false,until:i32=0}
+
+// Called only during the two games. Find the most recent half.
+// Actual changeover times are unknown. The outgoing defense has
+// 26 seconds to jog off before the other side takes the diamond.
+priv fn aviators_side(ms:i64)->AviatorsSide {
+    let a=(ms-AVIATORS_FOUR).to_i32()
+    let lo=0u64
+    let hi=AVIATORS_HALVES.len()
+    while lo+1<hi {
+        let mid=(lo+hi)/2
+        if AVIATORS_HALVES[mid].0<=a {lo=mid} else {hi=mid}
+    }
+    let home=if lo<13 {lo%2==0} else {lo%2==1}
+    let since=a-AVIATORS_HALVES[lo].1
+    if since<0 || lo==12 || lo==26 {return AviatorsSide{home:home}}
+    if since<26000 {return AviatorsSide{home:home,elapsed:since,leaving:true}}
+    AviatorsSide{home:!home,elapsed:since-26000,until:AVIATORS_HALVES[lo+1].0-a}
+}
+
+// First-base side for the home bench, third-base side for the visitors.
+// Spread the starts along the two foul-side edges of aviators_pitch.
+priv fn aviators_leg(s:AviatorsSide,i:u64)->(f64,f64,i32) {
+    let (e,n)=AVIATORS_POS[i]
+    if s.elapsed<0 {return (e,n,256)}
+    let batter=i==9
+    let home=if batter {!s.home} else {s.home}
+    let slots=if home {[2i32,0,6,5,4,1,3,7,8,0]} else {[2i32,0,1,4,5,6,8,7,3,0]}
+    let edge=12.0+2.4*slots[i].to_f64()
+    let x=if home {edge} else { -11.3}
+    let y=if home { -11.3f64} else {edge}
+    let length=std.f64.sqrt((e-x)*(e-x)+(n-y)*(n-y))
+    let jog=0.70+length/(3.96+0.070*(i%5).to_f64())
+    let age=s.elapsed.to_f64()*0.001
+    let t=if batter {
+        if s.leaving {1.0-age/7.7} else {(17.0-s.until.to_f64()*0.001)/14.0}
+    } else {
+        let u=(age-0.17*(i%6).to_f64())/jog
+        if s.leaving {1.0-u} else {u}
+    }
+    let w=std.f64.clamp(t,0.0,1.0)
+    (x+w*(e-x),y+w*(n-y),std.num.min(256,(w*length*128.0).to_i32()))
+}
+
+priv fn aviators_sides(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,ms:i64) {
+    let side=aviators_side(ms)
+    let plate=aviators_plate()
+    for i in 0u64..AVIATORS_POS.len() {
+        let (e,n,a)=aviators_leg(side,i)
+        if a==0 {continue}
+        let q=site_point(plate,e,n,0.0)
+        let tone=if side.home!=(i==9) {0xfff5d7u32} else {0x9fd5fd}
+        harmony_person(mut pix,mut keys,mut tiles,p,q,tone,a)
+    }
+}

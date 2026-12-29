@@ -1,0 +1,103 @@
+namespace projector
+
+test "RTC 202 opposite ends of the same Gold Coast trips keep their own curb times" {
+    let pan=south_pan(0,96)
+    let east=1798435587000i64
+    let west=1798435885000i64
+    let a=rtc202_leg(east,false)
+    let b=rtc202_leg(west,true)
+    assert a.trip==358047191 && a.end==east && a.to_stop==996 && a.begin==1798435498000
+    assert b.trip==358047266 && b.begin==west && b.from_stop==950 && b.end==1798435979000
+    assert gold202_pass(a.begin-3000,pan,false).span>0 && curb202_age(a.begin-3000,false)== -9000
+    assert gold202_pass(1798436002500,pan,true).span>0 && curb202_age(1798436002500,true)== -9000
+    for wb in [false,true] {
+        let at=if wb {west} else {east}
+        let call=if wb {1798773589000i64} else {1798773237000}
+        assert curb202_age(call-1500,wb)== -9000
+        assert curb202_age(call+2*86400000-1500,wb)== -1500
+        for dt in [ -9001i32, -9000, -8999, -6000, -5200, -1,0,4999,5000,5001, -5200] {
+            let age=curb202_age(at+dt.to_i64(),wb)
+            assert age==if dt<= -9000 || dt>=5000 { -9000i32} else {dt}
+        }
+        assert gold202_pass(at,pan,wb).span==0
+        assert curb202_age(at-7*86400000,wb)== -9000
+        assert curb202_age(at+14*86400000,wb)== -9000
+    }
+    // Prior service survives midnight, including the Saturday carry.
+    assert curb202_age(1798359445000,true)==0 && curb202_age(1798359807000,false)==0
+    assert curb202_age(1799394421000,true)==0 && curb202_age(1799394207000,false)==0
+}
+
+test "RTC 202 after Valley View and Hotel Rio opens doors only at rest and clears the walks" {
+    let last= -9.375f64
+    for i in 0i32..1400 {
+        let age=i*10-9000
+        let pos=curb202_position(age)
+        if i==0 {assert pos.power==0;continue}
+        assert pos.at>=last && pos.at-last<0.063
+        assert pos.brake==(age<0) && pos.doors==(age>= -5200 && age< -800)
+        if age>= -6000 && age<=0 {
+            assert pos.at== -3.75 && pos.speed==0.0
+        } else {assert !pos.doors && pos.speed>0.0}
+        // Last crossing is 18.68 m behind the eastbound platform
+        // station, 56 m behind the westbound one. Next bend beyond +46 m.
+        assert pos.at-6.0> -15.375 && pos.at+6.0<17.875
+        last=pos.at
+    }
+    assert curb202_position(5000).power==0
+}
+
+test "RTC 202 curb coach keeps its full twelve metres clear of passing Flamingo cars" {
+    let p=flamingo_path()
+    for west in [false,true] {
+        let stop=curb202_stop(west,false)
+        let a=curb202_point(-15.375,stop)
+        let b=curb202_point(17.875,stop)
+        let dx=b.x-a.x
+        let dy=b.y-a.y
+        let span=dx*dx+dy*dy
+        let dir=if west { -1.0f64} else {1.0}
+        for k in [0u64,3,6,9,12] {
+            for i in 0i32..=240 {
+                let q=lane_point(p,k,i.to_f64()/240.0,dir,2.0,0.0)
+                // Sweep the largest car's full longitudinal extent.
+                // A 1.36 sample half-width plus 0.45 for the coach fits.
+                for j in -25i32..=25 {
+                    let along=j.to_f64()*0.1
+                    let x=q.x+along*q.dx-a.x
+                    let y=q.y+along*q.dy-a.y
+                    let f=std.f64.max(0.0,std.f64.min(1.0,(dx*x+dy*y)/span))
+                    let u=x-f*dx
+                    let v=y-f*dy
+                    assert u*u+v*v>1.88*1.88
+                }
+            }
+        }
+    }
+}
+
+test "RTC 202 curb passengers wait for the door and follow a one-pixel pan" {
+    for west in [false,true] {
+        let stop=curb202_stop(west,false)
+        let at=if west {1799009305000i64} else {1798435587000}
+        let p=south_pan(0,0)
+        let shifted=south_pan(1,1)
+        let wait=curb202_rider(-4800,at,p,stop)
+        let step=curb202_rider(-2050,at,p,stop)
+        let moved=curb202_rider(-2050,at,shifted,stop)
+        assert wait.power==256 && step.power==256 && wait.shade==step.shade
+        assert (wait.x<step.x)==west && (wait.y<step.y)==west
+        assert step.x==moved.x+256 && step.y==moved.y+256
+        assert curb202_rider(-1050,at,p,stop).power==0
+        let pos=curb202_position(-2050)
+        let bus=curb202_coach(pos,p,stop)
+        let shifted_bus=curb202_coach(pos,shifted,stop)
+        assert bus.visible && bus.doors && bus.brake
+        assert (bus.dots[3].x>bus.dots[15].x)==west
+        for j in 3u64..=15 {
+            assert bus.dots[j].x==shifted_bus.dots[j].x+256
+            assert bus.dots[j].y==shifted_bus.dots[j].y+256
+        }
+    }
+    assert curb202_rider(-4800,1798404505000,south_pan(0,0),curb202_stop(true,false)).power==0
+}

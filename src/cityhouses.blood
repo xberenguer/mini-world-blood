@@ -1,0 +1,104 @@
+namespace projector
+
+// The city file joins an independently verified VIB1 span stream and
+// 176 by 77 samples of the regional night field, followed by VSC1.
+// The last directory describes only nearby exterior casters. A central
+// visit needs none of the large regional rasters for matching light.
+const CITY_FOOTPRINTS:u32=49743
+const CITY_SPANS:u32=270474
+const CITY_COVER:u32=1127217
+const CITY_CRC:u32=0x0bea837c
+// All three VIB1 surveys share a byte-identical night and caster suffix.
+// Retain both earlier editions so offline installations can upgrade in place.
+const CITY_SECOND_SPANS:u32=236377
+const CITY_SECOND_CRC:u32=0x0fd41313
+const CITY_FIRST_SPANS:u32=226076
+const CITY_FIRST_CRC:u32=0x9d5fd928
+const CITY_NIGHT:u64=176*77
+const CITY_CASTS:u32=19878
+const CITY_CAST_COVER:u32=80989
+const CITY_SOUTH:u32=0x08520df3
+const CITY_WEST:u32=0x0f8f6269
+const CITY_SUMMERLIN:u32=0xb21a2b1c
+
+fn city_span_size()->u64 {LOT_START+CITY_SPANS.to_u64()*8}
+fn city_second_size()->u64 {LOT_START+CITY_SECOND_SPANS.to_u64()*8}
+fn city_first_size()->u64 {LOT_START+CITY_FIRST_SPANS.to_u64()*8}
+fn city_tail_size()->u64 {CITY_NIGHT+LOT_START+8*CITY_CASTS.to_u64()}
+fn city_housing_size()->u64 {city_span_size()+city_tail_size()}
+
+fn city_span_known(size:u64)->bool {
+    size==city_span_size() || size==city_second_size() || size==city_first_size()
+}
+
+fn city_span_length(total:u64)->u64 {
+    if total<city_tail_size() {return 0}
+    let size=total-city_tail_size()
+    if city_span_known(size) {size} else {0}
+}
+
+// The solar file names the original south, north and valley CRCs. Both
+// loaders verify its trailing checksum before discarding any corrections.
+// Each western file carries a separate checksum and receiver mask.
+fn housing_grid(sun:[u8],stamp:u64,crc:u32)->bool {
+    crc==CITY_SOUTH && sun.len()>=SOLAR_BASE+4 && solar_grid_matches(sun,stamp) &&
+        std.bytes.load_u32_le(sun,8)==crc && std.bytes.load_u32_le(sun,12)==0x63585817 &&
+        std.bytes.load_u32_le(sun,16)==0xd5087c48 && std.bytes.load_u32_le(sun,sun.len()-4)==0xd8946b68
+}
+
+fn city_housing_ready(map:South)->bool {
+    city_span_length(map.houses.len())>0 && map.solar.data is .Some(_) &&
+        (map.north is .None || map.solar.bands>=2) && (map.valley is .None || map.solar.bands>=3) &&
+        (map.west is .None || map.west_houses) && (map.summerlin is .None || map.summerlin_houses)
+}
+
+fn city_house_span(x:i32,y:i32,w:i32,h:i32)->bool {
+    let top=y-lot_lift(h)
+    x>=SUMMERLIN_LEFT+2 && x+w<=VALLEY_RIGHT-2 && y>=NORTH_TOP+14 && y<VALLEY_BASE-2 &&
+        top>=NORTH_TOP && (x+w<=MAP_LEFT || x>=1380 || y<0 || top>=832)
+}
+
+fn city_housing_valid(data:[u8])->bool {
+    let size=city_span_length(data.len())
+    if size==0 {return false}
+    let first=size==city_first_size()
+    let second=size==city_second_size()
+    let header=if first {[0x31424956u32,128,84,41279,CITY_FIRST_SPANS,947149,256,8]}
+        else if second {[0x31424956u32,128,84,43200,CITY_SECOND_SPANS,988485,256,8]}
+        else {[0x31424956u32,128,84,CITY_FOOTPRINTS,CITY_SPANS,CITY_COVER,256,8]}
+    let crc=if first {CITY_FIRST_CRC} else if second {CITY_SECOND_CRC} else {CITY_CRC}
+    for k in 0u64..8 {
+        if std.bytes.load_u32_le(data,4*k)!=header[k] {return false}
+    }
+    let casts=data[size+CITY_NIGHT..]
+    let border=[0x31435356u32,128,84,0,CITY_CASTS,CITY_CAST_COVER,256,8]
+    for k in 0u64..8 {
+        if std.bytes.load_u32_le(casts,4*k)!=border[k] {return false}
+    }
+    std.hash.crc32c(data)==crc && lot_rows(data[..size],40,true) &&
+        lot_rows(casts,40,false)
+}
+
+fn city_housing_load()->Vec<u8> needs {std.sys.Fs,std.sys.Stdio} {
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("city-homes.bin",city_housing_size())?}
+        catch {std.sys.IoError{..}=>return Vec.filled(0,0u8)}
+    if !city_housing_valid(bytes.view_of()) {
+        std.sys.Stdio.eprintln("Using the original city · incompatible city-homes.bin")
+        return Vec.filled(0,0u8)
+    }
+    let count=std.bytes.load_u32_le(bytes.view_of(),12)
+    std.sys.Stdio.eprintln("City neighborhoods · ${count} outlines · Overture Maps, Microsoft and © OpenStreetMap contributors · ODbL · USDA NAIP 2024")
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+// Use precisely the same lattice origin, interpolation and rounding as
+// lot_field. The final column and row allow a tap across a section edge.
+fn city_night_field(data:[u8],x:i32,y:i32)->i32 {
+    if data.len()!=CITY_NIGHT || x<198*64 || y<142*64 || x>=373*64 || y>=218*64 {return -1}
+    let p=((y/64-142)*176+x/64-198).to_u64()
+    let u=x%64
+    let v=y%64
+    let a=(64-u)*data[p].to_i32()+u*data[p+1].to_i32()
+    let b=(64-u)*data[p+176].to_i32()+u*data[p+177].to_i32()
+    ((64-v)*a+v*b+2048)/4096
+}

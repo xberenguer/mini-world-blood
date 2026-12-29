@@ -1,0 +1,173 @@
+namespace projector
+
+@derive(Copy,Eq)
+struct RegionNow {
+    rows:[RegionReport;32]=[RegionReport{};32],count:i32=0
+    surface:[i32;32]=[0i32;32]
+}
+
+// A gauge total describes the preceding interval. It can leave a wet
+// surface but cannot start a shower. Use a bounded look-back, not mutable
+// per-frame state, so arriving via a seek gives the same drying road.
+priv fn region_surface(book:RegionBook,site:u64,ms:i64)->i32 {
+    if site>=REGION_SITES || ms<=0 {return 0}
+    let base=site*REGION_PER_SITE
+    let i=book.count[site]
+    let film=0i32
+    while i>0 {
+        i-=1
+        let r=book.samples[base+i]
+        if r.at>ms {continue}
+        let age=ms-r.at
+        if age>=REGION_TTL {break}
+        let amount=if r.hundredths>0 {std.num.min(192,52+r.hundredths*13)}
+            else if r.trace {22i32} else {0i32}
+        let damp=std.num.max(amount,if r.rain>0 {std.num.min(238,80+r.rain*3/4)} else {0})
+        film=std.num.max(film,damp*(90-(age/60000).to_i32())/90)
+    }
+    film
+}
+
+fn region_now(book:RegionBook,ms:i64)->RegionNow {
+    let now=RegionNow{}
+    if book.size>0 {
+        for i in 0u64..REGION_SITES {
+            let r=region_latest(book,i,ms)
+            if r.at!=0 {now.rows[i]=r;now.count+=1;now.surface[i]=region_surface(book,i,ms)}
+        }
+    }
+    now
+}
+
+// All positions and radii are metres. Distinguish direct observations
+// from the estimated field between stations, and leave real holes in
+// the desert where the reporting network is sparse.
+@derive(Copy)
+struct RegionAir {
+    sky:Conditions=Conditions{},site:u64=REGION_SITES,range_m:i32= -1
+    snow:i32=0,mist:i32=0,dust:i32=0,low:i32=0,confidence:i32=0
+    east:f64=0.0,north:f64=0.0,surface:i32=0
+    observed:RegionReturn=RegionReturn{}
+}
+
+@derive(Copy)
+struct RegionWind {
+    east:[f64;32]=[0.0f64;32],north:[f64;32]=[0.0f64;32]
+}
+
+fn region_wind(current:RegionNow)->RegionWind {
+    let w=RegionWind{}
+    for i in 0u64..REGION_SITES {
+        let r=current.rows[i]
+        if r.at==0 || r.direction<0 || r.knots<=0 {continue}
+        let turn=r.direction.to_f64()*std.f64.PI/180.0
+        let speed=r.knots.to_f64()* -0.514444
+        w.east[i]=speed*std.f64.sin(turn)
+        w.north[i]=speed*std.f64.cos(turn)
+    }
+    w
+}
+
+@inline
+priv fn region_halo(m2:f64,from:f64,to:f64)->f64 {
+    let q=std.f64.clamp((to-m2)/(to-from),0.0,1.0)
+    q*q*(3.0-2.0*q)
+}
+
+fn region_air(current:RegionNow,wind:RegionWind,x:f64,y:f64)->RegionAir {
+    let a=RegionAir{}
+    if current.count==0 || !std.f64.is_finite(x) || !std.f64.is_finite(y) {return a}
+    let best=2304000000.0
+    let total=0.0
+    let clouds=0.0
+    let layer=0.0
+    let damp=0.0
+    let pavement=0.0
+    let snow=0.0
+    let mist=0.0
+    let dust=0.0
+    let thunder=0.0
+    let low=0.0
+    let wind_total=0.0
+    for i in 0u64..REGION_SITES {
+        let r=current.rows[i]
+        if r.at==0 {continue}
+        let dx=x-REGION_SOURCES[i].1.to_f64()
+        let dy=y-REGION_SOURCES[i].2.to_f64()
+        let d=dx*dx+dy*dy
+        // Big Bear's mountain airfield cannot establish valley snow.
+        let radius=if REGION_SOURCES[i].0=="L35" {144000000.0} else {2304000000.0}
+        if d>=radius {continue}
+        if d<best {
+            best=d
+            a.site=i
+            a.sky.at=r.at
+        }
+        let cut=1.0-d/radius
+        let local=if radius<200000000.0 {region_halo(d,64000000.0,radius)} else {1.0}
+        let w=cut*cut/std.f64.max(1.0,d)
+        let nearby=region_halo(d,64000000.0,std.f64.min(radius,676000000.0))
+        if r.cloud>=0 {
+            layer+=w
+            clouds+=r.cloud.to_f64()*w*local
+            if r.ceiling>=0 {
+                low+=w*local*std.f64.clamp((8500.0-r.ceiling.to_f64())/8000.0,0.0,1.0)
+            }
+        }
+        if r.knots==0 || (r.knots>0 && r.direction>=0) {
+            wind_total+=w
+            a.east+=wind.east[i]*w*local
+            a.north+=wind.north[i]*w*local
+        }
+        damp+=w*nearby*r.rain.to_f64()
+        pavement+=w*nearby*current.surface[i].to_f64()
+        snow+=w*nearby*r.snow.to_f64()
+        if r.thunder {thunder+=w*nearby}
+        if r.dust {dust+=w*nearby}
+        let visibility=if r.feet_visibility<0 {0.0}
+            else {std.f64.clamp((31680.0-r.feet_visibility.to_f64())/31680.0,0.0,1.0)}
+        mist+=w*nearby*std.f64.max(visibility*219.0,r.fog.to_f64())
+        total+=w
+    }
+    if total==0.0 {return RegionAir{}}
+    let fade=region_halo(best,484000000.0,2304000000.0)
+    a.range_m=std.f64.round(std.f64.sqrt(best)).to_i32()
+    a.confidence=std.f64.round(256.0*fade).to_i32()
+    if a.confidence==0 {return RegionAir{}}
+    if wind_total>0.0 {
+        a.east/=wind_total
+        a.north/=wind_total
+    }
+    a.sky.interpolated=true
+    a.sky.east=std.f64.round((a.east-a.north)*175.0).to_i32()
+    a.sky.south=std.f64.round(( -a.east-a.north)*121.0).to_i32()
+    if layer>0.0 {
+        a.sky.cover=std.f64.round(256.0*fade*clouds/layer).to_i32()
+        a.low=std.f64.round(256.0*fade*low/layer).to_i32()
+    }
+    a.sky.wet=std.f64.round(damp/total).to_i32()
+    a.surface=std.f64.round(pavement/total).to_i32()
+    a.sky.storm_light=std.f64.round(thunder*256.0/total).to_i32()
+    a.snow=std.f64.round(snow/total).to_i32()
+    a.mist=std.f64.round(mist/total).to_i32()
+    a.dust=std.f64.round(dust*256.0/total).to_i32()
+    a.sky.rain=a.sky.wet>=24
+    a.sky.storm=a.sky.storm_light>=80
+    a
+}
+
+test "Regional weather station anchors stay local and leave unobserved areas alone" {
+    let n=RegionNow{count:2}
+    n.rows[0]=RegionReport{at:101,cloud:8,rain:256,knots:10,direction:90}
+    n.rows[1]=RegionReport{at:103,cloud:2,knots:0}
+    let w=region_wind(n)
+    let wet=region_air(n,w,371862.0,3756169.0)
+    let dry=region_air(n,w,366391.0,3765429.0)
+    assert wet.sky.at==101 && wet.site==0 && wet.sky.wet==256 && wet.sky.cover==2048
+    assert wet.east< -5.1 && wet.east> -5.2
+    assert dry.sky.at==103 && dry.site==1 && dry.sky.wet==0 && dry.sky.cover==512
+    let mid=region_air(n,w,369126.5,3760799.0)
+    assert mid.sky.wet==128 && mid.sky.cover==1280
+    let far=region_air(n,w,665387.0,3993484.0)
+    assert far.site==REGION_SITES && far.sky==Conditions{} && far.range_m== -1
+}

@@ -1,0 +1,60 @@
+namespace projector
+
+// The Node harness supplies one short-lived, local fixture. A success
+// case contains the worker's expected arrays and only the ranges it read.
+// A rejection case contains an entire small synthetic malformed object.
+priv fn goes_case(b:[u8])->u8 needs {std.sys.Stdio} {
+    if b.len()<112 {return 2}
+    let n=goes_u32(b,0)
+    let arrival=goes_u32(b,4).to_i64()
+    let observed=goes_u32(b,8).to_i64()
+    let count=goes_u32(b,12)
+    let g=noaa_goes_open(b[16..112],n,arrival,observed)
+    if !g.valid || count>12 {return 3}
+    let cover=Vec.filled(122880,0u8)
+    let state=Vec.filled(122880,0u8)
+    let pos=if count==0 {112u64} else {112+2*122880}
+    if pos>b.len() || (count==0 && b.len()!=112+n) {return 4}
+    for k in 0u64..13 {
+        let r=noaa_goes_range(mut g)
+        if r!=noaa_goes_range(mut g) {return 5}
+        if r.size==0 {
+            let ok=r.ready && noaa_goes_decode(g,mut cover,mut state)
+            if count==0 {return if ok {6} else {0}}
+            if !ok || k!=count || pos!=b.len() {
+                std.sys.Stdio.eprintln("Unexpected stop at read ${k} of ${count}, ready ${r.ready}")
+                return 7
+            }
+            for i in 0u64..122880 {
+                if cover[i]!=b[112+i] || state[i]!=b[112+122880+i] {
+                    std.sys.Stdio.eprintln("Difference at site ${i}, source pixel ${goes_cell(i)}")
+                    return 8
+                }
+            }
+            return 0
+        }
+        if r.ready || r.size>131072 || r.at+r.size>n || g.used+r.size>220000 {return 9}
+        if count==0 {
+            if !noaa_goes_put(mut g,r.at,b[112+r.at..112+r.at+r.size]) {return 10}
+        } else {
+            if k>=count || pos+8+r.size>b.len() || goes_u32(b,pos)!=r.at || goes_u32(b,pos+4)!=r.size {
+                std.sys.Stdio.eprintln("Different range ${k} at ${r.at} length ${r.size}")
+                return 11
+            }
+            pos+=8
+            if !noaa_goes_put(mut g,r.at,b[pos..pos+r.size]) {return 12}
+            pos+=r.size
+        }
+    }
+    13
+}
+
+pub fn main()->u8 {
+    provide {std.sys.Host} {
+        let args=std.os.args()
+        if args.len()!=1 {return 1}
+        let input=try {std.sys.Fs.read_regular_bounded_nofollow(args[0],600000)?}
+            catch {std.sys.IoError{..}=>return 1}
+        return goes_case(input.view_of())
+    }
+}

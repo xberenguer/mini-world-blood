@@ -13,6 +13,8 @@ The flood report identifies the road and instant. It does not distinguish
 the two fords or give a duration. Both show surface water with a 15-minute
 visual fade on each side of the report. There is no simulated closure,
 speed restriction, rescue or change to any vehicle.
+Farther north, compare the [Mojave River at Victorville](VICTORVILLE.md)
+under a different bridge during the same storm.
 
 ## Replay
 

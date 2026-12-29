@@ -449,3 +449,33 @@ samples plus South Point palette colors, coverage, cell masks, relief
 and accent powers. These figures isolate one-time geometry work when
 registering a survey. Browser startup and frame rates were outside the
 timed sections.
+
+## Regional camera motion
+
+On a [prepared full map](BROWSER.md#stage-the-optional-region), run
+`./projector --ridge-motion-check` on Linux or macOS. This headless
+diagnostic never touches the live camera. It traverses 17 paths at a
+fixed simulated 60 Hz with 30 warm-up frames and 120 measured frames
+each. Each path ends with a printable-ASCII check and a pixel comparison
+against a redraw with the terrain, house paint and glyph keys invalidated.
+
+A visible miss means a newly visible tile needed drawing as the camera
+reached it. Time spent preparing a future tile counts toward the frame
+time. A static view can still have weather or time changes.
+
+The same 2,550 frames on the 43,200-building survey matched pixel
+signatures with and without preparation. In each of two runs, the eleven
+continuous paths had 164 visible misses before the change and zero after
+warm-up with it. The deliberate 957-pixel jumps still needed 69. Timing
+varied with the host load. These are counts of frames taking longer than
+16.67 ms out of 1,320 moving frames on one Mac.
+
+| Test order | Original | With preparation |
+| --- | ---: | ---: |
+| Original first | 69 | 36 |
+| Preparation first | 13 | 3 |
+
+The timing covers `window_frame` only. The compositor, presentation and
+per-frame comparison are outside the interval. The 95th percentile went
+from 16.95 to 14.10 ms in the first pair and from 6.95 to 8.08 ms in the
+second. Keep both orders when measuring future changes.

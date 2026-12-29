@@ -5,6 +5,10 @@ freeways already in the [outbound road grid](I15ROUTE.md). I-15 north
 is visible in outbound stage 2 and I-10 east in stage 4. Connectors,
 inspection lanes and city streets do not generate oncoming vehicles.
 This layer simulates traffic. It does not track individual trips.
+On February 22, 2023, compare [the sparse traffic south of Jean](IVANPAHFLOW.md)
+with [the queue at Primm](PRIMM.md).
+At [El Monte](ELMONTE.md), follow the inside eastbound stream across
+the shared Rio Hondo deck and see the westbound ExpressLanes diverge.
 
 ## Load and draw
 
@@ -89,7 +93,11 @@ gap exceeds 1.135 s. Across a cycle, 6.63–6.68% of adjacent lane
 opportunities align within 50 ms modulo 1.5 s. Class-specific thinning
 opens longer gaps. Speed is assumed at 20.8–30.6 m/s depending on
 section and lane. A continuous distance clock preserves vehicle order
-through speed changes. The model has no live congestion or lane changes.
+through speed changes. The [Barstow crossing](BARSTOW.md) keeps its
+two lane centres even with weather off. Only the archived closure minute
+adds a northbound merge. [North of Jean](JEAN.md), a measured September
+2023 slowdown changes speeds and spacing for one quarter-hour. The model
+has no live congestion input.
 
 ## Reproduce the checks
 

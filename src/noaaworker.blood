@@ -1,0 +1,104 @@
+namespace projector
+
+// One bounded inbox and one bounded outbox per interactive desktop.
+// Keep both the network and the national raster out of the drawing loop.
+// The worker never sees a window, camera, map, save or live ledger.
+fn noaa_stop(inq:std.sync.Channel<NoaaRequest>,outq:std.sync.Channel<NoaaReply>,serial:std.sync.Atomic<u64>) {
+    serial.store(0,.Release)
+    std.sync.Channel.close(inq)
+    std.sync.Channel.close(outq)
+}
+
+fn noaa_worker(inq:std.sync.Channel<NoaaRequest>,outq:std.sync.Channel<NoaaReply>,serial:std.sync.Atomic<u64>,started:std.sync.Latch) needs {std.sys.Clock,std.sys.Process} {
+    // A pool without spare threads can run a fork inline. Never wait for
+    // input on the UI thread in that case. The caller always signals
+    // started immediately after the fork returns.
+    if !started.wait_timeout(std.time.Duration{ns:25000000}) {
+        std.sync.Channel.close(inq)
+        return
+    }
+    loop {
+        let q=try {inq.recv()?} catch {std.sync.ChannelClosed{..}=>return}
+        if !noaa_current(q,serial) {continue}
+        let reply=noaa_read(q,serial)
+        if noaa_current(q,serial) {
+            // A pending response after a seek no longer belongs to this
+            // clock. Drop it rather than ever waiting for a paint.
+            let _=outq.try_send(move reply)
+        }
+    }
+}
+
+struct NoaaCache {
+    active:bool=false,live:bool=false,serial:u64=0,offset:i64=0
+    last:i64=0,due:i64=0,pending:i64=0
+    data:Vec<u8>=Vec.filled(0,0u8)
+}
+
+fn noaa_clear(mut cache:NoaaCache,inq:std.sync.Channel<NoaaRequest>,outq:std.sync.Channel<NoaaReply>,serial:std.sync.Atomic<u64>) {
+    // A running transfer may finish. The worker checks this generation
+    // before starting another range and before returning the result.
+    serial.store(0,.Release)
+    let _=inq.try_recv()
+    let _=outq.try_recv()
+    let prior=cache.serial
+    cache=NoaaCache{serial:prior}
+}
+
+priv fn noaa_due(scan:RegionScan,now:i64)->i64 {
+    // Five minutes between normal requests. Advance that time if a late
+    // arrival would leave a visible gap. Back off on partial data.
+    if scan.mask==0 {return now+90000}
+    let due=now+300000
+    if scan.rain_at>0 {due=std.num.min(due,scan.rain_at+555000)}
+    if scan.cloud_at>0 {due=std.num.min(due,scan.cloud_at+1155000)}
+    if scan.mask!=5 {due=std.num.min(due,now+120000)}
+    std.num.max(now+60000,due)
+}
+
+priv fn noaa_accept(mut cache:NoaaCache,move reply:NoaaReply,now:i64) {
+    let r=reply.request
+    if !cache.active || cache.serial!=r.serial || cache.live!=r.live || r.ms!=cache.pending ||
+        r.ms<=0 || now<r.ms {return}
+    cache.pending=0
+    let scan=region_scan_at(reply.scan,now)
+    if scan.mask!=0 {
+        cache.data=move reply.scan
+    }
+    cache.due=noaa_due(scan,now)
+}
+
+// Only a settled clock can request a grid. A local MWX1 time takes
+// precedence. Panning samples the existing 384 x 320 cells for free.
+fn noaa_update(mut cache:NoaaCache,inq:std.sync.Channel<NoaaRequest>,outq:std.sync.Channel<NoaaReply>,serial:std.sync.Atomic<u64>,local:[u8],real:i64,ms:i64,
+        dial:CityDial,online:bool) {
+    if !online || dial.running || ms<NOAA_MRMS_FIRST || ms>NOAA_LAST || ms>real ||
+            ms!=selected_time(real,dial) || region_scan_at(local,ms).mask&5!=0 {
+        if cache.active {noaa_clear(mut cache,inq,outq,serial)}
+        return
+    }
+    let live=current_clock(dial)
+    let offset=ms-real
+    if cache.active && (cache.offset!=offset || cache.live!=live || ms<cache.last ||
+            ms-cache.last>600000) {noaa_clear(mut cache,inq,outq,serial)}
+    if !cache.active {
+        cache.active=true
+        cache.offset=offset
+        cache.live=live
+        cache.due=ms+if live {800i64} else {1800i64}
+    }
+    cache.last=ms
+    if cache.pending==0 && ms<cache.due {return}
+    if outq.try_recv() is .Ok(result) {noaa_accept(mut cache,move result,ms)}
+    if cache.pending!=0 {
+        if ms-cache.pending<45000 {return}
+        noaa_clear(mut cache,inq,outq,serial)
+        return
+    }
+    if ms<cache.due {return}
+    cache.serial+=1
+    let r=NoaaRequest{serial:cache.serial,ms:ms,live:live}
+    serial.store(cache.serial,.Release)
+    if inq.try_send(r) is .Ok(_) {cache.pending=ms}
+    else {cache.due=ms+90000}
+}

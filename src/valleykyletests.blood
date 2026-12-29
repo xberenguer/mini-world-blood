@@ -1,0 +1,103 @@
+namespace projector
+
+test "Kyle water reconstruction stays inside seven local days and each service window" {
+    let first=1693724400000i64
+    for d in -1i64..=7 {
+        let start=first+d*86400000
+        let eligible=d>=0 && d<7
+        assert !kyle_service(start+28799999)
+        assert kyle_service(start+28800000)==eligible
+        assert kyle_service(start+64799999)==eligible
+        assert !kyle_service(start+64800000)
+        let count=0i32
+        for slot in 0i64..96 {
+            let at=start+900000*slot
+            // Every modeled visit fits its own quarter hour, with
+            // enough time to enter, fill the drum and drive away.
+            assert kyle_visit(at)== -1 && kyle_visit(at+899999)== -1
+            let k=auto_seed(at/900000,5283)
+            let arrive=at+(15+k%696).to_i64()*1000
+            if kyle_visit(arrive)<0 {continue}
+            assert slot>=32 && slot<72 && eligible
+            assert kyle_visit(arrive-1)== -1 && kyle_visit(arrive)==0
+            assert kyle_visit(arrive+183999)==183999 && kyle_visit(arrive+184000)== -1
+            count+=1
+        }
+        if eligible {assert count>=13 && count<=21} else {assert count==0}
+    }
+    assert kyle_visit(1694111672000)==3000 && kyle_visit(1694301720000)==132000
+    assert kyle_service(1694220600000) && kyle_visit(1694220600000)== -1
+    assert !kyle_service(1693697275000) && !kyle_service(1798425360000)
+}
+
+test "Kyle pickup approaches westbound, stops clear of the tanker and returns to the lane" {
+    let site=strip_xy(36.2599404733, -115.6450423876)
+    let base=kyle_xy(0.0,0.0)
+    assert std.f64.abs(site.x-base.x)<0.001 && std.f64.abs(site.y-base.y)<0.001
+    let prior=kyle_stop(0)
+    for i in 0i32..=1840 {
+        let p=kyle_stop(100*i)
+        let de=prior.x-p.x
+        let dn=prior.y-p.y
+        assert de>=0.0 && de*de+dn*dn<0.25
+        // Even the nearest part of the bend keeps the pickup south
+        // of the tanker. Both positions are expressed in metres.
+        if p.x>=8.0 && p.x<=23.0 {assert p.y< -13.0}
+        if i>=170 && i<=1620 {
+            assert p.x==0.0 && std.f64.abs(p.y+11.4)<0.001
+        }
+        prior=p
+    }
+    let a=kyle_stop(0)
+    let b=kyle_stop(184000)
+    assert a.x==56.0 && a.y< -28.0 && a.y> -29.0
+    assert b.x== -76.0 && b.y< -18.0 && b.y> -19.0
+}
+
+test "Kyle firehouse respects missing surveys, daylight, rewinds and clipped visits" {
+    let s=MapBox{left: -15312,right: -15238,top:5248,bottom:5306}
+    let stone=0x454342u32
+    let frame=Vec.filled(CROP_SIZE,stone)
+    let part=Vec.filled(1281*58,stone)
+    let fill=1694301720000i64
+    let t=vegas_date(fill)
+    let roads=[0u8;48]
+    assert !valley_kyle(mut frame,s,fill,roads,t,Conditions{})
+    assert !valley_kyle(mut part,s,fill,roads,t,Conditions{})
+    for c in frame {assert c==stone}
+    let l=basin_light(t,Conditions{})
+    let night=basin_light(vegas_date(1693738800000),Conditions{})
+    assert l.strength>night.strength && night.strength==0
+    assert kyle_scene(mut frame,s,fill,l)
+    for clip in [
+        MapBox{left: -15274,right:s.right,top:s.top,bottom:s.bottom},
+        MapBox{left:s.left,right: -15274,top:s.top,bottom:s.bottom},
+        MapBox{left:s.left,right:s.right,top:5276,bottom:s.bottom},
+        MapBox{left:s.left,right:s.right,top:s.top,bottom:5276}
+    ] {
+        for c in mut part {c=stone}
+        assert kyle_scene(mut part,clip,fill,l)
+        let drawn=0i32
+        for y in clip.top..clip.bottom {
+            for x in clip.left..clip.right {
+                let px=part[((y-clip.top)*1281+x-clip.left).to_u64()]
+                assert px==frame[((y-s.top)*1281+x-s.left).to_u64()]
+                if px!=stone {drawn+=1}
+            }
+        }
+        assert drawn>0
+    }
+    for ms in [1693697275000i64,1694111672000,1694220600000,fill,1693738800000,fill] {
+        for c in mut part {c=stone}
+        let visit=kyle_scene(mut part,s,ms,if ms==1693738800000 {night} else {l})
+        assert visit==kyle_service(ms)
+        let drawn=0i32
+        let delta=0i32
+        for j in 0u64..part.len() {
+            if part[j]!=stone {drawn+=1}
+            if part[j]!=frame[j] {delta+=1}
+        }
+        assert drawn>=24
+        assert (delta==0)==(ms==fill)
+    }
+}

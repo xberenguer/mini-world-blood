@@ -1,0 +1,129 @@
+namespace projector
+
+// Undo the two breeze projections in regionalair and apply strip_xy in
+// full pixels per second. Surface wind is a proxy for plume drift only.
+priv fn pass_wind(sky:Conditions,ms:i64)->MapPin {
+    if !vegas_fresh(sky.at,ms) {return MapPin{}}
+    let b=breeze(sky)
+    let across=std.num.clamp(b.0,-2300,2300).to_f64()/175.0
+    let down=std.num.clamp(b.1,-1600,1600).to_f64()/121.0
+    let east=0.5*(across-down)
+    let north= -0.5*(across+down)
+    MapPin{x:0.554158*east-0.535522*north,y: -0.372752*east-0.390654*north}
+}
+
+// Soft particles share one mark per intersecting glyph. Each center and
+// turbulence seed belongs to its emission instant, never the frame count.
+priv fn pass_cloud(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,q:MapPin,
+        radius:f64,color:u32,density:f64) {
+    if density<1.0 {return}
+    let cx=q.x-p.x.to_f64()
+    let cy=q.y-p.y.to_f64()
+    if cx< -radius || cy< -radius || cx>=2559.0+radius || cy>=1663.0+radius {return}
+    let margin=std.f64.ceil(radius).to_i32()
+    rail_repair(mut keys,mut tiles,p,q,q,margin,margin)
+    let l=std.num.max(0,(cx-radius).to_i32())
+    let r=std.num.min(2559,(cx+radius).to_i32())
+    let fall=density/(radius*radius)
+    for y in std.num.max(0,(cy-radius).to_i32())..=std.num.min(1663,(cy+radius).to_i32()) {
+        let dy=y.to_f64()-cy
+        let line=density-dy*dy*fall
+        for x in l..=r {
+            let dx=x.to_f64()-cx
+            let alpha=line-dx*dx*fall
+            if alpha<1.0 {continue}
+            let k=(y*2560+x).to_u64()
+            pix[k]=twilight(color,pix[k],alpha.to_u32())
+        }
+    }
+}
+
+// Five visible streams. The slot aircraft behind the leader carries the
+// center line. Emit every 16 ms and let each wash out over 4.8 seconds.
+priv fn pass_trails(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,age:i32,wind:MapPin) {
+    for tick in std.num.max( -406,(age-4800)/16)..=std.num.min(406,age/16) {
+        let stamp=tick*16
+        let dt=age-stamp
+        if dt<0 {continue}
+        let s=dt.to_f64()*0.001
+        let density=lamp_fade(6500-std.i32.abs(stamp),620).to_f64()*
+            (1.0-roof_curve(s/4.8))/(1.0+0.52*s)
+        if density<1.0 {continue}
+        let center=pass_plane(0,false,stamp)
+        let x=center.x-p.x.to_f64()+wind.x*s
+        let y=center.y-p.y.to_f64()+wind.y*s
+        if x< -34.0 || y< -34.0 || x>=2594.0 || y>=1698.0 {continue}
+        for wing in -2i32..=2 {
+            let tail=pass_plane(wing,false,stamp)
+            let seed=grain(406+tick,wing+9)
+            let spread=0.12+0.68*s
+            tail.x+=wind.x*s-1.86+spread*((seed%256).to_f64()/128.0-1.0)
+            tail.y+=wind.y*s-3.84+spread*((seed/256).to_f64()/128.0-1.0)
+            pass_cloud(mut pix,mut keys,mut tiles,p,tail,1.97+0.68*s,
+                0xfbfaf0,density*(0.78+0.018*(seed%12).to_f64()))
+        }
+    }
+}
+
+priv fn pass_fans_visible(p:Pan,age:i32)->bool {
+    age>= -3150 && age<8000 && p.x<=2720 && p.x+2560>=2340 &&
+        p.y<=2550 && p.y+1664>=2120
+}
+
+// The roof images give two banks of color but no launch log. Space
+// two fans around each side of the opaque collar. Release bright
+// strokes on the rising arcs and let their older smoke uncurl downwind.
+priv fn pass_fans(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,age:i32,wind:MapPin) {
+    if !pass_fans_visible(p,age) {return}
+    let colors=[0x0288f6u32,0xfffff9,0xff313e]
+    for line in [ -1i32,1] {
+        for side in [1i32, -1] {
+            let at=age+3150-(line+1)*106-(side+1)*35
+            let station=pass_point(83.5*side.to_f64(),88.0*line.to_f64(),29.0)
+            for d in -1i32..=1 {
+                let color=colors[(d+1).to_u64()]
+                let burst=grain(7*line+side,79*d)
+                let rise=41.0+(burst%11).to_f64()
+                for step in 0i32..27 {
+                    let dt=at-step*105-burst%70
+                    if dt<0 {break}
+                    if dt>=7900 {continue}
+                    let seed=grain(41*side+7*line,d*31+step)
+                    let s=dt.to_f64()*0.001
+                    let u=step.to_f64()*0.105
+                    let r=(2.25+1.85*u+1.1*s)*(0.8+0.02*(seed%21).to_f64())
+                    let q=station
+                    q.x+=d.to_f64()*(1.5+5.5*u)-side.to_f64()*5.1*u+
+                        wind.x*s+(seed%256-128).to_f64()*r*0.005
+                    q.y+= -0.55*u*(rise-4.9*u)+wind.y*s-0.95*s+
+                        (seed/256-128).to_f64()*r*0.005
+                    let fade=1.0-roof_curve(s/7.9)
+                    let ink=twilight(color,0xfaf7ef,(110.0+145.0*fade).to_u32())
+                    let power=(141+seed%66).to_f64()*fade/(1.0+0.36*s)
+                    pass_cloud(mut pix,mut keys,mut tiles,p,q,r,ink,power)
+                    if dt<180 {
+                        pass_cloud(mut pix,mut keys,mut tiles,p,q,2.1,0xfff3b2,(180-dt).to_f64())
+                    }
+                }
+            }
+            // The white arcs peak over the color, then break up.
+            for i in 0i32..5 {
+                let phase=at-900-i*117
+                if phase<0 || phase>5020 {continue}
+                let stroke=grain(line*17+side,i+183)
+                let u=phase.to_f64()*0.001
+                for knot in 0i32..35 {
+                    let s=std.f64.max(0.0,u-0.040*knot.to_f64())
+                    let dt=u-s
+                    if s<=0.0 || s>3.6 {continue}
+                    let ray=station
+                    ray.x+=wind.x*dt-side.to_f64()*(8.0+4.7*i.to_f64())*s
+                    ray.y+=wind.y*dt-0.55*s*(58.0+(stroke%10).to_f64()-4.9*s)
+                    let flash=if knot==0 {0xffeaabu32} else {0xffffff}
+                    let power=228.0*(1.0-roof_curve(dt/1.38))*(1.0-roof_curve(s-2.6))
+                    pass_cloud(mut pix,mut keys,mut tiles,p,ray,1.38+0.48*dt,flash,power)
+                }
+            }
+        }
+    }
+}

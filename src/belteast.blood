@@ -1,0 +1,50 @@
+namespace projector
+
+// RTC FAST 26_1_97. All five eastbound channels, 07:45 through 08:29
+// PST on 5 February 2024. See docs/BELTWAY.md for counts and calibration.
+const BELT_EAST_START:i64=1707147900000
+const BELT_EAST_END:i64=1707150600000
+const BELT_EAST_METRE:f64=2294.0
+
+// Two smooth three-minute transitions between the three quarters.
+priv fn belt_east_curve(t:f64,a:f64,b:f64,c:f64)->f64 {
+    a+(b-a)*call_smooth((t-810.0)/180.0)+(c-b)*call_smooth((t-1710.0)/180.0)
+}
+
+// Admit a through driver for the entire route or skip that departure.
+// Use the immutable fork appointment, never the changing camera clock.
+// Both ends have room for the slowest through trip (109 s in, 44 s out).
+// Leave the ramp reservations alone. The detector is about 17 s before
+// the fork. Lower the ordinary threshold in parts per thousand to give
+// 291, 258 and 241 crossings at the one-in-six drawing scale.
+priv fn belt_east_skip(at:i64,lane:i32,margin:i32)->bool {
+    if lane>=2 || at<=BELT_EAST_START+110000 || at>=BELT_EAST_END-50000 {return false}
+    let s=(at-BELT_EAST_START).to_f64()*0.001
+    let fade=call_smooth(std.f64.min(s-110.0,2650.0-s)/80.0)
+    let drop=if lane==0 {belt_east_curve(s-17.0,54.0,142.0,184.0)}
+        else {belt_east_curve(s-17.0,144.0,180.0,290.0)}
+    margin.to_f64()-0.5<drop*fade
+}
+
+priv fn belt_east_loss(phase:i64)->f64 {
+    if phase<=BELT_EAST_START || phase>=BELT_EAST_END {return 0.0}
+    let t=(phase-BELT_EAST_START).to_f64()*0.001
+    belt_east_curve(t,0.126,0.289,0.033)*call_smooth(std.f64.min(t,2700.0-t)/90.0)
+}
+
+// Ease forward gradually on the long approach. Slow before the sensor,
+// then recover the exact original clock before the Exit 10 split. Every
+// driver follows the same monotone map, including those taking the exit.
+// The shift and its derivative agree at each join. A zero shift also
+// preserves the ramp deceleration, which starts past metre 2600.
+priv fn belt_east_move(m:BeltMove,lane:i32,loss:f64)->BeltMove {
+    if lane>=2 || m.branch || loss<=0.0 {return m}
+    let s=m.metres-BELT_EAST_METRE
+    if s<= -1300.0 || s>=200.0 {return m}
+    let shift=if s< -250.0 {300.0*call_smooth((s+1300.0)/1050.0)}
+        else if s< -100.0 {300.0-150.0*call_integral((s+250.0)/150.0)}
+        else if s<50.0 {125.0-s}
+        else {125.0-s+150.0*call_integral((s-50.0)/150.0)}
+    let brake=800.0*loss*call_smooth((s+250.0)/65.0)*call_smooth(( -70.0-s)/55.0)
+    BeltMove{metres:m.metres+loss*shift,brake:std.num.max(m.brake,std.f64.round(brake).to_i32())}
+}

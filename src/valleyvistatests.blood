@@ -1,0 +1,151 @@
+namespace projector
+
+test "Vista pickup uses Pacific dates, daylight and cooler hours" {
+    for start in [1772234160000i64,1781362500000,1793555520000,1798391940000] {
+        for age in [ -1i32,0,1,59999,60000,185400,VISTA_GAME-1,VISTA_GAME,185400] {
+            let ms=start+age.to_i64()
+            let got=vista_age(vegas_date(ms),ms)
+            if age<0 || age>=VISTA_GAME {assert got== -1} else {assert got==age}
+        }
+    }
+    for ms in [1709236800000i64,1772982000000,1781362685400+5*3600000,
+            1793548800000,1798479000000,1798790400000] {
+        assert vista_age(vegas_date(ms),ms)== -1
+    }
+    let games=0i32
+    for d in 0i64..365 {
+        let t=vegas_date(1767297600000+d*86400000)
+        let start= -1i32
+        let minutes=0i32
+        for m in 0i32..1440 {
+            t.hour=m/60
+            t.minute=m%60
+            let a=vista_age(t,0)
+            if a<0 {continue}
+            if a==0 {assert start<0;start=m;games+=1}
+            assert start>=0 && a==(m-start)*60000
+            assert m>=360 && m<1320 && m>=t.dawn+45 && m<t.sunset-40
+            if t.month>=5 && t.month<=9 {assert m<540}
+            else if t.weekday==6 || t.weekday==0 {assert m>=540 && m<660}
+            else {assert m>=895 && m<945}
+            minutes+=1
+        }
+        assert minutes==0 || minutes==12
+    }
+    assert games==51
+}
+
+priv fn vista_distance(a:MapPin,b:MapPin)->f64 {
+    let x=a.x-b.x
+    let y=a.y-b.y
+    std.f64.sqrt(x*x+y*y)
+}
+
+test "Vista runners stay on the lawn through the catch, tag and reset" {
+    let lineup=vista_team(0,0)
+    for key in 0i32..75 {
+        let prior=lineup
+        for tick in 0i32..=360 {
+            let players=vista_team(tick*100,key)
+            for i in 0u64..4 {
+                let p=players[i]
+                assert p.x>=16.7 && p.x<=61.1 && std.f64.abs(p.y)<=11.1
+                assert vista_distance(prior[i],p)<0.72
+                if tick==360 {assert vista_distance(p,lineup[i])<0.001}
+                for j in 0u64..i {assert vista_distance(p,players[j])>0.6}
+                let q=vista_ground(p)
+                assert q.x>9089.0 && q.x<9106.0 && q.y> -263.0 && q.y< -249.0
+            }
+            if tick==64 {assert vista_distance(players[1],players[3])>1.5}
+            if tick==92 {assert vista_distance(players[1],players[3])<0.9}
+            prior=players
+        }
+    }
+}
+
+test "Vista throw leads the receiver and returns to the passer across the survey seam" {
+    let north=0i32
+    for key in 0i32..75 {
+        let start=vista_team(4400,key)
+        let catchers=vista_team(6400,key)
+        let peak=vista_ball(5400,key,vista_team(5400,key))
+        assert std.f64.abs(peak.height-6.505)<0.001
+        let middle=vista_between(start[0],catchers[1],0.5)
+        assert vista_distance(peak.spot,middle)<0.001
+        let touch=vista_team(9200,key)
+        assert vista_ground(start[0]).y> -256.0 && vista_ground(touch[1]).y< -256.0
+        if vista_ground(catchers[1]).y< -256.0 {north+=1}
+        for ms in [0i32,4400,6400,9200,23000,24000,VISTA_PLAY-1] {
+            let players=vista_team(ms,key)
+            let b=vista_ball(ms,key,players)
+            let hand=if ms>=6400 && ms<24000 {1u64} else {0}
+            assert b.height==1.6 && vista_distance(b.spot,players[hand])<0.001
+        }
+    }
+    assert north>0 && north<75
+}
+
+test "Vista marks respect wet weather, missing field data and all four crop edges" {
+    let ms=1798392125400i64
+    let t=vegas_date(ms)
+    let l=basin_light(t,Conditions{})
+    let age=vista_age(t,ms)
+    let key=auto_seed(vista_day(t),5683+age/VISTA_PLAY)
+    let base=0x577739u32
+    let s=MapBox{left:9080,right:9112,top: -272,bottom: -240}
+    let grid=Vec.filled(CROP_SIZE,base)
+    assert !valley_vista(mut grid,s,ms,[],t,Conditions{})
+    assert !valley_vista(mut grid,s,ms,[],t,Conditions{rain:true})
+    assert !valley_vista(mut grid[..32],s,ms,[],t,Conditions{})
+    assert !vista_draw(mut grid,s,age,key,l,valley_dry(Conditions{storm:true}))
+    assert !vista_draw(mut grid,s,0,key,l,256)
+    assert !vista_draw(mut grid,s,VISTA_GAME-1,key,l,256)
+    for c in grid {assert c==base}
+    assert vista_draw(mut grid,s,age,key,l,256)
+    let crop=Vec.filled(1281*32,base)
+    for side in 0i32..4 {
+        let b=s
+        if side==0 {b.left=9096} else if side==1 {b.right=9096}
+        else if side==2 {b.top= -256} else {b.bottom= -256}
+        for c in mut crop {c=base}
+        assert vista_draw(mut crop,b,age,key,l,256)
+        for j in b.top..b.bottom {for i in b.left..b.right {
+            let at=((j-b.top)*1281+i-b.left).to_u64()
+            assert crop[at]==grid[((j-s.top)*1281+i-s.left).to_u64()]
+        }}
+    }
+    for delta in [1000i32,36000,0] {
+        for c in mut crop {c=base}
+        assert vista_draw(mut crop,s,age+delta,key,l,256)
+        let same=true
+        for i in 0u64..crop.len() {if crop[i]!=grid[i] {same=false}}
+        assert same==(delta!=1000)
+    }
+}
+
+test "Vista shadows move with the sun and soften under clouds" {
+    let s=MapBox{left:9080,right:9112,top: -272,bottom: -240}
+    let p=vista_ground(MapPin{x:38.0,y:0.0})
+    let base=0x577739u32
+    let grid=Vec.filled(1281*32,base)
+    let dim=Vec.filled(1281*32,base)
+    for ms in [1781362685400i64,1798392125400,1772234345400] {
+        let t=vegas_date(ms)
+        let clear=basin_light(t,Conditions{})
+        let clouds=basin_light(t,Conditions{clouds:8})
+        assert clear.strength>clouds.strength && clouds.strength>0
+        if t.hour<12 {assert clear.shift.x<0.0} else {assert clear.shift.x>0.0}
+        for c in mut grid {c=base}
+        for c in mut dim {c=base}
+        assert vista_shadow(mut grid,s,p,1.7,clear,256)
+        assert vista_shadow(mut dim,s,p,1.7,clouds,256)
+        let darker=false
+        for i in 0u64..grid.len() {
+            if dim[i]!=base {assert grid[i]!=base}
+            if grid[i]<dim[i] {darker=true}
+        }
+        assert darker
+    }
+    let night=basin_light(vegas_date(1798790400000),Conditions{})
+    assert !vista_shadow(mut grid,s,p,1.7,night,256)
+}

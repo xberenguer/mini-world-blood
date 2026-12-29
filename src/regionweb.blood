@@ -1,0 +1,84 @@
+namespace projector
+
+// The browser can supply one independently verified MWX1 observation.
+// A pending request has an empty view. It cannot expose a stale observation
+// or silently select a bundled replay. The original survey stays intact.
+struct RegionWebInput {
+    wire:Vec<u8>,empty:Vec<u8>,online:bool=false,ready:bool=false
+}
+
+fn region_web_input()->RegionWebInput {
+    RegionWebInput{wire:Vec.filled(REGION_SCAN_BYTES,0u8),empty:Vec.filled(0,0u8)}
+}
+
+// -1 keeps the current observation, zero restores normal bundled/local
+// handling, -2 starts online mode with no observation. Positive lengths
+// require a complete current packet. The station feed is independent.
+fn region_web_tick(mut input:RegionWebInput,size:i32,ms:i64) {
+    if size== -1 {
+        if input.ready && region_scan_at(input.wire,ms).mask==0 {input.ready=false}
+        return
+    }
+    input.online=size!=0
+    input.ready=false
+    if size==REGION_SCAN_BYTES.to_i32() && region_scan_valid(input.wire) {
+        let fields=std.bytes.load_u32_le(input.wire,40)
+        input.ready=(fields&5)==fields && region_scan_at(input.wire,ms).mask!=0
+        if input.ready {return}
+    }
+    for i in 0u64..input.wire.len() {input.wire[i]=0}
+}
+
+// Call before and after rendering. Exchange the owners without copying
+// either the one-frame observation or the complete bundled time series.
+fn region_web_exchange(mut input:RegionWebInput,mut scans:Vec<u8>) {
+    if !input.online {return}
+    let old=move scans
+    if input.ready {
+        scans=move input.wire
+        input.wire=move old
+    } else {
+        scans=move input.empty
+        input.empty=move old
+    }
+}
+
+test "Regional web observation validates, expires, and restores the bundled survey" {
+    let t=1707170160000i64
+    let input=region_web_input()
+    let bundle=Vec.filled(123,17u8)
+    region_web_tick(mut input, -2,t)
+    region_web_exchange(mut input,mut bundle)
+    assert bundle.len()==0 && !input.ready
+    region_web_exchange(mut input,mut bundle)
+    let header=[0x3158574du32,983172,32611,320000,4032000,384,320,1000,8,
+        1707170160,1,0,600,1200,18,0,1707170160,0,0,0,0,1707170336,0,0,0,0,1,0,0,0,0,0]
+    for i in 0u64..32 {std.bytes.store_u32_le_slice(mut input.wire,i*4,header[i])}
+    for i in 128u64..983168 {if i%8!=7 {input.wire[i]=255}}
+    input.wire[128]=0
+    input.wire[129]=0
+    input.wire[135]=1
+    let crc=std.hash.crc32c(input.wire[..983168])
+    std.bytes.store_u32_le_slice(mut input.wire,983168,crc)
+    let sample=input.wire.clone()
+    region_web_tick(mut input,983172,t)
+    assert input.ready
+    region_web_exchange(mut input,mut bundle)
+    assert region_scan_at(bundle,t).mask==1 && input.wire.len()==123
+    region_web_exchange(mut input,mut bundle)
+    region_web_tick(mut input, -1,t+600000)
+    assert input.ready
+    region_web_tick(mut input, -1,t+600001)
+    assert !input.ready
+    region_web_tick(mut input, -1,t)
+    assert !input.ready
+    region_web_tick(mut input,983172,t-1)
+    assert !input.ready
+    input.wire=move sample
+    input.wire[128]=1
+    region_web_tick(mut input,983172,t)
+    assert !input.ready
+    region_web_tick(mut input,0,t)
+    region_web_exchange(mut input,mut bundle)
+    assert !input.online && bundle.len()==123 && bundle[0]==17 && bundle[122]==17
+}

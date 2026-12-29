@@ -1,10 +1,10 @@
-# 184 things to look for in Las Vegas
+# 195 things to look for in Las Vegas
 
 **Try the winter rink at [Fontainebleau](#the-strat-fontainebleau-and-the-convention-center) (38), then the summer pool on the same deck (42).** For a surprise that lasts only seconds, catch the photo at the Welcome sign (69) or the Town Square balloon drop (80).
 
 **Click a bold date to replay it in the browser.** The replay links open the city at the indicated camera and Las Vegas time. The clock runs at normal speed. Reload to start again, or use **Now** to return to the present at the same spot. Times and crowds describe a simulation. They do not establish what happened on the street.
 
-[Park dates and regional details](#two-park-dates-and-three-regional-details) · [Regional replays](#beyond-the-old-city-limits) · [Tropicana and nearby stops](#tropicana-and-nearby-stops) · [Open the city](https://xberenguer.github.io/mini-world-blood/) · [Chance encounters](#streets-crossings-and-roadside-surprises) · [Winter rink and summer pool](#the-strat-fontainebleau-and-the-convention-center) · [Recent additions](#more-places-to-visit) · [Neon and the growing year](#neon-and-the-growing-year) · [West valley replays](#three-west-valley-replays) · [Replay examples](#replay-an-exact-moment)
+[Park dates and regional details](#two-park-dates-and-three-regional-details) · [Rides and crossings](#rides-and-crossings) · [Regional replays](#beyond-the-old-city-limits) · [Tropicana and nearby stops](#tropicana-and-nearby-stops) · [Open the city](https://xberenguer.github.io/mini-world-blood/) · [Chance encounters](#streets-crossings-and-roadside-surprises) · [Winter rink and summer pool](#the-strat-fontainebleau-and-the-convention-center) · [Recent additions](#more-places-to-visit) · [Neon and the growing year](#neon-and-the-growing-year) · [West valley replays](#three-west-valley-replays) · [Replay examples](#replay-an-exact-moment)
 
 | Winter at Fontainebleau | Two cars stop on I-15 |
 | :---: | :---: |
@@ -177,11 +177,17 @@ At Home, look below the Sphere for the south aisle and the paths to the plaza. *
 | 88 | [Silverton deck](SILVERTON.md) | Swimmers and walkers use the pool from 09:00 to 21:00, May 1 through Sep 7, 2026. Sep 5-6 from noon to 17:00 draw a larger modeled crowd. Ripples continue on quiet water. **[Jul 04, 2026 at 12:15:25](https://xberenguer.github.io/mini-world-blood/#view=1783192525000,4195,3805)** (4195, 3805) | [`silver_pool`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/silverpool.blood#L11), [`silver_activity`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/silverpool.blood#L58) |
 | 89 | [South Point arrivals](SOUTHPOINT.md) | Follow a car turning into the north lot, a pair walking inside and the car backing out. Compare Dec 28, 2026 at 11:35 and 13:51:40. Normal resort and valet traffic continues on quiet days. **[Dec 28, 2026 at 11:35](https://xberenguer.github.io/mini-world-blood/#view=1798486500000,6428,4736)** (6428, 4736) | [`point_flow`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/southpointevents.blood#L163), [`point_activity`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/southpointtraffic.blood#L126) |
 | 90 | [Basketball overlap](SOUTHPOINT.md) | Thirteen games over Dec 28-30, 2026 send successive waves through parking and pickup areas. On Dec 28 an arriving audience crosses the previous game's departures. **[Dec 28, 2026 at 13:42](https://xberenguer.github.io/mini-world-blood/#view=1798494120000,6428,4736)** (6428, 4736) | [`point_games`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/southpointevents.blood#L35), [`point_demand`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/southpointevents.blood#L63) |
-| 91 | [Route 117](RTC117.md) | A blue coach crosses the South Point drive. Walkers adjust their pace or wait up to nine seconds at their car to let it pass. Watch it arrive at 13:54:32, stop by 13:55 and head east at 13:55:38 on Dec 28, 2026. **[Dec 28, 2026 at 13:55](https://xberenguer.github.io/mini-world-blood/#view=1798494900000,6428,4736)** (6428, 4736) | [`rtc117_run`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/rtc117.blood#L55), [`rtc117_pace`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/rtc117yield.blood#L7), [`rtc117_wait`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/rtc117yield.blood#L29) |
+| 91 | [Route 117](RTC117.md) | A blue coach crosses the South Point drive. Walkers adjust their pace or wait up to nine seconds by the car or at the [March showroom crossing](SOUTHPOINT.md#walking-to-the-showroom-in-march-2027). Watch it arrive at 13:54:32, stop by 13:55 and head east at 13:55:38 on Dec 28, 2026. **[Dec 28, 2026 at 13:55](https://xberenguer.github.io/mini-world-blood/#view=1798494900000,6428,4736)** (6428, 4736) | [`rtc117_run`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/rtc117.blood#L55), [`rtc117_pace`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/rtc117yield.blood#L7), [`rtc117_wait`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/rtc117yield.blood#L29) |
 | 92 | [Silver Dollar Circuit](SOUTHPOINT.md) | Jan 12-16, 2027 brings early arena traffic. Compare the first morning's 07:00 doors with 18:35, when the departing equestrian crowd meets the showroom arrivals. **[Jan 12, 2027 at 18:35](https://xberenguer.github.io/mini-world-blood/#view=1799807700000,6428,4736)** (6428, 4736) | [`point_demand`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/southpointevents.blood#L63) |
 | 93 | [Showroom and New Year parties](SOUTHPOINT.md) | Selected 19:00 shows and later 22:00 dates add a curb rush. On Dec 31, 2026, [a matinee visit](SOUTHPOINT.md#new-years-at-noon) precedes three evening door times. Departures continue past midnight. **[Dec 27, 2026 at 18:35](https://xberenguer.github.io/mini-world-blood/#view=1798425300000,6428,4736)** (6428, 4736) | [`point_shows`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/southpointevents.blood#L11), [`point_demand`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/southpointevents.blood#L63) |
 | 94 | [Auctions and exhibitions](SOUTHPOINT.md) | Watch for extra South Point arrivals around the Feb 3-6, 2027 motorcycle auction, Feb 9-10 photo booth expo, Mar 13 arena date and Apr 2-4 glass craft exhibits. These are arrival cues only. | [`point_expo_hour`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/southpointevents.blood#L54), [`point_demand`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/southpointevents.blood#L63) |
 | 95 | [South Point mast and pool](pointflag.md) | Look above the crown for the flag responding to reported wind. Compare a June morning shadow over the pool with midday. The illuminated freeway face is steady. | [`point_flag`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/pointflag.blood#L29), [`point_ground_mask`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/pointshade.blood#L22) |
+
+Nearby at Silverado Ranch Park, follow the four hand cranks in
+[Play Art](HARMONIES.md) on **[February 24, 2026 at 11:00 AM](https://xberenguer.github.io/mini-world-blood/#view=1771959600000,6900,4400)**.
+
+On **[December 30, 2026 at 5:55:30 PM](https://xberenguer.github.io/mini-world-blood/#view=1798682130000,6900,4400)**,
+watch the east forecourt before the [Enterprise board meeting](SILVERADOMEETING.md).
 
 ## West valley and the western edge of the valley map
 
@@ -229,7 +235,7 @@ At Home, look below the Sphere for the south aisle and the paths to the plaza. *
 | 119 | [Rain and thunderstorms](NWS.md) | A wet observation adds slanted rain streaks. Thunderstorm reports can add a brief diffuse flash and suppress boating, ballgames, skating, golf and other outdoor activity. Ordinary offline time travel uses clear conditions. | [`rain_at`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/weather.blood#L145), [`rain_view`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/weather.blood#L169) |
 | 120 | [Cyan aircraft](VGTAPRON.md) | **Live desktop only.** Look for cyan markings on reported aircraft. The current build accepts North Las Vegas ground reports on selected runway, taxiway and apron sections. Two fresh, compatible observations are required. A gap in the mapped pavement hides the aircraft. Waiting or stale feeds keep simulated runway movements off. | [Report checks](../src/flights.blood), [pavement](../src/vgtapron.blood) |
 | 121 | [Changing bus predictions](TERMINAL.md) | With current desktop transit updates, eligible Deuce and Terminal 1 calls can shift from the schedule. Dwell, curb queues and passengers follow the modeled stop. Routes 117, 201, 202 and 207 follow local schedules in builds that include them. | [`deuce_predictions`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/rtfeed.blood#L246), [`terminal_observed`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/terminalpaint.blood#L94) |
-| 122 | [Resorts World walls](rwglass.md) | Choose a matching local clip for either wall to see its own moving display. A wall without a valid pack keeps its reflective glass. The two inputs are independent. | [`rwglass`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/rwglass.blood#L131), [`rwglass_video`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/rwglass.blood#L28) |
+| 122 | [Resorts World walls](rwglass.md) | Blue and mint orbits sweep across the west tower. The 130-second original film plays by default. Each wall accepts its own local clip, and the east glass stays visible until then. | [`rwglass`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/rwglass.blood#L131), [`rwglass_video`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/rwglass.blood#L28) |
 | 123 | [Sphere recording](SPHERE.md#local-motion-pack) | On desktop or under **?** in the browser, a verified local `xoled.bin` lights the glass and colors the two reflections. The recording joins the public show. The release supplies no video. | [Screen and reflections](../src/localled.blood), [local files](BROWSER.md#what-runs-locally) |
 
 ## More places to visit
@@ -340,7 +346,7 @@ Follow the street from The Orleans to Koval and Paradise. Open each date separat
 
 The [valley guide](VALLEYPLAN.md) has all thirteen clips with full views.
 Choose **Load map** to open a replay in the browser. The extra download
-is 442 MB. Published schedules and surveyed sites guide the simulation.
+is 326 MB. Published schedules and surveyed sites guide the simulation.
 The positions of people, wildlife and vehicles are estimates.
 
 | No. | Place | What to look for at Las Vegas time |
@@ -360,17 +366,46 @@ The positions of people, wildlife and vehicles are estimates.
 | 178 | [Henderson on I‑11](OUTERHOMES.md#past-college-drive) | Watch headlights pass below Horizon Drive toward College Drive as the two carriageways curve. **[Dec 28, 2026 at 17:29:28](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,16640,-1344)** |
 | 179 | [The Horizon Drive exit](OUTERHOMES.md#take-exit-20) | Look for a turn signal on northbound I‑11. Follow the car down the ramp as it slows twice. **[Dec 28, 2026 at 17:29:28](https://xberenguer.github.io/mini-world-blood/#view=1798507768300,16640,-1344)** |
 
+## Rides and crossings
+
+| [MGM Grand, summer morning](LAZYRIVER.md) | [Flamingo over I-15](FLAMINGORAMPS.md) |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1786205298200,1360,1060"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/lazy-river.webp?v=28r1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/lazy-river.gif?v=28r1" alt="Small colored tubes drift around the island. A red shirt moves from the lower bridge up and right to the next crossing." width="360"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798402268054,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/ramp-pair.webp?v=29f1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/ramp-pair.gif?v=29f1" alt="Two westbound queues approach the same stop bar from the upper right, then take turns entering the crossing." width="640"></picture></a> |
+
+| No. | Where | What to watch in Las Vegas time |
+| --- | --- | --- |
+| 180 | [Big Apple Coaster](COASTER.md) | Follow three yellow taxi cars up the lift at New York-New York and down toward Tropicana. **[Aug 08, 2026 at 11:00:56](https://xberenguer.github.io/mini-world-blood/#view=1786212056000,1009,795)** |
+| 181 | [Two trams at Luxor](TRAM.md) | Watch the trains pass above the driveway. Look for a guest in red at the next stop. **[Dec 29, 2026 at 12:08:13](https://xberenguer.github.io/mini-world-blood/#view=1798574893800,1360,1060)** |
+| 182 | [A wave from the bridge](LAZYRIVER.md) | Follow two friends around the MGM Grand lazy river. The bridges hide them for a moment. **[Aug 08, 2026 at 09:08:38](https://xberenguer.github.io/mini-world-blood/#view=1786205318000,1360,1060)** |
+| 183 | [Brake lights at Howard Hughes](HOWARD.md) | Watch the front pair stop behind the new crossing on East Flamingo. **[Dec 27, 2026 at 20:23:40](https://xberenguer.github.io/mini-world-blood/#view=1798431820072,0,0)** |
+| 184 | [Two signals over I-15](FLAMINGORAMPS.md) | Follow the amber lamps on Flamingo. The stream below continues when the cars above stop. **[Dec 27, 2026 at 20:48:44](https://xberenguer.github.io/mini-world-blood/#view=1798433324554,0,0)** |
+| 185 | [Route 202 at Valley View](RIO202.md) | Find the blue and white coach on West Flamingo and watch the riders at the curb. **[Dec 27, 2026 at 21:26:24](https://xberenguer.github.io/mini-world-blood/#view=1798435584000,0,0)** |
+| 186 | [Treasure Island bridge](COVE.md) | Look for a pause by the rail on the way to Gilley’s. On the way out, the pair tries four dance steps. **[Dec 29, 2026 at 20:01:30](https://xberenguer.github.io/mini-world-blood/#view=1798603290000,0,0)** |
+| 187 | [Palazzo Drive](PALAZZO.md) | Follow two guests with suitcases as a car yields before the glass canopy. **[Dec 29, 2026 at 15:00:07.875](https://xberenguer.github.io/mini-world-blood/#view=1798585207875,0,0)** |
+| 188 | [Route 202 at the Strip](STRIP202.md) | Watch the coaches arrive on either side of the pedestrian bridge while through traffic passes. **[Dec 29, 2026 at 08:09:56.5](https://xberenguer.github.io/mini-world-blood/#view=1798560596500,0,0)** |
+| 189 | [Horseman’s Park](BARRELS.md) | Watch one evening run around three red barrels south of the barns on East Flamingo Road. **[May 08, 2026 at 19:50](https://xberenguer.github.io/mini-world-blood/#view=1778295000000,6680,-3328)** |
+| 190 | [Fly LINQ](LINQ.md) | Look for riders clearing the east end of the Promenade. Watch the empty harnesses travel back west. **[Dec 27, 2026 at 18:15:56.779](https://xberenguer.github.io/mini-world-blood/#view=1798424156779,0,0)** |
+| 191 | [An overnight stop at Circus Circus](CIRCUS-RV.md) | Follow an RV into a pull-through space. Try the same view after dark to see which cabins have lights. **[Dec 29, 2026 at 14:03:48.8](https://xberenguer.github.io/mini-world-blood/#view=1798581828800,-400,-880)** |
+| 192 | [East Desert Inn at Hollywood](REGIONALTRAFFIC.md#east-desert-inn-road-at-hollywood-boulevard) | Load **Full map**. Two queues form at a stop sign while drivers wait for a gap on Hollywood Boulevard. **[Dec 29, 2026 at 16:42:29.082](https://xberenguer.github.io/mini-world-blood/#view=1798591349082,6516,-5224)** |
+| 193 | [Big Shot at the STRAT](BIGSHOT.md) | Follow the red car up the mast. It drops, rebounds and settles back at the observation deck. **[Dec 27, 2026 at 14:01:04.8](https://xberenguer.github.io/mini-world-blood/#view=1798408864800,-730,-1824)** |
+| 194 | [Sahara Express at Blue Willow](WILLOWSX.md) | Watch the two coaches serve opposite sides of the median. Look for the first driver to pull away. **[Dec 28, 2026 at 12:50:05](https://xberenguer.github.io/mini-world-blood/#view=1798491005000,-8862,3752)** |
+| 195 | [Topgolf behind MGM Grand](TOPGOLF.md) | Trace the balls from the bays to the targets. Watch for a cart sweeping the range after dark. **[Dec 27, 2026 at 19:00:30](https://xberenguer.github.io/mini-world-blood/#view=1798426830000,1240,284)** |
+
 ## Two park dates and three regional details
 
-These five replay targets are awaiting desktop and browser review. The links select a camera and time. A published build may still show just the underlying map. The first two dates are historical. For 182–184, load the regional map. The cart and practice are modeled visits, and the Sloan example follows the sun.
+The desktop review originally numbered these five views 180–184.
+The D prefix keeps those references distinct from the 195 public entries.
+D181 follows the first run at the same arena as item 189. The links select
+a camera and time. Recheck these targets on desktop and in the browser
+before treating either version as verified.
 
 | No. | Place | What to look for at Las Vegas time |
 | --- | --- | --- |
-| 180 | [Silverado Ranch Park](HARMONIES.md) | Follow the visitor in turquoise from the harp to the banjo during the 2026 installation. **[Feb 24, 2026 at 11:00:15.500](https://xberenguer.github.io/mini-world-blood/#view=1771959615500,6900,4400)** |
-| 181 | [Horseman's Park](BARRELS.md) | The rider rounds the third red barrel and heads back toward the east gate. **[May 8, 2026 at 19:30:20](https://xberenguer.github.io/mini-world-blood/#view=1778293820000,6680,-3328)** |
-| 182 | [Callville Bay handcart](REGIONAL-ACTIVITY.md#callville-bay) | On the diagonal walkway, watch for an orange load on the way out and a dark basket on the return. **[Dec 14, 2026 at 13:35:24](https://xberenguer.github.io/mini-world-blood/#view=1797284124000,22136,-16342)** |
-| 183 | [Aventura Park](REGIONAL-ACTIVITY.md#aventura-park) | On the north field, follow the pale ball from the yellow shirt to the pink shirt. **[Sep 24, 2026 at 16:28:28.673](https://xberenguer.github.io/mini-world-blood/#view=1790292508673,13568,5824)** |
-| 184 | [Sloan bend](REGIONAL-ACTIVITY.md#sloan-bend) | Compare the west walls of four industrial buildings south of center with the same view two hours earlier. **[Jun 21, 2026 at 16:00:00](https://xberenguer.github.io/mini-world-blood/#view=1782082800000,11244,11580)** |
+| D180 | [Silverado Ranch Park](HARMONIES.md) | Follow the visitor in turquoise from the harp to the banjo during the 2026 installation. **[Feb 24, 2026 at 11:00:15.500](https://xberenguer.github.io/mini-world-blood/#view=1771959615500,6900,4400)** |
+| D181 | [Horseman's Park](BARRELS.md) | The rider rounds the third red barrel and heads back toward the east gate. **[May 8, 2026 at 19:30:20](https://xberenguer.github.io/mini-world-blood/#view=1778293820000,6680,-3328)** |
+| D182 | [Callville Bay handcart](REGIONAL-ACTIVITY.md#callville-bay) | On the diagonal walkway, watch for an orange load on the way out and a dark basket on the return. **[Dec 14, 2026 at 13:35:24](https://xberenguer.github.io/mini-world-blood/#view=1797284124000,22136,-16342)** |
+| D183 | [Aventura Park](REGIONAL-ACTIVITY.md#aventura-park) | On the north field, follow the pale ball from the yellow shirt to the pink shirt. **[Sep 24, 2026 at 16:28:28.673](https://xberenguer.github.io/mini-world-blood/#view=1790292508673,13568,5824)** |
+| D184 | [Sloan bend](REGIONAL-ACTIVITY.md#sloan-bend) | Compare the west walls of four industrial buildings south of center with the same view two hours earlier. **[Jun 21, 2026 at 16:00:00](https://xberenguer.github.io/mini-world-blood/#view=1782082800000,11244,11580)** |
 
 ## What actually reaches the screen
 
@@ -400,7 +435,7 @@ Each bold date opens a [browser replay](BROWSER.md#replay-a-moment). On a prepar
 ```
 
 <details>
-<summary>Show the 214 city replay times and cameras</summary>
+<summary>Show the 242 public city replays and two desktop checks</summary>
 
 Replace the three numbers in the command with one row below. They give Unix milliseconds, horizontal pan and vertical pan. Each browser link uses the same three values, separated by commas. The table includes selected test moments from [valley activity](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/valleyactivity.blood#L39), [event checks](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/eventcheck.blood#L5) and the linked scene notes.
 
@@ -618,13 +653,43 @@ Replace the three numbers in the command with one row below. They give Unix mill
 | 163 | Turquoise disc from the short tee | `1774728003900 6072 365` |
 | 164 | Flushed | `1798437512000 0 0` |
 | 165 | Crying | `1798437558000 0 0` |
-| 180 | Silverado Ranch Park, first crank | `1771959615500 6900 4400` |
-| 181 | Horseman's Park, third barrel | `1778293820000 6680 -3328` |
+| 180 | Big Apple Coaster | `1786212056000 1009 795` |
+| 181 | Two trams at Luxor | `1798574893800 1360 1060` |
+| 182 | A wave from the bridge | `1786205318000 1360 1060` |
+| 183 | Brake lights at Howard Hughes | `1798431820072 0 0` |
+| 184 | Two signals over I-15 | `1798433324554 0 0` |
+| 185 | Route 202 at Valley View | `1798435584000 0 0` |
+| 186 | Photograph at the railing | `1798599440000 0 0` |
+| 186 | Four steps on the bridge | `1798603290000 0 0` |
+| 186 | Sunset ceremony on the ship in 2025 | `1753584900000 0 0` |
+| 187 | A pair under the canopy | `1798585207875 0 0` |
+| 187 | Palazzo Drive at night | `1798603200000 0 0` |
+| 188 | Two buses on the Strip | `1798560596500 0 0` |
+| 188 | Passing a queue on January 1 | `1798871216250 0 0` |
+| 189 | Daylight practice | `1778284800000 6680 -3328` |
+| 189 | Race under the lights | `1778295000000 6680 -3328` |
+| 189 | Third barrel | `1778295020100 6680 -3328` |
+| 190 | High above the Promenade | `1798424156779 0 0` |
+| 190 | Harnesses travel back | `1798424181379 0 0` |
+| 190 | Daylight crossing | `1798583469228 0 0` |
+| 191 | The turn into the RV park | `1798581600000 -400 -880` |
+| 191 | Setting up camp | `1798581828800 -400 -880` |
+| 191 | Amber cabin windows | `1798603200000 -400 -880` |
+| 191 | Packing up and pulling out | `1798655421100 -400 -880` |
+| 193 | Big Shot launches | `1798408864800 -730 -1824` |
+| 193 | After dark on the mast | `1798426876800 -730 -1824` |
+| 193 | The idle car | `1798581680000 -730 -1824` |
+| 194 | A pair of SX coaches | `1798491005000 -8862 3752` |
+| 195 | Afternoon on the range | `1798408830000 1240 284` |
+| 195 | Shots after dark | `1798426830000 1240 284` |
+| 195 | Before the bays open | `1798383600000 1240 284` |
+| D180 | Silverado Ranch Park, first crank | `1771959615500 6900 4400` |
+| D181 | Horseman's Park, third barrel | `1778293820000 6680 -3328` |
 
 </details>
 
 <details>
-<summary>Show the 17 regional replays for items 166–179 and 182–184</summary>
+<summary>Show the 15 regional cameras for items 166–179 and 192, plus D182–D184</summary>
 
 With [all six regional files](BROWSER.md#stage-the-optional-region) installed, use
 `./projector --mountain-proof` with one row of numbers. For instance,
@@ -646,8 +711,9 @@ With [all six regional files](BROWSER.md#stage-the-optional-region) installed, u
 | 177 | Highlands Gardens Park | `1798412400000 -9984 -5952` |
 | 178 | Henderson on I‑11 | `1798507768074 16640 -1344` |
 | 179 | The Horizon Drive exit | `1798507768300 16640 -1344` |
-| 182 | Callville Bay, loaded handcart | `1797284124000 22136 -16342` |
-| 183 | Aventura Park, third pass | `1790292508673 13568 5824` |
-| 184 | Sloan, west walls | `1782082800000 11244 11580` |
+| 192 | East Desert Inn Road at Hollywood Boulevard | `1798591349082 6516 -5224` |
+| D182 | Callville Bay, loaded handcart | `1797284124000 22136 -16342` |
+| D183 | Aventura Park, third pass | `1790292508673 13568 5824` |
+| D184 | Sloan, west walls | `1782082800000 11244 11580` |
 
 </details>

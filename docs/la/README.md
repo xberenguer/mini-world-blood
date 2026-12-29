@@ -1,10 +1,21 @@
 # Explore Los Angeles
 
 [Explore Los Angeles in your browser](https://xberenguer.github.io/mini-world-blood/la/)
-or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/la-coastal-20261229/Los-Angeles.html)
+or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/Los-Angeles.html)
 and open it in a recent desktop browser. The file works offline. No install,
 account or local artwork is needed. Start at City Hall at 2 PM Pacific on
 December 27, 2026. **Live** returns to the current time in Los Angeles.
+
+[Compare two Sundays at Griffith Park](GRIFFITHRUN.md). The same trail
+is empty in February and full of runners in March. Farther east,
+[follow the planted bank of Rio Hondo](../world/FREEWAYPLANTS.md)
+from the city view to the freeway.
+
+Choose **Weather · 2024 and 2026** to open a scene with archived conditions and press **Play**. Try the [Coliseum races](COLISEUM.md#a-saturday-race-before-the-february-2024-storm), [I-405 flooding](SAWTELLE.md), [LA River](SEPULVEDAGROUND.md), [Long Beach sandbag pickup](VETERANS.md) and [Ballona Creek](BALLONA.md). Compare [all four viewers](../world/WEATHER.md) at the same time.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1057000,-265000,2350"><img src="../gallery/la-skyline.webp" alt="Daylight on the glass and granite towers of the Financial District" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
 
 | Choose | Try this |
 | --- | --- |
@@ -36,6 +47,54 @@ two fingers or **+** and **−** to zoom. **Home** returns to City Hall.
 The two clock arrows move 15 minutes. Hold Shift to move an hour.
 Dated replays set the event time and start playback. **Pause** freezes time while you explore. The camera only moves on input.
 
+## When the park closes
+
+Select **Feb 5 · Buena Park closed** or **Feb 12 · Boardwalk rides**
+under Weather and press **Play**. Look for the train on the left and
+the drop tower in the middle. [What the closure report confirms](BUENAPARK.md).
+
+| February 5 · Park closed | February 12 · Simulated ride |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,22136000,-23274000,4200,wx"><img src="../gallery/weather-la-buena-rain.webp" alt="Rain across the two motionless towers and the empty track" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707774960000,22136000,-23274000,4200,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-buena.webp"><img src="../gallery/weather-la-buena.gif" alt="A violet train climbs the arch, turns and returns to the launch area" width="100%"></picture></a> |
+
+At the same local hour, the [I-10 bridge over Rio Hondo](../world/ELMONTE.md)
+looks different too. Choose **Rio Hondo** on February 4, 5 and 12 to
+compare the water before, during and after peak runoff.
+
+## From the freeway to the pool
+
+| February 5 · all activities canceled | February 12 · modeled laps |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707162960000,-13271000,-14659000,7000,wx"><img src="../gallery/weather-la-wiseburn-rain.webp" alt="Empty swimming lanes at Wiseburn on the closure date"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707767760000,-13271000,-14659000,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-wiseburn.webp"><img src="../gallery/weather-la-wiseburn.gif" alt="Swimmers turn at the ends of both short courses"></picture></a> |
+
+Watch the [two short courses at Wiseburn](WISEBURN.md) at 11:56 a.m.
+on consecutive Mondays. Both cameras use the same public survey.
+The first date follows the city's closure notice. On the second,
+the pool has simulated swimmers during regular hours.
+
+Earlier in the storm, [water spread across the eastbound lanes of I-10](ALAMEDA.md)
+near Alameda Street. Look for light reflecting off the roadway on the
+right of the frame.
+
+## Tuesday morning in the storm
+
+Watch the [eastbound crawl in Arcadia](ARCADIA.md) at 8 a.m. on
+February 6, 2024. Two hours later [Villa Parke](VILLAPARKE.md) is
+missing its usual Tuesday market. Compare it with the following week.
+Each view opens at the event time with the weather archive loaded.
+
+Compare [the Stough Canyon trailhead](STOUGH.md) before and during the
+March 2026 heat closure. Look for the red notices across the walking
+route. The readout gives the air temperature at the nearby BUR station.
+
+## Along the freeways
+
+Select an image to open the same camera and time. Press **Play** to follow the traffic.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798513200000,-17647000,-2258000,4000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-freeway.webp"><img src="../gallery/la-freeway.gif" alt="Headlights and tail lights crossing the I-10 and I-405 interchange after dark" width="100%"></picture></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 ## What is mapped
 
 The three districts cover **42.0625 km²** from Echo Park through the Civic
@@ -50,7 +109,15 @@ include buildings too small to draw or built after the survey.
 [Freeway traffic](../../tools/terrain/LA_REGIONAL_TRAFFIC.md) follows
 30 paths across 1,044.54 km of roadway. The clock and published counts
 influence flow. There is no live vehicle tracking.
-The [globe and the Mojave](../world/README.md) have separate views in this edition.
+The public viewer opens separately from [Earth and the Mojave](../world/README.md).
+
+The [Linux wallpaper](../world/DESKTOP.md) keeps one camera across the
+two cities. Its [local street schedules](LOCALTRIPS.md) and
+[road checks](../ROADCHECKS.md#coverage-by-system) are separate from
+the public viewer's freeway survey. The desktop checks cover 4,954
+freeway links and distinguish 177,836 fully scheduled street directions
+from seven partial schedules. Coverage varies by road and direction.
+See also [bridge shadows](BUILDINGS.md#road-decks-on-the-connected-desktop).
 
 Measured locations and estimated behaviour play different roles. Vehicle
 movements, boats, window occupancy, lamp brightness and lighting colours
@@ -94,21 +161,29 @@ No wallpaper or image derived from one is in the release.
 
 [See the airport model](../../tools/terrain/LAX.md) · [Check the I-10 and I-405 crossing](../../tools/terrain/LA_REGIONAL_TRAFFIC.md)
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707099660000,-16030000,-13060000,6800,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-lax.webp"><img src="../gallery/weather-la-lax.gif" alt="Runway lighting and a modeled arrival through the rain at LAX" width="100%"></picture></a>
+
+[February 4, 2024](../../tools/terrain/LAX.md#february-4-2024-storm) · [Still frame](../gallery/weather-la-lax.webp)
+
 <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798478546000,-17634000,-2260000,12500"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-bridge.webp"><img src="../gallery/la-bridge.gif" alt="Traffic crosses on separate decks at I-10 and I-405" width="100%"></picture></a>
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
 
 ## Native reproduction
 
+Download [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/weather-foothills-20261229/observations.zip) for the five optional LA layers. These cover airport reports, the radar and cloud grid, river flow, the Sepulveda banks and roadside vegetation. See [the weather guide](../world/WEATHER.md) for the matching clocks and source terms.
+
 For fixed-frame tests, download the [eighteen public numeric layers](https://github.com/xberenguer/mini-world-blood/releases/download/la-coastal-20261229/la-survey.zip)
 and keep the [source notices](SOURCES.md) alongside them. Use the
-[release source](https://github.com/xberenguer/mini-world-blood/tree/la-coastal-20261229).
+[release source](https://github.com/xberenguer/mini-world-blood/tree/earth-weather-20261229).
 From the repository root, with Blood and the normal platform dependencies
 installed, put the files in a fresh directory outside your checkout.
 
 ```sh
 work=$(mktemp -d)
 unzip /path/to/la-survey.zip -d "$work"
+# For the weather edition, also extract the optional data, keeping notices separate.
+unzip /path/to/observations.zip -x SOURCES.md -d "$work"
 blood build projector.main --release -o "$work/projector"
 cd "$work"
 ./projector --la-view 1798408836217 0 0 3300
@@ -144,7 +219,48 @@ is a folder of native PPM hashes, one per line in `atlas-NAME.sha` for
 the views in [the browser test](../../web/la/check.cjs). The optional
 `LA_PERSONAL` directory enables a separate local-only file test.
 
-Tests matched 49 public frames byte for byte across macOS,
+## Hosted data
+
+The single-file download runs offline. The hosted page loads the same
+18 public surveys alongside the viewer. Map files come from the same
+site. Only the explicit public filename list is staged. The browser
+checks the decompressed length, reconstructs each raw layer and verifies
+its SHA-256 before passing it to Blood.
+
+The [hosted encoder](../../web/la/transport.py) stores small building outlines
+as signed edge steps and a slope. Each axis reaches zero in the original
+outline, so the [worker](../../web/la/worker.js) can recover the starting
+point from the minimum on each axis. Wide and multi-ring buildings retain
+their original coordinate pairs. The ground layer groups differences in
+height, RGB565 channels and successive vegetation readings. Regional roads
+store differences between endpoints, retaining all four zone bits. The
+worker still reads the earlier `outline` and `surface` layouts.
+
+For the coastal survey, the 18 gzip files measured **85,729,925 bytes**,
+down from 98,596,988. Including the viewer, the staged site went from
+99,014,344 to 86,150,930 bytes, a saving of **12.27 MiB**. Sizes can vary
+with the gzip version. All 194,746,207 decoded survey bytes are identical.
+The offline page keeps the original survey and Wasm payloads. The 93 public
+views check both versions against the same native frames.
+
+```sh
+python3 -BS web/la/test_stage.py
+node tests/la-transport.cjs
+mkdir "$work/site"
+python3 -BS web/la/stage.py "$work/la-survey.zip" "$work/losangeles.wasm" "$work/site" --weather /path/to/observations.zip
+node tests/la.cjs "$work/site/la/index.html"
+LA_HOSTED=1 node web/la/check.cjs "$work/site/la/index.html"
+```
+
+The last command serves only the staged page and its registered layers
+on an ephemeral loopback port. It exercises both raw gzip files and HTTP
+responses whose content encoding is gzip.
+
+The [coastal edition](https://github.com/xberenguer/mini-world-blood/tree/la-coastal-20261229)
+checked 49 public frames. Its [offline viewer](https://github.com/xberenguer/mini-world-blood/releases/download/la-coastal-20261229/Los-Angeles.html)
+uses the earlier survey without the weather archive.
+
+The weather edition matched 93 public frames byte for byte across macOS,
 Linux and Chromium. The offline browser tests cover animation, fixed
 time, live time, winter and summer conversion, pause, four-way drag,
 click, zoom, resize and restart. See [credits](SOURCES.md) for the

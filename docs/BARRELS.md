@@ -1,16 +1,14 @@
 # Three turns at Horseman's Park
 
-Set pan `6680 -3328` with the Valley map and matching sunlight data.
-The dirt oval near the middle of the view is the outdoor main arena
-at 5800 East Flamingo Road. The east gate is at its upper right.
-Watch the rider slow into each red barrel, switch the direction of
-the turn, then accelerate through the timing line and back to the gate.
-Dust follows the hooves on a dry run.
+| [Practice at 5 pm](https://xberenguer.github.io/mini-world-blood/#view=1778284800000,6680,-3328) | [Race at 7:50 pm](https://xberenguer.github.io/mini-world-blood/#view=1778295000000,6680,-3328) |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1778284800000,6680,-3328"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/barrels-practice.webp?v=1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/barrels-practice.gif?v=1" alt="A rider circles three barrels in daylight practice." width="360"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1778295000000,6680,-3328"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/barrels.webp?v=1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/barrels.gif?v=1" alt="A horse turns tightly under the arena lights before running back through the timer." width="360"></picture></a> |
 
-For one evening ride use public whole-cell crop `238 35 36 21`,
-104 frames at 300 ms from `1778295000000`. The wider `232 35 48 21`
-has room for both illustrated credits. For the slower practice
-ride use 128 frames from `1778284800000` with the same step.
+**Friday, May 8, 2026** · In the left clip the simulated rider has more time to make the same turns. The right clip shows one run twenty minutes into the evening session. Both play at three times normal speed.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1778295020100,6680,-3328"><img src="https://xberenguer.github.io/mini-world-blood/gallery/barrels-view.webp?v=1" alt="The outdoor arena just south of the barns on East Flamingo Road." width="720"></a>
+
+Open the [wide view](https://xberenguer.github.io/mini-world-blood/#view=1778295020100,6680,-3328) and look near the upper middle for the lit arena at 5800 East Flamingo Road. The gate is on the upper right. Follow the rider around each red barrel and back across the timing line. Dust follows the hooves on a dry run. Compare the [empty arena](https://xberenguer.github.io/mini-world-blood/#view=1778281200000,6680,-3328) an hour before practice.
 
 | Las Vegas time on Friday, May 8, 2026 | UTC milliseconds | What to watch |
 | --- | --- | --- |
@@ -67,15 +65,41 @@ barrels. Fading sunlight brings up four illustrative lamps. Rain
 darkens the dirt and suppresses dust. Wind shifts the trail.
 The calendar does not repeat on the weekend or the following year.
 
-The original source review is dated December 28, 2026. Confirm a new dated schedule
+Sources checked December 28, 2026. Confirm a new dated schedule
 and arena assignment before adding more competition. Recheck the
 course fit if a measured setup or new enclosure plan becomes available.
 
+## Checks
+
+Run `blood test --release --guard -k "Horseman's Park"`. The four
+tests cover both sessions, the empty interval, leap day, the year
+change, the spacing and direction of all turns, the two timing
+crossings, speed continuity, rain, wind, hidden ground, edge crops,
+odd camera positions and a rewind. The local route probe sampled
+2,971 positions at 10 ms intervals. Each center and its surrounding
+5 by 5 neighborhood lay over visible ground. The public comparison
+matched 120 cached and fresh frame pairs.
+
+Run `./projector --survey-check` on public maps and
+`./projector --ascii-check` with the matching illustrated plates.
+Both cover practice, the break, a race and the next day.
+
+The initial standalone macOS release passed 1,605 guards with two Linux tests
+skipped. Each ASCII check covered 441 frames. A private release probe
+measured 86 to 129 microseconds per active arena draw, excluding
+the rest of the district and glyph fit. The public ride produced
+103 distinct crops across 104 frames. The wider illustrated crop
+also passed the gallery capture check.
+
 ## Checks for this integration
 
-Run `blood test --release --guard -k "Horseman's Park"`. Check the quiet
-interval, exact calendar boundaries, both sessions, spacing and direction
-at the three turns, timing crossings, footing, rain, wind and rewind.
+Set pan `6680 -3328` with the Valley map and matching sunlight data.
+The east gate is at the upper right of the outdoor main arena.
+
+For one evening ride use public whole-cell crop `238 35 36 21`,
+104 frames at 300 ms from `1778295000000`. The wider `232 35 48 21`
+has room for both illustrated credits. For the slower practice
+ride use 128 frames from `1778284800000` with the same step.
 
 The permanent dirt replaces ground that already received sunlight. It
 takes one exposure from the same solar field, averaging up to four
@@ -90,5 +114,5 @@ Use `tools/gallery.sh survey MAPS` with a prepared public survey directory
 and `./projector --ascii-check` with the matching illustrated city.
 The camera list includes practice, the break, racing and the next day.
 Compare fresh and held views and check motion and frame cost on desktop
-and web before marking [replay 181](EVENTS.md#two-park-dates-and-three-regional-details)
+and web before marking [desktop replay D181](EVENTS.md#two-park-dates-and-three-regional-details)
 as reviewed.

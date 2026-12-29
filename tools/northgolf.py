@@ -13,13 +13,15 @@ from pathlib import Path
 import struct
 import sys
 
-import osmium
-
 
 PINS = {
     "nevada-latest.osm.pbf": "9c3bddcb5d2fcbc0c648e59301325a34def8986118c1943c26db9afa77ee3c25",
     "north.bin": "b18a7acfe57b28807954fe38f70a2de6f34a3729fff81b392aefd9f1adb01d6d",
-    "sun.bin": "d1c777b9809fc24ebb6658866bb61b2df0fc88cab52f58324ca83c361e3f1d23",
+}
+# The two releases share all northern cover bits and course repairs.
+SUNS = {
+    "8f9269c2b85595ce5b3673269b1b544e32c82b3d8b81f6383184ee4a4a2ef0dc": (21157920, 0xabbfab60),
+    "d1c777b9809fc24ebb6658866bb61b2df0fc88cab52f58324ca83c361e3f1d23": (21286236, 0xd8946b68),
 }
 CLUB, FESTIVAL = 1809892, 117684178
 FAIRWAYS = {18140931, 19958273, 19958274, 19958277, 19958279, 19958280, 19958283,
@@ -67,13 +69,12 @@ def project(loc):
     return (830.8245 + .277079*e - .267761*n, 513.8031 - .186376*e - .195327*n)
 
 
-def source(root):
-    for name, digest in PINS.items():
-        with (root / name).open("rb") as f:
-            require(file_digest(f, "sha256").hexdigest() == digest, f"Unexpected {name}")
+def check_maps(root):
     # The digests cover complete files. Also verify the loader constants that
     # the in-memory pass can see without keeping a second copy of the input.
     with (root/"north.bin").open("rb") as f:
+        require(file_digest(f, "sha256").hexdigest() == PINS["north.bin"], "Unexpected north.bin")
+        f.seek(0)
         require(struct.unpack("<6IQ", f.read(32)) ==
                 (0x4e4c574d, 2, COLS, -TOP, 768, 1536, 1798320081), "MWLN header")
         f.seek(32+8*PLANE)
@@ -81,8 +82,21 @@ def source(root):
     with (root/"sun.bin").open("rb") as f:
         magic,stamp,_,crc = struct.unpack("<4I", f.read(16))
         require((magic,stamp,crc) == (0x314e5553,1798320081,0x63585817), "SUN1 header")
-        f.seek(21286236-4)
-        require(f.read(5) == struct.pack("<I", 0xd8946b68), "SUN1 trailer")
+        f.seek(0)
+        digest = file_digest(f, "sha256").hexdigest()
+        require(digest in SUNS, "Unexpected sun.bin")
+        size, crc = SUNS[digest]
+        f.seek(size-4)
+        require(f.read(5) == struct.pack("<I", crc), "SUN1 trailer")
+    return digest
+
+
+def source(root):
+    import osmium
+    check_maps(root)
+    with (root/"nevada-latest.osm.pbf").open("rb") as f:
+        require(file_digest(f, "sha256").hexdigest() == PINS["nevada-latest.osm.pbf"],
+                "Unexpected nevada-latest.osm.pbf")
     pool = osmium.io.ThreadPool(1)
 
     def read(kind, ids):
@@ -245,9 +259,12 @@ def corrected(root, keys):
         sun.seek(SOLAR_BASE)
         restores = set()
         remains = (root/"sun.bin").stat().st_size-SOLAR_BASE-4
+        require(remains >= 0 and remains % 12 == 0, "Invalid SUN1 repair length")
         while remains:
             size = min(12*8192, remains)
-            for n,old,new in struct.iter_unpack("<III", sun.read(size)):
+            block = sun.read(size)
+            require(len(block) == size, "Truncated SUN1 repairs")
+            for n,old,new in struct.iter_unpack("<III", block):
                 y,x = divmod(n,5760)
                 if y >= 1664 or x >= COLS:
                     continue

@@ -1,0 +1,56 @@
+namespace projector
+
+// Recreate the preparation field before the BSN1 collapse. Keep street-lamp
+// cores and distinguish low glow with no intervening crown from vegetation.
+fn outside_masks(data:Survey,id:i32)->bool needs {std.sys.Fs,std.sys.Stdio} {
+    let x=VALLEY_TILE_LEFT+(id%32)*1024
+    let y=VALLEY_TILE_TOP+(id/32)*1024
+    let sheet=survey_cut(data,x-128,y-128,1280,1280)
+    let field=terrain_cut(1280,1280,x-WEST_LEFT,y-NORTH_TOP)
+    field.i15_tags=false
+    draw_blocks(mut field,sheet)
+    let prior=field.ground.clone()
+    streetscape(mut field,sheet)
+    let raw=Vec.filled(1024*1024,0u8)
+    for v in 0i32..1024 {
+        for u in 0i32..1024 {
+            let hit=((v+128)*1280+u+128).to_u64()
+            let glow=field.glow[hit]
+            let peak=std.num.max(glow>>16,std.num.max((glow>>8)&255,glow&255))
+            // Even the weakest modeled street lamp contributes at least
+            // 21 to a channel within one sample on either axis.
+            let flags=if peak>=20 {32u8} else if peak>0 {64u8} else {0u8}
+            for j in 0i32..2 {
+                for i in 0i32..2 {
+                    let p=(((v+128)*2+j)*field.cols+(u+128)*2+i).to_u64()
+                    let z=field.zone[p]&15
+                    if z==1 || z==9 || z==10 {flags|=1}
+                    if z==8 {flags|=2}
+                    if field.height[p]!=0 {flags|=4}
+                    if map_water(z) {flags|=8}
+                    // Landscaping and cast shade can hide under a glow flag.
+                    if field.ground[p]!=prior[p] {flags|=16}
+                    if z==2 || z==3 || z==5 {flags|=128}
+                }
+            }
+            raw[(v*1024+u).to_u64()]=flags
+        }
+    }
+    let name="outer-${id}.mask"
+    if !write_map_cache(name,raw.len(),raw) {return false}
+    std.sys.Stdio.eprintln("Wrote ${name} ${sheet.ways.len()} ways")
+    true
+}
+
+pub fn outside_check(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let data=survey()
+    data.valley=true
+    data.basin=true
+    if !read_survey(mut data) || data.timestamp!=NEVADA_SUPPLEMENT_STAMP.to_i64() {return 3}
+    data.rings=.None
+    for name in args {
+        let .Some(id)=view_integer(name,0,671) else {return 1}
+        if !outside_masks(data,id.to_i32()) {return 5}
+    }
+    0
+}

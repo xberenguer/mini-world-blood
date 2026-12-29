@@ -61,13 +61,101 @@ let maxLayer = 4;
 const edition = document.documentElement.dataset.edition;
 const illustrated = new URL(location.href).searchParams.get('map') !== 'survey';
 const lotEdition = region && regionVersion === '20261228c' ? document.documentElement.dataset.lots : undefined;
+const observations = document.documentElement.dataset.observations;
+const wash = region && observations ? document.documentElement.dataset.wash : undefined;
 const detailTag = region && regionVersion === '20261228c' ? document.documentElement.dataset.details : undefined;
 const detailEdition = /^mountain-details-[0-9a-f]{64}$/.test(detailTag) ? detailTag : undefined;
-const workerPath = region ? './worker.js?v=20261228f' : './worker.js';
-const worker = new Worker(new URL(workerPath, import.meta.url));
+const streetTag = region && regionVersion === '20261228c' ? document.documentElement.dataset.streets : undefined;
+const streetEdition = /^mountain-streets-[0-9a-f]{64}$/.test(streetTag) ? streetTag : undefined;
+const infillTag = streetEdition && lotEdition ? document.documentElement.dataset.infill : undefined;
+const infillEdition = /^mountain-infill-[0-9a-f]{64}$/.test(infillTag) ? infillTag : undefined;
+const colorTag = infillEdition ? document.documentElement.dataset.roofs : undefined;
+const colorEdition = /^mountain-roofs-[0-9a-f]{64}$/.test(colorTag) ? colorTag : undefined;
+const cityTag = document.documentElement.dataset.cityHomes;
+const cityEdition = /^city-homes-[0-9a-f]{64}$/.test(cityTag) ? cityTag : undefined;
+const groundTag = document.documentElement.dataset.cityGround;
+const groundEdition = /^city-ground-[0-9a-f]{64}$/.test(groundTag) ? groundTag : undefined;
+const pavementTag = document.documentElement.dataset.cityPavement;
+const pavementEdition = /^city-pavement-[0-9a-f]{64}$/.test(pavementTag) ? pavementTag : undefined;
+const build = document.documentElement.dataset.build;
+const revision = /^[0-9a-f]{24}$/.test(build) ? build : undefined;
+// The earlier residential release used a flat, content-named VST1
+// instead of the public base file. Only that marked page can request it.
+const priorStreets = region && !streetEdition && !revision &&
+  !!document.querySelector?.('script[src="./view.js?v=20261228f"]');
+// Don't reuse the old zoom-only worker with the weather-aware frame layout.
+const workerPath = priorStreets ? './worker.js?v=20261228f&bridge=68' : groundEdition || pavementEdition ? './worker.js?v=20261229v' : cityEdition || colorEdition ? './worker.js?v=20261229i' : infillEdition ? './worker.js?v=20261229h' : streetEdition ? './worker.js?v=20261229a' : detailEdition ? './worker.js?v=20261228e' : lotEdition ? './worker.js?v=20261228d' :
+  regionVersion === '20261228c' ? './worker.js?v=20261228c' : './worker.js';
+// A code-only update can leave every map hash unchanged.
+const workerScript = revision ? workerPath + (workerPath.includes('?') ? '&' : '?') + 'build=' + revision : workerPath;
+const worker = new Worker(new URL(workerScript, import.meta.url));
 const tell = data => worker.postMessage(data);
 const weather = byId('weather'), weatherTip = byId('weather-tip');
 const weatherOff = weatherTip.textContent;
+const archiveNote = byId('history-note');
+const weatherViews = byId('weather-views');
+if (weatherViews && observations) weatherViews.disabled = weatherViews.hidden = false;
+let worldPoint, loadingArchive = false;
+const stormViews = {
+  rain:'#view=1707170160000,384,302,wx',
+  clear:'#view=1707774960000,384,302,wx',
+  wind:'#view=1641009613500,384,302,wx',
+  dust:'#view=1677044760000,3365,1715,wx',
+  'dust-later':'#view=1677056400000,3365,1715,wx',
+  connector:'#view=1707149566900,4474,1456,wx',
+  'aviators-rain':'#view=1693620300000,-9728,3780,wx',
+  'aviators-sides':'#view=1693697275740,-9728,3780,wx',
+  'aviators-gap':'#view=1693702800000,-9728,3780,wx',
+  'garden-quiet':'#view=1693615800000,-1304,-2454,wx',
+  garden:'#view=1694220600000,-1304,-2454,wx'
+};
+if (region && observations) {
+  for (const [id,hash] of [
+    ['stadium-pass','#view=1707694196600,1280,1344,wx'],
+    ['stadium-field','#view=1707496350000,1280,1344,wx'],
+    ['puebla','#view=1693696258500,-1604,-8354,wx'],
+    ['kyle','#view=1694111672000,-31829,9715,wx'],
+    ['kyle-leave','#view=1694301749000,-31829,9715,wx']
+  ]) {
+    const option = byId(id);
+    if (!option) continue;
+    option.hidden = option.disabled = false;
+    stormViews[id] = hash;
+  }
+}
+if (wash) {
+  for (const [id,when] of [['wash-low',1706996700000],['wash-peak',1707159329000]]) {
+    const option = byId(id);
+    if (!option) continue;
+    option.hidden = option.disabled = false;
+    stormViews[id] = '#view='+when+',4069,-4620,wx';
+  }
+}
+function describeHistory(data) {
+  if (!archiveNote || loadingArchive) return;
+  const flags = data.history || 0;
+  const site = String(data.station ?? '');
+  if (city.dataset.weather===String(flags) && city.dataset.station===site) return;
+  city.dataset.weather = String(flags);
+  city.dataset.station = site;
+  if (flags < 1) {
+    clock.title = 'Las Vegas local time';
+    archiveNote.hidden = !flags;
+    if (flags) archiveNote.textContent = flags === -1 ? 'Replay data unavailable. Showing simulated weather.' :
+      'No observations for this time and place. Showing simulated weather.';
+    return;
+  }
+  const station = ['HND','LAS','VGT','LSV','BVU'][data.station-27];
+  const sources = [];
+  if (flags & 1) sources.push(station ? 'near K'+station : 'station reports');
+  if (flags & 2) sources.push('NOAA radar');
+  if (flags & 4) sources.push('GOES-West clouds');
+  if (flags & 8) sources.push('USGS flow');
+  const note = 'Weather replay · '+sources.join(' · ');
+  if (archiveNote.textContent!==note) archiveNote.textContent=note;
+  archiveNote.hidden=false;
+  clock.title=note;
+}
 let lastReport = 0;
 weather.checked = false;
 weather.onchange = () => {
@@ -76,6 +164,89 @@ weather.onchange = () => {
   tell({ type: 'weather', enabled: weather.checked });
 };
 
+// The optional module lives on this site. Only an explicit check imports
+// it. A replay link carries neither consent nor an online observation.
+const gridOption = byId('grid-option'), noaa = byId('noaa'), gridTip = byId('grid-tip');
+const gridKey = document.documentElement.dataset.noaa;
+const offersGrid = gridOption && noaa && gridTip && /^[0-9a-f]{64}$/.test(gridKey) &&
+  /^[0-9a-f]{64}:[0-9a-f]{64}$/.test(observations);
+let grid, activation = 0, gridRevision = 0;
+function gridStatus(text) {
+  if (gridTip.textContent !== text) gridTip.textContent = text;
+  gridTip.hidden = !text;
+}
+function gridDelivery() {
+  const data = grid?.take();
+  if (data !== undefined) tell({type:'grid',grid:data,revision:++gridRevision});
+}
+function stopGrid() {
+  if (!offersGrid) return;
+  ++activation;
+  lastReport = 0;
+  noaa.checked = false;
+  grid?.stop();
+  gridDelivery();
+  gridStatus('');
+}
+function seekGrid() {
+  if (!noaa?.checked || !grid) return;
+  grid.seek();
+  gridDelivery();
+  gridStatus('Waiting for the selected time…');
+}
+function frameGrid(data, preview) {
+  if (!offersGrid || data.grid === undefined) return;
+  gridOption.hidden = false;
+  noaa.disabled = loadingArchive || !!data.history;
+  if (!noaa.checked) return;
+  if (noaa.disabled) { stopGrid(); return; }
+  if (!grid || document.hidden || activeSeek || data.grid < 0 || data.view > 1) return;
+  // A frame queued before a seek or a refresh cannot pair its values
+  // with a newer acquisition time.
+  if (data.gridRevision !== gridRevision) return;
+  grid.follow(data.now, !preview);
+  if (data.gridRevision !== gridRevision) return;
+  const {message,observation} = grid.state();
+  const parts = [];
+  if (message) parts.push(message);
+  if (observation) {
+    if ((data.grid & 2) && observation.radar) {
+      const rate = ((data.grid >>> 3) & 65535) / 100;
+      parts.push('MRMS ' + rate.toFixed(2) + ' mm/h · ' + reportTime.format(observation.radar*1000));
+    }
+    if ((data.grid & 4) && observation.cloud) {
+      const cover = (data.grid >>> 19) & 127;
+      parts.push('GOES-West ' + cover + '% cloud · ' + reportTime.format(observation.cloud*1000));
+    }
+    if (data.grid === 1) parts.push('No local reading');
+    if (data.grid === 0) parts.push('No valid NOAA data');
+  }
+  gridStatus(parts.join(' · ') || 'Checking NOAA…');
+}
+if (noaa) {
+  noaa.checked = false;
+  noaa.onchange = async () => {
+    if (!noaa.checked) { stopGrid(); return; }
+    if (!offersGrid || noaa.disabled || !layer) { noaa.checked=false; return; }
+    const id = ++activation;
+    lastReport = 0;
+    gridStatus('Loading NOAA…');
+    try {
+      if (!grid) {
+        const url = new URL('./weather-' + gridKey + '.js', import.meta.url);
+        const {weatherGrid} = await import(url);
+        if (id !== activation || !noaa.checked) return;
+        grid = weatherGrid({change:gridDelivery,createGridWorker:()=>new Worker(url,{type:'module'})});
+      }
+      seekGrid();
+    } catch {
+      if (id !== activation) return;
+      stopGrid();
+      gridStatus('The NOAA reader is unavailable.');
+    }
+  };
+}
+
 function notice(message, fatal = false) {
   clearTimeout(errorTimer);
   error.textContent = message;
@@ -83,6 +254,8 @@ function notice(message, fatal = false) {
   loading.hidden = true;
   if (fatal) {
     if (dialog?.open) dialog.close();
+    stopGrid();
+    if (noaa) noaa.disabled = true;
     worker.terminate();
     weather.disabled = true;
     enable(false);
@@ -94,6 +267,7 @@ function notice(message, fatal = false) {
 }
 
 function send(code, a, b = 0, time = performance.now()) {
+  if (code === 4 || code === 6) seekGrid();
   if ((code === 4 || code === 6) && (waiting || deferred)) cancelPending();
   // A left step can be clipped at the exact end of a linked west view.
   if ((code === 5 && a === 100) || (code === 1 && a < 1280)) entry = undefined;
@@ -105,12 +279,20 @@ function send(code, a, b = 0, time = performance.now()) {
 function linkedView() {
   const pattern = region ? /^#view=(\d{13}),([+-]?\d{1,5}),([+-]?\d{1,5})$/
     : /^#view=(\d{13}),(-1\d{4}|-?\d{1,4}),(-?\d{1,4})$/;
-  const match = pattern.exec(location.hash);
-  return match?.slice(1).map(Number);
+  const archive = location.hash.endsWith(',wx');
+  const match = pattern.exec(archive ? location.hash.slice(0,-3) : location.hash);
+  if (!match) return;
+  const view = match.slice(1).map(Number);
+  if (archive) view.push(1);
+  return view;
 }
 
 let entry = linkedView(), edgeLoad = false;
 let activeLink = !!entry;
+// The README can open the same one-time prompt as the toolbar. A link
+// still cannot download the region. A replay has its own map request.
+let offerOnArrival = region && !entry && new URL(location.href).searchParams.get('region') === 'full';
+const regionReady = byId('region-ready');
 
 function regionPending() {
   return region && (waiting === 6 || deferred?.required === 6);
@@ -140,8 +322,7 @@ if (region) {
   dialog.oncancel = e => { e.preventDefault(); cancel(); };
   byId('region-cancel').onclick = stopRegion.onclick = cancel;
   if (edgeButton) edgeButton.onclick = () => {
-    edgeButton.hidden = true;
-    if (layer < 6 && !regionPending()) navigate(null, 6);
+    if (layer < 6 && !waiting && !deferred) navigate(null, 6);
   };
   byId('region-load').onclick = () => {
     if (!dialog.open || !regionPending()) return;
@@ -227,6 +408,10 @@ function present(data) {
     zoom.setAttribute('aria-label', `Map zoom, ${lastZoom}%`);
   }
   layer = data.layer;
+  if (offerOnArrival) {
+    offerOnArrival = false;
+    if (maxLayer >= 6 && layer < 6) navigate(null, 6);
+  }
   if (layer === 6 && stopRegion && !stopRegion.hidden) {
     stopRegion.hidden = true;
     city.focus({ preventScroll: true });
@@ -243,10 +428,15 @@ function present(data) {
     if (waiting) loadDestination(waiting);
     else if (!deferred) loading.hidden = true;
   }
-  if (weather.checked && data.observed && lastReport !== data.observed) {
+  if (data.history && weather.checked) {
+    lastReport = 0;
+    if (weatherTip.textContent!==weatherOff) weatherTip.textContent=weatherOff;
+  } else if (weather.checked && data.observed && lastReport !== data.observed) {
     lastReport = data.observed;
     weatherTip.textContent = lastReport > 0
       ? 'NWS · KLAS observed ' + reportTime.format(lastReport) + '.'
+      : noaa?.checked ? (lastReport === -3 ? 'Choose Now for airport observations.'
+        : lastReport === -1 ? 'Checking KLAS.' : 'No recent KLAS report available.')
       : lastReport === -3 ? 'Preview uses simulated weather. Choose Now for airport observations.'
       : lastReport === -1 ? 'Checking KLAS. Showing simulated weather.'
       : 'No recent KLAS report available. Showing simulated weather.';
@@ -262,14 +452,13 @@ function present(data) {
   // continue west. Start the normal edge prefetch when the camera moves.
   const atEntry = data.view === 1 && data.x === entry?.[1] && data.y === entry?.[2];
   if (region && edgeButton && maxLayer >= 6) {
-    // Only a click and a subsequent confirmation can load the region.
-    // Let a drag end first, and leave replay links and tours undisturbed.
-    const atLimit = (layer >= 2 && data.y === -3328) ||
-      (layer >= 3 && (data.y === 4736 || data.x === 7226)) ||
-      (layer === 5 && data.x === -12486);
-    const show = layer < 6 && atLimit && data.place === 104 && !atEntry && !waiting &&
-      !deferred && !pointer && !edgeLoad && loading.hidden && error.hidden && !help.open;
-    if (edgeButton.hidden === show) edgeButton.hidden = !show;
+    // Keep the same space while an expansion is pending or complete.
+    // A null destination preserves the current camera and preview clock.
+    const loaded = layer === 6;
+    const blocked = !!waiting || !!deferred || edgeLoad;
+    if (edgeButton.hidden !== loaded) edgeButton.hidden = loaded;
+    if (edgeButton.disabled !== blocked) edgeButton.disabled = blocked;
+    if (regionReady && regionReady.hidden === loaded) regionReady.hidden = !loaded;
   }
   if (!atEntry && !waiting && !regionPending()) {
     if (data.y >= 1200 || data.x >= 3900) explore(3);
@@ -281,9 +470,13 @@ function present(data) {
       loadDestination(5);
     }
   }
+  worldPoint = data;
+  describeHistory(data);
   const minute = Math.floor(data.now / 60000);
   const preview = data.shift !== 0 || data.view === 1;
-  const mode = preview ? 'Preview' : 'Live';
+  frameGrid(data, preview);
+  const mode = data.history>0 ? 'Replay' : preview ? 'Preview' : 'Live';
+  if (!data.history && clock.title !== 'Las Vegas local time') clock.title = 'Las Vegas local time';
   if (minute !== lastMinute || status.textContent !== mode) {
     clock.dateTime = new Date(data.now).toISOString();
     clock.textContent = (preview ? previewDate : format).format(data.now);
@@ -291,7 +484,7 @@ function present(data) {
     lastMinute = minute;
   }
   if (status.textContent !== mode) {
-    status.dataset.state = mode.toLowerCase();
+    status.dataset.state = preview ? 'preview' : 'live';
     status.textContent = mode;
     byId('live').hidden = !preview;
   }
@@ -318,7 +511,7 @@ function present(data) {
   if (city.dataset.walls !== String(walls)) {
     city.dataset.walls = walls;
     if (walls) byId('wall-tip').textContent = [
-      '', 'West wall loaded.', 'East wall loaded.', 'Both walls loaded.'
+      '', 'West wall loaded.', 'East wall loaded. The west loop continues.', 'Both walls loaded.'
     ][walls] + ' Files stay on this device.';
   }
   if (data.walls & 4) notice('Invalid tower pack. The affected wall kept its previous display.');
@@ -335,6 +528,13 @@ function present(data) {
 }
 
 worker.onmessage = ({ data }) => {
+  if (data.type === 'observations') {
+    loadingArchive = !!data.loading;
+    if (loadingArchive) notice('Loading weather replay…');
+    else if (data.missing) notice('Weather data unavailable. Showing the scene without observations.');
+    else if (error.textContent === 'Loading weather replay…') error.hidden = true;
+    return;
+  }
   if (data.type === 'bepis') byId('bepis-guide').hidden = false;
   if (data.type === 'frame') present(data);
   if (data.type === 'zoom-unavailable' && loading.hidden && !dialog?.open) {
@@ -375,9 +575,11 @@ worker.onmessage = ({ data }) => {
 worker.onerror = () => notice('The city worker stopped. Reload in a current browser to retry.', true);
 const canvas = city.transferControlToOffscreen?.();
 worker.postMessage({ type: 'start', canvas, edition, illustrated, region: region && '20261228b',
-  lots: lotEdition, details: detailEdition,
+  lots: lotEdition, details: detailEdition, streets: streetEdition, priorStreets, infill: infillEdition,
+  relief: region && regionVersion === '20261228c' ? document.documentElement.dataset.relief : undefined,
+  roofs: colorEdition, cityHomes: cityEdition, cityPavement: pavementEdition, cityGround: groundEdition, build: revision,
   supplements: region && regionVersion === '20261228c' ? regionVersion : undefined,
-  hidden: document.hidden, view: entry }, canvas ? [canvas] : []);
+  hidden: document.hidden, observations, wash, view: entry }, canvas ? [canvas] : []);
 
 function cancelPointer() {
   if (!pointer) return;
@@ -417,7 +619,10 @@ city.addEventListener('pointercancel', cancelPointer);
 city.addEventListener('lostpointercapture', cancelPointer);
 window.addEventListener('blur', cancelPointer);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) cancelPointer();
+  if (document.hidden) {
+    grid?.cancel();
+    cancelPointer();
+  }
   tell({ type: 'visibility', hidden: document.hidden });
 });
 
@@ -463,6 +668,8 @@ function openReplay() {
   cancelPointer();
   releaseSeek();
   cancelPending();
+  if (view[3] === 1) stopGrid();
+  else seekGrid();
   entry = view;
   activeLink = true;
   tell({ type: 'view', view });
@@ -493,7 +700,6 @@ picker.onchange = () => {
   send(6, 60 * h + m);
 };
 picker.onblur = () => { lastMinute = undefined; };
-byId('home').onclick = () => navigate(10);
 // Native clicks cover touch, mouse, keyboard and assistive activation.
 // Leave the time keys and browser zoom shortcuts alone.
 if (zoom) {
@@ -501,7 +707,44 @@ if (zoom) {
   byId('zoom-reset').onclick = () => send(7, 0);
   byId('zoom-out').onclick = () => send(7, -1);
 }
+byId('home').onclick = () => navigate(10);
+// Only an explicit selection leaves the city. At the south end of
+// the valley, offer the same stretch of pavement across the old limit.
+function driveLink() {
+  const ms = worldPoint?.now ?? Date.parse(clock.dateTime);
+  const atJean = Math.abs(Number(city.dataset.x) - 12425) < 1080 && Number(city.dataset.y) >= 18500;
+  const start = atJean ? 42240000 : 0;
+  return ms >= 1577865600000 && ms < 4102387200000 ? './drive/#drive=' + [ms, start, 7000].join(',') + archiveSuffix() : './drive/';
+}
+const archiveSuffix = () => worldPoint?.history>0 ? ',wx' : '';
+function globeLink() {
+  const f = worldPoint;
+  if (!Number.isInteger(f?.lat) || !Number.isInteger(f?.lon)) return './earth/';
+  return './earth/#view='+[f.now,f.lat,f.lon,450000,1].join(',');
+}
+const laLink = () => worldPoint ? './la/#view='+worldPoint.now+',0,0,3300'+archiveSuffix() : './la/';
+for (const [key,link] of [['earth',globeLink],['la',laLink]]) {
+  const anchor = byId(key);
+  if (anchor) anchor.onclick = () => { anchor.href = link(); };
+}
+const tripLink = byId('drive');
+if (tripLink) tripLink.onclick = () => { tripLink.href = driveLink(); };
 place.onchange = () => {
+  if (observations && Object.hasOwn(stormViews,place.value)) {
+    stopGrid();
+    const hash = stormViews[place.value];
+    place.value = '';
+    if (location.hash === hash) openReplay();
+    else location.hash = hash;
+    city.focus({ preventScroll: true });
+    return;
+  }
+  if (['drive','earth','la'].includes(place.value)) {
+    const link = place.value === 'drive' ? driveLink() : place.value === 'la' ? laLink() : globeLink();
+    place.value = '';
+    location.assign(link);
+    return;
+  }
   const chosen = destinations.find(row => row[0] === Number(place.value));
   if (chosen) navigate(chosen[0], chosen[2]);
   place.value = '';

@@ -1,0 +1,223 @@
+namespace projector
+
+// HDF5 metadata checksum (little-endian lookup3). Only the arithmetic
+// in this checksum wraps. Object lengths and offsets stay checked.
+@overflow(wrap)
+fn goes_hash(b:[u8])->u32 {
+    let a=0xdeadbeefu32+b.len().to_u32()
+    let c=a
+    let d=a
+    let p=0u64
+    while b.len()-p>12 {
+        a+=std.bytes.load_u32_le(b,p)
+        c+=std.bytes.load_u32_le(b,p+4)
+        d+=std.bytes.load_u32_le(b,p+8)
+        a=(a-d)^d.rotate_left(4);d+=c
+        c=(c-a)^a.rotate_left(6);a+=d
+        d=(d-c)^c.rotate_left(8);c+=a
+        a=(a-d)^d.rotate_left(16);d+=c
+        c=(c-a)^a.rotate_left(19);a+=d
+        d=(d-c)^c.rotate_left(4);c+=a
+        p+=12
+    }
+    if p==b.len() {return d}
+    for i in 0u64..b.len()-p {
+        let v=b[p+i].to_u32()<<(8*(i%4)).to_u32()
+        if i<4 {a+=v} else if i<8 {c+=v} else {d+=v}
+    }
+    d=(d^c)-c.rotate_left(14)
+    a=(a^d)-d.rotate_left(11)
+    c=(c^a)-a.rotate_left(25)
+    d=(d^c)-c.rotate_left(16)
+    a=(a^d)-d.rotate_left(4)
+    c=(c^a)-a.rotate_left(14)
+    (d^c)-c.rotate_left(24)
+}
+
+priv fn goes_verified(b:[u8],tag:str)->bool {
+    if b.len()<tag.len()+4 || !goes_text(b,0,tag) {return false}
+    let last=b.len()-4
+    goes_hash(b[..last])==std.bytes.load_u32_le(b,last)
+}
+
+fn goes_u16(b:[u8],at:u64)->u64 {std.bytes.load_u16_le(b,at).to_u64()}
+fn goes_u32(b:[u8],at:u64)->u64 {std.bytes.load_u32_le(b,at).to_u64()}
+fn goes_u64(b:[u8],at:u64)->u64 {std.bytes.load_u64_le(b,at)}
+
+// Absolute offsets into the packed cache, never raw HDF5 offsets.
+struct GoesNames {
+    records:[GoesSpan;96]=[GoesSpan{};96],count:u64=0
+}
+struct GoesObject {
+    flags:u8=0,fields:[GoesSpan;22]=[GoesSpan{};22],attrs:GoesNames=GoesNames{}
+}
+
+// Only v2 object headers and their observed continuation messages.
+fn goes_header(mut g:NoaaGoes,at:u64,mut obj:GoesObject)->bool {
+    let p=goes_get(mut g,at,28,4096)
+    if p==GOES_MISS {return false}
+    let flags=g.data[p+5]
+    if !goes_text(g.data,p,"OHDR") || g.data[p+4]!=2 ||
+            (flags!=12 && flags!=13 && flags!=44 && flags!=45) {return false}
+    obj.flags=flags
+    let prefix=if flags&32!=0 {22u64} else {6}
+    let wide=flags&1!=0
+    let first=prefix+(if wide {2u64} else {1})
+    let n=if wide {goes_u16(g.data,p+prefix)} else {g.data[p+prefix].to_u64()}
+    let blocks=[GoesSpan{};8]
+    blocks[0]=GoesSpan{at:at,size:first+n+4}
+    let count=1u64
+    let i=0u64
+    while i<count {
+        let size=blocks[i].size
+        let pos=if i==0 {first} else {4}
+        if size<pos+4 || size>4096 {return false}
+        let base=goes_get(mut g,blocks[i].at,size,0)
+        if base==GOES_MISS {return false}
+        let data=g.data[base..base+size]
+        if !goes_verified(data,if i==0 {"OHDR"} else {"OCHK"}) {return false}
+        while pos+6<=size-4 {
+            let id=data[pos].to_u64()
+            let len=goes_u16(data,pos+1)
+            let mode=data[pos+3]
+            pos+=6
+            if (mode!=0 && mode!=1 && mode!=4) || pos+len>size-4 {return false}
+            let span=GoesSpan{at:base+pos,size:len}
+            if id==12 {
+                if obj.attrs.count>=96 {return false}
+                obj.attrs.records[obj.attrs.count]=span
+                obj.attrs.count+=1
+            } else if id==16 {
+                if len!=16 || count>=8 {return false}
+                blocks[count]=GoesSpan{at:goes_u64(data,pos),size:goes_u64(data,pos+8)}
+                count+=1
+            } else if id!=0 {
+                if (id!=1 && id!=2 && id!=3 && id!=5 && id!=8 && id!=10 && id!=11 && id!=21) ||
+                        obj.fields[id].at!=0 {return false}
+                obj.fields[id]=span
+            }
+            pos+=len
+        }
+        i+=1
+    }
+    true
+}
+
+// Dense names use a v2 B-tree of at most one internal level. Collect
+// only referenced records, never a byte search through stale heap space.
+struct GoesIndex {items:[u64;96]=[0u64;96],count:u64=0}
+priv fn goes_index(mut g:NoaaGoes,at:u64,links:bool,total:u64,mut index:GoesIndex)->bool {
+    let base=goes_get(mut g,at,38,0)
+    if base==GOES_MISS {return false}
+    let b=g.data[base..base+38]
+    let kind=if links {5u8} else {8}
+    let stride=if links {11u64} else {17}
+    let depth=goes_u16(b,12)
+    if !goes_verified(b,"BTHD") || b[4]!=0 || b[5]!=kind || goes_u32(b,6)!=512 ||
+            goes_u16(b,10)!=stride || depth>1 || goes_u64(b,26)!=total {return false}
+    let nodes=[GoesSpan{};5]
+    nodes[0]=GoesSpan{at:goes_u64(b,16),size:goes_u16(b,24)}
+    let used=1u64
+    let i=0u64
+    while i<used {
+        let internal=i==0 && depth==1
+        let n=nodes[i].size
+        let end=6+n*stride
+        let size=end+4+(if internal {9*(n+1)} else {0})
+        if n==0 || size>512 || n>total-index.count || (internal && n>3) {return false}
+        let p=goes_get(mut g,nodes[i].at,size,0)
+        if p==GOES_MISS {return false}
+        let block=g.data[p..p+size]
+        if !goes_verified(block,if internal {"BTIN"} else {"BTLF"}) ||
+                block[4]!=0 || block[5]!=kind {return false}
+        for j in 0u64..n {
+            index.items[index.count]=p+6+j*stride
+            index.count+=1
+        }
+        if internal {
+            for j in 0u64..n+1 {
+                let q=end+9*j
+                nodes[used]=GoesSpan{at:goes_u64(block,q),size:block[q+8].to_u64()}
+                used+=1
+            }
+        }
+        i+=1
+    }
+    index.count==total
+}
+
+// One bounded, two-row fractal heap, managed records only. For FHDB
+// checksums the checksum field itself must be treated as four zeroes.
+priv fn goes_block(mut g:NoaaGoes,at:u64,heap:u64,num:u64,links:bool)->u64 {
+    let head=if links {17u64} else {18}
+    let size=if links {512u64} else {1024}
+    let p=goes_get(mut g,at,size,0)
+    if p==GOES_MISS {return GOES_MISS}
+    let b=g.data[p..p+size]
+    if !goes_text(b,0,"FHDB") || b[4]!=0 || goes_u64(b,5)!=heap ||
+            goes_u32(b,13)!=num*size || (!links && b[17]!=0) {return GOES_MISS}
+    let copy=[0u8;1024]
+    let _=std.slice.copy_from(mut copy[..size],b)
+    for i in 0u64..4 {copy[head+i]=0}
+    if goes_hash(copy[..size])!=std.bytes.load_u32_le(b,head) {return GOES_MISS}
+    p
+}
+
+fn goes_dense(mut g:NoaaGoes,info:GoesSpan,links:bool,mut names:GoesNames)->bool {
+    let pos=if links {10u64} else {4}
+    if info.size!=pos+24 || g.data[info.at]!=0 || g.data[info.at+1]!=3 {return false}
+    let at=goes_u64(g.data,info.at+pos)
+    let tree=goes_u64(g.data,info.at+pos+8)
+    if at==GOES_ABSENT && tree==GOES_ABSENT && !links {return true}
+    let base=goes_get(mut g,at,146,0)
+    if base==GOES_MISS {return false}
+    let b=g.data[base..base+146]
+    let width=if links {4u64} else {5}
+    let size=if links {512u64} else {1024}
+    let head=13+width
+    let total=goes_u64(b,70)
+    let rows=goes_u16(b,140)
+    let root=goes_u64(b,132)
+    if !goes_verified(b,"FRHP") || b[4]!=0 || goes_u16(b,5)!=width+3 || goes_u16(b,7)!=0 ||
+            b[9]!=2 || goes_u16(b,110)!=4 || goes_u64(b,112)!=size || goes_u64(b,120)!=65536 ||
+            goes_u16(b,128)!=width*8 || total==0 || total>96-names.count || rows>2 {return false}
+    let addresses=[GOES_ABSENT;8]
+    let pages=1u64
+    if rows==0 {addresses[0]=root} else {
+        let n=head+32*rows+4
+        let p=goes_get(mut g,root,n,0)
+        if p==GOES_MISS {return false}
+        let page=g.data[p..p+n]
+        if !goes_verified(page,"FHIB") || page[4]!=0 || goes_u64(page,5)!=at {return false}
+        for j in 13u64..head {if page[j]!=0 {return false}}
+        pages=4*rows
+        for j in 0u64..pages {addresses[j]=goes_u64(page,head+8*j)}
+    }
+    let index=GoesIndex{}
+    if !goes_index(mut g,tree,links,total,mut index) {return false}
+    let blocks=[GOES_MISS;8]
+    for i in 0u64..index.count {
+        let r=index.items[i]
+        let p=if links {r+4} else {r}
+        let offset=goes_u32(g.data,p+1)
+        let len=goes_u16(g.data,p+1+width)
+        let num=offset/size
+        let begin=offset%size
+        if g.data[p]!=0 || (!links && (g.data[r+5]!=0 || g.data[r+8]!=0)) ||
+                num>=pages || begin<head+4 || len==0 || begin+len>size {return false}
+        if blocks[num]==GOES_MISS {
+            blocks[num]=goes_block(mut g,addresses[num],at,num,links)
+            if blocks[num]==GOES_MISS {return false}
+        }
+        let start=blocks[num]+begin
+        let item=g.data[start..start+len]
+        if (links && len<12) || (!links && len<10) {return false}
+        let first=if links {11u64} else {9}
+        let end=if links {11+item[10].to_u64()} else {8+goes_u16(item,2)}
+        let hash=if links {r} else {r+13}
+        if end<=first || end>len || goes_hash(item[first..end])!=std.bytes.load_u32_le(g.data,hash) {return false}
+        names.records[names.count]=GoesSpan{at:start,size:len}
+        names.count+=1
+    }
+    true
+}

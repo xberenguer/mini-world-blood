@@ -1,0 +1,93 @@
+namespace projector
+
+// 2021-12-31 20:00 PST is a documented weather cancellation. KLAS
+// at 19:56 reported 32018G29KT. Its gust alone cannot establish that
+// other performances stopped. See docs/BELLAGIOWIND.md.
+const BELLAGIO_NYE:i64=1641009600000
+const BELLAGIO_REPORT:i64=BELLAGIO_NYE-240000
+const BELLAGIO_LIMIT:i32=22
+
+// Reserve the unprojected wind fields of an interpolated Vegas sky for
+// this nearby station. The ordinary capped drift and rain stay untouched.
+// All cameras that can see this lake are within 8 km of LAS. At launch
+// use only evidence then available, so a new report cannot turn an
+// ongoing performance off or restart it partway through the slot.
+fn bellagio_signal(book:RegionBook,local:RegionAir,ms:i64)->RegionReport {
+    if local.confidence<256 || local.range_m<0 || local.range_m>8000 ||
+            local.site>=REGION_SITES || REGION_SOURCES[local.site].0!="LAS" {return RegionReport{}}
+    let start=ms
+    if ms%900000<210000 {
+        let age=show_age(vegas_date(ms),ms)
+        if age>=0 {start=ms-age}
+    }
+    let s=region_latest(book,local.site,start)
+    if s.at<=0 || start-s.at>3600000 || s.direction<0 {return RegionReport{}}
+    if s.knots>=BELLAGIO_LIMIT || (s.at==BELLAGIO_REPORT &&
+            s.direction==320 && s.knots==18 && s.gust==29) {return s}
+    RegionReport{}
+}
+
+fn bellagio_chop(sky:Conditions,ms:i64)->bool {
+    sky.interpolated && sky.speed>=18 && vegas_fresh(sky.at,ms) &&
+        (sky.speed>=BELLAGIO_LIMIT || (sky.speed==18 && sky.direction==320 &&
+            sky.at==BELLAGIO_REPORT && ms-BELLAGIO_REPORT<=3600000))
+}
+
+fn bellagio_hold(sky:Conditions,start:i64,age:i64)->bool {
+    bellagio_chop(sky,start+age) && (sky.speed>=BELLAGIO_LIMIT || start==BELLAGIO_NYE)
+}
+
+// Small broken crests travel downwind. Compress the north-south
+// projection after rotating into the lake plane. The daytime water
+// colour test leaves dark pipes and the bank alone at every exposure.
+priv fn bellagio_crests(mut out:[u32],day:[u32],sky:Conditions,ms:i64,light:i32) {
+    if out.len()!=1280*832 || day.len()!=out.len() {return}
+    let a=sky.direction.to_f64()*std.f64.PI/180.0
+    let c=std.f64.cos(a)
+    let s=std.f64.sin(a)
+    let x=0.71*(c-s)
+    let y=0.71*(c+s)
+    let step=std.num.min(34,sky.speed).to_f64()/22000.0
+    let pale=twilight(0xc7e1e5,0x83bedb,light.to_u32())
+    let warm=twilight(0xd9e6e0,0xffc481,light.to_u32())
+    for i in 0i32..164 {
+        let seed=auto_seed(2021,i)
+        let span=2700+seed%1100
+        let u=((ms%(2*span).to_i64()).to_i32()+1073*i)%(2*span)-span
+        let q=u.to_f64()*step
+        let xx=(813+seed%79).to_f64()+x*q
+        let yy=(528+seed/79%63).to_f64()+y*q*0.69
+        let hue=if seed%3==2 {warm} else {pale}
+        let peak=std.num.min(179,(span-std.i32.abs(u))/10)
+        for d in -3i32..=3 {
+            let px=xx-d.to_f64()*y
+            let py=yy+d.to_f64()*x*0.69
+            let fx=((px-px.to_i32().to_f64())*256.0).to_i32()
+            let fy=((py-py.to_i32().to_f64())*256.0).to_i32()
+            let weight=peak*(4-std.i32.abs(d))/4
+            for j in 0i32..2 {
+                let dy=py.to_i32()+j
+                let row=weight*(if j==0 {256-fy} else {fy})
+                for h in 0i32..2 {
+                    let dx=px.to_i32()+h
+                    let w=(row*(if h==0 {256-fx} else {fx}))>>16
+                    if w<1 || !show_water(dx,dy) {continue}
+                    let k=(dy*1280+dx).to_u64()
+                    let tone=day[k]
+                    let r=((tone>>16)&255).to_i32()
+                    let g=((tone>>8)&255).to_i32()
+                    let b=(tone&255).to_i32()
+                    if g-r<14 || b-r<14 || g+b<92 || std.i32.abs(g-b)>=55 {continue}
+                    out[k]=twilight(hue,out[k],w.to_u32())
+                }
+            }
+        }
+    }
+}
+
+fn bellagio_lake(mut out:[u32],day:[u32],ms:i64,t:VegasTime,sky:Conditions,clip:PlateClip) {
+    if clip.left<894 && clip.right>812 && clip.top<593 && clip.bottom>526 &&
+            bellagio_chop(sky,ms) {bellagio_crests(mut out,day,sky,ms,t.daylight)}
+    let age=show_age(t,ms)
+    if age>0 && !above_lake(clip.bottom*2,sky) {bellagio_jets(mut out,age,t.daylight,sky,ms-age)}
+}

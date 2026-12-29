@@ -11,7 +11,11 @@ import re
 import struct
 
 import osmium
-import valley_roads as base
+
+if __package__:
+    from . import valley_roads as base
+else:
+    import valley_roads as base
 
 
 TYPES = ("residential", "unclassified", "living_street", "service")
@@ -25,7 +29,13 @@ EXCLUDE = {"no", "military", "private", "emergency", "delivery", "agricultural",
            "forestry", "customers", "permit"}
 
 
-def selected(way):
+def exposed(t):
+    if t.get("surface") not in PAVED or t.get("location") in ("underground", "indoor", "underwater"):
+        return False
+    return all(t.get(k, "no") in ("no", "0", "false") for k in ("tunnel", "indoor", "covered", "area"))
+
+
+def selected(way, *, subdivisions=False):
     t = way.tags
     h, name = t["highway"], t.get("name", "").strip()
     if h not in TYPES or (h == "service" and not name):
@@ -36,11 +46,14 @@ def selected(way):
         return False
     if h == "unclassified" and name in base.HARBOR and t.get("surface") == "asphalt":
         return False
-    if t.get("surface") not in PAVED or t.get("location") in ("underground", "indoor", "underwater"):
+    if not exposed(t):
         return False
-    if any(t.get(k, "no") not in ("no", "0", "false") for k in ("tunnel", "indoor", "covered", "area")):
-        return False
-    return not any(t.get(k) in EXCLUDE for k in ("access", "motor_vehicle", "vehicle", "motorcar"))
+    restrictions = {t.get(k) for k in ("access", "motor_vehicle", "vehicle", "motorcar")} & EXCLUDE
+    if subdivisions:
+        # A mapped street can exist behind a gate. Keep this separate
+        # from the original selection and from any notion of permission.
+        return h != "service" and restrictions == {"private"}
+    return not restrictions
 
 
 # A gate restricts who can enter the street. The road is still visible.
@@ -75,13 +88,7 @@ def add_street(bins, tags, points):
     h = tags.get("highway")
     # Only the width comes from the mapped class. Non-public roads stay
     # in the local surface pass, including the few private collectors.
-    dm, basis = base.width(tags, base.HIGHWAYS.get(h, 1))
-    if basis == "class width" and h in ("service", "living_street"):
-        dm = min(dm, 50)
-    bridge = tags.get("bridge", "no") not in ("no", "0", "false", "low_water_crossing")
-    layer = tags.get("layer", "")
-    layer = int(layer) if re.fullmatch(r"-?\d{1,2}", layer) else int(bridge)
-    flags = max(-5, min(6, layer)) + 8 + 16 * bridge
+    dm, basis, flags = stroke(tags, base.HIGHWAYS.get(h, 1))
     start, hits = None, 0
     for end in points:
         if start is not None and end is not None and not interior(start, end):
@@ -98,19 +105,51 @@ def interior(a, b):
             TOP * Q + pad <= min(a[1], b[1]) and max(a[1], b[1]) < BOTTOM * Q - pad)
 
 
-def streets(pbf, residences=False):
+def ways(pbf, extra=()):
     with pbf.open("rb") as source:
         if hashlib.file_digest(source, "sha256").hexdigest() != base.SHA:
             raise ValueError("Expected the pinned 2026-12-26 Nevada PBF")
     reader = osmium.FileProcessor(pbf, osmium.osm.NODE | osmium.osm.WAY,
                                   thread_pool=osmium.io.ThreadPool(1))
     reader.with_locations("sparse_mem_array").with_filter(osmium.filter.EntityFilter(osmium.osm.WAY))
-    types = sorted(set(TYPES) | ACCESS_CLASSES) if residences else TYPES
-    reader.with_filter(osmium.filter.TagFilter(*[("highway", h) for h in types]))
+    reader.with_filter(osmium.filter.TagFilter(*[("highway", h) for h in TYPES], *extra))
+    return reader
+
+
+def stroke(tags, rank=1):
+    dm, basis = base.width(tags, rank)
+    if basis == "class width" and tags["highway"] in ("service", "living_street"):
+        dm = min(dm, 50)
+    bridge = tags.get("bridge", "no") not in ("no", "0", "false", "low_water_crossing")
+    layer = tags.get("layer", "")
+    layer = int(layer) if re.fullmatch(r"-?\d{1,2}", layer) else int(bridge)
+    flags = max(-5, min(6, layer)) + 8 + 16 * bridge
+    return dm, basis, flags
+
+
+def edges(way):
+    start = None
+    for node in way.nodes:
+        end = base.xy(node) if node.location.valid() else None
+        if start is not None and end is not None and not interior(start, end):
+            yield start, end
+        start = end
+
+
+def clear_city(bins):
+    for i, section in enumerate(bins):
+        x = base.LEFT + i % base.COLS * base.SIDE
+        y = base.TOP + i // base.COLS * base.SIDE
+        if LEFT <= x <= RIGHT - base.SIDE and TOP <= y <= BOTTOM - base.SIDE:
+            section.clear()
+
+
+def streets(pbf, residences=False):
     bins = [[] for _ in range(base.COLS * base.ROWS)]
     restricted = [[] for _ in bins] if residences else None
+    extra = [("highway", h) for h in sorted(ACCESS_CLASSES - set(TYPES))] if residences else ()
     kinds, widths = Counter(), Counter()
-    for way in reader:
+    for way in ways(pbf, extra):
         public = selected(way)
         if not public and not (residences and residential_surface(way.tags)):
             continue
@@ -120,11 +159,7 @@ def streets(pbf, residences=False):
             h = way.tags["highway"]
             kinds[h if public else "private " + h] += 1
             widths[basis] += 1
-    for i, section in enumerate(bins):
-        x = base.LEFT + i % base.COLS * base.SIDE
-        y = base.TOP + i // base.COLS * base.SIDE
-        if LEFT <= x <= RIGHT - base.SIDE and TOP <= y <= BOTTOM - base.SIDE:
-            section.clear()
+    clear_city(bins)
     print("candidate ways including fringe", dict(kinds), dict(widths))
     for x, y, expected in [(-8704, -1024, 499), (6144, 768, 492), (-768, -2560, 133),
                            (-3072, 5632, 29), (5632, 4608, 8), (6656, 10240, 0)]:
@@ -134,11 +169,9 @@ def streets(pbf, residences=False):
     if residences:
         # Preserve the complete public edition as a checked subset of
         # the merged sections. No traffic or lamp index changes owners.
+        clear_city(restricted)
         for i, section in enumerate(restricted):
-            x = base.LEFT + i % base.COLS * base.SIDE
-            y = base.TOP + i // base.COLS * base.SIDE
-            if not (LEFT <= x <= RIGHT - base.SIDE and TOP <= y <= BOTTOM - base.SIDE):
-                bins[i].extend(section)
+            bins[i].extend(section)
     return bins
 
 

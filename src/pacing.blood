@@ -1,40 +1,50 @@
 namespace projector
 
-// GDK 4.24. Only count frames the compositor reports as presented.
+// Only completed frames with a presentation timestamp can count.
+// The result enum is optional. Resolve its one fixed accessor once on
+// Linux (RTLD_DEFAULT) instead of requiring GDK 4.24 just to start.
 // A source tick, submission or empty refresh is not evidence of presentation.
 extern service Monitor {
     fn first(c:u64)->i64 = "gdk_frame_clock_get_history_start"
     fn timing(c:u64,n:i64)->u64 = "gdk_frame_clock_get_timings"
     fn complete(t:u64)->i32 = "gdk_frame_timings_get_complete"
-    fn result(t:u64)->i32 = "gdk_frame_timings_get_result"
+    fn lookup(handle:u64,name:std.ffi.CStr)->u64 = "dlsym"
     fn time(t:u64)->i64 = "gdk_frame_timings_get_presentation_time"
+    @indirect fn result(fp:u64,t:u64)->i32
 }
 struct Pacing {
     read:i64=0, first:i64=0, last:i64=0, shown:i32=0, drops:i32=0,
-    gaps:i32=0, worst:i64=0, count:i32=0, logged:bool=false
+    gaps:i32=0, worst:i64=0, count:i32=0, logged:bool=false, accessor:u64=0
+}
+priv fn record_presentation(mut stats:Pacing,result:i32,now:i64) {
+    if stats.accessor!=0 {
+        if result==5 {stats.drops=stats.drops+1}
+        if result!=6 {return}
+    }
+    if now<=stats.last {return}
+    if stats.first==0 {stats.first=now}
+    if stats.last>0 {
+        let diff=now-stats.last
+        stats.worst=std.num.max(stats.worst,diff)
+        if diff>25000 {stats.gaps=stats.gaps+1}
+    }
+    stats.shown=stats.shown+1
+    stats.last=now
 }
 fn record_frame(mut stats:Pacing,clock:u64,counter:i64) needs {Monitor,std.sys.Stdio} {
     if stats.logged {return}
-    if stats.count==0 {stats.read=counter}
+    if stats.count==0 {
+        stats.read=counter
+        stats.accessor=Monitor.lookup(0,c"gdk_frame_timings_get_result")
+    }
     stats.count=stats.count+1
     stats.read=std.num.max(stats.read,Monitor.first(clock))
     while stats.read<counter {
         let frame=Monitor.timing(clock,stats.read)
         if frame==0 {stats.read=stats.read+1;continue}
         if Monitor.complete(frame)==0 {break}
-        let result=Monitor.result(frame)
-        if result==5 {stats.drops=stats.drops+1}
-        if result==6 && Monitor.time(frame)>0 {
-            let now=Monitor.time(frame)
-            if stats.first==0 {stats.first=now}
-            if stats.last>0 {
-                let diff=now-stats.last
-                stats.worst=std.num.max(stats.worst,diff)
-                if diff>25000 {stats.gaps=stats.gaps+1}
-            }
-            stats.shown=stats.shown+1
-            stats.last=now
-        }
+        let result=if stats.accessor==0 {0i32} else {Monitor.result(stats.accessor,frame)}
+        record_presentation(mut stats,result,Monitor.time(frame))
         stats.read=stats.read+1
     }
     if stats.count>=360 {
@@ -42,7 +52,28 @@ fn record_frame(mut stats:Pacing,clock:u64,counter:i64) needs {Monitor,std.sys.S
         let duration=stats.last-stats.first
         if duration>0 {
             let fps=(stats.shown-1).to_i64()*100000000/duration
+            if stats.accessor==0 {
+                std.sys.Stdio.eprintln("GDK timed ${stats.shown} presentations over ${duration} us, FPS x 100 = ${fps}, discards unavailable, gaps over 25 ms ${stats.gaps}, worst ${stats.worst} us")
+                return
+            }
             std.sys.Stdio.eprintln("GDK confirmed ${stats.shown} presentations over ${duration} us, FPS x 100 = ${fps}, discarded ${stats.drops}, gaps over 25 ms ${stats.gaps}, worst ${stats.worst} us")
         } else {std.sys.Stdio.eprintln("No confirmed presentation rate available")}
     }
+}
+
+test "GDK before 4.24 records positive presentation times without inferring drops" {
+    let s=Pacing{}
+    record_presentation(mut s,0,0)
+    assert s.shown==0
+    for t in [100i64,100,50,25100,50101] {record_presentation(mut s,0,t)}
+    assert s.first==100 && s.last==50101 && s.shown==3 && s.drops==0
+    assert s.gaps==1 && s.worst==25001
+}
+test "GDK result excludes unpresented frames and counts only confirmed discards" {
+    let s=Pacing{accessor:1}
+    for r in 0i32..6 {record_presentation(mut s,r,100)}
+    record_presentation(mut s,6,0)
+    assert s.drops==1 && s.shown==0
+    record_presentation(mut s,6,500)
+    assert s.drops==1 && s.shown==1 && s.first==500 && s.last==500
 }

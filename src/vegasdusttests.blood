@@ -1,0 +1,82 @@
+namespace projector
+
+// Exercise replay selection with a synthetic direct observation.
+priv fn vegas_dust_fixture()->RegionBook {
+    let book=region_book()
+    let r=RegionReport{at:1700000000000,knots:36,gust:53,direction:220,feet_visibility:15840,dust:true}
+    assert region_add(mut book,28,r)
+    book
+}
+
+test "Vegas dust requires the selected instant, station and camera, then restores a held crop" {
+    let book=vegas_dust_fixture()
+    let p=Pan{x:2543,y:2342,extended:true}
+    let ms=1700001200000i64
+    let real=ms+7200000
+    let dial=CityDial{replay: -7200000}
+    let sky=vegas_select(book,[],p,real,ms,dial,true,Conditions{})
+    assert sky.source.site==28 && sky.dust.sampled==ms && sky.dust.flow.amount>0.5
+    let cache=projection_cache()
+    cache.far=true
+    vegas_dust_select(mut cache,sky,p,real,ms,dial)
+    assert !cache.far && cache.south.dust==sky.dust.flow
+    for k in 0i32..8 {
+        let pan=p
+        let clock=dial
+        let sample=sky
+        if k==0 {sample=VegasSky{}}
+        if k==1 {clock.running=true}
+        if k==2 {pan.x+=1}
+        if k==3 {sample.dust.sampled+=1}
+        if k==4 {sample.source.at-=1}
+        if k==5 {sample.source.site=REGION_SITES}
+        if k==6 {sample.source.site=27}
+        if k==7 {sample.source.at-=1;sample.sky.at-=1}
+        cache.far=true
+        vegas_dust_select(mut cache,sample,pan,real,ms,clock)
+        assert !cache.far && cache.south.dust.amount==0.0
+        vegas_dust_select(mut cache,sky,p,real,ms,dial)
+        assert cache.south.dust==sky.dust.flow
+    }
+    assert vegas_select(book,[],p,real,ms,dial,false,Conditions{})==VegasSky{}
+    assert vegas_select(book,[],Pan{},ms,ms,CityDial{},true,Conditions{}).dust==VegasDust{}
+    let clear=RegionReport{at:ms,feet_visibility:52800}
+    assert region_add(mut book,28,clear)
+    assert vegas_select(book,[],p,real,ms,dial,true,Conditions{}).dust==VegasDust{}
+}
+
+test "Vegas dust protects all half-shift taps of both roof layers" {
+    let p=Pan{x:2543,y:2343,extended:true}
+    let ms=1700001200000i64
+    let sky=vegas_select(vegas_dust_fixture(),[],p,ms,ms,CityDial{},true,Conditions{})
+    let map=no_extension()
+    map.dust=sky.dust.flow
+    let view=Vec.filled(1280*832,0x181820u32)
+    let sun=Vec.filled(SOLAR_BASE,15u8)
+    sun[0]=83;sun[1]=85;sun[2]=78;sun[3]=49
+    sun[4]=23;sun[5]=0;sun[6]=0;sun[7]=0
+    // An original, closed tile at (640,416), followed 32 samples east
+    // by an elevated house that postdates the original receiver mask.
+    let x=p.x/2+640
+    let y=p.y/2+416
+    let index=33+2*((y-NORTH_TOP)/2*SOLAR_W+(x-NORTH_LEFT)/2).to_u64()
+    let bit=((x-NORTH_LEFT)%2+2*((y-NORTH_TOP)%2)).to_u8()
+    sun[index]=15-(1u8<<bit)
+    map.solar.data=.Some(move sun)
+    let east=EastHouses{ink:Vec.filled(EAST_WORDS,0u32),minute:1,bytes:city_span_size()}
+    let u=x+32-VALLEY_TILE_LEFT
+    let v=y-VALLEY_TILE_TOP
+    let slot=east_slot(u/256,v/256)
+    east.ids[slot]=1+v/256*128+u/256
+    east.ink[65536*slot+(v%256*256+u%256).to_u64()]=EAST_SURFACE+1
+    map.east=move east
+    vegas_dust_ground(mut view,map,p,0)
+    assert view[100]==0x181820
+    map.survey_time=23
+    vegas_dust_ground(mut view,map,p,0)
+    assert view[100]!=0x181820
+    for row in 415u64..417 {
+        for col in [639u64,640,671,672] {assert view[row*1280+col]==0x181820}
+        assert view[row*1280+641]!=0x181820
+    }
+}

@@ -6,6 +6,26 @@
 
 The simulation, lighting, clock, input and ASCII drawing are written in Blood. Linux uses Wayland and GTK. Apple silicon uses AppKit and Core Animation. Both hosts share the same rendering and control code. The macOS window defaults to offline mode. Feed transport and native event delivery live in the platform hosts.
 
+## Los Angeles camera captures
+
+See also [weather captures](#weather-captures) for the dated comparisons.
+
+Extract the [verified public survey](docs/la/README.md#rebuild-the-viewer)
+in a separate directory. Choose an output directory that does not exist.
+
+```sh
+tools/gallery.sh render --la "$maps" "$out"
+```
+
+Each [capture](tools/la-shots.txt) uses UTC milliseconds, City Hall
+offsets in millimetres, the left column and first complete row, width
+and height in cells, frame count, step in milliseconds, playback rate,
+zero-based poster index and zoom in thousandths. The renderer opens
+only the registered numeric files. The release gallery uses no personal
+wallpapers. Compare the stills and motion before copying selected
+registered captures to `docs/gallery`. Run `tools/gallery.sh check` and
+`python3 -B tools/guide_check.py --coverage` before committing.
+
 ## ASCII gallery
 
 For a new guide, lead with a finished shot from the same scene. Use
@@ -174,3 +194,56 @@ Each invocation starts a clean offline frame and uses local timetables and scree
 Run the Blood 0.0.22 tests from a clean checkout and follow [the data notes](DATA.md) for optional inputs. Keep local media, timetables, credentials and saved history outside version control. A fresh checkout has no live state.
 
 Use `--motion-check` to compare nine locations across eighteen boundaries, including midnight and the two-minute loop. Use `--pan-check` for camera movement, `--sweep-check` for exposure transitions and `--city-check` for steady animation. Pan and sweep require valid registered margins. Compare fixed proofs only with identical map, margins and timetable inputs. Measure presentation separately from frame generation. Verify direction changes, live reset during a hold, lost release, frame pacing, resize, application restart and exclusive ownership of saved state.
+
+## Weather captures
+
+Use a new directory outside this checkout. Keep all three source notices.
+Set `maps` to the directory containing the 18 [LA layers](docs/la/README.md#native-reproduction),
+the eight [road layers](docs/world/DRIVE.md#reproduce-a-frame), the eight
+[weather and globe files](https://github.com/xberenguer/mini-world-blood/releases/download/weather-foothills-20261229/observations.zip)
+and the [regional Earth survey](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/earth-mojave.bin).
+You can also [rebuild the regional file](docs/world/EARTHMOJAVE.md) from the drive survey.
+Set `site` to a staged public
+Vegas survey with the weather-enabled LA page in `la/`. The Vegas capture
+uses the street survey and the two verified data streams beside that page.
+
+```sh
+tools/gallery.sh render --weather "$maps" "$out/weather"
+tools/gallery.sh render --vegas-weather "$site" "$out/vegas-weather"
+tools/gallery.sh render --vegas-gauge "$site" "$numbers" "$out/vegas-gauge"
+tools/gallery.sh render --vegas-valley "$site" "$numbers" "$out/vegas-valley"
+tools/gallery.sh check
+python3 -B tools/guide_check.py --coverage
+```
+
+The [weather registry](tools/weather-shots.txt) uses the LA format.
+Drive rows use millimetres along the route and zero for a distance seek.
+For a trip clock they use elapsed milliseconds and one. Both end in zoom
+in thousandths.
+Earth uses latitude and longitude in microdegrees, then altitude in metres.
+[Vegas rows](tools/vegas-weather-shots.txt) use the normal pan offsets.
+An optional final zero shows a timed event without borrowing weather from
+another hour. For the [gauge shots](tools/vegas-gauge-shots.txt), set
+`numbers` to the expanded native survey from `tools/terrain/stage.py native`
+with all supplements through ground. The command reads the verified
+[Flamingo Wash record](docs/FLAMINGOWASH.md) from the staged site and
+only the registered numeric survey layers from `numbers`.
+The [outer valley views](tools/vegas-valley-shots.txt) use the same
+survey and weather pins. They require no stream gauge. The separate
+gauge command still checks that the sampled wash was drawn in every frame.
+Use fresh output paths. After reviewing the render, copy
+only registered full-cell captures to `docs/gallery` and repeat both checks.
+
+For the Vegas replays, run both browser paths on the same published survey.
+With Playwright and Chromium available, use
+
+```sh
+node tests/vegas-observations.cjs "$site" --outer
+node tests/vegas-observations.cjs "$site" --outer --frames
+```
+
+The first run checks the normal canvas path. The second uses the fallback
+that transfers RGBA bytes from the worker. It compares the first frame at
+each exact timestamp and camera with a native `--weather-proof` PPM.
+Before updating a hash, compare the rendered scene and confirm macOS and
+Linux give identical PPM bytes with the same public layers.

@@ -1,0 +1,81 @@
+namespace projector
+
+// One loaded vehicle and survey. The host supplies UTC departure time,
+// elapsed time (or a distance seek) and zoom. It displays only the
+// completed printable frame and uses the reported motion for controls.
+extern service DriveHost {
+    fn read(part:i32,mut bytes:[u8])->i32="drive_web_read"
+    fn step(mut request:[i32],mut reports:[u8],mut grid:[u8])->i32="drive_web_step"
+    fn blocked()="drive_web_blocked"
+    fn show(pixels:[u32],elapsed:i32,total:i32,metre_mm:i32,speed_mm:i32,stage:i32,
+        east:i32,north:i32,height:i32,lat:i32,lon:i32,weather:[i32],incident:i32,temperature:[i32])="drive_web_show"
+}
+
+@export("drive_web_run")
+pub fn interstate()->i32 needs {DriveHost} {
+    let map=TripMap{route:Vec.filled(I15_BYTES,0u8),land:Vec.filled(TRIP_LAND_BYTES,0u8),
+        streets:Vec.filled(TRIP_STREET_BYTES,0u8),buildings:Vec.filled(TRIP_BUILDING_BYTES,0u8),
+        heights:Vec.filled(TRIP_HEIGHT_BYTES,0u8),north:Vec.filled(I15_RETURN_BYTES,0u8),
+        plants:Vec.filled(TRIP_PLANT_BYTES,0u8),wash:Vec.filled(TRIP_WASH_BYTES,0u8),
+        snow:Vec.filled(TRIP_SNOW_BYTES,0u8)}
+    if DriveHost.read(0,mut map.route)!=1 || DriveHost.read(1,mut map.land)!=1 ||
+            DriveHost.read(2,mut map.streets)!=1 || DriveHost.read(3,mut map.buildings)!=1 ||
+            DriveHost.read(4,mut map.heights)!=1 || DriveHost.read(5,mut map.north)!=1 ||
+            DriveHost.read(6,mut map.plants)!=1 || DriveHost.read(7,mut map.wash)!=1 {return 1}
+    let feed=region_input()
+    let scans=Vec.filled(REGION_MAX_SCANS*REGION_SCAN_BYTES,0u8)
+    let replay=Vec.filled(REGION_REPLAY_BYTES,0u8)
+    if DriveHost.read(8,mut scans)==1 {
+        if DriveHost.read(9,mut replay)!=1 || DriveHost.read(10,mut map.snow)!=1 ||
+                !region_scans_valid(scans) || !region_load(mut feed.archive,replay) {return 1}
+    } else {
+        scans=Vec.filled(0,0u8)
+        map.snow=Vec.filled(0,0u8)
+    }
+    if !trip_map_valid(map) {return 1}
+    let f=trip_frame()
+    let rgba=Vec.filled(2560*1664,0u32)
+    let remote=region_web_input()
+    let cmd=[0i32;7]
+    while DriveHost.step(mut cmd,mut feed.wire,mut remote.wire)>0 {
+        let start=cmd[0].to_i64()*86400000+cmd[1].to_i64()
+        // Interpret distance seeks against the selected timetable before
+        // looking up the car's weather. Local/default inputs never opt in.
+        let replay=(cmd[5]== -3 && feed.archive.size>0) || (cmd[5]== -1 && feed.status==2)
+        // Negative mode carries a section origin in absolute route mm.
+        // The position is elapsed ms or -(absolute seek mm + 1).
+        let origin=trip_origin(cmd[2])
+        if !trip_prepare_section(mut f,map.route,start,replay,origin) {
+            // Never strand the viewer when a shared link or date lands
+            // inside a restricted section. No synthetic frame is returned.
+            if origin<=0 {return 2}
+            DriveHost.blocked()
+            continue
+        }
+        let t=trip_request_time(f.plan,cmd[2],cmd[3])
+        let now=start+std.num.clamp(t,0i64,trip_total(f.plan))
+        region_input_tick(mut feed,cmd[5],now)
+        region_web_tick(mut remote,cmd[6],now)
+        region_web_exchange(mut remote,mut scans)
+        let zoom=cmd[4].to_f64()/1000.0
+        if feed.status>0 || remote.ready {
+            if !trip_section_render(mut f,map,start,t,zoom,feed.latest,scans,feed.status==2,origin) {return 3}
+        } else if !trip_section_render(mut f,map,start,t,zoom,RegionNow{},[],false,origin) {return 3}
+        region_web_exchange(mut remote,mut scans)
+        for i in 0u64..rgba.len() {
+            let c=f.pixels[i]
+            rgba[i]=0xff000000u32|((c&255)<<16)|(c&65280)|((c>>16)&255)
+        }
+        let p=f.car.pin
+        let e=std.f64.round(p.east).to_i32()
+        let n=std.f64.round(p.north).to_i32()
+        let h=trip_ground_height(map.land,map.heights,p.east,p.north)
+        let (lat,lon)=region_earth_link(e,n)
+        DriveHost.show(rgba,f.car.elapsed.to_i32(),trip_total(f.plan).to_i32(),
+            std.f64.round(p.metre*1000.0).to_i32(),std.f64.round(f.car.speed*1000.0).to_i32(),
+            p.stage.to_i32(),e,n,std.f64.round(h).to_i32(),lat,lon,
+            region_summary(feed,f.air,now,f.scan),f.incident,
+            trip_temperature(feed.latest,f.air,now,feed.status==2 && !remote.online,p.east,p.north))
+    }
+    0
+}

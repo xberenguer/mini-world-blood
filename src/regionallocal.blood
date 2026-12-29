@@ -1,0 +1,90 @@
+namespace projector
+
+// MRMS is a precipitation estimate in hundredths of a mm per hour, not
+// reflectivity. The transfer below controls visual density, not physics.
+fn region_density(rate:i32)->i32 {
+    if rate<=0 {return 0}
+    if rate<=250 {return 30+rate*80/250}
+    if rate<=750 {return 110+(rate-250)*110/500}
+    std.num.min(256,220+(rate-750)/20)
+}
+
+// The central classification and its three-by-three GOES neighbourhood.
+fn region_cover_level(m:RegionReturn)->i32 {
+    let local=if m.state==3 {1.0} else if m.state==2 {0.76}
+        else if m.state==1 {0.24} else {0.0}
+    std.f64.round((0.58*local+0.0042*m.cover.to_f64())*2048.0).to_i32()
+}
+
+// Preserve the identity of the measurement independently of its portrayal.
+// Resolve a point report close to the observing field before using a radar
+// estimate elsewhere. A missing rate and an observed zero are different.
+fn region_combine(a:RegionAir,m:RegionReturn,scan:RegionScan)->RegionAir {
+    let c=a
+    c.observed=m
+    if m.rate<0 && m.cover<0 {return c}
+    let station=0.0
+    if a.range_m>=0 && a.sky.at>0 {
+        let r=a.range_m.to_f64()
+        let age=std.f64.max(0.0,(scan.at-a.sky.at).to_f64()/60000.0)
+        station=region_halo(r*r,250000.0,4000000.0)*std.f64.clamp((45.0-age)/30.0,0.0,1.0)
+    }
+    if c.sky.at==0 {c.sky.at=scan.at}
+    c.sky.interpolated=true
+    if m.cover>=0 {c.sky.cover=region_cover_level(m)}
+    if m.rate>=0 {
+        let rate=region_density(m.rate)
+        // Preserve measured snow type within station support. A radar
+        // return by itself is insufficient evidence to start snowfall.
+        let frozen=if a.snow>0 {a.snow.to_f64()/std.num.max(1,a.snow+a.sky.wet).to_f64()} else {0.0}
+        let liquid=rate.to_f64()*(1.0-frozen)
+        c.snow=std.f64.round(ridge_lerp(rate.to_f64()*frozen,a.snow.to_f64(),station)).to_i32()
+        c.sky.wet=std.f64.round(ridge_lerp(liquid,a.sky.wet.to_f64(),station)).to_i32()
+        c.sky.rain=c.sky.wet>=24
+    }
+    c
+}
+
+fn region_local(now:RegionNow,w:RegionWind,b:[u8],s:RegionScan,x:f64,y:f64)->RegionAir {
+    let c=region_combine(region_air(now,w,x,y),region_echo(b,s,x,y),s)
+    if c.sky.wet>0 {c.surface=std.num.max(c.surface,std.num.min(256,36+c.sky.wet))}
+    c
+}
+
+fn region_wet(a:RegionAir)->LaWetness {
+    la_wetness(a.surface.to_f64()/256.0,a.sky.wet.to_f64()/256.0)
+}
+
+test "Regional weather radar supplies a real zero or rain away from instruments" {
+    let s=RegionScan{at:1707170160000,mask:5}
+    let m=RegionReturn{rate:380,cover:100,state:3,top:8200}
+    let x=region_combine(RegionAir{},m,s)
+    assert x.sky.at==s.at && x.sky.rain && x.sky.wet==138 && x.sky.cover==2048
+    assert x.site==REGION_SITES && x.observed.depth<0 && x.observed.top==8200
+    let a=RegionAir{sky:Conditions{at:s.at-60000,wet:80,rain:true},site:0,range_m:10}
+    let dry=RegionReturn{rate:0,cover:0,state:0}
+    assert region_combine(a,dry,s).sky.wet==80
+    a.range_m=2200
+    assert region_combine(a,dry,s).sky.wet==0
+    assert region_combine(a,RegionReturn{echo:130},s).sky.wet==80
+    a.sky.wet=0
+    a.snow=170
+    assert region_combine(a,m,s).sky.wet==0 && region_combine(a,m,s).snow==138
+    assert region_density(0)==0 && region_density(250)==110 && region_density(750)==220
+    assert region_density(65534)==256
+}
+
+test "Regional weather pavement follows past rain independently of falling drops" {
+    let t=1707170160000i64
+    let book=region_book()
+    assert region_add(mut book,0,RegionReport{at:t,hundredths:17,cloud:0})
+    assert region_add(mut book,0,RegionReport{at:t+3600000,cloud:0})
+    assert region_add(mut book,0,RegionReport{at:t+7200000,rain:256})
+    let now=region_now(book,t+3600000)
+    let wx=region_local(now,region_wind(now),[],RegionScan{},371862.0,3756169.0)
+    assert wx.surface==64 && wx.sky.wet==0 && !wx.sky.rain
+    assert region_now(book,t-1).surface[0]==0 && region_now(book,t).surface[0]==192
+    assert region_now(book,t+5400000).surface[0]==0 && region_now(book,t+7200000).surface[0]==238
+    let (_,drift)=region_row(b"L35,2025-01-02 20:03,BKN,M,M,M,500,M,M,M,BLSN,21,330,M,29,0.50,T")
+    assert drift.snow==0 && drift.knots==21
+}

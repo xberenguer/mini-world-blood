@@ -1,0 +1,192 @@
+namespace projector
+
+// Keep one camera-space sequence. The field carries the upper bounds for
+// that sequence, then each falling streak takes its local portion of it.
+@derive(Copy)
+struct RegionFall {
+    wet:i32=0,snow:i32=0,weight:i32=0
+    mixed:bool=false,station:bool=false,edge:bool=false
+    report:RegionAir=RegionAir{}
+}
+
+// The four extrema of the inverse LA projection enclose at most 16 by
+// 16 one-kilometre cells at the lowest zoom where drops can be seen.
+priv fn region_fall(v:LaView,wx:RegionAir,now:RegionNow,b:[u8],scan:RegionScan)->RegionFall {
+    let w=std.num.clamp(((v.zoom-0.32)*306.0).to_i32(),0,256)
+    let f=RegionFall{wet:wx.sky.wet*w/256,snow:wx.snow,weight:w}
+    if w==0 || scan.mask&1==0 {return f}
+    let west=la_ground(v,0.0,832.0).x
+    let east=la_ground(v,1280.0,0.0).x
+    let south=la_ground(v,1280.0,832.0).y
+    let north=la_ground(v,0.0,0.0).y
+    let high= -1i32
+    let low=65536i32
+    for y in south.to_i32()/1000..north.to_i32()/1000+1 {
+        for x in west.to_i32()/1000..east.to_i32()/1000+1 {
+            let rate=region_echo(b,scan,(x*1000+500).to_f64(),(y*1000+500).to_f64()).rate
+            high=std.num.max(high,rate)
+            low=std.num.min(low,rate)
+        }
+    }
+    if high<0 {return f}
+    let liquid=region_density(high)
+    let frozen=0i32
+    let rain=0i32
+    // A direct station can modify radar within 2 km. Snow type and
+    // station rain in holes can extend to 26 km. Use these only to
+    // bound the work. Use the same region_combine as region_local.
+    if now.count>0 {
+        for i in 0u64..REGION_SITES {
+            let r=now.rows[i]
+            if r.at==0 {continue}
+            let x=REGION_SOURCES[i].1.to_f64()
+            let y=REGION_SOURCES[i].2.to_f64()
+            let dx=x-std.f64.clamp(x,west,east)
+            let dy=y-std.f64.clamp(y,south,north)
+            let distance=dx*dx+dy*dy
+            if distance>=676000000.0 {continue}
+            if r.snow>0 {frozen=std.num.max(frozen,std.num.max(liquid,r.snow))}
+            if distance<4000000.0 || (low<0 && r.rain>0) || r.snow>0 {f.station=true}
+            // The interpolated report can include a wetter neighbour.
+            rain=std.num.max(rain,r.rain)
+        }
+    }
+    if high==low && high==wx.observed.rate && !f.station {return f}
+    if f.station {liquid=std.num.max(liquid,rain)}
+    f.mixed=true
+    f.wet=liquid*w/256
+    f.snow=frozen
+    f
+}
+
+priv fn region_amount(f:RegionFall,p:MapPin,b:[u8],scan:RegionScan)->RegionFall {
+    let q=f
+    if f.station {
+        let a=region_combine(f.report,region_echo(b,scan,p.x,p.y),scan)
+        q.wet=a.sky.wet*f.weight/256
+        q.snow=a.snow
+    } else {
+        q.wet=region_density(region_echo(b,scan,p.x,p.y).rate)*f.weight/256
+    }
+    q
+}
+
+// At most 6 columns and 13 rows from the first sample, including
+// bilinear support, or <48 m in either UTM axis at unit zoom. Only
+// strokes near a cell boundary need to check all four taps separately.
+priv fn region_stroke(v:LaView,x:f64,y:f64,f:RegionFall,now:RegionNow,wind:RegionWind,
+        b:[u8],scan:RegionScan)->RegionFall {
+    if !f.mixed {return f}
+    let p=la_ground(v,x,y)
+    let q=f
+    // Station influence varies over kilometres. Sample it once per
+    // streak, before combining it with the rate under each covered tap.
+    if f.station {q.report=region_air(now,wind,p.x,p.y)}
+    let dx=p.x-(p.x.to_i32()/1000*1000).to_f64()
+    let dy=p.y-(p.y.to_i32()/1000*1000).to_f64()
+    let pad=48.0/v.zoom
+    if dx<pad || dy<pad || dx>1000.0-pad || dy>1000.0-pad {
+        q.edge=true
+        return q
+    }
+    region_amount(q,p,b,scan)
+}
+
+// Three original density transfers, in order: light rain, long drops,
+// and slower flakes. Preserve the same drop index at every zoom.
+@inline
+priv fn region_opacity(f:RegionFall,kind:i32,index:i32,power:i32)->i32 {
+    if kind==0 {return if f.wet>=16 {power*f.wet/256} else {0}}
+    if kind==1 {return if index<(f.wet-30)*7 {power*(102+f.wet)/358} else {0}}
+    if f.snow>=16 && index<f.snow*f.weight*1900/65536 {power} else {0}
+}
+
+priv fn region_drop_ink(mut g:[u32],x:f64,y:f64,hue:u32,kind:i32,index:i32,power:i32,
+        v:LaView,f:RegionFall,b:[u8],scan:RegionScan) {
+    if !f.edge {
+        jet_ink(mut g,x,y,hue,region_opacity(f,kind,index,power))
+        return
+    }
+    // Same subpixel kernel as jet_ink, clipping to each measured column.
+    let ix=x.to_i32()
+    let iy=y.to_i32()
+    let fx=((x-ix.to_f64())*256.0).to_i32()
+    let fy=((y-iy.to_f64())*256.0).to_i32()
+    for j in 0i32..2 {
+        let a=if j==0 {256-fy} else {fy}
+        for i in 0i32..2 {
+            let c=if i==0 {256-fx} else {fx}
+            if a*c==0 {continue}
+            let p=la_ground(v,(ix+i).to_f64(),(iy+j).to_f64())
+            let local=region_amount(f,p,b,scan)
+            let alpha=(a*c*region_opacity(local,kind,index,power))>>16
+            if alpha<=0 {continue}
+            let k=((iy+j)*1280+ix+i).to_u64()
+            g[k]=twilight(hue,g[k],alpha.to_u32())
+        }
+    }
+}
+
+// At basin scale a drop is smaller than a cell. Show the weather
+// field there. At low altitude the shared rain pass follows wind.
+// Snow uses the same clock but falls more slowly and drifts farther.
+fn region_streaks(mut g:[u32],v:LaView,wx:RegionAir,ms:i64,now:RegionNow,wind:RegionWind,
+        b:[u8],scan:RegionScan) {
+    if g.len()!=1280*832 || v.zoom<=0.32 {return}
+    let f=region_fall(v,wx,now,b,scan)
+    if !f.mixed && wx.sky.at==0 {return}
+    let sky=wx.sky
+    sky.wet=f.wet
+    sky.east=std.num.clamp(sky.east, -2300,2300)
+    if f.mixed && f.wet>=16 {
+        let drift=rain_at(sky,ms).drift
+        for i in 0i32..1200 {
+            let (x,y)=rain_landing(i,drift,ms)
+            if y<1.0 || y>825.0 || x<3.0 || x>1274.0 {continue}
+            let q=region_stroke(v,x,y,f,now,wind,b,scan)
+            if q.wet<16 {continue}
+            for j in 0i32..5 {
+                region_drop_ink(mut g,x+drift*j.to_f64(),y+j.to_f64(),0xa4cbe5,0,i,14+8*j,v,q,b,scan)
+            }
+        }
+    }
+    if f.mixed {sky.wet=0}
+    if sky.wet>=16 || sky.storm_light>=32 {rain_light(mut g,sky,ms)}
+    // A few nearer drops have a longer path. In wind their tips follow
+    // the projected arrival direction. Rate and density rise together.
+    if f.wet>30 {
+        let count=(f.wet-30)*7
+        let slope=sky.east.to_f64()/6400.0
+        for j in 0i32..count {
+            let r=auto_seed(2206,j)
+            let speed=(520+r%640).to_i64()
+            let t=(ms*speed+r.to_i64()*91)%856000
+            let y=t.to_f64()/1000.0-12.0
+            let x=(r%1280).to_f64()+slope*(y-416.0)
+            if y<=0.0 || y>=818.0 || x<8.0 || x>1272.0 {continue}
+            let q=region_stroke(v,x,y,f,now,wind,b,scan)
+            if j>=(q.wet-30)*7 {continue}
+            let length=6+((r>>8)%7)
+            for p in 0i32..length {
+                region_drop_ink(mut g,x+p.to_f64()*slope,y+p.to_f64(),0xd2e0ec,1,j,24+84*p/length,v,q,b,scan)
+            }
+        }
+    }
+    if f.snow<16 {return}
+    let count=f.snow*f.weight*1900/65536
+    let shift=wx.sky.east.to_f64()/4100.0
+    for i in 0i32..count {
+        let seed=auto_seed(3305,i)
+        let rate=(51+seed%91).to_i64()
+        let rolling=(ms*rate+seed.to_i64()*93)%854000
+        let y=rolling.to_f64()/1000.0-10.0
+        if y<=2.0 || y>=829.0 {continue}
+        let wobble=std.f64.sin((y+seed.to_f64())*0.043)
+        let x=(seed%1280).to_f64()+shift*(y-416.0)+6.0*wobble
+        if x<3.0 || x>1276.0 {continue}
+        let q=region_stroke(v,x,y,f,now,wind,b,scan)
+        let alpha=59+seed%115
+        region_drop_ink(mut g,x,y,0xc5d0de,2,i,alpha,v,q,b,scan)
+        if seed%4==0 {region_drop_ink(mut g,x+0.47,y+0.61,0xe0ebf5,2,i,alpha/2,v,q,b,scan)}
+    }
+}

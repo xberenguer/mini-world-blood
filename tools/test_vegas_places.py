@@ -41,6 +41,34 @@ class Destinations(unittest.TestCase):
         for query, code in (("LA Basin", 113), ("LAX", 115), ("Mount Wilson", 122)):
             self.assertEqual([r[0] for r in places.matches(query) if r[1] == query], [code])
 
+    def test_explicit_replays_share_mac_ids_without_overwriting_clock(self):
+        menu = (Path(places.__file__).resolve().parents[1] / "src" / "macmenu.blood").read_text()
+        self.assertEqual([row[0] for row in places.matches("replay")], list(range(201, 217)))
+        clock = self.root / "vegas-ascii.clock"
+        clock.write_bytes(b"clock")
+        for number, name, _ in places.REPLAYS:
+            self.assertEqual([row[0] for row in places.matches(name)], [number])
+            self.assertRegex(menu, rf'mac_action\(dates,q,c"[^"]+",{number}\)')
+            target, _, _ = places.publish(number)
+            self.assertEqual(json.loads(target.read_text())["place"], number)
+            self.assertEqual(clock.read_bytes(), b"clock")
+            target.unlink()
+
+    def test_local_replays_keep_the_browser_clock_and_camera(self):
+        root = Path(places.__file__).resolve().parents[1]
+        menus = (root / "src" / "vegassky.blood").read_text()
+        web = (root / "web" / "view.js").read_text()
+        # The first two markers retain the native camera. All fixed
+        # destinations must keep their millisecond offsets across hosts.
+        for code, name, _ in places.REPLAYS:
+            if code <= 205:
+                continue
+            marker = re.search(
+                rf"{code}=>VegasReplay\{{at:(\d+),place:true,(?:outer:true,)?x: ?(-?\d+),y: ?(-?\d+)\}}",
+                menus)
+            self.assertIsNotNone(marker, name)
+            self.assertIn("#view=" + ",".join(marker.groups()) + ",wx", web, name)
+
     def test_ids_and_filter(self):
         ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 34)) | set(range(41, 66)) | set(range(101, 136))
         self.assertEqual({row[0] for row in places.STOPS}, ids)

@@ -1,5 +1,9 @@
 # Los Angeles building survey
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1057000,-265000,2350"><img src="../gallery/la-skyline.webp" alt="Daylight on the glass and granite towers of the Financial District" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 The Civic Center and Echo Park districts share [City Hall](https://ohp.parks.ca.gov/pages/1067/files/CA_Los%20Angeles%20County_Los%20Angeles%20City%20Hall_DRAFT.pdf#page=73) as their anchor. WGS84 at 34.053762, -118.242921 rounds to 385288 E, 3768814 N in UTM zone 11 north (EPSG:32611). Local easting and northing are metres from that point. The second 4 km square is centered 1,500 m west and 2,250 m north. Their union is 27.625 km².
 
 ## Dated sources and permission
@@ -99,7 +103,7 @@ The [NYELA schedule](https://grandparkla.org/nyela/) lists a City Hall countdown
 
 ## South Park, USC and Exposition Park
 
-The third 4 km square is centered on (−2750, −2750), or 382538 E, 3766064 N. It adds 14.4375 km² outside the earlier districts. The total area becomes 42.0625 km². The [additional inventory](../tools/terrain/la_south_sources.txt) uses the same County and USGS products, credits, dates and terms as the first two districts.
+The third 4 km square is centered on (−2750, −2750), or 382538 E, 3766064 N. It adds 14.4375 km² outside the earlier districts. The total area becomes 42.0625 km². The [additional inventory](../../tools/terrain/la_south_sources.txt) uses the same County and USGS products, credits, dates and terms as the first two districts.
 
 From 15,659 County records, the additional survey removes 829 identifiers already owned by the Civic pack and 177 separate courtyard records. The latter stay open as holes in their parent polygons. Of 14,653 remaining candidates, 52 fall below 2 m and another 658 fall below 15 m². Two tall outlines lacked support in newer elevation data. The training set had fewer than one elevated return in fifteen for each site. Independently, only 2 of 95 and 1 of 12 withheld points reach 2.3 m above local ground. Both sites remain open.
 

@@ -7,7 +7,8 @@ extern service Browser {
     fn next(mut events:[i32])->i32="vegas_web_next"
     fn data(layer:i32,mut bytes:[u8])->i32="vegas_web_data"
     fn plates(mut strip:[u32],mut margins:[u32])->i32="vegas_web_plates"
-    fn picture(colors:[u32],now:i64,x:i32,y:i32,shift:i64,place:i32,layer:i32,art:i32,leds:i32,trips:i32,walls:i32,request:i32,observed:i64,view:i32,zoom_percent:i32)="vegas_web_present"
+    fn picture(colors:[u32],now:i64,x:i32,y:i32,shift:i64,place:i32,layer:i32,art:i32,leds:i32,trips:i32,walls:i32,request:i32,observed:i64,
+        view:i32,history:i32,site:i32,lat:i32,lon:i32,grid:i32,zoom_percent:i32)="vegas_web_present"
 }
 
 fn web_south()->South needs {Browser} {
@@ -20,6 +21,27 @@ fn web_south()->South needs {Browser} {
         let raw=Vec.filled(size.to_u64(),0u8)
         if Browser.data(4,mut raw)==1 && solar_valid(raw) &&
                 std.bytes.load_u32_le(raw,8)==std.bytes.load_u32_le(bytes,24) {
+            // Register city data before editing the SUN1 mask. The three
+            // optional surveys are independent of the regional atlas.
+            if housing_grid(raw,map.survey_time,std.bytes.load_u32_le(bytes,24)) {
+                let size=Browser.data(57,mut spare[..0])
+                if size>0 && city_span_length(size.to_u64())>0 {
+                    let homes=Vec.filled(size.to_u64(),0u8)
+                    if Browser.data(57,mut homes)==1 && city_housing_valid(homes) {
+                        map.houses=move homes
+                    }
+                }
+                if Browser.data(58,mut spare[..0])==VPM_BYTES.to_i32() {
+                    let pavement=Vec.filled(VPM_BYTES,0u8)
+                    if Browser.data(58,mut pavement)==1 {map.pavement=vpm_decode(pavement)}
+                }
+                if Browser.data(59,mut spare[..0])==VGM_BYTES.to_i32() {
+                    let ground=Vec.filled(VGM_BYTES,0u8)
+                    if Browser.data(59,mut ground)==1 && vgm_valid(ground) {
+                        map.ground_tones=move ground
+                    }
+                }
+            }
             solar_clear(raw,0,mut map.light,mut spare[..0])
             // Keep the sparse repairs and original footer for later sheets.
             stadium_crown(mut raw[..SOLAR_BASE],map.survey_time,std.bytes.load_u32_le(bytes,24))
@@ -396,7 +418,7 @@ fn web_contact(x:i32,y:i32,stamp:u32)->u64 {
 
 // Ordinary previews keep their rolling day. A link can start years away
 // and the selected date stays with the clock until an explicit Now.
-struct WebClock {shift:i64=0,replay:bool=false}
+struct WebClock {shift:i64=0,replay:bool=false,historic:bool=false}
 
 fn web_select(mut city:WindowCity,mut input:MacInput,mut clock:WebClock,shift:i64,ms:i64) {
     mac_release(mut input)
@@ -429,6 +451,7 @@ fn web_view(mut city:WindowCity,mut nav:MacNavigation,mut input:MacInput,mut clo
     web_select(mut city,mut input,mut clock,at-real,ms)
     city.cache.south.sphere_visit=sphere_link(at,x,y)
     clock.replay=true
+    clock.historic=events.len()>272 && events[272]==1
     0
 }
 
@@ -493,7 +516,7 @@ fn web_clock(dial:CityDial,keys:[u64],mut clock:WebClock,ms:i64)->i64 {
     let offset=clock.shift
     for k in keys {
         dial_key(mut sample,k,ms)
-        if k==1 {offset-=60000} else if k==2 {offset+=60000} else if k==3 {offset=0;clock.replay=false}
+        if k==1 {offset-=60000} else if k==2 {offset+=60000} else if k==3 {offset=0;clock.replay=false;clock.historic=false}
     }
     let previous=sample.value
     let direction=sample.direction
@@ -512,6 +535,131 @@ fn web_rgba(mut dst:[u32],pixels:[u32]) {
     for i in 0u64..pixels.len() {
         dst[i]=web_swap(pixels[i])
     }
+}
+
+// Data parts 60 and 61 are shared by the two city pages. Stage both
+// records before applying either. They never touch the live NWS cache.
+fn web_archive(mut archive:VegasArchive)->bool needs {Browser} {
+    let bytes=Vec.filled(REGION_REPLAY_BYTES,0u8)
+    if Browser.data(60,mut bytes)!=1 {return false}
+    let book=region_book()
+    if !region_public_replay(bytes) || !region_load(mut book,bytes) {return false}
+    let grid=Vec.filled(REGION_MAX_SCANS*REGION_SCAN_BYTES,0u8)
+    if Browser.data(61,mut grid)!=1 || !region_scans_valid(grid) {return false}
+    archive.book=move book
+    archive.scans=move grid
+    true
+}
+
+// web_clock splits a multi-day offset from the rolling native dial.
+// Use the settled scene instant to query the book, and the actual
+// machine clock only as a guard against future records.
+fn web_observed(archive:VegasArchive,pan:Pan,dial:CityDial,real:i64,ms:i64)->VegasSky {
+    if dial.running || ms>real {return VegasSky{}}
+    vegas_select(archive.book,archive.scans,pan,ms,ms,CityDial{},true,Conditions{})
+}
+
+fn web_history_code(s:VegasSkySource,requested:bool,state:i32)->i32 {
+    if !requested {return 0}
+    if state!=1 {return -1}
+    if s.at<=0 {return -2}
+    // 1 for a station, 2 for radar, 4 for the satellite cloud retrieval.
+    (if s.site<REGION_SITES {1i32} else {0})+(if s.radar {2} else {0})+(if s.clouds {4} else {0})
+}
+
+// Part 63 carries only the dedicated NOAA request. A stale worker leaves
+// word 274 at zero. Do not reserve a packet on an opt-out or older page.
+fn web_grid_read(mut grid:RegionWebInput,size:i32,ms:i64) needs {Browser} {
+    if size<=0 && !grid.online && size!= -2 {return}
+    if size>0 {
+        if grid.wire.len()==0 {grid.wire=Vec.filled(REGION_SCAN_BYTES,0u8)}
+        if size!=REGION_SCAN_BYTES.to_i32() || Browser.data(63,mut grid.wire)!=1 {
+            region_web_tick(mut grid, -2,ms)
+            return
+        }
+    }
+    region_web_tick(mut grid,size,ms)
+}
+
+// Separate from the curated station and gauge book. An archive query
+// can never stand in for a published live observation, or vice versa.
+fn web_grid_scan(grid:RegionWebInput,ms:i64,live:bool)->RegionScan {
+    if !grid.ready || grid.wire.len()!=REGION_SCAN_BYTES ||
+            std.bytes.load_u32_le(grid.wire,44)!=(if live {1u32} else {0u32}) {return RegionScan{}}
+    region_scan_at(grid.wire,ms)
+}
+
+fn web_grid_sky(m:RegionReturn,scan:RegionScan,point:MapPin,prior:Conditions)->VegasSky {
+    if m.rate<0 && m.cover<0 {return VegasSky{sky:prior}}
+    // Keep the airport's smoothed wind and thunder. Resolve rain very
+    // near KLAS by the same station distance and age rule as the region.
+    let a=RegionAir{sky:prior}
+    if prior.at>0 {
+        let site=region_index("LAS")
+        let dx=point.x-REGION_SOURCES[site].1.to_f64()
+        let dy=point.y-REGION_SOURCES[site].2.to_f64()
+        a.range_m=std.f64.sqrt(dx*dx+dy*dy).to_i32()
+        a.site=site
+    }
+    let c=region_combine(a,m,scan)
+    VegasSky{sky:c.sky,source:VegasSkySource{at:c.sky.at,site:a.site,
+        radar:m.rate>=0,clouds:m.cover>=0}}
+}
+
+// Present the raw local measurements, independent of how strongly the
+// airport affects the animation. Bit 1 and bits 3..18 give hundredths of
+// mm/h, bit 2 and bits 19..25 give cloud coverage in whole percent.
+fn web_grid_code(m:RegionReturn,enabled:bool,valid:bool)->i32 {
+    if !enabled {return -1}
+    if !valid {return 0}
+    let code=0i32
+    if m.rate>=0 {code=2|(m.rate<<3)}
+    if m.cover>=0 {code|=4|(m.cover<<19)}
+    if code==0 {1} else {code}
+}
+
+test "Web NOAA cells distinguish dry, unknown, expired and complete readings" {
+    let m=RegionReturn{rate:65534,cover:100}
+    assert web_grid_code(m,false,true)== -1
+    assert web_grid_code(m,true,false)==0
+    assert web_grid_code(RegionReturn{},true,true)==1
+    assert web_grid_code(RegionReturn{rate:0},true,true)==2
+    assert web_grid_code(RegionReturn{cover:0},true,true)==4
+    let q=web_grid_code(m,true,true)
+    assert q&7==6 && (q>>3)&65535==65534 && q>>19==100
+    let input=region_web_input()
+    let ms=1707170160000i64
+    // Exercise selection separately from the MWX1 validation tests.
+    input.ready=true
+    std.bytes.store_u32_le_slice(mut input.wire,36,1707170160)
+    std.bytes.store_u32_le_slice(mut input.wire,40,5)
+    std.bytes.store_u32_le_slice(mut input.wire,64,1707170160)
+    std.bytes.store_u32_le_slice(mut input.wire,72,1707170070)
+    assert web_grid_scan(input,ms,true).mask==0 && web_grid_scan(input,ms-1,false).mask==0
+    assert web_grid_scan(input,ms,false).mask==5
+    std.bytes.store_u32_le_slice(mut input.wire,44,1)
+    assert web_grid_scan(input,ms,false).mask==0
+    assert web_grid_scan(input,ms+600000,true).mask==5
+    assert web_grid_scan(input,ms+600001,true).mask==4
+    assert web_grid_scan(input,ms+1110001,true).mask==0
+}
+
+test "Web NOAA supplements KLAS without erasing airport winds or inferring missing measurements" {
+    let s=RegionScan{at:1707170160000,mask:5}
+    let airport=MapPin{x:665387.0,y:3993484.0}
+    let north=MapPin{x:665387.0,y:3997484.0}
+    let station=Conditions{at:s.at-100000,interpolated:true,east:510,south: -150,cover:400,wet:200}
+    assert web_grid_sky(RegionReturn{},s,north,station)==VegasSky{sky:station}
+    let dry=RegionReturn{rate:0}
+    let a=web_grid_sky(dry,s,airport,station)
+    let b=web_grid_sky(dry,s,north,station)
+    assert a.sky.wet==200 && b.sky.wet==0 && b.sky.cover==400
+    assert b.source.radar && !b.source.clouds && b.sky.east==510 && b.sky.south== -150
+    let cloud=RegionReturn{cover:100,state:3}
+    let c=web_grid_sky(cloud,s,north,station)
+    assert c.sky.wet==200 && c.sky.cover==2048 && !c.source.radar && c.source.clouds
+    let d=web_grid_sky(cloud,s,north,Conditions{})
+    assert d.sky.at==s.at && d.source.at==s.at && d.source.site==REGION_SITES
 }
 
 // Part 10 carries an individual response, never a map or a local file.
@@ -557,10 +705,16 @@ pub fn browser()->i32 needs {Browser} {
     let canvas=Vec.filled(2560*1664,0u32)
     let rtc=empty_rtc()
     // The original input queue still occupies words 8..263. File lengths
-    // follow the queue, so older workers safely leave both faces blank.
+    // follow the queue. Older workers retain the built-in west film and east glass.
     // Words 266–267 are zero for older workers and for a fresh visit.
     // A worker without replay links also leaves 268–271 zero.
-    let events=[0i32;272]
+    // Only an explicit dated weather link sets word 272.
+    // Word 273 signals one validated, optional gauge record.
+    // Word 274 accepts a single optional, separately clocked NOAA grid.
+    let events=[0i32;275]
+    let archive=VegasArchive{}
+    let grid=RegionWebInput{wire:Vec.filled(0,0u8),empty:Vec.filled(0,0u8)}
+    let history_state=0i32
     let weather=NwsBrowser{}
     let blank=[0u64;1]
     let nav=MacNavigation{}
@@ -583,7 +737,7 @@ pub fn browser()->i32 needs {Browser} {
         Browser.data(29,mut signal[..0])==1
     // Confirm just the offered edition. Keep part 24 as the legacy fallback.
     let roof_part=if extras {web_lot_part(Browser.data(33,mut signal[..0]))} else {0}
-    let roof_crc=if roof_part==44 {LOT_INFILL_CRC} else {LOT_NEXT_CRC}
+    let roof_crc=if roof_part==66 {LOT_INFILL_CRC} else {LOT_NEXT_CRC}
     let roofs=roof_part!=0 &&
         Browser.data(34,mut signal[..0])==(roof_crc&65535).to_i32() &&
         Browser.data(35,mut signal[..0])==(roof_crc>>16).to_i32() &&
@@ -594,6 +748,23 @@ pub fn browser()->i32 needs {Browser} {
         Browser.data(39,mut signal[..0])==(RIM_DETAIL_CRC&65535).to_i32() &&
         Browser.data(40,mut signal[..0])==(RIM_DETAIL_CRC>>16).to_i32() &&
         Browser.data(41,mut signal[..0])==1
+    // Negotiate the alternate street survey independently of homes and
+    // lamps. Only before the first street byte may the edition change.
+    let prior=regional && Browser.data(68,mut signal[..0])==web_ridge_size(67).to_i32()
+    let streets=extras && Browser.data(43,mut signal[..0])==VALLEY_STREET_MAX.to_i32() &&
+        Browser.data(44,mut signal[..0])==(VALLEY_STREET_CRC&65535).to_i32() &&
+        Browser.data(45,mut signal[..0])==(VALLEY_STREET_CRC>>16).to_i32() &&
+        Browser.data(46,mut signal[..0])==1
+    let infill=streets && roofs && roof_part==32 && web_rim_size(47)>0 &&
+        Browser.data(48,mut signal[..0])==infill_limit().to_i32() &&
+        Browser.data(49,mut signal[..0])==(INFILL_CRC&65535).to_i32() &&
+        Browser.data(50,mut signal[..0])==(INFILL_CRC>>16).to_i32() &&
+        Browser.data(51,mut signal[..0])==1
+    let colors=infill && web_rim_size(52)>0 &&
+        Browser.data(53,mut signal[..0])==ROOF_COLORS.to_i32() &&
+        Browser.data(54,mut signal[..0])==(ROOF_CRC&65535).to_i32() &&
+        Browser.data(55,mut signal[..0])==(ROOF_CRC>>16).to_i32() &&
+        Browser.data(56,mut signal[..0])==1
     let incoming=WebRidges{}
     // Older workers may use 12 itself for preparation. Never arm that
     // protocol by probing for an optional file before negotiating 13.
@@ -618,23 +789,31 @@ pub fn browser()->i32 needs {Browser} {
             incoming=WebRidges{}
             continue
         }
-        if action==26 || action==31 || action==37 {
+        if action==26 || action==31 || action==37 || action==47 || action==52 {
             let allowed=extras && (action!=37 || details) && layer==5 &&
+                (action!=52 || (colors && incoming.infill.ready)) &&
+                (action!=47 || (infill && infill_pair(incoming.atlas.streets.len(),incoming.atlas.lots.len()))) &&
                 incoming.part==25 && incoming.raw.len()==0
             let status=if !allowed {WebRead.Rejected}
                 else if action==26 {web_rim_input(mut incoming.traffic,action)}
                 else if action==31 {web_rim_input(mut incoming.lamps,action)}
-                else {web_rim_input(mut incoming.details,action)}
+                else if action==37 {web_rim_input(mut incoming.details,action)}
+                else if action==47 {web_rim_input(mut incoming.infill,action)}
+                else {web_rim_input(mut incoming.colors,action)}
             if status==.Checked {let _=Browser.data(21,mut signal[..0])}
             if status==.Rejected {
                 if action==26 {incoming.traffic=WebRimFile{}}
                 else if action==31 {incoming.lamps=WebRimFile{}}
-                else {incoming.details=WebRimFile{}}
+                else if action==37 {incoming.details=WebRimFile{}}
+                else if action==47 {incoming.infill=WebRimFile{}}
+                else {incoming.colors=WebRimFile{}}
                 let _=Browser.data(22,mut signal[..0])
             }
             continue
         }
-        if (action>=16 && action<=20) || action==24 || action==32 || action==44 {
+        if (action>=16 && action<=20) || action==24 || action==32 || action==42 || action==66 || action==67 {
+            if action==42 && streets && incoming.part==18 && incoming.raw.len()==0 {incoming.part=42}
+            if action==67 && prior && incoming.part==18 && incoming.raw.len()==0 {incoming.part=67}
             if roofs && action==roof_part && incoming.part==24 && incoming.raw.len()==0 {incoming.part=roof_part}
             let status=if regional && layer==5 && summerlin_ready(city.cache.south) {
                 web_ridge_input(mut incoming,action)
@@ -751,8 +930,8 @@ pub fn browser()->i32 needs {Browser} {
         if !window_start(mut city,day,night,md,mn,wall,ms,keys,blank[..0]) {return 2}
         // Probe only after all taps in this frame. A canceled step needs
         // no memory. Refuse a failed reservation before zoom_tick can draw.
-        if zoom_ready<43 && city.lens.target!=128 {
-            let part=if city.lens.target>128 {43i32} else {42}
+        if zoom_ready<65 && city.lens.target!=128 {
+            let part=if city.lens.target>128 {65i32} else {64}
             if part>zoom_ready {
                 if Browser.data(part,mut signal[..0])==1 {zoom_ready=part}
                 else {zoom_request(mut city,0)}
@@ -762,17 +941,41 @@ pub fn browser()->i32 needs {Browser} {
         // remains a preview even if its instant happens to match the host.
         let gate=if clock.replay && clock.shift==0 {1i64} else {clock.shift}
         let sample=web_weather(mut weather,events,real,gate,city.dial)
+        let wanted=clock.replay && clock.historic
+        if wanted && history_state==0 && events[272]==1 {
+            history_state=if web_archive(mut archive) {1i32} else { -1}
+        }
+        if layer==6 && events[273]==1 {
+            let gauge=Vec.filled(FLAMINGO_BYTES,0u8)
+            if Browser.data(62,mut gauge)==1 && flamingo_valid(gauge) {
+                city.ridges.flamingo=move gauge
+            }
+        }
+        city.ridges.flamingo_active=wanted && history_state==1 && city.now<=real
+        let point=vegas_weather_point(city.pan)
+        let settled_grid= !wanted && waiting==0 && !city.dial.running
+        let latest=gate==0 && current_clock(city.dial)
+        web_grid_read(mut grid,if settled_grid && city.now<=real {events[274]} else {0},city.now)
+        let scan=web_grid_scan(grid,city.now,latest)
+        let m=region_echo(grid.wire,scan,point.x,point.y)
+        let selected=if wanted {web_observed(archive,city.pan,city.dial,real,city.now)}
+            else {web_grid_sky(m,scan,point,sample.sky)}
+        let source=selected.source
+        let history=web_history_code(source,wanted,history_state)
+        // Keep the replay and gauge flags independent. These bits describe
+        // only fresh measurements actually present at the camera centre.
+        let grid_code=web_grid_code(m,settled_grid,scan.mask!=0)
+        let (lat,lon)=region_earth_link(std.f64.round(point.x).to_i32(),std.f64.round(point.y).to_i32())
         // ridge_scene owns the clamped solar crop for a mixed frame.
         if art!=1 && (!city.pan.mountains || valley_city_inside(valley_tiles(city.pan.x,city.pan.y,false))) {
-            web_sunlight_at(mut city,day,night,md,mn,sample.sky)
+            web_sunlight_at(mut city,day,night,md,mn,selected.sky)
         }
-        window_observations(mut city,day,night,md,mn,rtc,wall,sample.sky,Observations{})
+        window_selected(mut city,day,night,md,mn,rtc,wall,selected,Observations{})
+        if history>0 && city.ridges.flamingo_drawn {history+=8}
         web_rgba(mut canvas,city.pixels)
-        // Report the applied magnification, not the next stop. A width of
-        // 128 is 100 percent. Older workers ignore the trailing value.
         Browser.picture(canvas,city.now,city.pan.x,city.pan.y,clock.shift,nav.choice.to_i32(),layer,art,leds,
-            (rtc.times.len()/12).to_i32(),walls,sample.request,sample.observed,
-            if waiting>0 {waiting} else if clock.replay {1} else {0},
+            (rtc.times.len()/12).to_i32(),walls,sample.request,if wanted {source.at} else {sample.observed},
+            if waiting>0 {waiting} else if clock.replay {1} else {0},history,source.site.to_i32(),lat,lon,grid_code,
             (12800+city.lens.width/2)/city.lens.width)
     }
     0

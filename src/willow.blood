@@ -1,0 +1,86 @@
+namespace projector
+
+// West Sahara at Blue Willow. Signed metres along the through lane.
+// A longer interval from the preceding stop allows an eight-second
+// signal hold. Never queue in a right-turn pocket or open at the line.
+fn willow_run(call:TerminalCall,west:bool)->TerminalRun {
+    let run=TerminalRun{}
+    if call.due==0 {return run}
+    let t=call.due
+    if call.profile==1 {
+        terminal_knot(mut run,t-45000, -225,12)
+        terminal_knot(mut run,t-26000, -29,0)
+        terminal_knot(mut run,t-18000, -29,0)
+    } else {terminal_knot(mut run,t-29000, -225,12)}
+    terminal_stopover(mut run,t,if west {49i32} else {41})
+    terminal_knot(mut run,t+23000,225,12)
+    run
+}
+
+// RTC uses a shared route axis here. Fit the outside through lanes
+// to the two OSM carriageways instead. Ease to the far curb only after
+// the marked crossing. Door +7 m meets the platform, ahead of centre.
+fn willow_point(west:bool,at:f64)->MapPin {
+    let v=std.f64.max(0.0,std.f64.min(1.0,std.f64.min((at-17.0)/22.0,(98.0-at)/40.0)))
+    let right=(if west {11.25} else {11.75+0.001*at})+1.65*v*v*(3.0-2.0*v)
+    let e=if west {-at} else {at}
+    let n=if west {right} else {-right}
+    MapPin{x: -3737.55+0.277079*e-0.267761*n,y:2327.84-0.186376*e-0.195327*n}
+}
+
+fn willow_reaches(map:South,p:Pan)->bool {
+    if !p.summerlin || !south_overlap(p, -3809,2278, -3666,2377) {return false}
+    let .Some(raw)=map.summerlin else {return false}
+    let .Some(cover)=map.solar.summerlin else {return false}
+    let w=WEST_WIDTH
+    cover.len()==WEST_SUN_BYTES && west_header_at(raw,map.survey_time,SUMMERLIN_LEFT) &&
+        west_site_stamp(raw,[(w-3793,2369),(w-3723,2322),(w-3677,2291),
+            (w-3683,2286),(w-3755,2334),(w-3799,2364)])==0x536e5df99ca26283
+}
+
+fn willow_coach(p:Pan,phase:i64,west:bool)->TerminalCoach {
+    let call=willow_call(phase,west)
+    if call.due==0 {return TerminalCoach{}}
+    let pos=terminal_position(willow_run(call,west),phase)
+    if pos.power==0 {return TerminalCoach{}}
+    let bus=TerminalCoach{sx:true,brake:pos.brake,doors:pos.doors}
+    for i in -9i32..=9 {
+        let q=willow_point(west,pos.at+i.to_f64())
+        let x=std.f64.round(q.x*512.0).to_i32()-p.x*256
+        let y=std.f64.round(q.y*512.0).to_i32()-p.y*256
+        bus.dots[(i+9).to_u64()]=TerminalDot{x:x,y:y,power:pos.power}
+        if x>= -1024 && x<=2564*256 && y>= -1024 && y<=1668*256 {bus.visible=true}
+    }
+    if bus.visible {
+        terminal_module(mut bus.dots,0,9)
+        terminal_module(mut bus.dots,9,18)
+    }
+    bus
+}
+
+fn willow_pending(map:South,p:Pan,phase:i64,join:MotionJoin)->bool {
+    if !willow_reaches(map,p) {return false}
+    for west in [false,true] {
+        if (join.weight<256 && willow_coach(p,phase,west).visible) ||
+                (join.weight!=0 && willow_coach(p,join.outgoing,west).visible) {return true}
+    }
+    false
+}
+
+fn willow_layer(mut pix:[u32],mut keys:[u64],mut tiles:u64,map:South,p:Pan,
+        phase:i64,day:i32,join:MotionJoin) {
+    if pix.len()!=2560*1664 || keys.len()<512*238 || !willow_reaches(map,p) {return}
+    let .Some(cover)=map.solar.summerlin else {return}
+    // Only the occlusion lookup uses West-local coordinates.
+    let mask=Pan{x:p.x+2*WEST_WIDTH,y:p.y}
+    for west in [false,true] {
+        let current=willow_coach(p,phase,west)
+        let weight=std.num.min(join.weight,256u32).to_i32()
+        if weight!=0 {
+            let prior=willow_coach(p,join.outgoing,west)
+            if prior==current {weight=0}
+            else {west_bus_ink(mut pix,mut keys,mut tiles,cover,mask,prior,day,weight)}
+        }
+        west_bus_ink(mut pix,mut keys,mut tiles,cover,mask,current,day,256-weight)
+    }
+}

@@ -7,6 +7,34 @@ root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 mode=${1:-check}
 ff=${FFMPEG:-ffmpeg}
 regional_only=0
+la_only=0
+drive_only=0
+weather_only=0
+vegas_weather=0
+gauge=0
+valley_weather=0
+if [[ $mode == render && $# == 5 && ( $2 == --vegas-gauge || $2 == --vegas-valley ) ]]; then
+    vegas_weather=1
+    if [[ $2 == --vegas-gauge ]]; then gauge=1; else valley_weather=1; fi
+    numbers=$(cd -- "$4" && pwd -P)
+    set -- render "$3" "$5"
+fi
+if [[ $mode == render && $# == 4 && $2 == --vegas-weather ]]; then
+    vegas_weather=1
+    set -- render "$3" "$4"
+fi
+if [[ $mode == render && $# == 4 && $2 == --weather ]]; then
+    weather_only=1
+    set -- render "$3" "$4"
+fi
+if [[ $mode == render && $# == 4 && $2 == --drive ]]; then
+    drive_only=1
+    set -- render "$3" "$4"
+fi
+if [[ $mode == render && $# == 4 && $2 == --la ]]; then
+    la_only=1
+    set -- render "$3" "$4"
+fi
 regional_option=--regional
 if [[ $mode == regional ]]; then regional_only=1; mode=site; fi
 if [[ $mode != survey ]]; then
@@ -22,7 +50,7 @@ elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check | tools/gallery.sh survey MAPS | tools/gallery.sh render MAPS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check | tools/gallery.sh survey MAPS | tools/gallery.sh render [--la|--drive|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -39,7 +67,52 @@ cd "$work"
 blood build projector.main --release -o gallery
 gallery="$work/gallery"
 cd "$work/capture"
-if [[ $mode != check ]]; then
+if (( weather_only )); then
+    # Only pinned public editions, even when a working directory also
+    # contains a current report, a local overlay or an optional map.
+    python3 -BS - "$root/web" "$maps" <<'PYWX'
+from pathlib import Path
+import sys
+sys.path.insert(0,sys.argv[1])
+from drive.assemble import PINS as DRIVE, read
+from la.assemble import PINS as LA
+from observations import REGIONAL_PINS
+from earth.assemble import MOJAVE
+for pin in (*DRIVE,*LA,*REGIONAL_PINS,MOJAVE):
+    data = read(Path(sys.argv[2]),pin)
+    with open(pin[0],"xb") as out:
+        out.write(data)
+PYWX
+elif (( drive_only )); then
+    # This branch reads only the four pinned public surveys. It never
+    # opens the Vegas scene, a local wallpaper or a recording pack.
+    python3 -BS - "$root/web/drive" "$maps" <<'PYDRIVE'
+from pathlib import Path
+import sys
+sys.path.insert(0,sys.argv[1])
+from assemble import PINS, read
+for pin in PINS:
+    data = read(Path(sys.argv[2]),pin)
+    with open(pin[0],"xb") as out:
+        out.write(data)
+PYDRIVE
+    capture=--drive
+elif (( la_only )); then
+    # The allow-list is identical to the released browser data. A source
+    # folder may contain unrelated files, including personal wallpapers.
+    # No glob, recursive copy or optional media reader is used here.
+    python3 -BS - "$root/web/la" "$maps" <<'PYLA'
+from pathlib import Path
+import sys
+sys.path.insert(0,sys.argv[1])
+from assemble import PINS, survey
+for pin in PINS:
+    data = survey(Path(sys.argv[2]),pin)
+    with open(pin[0],"xb") as out:
+        out.write(data)
+PYLA
+    capture=--la
+elif [[ $mode != check ]]; then
     # The archive also visits Spanish Trail, across the west join.
     # Only site mode can opt into the separately verified Pages inputs.
     layers=(south north valley sun)
@@ -103,6 +176,57 @@ EDITION
     done > expected-maps
     [[ $(wc -l < expected-maps) == "${#layers[@]}" ]]
     "${check[@]}" < expected-maps
+    if (( vegas_weather )); then
+        # Use the public street survey. Only the two checked LA layers
+        # from the hosted site can supply the replay reports.
+        [[ $capture == --take && ! -L "$maps/la" && ! -L "$maps/la/index.html" ]]
+        python3 -BS - "$root/web" "$maps/la" <<'PYVEGAS'
+from gzip import GzipFile
+from hashlib import sha256
+from pathlib import Path
+import sys
+sys.path.insert(0,sys.argv[1])
+from vegas_observations import find_layer, REPORTS, FIELD
+folder = Path(sys.argv[2])
+page = folder / "index.html"
+if not page.is_file() or page.stat().st_size > 4*1024*1024:
+    raise ValueError("Missing or invalid LA comparison page")
+html = page.read_text(encoding="utf-8")
+for pin in (REPORTS,FIELD):
+    path = folder / (find_layer(folder,html,pin)+".gz")
+    with GzipFile(path) as f:
+        data = f.read(pin[1]+1)
+    if len(data) != pin[1] or sha256(data).hexdigest() != pin[2]:
+        raise ValueError("Invalid Vegas replay data")
+    with open(pin[0],"xb") as out:
+        out.write(data)
+PYVEGAS
+        if (( gauge || valley_weather )); then
+            # Only the registered numeric layers can accompany this
+            # public survey crop. Never read a local wallpaper or save.
+            python3 -BS - "$root/web" "$root/tools/terrain" "$maps" "$numbers" "$gauge" <<'PYGAUGE'
+from pathlib import Path
+import sys
+sys.path[:0] = sys.argv[1:3]
+from vegas_observations import WASH
+from export import (SURVEY, SUPPLEMENTS, HOMES, DETAILS, STREETS, INFILL, ROOFS, CITY,
+                    PAVEMENT, GROUND, copy_checked)
+site, region = map(Path, sys.argv[3:5])
+def take(source, pin):
+    name, size, digest = pin
+    if source.is_symlink() or not source.is_file() or source.stat().st_size != size:
+        raise ValueError("Missing or invalid " + name)
+    with source.open("rb") as src, open(name, "xb") as dest:
+        copy_checked(src, size, digest, dest)
+if sys.argv[5] == "1":
+    take(site / ("wash-" + WASH[2] + ".bin"), WASH)
+for entry in (*SURVEY, *SUPPLEMENTS, HOMES, DETAILS, STREETS, INFILL, ROOFS, CITY, PAVEMENT, GROUND):
+    if entry in SURVEY and entry[0] in (HOMES[0], STREETS[0]):
+        continue
+    take(region / entry[0], entry)
+PYGAUGE
+        fi
+    fi
     if [[ $mode == survey ]]; then
         "$gallery" --survey-check
         exit 0
@@ -166,7 +290,19 @@ encode() {
 
 # name, epoch ms, pan x/y, first column/row, width/height in cells,
 # frame count, simulation step in ms, playback fps, still frame index.
-if [[ $mode == site ]]; then
+if (( gauge )); then
+    cp "$root/tools/vegas-gauge-shots.txt" shots
+elif (( valley_weather )); then
+    cp "$root/tools/vegas-valley-shots.txt" shots
+elif (( vegas_weather )); then
+    cp "$root/tools/vegas-weather-shots.txt" shots
+elif (( weather_only )); then
+    cp "$root/tools/weather-shots.txt" shots
+elif (( drive_only )); then
+    cp "$root/tools/drive-shots.txt" shots
+elif (( la_only )); then
+    cp "$root/tools/la-shots.txt" shots
+elif [[ $mode == site ]]; then
     if (( regional_only )); then : > shots; else cp "$root/tools/site-shots.txt" shots; fi
     if [[ -f "$maps/index.html" ]] && grep -Eq 'data-region="20261228[bc]"' "$maps/index.html"; then
         [[ "$capture" == --illustrated && ! -L "$maps/index.html" && -s summerlin.bin ]]
@@ -176,6 +312,9 @@ if [[ $mode == site ]]; then
         if grep -Fq 'data-region="20261228c"' "$maps/index.html"; then
             stage_args+=(--supplements)
             regional_option=--regional-supplements
+            if grep -Fq 'data-streets=' "$maps/index.html"; then
+                stage_args+=(--streets)
+            fi
             if grep -Fq 'data-lots=' "$maps/index.html"; then
                 stage_args+=(--homes)
                 regional_option=--regional-homes
@@ -184,8 +323,26 @@ if [[ $mode == site ]]; then
                 stage_args+=(--details)
                 regional_option="${regional_option}-details"
             fi
-        elif grep -Eq 'data-(lots|details)=' "$maps/index.html"; then
-            echo "Homes and road details require a c site" >&2
+            if grep -Fq 'data-infill=' "$maps/index.html"; then
+                stage_args+=(--infill)
+                regional_option="${regional_option}-infill"
+            fi
+            if grep -Eq 'data-(city-homes|roofs)=' "$maps/index.html"; then
+                stage_args+=(--neighborhoods)
+                regional_option="${regional_option}-neighborhoods"
+            fi
+            if grep -Fq 'data-city-pavement=' "$maps/index.html"; then
+                [[ "$regional_option" == *-neighborhoods ]] || exit 3
+                stage_args+=(--pavement)
+                regional_option="${regional_option}-pavement"
+            fi
+            if grep -Fq 'data-city-ground=' "$maps/index.html"; then
+                [[ "$regional_option" == *-neighborhoods || "$regional_option" == *-neighborhoods-pavement ]] || exit 3
+                stage_args+=(--ground)
+                regional_option="${regional_option}-ground"
+            fi
+        elif grep -Eq 'data-(lots|details|streets|infill|city-homes|roofs|city-pavement|city-ground)=' "$maps/index.html"; then
+            echo "Homes, streets, road details and infill require a c site" >&2
             exit 3
         fi
         python3 -B "$root/tools/terrain/stage.py" "${stage_args[@]}"
@@ -219,7 +376,28 @@ vegas 1798437724000 0 0 0 1 512 236 1 100 10 0
 winter 1798428600000 -368 -1243 154 76 204 86 1 100 10 0
 SHOTS
 fi
-while read -r name ms x y col row cols rows frames step fps poster; do
+# A final field identifies LA and drive zoom in thousandths. The regular
+# Vegas archive command and Pages manifests remain independent.
+if [[ $mode == check ]]; then cat "$root/tools/la-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" "$root/tools/vegas-gauge-shots.txt" "$root/tools/vegas-valley-shots.txt" >> shots; fi
+while read -r name ms x y col row cols rows frames step fps poster zoom; do
+    if [[ $name == weather-vegas-* ]]; then
+        # Optional last field 0 replays a timed event without the skies.
+        [[ ( -z $zoom || $zoom == 0 ) && ( $mode == check || $vegas_weather == 1 ) ]]
+    elif [[ $name == weather-* ]]; then
+        [[ $zoom =~ ^[0-9]+$ && ( $mode == check || $weather_only == 1 ) ]]
+        case "$name" in
+            weather-la-*) capture=--la-weather ;;
+            weather-drive-*) capture=--drive-weather ;;
+            weather-earth-*) capture=--earth-weather ;;
+            *) exit 2 ;;
+        esac
+    elif [[ $name == drive-* ]]; then
+        [[ $zoom =~ ^[0-9]+$ && ( $mode == check || $drive_only == 1 ) ]]
+    elif [[ $name == la-* ]]; then
+        [[ $zoom =~ ^[0-9]+$ && ( $mode == check || $la_only == 1 ) ]]
+    else
+        [[ -z $zoom ]]
+    fi
     [[ $name =~ ^[a-z0-9-]+$ && $fps =~ ^[1-9][0-9]?$ && $poster =~ ^[0-9]+$ ]]
     [[ $frames =~ ^[1-9][0-9]*$ && $cols =~ ^[1-9][0-9]*$ && $rows =~ ^[1-9][0-9]*$ ]]
     (( poster < frames ))
@@ -231,6 +409,10 @@ while read -r name ms x y col row cols rows frames step fps poster; do
     if [[ $mode != check ]]; then
         # Bash 3.2 treats an empty array as unset with nounset enabled.
         args=("$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step")
+        if (( la_only || drive_only || weather_only )); then args+=("$zoom"); fi
+        if (( gauge )); then args+=(--weather-gauge)
+        elif (( valley_weather )); then args+=(--weather-valley)
+        elif (( vegas_weather )) && [[ $zoom != 0 ]]; then args+=(--weather); fi
         if [[ $name == regional-* ]]; then args+=("$regional_option"); fi
         if [[ $name == return-home ]]; then args+=(--return-home); fi
         if [[ $name == bepis* || $name == orbit-* ]]; then args+=(--require-bepis); fi

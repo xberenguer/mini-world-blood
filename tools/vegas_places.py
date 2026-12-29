@@ -96,6 +96,27 @@ STOPS = (
 )
 
 
+# These explicit choices also set the clock. Only the running projector
+# can acknowledge one, after checking the local release and required maps.
+REPLAYS = (
+    (201, "Replay rain here", "Feb 5, 2024"),
+    (202, "Replay clear here", "Feb 12, 2024"),
+    (203, "Replay Bellagio wind hold", "Dec 31, 2021"),
+    (204, "Replay Flamingo Wash low", "Feb 3, 2024"),
+    (205, "Replay Flamingo Wash peak", "Feb 5, 2024"),
+    (206, "Replay Airport dust", "Feb 21, 2023"),
+    (207, "Replay Airport visibility improves", "Feb 22, 2023"),
+    (208, "Replay Airport ramp queue", "Feb 5, 2024"),
+    (209, "Replay Aviators rainout", "Sep 1, 2023"),
+    (210, "Replay Aviators change sides", "Sep 2, 2023"),
+    (211, "Replay Between games", "Sep 2, 2023"),
+    (212, "Replay First Friday postponed", "Sep 1, 2023"),
+    (213, "Replay Art Square food trucks", "Sep 8, 2023"),
+    (214, "Replay Alexander Road closure", "Sep 2, 2023"),
+    (215, "Replay Kyle Canyon water pickup", "Sep 7, 2023"),
+    (216, "Replay Kyle Canyon departure", "Sep 9, 2023"),
+)
+
 ROAD_ALIASES = {63: "i15 interstate 15", 64: "i15 interstate 15 las vegas blvd",
                 65: "i15 interstate 15 us93 us-93 apex garnet",
                 **{k: "i15 interstate 15" for k, _, region in STOPS if region == "I-15"}}
@@ -103,7 +124,7 @@ ROAD_ALIASES = {63: "i15 interstate 15", 64: "i15 interstate 15 las vegas blvd",
 
 def matches(text):
     words = text.casefold().split()
-    results = [row for row in STOPS
+    results = [row for row in STOPS + REPLAYS
             if all(w in (" ".join(row[1:]).casefold() + " " + ROAD_ALIASES.get(row[0], ""))
                    for w in words)]
     # Keep the original town shortcut first when a highway stop also matches.
@@ -111,14 +132,14 @@ def matches(text):
 
 
 def publish(code):
-    """Publish one short-lived, owner-only request without touching the clock."""
+    """Send one short-lived, owner-only choice through the camera mailbox."""
     root = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
     if not root.is_absolute():
         raise OSError("Open Vegas Places in your desktop session.")
     info = root.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise OSError("This session needs a private runtime directory.")
-    if code not in {row[0] for row in STOPS}:
+    if code not in {row[0] for row in STOPS + REPLAYS}:
         raise ValueError("Unknown camera")
     target = root / "vegas-ascii.place"
     with tempfile.TemporaryDirectory(dir=root, prefix=".vegas-place-") as work:
@@ -270,7 +291,7 @@ def picker():
         window.set_child(body)
         toolbar = Gtk.Box(spacing=7)
         body.append(toolbar)
-        search = Gtk.SearchEntry(placeholder_text="Search the Strip, Lake Mead, Red Rock…",
+        search = Gtk.SearchEntry(placeholder_text="Search the Strip, Lake Mead, Red Rock, replays…",
                                  hexpand=True)
         search.add_css_class("query")
         toolbar.append(search)
@@ -339,7 +360,7 @@ def picker():
             except OSError as e:
                 report(str(e), True)
                 return
-            report("Moving the camera…")
+            report("Opening weather replay…" if row.code >= 201 else "Moving the camera…")
             body.set_sensitive(False)
             GLib.timeout_add(40, confirm)
 
@@ -386,7 +407,7 @@ def main():
     action.add_argument("--go", metavar="NAME", help="visit a named place without opening the picker")
     args = parser.parse_args()
     if args.list:
-        for _, name, region in STOPS:
+        for _, name, region in STOPS + REPLAYS:
             print(f"{name} · {region}")
         return 0
     if args.go is None:

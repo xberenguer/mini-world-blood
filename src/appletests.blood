@@ -1,0 +1,157 @@
+namespace projector
+
+priv fn apple_sample(ms:i64,sky:Conditions)->AppleRun {
+    apple_run(vegas_date(ms),DistrictClock{now:ms,phase:ms,sky:sky})
+}
+
+test "Big Apple rides daily including box-office closures, honors weather and returns before midnight" {
+    let clear=Conditions{}
+    for open in [1786212000000i64,1798570800000,1798657200000] {
+        let t=vegas_date(open)
+        assert t.hour==11 && t.minute==0
+        let interval=apple_spacing(t).to_i64()
+        assert interval>=120000 && interval<167000
+        if t.weekday==6 {assert interval<138000} else {assert interval>=149000}
+        let prior=apple_sample(open+70000,clear)
+        assert prior.age==70000 && prior.power==256
+        assert apple_sample(open-1,clear).age<0 && apple_sample(open+25301,clear).age<0
+        let n=0i64
+        while n*interval<=46800000-160000 {
+            let ms=open+n*interval
+            assert apple_sample(ms+25302,clear).age==25302
+            assert apple_sample(ms+138000,clear).age==138000
+            n+=1
+        }
+        assert n>=279 && n<=390
+        assert apple_sample(open+n*interval+25302,clear).age<0
+        assert apple_sample(open+46799999,clear).age<0 && apple_sample(open+46800000,clear).age<0
+        assert apple_sample(open+70000,Conditions{rain:true}).age<0
+        assert apple_sample(open+70000,Conditions{storm:true}).age<0
+        assert apple_sample(open+70000,Conditions{interpolated:true,wet:80,storm_light:153}).power==103
+        assert apple_sample(open+70000,clear)==prior
+    }
+}
+
+test "Big Apple track closes through the tunnel with registered landmarks and two inversions" {
+    let a=apple_route()
+    assert a.len()==165*5 && a[0]==0 && a[820]==14560 && a[824]==160000
+    for i in 1u64..4 {assert a[i]==a[820+i]}
+    assert a[11*5+3]==620 && a[26*5+3]-a[35*5+3]==439
+    let pins=[36.1031456f64, -115.1742829,36.1031866, -115.1747771,
+        36.1013359, -115.1740843,36.1024577, -115.1739318]
+    let rows=[0u64,3,43,160]
+    for j in 0u64..4 {
+        let i=rows[j]*5
+        let q=apple_pin(a,i)
+        let p=strip_xy(pins[2*j],pins[2*j+1])
+        let x=(q.x-0.5)*0.5-p.x
+        let y=(q.y-0.5)*0.5+0.0275*a[i+3].to_f64()-p.y
+        assert valley_road_dot(x,y,x,y)<4.0
+    }
+    let seen=[false;165]
+    let previous=0i32
+    for i in apple_layers() {
+        assert i>=6 && i<160 && !seen[i]
+        let height=a[i*5+3]+a[i*5+8]
+        assert height>=previous
+        previous=height
+        seen[i]=true
+    }
+    for i in 6u64..160 {assert seen[i]}
+    for i in 0u64..165 {
+        let j=5*i
+        if i>0 {assert a[j]>a[j-5] && a[j+4]>a[j-1]}
+        assert std.f64.abs(apple_distance(a,a[j+4])-a[j].to_f64())<0.001
+    }
+    assert std.f64.cos(apple_roll(a[56*5].to_f64()))< -0.97
+    assert std.f64.cos(apple_roll(a[71*5].to_f64()))< -0.97
+    assert apple_roll(a[11*5].to_f64())==0.0 && apple_roll(a[132*5].to_f64())==0.0
+    let peak=0.0f64
+    let distance=0.0f64
+    for i in 1i32..=16000 {
+        let d=apple_distance(a,i*10)
+        assert d>distance
+        peak=std.f64.max(peak,(d-distance)*10.0)
+        distance=d
+    }
+    assert peak>29.7 && peak<30.0 && distance==14560.0
+}
+
+test "Big Apple characters repair all four edges, including the Strip and south seam" {
+    let ms=1786212069000i64
+    let run=apple_sample(ms,Conditions{})
+    let sky=sky_bands(65536)
+    let pan=valley_pan(1009,795)
+    let base=0x443324u32
+    let frame=Vec.filled(2560*1664,base)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    clear_damage(mut keys)
+    apple_coaster(mut frame,mut keys,mut tiles,[],[],pan,vegas_date(ms),DistrictClock{now:ms,phase:ms})
+    assert tiles==0
+    apple_paint(mut frame,mut keys,mut tiles,pan,sky,run)
+    assert tiles!=0
+    let original=0i32
+    let south=0i32
+    for i in 0u64..frame.len() {
+        if frame[i]==base {continue}
+        let x=(i%2560).to_i32()
+        let y=(i/2560).to_i32()
+        assert x+pan.x>=2204 && x+pan.x<2382 && y+pan.y>=1518 && y+pan.y<1702
+        assert keys[(512*((y+1)/7)+x/5).to_u64()]==0
+        if y+pan.y>=1664 {south+=1} else {original+=1}
+    }
+    assert original>1000 && south>160
+    let other=Vec.filled(frame.len(),base)
+    for p in [valley_pan(0,0),valley_pan(200,0),valley_pan(2286,795),valley_pan(-245,795),
+            valley_pan(1009,1664),valley_pan(1010,-83)] {
+        for c in mut other {c=base}
+        apple_paint(mut other,mut keys,mut tiles,p,sky,run)
+        for y in 1518i32..1702 {
+            for x in 2204i32..2382 {
+                if x<p.x || x>=p.x+2560 || y<p.y || y>=p.y+1664 {continue}
+                assert other[((y-p.y)*2560+x-p.x).to_u64()]==frame[((y-pan.y)*2560+x-pan.x).to_u64()]
+            }
+        }
+    }
+    ascii_finish(mut frame,keys)
+    assert ascii_frame(frame)
+}
+
+test "Big Apple train crosses the lift, drops and loops, then clears the roof for the next dispatch" {
+    let pan=valley_pan(1009,795)
+    let a=apple_route()
+    let base=0x49362fu32
+    let steel=Vec.filled(2560*1664,base)
+    let cars=Vec.filled(steel.len(),base)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    let leap=1709233200000i64
+    for light in [0i32,65536] {
+        let sky=sky_bands(light)
+        for pixel in mut steel {pixel=base}
+        clear_damage(mut keys)
+        apple_paint(mut steel,mut keys,mut tiles,pan,sky,AppleRun{})
+        ascii_finish(mut steel,keys)
+        for age in [39600i64,60900,68900,73250,80700,85500,117700,139600] {
+            for pixel in mut cars {pixel=base}
+            clear_damage(mut keys)
+            let run=apple_sample(leap+age,Conditions{})
+            assert run.age==age.to_i32()
+            apple_paint(mut cars,mut keys,mut tiles,pan,sky,run)
+            ascii_finish(mut cars,keys)
+            let middle=apple_point(a,apple_distance(a,run.age)-72.0)
+            let changed=0i32
+            for y in 740i32..917 {
+                for x in 1185i32..1380 {
+                    let k=(2560*y+x).to_u64()
+                    if cars[k]==steel[k] {continue}
+                    assert std.f64.abs((x+pan.x).to_f64()-middle.x)<18.0
+                    assert std.f64.abs((y+pan.y).to_f64()-middle.y)<18.0
+                    changed+=1
+                }
+            }
+            if age==139600 {assert changed==0} else {assert changed>20}
+        }
+    }
+}

@@ -1,0 +1,103 @@
+namespace projector
+
+// USDA NRCS SCAN 2186, Shadow Mtns. This is a station readout only.
+// Never mix these temperatures into RegionAir, road or vehicle effects.
+// See docs/world/SHADOWMTNS.md and tools/weather/check_shadow_air.py.
+const TRIP_SHADOW_EAST:f64=616584.0
+const TRIP_SHADOW_NORTH:f64=3925489.0
+const TRIP_SHADOW_FT:i32=3580
+
+@derive(Copy,Eq)
+struct TripShadowAir {
+    at:i64,expires:i64,tenths_f:i32,range_m:i32
+}
+
+// Valid hourly air temperature at observation (TOBS), UTC milliseconds.
+// A blank hour stays blank, even on a backward seek across an event.
+priv fn trip_shadow_hour(at:i64)->Option<i32> {
+    match at {
+        1693242000000=>.Some(907),
+        1693245600000=>.Some(930),
+        1693249200000=>.Some(939),
+        1694106000000=>.Some(849),
+        1694109600000=>.Some(876),
+        1694113200000=>.Some(878),
+        1707393600000=>.Some(331),
+        1707397200000=>.Some(331),
+        1707400800000=>.Some(316),
+        1707404400000=>.Some(313),
+        1707408000000=>.Some(322),
+        1707498000000=>.Some(399),
+        1707501600000=>.Some(414),
+        1707505200000=>.Some(430),
+        1707757200000=>.Some(437),
+        1707760800000=>.Some(455),
+        1707764400000=>.Some(482),
+        _=>.None
+    }
+}
+
+// Only for an explicitly selected bundled replay. Use the car's absolute
+// UTM zone 11N metres and the scene clock after moving or seeking.
+// The hour ends exclusively at expires. No stale or future fallback.
+fn trip_shadow_air(bundled:bool,ms:i64,east:f64,north:f64)->Option<TripShadowAir> {
+    if !bundled || ms<=0 {return .None}
+    let at=ms-ms%3600000
+    let .Some(f)=trip_shadow_hour(at) else {return .None}
+    let dx=east-TRIP_SHADOW_EAST
+    let dy=north-TRIP_SHADOW_NORTH
+    if !(std.f64.abs(dx)<48000.0 && std.f64.abs(dy)<48000.0) {return .None}
+    let r2=dx*dx+dy*dy
+    if r2>=2304000000.0 {return .None}
+    let r=std.f64.round(std.f64.sqrt(r2)).to_i32()
+    .Some(TripShadowAir{at:at,expires:at+3600000,tenths_f:f,range_m:r})
+}
+
+fn trip_shadow_label(a:TripShadowAir)->str {
+    let km=(a.range_m+50)/100
+    let f=a.tenths_f
+    let start=a.at/3600000%24
+    let end=a.expires/3600000%24
+    "Nearby station Shadow Mtns (USDA SCAN 2186, ${TRIP_SHADOW_FT} ft), ${km/10}.${km%10} km, air ${f/10}.${f%10} F at ${start}:00 UTC, expires ${end}:00 UTC"
+}
+
+test "Shadow Mtns uses the observation hour at each replay and can rewind" {
+    let stamps=[1693247673314i64,1694111672933,1707397230000,1707406079000,1707503668000,1707762868000]
+    let expected=[930i32,876,331,313,414,455]
+    let east=[645175.85f64,609848.11,631066.72]
+    let north=[3940027.71f64,3918437.58,3926300.63]
+    let range=[32076i32,9752,14505]
+    for j in [0u64,1,2,3,4,5,2,0] {
+        let k=j/2
+        let ms=stamps[j]
+        let .Some(a)=trip_shadow_air(true,ms,east[k],north[k]) else {assert false;return}
+        assert a.tenths_f==expected[j] && a.range_m==range[k]
+        assert a.at==ms-ms%3600000 && a.expires==a.at+3600000
+        if j==3 {
+            assert trip_shadow_label(a)=="Nearby station Shadow Mtns (USDA SCAN 2186, 3580 ft), 9.8 km, air 31.3 F at 15:00 UTC, expires 16:00 UTC"
+        }
+    }
+}
+
+test "Shadow Mtns respects clock edges, opt-out and the station radius" {
+    let x=TRIP_SHADOW_EAST
+    let y=TRIP_SHADOW_NORTH
+    let first=1707393600000i64
+    assert trip_shadow_air(true,first-1,x,y) is .None
+    assert trip_shadow_air(false,first,x,y) is .None
+    assert trip_shadow_air(true,first,x+48000.0,y) is .None
+    assert trip_shadow_air(true,first,x,y-48000.0) is .None
+    assert trip_shadow_air(true,first,x+34000.0,y+34000.0) is .None
+    assert trip_shadow_air(true,first,x+47999.0,y) is .Some(_)
+    assert trip_shadow_air(true,first,0.0,0.0) is .None
+    assert trip_shadow_air(true,first+86400000,x,y) is .None
+    for i in 0i64..5 {
+        let t=first+i*3600000
+        let .Some(a)=trip_shadow_air(true,t,x,y) else {assert false;return}
+        let .Some(b)=trip_shadow_air(true,t+3599999,x,y) else {assert false;return}
+        assert a==b && a.at==t && a.range_m==0
+    }
+    assert trip_shadow_air(true,first+5*3600000,x,y) is .None
+    assert trip_shadow_air(true,first+366*86400000,x,y) is .None
+    assert trip_shadow_air(true, -1,x,y) is .None
+}

@@ -2,12 +2,13 @@ namespace projector
 
 // Travel level 6 is a single transaction after Summerlin. The worker
 // negotiates the lots size (25) and capability (15) before rendering.
-// Actions 16..20, then one of 24, 32 or 44 carry bounded chunks. Action
+// Actions 16..20, then 24 carry bounded chunks in survey order.
+// Negotiated 42 or 67 replaces 18 and 32 or 66 replaces 24. Action
 // 15 drops staging. Acknowledgments 21 and 22 accept a file or reject
 // the batch. Probe 23 checks that the worker reserved linear memory.
 // Only the worker sees HTTP EOF. It requests publication on a normal
 // frame after all six exact lengths, checksums and EOFs have passed.
-// Supplemental data is never moved on an ACK. Keep all three files
+// Supplemental data is never moved on an ACK. Keep all five files
 // independent until the normal level-6 frame reports each complete EOF.
 struct WebRimFile {
     raw:Vec<u8>=Vec.filled(0,0u8)
@@ -18,6 +19,8 @@ struct WebRidges {
     traffic:WebRimFile=WebRimFile{}
     lamps:WebRimFile=WebRimFile{}
     details:WebRimFile=WebRimFile{}
+    infill:WebRimFile=WebRimFile{}
+    colors:WebRimFile=WebRimFile{}
     part:i32=16,crc:u32=0
     raw:Vec<u8>=Vec.filled(0,0u8)
     atlas:RidgeAtlas=ridge_empty()
@@ -25,10 +28,11 @@ struct WebRidges {
 
 fn web_ridge_size(part:i32)->u64 {
     match part {
-        16=>RIDGE_CLIMATE,17=>RIDGE_ROAD_SIZE,18=>VALLEY_STREET_MAX,
+        16=>RIDGE_CLIMATE,17=>RIDGE_ROAD_SIZE,18=>VALLEY_STREET_BASE,42=>VALLEY_STREET_MAX,
         19=>RIDGE_GRID,20=>BASIN_SIZE,24=>VALLEY_LOTS_SIZE,
         32=>if lot_next_size()>VALLEY_LOTS_SIZE && lot_next_size()<=2147483647 {lot_next_size()} else {0u64},
-        44=>if lot_infill_size()>lot_next_size() && lot_infill_size()<=2147483647 {lot_infill_size()} else {0u64},
+        66=>if lot_infill_size()>lot_next_size() && lot_infill_size()<=2147483647 {lot_infill_size()} else {0u64},
+        67=>VALLEY_STREET_PRIOR,
         _=>0
     }
 }
@@ -38,7 +42,7 @@ fn web_ridge_size(part:i32)->u64 {
 fn web_lot_part(bytes:i32)->i32 {
     if bytes<=0 {return 0}
     if bytes.to_u64()==web_ridge_size(32) {return 32}
-    if bytes.to_u64()==web_ridge_size(44) {return 44}
+    if bytes.to_u64()==web_ridge_size(66) {return 66}
     0
 }
 
@@ -53,12 +57,14 @@ fn web_ridge_check(s:WebRidges)->bool {
         16=>s.crc==RIDGE_CLIMATE_CRC,
         17=>ridge_road_check(s.raw),
         18=>valley_streets_valid(s.raw,s.atlas.roads),
+        42=>valley_streets_valid(s.raw,s.atlas.roads),
+        67=>valley_streets_valid(s.raw,s.atlas.roads),
         19=>s.crc==RIDGE_GRID_CRC,
         20=>basin_checked(s.raw,.Some(s.crc)),
         24=>valley_lots_valid(s.raw) &&
             (lot_next_size()!=VALLEY_LOTS_SIZE || std.hash.crc32c(s.raw)==0xa8a4dd93),
         32=>valley_lots_valid(s.raw),
-        44=>valley_lots_valid(s.raw),
+        66=>valley_lots_valid(s.raw),
         _=>false
     }
 }
@@ -73,13 +79,14 @@ fn web_ridge_advance(mut s:WebRidges,start:u64)->WebRead {
     if !web_ridge_check(s) {return .Rejected}
     if s.part==16 {s.atlas.climate=move s.raw}
     else if s.part==17 {s.atlas.roads=move s.raw}
-    else if s.part==18 {s.atlas.streets=move s.raw}
+    else if s.part==18 || s.part==42 || s.part==67 {s.atlas.streets=move s.raw}
     else if s.part==19 {s.atlas.base=move s.raw}
     else if s.part==20 {s.atlas.basin=move s.raw}
     else {s.atlas.lots=move s.raw}
     s.raw=Vec.filled(0,0u8)
     s.crc=0
-    s.part=if s.part==20 {24} else if s.part==32 || s.part==44 {25} else {s.part+1}
+    s.part=if s.part==42 || s.part==67 {19} else if s.part==20 {24}
+        else if s.part==32 || s.part==66 {25} else {s.part+1}
     .Checked
 }
 
@@ -103,6 +110,12 @@ fn web_rim_size(part:i32)->u64 {
         26=>RIM_SIZE,31=>RIM_POLES,
         37=>if RIM_DETAILS>0 && RIM_DETAILS<200*1024 && RIM_DETAIL_CRC!=0 &&
             RIM_SIZE+RIM_POLES+4*CROP_SIZE+LOT_SLOTS+RIM_DETAILS<=16*1048576 {RIM_DETAILS} else {0u64},
+        // The worker reserves a separate 9 MiB for the new vector and
+        // the city crop cache. A browser with an older limit skips both.
+        47=>if infill_limit()>LOT_START && infill_limit()<=1048576 &&
+            infill_limit()+4*EAST_WORDS<=9*1048576 {infill_limit()} else {0u64},
+        52=>if ROOF_COLORS>64 && ROOF_COLORS<=1048576 &&
+            ROOF_COLORS+infill_limit()+4*EAST_WORDS<=9*1048576 {ROOF_COLORS} else {0u64},
         _=>0
     }
 }
@@ -110,7 +123,7 @@ fn web_rim_size(part:i32)->u64 {
 fn web_rim_accept(part:i32,start:u64,n:i32)->bool {
     let size=web_rim_size(part)
     // The worker checks decoded SHA-256 first, then sends one bounded payload.
-    if part==37 {return start==0 && n>0 && n.to_u64()==size}
+    if part==37 || part==47 || part==52 {return start==0 && n>0 && n.to_u64()==size}
     start<size && n>0 && n<=1048576 && n.to_u64()<=size-start
 }
 
@@ -126,14 +139,15 @@ fn web_rim_input(mut f:WebRimFile,part:i32)->WebRead needs {Browser} {
     if f.raw.len()<size {return .More}
     f.ready=match part {
         26=>rim_checked(f.raw),31=>rim_poles_checked(f.raw),
-        37=>rim_details_checked(f.raw),_=>false
+        37=>rim_details_checked(f.raw),47=>valley_infill_valid(f.raw),
+        52=>roof_colors_valid(f.raw),_=>false
     }
     if f.ready {return .Checked}
     .Rejected
 }
 
 fn web_rim_commit(mut s:WebRidges,eof:i32) {
-    if s.part==25 && s.raw.len()==0 && eof>=0 && eof<=7 {
+    if s.part==25 && s.raw.len()==0 && eof>=0 && eof<=31 {
         if (eof&1)!=0 && s.traffic.ready && s.traffic.raw.len()==RIM_SIZE {
             s.atlas.traffic=move s.traffic.raw
         }
@@ -143,10 +157,20 @@ fn web_rim_commit(mut s:WebRidges,eof:i32) {
         if (eof&4)!=0 && s.details.ready && web_rim_size(37)>0 && s.details.raw.len()==RIM_DETAILS {
             s.atlas.details=move s.details.raw
         }
+        if (eof&8)!=0 && s.infill.ready && web_rim_size(47)>0 && s.infill.raw.len()==infill_limit() &&
+                infill_pair(s.atlas.streets.len(),s.atlas.lots.len()) {
+            s.atlas.infill=move s.infill.raw
+            if (eof&16)!=0 && s.colors.ready && web_rim_size(52)>0 && s.colors.raw.len()==ROOF_COLORS &&
+                    roof_pair(s.atlas.lots.len(),s.atlas.infill.len()) {
+                s.atlas.colors=move s.colors.raw
+            }
+        }
     }
     s.traffic=WebRimFile{}
     s.lamps=WebRimFile{}
     s.details=WebRimFile{}
+    s.infill=WebRimFile{}
+    s.colors=WebRimFile{}
 }
 
 test "Supplemental files cannot replace the six surveys or bypass the EOF check" {
@@ -177,7 +201,7 @@ test "Regional detail bytes have an independent validation and commit bit" {
         assert !web_rim_accept(37,0,q)
     }
     assert !web_rim_accept(37,1,n.to_i32()) && !web_rim_accept(37,0xffffffffffffffff,1)
-    for mask in [-1i32,0,1,2,3,4,5,6,7,8] {
+    for mask in -1i32..33 {
         let s=WebRidges{part:25}
         s.details.raw=Vec.filled(n,0u8)
         assert !rim_details_checked(s.details.raw)
@@ -186,7 +210,7 @@ test "Regional detail bytes have an independent validation and commit bit" {
         s.lamps.raw=Vec.filled(RIM_POLES,0u8)
         s.lamps.ready=true
         web_rim_commit(mut s,mask)
-        let valid=mask>=0 && mask<=7
+        let valid=mask>=0 && mask<=31
         assert (s.atlas.details.len()==n)==(valid && (mask&4)!=0)
         assert (s.atlas.poles.len()==RIM_POLES)==(valid && (mask&2)!=0)
         assert s.details.raw.len()==0 && !s.details.ready
@@ -202,10 +226,45 @@ test "Regional detail bytes have an independent validation and commit bit" {
     assert early.atlas.details.len()==0 && early.details.raw.len()==0
 }
 
+test "Web eastern roofs need exact input, both compatible surveys and independent EOF" {
+    let n=web_rim_size(47)
+    assert n==infill_limit() && n+4*EAST_WORDS<=9*1048576
+    assert web_rim_accept(47,0,n.to_i32()) && !web_rim_accept(47,1,n.to_i32())
+    assert !web_rim_accept(47,0,n.to_i32()-1) && !web_rim_accept(47,0,n.to_i32()+1)
+    assert web_rim_size(52)==ROOF_COLORS && ROOF_COLORS+n+4*EAST_WORDS<=9*1048576
+    assert web_rim_accept(52,0,ROOF_COLORS.to_i32()) && !web_rim_accept(52,1,ROOF_COLORS.to_i32())
+    assert !web_rim_accept(52,0,ROOF_COLORS.to_i32()-1) && !web_rim_accept(52,0,ROOF_COLORS.to_i32()+1)
+    for mask in [-1i32,0,7,8,15,16,24,31,32,56] {
+        let s=WebRidges{part:25}
+        s.infill.raw=Vec.filled(n,0u8)
+        assert !valley_infill_valid(s.infill.raw)
+        s.infill.ready=true
+        s.colors.raw=Vec.filled(ROOF_COLORS,0u8)
+        assert !roof_colors_valid(s.colors.raw)
+        s.colors.ready=true
+        s.atlas.streets=Vec.filled(VALLEY_STREET_MAX,0u8)
+        s.atlas.lots=Vec.filled(lot_next_size(),0u8)
+        web_rim_commit(mut s,mask)
+        assert (s.atlas.infill.len()==n)==(mask==8 || mask==15 || mask==24 || mask==31)
+        assert (s.atlas.colors.len()==ROOF_COLORS)==(mask==24 || mask==31)
+        assert s.colors.raw.len()==0 && !s.colors.ready
+        assert s.infill.raw.len()==0 && !s.infill.ready
+    }
+    let older=WebRidges{part:25}
+    older.infill.raw=Vec.filled(n,0u8)
+    older.infill.ready=true
+    older.atlas.streets=Vec.filled(VALLEY_STREET_BASE,0u8)
+    older.atlas.lots=Vec.filled(lot_next_size(),0u8)
+    older.colors.raw=Vec.filled(ROOF_COLORS,0u8)
+    older.colors.ready=true
+    web_rim_commit(mut older,24)
+    assert older.atlas.infill.len()==0 && older.atlas.colors.len()==0
+}
+
 fn web_ridge_publish(mut city:WindowCity,move s:WebRidges)->bool {
     if s.part!=25 || s.raw.len()!=0 || !summerlin_ready(city.cache.south) ||
         s.atlas.climate.len()!=RIDGE_CLIMATE || s.atlas.roads.len()!=RIDGE_ROAD_SIZE ||
-        s.atlas.streets.len()!=VALLEY_STREET_MAX || s.atlas.base.len()!=RIDGE_GRID ||
+        !valley_street_size(s.atlas.streets.len()) || s.atlas.base.len()!=RIDGE_GRID ||
         s.atlas.basin.len()!=BASIN_SIZE || !lot_known_size(s.atlas.lots.len()) {return false}
     s.atlas.ink=Vec.filled(RIDGE_WORDS,0u32)
     s.atlas.grid=Vec.filled(CROP_SIZE,0u32)
@@ -215,17 +274,20 @@ fn web_ridge_publish(mut city:WindowCity,move s:WebRidges)->bool {
 }
 
 test "Web infill retains both earlier lengths and cannot spill into the original transfer" {
-    let n=web_ridge_size(44)
-    assert n==9204708 && web_lot_part(n.to_i32())==44
+    let n=web_ridge_size(66)
+    assert n==9204708 && web_lot_part(n.to_i32())==66
     assert web_lot_part(9160756)==32 && web_lot_part(8482508)==0
     assert web_lot_part(0)==0 && web_lot_part(-1)==0 && web_lot_part(9204707)==0
-    assert web_ridge_accept(44,0,1048576) && web_ridge_accept(44,n-1,1)
-    assert !web_ridge_accept(44,0,1048577) && !web_ridge_accept(44,n-1,2)
-    assert !web_ridge_accept(44,n,1) && !web_ridge_accept(32,n-1,1)
-    assert !web_ridge_check(WebRidges{part:44})
+    assert web_ridge_accept(66,0,1048576) && web_ridge_accept(66,n-1,1)
+    assert !web_ridge_accept(66,0,1048577) && !web_ridge_accept(66,n-1,2)
+    assert !web_ridge_accept(66,n,1) && !web_ridge_accept(32,n-1,1)
+    assert !web_ridge_check(WebRidges{part:66})
 }
 
 test "Web mountain budgets reject empty, oversized, extra and reversed chunks before allocation" {
+    assert web_ridge_size(18)==1665044 && web_ridge_size(42)==2567228
+    assert web_ridge_accept(42,VALLEY_STREET_MAX-1,1) && !web_ridge_accept(42,VALLEY_STREET_MAX-1,2)
+    assert !web_ridge_accept(18,VALLEY_STREET_BASE,1) && !web_ridge_accept(42,0,1048577)
     let next_size=web_ridge_size(32)
     assert !web_ridge_accept(32,next_size,1)
     if next_size==0 {assert !web_ridge_accept(32,0,1)}
@@ -234,7 +296,7 @@ test "Web mountain budgets reject empty, oversized, extra and reversed chunks be
         assert web_ridge_accept(32,next_size-1,1) && !web_ridge_accept(32,next_size-1,2)
         assert !web_ridge_accept(24,VALLEY_LOTS_SIZE,1)
     }
-    for reserved in [15i32,21,22,23,25,33,34,35,36,37,38,39,40,41] {assert web_ridge_size(reserved)==0}
+    for reserved in [15i32,21,22,23,25,33,34,35,36,37,38,39,40,41,43,44,45,46] {assert web_ridge_size(reserved)==0}
     let total=0u64
     for part in [16i32,17,18,19,20,24] {
         let n=web_ridge_size(part)
@@ -244,7 +306,10 @@ test "Web mountain budgets reject empty, oversized, extra and reversed chunks be
         assert web_ridge_accept(part,n-1,1) && !web_ridge_accept(part,n-1,2)
         assert !web_ridge_accept(part,n,1) && !web_ridge_accept(part,0xffffffffffffffff,1)
     }
-    assert total==771178352 && total+4*(RIDGE_WORDS+CROP_SIZE)==784621684
+    assert total==770308976 && total+4*(RIDGE_WORDS+CROP_SIZE)==783752308
+    let prior=web_ridge_size(67)
+    assert prior==2534420 && total-web_ridge_size(18)+prior==771178352
+    assert web_ridge_accept(67,prior-1,1) && !web_ridge_accept(67,prior-1,2)
     let s=WebRidges{}
     s.raw=Vec.filled(32,0u8)
     assert web_ridge_advance(mut s,32)==.Rejected && web_ridge_advance(mut s,33)==.Rejected

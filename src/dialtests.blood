@@ -157,3 +157,100 @@ test "Every held frame advances vehicles and the display clock before release in
         assert !d.running && motion_time(real,d,458)==real && selected_time(real,d)==real
     }
 }
+
+test "A dated replay can cross midnight, reverse on hold and return live without the twelve-hour toggle" {
+    let d=CityDial{}
+    let real=1798438000000i64
+    let then=1707119940000i64
+    dial_replay(mut d,then,real,0)
+    assert !current_clock(d) && selected_time(real,d)==then
+    dial_key(mut d,2,1)
+    assert selected_time(real,d)==then+60000
+    dial_key(mut d,1,2)
+    assert !current_clock(d) && selected_time(real,d)==then
+    dial_key(mut d,1,3)
+    dial_key(mut d,4,100)
+    dial_key(mut d,4,300)
+    dial_tick(mut d,300)
+    assert d.running && motion_time(real+300,d,300)<then-60000
+    assert selected_time(real+300,d)==then+300-60000-dial_distance(200)
+    clock_shortcut(mut d,3,301)
+    assert current_clock(d) && selected_time(real,d)==real
+    dial_replay(mut d,then,real,400)
+    clock_shortcut(mut d,3,401)
+    assert current_clock(d) && selected_time(real,d)==real
+    clock_shortcut(mut d,3,402)
+    assert selected_time(real,d)==real-43200000
+}
+
+test "Weather replays preserve a held view and require the advertised map and a verified gauge" {
+    let city=window_city()
+    let real=1798438000000i64
+    assert !vegas_replay(mut city,205,real,0) && current_clock(city.dial)
+    assert !vegas_replay(mut city,203,real,0) && !vegas_replay(mut city,207,real,0)
+    city.pan=ridge_pan(-12500,2755)
+    city.pan.tx=0
+    city.pan.held=true
+    assert !vegas_replay(mut city,204,real,0)
+    assert !vegas_replay(mut city,201,1600000000000,0)
+    assert vegas_replay(mut city,201,real,0)
+    assert city.pan.x== -12500 && city.pan.tx== -12500 && !city.pan.held && city.pan.mountains
+    assert selected_time(real,city.dial)==1707170160000
+    city.ridges.flamingo_active=true
+    assert vegas_replay(mut city,205,real,500)
+    assert city.pan.x==4069 && city.pan.y== -4620 && city.pan.mountains
+    assert selected_time(real,city.dial)==1707159329000
+    city.bus.last=45
+    window_controls(mut city,real,1000,[3],[])
+    assert city.bus.last==0 && city.now==real && current_clock(city.dial)
+}
+
+test "Airport, Summerlin and Arts District comparisons require both the report and the right map" {
+    let city=window_city()
+    let real=1798438000000i64
+    let book=region_book()
+    assert vegas_comparisons(book)==0
+    assert !vegas_offered(200,2047) && !vegas_offered(217,2047) && !vegas_offered(214,255)
+    for code in 206i64..214 {
+        let v=vegas_marker(code)
+        let site=if code<209 {region_index("LAS")} else {region_index("VGT")}
+        assert !vegas_offered(code,0)
+        let sample=RegionReport{at:v.at-3500,cloud:5}
+        assert region_add(mut book,site,sample)
+        assert vegas_offered(code,vegas_comparisons(book))
+        city.pan=south_pan(0,0)
+        assert !vegas_replay(mut city,code,real,1000)
+        if code>=209 && code<=211 {
+            city.pan=west_pan(0,0)
+            assert !vegas_replay(mut city,code,real,1000)
+            city.pan=summerlin_pan(0,0)
+        } else if code<209 {
+            city.pan=valley_pan(0,0)
+        } else {
+            city.pan=north_pan(0,0)
+        }
+        assert vegas_replay(mut city,code,real,1000)
+        assert city.pan.x==v.x && city.pan.y==v.y && !city.pan.held
+        assert selected_time(real,city.dial)==v.at
+        window_controls(mut city,real,1001,[3],[])
+        assert current_clock(city.dial)
+    }
+    assert vegas_comparisons(book)==255
+    for code in 214i64..217 {
+        let v=vegas_marker(code)
+        let sample=RegionReport{at:v.at-3500,cloud:7}
+        let station=if code==214 {region_index("LSV")} else {region_index("VGT")}
+        assert !vegas_offered(code,vegas_comparisons(book))
+        assert region_add(mut book,station,sample)
+        assert vegas_offered(code,vegas_comparisons(book))
+        city.pan=summerlin_pan(0,0)
+        assert !vegas_replay(mut city,code,real,1000)
+        city.pan=ridge_pan(0,0)
+        assert !city.ridges.flamingo_active
+        assert vegas_replay(mut city,code,real,1000)
+        assert city.pan.x==v.x && city.pan.y==v.y && selected_time(real,city.dial)==v.at
+        window_controls(mut city,real,1001,[3],[])
+        assert current_clock(city.dial)
+    }
+    assert vegas_comparisons(book)==2047
+}

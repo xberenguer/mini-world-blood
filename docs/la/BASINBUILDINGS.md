@@ -1,5 +1,9 @@
 # Building footprints across Greater Los Angeles
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-3200000,-300000,3300"><img src="../gallery/la-neighborhood.webp" alt="Individual houses, apartment courtyards and roofs west of Downtown" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 The two Los Angeles County LAH1 layers add **2,641,552 County building records** around the [three detailed districts](BUILDINGS.md). Both layers share the [basin camera](BASIN.md) and its City Hall origin. The map draws individual measured outlines where they are visible at the current scale. A blank place can be outside the County source, filtered out, too small to show, or genuinely open. The optional [Orange County layer](ORANGEBUILDINGS.md) extends coverage to the southeast.
 
 | Quantity | Core | Outer ring |

@@ -1,0 +1,163 @@
+namespace projector
+
+// Sanity-check both the semantic zone and the seeded asphalt, including
+// its upper byte. Not all zone-one samples are roads.
+priv fn pavement_brush(field:MapField,x:i32,y:i32)->i32 {
+    let p=(y*field.cols+x).to_u64()
+    if field.zone[p]!=1 || field.height[p]!=0 {return 0}
+    let c=field.ground[p]
+    let d=grain(x+field.texture_x,y+field.texture_y)%13-6
+    if c==tint(road_brush(MapWay{kind:.Street}).asphalt,d) {return 1}
+    if c==tint(road_brush(MapWay{kind:.Road}).asphalt,d) {return 2}
+    if c==tint(road_brush(MapWay{kind:.Freeway}).asphalt,d) {return 3}
+    0
+}
+
+// All four supersamples must belong to the same brush. Save the brush
+// and signed grain index, enough to check the exact daylight exposure.
+priv fn pavement_match(field:MapField,x:i32,y:i32)->u8 {
+    let a=pavement_brush(field,x,y)
+    if a==0 || pavement_brush(field,x+1,y)!=a || pavement_brush(field,x,y+1)!=a ||
+            pavement_brush(field,x+1,y+1)!=a {return 0}
+    let p=(y*field.cols+x).to_u64()
+    let q=p+field.cols.to_u64()
+    let left=avg(field.ground[p],field.ground[q])
+    let right=avg(field.ground[p+1],field.ground[q+1])
+    let c=avg(left,right)
+    let base=if a==1 {136i32} else if a==2 {118} else {120}
+    let bias=(c>>16).to_i32()-base
+    if bias< -6 || bias>6 {return 0}
+    (13*(a-1)+bias+7).to_u8()
+}
+
+// Protect all raised streets and non-road transport, including their
+// casings. An unrelated lane under a bridge also fails.
+priv fn pavement_protect(mut field:MapField,sheet:Survey) {
+    for i in 0u64..field.ground.len() {field.ground[i]=0}
+    let hits=Vec.filled(4096,0i32)
+    for i in 0u64..sheet.ways.len() {
+        let w=sheet.ways[i]
+        if w.kind==.Bridge || w.kind==.Apron {
+            map_area(mut field,sheet,i,mut hits,false)
+        } else {
+            let pass=ground_order(w.kind)
+            if pass<4 || pass>8 {continue}
+            if w.layer==0 && (w.kind==.Lane || w.kind==.Street || w.kind==.Road ||
+                    w.kind==.Freeway || w.kind==.Slip) {continue}
+            lay_road(mut field,sheet.points[w.start..w.end],w,true,false)
+        }
+    }
+}
+
+priv fn pavement_block(file:str,mut field:MapField,sheet:Survey,dx:i32,dy:i32,
+        width:i32,height:i32)->bool needs {std.sys.Fs} {
+    let tags=Vec.filled((width*height).to_u64(),0u8)
+    // The released East contact mask predates the faint-halo flag.
+    let east=file=="east.pave"
+    if east {streetscape(mut field,sheet)}
+    for y in 0i32..height {
+        for x in 0i32..width {
+            let at=(y*width+x).to_u64()
+            let u=x+dx
+            let v=y+dy
+            let tag=pavement_match(field,2*u,2*v)
+            if tag==0 {continue}
+            tags[at]=tag
+            if east && field.glow[(v*(field.cols/2)+u).to_u64()]!=0 {tags[at]|=128}
+        }
+    }
+    pavement_protect(mut field,sheet)
+    for y in 0i32..height {
+        for x in 0i32..width {
+            let at=(y*width+x).to_u64()
+            if tags[at]==0 {continue}
+            let a=((y+dy)*2*field.cols+(x+dx)*2).to_u64()
+            let b=a+field.cols.to_u64()
+            if (field.ground[a]|field.ground[a+1]|field.ground[b]|field.ground[b+1])!=0 {
+                tags[at]|=64
+            }
+        }
+    }
+    write_map_cache(file,tags.len(),tags)
+}
+
+priv fn pavement_west(data:Survey,k:i32,file:str)->bool needs {std.sys.Fs} {
+    let h=VALLEY_H/4
+    let top=NORTH_TOP+k*h
+    let left=west_origin(data.summerlin)-128
+    let cols=WEST_WIDTH+256
+    let rows=h+256
+    let sheet=survey_cut(data,left,top-128,cols,rows)
+    let field=terrain_cut(cols,rows,left+128-WEST_LEFT,top-NORTH_TOP)
+    field.i15_tags=false
+    let airport=!data.summerlin && vgt_sheet(data,mut sheet,top-128,rows)
+    if airport {field.vgt_quiet=Vec.filled(((cols*rows+63)/64).to_u64(),0u64)}
+    draw_blocks(mut field,sheet)
+    spanish_course(mut field,sheet,left,top-128)
+    if airport {vgt_pavement(mut field,left,top-128)}
+    pavement_block(file,mut field,sheet,128,128,WEST_WIDTH,h)
+}
+
+priv fn pavement_north(data:Survey,west:bool)->bool needs {std.sys.Fs} {
+    let cols=if west {WEST_COLS+128} else {NORTH_COLS}
+    let rows=if west {MAP_H+128} else {NORTH_ROWS+128}
+    let top=if west {-128i32} else {NORTH_TOP}
+    let sheet=north_cut(data,top,cols,rows)
+    let sites=if west {NorthSites{}} else {north_sites(mut sheet)}
+    let field=terrain_sheet(cols,rows)
+    draw_blocks(mut field,sheet)
+    let width=if west {WEST_COLS} else {NORTH_COLS}
+    let file=if west {"nw.pave"} else {"north.pave"}
+    pavement_block(file,mut field,sheet,0,if west {128} else {0},width,rows-128)
+}
+
+priv fn pavement_valley(data:Survey,east:bool,file:str)->bool needs {std.sys.Fs} {
+    let width=if east {VALLEY_EAST} else {VALLEY_W}
+    let height=if east {NORTH_ROWS+MAP_H} else {VALLEY_SOUTH}
+    let left=(if east {MAP_RIGHT} else {NORTH_LEFT})-128
+    let top=(if east {NORTH_TOP} else {MAP_H})-128
+    let cols=width+256
+    let rows=height+256
+    let sheet=survey_cut(data,left,top,cols,rows)
+    let field=terrain_sheet(cols,rows)
+    field.valley_lanes=!east
+    if !east {field.street=valley_west_frame()}
+    draw_blocks(mut field,sheet)
+    if !east {
+        spanish_course(mut field,sheet,left,top)
+        let tail=[0u32;3328]
+        let lanes=valley_survey_lanes(mut tail,mut field,sheet)
+    }
+    pavement_block(file,mut field,sheet,128,128,width,height)
+}
+
+pub fn pavement_mask(name:str)->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let data=survey()
+    data.valley=name=="lower" || name=="east" || name=="west" || name=="summerlin"
+    data.west=name=="west" || name=="summerlin"
+    data.summerlin=name=="summerlin"
+    data.north=name=="north"
+    if !read_survey(mut data) || data.timestamp!=NEVADA_SUPPLEMENT_STAMP.to_i64() {return 3}
+    if name=="west" || name=="lower" {
+        let extra=read_nevada_supplement("nevada-roofs.bin",NEVADA_SUPPLEMENT_STAMP)
+        if extra is .Some(roofs) {
+            if !district_append(mut data,roofs) {return 3}
+        } else {return 3}
+    }
+    if data.west {
+        for k in 0i32..4 {
+            if !pavement_west(data,k,"${name}${k}.pave") {return 3}
+        }
+        return 0
+    }
+    if data.north && pavement_north(data,false) && pavement_north(data,true) {return 0}
+    if name=="south" {
+        let field=map_terrain()
+        field.terminal=true
+        draw_blocks(mut field,data)
+        if pavement_block("south.pave",mut field,data,0,0,MAP_W,MAP_H) {return 0}
+    }
+    if name=="lower" && pavement_valley(data,false,"lower.pave") {return 0}
+    if name=="east" && pavement_valley(data,true,"east.pave") {return 0}
+    3
+}

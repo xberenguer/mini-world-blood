@@ -1,0 +1,104 @@
+namespace projector
+
+// Derived from NOAA HRRR hourly surface analyses, 8 February 2024.
+// Times are S3 publication seconds since 00 UTC. The nine modelled
+// depths are millimetres on the 3 km grid, NW to SE. The CHP report
+// supports snow nearby but supplies no fine-scale or lane measurement.
+// See docs/world/HALLORANGROUND.md.
+const HALLORAN_MIDNIGHT:i64=1707350400000
+const HALLORAN_GROUND_FIRST:i64=1707382143000
+const HALLORAN_GROUND_END:i64=1707409800000
+
+priv fn halloran_depth(ms:i64)->[f64;9] {
+    let mm=[0.0f64;9]
+    if ms<HALLORAN_GROUND_FIRST || ms>=HALLORAN_GROUND_END {return mm}
+    let posts=[31743i32,35320,39035,42533,46191,49739,53341,56944]
+    let depth=[
+        1u8,3,1,0,1,1,0,0,0,
+        12,14,9,8,11,7,5,8,5,
+        32,38,32,27,35,30,24,30,29,
+        37,46,40,31,43,40,28,37,39,
+        35,47,39,28,43,38,25,36,38,
+        32,44,35,26,40,35,22,33,35,
+        30,44,35,23,39,33,19,31,34,
+        29,43,34,21,39,33,17,31,34]
+    let elapsed=(ms-HALLORAN_MIDNIGHT).to_f64()/1000.0
+    let k=0u64
+    while k+1<posts.len() && elapsed>=posts[k+1].to_f64() {k+=1}
+    // The previous hour was bare. Ease in only after each posting.
+    let step=roof_curve((elapsed-posts[k].to_f64())/600.0)
+    for i in 0u64..9 {
+        let last=if k==0 {0.0} else {depth[(k-1)*9+i].to_f64()}
+        mm[i]=ridge_lerp(last,depth[k*9+i].to_f64(),step)
+    }
+    mm
+}
+
+// Local linearization of the HRRR Lambert grid at the rounded NWS
+// point. Units are metres east and north in UTM 11N relative to it.
+// The support radius keeps every interpolation inside the nine sites.
+@inline
+priv fn halloran_amount(mm:[f64],e:f64,n:f64,rise:f64)->f64 {
+    let square=e*e+n*n
+    if square>=1690000.0 || mm.len()!=9 || !std.f64.is_finite(square) {return 0.0}
+    let x=1.399944+(0.977319*e+0.210170*n)/3000.0
+    let y=1.053161+(0.209335*e-0.981712*n)/3000.0
+    let i=x.to_u64()
+    let j=y.to_u64()
+    let at=3*j+i
+    let fx=x-i.to_f64()
+    let depth=ridge_lerp(ridge_lerp(mm[at],mm[at+1],fx),
+        ridge_lerp(mm[at+3],mm[at+4],fx),y-j.to_f64())
+    // Fade outside the immediate area. The edge is a limit on the
+    // illustration rather than a surveyed end of snow cover.
+    let edge=roof_curve((1690000.0-square)/(1440000.0-480000.0*rise))
+    edge*std.f64.min(1.0,std.f64.sqrt(depth/48.0))
+}
+
+priv fn halloran_ground(mut sheet:[u32],profile:[i32],land:[u8],v:LaView,sun:MojaveSun,
+        day:u32,ms:i64,beam:f64,replay:bool)->u64 {
+    if !replay || ms<HALLORAN_GROUND_FIRST || ms>=HALLORAN_GROUND_END ||
+            !std.f64.is_finite(v.zoom) || v.zoom<1.5 || v.zoom>14.0 ||
+            !std.f64.is_finite(v.east) || !std.f64.is_finite(v.north) ||
+            day>256 || !std.f64.is_finite(beam) || beam<0.0 || beam>1.0 {return 0}
+    let radius=trip_extent(v)
+    let reach=1300.0+8.0*(radius+2).to_f64()
+    if std.f64.abs(v.east-609877.2)>reach || std.f64.abs(v.north-3918075.2)>reach ||
+            land.len()!=TRIP_LAND_BYTES || sheet.len()<TRIP_STEP*TRIP_STEP ||
+            profile.len()<TRIP_STEP*TRIP_STEP {return 0}
+    let mm=halloran_depth(ms)
+    let fade=roof_curve((HALLORAN_GROUND_END-ms).to_f64()/900000.0)
+    let color=twilight(desert_tint(0xc4d1df,0xeff3f5,beam),0x303d51,day)
+    let west=((v.east-380928.0)/8.0).to_i32()-radius
+    let south=((v.north-3763200.0)/8.0).to_i32()-radius
+    let side=radius*2+2
+    let changed=0u64
+    for j in 0i32..side {
+        let y=south+j
+        let n=3763204.0+8.0*y.to_f64()-3918075.2
+        if std.f64.abs(n)>=1300.0 {continue}
+        for i in 0i32..side {
+            let x=west+i
+            let e=380932.0+8.0*x.to_f64()-609877.2
+            if e*e+n*n>=1690000.0 {continue}
+            let pos=j.to_u64()*TRIP_STEP+i.to_u64()
+            let p=pos+8*TRIP_STEP+8
+            if sheet[pos]>0xffffff || profile[p]==TRIP_VOID {continue}
+            let tile=trip_tile(land,x>>6,y>>6)
+            if tile==0 || tile>TRIP_TILES {continue}
+            let at=TRIP_BASE+(tile-1)*TRIP_BLOCK+((y&63)*32+((x&63)>>1)).to_u64()
+            let kind=(land[at].to_u32()>>((x&1)*4).to_u32())&15
+            if !snow_soil(kind) {continue}
+            // TRH1 5th/95th elevation percentiles round to 1232/1275 m.
+            let rise=roof_curve((profile[p].to_f64()*0.25-1232.0)/43.0)
+            let grit=(trip_grain(x,y)&255).to_f64()/255.0
+            let amount=halloran_amount(mm,e,n,rise)
+            let opacity=amount*fade*(0.43+0.37*rise+0.20*grit)
+            let shade=trip_facet(profile,p,sun,kind)
+            let light=256.0+(shade-256).to_f64()*(0.26+0.60*beam)
+            let paint=desert_tint(sheet[pos],brighten(color,light.to_u32()),opacity)
+            if paint!=sheet[pos] {sheet[pos]=paint;changed+=1}
+        }
+    }
+    changed
+}

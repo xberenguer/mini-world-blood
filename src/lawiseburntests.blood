@@ -1,0 +1,117 @@
+namespace projector
+
+test "Wiseburn cancels Monday only within the bounded February comparison" {
+    let storm=1707162960000i64
+    let regular=1707767760000i64
+    let t=la_date(storm)
+    assert t.year==2024 && t.month==2 && t.day==5 && t.weekday==1 && t.offset== -480
+    assert t.hour==11 && t.minute==56 && regular-storm==7*86400000
+    assert !wise_session(storm) && wise_session(regular)
+    for start in [1707238800000i64,1707325200000,1707411600000,1707498000000,1707757200000,1707843600000] {
+        assert !wise_session(start-1) && wise_session(start)
+        assert wise_session(start+14399999) && !wise_session(start+14400000)
+    }
+    for ms in [1706547600000i64,1707152400000,1707166799999,1707584400000,1707670800000,
+            1707930000000,1708362000000,1739206800000] {assert !wise_session(ms)}
+}
+
+test "Wiseburn swimmers ease into both walls and leave each wake inside its lane" {
+    let ms=1707767760000i64
+    for i in 0i32..11 {
+        let q=wise_lap(ms,i)
+        let y0=if q.y<25.0 {0.0f64} else {30.34}
+        for j in 0i32..i {
+            let p=wise_lap(ms,j)
+            assert p.x!=q.x || std.f64.abs(p.y-q.y)>7.0
+        }
+        let ends=0i32
+        for tick in 1i64..=600 {
+            let p=wise_lap(ms+tick*100,i)
+            let y=p.y-y0
+            assert p.x==q.x && p.x>=1.25 && p.x<=23.75
+            assert y>=1.149 && y<=21.711 && std.f64.abs(q.y-p.y)<0.129
+            assert p.speed>=0.0 && p.speed<=1.0 && p.trail>=0.0 && p.trail<=3.5
+            let back=y-p.forward*(0.8+p.trail)
+            assert back>0.34 && back<22.52
+            assert std.f64.abs(p.forward*p.forward+p.side*p.side-1.0)<0.00001
+            assert q.forward*p.forward+q.side*p.side>0.92
+            if p.speed==0.0 {
+                assert p.trail==0.0 && (y<1.151 || y>21.709)
+                ends=ends | (if y<1.151 {1} else {2})
+            }
+            q=p
+        }
+        assert ends==3
+    }
+}
+
+test "Wiseburn keeps depth samples clear and skips tiny, clipped and unrelated views" {
+    let ms=1707767760000i64
+    let l=basin_light(la_date(ms),Conditions{})
+    let v=LaView{east: -13271.0,north: -14659.0,zoom:7.0}
+    let d=Vec.filled(1280*832,0u16)
+    let g=Vec.filled(d.len(),0u32)
+    let b=Vec.filled(g.len(),0u32)
+    for p in [LaView{},LaView{east:v.east,north:v.north,zoom:0.75}] {
+        la_wiseburn_ground(mut g,d,p,l,ms,LaWetness{})
+        la_wiseburn_laps(mut g,d,p,l,ms)
+    }
+    la_wiseburn_ground(mut g,d[0..5],v,l,ms,LaWetness{})
+    la_wiseburn_laps(mut g[0..5],d,v,l,ms)
+    for j in 0u64..g.len() {
+        assert g[j]==0
+        if j%7==0 {d[j]=1}
+    }
+    for z in [2.35f64,7.0] {
+        let p=LaView{east:v.east,north:v.north,zoom:z}
+        la_wiseburn_ground(mut g,d,p,l,ms,LaWetness{})
+        la_wiseburn_laps(mut g,d,p,l,ms)
+        la_wiseburn_ground(mut b,d,p,l,1707162960000,LaWetness{})
+        la_wiseburn_laps(mut b,d,p,l,1707162960000)
+        let added=0i32
+        let deck=0i32
+        for j in 0u64..g.len() {
+            if j%7==0 {assert d[j]==1 && g[j]==0 && b[j]==0}
+            if g[j]!=b[j] {added+=1}
+            if b[j]!=0 {deck+=1}
+            g[j]=0
+            b[j]=0
+        }
+        assert added>40 && deck>1200
+    }
+}
+
+test "Wiseburn clips the same way after a pan and restores printable strokes on rewind" {
+    let v=LaView{east: -13271.0,north: -14659.0,zoom:7.0}
+    let ms=1707767760000i64
+    let l=basin_light(la_date(ms),Conditions{})
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(a.len(),0u32)
+    let d=Vec.filled(a.len(),0u16)
+    la_wiseburn_ground(mut a,d,v,l,ms,LaWetness{})
+    la_wiseburn_laps(mut a,d,v,l,ms)
+    for (dx,dy) in [(11i32, -8i32),(642,0),( -605,15),(0,414),(0, -395)] {
+        let q=la_ground(v,640.0+dx.to_f64(),416.0+dy.to_f64())
+        let p=LaView{east:q.x,north:q.y,zoom:v.zoom}
+        for i in 0u64..b.len() {b[i]=0}
+        la_wiseburn_ground(mut b,d,p,l,ms,LaWetness{})
+        la_wiseburn_laps(mut b,d,p,l,ms)
+        for y in std.num.max(0, -dy)..std.num.min(832,832-dy) {
+            for x in std.num.max(0, -dx)..std.num.min(1280,1280-dx) {
+                assert b[(1280*y+x).to_u64()]==a[(1280*(y+dy)+x+dx).to_u64()]
+            }
+        }
+    }
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    assert convert(mut out,a,mut keys)==512*238 && ascii_frame(out)
+    for (now,rain) in [(ms+4600,false),(ms,false),(1707162960000,false),
+            (1707162960000,true),(ms,true),(ms,false)] {
+        for j in 0u64..b.len() {b[j]=0}
+        let wet=if rain {la_wetness(0.54,0.39)} else {LaWetness{}}
+        la_wiseburn_ground(mut b,d,v,l,now,wet)
+        la_wiseburn_laps(mut b,d,v,l,now)
+        assert convert(mut out,b,mut keys)>12 && ascii_frame(out)
+        if now==ms && !rain {assert convert(mut out,a,mut keys)==0}
+    }
+}

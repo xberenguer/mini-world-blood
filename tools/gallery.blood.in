@@ -41,14 +41,31 @@ priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     let example=gallery_flight_code(option)
     let lake=option=="--example=example-lake-sahara"
     let home=option=="--return-home"
-    let homes=option=="--regional-homes" || option=="--regional-homes-details"
-    let infill=option=="--regional-infill" || option=="--regional-infill-details"
-    let details=option=="--regional-homes-details" || option=="--regional-supplements-details" ||
-        option=="--regional-infill-details"
-    let supplements=option=="--regional-supplements" || homes || infill || details
+    let gauge=option=="--weather-gauge" && args[0]=="--take"
+    let outer_weather=gauge || (option=="--weather-valley" && args[0]=="--take")
+    let both=outer_weather || option=="--regional-homes-infill-neighborhoods-pavement-ground" ||
+        option=="--regional-homes-details-infill-neighborhoods-pavement-ground"
+    let ground=both || option=="--regional-homes-infill-neighborhoods-ground" ||
+        option=="--regional-homes-details-infill-neighborhoods-ground"
+    let pavement=both || option=="--regional-homes-infill-neighborhoods-pavement" ||
+        option=="--regional-homes-details-infill-neighborhoods-pavement"
+    let painted=ground || pavement || option=="--regional-homes-infill-neighborhoods" ||
+        option=="--regional-homes-details-infill-neighborhoods"
+    // The alternate VLT1 is a complete lots file, distinct from the
+    // VLB1 supplement paired with the public homes survey.
+    let alternate_lots=option=="--regional-infill" || option=="--regional-infill-details"
+    let infill=painted || option=="--regional-homes-infill" || option=="--regional-homes-details-infill"
+    let homes=infill || option=="--regional-homes" || option=="--regional-homes-details"
+    let details=outer_weather || option=="--regional-infill-details" || option=="--regional-homes-details-infill-neighborhoods-pavement-ground" ||
+        option=="--regional-homes-details-infill-neighborhoods-ground" ||
+        option=="--regional-homes-details-infill-neighborhoods-pavement" ||
+        option=="--regional-homes-details-infill-neighborhoods" ||
+        option=="--regional-homes-details-infill" || option=="--regional-homes-details" || option=="--regional-supplements-details"
+    let supplements=option=="--regional-supplements" || homes || alternate_lots || details
     let regional=option=="--regional" || supplements
     let hold=option=="--day-hold"
-    if args.len()==11 && !regional && !hold && !home && option!="--require-bepis" && example=="" && !lake {return 2}
+    let weather=outer_weather || (option=="--weather" && args[0]=="--take")
+    if args.len()==11 && !regional && !hold && !home && !weather && option!="--require-bepis" && example=="" && !lake {return 2}
     let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return 2}
     let left=if regional {RIDGE_LEFT} else {PAN_SUMMERLIN}
     let right=if regional {RIDGE_RIGHT} else {PAN_FAR_EAST}
@@ -61,7 +78,7 @@ priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     let .Some(cols)=view_integer(args[6],33,512-col) else {return 2}
     let .Some(rows)=view_integer(args[7],1,237-row) else {return 2}
     let .Some(count)=view_integer(args[8],1,if hold {170i64} else {160i64}) else {return 2}
-    let .Some(step)=view_integer(args[9],1,259200000) else {return 2}
+    let .Some(step)=view_integer(args[9],1,604800000) else {return 2}
     if hold && (count!=170 || step!=100) {return 2}
     if ms+(if hold {17000} else {(count-1)*step})>4102444800000 {return 2}
     let illustrated=args[0]=="--illustrated"
@@ -70,8 +87,8 @@ priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     let author=if regional {" USGS 3DEP / ESA / Copernicus / NASA / EOG "}
         else {" City 1 by Marcelo Eduardo Oliveira (c) Google "}
     let credit=" (c) OpenStreetMap contributors "
-    let width=5*(if illustrated {author.len()} else {credit.len()})
-    let height=if illustrated {14u64} else {7u64}
+    let width=5*(if illustrated || outer_weather {author.len()} else {credit.len()})
+    let height=if illustrated || outer_weather {14u64} else {7u64}
     if cols.to_u64()*5<width || rows.to_u64()*7<height {
         std.sys.Stdio.eprintln("Crop too small for ASCII credits. Need at least ${width/5} columns and ${height/7} rows.")
         return 2
@@ -115,7 +132,7 @@ priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     if regional {
         // Use the native camera and require the full survey. A degraded
         // view is fine for travel, but a misleading illustration here.
-        if !outer || !illustrated {return 3}
+        if !outer || (!illustrated && !outer_weather) {return 3}
         city.ridges=ridge_load()
         if supplements && (city.ridges.traffic.len()!=RIM_SIZE || city.ridges.poles.len()!=RIM_POLES) {
             std.sys.Stdio.eprintln("The staged edition requires regional traffic and lamps")
@@ -125,7 +142,23 @@ priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
             std.sys.Stdio.eprintln("The staged road details do not match the requested edition")
             return 3
         }
-        let expected_lots=if infill {lot_infill_size()} else if homes {9160756u64} else {VALLEY_LOTS_SIZE}
+        if ground && city.cache.south.ground_tones.len()!=VGM_BYTES {
+            std.sys.Stdio.eprintln("The staged edition requires checked city ground")
+            return 3
+        }
+        if pavement && city.cache.south.pavement.entries.len()!=VPM_POINTS.to_u64() {
+            std.sys.Stdio.eprintln("The staged edition requires checked city pavement")
+            return 3
+        }
+        if painted && (!city_housing_ready(city.cache.south) || city.ridges.colors.len()!=ROOF_COLORS) {
+            std.sys.Stdio.eprintln("The staged edition requires checked city homes and regional roof colors")
+            return 3
+        }
+        if infill!=infill_size(city.ridges.infill.len()) {
+            std.sys.Stdio.eprintln("The staged building survey does not match the requested edition")
+            return 3
+        }
+        let expected_lots=if alternate_lots {lot_infill_size()} else if homes {lot_next_size()} else {VALLEY_LOTS_SIZE}
         if !ridge_ready(city.ridges) || city.ridges.streets.len()==0 || city.ridges.basin.len()==0 ||
                 city.ridges.lots.len()!=expected_lots {
             std.sys.Stdio.eprintln("Regional gallery needs all six verified files")
@@ -135,6 +168,12 @@ priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     }
     let rtc=if illustrated {rtc_load()} else {empty_rtc()}
     if illustrated && rtc.calendar.len()==0 {return 3}
+    let archive=vegas_archive(weather)
+    if weather && (!archive.public_replay || archive.book.size==0 || archive.scans.len()==0) {return 3}
+    if gauge {
+        vegas_wash(mut city.ridges,true)
+        if !city.ridges.flamingo_active {return 3}
+    }
     let saved=Vec.filled(height*width,0u32)
     for i in 0i64..count {
         // Start on the existing still, then reproduce Command-F2. Give
@@ -159,15 +198,27 @@ priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
                 return 4
             }
         }
-        if !illustrated {web_sunlight(mut city,day,night,md,mn)}
+        let selected=if weather {
+            vegas_select(archive.book,archive.scans,city.pan,clock,clock,CityDial{},true,Conditions{})
+        } else {VegasSky{}}
+        if weather {
+            if selected.source.at<=0 {return 5}
+            // A valley preset can still frame the central survey. Match
+            // the browser here and leave mixed crops to ridge_scene.
+            if !city.pan.mountains || valley_city_inside(valley_tiles(city.pan.x,city.pan.y,false)) {
+                web_sunlight_at(mut city,day,night,md,mn,selected.sky)
+            }
+        } else if !illustrated {web_sunlight(mut city,day,night,md,mn)}
         let reports=Observations{}
         if lake {
             if !gallery_lake(city,clip,clock) {return 5}
             city.cache.west_example=true
         }
         if example!="" && !gallery_flight(mut reports,mut city,clip,example,clock,clock-ms) {return 5}
-        window_observations(mut city,day,night,md,mn,rtc,clock,Conditions{},reports)
+        if weather {window_selected(mut city,day,night,md,mn,rtc,clock,selected,reports)}
+        else {window_observations(mut city,day,night,md,mn,rtc,clock,Conditions{},reports)}
         if example!="" && example!="school" && city.reported!=1 {return 5}
+        if gauge && !city.ridges.flamingo_drawn {return 5}
         let start=city.pan.x==x.to_i32() && city.pan.y==y.to_i32()
         let arrived=city.pan.x==0 && city.pan.y==0 && city.pan.home_distance==0
         let valid=if !home || i<=12 {start} else if i==count-1 {arrived}
@@ -183,7 +234,7 @@ priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
             let left=first+2560*j
             for k in 0u64..width {saved[j*width+k]=city.pixels[left+k]}
         }
-        if illustrated {
+        if illustrated || outer_weather {
             for j in 0u64..author.len() {
                 ink_cell(mut city.pixels,first+5*j,7,glyph(author.byte(j).to_i32()),0xd7d8d8,0x131521)
             }
@@ -289,11 +340,130 @@ priv fn gallery_survey()->u8 needs {std.sys.Fs,std.sys.Stdio} {
     ascii_survey(day,night,md,mn,move map).to_u8()
 }
 
+// Only public, hash-checked LAG1/LAB1 inputs prepared by gallery.sh.
+// The crop starts and ends at full row and column boundaries. No display
+// pixel is painted after the shared printable pass.
+priv fn gallery_la(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    if args.len()!=11 {return 2}
+    let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return 2}
+    let .Some(east)=view_integer(args[2], -65288000,62712000) else {return 2}
+    let .Some(north)=view_integer(args[3], -56814000,39186000) else {return 2}
+    let .Some(col)=view_integer(args[4],0,511) else {return 2}
+    let .Some(row)=view_integer(args[5],1,236) else {return 2}
+    let .Some(cols)=view_integer(args[6],1,512-col) else {return 2}
+    let .Some(rows)=view_integer(args[7],1,237-row) else {return 2}
+    let .Some(count)=view_integer(args[8],1,160) else {return 2}
+    let .Some(step)=view_integer(args[9],1,604800000) else {return 2}
+    let .Some(z)=view_integer(args[10],16,32000) else {return 2}
+    if ms+(count-1)*step>4102444800000 || count*cols*rows>1600000 {return 2}
+    let clip=MapBox{left:col.to_i32()*5,right:(col+cols).to_i32()*5,
+        top:row.to_i32()*7-1,bottom:(row+rows).to_i32()*7-1}
+    let view=LaView{east:east.to_f64()/1000.0,north:north.to_f64()/1000.0,zoom:z.to_f64()/1000.0}
+    let hall=Vec.filled(0,0u32)
+    let lake=Vec.filled(0,0u32)
+    let map=la_local_map(move hall,move lake)
+    if !la_valid(map) || map.basin.len()!=LA_BASIN_BYTES ||
+            map.blocks.len()==0 || map.ring.len()==0 || map.repairs.len()==0 ||
+            map.yards.len()==0 ||
+            map.orange.len()==0 || map.freeway.len()==0 ||
+            map.southblocks.len()!=LA_SOUTH_BUILDING_BYTES || map.roofs.len()!=LA_ROOF_BYTES {return 3}
+    let frame=la_new_scene()
+    let weather=args[0]=="--la-weather"
+    let book=region_book()
+    if weather && !region_files(mut book,map.scans,ms) {return 3}
+    for i in 0i64..count {
+        let time=ms+i*step
+        if weather {la_observe(mut frame,book,region_now(book,time),map.scans,view,time,true)}
+        if !la_render(mut frame,map,view,time) || !ascii_frame(frame.pixels) {return 4}
+        if ppm_region("frame-${i}.ppm",frame.pixels,clip)!=0 {return 6}
+    }
+    0
+}
+
+// Keep the real route clock running within every shot. Distances identify
+// the opening station, and the next frames use elapsed time from there.
+priv fn gallery_drive(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    if args.len()!=11 {return 2}
+    let weather=args[0]=="--drive-weather"
+    let timed=weather && args[3]=="1"
+    if !timed && args[3]!="0" {return 2}
+    let .Some(ms)=view_integer(args[1],TRIP_FIRST,TRIP_LAST) else {return 2}
+    let .Some(mm)=view_integer(args[2],0,427323740) else {return 2}
+    let .Some(col)=view_integer(args[4],0,511) else {return 2}
+    let .Some(row)=view_integer(args[5],1,236) else {return 2}
+    let .Some(cols)=view_integer(args[6],1,512-col) else {return 2}
+    let .Some(rows)=view_integer(args[7],1,237-row) else {return 2}
+    let .Some(count)=view_integer(args[8],1,160) else {return 2}
+    let .Some(step)=view_integer(args[9],1,604800000) else {return 2}
+    let .Some(z)=view_integer(args[10],1500,14000) else {return 2}
+    if count*cols*rows>1600000 {return 2}
+    let map=trip_files()
+    if !trip_map_valid(map) || map.buildings.len()!=TRIP_BUILDING_BYTES {return 3}
+    let clip=MapBox{left:col.to_i32()*5,right:(col+cols).to_i32()*5,
+        top:row.to_i32()*7-1,bottom:(row+rows).to_i32()*7-1}
+    let frame=trip_frame()
+    let replay=weather && trip_station_archive() &&
+        (trip_halloran_window(ms) || trip_barstow_window(ms) ||
+         trip_primm_window(ms) || trip_jean_window(ms))
+    if timed && !replay {return 3}
+    if !trip_prepare_replay(mut frame,map.route,ms,replay) {return 4}
+    // An elapsed-time link can distinguish two moments at the same
+    // position in a queue. Existing distance-based shots stay unchanged.
+    let start=if timed {mm} else {trip_at_metres(frame.plan,mm.to_f64()/1000.0)}
+    if start+(count-1)*step>trip_total(frame.plan) {return 2}
+    let book=region_book()
+    let scans=if weather {la_read("regional-skies.bin",REGION_MAX_SCANS*REGION_SCAN_BYTES)} else {Vec.filled(0,0u8)}
+    if weather && !region_files(mut book,scans,ms+start) {return 3}
+    for i in 0i64..count {
+        let elapsed=start+i*step
+        let zoom=z.to_f64()/1000.0
+        let ok=if weather {
+            trip_replay_render(mut frame,map,ms,elapsed,zoom,region_now(book,ms+elapsed),scans,replay)
+        } else {trip_render(mut frame,map,ms,elapsed,zoom)}
+        if !ok || !ascii_frame(frame.pixels) || (timed && i==0 && frame.incident==0) {return 4}
+        if ppm_region("frame-${i}.ppm",frame.pixels,clip)!=0 {return 6}
+    }
+    0
+}
+
+// Earth stills carry the altitude in the final field, in metres.
+// Each one must actually have a global model frame at its UTC time.
+priv fn gallery_earth(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    if args.len()!=11 || args[8]!="1" {return 2}
+    let .Some(q)=earth_args(["--earth-weather",args[1].clone(),args[2].clone(),
+        args[3].clone(),args[10].clone()]) else {return 2}
+    let .Some(col)=view_integer(args[4],0,511) else {return 2}
+    let .Some(row)=view_integer(args[5],1,236) else {return 2}
+    let .Some(cols)=view_integer(args[6],1,512-col) else {return 2}
+    let .Some(rows)=view_integer(args[7],1,237-row) else {return 2}
+    let clip=MapBox{left:col.to_i32()*5,right:(col+cols).to_i32()*5,
+        top:row.to_i32()*7-1,bottom:(row+rows).to_i32()*7-1}
+    let data=la_read("earth.bin",EARTH_FILE)
+    let models=la_read("earth-ecl.bin",EARTH_MAX_CLOUDS*EARTH_MODEL_BYTES)
+    let west=la_read("earth-ecm.bin",EARTH_MAX_CLOUDS*EARTH_MASK_BYTES)
+    let scans=la_read("regional-skies.bin",REGION_MAX_SCANS*REGION_SCAN_BYTES)
+    if !earth_valid(data) || !earth_models_valid(models) || !earth_masks_valid(west) ||
+            !region_scans_valid(scans) || earth_cloud_frame(q,models,west,scans).model==0 {return 3}
+    let screen=Vec.filled(1280*832,0u32)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(512*238,0u64)
+    let plane=earth_local_plane(q)
+    if q.alt<2000000.0 && plane.len()!=EARTH_MOJAVE_WORDS {return 3}
+    let wx=earth_cloud_frame(q,models,west,scans)
+    if !earth_terrain_surface(mut screen,data,q,models,west,scans,wx,plane,false) ||
+            convert(mut pixels,screen,mut keys)<0 || !ascii_frame(pixels) {return 4}
+    if ppm_region("frame-0.ppm",pixels,clip)!=0 {return 6}
+    0
+}
+
 pub fn main()->u8 {
     provide {std.sys.Host} {
         let args=std.os.args()
         if args.len()==0 {return 2}
         if args.len()==1 && args[0]=="--survey-check" {return gallery_survey()}
+        if args[0]=="--earth-weather" {return gallery_earth(args)}
+        if args[0]=="--la" || args[0]=="--la-weather" {return gallery_la(args)}
+        if args[0]=="--drive" || args[0]=="--drive-weather" {return gallery_drive(args)}
         if args[0]=="--verify" {return gallery_verify(args)}
         if args[0]=="--take" || args[0]=="--illustrated" {return gallery_take(args)}
         return 2

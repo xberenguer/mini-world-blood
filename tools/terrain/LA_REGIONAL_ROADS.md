@@ -72,6 +72,12 @@ Three fresh macOS release builds produced identical bytes for all nine printable
 
 LRS1 has no registered lamp inventory. The [regional road renderer](../../src/laregionalroads.blood) uses darker pavement under ambient night light. Do not infer fixed fixtures from road class, grid spacing, street density or a passing vehicle. Keep the [detailed district inventories](LA_ROADS.md) in their own surveyed areas. Check a dark freeway, a bright district edge and a quiet surface street at zoom 0.36 and 1.0. Check that a moving headlight leaves no permanent pool.
 
+The earlier illustrative lamp model used staggered spacing of 28-50 m and
+a 42 m freeway interval. The [city guidelines](https://ladot.lacity.org/sites/default/files/2022-08/bsl-street-lighhting-design-standards-and-guidelines.pdf#page=7)
+and district spacing describe road classes and typical distances. They
+cannot locate individual regional lamps. Use the [freeway replay](LA_REGIONAL_TRAFFIC.md)
+to check for stray pools during the transition from zoom 0.24 to 0.80.
+
 ## Registered crossings
 
 For Monterey Park, [twenty reviewed crossings](../../src/montereywalk.blood) use their existing LRS1 axes and the estimated road widths. Pair shared-road positions, skip unmarked legs and draw beneath any bridge. The join at SR 60 must not move a crosswalk onto the deck. The west and east Arlight crossings at Wilcox and both more easterly ones at Lupine share a single record. Retain all four. Follow the [release checks](../../docs/ROADCHECKS.md#turns-signs-and-crossings) before changing records, widths or grade.

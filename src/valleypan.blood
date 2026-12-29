@@ -58,6 +58,52 @@ fn ridge_empty()->RidgeAtlas {
         ink:Vec.filled(0,0u32),grid:Vec.filled(0,0u32)}
 }
 
+// Valley weather is a visual proxy. Ease outdoor activity out during
+// rain or storm transitions without inferring a local closure.
+priv fn valley_dry(sky:Conditions)->i32 {
+    if sky.interpolated {return 256-std.num.clamp(std.num.max(sky.wet,sky.storm_light),0,256)}
+    if sky.rain || sky.storm {0} else {256}
+}
+
+// A tenth of the walking time at each end for easing in and out.
+priv fn valley_stride(age:i32,span:i32)->f64 {
+    let a=std.num.clamp(age,0,span).to_f64()/span.to_f64()
+    if a<0.1 {5.0*a*a/0.9}
+    else if a>0.9 {1.0-5.0*(1.0-a)*(1.0-a)/0.9}
+    else {(a-0.05)/0.9}
+}
+
+// A rectangular patch within one densely indexed BSN1 section.
+// Compare only the data under the action, after its camera and time tests.
+priv fn valley_packets(data:[u8],ix:i32,iy:i32,start:u64,width:u64,rows:[u32])->bool {
+    let tile=basin_tile(data,ix,iy)
+    if tile==0 || basin_pair(data,tile)!=5 || start>=1024 || width==0 || width>32-start%32 ||
+        rows.len()==0 || rows.len()>32-start/32 {return false}
+    for row in 0u64..rows.len() {
+        let first=start+32*row
+        let p=tile+BASIN_BLOCK+16384+192*first
+        if p+192*width>data.len()-4 {return false}
+        for k in first..first+width {
+            if basin_pair(data,tile+8+2*k)!=k+1 {return false}
+        }
+        if std.hash.crc32c(data[p..p+192*width])!=rows[row] {return false}
+    }
+    true
+}
+
+priv fn valley_walker(mut grid:[u32],s:MapBox,p:MapPin,shirt:u32,gain:i32,l:BasinLight) {
+    if gain<=0 {return}
+    let _=basin_ink(mut grid,s,p.x+l.shift.x*1.7,p.y+l.shift.y*1.7,0x172214,gain*l.strength/100)
+    for side in [ -0.54f64,0.54] {
+        let _=basin_ink(mut grid,s,p.x+side,p.y+0.10,0x131526,gain)
+        let _=basin_ink(mut grid,s,p.x+side,p.y-0.30,shirt,gain)
+        let _=basin_ink(mut grid,s,p.x+side,p.y-0.90,shirt,gain)
+        let _=basin_ink(mut grid,s,p.x+side,p.y-1.34,shirt,gain)
+    }
+    let _=basin_ink(mut grid,s,p.x,p.y-0.56,shirt,gain)
+    let _=basin_ink(mut grid,s,p.x,p.y-1.45,0xffedcc,gain)
+}
+
 // Mix in world space. Any failure returns to the closest existing
 // camera before drawing an ordinary frame. Nothing retains part of
 // a previous exposure or an unsampled row.
@@ -68,15 +114,27 @@ fn ridge_scene(mut city:WindowCity,t:VegasTime,sky:Conditions,reports:Observatio
     let level=valley_city_light(mut city,w,t,sky)
     let at=city.now/60000*60000
     city.ridges.air=ridge_clouds(sky)
-    if !ridge_fill_frame(mut city.ridges,w,at,false,true,city.now) {return false}
+    let n=if city_housing_ready(city.cache.south) {city_span_length(city.cache.south.houses.len())} else {0u64}
+    if !ridge_fill_blocks(mut city.ridges,w,at,false,true,city.now,city.cache.south.houses[..n]) {return false}
     if !valley_city(mut city.ridges.grid,mut city.cache.south,w,level) {return false}
+    if !city.dial.running && city.ridges.flamingo_active && city.ridges.flamingo.len()==FLAMINGO_BYTES {
+        city.ridges.flamingo_drawn=valley_flamingo(mut city.ridges.grid,w.source,city.now,city.ridges.flamingo,level,city.ridges.basin)
+    }
     // A high-detail backing page can be several frames old. Its roads
     // get live vehicles once, after all visible scales have been joined.
     if !city.cache.capturing || city.lens.overview.n==0 {rim_drive(mut city,w,t,level)}
     let _=valley_craft(mut city.ridges.grid,w.source,city.now,city.ridges.base)
     let _=valley_cart(mut city.ridges.grid,w.source,city.now,city.ridges.base,t,sky)
+    let _=valley_dockside(mut city.ridges.grid,w.source,city.now,city.ridges.base)
     let _=valley_calico(mut city.ridges.grid,w.source,city.now,city.ridges.roads,t,sky)
     let _=valley_herd(mut city.ridges.grid,w.source,city.now,city.ridges.basin,t)
+    let _=valley_vista(mut city.ridges.grid,w.source,city.now,city.ridges.basin,t,sky)
+    let _=valley_aliante(mut city.ridges.grid,w.source,city.now,city.ridges.basin,t,sky)
+    let _=valley_seastrand(mut city.ridges.grid,w.source,city.now,city.ridges.basin,t,sky)
+    let _=valley_heritage(mut city.ridges.grid,w.source,city.now,city.ridges.basin,t,sky)
+    let _=valley_blue(mut city.ridges.grid,w.source,city.now,city.ridges.basin,city.ridges.streets,city.ridges.roads,t,sky)
+    let _=valley_kyle(mut city.ridges.grid,w.source,city.now,city.ridges.roads,t,sky)
+    let _=valley_pumpkin(mut city.ridges.grid,w.source,city.now,city.ridges.basin,t,sky)
     let _=valley_railroad(mut city.ridges.grid,w.source,city.now,city.ridges.roads,t)
     let _=valley_orchard(mut city.ridges.grid,w.source,city.now,city.ridges.base,t)
     let _=valley_speedway(mut city.ridges.grid,w.source,city.now,city.ridges.basin,t)

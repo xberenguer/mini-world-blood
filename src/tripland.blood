@@ -47,6 +47,10 @@ fn trip_tile(raw:[u8],col:i32,row:i32)->u64 {
 // Unlike the fixed city camera this one crosses more than three
 // degrees of longitude. Move the ephemeris together with the car.
 fn trip_light(ms:i64,v:LaView)->(BasinLight,MojaveSun) {
+    trip_sky_light(ms,v,Conditions{})
+}
+
+fn trip_sky_light(ms:i64,v:LaView,sky:Conditions)->(BasinLight,MojaveSun) {
     let x=std.f64.round(v.east).to_i32()
     let y=std.f64.round(v.north).to_i32()
     let (lat,lon,_,_)=mojave_basis(x,y)
@@ -55,7 +59,7 @@ fn trip_light(ms:i64,v:LaView)->(BasinLight,MojaveSun) {
     t.cast_east=(s.east* -1000000.0).to_i32()
     t.cast_north=(s.north* -1000000.0).to_i32()
     t.sun_up=(s.up*1000000.0).to_i32()
-    let l=basin_light(t,Conditions{})
+    let l=basin_light(t,sky)
     if s.up>0.0 {
         let k=1.0/std.f64.max(0.07,s.up)
         l.shift=MapPin{x:(0.267761*s.north-0.277079*s.east)*k,
@@ -105,10 +109,16 @@ priv fn trip_paint(k:u32,m:MojaveSample,day:u32)->u32 {
 
 fn trip_extent(v:LaView)->i32 {std.f64.ceil(2350.0/v.zoom/8.0).to_i32()+3}
 
-// Resolve one palette per climate quadrant, once per row crossing.
-// This keeps the full 8 m survey separate from the moving ASCII frame.
 fn trip_land(mut g:[u32],mut sheet:[u32],mut slopes:[f64],mut profile:[i32],
         d:[u8],heights:[u8],v:LaView,sun:MojaveSun,ms:i64,day:u32)->bool {
+    trip_land_weather(mut g,mut sheet,mut slopes,mut profile,d,heights,v,sun,ms,day,1.0,[],false,[])
+}
+
+// Resolve one palette per climate quadrant, once per row crossing.
+// This keeps the full 8 m survey separate from the moving ASCII frame.
+fn trip_land_weather(mut g:[u32],mut sheet:[u32],mut slopes:[f64],mut profile:[i32],
+        d:[u8],heights:[u8],v:LaView,sun:MojaveSun,ms:i64,day:u32,beam:f64,snow:[u8],archive:bool,
+        plants:[u8])->bool {
     if d.len()!=TRIP_LAND_BYTES || sheet.len()<TRIP_STEP*TRIP_STEP ||
         slopes.len()<110*110 || g.len()!=1280*832 || v.zoom<1.5 || v.zoom>14.0 {return false}
     let rad=trip_extent(v)
@@ -125,27 +135,31 @@ fn trip_land(mut g:[u32],mut sheet:[u32],mut slopes:[f64],mut profile:[i32],
     } else {
         for r in 0i32..span {
             for c in 0i32..span {
-                slopes[(r*110+c).to_u64()]=trip_shade(d,x0+c,y0+r,sun)
+                let shade=trip_shade(d,x0+c,y0+r,sun)
+                slopes[(r*110+c).to_u64()]=256.0+(shade-256.0)*beam
             }
         }
     }
     let phase=mojave_phase(ms)
+    let season=if measured && day>0 && plants.len()==TRIP_PLANT_BYTES {trip_mineral_season(phase)} else {0.0}
     let paint=[0u32;16]
     for j in 0i32..side {
         let y=south+j
         let dy=(y.to_f64()-1.5)*0.25
         let iy=std.f64.floor(dy).to_i32()
         let fy=dy-iy.to_f64()
-        let key=0u64
+        let id=0u64
+        let mineral=0u32
         let base=0u64
         for i in 0i32..side {
             let x=west+i
             if i==0 || (x&31)==0 {
-                let id=trip_tile(d,x>>6,y>>6)
+                id=trip_tile(d,x>>6,y>>6)
                 base=if id==0 {0u64} else {TRIP_BASE+(id-1)*TRIP_BLOCK}
                 if id!=0 {
-                    key=base+2560+24*(((y&32)>>4)+((x&32)>>5)).to_u64()
+                    let key=base+2560+24*(((y&32)>>4)+((x&32)>>5)).to_u64()
                     let month=mojave_sample(d,key,phase)
+                    if season>0.0 {mineral=trip_mineral_weight(d,key,month,season)}
                     for k in 0u64..16 {paint[k]=trip_paint(k.to_u32(),month,day)}
                 }
             }
@@ -156,8 +170,10 @@ fn trip_land(mut g:[u32],mut sheet:[u32],mut slopes:[f64],mut profile:[i32],
             let b=d[base+((y&63)*32+((x&63)>>1)).to_u64()].to_u32()
             let kind=if (x&1)==0 {b&15} else {b>>4}
             if measured {
-                let shade=trip_facet(profile,pos+8*TRIP_STEP+8,sun,kind)
-                sheet[pos]=brighten(paint[kind.to_u64()],shade.to_u32())
+                let shade=trip_facet_sky(profile,pos+8*TRIP_STEP+8,sun,kind,beam)
+                let tone=paint[kind.to_u64()]
+                if kind==4 && mineral>0 {tone=trip_mineral(d,plants,id,x,y,tone,day,mineral)}
+                sheet[pos]=brighten(tone,shade.to_u32())
                 continue
             }
             let dx=(x.to_f64()-1.5)*0.25
@@ -168,6 +184,13 @@ fn trip_land(mut g:[u32],mut sheet:[u32],mut slopes:[f64],mut profile:[i32],
                 ridge_lerp(slopes[a+110],slopes[a+111],fx),fy)
             sheet[pos]=brighten(paint[kind.to_u64()],shade.to_u32())
         }
+    }
+    if measured {let _=trip_snow(mut sheet,profile,d,snow,v,sun,day,ms,beam)}
+    if measured && ms>=IVANPAH_SCAN && ms<IVANPAH_END {
+        let _=ivanpah_ground(mut sheet,profile,d,west,south,side,ms,day,beam)
+    }
+    if measured && archive && ms>=HALLORAN_GROUND_FIRST && ms<HALLORAN_GROUND_END {
+        let _=halloran_ground(mut sheet,profile,d,v,sun,day,ms,beam,archive)
     }
     let rough=if measured {std.num.clamp((v.zoom*7.5).to_i32(),0,64)*day.to_i32()/256} else {0i32}
     if rough>=15 {return trip_soil(mut g,sheet,v,west,south,rough)}

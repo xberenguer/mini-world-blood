@@ -1,0 +1,207 @@
+namespace projector
+
+// East Desert Inn ends at Hollywood Boulevard. The two streams in the
+// December VFO1 route reach Greenwood Springs, then both lanes become
+// turn-only. Keep the tickets and their original left-to-right order.
+const DESERT_EAST:i64=109433474
+const DESERT_HOLD:f64=317.46
+
+// Hollywood has priority. In the northbound direction this crossing
+// precedes the first stop. In the southbound direction all eight stops
+// are upstream. Recover their final delay on each ticket's timeline.
+// The small driver advance is covered by the clearance margins below.
+fn hollywood_times(data:[u8],hours:[RimHour],phase:i64,south:bool,mut times:[i64])->u64 {
+    let r=rim_route(data,if south {34351u64} else {28944u64})
+    let mark=if south {652161i64} else {210003i64}
+    let base=phase+r.anchor-mark
+    // Keep 330 s of arrivals plus up to 54 s per upstream hold.
+    // Look ahead past the last conflict, 9.1 s into a left turn.
+    let first=base-330000-if south {432000i64} else {0}
+    let last=base+10000
+    let gates=[RimGate{};24]
+    if south {rim_gates(data,r,mut gates)}
+    let n=0u64
+    let front=0i64
+    for h in hours {
+        let epoch=h.key*3600000
+        if last<epoch || first>=epoch+3600000 {continue}
+        let count=rim_count(data,r,h,0)
+        let lo=std.num.max(0i64,(first-epoch)*count/3600000/4*4)
+        let hi=std.num.min(count,((last-epoch)*count/3600000/4+1)*4)
+        for j in lo..hi {
+            let trip=rim_pass(h,r,0,count,j)
+            let at=trip.stamp-r.anchor+mark
+            if south {
+                // At 1,000 s all eight holds have ended. Subtract the
+                // resulting road clock from the unimpeded clock.
+                let previous=0i64
+                let step=rim_travel_controlled(data,r,trip,count,trip.stamp+1000000,gates,mut previous)
+                at+=1000000+r.anchor+rim_advance(1000000,trip.ticket,count)-step.clock
+            }
+            front=std.num.max(at,front+411)
+            if front>phase+10000 {return n}
+            if front>=phase-330000 && n<times.len() {times[n]=front;n+=1}
+        }
+    }
+    n
+}
+
+// Leave the stop only after an opening in the near lane. A left turn
+// needs a second opening in the far lane. Times refer to through cars
+// passing the intersection centre, in ms after the turn starts rolling.
+fn desert_gap(ready:i64,left:bool,south:[i64],north:[i64])->i64 {
+    let depart=ready
+    let start=if left {4300i64} else {4000}
+    let finish=if left {8200i64} else {8900}
+    let i=0u64
+    let j=0u64
+    while true {
+        while i<south.len() && south[i]<depart+start {i+=1}
+        if i<south.len() && south[i]<=depart+finish {
+            depart=south[i]-start+1
+            continue
+        }
+        if !left {break}
+        while j<north.len() && north[j]<depart+4700 {j+=1}
+        if j>=north.len() || north[j]>depart+9100 {break}
+        depart=north[j]-4700+1
+    }
+    depart
+}
+
+@derive(Copy)
+struct DesertStep {metres:f64=0.0,brake:i32=0}
+
+// Match 35 mph at the join, ease out the small speed differences, brake
+// over 5.3 s to rest 2.9 m before the sign. Keep 6.4 m between centres.
+// Roll up to 5 m/s for the corner and accelerate again on the way out.
+fn desert_step(elapsed:i64,age:i64,rolling:i64,leader:f64)->DesertStep {
+    let s=DESERT_HOLD
+    let brake=256i32
+    if rolling>0 {
+        let t=rolling.to_f64()*0.001
+        let exit=std.f64.max(0.0,t-7.2)
+        s+=if t<2.4 {t*t*5.0/4.8} else {5.0*(t-1.2)+exit*exit}
+        brake=std.num.max(0i64,256-rolling*256/600).to_i32()
+    } else if age<17700 {
+        let weight=std.num.max(0i64,8000-elapsed)
+        s=(age+(elapsed-age)*weight/8000).to_f64()*0.0156
+        brake=0
+    } else if age<23000 {
+        let t=(23000-age).to_f64()
+        s-=t*t*0.0156/10600.0
+        brake=std.num.min(256i64,(age-17700)*256/900).to_i32()
+    }
+    let limit=leader-6.4
+    let margin=std.f64.max(0.0,9.0-std.f64.abs(s-limit))
+    s=std.f64.min(s,limit)
+    s-=margin*margin*std.f64.clamp((s-80.0)/80.0,0.0,1.0)/36.0
+    DesertStep{metres:s,brake:brake}
+}
+
+// Metres east and north of the shared OSM node 439762901. Eastbound
+// passes the stop and the crossing before either quarter-circle. The
+// two receiving lanes have different offsets on Hollywood Boulevard.
+fn desert_point(left:bool,s:f64)->RoadPoint {
+    let side=if left {1.0f64} else { -1.0}
+    let lane=if left {1.8f64} else { -1.6}
+    let east=s-342.5254
+    let north=1.8*side
+    let de=1.0f64
+    let dn=0.0f64
+    let arc=east-lane+4.8
+    if s<DESERT_HOLD {
+        let u=std.f64.max(0.0,1.0-s/15.0)
+        dn=0.003864+0.07973*u*(3.0*u-2.0)
+        let gain=1.8*side/std.f64.sqrt(1.0+dn*dn)
+        east-=gain*dn
+        north= -1.2267+s*(0.003864+0.07973*u*u)+gain
+    } else if arc>=0.0 {
+        let turn=4.8*std.f64.PI*0.5
+        if arc<turn {
+            let angle=arc/4.8
+            de=std.f64.cos(angle)
+            dn=side*std.f64.sin(angle)
+            east=lane-4.8+4.8*std.f64.sin(angle)
+            north=side*(6.6-4.8*de)
+        } else {
+            de=if left {0.015f64} else { -0.005}
+            dn=side
+            east=lane+de*(arc-turn)
+            north=side*(6.6+arc-turn)
+        }
+    }
+    let dx=0.277079*de-0.267761*dn
+    let dy= -0.186376*de-0.195327*dn
+    let inv=1.0/std.f64.sqrt(dx*dx+dy*dy)
+    RoadPoint{x:3946.0625+0.277079*east-0.267761*north,
+        y: -2228.640625-0.186376*east-0.195327*north,dx:dx*inv,dy:dy*inv}
+}
+
+fn desert_flow(mut out:[u32],data:[u8],v:RimView,box:MapBox,bits:[u8])->i32 {
+    if box.right<=3848 || box.left>=3958 || box.bottom<= -2239 || box.top>= -2160 {return 0}
+    // One pass per crop, independent of how many route windows touch
+    // the old endpoint. Reuse the original two-stream ordering and
+    // upstream traffic controls to join with the same paint and lamps.
+    let r=rim_route(data,35090)
+    // Peak rates of 674 southbound and 747 northbound per hour allow
+    // both partial four-ticket groups and an absolute hour boundary.
+    let sb=[0i64;192]
+    let nb=[0i64;128]
+    let s=hollywood_times(data,v.hours,v.phase,true,mut sb)
+    let n=hollywood_times(data,v.hours,v.phase,false,mut nb)
+    let pan=Pan{x:v.x*2,y:v.y*2}
+    // Carry the history of both stop lines through hour changes.
+    // A further 240 s gave identical departures in the weekly replay.
+    let first=v.phase+r.anchor-r.length-320000
+    let last=v.phase+r.anchor-r.length+600
+    let gates=[RimGate{};24]
+    rim_gates(data,r,mut gates)
+    let release=[0i64;2]
+    let metres=[1000.0f64;2]
+    let previous=0i64
+    let front=[RimMove{clock:r.length+7200000};2]
+    let count=0i32
+    for h in v.hours {
+        let epoch=h.key*3600000
+        if last<epoch || first>=epoch+3600000 {continue}
+        let heads=[RimHead{};2]
+        for lane in 0i32..2 {
+            heads[lane.to_u64()]=rim_head(data,r,h,lane,first,last)
+        }
+        while true {
+            let a=heads[0]
+            let b=heads[1]
+            if a.j>=a.hi && b.j>=b.hi {break}
+            let left=b.j>=b.hi || (a.j<a.hi && a.trip.stamp<=b.trip.stamp)
+            let k=if left {0u64} else {1u64}
+            let head=heads[k]
+            let trip=head.trip
+            if trip.stamp>last {break}
+            head.j+=1
+            if head.j<head.hi {head.trip=rim_pass(h,r,k.to_i32(),head.n,head.j)}
+            heads[k]=head
+            if trip.stamp<first {continue}
+            let raw=rim_travel_controlled(data,r,trip,head.n,v.phase,gates,mut previous)
+            let step=rim_follow(data,r,mut front,k.to_i32(),raw)
+            if step.clock<r.length {continue}
+            // Once past Greenwood Springs, both upstream holds are
+            // complete. Remove transient driver motion for the booking.
+            let age=raw.clock-r.length-rim_advance(v.phase-trip.stamp,trip.ticket,head.n)
+            let ready=v.phase-age+24100+auto_seed(trip.ticket,5549).to_i64()%720
+            let start=std.num.max(ready,release[k]+5500)
+            release[k]=desert_gap(start,left,sb[..s],nb[..n])
+            let rolling=v.phase-release[k]
+            if rolling>=9600 {continue}
+            let pose=desert_step(step.clock-r.length,age,rolling,metres[k])
+            metres[k]=pose.metres
+            let p=desert_point(left,pose.metres)
+            if !rim_in_box(p,box) {continue}
+            let car=SouthCar{ticket:trip.ticket,paint:trip.paint,brake:pose.brake}
+            let fade=if rolling<8080 {256i32} else {lamp_fade((9600-rolling).to_i32(),1520)}
+            rim_shadow_cover(mut out,pan,p,v.shade,fade,[],bits)
+            if road_fleet_pixels(mut out,pan,p,car,v.day,fade,[],bits,false) {count+=1}
+        }
+    }
+    count
+}

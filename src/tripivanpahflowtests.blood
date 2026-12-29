@@ -1,0 +1,101 @@
+namespace projector
+
+test "Trip opposing Ivanpah uses only early Primm replays arriving during the three low hours" {
+    let f=trip_frame()
+    let r=trip_example()
+    let start=1677054566262i64
+    let mark=IVANPAH_DRIVER
+    let t=vegas_date(IVANPAH_FIRST)
+    assert t.year==2023 && t.month==2 && t.day==22 && t.weekday==3 && t.hour==0 && t.minute==0
+    assert IVANPAH_LAST-IVANPAH_FIRST==10800000
+    assert trip_prepare(mut f,r,start)
+    let elapsed=trip_at_metres(f.plan,mark)
+    assert trip_ivanpah_focus(f.primm,f.plan,start,mark)==0
+    assert trip_prepare_replay(mut f,r,start,true)
+    assert f.primm.code==4 && elapsed==trip_at_metres(f.plan,mark)
+    let q=f.primm
+    for stamp in [IVANPAH_FIRST,PRIMM_MID,IVANPAH_LAST-1] {
+        for point in [mark-4500.0,mark,mark+4500.0] {
+            assert trip_ivanpah_focus(q,f.plan,stamp-elapsed,point)==stamp
+        }
+        for point in [TRIP_END,mark-4500.1,mark+4500.1,PRIMM_MARK] {
+            assert trip_ivanpah_focus(q,f.plan,stamp-elapsed,point)==0
+        }
+    }
+    for stamp in [1676451600000i64,IVANPAH_FIRST-1,IVANPAH_LAST,1678266000000] {
+        assert trip_ivanpah_focus(q,f.plan,stamp-elapsed,mark)==0
+    }
+    assert trip_ivanpah_focus(TripPrimm{code:6},f.plan,start,mark)==0
+    assert trip_prepare_replay(mut f,r,start,false)
+    assert trip_ivanpah_focus(f.primm,f.plan,start,mark)==0
+}
+
+test "Trip opposing Ivanpah ranks all ordinary tickets and recovers each observed lane count" {
+    let observed=[33i32,23,8,16,9,2,19,18,3]
+    let phase=trip_period(IVANPAH_FIRST,24)
+    for lane in 0i32..3 {
+        let clock=trip_north_clock(IVANPAH_NORTH,lane,false)
+        let start=std.f64.floor((phase-clock)/1.5).to_i32()-2
+        for h in 0i32..3 {
+            let k=(3*h+lane).to_u64()
+            let count=0i32
+            let last=0.0f64
+            let next=65536.0f64
+            let prev= -200.0f64
+            let first=start+2400*h
+            for j in first..first+2405 {
+                let key=(j%65536+65536)%65536
+                let sec=clock+1.5*j.to_f64()+trip_north_offset(key,lane)-phase
+                let dt=std.f64.round(sec*1000.0).to_i64()
+                if dt/3600000!=h.to_i64() || dt<0 {continue}
+                let stamp=IVANPAH_FIRST+dt
+                let rates=trip_north_rates(3,(dt/1000).to_f64()/3600.0)
+                let truck=trip_north_truck(key,lane)
+                let chance=trip_north_chance(IVANPAH_NORTH,rates,lane,truck)
+                assert chance>0.0
+                let rank=grain(key,1968+lane).to_f64()/chance
+                let keep=trip_ivanpah_keep(stamp,stamp,clock,key,lane,truck)
+                if keep {
+                    assert trip_north_admit(IVANPAH_NORTH,rates,lane,key,truck)==1.0
+                    assert sec-prev>1.135
+                    prev=sec
+                    count+=1
+                    last=std.f64.max(last,rank)
+                } else {next=std.f64.min(next,rank)}
+                // Moving the camera or crossing the hour cannot change
+                // a ticket. Neither the body nor its headlights can blink.
+                for lag in [ -120001i64, -1,1,119999] {
+                    let age=clock+lag.to_f64()/1000.0
+                    assert trip_ivanpah_keep(stamp+60000,stamp+lag,age,key,lane,truck)==keep
+                    assert trip_ivanpah_keep(stamp-120000,stamp+lag,age,key,lane,truck)
+                }
+            }
+            assert count==observed[k] && last<next
+            assert ((last+next)*0.5).to_i32()==IVANPAH_CUT[k]
+        }
+    }
+}
+
+test "Trip opposing Ivanpah admission follows the ticket through the taper and normal hours" {
+    for lane in 0i32..3 {
+        let clock=trip_north_clock(IVANPAH_NORTH,lane,false)
+        for key in 0i32..256 {
+            let truck=trip_north_truck(key,lane)
+            for stamp in [IVANPAH_FIRST-1,IVANPAH_LAST] {
+                assert trip_ivanpah_keep(stamp,stamp,clock,key,lane,truck)
+            }
+            let normal=false
+            for gap in [0i64,60000,75000,90000,105000,120000] {
+                let arrival=PRIMM_MID-gap
+                let keep=trip_ivanpah_keep(arrival,PRIMM_MID,clock,key,lane,truck)
+                assert !normal || keep
+                normal=keep
+                for d in [ -81.0f64, -1.0,0.2,47.7] {
+                    let at=PRIMM_MID+std.f64.round(1000.0*d).to_i64()
+                    assert trip_ivanpah_keep(arrival,at,clock+d,key,lane,truck)==keep
+                }
+            }
+            assert normal
+        }
+    }
+}

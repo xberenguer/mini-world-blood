@@ -4,7 +4,7 @@
 
 [Watch dusk at Callville Bay](https://xberenguer.github.io/mini-world-blood/#view=1797291000000,22136,-16342) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-callville-view.webp?v=28r2) · 96 seconds per frame · Dec 14, 2026 · 3:30 PM PST
 
-These are static, December 2026 landmarks for the regional relief map.
+The two dock layouts use the December 2026 regional survey.
 At noon look for pale combs of covered and open slips. After dark,
 small warm points pick out the paths between them.
 
@@ -27,6 +27,54 @@ of center. The long rows of Las Vegas Boat Harbor give way across
 a gap to the angled slips of Lake Mead Marina. The camera sits
 back from the eastern edge to fit both. At Callville follow the
 diagonal line of open slips up toward two pale roofs.
+
+## The boats that stayed at the dock
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1796522400000,25032,-9710"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-dockside.webp?v=28d1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-dockside.gif?v=28d1" alt="Four rows of colored lights shimmer on the water as a visitor in turquoise walks up the narrow dock." width="690"></picture></a>
+
+[Walk up the dock](https://xberenguer.github.io/mini-world-blood/#view=1796522400000,25032,-9710) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-dockside-view.webp?v=28d1) · 5.04× speed · Dec 5, 2026 · 6 PM PST
+
+Choose **Mountains & Lake Mead → Hemenway Harbor**. Look three quarters
+of the way across the frame, just below center. Follow the fleck of
+turquoise up the narrow walkway to the left of the channel. The boats
+stay put while their colors ripple below the bows.
+
+The [organizer's rules](https://boatinglakemead.com/paradeoflights-join/)
+kept the 48th Parade of Lights at the front of Lake Mead Marina. The
+[viewing guide](https://boatinglakemead.com/paradeoflights-viewing/)
+lists 4–7 PM on December 5. It gives two voting start times, 4:30 and
+5 PM. This replay covers dockside viewing only. It skips the vote and
+awards. The display runs once on that date and does not repeat annually.
+
+| Pacific time on December 5 | UTC milliseconds | What to look for |
+| --- | --- | --- |
+| [3:30 PM](https://xberenguer.github.io/mini-world-blood/#view=1796513400000,25032,-9710) | `1796513400000` | Plain rows of slips |
+| [4:30 PM](https://xberenguer.github.io/mini-world-blood/#view=1796517000000,25032,-9710) | `1796517000000` | Colored lights at twilight |
+| [6 PM](https://xberenguer.github.io/mini-world-blood/#view=1796522400000,25032,-9710) | `1796522400000` | Visitors, lit boats and reflections |
+| [7 PM](https://xberenguer.github.io/mini-world-blood/#view=1796526000000,25032,-9710) | `1796526000000` | Ordinary harbor lights |
+
+The [simulation](../src/valleydockside.blood) uses the December 10 and 15
+dock positions below as an estimate for December 5. The 13 participating
+boats, their assigned slips, decorations, switch times and visitors are
+illustrative. A visitor walks at about 1.1 m/s, stops for 24 seconds
+and turns back. The water reflects more color as daylight fades. The
+operator's notice establishes neither actual attendance nor lights-out.
+
+On a [prepared map](VALLEYWORK.md#download-prepared-data), capture the
+same minute at `25032 -9710`. The clip uses cells `378 123 46 23`.
+
+```sh
+./projector --mountain-proof 1796522400000 25032 -9710
+./projector --mountain-sequence 1796522400000 25032 -9710 145 420 1890 860 230 161
+```
+
+The [checks](../src/valleydocksidetests.blood) cover the date, dry knots,
+walkway, reflected light and cropped edges. On one Mac, 63 views matched
+when repeated and redrawn from scratch, including a rewind and one-pixel
+pans. At 6 PM, 94 cells in the harbor crop changed from `e83ae53`. At
+7 PM the same crop matched the earlier build. Recheck the berth positions
+after a shoreline update. In Henderson, look for a
+[pickup game on the grass](OUTERHOMES.md#a-pass-on-the-grass).
 
 ## Location evidence
 
@@ -108,7 +156,7 @@ building shapes under the observed dock field. At the pinned editions,
 2,669 roof samples and 651 height samples fall in those wet footprints.
 The water check retires their old heights along with the surfaces. The
 separate small structure nearer land and dry knots remain. Check these
-counts on a survey refresh. Lamp reflections use only six existing warm
+counts on a survey refresh. Ordinary lamp reflections use six existing warm
 bulbs with clear water beneath them. The short ripples are simulated
 after the current tile is copied, with phase shared across cameras.
 

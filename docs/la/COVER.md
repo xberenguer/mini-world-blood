@@ -1,5 +1,9 @@
 # Ground cover in Los Angeles
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1574000,2160000,4000"><img src="../gallery/la-lake.webp" alt="Echo Park Lake and the neighborhoods surrounding it" width="100%"></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 The two [building districts](BUILDINGS.md) share one 2 m grid. Every one of the 6,906,250 cells holds a material category. Together they cover 27.625 km². The release carries no imagery, source colors, personal details, addresses or point cloud. Its renderer uses a separate illustrative palette for daylight, twilight and night. Roads, shadows, buildings and activities can draw over it.
 
 ## Data and permission
@@ -69,7 +73,7 @@ Rows run south to north. Rows 0–1124 own columns 750–2749. Rows 1125–1999 
 
 ## South Park and Exposition Park
 
-The additional square begins at 380538 E, 3764064 N. The [two new color and infrared window pairs](../tools/terrain/la_south_windows.txt) use May 6, 2024 NAIP raster 16248. They total 10,434,565 bytes. A registered earlier window supplies the shared corner for neighborhood analysis. Ground estimates use 116 coarse tiles with 3,531,184 returns from the [additional building survey](LABUILDINGS.md#south-park-usc-and-exposition-park). The same terms and credits apply.
+The additional square begins at 380538 E, 3764064 N. The [two new color and infrared window pairs](../../tools/terrain/la_south_windows.txt) use May 6, 2024 NAIP raster 16248. They total 10,434,565 bytes. A registered earlier window supplies the shared corner for neighborhood analysis. Ground estimates use 116 coarse tiles with 3,531,184 returns from the [additional building survey](BUILDINGS.md#south-park-usc-and-exposition-park). The same terms and credits apply.
 
 The square adds 3,609,375 LAC1 samples. Rows 0–1374 have 2,000 columns. Rows 1375–1999 have 1,375 columns. The missing 625 × 625 corner belongs to the earlier survey. Odd-width rows continue at the next nibble. Only the final byte has a spare high nibble, which must be zero. `la_cover_districts` interpolates across both joins when the extension is present. Neither input overwrites the other in the common corner.
 

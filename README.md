@@ -2,17 +2,77 @@
 
 An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas keeps local time, down to the queues at traffic lights and the last fountain show at midnight.
 
-**[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · [184 things to find](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
+**[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · **[Full map](https://xberenguer.github.io/mini-world-blood/?region=full)** · [195 things to find](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
 
-[Explore the full valley](docs/VALLEYPLAN.md) · [57 city animations](docs/WATCH.md) · [56 Sphere designs in pictures](docs/SPHERE-SHOWS.md) · [Replays by date](docs/REPLAYS.md) · [City details](docs/DETAILS.md) · [Ideas](docs/IDEAS.md)
+**[Explore Los Angeles](https://xberenguer.github.io/mini-world-blood/la/)** · [Offline download](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/Los-Angeles.html) · [Los Angeles guide](docs/la/README.md) · [Earth and the Mojave](docs/world/README.md)
+
+**[Drive from Vegas to LA](https://xberenguer.github.io/mini-world-blood/drive/)** · [Download the offline drive](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/I-15.html) · [Route and controls](docs/world/DRIVE.md) · [Cajon Wash in February 2024](docs/world/DRIVE.md#cajon-wash)
+
+**[Explore Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · [Offline globe](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/Earth.html) · [Weather and historical replays](docs/world/WEATHER.md)
+
+[Valley coverage](docs/VALLEYPLAN.md) · [57 city animations](docs/WATCH.md) · [56 Sphere designs in pictures](docs/SPHERE-SHOWS.md) · [Replays by date](docs/REPLAYS.md) · [City details](docs/DETAILS.md) · [Ideas](docs/IDEAS.md)
 
 <a href="https://xberenguer.github.io/mini-world-blood/"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/strip-day.webp?v=day-hold-2"><img src="https://github.com/xberenguer/mini-world-blood/releases/download/strip-day-1/strip-day.gif" alt="A day on the Las Vegas Strip. The sun rises, hotel shadows turn and the Sphere lights up again after sunset." width="100%"></picture></a>
 
 [A day in 17 seconds](https://xberenguer.github.io/mini-world-blood/gallery/strip-day.gif?v=day-hold-2) · [Full frame](https://xberenguer.github.io/mini-world-blood/gallery/vegas.webp?v=two-expressions-1) · [Replay the opening view](https://xberenguer.github.io/mini-world-blood/#view=1798437724000,0,0) · [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira · Map data © Google and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)
 
+Choose **Full map** in the viewer, then **Load map** to add the outer neighborhoods, mountains and Lake Mead at your current position. The extra download is about 293 MB.
+
 [Watch the skaters at Fontainebleau](https://xberenguer.github.io/mini-world-blood/#view=1798428600000,-368,-1243) or [visit the same deck in summer](https://xberenguer.github.io/mini-world-blood/#view=1782070200000,-368,-1243). Click or drag to move. Tap a time arrow for one minute, hold to speed up, or pick a time on the clock. Reload a replay to start it again. **Now** returns to live Vegas time without moving the camera. Try **Destinations → City tour** to explore hands-free.
 
 The [browser view](docs/BROWSER.md) runs the same Blood scene at Las Vegas time. The illustrated edition uses [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira, map data © Google, and [RTC Southern Nevada](https://www.rtcsnv.com/ways-to-travel/transit-services/for-developers/) bus schedules. [Explore the street survey](https://xberenguer.github.io/mini-world-blood/?map=survey) to see the underlying terrain. Traffic is simulated. Live desktop reports can change the vehicles and weather you see. This is an independent project.
+
+## Follow the February 2024 storm
+
+[Two Sundays at Griffith Park](docs/la/GRIFFITHRUN.md) · [The Jean flood diversion](docs/world/JEANFLOOD.md#follow-the-same-driver) · [Game week at Allegiant](docs/STADIUMFEBRUARY.md)
+
+Click a picture to open that exact scene. Press **Play** in Los Angeles to watch the approach.
+
+| February 5 from orbit | One week later |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707170160000,35000000,-117000000,11700000,1"><img src="docs/gallery/weather-earth-storm.webp" alt="Storm over the eastern Pacific and Southern California at 21:56 UTC" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707774960000,35000000,-117000000,11700000,1"><img src="docs/gallery/weather-earth-clear.webp" alt="More of Southern California visible at the same hour one week later" width="100%"></a> |
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707099660000,-16030000,-13060000,6800,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-la-lax.webp"><img src="docs/gallery/weather-la-lax.gif" alt="Runway lighting and a modeled arrival through the rain at LAX" width="760"></picture></a>
+
+[Still landing frame](docs/gallery/weather-la-lax.webp) · [Weather from orbit to street level](docs/world/WEATHER.md) · [The race moved ahead of the storm](docs/la/COLISEUM.md#a-saturday-race-before-the-february-2024-storm) · [Mountain Pass snow](docs/world/I15SNOW.md)
+
+[Flamingo Wash rising at Nellis](docs/FLAMINGOWASH.md) · [I-15 reopening at Halloran](docs/world/HALLORAN.md) · [Long Beach sandbag pickup](docs/la/VETERANS.md) · [Ballona Creek after the storm](docs/la/BALLONA.md)
+
+[The Mojave from Earth](docs/world/EARTHMOJAVE.md) · [Low tide at Playa del Rey](docs/la/BALLONA.md#playa-del-rey) · [Mojave River at Victorville](docs/world/VICTORVILLE.md) · [Umbrellas on Fremont](docs/VISITORRAIN.md) · [Practice resumes](docs/CLUBRAIN.md)
+
+Satellite, radar, weather station and stream gauge records constrain these scenes. Individual aircraft, road spray, cloud texture and races are animated in Blood. The [source guide](docs/world/OBSERVATION-SOURCES.md) lists the dates and limits.
+
+### What changed on the ground
+
+| February 5 · Park closed | February 12 · Simulated ride |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,22136000,-23274000,4200,wx"><img src="docs/gallery/weather-la-buena-rain.webp" alt="Rain across the two motionless towers and the empty track" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707774960000,22136000,-23274000,4200,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-la-buena.webp"><img src="docs/gallery/weather-la-buena.gif" alt="A violet train climbs the arch, turns and returns to the launch area" width="100%"></picture></a> |
+
+[Why Knott’s closed](docs/la/BUENAPARK.md) · [Ride over Rio Hondo](docs/world/ELMONTE.md) · [The road closure in Las Vegas](docs/PUEBLA.md) · [Water pickup in Kyle Canyon](docs/KYLEWATER.md)
+
+## Waiting at the Nevada state line
+
+| February 2023 · Primm wind closure | Same road · estimated restart |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#trip=1677054173073,2264927,14000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-drive-primm.webp"><img src="docs/gallery/weather-drive-primm.gif" alt="Brake lights in a southbound queue at Primm" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#trip=1677054173073,16673927,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-drive-primm-release.webp"><img src="docs/gallery/weather-drive-primm-release.gif" alt="The line starts to move in the estimated reopening window" width="100%"></picture></a> |
+
+[Follow the queue at Primm](docs/world/PRIMM.md) · [Count the headlights](docs/world/IVANPAHFLOW.md) · [Dust at the airport](docs/world/TRIPDUST.md) · [A ballgame postponed](docs/AVIATORS.md#the-september-2023-rainout)
+
+## Across Los Angeles
+
+[Explore the 128 × 96 km map](docs/la/BASIN.md) from the San Gabriels to the coast. At street level, [Holiday Ice](docs/la/PEACOCKPLACE.md) opens for the winter and [the Coliseum](docs/la/COLISEUM.md) fills on game days. Select a picture to open that view, then press **Play**.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1288000,-8814000,19"><img src="docs/gallery/la-basin.webp" alt="The whole survey from the Santa Monica coast to the San Gabriel Mountains" width="100%"></a>
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798428735000,-2136000,-1032000,20000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/la-holiday.webp"><img src="docs/gallery/la-holiday.gif" alt="Skaters circling the holiday tree at L.A. Live" width="100%"></picture></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](docs/la/SOURCES.md)
+
+[Compare the morning and afternoon on one low-rise block](docs/la/YARDS.md). Then try a [summer evening at the Music Center](docs/la/MUSICCENTER.md) or [takeoff at LAX](docs/la/README.md#flight-and-street-level).
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798389000000,-7480000,-45000,5200"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/la-houses.webp"><img src="docs/gallery/la-houses.gif" alt="Sunlight moves across low houses, streets and trees in Los Angeles" width="100%"></picture></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](docs/la/SOURCES.md)
 
 ## On the Strip
 
@@ -25,6 +85,12 @@ The [browser view](docs/BROWSER.md) runs the same Blood scene at Las Vegas time.
 | Rio | High Roller |
 |:---:|:---:|
 | <a href="https://xberenguer.github.io/mini-world-blood/gallery/rio.gif?v=two-expressions-1"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rio.webp?v=two-expressions-1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rio.gif?v=two-expressions-1" alt="Violet and blue light travels up the two curved Rio towers" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/high-roller.gif?v=two-expressions-1"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/high-roller.webp?v=two-expressions-1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/high-roller.gif?v=two-expressions-1" alt="Colored cabin lights rotate around the High Roller observation wheel" width="100%"></picture></a> |
+
+| [Big Apple Coaster](docs/COASTER.md) | [Mandalay Bay tram](docs/TRAM.md) |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1786212056000,1009,795"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/apple-coaster.webp?v=28a1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/apple-coaster.gif?v=28a1" alt="A yellow train drops down the left side of the hotel, runs across the bottom and climbs toward the red rooftop loop." width="360"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798574893800,1360,1060"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/bay-tram.webp?v=28t1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bay-tram.gif?v=28t1" alt="Two blue trains pass diagonally alongside Luxor. The train moving down to the right stops under a silver canopy while a rider crosses the footbridge." width="360"></picture></a> |
+
+[A lap of the MGM Grand lazy river](docs/LAZYRIVER.md) · [Three stops on Flamingo](docs/EVENTS.md#rides-and-crossings)
 
 Watch [a blush turn to tears](docs/WATCH.md#sphere-expressions) on the Sphere. Play [Flushed](https://xberenguer.github.io/mini-world-blood/#view=1798437512000,0,0) and [Crying](https://xberenguer.github.io/mini-world-blood/#view=1798437558000,0,0), then follow the water into [BEPIS](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,0,0). You can also [pick one of 56 simulated shows](docs/SPHERE-SHOWS.md) or [watch the countdown through midnight](https://xberenguer.github.io/mini-world-blood/#view=1798790391000,0,0). The [public ASCII edition](docs/SPHERE.md#bepis) can share a cycle with verified local recordings. See the [Paris tower, hotel and Strip lighting notes](docs/STRIP-LIGHTS.md). Each clip shows a continuous interval. The examples span different times and seasons. The two Rio towers share a lighting sequence, while the High Roller follows its own opening hours.
 
@@ -54,7 +120,20 @@ Watch the fairways green up in spring. The small putting greens hold their color
 
 [Start at three in the afternoon](https://xberenguer.github.io/mini-world-blood/#view=1798412400000,-9984,-5952) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-highlands-clock-view.webp?v=28n1) · 15 minutes per frame · Dec 27, 2026 · 3:00 PM PST
 
-Explore 214,334 additional buildings across the region. Follow the shadows around Highlands Gardens Park and watch windows go dark across the north valley. [Explore four neighborhoods](docs/OUTERHOMES.md) or [follow I‑11 through Henderson](docs/OUTERHOMES.md#past-college-drive). [Watch the headlights on I-15](docs/REGIONALTRAFFIC.md). The optional regional download adds 442 MB.
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-11518,-1368"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/city-bossa.webp?v=29g1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-bossa.gif?v=29g1" alt="The light changes over the homes and long avenue at Bossa Nova Drive in Summerlin." width="580"></picture></a>
+
+[Explore Summerlin](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-11518,-1368) · [Hope Valley Street](https://xberenguer.github.io/mini-world-blood/#view=1798412115000,1250,4736) · [More neighborhoods](docs/INNERBLOCKS.md)
+
+The original map now includes [**41,542 more building outlines**](docs/INNERDEPTH.md) along residential streets. The small city download includes their roofs, windows and moving shadows, plus [measured road colors](docs/PAVEMENT.md) and [3.7 million ground samples](docs/GROUND.md) across seven city surveys. Choose **Full map** for [outer neighborhoods](docs/RIMBLOCKS.md), [measured roof colors](docs/ROOFCOLORS.md) and [I‑11 through Henderson](docs/OUTERHOMES.md#past-college-drive). The regional download adds 293 MB.
+
+Explore [214,334 outer building outlines](docs/OUTERHOMES.md) and
+[watch the headlights on I-15](docs/REGIONALTRAFFIC.md). On the
+[connected Linux wallpaper](docs/world/DESKTOP.md), follow the same
+camera south through [Jean](docs/world/JEAN.md#release-checks) to Los
+Angeles. The [road checks](docs/ROADCHECKS.md) distinguish scheduled
+trips, crossings and visible cars. The [three arterial replays](docs/ARTERIALS.md)
+use historical counts. [Spring Mountain and Sands](docs/ROADCHECKS.md#counter-and-branch-checks)
+still lack the turn counts needed to reconcile both sides of the Strip.
 
 ## New Year’s Eve
 
@@ -99,7 +178,7 @@ The final frame is a 512 × 238 character grid. Everything shares one printable 
 Use Blood 0.0.22. Both targets use the same simulation, clock, projection and ASCII renderer. See [package.blood](package.blood) for the native links.
 
 - On Apple silicon, install the Xcode Command Line Tools. Blood calls AppKit, Core Graphics, Image I/O and Core Animation directly.
-- On ARM64 Linux, install LLVM, Clang, LLD, GTK 4.16 or newer, gtk4-layer-shell, GdkPixbuf, GLib, Cairo, libGL, GStreamer with gstapp and libcurl.
+- On ARM64 Linux, install LLVM, Clang, LLD, GTK 4.16 or newer, gtk4-layer-shell, GdkPixbuf, GLib, Cairo, libGL, GStreamer with gstapp and libcurl. On GTK 4.16–4.22 the Linux timing log uses presentation timestamps. [GDK 4.24 and newer](https://docs.gtk.org/gdk4/method.FrameTimings.get_result.html) can also report discarded frames.
 
 ```sh
 blood test --release
@@ -121,7 +200,7 @@ Open `proof.ppm` to check a frame without starting a window or desktop layer. Ke
 
 For the southern resorts, Allegiant Stadium and airport, follow [the optional map instructions](MAP.md). The extra coverage is drawn locally from OpenStreetMap data. Both platforms can pan in two dimensions when it is present. The [Luxor beam and stadium lights](docs/LANDMARKS.md) follow sunset and dated fixtures. On game days, [lots and pickup areas](docs/STADIUMLOTS.md) fill and empty around Allegiant. The [airport model](docs/AIRPORT.md) follows aircraft through landing, taxi, parking and takeoff.
 
-The optional [moving shadows](docs/SHADOWS.md) follow the Vegas sun across the survey. Compare the [South Point pool and marquee](docs/SOUTHPOINT.md) at breakfast and after dark, or watch the [Resorts World glass](docs/rwglass.md) reflect the evening light. Reported aircraft use [model dimensions](docs/jettypes.md) and [estimated paint](docs/airpaint.md).
+The optional [moving shadows](docs/SHADOWS.md) follow the Vegas sun across the survey. Compare the [South Point pool and marquee](docs/SOUTHPOINT.md) at breakfast and after dark, or watch [blue and mint lights travel across Resorts World](docs/rwglass.md). Reported aircraft use [model dimensions](docs/jettypes.md) and [estimated paint](docs/airpaint.md).
 
 Run `./projector --city-weather` on either platform to add [live observations](DATA.md#live-inputs) to the city. Flight data from [adsb.fi](https://adsb.fi/) is for personal, noncommercial use. In the airport view, **cyan tails** identify reported aircraft. **Amber tails** identify simulated aircraft. Parked aircraft and service carts follow a model even when reports are on. A nearby report takes priority. Only the offline city and time previews use the simulated runway traffic.
 
@@ -168,7 +247,7 @@ Run `python3 tools/vegas_check.py` with Blood on your path to test the shared re
 - On either system, run `./projector --show-proof` and `./projector --nye-proof` separately. Each overwrites `proof.ppm`. Compare it before the next run. For a direct comparison, use identical `strip.png` and `margins.png` on both systems and omit `deuce.json`. Native JPEG decoding and resampling can produce different input pixels.
 - On macOS, run `./projector --window-check` twice to exercise startup, animation, three resizes and clean exit. Each run requires 96 updates, changing frame pixels and at least four distinct backing sizes.
 - With the extended map, run `./projector --event-check` for a Rio arrival, after-midnight lounge departure, pregame rush, postgame exit and quiet evening. Inspect the five local `event-*.ppm` files and six `stadium-*.ppm` frames covering game day, a concert and a quiet evening.
-- Run `./projector --frame-check` to compare the Strip at fixed times. With the extended map, `./projector --tour-check` also measures moving and stationary views, then checks each final frame against a full redraw. See [timing notes](docs/PERFORMANCE.md).
+- Run `./projector --frame-check` to compare the Strip at fixed times. With the extended map, `./projector --tour-check` also measures moving and stationary views, then checks each final frame against a full redraw. See [timing notes](docs/PERFORMANCE.md). On the full map, [check all 17 regional camera paths](docs/PERFORMANCE.md#regional-camera-motion) with `./projector --ridge-motion-check`.
 - With the north extension, `./projector --north-check` verifies the map, redraws the show and exports eleven local views. The tour check then covers 14 scenes.
 - With all three maps, run `./projector --valley-check` for 120 ground comparisons, 121 full redraws and twelve pictures of the eastern and southern valley.
 - Use `./projector --valley-events` on the [registered v2 survey](docs/VALLEY.md#follow-a-journey) to check 68 dated views, including the ballpark, UNLV, both seasonal venues, [Symphony Park performances](docs/SYMPHONY.md) and [museum visitors](docs/DISCOVERY.md). Follow a [KLAS landing](docs/AIRPORT.md), [Route 117 at South Point](docs/RTC117.md) or a [simulated freeway clearance](docs/INCIDENTS.md).

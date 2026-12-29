@@ -1,0 +1,122 @@
+namespace projector
+
+// Ballona Creek below Pacific Avenue. In a local frame rotated 29
+// degrees from UTM east, u runs upstream and w toward the north jetty.
+priv fn bol_pin(v:LaView,u:f64,w:f64,h:f64)->MapPin {
+    la_xy(v, -19850.0+0.87461971*u-0.48480962*w, -9910.0+0.48480962*u+0.87461971*w,h)
+}
+
+priv fn bol_visible(v:LaView)->bool {
+    if v.zoom<0.47 || v.zoom>48.0 {return false}
+    let p=bol_pin(v,60.8, -30.3,0.0)
+    let w=89.0*v.zoom+3.0
+    let h=143.0*v.zoom+3.0
+    p.x>= -w && p.x<1280.0+w && p.y>= -h && p.y<832.0+h
+}
+
+// Stations and approximate water edges from B23 and the May 2024
+// near-infrared survey. The 32 m basin cells lose the long stone tips.
+const BOL_NORTH:[(i16,i16,i16);15]=[
+    ( -415,26,34),( -409,20,40),( -330,21,39),( -225,18,38),
+    ( -120,16,34),( -10,14,31),(65,14,29),(125,13,27),(189,10,30),
+    (245,9,33),(293,8,35),(341,8,37),(405,9,42),(465,11,44),(532,16,46)]
+const BOL_SOUTH:[(i16,i16,i16);12]=[
+    ( -173, -73, -79),( -167, -70, -83),( -95, -72, -86),( -24, -73, -89),
+    (39, -76, -91),(122, -77, -94),(200, -76, -94),(260, -76, -95),
+    (294, -76, -95),(339, -75, -94),(395, -74, -92),(455, -70, -89)]
+
+priv fn bol_bank(mut g:[u32],d:[u16],v:LaView,l:BasinLight,north:bool,pts:[(i16,i16,i16)]) {
+    let stone=sun_pixel(0x9c927f,0x29293c,l.sky)
+    let slope=sun_pixel(0x716c64,0x172231,l.sky)
+    let path=sun_pixel(0xb8b09b,0x393747,l.sky)
+    let water=sun_pixel(0x254954,0x040a12,l.sky)
+    let z=v.zoom
+    let sign=if north {1.0f64} else { -1.0}
+    for i in 1u64..pts.len() {
+        let (ua,wa,ea)=pts[i-1]
+        let (ub,wb,eb)=pts[i]
+        let a=ua.to_f64()
+        let b=ub.to_f64()
+        let mid=bol_pin(v,(a+b)*0.5,(wa+ea).to_f64()*0.5,0.0)
+        if !grand_in(mid,z*(7.0+(b-a)*0.15)+3.0) {continue}
+        let fade=if i==pts.len()-1 {79i32} else if i==pts.len()-2 {161} else {256}
+        let near=wa.to_f64()
+        let next=wb.to_f64()
+        let ma=(wa+ea).to_f64()*0.5
+        let mb=(wb+eb).to_f64()*0.5
+        let left=bol_pin(v,a,near,0.0)
+        let right=bol_pin(v,b,next,0.0)
+        let outside=bol_pin(v,a,ea.to_f64(),0.0)
+        let last=bol_pin(v,b,eb.to_f64(),0.0)
+        let p=bol_pin(v,a,ma-2.5*sign,3.1)
+        let q=bol_pin(v,b,mb-2.5*sign,3.1)
+        let r=bol_pin(v,a,ma+2.5*sign,3.1)
+        let s=bol_pin(v,b,mb+2.5*sign,3.1)
+        // Suppress dry mixed shore pixels on the surveyed channel side
+        // of the south wall, leaving the open-water colour and texture.
+        if !north && a>= -95.0 {
+            let f=bol_pin(v,a,near+6.0,0.0)
+            let t=bol_pin(v,b,next+6.0,0.0)
+            la_plane(mut g,d,left,right,t,f,water,fade*7/8)
+            la_plane(mut g,d,f,t,bol_pin(v,b,next+11.0,0.0),bol_pin(v,a,near+11.0,0.0),
+                water,fade*3/7)
+        }
+        la_plane(mut g,d,outside,last,s,r,if north {stone} else {slope},fade)
+        la_plane(mut g,d,left,right,q,p,if north {slope} else {stone},fade)
+        la_plane(mut g,d,p,q,s,r,path,fade)
+        la_brush(mut g,d,v,p,q,0.14*z,stone,fade,false)
+        if z<1.0 {continue}
+        // Small angular changes in the riprap, stable across camera moves.
+        let steps=std.num.max(1,(ub-ua).to_i32()/3)
+        for j in 0i32..steps {
+            let seed=grain(j,ua.to_i32())
+            let t=(j.to_f64()+0.5)/steps.to_f64()
+            let u=a+t*(b-a)
+            let w=near+t*(next-near)
+            let h=(seed%20).to_f64()*0.1
+            let c=bol_pin(v,u,w+(h+0.4)*sign,h*0.64)
+            let ink=tint(stone,seed%55-32)
+            la_oval(mut g,d,c,z*(0.35+h*0.17),0.27*z,ink,fade*4/5)
+            if north {
+                let back=ea.to_f64()+t*(eb-ea).to_f64()
+                la_oval(mut g,d,bol_pin(v,u,back-h,h*0.51),z*0.42,z*0.22,ink,fade*3/4)
+            }
+        }
+    }
+}
+
+fn la_ballona_banks(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64) {
+    if v.zoom<0.47 || v.zoom>48.0 || g.len()!=1280*832 || d.len()!=g.len() {return}
+    if playa_visible(v) {playa_beach(mut g,d,v,l,ms)}
+    if !bol_visible(v) {return}
+    bol_bank(mut g,d,v,l,true,BOL_NORTH)
+    bol_bank(mut g,d,v,l,false,BOL_SOUTH)
+    bol_bridge(mut g,d,v,l)
+}
+
+// The Pacific Avenue crossing carries foot and bicycle traffic. The
+// measured deck rises to about 5.8 m above the water at midspan.
+priv fn bol_bridge(mut g:[u32],d:[u16],v:LaView,l:BasinLight) {
+    if !grand_in(bol_pin(v,293.0, -34.0,5.8),25.0*v.zoom+3.0) {return}
+    let path=sun_pixel(0xd0c3ae,0x4c4b57,l.sky)
+    let side=sun_pixel(0x8d8275,0x242936,l.sky)
+    let rail=sun_pixel(0xebe1cc,0x62606a,l.sky)
+    let levels=[( -89.0f64,4.3f64),( -65.0,5.6),( -33.0,5.9),(0.0,5.6),(20.0,4.3)]
+    for i in 1u64..levels.len() {
+        let (a,ha)=levels[i-1]
+        let (b,hb)=levels[i]
+        let x=292.9+(a+25.0)*0.0176
+        let y=292.9+(b+25.0)*0.0176
+        let p=bol_pin(v,x-6.8,a,ha)
+        let q=bol_pin(v,y-6.8,b,hb)
+        if i>1 {
+            let base=bol_pin(v,x-5.9,a,0.0)
+            la_brush(mut g,d,v,base,p,0.63*v.zoom,side,242,false)
+        }
+        la_plane(mut g,d,p,q,bol_pin(v,y-6.8,b,hb-1.4),bol_pin(v,x-6.8,a,ha-1.4),side,256)
+        la_plane(mut g,d,p,q,bol_pin(v,y+6.8,b,hb),bol_pin(v,x+6.8,a,ha),path,256)
+        for e in [ -6.5f64,6.5] {
+            la_brush(mut g,d,v,bol_pin(v,x+e,a,ha+1.0),bol_pin(v,y+e,b,hb+1.0),0.18*v.zoom,rail,252,false)
+        }
+    }
+}

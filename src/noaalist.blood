@@ -1,0 +1,193 @@
+namespace projector
+
+// Fixed NOAA products and buckets only. A catalogue entry can supply a
+// product time and length, never a host, arbitrary URL, or local file.
+const NOAA_MRMS_FIRST:i64=1602633600000
+const NOAA_ABI_FIRST:i64=1672855200000
+const NOAA_LIST_LIMIT:u64=32768
+const NOAA_HOUR:i64=3600000
+const NOAA_LAST:i64=4294967295999
+
+@derive(Copy,Eq)
+struct NoaaObject {
+    key:[u8;96]=[0u8;96],n:u64=0,size:u64=0
+    // Preserve fractional satellite acquisition times until selection.
+    at:i64=0,posted:i64=0
+}
+
+fn noaa_digits(n:i64)->str {if n<10 {"0${n}"} else {"${n}"}}
+fn noaa_bucket(cloud:bool)->str {if cloud {"noaa-goes18"} else {"noaa-mrms-pds"}}
+fn noaa_first(cloud:bool)->i64 {if cloud {NOAA_ABI_FIRST} else {NOAA_MRMS_FIRST}}
+fn noaa_age(cloud:bool)->i64 {if cloud {1200000} else {600000}}
+
+fn noaa_prefix(hour:i64,cloud:bool,escaped:bool)->str {
+    if hour<noaa_first(cloud) || hour>NOAA_LAST || hour%NOAA_HOUR!=0 {return ""}
+    let ts=std.time.utc(std.time.Timestamp{ns:hour*1000000})
+    let year=ts.date.year
+    let hh=noaa_digits(ts.time.hour.to_i64())
+    let sep=if escaped {"%2F"} else {"/"}
+    if cloud {
+        let day=hour/86400000-vegas_january(year).to_i64()+1
+        let pair=noaa_digits(day)
+        let doy=if day<100 {"0${pair}"} else {pair}
+        return "ABI-L2-ACMC${sep}${year}${sep}${doy}${sep}${hh}${sep}"
+    }
+    let mm=noaa_digits(ts.date.month.to_i64())
+    let dd=noaa_digits(ts.date.day.to_i64())
+    let ymd="${year}${mm}${dd}"
+    "CONUS${sep}PrecipRate_00.00${sep}${ymd}${sep}MRMS_PrecipRate_00.00_${ymd}-${hh}"
+}
+
+fn noaa_newer(a:NoaaObject,b:NoaaObject)->bool {
+    a.at>b.at || (a.at==b.at && a.posted>b.posted)
+}
+
+fn noaa_eligible(o:NoaaObject,cloud:bool,ms:i64,live:bool)->bool {
+    if ms<noaa_first(cloud) || ms>NOAA_LAST || o.at<noaa_first(cloud) || o.at>ms ||
+            o.posted<o.at/1000 || o.posted>4294967295 {return false}
+    // MWX1 stores UTC seconds. A scan that ends a fraction past the
+    // requested second must wait until the next representable instant.
+    o.at<=ms/1000*1000 && ms-o.at/1000*1000<=noaa_age(cloud) && (!live || o.posted<=ms/1000)
+}
+
+priv fn noaa_entry(mut item:NoaaObject,cloud:bool,hour:i64,prefix:str)->bool {
+    if item.n<=prefix.len() || item.n>96 || !goes_text(item.key,0,prefix) {return false}
+    let key=item.key[prefix.len()..item.n]
+    if !cloud {
+        if key.len()!=13 || !goes_text(key,4,".grib2.gz") || item.size<18 ||
+            item.size>MRMS_GZIP_LIMIT {return false}
+        let m=rt_digits(key[..2])
+        let s=rt_digits(key[2..4])
+        if m<0 || m>59 || s<0 || s>59 {return false}
+        item.at=hour+(m*60+s).to_i64()*1000
+    } else {
+        if key.len()!=72 || !goes_text(key,0,"OR_ABI-L2-ACMC-M") ||
+            (key[16]!=54 && key[16]!=52) || !goes_text(key,17,"_G18_s") ||
+            !goes_text(key,37,"_e") || !goes_text(key,53,"_c") || !goes_text(key,69,".nc") ||
+            item.size<131072 || item.size>16777216 {return false}
+        let start=goes_stamp(key[23..37])
+        let end=goes_stamp(key[39..53])
+        let created=goes_stamp(key[55..69])
+        if start*100<hour || start*100>=hour+NOAA_HOUR || end<start ||
+            end-start>3000 || created<end || created/10>item.posted {return false}
+        // GOES-18 published a zero-duration mode 4 row on 2024-02-05.
+        // It cannot supply pixels but must not invalidate the mode 6 rows
+        // in this hour or prevent a lookup across the next hour boundary.
+        if key[16]==52 {item.at=0;return true}
+        if end==start {return false}
+        item.at=end*100
+    }
+    item.at>=noaa_first(cloud) && item.posted>=item.at/1000 && item.posted<=4294967295
+}
+
+priv fn noaa_skip(b:[u8],at:u64)->u64 {
+    let i=at
+    while i<b.len() && (b[i]==32 || b[i]==10 || b[i]==13 || b[i]==9) {i+=1}
+    i
+}
+
+priv fn noaa_later(a:NoaaObject,b:NoaaObject)->bool {
+    for i in 0u64..std.num.min(a.n,b.n) {
+        if a.key[i]!=b.key[i] {return a.key[i]>b.key[i]}
+    }
+    a.n>b.n
+}
+
+priv fn noaa_posted(value:[u8])->i64 {
+    if value.len()!=24 || !goes_text(value,19,".000Z") || value[4]!=45 || value[7]!=45 ||
+        value[10]!=84 || value[13]!=58 || value[16]!=58 {return 0}
+    let ms=nws_stamp(std.text.from_utf8_slice(value) ?? "")
+    if ms<NOAA_MRMS_FIRST || ms>NOAA_LAST || ms%1000!=0 {return 0}
+    ms/1000
+}
+
+// Bounded, flat ListObjectsV2 response. Only Contents can nest. Reject
+// unknown/duplicate fields, expansions, paging, unsorted keys and partial
+// lists. The contents of ETag and checksum fields are opaque.
+fn noaa_listing(b:[u8],cloud:bool,hour:i64,ms:i64,live:bool)->Option<NoaaObject> {
+    let prefix=noaa_prefix(hour,cloud,false)
+    if b.len()==0 || b.len()>NOAA_LIST_LIMIT || prefix.len()==0 ||
+        ms<hour || ms>NOAA_LAST || ms-hour>=2*NOAA_HOUR {return .None}
+    let banner="<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+    let root="<ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">"
+    let foot="</ListBucketResult>"
+    let i=noaa_skip(b,0)
+    if goes_text(b,i,banner) {i=noaa_skip(b,i+banner.len())}
+    if !goes_text(b,i,root) {return .None}
+    i+=root.len()
+    let seen=0u32
+    let fields=0u32
+    let row=false
+    let prior=NoaaObject{}
+    let item=NoaaObject{}
+    let chosen=NoaaObject{}
+    let rows=0i32
+    let total= -1i32
+    while i<b.len() {
+        i=noaa_skip(b,i)
+        if i>=b.len() || b[i]!=60 {return .None}
+        if goes_text(b,i,foot) {
+            if row || seen!=31 || total!=rows || noaa_skip(b,i+foot.len())!=b.len() {return .None}
+            return .Some(chosen)
+        }
+        if goes_text(b,i,"<Contents>") {
+            if row || rows>=32 {return .None}
+            row=true;fields=0;item=NoaaObject{};i+=10
+            continue
+        }
+        if goes_text(b,i,"</Contents>") {
+            if !row || fields&7!=7 || !noaa_later(item,prior) || !noaa_entry(mut item,cloud,hour,prefix) {
+                return .None
+            }
+            if noaa_eligible(item,cloud,ms,live) && noaa_newer(item,chosen) {chosen=item}
+            prior=item;rows+=1;row=false;i+=11
+            continue
+        }
+        let name=i+1
+        let p=name
+        while p<b.len() && p-name<24 && ((b[p]>=65 && b[p]<=90) || (b[p]>=97 && b[p]<=122)) {p+=1}
+        if p==name || p>=b.len() || b[p]!=62 {return .None}
+        let tag=std.text.from_utf8_slice(b[name..p]) ?? ""
+        let start=p+1
+        let end=start
+        while end<b.len() && end-start<256 && b[end]>=32 && b[end]<127 && b[end]!=60 && b[end]!=62 {end+=1}
+        let close="</${tag}>"
+        if !goes_text(b,end,close) {return .None}
+        let value=b[start..end]
+        i=end+close.len()
+        if row {
+            let bit=match tag {
+                "Key"=>1u32,"Size"=>2,"LastModified"=>4,"ETag"=>8,
+                "StorageClass"=>16,"ChecksumAlgorithm"=>32,"ChecksumType"=>64,_=>0
+            }
+            if bit==0 || fields&bit!=0 {return .None}
+            fields|=bit
+            if bit==1 {
+                if value.len()==0 || value.len()>96 {return .None}
+                item.n=value.len()
+                for k in 0u64..value.len() {item.key[k]=value[k]}
+            } else if bit==2 {
+                let n=rt_digits(value)
+                if n<=0 || value.len()>8 || value[0]==48 {return .None}
+                item.size=n.to_u64()
+            } else if bit==4 {
+                item.posted=noaa_posted(value)
+                if item.posted==0 {return .None}
+            }
+        } else {
+            let bit=match tag {
+                "Name"=>1u32,"Prefix"=>2,"KeyCount"=>4,"MaxKeys"=>8,"IsTruncated"=>16,_=>0
+            }
+            if bit==0 || seen&bit!=0 {return .None}
+            seen|=bit
+            let v=std.text.from_utf8_slice(value) ?? ""
+            if (bit==1 && v!=noaa_bucket(cloud)) || (bit==2 && v!=prefix) ||
+                    (bit==8 && v!="32") || (bit==16 && v!="false") {return .None}
+            if bit==4 {
+                total=rt_digits(value)
+                if total<0 || total>32 || v!="${total}" {return .None}
+            }
+        }
+    }
+    .None
+}

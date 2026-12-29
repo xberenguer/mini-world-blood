@@ -1,0 +1,167 @@
+namespace projector
+
+test "LA wet pavement accepts retained moisture independently of falling rain" {
+    let invalid=std.f64.sqrt( -1.0)
+    assert la_wetness(invalid,1.0).surface==0.0 && la_wetness(0.6,invalid).falling==0.0
+    assert la_wetness(1.4,2.0).surface==1.0 && la_wetness(1.4,2.0).falling==1.0
+    assert la_wetness( -0.2,1.0).surface==0.0 && la_wetness(0.4, -0.3).falling==0.0
+    let a=LaStroke{body:0x707378,curb:0xabb1bc,paint:0xfffbfa,median:0xf4cf58,
+        flags:0,kind:3,lanes:2,phase:0.0,half:4.0,first:true,last:true}
+    let b=a
+    la_wet_style(mut b,256,la_wetness(0.0,1.0))
+    assert b.body==a.body && b.paint==a.paint && b.median==a.median
+    la_wet_style(mut b,256,la_wetness(0.9,0.0))
+    assert b.body<a.body && b.curb==a.curb && b.half==a.half && b.paint<a.paint
+    for flag in [2u8,64,16] {
+        let c=a
+        c.flags=flag
+        la_wet_style(mut c,256,la_wetness(0.9,1.0))
+        if flag==16 {assert b.body<c.body && c.body<a.body}
+        else {assert c.body==a.body && c.median==a.median}
+    }
+}
+
+test "LA wet fixture colors only reach open pavement and follow clipped camera shifts" {
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(a.len(),0u32)
+    let paving=Vec.filled(a.len(),0u8)
+    let wet=la_wetness(1.0,1.0)
+    for y in 0u64..96 {
+        for x in 0u64..1280 {
+            paving[y*1280+x]=if y%4==0 {0u8} else if y%4==1 {7} else {131}
+        }
+    }
+    for kind in [2u8,3] {
+        let x=if kind==2 {4.0f64} else {1266.0}
+        la_wet_lamp(mut a,paving,MapPin{x:x,y:1.0},kind,164,7.0,1.0,wet)
+        la_wet_lamp(mut b,paving,MapPin{x:x+8.0,y:13.0},kind,164,7.0,1.0,wet)
+    }
+    la_wet_lamp(mut a,paving,MapPin{x:500.0,y:1.0},2,164,7.0,0.0,wet)
+    la_wet_lamp(mut a,paving,MapPin{x:600.0,y:1.0},2,164,7.0,1.0,LaWetness{})
+    let hot=0i32
+    let cool=0i32
+    for y in 0u64..80 {
+        for x in 0u64..1272 {
+            let ink=a[y*1280+x]
+            assert ink==b[(y+12)*1280+x+8]
+            if ink==0 {continue}
+            assert y%4>=2 && y<42
+            if x<16 {if (ink>>16)>(ink&255) {hot+=1}}
+            else {assert x>1250; if (ink>>16)<(ink&255) {cool+=1}}
+        }
+    }
+    assert hot>32 && cool>32
+}
+
+test "LA wet speeds agree with US 101 displacement and both queued Broadway streams" {
+    let h=rim_hour(1707105360000/3600000)
+    let start=h.key*3600000
+    for lane in 0i32..3 {
+        let f=la_101_flow(h,rim_hour(h.key+1),lane,0.0)
+        for ms in [start,start+1600000,start+3600000] {
+            let measured=la_101_distance(f,ms+500)-la_101_distance(f,ms-500)
+            assert std.f64.abs(measured-la_wet_speed(f,ms))<0.0000001
+        }
+    }
+    for south in [false,true] {
+        let gates=[LaBroadStop{};12]
+        la_broadway_stops(mut gates,south)
+        let red=960000-gates[0].offset
+        let stamp=red-gates[0].position
+        for delta in [ -1800i64, -500,10000,30000,31000,36000] {
+            let wet=[LaBroadQueue{};12]
+            let dry=[LaBroadQueue{};12]
+            let prior=[LaBroadQueue{};12]
+            for j in 0i64..2 {
+                let entry=stamp+3500*j
+                let now=red+delta
+                let a=la_broadway_motion(mut wet,gates,entry,now,true)
+                let b=la_broadway_move(mut dry,gates,entry,now)
+                let c=la_broadway_move(mut prior,gates,entry,now-100)
+                assert a.clock==b.clock && a.brake==b.brake && c.clock==a.earlier
+                assert a.clock>=a.earlier && a.clock-a.earlier<=100
+                if delta==10000 {assert a.clock==a.earlier && a.brake==256}
+                if delta==36000 {assert a.clock-a.earlier==100}
+                for k in 0u64..12 {
+                    assert wet[k].release==dry[k].release && wet[k].rank==dry[k].rank
+                }
+            }
+        }
+    }
+}
+
+test "LA wet wheels leave paired moving wakes while static lamps retain their own hue" {
+    let m=la_101_motor(RimPass{paint:12,ticket:608},0,256,1.0)
+    let t=LaWetTrack{wet:la_wetness(1.0,1.0),speed:21.0,ms:1707105360000}
+    let fast=la_wake(m,t,608,1.0)
+    let back=0x394144u32
+    for side in [ -1.0f64,1.0] {
+        let w=side*(m.side*0.81+0.31)
+        let u= -m.length-0.75
+        assert la_wake_ink(back,m,fast,u,w,0.0,0.0)>back
+        assert la_wake_ink(back,m,fast, -u,w,0.0,0.0)==back
+        assert la_wake_ink(back,m,fast,u,side*1.7,0.0,0.0)==back
+        assert la_wake_ink(back,m,fast,u-6.0,w,0.0,0.0)==back
+    }
+    let later=t
+    later.ms+=93
+    let changed=la_wake(m,later,608,1.0)
+    let u= -m.length-0.75
+    let w=m.side*0.81+0.31
+    assert la_wake_ink(back,m,fast,u,w,0.0,0.0)!=la_wake_ink(back,m,changed,u,w,0.0,0.0)
+    t.wet.falling=0.0
+    let residual=la_wake(m,t,608,1.0)
+    assert residual.foam>0.0 && residual.foam<fast.foam
+    t.speed=4.5
+    let slow=la_wake(m,t,608,1.0)
+    assert slow.length<residual.length && slow.foam<residual.foam
+    t.speed=0.0
+    let stopped=la_wake(m,t,608,1.0)
+    assert stopped.foam==0.0 && stopped.tail==0.0 && stopped.head==0.0
+    let lights=la_101_motor(RimPass{paint:12,ticket:608},0,0,0.0)
+    let still=la_wake(lights,t,608,0.0)
+    let red=la_wake_ink(back,lights,still, -lights.length-0.68,lights.side*0.68,0.0,0.0)
+    let white=la_wake_ink(back,lights,still,lights.length+0.68,lights.side*0.68,0.0,0.0)
+    assert still.foam==0.0 && (red>>16)>(red&255) && (white&255)>(red&255)
+}
+
+test "LA wet vehicle replay and depth respect buildings, bridges and dry controls" {
+    let scene=la_new_scene()
+    let v=LaView{zoom:7.0}
+    let pass=RimPass{ticket:608,paint:12}
+    let pin=LaVehiclePin{de:1.0}
+    let decks=[LaDeck{x:640.0,y:300.0,c:0.0,s:1.0,length:230.0,half:3.0}]
+    let track=LaWetTrack{wet:la_wetness(1.0,1.0),speed:22.0,ms:1707105360000}
+    for y in 380u64..450 {
+        for x in 600u64..640 {scene.depth[y*1280+x]=1}
+    }
+    assert la_vehicle_weather(mut scene.base,scene.depth,decks,v,pin,pass,0,0,0,1.0,track)
+    for y in 380u64..450 {
+        for x in 600u64..644 {assert scene.base[y*1280+x]==0}
+    }
+    for h in mut scene.depth {h=12}
+    assert !la_vehicle_weather(mut scene.surface,scene.depth,decks,v,pin,pass,0,0,0,1.0,track)
+    for p in scene.surface {assert p==0}
+    for h in mut scene.depth {h=0}
+    for z in [0.29f64,2.35,7.0,14.0] {
+        v.zoom=z
+        for p in mut scene.base {p=0x51423f}
+        for p in mut scene.surface {p=0x51423f}
+        let shown=la_101_paint(mut scene.base,scene.depth,[],v,pin,pass,0,0)
+        assert la_vehicle_weather(mut scene.surface,scene.depth,[],v,pin,pass,0,0,0,1.0,LaWetTrack{})==shown
+        for i in 0u64..scene.base.len() {assert scene.surface[i]==scene.base[i]}
+        for p in mut scene.surface {p=0x51423f}
+        assert la_vehicle_weather(mut scene.surface,scene.depth,[],v,pin,pass,0,0,0,1.0,track)==shown
+        let hits=0i32
+        for i in 0u64..scene.base.len() {if scene.surface[i]!=scene.base[i] {hits+=1}}
+        if z<0.3 {assert hits==0} else {assert hits>0}
+        track.ms+=7451
+        la_vehicle_weather(mut scene.base,scene.depth,[],v,pin,pass,0,0,0,1.0,track)
+        for p in mut scene.base {p=0x51423f}
+        track.ms-=7451
+        la_vehicle_weather(mut scene.base,scene.depth,[],v,pin,pass,0,0,0,1.0,track)
+        for i in 0u64..scene.base.len() {assert scene.surface[i]==scene.base[i]}
+    }
+    convert(mut scene.pixels,scene.surface,mut scene.keys)
+    assert ascii_frame(scene.pixels)
+}

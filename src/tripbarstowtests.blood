@@ -1,0 +1,146 @@
+namespace projector
+
+test "Barstow requires the one archived minute and the reported reach" {
+    let s=242036.258f64
+    for t in [1707254100000i64,1707254130000,1707254159999] {
+        assert trip_barstow_control(true,t,s)
+        assert !trip_barstow_control(false,t,s)
+        assert !trip_barstow_control(true,t,111810.0)
+        assert !trip_barstow_control(true,t,282000.0)
+    }
+    for t in [1707254099999i64,1707254160000,1707340530000,1738876530000] {
+        assert !trip_barstow_control(true,t,s)
+    }
+    assert trip_barstow_window(1707245610000)
+    assert !trip_barstow_window(HALLORAN_START) && !trip_barstow_window(BARSTOW_END)
+}
+
+test "Barstow keeps both northbound lanes aligned before, during and after the restriction" {
+    for i in 184200i32..184916 {
+        let m=i.to_f64()
+        let right=trip_barstow_side(m,0,false)
+        let left=trip_barstow_side(m,1,false)
+        assert std.f64.abs(right-left-3.66)<0.000001
+        assert left==trip_barstow_side(m,1,true)
+        if m>=184340.0 && m<=184765.0 {
+            assert right==1.83 && left== -1.83
+        }
+        if m<=184444.0 || m>=184668.0 {
+            assert right==trip_barstow_side(m,0,true)
+        }
+        if m<=184250.0 || m>=184865.0 {assert right==3.66 && left==0.0}
+        assert std.f64.abs(trip_barstow_side(m+1.0,0,false)-right)<0.031
+    }
+    let n=0i32
+    for i in 161578u64..161598 {if trip_barstow_divider(i) {n+=1}}
+    assert n==6 && trip_barstow_divider(161589) && !trip_barstow_divider(161588)
+    assert trip_barstow_side(184432.0,0,true)==1.83 && trip_barstow_side(184432.0,1,true)== -1.83
+    assert trip_barstow_side(184668.0,0,true)==1.83 && trip_barstow_side(184668.0,1,true)== -1.83
+    // Include 10.1 m at both ends to allow for a tractor and trailer.
+    for m in 184514i32..184570 {
+        assert trip_barstow_side(m.to_f64(),0,true)== -1.83
+        assert trip_barstow_side(m.to_f64(),1,true)== -1.83
+    }
+}
+
+test "Barstow leaves every southbound station, distance and seek unchanged on replay and opt out" {
+    let r=trip_example()
+    let f=trip_frame()
+    let start=1707245610000i64
+    let plain=Vec.filled(TRIP_STATIONS,TripStation{})
+    assert trip_timetable(mut plain,r,start)
+    for on in [true,false,true] {
+        assert trip_prepare_replay(mut f,r,start,on)
+        assert !f.halloran && !f.replay && trip_total(f.plan)==trip_total(plain)
+        for i in 0u64..TRIP_STATIONS {
+            assert f.plan[i].arrival==plain[i].arrival && f.plan[i].leave==plain[i].leave
+            assert f.plan[i].speed==plain[i].speed
+        }
+        assert trip_at_metres(f.plan,242036.258)==trip_at_metres(plain,242036.258)
+    }
+}
+
+test "Barstow keeps both northbound departure streams and truck clearance through the merge" {
+    let q=[TripMerge{};256]
+    trip_barstow_slots(mut q)
+    let cars=0i32
+    let right=0i32
+    let trucks=0i32
+    let backed=0i32
+    for i in 0u64..q.len() {
+        let p=q[i]
+        if p.key<0 {continue}
+        let lane=(i%2).to_i32()
+        assert trip_barstow_index(p.key,lane)==i
+        let truck=trip_north_truck(p.key,lane)
+        let t=p.arrival+p.lag
+        let crosses=t+110.0/BARSTOW_SPEED
+        if crosses>=0.0 && crosses<60.0 {
+            cars+=1
+            if lane==0 {right+=1}
+            if truck {trucks+=1}
+        }
+        if p.lag>20.0 {backed+=1}
+        let radius=if truck {10.1f64} else {2.4}
+        for j in i+1..q.len() {
+            let b=q[j]
+            if b.key<0 {continue}
+            let other=if trip_north_truck(b.key,(j%2).to_i32()) {10.1f64} else {2.4}
+            let gap=(t-b.arrival-b.lag)*BARSTOW_SPEED
+            assert std.f64.abs(gap)>radius+other+9.37
+            assert gap*(p.arrival-b.arrival)>=0.0
+        }
+    }
+    assert cars==27 && right==16 && trucks==6 && backed>0
+}
+
+test "Barstow ticket paths move forward, brake smoothly and stay inside the camera search margin" {
+    let q=[TripMerge{};256]
+    trip_barstow_slots(mut q)
+    let braking=0i32
+    for i in 0u64..q.len() {
+        let key=q[i].key
+        if key<0 {continue}
+        let lane=(i%2).to_i32()
+        let speed=22.4+2.75*lane.to_f64()
+        let depart=1.5*key.to_f64()+trip_north_offset(key,lane)
+        let last=0.0f64
+        let velocity=0.0f64
+        for k in 0i64..600 {
+            let now=BARSTOW_START+k*100
+            let ordinary=trip_north_clock(trip_period(now,24)-depart,lane,true)
+            let (at,brake)=trip_barstow_move(q,now,key,lane,ordinary)
+            if brake {braking+=1}
+            assert ordinary-at>= -0.0001 && ordinary-at<60.0*speed
+            let rate=(at-last)*10.0
+            if k>0 {assert rate>7.9999 && rate<speed+0.0001}
+            if k>1 {assert std.f64.abs(rate-velocity)<0.18}
+            last=at
+            velocity=rate
+        }
+    }
+    assert braking>0
+}
+
+test "Barstow reserves each admitted ticket before the taper and never creates a third lane" {
+    let slots=[TripMerge{};256]
+    trip_barstow_slots(mut slots)
+    for sec in 0i64..60 {
+        let now=BARSTOW_START+sec*1000
+        let rates=trip_north_rates(2,13.25+sec.to_f64()/3600.0)
+        let phase=trip_period(now,24)
+        for lane in 0i32..3 {
+            let key0=std.f64.floor((phase-trip_north_clock(BARSTOW_GATE,lane,false))/1.5).to_i32()
+            // Include free space 60 seconds beyond the gate, plus the
+            // earliest shifted position of a vehicle braking upstream.
+            for key in key0-40..key0+20 {
+                let truck=trip_north_truck(key,lane)
+                if trip_north_admit(183891.0,rates,lane,key,truck)<=0.0 {continue}
+                assert lane<2 && slots[trip_barstow_index(key,lane)].key==key
+            }
+        }
+    }
+    assert trip_barstow_rates_at(183890.0)==183890.0
+    assert trip_barstow_rates_at(184540.0)==183891.0
+    assert trip_barstow_rates_at(184800.0)==184800.0
+}

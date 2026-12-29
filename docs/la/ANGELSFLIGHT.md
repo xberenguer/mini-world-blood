@@ -1,5 +1,9 @@
 # Passing on Bunker Hill
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408869700,-677355,-259460,16000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-bunker.webp"><img src="../gallery/la-bunker.gif" alt="Two orange rail cars passing halfway up Bunker Hill" width="100%"></picture></a>
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
+
 At Angels Flight, two orange cars climb and descend together. Watch the pale roofs part at the middle of the hill. After dusk seven amber lights mark the path. The car taking the southern branch is Olivet. The northern one is Sinai.
 
 Center the Los Angeles view at **−677.355 m east, −259.460 m north, zoom 16** relative to City Hall. The same camera tuple is `(-677.355, -259.460, 16)`. The integrated viewer's command takes UTC milliseconds, offsets in millimetres and zoom in thousandths.

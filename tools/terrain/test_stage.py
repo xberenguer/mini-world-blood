@@ -58,7 +58,7 @@ class Staging(unittest.TestCase):
                 base = stage.LOTS_BASE if name == "lots.bin" else stage.BASE
                 if name == "mountain-streets.bin":
                     self.assertEqual(public, f"mountain-streets-{digest}.bin")
-                    base = stage.STREETS_BASE
+                    base = stage.PRIOR_STREETS_BASE
                 self.assertEqual(execute.call_args[0][0][-1], f"{base}/{public}.gz")
         self.assertNotEqual(stage.LOTS_BASE, stage.BASE)
         (self.source / "lots.bin.gz").unlink()

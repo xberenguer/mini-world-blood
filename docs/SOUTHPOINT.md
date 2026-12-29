@@ -160,7 +160,16 @@ nine seconds of walking time to a stop there, including braking and
 starting again. With no registered bus route they walk straight through.
 The indoor performance and attendance remain outside the scene.
 
-### Other March 2027 showroom arrivals
+### Walking to the showroom in March 2027
+
+[Watch the turn](https://xberenguer.github.io/mini-world-blood/#view=1805849806000,6400,4736) at 5:56:46 PM on March 23.
+Follow the pair from the north row to the first crossing.
+[They wait](https://xberenguer.github.io/mini-world-blood/#view=1805849851900,6400,4736) for the 5:58 PM [Route 117](RTC117.md)
+coach, then [walk on](https://xberenguer.github.io/mini-world-blood/#view=1805849880000,6400,4736). At the
+[same time on Saturday](https://xberenguer.github.io/mini-world-blood/#view=1806195451900,6400,4736) there is no conflicting
+coach. On [Monday, March 29](https://xberenguer.github.io/mini-world-blood/#view=1806368251900,6400,4736) the bus runs without this pair.
+
+#### Other March 2027 showroom arrivals
 
 The [South Point Showroom calendar](https://southpointcasino.com/entertainment/showroom/)
 and the individual tickets below agree on the room and 19:00 start
@@ -210,7 +219,7 @@ additional clock, feed or per-frame collection is needed.
 
 ## New Year's Eve 2026
 
-The [published resort schedule](https://southpointcasino.com/nye) lists doors at 8 PM in the Grand Ballroom, 9 PM in the Exhibit Hall and 9:30 PM in the Showroom. On January 1 the Grand Ballroom's last set ends at 12:15 AM and its program ends at 12:30 AM. The Exhibit Hall and Showroom sets end at 1 AM and 12:15 AM respectively. The model applies bounded entrance and departure weights to existing visitor routes, including the calendar change. The number and precise timing of walkers, drivers and passengers are estimates.
+The [published resort schedule](https://southpointcasino.com/nye) lists doors at 8 PM in the Grand Ballroom, 9 PM in the Exhibit Hall and 9:30 PM in the Showroom. On January 1 the Grand Ballroom's last set ends at 12:15 AM and its program ends at 12:30 AM. The Exhibit Hall and Showroom sets end at 1 AM and 12:15 AM respectively. The busiest overlapping arrival sets the traffic peak. The model applies bounded entrance and departure weights to existing visitor routes, including the calendar change. The number and precise timing of walkers, drivers and passengers are estimates.
 
 ### New Year's at Noon
 
@@ -238,6 +247,14 @@ Run `blood test --release --guard -k 'South Point noon'` for the
 These local targets still need a prepared valley replay before release.
 
 ### One car stays past midnight
+
+[Follow one car](https://xberenguer.github.io/mini-world-blood/#view=1798775423000,6400,4736) into the north row at 7:50 PM.
+[Two walkers](https://xberenguer.github.io/mini-world-blood/#view=1798775526000,6400,4736) cross the drive, then the hotel
+[hides them](https://xberenguer.github.io/mini-world-blood/#view=1798775533000,6400,4736). Compare the stall just
+[before midnight](https://xberenguer.github.io/mini-world-blood/#view=1798790399000,6400,4736) and
+[at midnight](https://xberenguer.github.io/mini-world-blood/#view=1798790400000,6400,4736).
+The pair [returns](https://xberenguer.github.io/mini-world-blood/#view=1798792710500,6400,4736) before the car
+[backs out](https://xberenguer.github.io/mini-world-blood/#view=1798792809000,6400,4736) and [clears the aisle](https://xberenguer.github.io/mini-world-blood/#view=1798792840000,6400,4736).
 
 At pan `6400 4736`, follow a red-brown car into the second of the three
 modeled spaces on the north aisle. The pair walks toward the hotel. On

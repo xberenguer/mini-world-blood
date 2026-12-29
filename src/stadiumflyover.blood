@@ -1,0 +1,81 @@
+namespace projector
+
+// The two live blogs bracket the anthem. Center this one crossing on
+// 15:30 PST and use the selected time throughout a dial hold.
+// See docs/STADIUMFEBRUARY.md for what is known about the formation.
+const STADIUM_PASS:i64=1707694200000
+const PASS_SPEED:f64=0.178816  // planned 400 mph, metres per millisecond
+
+// Invert tray_local at the field center. Side is positive toward the
+// ESE, travel toward the SSW. Coordinates are in full-screen pixels.
+priv fn pass_point(side:f64,travel:f64,lift:f64)->MapPin {
+    MapPin{x:2532.608+0.7294314*side+0.2486058*travel,
+        y:2398.579-0.1709438*side+0.5121844*travel-lift}
+}
+
+// Use the usual air_xy compression at an illustrative 1,200 ft above
+// the field. This is above the height where air_cast_height can place
+// a shadow on a known receiver. No fixed dark patch under the aircraft.
+const PASS_LIFT:f64=164.0*1200.0/3300.0
+
+// Six original silhouettes. One at the tip, a pair swept back on either
+// side of the slot aircraft, and another pair on the outside of the V.
+priv fn pass_plane(wing:i32,lead:bool,age:i32)->MapPin {
+    let rank=if wing==0 {if lead {0i32} else {2}} else {std.i32.abs(wing)}
+    pass_point(10.4*wing.to_f64(),age.to_f64()*PASS_SPEED-9.8*rank.to_f64(),PASS_LIFT)
+}
+
+priv fn stadium_pass_visible(p:Pan,ms:i64)->bool {
+    if ms<=STADIUM_PASS-6500 || ms>=STADIUM_PASS+11300 || p.y<=0 {return false}
+    let age=(ms-STADIUM_PASS).to_i32()
+    if pass_fans_visible(p,age) {return true}
+    // The track increases in both screen axes. Allow all five streams,
+    // including 4.8 seconds of wind drift after the aircraft have left.
+    let first=pass_plane(0,false,std.num.max( -6500,age-4800))
+    let last=pass_plane(0,true,std.num.min(6500,age))
+    p.x<last.x.to_i32()+74 && p.x+2560>first.x.to_i32()-74 &&
+        p.y<last.y.to_i32()+52 && p.y+1664>first.y.to_i32()-52
+}
+
+priv fn pass_airframe(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,q:MapPin,power:i32) {
+    let cx=q.x-p.x.to_f64()
+    let cy=q.y-p.y.to_f64()
+    if cx< -7.0 || cy< -7.0 || cx>2566.0 || cy>1670.0 || power==0 {return}
+    rail_repair(mut keys,mut tiles,p,q,q,7,7)
+    // Inverse projection to a 15 by 10 metre plan. Dark key lines keep
+    // the nose, swept wings and narrow tail legible above the roof.
+    for y in std.num.max(0,cy.to_i32()-6)..=std.num.min(1663,cy.to_i32()+6) {
+        for x in std.num.max(0,cx.to_i32()-6)..=std.num.min(2559,cx.to_i32()+6) {
+            let dx=x.to_f64()-cx
+            let dy=y.to_f64()-cy
+            let a=0.4108227*dx+1.7530154*dy
+            let b=std.f64.abs(1.2309138*dx-0.5974651*dy)
+            let body=std.f64.min(7.5-std.f64.abs(a),1.25-b-0.18*std.f64.max(0.0,a-3.4))
+            let wing=std.f64.min(5.0-b,2.8-0.35*b-std.f64.abs(a+0.55*b-0.65))
+            let tail=std.f64.min(3.15-b,1.55-0.2*b-std.f64.abs(a+5.5+0.31*b))
+            let edge=std.f64.max(body,std.f64.max(wing,tail))
+            if edge<= -1.12 {continue}
+            let hue=if a>4.7 || b>4.1 {0xff3726u32}
+                else if a>1.5 && b<0.85 {0x151928}
+                else if a< -3.8 {0x385b91}
+                else {0xfffdf7}
+            let ink=twilight(hue,0x0c1828,(256.0*roof_curve(edge+0.5)).to_u32())
+            let k=(y*2560+x).to_u64()
+            pix[k]=twilight(ink,pix[k],(power.to_f64()*roof_curve(edge+1.12)).to_u32())
+        }
+    }
+}
+
+fn stadium_pass(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,ms:i64,sky:Conditions) {
+    if !stadium_pass_visible(p,ms) || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let age=(ms-STADIUM_PASS).to_i32()
+    let wind=pass_wind(sky,ms)
+    pass_fans(mut pix,mut keys,mut tiles,p,age,wind)
+    pass_trails(mut pix,mut keys,mut tiles,p,age,wind)
+    let power=lamp_fade(6500-std.i32.abs(age),620)
+    if power==0 {return}
+    for wing in [ -2i32,2,0,-1,1] {
+        pass_airframe(mut pix,mut keys,mut tiles,p,pass_plane(wing,false,age),power)
+    }
+    pass_airframe(mut pix,mut keys,mut tiles,p,pass_plane(0,true,age),power)
+}

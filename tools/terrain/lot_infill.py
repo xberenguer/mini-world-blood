@@ -13,10 +13,10 @@ import shapely
 
 if __package__:
     from . import lots
-    from .export import HOMES, INFILL
+    from .export import HOMES, LOT_INFILL as INFILL
 else:
     import lots
-    from export import HOMES, INFILL
+    from export import HOMES, LOT_INFILL as INFILL
 
 
 ROOT = Path(__file__).resolve().parents[2]

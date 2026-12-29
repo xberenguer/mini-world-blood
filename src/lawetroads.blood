@@ -1,0 +1,173 @@
+namespace projector
+
+// The host supplies both fractions. There is no implicit local weather
+// lookup or timer here. A dry surface stays identical even in fresh rain.
+@derive(Copy)
+struct LaWetness {surface:f64=0.0,falling:f64=0.0}
+
+fn la_wetness(surface:f64,falling:f64)->LaWetness {
+    if !std.f64.is_finite(surface) || surface<=0.0 {return LaWetness{}}
+    LaWetness{surface:std.f64.min(surface,1.0),
+        falling:if std.f64.is_finite(falling) {std.f64.clamp(falling,0.0,1.0)} else {0.0}}
+}
+
+priv fn la_wet_style(mut style:LaStroke,day:u32,wet:LaWetness) {
+    if style.flags&66!=0 {return}
+    // Dark diffuse asphalt, a smaller change on mapped concrete.
+    // Keep raised kerbs, shadow strength and all stripe coordinates.
+    let concrete=style.flags&16!=0
+    let sheen=twilight(0x253440,0x050c19,day)
+    let amount=wet.surface*(if concrete {68.0f64} else {118.0})
+    style.body=twilight(sheen,style.body,std.f64.round(amount).to_u32())
+    style.paint=twilight(style.body,style.paint,(wet.surface*54.0).to_u32())
+    style.median=twilight(style.body,style.median,(wet.surface*41.0).to_u32())
+}
+
+// A source at height h has a virtual image at -h. In this orthographic
+// projection it falls down-screen from the pole's ground anchor. Break
+// the image along the road using offsets relative to the mapped fixture,
+// so a one-cell pan cannot shake the highlights. No whole-frame pass.
+priv fn la_wet_lamp(mut g:[u32],paving:[u8],q:MapPin,kind:u8,power:u8,
+        z:f64,night:f64,wet:LaWetness) {
+    if wet.surface<=0.0 || night<=0.0 || z<0.3 {return}
+    let energy=std.f64.sqrt(power.to_f64()/255.0)
+    let image=(6.4+3.5*energy)*0.2725*z
+    let width=std.f64.max(0.83,(0.40+0.29*energy)*z)
+    let height=std.f64.max(1.34,image*1.10)
+    let cy=q.y+image
+    if q.x+width<0.0 || q.x-width>=1280.0 || cy+height<0.0 || cy-height>=832.0 {return}
+    let left=std.f64.max(0.0,q.x-width).to_i32()
+    let right=std.f64.min(1280.0,q.x+width+1.0).to_i32()
+    let top=std.f64.max(0.0,cy-height).to_i32()
+    let bottom=std.f64.min(832.0,cy+height+1.0).to_i32()
+    let lamp=la_fixture(kind,power)
+    let strength=wet.surface*night*(0.36+0.48*energy)*std.f64.min(1.0,z)
+    for y in top..bottom {
+        let along=y.to_f64()-cy
+        let b=along/height
+        let row=std.f64.floor(4.0*along/z).to_i32()
+        let wave=grain(row,power.to_i32())
+        let shift=0.10*((wave&7).to_f64()-3.5)*(0.36+0.64*wet.falling)
+        let shine=strength*(0.66+0.34*wave.to_f64()/65536.0)
+        for x in left..right {
+            let i=(y*1280+x).to_u64()
+            let tag=paving[i]&7
+            if tag==0 || tag==7 {continue}
+            let a=(x.to_f64()-q.x)/width-shift
+            let fall=1.0-a*a-b*b
+            if fall>0.0 {la_mix(mut g,i,lamp,shine*fall*fall)}
+        }
+    }
+}
+
+// Dynamics come from the same admissions, position clock and lane as
+// the visible vehicle. A ticket in the previous hour still travels at
+// the current lane speed. The units are metres per second.
+@derive(Copy)
+struct LaWetTrack {
+    wet:LaWetness=LaWetness{},speed:f64=0.0,ms:i64=0
+}
+
+fn la_wet_speed(flow:LaFlow,ms:i64)->f64 {
+    flow.rate+2.0*flow.delta*(ms-flow.hour.key*3600000).to_f64()*0.001
+}
+
+@derive(Copy)
+struct LaWake {
+    length:f64=0.0,foam:f64=0.0,phase:f64=0.0,head:f64=0.0,tail:f64=0.0,
+    mist:u32=0
+}
+
+fn la_wake(m:LaMotor,track:LaWetTrack,ticket:i64,dy:f64)->LaWake {
+    let wet=track.wet
+    let spin=std.f64.clamp((track.speed-0.8)/20.0,0.0,1.0)
+    let lift=spin*wet.surface*wet.surface*(0.63+0.37*wet.falling)
+    // Both ends can be visible in a side view. Crossfade around a
+    // bend instead of exchanging a red streak for a white one.
+    let front=std.f64.clamp(0.5+0.86*dy,0.0,1.0)
+    let light=wet.surface*m.night
+    LaWake{length:1.34+spin*(if m.truck {3.0} else {2.55}),
+        foam:lift*(if m.truck {1.12} else {1.0}),
+        head:light*m.shine*(0.22+0.92*front),tail:light*m.brake*(1.09-0.89*front),
+        phase:(track.ms%370).to_f64()/370.0+(ticket%37).to_f64()/37.0,
+        mist:twilight(0xa9bfcb,0xe1e8e8,(m.night*256.0).to_u32())}
+}
+
+// The rear wheels displace a pair of dark ribbons with broken pale
+// edges. Both tails stay inside the through lane. The reflected lamp
+// pair is the image of the visible face below the ground plane.
+@inline
+priv fn la_wake_ink(back:u32,m:LaMotor,wake:LaWake,u:f64,w:f64,du:f64,dw:f64)->u32 {
+    let ink=back
+    let behind=0.42-m.length-u
+    let side=std.f64.abs(w)
+    if wake.foam>0.0 && behind>0.0 && behind<wake.length && side<1.60 {
+        let t=behind/wake.length
+        let weight=wake.foam*(1.0-t)
+        let path=side-0.81*m.side
+        let track=1.0-std.f64.abs(path)*4.4
+        if track>0.0 {ink=la_101_ink(ink,0x0d1921,weight*track*0.64)}
+        let arc=0.21+0.26*t
+        let spread=0.31+t*0.37
+        let edge=1.0-std.f64.abs(path-arc)/spread
+        if edge>0.0 {
+            let wave=2.3*behind+1.5*w-wake.phase
+            let scatter=std.f64.abs(wave-std.f64.round(wave))
+            ink=la_101_ink(ink,wake.mist,weight*edge*(0.52+0.79*scatter))
+        }
+    }
+    if (wake.head>0.0 || wake.tail>0.0) && side<1.65 {
+        let a=u-du*0.74
+        let gap=std.f64.abs(a)-m.length-0.68
+        let b=std.f64.abs(w-dw*0.74)-m.side*0.68
+        let flare=1.0-0.26*gap*gap-2.56*b*b
+        if flare>0.0 {
+            let light=if a>0.0 {wake.head} else {wake.tail}
+            ink=la_101_ink(ink,if a>0.0 {m.head} else {m.tail},light*flare*flare)
+        }
+    }
+    ink
+}
+
+// Two small projected rectangles avoid expanding the expensive vehicle
+// loop over empty pavement. Paint beneath the chassis and obey exactly
+// the same building and upper-deck masks as the original traffic layer.
+priv fn la_wet_wheels(mut view:[u32],depth:[u16],decks:[LaDeck],p:MapPin,m:LaMotor,wake:LaWake,
+        fx:f64,fy:f64,sx:f64,sy:f64,du:f64,dw:f64,inv:f64,alpha:f64,clip:LaCarClip) {
+    for front in [false,true] {
+        let lit=if front {wake.head>0.0} else {wake.tail>0.0}
+        if !lit && (front || wake.foam<=0.0) {continue}
+        let center=(if front {m.length+0.68} else { -m.length-0.68})+0.74*du
+        let low=center-1.97
+        let high=center+1.97
+        if !front && wake.foam>0.0 {
+            low=std.f64.min(low,0.42-m.length-wake.length)
+            high=std.f64.max(high,0.42-m.length)
+        }
+        let cx=p.x+fx*(low+high)*0.5
+        let cy=p.y+fy*(low+high)*0.5
+        let rx=std.f64.abs(fx)*(high-low)*0.5+std.f64.abs(sx)*1.65
+        let ry=std.f64.abs(fy)*(high-low)*0.5+std.f64.abs(sy)*1.65
+        let x0=std.f64.max(0.0,cx-rx).to_i32()
+        let x1=std.f64.min(1280.0,cx+rx+1.0).to_i32()
+        let y0=std.f64.max(0.0,cy-ry).to_i32()
+        let y1=std.f64.min(832.0,cy+ry+1.0).to_i32()
+        for y in y0..y1 {
+            let b=y.to_f64()-p.y
+            for x in x0..x1 {
+                let a=x.to_f64()-p.x
+                let u=(a*sy-b*sx)*inv
+                if u<low || u>high {continue}
+                let w=(b*fx-a*fy)*inv
+                if std.f64.abs(w)>=1.65 {continue}
+                let i=(1280*y+x).to_u64()
+                if depth[i]!=0 || (decks.len()!=0 && la_101_under(decks,x.to_f64(),y.to_f64())) {continue}
+                let back=view[i]
+                let light=if clip.extent2>0.0 {la_car_transmission(clip,[],0.0,x.to_f64(),y.to_f64())} else {1.0}
+                if light<=0.0 {continue}
+                let ink=la_wake_ink(back,m,wake,u,w,du,dw)
+                if ink!=back {view[i]=la_101_ink(back,ink,alpha*light)}
+            }
+        }
+    }
+}

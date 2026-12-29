@@ -26,6 +26,14 @@ on:
         description: Add the verified roadside details (requires regional_supplements)
         type: boolean
         default: false
+      regional_streets:
+        description: Offer the expanded registered street survey (requires regional_supplements)
+        type: boolean
+        default: false
+      regional_infill:
+        description: Add city buildings and regional roof colors (requires regional_streets and regional_homes)
+        type: boolean
+        default: false
       published_district:
         description: Reuse the seven verified public district files instead of rebuilding from source
         type: boolean
@@ -82,7 +90,7 @@ jobs:
     needs: illustration
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (!inputs.illustrated || needs.illustration.result == 'success') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 75
     steps:
       - name: Require an exact source revision
         env:
@@ -93,11 +101,13 @@ jobs:
           ref: ${{ inputs.revision }}
           persist-credentials: false
       - name: Verify optional regional handoff prerequisites
-        if: inputs.regional_supplements || inputs.regional_homes || inputs.regional_details
+        if: inputs.regional_supplements || inputs.regional_homes || inputs.regional_details || inputs.regional_streets || inputs.regional_infill
         env:
           ENABLED: ${{ inputs.illustrated && inputs.district && inputs.regional_supplements }}
           HOMES: ${{ inputs.regional_homes }}
           DETAILS: ${{ inputs.regional_details }}
+          STREETS: ${{ inputs.regional_streets }}
+          INFILL: ${{ inputs.regional_infill }}
         run: |
           set -euo pipefail
           test "$ENABLED" = true
@@ -111,16 +121,32 @@ jobs:
             test -s tools/terrain/test_details.py
             (cd tools/terrain && python3 -BS -c 'import stage; stage.details_pins(); stage.check_details_host()')
           fi
+          if [[ "$STREETS" == true ]]; then
+            test -s tools/terrain/test_streets.py
+            (cd tools/terrain && python3 -BS -c 'import stage; stage.streets_pins(); stage.check_streets_host()')
+          fi
+          if [[ "$INFILL" == true ]]; then
+            [[ "$STREETS" == true && "$HOMES" == true ]]
+            test -s tools/terrain/test_infill.py
+            (cd tools/terrain && python3 -BS -c 'import stage; stage.infill_pins(); stage.check_infill_host(); stage.neighborhood_pins(); stage.pavement_pins(); stage.ground_pins(); stage.check_neighborhood_host()')
+          fi
       - name: Install the pinned compiler and Wasm tools
+        timeout-minutes: 7
         working-directory: ${{ runner.temp }}
         run: |
           set -euo pipefail
-          if ! command -v wasm-ld || ! command -v clang || ! command -v ffmpeg; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends clang lld ffmpeg
+          missing=()
+          command -v wasm-ld >/dev/null || missing+=(lld)
+          command -v clang >/dev/null || missing+=(clang)
+          command -v ffmpeg >/dev/null || missing+=(ffmpeg)
+          if (( ${#missing[@]} )); then
+            apt_options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
+            sudo apt-get "${apt_options[@]}" update -qq
+            sudo apt-get "${apt_options[@]}" install -y --no-install-recommends "${missing[@]}"
           fi
-          curl -fsSL --retry 3 -o blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz
-          curl -fsSL --retry 3 -o binaryen.tar.gz https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz
+          download=(-fsSL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 10 --max-time 90 --retry-max-time 180)
+          curl "${download[@]}" -o blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz
+          curl "${download[@]}" -o binaryen.tar.gz https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz
           echo 'f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b  blood.tar.gz' | sha256sum -c -
           echo '2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489  binaryen.tar.gz' | sha256sum -c -
           mkdir blood binaryen
@@ -211,6 +237,8 @@ jobs:
           REQUIRE_EXTRAS: ${{ inputs.regional_supplements }}
           HOMES: ${{ inputs.regional_homes }}
           DETAILS: ${{ inputs.regional_details }}
+          STREETS: ${{ inputs.regional_streets }}
+          INFILL: ${{ inputs.regional_infill }}
         run: |
           set -euo pipefail
           python3 -B tools/terrain/test_stage.py
@@ -227,6 +255,17 @@ jobs:
               python3 -BS tools/terrain/test_details.py
               args+=(--details)
             fi
+            if [[ "$STREETS" == true ]]; then
+              python3 -BS tools/terrain/test_streets.py
+              args+=(--streets)
+            fi
+            if [[ "$INFILL" == true ]]; then
+              python3 -BS tools/terrain/test_infill.py
+              python3 -BS tools/terrain/test_neighborhoods.py
+              python3 -BS tools/terrain/test_pavement_stage.py
+              python3 -BS tools/terrain/test_ground_stage.py
+              args+=(--infill --neighborhoods --pavement --ground)
+            fi
             python3 -B tools/terrain/stage.py "${args[@]}"
             if [[ "$HOMES" == true ]]; then
               subdir=$(cd tools/terrain && python3 -BS -c 'import export; print(export.HOMES_DIR)')
@@ -237,11 +276,63 @@ jobs:
               subdir=$(cd tools/terrain && python3 -BS -c 'import export; print(export.DETAILS_DIR)')
               site="$RUNNER_TEMP/site"
               grep -Fq "data-details=\"$subdir\"" "$site/index.html"
-              grep -Fq 'src="./view.js?v=20261228f"' "$site/index.html"
+              if [[ "$STREETS" != true ]]; then
+                viewer=$(cd tools/terrain && python3 -BS -c 'import stage; print(getattr(stage, "VIEW_BUILD", "20261228e"))')
+                grep -Fq "src=\"./view.js?v=$viewer\"" "$site/index.html"
+              fi
               test ! -L "$site/$subdir"
               test ! -e "$site/mountain-details.bin.gz"
               diff -u <(printf '%s\n' mountain-details.bin.gz) <(find "$site/$subdir" -mindepth 1 -printf '%P\n')
               python3 -B tools/terrain/export.py "$site/$subdir" --details-only --check
+            fi
+            if [[ "$STREETS" == true ]]; then
+              subdir=$(cd tools/terrain && python3 -BS -c 'import export; print(export.STREETS_DIR)')
+              site="$RUNNER_TEMP/site"
+              grep -Fq "data-streets=\"$subdir\"" "$site/index.html"
+              if [[ "$INFILL" != true ]]; then
+                grep -Fq 'src="./view.js?v=20261229a"' "$site/index.html"
+              fi
+              test ! -L "$site/$subdir"
+              diff -u <(printf '%s\n' mountain-streets.bin.gz) <(find "$site/$subdir" -mindepth 1 -printf '%P\n')
+              python3 -B tools/terrain/export.py "$site/$subdir" --streets-only --check
+            fi
+            if [[ "$INFILL" == true ]]; then
+              subdir=$(cd tools/terrain && python3 -BS -c 'import export; print(export.INFILL_DIR)')
+              site="$RUNNER_TEMP/site"
+              grep -Fq "data-infill=\"$subdir\"" "$site/index.html"
+              revision=$(cd tools/terrain && python3 -BS -c 'import stage, sys; print(stage.site_revision(stage.Path(sys.argv[1])))' "$site")
+              grep -Fq "data-build=\"$revision\"" "$site/index.html"
+              # Older archived revisions predate CITY_VIEW_VERSION.
+              viewer=$(cd tools/terrain && python3 -BS -c 'import stage; print(getattr(stage, "CITY_VIEW_VERSION", "20261229p"))')
+              grep -Fq "src=\"./view.js?v=$viewer&amp;build=$revision\"" "$site/index.html"
+              test ! -L "$site/$subdir"
+              test ! -e "$site/mountain-infill.bin.gz"
+              diff -u <(printf '%s\n' mountain-infill.bin.gz) <(find "$site/$subdir" -mindepth 1 -printf '%P\n')
+              python3 -B tools/terrain/export.py "$site/$subdir" --infill-only --check
+              for kind in city roofs pavement ground; do
+                if [[ "$kind" == city ]]; then
+                  subdir=$(cd tools/terrain && python3 -BS -c 'import export; print(export.CITY_DIR)')
+                  filename=city-homes.bin.gz
+                  marker=city-homes
+                elif [[ "$kind" == ground ]]; then
+                  subdir=$(cd tools/terrain && python3 -BS -c 'import export; print(export.GROUND_DIR)')
+                  filename=city-ground.bin.gz
+                  marker=city-ground
+                elif [[ "$kind" == pavement ]]; then
+                  subdir=$(cd tools/terrain && python3 -BS -c 'import export; print(export.PAVEMENT_DIR)')
+                  filename=city-pavement.bin.gz
+                  marker=city-pavement
+                else
+                  subdir=$(cd tools/terrain && python3 -BS -c 'import export; print(export.ROOFS_DIR)')
+                  filename=mountain-roofs.bin.gz
+                  marker=roofs
+                fi
+                grep -Fq "data-$marker=\"$subdir\"" "$site/index.html"
+                test ! -L "$site/$subdir"
+                test ! -e "$site/$filename"
+                diff -u <(printf '%s\n' "$filename") <(find "$site/$subdir" -mindepth 1 -printf '%P\n')
+                python3 -B tools/terrain/export.py "$site/$subdir" "--$kind-only" --check
+              done
             fi
             grep -Fq 'data-region="20261228c"' "$RUNNER_TEMP/site/index.html"
             python3 -B tools/terrain/export.py "$RUNNER_TEMP/site" --supplements-only --check
@@ -257,9 +348,95 @@ jobs:
           if [[ -s tools/regional-shots.txt ]] && grep -Eq 'data-region="20261228[bc]"' "$RUNNER_TEMP/site/index.html"; then
             python3 -B tools/guide_check.py --coverage --gallery "$RUNNER_TEMP/gallery"
           fi
+          if [[ -f tools/compact_gallery.py ]]; then
+            python3 -BS tools/test_compact_gallery.py
+            python3 -BS tools/compact_gallery.py "$RUNNER_TEMP/gallery"
+          fi
           mv "$RUNNER_TEMP/gallery" "$RUNNER_TEMP/site/gallery"
+      - name: Compress and round-trip the verified elevation and basin surveys
+        if: hashFiles('tools/terrain/repack_ridge.py') != ''
+        run: |
+          set -euo pipefail
+          site="$RUNNER_TEMP/site"
+          if grep -Fq 'data-region="20261228c"' "$site/index.html" && grep -Fq 'data-city-ground=' "$site/index.html"; then
+            python3 -BS tools/terrain/test_repack_ridge.py
+            python3 -BS tools/terrain/repack_ridge.py "$site"
+            if [[ -f tools/terrain/repack_basin.py ]]; then
+              python3 -BS tools/terrain/test_repack_basin.py
+              python3 -BS tools/terrain/repack_basin.py "$site"
+              node --max-old-space-size=64 tests/basin-streams.mjs "$site/basin-b1.bin.gz"
+            fi
+          fi
+      - name: Verify public observations and stage Earth
+        if: hashFiles('web/observations.py') != ''
+        run: |
+          set -euo pipefail
+          python3 -BS web/test_observations.py
+          python3 -BS tests/earth-assemble.py
+          python3 -BS tools/weather/test_regional_reports.py
+          node --check web/regional.js
+          node tests/earth-gfs.cjs
+          node --test tests/weather-{goes,mrms,archive,wire,control}.cjs
+          node --test tests/worker-streams.mjs
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 90 \
+            --max-filesize 33940777 -o "$RUNNER_TEMP/observations.zip" \
+            https://github.com/xberenguer/mini-world-blood/releases/download/weather-foothills-20261229/observations.zip
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 45 \
+            --max-filesize 3264068 -o "$RUNNER_TEMP/earth-mojave.bin" \
+            https://github.com/xberenguer/mini-world-blood/releases/download/native-weather-20261229/earth-mojave.bin
+          web/earth/build.sh "$RUNNER_TEMP/earth.wasm"
+          site="$RUNNER_TEMP/site"
+          python3 -BS web/earth/stage.py "$RUNNER_TEMP/observations.zip" "$RUNNER_TEMP/earth.wasm" "$site" \
+            --mojave "$RUNNER_TEMP/earth-mojave.bin"
+          node tests/earth.cjs "$site/earth/index.html"
+      - name: Verify and stage the hosted Los Angeles viewer
+        if: hashFiles('web/la/stage.py') != ''
+        run: |
+          set -euo pipefail
+          node --check web/la/worker.js
+          node --check web/la/view.js
+          python3 -BS web/la/test_stage.py
+          node tests/la-transport.cjs
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 120 \
+            --max-filesize 114723095 -o "$RUNNER_TEMP/la-survey.zip" \
+            https://github.com/xberenguer/mini-world-blood/releases/download/la-coastal-20261229/la-survey.zip
+          web/la/build.sh "$RUNNER_TEMP/losangeles.wasm"
+          site="$RUNNER_TEMP/site"
+          weather=()
+          if [[ -f web/observations.py ]]; then weather=(--weather "$RUNNER_TEMP/observations.zip"); fi
+          python3 -BS web/la/stage.py "$RUNNER_TEMP/la-survey.zip" "$RUNNER_TEMP/losangeles.wasm" "$site" "${weather[@]}"
+          node tests/la.cjs "$site/la/index.html"
+          if [[ -f web/vegas_observations.py ]]; then
+            curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 45 \
+              --max-filesize 2540 -o "$RUNNER_TEMP/flamingo-wash.bin" \
+              https://github.com/xberenguer/mini-world-blood/releases/download/storm-replay-20261229/flamingo-wash.bin
+            python3 -BS web/vegas_observations.py "$site" "$RUNNER_TEMP/flamingo-wash.bin"
+          fi
+      - name: Check the complete I-15 drive, including the old southern boundary
+        if: hashFiles('web/drive/stage.py') != ''
+        run: |
+          set -euo pipefail
+          node --check web/drive/worker.js
+          node --check web/drive/view.js
+          python3 -BS web/drive/test_stage.py
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 90 \
+            --max-filesize 29284753 -o "$RUNNER_TEMP/drive-survey.zip" \
+            https://github.com/xberenguer/mini-world-blood/releases/download/mojave-drive-20261229/drive-survey.zip
+          web/drive/build.sh "$RUNNER_TEMP/interstate.wasm"
+          site="$RUNNER_TEMP/site"
+          weather=()
+          if [[ -f web/observations.py ]]; then weather=(--weather "$RUNNER_TEMP/observations.zip" --share-weather); fi
+          python3 -BS web/drive/stage.py "$RUNNER_TEMP/drive-survey.zip" "$RUNNER_TEMP/interstate.wasm" "$site" "${weather[@]}"
+          node tests/drive.cjs "$site/drive/index.html"
       - name: Check the complete site against the Pages size limit
-        run: test "$(du -sb "$RUNNER_TEMP/site" | cut -f1)" -lt 1000000000
+        run: |
+          set -euo pipefail
+          bytes=$(du -sb "$RUNNER_TEMP/site" | cut -f1)
+          echo "Site $bytes bytes. Remaining space $((1000000000 - bytes)) bytes."
+          if [[ -d "$RUNNER_TEMP/site/gallery" ]]; then
+            du -sb "$RUNNER_TEMP/site/gallery"
+          fi
+          test "$bytes" -lt 1000000000
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: ${{ runner.temp }}/site

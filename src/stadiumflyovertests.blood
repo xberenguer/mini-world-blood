@@ -1,0 +1,89 @@
+namespace projector
+
+test "Stadium flyover brackets the February 2024 crossing and its last vapor" {
+    let a=vegas_date(STADIUM_PASS)
+    assert a.year==2024 && a.month==2 && a.day==11 && a.weekday==0
+    assert a.hour==15 && a.minute==30 && a.second==0 && a.offset== -480
+    let p=south_pan(1280,1344)
+    for delta in [ -366i64*86400000, -86400000, -6500,11300,86400000,366*86400000] {
+        assert !stadium_pass_visible(p,STADIUM_PASS+delta)
+    }
+    for delta in [ -6499i64, -5000,0,5300,11299] {
+        assert stadium_pass_visible(p,STADIUM_PASS+delta)
+    }
+    assert !stadium_pass_visible(Pan{},STADIUM_PASS)
+    assert !stadium_pass_visible(valley_pan(3301,1100),STADIUM_PASS)
+    assert !stadium_pass_visible(valley_pan(1280,3190),STADIUM_PASS)
+}
+
+test "Stadium flyover aligns the delta with the field and separates all six centers" {
+    let a=pass_plane(0,true,0)
+    let q=tray_local((a.x-0.5)/2.0,(a.y+PASS_LIFT-0.5)/2.0)
+    assert std.f64.abs(q.u)<0.001 && std.f64.abs(q.v)<0.001
+    let count=0i32
+    for wing in -2i32..=2 {
+        let left=pass_plane(wing,false, -1000)
+        let right=pass_plane(wing,false,0)
+        let s=tray_local((left.x-0.5)*0.5,(left.y+PASS_LIFT-0.5)*0.5)
+        let e=tray_local((right.x-0.5)*0.5,(right.y+PASS_LIFT-0.5)*0.5)
+        assert std.f64.abs(s.u-10.4*wing.to_f64())<0.001
+        assert std.f64.abs(s.v-e.v-178.816)<0.001 && e.v>9.7
+        assert right.x>left.x && right.y>left.y
+        for next in wing+1..=2 {
+            let b=pass_plane(next,false,0)
+            let dx=right.x-b.x
+            let dy=right.y-b.y
+            assert dx*dx+dy*dy>36.0
+        }
+        count+=1
+    }
+    assert count==5 && pass_plane(0,false,0).y<a.y-9.9
+}
+
+test "Stadium flyover samples fresh wind only and keeps aircraft out of the drift" {
+    let calm=pass_wind(Conditions{},STADIUM_PASS)
+    assert calm.x==0.0 && calm.y==0.0
+    let air=Conditions{interpolated:true,at:STADIUM_PASS-2040000,east:220,south:566}
+    let drift=pass_wind(air,STADIUM_PASS)
+    assert drift.x>0.6 && drift.x<0.7 && drift.y>1.7 && drift.y<1.9
+    assert pass_wind(air,air.at-1).x==0.0
+    assert pass_wind(air,air.at+REGION_TTL+1).y==0.0
+}
+
+test "Stadium flyover restores clipped wings and smoke to printable cells across a rewind" {
+    let base=0x2f3741u32
+    let raw=Vec.filled(1280*832,base)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let first=Vec.filled(0,0u32)
+    let air=Conditions{interpolated:true,at:STADIUM_PASS-2040000,east:220,south:566}
+    let tiles=0u64
+    let _=project(mut pix,raw,mut keys,mut tiles)
+    let plain=pix.clone()
+    for (x,y,ms) in [(1280i32,1344i32,0i64),( -28,1343,0),(2533,1344,0),
+            (1281,677,50),(1281,2340,50),(1279,1665,999),(1280,1344,11300),
+            (1280,1344, -6500),(1280,1344,6500),(1280,1344,0)] {
+        let _=project(mut pix,raw,mut keys,mut tiles)
+        let p=valley_pan(x,y)
+        stadium_pass(mut pix,mut keys,mut tiles,p,STADIUM_PASS+ms,air)
+        let points=0i32
+        for i in 0u64..pix.len() {
+            if pix[i]==plain[i] {continue}
+            let row=(i/2560+1)/7
+            let col=i%2560/5
+            assert keys[row*512+col]==0
+            assert keys[damage_cells()+row]&(1u64<<(col/8))!=0
+            assert keys[patch_rows()+row]&(1u64<<(col/8))!=0
+            assert damaged(keys,row/17*16+col/32)
+            assert tiles&(1u64<<(8*(row/34)+col/64))!=0
+            points+=1
+        }
+        if ms==11300 || ms== -6500 {assert points==0} else {assert points>60}
+        ascii_finish(mut pix,keys)
+        assert ascii_frame(pix)
+        if x==1280 && y==1344 && ms==0 {
+            if first.len()==0 {first=pix.clone()}
+            else {for k in 0u64..pix.len() {assert pix[k]==first[k]}}
+        }
+    }
+}

@@ -28,3 +28,5 @@ Run `blood test --release --guard -k Gondola` for the [focused tests](../src/gon
 On the registered local map, 900 frames from 20 camera positions and 1,008 more during accelerated time and release matched full redraws pixel for pixel. Both fixed proofs remained unchanged. A seven-run macOS release measurement put the median active foreground pass at 2.8 µs by day and 2.9 µs by night. These timings cover the gondolas alone.
 
 The next evidence to seek is a dated outdoor operations calendar and a measured dock-to-dock route. A clearer view of the southern water would also be needed to show the hidden leg without drawing through the existing facade.
+
+Across the Strip, find [two friends on the Treasure Island bridge](COVE.md).

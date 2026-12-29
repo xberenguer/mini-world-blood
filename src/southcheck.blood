@@ -2,11 +2,67 @@ namespace projector
 
 // Independent scalar lookup for the offline check. Deliberately avoid
 // the cropped cache, its run boundaries and its exposure key.
+// Look up a single ground run or pavement point on the original day
+// plate. This reference never calls the crop's span decoders. VGM1
+// ground and VPM1 pavement locations are disjoint on registered maps.
+fn survey_day(south:South,x:i32,y:i32,k:SkyBands,day:u32,registered:bool)->u32 {
+    if !registered || k.r<=1 || y<NORTH_TOP || y>=VALLEY_BASE ||
+            x<SUMMERLIN_LEFT || x>=VALLEY_RIGHT {return day}
+    let row=(y-NORTH_TOP).to_u64()
+    let col=(x-SUMMERLIN_LEFT).to_u32()
+    if south.ground_tones.len()>=VGM_START {
+        let lo=vgm_row(south.ground_tones,row)
+        let hi=vgm_row(south.ground_tones,row+1)
+        while lo<hi {
+            let i=(lo+hi)/2
+            let word=vgm_read(south.ground_tones,i)
+            let left=word&16383
+            if col<left {hi=i}
+            else if col>left+(word>>20) {lo=i+1}
+            else {
+                let palette=[0u32,0x4d5639,0x616a49,0x797b77,0x9b9a93,0xc0c2b9,0x958673,0xac9e89,
+                    0xc4b6a0,0xd8c9b0,0xe5d9c2,0xa78065,0xbd9f7d,0xcdb28e,0xdec49f,0xe5d0ad]
+                return twilight(palette[((word>>14)&15).to_u64()],day,64*((word>>18)&3))
+            }
+        }
+    }
+    if south.pavement.rows.len()==4865 {
+        let lo=south.pavement.rows[row].to_u64()
+        let hi=south.pavement.rows[row+1].to_u64()
+        while lo<hi {
+            let i=(lo+hi)/2
+            let item=south.pavement.entries[i].to_u32()
+            if col<item/4 {hi=i}
+            else if col>item/4 {lo=i+1}
+            else {return vpm_surface(day,(item%4).to_u16())}
+        }
+    }
+    day
+}
+
+// The renderer copies marks in runs across 256-sample tile seams.
+// Independently select one tile and verify its identity before use.
+fn survey_house(east:EastHouses,x:i32,y:i32)->u32 {
+    if east.minute<0 || east.ink.len()!=EAST_WORDS || x<SUMMERLIN_LEFT || x>=VALLEY_RIGHT ||
+            y<NORTH_TOP || y>=VALLEY_BASE {return 0}
+    if !city_span_known(east.bytes) && (x<MAP_RIGHT+2-48 || y>=MAP_H-2+48) {return 0}
+    let u=x-VALLEY_TILE_LEFT
+    let v=y-VALLEY_TILE_TOP
+    let col=u/256
+    let row=v/256
+    let slot=((row%5)*6+col%6).to_u64()
+    if east.ids[slot]!=1+row*128+col {return 0}
+    east.ink[slot*65536+((v%256)*256+u%256).to_u64()]
+}
+
 fn survey_color(frame:[u32],wings:[u32],south:South,x:i32,y:i32,k:SkyBands)->u32 {
     let c=survey_clear(frame,wings,south,x,y,k)
-    if (south.solar.strength==0 && south.solar.plants.light==0 && south.solar.i15_decks is .None) || (x>=MAP_LEFT && x<1380 && y>=0 && y<832) {return c}
+    if x>=MAP_LEFT && x<1380 && y>=0 && y<832 {return c}
+    let mark=survey_house(south.east,x,y)
+    if mark==0 && south.solar.strength==0 && south.solar.plants.light==0 && south.solar.i15_decks is .None {return c}
     let single=[c]
-    solar_survey_row(mut single,x,y,south.solar,k)
+    if mark==0 {solar_survey_row(mut single,x,y,south.solar,k)}
+    else {solar_east(mut single,x,y,south.solar,[mark])}
     single[0]
 }
 fn survey_clear(frame:[u32],wings:[u32],south:South,x:i32,y:i32,k:SkyBands)->u32 {
@@ -14,7 +70,7 @@ fn survey_clear(frame:[u32],wings:[u32],south:South,x:i32,y:i32,k:SkyBands)->u32
         let .Some(w)=south.summerlin else {return 0xff000000}
         let n=32+((y+1664)*2688+x+6243).to_u64()*3
         let m=n+3*WEST_AREA
-        let a=(w[n+2].to_u32()<<16)|(w[n+1].to_u32()<<8)|w[n].to_u32()
+        let a=survey_day(south,x,y,k,(w[n+2].to_u32()<<16)|(w[n+1].to_u32()<<8)|w[n].to_u32(),south.summerlin_houses)
         let b=night_exposure((w[m+2].to_u32()<<16)|(w[m+1].to_u32()<<8)|w[m].to_u32())
         return (lit_pixel(a,b,k.r)&0xff0000)|(lit_pixel(a,b,k.g)&0xff00)|(lit_pixel(a,b,k.b)&255)
     }
@@ -22,7 +78,7 @@ fn survey_clear(frame:[u32],wings:[u32],south:South,x:i32,y:i32,k:SkyBands)->u32
         let .Some(w)=south.west else {return 0xff000000}
         let n=32+((y+1664)*2688+x+3555).to_u64()*3
         let m=n+3*WEST_AREA
-        let a=(w[n+2].to_u32()<<16)|(w[n+1].to_u32()<<8)|w[n].to_u32()
+        let a=survey_day(south,x,y,k,(w[n+2].to_u32()<<16)|(w[n+1].to_u32()<<8)|w[n].to_u32(),south.west_houses)
         let b=night_exposure((w[m+2].to_u32()<<16)|(w[m+1].to_u32()<<8)|w[m].to_u32())
         return (lit_pixel(a,b,k.r)&0xff0000)|(lit_pixel(a,b,k.g)&0xff00)|(lit_pixel(a,b,k.b)&255)
     }
@@ -32,7 +88,7 @@ fn survey_clear(frame:[u32],wings:[u32],south:South,x:i32,y:i32,k:SkyBands)->u32
             else {1536*3200+(y-1536)*5760+x+867}
         let n=32+index.to_u64()*3
         let m=n+VALLEY_SIZE*3
-        let a=(v.bytes[n+2].to_u32()<<16)|(v.bytes[n+1].to_u32()<<8)|v.bytes[n].to_u32()
+        let a=survey_day(south,x,y,k,(v.bytes[n+2].to_u32()<<16)|(v.bytes[n+1].to_u32()<<8)|v.bytes[n].to_u32(),south.solar.bands>=3)
         let b=night_exposure((v.bytes[m+2].to_u32()<<16)|(v.bytes[m+1].to_u32()<<8)|v.bytes[m].to_u32())
         return (lit_pixel(a,b,k.r)&0xff0000)|(lit_pixel(a,b,k.g)&0xff00)|(lit_pixel(a,b,k.b)&255)
     }
@@ -40,13 +96,13 @@ fn survey_clear(frame:[u32],wings:[u32],south:South,x:i32,y:i32,k:SkyBands)->u32
         let .Some(n)=south.north else {return 0xff000000}
         let at=if y<0 {((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()}
             else {NORTH_BAND+(y*WEST_COLS+x-NORTH_LEFT).to_u64()}
-        let a=n.light[at]
+        let a=survey_day(south,x,y,k,n.light[at],south.solar.bands>=2)
         let b=night_exposure(n.dark[at])
         return (lit_pixel(a,b,k.r)&0xff0000)|(lit_pixel(a,b,k.g)&0xff00)|(lit_pixel(a,b,k.b)&255)
     }
     if x>=1380 || y>=832 {
         let at=(y*MAP_W+x-MAP_LEFT).to_u64()
-        let a=south.light[at]
+        let a=survey_day(south,x,y,k,south.light[at],true)
         let b=night_exposure(south.dark[at])
         return (lit_pixel(a,b,k.r)&0xff0000)|(lit_pixel(a,b,k.g)&0xff00)|(lit_pixel(a,b,k.b)&255)
     }

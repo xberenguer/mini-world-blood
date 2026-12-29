@@ -1,0 +1,199 @@
+namespace projector
+
+// Pumpkin Park, 405 Drake St. The city sets the season, hours and
+// closure days. Garden Farms lists the four December shifts in 2026.
+// Routes and work cycles are illustrative. See docs/PUMPKINPARK.md.
+const PUMPKIN_SPAN:i32=150000
+
+priv fn pumpkin_beds_open(t:VegasTime)->bool {
+    let date=t.year*10000+t.month*100+t.day
+    date>20231026 || (date==20231026 && t.hour>=15)
+}
+
+priv fn pumpkin_shift(t:VegasTime)->i32 {
+    let summer=t.month>=6 && t.month<=8
+    if t.weekday==0 || !pumpkin_beds_open(t) ||
+        t.hour<(if summer {6i32} else {7}) || t.hour>=(if summer {12i32} else {14}) {return 0}
+    let date=t.month*100+t.day
+    // The city's list adds Christmas Eve and omits the two autumn
+    // federal days in October and on Veterans Day.
+    if date==1224 || (holiday(t) && t.month!=10 && date!=1111) {return 0}
+    if t.year==2026 && t.hour>=8 && t.hour<11 {
+        if date==1205 || date==1219 {return 2}
+        if date==1212 || date==1226 {return 3}
+    }
+    1
+}
+
+@derive(Copy,Eq)
+struct PumpkinVisit {age:i32= -1,shift:i32=0}
+
+priv fn pumpkin_visit(t:VegasTime,ms:i64)->PumpkinVisit {
+    let shift=pumpkin_shift(t)
+    if shift==0 {return PumpkinVisit{}}
+    let day=(t.year*512+t.month*32+t.day).to_i64()
+    let slot=t.hour*4+t.minute/15
+    let chance=if shift>1 {75i32} else if slot<38 {24} else {12}
+    if auto_seed(day,64200+slot)%100>=chance {return PumpkinVisit{}}
+    let start=30+auto_seed(day,64300+slot)%680
+    let age=(minute_ms(t,ms)%900000).to_i32()-start*1000
+    if age<=0 || age>=PUMPKIN_SPAN {return PumpkinVisit{}}
+    PumpkinVisit{age:age,shift:shift}
+}
+
+// Thirty 8 x 8 packets spanning only the two gardens and plaza.
+priv fn pumpkin_registered(data:[u8])->bool {
+    valley_packets(data,106,36,192,6,[0x8e7818d1u32,0x3f1fd322,0x22c1b2af,0xb4352bf1,0x0cf85ecd])
+}
+
+// Metres east and south, from the path between the two gardens.
+// Approximate rows from the 19 May 2024 USDA NAIP survey, tile 126400.
+priv fn pumpkin_ground(x:f64,y:f64)->MapPin {
+    MapPin{x:8202.636+0.277079*x+0.267761*y,y: -1463.982-0.186376*x+0.195327*y}
+}
+
+priv fn pumpkin_rows(mut grid:[u32],s:MapBox,t:VegasTime,l:BasinLight) {
+    // Collect adjacent beds into visible rows. Leave the plaza and
+    // aisles open. Seasonal leaf cover is modeled for cool-season greens.
+    let cover=growing_value(growing_date(t),[210,231,246,220,172,121,80,92,120,184,222,220])
+    let soil=sun_pixel(0xb97748,0x181310,l.sky)
+    let leaf=sun_pixel(0x267c2d,0x0b140d,l.sky)
+    let rim=sun_pixel(0xe5b969,0x19170c,l.sky)
+    // A pale path around the planted center of the circular plaza.
+    let paving=sun_pixel(0xd9cbb3,0x201d18,l.sky)
+    for (dx,dy) in [(10i32,0i32),(9,4),(7,7),(4,9),(0,10),( -4,9),( -7,7),( -9,4),
+                    ( -10,0),( -9, -4),( -7, -7),( -4, -9),(0, -10),(4, -9),(7, -7),(9, -4)] {
+        for r in [0.64f64,0.89] {
+            let p=pumpkin_ground(50.6+r*dx.to_f64(),7.4+r*dy.to_f64())
+            let _=basin_ink(mut grid,s,p.x,p.y,paving,t.daylight)
+        }
+    }
+    for k in 0i32..30 {
+        let p=pumpkin_path(12000+k*950)
+        let _=basin_ink(mut grid,s,p.x,p.y,paving,t.daylight*3/4)
+    }
+    let rows:[(i32,i32,i32,i32);28]=[
+        (6i32, -28,10, -32),(10, -26,16, -31),(15, -23,22, -29),(20, -20,26, -26),
+        (25, -17,31, -22),(31, -15,36, -18),(35, -22,42, -24),
+        (8, -4,11, -13),(13, -4,17, -12),(18, -4,21, -10),(23, -3,26, -8),(28, -2,30, -6),
+        (7,4,8,16),(13,4,14,15),(19,5,19,10),(23,6,23,12),(27,6,28,12),(31,7,32,11),
+        (9,19,12,27),(14,18,17,25),(26,20,30,25),(33,19,35,23),(36,27,40,30),
+        (18,27,32,40),(14,30,29,43),(11,33,25,46),(8,36,20,48),(7,41,15,48)]
+    for (a,b,c,d) in rows {
+        let count=std.num.max(std.i32.abs(a-c),std.i32.abs(b-d))/2+1
+        for k in 0i32..=count {
+            let f=k.to_f64()/count.to_f64()
+            let p=pumpkin_ground(a.to_f64()+(c-a).to_f64()*f,b.to_f64()+(d-b).to_f64()*f)
+            let _=basin_ink(mut grid,s,p.x,p.y+0.54,soil,t.daylight)
+            let _=basin_ink(mut grid,s,p.x,p.y-0.42,rim,t.daylight*3/4)
+            let _=basin_ink(mut grid,s,p.x,p.y,leaf,t.daylight*cover/256)
+        }
+    }
+}
+
+// Walk around the open side of the circular plaza, through the gate
+// and along the aisle by the southern beds. One second per metre.
+priv fn pumpkin_path(age:i32)->MapPin {
+    let along=[579i32,563,509,437,381,347,303,249]
+    let down=[92i32,133,171,155,117,136,149,146]
+    let at=[0i32,4500,11000,18500,25500,30000,34500,40000]
+    let i=0u64
+    while i<6 && age>at[i+1] {i+=1}
+    let f=std.num.clamp(age-at[i],0,at[i+1]-at[i]).to_f64()/(at[i+1]-at[i]).to_f64()
+    let x=along[i].to_f64()+(along[i+1]-along[i]).to_f64()*f
+    let y=down[i].to_f64()+(down[i+1]-down[i]).to_f64()*f
+    pumpkin_ground(x/10.0,y/10.0)
+}
+
+// A stop to pick greens and a shorter one to rinse them on the way out.
+priv fn pumpkin_trip(ms:i32)->i32 {
+    std.num.clamp(ms,0,40000)-std.num.clamp(ms-96000,0,10000)-std.num.clamp(ms-116000,0,30000)
+}
+
+priv fn pumpkin_reach(q:MapPin,age:i32)->MapPin {
+    // Use the aisle at the foot of the nearby rows before turning in.
+    let clock=std.num.min(age,24000-age)
+    let step=valley_stride(clock,5700)
+    let reach=valley_stride(clock-5200,5700)
+    let x=24.9+(q.x-24.9)*step
+    let y=14.6+(q.y-14.6)*reach
+    pumpkin_ground(x,y)
+}
+
+@derive(Copy)
+struct PumpkinRound {
+    worker:MapPin=MapPin{},other:MapPin=MapPin{},tub:MapPin=MapPin{}
+    second:i32=0,load:i32=0,water:i32=0
+}
+
+priv fn pumpkin_round(v:PumpkinVisit)->PumpkinRound {
+    let ms=v.age
+    let go=pumpkin_trip(ms)
+    let r=PumpkinRound{tub:pumpkin_path(go),worker:pumpkin_path(pumpkin_trip(ms-3900))}
+    if ms>=44000 && ms<=92000 {
+        let bed=if ms<68000 {MapPin{x:25.6,y:7.0}} else {MapPin{x:29.7,y:7.5}}
+        r.worker=pumpkin_reach(bed,(ms-44000)%24000)
+    }
+    if v.shift>1 {
+        // An orange volunteer helps load the tub. A market visitor in
+        // pink keeps a separate bunch and walks back to the plaza.
+        let dt=ms-13000
+        let done=if v.shift==2 {76000i32} else {64000}
+        let trip=std.num.clamp(dt,0,40000)-std.num.clamp(dt-done,0,40000)
+        r.other=pumpkin_path(trip)
+        if dt>=40000 && dt<=64000 {
+            r.other=pumpkin_reach(MapPin{x:17.4,y:8.0},dt-40000)
+        }
+        r.second=std.num.clamp(std.num.min(dt,done+40000-dt)/12,0,256)
+    }
+    let a=std.num.clamp((ms-64000)/16,0,256)
+    let b=std.num.clamp((ms-88000)/16,0,256)
+    let c=std.num.clamp((ms-73000)/16,0,256)
+    r.load=if v.shift==2 {(a+b+c)/3} else {(a+b)/2}
+    r.water=std.num.clamp(std.num.min(ms-106000,116000-ms)/6,0,256)
+    r
+}
+
+priv fn pumpkin_show(mut grid:[u32],s:MapBox,v:PumpkinVisit,l:BasinLight,light:i32) {
+    let gain=light*std.num.clamp(std.num.min(v.age,PUMPKIN_SPAN-v.age)/16,0,256)/256
+    let r=pumpkin_round(v)
+    let second=gain*r.second/256
+    let color=if v.shift==2 {0xff4305u32} else {0xff0099}
+    valley_walker(mut grid,s,r.other,color,second,l)
+    valley_walker(mut grid,s,r.worker,0x003dff,gain,l)
+    let x=r.tub.x
+    let y=r.tub.y
+    for k in [ -0.63f64,0.63] {
+        let _=basin_ink(mut grid,s,x+k,y+0.98,0x351a0d,gain)
+        let _=basin_ink(mut grid,s,x+k,y+0.50,0xff9e00,gain)
+        let _=basin_ink(mut grid,s,x+k,y,0xffba00,gain)
+        let _=basin_ink(mut grid,s,x+k,y-0.40,0x00ed26,r.load*gain/256)
+    }
+    let _=basin_ink(mut grid,s,x,y+0.55,0xffd600,gain)
+    if v.shift==3 && v.age>74000 && second!=0 {
+        let _=basin_ink(mut grid,s,r.other.x-0.30,r.other.y+0.12,0xa8f718,second)
+    }
+    if r.water>0 {
+        let flow=(v.age%1200).to_f64()/1200.0
+        let wet=gain*r.water/256
+        let _=basin_ink(mut grid,s,x+0.33,y-0.43,0x16deff,wet)
+        let _=basin_ink(mut grid,s,x-0.46,y+0.25,0x27eeff,wet)
+        let _=basin_ink(mut grid,s,x-0.31,y-0.65,0x22eaff,wet)
+        let _=basin_ink(mut grid,s,x+0.85-flow,y-1.2+1.3*flow,0xc5faff,wet)
+    }
+}
+
+fn valley_pumpkin(mut grid:[u32],s:MapBox,ms:i64,data:[u8],t:VegasTime,sky:Conditions)->bool {
+    if s.left>=8240 || s.right<=8192 || s.top>= -1448 || s.bottom<= -1488 ||
+        s.left<VALLEY_TILE_LEFT || s.right>VALLEY_TILE_RIGHT || s.top<VALLEY_TILE_TOP ||
+        s.bottom>VALLEY_TILE_BOTTOM || s.left>=s.right || s.top>=s.bottom ||
+        s.right-s.left>1281 || s.bottom-s.top>833 || grid.len()!=CROP_SIZE ||
+        ms<0 || ms>253402300799999 || t.daylight==0 || !pumpkin_beds_open(t) ||
+        !pumpkin_registered(data) {return false}
+    let l=basin_light(t,sky)
+    pumpkin_rows(mut grid,s,t,l)
+    let v=pumpkin_visit(t,ms)
+    let light=t.daylight*valley_dry(sky)/256
+    if v.age>0 && light>0 {pumpkin_show(mut grid,s,v,l,light)}
+    true
+}

@@ -1,0 +1,156 @@
+namespace projector
+
+test "Vegas local sky matches the public camera registration across the whole valley" {
+    // pyproj WGS84 to UTM 11N at tools/terrain/registration.py lon_lat
+    // of the source centre, including odd half-sample pan coordinates.
+    for (x,y,e,n) in [(0i32,0i32,664334.127f64,3998760.903f64),
+            ( -6388, -3316,662415.758,4008861.303),
+            (RIDGE_LEFT,RIDGE_TOP,655312.022,4061160.368),
+            (RIDGE_LEFT,RIDGE_BOTTOM,603139.822,4005339.211),
+            (RIDGE_RIGHT,RIDGE_TOP,715417.292,4006035.433),
+            (RIDGE_RIGHT,RIDGE_BOTTOM,663256.132,3949857.687)] {
+        let p=vegas_weather_point(Pan{x:x,y:y})
+        assert std.f64.abs(p.x-e)<0.01 && std.f64.abs(p.y-n)<0.01
+    }
+    let t=1707170160000i64
+    let book=region_book()
+    for i in 27u64..32 {
+        assert region_add(mut book,i,RegionReport{at:t,cloud:5,rain:if i==27 {215i32} else {0}})
+    }
+    for (id,x,y) in [("LAS",3365i32,1715i32),("HND",10696,5034),("VGT", -6401, -3319),("LSV",42, -9745)] {
+        let sky=vegas_region(book,[],Pan{x:x,y:y},t)
+        assert sky.site==region_index(id) && sky.range_m<2
+        assert sky.sky.rain==(id=="HND")
+    }
+    assert vegas_region(book,[],Pan{x:RIDGE_RIGHT+1},t).sky==Conditions{}
+    assert vegas_region(book,[],Pan{x:RIDGE_LEFT,y:RIDGE_TOP},t).sky==Conditions{}
+}
+
+test "Vegas local sky reads only causal observations and keeps KLAS on the live clock" {
+    let t=1707170160000i64
+    let old=t-120000
+    let p=Pan{}
+    let current=CityDial{}
+    let dial=CityDial{value: -120000}
+    let k=Conditions{at:t-1000,direction:90,speed:8,rain:true}
+    let a=region_book()
+    let las=region_index("LAS")
+    assert vegas_select(a,[],p,t,t,current,true,k)==VegasSky{sky:k}
+    assert vegas_ledger_sky(k,t)==k && vegas_ledger_sky(k,k.at-1)==Conditions{}
+    assert vegas_ledger_sky(k,k.at+REGION_TTL+1)==Conditions{}
+    assert vegas_select(a,[],p,t,old,dial,true,k)==VegasSky{}
+    assert vegas_select(a,[],p,t,t,current,true,Conditions{at:t+1})==VegasSky{}
+    assert vegas_select(a,[],p,t,t,current,true,Conditions{at:t-REGION_TTL-1})==VegasSky{}
+    assert region_add(mut a,las,RegionReport{at:t,cloud:1,knots:6,direction:90})
+    assert region_add(mut a,las,RegionReport{at:old,cloud:8,rain:178,knots:12,direction:270})
+    assert vegas_select(a,[],p,t,t,current,false,k)==VegasSky{}
+    assert vegas_select(a,[],p,t,old,dial,false,k)==VegasSky{}
+    assert vegas_select(a,[],p,t,old,CityDial{value: -120000,running:true},true,k)==VegasSky{}
+    assert vegas_select(a,[],p,t,t+1,current,true,k)==VegasSky{}
+    assert vegas_select(a,[],p,t,old,current,true,k)==VegasSky{}
+    let preview=vegas_select(a,[],p,t,old,dial,true,k)
+    let live=vegas_select(a,[],p,t,t,current,true,k)
+    assert preview.source.site==las && preview.sky.at==old && preview.sky.wet==178
+    assert live.source.at==t && live.sky.at==t && live.sky.cover==256 && !live.sky.rain
+    assert preview.sky.east>0 && live.sky.east<0
+    assert vegas_select(a,[],p,t,old,dial,true,k)==preview
+    assert vegas_ledger_sky(preview.sky,t)==Conditions{} && vegas_ledger_sky(live.sky,t)==Conditions{}
+    assert vegas_region(a,[],p,old-1).sky==Conditions{}
+    assert vegas_region(a,[],p,t+REGION_TTL).sky==live.sky
+    assert vegas_region(a,[],p,t+REGION_TTL+1).sky==Conditions{}
+    assert vegas_source_text(preview.source,false)=="Weather replay · near LAS"
+}
+
+test "Vegas local sky limits only painted drift in strong winds" {
+    let t=1707645360000i64
+    let p=Pan{}
+    let a=region_book()
+    assert region_add(mut a,region_index("LAS"),RegionReport{at:t,direction:225,knots:260})
+    let measurement=vegas_region(a,[],p,t)
+    let display=vegas_select(a,[],p,t,t,CityDial{},true,Conditions{})
+    assert measurement.east>90.0 && measurement.north>90.0 && measurement.sky.south< -20000
+    assert display.sky.east==0 && display.sky.south>= -1590 && display.sky.south< -1575
+    assert vegas_region(a,[],p,t).sky==measurement.sky
+}
+
+priv fn vegas_test_grid(ms:i64)->Vec<u8> {
+    let b=Vec.filled(REGION_SCAN_BYTES,255u8)
+    for i in 0u64..128 {b[i]=0}
+    let t=(ms/1000).to_u32()
+    let words=[0x3158574du32,983172,32611,320000,4032000,384,320,1000,8,
+        t,5,1,600,1200,18,0,t,0,t,0,0,t,0,t,0,0,1,0,1,0,0,0]
+    for i in 0u64..words.len() {std.bytes.store_u32_le_slice(mut b,i*4,words[i])}
+    for j in 0u64..122880 {b[128+8*j+7]=0}
+    let at=128u64+8*(33*384+344)
+    b[at]=32
+    b[at+1]=3
+    b[at+3]=100
+    b[at+7]=101
+    let sum=std.hash.crc32c(b[..983168])
+    std.bytes.store_u32_le_slice(mut b,983168,sum)
+    b
+}
+
+test "Vegas local sky accepts independent radar and cloud pixels on their own clocks" {
+    let t=1707170160000i64
+    let b=vegas_test_grid(t)
+    assert region_scans_valid(b)
+    let blank=VegasArchive{}
+    let k=Conditions{at:t-5000,clouds:4}
+    let p=Pan{}
+    assert vegas_region(blank.book,b,p,t-1).sky==Conditions{}
+    let first=vegas_select(blank.book,b,p,t,t,CityDial{},true,k)
+    assert first.sky.at==t && first.sky.wet==region_density(800) && first.sky.cover==2048
+    assert first.source.site==REGION_SITES && first.source.radar && first.source.clouds
+    assert vegas_source_text(first.source,true)=="Regional weather · radar + cloud"
+    let later=vegas_select(blank.book,b,p,t+600001,t+600001,CityDial{},true,k)
+    assert !later.source.radar && later.source.clouds && later.sky.wet==0 && later.sky.cover==2048
+    assert vegas_select(blank.book,b,p,t+1200001,t+1200001,CityDial{},true,k)==VegasSky{sky:k}
+    assert vegas_select(blank.book,b,Pan{x: -6388,y: -3316},t,t,CityDial{},true,k)==VegasSky{sky:k}
+    let book=region_book()
+    assert region_add(mut book,region_index("VGT"),RegionReport{at:t-5000,cloud:1,knots:4,direction:90})
+    let both=vegas_select(book,b,p,t,t,CityDial{},true,k)
+    assert both.sky.east<0 && both.sky.cover==2048 && both.sky.wet==region_density(800)
+    assert vegas_source_text(both.source,true)=="Regional weather · near VGT + radar + cloud"
+    b[92]^=1
+    assert !region_scans_valid(b)
+}
+
+test "Vegas local sky previews have no live reports or weather writeback and rewind exactly" {
+    let t=1707170160000i64
+    let real=t+60000
+    let dial=CityDial{value: -60000}
+    let sky=Conditions{at:real,rain:true}
+    let a=region_book()
+    assert region_add(mut a,region_index("LAS"),RegionReport{at:t-30000,cloud:8,knots:2,direction:45,rain:180})
+    let local=vegas_select(a,[],Pan{},real,t,dial,true,sky)
+    let day=Vec.filled(1280*832,0xd3ce83u32)
+    let night=Vec.filled(day.len(),0x151727u32)
+    let rtc=empty_rtc()
+    let city=window_city()
+    let other=window_city()
+    city.dial=dial
+    other.dial=dial
+    city.memory.observation=real-5000
+    city.memory.knots=22
+    let reports=Observations{}
+    let point=Plane{lat:36.1142,lon: -115.1728,feet:4200.0,speed:160.0,track:315.0}
+    reports.flights.stamp=t-15500
+    air_insert(mut reports.flights,1,AirFix{at:t-20500,point:point})
+    point.lat+=0.001
+    air_insert(mut reports.flights,1,AirFix{at:t-15500,point:point})
+    assert window_start(mut city,day,night,[],[],real,0,[],[])
+    assert window_start(mut other,day,night,[],[],real,0,[],[])
+    window_selected(mut city,day,night,[],[],rtc,real,local,reports)
+    window_observations(mut other,day,night,[],[],rtc,real,sky,reports)
+    assert city.level<other.level && city.reported==0 && ascii_frame(city.pixels)
+    assert city.memory.observation==real-5000 && city.memory.knots==22
+    let first=Vec.filled(city.pixels.len(),0u32)
+    for i in 0u64..first.len() {first[i]=city.pixels[i]}
+    window_observations(mut city,day,night,[],[],rtc,real,sky,reports)
+    assert city.level==other.level && city.reported==0
+    for i in 0u64..city.pixels.len() {assert city.pixels[i]==other.pixels[i]}
+    window_selected(mut city,day,night,[],[],rtc,real,local,reports)
+    for i in 0u64..first.len() {assert city.pixels[i]==first[i]}
+    assert city.memory.observation==real-5000 && city.memory.knots==22
+}

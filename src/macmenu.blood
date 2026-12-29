@@ -2,7 +2,7 @@ namespace projector
 
 @derive(Copy)
 struct MacMenu {
-    requests:MacObject,label:MacObject,view:MacObject
+    requests:MacObject,label:MacObject,view:MacObject,markers:MacObject
     air:MacObject,coverage:MacObject,bus:MacObject,sky:MacObject,mode:MacObject
 }
 
@@ -105,12 +105,66 @@ fn mac_mountain_menu(menu:MacObject,q:MacObject) needs {Cocoa} {
     Cocoa.submenu(item,places)
 }
 
+// Offline, absent and unrecognized archives do not advertise markers.
+// A partial installation can still replay weather at the held camera.
+fn mac_markers(menu:MacObject,q:MacObject,expanded:bool,north:bool,valley:bool,summerlin:bool,mountains:bool)->MacObject needs {Cocoa} {
+    let item=Cocoa.add(menu,mac_text(c"Weather replays"),0,mac_text(c""))
+    let dates=Cocoa.new(Cocoa.menu_type())
+    defer Cocoa.release(dates)
+    mac_action(dates,q,c"Rain here · Feb 5, 2024",201)
+    mac_action(dates,q,c"Clear here · Feb 12, 2024",202)
+    if expanded {
+        mac_action(dates,q,c"Bellagio wind hold · Dec 31, 2021",203)
+        mac_action(dates,q,c"Flamingo Wash · low flow · Feb 3, 2024",204)
+        mac_action(dates,q,c"Flamingo Wash · peak flow · Feb 5, 2024",205)
+        if north && valley {
+            mac_action(dates,q,c"Airport dust · Feb 21, 2023",206)
+            mac_action(dates,q,c"Airport visibility improves · Feb 22, 2023",207)
+            mac_action(dates,q,c"Airport ramp queue · Feb 5, 2024",208)
+        }
+        if summerlin {
+            mac_action(dates,q,c"Aviators rainout · Sep 1, 2023",209)
+            mac_action(dates,q,c"Aviators change sides · Sep 2, 2023",210)
+            mac_action(dates,q,c"Between games · Sep 2, 2023",211)
+        }
+        if north {
+            mac_action(dates,q,c"First Friday postponed · Sep 1, 2023",212)
+            mac_action(dates,q,c"Art Square food trucks · Sep 8, 2023",213)
+        }
+        if mountains {
+            mac_action(dates,q,c"Alexander Road closure · Sep 2, 2023",214)
+            mac_action(dates,q,c"Kyle Canyon water pickup · Sep 7, 2023",215)
+            mac_action(dates,q,c"Kyle Canyon departure · Sep 9, 2023",216)
+        }
+    }
+    Cocoa.submenu(item,dates)
+    Cocoa.conceal(item,1)
+    item
+}
+
+fn mac_replays(menu:MacMenu,mut nav:MacNavigation,verified:bool,wash:bool,comparisons:u32) needs {Cocoa} {
+    nav.replays=nav.online && verified
+    nav.comparisons=if nav.replays {comparisons} else {0u32}
+    Cocoa.conceal(menu.markers,if nav.replays {0i8} else {1i8})
+    if Cocoa.children(menu.markers) is .Some(dates) {
+        for code in 206i64..217 {
+            if Cocoa.tagged(dates,code) is .Some(item) {
+                Cocoa.conceal(item,if vegas_offered(code,nav.comparisons) {0i8} else {1i8})
+            }
+        }
+        for i in [204i64,205] {
+            if Cocoa.tagged(dates,i) is .Some(item) {Cocoa.conceal(item,if wash {0i8} else {1i8})}
+        }
+    }
+}
+
 fn mac_items(app:MacObject,menu:MacObject,ready:bool,expanded:bool,north:bool,valley:bool,west:bool,summerlin:bool,mountains:bool)->MacMenu needs {Cocoa} {
     let q=Cocoa.array(Cocoa.mutable_array())
     let label=Cocoa.add(menu,mac_text(c"Las Vegas"),0,mac_text(c""))
     mac_action(menu,q,c"One hour earlier",1)
     mac_action(menu,q,c"One hour later",2)
     mac_action(menu,q,c"Return to current time",3)
+    let markers=mac_markers(menu,q,expanded,north,valley,summerlin,mountains)
     mac_separator(menu)
     let view=Cocoa.add(menu,mac_text(c"Central Strip"),0,mac_text(c""))
     if ready {
@@ -160,7 +214,7 @@ fn mac_items(app:MacObject,menu:MacObject,ready:bool,expanded:bool,north:bool,va
     mac_separator(menu)
     let quit=Cocoa.add(menu,mac_text(c"Quit Mini World"),Cocoa.selector(c"terminate:"),mac_text(c"q"))
     Cocoa.target(quit,app)
-    MacMenu{requests:q,label:label,view:view,air:air,coverage:coverage,bus:bus,sky:sky,mode:mode}
+    MacMenu{requests:q,label:label,view:view,markers:markers,air:air,coverage:coverage,bus:bus,sky:sky,mode:mode}
 }
 
 fn mac_label(item:MacObject,message:str) needs {Cocoa} {
@@ -172,8 +226,12 @@ fn mac_label(item:MacObject,message:str) needs {Cocoa} {
 fn mac_clock_label(menu:MacMenu,t:VegasTime,offset:i64,choice:i64) needs {Cocoa} {
     let pad=if t.minute<10 {"0"} else {""}
     let zone=if t.offset== -420 {"PDT"} else {"PST"}
-    let kind=if offset==0 {"Current time"} else {"Preview"}
-    mac_label(menu.label,"${kind} · ${t.month}/${t.day} · ${t.hour}:${pad}${t.minute} ${zone}")
+    if offset<= -86400000 || offset>=86400000 {
+        mac_label(menu.label,"Replay · ${t.month}/${t.day}/${t.year} · ${t.hour}:${pad}${t.minute} ${zone}")
+    } else {
+        let kind=if offset==0 {"Current time"} else {"Preview"}
+        mac_label(menu.label,"${kind} · ${t.month}/${t.day} · ${t.hour}:${pad}${t.minute} ${zone}")
+    }
     let name=if choice==MAC_MANUAL {"Manual view"} else {match choice {
         11=>"Viewing the south Strip",12=>"Viewing Harry Reid Airport",
         13=>"Touring Las Vegas",14=>"Viewing the north Strip",
@@ -261,7 +319,7 @@ fn mac_map_camera(choice:i64,elapsed:i64,north:bool,valley:bool)->Pan {
 }
 
 @derive(Copy)
-struct MacNavigation {choice:i64=10,start_ms:i64=0,online:bool=false}
+struct MacNavigation {choice:i64=10,start_ms:i64=0,online:bool=false,replays:bool=false,comparisons:u32=0}
 
 // Stop the tour at the last frame the user actually saw. A menu can
 // stay open for long enough that a wall-clock tour has crossed the city.
@@ -296,12 +354,25 @@ fn mac_navigate(mut nav:MacNavigation,mut city:WindowCity,code:i64,ms:i64) {
     nav.start_ms=ms
 }
 
-fn mac_commands(mut nav:MacNavigation,mut city:WindowCity,menu:MacMenu,ms:i64) needs {Cocoa,MacFeedNet} {
+fn mac_commands(mut nav:MacNavigation,mut city:WindowCity,menu:MacMenu,ms:i64,wall:i64) needs {Cocoa,MacFeedNet} {
     let q=menu.requests
     while Cocoa.count(q)>0 {
         let code=Cocoa.number(Cocoa.object(q,0))
         Cocoa.remove(q,0)
-        if code==20 {nav.online=!nav.online}
+        if code==20 {
+            nav.online=!nav.online
+            if !nav.online && city.dial.replay!=0 {
+                dial_key(mut city.dial,3,ms)
+                city.bus.last=0
+            }
+        }
+        if vegas_marker(code).at!=0 {
+            if nav.online && nav.replays && vegas_offered(code,nav.comparisons) && vegas_replay(mut city,code,wall,ms) {
+                nav.choice=MAC_MANUAL
+                nav.start_ms=ms
+            }
+            continue
+        }
         if code==21 {
             if MacFeedNet.url(MacFeedNet.urls(),mac_text(c"https://adsb.fi/")) is .Some(url) {
                 let _=MacFeedNet.visit(MacFeedNet.shared(MacFeedNet.workspace()),url)
@@ -375,14 +446,14 @@ fn mac_menu_check(app:MacObject)->bool needs {Cocoa,MacFeedNet,std.sys.Stdio} {
     city.pan=valley_pan(0,0)
     let nav=MacNavigation{}
     Cocoa.choose(menu,1)
-    mac_commands(mut nav,mut city,m,12)
+    mac_commands(mut nav,mut city,m,12,1798438000000)
     if city.dial.value!= -3600000 {return false}
     Cocoa.choose(menu,2)
     Cocoa.choose(menu,2)
-    mac_commands(mut nav,mut city,m,20)
+    mac_commands(mut nav,mut city,m,20,1798438000000)
     if city.dial.value!=3600000 {return false}
     Cocoa.choose(menu,3)
-    mac_commands(mut nav,mut city,m,25)
+    mac_commands(mut nav,mut city,m,25,1798438000000)
     if city.dial.value!=0 {return false}
     let choices=[10i64,11,25,24,12,13,14,15,22,16,17,18,19,33,31,23]
     for index in 0u64..choices.len() {
@@ -390,7 +461,7 @@ fn mac_menu_check(app:MacObject)->bool needs {Cocoa,MacFeedNet,std.sys.Stdio} {
         let at=Cocoa.index(menu,code)
         if at<0 {return false}
         Cocoa.choose(menu,at)
-        mac_commands(mut nav,mut city,m,45)
+        mac_commands(mut nav,mut city,m,45,1798438000000)
         if nav.choice!=code || nav.start_ms!=45 {return false}
         let p=mac_landmark(if code==13 {11i64} else {code})
         if city.pan.x!=p.x || city.pan.y!=p.y || !city.pan.north || !city.pan.valley {return false}
@@ -400,7 +471,7 @@ fn mac_menu_check(app:MacObject)->bool needs {Cocoa,MacFeedNet,std.sys.Stdio} {
         let at=Cocoa.index(menu,20)
         if at<0 {return false}
         Cocoa.choose(menu,at)
-        mac_commands(mut nav,mut city,m,50)
+        mac_commands(mut nav,mut city,m,50,1798438000000)
         if nav.online!=on || nav.choice!=23 || nav.start_ms!=45 {return false}
     }
     // Dispatch through the attached submenu, including a return trip
@@ -408,15 +479,15 @@ fn mac_menu_check(app:MacObject)->bool needs {Cocoa,MacFeedNet,std.sys.Stdio} {
     let .Some(parent)=Cocoa.tagged(menu,MAC_MOVE_MENU) else {return false}
     let .Some(arrows)=Cocoa.children(parent) else {return false}
     Cocoa.choose(menu,Cocoa.index(menu,13))
-    mac_commands(mut nav,mut city,m,60)
+    mac_commands(mut nav,mut city,m,60,1798438000000)
     city.pan=mac_map_camera(13,28000,true,true)
     let x=city.pan.x
     let y=city.pan.y
     Cocoa.choose(arrows,5)
-    mac_commands(mut nav,mut city,m,60000)
+    mac_commands(mut nav,mut city,m,60000,1798438000000)
     if nav.choice!=MAC_MANUAL || city.pan.x!=x || city.pan.y!=y {return false}
     Cocoa.choose(menu,Cocoa.index(menu,10))
-    mac_commands(mut nav,mut city,m,60001)
+    mac_commands(mut nav,mut city,m,60001,1798438000000)
     if city.pan.home_distance==0 {return false}
     tick_pan(mut city.pan,60911)
     if nav.choice!=10 || city.pan.x!=0 || city.pan.y!=0 {return false}
@@ -425,7 +496,7 @@ fn mac_menu_check(app:MacObject)->bool needs {Cocoa,MacFeedNet,std.sys.Stdio} {
     for i in 0u64..4 {
         Cocoa.choose(arrows,i.to_i64())
         let ms=61000+i.to_i64()*900
-        mac_commands(mut nav,mut city,m,ms)
+        mac_commands(mut nav,mut city,m,ms,1798438000000)
         tick_pan(mut city.pan,ms+800)
         if nav.choice!=MAC_MANUAL || city.pan.x!=dx[i] || city.pan.y!=dy[i] {return false}
     }
@@ -436,7 +507,7 @@ fn mac_menu_check(app:MacObject)->bool needs {Cocoa,MacFeedNet,std.sys.Stdio} {
         let at=Cocoa.index(places,code)
         if at<0 {return false}
         Cocoa.choose(places,at)
-        mac_commands(mut nav,mut city,m,65000)
+        mac_commands(mut nav,mut city,m,65000,1798438000000)
         let p=mac_landmark(code)
         if nav.choice!=code || city.pan.x!=p.x || city.pan.y!=p.y || !city.pan.west || !city.pan.summerlin {return false}
     }
@@ -447,16 +518,59 @@ fn mac_menu_check(app:MacObject)->bool needs {Cocoa,MacFeedNet,std.sys.Stdio} {
         let at=Cocoa.index(stops,code)
         if at<0 {return false}
         Cocoa.choose(stops,at)
-        mac_commands(mut nav,mut city,m,66000)
+        mac_commands(mut nav,mut city,m,66000,1798438000000)
         let p=ridge_place(code)
         if nav.choice!=code || city.pan.x!=p.x || city.pan.y!=p.y || !city.pan.mountains {return false}
     }
     Cocoa.choose(menu,Cocoa.index(menu,10))
-    mac_commands(mut nav,mut city,m,67000)
+    mac_commands(mut nav,mut city,m,67000,1798438000000)
     tick_pan(mut city.pan,67910)
     if city.pan.x!=0 || city.pan.y!=0 || nav.choice!=10 || !city.pan.mountains {return false}
+    if Cocoa.hidden(m.markers)==0 {return false}
+    let .Some(dates)=Cocoa.children(m.markers) else {return false}
+    let .Some(flood)=Cocoa.tagged(dates,205) else {return false}
+    mac_replays(m,mut nav,true,false,0)
+    if Cocoa.hidden(m.markers)==0 || Cocoa.hidden(flood)==0 {return false}
+    nav.online=true
+    mac_replays(m,mut nav,false,false,0)
+    if Cocoa.hidden(m.markers)==0 {return false}
+    mac_replays(m,mut nav,true,false,0)
+    if Cocoa.hidden(m.markers)!=0 || Cocoa.hidden(flood)==0 {return false}
+    let .Some(dust)=Cocoa.tagged(dates,206) else {return false}
+    if Cocoa.hidden(dust)==0 {return false}
+    let wall=1798438000000i64
+    city.ridges.flamingo_active=true
+    mac_replays(m,mut nav,true,true,2047)
+    if Cocoa.hidden(flood)!=0 || Cocoa.hidden(dust)!=0 {return false}
+    for code in [203i64,206,207,208,209,210,211,212,213,214,215,216,204,205,201,202] {
+        let at=Cocoa.index(dates,code)
+        if at<0 {return false}
+        Cocoa.choose(dates,at)
+        mac_commands(mut nav,mut city,m,68000,wall)
+        let expected=vegas_marker(code).at
+        if selected_time(wall,city.dial)!=expected || current_clock(city.dial) || nav.choice!=MAC_MANUAL {return false}
+        let target=vegas_marker(code)
+        let x=if target.place {target.x} else {4069i32}
+        let y=if target.place {target.y} else { -4620i32}
+        if city.pan.x!=x || city.pan.y!=y || !city.pan.mountains {return false}
+        if city.pan.tx!=x || city.pan.ty!=y || city.pan.held {return false}
+        Cocoa.choose(menu,2)
+        mac_commands(mut nav,mut city,m,69000,wall+1000)
+        if selected_time(wall+1000,city.dial)!=expected+3601000 {return false}
+        Cocoa.choose(menu,1)
+        mac_commands(mut nav,mut city,m,70000,wall+2000)
+        if selected_time(wall+2000,city.dial)!=expected+2000 || current_clock(city.dial) {return false}
+        Cocoa.choose(menu,3)
+        mac_commands(mut nav,mut city,m,71000,wall+3000)
+        if !current_clock(city.dial) || selected_time(wall+3000,city.dial)!=wall+3000 {return false}
+    }
+    Cocoa.choose(dates,Cocoa.index(dates,201))
+    Cocoa.choose(menu,Cocoa.index(menu,20))
+    mac_commands(mut nav,mut city,m,72000,wall)
+    if nav.online || !current_clock(city.dial) {return false}
     mac_clock_label(m,vegas_date(1798401600000),0,13)
     std.sys.Stdio.eprintln("LV menu · earlier, later, live, forty-seven camera choices, hold, four directions, center and feed toggle passed")
+    std.sys.Stdio.eprintln("LV menu · archive availability, 16 weather replays, hour steps, live reset and opt-out passed")
     true
 }
 

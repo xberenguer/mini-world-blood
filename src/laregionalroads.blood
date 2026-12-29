@@ -35,6 +35,7 @@ struct LaRegionalStyle {
     close:f64=0.0,border:f64=0.0,road:u32=0,curb:u32=0,seal:u32=0
     stripe:u32=0,dash:f64=0.0,order:u8=0,ends:u8=0,approach:f64=0.0,cast:u8=0
     divided:f64=0.0
+    film:f64=0.0,standing:f64=0.0,alameda:f64=0.0
     walk:f64=0.0,gap:f64=0.0,foot:u32=0,strip:u32=0
 }
 
@@ -220,7 +221,7 @@ priv fn la_street_alley(j:u64)->i32 {
 // buildings. The city's seven matching asphalt alley lines leave their
 // axes clear. Draw the replacement before ordinary streets so no lip or
 // paving line closes their junctions. All coordinates are quarter-metres.
-priv fn la_street_realign(mut view:[u32],v:LaView,day:u32) {
+priv fn la_street_realign(mut view:[u32],v:LaView,day:u32,wet:LaWetness) {
     if v.zoom<=0.36 {return}
     let center=la_xy(v,3375.0, -1030.0,0.0)
     if center.x< -88.0*v.zoom || center.x>1280.0+88.0*v.zoom ||
@@ -233,11 +234,12 @@ priv fn la_street_realign(mut view:[u32],v:LaView,day:u32) {
         [12928i32, -4346,13377, -4591,17],[13359i32, -4096,13582, -4220,10],
         [13582i32, -4220,13614, -4238,20],[13614i32, -4238,13807, -4343,20]]
     let fade=la_101_taper((v.zoom-0.36)/0.68)
+    let color=la_regional_asphalt(twilight(0x595556,0x292934,day),day,wet.surface*fade)
     for row in segments {
         let p=la_xy(v,row[0].to_f64()*0.25,row[1].to_f64()*0.25,0.0)
         let q=la_xy(v,row[2].to_f64()*0.25,row[3].to_f64()*0.25,0.0)
         let width=row[4].to_f64()*0.2*la_alley_scale(v,p,q)
-        la_brush(mut view,[],v,p,q,width,twilight(0x595556,0x292934,day),
+        la_brush(mut view,[],v,p,q,width,color,
             (fade*248.0).to_i32(),false)
     }
 }
@@ -361,7 +363,7 @@ priv fn la_regional_band(mut view:[u32],mut cover:[u8],mut fringe:[u64],v:LaView
     let ymax=if flip {1280.0} else {832.0}
     let i0=std.f64.max(0.0,low-half).to_i32()
     let i1=std.f64.min(xmax,high+half+1.0).to_i32()
-    let mark=if style.dash>0.0 {la_regional_mark(v,a,b)} else {MapPin{}}
+    let mark=if style.dash>0.0 || style.standing>0.0 {la_regional_mark(v,a,b)} else {MapPin{}}
     let skin=style.close>0.0 || style.ends!=0
     let priority=cover.len()==view.len()
     let scale=if u<x { -1.0/across} else {1.0/across}
@@ -439,6 +441,13 @@ priv fn la_regional_band(mut view:[u32],mut cover:[u8],mut fringe:[u64],v:LaView
             }
             let color=if style.close>0.0 {la_regional_pavement(style,d,along,mark,radius)}
                 else if d>style.inner && style.inner<style.radius {style.edge} else {style.color}
+            if style.standing>0.0 && d<radius-style.border {
+                let here=la_ground(v,col.to_f64(),row.to_f64())
+                color=la_sawtelle_water(color,style,mark.x+along*mark.y,d/radius,(here.x+here.y)*0.70710678)
+            }
+            if style.alameda>0.0 && d<radius-style.border {
+                color=la_alameda_water(color,style.alameda,la_ground(v,col.to_f64(),row.to_f64()))
+            }
             la_mix(mut view,id,color,style.opacity*std.f64.min(1.0,radius+0.5-d))
         }
     }
@@ -616,6 +625,11 @@ priv fn la_regional_casts(mut view:[u32],mut cover:[u8],v:LaView,
 // the narrow fascia remains beneath the rail when the sun is down.
 priv fn la_regional_crossings(mut view:[u32],mut cover:[u8],v:LaView,
         spans:[LaRegionalBridge],day:u32,light:BasinLight) {
+    la_regional_decks(mut view,mut cover,v,spans,day,light,LaWetness{})
+}
+
+priv fn la_regional_decks(mut view:[u32],mut cover:[u8],v:LaView,
+        spans:[LaRegionalBridge],day:u32,light:BasinLight,wet:LaWetness) {
     let fade=la_regional_grade(v.zoom)
     for upper in [false,true] {
         if day>0 && light.strength>0 {
@@ -633,6 +647,7 @@ priv fn la_regional_crossings(mut view:[u32],mut cover:[u8],v:LaView,
         for s in spans {
             if (s.tier==3)!=upper {continue}
             let top=la_regional_style(s.tier,v.zoom,day)
+            la_regional_film(mut top,day,wet)
             top.order=if upper {191u8} else {128}
             top.opacity=fade
             top.ends=s.ends
@@ -651,6 +666,14 @@ priv fn la_regional_crossings(mut view:[u32],mut cover:[u8],v:LaView,
     }
 }
 
+// The 2026 LRS1 line joins two Noble Avenue stubs across open water.
+// Retire this check when the road source is corrected. Verify both the
+// exact segment and its packed endpoints in tile 555. See LA river guide.
+@inline
+priv fn la_noble_gap(j:u64,tile:u64,tier:u64,low:u32,high:u32)->bool {
+    j==697331 && tile==555 && tier==5 && low==0x9d0e3a74 && high==0x3bc
+}
+
 // Draw once per static cache refresh, before district roads and before
 // any buildings. Pass the detailed road layers actually painted this frame.
 fn la_regional_roads(mut view:[u32],data:[u8],v:LaView,day:i32,active:u32)->i32 {
@@ -658,15 +681,23 @@ fn la_regional_roads(mut view:[u32],data:[u8],v:LaView,day:i32,active:u32)->i32 
 }
 
 fn la_regional_roads_lit(mut view:[u32],data:[u8],v:LaView,lighting:BasinLight,active:u32)->i32 {
+    la_regional_roads_wet(mut view,data,v,lighting,active,0,LaWetness{})
+}
+
+fn la_regional_roads_wet(mut view:[u32],data:[u8],v:LaView,lighting:BasinLight,active:u32,
+        ms:i64,moisture:LaWetness)->i32 {
     if view.len()!=1280*832 || !la_regional_road_header(data) ||
             !std.f64.is_finite(v.zoom) || !std.f64.is_finite(v.east) || !std.f64.is_finite(v.north) ||
             v.zoom<=0.003 || v.zoom>256.0 {return 0}
     let z=v.zoom
     let light=((std.num.clamp(lighting.level,0,65536)+128)/256).to_u32()
+    let wet=la_wetness(moisture.surface,moisture.falling)
+    let standing=la_sawtelle_level(ms,wet)
+    let alameda=la_alameda_level(ms,wet)
     let cover=Vec.filled(if z>0.36 {view.len()} else {0u64},0u8)
     let field=[0.0f64;768]
     la_street_grid(mut field,data,v)
-    la_street_realign(mut view,v,light)
+    la_street_realign(mut view,v,light,wet)
     let seen=0i32
     let padx=1095.0*z+2.0
     let pady=770.0*z+2.0
@@ -679,6 +710,7 @@ fn la_regional_roads_lit(mut view:[u32],data:[u8],v:LaView,lighting:BasinLight,a
         for k in 0u64..6 {
             let tier=5-k
             let style=la_regional_style(tier,z,light)
+            la_regional_film(mut style,light,wet)
             if style.opacity<=0.0 {continue}
             let index=64+(6*tile+tier)*4
             let begin=std.bytes.load_u32_le(data,index).to_u64()
@@ -694,6 +726,7 @@ fn la_regional_roads_lit(mut view:[u32],data:[u8],v:LaView,lighting:BasinLight,a
                     if mask&1!=0 {continue}
                 } else if zones&mask!=0 {continue}
                 let low=std.bytes.load_u32_le(data,at)
+                if la_noble_gap(j,tile,tier,low,high) {continue}
                 let a=la_xy(v,e+2.0*(low&2047).to_f64(),n+2.0*((low>>11)&2047).to_f64(),0.0)
                 let b=la_xy(v,e+2.0*((low>>22)|((high&1)<<10)).to_f64(),
                     n+2.0*((high>>1)&2047).to_f64(),0.0)
@@ -701,6 +734,12 @@ fn la_regional_roads_lit(mut view:[u32],data:[u8],v:LaView,lighting:BasinLight,a
                         (a.x>=1280.0+pad && b.x>=1280.0+pad) ||
                         (a.y>=832.0+pad && b.y>=832.0+pad) {continue}
                 if style.close<=0.0 || tier==0 || tier==3 {
+                    if standing>0.0 && tier==0 && tile==427 {
+                        style.standing=if la_sawtelle_link(j,low,high) {standing*style.close} else {0.0}
+                    }
+                    if alameda>0.0 && tier==0 && tile==432 {
+                        style.alameda=if la_alameda_link(j,low,high) {alameda*style.close} else {0.0}
+                    }
                     la_regional_stroke(mut view,mut cover,v,a,b,style,mask)
                     seen+=1
                     continue
@@ -724,6 +763,6 @@ fn la_regional_roads_lit(mut view:[u32],data:[u8],v:LaView,lighting:BasinLight,a
     mp_crosswalks(mut view,data,cover,v,light,field)
     let spans=[LaRegionalBridge{};18]
     let count=la_regional_bridges(mut spans,data,v)
-    if count>0 {la_regional_crossings(mut view,mut cover,v,spans[..count],light,lighting)}
+    if count>0 {la_regional_decks(mut view,mut cover,v,spans[..count],light,lighting,wet)}
     seen
 }

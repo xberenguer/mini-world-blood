@@ -62,26 +62,122 @@ priv fn la_area_rgb(d:[u8],p:u64,w:u64,u:u32,v:u32)->u32 {
 priv fn la_area_glow(d:[u8],u:f64,v:f64)->i32 {
     let x=std.f64.clamp(u/200.0-0.5,0.0,638.999999)
     let y=std.f64.clamp(v/200.0-0.5,0.0,478.999999)
-    let at=LA_BASIN_SEASONS+4+(x.to_u64()+640*y.to_u64())*24
-    let a=(x-x.to_u64().to_f64())
-    let b=(y-y.to_u64().to_f64())
+    let ix=x.to_i32()
+    let iy=y.to_i32()
+    let at=LA_BASIN_SEASONS+4+(ix+640*iy).to_u64()*24
+    let a=x-ix.to_f64()
+    let b=y-iy.to_f64()
     let top=d[at].to_f64()*(1.0-a)+d[at+24].to_f64()*a
     let bottom=d[at+15360].to_f64()*(1.0-a)+d[at+15384].to_f64()*a
     std.f64.round(top+(bottom-top)*b).to_i32()
 }
 
 @inline
-priv fn la_basin_dark(color:u32,kind:u32,night:i32,z:f64)->u32 {
+priv fn la_terrain_weight(kind:u32,built:i32)->i32 {
+    if kind==5 {built} else if kind==6 {62} else if kind==8 {0} else {18}
+}
+
+// Keep only the last 3 x 3 neighbourhood during this ground pass. Each
+// row packs three four-bit land classes, west to east. Clamp the edges
+// to their own class so the next row or colour plane cannot leak in.
+@derive(Copy)
+struct LaNightBlock {index:u64=0,north:u32=0,middle:u32=0,south:u32=0,flat:bool=false}
+
+@inline
+priv fn la_night_classes(d:[u8],p:u64,left:u64,right:u64)->u32 {
+    (d[p-left].to_u32()>>4)|(d[p].to_u32()&240)|((d[p+right].to_u32()&240)<<4)
+}
+
+priv fn la_night_block(d:[u8],p:u64,grid:LaGrid,ix:u64)->LaNightBlock {
+    let w=grid.width*2
+    let left=if ix==0 {0u64} else {2}
+    let right=if ix==grid.width-1 {0u64} else {2}
+    let top=if p<grid.start+w {0u64} else {w}
+    let bottom=if p+w>=grid.colors {0u64} else {w}
+    let a=la_night_classes(d,p+1-top,left,right)
+    let b=la_night_classes(d,p+1,left,right)
+    let c=la_night_classes(d,p+1+bottom,left,right)
+    let flat=a==b && b==c && b==(b&15)*0x111
+    LaNightBlock{index:p,north:a,middle:b,south:c,flat:flat}
+}
+
+// Integrate linear interpolation over one survey footprint. The three
+// quadratic B-spline weights sum to 512 on each axis. At an isolated
+// post the centre contributes 9/16, so it can darken the surrounding
+// ground without making a square cutout in the 200 m night signal.
+@inline
+priv fn la_night_row(row:u32,urban:i32,left:i32,right:i32)->i32 {
+    let a=la_terrain_weight(row&15,urban)
+    let b=la_terrain_weight((row>>4)&15,urban)
+    let c=la_terrain_weight(row>>8,urban)
+    512*b+(a-b)*left+(c-b)*right
+}
+
+@inline
+priv fn la_ground_weight(block:LaNightBlock,kind:u32,green:i32,x:i32,y:i32)->i32 {
+    let urban=std.num.clamp(155+(green-131)*3,48,255)
+    if block.flat {return la_terrain_weight(kind,urban)}
+    let left=((256-x)*(256-x)+128)>>8
+    let right=(x*x+128)>>8
+    let a=la_night_row(block.north,urban,left,right)
+    let b=la_night_row(block.middle,urban,left,right)
+    let c=la_night_row(block.south,urban,left,right)
+    let first=((256-y)*(256-y)+128)>>8
+    let last=(y*y+128)>>8
+    (512*b+(a-b)*first+(c-b)*last+131072)>>18
+}
+
+// Only the green channel affects night exposure. Match both rounding
+// steps of la_area_rgb without unpacking the other two channels.
+@inline
+priv fn la_green(c:u32)->i32 {
+    let g=(c>>5)&63
+    (4*g+g/16).to_i32()
+}
+
+@inline
+priv fn la_area_green(d:[u8],p:u64,w:u64,x:i32,y:i32)->i32 {
+    let a=la_green(la_half(d,p))
+    let b=la_green(la_half(d,p+2))
+    let c=la_green(la_half(d,p+w))
+    let e=la_green(la_half(d,p+w+2))
+    let up=(a*256+(b-a)*x+128)>>8
+    let down=(c*256+(e-c)*x+128)>>8
+    (up*256+(down-up)*y+128)>>8
+}
+
+@inline
+priv fn la_basin_dark(kind:u32,night:i32,distant:i32,weight:i32)->u32 {
     if kind==8 {return 0x030911}
     let level=std.num.clamp(night-23,0,140)
-    let lum=((color>>8)&255).to_i32()
-    let built=if kind==5 {std.num.clamp(155+(lum-131)*3,48,255)}
-        else if kind==6 {62} else {18}
-    let distant=std.f64.round(224.0-152.0*roof_curve((z-0.035)/0.56)).to_i32()
-    let strength=level*level/68*built/256*distant/256
+    let strength=level*level/68*weight/256*distant/256
     let warm=twilight(0xffefd9,0xf29b53,std.num.clamp((night-88)*4,0,236).to_u32())
     twilight(warm,0x070b15,std.num.clamp(strength,0,233).to_u32())
 }
+
+// The orbit aggregates one class and one measured color per sample.
+// Its zoom is always below the first distance transition (0.035).
+@inline
+priv fn la_orbit_dark(color:u32,kind:u32,night:i32)->u32 {
+    let green=((color>>8)&255).to_i32()
+    let urban=std.num.clamp(155+(green-131)*3,48,255)
+    la_basin_dark(kind,night,224,la_terrain_weight(kind,urban))
+}
+
+// Both the interpolated glow and the weighted land response are bytes.
+// For a fixed view every non-water class uses the same transfer function
+// on that pair. Rebuild it only when redrawing the nighttime background.
+priv fn la_night_tints(mut tint:[u32],distant:i32)->bool {
+    if tint.len()<256*256 {return false}
+    for glow in 0i32..256 {
+        for weight in 0i32..256 {
+            tint[(glow*256+weight).to_u64()]=la_basin_dark(5,glow,distant,weight)
+        }
+    }
+    true
+}
+
+const LA_SNOW_LINE:i32=700
 
 // Monthly EVI and snow come from the containing 200 m observation.
 // A tree canopy, dry grass, asphalt and seawater respond differently
@@ -97,61 +193,99 @@ priv fn la_season_ink(color:u32,kind:u32,point:MojaveSample)->u32 {
         let strength=if kind==1 {amount/2} else {amount}
         c=twilight(tint,c,strength.to_u32())
     }
-    if point.snow>0.0 && point.height>700 {
+    if point.snow>0.0 && point.height>LA_SNOW_LINE {
         c=twilight(0xe6edf0,c,std.f64.min(232.0,point.snow*270.0).to_u32())
     }
     c
 }
 
 @inline
-priv fn la_area_color(d:[u8],grid:LaGrid,yards:[u8],fade:f64,u:f64,v:f64,z:f64,light:BasinLight,
+priv fn la_area_color(mut block:LaNightBlock,d:[u8],grid:LaGrid,yards:[u8],fade:f64,
+        u:f64,v:f64,scale:f64,tint:[u32],distant:i32,light:BasinLight,
         sun:MojaveSun,phase:MojavePhase)->u32 {
     if u<0.0 || u>=128000.0 || v<0.0 || v>=96000.0 {return 0x060912}
-    let x=std.f64.clamp(u/grid.step-0.5,0.0,grid.width.to_f64()-1.000001)
-    let y=std.f64.clamp(v/grid.step-0.5,0.0,grid.height.to_f64()-1.000001)
-    let fx=x-x.to_u64().to_f64()
-    let fy=y-y.to_u64().to_f64()
-    let i=2*(x.to_u64()+grid.width*y.to_u64())
+    let x=std.f64.clamp(u*scale-0.5,0.0,grid.width.to_f64()-1.000001)
+    let y=std.f64.clamp(v*scale-0.5,0.0,grid.height.to_f64()-1.000001)
+    let ix=x.to_i32()
+    let iy=y.to_i32()
+    let fx=x-ix.to_f64()
+    let fy=y-iy.to_f64()
+    let i=2*(ix.to_u64()+grid.width*iy.to_u64())
     let pitch=2*grid.width
-    let kind=la_half(d,grid.start+i+(if fx>=0.5 {2u64} else {0})+
-        (if fy>=0.5 {pitch} else {0}))>>12
-    let base=la_area_rgb(d,grid.colors+i,pitch,(256.0*fx).to_u32(),(256.0*fy).to_u32())
+    let near=i+(if fx>=0.5 {2u64} else {0})+(if fy>=0.5 {pitch} else {0})
+    let kind=d[grid.start+near+1].to_u32()>>4
+    let p=grid.start+i
+    let tx=(256.0*fx).to_u32()
+    let ty=(256.0*fy).to_u32()
+    // A coefficient below 128 cannot affect even the largest difference
+    // after sun_pixel rounds to a byte (255 * 127 < 32768).
+    let dark=light.level==0 || (light.level<65536 && (light.sky.r|light.sky.g|light.sky.b)<128)
+    let base=if dark {0u32} else {la_area_rgb(d,grid.colors+i,pitch,tx,ty)}
     let night=0u32
     if light.level<65536 {
-        night=la_basin_dark(base,kind,la_area_glow(d,u,v),z)
-        if light.level==0 {return night}
+        let glow=if kind==8 {0i32} else {la_area_glow(d,u,v)}
+        let weight=if kind==8 || glow<=23 {0i32} else {
+            if block.index!=grid.start+near {
+                block=la_night_block(d,grid.start+near,grid,ix.to_u64()+(if fx>=0.5 {1u64} else {0}))
+            }
+            let green=if dark {la_area_green(d,grid.colors+i,pitch,tx.to_i32(),ty.to_i32())}
+                else {((base>>8)&255).to_i32()}
+            // Move from centre-relative fractions to the containing cell.
+            la_ground_weight(block,kind,green,(tx.to_i32()+128)&255,(ty.to_i32()+128)&255)
+        }
+        // The sparse stream preview has fewer samples than the lookup table.
+        night=if kind==8 || tint.len()==0 {la_basin_dark(kind,glow,distant,weight)}
+            else {tint[(glow*256+weight).to_u64()]}
+        if dark {return night}
     }
-    let p=grid.start+i
-    let a=(la_half(d,p)&4095).to_f64()
-    let b=(la_half(d,p+2)&4095).to_f64()
-    let c=(la_half(d,p+pitch)&4095).to_f64()
-    let e=(la_half(d,p+pitch+2)&4095).to_f64()
-    let east=((b-a)*(1.0-fy)+(e-c)*fy)/grid.step
-    let north=((a-c)*(1.0-fx)+(b-e)*fx)/grid.step
     let site=LA_BASIN_SEASONS+24*((u/200.0).to_u64()+640*(v/200.0).to_u64())
     let measured=if kind!=8 && fade>0.0 {la_yard_base(yards,u-32000.0,v-32000.0,base,fade)} else {base}
-    let phase_color=la_season_ink(measured,kind,mojave_sample(d,site,phase))
-    let diffuse=mojave_incidence(sun,east,north)
-    let factor=if kind==8 {0.0f64} else if kind==5 {0.30} else {0.85}
-    let contrast=std.f64.clamp((diffuse-sun.up)*factor, -0.54,0.43)
-    let daylight=std.f64.clamp(sun.up*1.65,0.0,1.0)
-    let exposure=0.77+0.32*daylight+contrast*light.strength.to_f64()/100.0
+    // Non-growing ground below the snow line needs no monthly observations.
+    let phase_color=if kind==8 || (kind>4 && mojave_height(d,site)<=LA_SNOW_LINE) {measured}
+        else {la_season_ink(measured,kind,mojave_sample(d,site,phase))}
+    let exposure=0.77+0.32*std.f64.clamp(sun.up*1.65,0.0,1.0)
+    if light.strength!=0 && kind!=8 {
+        let a=(la_half(d,p)&4095).to_f64()
+        let b=(la_half(d,p+2)&4095).to_f64()
+        let c=(la_half(d,p+pitch)&4095).to_f64()
+        let e=(la_half(d,p+pitch+2)&4095).to_f64()
+        let east=((b-a)*(1.0-fy)+(e-c)*fy)*scale
+        let north=((a-c)*(1.0-fx)+(b-e)*fx)*scale
+        let diffuse=mojave_incidence(sun,east,north)
+        let factor=if kind==5 {0.30f64} else {0.85}
+        let contrast=std.f64.clamp((diffuse-sun.up)*factor, -0.54,0.43)
+        exposure+=contrast*light.strength.to_f64()/100.0
+    }
     let lit=brighten(phase_color,(256.0*exposure).to_u32())
     sun_pixel(lit,night,light.sky)
 }
 
-fn la_area_ground(mut ground:[u32],data:[u8],yards:[u8],v:LaView,light:BasinLight,ms:i64) {
+@inline
+priv fn la_night_distance(z:f64)->i32 {
+    std.f64.round(224.0-152.0*roof_curve((z-0.035)/0.56)).to_i32()
+}
+
+fn la_area_ground(mut ground:[u32],mut tint:[u32],data:[u8],yards:[u8],
+        v:LaView,light:BasinLight,ms:i64) {
     if data.len()!=LA_BASIN_BYTES || ground.len()!=1280*832 || v.zoom<=0.0 {return}
     let grid=la_grid(v.zoom<0.046)
     let fade=if yards.len()==LA_YARD_BYTES {172.0*roof_curve((v.zoom-0.17)/0.53)} else {0.0}
     let sun=mojave_sun(mojave_sky(ms),LA_ORIGIN_E+v.east.to_i32(),LA_ORIGIN_N+v.north.to_i32())
     let phase=mojave_phase(ms)
+    let distant=la_night_distance(v.zoom)
+    if light.level<65536 && !la_night_tints(mut tint,distant) {return}
+    // Both grid steps (32 m, 128 m) have exact binary reciprocals.
+    let scale=1.0/grid.step
+    let block=LaNightBlock{}
+    let col=[0.0f64;1280]
+    for x in 0u64..1280 {col[x]=(x.to_f64()-640.0)/v.zoom}
     for y in 0i32..832 {
+        let b=(416.0-y.to_f64())/v.zoom
         let row=y.to_u64()*1280
         for x in 0i32..1280 {
-            let p=la_ground(v,x.to_f64(),y.to_f64())
-            ground[row+x.to_u64()]=la_area_color(data,grid,yards,fade,p.x-LA_WEST,LA_NORTH-p.y,
-                v.zoom,light,sun,phase)
+            let p=la_ground_axes(v,col[x.to_u64()],b)
+            ground[row+x.to_u64()]=la_area_color(mut block,data,grid,yards,fade,p.x-LA_WEST,LA_NORTH-p.y,
+                scale,tint,distant,light,sun,phase)
         }
     }
 }
@@ -167,15 +301,21 @@ test "LA basin grid owns all planar words and its seasonal tail" {
     assert LA_BASIN_SEASONS+640*480*24+4==LA_BASIN_BYTES
     assert la_rgb565(0xffff)==0xffffff && la_rgb565(0x07e0)==0x00ff00
     assert la_rgb565(0xf800)==0xff0000 && la_rgb565(0x001f)==0xff
-    assert la_basin_dark(0xbebebe,8,155,0.019)==la_basin_dark(0x313131,8,0,0.019)
-    assert la_basin_dark(0xbebebe,5,136,0.019)!=la_basin_dark(0xbebebe,5,0,0.019)
+    assert la_orbit_dark(0xbebebe,8,155)==la_orbit_dark(0x313131,8,0)
+    assert la_orbit_dark(0xbebebe,5,136)!=la_orbit_dark(0xbebebe,5,0)
+    assert la_basin_dark(8,155,224,255)==la_basin_dark(8,0,224,0)
+    assert la_basin_dark(5,136,224,255)!=la_basin_dark(5,0,224,255)
 }
 
 // First exposure of newly revealed territory. Always use the georeferenced
 // elevation, measured night light and seasonal colors. Never stretch the
 // last city over new coordinates or block a drag waiting for a full survey.
 fn la_land_preview(mut ground:[u32],data:[u8],v:LaView,l:BasinLight,ms:i64) {
+    if data.len()!=LA_BASIN_BYTES || ground.len()!=1280*832 || v.zoom<=0.0 {return}
     let grid=la_grid(v.zoom<0.046)
+    let scale=1.0/grid.step
+    let distant=la_night_distance(v.zoom)
+    let block=LaNightBlock{}
     let sun=mojave_sun(mojave_sky(ms),LA_ORIGIN_E+v.east.to_i32(),LA_ORIGIN_N+v.north.to_i32())
     let phase=mojave_phase(ms)
     let prev=[0u32;1280]
@@ -184,7 +324,8 @@ fn la_land_preview(mut ground:[u32],data:[u8],v:LaView,l:BasinLight,ms:i64) {
         let a=0u32
         for k in 0i32..161 {
             let p=la_ground(v,(k*8).to_f64(),(j*8).to_f64())
-            let b=la_area_color(data,grid,[],0.0,p.x-LA_WEST,LA_NORTH-p.y,v.zoom,l,sun,phase)
+            let b=la_area_color(mut block,data,grid,[],0.0,p.x-LA_WEST,LA_NORTH-p.y,
+                scale,[],distant,l,sun,phase)
             if k>0 {
                 for i in 0u64..8 {cur[(k-1).to_u64()*8+i]=twilight(b,a,i.to_u32()*32)}
             }

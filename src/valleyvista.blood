@@ -1,0 +1,150 @@
+namespace projector
+
+// McCullough Vista Park. A throw, catch and two-hand touch on the
+// multipurpose lawn. The players and all visits are simulated.
+const VISTA_GAME:i32=720000
+const VISTA_PLAY:i32=36000
+
+priv fn vista_day(t:VegasTime)->i64 {(t.year*512+t.month*32+t.day).to_i64()}
+
+priv fn vista_age(t:VegasTime,ms:i64)->i32 {
+    let m=t.hour*60+t.minute
+    if m<430 || m>=945 || t.year<2015 || (t.year==2015 && t.month*100+t.day<613) {return -1}
+    let day=vista_day(t)
+    let weekend=t.weekday==0 || t.weekday==6
+    let chance=if weekend {24i32} else {7}
+    if auto_seed(day,5681)%100>=chance {return -1}
+    let n=auto_seed(day,5682)
+    let start=if t.month>=5 && t.month<=9 {430+n%76} else if weekend {540+n%76} else {895+n%38}
+    if start<t.dawn+45 || start+12>t.sunset-40 || m<start || m>=start+12 {return -1}
+    (m-start)*60000+(ms%60000).to_i32()
+}
+
+// The center line crosses y = -256. Check all four rows of blocks
+// on both sides of the BSN1 seam before admitting any of the game.
+priv fn vista_lawn(data:[u8])->bool {
+    let marks=[0x2663de16u32,0xb31c5a4f,0x8c65bbcf,0x8aa414e7]
+    for r in 0i32..4 {
+        let tile=basin_tile(data,109,40+r/2)
+        if tile==0 || basin_pair(data,tile)!=(5-r/2).to_u64() {return false}
+        let block=(if r<2 {975u64} else {15u64})+(r%2).to_u64()*32
+        let p=tile+BASIN_BLOCK+16384+block*192
+        if p+768>data.len() {return false}
+        for i in 0u64..4 {
+            if basin_pair(data,tile+8+2*(block+i))!=block+i+1 {return false}
+        }
+        if std.hash.crc32c(data[p..p+768])!=marks[r.to_u64()] {return false}
+    }
+    true
+}
+
+// Metres upfield and across from the middle of the short side of
+// way 567194688. © OpenStreetMap contributors, ODbL 1.0.
+priv fn vista_ground(p:MapPin)->MapPin {
+    MapPin{x:9106.3125-0.225314*p.x+0.311452*p.y,y: -246.362-0.220008*p.x-0.157567*p.y}
+}
+
+priv fn vista_between(p:MapPin,q:MapPin,f:f64)->MapPin {
+    MapPin{x:p.x+(q.x-p.x)*f,y:p.y+(q.y-p.y)*f}
+}
+
+priv fn vista_move(p:MapPin,q:MapPin,ms:i32,begin:i32,end:i32)->MapPin {
+    vista_between(p,q,roof_curve((ms-begin).to_f64()/(end-begin).to_f64()))
+}
+
+// A new route each play. Everyone returns to the same line before
+// the next snap, including when seeking backwards across the break.
+priv fn vista_team(ms:i32,key:i32)->[MapPin;4] {
+    let qb=MapPin{x:22.0,y:10.5}
+    let wide=MapPin{x:24.0,y: -7.0}
+    let rush=MapPin{x:31.0,y:8.0}
+    let cover=MapPin{x:36.0,y:1.5}
+    let lane=(key/25%3).to_f64()
+    let stop=MapPin{x:57.0+(key%5).to_f64()-2.0*lane,y: -11.0+(key/5%5).to_f64()+7.0*lane}
+    let drop=vista_move(qb,MapPin{x:16.75,y:10.5},ms,1200,3500)
+    let meet=vista_move(drop,MapPin{x:34.0,y:8.0},ms,6700,16000)
+    let run=vista_move(wide,stop,ms,1200,9000)
+    let back=vista_move(run,MapPin{x:34.0,y:6.75},ms,10500,23000)
+    let charge=vista_move(rush,MapPin{x:20.75,y:5.0},ms,1700,5500)
+    let turn=vista_move(charge,MapPin{x:28.0,y: -0.5},ms,6200,11000)
+    let tag=vista_move(cover,MapPin{x:stop.x,y:stop.y+0.85},ms,2900,9200)
+    [vista_move(meet,qb,ms,24500,33500),vista_move(back,wide,ms,24500,33700),
+        vista_move(turn,rush,ms,26500,33500),vista_move(tag,cover,ms,11600,23000)]
+}
+
+@derive(Copy)
+struct VistaBall {spot:MapPin,height:f64}
+
+// Same launch and catch height. Lead the receiver by two seconds
+// with a gravity arc, then follow the carry and short handoff.
+priv fn vista_ball(ms:i32,key:i32,team:[MapPin;4])->VistaBall {
+    let spot=team[0]
+    let height=1.6f64
+    if ms>=4400 && ms<6400 {
+        let to=vista_team(6400,key)
+        let sec=(ms-4400).to_f64()/1000.0
+        spot=vista_between(team[0],to[1],sec/2.0)
+        height+=4.905*sec*(2.0-sec)
+    } else if ms>=6400 {
+        spot=vista_move(team[1],team[0],ms,23000,24000)
+    }
+    VistaBall{spot:spot,height:height}
+}
+
+priv fn vista_shadow(mut grid:[u32],s:MapBox,p:MapPin,height:f64,l:BasinLight,gain:i32)->bool {
+    let x=l.shift.x*height
+    let y=l.shift.y*height
+    // A ball's small shadow disappears at a shallow angle.
+    let edge=roof_curve((std.f64.min(8.0,9111.0-p.x)-std.f64.max(std.f64.abs(x),std.f64.abs(y)))/3.0)
+    let shade=std.f64.round((gain*l.strength).to_f64()*edge/180.0).to_i32()
+    basin_ink(mut grid,s,p.x+x,p.y+y,0x1e281c,shade)
+}
+
+priv fn vista_draw(mut grid:[u32],s:MapBox,age:i32,key:i32,l:BasinLight,light:i32)->bool {
+    let ms=age%VISTA_PLAY
+    let gain=light*std.num.min(256,std.num.min(age,VISTA_GAME-age)/12)/256
+    let team=vista_team(ms,key)
+    let ball=vista_ball(ms,key,team)
+    let bp=vista_ground(ball.spot)
+    let hit=vista_shadow(mut grid,s,bp,ball.height,l,gain)
+    for i in 0u64..4 {
+        let p=vista_ground(team[i])
+        if vista_shadow(mut grid,s,p,1.7,l,gain) {hit=true}
+    }
+    for i in 0u64..4 {
+        let p=vista_ground(team[i])
+        let c=if i<2 {0xff0753u32} else {0x00dcff}
+        if basin_ink(mut grid,s,p.x,p.y+0.48,0x170f21,gain) {hit=true}
+        for side in [ -0.57f64,0.57] {
+            if basin_ink(mut grid,s,p.x+side,p.y-0.07,c,gain) {hit=true}
+            if basin_ink(mut grid,s,p.x+side,p.y-0.86,c,gain) {hit=true}
+        }
+        if basin_ink(mut grid,s,p.x,p.y-0.48,c,gain) {hit=true}
+        if basin_ink(mut grid,s,p.x,p.y-1.09,c,gain) {hit=true}
+    }
+    let y=bp.y-ball.height*0.275
+    // A pale stripe broadens against the grass, then recedes into
+    // the jersey on a catch. Mark it before sampling and fitting.
+    let air=std.f64.round(roof_curve((ball.height-1.6)/1.8)*gain.to_f64()).to_i32()
+    if basin_ink(mut grid,s,bp.x,y+0.15,0x833d19,gain) {hit=true}
+    for side in [ -0.56f64,0.56] {
+        if basin_ink(mut grid,s,bp.x+side,y-0.87,0xffffff,air) {hit=true}
+        if basin_ink(mut grid,s,bp.x+side,y-0.09,0xfffcf1,air) {hit=true}
+    }
+    if basin_ink(mut grid,s,bp.x,y-0.58,0xfffcf1,gain) {hit=true}
+    hit
+}
+
+fn valley_vista(mut grid:[u32],s:MapBox,ms:i64,data:[u8],t:VegasTime,sky:Conditions)->bool {
+    if s.left>=9112 || s.right<=9080 || s.top>= -240 || s.bottom<= -272 ||
+        s.left<VALLEY_TILE_LEFT || s.right>VALLEY_TILE_RIGHT || s.top<VALLEY_TILE_TOP ||
+        s.bottom>VALLEY_TILE_BOTTOM || s.left>=s.right || s.top>=s.bottom ||
+        s.right-s.left>1281 || s.bottom-s.top>833 || grid.len()!=1281*833 ||
+        ms<0 || ms>253402300799999 {return false}
+    let age=vista_age(t,ms)
+    if age<=0 {return false}
+    let light=t.daylight*valley_dry(sky)/256
+    if light<=0 || !vista_lawn(data) {return false}
+    let key=auto_seed(vista_day(t),5683+age/VISTA_PLAY)
+    vista_draw(mut grid,s,age,key,basin_light(t,sky),light)
+}

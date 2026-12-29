@@ -1,0 +1,179 @@
+namespace projector
+
+// Reuse both synthetic continuous surveys. Align just three samples
+// with the station signature and preserve the deck masks.
+priv fn russell_fixture()->[u32;1408] {
+    let route=valley_test_core()
+    for k in 438u64..540 {
+        let inset=std.num.min(16,std.num.min(k.to_i32()-438,540-k.to_i32()))
+        route[704+k]-=inset.to_u32()
+    }
+    route[704+458]=0xffff0000|24349
+    route[704+481]=0xffff0000|24851
+    route[704+505]=0xffff0000|25376
+    route
+}
+
+test "Russell FAST is one Pacific Monday morning with three smoothed quarters" {
+    let t=vegas_date(RUSSELL_FAST_START)
+    assert t.year==2024 && t.month==2 && t.day==5 && t.weekday==1
+    assert t.hour==8 && t.minute==0 && t.second==0 && t.offset== -480
+    assert RUSSELL_FAST_END-RUSSELL_FAST_START==2700000
+    for dt in [-1i64,0,2700000,2700001,604800000+1350000] {
+        assert russell_loss(RUSSELL_FAST_START+dt)==0.0
+    }
+    let samples=[0.18f64,0.543,0.475]
+    for j in 0u64..3 {
+        let mid=RUSSELL_FAST_START+450000+900000*j.to_i64()
+        assert std.f64.abs(russell_loss(mid)-samples[j])<0.00001
+    }
+    for dt in [0i64,120000,810000,900000,990000,1710000,1800000,1890000,2580000,2700000] {
+        let ms=RUSSELL_FAST_START+dt
+        assert std.f64.abs(russell_loss(ms-1)-russell_loss(ms+1))<0.00001
+    }
+}
+
+test "Russell I-15 binds only to the two northbound streams of the original and joined survey" {
+    let route=russell_fixture()
+    let line=route[704..]
+    let ms=1707150150000i64
+    let .Some(joined)=valley_link(route,valley_test_tail()) else {assert false;return}
+    for lane in 2i32..6 {
+        let north=russell_flow(line,lane,ms)
+        assert russell_flow(route[..704],lane,ms).loss==0.0
+        assert russell_flow(line[..703],lane,ms).loss==0.0
+        assert russell_flow(joined[I15_JOIN_ROWS..],lane,ms).loss==north.loss
+        if lane%2==0 {assert north.loss==0.0;continue}
+        assert north.loss>0.5429 && north.loss<0.5431
+        let point=i15_pose(line,lane,north.center.to_f64()*lane_pace(lane).to_f64()/1000000.0)
+        assert point.dy<0.0 && std.f64.abs(point.y-1313.0)<0.05
+    }
+    for key in [458u64,481,505] {
+        route[704+key]+=1
+        assert russell_flow(route[704..],3,ms).loss==0.0
+        route[704+key]-=1
+    }
+}
+
+test "Russell compression preserves order even at opposite freeway pace bounds" {
+    // The two northbound lanes have no signal wait. Fastest dispatch
+    // spacing is the 3750 ms slot less its entire jitter interval.
+    let slot=3600000/lane_slots(3)
+    let gap=slot+slot*122/1000-slot*469/1000
+    assert gap==2449 && lane_slots(5)<lane_slots(3)
+    for loss in [0.0f64,0.18,0.2715,0.475,0.543] {
+        let flow=RussellFlow{center:91410,loss:loss}
+        for i in -2450i32..2451 {
+            let age=flow.center+i*31
+            let a=russell_progress(flow,age,age+450)
+            let b=russell_progress(flow,age+gap,age+gap-450)
+            assert b.0-a.0>=1119 && std.i32.abs(a.0-age-450)<=9573
+            assert a.1>=0 && a.1<=229
+            if std.i32.abs(age-flow.center)>=70000 {assert a.0==age+450 && a.1==0}
+        }
+    }
+}
+
+test "Russell circulating drivers move forward through all clock changes and keep the Strip join" {
+    let route=russell_fixture()
+    for lane in [3i32,5] {
+        let pace=lane_pace(lane)
+        for dt in [0i64,60000,900000,1350000,1800000,2640000,2699950] {
+            let ms=RUSSELL_FAST_START+dt
+            let a=russell_flow(route[704..],lane,ms)
+            let b=russell_flow(route[704..],lane,ms+50)
+            let id=car_plan(driver_ticket(ms,lane),lane).id
+            for age in 0i32..338 {
+                let at=age*500
+                let old=i15_progress(at,id,pace)
+                let now=russell_progress(a,at,old).0
+                let next=russell_progress(b,at-50,i15_progress(at-50,id,pace)).0
+                assert now-next>15 && now-next<83
+                if at<7000 || at>=162000 {assert now==old}
+            }
+        }
+    }
+}
+
+test "Russell slows active freeway cars inside the northbound exposure mask only" {
+    let ms=1707150150000i64
+    let pan=south_pan(1831,1291)
+    let route=russell_fixture()
+    let control=russell_fixture()
+    // Different survey signature at the same clock. The sixteenth
+    // of a sample at this single knot cannot move a southern driver.
+    control[704+458]+=1
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    southern_flow(mut a,route,pan,ms,256,MotionJoin{},mut marks)
+    southern_flow(mut b,control,pan,ms,256,MotionJoin{},mut marks)
+    let changed=0i32
+    let south=0i32
+    for y in 0i32..832 {
+        let span=i15_span(route,pan,y)
+        for x in span.0..=span.1 {
+            let k=(1280*y+x).to_u64()
+            if a[k]!=b[k] {
+                assert i15_visible(route[704..],pan,x,y)
+                assert (marks[y.to_u64()]&(1u64<<(x.to_u64()/20)))!=0
+                changed+=1
+            }
+            if a[k]!=0 && i15_visible(route[..704],pan,x,y) {
+                assert a[k]==b[k]
+                south+=1
+            }
+        }
+    }
+    assert changed>100 && south>100
+}
+
+test "Russell FAST density follows each quarter and restores the following Monday" {
+    let route=russell_fixture()
+    let line=route[704..]
+    let hours=[DispatchHour{};41]
+    let expected=[1220i32,2188,1905,1000]
+    let times=[1707149250000i64,1707150150000,1707151050000,1707754950000]
+    for i in 0u64..times.len() {
+        let normal=0i32
+        let replay=0i32
+        // Observe the existing roster once a second for six minutes.
+        for second in -180i64..180 {
+            let ms=times[i]+1000*second
+            for lane in [3i32,5] {
+                let center=i15_road_time(line,lane,481)
+                let pressure=russell_flow(line,lane,ms)
+                let anchor=ms-i15_contact(lane).0
+                let a=driver_ticket(anchor+center-17000,lane)
+                let b=driver_ticket(anchor+center+17000,lane)
+                for ticket in a..=b {
+                    let car=driver_trip(ticket,lane,FirstLight{},FirstLight{},-1,mut hours)
+                    if car.id==0 {continue}
+                    let age=(car.start-anchor).to_i32()
+                    let before=i15_progress(age,car.id,lane_pace(lane))
+                    let after=russell_progress(pressure,age,before).0
+                    if std.i32.abs(before-center.to_i32())<6500 {normal+=1}
+                    if std.i32.abs(after-center.to_i32())<6500 {replay+=1}
+                    if i==3 {assert before==after}
+                }
+            }
+        }
+        assert normal>0 && std.i32.abs(1000*replay/normal-expected[i])<35
+    }
+}
+
+test "Russell freeway time jumps use the outgoing clock in both directions" {
+    let .Some(joined)=valley_link(russell_fixture(),valley_test_tail()) else {assert false;return}
+    let active=1707150150000i64
+    let dry=1707754950000i64
+    let pan=valley_pan(1830,1790)
+    for from in [active,dry] {
+        let to=if from==active {dry} else {active}
+        let a=Vec.filled(1280*832,0u32)
+        let b=Vec.filled(1280*832,0u32)
+        let marks=[0u64;832]
+        southern_flow(mut a,joined,pan,from,256,MotionJoin{},mut marks)
+        southern_flow(mut b,joined,pan,to,256,MotionJoin{outgoing:from,weight:256},mut marks)
+        for i in 0u64..a.len() {assert a[i]==b[i]}
+    }
+}

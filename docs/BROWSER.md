@@ -23,27 +23,71 @@
 
 [Go to High Point Overlook](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,-17592,7598) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-red-rock.webp?v=28r2) · Dec 28, 2026 · 9:30 AM PST
 
-Open **Destinations → Mountains & Lake Mead** and choose a stop. Try [Calico Hills in the morning](https://xberenguer.github.io/mini-world-blood/#view=1798393056000,-14394,7460) or [Hemenway Harbor at noon](https://xberenguer.github.io/mini-world-blood/#view=1797364800000,25032,-9710). Choose **Load map** to continue. The city stays available while the map loads. The camera moves to the destination once all six files are ready. If you pan to a city boundary, **Explore farther** offers the same download while keeping your current position. **Home** takes you back to the central Strip.
+Choose **Full map** on the toolbar and confirm with **Load map**. The [full map link](https://xberenguer.github.io/mini-world-blood/?region=full) opens that same prompt. Both keep your position and time setting. A green dot beside **Full map** indicates that the regional terrain has loaded.
 
-With [traffic and streetlights](REGIONALTRAFFIC.md), the region adds **442 MB** to the city download. The browser reserves up to **1,425 MiB** of WebAssembly memory in total. If there is only room for the original building file, the viewer can still load traffic and streetlights. If memory is tighter, it can use just the six original layers. Browser overhead and textures use more. A slow connection, limited memory or an older browser can prevent loading. Normal startup and panning within the city do not request these files. An outer replay link also waits for your approval. You can cancel with Escape, the Cancel button or Home. The browser can keep the memory reservation until you refresh. Retrying reuses it.
+To start somewhere else, open **Destinations → Mountains & Lake Mead** and choose a stop. Try [Calico Hills in the morning](https://xberenguer.github.io/mini-world-blood/#view=1798393056000,-14394,7460) or [Hemenway Harbor at noon](https://xberenguer.github.io/mini-world-blood/#view=1797364800000,25032,-9710). The city stays available while the map loads. The camera moves to the destination once all six files are ready. **Home** takes you back to the central Strip.
+
+The [original neighborhoods](INNERBLOCKS.md), [second survey](INNERGAPS.md) and [6,543 additional roofs](INNERDEPTH.md) share one 1.59 MB startup file. The [road survey](PAVEMENT.md) adds 0.56 MB and [open ground](GROUND.md) adds 1.60 MB. These downloads work in either map. Visit [Living Rose Street](https://xberenguer.github.io/mini-world-blood/#view=1798412115000,7122,3160) without requesting the regional atlas.
+
+With [traffic and streetlights](REGIONALTRAFFIC.md), [outer buildings](RIMBLOCKS.md) and [roof colors](ROOFCOLORS.md), the region adds **293 MB** to the city download. The browser reserves about **1,435 MiB** of WebAssembly memory in total. If there is only room for the original building file, the viewer can still load traffic and streetlights. If memory is tighter, it can use just the six original layers. Browser overhead and textures use more. A slow connection, limited memory or an older browser can prevent loading. Normal startup and panning within the city do not request these files. An outer replay link also waits for your approval. You can cancel with Escape, the Cancel button or Home. The browser can keep the memory reservation until you refresh. Retrying reuses it.
 
 At Calico Hills, move east toward Summerlin. The old streets and the new terrain share a camera, a clock and a single final ASCII grid. See [coverage and limitations](VALLEYWORK.md#exploring-the-full-rectangle) for the difference in survey detail.
+
+The published version uses [lossless elevation packing](VALLEYWORK.md#a-smaller-terrain-transfer-with-the-original-elevation-grid).
+For a local site, the ordinary archive takes about 90 MB more space. Keep
+it through native staging and gallery checks. To prepare the same packed
+site as Pages, run `python3 -BS tools/terrain/repack_ridge.py "$site"`
+as the last step on a fresh illustrated release with all survey layers.
+Keep the six original gzip files for native reconstruction.
 
 ### Stage the optional region
 
 For an illustrated build with the western and district surveys already staged, run the following command from the project root. Use a new site directory outside Git. The [release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-region-20261228) provides five layers. The installer also fetches the [original building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-lots-20261228). Add `--source /path/to/archives` to use local copies of the same gzip files.
 
 ```sh
-python3 -B tools/terrain/stage.py site "$site" --supplements --homes --details
+python3 -B tools/terrain/stage.py site "$site" --supplements --homes --details --streets --infill --neighborhoods --pavement --ground
 ```
 
-The [expanded building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-homes-20261228) goes in `lots-77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef/lots.bin.gz` in an offline archive directory. Keep `lots.bin.gz` in the root as well. The website keeps both building archives for compatibility. A visitor downloads a single building layer after the page, worker and renderer agree on the edition. Omit `--homes` for the original outlines. Omit all three flags for the original six layers without traffic.
+The [expanded building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-homes-20261228) goes in `lots-77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef/lots.bin.gz` in an offline archive directory. Keep `lots.bin.gz` in the root as well. The website keeps both building archives for compatibility. A visitor downloads a single building layer after the page, worker and renderer agree on the edition. Omit `--homes`, `--infill`, `--neighborhoods`, `--pavement` and `--ground` for the original outlines. Omit all optional flags for the original six layers without traffic.
 
 The [road details](REGIONALTRAFFIC.md#freeway-lighting-and-pavement) require `--supplements` and work with either building edition. Keep `mountain-details.bin.gz` in the archive root when installing offline. The installer stages it under its content hash on the website. Only viewers that recognize that edition request the file.
+
+Select `regional_infill` in the release workflow to add all five
+[neighborhood archives](VALLEYWORK.md#download-prepared-data). It requires
+`regional_supplements`, `regional_homes` and `regional_streets`. The worker
+checks building, pavement and ground data independently at startup. Regional roof colors
+need both expanded surveys and the matching infill stream. Missing optional
+data leaves the other compatible layers available. The 9 MiB reservation
+covers the regional additions and the shared 7.5 MiB cache.
+
+On a fresh page load, the browser uses the same build ID for the viewer, worker and WebAssembly module. The installer derives this ID from all three files, so changes to the renderer reach returning visitors even when the map data stays the same. Reload an open tab to pick up a new release.
+
+The [street update](MOUNTAINSTREETS.md#residential-subdivisions) uses
+`regional_streets` in the release workflow or `--streets` on a site with
+`--supplements`. Keep both [archive names](VALLEYWORK.md#download-prepared-data).
+After permission for regional travel, current workers and Blood agree
+on the replacement size and CRC before reserving the extra 902,184 bytes.
+The worker checks the new file through gzip EOF and SHA-256 before sending
+any street bytes. A missing or damaged download falls back to the base streets.
+Once a transfer starts, a rejected chunk discards the batch. Older viewers,
+or browsers without the extra memory, can still request the six original files.
 
 The installer checks the compressed and decoded sizes and hashes before it adds the menu to the generated page. The worker reads the six base files and optional supplements from the same origin in sequence. Blood accepts each layer into staging, checks its length and content, then attaches the set at a frame boundary. A missing, damaged or oversized response leaves the previous map in place. A stalled transfer expires after 90 seconds without progress. Offline checks run with `python3 -B tools/terrain/test_stage.py`, `python3 -B tools/terrain/test_homes.py`, `python3 -B tools/terrain/test_details.py` and `node --max-old-space-size=64 tests/worker-streams.mjs`.
 
 ## Replay a moment
+
+Choose **Weather replays** for [rain near the Strip](https://xberenguer.github.io/mini-world-blood/#view=1707170160000,384,302,wx), [the same hour one week later](https://xberenguer.github.io/mini-world-blood/#view=1707774960000,384,302,wx) or the [Bellagio wind hold](BELLAGIOWIND.md). These links add `,wx` to the usual bookmark. The viewer reads two size and digest checked files from the hosted LA survey. The [Flamingo Wash](FLAMINGOWASH.md) views also load a small gauge file with the expanded map. Ordinary bookmarks skip these weather downloads. A manual move during loading cancels the weather jump. Choose **Now** for live time at the current location.
+
+On the hosted site open **?** and check **NOAA radar and clouds** for
+the current or selected time. This requests public observations from NOAA
+on AWS and may refresh every five minutes. The help panel shows available
+observation times, the precipitation estimate and local cloud coverage.
+Check **Use airport weather** separately for the KLAS report. Changing to a
+packaged replay cancels the optional grid request. No location permission
+or API key is needed. The provider receives your IP address and requested
+time. [Radar data](world/MRMSRATE.md) · [Cloud data](world/GOESMASK.md)
+
+Use [Earth, LA and I-15](world/WEATHER.md) to follow the same storm across scales. The clock on Earth uses UTC. LA, Las Vegas and the drive use Pacific time. Each viewer opens separately.
 
 [Open Fontainebleau on December 27, 2026 at 7:30 p.m.](https://xberenguer.github.io/mini-world-blood/#view=1798428600000,-368,-1243) The link sets the camera and starts the Las Vegas clock at that instant once the required map is ready. The clock then runs at normal speed. **Preview** shows the local date and year. You can move freely, step across midnight or set a time on the displayed date.
 
@@ -77,7 +121,7 @@ Requests use a fixed public station, without credentials or device location. The
 
 ### Local screens
 
-Under **?**, the Sphere accepts a [local motion pack](SPHERE.md) up to 64 MiB. Each Resorts World tower accepts its own [local wall pack](rwglass.md) up to 32 MiB. Select `rwwest.bin` and `rweast.bin` separately or together. A file for the wrong wall or a damaged clip leaves the previous display intact. Both towers follow the same Las Vegas clock as the rest of the city. The files stay in memory on your device until you close or reload the page.
+Under **?**, the Sphere accepts a [local motion pack](SPHERE.md) up to 64 MiB. The Resorts World west wall plays an original 130-second light film automatically. Each tower also accepts its own [local wall pack](rwglass.md) up to 32 MiB. Select `rwwest.bin` and `rweast.bin` separately or together. A file for the wrong wall or a damaged clip leaves the previous display intact. Both towers follow the same Las Vegas clock as the rest of the city. The files stay in memory on your device until you close or reload the page.
 
 ## Publishing a build
 

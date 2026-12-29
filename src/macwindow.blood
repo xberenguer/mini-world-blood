@@ -271,7 +271,7 @@ fn mac_prepare_window(app:MacObject,kind:MacMode,mut setup:MacStartup)->MacPrepa
     .Ready(w,layer)
 }
 
-fn mac_window(mut day:[u32],mut night:[u32],mut margins:[u32],mut dark:[u32],move optical:Vec<Reflector>,kind:MacMode,initial:MacStartup)->i32 needs {std.tasks.Tasks,Cocoa,MacImage,MacFeedNet,std.sys.Fs,std.sys.Stdio} {
+fn mac_window(mut day:[u32],mut night:[u32],mut margins:[u32],mut dark:[u32],move optical:Vec<Reflector>,kind:MacMode,initial:MacStartup)->i32 needs {std.tasks.Tasks,Cocoa,MacImage,MacFeedNet,std.sys.Fs,std.sys.Stdio,std.sys.Clock,std.sys.Process} {
     let pool=Cocoa.new(Cocoa.pool())
     defer Cocoa.drain(pool)
     let ready=margins.len()!=0
@@ -298,7 +298,21 @@ fn mac_window(mut day:[u32],mut night:[u32],mut margins:[u32],mut dark:[u32],mov
         if Cocoa.visible(w)!=0 || Cocoa.mini(w)!=0 {Cocoa.close(w)}
         return 4
     }
-    let code=mac_loop(app,w,layer,day,night,margins,dark,kind,move map,setup)
+    let inq=std.sync.Channel.new<NoaaRequest>(1)
+    let outq=std.sync.Channel.new<NoaaReply>(1)
+    let serial=std.sync.Atomic.new(0u64)
+    let started=std.sync.Latch.new(1)
+    let active=(kind==.LiveDesktop || kind==.Weather) && std.tasks.Tasks.width()>1
+    let code=scope {
+        let weather=fork {if active {noaa_worker(inq,outq,serial,started)}}
+        started.count_down()
+        let exit=mac_loop(app,w,layer,day,night,margins,dark,kind,move map,setup,inq,outq,serial,active)
+        noaa_stop(inq,outq,serial)
+        std.tasks.Task.join_ok(move weather)
+        exit
+    }
+    std.sync.Channel.release(move inq)
+    std.sync.Channel.release(move outq)
     if Cocoa.visible(w)!=0 || Cocoa.mini(w)!=0 {Cocoa.close(w)}
     code
 }
@@ -314,7 +328,7 @@ fn mac_fit_desktop(w:MacObject) needs {Cocoa} {
 
 // The shared renderer owns all simulation and projection state, including
 // separate live and preview histories. Keep it across layer resizes.
-fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],margins:[u32],dark:[u32],kind:MacMode,move map:South,setup:MacStartup)->i32 needs {Cocoa,MacImage,MacFeedNet,std.sys.Fs,std.sys.Stdio} {
+fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],margins:[u32],dark:[u32],kind:MacMode,move map:South,setup:MacStartup,inq:std.sync.Channel<NoaaRequest>,outq:std.sync.Channel<NoaaReply>,serial:std.sync.Atomic<u64>,worker:bool)->i32 needs {Cocoa,MacImage,MacFeedNet,std.sys.Fs,std.sys.Stdio} {
     let desktop=kind==.Desktop || kind==.Tour || kind==.LiveDesktop
     let check=kind==.Check
     let steady=mac_steady(kind)
@@ -352,6 +366,11 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
     mac_restore(setup.anchor,mut city.pan,ready,mut nav)
     let last_view=MacAnchor{active:setup.anchor.active,x:city.pan.x,y:city.pan.y}
     if last_view.active {mac_report_view(last_view)}
+    let regional=kind==.LiveDesktop || kind==.Weather
+    let archive=vegas_archive(regional && nav.online)
+    let grid=NoaaCache{}
+    vegas_wash(mut city.ridges,city.pan.mountains && archive.public_replay)
+    if menu is .Some(m) {mac_replays(m,mut nav,archive.public_replay,city.ridges.flamingo_active,vegas_comparisons(archive.book))}
     let data=MacReports{}
     defer mac_feed_close(mut data.feeds)
     if nav.online {city_credits()}
@@ -411,9 +430,12 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
             }
             if menu is .Some(m) {
                 let was_online=nav.online
-                mac_commands(mut nav,mut city,m,(MacImage.clock(4)/1000000).to_i64())
+                mac_commands(mut nav,mut city,m,(MacImage.clock(4)/1000000).to_i64(),(MacImage.clock(0)/1000000).to_i64())
                 if was_online!=nav.online {
-                    if !nav.online {mac_disconnect(mut data)}
+                    archive=vegas_archive(regional && nav.online)
+                    vegas_wash(mut city.ridges,city.pan.mountains && archive.public_replay)
+                    mac_replays(m,mut nav,archive.public_replay,city.ridges.flamingo_active,vegas_comparisons(archive.book))
+                    if !nav.online {noaa_clear(mut grid,inq,outq,serial);mac_disconnect(mut data)}
                     else {city_credits()}
                     city.bus.last=0
                     data.last_second= -1
@@ -442,7 +464,7 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
             if asleep || (!check && !steady && Cocoa.visibility(w)&2==0) {
                 if menu is .Some(m) {
                     let wall=(MacImage.clock(0)/1000000).to_i64()
-                    mac_labels(m,mut labels,selected_time(wall,city.dial),city.dial.value,nav.choice)
+                    mac_labels(m,mut labels,selected_time(wall,city.dial),city.dial.replay+city.dial.value,nav.choice)
                     mac_report_labels(m,mut data,nav,city.dial,wall,0,true)
                 }
                 next=tick+150000000
@@ -467,14 +489,17 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
         if nav.online {
             if !window_start(mut city,day,night,margins,dark,real,ms,keys,pointer) {return 3}
             mac_observe(mut data,real,rtc,current_clock(city.dial))
-            window_observations(mut city,day,night,margins,dark,rtc,real,data.effective,data.live)
+            noaa_update(mut grid,inq,outq,serial,archive.scans,real,city.now,city.dial,worker)
+            let selected=vegas_downloads(archive,grid.data,data.live.recent,city.pan,real,city.now,city.dial,true,data.effective)
+            if data.local!=selected.source {data.local=selected.source;data.last_second= -1}
+            window_selected(mut city,day,night,margins,dark,rtc,real,selected,data.live)
         } else if !window_frame(mut city,day,night,margins,dark,rtc,real,ms,keys,pointer) {return 3}
         mac_clear(mut input)
         if desktop && mac_settled(mut last_view,nav,city.pan) {
             mac_report_view(last_view)
         }
         if menu is .Some(m) {
-            mac_labels(m,mut labels,city.now,city.dial.value,nav.choice)
+            mac_labels(m,mut labels,city.now,city.dial.replay+city.dial.value,nav.choice)
             mac_report_labels(m,mut data,nav,city.dial,real,city.reported,false)
         }
         let size=Cocoa.backing(w,Cocoa.bounds(Cocoa.view(w)))

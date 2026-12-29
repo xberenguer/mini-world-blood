@@ -230,3 +230,72 @@ irrigation and night lighting where observations support them.
   regional pack leaves existing views and offline use intact.
 * Verify all new terrain through the same printable ASCII checks. Track
   startup cost, memory, travel across joins, date jumps and redraw cost.
+
+## Show the change in visual pull requests
+
+Use the most useful verified public captures from testing in the pull request
+description. A single picture can show a new place. Pair the same camera and
+clock for a visual fix, or show a short loop for motion. Link to the replay,
+give the image meaningful alt text and use a still for reduced motion.
+Keep test results with the pictures. Skip pictures when there is no useful
+public capture or no visible change. Never publish a private desktop,
+work-in-progress capture, source artwork or local survey.
+
+## Keep a managed desktop current across machines
+
+When a user has requested ongoing updates for a specific running desktop,
+keep that installation and its launcher current with GitHub during active
+development. Check upstream on resuming, at milestones, after merges and
+before handing off. Another machine can publish a change during a build.
+
+* Compare the running source tree with the latest main branch. Check the
+  published map and show content against its release hashes separately.
+  Review new work on topic branches before integrating it.
+* Exercise the affected locations, time controls, animation and camera in
+  the shared builds. Verify ASCII, resize, restart and the signed app.
+  Keep a tested fallback and preserve the user's camera and settings.
+* Check the actual running build and launcher after installation. A change
+  in commit ID alone can leave the source tree identical. Do not restart
+  a matching build or reopen a session the user has stopped.
+* Keep machine paths, launch records and local media outside the repository.
+  Record what shipped, tests and unresolved differences in the handoff.
+
+## Make the whole landscape respond to place, season and weather
+
+Treat all visible land, water, atmosphere and activity as part of the world,
+from a road shoulder to the whole Earth. Extend the same approach beyond
+Las Vegas, Los Angeles and the I-15 corridor. During active map work, keep
+a dedicated agent on the surroundings. Preserve manual navigation.
+
+* Survey mountains, slope and aspect, ridges, shadowed valleys, washes,
+  cuttings, drainage, exposed rock, soil, plants, tree cover, settlements,
+  streets, roofs and water. Use measurable differences in material, relief,
+  season and moisture. Spend detail where the viewer can see it. Avoid a
+  repeated texture or an identical strip along both sides of a highway.
+* Follow the local sun and topographic horizon. Keep cloud and storm
+  locations coherent from street scale to a regional or globe view.
+  Account for wind, haze, precipitation, surface wetness and clearing.
+  The same UTC instant and geography should tell the same story at any zoom.
+* Use time-stamped public observations for current weather where possible.
+  Match historical scenes to observations from the selected date. Track
+  station coverage, local differences, resolution, quality and freshness.
+  Distinguish observations, interpolation, models and unknown conditions.
+  Never carry the current report into an unrelated replay or city. Keep
+  the offline experience, controls and user settings intact.
+* Use one Blood simulation and the same printable ASCII rules on every
+  platform. Compare matching cameras before and after in daytime, dusk,
+  night, clear conditions and weather. Check motion, time jumps, zoom,
+  seams, frame cost and missing data. Publish useful visual results,
+  coverage gaps and next steps with the tests.
+
+## Earth and local cities
+
+Keep [world navigation](docs/world/README.md) centred on the selected
+latitude and longitude through every zoom. The user moves the camera.
+UTC moves the light. Maintain worldwide coverage at the best measured
+scale available. Build the first detailed layers in Las Vegas, Los Angeles
+and the Mojave corridor, using real coordinates and seasonal data.
+Check pole and date line crossings, boundaries between resolutions,
+independent city timing and parity on Mac, Linux and web.
+Leave permitted personal wallpapers and any derivatives on the user's
+machine. Share source, public numeric data instructions and tests.

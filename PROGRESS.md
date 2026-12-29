@@ -4,6 +4,322 @@
 
 [See the growing year](https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-2880,3984) · [More scene guides](docs/DETAILS.md)
 
+## 29 December 2026
+
+### Stough Canyon and the Halloran queue
+
+Compare [Burbank's open trail and heat closure](docs/la/STOUGH.md).
+At [Halloran](docs/world/SHADOWMTNS.md#same-car-two-temperatures), the
+same car waits through dawn as the nearby station reports cooler air.
+Seventeen hourly USDA readings cover six drive comparisons. The readings
+describe air at the station. Queue movement and walkers are simulated.
+On Earth, the eight named comparisons now hold their GFS field to the
+hour boundary. Both satellite grids expire 20 minutes after acquisition.
+
+The [offline viewers and checksums](https://github.com/xberenguer/mini-world-blood/releases/tag/weather-trails-20261229)
+rebuilt from 36 pinned inputs. All six files matched after download.
+macOS passed 2,502 checks and Linux passed 2,497. Both rendered 525
+printable frames and all 374 paired frame hashes agreed. The signed
+window passed animation, four backing sizes and a restart. Both browser
+editions passed 32 dated LA scenes and 48 drive frames. The gallery
+rebuild preserved the previous 93 regional captures byte for byte.
+Recheck the public site after deployment. Next, extend the Earth archive
+to the other dated regional scenes. Fetch only the selected hour and keep
+late satellite postings distinguishable from what was known at the time.
+
+### Two Sundays at Griffith Park and the September flood at Jean
+
+Compare [the postponed race and the March start](docs/la/GRIFFITHRUN.md),
+then [follow the same car through the Jean diversion](docs/world/JEANFLOOD.md#follow-the-same-driver).
+[Independent sections](docs/world/DRIVESECTION.md) also allow a precise start
+farther along the highway. LA now shares the measured I-10 planting layer
+with the drive. In Las Vegas [watch the turf and the jets](docs/STADIUMFEBRUARY.md)
+at Allegiant. The event dates come from records. Individual movements,
+the waiting spot and the exact flyover path are modeled.
+
+The [observation archive](https://github.com/xberenguer/mini-world-blood/releases/tag/weather-foothills-20261229)
+contains 96 regional scans and 7,599 station reports over 22 intervals.
+Checks matched all 11,796,480 rain samples, including 3 unavailable cells.
+The two race mornings have scans every eight minutes. The [offline viewers](https://github.com/xberenguer/mini-world-blood/releases/tag/weather-sundays-20261229)
+rebuilt identically from 36 public inputs. A fresh download verified all
+six release files.
+
+All 346 fixed frames matched on macOS and Linux. Guarded runs passed 2,493
+and 2,488 tests respectively. Both verified 525 printable ASCII frames.
+The signed Mac app passed animation and four backing sizes. The browser
+checks covered both Vegas maps at 13 cameras, 93 LA cameras and 30 dated
+replays, 48 highway cameras and both Earth builds. Vegas and Earth live
+checks each received 19 of 19 replies. The guide check covered 261 guides
+and the gallery verified 231 files. The Pages compiler install only requests
+missing tools and now limits network retries and total wait.
+
+Next show the nearby air station, observation time and distance along I-15.
+Keep radar gaps distinct from a measured zero. Compare the Stough Canyon
+trailhead before and during the March 2026 heat closure.
+
+### Two February Mondays at the same crossings
+
+[The Rio Hondo](docs/world/RIOHONDO.md) shows the same stretch of channel
+from the LA camera and the interstate. Compare the high flow on February 5
+with February 12, 2024. See [Buena Park](docs/la/BUENALOOP.md) and
+[Kyle Canyon](docs/KYLEWATER.md) for smaller changes on the ground.
+The [observation archive](https://github.com/xberenguer/mini-world-blood/releases/tag/weather-rivers-20261229)
+holds 64 radar and satellite comparisons and 7,437 station reports.
+Water extent between measured points, individual vehicles and people are
+modeled. No personal locations or artwork ship in the archive.
+
+All 315 desktop frame pairs matched, with 525 printable ASCII frames
+on each platform. Guarded tests passed on macOS (2,468) and Linux (2,463).
+Chrome covered 11 native Vegas comparisons, 93 LA cameras and 27 dated
+LA scenes, plus 48 highway cameras. Live Vegas and Earth completed all 19
+requests each. The [three offline viewers](https://github.com/xberenguer/mini-world-blood/releases/tag/weather-valley-20261229)
+rebuilt identically from 35 public inputs. All six published files matched
+a fresh download.
+
+Next compare the plants and ground on each bank from the highway and city
+views. Extend the observation windows around Griffith Park and check how a
+driver waits through the September flood at Jean.
+
+### Dust, closures and a postponed opening
+
+[Follow the February dust](docs/world/TRIPDUST.md) from the airport to the
+[state line](docs/world/PRIMM.md). The measured visibility and road
+notices set the scene. Individual waits and brake lights are simulated.
+Compare [First Friday a week apart](docs/ARTSQUARE.md), the
+[Aviators rainout and doubleheader](docs/AVIATORS.md#the-september-2023-rainout),
+and [the pool at Wiseburn](docs/la/WISEBURN.md).
+
+The [observation archive](https://github.com/xberenguer/mini-world-blood/releases/tag/weather-crossings-20261229)
+contains 7,437 reports from 32 stations across 21 intervals and 59 regional
+snapshots. Eight [Earth comparisons](docs/world/EARTHCLOUDS.md) share
+the regional cloud observations. The web drive and LA share two files,
+saving 7,480,657 bytes on Pages. The three
+[offline viewers](https://github.com/xberenguer/mini-world-blood/releases/tag/weather-routes-20261229)
+still work independently. Two builds matched, and all six release files
+passed a fresh download check.
+
+**Checks.** All 278 native comparison frames matched on Mac and Linux.
+Release tests passed on both systems, 2,434 on Mac and 2,429 on Linux,
+plus 525 ASCII frames on each. The Mac repeated the fixed camera after
+animation, four backing sizes and restart. The staged Vegas browser
+matched eight new opening frames against native. Chromium passed 93 LA
+cameras, 22 dated LA replays, 48 highway cameras and 18 highway replays
+in both editions. Live Vegas and Earth completed 21 and 20 requests.
+All 7,249,920 radar samples matched, including three missing returns.
+The gallery check passed 3,050 frames in 190 files.
+
+**Next.** Compare El Monte river flow before, during and after the storm.
+Check the Buena Park ride closures and the reported Alexander Road
+closure against the weather at their own locations.
+
+### Weather on the road, at the coast and in the city
+
+Watch [three Saturdays north of Jean](docs/world/JEAN.md). In the
+September downpour, tires throw spray and vehicles slow down. The
+speeds come from a road detector. The drivers, spray and changing road
+surface are simulated. Compare [floodwater on Ivanpah Dry Lake](docs/world/IVANPAH.md)
+on a later satellite pass.
+
+In Southern California, follow the [backup on I-210](docs/la/ARCADIA.md),
+[waves at Cabrillo](docs/la/CABRILLO.md) and [a canceled Pasadena market](docs/la/VILLAPARKE.md).
+[The weather guide](docs/world/WEATHER.md) links each example to its camera,
+clock, observations and limits. LA and the drive include 46 regional
+snapshots and 6,297 station reports from 15 separate intervals. Earth
+includes the two February scenes with matching global fields.
+
+**Checks.** Mac and Linux matched all 218 comparison frames and passed
+525 full-screen ASCII checks each. The release tests passed on both
+hosts, 2,402 on macOS and 2,397 on Linux. The Mac ran a fixed frame,
+animation at four window sizes and a restart. The hosted and offline
+browser builds matched 93 ordinary LA cameras plus 19 replays and 48
+ordinary drive cameras plus 13 replays. Earth and Vegas also retrieved
+live observations. The gallery passed 2,497 frames in 163 files.
+The three [offline viewers](https://github.com/xberenguer/mini-world-blood/releases/tag/city-storms-20261229)
+rebuilt byte for byte. All six published files matched their hashes on
+download.
+
+**Next.** Compare archived wind, dust and traffic near the state line.
+Check the canceled September ballgame against the next day's doubleheader.
+Make room for more dates by sharing identical observation files on the
+website. Keep each offline viewer self-contained.
+
+### Check a storm at ground level or from Earth
+
+The [live desktop modes](docs/VEGASWEATHER.md) now read NOAA radar
+and GOES-West clouds away from the drawing thread. Move around to sample
+different one-kilometre cells. A local scan wins at its own clock.
+An old reply cannot follow a time jump. Choose a [weather replay](docs/VEGASWEATHER.md#replay-a-storm)
+on either desktop to look further back. Missing records leave gaps.
+
+[Look down on both cities](docs/world/EARTHMOJAVE.md) and compare the same
+view during and after the storm. The global layer uses an hourly model.
+GOES-West measurements add detail where available. A fixed regional
+survey supplies mountain relief, city outlines and coastal water.
+Vegetation, snow frequency and night lights on this layer are seasonal
+or typical values. The survey reaches the western end of Lake Mead.
+
+* At [Playa del Rey](docs/la/BALLONA.md#playa-del-rey) follow the
+  changing shoreline past the jetty. The tide is fitted to observations.
+* Compare [the river at Victorville](docs/world/VICTORVILLE.md),
+  [snow beside the Halloran queue](docs/world/HALLORANGROUND.md) and
+  the open lane markings in Barstow. Stream width and snow margins are
+  modeled. They cannot establish the condition of a travel lane.
+* Watch [umbrellas in two neighborhoods](docs/VISITORRAIN.md),
+  [westbound traffic bunching](docs/BELTWAY.md#one-rainy-monday-between-gilespie-street-and-las-vegas-boulevard)
+  and [practice resuming](docs/CLUBRAIN.md). Records support the events
+  or measured intervals. Individual movements are simulated.
+
+**Checks.** The two native hosts matched all 192 comparison frames.
+Both passed 525 full-screen ASCII checks. A real request during a seek
+was discarded and both returned the same dated radar and cloud cells.
+The Mac checks covered fixed frames, motion, four sizes and restart.
+Served and offline browser tests covered 93 LA views plus 14 replays,
+48 highway controls and Earth gestures with missing layers. Three offline
+downloads rebuilt identically from 35 verified public inputs.
+The gallery check read 2,248 frames and 28,533,474 cells across 143 files.
+
+**Next.** Add the missing station and grid times for the February 6
+coast, river and practice scenes. Match traffic volumes and speeds
+only where the reporting lanes cover the surveyed carriageway. Include
+a dry lakebed comparison outside February and verify the city clocks
+against the same measurements as the route.
+
+### Watch the February 2024 storm reach the road, creek and coast
+
+[Try the five Vegas replays](docs/VEGASWEATHER.md) ·
+[Ride through a closure](docs/world/HALLORAN.md) ·
+[Collect sandbags in Long Beach](docs/la/VETERANS.md) ·
+[See the remaining boom at Ballona Creek](docs/la/BALLONA.md)
+
+The [Nellis Boulevard gauge](docs/FLAMINGOWASH.md) supplies 631 paired
+readings. At the same local hour two days apart, flow rose from 3.72 to
+643 cubic feet per second. Compare the [northbound counts at Russell](docs/RUSSELLFLOW.md)
+and [Allegiant’s field cover](docs/FIELD.md#a-rain-cover-for-february-5-2024).
+The closure reports on I-15 control the affected lanes independently
+of each radar scan. The queue, stream surface and people are animated.
+The [source guide](docs/world/WEATHERARCHIVE.md) separates measurements,
+reports and inferred timing.
+
+The hosted Vegas viewer can request radar and cloud data at the chosen
+clock after opt-in. On the staged page, a current request and a February
+2024 request returned different scans. The storm example showed 1.40 mm/h
+and 100% cloud. No requests started after reset. Both new
+[offline downloads and the gauge](https://github.com/xberenguer/mini-world-blood/releases/tag/storm-replay-20261229)
+matched the published checksums. The desktop uses recent station reports
+and local replay files.
+
+On macOS 2,323 tests passed and on Linux 2,318 passed. All 160 paired
+native frames matched, including 132 unchanged controls. Both builds
+passed 525 printable frames. Mac checks covered four sizes, restart,
+five weather choices, clock steps and return to live time. Served and
+offline Chromium checked 93 LA views, 14 LA replays, 48 drive views,
+the reported closures, rewind and release. The gallery verified 1,932
+frames and 233 guides.
+
+Next, bring on-demand radar and satellite data to the desktop, check
+cloud continuity at globe scale and compare measured tides and modeled
+snow cover with the road and coast replays. Preserve dry readings, gaps,
+offline playback and manual navigation.
+
+### Follow a winter storm from space to the street
+
+[Replay the February 2024 storm](docs/world/WEATHER.md) ·
+[Wind hold at Bellagio](docs/BELLAGIOWIND.md) · [Sources and date ranges](docs/world/OBSERVATION-SOURCES.md)
+
+The browser viewers can use the same dated stations and regional radar
+and cloud values. The Earth comparison uses two of the 18 regional
+scans with global model fields and wider satellite coverage. LA and the
+interstate can request stations for other dates. The live desktop can
+use recent Vegas observations during its 24-hour preview. Missing data
+leave simulation in place. The four viewers still open separately.
+
+On macOS 2,285 tests passed and two Linux-specific tests were skipped.
+On Linux 2,280 passed and seven macOS tests were skipped. All 52 LA, 76
+road and four globe frame hashes matched between the native builds.
+The Mac checks passed 525 printable frames and two 96-update window
+runs across four sizes. Linux checked every metre of the route and
+78 full frames. The two Chromium editions passed 93 LA cameras plus
+11 weather scenes, 48 drive views, the Earth comparison, controls and
+restart. The Vegas preview survived a corrupt archive and a retry.
+The gallery verified 1,660 frames, including the empty stadium and the
+race moved ahead of the rain. A clean offline rebuild with the 34
+registered public inputs produced three identical downloads.
+
+The [Pages build](https://github.com/xberenguer/mini-world-blood/actions/runs/52529663356)
+published 980,542,237 bytes. All 37 streamed assets matched staged data
+after decompression.
+
+### Drive from the Las Vegas Strip to City Hall in LA
+
+[Start at Flamingo Road](https://xberenguer.github.io/mini-world-blood/drive/) or
+[see the checkpoint and freight train](docs/world/DRIVE.md). The same car
+follows 427,323.74 m of connected pavement. The 7,020 tiles contain
+classified ground at 8 m, terrain at 32 m, seasonal samples, street
+geometry and 119,261 measured roof solids. This is an opt-in trip. The
+regular desktop and city maps keep their manual cameras.
+
+Both native hosts passed 128 focused tests and checked all 427,324
+metre positions, 78 full ASCII frames and a forward run sampled every
+second. All 26 comparison frames matched on macOS, Linux, offline
+Chromium and staged Chromium. Both browser players arrived at Broadway
+at 900×. Checks included a rewind through Jean, the six-second station
+hold, Cajon freight, daylight saving time, resize, restart, malformed
+downloads, and all 73 public gallery files.
+
+To make room on the website, five LA layers use lossless predictors.
+All 18 decoded hashes and 93 reference frames matched the original
+viewer. Staging saved 12,863,414 bytes including the page. A local cold
+decode rose from 1.38 to 2.04 seconds. The work runs once per load.
+
+Next, improve the land between towns. Resolve drainage, cuts, ridges,
+plants and shadows at finer scales. Use independently dated weather
+for LA and the valley with explicit gaps on replay, preserve the
+offline view and align cloud cover across map scales. Survey the other
+carriageway before introducing an interactive return journey.
+
+### Shadows from low roofs, airport traffic and the edges of LA
+
+[Compare the same street at 9 AM and 3 PM](docs/la/YARDS.md). The
+[coastal edition](https://github.com/xberenguer/mini-world-blood/releases/tag/la-coastal-20261229)
+adds 621,106 Orange County building records, 9,383 northern outlines,
+the first 204 repaired outlines, and 2,619 additional measured heights
+for existing northern records. Heights and finishes can still be absent.
+The [northern audit](docs/la/NORTHBUILDINGS.md) lists the remaining holes.
+
+The 48 × 24 km yard layer distinguishes material at 8 m and overhead
+foliage in 4 m quadrants. It complements the finer central districts.
+[Grand Avenue](docs/la/CONCERTHALL.md), [Dance DTLA](docs/la/MUSICCENTER.md),
+[Ferraro](docs/la/FERRARO.md) and [LAX](tools/terrain/LAX.md) have dated
+replays. Aircraft traffic and the action at the events are modeled.
+
+Checked the two native hosts and offline browser against 93 public
+frames, with a separate local-only artwork pass. All 34 LA gallery
+files passed the complete-cell test. The Las Vegas browser decodes
+the original ridge data from a lossless row difference, saving
+26,681,796 bytes on the hosted site.
+
+Next, carry one car from West Flamingo Road to North Broadway on
+the continuous I-15, I-10 and US 101 route. Keep the existing city
+cameras stationary until the user chooses a drive. Expand measured
+canopy toward the north and east, then revisit the remaining LA
+outlines where dated heights can be verified.
+
+### From Downtown LA to the coast
+
+[Explore Los Angeles](docs/la/README.md) or open the
+[offline neighborhood release](https://github.com/xberenguer/mini-world-blood/releases/tag/la-neighborhoods-20261229).
+The [regional pass](docs/la/BASINBUILDINGS.md) adds 2,641,552 building
+records to the three central districts. The 128 × 96 km ground extends
+beyond the building survey. [Freeway traffic](tools/terrain/LA_REGIONAL_TRAFFIC.md)
+uses measured traffic volumes. [Holiday Ice](docs/la/PEACOCKPLACE.md)
+and [Coliseum game days](docs/la/COLISEUM.md) follow dated schedules.
+
+All 49 public frames matched on macOS, Linux and Chromium. Both native
+builds passed 101 targeted tests. The offline viewer and data archive
+matched the files retrieved from GitHub. Next up are the remaining
+county boundaries, LAX, the Bunker Hill cultural district and the
+camera transition between the [Earth and city](docs/world/README.md).
+
 ## 28 December 2026
 
 ### Freeway lights and bridge edges

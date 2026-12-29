@@ -1,0 +1,131 @@
+namespace projector
+
+// WSH1. Approved five-minute discharge and stage at Nellis Boulevard.
+// The bridge, drop and trapezoidal reach are described in FLAMINGOWASH.md.
+const FLAMINGO_BYTES:u64=2540
+const WASH_FIRST:i64=1706988600000
+const WASH_LAST:i64=1707177600000
+
+fn flamingo_valid(data:[u8])->bool {
+    data.len()==FLAMINGO_BYTES && std.bytes.load_u32_le(data,0)==0x31485357 &&
+        std.bytes.load_u32_le(data,4)==94196781 && std.bytes.load_u32_le(data,8)==1706988600 &&
+        std.bytes.load_u32_le(data,12)==300 && std.hash.crc32c(data)==0xa4344f4d
+}
+
+// Local BSN1 patches at the west approach, bridge, drop and grassy bed.
+priv fn flamingo_registered(basin:[u8])->bool {
+    valley_packets(basin,84,34,805,1,[0x574ecec4u32]) &&
+    valley_packets(basin,84,34,621,2,[0x7c5b1244u32]) &&
+    valley_packets(basin,84,34,591,2,[0xea941d4du32]) &&
+    valley_packets(basin,84,34,437,1,[0xa86eaec9u32])
+}
+
+// Hold the most recent published sample until the next one. No values
+// before the first or after the last instant, even on a backward seek.
+priv fn flamingo_record(ms:i64)->u64 {
+    if ms<WASH_FIRST || ms>WASH_LAST {return 0}
+    16+4*((ms-WASH_FIRST)/300000).to_u64()
+}
+
+@derive(Copy)
+struct WashFlow {rise:f64=0.0,force:f64=0.0,slow:f64=0.0,fast:f64=0.0}
+
+priv fn flamingo_flow(word:u32,ms:i64)->WashFlow {
+    // Use the difference from a low measured stage, in metres. The
+    // local datum is unrelated to the surveyed elevation of the bed.
+    let rise=((word>>16).to_f64()-1113.0)*0.003048
+    let force=std.f64.sqrt((word&65535).to_f64()/65535.0)
+    WashFlow{rise:rise,force:force,slow:(ms%18000).to_f64()*std.f64.TAU/18000.0,
+        fast:(ms%12000).to_f64()*std.f64.TAU/12000.0}
+}
+
+// Local metres from a point 90 m south of the rounded station pin.
+// USGS Clark County B22 terrain. © OpenStreetMap contributors, ODbL.
+// A 28 m rectangular channel enters the concrete box. Beyond its east
+// portal the apron widens, falls 3.7 m, then meets the grass-lined bed.
+@derive(Copy)
+struct WashCut {centre:f64,width:f64,face:f64,grass:f64}
+
+priv fn flamingo_cut(e:f64)->WashCut {
+    if e<0.0 {return WashCut{centre: -0.24-0.0007*e,width:13.8,face:2.4,grass:0.0}}
+    let grass=std.f64.clamp((e-119.0)/29.0,0.0,1.0)
+    let bend=std.f64.max(0.0,e-282.0)
+    let rise=std.f64.clamp((e-36.0)/39.0,0.0,1.0)
+    WashCut{centre: -1.1+0.056*(e-60.0)-0.244*bend,
+        width:17.2-8.7*grass,face:(2.4+3.5*rise)*(1.0-grass),grass:grass}
+}
+
+// Cross-channel widths and turbulence are illustrative. Let the low
+// thread spread over the concrete first. Both ripple trains run east.
+priv fn flamingo_ink(e:f64,n:f64,cut:WashCut,f:WashFlow,day:u32,old:u32)->u32 {
+    let off=n-cut.centre
+    let r=std.f64.abs(off)
+    if r>cut.width+1.1 {return old}
+    let spread=std.f64.clamp(f.rise/(0.18+0.16*cut.grass),0.0,1.0)
+    let wet=2.15+(cut.width-2.65)*spread
+    let bed=twilight(0xb39f87,0x25201e,day)
+    let ink=bed
+    let amount=0.93
+    if r>cut.width {
+        amount=0.88*(1.0-cut.grass)
+        ink=twilight(0xe1cdae,0x403834,day)
+    } else if off>cut.width-0.63*cut.face {
+        ink=twilight(0x655748,0x0d0f12,day)
+    } else if r>wet {
+        amount=0.88*(1.0-cut.grass)
+        if r-wet<1.9 {ink=twilight(0x887865,0x15171a,day)}
+    } else {
+        let slow=std.f64.sin(0.49*e+0.24*off-f.slow)
+        let fast=std.f64.sin(0.285*e-0.34*off-f.fast+0.63*slow)
+        let drop=std.f64.clamp(1.0-std.f64.abs(e-75.0)/36.0,0.0,1.0)
+        let crest=0.5+0.5*(slow+f.force*(fast-slow))
+        let foam=f.force*(0.14+0.4*drop+0.64*crest*crest*crest)
+        let tint=twilight(0x4d707b,0x244f50,(f.force*256.0).to_u32())
+        let deep=twilight(tint,0x091622,day)
+        let gleam=twilight(0xf7f4db,0x36424a,day)
+        ink=twilight(gleam,deep,(std.f64.min(1.0,foam)*256.0).to_u32())
+        if r+1.75>wet {ink=twilight(0x071620,ink,90)}
+        amount=1.0
+    }
+    // The aprons lean into the darkness under the existing bridge.
+    let gap=if e<0.0 { -14.0-e} else {e-32.0}
+    if gap<8.0 {ink=twilight(0x08131d,ink,((8.0-gap)*17.0).to_u32())}
+    let taper=std.f64.clamp(std.f64.min(e+320.0,315.0-e)/33.0,0.0,1.0)
+    twilight(ink,old,(256.0*taper*amount).to_u32())
+}
+
+priv fn flamingo_draw(mut grid:[u32],s:MapBox,f:WashFlow,day:u32)->bool {
+    let hit=false
+    for y in std.num.max(s.top, -1962)..std.num.min(s.bottom, -1827) {
+        let dy=y.to_f64()+1892.58180453
+        // Invert strip_xy only along this row's narrow bed corridor.
+        let mid=(2670.0-1.4867*dy).to_i32()
+        for x in std.num.max(s.left,mid-15)..std.num.min(s.right,mid+16) {
+            let dx=x.to_f64()-2672.51888093
+            let e=1.87768864*dx-2.57400046*dy
+            if e<= -320.0 || e>=315.0 || (e>= -14.0 && e<=32.0) {continue}
+            let n= -1.79164220*dx-2.66357488*dy
+            // Keep the projecting wing walls too. Class 17 returns
+            // reach 21.5 m west and 36.5 m east along the two banks.
+            if e>= -23.0 && e<=38.0 && std.f64.abs(n)>9.0 {continue}
+            let cut=flamingo_cut(e)
+            if std.f64.abs(n-cut.centre)>cut.width+1.1 {continue}
+            let i=((y-s.top)*1281+x-s.left).to_u64()
+            let ink=flamingo_ink(e,n,cut,f,day,grid[i])
+            if ink!=grid[i] {grid[i]=ink;hit=true}
+        }
+    }
+    hit
+}
+
+fn valley_flamingo(mut grid:[u32],s:MapBox,ms:i64,data:[u8],level:i32,basin:[u8])->bool {
+    if s.left>=2768 || s.right<=2578 || s.top>= -1827 || s.bottom<= -1962 ||
+        s.left<VALLEY_TILE_LEFT || s.right>VALLEY_TILE_RIGHT || s.top<VALLEY_TILE_TOP ||
+        s.bottom>VALLEY_TILE_BOTTOM || s.left>=s.right || s.top>=s.bottom ||
+        s.right-s.left>1281 || s.bottom-s.top>833 || grid.len()!=CROP_SIZE ||
+        level<0 || level>65536 {return false}
+    let pos=flamingo_record(ms)
+    if pos==0 || !flamingo_valid(data) || !flamingo_registered(basin) {return false}
+    let f=flamingo_flow(std.bytes.load_u32_le(data,pos),ms)
+    flamingo_draw(mut grid,s,f,((level+128)/256).to_u32())
+}

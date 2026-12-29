@@ -7,6 +7,11 @@ fn trip_secondary(mut g:[u32],data:[u8],v:LaView,day:u32)->i32 {
 }
 
 fn trip_secondary_bridged(mut g:[u32],data:[u8],v:LaView,day:u32,bridges:bool)->i32 {
+    trip_secondary_weather(mut g,data,v,day,bridges,TripRain{},[])
+}
+
+priv fn trip_secondary_weather(mut g:[u32],data:[u8],v:LaView,day:u32,bridges:bool,
+        weather:TripRain,readings:[u8])->i32 {
     if data.len()!=TRIP_STREET_BYTES {return 0}
     let radius=2370.0/v.zoom+40.0
     let col0=std.f64.floor((v.east-380928.0-radius)/512.0).to_i32()
@@ -53,6 +58,12 @@ fn trip_secondary_bridged(mut g:[u32],data:[u8],v:LaView,day:u32,bridges:bool)->
                     curb:twilight(0xb7ab9d,0x2a2930,day),
                     paint:twilight(0xe1dbcb,0x696868,day),
                     median:twilight(0xe2b463,0x736345,day)}
+                let damp=trip_surface_damp(weather,readings,(e+u)*0.5,(n+w)*0.5)
+                if damp>0 {
+                    let wet=la_wetness(damp.to_f64()/320.0,0.0)
+                    la_wet_style(mut style,day,wet)
+                }
+                if id==4 && trip_barstow_divider(i) {style.lanes=2}
                 if !bridges || !trip_bridge_band(mut g,i,a,b,style,scale,across) {
                     la_band(mut g,a,b,style,scale,across)
                 }
@@ -93,6 +104,7 @@ priv fn trip_taper(s:f64)->MapPin {
 @derive(Copy)
 struct TripSurface {
     road:u32,edge:u32,paint:u32,yellow:u32,gravel:u32,rail:u32,shade:u32
+    sheen:u32=0,damp:u32=0
 }
 
 priv fn trip_surface(day:u32,city:bool)->TripSurface {
@@ -174,7 +186,9 @@ priv fn trip_pave(mut g:[u32],v:LaView,a:I15Pin,b:I15Pin,ink:TripSurface) {
                 } else if unit>1.8 {
                     // Subtle two-wheel wear within each resolved lane.
                     let pos=std.f64.abs(lateral-lane*std.f64.round(lateral/lane))
-                    if pos>0.60 && pos<0.99 {color=twilight(ink.shade,base,38)}
+                    if pos>0.60 && pos<0.99 {
+                        color=if ink.damp==0 {twilight(ink.shade,base,38)} else {trip_rut(ink,s,lateral,lane)}
+                    }
                 }
             }
             g[at]=color
@@ -183,6 +197,11 @@ priv fn trip_pave(mut g:[u32],v:LaView,a:I15Pin,b:I15Pin,ink:TripSurface) {
 }
 
 fn trip_trunk(mut g:[u32],route:[u8],v:LaView,mid:f64,day:u32) {
+    trip_trunk_weather(mut g,route,v,mid,day,TripRain{},[])
+}
+
+priv fn trip_trunk_weather(mut g:[u32],route:[u8],v:LaView,mid:f64,day:u32,
+        weather:TripRain,readings:[u8]) {
     let count=i15_count(route)
     if count<2 {return}
     let lo=0u64
@@ -199,14 +218,18 @@ fn trip_trunk(mut g:[u32],route:[u8],v:LaView,mid:f64,day:u32) {
         let reach=2380.0/v.zoom
         if std.f64.abs(p.east-v.east)<reach+q.metre-p.metre &&
                 std.f64.abs(p.north-v.north)<reach+q.metre-p.metre {
-            let ink=trip_surface(day,p.metre<22500.0 || p.metre>348000.0)
+            let base=trip_surface(day,p.metre<22500.0 || p.metre>348000.0)
             // Split long chords for culling and a bounded lane taper.
             let a=p
             while a.metre+32.0<q.metre {
                 let b=i15_sample(route,a.metre+32.0)
+                let ink=base
+                trip_wet_style(mut ink,day,trip_surface_damp(weather,readings,(a.east+b.east)*0.5,(a.north+b.north)*0.5))
                 trip_pave(mut g,v,a,b,ink)
                 a=b
             }
+            let ink=base
+            trip_wet_style(mut ink,day,trip_surface_damp(weather,readings,(a.east+q.east)*0.5,(a.north+q.north)*0.5))
             trip_pave(mut g,v,a,q,ink)
         }
         p=q

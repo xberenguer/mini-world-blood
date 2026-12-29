@@ -33,7 +33,7 @@ struct CityDial {
     // The host samples wall time once before dispatch. In calendar mode
     // value and origin are full signed UTC deltas, including whole days.
     wall:i64=0,calendar:bool=false
-    value:i64=0,origin:i64=0,start:i64=0,pulse:i64=0
+    value:i64=0,origin:i64=0,start:i64=0,pulse:i64=0,replay:i64=0
     contact:u64=0,direction:i64=0,running:bool=false,notify:bool=false,serial:i32=0,home:bool=false
 }
 
@@ -51,7 +51,7 @@ fn dial_wall(mut d:CityDial,real:i64) {
 }
 
 fn dial_live(d:CityDial)->bool {
-    !d.calendar && d.value==0 && !d.running
+    !d.calendar && d.replay==0 && d.value==0 && !d.running
 }
 
 fn city_moment(real:i64,value:i64)->i64 {
@@ -59,9 +59,21 @@ fn city_moment(real:i64,value:i64)->i64 {
     real+if relative>0 {relative-86400000} else {relative}
 }
 
+// A deliberate replay follows the real clock from an earlier instant.
+// Its minute, hour and hold controls can cross midnight in either
+// direction. Ordinary use keeps the rolling 24-hour window.
+fn dial_step(replay:i64,value:i64)->i64 {
+    if replay==0 {value%86400000} else {value}
+}
+
 fn selected_time(real:i64,dial:CityDial)->i64 {
     if dial.calendar {return std.num.clamp(real+dial.value,DIAL_FIRST,DIAL_LAST)}
-    city_moment(real,dial.value)
+    if dial.replay!=0 {real+dial.replay+dial.value} else {city_moment(real,dial.value)}
+}
+
+fn dial_replay(mut d:CityDial,target:i64,real:i64,ms:i64) {
+    dial_key(mut d,3,ms)
+    d.replay=target-real
 }
 
 // Resolve the same Las Vegas wall time 14 civil days away. Start with
@@ -84,6 +96,7 @@ priv fn dial_fortnight(mut d:CityDial,key:u64) {
     finish_dial(mut d)
     if target<DIAL_FIRST || target>DIAL_LAST {return}
     d.contact=(d.contact+1)%4294967296
+    d.replay=0
     d.calendar=true
     d.value=target-d.wall
     d.notify=true
@@ -92,7 +105,7 @@ priv fn dial_fortnight(mut d:CityDial,key:u64) {
 // A replay can cross midnight in either direction. Only the ordinary
 // one-day preview wraps. Stop a held key at either replay boundary.
 priv fn dial_move(mut d:CityDial,value:i64) {
-    if !d.calendar {d.value=value%86400000;return}
+    if !d.calendar {d.value=dial_step(d.replay,value);return}
     d.value=std.num.clamp(value,DIAL_FIRST-d.wall,DIAL_LAST-d.wall)
     if d.value!=value {finish_dial(mut d)}
 }
@@ -142,7 +155,7 @@ fn dial_key(mut d:CityDial,key:u64,ms:i64) {
     if key<1 || key>3 {return}
     d.contact=(d.contact+1)%4294967296
     finish_dial(mut d)
-    if key==3 {d.calendar=false;d.value=0;d.origin=0}
+    if key==3 {d.calendar=false;d.replay=0;d.value=0;d.origin=0}
     else {
         d.direction=if key==1 {-1i64} else {1}
         let value=d.value+d.direction*60000
@@ -262,7 +275,7 @@ fn place_inode(dir:i32)->u64 needs {Gst} {
 
 // Use the existing display tick. Read only a new regular file in this
 // session's private runtime directory. Keep the clock sequence independent.
-fn take_place(dir:i32,mut input:PlaceInput,ms:i64,regional:bool)->i64 needs {Edge,Gst,std.sys.Fs} {
+fn take_place(dir:i32,mut input:PlaceInput,ms:i64,regional:bool,archive:bool,wash:bool)->i64 needs {Edge,Gst,std.sys.Fs} {
     if dir<0 || ms<input.after {return 0}
     input.after=ms+125
     let inode=place_inode(dir)
@@ -273,7 +286,7 @@ fn take_place(dir:i32,mut input:PlaceInput,ms:i64,regional:bool)->i64 needs {Edg
     if base=="" {return 0}
     let raw=try {std.sys.Fs.read_regular_bounded_nofollow("${base}/vegas-ascii.place",96)?.to_str() ?? ""}
         catch {std.sys.IoError {..}=>return 0}
-    let code=place_packet(raw,ms,regional)
+    let code=destination_packet(raw,ms,regional,archive,wash)
     if code==0 || place_inode(dir)!=inode {return 0}
     if Gst.consume(dir,c"vegas-ascii.place",0)!=0 {return 0}
     input.resume=false
@@ -331,5 +344,6 @@ fn motion_time(real:i64,dial:CityDial,monotonic:i64)->i64 {
     let age=std.num.clamp(monotonic-dial.start,0i64,18000i64)
     let travel=dial.direction*(age*3+dial_distance(age)/450)
     if dial.calendar {return std.num.clamp(real-age+dial.origin+travel,DIAL_FIRST,DIAL_LAST)}
+    if dial.replay!=0 {return real-age+dial.replay+dial.origin+travel}
     city_moment(real-age,dial.origin)+travel
 }

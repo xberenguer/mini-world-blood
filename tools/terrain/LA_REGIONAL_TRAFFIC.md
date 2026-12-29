@@ -38,7 +38,7 @@ The [Caltrans Traffic Census Program](https://dot.ca.gov/programs/traffic-operat
 | I-605 | 7020 | Beverly Blvd | 237,000 | 15,200 |
 | I-710 | 7114 | I-405 | 176,000 | 11,300 |
 
-Every ordinary 24-hour simulation day conserves the reference daily total. Weekdays assign the peak number to both 08:00 and 17:00 Pacific time. The remainder and the weekend hours follow the local US 101 model. The Pacific clock observes daylight saving changes. Speeds, headways, vehicle types and hourly variation are simulated. Current congestion and closures are unknown.
+Every ordinary 24-hour simulation day conserves the reference daily total. Weekdays assign the peak number to both 08:00 and 17:00 Pacific time. The remainder and the weekend hours follow the local US 101 model. The Pacific clock observes daylight saving changes. Speeds, headways, vehicle types and hourly variation are simulated. The [February 4 Alameda replay](../../docs/la/ALAMEDA.md) models caution near reported water on eastbound I-10. The [February 6 Arcadia replay](../../docs/la/ARCADIA.md) uses a reported eastbound speed on I-210. Current congestion and closures are unknown.
 
 The desktop build allocates individual admissions to directional lanes at 1×. On SR 60 near Wilcox the checked cross section has four through lanes each way. Widths and lane splits elsewhere are modeled where separate lane evidence is unavailable. Smaller scales retain stable, progressively sparser subsets. Bodies and headlamps fade near path ends and detailed districts. This model omits lane changes and ramp maneuvers. The public baseline originally displayed one in eight admissions on one line per direction.
 

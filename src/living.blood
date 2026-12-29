@@ -55,17 +55,22 @@ fn panel_services(mut out:[u32],day:[u32],ms:i64,phase:i64,t:VegasTime,sky:Condi
     // the dial hour here would reseed whole lines of cars on each hour.
     i15_assistance(mut out,ms,phase,t)
     dated_routes(mut out,phase,t.daylight,-1,buses,deuce_plate_count(t,count),party_closure(t),mut log,mut rows,mut sides,clip,diverted(t),mut boulevard,ms)
-    resort_rooms(mut out,phase,t.daylight)
+    resort_rooms_at(mut out,phase,t.daylight,ms)
     dream_lake_at(mut out,ms,phase,t)
     bellagio_stone(mut out,256-t.daylight)
     observed_center(mut out,day,phase,t)
     observed_south(mut out,day,t)
+    if ms>=MIRAGE_LAST && clip.left<=646 && clip.top<=420 && clip.right>528 && clip.bottom>296 {
+        guitar_site(mut out,day,ms,phase,t,sky)
+    }
     roller_at(mut out,ms,phase,t)
     sphere_parking(mut out,ms,t)
     coupe_evening(mut out,ms,t)
     aria_at(mut out,phase,ms,t)
     venue_traffic(mut out,ms,t)
     if clip.left<=976 && clip.top<=272 && clip.right>801 && clip.bottom>97 {sphere_player_cached(mut out,day,phase,t,leds,edition,visit,planets)}
+    if clip.left<894 && clip.right>812 && clip.top<593 && clip.bottom>526 &&
+            bellagio_chop(sky,ms) {bellagio_crests(mut out,day,sky,ms,t.daylight)}
     let age=show_age(t,ms)
     if age>0 && !above_lake(clip.bottom*2,sky) {lake_pass(mut out,age,t.daylight,sky,ms-age,0,0,lake,wave_time(phase))}
     if plate_weather {rain_light(mut out,sky,ms)}
@@ -92,7 +97,7 @@ fn view_coaches(mut coachview:CoachView,now:i64,phase:i64,t:VegasTime,rtc:Timeta
     let size=if n>0 {reconcile(mut fleet,original,estimates,n)} else {original}
     let _=glide_coaches(mut coachview,mut fleet,size,phase)
 }
-fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool,margin_day:[u32],margin_night:[u32],move map:South)->i32 needs {std.tasks.Tasks,Weather,Routes,Back,Monitor,Plate,Edge,Diary,Gst,std.sys.Stdio,std.sys.Fs,std.sys.Env} {
+fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool,margin_day:[u32],margin_night:[u32],move map:South,inq:std.sync.Channel<NoaaRequest>,outq:std.sync.Channel<NoaaReply>,serial:std.sync.Atomic<u64>,regional:bool)->i32 needs {std.tasks.Tasks,Weather,Routes,Back,Monitor,Plate,Edge,Diary,Gst,std.sys.Stdio,std.sys.Fs,std.sys.Env} {
     let rtc=rtc_load()
     let fd=lock_state()
     if fd== -2 {std.sys.Stdio.eprintln("City already has an active writer");return 2}
@@ -150,7 +155,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
             valley_ready(city.cache.south),west_ready(city.cache.south),summerlin_ready(city.cache.south))
         if city.pan.summerlin {
             city.ridges=ridge_load()
-            if ridge_ready(city.ridges) {city.lens.overview=region_load(city.ridges,city.cache.south.solar)}
+            if ridge_ready(city.ridges) {city.lens.overview=overview_load(city.ridges,city.cache.south.solar)}
             city.pan=regional_camera(city.memory,city.pan,ridge_ready(city.ridges))
         }
         Back.input(Back.surface(window),rim)
@@ -168,6 +173,10 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     if fd>=0 {
         std.sys.Stdio.eprintln("City history · restored ${resumed} · ${city.memory.samples.len()} samples · camera ${city.pan.x},${city.pan.y}")
     }
+    let archive=vegas_archive(online)
+    let grid=NoaaCache{}
+    let comparisons=vegas_comparisons(archive.book)
+    vegas_wash(mut city.ridges,city.pan.mountains && archive.public_replay)
     let live=initial_reports(online,city.dial)
     defer close_observations(mut live)
     let air=Vec.filled(262144,0u8)
@@ -176,11 +185,10 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     city.now=selected_time(wall,city.dial)
     city.phase=city.now
     let sky=if online {remembered_sky(city.memory,wall)} else {Conditions{}}
-    let first_sky=if current_clock(city.dial) {sky} else {Conditions{}}
-    city.level=conditions_light(vegas_date(city.now),first_sky)
-    // Prepare the same registered paths even when launch restores an outer crop.
+    let first=vegas_select(archive.book,archive.scans,city.pan,wall,city.now,city.dial,online,sky)
+    city.level=conditions_light(vegas_date(city.now),first.sky)
     mirror_build(mut city.cache.optics,city.cache.south,day,night)
-    window_observations(mut city,day,night,margin_day,margin_night,rtc,wall,sky,live)
+    window_selected(mut city,day,night,margin_day,margin_night,rtc,wall,first,live)
     mirror_report(city.cache.optics)
     live.flights.tracking=online
     let buffers=PicturePool{}
@@ -203,7 +211,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     defer Back.unref(clock)
     Back.begin(clock)
     defer Back.end(clock)
-    let data=Vec.filled(16384,0u8)
+    let data=Vec.filled(VEGAS_METAR_LIMIT+1,0u8)
     let req=Fetch{}
     defer stop_weather(mut req)
     let before=settled(sky)
@@ -251,12 +259,18 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         let monotonic=Back.now()/1000
         dial_wall(mut city.dial,real)
         let calendar=city.dial.calendar
-        let previous=city.dial.value
+        let previous=city.dial.replay+city.dial.value
         let held=city.dial.running
         clock_requests(time_queue,mut city.dial,monotonic,runtime,mut last_inode)
         if city.pan.summerlin && !city.pan.held && !city.dial.home {
-            let code=take_place(runtime,mut places,monotonic,city.pan.mountains)
-            if atlas_code(code) && code!=PLACE_VEGAS {
+            let code=take_place(runtime,mut places,monotonic,city.pan.mountains,archive.public_replay,city.ridges.flamingo_active)
+            if vegas_offered(code,comparisons) && vegas_replay(mut city,code,real,camera_ms) {
+                resume=atlas.input.mode!=0
+                planet_position(mut city.pan,mut city.lens,city.pan.x,city.pan.y,128)
+                stop_weather(mut req)
+                close_observations(mut live)
+                std.sys.Stdio.eprintln("Weather replay ${code} · ${city.pan.x},${city.pan.y} · return to current time with the normal reset")
+            } else if atlas_code(code) && code!=PLACE_VEGAS {
                 atlas_save(mut atlas,city.pan,city.lens)
                 if atlas_open(mut atlas,code) {
                     pad.active=false
@@ -302,25 +316,28 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         planet_keys(mut atlas,mut city,monotonic)
         release_motion(mut city.cache.join,city.dial,real,monotonic)
         let live_time=current_clock(city.dial)
-        let shifted=city.dial.notify && (previous!=city.dial.value || calendar!=city.dial.calendar || held)
+        let shifted=city.dial.notify && (previous!=city.dial.replay+city.dial.value || calendar!=city.dial.calendar || held)
         if shifted || city.dial.running {city.bus.last=0}
         if city.dial.notify {
-            let minutes=city.dial.value/60000
+            let offset=city.dial.replay+city.dial.value
+            let minutes=offset/60000
             let elapsed=(selected_time(real,city.dial)-real)/60000
             let when=vegas_date(selected_time(real,city.dial))
-            std.sys.Stdio.eprintln("City offset ${minutes} min · Vegas ${when.year}-${when.month}-${when.day} ${when.hour}:${when.minute} · UTC offset ${when.offset} min · elapsed ${elapsed} min · calendar ${city.dial.calendar} · offset ms ${city.dial.value}")
+            std.sys.Stdio.eprintln("City offset ${minutes} min · Vegas ${when.year}-${when.month}-${when.day} ${when.hour}:${when.minute} · UTC offset ${when.offset} min · elapsed ${elapsed} min · calendar ${city.dial.calendar} · offset ms ${offset}")
         }
         // The dial is sampled on every frame. Its origin belongs only
         // to the acceleration curve, never to the city or its schedules.
         city.now=selected_time(real,city.dial)
         city.phase=motion_time(real,city.dial,monotonic)
         let report=sky.at
-        if online {
-            weather_tick(mut req,mut data,mut sky,real)
+        if online && city.dial.replay==0 {
+            weather_tick(mut req,mut data,mut sky,mut live.recent,real)
             live_tick(mut live,mut air,mut arrivals,real,rtc)
         }
         if report!=sky.at {before=effective;changed=real}
         effective=soften(before,sky,real-changed)
+        noaa_update(mut grid,inq,outq,serial,archive.scans,real,city.now,city.dial,regional)
+        let selected=vegas_downloads(archive,grid.data,live.recent,city.pan,real,city.now,city.dial,online,effective)
         if atlas.input.mode!=0 {
             let arrived=planet_advance(mut atlas,camera_ms)
             let box=planet_window(atlas.input.pose.globe)
@@ -344,9 +361,9 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
             } else {
                 atlas.was_map=false
                 if box.near {
-                    window_layers(mut city,day,night,margin_day,margin_night,rtc,real,effective,live,false,valley_first_row(box))
+                    window_selected_layers(mut city,day,night,margin_day,margin_night,rtc,real,selected,live,false,valley_first_row(box))
                 }
-                let weather=if current_clock(city.dial) {effective} else {Conditions{}}
+                let weather=selected.sky
                 let produced=atlas_frame(mut atlas,survey,orders,edges,results,streets,threaded,parallel,city.now,city.phase,monotonic,box,city.lens.field,city.ridges.traffic,weather)
                 let .Some(n)=atlas_submission(produced,atlas_front,atlas.scene.keys) else {continue}
                 if deliver_picture(mut gpu,mut buffers,picture,builder,atlas.scene.pixels,atlas.scene.keys[..n])==0 {status=1;break}
@@ -354,7 +371,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
                 continue
             }
         }
-        window_observations(mut city,day,night,margin_day,margin_night,rtc,real,effective,live)
+        window_selected(mut city,day,night,margin_day,margin_night,rtc,real,selected,live)
         if !logged && live_time {
             let t=vegas_date(city.now)
             if show_age(t,city.now)>=0 {
@@ -376,11 +393,13 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         if was_gl && gpu.b==0 {std.sys.Stdio.eprintln("Continuing with memory textures")}
         // Update at most once per two-minute slot or after a finished
         // gesture. Keep FS work out of the interaction and first refresh.
-        if saving && atlas.flight.span==0 && !city.pan.held && city.pan.glide.total==0 && city.pan.x==city.pan.tx && city.pan.y==city.pan.ty && Back.now()/1000-city.pan.when>=1300 {
+        if saving && city.dial.replay==0 && atlas.flight.span==0 && !city.pan.held && city.pan.glide.total==0 && city.pan.x==city.pan.tx && city.pan.y==city.pan.ty && Back.now()/1000-city.pan.when>=1300 {
             let checkpoint=linux_checkpoint(city.pan)
             let moved=camera_moved(city.memory,checkpoint)
             if (moved || (live_time && real>=next_sample)) && real>=city.memory.epoch && (live_time || city.memory.epoch>0) {
-                if live_time {sample_city(mut city.memory,real,vegas_date(real),checkpoint,sky,city.bus.size)}
+                if live_time {
+                    sample_city(mut city.memory,real,vegas_date(real),checkpoint,vegas_ledger_sky(sky,real),city.bus.size)
+                }
                 else {
                     // Save only a camera change on the original timeline.
                     // Never persist synthetic times, drivers or visitors.
@@ -410,6 +429,33 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     std.sync.Channel.release(move streets.replies)
     status
 }
+
+// The optional gauge record belongs to the public weather replay only.
+// Loading a private report, switching off or losing the outer map clears it.
+fn vegas_wash(mut ridges:RidgeAtlas,enabled:bool) needs {std.sys.Fs} {
+    ridges.flamingo_active=false
+    ridges.flamingo=Vec.filled(0,0u8)
+    if !enabled {return}
+    let data=la_read("flamingo-wash.bin",FLAMINGO_BYTES)
+    if flamingo_valid(data) {
+        ridges.flamingo=move data
+        ridges.flamingo_active=true
+    }
+}
+
+// Keep local file access with the native hosts. Pure selection also
+// compiles in the browser and in the standalone offline checks.
+fn vegas_archive(enabled:bool)->VegasArchive needs {std.sys.Fs} {
+    let archive=VegasArchive{}
+    if !enabled {return archive}
+    let raw=la_read("regional-weather.csv",REGION_LIMIT)
+    if raw.len()==0 {raw=la_read("regional-replay.csv",REGION_REPLAY_BYTES)}
+    if raw.len()>0 && region_load(mut archive.book,raw) {archive.public_replay=region_public_replay(raw)}
+    let scans=la_read("regional-skies.bin",REGION_MAX_SCANS*REGION_SCAN_BYTES)
+    if region_scans_valid(scans) {archive.scans=move scans}
+    archive
+}
+
 fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now:i64,phase:i64,t:VegasTime,sky:Conditions,rtc:Timetable,pan:Pan,rooms:[RoomReturn],live:Observations,mut coachview:CoachView,mut pix:[u32],mut prev:[u64],mut tiles:u64,mut snapshot:ProjectionCache,mut sides:[u32])->i32 {
     if !snapshot.capturing {view_coaches(mut coachview,now,phase,t,rtc,live)}
     // The centered plate already fills the screen. For any shifted
@@ -427,8 +473,11 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
         let points=[Plane{};48]
         let count=flight_points(mut points,live.flights,now)
         let seen_far=district_view(mut view,mut pix,mut prev,mut tiles,mut snapshot,pan,conditions_light(t,sky),points,count,district,t,live.flights)
-        if pan.north && pan.y<0 {northwalk_overlay(mut pix,mut prev,mut tiles,pan,now,phase,t,snapshot.join)}
+        if pan.north && pan.y<0 {northwalk_overlay(mut pix,mut prev,mut tiles,pan,now,phase,t,snapshot.join,sky)}
+        circus_park(mut pix,mut prev,mut tiles,snapshot.south,pan,t,district)
+        shot_ride(mut pix,mut prev,mut tiles,snapshot.south,pan,t,district)
         plaza_watch(mut pix,mut prev,mut tiles,snapshot.south,pan,now,t)
+        apple_coaster(mut pix,mut prev,mut tiles,day,snapshot.south.dark,pan,t,district)
         if !snapshot.capturing {ascii_repaint(mut pix,prev,mut snapshot.fits)}
         return seen_far
     }
@@ -523,10 +572,19 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
         let _=project_cached(mut pix,view,mut prev,mut tiles,mut snapshot,pan.x,pan.y)
     }
     detector_home(mut pix,mut prev,mut tiles,pan,phase,join)
+    curb202_layer(mut pix,mut prev,mut tiles,day,pan,now,phase,t.daylight)
     scheduled_foreground(mut pix,mut prev,mut tiles,now,phase,t,pan.x,pan.y,sky,join,mut snapshot.outings)
     habitat_draw(mut pix,mut prev,mut tiles,day,pan,t,district,join)
-    if pan.north && pan.y<0 {northwalk_overlay(mut pix,mut prev,mut tiles,pan,now,phase,t,join)}
+    if pan.north && pan.y<0 {northwalk_overlay(mut pix,mut prev,mut tiles,pan,now,phase,t,join,sky)}
+    circus_park(mut pix,mut prev,mut tiles,snapshot.south,pan,t,district)
+    shot_ride(mut pix,mut prev,mut tiles,snapshot.south,pan,t,district)
     rider_overlay(mut pix,mut prev,mut tiles,pan,now,t,coachview,rtc,join)
+    linq_promenade(mut pix,mut prev,mut tiles,day,pan,t,district)
+    palazzo_arrival(mut pix,mut prev,mut tiles,day,pan,t,district)
+    treasure_cove(mut pix,mut prev,mut tiles,day,pan,t,district)
+    golf_range(mut pix,mut prev,mut tiles,day,pan,t,district)
+    grand_river(mut pix,mut prev,mut tiles,day,pan,t,district)
+    apple_coaster(mut pix,mut prev,mut tiles,day,snapshot.south.dark,pan,t,district)
     if !snapshot.capturing {ascii_repaint(mut pix,prev,mut snapshot.fits)}
     seen
 }

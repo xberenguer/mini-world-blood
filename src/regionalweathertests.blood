@@ -1,0 +1,77 @@
+namespace projector
+
+// Fictional rows exercise code paths without committing the working
+// station snapshots. Independent archive cross-checks live in tools/weather.
+test "Regional weather UTC limits and units are explicit" {
+    assert region_stamp("2024-02-05 21:56")==1707170160000
+    assert region_stamp("2023-02-29 12:15")==0
+    assert region_stamp("2024-02-29 12:15")>0
+    assert region_stamp("2024-02-05 24:01")==0
+    assert region_stamp("2024-02-05 21:60")==0
+    assert region_stamp("2024-02-05T21:56")==0
+    assert region_stamp("2024-02-05 21:5X")==0
+    assert region_number("1.25",0,200)==.Some(125)
+    assert region_number("M",0,200)==.Some(REGION_MISSING)
+    assert region_number("-1.2", -200,200)==.Some( -120)
+    for raw in ["","-","+",".2","-1.","2.000","4e3","9999999999","inf","nan"," 1"] {
+        assert region_number(raw, -200,200) is .None
+    }
+    assert region_index("ABC")==REGION_SITES
+    for i in 0u64..REGION_SITES {assert region_index(REGION_SOURCES[i].0)==i}
+}
+
+test "Regional reports retain a padded obscured ceiling without inventing cloud base" {
+    let (site,r)=region_row(b"DAG,2023-02-22 06:15,VV ,M,M,M,900.00,M,M,M,-RA,37.00,270.00,57.00,45.00,0.50,T")
+    let (same,s)=region_row(b"DAG,2023-02-22 06:15,VV,M,M,M,900.00,M,M,M,-RA,37.00,270.00,57.00,45.00,0.50,T")
+    assert site==region_index("DAG") && site==same && s==r
+    assert r.cloud==8 && r.ceiling==900 && r.base<0 && r.feet_visibility==2640
+    assert r.rain==80 && !r.dust && r.gust==57 && r.trace
+    let (bad,_)=region_row(b"DAG,2023-02-22 06:15,VV  ,M,M,M,900.00,M,M,M,-RA,37.00,270.00,57.00,45.00,0.50,T")
+    assert bad==REGION_SITES
+    let (_,dust)=region_row(b"LAS,2023-02-22 04:56,FEW,BKN,OVC,M,1600.00,3000.00,15000.00,M,BLDU,35.00,220.00,55.00,59.00,3.00,0.00")
+    assert dust.dust && dust.rain==0 && dust.knots==35 && dust.direction==220
+    assert dust.gust==55 && dust.feet_visibility==15840 && dust.ceiling==3000
+}
+
+test "Regional weather present conditions, layers, visibility and variable wind" {
+    let (id,r)=region_row(b"ONT,2025-07-03 04:45,FEW,BKN,OVC,M,200,800,8500,M,+TSRA BR,17,M,28,67.51,0.75,0.20")
+    assert id==region_index("ONT") && r.cloud==8 && r.base==200 && r.ceiling==800
+    assert r.direction== -1 && r.knots==17 && r.gust==28
+    assert r.rain==256 && r.thunder && r.fog==98 && r.snow==0
+    assert r.feet_visibility==3960 && r.tenths_f==675 && r.hundredths==20 && !r.trace
+    let (_,dry)=region_row(b"ONT,2025-07-03 04:55,CLR,M,M,M,M,M,M,M,M,0,0,M,64,10,0.21")
+    assert dry.rain==0 && dry.hundredths==21 && dry.knots==0 && dry.direction==0
+    let (_,snow)=region_row(b"L35,2025-01-02 20:03,BKN,M,M,M,500,M,M,M,-SN,M,M,M,29,0.50,T")
+    assert snow.snow==80 && snow.rain==0 && snow.knots== -1 && snow.trace
+    let (_,near)=region_row(b"VGT,2025-01-02 21:03,SCT,M,M,M,5500,M,M,M,VCTS VCSH,4,220,M,54,10,M")
+    assert !near.thunder && near.rain==0 && near.cloud==4
+}
+
+test "Regional weather replays are causal on unsorted reports and reject conflicting duplicates" {
+    let a=RegionReport{at:1707170000000,rain:170}
+    let b=RegionReport{at:a.at+600000}
+    let book=region_book()
+    assert region_add(mut book,0,b) && region_add(mut book,0,a)
+    assert region_add(mut book,0,a) && book.size==2
+    assert !region_add(mut book,0,RegionReport{at:a.at,snow:170})
+    assert region_latest(book,0,a.at-1).at==0
+    assert region_latest(book,0,b.at-1)==a
+    assert region_latest(book,0,b.at)==b
+    assert region_latest(book,0,b.at+REGION_TTL)==b
+    assert region_latest(book,0,b.at+REGION_TTL+1).at==0
+    assert region_latest(book,1,a.at).at==0
+    assert region_latest(book,REGION_SITES,a.at).at==0
+    assert region_latest(book,0,a.at)==a
+}
+
+test "Regional weather keeps a good download through truncation, malformed fields and wrong requests" {
+    let book=region_book()
+    let ok=b"station,valid,skyc1,skyc2,skyc3,skyc4,skyl1,skyl2,skyl3,skyl4,wxcodes,sknt,drct,gust,tmpf,vsby,p01i\r\nLAX,2025-04-12 06:30,BKN,M,M,M,1100,M,M,M,-DZ,8,110,M,55,5,M\r\n"
+    assert region_load(mut book,ok) && book.size==1
+    assert book.samples[0].rain==40
+    assert !region_load(mut book,ok[..ok.len()-4])
+    assert !region_load(mut book,b"too many requests")
+    assert !region_load(mut book,ok[1..])
+    assert !region_load(mut book,b"station,valid,skyc1,skyc2,skyc3,skyc4,skyl1,skyl2,skyl3,skyl4,wxcodes,sknt,drct,gust,tmpf,vsby,p01i\nLAX,2025-04-12 06:30,BKN,M,M,M,1100,M,M,M,RA,8,630,M,55,5,M")
+    assert book.size==1 && book.samples[0].rain==40
+}

@@ -1,0 +1,104 @@
+namespace projector
+
+test "Beltway FAST follows one westbound quarter only, with smooth entrance and recovery" {
+    let first=1707153300000i64
+    let last=1707154200000i64
+    for ms in [first-1,first,last,last+1,1707150150000,1798556400000] {
+        assert belt_fast_loss(ms)==0.0
+    }
+    for days in [ -28i64, -7,7,21,28,366] {
+        assert belt_fast_loss(first+450000+days*86400000)==0.0
+    }
+    for dt in [1i64,45000,89999,90000,450000] {
+        assert belt_fast_loss(first+dt)>0.0
+        assert belt_fast_loss(first+dt)==belt_fast_loss(last-dt)
+    }
+    assert belt_fast_loss(first+45000)==0.1425
+    assert belt_fast_loss(1707153750000)==0.285
+    let p=belt_sample(belt_line(belt_route(1),0.0,.None),BELT_FAST_METRE)
+    assert std.f64.abs(p.x-2518.65)<0.1 && std.f64.abs(p.y-1481.96)<0.1
+}
+
+test "Beltway FAST preserves both ends, airport branches, eastbound lanes and driver order" {
+    for lane in 0i32..4 {
+        let prev= -1.0f64
+        for j in 0i32..=3855 {
+            let s=j.to_f64()
+            let original=BeltMove{metres:s,brake:7}
+            let ramp=belt_fast_move(BeltMove{metres:s,branch:true,brake:22},lane,0.285)
+            assert ramp.branch && ramp.metres==s && ramp.brake==22
+            let dry=belt_fast_move(original,lane,0.0)
+            assert dry.metres==s && dry.brake==7
+            let hit=belt_fast_move(original,lane,0.285)
+            assert !hit.branch && hit.brake>=7 && hit.brake<=228
+            assert hit.metres-prev>0.71499 && hit.metres-prev<1.173
+            assert (hit.metres<1537.0)==(s<1537.0)
+            if lane<2 || j<=982 || j>=2092 {
+                assert hit.metres==s && hit.brake==7
+            } else {
+                if j>=1442 && j<=1632 {
+                    assert std.f64.abs(hit.metres-1537.0-(s-1537.0)*0.715)<0.00001
+                }
+                if j==1420 {assert hit.brake>195}
+                if j>=1537 {assert hit.brake==7}
+            }
+            prev=hit.metres
+        }
+    }
+}
+
+test "Beltway FAST slows existing tickets without overtaking or reversing on a fade" {
+    let usual=0i32
+    let near=0i32
+    for second in 0i64..=900 {
+        let now=BELT_FAST_START+1000*second
+        let clock=belt_clock(now)
+        let centre=now/BELT_SLOT
+        for lane in 2i32..4 {
+            let ahead=4000.0f64
+            for ticket in centre-23..=centre {
+                let at=belt_time(ticket,lane)
+                let trip=belt_trip(clock,ticket,lane,at)
+                if trip==0 {continue}
+                let pref=belt_preference(ticket*4+lane.to_i64())
+                let paint=auto_seed(ticket,480+lane)/100
+                let m=belt_position(lane,trip==2,now-at,paint,pref)
+                if m.metres<900.0 || m.metres>2200.0 || m.branch {continue}
+                let spot=belt_fast_move(m,lane,belt_fast_loss(now)).metres
+                assert ahead-spot>27.0
+                ahead=spot
+                let more=belt_position(lane,trip==2,now-at+100,paint,pref)
+                let next=belt_fast_move(more,lane,belt_fast_loss(now+100)).metres
+                assert next-spot>1.6 && next-spot<3.5
+                if second>=90 && second<810 {
+                    if std.f64.abs(m.metres-1537.0)<=65.0 {usual+=1}
+                    if std.f64.abs(spot-1537.0)<=65.0 {near+=1}
+                }
+            }
+        }
+    }
+    assert usual>700 && near*100>usual*136 && near*100<usual*144
+}
+
+test "Beltway FAST keeps the slowing traffic registered across a pan and rewind" {
+    let pan=valley_pan(3757,2132)
+    let shift=valley_pan(3973,1978)
+    let now=1707153494900i64
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(a.len(),0u32)
+    let marks=[0u64;832]
+    let count=belt_flow(mut a,mut marks,pan,now,220)
+    assert count>20
+    let _=belt_flow(mut b,mut marks[..0],shift,now,220)
+    for y in 0u64..755 {for x in 0u64..1172 {
+        assert a[y*1280+x+108]==b[(y+77)*1280+x]
+    }}
+    for i in 0u64..a.len() {
+        if a[i]!=0 {assert (marks[i/1280]&(1u64<<((i%1280)/20)))!=0}
+        b[i]=0
+    }
+    let _=belt_flow(mut b,mut marks[..0],pan,BELT_FAST_END,220)
+    for i in 0u64..a.len() {b[i]=0}
+    assert belt_flow(mut b,mut marks[..0],pan,now,220)==count
+    for i in 0u64..a.len() {assert a[i]==b[i]}
+}

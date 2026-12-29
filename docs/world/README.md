@@ -1,9 +1,19 @@
 # Earth and the first two cities
 
+**[Open Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · [Download Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/Earth.html) · [Weather replays](WEATHER.md)
+
+| February 5 at 21:56 UTC | February 12 at 21:56 UTC |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707170160000,35000000,-117000000,11700000,1"><img src="../gallery/weather-earth-storm.webp" alt="Storm over the eastern Pacific and Southern California at 21:56 UTC" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707774960000,35000000,-117000000,11700000,1"><img src="../gallery/weather-earth-clear.webp" alt="More of Southern California visible at the same hour one week later" width="100%"></a> |
+
 The camera holds a point on the ground. The sun moves with the selected
 UTC time. The first native globe uses the same 512 × 238 printable ASCII
 cells as the city. The controls below make reproducible stills without
 opening a window or moving the desktop.
+
+[Drive the connected road from the Las Vegas Strip to Los Angeles](DRIVE.md).
+The separate drive follows a single car through Jean, Primm and Cajon Pass,
+then along I-10 and US 101 to City Hall.
 
 ## Native checks
 
@@ -23,6 +33,10 @@ in signed millionths of a degree, then metres above the sphere. Each call
 replaces `earth.ppm` after verifying every glyph. In the examples the camera
 stays over Los Angeles from daylight into the night. Try either pole or the
 date line. A ray that misses the planet leaves the camera where it was.
+
+[Explore the passes offline](https://github.com/xberenguer/mini-world-blood/releases/download/weather-days-20261229/Regional.html).
+The [50 m relief survey](MOJAVERELIEF.md) shows gullies and ridges
+along the drive. Select Cajon, Halloran or Jean to compare slopes.
 
 The [regional view](MOJAVEPACK.md) uses UTM 11N easting, northing and
 metres per sample. Its [I-15 route](MOJAVEROAD.md) follows the centre of the
@@ -63,10 +77,14 @@ No local files, screenshots, survey grids or wallpaper bytes are in Git.
 The first fixed frames exercise the globe, poles, date line and regional
 view. At this milestone the global chart has one sample per eight arc minutes,
 about 15 km at the equator. Zooming into the chart alone cannot reveal streets.
-The [LA road and lighting survey](../../tools/terrain/LA_ROADS.md) and
-[Angels Flight](../la/ANGELSFLIGHT.md) register against City Hall. Next,
-connect the close survey, local buildings and the existing Las Vegas scene
-to the same camera and verify pan, transitions, time, restart and web parity.
+The [Los Angeles viewer](../la/README.md) adds three detailed districts
+and regional coverage. The [road and lighting survey](../../tools/terrain/LA_ROADS.md)
+and [Angels Flight](../la/ANGELSFLIGHT.md) register against City Hall.
+
+The public viewers have separate cameras. The [Linux wallpaper](DESKTOP.md)
+holds one geographic focus across the globe, the Mojave and both cities.
+Check pan, transitions, time, restart and web parity. At the southern
+Las Vegas boundary, repeat the [Jean road checks](JEAN.md#release-checks).
 
 Keep simulation, shading, geographic projection and the final glyph pass
 in shared Blood. Keep each viewer anchored until its user moves it. Share

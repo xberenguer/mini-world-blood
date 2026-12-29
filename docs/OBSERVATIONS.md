@@ -10,7 +10,7 @@ The [Mac reader](../src/macfeed.blood) polls three fixed HTTPS endpoints in live
 | --- | ---: | ---: | --- |
 | [adsb.fi](https://adsb.fi/) within 9 nautical miles of a fixed Las Vegas point | 5 s | 262,143 bytes | Interpolated tracks trail the clock by 18 s. Gaps fade and a packet older than 19.6 s cannot draw a track. |
 | [RTC Southern Nevada](https://www.rtcsnv.com/ways-to-travel/transit-services/for-developers/) GTFS Realtime trip updates | 35 s | 1,048,575 bytes | Positions between stops are estimates. Feed and trip timestamps must each be fresh within 90 s. |
-| [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/) KLAS METAR | 30 min | 16,383 bytes | Airport wind, cloud cover, rain and thunder expire after 90 min. |
+| [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/) KLAS, KHND, KVGT, KLSV and KBVU | 15 min | 262,143 bytes | The last 26 hours cover the rolling dial. Reports expire 90 minutes after observation. [Compare older dates](VEGASWEATHER.md#replay-a-storm). |
 
 The [adsb.fi terms](https://github.com/adsbfi/opendata#terms) allow personal, noncommercial use and require attribution. The Deuce needs the matching local [timetable](../DATA.md#transit). The same response also supplies [direct Terminal 1 forecasts](TERMINAL.md#live-timing-at-terminal-1) for the 108 and RED LINE using their built-in schedule. The **LV** menu counts near-term T1 calls separately from Deuce trip updates. Neither total measures vehicles in view. A fresh header can have zero matches.
 
@@ -34,7 +34,14 @@ On a shared Apple silicon machine, two release passes measured CPU time inside `
 
 ## Data handling
 
-Each session uses an [ephemeral configuration](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/ephemeral) with the URL cache, cookie storage and credential storage disabled. Requests use fixed Las Vegas coordinates and an application user agent. The services see the requesting IP address. The project saves no response files, aircraft identifiers or credentials.
+[Regional rain and cloud scans](VEGASWEATHER.md#compare-live-and-historical-noaa-readings)
+use a separate Blood worker and the system HTTPS client. It reads a
+fixed grid for the selected time. The NOAA archive host can see the IP
+address and requested UTC interval. Panning sends no location. The
+worker retains at most one valid downloaded grid for the selected clock.
+Its transfers do not run on the main queue.
+
+Each airport, bus and aircraft session uses an [ephemeral configuration](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/ephemeral) with the URL cache, cookie storage and credential storage disabled. Requests use fixed Las Vegas coordinates and an application user agent. The services see the requesting IP address. The project saves no response files, aircraft identifiers or credentials.
 
 One request per source can run at a time. Foundation delivers chunks on the main queue while network I/O proceeds asynchronously. The delegate checks the final URL and HTTP status, bounds the accumulated bytes even without a declared content length and discards incomplete responses. Foundation may follow a redirect. A changed final URL cannot publish a sample.
 

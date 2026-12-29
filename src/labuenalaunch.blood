@@ -1,0 +1,106 @@
+namespace projector
+
+// Only the daily uptime reports from February 7–13 support a moving
+// train. One illustrated dispatch every 135 seconds leaves 73 to load.
+priv fn buena_launch(day:BuenaDay,ms:i64)->i32 {
+    if ms<1707332400000 || ms>=1707876000000 {return -1}
+    buena_depart(day,116000,135000,62000)
+}
+
+// Hermite distance interpolation preserves speed through each survey
+// point. The hydraulic launch reaches 82 mph after 2.3 seconds. The
+// banked curves trade speed for height, then the straight slows the
+// train to a crawl around the final bend and into the covered station.
+priv fn buena_distance(age:i32)->f64 {
+    if age<=0 {return 0.0}
+    if age>=62000 {return 65051.0}
+    let i=0u64
+    let j=119u64
+    while j-i>1 {
+        let k=(i+j)/2
+        if BUENA_LINE[k].4.to_i32()<=age {i=k} else {j=k}
+    }
+    let a=BUENA_LINE[i]
+    let b=BUENA_LINE[j]
+    let span=(b.4-a.4).to_f64()
+    let u=(age-a.4.to_i32()).to_f64()/span
+    let rate=(1.0-u)*a.5.to_f64()-u*b.5.to_f64()
+    a.3.to_f64()+(b.3-a.3).to_f64()*u*u*(3.0-2.0*u)+span*0.001*u*(1.0-u)*rate
+}
+
+priv fn buena_rail_point(v:LaView,i:u64)->MapPin {
+    let a=BUENA_LINE[i]
+    la_xy(v,22000.0+a.0.to_f64()*0.01, -23300.0+a.1.to_f64()*0.01,a.2.to_f64()*0.01)
+}
+
+priv fn buena_wheel(v:LaView,cm:f64)->(MapPin,u64) {
+    let s=if cm<0.0 {cm+65051.0} else {cm}
+    let i=0u64
+    let j=119u64
+    while j-i>1 {
+        let k=(i+j)/2
+        if BUENA_LINE[k].3.to_f64()<=s {i=k} else {j=k}
+    }
+    let f=(s-BUENA_LINE[i].3.to_f64())/(BUENA_LINE[j].3-BUENA_LINE[i].3).to_f64()
+    let a=buena_rail_point(v,i)
+    let b=buena_rail_point(v,j)
+    (MapPin{x:a.x+f*(b.x-a.x),y:a.y+f*(b.y-a.y)},i)
+}
+
+// Tilt the body with the ascent. On the near vertical the principal
+// direction in plan is still the westbound launch or eastbound return.
+priv fn buena_normal(v:LaView,i:u64)->MapPin {
+    let a=BUENA_LINE[i]
+    let b=BUENA_LINE[i+1]
+    let de=b.0.to_f64()-a.0.to_f64()
+    let dn=b.1.to_f64()-a.1.to_f64()
+    let dh=b.2.to_f64()-a.2.to_f64()
+    let run=std.f64.sqrt(de*de+dn*dn)
+    let span=std.f64.sqrt(run*run+dh*dh)
+    let vertical=run/span
+    if run<135.0 && i>=12 && i<=32 {
+        de=if i<22 { -135.0f64} else {135.0}
+        run=std.f64.sqrt(de*de+dn*dn)
+    }
+    let e= -de*dh/(run*span)
+    let n= -dn*dh/(run*span)
+    MapPin{x:v.zoom*(0.277079*e-0.267761*n),
+        y: -v.zoom*(0.186376*e+0.195327*n+0.2725*vertical)}
+}
+
+// Project both ends of each car independently. A rear car can be on
+// the climb while the nose is already heading down the other side.
+priv fn buena_train(mut g:[u32],d:[u16],v:LaView,l:BasinLight,age:i32) {
+    if age<0 || age>=62000 {return}
+    let front=buena_distance(age)
+    let z=v.zoom
+    let plum=sun_pixel(0x7625bb,0x63227e,l.sky)
+    let cap=sun_pixel(0xffec97,0xf39c47,l.sky)
+    let trim=sun_pixel(0xf5e3ff,0xc193e3,l.sky)
+    let shade=sun_pixel(0x251823,0x121321,l.sky)
+    for j in 0i32..5 {
+        let head=front-306.0*(4-j).to_f64()
+        let (a,i)=buena_wheel(v,head-279.0)
+        let (b,k)=buena_wheel(v,head)
+        let below=std.num.max(buena_rail_clearance(i),buena_rail_clearance(k))
+        la_brush_above(mut g,d,v,a,b,z*1.66,shade,256,false,below)
+        let u=buena_normal(v,i)
+        let w=buena_normal(v,k)
+        let top=MapPin{x:a.x+u.x*1.22,y:a.y+u.y*1.22}
+        let end=MapPin{x:b.x+w.x*1.22,y:b.y+w.y*1.22}
+        la_brush_above(mut g,d,v,top,end,z*1.37,plum,256,false,below)
+        la_brush_above(mut g,d,v,MapPin{x:top.x+u.x,y:top.y+u.y},MapPin{x:end.x+w.x,y:end.y+w.y},
+            z*0.64,if j==4 {cap} else {trim},249,false,below)
+    }
+    // Short nearer spans hide the cars at the projected crossings.
+    if front>=BUENA_LINE[30].3.to_f64() && front<BUENA_LINE[37].3.to_f64()+1503.0 {buena_span(mut g,d,v,l,81,87)}
+    if front>=BUENA_LINE[35].3.to_f64() && front<BUENA_LINE[40].3.to_f64()+1503.0 {buena_span(mut g,d,v,l,12,16)}
+    if front>=BUENA_LINE[39].3.to_f64() && front<BUENA_LINE[44].3.to_f64()+1503.0 {buena_span(mut g,d,v,l,72,76)}
+    if front>=BUENA_LINE[79].3.to_f64() && front<BUENA_LINE[84].3.to_f64()+1503.0 {buena_span(mut g,d,v,l,10,15)}
+    if front>=BUENA_LINE[93].3.to_f64() && front<BUENA_LINE[101].3.to_f64()+1503.0 {
+        buena_span(mut g,d,v,l,16,20)
+        buena_span(mut g,d,v,l,26,30)
+    }
+    if front>=BUENA_LINE[97].3.to_f64() && front<BUENA_LINE[103].3.to_f64()+1503.0 {buena_span(mut g,d,v,l,69,73)}
+    if front>=BUENA_LINE[103].3.to_f64() && front<BUENA_LINE[108].3.to_f64()+1503.0 {buena_span(mut g,d,v,l,46,51)}
+}

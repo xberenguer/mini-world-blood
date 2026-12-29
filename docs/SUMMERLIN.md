@@ -10,6 +10,8 @@ See [Desert Shores from the water](SHORES.md) for the lagoon, seasonal park hour
 
 The [Park Centre Drive parade](PARADE.md) passes below the ballpark on nine evenings in late 2026.
 
+[Watch the Sahara Express](WILLOWSX.md) serve the two curbs at Blue Willow Lane near Howling Coyote.
+
 ## Night exposure
 
 The [radiance table](../src/summerlinlight.blood) adds 770 medians at 15 arcsecond spacing to the 2,553 used by the preceding regions. These are [VIIRS nighttime light measurements](https://eogdata.mines.edu/products/vnl/) from the Earth Observation Group at the Colorado School of Mines, via [Esri NighttimeLightsMDNB](https://di-lawimagery1.img.arcgis.com/arcgis/rest/services/NighttimeLightsMDNB/ImageServer). The source data are [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The simulation interpolates the rounded medians and sets the local exposure separately from vehicle lights, street lamps and building details.

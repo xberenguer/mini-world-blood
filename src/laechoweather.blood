@@ -1,0 +1,137 @@
+namespace projector
+
+// Local rain is a fraction, wind points downwind in metres per second.
+// Bit 0 is the most recent four-minute slot. Missing observations leave
+// the original replay intact. See docs/la/ECHOPARK.md.
+@derive(Copy)
+struct EchoWeather {
+    rain:f64=0.0,east:f64=0.0,north:f64=0.0,holds:u16=0
+}
+
+fn echo_weather(rain:f64,east:f64,north:f64,holds:u16)->EchoWeather {
+    if !std.f64.is_finite(rain) || rain<=0.0 {return EchoWeather{}}
+    let wet=std.f64.min(rain,1.0)
+    let mask=holds&16383
+    if !std.f64.is_finite(east) || !std.f64.is_finite(north) ||
+            std.f64.abs(east)>150.0 || std.f64.abs(north)>150.0 {
+        return EchoWeather{rain:wet,holds:mask}
+    }
+    EchoWeather{rain:wet,east:east,north:north,holds:mask}
+}
+
+// The operator gives a wind threshold above 15 mph. Applying it to
+// rain-time reports near the park is an estimate of missed launches.
+fn echo_wind_hold(rain:f64,metres_per_second:f64)->bool {
+    std.f64.is_finite(rain) && rain>0.0 && std.f64.is_finite(metres_per_second) &&
+        metres_per_second>6.7056 && metres_per_second<=150.0
+}
+
+// At most 14 earlier launches can remain on the water. The host can
+// cache their decisions by absolute start time. A zero result never
+// needs a station lookup, even on the other side of a closed season.
+fn echo_launch(v:LaView,now:i64,age:i32)->i64 {
+    if age<0 || age>=14 || v.zoom<0.35 || !echo_visible(v) || now<0 || now>253402300799999 {return 0}
+    let h=echo_hours(la_date(now),now)
+    let slot=(h.ms-ECHO_START)/ECHO_SLOT-age
+    if echo_ticket(h,slot)<0 {return 0}
+    now-(h.ms-ECHO_START-slot*ECHO_SLOT).to_i64()
+}
+
+// A bounded response to the sustained wind keeps airborne droplets
+// near this 24.6 m plume. Project the vector once, then apply a smooth
+// acceleration downwind. The age is in seconds since leaving the jet.
+priv fn echo_drift(v:LaView,w:EchoWeather)->MapPin {
+    let speed=std.f64.sqrt(w.east*w.east+w.north*w.north)
+    if speed<0.5 {return MapPin{}}
+    let scale=v.zoom*4.75/std.f64.max(speed,4.75)
+    MapPin{x:scale*(0.277079*w.east-0.267761*w.north),
+        y: -scale*(0.186376*w.east+0.195327*w.north)}
+}
+
+priv fn echo_air(p:MapPin,wind:MapPin,age:f64)->MapPin {
+    let time=age*age/(4.8+age)
+    echo_offset(p,wind.x*time,wind.y*time)
+}
+
+// A small cluster of rain impacts. The foreshortened rim brightens
+// towards the sky and fades inward. No drawing outside this footprint.
+priv fn echo_ripple(mut g:[u32],d:[u16],p:MapPin,z:f64,age:f64,bright:u32,dark:u32,power:f64) {
+    let radius=(0.18+0.93*age)*0.385*z
+    let width=std.f64.max(0.66,0.053*z)
+    let outer=radius+width
+    if p.x< -outer || p.x>=1280.0+outer || p.y< -outer || p.y>=832.0+outer {return}
+    let x0=std.f64.max(0.0,p.x-outer).to_i32()
+    let x1=std.f64.min(1280.0,p.x+outer+1.0).to_i32()
+    let y0=std.f64.max(0.0,p.y-outer*0.70).to_i32()
+    let y1=std.f64.min(832.0,p.y+outer*0.70+1.0).to_i32()
+    let alpha=power*std.f64.min(1.0,age*9.0)*(1.0-age*age)
+    for y in y0..y1 {
+        let b=(y.to_f64()-p.y)/0.70
+        for x in x0..x1 {
+            let a=x.to_f64()-p.x
+            let edge=1.0-std.f64.abs(std.f64.sqrt(a*a+b*b)-radius)/width
+            if edge<=0.0 {continue}
+            let i=(y*1280+x).to_u64()
+            if d[i]!=0 {continue}
+            let color=if b>0.0 {bright} else {dark}
+            let shine=if a+b>0.0 {1.0} else {0.64}
+            g[i]=twilight(color,g[i],(alpha*edge*shine).to_u32())
+        }
+    }
+}
+
+priv fn echo_showers(mut g:[u32],d:[u16],v:LaView,l:BasinLight,now:i64,rain:f64,lotus:bool) {
+    if rain<=0.0 || v.zoom<1.6 {return}
+    // Open water cells, derived from the registered OpenStreetMap
+    // lake and island in laechomap. North, west, number of 8 m squares.
+    // Each square clears the shore by 2.8 m and pier axes by 4.2 m.
+    let spans=[
+        1872i16,-1592,2,1880,-1608,4,1888,-1624,6,1896,-1632,6,1904,-1640,7,
+        1912,-1648,8,1920,-1656,9,1928,-1656,9,1936,-1656,9,1944,-1656,9,
+        1952,-1656,8,1960,-1656,8,1968,-1656,8,1976,-1656,9,1984,-1656,9,
+        1992,-1656,9,2000,-1656,9,2008,-1656,9,2016,-1664,11,2024,-1664,11,
+        2032,-1664,11,2040,-1664,11,2048,-1664,11,2056,-1664,11,2064,-1664,11,
+        2072,-1664,11,2080,-1664,11,2088,-1664,11,2096,-1664,11,2104,-1672,12,
+        2112,-1672,12,2120,-1672,12,2128,-1672,13,2136,-1672,13,2144,-1672,13,
+        2152,-1672,13,2160,-1672,13,2168,-1680,14,2176,-1680,14,2184,-1672,14,
+        2192,-1672,12,2200,-1672,12,2208,-1672,13,2216,-1672,13,2224,-1672,15,
+        2232,-1672,15,2240,-1672,16,2248,-1664,15,2256,-1664,17,2264,-1664,18,
+        2272,-1664,10,2272,-1536,4,2280,-1664,4,2280,-1608,3,2280,-1536,5,
+        2288,-1672,5,2288,-1600,2,2288,-1512,3,2296,-1672,4,2296,-1600,2,
+        2296,-1504,2,2304,-1672,4,2304,-1600,4,2304,-1504,3,2312,-1672,4,
+        2312,-1592,4,2312,-1504,3,2320,-1672,3,2320,-1576,2,2320,-1504,3,
+        2328,-1672,3,2328,-1504,3,2336,-1672,2,2336,-1552,1,2336,-1504,2,
+        2344,-1672,2,2344,-1552,2,2344,-1512,3,2352,-1672,2,2352,-1544,6,
+        2360,-1672,1,2360,-1536,4,2368,-1672,1,2376,-1672,1,2384,-1672,1
+    ]
+    let bright=sun_pixel(0xd8fbf6,0x84c8e7,l.sky)
+    let dark=sun_pixel(0x174749,0x071929,l.sky)
+    let power=std.f64.min(1.0,v.zoom*0.37)*std.f64.min(1.0,5.0*rain)*(118.0+96.0*rain)
+    let pad=3.3*v.zoom+1.0
+    for i in 0u64..spans.len()/3 {
+        let n=spans[3*i].to_i32()
+        let start=spans[3*i+1].to_i32()
+        // Keep the seasonal lotus bed in front of the water.
+        if lotus && n>=2296 && start< -1632 {continue}
+        let count=spans[3*i+2].to_i32()
+        for j in 0i32..count {
+            let e=start+8*j
+            let p=la_xy(v,(e+4).to_f64(),(n+4).to_f64(),0.0)
+            if p.x< -pad || p.x>=1280.0+pad || p.y< -pad || p.y>=832.0+pad {continue}
+            for k in 0i32..3 {
+                let seed=grain(e+k,n)
+                let density=std.f64.clamp(3.0*rain-(seed%101).to_f64()/101.0-k.to_f64()+0.50,0.0,1.0)
+                if density<=0.0 {continue}
+                let duration=760i64+(seed%369).to_i64()
+                let clock=now+seed.to_i64()
+                let epoch=(clock/duration%65536).to_i32()
+                let age=(clock%duration).to_f64()/duration.to_f64()
+                let x=grain(seed,epoch)
+                let y=grain(epoch,seed)
+                let q=la_xy(v,e.to_f64()+0.44+7.12*x.to_f64()/65536.0,
+                    n.to_f64()+0.44+7.12*y.to_f64()/65536.0,0.0)
+                echo_ripple(mut g,d,q,v.zoom,age,bright,dark,power*density)
+            }
+        }
+    }
+}

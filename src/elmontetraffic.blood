@@ -1,0 +1,94 @@
+namespace projector
+
+// Local 2024 Caltrans reference section, PM 27.963 to 28.673.
+// Use the LA viewer's hourly model and representative fraction for
+// an illustrative stream. No measured split by lane, storm effect,
+// speed or lane closure is implied. See docs/world/ELMONTE.md.
+priv fn monte_count(h:RimHour,west:bool)->i64 {
+    let path=LaHighway{id:if west {28i64} else {29},daily:229000,peak:13900}
+    (la_highway_count(path,h)+4)/8
+}
+
+// Tickets are timed at the perpendicular across each roadway. Keep
+// jitter inside the admission slot to preserve headway over seams.
+priv fn monte_ticket(h:RimHour,n:i64,j:i64,west:bool)->RimPass {
+    let key=h.key*4096+j*2+(if west {0i64} else {1})
+    let slot=3600000*j/n
+    let width=3600000*(j+1)/n-slot
+    let phase=200000+auto_seed(key,553)*3/5
+    let stamp=h.key*3600000+slot+width*phase.to_i64()/1000000
+    RimPass{ticket:key,stamp:stamp,paint:auto_seed(key,923)/100}
+}
+
+priv fn monte_stream(mut cars:[TripPass],v:LaView,ms:i64,west:bool)->u64 {
+    if !monte_visible(v) || ms<3600000 {return 0}
+    let speed=if west {25.0f64} else {24.0}
+    let fade=roof_curve((v.zoom-0.8)/1.15)
+    let next=0u64
+    for k in (ms-26000)/3600000..=(ms+26000)/3600000 {
+        let hour=rim_hour(k)
+        let n=monte_count(hour,west)
+        let age=ms-k*3600000
+        let first=std.num.max(0i64,(age-26000)*n/3600000-1)
+        let last=std.num.min(n,(age+26000)*n/3600000+1)
+        for j in first..last {
+            let pass=monte_ticket(hour,n,j,west)
+            let s=(ms-pass.stamp).to_f64()*0.001*speed
+            let alpha=std.f64.round(256.0*fade*roof_curve((580.0-std.f64.abs(s))/146.0)).to_i32()
+            if alpha<=0 {continue}
+            let outer=west && auto_seed(pass.ticket,163)<470000
+            let p=monte_lane(west,s,outer)
+            let q=la_xy(v,p.x,p.y,0.0)
+            if !grand_in(q,7.0*v.zoom+2.0) {continue}
+            let a=monte_lane(west,s-3.5,outer)
+            let b=monte_lane(west,s+3.5,outer)
+            let de=b.x-a.x
+            let dn=b.y-a.y
+            let length=std.f64.sqrt(de*de+dn*dn)
+            if next>=cars.len() {return next}
+            cars[next]=TripPass{ground:p,de:de/length,dn:dn/length,alpha:alpha,at:s,speed:speed,
+                depth:q.y,seed:auto_seed(pass.ticket,625)}
+            next+=1
+        }
+    }
+    next
+}
+
+priv fn monte_la(mut g:[u32],d:[u16],v:LaView,ms:i64,day:i32,wet:LaWetness) {
+    if !monte_visible(v) {return}
+    let cars=[TripPass{};18]
+    for west in [true,false] {
+        let n=monte_stream(mut cars,v,ms,west)
+        for i in 0u64..n {
+            let car=cars[i]
+            let pin=LaVehiclePin{east:car.ground.x,north:car.ground.y,de:car.de,dn:car.dn}
+            let pass=RimPass{ticket:car.seed.to_i64(),paint:car.seed/100}
+            let wake=LaWetTrack{ms:ms,speed:car.speed,wet:wet}
+            let _=la_vehicle_weather(mut g,d,[],v,pin,pass,1,day,0,car.alpha.to_f64()/256.0,wake)
+        }
+    }
+}
+
+priv fn monte_drive(mut g:[u32],v:LaView,ms:i64,light:BasinLight,weather:TripRain,readings:[u8]) {
+    if !monte_visible(v) {return}
+    // Drive already has an eastbound inside stream. Reuse it below.
+    let cars=[TripPass{};18]
+    let n=monte_stream(mut cars,v,ms,true)
+    for i in 0u64..n {
+        let air=trip_local_rain(weather,readings,cars[i].ground)
+        trip_traffic_ground(mut g,v,cars[i],light,ms,air)
+    }
+    for i in 0u64..n {trip_neighbor(mut g,v,cars[i],light)}
+}
+
+// TRS1 combines the eastbound managed lane with the through highway.
+// Follow its usual left-lane tickets on the measured alignment, keeping
+// the clock, both axles and all adjacent vehicles on the same schedule.
+priv fn monte_east_axle(at:f64,q:TripMatch)->TripMatch {
+    let s=at-18981.77
+    if q.fade<=0.0 || std.f64.abs(s)>=600.0 {return q}
+    let p=monte_lane(false,s,false)
+    let blend=roof_curve((600.0-std.f64.abs(s))/194.0)
+    let hit=MapPin{x:ridge_lerp(q.ground.x,p.x,blend),y:ridge_lerp(q.ground.y,p.y,blend)}
+    TripMatch{ground:hit,fade:q.fade,shift:q.shift}
+}
