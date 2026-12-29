@@ -64,10 +64,13 @@ fn boulevard_quota(group:i64,lane:i32,forced:i32,mut hours:[DispatchHour])->i32 
 }
 
 fn boulevard_primary(group:i64,lane:i32,forced:i32,local:FirstLight,other:FirstLight,mut hours:[DispatchHour])->i32 {
+    dated_boulevard_primary(group,lane,forced,local,other,mut hours,0)
+}
+fn dated_boulevard_primary(group:i64,lane:i32,forced:i32,local:FirstLight,other:FirstLight,mut hours:[DispatchHour],delta:i64)->i32 {
     let first=driver_ticket(group*BOULEVARD_GROUP,lane)
     let accepted=0i32
     for i in 0i64..16 {
-        let trip=driver_trip(first+i,lane,local,other,forced,mut hours)
+        let trip=gated_trip(first+i,lane,local,other,forced,mut hours,delta)
         if trip.id!=0 {accepted+=1}
     }
     accepted
@@ -86,7 +89,9 @@ struct BoulevardTrip {
     first:u64=0,last:u64=0
 }
 struct BoulevardCache {
-    group:i64= -1,forced:i32= -2
+    // The same motion group can straddle different selected dates.
+    // Key both the linked subtraction and the added starts by their offset.
+    group:i64= -1,forced:i32= -2,gate_delta:i64=0
     road:BoulevardRoad=BoulevardRoad{}
     trips:Vec<BoulevardTrip>=Vec.with_capacity<BoulevardTrip>(0)
     holds:Vec<BoulevardHold>=Vec.with_capacity<BoulevardHold>(0)
@@ -129,11 +134,12 @@ fn boulevard_hold(mut holds:Vec<BoulevardHold>,first:u64,at:i32,origin:i64) {
 // a 46 s Sands split. Headways and 8.6-9.1 m parked pitches are model
 // parameters, not measured discharge rates.
 fn boulevard_follow(mut holds:Vec<BoulevardHold>,gates:[BoulevardGate],lead:BoulevardTrip,
-        trip:BoulevardTrip,frontage:i32,mut merge:i64,mut cycles:[BoulevardCycle])->BoulevardTrip {
+        trip:BoulevardTrip,frontage:i32,mut merge:i64,mut cycles:[BoulevardCycle],delta:i64)->BoulevardTrip {
     let car=trip
     car.first=holds.len()
     let i=lead.first
     let origin=car.start
+    let entry=car.start+delta
     let draw=auto_seed(car.start,car.id)
     let pitch=690+draw%36
     let gap=(if car.lane==0 {1320i64} else {1175})+(draw/36%55).to_i64()
@@ -143,8 +149,8 @@ fn boulevard_follow(mut holds:Vec<BoulevardHold>,gates:[BoulevardGate],lead:Boul
         // five minutes in advance. Hold 95 m upstream of
         // the usual line (20.35 samples of lateral approach plus both
         // body ends), then fit the entire pocket inside through green.
-        let turn=car.lane==0 && gate.signal==11 && car.start>=FASHION_DETOUR-300000 &&
-            car.start<FASHION_CLOSING
+        let turn=car.lane==0 && gate.signal==11 && entry>=FASHION_DETOUR-300000 &&
+            entry<FASHION_CLOSING
         let setback=if turn {7600i32} else {0}
         let line=gate.at-setback
         // Leave room for the intersection, trailing half-body and ramp.
@@ -183,7 +189,11 @@ fn boulevard_follow(mut holds:Vec<BoulevardHold>,gates:[BoulevardGate],lead:Boul
 // alternate tickets can fan out where a fourth through rank exists,
 // then rejoin without a duplicate, a disappearing car or a coach slot.
 fn boulevard_book(mut cache:BoulevardCache,path:[i32],group:i64,forced:i32) {
-    if cache.group==group && cache.forced==forced {return}
+    dated_boulevard_book(mut cache,path,group,forced,0)
+}
+fn dated_boulevard_book(mut cache:BoulevardCache,path:[i32],group:i64,forced:i32,delta:i64) {
+    if cache.group==group && cache.forced==forced && cache.gate_delta==delta {return}
+    cache.gate_delta=delta
     cache.group=group
     cache.forced=forced
     cache.trips.truncate(0)
@@ -202,7 +212,9 @@ fn boulevard_book(mut cache:BoulevardCache,path:[i32],group:i64,forced:i32) {
         for batch in std.num.max(0i64,group-16)..=group {
             let t=batch*BOULEVARD_GROUP
             let demand=boulevard_quota(batch,lane,forced,mut hours)
-            let n=demand-boulevard_primary(batch,lane,forced,local,other,mut hours)
+            // Demand, identity, green phases and queue ages use motion.
+            // Only eligibility moves, for both the subtracted and added trips.
+            let n=demand-dated_boulevard_primary(batch,lane,forced,local,other,mut hours,delta)
             if n<=0 {continue}
             let seed=auto_seed(batch,500+lane)
             for j in 0i32..n {
@@ -212,12 +224,12 @@ fn boulevard_book(mut cache:BoulevardCache,path:[i32],group:i64,forced:i32) {
                 let shift=std.num.clamp(240+auto_seed(batch,id)%520,
                     if j==0 {350} else {240},if j==n-1 {650} else {759})
                 let start=t+((1000*j+shift)*150/n).to_i64()
-                if strip_diversion(dispatch_clock(mut hours,start),id) {continue}
+                if strip_diversion(dispatch_clock(mut hours,start+delta),id) {continue}
                 let track=(j+seed)%2
                 let rank=if track==0 {1i32} else {2+(j/2+seed/2)%2}
                 let slot=track.to_u64()
                 let car=boulevard_follow(mut cache.holds,cache.road.gates[base..base+6],leads[slot],
-                    BoulevardTrip{start:start,id:id,lane:lane,rank:rank},cache.road.at[32],mut merge,mut cycles)
+                    BoulevardTrip{start:start,id:id,lane:lane,rank:rank},cache.road.at[32],mut merge,mut cycles,delta)
                 leads[slot]=car
                 if car.finish+cache.road.at[52].to_i64()+10000>group*BOULEVARD_GROUP {
                     cache.trips.push(car)

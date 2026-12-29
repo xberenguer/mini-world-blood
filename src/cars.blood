@@ -412,13 +412,17 @@ fn clipped_lane(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offs
     clipped_batch(mut buf,ms,day,forced,path,lane,offset,mut log,mut rows,mut sides,false,clip,false)
 }
 fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offset:f64,mut log:TrafficHistory,mut rows:[Reservation],mut sides:[u32],north:bool,clip:PlateClip,curb_reserved:bool) {
+    dated_batch(mut buf,ms,day,forced,path,lane,offset,mut log,mut rows,mut sides,north,clip,curb_reserved,ms)
+}
+fn dated_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offset:f64,mut log:TrafficHistory,mut rows:[Reservation],mut sides:[u32],north:bool,clip:PlateClip,curb_reserved:bool,selected:i64) {
     if ms== -1 {
         if lane%2==0 && lane!=4 {curb_lamps(mut buf,path,lane)}
         return
     }
     let pace=lane_pace(lane)
     let headway=3600000/lane_slots(lane)
-    let visible=if lane<2 || lane>=12 {service_fade(ms,false)} else {256}
+    let delta=strip_gate_delta(selected,ms,lane)
+    let visible=if lane<2 || lane>=12 {service_fade(selected,false)} else {256}
     let reverse=lane%2==1
     let n=path.len()/3
     let times=[0i32;64]
@@ -439,7 +443,7 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
     }
     let duration=times[n-1]
     let frontage=bellagio_frontage(mut buf,ms,lane,path,times)
-    let gate=lane_gate(ms,lane,path,times)
+    let gate=replay_lane_gate(selected,ms,lane,path,times)
     if gate.work.origin!=0 {work_lamps(mut buf,gate,path,ms,lane,offset)}
     for j in 1u64..(n-1) {
         let k=if reverse {n-1-j} else {j}
@@ -499,9 +503,9 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
     // counts. A raw snapshot has no authority to clear the curb.
     let site=lane==0 && n==53 && path[17]==11 && gates[1]==36342 && offset==strip_car_offset()
     let central=lane<2 && n==53 && path[0]==494 && path[1]== -8 && offset==strip_car_offset()
-    let veto=site && fashion_cache_veto(ms,curb_reserved)
+    let veto=site && fashion_cache_veto(selected,curb_reserved)
     let reuse=cache && rows[base].coach_veto==veto && rows[base].batch==newest && rows[base].batch_hour==forced &&
-        (!preview || rows[base].north)
+        rows[base+(newest%192).to_u64()].gate_delta==delta && (!preview || rows[base].north)
     let hours=[DispatchHour{};41]
     let local=FirstLight{at:gates[0],signal:green[0]}
     // Only an invalidated batch asks for a new booking. In particular
@@ -536,8 +540,8 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
         let ticket=newest-(count-1-slot).to_i64()
         let index=if cache {base+(ticket%192).to_u64()} else {0u64}
         let trip=if reuse {rows[index].trip}
-            else if cache {booking(ticket,lane,local,opposite,forced,mut hours,mut rows)}
-            else {driver_trip(ticket,lane,local,opposite,forced,mut hours)}
+            else if cache {gated_booking(ticket,lane,local,opposite,forced,mut hours,mut rows,delta)}
+            else {gated_trip(ticket,lane,local,opposite,forced,mut hours,delta)}
         // The newest booking may start later in its slot. Plan it last,
         // so the cold frame can precede its start without missing a car
         // on later warm frames. Its motion never enters the lane early.
@@ -592,7 +596,7 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
                 let limit=blocks[s].limit
                 let stop=booked_ticket(ms,green[s],arrival,prev.last,prev.rank,available,limit,trip.id)
                 if site && s==1 && green[s]==11 && trip.home && !trip.show &&
-                        fashion_red_gap(ms,arrival,prev.last,available,stop,veto) &&
+                        dated_fashion_red_gap(ms,arrival,prev.last,available,stop,veto,delta) &&
                         service_vehicle(trip.id)==0 && fashion_walk_clear() {
                     stop=fashion_red_stop(arrival,prev.last,limit)
                     curb=true
@@ -848,6 +852,9 @@ fn clipped_routes(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:i3
     boulevard_routes(mut buf,ms,light,hour,buses,count,closed,mut log,mut rows,mut sides,clip,detour,mut blank)
 }
 fn boulevard_routes(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:i32,closed:bool,mut log:TrafficHistory,mut rows:[Reservation],mut sides:[u32],clip:PlateClip,detour:bool,mut extra:BoulevardCache) {
+    dated_routes(mut buf,ms,light,hour,buses,count,closed,mut log,mut rows,mut sides,clip,detour,mut extra,ms)
+}
+fn dated_routes(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:i32,closed:bool,mut log:TrafficHistory,mut rows:[Reservation],mut sides:[u32],clip:PlateClip,detour:bool,mut extra:BoulevardCache,selected:i64) {
     let day=std.num.clamp(light,0,256)
     // Tests can vary only demand at a fixed instant. Live traffic always
     // uses the local time of the original dispatch, even for return legs.
@@ -860,11 +867,14 @@ fn boulevard_routes(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:
         // A raw fleet never certifies one, even on its empty frames.
         // Keep every supplied coach and the independent date guard.
         let reserved= !detour || count!=0
-        boulevard_draw(mut buf,ms,day,forced,strip,buses,count,mut log,clip,mut extra)
-        clipped_batch(mut buf,ms,day,forced,strip,0,strip_car_offset(),mut log,mut rows,mut sides,false,clip,reserved)
-        clipped_lane(mut buf,ms,day,forced,strip,1,strip_car_offset(),mut log,mut rows,mut sides,clip)
+        dated_boulevard_draw(mut buf,ms,day,forced,strip,buses,count,mut log,clip,mut extra,selected)
+        for lane in 0i32..2 {
+            dated_batch(mut buf,ms,day,forced,strip,lane,strip_car_offset(),mut log,mut rows,mut sides,false,clip,lane==0 && reserved,selected)
+        }
         let cross=sands_path()
-        for lane in 12i32..14 {clipped_lane(mut buf,ms,day,forced,cross,lane,2.0,mut log,mut rows,mut sides,clip)}
+        for lane in 12i32..14 {
+            dated_batch(mut buf,ms,day,forced,cross,lane,2.0,mut log,mut rows,mut sides,false,clip,false,selected)
+        }
         // A history probe can carry the fleet for clearance and vetoes
         // without a plate on which to paint the actual coach bodies.
         if buf.len()==1280*832 {
@@ -879,8 +889,9 @@ fn boulevard_routes(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:
     clipped_lane(mut buf,ms,day,forced,north,6,2.0,mut log,mut rows,mut sides,clip)
     clipped_lane(mut buf,ms,day,forced,north,7,2.0,mut log,mut rows,mut sides,clip)
     let flamingo=flamingo_path()
-    clipped_lane(mut buf,ms,day,forced,flamingo,8,2.0,mut log,mut rows,mut sides,clip)
-    clipped_lane(mut buf,ms,day,forced,flamingo,9,2.0,mut log,mut rows,mut sides,clip)
+    for lane in 8i32..10 {
+        dated_batch(mut buf,ms,day,forced,flamingo,lane,2.0,mut log,mut rows,mut sides,false,clip,false,selected)
+    }
     let east=east_path()
     clipped_lane(mut buf,ms,day,forced,east,10,1.8,mut log,mut rows,mut sides,clip)
     clipped_lane(mut buf,ms,day,forced,east,11,1.8,mut log,mut rows,mut sides,clip)

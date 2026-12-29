@@ -1,0 +1,159 @@
+namespace projector
+
+// Count actual through motion across two sections on opposite sides
+// of Flamingo. Include cars already moving at the first boundary.
+fn nye_extra_passages(motion:i64,selected:i64)->[i32;4] {
+    let path=strip_path()
+    let cache=BoulevardCache{}
+    let n=[0i32;4]
+    let delta=strip_gate_delta(selected,motion,0)
+    for step in 0i64..2 {
+        let at=motion+step*BOULEVARD_GROUP
+        dated_boulevard_book(mut cache,path,at/BOULEVARD_GROUP,-1,delta)
+        for car in cache.trips {
+            let a=boulevard_motion(cache.holds,cache.road.at,car,at-1).clock
+            let b=boulevard_motion(cache.holds,cache.road.at,car,at+BOULEVARD_GROUP-1).clock
+            for side in 0u64..2 {
+                let j=if side==0 {25u64} else {32}
+                let x=(cache.road.at[j]+cache.road.at[j+1])/2
+                let line=if car.lane==0 {x} else {cache.road.at[52]-x}
+                if a<line.to_i64() && b>=line.to_i64() {n[2*side+car.lane.to_u64()]+=1}
+            }
+        }
+    }
+    n
+}
+
+test "NYE extra passages on both sides of Flamingo follow the selected clock" {
+    // Hold an otherwise closed motion clock for both open samples.
+    // Hold ordinary Monday motion during the selected hard closure.
+    let before=nye_extra_passages(1798795800000,1798763400000)
+    let closed=nye_extra_passages(1798506000000,1798777800000)
+    let after=nye_extra_passages(1798795800000,1798799400000)
+    for j in 0u64..4 {
+        assert before[j]>0 && after[j]>0
+        assert closed[j]==0
+    }
+}
+
+test "NYE booked through ranks drain and rewind inside one motion group" {
+    let motion=1798506000000i64
+    let shut=1798776000000i64
+    let back=1798797600000i64
+    let hot=BoulevardCache{}
+    let path=strip_path()
+    let empty=Vec.filled(0,0u32)
+    for selected in [motion,shut-600000,shut-1,shut,back-1,back,back+150000,shut-1,motion] {
+        let log=TrafficHistory{}
+        let delta=strip_gate_delta(selected,motion,0)
+        dated_boulevard_draw(mut empty,motion,0,-1,path,[],0,mut log,PlateClip{},mut hot,selected)
+        assert hot.gate_delta==delta
+        let cold=BoulevardCache{}
+        dated_boulevard_book(mut cold,path,motion/BOULEVARD_GROUP,-1,delta)
+        assert hot.trips.len()==cold.trips.len() && hot.holds.len()==cold.holds.len()
+        for j in 0u64..hot.holds.len() {assert hot.holds[j]==cold.holds[j]}
+        let running=[0i32;2]
+        for j in 0u64..hot.trips.len() {
+            let car=hot.trips[j]
+            assert car==cold.trips[j]
+            assert !strip_diversion(vegas_date(car.start+delta),car.id)
+            if selected==shut-600000 {assert car.start<motion}
+            if car.start<=motion && car.finish+hot.road.at[52].to_i64()>motion {
+                running[car.lane.to_u64()]+=1
+            }
+        }
+        if selected==shut-600000 {assert log.active>0}
+        if selected>=shut-1 && selected<=back {
+            assert log.active==0 && running[0]+running[1]==0
+        }
+        if selected==motion || selected>back {
+            assert log.active>0 && running[0]>0 && running[1]>0
+        }
+    }
+}
+
+test "NYE plate and northern preview share the selected bookings through a seek" {
+    let motion=1798795800000i64
+    let path=strip_path()
+    let empty=Vec.filled(0,0u32)
+    let sides=Vec.filled(0,0u32)
+    let marks=[0u64;1]
+    let stream=UrbanPass{n:256}
+    let rows=Vec.filled(14*192,Reservation{})
+    let cache=BoulevardCache{}
+    let hours=[DispatchHour{};41]
+    // The northern view can be visited first, with the same dispatch
+    // but a different offset from its previous or the plate's last visit.
+    for selected in [1798763400000i64,1798799400000,1798799400001,1798763400000] {
+        let t=vegas_date(selected)
+        let delta=selected-motion
+        continuation_project(mut empty,Pan{},motion,t,mut rows,mut marks[..0],mut stream,selected)
+        assert rows[0].north
+        for lane in 0i32..2 {
+            let newest=driver_ticket(motion,lane)
+            let ahead=if lane==0 {NORTH_BOOK_AHEAD} else {0}
+            let a=first_light(path,lane)
+            let b=first_light(path,lane^1)
+            for ticket in newest-52..=newest+ahead.to_i64() {
+                let row=rows[192*lane.to_u64()+(ticket%192).to_u64()]
+                assert row.ticket==ticket && row.gate_delta==delta
+                assert row.trip==gated_trip(ticket,lane,a,b,-1,mut hours,delta)
+            }
+        }
+        let log=TrafficHistory{}
+        dated_routes(mut empty,motion,0,-1,[],0,false,mut log,mut rows,mut sides,PlateClip{},diverted(t),mut cache,selected)
+        assert cache.gate_delta==delta && rows[0].north
+        for lane in [0i32,1,12,13] {
+            let newest=driver_ticket(motion,lane)
+            assert rows[192*lane.to_u64()+(newest%192).to_u64()].gate_delta==delta
+        }
+        // No stagger at either selected time. The through ranks fill
+        // the quota left by the actual linked roster, exactly once.
+        for lane in 0i32..2 {
+            let a=first_light(path,lane)
+            let b=first_light(path,lane^1)
+            let first=driver_ticket(motion,lane)
+            let booked=0i32
+            for j in 0i64..16 {
+                if gated_trip(first+j,lane,a,b,-1,mut hours,delta).id!=0 {booked+=1}
+            }
+            for car in cache.trips {
+                if car.lane==lane && car.start>=motion {booked+=1}
+            }
+            assert booked==boulevard_quota(motion/BOULEVARD_GROUP,lane,-1,mut hours)
+        }
+    }
+    // The closed road bypasses both rosters, leaving other roads in service.
+    let blank=BoulevardCache{}
+    let log=TrafficHistory{}
+    let shut=1798776180000i64
+    dated_routes(mut empty,1798774200000,0,-1,[],0,true,mut log,mut rows,mut sides,PlateClip{},true,mut blank,shut)
+    assert blank.group== -1 && log.active>0 && log.strip_box==0 && log.side_box==0
+}
+
+test "NYE selected detour reserves the same turn clearance on the extra ranks" {
+    let at=1798765905267i64
+    let motion=at-86400000
+    let stop=SignalStop{crossing:77333,hold:76733}
+    assert dated_fashion_red_gap(motion,0,-25000,-30000,stop,false,at-motion)
+    assert !dated_fashion_red_gap(at,0,-25000,-30000,stop,false,motion-at)
+    assert !dated_fashion_red_gap(motion,0,-25000,-30000,stop,true,at-motion)
+    // Selecting a clear curb cannot change a conflicting signal phase.
+    assert !dated_fashion_red_gap(motion-10000,0,-25000,-30000,stop,false,at-motion+10000)
+    let cache=BoulevardCache{}
+    let path=strip_path()
+    for delta in [0i64,at-motion,0] {
+        dated_boulevard_book(mut cache,path,motion/BOULEVARD_GROUP,-1,delta)
+        let line=cache.road.gates[1].at
+        let waiting=0i32
+        for car in cache.trips {
+            if car.lane!=0 || car.start<motion-180000 {continue}
+            for j in car.first..car.last {
+                let x=cache.holds[j].at
+                if delta!=0 {assert x<=line-7600 || x>line}
+                if x==line-(if delta==0 {0i32} else {7600}) {waiting+=1}
+            }
+        }
+        assert waiting>0
+    }
+}
