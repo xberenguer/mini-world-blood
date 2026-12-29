@@ -14,6 +14,9 @@ import time
 STOPS = (
     (10, "Central Strip", "Las Vegas"),
     (101, "Earth", "World"),
+    (102, "Downtown Los Angeles", "Los Angeles"),
+    (103, "Echo Park", "Los Angeles"),
+    (104, "Angels Flight", "Los Angeles"),
     (105, "Last Vegas view", "Las Vegas"),
     (50, "Hemenway Harbor", "Lake Mead"),
     (48, "Callville Bay", "Lake Mead"),

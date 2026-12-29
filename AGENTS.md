@@ -52,6 +52,16 @@ tag. Track unknown evidence, spatial coverage and actual behavior in the
 [release checklist](docs/ROADNETWORK.md). Verify what is visible on the
 shared ASCII grid as well as what the simulation counts.
 
+## Check each urban neighborhood for missing trips
+
+Treat a populated block that never receives a reachable trip as a coverage
+defect. Test every eligible street over a representative weekday and weekend.
+Check the same camera at night, at peak periods, and at street and district
+zoom. Record whether trips are scheduled, reach the block and actually
+render. Investigate groups of uncovered streets before a release. Preserve
+real gaps, closures, access restrictions and quiet rural roads. Apply this
+to every city, expansion and level of detail.
+
 ## Match traffic to the streets
 
 Keep one agent focused on traffic throughout active city development.

@@ -124,3 +124,11 @@ This standalone check uses a neutral background and no buildings. It requires a 
 | 6 and 7 | Hill Street | 1798473600000 | 12 | 52,462 |
 
 Each frame passed the printable 5×7 cell check. All eight frames repeated byte for byte in three local macOS release builds.
+
+## Street lighting after dusk
+
+The two districts share 9,688 selected fixtures. The Bureau of Street Lighting inventory classifies 8,972 as LED and 634 as high-pressure sodium. The remaining 82 use the other lamp families accepted by the packer. Each fixture uses its surveyed position. The [Bureau's notes on streetlights](https://www.lalights.lacity.org/residents/stlighting_and_benefits_of_stlights.html) describe a range of LED colors, generally on the warmer side. In this illustration sodium is amber and LED colors run from warm to cooler white according to the nominal power group. The color assignment, reach and brightness are simulated. The inventory does not specify the color temperature of each selected fixture.
+
+The city's [street lighting design guidelines, page 7](https://ladot.lacity.org/sites/default/files/2022-08/bsl-street-lighhting-design-standards-and-guidelines.pdf#page=7) distinguish local, collector and major streets and give higher illumination targets to intersections. The renderer applies that ordering where major roads and collectors cross at grade. It excludes bridge crossings from the extra boost and keeps broad reflections off covered or explicitly unlit stretches. Only the short glow at the fixture can extend onto a sidewalk. No lamp outages or measured lux levels are inferred.
+
+While caching a night view each district temporarily uses one byte per working sample for road class, axis, bridge and intersection coverage. The surface mask is discarded before traffic animation. Both existing LAR1 files stay unchanged. The eleven-view road probe above checks downtown, Echo Park and joins. Eight daylight images remained byte-identical when this lighting was added. The three night checks changed at indices 3, 5 and 7.
