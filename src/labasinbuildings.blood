@@ -134,11 +134,11 @@ priv fn lah_surface(h:u64,bits:u64,color:u64,e:f64,n:f64,v:LaView,l:BasinLight)-
 }
 
 @inline
-priv fn lah_visible(v:LaView,e0:f64,n0:f64,e1:f64,n1:f64,shift:MapPin)->bool {
-    la_xy(v,e0,n1,0.0).x+std.f64.min(shift.x,0.0)<1280.0 &&
-        la_xy(v,e1,n0,0.0).x+std.f64.max(shift.x,0.0)>=0.0 &&
-        la_xy(v,e1,n1,0.0).y+std.f64.min(shift.y,0.0)<832.0 &&
-        la_xy(v,e0,n0,0.0).y+std.f64.max(shift.y,0.0)>=0.0
+priv fn lah_visible(v:LaView,e0:f64,n0:f64,e1:f64,n1:f64,shift:MapPin,pad:f64)->bool {
+    la_xy(v,e0,n1,0.0).x+std.f64.min(shift.x,0.0)<1280.0+pad &&
+        la_xy(v,e1,n0,0.0).x+std.f64.max(shift.x,0.0)>= -pad &&
+        la_xy(v,e1,n1,0.0).y+std.f64.min(shift.y,0.0)<832.0+pad &&
+        la_xy(v,e0,n0,0.0).y+std.f64.max(shift.y,0.0)>= -pad
 }
 
 @inline
@@ -156,9 +156,11 @@ priv fn lah_tile(mut scan:LabScan,mut ground:[u32],mut depth:[u16],data:[u8],p:u
         origin:MapPin,cutoff:u64,unit:MapPin,v:LaView,l:BasinLight,shadow:bool) {
     let count=lab_pair(data,p+4)
     if count==0 {return}
-    let peak=lab_pair(data,p+6).to_f64()*0.1
+    let height_max=lab_pair(data,p+6)
+    let peak=height_max.to_f64()*0.1
+    let border=if shadow {la_foot_border(la_foot_reach(height_max,v.zoom))} else {0.0}
     if !lah_visible(v,origin.x+lah_local(data,p+8),origin.y+lah_local(data,p+10),
-            origin.x+lah_local(data,p+12),origin.y+lah_local(data,p+14),lah_shift(peak,unit)) {return}
+            origin.x+lah_local(data,p+12),origin.y+lah_local(data,p+14),lah_shift(peak,unit),border) {return}
     let next=lab_word(data,p)
     for j in 0u64..count {
         let at=next
@@ -182,12 +184,13 @@ priv fn lah_tile(mut scan:LabScan,mut ground:[u32],mut depth:[u16],data:[u8],p:u
         next=cursor+vertices*stride
         if next>data.len() || vertices<3 || vertices>LAB_LIMIT {return}
         if shadow && height==0 {continue}
+        let reach=if shadow {la_foot_reach(height,v.zoom)} else {0.0}
         let east=origin.x+lah_local(data,at+4)
         let north=origin.y+lah_local(data,at+6)
         let delta=lah_shift(height.to_f64()*0.1,unit)
         if span<255 {
             let side=span.to_f64()
-            if !lah_visible(v,east,north,east+side,north+side,delta) {continue}
+            if !lah_visible(v,east,north,east+side,north+side,delta,la_foot_border(reach)) {continue}
         }
         for ring in 0u64..rings {
             let corners=if simple==0 {lab_pair(data,at+12+2*ring)} else {simple}
@@ -195,7 +198,10 @@ priv fn lah_tile(mut scan:LabScan,mut ground:[u32],mut depth:[u16],data:[u8],p:u
             let a=lah_vertex(data,cursor+stride*(corners-1),stride,v,east,north)
             for vertex in 0u64..corners {
                 let b=lah_vertex(data,cursor,stride,v,east,north)
-                if shadow {lab_cast(mut depth,a,b,delta)}
+                if shadow {
+                    lab_cast(mut depth,a,b,delta)
+                    if reach>0.0 {la_foot_edge(mut depth,a,b,reach)}
+                }
                 else {lab_edge(mut scan,a,b,v.zoom)}
                 a=b
                 cursor+=stride
@@ -299,10 +305,10 @@ test "LA basin flat observations have no invented wall or cast and preserve roof
 test "LA basin overhang and projected roof culling include off-screen casters" {
     let v=LaView{}
     let spot=la_ground(v, -60.0,416.0)
-    assert !lah_visible(v,spot.x,spot.y,spot.x+10.0,spot.y+10.0,MapPin{})
-    assert lah_visible(v,spot.x,spot.y,spot.x+10.0,spot.y+10.0,MapPin{x:80.0,y:0.0})
+    assert !lah_visible(v,spot.x,spot.y,spot.x+10.0,spot.y+10.0,MapPin{},0.0)
+    assert lah_visible(v,spot.x,spot.y,spot.x+10.0,spot.y+10.0,MapPin{x:80.0,y:0.0},0.0)
     let low=la_ground(v,640.0,845.0)
-    assert !lah_visible(v,low.x,low.y,low.x+10.0,low.y+10.0,MapPin{})
-    assert lah_visible(v,low.x,low.y,low.x+10.0,low.y+10.0,MapPin{x:0.0,y: -20.0})
+    assert !lah_visible(v,low.x,low.y,low.x+10.0,low.y+10.0,MapPin{},0.0)
+    assert lah_visible(v,low.x,low.y,low.x+10.0,low.y+10.0,MapPin{x:0.0,y: -20.0},0.0)
     assert lah_bound( -0.01,256)==0 && lah_bound(250.0,256)==1 && lah_bound(1e8,256)==256
 }
