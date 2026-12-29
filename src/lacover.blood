@@ -1,0 +1,121 @@
+namespace projector
+
+// LAC1. Two metres per soil, hardscape or vegetation class. Read the
+// measured window union once across the district seam. No imagery or
+// fixed shadow colours enter the projection.
+const LA_COVER_BYTES:u64=3453189
+const LA_COVER_CELLS:u64=6906250
+
+priv fn la_cover_header(data:[u8])->bool {
+    if data.len()!=LA_COVER_BYTES {return false}
+    let words=[0x3143414cu32,LA_COVER_BYTES.to_u32(),32611,LA_ORIGIN_E.to_u32(),LA_ORIGIN_N.to_u32(),
+        381788,3766814,2,2750,3125,750,1125,2000,LA_COVER_CELLS.to_u32(),20240506,16]
+    for i in 0u64..words.len() {
+        if std.bytes.load_u32_le(data,i*4)!=words[i] {return false}
+    }
+    true
+}
+
+fn la_cover_valid(data:[u8])->bool {
+    la_cover_header(data) && std.hash.crc32c(data)==0xf333505b
+}
+
+// South to north. Neither cutout owns a sample. There is no padding in
+// the transition from a narrow to a full-width row.
+@inline
+priv fn la_cover_index(x:i32,y:i32)->i32 {
+    if x<0 || x>=2750 || y<0 || y>=3125 {return -1}
+    if y<1125 {
+        if x<750 {return -1}
+        return y*2000+x-750
+    }
+    if y<2000 {return 2250000+(y-1125)*2750+x}
+    if x>=2000 {return -1}
+    4656250+(y-2000)*2000+x
+}
+
+@inline
+priv fn la_cover_code(data:[u8],index:i32)->u64 {
+    if index<0 {return 0}
+    let b=data[64+(index/2).to_u64()]
+    if index&1==0 {(b&15).to_u64()} else {(b>>4).to_u64()}
+}
+
+priv fn la_cover_inks(light:BasinLight)->[u32;16] {
+    // Roof sites receive a neutral underlay. Unknown or shadowed paving
+    // takes the same generic finish as ordinary light-exposed hardscape.
+    let day=[0u32,0xa7a299,0x79787a,0x9d9a93,0xbcb7ad,0xd4cfc3,0xb8a990,0xab8067,
+        0xa69a68,0x86945b,0x739755,0x718750,0x557949,0x436749,0x537f8a,0x9d9a93]
+    let night=[0u32,0x22212b,0x191c27,0x22232e,0x292932,0x333443,0x27262b,0x2f2429,
+        0x1c201f,0x172222,0x132021,0x14201f,0x111c1e,0x0d171b,0x10212c,0x22232e]
+    let ink=[0u32;16]
+    for i in 1u64..16 {ink[i]=sun_pixel(day[i],night[i],light.sky)}
+    ink
+}
+
+@inline
+priv fn la_cover_tap(data:[u8],ink:[u32],x:i32,y:i32,near:u32)->u32 {
+    let key=la_cover_code(data,la_cover_index(x,y))
+    if key>0 {ink[key]} else {near}
+}
+
+fn la_cover(mut ground:[u32],data:[u8],v:LaView,light:BasinLight) {
+    if ground.len()!=1280*832 || !la_cover_header(data) || !std.f64.is_finite(v.east) ||
+            !std.f64.is_finite(v.north) || !std.f64.is_finite(v.zoom) ||
+            v.zoom<=0.0 || v.zoom>10000.0 {return}
+    let ink=la_cover_inks(light)
+    let origin=la_ground(v,640.0,416.0)
+    let nx=la_ground(v,641.0,416.0)
+    let dx=(nx.x-origin.x)*0.5
+    let dy=(nx.y-origin.y)*0.5
+    for row in 0i32..832 {
+        let p=la_ground(v,640.0,row.to_f64())
+        let a=(p.x+3500.0)*0.5
+        let b=(p.y+2000.0)*0.5
+        if a< -640.0*std.f64.abs(dx) || a>2750.0+640.0*std.f64.abs(dx) ||
+                b< -640.0*std.f64.abs(dy) || b>3125.0+640.0*std.f64.abs(dy) {continue}
+        for col in 0i32..1280 {
+            let along=(col-640).to_f64()
+            let u=a+along*dx
+            let w=b+along*dy
+            if u<0.0 || u>=2750.0 || w<0.0 || w>=3125.0 {continue}
+            let key=la_cover_code(data,la_cover_index(u.to_i32(),w.to_i32()))
+            if key==0 {continue}
+            let c=ink[key]
+            if v.zoom>=1.5 {
+                // Interpolate class colours around cell centers. At a
+                // clipped boundary extend the last measured class only
+                // inside its own footprint. Leave the outer map intact.
+                let x=std.f64.floor(u-0.5).to_i32()
+                let y=std.f64.floor(w-0.5).to_i32()
+                let ku=std.f64.round((u-0.5-x.to_f64())*256.0).to_u32()
+                let kv=std.f64.round((w-0.5-y.to_f64())*256.0).to_u32()
+                let sw=la_cover_tap(data,ink,x,y,c)
+                let se=la_cover_tap(data,ink,x+1,y,c)
+                let nw=la_cover_tap(data,ink,x,y+1,c)
+                let ne=la_cover_tap(data,ink,x+1,y+1,c)
+                c=twilight(twilight(ne,nw,ku),twilight(se,sw,ku),kv)
+            }
+            let index=(row*1280+col).to_u64()
+            ground[index]=twilight(c,ground[index],230)
+        }
+    }
+}
+
+test "LA cover rows own both districts without duplicates or exterior fill" {
+    assert la_cover_index(749,1124)== -1 && la_cover_index(750,0)==0
+    assert la_cover_index(2749,1124)==2249999 && la_cover_index(0,1125)==2250000
+    assert la_cover_index(2749,1999)==4656249 && la_cover_index(0,2000)==4656250
+    assert la_cover_index(1999,3124)==6906249 && la_cover_index(2000,2000)== -1
+    assert la_cover_index(2750,1999)== -1 && la_cover_index(0,3125)== -1
+    assert !la_cover_valid([])
+}
+
+test "LA landcover is optional and reads the low nibble first" {
+    let bytes=[0u8;65]
+    bytes[64]=0xed
+    assert la_cover_code(bytes,0)==13 && la_cover_code(bytes,1)==14
+    let frame=Vec.filled(1280*832,0xcbac81u32)
+    la_cover(mut frame,bytes,LaView{},BasinLight{})
+    assert frame[0]==0xcbac81 && frame[1280*416+640]==0xcbac81
+}

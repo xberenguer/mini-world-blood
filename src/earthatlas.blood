@@ -1,0 +1,127 @@
+namespace projector
+
+// EAR1 is a numeric 8 arc-minute survey. Each location has twelve
+// indices, warm-light intensity, biased altitude and water persistence.
+const EARTH_FILE:u64=1088+2700*1350*16+4
+
+fn earth_valid(data:[u8])->bool {
+    if data.len()!=EARTH_FILE {return false}
+    let header=[0x31524145u32,1,64,2700,1350,16,256,2004,2016,4,8,16384,0,0,0,0]
+    for i in 0u64..16 {
+        if std.bytes.load_u32_le(data,4*i)!=header[i] {return false}
+    }
+    let end=EARTH_FILE-4
+    std.hash.crc32c(data[..end])==std.bytes.load_u32_le(data,end)
+}
+
+@inline
+fn earth_address(x:i32,y:i32)->u64 {
+    1088+16*((std.num.clamp(y,0,1349)*2700)+((x%2700+2700)%2700)).to_u64()
+}
+
+@inline
+fn earth_height(data:[u8],i:u64)->i32 {
+    data[i+13].to_i32()+(data[i+14].to_i32()<<8)-16384
+}
+
+@inline
+fn earth_band(channel:f64)->u32 {
+    std.f64.clamp(channel+0.5,0.0,255.0).to_u32()
+}
+
+@inline
+fn earth_color(r:f64,g:f64,b:f64)->u32 {
+    (earth_band(r)<<16)|(earth_band(g)<<8)|earth_band(b)
+}
+
+@inline
+fn earth_tint(a:u32,b:u32,t:f64)->u32 {
+    twilight(b,a,(std.f64.clamp(t,0.0,1.0)*256.0+0.5).to_u32())
+}
+
+@inline
+fn earth_observation(data:[u8],x:i32,y:i32,first:u64,second:u64,mix:u32)->u32 {
+    let i=earth_address(x,y)
+    let a=std.bytes.load_u32_le(data,64+data[i+first].to_u64()*4)
+    let b=std.bytes.load_u32_le(data,64+data[i+second].to_u64()*4)
+    twilight(b,a,mix)|(data[i+12].to_u32()<<24)
+}
+
+@inline
+fn earth_bilinear(a:u32,b:u32,t:u32)->u32 {
+    let value=((a>>24)*(256-t)+(b>>24)*t+128)>>8
+    twilight(b,a,t)|(value<<24)
+}
+
+@inline
+fn earth_ground(data:[u8],p:EarthHit,phase:MojavePhase,air:f64)->u32 {
+    let u=(p.lon+180.0)*7.5-0.5
+    let v=(90.0-p.lat)*7.5-0.5
+    let x=std.f64.floor(u).to_i32()
+    let y=std.f64.floor(v).to_i32()
+    let a=((u-x.to_f64())*256.0+0.5).to_u32()
+    let b=((v-y.to_f64())*256.0+0.5).to_u32()
+    let mix=(phase.mix*256.0+0.5).to_u32()
+    let nw=earth_observation(data,x,y,phase.first,phase.second,mix)
+    let ne=earth_observation(data,x+1,y,phase.first,phase.second,mix)
+    let sw=earth_observation(data,x,y+1,phase.first,phase.second,mix)
+    let se=earth_observation(data,x+1,y+1,phase.first,phase.second,mix)
+    let rgb=earth_bilinear(earth_bilinear(nw,ne,a),earth_bilinear(sw,se,a),b)
+    let xi=x+((a+128)>>8).to_i32()
+    let yi=y+((b+128)>>8).to_i32()
+    let i=earth_address(xi,yi)
+    let height=earth_height(data,i)
+    // Blend across estuaries, coastlines and seasonal ice edges. The
+    // displayed colour and the relief grid have different footprints.
+    let r=((rgb>>16)&255).to_f64()
+    let blue=(rgb&255).to_f64()
+    let pale=roof_curve((81.0-r)/50.0)
+    let water=roof_curve((blue-r+3.0)/15.0)*pale
+    let night=earth_tint(0x090e1b,0x030710,water)
+    let lamps=(rgb>>24).to_f64()/255.0
+    let shade=earth_tint(night,earth_tint(0xf6963b,0xffefc5,lamps),lamps)
+    let up=p.sun.up
+    let rim=(1.0-p.limb)*(1.0-p.limb)*air
+    let dark=earth_tint(shade,0x124573,rim*0.63)
+    if up< -0.14 {return dark}
+    let hue=rgb&0xffffff
+    let direct=std.f64.max(0.0,up)
+    if water>0.0 {
+        let ocean=earth_tint(0x17567a,0x062652,-height.to_f64()/4500.0)
+        hue=earth_tint(hue,ocean,0.83*water)
+    }
+    if water<1.0 && up>0.0 {
+        // Display aggregated relief at six times the vertical scale.
+        let dx=earth_height(data,earth_address(xi+1,yi))-earth_height(data,earth_address(xi-1,yi))
+        let dy=earth_height(data,earth_address(xi,yi-1))-earth_height(data,earth_address(xi,yi+1))
+        let sloped=mojave_incidence(p.sun,dx.to_f64()/(4942.0*std.f64.max(0.1,p.cos_lat)),dy.to_f64()/4942.0)
+        direct=std.f64.max(0.0,up+0.75*(1.0-water)*(sloped-up))
+    }
+    let strength=0.38+1.07*std.f64.sqrt(direct)
+    let haze=air*(0.10+0.66*rim)
+    let color=earth_color(((hue>>16)&255).to_f64()*strength,
+        ((hue>>8)&255).to_f64()*strength,(hue&255).to_f64()*strength)
+    let noon=earth_tint(color,0x76b9ec,haze)
+    let day=roof_curve((up+0.14)/0.21)
+    earth_tint(dark,noon,day)
+}
+
+// Render every layer into the working surface before the single ASCII pass.
+fn earth_surface(mut surface:[u32],data:[u8],q:EarthView)->bool {
+    if data.len()!=EARTH_FILE || surface.len()!=1280*832 {return false}
+    let l=earth_lens(q)
+    let phase=mojave_phase(q.ms)
+    let air=roof_curve(q.alt/2200000.0)
+    for y in 0i32..832 {
+        let row=y.to_u64()*1280
+        for x in 0i32..1280 {
+            let p=earth_ray(l,x.to_f64(),y.to_f64())
+            let color=0x010307u32
+            if p.limb>=0.0 {
+                color=earth_ground(data,p,phase,air)
+            }
+            surface[row+x.to_u64()]=color
+        }
+    }
+    true
+}

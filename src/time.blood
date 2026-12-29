@@ -41,9 +41,9 @@ priv fn vegas_solar(since:f64)->(f64,f64) {
     (dec,720.0-4.0*lon-eq)
 }
 
-fn vegas_sky(mut a:VegasTime,d:i32,noon_offset:i32,stamp:i64) {
+priv fn pacific_sky(mut a:VegasTime,d:i32,noon_offset:i32,stamp:i64,latitude:f64,delay:f64) {
     let rad=std.f64.PI/180.0
-    let lat=36.1142*rad
+    let lat=latitude*rad
     let sin_lat=std.f64.sin(lat)
     let cos_lat=std.f64.cos(lat)
     // Keep the day's events fixed at the Pacific noon estimate, including
@@ -52,15 +52,15 @@ fn vegas_sky(mut a:VegasTime,d:i32,noon_offset:i32,stamp:i64) {
     let a0=sin_lat*std.f64.sin(noon_dec)
     let a1=cos_lat*std.f64.cos(noon_dec)
     let half=4.0*std.f64.acos((std.f64.sin(-0.833*rad)-a0)/a1)/rad
-    let noon=midday+noon_offset.to_f64()
+    let noon=midday+noon_offset.to_f64()+delay
     a.dawn=std.f64.round(noon-half).to_i32()
     a.sunset=std.f64.round(noon+half).to_i32()
 
-    // Geometric direction at Las Vegas Blvd and Flamingo. Both declination
+    // Geometric direction at the local meridian. Both declination
     // and the equation of time follow the UTC instant, independent of civil time.
     let (dec,transit)=vegas_solar(stamp.to_f64()/86400000.0-10957.5)
     let utc=(stamp%86400000).to_f64()/60000.0
-    let h=(utc-transit)*rad/4.0
+    let h=(utc-transit-delay)*rad/4.0
     let sin_dec=std.f64.sin(dec)
     let cos_dec=std.f64.cos(dec)
     let meridian=cos_dec*std.f64.cos(h)
@@ -81,7 +81,15 @@ fn vegas_sky(mut a:VegasTime,d:i32,noon_offset:i32,stamp:i64) {
     a.daylight=(a.sunlight+128)/256
 }
 
-fn vegas_date(epoch:i64)->VegasTime {
+fn vegas_date(epoch:i64)->VegasTime {pacific_date(epoch,36.1142,0.0)}
+
+// LA City Hall. A more westerly longitude delays the transit by
+// four minutes for each degree. Both cities use the Pacific clock.
+fn la_date(epoch:i64)->VegasTime {
+    pacific_date(epoch,34.053762,4.0*(118.242921-115.1728))
+}
+
+priv fn pacific_date(epoch:i64,latitude:f64,delay:f64)->VegasTime {
     let stamp=std.num.clamp(epoch,0i64,253402300799999i64)
     let utc_day=(stamp/86400000).to_i32()
     let utc_sec=((stamp%86400000)/1000).to_i32()
@@ -115,7 +123,7 @@ fn vegas_date(epoch:i64)->VegasTime {
         hour:seconds/3600,minute:seconds/60%60,second:seconds%60,
         offset:offset,season:(month%12)/3}
     let noon_offset=if d>=spring && d<autumn {-420i32} else {-480}
-    vegas_sky(mut a,d,noon_offset,stamp)
+    pacific_sky(mut a,d,noon_offset,stamp,latitude,delay)
     a
 }
 
@@ -256,4 +264,16 @@ test "Strip daylight at the solstices and sunrise" {
     assert rise.daylight>0 && rise.daylight<128
     let dark=vegas_date(1782025200000i64)
     assert dark.hour==0 && dark.daylight==0 && dark.altitude<0
+}
+
+
+test "LA City Hall and Las Vegas share the clock with distinct daylight and solar direction" {
+    for ms in [1772963999000i64,1772964000000,1782075600000,1793523599000,1793523600000,1797886800000] {
+        let a=la_date(ms)
+        let v=vegas_date(ms)
+        assert a.hour==v.hour && a.minute==v.minute && a.offset==v.offset && a.day==v.day
+        assert a.sunset>v.sunset && a.dawn>v.dawn
+        assert a.dawn+a.sunset-v.dawn-v.sunset>=23 && a.dawn+a.sunset-v.dawn-v.sunset<=26
+        assert a.altitude!=v.altitude || a.azimuth!=v.azimuth
+    }
 }

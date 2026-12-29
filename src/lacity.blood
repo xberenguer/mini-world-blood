@@ -1,0 +1,179 @@
+namespace projector
+
+const LA_PICTURE:u64=3840*2160
+const LA_GROUND_BYTES:u64=221220
+
+struct LaSurvey {
+    relief:Vec<u8>,cover:Vec<u8>,roads:Vec<u8>,echo:Vec<u8>,buildings:Vec<u8>,park:Vec<u8>
+    hall:Vec<u32>,lake:Vec<u32>
+}
+
+struct LaScene {
+    base:Vec<u32>,surface:Vec<u32>,depth:Vec<u16>,pixels:Vec<u32>,keys:Vec<u64>
+    stamp:i64= -1,pose:LaView=LaView{},light:BasinLight=BasinLight{}
+}
+
+fn la_new_scene()->LaScene {
+    LaScene{base:Vec.filled(1280*832,0u32),surface:Vec.filled(1280*832,0u32),
+        depth:Vec.filled(1280*832,0u16),keys:Vec.filled(512*238,0u64),
+        pixels:Vec.filled(2560*1664,0u32)}
+}
+
+fn la_valid(map:LaSurvey)->bool {
+    let d=map.relief
+    if d.len()!=LA_GROUND_BYTES || std.bytes.load_u32_le(d,LA_GROUND_BYTES-4)!=0xf0273805 ||
+            std.hash.crc32c(d[..LA_GROUND_BYTES-4])!=0xf0273805 {return false}
+    let pair=(map.hall.len()==0 && map.lake.len()==0) ||
+        (map.hall.len()==LA_PICTURE && map.lake.len()==LA_PICTURE)
+    pair && la_cover_valid(map.cover) && la_roads_valid(map.roads) && la_echo_roads_valid(map.echo) &&
+        la_building_valid(map.buildings) && la_park_building_valid(map.park)
+}
+
+fn la_sunlight(ms:i64)->BasinLight {
+    let t=la_date(ms)
+    // Rotate from true east/north to the UTM axes used by the streets.
+    let sun=mojave_sun(mojave_sky(ms),LA_ORIGIN_E,LA_ORIGIN_N)
+    t.cast_east=(sun.east* -1000000.0).to_i32()
+    t.cast_north=(sun.north* -1000000.0).to_i32()
+    t.sun_up=(sun.up*1000000.0).to_i32()
+    basin_light(t,Conditions{})
+}
+
+// A 19.2 km wide subset of the same MJV1 measurements, at the
+// original pixel centres. Use urban ground between measured roofs,
+// street lamps and roads instead of projecting the regional night
+// light aggregate as if it were a single bright square.
+fn la_background(mut ground:[u32],data:[u8],v:LaView,light:BasinLight,ms:i64) {
+    let grid=Vec.filled(96*96,0u32)
+    let phase=mojave_phase(ms)
+    for i in 0u64..96*96 {
+        let point=mojave_sample(data,32+24*i,phase)
+        let a=mojave_material(point.primary,point.green,point.height,point.albedo)
+        let b=mojave_material(point.secondary,point.green,point.height,point.albedo)
+        let day=twilight(a,b,point.weight.to_u32())
+        let night=earth_tint(0x040810,0x121620,point.night.to_f64()/155.0)
+        grid[i]=sun_pixel(day,night,light.sky)
+    }
+    for y in 0i32..832 {
+        let row=y.to_u64()*1280
+        for x in 0i32..1280 {
+            let local=la_ground(v,x.to_f64(),y.to_f64())
+            let a=std.f64.clamp((local.x+9588.0)/200.0,0.0,94.9999)
+            let b=std.f64.clamp((9686.0-local.y)/200.0,0.0,94.9999)
+            let j=a.to_u64()+96*b.to_u64()
+            let u=((a-a.to_u64().to_f64())*256.0+0.5).to_u32()
+            let w=((b-b.to_u64().to_f64())*256.0+0.5).to_u32()
+            let upper=twilight(grid[j+1],grid[j],u)
+            let lower=twilight(grid[j+97],grid[j+96],u)
+            ground[row+x.to_u64()]=twilight(lower,upper,w)
+        }
+    }
+}
+
+@inline
+fn la_photo_weight(x:f64,y:f64)->f64 {
+    let dx=std.f64.min(x,3838.0-x)
+    let dy=std.f64.min(y,2158.0-y)
+    roof_curve(std.f64.min(dx,dy)/120.0)
+}
+
+@inline
+fn la_photo_at(data:[u32],x:f64,y:f64)->u32 {
+    let i=x.to_u64()+3840*y.to_u64()
+    let u=((x-x.to_u64().to_f64())*256.0+0.5).to_u32()
+    let v=((y-y.to_u64().to_f64())*256.0+0.5).to_u32()
+    twilight(twilight(data[i+3841],data[i+3840],u),twilight(data[i+1],data[i],u),v)
+}
+
+// Optional private day backgrounds. Registration uses the published
+// place positions in the 4 px/m LA projection. The Echo Park wallpaper
+// is centred northwest of the lake. These two crops are never tiled.
+// Fade to the independent survey at dusk and at close inspection scale.
+fn la_wallpapers(mut ground:[u32],hall:[u32],lake:[u32],v:LaView,light:BasinLight) {
+    if hall.len()!=LA_PICTURE || lake.len()!=LA_PICTURE {return}
+    let weight=roof_curve((light.level.to_f64()/65536.0-0.22)/0.66)*
+        roof_curve((9.5-v.zoom)/5.0)
+    if weight<=0.0 {return}
+    for y in 0i32..832 {
+        let row=y.to_u64()*1280
+        for x in 0i32..1280 {
+            let q=la_ground(v,x.to_f64(),y.to_f64())
+            let dx=0.71083966*q.x-0.703756615*q.y
+            let dy= -0.497529695*q.x-0.5026310475*q.y
+            let hx=2470.2+dx
+            let hy=911.5+dy
+            let ex=5869.0+dx
+            let ey=1362.0+dy
+            let hw=la_photo_weight(hx,hy)
+            let ew=la_photo_weight(ex,ey)
+            let col=row+x.to_u64()
+            if hw>=ew && hw>0.0 {
+                let c=la_photo_at(hall,hx,hy)
+                ground[col]=earth_tint(ground[col],sun_pixel(c,0x0b0d17,light.sky),weight*hw)
+            } else if ew>0.0 {
+                let c=la_photo_at(lake,ex,ey)
+                ground[col]=earth_tint(ground[col],sun_pixel(c,0x090c16,light.sky),weight*ew)
+            }
+        }
+    }
+}
+
+fn la_backdrop(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64) {
+    let light=la_sunlight(ms)
+    let day=(light.level+128)/256
+    la_background(mut frame.base,map.relief,v,light,ms)
+    la_cover(mut frame.base,map.cover,v,light)
+    la_echo_park(mut frame.base,v,light,ms)
+    let streets=la_roads(mut frame.base,map.roads,v,day)
+    let more=la_echo_roads(mut frame.base,map.echo,v,day)
+    for i in 0u64..frame.depth.len() {frame.depth[i]=0}
+    la_building_shadows(mut frame.depth,map.buildings,v,light)
+    la_building_shadows(mut frame.depth,map.park,v,light)
+    la_building_light(mut frame.base,mut frame.depth,light)
+    la_building_bodies(mut frame.base,mut frame.depth,map.buildings,v,light)
+    la_building_bodies(mut frame.base,mut frame.depth,map.park,v,light)
+    la_building_relief(mut frame.base,frame.depth,v,light)
+    la_wallpapers(mut frame.base,map.hall,map.lake,v,light)
+    frame.pose=v
+    frame.stamp=ms
+    frame.light=light
+}
+
+// One verified survey per scene. A camera change redraws the backdrop.
+// Moving layers see the exact clock even when lighting can be reused.
+fn la_render(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64)->bool {
+    if !std.f64.is_finite(v.zoom) || !std.f64.is_finite(v.east) || !std.f64.is_finite(v.north) ||
+            v.zoom<0.25 || v.zoom>48.0 || std.f64.abs(v.east)>20000.0 ||
+            std.f64.abs(v.north)>20000.0 || ms<1577836800000 || ms>4102444800000 {return false}
+    if frame.stamp/10000!=ms/10000 || v.zoom!=frame.pose.zoom ||
+            v.east!=frame.pose.east || v.north!=frame.pose.north {
+        la_backdrop(mut frame,map,v,ms)
+    }
+    for i in 0u64..frame.base.len() {frame.surface[i]=frame.base[i]}
+    let cars=la_traffic(mut frame.surface,frame.depth,map.roads,v,ms,(frame.light.level+128)/256)
+    la_echo_boats(mut frame.surface,frame.depth,v,frame.light,ms)
+    la_angels_flight(mut frame.surface,frame.depth,v,frame.light,ms)
+    convert(mut frame.pixels,frame.surface,mut frame.keys)>=0
+}
+
+// Apply a screen-space grab and zoom with a fixed ground point under
+// the pointer. Inputs are in the 1280 × 832 working sample grid.
+fn la_move(v:LaView,x:f64,y:f64,dx:f64,dy:f64,scale:f64)->LaView {
+    let point=la_ground(v,x,y)
+    let z=std.f64.clamp(scale,0.55,32.0)
+    let offset=la_ground(LaView{zoom:z},x+dx,y+dy)
+    LaView{east:std.f64.clamp(point.x-offset.x,-3500.0,2000.0),
+        north:std.f64.clamp(point.y-offset.y,-2000.0,4250.0),zoom:z}
+}
+
+test "LA pointer ground survives a drag, reverse and zoom" {
+    let q=LaView{east: -560.7,north:203.8,zoom:1.6}
+    let target=la_ground(q,420.0,180.0)
+    let grab=la_move(q,420.0,180.0,120.0,80.0,3.2)
+    let p=la_ground(grab,540.0,260.0)
+    assert std.f64.abs(p.x-target.x)<0.00001 && std.f64.abs(p.y-target.y)<0.00001
+    let back=la_move(grab,540.0,260.0,-120.0,-80.0,1.6)
+    assert std.f64.abs(back.east-q.east)<0.00001 && std.f64.abs(back.north-q.north)<0.00001
+    let close=la_move(q,640.0,416.0,0.0,0.0,200.0)
+    assert close.zoom==32.0 && close.east==q.east && close.north==q.north
+}

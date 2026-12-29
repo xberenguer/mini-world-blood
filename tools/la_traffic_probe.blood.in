@@ -1,0 +1,124 @@
+namespace projector
+
+// A pure camera translation moves each unmasked vehicle, including all
+// its lighting, by the same number of working samples as the road.
+priv fn la_probe_motion(roads:[u8],depth:[u16],mut first:[u32],mut second:[u32])->bool {
+    let v=LaView{east: -532.0,north:992.0,zoom:12.0}
+    let offset=la_ground(v,720.0,464.0)
+    let pan=LaView{east:offset.x,north:offset.y,zoom:v.zoom}
+    let a=la_traffic(mut first,depth,roads,v,1798513200000,0)
+    let b=la_traffic(mut second,depth,roads,pan,1798513200000,0)
+    if a==0 || b==0 {return false}
+    for y in 0u64..784 {
+        for x in 0u64..1200 {
+            if first[(y+48)*1280+x+80]!=second[y*1280+x] {return false}
+        }
+    }
+    true
+}
+
+// Register the six lane paths against the pinned edition. Along this
+// stretch northbound easting decreases and southbound easting increases.
+// Sweep the two inner lanes in the same order at quarter-metre intervals.
+priv fn la_probe_lanes(roads:[u8])->bool {
+    let v=LaView{zoom:12.0}
+    let decks=[LaDeck{};18]
+    if la_101_decks(mut decks,roads,v)!=18 {return false}
+    let knots=[LaKnot{};68]
+    let opposing=Vec.filled(12561,MapPin{})
+    for south in [true,false] {
+        let size=la_101_path(mut knots,roads,south)
+        if size!=(if south {60u64} else {68}) {return false}
+        let path=knots[0..size]
+        let bridges=if south {
+            [25.45f64,1062.19,2270.08,2566.99,2641.67,2765.51,2890.50,2994.66,3165.54]
+        } else {
+            [397.95f64,558.54,662.57,787.66,911.41,981.75,1282.30,2493.79,3530.65]
+        }
+        for station in bridges {
+            for lane in 0i32..3 {
+                let p=la_101_pin(path,south,lane,station)
+                let q=la_xy(v,p.east,p.north,0.0)
+                if !la_101_under(decks,q.x,q.y) {return false}
+            }
+        }
+        let steps=if south {opposing.len()} else {12531u64}
+        let previous= -3000.0
+        let start=0u64
+        for i in 0u64..steps {
+            let shift=i.to_f64()*0.25
+            let station=if south {bridges[0]+shift} else {bridges[8]-shift}
+            let p=la_101_pin(path,south,0,station)
+            if p.east<=previous {return false}
+            previous=p.east
+            if south {
+                opposing[i]=MapPin{x:p.east,y:p.north}
+                continue
+            }
+            while start<opposing.len() && opposing[start].x<p.east-4.0 {start+=1}
+            let j=start
+            while j<opposing.len() && opposing[j].x<=p.east+4.0 {
+                let a=p.east-opposing[j].x
+                let b=p.north-opposing[j].y
+                if a*a+b*b<3.60*3.60 {return false}
+                j+=1
+            }
+        }
+    }
+    true
+}
+
+// Road-only replay. The background is neutral. The combined application
+// supplies its own building depth. Validate only the final 5x7 cells.
+pub fn main()->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Clock} {
+    let data=try {std.sys.Fs.read_regular_bounded_nofollow("la-roads.bin",LA_ROAD_BYTES)?}
+        catch {std.sys.IoError{..}=>return 1}
+    let roads=data.view_of()
+    if !la_roads_valid(roads) {return 2}
+    if !la_probe_lanes(roads) {return 11}
+    let cache=Vec.filled(1280*832,0u32)
+    let view=Vec.filled(1280*832,0u32)
+    let saved=Vec.filled(1280*832,0u32)
+    let depth=Vec.filled(1280*832,0u16)
+    if !la_probe_motion(roads,depth,mut view,mut saved) {return 3}
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    for index in 0i32..4 {
+        let v=match index {
+            0|1=>LaView{east: -532.0,north:992.0,zoom:12.0},
+            2=>LaView{east:150.0,north:278.0,zoom:22.0},
+            _=>LaView{east:0.0,north:400.0,zoom:42.0}
+        }
+        let day=if index==1 {0i32} else {256}
+        let ms=if day==0 {1798513200000i64} else {1798473600000}
+        for p in mut cache {p=if day==0 {0x17171fu32} else {0xb9ac97u32}}
+        if la_roads(mut cache,roads,v,day)==0 {return 4}
+        let start=0i32
+        for step in 0i32..4 {
+            let time=match step {1=>ms+500,2=>ms-18000000,_=>ms}
+            for i in 0u64..view.len() {view[i]=cache[i]}
+            let begin=std.sys.Clock.now()
+            let count=la_traffic(mut view,depth,roads,v,time,day)
+            let us=(std.sys.Clock.now()-begin)/1000
+            let changed=0u64
+            for i in 0u64..view.len() {
+                if view[i]>0xffffff {return 5}
+                if step==0 {saved[i]=view[i]}
+                if saved[i]!=view[i] {changed+=1}
+            }
+            if step==0 {start=count}
+            if step==3 && (count!=start || changed!=0) {return 6}
+            if step==1 && changed<500 {return 7}
+            if step>=2 {continue}
+            let expected=[48i32,37,23,12]
+            if count<=0 || (step==0 && count!=expected[index.to_u64()]) {return 8}
+            let _=project(mut pix,view,mut keys,mut tiles)
+            if !ascii_frame(pix) {return 9}
+            let frame=index*2+step
+            if ppm_frame("la-road-${frame}.ppm",pix)!=0 {return 10}
+            std.sys.Stdio.eprintln("LA ${frame} · ${count} vehicles · ${changed} changed · ${us} us")
+        }
+    }
+    0
+}

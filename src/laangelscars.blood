@@ -1,0 +1,108 @@
+namespace projector
+
+// Rigid stepped bodies. The two bogies follow the curve while the
+// frame between them stays straight through the passing loop.
+@derive(Copy)
+struct AngelsCar {s:f64,t:f64,yaw:f64}
+
+priv fn af_carriage(trip:AngelsTrip,side:f64)->AngelsCar {
+    let s=if side<0.0 {trip.olivet} else {AF_BOTTOM+AF_TOP-trip.olivet}
+    let first=af_lane(s-2.85,side)
+    let last=af_lane(s+2.85,side)
+    AngelsCar{s:s,t:(first+last)*0.5,yaw:(last-first)/5.7}
+}
+
+priv fn af_body(v:LaView,c:AngelsCar,along:f64,cross:f64,h:f64)->MapPin {
+    af_rail(v,c.s+along-c.yaw*cross,c.t+c.yaw*along+cross,h)
+}
+
+priv fn af_car(mut g:[u32],d:[u16],v:LaView,l:BasinLight,trip:AngelsTrip,side:f64) {
+    let c=af_carriage(trip,side)
+    let trim=sun_pixel(0x231e24,0x151321,l.sky)
+    let orange=af_lit(l,0xff6b11,0x743723,0xfe601b,trip.power)
+    let roof=af_lit(l,0xfff3d7,0x605867,0xb4ad9a,trip.power)
+    let glass=af_lit(l,0x273643,0x26233a,0xffdf82,trip.power)
+    let a=af_body(v,c, -4.18,0.0,0.15)
+    let b=af_body(v,c,4.18,0.0,0.15)
+    if v.zoom>=2.5 {af_cast(mut g,d,v,l,a,b,2.6,1.95)}
+    let near=af_body(v,c, -4.24, -0.89,1.35)
+    let far=af_body(v,c,4.24, -0.89,1.35)
+    af_stroke(mut g,d,v,near,far,std.f64.max(3.1,0.90*v.zoom),trim,256)
+    af_stroke(mut g,d,v,near,far,std.f64.max(2.25,0.76*v.zoom),orange,256)
+    if v.zoom>=5.0 {
+        af_edge(mut g,d,v,a,b,0.34,trim)
+        for edge in [ -2.85f64,2.85] {
+            let pin=af_body(v,c,edge, -0.79,0.22)
+            af_edge(mut g,d,v,pin,MapPin{x:pin.x+0.15*v.zoom,y:pin.y},0.58,trim)
+        }
+        for i in 0i32..8 {
+            let u= -3.71+1.055*i.to_f64()
+            let lo=af_body(v,c,u-0.39, -0.97,1.75+0.39*AF_GRADE)
+            let hi=af_body(v,c,u+0.39, -0.97,1.75-0.39*AF_GRADE)
+            af_edge(mut g,d,v,lo,hi,if i==7 {1.46f64} else {1.12},if i==7 {trim} else {glass})
+            // Olivet has narrow sash bars near the top of each pane.
+            if side<0.0 && i<7 && v.zoom>=12.0 {
+                let dy=0.095*v.zoom
+                af_stroke(mut g,d,v,MapPin{x:lo.x,y:lo.y-dy},MapPin{x:hi.x,y:hi.y-dy},
+                    0.03*v.zoom,trim,200)
+            }
+        }
+        let belt=af_body(v,c, -4.18, -0.98,0.93)
+        let end=af_body(v,c,4.18, -0.98,0.93)
+        af_edge(mut g,d,v,belt,end,0.16,trim)
+    }
+    let p=af_body(v,c, -4.37,0.0,2.57)
+    let q=af_body(v,c,4.37,0.0,2.57)
+    if v.zoom>=5.0 {af_edge(mut g,d,v,p,q,1.99,trim)}
+    af_stroke(mut g,d,v,p,q,v.zoom*0.34,roof,if v.zoom<3.0 {110i32} else {240})
+    if v.zoom>=4.0 {
+        let lower=af_body(v,c, -4.14,0.05,1.61)
+        af_edge(mut g,d,v,lower,af_body(v,c, -4.14,0.05,0.54),0.34,glass)
+    }
+}
+
+priv fn af_passenger(mut g:[u32],d:[u16],v:LaView,l:BasinLight,p:MapPin,id:i32,fade:i32) {
+    if fade<=0 {return}
+    let coats=[0xab3941u32,0x374978,0x368995,0x5c465b,0xe5a72c,0x426337,0xa9c5c9,0xc95f37]
+    let coat=sun_pixel(coats[(id%8).to_u64()],0x787786,l.sky)
+    let z=v.zoom*0.2725
+    let foot=MapPin{x:p.x,y:p.y-0.14*z}
+    let waist=MapPin{x:p.x,y:p.y-0.79*z}
+    let neck=MapPin{x:p.x,y:p.y-1.42*z}
+    af_stroke(mut g,d,v,foot,waist,z*0.5,0x302731,fade)
+    af_stroke(mut g,d,v,waist,neck,z*0.74,coat,fade)
+    af_stroke(mut g,d,v,neck,MapPin{x:p.x,y:p.y-1.67*z},z*0.46,
+        if id%3==0 {0xa86943} else {0xe2ac82},fade)
+}
+
+priv fn af_passengers(mut g:[u32],d:[u16],v:LaView,l:BasinLight,trip:AngelsTrip) {
+    if v.zoom<2.0 || trip.power<=0 {return}
+    let board=trip.age<0
+    if board || (trip.age>=AF_RIDE && trip.age<AF_RIDE+22000) {
+        for high in [false,true] {
+            let total=if board==high {trip.down} else {trip.up}
+            for i in 0i32..total {
+                let id=trip.trip+13*i+(if high {7i32} else {0})
+                let delay=i*(if board {1450i32} else {900})
+                let age=if board {trip.age+31000} else {trip.age-AF_RIDE-1100}
+                let span=if board {14100i32} else {10600}
+                let u=age-delay
+                let fade=lamp_fade(std.num.min(u,span-u),1600)
+                if fade<=0 {continue}
+                let k=u.to_f64()/span.to_f64()
+                let along=if board {k} else {1.0-k}
+                let line=if id%2==0 {0.66f64} else { -0.66}
+                let p=if high {af_xy(v,85.8+3.8*(1.0-along),line-8.0+5.3*along,29.5)}
+                    else {af_xy(v, -5.8+6.5*along,line,0.0)}
+                af_passenger(mut g,d,v,l,p,id,fade)
+            }
+        }
+    }
+    // The scheduled January 2 talk gathers people on the upper plaza.
+    for i in 0i32..17 {
+        let fade=std.num.clamp(18*trip.talk-256*i,0,256)
+        if fade==0 {break}
+        let place=af_xy(v,85.6+(i%5).to_f64()*0.94, -5.0-(i/5).to_f64()*1.1,29.5)
+        af_passenger(mut g,d,v,l,place,5*i+2,fade)
+    }
+}

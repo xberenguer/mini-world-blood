@@ -1,0 +1,126 @@
+namespace projector
+
+@derive(Copy)
+struct LaMotor {
+    length:f64=0.0,side:f64=0.0,top:f64=0.0,truck:bool=false,
+    body:u32=0,roof:u32=0,glass:u32=0,head:u32=0,tail:u32=0,
+    shine:f64=0.0,brake:f64=0.0,night:f64=0.0
+}
+
+// Dimensions below are half-length, half-width and height in metres.
+// Give the outside through lane the fleet's 3.49% estimated truck share.
+fn la_101_motor(pass:RimPass,lane:i32,day:i32,dy:f64)->LaMotor {
+    let truck=lane==2 && auto_seed(pass.ticket,1021)<104700
+    let id=auto_seed(pass.ticket,1027)%10
+    let length=if truck {if id<7 {4.3} else {6.45}} else {2.02+0.062*id.to_f64()}
+    let side=if truck {1.23} else {0.87+0.014*id.to_f64()}
+    let top=if truck {3.42} else if id>=6 {1.83} else {1.46}
+    let paint=car_roof(pass.paint,day)
+    let roof=if truck {twilight(0xe4e3da,0x494956,day.to_u32())} else {paint}
+    let head=if pass.paint%6==0 {0xe8f1fau32} else {0xfff1d9}
+    let lamps=car_lamps(std.f64.round(dy*10.0).to_i32(),day,0)
+    LaMotor{length:length,side:side,top:top,truck:truck,
+        body:twilight(0x141522,paint,70),roof:roof,glass:twilight(0x31444f,0x10131d,day.to_u32()),
+        head:head,tail:rear_glass(0,day),shine:0.26+lamps.0.to_f64()/196.0,
+        brake:0.33+lamps.1.to_f64()/176.0,night:(256-day).to_f64()/256.0}
+}
+
+@inline
+priv fn la_101_ink(back:u32,ink:u32,alpha:f64)->u32 {
+    if alpha<=0.0 {return back}
+    if alpha>=1.0 {return ink}
+    twilight(ink,back,(alpha*256.0+0.5).to_u32())
+}
+
+@inline
+priv fn la_101_box(u:f64,v:f64,l:f64,w:f64,gain:f64)->f64 {
+    let a=std.f64.abs(u)-l
+    let b=std.f64.abs(v)-w
+    0.5-gain*std.f64.max(std.f64.max(a,b),(a+b+0.21)*0.707)
+}
+
+// The ground, hood, windshield and roof have separate heights. Moving a
+// working sample up through them shifts its position in the car's frame.
+priv fn la_101_finish(back:u32,m:LaMotor,u:f64,w:f64,du:f64,dw:f64,gain:f64)->u32 {
+    let color=back
+    let gap=u-m.length
+    if m.night>0.0 && gap>0.0 && gap<3.8 && std.f64.abs(w)<m.side+gap*0.23 {
+        color=la_101_ink(color,m.head,0.25*m.shine*m.night*(1.0-gap/3.8))
+    }
+    let base=la_101_box(u,w,m.length+0.12,m.side+0.12,gain)
+    color=la_101_ink(color,0x13131c,0.58*std.f64.min(1.0,base))
+    let a=u+du*0.74
+    let b=w+dw*0.74
+    let shell=la_101_box(a,b,m.length,m.side,gain)
+    if shell>0.0 {
+        let tint=if std.f64.abs(b)>m.side-0.18 {m.body} else {m.roof}
+        color=la_101_ink(color,tint,shell)
+        let pair=std.f64.abs(std.f64.abs(b)-m.side*0.68)
+        let lamp=0.61-gain*std.f64.max(pair-0.18,std.f64.abs(std.f64.abs(a)-m.length+0.14)-0.16)
+        if lamp>0.0 {
+            let power=if a>0.0 {m.shine} else {m.brake}
+            color=la_101_ink(color,if a>0.0 {m.head} else {m.tail},lamp*power)
+        }
+    }
+    let upper=u+du*m.top
+    let side=w+dw*m.top
+    if m.truck {
+        let cab=a-m.length+1.15
+        let sidewall=la_101_box(u+1.12+du*1.98,w+dw*1.98,m.length-1.24,m.side,gain)
+        color=la_101_ink(color,m.body,sidewall)
+        let freight=la_101_box(upper+1.12,side,m.length-1.24,m.side,gain)
+        color=la_101_ink(color,m.roof,freight)
+        color=la_101_ink(color,m.glass,la_101_box(cab+du,b+dw,0.93,m.side-0.12,gain))
+        color=la_101_ink(color,m.body,la_101_box(cab+1.6*du,b+1.6*dw,0.68,m.side-0.16,gain))
+    } else {
+        let glass=la_101_box(u+du*1.09+0.14,w+dw*1.09,m.length*0.73,m.side-0.10,gain)
+        color=la_101_ink(color,m.glass,glass)
+        let roof=la_101_box(upper+0.25,side,m.length*0.45,m.side-0.15,gain)
+        color=la_101_ink(color,m.roof,roof)
+    }
+    color
+}
+
+fn la_101_paint(mut view:[u32],depth:[u16],decks:[LaDeck],v:LaView,p:LaVehiclePin,
+        pass:RimPass,lane:i32,day:i32)->bool {
+    let center=la_xy(v,p.east,p.north,0.0)
+    let bound=5.0*v.zoom+2.0
+    if center.x< -bound || center.y< -bound || center.x>=1280.0+bound ||
+            center.y>=832.0+bound {return false}
+    let fx=v.zoom*(0.277079*p.de-0.267761*p.dn)
+    let fy= -v.zoom*(0.186376*p.de+0.195327*p.dn)
+    let sx= -v.zoom*(0.277079*p.dn+0.267761*p.de)
+    let sy=v.zoom*(0.186376*p.dn-0.195327*p.de)
+    let m=la_101_motor(pass,lane,day,fy/std.f64.sqrt(fx*fx+fy*fy))
+    let inv=1.0/(fx*sy-fy*sx)
+    let du= -sx*inv*0.2725*v.zoom
+    let dw=fx*inv*0.2725*v.zoom
+    let gain=0.32*v.zoom
+    let pool=if day<256 {3.8} else {0.0}
+    let radius=1.5+(m.length+pool+m.side+0.7)*v.zoom*0.39+0.2725*v.zoom*m.top
+    let nearby=[LaDeck{};18]
+    let n=la_101_near(mut nearby,decks,center,radius+6.0*v.zoom)
+    let x0=std.f64.max(0.0,center.x-radius).to_i32()
+    let x1=std.f64.min(1280.0,center.x+radius+1.0).to_i32()
+    let y0=std.f64.max(0.0,center.y-radius).to_i32()
+    let y1=std.f64.min(832.0,center.y+radius+1.0).to_i32()
+    let seen=false
+    for y in y0..y1 {
+        let b=y.to_f64()-center.y
+        for x in x0..x1 {
+            let a=x.to_f64()-center.x
+            let idx=(1280*y+x).to_u64()
+            if depth[idx]!=0 {continue}
+            let u=(a*sy-b*sx)*inv
+            let w=(b*fx-a*fy)*inv
+            if std.f64.abs(w)>m.side+0.9+m.top+0.6/gain ||
+                    std.f64.abs(u)>m.length+pool+m.top+0.6/gain {continue}
+            if n!=0 && la_101_under(nearby[0..n],x.to_f64(),y.to_f64()) {continue}
+            let back=view[idx]
+            let color=la_101_finish(back,m,u,w,du,dw,gain)
+            if v.zoom<1.0 {color=la_101_ink(back,color,v.zoom*v.zoom)}
+            if color!=back {view[idx]=color;seen=true}
+        }
+    }
+    seen
+}

@@ -1,0 +1,146 @@
+namespace projector
+
+test "LA Echo Park sunset rides, seasonal hours and the announced December 2026 lights" {
+    for (ms,special) in [(1796439600000i64,false),(1796526000000,true),
+            (1798686000000,true),(1798772400000,false),(1829703600000,false)] {
+        let h=echo_hours(la_date(ms),ms)
+        assert (h.theme==.December)==special && h.lamps==256 && h.open==256 && h.close==79200000
+    }
+    for (ms,late) in [(1804313100000i64,false),(1804399500000,true),(1820293500000,true),
+            (1820379900000,false),(1820639100000,true),(1823317500000,true),
+            (1825045500000,true),(1825131900000,false)] {
+        let h=echo_hours(la_date(ms),ms)
+        assert (h.lamps==256)==late && (h.close==82800000)==late
+    }
+    let morning=1798390800000i64
+    let t=la_date(morning)
+    let set=morning+(t.sunset-540).to_i64()*60000
+    assert echo_hours(la_date(set-1),set-1).lamps==0
+    assert echo_hours(la_date(set+30000),set+30000).lamps==256
+    for ms in [morning-1,morning,1798434000000,1798434240000,1798437600000] {
+        let h=echo_hours(la_date(ms),ms)
+        let slot=(h.ms-ECHO_START)/ECHO_SLOT
+        assert (echo_ticket(h,slot)>=0)==(ms==morning || ms==1798434000000)
+    }
+}
+
+priv fn echo_test_water(g:[u32],v:LaView,e:f64,n:f64)->bool {
+    let p=la_xy(v,e,n,0.0)
+    assert p.x>=0.0 && p.y>=0.0 && p.x<1280.0 && p.y<832.0
+    let c=g[p.y.to_u64()*1280+p.x.to_u64()]
+    c>0 && (c&255)+6>=((c>>8)&255)
+}
+
+test "LA Echo Park water fits the island and every sampled boat heading clears the fountain and shore" {
+    let v=LaView{east: -1574.0,north:2160.0,zoom:4.0}
+    let g=Vec.filled(1280*832,0u32)
+    la_echo_park(mut g,v,BasinLight{},1798408836217)
+    assert echo_test_water(g,v, -1620.4,2214.8)
+    assert !echo_test_water(g,v, -1541.0,2310.0)
+    assert !echo_test_water(g,v, -1562.0,2408.0)
+    for id in [0i32,1024,2048,3072] {
+        let prev=echo_course(0,id)
+        for s in 0i32..=3360 {
+            let b=echo_course(s*1000,id)
+            let dx=b.east+1620.4
+            let dy=b.north-2214.8
+            assert dx*dx+dy*dy>25.0*25.0
+            assert echo_test_water(g,v,b.east,b.north)
+            let e=b.east-prev.east
+            let n=b.north-prev.north
+            assert e*e+n*n<1.44
+            assert std.f64.abs(b.dx*b.dx+b.dy*b.dy-1.0)<0.00001
+            prev=b
+        }
+        assert std.f64.abs(prev.east+1572.8)<0.00001 && std.f64.abs(prev.north-2199.9)<0.00001
+    }
+    for slot in 1i32..14 {
+        for s in 0i32..(3360-slot*240) {
+            let a=echo_course(s*1000,17)
+            let b=echo_course(s*1000+slot*ECHO_SLOT,2040)
+            let x=a.east-b.east
+            let y=a.north-b.north
+            assert x*x+y*y>18.0*18.0
+        }
+    }
+}
+
+test "LA Echo Park dark casts, foreground depth, clipping guards and quiet hours" {
+    let bg=0x123456u32
+    let grid=Vec.filled(1280*832,bg)
+    let d=Vec.filled(grid.len(),1u16)
+    let v=LaView{east: -1585.0,north:2200.0,zoom:15.0}
+    assert !echo_visible(LaView{zoom:0.0}) && !echo_visible(LaView{east:1300.0,north:125.0,zoom:5.0})
+    la_echo_park(mut grid[..3],v,BasinLight{},1798408836217)
+    la_echo_boats(mut grid,d,v,BasinLight{},1798408836217)
+    for ink in grid {assert ink==bg}
+    for k in mut d {k=0}
+    for now in [1798444800000i64,1798408836217] {
+        let l=basin_light(la_date(now),Conditions{})
+        let h=echo_hours(la_date(now),now)
+        for mode in 0i32..2 {
+            if mode==0 {echo_shadow(mut grid,d,v,l,MapPin{x:680.0,y:420.0},11.4,1.8)}
+            else {echo_fleet(mut grid,d,v,l,h)}
+            let total=0i32
+            for ink in mut grid {
+                if ink!=bg {total+=1}
+                ink=bg
+            }
+            assert (total>0)==(now==1798408836217)
+        }
+    }
+}
+
+test "LA Echo Park clipped pan matches fixed replay and all moving lights use printable cells" {
+    let bg=0x423727u32
+    let a=Vec.filled(1280*832,bg)
+    let b=Vec.filled(a.len(),bg)
+    let d=Vec.filled(a.len(),0u16)
+    let v=LaView{east: -1585.0,north:2200.0,zoom:15.0}
+    let ms=1798426884121i64
+    let l=basin_light(la_date(ms),Conditions{})
+    la_echo_park(mut a,v,l,ms)
+    la_echo_boats(mut a,d,v,l,ms)
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    assert project(mut out,a,mut keys,mut tiles)==512*238 && ascii_frame(out)
+    for (dx,dy) in [(17i32, -7i32),(627,0),( -642,3),(0,385),(0, -493),(0,0)] {
+        let q=la_ground(v,640.0+dx.to_f64(),416.0+dy.to_f64())
+        let pan=LaView{east:q.x,north:q.y,zoom:v.zoom}
+        for c in mut b {c=bg}
+        la_echo_park(mut b,pan,l,ms)
+        la_echo_boats(mut b,d,pan,l,ms)
+        for j in 0i32..832 {
+            let y=j+dy
+            if y<0 || y>=832 {continue}
+            for i in 0i32..1280 {
+                let x=i+dx
+                if x>=0 && x<1280 {assert b[(j*1280+i).to_u64()]==a[(y*1280+x).to_u64()]}
+            }
+        }
+    }
+    for now in [ms-15400,ms,ms+12000,ms] {
+        for c in mut b {c=bg}
+        la_echo_park(mut b,v,l,now)
+        la_echo_boats(mut b,d,v,l,now)
+        assert project(mut out,b,mut keys,mut tiles)>40 && ascii_frame(out)
+        if now==ms {assert project(mut out,a,mut keys,mut tiles)==0}
+    }
+}
+
+test "LA Echo Park launch, closure and every 2026 October playoff exception are bounded" {
+    for (ms,service) in [(1520051400000i64,false),(1520137800000,true),
+            (1616643000000,true),(1616729400000,false),(1621999800000,false),(1622086200000,true)] {
+        let noon=ms-8*3600000i64
+        assert (echo_hours(la_date(noon),noon).open==256)==service
+    }
+    assert echo_theme(20260730)==.Pearl && echo_theme(20260731)==.Summer
+    assert echo_theme(20260907)==.Summer && echo_theme(20260908)==.Pearl
+    assert echo_theme(20260930)==.Pearl && echo_theme(20261101)==.Pearl
+    for i in 1i32..=31 {
+        let playoff=(i>=3 && i<=7 && i!=5) || (i>=11 && i<=15 && i!=13)
+        assert echo_theme(20261000+i)==(if playoff {EchoLights.Playoffs} else {EchoLights.Halloween})
+        assert echo_theme(20271000+i)==.Pearl
+    }
+}

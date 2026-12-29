@@ -1,0 +1,86 @@
+# Los Angeles building survey
+
+The Civic Center and Echo Park districts share [City Hall](https://ohp.parks.ca.gov/pages/1067/files/CA_Los%20Angeles%20County_Los%20Angeles%20City%20Hall_DRAFT.pdf#page=73) as their anchor. WGS84 at 34.053762, -118.242921 rounds to 385288 E, 3768814 N in UTM zone 11 north (EPSG:32611). Local easting and northing are metres from that point. The second 4 km square is centered 1,500 m west and 2,250 m north. Their union is 27.625 km².
+
+## Dated sources and permission
+
+* County of Los Angeles, LARIAC, Pictometry and EagleView. 2020. [Countywide Building Outlines](https://www.arcgis.com/home/item.html?id=e6a1e375e12a4fe6849d896a26ec028a), County of Los Angeles Enterprise GIS. Accessed December 28, 2026 Pacific time. The [County terms](https://egis-lacounty.hub.arcgis.com/pages/terms-of-use) and [published license text](https://www.arcgis.com/sharing/rest/content/items/799d631faeae4703949b0061cef7a611/data?f=json) allow copying, adaptation, distribution and commercial use without implying endorsement. These outlines serve informational purposes. The County makes no warranty.
+* U.S. Geological Survey, [3D Elevation Program](https://www.usgs.gov/3d-elevation-program), [CA_LosAngeles_1_B23](https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_LosAngeles_1_B23/ept.json), work unit 300609. [Collection metadata](https://www.fisheries.noaa.gov/inport/item/80274) dates acquisition to winter 2023 through winter 2024. 3DEP products have no use restrictions. The [public LiDAR archive](https://registry.opendata.aws/usgs-lidar/) provides the numeric point files without an account.
+
+Roads and activities load separately. The building data contain coordinates, shape indices, measured or estimated elevations, numeric rendering flags and position-derived seeds. They do not encode parcel information, addresses, people, source identifiers, access rights or route clearances.
+
+## Coverage
+
+| Quantity | Civic Center | Echo Park addition |
+| --- | ---: | ---: |
+| County records including courtyards | 8,354 | 19,632 |
+| Separate courtyard records skipped | 349 | 377 |
+| Shared building identifiers already owned by Civic Center | 0 | 3,745 |
+| Unique candidate outlines | 8,005 | 15,510 |
+| Height below 2 m | 29 | 363 |
+| Remaining area below 15 m² | 337 | 666 |
+| Earlier overlapping record retired | 1 | 0 |
+| Reserved for separate activity | 1 upper railway station | 1 boathouse |
+| Buildings in LAB1 | 7,637 | 14,480 |
+| County heights kept | 7,069 | 14,426 |
+| Low annex height corrections | 37 | 7 |
+| Elevated passages | 17 | 2 |
+| Buildings with two to eight roof levels | 514 | 45 |
+| All solids including levels | 9,229 | 14,580 |
+| Interior 3DEP returns | 7,869,453 | 511,593 |
+| Outlines with any retained returns | 7,110 | 12,208 |
+
+Footprint years for the two editions respectively are 6,532 and 12,293 from 2008, 291 and 553 from 2014, 335 and 853 from 2017, and 479 and 781 from 2020. The survey includes historical structures. Subsequent demolitions or construction can disagree with the outlines.
+
+The first inventory samples 411 EPT blocks, 17,304,350 points and 125,120,093 compressed bytes. The second uses 82 blocks and 2,544,789 points, including 20 existing blocks. Selective sampling favors buildings at least 28 m tall with areas above 150 m². The finest cells are near City Hall. The exact inputs are in the [first inventory](../../tools/terrain/la_sources.txt) and [second inventory](../../tools/terrain/la_park_sources.txt). The source reader checks every digest before numerical decoding.
+
+## Reproduction
+
+Use an external workspace. The measured build used Python 3.12.16, NumPy 2.6.0, Shapely 2.2.0 with GEOS 3.14.1, SciPy 1.18.1, pyproj 3.8.0 with PROJ 9.8.1, laspy 2.7.0 and lazrs 0.9.0. Only the explicit download commands contact the public services. Existing checked inputs support a fully offline build. A changed public response requires a fresh review.
+
+```sh
+work="$(mktemp -d)"
+cache="$work/cache"
+export PROJ_NETWORK=OFF
+python3 -B -m unittest tools.terrain.test_la_buildings
+python3 -B tools/terrain/la_sources.py "$cache" --download
+python3 -B tools/terrain/la_sources.py "$cache" --download --echo-park
+python3 -B tools/terrain/la_buildings.py "$cache" "$work"
+python3 -B tools/terrain/la_buildings.py "$cache" "$work" --echo-park
+python3 -B tools/terrain/check_la_buildings.py "$work/la-buildings.bin" --sources "$cache"
+python3 -B tools/terrain/check_la_buildings.py "$work/la-echo-buildings.bin" --echo-park --sources "$cache"
+python3 -B tools/terrain/check_la_buildings.py "$work/la-buildings.bin.gz"
+python3 -B tools/terrain/check_la_buildings.py "$work/la-echo-buildings.bin.gz" --echo-park
+```
+
+The standalone checker uses the standard library without `--sources`. With sources, it reconstructs outlines independently, matches every complete Q4 footprint including holes, verifies the exclusions and compares roof profiles to withheld returns. Reproduction and transport pins are in [the checker](../../tools/terrain/check_la_buildings.py).
+
+## Height and footprint uncertainty
+
+County heights and elevations convert from feet using 0.3048 m per foot. The difference between supplied peak and building height estimates a single local ground datum. The model omits sloped ground and fine roof ornament. Upper wings use unclassified or building returns at least 2.3 m above that datum. Each oriented 1 to 5 m grid uses occupied cell medians, nearby supported neighbours and a three-cell median filter. Distinct height modes with enough support can form nested roofs. Every tier is clipped to its support. For a narrow deck, the fit also requires ground and elevated returns in multiple overlapping interior cells. The drawn underside is illustrative.
+
+The holdout withholds complete 1 m squares by XY hash. It estimates prediction error within the same survey. Returns can hit walls, vegetation or ground. Dense sites contribute more points. The following diagnostics include county heights above 15 m with usable elevated holdouts. Errors are in metres.
+
+| Group | Buildings | Held-out points | Mean absolute error before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Civic Center | 1,022 | 933,792 | 35.675 | 11.141 |
+| Adjusted Civic Center | 557 | 742,093 | 41.541 | 10.670 |
+| City Hall | 1 | 15,856 | 102.191 | 3.658 |
+| Echo Park addition | 174 | 32,246 | 11.311 | 4.402 |
+| Adjusted Echo Park | 50 | 23,543 | 13.036 | 3.573 |
+
+City Hall's eight levels rise from a 10.2 m lower mass through 21.5 m wings to 138.6 m. Its median absolute error falls from 116.756 to 0.496 m. The City Hall bridge over North Main Street has a measured upper surface near 15.3 m.
+
+After Q8 preparation and Q4 storage all 22,117 wire outlines match the quantized source. Thin extensions sometimes collapse. Compared with unrounded survey polygons, median symmetric area difference is 0.366% downtown and 0.482% for Echo Park. The respective 95th percentiles are 0.983% and 1.049%, with maxima 7.461% and 4.085%. Bounds move by more than 12 cm for 19 and 10 outlines. The longest such change is 5.733 m along a narrow spike. All 1,692 upper terraces fit their supporting outline within 12 cm after separate rounding.
+
+## LAB1 and the shared renderer
+
+All integers are little-endian. A 64-byte header contains the magic `LAB1` and fifteen 32-bit words for size, EPSG code, shared E and N, district center E and N, radius, tile size, horizontal units per metre, vertical units per metre, building count, solid count, ring count, corner count and the maximum corners of one solid.
+
+* Each of 256 tiles contains a 32-bit starting solid, 16-bit count and maximum height, then four signed 16-bit bounds. Order is west to east within rows from the south. A building belongs to one tile by centroid. The complete footprint can cross a tile or district boundary.
+* Each 20-byte solid contains a 32-bit ring index, 16-bit ring count and height, 8-bit lower edge and flags, a 16-bit coordinate seed and four signed 16-bit bounds. Bits 0 to 4 respectively mark a base, upper tier, LiDAR adjustment, raised deck and City Hall. Heights use decimetres.
+* A 32-bit first-vertex index per ring plus a final sentinel precede signed 16-bit Q4 easting and northing pairs relative to the tile center. Bounds use the same units. Closing edges are implicit. Even-odd intersection pairs leave surveyed courtyards open.
+
+[Shared Blood](../../src/labuildings.blood) uses the same camera for the 1280 × 832 working grid as streets. Off-screen casters can reach the visible street. Apply the union of all ground shadows once. The facade and roof passes retain the highest visible decimetre plus one in the depth grid, with zero for ground. A final sun-plane sweep estimates relief shading on visible elevated receivers. This last estimate cannot include an invisible tower beyond the frame. Surface colors, windows and occupancy are illustrative. The final display uses only the shared 5 × 7 printable font.
+
+A native Blood proof checked 121,856 printable cells at each of 18 poses. Reproducible registration controls include City Hall at (33, 21), zoom 6, Bunker Hill at (-674, -261), zoom 10, and the lake at (-1600, 2200), zoom 3. Three boundary cameras at (-2000, 1500), (-2000, 2000) and (-615, 2000) check that both districts use one projection.

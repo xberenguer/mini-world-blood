@@ -1,0 +1,108 @@
+namespace projector
+
+test "Mojave sun resolves both sides of UTM 11N and grid convergence" {
+    // Independent inverse projection and factors from PROJ 9.8.1.
+    let rows=[(320000i32,3712000i32,33.532455825f64,-118.938450839f64,-1.071106155f64),
+        (704000,3712000,33.528141758,-114.803245009,1.213789041),
+        (320000,4032000,36.416332485,-119.007651786,-1.192159177),
+        (704000,4032000,36.411533232,-114.724840772,1.350956949),
+        (500000,3872000,34.990594219,-117.0,0.0),
+        (665930,4004866,36.174368686,-115.154971181,1.089266895),
+        (385345,3769174,34.057015852,-118.242350028,-0.695813787)]
+    let deg=180.0/std.f64.PI
+    for row in rows {
+        let (lat,lon,s,c)=mojave_basis(row.0,row.1)
+        assert std.f64.abs(lat*deg-row.2)<0.0000001
+        assert std.f64.abs(lon*deg-117.0-row.3)<0.0000001
+        assert std.f64.abs(std.f64.atan2(s,c)*deg-row.4)<0.0000001
+        assert std.f64.abs(s*s+c*c-1.0)<0.00000000001
+    }
+}
+
+priv fn mojave_sun_check(p:MojaveSun,alt:f64,grid:f64) {
+    let deg=180.0/std.f64.PI
+    let az=std.f64.atan2(p.east,p.north)*deg
+    let delta=az-grid
+    assert std.f64.abs(p.east*p.east+p.north*p.north+p.up*p.up-1.0)<0.00000000001
+    assert std.f64.abs(std.f64.asin(p.up)*deg-alt)<0.02
+    assert std.f64.abs(delta-360.0*std.f64.round(delta/360.0))<0.05
+}
+
+test "Mojave sun follows independent solstice angles at dawn transit and UTC midnight" {
+    // Calculated NREL SPA geometric angles, azimuth corrected for grid
+    // convergence. Each row gives UTC, Las Vegas altitude and grid azimuth,
+    // then the same two angles at the Civic Center in Los Angeles.
+    let cases=[(1782045000000i64,0.25830f64,59.60819f64,-2.98906f64,59.63006f64),
+        (1782046020000,3.28487,62.06710,0.06429,62.05521),
+        (1782070980000,77.26184,179.42318,79.06804,166.20667),
+        (1782071700000,76.97956,191.72832,79.37966,180.87162),
+        (1782086400000,33.72257,274.89781,36.01675,276.55572),
+        (1797864780000,0.05609,118.48016,-1.14314,118.51770),
+        (1797865080000,0.93016,119.22210,-0.23051,119.21167),
+        (1797882060000,30.38387,179.48427,32.45240,177.92502),
+        (1797882720000,30.30509,182.40558,32.50313,180.91440),
+        (1797897600000,4.30465,235.59859,7.58316,235.64174)]
+    for row in cases {
+        let sky=mojave_sky(row.0)
+        mojave_sun_check(mojave_sun(sky,665930,4004866),row.1,row.2)
+        mojave_sun_check(mojave_sun(sky,385345,3769174),row.3,row.4)
+    }
+}
+
+priv fn mojave_sun_difference(a:MojaveSun,b:MojaveSun)->f64 {
+    let x=a.east-b.east
+    let y=a.north-b.north
+    let z=a.up-b.up
+    std.f64.sqrt(x*x+y*y+z*z)
+}
+
+test "Mojave sun crosses UTC midnight leap day and Pacific clock shifts continuously" {
+    for ms in [1709164800000i64,1709251200000,1767225600000,1772964000000,
+               1782086400000,1793523600000,1797897600000] {
+        let a=mojave_sky(ms-1)
+        let b=mojave_sky(ms)
+        for p in [(665930i32,4004866i32),(385345,3769174),(500000,3872000)] {
+            let motion=mojave_sun_difference(mojave_sun(a,p.0,p.1),mojave_sun(b,p.0,p.1))
+            assert motion>0.00000006 && motion<0.00000008
+        }
+    }
+    let night=mojave_sky(1782025200000i64)
+    assert mojave_sun(night,665930,4004866).up<0.0
+    assert mojave_sun(night,385345,3769174).up<0.0
+    let first=mojave_sun(mojave_sky(0),500000,3872000)
+    let last=mojave_sun(mojave_sky(253402300799999),500000,3872000)
+    assert mojave_sun_difference(first,mojave_sun(mojave_sky(-1),500000,3872000))==0.0
+    assert mojave_sun_difference(last,mojave_sun(mojave_sky(253402300800000),500000,3872000))==0.0
+}
+
+test "Mojave sun rotated to true axes agrees with the Strip shadow clock" {
+    let (lat,lon,s,c)=mojave_basis(664452,3998161)
+    for ms in [1782025200000i64,1782045000000,1782070980000,1797882060000,1782045000000] {
+        let p=mojave_sun(mojave_sky(ms),664452,3998161)
+        let t=vegas_date(ms)
+        let e=p.east*c+p.north*s
+        let n=p.north*c-p.east*s
+        assert std.f64.abs(e*1000000.0+t.cast_east.to_f64())<1.1
+        assert std.f64.abs(n*1000000.0+t.cast_north.to_f64())<1.1
+        assert std.f64.abs(p.up*1000000.0-t.sun_up.to_f64())<1.1
+    }
+}
+
+test "Mojave sun interpolates across the central meridian and cropped northern cells" {
+    for ms in [1782045000000i64,1782070980000,1797882060000,1797897600000] {
+        let sky=mojave_sky(ms)
+        for cell in [(320000i32,3712000i32),(494000,3868000),(692000,4024000)] {
+            let e=cell.0
+            let n=cell.1
+            let top=std.num.min(4032000,n+12000)
+            let a=mojave_sun(sky,e,n)
+            let b=mojave_sun(sky,e+12000,n)
+            let c=mojave_sun(sky,e,top)
+            let d=mojave_sun(sky,e+12000,top)
+            let mid=MojaveSun{east:(a.east+b.east+c.east+d.east)*0.25,
+                north:(a.north+b.north+c.north+d.north)*0.25,up:(a.up+b.up+c.up+d.up)*0.25}
+            let direct=mojave_sun(sky,e+6000,(n+top)/2)
+            assert mojave_sun_difference(direct,mid)<0.000001
+        }
+    }
+}
