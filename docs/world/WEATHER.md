@@ -67,6 +67,22 @@ The [Mountain Pass snow](I15SNOW.md) uses snow analyses and a satellite pass.
 Street-level coverage is estimated. The road surface cannot tell you
 whether a road was open, plowed or safe to drive.
 
+## Where the storm changed plans
+
+| Time in February 2024, Pacific | What to watch |
+| --- | --- |
+| Sun 4 · 4:25 p.m. | The [Long Beach pickup](../la/VETERANS.md) loads sandbags before dark. |
+| Mon 5 · 8:22 a.m. | Compare [northbound traffic near Russell](../RUSSELLFLOW.md) with the next Monday. The detector does not establish the cause of the slowdown. |
+| Mon 5 · 10:55 a.m. | The [Flamingo Wash gauge](../FLAMINGOWASH.md) reaches 643 ft³/s at Nellis Boulevard. |
+| Mon 5 · 1:56 p.m. | Debris follows the remaining boom at the [Ballona Creek collector](../la/BALLONA.md). |
+| Mon 5 · evening | Look below Allegiant Stadium for the [outdoor field cover](../FIELD.md#a-rain-cover-for-february-5-2024). |
+| Tue 6 · 1:15 p.m. | Follow the [truck merging near Barstow](BARSTOW.md) during the reported lane closure. |
+| Thu 8 · 7:28 a.m. | Watch the [Halloran queue](HALLORAN.md) start moving again. Radar had already cleared near the car. |
+
+The reports describe the events. Traffic positions, people, equipment and
+other individual movements are simulated. The [three local sky samples](INCIDENTSKY.md)
+have their own observation times and end points.
+
 ## Try a different time
 
 | Viewer | What to use | Source and limits |
@@ -84,8 +100,18 @@ Archived conditions can include data released **after** the scene time.
 This is a reconstruction. Use official forecasts and travel information for
 real-world decisions.
 
-The hosted LA and drive controls request public station data from Iowa State
-for the selected date, including recent reports when the clock is live.
+With **Weather** enabled, the hosted LA and drive viewers request public
+station reports from Iowa State and two independent NOAA observations on
+AWS for the selected time. The [MRMS precipitation estimate](MRMSRATE.md)
+expires after ten minutes, the [GOES-West cloud mask](GOESMASK.md) after
+twenty. A broken cloud feed still allows rain estimates. Missing radar
+differs from a measured zero. Hover over the status for observation ages.
+
+The viewers check the NOAA products every five scene minutes and station
+reports every fifteen. Fast playback can outrun a download. Loading the
+page alone makes no off-site weather request. Choose **Weather** again
+to stop. The requests identify the region and times, without sending a
+street address, camera location or personal files.
 The Earth control requests NOAA model data on AWS for the chosen hour.
 The live Las Vegas control requests the latest KLAS observation from the
 National Weather Service. These options do not use device location, an
@@ -110,8 +136,9 @@ source notices separate. A local `regional-weather.csv` takes priority over
 ./projector --weather-at 1707170160000
 ```
 
-The [desktop time dial](../VEGASWEATHER.md) covers the previous 24 hours.
-The Las Vegas browser links open the older dates directly.
+The ordinary desktop dial covers the previous 24 hours. Choose a
+[weather replay](../VEGASWEATHER.md#replay-a-storm) to step through an
+older day. The Las Vegas browser links open those dates directly.
 See the [gallery instructions](../../DEVELOPMENT.md#weather-captures) for
 reproducible scenes. [Observation credits](OBSERVATION-SOURCES.md) ·
 [Terrain licences](REGIONAL-TERRAIN.md) · [LA map credits](../la/SOURCES.md) ·
