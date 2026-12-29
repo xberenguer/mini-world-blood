@@ -215,6 +215,35 @@ Five alternating CPU runs of 4,800 four-route samples took a median 235.83 micro
 
 </details>
 
+## East Desert Inn Road at Hollywood Boulevard
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798591349082,6516,-5224"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-desert-inn.webp?v=29d1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-desert-inn.gif?v=29d1" alt="Two lines of brake lights on Desert Inn. The cars wait for Hollywood Boulevard traffic, then head north and south." width="640"></picture></a>
+
+[Watch the two lines form](https://xberenguer.github.io/mini-world-blood/#view=1798591339082,6516,-5224) · [See two cars turn](https://xberenguer.github.io/mini-world-blood/#view=1798591349082,6516,-5224) · [Daylight](https://xberenguer.github.io/mini-world-blood/#view=1798568533796,6516,-5224) · [2 AM](https://xberenguer.github.io/mini-world-blood/#view=1798538400000,6516,-5224) · [Full frame](https://xberenguer.github.io/mini-world-blood/gallery/regional-desert-inn-view.webp?v=29d1)
+
+Follow the cars climbing toward the upper right at 4:42 PM PST on Tuesday, December 29, 2026. At Hollywood Boulevard, left turns head toward the upper left. Right turns head down and right. Watch the right lane empty while the left lane waits for a gap in both directions.
+
+The [project contractor](https://williamcharlesconstruction.com/project?slug=Desert-Inn-Road) describes the four-lane approach. On the December 26 survey, the [first](https://www.openstreetmap.org/way/1417647967) and [last](https://www.openstreetmap.org/way/1182180285) eastbound sections beyond Greenwood Springs Drive both have a left lane and a right lane at 35 mph. With no through lane the regional route used to end 342.53 m short. The same drivers now stop before the [sign](https://www.openstreetmap.org/node/11666693176) and pass an [uncontrolled crossing](https://www.openstreetmap.org/node/10978328531) 8.70 m farther on. Cars turn onto Hollywood and fade over the last 1.52 seconds of each trip. No extra drivers enter the regional schedule.
+
+The [turn model](../src/desertinn.blood) splits arrivals almost evenly. It estimates the paths, stop duration and acceptable gaps. It has no local pedestrian or bus observations. The existing hourly schedules can differ substantially from nearby traffic counts. From 5 to 6 PM on Wednesday, October 1, 2025, NDOT recorded [593 eastbound vehicles near Nellis](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0030935.pdf#page=1), 3.08 km west, and [718 vehicles in both directions on Hollywood](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0031293.pdf#page=1), about 454 m north. The model books 340 and 1,186 respectively in that Wednesday hour across the longer routes. Neither counter measures these turns.
+
+<details>
+<summary>Trace the stop and replay the turns</summary>
+
+Run the checker on the regional traffic file. With Python 3.10 or newer and pyosmium, the optional Nevada extract also verifies the two turn-only ways, the stop and the crossing. Run the projector from the prepared city directory.
+
+```sh
+python3 -B tools/check_desert_inn.py "$city/mountain-traffic.bin" --pbf "$survey"
+blood test --release --guard -k 'Desert Inn'
+./projector --mountain-sequence 1798591339082 6516 -5224 96 250 1155 720 260 203
+```
+
+A four-second replay from December 28 through January 3, plus clearance time, found one turn for each of 38,850 eastbound bookings. Of these, 19,427 turned left and 19,423 turned right. The longest queues were seven and five cars. Extending the booking history by four minutes gave the same departures. For 118,510 through drivers including the adjacent hours, the model predicted passage at Hollywood within 0.4 seconds of the existing queue calculation. Checks every 100 ms in 69 three-minute windows found no backward travel and at least 6.4 m of spacing along each lane. These figures describe the simulation.
+
+The isolated extension took a median 54 microseconds at dusk and 6 microseconds at 2 AM on the test Mac, including vehicle drawing. The 96-frame clip passed 144,768 printable-cell checks. Its poster matched a cold frame. The native and gallery captures matched outside the two credit rows. The Carey and Sloan control views stayed identical.
+
+</details>
+
 ## What the lights measure
 
 The [seasonal grid](TERRAIN-BUILD.md) uses [VIIRS night measurements](https://eogdata.mines.edu/products/vnl/) to estimate the brightness of a neighborhood. Those measurements cover hundreds of meters. They set ambient light and help scale the windows on the [additional buildings](OUTERHOMES.md). Terrain can stay dark next to a busy freeway.

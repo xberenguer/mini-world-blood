@@ -63,7 +63,8 @@ fn rim_show(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
     let at=rim_seek(data,r,time)
     let p=rim_point_at(data,r,time,lane,at)
     if !rim_in_box(p,box) {return 0}
-    let edge=std.num.min(time,r.length-time)
+    // East Desert Inn continues on the same ticket across the VFO1 cut.
+    let edge=if r.key==DESERT_EAST {time} else {std.num.min(time,r.length-time)}
     let span=std.num.min(1520i64,r.length/4)
     let fade=if edge>=span {256i32} else {lamp_fade(edge.to_i32(),span.to_i32())}
     if fade==0 {return 0}
@@ -85,6 +86,17 @@ struct RimHead {
     n:i64=0,j:i64=0,hi:i64=0,trip:RimPass=RimPass{}
 }
 
+@inline
+fn rim_head(data:[u8],r:RimRoute,h:RimHour,lane:i32,first:i64,last:i64)->RimHead {
+    let n=rim_count(data,r,h,lane)
+    if n==0 {return RimHead{}}
+    let epoch=h.key*3600000
+    let lo=std.num.max(0i64,(first-epoch)*n/3600000/4*4)
+    let hi=std.num.min(n,((last-epoch)*n/3600000/4+1)*4)
+    if lo>=hi {return RimHead{}}
+    RimHead{n:n,j:lo,hi:hi,trip:rim_pass(h,r,lane,n,lo)}
+}
+
 // Bound the predecessor chain using this pack's peak group rates
 // and road-clock excess. Include both partial four-ticket groups.
 fn rim_ordered(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
@@ -104,12 +116,7 @@ fn rim_ordered(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
         if last<epoch || first>=epoch+3600000 {continue}
         let heads=[RimHead{};8]
         for lane in 0i32..r.count {
-            let n=rim_count(data,r,h,lane)
-            if n==0 {continue}
-            let lo=std.num.max(0i64,(first-epoch)*n/3600000/4*4)
-            let hi=std.num.min(n,((last-epoch)*n/3600000/4+1)*4)
-            if lo>=hi {continue}
-            heads[lane.to_u64()]=RimHead{n:n,j:lo,hi:hi,trip:rim_pass(h,r,lane,n,lo)}
+            heads[lane.to_u64()]=rim_head(data,r,h,lane,first,last)
         }
         // Stable k-way merge. Exact ties favour the lower stream.
         while true {
@@ -240,6 +247,7 @@ fn rim_flow_cover(mut out:[u32],data:[u8],w:ValleyTiles,phase:i64,day:i32,shade:
             }
         }
     }
+    n+=desert_flow(mut out,data,v,crop,bits)
     anthem_lamps(mut out,v,bits)
     commerce_lamps(mut out,v,bits)
     rim_pair_lamps(mut out,v,bits)
