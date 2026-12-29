@@ -15,7 +15,16 @@ placed a potable water tank beside the station. In
 [early October](https://www.reviewjournal.com/local/mount-charleston-stays-closed-as-repair-work-continues-some-residents-still-without-water-2915227/)
 a neighborhood supply tank was still available.
 
+| September 7 · Pulling in | September 9 · Heading down the mountain |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1694111672000,-31829,9715,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-kyle.webp"><img src="gallery/weather-vegas-kyle.gif" alt="A red pickup turns toward a blue water truck beside the firehouse" width="250"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1694301749000,-31829,9715,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-kyle-leave.webp"><img src="gallery/weather-vegas-kyle-leave.gif" alt="The pickup turns downhill and leaves the bay" width="250"></picture></a> |
+
 ## Replay
+
+<a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1693697275000,-31829,9715,wx"><img src="gallery/weather-vegas-kyle-before.webp" alt="The firehouse without the modeled distribution stop" width="250"></a>
+
+September 2 shows the same camera before the modeled distribution week.
+The actual date the water service started is unknown.
 
 Use the [regional survey](VALLEYWORK.md) and the weather archive. The
 recovery scene follows the calendar and also works offline with

@@ -54,15 +54,19 @@ The viewer checks the required map layers before moving the camera.
 | [Airport ramp queue](BELTWAY.md#airport-traffic-before-the-northbound-merge) | Brake lights on the northbound approach on February 5, 2024. The detector measured the slowdown. Its cause is unknown. |
 | [Aviators rainout, Aviators change sides and Between games](AVIATORS.md#the-september-2023-rainout) | September 1, 2023 against two moments in the September 2 doubleheader. |
 | [First Friday postponed and Art Square food trucks](ARTSQUARE.md) | Same time on September 1 and 8, 2023. The market moved to the second Friday. |
+| [Alexander Road closure](PUEBLA.md) | At 4:10 p.m. on September 2, 2023, look for a hold at Puebla Street. The road was closed even though the local radar cell was dry. |
+| [Kyle Canyon water pickup and departure](KYLEWATER.md) | In the days after Hilary, a modeled pickup visits the firehouse on September 7 and 9, 2023. |
 
 Try `python3 tools/vegas_places.py --go 'Replay Airport dust'` on Omarchy.
 The picker lists these shortcuts even on partial installs. Blood ignores
 a jump without the local map and a recent station report for that date.
-On Mac the menu hides unavailable comparisons. The new entries use LAS
-at the airport and VGT in Summerlin and the Arts District. Each radar or
-satellite sample must also pass its own time and coverage checks.
+On Mac the menu hides unavailable comparisons. Replay availability uses LAS at the
+airport, LSV at Alexander Road and VGT in Summerlin, the Arts District
+and Kyle Canyon. Each radar or satellite sample must also pass its own
+time and coverage checks. An airport report cannot establish conditions
+up the mountain.
 
-Start with [the observation archive](https://github.com/xberenguer/mini-world-blood/releases/download/weather-crossings-20261229/observations.zip).
+Start with [the observation archive](https://github.com/xberenguer/mini-world-blood/releases/download/weather-rivers-20261229/observations.zip).
 For the wash, also put the [verified gauge file](https://github.com/xberenguer/mini-world-blood/releases/download/storm-replay-20261229/flamingo-wash.bin)
 beside the expanded survey. Use the public replay files without an
 overriding local report file. Neither the viewer nor the installer needs

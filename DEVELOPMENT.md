@@ -183,7 +183,7 @@ Use `--motion-check` to compare nine locations across eighteen boundaries, inclu
 Use a new directory outside this checkout. Keep all three source notices.
 Set `maps` to the directory containing the 18 [LA layers](docs/la/README.md#native-reproduction),
 the eight [road layers](docs/world/DRIVE.md#reproduce-a-frame), the eight
-[weather and globe files](https://github.com/xberenguer/mini-world-blood/releases/download/weather-crossings-20261229/observations.zip)
+[weather and globe files](https://github.com/xberenguer/mini-world-blood/releases/download/weather-rivers-20261229/observations.zip)
 and the [regional Earth survey](https://github.com/xberenguer/mini-world-blood/releases/download/weather-routes-20261229/earth-mojave.bin).
 You can also [rebuild the regional file](docs/world/EARTHMOJAVE.md) from the drive survey.
 Set `site` to a staged public
@@ -194,6 +194,7 @@ uses the street survey and the two verified data streams beside that page.
 tools/gallery.sh render --weather "$maps" "$out/weather"
 tools/gallery.sh render --vegas-weather "$site" "$out/vegas-weather"
 tools/gallery.sh render --vegas-gauge "$site" "$numbers" "$out/vegas-gauge"
+tools/gallery.sh render --vegas-valley "$site" "$numbers" "$out/vegas-valley"
 tools/gallery.sh check
 python3 -B tools/guide_check.py --coverage
 ```
@@ -210,6 +211,9 @@ another hour. For the [gauge shots](tools/vegas-gauge-shots.txt), set
 with all supplements through ground. The command reads the verified
 [Flamingo Wash record](docs/FLAMINGOWASH.md) from the staged site and
 only the registered numeric survey layers from `numbers`.
+The [outer valley views](tools/vegas-valley-shots.txt) use the same
+survey and weather pins. They require no stream gauge. The separate
+gauge command still checks that the sampled wash was drawn in every frame.
 Use fresh output paths. After reviewing the render, copy
 only registered full-cell captures to `docs/gallery` and repeat both checks.
 
