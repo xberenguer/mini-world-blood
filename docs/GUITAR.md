@@ -14,6 +14,8 @@ Look just west of Las Vegas Boulevard across from the Venetian. Follow the red c
 | [October 29, 2026](https://xberenguer.github.io/mini-world-blood/#view=1793300400000,0,0) | [The concrete body reached 542 feet in May](https://www.casino.org/news/video-hard-rock-las-vegas-construction-update/). Steel begins to extend the neck. |
 | [December 24, 2026](https://xberenguer.github.io/mini-world-blood/#view=1798138800000,0,0) | The latest modeled stage follows the [December 1 photographs](https://www.500nations.com/news/nevada/2026/hard-rock-las-vegas-guitar-hotel-nears-full-height/). Compare the dark curtain wall and remaining site lights [after sundown](https://xberenguer.github.io/mini-world-blood/#view=1798524000000,0,0). |
 
+The old pool and hotel paths go quiet. Two public walks near [Treasure Island](https://www.openstreetmap.org/way/33959894) still have pedestrians. Their new simulated stays use its two nearer wings. The booking changes at check-in, so a group walks back to the same room it left.
+
 ## What is measured
 
 The [new footprint](https://www.openstreetmap.org/way/1468774558) and [30-floor older tower](https://www.openstreetmap.org/way/27727143) use the same isometric projection as the roads. With the pinned December 26 Nevada extract and pyosmium, run `python3 tools/check_guitar_site.py nevada-latest.osm.pbf`. The four corners round to the nearest sample with a maximum residual of 0.468 samples. This measures rounding on the grid. The registration of the original illustration can add its own error. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
