@@ -1,0 +1,130 @@
+namespace projector
+
+// The same station timeline and 1 km radar field used by the landscape.
+// A long shot can put the visible lanes on opposite sides of a shower.
+// Read each vehicle's location before projecting any lamp or tyre spray.
+struct TripRain {
+    reports:RegionNow=RegionNow{},wind:RegionWind=RegionWind{}
+    scan:RegionScan=RegionScan{}
+}
+
+priv fn trip_local_rain(weather:TripRain,readings:[u8],ground:MapPin)->RegionAir {
+    if weather.reports.count==0 && weather.scan.mask&1==0 {return RegionAir{}}
+    region_local(weather.reports,weather.wind,readings,weather.scan,ground.x,ground.y)
+}
+
+// Sample the world location of each short road segment. The main road,
+// crossing decks and return lanes use the same response, including the
+// drying interval after the last wet station observation.
+priv fn trip_surface_damp(weather:TripRain,readings:[u8],e:f64,n:f64)->i32 {
+    let a=trip_local_rain(weather,readings,MapPin{x:e,y:n})
+    if a.sky.at<=0 || (a.snow>0 && a.sky.wet==0) {return 0}
+    std.num.clamp(a.surface,0,256)
+}
+
+priv fn trip_wet_style(mut ink:TripSurface,day:u32,damp:i32) {
+    if damp<=0 {return}
+    let wet=std.num.min(256,damp).to_u32()
+    let shade=twilight(0x233344,0x080c17,day)
+    ink.road=twilight(shade,ink.road,wet*95/256)
+    ink.edge=twilight(shade,ink.edge,wet*87/256)
+    ink.paint=twilight(ink.road,ink.paint,wet*42/256)
+    ink.yellow=twilight(ink.road,ink.yellow,wet*34/256)
+    ink.shade=twilight(0x091420,ink.shade,wet*97/256)
+    ink.sheen=twilight(0xafc0ca,0x404962,day)
+    ink.damp=wet
+}
+
+// Broken sky reflections in the shallow ruts follow the lane in metres.
+// Interpolate between stable knots so they do not crawl with the car.
+@inline
+priv fn trip_rut(ink:TripSurface,s:f64,lateral:f64,lane:f64)->u32 {
+    let track=std.f64.round(lateral/lane)
+    let x=lateral-track*lane
+    let u=s/6.5
+    let i=std.f64.floor(u).to_i32()
+    let key=track.to_i32()*2+(if x<0.0 {937i32} else {938})
+    let a=grain(i,key).to_f64()
+    let b=grain(i+1,key).to_f64()
+    let ripple=ridge_lerp(a,b,roof_curve(u-i.to_f64()))/65536.0
+    let mix=(ink.damp.to_f64()*ripple*ripple*0.34).to_u32()
+    twilight(ink.sheen,twilight(ink.shade,ink.road,38),mix)
+}
+
+// This is a visual response, not an estimate of film thickness. A dry
+// return suppresses falling rain. A recent surface report can leave a
+// much fainter wake. Snow alone does not make a water plume.
+priv fn trip_spray_amount(air:RegionAir,speed:f64,zoom:f64)->f64 {
+    if air.surface<=0 || air.sky.at<=0 || speed<=3.0 || zoom<=2.0 ||
+            !std.f64.is_finite(speed) || !std.f64.is_finite(zoom) {return 0.0}
+    if air.snow>0 && air.sky.wet<=0 {return 0.0}
+    let film=region_wet(air)
+    let road=film.surface*(0.18+0.82*film.falling)
+    road*roof_curve((speed-3.0)/22.0)*roof_curve((zoom-2.0)/3.5)
+}
+
+priv fn trip_rain_beam(air:RegionAir)->i32 {
+    if air.sky.at<=0 {return 0}
+    std.f64.round(172.0*roof_curve((air.sky.wet.to_f64()-38.0)/90.0)).to_i32()
+}
+
+// Follow a vehicle's rear axle, rather than moving particles with the
+// viewport. A short fan lifts off each tyre and disperses in the local
+// crosswind. Geometry and opacity are continuous over the time wrap.
+priv fn trip_wake(mut g:[u32],c:TripCar,air:RegionAir,de:f64,dn:f64,
+        speed:f64,truck:bool,seed:i32,now:i64,alpha:i32,light:BasinLight) {
+    let amount=trip_spray_amount(air,speed,c.zoom)*std.num.clamp(alpha,0,256).to_f64()/256.0
+    if amount<0.014 || g.len()!=1280*832 || now<=0 {return}
+    let fast=std.f64.clamp(speed,0.0,36.0)
+    let cross=std.f64.clamp(air.east*dn-air.north*de, -10.0,10.0)
+    let life=if truck {460i64} else {330i64}
+    let duration=life.to_f64()/1000.0
+    let reach=duration*fast*c.zoom/c.size
+    let tint=sun_pixel(0xced8df,0x526279,light.sky)
+    let axle=if truck {8.61f64} else {1.44}
+    let track=if truck {0.98f64} else {0.75}
+    let breadth=if truck {1.0f64} else {0.72}
+    let parts=if truck {18i32} else {12}
+    for side in [ -1i32,1] {
+        let s=side.to_f64()
+        let salt=grain(seed,side)
+        for j in 0i32..parts {
+            let r=grain(salt,j)
+            let age=((now%life+life*j.to_i64()/parts.to_i64()+r.to_i64()%13)%life).to_f64()/life.to_f64()
+            let t=age*duration
+            let u= -axle-reach*age*(0.64+(r%83).to_f64()*0.003)
+            let w=s*(track+breadth*age*(0.35+(r%113).to_f64()*0.009))+t*cross*age*0.46
+            let lift=age*(1.0-age)*breadth*(1.05+(r%37).to_f64()*0.048)
+            let p=trip_point(c,u,w,lift)
+            let radius=c.size*breadth*(0.13+age*0.67)*(0.82+(r%47).to_f64()*0.008)
+            let power=amount*roof_curve(age*9.0)*(1.0-age)*(64.0+(r%40).to_f64())
+            la_oval(mut g,[],p,radius,radius*0.71,tint,power.to_i32())
+        }
+    }
+}
+
+// Short, broken highlights along the wheel paths. Light appears under
+// the body and is occluded by bridges and overpasses later in the pass.
+priv fn trip_road_glints(mut g:[u32],c:TripCar,air:RegionAir,truck:bool,brake:bool,
+        alpha:i32,night:i32) {
+    if g.len()!=1280*832 || c.zoom<=2.0 || air.sky.at<=0 || air.surface<=0 {return}
+    let level=std.num.max(night,trip_rain_beam(air))
+    if level<=0 && !brake {return}
+    let span=if truck {9.9f64} else {2.28}
+    let w=if truck {0.91f64} else {0.66}
+    let power=std.num.clamp(alpha,0,256)*std.num.clamp(air.surface,0,256)/256
+    for s in [ -1.0f64,1.0] {
+        for sign in [ -1.0f64,1.0] {
+            let u=sign*span
+            let colour=if sign>0.0 {0xffecc3u32} else {0xf63920}
+            let gain=if sign>0.0 {level} else if brake {240i32} else {level*2/5}
+            if gain<=0 {continue}
+            for j in 0i32..4 {
+                let d=j.to_f64()
+                let p=trip_point(c,u+sign*(0.22+0.42*d),s*w, -0.08*d)
+                let radius=c.size*(0.28+0.046*d)
+                la_oval(mut g,[],p,radius,radius*0.71,colour,power*gain*(4-j)/2048)
+            }
+        }
+    }
+}
