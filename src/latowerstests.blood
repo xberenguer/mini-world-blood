@@ -1,0 +1,114 @@
+namespace projector
+
+test "LA Grand towers register two pool decks and two stepped crowns" {
+    let v=LaView{east: -590.0,north:155.0,zoom:2.35}
+    for (x,y,e,n) in [(25.45f64,26.78f64, -503.22f64,115.51f64),( -29.3, -31.16, -582.56,107.71)] {
+        let water=ave_pin(v,x,y,0.0)
+        let q=la_ground(v,water.x,water.y)
+        assert std.f64.abs(q.x-e)<0.02 && std.f64.abs(q.y-n)<0.02
+    }
+    let crowns=ave_crowns()
+    assert crowns[0].high==91.9 && crowns[2].high==151.5
+    for b in ave_hotel() {
+        assert b.high>b.low && b.low>=0.0 && b.high<=88.6 && b.y>0.0
+    }
+    for b in ave_homes() {
+        assert b.high>b.low && b.low>=0.0 && b.high<=144.6 && b.y<0.0
+    }
+    for b in crowns {
+        let p=ave_corners(v,b)
+        assert p[0].x<p[1].x && p[1].y>p[2].y
+    }
+}
+
+test "LA Grand towers follow the public pool clock and local sunset across seasons" {
+    for start in [1798376400000i64,1782561600000] {
+        let t=la_date(start)
+        assert t.hour==5 && t.minute==0
+        assert !ave_time(la_date(start-1)).pool && ave_time(t).pool
+        let service=start+21600000
+        assert !ave_time(la_date(service-1)).service && ave_time(la_date(service)).service
+        let sunset=start+(t.sunset-300).to_i64()*60000
+        assert ave_time(la_date(sunset-1)).service && !ave_time(la_date(sunset)).service
+        let end=start+61200000
+        assert ave_time(la_date(end-1)).pool && !ave_time(la_date(end)).pool
+    }
+    let peak=ave_time(la_date(1798428735000))
+    let quiet=ave_time(la_date(1798367400000))
+    assert peak.activity>quiet.activity*4 && peak.pool && !quiet.pool
+}
+
+test "LA Grand towers move shadows with daylight and leave taller structures intact" {
+    let g=Vec.filled(1280*832,0xc8b695u32)
+    let d=Vec.filled(g.len(),0u16)
+    let l=BasinLight{strength:84,shift:MapPin{x:0.48,y: -0.21}}
+    let v=LaView{east: -540.0,north:112.0,zoom:2.35}
+    let ms=1798574835000i64
+    la_grand_towers(mut g,mut d,LaView{east:2700.0,north:0.0,zoom:2.35},l,ms)
+    la_grand_towers(mut g[0..32],mut d,v,l,ms)
+    la_grand_towers(mut g,mut d[0..32],v,l,ms)
+    for i in 0u64..d.len() {assert d[i]==0 && g[i]==0xc8b695;d[i]=1666}
+    la_grand_towers(mut g,mut d,v,l,ms)
+    for i in 0u64..d.len() {assert d[i]==1666 && g[i]==0xc8b695;d[i]=0}
+    ave_shadows(mut g,d,v,l)
+    let east=0i32
+    let west=0i32
+    for i in 0u64..d.len() {
+        if g[i]!=0xc8b695 {
+            if i%1280>=640 {east+=1} else {west+=1}
+        }
+        g[i]=0xc8b695
+    }
+    assert east>1000 && east>west*4
+    let dark=BasinLight{strength:0,shift:MapPin{x:0.48,y: -0.21}}
+    la_grand_towers(mut g,mut d,v,dark,ms)
+    let peak=0u16
+    for i in 0u64..d.len() {
+        if d[i]==0 {assert g[i]==0xc8b695}
+        if d[i]>peak {peak=d[i]}
+    }
+    assert peak==1516
+}
+
+test "LA Grand towers remain legible at district zoom through clipping, evening and rewind" {
+    let g=Vec.filled(1280*832,0x202739u32)
+    let d=Vec.filled(g.len(),0u16)
+    let a=Vec.filled(g.len(),0x202739u32)
+    let b=Vec.filled(g.len(),0u16)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let plates=0u64
+    let time=1798428735000i64
+    let l=basin_light(la_date(time),Conditions{})
+    let v=LaView{east: -540.174,north:112.133,zoom:1.0}
+    assert project(mut pixels,g,mut keys,mut plates)==512*238
+    la_grand_towers(mut g,mut d,v,l,time)
+    let count=project(mut pixels,g,mut keys,mut plates)
+    assert count>140 && count<600 && ascii_frame(pixels)
+    for (dx,dy) in [(17i32,31i32),(634,7),( -647,0),(3,399),(0, -421),(0,0)] {
+        let p=la_ground(v,640.0+dx.to_f64(),416.0+dy.to_f64())
+        let u=LaView{east:p.x,north:p.y,zoom:v.zoom}
+        for i in 0u64..g.len() {a[i]=0x202739;b[i]=0}
+        la_grand_towers(mut a,mut b,u,l,time)
+        for j in 0i32..832 {
+            let y=j+dy
+            if y<0 || y>=832 {continue}
+            for i in 0i32..1280 {
+                let x=i+dx
+                if x<0 || x>=1280 {continue}
+                let f=(1280*j+i).to_u64()
+                let h=(1280*y+x).to_u64()
+                assert a[f]==g[h] && b[f]==d[h]
+            }
+        }
+    }
+    assert project(mut pixels,a,mut keys,mut plates)==0
+    for ms in [1798367400000i64,1798574835000,time,time] {
+        for i in 0u64..a.len() {a[i]=0x202739;b[i]=0}
+        la_grand_towers(mut a,mut b,v,basin_light(la_date(ms),Conditions{}),ms)
+        let delta=project(mut pixels,a,mut keys,mut plates)
+        if ms!=time {assert delta>16}
+        assert ascii_frame(pixels)
+    }
+    assert project(mut pixels,g,mut keys,mut plates)==0
+}
