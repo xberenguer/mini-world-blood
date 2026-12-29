@@ -24,6 +24,8 @@ ROOFS = ("mountain-roofs.bin", 600733, "5b6dca9cb5c23d0ff99592dd7fdc901d65bc0a86
 ROOFS_DIR = "mountain-roofs-" + ROOFS[2]
 CITY = ("city-homes.bin", 2067272, "8bfa438d8f7fad137f4bff9e7abeb464730527f14127ed5d2566beb7ff5eee00")
 CITY_DIR = "city-homes-" + CITY[2]
+PAVEMENT = ("city-pavement.bin", 1466928, "3119a94db010eb7c8a63c622da39e80310fdbd67f2a0e54ec99e59f82707b571")
+PAVEMENT_DIR = "city-pavement-" + PAVEMENT[2]
 
 # Raw local names match ridge_load. Public names are bound to decoded content.
 SUPPLEMENTS = (
@@ -87,7 +89,7 @@ def export(folder, destination, entries=SURVEY):
             with (folder / name).open("rb") as src, target.open("xb") as dest:
                 with gzip.GzipFile(fileobj=dest, filename="", mode="wb", compresslevel=6, mtime=0) as gz:
                     copy_checked(src, size, pin, gz)
-            if target.name != name + ".gz" or entries in ((HOMES,), (DETAILS,), (STREETS,), (INFILL,), (ROOFS,), (CITY,)):
+            if target.name != name + ".gz" or entries in ((HOMES,), (DETAILS,), (STREETS,), (INFILL,), (ROOFS,), (CITY,), (PAVEMENT,)):
                 wire = hashlib.sha256()
                 with target.open("rb") as stream:
                     while chunk := stream.read(1048576):
@@ -112,6 +114,8 @@ if __name__ == "__main__":
                        help="export/check the new standalone lots.bin.gz in its own directory")
     group.add_argument("--streets-only", action="store_true",
                        help="export/check the expanded mountain-streets.bin.gz in its own directory")
+    group.add_argument("--pavement-only", action="store_true",
+                       help="export/check the optional city road surface survey")
     group.add_argument("--city-only", action="store_true",
                        help="export/check the original city homes in their own directory")
     group.add_argument("--roofs-only", action="store_true",
@@ -123,7 +127,8 @@ if __name__ == "__main__":
     group.add_argument("--supplements-only", action="store_true",
                         help="export/check the two optional 20261228c assets separately")
     args = parser.parse_args()
-    entries = ((ROOFS,) if args.roofs_only else (CITY,) if args.city_only else (INFILL,) if args.infill_only else
+    entries = ((PAVEMENT,) if args.pavement_only else
+               (ROOFS,) if args.roofs_only else (CITY,) if args.city_only else (INFILL,) if args.infill_only else
                (STREETS,) if args.streets_only else (DETAILS,) if args.details_only else (HOMES,) if args.homes_only
                else SUPPLEMENTS if args.supplements_only else SURVEY)
     single = args.details_only or args.streets_only or args.infill_only or args.roofs_only or args.city_only

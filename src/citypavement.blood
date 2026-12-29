@@ -1,0 +1,163 @@
+namespace projector
+
+// VPM1 describes only unmarked stretches of a single asphalt brush.
+// Decode each 64×64 section into world-sorted rows once. The exposures
+// stay untouched so venue and road registrations still read the original
+// samples. Each entry uses fourteen column bits and two reflectance bits.
+const VPM_DIRECTORY:u64=64+174*76*4
+const VPM_BYTES:u64=1466928
+const VPM_POINTS:u32=933899
+const VPM_CRC:u32=0xd0d90eb8
+
+struct CityPavement {
+    rows:Vec<u32>=Vec.filled(0,0u32)
+    entries:Vec<u16>=Vec.filled(0,0u16)
+}
+
+fn vpm_header(data:[u8])->bool {
+    if data.len()!=VPM_BYTES {return false}
+    let header=[0x314d5056u32,174,76,64,8,6243,1664,3,1798320081,52960,5368,160642,
+        VPM_POINTS,387092,355962,190845]
+    for i in 0u64..16 {
+        if std.bytes.load_u32_le(data,4*i)!=header[i] {return false}
+    }
+    std.hash.crc32c(data)==VPM_CRC
+}
+
+// First count samples per row. Then use the same scan to fill the exact
+// allocation. Subblock and sample bits increase from left to right. Keep
+// each tone in a separate plane until the disjointness check succeeds.
+priv fn vpm_scan(data:[u8],mut next:[u32],mut entries:[u16],write:bool)->bool {
+    if data.len()<VPM_DIRECTORY || next.len()!=4865 {return false}
+    if write && entries.len()!=std.bytes.load_u32_le(data,48).to_u64() {return false}
+    let k=VPM_DIRECTORY
+    let used=0u32
+    let masks=0u32
+    let points=[0u32;3]
+    for tile in 0u64..174*76 {
+        let offset=std.bytes.load_u32_le(data,64+4*tile).to_u64()
+        if offset==0 {continue}
+        if offset!=k || k+24>data.len() {return false}
+        used+=1
+        let base=k
+        k+=24
+        let groups=0u64
+        let bits=[0u64;192]
+        for color in 0u64..3 {
+            let list=std.bytes.load_u64_le(data,base+8*color)
+            groups|=list
+            while list!=0 {
+                let b=std.u64.trailing_zeros(list)
+                list&=list-1
+                if k+8>data.len() {return false}
+                let word=std.bytes.load_u64_le(data,k)
+                if word==0 {return false}
+                bits[64*color+b]=word
+                points[color]+=std.u64.popcount(word).to_u32()
+                masks+=1
+                k+=8
+            }
+        }
+        if groups==0 {return false}
+        while groups!=0 {
+            let b=std.u64.trailing_zeros(groups)
+            groups&=groups-1
+            let a=bits[b]
+            let m=bits[64+b]
+            let z=bits[128+b]
+            if ((a&m)|(m&z)|(a&z))!=0 {return false}
+            let row=(tile/174)*64+(b/8)*8
+            let col=(tile%174)*64+(b%8)*8
+            let remaining=a|m|z
+            while remaining!=0 {
+                let pos=std.u64.trailing_zeros(remaining)
+                remaining&=remaining-1
+                let y=row+pos/8
+                let x=col+pos%8
+                if x>=(MAP_LEFT-SUMMERLIN_LEFT).to_u64() && x<(1380-SUMMERLIN_LEFT).to_u64() &&
+                        y>=(-NORTH_TOP).to_u64() && y<(832-NORTH_TOP).to_u64() {return false}
+                if !write {next[y+1]+=1;continue}
+                let i=next[y].to_u64()
+                if i>=entries.len() {return false}
+                let flag=1u64<<pos
+                let tone=if a&flag!=0 {1u64} else if m&flag!=0 {2} else {3}
+                entries[i]=(4*x+tone).to_u16()
+                next[y]+=1
+            }
+        }
+    }
+    k==data.len() && std.bytes.load_u32_le(data,40)==used &&
+        std.bytes.load_u32_le(data,44)==masks && std.bytes.load_u32_le(data,52)==points[0] &&
+        std.bytes.load_u32_le(data,56)==points[1] && std.bytes.load_u32_le(data,60)==points[2]
+}
+
+fn vpm_decode(data:[u8])->CityPavement {
+    if !vpm_header(data) {return CityPavement{}}
+    let rows=Vec.filled(4865,0u32)
+    let none=[0u16]
+    if !vpm_scan(data,mut rows,mut none[..0],false) {return CityPavement{}}
+    for i in 1u64..4865 {rows[i]+=rows[i-1]}
+    if rows[4864]!=VPM_POINTS {return CityPavement{}}
+    let next=rows.clone()
+    let entries=Vec.filled(VPM_POINTS.to_u64(),0u16)
+    if !vpm_scan(data,mut next,mut entries,true) {return CityPavement{}}
+    for i in 0u64..4864 {if next[i]!=rows[i+1] {return CityPavement{}}}
+    CityPavement{rows:move rows,entries:move entries}
+}
+
+fn vpm_load()->CityPavement needs {std.sys.Fs,std.sys.Stdio} {
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("city-pavement.bin",VPM_BYTES)?}
+        catch {std.sys.IoError {..}=>return CityPavement{}}
+    let pavement=vpm_decode(bytes.view_of())
+    if pavement.entries.len()==0 {
+        std.sys.Stdio.eprintln("Using the original pavement · incompatible city-pavement.bin")
+    } else {
+        std.sys.Stdio.eprintln("City pavement · ${VPM_POINTS} surveyed samples · USDA NAIP 2024 · © OpenStreetMap contributors")
+    }
+    pavement
+}
+
+// Preserve a quarter of the original asphalt, including its mapped
+// brush and fine grain. The three medians are from the registered
+// daylight observations. The night plate is never recolored.
+fn vpm_surface(day:u32,tone:u16)->u32 {
+    let observed=if tone==1 {0x525a5du32} else if tone==2 {0x767976} else {0x96958d}
+    twilight(observed,day,192)
+}
+
+// Each call is bounded to a newly exposed part of one sheet. At noon
+// the source is already in dst. Only the transitional sky needs the
+// original pair of daylight and lamp samples for a second blend.
+fn vpm_span(mut dst:[u32],p:CityPavement,x:i32,y:i32,level:i32,sky:SkyBands,
+        light:[u32],dark:[u32],raw:[u8],first:u64,area:u64) {
+    if dst.len()==0 || level<=1 || p.rows.len()!=4865 || y<NORTH_TOP || y>=VALLEY_BASE {return}
+    let row=(y-NORTH_TOP).to_u64()
+    let start=p.rows[row].to_u64()
+    let end=p.rows[row+1].to_u64()
+    if start==end {return}
+    let left=4*(x-SUMMERLIN_LEFT)
+    let right=left+4*dst.len().to_i32()
+    if p.entries[start].to_i32()>=right || p.entries[end-1].to_i32()<left {return}
+    let stop=end
+    while start<stop {
+        let mid=(start+stop)/2
+        if p.entries[mid].to_i32()<left {start=mid+1} else {stop=mid}
+    }
+    for i in start..end {
+        let item=p.entries[i]
+        if item.to_i32()>=right {break}
+        let j=((item.to_i32()-left)/4).to_u64()
+        let tone=item&3
+        if level==65536 {
+            dst[j]=vpm_surface(dst[j],tone)
+        } else if area==0 {
+            let day=vpm_surface(light[first+j],tone)
+            dst[j]=sun_pixel(day,night_exposure(dark[first+j]),sky)
+        } else {
+            let at=32+3*(first+j)
+            let day=vpm_surface(std.bytes.load_u32_le(raw,at)&0xffffff,tone)
+            let night=std.bytes.load_u32_le(raw,at+3*area)&0xffffff
+            dst[j]=sun_pixel(day,night_exposure(night),sky)
+        }
+    }
+}

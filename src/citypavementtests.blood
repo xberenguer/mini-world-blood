@@ -1,0 +1,96 @@
+namespace projector
+
+// A single section. Three tones in one 8×8 block, a second dark group
+// and the very last sample of the last group. No external files.
+priv fn vpm_fixture(tile:u64)->Vec<u8> {
+    let a=Vec.filled(VPM_DIRECTORY+64,0u8)
+    let counts=[1u32,5,7,4,1,2]
+    for i in 0u64..6 {std.bytes.store_u32_le_slice(mut a,40+4*i,counts[i])}
+    std.bytes.store_u32_le_slice(mut a,64+tile*4,VPM_DIRECTORY.to_u32())
+    let words=[3u64,1,0x8000000000000001,129,129,2,4,0x8000000000000000]
+    for i in 0u64..8 {std.bytes.store_u64_le_slice(mut a,VPM_DIRECTORY+8*i,words[i])}
+    a
+}
+
+test "City pavement sorts every tone across subblocks and maps the last pixel" {
+    for tile in [0u64,173,174*76-1] {
+        let a=vpm_fixture(tile)
+        let next=Vec.filled(4865,0u32)
+        let entries=[0u16;7]
+        assert vpm_scan(a,mut next,mut entries[..0],false)
+        let row=tile/174*64
+        assert next[row+1]==6 && next[row+64]==1
+        for i in 1u64..4865 {next[i]+=next[i-1]}
+        assert next[4864]==7
+        assert vpm_scan(a,mut next,mut entries,true)
+        let left=(tile%174*64*4).to_u16()
+        let want=[1u16,6,11,29,33,61,255]
+        for i in 0u64..7 {assert entries[i]==left+want[i]}
+        assert next[row]==6 && next[row+63]==7
+    }
+}
+
+test "City pavement rejects overlap, damage, gaps, short input and illustrated ground" {
+    let a=vpm_fixture(0)
+    let rows=Vec.filled(4865,0u32)
+    let entries=[0u16;6]
+    assert !vpm_header(a) && vpm_decode(a).entries.len()==0
+    assert !vpm_scan(a,mut rows,mut entries,true)
+    assert !vpm_scan(a[..a.len()-1],mut rows,mut entries,false)
+    assert !vpm_scan(a[..63],mut rows,mut entries,false)
+    a[VPM_DIRECTORY+40]=1
+    assert !vpm_scan(a,mut rows,mut entries,false)
+    a[VPM_DIRECTORY+40]=0
+    assert !vpm_scan(a,mut rows,mut entries,false)
+    a[VPM_DIRECTORY+40]=2
+    a[64]+=8
+    assert !vpm_scan(a,mut rows,mut entries,false)
+    a[64]-=8
+    a[52]=1
+    assert !vpm_scan(a,mut rows,mut entries,false)
+    let plate=vpm_fixture(26*174+96)
+    assert !vpm_scan(plate,mut rows,mut entries,false)
+    let damage=Vec.filled(VPM_BYTES,0u8)
+    let h=[0x314d5056u32,174,76,64,8,6243,1664,3,1798320081,52960,5368,160642,
+        VPM_POINTS,387092,355962,190845]
+    for i in 0u64..16 {std.bytes.store_u32_le_slice(mut damage,4*i,h[i])}
+    assert !vpm_header(damage) && vpm_decode(damage).rows.len()==0
+}
+
+test "City pavement crops at each end and blends the immutable day and night pair only once" {
+    let p=CityPavement{rows:Vec.filled(4865,3u32),entries:Vec.filled(3,0u16)}
+    p.rows[0]=0
+    p.entries[0]=1
+    p.entries[1]=2*4+2
+    p.entries[2]=6*4+3
+    let day=[0x887873u32;9]
+    let night=[0x1c2131u32;9]
+    let bytes=[0u8;90]
+    for i in 0u64..9 {
+        std.bytes.store_u32_le_slice(mut bytes,32+3*i,day[i])
+    }
+    // Each packed triple writes one byte into the next slot. Finish
+    // the entire daylight plane before filling the first night sample.
+    for i in 0u64..9 {
+        std.bytes.store_u32_le_slice(mut bytes,32+3*(i+9),night[i])
+    }
+    for level in [0i32,1,4096,16384,32768,65000,65536] {
+        let sky=sky_bands(level)
+        let a=[0u32;9]
+        let b=[0u32;9]
+        survey_span(mut a,0,day,night,0,9,level)
+        packed_span(mut b,bytes,0,9,level,sky)
+        let plain=a[0]
+        vpm_span(mut a,p,SUMMERLIN_LEFT,NORTH_TOP,level,sky,day,night,[],0,0)
+        for j in [0u64,3,6] {
+            vpm_span(mut b[j..j+3],p,SUMMERLIN_LEFT+j.to_i32(),NORTH_TOP,level,sky,[],[],bytes,j,9)
+        }
+        for i in 0u64..9 {
+            let tone=if i==0 {1u16} else if i==2 {2} else if i==6 {3} else {0}
+            let want=if tone==0 {plain} else {sun_pixel(vpm_surface(day[i],tone),night_exposure(night[i]),sky)}
+            assert a[i]==b[i] && a[i]==want
+            if level<=1 {assert a[i]==plain}
+        }
+        assert day[0]==0x887873 && night[8]==0x1c2131
+    }
+}

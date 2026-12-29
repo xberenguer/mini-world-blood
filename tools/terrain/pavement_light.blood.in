@@ -1,0 +1,115 @@
+namespace projector
+
+// Reconstruct the subpixel seed independently of the cut that made
+// the tag. Both western sheets keep the same texture origin.
+priv fn pavement_origin(x:i32,y:i32)->(i32,i32) {
+    if x<NORTH_LEFT {return (2*(x+128-WEST_LEFT),2*(y+128-NORTH_TOP))}
+    if y>=MAP_H {return (2*(x+128-NORTH_LEFT),2*(y+128-MAP_H))}
+    if x>=MAP_RIGHT {return (2*(x+128-MAP_RIGHT),2*(y+128-NORTH_TOP))}
+    if y<0 {return (2*(x-NORTH_LEFT),2*(y-NORTH_TOP))}
+    if x<MAP_LEFT {return (2*(x-NORTH_LEFT),2*(y+128))}
+    (2*(x-MAP_LEFT),2*y)
+}
+
+priv fn pavement_grain(x:i32,y:i32)->i32 {
+    let p=pavement_origin(x,y)
+    let left=(grain(p.0,p.1)%13+grain(p.0,p.1+1)%13)/2
+    let right=(grain(p.0+1,p.1)%13+grain(p.0+1,p.1+1)%13)/2
+    (left+right)/2-6
+}
+
+priv fn pavement_pair(b:[u8],p:u64,n:u64)->(u32,u32) {
+    (std.bytes.load_u32_le(b,32+3*p)&0xffffff,std.bytes.load_u32_le(b,32+3*(p+n))&0xffffff)
+}
+
+priv fn pavement_exposure(map:South,x:i32,y:i32)->(u32,u32) {
+    if x<NORTH_LEFT {
+        let left=if x<WEST_LEFT {SUMMERLIN_LEFT} else {WEST_LEFT}
+        let p=((y-NORTH_TOP)*WEST_WIDTH+x-left).to_u64()
+        if x<WEST_LEFT {
+            if map.summerlin is .Some(b) {return pavement_pair(b,p,WEST_AREA)}
+        } else if map.west is .Some(b) {return pavement_pair(b,p,WEST_AREA)}
+    } else if y>=MAP_H || x>=MAP_RIGHT {
+        if map.valley is .Some(v) {return pavement_pair(v.bytes,site_offset(x,y,1),VALLEY_SIZE)}
+    } else if y<0 || x<MAP_LEFT {
+        if map.north is .Some(n) {
+            let i=if y<0 {((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()}
+                  else {NORTH_BAND+(y*WEST_COLS+x-NORTH_LEFT).to_u64()}
+            return (n.light[i],n.dark[i])
+        }
+    } else {
+        let i=(y*MAP_W+x-MAP_LEFT).to_u64()
+        return (map.light[i],map.dark[i])
+    }
+    (0,0)
+}
+
+// Reopen all original files in a dedicated directory containing only
+// the pinned numeric maps. Test the real loader after its registered
+// interventions. Neither exposure nor any map file is modified.
+pub fn pavement_exposures(probe:bool)->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let map=south_load()
+    if !summerlin_ready(map) || map.survey_time!=1798320081 {return 4}
+    let area=11136u64*4864
+    let raw=try {std.sys.Fs.read_regular_bounded_nofollow("vetted.bin",area)?}
+        catch {std.sys.IoError {..}=>return 2}
+    let t=raw.view_of()
+    if t.len()!=area {return 3}
+    let colors=Vec.filled(0,0u8)
+    if probe {
+        let data=try {std.sys.Fs.read_regular_bounded_nofollow("controls.bin",area)?}
+            catch {std.sys.IoError {..}=>return 9}
+        colors=std.bytes.Bytes.into_vec(move data)
+        if colors.len()!=area {return 9}
+    }
+    let levels=[0i32,1,1024,8192,16384,32768,49152,65535,65536]
+    let delta=[0i32;9]
+    let skies=[SkyBands{r:0,g:0,b:0};9]
+    for k in 0u64..9 {skies[k]=sky_bands(levels[k])}
+    let total=0i32
+    let accepted=Vec.filled(area,0u8)
+    let changed=0i32
+    let matched=0i32
+    for i in 0u64..area {
+        let tag=t[i]
+        let code=if probe {colors[i]} else {0u8}
+        if code>3 || (code!=0 && tag==0) {return 10}
+        if tag==0 {continue}
+        if (tag&63)==0 || (tag&63)>39 {return 5}
+        let x=(i%11136).to_i32()+SUMMERLIN_LEFT
+        let y=(i/11136).to_i32()+NORTH_TOP
+        let bias=pavement_grain(x,y)
+        let k=(tag&63).to_i32()-1
+        if bias!=k%13-6 {return 6}
+        let base=if k<13 {0x887873u32} else if k<26 {0x766661} else {0x786b68}
+        let direct=day_grade(tint(base,bias))
+        let pair=pavement_exposure(map,x,y)
+        if pair.0!=direct {
+            if code!=0 {return 11}
+            changed+=1
+            continue
+        }
+        if pair.1==direct || night_exposure(pair.1)==direct {return 7}
+        accepted[i]=tag
+        matched+=1
+        if code==0 {continue}
+        // A fixed 3/4 blend tests both endpoints and intermediate light
+        // levels without touching the actual map or any renderer state.
+        total+=1
+        let tone=if code==1 {0x525a5du32} else if code==2 {0x767976} else {0x96958d}
+        let day=twilight(tone,direct,192)
+        let night=night_exposure(pair.1)
+        for k in 0u64..9 {
+            if sun_pixel(direct,night,skies[k])!=sun_pixel(day,night,skies[k]) {delta[k]+=1}
+        }
+    }
+    if probe {
+        for k in 0u64..9 {
+            std.sys.Stdio.eprintln("Sky ${levels[k]} · ${delta[k]} of ${total} changed")
+        }
+        if delta[0]!=0 || delta[1]!=0 || delta[8]!=total || total==0 {return 12}
+    }
+    std.sys.Stdio.eprintln("Loaded daylight · ${matched} exact · ${changed} changed during setup")
+    if !write_map_cache("loaded.bin",accepted.len(),accepted) {return 8}
+    0
+}

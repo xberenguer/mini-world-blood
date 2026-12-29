@@ -1534,54 +1534,79 @@ test('paint is optional and needs exact size, decoded digest, acknowledgement an
   }
 });
 
-test('original city homes use only the pinned directory and never request the regional download', async () => {
-  for (const mode of ['missing-tag', 'untrusted', 'oversize', 'abort', 'missing', 'short', 'long', 'wrong', 'ok']) {
-    const bytes = new Uint8Array(99648).fill(7);
-    const pin = { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
-    const tag = 'city-homes-' + pin.sha256;
-    const controller = new AbortController();
-    const requests = [];
-    const host = {
-      self: {}, AbortController, performance, clearTimeout, setTimeout, DecompressionStream, pin, tag, mode,
-      signal: controller.signal,
-      crypto: { subtle: { digest: (algorithm, data) => createHash('sha256').update(data).digest() } },
-      fetch: async (url, options) => {
-        requests.push({url, options});
-        if (mode === 'abort') controller.abort();
-        if (mode === 'missing') return {status: 404};
-        if (mode === 'wrong') bytes[7] ^= 1;
-        const body = new ReadableStream({ start(c) {
-          c.enqueue(mode === 'short' ? bytes.subarray(0, bytes.length - 1) : bytes);
-          if (mode === 'long') c.enqueue(bytes.subarray(0, 1));
-          c.close();
-        }});
-        return { status: 200, headers: { get: () => 'gzip' }, body };
-      },
-    };
-    vm.runInNewContext(source + `
-      Object.assign(cityFile, pin);
-      if (mode === 'oversize') cityFile.bytes = 5 * MiB;
-      offeredCity = mode === 'missing-tag' ? undefined : mode === 'untrusted' ? tag + '/extra' : tag;
-      wasm = {memory: {buffer: new ArrayBuffer(99648)}};
-      globalThis.get = () => loadCityHomes(signal);
-      globalThis.take = n => env.vegas_web_data(57, 0, n);
-      globalThis.status = () => ({wantRegion, regionJob, level});
-    `, host);
-    await host.get();
-    assert.equal(host.status().level, 0);
-    assert.equal(host.status().wantRegion, false);
-    assert.equal(host.status().regionJob, undefined);
-    if (['missing-tag', 'untrusted', 'oversize'].includes(mode)) assert.equal(requests.length, 0);
-    else {
-      assert.equal(requests.length, 1);
-      assert.equal(requests[0].url, './' + tag + '/city-homes.bin.gz');
-      assert.equal(requests[0].options.mode, 'same-origin');
-      assert.equal(requests[0].options.credentials, 'omit');
-      assert.equal(requests[0].options.redirect, 'error');
+for (const [name, file, offered, load, part] of [
+  ['city-homes', 'cityFile', 'offeredCity', 'loadCityHomes', 57],
+  ['city-pavement', 'pavementFile', 'offeredPavement', 'loadCityPavement', 58],
+]) {
+  test(`${name} uses its pinned directory without requesting the regional download`, async () => {
+    for (const mode of ['missing-tag', 'untrusted', 'oversize', 'abort', 'missing', 'short', 'long', 'wrong', 'ok']) {
+      const bytes = new Uint8Array(99648).fill(7);
+      const pin = { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+      const tag = name + '-' + pin.sha256;
+      const controller = new AbortController();
+      const requests = [];
+      const host = {
+        self: {}, AbortController, performance, clearTimeout, setTimeout, DecompressionStream, pin, tag, mode,
+        signal: controller.signal,
+        crypto: { subtle: { digest: (algorithm, data) => createHash('sha256').update(data).digest() } },
+        fetch: async (url, options) => {
+          requests.push({url, options});
+          if (mode === 'abort') controller.abort();
+          if (mode === 'missing') return {status: 404};
+          if (mode === 'wrong') bytes[7] ^= 1;
+          const body = new ReadableStream({ start(c) {
+            c.enqueue(mode === 'short' ? bytes.subarray(0, bytes.length - 1) : bytes);
+            if (mode === 'long') c.enqueue(bytes.subarray(0, 1));
+            c.close();
+          }});
+          return { status: 200, headers: { get: () => 'gzip' }, body };
+        },
+      };
+      vm.runInNewContext(source + `
+        Object.assign(${file}, pin);
+        if (mode === 'oversize') ${file}.bytes = 5 * MiB;
+        ${offered} = mode === 'missing-tag' ? undefined : mode === 'untrusted' ? tag + '/extra' : tag;
+        wasm = {memory: {buffer: new ArrayBuffer(99648)}};
+        globalThis.get = () => ${load}(signal);
+        globalThis.take = n => env.vegas_web_data(${part}, 0, n);
+        globalThis.status = () => ({wantRegion, regionJob, level});
+      `, host);
+      await host.get();
+      assert.equal(host.status().level, 0);
+      assert.equal(host.status().wantRegion, false);
+      assert.equal(host.status().regionJob, undefined);
+      if (['missing-tag', 'untrusted', 'oversize'].includes(mode)) assert.equal(requests.length, 0);
+      else {
+        assert.equal(requests.length, 1);
+        assert.equal(requests[0].url, './' + tag + '/' + name + '.bin.gz');
+        assert.equal(requests[0].options.mode, 'same-origin');
+        assert.equal(requests[0].options.credentials, 'omit');
+        assert.equal(requests[0].options.redirect, 'error');
+      }
+      assert.equal(host.take(0), mode === 'ok' ? bytes.length : 0);
+      assert.equal(host.take(bytes.length - 1), 0);
+      assert.equal(host.take(bytes.length), Number(mode === 'ok'));
+      assert.equal(host.take(0), 0);
     }
-    assert.equal(host.take(0), mode === 'ok' ? bytes.length : 0);
-    assert.equal(host.take(bytes.length - 1), 0);
-    assert.equal(host.take(bytes.length), Number(mode === 'ok'));
-    assert.equal(host.take(0), 0);
+  });
+}
+
+test('a code-only release refreshes both the worker and Wasm without changing map URLs', () => {
+  const view = readFileSync(new URL('../web/view.js', import.meta.url), 'utf8');
+  const pin = vm.runInNewContext(source + '\npavementFile', {self:{}});
+  const pavement = 'city-pavement-' + pin.sha256;
+  const revisions = ['a'.repeat(24), 'b'.repeat(24), 'bad/../', 'a'.repeat(25), ''];
+  for (const [i, build] of revisions.entries()) {
+    const expected = i < 2 ? '&build=' + build : '';
+    const host = { document: { documentElement: { dataset: { region:'20261228c', cityPavement:pavement, build } } },
+      dialog: {showModal(){}} };
+    const choice = vm.runInNewContext(
+      view.slice(view.indexOf('const regionVersion ='),view.indexOf('const destinations =')) +
+      view.slice(view.indexOf('const lotEdition ='),view.indexOf('const worker = new Worker')) +
+      '({workerScript,revision,pavementEdition})', host);
+    assert.equal(choice.pavementEdition, pavement);
+    assert.equal(choice.workerScript, './worker.js?v=20261229p' + expected);
+    const code = vm.runInNewContext(source + "\nreleasePath('./vegas.wasm?v=20261229p',build)", {self:{},build});
+    assert.equal(code, './vegas.wasm?v=20261229p' + expected);
   }
 });

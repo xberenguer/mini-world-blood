@@ -5,13 +5,14 @@ compressed file and its decoded bytes have been checked in private staging.
 """
 import argparse
 import gzip
+import hashlib
 import os
 import re
 from pathlib import Path
 import subprocess
 import tempfile
 
-from export import (CITY, CITY_DIR, ROOFS, ROOFS_DIR, DETAILS, DETAILS_DIR, HOMES, HOMES_DIR, INFILL, INFILL_DIR,
+from export import (PAVEMENT, PAVEMENT_DIR, CITY, CITY_DIR, ROOFS, ROOFS_DIR, DETAILS, DETAILS_DIR, HOMES, HOMES_DIR, INFILL, INFILL_DIR,
                     STREETS, STREETS_DIR, SUPPLEMENTS, SURVEY, asset, copy_checked)
 
 SUPPLEMENT_VERSION = "20261228c"
@@ -40,6 +41,10 @@ STREETS_BASE = "https://github.com/xberenguer/mini-world-blood/releases/download
 STREETS_ARCHIVE = (1252516, "e4063d80c28ed4dfc1ab88451bc6835347eb9ef0e3f3cafb181f4ead96dbf799")
 STREETS_KEY = STREETS_DIR + "/" + STREETS[0]
 STREETS_MARKER = f'data-streets="{STREETS_DIR}"'
+PAVEMENT_BASE = "https://github.com/xberenguer/mini-world-blood/releases/download/vegas-pavement-20261229"
+PAVEMENT_ARCHIVE = (562680, "a4d82c871404aff97ad01ce6aaf61a3b5d5ff9d90a38efbdd1d5b6fd322dc5e5")
+PAVEMENT_KEY = PAVEMENT_DIR + "/" + PAVEMENT[0]
+PAVEMENT_MARKER = f'data-city-pavement="{PAVEMENT_DIR}"'
 INFILL_BASE = "https://github.com/xberenguer/mini-world-blood/releases/download/vegas-rim-buildings-20261229"
 INFILL_ARCHIVE = (332470, "aeb48be27c145ed25e4478a1e9b0648ef522e10727dcb74b922a012472ad6404")
 INFILL_KEY = INFILL_DIR + "/" + INFILL[0]
@@ -74,6 +79,8 @@ def download(name, target, size):
         base, name = DETAILS_BASE, DETAILS[0]
     elif name == STREETS_KEY:
         base, name = STREETS_BASE, STREETS[0]
+    elif name == PAVEMENT_KEY:
+        base, name = PAVEMENT_BASE, PAVEMENT[0]
     elif name in (INFILL_KEY, CITY_KEY, ROOFS_KEY):
         base, name = INFILL_BASE, Path(name).name
     subprocess.run([
@@ -110,6 +117,21 @@ def site_inputs(folder, *, supplements=False):
     if doc.count(start + ">") != 1 or doc.count(credit) != 1 or "data-region=" in doc:
         raise ValueError("Stage a fresh illustrated city with regional support first")
     return inputs, doc.replace(start, start + f' data-region="{VERSION}"').replace(credit, CREDITS)
+
+
+def site_revision(folder):
+    # A release containing only new Blood code still needs a fresh
+    # worker and Wasm URL. Leave the verified map archives cacheable.
+    key = hashlib.sha256()
+    for name in ("view.js", "worker.js", "vegas.wasm"):
+        path = regular(folder / name)
+        if not 0 < path.stat().st_size <= 16 * 1048576:
+            raise ValueError(f"Unexpected site file size for {name}")
+        raw = path.read_bytes()
+        if name == "vegas.wasm" and not raw.startswith(b"\x00asm"):
+            raise ValueError("Expected a WebAssembly city")
+        key.update(hashlib.sha256(raw).digest())
+    return key.hexdigest()[:24]
 
 
 def checked_pins(entries, archives):
@@ -154,6 +176,15 @@ def infill_pins():
     return checked_pins([(INFILL_KEY, *INFILL[1:])], {INFILL_KEY: INFILL_ARCHIVE})
 
 
+def pavement_pins():
+    name, size, digest = PAVEMENT
+    if (name != "city-pavement.bin" or type(size) is not int or not 52960 < size <= 2 * 1048576 or
+            (size - 52960) % 8 or not re.fullmatch("[0-9a-f]{64}", digest) or
+            PAVEMENT_DIR != "city-pavement-" + digest or PAVEMENT_KEY != PAVEMENT_DIR + "/" + name):
+        raise ValueError("Check the registered pavement edition")
+    return checked_pins([(PAVEMENT_KEY, size, digest)], {PAVEMENT_KEY: PAVEMENT_ARCHIVE})
+
+
 def neighborhood_pins():
     if (CITY[0] != "city-homes.bin" or type(CITY[1]) is not int or
             not 99640 < CITY[1] <= 4*1048576 or (CITY[1] - 99640) % 8 or
@@ -174,6 +205,7 @@ def check_neighborhood_host():
     view = regular(root / "web/view.js").read_text()
     bridge = regular(root / "web/bridge.blood.in").read_text()
     for data, field, obj, file, crc, count, probe in (
+        (PAVEMENT, "cityPavement", "pavementFile", "citypavement", "VPM_CRC", "VPM_BYTES", "vpm_decode"),
         (CITY, "cityHomes", "cityFile", "cityhouses", "CITY_CRC", "CITY_SPANS", "city_housing_valid"),
         (ROOFS, "roofs", "colorFile", "valleycolors", "ROOF_CRC", "ROOF_COLORS", "ROOF_CRC"),
     ):
@@ -185,7 +217,7 @@ def check_neighborhood_host():
         casts = re.search(r"^const CITY_CASTS:u32=(\d+)$", native, re.M)
         if (not size or not pin or not 0 < int(pin[1], 0) <= 0xffffffff or
                 (data == CITY and (not casts or 99640 + 8*(int(size[1]) + int(casts[1])) != data[1])) or
-                (data == ROOFS and int(size[1]) != data[1]) or
+                (data in (ROOFS, PAVEMENT) and int(size[1]) != data[1]) or
                 int(vals.get("bytes", "0"), 0) != data[1] or vals.get("sha256") != data[2] or
                 int(vals.get("crc32c", "0"), 0) != int(pin[1], 0) or
                 f"dataset.{field}" not in view or probe not in bridge):
@@ -272,8 +304,8 @@ def supplement_page(doc, wire_size):
 
 
 def stage(mode, folder, source=None, *, supplements=False, homes=False, details=False, streets=False, infill=False,
-          neighborhoods=False):
-    if mode not in ("site", "native", "city") or not folder.is_dir() or folder.is_symlink():
+          neighborhoods=False, pavement=False):
+    if mode not in ("site", "native", "city", "pavement") or not folder.is_dir() or folder.is_symlink():
         raise ValueError("Choose an existing non-linked directory")
     checkout = Path(__file__).resolve().parents[2]
     if folder.resolve().is_relative_to(checkout):
@@ -286,11 +318,15 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
         raise ValueError("Eastern buildings require --homes, --streets and --supplements")
     if neighborhoods and not infill:
         raise ValueError("Regional roof colors require --infill")
-    city_only = mode == "city"
+    city_only = mode in ("city", "pavement")
+    pavement = pavement or mode == "pavement"
+    if mode == "site" and pavement and not neighborhoods:
+        raise ValueError("Add --neighborhoods to the site before offering city pavement")
     if city_only and (homes or streets or supplements or infill or details or neighborhoods):
-        raise ValueError("City mode installs just city-homes.bin")
+        raise ValueError("City downloads are independent of regional options")
     site = mode == "site"
     snapshot = site_inputs(folder, supplements=supplements) if site else None
+    revision = site_revision(folder) if site and pavement else None
     entries = [] if city_only else list(SURVEY)
     pins = dict(ARCHIVES)
     page = snapshot[1] if site else None
@@ -330,11 +366,16 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
                 if doc.count("data-infill=") != 1 or INFILL_MARKER not in doc:
                     raise ValueError("Mismatched eastern building edition on the source page")
         entries.insert(0, (INFILL_KEY, *INFILL[1:]))
-    if neighborhoods or city_only:
-        pins.update(neighborhood_pins())
+    if neighborhoods or city_only or pavement:
+        parts = []
+        if neighborhoods or mode == "city":
+            pins.update(neighborhood_pins())
+            parts.append((CITY, CITY_DIR, CITY_KEY, CITY_MARKER))
+        if pavement:
+            pins.update(pavement_pins())
+            parts.append((PAVEMENT, PAVEMENT_DIR, PAVEMENT_KEY, PAVEMENT_MARKER))
         if site:
             check_neighborhood_host()
-        parts = [(CITY, CITY_DIR, CITY_KEY, CITY_MARKER)]
         if neighborhoods:
             parts.append((ROOFS, ROOFS_DIR, ROOFS_KEY, ROOFS_MARKER))
         for data, directory, key, marker in parts:
@@ -401,6 +442,8 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
                 # City homes arrive at startup. Only the regional colors
                 # count toward the extra download offered by Full map.
                 wire -= pins[CITY_KEY][0]
+                if pavement:
+                    wire -= pins[PAVEMENT_KEY][0]
             page = supplement_page(page, wire)
             if details:
                 marker = HOMES_MARKER if homes else f'data-region="{SUPPLEMENT_VERSION}"'
@@ -425,6 +468,13 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
                 page = page.replace("view.js?v=20261229h", "view.js?v=20261229i")
                 page = page.replace("Eastern buildings checked against USDA NAIP 2024.",
                     "City buildings and roof colors checked against USDA NAIP 2024.")
+            if pavement:
+                if page.count("view.js?v=20261229i") != 1 or "data-build=" in page:
+                    raise ValueError("Expected a fresh entry point for the pavement release")
+                page = page.replace(CITY_MARKER, f'{CITY_MARKER} {PAVEMENT_MARKER} data-build="{revision}"')
+                page = page.replace("view.js?v=20261229i", f"view.js?v=20261229p&amp;build={revision}")
+                page = page.replace("City buildings and roof colors checked against USDA NAIP 2024.",
+                                    "City buildings, roof colors and pavement checked against USDA NAIP 2024.")
             if homes:
                 page = page.replace("Regional elevation from USGS 3DEP.",
                     "Expanded building footprints and estimated heights from "
@@ -437,8 +487,10 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
             raise ValueError(f"Will not overwrite {name}")
     with tempfile.TemporaryDirectory(dir=folder, prefix=".regional-") as tmp:
         scratch = Path(tmp)
-        if neighborhoods or city_only:
+        if neighborhoods or mode == "city":
             (scratch / CITY_DIR).mkdir()
+        if pavement:
+            (scratch / PAVEMENT_DIR).mkdir()
         if neighborhoods:
             (scratch / ROOFS_DIR).mkdir()
         if infill:
@@ -481,7 +533,7 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
         try:
             for name in names:
                 if name in (HOMES_KEY + ".gz", DETAILS_KEY + ".gz", STREETS_KEY + ".gz",
-                            INFILL_KEY + ".gz", CITY_KEY + ".gz", ROOFS_KEY + ".gz"):
+                            INFILL_KEY + ".gz", CITY_KEY + ".gz", ROOFS_KEY + ".gz", PAVEMENT_KEY + ".gz"):
                     # Create only our own new directory. Never follow a pre-existing link.
                     directory = folder / Path(name).parent
                     directory.mkdir()
@@ -492,7 +544,8 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
                     os.link(scratch / name, folder / name)
                     created.append(name)
             if site:
-                if site_inputs(folder, supplements=supplements) != snapshot:
+                if (site_inputs(folder, supplements=supplements) != snapshot or
+                        (revision and site_revision(folder) != revision)):
                     raise ValueError("The city changed while staging the regional map")
                 os.replace(scratch / "index.html", folder / "index.html")
         except (OSError, ValueError):
@@ -525,8 +578,8 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("site", "native", "city"),
-                        help="city installs original city homes without the regional map")
+    parser.add_argument("mode", choices=("site", "native", "city", "pavement"),
+                        help="city and pavement install their respective files without the regional map")
     parser.add_argument("directory", type=Path)
     parser.add_argument("--source", type=Path, help="offline directory with all requested release archives")
     parser.add_argument("--supplements", action="store_true",
@@ -539,12 +592,14 @@ if __name__ == "__main__":
                         help="offer regional residential streets on a c site or select them for native use")
     parser.add_argument("--infill", action="store_true",
                         help="add surveyed gaps to --homes --streets --supplements")
+    parser.add_argument("--pavement", action="store_true",
+                        help="add the daylight pavement survey to a city, native or neighborhood site install")
     parser.add_argument("--neighborhoods", action="store_true",
                         help="include original city homes and measured regional roof colors with --infill")
     args = parser.parse_args()
     try:
         stage(args.mode, args.directory, args.source, supplements=args.supplements,
               homes=args.homes, details=args.details, streets=args.streets, infill=args.infill,
-              neighborhoods=args.neighborhoods)
+              neighborhoods=args.neighborhoods, pavement=args.pavement)
     except (OSError, EOFError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")
