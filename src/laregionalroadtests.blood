@@ -1,0 +1,94 @@
+namespace projector
+
+test "LA roads release the regional tiers in order at useful scales" {
+    let wide=la_regional_style(0,0.019,256)
+    let arterial=la_regional_style(1,0.019,256)
+    assert wide.opacity==1.0 && arterial.opacity>0.0 && arterial.opacity<0.25
+    assert wide.radius>arterial.radius
+    assert la_regional_style(2,0.019,0).opacity==0.0
+    assert la_regional_style(2,0.038,0).opacity>0.0
+    assert la_regional_style(3,0.038,0).opacity==0.0
+    assert la_regional_style(4,0.11,0).opacity>0.0
+    assert la_regional_style(5,0.11,0).opacity==0.0
+    for i in 0u64..6 {
+        let prev=0.0
+        for j in 1i32..101 {
+            let strength=la_regional_style(i,j.to_f64()*0.01,0).opacity
+            assert strength>=prev && strength<=1.0
+            prev=strength
+        }
+        assert prev==1.0
+    }
+}
+
+test "LA roads respect the exact active downtown ownership at regional seams" {
+    assert !la_regional_owned(0.0,0.0,0)
+    assert la_regional_owned(2000.0,2000.0,1) && !la_regional_owned(2001.0,2000.0,7)
+    assert la_regional_owned( -3500.0,4250.0,2) && !la_regional_owned( -3500.1,4250.0,7)
+    assert la_regional_owned( -4750.0, -4750.0,4) && !la_regional_owned( -4750.0, -4750.1,7)
+    // An inactive Civic square still needs the regional map. Neither
+    // add-on owns its overlap with the first square.
+    assert !la_regional_owned( -1500.0,1200.0,2) && la_regional_owned( -1500.0,1200.0,3)
+    assert !la_regional_owned( -1700.0, -1800.0,4) && la_regional_owned( -1700.0, -1800.0,5)
+    let view=Vec.filled(1280*832,0x161720u32)
+    let v=LaView{east: -2000.0,north:0.0,zoom:1.0}
+    let style=la_regional_style(0,1.0,0)
+    la_regional_line(mut view,v,MapPin{x:614.0,y:416.0},MapPin{x:668.0,y:416.0},style,1)
+    assert view[416*1280+639]!=0x161720
+    assert view[416*1280+640]==0x161720 && view[416*1280+660]==0x161720
+}
+
+test "LA roads reject a missing regional file or a forged header" {
+    assert 64+4*(768*6+1)==LA_REGIONAL_START
+    assert LA_REGIONAL_START+6*LA_REGIONAL_RECORDS==LA_REGIONAL_ROAD_BYTES
+    let wrong=Vec.filled(LA_REGIONAL_ROAD_BYTES,0u8)
+    std.bytes.store_u32_le_slice(mut wrong,0,0x3153524c)
+    assert !la_regional_roads_valid(wrong) && !la_regional_roads_valid([])
+    let view=Vec.filled(1280*832,0x8c7761u32)
+    assert la_regional_roads(mut view,wrong,LaView{},256,0)==0
+    assert la_regional_roads(mut view,[],LaView{},0,7)==0
+    assert view[0]==0x8c7761 && view[1280*832-1]==0x8c7761
+}
+
+test "LA roads use unlit regional pavement at every zoom and retain daytime colours" {
+    let paving=[0x30313cu32,0x34313a,0x312e39,0x2f2e39,0x2d2c37,0x272833]
+    let sun=[0x514e55u32,0x716961,0x837a71,0x766f6d,0x8c8378,0x75716e]
+    for z in [0.019f64,0.22,0.24,0.36,0.52,0.80,1.0,8.0,32.0] {
+        for k in 0u64..6 {
+            for day in [0u32,128,256] {
+                let style=la_regional_style(k,z,day)
+                assert style.color==twilight(sun[k],paving[k],day)
+                assert style.edge==twilight(0x827e77,0x544b43,day)
+            }
+        }
+    }
+}
+
+test "LA roads draw no lamp pools or offset shadows along regional spans" {
+    let base=0x17171fu32
+    let view=Vec.filled(1280*832,base)
+    let v=LaView{east: -17647.0,north: -2258.0,zoom:2.0}
+    for day in [0u32,128,256] {
+        let style=la_regional_style(0,v.zoom,day)
+        let y=200u64+day.to_u64()
+        let a=MapPin{x:450.0,y:y.to_f64()}
+        let b=MapPin{x:830.0,y:y.to_f64()}
+        let col=100u64+day.to_u64()
+        let c=MapPin{x:col.to_f64(),y:480.0}
+        let d=MapPin{x:col.to_f64(),y:100.0}
+        la_regional_line(mut view,v,a,b,style,0)
+        la_regional_line(mut view,v,c,d,style,0)
+        // At 2x the primary radius is 4.704, with a 3.854 inner band.
+        for j in 10u64..371 {
+            let i=y*1280+450+j
+            let t=(100+j)*1280+col
+            assert view[i]==style.color && view[t]==style.color
+            assert view[i-3*1280]==style.color && view[i+3*1280]==style.color
+            assert view[t-3]==style.color && view[t+3]==style.color
+            assert view[i-4*1280]==style.edge && view[i+4*1280]==style.edge
+            assert view[t-4]==style.edge && view[t+4]==style.edge
+            assert view[i-6*1280]==base && view[i+6*1280]==base
+            assert view[t-6]==base && view[t+6]==base
+        }
+    }
+}

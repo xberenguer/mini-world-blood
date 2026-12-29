@@ -1,0 +1,233 @@
+namespace projector
+
+// Field-local metres. OSM 119353446 gives the orientation and center.
+// The playing surface is 40' 9" below the surrounding streets. Both
+// the surveyed stands and the field use that same height reference.
+const COL_FLOOR:f64= -12.42
+
+priv fn col_pin(v:LaView,x:f64,y:f64,z:f64)->MapPin {
+    la_xy(v, -4221.286+0.99993951*x+0.01099872*y,
+        -4352.819-0.01099872*x+0.99993951*y,z)
+}
+
+priv fn col_visible(v:LaView)->bool {
+    v.zoom>=0.25 && v.zoom<=256.0 && grand_in(col_pin(v,7.0,0.0,6.0),79.0*v.zoom+5.0)
+}
+
+@derive(Copy)
+struct ColGame {
+    age:i32= -1,minutes:i32=0,fill:i32=0,lamps:i32=0,torch:i32=0
+}
+
+priv fn col_game(now:i64)->ColGame {
+    // Home box scores give actual kickoff, duration and attendance.
+    // The final quarter and gate times are estimates in wall minutes.
+    for (kick,minutes,gate) in [(1788030060000i64,190i32,51144i32),
+            (1788570300000,183,53014),(1789268460000,189,60019),
+            (1790465700000,218,75500),(1791070500000,212,59136),
+            (1793489520000,216,70810),(1795303500000,190,53694)] {
+        if now<kick-6300000 || now>=kick+minutes.to_i64()*60000+3600000 {continue}
+        let age=(now-kick).to_i32()
+        let left=minutes*60000-age
+        let entry=lamp_fade(std.num.min(age+6300000,(left+3000000)*2),5700000)
+        let lights=lamp_fade(std.num.min(age+5400000,left+3600000),1800000)
+        let flame=lamp_fade(std.num.min(age-minutes*45000,left),3000)
+        return ColGame{age:age,minutes:minutes,fill:entry*gate/75500,lamps:lights,torch:flame}
+    }
+    ColGame{}
+}
+
+@derive(Copy)
+struct ColColors {
+    stone:u32,aisle:u32,seats:u32,dark:u32,walk:u32,grass:u32,field:u32,
+    paint:u32,terrace:u32,fill:i32,lights:i32
+}
+
+priv fn col_colors(l:BasinLight,c:ColGame)->ColColors {
+    let light=c.lamps*grand_night(l)/256
+    let k=light.to_u32()
+    ColColors{
+        stone:sun_pixel(0xd4bf9a,twilight(0xcab894,0x685650,k),l.sky),
+        aisle:sun_pixel(0xb8a593,twilight(0xc6bca9,0x5d484a,k),l.sky),
+        seats:sun_pixel(0xa44848,twilight(0xba4941,0x542939,k),l.sky),
+        dark:sun_pixel(0x493737,twilight(0x433237,0x1f1d2d,k),l.sky),
+        walk:sun_pixel(0xa96c52,twilight(0x9f6548,0x492d37,k),l.sky),
+        grass:sun_pixel(0x67934a,twilight(0x66a758,0x304443,k),l.sky),
+        field:sun_pixel(0x4e853f,twilight(0x569952,0x213e3a,k),l.sky),
+        paint:sun_pixel(0xfff6d6,twilight(0xfff5dc,0x7e8781,k),l.sky),
+        terrace:sun_pixel(0x798543,twilight(0x789448,0x374444,k),l.sky),
+        fill:c.fill,lights:light}
+}
+
+@derive(Copy)
+struct ColPoint {p:MapPin,z:f64,s:f64,t:f64}
+
+priv fn col_level(v:LaView,q:[i16],k:i32,b:i32)->ColPoint {
+    let i=((k%72)*4).to_u64()
+    let x0=q[i].to_f64()/16.0
+    let y0=q[i+1].to_f64()/16.0
+    let x1=q[i+2].to_f64()/16.0
+    let y1=q[i+3].to_f64()/16.0
+    let t=[0.0f64,0.15,0.35,0.55,0.67,0.85,1.0,1.0][b.to_u64()]
+    // Median B23 row levels relative to street. The east end climbs
+    // to a low terrace before the peristyle, below the seating rim.
+    let rise=[ -12.42f64, -9.46, -4.22,2.42,7.23,14.85,22.83,19.1][b.to_u64()]
+    let step=[ -12.42f64, -10.2, -7.05, -2.4,0.01,0.23,0.24,0.24][b.to_u64()]
+    let z=if k<=5 || k>=67 {step} else {rise}
+    ColPoint{p:col_pin(v,x0+(x1-x0)*t,y0+(y1-y0)*t,z),z:z,s:k.to_f64(),t:t}
+}
+
+@inline
+priv fn col_seat(c:ColColors,s:f64,t:f64,detail:bool)->u32 {
+    if t>=0.988 || t<0.022 {return c.stone}
+    let edge=if s<36.0 {s} else {72.0-s}
+    if edge<5.1 {
+        if t>0.664 {return c.stone}
+        let strip=edge*2.8
+        if strip-std.f64.floor(strip)<0.16 {return c.aisle}
+        return if edge<1.85 {c.aisle} else {c.terrace}
+    }
+    let block=(s-5.0)*(27.0/62.0)
+    let radial=block-block.to_i32().to_f64()
+    let gap=if radial<0.5 {radial} else {1.0-radial}
+    if gap<0.043 || (t>0.322 && t<0.352) || (t>0.667 && t<0.697) {return c.aisle}
+    if gap<0.100 && ((t>0.241 && t<0.313) || (t>0.586 && t<0.654) ||
+            (t>0.857 && t<0.933)) {return c.dark}
+    let row=t*90.0
+    let n=row.to_i32()
+    let seed=grain((block*41.0).to_i32(),n)
+    let color=c.seats
+    if c.fill>0 && (seed&255)<c.fill {
+        let fan=(seed>>8)%11
+        color=if fan<=2 {0xe7b14eu32} else if fan==3 {0xe3d9bc}
+            else if fan<6 {0x613e43} else {0xb83a36}
+    }
+    if !detail {return color}
+    let lip=row-n.to_f64()
+    let edge_bias=if lip<0.21 { -23i32} else if lip>0.85 {18} else {0}
+    let bias=edge_bias+(seed&15)-8+((block.to_i32()*7)%19)-9
+    // The seat palette stays within 41..231 per channel. A single
+    // packed add is exact until a highlight needs saturation.
+    if bias<=24 {(color.to_i32()+bias*65793).to_u32()} else {tint(color,bias)}
+}
+
+// Interpolate the real stand slope at projected scan samples. Rebuild
+// depth only inside the measured bowl. Keep the high club roof and the
+// field of view beyond the rim under the district building renderer.
+priv fn col_band(mut g:[u32],mut d:[u16],v:LaView,c:ColColors,a:ColPoint,
+        b:ColPoint,u:ColPoint,w:ColPoint,kind:i32) {
+    let ring=[a,b,u,w,a]
+    let club=a.s>=44.0 && a.s<62.0 && u.t>0.28
+    let sunken=a.z<=0.0 && b.z<=0.0 && u.z<=0.0 && w.z<=0.0
+    let top=832i32
+    let bottom=0i32
+    let left=1280.0f64
+    let right=0.0f64
+    for p in ring {
+        top=std.num.min(top,std.f64.ceil(p.p.y).to_i32())
+        bottom=std.num.max(bottom,std.f64.ceil(p.p.y).to_i32())
+        left=std.f64.min(left,p.p.x)
+        right=std.f64.max(right,p.p.x)
+    }
+    if left>=1280.0 || right<0.0 || top>=832 || bottom<=0 {return}
+    for y in std.num.max(0,top)..std.num.min(832,bottom) {
+        let lo=1281.0f64
+        let hi= -1.0f64
+        let near=a
+        let far=b
+        for i in 0u64..4 {
+            let p=ring[i]
+            let q=ring[i+1]
+            if (p.p.y<=y.to_f64())==(q.p.y<=y.to_f64()) {continue}
+            let r=(y.to_f64()-p.p.y)/(q.p.y-p.p.y)
+            let x=p.p.x+r*(q.p.x-p.p.x)
+            let hit=ColPoint{p:p.p,z:p.z+r*(q.z-p.z),s:p.s+r*(q.s-p.s),t:p.t+r*(q.t-p.t)}
+            if x<lo {lo=x;near=hit}
+            if x>hi {hi=x;far=hit}
+        }
+        if hi<=lo {continue}
+        let first=std.num.max(0,std.f64.ceil(lo).to_i32())
+        let last=std.num.min(1280,std.f64.ceil(hi).to_i32())
+        if first>=last {continue}
+        if kind==0 {
+            for k in (y*1280+first).to_u64()..(y*1280+last).to_u64() {
+                if d[k]<=311 {g[k]=c.walk;d[k]=1}
+            }
+            continue
+        }
+        let scale=1.0/(hi-lo)
+        for x in first..last {
+            let k=(y*1280+x).to_u64()
+            let r=(x.to_f64()-lo)*scale
+            let t=near.t+r*(far.t-near.t)
+            let s=near.s+r*(far.s-near.s)
+            if d[k]>311 {continue}
+            if club && s>44.3 && s<61.2 && t>0.28 {
+                if d[k]>192 || (s>45.2 && s<60.4 && t>0.636) {continue}
+            }
+            g[k]=if kind==2 {c.stone} else {col_seat(c,s,t,v.zoom>2.2)}
+            if sunken {d[k]=1}
+            else {
+                let z=near.z+r*(far.z-near.z)
+                d[k]=std.num.max(1,(z*10.0+1.5).to_i32()).to_u16()
+            }
+        }
+    }
+}
+
+priv fn col_knots()->[i16;288] {
+    // LA South LAB1 body 1548. Lower and upper rim in sixteenths
+    // of a metre, counterclockwise at five-degree intervals.
+    [
+        1758i16,-8,2642,-8,1744,126,2609,202,1696,254,2562,407,1615,369,2487,603,
+        1502,463,2451,808,1352,525,2377,1004,1189,559,2404,1260,1051,582,2226,1405,
+        931,599,2036,1526,827,611,1834,1618,735,620,1627,1684,652,626,1422,1726,
+        576,630,1227,1758,507,633,1043,1784,442,635,867,1802,380,635,697,1816,
+        321,635,531,1823,264,635,369,1827,208,633,208,1826,152,632,48,1822,
+        96,629,-113,1814,38,625,-277,1802,-21,622,-444,1785,-85,620,-617,1762,
+        -153,617,-796,1732,-226,612,-985,1696,-306,605,-1177,1643,-394,594,-1366,1566,
+        -492,580,-1547,1464,-603,560,-1717,1340,-728,533,-1876,1195,-855,488,-2015,1029,
+        -960,417,-2132,844,-1041,327,-2228,645,-1103,223,-2297,434,-1140,110,-2337,215,
+        -1152,-8,-2352,-8,-1140,-126,-2333,-230,-1103,-239,-2296,-450,-1042,-343,-2225,-660,
+        -959,-433,-2130,-859,-856,-504,-2011,-1043,-735,-552,-1870,-1208,-601,-574,-1713,-1353,
+        -487,-591,-1543,-1477,-388,-604,-1361,-1577,-300,-614,-1172,-1653,-222,-622,-981,-1705,
+        -150,-628,-793,-1741,-83,-633,-614,-1771,-21,-637,-442,-1793,39,-640,-275,-1810,
+        96,-642,-112,-1823,152,-644,48,-1833,208,-645,208,-1837,264,-646,368,-1836,
+        321,-646,530,-1833,379,-646,695,-1825,440,-645,865,-1814,504,-643,1042,-1797,
+        574,-641,1225,-1770,648,-637,1419,-1738,731,-632,1624,-1696,823,-623,1831,-1631,
+        927,-611,2033,-1539,1046,-595,2225,-1420,1184,-572,2401,-1274,1346,-539,2380,-1021,
+        1498,-478,2473,-832,1612,-384,2485,-618,1694,-270,2563,-423,1741,-142,2609,-218
+    ]
+}
+
+priv fn col_rim(mut g:[u32],mut d:[u16],v:LaView,c:ColColors) {
+    let knots=col_knots()
+    let center=ColPoint{p:col_pin(v,13.0, -0.5,COL_FLOOR),z:COL_FLOOR,s:0.0,t: -1.0}
+    for k in 0i32..72 {
+        let a=col_level(v,knots,k,0)
+        let b=col_level(v,knots,k+1,0)
+        col_band(mut g,mut d,v,c,center,a,b,center,0)
+    }
+    col_field(mut g,v,c)
+    for k in 0i32..72 {
+        let a=col_level(v,knots,k,0)
+        let b=col_level(v,knots,k+1,0)
+        for j in 1i32..=7 {
+            let p=col_level(v,knots,k,j)
+            let q=col_level(v,knots,k+1,j)
+            if j!=7 || (k>=25 && k<62) {
+                col_band(mut g,mut d,v,c,a,b,q,p,if j==7 {2i32} else {1})
+            }
+            a=p
+            b=q
+        }
+    }
+}
+
+fn la_coliseum(mut g:[u32],mut d:[u16],v:LaView,l:BasinLight,now:i64) {
+    if g.len()!=1280*832 || d.len()!=g.len() || !col_visible(v) {return}
+    let c=col_colors(l,col_game(now))
+    col_rim(mut g,mut d,v,c)
+    col_peristyle(mut g,v,c,l)
+    col_lights(mut g,v,c,l)
+}

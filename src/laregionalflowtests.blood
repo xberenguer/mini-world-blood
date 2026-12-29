@@ -1,0 +1,60 @@
+namespace projector
+
+test "LA traffic on the regional network conserves the measured weekday and weekend totals" {
+    for typical in [LaHighway{daily:322000,peak:20000},LaHighway{daily:224000,peak:18400},
+            LaHighway{daily:110000,peak:6600}] {
+        let second=typical
+        second.id=1
+        for day in [0u64,3,6] {
+            let total=0i64
+            let before=0i64
+            for hour in 0u64..24 {
+                let h=RimHour{key:499000+hour.to_i64(),index:24*day+hour}
+                let n=la_highway_count(typical,h)
+                let m=la_highway_count(second,h)
+                total+=n+m
+                assert n+m<=typical.peak && n>=m-1 && n<=m+1
+                if day==3 && (hour==8 || hour==17) {assert n+m==typical.peak}
+                let flow=la_101_flow(h,rim_hour(h.key+1),0,0.0)
+                let j=0i64
+                while j<n {
+                    let pass=la_highway_pass(typical,h,n,j)
+                    assert pass.stamp-before>=2000
+                    assert pass.stamp>=h.key*3600000+1000 && pass.stamp<(h.key+1)*3600000-999
+                    let d=la_101_distance(flow,pass.stamp)
+                    let cut=la_highway_cut(flow,d,n)
+                    assert cut>=j-1 && cut<=j+1
+                    before=pass.stamp
+                    j+=8
+                }
+            }
+            assert total==typical.daily
+        }
+    }
+}
+
+test "LA traffic regional zoom changes preserve the stronger half of each stream" {
+    let close=la_fleet(1.0)
+    let middle=la_fleet(0.5)
+    let far=la_fleet(0.25)
+    assert close.step==8 && middle.step==16 && far.step==32
+    assert close.soft==1.0 && middle.soft==1.0 && far.soft==1.0
+    let near=la_fleet(0.50001)
+    assert near.step==8 && near.soft<0.001
+    let p=LaVehiclePin{east: -2000.0,north:0.0,de:1.0}
+    assert la_highway_fade(p,5000.0,10000.0,0.5,1)==0.0
+    assert la_highway_fade(p,5000.0,10000.0,0.5,0)==1.0
+    assert la_highway_fade(p,0.0,10000.0,0.5,0)==0.0
+    assert la_highway_fade(p,10000.0,10000.0,0.5,0)==0.0
+}
+
+test "LA traffic regional survey rejects other editions and leaves the cached frame unchanged" {
+    assert LA_FLOW_START+8*LA_FLOW_LINKS==LA_REGIONAL_TRAFFIC_BYTES
+    let broken=Vec.filled(LA_REGIONAL_TRAFFIC_BYTES,0u8)
+    std.bytes.store_u32_le_slice(mut broken,0,0x3154524c)
+    assert !la_regional_traffic_valid(broken) && !la_regional_traffic_valid([])
+    let view=Vec.filled(1280*832,0x191920u32)
+    let depth=Vec.filled(1280*832,0u16)
+    assert la_regional_traffic(mut view,depth,[],broken,LaView{},1798513200000,0,7)==0
+    assert view[0]==0x191920 && view[view.len()-1]==0x191920
+}

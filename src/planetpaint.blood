@@ -41,15 +41,41 @@ fn planet_sky(mut dst:[u32],chart:[u8],regional:[u8],q:EarthView) {
     }
 }
 
-fn planet_wash(mut out:[u32],under:[u32],v:LaView) {
-    let fade=roof_curve((v.zoom-0.25)*4.0)
+// Keep the detailed region attached to the land even when the camera
+// is above a neighbouring tile. The outer edges go to zero before a
+// survey ends, and the same rule applies to a still or moving camera.
+fn planet_fade(z:f64,wide:bool)->f64 {
+    if !wide {return roof_curve((z-0.25)*4.0)}
+    let low=PLANET_NEAR/PLANET_LA_LIMIT
+    roof_curve((z-low)/(0.021-low))
+}
+
+fn planet_margin(z:f64,wide:bool)->f64 {
+    if wide {return 1200.0+std.f64.min(5600.0,166.0/z)}
+    3000.0
+}
+@inline
+fn planet_inset(e:f64,n:f64,wide:bool)->f64 {
+    if !wide {return 9375.0-std.f64.max(std.f64.abs(e),std.f64.abs(n))}
+    std.f64.min(std.f64.min(e-LA_WEST,LA_EAST-e),std.f64.min(n-LA_SOUTH,LA_NORTH-n))
+}
+
+fn planet_wash(mut out:[u32],under:[u32],v:LaView,wide:bool) {
+    let fade=planet_fade(v.zoom,wide)
+    let width=planet_margin(v.zoom,wide)
+    let a=la_ground(v,0.0,0.0)
+    let b=la_ground(v,1280.0,0.0)
+    let e=(b.x-a.x)/1280.0
+    let n=(b.y-a.y)/1280.0
     for y in 0i32..832 {
         let row=y.to_u64()*1280
+        let start=la_ground(v,0.0,y.to_f64())
         for x in 0i32..1280 {
-            let p=la_ground(v,x.to_f64(),y.to_f64())
-            let edge=std.f64.max(std.f64.abs(p.x),std.f64.abs(p.y))
+            let edge=planet_inset(start.x+e*x.to_f64(),start.y+n*x.to_f64(),wide)
             let k=row+x.to_u64()
-            let strength=fade*roof_curve((9375.0-edge)/3000.0)
+            if edge<=0.0 {out[k]=under[k];continue}
+            if edge>=width && fade>=1.0 {continue}
+            let strength=fade*roof_curve(edge/width)
             out[k]=earth_tint(under[k],out[k],strength)
         }
     }
@@ -104,22 +130,34 @@ fn atlas_frame(mut a:AtlasSession,ms:i64,phase:i64,wall:i64,w:PlanetWindow,valle
     let dirty=a.input.dirty || a.last<0 || ms/10000!=a.last/10000
     let local=false
     let v=LaView{}
-    if a.map.relief.len()>0 && view.alt<4.0*PLANET_NEAR &&
-        std.f64.abs(view.lat-34.05376)<0.27 && std.f64.abs(view.lon+118.24292)<0.33 {
+    let wide=a.map.basin.len()==LA_BASIN_BYTES
+    if a.map.relief.len()>0 && view.alt<PLANET_LA_LIMIT &&
+        std.f64.abs(view.lat-34.05376)<2.6 && std.f64.abs(view.lon+118.24292)<3.2 {
         v=planet_la(view)
-        local=std.f64.abs(v.east)<20000.0 && std.f64.abs(v.north)<20000.0
+        if wide {
+            // Small border for the curved part of the projection.
+            v.zoom*=1.0-0.055*roof_curve((view.alt-PLANET_LEVEL)/150000.0)
+            local=la_overlap(v)
+        }
+        else {local=v.zoom>0.25 && std.f64.abs(v.east)<20000.0 && std.f64.abs(v.north)<20000.0}
     }
     if !dirty && !w.near && (!local || (wall-a.refresh<32 && ms/1000==a.last/1000)) {return false}
     a.last=ms;a.refresh=wall;a.input.dirty=false
-    let core=local && v.zoom>=0.5 &&
-        std.f64.max(std.f64.abs(v.east),std.f64.abs(v.north))+2340.0/v.zoom<6370.0
+    let core=local && planet_fade(v.zoom,wide)>=1.0 &&
+        planet_inset(v.east,v.north,wide)>2340.0/v.zoom+planet_margin(v.zoom,wide)
     if !core && dirty {
-        // All four LA survey corners are within full regional coverage.
-        if !local || a.ground.data.len()!=CORRIDOR_LENGTH {planet_sky(mut a.base,a.chart,a.regional,view)}
+        // Outside the wider sheet even the 200 m corridor feathers
+        // away. Rebuild its underlay so it cannot retain an old frame.
+        if wide || !local || a.ground.data.len()!=CORRIDOR_LENGTH {planet_sky(mut a.base,a.chart,a.regional,view)}
         corridor_paint(mut a.base,mut a.ground,view)
     }
     if local && la_paint(mut a.scene,a.map,v,ms,phase) {
-        if !core {planet_wash(mut a.scene.surface,a.base,v)}
-    } else {planet_overlay(mut a.scene.surface,a.base,valley,w,view.alt)}
+        if wide && view.alt>PLANET_LEVEL {
+            planet_basin_wash(mut a.basin,a.scene.surface,a.base,view,v)
+            return convert(mut a.scene.pixels,a.basin,mut a.scene.keys)>=0
+        }
+        if !core {planet_wash(mut a.scene.surface,a.base,v,wide)}
+    } else if !w.near {return convert(mut a.scene.pixels,a.base,mut a.scene.keys)>=0}
+    else {planet_overlay(mut a.scene.surface,a.base,valley,w,view.alt)}
     convert(mut a.scene.pixels,a.scene.surface,mut a.scene.keys)>=0
 }

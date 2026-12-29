@@ -26,10 +26,17 @@ class Destinations(unittest.TestCase):
     def test_shared_regional_ids(self):
         source = Path(places.__file__).resolve().parents[1] / "src" / "valleypan.blood"
         shared = {int(k) for k in re.findall(r"^\s*(\d+)=>ridge_pan\(", source.read_text(), re.M)}
-        self.assertEqual({row[0] for row in places.STOPS if row[0] >= 41}, shared)
+        self.assertEqual({row[0] for row in places.STOPS if 41 <= row[0] < 101}, shared)
+
+    def test_atlas_destinations(self):
+        src = Path(places.__file__).resolve().parents[1] / "src" / "atlaslive.blood"
+        registered = set(map(int, re.findall(r"^const PLACE_\w+:i64=(\d+)", src.read_text(), re.M)))
+        self.assertEqual({row[0] for row in places.STOPS if row[0] >= 101}, registered)
+        for query, code in (("LA Basin", 113), ("LAX", 115), ("Mount Wilson", 122)):
+            self.assertEqual([r[0] for r in places.matches(query) if r[1] == query], [code])
 
     def test_ids_and_filter(self):
-        ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 34)) | set(range(41, 66))
+        ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 34)) | set(range(41, 66)) | set(range(101, 128))
         self.assertEqual({row[0] for row in places.STOPS}, ids)
         self.assertEqual(len(places.STOPS), len(ids))
         self.assertEqual([r[0] for r in places.matches("MEAD lake")], [50, 48, 49, 47, 58])

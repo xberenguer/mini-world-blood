@@ -1,0 +1,81 @@
+namespace projector
+
+// Supersede the 200 m data with the LA survey, including when the
+// pointer or centre has already crossed its edge. Above the local
+// projection range, use the same ground mesh as the highway and hand.
+const PLANET_LA_LIMIT:f64=229000.0
+
+fn planet_basin_pin(q:EarthView,lens:EarthLens,axes:PlanetAxes,center:MapPin,
+        v:LaView,x:i32,y:i32)->MapPin {
+    let p=corridor_pin(q,lens,axes,center,x,y)
+    if p.x== -4096.0 {return MapPin{x: -4096.0,y: -4096.0}}
+    let e=320100.0+200.0*p.x-LA_ORIGIN_E.to_f64()
+    let n=4031900.0-200.0*p.y-LA_ORIGIN_N.to_f64()
+    la_xy(v,e,n,0.0)
+}
+
+@inline
+priv fn planet_basin_sample(src:[u32],fill:u32,v:LaView,at:MapPin,fade:f64,width:f64)->u32 {
+    if at.x<0.0 || at.y<0.0 || at.x>=1279.0 || at.y>=831.0 {return fill}
+    let pos=la_ground(v,at.x,at.y)
+    let edge=planet_inset(pos.x,pos.y,true)
+    if edge<=0.0 {return fill}
+    let i=1280*at.y.to_u64()+at.x.to_u64()
+    let u=((at.x-at.x.to_u64().to_f64())*256.0).to_u32()
+    let w=((at.y-at.y.to_u64().to_f64())*256.0).to_u32()
+    let color=twilight(twilight(src[i+1281],src[i+1280],u),twilight(src[i+1],src[i],u),w)
+    earth_tint(fill,color,fade*roof_curve(edge/width))
+}
+
+fn planet_basin_wash(mut out:[u32],src:[u32],under:[u32],q:EarthView,v:LaView) {
+    let lens=earth_lens(q)
+    let axes=planet_axes(q.alt)
+    let center=planet_utm(q)
+    let fade=planet_fade(PLANET_NEAR/q.alt,true)
+    let width=planet_margin(v.zoom,true)
+    let prev=[MapPin{};41]
+    let next=[MapPin{};41]
+    for j in 0i32..27 {
+        for k in 0i32..41 {
+            next[k.to_u64()]=planet_basin_pin(q,lens,axes,center,v,k*32,j*32)
+        }
+        if j>0 {
+            for y in 0i32..32 {
+                let row=((j-1)*32+y).to_u64()*1280
+                let f=y.to_f64()/32.0
+                let a=corridor_mix(prev[0],next[0],f)
+                for k in 1u64..41 {
+                    let b=corridor_mix(prev[k],next[k],f)
+                    let at=row+32*(k-1)
+                    if corridor_cell(prev[k-1],prev[k],next[k-1],next[k]) {
+                        for x in 0u64..32 {
+                            let tap=corridor_mix(a,b,x.to_f64()/32.0)
+                            out[at+x]=planet_basin_sample(src,under[at+x],v,tap,fade,width)
+                        }
+                    } else {copy_pixels(mut out,at,under,at,32)}
+                    a=b
+                }
+            }
+        }
+        prev=next
+    }
+}
+
+test "LA streets stay in the common isometric frame until the regional terrain takes over" {
+    let q=planet_town(LaView{east: -1288.0,north: -8814.0,zoom:0.019})
+    let v=planet_la(q)
+    let c=planet_utm(q)
+    for x in [160i32,480,640,1088] {
+        for y in [64i32,416,672] {
+            let p=planet_basin_pin(q,earth_lens(q),planet_axes(q.alt),c,v,x,y)
+            let h=atlas_surface_ray(q,x.to_f64(),y.to_f64())
+            let u=planet_grab(q,c,h,x.to_f64(),y.to_f64())
+            let a=la_ground(v,p.x,p.y)
+            assert std.f64.abs(a.x+LA_ORIGIN_E.to_f64()-u.x)<0.00001
+            assert std.f64.abs(a.y+LA_ORIGIN_N.to_f64()-u.y)<0.00001
+        }
+    }
+    assert planet_fade(0.019,true)>0.7 && planet_fade(0.036,true)==1.0
+    assert planet_fade(0.28,true)==1.0 && planet_fade(0.99,true)==1.0
+    assert planet_fade(PLANET_NEAR/PLANET_LA_LIMIT,true)==0.0
+}

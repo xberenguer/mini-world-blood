@@ -1,0 +1,114 @@
+namespace projector
+
+@derive(Copy)
+struct LiveSkater {x:f64,y:f64,dx:f64,dy:f64,push:f64,fade:i32,id:i32}
+
+priv fn live_lap(c:LiveHours,lane:i32,j:i32)->LiveSkater {
+    // Different lanes let faster skaters pass. The first two on the
+    // inner lap keep one pace and skate side by side.
+    let seed=grain(c.day%10000+c.session*17,lane*47+j)
+    let pair=lane==0 && j<2
+    let gap=if pair && j==1 {1.08f64} else {0.0}
+    let rx=[6.45f64,8.97,10.63][lane.to_u64()]+gap
+    let ry=[11.98f64,14.63,17.03][lane.to_u64()]+gap
+    let length=[45100i32,37900,33800][lane.to_u64()]
+    let turn=if pair {0.0f64} else {(j.to_f64()+(seed%13).to_f64()/45.0)/(lane+8).to_f64()}
+    let phase=2.0*std.f64.PI*((c.age%length).to_f64()/length.to_f64()+turn+0.18*lane.to_f64())
+    let angle=phase-0.097*std.f64.sin(2.0*phase)
+    let push=std.f64.sin(((c.age+seed)%1640).to_f64()*2.0*std.f64.PI/1640.0)
+    let drift=0.16*push
+    let a=std.f64.cos(angle)
+    let b=std.f64.sin(angle)
+    let speed=std.f64.sqrt(rx*rx*b*b+ry*ry*a*a)
+    let spread=if pair {0i32} else {seed%42500}
+    let fade=lamp_fade(std.num.min(c.age,5400000-c.age)-spread,5100)
+    LiveSkater{x:0.95+(rx+drift)*a,y: -1.7+(ry+drift)*b,dx: -rx*b/speed,dy:ry*a/speed,
+        push:push,fade:fade,id:seed}
+}
+
+priv fn live_pose(v:LaView,s:LiveSkater,along:f64,left:f64,h:f64)->MapPin {
+    live_pin(v,s.x+along*s.dx-left*s.dy,s.y+along*s.dy+left*s.dx,h+0.3)
+}
+
+priv fn live_skate(mut g:[u32],d:[u16],v:LaView,l:BasinLight,s:LiveSkater) {
+    if s.fade<=0 {return}
+    let p=live_pose(v,s,0.0,0.0,0.0)
+    let z=v.zoom
+    if !grand_in(p,1.28*z+3.0) {return}
+    let coats=[0xdf515du32,0xd9903a,0x4c55b2,0x34786c,0xefe5c4,0x954f84,0x4b9ec7,0x607449]
+    let color=coats[(s.id%8).to_u64()]
+    let weight=s.fade
+    let glide=std.f64.abs(s.push)
+    let size=if s.id%6==0 {0.83f64} else {1.0}
+    let hips=live_pose(v,s,0.0,0.08,0.76*size-0.12*glide)
+    let chest=live_pose(v,s,0.21,0.13+0.08*s.push,1.3*size-0.13*glide)
+    let head=live_pose(v,s,0.26,0.16+0.09*s.push,1.54*size-0.13*glide)
+    let dark=0x25223bu32
+    let radius=std.f64.max(0.81,z*0.116)
+    la_oval(mut g,d,p,radius*2.4,radius,0x373356,weight/3)
+    if l.strength>0 && std.f64.abs(l.shift.x)+std.f64.abs(l.shift.y)<1.15 {
+        let q=MapPin{x:p.x+l.shift.x*z*1.4,y:p.y+l.shift.y*z*1.4}
+        la_brush(mut g,d,v,p,q,0.16*z,dark,weight*l.strength/300,false)
+    }
+    for side in [ -1.0f64,1.0] {
+        let stroke=std.f64.max(0.0,side*s.push)
+        let ankle=live_pose(v,s, -0.44*stroke,side*(0.14+0.27*stroke),0.07+stroke*0.04)
+        let knee=live_pose(v,s,0.20-0.35*stroke,side*(0.08+0.17*stroke),0.41*size)
+        la_brush(mut g,d,v,ankle,knee,0.077*z,dark,weight,false)
+        la_brush(mut g,d,v,knee,hips,0.083*z,dark,weight,false)
+        if z>=6.0 {
+            let hand=live_pose(v,s,0.12+0.43*side*s.push,side*(0.42+0.17*glide),
+                (if s.id%4==0 {1.32f64} else {0.96})*size)
+            la_brush(mut g,d,v,chest,hand,0.065*z,color,weight,false)
+            la_oval(mut g,d,hand,radius*0.40,radius*0.44,dark,weight)
+            la_brush(mut g,d,v,ankle,live_pose(v,s,0.24-0.44*stroke,
+                side*(0.14+0.27*stroke),0.025),0.046*z,0xe8eddf,weight,false)
+        }
+    }
+    la_brush(mut g,d,v,hips,chest,radius*1.81,color,weight,false)
+    la_brush(mut g,d,v,chest,head,radius*0.88,0xe6a875,weight,false)
+    la_oval(mut g,d,head,radius*0.77,radius*0.70,
+        if s.id%3==0 {0xe07147u32} else {dark},weight)
+}
+
+priv fn live_skaters(mut g:[u32],d:[u16],v:LaView,l:BasinLight,c:LiveHours,behind:bool) {
+    if !c.open || c.age>=5400000 || v.zoom<1.0 ||
+            !grand_in(live_pin(v,1.0,0.0,0.0),11.0*v.zoom+5.0) {return}
+    for lane in 0i32..3 {
+        for j in 0i32..lane+8 {
+            let s=live_lap(c,lane,j)
+            let rear=(s.x-1.0)*0.92+(s.y-2.3)*1.07>0.0
+            if rear==behind {live_skate(mut g,d,v,l,s)}
+        }
+    }
+}
+
+priv fn live_visitors(mut g:[u32],d:[u16],v:LaView,l:BasinLight,c:LiveHours) {
+    if v.zoom<1.4 || (!c.open && c.clock>=1800000 && c.clock<23400000) {return}
+    let count=if c.open {16i32} else {5}
+    for i in 0i32..count {
+        let seed=grain(c.day%10000,i)
+        let left=i%2==0
+        let period=34000+seed%11500
+        let phase=(c.clock+seed)%period
+        let pass=phase.to_f64()/period.to_f64()
+        let u=if left { -12.8f64} else {14.4}
+        let x=if c.season {u+(seed%41).to_f64()*0.026} else {u*0.66}
+        let y=(if i%3==0 { -1.0f64} else {1.0})*(pass*44.0-22.0)
+        let p=live_pin(v,x,y,0.0)
+        let fade=lamp_fade(std.num.min(phase,period-phase),2300)
+        let step=std.f64.sin((phase%720).to_f64()*std.f64.PI/360.0)
+        grand_person(mut g,d,v,l,p,seed,fade,step)
+    }
+    if !c.market {return}
+    for i in 0i32..18 {
+        let seed=grain(i,43)
+        let walk=(c.clock+seed)%56000
+        let x=walk.to_f64()*0.00113-39.0
+        let y= -31.6-(seed%75).to_f64()*0.083
+        let shift=if i%3==1 { -16.0-x} else {x}
+        let fade=lamp_fade(std.num.min(walk,56000-walk),2800)
+        grand_person(mut g,d,v,l,live_pin(v,shift,y,0.0),seed,fade,
+            std.f64.sin((walk%740).to_f64()*std.f64.PI/370.0))
+    }
+}

@@ -1,0 +1,143 @@
+namespace projector
+
+// LRS1. Regional overview of Los Angeles. TIGER/Line 2026 road
+// geometry with corridor selection informed by Caltrans, July 2024.
+// See tools/terrain/LA_REGIONAL_ROADS.md for sources and assumptions.
+const LA_REGIONAL_ROAD_BYTES:u64=5319704
+const LA_REGIONAL_RECORDS:u64=883534
+const LA_REGIONAL_START:u64=18500
+
+priv fn la_regional_road_header(data:[u8])->bool {
+    if data.len()!=LA_REGIONAL_ROAD_BYTES {return false}
+    let header=[0x3153524cu32,32611,2026,320000,3712000,448000,3808000,
+        4000,32,24,6,6,2,883534,18500,20240703]
+    for i in 0u64..header.len() {
+        if std.bytes.load_u32_le(data,i*4)!=header[i] {return false}
+    }
+    true
+}
+
+fn la_regional_roads_valid(data:[u8])->bool {
+    la_regional_road_header(data) && std.hash.crc32c(data)==0xfbb8594e
+}
+
+// Bit 0 is Civic, bit 1 Echo, bit 2 South Park. The overlap belongs to
+// Civic. If Civic is unavailable the coarse streets still fill its gap.
+fn la_regional_owned(e:f64,n:f64,active:u32)->bool {
+    if std.f64.abs(e)<=2000.0 && std.f64.abs(n)<=2000.0 {return active&1!=0}
+    if active&2!=0 && e>= -3500.0 && e<=500.0 && n>=250.0 && n<=4250.0 {return true}
+    active&4!=0 && e>= -4750.0 && e<= -750.0 && n>= -4750.0 && n<= -750.0
+}
+
+@derive(Copy)
+struct LaRegionalStyle {
+    color:u32,edge:u32,opacity:f64,radius:f64,inner:f64
+}
+
+// Topology and priorities are fixed. Fade in successive classes as
+// the camera can resolve parallel streets and interchange ramps.
+fn la_regional_style(k:u64,z:f64,day:u32)->LaRegionalStyle {
+    let day_color=[0x514e55u32,0x716961,0x837a71,0x766f6d,0x8c8378,0x75716e]
+    // LRS1 supplies no poles or deck elevations. Keep the pavement
+    // non-emissive at every scale. The basin supplies measured night
+    // radiance and the later building pass casts onto these surfaces.
+    let paving=[0x30313cu32,0x34313a,0x312e39,0x2f2e39,0x2d2c37,0x272833]
+    let minimum=[0.71f64,0.34,0.30,0.32,0.26,0.26]
+    let metres=[7.35f64,8.6,7.6,3.2,5.8,3.85]
+    let start=[0.003f64,0.012,0.030,0.061,0.089,0.21]
+    let end=[0.016f64,0.041,0.080,0.120,0.180,0.52]
+    let fade=la_101_taper((z-start[k])/(end[k]-start[k]))
+    let radius=std.f64.max(minimum[k],metres[k]*z*0.32)
+    let color=twilight(day_color[k],paving[k],day)
+    let edge=twilight(0x827e77,0x544b43,day)
+    let inner=if k==0 && radius>1.45 {radius-0.85} else {radius}
+    LaRegionalStyle{color:color,edge:edge,radius:radius,inner:inner,opacity:fade}
+}
+
+priv fn la_regional_line(mut view:[u32],v:LaView,a:MapPin,b:MapPin,style:LaRegionalStyle,mask:u32) {
+    let flip=std.f64.abs(b.y-a.y)>std.f64.abs(b.x-a.x)
+    let x=if flip {a.y} else {a.x}
+    let y=if flip {a.x} else {a.y}
+    let u=if flip {b.y} else {b.x}
+    let w=if flip {b.x} else {b.y}
+    if x==u {return}
+    let slope=(w-y)/(u-x)
+    let across=std.f64.sqrt(1.0+slope*slope)
+    let half=style.radius+0.5
+    let pad=half*across
+    let low=std.f64.min(x,u)
+    let high=std.f64.max(x,u)
+    let xmax=if flip {832.0} else {1280.0}
+    let ymax=if flip {1280.0} else {832.0}
+    let i0=std.f64.max(0.0,low-half).to_i32()
+    let i1=std.f64.min(xmax,high+half+1.0).to_i32()
+    for i in i0..i1 {
+        let f=i.to_f64()
+        let t=std.f64.clamp(f,low,high)
+        let center=y+(t-x)*slope
+        let j0=std.f64.max(0.0,center-pad).to_i32()
+        let j1=std.f64.min(ymax,center+pad+1.0).to_i32()
+        for j in j0..j1 {
+            let delta=j.to_f64()-center
+            let d=if t==f {std.f64.abs(delta)/across}
+                else {std.f64.sqrt((t-f)*(t-f)+delta*delta)}
+            if d>=half {continue}
+            let col=if flip {j} else {i}
+            let row=if flip {i} else {j}
+            if mask!=0 {
+                let q=la_ground(v,col.to_f64(),row.to_f64())
+                if la_regional_owned(q.x,q.y,mask) {continue}
+            }
+            let color=if d>style.inner && style.inner<style.radius {style.edge} else {style.color}
+            la_mix(mut view,(row*1280+col).to_u64(),color,style.opacity*std.f64.min(1.0,half-d))
+        }
+    }
+}
+
+// Draw once per static cache refresh, before district roads and before
+// any buildings. Pass the detailed road layers actually painted this frame.
+fn la_regional_roads(mut view:[u32],data:[u8],v:LaView,day:i32,active:u32)->i32 {
+    if view.len()!=1280*832 || !la_regional_road_header(data) ||
+            !std.f64.is_finite(v.zoom) || !std.f64.is_finite(v.east) || !std.f64.is_finite(v.north) ||
+            v.zoom<=0.003 || v.zoom>256.0 {return 0}
+    let z=v.zoom
+    let light=std.num.clamp(day,0,256).to_u32()
+    let seen=0i32
+    let padx=1095.0*z+2.0
+    let pady=770.0*z+2.0
+    for tile in 0u64..768 {
+        let e=(tile%32).to_f64()*4000.0-65288.0
+        let n=(tile/32).to_f64()*4000.0-56814.0
+        let p=la_xy(v,e+2000.0,n+2000.0,0.0)
+        if p.x< -padx || p.x>=1280.0+padx || p.y< -pady || p.y>=832.0+pady {continue}
+        let mask=if e<=3000.0 && e>= -11000.0 && n<=7000.0 && n>= -11000.0 {active&7} else {0u32}
+        for k in 0u64..6 {
+            let tier=5-k
+            let style=la_regional_style(tier,z,light)
+            if style.opacity<=0.0 {continue}
+            let index=64+(6*tile+tier)*4
+            let begin=std.bytes.load_u32_le(data,index).to_u64()
+            let end=std.bytes.load_u32_le(data,index+4).to_u64()
+            if end>LA_REGIONAL_RECORDS || begin>end {return 0}
+            let pad=style.radius+1.0
+            for j in begin..end {
+                let at=LA_REGIONAL_START+6*j
+                let high=data[at+4].to_u32()+256*data[at+5].to_u32()
+                let zones=high>>12
+                if zones&1!=0 {
+                    if mask&1!=0 {continue}
+                } else if zones&mask!=0 {continue}
+                let low=std.bytes.load_u32_le(data,at)
+                let a=la_xy(v,e+2.0*(low&2047).to_f64(),n+2.0*((low>>11)&2047).to_f64(),0.0)
+                let b=la_xy(v,e+2.0*((low>>22)|((high&1)<<10)).to_f64(),
+                    n+2.0*((high>>1)&2047).to_f64(),0.0)
+                if (a.x< -pad && b.x< -pad) || (a.y< -pad && b.y< -pad) ||
+                        (a.x>=1280.0+pad && b.x>=1280.0+pad) ||
+                        (a.y>=832.0+pad && b.y>=832.0+pad) {continue}
+                la_regional_line(mut view,v,a,b,style,mask)
+                seen+=1
+            }
+        }
+    }
+    seen
+}
