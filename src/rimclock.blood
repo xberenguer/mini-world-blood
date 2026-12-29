@@ -107,7 +107,16 @@ fn rim_wait(now:i64,stop:i64,wait:i64,speed:i64,signal:bool)->RimMove {
 // two seconds after red. All cuts refer to the same stream of tickets.
 @derive(Copy)
 struct RimGate {
-    offset:i64=0,lag:i64=0,anthem:i64=0
+    offset:i64=0,lag:i64=0,red:i64=0
+}
+
+// Each protected through lane has a separate queue. Narrow approaches
+// share one clock across all incoming streams. Use a 1.9 s headway at
+// saturation (FHWA 1.89 s rounded), rolling late arrivals to next green.
+fn rim_discharge(mut previous:i64,at:i64,bias:i64,red:i64)->i64 {
+    let ready=std.num.max(at,previous+1900)
+    previous=ready+std.num.max(0i64,red-(ready+bias)%95000)
+    previous-at
 }
 
 // Once per visible route window, invert the previous green releases at
@@ -122,7 +131,13 @@ fn rim_gates(data:[u8],r:RimRoute,mut gates:[RimGate]) {
         let key=std.bytes.load_u32_le(data,k+4).to_i64()
         let anthem=anthem_signal(r.key,key)
         if anthem!=0 {
-            gates[j]=RimGate{offset:(mark+anthem)%95000,anthem:anthem}
+            gates[j]=RimGate{offset:(mark+anthem)%95000,red:54000}
+            first=j+1
+            continue
+        }
+        let commerce=commerce_gate(r.key,key,mark)
+        if commerce.red!=0 {
+            gates[j]=commerce
             first=j+1
             continue
         }
@@ -166,8 +181,8 @@ fn rim_travel(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64,gates:[RimGate],
         let speed=basin_pair(data,k+8).to_i64()
         let kind=data[k+10]
         let pause=0i64
-        if kind==1 && gates[j].anthem!=0 {
-            pause=anthem_wait(mut previous,origin+mark,gates[j].anthem)
+        if kind==1 && gates[j].red!=0 {
+            pause=rim_discharge(mut previous,origin+mark,gates[j].offset-mark,gates[j].red)
             if pause==0 {source=origin;continue}
         } else if kind==1 {
             let gate=gates[j]
@@ -183,7 +198,7 @@ fn rim_travel(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64,gates:[RimGate],
             pause=580+auto_seed(trip.ticket+key,1471).to_i64()%1150
         }
         origin+=pause
-        if kind!=1 || gates[j].anthem!=0 {source=origin}
+        if kind!=1 || gates[j].red!=0 {source=origin}
         let motion=rim_wait(pos,mark,pause,speed,kind==1)
         pos=motion.clock
         brakes=std.num.max(brakes,motion.brake)
