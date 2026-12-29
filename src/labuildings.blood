@@ -1,0 +1,481 @@
+namespace projector
+
+// LAB1. Numeric County outlines, courtyards and measured 3DEP roof tiers.
+// Each 250 m tile owns complete buildings, including across tile edges.
+// Projection, lighting and occlusion are shared by every target.
+const LA_BUILDING_BYTES:u64=903656
+const LAB_FIRST:u64=64+256*16
+const LAB_LIMIT:u64=640
+
+@derive(Copy)
+struct LabSheet {
+    east:f64,north:f64,rings:u64,knots:u64,solids:u64,loops:u64,points:u64
+}
+
+@inline
+priv fn lab_pair(d:[u8],p:u64)->u64 {
+    d[p].to_u64()+(d[p+1].to_u64()<<8)
+}
+
+@inline
+priv fn lab_q4(d:[u8],p:u64)->f64 {
+    let a=lab_pair(d,p).to_i32()
+    (if a>=32768 {a-65536} else {a}).to_f64()/16.0
+}
+
+@inline
+priv fn lab_word(d:[u8],p:u64)->u64 {
+    std.bytes.load_u32_le(d,p).to_u64()
+}
+
+priv fn lab_header(d:[u8])->bool {
+    if d.len()!=LA_BUILDING_BYTES {return false}
+    let words=[0x3142414cu32,LA_BUILDING_BYTES.to_u32(),32611,LA_ORIGIN_E.to_u32(),LA_ORIGIN_N.to_u32(),
+        385288,3768814,2000,250,16,10,7637,9229,10270,168458,590]
+    for i in 0u64..words.len() {
+        if std.bytes.load_u32_le(d,4*i)!=words[i] {return false}
+    }
+    true
+}
+
+priv fn lab_sheet(d:[u8])->LabSheet {
+    let n=lab_word(d,48)
+    let count=lab_word(d,52)
+    let start=LAB_FIRST+20*n
+    LabSheet{east:lab_word(d,20).to_f64()-LA_ORIGIN_E.to_f64(),
+        north:lab_word(d,24).to_f64()-LA_ORIGIN_N.to_f64(),
+        rings:start,knots:start+4*(count+1),solids:n,loops:count,points:lab_word(d,56)}
+}
+
+fn la_building_valid(data:[u8])->bool {
+    if !lab_header(data) || std.hash.crc32c(data)!=0xf4456b4e {return false}
+    let s=lab_sheet(data)
+    if s.knots+4*s.points!=data.len() || lab_word(data,s.rings)!=0 {return false}
+    let cursor=0u64
+    let ring_at=0u64
+    let point=0u64
+    let bodies=0u64
+    for i in 0u64..256 {
+        let p=64+16*i
+        let end=cursor+lab_pair(data,p+4)
+        if lab_word(data,p)!=cursor || end>s.solids {return false}
+        let peak=0u64
+        for j in cursor..end {
+            let at=LAB_FIRST+j*20
+            let last=ring_at+lab_pair(data,at+4)
+            let h=lab_pair(data,at+6)
+            let flag=data[at+9]
+            if lab_word(data,at)!=ring_at || last<=ring_at || last>s.loops ||
+                    h<20 || h>4000 || data[at+8].to_u64()>=h || (flag&3)<1 || (flag&3)>2 {return false}
+            if flag&1!=0 {bodies+=1}
+            peak=std.num.max(peak,h)
+            let first=point
+            for k in ring_at..last {
+                let stop=lab_word(data,s.rings+4*(k+1))
+                if stop<point+3 || stop>s.points {return false}
+                point=stop
+            }
+            if point-first>LAB_LIMIT {return false}
+            ring_at=last
+        }
+        if peak!=lab_pair(data,p+6) {return false}
+        cursor=end
+    }
+    bodies==lab_word(data,44) && cursor==s.solids && ring_at==s.loops && point==s.points
+}
+
+@derive(Copy)
+struct LabEdge {
+    x:f64=0.0,y:f64=0.0,slope:f64=0.0,rate:f64=0.0
+    end:i32=0,next:u64=0
+}
+
+@derive(Copy)
+struct LabCross {y:f64=0.0,index:u64=0}
+
+struct LabScan {
+    edges:Vec<LabEdge>,heads:Vec<u64>,active:Vec<u64>,hits:Vec<LabCross>
+    count:u64=0,left:i32=1280,right:i32=0
+}
+
+priv fn lab_scan()->LabScan {
+    LabScan{edges:Vec.filled(LAB_LIMIT+1,LabEdge{}),heads:Vec.filled(1280,0u64),
+        active:Vec.filled(LAB_LIMIT,0u64),hits:Vec.filled(LAB_LIMIT,LabCross{})}
+}
+
+@derive(Copy)
+struct LabBody {
+    rise:f64,foot:f64,scale:f64,top:u16,seed:i32,civic:bool
+    roof:u32,rim:u32,wall:u32,night:u32,glass:u32
+}
+
+// Surface finishes and occupied windows are illustrative. All tiers of
+// a building share a coordinate seed, facade spacing and night pattern.
+priv fn lab_material(d:[u8],at:u64,v:LaView,l:BasinLight)->LabBody {
+    let h=lab_pair(d,at+6)
+    let seed=lab_pair(d,at+10).to_i32()
+    let civic=d[at+9]&16!=0
+    let high=h>=380
+    let tile=[0xc9c5bcu32,0xc9b9a8,0xe0d5c3,0xb6b3aa,0xc2c0ba,0xd5c5b5,0xc7b4a4,0xb0aca8]
+    let front=[0xcbbba5u32,0xb89c83,0xd7c9b7,0x959d9c,0xc1c1bd,0xcbaf94,0xba907f,0xa09890]
+    let tower=[0x9ca7acu32,0xb5aba3,0xbdb6ab,0x8298a7,0xa29e96,0xa79685,0x969189,0x8ba2a8]
+    let k=(seed%8).to_u64()
+    let wall=if civic {0xe8decbu32} else if high {tower[k]} else {front[k]}
+    let roof=if civic {0xe6dfd2u32} else {tint(tile[k],(seed/8)%23-11)}
+    let night=if civic {0x997755u32} else if high {0x263044} else {0x312c31}
+    let glass=if civic {0x615951u32} else if high {0x466682} else {0x52616b}
+    let scale=0.02725*v.zoom
+    LabBody{rise:h.to_f64()*scale,foot:d[at+8].to_f64()*scale,scale:scale,
+        top:(h+1).to_u16(),seed:seed,civic:civic,wall:wall,night:night,glass:glass,
+        roof:sun_pixel(roof,if civic {0x907158u32} else {0x343747},l.sky),
+        rim:sun_pixel(tint(roof,20),if civic {0xc8aa78u32} else {0x4e4f59},l.sky)}
+}
+
+// Signed winding reverses in the LA projection. With normalized County
+// rings, only edges facing away from the sun cast beyond the footprint.
+// Intersect the swept parallelogram with integer working-frame columns.
+// The union is marked once even for adjacent wings and nested terraces.
+@inline
+priv fn lab_cast_span(mut depth:[u16],x:i32,a:f64,b:f64) {
+    let start=std.f64.ceil(std.f64.clamp(std.f64.min(a,b),0.0,832.0)).to_i32()
+    let end=std.f64.ceil(std.f64.clamp(std.f64.max(a,b),0.0,832.0)).to_i32()
+    for y in start..end {depth[(y*1280+x).to_u64()]=65535}
+}
+
+priv fn lab_cast(mut depth:[u16],a:MapPin,b:MapPin,shift:MapPin) {
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    if dx*shift.y>=dy*shift.x {return}
+    let left=std.f64.min(a.x,b.x)+std.f64.min(0.0,shift.x)
+    let right=std.f64.max(a.x,b.x)+std.f64.max(0.0,shift.x)
+    if left>=1280.0 || right<=0.0 {return}
+    let x0=std.f64.ceil(std.f64.max(left,0.0)).to_i32()
+    let x1=std.f64.ceil(std.f64.min(right,1280.0)).to_i32()
+    if std.f64.abs(dx)<0.0000001 {
+        if std.f64.abs(shift.x)<0.0000001 {return}
+        for x in x0..x1 {
+            let slide=(x.to_f64()-a.x)*shift.y/shift.x
+            lab_cast_span(mut depth,x,a.y+slide,b.y+slide)
+        }
+        return
+    }
+    let slope=dy/dx
+    let rise=shift.y-slope*shift.x
+    for x in x0..x1 {
+        let y=a.y+(x.to_f64()-a.x)*slope
+        if std.f64.abs(shift.x)<0.0000001 {
+            lab_cast_span(mut depth,x,y,y+rise)
+        } else {
+            let u=(x.to_f64()-a.x)/shift.x
+            let w=(x.to_f64()-b.x)/shift.x
+            let lo=std.f64.max(0.0,std.f64.min(u,w))
+            let hi=std.f64.min(1.0,std.f64.max(u,w))
+            if lo<hi {lab_cast_span(mut depth,x,y+rise*lo,y+rise*hi)}
+        }
+    }
+}
+
+// Sweep the two visible limits of each vertical prism, including real
+// courtyard openings. Bucket edges once, then sort just the active subset.
+priv fn lab_edge(mut scan:LabScan,a:MapPin,b:MapPin,zoom:f64) {
+    let lo=std.f64.ceil(std.f64.clamp(std.f64.min(a.x,b.x),0.0,1280.0)).to_i32()
+    let hi=std.f64.ceil(std.f64.clamp(std.f64.max(a.x,b.x),0.0,1280.0)).to_i32()
+    if lo>=hi || scan.count>=LAB_LIMIT {return}
+    let m=(b.y-a.y)/(b.x-a.x)
+    // Physical metres along the wall, stable under a pan or zoom.
+    let unit=std.f64.sqrt(6.75+13.72*m*m)/zoom
+    let key=lo.to_u64()
+    scan.count+=1
+    scan.edges[scan.count]=LabEdge{x:a.x,y:a.y,slope:m,rate:unit,end:hi,next:scan.heads[key]}
+    scan.heads[key]=scan.count
+    scan.left=std.num.min(scan.left,lo)
+    scan.right=std.num.max(scan.right,hi)
+}
+
+priv fn lab_column(mut ground:[u32],mut depth:[u16],x:i32,back:f64,front:f64,
+        edge:LabEdge,body:LabBody,l:BasinLight) {
+    let top=back-body.rise
+    let lip=front-body.rise
+    let foot=front-body.foot
+    if top>=832.0 || foot<=0.0 {return}
+    let start=std.f64.ceil(std.f64.clamp(top,0.0,832.0)).to_i32()
+    let end=std.f64.ceil(std.f64.clamp(lip,0.0,832.0)).to_i32()
+    let bottom=std.f64.ceil(std.f64.clamp(foot,0.0,832.0)).to_i32()
+    let rim=std.f64.min(0.7*body.scale/0.1,1.6)
+    for y in start..end {
+        let i=(y*1280+x).to_u64()
+        if depth[i]>=body.top {continue}
+        depth[i]=body.top
+        ground[i]=if lip-y.to_f64()<rim || y.to_f64()-top<rim {body.rim} else {body.roof}
+    }
+    if end>=bottom {return}
+    let normal=1.0/std.f64.sqrt(1.0+edge.slope*edge.slope)
+    let angle=(edge.slope*l.shift.x-l.shift.y)*normal
+    let light=std.f64.clamp(angle*5.0, -1.0,1.0)*l.strength.to_f64()*0.26
+    let tone=std.f64.round(light-13.0+edge.slope*normal*14.0).to_i32()
+    let along=std.f64.abs(x.to_f64()-edge.x)*edge.rate
+    let bay=if body.civic {2.35f64} else {2.35+(body.seed%5).to_f64()*0.32}
+    let col=std.f64.floor(along/bay).to_i32()
+    let fy=along/bay-col.to_f64()
+    let fine=body.scale>=0.11
+    let pier=fine && (fy<0.135 || fy>0.865)
+    let face=sun_pixel(tint(body.wall,tone),tint(body.night,tone/4),l.sky)
+    let pane=sun_pixel(tint(body.glass,tone/2),0x191f2e,l.sky)
+    let lamps=sun_pixel(tint(body.glass,tone/2),
+        if body.seed%3==0 {0xffda90u32} else {0xffe4b8},l.sky)
+    let floor=if body.civic {40i32} else {32+(body.seed/8)%5}
+    for y in end..bottom {
+        let i=(y*1280+x).to_u64()
+        let z=std.num.min(body.top.to_i32()-1,
+            std.f64.round((front-y.to_f64())/body.scale).to_i32())
+        let height=(z+1).to_u16()
+        if depth[i]>=height {continue}
+        depth[i]=height
+        let level=z/floor
+        let local=z%floor
+        let room=grain(body.seed+col,level)
+        let window=if fine {!pier && local>=8 && local<=floor-4}
+            else {local>=11 && local<=floor-5 && room%5!=0}
+        let ink=face
+        if window && body.top.to_i32()-z>=6 {
+            if room%151<l.windows {ink=lamps}
+            else {ink=if fine {pane} else {twilight(pane,face,133)}}
+        } else if fine && local<3 {ink=tint(face,11)}
+        ground[i]=ink
+    }
+}
+
+priv fn lab_fill(mut scan:LabScan,mut ground:[u32],mut depth:[u16],
+        body:LabBody,l:BasinLight,shadow:bool) {
+    let count=0u64
+    for x in scan.left..scan.right {
+        let active=0u64
+        for i in 0u64..count {
+            let key=scan.active[i]
+            if scan.edges[key].end>x {
+                scan.active[active]=key
+                active+=1
+            }
+        }
+        let next=scan.heads[x.to_u64()]
+        scan.heads[x.to_u64()]=0
+        while next!=0 {
+            scan.active[active]=next
+            active+=1
+            next=scan.edges[next].next
+        }
+        count=active
+        for i in 0u64..active {
+            let key=scan.active[i]
+            let edge=scan.edges[key]
+            let y=edge.y+(x.to_f64()-edge.x)*edge.slope
+            let j=i
+            while j>0 && scan.hits[j-1].y>y {
+                scan.hits[j]=scan.hits[j-1]
+                j-=1
+            }
+            scan.hits[j]=LabCross{y:y,index:key}
+        }
+        for i in 0u64..(active/2) {
+            let back=scan.hits[2*i].y
+            let front=scan.hits[2*i+1]
+            if shadow {lab_cast_span(mut depth,x,back,front.y)}
+            else {lab_column(mut ground,mut depth,x,back,front.y,scan.edges[front.index],body,l)}
+        }
+    }
+    scan.count=0
+    scan.left=1280
+    scan.right=0
+}
+
+@inline
+priv fn lab_in_frame(d:[u8],at:u64,origin:MapPin,h:u64,v:LaView,
+        shift:MapPin,shadow:bool)->bool {
+    // Complete physical bounds, including every overhang into the next tile.
+    let x0=origin.x+lab_q4(d,at)
+    let y0=origin.y+lab_q4(d,at+2)
+    let x1=origin.x+lab_q4(d,at+4)
+    let y1=origin.y+lab_q4(d,at+6)
+    let scale=h.to_f64()*0.1*v.zoom
+    let dx=if shadow {shift.x*scale} else {0.0}
+    let dy=if shadow {shift.y*scale} else { -0.2725*scale}
+    la_xy(v,x0,y1,0.0).x+std.f64.min(dx,0.0)<1280.0 &&
+        la_xy(v,x1,y0,0.0).x+std.f64.max(dx,0.0)>=0.0 &&
+        la_xy(v,x1,y1,0.0).y+std.f64.min(dy,0.0)<832.0 &&
+        la_xy(v,x0,y0,0.0).y+std.f64.max(dy,0.0)>=0.0
+}
+
+@inline
+priv fn lab_vertex(d:[u8],at:u64,p:MapPin,v:LaView)->MapPin {
+    la_xy(v,p.x+lab_q4(d,at),p.y+lab_q4(d,at+2),0.0)
+}
+
+priv fn lab_draw(mut ground:[u32],mut depth:[u16],data:[u8],v:LaView,l:BasinLight,shadow:bool) {
+    if !lab_header(data) || depth.len()!=1280*832 || !lab_finite(v,l) {return}
+    if !shadow && ground.len()!=depth.len() {return}
+    let s=lab_sheet(data)
+    let scan=lab_scan()
+    for tile in 0u64..256 {
+        let p=64+16*tile
+        let start=lab_word(data,p)
+        let n=lab_pair(data,p+4)
+        if n==0 || start+n>s.solids {continue}
+        let origin=MapPin{x:s.east-1875.0+(tile%16).to_f64()*250.0,
+            y:s.north-1875.0+(tile/16).to_f64()*250.0}
+        if !lab_in_frame(data,p+8,origin,lab_pair(data,p+6),v,l.shift,shadow) {continue}
+        for index in start..start+n {
+            let at=LAB_FIRST+20*index
+            let h=lab_pair(data,at+6)
+            if !lab_in_frame(data,at+12,origin,h,v,l.shift,shadow) {continue}
+            let first=lab_word(data,at)
+            let last=first+lab_pair(data,at+4)
+            if last>s.loops {continue}
+            let raised=data[at+8]!=0
+            let base=data[at+8].to_f64()*0.1*v.zoom
+            let lift=h.to_f64()*0.1*v.zoom
+            let shift=MapPin{x:l.shift.x*(lift-base),y:l.shift.y*(lift-base)}
+            for ring in first..last {
+                let begin=lab_word(data,s.rings+4*ring)
+                let end=lab_word(data,s.rings+4*(ring+1))
+                if end>s.points || end<begin+3 || end-begin>LAB_LIMIT {continue}
+                let a=lab_vertex(data,s.knots+4*(end-1),origin,v)
+                for j in begin..end {
+                    let b=lab_vertex(data,s.knots+4*j,origin,v)
+                    if shadow {
+                        let u=MapPin{x:a.x+l.shift.x*base,y:a.y+l.shift.y*base}
+                        let w=MapPin{x:b.x+l.shift.x*base,y:b.y+l.shift.y*base}
+                        lab_cast(mut depth,u,w,shift)
+                        if raised {lab_edge(mut scan,u,w,v.zoom)}
+                    } else {lab_edge(mut scan,a,b,v.zoom)}
+                    a=b
+                }
+            }
+            if scan.count!=0 {
+                lab_fill(mut scan,mut ground,mut depth,lab_material(data,at,v,l),l,shadow)
+            }
+        }
+    }
+}
+
+// Draw all district casts before applying the joint light mask. A roof
+// can shade a neighbouring street outside its owning district. The depth
+// workspace starts empty and returns to zero before the body sweep.
+fn la_building_shadows(mut depth:[u16],data:[u8],v:LaView,l:BasinLight) {
+    if l.strength<=0 || (l.shift.x==0.0 && l.shift.y==0.0) {return}
+    let unused=[0u32;1]
+    lab_draw(mut unused,mut depth,data,v,l,true)
+}
+
+fn la_building_light(mut ground:[u32],mut depth:[u16],l:BasinLight) {
+    if l.strength<=0 || ground.len()!=1280*832 || depth.len()!=ground.len() {return}
+    let amount=std.num.clamp(l.strength*6/5,0,128).to_u32()
+    for i in 0u64..depth.len() {
+        if depth[i]==65535 {
+            ground[i]=twilight(0x252841,ground[i],amount)
+            depth[i]=0
+        }
+    }
+}
+
+fn la_building_bodies(mut ground:[u32],mut depth:[u16],data:[u8],v:LaView,l:BasinLight) {
+    lab_draw(mut ground,mut depth,data,v,l,false)
+}
+
+fn la_buildings_draw(mut ground:[u32],mut depth:[u16],data:[u8],v:LaView,l:BasinLight) {
+    if ground.len()!=1280*832 || depth.len()!=ground.len() || !lab_header(data) {return}
+    la_building_shadows(mut depth,data,v,l)
+    la_building_light(mut ground,mut depth,l)
+    la_building_bodies(mut ground,mut depth,data,v,l)
+    la_building_relief(mut ground,depth,v,l)
+}
+
+// A cast toward a receiver h metres below also descends 0.2725*h
+// working samples at unit zoom. Walk parallel screen rays with a running
+// maximum height relative to that sun plane. This second sweep is only
+// for visible elevated receivers. Street shadows use the complete survey
+// above, including off-screen buildings. Reserve a small height tolerance
+// for sample rounding. Do not darken the same wall on every floor.
+fn la_building_relief(mut ground:[u32],depth:[u16],v:LaView,l:BasinLight) {
+    if l.strength<=0 || ground.len()!=1280*832 || depth.len()!=ground.len() ||
+            !lab_finite(v,l) || (l.shift.x==0.0 && l.shift.y==0.0) {return}
+    let x=l.shift.x
+    let y=l.shift.y+0.2725
+    let flip=std.f64.abs(y)>std.f64.abs(x)
+    let long=if flip {y} else {x}
+    let reach=std.f64.abs(long)
+    if reach*v.zoom<0.001 {return}
+    let slope=(if flip {x} else {y})/reach
+    let length=if flip {832i32} else {1280}
+    let width=if flip {1280i32} else {832}
+    let drop=10.0/(reach*v.zoom)
+    let bias=if slope>0.0 {length} else {0}
+    let high=Vec.filled(2112,0.0f64)
+    let amount=std.num.clamp(l.strength,0,100).to_u32()
+    let gap=5.0+drop*0.65
+    for i in 0i32..length {
+        let a=if long>0.0 {i} else {length-1-i}
+        let offset=bias-std.f64.round(slope*i.to_f64()).to_i32()
+        let plane=drop*i.to_f64()
+        for b in 0i32..width {
+            let p=(if flip {1280*a+b} else {1280*b+a}).to_u64()
+            let z=depth[p]
+            if z==0 {continue}
+            let ray=(offset+b).to_u64()
+            let top=plane+z.to_f64()
+            if top>high[ray] {high[ray]=top}
+            else if high[ray]>top+gap {
+                ground[p]=twilight(0x21304a,ground[p],amount)
+            }
+        }
+    }
+}
+
+priv fn lab_finite(v:LaView,l:BasinLight)->bool {
+    std.f64.is_finite(v.east) && std.f64.is_finite(v.north) &&
+        std.f64.is_finite(v.zoom) && v.zoom>0.0 && v.zoom<=10000.0 &&
+        std.f64.is_finite(l.shift.x) && std.f64.is_finite(l.shift.y) &&
+        std.f64.abs(l.shift.x)<=16.0 && std.f64.abs(l.shift.y)<=16.0
+}
+
+test "LA terrain shade combines district casts once and leaves depth ready for buildings" {
+    let street=Vec.filled(1280*832,0x8c8a89u32)
+    let depth=Vec.filled(1280*832,0u16)
+    let sun=BasinLight{strength:100,shift:MapPin{x:0.2,y:0.0}}
+    let at=10u64*1280+22
+    for k in 0i32..2 {
+        lab_cast(mut depth,MapPin{x:20.0,y:10.0},MapPin{x:20.0,y:16.0},MapPin{x:4.0,y:0.0})
+    }
+    assert depth[at]==65535 && depth[at+2]==0 && depth[at-3]==0
+    la_building_light(mut street,mut depth,sun)
+    assert depth[at]==0 && street[at]==twilight(0x252841,0x8c8a89,120)
+    assert street[at+2]==0x8c8a89 && street[at-3]==0x8c8a89
+}
+
+test "LA roof occlusion follows the projected sun and preserves the ground and height buffer" {
+    let frame=Vec.filled(1280*832,0xeadbc6u32)
+    let depth=Vec.filled(1280*832,0u16)
+    depth[99]=61
+    depth[100]=1001
+    depth[103]=61
+    depth[121]=61
+    let sun=BasinLight{strength:96,shift:MapPin{x:0.2,y: -0.2725}}
+    let v=LaView{}
+    la_building_relief(mut frame,depth,v,BasinLight{})
+    assert frame[103]==0xeadbc6
+    la_building_relief(mut frame,depth,v,sun)
+    assert frame[103]!=0xeadbc6 && frame[99]==0xeadbc6 && frame[102]==0xeadbc6
+    assert depth[103]==61 && frame[121]==0xeadbc6 && frame[100]==0xeadbc6
+    sun.shift.x= -0.2
+    la_building_relief(mut frame,depth,v,sun)
+    assert frame[99]!=0xeadbc6 && depth[99]==61
+}
+
+test "LA blocks reject mismatched or absent packs before sampling" {
+    assert !la_building_valid([])
+    let data=Vec.filled(LA_BUILDING_BYTES,0u8)
+    assert !la_building_valid(data)
+    let grid=Vec.filled(1280*832,0x968571u32)
+    let depth=Vec.filled(1280*832,0u16)
+    la_buildings_draw(mut grid,mut depth,data,LaView{},BasinLight{})
+    assert grid[0]==0x968571 && depth[0]==0
+}
