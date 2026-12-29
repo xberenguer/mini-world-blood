@@ -109,6 +109,13 @@ missing and clear observations and movement across the 150 m scale change.
 
 ## Rain at the edge of a shower
 
+| February 5 · Edge of the shower | February 12 · Clear |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,25711500,1511360,3500,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-showers.webp"><img src="../gallery/weather-la-showers.gif" alt="Rain over part of the streets near the edge of an east LA radar cell" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707774960000,25711500,1511360,3500,wx"><img src="../gallery/weather-la-showers-clear.webp" alt="The same streets in dry weather one week later" width="100%"></a> |
+
+In the first view the camera sits just inside a dry cell. The wet cell
+beside it still gets rain. Compare a week later at the same local hour.
+
 The drive and LA place each visible part of a rain streak or snowflake
 over its own 1 km radar cell. Wind and the animation clock stay continuous
 across the frame. A station can still take precedence within 2 km.
@@ -125,6 +132,10 @@ a dry cell. At Cajon on September 2 at 02:05 UTC the rates are zero and
 1.1 mm/h. East of LA on February 5, 2024 at 21:56 UTC they are zero and
 4.9 mm/h. GOES-West reports 100% cloud at each of these positions.
 Watch the wet part of the view persist as the central reading changes.
+
+The Mountain Pass commands are camera tests. An [I-15 closure near Primm](https://www.ktnv.com/news/flood-watch-stay-updated-as-las-vegas-could-experience-rain-gusty-winds)
+that evening complicates a trip from Las Vegas. The test times do not
+establish that a car could have made the trip.
 
 ```sh
 ./projector --drive-at 1693701416093 85415950 3500 --weather

@@ -40,13 +40,21 @@ Click a picture to open that exact scene. Press **Play** in Los Angeles to watch
 
 Satellite, radar, weather station and stream gauge records constrain these scenes. Individual aircraft, road spray, cloud texture and races are animated in Blood. The [source guide](docs/world/OBSERVATION-SOURCES.md) lists the dates and limits.
 
+### What changed on the ground
+
+| February 5 · Park closed | February 12 · Simulated ride |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,22136000,-23274000,4200,wx"><img src="docs/gallery/weather-la-buena-rain.webp" alt="Rain across the two motionless towers and the empty track" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707774960000,22136000,-23274000,4200,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-la-buena.webp"><img src="docs/gallery/weather-la-buena.gif" alt="A violet train climbs the arch, turns and returns to the launch area" width="100%"></picture></a> |
+
+[Why Knott’s closed](docs/la/BUENAPARK.md) · [Ride over Rio Hondo](docs/world/ELMONTE.md) · [The road closure in Las Vegas](docs/PUEBLA.md) · [Water pickup in Kyle Canyon](docs/KYLEWATER.md)
+
 ## Waiting at the Nevada state line
 
 | February 2023 · Primm wind closure | Same road · estimated restart |
 | --- | --- |
 | <a href="https://xberenguer.github.io/mini-world-blood/drive/#trip=1677054173073,2264927,14000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-drive-primm.webp"><img src="docs/gallery/weather-drive-primm.gif" alt="Brake lights in a southbound queue at Primm" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#trip=1677054173073,16673927,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-drive-primm-release.webp"><img src="docs/gallery/weather-drive-primm-release.gif" alt="The line starts to move in the estimated reopening window" width="100%"></picture></a> |
 
-[Follow the queue at Primm](docs/world/PRIMM.md) · [Dust at the airport](docs/world/TRIPDUST.md) · [A ballgame postponed](docs/AVIATORS.md#the-september-2023-rainout)
+[Follow the queue at Primm](docs/world/PRIMM.md) · [Count the headlights](docs/world/IVANPAHFLOW.md) · [Dust at the airport](docs/world/TRIPDUST.md) · [A ballgame postponed](docs/AVIATORS.md#the-september-2023-rainout)
 
 ## Across Los Angeles
 

@@ -29,6 +29,15 @@ the optional [archived atmosphere](WEATHERARCHIVE.md). Between samples on differ
 days, the surveyed concrete channel stays visible without an animated
 current. This makes no claim about when the river ran dry.
 
+| February 5 · Storm flow | February 12 · Narrow current |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,17858516,1758471,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-rio.webp"><img src="../gallery/weather-la-rio.gif" alt="Storm water and rain at the Rio Hondo crossing in El Monte" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707774960000,17858516,1758471,7000,wx"><img src="../gallery/weather-la-rio-week.webp" alt="A narrow channel under the same pair of express lanes a week later" width="100%"></a> |
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707083760000,17858516,1758471,7000,wx"><img src="../gallery/weather-la-rio-before.webp" alt="Narrow current before peak runoff on February 4" width="50%"></a>
+
+February 4 at the same hour, before the peak. Compare the pale bed on
+either side of the stream. The [express lanes](ELMONTE.md) span the channel.
+
 ## How much water?
 
 The [USGS main stem](https://api.water.usgs.gov/nldi/linked-data/nwissite/USGS-11101250/navigation/UM/flowlines?f=json&distance=5)

@@ -6,6 +6,28 @@ Click a picture for its camera and clock. The dates span 2021 to 2026.
 Earth shows UTC. The cities and the drive show Pacific time. The four viewers
 share geographic and clock information through links. Each opens its own scene.
 
+## From the bridge to the Boardwalk
+
+At 1:56 p.m. on February 5, 2024, the radar cell over the I-10 bridge
+in El Monte showed 1.8 mm/h. A week later it was dry. Look below the
+bridge in both views. The water does not disappear when the rain stops.
+
+| February 5 · Storm flow | February 12 · Narrow current |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,17858516,1758471,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-rio.webp"><img src="../gallery/weather-la-rio.gif" alt="Storm water and rain at the Rio Hondo crossing in El Monte" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707774960000,17858516,1758471,7000,wx"><img src="../gallery/weather-la-rio-week.webp" alt="A narrow channel under the same pair of express lanes a week later" width="100%"></a> |
+
+[Ride across the bridge](ELMONTE.md) · [Check the hourly flow estimates](RIOHONDO.md) · [Find the edge of a shower](MOJAVEWEATHER.md#rain-at-the-edge-of-a-shower)
+
+At the same hour in Buena Park, the radar cell showed 3.2 mm/h on
+February 5. The park announced the closure. The replay uses that notice
+to stop the rides. The train and tower cycles on February 12 are simulated.
+
+| February 5 · Park closed | February 12 · Simulated ride |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,22136000,-23274000,4200,wx"><img src="../gallery/weather-la-buena-rain.webp" alt="Rain across the two motionless towers and the empty track" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707774960000,22136000,-23274000,4200,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-buena.webp"><img src="../gallery/weather-la-buena.gif" alt="A violet train climbs the arch, turns and returns to the launch area" width="100%"></picture></a> |
+
+[Closure dates and tower movements](../la/BUENAPARK.md) · [Follow the coaster](../la/BUENALOOP.md)
+
 ## The wind closure at Primm
 
 | February 22, 2023 · 1 a.m. | Around 5 a.m. · estimated restart |
@@ -23,6 +45,15 @@ detector counts constrain the scene. The reconstruction estimates the
 length of this driver's wait. Move to the [second closure](https://xberenguer.github.io/mini-world-blood/drive/#trip=1677073200000,2340000,14000,wx)
 to see the southbound stream stop again.
 
+About 11 km north, a [permanent counter south of Jean](IVANPAHFLOW.md)
+recorded 27 northbound vehicles in the hour beginning at 1 a.m. on
+February 22, compared with 248 the previous Wednesday. The count
+does not identify the cause of the gap.
+
+| 1:00 a.m. · Quiet northbound lanes | 1:03 a.m. · A passing car |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1677054566262,49763392,7000,wx"><img src="../gallery/weather-drive-ivanpah-lull.webp" alt="A gap in northbound headlights in the same view three minutes earlier" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1677054757152,49763392,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-drive-ivanpah-count.webp"><img src="../gallery/weather-drive-ivanpah-count.gif" alt="A pair of headlights passes on the opposite carriageway south of Jean" width="100%"></picture></a> |
+
 ## The market moves a week
 
 | September 1, 2023 · 5:50 p.m. | September 8 · 5:50 p.m. |
@@ -33,6 +64,17 @@ It can be dry at a venue and still be too late to open. At [Art Square](../ARTSQ
 the food trucks arrive a week later. In [Summerlin](../AVIATORS.md#the-september-2023-rainout),
 compare a dark diamond at the scheduled first pitch on September 1
 with the change of sides in the first game of the next day's doubleheader.
+
+## Flooding and recovery in Nevada
+
+A [reported flood closure](../PUEBLA.md) can outlast a downpour.
+At Alexander Road, the local radar cell showed no rain during the bulletin.
+Several days later, [water distribution in Kyle Canyon](../KYLEWATER.md)
+continued after the damage from Hilary in August.
+
+| September 2 · Alexander at Puebla | September 7 · Kyle Canyon firehouse |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1693696258500,-1604,-8354,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-vegas-puebla.webp"><img src="../gallery/weather-vegas-puebla.gif" alt="Orange marks at Alexander and Puebla hold back cars during the closure replay" width="250"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1694111672000,-31829,9715,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-vegas-kyle.webp"><img src="../gallery/weather-vegas-kyle.gif" alt="A red pickup turns toward a blue water truck beside the firehouse" width="250"></picture></a> |
 
 ## Other dates to try
 

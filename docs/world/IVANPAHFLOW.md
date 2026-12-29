@@ -14,6 +14,10 @@ The counter alone cannot say why, which lanes were open or how fast
 anyone drove. The [southbound wait](PRIMM.md) keeps its own evidence
 and timetable. This counter adds no stop or speed limit.
 
+| 1:00 a.m. · Quiet northbound lanes | 1:03 a.m. · A passing car |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1677054566262,49763392,7000,wx"><img src="../gallery/weather-drive-ivanpah-lull.webp" alt="A gap in northbound headlights in the same view three minutes earlier" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1677054757152,49763392,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-drive-ivanpah-count.webp"><img src="../gallery/weather-drive-ivanpah-count.gif" alt="A pair of headlights passes on the opposite carriageway south of Jean" width="100%"></picture></a> |
+
 ## Check the observations
 
 Use [NDOT TRINA](https://gis.dot.nv.gov/agsphs/rest/services/TRINA_Stations/FeatureServer/0)

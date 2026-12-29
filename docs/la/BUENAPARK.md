@@ -16,6 +16,13 @@ slowly. A week earlier the model parks all four cars for the storm.
 ./projector --la-weather 1707774960000 22136000 -23274000 4200
 ```
 
+| February 5 · Park closed | February 12 · Simulated ride |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,22136000,-23274000,4200,wx"><img src="../gallery/weather-la-buena-rain.webp" alt="Rain across the two motionless towers and the empty track" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707774960000,22136000,-23274000,4200,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-buena.webp"><img src="../gallery/weather-la-buena.gif" alt="A violet train climbs the arch, turns and returns to the launch area" width="100%"></picture></a> |
+
+Follow the [Boardwalk train](BUENALOOP.md) to see the turns on the left.
+The ride timing is simulated. The reason it stops on February 5 is documented.
+
 ## What the reports establish
 
 The park [closed at 5 PM on Sunday, February 4](https://dapsmagic.com/2024/02/disneyland-and-knotts-berry-farm-close-early-due-to-rainy-weather/).

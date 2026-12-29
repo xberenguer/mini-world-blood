@@ -42,6 +42,20 @@ two fingers or **+** and **−** to zoom. **Home** returns to City Hall.
 The two clock arrows move 15 minutes. Hold Shift to move an hour.
 Dated replays set the event time and start playback. **Pause** freezes time while you explore. The camera only moves on input.
 
+## When the park closes
+
+Select **Feb 5 · Buena Park closed** or **Feb 12 · Boardwalk rides**
+under Weather and press **Play**. Look for the train on the left and
+the drop tower in the middle. [What the closure report confirms](BUENAPARK.md).
+
+| February 5 · Park closed | February 12 · Simulated ride |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,22136000,-23274000,4200,wx"><img src="../gallery/weather-la-buena-rain.webp" alt="Rain across the two motionless towers and the empty track" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707774960000,22136000,-23274000,4200,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-buena.webp"><img src="../gallery/weather-la-buena.gif" alt="A violet train climbs the arch, turns and returns to the launch area" width="100%"></picture></a> |
+
+At the same local hour, the [I-10 bridge over Rio Hondo](../world/ELMONTE.md)
+looks different too. Choose **Rio Hondo** on February 4, 5 and 12 to
+compare the water before, during and after peak runoff.
+
 ## From the freeway to the pool
 
 | February 5 · all activities canceled | February 12 · modeled laps |

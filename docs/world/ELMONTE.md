@@ -17,6 +17,13 @@ located here establishes a closure or a speed change at those times.
 The nearest listed I-10 [federal count site](https://services.arcgis.com/xOi1kZaI0eWDREZv/arcgis/rest/services/NTAD_Travel_Monitoring_Analysis_System_Stations/FeatureServer/0)
 in the comparison, 077210, is 6.25 km west beyond several interchanges.
 
+| February 5 · 1:56 p.m. | February 12 · 1:56 p.m. |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707155352111,407991200,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-drive-rio.webp"><img src="../gallery/weather-drive-rio.gif" alt="The westbound car crossing Rio Hondo in rain on February 5" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707760152111,407991200,7000,wx"><img src="../gallery/weather-drive-rio-week.webp" alt="The same crossing from above a week later" width="100%"></a> |
+
+The pictures follow the same route a week apart. The [river](RIOHONDO.md)
+and weather change. Both use the regular Monday traffic estimate.
+
 ## Traffic and lane choices
 
 The [Caltrans 2024 census](https://dot.ca.gov/programs/traffic-operations/census)

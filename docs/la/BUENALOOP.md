@@ -11,6 +11,10 @@ The track stays visible in the rain and no train leaves the station.
 ./projector --la-weather 1707170160000 22136000 -23274000 4200
 ```
 
+| February 5 · Park closed | February 12 · Simulated ride |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,22136000,-23274000,4200,wx"><img src="../gallery/weather-la-buena-rain.webp" alt="Rain across the two motionless towers and the empty track" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707774960000,22136000,-23274000,4200,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-buena.webp"><img src="../gallery/weather-la-buena.gif" alt="A violet train climbs the arch, turns and returns to the launch area" width="100%"></picture></a> |
+
 ## What the records support
 
 [Knott’s](https://www.sixflags.com/knotts/attractions/xcelerator-the-ride-)
@@ -51,6 +55,8 @@ check every millisecond for forward travel and peak speed. Both ends of
 each car follow separate points on the same three-dimensional rail.
 
 ## East to Fiesta Village
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707774960000,22136000,-23274000,4200,wx"><img src="../gallery/weather-la-buena-gardens.webp" alt="The track, two towers, footpaths and lake at the east end of the Boardwalk"></a>
 
 The pale walkway bends between the [narrow-gauge line](https://www.openstreetmap.org/way/1054215984)
 and the [lake](https://www.openstreetmap.org/way/113098253), as described

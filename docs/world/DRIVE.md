@@ -16,6 +16,10 @@ the passenger lanes rather than the separate truck branch. Choose a picture
 to open its starting point, then press **Resume**. The inspection pause lasts
 six simulated seconds. Lane lights and stop times are modeled.
 
+[The quiet hour south of Jean](IVANPAHFLOW.md) compares a gap in the
+northbound headlights with the next visible passing car. The lane totals
+come from a permanent counter. Individual trips are simulated.
+
 ## Controls
 
 | To | Use |
@@ -77,6 +81,17 @@ The flood report applied to a side road. Traffic stays on the interstate.
 Look for the freight train below I-15. It follows a surveyed bend of the
 BNSF line. Trains visit at simulated times and leave long gaps. The track,
 bridge and creek banks stay visible between trains.
+
+## Over Rio Hondo
+
+In the **Weather** menu choose **Feb 5 · Rio Hondo crossing**. The
+westbound car reaches the bridge at 1:56 p.m. Compare February 12 at
+the same hour. The [model of the current](RIOHONDO.md) follows a
+different clock from the [surveyed freeway and traffic](ELMONTE.md).
+
+| February 5 · 1:56 p.m. | February 12 · 1:56 p.m. |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707155352111,407991200,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-drive-rio.webp"><img src="../gallery/weather-drive-rio.gif" alt="The westbound car crossing Rio Hondo in rain on February 5" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707760152111,407991200,7000,wx"><img src="../gallery/weather-drive-rio-week.webp" alt="The same crossing from above a week later" width="100%"></a> |
 
 ## At the far end
 
