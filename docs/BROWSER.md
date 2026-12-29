@@ -27,7 +27,7 @@ Choose **Full map** on the toolbar and confirm with **Load map**. The [full map 
 
 To start somewhere else, open **Destinations → Mountains & Lake Mead** and choose a stop. Try [Calico Hills in the morning](https://xberenguer.github.io/mini-world-blood/#view=1798393056000,-14394,7460) or [Hemenway Harbor at noon](https://xberenguer.github.io/mini-world-blood/#view=1797364800000,25032,-9710). The city stays available while the map loads. The camera moves to the destination once all six files are ready. **Home** takes you back to the central Strip.
 
-The [original neighborhoods](INNERBLOCKS.md) add a 1.34 MB startup file. The [road survey](PAVEMENT.md) adds another 0.56 MB. Both downloads work in either map. Visit [Living Rose Street](https://xberenguer.github.io/mini-world-blood/#view=1798412115000,7122,3160) without requesting the regional atlas.
+The [original neighborhoods](INNERBLOCKS.md) and the [second survey](INNERGAPS.md) share one 1.40 MB startup file. The [road survey](PAVEMENT.md) adds 0.56 MB and [open ground](GROUND.md) adds 1.60 MB. These downloads work in either map. Visit [Living Rose Street](https://xberenguer.github.io/mini-world-blood/#view=1798412115000,7122,3160) without requesting the regional atlas.
 
 With [traffic and streetlights](REGIONALTRAFFIC.md), [outer buildings](RIMBLOCKS.md) and [roof colors](ROOFCOLORS.md), the region adds **443 MB** to the city download. The browser reserves about **1,435 MiB** of WebAssembly memory in total. If there is only room for the original building file, the viewer can still load traffic and streetlights. If memory is tighter, it can use just the six original layers. Browser overhead and textures use more. A slow connection, limited memory or an older browser can prevent loading. Normal startup and panning within the city do not request these files. An outer replay link also waits for your approval. You can cancel with Escape, the Cancel button or Home. The browser can keep the memory reservation until you refresh. Retrying reuses it.
 
@@ -38,17 +38,17 @@ At Calico Hills, move east toward Summerlin. The old streets and the new terrain
 For an illustrated build with the western and district surveys already staged, run the following command from the project root. Use a new site directory outside Git. The [release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-region-20261228) provides five layers. The installer also fetches the [original building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-lots-20261228). Add `--source /path/to/archives` to use local copies of the same gzip files.
 
 ```sh
-python3 -B tools/terrain/stage.py site "$site" --supplements --homes --details --streets --infill --neighborhoods --pavement
+python3 -B tools/terrain/stage.py site "$site" --supplements --homes --details --streets --infill --neighborhoods --pavement --ground
 ```
 
-The [expanded building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-homes-20261228) goes in `lots-77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef/lots.bin.gz` in an offline archive directory. Keep `lots.bin.gz` in the root as well. The website keeps both building archives for compatibility. A visitor downloads a single building layer after the page, worker and renderer agree on the edition. Omit `--homes`, `--infill`, `--neighborhoods` and `--pavement` for the original outlines. Omit all optional flags for the original six layers without traffic.
+The [expanded building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-homes-20261228) goes in `lots-77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef/lots.bin.gz` in an offline archive directory. Keep `lots.bin.gz` in the root as well. The website keeps both building archives for compatibility. A visitor downloads a single building layer after the page, worker and renderer agree on the edition. Omit `--homes`, `--infill`, `--neighborhoods`, `--pavement` and `--ground` for the original outlines. Omit all optional flags for the original six layers without traffic.
 
 The [road details](REGIONALTRAFFIC.md#freeway-lighting-and-pavement) require `--supplements` and work with either building edition. Keep `mountain-details.bin.gz` in the archive root when installing offline. The installer stages it under its content hash on the website. Only viewers that recognize that edition request the file.
 
-Select `regional_infill` in the release workflow to add all four
+Select `regional_infill` in the release workflow to add all five
 [neighborhood archives](VALLEYWORK.md#download-prepared-data). It requires
 `regional_supplements`, `regional_homes` and `regional_streets`. The worker
-checks buildings and pavement independently at startup. Regional roof colors
+checks building, pavement and ground data independently at startup. Regional roof colors
 need both expanded surveys and the matching infill stream. Missing optional
 data leaves the other compatible layers available. The 9 MiB reservation
 covers the regional additions and the shared 7.5 MiB cache.

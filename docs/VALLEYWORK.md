@@ -76,33 +76,35 @@ To skip the source bake, download the [December 2026 map layers](https://github.
 
 ```sh
 mkdir ../valley-layers
-python3 -B tools/terrain/stage.py native ../valley-layers --supplements --homes --details --streets --infill --neighborhoods --pavement
+python3 -B tools/terrain/stage.py native ../valley-layers --supplements --homes --details --streets --infill --neighborhoods --pavement --ground
 ```
 
 The [traffic, streetlight and pavement layers](REGIONALTRAFFIC.md#freeway-lighting-and-pavement) add 4,835,757 compressed bytes. For an offline install, add `--source /path/to/archives` with the five base archives, `lots-77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef/lots.bin.gz` and both hash-named supplements. Include [`mountain-details.bin.gz`](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-details-20261228) at the archive root or omit `--details`. Omit `--homes`, `--infill` and `--neighborhoods` for the original footprint archive at `lots.bin.gz`. Omit all optional flags for the six original layers. Place the verified contents in a separate prepared city directory. The browser uses the same decoded bytes in [an optional download](BROWSER.md#mountains-and-lake-mead).
 
 The [expanded street edition](MOUNTAINSTREETS.md#residential-subdivisions)
-adds 440,028 bytes to a normal compressed download. Omit `--streets`, `--infill`, `--neighborhoods` and `--pavement` for
+adds 440,028 bytes to a normal compressed download. Omit `--streets`, `--infill`, `--neighborhoods`, `--pavement` and `--ground` for
 the original. For offline installation, put the expanded
 `mountain-streets.bin.gz` under
 `mountain-streets-c2b1a870b511854a6db22d2f5992c605574e41a2e5a7f30263f375bd64fe8b1f/`.
 This keeps the base archive in the root for older clients. Use a fresh output
 directory. Only one decoded `mountain-streets.bin` is installed.
 
-The [neighborhood release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-rim-buildings-20261229) adds three independent files. The [pavement release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-pavement-20261229) adds a fourth. Use these paths within an offline archive directory. The directory suffix is the SHA-256 of the decoded file.
+The [neighborhood release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-rim-buildings-20261229) adds three independent files. The [pavement release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-pavement-20261229) adds a fourth and the [open ground release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-ground-20261229) adds a fifth. Use these paths within an offline archive directory. The directory suffix is the SHA-256 of the decoded file.
 
 | Offline archive path | Download bytes |
 | --- | ---: |
+| `city-ground-3c47e267af70bbd1b9bdd2abf2b1ddd6405daa5bb7e8c36d2f23d232f8b2f2a4/city-ground.bin.gz` | 1,601,111 |
 | `city-pavement-3119a94db010eb7c8a63c622da39e80310fdbd67f2a0e54ec99e59f82707b571/city-pavement.bin.gz` | 562,680 |
-| `city-homes-8bfa438d8f7fad137f4bff9e7abeb464730527f14127ed5d2566beb7ff5eee00/city-homes.bin.gz` | 1,341,188 |
+| `city-homes-a130ac349c1c728d70d28d6f24196f6f1241cd87c3a3371614f58be298f78eaf/city-homes.bin.gz` | 1,398,955 |
 | `mountain-infill-b60b37a0d99c10368983c01e4e17bf82f52b7ced43c56bb47927dbc52aa1bb2e/mountain-infill.bin.gz` | 332,470 |
 | `mountain-roofs-5b6dca9cb5c23d0ff99592dd7fdc901d65bc0a861ad191d6e121e21660b3ee65/mountain-roofs.bin.gz` | 308,912 |
 
 `--infill` adds [10,906 outlines](RIMBLOCKS.md) including the earlier [8,217](EASTBLOCKS.md).
 `--neighborhoods` adds [the city survey](INNERBLOCKS.md) and [regional roof colors](ROOFCOLORS.md).
 `--pavement` adds [measured daylight road colors](PAVEMENT.md).
-To stage both city files use `python3 -B tools/terrain/stage.py city ../prepared-city --pavement`.
-For the earlier nine-file installation, omit `--infill`, `--neighborhoods` and `--pavement`.
+`--ground` adds [daylight tones for open ground](GROUND.md).
+To stage all three city files use `python3 -B tools/terrain/stage.py city ../prepared-city --pavement --ground`.
+For the earlier nine-file installation, omit `--infill`, `--neighborhoods`, `--pavement` and `--ground`.
 
 ## Exploring the full rectangle
 
@@ -574,3 +576,27 @@ conclusion. The gallery verified 30 Pages files and 31 archived files.
 The browser release from `8084936` matched the tested 48 full and 44
 city views again using the published code. Check the later pavement
 release when it reaches Pages, then compare the new arena and bus clips.
+
+### Open ground in the original city
+
+[The survey](GROUND.md) covers 3,712,869 of 11,951,443 eligible samples.
+Use the stronger local observations only where the aerial registration,
+land use and adjacent readings agree. Keep broader estimates at half
+strength or less. Even a good ground sample cannot identify the use of
+a property. The daylight-only change preserves the original surveys
+for registration and the same lamp samples at night.
+
+The 1,601,111-byte download from GitHub reproduced the tested file.
+The release passed 1,981 macOS, 1,976 Linux and 80 browser guards, 54
+worker tests and 225 preparation tests. Each native host passed 525
+printable-ASCII frames. All 74 fixed views agreed across both native
+hosts and the full browser. Every one of the 70 city views matched the
+smaller installation. Two Mac launches each ran 96 updates at four
+backing sizes, then the return to Home matched. Three Chrome entry paths
+passed regional consent, navigation, resizing and live clock checks.
+The gallery verified 18 Pages files and 31 archive files.
+
+Next compare the deployed ground release against the same camera list.
+Validate the next house survey independently of the ground, road and
+visible tree masks. Check crossing the regional boundary in motion with
+that survey before promoting the pan optimization.
