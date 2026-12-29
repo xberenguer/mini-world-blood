@@ -74,7 +74,7 @@ priv fn la_metres(data:[u8],at:u64)->f64 {
 struct LaStroke {
     body:u32,curb:u32,paint:u32,median:u32
     flags:u8,kind:u8,lanes:i32,phase:f64,half:f64
-    first:bool,last:bool,shade:u32,axis:La101Axis=La101Axis{}
+    first:bool,last:bool,axis:La101Axis=La101Axis{}
 }
 
 // Width, shoulder, lamp colour and line style are an illustration.
@@ -95,7 +95,7 @@ priv fn la_stroke(data:[u8],at:u64,end:u64,day:u32)->LaStroke {
     let body=twilight(a,dark,day)
     body=twilight(0x241f28,body,(code*19)%18)
     if flags&64!=0 {body=twilight(0x1a1a20,body,100)}
-    LaStroke{body:body,first:first,last:last,shade:twilight(0x443e3a,0x0d0c18,day),
+    LaStroke{body:body,first:first,last:last,
         curb:if deck {twilight(0xe1dacc,0x867461,day)}
             else if kind>=7 {twilight(0x484e50,0x171b27,day)}
             else {twilight(0xd1c4b1,0x494049,day)},
@@ -113,13 +113,14 @@ priv fn la_mix(mut view:[u32],i:u64,color:u32,weight:f64) {
 // Traverse a narrow band on the longer axis. A transposed line still
 // addresses the same 1280-wide frame. End caps join neighbouring spans.
 priv fn la_band(mut view:[u32],a:MapPin,b:MapPin,style:LaStroke,scale:f64,
-        across:f64,drop:f64,shift:f64) {
+        across:f64) {
     let off=[0u8;1]
-    la_road_band(mut view,mut off,a,b,style,scale,across,drop,shift)
+    let unused=[0u16;1]
+    la_road_band(mut view,mut off,a,b,style,scale,across,mut unused,0)
 }
 
 priv fn la_road_band(mut view:[u32],mut surface:[u8],a:MapPin,b:MapPin,style:LaStroke,
-        scale:f64,across:f64,drop:f64,shift:f64) {
+        scale:f64,across:f64,mut depth:[u16],mask:u16) {
     let dx=b.x-a.x
     let dy=b.y-a.y
     let length=std.f64.sqrt(dx*dx+dy*dy)
@@ -137,10 +138,9 @@ priv fn la_road_band(mut view:[u32],mut surface:[u8],a:MapPin,b:MapPin,style:LaS
     let h=if flip {1280i32} else {832}
     let half=std.f64.max(0.29,style.half*across)
     let lip=std.f64.max(0.22,across*0.78)
-    let shadow=if flip {shift*c-drop*s} else {drop*c-shift*s}
     let pilot=style.axis.start!=0.0
     let wider=if pilot {2.6*across} else {0.0}
-    let reach=half+lip+wider+0.5+std.f64.abs(shadow)
+    let reach=half+lip+wider+0.5
     let lo=std.f64.max(0.0,std.f64.min(ax,ax+du)-reach).to_i32()
     let hi=std.f64.min(w.to_f64(),std.f64.max(ax,ax+du)+reach+1.0).to_i32()
     let stripes=style.kind>=3 && style.kind!=6 && half>1.3
@@ -189,15 +189,13 @@ priv fn la_road_band(mut view:[u32],mut surface:[u8],a:MapPin,b:MapPin,style:LaS
             }
             let r=body+edge
             let i=(if flip {u*1280+v} else {v*1280+u}).to_u64()
+            if mask!=0 {
+                if d<=r {depth[i]=depth[i]|mask}
+                continue
+            }
             if after_dark && d<=body+0.2 {surface[i]=la_intersection(surface[i],tag)}
             if d<=body-0.5 {view[i]=style.body}
             else {
-                // Shade only the exposed side of a deck. Keep the
-                // shoulder open where a carriageway meets the next.
-                if shadow!=0.0 && d>r && along>=0.0 && along<length {
-                    let pool=std.f64.min(1.0,r+0.5-std.f64.abs(side-shadow))
-                    if pool>0.0 {la_mix(mut view,i,style.shade,0.54*pool)}
-                }
                 if d>=r+0.5 {continue}
                 if along>=0.0 && along<=length {
                     la_mix(mut view,i,style.curb,r+0.5-d)
@@ -230,33 +228,79 @@ priv fn la_road_band(mut view:[u32],mut surface:[u8],a:MapPin,b:MapPin,style:LaS
     }
 }
 
+// During the ground pass keep bridge receiver levels in bits 0..2
+// and solar coverage for pavement and the lower decks in bits 3..5.
+// A roof overwrites this with 65535. Resolve both just once, then clear
+// the same buffer for visible building depth. LAR1 gives relative grade,
+// so the height per level uses the same estimate as the Nevada portals.
+priv fn la_deck_cast(mut depth:[u16],a:MapPin,b:MapPin,style:LaStroke,
+        scale:f64,across:f64,grade:i32,zoom:f64,l:BasinLight) {
+    if depth.len()!=1280*832 || l.strength<=0 || (l.shift.x==0.0 && l.shift.y==0.0) ||
+            style.flags&3!=1 {return}
+    let occupied=[1u16,2,4]
+    let cast=[8u16,16,32]
+    let level=std.num.clamp(grade,1,3)
+    let unused=[0u32;1]
+    let off=[0u8;1]
+    la_road_band(mut unused,mut off,a,b,style,scale,across,mut depth,occupied[(level-1).to_u64()])
+    for floor in 0i32..level {
+        let height=(level-floor).to_f64()*zoom*PORTAL_RISE
+        let x=l.shift.x*height
+        let y=l.shift.y*height
+        let u=MapPin{x:a.x+x,y:a.y+y}
+        let v=MapPin{x:b.x+x,y:b.y+y}
+        la_road_band(mut unused,mut off,u,v,style,scale,across,mut depth,cast[floor.to_u64()])
+    }
+}
+
+@inline
+fn la_deck_shaded(mask:u16)->bool {
+    if mask==65535 {return true}
+    if mask&4!=0 {return false}
+    if mask&2!=0 {return mask&32!=0}
+    if mask&1!=0 {return mask&16!=0}
+    mask&8!=0
+}
+
 // Read validated LAR1. Draw lower streets before the elevated decks,
 // including their cast edges. Leave enclosed tunnel interiors hidden.
 // Return the number of surface segments inside the padded camera box.
 fn la_roads(mut view:[u32],roads:[u8],v:LaView,day:i32)->i32 {
+    let off=[0u16;1]
+    la_roads_lit(mut view,roads,v,day,mut off,BasinLight{})
+}
+fn la_roads_lit(mut view:[u32],roads:[u8],v:LaView,day:i32,mut depth:[u16],l:BasinLight)->i32 {
     if !la_road_header(roads) {return 0}
-    la_road_draw(mut view,roads,v,day,LA_LIGHT_START,LA_LIGHT_COUNT)
+    la_road_draw(mut view,roads,v,day,LA_LIGHT_START,LA_LIGHT_COUNT,mut depth,l)
 }
 
 fn la_echo_roads(mut view:[u32],roads:[u8],v:LaView,day:i32)->i32 {
+    let off=[0u16;1]
+    la_echo_roads_lit(mut view,roads,v,day,mut off,BasinLight{})
+}
+fn la_echo_roads_lit(mut view:[u32],roads:[u8],v:LaView,day:i32,mut depth:[u16],l:BasinLight)->i32 {
     if !la_echo_header(roads) || v.zoom<=0.0 {return 0}
     // Both inverse frame radii are less than 2,300 m at 1x. Avoid
     // visiting Echo records when the entire view falls in the overlap.
     let reach=40.0+2300.0/v.zoom
     if v.east-reach> -2000.0 && v.north+reach<2000.0 {return 0}
     let local=LaView{east:v.east+1500.0,north:v.north-2250.0,zoom:v.zoom}
-    la_road_draw(mut view,roads,local,day,LA_ECHO_LIGHT_START,LA_ECHO_LIGHT_COUNT)
+    la_road_draw(mut view,roads,local,day,LA_ECHO_LIGHT_START,LA_ECHO_LIGHT_COUNT,mut depth,l)
 }
 
 fn la_south_roads(mut view:[u32],roads:[u8],v:LaView,day:i32)->i32 {
+    let off=[0u16;1]
+    la_south_roads_lit(mut view,roads,v,day,mut off,BasinLight{})
+}
+fn la_south_roads_lit(mut view:[u32],roads:[u8],v:LaView,day:i32,mut depth:[u16],l:BasinLight)->i32 {
     if !la_south_header(roads) || v.zoom<=0.0 {return 0}
     let reach=40.0+2300.0/v.zoom
     if v.east-reach> -2000.0 && v.north-reach> -2000.0 {return 0}
     let local=LaView{east:v.east+2750.0,north:v.north+2750.0,zoom:v.zoom}
-    la_road_draw(mut view,roads,local,day,LA_SOUTH_LIGHT_START,LA_SOUTH_LIGHT_COUNT)
+    la_road_draw(mut view,roads,local,day,LA_SOUTH_LIGHT_START,LA_SOUTH_LIGHT_COUNT,mut depth,l)
 }
 
-priv fn la_road_draw(mut view:[u32],roads:[u8],v:LaView,day:i32,lights:u64,count:u64)->i32 {
+priv fn la_road_draw(mut view:[u32],roads:[u8],v:LaView,day:i32,lights:u64,count:u64,mut depth:[u16],l:BasinLight)->i32 {
     if view.len()!=1280*832 ||
             !std.f64.is_finite(v.zoom) || !std.f64.is_finite(v.east) || !std.f64.is_finite(v.north) ||
             v.zoom<=0.0 || v.zoom>10000.0 {return 0}
@@ -270,7 +314,8 @@ priv fn la_road_draw(mut view:[u32],roads:[u8],v:LaView,day:i32,lights:u64,count
     let pilot=std.bytes.load_u32_le(roads,8)==LA_ORIGIN_E.to_u32() &&
         std.bytes.load_u32_le(roads,12)==LA_ORIGIN_N.to_u32()
     if pilot {la_101_axes(mut axes,roads)}
-    let pad=10.0*v.zoom+2.0
+    let reach=if l.strength>0 {PORTAL_RISE*std.f64.max(std.f64.abs(l.shift.x),std.f64.abs(l.shift.y))} else {0.0}
+    let margin=10.0*v.zoom+2.0
     for layer in 0u64..7 {
         let first=std.bytes.load_u32_le(roads,64+layer*4).to_u64()
         let last=std.bytes.load_u32_le(roads,68+layer*4).to_u64()
@@ -281,6 +326,9 @@ priv fn la_road_draw(mut view:[u32],roads:[u8],v:LaView,day:i32,lights:u64,count
             let n=la_metres(roads,at+2)
             let u=la_metres(roads,at+4)
             let w=la_metres(roads,at+6)
+            let deck=roads[at+11]&1!=0
+            let grade=std.num.clamp(layer.to_i32()-3,1,3)
+            let pad=if deck {margin+reach*grade.to_f64()*v.zoom} else {margin}
             let a=la_xy(v,e,n,0.0)
             let b=la_xy(v,u,w,0.0)
             if (a.x< -pad && b.x< -pad) || (a.y< -pad && b.y< -pad) ||
@@ -298,10 +346,8 @@ priv fn la_road_draw(mut view:[u32],roads:[u8],v:LaView,day:i32,lights:u64,count
             let style=la_stroke(roads,at,lights,light.to_u32())
             if pilot && i>=9000 && i<9900 {style.axis=axes[i-9000]}
             seen+=1
-            let deck=style.flags&1!=0
-            let drop=if deck {(0.84+0.54*(layer.to_i32()-3).to_f64())*v.zoom} else {0.0}
-            let shift=if deck {0.52*v.zoom} else {0.0}
-            la_road_band(mut view,mut surface,a,b,style,scale,across,drop,shift)
+            if deck {la_deck_cast(mut depth,a,b,style,scale,across,grade,v.zoom,l)}
+            la_road_band(mut view,mut surface,a,b,style,scale,across,mut depth,0)
         }
     }
     if light<224 {

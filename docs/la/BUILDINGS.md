@@ -119,3 +119,14 @@ python3 -B tools/terrain/check_la_buildings.py "$work/la-south-buildings.bin.gz"
 The third pack uses the same LAB1 format. `la_building_districts` combines shadows first, then draws bodies in a shared depth field. An empty slot leaves that district out. The staged shadow and body functions accept each verified district independently. The installation can add the new pair of survey files without altering the previous files.
 
 A native proof kept all 28 earlier frame hashes without the extension. The Civic day and night controls at (33, 21) zoom 6 and the lake at (−1600, 2200) zoom 3 also matched with the extension present. Additional cameras checked the Convention Center at (−2450, −1340) zoom 5, the Coliseum at (−4170, −4330) zoom 4 and the overlap corner at (−2000, −2000) zoom 6.1. At (−3200, −300) zoom 10 no surveyed building or material entered the uncovered gap.
+
+## Road decks on the connected desktop
+
+A tagged bridge casts along the same local solar vector as a building.
+The encoded grade determines which lower surfaces can receive the shadow.
+One level uses the shared Nevada portal estimate of about 5.45 m. Actual
+clearance is unknown. Relative layer tags alone do not create a bridge.
+A shared mask combines deck and roof shade once. The road keeps its
+pavement, lane markings and recorded lamps at night, with no solar cast.
+The standalone drawing helpers with only a brightness argument omit
+casts because they have no sun direction.
