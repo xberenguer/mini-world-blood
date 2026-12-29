@@ -1,0 +1,104 @@
+namespace projector
+
+// Treasure Island, Las Vegas. The two berths, pier and lagoon use the
+// December 26 Nevada extract, © OpenStreetMap contributors, ODbL 1.0.
+// Offsets from 36.1243, -115.1707 in metres. See docs/COVE.md.
+priv fn cove_origin()->MapPin {site_origin(36.1243, -115.1707)}
+
+// Exposed water in way 543638178, minus both vessel footprints, the
+// boardwalk (180771114) and high returns from Clark County lidar.
+priv fn cove_basin()->[u32;46] {
+    [
+        0x0001f800,0x0003f800,0x0003fc00,0x0007fc00,0x0007fc00,
+        0x0007fe00,0x0007ff00,0x000fff00,0x000ffb80,0x000fe1c0,
+        0x000fc0e0,0x001ff060,0x001ff870,0x001ffc3c,0x003ffc3e,
+        0x002ffe1f,0x007fff1f,0x003fff8f,0x007fffcf,0x00ffffec,
+        0x007ffffc,0x01fffff8,0x01fffff8,0x01fffff0,0x00fffff0,
+        0x007ffff0,0x001fffe0,0x001fffc0,0x000fff80,0x0006ff80,
+        0x00007f80,0x000001c0,0x00000000,0x00000000,0x00000000,
+        0x00000000,0x001fc000,0x00ffffe0,0x03fffefe,0x0ffff800,
+        0x0fffe018,0x07f80000,0x07800000,0x03000000,0x03006000,
+        0x01800000
+    ]
+}
+
+priv fn cove_ripples(mut pix:[u32],p:Pan,sky:SkyBands,clock:DistrictClock) {
+    let rows=cove_basin()
+    let base=sun_pixel(0x126866,0x041a35,sky)
+    let crest=sun_pixel(0x65c8af,0x3d92da,sky)
+    let phase=(clock.now/163%53).to_i32()
+    for j in 0u64..rows.len() {
+        let y=j.to_i32()+473
+        let v=y-p.y
+        if v<0 || v>=1664 {continue}
+        let bits=rows[j]
+        while bits!=0 {
+            let x=1153+std.u32.trailing_zeros(bits).to_i32()
+            bits=bits&(bits-1)
+            let u=x-p.x
+            if u<0 || u>=2560 {continue}
+            let gleam=std.i32.abs((phase+x*4+y*17)%53-26)
+            let scatter=std.num.max(0,12-std.i32.abs(x-1161))
+            let hue=twilight(crest,base,(scatter*gleam*gleam/36).to_u32())
+            let i=(v*2560+u).to_u64()
+            pix[i]=twilight(hue,pix[i],181)
+        }
+    }
+}
+
+// Vertices in decimetres, repeated stern corner closes each outline.
+priv fn cove_hull(mut pix:[u32],p:Pan,sky:SkyBands,origin:MapPin,plan:[i32],deck:f64) {
+    let rail=sun_pixel(0xf4c97b,0xe7ae72,sky)
+    let wood=sun_pixel(0x833f20,0x521e32,sky)
+    let start=site_point(origin,0.1*plan[0].to_f64(),0.1*plan[1].to_f64(),deck)
+    for i in 1u64..plan.len()/2 {
+        let end=site_point(origin,0.1*plan[2*i].to_f64(),0.1*plan[2*i+1].to_f64(),deck)
+        for k in 1i32..=2 {
+            let d=k.to_f64()
+            rail_line(mut pix,p,MapPin{x:start.x,y:start.y+d},MapPin{x:end.x,y:end.y+d},wood,240)
+        }
+        rail_line(mut pix,p,start,end,rail,244)
+        start=end
+    }
+}
+
+// Elevated returns at the three mast positions on each ship. The
+// yards and stays catch cool lights at dusk. The hulls stay berthed.
+priv fn cove_rig(mut pix:[u32],p:Pan,sky:SkyBands,origin:MapPin,plan:[i32],deck:f64) {
+    let spar=sun_pixel(0x4a2720,0xa9e5ff,sky)
+    let light=sun_pixel(0xf6e6b4,0xf2fbff,sky)
+    let stay=sun_pixel(0x684a36,0x407dff,sky)
+    let last=origin
+    for j in 0u64..3 {
+        let e=plan[j*3].to_f64()*0.1
+        let n=plan[j*3+1].to_f64()*0.1
+        let h=plan[j*3+2].to_f64()*0.1
+        let base=site_point(origin,e,n,deck)
+        let top=site_point(origin,e,n,h)
+        if j>0 {rail_line(mut pix,p,last,top,stay,218)}
+        last=top
+        rail_line(mut pix,p,base,top,spar,256)
+        let reach=(h-deck)*0.154
+        for sign in [ -1.0f64,1.0] {
+            let edge=MapPin{x:top.x+sign*reach,y:top.y+1.25}
+            rail_line(mut pix,p,edge,base,stay,191)
+            rail_line(mut pix,p,edge,MapPin{x:top.x,y:edge.y},light,249)
+        }
+        plume_dot(mut pix,top.x-p.x.to_f64(),top.y-p.y.to_f64(),light,256)
+    }
+}
+
+priv fn cove_ship(mut pix:[u32],p:Pan,sky:SkyBands,song:bool) {
+    let origin=cove_origin()
+    if song {
+        // Way 543638185 by the Gilley's bridge.
+        cove_hull(mut pix,p,sky,origin,[123i32,-24,94,-40,55,28,18,95,3,141,-5,201,
+            38,162,61,112,97,41,123,-24],2.3)
+        cove_rig(mut pix,p,sky,origin,[21i32,149,144,54,73,209,107,-23,163],2.3)
+    } else {
+        // Way 543638206 farther back in the cove.
+        cove_hull(mut pix,p,sky,origin,[472i32,512,449,558,368,520,298,485,244,445,
+            306,453,381,472,472,512],1.4)
+        cove_rig(mut pix,p,sky,origin,[299i32,483,133,369,500,147,423,505,81],1.4)
+    }
+}

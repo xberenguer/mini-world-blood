@@ -1,0 +1,144 @@
+namespace projector
+
+// The recurring Gilley's lesson is indoors, Monday through Thursday
+// 7–8 pm. These two outdoor visits are invented. Other days bring
+// independent photo stops at the rail. See docs/COVE.md.
+@derive(Copy,Eq)
+struct CovePair {age:i32= -1,lesson:bool=false,back:bool=false,coat:i32=0}
+
+priv fn cove_visit(t:VegasTime,ms:i64)->CovePair {
+    if t.hour<11 || t.hour>=23 {return CovePair{}}
+    let time=minute_ms(t,ms).to_i32()
+    let block=time/300000
+    let lesson=t.weekday>=1 && t.weekday<=4
+    if lesson && (block==227 || block==240) {
+        // The dated 6–9 pm closure takes precedence over the recurring listing.
+        if t.year==2026 && t.month==1 && t.day==29 {return CovePair{}}
+        let back=block==240
+        let a=time-(if back {72060000i32} else {68220000})
+        if a>=0 && a<56000 {return CovePair{age:a,lesson:true,back:back}}
+        return CovePair{}
+    }
+    let id=auto_seed((512*t.year+32*t.month+t.day).to_i64(),block)
+    let busy=t.hour>=17 && t.hour<22
+    let chance=(if busy {62i32} else {36})+(if t.weekday>=5 || t.weekday==0 {17i32} else {0})
+    if id%100>=chance {return CovePair{}}
+    let age=time%300000-12000-(id/7)%118000
+    if age<0 || age>=56000 {return CovePair{}}
+    CovePair{age:age,coat:1+id%3}
+}
+
+// OpenStreetMap way 34009342, from the hotel to the promenade.
+// Move at right angles to the span for the photo and the side steps.
+priv fn cove_deck(f:f64,side:f64,h:f64)->MapPin {
+    site_point(cove_origin(),2.178+33.165*f+0.532*side,28.649-20.835*f+0.847*side,h)
+}
+
+priv fn cove_boardwalk(mut pix:[u32],p:Pan,sky:SkyBands) {
+    let deck=sun_pixel(0xa27651,0x552e21,sky)
+    let cord=sun_pixel(0x573323,0x9a5a30,sky)
+    let bulb=sun_pixel(0xffe5b9,0xffbb47,sky)
+    for j in -2i32..=2 {
+        let v=j.to_f64()*1.4
+        rail_line(mut pix,p,cove_deck(0.06,v,0.0),cove_deck(0.94,v,0.0),deck,202)
+    }
+    for side in [ -3.2f64,3.2] {
+        rail_line(mut pix,p,cove_deck(0.08,side,0.9),cove_deck(0.92,side,0.9),cord,202)
+        for j in 0i32..6 {
+            let q=cove_deck(0.095+j.to_f64()*0.162,side,1.3)
+            plume_dot(mut pix,q.x-p.x.to_f64(),q.y-p.y.to_f64(),bulb,253)
+        }
+    }
+}
+
+priv fn cove_pose(pair:CovePair,guest:i32)->(f64,f64) {
+    let age=pair.age-3200*guest
+    let t=if pair.back {52000-age} else {age}
+    let halt=valley_stride(t,9600)-valley_stride(t-29800,22200)
+    let along=0.935-0.199*valley_stride(t,9600)-0.676*valley_stride(t-29800,22200)
+    let side=if guest==0 { -1.0f64} else {1.0}
+    if !pair.back {return (along+side*0.092*halt,-side*(0.43+1.56*halt))}
+    // Four short side steps. One friend is half a beat late.
+    let beat=std.num.clamp(pair.age-27000-330*guest,0,14400).to_f64()/3600.0
+    let step=0.5*(1.0-std.f64.cos(beat*std.f64.TAU))
+    (along+side*0.081*halt+0.036*step,halt+side*(0.43+0.56*halt)+0.92*std.f64.sin(beat*std.f64.TAU))
+}
+
+priv fn cove_people(mut pix:[u32],p:Pan,pair:CovePair,light:i32) {
+    let coats=[0xff2309u32,0x34e9ba,0x41a7ff,0xec4abd]
+    for guest in 0i32..2 {
+        let age=pair.age-3200*guest
+        if age<0 || age>=52000 {continue}
+        let (f,side)=cove_pose(pair,guest)
+        let q=cove_deck(f,side,0.0)
+        let power=light*lamp_fade(std.num.min(age,52000-age),1700)/256
+        let x=q.x-p.x.to_f64()
+        let y=q.y-p.y.to_f64()
+        let shirt=if guest==0 {coats[pair.coat.to_u64()]} else {0xffe04du32}
+        let pose=!pair.back && age>=9600 && age<29800
+        let step=if pose {0.0f64} else {0.81*std.f64.sin(age.to_f64()*0.00524)}
+        for foot in [ -0.8f64,0.8] {
+            plume_dot(mut pix,x+foot,y+step*foot,0x1d1324,power)
+        }
+        for i in -2i32..=2 {
+            let u=x+0.81*i.to_f64()
+            for j in 1i32..=4 {plume_dot(mut pix,u,y-j.to_f64(),shirt,power)}
+        }
+        plume_dot(mut pix,x,y-5.0,0xeaab82,power)
+        if pair.lesson {
+            for j in -1i32..=1 {plume_dot(mut pix,x+j.to_f64(),y-5.6,0xfff3df,power)}
+        }
+        if guest==1 && pose {
+            let screen=lamp_fade(std.num.min(age-13600,22800-age),1100)*power/256
+            plume_dot(mut pix,x-1.6,y-3.3,0xdfffff,screen)
+            plume_dot(mut pix,x-1.6,y-2.3,0x7cdcff,screen)
+        }
+    }
+}
+
+// The sunset package is documented for 2025. The newer menu omits
+// this venue. Model an occasional Saturday with no claims about actual bookings.
+priv fn cove_vows(t:VegasTime,ms:i64)->i32 {
+    if t.year!=2025 || t.month<4 || t.month>10 || t.weekday!=6 || t.day<22 || t.day>=29 {return -1}
+    let age=minute_ms(t,ms).to_i32()-t.sunset*60000
+    if age>=0 && age<720000 {age} else { -1}
+}
+
+priv fn cove_couple(mut pix:[u32],p:Pan,age:i32,light:i32) {
+    let power=light*lamp_fade(std.num.min(age,720000-age),4400)/256
+    let near=valley_stride(age-12500,7700)-valley_stride(age-704000,7700)
+    for i in 0i32..2 {
+        let e=if i==0 {2.45+1.9*near} else {9.28-2.08*near}
+        let q=site_point(cove_origin(),e,18.25-1.91*e,2.4)
+        let x=q.x-p.x.to_f64()
+        let y=q.y-p.y.to_f64()
+        let color=if i==0 {0xfff4f3u32} else {0x291c46}
+        for j in -1i32..=1 {
+            for k in 0i32..4 {plume_dot(mut pix,x+j.to_f64(),y-k.to_f64(),color,power)}
+        }
+        plume_dot(mut pix,x,y-4.0,0xfebd8e,power)
+        plume_dot(mut pix,x+1.35,y-2.3,0xec135c,power)
+    }
+}
+
+priv fn cove_draw(mut pix:[u32],p:Pan,t:VegasTime,clock:DistrictClock) {
+    let sky=sky_bands(conditions_light(t,clock.sky))
+    let light=valley_dry(clock.sky)
+    cove_ripples(mut pix,p,sky,clock)
+    cove_ship(mut pix,p,sky,false)
+    cove_boardwalk(mut pix,p,sky)
+    let pair=cove_visit(t,clock.now)
+    if pair.age>=0 && light>0 {cove_people(mut pix,p,pair,light)}
+    cove_ship(mut pix,p,sky,true)
+    let vows=cove_vows(t,clock.now)
+    if vows>=0 && light>0 {cove_couple(mut pix,p,vows,light)}
+}
+
+fn treasure_cove(mut pix:[u32],mut keys:[u64],mut tiles:u64,day:[u32],p:Pan,t:VegasTime,clock:DistrictClock) {
+    if !south_overlap(p,572,230,595,262) || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    // Test the published plate after the shared boulevard median pass.
+    let box=MapBox{left:572,top:230,right:595,bottom:262}
+    if t.year*10000+t.month*100+t.day<20220801 || lot_stamp(day,box)!=0x45f652d83b6cc42c {return}
+    festival_damage(mut keys,mut tiles,p,box)
+    cove_draw(mut pix,p,t,clock)
+}

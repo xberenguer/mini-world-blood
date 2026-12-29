@@ -502,3 +502,25 @@ templates checked against the published schedule.
 
 Next, inspect eastbound lane placement on West Flamingo, prepare the
 street material study and revisit the TI boardwalk on the north Strip.
+
+### Treasure Island after class and the eastbound bend
+
+The two ships at [Treasure Island](COVE.md) frame an evening walk and a
+stop for photos near Gilley’s. The guide separates the 2025 ceremony
+example from the current activity. On [Flamingo](FLAMINGORAMPS.md#eastbound-onto-the-deck)
+eastbound cars follow the mapped bend as they approach the freeway.
+In a 22-cycle replay the new alignment preserved the 423 recorded
+vehicle and lane pairs, crossing times, brake states and westbound paths.
+All 303 front ends crossed the signal line during the permitted phase.
+The remaining four isolated road-mask misses are documented in the guide.
+
+The release passed 1,960 macOS guards and 1,955 Linux guards and
+505 printable ASCII frames on each. All 40 selected views matched the
+browser and both native builds, with 36 city views also matching before
+the outer map download. Each Mac launch passed 96 animated updates at
+four backing sizes and both navigation tests returned to Home. The
+gallery check covered 11 website files and 31 committed files.
+
+Next, verify the seven-sheet asphalt layer against both browser downloads
+and the two native hosts. Check the Palazzo arrival loop, timed Route 202
+calls and the unfinished tan parcels before broadening the material pass.

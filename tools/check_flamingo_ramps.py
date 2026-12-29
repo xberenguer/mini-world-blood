@@ -1,4 +1,4 @@
-"""Reproduce the five I-15 ramp walks and distinguish Flamingo signals from the ramp meter.
+"""Reproduce the Flamingo through track, ramp walks and distinct I-15 signal locations.
 
 Geometry © OpenStreetMap contributors, ODbL 1.0. See docs/FLAMINGORAMPS.md.
 """
@@ -20,9 +20,36 @@ WALKS = (
 )
 
 
+# Eastbound order. The two left turn lanes at the I-15 bridge mean
+# that the middle through lane there is the fourth from the left.
+EAST = (
+    157019815, 27831414, 1021066402, 27831408, 1003877693, 27831407, 1428896521,
+    1003521151, 27831412, 27831405, 1024142094, 108132905, 1426772140, 27831417,
+)
+
+
+def east_track(ways, points):
+    print('Eastbound axis nodes on the bend, x y in source samples')
+    last = None
+    for road in EAST:
+        tags, refs = ways[road]
+        left = road in (27831412, 27831405)
+        if (tags.get('name') != 'West Flamingo Road' or tags.get('oneway') != 'yes'
+                or (last and refs[0] != last)
+                or tags.get('placement') != ('middle_of:4' if left else 'middle_of:2')
+                or (left and tags.get('turn:lanes') != 'left|left|||')):
+            raise ValueError(f'unexpected through lane on way {road}')
+        last = refs[-1]
+        for node in refs[:-1]:
+            x, y = points[node][1]
+            if 552 * Q <= x < 689 * Q:
+                print(f'{node} {x/Q:.3f} {y/Q:.3f}')
+
+
 def survey(pbf):
     ids = {way for walk, road, _ in WALKS for way in (walk, road)}
-    ways, points = crossing_data(pbf, ids | {27831412, 27831405, 674621866})
+    ways, points = crossing_data(pbf, ids | set(EAST) | {674621866})
+    east_track(ways, points)
     # Follow each approach up to its junction with the same ramp.
     ramp = ways[674621866]
     if (ramp[0].get('highway') != 'motorway_link' or ramp[0].get('junction:ref') != '38'
