@@ -16,7 +16,7 @@ TIMES = (1707170160, 1707774960)
 
 def comparison(data):
     """Extract the two regional observations paired with global fields."""
-    if not data or len(data) % RECORD or len(data) > 18 * RECORD:
+    if not data or len(data) % RECORD or len(data) > INPUTS[-1][1]:
         raise ValueError("Invalid regional archive length")
     matched = []
     previous = 0

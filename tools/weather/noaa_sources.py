@@ -14,7 +14,7 @@ from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(__file__).with_name("mojave_events.txt")
-DIGEST = "9a34e66fb15a1cac09d69909f4881e5b63f17c08915dfca74fe7627022ddd331"
+DIGEST = "bfc91d989cb08cbd170c9904b75b7863e983f57c72d8c4c107959c745440900a"
 RADAR = ("PrecipRate_00.00", "MergedReflectivityQCComposite_00.50")
 CLOUD = ("ACMC", "CODC", "ACHA2KMC")
 SERVERS = ("https://noaa-mrms-pds.s3.amazonaws.com/", "https://noaa-goes18.s3.amazonaws.com/")
@@ -74,12 +74,20 @@ def parse(key, size, arrival, sha=""):
                   arrival, start+"-"+end, sha)
 
 
-def pinned(when, published=False):
+def inventory():
     data = FIXTURES.read_bytes()
     if hashlib.sha256(data).hexdigest() != DIGEST:
         raise ValueError("Unexpected weather inventory")
+    return data.decode("ascii").splitlines()
+
+
+def replay_times():
+    return sorted({int(row.split()[1]) for row in inventory() if row.startswith("observed ")})
+
+
+def pinned(when, published=False):
     found = []
-    for line in data.decode("ascii").splitlines():
+    for line in inventory():
         if line.startswith("#") or not line:
             continue
         mode, stamp, arrival, size, digest, key = line.split()

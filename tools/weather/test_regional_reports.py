@@ -15,6 +15,18 @@ TABLE = reports.HEADER + ROW
 
 
 class Reports(unittest.TestCase):
+    def test_replay_intervals_are_disjoint_and_fit_the_native_import(self):
+        intervals = reports.INTERVALS
+        self.assertEqual(len(intervals), 15)
+        self.assertTrue(all(a < b for a, b, *_ in intervals))
+        self.assertTrue(all(a[1] <= b[0] for a, b in zip(intervals, intervals[1:])))
+        size = sum(item[2] for item in intervals) - (len(intervals)-1)*len(reports.HEADER)
+        self.assertEqual(size, 502663)
+        self.assertLessEqual(size, reports.MAX_BYTES)
+        reports.validate(reports.HEADER + ROW*448, *SPAN)
+        with self.assertRaises(ValueError):
+            reports.validate(reports.HEADER + ROW*449, *SPAN)
+
     def test_request_uses_fixed_fields_and_previous_ninety_minutes(self):
         self.assertEqual(reports.bounds(DATE), SPAN)
         self.assertEqual(reports.bounds(1709251200), ("2024-02-29T22:30Z","2024-03-02T00:00Z"))
@@ -55,7 +67,7 @@ class Reports(unittest.TestCase):
                     TABLE.replace(b"05 21:56", b"06 00:00"), TABLE.replace(b"05 21:56", b"04 22:29"),
                     TABLE.replace(b"05 21:56", b"05 26:00"), TABLE.replace(b"RA", b"<RA>"),
                     TABLE.replace(b"RA", b"RA,BR"), TABLE.replace(b"RA", b"R"*256),
-                    reports.HEADER+ROW*385, b"x"*reports.MAX_BYTES+TABLE):
+                    b"x"*reports.MAX_BYTES+TABLE):
             with self.assertRaises(ValueError):
                 reports.validate(raw,*SPAN)
 

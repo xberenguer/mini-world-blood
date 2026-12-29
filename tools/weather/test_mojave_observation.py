@@ -24,6 +24,24 @@ STORM = 1707170160
 
 
 class Selection(unittest.TestCase):
+    def test_public_replay_includes_complete_measurements_only(self):
+        times = noaa.replay_times()
+        self.assertEqual(len(times), 46)
+        self.assertTrue(all(a < b for a, b in zip(times, times[1:])))
+        self.assertIn(1693696920, times)
+        self.assertNotIn(1798543282, times)
+        for when in times:
+            self.assertEqual(list(noaa.select(noaa.pinned(when), when, False)), list(range(5)))
+
+    @patch.object(noaa, "read", side_effect=AssertionError("network during offline replay"))
+    def test_replay_rejects_missing_or_corrupt_sources(self, _):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                wx.replay(Path(tmp), True)
+        with patch.object(wx, "prepare", return_value=b"corrupt"):
+            with self.assertRaisesRegex(ValueError, "checked edition"):
+                wx.replay(None, True)
+
     def test_observed_and_published(self):
         for stamp, mode in check.PIN:
             items = noaa.pinned(stamp, bool(mode))
