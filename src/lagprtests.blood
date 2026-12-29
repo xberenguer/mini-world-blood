@@ -1,0 +1,132 @@
+namespace projector
+
+test "Griffith Park only stages the rescheduled morning on March 3" {
+    let s=GPR_GUN
+    let a=la_date(s)
+    let b=la_date(s-28*86400000)
+    assert a.month==3 && a.day==3 && a.year==2024 && a.hour==10 && a.minute==0 && a.offset== -480
+    assert b.month==2 && b.day==4 && b.hour==10 && b.minute==0 && b.offset==a.offset
+    assert !gpr_event(1707069616000) && !gpr_event(s-900001) && gpr_event(s-900000)
+    assert gpr_event(s+5399999) && !gpr_event(s+5400000)
+    assert !gpr_event(s+365*86400000i64) && !gpr_event(s+7*86400000i64)
+}
+
+test "Griffith Park preserves the anonymous five minute totals and clears both ends" {
+    let bins=[0i32;13]
+    let last=0.0f64
+    for i in 0i32..751 {
+        let sec=gpr_duration(i)
+        assert sec>=960.0 && sec<4740.0 && sec>last
+        bins[(sec.to_u64()/300)-3]+=1
+        assert gpr_distance(0.0,i,sec)<0.0 && gpr_distance(0.0,i,sec)> -169.0
+        assert gpr_distance( -900.0,i,sec)<= -178.0 && gpr_distance( -30.0,i,sec)==gpr_distance(0.0,i,sec)
+        assert gpr_distance(480.0,i,sec)>208.0 && gpr_distance(900.0,i,sec)< -215.0
+        assert gpr_distance(5000.0,i,sec)>22.0
+        let low=0.0f64
+        let high=300.0f64
+        for n in 0i32..28 {
+            let m=(low+high)*0.5
+            if gpr_distance(m,i,sec)<0.0 {low=m} else {high=m}
+        }
+        assert std.f64.abs(gpr_distance(low+sec,i,sec))<0.00002
+        if i>=4 {
+            for t in [ -750.0f64, -530.0, -75.0,0.0,1.5,4.0,17.3,30.0,48.0,88.0,125.0,220.0,310.0,low+sec] {
+                assert gpr_distance(t,i-4,gpr_duration(i-4))-gpr_distance(t,i,sec)>0.89
+            }
+        }
+        last=sec
+    }
+    let totals=[4i32,58,119,160,106,87,69,54,44,32,7,8,3]
+    for i in 0u64..13 {assert bins[i]==totals[i]}
+}
+
+test "Griffith Park runners use both measured legs and pass smoothly through the mat" {
+    let v=LaView{east: -3320.0,north:8830.0,zoom:7.0}
+    let line=gpr_path(v,0.0,0.0,0.0)
+    let q=la_ground(v,line.x,line.y)
+    assert std.f64.abs(q.x+3318.0)<0.02 && std.f64.abs(q.y-8839.41)<0.05
+    for j in 1u64..GPR_TRAIL.len() {
+        let a=GPR_TRAIL[j-1]
+        let b=GPR_TRAIL[j]
+        let x=(b.1-a.1).to_f64()
+        let y=(b.2-a.2).to_f64()
+        assert b.0>a.0 && std.f64.abs(std.f64.sqrt(x*x+y*y)-(b.0-a.0).to_f64())<2.0
+        let s=b.0.to_f64()*0.01
+        for side in [ -1.5f64,0.0,1.5] {
+            let p=gpr_pin(v,j,side,0.0)
+            let h=gpr_path(v,s-0.001,side,0.0)
+            assert std.f64.abs(p.x-h.x)+std.f64.abs(p.y-h.y)<0.01
+        }
+    }
+}
+
+test "Griffith Park avoids the simplified road and keeps the inside row separated at the bend" {
+    let v=LaView{east: -3320.0,north:8830.0,zoom:7.0}
+    // LRS1 tile 527. Check both course edges against the two local
+    // segments past the west end of the picnic court.
+    for w in [ -2.48f64,2.48] {
+        for i in -179i32..264 {
+            let p=gpr_path(v,i.to_f64(),w,0.0)
+            let q=la_ground(v,p.x,p.y)
+            let e=q.x+3330.0
+            let n=q.y-8800.0
+            for (a,b,x,y) in [( -82.0f64,74.0f64,84.0f64, -120.0f64),( -398.0,1184.0,314.0, -1110.0)] {
+                let t=std.f64.clamp(((e-a)*x+(n-b)*y)/(x*x+y*y),0.0,1.0)
+                let dx=e-a-t*x
+                let dy=n-b-t*y
+                assert dx*dx+dy*dy>144.0
+            }
+        }
+    }
+    for i in -570i32.. -490 {
+        let s=i.to_f64()*0.1
+        let front=gpr_path(v,s+0.9,1.45,0.0)
+        let rear=gpr_path(v,s,1.45,0.0)
+        let a=la_ground(v,front.x,front.y)
+        let b=la_ground(v,rear.x,rear.y)
+        let dx=b.x-a.x
+        let dy=b.y-a.y
+        assert dx*dx+dy*dy>0.42
+    }
+}
+
+test "Griffith Park leaves the postponed site quiet and clips every moving stroke to the viewport" {
+    let v=LaView{east: -3320.0,north:8830.0,zoom:7.0}
+    let ms=GPR_GUN+16000
+    let l=basin_light(la_date(ms),Conditions{})
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(a.len(),0u32)
+    let d=Vec.filled(a.len(),1u16)
+    la_griffith_ground(mut a,d,v,l,ms,LaWetness{})
+    la_griffith_run(mut a,d,v,l,ms)
+    for j in 0u64..d.len() {assert a[j]==0;d[j]=0}
+    la_griffith_ground(mut a,d,LaView{zoom:7.0},l,ms,LaWetness{})
+    la_griffith_run(mut a,d[..1],v,l,ms)
+    la_griffith_ground(mut a[..1],d,v,l,ms,LaWetness{})
+    la_griffith_run(mut a,d,v,l,1707069616000)
+    for j in 0u64..a.len() {assert a[j]==0}
+    la_griffith_ground(mut a,d,v,l,ms,LaWetness{})
+    la_griffith_run(mut a,d,v,l,ms)
+    for (dx,dy) in [(603i32, -17i32),( -604,11),(7,397),(0, -406)] {
+        let q=la_ground(v,640.0+dx.to_f64(),416.0+dy.to_f64())
+        let p=LaView{east:q.x,north:q.y,zoom:v.zoom}
+        for j in 0u64..b.len() {b[j]=0}
+        la_griffith_ground(mut b,d,p,l,ms,LaWetness{})
+        la_griffith_run(mut b,d,p,l,ms)
+        for y in std.num.max(0, -dy)..std.num.min(832,832-dy) {
+            for x in std.num.max(0, -dx)..std.num.min(1280,1280-dx) {
+                assert b[(1280*y+x).to_u64()]==a[(1280*(y+dy)+x+dx).to_u64()]
+            }
+        }
+    }
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    assert convert(mut out,a,mut keys)==512*238 && ascii_frame(out)
+    for t in [ms+350,1707069616000,ms+1900000,ms] {
+        for j in 0u64..b.len() {b[j]=0}
+        la_griffith_ground(mut b,d,v,l,t,LaWetness{})
+        la_griffith_run(mut b,d,v,l,t)
+        assert convert(mut out,b,mut keys)>7 && ascii_frame(out)
+    }
+    assert convert(mut out,a,mut keys)==0
+}
