@@ -1,0 +1,145 @@
+namespace projector
+
+test "A spare terrain slot never aliases a visible roof or its vehicle mask" {
+    for x in [RIDGE_LEFT,-30203, -1,0,3081,10910,RIDGE_RIGHT] {
+        for y in [RIDGE_TOP,-14690,-2311,-1,0,72,503,9071,RIDGE_BOTTOM] {
+            let w=valley_tiles(x,y,false)
+            let p=w.tiles
+            let used=[false;35]
+            for j in p.top..p.bottom {
+                for i in p.left..p.right {
+                    let slot=(j%5*7+i%7).to_u64()
+                    assert !used[slot]
+                    used[slot]=true
+                }
+            }
+            for j in std.num.max(p.top-1,0)..std.num.min(p.bottom+1,VALLEY_TILE_ROWS) {
+                for i in std.num.max(p.left-1,0)..std.num.min(p.right+1,VALLEY_TILE_COLS) {
+                    assert ridge_spare(p,i,j)!=used[(j%5*7+i%7).to_u64()]
+                }
+            }
+        }
+    }
+}
+
+test "A short drag prepares the next column one tile at a time" {
+    let w=valley_tiles(9600,-6000,false)
+    let next=valley_tiles(9754,-6000,false)
+    let stored=[0u64;35]
+    let count=0i32
+    for k in 0i32..6 {
+        let a=ridge_ahead(w,9589,-6000,stored,BasinLight{level:21040,strength:124})
+        if a.id==0 {break}
+        assert a.count>0 && a.clip.left>=w.source.right && a.clip.right==next.source.right
+        let i=(a.x-VALLEY_TILE_LEFT)/256
+        let j=(a.y-VALLEY_TILE_TOP)/256
+        let slot=(j%5*7+i%7).to_u64()
+        assert stored[slot]==0 && ridge_spare(w.tiles,i,j)
+        stored[slot]=ridge_key(a.id,true,BasinLight{level:21040,strength:124})
+        count+=1
+    }
+    assert count==4 && ridge_ahead(w,9589,-6000,stored,BasinLight{level:21040,strength:124}).id==0
+}
+
+test "Vertical and diagonal advance keep a full row and reverse on demand" {
+    let w=valley_tiles(9600,-5312,false)
+    let stored=[0u64;35]
+    let count=0i32
+    for k in 0i32..8 {
+        let a=ridge_ahead(w,9600,-5322,stored,BasinLight{})
+        if a.id==0 {break}
+        assert a.clip.top>=w.source.bottom
+        let i=(a.x-VALLEY_TILE_LEFT)/256
+        let j=(a.y-VALLEY_TILE_TOP)/256
+        let slot=(j%5*7+i%7).to_u64()
+        assert stored[slot]==0 && ridge_spare(w.tiles,i,j)
+        stored[slot]=a.id
+        count+=1
+    }
+    assert count==6
+    let corner=ridge_ahead(w,9589,-5322,stored,BasinLight{})
+    assert corner.id!=0 && corner.clip.left>=w.source.right
+    let back=valley_tiles(9325,-5312,false)
+    let reverse=ridge_ahead(back,9336,-5312,stored,BasinLight{})
+    assert reverse.id!=0 && reverse.clip.right<=back.source.left
+}
+
+test "Holds, jumps, city interiors and hard stops do no speculative terrain work" {
+    let stored=[0u64;35]
+    let w=valley_tiles(9600,-6000,false)
+    assert ridge_ahead(w,9600,-6000,stored,BasinLight{}).id==0
+    assert ridge_ahead(w,0,0,stored,BasinLight{}).id==0
+    assert ridge_ahead(w,9589,-6000,stored[..34],BasinLight{}).id==0
+    assert ridge_ahead(valley_tiles(0,0,false),5,4,stored,BasinLight{}).id==0
+    for x in [RIDGE_LEFT,RIDGE_RIGHT] {
+        for y in [RIDGE_TOP,RIDGE_BOTTOM] {
+            let from_x=if x==RIDGE_LEFT {x+1} else {x-1}
+            let from_y=if y==RIDGE_TOP {y+1} else {y-1}
+            assert ridge_ahead(valley_tiles(x,y,false),from_x,from_y,stored,BasinLight{}).id==0
+        }
+    }
+}
+
+test "Survey edges can warm a partial section before the first outside sample" {
+    let stored=[0u64;35]
+    for edge in [(PAN_FAR_EAST,1408i32,1i32,0i32),(PAN_SUMMERLIN,602,-1,0),
+            (215,PAN_NORTH,0,-1),(1341,PAN_FAR_SOUTH,0,1)] {
+        let w=valley_tiles(edge.0,edge.1,false)
+        assert valley_city_inside(w)
+        for k in 0u64..w.count {assert valley_tile(w,k).count==0}
+        let a=ridge_ahead(w,w.x-edge.2,w.y-edge.3,stored,BasinLight{})
+        assert a.id!=0 && a.count!=0
+        assert ridge_ahead(w,w.x+edge.2,w.y+edge.3,stored,BasinLight{}).id==0
+    }
+}
+
+test "A diagonal pan prepares even the short lived corners of a section" {
+    // Mirror the headless trace without allocating a terrain or weather file.
+    for i in [11u64,14] {
+        let stored=[0u64;35]
+        let last=ridge_route(i,0)
+        for frame in 0i32..150 {
+            let pos=ridge_route(i,frame)
+            let w=valley_tiles(pos.x,pos.y,false)
+            let dirty=false
+            for k in 0u64..w.count {
+                let a=valley_tile(w,k)
+                let col=(a.x-VALLEY_TILE_LEFT)/256
+                let row=(a.y-VALLEY_TILE_TOP)/256
+                let slot=(row%5*7+col%7).to_u64()
+                if stored[slot]!=a.id {
+                    assert frame<30
+                    stored[slot]=a.id
+                    dirty=true
+                }
+            }
+            if !dirty {
+                let a=ridge_ahead(w,last.x,last.y,stored,BasinLight{})
+                if a.id!=0 {
+                    let col=(a.x-VALLEY_TILE_LEFT)/256
+                    let row=(a.y-VALLEY_TILE_TOP)/256
+                    assert ridge_spare(w.tiles,col,row)
+                    stored[(row%5*7+col%7).to_u64()]=a.id
+                }
+            }
+            last=pos
+        }
+    }
+}
+
+test "A prepared section respects both the light and the receiver flag" {
+    let stored=[0u64;35]
+    let w=valley_tiles(9600,-6000,false)
+    let sunny=BasinLight{level:50311,strength:1024}
+    let cloudy=BasinLight{level:50311,strength:320}
+    let a=ridge_ahead(w,9589,-6000,stored,sunny)
+    assert a.id!=0
+    let col=(a.x-VALLEY_TILE_LEFT)/256
+    let row=(a.y-VALLEY_TILE_TOP)/256
+    let slot=(row%5*7+col%7).to_u64()
+    stored[slot]=ridge_key(a.id,true,sunny)
+    assert ridge_ahead(w,9589,-6000,stored,sunny).id!=a.id
+    assert ridge_ahead(w,9589,-6000,stored,cloudy).id==a.id
+    stored[slot]=ridge_key(a.id,false,sunny)
+    assert ridge_ahead(w,9589,-6000,stored,cloudy).id!=a.id
+}
