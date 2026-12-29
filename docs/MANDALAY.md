@@ -30,4 +30,4 @@ The [tests](../src/mandalaytests.blood) cover 360 launches in a summer day, stor
 
 </details>
 
-After dark, look up at the [gold lights on the tower](desertpanels.md).
+After dark, look up at the [gold lights on the tower](desertpanels.md). Follow the [tram to Luxor and Excalibur](TRAM.md) along the east side of the resorts.

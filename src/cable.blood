@@ -1,0 +1,99 @@
+namespace projector
+
+// Local civil time, including the previous evening for winter 2019–20.
+// The boundaries between published calendars are estimates. See docs/TRAM.md.
+@derive(Copy,Eq)
+struct CableDay {age:i32= -1,span:i32=0,busy:bool=false}
+
+priv fn cable_day(t:VegasTime,ms:i64)->CableDay {
+    let date=t.year*10000+t.month*100+t.day
+    let m=minute_ms(t,ms).to_i32()
+    if date<20191201 {return CableDay{}}
+    if date<20200317 {
+        // Sun–Wed 09:00–00:30, Thu–Sat 09:00–02:30. The 2020
+        // spring jump skips 02:30. Finish by the last valid minute.
+        let prev=m<10800000
+        if prev && date==20191201 {return CableDay{}}
+        let w=if prev {(t.weekday+6)%7} else {t.weekday}
+        let age=if prev {m+54000000} else {m-32400000}
+        let span=if date==20200316 && !prev {54000000i32}
+            else if (date==20200307 && !prev) || (date==20200308 && prev) {61200000}
+            else if w>=4 {63000000} else {55800000}
+        if age<0 || age>=span {return CableDay{}}
+        return CableDay{age:age,span:span}
+    }
+    if date<20210517 {return CableDay{}}
+    if date<20230101 {
+        if (t.weekday!=5 && t.weekday!=6) || t.hour<14 || t.hour>=22 {return CableDay{}}
+        return CableDay{age:m-50400000,span:28800000}
+    }
+    if t.hour<10 {return CableDay{}}
+    CableDay{age:m-36000000,span:50400000,
+        busy:t.weekday==5 || t.weekday==6 || t.weekday==0 || holiday(t)}
+}
+
+// Both ropes have stationary drives. Integrate a ten-second linear
+// speed ramp at each end, reaching 10 m/s between them. Units are
+// decimetres and milliseconds. The same profile runs in reverse.
+priv fn cable_distance(m:i32,east:bool,local:bool)->f64 {
+    if east {return 8083.0*beam_leg(m,90830,10000)}
+    if !local {return 8071.0*beam_leg(m,90710,10000)}
+    // Excalibur Main and Luxor each hold for 25 s.
+    if m<=53830 {return 1883.0*beam_leg(m,28830,10000)}
+    if m<=121350 {return 1883.0+3252.0*beam_leg(m-53830,42520,10000)}
+    5135.0+2936.0*beam_leg(m-121350,39360,10000)
+}
+
+@derive(Copy,Eq)
+struct CableTrip {m:i32= -1,north:bool=false,local:bool=false}
+
+// Off peak one train runs direct south and calls at every stop north.
+// Peak adds the eastern express, leaving the western train all stops.
+// Two local circuits and three express circuits occupy the same time.
+// Change operating patterns only after both trains return to the north
+// terminal. A few seconds recovery there supplement the two 50 s stops.
+priv fn cable_trip(day:CableDay,east:bool)->CableTrip {
+    if day.age<0 || day.age>=day.span {return CableTrip{}}
+    let start=if day.busy {3600000i32} else {7200000}
+    let end=start+(if day.busy {90i32} else {70})*432000
+    let peak=day.span==50400000 && day.age>=start && day.age<end
+    if !peak && east {return CableTrip{}}
+    // Stagger the express so the two ropes meet out on the open deck.
+    let offset=if east {38000i32} else {0}
+    let elapsed=if peak {day.age-start-offset}
+        else if day.span==50400000 && day.age>=end {day.age-end} else {day.age}
+    if elapsed<0 {return CableTrip{}}
+    let cycle=if east {288000i32} else if peak {432000} else {360000}
+    let m=elapsed%cycle
+    let south=if east {90830i32} else if peak {160710} else {90710}
+    let north=if east {90830i32} else {160710}
+    let back=south+50000+north
+    if day.age-m+back>day.span || m>=back || (m>=south && m<south+50000) {return CableTrip{}}
+    if m<south {return CableTrip{m:m,local:peak && !east}}
+    CableTrip{m:back-m,north:true,local: !east}
+}
+
+// Twenty eight-row strips cover the exposed decks and immediate roof
+// edges. Leave the base survey alone on any changed registration sample.
+@overflow(wrap)
+priv fn cable_registered(dark:[u32])->bool {
+    if dark.len()!=SOUTH_SIZE {return false}
+    let bands=[1234i32,13,1234,15,1235,14,1262,20,1262,33,
+        1267,45,1279,52,1295,54,1314,47,1332,40,1346,37,
+        1357,37,1369,34,1380,29,1390,21,1397,16,1400,15,
+        1402,15,1404,13,1405,12]
+    let h=14695981039346656037u64
+    for i in 0u64..20 {
+        let top=(if i<3 {832i32} else {848})+i.to_i32()*8
+        for y in top..top+8 {
+            let a=(y*MAP_W+bands[2*i]-MAP_LEFT).to_u64()
+            for c in dark[a..a+bands[2*i+1].to_u64()] {h=(h^(c&0xffffff).to_u64())*1099511628211}
+        }
+    }
+    h==0x3eacc8a1cf67dbf3
+}
+
+fn cable_visible(dark:[u32],p:Pan,t:VegasTime)->bool {
+    p.extended && south_overlap(p,1234,832,1417,1007) &&
+        t.year*10000+t.month*100+t.day>=20191201 && cable_registered(dark)
+}

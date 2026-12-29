@@ -1,0 +1,189 @@
+namespace projector
+
+priv fn cable_at(ms:i64)->CableDay {cable_day(vegas_date(ms),ms)}
+
+test "Mandalay tram rolls past midnight in winter 2019, closes and returns on Fridays and Saturdays" {
+    let first=1575219600000i64
+    assert cable_at(first-1).age<0 && cable_at(first).age==0
+    for end in [1575275400000i64,1577529000000,1583661600000,1584428400000] {
+        let last=cable_at(end-1)
+        assert last.age==last.span-1 && last.span>=54000000 && cable_at(end).age<0
+    }
+    for ms in [0i64,1592686800000,1621026000000,1621803600000] {assert cable_at(ms).age<0}
+    for open in [1621630800000i64,1621717200000,1672524000000] {
+        assert cable_at(open-1).age<0 && cable_at(open).age==0
+        assert cable_at(open+28799999).age==28799999 && cable_at(open+28800000).age<0
+        assert cable_trip(cable_at(open+14400000),true).m<0
+    }
+}
+
+test "Mandalay tram runs daily, completes each round trip and changes service only while berthed" {
+    for open in [1672596000000i64,1786208400000,1797703200000,1798567200000,1798740000000] {
+        let day=cable_at(open)
+        assert cable_at(open-1).age<0 && day.age==0
+        assert cable_at(open+50399999).age==50399999 && cable_at(open+50400000).age<0
+        assert cable_trip(day,true).m<0 && !cable_trip(day,false).local
+        day.age=140710
+        let back=cable_trip(day,false)
+        assert back.north && back.local && back.m==160710
+        let first=if day.busy {3600000i32} else {7200000}
+        let last=first+(if day.busy {90i32} else {70})*432000
+        for edge in [first,last,day.span] {
+            day.age=edge-1
+            assert cable_trip(day,true).m<0 && cable_trip(day,false).m<0
+            day.age=edge
+            assert cable_trip(day,true).m<0
+            assert cable_trip(day,false).local==(edge==first)
+        }
+        day.age=first+38000
+        assert cable_trip(day,true).m==0
+        day.age+=90829
+        assert cable_trip(day,true).m==90829
+        day.age+=1
+        assert cable_trip(day,true).m<0
+        day.age+=50000
+        assert cable_trip(day,true).north && cable_trip(day,true).m==90830
+        assert !cable_trip(day,true).local && cable_trip(day,false).m<0
+        assert cable_trip(cable_at(open+140710),false)==back
+    }
+}
+
+test "Mandalay tram accelerates once per stop, travels at 36 km per hour and reverses the same rope" {
+    for local in [false,true] {
+        for east in [false,true] {
+            if east && local {continue}
+            let duration=if east {90830i32} else if local {160710} else {90710}
+            let p=0.0f64
+            let max=0.0f64
+            for m in 0i32..=duration/10 {
+                let d=cable_distance(m*10,east,local)
+                assert d>=p && d<=p+1.00001
+                max=std.f64.max(max,d-p)
+                p=d
+            }
+            assert max>0.9999 && p==(if east {8083.0f64} else {8071.0})
+        }
+    }
+    for m in [28830i32,40000,53830] {assert cable_distance(m,false,true)==1883.0}
+    for m in [96350i32,100000,121350] {assert cable_distance(m,false,true)==5135.0}
+    assert cable_distance(40000,false,false)>1883.0 && cable_distance(40000,true,false)>1883.0
+}
+
+test "Mandalay tram follows six mapped stop positions with separate portals and a covered local platform" {
+    for east in [false,true] {
+        let a=cable_route(east)
+        let rows=[0u64,13,26,42]
+        let lats=[36.0999393f64,36.0983585,36.0954779,36.0930853]
+        let lons=[ -115.1735655f64, -115.1742216, -115.1737099, -115.1747362]
+        if east {
+            lats[0]=36.0999073
+            lons[0]= -115.1734843
+            lats[3]=36.0930352
+            lons[3]= -115.1746595
+        }
+        assert a.len()==43*4 && a[0]==0
+        assert a[168]==(if east {8083i32} else {8071})
+        for i in 1u64..43 {
+            let k=4*i
+            assert a[k]>a[k-4] && a[k+3]>=54 && a[k+3]<=99
+        }
+        for j in 0u64..4 {
+            if east && (j==1 || j==2) {continue}
+            let k=rows[j]*4
+            let q=cable_pin(a,a[k].to_f64())
+            let p=site_point(site_origin(lats[j],lons[j]),0.0,0.0,a[k+3].to_f64()/10.0)
+            assert std.f64.abs(q.x-p.x)<0.07 && std.f64.abs(q.y-p.y)<0.07
+            assert !cable_clear(east,a[k].to_f64())
+        }
+        assert cable_clear(east,400.0) && !cable_clear(east,1000.0)
+        assert cable_clear(east,5135.0)==east && !cable_clear(east,7900.0)
+    }
+    let south=CableTrip{local:true,m:101350}
+    let north=CableTrip{local:true,north:true,m:116350}
+    assert cable_exchange(south)==5000 && cable_exchange(north)==5000
+    assert cable_exchange(CableTrip{m:70000})< -24000
+}
+
+test "Mandalay tram repairs each changed cell and clips consistently on every edge" {
+    let ms=1798574910000i64
+    let t=vegas_date(ms)
+    let sky=sky_bands(t.sunlight)
+    let day=cable_day(t,ms)
+    let pan=valley_pan(1360,1060)
+    assert !cable_visible([],pan,t) && !cable_visible([],valley_pan(0,0),t)
+    let base=0x473324u32
+    let frame=Vec.filled(2560*1664,base)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    clear_damage(mut keys)
+    cable_draw(mut frame,mut keys,mut tiles,pan,day,sky)
+    assert tiles!=0
+    let count=0i32
+    for i in 0u64..frame.len() {
+        if frame[i]==base {continue}
+        let x=(i%2560).to_i32()
+        let y=(i/2560).to_i32()
+        assert x+pan.x>=2468 && x+pan.x<2834 && y+pan.y>=1664 && y+pan.y<2014
+        assert keys[(512*((y+1)/7)+x/5).to_u64()]==0
+        count+=1
+    }
+    assert count>1000
+    let other=Vec.filled(frame.len(),base)
+    for p in [valley_pan(1361,1061),valley_pan(0,40),valley_pan(2700,1060),
+            valley_pan(1360,164),valley_pan(1360,1820),valley_pan(2760,1664)] {
+        for c in mut other {c=base}
+        cable_draw(mut other,mut keys,mut tiles,p,day,sky)
+        for y in 1664i32..2014 {
+            for x in 2468i32..2834 {
+                if x<p.x || x>=p.x+2560 || y<p.y || y>=p.y+1664 {continue}
+                assert other[((y-p.y)*2560+x-p.x).to_u64()]==frame[((y-pan.y)*2560+x-pan.x).to_u64()]
+            }
+        }
+    }
+    ascii_finish(mut frame,keys)
+    assert ascii_frame(frame)
+}
+
+test "Mandalay tram exposes the two opposite trains and the platform exchange in final ASCII" {
+    let pan=valley_pan(1360,1060)
+    let base=0x49362fu32
+    let frame=Vec.filled(2560*1664,base)
+    let still=Vec.filled(frame.len(),base)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    let first=1798567200000i64
+    let peak=first+7200000
+    let west=cable_trip(cable_at(peak+510000),false)
+    let east=cable_trip(cable_at(peak+510000),true)
+    assert !west.north && west.local && east.north && !east.local
+    for offset in [0i64,25920000] {
+        let ms=peak+offset
+        for j in 0i32..4 {
+            let time=ms+[510000i64,690000,0,1000][j.to_u64()]
+            let t=vegas_date(time)
+            if j==0 {
+                for c in mut still {c=base}
+                clear_damage(mut keys)
+                cable_draw(mut still,mut keys,mut tiles,pan,CableDay{},sky_bands(t.sunlight))
+                ascii_finish(mut still,keys)
+            }
+            for c in mut frame {c=base}
+            clear_damage(mut keys)
+            cable_draw(mut frame,mut keys,mut tiles,pan,cable_day(t,time),sky_bands(t.sunlight))
+            ascii_finish(mut frame,keys)
+            assert ascii_frame(frame)
+            let left=0i32
+            let right=0i32
+            for y in 700i32..845 {
+                for x in 1200i32..1390 {
+                    let i=(2560*y+x).to_u64()
+                    if frame[i]==still[i] {continue}
+                    if x<1320 {left+=1} else {right+=1}
+                }
+            }
+            if j==0 {assert left>20 && right>20}
+            if j==1 {assert left==0 && right>20}
+            if j>=2 {assert left==0 && right==0}
+        }
+    }
+}
