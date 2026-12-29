@@ -35,4 +35,4 @@ On one Mac, 147 selections matched on repeat and fresh redraw. These included th
 
 </details>
 
-Nearby, see [Resorts World](rwglass.md) and [the LINQ Promenade](LINQ.md).
+Nearby, see [Resorts World](rwglass.md), [the LINQ Promenade](LINQ.md) and [Big Shot at the STRAT](BIGSHOT.md).
