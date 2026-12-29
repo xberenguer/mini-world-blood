@@ -1,4 +1,4 @@
-# 189 things to look for in Las Vegas
+# 192 things to look for in Las Vegas
 
 **Try the winter rink at [Fontainebleau](#the-strat-fontainebleau-and-the-convention-center) (38), then the summer pool on the same deck (42).** For a surprise that lasts only seconds, catch the photo at the Welcome sign (69) or the Town Square balloon drop (80).
 
@@ -384,6 +384,9 @@ The positions of people, wildlife and vehicles are estimates.
 | 187 | [Palazzo Drive](PALAZZO.md) | Follow two guests with suitcases as a car yields before the glass canopy. **[Dec 29, 2026 at 15:00:07.875](https://xberenguer.github.io/mini-world-blood/#view=1798585207875,0,0)** |
 | 188 | [Route 202 at the Strip](STRIP202.md) | Watch the coaches arrive on either side of the pedestrian bridge while through traffic passes. **[Dec 29, 2026 at 08:09:56.5](https://xberenguer.github.io/mini-world-blood/#view=1798560596500,0,0)** |
 | 189 | [Horseman’s Park](BARRELS.md) | Watch one evening run around three red barrels south of the barns on East Flamingo Road. **[May 08, 2026 at 19:50](https://xberenguer.github.io/mini-world-blood/#view=1778295000000,6680,-3328)** |
+| 190 | [Fly LINQ](LINQ.md) | Look for riders clearing the east end of the Promenade. Watch the empty harnesses travel back west. **[Dec 27, 2026 at 18:15:56.779](https://xberenguer.github.io/mini-world-blood/#view=1798424156779,0,0)** |
+| 191 | [An overnight stop at Circus Circus](CIRCUS-RV.md) | Follow an RV into a pull-through space. Try the same view after dark to see which cabins have lights. **[Dec 29, 2026 at 14:03:48.8](https://xberenguer.github.io/mini-world-blood/#view=1798581828800,-400,-880)** |
+| 192 | [East Desert Inn at Hollywood](REGIONALTRAFFIC.md#east-desert-inn-road-at-hollywood-boulevard) | Load **Full map**. Two queues form at a stop sign while drivers wait for a gap on Hollywood Boulevard. **[Dec 29, 2026 at 16:42:29.082](https://xberenguer.github.io/mini-world-blood/#view=1798591349082,6516,-5224)** |
 
 ## What actually reaches the screen
 
@@ -413,7 +416,7 @@ Each bold date opens a [browser replay](BROWSER.md#replay-a-moment). On a prepar
 ```
 
 <details>
-<summary>Show the 228 city replay times and cameras</summary>
+<summary>Show the 235 city replay times and cameras</summary>
 
 Replace the three numbers in the command with one row below. They give Unix milliseconds, horizontal pan and vertical pan. Each browser link uses the same three values, separated by commas. The table includes selected test moments from [valley activity](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/valleyactivity.blood#L39), [event checks](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/eventcheck.blood#L5) and the linked scene notes.
 
@@ -647,11 +650,18 @@ Replace the three numbers in the command with one row below. They give Unix mill
 | 189 | Daylight practice | `1778284800000 6680 -3328` |
 | 189 | Race under the lights | `1778295000000 6680 -3328` |
 | 189 | Third barrel | `1778295020100 6680 -3328` |
+| 190 | High above the Promenade | `1798424156779 0 0` |
+| 190 | Harnesses travel back | `1798424181379 0 0` |
+| 190 | Daylight crossing | `1798583469228 0 0` |
+| 191 | The turn into the RV park | `1798581600000 -400 -880` |
+| 191 | Setting up camp | `1798581828800 -400 -880` |
+| 191 | Amber cabin windows | `1798603200000 -400 -880` |
+| 191 | Packing up and pulling out | `1798655421100 -400 -880` |
 
 </details>
 
 <details>
-<summary>Show the 14 regional cameras for items 166–179</summary>
+<summary>Show the 15 regional cameras for items 166–179 and 192</summary>
 
 With [all six regional files](BROWSER.md#stage-the-optional-region) installed, use
 `./projector --mountain-proof` with one row of numbers. For instance,
@@ -673,5 +683,6 @@ With [all six regional files](BROWSER.md#stage-the-optional-region) installed, u
 | 177 | Highlands Gardens Park | `1798412400000 -9984 -5952` |
 | 178 | Henderson on I‑11 | `1798507768074 16640 -1344` |
 | 179 | The Horizon Drive exit | `1798507768300 16640 -1344` |
+| 192 | East Desert Inn Road at Hollywood Boulevard | `1798591349082 6516 -5224` |
 
 </details>
