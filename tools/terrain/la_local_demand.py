@@ -217,6 +217,30 @@ def housing(g,data,routes):
     return dead, support
 
 
+def screen_offsets(g, out, routes, source, link):
+    """HPMS normal cuts on original OSM axes, before pavement snapping."""
+    evidence = Path(__file__).with_name("la_local_offsets.tsv")
+    # Keys are specific to the graph and registration. Check --resume too.
+    if (sha(g/"la-graph.bin") != PIN or sha(g/"optional-omit.bin") != OMIT
+            or sha(out/"matching.npy") != "f766def3898b1dea56c7b0c05b9fe2fd6aa9713e1768386d53fd8289ad61a12d"
+            or sha(out/"sections.tsv") != "c1baddd0cdc37f3d5db71691d200c23f4e3cc2c50a45d02402d6f66917c47f0b"
+            or sha(evidence) != "8773bd2ec74de532b94ed1f3a7c34a35467739321d3a7ca7353cc8d1595c2c0a"):
+        raise ValueError("Regenerate overlap evidence for this LST1 and HPMS registration")
+    # Opposing contenders for one-way sources, parallel contenders for two-way.
+    # Require a full admission-length overlap and a clear margin on raw axes.
+    for pair in rows(evidence):
+        for far, near in (("a","b"), ("b","a")):
+            first, n, length = map(int, routes[int(pair["route_"+far]), :3])
+            if (int(pair["common_cm"]) < max(3500, length/4)
+                    or int(pair["raw_"+far+"_cm"]) <= 1200
+                    or int(pair["raw_"+near+"_cm"]) > 600):
+                continue
+            local = link[first:first+n-1]
+            valid = np.flatnonzero(local >= 0)
+            disputed = [int(x) for x in pair["oids_"+far].split(",")]
+            local[valid[np.isin(source[local[valid],0], disputed)]] = -1
+
+
 def compute(g,ref,out):
     data = np.memmap(g/"la-graph.bin","u1","r")
     routes = np.ndarray((ROWS,8),"<u4",data,1625060)
@@ -250,6 +274,7 @@ def compute(g,ref,out):
     normalized = np.array([names[w] for w in label],"i4")
     way = {int(row["osm_way"]):names.get(clean(row["osm_name"]),0) for row in rows(g/"names.csv")}
     attr_name = np.array([way.get(int(x),0) for x in attr.view("<u4")[:,0]],"i4")
+    screen_offsets(g, out, routes, source, link)
     # Consecutive OSM ways often share a name. Select by cumulative distance
     # within the journey instead of accepting only the longest individual way.
     possible = np.add.reduceat(distance*(link>=0),routes[:,0]) >= 0.25*routes[:,2]
@@ -259,9 +284,17 @@ def compute(g,ref,out):
         labels = attr_name[pts[window,4]&0xffffff]
         values, group = np.unique(labels,return_inverse=True)
         lengths = np.bincount(group,weights=distance[window])
-        winner = values[lengths.argmax()]
+        main = lengths.argmax()
         local = link[window]
-        local[normalized[local]!=winner] = -1
+        # Resolve near ties only between two known names with actual matches.
+        # Retry the graph's dominant road only if the longer name fails coverage.
+        if len(values) == 2 and values[0] != 0:
+            other = 1 - main
+            if values[other] == attr_name[routes[rid,3]] and lengths[other] >= 0.9*lengths[main]:
+                covered = np.bincount(group, weights=distance[window]*(local >= 0))
+                if 0 < covered[main] < max(3500, routes[rid,2]/4) <= covered[other]:
+                    main = other
+        local[normalized[local] != values[main]] = -1
     match = np.add.reduceat(distance*(link>=0),routes[:,0])
     eligible = (match>=np.maximum(3500,0.25*routes[:,2])) & ~omit & (rank>1) & ((a[:,12]&32)==0)
     for r in np.flatnonzero(eligible):
