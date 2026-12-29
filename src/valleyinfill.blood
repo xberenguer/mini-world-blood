@@ -50,16 +50,16 @@ const EAST_SURFACE:u32=0x1000000
 
 struct EastHouses {
     ink:Vec<u32>=Vec.filled(0,0u32)
-    ids:[i32;30]=[0i32;30],bytes:u64=0
+    ids:[i32;30]=[0i32;30],bytes:u64=0,color_bytes:u64=0
     minute:i64= -1,clouds:i32= -1,left:i32=0,top:i32=0
 }
 
 @inline
 fn east_slot(col:i32,row:i32)->u64 {((row%5)*6+col%6).to_u64()}
 
-priv fn east_section(mut ink:[u32],data:[u8],climate:[u8],col:i32,row:i32,light:BasinLight) {
+priv fn east_section(mut ink:[u32],data:[u8],colors:[u8],climate:[u8],col:i32,row:i32,light:BasinLight) {
     let depth=[0u8;65536]
-    let any=lot_coats(mut ink,mut depth,data,[],col,row,light,climate,40)
+    let any=lot_coats(mut ink,mut depth,data,[],col,row,light,climate,40,colors,ROOF_EXTRA)
     for i in 0u64..65536 {
         let mark=depth[i].to_u32()
         ink[i]=if any && mark>=128 {EAST_SURFACE|(ink[i]&0xffffff)} else {mark}
@@ -69,6 +69,10 @@ priv fn east_section(mut ink:[u32],data:[u8],climate:[u8],col:i32,row:i32,light:
 // Return true when even the retained part of the crop needs rebuilding.
 // Moving by one sample with the same light can reuse all old sections.
 fn east_prepare(mut east:EastHouses,data:[u8],climate:[u8],left:i32,top:i32,now:i64,sky:Conditions)->bool {
+    east_painted(mut east,data,[],climate,left,top,now,sky)
+}
+
+fn east_painted(mut east:EastHouses,data:[u8],colors:[u8],climate:[u8],left:i32,top:i32,now:i64,sky:Conditions)->bool {
     if !infill_size(data.len()) || left+1281<=MAP_RIGHT+2-48 || top>=MAP_H-2+48 {
         if east.minute<0 {return false}
         east.minute= -1
@@ -76,10 +80,12 @@ fn east_prepare(mut east:EastHouses,data:[u8],climate:[u8],left:i32,top:i32,now:
     }
     let minute=now/60000
     let clouds=ridge_clouds(sky)
-    let change=east.minute!=minute || east.clouds!=clouds.cover || east.bytes!=data.len()
+    let count=if data.len()==infill_limit() {colors.len()} else {0u64}
+    let change=east.minute!=minute || east.clouds!=clouds.cover || east.bytes!=data.len() || east.color_bytes!=count
     if !change && east.left==left && east.top==top {return false}
     if change {
         for i in 0u64..30 {east.ids[i]=0}
+        east.color_bytes=count
         east.bytes=data.len()
         east.minute=minute
         east.clouds=clouds.cover
@@ -104,7 +110,7 @@ fn east_prepare(mut east:EastHouses,data:[u8],climate:[u8],left:i32,top:i32,now:
                 if east.ink.len()!=EAST_WORDS {east.ink=Vec.filled(EAST_WORDS,0u32)}
             }
             let at=slot*65536
-            east_section(mut east.ink[at..at+65536],data,climate,col,row,light)
+            east_section(mut east.ink[at..at+65536],data,colors[..count],climate,col,row,light)
             east.ids[slot]=id
         }
     }
@@ -122,7 +128,7 @@ fn infill_crop(mut map:South,r:RidgeAtlas,pan:Pan,now:i64,sky:Conditions) {
     let top=std.num.clamp(w.source.top,NORTH_TOP,VALLEY_BASE-832)
     let n=if w.source.left<VALLEY_RIGHT && w.source.bottom>NORTH_TOP &&
             w.source.top<VALLEY_BASE {r.infill.len()} else {0u64}
-    if east_prepare(mut map.east,r.infill[..n],r.climate,left,top,now,sky) {map.level= -1}
+    if east_painted(mut map.east,r.infill[..n],r.colors,r.climate,left,top,now,sky) {map.level= -1}
 }
 
 fn east_row(mut dst:[u32],x:i32,y:i32,east:EastHouses,grid:SolarGrid) {

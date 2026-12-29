@@ -229,6 +229,10 @@ fn lot_field(data:[u8],x:i32,y:i32)->i32 {
 // A low sun catches one pitch. Large flat roofs have a raised lip
 // and occasional vent, with no daylight facets in the night exposure.
 fn lot_draw(mut out:[u32],mut mask:[u8],data:[u8],k:u64,x:i32,y:i32,w:i32,l:BasinLight,code:i32) {
+    lot_finish(mut out,mut mask,data,k,x,y,w,l,code,0)
+}
+
+fn lot_finish(mut out:[u32],mut mask:[u8],data:[u8],k:u64,x:i32,y:i32,w:i32,l:BasinLight,code:i32,paint:u32) {
     let seed=data[k+3].to_i32()
     let height=data[k+4].to_i32()
     let style=data[k+5].to_i32()
@@ -238,6 +242,7 @@ fn lot_draw(mut out:[u32],mut mask:[u8],data:[u8],k:u64,x:i32,y:i32,w:i32,l:Basi
     let top=y-lift
     if y<0 || top>=256 || x+w<=0 || x>=256 {return}
     let coat=lot_coat(seed,style)
+    let roof=if paint==0 {coat} else {paint}
     let night=tint(0x1c1c29,(seed%19)-9)
     let pane=if seed%5==1 {0xa5a4a0u32} else {0xd8ac77}
     let dark=0x0a0a12u32
@@ -271,7 +276,7 @@ fn lot_draw(mut out:[u32],mut mask:[u8],data:[u8],k:u64,x:i32,y:i32,w:i32,l:Basi
                     bias=if (seed&8)==0 {side} else if row*2+1<=rows {l.pitch_y} else { -l.pitch_y}
                     if c==0 || c+1==w {bias+=7}
                 }
-                out[index]=sun_pixel(tint(coat,bias),night,l.sky)
+                out[index]=sun_pixel(tint(roof,bias),night,l.sky)
                 mask[index]=z
             }
         }
@@ -326,17 +331,17 @@ priv fn lot_paint(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,l:BasinLight,
 priv fn lot_paint_cover(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,
         l:BasinLight,climate:[u8],limit:i32,mut bits:[u8]) {
     let none=[0u8;1]
-    lot_layers(mut out,data,none[..0],basin,ix,iy,l,climate,limit,mut bits)
+    lot_layers(mut out,data,none[..0],none[..0],basin,ix,iy,l,climate,limit,mut bits)
 }
 
 // Both surveys compete for the same depth and shadow mask. A second
 // pass over the finished colors would double the shade on some roads.
-priv fn lot_layers(mut out:[u32],data:[u8],infill:[u8],basin:[u8],ix:i32,iy:i32,
+priv fn lot_layers(mut out:[u32],data:[u8],infill:[u8],colors:[u8],basin:[u8],ix:i32,iy:i32,
         l:BasinLight,climate:[u8],limit:i32,mut bits:[u8]) {
     let mask=[0u8;65536]
-    let touched=lot_coats(mut out,mut mask,data,basin,ix,iy,l,climate,limit)
+    let touched=lot_coats(mut out,mut mask,data,basin,ix,iy,l,climate,limit,colors,ROOF_BASE)
     if infill.len()>=LOT_START {
-        let extra=lot_coats(mut out,mut mask,infill,basin,ix,iy,l,climate,40)
+        let extra=lot_coats(mut out,mut mask,infill,basin,ix,iy,l,climate,40,colors,ROOF_EXTRA)
         touched=touched || extra
     }
     let save=bits.len()==LOT_BITS
@@ -352,7 +357,7 @@ priv fn lot_layers(mut out:[u32],data:[u8],infill:[u8],basin:[u8],ix:i32,iy:i32,
 }
 
 fn lot_coats(mut out:[u32],mut mask:[u8],data:[u8],basin:[u8],ix:i32,iy:i32,
-        l:BasinLight,climate:[u8],limit:i32)->bool {
+        l:BasinLight,climate:[u8],limit:i32,colors:[u8],base:u64)->bool {
     if data.len()<LOT_START || (limit!=11 && limit!=40) {return false}
     let count=(data.len()-LOT_START)/8
     let rays=[LotSun{};41]
@@ -395,7 +400,7 @@ fn lot_coats(mut out:[u32],mut mask:[u8],data:[u8],basin:[u8],ix:i32,iy:i32,
                 let code=if l.level<65536 && (limit==40 || data[k+5]<2) {
                     lot_field(climate,ix*256+x+(w-1)/2,iy*256+y)
                 } else { -1i32}
-                lot_draw(mut out,mut mask,data,k,x,y,w,l,code)
+                lot_finish(mut out,mut mask,data,k,x,y,w,l,code,roof_color(colors,j,base))
             }
         }
     }
@@ -426,10 +431,10 @@ fn valley_lots(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,l:BasinLight,cli
 fn valley_lots_cover(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,
         l:BasinLight,climate:[u8],mut bits:[u8]) {
     let none=[0u8;1]
-    valley_lots_infill(mut out,data,none[..0],basin,ix,iy,l,climate,mut bits)
+    valley_lots_infill(mut out,data,none[..0],none[..0],basin,ix,iy,l,climate,mut bits)
 }
 
-fn valley_lots_infill(mut out:[u32],data:[u8],infill:[u8],basin:[u8],ix:i32,iy:i32,
+fn valley_lots_infill(mut out:[u32],data:[u8],infill:[u8],colors:[u8],basin:[u8],ix:i32,iy:i32,
         l:BasinLight,climate:[u8],mut bits:[u8]) {
     // Slot reuse can replace a dense neighborhood with desert.
     for i in 0u64..bits.len() {bits[i]=0}
@@ -439,7 +444,8 @@ fn valley_lots_infill(mut out:[u32],data:[u8],infill:[u8],basin:[u8],ix:i32,iy:i
         // editions share the larger search bound, never a weaker load gate.
         let limit=if data.len()==lot_next_size() {40i32} else {11i32}
         let n=if extra {infill.len()} else {0u64}
-        lot_layers(mut out,data,infill[..n],basin,ix,iy,l,climate,limit,mut bits)
+        let count=if roof_pair(data.len(),infill.len()) {colors.len()} else {0u64}
+        lot_layers(mut out,data,infill[..n],colors[..count],basin,ix,iy,l,climate,limit,mut bits)
     }
 }
 
