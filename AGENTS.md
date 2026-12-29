@@ -124,6 +124,11 @@ desert and future map extensions on macOS, Linux and the web.
 Before starting valley work, check the [shared work split](docs/VALLEYWORK.md)
 and the latest upstream changes. Keep terrain and host integration separate.
 
+Follow the [regional connection plan](docs/world/README.md#connect-the-valleys-passes-and-roads-between-the-two-cities).
+Work outward from I-15 across the full Las Vegas to Los Angeles region.
+Expand the surveyed road network and verify alternate paths. Distinguish
+a connected line from a drivable route with checked turns and directions.
+
 Plan the Las Vegas to Los Angeles corridor as continuous terrain. Check
 the intervening desert, mountain passes and valleys along with both
 cities. Use the same clock and geographic registration across adjacent
