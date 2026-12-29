@@ -81,9 +81,9 @@ async function checkIncidents() {
   // 14x native --drive-view captures with the released weather archive.
   const cases=[
     [town,8520000,3,242036258,25053,190,100,210,395,'24853b54a65e9e277f825ffba50ebb59397ced4ff774602c978df2333fb2482c'],
-    [pass,4530000,1,111810000,0,0,0,270,395,'fa3a3217ddbc2e7d0552c1d039bc5ee4639d6c513bb7dfd833a118341c54ef65'],
-    [pass,13379000,1,111810000,0,0,100,239,244,'7ef5b9f4ae519b0fb80a0d347c253fbb1d5a1e819d287a69b950005903f3ec83'],
-    [pass,13389000,2,111874800,14400,0,100,249,254,'e249d94b594e0757281aba284236a5731d1348f2ce864c319bfa8f3dfc41e680']
+    [pass,4530000,1,111810000,0,0,0,270,395,'0aeeb58db6384449fb7b9139a058bdf509842b9aaec2b6c9833f38a8e3bd11c0'],
+    [pass,13379000,1,111810000,0,0,100,239,244,'20592c06f144d0f94d9f88b0133420ce29cc8a3863ac76e5e399b5545b4d4e4b'],
+    [pass,13389000,2,111874800,14400,0,100,249,254,'3ed3f30e119548a5b8132a48501e0b00ad8df8db44db586f85b40ab40cb23fc3']
   ];
   for (const [start,t,code,metres,speed,rate,cover,radar,cloud,sha] of cases) {
     const f=await at(start,t,start===town?'archive':undefined);
@@ -105,6 +105,17 @@ async function checkIncidents() {
   assert.equal(off.incident,0);
   assert.deepEqual(off.weather.slice(10),missing);
   matchPixels(off,'158ef4f5e5983b79f823f4cc26e71eed1c0dc86db725f6d8e3b469fc7bb95d87');
+  // At 07:53 PST the road has reopened, the sky has no fresh sample
+  // and ground tint follows archive selection even at the same position.
+  for (const [mode,sha] of [
+    ['archive','59e33d6df73330629c1018b6deebc3ba36c122025d3bb86537d6bcb4bb43bb28'],
+    [null,'fb7fa83079f8a79f48fa17415a5bc9fbfb773a2bd738f29fa73f2c14fcd8f16a']
+  ]) {
+    const f=await at(1707403500000,4123955,mode);
+    assert.deepEqual([f.incident,f.metres,f.speed,f.total],[0,111809990,29278,15844581]);
+    assert.deepEqual(f.weather.slice(10),missing);
+    matchPixels(f,sha);
+  }
 }
 (async()=>{
   await ask({kind:'load',files},'ready');
