@@ -23,6 +23,21 @@ grid. Keep the simulation and scene rendering in shared Blood code.
 * Keep artwork, local maps, personal data, observations, media packs,
   credentials, saved state and intermediate captures out of Git.
 
+## Keep rendering cost tied to the view
+
+Keep the simulation and rendering in Blood. A larger world should increase
+what can be explored while keeping work per frame bounded by screen size
+and visible features. Use projected size and coverage to blend levels of
+detail continuously. Preserve the common clock, moving shadows, bright
+screens and the combined light of distant traffic. A pinch or drag must
+never switch off a visible layer or restart an animation.
+
+Measure the same camera path before and after each expansion, including
+a cold daylight zoom, dusk, night, a quick reversal and a stationary hold.
+Aim for 60 fps during interaction and lower CPU use at rest. Check actual
+presentation gaps separately from renderer timings and inspect the ASCII
+recording for rectangular updates and changes on release.
+
 ## Match traffic to the streets
 
 Keep one agent focused on traffic throughout active city development.
