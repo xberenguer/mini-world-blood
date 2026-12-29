@@ -139,16 +139,43 @@ function weatherControl({online, redraw, button, status, file, pick, createGridW
     transfer = undefined;
     return {reports,grid:grid?.take(),version:serial};
   }
-  function show({ms,weather,version}) {
+  // Blood has already selected one reading and rejected mismatched clocks.
+  // Never imply the thermometer is on the road or in a radar pixel.
+  function airLabel(t,ms,station,index,metres,age,state) {
+    if (state<=0 || !t || t.length!==4 || !t.every(Number.isInteger)) return;
+    const [site,tenths,distance,seconds]=t;
+    if (distance<0 || seconds<0 || tenths===-9999) return;
+    const scan=site===stations.length;
+    if (scan) {
+      if (!local || delivered!=='archive' || state!==2 || seconds>=3600) return;
+    } else if (!station || site!==index || metres!==distance || age!==Math.floor(seconds/60) || seconds>5400) return;
+    const at=(Math.floor(ms/1000)-seconds)*1000;
+    const f=(tenths/10).toFixed(1)+' °F';
+    const c=((tenths/10-32)*5/9).toFixed(1)+' °C';
+    const range=(distance/1000).toFixed(1)+' km';
+    const name=scan ? 'Shadow Mtns' : station;
+    const source=scan ? ' (USDA SCAN 2186, 3,580 ft)' : '';
+    const end=scan ? ' Reading expires at '+utc(at+3600000)+'.' : '';
+    return {short:name+' '+f, value:f, range, scan,
+      detail:'Station air at '+name+source+', '+range+' away, '+f+' ('+c+') at '+utc(at)+'.'+end};
+  }
+  function show({ms,weather,version,temperature}) {
     if (!enabled || version!==serial || !weather) return;
     if (!local && ms>Date.now()) return;
     const [state,index,metres,age,cloud,rain,snow,mist,thunder,total,rate,cover,top,radar,satellite] = weather;
     const station = state>0 && age>=0 && stations[index] || '';
     const measured = rate>=0 || cover>=0;
+    const air = airLabel(temperature,ms,station,index,metres,age,state);
+    function reading(text,detail,hasStation=false) {
+      if (!air) return label(text,detail);
+      const note=hasStation && !air.scan ? air.value : air.short;
+      label(text+' · '+note,detail+' '+air.detail);
+    }
     const remote = !local && grid?.state();
     const stationsBusy = active || waiting!==undefined;
     if (!station && !measured) {
       if (local) {
+        if (air) return label(air.short+' · '+air.range,air.detail+' No airport, radar or cloud reading here.');
         if (state===0) return;
         if (state===-1) return label('No usable reports','Check the date or choose a regional weather CSV.');
         return label(total ? 'No nearby report' : state===2 ? 'Outside the replay dates' : 'No reports at this time');
@@ -162,15 +189,16 @@ function weatherControl({online, redraw, button, status, file, pick, createGridW
       return label(status,gridStatus+'. '+stationStatus+'. Turn Weather off to cancel.');
     }
     const kind = thunder>=80 ? 'Thunder' : snow>=20 ? 'Snow' :
-      rain>=215 ? 'Heavy rain' : rain>=113 ? 'Rain' : rain>=24 ? 'Light rain' :
+      rain>=215 ? 'Heavy rain' : rain>=113 ? 'Rain' : rain>=24 ? 'Light rain' : rate>0 ? 'Precipitation' :
       mist>160 ? 'Fog' : mist>64 ? 'Mist' : cloud>1840 ? 'Overcast' :
-      cloud>=1024 ? 'Cloudy' : cloud>0 ? 'Partly cloudy' : 'No rain reported';
+      cloud>=1024 ? 'Cloudy' : cloud>0 ? 'Partly cloudy' :
+      'No rain reported';
     const details = ['Estimated at the viewer location.'];
     if (remote?.observation && measured) details.push(remote.observation.live ?
       'Published NOAA observations available at the requested time.' :
       'Retrospective NOAA observations can include later publications.');
     if (rate>=0) details.push('NOAA MRMS precipitation estimate '+(rate/100).toFixed(2)+' mm/h, '+radar+' s old.');
-    else if (remote) details.push('No radar estimate at this location.');
+    else details.push('No radar estimate at this location.');
     if (cover>=0) details.push('GOES-West nearby cloud cover '+cover+'%'+
       (top>=0 ? ', cloud top '+(top/1000).toFixed(1)+' km' : '')+', '+satellite+' s old.');
     else details.push('Cloud shapes are simulated.');
@@ -184,10 +212,11 @@ function weatherControl({online, redraw, button, status, file, pick, createGridW
       rate===0 ? '0 mm/h' : age+' min';
     if (remote) {
       const source = rate>=0 && cover>=0 ? 'NOAA' : rate>=0 ? 'Radar' : cover>=0 ? 'GOES' : '';
-      if (!source) return label('Station only · '+station+' · '+kind,details.join(' '));
-      return label(source+(station ? ' + '+station : ' only')+' · '+measure,details.join(' '));
+      if (!source) return reading('Station only · '+station+' · '+kind,details.join(' '),true);
+      return reading(source+(station ? ' + '+station : ' only')+' · '+measure,details.join(' '),true);
     }
-    label((measured ? 'NOAA' : station)+' · '+kind+' · '+measure,details.join(' '));
+    if (!station && rate<0) return reading('GOES · '+measure+' · Radar unavailable',details.join(' '));
+    reading((measured ? 'NOAA' : station)+' · '+kind+' · '+measure,details.join(' '),!measured);
   }
   function archive() {
     invalidate();
@@ -220,6 +249,7 @@ function weatherControl({online, redraw, button, status, file, pick, createGridW
     invalidate();
     grid?.stop();
     local = true;
+    label('Opening station file…');
     deliver(undefined,null);
     const version = serial;
     try {

@@ -236,7 +236,7 @@ function receive(f) {
   clocks(f);locationLinks(f);
   const ms=f.start+f.elapsed;
   weather.follow(ms);
-  weather.show({ms,weather:f.weather,version:f.version});
+  weather.show({ms,weather:f.weather,temperature:f.temperature,version:f.version});
   if (f.elapsed>=f.total && playing) pause();
   if (!playing && f.id===sequence) storePoint();
   playback();

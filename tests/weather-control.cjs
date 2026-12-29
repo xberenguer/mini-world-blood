@@ -217,6 +217,61 @@ async function local() {
   assert(a.requests[0].opts.signal.aborted && a.workers[0].terminated);
 }
 
+async function stationReadings() {
+  const {ctrl,button,status,file}=setup(false);
+  ctrl.archive();
+  const {version}=ctrl.command(T);
+  const reading=(weather,t,ms=T)=> {
+    ctrl.show({ms,weather,temperature:t,version});
+    return status.textContent;
+  };
+  const archived=[2,...station.slice(1)];
+  const sky=[2,32,-1,-1,0,0,0,0,0,0,-1,0,-1,-1,785];
+  assert.match(reading(archived,[0,0,5400,600]),/LAX .*0.0 °F/);
+  assert.match(status.title,/Station air at LAX, 5.4 km away, 0.0 °F .*2024-02-05T21:46Z/);
+  assert.match(reading(archived,[0,-9,5400,600]),/-0.9 °F/);
+  for (const t of [[1,700,5400,600],[0,700,5401,600],[0,700,5400,660],
+      [0,-9999,5400,600],[0,700,5400,-1],[0,NaN,5400,600],[]]) {
+    assert.doesNotMatch(reading(archived,t),/°F/);
+  }
+  assert.match(reading(sky),/GOES .*0% cloud .*Radar unavailable/);
+  assert.doesNotMatch(status.textContent,/No rain/);
+  assert.match(status.title,/No radar estimate/);
+  sky[10]=0;sky[13]=600;
+  assert.match(reading(sky),/No rain reported/);
+  assert.match(status.title,/0.00 mm\/h, 600 s old/);
+  sky[10]=1;
+  assert.doesNotMatch(reading(sky),/No rain reported/);
+  const shadow=[32,313,9752,1679];
+  const none=[2,...bare.slice(1)];
+  assert.match(reading(none,shadow,1707406079000),/Shadow Mtns 31.3 °F .*9.8 km/);
+  assert.match(status.title,/USDA SCAN 2186.*2024-02-08T15:00Z.*16:00Z/);
+  assert.doesNotMatch(reading(none,[32,313,9752,3600]),/°F/);
+  assert.doesNotMatch(reading(station,shadow),/Shadow/);
+  assert.match(reading(archived,[0,572,5400,600]),/57.2 °F/);
+  let finish;
+  file.files=[{size:3,arrayBuffer:()=>new Promise(resolve=>finish=resolve)}];
+  const loading=file.onchange();
+  const fresh=ctrl.command(T);
+  assert.equal(fresh.reports,null);
+  ctrl.show({version:fresh.version,ms:T,weather:bare});
+  reading(archived,[0,572,5400,600]);
+  assert.match(status.textContent,/Opening station file/);
+  assert.equal(status.title,'');
+  finish(new Uint8Array([1,2,3]).buffer);
+  await loading;
+  const csv=ctrl.command(T);
+  ctrl.show({ms:T,weather:station,temperature:shadow,version:csv.version});
+  assert.doesNotMatch(status.textContent,/Shadow/);
+  ctrl.show({ms:T,weather:station,temperature:[0,502,5400,600],version:csv.version});
+  assert.match(status.textContent,/50.2 °F/);
+  assert.match(status.title,/local file/);
+  button.onclick();
+  reading(archived,[0,572,5400,600]);
+  assert.equal(status.textContent,'');
+  assert.equal(status.title,'');
+}
+
 async function workerTransport() {
   const sent=[],reads=[];
   const self={postMessage:(message,transfer)=>sent.push({message,transfer})};
@@ -250,6 +305,7 @@ async function workerTransport() {
   await controls();
   await cancelAndSeek();
   await local();
+  await stationReadings();
   await workerTransport();
   console.log('Regional control: explicit opt-in, cancellation, seeks, stale results, retries, partial sources and offline passed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
