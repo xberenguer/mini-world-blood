@@ -9,9 +9,9 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 
-# Include full views of darker streets and aerials as well as midday
-# shots. Avoid a second encode of thumbnails and leave GIFs intact.
-MINIMUM = 600_000
+# Dense ASCII detail also benefits from a second lossless pass in
+# smaller weather and neighborhood views. Skip tiny thumbnails.
+MINIMUM = 24_000
 
 
 def frame(file, ffmpeg):

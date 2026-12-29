@@ -51,7 +51,7 @@ python3 -B web/earth/stage.py "$archive" "$out/earth.wasm" "$site" \
 The 3,264,068-byte output has SHA-256
 `a1d99fe7f18e5186e8d6620d992f1c68cedd174c341aeb2d806fe6ff50761035`.
 In the tested hosted edition gzip level 6 produced 645,861 bytes.
-Put [earth-mojave.bin](https://github.com/xberenguer/mini-world-blood/releases/download/weather-sundays-20261229/earth-mojave.bin)
+Put [earth-mojave.bin](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/earth-mojave.bin)
 beside `earth.bin` to see the same terrain in native frames. Both
 `--earth-view` and `--earth-weather` use it below 2,000 km altitude.
 They skip absent files, symbolic links, bad headers and checksum failures.

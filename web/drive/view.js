@@ -53,7 +53,7 @@ function segment(d,stage) {
 }
 let worker, loaded=false, inflight=false, next, sequence=0, stopped=false;
 let lastFrame, playing=false, timer, anchor, offset=0, lastRequest, bookmark, wantPlay=false;
-let start=1798389000000, zoom=7000, initial=0, initialSeek=true, origin=0;
+let start, zoom, origin;
 let sectionWarning=false;
 const online=!!document.querySelector('script[data-archive]');
 const bundled=document.querySelectorAll('script[data-size]').length===12;
@@ -76,20 +76,42 @@ const weather=weatherControl({online,button:$('weather'),status:$('weather-statu
 $('history').disabled=$('history').hidden=!bundled;
 if (online) $('weather-note').textContent=weather.note;
 $('weather-file').addEventListener('change',()=> $('time').close());
-const hash = /^#(?:drive|trip)=(\d{13}),(\d{1,9}),(\d{4,5})(,wx)?$/.exec(location.hash);
-if (hash && +hash[1]>=first && +hash[1]<=last && +hash[2]<=end && +hash[3]>=1500 && +hash[3]<=14000) {
-  start=+hash[1]; initial=+hash[2]; zoom=+hash[3];
-  initialSeek=location.hash.startsWith('#drive=');
-  if (!initialSeek) initial=Math.min(initial,86400000);
-  if (hash[4] && bundled) weather.archive();
+// #drive seeks by distance. #trip and #section keep the exact clock
+// even when the driver has been waiting at one point for hours.
+function linkedTrip(hash) {
+  const match=/^#(drive|trip|section)=(\d{13}),(\d{1,9})(?:,(\d{1,8}))?,(\d{4,5})(,wx)?$/.exec(hash);
+  if (!match) return;
+  const [,kind,stamp,value,elapsed,scale,wx]=match;
+  const section=kind==='section', seek=kind==='drive';
+  if (section!==(elapsed!==undefined)) return;
+  const start=+stamp, origin=section ? +value : 0, position=section ? +elapsed : +value, zoom=+scale;
+  if (start<first || start>last || zoom<1500 || zoom>14000 ||
+      (section && (origin<=0 || origin>=end)) || position>(seek ? end : 86400000)) return;
+  return {start,origin,position,zoom,seek,archive:!!wx};
 }
-// A section's clock starts at its own origin. The elapsed component is
-// essential when the car remains at one distance during a stop.
-const part = /^#section=(\d{13}),(\d{1,9}),(\d{1,8}),(\d{4,5})(,wx)?$/.exec(location.hash);
-if (part && +part[1]>=first && +part[1]<=last && +part[2]>0 && +part[2]<end &&
-    +part[3]<=86400000 && +part[4]>=1500 && +part[4]<=14000) {
-  start=+part[1];origin=+part[2];initial=+part[3];zoom=+part[4];initialSeek=false;
-  if (part[5] && bundled) weather.archive();
+function startView(view,linked=false) {
+  if (stopped) return;
+  pause();
+  clearTimeout(bookmark);
+  if ($('time').open) $('time').close();
+  sectionWarning=false;
+  // Dropping the old request also suppresses its weather redraw. The
+  // new request replaces any queued seek while a worker frame finishes.
+  lastRequest=null;
+  start=view.start;
+  origin=view.origin || 0;
+  zoom=view.zoom;
+  if (view.archive && bundled) weather.archive();
+  else if (linked || weather.isArchive()) weather.reset();
+  else weather.seek(); // Keep a local file or an opted-in online source.
+  paint(view.position,view.seek);
+}
+function openLink(event) {
+  // Several fragment navigations can arrive before the first render.
+  if (event?.newURL && new URL(event.newURL).hash!==location.hash) return;
+  const view=linkedTrip(location.hash);
+  if (event && !view && location.hash && !/^#(?:drive|trip|section)=/.test(location.hash)) return;
+  startView(view || {start:1798389000000,position:0,zoom:7000,seek:true},true);
 }
 function send(data) {
   if (stopped || !loaded) return;
@@ -107,8 +129,9 @@ function storePoint() {
   // Pauses at the same distance can be several seconds apart. Save elapsed
   // time for exact replays. Bound URL changes during a long slider drag.
   clearTimeout(bookmark);
+  const from=location.hash;
   bookmark=setTimeout(()=>{
-    if (playing || stopped || !lastFrame) return;
+    if (playing || stopped || !lastFrame || location.hash!==from) return;
     const f=lastFrame;
     if (f.id!==sequence) return;
     const link=f.origin ? '#section='+[f.start,f.origin,f.elapsed,f.zoom].join(',')
@@ -148,6 +171,7 @@ function toggle() {
 }
 function jump(mm) {
   if (!lastFrame || stopped) return;
+  sectionWarning=false;
   weather.seek();
   pause();paint(clamp(Math.round(mm),origin,end),true);
 }
@@ -190,7 +214,7 @@ function locationLinks(f) {
 }
 function receive(f) {
   if (f.kind==='error') {fail(f.message);return;}
-  if (f.kind==='ready') {loaded=true;paint(initial,initialSeek);return;}
+  if (f.kind==='ready') {loaded=true;send(lastRequest);return;}
   if ((f.kind!=='frame' && f.kind!=='blocked') || stopped) return;
   inflight=false;
   if (next) {const q=next;next=null;send(q);return;}
@@ -236,7 +260,7 @@ function receive(f) {
   clocks(f);locationLinks(f);
   const ms=f.start+f.elapsed;
   weather.follow(ms);
-  weather.show({ms,weather:f.weather,version:f.version});
+  weather.show({ms,weather:f.weather,temperature:f.temperature,version:f.version});
   if (f.elapsed>=f.total && playing) pause();
   if (!playing && f.id===sequence) storePoint();
   playback();
@@ -289,41 +313,26 @@ $('stop').onchange=event=>{
     'halloran-go':[1707392700000,13379000]
   };
   if (bundled && (value==='edge-wet' || value==='edge-dry')) {
-    pause();
-    origin=value==='edge-wet' ? 85415950 : 85417950;
-    start=1693704740000;
-    zoom=3500;
-    weather.archive();
-    paint(0);
-    event.target.selectedIndex=0;
-    return;
-  }
-  // A named route waypoint or another replay returns to the full trip.
-  // Only the slider, restart and keyboard stay inside the section.
-  if (value) origin=0;
-  if (bundled && Object.hasOwn(timed,value)) {
-    pause();
-    const [departure,elapsed,scale=14000]=timed[value];
-    start=departure;
-    zoom=scale;
-    weather.archive();
-    paint(elapsed);
+    startView({start:1693704740000,origin:value==='edge-wet' ? 85415950 : 85417950,
+      position:0,zoom:3500,archive:true});
+  } else if (bundled && Object.hasOwn(timed,value)) {
+    const [start,position,zoom=14000]=timed[value];
+    startView({start,position,zoom,archive:true});
   } else if (bundled && Object.hasOwn(replays,value)) {
-    const [departure,distance,scale]=replays[value];
-    start=departure;
-    zoom=scale;
-    weather.archive();
-    jump(distance);
+    const [start,position,zoom]=replays[value];
+    startView({start,position,zoom,seek:true,archive:true});
   } else if (value==='ivanpah-bare' || value==='ivanpah-pools') {
     // Departure plus 2,324,950 ms reaches each actual Sentinel-2A overpass.
-    start=value==='ivanpah-bare' ? 1693245348364 : 1694109347983;
-    zoom=3500;
-    jump(64250000);
+    startView({start:value==='ivanpah-bare' ? 1693245348364 : 1694109347983,
+      position:64250000,zoom:3500,seek:true});
   } else if (value==='wash' || value==='washdry') {
-    start=value==='wash' ? 1707150697747 : 1707755497747;
-    zoom=14000;
-    jump(337770120);
-  } else if (/^\d+$/.test(value)) jump(Number(value));
+    startView({start:value==='wash' ? 1707150697747 : 1707755497747,
+      position:337770120,zoom:14000,seek:true});
+  } else if (/^\d+$/.test(value)) {
+    // Route waypoints keep the active source and use the full timetable.
+    origin=0;
+    jump(Number(value));
+  }
   event.target.selectedIndex=0;
 };
 $('progress').oninput=e=>jump(Number(e.target.value));
@@ -381,6 +390,8 @@ window.addEventListener('keydown',e=>{
   e.preventDefault();
 });
 document.addEventListener('visibilitychange',()=>{if (document.hidden && playing) pause();});
+window.addEventListener('hashchange',openLink);
+openLink();
 async function init() {
   if (!ctx || !globalThis.DecompressionStream || !crypto.subtle) throw new Error('Use a recent browser with WebAssembly and gzip support.');
   const nodes=document.querySelectorAll('script[type="application/octet-stream"]');

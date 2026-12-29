@@ -1,0 +1,76 @@
+namespace projector
+
+// Side channel for a single observed air temperature. Preserve the sky
+// summary and its missing-value rules. Never infer temperature from clouds,
+// an hourly total, a nearby mountain's elevation or blended scene colours.
+// [site, tenths F, range in metres, age in seconds]. -1 means no reading.
+fn region_temperature(now:RegionNow,air:RegionAir,ms:i64)->[i32;4] {
+    let empty=[-1i32, -9999, -1, -1]
+    if air.site>=REGION_SITES || air.range_m<0 {return empty}
+    let r=now.rows[air.site]
+    if r.at<=0 || r.at!=air.sky.at || r.at>ms || ms-r.at>REGION_TTL || r.tenths_f== -9999 {
+        return empty
+    }
+    [air.site.to_i32(),r.tenths_f,air.range_m,((ms-r.at)/1000).to_i32()]
+}
+
+// Resolve any overlap in one place. The airport remains the source of
+// the wind and rain even when the closer SCAN thermometer is selected.
+fn trip_temperature(now:RegionNow,air:RegionAir,ms:i64,bundled:bool,east:f64,north:f64)->[i32;4] {
+    let a=region_temperature(now,air,ms)
+    if trip_shadow_air(bundled,ms,east,north) is .Some(s) {
+        if a[0]<0 || s.range_m<a[2] {
+            return [REGION_SITES.to_i32(),s.tenths_f,s.range_m,((ms-s.at)/1000).to_i32()]
+        }
+    }
+    a
+}
+
+fn region_temperature_log(t:[i32;4],ms:i64) needs {std.sys.Stdio} {
+    if t[0]<0 {return}
+    let at=ms/1000*1000-t[3].to_i64()*1000
+    if t[0]==REGION_SITES.to_i32() {
+        let s=TripShadowAir{at:at,expires:at+3600000,tenths_f:t[1],range_m:t[2]}
+        std.sys.Stdio.eprintln(trip_shadow_label(s))
+    } else if t[0]<REGION_SITES.to_i32() {
+        let site=REGION_SOURCES[t[0].to_u64()].0
+        let sign=if t[1]<0 {"-"} else {""}
+        let f=if t[1]<0 { -t[1]} else {t[1]}
+        std.sys.Stdio.eprintln("Station air · ${site} ${t[2]} m · ${sign}${f/10}.${f%10} F at ${at} UTC ms")
+    }
+}
+
+test "Station air requires a matching current report even under radar" {
+    let ms=1707404400000i64
+    let now=RegionNow{}
+    let a=RegionAir{site:0,range_m:25,sky:Conditions{at:ms}}
+    assert region_temperature(now,a,ms)[0]== -1
+    now.rows[0]=RegionReport{at:ms}
+    assert region_temperature(now,a,ms)[0]== -1
+    now.rows[0].tenths_f= -9
+    let t=region_temperature(now,a,ms+119999)
+    assert t[0]==0 && t[1]== -9 && t[2]==25 && t[3]==119
+    now.rows[0].tenths_f=0
+    assert region_temperature(now,a,ms+REGION_TTL)[1]==0
+    assert region_temperature(now,a,ms+REGION_TTL+1)[0]== -1
+    assert region_temperature(now,a,ms-1)[0]== -1
+    a.sky.at+=1000
+    assert region_temperature(now,a,ms+1000)[0]== -1
+    assert region_temperature(now,RegionAir{sky:a.sky},ms+1000)[0]== -1
+}
+
+test "Station air uses the nearer eligible thermometer without inventing a road reading" {
+    let ms=1707404400000i64
+    let now=RegionNow{}
+    now.rows[0]=RegionReport{at:ms,tenths_f:500}
+    let a=RegionAir{site:0,range_m:9752,sky:Conditions{at:ms}}
+    let x=609848.11
+    let y=3918437.58
+    assert trip_temperature(now,a,ms,true,x,y)[1]==500
+    a.range_m=9753
+    let t=trip_temperature(now,a,ms+1679000,true,x,y)
+    assert t[0]==REGION_SITES.to_i32() && t[1]==313 && t[2]==9752 && t[3]==1679
+    assert trip_temperature(now,a,ms,false,x,y)[1]==500
+    assert trip_temperature(now,RegionAir{},ms,false,x,y)[0]== -1
+    assert trip_temperature(now,RegionAir{},ms,true,x+100000.0,y)[0]== -1
+}

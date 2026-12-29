@@ -202,6 +202,26 @@ The reports describe the events. Traffic positions, people, equipment and
 other individual movements are simulated. The [three local sky samples](INCIDENTSKY.md)
 have their own observation times and end points.
 
+## A trail closes in the heat
+
+| March 16 · BUR 91 °F | March 20 · BUR 97 °F |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1773698400000,-5710000,17775000,14000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-stough.webp"><img src="../gallery/weather-la-stough.gif" alt="Walkers use the path beside the vehicle gate below Stough Canyon"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1774044000000,-5710000,17775000,14000,wx"><img src="../gallery/weather-la-stough-closed.webp" alt="A red sign closes the pedestrian gap next to the gate during the March heat advisory"></a> |
+
+The [Stough Canyon trailhead](../la/STOUGH.md) in Burbank at 3 PM PDT.
+The satellite and radar cells look clear on both afternoons. Check the
+gap beside the metal gate and the walkers on the road. The closure
+follows a dated notice from the city.
+
+## How far away was the thermometer?
+
+LA and Drive show the reporting station beside its air temperature.
+Hover over the weather line for the distance, observation time and both
+temperature units. Airport observations expire after 90 minutes. Six
+desert examples use [hourly readings at Shadow Mtns](SHADOWMTNS.md).
+Watch the [end of a radar reading](DRIVESECTION.md#where-an-observation-ends)
+to see why cloud cover can remain after the rain estimate disappears.
+
 ## Try a different time
 
 | Viewer | What to use | Source and limits |
@@ -244,8 +264,8 @@ network request. The packaged replays run without contacting those providers.
 
 ## Offline and native use
 
-Download [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-sundays-20261229/Earth.html), [Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-sundays-20261229/Los-Angeles.html)
-or [I-15.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-sundays-20261229/I-15.html) and open that file in a desktop browser.
+Download [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/Earth.html), [Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/Los-Angeles.html)
+or [I-15.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/I-15.html) and open that file in a desktop browser.
 For native checks, extract [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/weather-foothills-20261229/observations.zip) into
 a separate local data directory. Keep its source notice. The LA and drive
 commands also need the [LA survey](../la/README.md#rebuild-the-viewer)

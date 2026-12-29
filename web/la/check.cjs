@@ -173,6 +173,8 @@ async function test(browser) {
       ['griffith-empty',1707069616000,'47cb30b23688ee59f6288e9fb8ad691d84e3b363401dc753dd21ada0f37a16db'],
       ['griffith-field',1709488816000,'a537b2e1b15aa62e55d0dcb428534b54713e0689b958ae8cded7ddc37274576d'],
       ['griffith-back',1709490715000,'a3d4ba52ecaf55f1b784c6c82968b1e892f1395f030cc6139e470b23c40a17cc'],
+      ['stough-open',1773698400000,'869113b3e5fe30dd40b63de60a19deb7281cd694897027f3cdab92ee54cb0db9'],
+      ['stough-closed',1774044000000,'49735a968d99bca6e3da24417a0372b81f4547f54d85ca2f57693949f158a920'],
       ['rio-before',1707083760000,'63f2171f9fec4449f577c02d45494e6bb192321a26b3fcdf49c4e0131b3bccb3'],
       ['rio',1707170160000,'568e8e1ab7803a72551e9b2d398a064a3255d12ce17adbac491470e9cecd6492'],
       ['rio-week',1707774960000,'046c8f3d8a8949e91509dec0fa498ca3e922aac07adfb8a2292037e683657039'],
@@ -205,6 +207,12 @@ async function test(browser) {
       assert.equal(await tab.getAttribute('#weather','aria-pressed'),'true');
       assert.ok(await tab.isVisible('#weather-status'));
       assert.equal(await digest(tab),expected,id);
+      if (id.startsWith('stough-')) {
+        const label=await tab.getAttribute('#weather-status','title');
+        const reading=id==='stough-open'?'91.0':'97.0';
+        assert.ok(label.includes('Station air at BUR, 4.9 km away, '+reading+' °F'),label);
+        assert.ok(label.includes(new Date(ms-420000).toISOString().slice(0,16)+'Z'),label);
+      }
       assert.match(await tab.getAttribute('#drive','href'),/,wx$/);
     }
     assert.ok((await tab.getAttribute('#earth','href')).endsWith(

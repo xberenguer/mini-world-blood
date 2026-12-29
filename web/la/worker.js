@@ -33,12 +33,14 @@ const env = {
     ]);
     return 1;
   },
-  la_web_show(pointer, length, east, north, zoom, day, lat, lon, at, words) {
+  la_web_show(pointer, length, east, north, zoom, day, lat, lon, at, words, temp, size) {
     if (length !== 2560*1664) throw new Error('Invalid projection size.');
     const rgba = new Uint8ClampedArray(wasm.memory.buffer, pointer, length*4);
     if (words !== 15) throw new Error('Invalid report summary.');
-    const weather = Array.from(new Int32Array(wasm.memory.buffer, at, words));
-    const info = {kind:'frame', ms:current.ms, east, north, zoom, day, lat, lon, weather,
+    const weather = Array.from(new Int32Array(wasm.memory.buffer,at,words));
+    if (size !== 4) throw new Error('Invalid station temperature.');
+    const temperature = Array.from(new Int32Array(wasm.memory.buffer,temp,size));
+    const info = {kind:'frame', ms:current.ms, east, north, zoom, day, lat, lon, weather, temperature,
       version:current.version};
     if (screen) {
       screen.putImageData(new ImageData(rgba, 2560, 1664), 0, 0);

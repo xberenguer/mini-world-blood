@@ -1,7 +1,7 @@
 # Explore Los Angeles
 
 [Explore Los Angeles in your browser](https://xberenguer.github.io/mini-world-blood/la/)
-or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-sundays-20261229/Los-Angeles.html)
+or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/Los-Angeles.html)
 and open it in a recent desktop browser. The file works offline. No install,
 account or local artwork is needed. Start at City Hall at 2 PM Pacific on
 December 27, 2026. **Live** returns to the current time in Los Angeles.
@@ -82,6 +82,10 @@ Watch the [eastbound crawl in Arcadia](ARCADIA.md) at 8 a.m. on
 February 6, 2024. Two hours later [Villa Parke](VILLAPARKE.md) is
 missing its usual Tuesday market. Compare it with the following week.
 Each view opens at the event time with the weather archive loaded.
+
+Compare [the Stough Canyon trailhead](STOUGH.md) before and during the
+March 2026 heat closure. Look for the red notices across the walking
+route. The readout gives the air temperature at the nearby BUR station.
 
 ## Along the freeways
 

@@ -147,6 +147,19 @@ async function frame(ms,east,north,zoom,reports) {
       assert.equal(await frame(ms,...gate),expected);
       assert.deepEqual(last.weather.slice(10,12),[0,100]);
     }
+    // Same measured sky, different trail order. Rewind must restore
+    // both the walkers and the earlier thermometer at the airport.
+    for (const [ms,air,expected] of [
+      [1773698400000,910,'869113b3e5fe30dd40b63de60a19deb7281cd694897027f3cdab92ee54cb0db9'],
+      [1773698400250,910,'6f4acb5ddd463408f1bd37827b795f1f4562a48220bf33b79ba6bffe40ee6c49'],
+      [1774044000000,970,'49735a968d99bca6e3da24417a0372b81f4547f54d85ca2f57693949f158a920'],
+      [1774044000250,970,'49735a968d99bca6e3da24417a0372b81f4547f54d85ca2f57693949f158a920'],
+      [1773698400000,910,'869113b3e5fe30dd40b63de60a19deb7281cd694897027f3cdab92ee54cb0db9']
+    ]) {
+      assert.equal(await frame(ms,-5710000,17775000,14000),expected);
+      assert.deepEqual(last.weather.slice(10,12),[0,0]);
+      assert.deepEqual(last.temperature,[4,air,4945,420]);
+    }
     const hondo=[17858516,1758471,7000];
     assert.equal(await frame(1707170160000,...hondo),'568e8e1ab7803a72551e9b2d398a064a3255d12ce17adbac491470e9cecd6492');
     assert.deepEqual(last.weather.slice(10,12),[180,100]);
@@ -160,7 +173,11 @@ async function frame(ms,east,north,zoom,reports) {
     assert.notEqual(await frame(1707774963200,...boardwalk),'c379bead019849284eac4336c72b7351c1f41be7dfce06473b2b69c5a992e97b');
     assert.equal(await frame(1707774960000,...boardwalk),'c379bead019849284eac4336c72b7351c1f41be7dfce06473b2b69c5a992e97b');
     assert.equal(await frame(1707170160000,0,0,4800),'5aef53eafa9e293aba46b74e96de88ba7e3b2036b9fe3f2418c475e0730a12af');
+    assert.deepEqual(last.temperature,[2,570,5579,540]);
+    assert.equal(await frame(1707774960000,0,0,4800),'95fc3646a932b2697faa63239ba96f61abc4d1a079d652ebf1836c6657b31419');
+    assert.deepEqual(last.temperature,[2,670,5579,540]);
     assert.equal(await frame(1707170160000,0,0,4800,null),'749a2c5d5546caa0ad8d960fc90e817cb5f63fca72bc5106cd9e2ffb0eb73168');
+    assert.equal(last.temperature[0],-1);
     assert.equal(last.weather[0],0);
     assert.equal(original,await frame(...hall));
   }

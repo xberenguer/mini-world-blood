@@ -1,6 +1,6 @@
 # From Flamingo Road to Los Angeles City Hall
 
-**[Take the drive](https://xberenguer.github.io/mini-world-blood/drive/)** · [Download one offline HTML file](https://github.com/xberenguer/mini-world-blood/releases/download/weather-sundays-20261229/I-15.html) · [Numerical survey](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-drive-20261229/drive-survey.zip)
+**[Take the drive](https://xberenguer.github.io/mini-world-blood/drive/)** · [Download one offline HTML file](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/I-15.html) · [Numerical survey](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-drive-20261229/drive-survey.zip)
 
 Press **Drive** to follow the orange car west from the Strip. Take I-15 south
 past Jean, Primm, Baker, Barstow and Victorville. Descend Cajon Pass and take
@@ -24,6 +24,9 @@ During the September 2023 flood, [follow the orange car off I-15](JEANFLOOD.md#f
 and watch it wait out the closure. [Start a separate trip at Mountain Pass](DRIVESECTION.md)
 to inspect the radar between Jean and Baker. Near LA, compare the
 [planted banks along I-10](FREEWAYPLANTS.md) from both viewers.
+
+[Read the nearby station temperature](SHADOWMTNS.md) during the snowy Halloran hold
+or above the dry lakebed at Ivanpah. The air station can be miles from the car.
 
 ## Controls
 

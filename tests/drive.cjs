@@ -70,6 +70,39 @@ function matchPixels(out,sha) {
   assert.equal(actual,sha);
   return out;
 }
+async function checkAir() {
+  // Snapshot the weather at the car's own clock, including a moving
+  // origin and a stopped vehicle. A distance seek may use another hour.
+  const scenes=[
+    [1693245348364,64250000,true,3500,930,32076,2073],
+    [1694109347983,64250000,true,3500,876,32076,2072],
+    [1707392700000,4530000,false,14000,331,9752,30],
+    [1707392700000,13379000,false,14000,313,9752,1679],
+    [1707500399968,88800000,true,3500,414,14505,2068],
+    [1707759599968,88800000,true,3500,455,14505,2068]
+  ];
+  for (const [start,position,seek,zoom,value,range,age] of [...scenes,scenes[2]]) {
+    const f=await ask({kind:'render',id:22,start,zoom,seek,position,reports:'archive'},'frame');
+    assert.deepEqual(f.temperature,[32,value,range,age]);
+  }
+  const cold={kind:'render',id:23,start:1707503670000,origin:88800000,position:0,zoom:3500};
+  const air=await ask({...cold,reports:'archive'},'frame');
+  assert.deepEqual(air.temperature,[32,414,14505,2070]);
+  matchPixels(air,'585c1da0c04b766c0aade8de8a40acaf2b581c1cc38a07bc1a2dfa27ed4d0288');
+  for (const req of [{reports:null},{reports:'archive',grid:'pending'},
+      {reports:'archive',grid:null,start:1708108470000}]) {
+    const f=await ask({...cold,...req},'frame');
+    assert.equal(f.temperature[0],-1);
+  }
+  for (const [start,rate,cover] of [[1693092720000,0,0],[1693705320000,720,100]]) {
+    for (const step of [0,1,0]) {
+      const f=await ask({...cold,start:start+step,origin:85415950,reports:'archive'},'frame');
+      assert.deepEqual(f.weather.slice(10,12),[step ? -1 : rate,cover]);
+      assert.equal(f.temperature[0],-1);
+    }
+  }
+}
+
 async function checkSections() {
   const start=1693704740000, wet=85415950, dry=85417950;
   let id=40;
@@ -238,6 +271,7 @@ async function checkIncidents() {
   assert.deepEqual([end.elapsed,end.stage,end.speed],[start.total,7,0]);
   assert.equal((await frame(43824730,5200,jean)).elapsed,old.elapsed);
   if (files.length===12) {
+    await checkAir();
     await checkSections();
     await checkJean();
     // The river gauge and the sky are independent. With observations

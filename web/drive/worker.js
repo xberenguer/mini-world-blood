@@ -31,13 +31,15 @@ const imports = {
     blocked = true;
     postMessage({kind:'blocked',id:request.id});
   },
-  drive_web_show(pointer, count, elapsed, total, metres, speed, stage, east, north, height, lat, lon, at, words, incident) {
+  drive_web_show(pointer, count, elapsed, total, metres, speed, stage, east, north, height, lat, lon, at, words, incident, temp, size) {
     if (words !== 15) throw new Error('Invalid weather summary.');
     const weather = Array.from(new Int32Array(wasm.memory.buffer,at,words));
+    if (size !== 4) throw new Error('Invalid station temperature.');
+    const temperature = Array.from(new Int32Array(wasm.memory.buffer,temp,size));
     if (count !== 2560 * 1664) throw new Error('Unexpected drive frame.');
     const pixels = new Uint8ClampedArray(wasm.memory.buffer, pointer, count * 4).slice();
     postMessage({kind:'frame', id:request.id, start:request.start, origin:request.origin || 0, zoom:request.zoom,
-      pixels,elapsed,total,metres,speed,stage,east,north,height,lat,lon,weather,incident,version:request.version},[pixels.buffer]);
+      pixels,elapsed,total,metres,speed,stage,east,north,height,lat,lon,weather,temperature,incident,version:request.version},[pixels.buffer]);
   }
 };
 function run() {
