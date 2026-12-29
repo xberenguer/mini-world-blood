@@ -84,11 +84,22 @@ async function frame(ms,east,north,zoom,reports) {
   assert.equal(midnight,await frame(1798790400000,62000,43000,6500));
   assert.equal(original,await frame(...hall));
   if (files.length===23) {
+    const beach=[-4163000,-38256000,7000];
+    const t=1773698400000;
+    const fresh=await frame(t,...beach,'archive');
+    assert.equal(fresh,'20cc6b0a899bec5164107d36cf4ec96d5b43c27ba2e83931a4ce6050785f5f31');
+    assert.equal(await frame(1707242400000,...beach),'3c255d84fddaae79b24868bc4bff85266343b65da8e9a1a59ecbabcbd77dc67d');
+    // Draw a fresh backdrop 3.5 seconds into a bucket, then rewind to
+    // the same sunlight after a weather change. Compare the entire frame.
+    await frame(t,...beach,null);
+    assert.notEqual(fresh,await frame(t+3500,...beach,'archive'));
+    assert.equal(await frame(t,...beach),fresh);
+    assert.equal(await frame(1707235200000,17730000,10324000,12500),'2e478b4dc04970ab8960c45d16cb15ae377e12497bb1b06fc3797224a7e2d2d3');
     const bowl=[-4207000,-4353000,7000];
     const race=await frame(1707012960000,...bowl,'archive');
-    assert.equal(race,'55e9ab22ffc54ff3b5dc31591d6bb524bce79bca07d4e0802e74539126c267b5');
+    assert.equal(race,'ea47ec8a2f416a2e7157ccb541edc9a4373b85b7612ab6a0a392a2bba9188d39');
     assert.notEqual(race,await frame(1707012960400,...bowl));
-    assert.equal(await frame(1707099360000,...bowl),'181be7835795204b73e98bb770c43439fc205ce0fda71d516a774470c0773d15');
+    assert.equal(await frame(1707099360000,...bowl),'18c544ca28cc0a2b9c6803f5a75da2de84ea9ccb44123094619ca65cf319960e');
     assert.equal(await frame(1707012960000,...bowl),race);
     assert.equal(await frame(1707099360000,...bowl,null),'a61c8f4836c05f2ded9cef79fe8d4c24c729ae6581b6ec45e913ef70f54bc30e');
     const approach=[1707099661000,-16030000,-13060000,6800];
