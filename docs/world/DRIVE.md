@@ -29,6 +29,14 @@ six simulated seconds. Lane lights and stop times are modeled.
 | Replay an instant | Pause in the hosted viewer and copy the URL, including the part after # |
 | Start over | Use the restart button beside **Drive**, or press Home on the map. End goes to City Hall |
 
+## Along Crowder Creek
+
+<a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1798389000000,326650000,7000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/drive-freight.webp"><img src="../gallery/drive-freight.gif" alt="An intermodal train follows Crowder Creek under the camera on the descent through Cajon Pass" width="100%"></picture></a>
+
+Look for the freight train below I-15. It follows a surveyed bend of the
+BNSF line. Trains visit at simulated times and leave long gaps. The track,
+bridge and creek banks stay visible between trains.
+
 ## At the far end
 
 <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1798389000000,427323740,3100"><img src="../gallery/drive-arrival.webp" alt="North Broadway and the stepped white City Hall tower at the end of the drive" width="100%"></a>
