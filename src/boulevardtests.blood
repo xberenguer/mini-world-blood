@@ -1,0 +1,336 @@
+namespace projector
+
+test "Boulevard hourly bins conserve the raw station volumes and leave linked bookings untouched" {
+    let hours=[DispatchHour{};41]
+    let path=strip_path()
+    let weekdays=[1i32,5,6]
+    let totals=[20929i32,24037,24447,29347,24462,28622]
+    let peak=[1382i32,1566,1496,1840,1370,1670]
+    let origins=[311i32,314,354,362,341,324]
+    let starts=[1798506000000i64,1797642000000,1798333200000]
+    for i in 0u64..3 {
+        for lane in 0i32..2 {
+            let k=2*i+lane.to_u64()
+            let d=weekdays[i]
+            let h=starts[i]/BOULEVARD_GROUP
+            let sum=0i32
+            let booked=0i32
+            let total=0i32
+            for hour in 0i32..24 {
+                let n=street_count(lane,hour,d)
+                assert measured_flow(0,lane==1,hour,d)==n*95/(if lane==0 {1503} else {1840})
+                total+=n
+            }
+            let here=first_light(path,lane)
+            let other=first_light(path,lane^1)
+            for j in 0i64..24 {
+                sum+=boulevard_quota(h+j-(2-lane).to_i64(),lane,-1,mut hours)
+                booked+=boulevard_primary(h+j,lane,-1,here,other,mut hours)
+            }
+            assert sum==peak[k] && total==totals[k] && booked==origins[k]
+        }
+    }
+}
+
+// Count a crossing once at the midpoint of section 25 (x770). Include
+// cars already on the road at the hour boundary and exclude later ones.
+// Linked cars use their own booked queue clocks, before small cruise and
+// following adjustments. The additional traffic uses its actual motion.
+fn boulevard_passages(epoch:i64)->[i32;4] {
+    let path=strip_path()
+    let cache=BoulevardCache{}
+    let counts=[0i32;4]
+    let rows=Vec.filled(14*192,Reservation{})
+    let probe=Vec.filled(0,0u32)
+    let log=TrafficHistory{}
+    let cut=[0i32;2]
+    for lane in 0i32..2 {
+        let k=lane.to_u64()
+        for j in 0u64..52 {
+            let dt=std.f64.round(path_len(path,3*j)*1000000.0/lane_pace(lane).to_f64()).to_i32()
+            if (lane==0 && j<25) || (lane==1 && j>25) {cut[k]+=dt}
+            if j==25 {cut[k]+=dt/2}
+        }
+    }
+    for j in 0i64..24 {
+        let at=epoch+BOULEVARD_GROUP*j
+        let end=at+BOULEVARD_GROUP-1
+        boulevard_book(mut cache,path,at/BOULEVARD_GROUP,-1)
+        let station=(cache.road.at[25]+cache.road.at[26])/2
+        for car in cache.trips {
+            let x=if car.lane==0 {station} else {cache.road.at[52]-station}
+            if boulevard_motion(cache.holds,cache.road.at,car,at-1).clock<x.to_i64() &&
+                    boulevard_motion(cache.holds,cache.road.at,car,end).clock>=x.to_i64() {
+                counts[2+car.lane.to_u64()]+=1
+            }
+        }
+        for lane in 0i32..2 {
+            let k=lane.to_u64()
+            booked_lane(mut probe,end,0,-1,path,lane,strip_car_offset(),mut log,mut rows)
+            for r in rows[k*192..k*192+192] {
+                if r.trip.id==0 || (r.plan.branch>=0 && r.plan.branch<cut[k]) {continue}
+                let age=(end-r.trip.start).to_i32()
+                if replay_queue(r.plan,age-150000).0<cut[k] && replay_queue(r.plan,age).0>=cut[k] {
+                    counts[k]+=1
+                }
+            }
+        }
+    }
+    counts
+}
+
+test "Boulevard section 25 passes the measured Monday and Friday peaks and quiet early morning" {
+    let epoch=[1798506000000i64,1797642000000,1798459200000]
+    let target=[1382i32,1566,1496,1840,215,270]
+    for i in 0u64..3 {
+        let n=boulevard_passages(epoch[i])
+        for lane in 0u64..2 {
+            let v=target[2*i+lane]
+            let total=n[lane]+n[lane+2]
+            // The observation is at the cut, not at the dispatch point.
+            // Permit a small boundary platoon rather than spawning at it.
+            assert std.i32.abs(total-v)<=std.num.max(12,v/50)
+            assert n[lane]>0 && n[lane]<=384 && n[lane+2]>0
+        }
+    }
+}
+
+test "Boulevard ordered queues keep green, preserve box storage and launch smoothly" {
+    let path=strip_path()
+    let cache=BoulevardCache{}
+    let codes=[1i32,11,2,12,3,4,4,3,12,13,11,1]
+    let waiting=0i32
+    let rolling=0i32
+    let spill=0i32
+    for t in [1797642000000i64,1798332000000,1798506000000] {
+        boulevard_book(mut cache,path,t/150000,-1)
+        let times=cache.road.at
+        assert times[52]>=289800 && times[52]<=289850
+        for i in 0u64..12 {assert cache.road.gates[i].signal==codes[i]}
+        for car in cache.trips {
+            if car.start<t {continue}
+            let base=car.lane.to_u64()*6
+            for gate in cache.road.gates[base..base+6] {
+                let free=car.start
+                for i in car.first..car.last {
+                    let mark=cache.holds[i]
+                    assert mark.at<=gate.at || mark.at>gate.at+6200
+                    if mark.at>gate.at {break}
+                    if mark.at==gate.at && signal_wait(free+gate.at.to_i64(),gate.signal)==0 &&
+                            mark.origin-free>10000 {spill+=1}
+                    free=mark.origin
+                }
+                let release=free+gate.at.to_i64()
+                for dt in [-1100i64,0,1099] {assert signal_wait(release+dt,gate.signal)==0}
+                assert boulevard_move(cache.holds,car,release-1100).clock<=gate.at.to_i64()
+                assert boulevard_move(cache.holds,car,release+1100).clock>gate.at.to_i64()
+            }
+        }
+        // Sweep a real moving queue including the older two-lane work
+        // interval. Ranks 2 and 3 must already be safe to merge anywhere.
+        for j in 0i64..150 {
+            let stamp=t+j*1000
+            let front=[900000i64;4]
+            let joining=900000i64
+            for car in cache.trips {
+                if car.start>stamp {continue}
+                let movement=boulevard_motion(cache.holds,times,car,stamp)
+                let s=movement.clock
+                if s<0 || s>=times[52].to_i64() {continue}
+                let track=(2*car.lane+std.num.min(car.rank,2)-1).to_u64()
+                assert front[track]-s>=680
+                front[track]=s
+                let next=boulevard_motion(cache.holds,times,car,stamp+100)
+                assert next.clock>=s && next.clock<=s+101
+                if movement.brake==256 && next.clock==s {waiting+=1}
+                if next.clock>=s+99 {rolling+=1}
+                if car.lane==0 && s>=times[32].to_i64() && s<times[35].to_i64() &&
+                        bellagio_notice(car.finish+times[32].to_i64()).lanes==2 {
+                    assert joining-s>=680
+                    joining=s
+                }
+            }
+        }
+    }
+    assert waiting>1000 && rolling>1000 && spill>0
+}
+
+test "Boulevard warm and cold clocks agree at the Saturday bottleneck and through seeks" {
+    let path=strip_path()
+    let hot=BoulevardCache{}
+    let cold=BoulevardCache{}
+    let epoch=1798329600000i64
+    for batch in [13i64,14,16,17,18,20,21,23] {
+        let t=epoch+batch*150000
+        let group=t/150000
+        boulevard_book(mut hot,path,group-1,-1)
+        boulevard_book(mut cold,path,group,-1)
+        let n=0u64
+        let matched=0i32
+        for car in hot.trips {
+            let a=boulevard_motion(hot.holds,hot.road.at,car,t-1)
+            if a.clock<0 || a.clock>=hot.road.at[52].to_i64() {continue}
+            while n<cold.trips.len() && (cold.trips[n].lane<car.lane ||
+                    (cold.trips[n].lane==car.lane && cold.trips[n].start<car.start)) {n+=1}
+            assert n<cold.trips.len()
+            let same=cold.trips[n]
+            matched+=1
+            assert same.id==car.id && same.start==car.start && same.rank==car.rank
+            let b=boulevard_motion(cold.holds,cold.road.at,same,t)
+            assert b.clock>=a.clock && b.clock<=a.clock+1
+            assert std.i32.abs(b.brake-a.brake)<=1
+            n+=1
+        }
+        assert matched>300
+    }
+    let a=Vec.filled(1280*832,0x111820u32)
+    let b=Vec.filled(1280*832,0x111820u32)
+    let log=TrafficHistory{}
+    let bus=[Coach{sb:true,y:471000,trip:1}]
+    boulevard_draw(mut a,epoch,0,-1,path,bus,1,mut log,PlateClip{},mut hot)
+    boulevard_book(mut hot,path,epoch/150000,4)
+    boulevard_book(mut hot,path,(epoch+86400000)/150000,-1)
+    boulevard_draw(mut b,epoch+999,0,-1,path,[],0,mut log,PlateClip{},mut hot)
+    for i in 0u64..b.len() {b[i]=0x111820}
+    boulevard_draw(mut b,epoch,0,-1,path,bus,1,mut log,PlateClip{},mut hot)
+    let paint=0i32
+    for i in 0u64..a.len() {
+        assert a[i]==b[i]
+        if a[i]!=0x111820 {paint+=1}
+    }
+    assert paint>500
+}
+
+test "Boulevard painted ranks follow the count line, pockets, works and live coach clearance" {
+    let path=strip_path()
+    let bus=[Coach{sb:true,y:472000,trip:1}]
+    let ys=[0.0f64;6]
+    for lane in 0i32..2 {
+        for rank in 1i32..4 {
+            let car=BoulevardTrip{lane:lane,rank:rank}
+            let k=(lane*3+rank-1).to_u64()
+            for j in 0i32..=1000 {
+                let f=j.to_f64()/1000.0
+                let p=boulevard_point(path,75,f,760.0+20.0*f,462.0+13.0*f,car,0,[],0)
+                if p.x>=770.0 {ys[k]=p.y;break}
+            }
+            let off=boulevard_offset(760.0,472.0,car,0,bus,1)
+            if lane==0 {assert off<=strip_coach_offset()-2.0}
+            else {assert off==boulevard_offset(760.0,472.0,car,0,[],0)}
+        }
+    }
+    assert ys[0]>472.0 && ys[1]-ys[0]>1.3 && ys[2]-ys[1]>1.3
+    assert ys[3]>460.0 && ys[3]-ys[4]>1.3 && ys[4]==ys[5]
+    assert boulevard_fourth(770.0,0)==1.0 && boulevard_fourth(780.0,0)==0.0
+    assert boulevard_fourth(827.0,0)==0.0 && boulevard_fourth(900.0,0)==1.0
+    assert boulevard_fourth(900.0,1)==1.0 && boulevard_fourth(868.0,1)==0.0
+    assert boulevard_fourth(623.0,1)==0.0 && boulevard_fourth(547.0,1)==1.0
+    assert boulevard_fourth(505.0,1)==0.0 && boulevard_fourth(583.0,1)==0.0
+    let car=BoulevardTrip{rank:3}
+    assert boulevard_offset(860.0,538.0,car,0,[],0)>4.8
+    assert boulevard_offset(860.0,538.0,car,1,[],0)==3.55
+    assert boulevard_offset(860.0,538.0,car,2,[],0)==2.25
+}
+
+test "Boulevard small bodies interpolate before projection and respect walkway samples and fades" {
+    let ground=0x111111u32
+    let a=Vec.filled(1280*832,ground)
+    let b=Vec.filled(1280*832,ground)
+    let p=RoadPoint{x:760.0,y:461.0,dx:0.0,dy:1.0}
+    assert boulevard_ink(mut a,p,5000001,12,0,0,256,0)
+    let i=461u64*1280+760
+    assert luma(a[i+1280])>luma(a[i-1280])
+    p.x+=0.25
+    assert boulevard_ink(mut b,p,5000001,12,0,0,256,0)
+    assert a[i]!=b[i] && a[i+1]!=b[i+1]
+    assert a[i+3]==ground && b[i-2]==ground
+    let q=RoadPoint{x:572.0,y:180.0,dx:0.0,dy: -1.0}
+    boulevard_ink(mut a,q,5000001,12,0,256,256,0)
+    boulevard_ink(mut b,q,5000001,12,0,256,0,0)
+    let open=false
+    for y in 177i32..184 {
+        for x in 569i32..576 {
+            let k=(1280*y+x).to_u64()
+            assert b[k]==ground
+            if vehicle_cover(x,y,false) || portal_power(x,y,q)==0 {assert a[k]==ground}
+            else if a[k]!=ground {open=true}
+        }
+    }
+    assert open
+}
+
+test "Boulevard residual honours the dated stagger, hard close and service restart" {
+    let closed=1798776000000i64
+    let back=1798797600000i64
+    let cache=BoulevardCache{}
+    let path=strip_path()
+    // Existing tickets 191877575 and 191877613 cross the added
+    // ranks on their way to the curb. Include their lateral approach.
+    for at in [1798765905267i64,1798766262013] {
+        let waiting=false
+        for i in -20i64..=35 {
+            let t=at+i*250
+            boulevard_book(mut cache,path,t/150000,-1)
+            for car in cache.trips {
+                if car.lane!=0 || car.start>t {continue}
+                let m=boulevard_move(cache.holds,car,t)
+                let d=m.clock-cache.road.gates[1].at.to_i64()
+                assert d<= -7400 || d>=1500
+                if d== -7600 && m.brake==256 {waiting=true}
+            }
+        }
+        assert waiting
+    }
+    for t in [closed-1,closed+150000,back-1,back+150000] {
+        boulevard_book(mut cache,path,t/150000,-1)
+        let running=0i32
+        for car in cache.trips {
+            assert !strip_diversion(vegas_date(car.start),car.id)
+            if car.start<=t && car.finish+cache.road.at[52].to_i64()>t {running+=1}
+        }
+        if t>=back {assert running>0} else {assert running==0}
+    }
+    let log=TrafficHistory{}
+    let blank=BoulevardCache{}
+    let empty=Vec.filled(0,0u32)
+    let sides=Vec.filled(0,0u32)
+    let rows=[Reservation{};1]
+    boulevard_routes(mut empty,closed,0,-1,[],0,true,mut log,mut rows,mut sides,PlateClip{},true,mut blank)
+    assert blank.group== -1 && blank.trips.len()==0
+}
+
+test "Boulevard coach clearance and camera clipping keep the same reservations" {
+    let at=1798507800000i64
+    let path=strip_path()
+    let fleet=[Coach{sb:true,trip:1,y:472000},Coach{sb:false,trip:2,y:472000}]
+    let blank=BoulevardCache{}
+    let held=BoulevardCache{}
+    let probe=Vec.filled(0,0u32)
+    let rows=Vec.filled(14*192,Reservation{})
+    let sides=Vec.filled(0,0u32)
+    let a=TrafficHistory{}
+    let b=TrafficHistory{}
+    boulevard_routes(mut probe,at,0,-1,[],0,false,mut a,mut rows,mut sides,PlateClip{},false,mut blank)
+    boulevard_routes(mut probe,at,0,-1,fleet,2,false,mut b,mut rows,mut sides,PlateClip{},false,mut held)
+    // The actual masks can change visible counts. Coaches never consume
+    // a car booking or generate extra service and return trips.
+    assert a.active==b.active && a.braking==b.braking && a.returning==b.returning
+    assert a.sample_id==b.sample_id && a.sample_previous==b.sample_previous
+    assert blank.trips.len()==held.trips.len() && blank.holds.len()==held.holds.len()
+    for i in 0u64..held.trips.len() {assert blank.trips[i]==held.trips[i]}
+    for i in 0u64..held.holds.len() {assert blank.holds[i]==held.holds[i]}
+    let frame=Vec.filled(1280*832,0x394041u32)
+    let patch=Vec.filled(1280*832,0x394041u32)
+    let cut=PlateClip{left:717,right:846,top:414,bottom:546}
+    boulevard_draw(mut frame,at,0,-1,path,fleet,2,mut a,PlateClip{},mut held)
+    boulevard_draw(mut patch,at,0,-1,path,fleet,2,mut a,cut,mut held)
+    let changed=0i32
+    for y in cut.top..cut.bottom {
+        for x in cut.left..cut.right {
+            let k=(1280*y+x).to_u64()
+            assert frame[k]==patch[k]
+            if frame[k]!=0x394041 {changed+=1}
+        }
+    }
+    assert changed>20
+}

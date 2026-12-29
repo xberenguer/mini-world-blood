@@ -1,0 +1,207 @@
+namespace projector
+
+fn boulevard_taper(t:f64)->f64 {
+    let f=std.f64.clamp(t,0.0,1.0)
+    f*f*(3.0-2.0*f)
+}
+
+// Through ranks only. Dec 26 2026 OSM, © OpenStreetMap contributors
+// (ODbL). At the cut, ways 1362569857 south and 423686459 north also
+// agree with Clark County's four / three June 2022 Flamingo columns.
+// Use the narrower neighbour on untagged northbound links at x612-631.
+// Treat the brief three-wide Sands and Tropicana boxes conservatively.
+// Longitudinal taper distances and rank assignment are estimates.
+fn boulevard_fourth(x:f64,lane:i32)->f64 {
+    if lane==0 {
+        let sands=std.f64.max((581.0-x)/7.0,(x-585.0)/8.0)
+        let flamingo=std.f64.max((774.0-x)/4.0,(x-828.0)/14.0)
+        return boulevard_taper(std.f64.min(std.f64.min(sands,flamingo),(1217.0-x)/14.0))
+    }
+    if x>871.0 {return boulevard_taper(std.f64.min((x-871.0)/14.0,(1210.0-x)/14.0))}
+    let sands=std.f64.max((582.0-x)/7.0,(x-585.0)/8.0)
+    boulevard_taper(std.f64.min(sands,std.f64.min((610.0-x)/9.0,(x-506.0)/7.0)))
+}
+
+// Match the linked car on the northern survey until the whole body
+// clears the seam. Approach any booked driveway on the original normal
+// and at full size before its 5.6 s indicator window.
+fn boulevard_blend(y:f64,branch:i32,elapsed:i32)->i32 {
+    let north=lamp_fade(std.f64.round((y-5.0)*256.0).to_i32(),13*256)
+    if branch<0 {return north}
+    std.num.min(north,lamp_fade(branch-elapsed-5600,4200))
+}
+fn boulevard_inner(mix:i32)->f64 {
+    strip_car_offset()-(strip_car_offset()-0.95)*mix.to_f64()/256.0
+}
+
+// The outer two ranks already have longitudinal zipper reservations.
+// Pull them together around each same-direction Deuce, even a stopped
+// one. Leave the nine-by-three coach and both of its lenses at the curb.
+// Do not change a trip clock or a cache key when a prediction moves.
+fn boulevard_offset(x:f64,y:f64,car:BoulevardTrip,work:i32,buses:[Coach],count:i32)->f64 {
+    let fourth=if car.rank==3 {boulevard_fourth(x,car.lane)} else {0.0}
+    let room=1.0f64
+    if car.lane==0 && work>0 {
+        let zone=boulevard_taper(std.f64.max((840.0-x)/12.0,(x-903.0)/14.0))
+        fourth*=zone
+        if work==2 {room=zone}
+    }
+    let curb=1.0f64
+    for i in 0i32..count {
+        let bus=buses[i.to_u64()]
+        if bus.sb!=(car.lane==0) {continue}
+        let gap=std.f64.abs(y-bus.y.to_f64()/1000.0)
+        if gap<26.0 {curb=std.f64.min(curb,boulevard_taper((gap-9.0)/17.0))}
+    }
+    let near=if y<18.0 {std.f64.max(1.95+0.3*curb,boulevard_inner(boulevard_blend(y,-1,0))+1.0)}
+        else {1.95+0.3*curb}
+    if car.rank==1 {return near}
+    near+room*(1.0+curb*(0.30+1.30*fourth))
+}
+
+// The painted median bows west of the station chain. Locate the
+// Flamingo lane drop on the *painted* outside track so the fourth car
+// still clears the x770 count line separately from the third.
+fn boulevard_point(path:[i32],k:u64,f:f64,x:f64,y:f64,car:BoulevardTrip,work:i32,buses:[Coach],count:i32)->RoadPoint {
+    let p=lane_point(path,k,f,if car.lane==0 {1.0} else {-1.0},0.0,0.0)
+    let station=if car.lane==0 && x>750.0 && x<810.0 {p.x-4.85*p.dy} else {x}
+    let lateral=boulevard_offset(station,y,car,work,buses,count)
+    p.x-=p.dy*lateral
+    p.y+=p.dx*lateral
+    p
+}
+
+fn boulevard_section(times:[i32],at:i32)->u64 {
+    let low=0u64
+    let high=52u64
+    while high>low+1 {
+        let mid=(high+low)/2
+        if at>times[mid] {low=mid} else {high=mid}
+    }
+    low
+}
+
+// Filter a roughly 2 x 0.95 sample vehicle on the original RGB plate.
+// Integrate each oriented edge across a pixel, preserving fractional
+// centres in 1/256 units. A narrow pair of separate lobes keeps opposing
+// head and brake light colours legible without flooding adjacent lanes.
+fn boulevard_ink(mut out:[u32],pos:RoadPoint,id:i32,paint:i32,day:i32,brake:i32,fade:i32,ms:i64)->bool {
+    if fade<=0 || (out.len()>0 && out.len()!=1280*832) {return false}
+    let cx=std.f64.round(pos.x).to_i32()
+    let cy=std.f64.round(pos.y).to_i32()
+    let cover=fleet_near_cover(cx,cy,3)
+    let portal=near_portal(cx,cy,pos)
+    if out.len()==0 && !cover && !portal && cy>=0 && cy<832 {return true}
+    let u=std.f64.round(pos.x*256.0).to_i32()
+    let v=std.f64.round(pos.y*256.0).to_i32()
+    let dx=std.f64.round(pos.dx*256.0).to_i32()
+    let dy=std.f64.round(pos.dy*256.0).to_i32()
+    let model=fleet_model(id,paint)
+    let bike=model.kind==.Bike
+    let half=if bike {176i32} else if model.kind==.Compact {234} else if model.length_factor==4 {272} else {256}
+    let width=if bike {66i32} else {122}
+    let nose=half-28
+    let lights=fleet_lamps(model,paint,std.f64.round(pos.dy*16.0).to_i32(),day,brake)
+    let head=if paint%6==0 {0xe8f1fau32} else {twilight(0xffefd3,0xfff6e4,(paint%257).to_u32())}
+    let rear=rear_glass(brake,day)
+    let roof=car_roof(paint,day)
+    // Only a real linked booking can bring its original pulsing service
+    // bar or custom sill finish. Keep those inside the same deck mask.
+    let linked=id>=100000 && id<130000
+    let service=if linked {service_vehicle(id)} else {0i32}
+    let sill=if linked && day<208 {sill_tint(id,paint)} else {0u32}
+    let bar=if service>0 {
+        let second=if service==1 {0x1655ffu32} else {0xffeace}
+        twilight(second,0xff2332,service_tone(ms,id).to_u32())
+    } else {0u32}
+    let visible=false
+    for y in std.num.max(0,cy-2)..=std.num.min(831,cy+2) {
+        for x in std.num.max(0,cx-2)..=std.num.min(1279,cx+2) {
+            let a=x*256-u
+            let b=y*256-v
+            let across=(b*dx-a*dy)/256
+            if std.i32.abs(across)>=320 {continue}
+            let along=(a*dx+b*dy)/256
+            let side=std.num.max(0,128+width-std.i32.abs(across))
+            let end=std.num.clamp(128+half-std.i32.abs(along),0,256)
+            let body=(side*end+128)/256
+            let front=(along-nose)*(along-nose)+across*across
+            let back=(along+nose)*(along+nose)+across*across
+            if body==0 && front>=102400 && back>=102400 {continue}
+            if cover && vehicle_cover(x,y,false) {continue}
+            let level=if portal {fade*portal_power(x,y,pos)/256} else {fade}
+            if level<=0 {continue}
+            if body*level>=256 {visible=true}
+            if out.len()==0 {
+                if visible {return true}
+                continue
+            }
+            let i=(1280*y+x).to_u64()
+            let c=out[i]
+            if body>0 {
+                let metal=fleet_metal(model,roof,along*35/half,across*19/width,day)
+                if service>0 && std.i32.abs(along)<120 {
+                    metal=twilight(bar,metal,(186-day/6).to_u32())
+                } else if sill!=0 {
+                    metal=plus_light(metal,sill,(208-day)*std.i32.abs(across)/512)
+                }
+                c=twilight(metal,c,(body*level/256).to_u32())
+            }
+            if front<102400 {
+                let beam=(102400-front)*lights.0/(102400+front*2)
+                c=plus_light(c,head,beam*level/256)
+            }
+            if back<102400 {
+                let red=(102400-back)*lights.1/(102400+back*2)
+                let power=red*level/256
+                c=plus_light(twilight(0x492132,c,std.num.min(95,power).to_u32()),rear,power)
+            }
+            out[i]=c
+        }
+    }
+    visible
+}
+
+fn boulevard_draw(mut out:[u32],ms:i64,day:i32,forced:i32,path:[i32],buses:[Coach],count:i32,
+        mut log:TrafficHistory,clip:PlateClip,mut cache:BoulevardCache) {
+    if ms<0 {return}
+    let audit=out.len()==0
+    if !audit && (clip.right<484 || clip.left>1228 || clip.top>812 || clip.bottom<=0) {return}
+    let fade=service_fade(ms,false)
+    boulevard_book(mut cache,path,ms/BOULEVARD_GROUP,forced)
+    let duration=cache.road.at[52]
+    for car in cache.trips {
+        if car.start>ms || ms>=car.finish+duration.to_i64()+10000 {continue}
+        let m=boulevard_motion(cache.holds,cache.road.at,car,ms)
+        let elapsed=m.clock.to_i32()
+        if elapsed<0 || elapsed>=duration {continue}
+        let at=if car.lane==0 {elapsed} else {duration-elapsed}
+        if audit {
+            log.active+=1
+            if m.brake>0 {log.braking+=1}
+            let gate=cache.road.gates[if car.lane==0 {5u64} else {6}]
+            let delta=elapsed-gate.at
+            let box=std.i32.abs(at-cache.road.at[29])<1800
+            if box {log.strip_box+=1}
+            if m.brake>128 && delta<=500 && delta> -24000 {log.strip_line+=1}
+        }
+        let j=boulevard_section(cache.road.at,at)
+        let k=3*j
+        if path[k+2]== -1 {continue}
+        if !audit && (path[k+3]+12<clip.left || path[k]-12>=clip.right ||
+                path[k+4]+12<clip.top || path[k+1]-12>=clip.bottom) {continue}
+        let f=(at-cache.road.at[j]).to_f64()/(cache.road.at[j+1]-cache.road.at[j]).to_f64()
+        let opacity=std.num.clamp(((vehicle_margin(path,k,f)-4.0)*64.0).to_i32(),0,fade)
+        let x=path[k].to_f64()+(path[k+3]-path[k]).to_f64()*f
+        let y=path[k+1].to_f64()+(path[k+4]-path[k+1]).to_f64()*f
+        // Only the booked lane has a linked route above the plate.
+        if y<18.0 {opacity=opacity*boulevard_blend(y,-1,0)/256}
+        if opacity==0 {continue}
+        let work=if car.lane==0 && x>828.0 && x<917.0 {
+            bellagio_notice(car.finish+cache.road.at[32].to_i64()).lanes
+        } else {0i32}
+        let pos=boulevard_point(path,k,f,x,y,car,work,buses,count)
+        let paint=auto_seed(5401,car.id)/100
+        if boulevard_ink(mut out,pos,car.id,paint,day,m.brake,opacity,ms) && audit {log.visible+=1}
+    }
+}

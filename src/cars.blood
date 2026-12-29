@@ -498,6 +498,7 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
     // This key distinguishes route providers, never changing coach
     // counts. A raw snapshot has no authority to clear the curb.
     let site=lane==0 && n==53 && path[17]==11 && gates[1]==36342 && offset==strip_car_offset()
+    let central=lane<2 && n==53 && path[0]==494 && path[1]== -8 && offset==strip_car_offset()
     let veto=site && fashion_cache_veto(ms,curb_reserved)
     let reuse=cache && rows[base].coach_veto==veto && rows[base].batch==newest && rows[base].batch_hour==forced &&
         (!preview || rows[base].north)
@@ -752,13 +753,19 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
         let fade=std.num.clamp(((edge-4.0)*64.0).to_i32(),0,visible)
         if fade==0 {continue}
         let extra=if lane>=2 && lane<=5 {1.4} else {0.0}
-        let pos=lane_point(path,k,f,dir,offset,extra)
+        let compact=if central {
+            boulevard_blend(path[k+1].to_f64()+(path[k+4]-path[k+1]).to_f64()*f,branch,elapsed)
+        } else {0i32}
+        let lateral=if compact>0 {boulevard_inner(compact)} else {offset}
+        let pos=lane_point(path,k,f,dir,lateral,extra)
         if curb {pos=fashion_approach(pos,elapsed-branch)}
         if pair!=0 {pos=flamingo_pair_pose(pos,at-times[10])}
         pos.under=lane>=12
         pos.freeway=motorway
         if buf.len()==0 {
-            if fleet_visible(pos,trip.paint,trip.id) {visible_trip(mut log,trip,lane)}
+            let seen=if compact==256 {boulevard_ink(mut buf,pos,trip.id,trip.paint,day,braking,fade,ms)}
+                else {fleet_visible(pos,trip.paint,trip.id)}
+            if seen {visible_trip(mut log,trip,lane)}
             continue
         }
         // Cull paint only after dispatch, braking and following order.
@@ -766,7 +773,8 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
         // fractional centres. The two side strips still paint independently.
         if pos.x>(clip.left-9).to_f64() && pos.x<std.num.min(1288,clip.right+9).to_f64() &&
                 pos.y>(clip.top-9).to_f64() && pos.y<(clip.bottom+9).to_f64() {
-            street_car(mut buf,ms,day,trip,pos,braking,fade)
+            if compact>0 {boulevard_ink(mut buf,pos,trip.id,trip.paint,day,braking,fade*compact/256,ms)}
+            if compact<256 {street_car(mut buf,ms,day,trip,pos,braking,fade*(256-compact)/256)}
         }
         if sides.len()==199*832 && (pos.x<8.0 || pos.x>=1272.0) {
             street_car(mut sides,ms,day,trip,pos,braking,fade)
@@ -799,8 +807,8 @@ fn cars(mut buf:[u32],ms:i64,light:i32,hour:i32) {
     let log=TrafficHistory{}
     calendar_traffic(mut buf,ms,light,hour,vegas_date(ms),mut log)
 }
-// Separate the double-decker and car paths by a full 3.3 source pixels.
-// The median keeps opposing traffic the same distance apart.
+// Registered offsets for the northern handoff, driveway turns and buses.
+// Compact through traffic eases inward after the seam (boulevard_inner).
 fn freeway_offset(lane:i32)->f64 {if lane<4 {5.1} else {1.8}}
 fn strip_car_offset()->f64 {1.65}
 fn strip_coach_offset()->f64 {4.95}
@@ -836,6 +844,10 @@ fn street_routes(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:i32
     clipped_routes(mut buf,ms,light,hour,buses,count,closed,mut log,mut rows,mut sides,PlateClip{},false)
 }
 fn clipped_routes(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:i32,closed:bool,mut log:TrafficHistory,mut rows:[Reservation],mut sides:[u32],clip:PlateClip,detour:bool) {
+    let blank=BoulevardCache{}
+    boulevard_routes(mut buf,ms,light,hour,buses,count,closed,mut log,mut rows,mut sides,clip,detour,mut blank)
+}
+fn boulevard_routes(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:i32,closed:bool,mut log:TrafficHistory,mut rows:[Reservation],mut sides:[u32],clip:PlateClip,detour:bool,mut extra:BoulevardCache) {
     let day=std.num.clamp(light,0,256)
     // Tests can vary only demand at a fixed instant. Live traffic always
     // uses the local time of the original dispatch, even for return legs.
@@ -848,11 +860,16 @@ fn clipped_routes(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:i3
         // A raw fleet never certifies one, even on its empty frames.
         // Keep every supplied coach and the independent date guard.
         let reserved= !detour || count!=0
+        boulevard_draw(mut buf,ms,day,forced,strip,buses,count,mut log,clip,mut extra)
         clipped_batch(mut buf,ms,day,forced,strip,0,strip_car_offset(),mut log,mut rows,mut sides,false,clip,reserved)
         clipped_lane(mut buf,ms,day,forced,strip,1,strip_car_offset(),mut log,mut rows,mut sides,clip)
         let cross=sands_path()
         for lane in 12i32..14 {clipped_lane(mut buf,ms,day,forced,cross,lane,2.0,mut log,mut rows,mut sides,clip)}
-        for i in 0i32..count {draw_coach(mut buf,buses[i.to_u64()],strip,day)}
+        // A history probe can carry the fleet for clearance and vetoes
+        // without a plate on which to paint the actual coach bodies.
+        if buf.len()==1280*832 {
+            for i in 0i32..count {draw_coach(mut buf,buses[i.to_u64()],strip,day)}
+        }
     }
     let freeway=freeway_path()
     for lane in 2i32..6 {
