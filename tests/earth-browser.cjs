@@ -7,9 +7,11 @@ const {createServer} = require('node:http');
 const {dirname,join} = require('node:path');
 const {pathToFileURL} = require('node:url');
 const {chromium} = require('playwright');
+const {fixture} = require('./earth-gfs.cjs');
 const file = process.argv[2], html = readFileSync(file,'utf8');
 const archives = [...html.matchAll(/data-archive="([a-f0-9]{64})"/g)].map(m => m[1]+'.gz');
 const hosted = archives.length>0;
+const script = html.match(/data-worker="([a-f0-9]*)"/)[1]+'.js';
 const weather = html.includes('data-size="2076616"');
 let url = pathToFileURL(file).href;
 const seen = new Set();
@@ -18,10 +20,10 @@ async function serve() {
   const app = createServer((req,res) => {
     const folder = '/earth/', name = req.url.slice(folder.length);
     if (req.method !== 'GET' || !req.url.startsWith(folder) ||
-        (name && (!archives.includes(name) || name===block))) return res.writeHead(404).end();
+        (name && ((!archives.includes(name) && name!==script) || name===block))) return res.writeHead(404).end();
     const stream = createReadStream(name ? join(dirname(file),name) : file);
     stream.on('error',()=>res.destroy());
-    res.setHeader('Content-Type',name ? 'application/gzip' : 'text/html; charset=utf-8');
+    res.setHeader('Content-Type',name===script ? 'application/javascript' : name ? 'application/gzip' : 'text/html; charset=utf-8');
     if (name) {
       seen.add(name);
       // Exercise both pre-decoded and ordinary gzip responses.
@@ -72,7 +74,29 @@ function ray(view,x,y) {
 async function test(browser) {
   const errors = [];
   const ctx = await browser.newContext({viewport:{width:1280,height:832},offline:!hosted,hasTouch:true});
+  // Intercept every NOAA call in the browser test. The real provider is
+  // never contacted by the automated checks, even during the opt-in path.
+  const provider='https://noaa-gfs-bdp-pds.s3.amazonaws.com/';
+  const remote=[];
+  let opted=false,damage=false;
+  await ctx.route(provider+'**',async route=>{
+    const req=route.request(), path=req.url().slice(provider.length);
+    const m=/^gfs\.(\d{8})\/(\d{2})\/atmos\/gfs\.t\2z\.pgrb2\.0p25\.f(\d{3})(\.idx)?$/.exec(path);
+    if (!opted || !m || req.method()!=='GET') {
+      errors.push('Unexpected weather request');
+      return route.abort();
+    }
+    const h=req.headers();
+    if (h.cookie || h.authorization || h.referer) errors.push('Unexpected request headers');
+    const {index,b}=fixture(m[1]+m[2],Number(m[3]));
+    const headers={'Access-Control-Allow-Origin':'*','Last-Modified':new Date(Date.now()-3600000).toUTCString()};
+    remote.push(path);
+    if (m[4]) return route.fulfill({headers,status:200,body:index});
+    if (h.range!=='bytes=5000-5216') errors.push('Unexpected GFS range');
+    return route.fulfill({headers,status:damage ? 200 : 206,body:b});
+  });
   ctx.on('request',req => {
+    if (opted && req.url().startsWith(provider)) return;
     if (/^https?:/.test(req.url()) && !(hosted && req.url().startsWith(url))) errors.push('external request');
   });
   const open = async fragment => {
@@ -168,6 +192,38 @@ async function test(browser) {
   for (const [width,height] of [[320,560],[390,844],[571,480],[844,390],[980,680],[1280,800]]) {
     await p.setViewportSize({width,height});
     assert(await fit(),'Layout at '+width+'×'+height);
+  }
+  assert.equal(await p.isVisible('#current'),hosted);
+  assert.equal(seen.has(script),false);
+  assert.equal(remote.length,0);
+  if (hosted) {
+    opted=true;
+    const snapshot=await change(p,()=>p.click('#current'));
+    assert.equal(snapshot.weather,'2');
+    assert.equal(snapshot.lon,chosen.lon);
+    assert.match(await p.textContent('#source'),/GFS model/);
+    assert(seen.has(script));
+    assert.equal(remote.length,2);
+    const before=await digest(p);
+    damage=true;
+    await p.click('#current');
+    await p.waitForFunction(()=>document.querySelector('#source').textContent.includes('NOAA unavailable'));
+    assert.equal(remote.length,4);
+    assert.equal(await digest(p),before);
+    opted=false;
+    await p.focus('#canvas');
+    assert.equal((await change(p,()=>p.keyboard.press(']'))).weather,'0');
+    assert.equal((await change(p,()=>p.keyboard.press('['))).weather,'2');
+    assert.equal(await digest(p),before);
+    await p.reload();
+    const again=await settle(p);
+    assert.equal(again.weather,'0');
+    assert.equal(again.ms,snapshot.ms);
+    assert.equal(remote.length,4);
+    if (weather) {
+      await change(p,()=>p.selectOption('#archive',epoch));
+      assert.equal((await state(p)).weather,'1');
+    }
   }
   await p.click('#about');
   assert(await p.isVisible('#info'));

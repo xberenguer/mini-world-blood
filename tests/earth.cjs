@@ -22,6 +22,16 @@ assert.equal(files[0].href,undefined);
 assert.equal(requests.size,files[1].href ? files.length-1 : 0);
 assert(html.includes(requests.size ? "connect-src 'self'" : "connect-src 'none'"));
 assert(!html.includes('__EARTH_'));
+const script = html.match(/data-worker="([a-f0-9]*)"/)[1];
+if (requests.size) {
+  assert.match(script,/^[0-9a-f]{64}$/);
+  const src = fs.readFileSync(path.join(path.dirname(file),script+'.js'));
+  assert.equal(crypto.createHash('sha256').update(src).digest('hex'),script);
+  assert.deepEqual(src,fs.readFileSync(path.join(__dirname,'../web/earth/gfs.js')));
+} else {
+  assert.equal(script,'');
+  assert(!html.includes('amazonaws.com'));
+}
 assert.equal(html.match(/<script id="host" type="text\/plain">([\s\S]*?)<\/script>/)[1],
   fs.readFileSync(path.join(__dirname,'../web/earth/worker.js'),'utf8'));
 globalThis.fetch = async (url,opts) => {
@@ -92,6 +102,18 @@ async function frame(commands,ms=storm,weather=true,draft=false) {
   const moved = await frame([[2,780000,400000,730000,438000,9300000]]);
   const reopened = await frame([[1,moved.lat,moved.lon,moved.alt,0,0]]);
   assert.equal(moved.sha,reopened.sha);
+  const {cycleAt,packet}=require('./earth-gfs.cjs');
+  const request=1798546589, run=cycleAt(request);
+  const model=packet(new Uint8Array(1038240).fill(65),run,request,run.valid);
+  const recent=(ms,data)=>ask({kind:'view',ms,weather:2,model:data,draft:false,commands:[]},'frame');
+  const sample=await recent(request*1000,model);
+  assert.equal(sample.weather,2);
+  assert(ascii(sample.bytes)>1000);
+  assert.equal((await recent(request*1000-1)).weather,-1);
+  assert.equal((await recent((run.valid+3600)*1000)).weather,-1);
+  model[64]^=1;
+  assert.equal((await recent(request*1000,model)).weather,-1);
+  assert.equal((await frame([orbit])).sha,first.sha);
   await ask({kind:'view',ms:storm,weather:true,draft:false,commands:Array(33).fill(orbit)},'error');
   console.log('Earth worker, public survey, replay, camera and printable glyphs passed.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

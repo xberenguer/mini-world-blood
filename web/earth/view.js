@@ -19,12 +19,76 @@ const bundled = document.querySelectorAll('script[data-size]').length === 5;
 let stamp = clamp(Date.now(),first,last), altitude = places.home[2], weather = true;
 let observed = false, ready = false, busy = false, dirty = false, draft = false;
 let worker, context, settle, pending, frame = 0, commands = [];
+// Only this explicit click can launch the separate network worker. It gets
+// the word "now", with no page URL, camera, chosen date or local inputs.
+const forecastScript = $('current').dataset.worker;
+const canDownload = hosted && /^[0-9a-f]{64}$/.test(forecastScript);
+let downloader, deadline, model;
+function inForecast(ms) {
+  return !!model && ms>=model.request*1000 && ms<(model.valid+3600)*1000;
+}
+function stopDownload() {
+  downloader?.terminate();
+  downloader = undefined;
+  clearTimeout(deadline);
+  $('current').disabled = false;
+  $('current').textContent = 'NOAA now · ~1 MB';
+}
+function loadCurrent() {
+  if (!canDownload || downloader) return;
+  $('current').disabled = true;
+  $('current').textContent = 'Loading NOAA…';
+  const unavailable = () => {
+    stopDownload();
+    $('source').textContent = 'NOAA unavailable · view unchanged';
+  };
+  try {
+    const url = new URL('./'+forecastScript+'.js',location.href);
+    downloader = new Worker(url,{credentials:'omit'});
+    deadline = setTimeout(unavailable,20000);
+    downloader.onerror = unavailable;
+    downloader.onmessage = ({data}) => {
+      const now = Date.now();
+      if (data?.kind!=='model' || !(data.data instanceof Uint8Array) || data.data.length!==1038308 ||
+          ![data.request,data.cycle,data.valid,data.arrival].every(Number.isSafeInteger) ||
+          data.request*1000>now || now-data.request*1000>30000 || Math.floor(now/3600000)!==data.valid/3600) {
+        return unavailable();
+      }
+      stopDownload();
+      model = data;
+      weather = true;
+      setTime(model.request*1000);
+    };
+    downloader.postMessage('now');
+  } catch {unavailable();}
+}
+$('current').onclick = loadCurrent;
+function sourceNote(f) {
+  const source = $('source');
+  source.title = '';
+  if (f.weather<0) {
+    model = undefined;
+    controls();
+    source.textContent = 'GFS model unavailable';
+  } else if (f.weather===2) {
+    const utc = seconds=>new Date(1000*seconds).toISOString().slice(0,16).replace('T',' ')+' UTC';
+    source.textContent = 'GFS model · '+utc(model.valid);
+    source.title = 'Cycle '+utc(model.cycle)+' · Published '+utc(model.arrival);
+  } else if (inForecast(f.ms) || (observed && epochs.includes(f.ms))) {
+    source.textContent = !weather ? 'Clouds off' : !f.weather ? 'Below the cloud layer' :
+      'GFS model · GOES-18 where observed';
+  } else {
+    source.textContent = !observed && bundled ? 'Cloud archive unavailable' : 'No observations at this time';
+  }
+}
+
 function replay() {
   const m = /^#view=(\d{13}),(-?\d{1,8}),(-?\d{1,9}),(\d{1,8})(?:,([01]))?$/.exec(location.hash);
   if (!m) return false;
   const [ms,lat,lon,alt] = m.slice(1,5).map(Number);
   if (ms<first || ms>last || Math.abs(lat)>90000000 || Math.abs(lon)>180000000 ||
       alt<50 || alt>15600000) return false;
+  if (downloader) stopDownload();
   stamp = ms;
   weather = m[5] !== '0';
   const view = [lat,lon,alt];
@@ -39,14 +103,17 @@ function controls() {
   $('clock').value = date.slice(11,16);
   const archived = observed && epochs.includes(stamp);
   $('archive').value = archived ? String(stamp) : '';
-  $('clouds').disabled = !archived;
-  $('clouds').setAttribute('aria-pressed',String(archived && weather));
+  const available = archived || inForecast(stamp);
+  $('clouds').hidden = !observed && !model;
+  $('clouds').disabled = !available;
+  $('clouds').setAttribute('aria-pressed',String(available && weather));
   $('scale').textContent = altitude < 1000 ? Math.round(altitude)+' m' :
     (altitude/1000).toLocaleString('en-US',{maximumFractionDigits:altitude<10000 ? 1 : 0})+' km';
   $('in').disabled = altitude<=50;
   $('out').disabled = altitude>=15600000;
 }
 function setTime(ms) {
+  if (downloader) stopDownload();
   if (Number.isFinite(ms)) stamp = clamp(ms,first,last);
   controls();
   request(false);
@@ -102,7 +169,11 @@ function pump() {
     const batch = commands.splice(0,32);
     dirty = commands.length>0;
     busy = true;
-    worker.postMessage({kind:'view',ms:stamp,weather,draft:draft || dirty,commands:batch});
+    const mode = !weather ? 0 : inForecast(stamp) ? 2 : 1;
+    const packet = mode===2 ? model.data : undefined;
+    worker.postMessage({kind:'view',ms:stamp,weather:mode,model:packet,draft:draft || dirty,
+      commands:batch},packet ? [packet.buffer] : []);
+    if (packet) model.data = undefined;
   });
 }
 function request(moving) {
@@ -117,7 +188,9 @@ function receive({data:f}) {
   if (f.kind === 'ready') {
     ready = true;
     observed = f.weather;
-    document.querySelector('.compare').hidden = $('weatherInfo').hidden = !observed;
+    document.querySelector('.compare').hidden = !observed && !canDownload;
+    $('weatherInfo').hidden = $('archive').hidden = !observed;
+    $('current').hidden = $('modelInfo').hidden = !canDownload;
     controls();
     return pump();
   }
@@ -131,9 +204,7 @@ function receive({data:f}) {
   if (f.draft || dirty) return pump();
   const angle = (v,a,b) => (Math.abs(v)/1e6).toFixed(3)+'° '+(v<0 ? b : a);
   $('location').textContent = angle(f.lat,'N','S')+'   '+angle(f.lon,'E','W');
-  $('source').textContent = !observed && bundled ? 'Cloud archive unavailable' :
-    !observed || !epochs.includes(f.ms) ? 'No observations at this time' :
-    !weather ? 'Clouds off' : !f.weather ? 'Below the cloud layer' : 'GFS model · GOES-18 where observed';
+  sourceNote(f);
   links(f);
   const fragment = '#view='+[f.ms,f.lat,f.lon,f.alt,+weather].join(',');
   if (location.hash !== fragment) history.replaceState(null,'',fragment);

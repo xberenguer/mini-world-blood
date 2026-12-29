@@ -96,19 +96,27 @@ def assemble(wasm, maps, target, *, online=False, weather=False):
         if html.count("connect-src 'none'") != 1:
             raise ValueError("Invalid offline policy")
         html = html.replace("connect-src 'none'", "connect-src 'self'")
+        html = html.replace("worker-src blob:", "worker-src blob: 'self'")
     with TemporaryDirectory(dir=target.parent) as tmp:
         folder = Path(tmp)
+        # Only the hosted page can launch the separate opt-in NOAA worker.
+        # Neither the page nor the projection worker may fetch outside the site.
+        forecast = ""
+        if online:
+            src = (BASE / "gfs.js").read_bytes()
+            forecast = digest(src)
+            (folder / (forecast + ".js")).write_bytes(src)
         layers = [payload(code)]
         for pin in (EARTH,) + (EARTH_WEATHER if weather else ()):
             layers.append(payload(survey(maps, pin), folder if online else None, earth=pin == EARTH))
-        for mark, value in [("__EARTH_INPUTS__", "\n".join(layers)), ("__EARTH_WORKER__", script("worker.js")),
+        for mark, value in [("__EARTH_CURRENT__", forecast), ("__EARTH_INPUTS__", "\n".join(layers)), ("__EARTH_WORKER__", script("worker.js")),
                             ("__EARTH_VIEW__", script("view.js"))]:
             if html.count(mark) != 1:
                 raise ValueError(f"Unexpected template marker {mark}")
             html = html.replace(mark, value)
         page = folder / "page"
         page.write_text(html, encoding="utf-8")
-        outputs = [(p, target.parent / p.name) for p in sorted(folder.glob("*.gz"))] + [(page, target)]
+        outputs = [(p, target.parent / p.name) for p in sorted(folder.iterdir()) if p != page] + [(page, target)]
         for _, destination in outputs:
             if destination.exists() or destination.is_symlink():
                 raise FileExistsError(destination)

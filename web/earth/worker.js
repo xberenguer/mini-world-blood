@@ -5,10 +5,11 @@ const sizes = [0,58321092,2076616,123016,1966344];
 let wasm, stack, layers, current, display, started, stopped = false;
 const env = {
   earth_web_read(part, pointer, length) {
-    const bytes = layers[part];
+    const bytes = part===4 ? current?.model : layers[part];
     if (!bytes || length !== bytes.length) return 0;
     new Uint8Array(wasm.memory.buffer,pointer,length).set(bytes);
-    layers[part] = null;
+    if (part===4) current.model = null;
+    else layers[part] = null;
     return 1;
   },
   earth_web_step(pointer, length) {
@@ -18,10 +19,10 @@ const env = {
     }
     wasm.asyncify_stop_rewind();
     if (length !== 197 || !current) return 0;
-    const {ms,weather,draft,commands} = current;
+    const {ms,weather,draft,commands,model} = current;
     if (commands.length > 32 || commands.some(c => c.length !== 6)) return 0;
     new Int32Array(wasm.memory.buffer,pointer,length).set([
-      Math.floor(ms/86400000),ms%86400000,+weather,+draft,commands.length,...commands.flat()
+      Math.floor(ms/86400000),ms%86400000,+weather|(model ? 4 : 0),+draft,commands.length,...commands.flat()
     ]);
     return 1;
   },
