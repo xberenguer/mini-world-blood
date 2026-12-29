@@ -1,0 +1,118 @@
+namespace projector
+
+// Four MRMS quadrants. Compare each individual tap to a full rendering
+// at that one rate, including long wind-slanted drops crossing the axes.
+test "Regional rain keeps each projected column at its own rate through a pan" {
+    let ms=1693704740000i64
+    let scan=RegionScan{at:ms,mask:5}
+    let now=RegionNow{}
+    let wind=RegionWind{}
+    let bg=0x4b5158u32
+    let g=Vec.filled(1280*832,bg)
+    let uniform=Vec.filled(1280*832,bg)
+    let held=Vec.filled(1280*832,bg)
+    let grid=Vec.filled(16*384*8,0u8)
+    let rates=[720i32,110,0,65534]
+    for j in 0u64..16 {
+        for i in 0u64..16 {
+            let k=(j*384+i)*8
+            let r=rates[i/8+2*(j/8)]
+            grid[k]=(r&255).to_u8()
+            grid[k+1]=(r>>8).to_u8()
+            grid[k+3]=if i<8 {100u8} else {0u8}
+            grid[k+7]=if i<8 {101u8} else {5u8}
+        }
+    }
+    for (pan,zoom,t) in [( -0.5f64,3.5f64,ms),(0.5,3.5,ms),(0.5,0.435,ms+95),( -0.5,14.0,ms+175)] {
+        let v=LaView{east:328000.0+pan,north:4024000.0+pan,zoom:zoom}
+        let base=RegionAir{sky:Conditions{interpolated:true,at:t,east:if t==ms {2300} else { -2300}}}
+        let wx=region_combine(base,region_echo(grid,scan,v.east,v.north),scan)
+        for k in 0u64..g.len() {g[k]=bg}
+        region_streaks(mut g,v,wx,t,now,wind,grid,scan)
+        if t==ms {
+            let delta=0i32
+            for k in 0u64..g.len() {
+                if held[k]!=g[k] {delta+=1}
+                held[k]=g[k]
+            }
+            if pan<0.0 {assert delta>10000}
+            else {assert delta>0 && delta<1000}
+        }
+        for rate in rates {
+            let air=region_combine(base,RegionReturn{rate:rate},scan)
+            for k in 0u64..uniform.len() {uniform[k]=bg}
+            region_streaks(mut uniform,v,air,t,now,wind,[],RegionScan{})
+            let changed=0i32
+            for k in 0u64..g.len() {
+                if g[k]==bg && uniform[k]==bg {continue}
+                let p=la_ground(v,(k%1280).to_f64(),(k/1280).to_f64())
+                if region_echo(grid,scan,p.x,p.y).rate!=rate {continue}
+                assert g[k]==uniform[k]
+                if g[k]!=bg {changed+=1}
+            }
+            if rate==0 {assert changed==0}
+            if rate>0 && zoom>=1.5 {assert changed>50}
+        }
+    }
+}
+
+test "Regional rain distinguishes holes and dry cells under a local mix of rain and snow" {
+    let t=1707170160000i64
+    let scan=RegionScan{at:t,mask:1}
+    let grid=Vec.filled(40*384*8,0u8)
+    // Four km beyond LAS, outside the direct station override. Keep
+    // the west half missing and the east half measured at zero.
+    for j in 37u64..40 {
+        for i in 350u64..352 {grid[(j*384+i)*8+7]=1}
+    }
+    let v=LaView{east:670000.0,north:3993484.0,zoom:3.5}
+    let now=RegionNow{count:1}
+    let site=region_index("LAS")
+    now.rows[site]=RegionReport{rain:128,snow:128,at:t,knots:21,direction:95}
+    let wind=region_wind(now)
+    let wet=region_local(now,wind,grid,scan,v.east-1.0,v.north)
+    let dry=region_local(now,wind,grid,scan,v.east,v.north)
+    assert wet.observed.rate<0 && wet.snow==128 && wet.sky.wet==128
+    assert dry.observed.rate==0 && dry.snow==0 && dry.sky.wet==0
+    let bg=0x4b5158u32
+    let g=Vec.filled(1280*832,bg)
+    let ref=Vec.filled(1280*832,bg)
+    region_streaks(mut g,v,dry,t,now,wind,grid,scan)
+    region_streaks(mut ref,v,wet,t,now,wind,[],RegionScan{})
+    let count=0i32
+    for k in 0u64..g.len() {
+        if g[k]==bg && ref[k]==bg {continue}
+        let p=la_ground(v,(k%1280).to_f64(),(k/1280).to_f64())
+        if p.x<670000.0 {
+            assert g[k]==ref[k]
+            if g[k]!=bg {count+=1}
+        } else {assert g[k]==bg}
+    }
+    assert count>1000
+    let empty=RegionNow{}
+    let fallback=region_fall(v,dry,empty,grid,scan)
+    assert fallback.wet==0 && fallback.snow==0
+    let inactive=region_fall(v,wet,now,grid,RegionScan{})
+    assert !inactive.mixed && inactive.wet==128 && inactive.snow==128
+}
+
+test "Regional rain bounds the visible sequence even at the highest radar rate" {
+    let f=RegionFall{wet:256,snow:256,weight:256}
+    assert region_opacity(f,0,1199,46)==46
+    assert region_opacity(f,1,1581,100)==100 && region_opacity(f,1,1582,100)==0
+    assert region_opacity(f,2,1899,120)==120 && region_opacity(f,2,1900,120)==0
+    let v=LaView{east:328500.0,north:4024500.0,zoom:14.0}
+    let air=RegionAir{sky:Conditions{at:1,wet:256,interpolated:true},observed:RegionReturn{rate:65534}}
+    let b=Vec.filled(8*384*8,0u8)
+    let k=(7u64*384+8)*8
+    b[k]=254
+    b[k+1]=255
+    b[k+7]=1
+    let q=region_fall(v,air,RegionNow{},b,RegionScan{at:1,mask:1})
+    assert !q.mixed && q.wet==256
+    let g=Vec.filled(1280*832,0u32)
+    let ground=v
+    ground.zoom=0.32
+    region_streaks(mut g,ground,air,1,RegionNow{},RegionWind{},b,RegionScan{at:1,mask:1})
+    for pixel in g {assert pixel==0}
+}
