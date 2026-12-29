@@ -1,0 +1,142 @@
+namespace projector
+
+// Two adjacent half-rows cover one row of native samples. Columns
+// and levels are encoded without the production pack generator.
+priv fn i15_mock_decks(ox:i32,oy:i32,columns:[i32],levels:[i32])->Vec<u8> {
+    let n=columns.len()
+    let raw=Vec.filled(I15_DECK_START+8*n,0u8)
+    let start=(4*oy+16).to_u64()
+    for y in start+1..=9728u64 {
+        let words=if y==start+1 {n} else {2*n}
+        std.bytes.store_u32_le_slice(mut raw,4*y,words.to_u32())
+    }
+    for i in 0u64..n {
+        let left=(4*(ox+2688)+2*columns[i]).to_u32()
+        let word=left|((left+2)<<15)|((levels[i]-1).to_u32()<<30)
+        for row in 0u64..2 {
+            std.bytes.store_u32_le_slice(mut raw,I15_DECK_START+4*(n*row+i),word)
+        }
+    }
+    raw
+}
+
+priv fn i15_mock_sample(c:I15DeckCache,x:i32,y:i32,w:i32)->i32 {
+    let it=i15_deck_walk(c.rows,x,y,0,1)
+    if it.next!=0 {return w}
+    i15_deck_weight(mut it,c.rows,w)
+}
+
+test "I15 deck registration rejects overlaps, out-of-sheet runs and the illustrated plate" {
+    assert I15_DECK_FILE==193984
+    let raw=i15_mock_decks(800,1300,[32i32],[1i32])
+    assert i15_deck_rows(raw) && !i15_deck_header(raw)
+    assert !i15_deck_rows(raw[..raw.len()-1])
+    let overlap=i15_mock_decks(800,1300,[32i32,32],[1i32,2])
+    let outside=i15_mock_decks(2100,1300,[1600i32],[1i32])
+    let plate=i15_mock_decks(800,900,[32i32],[1i32])
+    assert !i15_deck_rows(overlap) && !i15_deck_rows(outside) && !i15_deck_rows(plate)
+    std.bytes.store_u32_le_slice(mut raw,4,3)
+    assert !i15_deck_rows(raw)
+    assert !i15_deck_sources(no_extension(),raw)
+    let empty=Vec.filled(I15_DECK_FILE,0u8)
+    assert !i15_deck_header(empty)
+}
+
+test "I15 deck shifts an open slab east, west, north and south with no wall or self-cast" {
+    let raw=i15_mock_decks(800,1300,[32i32],[1i32])
+    let cache=I15DeckCache{}
+    for delta in [(3i32,0i32),(-3,0),(0,3),(0,-3)] {
+        let ray=MapPin{x:delta.0.to_f64()/PORTAL_RISE,y:delta.1.to_f64()/PORTAL_RISE}
+        i15_deck_update(mut cache,raw,800,1300,ray)
+        assert i15_deck_matches(cache,800,1300)
+        assert cache.rows.len()==I15_DECK_ROWS+1
+        assert i15_mock_sample(cache,32+delta.0,8+delta.1,0)==255
+        assert i15_mock_sample(cache,32,8,0)==0
+        assert i15_mock_sample(cache,32+delta.0/3,8+delta.1/3,0)==0
+        i15_deck_update(mut cache,raw,801,1299,ray)
+        assert !i15_deck_matches(cache,800,1300)
+        assert i15_mock_sample(cache,30+delta.0,10+delta.1,0)==255
+    }
+    i15_deck_update(mut cache,raw,800,1300,MapPin{})
+    assert cache.rows.len()==I15_DECK_ROWS
+    i15_deck_update(mut cache,raw[..10],800,1300,MapPin{})
+    assert cache.rows.len()==0
+}
+
+test "I15 deck shares the single horizon maximum at partial coverage and at signed joins" {
+    for ox in [-WEST_SUN_W,0i32] {
+        // Outside the crop, on the previous sheet.
+        let raw=i15_mock_decks(ox,250,[-1i32],[1i32])
+        assert i15_deck_rows(raw)
+        let ray=MapPin{x:1.25/PORTAL_RISE}
+        let cache=I15DeckCache{}
+        i15_deck_update(mut cache,raw,ox,250,ray)
+        assert i15_mock_sample(cache,0,8,14)==191
+        assert i15_mock_sample(cache,1,8,0)==64
+        assert i15_mock_sample(cache,0,8,200)==200
+        assert i15_mock_sample(cache,1,8,255)==255
+        let row=i15_deck_walk(cache.rows,-2,8,2,7)
+        assert row.next==2
+        assert i15_deck_weight(mut row,cache.rows,191)==191 && row.next==3
+        assert i15_deck_weight(mut row,cache.rows,144)==144 && row.next>=7
+        let old=I15DeckCache{}
+        i15_deck_swap(mut old,mut cache)
+        assert cache.rows.len()==0 && i15_mock_sample(old,1,8,0)==64
+        i15_deck_update(mut cache,raw,ox-1,250,ray)
+        assert i15_mock_sample(cache,2,8,0)==191 && i15_mock_sample(cache,3,8,0)==64
+    }
+    let a=i15_slide(I15DeckRay{x: -640,y: -1},1)
+    assert a.x== -3 && a.fx==128 && a.y== -1 && a.fy==255
+}
+
+test "I15 deck levels land on lower roads and never cast from an unverified raised surface" {
+    let raw=i15_mock_decks(800,1300,[30i32,32,34,38],[3i32,2,1,4])
+    assert i15_deck_rows(raw)
+    let cache=I15DeckCache{}
+    i15_deck_update(mut cache,raw,800,1300,MapPin{x:2.0/PORTAL_RISE})
+    // All three would reach column 36 at ground height. A level 3
+    // shadow also lands on 2 at 32 and on 1 at 34.
+    assert cache.rows.len()==I15_DECK_ROWS+3
+    for x in [32i32,34,36] {assert i15_mock_sample(cache,x,8,0)==255}
+    for x in [30i32,31,33,35,38,40,46] {assert i15_mock_sample(cache,x,8,0)==0}
+    i15_deck_update(mut cache,raw,800,1300,MapPin{x:4.0/PORTAL_RISE})
+    assert i15_mock_sample(cache,38,8,0)==0 && i15_mock_sample(cache,42,8,0)==255
+    assert i15_mock_sample(cache,54,8,0)==0
+}
+
+test "I15 deck sample lookup checks each channel, restores twilight and keeps adjoining paint" {
+    assert i15_deck_channel(0x109778,0x109777,0x119980)
+    assert !i15_deck_channel(0x109a78,0x109777,0x119980)
+    assert !i15_deck_channel(0x1000000,0,0xffffff)
+    let raw=Vec.filled(I15_DECK_FILE,0u8)
+    let n=((955-NORTH_TOP)*VALLEY_W+1044-NORTH_LEFT).to_u32()
+    let before=0x39353eu32
+    let dark=0x24222cu32
+    let after=0x9d8d85u32
+    let night=0x767d90u32
+    let taps=[n,before,dark,after,after,night,night]
+    for i in 0u64..7 {std.bytes.store_u32_le_slice(mut raw,I15_PROOF+4*i,taps[i])}
+    for j in 1u64..I15_DECK_POINTS {std.bytes.store_u32_le_slice(mut raw,I15_PROOF+28*j,n+30+j.to_u32())}
+    std.bytes.store_u32_le_slice(mut raw,I15_PAINT,after)
+    std.bytes.store_u32_le_slice(mut raw,I15_PAINT+4,night)
+    assert i15_deck_pair(raw,0,before,dark)
+    assert !i15_deck_pair(raw,0,before,dark+1) && !i15_deck_pair(raw,0,before+1,dark)
+    assert !i15_deck_pair(raw,I15_DECK_POINTS,before,dark)
+    assert !i15_deck_header(raw)
+    for level in [0i32,1,23000,65536] {
+        let sky=sky_bands(level)
+        let row=[before;3]
+        i15_deck_paint(mut row,1043,955,sky,raw)
+        assert row[0]==before && row[2]==before
+        assert row[1]==sun_pixel(after,night_exposure(night),sky)
+        if level==0 {assert row[1]==night_exposure(night)}
+        if level==65536 {assert row[1]==after}
+        let cut=[before]
+        i15_deck_paint(mut cut,1044,955,sky,raw)
+        assert row[1]==cut[0]
+        i15_deck_paint(mut cut,1044,955,sky,raw[..I15_PAINT])
+        assert row[1]==cut[0]
+    }
+    std.bytes.store_u32_le_slice(mut raw,I15_PAINT,after+1)
+    assert !i15_deck_pair(raw,0,before,dark)
+}

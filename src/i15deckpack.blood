@@ -1,0 +1,118 @@
+namespace projector
+
+// DKS1 is an optional companion to the neutral December edition. The
+// first six fingerprints are the same as CNP1. Pin the exact geometry
+// and the whole source list, including the measured color intervals.
+// Only replacement RGB comes from the independent no-deposit bake.
+const I15_DECK_POINTS:u64=2036
+const I15_PROOF:u64=64+I15_DECK_BYTES
+const I15_PAINT:u64=I15_PROOF+28*I15_DECK_POINTS
+const I15_DECK_FILE:u64=I15_PAINT+8*I15_DECK_POINTS+4
+const I15_PROOF_CRC:u32=0xa6ce5816
+
+fn i15_deck_channel(c:u32,low:u32,high:u32)->bool {
+    if c>0xffffff {return false}
+    for s in [0u32,8,16] {
+        let v=(c>>s)&255
+        if v<((low>>s)&255) || v>((high>>s)&255) {return false}
+    }
+    true
+}
+
+fn i15_deck_header(raw:[u8])->bool {
+    if raw.len()!=I15_DECK_FILE {return false}
+    let words=[0x31534b44u32,1798320081,557152606,3635120216,1956967931,2186164117,
+               2338484650,2745241252,I15_DECK_BYTES.to_u32(),I15_DECK_CRC,
+               2025,11,I15_PROOF_CRC,0,0,0]
+    for i in 0u64..16 {if std.bytes.load_u32_le(raw,4*i)!=words[i] {return false}}
+    std.bytes.load_u32_le(raw,I15_DECK_FILE-4)==std.hash.crc32c(raw[..I15_DECK_FILE-4]) &&
+        std.hash.crc32c(raw[64..I15_PROOF])==I15_DECK_CRC &&
+        std.hash.crc32c(raw[I15_PROOF..I15_PAINT])==I15_PROOF_CRC &&
+        i15_deck_rows(raw[64..I15_PROOF])
+}
+
+fn i15_deck_pair(raw:[u8],j:u64,day:u32,night:u32)->bool {
+    if raw.len()!=I15_DECK_FILE || j>=I15_DECK_POINTS {return false}
+    let p=I15_PROOF+28*j
+    if day!=std.bytes.load_u32_le(raw,p+4) || night!=std.bytes.load_u32_le(raw,p+8) {return false}
+    let a=std.bytes.load_u32_le(raw,I15_PAINT+8*j)
+    let b=std.bytes.load_u32_le(raw,I15_PAINT+8*j+4)
+    if j>=2025 && (a==day || b==0) {return false}
+    i15_deck_channel(a,std.bytes.load_u32_le(raw,p+12),std.bytes.load_u32_le(raw,p+16)) &&
+        i15_deck_channel(b,std.bytes.load_u32_le(raw,p+20),std.bytes.load_u32_le(raw,p+24))
+}
+
+// Check the decoded survey too. No matching SUN1 repair touches these
+// taps. Keep all of them in their original registration for later joins.
+fn i15_deck_sources(map:South,raw:[u8])->bool {
+    if raw.len()!=I15_DECK_FILE || map.survey_time!=1798320081 || !summerlin_ready(map) ||
+        map.light.len()!=SOUTH_SIZE || map.dark.len()!=SOUTH_SIZE || !i15_valid(map.route) {return false}
+    let .Some(sun)=map.solar.data else {return false}
+    let .Some(v)=map.valley else {return false}
+    if sun.len()!=SOLAR_BASE || !solar_grid_matches(sun,map.survey_time) ||
+        std.bytes.load_u32_le(sun,8)!=557152606 || std.bytes.load_u32_le(sun,12)!=3635120216 ||
+        std.bytes.load_u32_le(sun,16)!=1956967931 || v.bytes.len()!=VALLEY_DRIVE_FILE ||
+        std.bytes.load_u64_le(v.bytes,24)!=map.survey_time {return false}
+    let marks=i15_cactus_marks()
+    let prev=0u32
+    for j in 0u64..I15_DECK_POINTS {
+        let n=std.bytes.load_u32_le(raw,I15_PROOF+28*j)
+        if n<=prev || n>=5760*4864 {return false}
+        prev=n
+        let x=n.to_i32()%VALLEY_W+NORTH_LEFT
+        let y=n.to_i32()/VALLEY_W+NORTH_TOP
+        if j<2025 {
+            if y<911 || y>1470 || x<977 || x>1765 {return false}
+            let k=(MAP_W*y+x-MAP_LEFT).to_u64()
+            if !i15_deck_pair(raw,j,map.light[k],map.dark[k]) {return false}
+        } else {
+            let pin=marks[j-2025]
+            if x!=pin.0 || y!=pin.1 {return false}
+            let row=VALLEY_FILE-4+4*(1664+y-MAP_H).to_u64()
+            if std.bytes.load_u32_le(v.bytes,row)!=pin.2 || !i15_cactus_open(x,y,pin.2) {return false}
+            let k=32+3*(VALLEY_BAND+((y-MAP_H)*VALLEY_W+x-NORTH_LEFT).to_u64())
+            if !i15_deck_pair(raw,j,std.bytes.load_u32_le(v.bytes,k)&0xffffff,
+                    std.bytes.load_u32_le(v.bytes,k+3*VALLEY_SIZE)&0xffffff) {return false}
+        }
+    }
+    true
+}
+
+// The native caller supplies the complete six-file canopy registration.
+// A missing, partial or stale edition never enables either half of DKS1.
+fn i15_deck_load(map:South,registered:bool)->Option<Vec<u8>> needs {std.sys.Fs,std.sys.Stdio} {
+    if !registered {return .None}
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("i15sun.bin",I15_DECK_FILE)?}
+        catch {std.sys.IoError {..}=>return .None}
+    let raw=bytes.view_of()
+    if !i15_deck_header(raw) || !i15_deck_sources(map,raw) {
+        std.sys.Stdio.eprintln("Ignoring damaged or mismatched i15sun.bin")
+        return .None
+    }
+    std.sys.Stdio.eprintln("Solar relief - registered highway deck receivers")
+    .Some(std.bytes.Bytes.into_vec(move bytes))
+}
+
+// Only on a freshly exposed span, after seasonal paint and before
+// shading. Reconstruct the no-deposit exposure even at midnight.
+fn i15_deck_paint(mut dst:[u32],x:i32,y:i32,sky:SkyBands,raw:[u8]) {
+    if raw.len()!=I15_DECK_FILE || dst.len()==0 {return}
+    let stop=x+dst.len().to_i32()
+    if !(y>=911 && y<=1470 && x<=1765 && stop>977) &&
+       !(y>=3134 && y<=3146 && x<=4069 && stop>4052) {return}
+    let start=(y-NORTH_TOP)*VALLEY_W+x-NORTH_LEFT
+    let end=start+dst.len().to_i32()
+    let lo=0u64
+    let hi=I15_DECK_POINTS
+    while lo<hi {
+        let mid=(lo+hi)/2
+        if std.bytes.load_u32_le(raw,I15_PROOF+28*mid).to_i32()<start {lo=mid+1} else {hi=mid}
+    }
+    for j in lo..I15_DECK_POINTS {
+        let at=std.bytes.load_u32_le(raw,I15_PROOF+28*j).to_i32()
+        if at>=end {break}
+        let day=std.bytes.load_u32_le(raw,I15_PAINT+8*j)
+        let night=std.bytes.load_u32_le(raw,I15_PAINT+8*j+4)
+        dst[(at-start).to_u64()]=sun_pixel(day,night_exposure(night),sky)
+    }
+}
