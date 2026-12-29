@@ -225,19 +225,21 @@ test "Mountain sequences are time bounded, camera exact and cropped in native di
 }
 
 fn mojave_args(args:[str])->Option<MojaveView> {
-    if (args.len()!=5 && args.len()!=6) || (args[0]!="--mojave-view" && args[0]!="--mojave-weather") ||
-            (args.len()==6 && args[5]!="--route") {return .None}
+    if args.len()<5 || args.len()>8 || (args[0]!="--mojave-view" && args[0]!="--mojave-weather") ||
+            (args.len()==6 && args[5]!="--route" && args[5]!="--roads") ||
+            (args.len()>6 && (args[5]!="--path" || view_integer(args[6],1,MOJAVE_CHOICES.to_i64()) is .None)) ||
+            (args.len()==8 && view_integer(args[7],0,2000000) is .None) {return .None}
     let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return .None}
     let .Some(east)=view_integer(args[2],320000,704000) else {return .None}
     let .Some(north)=view_integer(args[3],3712000,4032000) else {return .None}
     let .Some(scale)=view_integer(args[4],25,300) else {return .None}
     .Some(mojave_camera(MojaveView{ms:ms,east:east.to_i32(),north:north.to_i32(),
-        scale:scale.to_i32(),route:args.len()==6}))
+        scale:scale.to_i32(),route:args.len()>=7 || (args.len()==6 && args[5]=="--route")}))
 }
 
 fn mojave_proof(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     let .Some(q)=mojave_args(args) else {
-        std.sys.Stdio.eprintln("Use --mojave-view or --mojave-weather TIMEMS EAST NORTH SCALE [--route] · UTM zone 11N · metres per sample 25..300")
+        std.sys.Stdio.eprintln("Use --mojave-view or --mojave-weather TIMEMS EAST NORTH SCALE [--route | --roads | --path ID [METRES]] · UTM zone 11N · metres per sample 25..300")
         return 1
     }
     let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("mojave.bin",MOJAVE_FILE)?}
@@ -255,14 +257,39 @@ fn mojave_proof(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
         std.sys.Stdio.eprintln("Invalid mojave-relief.bin or mismatched Mojave survey")
         return 3
     }
+    let roads=args.len()>6 || (args.len()==6 && args[5]=="--roads")
+    let network=if roads {la_read("mojave-network.bin",MOJAVE_MAP_BYTES+1)} else {Vec.filled(0,0u8)}
+    if roads && !mojave_map_valid(network) {
+        std.sys.Stdio.eprintln("Need the verified mojave-network.bin road survey")
+        return 3
+    }
+    let path=MojavePath{}
+    if args.len()>=7 {
+        let .Some(id)=view_integer(args[6],1,MOJAVE_CHOICES.to_i64()) else {return 1}
+        path=mojave_itinerary(network,id.to_i32())
+        if path.vertices.len()<2 {return 3}
+        if args.len()==8 {
+            let .Some(m)=view_integer(args[7],0,2000000) else {return 1}
+            let (east,north)=mojave_network_at(network,path.vertices,m.to_f64())
+            if east==0 {return 3}
+            q.east=east
+            q.north=north
+            q=mojave_camera(q)
+        }
+        let length=std.f64.round(path.metres).to_i64()
+        std.sys.Stdio.eprintln("Mojave map path ${id} · ${length} m · ${path.vertices.len()} vertices · undirected")
+    }
     let atlas=mojave_atlas(move detail)
     let drawn=false
     if args[0]=="--mojave-weather" {
         let book=region_book()
         let scans=la_read("regional-skies.bin",REGION_MAX_SCANS*REGION_SCAN_BYTES)
         if !region_files(mut book,scans,q.ms) {return 6}
-        drawn=mojave_weather_frame(mut atlas,data,q,region_now(book,q.ms),scans,region_scan_at(scans,q.ms))
-    } else {drawn=mojave_frame(mut atlas,data,q)}
+        drawn=mojave_region_frame(mut atlas,data,q,region_now(book,q.ms),scans,region_scan_at(scans,q.ms),
+            network,path.vertices,roads)
+    } else {
+        drawn=mojave_region_frame(mut atlas,data,q,RegionNow{},[],RegionScan{},network,path.vertices,roads)
+    }
     if !drawn || !ascii_frame(atlas.pixels) {
         std.sys.Stdio.eprintln("Could not verify all 121,856 ASCII cells")
         return 4
