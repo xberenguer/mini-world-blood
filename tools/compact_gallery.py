@@ -9,9 +9,9 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 
-# Finer search helps large, detailed city crops. The night frames and
-# small animations rarely benefit. Never transcode an animation here.
-MINIMUM = 1_600_000
+# Include full views of darker streets and aerials as well as midday
+# shots. Avoid a second encode of thumbnails and leave GIFs intact.
+MINIMUM = 600_000
 
 
 def frame(file, ffmpeg):
