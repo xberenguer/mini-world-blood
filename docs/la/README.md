@@ -1,7 +1,7 @@
 # Explore Los Angeles
 
 [Explore Los Angeles in your browser](https://xberenguer.github.io/mini-world-blood/la/)
-or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/la-region-20261229/Los-Angeles.html)
+or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/la-neighborhoods-20261229/Los-Angeles.html)
 and open it in a recent desktop browser. The file works offline. No install,
 account or local artwork is needed. Start at City Hall at 2 PM Pacific on
 December 27, 2026. **Live** returns to the current time in Los Angeles.
@@ -17,8 +17,11 @@ December 27, 2026. **Live** returns to the current time in Los Angeles.
 | [Grand Park](GRANDPARK.md) | Try a weekday lunch, the autumn exhibition or the two lawns on New Year’s Eve. |
 | City Hall countdown | In Dated replays, start six seconds before 2027. Lights move over the visible walls while the crowd faces City Hall. |
 | [Financial District](https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1057000,-265000,2350) | Compare the light piers on U.S. Bank Tower with the red granite on the two Wells Fargo Center towers. |
+| [Holiday Ice](PEACOCKPLACE.md) | Visit the winter market on December 27. Advance a day and the stalls close while skating continues. |
 | [Union Station](UNIONSTATION.md) | Choose **A Line crossing** under Dated replays. Watch two trains arrive, board and depart. |
-| [USC](https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-3937000,-3430000,4100) | Follow the campus south to the Coliseum. Its bowl has measured tiers. Individual stands and the playing surface still need work. |
+| [USC](https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-3937000,-3430000,4100) | Follow the campus south to the Coliseum. Choose [Coliseum game day](COLISEUM.md) to see the stands fill, then compare a quiet afternoon. |
+| [West of Downtown](BASINBUILDINGS.md) | Look for the courtyards between rows of houses. Zoom out to follow the blocks across the city. |
+| [I-10 and I-405 at night](../../tools/terrain/LA_REGIONAL_TRAFFIC.md) | Watch the two streams of headlights through the interchange. |
 | Bunker Hill | Compare morning and afternoon shadows. The sun follows the selected date and time. |
 
 Drag or use the arrow keys. A click recentres the view. Use the wheel,
@@ -33,8 +36,13 @@ Center and South Park to Exposition Park. They contain [36,058 building outlines
 [688.917 km of carriageways and 15,695 selected lights](../../tools/terrain/LA_ROADS.md)
 and [10,515,625 two-metre land-cover cells](COVER.md). Outside the detailed districts,
 [regional terrain and 883,534 road segments](BASIN.md) cover 12,288 km².
-Individual buildings beyond these districts and continuous street detail
-along the drive to Las Vegas are in progress.
+Two [County surveys](BASINBUILDINGS.md) add 2,641,552 building records
+outside those districts. Zoom in to see each outline, wall and moving
+shadow. Some suburbs extend beyond the County survey. Other gaps
+include buildings too small to draw or built after the survey.
+[Freeway traffic](../../tools/terrain/LA_REGIONAL_TRAFFIC.md) follows
+30 paths across 1,044.54 km of roadway. The clock and published counts
+influence flow. There is no live vehicle tracking.
 The [globe and the Mojave](../world/README.md) have separate views in this edition.
 
 Measured locations and estimated behaviour play different roles. Vehicle
@@ -73,9 +81,9 @@ No wallpaper or image derived from one is in the release.
 
 ## Native reproduction
 
-For fixed-frame tests, download the [twelve public numeric layers](https://github.com/xberenguer/mini-world-blood/releases/download/la-region-20261229/la-survey.zip)
+For fixed-frame tests, download the [fifteen public numeric layers](https://github.com/xberenguer/mini-world-blood/releases/download/la-neighborhoods-20261229/la-survey.zip)
 and keep the [source notices](SOURCES.md) alongside them. Use the
-[release source](https://github.com/xberenguer/mini-world-blood/tree/la-region-20261229).
+[release source](https://github.com/xberenguer/mini-world-blood/tree/la-neighborhoods-20261229).
 From the repository root, with Blood and the normal platform dependencies
 installed, put the files in a fresh directory outside your checkout.
 
@@ -117,7 +125,7 @@ is a folder of native PPM hashes, one per line in `atlas-NAME.sha` for
 the views in [the browser test](../../web/la/check.cjs). The optional
 `LA_PERSONAL` directory enables a separate local-only file test.
 
-Tests matched 31 public frames byte for byte across macOS,
+Tests matched 49 public frames byte for byte across macOS,
 Linux and Chromium. The offline browser tests cover animation, fixed
 time, live time, winter and summer conversion, pause, four-way drag,
 click, zoom, resize and restart. See [credits](SOURCES.md) for the

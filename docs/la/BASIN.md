@@ -12,11 +12,13 @@ stays still until you move it.
 | --- | --- | --- |
 | [Regional ground](../../src/laregion.blood) | Santa Monica Bay to the San Gabriels | 12 million sites at 32 m with a 128 m overview |
 | [Regional roads](../../tools/terrain/LA_REGIONAL_ROADS.md) | The interchanges crossing the basin | 883,534 segments in 768 spatial tiles |
+| [Regional buildings](BASINBUILDINGS.md) | West of Downtown to Santa Monica, the Valley and Long Beach | 2,641,552 County records, filtered by visible size |
+| [Freeway traffic](../../tools/terrain/LA_REGIONAL_TRAFFIC.md) | I-10 and I-405 at night | 15 pairs of carriageways, 1,044.54 km |
 | [Central streets](../../tools/terrain/LA_ROADS.md) | Civic Center, Echo Park and South Park | Detailed lanes, bridge levels and selected lamps |
 | [Local roofs](BUILDINGS.md) | Financial District through Exposition Park | 36,058 outlines, including 1,988 additional roof tiers |
 
 In the outer area you can see measured surface variation, the shore,
-roads and the approximate location of development. A neighborhood visible
+roads, rows of homes and industrial roofs. A neighborhood visible
 from afar can still lack individual buildings, traffic or signs. At the
 coast, water color is an estimate based on distance to shore. There is
 no live description of shipping or water depth.

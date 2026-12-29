@@ -1,9 +1,9 @@
 # Los Angeles survey credits
 
-Keep these credits with the twelve public numeric layers in this edition. This
+Keep these credits with the fifteen public numeric layers in this edition. This
 is an independent simulation. Source organizations do not endorse it.
 For the data definitions and reproduction steps, see the
-[Los Angeles guide](https://github.com/xberenguer/mini-world-blood/tree/la-region-20261229/docs/la).
+[Los Angeles guide](https://github.com/xberenguer/mini-world-blood/tree/la-neighborhoods-20261229/docs/la).
 
 ## Roads and streetlights
 
@@ -12,11 +12,11 @@ contributors](https://www.openstreetmap.org/copyright) distributed under
 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Changes
 include clipping, simplification, lane and surface classification and
 transformation to local UTM offsets. The database is available in full
-in [la-survey.zip](https://github.com/xberenguer/mini-world-blood/releases/download/la-region-20261229/la-survey.zip).
+in [la-survey.zip](https://github.com/xberenguer/mini-world-blood/releases/download/la-neighborhoods-20261229/la-survey.zip).
 Road and Echo Park outlines and selected building material tags use
 OpenStreetMap. Lamp positions and
 families come from the [City of Los Angeles Bureau of Street Lighting](https://maps.lacity.org/lahub/rest/services/Bureau_of_Street_Lighting/MapServer/0).
-Simulated US 101 traffic uses [Caltrans Traffic Census](https://dot.ca.gov/programs/traffic-operations/census) reference counts.
+Simulated US 101 and regional freeway traffic use [Caltrans Traffic Census](https://dot.ca.gov/programs/traffic-operations/census) reference counts. The regional routes use 2024 annual average daily and peak-hour volumes. The vehicles, routes between counting points, lights and time profiles are modelled.
 
 The separate regional road file uses the [U.S. Census Bureau 2026
 TIGER/Line All Roads](https://www2.census.gov/geo/tiger/TIGER2026/ROADS/)
@@ -40,7 +40,8 @@ display priorities are added.
   California, May 6, 2024 for the detailed districts, May through September
   2024 for the regional ground. Public domain. Ground samples are two-metre
   classifications. A per-tier estimate supplies a roof color and confidence
-  where interior samples agree. The original photography is excluded.
+  where interior samples agree. Outside the central districts, a separate
+  estimate uses interior samples from the 32 m grid on large roofs. The original photography is excluded.
 
 ## Regional background
 

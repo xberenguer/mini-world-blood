@@ -21,6 +21,9 @@ PINS = (
     ("la-roofs.bin", 152248, "228116ecf5ccb895a1f7d9eb68669b73ca444b37517a7792c16f36a180fa8070"),
     ("la-basin.bin", 58372868, "6c2a34c7708be956132daeac0200a31249ce3a7603b6d7b9bf8c877c64f57baa"),
     ("la-regional-roads.bin", 5319704, "1737d176752c3f37b7a3ea4947d5d44d993255d6c5e6f4fb016a769f2ede11b7"),
+    ("la-basin-buildings.bin", 65594942, "7dc0e38f9715d8de343730ef7771c2e93704f22ef3dabac79057ad9452f279ea"),
+    ("la-basin-ring.bin", 23873988, "ce5f7cf9d67391f6b239fd789f81d1bb9d20ddf609fe60c8b6851c4b7294cbc0"),
+    ("la-regional-traffic.bin", 40656, "43aa93f9563d23cb532a41b8ee84deafdb3e579c7c653282fa41773297799bcb"),
 )
 
 
