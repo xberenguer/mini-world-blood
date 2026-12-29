@@ -26,6 +26,34 @@ The clip advances from 3 PM to 8 AM in 15-minute steps. The link opens the scene
 
 The lighting follows the Las Vegas clock and solar direction. Clouds soften the shadows. A roof casts no solar shadow at night. Window activity follows a simulated schedule, independent of real residents.
 
+## A line of ducklings at Aliante
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1781397720000,-10144,-7194"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-aliante.webp?v=28a1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-aliante.gif?v=28a1" alt="A gold line of ducks and two faint blue ripples cross the larger pool in the center of a green North Las Vegas park." width="690"></picture></a>
+
+[Watch the crossing](https://xberenguer.github.io/mini-world-blood/#view=1781397720000,-10144,-7194) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-aliante-view.webp?v=28a1) · 9× speed · June 13, 2026 · 5:42 PM PDT
+
+From **Mountains & Lake Mead → Highlands Gardens Park**, move the camera up about three quarters of a screen and slightly left. Find the dark pond in the middle of the frame. A duck leaves the left bank, then five ducklings follow the bend. At this scale they merge into a tiny moving line. Compare [a lone adult in December](https://xberenguer.github.io/mini-world-blood/#view=1798390974000,-10144,-7194) and [the quiet pond in June](https://xberenguer.github.io/mini-world-blood/#view=1781397846000,-10144,-7194).
+
+[North Las Vegas](https://www.cityofnorthlasvegas.com/Home/Components/FacilityDirectory/FacilityDirectory/73/777) lists the artificial lake and waterfall at Aliante Nature Discovery Park. [Vegas Family Guide](https://vegasfamilyevents.com/aliante-nature-discovery-park-dinosaur-park/) reports ducks there. The [Nevada Department of Wildlife](https://www.ndow.org/blog/living-with-waterfowl/) describes year-round waterfowl and spring nesting. The birds here are simulated.
+
+<details>
+<summary>How the ducks cross the water</summary>
+
+The [model](../src/valleyaliante.blood) draws one adult or a pair throughout the year. From April 15 through June 30, some crossings instead have three to five young behind one adult. A 12-minute window can have one crossing or none. The model favors cooler hours in May through September and fades the birds in rain or storms. It shows them only in daylight after 6 AM.
+
+The birds travel about 38 meters in 90 seconds. Each follows the turn 7.1 seconds after the one ahead. [Research on formation swimming](https://doi.org/10.1017/jfm.2021.820) informed the single file and speed. The dates, counts, route and spacing are illustrative. No local nesting dates or counts were available in the sources checked December 28, 2026.
+
+The route stays inside the larger pool of [Aliante Park Pond](https://www.openstreetmap.org/way/545580051) in the December 26 map, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0. Recheck the route after a shoreline change. On a [prepared map](VALLEYWORK.md#download-prepared-data), capture the crossing or its 54-second mark.
+
+```sh
+./projector --mountain-sequence 1781397720000 -10144 -7194 141 900 1165 755 230 154
+./projector --mountain-proof 1781397774000 -10144 -7194
+```
+
+The [tests](../src/valleyaliantetests.blood) cover the full year, both directions, all turns and the edges of the water. In a Mac replay, the birds and wakes changed seven cells at 54 seconds. At 126 seconds the full frame matched the earlier build. Changing any one of the 128 water samples in a test copy suppressed the crossing.
+
+</details>
+
 ## East along Warm Springs
 
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,15104,-4416"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-warm-springs.webp?v=28n1" alt="An older Henderson street grid meets curving subdivisions above a green park." width="840"></a>
@@ -48,7 +76,35 @@ Between College Drive and Horizon Drive, the two directions of I‑11 follow sep
 
 [NDOT station 0030912](https://gis.dot.nv.gov/agsphs/rest/services/TRINA_Stations/FeatureServer/0/query?where=Name%3D%270030912%27&outFields=Name%2CLOCATION_D%2CAADT_2025&returnGeometry=false&f=json) lists 76,000 vehicles per day in its 2025 annual field. The [directional report](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0030912.pdf) gives a more precise road figure of 76,229. We use the station field for the annual target and the report’s May 12–19, 2025 counts to distribute the traffic by hour and direction.
 
-The [Blood model](../src/valleycollege.blood) joins the two parts of Monday, averages Monday through Thursday and keeps separate Friday, Saturday and Sunday profiles. The resulting week has 532,000 simulated passages. Three lanes in each direction share the flow. Speeds, spacing and lane assignment are estimates. The next view follows one of these cars off the freeway.
+The [Blood model](../src/valleycollege.blood) joins the two parts of Monday, averages Monday through Thursday and keeps separate Friday, Saturday and Sunday profiles. The resulting week has 532,000 simulated passages. Three lanes in each direction share the flow. Speeds, spacing and lane assignment are estimates. [Follow one car off the freeway](#take-exit-20) or stop at the park.
+
+### A pass on the grass
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798392120000,16640,-1344"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-vista-pass.webp?v=28p1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-vista-pass.gif?v=28p1" alt="Two red shirts and two cyan shirts move across the grass to the left of the blue court. A pale speck travels from right to left." width="690"></picture></a>
+
+[Watch the throw](https://xberenguer.github.io/mini-world-blood/#view=1798392120000,16640,-1344) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-vista-pass-view.webp?v=28p1) · Normal speed · Dec 27, 2026 · 9:22 AM PST
+
+Choose **Mountains & Lake Mead → McCullough Vista Park**. Find the blue basketball court just right of center. On the grass to its left, a red shirt drops back and throws ahead of the other red shirt. A cyan defender closes the gap after the catch. Follow the receiver back for the handoff. Compare [a June morning](https://xberenguer.github.io/mini-world-blood/#view=1781362685400,16640,-1344) with [the same field after the December game](https://xberenguer.github.io/mini-world-blood/#view=1798392660000,16640,-1344).
+
+[Henderson](https://www.cityofhenderson.com/Home/Components/FacilityDirectory/FacilityDirectory/255/) lists multipurpose fields at 990 Greenway Road and park hours of 6 AM to 10 PM. The [Review-Journal](https://www.reviewjournal.com/local/local-las-vegas/henderson-opens-mccullough-vista-park-photos/) documented four people playing football here on opening day, June 13, 2015. The teams, visits and plays in this scene are fictional.
+
+<details>
+<summary>When the game appears and how to replay it</summary>
+
+The [Blood simulation](../src/valleyvista.blood) gives weekends a 24% chance of a game and weekdays 7%. It picks one 12-minute visit at most, starting at least 45 minutes after sunrise and ending at least 40 minutes before sunset. May through September starts fall between 7:10 and 8:25 AM, informed by [Clark County's heat guidance](https://www.clarkcountynv.gov/government/departments/fire/heat-safety). Other months favor weekend mornings and weekday afternoons. The valley rain and storm effects fade the players out. The 2026 model schedules 51 visits before weather.
+
+The [grass outline](https://www.openstreetmap.org/way/567194688) in the December 26, 2026 map sets the field axis. The players stay at least five meters inside that outline, clear of the [court](https://www.openstreetmap.org/way/567194685). Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0. The city listing we checked on December 28, 2026 gave a 2025 target for turf conversion without marking its footprint. Check the field again when a revised plan or map becomes available.
+
+On a [prepared map](VALLEYWORK.md#download-prepared-data), capture a play or the instant halfway through the two-second throw.
+
+```sh
+./projector --mountain-sequence 1798392120000 16640 -1344 141 100 1445 769 230 154
+./projector --mountain-proof 1798392125400 16640 -1344
+```
+
+The [checks](../src/valleyvistatests.blood) cover all 75 routes, catches on both sides of a terrain boundary, cloud cover, shadows and crops. On one Mac, 63 views matched on repeat and fresh redraw, including one-pixel pans. Replacing one byte at a time in the two terrain sections stopped play in all 48 trials. The mid-throw crop differed from the previous build in 14 cells. At 9:31 AM the full views matched.
+
+</details>
 
 ## Take Exit 20
 

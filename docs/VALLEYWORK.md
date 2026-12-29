@@ -246,3 +246,24 @@ passed a second check of its compressed and decoded hashes after publication.
 Next, separate missing structures on the older map from partially built
 blocks in the expansion. Check outlines against existing roof samples,
 curbs, trees, lights and dated imagery before adding any new roofs.
+
+### Two parks and a crossing
+
+The [McCullough Vista Park pass and Aliante crossing](OUTERHOMES.md) and
+the [Cheyenne and Commerce queues](REGIONALTRAFFIC.md#cheyenne-avenue-at-commerce-street)
+share the clock, streets and ASCII renderer. The play, ducklings and signal
+timing are simulations. Each guide links to an active moment and gives
+the source and limits of the model.
+
+At `b2bef85`, macOS passed 1,851 guarded tests and Linux ARM64 passed
+1,846. Both checked 430 printable ASCII frames. The Mac, Linux and the
+locally staged WebAssembly worker returned the same bytes in all 24 full
+frames, including clock reversals, pans, active and quiet scenes and the
+city center. The worker repeated each frame and returned to live time.
+All nine gallery outputs and 31 archived files passed the cell audit.
+The signed Mac window presented 96 updates in 1.624 seconds across four
+backing sizes. One submission interval exceeded 25 ms. These short runs
+don't establish sustained frame rate.
+
+Next, check how signals farther along each route respond to changed queue
+spacing. Keep the same arrivals and test weekday and weekend traffic.

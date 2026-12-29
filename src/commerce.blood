@@ -1,0 +1,73 @@
+namespace projector
+
+// North Commerce Street at West Cheyenne Avenue, North Las Vegas.
+// The pinned VFO1 routes have three separate through lanes on Cheyenne
+// and one stream per direction on Commerce. Keep all eight queues.
+const CHEYENNE_WEST:i64=1929898790
+const CHEYENNE_EAST:i64=368772867
+const COMMERCE_SOUTH:i64=667465203
+const COMMERCE_NORTH:i64=1059050053
+
+// Historical amber times from NTSB HWY22FH004, technical report table 1.
+// Model one 95 s cycle. Offset the green toward the upstream platoons.
+// The spaces between through greens include clearance and turn time.
+// No turn counts or controller sequence are available in this model.
+const COMMERCE_BIAS:i64=78000
+const CHEYENNE_GREEN:i64=45000
+const CHEYENNE_AMBER:i64=4700
+const COMMERCE_OPEN:i64=59200
+const COMMERCE_GREEN:i64=20600
+const COMMERCE_AMBER:i64=3600
+
+// After the intersection the pack brings these streams back to one
+// slot. Once a lane rolls over, a later ticket in an adjacent lane must
+// not try to use the old green. It would be held *inside* the crossing
+// by the preceding ticket at the merge. Keep headways independent.
+fn cheyenne_cycle(mut previous:[i64],lane:u64)->i64 {
+    let release=previous[lane]
+    let green=release-(release+COMMERCE_BIAS)%95000
+    let minimum=green+2000-1900
+    for i in 0u64..3 {previous[i]=std.num.max(previous[i],minimum)}
+    green+CHEYENNE_GREEN-1000
+}
+
+// Express each through movement in the same clock as rim_discharge.
+// Stop taking tickets 1 s before amber. Resume 2 s after green so the
+// acceleration ramp and the driver advance fit within the green.
+fn commerce_gate(route:i64,signal:i64,mark:i64)->RimGate {
+    if (route==CHEYENNE_WEST && signal==644319721) ||
+            (route==CHEYENNE_EAST && signal==1490366981) {
+        return RimGate{offset:(mark+COMMERCE_BIAS+1000-CHEYENNE_GREEN)%95000,
+            red:95000-CHEYENNE_GREEN+3000}
+    }
+    if (route==COMMERCE_SOUTH && signal==503277863) ||
+            (route==COMMERCE_NORTH && signal==97054385) {
+        return RimGate{offset:(mark+COMMERCE_BIAS+96000-COMMERCE_OPEN-COMMERCE_GREEN)%95000,
+            red:95000-COMMERCE_GREEN+3000}
+    }
+    RimGate{}
+}
+
+fn commerce_hue(ms:i64,main:bool)->u32 {
+    let t=(ms+COMMERCE_BIAS)%95000
+    let open=if main {0i64} else {COMMERCE_OPEN}
+    let close=open+if main {CHEYENNE_GREEN} else {COMMERCE_GREEN}
+    let amber=if main {CHEYENNE_AMBER} else {COMMERCE_AMBER}
+    if t>=open && t<close {0x44ffad}
+    else if t>=close && t<close+amber {0xffbf30}
+    else {0xff3231}
+}
+
+// One far-side through indicator per direction. Approximate the right
+// curb from each exit chord, before interpolation and the ASCII fit.
+fn commerce_lamps(mut out:[u32],v:RimView,bits:[u8]) {
+    if v.x> -1502 || v.y> -2227 || v.x+1280< -1523 || v.y+832< -2242 {return}
+    let pan=Pan{x:v.x*2,y:v.y*2}
+    let main=commerce_hue(v.phase,true)
+    let side=commerce_hue(v.phase,false)
+    for lamp in [( -1520.02f64, -2235.07f64,main),( -1504.99, -2233.39,main),
+            ( -1510.21, -2229.98,side),( -1513.13, -2238.52,side)] {
+        let p=RoadPoint{x:lamp.0,y:lamp.1,dx:0.0,dy:0.0}
+        road_fleet_lamp(mut out,pan,p,lamp.2,396-v.day/3,bits,false)
+    }
+}

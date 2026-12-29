@@ -36,12 +36,44 @@ Use the current traffic supplement and the two-page hourly report above. The [of
 python3 -B tools/check_anthem.py "$city/mountain-traffic.bin" "$hourly_pdf"
 blood test --release --guard -k Anthem
 ./projector --ascii-check
-./projector --mountain-sequence 1798594166884 13568 5824 96 1000 940 646 470 357
+./projector --mountain-sequence 1798594166884 13568 5824 96 1000 940 643 470 357
 ```
 
 The macOS release passed the 430-frame ASCII survey and the 96-frame cycle. A cold render matched the crop at frame 46 byte for byte. Repeating the original camera and clock after other views restored the full frame. Complete cells in the overlap agreed after a 10 by 14 pixel pan.
 
 A separate release probe sampled the four route clocks every 100 ms for one hour starting at the sequence time. It counted a crossing from the upstream hold line to the far carriageway centerline, or from the first mapped point on the driveway exit. Both axes occupied those intervals in 4,469 of 36,000 samples at `e83ae53` and zero after the change. These observations describe simulated overlap only. Across five paired runs, the median process CPU time for those four route calculations rose from 26 to 48 µs per sample on one Mac. This excludes drawing, display and the rest of the city.
+
+</details>
+
+## Cheyenne Avenue at Commerce Street
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798592430000,-4304,-5300"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-commerce.webp?v=29b"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-commerce.gif?v=29b" alt="Cheyenne traffic clears in several lanes before cars on Commerce cross the intersection." width="705"></picture></a>
+
+[Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-commerce-view.webp?v=29b) · One modeled cycle at 12× speed. Select the clip to replay at normal speed.
+
+[Wait on Commerce](https://xberenguer.github.io/mini-world-blood/#view=1798592420000,-4304,-5300) · [Cross Cheyenne](https://xberenguer.github.io/mini-world-blood/#view=1798592430000,-4304,-5300) · [Watch Cheyenne flow again](https://xberenguer.github.io/mini-world-blood/#view=1798592485000,-4304,-5300)
+
+At 5:00:20 PM PST on Tuesday, December 29, 2026, look at the center of this North Las Vegas crossing. Seven modeled cars wait southbound and three northbound. Ten seconds later, three cars from each direction are crossing. At 5:01:25, Cheyenne has the green. Its three lanes in each direction can leave together. If a lane runs out of green, later arrivals in neighboring lanes wait too. Otherwise those cars could stop inside the intersection while waiting for their turn at the next merge.
+
+The [NTSB investigation HWY22FH004](https://www.ntsb.gov/investigations/Pages/HWY22FH004.aspx) documents the intersection in 2022. The [Technical Reconstruction Factual Report, docket item 021, pages 4–7](https://data.ntsb.gov/Docket/Document/docBLOB?FileExtension=pdf&FileName=021+North+Las+Vegas+Technical+Reconstruction+Factual+Report+%28Final%29-Rel.pdf&ID=14947760#page=5) records three through lanes each way on Cheyenne and separate signal heads. Table 1 gives 4.7 s of amber for Cheyenne and 3.6 s for Commerce. The model keeps those intervals. The [December map](https://www.openstreetmap.org/#map=19/36.21797/-115.14309) supplies the four separate approach signals. Each direction has one approximate far-side indicator in the scene.
+
+The [simulated 95 s cycle](../src/commerce.blood) gives Cheyenne 45 s of green, then opens Commerce at 59.2 s for 20.6 s. The gaps allow for clearance and turns. The model keeps the existing through traffic estimates and uses a 1.9 s queue headway. [NDOT's 2025 counts on Commerce](https://gis.dot.nv.gov/agsphs/rest/services/TRINA_Stations/FeatureServer/0/query?where=Name%20IN%20%28%270036308%27%2C%270030497%27%29&outFields=Name%2CROUTE_NAME%2CLOCATION_D%2CAADT_2025&returnGeometry=false&f=json) differ by location. The daily average of 7,650 near Princess Avenue matches the route budget. The station north of Cheyenne counted 12,300. Actual turns, current controller sequencing, bus and pedestrian conflicts and queue lengths need separate observations before applying that higher count here.
+
+<details>
+<summary>Check the four approaches</summary>
+
+The [offline check](../tools/check_commerce.py) uses the current traffic supplement. It confirms both crossing points and the lane counts, then tries all 95 whole-second offsets. The 78 s offset minimizes estimated unqueued wait for upstream arrivals weighted by weekly traffic. Run the last two commands in a separate prepared city directory.
+
+```sh
+python3 -B tools/check_commerce.py "$city/mountain-traffic.bin"
+blood test --release --guard -k Commerce -k Anthem
+./projector --ascii-check
+./projector --mountain-sequence 1798592400000 -4304 -5300 96 1000 1040 650 470 357
+```
+
+An isolated release probe sampled the four route clocks every 100 ms from 5 to 6 PM. It counted an occupied approach from its hold line to the far Cheyenne centerline on Commerce, or about 12 m past the Commerce centerline on Cheyenne. Both axes occupied those intervals in 10,081 of 36,000 samples at `a6043b7` and zero afterward. Within 12 s of free travel before the hold lines, peak stopped counts fell from 41 to 19 westbound and 36 to 7 eastbound. A second sweep sampled the Friday schedule every 17.003 s from midnight PST on January 1, 2027. All 5,081 samples stayed clear of simultaneous crossings and the local counts held when the probe included 30 more minutes of traffic history.
+
+The macOS release passed the 430-frame ASCII survey. All 460,224 complete cells in the sequence matched printable glyphs with at most two colors each. Frame 85 matched a cold render. The full frame repeated exactly after a time jump, and complete cells agreed across a 10 by 14 pixel pan. Across five paired runs on one Mac, median process CPU per frame including startup and capture was 44.09 ms before and 44.62 ms after. Run-to-run variation exceeded that difference. The isolated four-route probe took 0.568 and 0.600 ms per sample respectively.
 
 </details>
 
