@@ -2,7 +2,7 @@
 
 ## Local wallpaper, December 28
 
-After BEPIS the blue globe turns three times. Each turn takes 30 seconds. Ohio passes the middle at 13.6, 43.6 and 73.6 seconds. The last turn blends directly into Flushed. During each trip around the back the water, glint and cloud layer keep moving. The local player uses no separate world map or extra screen recording.
+After BEPIS, Ohio crosses the glass three times from left to right. The next leading shore appears as the previous one leaves. The centers pass at 10.2, 28.8 and 47.4 seconds. At 57.4 seconds the third pass gives way to Flushed. The coast still moves 12 degrees per second. The water, clouds and glint keep one continuous clock throughout.
 
 The figures and links below describe the published gallery. Its timing can differ from this local edition.
 
