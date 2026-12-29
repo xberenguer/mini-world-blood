@@ -1,0 +1,95 @@
+namespace projector
+
+// One storm rescheduling, never a recurring event. Both local dates
+// were in PST. The time origin is 5 PM on Saturday, February 3, 2024.
+const COL_SATURDAY:i64=1707008400000
+
+priv fn col_clash_day(now:i64)->i32 {
+    if now<1706947200000 || now>=1707120000000 {return 0}
+    if now<1707033600000 {1} else {2}
+}
+
+// Free admission and a sparse crowd. Model the gate, lamp switches
+// and departures separately from the football calendar and torch.
+priv fn col_clash_gate(now:i64)->ColGame {
+    if col_clash_day(now)!=1 {return ColGame{}}
+    let age=(now-COL_SATURDAY).to_i32()
+    let t=(now/10000-COL_SATURDAY/10000).to_i32()
+    let open=lamp_fade(t+1080,1050)
+    let exit=lamp_fade(1440-t,270)
+    let lights=lamp_fade(std.num.min(t+360,1440-t),210)
+    ColGame{age:age+10800000,fill:std.num.min(open,exit)*43/256,lamps:lights}
+}
+
+// Flag 1 pace, 2 green, 3 hold, 4 finishing. Turns are physical
+// circuits including unscored pace laps. The scored count excludes
+// them. Public logs give minutes. Seconds between calls are estimates.
+@derive(Copy)
+struct ColRun {
+    cars:i32=0,flag:i32=0,series:i32=0,turns:f64=0.0,scored:f64=0.0,spread:f64=0.0
+}
+
+priv fn col_segment(clock:i32,series:i32,cars:i32,chart:[(i32,i32,i32)])->ColRun {
+    let start=0i32
+    let turns=0i32
+    let green=0i32
+    for (end,laps,flag) in chart {
+        if clock<end {
+            let t=(clock-start).to_f64()*0.001
+            let duration=(end-start).to_f64()*0.001
+            let ramp=std.f64.min(2.25,0.1*duration)
+            let travel=if t<ramp {0.5*t*t/ramp}
+                else if duration-t<ramp {duration-ramp-0.5*(duration-t)*(duration-t)/ramp}
+                else {t-0.5*ramp}
+            let at=laps.to_f64()*travel/(duration-ramp)
+            let count=green.to_f64()+(if flag==2 {at} else {0.0})
+            let field=cars
+            if series==2 {
+                if count>=68.0 {field-=1}
+                if count>=77.0 {field-=1}
+                if count>=135.0 {field-=1}
+            } else if series==3 {
+                if clock>=1932965 {field-=1}
+                if clock>=2144520 {field-=1}
+            }
+            let spread=if flag==2 {col_smooth(std.f64.min(t,duration-t)/75.0)} else {0.0}
+            return ColRun{cars:field,flag:flag,series:series,turns:turns.to_f64()+at,
+                scored:count,spread:spread}
+        }
+        start=end
+        turns+=laps
+        if flag==2 {green+=laps}
+    }
+    ColRun{}
+}
+
+priv fn col_clash(now:i64)->ColRun {
+    if col_clash_day(now)!=1 {return ColRun{}}
+    let t=(now-COL_SATURDAY).to_i32()
+    // 2:35 to 4:30 PM. Two eight-minute sessions per group, then
+    // groups of six for four minutes. Model changeovers in the gaps.
+    if t>= -8700000 && t< -1800000 {
+        let elapsed=t+8700000
+        if elapsed<4800000 {
+            let session=elapsed%800000
+            return col_segment(session,1,12,[(480000i32,30i32,2i32)])
+        }
+        return col_segment((elapsed-4800000)%350000,1,6,[(240000i32,16i32,2i32)])
+    }
+    // 5:02 PM introductions, 5:09 green. Park from 5:39 to 5:54,
+    // leave room for the aborted restart, then two overtime laps.
+    if t>=120000 && t<5970000 {
+        return col_segment(t,2,23,[(300000i32,0i32,3i32),(540000,4,1),
+            (1560000,70,2),(2015000,8,1),(2080000,4,2),(2320000,4,1),(2340000,1,2),
+            (3240000,0,3),(3480000,4,1),(3515000,2,2),(3720000,4,1),(3760000,1,1),
+            (4080000,6,1),(4970000,63,2),(5340000,7,1),(5475000,9,2),
+            (5760000,5,1),(5792000,2,2),(5970000,3,4)])
+    }
+    // Mexico Series scoring starts 7:25:34 PM. Its results give the
+    // elapsed time for 150 laps. Estimate the final seven-lap restart.
+    if t>=8734000 {
+        return col_segment(t-8734000,3,21,[(2820000i32,143i32,2i32),
+            (3007000,3,1),(3113558,7,2),(3233558,2,4)])
+    }
+    ColRun{}
+}
