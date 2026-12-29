@@ -1,0 +1,143 @@
+namespace projector
+
+// Lake Mead Marina's 2026 Parade of Lights stayed at the docks. Only
+// the advertised Dec 5, 4–7 pm Pacific viewing is represented. Entrants,
+// lights and visitors are simulated. See docs/HARBORS.md.
+const DOCKSIDE_START:i64=1796515200000
+const DOCKSIDE_SPAN:i32=3*60*60*1000
+
+priv fn dockside_age(ms:i64)->i32 {
+    if ms<DOCKSIDE_START || ms>=DOCKSIDE_START+DOCKSIDE_SPAN.to_i64() {return -1}
+    (ms-DOCKSIDE_START).to_i32()
+}
+
+// Bow samples and offsets back toward the stern on four open fingers.
+// Nearest occupied positions from mead_rows, facing the viewer. Each
+// column clears the slip and all board edges by the second row below.
+priv fn dockside_slips()->[i32;52] {
+    [13498i32,-4406,1,1, 13502,-4404,1,1, 13507,-4400,1,2,
+     13535,-4396,1,1, 13542,-4393,1,2, 13547,-4392,1,1,
+     13490,-4394,1,1, 13494,-4390,2,2, 13498,-4388,2,1, 13502,-4385,2,1,
+     13519,-4385,1,1, 13524,-4383,1,1, 13529,-4381,1,1]
+}
+
+// Verify every water knot under the three groups including the access
+// walk and the light reflected below the bows. The dry gap between
+// the walks is deliberately outside all three. mask starts at the
+// marina tile's first guarded sample, with the full survey row stride.
+priv fn dockside_wet(mask:[u8])->bool {
+    if mask.len()<129*8195*4 {return false}
+    for r in [[13486i32,-4413,13509,-4365],[13530,-4403,13551,-4384],[13518,-4389,13533,-4372]] {
+        // Bounds start on the lower edge of a 4 by 2 knot.
+        let y=r[1]
+        while y<=r[3] {
+            let x=r[0]
+            while x<=r[2] {
+                let p=mead_origin(x,y)-mead_origin(13312,-4608)
+                if (mask[p+2]&15)!=7 {return false}
+                x+=4
+            }
+            y+=2
+        }
+    }
+    true
+}
+
+// LEDs trace a short cabin top or climb to a higher mast. Adjacent
+// strings pulse independently and the reflected colour trails the bow
+// down the open water. Nothing here changes the position of a hull.
+priv fn dockside_lights(mut out:[u32],s:MapBox,age:i32,dark:i32) {
+    let boats=dockside_slips()
+    let colors=[0xff3928u32,0x38e5ff,0xffbf31,0x28ff97,0xf061ff,0xff5936]
+    for i in 0i32..13 {
+        let j=(4*i).to_u64()
+        let x=boats[j].to_f64()
+        let y=boats[j+1].to_f64()
+        let dx=boats[j+2].to_f64()
+        let dy=boats[j+3].to_f64()
+        let color=colors[((i+i/6*2)%6).to_u64()]
+        let phase=age+947*i+233*i*i
+        // Switch on and pack up separately, within the viewing hours.
+        let edge=std.num.min(age-(i*4793)%60000,DOCKSIDE_SPAN-age-(i*9323)%60000)
+        let gain=std.num.clamp(edge/16,0,256)*(128+dark/2)/256
+        if gain==0 {continue}
+        let wave=256-std.i32.abs(phase%5900-2950)/20
+        for d in 2i32..=5 {
+            let ripple=std.i32.abs((phase+d*739)%3200-1600)
+            let strength=(6-d)*(900+ripple)*wave/11520
+            let light=strength*gain/256*dark/256
+            let _=basin_ink(mut out,s,x,y+d.to_f64(),color,light)
+            let offset=(ripple-800).to_f64()/1000.0
+            let _=basin_ink(mut out,s,x+offset,y+d.to_f64(),color,light/2)
+        }
+        let mast=if i%4==1 {3.75f64} else {1.2}
+        for k in 0i32..=6 {
+            let u=k.to_f64()/6.0
+            let h=mast*(1.0-std.f64.abs(u*2.0-1.0))
+            let px=x+u*dx
+            let py=y-u*dy-0.52-h
+            let pulse=256-std.i32.abs((phase+k*320)%4900-2450)/15
+            let power=gain*pulse/256
+            let _=basin_ink(mut out,s,px-0.78,py,color,power*3/4)
+            let _=basin_ink(mut out,s,px+0.78,py,color,power*3/4)
+            let _=basin_ink(mut out,s,px,py,color,power)
+        }
+        let _=basin_ink(mut out,s,x+dx/2.0,y-dy/2.0-mast-0.82,0xfff3b2,gain*wave/256)
+    }
+}
+
+// Follow the entrance walk, the short infill and the first finger,
+// then pause to look and turn back. About 1.1 m/s on the ground.
+priv fn dockside_walk(age:i32)->(f64,f64) {
+    let m=std.num.min(100000,std.num.min(age,224000-age)).to_f64()
+    if m<61000.0 {return (13499.0+8.0*m/61000.0, -4367.0-17.0*m/61000.0)}
+    if m<69000.0 {
+        let f=(m-61000.0)/8000.0
+        return (13507.0-2.0*f, -4384.0-2.0*f)
+    }
+    let f=(m-69000.0)/31000.0
+    (13505.0-9.1*f, -4386.0-6.5*f)
+}
+
+priv fn dockside_visit(mut out:[u32],s:MapBox,age:i32,dark:i32,visit:i32) {
+    if age<=0 || age>=224000 {return}
+    let (x,y)=dockside_walk(age)
+    let gain=std.num.min(256,std.num.min(age,224000-age)/12)
+    let _=basin_ink(mut out,s,x,y,0x291b25,gain)
+    let coats=[0x65eee5u32,0xff8f36,0xf17469,0xffc957]
+    let coat=coats[(visit%4).to_u64()]
+    let _=basin_ink(mut out,s,x-0.39,y-0.45,coat,gain)
+    let _=basin_ink(mut out,s,x+0.39,y-0.45,coat,gain)
+    let _=basin_ink(mut out,s,x,y-0.58,coat,gain)
+    let _=basin_ink(mut out,s,x,y-0.88,0xffefac,gain)
+    // A cool phone screen lifts briefly while the visitor stops.
+    let level=std.num.clamp((7200-std.i32.abs(age-111000))/9,0,256)
+    let _=basin_ink(mut out,s,x-0.48,y-0.86,0xd3faff,level*dark/256)
+    let _=basin_ink(mut out,s,x-0.36,y-0.36,0xd3faff,level*dark/256)
+}
+
+// Draw once into the clean source grid, ahead of the half-pixel camera
+// sample and the shared ASCII pass. Leave the minute cache untouched.
+fn valley_dockside(mut grid:[u32],s:MapBox,ms:i64,raw:[u8])->bool {
+    let age=dockside_age(ms)
+    if age<0 ||
+        s.left>=13552 || s.right<=13486 || s.top>= -4364 || s.bottom<= -4413 ||
+        s.left<VALLEY_TILE_LEFT || s.top<VALLEY_TILE_TOP ||
+        s.right>VALLEY_TILE_RIGHT || s.bottom>VALLEY_TILE_BOTTOM ||
+        s.left>=s.right || s.top>=s.bottom || s.right-s.left>1281 || s.bottom-s.top>833 ||
+        grid.len()!=CROP_SIZE || raw.len()!=RIDGE_GRID || !dockside_wet(raw[mead_origin(13312,-4608)..]) {return false}
+    let sun=ridge_sun(mojave_sky(ms),13371,-4478)
+    let dark=std.f64.round(256.0*roof_curve(0.0-sun.up/0.12)).to_i32()
+    dockside_show(mut grid,s,age,dark)
+    true
+}
+
+priv fn dockside_show(mut grid:[u32],s:MapBox,age:i32,dark:i32) {
+    dockside_lights(mut grid,s,age,dark)
+    for i in 0i32..3 {
+        let visit=age/100000-i
+        if visit<0 {break}
+        let start=visit*100000+(visit*13157)%24000
+        if start+224000<=DOCKSIDE_SPAN {dockside_visit(mut grid,s,age-start,dark,visit)}
+    }
+}
