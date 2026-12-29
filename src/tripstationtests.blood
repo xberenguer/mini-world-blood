@@ -1,0 +1,128 @@
+namespace projector
+
+// A test chord through the same local reference as the public route.
+// The numerical survey is exercised separately in --drive-view.
+priv fn trip_station_fixture()->Vec<u8> {
+    let data=trip_example()
+    for i in I15_HEADER[10].to_u64()..I15_HEADER[11].to_u64() {
+        let u=i15_distance(data,i)-TRIP_CHECKPOINT
+        let east=std.f64.round(64224529.0-u*32.95881).to_u32()
+        let north=std.f64.round(393142409.0-u*94.41248).to_u32()
+        std.bytes.store_u32_le_slice(mut data,68+i*12,east)
+        std.bytes.store_u32_le_slice(mut data,72+i*12,north)
+    }
+    data
+}
+
+test "Mountain Pass keeps six clear approaches and rejects missing, shifted and distant inputs" {
+    let data=trip_station_fixture()
+    let v=LaView{east:642245.29,north:3931424.09,zoom:14.0}
+    let .Some(c)=trip_checkpoint(data,v,24.0) else {assert false;return}
+    assert std.f64.abs(c.p.x-640.0)<0.1 && std.f64.abs(c.p.y-416.0)<0.1
+    for i in 0u64..6 {
+        assert TRIP_BAYS[i]-TRIP_ISLANDS[i]>2.88
+        assert TRIP_ISLANDS[i+1]-TRIP_BAYS[i]>2.88
+    }
+    assert TRIP_BAYS[2]==0.0
+    let u= -220.0f64
+    for row in trip_gate_rows() {
+        assert row.u>u
+        u=row.u
+        for k in 0u64..6 {assert row.edge[k]<row.edge[k+1]}
+    }
+    let g=Vec.filled(1280*832,0xc4ac85u32)
+    let wrong=trip_example()
+    let far=LaView{east:584294.84,north:3902663.99,zoom:1.5}
+    for valid in [false,true] {
+        let view=if valid {far} else {v}
+        let route=if valid {data.view_of()} else {wrong.view_of()}
+        trip_station_ground(mut g,route,view,BasinLight{})
+        trip_station_roof(mut g,route,view,BasinLight{},1781642654304)
+    }
+    trip_station_ground(mut g,[],v,BasinLight{})
+    trip_station_roof(mut g[..64],data,v,BasinLight{},1781642654304)
+    for k in g {assert k==0xc4ac85}
+}
+
+test "Mountain Pass canopy follows sunlight and service lights stay on the six bay centres" {
+    let c=trip_pose_at(LaView{zoom:7.0},MapPin{}, -0.329588, -0.944125,7.0)
+    let g=Vec.filled(1280*832,0x707680u32)
+    let day=BasinLight{shift:MapPin{x:1.7,y: -0.3},strength:92}
+    trip_station_shade(mut g,c,day)
+    let count=0i32
+    let moment=0i32
+    for y in 0i32..832 {
+        for x in 0i32..1280 {
+            let k=(y*1280+x).to_u64()
+            if g[k]!=0x707680 {count+=1;moment+=x-640}
+            g[k]=0x707680
+        }
+    }
+    assert count>2500 && count<3100 && moment>count*55
+    day.strength=0
+    trip_station_shade(mut g,c,day)
+    for k in g {assert k==0x707680}
+    for hour in 0i32..24 {
+        for weekday in 0i32..7 {
+            let t=VegasTime{hour:hour,weekday:weekday}
+            assert trip_bay_open(2,t) && trip_bay_open(3,t)
+            assert trip_bay_open(0,t)==(weekday==0 && hour>=11 && hour<20)
+            assert trip_bay_open(5,t)==(weekday==6 && hour>=10 && hour<17)
+        }
+    }
+}
+
+test "Mountain Pass leaves the waiting car visible, covers it at the booth and clears the exit" {
+    let data=trip_station_fixture()
+    let ms=1781642654304i64
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(a.len(),0u32)
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    for z in [7.0f64,14.0] {
+        for s in [73330.0f64,73344.0,73361.0] {
+            let d=i15_sample(data,s)
+            let v=trip_camera(data,TripDrive{pin:d},z)
+            let (l,_)=trip_light(ms,v)
+            for ink in mut a {ink=0x918372}
+            trip_station_ground(mut a,data,v,l)
+            for k in 0u64..a.len() {b[k]=a[k]}
+            trip_car(mut a,v,MapPin{x:d.east,y:d.north},d.de,d.dn,l,s==73330.0)
+            trip_station_roof(mut a,data,v,l,ms)
+            trip_station_roof(mut b,data,v,l,ms)
+            let _=project(mut out,b,mut keys,mut tiles)
+            let cells=project(mut out,a,mut keys,mut tiles)
+            if s==73344.0 {assert cells<16}
+            else {assert cells>=19}
+            assert ascii_frame(out)
+        }
+    }
+}
+
+test "Mountain Pass caution lights replay at night after a camera pan, clipping and rewind" {
+    let data=trip_station_fixture()
+    let g=Vec.filled(1280*832,0x181b24u32)
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let v=LaView{east:642245.29,north:3931424.09,zoom:7.0}
+    let ms=1790396654304i64
+    let (l,_)=trip_light(ms,v)
+    assert l.strength==0
+    trip_station_ground(mut g,data,v,l)
+    trip_station_roof(mut g,data,v,l,ms)
+    assert project(mut out,g,mut keys,mut tiles)==512*238 && ascii_frame(out)
+    let first=keys[0..512*238].to_vec()
+    for (x,y,dt) in [(640.0f64,416.0f64,600i64),(10.0,416.0,900),(1180.0,20.0,1800),
+                     (640.0,810.0,10000),(640.0,416.0,0)] {
+        let p=la_ground(v,x,y)
+        let pan=LaView{east:2.0*v.east-p.x,north:2.0*v.north-p.y,zoom:v.zoom}
+        for ink in mut g {ink=0x181b24}
+        trip_station_ground(mut g,data,pan,l)
+        trip_station_roof(mut g,data,pan,l,ms+dt)
+        assert project(mut out,g,mut keys,mut tiles)>0 && ascii_frame(out)
+        assert project(mut out,g,mut keys,mut tiles)==0
+    }
+    for key in 0u64..512*238 {assert first[key]==keys[key]}
+}
