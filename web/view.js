@@ -69,9 +69,15 @@ const colorTag = infillEdition ? document.documentElement.dataset.roofs : undefi
 const colorEdition = /^mountain-roofs-[0-9a-f]{64}$/.test(colorTag) ? colorTag : undefined;
 const cityTag = document.documentElement.dataset.cityHomes;
 const cityEdition = /^city-homes-[0-9a-f]{64}$/.test(cityTag) ? cityTag : undefined;
-const workerPath = cityEdition || colorEdition ? './worker.js?v=20261229i' : infillEdition ? './worker.js?v=20261229h' : streetEdition ? './worker.js?v=20261229a' : detailEdition ? './worker.js?v=20261228e' : lotEdition ? './worker.js?v=20261228d' :
+const pavementTag = document.documentElement.dataset.cityPavement;
+const pavementEdition = /^city-pavement-[0-9a-f]{64}$/.test(pavementTag) ? pavementTag : undefined;
+const build = document.documentElement.dataset.build;
+const revision = /^[0-9a-f]{24}$/.test(build) ? build : undefined;
+const workerPath = pavementEdition ? './worker.js?v=20261229p' : cityEdition || colorEdition ? './worker.js?v=20261229i' : infillEdition ? './worker.js?v=20261229h' : streetEdition ? './worker.js?v=20261229a' : detailEdition ? './worker.js?v=20261228e' : lotEdition ? './worker.js?v=20261228d' :
   regionVersion === '20261228c' ? './worker.js?v=20261228c' : './worker.js';
-const worker = new Worker(new URL(workerPath, import.meta.url));
+// A code-only update can leave every map hash unchanged.
+const workerScript = revision ? workerPath + (workerPath.includes('?') ? '&' : '?') + 'build=' + revision : workerPath;
+const worker = new Worker(new URL(workerScript, import.meta.url));
 const tell = data => worker.postMessage(data);
 const weather = byId('weather'), weatherTip = byId('weather-tip');
 const weatherOff = weatherTip.textContent;
@@ -380,7 +386,7 @@ worker.onerror = () => notice('The city worker stopped. Reload in a current brow
 const canvas = city.transferControlToOffscreen?.();
 worker.postMessage({ type: 'start', canvas, edition, illustrated, region: region && '20261228b',
   lots: lotEdition, details: detailEdition, streets: streetEdition, infill: infillEdition,
-  roofs: colorEdition, cityHomes: cityEdition,
+  roofs: colorEdition, cityHomes: cityEdition, cityPavement: pavementEdition, build: revision,
   supplements: region && regionVersion === '20261228c' ? regionVersion : undefined,
   hidden: document.hidden, view: entry }, canvas ? [canvas] : []);
 

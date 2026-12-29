@@ -98,7 +98,22 @@ const cityFile = {
   crc32c: 0x9d5fd928,
   sha256: '8bfa438d8f7fad137f4bff9e7abeb464730527f14127ed5d2566beb7ff5eee00',
 };
-let offeredColors, colorProbe = 53, supportsColors = false, offeredCity;
+const pavementFile = {
+  bytes: 1466928,
+  crc32c: 0xd0d90eb8,
+  sha256: '3119a94db010eb7c8a63c622da39e80310fdbd67f2a0e54ec99e59f82707b571',
+};
+let offeredColors, colorProbe = 53, supportsColors = false, offeredCity, offeredPavement, buildRevision;
+function pavementAdvertised() {
+  const { bytes, crc32c, sha256 } = pavementFile;
+  return Number.isInteger(bytes) && bytes > 52960 && bytes <= 2 * 1048576 && (bytes - 52960) % 8 === 0 &&
+    Number.isInteger(crc32c) && crc32c > 0 && crc32c <= 0xffffffff &&
+    /^[0-9a-f]{64}$/.test(sha256) && offeredPavement === 'city-pavement-' + sha256;
+}
+function releasePath(url, build) {
+  if (!/^[0-9a-f]{24}$/.test(build)) return url;
+  return url + (url.includes('?') ? '&' : '?') + 'build=' + build;
+}
 function colorsAdvertised() {
   const { bytes, crc32c, sha256 } = colorFile;
   return infillAdvertised() && Number.isInteger(bytes) && bytes > 64 && bytes <= 1048576 &&
@@ -762,7 +777,7 @@ const env = {
       if (part === 9 || level === 3) streamed.add(part);
       return bytes?.length ?? (transferring === part ? -1 : 0);
     }
-    if ((part === 4 || part === 2 || part === 14 || part === 57) && length === 0) return bytes?.length ?? 0;
+    if ((part === 4 || part === 2 || part === 14 || part === 57 || part === 58) && length === 0) return bytes?.length ?? 0;
     // Only the two fixed-size raster decoders can request subspans.
     const span = part === 2 || (part === 3 && transferring === 13);
     if (!bytes || length > bytes.length || (!span && length !== bytes.length)) return 0;
@@ -961,9 +976,14 @@ async function loadEdition(illustrated, signal) {
   await Promise.allSettled([bus, strip]);
 }
 
-async function loadCityHomes(signal) {
-  if (!cityAdvertised()) return;
-  const file = 'city-homes-' + cityFile.sha256 + '/city-homes.bin.gz';
+function loadCityHomes(signal) {
+  if (cityAdvertised()) return loadCityLayer('city-homes', cityFile, 57, signal);
+}
+function loadCityPavement(signal) {
+  if (pavementAdvertised()) return loadCityLayer('city-pavement', pavementFile, 58, signal);
+}
+async function loadCityLayer(name, pin, part, signal) {
+  const file = name + '-' + pin.sha256 + '/' + name + '.bin.gz';
   try {
     const response = await fetch('./' + file, {
       signal, mode: 'same-origin', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer'
@@ -972,20 +992,21 @@ async function loadCityHomes(signal) {
       response.body?.cancel().catch(() => {});
       return;
     }
-    const bytes = await decodeEdition(response, file, cityFile.bytes, cityFile.sha256, signal);
-    if (!signal.aborted) maps.set(57, bytes);
+    const bytes = await decodeEdition(response, file, pin.bytes, pin.sha256, signal);
+    if (!signal.aborted) maps.set(part, bytes);
   } catch { /* The original city stays usable offline or after a failed validation. */ }
 }
 
 async function start(canvas, edition, illustrated) {
   screen = canvas?.getContext('2d', { alpha: false });
-  const code = cityAdvertised() || colorsAdvertised() ? './vegas.wasm?v=20261229i'
+  const code = pavementAdvertised() ? './vegas.wasm?v=20261229p'
+    : cityAdvertised() || colorsAdvertised() ? './vegas.wasm?v=20261229i'
     : infillAdvertised() ? './vegas.wasm?v=20261229h'
     : streetAdvertised() ? './vegas.wasm?v=20261229a'
     : detailAdvertised() ? './vegas.wasm?v=20261228e'
     : offerRim && offeredHomes === 'lots-' + nextLots.sha256 ? './vegas.wasm?v=20261228d'
     : offerRim ? './vegas.wasm?v=20261228c' : './vegas.wasm';
-  const loadCode = fetch(code).then(async response => {
+  const loadCode = fetch(releasePath(code, buildRevision)).then(async response => {
     if (!response.ok) throw new Error('Unable to load Blood.');
     return WebAssembly.instantiate(await response.arrayBuffer(), { env });
   });
@@ -993,7 +1014,7 @@ async function start(canvas, edition, illustrated) {
   // A linked view can use a verified show immediately on the first frame.
   const optional = new AbortController();
   const sunlight = readLayer(0, optional.signal).catch(() => {});
-  const houses = loadCityHomes(optional.signal);
+  const streets = Promise.all([loadCityHomes(optional.signal), loadCityPavement(optional.signal)]);
   const plates = edition === 'city1' ? loadEdition(illustrated, optional.signal) : null;
   const required = Promise.all([loadCode, readLayer(1)]);
   const show = edition === 'city1' || edition === 'bepis' ? loadBepis() : null;
@@ -1006,7 +1027,7 @@ async function start(canvas, edition, illustrated) {
   const deadline = new Promise(resolve => {
     grace = setTimeout(() => { optional.abort(); resolve(); }, 2500);
   });
-  await Promise.all([sunlight, plates, Promise.race([show, deadline]), Promise.race([houses, deadline])]);
+  await Promise.all([sunlight, plates, Promise.race([show, deadline]), Promise.race([streets, deadline])]);
   clearTimeout(grace);
   wasm = instance.exports;
   wasm.__wasm_call_ctors?.();
@@ -1015,7 +1036,9 @@ async function start(canvas, edition, illustrated) {
   if (!stack) throw new Error('No memory for the city.');
   new Uint32Array(wasm.memory.buffer, stack, 2).set([stack + 8, stack + bytes]);
   suspend();
-  maps.delete(57); // An older bridge or an unregistered map cannot keep these bytes.
+  // An older bridge or an unregistered map cannot keep these bytes.
+  maps.delete(57);
+  maps.delete(58);
   if (!supportsRegion) wantRegion = false;
   running = true;
   draw();
@@ -1033,6 +1056,8 @@ self.onmessage = ({ data }) => {
       offeredInfill = data.infill;
       offeredColors = data.roofs;
       offeredCity = data.cityHomes;
+      offeredPavement = data.cityPavement;
+      buildRevision = data.build;
       replay = data.view;
       hidden = data.hidden;
       start(data.canvas, data.edition, data.illustrated).catch(stop);
