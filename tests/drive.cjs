@@ -167,7 +167,7 @@ async function checkIncidents() {
     assert.deepEqual(wet.weather.slice(10,12),[400,100]);
     const dry=await frame(337770120,5200,'e082932013848348efcfc56d96fba1d6ad66946c7256610875bb38bc5be08627',1707755497747);
     assert.deepEqual(dry.weather.slice(10,12),[0,0]);
-    const flood=await frame(332499700,1500,'cef55e576a26ed44942ed02e345b8fbc4a9394ca932992733d0af6ae25a5fdc0',1707109961109);
+    const flood=await frame(332499700,1500,'e3a76220cb101db32abf12519ccae2fa1621746327389ad683490850ac4641e3',1707109961109);
     assert.deepEqual(flood.weather.slice(10,12),[490,100]);
     const desert=await frame(135999900,2220,'c0c27c7b6bdc7af3e88dec3d2f20fe5c7c554605df55cb678e9030e84a2ffb97',1707150697747);
     assert.equal(desert.weather[2],-1);
@@ -176,7 +176,7 @@ async function checkIncidents() {
     assert.equal(snowy.start+snowy.elapsed,1707503668000);
     assert.deepEqual(snowy.weather.slice(10,12),[0,100]);
     await frame(88800000,3500,'9feaf745d006b7aecb3fc45377c481aac9af81076cced5a906164ffa1dc75619',1707500399968);
-    await frame(88800000,3500,'ed406f6ca7b62a7b34531b656c646375316bf1068912451dbf6aa658b4261309',1707759599968);
+    await frame(88800000,3500,'cdcd0acb90a2e3b36433fbfb5f6f35c4e5faae90c8e45d97aebcb5ccfe620002',1707759599968);
     assert.deepEqual((await frame(...wash)).weather,wet.weather);
     assert.equal((await frame(43824730,5200,jean,1798389000000,null)).weather[0],0);
     await checkIncidents();

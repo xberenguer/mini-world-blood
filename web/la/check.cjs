@@ -166,8 +166,8 @@ async function test(browser) {
     // Reference hashes are whole native PPM frames including the final
     // printable cell pass. Never open the weather service for a replay.
     const shots = [
-      ['deluge',1707170160000,'ab18d800b542b63a6abf014fd3432b9406f59af9319a3a6b709ff6763fe2158a'],
-      ['sunbreak',1707774960000,'a863ae8be4b146c648223a6ffc856a99f764dc2c8936a363fc68cda05128fa4f'],
+      ['deluge',1707170160000,'cd7862d6640ca7dfc7e6c0cb9bda8b613ce040f82944f9851330e73272a415b8'],
+      ['sunbreak',1707774960000,'d8c8b952ca892bdb2586cc0eee33b6af38988103ff90c2cc72feedf07b6c4334'],
       ['shower',1707094560000,'57589613c235087cffeb2e789b3d8ada59467104eb49fe4e5fab60ff5b554c12'],
       ['sawtelle',1707109920000,'ce27dfb063b265e296854f3e1c2a04e8ee2f727977c51113e7c75c0f7e923642'],
       ['ballona',1707170160000,'7baa27121415c144cc9a1c8039e1334d7c999ff28d6c106f32bd44caf710cff5'],
@@ -177,9 +177,9 @@ async function test(browser) {
       ['rainout',1707099360000,'181be7835795204b73e98bb770c43439fc205ce0fda71d516a774470c0773d15'],
       ['riverlow',1706996700000,'dd8ca883b9370a5e86c3fdfcf3006e7584c832a931da907075f3ccf34084ef81'],
       ['riverpeak',1707145200000,'bad8a1c8cd6f982a5110ddf2ab58372e90ce9a8e2232c56fe8286ffaa1d4e7f7'],
-      ['channel',1707169500000,'807e967c745c8538fb4ebe78d756b56a0a6f263dd1f5fbdbeb18c917e8407735'],
-      ['laxwide',1707099657000,'b68bbd17353d55bc3231f5b3ce131117c006167eb0185426508cc07ee24799ab'],
-      ['laxrain',1707099661000,'10ef7e90c88288334d1ee82c55a61242d8b3ba0abe00bfdb381a0a96b4082145']
+      ['channel',1707169500000,'eddc61508ef986ba018bd9153f8fe991d78675459a0ad4cad9d8e395900a5d91'],
+      ['laxwide',1707099657000,'54aa56e02c00794f9ab1703b2942541d0ca2e0fb040aa26d8958d4a37c62e348'],
+      ['laxrain',1707099661000,'7119d91d342deff5048b3863009703f530176e1492274d865df5c208d3ac38e8']
     ];
     const tab=await open('#view='+samples.hall.join(','));
     for (const [id,ms,expected] of shots) {

@@ -282,11 +282,11 @@ async function test(browser) {
     assert.ok(Math.abs(+f.metres-111810000)<25,'Opt-out preserves the displayed distance');
     assert.equal(await digest(p),'8a6caed87dc857d64607f942c49f68a3b7a8aa7a3c276de1ac26520088c78098');
     const archives=[
-      ['ford-rain','4.90 mm/h','cef55e576a26ed44942ed02e345b8fbc4a9394ca932992733d0af6ae25a5fdc0'],
+      ['ford-rain','4.90 mm/h','e3a76220cb101db32abf12519ccae2fa1621746327389ad683490850ac4641e3'],
       ['desert-rain','0.80 mm/h','c0c27c7b6bdc7af3e88dec3d2f20fe5c7c554605df55cb678e9030e84a2ffb97'],
       ['pass-snow','100% cloud','35ea026e4ac497de4da4146e237819557eb444528c7d95cd1c435335ba288df5'],
       ['pass-feb9','100% cloud','9feaf745d006b7aecb3fc45377c481aac9af81076cced5a906164ffa1dc75619'],
-      ['pass-feb12','NOAA','ed406f6ca7b62a7b34531b656c646375316bf1068912451dbf6aa658b4261309'],
+      ['pass-feb12','NOAA','cdcd0acb90a2e3b36433fbfb5f6f35c4e5faae90c8e45d97aebcb5ccfe620002'],
       ['wash-sun','0% cloud','e082932013848348efcfc56d96fba1d6ad66946c7256610875bb38bc5be08627'],
       ['wash-rain','4.00 mm/h','55f469717b5922cc01be7e96885386264a508eecc159638adc33874c3ee4ef0b']
     ];

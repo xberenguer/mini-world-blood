@@ -93,14 +93,14 @@ async function frame(ms,east,north,zoom,reports) {
     assert.equal(await frame(1707099360000,...bowl,null),'a61c8f4836c05f2ded9cef79fe8d4c24c729ae6581b6ec45e913ef70f54bc30e');
     const approach=[1707099661000,-16030000,-13060000,6800];
     const wheels=await frame(...approach,'archive');
-    assert.equal(wheels,'10ef7e90c88288334d1ee82c55a61242d8b3ba0abe00bfdb381a0a96b4082145');
+    assert.equal(wheels,'7119d91d342deff5048b3863009703f530176e1492274d865df5c208d3ac38e8');
     assert.deepEqual([last.lat,last.lon],[33934134,-118414610]);
     assert.deepEqual(last.weather.slice(10,12),[410,100]);
     assert.notEqual(wheels,await frame(1707099663000,...approach.slice(1)));
     assert.equal(wheels,await frame(...approach));
     const river=[1707169500000,-20481000,12257000,12000];
     const high=await frame(...river,'archive');
-    assert.equal(high,'807e967c745c8538fb4ebe78d756b56a0a6f263dd1f5fbdbeb18c917e8407735');
+    assert.equal(high,'eddc61508ef986ba018bd9153f8fe991d78675459a0ad4cad9d8e395900a5d91');
     assert.deepEqual(last.weather.slice(10,12),[320,100]);
     assert.equal(await frame(1706996700000,...river.slice(1)),'dd8ca883b9370a5e86c3fdfcf3006e7584c832a931da907075f3ccf34084ef81');
     assert.deepEqual(last.weather.slice(10,12),[0,100]);

@@ -76,6 +76,35 @@ matter even near cell boundaries. Use cloud tops only for illustrative
 solar projection. They give neither cloud base nor shadow position, and
 satellite parallax remains.
 
+## Cloud edges in the regional views
+
+The Mojave map, Los Angeles and the drive keep the original containing
+cell for the weather readout. The visible cloud layer interpolates
+the optical response of the four surrounding MWX1 centres. A missing
+neighbour contributes no new measurement. The response tapers on the
+cloud side of a confirmed clear cell. The same registration applies
+to the estimated sunward shadow. This leaves station observations,
+MRMS rates, precipitation type and observation times unchanged.
+
+On the north-up map the sampling points stay fixed in UTM metres while
+the camera moves. Compare the western side of Cajon Pass on February 12
+at 21:56 UTC with its appearance in the storm a week earlier. The later
+scan has no measured rain here, but still shows cloud west of the pass.
+Use `mojave.bin` and the two regional archive files. The
+[50 m terrain supplement](MOJAVERELIEF.md) is optional.
+
+```sh
+./projector --mojave-weather 1707774960000 456287 3796833 25
+./projector --mojave-weather 1707774960000 456787 3796833 25
+./projector --mojave-weather 1707170160000 456287 3796833 25
+./projector --mojave-weather 1707170160000 456787 3796833 25
+blood test --engine native --release --guard -k 'Regional cloud' -k 'Regional weather'
+```
+
+The 500 m eastward pan moves the same terrain left by 40 output pixels,
+exactly eight glyphs. The tests check the two sides of a cell edge,
+missing and clear observations and movement across the 150 m scale change.
+
 ## Filtering and controls
 
 The four-state [mask](https://www.ncei.noaa.gov/access/metadata/landing-page/bin/iso?id=gov.noaa.ncdc%3AC01503)
