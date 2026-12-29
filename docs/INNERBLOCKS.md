@@ -18,6 +18,9 @@
 
 ## What changed
 
+This page records the first VIB1. The [second survey](INNERGAPS.md)
+retains all its buildings and adds 1,921 more.
+
 The December 29, 2026 UTC survey adds **33,078 building outlines** along
 residential streets in the [original map](VALLEYPLAN.md). It retains all
 8,201 [east-side outlines](EASTBLOCKS.md) with their exact geometry and

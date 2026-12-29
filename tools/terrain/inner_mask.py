@@ -21,6 +21,7 @@ SHEETS = (
 )
 LEFT, TOP, WIDTH, HEIGHT = -6243, -1664, 11136, 4864
 MASK = (WIDTH * HEIGHT, "bb227020e508a1fccbd27a31f42f5c0dc44b689918eff77fb39171f223e3f09c")
+SHADE = (WIDTH * HEIGHT, "adcee136bbffa904639a1348e83662fe185d763e667b32746c669b12404f2d47")
 DISTRICT = (225904, "5c5964f30ebbac5e54629cec2a4426628f57ea621262c372738d34bcc7289859")
 CITY = (
     ("summerlin.bin", 84983844, "ddfe58b15faf50245709c74b61d682bdafbf5581c74bd25979912b56e64c0dd2"),
@@ -45,14 +46,15 @@ def ground(city):
     return clear
 
 
-def join(tmp):
+def join(tmp, shade=False):
     """Place each interior once. Both western sheets use four vertical cuts."""
     out = np.full((HEIGHT, WIDTH), 255, "u1")
     for name, left, top, width, height in SHEETS:
         stem = name.lower()
         if name == "East":
             parts = [tmp / east_mask.MASK[0]]
-            lots.checked(parts[0], *east_mask.MASK[1:])
+            if not shade:
+                lots.checked(parts[0], *east_mask.MASK[1:])
         elif name in ("Summerlin", "West"):
             parts = [tmp / f"{stem}{i}.mask" for i in range(4)]
         else:
@@ -67,7 +69,10 @@ def join(tmp):
     return out
 
 
-def build(pbf, district, output, blood="blood", seam=None):
+def build(pbf, district, output, blood="blood", seam=None, shade=False):
+    if shade and seam:
+        raise ValueError("Seam checks require the full foreground")
+    expected = SHADE if shade else MASK
     east_mask.private_output(output)
     lots.checked(pbf, *east_mask.PBF[1:])
     lots.checked(district, *DISTRICT)
@@ -79,10 +84,11 @@ def build(pbf, district, output, blood="blood", seam=None):
         shutil.copyfile(district, extra)
         lots.checked(extra, *DISTRICT)
         for name in ("summerlin", "west", "lower", "north", "south", "east"):
-            subprocess.run([runner, name], cwd=tmp, check=True)
+            command = [runner, name, "--shade"] if shade else [runner, name]
+            subprocess.run(command, cwd=tmp, check=True)
         combined = tmp / "combined.mask"
-        join(tmp).tofile(combined)
-        lots.checked(combined, *MASK)
+        join(tmp, shade).tofile(combined)
+        lots.checked(combined, *expected)
         if seam:
             sun, first = seam
             for source, name, pin in ((sun, "sun.bin", CITY[-1][1:]),
@@ -92,7 +98,7 @@ def build(pbf, district, output, blood="blood", seam=None):
                 lots.checked(tmp / name, *pin)
             subprocess.run([runner, "--seam"], cwd=tmp, check=True)
         os.link(combined, output)
-    print(*MASK)
+    print(*expected)
 
 
 if __name__ == "__main__":
@@ -102,4 +108,6 @@ if __name__ == "__main__":
         parser.add_argument(key, type=Path)
     parser.add_argument("--blood", default="blood")
     parser.add_argument("--seam", type=Path, nargs=2, metavar=("SUN", "EAST_V1"))
+    parser.add_argument("--shade", action="store_true",
+                        help="Measure only single-pass shade over bare ground")
     build(**vars(parser.parse_args()))
