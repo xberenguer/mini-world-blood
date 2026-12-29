@@ -623,3 +623,31 @@ The preceding pavement deployment also matched all 85 full and 68 city
 views. Next verify this release on Pages, measure a diagonal pan across
 the city boundary and check remaining clusters where a projected eave
 touches another building or a curb. Keep any ambiguous plot open.
+
+### Dragging from the city into the region
+
+The renderer spends at most one spare section per otherwise cached frame
+on the nearest terrain along the current drag. It leaves occupied slots
+alone. Releasing the mouse, teleporting, changing a survey or refreshing
+a minute still uses the regular drawing path. No extra terrain storage,
+tour or camera movement is required.
+
+All 47 camera frames matched on Mac, Linux and the full browser build.
+The smaller download reproduced all 24 city frames. Both native builds
+checked 525 ASCII frames. The guard counts were 1,990 on Mac, 1,985
+on Linux and 81 on the browser, plus 54 worker tests. Both platforms
+completed the original tour check and the new regional motion check.
+In Chrome, each of eight mouse drags reported 12 distinct intermediate
+positions, including east and west returns, diagonal movement and Lake
+Mead. Both Mac launches animated for 96 updates across four backing sizes.
+[Timing and reproduction](PERFORMANCE.md#regional-camera-motion) cover
+the deliberate long jumps separately.
+
+The previous Pages release used 999,039,870 bytes of served files.
+The next release exceeded the project limit. Test stronger lossless
+compression for large gallery stills only. Accept a replacement only if
+every decoded pixel matches, including alpha. Two large posters saved
+1,233,140 bytes in a focused run. Six failure and success checks passed.
+Keep the original release cap and report the actual remaining space.
+Next confirm the hosted site, then add the third measured housing survey,
+new rides and the eastern intersection.
