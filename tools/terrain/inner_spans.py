@@ -29,8 +29,10 @@ def previous(blocks, colors):
     return x[keep], y[keep], old
 
 
-def recover(shapes, heights, prior):
+def recover(shapes, heights, prior, count=None):
     """Resolve old source polygons by every span, ignoring only the new color."""
+    if count is None:
+        count = EAST_COUNT
     x, y, old = prior
     keys = y * lots.WIDTH + x
     order = np.argsort(keys)
@@ -46,7 +48,7 @@ def recover(shapes, heights, prior):
     match = (x[same] == xx) & (y[same] == yy) & (unpainted == records(raw)).all(axis=1)
     keep = np.ones(len(shapes), dtype=bool)
     keep[owners[~match]] = False
-    if (keep.sum() != EAST_COUNT or
+    if (keep.sum() != count or
             not np.array_equal(np.sort(same[keep[owners]]), np.arange(len(keys)))):
         raise ValueError("Cannot resolve every previous outline exactly once")
     return keep
@@ -62,7 +64,9 @@ def finish(x, y, rows, count):
     return b"VIB1" + header.tobytes() + directory.tobytes() + rows[order].tobytes()
 
 
-def build(shapes, heights, colors, prior):
+def build(shapes, heights, colors, prior, count=None):
+    if count is None:
+        count = EAST_COUNT
     if len(colors) != len(shapes) or colors.dtype != np.uint8 or np.any(colors > 15):
         raise ValueError("Invalid roof codes")
     raw = lots.encode(shapes, heights)
@@ -71,7 +75,7 @@ def build(shapes, heights, colors, prior):
     rows = records(raw).copy()
     rows[:, 5] |= colors[owners] << 4
     old_x, old_y, old = prior
-    return finish(np.r_[old_x, x], np.r_[old_y, y], np.r_[old, rows], EAST_COUNT + len(shapes))
+    return finish(np.r_[old_x, x], np.r_[old_y, y], np.r_[old, rows], count + len(shapes))
 
 
 def verify(source, shapes, heights, colors, prior):

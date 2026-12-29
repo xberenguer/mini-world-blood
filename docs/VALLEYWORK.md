@@ -95,7 +95,7 @@ The [neighborhood release](https://github.com/xberenguer/mini-world-blood/releas
 | --- | ---: |
 | `city-ground-3c47e267af70bbd1b9bdd2abf2b1ddd6405daa5bb7e8c36d2f23d232f8b2f2a4/city-ground.bin.gz` | 1,601,111 |
 | `city-pavement-3119a94db010eb7c8a63c622da39e80310fdbd67f2a0e54ec99e59f82707b571/city-pavement.bin.gz` | 562,680 |
-| `city-homes-8bfa438d8f7fad137f4bff9e7abeb464730527f14127ed5d2566beb7ff5eee00/city-homes.bin.gz` | 1,341,188 |
+| `city-homes-a130ac349c1c728d70d28d6f24196f6f1241cd87c3a3371614f58be298f78eaf/city-homes.bin.gz` | 1,398,955 |
 | `mountain-infill-b60b37a0d99c10368983c01e4e17bf82f52b7ced43c56bb47927dbc52aa1bb2e/mountain-infill.bin.gz` | 332,470 |
 | `mountain-roofs-5b6dca9cb5c23d0ff99592dd7fdc901d65bc0a861ad191d6e121e21660b3ee65/mountain-roofs.bin.gz` | 308,912 |
 
@@ -600,3 +600,26 @@ Next compare the deployed ground release against the same camera list.
 Validate the next house survey independently of the ground, road and
 visible tree masks. Check crossing the regional boundary in motion with
 that survey before promoting the pan optimization.
+
+### Another 1,921 measured city buildings
+
+[Summerlin and two more cameras](INNERGAPS.md) show where the second
+survey fills gaps. The city now has 43,200 additional-layer outlines,
+34,999 more than the original east survey. All 226,076 earlier spans
+remain. The 1,398,955-byte GitHub download reproduced the tested bytes.
+Twelve earlier day and night views matched when the new program read
+the previous file.
+
+With the new file, all 84 full views agreed across macOS, Linux and
+the local browser build. All 80 city views agreed on both download
+sizes. Passed 1,983 Mac, 1,978 Linux and 81 browser guards, 54 worker
+and 238 preparation tests. Both native builds checked 525 ASCII frames.
+The gallery verified 22 Pages files and 31 archive files. The three
+Chrome entry paths exercised regional consent, resize, navigation and
+time controls. Both Mac launches animated for 96 updates across four
+backing sizes, and returning Home matched the reference.
+
+The preceding pavement deployment also matched all 85 full and 68 city
+views. Next verify this release on Pages, measure a diagonal pan across
+the city boundary and check remaining clusters where a projected eave
+touches another building or a curb. Keep any ambiguous plot open.
