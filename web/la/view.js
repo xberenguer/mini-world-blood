@@ -1,0 +1,273 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const canvas = $('canvas'), main = canvas.parentElement;
+const places = {
+  hall:[0,0,3300], center:[-560700,203800,1100], bunker:[-700000,95000,3600],
+  flight:[-677355,-259460,16000], four:[-532000,992000,4000],
+  freeway:[-532000,992000,12000], lake:[-1574000,2160000,4000],
+  boats:[-1585000,2200000,15000], union:[651400,246600,5000]
+};
+const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi,n));
+const first = Date.UTC(2020,0,1,8), last = Date.UTC(2099,11,31,8)-1;
+const fragment = /^#view=(\d{13}),(-?\d+),(-?\d+),(\d+)$/.exec(location.hash);
+const replay = fragment && fragment.slice(1).map(Number);
+let paused = !!replay, live = false, start = performance.now();
+let stamp = replay ? clamp(replay[0],first,last) : 1798408836217;
+let ready = false, busy = false, changed = true, timer, context;
+let art = 0, plates, personal = false, serial = 0;
+let zoom, queue = [], worker;
+const readTime = () => live ? Date.now() : clamp(Math.round(stamp + (paused ? 0 : performance.now()-start)),first,last);
+const pacific = new Intl.DateTimeFormat('en-US', {timeZone:'America/Los_Angeles',
+  hourCycle:'h23', year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
+function parts(ms) {
+  const fields = Object.fromEntries(pacific.formatToParts(ms).map(p => [p.type,p.value]));
+  return [fields.year+'-'+fields.month+'-'+fields.day, fields.hour+':'+fields.minute];
+}
+function showTime(ms) {
+  const [d,t] = parts(ms);
+  if (document.activeElement !== $('date')) $('date').value = d;
+  if (document.activeElement !== $('clock')) $('clock').value = t;
+  $('now').setAttribute('aria-pressed', String(live));
+  $('pause').textContent = paused ? 'Play' : 'Pause';
+}
+function setTime(ms,freeze = paused,now = false) {
+  stamp = clamp(ms,first,last);
+  start = performance.now();
+  live = now;
+  paused = freeze;
+  showTime(stamp);
+  request();
+}
+function editTime() {
+  const d = $('date').value, t = $('clock').value;
+  if (!d || !t || !$('date').validity.valid) return;
+  // Try the two Pacific offsets, including the missing hour on spring-forward day.
+  const wall = Date.parse(d+'T'+t+'Z');
+  if (!Number.isFinite(wall)) return;
+  const early = wall+7*3600000;
+  const [ed,et] = parts(early);
+  setTime(ed===d && et===t ? early : early+3600000);
+}
+$('date').onchange = $('clock').onchange = editTime;
+$('earlier').onclick = e => setTime(readTime()-(e.shiftKey ? 60 : 15)*60000);
+$('later').onclick = e => setTime(readTime()+(e.shiftKey ? 60 : 15)*60000);
+$('now').onclick = () => setTime(Date.now(),false,true);
+$('pause').onclick = () => setTime(readTime(),!paused);
+$('options').onclick = () => $('about').showModal();
+$('close').onclick = () => $('about').close();
+
+function fail(message) {
+  ready = false;
+  clearTimeout(timer);
+  worker?.terminate();
+  $('note').textContent = 'Could not open this view. '+message;
+}
+function request() {
+  changed = true;
+  clearTimeout(timer);
+  if (ready && !busy) timer = setTimeout(draw,0);
+}
+function draw() {
+  if (!ready || busy || document.hidden || (!changed && !queue.length && paused)) return;
+  const camera = queue.shift() || [0,0,0,0,0,0,0,0];
+  const transfer = plates ? plates.map(p => p.buffer) : [];
+  busy = true;
+  changed = false;
+  worker.postMessage({kind:'view',ms:readTime(),camera,art,plates},transfer);
+  if (art) personal = art === 1;
+  plates = undefined;
+  art = 0;
+}
+function receive({data}) {
+  if (data.kind === 'error') return fail(data.message);
+  if (data.kind === 'ready') {
+    ready = true;
+    return request();
+  }
+  if (data.kind !== 'frame') return;
+  if (data.bytes) context.putImageData(new ImageData(data.bytes,2560,1664),0,0);
+  for (const field of ['ms','east','north','zoom','day']) canvas.dataset[field] = data[field];
+  canvas.dataset.frame = ++serial;
+  canvas.dataset.personal = String(personal);
+  $('note').textContent = '';
+  $('scale').textContent = Number((data.zoom/1000).toFixed(2))+'×';
+  $('edition').textContent = personal && data.day > 56 && data.zoom < 9500 ? 'Personal + survey' : 'Street survey';
+  showTime(readTime());
+  busy = false;
+  if (changed || queue.length) request();
+  else if (!paused && !document.hidden) timer = setTimeout(draw,1000/24);
+}
+document.onvisibilitychange = () => {
+  clearTimeout(timer);
+  if (!document.hidden) request();
+};
+function jump(name,view = places[name]) {
+  $('place').value = name;
+  zoom = view[2];
+  queue = [[1,...view,0,0,0,0]];
+  request();
+}
+function move(x,y,dx,dy,factor = 1) {
+  $('place').value = 'personal';
+  const z = clamp(Math.round(zoom*factor),550,32000);
+  const prior = queue.at(-1);
+  const cmd = [2,0,0,z,...[x,y,dx,dy].map(n => Math.round(n*1000))];
+  // Merge same-scale drags while the last frame is still painting.
+  if (prior?.[0] === 2 && z === zoom && prior[3] === z) {
+    prior[6] += cmd[6];
+    prior[7] += cmd[7];
+  } else if (prior?.[0] === 2 && !dx && !dy && prior[4] === cmd[4] && prior[5] === cmd[5]) {
+    prior[3] = z;
+  } else queue.push(cmd);
+  zoom = z;
+  request();
+}
+$('place').onchange = () => jump($('place').value);
+$('home').onclick = () => jump('hall');
+$('in').onclick = () => move(640,416,0,0,1.35);
+$('out').onclick = () => move(640,416,0,0,1/1.35);
+function point(e) {
+  const b = canvas.getBoundingClientRect();
+  return [(e.clientX-b.left)*1280/b.width,(e.clientY-b.top)*832/b.height];
+}
+const touches = new Map();
+let tap;
+function pinch() {
+  const [[x,y],[a,b]] = [...touches.values()];
+  return [(x+a)/2,(y+b)/2,Math.max(1,Math.hypot(a-x,b-y))];
+}
+canvas.onpointerdown = e => {
+  if (e.button || touches.size >= 2) return;
+  canvas.setPointerCapture(e.pointerId);
+  canvas.focus({preventScroll:true});
+  touches.set(e.pointerId,point(e));
+  tap = touches.size === 1 ? [e.clientX,e.clientY] : null;
+};
+canvas.onpointermove = e => {
+  if (!touches.has(e.pointerId)) return;
+  if (tap && Math.hypot(e.clientX-tap[0],e.clientY-tap[1]) < 3) return;
+  tap = null;
+  const [x,y,d] = touches.size === 1 ? touches.get(e.pointerId) : pinch();
+  touches.set(e.pointerId,point(e));
+  const [a,b,r] = touches.size === 1 ? point(e) : pinch();
+  move(x,y,a-x,b-y,d ? r/d : 1);
+};
+canvas.onpointerup = e => {
+  if (tap && touches.has(e.pointerId)) {
+    const [x,y] = point(e);
+    move(x,y,640-x,416-y);
+  }
+  touches.delete(e.pointerId);
+  tap = null;
+};
+canvas.onlostpointercapture = canvas.onpointercancel = e => {
+  touches.delete(e.pointerId);
+  tap = null;
+};
+canvas.onwheel = e => {
+  e.preventDefault();
+  const delta = e.deltaY*(e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
+  move(...point(e),0,0,Math.exp(clamp(-delta*(e.ctrlKey ? 0.012 : 0.002),-0.65,0.65)));
+};
+document.onkeydown = e => {
+  if ($('about').open || e.metaKey || e.altKey || e.ctrlKey || e.target.matches('select,input,button,a')) return;
+  const delta = {ArrowLeft:[120,0],ArrowRight:[-120,0],ArrowUp:[0,90],ArrowDown:[0,-90]};
+  if (delta[e.key]) move(640,416,...delta[e.key]);
+  else if (['+','='].includes(e.key)) $('in').click();
+  else if (e.key === '-') $('out').click();
+  else if (e.key === 'Home') jump('hall');
+  else if (e.key === ' ') $('pause').click();
+  else return;
+  e.preventDefault();
+};
+new ResizeObserver(() => {
+  const s = Math.min(main.clientWidth/2560,main.clientHeight/1664);
+  canvas.style.width = 2560*s+'px';
+  canvas.style.height = 1664*s+'px';
+}).observe(main);
+
+// Local, optional and never persisted. Reject unrelated images before decoding.
+const originals = [
+  [22426418,'f259bb21d87766a4d1dba612ee461c92c8037a4b46a7773aad7ccebc744ac99e'],
+  [24471365,'c9d01f0d270f00f9473474c2457e54f53049d9727a69dfc549eb059cb2ae4731']
+];
+async function unpack(file) {
+  const bitmap = await createImageBitmap(file,{resizeWidth:3840,resizeHeight:2160,resizeQuality:'high'});
+  const layer = document.createElement('canvas');
+  layer.width = 3840;
+  layer.height = 2160;
+  const ctx = layer.getContext('2d');
+  ctx.drawImage(bitmap,0,0,3840,2160);
+  bitmap.close();
+  const pixels = ctx.getImageData(0,0,3840,2160).data;
+  const packed = new Uint32Array(3840*2160);
+  for (let i=0,j=0;i<packed.length;i++,j+=4) {
+    packed[i] = (pixels[j]<<16)|(pixels[j+1]<<8)|pixels[j+2];
+  }
+  return packed;
+}
+$('choose').onclick = () => $('files').click();
+$('files').onchange = async () => {
+  const files = [...$('files').files];
+  $('files').value = '';
+  if (!files.length) return;
+  $('choose').disabled = $('remove').disabled = true;
+  $('local').textContent = 'Checking both files locally…';
+  try {
+    if (files.length !== 2) throw new Error();
+    const ordered = [];
+    for (const [size,hash] of originals) {
+      const file = files.find(f => f.size === size);
+      if (!file) throw new Error();
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()));
+      if ([...digest].map(b => b.toString(16).padStart(2,'0')).join('') !== hash) throw new Error();
+      ordered.push(file);
+    }
+    const pair = [];
+    for (const file of ordered) pair.push(await unpack(file));
+    plates = pair;
+    art = 1;
+    $('choose').hidden = true;
+    $('remove').hidden = false;
+    $('local').textContent = 'Both files loaded locally. Try City Hall or Echo Park Lake in daylight.';
+    request();
+  } catch {
+    $('local').textContent = 'Choose the two original 8K desktop JPEGs for Los Angeles, City 1 and City 2.';
+  } finally {
+    $('choose').disabled = $('remove').disabled = false;
+  }
+};
+$('remove').onclick = () => {
+  plates = undefined;
+  art = 2;
+  $('choose').hidden = false;
+  $('remove').hidden = true;
+  $('local').textContent = 'The personal wallpapers have been removed.';
+  request();
+};
+
+async function openViewer() {
+  showTime(stamp);
+  if (replay) jump('personal',[clamp(replay[1],-3500000,2000000),
+    clamp(replay[2],-2000000,4250000),clamp(replay[3],550,32000)]);
+  else jump('hall');
+  if (!window.DecompressionStream || !window.Worker || !window.WebAssembly) {
+    throw new Error('Open this file in a current browser with WebAssembly and gzip support.');
+  }
+  const url = URL.createObjectURL(new Blob([$('host').textContent],{type:'text/javascript'}));
+  worker = new Worker(url);
+  URL.revokeObjectURL(url);
+  worker.onerror = e => fail(e.message || 'Unable to load the renderer.');
+  worker.onmessage = receive;
+  const files = [...document.querySelectorAll('script[data-size]')].map(t => ({
+    size:Number(t.dataset.size), bytes:Uint8Array.from(atob(t.textContent.trim()),c => c.charCodeAt(0)).buffer
+  }));
+  const transfer = files.map(f => f.bytes);
+  const message = {kind:'start',files};
+  if (!replay && canvas.transferControlToOffscreen && typeof OffscreenCanvas !== 'undefined') {
+    message.canvas = canvas.transferControlToOffscreen();
+    transfer.push(message.canvas);
+  } else context = canvas.getContext('2d',{alpha:false});
+  worker.postMessage(message,transfer);
+}
+openViewer().catch(e => fail(e.message));

@@ -63,10 +63,10 @@ No local files, screenshots, survey grids or wallpaper bytes are in Git.
 The first fixed frames exercise the globe, poles, date line and regional
 view. At this milestone the global chart has one sample per eight arc minutes,
 about 15 km at the equator. Zooming into the chart alone cannot reveal streets.
-The [LA road and lighting survey](../../tools/terrain/LA_ROADS.md) and
-[Angels Flight](../la/ANGELSFLIGHT.md) register against City Hall. Next,
-connect the close survey, local buildings and the existing Las Vegas scene
-to the same camera and verify pan, transitions, time, restart and web parity.
+The [offline Los Angeles viewer](../la/README.md) adds two close districts.
+The globe, regional map, LA and Las Vegas currently have separate cameras.
+Next, hold the selected geographic point across all four and check
+pan, transitions, time, restart and web parity.
 
 Keep simulation, shading, geographic projection and the final glyph pass
 in shared Blood. Keep each viewer anchored until its user moves it. Share

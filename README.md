@@ -4,6 +4,8 @@ An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas ke
 
 **[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · **[Full map](https://xberenguer.github.io/mini-world-blood/?region=full)** · [189 things to find](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
 
+**[Download the Los Angeles preview](https://github.com/xberenguer/mini-world-blood/releases/download/la-preview-20261229/Los-Angeles.html)** · [Downtown and Echo Park guide](docs/la/README.md) · [Earth and the Mojave](docs/world/README.md)
+
 [Valley coverage](docs/VALLEYPLAN.md) · [57 city animations](docs/WATCH.md) · [56 Sphere designs in pictures](docs/SPHERE-SHOWS.md) · [Replays by date](docs/REPLAYS.md) · [City details](docs/DETAILS.md) · [Ideas](docs/IDEAS.md)
 
 <a href="https://xberenguer.github.io/mini-world-blood/"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/strip-day.webp?v=day-hold-2"><img src="https://github.com/xberenguer/mini-world-blood/releases/download/strip-day-1/strip-day.gif" alt="A day on the Las Vegas Strip. The sun rises, hotel shadows turn and the Sphere lights up again after sunset." width="100%"></picture></a>

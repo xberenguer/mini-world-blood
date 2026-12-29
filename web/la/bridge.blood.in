@@ -1,0 +1,55 @@
+namespace projector
+
+// The host supplies immutable local data, a clock and input. Blood
+// owns camera transforms, scene animation and printable glyphs.
+extern service LaHost {
+    fn read(part:i32,mut bytes:[u8])->i32="la_web_read"
+    fn plates(mut one:[u32],mut two:[u32])->i32="la_web_plates"
+    fn step(mut command:[i32])->i32="la_web_step"
+    fn show(pixels:[u32],east:i32,north:i32,zoom:i32,day:i32)="la_web_show"
+}
+
+@export("la_web_run")
+pub fn los_angeles()->i32 needs {LaHost} {
+    let map=LaSurvey{cover:Vec.filled(LA_COVER_BYTES,0u8),
+        relief:Vec.filled(LA_GROUND_BYTES,0u8),roads:Vec.filled(LA_ROAD_BYTES,0u8),
+        echo:Vec.filled(LA_ECHO_ROAD_BYTES,0u8),buildings:Vec.filled(LA_BUILDING_BYTES,0u8),
+        park:Vec.filled(LA_PARK_BUILDING_BYTES,0u8),hall:Vec.filled(0,0u32),lake:Vec.filled(0,0u32)}
+    if LaHost.read(0,mut map.relief)!=1 || LaHost.read(1,mut map.roads)!=1 ||
+            LaHost.read(2,mut map.echo)!=1 || LaHost.read(3,mut map.buildings)!=1 ||
+            LaHost.read(4,mut map.park)!=1 ||
+            LaHost.read(5,mut map.cover)!=1 || !la_valid(map) {return 1}
+    let frame=la_new_scene()
+    let cmd=[0i32;11]
+    let view=LaView{}
+    let rgba=Vec.filled(2560*1664,0u32)
+    while LaHost.step(mut cmd)>0 {
+        let ms=cmd[0].to_i64()*86400000+cmd[1].to_i64()
+        if cmd[2]==1 {
+            view=LaView{east:cmd[3].to_f64()/1000.0,north:cmd[4].to_f64()/1000.0,
+                zoom:cmd[5].to_f64()/1000.0}
+        } else if cmd[2]==2 {
+            view=la_move(view,cmd[6].to_f64()/1000.0,cmd[7].to_f64()/1000.0,
+                cmd[8].to_f64()/1000.0,cmd[9].to_f64()/1000.0,cmd[5].to_f64()/1000.0)
+        }
+        if cmd[10]==1 {
+            map.hall=Vec.filled(LA_PICTURE,0u32)
+            map.lake=Vec.filled(LA_PICTURE,0u32)
+            if LaHost.plates(mut map.hall,mut map.lake)!=1 {return 3}
+            frame.stamp= -1
+        } else if cmd[10]==2 {
+            map.hall=Vec.filled(0,0u32)
+            map.lake=Vec.filled(0,0u32)
+            frame.stamp= -1
+        }
+        if !la_render(mut frame,map,view,ms) {return 2}
+        for i in 0u64..rgba.len() {
+            let c=frame.pixels[i]
+            rgba[i]=0xff000000u32|((c&255)<<16)|(c&65280)|((c>>16)&255)
+        }
+        LaHost.show(rgba,std.f64.round(view.east*1000.0).to_i32(),
+            std.f64.round(view.north*1000.0).to_i32(),std.f64.round(view.zoom*1000.0).to_i32(),
+            (frame.light.level+128)/256)
+    }
+    0
+}
