@@ -1,0 +1,100 @@
+"""Offline publication checks using six synthetic survey files."""
+import hashlib
+import io
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+import assemble
+import stage
+
+
+class ReleaseTest(unittest.TestCase):
+    def setUp(self):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.root = Path(root.name)
+        self.wasm = self.root / "view.wasm"
+        self.wasm.write_bytes(b"\0asm\1\0\0\0")
+        self.archive = self.root / "maps.zip"
+        self.site = self.root / "site"
+        self.site.mkdir()
+        self.sample = {name: name.encode() for name, _, _ in assemble.PINS}
+        pins = [(name, len(v), hashlib.sha256(v).hexdigest()) for name, v in self.sample.items()]
+        for module in (stage, assemble):
+            self.override(module, "PINS", pins)
+        self.write_zip()
+
+    def override(self, module, name, value):
+        fixture = patch.object(module, name, value)
+        fixture.start()
+        self.addCleanup(fixture.stop)
+
+    def write_zip(self, extra=None):
+        stream = io.BytesIO()
+        with ZipFile(stream, "w") as z:
+            for name, b in self.sample.items():
+                z.writestr(name, b)
+            z.writestr("SOURCES.md", b"Synthetic notices")
+            if extra:
+                z.writestr(extra, b"unlisted")
+        wire = stream.getvalue()
+        self.archive.write_bytes(wire)
+        self.override(stage, "ZIP_BYTES", len(wire))
+        self.override(stage, "ZIP_SHA", hashlib.sha256(wire).hexdigest())
+
+    def build(self):
+        stage.stage(self.archive, self.wasm, self.site)
+
+    def test_only_assembled_page_no_extra_files_or_overwrite(self):
+        (self.root / "unrelated.jpg").write_bytes(b"Unrelated private bytes")
+        self.build()
+        page = self.site / "la/index.html"
+        text = page.read_text()
+        self.assertNotIn("Unrelated private bytes", text)
+        self.assertNotIn("__LA_", text)
+        self.assertEqual(text.count("data-size="), 7)
+        self.assertEqual(list(page.parent.iterdir()), [page])
+        self.assertEqual(list(self.site.iterdir()), [page.parent])
+        with self.assertRaises(ValueError):
+            self.build()
+        self.assertEqual(page.read_text(), text)
+
+    def test_invalid_surveys_leave_no_output(self):
+        self.archive.write_bytes(bytes(self.archive.stat().st_size))
+        with self.assertRaisesRegex(ValueError, "Wrong LA survey"):
+            self.build()
+        for name in ("la-city-1.jpg", "../wallpaper.jpg", "other.bin"):
+            self.write_zip(extra=name)
+            with self.assertRaisesRegex(ValueError, "Unexpected LA file list"):
+                self.build()
+        k = next(iter(self.sample))
+        self.sample[k] = b"z"*len(self.sample[k])
+        self.write_zip()
+        with self.assertRaisesRegex(ValueError, "Wrong hash"):
+            self.build()
+        self.sample[k] = b"z"
+        self.write_zip()
+        with self.assertRaisesRegex(ValueError, "Wrong length"):
+            self.build()
+        self.assertEqual(list(self.site.iterdir()), [])
+
+    def test_no_link_or_bad_module(self):
+        linked = self.root / "link.zip"
+        linked.symlink_to(self.archive)
+        with self.assertRaises(ValueError):
+            stage.stage(linked, self.wasm, self.site)
+        (self.site / "la").symlink_to(self.root)
+        with self.assertRaises(ValueError):
+            self.build()
+        (self.site / "la").unlink()
+        self.wasm.write_bytes(b"bad data")
+        with self.assertRaisesRegex(ValueError, "Invalid Wasm"):
+            self.build()
+        self.assertEqual(list(self.site.iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

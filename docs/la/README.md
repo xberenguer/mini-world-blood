@@ -1,13 +1,14 @@
 # Explore Los Angeles
 
-[Download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/la-preview-20261229/Los-Angeles.html)
+[Explore Los Angeles in your browser](https://xberenguer.github.io/mini-world-blood/la/)
+or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/la-preview-20261229/Los-Angeles.html)
 and open it in a recent desktop browser. The file works offline. No install,
 account or local artwork is needed. Start at City Hall at 2 PM Pacific on
 December 27, 2026. **Live** returns to the current time in Los Angeles.
 
 | Choose | Try this |
 | --- | --- |
-| Downtown | Set the clock to 7 PM. Compare the cool office towers, white City Hall crown and warm streetlights. |
+| Downtown | [Open a 7 PM replay](https://xberenguer.github.io/mini-world-blood/la/#view=1798426884121,-560700,203800,1350) and press Play. Compare the cool office towers, white City Hall crown and warm streetlights. |
 | [Angels Flight](ANGELSFLIGHT.md) | In daylight, watch the two cars pass on the hillside. |
 | [Hollywood Freeway](../../tools/terrain/LA_ROADS.md#us-101-through-traffic) | Watch the headlights disappear beneath the downtown bridges. |
 | [Echo Park Lake](ECHOPARK.md) | Look for the fountain in daylight and the lit boats in the evening. |

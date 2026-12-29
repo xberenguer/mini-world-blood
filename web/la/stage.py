@@ -1,0 +1,56 @@
+"""Build the hosted LA preview from the pinned public survey. No artwork."""
+import argparse
+import hashlib
+import io
+from pathlib import Path
+import tempfile
+from zipfile import ZipFile
+
+from assemble import PINS, assemble
+
+ZIP_BYTES = 3623611
+ZIP_SHA = "69f34bac89aa5a106abdd7bc4500baf466752a19d347a1822af50fac43c6df57"
+
+
+def read_archive(archive, folder):
+    if archive.is_symlink() or not archive.is_file() or archive.stat().st_size != ZIP_BYTES:
+        raise ValueError("Wrong archive size or path")
+    raw = archive.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != ZIP_SHA:
+        raise ValueError("Wrong LA survey")
+    with ZipFile(io.BytesIO(raw)) as z:
+        if z.namelist() != [p[0] for p in PINS] + ["SOURCES.md"]:
+            raise ValueError("Unexpected LA file list")
+        for name, n, sha in PINS:
+            if z.getinfo(name).file_size != n:
+                raise ValueError(f"Wrong length for {name}")
+            data = z.read(name)
+            if hashlib.sha256(data).hexdigest() != sha:
+                raise ValueError(f"Wrong hash for {name}")
+            with (folder / name).open("xb") as output:
+                output.write(data)
+
+
+def stage(archive, wasm, site):
+    target = site / "la"
+    if (not site.is_dir() or site.is_symlink() or target.exists() or target.is_symlink()
+            or site.resolve().is_relative_to(Path(__file__).resolve().parents[2])):
+        raise ValueError("Use a fresh staging directory outside the project")
+    with tempfile.TemporaryDirectory(dir=site) as work:
+        folder = Path(work)
+        read_archive(archive, folder)
+        public = folder / "la"
+        public.mkdir(mode=0o755)
+        index = public / "index.html"
+        assemble(wasm, folder, index)
+        index.chmod(0o644)
+        public.rename(target)
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("archive", type=Path)
+    cli.add_argument("wasm", type=Path)
+    cli.add_argument("site", type=Path)
+    args = cli.parse_args()
+    stage(args.archive, args.wasm, args.site)
