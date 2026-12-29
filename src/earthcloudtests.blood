@@ -117,3 +117,73 @@ test "Earth clouds preserve a clear MWX1 centre, missing data, timing and foregr
     let small=[0u32;3]
     assert !earth_cloud_surface(mut small,[],EarthView{},[],[],[])
 }
+
+priv fn earth_probe(e:i32,n:i32)->EarthHit {
+    let (lat,lon,_,_)=mojave_basis(e,n)
+    EarthHit{lat:lat/EARTH_RAD,lon:lon/EARTH_RAD-117.0,cos_lat:std.f64.cos(lat),
+        limb:1.0,sun:MojaveSun{east:0.6,up:0.8}}
+}
+
+priv fn earth_column_fixture(mut b:[u8],e:i32,n:i32,depth:i32,top:i32,state:i32) {
+    let k=128+((4031999-n)/1000*384+(e-320000)/1000).to_u64()*8
+    b[k+3]=if state==0 {0u8} else {100u8}
+    b[k+4]=(depth&255).to_u8()
+    b[k+5]=(depth>>8).to_u8()
+    b[k+6]=(top/100).to_u8()
+    b[k+7]=(4+state*32+(if depth>0 {8i32} else {0})+(if top>0 {16i32} else {0})).to_u8()
+}
+
+test "Earth cloud optics cross kilometre lines without moving the observations" {
+    let f=EarthCloudFrame{scan:RegionScan{start:128,mask:28},local:1.0,opacity:1.0}
+    let raw=Vec.filled(REGION_SCAN_BYTES,0u8)
+    let base=EarthCloud{cover:0.23}
+    // Four contrasting depth and height measurements meeting at 500 km E.
+    for dx in [ -500i32,500] {
+        for dy in [ -500i32,500] {
+            let thick=dx==dy
+            earth_column_fixture(mut raw,500000+dx,3872000+dy,
+                if thick {8000} else {60},if thick {15200} else {3000},3)
+        }
+    }
+    for (x,y,dx,dy) in [(500000i32,3872300i32,1i32,0i32),(500300,3872000,0,1)] {
+        let a=earth_local_cloud(f,earth_probe(x-dx,y-dy),base,raw)
+        let b=earth_local_cloud(f,earth_probe(x+dx,y+dy),base,raw)
+        assert a.cover==1.0 && b.cover==1.0
+        assert std.f64.abs(a.opacity-b.opacity)<0.002 && a.opacity>0.7 && a.opacity<0.85
+        assert std.f64.abs(a.top-b.top)<30.0 && a.top>9000.0 && a.top<9200.0
+        assert region_echo(raw,f.scan,(x-dx).to_f64(),(y-dy).to_f64()).depth==60
+        assert region_echo(raw,f.scan,(x+dx).to_f64(),(y+dy).to_f64()).depth==8000
+    }
+    // Cloud-mask-only scans have no measured depth, height or cast.
+    f.scan.mask=4
+    let plain=earth_local_cloud(f,earth_probe(500200,3872100),base,raw)
+    assert plain.opacity==1.0 && plain.top==0.0 && plain.cast==0.0 && plain.cover==1.0
+    f.scan.mask=0
+    assert earth_local_cloud(f,earth_probe(500200,3872100),base,raw).cover==base.cover
+}
+
+test "Earth clouds taper on the cloudy side and preserve the fallback at voids" {
+    let f=EarthCloudFrame{scan:RegionScan{start:128,mask:28},local:1.0,opacity:1.0}
+    let raw=Vec.filled(REGION_SCAN_BYTES,0u8)
+    let base=EarthCloud{cover:0.81,opacity:0.87,slope:0.13}
+    let p=earth_probe(499980,3872200)
+    for dy in [ -500i32,500] {
+        earth_column_fixture(mut raw,499500,3872000+dy,440,2000,3)
+    }
+    let hole=earth_local_cloud(f,p,base,raw)
+    assert hole.cover==base.cover && hole.opacity==base.opacity && hole.slope==base.slope
+    for dy in [ -500i32,500] {
+        earth_column_fixture(mut raw,500500,3872000+dy,0,0,0)
+    }
+    let cloud=earth_local_cloud(f,earth_probe(499650,3872200),base,raw)
+    let rim=earth_local_cloud(f,p,base,raw)
+    let clear=earth_local_cloud(f,earth_probe(500001,3872200),base,raw)
+    assert cloud.cover>0.8 && rim.cover>0.0 && rim.cover<0.02
+    assert clear.cover==0.0 && clear.top==0.0 && clear.cast==0.0
+    let near=region_echo(raw,f.scan,499500.0,3872500.0)
+    let shadow=earth_column(near,499500.0,3872500.0,p.sun,raw,f.scan)
+    assert shadow.cast== -1.0
+    let dark=earth_column(near,499500.0,3872500.0,MojaveSun{up: -0.1},raw,f.scan)
+    assert dark.cast==0.0 && dark.slope==0.0
+    assert earth_signed_mix(RegionCloudSquare{u:0.5,v:0.5},-1.0,1.0, -0.8,0.8)==0.0
+}

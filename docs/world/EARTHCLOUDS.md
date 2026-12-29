@@ -111,6 +111,31 @@ retrieval UTC seconds and 0. Retrieval must follow or equal publication.
 The [web bridge](../../web/earth/bridge.blood.in) checks the pair before
 drawing. Existing ECM1 files keep their publication rule.
 
+### Comparing the satellite layer with the ground
+
+Look southeast of Barstow at 23:22 UTC on September 9, 2023. Both views
+use the GOES-18 scan ending at 23:18:55 UTC. These cameras show about
+65 metres per sample at the centre. Compare the gaps along the northern
+edge of the cloud bank with the exposed ridges on the regional map.
+
+```sh
+./projector --earth-weather 1694301720000 34679166 -116721636 63050
+./projector --mojave-weather 1694301720000 525500 3837500 65
+blood test --engine native --release --guard -k 'Earth cloud' -k 'Regional cloud'
+```
+
+Earth now uses the same four [MWX1](MOJAVEWEATHER.md) measurement
+centres and clear-edge taper as the regional map. In the local layer,
+it blends the optical effect of each column, including any measured
+depth, cloud-top relief and estimated sunward shading. The fade occurs
+on the cloudy side of a clear cell. An incomplete group of four keeps
+the wider sky layer. A mask-only scan has no height or depth effect.
+
+The readout keeps the original cell and observation time. Brightness,
+texture and shading are illustrative. The satellite cannot locate a
+cloud base or a ground shadow exactly. The surface view also accounts
+for nearby station reports, rain and mist.
+
 ## Checks
 
 | UTC request | Cycle and lead | Model arrival UTC | Area-weighted global cover | Paired gzip bytes |

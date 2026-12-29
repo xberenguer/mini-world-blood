@@ -102,50 +102,83 @@ priv fn earth_pixel_cloud(q:RegionReturn)->f64 {
     actual*0.58+q.cover.to_f64()*0.0042
 }
 
+// Evaluate the response at a measured MWX1 centre, before interpolation.
+// A missing depth has the original neutral response. Do not assign a top
+// or project a shadow path when a column lacks the height product.
+@inline
+priv fn earth_column(m:RegionReturn,e:f64,n:f64,sun:MojaveSun,
+        scans:[u8],scan:RegionScan)->EarthCloud {
+    let c=EarthCloud{cover:earth_pixel_cloud(m)}
+    if m.depth>0 {
+        let depth=m.depth.to_f64()
+        c.opacity=0.34+0.79*(depth/(depth+400.0))
+    }
+    if m.top<=0 {return c}
+    c.top=m.top.to_f64()
+    // A sunward column at a fraction of the measured top is only an
+    // estimate. Neither cloud base nor ground shadow was observed.
+    if sun.up>0.08 {
+        let scale=std.f64.min(18000.0,c.top*0.64/sun.up)
+        let toward=region_echo(scans,scan,e+sun.east*scale,n+sun.north*scale)
+        let other=earth_pixel_cloud(toward)
+        if other>=0.0 {c.cast=other-c.cover}
+        if toward.top>0 {
+            c.slope=std.f64.clamp((toward.top-m.top).to_f64()/2600.0,-0.9,0.9)
+        }
+    }
+    c
+}
+
+// Sunward differences may be negative. They are valid responses, so
+// they cannot use a missing-value sentinel in the interpolation.
+@inline
+priv fn earth_signed_mix(g:RegionCloudSquare,a:f64,b:f64,c:f64,d:f64)->f64 {
+    ridge_lerp(ridge_lerp(a,b,g.u),ridge_lerp(c,d,g.u),g.v)
+}
+
 fn earth_local_cloud(f:EarthCloudFrame,p:EarthHit,base:EarthCloud,scans:[u8])->EarthCloud {
     if f.scan.mask&4==0 || p.lat<33.50 || p.lat>36.5 || p.lon< -119.1 || p.lon> -114.7 {return base}
     let (e,n,angle)=earth_weather_utm(p.lat,p.lon)
-    let q=region_echo(scans,f.scan,e,n)
+    let scan=f.scan
+    scan.mask=scan.mask&28
+    let q=region_echo(scans,scan,e,n)
     if q.cover<0 {return base}
     let u=(e-320500.0)/1000.0
     let v=(4031500.0-n)/1000.0
-    let i=std.f64.floor(u)
-    let j=std.f64.floor(v)
-    let west=320500.0+i*1000.0
-    let north=4031500.0-j*1000.0
-    let nw=earth_pixel_cloud(region_echo(scans,f.scan,west,north))
-    let ne=earth_pixel_cloud(region_echo(scans,f.scan,west+1000.0,north))
-    let sw=earth_pixel_cloud(region_echo(scans,f.scan,west,north-1000.0))
-    let se=earth_pixel_cloud(region_echo(scans,f.scan,west+1000.0,north-1000.0))
-    if nw<0.0 || ne<0.0 || sw<0.0 || se<0.0 {return base}
-    let fine=earth_cover_square(nw,ne,sw,se,u-i,v-j,p)
-    if q.state==0 {fine.cover=0.0}
     let border=std.f64.min(std.f64.min(u,383.0-u),std.f64.min(v,319.0-v))
     let w=f.local*roof_curve(border/12.0)
+    if w<=0.0 {return base}
+    let g=region_cloud_square(scans,scan,e,n,q)
+    if g.b.cover<0 || g.c.cover<0 || g.d.cover<0 {return base}
     let result=base
     if result.cover<0.0 {result.cover=0.0}
-    result.cover=ridge_lerp(result.cover,fine.cover,w)
-    result.slope=ridge_lerp(base.slope,fine.slope,w)
-    if q.depth>0 {
-        let strength=q.depth.to_f64()/(q.depth.to_f64()+400.0)
-        result.opacity=ridge_lerp(1.0,0.34+0.79*strength,w)
+    let gate=region_cloud_taper(g,1.0)
+    if gate<=0.0 {
+        result.cover=ridge_lerp(result.cover,0.0,w)
+        result.slope=ridge_lerp(base.slope,0.0,w)
+        return result
     }
-    if q.top>0 {
-        result.top=q.top.to_f64()*w
-        // Approximate a sunward column from a fraction of the measured top.
-        // A cloud base, wind or shadow footprint cannot be recovered here.
-        if p.sun.up>0.08 {
-            let scale=std.f64.min(18000.0,q.top.to_f64()*0.64/p.sun.up)
-            let de=(p.sun.east-angle*p.sun.north)*scale
-            let dn=(p.sun.north+angle*p.sun.east)*scale
-            let toward=region_echo(scans,f.scan,e+de,n+dn)
-            let other=earth_pixel_cloud(toward)
-            if other>=0.0 {result.cast=(other-fine.cover)*w}
-            if toward.top>0 {
-                let rise=(toward.top-q.top).to_f64()/2600.0
-                result.slope+=std.f64.clamp(rise,-0.9,0.9)*w
-            }
-        }
-    }
+
+    let (x,y,east,north)=region_cloud_centres(e,n)
+    let sun=MojaveSun{east:p.sun.east-angle*p.sun.north,
+        north:p.sun.north+angle*p.sun.east,up:p.sun.up}
+    let a=earth_column(g.a,x,y,sun,scans,scan)
+    let b=earth_column(g.b,east,y,sun,scans,scan)
+    let c=earth_column(g.c,x,north,sun,scans,scan)
+    let d=earth_column(g.d,east,north,sun,scans,scan)
+    // The regional square is oriented away from the containing centre.
+    // Rotate the slope into its axes before using the global kernel.
+    let oriented=p
+    oriented.sun.east=sun.east*(east-x)*0.001
+    oriented.sun.north= -sun.north*(north-y)*0.001
+    let fine=earth_cover_square(a.cover,b.cover,c.cover,d.cover,g.u,g.v,oriented)
+    let rise=earth_signed_mix(g,a.slope,b.slope,c.slope,d.slope)
+    let cast=earth_signed_mix(g,a.cast,b.cast,c.cast,d.cast)
+    let opacity=region_cloud_mix(g,a.opacity,b.opacity,c.opacity,d.opacity)
+    result.cover=ridge_lerp(result.cover,fine.cover*gate,w)
+    result.slope=ridge_lerp(base.slope,(fine.slope+rise)*gate,w)
+    result.opacity=ridge_lerp(1.0,opacity,gate*w)
+    result.top=region_cloud_mix(g,a.top,b.top,c.top,d.top)*gate*w
+    result.cast=cast*gate*w
     result
 }
