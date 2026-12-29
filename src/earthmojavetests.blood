@@ -1,0 +1,59 @@
+namespace projector
+
+test "Earth Mojave checks survey bounds, independent cover bits and the payload CRC" {
+    let n=EARTH_MOJAVE_CELLS
+    let bytes=Vec.filled(EARTH_MOJAVE_BYTES,0u8)
+    let header=[0x314a4d45u32,1,64,32611,320000,4032000,480,400,800,200,13,2,5,8,11,0]
+    for i in 0u64..16 {std.bytes.store_u32_le_slice(mut bytes,4*i,header[i])}
+    // Flat desert, no reflectance or seasonal information.
+    for i in 0u64..n {
+        bytes[64+n+i]=2
+        bytes[64+2*n+i]=5
+        bytes[64+3*n+i]=15
+    }
+    let water=64+13*n
+    let built=64+15*n
+    bytes[water]=0x81
+    bytes[built+720]=0x42
+    bytes[built+2*n-1]=0x80
+    earth_cloud_seal(mut bytes)
+    assert earth_mojave_valid(bytes)
+    assert !earth_mojave_valid(bytes[..bytes.len()-1])
+    assert earth_mojave_bits(bytes,0,0)==0x20000001
+    assert earth_mojave_bits(bytes,1,0)==0x40000008
+    assert earth_mojave_bits(bytes,479,399)==0x80000000
+    assert earth_mojave_height(bytes,0)==0
+    let plane=Vec.filled(EARTH_MOJAVE_WORDS,0u32)
+    assert !earth_mojave_prepare([],1707170160000,mut plane)
+    assert !earth_mojave_prepare(bytes,4102444800000,mut plane)
+    assert earth_mojave_prepare(bytes,1707170160000,mut plane)
+    assert earth_mojave_tap(plane,0.0,0.0)==4096
+    assert earth_mojave_tap(plane,0.5,0.0)==2048
+    assert earth_mojave_tap(plane,1.0,3.0)==4096<<16
+    assert earth_mojave_tap(plane,1919.0,1599.0)==4096<<16
+    let p=EarthHit{lat:34.05,lon: -118.24}
+    let outside=EarthHit{lat:34.05,lon: -114.65}
+    assert earth_mojave_local(plane,p,0xabcdef,1.0,0.0)!=0xabcdef
+    assert earth_mojave_local(plane,p,0xabcdef,0.0,1.5)==0xabcdef
+    assert earth_mojave_local(plane,outside,0xabcdef,1.0,1.5)==0xabcdef
+    assert earth_mojave_local([],p,0xabcdef,1.0,0.0)==0xabcdef
+    // Reseal invalid fields to test each semantic rejection separately.
+    for pair in [(12u64,0u8),(64+n,0u8),(64+2*n,7u8),(64+2*n,0xffu8),
+            (64+3*n,7u8),(64+5*n,0x44u8),(built,1u8)] {
+        let previous=bytes[pair.0]
+        bytes[pair.0]=pair.1
+        earth_cloud_seal(mut bytes)
+        assert !earth_mojave_valid(bytes)
+        bytes[pair.0]=previous
+    }
+    earth_cloud_seal(mut bytes)
+    bytes[64+4*n]=1
+    assert !earth_mojave_valid(bytes)
+}
+
+test "Earth Mojave interpolates all seasonal anchors through New Year" {
+    let expected=[4i32,2,3,4,5,6,7,8,8,8,8,6]
+    for m in 0u64..12 {
+        assert std.f64.abs(earth_mojave_green(0x52,0x88,m)*20.0-expected[m].to_f64())<0.00001
+    }
+}

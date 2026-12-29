@@ -8,7 +8,10 @@ camera, and [ and ] change the hour. Choose **Coordinates** to enter any
 latitude, longitude and altitude in metres.
 
 The [global survey](README.md) has one sample per eight arc minutes, about
-15 km at the equator. Zooming magnifies this information. The hosted
+15 km at the equator. Editions with the [Mojave supplement](EARTHMOJAVE.md)
+add 800 m terrain and 200 m shoreline and urban detail below 2,000 km.
+Open **About Earth** to check for the Los Angeles to Las Vegas section.
+Closer zooms magnify the available samples. The hosted
 viewer offers explicit links to the detailed LA and Las Vegas maps. When
 the center is in the chosen survey it transfers that point. Otherwise it
 opens City Hall or the Strip. The I-15 link uses the same departure time
@@ -131,6 +134,11 @@ build needs only the pinned `earth.bin` in `$maps`.
 bash web/earth/build.sh "$out/earth.wasm"
 python3 -B web/earth/assemble.py "$out/earth.wasm" "$maps" "$out/Base.html"
 ```
+
+To include the optional regional ground, add
+`--mojave "$maps/earth-mojave.bin"` to either `assemble.py` or `stage.py`.
+It works with or without the cloud comparisons and adds about 646 KB
+compressed. Keep the original `earth.bin` and observation packs unchanged.
 
 For the optional comparison, use the two [Earth cloud samples](EARTHCLOUDS.md)
 and the matching MWX1 files. Pair the earlier record first in each file.

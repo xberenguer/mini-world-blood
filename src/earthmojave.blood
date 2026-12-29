@@ -1,0 +1,228 @@
+namespace projector
+
+// EMJ1 shares MJV1's northwest edge. Thirteen row-major fields at 800 m,
+// then two bit planes at 200 m. No offsets come from the wire.
+const EARTH_MOJAVE_CELLS:u64=480*400
+const EARTH_MOJAVE_BYTES:u64=64+17*EARTH_MOJAVE_CELLS+4
+const EARTH_MOJAVE_WORDS:u64=4*EARTH_MOJAVE_CELLS
+
+@inline
+priv fn earth_mojave_height(data:[u8],i:u64)->i32 {
+    data[64+i].to_i32()+(data[64+EARTH_MOJAVE_CELLS+i].to_i32()<<8)-512
+}
+
+fn earth_mojave_valid(data:[u8])->bool {
+    if data.len()!=EARTH_MOJAVE_BYTES {return false}
+    let header=[0x314a4d45u32,1,64,32611,320000,4032000,480,400,800,200,13,2,5,8,11,0]
+    for i in 0u64..16 {
+        if std.bytes.load_u32_le(data,4*i)!=header[i] {return false}
+    }
+    let n=EARTH_MOJAVE_CELLS
+    if std.hash.crc32c(data[..64+17*n])!=std.bytes.load_u32_le(data,64+17*n) {return false}
+    for i in 0u64..n {
+        let h=earth_mojave_height(data,i)
+        let pair=data[64+2*n+i]
+        let a=pair&15
+        let b=pair>>4
+        let mix=data[64+3*n+i]&15
+        if h< -400 || h>5000 {return false}
+        if pair==255 {
+            if mix!=0 {return false}
+        } else if mix<8 || a>10 || b>10 || a==b || a==4 || a==7 || b==4 || b==7 {
+            return false
+        }
+        let green=data[64+5*n+i]
+        let other=data[64+6*n+i]
+        if green!=0 || other!=0 {
+            if green&15==0 || green>>4==0 || other&15==0 || other>>4==0 {return false}
+        }
+    }
+    for i in 0u64..2*n {
+        if data[64+13*n+i]&data[64+15*n+i]!=0 {return false}
+    }
+    true
+}
+
+@inline
+priv fn earth_mojave_green(a:u8,b:u8,month:u64)->f64 {
+    // February, May, August and November. Interpolate the missing
+    // monthly anchors cyclically, then use the ordinary Pacific clock.
+    let m=(month+11)%12
+    let values=a.to_u32()|(b.to_u32()<<8)
+    let x=(values>>((m/3)*4).to_u32())&15
+    let y=(values>>(((m/3+1)%4)*4).to_u32())&15
+    ridge_lerp(x.to_f64(),y.to_f64(),(m%3).to_f64()/3.0)*0.05
+}
+
+@inline
+priv fn earth_mojave_snow(data:[u8],i:u64,month:u64)->f64 {
+    let pair=data[64+(7+month/2)*EARTH_MOJAVE_CELLS+i]
+    (if month%2==0 {pair&15} else {pair>>4}).to_f64()/15.0
+}
+
+@inline
+priv fn earth_mojave_bits(data:[u8],x:i32,y:i32)->u32 {
+    // One u32 gathers a 4 by 4 block. The bottom 16 bits mark water
+    // and the upper 16 built-up land, with the western cell first.
+    let n=EARTH_MOJAVE_CELLS
+    let at=64+13*n+(960*y+x/2).to_u64()
+    let shift=((x%2)*4).to_u32()
+    let out=0u32
+    for j in 0u64..4 {
+        let k=at+240*j
+        let water=(data[k].to_u32()>>shift)&15
+        let built=(data[k+2*n].to_u32()>>shift)&15
+        out|=(water|(built<<16))<<(4*j).to_u32()
+    }
+    out
+}
+
+// Prepare once per UTC change, after validating the immutable survey.
+// Use the same material, light and local solar coordinates as MJV1.
+// A central difference across two 800 m sites has 2x vertical emphasis.
+fn earth_mojave_prepare(data:[u8],ms:i64,mut plane:[u32])->bool {
+    if data.len()!=EARTH_MOJAVE_BYTES || plane.len()!=EARTH_MOJAVE_WORDS ||
+            ms<1577836800000 || ms>=4102444800000 {return false}
+    let sky=mojave_sky(ms)
+    let phase=mojave_phase(ms)
+    let n=EARTH_MOJAVE_CELLS
+    let grid=[MojaveSun{};806]
+    for y in 0i32..26 {
+        for x in 0i32..31 {
+            grid[(y*31+x).to_u64()]=mojave_sun(sky,320000+x*12800,4032000-y*12800)
+        }
+    }
+    for y in 0i32..400 {
+        let t=((y%16).to_f64()+0.5)/16.0
+        for tx in 0i32..30 {
+            let k=((y/16)*31+tx).to_u64()
+            let west=mojave_sun_mix(grid[k],grid[k+31],t)
+            let east=mojave_sun_mix(grid[k+1],grid[k+32],t)
+            for col in 0i32..16 {
+                let x=16*tx+col
+                let i=(480*y+x).to_u64()
+                let sun=mojave_sun_mix(west,east,(col.to_f64()+0.5)/16.0)
+                let kinds=data[64+2*n+i].to_i32()
+                let surface=data[64+3*n+i].to_i32()
+                let a=data[64+5*n+i]
+                let b=data[64+6*n+i]
+                let green=ridge_lerp(earth_mojave_green(a,b,phase.first),
+                    earth_mojave_green(a,b,phase.second),phase.mix)
+                let snow=ridge_lerp(earth_mojave_snow(data,i,phase.first),
+                    earth_mojave_snow(data,i,phase.second),phase.mix)
+                let point=MojaveSample{height:earth_mojave_height(data,i),primary:kinds&15,
+                    secondary:kinds>>4,weight:17*(surface&15),albedo:surface>>4,
+                    months:if a==0 {0} else {4},green:green,snow:snow,night:data[64+4*n+i].to_i32()}
+                let left=if x==0 {i} else {i-1}
+                let right=if x==479 {i} else {i+1}
+                let top=if y==0 {i} else {i-480}
+                let bottom=if y==399 {i} else {i+480}
+                let dx=(earth_mojave_height(data,right)-earth_mojave_height(data,left)).to_f64()
+                let dy=(earth_mojave_height(data,top)-earth_mojave_height(data,bottom)).to_f64()
+                let de=dx*(if x==0 || x==479 {0.0025} else {0.00125})
+                let dn=dy*(if y==0 || y==399 {0.0025} else {0.00125})
+                plane[i]=if kinds==255 {0u32} else {mojave_ground(point,sun,de,dn,1.0)}
+                point.primary=4
+                point.weight=255
+                plane[n+i]=mojave_ground(point,sun,de,dn,1.0)
+                point.primary=7
+                plane[2*n+i]=mojave_ground(point,sun,0.0,0.0,1.0)
+                plane[3*n+i]=earth_mojave_bits(data,x,y)
+            }
+        }
+    }
+    true
+}
+
+// Keep the two fractions in separate 16-bit lanes. The maximum total
+// across four taps is 4*64*64 per lane. A clear bit is also evidence.
+@inline
+priv fn earth_mojave_mask(plane:[u32],x:u64,y:u64)->u32 {
+    let bits=plane[3*EARTH_MOJAVE_CELLS+(y/4)*480+x/4]
+    (bits>>((y%4)*4+x%4).to_u32())&0x10001
+}
+
+@inline
+priv fn earth_mojave_tap(plane:[u32],u:f64,v:f64)->u32 {
+    let x=std.num.min(u.to_u64(),1918u64)
+    let y=std.num.min(v.to_u64(),1598u64)
+    let a=std.num.min(((u-x.to_f64())*64.0+0.5).to_u32(),64u32)
+    let b=std.num.min(((v-y.to_f64())*64.0+0.5).to_u32(),64u32)
+    let top=earth_mojave_mask(plane,x,y)*(64-a)+earth_mojave_mask(plane,x+1,y)*a
+    let bottom=earth_mojave_mask(plane,x,y+1)*(64-a)+earth_mojave_mask(plane,x+1,y+1)*a
+    top*(64-b)+bottom*b
+}
+
+@inline
+priv fn earth_mojave_row(a:u32,b:u32,w:u32)->u32 {
+    if a==0 {return b}
+    if b==0 {return a}
+    twilight(b,a,w)
+}
+
+@inline
+priv fn earth_mojave_color(plane:[u32],i:u64,a:u32,b:u32)->u32 {
+    earth_mojave_row(earth_mojave_row(plane[i],plane[i+1],a),
+        earth_mojave_row(plane[i+480],plane[i+481],a),b)
+}
+
+// Colour the regional ground before any cloud, shadow or glyph. The
+// field is north-up in local UTM, matching the observations. Blend into
+// the global atlas on all four sides, never extend a sample beyond it.
+fn earth_mojave_local(plane:[u32],p:EarthHit,base:u32,weight:f64,spread:f64)->u32 {
+    if weight<=0.0 || plane.len()!=EARTH_MOJAVE_WORDS ||
+            p.lat<33.4 || p.lat>36.6 || p.lon< -119.2 || p.lon> -114.6 {return base}
+    let (e,n,angle)=earth_weather_utm(p.lat,p.lon)
+    let de=std.f64.min(e-320000.0,704000.0-e)
+    let dn=std.f64.min(n-3712000.0,4032000.0-n)
+    if de<=0.0 || dn<=0.0 {return base}
+    let u=(e-320000.0)/800.0
+    let v=(4032000.0-n)/800.0
+    let x=std.num.min(std.f64.max(0.0,u-0.5).to_u64(),478u64)
+    let y=std.num.min(std.f64.max(0.0,v-0.5).to_u64(),398u64)
+    let a=(desert_fraction(u-0.5-x.to_f64())*256.0+0.5).to_u32()
+    let b=(desert_fraction(v-0.5-y.to_f64())*256.0+0.5).to_u32()
+    let i=y*480+x
+    let stride=EARTH_MOJAVE_CELLS
+    let m=i+3*stride
+    let color=earth_mojave_color(plane,i,a,b)
+    if color==0 {color=base}
+    // Fade broad regional tones over several global sites. Retain the
+    // narrower urban and water edges closer to the surveyed perimeter.
+    let fade=roof_curve(de/52000.0)*roof_curve(dn/52000.0)
+    if p.sun.up<0.0 {
+        let night=roof_curve(de/29600.0)*roof_curve(dn/29600.0)
+        fade=ridge_lerp(fade,night,roof_curve(-p.sun.up/0.12))
+    }
+    if plane[m]|plane[m+1]|plane[m+480]|plane[m+481]!=0 {
+        let px=4.0*u-0.5
+        let py=4.0*v-0.5
+        let left=std.f64.max(0.0,px-spread)
+        let right=std.f64.max(0.0,px+spread)
+        let top=std.f64.max(0.0,py-spread)
+        let bottom=std.f64.max(0.0,py+spread)
+        let same=plane[m]&plane[m+1]&plane[m+480]&plane[m+481]
+        let counts=if same==65535 {16384u32}
+            else if same==0xffff0000 {16384u32<<16}
+            else {earth_mojave_tap(plane,left,top)+earth_mojave_tap(plane,right,top)+
+                earth_mojave_tap(plane,left,bottom)+earth_mojave_tap(plane,right,bottom)}
+        let water=counts&65535
+        let built=counts>>16
+        if built>0 {
+            let city=earth_mojave_color(plane,i+stride,a,b)
+            color=twilight(city,color,(built*256)/(16384-water))
+            let town=roof_curve(de/29000.0)*roof_curve(dn/29000.0)
+            fade=ridge_lerp(fade,town,built.to_f64()/16384.0)
+        }
+        if water>0 {
+            let sea=earth_mojave_color(plane,i+2*stride,a,b)
+            color=twilight(sea,color,(water+32)/64)
+            // Lake Mead approaches the eastern rim. Keep narrow measured
+            // shoreline features for longer there than broad soil tones.
+            let reach=ridge_lerp(26000.0,4800.0,roof_curve((e-675000.0)/10000.0))
+            let shore=roof_curve(de/reach)*roof_curve(dn/24000.0)
+            fade=ridge_lerp(fade,shore,water.to_f64()/16384.0)
+        }
+    }
+    earth_tint(base,color,weight*fade)
+}

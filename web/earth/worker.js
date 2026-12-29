@@ -1,10 +1,11 @@
 'use strict';
 // The worker moves only clocks, gestures and complete frames across the
 // boundary. Blood owns geography, surface sampling, light and every glyph.
-const sizes = [0,58321092,2076616,123016,1966344];
+const sizes = [0,58321092,2076616,123016,1966344,3264068];
 let wasm, stack, layers, current, display, started, stopped = false;
 const env = {
   earth_web_read(part, pointer, length) {
+    if (part===7 && length===0) return layers[7] ? 1 : 0;
     const field = part===4 ? 'model' : part===5 ? 'fine' : part===6 ? 'west' : null;
     const bytes = field ? current?.[field] : layers[part];
     if (!bytes || length !== bytes.length) return 0;
@@ -118,14 +119,19 @@ self.onmessage = async ({data}) => {
   if (stopped) return;
   try {
     if (data.kind === 'start') {
-      if (layers || ![2,5].includes(data.files.length)) throw new Error('Invalid Earth package.');
+      const count = data.files.length;
+      if (layers || ![2,3,5,6].includes(count)) throw new Error('Invalid Earth package.');
       layers = [];
       if (data.canvas) display = data.canvas.getContext('2d',{alpha:false});
-      const jobs = data.files.map(decode);
-      // An unavailable optional grid leaves the base atlas available.
+      // An unavailable regional survey must not hide the cloud archive
+      // or vice versa. The two optional groups have independent hashes.
+      const end = count>=5 ? 5 : 2;
+      const jobs = data.files.slice(0,end).map(decode);
       const optional = Promise.all(jobs.slice(2)).catch(() => []);
-      const [module,earth,clouds] = await Promise.all([jobs[0],jobs[1],optional]);
+      const land = count===end ? null : decode(data.files[end],5).catch(() => null);
+      const [module,earth,clouds,mojave] = await Promise.all([jobs[0],jobs[1],optional,land]);
       layers = [earth,...clouds];
+      layers[7] = mojave;
       const init = await WebAssembly.instantiate(module,{env});
       wasm = init.instance.exports;
       wasm.__wasm_call_ctors?.();
@@ -140,7 +146,7 @@ self.onmessage = async ({data}) => {
         const b = new DataView(clouds[1].buffer,clouds[1].byteOffset+start,64);
         return {ms:1000*b.getUint32(32,true),observed:b.getUint32(36,true),arrival:b.getUint32(48,true)};
       }) : [];
-      postMessage({kind:'ready',weather:pinned.length === 2,pinned});
+      postMessage({kind:'ready',weather:pinned.length === 2,pinned,mojave:!!mojave});
     } else if (data.kind === 'view' && wasm) {
       current = data;
       started = performance.now();

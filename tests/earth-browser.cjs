@@ -14,6 +14,7 @@ const archives = [...html.matchAll(/data-archive="([a-f0-9]{64})"/g)].map(m => m
 const hosted = archives.length>0;
 const script = html.match(/data-worker="([a-f0-9]*)"/)[1]+'.js';
 const weather = html.includes('data-size="2076616"');
+const mojave = html.includes('data-size="3264068"');
 let url = pathToFileURL(file).href;
 const seen = new Set();
 let block = '';
@@ -165,10 +166,13 @@ async function test(browser) {
     assert.equal(await digest(p),'515a389bf13886c1d2d030082e86d15c58fa60ff61442eb15c09d7cd431508d7');
     const clear=await change(p,()=>p.selectOption('#place','vegas'));
     assert.equal(clear.goes,'3');
+    if (mojave) assert.equal(await digest(p),'2061abefada1a1fd0b2b795bf6b60ccfa2af18b1727e398e35bd5c2bb9843bb8');
     assert.match(await p.textContent('#source'),/ · 0% cloud nearby/);
     await change(p,()=>p.selectOption('#archive',epoch));
     await change(p,()=>p.selectOption('#place','mojave'));
-    assert.equal(await digest(p),'191cc1d90b3f623a91780aa0ed31c3aeb67ca686cacc5de68c901446fc6e0827');
+    assert.equal(await digest(p),mojave ?
+      'cf7c1c820af731d25d1e24bf54353892a36b95b7b343afda0a14c194d6d694e2' :
+      '191cc1d90b3f623a91780aa0ed31c3aeb67ca686cacc5de68c901446fc6e0827');
   }
   await change(p,()=>p.fill('#date','2024-02-06'));
   assert.equal((await state(p)).weather,'0');
@@ -360,6 +364,7 @@ async function test(browser) {
   }
   await p.click('#about');
   assert(await p.isVisible('#info'));
+  assert.equal(await p.isVisible('#terrainInfo'),mojave);
   await p.click('#close');
   await p.close();
   // The default path uses the worker-owned canvas where available.
@@ -375,6 +380,16 @@ async function test(browser) {
     p = await open(start);
     assert.equal(await digest(p),base);
     assert.match(await p.textContent('#source'),/unavailable/);
+    assert.equal(await p.getAttribute('#terrainInfo','hidden')===null,mojave);
+    await p.close();
+  }
+  if (hosted && mojave) {
+    block = archives.at(-1);
+    p = await open(start);
+    await change(p,()=>p.selectOption('#place','mojave'));
+    if (weather) assert.equal(await digest(p),'191cc1d90b3f623a91780aa0ed31c3aeb67ca686cacc5de68c901446fc6e0827');
+    await p.click('#about');
+    assert(!await p.isVisible('#terrainInfo'));
     await p.close();
   }
   await ctx.close();

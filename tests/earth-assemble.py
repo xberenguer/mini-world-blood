@@ -51,6 +51,27 @@ class TestEarthAssembly(unittest.TestCase):
         self.assertFalse(self.target.exists())
         self.assertEqual(list(self.folder.glob("*.gz")), [])
 
+    def test_optional_terrain_has_its_own_pin(self):
+        regional = self.folder / "earth-mojave.bin"
+        regional.write_bytes(b"EMJ1")
+        pin = (regional.name, 4, earth.digest(b"EMJ1"))
+        with patch.object(earth, "EARTH", self.pin), patch.object(earth, "planes", bytes), \
+                patch.object(earth, "MOJAVE", pin):
+            for path in (self.file, regional):
+                if path == regional:
+                    path.write_bytes(b"EMJ2")
+                with self.assertRaises(ValueError):
+                    earth.assemble(self.wasm, self.folder, self.target, online=True, mojave=path)
+                self.assertFalse(self.target.exists())
+                self.assertEqual(list(self.folder.glob("*.gz")), [])
+            regional.write_bytes(b"EMJ1")
+            earth.assemble(self.wasm, self.folder, self.target, mojave=regional)
+        html = self.target.read_text()
+        self.assertEqual(html.count('type="application/octet-stream"'), 3)
+        self.assertIn(earth.digest(b"EMJ1"), html)
+        self.assertNotIn('data-archive=', html)
+        self.assertIn("connect-src 'none'", html)
+
 
 if __name__ == "__main__":
     unittest.main()

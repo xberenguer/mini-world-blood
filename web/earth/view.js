@@ -15,7 +15,7 @@ const places = {
 const epochs = [1707170160000,1707774960000];
 const first = Date.UTC(2020,0,1), last = Date.UTC(2100,0,1)-1;
 const hosted = !!document.querySelector('script[data-archive]');
-const bundled = document.querySelectorAll('script[data-size]').length === 5;
+const bundled = document.querySelectorAll('script[data-size]').length >= 5;
 let stamp = clamp(Date.now(),first,last), altitude = places.home[2], weather = true;
 let latest = true;
 let observed = false, ready = false, busy = false, dirty = false, draft = false;
@@ -244,6 +244,7 @@ function receive({data:f}) {
     ready = true;
     observed = f.weather;
     replays = f.pinned;
+    $('terrainInfo').hidden = !f.mojave;
     document.querySelector('.compare').hidden = !observed && !canDownload;
     $('weatherInfo').hidden = $('archive').hidden = !observed;
     $('current').hidden = $('modelInfo').hidden = !canDownload;
