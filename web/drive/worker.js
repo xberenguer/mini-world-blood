@@ -17,12 +17,12 @@ const imports = {
       return 0;
     }
     wasm.asyncify_stop_rewind();
-    if (!request || slots !== 7) return 0;
+    if (!request || slots !== 8) return 0;
     const [size,scan] = RegionWire.write(wasm.memory,request,weather,limit,grid,gridLimit);
     const {start, seek, position, zoom, origin=0} = request;
     new Int32Array(wasm.memory.buffer,pointer,slots).set([
       Math.floor(start / 86400000), start % 86400000, origin ? -origin : +seek,
-      origin && seek ? -position-1 : position, zoom, size, scan
+      origin && seek ? -position-1 : position, zoom, size, scan, request.baker ? 1 : 0
     ]);
     return 1;
   },
@@ -31,7 +31,7 @@ const imports = {
     blocked = true;
     postMessage({kind:'blocked',id:request.id});
   },
-  drive_web_show(pointer, count, elapsed, total, metres, speed, stage, east, north, height, lat, lon, at, words, incident, temp, size) {
+  drive_web_show(pointer, count, elapsed, total, metres, speed, stage, east, north, height, lat, lon, at, words, incident, temp, size, town) {
     if (words !== 15) throw new Error('Invalid weather summary.');
     const weather = Array.from(new Int32Array(wasm.memory.buffer,at,words));
     if (size !== 4) throw new Error('Invalid station temperature.');
@@ -39,7 +39,8 @@ const imports = {
     if (count !== 2560 * 1664) throw new Error('Unexpected drive frame.');
     const pixels = new Uint8ClampedArray(wasm.memory.buffer, pointer, count * 4).slice();
     postMessage({kind:'frame', id:request.id, start:request.start, origin:request.origin || 0, zoom:request.zoom,
-      pixels,elapsed,total,metres,speed,stage,east,north,height,lat,lon,weather,temperature,incident,version:request.version},[pixels.buffer]);
+      pixels,elapsed,total,metres,speed,stage,east,north,height,lat,lon,weather,temperature,incident,
+      baker:!!request.baker,town:!!town,version:request.version},[pixels.buffer]);
   }
 };
 function run() {

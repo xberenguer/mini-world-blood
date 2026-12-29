@@ -53,7 +53,7 @@ function segment(d,stage) {
 }
 let worker, loaded=false, inflight=false, next, sequence=0, stopped=false;
 let lastFrame, playing=false, timer, anchor, offset=0, lastRequest, bookmark, wantPlay=false;
-let start, zoom, origin;
+let start, zoom, origin, baker=false;
 let sectionWarning=false;
 const online=!!document.querySelector('script[data-archive]');
 const bundled=document.querySelectorAll('script[data-size]').length===12;
@@ -79,15 +79,15 @@ $('weather-file').addEventListener('change',()=> $('time').close());
 // #drive seeks by distance. #trip and #section keep the exact clock
 // even when the driver has been waiting at one point for hours.
 function linkedTrip(hash) {
-  const match=/^#(drive|trip|section)=(\d{13}),(\d{1,9})(?:,(\d{1,8}))?,(\d{4,5})(,wx)?$/.exec(hash);
+  const match=/^#(drive|trip|section)=(\d{13}),(\d{1,9})(?:,(\d{1,8}))?,(\d{4,5})(,wx)?(,baker)?$/.exec(hash);
   if (!match) return;
-  const [,kind,stamp,value,elapsed,scale,wx]=match;
+  const [,kind,stamp,value,elapsed,scale,wx,town]=match;
   const section=kind==='section', seek=kind==='drive';
   if (section!==(elapsed!==undefined)) return;
   const start=+stamp, origin=section ? +value : 0, position=section ? +elapsed : +value, zoom=+scale;
   if (start<first || start>last || zoom<1500 || zoom>14000 ||
       (section && (origin<=0 || origin>=end)) || position>(seek ? end : 86400000)) return;
-  return {start,origin,position,zoom,seek,archive:!!wx};
+  return {start,origin,position,zoom,seek,archive:!!wx,baker:!!town};
 }
 function startView(view,linked=false) {
   if (stopped) return;
@@ -101,6 +101,7 @@ function startView(view,linked=false) {
   start=view.start;
   origin=view.origin || 0;
   zoom=view.zoom;
+  baker=!!view.baker;
   if (view.archive && bundled) weather.archive();
   else if (linked || weather.isArchive()) weather.reset();
   else weather.seek(); // Keep a local file or an opted-in online source.
@@ -120,7 +121,7 @@ function send(data) {
   worker.postMessage({...data,...weather.command(null)});
 }
 function paint(position,seek=false) {
-  lastRequest={kind:'render',id:++sequence,start,origin,zoom,seek,position:Math.round(position),
+  lastRequest={kind:'render',id:++sequence,start,origin,zoom,seek,baker,position:Math.round(position),
     archived:weather.isArchive()};
   send(lastRequest);
 }
@@ -136,7 +137,7 @@ function storePoint() {
     if (f.id!==sequence) return;
     const link=f.origin ? '#section='+[f.start,f.origin,f.elapsed,f.zoom].join(',')
       : '#trip='+[f.start,f.elapsed,f.zoom].join(',');
-    const key=link+(f.weather?.[0]===2?',wx':'');
+    const key=link+(f.weather?.[0]===2?',wx':'')+(f.baker?',baker':'');
     if (key!==location.hash) {
       try {history.replaceState(null,'',key);} catch { /* A restricted history still permits driving. */ }
     }
@@ -239,6 +240,7 @@ function receive(f) {
   }
   $('scale').textContent=(f.zoom/1000).toFixed(1).replace(/\.0$/,'')+'×';
   canvas.dataset.origin=String(f.origin);
+  canvas.dataset.camera=f.town ? 'baker' : 'car';
   $('progress').min=String(f.origin);
   $('progress').value=String(f.metres);
   $('progress').setAttribute('aria-valuetext',miles(f.metres)+' miles of '+miles(end));
@@ -246,12 +248,14 @@ function receive(f) {
     'Primm · wind closure','Primm · traffic restarting','Primm · second closure',
     'Jean · flood diversion','Jean · traffic restarting'][f.incident];
   $('placeName').textContent=sectionWarning ? 'Section closed · starting in Las Vegas'
+    : f.town ? 'Baker Blvd · car on I-15'
     : incident || (f.origin && !f.elapsed ? 'Start · '+segment(f.metres,f.stage) : segment(f.metres,f.stage));
   sectionWarning=false;
   const replay=f.incident>=7 ? 'September 2023 flood · waiting place and restart time estimated'
     : f.incident>=4 ? 'February 2023 replay · reopening times and vehicle movements estimated'
     : 'February 2024 replay · vehicle movements estimated';
-  $('placeName').title=incident ? incident+' · '+replay : '';
+  $('placeName').title=f.town ? 'The camera follows Baker Boulevard. Speed and distance follow the freeway car.'
+    : incident ? incident+' · '+replay : '';
   canvas.dataset.incident=String(f.incident || 0);
   $('distance').textContent=miles(f.metres)+' / '+miles(end)+' mi';
   $('speed').textContent=Math.round(f.speed*0.00223693629)+' mph';
@@ -328,9 +332,16 @@ $('stop').onchange=event=>{
   } else if (value==='wash' || value==='washdry') {
     startView({start:value==='wash' ? 1707150697747 : 1707755497747,
       position:337770120,zoom:14000,seek:true});
+  } else if (value==='baker') {
+    // Preserve the departure and active weather source like the freeway stops.
+    origin=0;
+    baker=true;
+    zoom=14000;
+    jump(142004660);
   } else if (/^\d+$/.test(value)) {
     // Route waypoints keep the active source and use the full timetable.
     origin=0;
+    baker=false;
     jump(Number(value));
   }
   event.target.selectedIndex=0;
