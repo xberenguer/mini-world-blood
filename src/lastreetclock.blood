@@ -36,7 +36,8 @@ fn la_street_route(data:LaStreetData,id:u64)->RimRoute {
 // equal-site hourly profile. A carry keeps small streets from rounding
 // every hour to zero. A real DST gap or repeated hour follows rim_hour.
 fn la_street_count(data:[u8],r:RimRoute,h:RimHour)->i64 {
-    let mean=if r.week==LA_BREA_WEEK {la_brea_daily(r)} else {std.bytes.load_u32_le(data,r.week).to_i64()}
+    let packed=if r.week+4<=data.len() {std.bytes.load_u32_le(data,r.week).to_i64()} else {0i64}
+    let mean=if packed==0 {la_part_daily(r)} else {packed}
     if mean==0 {return 0}
     let day=h.index/24
     let hour=h.index%24
@@ -79,22 +80,28 @@ fn la_street_agenda(mut line:LaStreetLine,data:LaStreetData,hit:LaStreetHit,ms:i
 }
 
 priv fn la_open_agenda(mut line:LaStreetLine,data:LaStreetData,hit:LaStreetHit,ms:i64,
-        hours:[RimHour],begin:u64,requested:u64) {
-    // Only the original uncut request can use the registered prefix.
-    // An independent closure must never open an unsurveyed second arm.
-    let brea=hit.id==LA_BREA
-    if brea && (begin!=0 || requested!=0) {
-        line.rides.truncate(0)
-        line.start= -10000
-        return
+        hours:[RimHour],requested_begin:u64,requested:u64) {
+    // Temporary closures cannot open a discarded end of a partial
+    // path. The ordinary roads keep their existing event schedule.
+    let partial=la_trip_read(data.demand,464+20*hit.id)==0
+    let begin=requested_begin
+    let limit=requested
+    if partial {
+        let arm=la_part(hit.id)
+        if arm.daily==0 || requested_begin!=0 || requested!=0 {
+            line.rides.truncate(0)
+            line.start= -10000
+            return
+        }
+        begin=arm.begin
+        limit=arm.limit
     }
-    let limit=if brea {LA_BREA_END} else {requested}
     if line.key!=hit.id || line.begin!=begin || line.limit!=limit {
         line.begin=begin
         line.limit=limit
         line.key=hit.id
         line.start= -10000
-        line.r=if brea {la_brea_route(data)} else {la_open_route(data,hit.id,begin,limit)}
+        line.r=if partial {la_part_route(data,hit.id,la_part(hit.id))} else {la_open_route(data,hit.id,begin,limit)}
         while line.gates.len()<line.r.stops {line.gates.push(RimGate{})}
         if line.r.stops>0 {rim_gates(data.demand,line.r,mut line.gates)}
     }

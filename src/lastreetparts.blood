@@ -1,0 +1,163 @@
+namespace projector
+
+// The original LST1 record is ambiguous beyond one control. Only
+// dispatch on the audited part of the original directed line. A zero
+// limit means an intact far end. All clocks stay in the source frame.
+@derive(Copy)
+struct LaPart {
+    first:u64=0,points:u64=0,begin:u64=0,limit:u64=0
+    gate:u64=0,gates:u64=0,kept:u64=0,shared:bool=false
+    anchor:i64=0,finish:i64=0,rank:i32=0,lanes:i32=0,daily:i64=0
+    checks:[u32;5]=[0u32;5]
+}
+
+const LA_PARTS:[u64;7]=[172543,171038,173177,65428,95479,153742,95998]
+
+// 2024 HPMS two-way annual averages. The opposite side has the
+// remainder, including odd vehicles. Never use a count on both sides.
+// Checks cover route, pavement, budget, clock and controls respectively.
+priv fn la_part(id:u64)->LaPart {
+    match id {
+        // La Brea south, OID 1339189, 25656 shared with 130819.
+        172543=>LaPart{first:1971981,points:72,begin:0,limit:68,
+            gate:108468,gates:17,kept:17,shared:true,
+            anchor:0,finish:314928,rank:5,lanes:3,daily:12828,
+            checks:[0x86478e52u32,0xc38397d1,0x3c95ad1c,0xe9f7ed86,0xeafd42a2]},
+        // 8th west, OID 1653733, 16923 shared with 173177.
+        171038=>LaPart{first:1942131,points:21,begin:8,limit:0,
+            gate:105568,gates:2,kept:1,shared:true,
+            anchor:9095,finish:73548,rank:3,lanes:2,daily:8461,
+            checks:[0xd26028c5u32,0xb92e4dd2,0x31b61db1,0x3913e110,0x08f89c85]},
+        // 8th east, OID 1653733, 16923 shared with 171038.
+        173177=>LaPart{first:1986498,points:17,begin:0,limit:12,
+            gate:109731,gates:1,kept:1,shared:true,
+            anchor:0,finish:64453,rank:3,lanes:2,daily:8462,
+            checks:[0x3dc8ec96u32,0x55fff66d,0x2eb24eaa,0x6167ad4d,0xdb9789e1]},
+        // Hyde Park east, OID 1389334, 5514 shared with 95479.
+        65428=>LaPart{first:578589,points:19,begin:9,limit:0,
+            gate:19469,gates:1,kept:0,shared:true,
+            anchor:16375,finish:47209,rank:3,lanes:1,daily:2757,
+            checks:[0x8b80359fu32,0x6801fd50,0xe0eb694c,0xfc69d6b6,0x417030e2]},
+        // Hyde Park west, OID 1389334, 5514 shared with 65428.
+        95479=>LaPart{first:839291,points:19,begin:0,limit:9,
+            gate:30749,gates:1,kept:1,shared:true,
+            anchor:0,finish:30834,rank:3,lanes:1,daily:2757,
+            checks:[0x3c47aef2u32,0xd534bc58,0x496c4402,0x61e17a0d,0x937765d1]},
+        // Leimert northeast, OID 1306381, 11193 shared with 163315.
+        153742=>LaPart{first:1540808,points:33,begin:6,limit:0,
+            gate:72017,gates:4,kept:3,shared:false,
+            anchor:18626,finish:93707,rank:5,lanes:2,daily:5597,
+            checks:[0xa3cf12b2u32,0x3301bf6a,0x0704da38,0xb28abcd8,0x775e996d]},
+        // Azusa Way southwest, OID 1390633, 8199 shared with 161710.
+        95998=>LaPart{first:844609,points:16,begin:10,limit:0,
+            gate:31045,gates:2,kept:1,shared:true,
+            anchor:13434,finish:31531,rank:5,lanes:2,daily:4099,
+            checks:[0x77170593u32,0x9afb3767,0x33c74048,0x4cb7679d,0x29689609]},
+        _=>LaPart{}
+    }
+}
+
+@inline
+priv fn la_part_last(a:LaPart)->u64 {
+    if a.points==0 {0u64} else if a.limit==0 {a.points-1} else {a.limit}
+}
+
+// Reject a raw line or an independently shortened arm, even if it
+// shares the weekly profile. This is only consulted for zero budgets.
+priv fn la_part_daily(r:RimRoute)->i64 {
+    if r.week<464 || (r.week-464)%20!=0 {return 0}
+    let a=la_part((r.week-464)/20)
+    if a.daily==0 || r.first!=a.first+a.begin || r.points!=1+la_part_last(a)-a.begin ||
+            r.anchor!=a.anchor || r.length!=a.finish || r.stops!=a.kept || r.count!=a.lanes || r.rank!=a.rank {return 0}
+    a.daily
+}
+
+// Called once per newly visible line, after the normal pack checks.
+// Bound all subranges by the registry, never by an untrusted offset.
+priv fn la_part_route(d:LaStreetData,id:u64,a:LaPart)->RimRoute {
+    if a.daily==0 || id>=LA_TRIP_PATHS || d.paths.len()!=55760980 || d.opposed.len()!=261290 ||
+            d.windows.len()!=2856640 || d.demand.len()!=13367848 {return RimRoute{}}
+    let off=LA_TRIP_FIELDS+32*id
+    let p=LA_TRIP_POINTS+20*a.first
+    let k=464+20*id
+    let c=LA_TRIP_RUN+4*a.first
+    let g=LA_TRIP_CONTROLS+12*a.gate
+    if std.hash.crc32c(d.paths[off..off+32])!=a.checks[0] ||
+            std.hash.crc32c(d.paths[p..p+a.points*20])!=a.checks[1] ||
+            std.hash.crc32c(d.demand[k..k+20])!=a.checks[2] ||
+            std.hash.crc32c(d.demand[c..c+a.points*4])!=a.checks[3] ||
+            std.hash.crc32c(d.demand[g..g+a.gates*12])!=a.checks[4] {return RimRoute{}}
+    for j in a.begin..la_part_last(a) {
+        let i=a.first+j
+        let shared=(d.opposed[i/8].to_u32()>>(i%8).to_u32())&1!=0
+        if shared!=a.shared {return RimRoute{}}
+    }
+    let r=la_open_route(d,id,a.begin,a.limit)
+    // Azusa Way has no directional OSM lane tag on this arm. HPMS
+    // supplies four through lanes and the reverse line already uses two.
+    if id==95998 {r.count=a.lanes}
+    if la_part_daily(r)!=a.daily {return RimRoute{}}
+    r
+}
+
+test "LA clipped streets keep the through budget on just the verified arm" {
+    let profile=Vec.filled(464,0u8)
+    for j in 0u64..4 {
+        for t in 0u64..25 {std.bytes.store_u32_le_slice(mut profile,64+100*j+4*t,(t*1000000/24).to_u32())}
+    }
+    let weekly=0i64
+    for id in LA_PARTS {
+        let a=la_part(id)
+        assert a.daily>0 && a.lanes>0 && a.lanes<=3
+        assert (a.begin==0)!=(a.limit==0)
+        assert la_part_route(LaStreetData{},id,a).points==0
+        let r=RimRoute{first:a.first+a.begin,week:464+20*id,key:500011+id.to_i64(),
+            points:la_part_last(a)-a.begin+1,anchor:a.anchor,length:a.finish,
+            stops:a.kept,count:a.lanes,rank:a.rank}
+        assert la_part_daily(r)==a.daily
+        let total=0i64
+        for t in 0u64..168 {
+            let h=RimHour{key:500000+t.to_i64(),index:t}
+            let count=la_street_count(profile,r,h)
+            for lane in 0i32..a.lanes {total+=la_street_share(count,r,h,lane)}
+        }
+        assert total==a.daily*7
+        weekly+=total
+        r.first+=1
+        assert la_part_daily(r)==0
+        r.first-=1
+        r.length+=1
+        assert la_part_daily(r)==0
+        r.length-=1
+        r.points=a.points
+        assert la_street_count(profile,r,rim_hour(508222))==0
+    }
+    assert weekly==314727
+    assert la_part(171038).daily+la_part(173177).daily==16923
+    assert la_part(65428).daily+la_part(95479).daily==5514
+    assert la_part(153742).daily+5596==11193
+    assert la_part(95998).daily+4100==8199 && la_part(95998).lanes==2
+    assert la_part(148383).daily==0 && la_part(139773).daily==0
+}
+
+test "LA partial schedules reject a wrong clock, class, lane count or control window" {
+    assert la_part_last(la_part(148383))==0
+    let a=la_part(171038)
+    let r=RimRoute{first:1942139,points:13,week:464+20*171038,anchor:9095,
+        length:73548,stops:1,count:2,rank:3}
+    assert la_part_daily(r)==8461
+    r.anchor=0
+    assert la_part_daily(r)==0
+    r.anchor=a.anchor
+    r.rank=2
+    assert la_part_daily(r)==0
+    r.rank=a.rank
+    r.count=1
+    assert la_part_daily(r)==0
+    r.count=a.lanes
+    r.stops=2
+    assert la_part_daily(r)==0
+    r.stops=a.kept
+    r.week+=1
+    assert la_part_daily(r)==0
+}

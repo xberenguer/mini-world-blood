@@ -62,10 +62,59 @@ fn la_probe_visible(map:LaSurvey,v:LaView,ms:i64,k:i32)->bool needs {std.sys.Clo
     changed>0 && high>0
 }
 
+// View each restored direction in isolation with the normal pavement,
+// depth and lamp clipping. Quiet frames are expected, especially at 4 AM.
+// Count contributions over a ten-minute window, never just the first tick.
+fn la_probe_part(map:LaSurvey,id:u64,ms:i64)->bool needs {std.sys.Stdio} {
+    let arm=la_part(id)
+    let first=arm.first+arm.begin
+    let last=arm.first+la_part_last(arm)
+    let lo=la_street_mark(map.street.paths,first)
+    let hi=la_street_mark(map.street.paths,last)
+    let mid=(lo+hi)/2
+    let i=first
+    while i+1<last && la_street_mark(map.street.paths,i+1)<mid {i+=1}
+    let a=la_street_mark(map.street.paths,i)
+    let b=la_street_mark(map.street.paths,i+1)
+    if b<=a {return false}
+    let m=la_trip_span(map.street.paths,i,(mid-a).to_f64()/(b-a).to_f64()).pin
+    let v=LaView{east:m.east,north:m.north}
+    let f=la_new_scene()
+    la_backdrop(mut f,map,v,ms)
+    let active=la_district_mask(map,v)
+    let day=(f.light.level+128)/256
+    let line=LaStreetLine{}
+    let end=la_street_mark(map.street.paths,arm.first+arm.points-1)
+    let hit=LaStreetHit{id:id,lo:0,hi:end.to_u32()}
+    let hours=[RimHour{};5]
+    for j in 0u64..5 {hours[j]=rim_hour(ms/3600000+j.to_i64()-3)}
+    let frames=0i32
+    let first_seen=0i64
+    let total=0i32
+    let peak=0i32
+    for j in 0i64..150 {
+        let stamp=ms+j*4000
+        copy_pixels(mut f.surface,0,f.base,0,1280*832)
+        la_street_agenda(mut line,map.street,hit,stamp,hours)
+        let n=la_street_line(mut f.surface,f.depth,map,v,day,active,stamp,line,1.0,[])
+        if n>0 {
+            if frames==0 {first_seen=stamp}
+            frames+=1
+        }
+        total+=n
+        peak=std.num.max(peak,n)
+    }
+    std.sys.Stdio.eprintln("portion ${id} time ${ms} | occupied frames ${frames}/150 | contributions ${total} peak ${peak} first ${first_seen}")
+    frames>0
+}
+
 pub fn main()->u8 needs {std.sys.Fs,std.sys.Stdio,std.sys.Clock} {
     let map=la_local_map(Vec.filled(0,0u32),Vec.filled(0,0u32))
     if !la_valid(map) || !la_street_valid(map.street) {return 1}
     if !la_probe_budget(map) {return 2}
+    for id in LA_PARTS {
+        if !la_probe_part(map,id,1798506000000) || !la_probe_part(map,id,1798459200000) {return 3}
+    }
     let views=[LaView{east:10750.973,north: -2052.009},LaView{},LaView{east: -17634.0,north: -2260.0},
         LaView{east: -7480.0,north: -45.0},LaView{east:10200.0,north: -27000.0},
         LaView{east:25000.0,north: -35000.0},LaView{east: -18000.0,north:15800.0},

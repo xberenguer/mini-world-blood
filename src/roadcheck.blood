@@ -48,29 +48,52 @@ fn boulevard_passages(epoch:i64)->[i32;4] {
     counts
 }
 
-// Exercise the actual held LAD1 record through the production agenda.
-priv fn la_brea_probe(street:LaStreetData)->bool {
-    let raw=la_street_route(street,LA_BREA)
-    if raw.points!=72 || la_trip_read(street.demand,raw.week)!=0 {return false}
-    let ms=1865035620000i64
+// Check each admitted portion against the actual packed graph. Keep
+// endpoint distances and independent opposing counts out of the dispatch
+// tables. Held paths must never be reintroduced by a temporary closure.
+priv fn la_parts_probe(street:LaStreetData)->bool {
+    let lengths=[367204i64,99687,99687,34261,34261,108158,27648]
+    let opposite=[130819u64,173177,171038,95479,65428,163315,161710]
+    let both=[25656i64,16923,16923,5514,5514,11193,8199]
+    let ms=1798506000000i64
     let hours=[RimHour{};5]
     for i in 0u64..5 {hours[i]=rim_hour(ms/3600000+i.to_i64()-3)}
     let line=LaStreetLine{}
-    let hit=LaStreetHit{id:LA_BREA,lo:0,hi:371477}
-    la_street_agenda(mut line,street,hit,ms,hours)
-    let end=LA_BREA_FIRST+68
-    if line.limit!=68 || la_brea_daily(line.r)!=12828 || line.rides.len()==0 ||
-            la_street_mark(street.paths,end)!=367204 ||
-            la_trip_read(street.paths,LA_TRIP_POINTS+20*end+12)!=4681335 {return false}
-    for ride in line.rides {
-        if ride.hint.to_u64()>=end {return false}
+    for j in 0u64..LA_PARTS.len() {
+        let id=LA_PARTS[j]
+        let a=la_part(id)
+        let raw=la_street_route(street,id)
+        if raw.points!=a.points || la_trip_read(street.demand,raw.week)!=0 ||
+                la_part_daily(raw)!=0 {return false}
+        let other=la_trip_read(street.demand,464+20*opposite[j]).to_i64()
+        if other==0 {other=la_part(opposite[j]).daily}
+        if other+a.daily!=both[j] {return false}
+        let first=a.first+a.begin
+        let last=a.first+la_part_last(a)
+        if la_street_mark(street.paths,last)-la_street_mark(street.paths,first)!=lengths[j] {return false}
+        if id==172543 && la_trip_read(street.paths,LA_TRIP_POINTS+20*last+12)!=4681335 {return false}
+        let hit=LaStreetHit{id:id,lo:0,hi:la_street_mark(street.paths,a.first+a.points-1).to_u32()}
+        let seen=0u64
+        for step in 0i64..20 {
+            let now=ms+4000*step
+            la_street_agenda(mut line,street,hit,now,hours)
+            if line.begin!=a.begin || line.limit!=a.limit || la_part_daily(line.r)!=a.daily {return false}
+            for ride in line.rides {
+                if ride.hint.to_u64()<first || ride.hint.to_u64()>=last ||
+                        ride.point>=a.lanes.to_u64() {return false}
+                let pos=city_traffic_move(street.demand,line.r,ride,now,line.gates)
+                if pos.clock>=a.anchor && pos.clock<a.finish {seen=seen|(1u64<<ride.point)}
+            }
+        }
+        if seen!=(1u64<<a.lanes.to_u64())-1 {return false}
+        la_open_agenda(mut line,street,hit,ms,hours,a.limit,a.begin)
+        if line.rides.len()!=0 {return false}
     }
-    la_open_agenda(mut line,street,hit,ms,hours,68,0)
-    return line.rides.len()==0
+    true
 }
 
 fn la_street_budget(street:LaStreetData)->bool needs {std.sys.Stdio} {
-    if !la_street_valid(street) || !la_brea_probe(street) {return false}
+    if !la_street_valid(street) || !la_parts_probe(street) {return false}
     let open=0i64
     let exact=0i64
     let total=0i64
@@ -84,12 +107,18 @@ fn la_street_budget(street:LaStreetData)->bool needs {std.sys.Stdio} {
         if week[t].index!=t {return false}
     }
     for id in 0u64..LA_TRIP_PATHS {
-        let r=if id==LA_BREA {la_brea_route(street)} else {la_street_route(street,id)}
-        let target=if id==LA_BREA {12828i64} else {std.bytes.load_u32_le(street.demand,r.week).to_i64()}
-        if target==0 {continue}
+        let r=la_street_route(street,id)
+        let target=la_trip_read(street.demand,r.week).to_i64()
+        let partial=target==0
+        if partial {
+            let arm=la_part(id)
+            if arm.daily==0 {continue}
+            r=la_part_route(street,id,arm)
+            target=arm.daily
+        }
         if !road_approaches(street.demand,r,mut kinds) {return false}
         open+=1
-        if id==LA_BREA || la_trip_read(street.demand,r.week+16)!=0 {exact+=1}
+        if partial || la_trip_read(street.demand,r.week+16)!=0 {exact+=1}
         let actual=0i64
         longest=std.num.max(longest,r.stops)
         for h in week {
@@ -107,7 +136,7 @@ fn la_street_budget(street:LaStreetData)->bool needs {std.sys.Stdio} {
         total+=actual
     }
     std.sys.Stdio.eprintln("LA scheduled paths ${open}, count-backed ${exact}, week ${total}, max lane ${peakhour} on ${peak}, most controls ${longest}")
-    road_tally("LA open paths",kinds,48807,70243,475) && open==177837 && exact==15161 && total==957894084 && peakhour<=1700 && longest<=84
+    road_tally("LA open paths",kinds,48814,70243,475) && open==177843 && exact==15167 && total==958119015 && peakhour<=1700 && longest<=84
 }
 
 // The counter is an aggregate of local hours. Keep the station targets
