@@ -408,20 +408,86 @@ function ridgeDecoder(size, rows = false) {
   };
 }
 
+// b1 names frequent BSN1 material triplets with one or two bytes.
+// 254 escapes one triplet, 255 a u16le-sized literal run. Network
+// chunks may split the dictionary, either escape or any payload.
+// Yield the final bytes only at a complete token so the ordinary
+// length, Blood ACK and stream EOF checks also reject truncated codes.
+function basinDecoder(size) {
+  const table = new Uint8Array(3 * (128 + 126 * 256));
+  const block = new Uint8Array(256 * 1024);
+  let filled = 0, used = 0, remaining = size;
+  let prefix = 0, low = -1, literals = 0;
+  return function* decode(bytes) {
+    let i = 0;
+    if (filled < table.length) {
+      i = Math.min(bytes.length, table.length - filled);
+      table.set(bytes.subarray(0, i), filled);
+      filled += i;
+    }
+    while (i < bytes.length) {
+      if (!remaining) throw new Error('Oversize region');
+      if (literals) {
+        const n = Math.min(literals, bytes.length - i, block.length - used);
+        block.set(bytes.subarray(i, i + n), used);
+        i += n;
+        used += n;
+        literals -= n;
+        remaining -= n;
+      } else {
+        const code = bytes[i++];
+        if (prefix === 255) {
+          if (low < 0) {
+            low = code;
+          } else {
+            literals = low + code * 256;
+            if (!literals || literals > remaining) throw new Error('Invalid basin run');
+            low = -1;
+            prefix = 0;
+          }
+          continue;
+        }
+        if (!prefix && code >= 128) {
+          if (code === 254) {
+            if (remaining < 3) throw new Error('Oversize region');
+            literals = 3;
+          } else {
+            prefix = code;
+          }
+          continue;
+        }
+        if (remaining < 3) throw new Error('Oversize region');
+        const p = 3 * (prefix ? 128 + (prefix - 128) * 256 + code : code);
+        prefix = 0;
+        block[used++] = table[p];
+        block[used++] = table[p+1];
+        block[used++] = table[p+2];
+        remaining -= 3;
+      }
+      if (!remaining || used > block.length - 3) {
+        yield block.subarray(0, used);
+        used = 0;
+      }
+    }
+  };
+}
+
 function* regionChunks(bytes) {
   for (let i = 0; i < bytes.length; i += MiB) yield bytes.subarray(i, i + MiB);
 }
 
 async function readRegionFile(job, [name, size, part], cache = 'default') {
   const packed = part === 19 && reliefPacked;
-  const rows = packed === 'd2';
-  const decode = packed ? ridgeDecoder(size, rows) : undefined;
+  const rows = packed === 'd2' || packed === 'd2b1';
+  const basin = part === 20 && reliefPacked === 'd2b1';
+  const decode = basin ? basinDecoder(size) : packed ? ridgeDecoder(size, rows) : undefined;
   const reliefPath = rows ? './ridge-d2.bin.gz' : './ridge-d1.bin.gz';
+  const path = basin ? './basin-b1.bin.gz' : packed ? reliefPath : './' + name + '.bin.gz';
   const signal = job.controller.signal;
   const stale = () => job !== regionJob || signal.aborted;
   let response;
   try {
-    response = await fetch(packed ? reliefPath : './' + name + '.bin.gz', {
+    response = await fetch(path, {
       signal, mode: 'same-origin', credentials: 'omit', redirect: 'error', cache
     });
   } catch (error) {
@@ -454,8 +520,8 @@ async function readRegionFile(job, [name, size, part], cache = 'default') {
         if (part === 32) job.homes = true;
         return;
       }
-      if (value.length > size - used) throw new Error('Oversize region');
-      for (const chunk of packed ? decode(value) : regionChunks(value)) {
+      if (!basin && value.length > size - used) throw new Error('Oversize region');
+      for (const chunk of decode ? decode(value) : regionChunks(value)) {
         regionAck = 0;
         transfer(part, chunk);
         used += chunk.length;
@@ -1123,7 +1189,8 @@ self.onmessage = ({ data }) => {
       offeredHomes = data.lots;
       offeredDetails = data.details;
       offeredStreets = data.streets;
-      reliefPacked = offerRim && (data.relief === 'd2' ? 'd2' : data.relief === 'd1');
+      reliefPacked = offerRim && (data.relief === 'd2' || data.relief === 'd2b1'
+        ? data.relief : data.relief === 'd1');
       offeredInfill = data.infill;
       offeredColors = data.roofs;
       offeredCity = data.cityHomes;
