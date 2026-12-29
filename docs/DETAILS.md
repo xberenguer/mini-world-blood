@@ -67,7 +67,7 @@ Times are local to Las Vegas. [Traffic counts and typical signal cycles](../DATA
 - [Strip signals](../src/junctions.blood) — At Sands and Flamingo, watch for yellow, then red. The lead driver hesitates briefly when green returns.
 - [Two buses at Sands](SANDS.md) — Look for the white stop bars between Treasure Island and Palazzo. The northbound Deuce gets a head start.
 - [South Strip queues](SOUTHROADS.md) — Brake lights ripple back as drivers wait for room beyond the intersection.
-- [Westbound Flamingo](FLAMINGORAMPS.md) — At the northbound I-15 ramps, two rows of cars stop behind one white bar. Watch the lamps change as traffic flows below.
+- [Flamingo over I-15](FLAMINGORAMPS.md) — Follow the eastbound bend onto the deck. At the northbound ramps, two rows of westbound cars stop behind one white bar.
 - [Howard Hughes Parkway](HOWARD.md) — Follow the first three cars over the marked walks on East Flamingo, by day and after dark.
 - [Wynn driveway](../src/drives.blood) — Near the end of green, a driver can signal right and wait for a coach, holding up the next car.
 - [I-15](VALLEYROADS.md) — Follow a car south through the I-215 interchange. Some drivers [speed up on open stretches](../src/freeflow.blood).
