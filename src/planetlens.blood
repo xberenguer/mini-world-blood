@@ -1,0 +1,204 @@
+namespace projector
+
+// The common camera stores an Earth position and an area-equivalent
+// altitude. Both local surveys use gate_pixels: one sample spans
+// 1 / abs(det) square metres. Hold the same area as the view turns
+// north and the oblique city grid straightens into the globe.
+const PLANET_UNIT:f64=3.1004922446341907
+const PLANET_NEAR:f64=3007.477477295165
+const PLANET_FAR:f64=15600000.0
+const PLANET_LEVEL:f64=104000.0
+const PLANET_NORTH:f64=940000.0
+
+@derive(Copy)
+struct PlanetAxes {xx:f64=1.0,xy:f64=0.0,yx:f64=0.0,yy:f64=1.0}
+
+fn planet_axes(alt:f64)->PlanetAxes {
+    if alt>=PLANET_NORTH {return PlanetAxes{}}
+    let f=roof_curve((alt-PLANET_LEVEL)/(PLANET_NORTH-PLANET_LEVEL))
+    let t=(1.0-f)*PLANET_UNIT
+    let a=f+0.195327*t
+    let b= -0.267761*t
+    let c=0.186376*t
+    let d=f+0.277079*t
+    let k=1.0/std.f64.sqrt(a*d-b*c)
+    PlanetAxes{xx:a*k,xy:b*k,yx:c*k,yy:d*k}
+}
+
+@inline
+fn planet_axis(m:PlanetAxes,x:f64,y:f64)->MapPin {
+    let u=x-640.0
+    let v=y-416.0
+    MapPin{x:640.0+u*m.xx+v*m.xy,y:416.0+u*m.yx+v*m.yy}
+}
+
+fn planet_nevada(x:f64,y:f64,alt:f64)->EarthView {
+    let d=gate_metres(MapPin{x:x,y:y},MapPin{x:830.8245,y:513.8031})
+    EarthView{lat:36.1142+d.y/111000.0,lon: -115.1728+d.x/90000.0,alt:alt}
+}
+fn planet_origin(x:i32,y:i32,n:i32)->MapPin {
+    let a=region_origin(x,RIDGE_LEFT,RIDGE_RIGHT,1280,n)
+    let b=region_origin(y,RIDGE_TOP,RIDGE_BOTTOM,832,n)
+    MapPin{x:RIDGE_LEFT.to_f64()*0.5+(a+640*n).to_f64()/128.0,
+        y:RIDGE_TOP.to_f64()*0.5+(b+416*n).to_f64()/128.0}
+}
+fn planet_vegas(x:i32,y:i32,n:i32)->EarthView {
+    let o=planet_origin(x,y,n)
+    planet_nevada(o.x,o.y,n.to_f64()*PLANET_NEAR/128.0)
+}
+fn planet_degrees(e:f64,n:f64,alt:f64)->EarthView {
+    let (lat,lon,_,_)=mojave_fraction(e,n)
+    EarthView{lat:lat/EARTH_RAD,lon: -117.0+lon/EARTH_RAD,alt:alt}
+}
+fn planet_town(v:LaView)->EarthView {
+    planet_degrees(LA_ORIGIN_E.to_f64()+v.east,LA_ORIGIN_N.to_f64()+v.north,PLANET_NEAR/v.zoom)
+}
+// Invert exactly the series used by the regional survey. Only invoked
+// within zone 11 and once per change of focus, never per ground pixel.
+fn planet_utm(q:EarthView)->MapPin {
+    let east=500000.0+EARTH_RADIUS*std.f64.cos(q.lat*EARTH_RAD)*(q.lon+117.0)*EARTH_RAD
+    let north=q.lat*110940.0
+    for i in 0i32..4 {
+        let (lat,lon,s,c)=mojave_fraction(east,north)
+        let dx=((q.lon+117.0)*EARTH_RAD-lon)*6378000.0*std.f64.cos(lat)
+        let dy=(q.lat*EARTH_RAD-lat)*6355000.0
+        east+=c*dx-s*dy
+        north+=s*dx+c*dy
+    }
+    MapPin{x:east,y:north}
+}
+fn planet_la(q:EarthView)->LaView {
+    let g=planet_utm(q)
+    LaView{east:g.x-LA_ORIGIN_E.to_f64(),north:g.y-LA_ORIGIN_N.to_f64(),zoom:PLANET_NEAR/q.alt}
+}
+
+fn planet_anchor(q:EarthView,x:f64,y:f64,dx:f64,dy:f64,ratio:f64)->EarthView {
+    let alt=std.f64.clamp(q.alt/ratio,PLANET_NEAR,PLANET_FAR)
+    if dx==0.0 && dy==0.0 && (q.alt==alt || (x==640.0 && y==416.0)) {
+        let still=q
+        still.alt=alt
+        return still
+    }
+    // Reverse the very same local transforms used by the city layers.
+    // This also preserves sub-metre grabs during a long pinch.
+    if alt<=PLANET_LEVEL && q.alt<=PLANET_LEVEL {
+        let sx=(x-640.0)*(q.alt-alt)/PLANET_NEAR-dx*alt/PLANET_NEAR
+        let sy=(y-416.0)*(q.alt-alt)/PLANET_NEAR-dy*alt/PLANET_NEAR
+        if std.f64.abs(q.lat-36.1142)<0.94 && std.f64.abs(q.lon+115.1728)<1.14 {
+            let point=strip_xy(q.lat,q.lon)
+            return planet_nevada(point.x+sx,point.y+sy,alt)
+        }
+        if q.lon> -120.0 && q.lon< -114.0 && q.lat>32.0 && q.lat<38.0 {
+            let at=planet_utm(q)
+            let shift=gate_metres(MapPin{x:sx,y:sy},MapPin{})
+            return planet_degrees(at.x+shift.x,at.y+shift.y,alt)
+        }
+    }
+    let a=planet_axis(planet_axes(q.alt),x,y)
+    let b=planet_axis(planet_axes(alt),x+dx,y+dy)
+    atlas_anchor(q,a.x,a.y,b.x-a.x,b.y-a.y,q.alt/alt)
+}
+
+// Snap the visible middle to the nearest representable Vegas sample.
+// Invert the original edge easing without assuming a linear pan range.
+fn planet_pan(o:f64,lo:i32,hi:i32,size:i32,n:i32)->i32 {
+    let want=std.f64.round((o-lo.to_f64()*0.5)*128.0).to_i32()-size*n/2
+    let guess=std.num.clamp(lo+(want+size*n/2+32)/64-size,lo,hi)
+    if n>256 || region_origin(guess,lo,hi,size,n)==want {return guess}
+    let left=lo
+    let right=hi
+    while left<right {
+        let m=left+(right-left)/2
+        if region_origin(m,lo,hi,size,n)<want {left=m+1} else {right=m}
+    }
+    if left>lo && std.i32.abs(region_origin(left-1,lo,hi,size,n)-want)<
+            std.i32.abs(region_origin(left,lo,hi,size,n)-want) {return left-1}
+    left
+}
+@derive(Copy)
+struct PlanetWindow {
+    x:i32=0,y:i32=0,n:i32=128,near:bool=false,inside:bool=false
+    dx:f64=0.0,dy:f64=0.0,scale:f64=1.0
+}
+fn planet_window(q:EarthView)->PlanetWindow {
+    if q.alt>=281000.0 || q.lat<28.0 || q.lat>44.0 || q.lon< -124.0 || q.lon> -106.0 {
+        return PlanetWindow{}
+    }
+    let s=PLANET_NEAR/q.alt
+    let o=strip_xy(q.lat,q.lon)
+    let x0=(o.x-RIDGE_LEFT.to_f64()*0.5)*s
+    let y0=(o.y-RIDGE_TOP.to_f64()*0.5)*s
+    let x1=((RIDGE_RIGHT.to_f64()*0.5+1280.0)-o.x)*s
+    let y1=((RIDGE_BOTTOM.to_f64()*0.5+832.0)-o.y)*s
+    if x0<= -640.0 || x1<= -640.0 || y0<= -416.0 || y1<= -416.0 {return PlanetWindow{}}
+    let inside=x0>=639.72 && x1>=639.72 && y0>=415.72 && y1>=415.72
+    let n=std.num.clamp(std.f64.round(128.0/s).to_i32(),if inside {128i32} else {129},REGION_FIT)
+    let x=planet_pan(o.x,RIDGE_LEFT,RIDGE_RIGHT,1280,n)
+    let y=planet_pan(o.y,RIDGE_TOP,RIDGE_BOTTOM,832,n)
+    let mid=planet_origin(x,y,n)
+    PlanetWindow{x:x,y:y,n:n,near:true,inside:inside,dx:(mid.x-o.x)*s,dy:(mid.y-o.y)*s,
+        scale:n.to_f64()*s/128.0}
+}
+
+test "One Earth holds the same metre scale across both city cameras" {
+    for alt in [PLANET_NEAR,80000.0,300000.0,900000.0,11700000.0] {
+        let a=planet_axes(alt)
+        assert std.f64.abs(a.xx*a.yy-a.xy*a.yx-1.0)<0.000001
+    }
+    let town=LaView{east: -1574.0,north:2160.0}
+    let q=planet_town(town)
+    let v=planet_la(q)
+    assert std.f64.abs(v.east-town.east)<0.001 && std.f64.abs(v.north-town.north)<0.001
+    let test_pin=la_ground(v,738.0,462.0)
+    let pinch=planet_la(planet_anchor(q,738.0,462.0,0.0,0.0,0.22))
+    let held=la_ground(pinch,738.0,462.0)
+    assert std.f64.abs(held.x-test_pin.x)<0.001 && std.f64.abs(held.y-test_pin.y)<0.001
+    for n in [128i32,143,333,1024,2048,3072] {
+        let w=planet_window(planet_vegas(0,0,n))
+        assert w.near && w.inside && w.n==n
+        assert std.f64.abs(w.dx)<0.26 && std.f64.abs(w.dy)<0.26
+    }
+}
+
+test "Every highway control from the Spaghetti Bowl to Broadway round-trips in the Earth frame" {
+    for i in 0u64..MOJAVE_ROAD_COUNT {
+        let point=mojave_road_point(i)
+        let e=point.east.to_f64()
+        let n=point.north.to_f64()
+        let q=planet_degrees(e,n,PLANET_NEAR)
+        let here=planet_utm(q)
+        assert std.f64.abs(here.x-e)<0.001 && std.f64.abs(here.y-n)<0.001
+        if i==0 {assert planet_window(q).inside}
+        if i+1==MOJAVE_ROAD_COUNT {
+            let v=planet_la(q)
+            assert std.f64.abs(v.east)<1200.0 && std.f64.abs(v.north)<1200.0
+        }
+    }
+}
+
+test "Single gesture path from Vegas through orbit to LA and back fits both local controls" {
+    let start=planet_vegas(0,0,128)
+    let space=planet_anchor(start,640.0,416.0,0.0,0.0,1.0/4096.0)
+    assert space.alt>11700000.0 && space.lat==start.lat && space.lon==start.lon
+    let west=planet_anchor(space,640.0,416.0,0.0,0.0,16.0)
+    let drag=planet_anchor(west,640.0,416.0,319.7920675, -307.619325,1.0)
+    let la=planet_anchor(drag,640.0,416.0,0.0,0.0,256.0)
+    let v=planet_la(la)
+    assert std.f64.abs(v.east)<1.0 && std.f64.abs(v.north)<1.0 && v.zoom==1.0
+    let far=planet_anchor(la,640.0,416.0,0.0,0.0,1.0/256.0)
+    let back=planet_anchor(far,640.0,416.0,-329.656574,297.671537,1.0)
+    let lv=planet_window(planet_anchor(back,640.0,416.0,0.0,0.0,256.0))
+    assert lv.inside && lv.n==128 && lv.x==0 && lv.y==0
+}
+
+test "Local geography remains visible beyond the survey border without wrapping at an edge" {
+    let edge=planet_vegas(RIDGE_LEFT,0,128)
+    let u=planet_anchor(edge,640.0,416.0,135.0,100.0,1.0)
+    let box=planet_window(u)
+    assert box.near && !box.inside
+    assert std.f64.abs(box.dx-135.0)<8.0
+    assert !corridor_valid([]) && !corridor_valid([1u8,2,3])
+    let seam=EarthView{lat:15.0,lon:179.99,alt:60000.0}
+    let next=planet_anchor(seam,640.0,416.0, -80.0,0.0,1.0)
+    assert next.lon< -179.0 && next.lon>= -180.0
+}

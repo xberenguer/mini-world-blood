@@ -21,7 +21,10 @@ struct AtlasInput {
 }
 struct AtlasSession {
     input:AtlasInput=AtlasInput{},chart:Vec<u8>,map:LaSurvey,scene:LaScene
-    last:i64= -1,refresh:i64= -1
+    last:i64= -1,refresh:i64= -1,base:Vec<u32>=Vec.filled(0,0u32)
+    ground:Corridor=Corridor{},was_map:bool=false
+    field:i32=128,back_x:i32=0,back_y:i32=0
+    last_zoom:f64=0.0,from_zoom:f64=0.0,began:i64= -1
 }
 
 fn atlas_idle()->AtlasSession {
@@ -38,23 +41,32 @@ fn atlas_camera(code:i64)->AtlasInput {
     if code==PLACE_ECHO {p.pose.town=LaView{east: -1574.0,north:2160.0,zoom:1.0}}
     else if code==PLACE_ANGELS {p.pose.town=LaView{east: -677.355,north: -259.460,zoom:1.0}}
     else if code==PLACE_LA {p.pose.town=LaView{zoom:1.0}}
+    if code!=PLACE_EARTH {p.pose.globe=planet_town(p.pose.town)}
     p
 }
 
-fn atlas_open(mut a:AtlasSession,code:i64)->bool needs {std.sys.Fs,std.sys.Stdio} {
-    if !atlas_code(code) || code==PLACE_VEGAS {return false}
-    if code==PLACE_EARTH {
-        if a.chart.len()==0 {
-            let chart=la_read("earth.bin",EARTH_FILE)
-            if !earth_valid(chart) {std.sys.Stdio.eprintln("Atlas · unavailable Earth survey");return false}
-            a.chart=move chart
+fn atlas_load(mut a:AtlasSession)->bool needs {std.sys.Fs,std.sys.Stdio} {
+    if a.chart.len()==0 {
+        let chart=la_read("earth.bin",EARTH_FILE)
+        if !earth_valid(chart) {std.sys.Stdio.eprintln("Atlas · unavailable Earth survey");return false}
+        a.chart=move chart
+        let land=la_read("corridor.bin",CORRIDOR_LENGTH)
+        if corridor_valid(land) {
+            a.ground.data=move land
+            a.ground.colors=Vec.filled(1920*1600,0u32)
+            std.sys.Stdio.eprintln("Atlas · Mojave · 200 m elevation, land cover and 2025 radiance")
         }
-    } else if a.map.relief.len()==0 {
         let map=la_local_map(Vec.filled(0,0u32),Vec.filled(0,0u32))
-        if !la_valid(map) {std.sys.Stdio.eprintln("Atlas · unavailable LA survey");return false}
-        a.map=move map
+        if la_valid(map) {a.map=move map}
+        a.scene=la_new_scene()
+        a.base=Vec.filled(1280*832,0u32)
     }
-    if a.scene.surface.len()==0 {a.scene=la_new_scene()}
+    true
+}
+fn atlas_open(mut a:AtlasSession,code:i64)->bool needs {std.sys.Fs,std.sys.Stdio} {
+    if !atlas_code(code) || code==PLACE_VEGAS || !atlas_load(mut a) {return false}
+    if code!=PLACE_EARTH && a.map.relief.len()==0 {return false}
+    a.began= -1
     a.input=atlas_camera(code)
     a.last= -1
     a.refresh= -1
@@ -67,7 +79,7 @@ fn atlas_open(mut a:AtlasSession,code:i64)->bool needs {std.sys.Fs,std.sys.Stdio
 // stationary through changes of altitude avoids screen-space drift.
 fn atlas_anchor(q:EarthView,x:f64,y:f64,dx:f64,dy:f64,ratio:f64)->EarthView {
     let dest=q
-    dest.alt=std.f64.clamp(q.alt/ratio,1100000.0,15600000.0)
+    dest.alt=std.f64.clamp(q.alt/ratio,PLANET_NEAR,PLANET_FAR)
     let ground=earth_ray(earth_lens(q),x,y)
     if ground.limb<0.0 {return dest}
     let r=EarthView{alt:dest.alt,ms:q.ms,lat:0.0,lon:0.0}
@@ -94,10 +106,10 @@ fn atlas_anchor(q:EarthView,x:f64,y:f64,dx:f64,dy:f64,ratio:f64)->EarthView {
 }
 
 fn atlas_move(mut p:AtlasInput,dx:f64,dy:f64,ratio:f64) {
-    if p.mode==PLACE_EARTH {
-        p.pose.globe=atlas_anchor(p.start.globe,p.x,p.y,dx,dy,ratio)
-    } else {
-        p.pose.town=la_move(p.start.town,p.x,p.y,dx,dy,std.f64.min(1.0,p.start.town.zoom*ratio))
+    p.pose.globe=planet_anchor(p.start.globe,p.x,p.y,dx,dy,ratio)
+    let q=p.pose.globe
+    if q.alt<PLANET_LEVEL && q.lat>33.0 && q.lat<35.0 && q.lon> -119.0 && q.lon< -117.0 {
+        p.pose.town=planet_la(q)
     }
     p.dirty=true
 }
@@ -127,7 +139,7 @@ fn atlas_event(mut p:AtlasInput,event:u64) {
     if kind==1 {
         p.start=p.pose;p.x=x;p.y=y;p.drag=true;p.pinch=false
         // A drag from the sky still works as a grab of the globe.
-        if p.mode==PLACE_EARTH && earth_ray(earth_lens(p.pose.globe),x,y).limb<0.0 {
+        if earth_ray(earth_lens(p.pose.globe),x,y).limb<0.0 {
             p.x=640.0;p.y=416.0
         }
     } else if p.drag {
@@ -140,25 +152,10 @@ fn atlas_keys(mut p:AtlasInput,keys:ZoomKeys) {
         let step=zoom_step(keys,i)
         p.start=p.pose;p.x=640.0;p.y=416.0;p.pinch=false;p.drag=false
         if step==0 {
-            if p.mode==PLACE_EARTH {p.pose.globe.alt=11700000.0}
-            else {p.pose.town.zoom=1.0}
+            atlas_move(mut p,0.0,0.0,p.pose.globe.alt/PLANET_NEAR)
             p.dirty=true
         } else {atlas_move(mut p,0.0,0.0,if step>0 {1.41421356f64} else {0.70710678})}
     }
-}
-
-fn atlas_frame(mut a:AtlasSession,ms:i64,wall:i64)->bool {
-    let earth=a.input.mode==PLACE_EARTH
-    if !a.input.dirty && a.last>=0 {
-        if earth && ms/10000==a.last/10000 {return false}
-        if !earth && wall-a.refresh<32 && ms/1000==a.last/1000 {return false}
-    }
-    a.last=ms;a.refresh=wall;a.input.dirty=false
-    if !earth {return la_render(mut a.scene,a.map,a.input.pose.town,ms)}
-    let view=a.input.pose.globe
-    view.ms=ms
-    earth_surface(mut a.scene.surface,a.chart,view) &&
-        convert(mut a.scene.pixels,a.scene.surface,mut a.scene.keys)>=0
 }
 
 test "Live Earth retains the selected point during drags and pinches" {

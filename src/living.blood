@@ -222,16 +222,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         // Sample both camera actions at the display's animation time,
         // independent of how late this turn of the input loop ran.
         let camera_ms=Back.frame_time(clock)/1000
-        if atlas.input.mode==0 {
-            handle_map(mut city.pan,mut city.lens,mut pad,queue,camera_ms)
-        } else {
-            while true {
-                let word=Edge.read(queue)
-                if word==0 {break}
-                atlas_event(mut atlas.input,word)
-                if word&CAMERA_PINCH==0 && gesture_kind(word)==3 {std.sys.Stdio.eprintln("Atlas · drag released")}
-            }
-        }
+        planet_handle(mut atlas,mut city.pan,mut city.lens,mut pad,queue,camera_ms)
         let resume=false
         let real=vegas_now()
         let monotonic=Back.now()/1000
@@ -243,9 +234,11 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         if city.pan.summerlin && !city.pan.held && !city.dial.home {
             let code=take_place(runtime,mut places,monotonic,city.pan.mountains)
             if atlas_code(code) && code!=PLACE_VEGAS {
+                atlas_save(mut atlas,city.pan,city.lens)
                 if atlas_open(mut atlas,code) {pad.active=false}
             } else if code!=0 {
                 resume=atlas.input.mode!=0
+                if resume {planet_position(mut city.pan,mut city.lens,atlas.back_x,atlas.back_y,atlas.field)}
                 if code!=PLACE_VEGAS && linux_place(mut city.pan,mut city.dial,code,camera_ms) {
                     std.sys.Stdio.eprintln("Camera destination ${code} · ${city.pan.x},${city.pan.y}")
                 }
@@ -253,7 +246,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         }
         if resume || (city.dial.home && atlas.input.mode!=0) {
             resume=true
-            atlas=atlas_idle()
+            atlas.input=AtlasInput{};atlas.began= -1;atlas.was_map=false
             pad.active=false
             std.sys.Stdio.eprintln("Atlas · returning to Las Vegas")
         }
@@ -262,17 +255,8 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
             std.sys.Stdio.eprintln("Camera home to 0,0")
         }
         city.zoom_keys=zoom_requests(mut zoom,monotonic.to_u64())
-        if atlas.input.mode!=0 && city.zoom_keys.count>0 {
-            atlas_keys(mut atlas.input,city.zoom_keys)
-            city.zoom_keys=ZoomKeys{}
-            std.sys.Stdio.eprintln("Atlas · zoom changed")
-        }
-        if city.zoom_keys.count>0 {
-            pad.active=false
-            zoom_consume(mut city)
-            let width=city.lens.target
-            std.sys.Stdio.eprintln("Camera zoom · field ${width}/128 · centre ${city.pan.x+1280},${city.pan.y+832}")
-        }
+        if city.zoom_keys.count>0 {pad.active=false}
+        planet_keys(mut atlas,mut city,monotonic)
         release_motion(mut city.cache.join,city.dial,real,monotonic)
         let live_time=current_clock(city.dial)
         let shifted=city.dial.notify && (previous!=city.dial.value || calendar!=city.dial.calendar || held)
@@ -295,10 +279,24 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         if report!=sky.at {before=effective;changed=real}
         effective=soften(before,sky,real-changed)
         if atlas.input.mode!=0 {
-            if atlas_frame(mut atlas,city.now,monotonic) {
-                if deliver_picture(mut gpu,mut buffers,picture,builder,atlas.scene.pixels,atlas.scene.keys)==0 {return 1}
+            let box=planet_window(atlas.input.pose.globe)
+            if box.near {planet_position(mut city.pan,mut city.lens,box.x,box.y,box.n)}
+            if box.inside {
+                resume= !atlas.was_map
+                atlas.was_map=true
+                if !atlas.input.drag && !atlas.input.pinch && atlas.began<0 {
+                    atlas.input=AtlasInput{}
+                    atlas.was_map=false
+                    std.sys.Stdio.eprintln("Atlas · joined Las Vegas · field ${box.n}/128 · centre ${box.x+1280},${box.y+832}")
+                }
+            } else {
+                atlas.was_map=false
+                if box.near {window_observations(mut city,day,night,margin_day,margin_night,rtc,real,effective,live)}
+                if atlas_frame(mut atlas,city.now,monotonic,box,city.lens.field) {
+                    if deliver_picture(mut gpu,mut buffers,picture,builder,atlas.scene.pixels,atlas.scene.keys)==0 {return 1}
+                }
+                continue
             }
-            continue
         }
         window_observations(mut city,day,night,margin_day,margin_night,rtc,real,effective,live)
         if !logged && live_time {

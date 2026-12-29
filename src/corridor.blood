@@ -1,0 +1,167 @@
+namespace projector
+
+// MJC1: exact four geographic fields of the 200 m survey plus the
+// independent 2025 night sample. No invented monthly or snow codes.
+const CORRIDOR_LENGTH:u64=32+1920*1600*5+4
+struct Corridor {
+    data:Vec<u8>=Vec.filled(0,0u8),colors:Vec<u32>=Vec.filled(0,0u32)
+    solar:[MojaveSun;806]=[MojaveSun{};806]
+    slot:i64= -1,epoch:u32=0,exposure:u32=256,feather:f64=0.0
+}
+fn corridor_valid(bytes:[u8])->bool {
+    if bytes.len()!=CORRIDOR_LENGTH {return false}
+    let header=[0x31434a4du32,5,1920,1600,200,32611,320000,4032000]
+    for i in 0u64..8 {
+        if std.bytes.load_u32_le(bytes,i*4)!=header[i] {return false}
+    }
+    let end=CORRIDOR_LENGTH-4
+    std.bytes.load_u32_le(bytes,end)==0x8c0a1092 && std.hash.crc32c(bytes[..end])==0x8c0a1092
+}
+fn corridor_time(mut c:Corridor,ms:i64) {
+    if c.slot==ms/30000 {return}
+    c.slot=ms/30000
+    if c.epoch==255 {
+        c.epoch=0
+        for value in mut c.colors {value=0}
+    }
+    c.epoch+=1
+    let sky=mojave_sky(ms)
+    for y in 0i32..26 {
+        for x in 0i32..31 {
+            c.solar[(y*31+x).to_u64()]=mojave_sun(sky,320000+x*12800,4032000-y*12800)
+        }
+    }
+}
+
+// Lazy illumination per measured cell. The upper byte identifies this
+// instant even when the same cell contributes to thousands of glyphs.
+@inline
+fn corridor_light(mut c:Corridor,x:i32,y:i32)->u32 {
+    let i=(1920*y+x).to_u64()
+    let packed=c.colors[i]
+    if packed>>24==c.epoch {return packed&0xffffff}
+    let k=((y>>6)*31+(x>>6)).to_u64()
+    let a=((x&63).to_f64()+0.5)/64.0
+    let b=((y&63).to_f64()+0.5)/64.0
+    let sun=mojave_sun_mix(mojave_sun_mix(c.solar[k],c.solar[k+1],a),
+        mojave_sun_mix(c.solar[k+31],c.solar[k+32],a),b)
+    let p=32+i*5
+    let pair=c.data[p+2].to_i32()
+    let point=MojaveSample{height:mojave_height(c.data,p),primary:pair&15,
+        secondary:pair>>4,weight:c.data[p+3].to_i32(),night:c.data[p+4].to_i32()}
+    let de=0.0
+    let dn=0.0
+    if point.primary!=7 && sun.up> -0.12 {
+        let e=if x<1919 {mojave_height(c.data,p+5)} else {point.height}
+        let w=if x>0 {mojave_height(c.data,p-5)} else {point.height}
+        let n=if y>0 {mojave_height(c.data,p-9600)} else {point.height}
+        let s=if y<1599 {mojave_height(c.data,p+9600)} else {point.height}
+        de=(e-w).to_f64()*0.0025
+        dn=(n-s).to_f64()*0.0025
+    }
+    let rgb=mojave_ground(point,sun,de,dn,1.0)
+    c.colors[i]=rgb|(c.epoch<<24)
+    rgb
+}
+fn corridor_pin(q:EarthView,lens:EarthLens,axes:PlanetAxes,utm:MapPin,x:i32,y:i32)->MapPin {
+    if q.alt<PLANET_LEVEL && q.lat<34.85 && q.lat>33.0 && q.lon< -116.8 && q.lon> -119.7 {
+        let local=gate_metres(MapPin{x:x.to_f64(),y:y.to_f64()},MapPin{x:640.0,y:416.0})
+        let m=q.alt/PLANET_NEAR
+        return MapPin{x:(utm.x+local.x*m-320100.0)/200.0,y:(4031900.0-utm.y-local.y*m)/200.0}
+    }
+    let p=planet_axis(axes,x.to_f64(),y.to_f64())
+    let hit=earth_ray(lens,p.x,p.y)
+    if hit.limb<0.0 || hit.lat<30.0 || hit.lat>40.0 || hit.lon< -123.0 || hit.lon> -111.0 {
+        return MapPin{x: -4096.0,y: -4096.0}
+    }
+    let zone=planet_utm(EarthView{lat:hit.lat,lon:hit.lon})
+    let k=1.0-roof_curve((q.alt-PLANET_LEVEL)/150000.0)
+    if k>0.0 {
+        let local=gate_metres(MapPin{x:x.to_f64(),y:y.to_f64()},MapPin{x:640.0,y:416.0})
+        let gain=q.alt/PLANET_NEAR
+        let e=utm.x+local.x*gain
+        let n=utm.y+local.y*gain
+        // Preserve the historical Strip survey's registration, easing to
+        // zone 11 outside the measured valley. LA already uses metres.
+        let focus=strip_xy(q.lat,q.lon)
+        let here=MapPin{x:focus.x+(x.to_f64()-640.0)*gain,y:focus.y+(y.to_f64()-416.0)*gain}
+        let edge=std.f64.max(std.f64.abs(here.x+2560.0)/16384.0,std.f64.abs(here.y)/10752.0)
+        let blend=1.0-roof_curve((edge-1.0)*1.8)
+        if blend>0.0 {
+            let lv=planet_utm(planet_nevada(here.x,here.y,q.alt))
+            e+=(lv.x-e)*blend
+            n+=(lv.y-n)*blend
+        }
+        zone.x+=(e-zone.x)*k
+        zone.y+=(n-zone.y)*k
+    }
+    MapPin{x:(zone.x-320100.0)/200.0,y:(4031900.0-zone.y)/200.0}
+}
+@inline
+fn corridor_mix(a:MapPin,b:MapPin,t:f64)->MapPin {
+    MapPin{x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t}
+}
+
+@inline
+fn corridor_lookup(mut c:Corridor,p:MapPin,base:u32,gain:f64)->u32 {
+    if p.x<0.0 || p.y<0.0 || p.x>=1919.0 || p.y>=1599.0 {return base}
+    let x=p.x.to_i32()
+    let y=p.y.to_i32()
+    let a=((p.x-x.to_f64())*256.0+0.5).to_u32()
+    let b=((p.y-y.to_f64())*256.0+0.5).to_u32()
+    let nw=corridor_light(mut c,x,y)
+    let ne=corridor_light(mut c,x+1,y)
+    let sw=corridor_light(mut c,x,y+1)
+    let se=corridor_light(mut c,x+1,y+1)
+    let color=twilight(twilight(se,sw,a),twilight(ne,nw,a),b)
+    // These are radiance averages over built-up districts. Fade them
+    // before the first individual street lamps resolve in the local map.
+    let light=if c.exposure<256 {twilight(color,0x0a0e18,c.exposure)} else {color}
+    let east=std.f64.min(p.x,1919.0-p.x)
+    let north=std.f64.min(p.y,1599.0-p.y)
+    if east>=c.feather && north>=c.feather && gain==1.0 {return light}
+    let strength=roof_curve(east/c.feather)*roof_curve(north/c.feather)
+    earth_tint(base,light,gain*strength)
+}
+
+// Project a shared mesh of geographic control points. No UTM solves
+// in the per-pixel loop, no tile origin changes while the pointer moves.
+fn corridor_paint(mut out:[u32],mut c:Corridor,q:EarthView) {
+    if c.data.len()!=CORRIDOR_LENGTH || q.alt>=1240000.0 ||
+        std.f64.abs(q.lat-35.0)>19.0 || std.f64.abs(q.lon+117.0)>25.0 {return}
+    let lens=earth_lens(q)
+    let axes=planet_axes(q.alt)
+    let center=if q.alt<255000.0 {planet_utm(q)} else {MapPin{}}
+    corridor_time(mut c,q.ms)
+    let gain=1.0-roof_curve((q.alt-195000.0)/1045000.0)
+    c.feather=70.0+465.0*roof_curve((q.alt-40000.0)/480000.0)
+    let up=c.solar[13*31+15].up
+    let night=1.0-roof_curve((up+0.19)/0.30)
+    let detailed=1.0-roof_curve((q.alt-8000.0)/104000.0)
+    c.exposure=std.f64.round(256.0*(1.0-0.946*night*detailed)).to_u32()
+    let prev=[MapPin{};41]
+    let next=[MapPin{};41]
+    for j in 0i32..27 {
+        for k in 0i32..41 {next[k.to_u64()]=corridor_pin(q,lens,axes,center,k*32,j*32)}
+        if j!=0 {
+            for y in 0i32..32 {
+                let row=((j-1)*32+y).to_u64()*1280
+                let f=y.to_f64()/32.0
+                let a=corridor_mix(prev[0],next[0],f)
+                for k in 1u64..41 {
+                    let b=corridor_mix(prev[k],next[k],f)
+                    if std.f64.max(a.x,b.x)>=0.0 && std.f64.max(a.y,b.y)>=0.0 &&
+                            std.f64.min(a.x,b.x)<1919.0 && std.f64.min(a.y,b.y)<1599.0 {
+                        let start=row+(k-1)*32
+                        for i in 0u64..32 {
+                            let m=corridor_mix(a,b,i.to_f64()/32.0)
+                            out[start+i]=corridor_lookup(mut c,m,out[start+i],gain)
+                        }
+                    }
+                    a=b
+                }
+            }
+        }
+        prev=next
+    }
+}

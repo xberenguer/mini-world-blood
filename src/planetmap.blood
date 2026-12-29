@@ -1,0 +1,128 @@
+namespace projector
+
+// Enter geographic travel from the actually displayed frame, preserving
+// the original view for the explicit Last Vegas View action.
+fn atlas_save(mut a:AtlasSession,p:Pan,l:CityLens) {
+    if a.input.mode!=0 {return}
+    a.field=l.width
+    a.back_x=p.x;a.back_y=p.y
+}
+fn planet_position(mut p:Pan,mut l:CityLens,x:i32,y:i32,n:i32) {
+    p.x=x;p.tx=x;p.sx=x;p.y=y;p.ty=y;p.sy=y
+    p.held=false;p.home_distance=0;p.glide=BorderGlide{}
+    p.hand=0;p.press=0;p.moved=false;p.scrolling=false
+    l.width=n;l.target=n;l.from=n;l.began= -1
+}
+fn atlas_enter(mut a:AtlasSession,mut p:Pan,l:CityLens)->bool needs {std.sys.Fs,std.sys.Stdio} {
+    if a.input.mode!=0 {return true}
+    if !p.mountains || !region_ready(l.overview) || !atlas_load(mut a) {return false}
+    atlas_save(mut a,p,l)
+    a.input=AtlasInput{mode:PLACE_EARTH}
+    a.input.pose.globe=planet_vegas(p.x,p.y,l.width)
+    a.last= -1;a.began= -1
+    p.held=false;p.press=0;p.hand=0;p.home_distance=0;p.glide=BorderGlide{}
+    true
+}
+
+fn planet_log(q:EarthView) needs {std.sys.Stdio} {
+    let lat=std.f64.round(q.lat*1000000.0).to_i64()
+    let lon=std.f64.round(q.lon*1000000.0).to_i64()
+    let height=std.f64.round(q.alt*100.0).to_i64()
+    std.sys.Stdio.eprintln("Atlas · focus microdegrees ${lat} ${lon} · equivalent altitude cm ${height}")
+}
+
+// Keep the established Nevada corner clicks and glides. A continuing
+// drag crosses a survey edge from the original grab, never the clamped
+// edge. A pinch uses the same geographic anchor from start to finish.
+fn planet_handle(mut a:AtlasSession,mut p:Pan,mut lens:CityLens,mut pad:MapPinch,q:u64,now:i64)
+        needs {Edge,std.sys.Stdio,std.sys.Fs} {
+    while true {
+        let event=Edge.read(q)
+        if event==0 {break}
+        let pinch=event&CAMERA_PINCH!=0
+        let kind=if pinch {0i32} else {gesture_kind(event).to_i32()}
+        if a.input.mode==0 && pinch && event&3==0 && !p.held {
+            if atlas_enter(mut a,mut p,lens) {pad.active=false}
+        }
+        if a.input.mode==0 && !pinch && p.mountains {
+            if kind==1 {
+                a.input=AtlasInput{}
+                a.input.pose.globe=planet_vegas(p.x,p.y,lens.width)
+                atlas_event(mut a.input,event)
+            } else if a.input.drag && kind>=2 {
+                let dx=((event>>16)&16383).to_i32()-8192
+                let dy=(event&16383).to_i32()-8192
+                if dx*dx+dy*dy>=25 {
+                    let preview=AtlasInput{mode:PLACE_EARTH,drag:true,start:a.input.start,x:a.input.x,y:a.input.y}
+                    atlas_event(mut preview,event)
+                    if !planet_window(preview.pose.globe).inside && atlas_enter(mut a,mut p,lens) {
+                        a.input=move preview
+                        if kind==3 {planet_log(a.input.pose.globe)}
+                        continue
+                    }
+                }
+            }
+        }
+        if a.input.mode!=0 {
+            a.began= -1
+            atlas_event(mut a.input,event)
+            if kind==3 || (pinch && event&3>=2) {
+                if kind==3 {std.sys.Stdio.eprintln("Atlas · drag released")}
+                else {std.sys.Stdio.eprintln("Atlas · pinch released")}
+                planet_log(a.input.pose.globe)
+            }
+            continue
+        }
+        if pinch {
+            pinch_event(mut pad,mut p,mut lens,event)
+            continue
+        }
+        if kind==1 {pad.active=false}
+        let age=gesture_age(p.press,event)
+        let width=lens.width
+        if width>=REGION_FIT && !p.held {continue}
+        hand_contact(mut p,event,now,width)
+        if kind==3 {
+            let action=if p.moved {"drag"} else if p.scrolling {"hold"} else {"click"}
+            if age>=0 {std.sys.Stdio.eprintln("Camera ${action} to ${p.tx},${p.ty} · pointer ${age} ms")}
+            else {std.sys.Stdio.eprintln("Camera ${action} to ${p.tx},${p.ty}")}
+        }
+    }
+    if a.input.mode==0 {tick_view(mut p,mut lens,now)}
+}
+
+fn planet_keys(mut a:AtlasSession,mut city:WindowCity,ms:i64) needs {std.sys.Fs,std.sys.Stdio} {
+    let keys=city.zoom_keys
+    city.zoom_keys=ZoomKeys{}
+    for i in 0u64..keys.count {
+        let step=zoom_step(keys,i)
+        if a.input.mode==0 && city.lens.target>=REGION_FIT && step<0 {
+            let _=atlas_enter(mut a,mut city.pan,city.lens)
+        }
+        if a.input.mode==0 {zoom_request(mut city,step);continue}
+        let pose=a.input.pose.globe
+        let target=if a.began<0 {pose.alt} else {a.last_zoom}
+        let mult=if step>0 {0.7071067811865476f64} else {1.4142135623730951}
+        a.last_zoom=if step==0 {PLANET_NEAR} else {std.f64.clamp(target*mult,PLANET_NEAR,PLANET_FAR)}
+        a.from_zoom=pose.alt
+        a.input.drag=false;a.input.pinch=false
+        a.began=ms
+    }
+    if keys.count>0 {
+        if a.input.mode!=0 {std.sys.Stdio.eprintln("Atlas · zoom changed")}
+        else {
+            let width=city.lens.target
+            std.sys.Stdio.eprintln("Camera zoom · field ${width}/128 · centre ${city.pan.x+1280},${city.pan.y+832}")
+        }
+    }
+    if a.began>=0 && a.input.mode!=0 {
+        let u=roof_curve((ms-a.began).to_f64()/196.0)
+        a.input.pose.globe.alt=a.from_zoom+(a.last_zoom-a.from_zoom)*u
+        if u>=1.0 {
+            a.input.pose.globe.alt=a.last_zoom
+            a.began= -1
+            planet_log(a.input.pose.globe)
+        }
+        a.input.dirty=true
+    }
+}

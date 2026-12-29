@@ -171,6 +171,18 @@ desert and future map extensions on macOS, Linux and the web.
   Record work still needed in the progress log. Keep the project usable
   offline when a public service is absent.
 
+## Keep one continuous Earth
+
+* Use the Vegas metre projection and 1× nearest view everywhere on the wallpaper.
+  Keep the geographic focus under the pointer through every scale. Allow dragging
+  past local coverage, including Vegas to LA without visiting the full globe.
+* Record the two-way journey, including a direct cross-desert drag, a full Earth
+  view, the actual local handoffs and a day and night comparison. Check the
+  surveyed points in zone 11 and require continuity at every new road join.
+* Complete the two cities first. Then survey the full road corridor and each
+  intervening settlement. The simplified Census line is a registration guide.
+  Check the real carriageways and junctions before enabling local traffic.
+
 ## Carry seasons across the Mojave
 Before starting valley work, check the [shared work split](docs/VALLEYWORK.md)
 and the latest upstream changes. Keep terrain and host integration separate.
