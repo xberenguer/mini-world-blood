@@ -1,0 +1,79 @@
+namespace projector
+
+// The reference baker is built in a separate scratch package. Compare every
+// non-night byte, including the tags in the high byte of word exposures.
+// A control run must reproduce the entire old file. Never write a map.
+fn write_map_cache(file:str,limit:u64,bytes:[u8])->bool needs {std.sys.Fs} {
+    let input=try {std.sys.Fs.read_regular_bounded_nofollow("NEUTRAL/${file}",limit)?}
+        catch {std.sys.IoError{..}=>return false}
+    let old=input.view_of()
+    if old.len()!=bytes.len() {return false}
+    let south=file=="south.bin"
+    let word=south || file=="north.bin"
+    let area=if south {SOUTH_SIZE} else if word {NORTH_SIZE} else if file=="valley.bin" {VALLEY_SIZE} else {WEST_AREA}
+    let pitch=if word {4u64} else {3}
+    let start=32+area*pitch
+    let end=start+area*pitch
+    let crc=if south {24u64} else {bytes.len()-4}
+    let control=std.os.args()[1]=="control"
+    for i in 0u64..bytes.len() {
+        if bytes[i]==old[i] {continue}
+        if control {return false}
+        if i>=crc && i<crc+4 {continue}
+        if i<start || i>=end || (word && i%4==3) {return false}
+    }
+    if control {return true}
+    try {std.sys.Fs.write_atomic("emitted.rgb",bytes[start..end])?}
+        catch {std.sys.IoError{..}=>return false}
+    true
+}
+
+// Cover every nonzero guideway weight, even a tint that rounds back to
+// its initial value. The three hotel silhouettes and glass are shared
+// with the registered model code. These are offsets in the north sheet.
+fn city_north_anchors()->u8 needs {std.sys.Fs} {
+    let day=Vec.filled(NORTH_SIZE,0u32)
+    let night=Vec.filled(NORTH_SIZE,0xffffffu32)
+    north_guideway(mut day,mut night)
+    for site in [CIRCA_SITE,PLAZA_SITE,NUGGET_SITE] {
+        let b=hotel_bounds(site)
+        for y in b.top..b.bottom {
+            for x in b.left..b.right {
+                if hotel_inside(site,x,y) {night[((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()]=0}
+            }
+        }
+    }
+    let crown=rwglass_crown()
+    for i in 0u64..crown.len() {
+        for y in crown[i]..crown[i]+50 {
+            night[((y-NORTH_TOP)*NORTH_COLS+343-NORTH_LEFT).to_u64()+i]=0
+        }
+    }
+    let indices=Vec.with_capacity<u8>(65536)
+    for i in 0u64..NORTH_SIZE {
+        if night[i]!=0xffffff {indices.push_u32_le(i.to_u32())}
+    }
+    try {std.sys.Fs.write_atomic("anchors.u32",indices)?}
+        catch {std.sys.IoError{..}=>return 3}
+    0
+}
+
+fn emission(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    if args.len()==1 && args[0]=="anchors" {return city_north_anchors()}
+    if args.len()!=2 {return 3}
+    let pack=Vec.filled(SOLAR_BASE,0u8)
+    std.bytes.store_u32_le_slice(mut pack,0,0x314e5553)
+    std.bytes.store_u32_le_slice(mut pack,4,1798320081)
+    if args[0]=="south" {return solar_south(mut pack).to_u8()}
+    if args[0]=="north" {return solar_north(mut pack).to_u8()}
+    if args[0]=="summerlin" {return west_maps(true,.None).to_u8()}
+    let extra=read_nevada_supplement("NEUTRAL/nevada-roofs.bin",NEVADA_SUPPLEMENT_STAMP)
+    if extra is .None {return 3}
+    if args[0]=="west" {return west_maps(false,extra).to_u8()}
+    if args[0]=="valley" {return solar_valley(mut pack,extra).to_u8()}
+    3
+}
+
+pub fn main()->u8 {
+    provide {std.sys.Host} {emission(std.os.args())}
+}

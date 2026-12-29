@@ -1,0 +1,67 @@
+namespace projector
+
+// Only the five old city producers opt in. A byte per native sample
+// records the four road subsamples that survived later road draws.
+// Never encode street identity in the shared zone, colour or sun planes.
+fn city_paving(mut f:MapField) {
+    f.city=Vec.filled(f.glow.len(),0u8)
+}
+
+@inline
+fn city_mark(mut f:MapField,x:i32,y:i32,road:bool) {
+    let k=(y/2*(f.cols/2)+x/2).to_u64()
+    let bit=1u8<<((y%2)*2+x%2).to_u8()
+    if road {f.city[k]|=bit} else {f.city[k]=f.city[k]&(15-bit)}
+}
+
+// Same front-to-back roof test as map_column. A single obstructed
+// subsample protects the entire mixed sample, including projected walls.
+// Do not treat an airport, bridge fill or shore as an exposed road.
+const CITY_COVER:u8=16
+fn city_visible(mut f:MapField) {
+    let edge=Vec.filled(f.cols.to_u64(),f.rows)
+    for step in 0i32..f.rows {
+        let y=f.rows-1-step
+        let j=(y*f.cols).to_u64()
+        let row=(y/2*(f.cols/2)).to_u64()
+        for x in 0u64..f.cols.to_u64() {
+            let i=j+x
+            let h=(f.height[i]>>24).to_i32()
+            let z=f.zone[i]&15
+            let k=row+x/2
+            if h>0 || y>=edge[x] || map_water(z) {
+                f.city[k]=CITY_COVER
+            } else if f.city[k]>0 && f.city[k]<CITY_COVER && z!=1 && z!=8 && z!=9 && z!=10 {
+                f.city[k]=f.city[k]&(15-(1u8<<((y%2)*2+(x%2).to_i32()).to_u8()))
+            }
+            edge[x]=std.num.min(edge[x],y-h)
+        }
+    }
+}
+
+@inline
+fn city_road(z:u8)->bool {z>0 && z<CITY_COVER}
+
+// dusk_sample tests only the current material and the samples three
+// steps east and south. Union those exact comparisons across crossings.
+// Leave the explicit excess channel and subsequent shared bloom alone.
+fn city_quiet(f:MapField,airport:[u64])->Vec<u64> {
+    let cols=(f.cols/2).to_u64()
+    let rows=(f.rows/2).to_u64()
+    let mask=Vec.filled((cols*rows+63)/64,0u64)
+    for k in 0u64..mask.len() {
+        if k<airport.len() {mask[k]=airport[k]}
+        if k<f.vgt_quiet.len() {mask[k]|=f.vgt_quiet[k]}
+    }
+    for y in 0u64..rows {
+        for x in 0u64..cols {
+            let k=y*cols+x
+            if f.city[k]==CITY_COVER {continue}
+            if city_road(f.city[k]) || (x+3<cols && city_road(f.city[k+3])) ||
+                    (y+3<rows && city_road(f.city[k+3*cols])) {
+                mask[k/64]|=1u64<<(k%64)
+            }
+        }
+    }
+    mask
+}
