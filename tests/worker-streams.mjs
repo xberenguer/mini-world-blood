@@ -693,7 +693,7 @@ test('show timeout and fatal worker guard discard even a late successful respons
 // synchronous Wasm boundary so the low-memory CI run needs no public data.
 const regionOrder = ['season', 'mountain-roads', 'mountain-streets', 'ridge', 'basin', 'lots'];
 
-function regionalFixture({ version = '20261228b', supports = true, memory = true, edition, probe = 'both', intervals, roof, detail, deadlines, hash } = {}) {
+function regionalFixture({ version = '20261228b', supports = true, memory = true, edition, probe = 'both', intervals, roof, detail, street, deadlines, hash } = {}) {
   const requests = [], posts = [], calls = [];
   const host = {
     self: {}, AbortController, performance, DecompressionStream, clearTimeout,
@@ -702,7 +702,7 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
       ms === 5000 && deadlines ? deadlines.push(fn) :
       ms === 15000 && intervals ? intervals.push(fn) :
       ms === 15000 && probe === 'timeout' ? setTimeout(fn, 0) : setTimeout(fn, ms),
-    postMessage: event => posts.push(event), calls, memory, version, supports, edition, probe, roof, detail,
+    postMessage: event => posts.push(event), calls, memory, version, supports, edition, probe, roof, detail, street,
     crypto: { subtle: { digest: hash ?? ((algorithm, data) => {
       assert.equal(algorithm, 'SHA-256');
       return createHash('sha256').update(data).digest();
@@ -712,7 +712,8 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
   vm.runInNewContext(source + `
     start = async () => {};
     if (detail) Object.assign(detailFile, detail.pin);
-    self.onmessage({data: {type: 'start', region: version, supplements: edition, details: detail?.tag,
+    if (street) Object.assign(streetFile, street.pin);
+    self.onmessage({data: {type: 'start', region: version, supplements: edition, details: detail?.tag, streets: street?.tag,
       lots: roof?.edition ?? (roof && 'lots-' + roof.sha256), hidden: false}});
     level = requested = 5;
     running = true;
@@ -736,7 +737,8 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
       if (!count || !env.vegas_web_data(part, used, count)) throw new Error('no chunk');
       used += count;
       if (part === 37 && detail?.bridge === 'silent') return;
-      if (used === (part === 32 ? 12 : 4)) {
+      if (part === 42 && street?.bridge === 'silent') return;
+      if (used === (part === 32 || part === 42 ? 12 : 4)) {
         env.vegas_web_data(new Uint8Array(buffer)[0] === 255 ? 22 : 21, 0, 0);
         used = 0;
       }
@@ -764,6 +766,15 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
                env.vegas_web_data(40, 0, 0) === 0xf321 && detail.bridge !== 'partial') {
         env.vegas_web_data(41, 0, 0);
       }
+    }
+    if (street && street.bridge !== 'old') {
+      if (street.bridge === 'confirm-only') env.vegas_web_data(46, 0, 0);
+      else if (env.vegas_web_data(43, 0, 0) === 1665056 &&
+               env.vegas_web_data(44, 0, 0) === 0x8765 &&
+               env.vegas_web_data(45, 0, 0) === 0xf321 && street.bridge !== 'partial') {
+        env.vegas_web_data(46, 0, 0);
+      }
+      streetFile.bytes = 12;
     }
     for (const file of rimFiles) file[1] = 4;
     globalThis.take = () => env.vegas_web_data(28, 0, 0);
@@ -1276,5 +1287,115 @@ test('page offer and deployed worker pins agree without fetching or exposing arb
       [38,39,40,41,37].map(check);
     `,{self:{},message:offered.message});
     assert.deepEqual([...probes],match?[pins.bytes,pins.crc32c&65535,pins.crc32c>>>16,1,0]:[0,0,0,0,0]);
+  }
+});
+
+const streetBytes = Uint8Array.of(1,3,2,1,4,3,2,1,4,8,2,1);
+function streetPin(data = streetBytes) {
+  const sha256 = createHash('sha256').update(data).digest('hex');
+  return {pin: {bytes: 1665056, crc32c: 0xf3218765, sha256}, tag: 'mountain-streets-' + sha256};
+}
+async function smallFiles(f, names) {
+  for (const name of names) {
+    const stream = f.supply(name);
+    stream.enqueue(tinyRoad);
+    stream.close();
+    await turn();
+  }
+}
+async function streetStart(options = {}) {
+  const f = regionalFixture({edition:'20261228c', street:streetPin(), ...options});
+  assert.equal(f.requests.length, 0);
+  f.start();
+  await smallFiles(f, regionOrder.slice(0, 2));
+  return f;
+}
+
+test('expanded streets require a matching host, ordered probes, consent and spare memory', async () => {
+  const p = streetPin();
+  for (const options of [{memory:'six'}, {memory:'rim'}, {edition:'20261228b'}, {probe:'wrong'},
+    ...[{tag:''}, {tag:p.tag + '/malformed'}, {bridge:'old'}, {bridge:'partial'}, {bridge:'confirm-only'},
+        {pin:{...p.pin, bytes:1665068}}, {pin:{...p.pin, crc32c:1}}].map(change => ({street:{...p,...change}}))]) {
+    const f = await throughSurvey(options);
+    assert.ok(f.calls.includes(18) && !f.calls.includes(42));
+    f.cancel();
+  }
+});
+
+test('expanded streets wait for verified EOF and replace only the third survey file', async () => {
+  const p = streetPin();
+  const f = await streetStart();
+  assert.equal(f.requests[0].options.referrerPolicy, 'no-referrer');
+  const stream = f.supply(p.tag + '/mountain-streets');
+  stream.enqueue(streetBytes);
+  await turn();
+  assert.ok(!f.calls.includes(42));
+  stream.close();
+  await turn();
+  assert.equal(f.calls.at(-1), 42);
+  assert.ok(!f.calls.includes(18));
+  await smallFiles(f, regionOrder.slice(3));
+  await finishRim(f);
+  await checkPublished(f, 3);
+});
+
+test('missing, late, malformed and wrong-hash streets preserve the base survey', async () => {
+  for (const mode of ['missing','timeout','bad','short','long','gzip']) {
+    const intervals = [];
+    const f = await streetStart({intervals});
+    const stream = f.supply(streetPin().tag + '/mountain-streets', mode === 'missing' ? 404 : 200,
+                            mode === 'gzip' ? 'identity' : 'gzip');
+    if (mode === 'timeout') {
+      await turn(); // Simulate a stall inside the reader, after headers.
+      intervals.shift()();
+      await turn();
+    }
+    if (stream) {
+      const data = streetBytes.slice();
+      if (mode === 'bad') data[5] ^= 1;
+      stream.enqueue(mode === 'short' ? data.slice(0,-1) : mode === 'gzip' ? gzipSync(data).slice(0,-1) : data);
+      if (mode === 'long') stream.enqueue(tinyRoad);
+      stream.close();
+    }
+    for (let i = 0; i < 100 && !f.requests.length; i++) await new Promise(resolve => setTimeout(resolve,1));
+    await smallFiles(f, regionOrder.slice(2));
+    assert.ok(f.calls.includes(18) && !f.calls.includes(42));
+    await finishRim(f);
+    await checkPublished(f, 3);
+  }
+});
+
+test('a canceled street digest cannot feed the next load or downgrade it', async () => {
+  let finish;
+  const f = await streetStart({hash: () => new Promise(done => {finish = done;})});
+  const stream = f.supply(streetPin().tag + '/mountain-streets');
+  stream.enqueue(streetBytes);
+  stream.close();
+  await turn();
+  f.cancel();
+  f.start();
+  finish(createHash('sha256').update(streetBytes).digest());
+  await turn();
+  assert.equal(f.calls.at(-1),15);
+  assert.equal(f.requests.length,1);
+  assert.equal(f.requests[0].url,'./season.bin.gz');
+  f.cancel();
+});
+
+test('rejected or missing Blood street ACK fails the current batch without mixing editions', async () => {
+  for (const silent of [true,false]) {
+    const data = streetBytes.slice();
+    if (!silent) data[0] = 255;
+    const street = {...streetPin(data),bridge:silent ? 'silent' : 'reject'};
+    const f = await streetStart({street});
+    const stream = f.supply(street.tag + '/mountain-streets');
+    stream.enqueue(data);
+    stream.close();
+    await turn();
+    assert.ok(f.calls.includes(42) && !f.calls.includes(18));
+    assert.equal(f.status().incoming,0);
+    assert.equal(f.status().level,5);
+    assert.equal(f.requests.length,0);
+    f.cancel();
   }
 });
