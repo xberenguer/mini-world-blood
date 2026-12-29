@@ -64,7 +64,7 @@ both complete chunk indexes and coalesces adjacent ACM and DQF ranges.
 It allows at most 12 ranges of up to 128 KiB each, 950,000 bytes total
 and two 2,500 × 1,500 byte planes after decompression. If the index
 exceeds this budget the decoder reads only the regional chunks.
-Across 64 archived scans and one publication-time check, the largest
+Across 96 archived scans and one publication-time check, the largest
 transfer for the two masks together was 692,290 bytes.
 
 Run the network-free worker test with Node 22 or newer. The optional

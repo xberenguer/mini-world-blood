@@ -1,5 +1,5 @@
 'use strict';
-// node tests/vegas-observations.cjs /external/staged/site [--outer [--frames]]
+// node tests/vegas-observations.cjs /external/staged/site [--outer [--frames [--survey]]]
 // Only serve the public page, the core viewer and its nearby map assets.
 const assert=require('node:assert/strict');
 const {createHash}=require('node:crypto');
@@ -19,6 +19,13 @@ if (reader) assert.equal(createHash('sha256').update(readFileSync(join(root,read
 const outer=process.argv[3]==='--outer';
 const comparePixels=process.argv.includes('--frames');
 assert(!comparePixels || outer,'Use --outer to load the survey before comparing frames.');
+const illustrated=comparePixels && index.includes('data-edition="city1"') && !process.argv.includes('--survey');
+// Only the two stadium cameras straddle the edge of the central artwork.
+// Keep both editions pinned, including the blocks north of the field.
+const streetFrames=new Map([
+  ['stadium-pass','995bad286ddf8f80e65043badcdd8d46af9ed81ee9c3bd7971d3402ffcaba7fc'],
+  ['stadium-field','fd4813851488e7de8b0bdbd93f341a69e9a2055da390edabeeb45305c526458f']
+]);
 const fileGauge=gauge && 'wash-'+gauge[1]+'.bin';
 let corrupt=false, countGauge=0, countModule=0;
 const seen=[],errors=[];
@@ -105,7 +112,7 @@ async function run(browser,url) {
   const p=await ctx.newPage();
   if (comparePixels) await p.addInitScript(watchReplays);
   try {
-    await p.goto(url+'?map=survey');
+    await p.goto(illustrated ? url : url+'?map=survey');
     await wait(p,()=>document.querySelector('#status').textContent==='Live');
     assert.deepEqual(seen,[]);
     for (const [id,date] of [['rain','2024-02-05T21:56'],['clear','2024-02-12T21:56'],
@@ -193,8 +200,10 @@ async function run(browser,url) {
         assert.doesNotMatch(note,/USGS/);
         if (comparePixels) {
           await wait(p,k=>window.capturedFrame?.key===k,key);
-          assert.equal(await p.evaluate(()=>window.capturedFrame.sha),sha,id);
-          console.log('Matched native frame',id);
+          assert.equal(await p.evaluate(()=>!document.querySelector('#artist').hidden),illustrated,id);
+          const expected=illustrated ? sha : (streetFrames.get(id) ?? sha);
+          assert.equal(await p.evaluate(()=>window.capturedFrame.sha),expected,id);
+          console.log('Matched native frame',id,illustrated ? 'illustrated' : 'survey');
         }
         console.log(id,stamp,note);
       }

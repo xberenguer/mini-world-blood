@@ -152,7 +152,8 @@ Satellite and model differences averaged 21–28 points over the overlap.
 They represent different times, spatial footprints and methods. At the
 nighttime Las Vegas airport control GFS gave 79% and GOES gave 0%.
 
-Across 64 archived scans and one publication-time check, the browser matched all 3,993,600 quarter-degree cells,
+Across 96 archived scans and one publication-time check, the browser
+matched all 5,959,680 quarter-degree cells,
 including unknowns, against the [Python producer](../../tools/weather/earth_clouds.py).
 Replaying the two February NOAA inputs with the bundled observations
 disabled reproduced the full 11,700 km comparison frames byte for byte.

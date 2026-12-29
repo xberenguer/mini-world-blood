@@ -135,9 +135,9 @@ async function testSections(open) {
   assert.ok(+f.total>30000000);
   assert.match(await p.textContent('#placeName'),/Section closed/);
   assert.match(await p.getAttribute('#la','href'),/,wx$/);
-  const wetFrame='17dfdc54f23bdd0936ae4dfdb842ef5dd6d6db413bcfa70fd33398a400514b28';
+  const wetFrame='7a1b12decbaed6eaad38dd0ee8ca3790c85006b98606b3633d02b2786b5a5a92';
   for (const [key,origin,rate,sha] of [
-    ['edge-dry',dry,'0.00','35b2b641970d008cc10d1c32be2369de396761a998b0de8fc897c57fecd410ac'],
+    ['edge-dry',dry,'0.00','bec871d867fe3a77954d1fc1a13c65b73518c55572c7b35c934578c0c9b64e47'],
     ['edge-wet',wet,'7.20',wetFrame]
   ]) {
     f=await move(()=>p.selectOption('#stop',key));

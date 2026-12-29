@@ -94,8 +94,8 @@ async function checkSections() {
 
   // Native --drive-section at the same instant, two metres apart.
   for (const [origin,rate,total,speed,sha] of [
-    [wet,720,12565116,27122,'17dfdc54f23bdd0936ae4dfdb842ef5dd6d6db413bcfa70fd33398a400514b28'],
-    [dry,0,12565042,27240,'35b2b641970d008cc10d1c32be2369de396761a998b0de8fc897c57fecd410ac']
+    [wet,720,12565116,27122,'7a1b12decbaed6eaad38dd0ee8ca3790c85006b98606b3633d02b2786b5a5a92'],
+    [dry,0,12565042,27240,'bec871d867fe3a77954d1fc1a13c65b73518c55572c7b35c934578c0c9b64e47']
   ]) {
     const f=await section(origin,0,false,3500,'archive');
     assert.deepEqual([f.elapsed,f.total,f.metres,f.speed,f.incident],[0,total,origin,speed,0]);
