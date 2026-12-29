@@ -1,0 +1,139 @@
+namespace projector
+
+test "Anthem allocates the 2025 two-way annual target once, keeping the directional peaks" {
+    let west=RimRoute{key:ANTHEM_WEST,count:2}
+    let east=RimRoute{key:ANTHEM_EAST,count:1}
+    let week=[0i64;2]
+    let wb=[0u8;336]
+    let eb=[0u8;336]
+    let daily=[8635i64,9650,11110,12302,11092,12123,9988]
+    let sunday=1798358400000i64/3600000
+    for day in 0u64..7 {
+        let total=0i64
+        for clock in 0u64..24 {
+            let index=24*day+clock
+            let hour=rim_hour(sunday+index.to_i64())
+            assert hour.index==index
+            let w=rim_count([],west,hour,0)+rim_count([],west,hour,1)
+            let e=rim_count([],east,hour,0)
+            assert w>0 && w<=474 && e>0 && e<=743
+            if day==4 && clock==7 {assert w==474 && e==372}
+            if day==2 && clock==17 {assert w==278 && e==743}
+            wb[index*2]=(w%256).to_u8()
+            wb[index*2+1]=(w/256).to_u8()
+            eb[index*2]=(e%256).to_u8()
+            eb[index*2+1]=(e/256).to_u8()
+            total+=w+e
+            week[0]+=w
+            week[1]+=e
+        }
+        assert total==daily[day]
+    }
+    assert week[0]==28128 && week[1]==46772 && week[0]+week[1]==7*10700
+    // Rebuild the two independent vectors with tools/check_anthem.py.
+    assert std.hash.crc32c(wb)==0x0d07c3b9u32
+    assert std.hash.crc32c(eb)==0xc281bc0du32
+    assert anthem_anchor(west.key,83909)==6821
+    assert anthem_anchor(east.key,28715)==104910
+    assert anthem_anchor(ANTHEM_NORTH,85282)==85282
+    let other=RimRoute{key:ANTHEM_WEST+1,count:1}
+    assert rim_count([21u8,0],other,RimHour{},0)==21
+}
+
+test "Anthem signals release the opposite pair together with clearance for cross traffic" {
+    let now=1798507800000i64
+    let red=0xff3231u32
+    let green=0x44ffadu32
+    let all=0i32
+    let main=0i32
+    for ms in now..now+95000 {
+        let a=anthem_hue(ms,ANTHEM_MAIN)
+        let b=anthem_hue(ms,ANTHEM_SIDE)
+        assert a==red || b==red
+        if a==red && b==red {all+=1}
+        if a==green {main+=1}
+        let previous=0i64
+        let hold=anthem_wait(mut previous,ms,ANTHEM_SIDE)
+        assert hold>=0 && hold<=54000 && previous==ms+hold
+        assert anthem_hue(previous,ANTHEM_SIDE)!=red
+    }
+    assert main==42000 && all==3000
+    assert anthem_signal(ANTHEM_EAST,763552006)==0
+    assert anthem_signal(ANTHEM_NORTH,230339014)==0
+}
+
+test "Anthem queues hold at their own marks through red, then move on the shared green" {
+    for arm in [(ANTHEM_WEST,230339014u32,11719u32,132u8,ANTHEM_MAIN),
+            (ANTHEM_EAST,29289616,96421,179,ANTHEM_MAIN),
+            (ANTHEM_NORTH,374796586,107282,156,ANTHEM_SIDE)] {
+        let data=[0u8;12]
+        std.bytes.store_u32_le_slice(mut data,0,arm.2)
+        std.bytes.store_u32_le_slice(mut data,4,arm.1)
+        data[8]=arm.3
+        data[10]=1
+        data[11]=if arm.4==ANTHEM_MAIN {1u8} else {0}
+        let gates=[RimGate{};1]
+        let route=RimRoute{key:arm.0,stops:1,count:1,anchor:anthem_anchor(arm.0,85282)}
+        rim_gates(data,route,mut gates)
+        let mark=arm.2.to_i64()
+        assert gates[0].offset==(mark+arm.4)%95000
+        let base=1798507800000i64/95000*95000-arm.4
+        let trip=RimPass{stamp:base+6000-mark+route.anchor,ticket:431}
+        let previous=0i64
+        let held=rim_travel(data,route,trip,384,base+36000,gates,mut previous)
+        assert anthem_hue(base+36000,arm.4)==0xff3231
+        assert held.clock==mark && held.brake==256
+        previous=0
+        let gone=rim_travel(data,route,trip,384,base+61000,gates,mut previous)
+        assert anthem_hue(base+61000,arm.4)==0x44ffad
+        assert gone.clock>mark+4000 && gone.brake==0
+        previous=0
+        assert rim_travel(data,route,trip,384,base+36000,gates,mut previous).clock==held.clock
+    }
+    let south=RimRoute{key:ANTHEM_SOUTH,count:2,anchor:25332}
+    let edge=1798507800000i64/95000*95000-ANTHEM_SIDE
+    let trip=RimPass{stamp:edge+8000+south.anchor,ticket:501}
+    let prev=0i64
+    assert rim_travel([],south,trip,190,edge+36000,[],mut prev).clock<0
+    prev=0
+    assert rim_travel([],south,trip,190,edge+61000,[],mut prev).clock>3000
+}
+
+test "Anthem curb lamps keep the extra crop tap on camera moves and respect the roof stencil" {
+    let phase=1798507800000i64/95000*95000-ANTHEM_MAIN+65000
+    let v=rim_frame(MapBox{left:6784,top:2912},phase,0,RoadShade{})
+    let raw=Vec.filled(CROP_SIZE,0u32)
+    anthem_lamps(mut raw,v,[])
+    let last=0u32
+    for point in [(7370i32,3321i32),(7371,3335),(7380,3329),(7360,3326)] {
+        let index=((point.1-v.y)*1281+point.0-v.x).to_u64()
+        let ink=raw[index]
+        if point.0==7370 || point.0==7371 {assert ((ink>>8)&255)>(ink>>16)}
+        else {assert (ink>>16)>((ink>>8)&255)}
+        if point.0==7370 {last=ink}
+    }
+    let blocked=Vec.filled(LOT_SLOTS,255u8)
+    let other=Vec.filled(CROP_SIZE,0u32)
+    anthem_lamps(mut other,v,blocked)
+    for c in other {assert c==0}
+    let moved=rim_frame(MapBox{left:7370-1280,top:3321-832},phase,0,RoadShade{})
+    anthem_lamps(mut other,moved,[])
+    assert other[CROP_SIZE-1]==last && last!=0
+}
+
+test "Anthem limits a platoon to one slot each and carries overflow to the next green" {
+    for bias in [ANTHEM_MAIN,ANTHEM_SIDE] {
+        let edge=1798507800000i64/95000*95000-bias
+        let previous=0i64
+        for n in 0i64..24 {
+            let arrival=edge+2000*n
+            let wait=anthem_wait(mut previous,arrival,bias)
+            let expected=edge+54000+95000*(n/22)+1900*(n%22)
+            assert previous==expected && arrival+wait==expected
+            assert anthem_hue(previous,bias)==0x44ffad
+        }
+    }
+    assert anthem_lookback(ANTHEM_EAST,395000)>=12*95000
+    assert anthem_lookback(ANTHEM_NORTH,600000)==600000
+    assert anthem_lookback(729,190000)==190000
+}
