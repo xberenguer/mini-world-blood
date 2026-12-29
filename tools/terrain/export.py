@@ -39,6 +39,10 @@ SUPPLEMENTS = (
 
 
 def asset(name, digest):
+    # The expanded VST1 release lives in a digest-named directory. The
+    # fallback and regional editions carry their hash in the leaf instead.
+    if (name, digest) == (STREETS[0], STREETS[2]):
+        return name
     if name in ("mountain-traffic.bin", "mountain-lamps.bin", "mountain-streets.bin"):
         return f"{name[:-4]}-{digest}.bin"
     return name
