@@ -1,0 +1,109 @@
+namespace projector
+
+// The coarse survey identifies cover, not individual plants. A sparse
+// mix of clumps, rock fragments and canopy breaks up the interstices.
+// Each patch keeps its absolute coordinates as the camera crosses a tile.
+@derive(Copy)
+struct TripPatch {
+    size:f64=0.0,height:f64=0.0,leaf:u32=0,low:u32=0,rock:bool=false
+}
+
+priv fn trip_patch(kind:u32,paint:u32,h:u32,sheet:u32,day:u32)->TripPatch {
+    if kind==0 || (kind>=6 && kind<=8) || kind>=15 {return TripPatch{}}
+    let chance=[0u32,240,210,162,102,36,0,0,0,113,79,33,57,13,9,0]
+    if (h&255)>chance[kind.to_u64()]+(sheet&31) {return TripPatch{}}
+    let k=((h>>11)&255).to_f64()/255.0
+    let tree=kind==1 || (kind==3 && ((h>>20)&7)==1)
+    let rock=kind>=9 && (kind==13 || ((h>>21)&3)==1)
+    let size=if tree {2.0+2.64*k} else if rock {0.42+0.9*k} else {0.52+0.98*k}
+    let top=if tree {0x9baf5fu32} else if rock {0xdcd1bc} else if kind<=5 {0xa5a061}
+        else if (h&256)==0 {0x8b8b62} else {0x9c9166}
+    let under=if tree {0x213429u32} else if rock {0x594335} else {0x393426}
+    let colour=twilight(twilight(top,0x0f141c,day),paint,135)
+    let low=twilight(twilight(under,0x05080c,day),paint,207)
+    TripPatch{size:size,height:size*(if tree {1.92} else if rock {0.68} else {1.16}),
+        leaf:colour,low:low,rock:rock}
+}
+
+priv fn trip_spray(mut g:[u32],v:LaView,l:BasinLight,p:MapPin,h:u32,plant:TripPatch) {
+    let r=plant.size*0.374*v.zoom
+    if r<0.52 {return}
+    let a=std.num.min(248,(r*174.0).to_i32())
+    let height=plant.height*v.zoom
+    let bend=((h>>14)&15).to_f64()*0.035-0.24
+    let bx=p.x+bend*r
+    let by=p.y-height*0.1962
+    if l.strength>0 {
+        let head=MapPin{x:bx+height*l.shift.x*0.68,y:p.y+height*l.shift.y*0.68}
+        let shade=(a*l.strength)/180
+        if l.strength>19 && r>0.87 {
+            let tall=height>r*4.0
+            la_brush(mut g,[],v,p,head,r*(if tall {0.52} else {1.1}),
+                0x201d2b,if tall {shade/2} else {shade*2/3},false)
+        }
+        la_oval(mut g,[],head,r*1.07,r*0.69,0x1b1826,shade*5/6)
+    }
+    if height>r*4.0 && r>=2.0 {
+        la_brush(mut g,[],v,p,MapPin{x:bx,y:by},r*0.21,plant.low,a,false)
+    }
+    let outline=if plant.rock {0.53} else {0.79}
+    la_oval(mut g,[],MapPin{x:bx,y:by},r,r*outline,plant.low,a)
+    let offset=std.f64.max(0.11,std.f64.sqrt(l.shift.x*l.shift.x+l.shift.y*l.shift.y))
+    let x=bx-r*l.shift.x*0.28/offset
+    let y=by-r*(0.18+l.shift.y*0.21/offset)
+    la_oval(mut g,[],MapPin{x:x,y:y},0.74*r,0.7*outline*r,plant.leaf,a)
+    if r>=2.35 && !plant.rock {
+        let opposite=if (h&512)==0 {0.63} else { -0.63}
+        let point=MapPin{x:x+opposite*r,y:by+bend*r}
+        la_oval(mut g,[],point,r*0.45,r*0.41,twilight(plant.leaf,plant.low,149),a)
+        la_oval(mut g,[],MapPin{x:x-bend*r,y:y-r*0.19},r*0.4,r*0.35,brighten(plant.leaf,283),a)
+    }
+}
+
+// Draw from the far side, under asphalt and buildings. The per-site
+// swatch already carries the season, hillside exposure and daylight.
+fn trip_scrub(mut g:[u32],d:[u8],sheet:[u32],v:LaView,l:BasinLight,day:u32) {
+    if day==0 || g.len()!=1280*832 || d.len()!=TRIP_LAND_BYTES ||
+        sheet.len()<TRIP_STEP*TRIP_STEP || v.zoom<1.5 || v.zoom>14.0 {return}
+    let rad=trip_extent(v)
+    let west=((v.east-380928.0)/8.0).to_i32()-rad
+    let south=((v.north-3763200.0)/8.0).to_i32()-rad
+    let side=rad*2+2
+    for row in 0i32..side {
+        let j=side-1-row
+        let y=south+j
+        let base=0u64
+        for col in 0i32..side {
+            let i=side-1-col
+            let x=west+i
+            if col==0 || (x&63)==63 {
+                let tile=trip_tile(d,x>>6,y>>6)
+                base=if tile==0 {0u64} else {TRIP_BASE+(tile-1)*TRIP_BLOCK}
+            }
+            if base==0 {continue}
+            let b=d[base+((y&63)*32+((x&63)>>1)).to_u64()].to_u32()
+            let kind=if (x&1)==0 {b&15} else {b>>4}
+            if kind==0 || (kind>=6 && kind<=8) || kind>=15 ||
+                (v.zoom<1.98 && kind!=1 && kind!=3) {continue}
+            let h=trip_grain(x,y)
+            let east=380928.0+8.0*x.to_f64()+0.58+((h>>24)&255).to_f64()*0.0268
+            let north=3763200.0+8.0*y.to_f64()+0.58+((h>>10)&255).to_f64()*0.0268
+            let p=la_xy(v,east,north,0.0)
+            if !grand_in(p,10.0*v.zoom) {continue}
+            let cover=sheet[j.to_u64()*TRIP_STEP+i.to_u64()]
+            let seed=trip_grain(x>>2,y>>2)
+            let plant=trip_patch(kind,cover,h,seed,day)
+            if plant.size<=0.0 {continue}
+            trip_spray(mut g,v,l,p,h,plant)
+        }
+    }
+}
+
+test "Trip scrub avoids water, building material and bright playa" {
+    for k in [0u32,6,7,8,15] {
+        assert trip_patch(k,0xc29a62,0,0,256).size==0.0
+    }
+    let a=trip_patch(1,0x415129,0,0,256)
+    let b=trip_patch(1,0x334124,0,0,160)
+    assert a.size==b.size && a.height==b.height && a.leaf!=b.leaf && !a.rock
+}
