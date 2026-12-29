@@ -170,6 +170,8 @@ async function test(browser) {
       ['sunbreak',1707774960000,'a863ae8be4b146c648223a6ffc856a99f764dc2c8936a363fc68cda05128fa4f'],
       ['shower',1707094560000,'57589613c235087cffeb2e789b3d8ada59467104eb49fe4e5fab60ff5b554c12'],
       ['sawtelle',1707109920000,'ce27dfb063b265e296854f3e1c2a04e8ee2f727977c51113e7c75c0f7e923642'],
+      ['clash',1707012960000,'55e9ab22ffc54ff3b5dc31591d6bb524bce79bca07d4e0802e74539126c267b5'],
+      ['rainout',1707099360000,'181be7835795204b73e98bb770c43439fc205ce0fda71d516a774470c0773d15'],
       ['riverlow',1706996700000,'dd8ca883b9370a5e86c3fdfcf3006e7584c832a931da907075f3ccf34084ef81'],
       ['riverpeak',1707145200000,'bad8a1c8cd6f982a5110ddf2ab58372e90ce9a8e2232c56fe8286ffaa1d4e7f7'],
       ['channel',1707169500000,'807e967c745c8538fb4ebe78d756b56a0a6f263dd1f5fbdbeb18c917e8407735'],
@@ -200,7 +202,7 @@ async function test(browser) {
     await wait(direct,()=>document.getElementById('weather-status').hidden);
     assert.equal(await direct.getAttribute('#weather','aria-pressed'),'false');
     await direct.close();
-    console.log('Nine dated LA replays, exact landing link, animation and return to live passed');
+    console.log(shots.length,'dated LA replays, exact landing link, animation and return to live passed');
   }
   let first;
   for (const [name, v] of Object.entries(samples)) {

@@ -81,6 +81,13 @@ async function frame(ms,east,north,zoom,reports) {
   assert.equal(midnight,await frame(1798790400000,62000,43000,6500));
   assert.equal(original,await frame(...hall));
   if (files.length===23) {
+    const bowl=[-4207000,-4353000,7000];
+    const race=await frame(1707012960000,...bowl,'archive');
+    assert.equal(race,'55e9ab22ffc54ff3b5dc31591d6bb524bce79bca07d4e0802e74539126c267b5');
+    assert.notEqual(race,await frame(1707012960400,...bowl));
+    assert.equal(await frame(1707099360000,...bowl),'181be7835795204b73e98bb770c43439fc205ce0fda71d516a774470c0773d15');
+    assert.equal(await frame(1707012960000,...bowl),race);
+    assert.equal(await frame(1707099360000,...bowl,null),'a61c8f4836c05f2ded9cef79fe8d4c24c729ae6581b6ec45e913ef70f54bc30e');
     const approach=[1707099661000,-16030000,-13060000,6800];
     const wheels=await frame(...approach,'archive');
     assert.equal(wheels,'10ef7e90c88288334d1ee82c55a61242d8b3ba0abe00bfdb381a0a96b4082145');

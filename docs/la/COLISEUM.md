@@ -35,6 +35,12 @@ The overview is `(-4207, -4353, 7)`, metres east and north of City Hall followed
 
 ## A Saturday race before the February 2024 storm
 
+| Saturday, race in progress | Sunday, the same time |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707012960000,-4207000,-4353000,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-clash.webp"><img alt="Stock cars circling the temporary oval under lights on Saturday" src="../gallery/weather-la-clash.gif"></picture></a> | [![The dark oval in the rain on Sunday](../gallery/weather-la-rainout.webp)](https://xberenguer.github.io/mini-world-blood/la/#view=1707099360000,-4207000,-4353000,7000,wx) |
+
+Select either view, then press **Play**. [Weather sources](../world/OBSERVATION-SOURCES.md) · [Still frame](../gallery/weather-la-clash.webp)
+
 Compare 6:16 PM PST on February 3 and 4. The [Coliseum](https://www.lacoliseum.com/events/nascarclash-2024/) and [race organizer](https://www.nascar.com/news-media/2024/02/03/cup-series-2024-la-coliseum-clash-schedule/) moved both Sunday races to Saturday night because of the severe weather forecast. The qualifying heats and last-chance race were canceled. The temporary oval is quiet on Sunday. The [nearby CQT station](https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=CQT&data=wxcodes&data=vsby&data=p01i&year1=2024&month1=02&day1=04&hour1=01&minute1=44&year2=2024&month2=02&day2=05&hour2=02&minute2=18&tz=UTC&format=onlycomma&report_type=3&report_type=4) reported dry conditions at 5:47 PM Saturday and heavy rain with mist at 5:50 PM Sunday.
 
 With the public LA surveys and regional reports, use the first two views for that comparison. Next try the Saturday break at 5:47 PM, the second race at 7:46 PM and the wider district.
