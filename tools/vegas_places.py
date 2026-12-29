@@ -67,6 +67,14 @@ REPLAYS = (
     (203, "Replay Bellagio wind hold", "Dec 31, 2021"),
     (204, "Replay Flamingo Wash low", "Feb 3, 2024"),
     (205, "Replay Flamingo Wash peak", "Feb 5, 2024"),
+    (206, "Replay Airport dust", "Feb 21, 2023"),
+    (207, "Replay Airport visibility improves", "Feb 22, 2023"),
+    (208, "Replay Airport ramp queue", "Feb 5, 2024"),
+    (209, "Replay Aviators rainout", "Sep 1, 2023"),
+    (210, "Replay Aviators change sides", "Sep 2, 2023"),
+    (211, "Replay Between games", "Sep 2, 2023"),
+    (212, "Replay First Friday postponed", "Sep 1, 2023"),
+    (213, "Replay Art Square food trucks", "Sep 8, 2023"),
 )
 
 ROAD_ALIASES = {63: "i15 interstate 15", 64: "i15 interstate 15 las vegas blvd",
