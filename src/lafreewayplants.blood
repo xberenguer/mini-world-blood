@@ -1,0 +1,257 @@
+namespace projector
+
+// LAF1. The 64 m TRV1 blocks east of LAV1, with their original 8 m
+// TRL1 classes. All addresses grow east and north in EPSG:32611.
+// See docs/world/FREEWAYPLANTS.md for the source registration.
+const LA_FREEWAY_PLANT_BYTES:u64=1303372
+const LAF_FLAGS:u64=67564
+const LAF_KINDS:u64=1166060
+const LAF_BLOCKS:u64=4291
+const LAF_WEST:i32=(400000-TRIP_WEST)/8
+const LAF_SOUTH:i32=(3769344-TRIP_SOUTH)/8
+
+fn la_freeway_plants_valid(d:[u8])->bool {
+    if d.len()!=LA_FREEWAY_PLANT_BYTES {return false}
+    let header=[0x3146414cu32,1303372,32611,400000,3769344,750,45,64,4291,
+        67564,1166060,4,8,2,0xa7743ed1,0x36712d3d]
+    for i in 0u64..header.len() {
+        if std.bytes.load_u32_le(d,4*i)!=header[i] {return false}
+    }
+    let count=0u64
+    for i in 0u64..750*45 {
+        let n=basin_pair(d,64+2*i)
+        if n!=0 {count+=1;if n!=count {return false}}
+    }
+    count==LAF_BLOCKS && std.hash.crc32c(d)==0xa005ce54
+}
+
+// Both LAG1 and TRL1 retain the MJV1 monthly series. The Drive uses
+// the centre of a 256 m quadrant to choose the nearest 200 m sample.
+// x and y are global 8 m indices in the original TRL1 projection.
+@inline
+priv fn laf_season(x:i32,y:i32)->u64 {
+    let e=TRIP_WEST+(x>>5)*256+128
+    let n=TRIP_SOUTH+(y>>5)*256+128
+    LA_BASIN_SEASONS+24*((e-320000)/200+640*((3808000-n)/200)).to_u64()
+}
+
+// Match the seasonal Drive material without replacing LA relief.
+// The low nibble above RGB carries a 32 m taper inside each exposed
+// side of the survey. The high nibble retains the TRL1 material.
+@inline
+priv fn laf_weight(d:[u8],key:i32,x:i32,y:i32)->u32 {
+    let e=x&7
+    let n=y&7
+    let dx=if e<4 { -1i32} else {1}
+    let dy=if n<4 { -750i32} else {750}
+    let level=4i32
+    if key%750+dx<0 || key%750+dx>=750 || basin_pair(d,64+2*(key+dx).to_u64())==0 {
+        level=std.num.min(e,7-e)
+    }
+    if key+dy<0 || key+dy>=750*45 || basin_pair(d,64+2*(key+dy).to_u64())==0 {
+        level=std.num.min(level,std.num.min(n,7-n))
+    }
+    // A missing diagonal can be the closest edge at a stair step.
+    // Both adjacent blocks are present when level still equals four.
+    if level==4 && basin_pair(d,64+2*(key+dx+dy).to_u64())==0 {
+        let a=2*std.num.min(e,7-e)+1
+        let b=2*std.num.min(n,7-n)+1
+        let r=std.f64.sqrt((a*a+b*b).to_f64())/8.0
+        return (15.0*roof_curve(r)+0.5).to_u32()
+    }
+    let scale=[1u32,5,10,14,15]
+    scale[level.to_u64()]
+}
+
+// Project from immutable sample centres. All four neighbours must be
+// measured land. In particular, never bleed soil across a water vote.
+// One colour per 2 by 2 group, smaller than a printed glyph. Sample
+// its centre using the Drive's Q22 stepping. Even at 1.5x the corner
+// taps differ by less than 1.6 m on either UTM axis, so the nearest
+// 8 m cell at every tap is one of those four land sites. Foliage,
+// buildings, channel and roads keep their full working resolution.
+@overflow(wrap)
+priv fn laf_floor(mut g:[u32],sheet:[u32],v:LaView,west:i32,south:i32,day:u32) {
+    let alpha=(day.to_f64()*0.72*roof_curve((v.zoom-1.5)/1.75)).to_u32()
+    if alpha==0 {return}
+    let rough=std.num.clamp((v.zoom*7.5).to_i32(),0,64)*day.to_i32()/256
+    let step=4194304.0/(v.zoom*(0.277079*0.195327+0.267761*0.186376)*8.0)
+    let de=std.f64.round(step*0.195327).to_i32()
+    let dn=std.f64.round( -step*0.186376).to_i32()
+    let left=((v.east-380928.0)/8.0-west.to_f64()-0.5)*4194304.0-639.5*de.to_f64()
+    let low=((v.north-3763200.0)/8.0-south.to_f64()-0.5)*4194304.0-639.5*dn.to_f64()
+    for row in 0u64..416 {
+        let offset=(415.5-2.0*row.to_f64())*step
+        let e=std.f64.round(left+offset*0.267761).to_i32()
+        let n=std.f64.round(low+offset*0.277079).to_i32()
+        for col in 0u64..640 {
+            let a=((n>>22)*416+(e>>22)).to_u64()
+            let p=sheet[a]
+            let q=sheet[a+1]
+            let r=sheet[a+TRIP_STEP]
+            let s=sheet[a+TRIP_STEP+1]
+            if p!=0 && q!=0 && r!=0 && s!=0 {
+                let h=trip_grain(west*8+(e>>19),south*8+(n>>19))
+                let x=trip_strata((e>>14)&255,(h&255).to_i32(),rough)
+                let y=trip_strata((n>>14)&255,((h>>8)&255).to_i32(),rough)
+                let amount=if (p&q&r&s)&0x0f000000==0x0f000000 {(alpha*15)>>4} else {
+                    let bottom=((p>>24)&15)*(256-x)+((q>>24)&15)*x
+                    let top=((r>>24)&15)*(256-x)+((s>>24)&15)*x
+                    ((bottom*(256-y)+top*y)*alpha)>>20
+                }
+                let ink=trip_dust(la_area_mix(p,q,r,s,x,y),(h>>24).to_i32(),rough)
+                let i=row*2560+col*2
+                g[i]=twilight(ink,g[i],amount)
+                g[i+1]=twilight(ink,g[i+1],amount)
+                g[i+1280]=twilight(ink,g[i+1280],amount)
+                g[i+1281]=twilight(ink,g[i+1281],amount)
+            }
+            e+=de*2
+            n+=dn*2
+        }
+    }
+}
+
+// Absolute camera. Preserve the original 8 m row order across block
+// edges and use the same 4 m painter and 2 m infrared quadrants as
+// Drive. Keep the LA ground and its shadows underneath these marks.
+fn la_freeway_plants(mut g:[u32],mut sheet:[u32],d:[u8],basin:[u8],v:LaView,l:BasinLight,day:u32,ms:i64) {
+    if d.len()!=LA_FREEWAY_PLANT_BYTES || basin.len()!=LA_BASIN_BYTES ||
+            g.len()!=1280*832 || sheet.len()<TRIP_STEP*TRIP_STEP || day==0 || day>256 || !lab_finite(v,l) ||
+            v.zoom<1.5 || v.zoom>48.0 {return}
+    let reach=2350.0/v.zoom+40.0
+    if v.east<400000.0-reach || v.east>448000.0+reach ||
+            v.north<3769344.0-reach || v.north>3772224.0+reach {return}
+    let fade=roof_curve((v.zoom-1.5)/0.45)*roof_curve((day.to_f64()-12.0)/180.0)
+    let strength=(256.0*fade+0.5).to_i32()
+    if strength==0 {return}
+    let rad=trip_extent(v)
+    let cx=((v.east-380928.0)/8.0).to_i32()
+    let cy=((v.north-3763200.0)/8.0).to_i32()
+    let west=std.num.max(LAF_WEST,cx-rad)
+    let south=std.num.max(LAF_SOUTH,cy-rad)
+    let east=std.num.min(LAF_WEST+750*8,cx+rad+2)
+    let north=std.num.min(LAF_SOUTH+45*8,cy+rad+2)
+    if west>=east || south>=north {return}
+    let ox=cx-rad
+    let oy=cy-rad
+    let side=2*rad+2
+    for i in 0u64..side.to_u64()*TRIP_STEP {sheet[i]=0}
+    let active=false
+    let phase=mojave_phase(ms)
+    let prior=0u64
+    let palette=[0u32;16]
+    for row in 0i32..north-south {
+        let y=north-1-row
+        let x=east-1
+        while x>=west {
+            let limit=std.num.max(west,x-(x&7))
+            let key=((y-LAF_SOUTH)>>3)*750+((x-LAF_WEST)>>3)
+            let id=basin_pair(d,64+2*key.to_u64())
+            if id==0 || id>LAF_BLOCKS {x=limit-1;continue}
+            let start=LAF_KINDS+(id-1)*32+(y&7).to_u64()*4
+            let site=laf_season(x,y)
+            if site!=prior {
+                let m=mojave_sample(basin,site,phase)
+                for k in 1u64..16 {palette[k]=trip_paint(k.to_u32(),m,day)}
+                prior=site
+            }
+            while x>=limit {
+                let b=d[start+((x&7)>>1).to_u64()].to_u32()
+                let kind=if (x&1)==0 {b&15} else {b>>4}
+                if kind!=0 {
+                    let w=laf_weight(d,key,x,y)
+                    let j=(y-oy).to_u64()*TRIP_STEP+(x-ox).to_u64()
+                    sheet[j]=palette[kind.to_u64()]|(w<<24)|(kind<<28)
+                    active=true
+                }
+                x-=1
+            }
+        }
+    }
+    if !active {return}
+    laf_floor(mut g,sheet,v,ox,oy,(day*strength.to_u32()+128)>>8)
+    for row in 0i32..north-south {
+        let y=north-1-row
+        let start=(y-oy).to_u64()*TRIP_STEP
+        for col in 0i32..east-west {
+            let x=east-1-col
+            let paint=sheet[start+(x-ox).to_u64()]
+            if paint==0 {continue}
+            let key=((y-LAF_SOUTH)>>3)*750+((x-LAF_WEST)>>3)
+            let id=basin_pair(d,64+2*key.to_u64())
+            let block=LAF_FLAGS+(id-1)*256
+            let opacity=(((paint>>24)&15).to_i32()*strength+7)/15
+            trip_garden(mut g,v,l,day,d,block,x,y,paint&0xffffff,paint>>28,opacity)
+        }
+    }
+}
+
+test "LA freeway vegetation registration follows the original quadrant centres" {
+    assert !la_freeway_plants_valid([]) && !la_freeway_plants_valid(b"LAF1")
+    assert LAF_FLAGS==64+2*750*45 && LAF_KINDS==LAF_FLAGS+LAF_BLOCKS*256
+    assert LAF_KINDS+LAF_BLOCKS*32==LA_FREEWAY_PLANT_BYTES
+    assert LAF_WEST==2384 && LAF_SOUTH==768
+    assert laf_season(2384,768)==53958784
+    assert laf_season(2776,920)==53882344
+    assert laf_season(8383,1127)==53749480
+    assert (trip_extent(LaView{zoom:1.5})*2+2).to_u64()<=TRIP_STEP
+    let data=Vec.filled(LA_FREEWAY_PLANT_BYTES,0u8)
+    assert !la_freeway_plants_valid(data)
+    assert laf_weight(data,0,0,7)==1
+    assert laf_weight(data,33749,7,7)==1
+    assert laf_weight(data,1,4,3)>laf_weight(data,1,1,3)
+    data[64]=1
+    data[64+2*751]=2
+    assert laf_weight(data,1,0,7)==1
+    data[64+2*750]=3
+    assert laf_weight(data,1,0,7)==15
+}
+
+test "LA freeway vegetation keeps water and missing data clear at the matching camera" {
+    let city=Vec.filled(LA_BASIN_BYTES,0u8)
+    let data=Vec.filled(LA_FREEWAY_PLANT_BYTES,0u8)
+    let scratch=Vec.filled(TRIP_STEP*TRIP_STEP,0xffffffffu32)
+    let g=Vec.filled(1280*832,0x1a3c54u32)
+    let v=LaView{east:403166.0,north:3770590.0,zoom:7.0}
+    let lamp=BasinLight{}
+    let ms=1707170160000i64
+    let mid=1280u64*416+640
+    // One observed patch near the centre of a 64 m block.
+    data[LAF_FLAGS+7*16+7]=0xf5
+    la_freeway_plants(mut g,mut scratch,data,city,v,lamp,256,ms)
+    assert g[mid]==0x1a3c54
+    data[64+2*(750*19+49)]=1
+    la_freeway_plants(mut g,mut scratch,data,city,v,lamp,256,ms)
+    assert g[mid]==0x1a3c54
+    data[LAF_KINDS+3*4+1]=0x10
+    la_freeway_plants(mut g,mut scratch,data,city,v,lamp,0,ms)
+    assert g[mid]==0x1a3c54
+    la_freeway_plants(mut g,mut scratch,data,city,v,lamp,256,ms)
+    assert g[mid]!=0x1a3c54 && g[0]==0x1a3c54
+    let result=g[mid]
+    g[mid]=0x1a3c54
+    la_freeway_plants(mut g,mut scratch,[],city,v,lamp,256,ms)
+    assert g[mid]==0x1a3c54
+    la_freeway_plants(mut g,mut scratch,data,city,v,lamp,256,ms)
+    assert g[mid]==result
+}
+
+test "LA freeway soil needs four measured land neighbours for each working group" {
+    let sheet=Vec.filled(TRIP_STEP*TRIP_STEP,0u32)
+    let g=Vec.filled(1280*832,0x1a3c54u32)
+    let v=LaView{east:403166.0,north:3770590.0,zoom:7.0}
+    let mid=1280u64*416+640
+    let rad=trip_extent(v)
+    let p=rad.to_u64()*(TRIP_STEP+1)
+    let ink=0x1f6a8c4au32
+    sheet[p]=ink
+    sheet[p+1]=ink
+    sheet[p+TRIP_STEP]=ink
+    laf_floor(mut g,sheet,v,2779-rad,923-rad,256)
+    assert g[mid]==0x1a3c54 && g[mid+1281]==g[mid]
+    sheet[p+TRIP_STEP+1]=ink
+    laf_floor(mut g,sheet,v,2779-rad,923-rad,256)
+    assert g[mid]!=0x1a3c54 && g[mid+1]==g[mid] && g[mid+1280]==g[mid] && g[mid+1281]==g[mid]
+    assert g[mid+18*1280+18]==0x1a3c54
+}
