@@ -161,20 +161,57 @@ Each direction keeps one estimated through stream. The [northeast](https://www.o
 Use Python 3.10 or newer. The optional second check uses osmium 4.4.0 and the December 26 Nevada extract. Run the final two commands in a prepared city directory outside Git.
 
 ```sh
-python3 -B tools/check_carey.py "$city/mountain-traffic.bin"
-python3 -B tools/check_carey.py "$city/mountain-traffic.bin" --pbf "$nevada"
+python3 -B tools/check_rim_crossings.py "$city/mountain-traffic.bin"
+python3 -B tools/check_rim_crossings.py "$city/mountain-traffic.bin" --pbf "$nevada"
 blood test --release --guard -k Carey
 ./projector --ascii-check
 ./projector --mountain-sequence 1798421246000 -2184 -5492 96 250 1100 706 360 252
 ```
 
-The checker reproduces all eight original marks. The [regression test](../src/careytests.blood) compares each route against the same entry and next independent signal with the intermediate wait omitted. It samples every second of the 95 s cycle and checks that other signal keys still work.
+The checker reproduces all eight original marks at Carey. The [regression test](../src/rimcrossingtests.blood) compares each route against the same entry and next independent signal with the intermediate wait omitted. It samples every second of the 95 s cycle and checks that other signal keys still work.
 
 A release probe compared the scheduler with `d6b7539` across eight one-hour windows, sampling every second. It preserved the 12,163 reservations and their ticket ID sums. Samples with a fully stopped car between the hold line and the last shared road node fell from 24,938 of 28,800 to zero. Samples with car centers on different roads within 3 m fell from 6,325 to 290. This proximity check uses lane positions near the junction and does not test vehicle outlines.
 
 In the 6,624-sample weekly sweep starting at midnight PST on December 27, 91.301 s apart, the 3 m count fell from 976 to 32 here. Across four other junctions sharing these routes it rose from 307 to 325. Stopped-car observations at the next four distinct controls fell from 85,210 to 30,317 in total, including an increase from 9,228 to 10,482 on westbound Carey at Civic Center Drive.
 
 Seven alternating CPU runs of 6,000 four-route samples took a median 109.43 microseconds per sample before and 100.79 after, excluding drawing. The macOS release passed all 430 ASCII frames. The 96-frame clip used 248,832 printable cells and matched a cold render of frame 80, a rewind and the overlapping pixels after a pan.
+
+</details>
+
+## Deer Springs Way at Decatur Boulevard
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798420729000,-11388,-6026"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-deer-springs.webp?v=29a1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-deer-springs.gif?v=29a1" alt="Two eastbound cars cross Decatur before the line of red tail lamps at lower right starts to move." width="640"></picture></a>
+
+[Two cars crossing](https://xberenguer.github.io/mini-world-blood/#view=1798420739000,-11388,-6026) · [Decatur moves](https://xberenguer.github.io/mini-world-blood/#view=1798420749000,-11388,-6026) · [Full frame](https://xberenguer.github.io/mini-world-blood/gallery/regional-deer-springs-view.webp?v=29a1)
+
+Watch the two cars heading east at 5:18:59 PM PST on Sunday, December 27, 2026. Ten seconds later both are clear and three cars are crossing northbound on Decatur. The [city's May 2024 signal inventory](https://services1.arcgis.com/F1v0ufATbBQScMtY/ArcGIS/rest/services/Traffic_Signals/FeatureServer/292/query?f=json&objectIds=527&outFields=EW%2CNS%2CINTNUM%2CENTITY&returnGeometry=false) lists this as North Las Vegas intersection 4068. The [far crosswalk](https://www.openstreetmap.org/way/1457430693) is 53.15 m from the approach signal. Its extra wait used to hold eastbound cars just 2.63 m beyond the northbound road centerline.
+
+## Water Street at Boulder Highway
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798419956000,13646,-3002"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-water-street.webp?v=29a1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-water-street.gif?v=29a1" alt="Northbound traffic passes up Water Street. A line of headlights then travels across the screen on Boulder Highway." width="640"></picture></a>
+
+[Water Street moves](https://xberenguer.github.io/mini-world-blood/#view=1798419956000,13646,-3002) · [Boulder Highway moves](https://xberenguer.github.io/mini-world-blood/#view=1798419977000,13646,-3002) · [Full frame](https://xberenguer.github.io/mini-world-blood/gallery/regional-water-street-view.webp?v=29a1)
+
+At 5:05:56 PM PST that Sunday, three cars are crossing northbound on Water Street. By 5:06:17 they have cleared the [zebra crossing](https://www.openstreetmap.org/way/1471872772) and four cars are crossing on Boulder Highway. The [RTC's May 2021 report, case 26555](https://assets.rtcsnv.com/wp-content/uploads/sites/3/2021/05/11114324/2021-05-18-OPS-Agenda.pdf#page=57) records a driver's observation of this light. [Henderson's corridor project](https://reimagineboulderhighway.com/) includes timing changes and temporary bus stops. The scene keeps the December road geometry and omits construction detours.
+
+Both clips use independent simulated approach clocks. Each changed route keeps one through stream, its entry red and its original weekly demand. The [same crossing check used at Carey](#carey-avenue-at-north-las-vegas-boulevard) applies only to the final mark on these two routes. Neither has a later signal. The other six approaches are unchanged. Bus conflicts, pedestrian phases and turn counts remain unverified.
+
+<details>
+<summary>Check the two exit crosswalks</summary>
+
+The [geometry checker](../tools/check_rim_crossings.py) verifies both directions of the crossing road. Add the optional Nevada extract as above to trace the pedestrian paths to the opposite approach. Run the executable in a prepared city directory.
+
+```sh
+python3 -B tools/check_rim_crossings.py "$city/mountain-traffic.bin"
+blood test --release --guard -k 'Deer Springs' -k Carey
+./projector --ascii-check
+./projector --mountain-sequence 1798420729000 -11388 -6026 96 250 1100 706 360 252
+./projector --mountain-sequence 1798419956000 13646 -3002 96 250 1100 706 360 252
+```
+
+The weekly sweep sampled each junction 6,624 times. In `ac4ea21`, cars stopped inside the intersection in 1,104 samples at Deer Springs and 1,793 at Water. Both counts fell to zero. Samples with car centers on different roads less than 3 m apart fell from 225 to 22 and 158 to 8, respectively. The eight one-hour checks preserved 13,782 and 17,041 admissions and their ticket ID sums.
+
+Five alternating CPU runs of 4,800 four-route samples took a median 235.83 microseconds before and 236.24 after, excluding drawing. The macOS release passed 430 ASCII frames. Each clip used 248,832 printable cells.
 
 </details>
 
