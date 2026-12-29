@@ -60,6 +60,22 @@ fn planet_inset(e:f64,n:f64,wide:bool)->f64 {
     std.f64.min(std.f64.min(e-LA_WEST,LA_EAST-e),std.f64.min(n-LA_SOUTH,LA_NORTH-n))
 }
 
+// On this planar lens easting increases across a scan line and northing
+// decreases. Copy the exterior and skip the interior in one operation.
+// Keep a sample of slack at both boundaries so rounding can never turn
+// a partial pixel into a fully exposed or fully covered one.
+@inline
+priv fn planet_strip(mut out:[u32],under:[u32],row:u64,origin:MapPin,e:f64,n:f64,
+        first:i32,last:i32,width:f64,wide:bool,fade:f64) {
+    for x in first..last {
+        let edge=planet_inset(origin.x+e*x.to_f64(),origin.y+n*x.to_f64(),wide)
+        let k=row+x.to_u64()
+        if edge<=0.0 {out[k]=under[k];continue}
+        if edge>=width && fade>=1.0 {continue}
+        out[k]=earth_tint(under[k],out[k],fade*roof_curve(edge/width))
+    }
+}
+
 fn planet_wash(mut out:[u32],under:[u32],v:LaView,wide:bool) {
     let fade=planet_fade(v.zoom,wide)
     let width=planet_margin(v.zoom,wide)
@@ -70,14 +86,26 @@ fn planet_wash(mut out:[u32],under:[u32],v:LaView,wide:bool) {
     for y in 0i32..832 {
         let row=y.to_u64()*1280
         let start=la_ground(v,0.0,y.to_f64())
-        for x in 0i32..1280 {
-            let edge=planet_inset(start.x+e*x.to_f64(),start.y+n*x.to_f64(),wide)
-            let k=row+x.to_u64()
-            if edge<=0.0 {out[k]=under[k];continue}
-            if edge>=width && fade>=1.0 {continue}
-            let strength=fade*roof_curve(edge/width)
-            out[k]=earth_tint(under[k],out[k],strength)
+        if !wide || fade<1.0 || e<=0.0 || n>=0.0 {
+            planet_strip(mut out,under,row,start,e,n,0,1280,width,wide,fade)
+            continue
         }
+        let lo=std.f64.max((LA_WEST-start.x)/e,(LA_NORTH-start.y)/n)
+        let hi=std.f64.min((LA_EAST-start.x)/e,(LA_SOUTH-start.y)/n)
+        let first=std.f64.clamp(lo,0.0,1280.0).to_i32()
+        let last=std.f64.clamp(hi+1.0,0.0,1280.0).to_i32()
+        if first>=last {copy_pixels(mut out,row,under,row,1280);continue}
+        if first>0 {copy_pixels(mut out,row,under,row,first.to_u64())}
+        if last<1280 {
+            let at=row+last.to_u64()
+            copy_pixels(mut out,at,under,at,(1280-last).to_u64())
+        }
+        let left=std.f64.max((LA_WEST+width-start.x)/e,(LA_NORTH-width-start.y)/n)
+        let right=std.f64.min((LA_EAST-width-start.x)/e,(LA_SOUTH+width-start.y)/n)
+        let x0=std.f64.clamp(left+1.0,first.to_f64(),last.to_f64()).to_i32()
+        let x1=std.f64.clamp(right,x0.to_f64(),last.to_f64()).to_i32()
+        planet_strip(mut out,under,row,start,e,n,first,x0,width,true,1.0)
+        planet_strip(mut out,under,row,start,e,n,x1,last,width,true,1.0)
     }
 }
 
