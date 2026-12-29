@@ -6,6 +6,36 @@
 
 ## 29 December 2026
 
+### Two Sundays at Griffith Park and the September flood at Jean
+
+Compare [the postponed race and the March start](docs/la/GRIFFITHRUN.md),
+then [follow the same car through the Jean diversion](docs/world/JEANFLOOD.md#follow-the-same-driver).
+[Independent sections](docs/world/DRIVESECTION.md) also allow a precise start
+farther along the highway. LA now shares the measured I-10 planting layer
+with the drive. In Las Vegas [watch the turf and the jets](docs/STADIUMFEBRUARY.md)
+at Allegiant. The event dates come from records. Individual movements,
+the waiting spot and the exact flyover path are modeled.
+
+The [observation archive](https://github.com/xberenguer/mini-world-blood/releases/tag/weather-foothills-20261229)
+contains 96 regional scans and 7,599 station reports over 22 intervals.
+Checks matched all 11,796,480 rain samples, including 3 unavailable cells.
+The two race mornings have scans every eight minutes. The [offline viewers](https://github.com/xberenguer/mini-world-blood/releases/tag/weather-sundays-20261229)
+rebuilt identically from 36 public inputs. A fresh download verified all
+six release files.
+
+All 346 fixed frames matched on macOS and Linux. Guarded runs passed 2,493
+and 2,488 tests respectively. Both verified 525 printable ASCII frames.
+The signed Mac app passed animation and four backing sizes. The browser
+checks covered both Vegas maps at 13 cameras, 93 LA cameras and 30 dated
+replays, 48 highway cameras and both Earth builds. Vegas and Earth live
+checks each received 19 of 19 replies. The guide check covered 261 guides
+and the gallery verified 231 files. The Pages compiler install only requests
+missing tools and now limits network retries and total wait.
+
+Next show the nearby air station, observation time and distance along I-15.
+Keep radar gaps distinct from a measured zero. Compare the Stough Canyon
+trailhead before and during the March 2026 heat closure.
+
 ### Two February Mondays at the same crossings
 
 [The Rio Hondo](docs/world/RIOHONDO.md) shows the same stretch of channel

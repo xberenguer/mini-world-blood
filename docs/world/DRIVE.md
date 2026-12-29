@@ -1,6 +1,6 @@
 # From Flamingo Road to Los Angeles City Hall
 
-**[Take the drive](https://xberenguer.github.io/mini-world-blood/drive/)** · [Download one offline HTML file](https://github.com/xberenguer/mini-world-blood/releases/download/weather-valley-20261229/I-15.html) · [Numerical survey](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-drive-20261229/drive-survey.zip)
+**[Take the drive](https://xberenguer.github.io/mini-world-blood/drive/)** · [Download one offline HTML file](https://github.com/xberenguer/mini-world-blood/releases/download/weather-sundays-20261229/I-15.html) · [Numerical survey](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-drive-20261229/drive-survey.zip)
 
 Press **Drive** to follow the orange car west from the Strip. Take I-15 south
 past Jean, Primm, Baker, Barstow and Victorville. Descend Cajon Pass and take
