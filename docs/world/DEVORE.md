@@ -1,10 +1,33 @@
 # Northbound I-15 at Devore
 
-Follow the traffic over I-215 at UTM 11N **462132 E, 3787335 N**, at
-the closest Earth corridor scale. The through cars stay on the mainline
-while articulated trucks take the eastern bypass. Try December 29, 2026
-at 10 a.m. Pacific (`1798567200000`) and 3 a.m. (`1798542000000`).
-Both cameras are deterministic simulations.
+Watch the upper row of red taillights at the I-215 crossing. Northbound
+traffic used to disappear here. Cars now follow the mainline through the
+curve while articulated trucks use the eastern bypass.
+
+**Before** · [Opening frame](../gallery/devore-before.webp)
+
+<a href="../gallery/devore-before.gif"><picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="../gallery/devore-before.webp">
+  <img src="../gallery/devore-before.gif" alt="The northbound taillights stop partway through the bend, leaving a gap across the upper left.">
+</picture></a>
+
+**After** · [Opening frame](../gallery/devore-after.webp)
+
+<a href="../gallery/devore-after.gif"><picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="../gallery/devore-after.webp">
+  <img src="../gallery/devore-after.gif" alt="Red taillights continue across the top of the junction as traffic in the other direction passes below.">
+</picture></a>
+
+Both clips start at **5 p.m. Pacific on December 29, 2026**
+(`1798592400000` UTC ms). They show the same simulated traffic and
+offline sky from UTM 11N **462132 E, 3787335 N** at the closest Earth
+corridor scale. Try 10 a.m. (`1798567200000`) and 3 a.m.
+(`1798542000000`) for daylight and night comparisons.
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+· [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)
+· [Survey credits](DRIVE-SOURCES.md) · [Terrain notices](REGIONAL-TERRAIN.md)
+· [Opposing road sources](OPPOSITE.md)
 
 ## Why two paths
 
@@ -49,6 +72,42 @@ split and again at the merge so a trailer avoids a sudden sideways turn.
 Nominal lane spacing is 3.66 m. These manoeuvres, the mix of trucks in
 each lane and the downstream taper are modelled. They describe neither
 individual observations nor a legal routing requirement.
+
+## Reproduce the two clips
+
+Place the eight files from the [drive survey](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-drive-20261229/drive-survey.zip)
+and the [published OPP2 file](https://github.com/xberenguer/mini-world-blood/releases/download/vegas-public-roads-20261230/opposite.bin)
+in a directory outside Git. Set `maps` to that directory. With Blood,
+Python 3 and FFmpeg on the path, run these commands from the repository.
+
+```sh
+proof=$(mktemp -d)
+tools/gallery.sh render --devore "$maps" "$proof/frames"
+tools/gallery.sh check --devore
+```
+
+The renderer checks the [eight drive hashes](../../web/drive/assemble.py)
+and the [OPP2 hash](../../tools/terrain/public_roads.py). Both passes use
+all nine layers. Only the disposable **before** build turns off the
+Devore pavement correction and branch selection. The guided drive and
+the installed desktop retain their normal behaviour.
+
+The [registered camera](../../tools/devore-shots.txt) starts at column
+208 and row 102. Each clip contains 24 frames at 10 fps and a lossless
+WebP of frame zero. The [native capture](../../tools/gallerydevore.blood.in)
+checks the old 870 m gap in each frame. The gallery decodes and checks
+205,344 printable 5 × 7 cells per GIF and 8,556 per still.
+Run `tools/gallery.sh check` to verify the entire gallery.
+
+On December 30, 2026 all four files matched independent renders of the
+road code immediately before and after [the split](https://github.com/xberenguer/mini-world-blood/commit/ef0f57b06571847405906042118aaccf4e65bce0).
+At dusk 605 cells changed in the opening frame. Their mean luma rose from
+38.0 to 43.2 on a 0–255 scale. The three-cell border around them averaged
+39.4. Across the full crop the mean changed by less than 0.37 and the
+standard deviation by less than 0.53 at 1×, 0.70× and 0.45× by day,
+at dusk and at night. The share of pixels with a channel at or above 250
+changed by less than 0.08 percentage points. Returning to 1× reproduced
+every opening frame.
 
 ## Reproduce the registration
 
