@@ -13,7 +13,7 @@ struct MojaveTen {
     data:Vec<u8>=Vec.filled(0,0u8),codes:Vec<u8>=Vec.filled(0,0u8)
     tags:Vec<u32>=Vec.filled(0,0u32),stamp:i64=0
     sources:Vec<u32>=Vec.filled(0,0u32),raw:Vec<u16>=Vec.filled(0,0u16)
-    window:MojaveWindow=MojaveWindow{}
+    window:MojaveWindow=MojaveWindow{},rays:MojaveRayWindow=MojaveRayWindow{}
 }
 
 priv fn mjt_span(z:[u8],page:u64,end:u64)->bool {
@@ -118,7 +118,7 @@ fn mjt_prepare(mut c:MojaveTen,base:[u8],mask:[u8],sky:MojaveSky,q:MojaveView)->
             let offset=slot*25600
             for k in offset..offset+25600 {c.codes[k]=0}
             let page=mjt_page(c.sources,i/5,j/5)
-            if page!=0 {mjt_light(mut c.codes,base,c.data,c.raw,mask,sky,i,j,page,offset)}
+            if page!=0 {mjt_light(mut c.codes,mut c.rays,base,c.data,c.raw,mask,sky,i,j,page,offset)}
             c.tags[slot]=tag
         }
     }
@@ -133,6 +133,7 @@ priv fn mjt_edge(z:[u32],u:i32,v:i32,power:i32)->i32 {
     let y=v/16000
     let a=u%16000
     let b=v%16000
+    if a>=512 && a<=15468 && b>=512 && b<=15468 {return power}
     let e=std.num.min(a,15980-a)
     let n=std.num.min(b,15980-b)
     let dx=if a<8000 { -1i32} else {1}
@@ -155,14 +156,14 @@ priv fn mjt_index(x:i32,y:i32)->u64 {
 
 @inline
 @overflow(wrap)
-fn mjt_mix(samples:[u8],data:[u32],x2:i32,y2:i32,prior:i32,power:i32)->i32 {
+fn mjt_sample(samples:[u8],data:[u32],x2:i32,y2:i32,power:i32)->(i32,i32) {
     let u=x2-10
     let v=y2-10
-    if u<0 || v<0 || u>=38399*20 || v>=31999*20 {return prior}
+    if u<0 || v<0 || u>=38399*20 || v>=31999*20 {return (0,0)}
     let x=u/20
     let y=v/20
     let a=mjt_index(x,y)
-    if samples[a]==0 {return prior}
+    if samples[a]==0 {return (0,0)}
     let b=a+1
     let c=a+160
     let d=a+161
@@ -171,9 +172,10 @@ fn mjt_mix(samples:[u8],data:[u32],x2:i32,y2:i32,prior:i32,power:i32)->i32 {
         c=mjt_index(x,y+1)
         d=mjt_index(x+1,y+1)
     }
-    let weight=mjt_edge(data,u,v,power)
-    mjf2_gain(samples[a],samples[b],samples[c],samples[d],
-        ((u%20)*256+10)/20,((v%20)*256+10)/20,prior,weight)
+    let gain=mjf2_gain(samples[a],samples[b],samples[c],samples[d],
+        ((u%20)*256+10)/20,((v%20)*256+10)/20,0,256)
+    if gain==0 {return (0,0)}
+    (gain,mjt_edge(data,u,v,power))
 }
 
 test "MJT1 needs a pinned 10 m release and a bounded directory for every 8 km page" {
@@ -219,13 +221,17 @@ test "MJT1 light replaces the prior correction across slot joins and preserves v
     h[mjt_index(x+1,y)]=120
     h[mjt_index(x,y+1)]=160
     h[mjt_index(x+1,y+1)]=200
-    assert mjt_mix(h,z,3200,3200,220,256)==280
-    assert mjt_mix(h,z,3200,3200,220,128)==250
-    assert mjt_mix(h,z,3200,3200,220,0)==220
+    let (value,weight)=mjt_sample(h,z,3200,3200,256)
+    assert value==280 && weight==256
+    let (part,ratio)=mjt_sample(h,z,3200,3200,128)
+    assert part==280 && ratio==128 && 220+(((part-220)*ratio+128)>>8)==250
+    let (_,disabled)=mjt_sample(h,z,3200,3200,0)
+    assert disabled==0
     h[mjt_index(x+1,y+1)]=0
-    assert mjt_mix(h,z,3200,3200,220,256)==220
-    assert mjt_mix(h,z,0,0,239,256)==239
-    assert mjt_mix(h,z,768000,640000,239,256)==239
+    let (_,void_power)=mjt_sample(h,z,3200,3200,256)
+    let (_,nw)=mjt_sample(h,z,0,0,256)
+    let (_,se)=mjt_sample(h,z,768000,640000,256)
+    assert void_power==0 && nw==0 && se==0
 }
 
 test "MJT1 keeps ten metre centres and changes scale smoothly within the lighting cache" {

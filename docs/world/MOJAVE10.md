@@ -75,6 +75,48 @@ at 20 m or coarser. The native regional command is the reference path
 for these files. The browser, interactive Earth and drive need separate
 host integration to supply them.
 
+## Close terrain lighting cost
+
+The native loader skips the 10 m files when the regional sunlight pass
+is off. At scales 8–10 a fully supported 10 m correction replaces the
+25 m correction directly. Where a 10 m neighbour is absent, the
+renderer still computes the 25 m result for the transition.
+
+A ray from a four-by-four group of sample centres can touch at most
+five consecutive grid lines on either axis at a given step. The
+[shadow pass](../../src/mojavetenlight.blood) bounds this area using
+an overlapping eight-by-eight maximum. It stops testing a ray only if
+every remaining step clears the terrain within the existing 4 m
+contact margin. The bound reserves a centimetre for rounding.
+Each atlas reuses 73,152 bytes of optional heap storage. Small strips
+of exposed ground use the original 40-step walk. Water and excluded
+urban cells keep their existing lighting.
+
+These macOS measurements compare the relief pass with commit
+`5419f666` at UTC millisecond `1798480800000`. Each pair gives the
+median milliseconds before and after, with six cold lighting-cache
+runs and eighteen repeats for each implementation. The two passes
+alternated in the same process over the same registered terrain.
+These times exclude loading, colouring, ASCII conversion and display.
+
+| East, north | Metres per sample | Cold (ms) | Repeat (ms) |
+| --- | ---: | ---: | ---: |
+| 520000, 4024000 | 8 | 131 → 97 | 30.2 → 20.9 |
+| 416000, 4000000 | 8 | 131 → 92 | 29.7 → 20.7 |
+| 512000, 4020000 | 10 | 187 → 121 | 33.6 → 24.0 |
+| 512000, 4020000 | 14 | 266 → 189 | 32.5 → 32.9 |
+| 385000, 4016000 | 19 | 379 → 299 | 30.3 → 31.1 |
+| 665000, 4000000 | 8 | 28 → 27 | 18.3 → 18.6 |
+
+The intermediate zoom and masked city views cost up to 0.9 ms more
+on repeat in this run. All 384 measured relief buffers matched their
+references exactly across eight camera and lighting combinations.
+The full ASCII comparison also matched 26 native captures and 27
+centre crops during day, dusk and night zoom reversals.
+Use `blood test -k MJT1 -k MJZ1 --release --guard` to compare the
+bounded rays with the full walk in eight directions, including
+broken ridges, voids, negative heights and near-horizontal sunlight.
+
 ## Rebuild independent sections
 
 Use the dependencies below and zlib 1.2.12 for release bytes. A change
