@@ -51,7 +51,8 @@ const view = { kind: 'view', ms: 1768507200000, east: 512000, north: 3886000,
   scale: 300, metre: -1, route: false, serial: 0, choice: 0, roads: false, pins: [], enabled: 0 };
 const landmarks = [[617169, 4014930], [491996, 4002697], [516234, 3773258],
   [529666, 3741657], [620295, 3816158], [516800, 4021600],
-  [593746, 3946809], [633307, 3788310], [666078, 3814934]];
+  [593746, 3946809], [633307, 3788310], [666078, 3814934],
+  [367400, 4023552], [500220, 4026200], [691140, 3752784]];
 let distance = 432981, required = 0;
 let worker, busy = false, ready = false;
 let queued = null, submitted = 0, layers = 0, fullRelief = false;
@@ -233,6 +234,7 @@ function display(data) {
         ? 'Open mojave-material.bin with mojave-cover.bin for the 25 m colour layer.'
       : rejected ? 'A file is damaged or incompatible. Check the download and try again.'
       : (layers & 8) && !(view.enabled & 1) ? 'Turn on Ground colour to see 25 m colour.'
+      : (layers & 16) ? 'Try Sierra Nevada, Panamint Range or Palen Pass area in daylight.'
       : 'Select a loaded layer to toggle it.';
     if (rejected && !$('notes').open) $('notes').showModal();
     layerControls();
@@ -358,7 +360,8 @@ $('where').onchange = () => {
     routePlace(metre);
   }
   if (metre <= -10) {
-    manual(...landmarks[-10 - metre], 25);
+    // The three close terrain cameras also work with the base survey.
+    manual(...landmarks[-10 - metre], metre <= -19 ? closest() : 25);
     $('where').value = String(metre);
   }
 };

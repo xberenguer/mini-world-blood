@@ -1,10 +1,10 @@
 'use strict';
 // Optional Playwright test on a fresh offline profile.
-// node tests/mojave-browser.cjs Regional.html <mojave-fine.bin or mojave-25m.bin> [mojave-material.bin mojave-cover.bin]
+// node tests/mojave-browser.cjs Regional.html <mojave-fine.bin or mojave-25m.bin> [mojave-material.bin mojave-cover.bin [SECTIONS]]
 const assert = require('node:assert/strict');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
-const [page, fine, material, cover] = process.argv.slice(2);
+const [page, fine, material, cover, sections] = process.argv.slice(2);
 assert.equal(!!material, !!cover);
 
 async function frame(p) {
@@ -18,6 +18,58 @@ async function frame(p) {
       scale:view.scale, time:view.ms, enabled:view.enabled
     };
   });
+}
+
+async function sectionsTest(p, dir, parents) {
+  const fs = require('node:fs'), path = require('node:path');
+  const files = fs.readdirSync(dir).filter(n => n.endsWith('.mjz')).sort().map(n => path.join(dir, n));
+  assert.equal(files.length, 240);
+  await p.setViewportSize({width:1270, height:920});
+  await p.click('#info');
+  await p.setInputFiles('#layerFiles', files[0]);
+  await p.waitForFunction(() => $('layerState').textContent.includes('mojave-25m.bin'));
+  assert.equal((await frame(p)).enabled, 0, 'no silent selection without a parent');
+  assert(await p.isHidden('#ten'));
+  await p.setInputFiles('#layerFiles', [...parents, ...files]);
+  assert.equal((await frame(p)).enabled, 29);
+  assert.match(await p.textContent('#tenState'), /240 selected/);
+  await p.click('#dismiss');
+  await p.fill('#date', '2026-12-28');
+  await p.fill('#time', '10:00');
+  await p.press('#time', 'Tab');
+  await p.click('#roads');
+  const cams = [['-19', 367400, 4023552], ['-20', 500220, 4026200], ['-21', 691140, 3752784]];
+  const hashes = [];
+  for (const [key, east, north] of cams) {
+    await p.selectOption('#where', key);
+    const now = await frame(p);
+    assert.deepEqual([now.east, now.north, now.scale, now.time], [east,north,8,1798480800000]);
+    assert.match(await p.textContent('#tenState'), /240 selected .* 1 in view/);
+    await p.click('#info');
+    await p.click('#ten');
+    const medium = await frame(p);
+    assert.notEqual(medium.hash, now.hash, 'close relief must change');
+    await p.click('#ten');
+    await p.click('#fine');
+    await frame(p);
+    assert(await p.isDisabled('#ten'));
+    await p.click('#fine');
+    assert.deepEqual(await frame(p), now, 'restoring the parent restores fine relief');
+    hashes.push(now.hash);
+    await p.click('#dismiss');
+  }
+  assert.equal(new Set(hashes).size, 3);
+  await p.fill('#time', '22:00');
+  await p.press('#time', 'Tab');
+  const night = await frame(p);
+  assert.match(await p.textContent('#tenState'), /daylight/);
+  await p.click('#info');
+  await p.click('#ten');
+  assert.equal((await frame(p)).hash, night.hash, 'no terrain shadow after dark');
+  await p.click('#dismiss');
+  await p.reload();
+  assert.equal((await frame(p)).enabled, 0);
+  console.log('240 local 10 m sections, three close cameras, comparison, night and reload passed');
 }
 
 async function run() {
@@ -127,6 +179,10 @@ async function run() {
     }
     await p.reload();
     assert.equal((await frame(p)).enabled, 0, 'reload releases optional files');
+    if (sections) {
+      assert(wide && cover);
+      await sectionsTest(p, sections, [fine, material, cover]);
+    }
     assert.deepEqual(errors, []);
     console.log(wide ? 'MJF2' : 'MJF1', 'offline zoom, clock, pointer, resize, retry and restart passed');
   } finally {
