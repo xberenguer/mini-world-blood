@@ -15,6 +15,10 @@ class Pins(unittest.TestCase):
         name, size, digest = export.STREETS
         self.assertEqual((name, size), ("mountain-streets.bin", 2567228))
         self.assertEqual(stage.STREETS_KEY, f"mountain-streets-{digest}/{name}")
+        self.assertEqual(export.asset(name, digest), name)
+        for survey in (export.SURVEY, export.FOOTPRINT_SURVEY):
+            pin = survey[2][2]
+            self.assertEqual(export.asset(name, pin), f"mountain-streets-{pin}.bin")
         self.assertEqual(export.FOOTPRINT_SURVEY[2][:2], (name, 1665044))
         self.assertEqual(export.SURVEY[2][:2], (name, 2534420))
         self.assertNotEqual(export.SURVEY[2][2], digest)
@@ -59,6 +63,14 @@ class Streets(unittest.TestCase):
 
     def install(self):
         self.run_stage("site", self.site, self.source, supplements=True, streets=True)
+
+    def test_published_streets_pass_release_verification(self):
+        self.install()
+        with patch.object(export, "STREETS", stage.STREETS):
+            export.validate(self.target.parent, (stage.STREETS,))
+            self.target.write_bytes(gzip.compress(b"x" * (len(self.raw)+1)))
+            with self.assertRaises(ValueError):
+                export.validate(self.target.parent, (stage.STREETS,))
 
     def test_legacy_default_remains_unchanged(self):
         self.run_stage("site", self.site, self.source, supplements=True)

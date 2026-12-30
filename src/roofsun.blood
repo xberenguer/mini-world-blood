@@ -1,0 +1,103 @@
+namespace projector
+
+// A single row index serves every zoom and pan. Each entry has a
+// survey column in its low word and four half-sample heights above it.
+struct RoofReceivers {
+    rows:Vec<u32>=Vec.filled(0,0u32)
+    faces:Vec<u64>=Vec.filled(0,0u64)
+    shade:Vec<u8>=Vec.filled(0,0u8)
+}
+
+fn roof_decode(raw:[u8],sun:[u8],crc:u32)->Option<RoofReceivers> {
+    if raw.len()<36 || raw.len()>ROOF_LIMIT || sun.len()<SOLAR_BASE ||
+            std.bytes.load_u32_le(raw,0)!=ROOF_MAGIC || std.bytes.load_u32_le(raw,20)!=crc {return .None}
+    for i in 1u64..5 {
+        if std.bytes.load_u32_le(raw,4*i)!=std.bytes.load_u32_le(sun,4*i) {return .None}
+    }
+    let a=std.bytes.load_u32_le(raw,24).to_u64()
+    let b=std.bytes.load_u32_le(raw,28).to_u64()
+    if a==0 || b>a || raw.len()!=36+a*8+b*12 ||
+            std.hash.crc32c(raw[..raw.len()-4])!=std.bytes.load_u32_le(raw,raw.len()-4) {return .None}
+    let rows=Vec.filled(VALLEY_H.to_u64()+1,0u32)
+    let seen=Vec.filled((VALLEY_W*VALLEY_H).to_u64()/8,0u8)
+    for i in 0u64..a {
+        let n=std.bytes.load_u32_le(raw,32+i*8).to_u64()
+        let h=std.bytes.load_u32_le(raw,36+i*8)
+        if n>=seen.len()*8 || h==0 || h==0xffffffff {return .None}
+        let bit=1u8<<(n%8).to_u8()
+        if (seen[n/8]&bit)!=0 {return .None}
+        seen[n/8]|=bit
+        rows[n/VALLEY_W.to_u64()]+=1
+    }
+    // Validate all repairs before writing a single pixel. Require a
+    // matching receiver and never allow two repairs for the same pixel.
+    for i in 0u64..b {
+        let p=32+a*8+i*12
+        let n=std.bytes.load_u32_le(raw,p).to_u64()
+        let bit=1u8<<(n%8).to_u8()
+        if n>=seen.len()*8 || (seen[n/8]&bit)==0 || raw[p+7]!=0 || raw[p+11]!=0 {return .None}
+        seen[n/8]^=bit
+    }
+    for r in 1u64..rows.len() {rows[r]+=rows[r-1]}
+    let faces=Vec.filled(a,0u64)
+    for i in 0u64..a {
+        let n=std.bytes.load_u32_le(raw,32+i*8).to_u64()
+        let r=n/VALLEY_W.to_u64()
+        rows[r]-=1
+        faces[rows[r].to_u64()]=(std.bytes.load_u32_le(raw,36+i*8).to_u64()<<32)|(n%VALLEY_W.to_u64())
+    }
+    .Some(RoofReceivers{rows:move rows,faces:move faces})
+}
+
+fn roof_load(mut map:South) needs {std.sys.Fs,std.sys.Stdio} {
+    if map.north is .None || map.valley is .None {return}
+    let .Some(sun)=map.solar.data else {return}
+    if !solar_grid_matches(sun,map.survey_time) {return}
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("roof-sun.bin",ROOF_LIMIT)?}
+        catch {std.sys.IoError{..}=>return}
+    let raw=bytes.view_of()
+    let .Some(roof)=roof_decode(raw,sun,map.solar.canopy_edition.sun) else {
+        std.sys.Stdio.eprintln("Ignoring damaged or unmatched roof-sun.bin")
+        return
+    }
+    let repairs=raw[32+8*roof.faces.len()..raw.len()-4]
+    let spare=[0u8]
+    let unused=[0u32]
+    let .Some(n)=move map.north else {map.north=.None;return}
+    let .Some(v)=move map.valley else {map.north=.Some(move n);map.valley=.None;return}
+    solar_repairs(repairs,0,mut map.light,mut spare[..0])
+    solar_repairs(repairs,1,mut n.light,mut spare[..0])
+    solar_repairs(repairs,2,mut unused[..0],mut v.bytes)
+    map.north=.Some(move n)
+    map.valley=.Some(move v)
+    std.sys.Stdio.eprintln("Moving roof shadows · ${roof.faces.len()} surfaces · ${repairs.len()/12} daylight pairs")
+    map.solar.roofs=move roof
+}
+
+// The horizon is measured at grade before saturation. Restore the
+// footprint of each elevated sample, subtract its height along the
+// same light ray, then combine visible quarters exactly once.
+fn roof_field(mut roof:RoofReceivers,limits:[i32],ox:i32,oy:i32,sun:MapPin) {
+    if roof.rows.len()!=VALLEY_H.to_u64()+1 || limits.len()!=SUN_TILES {return}
+    let reach=std.f64.round(std.num.max(std.f64.abs(sun.x),std.f64.abs(sun.y))*256.0/1.1).to_i32()
+    let result=Vec.filled(4*SUN_TILES,0u8)
+    for y in 0i32..2*SUN_H {
+        let row=(2*oy+y).to_u64()
+        for i in roof.rows[row].to_u64()..roof.rows[row+1].to_u64() {
+            let f=roof.faces[i]
+            let x=(f&0xffffffff).to_i32()-2*ox
+            if x<0 || x>=2*SUN_W {continue}
+            let weight=0i32
+            for k in 0i32..4 {
+                let h=((f>>(32+8*k).to_u64())&255).to_i32()
+                if h==255 {continue}
+                let base=(2*y+k/2+h)/4
+                if base>=SUN_H {continue}
+                let extent=limits[(base*SUN_W+x/2).to_u64()]
+                weight+=std.num.clamp(extent-reach*h,0,255)
+            }
+            result[(y*2*SUN_W+x).to_u64()]=((weight+2)/4).to_u8()
+        }
+    }
+    roof.shade=move result
+}

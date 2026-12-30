@@ -1,5 +1,13 @@
 # Local weather in the Las Vegas desktop view
 
+### Sunlight on lower roofs
+
+In an empty staging directory, the existing `--district-prepare` or `--sun-prepare` flow now writes `roof-sun.bin` alongside `sun.bin`. Keep the matching south, north and valley files together. The extra file is optional on older installations. It contains heights and corrections generated from the original map sources. It does not change the SUN1 layout. A missing, damaged or differently registered file leaves the original ground-only path in place.
+
+The [bake](../src/roofbake.blood) keeps four depth-tested surface heights per visible sample, with zero for ground and 255 for excluded faces. A repair requires the expected daylight color. The [loader](../src/roofsun.blood) checks the source stamps, checksums, bounds and sample ownership after site registration. The renderer then uses the actual height of the receiving surface relative to each sun ray. Low roof shadows can move off the roof while recesses and vertical wall materials keep their own shading.
+
+Check the low white roofs around Mandalay Bay at pan (1560, 1200) in the morning, at noon and in the afternoon. Replaying the same instant with the time key held and released must preserve the same valid weather observation. Check again at night. A cloud can soften sunlight, and a stale radar request cannot light the scene after a seek.
+
 | Feb 5, 2024 · 1:56 p.m. PST | Feb 12 · the same hour |
 | --- | --- |
 | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707170160000,384,302,wx"><img src="gallery/weather-vegas-rain.webp" alt="Rain in the Las Vegas street survey near Bellagio" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707774960000,384,302,wx"><img src="gallery/weather-vegas-clear.webp" alt="The same stretch of the Strip a week later" width="100%"></a> |
@@ -33,8 +41,9 @@ background process survives closing the app. On a single-worker host
 local archives and station reports still work. The offline modes make
 no NOAA requests.
 
-The time dial covers the preceding 24 hours. After a selection settles,
-only observations at or before that instant can affect the preview.
+The time dial covers the preceding 24 hours. Holding a time key uses
+the same local observations for sunlight and clouds as releasing it at
+that instant. The preview only uses reports at or before the selected time.
 Station reports last up to 90 minutes, radar rates 10 minutes and cloud
 coverage 20 minutes. Outside these windows the preview stays simulated.
 Current KLAS, flights and RTC updates stay out of previews.

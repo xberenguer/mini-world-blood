@@ -19,6 +19,15 @@ The [county holiday calendar](https://www.clarkcountynv.gov/adobe/assets/urn:aai
 
 ## Locations and visible work
 
+The orange drums, cones and pale return stripes on Las Vegas Boulevard
+and [Frank Sinatra Drive](TROPICANA.md) stay steady at night. The pickup
+warning lamp has an independent one-second sweep with a dark interval.
+The work lamp on the curb remains steady. This is a modeled truck beacon.
+There is no verified flashing sign or sequential arrow board in these
+rows. See the [FHWA temporary traffic control guidance, Part 6](https://mutcd.fhwa.dot.gov/pdfs/11th_edition/part6.pdf#page=71).
+Compare the two roads at camera `1790 1540` on December 28 and 31,
+2026 at 4:30 AM Pacific. Only the Boulevard closure spans both dates.
+
 The [southern road survey](SOUTHROADS.md) is derived from © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/), using the December 26, 2026 [Nevada extract](https://download.geofabrik.de/north-america/us/nevada.html). The local lane model measures each direction from its own origin. The three cross streets locate the two affected blocks. At Mandalay Bay Road the crossing distance uses the midpoint of the opposing eastbound and westbound carriageways.
 
 | Cross street | OSM ways | Approximate crossing, SB / NB (m) | Model stop line, SB / NB (m) |

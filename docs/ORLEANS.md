@@ -23,6 +23,25 @@ example. The time column uses Las Vegas local time in 2026.
 | December 27 at 7:04:08 PM | 1798427048000 | Scarlet and gold |
 | December 27 at 7:04:16 PM | 1798427056000 | Violet display |
 
+## Aerial comparison
+
+[Boyd's exterior view](https://www.boydgaming.com/explore/stay/las-vegas)
+shows green trim, white edging and gold near the balconies. The model
+narrows the green cores and the illuminated strip on the casino. It
+keeps reflected colour in plaster and glass below them.
+
+To check the overall balance, compare mean displayed luma within 200 m
+of the property with the annulus at 315–510 m. In the June 22 replay
+at 3:08 AM Pacific, camera `-394 1662`, the ratio went from 1.70 to
+1.64. The 99th percentile inside the disk fell from 212 to 173 on
+a 0–255 scale. The comparison across [June 2026](https://eol.jsc.nasa.gov/SearchPhotos/photo.pl?mission=ISS074&roll=E&frame=759815),
+[May 2025](https://eol.jsc.nasa.gov/SearchPhotos/photo.pl?mission=ISS073&roll=E&frame=75845),
+[October 2024](https://eol.jsc.nasa.gov/SearchPhotos/photo.pl?mission=ISS072&roll=E&frame=142686)
+and [2022](https://eol.jsc.nasa.gov/SearchPhotos/photo.pl?mission=ISS067&roll=E&frame=369057)
+gave a median of 1.72. The three June exposures count as one night.
+Several highlights clip to white. That comparison tests the overall
+balance of a block and cannot establish lamp power or individual hues.
+
 ## Roadside evidence
 
 [The operator](https://orleans.boydgaming.com/explore/directions) gives

@@ -54,6 +54,75 @@ fn road_fleet_pixels(mut out:[u32],pan:Pan,p:RoadPoint,car:SouthCar,day:i32,fade
     road_fleet_clipped(mut out,pan,p,car,day,fade,bands,cover,southern,[])
 }
 
+// Same sixteenth-sample coverage, paint and driver lighting on both
+// city surveys and through the Mojave. Only the camera and the road's
+// occlusion mask belong to the caller. Lamp reach is a sampling filter,
+// independent of the measured distance between lane centres.
+@derive(Copy)
+struct RoadInk {
+    model:FleetModel,roof:u32,nose_at:i32,white:i32,ruby:i32,curve:i32,head:u32,tail:u32
+}
+
+fn road_ink(car:SouthCar,dy:i32,day:i32,outside:bool)->RoadInk {
+    let model=surface_profile(car)
+    let bike=model.kind==.Bike
+    let nose_at=if bike {10i32} else {15}
+    let roof=car_roof(car.paint,day)
+    let lamp=fleet_lamps(model,car.paint,dy,day,car.brake)
+    // A regional lane is often only a single final character across.
+    // A short soft shoulder keeps the source legible between cells.
+    // Keep the same footprint and deck stencil. The old plate, daylight
+    // and the driver's own lamp switch are independent of this exposure.
+    let dim=if outside {lamp_fade(160-day,160)} else {0i32}
+    let white=std.num.min(511,lamp.0*(500-day+dim*3/8)/256)
+    let ruby=std.num.min(511,lamp.1*(460-day/2+dim*5/8)/256)
+    let curve=1024-2*dim
+    let head=if car.paint%6==0 {0xd9ecffu32} else {0xffedc9}
+    let tail=rear_glass(car.brake,day)
+    RoadInk{model:model,roof:roof,nose_at:nose_at,white:white,ruby:ruby,curve:curve,head:head,tail:tail}
+}
+
+@derive(Copy)
+struct RoadFilter {x:f64,y:f64,nose:i32}
+
+fn road_filter(ink:RoadInk,z:f64,dx:f64,dy:f64)->RoadFilter {
+    let size=std.f64.max(0.0,z)
+    let width=0.45+0.55*size
+    let k=16.0/width
+    RoadFilter{x:dx*k,y:dy*k,nose:std.f64.round(ink.nose_at.to_f64()*size/width).to_i32()}
+}
+
+@inline
+fn road_ends(a:i32,b:i32,tip:i32)->(i32,i32) {
+    let base=a*a+b*b+tip*tip
+    let offset=2*tip*a
+    (base-offset,base+offset)
+}
+
+@inline
+@overflow(wrap)
+fn road_sample(pixel:u32,ink:RoadInk,a:i32,b:i32,side:i32,nose:i32,back:i32,day:i32,weight:i32)->u32 {
+    let body=std.num.clamp(384-(a*a*(ink.model.length_factor+1)+side*(ink.model.width_factor+9))/8,0,248)
+    let c=pixel&0xffffff
+    if body!=0 {
+        let metal=fleet_metal(ink.model,ink.roof,a*8/5,b*9/5,day)
+        c=twilight(metal,c,(body*weight/256).to_u32())
+    }
+    if nose<1480 && ink.white!=0 {
+        let beam=ink.white*(1480-nose)/(1480+(ink.curve*nose)/256)
+        if beam!=0 {c=south_beam(c,ink.head,beam*weight/256)}
+    }
+    if back<1320 && ink.ruby!=0 {
+        let brake=ink.ruby*(1320-back)/(1320+(ink.curve*back)/256)
+        let red=brake*weight/256
+        if red!=0 {
+            c=twilight(0x492132,c,std.num.min(red,100).to_u32())
+            c=south_beam(c,ink.tail,red)
+        }
+    }
+    c
+}
+
 // The empty slice keeps every existing caller on its original single pass.
 @overflow(wrap)
 fn road_fleet_clipped(mut out:[u32],pan:Pan,p:RoadPoint,car:SouthCar,day:i32,fade:i32,
@@ -74,21 +143,8 @@ fn road_fleet_clipped(mut out:[u32],pan:Pan,p:RoadPoint,car:SouthCar,day:i32,fad
     // These lanes use a smaller projection than the four through streams.
     // Pick from the six short profiles and scale the glazing and lamps
     // along with the body. The ticket keeps its identity through a queue.
-    let model=surface_profile(car)
-    let bike=model.kind==.Bike
-    let nose_at=if bike {10i32} else {15}
-    let roof=car_roof(car.paint,day)
-    let lamp=fleet_lamps(model,car.paint,dy,day,car.brake)
-    // A regional lane is often only a single final character across.
-    // A short soft shoulder keeps the source legible between cells.
-    // Keep the same footprint and deck stencil. The old plate, daylight
-    // and the driver's own lamp switch are independent of this exposure.
-    let dim=if outside {lamp_fade(160-day,160)} else {0i32}
-    let white=std.num.min(511,lamp.0*(500-day+dim*3/8)/256)
-    let ruby=std.num.min(511,lamp.1*(460-day/2+dim*5/8)/256)
-    let curve=1024-2*dim
-    let head=if car.paint%6==0 {0xd9ecffu32} else {0xffedc9}
-    let tail=rear_glass(car.brake,day)
+    let ink=road_ink(car,dy,day,outside)
+    let nose_at=ink.nose_at
     let drew=false
     let left=std.num.max(0,(cx-54)/16)
     let right=std.num.min(width-1,(cx+54)/16)
@@ -101,10 +157,7 @@ fn road_fleet_clipped(mut out:[u32],pan:Pan,p:RoadPoint,car:SouthCar,day:i32,fad
             let a=(u*dx+v*dy)/16
             let b=(v*dx-u*dy)/16
             let side=b*b
-            let base=a*a+side+nose_at*nose_at
-            let offset=2*nose_at*a
-            let nose=base-offset
-            let back=base+offset
+            let (nose,back)=road_ends(a,b,nose_at)
             // Every nonzero body has 5*(a²+b²)<3072. The nearer
             // lamp is at most a²+b²+225 away in squared units,
             // including on motorcycles with the shorter spacing.
@@ -112,7 +165,6 @@ fn road_fleet_clipped(mut out:[u32],pan:Pan,p:RoadPoint,car:SouthCar,day:i32,fad
             if outside && !rim_open(x+pan.x/2,y+pan.y/2) {continue}
             if lots && lot_blocks(cover,x+pan.x/2,y+pan.y/2) {continue}
             if northern && !road_ground_open(cover,2*x+pan.x,2*y+pan.y) {continue}
-            let body=std.num.clamp(384-(a*a*(model.length_factor+1)+side*(model.width_factor+9))/8,0,248)
             let weight=if bands.len()==0 {fade} else {fade*south_exposure(bands,2*x+pan.x,2*y+pan.y)/256}
             if decks.len()!=0 {
                 let light=if outside {rim_deck_light(decks,x+pan.x/2,y+pan.y/2)}
@@ -123,24 +175,7 @@ fn road_fleet_clipped(mut out:[u32],pan:Pan,p:RoadPoint,car:SouthCar,day:i32,fad
             let i=(y*width+x).to_u64()
             // The original lamp path cleared the high byte even
             // for a driver with both running lights off by day.
-            let c=out[i]&0xffffff
-            if body!=0 {
-                let metal=fleet_metal(model,roof,a*8/5,b*9/5,day)
-                c=twilight(metal,c,(body*weight/256).to_u32())
-            }
-            if nose<1480 && white!=0 {
-                let beam=white*(1480-nose)/(1480+(curve*nose)/256)
-                if beam!=0 {c=south_beam(c,head,beam*weight/256)}
-            }
-            if back<1320 && ruby!=0 {
-                let brake=ruby*(1320-back)/(1320+(curve*back)/256)
-                let red=brake*weight/256
-                if red!=0 {
-                    c=twilight(0x492132,c,std.num.min(red,100).to_u32())
-                    c=south_beam(c,tail,red)
-                }
-            }
-            out[i]=c
+            out[i]=road_sample(out[i],ink,a,b,side,nose,back,day,weight)
             drew=true
         }
     }

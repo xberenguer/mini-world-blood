@@ -94,6 +94,13 @@ Use [map registration](../MAP.md), [the terrain recipe](TERRAIN-BUILD.md), [regi
 
 ### Screen review
 
+Keep the [facade inventory](STRIP-FACADES.md) with the lighting review.
+Share printable wall lettering, coverage filtering, exposure, room timing
+and date-seek checks. Los Angeles needs its own verified wall positions,
+materials, names and display dates. A Vegas sign or a holiday show is
+site-specific. Keep daytime film, permanent signs, animated panels and
+vehicle beacons on distinct lighting paths.
+
 - **Inapplicable** as LA assets · [Sphere](SPHERE.md), [56-show guide](SPHERE-SHOWS.md), [player checks](../src/sphereplayertests.blood), [Ohio replay tests](../src/planetreplaytests.blood). Keep the local rotation distinct from the published gallery. Verify continuous visible motion, native exposure timing, first and last frames, BEPIS → Ohio coast passes, expressions, solar cues, mixed rates, LED3/LED4 order, held/reversed clock and wrap under camera travel. Check invalid pack fallback, review cuts separately and keep unreviewed material out.
 - **Pending · verify next build** · [Resorts World](rwglass.md), [west program](../src/westfilm.blood), [wall media](../src/wallmedia.blood), [BEPIS](../src/bepis.blood). At Vegas pan (−400,−880), `1798437930000`, inspect the 23 × 25 west program (130 s) and 2 × 25 east program (30 s), each at 25 exposures/s. Check both wraps, street to wide, day and night. An invalid recording selects only that wall’s own program. A valid black frame stays black. Compare the reviewed source with consecutive final glyphs through the transition. Reject a fixed blue crescent, glass halo, missing first exposure, repeated still, spill or an east/west substitution. Record which optional inputs and edition were present.
 - **Pending** LA equivalents · [Strip lighting](STRIP-LIGHTS.md), [I-15 marquees](MARQUEES.md), [South Point](pointdisplay.md), [desert panels](desertpanels.md). Audit South Point, Mandalay I-15, Allegiant, Caesars and Harmon separately. Count visible face samples apart from housing, distinguish architecture, steady illumination and an actual approved moving program. Verify orientation, cast, daylight contrast and a quiet comparison. Keep the east Boulevard pylon separate from the freeway sign. Never transfer a campaign or infer a screen from glow. LA City Hall's dated projection is a different effect.

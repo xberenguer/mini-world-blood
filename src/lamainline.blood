@@ -1,0 +1,127 @@
+namespace projector
+
+// Street demand is independent of freeway visibility. LA district
+// surveys own the pavement, while the LRT1 clock owns these mainlines.
+// Each path keeps its ticket, travel direction and clock across a join.
+struct LaCounts {
+    first:u64=0,last:u64=0,base:i64=0,total:i64=0
+    targets:[i64;11]=[0i64;11]
+}
+
+fn la_count_plan(path:LaHighway,h:RimHour)->LaCounts {
+    let base=la_highway_count(path,h)
+    let (first,last)=la_count_span(path.id)
+    let p=LaCounts{first:first,last:last,base:base,total:base}
+    for i in first..last {
+        let section=LA_COUNT_SECTIONS[i]
+        let sample=LaHighway{id:path.id,daily:section.2,peak:section.3}
+        let n=la_highway_count(sample,h)
+        p.targets[i-first]=n
+        p.total=std.num.max(n,p.total)
+    }
+    // Keep a safe headway when demand exceeds the four supported
+    // general-purpose clocks. Preserve uncapped demand in targets.
+    if first<last {p.total=std.num.min(p.total,4*LA_CLOCK_CAP)}
+    p
+}
+
+// An invertible stride distributes departures over the whole clock.
+// Restricting a clock to a smaller measured section therefore removes
+// exactly the difference, without resampling the continuing vehicles.
+fn la_count_stride(n:i64)->i64 {
+    let step=std.num.max(1i64,n*618/1000)
+    while step>1 {
+        let a=n
+        let b=step
+        while b>0 {let mod=a%b;a=b;b=mod}
+        if a==1 {break}
+        step-=1
+    }
+    step
+}
+
+fn la_count_slot(stream:LaRoadStream,k:i64,stride:i64)->i64 {
+    stream.rank+stream.clocks*((stride*k+stream.seed)%stream.size)
+}
+
+fn la_count_gate(plan:LaCounts,slot:i64,s:f64)->f64 {
+    if plan.first==plan.last {return 1.0}
+    let last=plan.base
+    let before=if slot<last {1.0} else {0.0}
+    let cm=s*10.0
+    for j in plan.first..plan.last {
+        let part=LA_COUNT_SECTIONS[j]
+        let at=part.0.to_f64()
+        if cm<at-450.0 {return before}
+        let next=if slot<plan.targets[j-plan.first] {1.0} else {0.0}
+        if cm<at+450.0 {return before+(next-before)*la_101_taper((cm-at+450.0)/900.0)}
+        before=next
+        if cm<part.1.to_f64()-450.0 {return before}
+    }
+    let end=LA_COUNT_SECTIONS[plan.last-1].1.to_f64()
+    let home=if slot<plan.base {1.0} else {0.0}
+    before+(home-before)*la_101_taper((cm-end+450.0)/900.0)
+}
+
+// General-purpose through subsets only. Exclude auxiliary, managed
+// and connector lanes. The two-lane throat on I-10 is not a four-lane
+// section just because the adjacent mainline has room.
+const LA_CORE_LANES:[(i64,i32,i32,i32);17]=[
+    (0,2307,3732,4),(0,3732,5513,3),(0,5513,8755,4),
+    (1,15349,19698,4),(1,19698,20633,3),(1,20633,21047,2),(1,21047,21427,3),(1,21427,23421,4),
+    (12,0,2683,3),(12,2683,3268,4),(12,3268,5412,3),
+    (13,10013,12881,3),(13,12881,14511,4),(13,14511,15404,3),
+    (16,0,3183,3),(17,30034,33217,3),(22,23987,25832,4)
+]
+
+fn la_core_run(path:LaHighway,s:f64)->LaLaneRun {
+    if path.id==23 && s>=1627.3 && s<3868.4 {return LaLaneRun{first:1627.3,end:3868.4,count:4}}
+    for i in 0u64..LA_CORE_LANES.len() {
+        let r=LA_CORE_LANES[i]
+        if r.0>path.id {break}
+        if r.0!=path.id || s<r.1.to_f64() || s>=r.2.to_f64() {continue}
+        let a=LaLaneRun{first:r.1.to_f64(),end:r.2.to_f64(),count:r.3}
+        if i!=0 && LA_CORE_LANES[i-1].0==r.0 {a.before=LA_CORE_LANES[i-1].3}
+        if i+1<LA_CORE_LANES.len() && LA_CORE_LANES[i+1].0==r.0 {a.after=LA_CORE_LANES[i+1].3}
+        return a
+    }
+    la_lane_run(path,s)
+}
+
+@derive(Copy)
+struct LaMainline {district:u32=0,shift:f64=0.0,alpha:f64=1.0}
+
+fn la_mainline(id:i64,at:f64,active:u32)->LaMainline {
+    if active==0 {return LaMainline{}}
+    for a in LA_AXIS_RUNS {
+        if a.0!=id || (active&a.1)==0 {continue}
+        let lo=a.2
+        let hi=a.3-1
+        let low=LA_AXIS_POINTS[lo]
+        let high=LA_AXIS_POINTS[hi]
+        let start=low.0.to_f64()
+        let end=high.0.to_f64()
+        if at<start-120.0 || at>end+120.0 {continue}
+        // The Harbor Transitway separates from the freeway at the
+        // southern limit. Do not drift through the intervening median.
+        if id==16 && at>end-65.0 {
+            if at>end {return LaMainline{alpha:la_101_taper((at-end)/65.0)}}
+        }
+        if id==17 && at<start+65.0 {
+            if at<start {return LaMainline{alpha:la_101_taper((start-at)/65.0)}}
+        }
+        let fade=if id==16 {la_101_taper((end-at)/65.0)}
+            else if id==17 {la_101_taper((at-start)/65.0)} else {1.0}
+        while lo+1<hi {
+            let mid=(lo+hi)/2
+            if LA_AXIS_POINTS[mid].0.to_f64()<=at {lo=mid} else {hi=mid}
+        }
+        let p=LA_AXIS_POINTS[lo]
+        let q=LA_AXIS_POINTS[hi]
+        let u=std.f64.clamp((at-p.0.to_f64())/(q.0-p.0).to_f64(),0.0,1.0)
+        let weight=la_101_taper(1.0-std.f64.max(start-at,at-end)/120.0)
+        let shift=(p.1.to_f64()+u*(q.1-p.1).to_f64())*weight*0.01
+        return LaMainline{district:a.1,shift:shift,alpha:fade}
+    }
+    LaMainline{}
+}
