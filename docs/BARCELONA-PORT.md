@@ -7,11 +7,14 @@ carrier waits until the spreader clears, then takes the box around a
 21 m radius turn to an open row. Recenter at **E −182.233, N −4185.955**,
 15×, two minutes into the scene to see the turn.
 
-The carrier puts that box down, picks up the other one and reverses.
-The same cargo color stays with each load across deck, spreader,
-hardstand, vehicle and rack. Every six minutes they exchange places.
-The two-cycle sequence repeats after twelve minutes and scrubs in
-either direction. A second handling station at **E 5.608, N −3891.835**
+The carrier puts that box down, picks up a waiting load and reverses.
+A different deck row receives the export. As the empty hook rises clear,
+it travels to the next import row. Each vessel has four marked loads,
+five working positions within one hatch and two yard pockets. The same
+color follows each box through deck, spreader, hardstand, vehicle and
+rack. The two other working boxes on deck stay aboard throughout each
+exchange. The full restow sequence takes twenty 7½-minute cycles, or
+two hours, and scrubs in either direction. A second handling station at **E 5.608, N −3891.835**
 runs 137 seconds out of phase. Try 21:00 UTC for work lights and
 **E −98.072, N −3848.830**, 0.84×, for both quay faces.
 
@@ -110,6 +113,9 @@ and reprojects fourteen numerical picks from the fixed WMS extent. Pass
 The Blood tests check deck and rail alignment, minimum clearance, occupancy,
 continuous load positions every 25 ms, reversible time, depth clipping,
 animated frames and printable ASCII at eight zoom levels from 0.25× to 32×.
+At 25 ms spacing the two-hour sweep tests 360,000 steps per ship,
+including every load, empty hook and swap between jobs. It also checks
+that each destination is empty and supported by a four-tier stack.
 The gate tool checks all eight lane directions and the shared exit against
 the original numerical survey. Blood tests also sweep the heaviest gate
 cycle every 50 ms for cab and trailer clearance. The terminal shares

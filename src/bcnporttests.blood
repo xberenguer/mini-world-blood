@@ -33,22 +33,35 @@ test "Barcelona port crane slots follow surveyed rails and tonnage-independent h
         let x=port_hatch(f,ship.station,i)
         assert std.f64.abs(s+a.length*x-bcn_crane_slot(k))<0.0001
         let cap=6-auto_seed(f.base.to_i64(),i+89)%3
-        let low=auto_seed((f.base+11*i).to_i64(),8/3+185)
-        assert cap==4 && low%5!=0 && std.f64.abs(f.deck+4.0*2.59-22.0)<0.00001
+        for ix in 0u64..5 {
+            let lane=bcn_port_row(k,ix)
+            let low=auto_seed((f.base+11*i).to_i64(),lane/3+185)
+            assert cap==4 && low%5!=0 && std.f64.abs(f.deck+4.0*2.59-22.0)<0.00001
+            let side=bcn_port_side(k,ix)
+            assert side>= -43.0 && side<= -8.0
+            if ix>0 {assert side<=bcn_port_side(k,ix-1)-2.46}
+            for j in 0u64..ix {
+                if ix<4 {assert port_cargo(bcn_port_token(k,ix))!=port_cargo(bcn_port_token(k,j))}
+            }
+        }
     }
 }
 
-priv fn bcn_port_position(job:BcnTurnaround,id:i32)->(f64,f64,f64) {
+priv fn bcn_port_position(job:BcnTurnaround,key:u64,id:i32)->(f64,f64,f64) {
     if job.waiting==id {return (job.other,60.0,0.0)}
+    for i in [job.step+1,job.step+2] {
+        if bcn_port_token(key,i)==id {return (0.0,bcn_port_side(key,i),22.0)}
+    }
+    if job.deposited {return (0.0,job.hatch,22.0)}
     if job.trolley.attached {return (0.0,job.trolley.y,job.trolley.height)}
     if job.carrying {return (job.driver.x,job.driver.y,job.load)}
     if job.trolley.pickup {return (job.slot,60.0,0.0)}
     (0.0,18.0,0.0)
 }
 
-test "Barcelona port straddle transfers keep two physical loads through reverse and wrap" {
+test "Barcelona port straddle transfers keep four physical loads through reverse and wrap" {
     for key in [1u64,6] {
-        let start=if key==1 {720000i64} else {583000}
+        let start=if key==1 {9000000i64} else {8863000}
         let a=bcn_port_job(start,key)
         assert a.trolley.attached && a.driver.x== -13.0
         assert port_cargo(a.token)!=port_cargo(a.waiting)
@@ -56,10 +69,28 @@ test "Barcelona port straddle transfers keep two physical loads through reverse 
         assert stop.slot+stop.other== -33.0 && !stop.trolley.attached && !stop.carrying
         assert std.f64.abs(stop.driver.x+16.5)<0.00001
         assert bcn_port_job(start+360000,key).token==a.waiting
-        assert bcn_port_job(start+720000,key).token==a.token
+        assert bcn_port_job(start+9000000,key).token==a.token
+        for cycle in 0i64..20 {
+            let at=start+cycle*450000
+            let first=bcn_port_job(at,key)
+            let set=bcn_port_job(at+360000,key)
+            let next=bcn_port_job(at+450000,key)
+            assert first.token==set.waiting && first.waiting==set.token && set.deposited
+            assert first.hatch!=set.hatch && first.hatch!=next.hatch
+            for n in 0u64..4 {
+                let id=bcn_port_token(key,n)
+                let p=bcn_port_position(first,key,id)
+                assert p.1!=set.hatch
+            }
+            for j in 1i64..3 {
+                let later=bcn_port_job(at+450000*j,key)
+                let pos=bcn_port_position(later,key,set.token)
+                assert pos.0==0.0 && pos.1==set.hatch && pos.2==22.0
+            }
+        }
         let last=a
-        // 25 ms through two complete exchange cycles in either direction.
-        for tick in 1i64..28801 {
+        // Twenty exchanges including every deck and landside permutation.
+        for tick in 1i64..360001 {
             let job=bcn_port_job(start+25*tick,key)
             let p=job.driver
             let x=p.x-last.driver.x
@@ -68,13 +99,20 @@ test "Barcelona port straddle transfers keep two physical loads through reverse 
             assert p.co*last.driver.co+p.si*last.driver.si>0.9999
             assert std.f64.abs(p.co*p.co+p.si*p.si-1.0)<0.000001
             assert job.token!=job.waiting
-            for token in [a.token,a.waiting] {
-                let previous=bcn_port_position(last,token)
-                let next=bcn_port_position(job,token)
+            assert std.f64.abs(job.trolley.y-last.trolley.y)<0.10
+            assert std.f64.abs(job.trolley.height-last.trolley.height)<0.060
+            if job.step!=last.step {
+                assert last.deposited && last.token!=job.token && last.hatch!=job.hatch
+                assert std.f64.abs(last.trolley.y-job.hatch)<0.00001
+            }
+            for i in 0u64..4 {
+                let token=bcn_port_token(key,i)
+                let previous=bcn_port_position(last,key,token)
+                let next=bcn_port_position(job,key,token)
                 let dx=previous.0-next.0
                 let dy=previous.1-next.1
                 let dz=previous.2-next.2
-                assert dx*dx+dy*dy+dz*dz<0.0053
+                assert dx*dx+dy*dy+dz*dz<0.0095
             }
             // Conservative 6.7 m radius around the loaded carrier plus
             // 2.5 m for a bogie. Check both neighbouring portal frames.
@@ -129,14 +167,18 @@ test "Barcelona port parks empty on maritime holidays and observes local gate wi
     for midnight in [1767222000000i64,1777586400000,1798153200000] {
         for k in [1u64,6] {
             let shift=if k==1 {0i64} else {137000}
-            let begin=midnight-180000-shift
-            let end=midnight+86400000+540000-shift
+            let begin=midnight-270000-shift
+            let end=midnight+86400000+180000-shift
             assert !bcn_port_pause(bcn_clock(begin-1,v),k)
             assert bcn_port_pause(bcn_clock(begin,v),k)
             assert bcn_port_pause(bcn_clock(end-1,v),k)
             assert !bcn_port_pause(bcn_clock(end,v),k)
-            let arrive=bcn_port_job(begin,k)
-            let leave=bcn_port_job(end,k)
+            let before=bcn_port_work_time(bcn_clock(begin,v),begin,k,true)
+            let holiday=bcn_port_work_time(bcn_clock(midnight,v),midnight,k,true)
+            let after=bcn_port_work_time(bcn_clock(end,v),end,k,false)
+            assert before==holiday && before==after
+            let arrive=bcn_port_job(before,k)
+            let leave=bcn_port_job(after,k)
             assert !arrive.carrying && !arrive.trolley.attached && arrive.trolley.height==38.0
             assert !leave.carrying && !leave.trolley.attached && leave.trolley.height==38.0
             assert arrive.token==leave.token && arrive.waiting==leave.waiting
