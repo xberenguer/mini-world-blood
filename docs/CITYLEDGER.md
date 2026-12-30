@@ -1,5 +1,7 @@
 # Rebuilding the Las Vegas arterial survey
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798942500000,1740,1408"><img src="https://xberenguer.github.io/mini-world-blood/gallery/traffic.webp?v=vegas1" alt="Traffic on the approach to the stadium before a game." width="690"></a>
+
 The [city traffic build](CITYTRAFFIC.md) needs the roads inside the old
 city, where the regional survey normally leaves a hole. The
 [compact extractor](../tools/terrain/city_ledger.py) recovers the streets,

@@ -1,5 +1,7 @@
 # LA roads in the public edition
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798513200000,-17647000,-2258000,4000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-freeway.webp"><img src="../gallery/la-freeway.gif" alt="Headlights and tail lights crossing the I-10 and I-405 interchange after dark" width="100%"></picture></a>
+
 [First and Broadway at 7 p.m.](https://xberenguer.github.io/mini-world-blood/la/#view=1798513200000,-242000,-11000,11000) · [I-10 at I-405](https://xberenguer.github.io/mini-world-blood/la/#view=1798513200000,-17647000,-2258000,4000) · [Welcome at Council](https://xberenguer.github.io/mini-world-blood/la/#view=1797552309427,-1753938,1335375,14000)
 
 The [public check](../../src/roadpublicla.blood) verifies specific roads, trips,
