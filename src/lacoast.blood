@@ -20,19 +20,15 @@ priv fn coast_built(part:[u8],p:MapPin)->bool {
 }
 
 priv fn coast_visible(v:LaView)->bool {
-    if v.zoom<0.048 || v.zoom>48.0 {return false}
+    if v.zoom<0.019 || v.zoom>48.0 {return false}
     let reach=2400.0/v.zoom
-    if v.east-reach> -5450.0 || v.north-reach>3500.0 || v.north+reach< -40000.0 {return false}
+    if v.east-reach> -5450.0 || v.north-reach>3500.0 || v.north+reach< -50200.0 {return false}
     // South Bay turns west towards Dockweiler. Use an inverse-view
     // bound as well as the oblique boxes to skip inland terminal cameras.
     if v.north-reach> -15500.0 && v.east-reach> -16300.0 {return false}
-    // Exclude inland views, including LAX's terminal frontage, before any
-    // allocation or polygon traversal. Boxes overlap at bay entrances.
-    lah_visible(v, -68000.0, -5440.0, -23000.0,3250.0,MapPin{},32.0) ||
-    lah_visible(v, -24300.0, -12000.0, -17700.0, -4010.0,MapPin{},32.0) ||
-    lah_visible(v, -19800.0, -20200.0, -14700.0, -10050.0,MapPin{},32.0) ||
-    lah_visible(v, -18300.0, -31600.0, -13000.0, -19300.0,MapPin{},32.0) ||
-    lah_visible(v, -20100.0, -40000.0, -5560.0, -29800.0,MapPin{},32.0)
+    // Open water also has chart data. Its smooth falloff happens on
+    // the ground at the extent of the survey, independent of the camera.
+    lah_visible(v, -68000.0, -50200.0, -5560.0,3250.0,MapPin{},32.0)
 }
 
 @inline(always)
@@ -173,7 +169,7 @@ priv fn coast_ground(mut g:[u32],mut mask:CoastMask,v:LaView,l:BasinLight,ms:i64
     if mask.left>=mask.right {return}
     let tide=coast_tide(ms)
     let front=(0.579-tide)*12.0
-    let ramp=la_101_taper((v.zoom-0.048)/0.11)
+    let ramp=la_101_taper((v.zoom-0.019)/0.13)
     let fade=(ramp*256.0+0.5).to_u32()
     let daylight=std.num.clamp(l.level,0,65536).to_f64()/65536.0
     let damp=la_wetness(wet.surface,wet.falling).surface
@@ -183,7 +179,14 @@ priv fn coast_ground(mut g:[u32],mut mask:CoastMask,v:LaView,l:BasinLight,ms:i64
     let rock=sun_pixel(0x6d675e,0x0b0d12,l.sky)
     let shelf=sun_pixel(0x476f70,0x090e15,l.sky)
     let near=sun_pixel(0x607f79,0x0b1016,l.sky)
-    let deep=sun_pixel(0x28525f,0x060a11,l.sky)
+    let chart=port_sea(l)
+    let sea=Vec.filled(161*105,0u32)
+    for j in 0u64..105 {
+        for i in 0u64..161 {
+            let site=la_ground(v,(i*8).to_f64(),(j*8).to_f64())
+            sea[j*161+i]=port_sea_sample(chart,site.x,site.y)
+        }
+    }
     let piers=sun_pixel(0xb49e7f,0x43362d,l.sky)
     let docks=sun_pixel(0xbab4a3,0x252630,l.sky)
     let tower=sun_pixel(0x90b0bf,0x202530,l.sky)
@@ -212,12 +215,21 @@ priv fn coast_ground(mut g:[u32],mut mask:CoastMask,v:LaView,l:BasinLight,ms:i64
             let gain=0
             let alpha=fade
             if kind==1 {
-                if distance>=99.98 {continue}
+                let j=((y>>3)*161+(x>>3)).to_u64()
+                let fx=((x&7)*32).to_u32()
+                let fy=((y&7)*32).to_u32()
+                let deep=twilight(twilight(sea[j+162],sea[j+161],fx),twilight(sea[j+1],sea[j],fx),fy)
                 let line=if sandy {distance-front} else {distance}
                 ink=la_101_ink(near,deep,la_101_taper(line/82.0))
                 if line<2.0 && sandy {ink=la_101_ink(shore,ink,la_101_taper((line+1.8)/3.8))}
                 gain=(fine*detail)>>11
-                alpha=(256.0*ramp*la_101_taper((100.0-distance)/38.0)+0.5).to_u32()
+                // Ease out across the unsurveyed open-ocean limits only.
+                // East of Cabrillo the harbor renderer owns the same water.
+                let edge=std.f64.min(east+66700.0,north+49800.0)
+                if edge<2600.0 {
+                    let keep=std.f64.max(la_101_taper(edge/2600.0),la_101_taper((100.0-distance)/38.0))
+                    alpha=(256.0*ramp*keep+0.5).to_u32()
+                }
             } else if kind==2 {
                 let line=if sandy {distance+front} else {distance}
                 ink=la_101_ink(shore,sand,la_101_taper((line-3.5)/21.0))
