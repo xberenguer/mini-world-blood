@@ -1,6 +1,6 @@
 # Follow a ridge down from Earth
 
-Open [Earth](https://xberenguer.github.io/mini-world-blood/earth/) with the
+Open [the offline globe](https://github.com/xberenguer/mini-world-blood/releases/download/earth-bands-20261230/Earth.html) with the
 [200 m Mojave layer](EARTHMOJAVE.md). Under **Los Angeles to Las Vegas**,
 expand **Closer terrain · 50 m** and select either file or both.
 Choose **Use 200 m only** to compare at the same position. The 50 m
@@ -13,6 +13,14 @@ including the mountains away from I-15.
 | `mojave-material.bin` · 98,304,064 bytes | Darker patches of trees, lighter soil and changes in shrub cover follow the slopes. | [MJM1 archive](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-material-20261230/mojave-material.zip) · [WorldCover and Sentinel-2, digest and credits](MOJAVEMATERIAL.md) |
 
 ## Two morning views
+
+| Base · 200 m | Local layers · 50 m |
+| --- | --- |
+| ![Nevada gullies, base survey](../gallery/earth-detail-canyon-200.webp) | ![The same Nevada gullies with finer relief](../gallery/earth-detail-canyon-50.webp) |
+| ![San Bernardino forest, base survey](../gallery/earth-detail-woods-200.webp) | ![The same forest with finer relief and measured surface color](../gallery/earth-detail-woods-50.webp) |
+
+Both sides use the same UTC time and camera. Each crop preserves the
+original 5 × 7 characters. The two local surveys stay in this tab.
 
 Both cameras use June 1, 2026 at 16:00 UTC and 16 km above the surface.
 Hold the time still and move in from 49 km to 8 km, then return.

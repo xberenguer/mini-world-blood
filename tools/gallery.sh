@@ -236,8 +236,8 @@ else:
          "9538332808efaac5a9177ad51c7fc33c94d049a04f8454ccc0eb0191ef181511")
 PYMJR
 elif (( earth_detail )) && [[ $mode == render ]]; then
-    # Two otherwise identical native --earth-view runs. Only the second
-    # directory has EMD1. Nothing else can enter the comparison.
+    # Only EMD1 enters the second run. The third also admits the
+    # two pinned 50 m regional layers. Each run uses the same camera.
     python3 -BS - "$root/web/earth" "$maps" <<'PYDETAIL'
 from pathlib import Path
 import os
@@ -251,6 +251,15 @@ for pin in (EARTH, MOJAVE):
     (base / pin[0]).write_bytes(survey(Path(sys.argv[2]), pin))
     os.link(base / pin[0], extra / pin[0])
 (extra / DETAIL[0]).write_bytes(survey(Path(sys.argv[2]), DETAIL))
+fine = Path("50")
+fine.mkdir()
+for pin in (EARTH, MOJAVE, DETAIL):
+    os.link(extra / pin[0], fine / pin[0])
+for pin in (("mojave-relief.bin", 47893416,
+             "9538332808efaac5a9177ad51c7fc33c94d049a04f8454ccc0eb0191ef181511"),
+            ("mojave-material.bin", 98304064,
+             "6d24a27e6290408c2f397837aea1c060271733c2e08d050962108759488702f9")):
+    (fine / pin[0]).write_bytes(survey(Path(sys.argv[2]), pin))
 PYDETAIL
 elif (( eclipse_only )) && [[ $mode == render ]]; then
     # No city layers, weather files or local media enter this comparison.
@@ -684,7 +693,7 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
         fi
     elif [[ $name == earth-detail-* ]]; then
         [[ $frames == 1 && $col =~ ^[0-9]+$ && $row =~ ^[0-9]+$ && $zoom =~ ^[0-9]+$ ]]
-        [[ $name =~ -(200|800|orbit)$ && ( $mode == check || $earth_detail == 1 ) ]]
+        [[ $name =~ -(50|200|800|orbit)$ && ( $mode == check || $earth_detail == 1 ) ]]
     elif [[ $name == eclipse-* ]]; then
         # Fixed altitude in metres and elapsed milliseconds per frame.
         [[ $zoom =~ ^[0-9]+$ && $step =~ ^[1-9][0-9]*$ && ( $mode == check || $eclipse_only == 1 ) ]]
