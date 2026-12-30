@@ -1,0 +1,215 @@
+namespace projector
+
+// APM Terminals, Moll Sud. Metres in the BCM/BCN survey frame. Along
+// points down each rail, across is positive inland on both quay faces.
+// See tools/bcn_port_survey.py for the projection and source controls.
+priv fn bcn_quay(wing:bool)->PortAxis {
+    if wing {
+        return PortAxis{e:254.23518,n: -3383.45115,de: -0.74562183,dn:0.66636933,
+            length:352.064,ident:3,width:15.9,start:12,tag:2}
+    }
+    PortAxis{e: -258.76853,n: -4426.44722,de:0.44327906,dn:0.89638366,
+        length:1159.199,ident:3,width:30.7,start:0,tag:12}
+}
+
+@inline
+priv fn bcn_crane_slot(k:u64)->f64 {
+    let x=[196.24f64,241.53,289.51,358.95,512.89,545.76,596.41,
+        677.90,717.80,935.13,966.67,998.52,189.28,336.00]
+    x[k]
+}
+
+@inline
+priv fn bcn_port_view(v:LaView)->bool {
+    if !std.f64.is_finite(v.zoom) || v.zoom<0.13 || v.zoom>32.0 {return false}
+    let r=2400.0/v.zoom
+    v.east>= -1550.0-r && v.east<=960.0+r && v.north>= -5150.0-r && v.north<= -2300.0+r
+}
+
+priv fn bcn_port_offset(q:PortAxis,x:f64,y:f64,co:f64,si:f64)->PortAxis {
+    let p=q
+    p.e=q.e+q.de*x-q.dn*y
+    p.n=q.n+q.dn*x+q.de*y
+    p.de=q.de*co-q.dn*si
+    p.dn=q.dn*co+q.de*si
+    p
+}
+
+priv fn bcn_quay_rail(mut g:[u32],d:[u16],v:LaView,q:PortAxis,ink:PortInk,
+        a:f64,b:f64,c:f64,e:f64) {
+    let start=portyard_xy(v,q,a,b,0.0)
+    let end=portyard_xy(v,q,c,e,0.0)
+    la_brush(mut g,d,v,start,end,0.47*v.zoom,ink.steel,ink.fine,false)
+    la_brush(mut g,d,v,start,end,0.14*v.zoom,ink.concrete,ink.fine*3/4,false)
+}
+
+priv fn bcn_quay_ground(mut g:[u32],d:[u16],v:LaView,q:PortAxis,ink:PortInk,wing:bool) {
+    let span=if wing {28.0f64} else {51.0}
+    portyard_panel(mut g,d,v,q,0.0,0.0,q.length,span,ink.concrete,ink.base*4/5)
+    if !wing {portyard_panel(mut g,d,v,q,0.0,36.0,q.length,15.0,ink.asphalt,ink.base*3/4)}
+    if ink.fine<=0 {return}
+    if wing {
+        bcn_quay_rail(mut g,d,v,q,ink,35.69,2.96,343.74,3.27)
+        bcn_quay_rail(mut g,d,v,q,ink,32.78,18.99,342.25,18.99)
+    } else {
+        bcn_quay_rail(mut g,d,v,q,ink,17.69,3.37,1133.90,3.09)
+        bcn_quay_rail(mut g,d,v,q,ink,18.19,34.07,1146.86,33.80)
+        // Inland rail gantry run, canted relative to the ship-side rails.
+        bcn_quay_rail(mut g,d,v,q,ink,183.15,622.93,982.80,591.22)
+        bcn_quay_rail(mut g,d,v,q,ink,182.03,595.29,982.92,563.87)
+        for y in [14.5f64,21.5,37.0,50.0] {
+            la_brush(mut g,d,v,portyard_xy(v,q,0.0,y,0.0),portyard_xy(v,q,q.length,y,0.0),
+                v.zoom*0.12,ink.stripe,ink.fine*3/5,false)
+        }
+    }
+    let x=10.0f64
+    while x<q.length-4.0 {
+        let mark=portyard_xy(v,q,x,0.0,0.0)
+        if grand_in(mark,20.0*v.zoom+3.0) {
+            la_brush(mut g,d,v,mark,portyard_xy(v,q,x+3.0,0.0,0.0),
+                0.79*v.zoom,twilight(0x242630,0x161922,ink.day),ink.fine,false)
+            la_brush(mut g,d,v,portyard_xy(v,q,x,1.64,0.6),portyard_xy(v,q,x+1.19,1.64,0.6),
+                0.45*v.zoom,ink.stripe,ink.fine,false)
+            if !wing {
+                la_brush(mut g,d,v,portyard_xy(v,q,x,43.5,0.0),portyard_xy(v,q,x+7.0,43.5,0.0),
+                    v.zoom*0.12,ink.concrete,ink.fine,false)
+            }
+        }
+        x+=24.0
+    }
+}
+
+// The 2025 image fixes the extent of the seaward banks. Leave the
+// transverse lanes, central cross-aisle and working pockets open. The
+// number of tiers and packaging are illustrative, not an inventory.
+priv fn bcn_port_storage(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,ink:PortInk) {
+    let x0=[91.0f64,195.0,307.0,420.0,533.0,646.0,758.0,869.0,984.0,1096.0]
+    let x1=[170.0f64,286.0,398.0,511.0,624.0,738.0,852.0,963.0,1075.0,1158.0]
+    let y0=[80.0f64,69.0,73.0,57.0,85.0,89.0,60.0,64.0,56.0,54.0]
+    let y1=[362.0f64,374.0,375.0,364.0,368.0,302.0,351.0,361.0,329.0,369.0]
+    for pass in 0i32..2 {
+        let shadow=pass==0
+        if shadow && ink.strength==0 {continue}
+        for ix in 0u64..10 {
+            let i=9-ix
+            let cx=0.5*(x0[i]+x1[i])
+            let span=x1[i]-x0[i]
+            if !grand_in(portyard_xy(v,q,cx,210.0,0.0),v.zoom*110.0+4.0) {continue}
+            let y=y0[i]
+            let n=0i32
+            while y+10.4<=y1[i] {
+                if y<166.0 && y+10.4>155.0 {y=166.0;continue}
+                let seed=auto_seed(i.to_i64()+55001,n)
+                let tiers=1+seed%3
+                let width=if seed%8==1 {7.8f64} else {10.4}
+                let len=if seed%5==1 {span-12.5} else {span}
+                portyard_heap(mut g,d,v,q,l,ink,cx,y+width*0.5,len,width,2.59*tiers.to_f64(),
+                    seed,0xe2dfd4ae8e7556u64,shadow)
+                n+=1
+                y+=13.0
+            }
+        }
+    }
+}
+
+priv fn bcn_gantry(v:LaView,k:u64,ink:PortInk)->PortCrane {
+    let wing=k>=12
+    // Group sizes and working attitudes are reconstructed. A raised boom
+    // pivots without changing its length. No uncommissioned machine is added.
+    let blue=k>=3 && k<=7
+    let triple=k>=5 && k<=7
+    let reach=if triple {66.0f64} else if wing {40.0} else if blue {56.0} else {49.0}
+    let hinge=if triple {61.0f64} else if wing {37.0} else if blue {50.0} else {43.0}
+    let raised=k==4 || k>=7
+    let paint=if blue {0x45a9b4u32} else {0xd69b38}
+    let trim=if blue {0xd2e0dbu32} else {0xe8ce91}
+    let front=if wing {3.1f64} else {5.0}
+    PortCrane{center:bcn_crane_slot(k),rail:hinge,mast:if triple {96.0} else {hinge+28.0},
+        raised:raised,tip:front-reach*(if raised {0.422618f64} else {1.0}),
+        top:hinge+reach*(if raised {0.906308f64} else {0.0}),
+        paint:twilight(paint,twilight(paint,0x232536,84),ink.day),
+        trim:twilight(trim,0x625951,ink.day),
+        power:portyard_power(v.zoom,0.066,0.58),wires:portyard_power(v.zoom,0.46,1.77)}
+}
+
+// The end quay has a much narrower rail gauge than a modern container
+// gantry. Reusing the full-width frame would put one set of trucks off rail.
+priv fn bcn_wing(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,
+        ink:PortInk,c:PortCrane,shadow:bool) {
+    let x=c.center
+    let amount=if shadow {c.power*ink.strength/264} else {c.power}
+    if amount<=0 {return}
+    let detail=if shadow {c.wires*ink.strength/328} else {c.wires}
+    let hue=if shadow {0x202637u32} else {c.paint}
+    let pivot=portyard_cast(v,q,l,x,3.1,c.rail,shadow)
+    let peak=portyard_cast(v,q,l,x,8.4,c.mast,shadow)
+    let aft=portyard_cast(v,q,l,x,27.5,c.rail,shadow)
+    let tip=portyard_cast(v,q,l,x,c.tip,c.top,shadow)
+    for u in [ -1.0f64,1.0] {
+        for y in [3.1f64,18.99] {
+            let foot=portyard_cast(v,q,l,x+u*5.4,y,0.0,shadow)
+            let head=portyard_cast(v,q,l,x+u*2.2,y,c.rail,shadow)
+            la_brush(mut g,d,v,foot,head,0.67*v.zoom,hue,amount,false)
+            la_brush(mut g,d,v,head,peak,0.23*v.zoom,hue,detail,false)
+        }
+    }
+    la_brush(mut g,d,v,pivot,aft,1.03*v.zoom,hue,amount,false)
+    la_brush(mut g,d,v,pivot,tip,0.83*v.zoom,hue,amount,false)
+    la_brush(mut g,d,v,pivot,peak,0.57*v.zoom,hue,amount,false)
+    la_brush(mut g,d,v,peak,aft,0.22*v.zoom,hue,detail,false)
+    la_brush(mut g,d,v,peak,tip,0.21*v.zoom,hue,detail,false)
+}
+
+priv fn bcn_quay_frames(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ink:PortInk,shadow:bool) {
+    for wing in [true,false] {
+        let q=bcn_quay(wing)
+        for j in 0u64..q.tag.to_u64() {
+            let k=q.start+q.tag.to_u64()-1-j
+            let c=bcn_gantry(v,k,ink)
+            let x=c.center
+            // Centre the standard 30 m portal within the surveyed 30.7 m
+            // bogie gauge, including the slight skew relative to the quay.
+            let base=if wing {q} else {bcn_port_offset(q,0.0, -1.28-x*0.00025,1.0,0.0)}
+            if wing {bcn_wing(mut g,d,v,base,l,ink,c,shadow)}
+            else {portyard_structure(mut g,d,v,base,l,ink,c,shadow)}
+            let wash=(256-ink.day.to_i32())*c.power/256
+            if shadow {
+                if wash>0 {
+                    let y=if wing {10.0f64} else {18.0}
+                    portyard_lamp(mut g,d,portyard_xy(v,q,x,y,0.0),4.4*v.zoom,0xffe0b4,wash/5)
+                }
+                continue
+            }
+            if !grand_in(portyard_xy(v,q,x,0.0,0.0),56.0*v.zoom+4.0) {continue}
+            if !wing {
+                for sign in [ -1.0f64,1.0] {
+                    for rail in [3.37f64,34.07] {
+                        portyard_box(mut g,d,v,q,l,x+8.0*sign,rail-x*0.00025,0.0,
+                            4.8,1.39,1.54,c.paint,c.wires)
+                    }
+                }
+            }
+            if wash>0 {
+                let light=if wing {8.4f64} else {10.0}
+                portyard_lamp(mut g,d,portyard_xy(v,base,x,light,c.mast),1.0+v.zoom*0.16,0xff3c2b,wash/3)
+                portyard_lamp(mut g,d,portyard_xy(v,base,x,c.tip,c.top),1.0+v.zoom*0.14,0xff6b40,wash/4)
+            }
+        }
+    }
+}
+
+// Cached with the local terrain. One water datum covers the whole
+// hardstand in BCN1. The camera reference changes as we leave the quay.
+fn bcn_port_ground(mut g:[u32],d:[u16],land:[u8],v:LaView,l:BasinLight,ref_z:f64) {
+    if !bcn_port_view(v) || g.len()!=1280*832 || d.len()!=g.len() {return}
+    let q=bcn_quay(false)
+    let cam=bcn_lift(v,bcn_height(land,q.e,q.n)-ref_z)
+    let ink=portyard_ink(cam,l,LaWetness{})
+    bcn_quay_ground(mut g,d,cam,q,ink,false)
+    bcn_quay_ground(mut g,d,cam,bcn_quay(true),ink,true)
+    bcn_port_storage(mut g,d,cam,q,l,ink)
+    // Station -1 has no LA manifest, no moving wake and no timed deck
+    // lights. Keep these two expensive hulls on the ten-second base.
+    for key in [6u64,1] {port_ship(mut g,d,cam,l,bcn_port_call(q,key),0)}
+    bcn_quay_frames(mut g,d,cam,l,ink,true)
+}

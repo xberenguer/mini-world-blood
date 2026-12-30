@@ -1,0 +1,125 @@
+namespace projector
+
+test "Barcelona port crane slots follow surveyed rails and tonnage-independent hull positions" {
+    let q=bcn_quay(false)
+    let v=LaView{zoom:6.0}
+    let ink=portyard_ink(v,BasinLight{},LaWetness{})
+    for k in 0u64..14 {
+        let wing=k>=12
+        let c=bcn_gantry(v,k,ink)
+        let a=bcn_quay(wing)
+        assert c.center>8.0 && c.center+8.0<a.length
+        if k!=0 && k!=12 {assert c.center>bcn_crane_slot(k-1)+29.0}
+        let reach=if k>=5 && k<=7 {66.0f64} else if wing {40.0}
+            else if k==3 || k==4 {56.0} else {49.0}
+        let dx=(if wing {3.1f64} else {5.0})-c.tip
+        let dz=c.top-c.rail
+        assert std.f64.abs(std.f64.sqrt(dx*dx+dz*dz)-reach)<0.0001
+    }
+    let end=0.0f64
+    for k in [1u64,6] {
+        let ship=bcn_port_call(q,k)
+        assert ship.station<0 && port_has_bays(ship)
+        let a=ship.body
+        let s=(a.e-q.e)*q.de+(a.n-q.n)*q.dn
+        let y=portyard_match(q,bcn_crane_slot(k),[a],0)
+        assert s-0.5*a.length>end && s+0.5*a.length<q.length
+        assert std.f64.abs(y+25.5)<0.0001
+        assert std.f64.abs(y+0.5*a.width+3.0)<0.0001
+        end=s+0.5*a.length
+        let f=port_fleet(ship)
+        let i=if k==1 {10i32} else {8}
+        assert f.lanes==17
+        let x=port_hatch(f,ship.station,i)
+        assert std.f64.abs(s+a.length*x-bcn_crane_slot(k))<0.0001
+        let cap=6-auto_seed(f.base.to_i64(),i+89)%3
+        let low=auto_seed((f.base+11*i).to_i64(),8/3+185)
+        assert cap==4 && low%5!=0 && std.f64.abs(f.deck+4.0*2.59-22.0)<0.00001
+    }
+}
+
+priv fn bcn_port_position(job:BcnTurnaround,id:i32)->(f64,f64,f64) {
+    if job.waiting==id {return (job.other,60.0,0.0)}
+    if job.trolley.attached {return (0.0,job.trolley.y,job.trolley.height)}
+    if job.carrying {return (job.driver.x,job.driver.y,job.load)}
+    if job.trolley.pickup {return (job.slot,60.0,0.0)}
+    (0.0,18.0,0.0)
+}
+
+test "Barcelona port straddle transfers keep two physical loads through reverse and wrap" {
+    for key in [1u64,6] {
+        let start=if key==1 {720000i64} else {583000}
+        let a=bcn_port_job(start,key)
+        assert a.trolley.attached && a.driver.x== -13.0
+        assert port_cargo(a.token)!=port_cargo(a.waiting)
+        let stop=bcn_port_job(start+180000,key)
+        assert stop.slot+stop.other== -33.0 && !stop.trolley.attached && !stop.carrying
+        assert std.f64.abs(stop.driver.x+16.5)<0.00001
+        assert bcn_port_job(start+360000,key).token==a.waiting
+        assert bcn_port_job(start+720000,key).token==a.token
+        let last=a
+        // 25 ms through two complete exchange cycles in either direction.
+        for tick in 1i64..28801 {
+            let job=bcn_port_job(start+25*tick,key)
+            let p=job.driver
+            let x=p.x-last.driver.x
+            let y=p.y-last.driver.y
+            assert x*x+y*y<0.0053
+            assert p.co*last.driver.co+p.si*last.driver.si>0.9999
+            assert std.f64.abs(p.co*p.co+p.si*p.si-1.0)<0.000001
+            assert job.token!=job.waiting
+            for token in [a.token,a.waiting] {
+                let previous=bcn_port_position(last,token)
+                let next=bcn_port_position(job,token)
+                let dx=previous.0-next.0
+                let dy=previous.1-next.1
+                let dz=previous.2-next.2
+                assert dx*dx+dy*dy+dz*dz<0.0053
+            }
+            // Conservative 6.7 m radius around the loaded carrier plus
+            // 2.5 m for a bogie. Check both neighbouring portal frames.
+            for other in key-1..key+2 {
+                for step in [ -8.0f64,8.0] {
+                    let u=bcn_crane_slot(other)-bcn_crane_slot(key)+step-p.x
+                    for rail in [3.2f64,33.95] {
+                        let w=rail-p.y
+                        assert u*u+w*w>9.2*9.2
+                    }
+                }
+            }
+            assert p.y+6.7<69.0
+            assert job.spreader>=2.589 && job.spreader<=5.901
+            last=job
+        }
+    }
+}
+
+test "Barcelona port leaves other cities and occupied depth alone and outputs only ASCII" {
+    let g=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(g.len(),65535u16)
+    let v=LaView{east: -163.356,north: -4204.181,zoom:8.0}
+    let l=BasinLight{level:0}
+    let ms=1782075629000i64
+    assert !bcn_port_view(LaView{east:0.0,north:0.0,zoom:3.0})
+    bcn_port_ground(mut g,d,[],v,l,0.0)
+    bcn_port(mut g,d,[],v,l,0.0,ms)
+    for i in 0u64..d.len() {assert g[i]==0;d[i]=0}
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    for zoom in [0.25f64,0.5,1.0,2.0,4.0,8.0,16.0,32.0] {
+        v.zoom=zoom
+        for i in 0u64..g.len() {g[i]=0}
+        bcn_port_ground(mut g,d,[],v,l,0.0)
+        bcn_port(mut g,d,[],v,l,0.0,ms)
+        assert project(mut pixels,g,mut keys,mut tiles)>0 && ascii_frame(pixels)
+        if zoom>=2.0 {
+            let after=Vec.filled(g.len(),0u32)
+            bcn_port_ground(mut after,d,[],v,l,0.0)
+            bcn_port(mut after,d,[],v,l,0.0,ms+33100)
+            let changed=0u64
+            for i in 0u64..g.len() {if g[i]!=after[i] {changed+=1}}
+            assert changed>0
+        }
+    }
+}
