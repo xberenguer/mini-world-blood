@@ -28,6 +28,50 @@ blood test --release --guard -k 'LA LAX'
 ./la --la-view 1798514508000 -15021000 -12709000 5000
 ```
 
+## Follow a departure on 24L
+
+Watch the plane move relative to the pavement centerline at 4.3×. The
+camera follows its ground position. On the morning run the nose pitches
+up three seconds before lift. The body starts climbing gradually while
+the shadow moves away across the ground. Before sunrise the landing and
+position lights remain visible with no solar shadow.
+
+| Time from lift | Modeled height above runway | Morning A321neo | Predawn 737-800 |
+|---|---:|---|---|
+| −3 s | 0 m | [1798567269044](https://xberenguer.github.io/mini-world-blood/la/#view=1798567269044,-16261175,-11453427,4300) | [1798547396086](https://xberenguer.github.io/mini-world-blood/la/#view=1798547396086,-16261175,-11453427,4300) |
+| Lift | 0 m | [1798567272044](https://xberenguer.github.io/mini-world-blood/la/#view=1798567272044,-16485492,-11477848,4300) | [1798547399086](https://xberenguer.github.io/mini-world-blood/la/#view=1798547399086,-16485492,-11477848,4300) |
+| +3 s | 8.325 m | [1798567275044](https://xberenguer.github.io/mini-world-blood/la/#view=1798567275044,-16718118,-11503174,4300) | [1798547402086](https://xberenguer.github.io/mini-world-blood/la/#view=1798547402086,-16718118,-11503174,4300) |
+| +8 s | 44.4 m | [1798567280044](https://xberenguer.github.io/mini-world-blood/la/#view=1798567280044,-17105827,-11545383,4300) | [1798547407086](https://xberenguer.github.io/mini-world-blood/la/#view=1798547407086,-17105827,-11545383,4300) |
+| +15 s | 96.2 m | [1798567287044](https://xberenguer.github.io/mini-world-blood/la/#view=1798567287044,-17648620,-11604477,4300) | [1798547414086](https://xberenguer.github.io/mini-world-blood/la/#view=1798547414086,-17648620,-11604477,4300) |
+
+Both narrow-body flights lift after a simulated 42-second roll, at
+1,930.14 m along the measured runway axis. The following departure
+on that runway is a modeled 777-300ER. It lifts after 53 seconds, 2,544.64 m
+along the same axis. These are repeatable simulation cases for
+29 December 2026. The times and climb rates do not describe observed
+individual flights.
+
+At +15 s the morning aircraft’s center projects near (640, 300) in the
+1280 × 832 working frame, with its shadow near (328, 347). The projection
+includes 3.2 m from the ground reference to the fuselage center. The
+[test](../../src/laxlifttests.blood) checks the drawn silhouettes against
+the local sun and camera, tests low and high occluders, and repeats with
+a shadow target inside the frame after dark. The shadow is drawn on
+clear ground only.
+
+```sh
+blood test --release --guard -k 'LA LAX 24L'
+node tests/la.cjs /path/to/staged/la/index.html
+```
+
+The [worker check](../../tests/la.cjs) compares all ten full-size ASCII
+frames to the 24-file public edition, then returns each camera to lift.
+The 19-file edition keeps its existing checks. For a native comparison
+take the four values after `#view=` in the links above and supply them
+as separate arguments to `--la-view` in the same public data directory.
+The order is UTC milliseconds, east and north offsets in millimetres,
+and zoom in thousandths.
+
 ## February 4, 2024 storm
 
 During the evening landing, watch the runway lights lead inland from the

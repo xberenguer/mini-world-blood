@@ -1,0 +1,175 @@
+namespace projector
+
+// UTC synthetic departures on the public west-flow timetable. Their
+// coordinates also drive the 24-file browser fixtures in tests/la.cjs.
+const LAX_LIFT_DAY:i64=1798567272044
+const LAX_LIFT_NIGHT:i64=1798547399086
+
+priv fn lax_lift_id(lift:i64)->i64 {
+    let key=lift/3600000
+    let count=lax_hour(1,rim_hour(key).index%24)
+    let heavy=lift==1798567442402
+    let (roll,id)=lax_stamp(1,key,if heavy {1i64} else {0},count)
+    assert roll+(if heavy {53000i64} else {42000})==lift
+    assert !lax_east_window(lift)
+    id
+}
+
+test "LA LAX 24L rotation starts three seconds before the 42 or 53 second lift" {
+    let r=lax_strip(1)
+    assert !r.arrival && r.de<0.0 && r.dn<0.0
+    for lift in [LAX_LIFT_DAY,LAX_LIFT_NIGHT,1798567442402i64] {
+        let id=lax_lift_id(lift)
+        let heavy=lift==1798567442402
+        assert lax_code(id)==if heavy {"B77W"} else if lift==LAX_LIFT_DAY {"A21N"} else {"B738"}
+        let t=if heavy {53.0f64} else {42.0}
+        let speed=if heavy {85.0f64} else {78.0}
+        let tilt=lax_flight(r,id,t-1.5)
+        assert tilt.phase==.Takeoff && tilt.z==0.0 && std.f64.abs(tilt.tilt-0.06)<0.000001
+        let up=lax_flight(r,id,t)
+        assert up.phase==.Climb && up.z==0.0 && up.tilt==0.12 && up.weight==1.0
+        let before=lax_flight(r,id,t-0.001)
+        let after=lax_flight(r,id,t+0.001)
+        assert before.phase==.Takeoff && before.z==0.0 && before.tilt>0.11999
+        assert after.phase==.Climb && after.z>0.0 && after.z<0.000001
+        let rate=((after.e-before.e)*r.de+(after.n-before.n)*r.dn)*500.0
+        assert std.f64.abs(rate-speed)<0.001
+        let a=(up.e-r.e)*r.de+(up.n-r.n)*r.dn
+        assert std.f64.abs(a-(if heavy {2544.64f64} else {1930.14}))<0.0001
+        assert a<r.length-r.far
+        let last=0.0f64
+        for sample in -30i64..=150 {
+            let offset=sample*100
+            let p=lax_flight(r,id,t+offset.to_f64()*0.001)
+            assert p.model==up.model && p.ticket==id && p.paint==up.paint && p.weight==1.0
+            assert std.f64.abs((p.n-r.n)*r.de-(p.e-r.e)*r.dn)<0.00001
+            assert p.de*r.de+p.dn*r.dn>0.999999
+            let lamps=lax_lights(p,lift+offset)
+            assert lamps.position && lamps.landing==256 && lamps.taxi==0
+            if offset<0 {assert p.phase==.Takeoff && p.z==0.0}
+            if offset>0 {assert p.phase==.Climb && p.z>last}
+            last=p.z
+        }
+        for (offset,z) in [(3.0f64,8.325f64),(4.0,14.8),(8.0,44.4),(15.0,96.2)] {
+            let p=lax_flight(r,id,t+offset)
+            assert std.f64.abs(p.z-z)<0.00001
+            let along=(p.e-up.e)*r.de+(p.n-up.n)*r.dn
+            assert std.f64.abs(along-speed*offset)<0.00001
+        }
+    }
+}
+
+test "LA LAX 24L follow cameras stay on the pavement datum as the body climbs" {
+    let r=lax_strip(1)
+    for lift in [LAX_LIFT_DAY,LAX_LIFT_NIGHT] {
+        let id=lax_lift_id(lift)
+        for (offset,x,y) in [( -3.0f64, -16261.175f64, -11453.427f64),
+                (0.0, -16485.492, -11477.848),(3.0, -16718.118, -11503.174),
+                (8.0, -17105.827, -11545.383),(15.0, -17648.620, -11604.477)] {
+            let p=lax_flight(r,id,42.0+offset)
+            assert std.f64.abs(p.e-x)<0.00051 && std.f64.abs(p.n-y)<0.00051
+            let v=LaView{east:x,north:y,zoom:4.3}
+            let ground=la_xy(v,p.e,p.n,0.0)
+            let center=la_xy(v,p.e,p.n,p.z+3.2)
+            assert std.f64.abs(ground.x-640.0)<0.002 && std.f64.abs(ground.y-416.0)<0.002
+            assert center.x==ground.x && center.y<ground.y
+            if offset==15.0 {assert std.f64.abs(center.y-299.528)<0.002}
+        }
+    }
+}
+
+// Centroids over a uniform plate isolate this aircraft from runway
+// markings, cars, terminal lamps and any change of the backdrop.
+const LAX_LIFT_BACK:u32=0xbcb8b4
+
+priv fn lax_lift_mask(view:[u32])->(MapPin,i32) {
+    let sum=MapPin{}
+    let used=0i32
+    for i in 0u64..view.len() {
+        if view[i]==LAX_LIFT_BACK {continue}
+        sum.x+=(i%1280).to_f64()
+        sum.y+=(i/1280).to_f64()
+        used+=1
+    }
+    if used>0 {
+        sum.x/=used.to_f64()
+        sum.y/=used.to_f64()
+    }
+    (sum,used)
+}
+
+test "LA LAX 24L daylight shadow separates with local solar geometry and the body rises" {
+    let view=Vec.filled(1280*832,LAX_LIFT_BACK)
+    let depth=Vec.filled(view.len(),0u16)
+    let id=lax_lift_id(LAX_LIFT_DAY)
+    let first=MapPin{}
+    let shade=MapPin{}
+    for dt in [0i64,15000] {
+        let ms=LAX_LIFT_DAY+dt
+        let p=lax_flight(lax_strip(1),id,42.0+dt.to_f64()/1000.0)
+        let v=LaView{east:p.e,north:p.n,zoom:4.3}
+        let h=p.z+3.2
+        let shift=lax_shadow(ms)
+        // Compare the fixed airport basis against the independent
+        // inverse projection in the shared LA solar model.
+        let sun=mojave_sun(mojave_sky(ms),369871,3756574)
+        assert sun.up>0.44 && sun.up<0.46
+        assert std.f64.abs(shift.x*sun.up+sun.east)<0.00001
+        assert std.f64.abs(shift.y*sun.up+sun.north)<0.00001
+        let local=la_camera_sun(ms,v)
+        assert local.level==65536
+        let target=la_xy(v,p.e+h*shift.x,p.n+h*shift.y,0.0)
+        let center=la_xy(v,p.e,p.n,h)
+        if dt>0 {
+            assert std.f64.abs(target.x-327.699)<0.01 && std.f64.abs(target.y-346.573)<0.01
+            assert std.f64.abs(center.y-299.528)<0.01
+        }
+        for i in 0u64..view.len() {view[i]=LAX_LIFT_BACK}
+        let _=lax_jet(mut view,depth,v,p,ms,256,shift,true)
+        let (ground,mask)=lax_lift_mask(view)
+        assert mask>100 && std.f64.abs(ground.x-target.x)<6.0 && std.f64.abs(ground.y-target.y)<6.0
+        for i in 0u64..view.len() {view[i]=LAX_LIFT_BACK}
+        assert lax_jet(mut view,depth,v,p,ms,256,shift,false)
+        let (body,ink)=lax_lift_mask(view)
+        assert ink>100 && std.f64.abs(body.x-center.x)<6.0 && std.f64.abs(body.y-center.y)<6.0
+        if dt==0 {
+            first=body
+            shade=ground
+            assert body.x>ground.x && body.x-ground.x<18.0
+        } else {
+            assert std.f64.abs(first.x-body.x)<0.5
+            assert std.f64.abs(first.y-body.y-112.72)<1.0
+            assert shade.x-ground.x>300.0 && shade.y-ground.y>65.0
+            assert body.x-ground.x>306.0 && ground.y-body.y>40.0
+        }
+    }
+}
+
+test "LA LAX 24L airborne occlusion uses aircraft height and the night pass makes no solar shadow" {
+    let view=Vec.filled(1280*832,LAX_LIFT_BACK)
+    let depth=Vec.filled(view.len(),0u16)
+    let r=lax_strip(1)
+    for lift in [LAX_LIFT_DAY,LAX_LIFT_NIGHT] {
+        let id=lax_lift_id(lift)
+        let ms=lift+15000
+        let up=lax_flight(r,id,57.0)
+        let v=LaView{east:up.e,north:up.n,zoom:4.3}
+        let day=((la_camera_sun(ms,v).level+128)/256).to_u32()
+        assert day==if lift==LAX_LIFT_DAY {256u32} else {0}
+        // Force the shadow projection *inside* the plate even at night.
+        // A culled off-camera projection must not satisfy the dark check.
+        let shift=lax_shadow(LAX_LIFT_DAY+15000)
+        for cover in [0u16,200,1200] {
+            for i in 0u64..view.len() {view[i]=LAX_LIFT_BACK;depth[i]=cover}
+            let _=lax_jet(mut view,depth,v,up,ms,day,shift,true)
+            assert (lax_lift_mask(view).1>0)==(day>0 && cover==0)
+            for i in 0u64..view.len() {view[i]=LAX_LIFT_BACK}
+            let seen=lax_jet(mut view,depth,v,up,ms,day,shift,false)
+            assert seen==(cover<1200) && (lax_lift_mask(view).1>0)==seen
+            let low=lax_flight(r,id,42.0)
+            let near=LaView{east:low.e,north:low.n,zoom:4.3}
+            for i in 0u64..view.len() {view[i]=LAX_LIFT_BACK}
+            assert lax_jet(mut view,depth,near,low,lift,day,shift,false)==(cover==0)
+        }
+    }
+}
