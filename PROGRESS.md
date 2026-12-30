@@ -6,6 +6,13 @@
 
 ## 30 December 2026
 
+The [Earth camera](docs/world/EARTHBANDS.md) can now resolve the same
+384 × 320 km Mojave survey down to 50 m with local relief or surface
+files. Mac and Linux passed 54 focused checks apiece. Browser tests
+compared 29 views and exercised both file orders, removal, resize,
+reload and invalid files. Next, check integration with city lighting
+at the survey edges and the next hosted release.
+
 ### Mojave · Vegetation away from the highways
 
 Four [off-road views](docs/world/MOJAVEMATERIAL.md#look-beyond-the-nearest-road)
