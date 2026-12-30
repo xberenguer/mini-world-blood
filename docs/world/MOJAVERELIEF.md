@@ -2,6 +2,9 @@
 
 [Open the full survey offline](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-regional-20261229/Regional.html) · [Numerical packs and checksums](https://github.com/xberenguer/mini-world-blood/releases/tag/mojave-regional-20261229) · [Road comparisons](MOJAVENETWORK.md)
 
+The [optional 50 m material survey](MOJAVEMATERIAL.md) adds soil and
+vegetation variation to the same slopes in the native replay.
+
 ## Beyond the road corridor
 
 **Charleston Peak, Nevada.** Follow the sunlit ridge down the middle.

@@ -1,0 +1,212 @@
+namespace projector
+
+// MJM1. ESA WorldCover and Sentinel-2 2021 median surface reflectance.
+// Projected metres use the same 50 m centres as MJR2. No baked shadows,
+// night light, live vegetation or satellite pixels are drawn from this file.
+// See docs/world/MOJAVEMATERIAL.md and docs/world/MOJAVE-NOTICE.md.
+const MJM_BYTES:u64=98304064
+const MJM_NEUTRAL:u32=0x808080
+
+fn mojave_material_valid(raw:[u8])->bool {
+    if raw.len()!=MJM_BYTES {return false}
+    let header=[0x314d4a4du32,98304064,32611,320000,4032000,7680,6400,50,2,
+        2021,4,0xa52ceee4,0xb49e037c,31,15,7]
+    for i in 0u64..header.len() {
+        if std.bytes.load_u32_le(raw,4*i)!=header[i] {return false}
+    }
+    std.hash.crc32c(raw)==0xad363234
+}
+
+// Decode material response into three gains, each with a neutral 128.
+// The fields, from low to high, are cover class, red versus blue,
+// vegetation contrast and local brightness. Brightness is already
+// suppressed on steep or uneven slopes by the packer.
+@inline(always)
+@overflow(wrap)
+priv fn mjm_gain(word:u32)->u32 {
+    let kind=word&15
+    if kind==4 || kind==6 || kind==7 || kind>10 {return MJM_NEUTRAL}
+    let soil=((word>>4)&7).to_i32()-4
+    let growth=((word>>7)&15).to_i32()-8
+    let light=128+2*((word>>11).to_i32()-16)
+    // Apply more of the leaf signal over mapped trees and marsh.
+    let leaf=if kind==0 || kind==8 || kind==9 {3*growth} else {2*growth}
+    let r=light+2*soil-leaf
+    let g=light+growth
+    let b=light-3*soil-leaf
+    (r.to_u32()<<16)|(g.to_u32()<<8)|b.to_u32()
+}
+
+@inline(always)
+priv fn mjm_strength(up:f64,p:MojaveSample,weight:u32)->u32 {
+    if weight==0 || up<= -0.06 || p.primary==4 || p.primary==6 || p.primary==7 || p.snow>=1.0 {
+        return 0
+    }
+    let gain=std.num.min(weight,256u32)
+    if up>=0.12 && p.snow<=0.0 {return gain}
+    let day=roof_curve((up+0.06)/0.18)
+    (gain.to_f64()*day*(1.0-std.f64.max(0.0,p.snow))+0.5).to_u32()
+}
+
+// Blend multiplicatively after the local sun and self-shadow. Black
+// remains black. The vegetation and snow cycle still comes from MJV1.
+@inline(always)
+@overflow(wrap)
+priv fn mjm_channel(c:u32,gain:u32,amount:u32)->u32 {
+    let scale=32768+(gain.to_i32()-128)*amount.to_i32()
+    std.num.min(255u32,(c*scale.to_u32()+16384)>>15)
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn mjm_apply(raw:u32,gain:u32,amount:u32)->u32 {
+    if amount==0 || gain==MJM_NEUTRAL {return raw}
+    let r=mjm_channel((raw>>16)&255,gain>>16,amount)
+    let g=mjm_channel((raw>>8)&255,(gain>>8)&255,amount)
+    let b=mjm_channel(raw&255,gain&255,amount)
+    (r<<16)|(g<<8)|b
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn mjm_at(data:[u8],x:i32,y:i32)->u32 {
+    let p=64u64+2*(y*7680+x).to_u64()
+    mjm_gain(std.bytes.load_u16_le(data,p).to_u32())
+}
+
+// Direct lookup for a registered 50 m projection cache. The caller
+// checks the file once at load and supplies coverage in 0..256.
+@inline
+fn mojave_material_site(data:[u8],x:i32,y:i32,sun:MojaveSun,point:MojaveSample,
+        raw:u32,weight:u32)->u32 {
+    if data.len()!=MJM_BYTES || x<0 || y<0 || x>=7680 || y>=6400 {return raw}
+    let amount=mjm_strength(sun.up,point,weight)
+    if amount==0 {return raw}
+    mjm_apply(raw,mjm_at(data,x,y),amount)
+}
+
+// Subcell lookup for arbitrary UTM 11N positions. Interpolate gains,
+// never categorical indices. Clamp only the half-cell perimeter.
+fn mojave_material_light(data:[u8],e:f64,n:f64,sun:MojaveSun,point:MojaveSample,
+        raw:u32,weight:u32)->u32 {
+    if data.len()!=MJM_BYTES || !(e>=320000.0 && e<=704000.0 && n>=3712000.0 && n<=4032000.0) {
+        return raw
+    }
+    let amount=mjm_strength(sun.up,point,weight)
+    if amount==0 {return raw}
+    let u=std.f64.clamp((e-320025.0)/50.0,0.0,7679.0)
+    let v=std.f64.clamp((4031975.0-n)/50.0,0.0,6399.0)
+    let x=std.num.min(7678,u.to_i32())
+    let y=std.num.min(6398,v.to_i32())
+    let fx=((u-x.to_f64())*256.0+0.5).to_u32()
+    let fy=((v-y.to_f64())*256.0+0.5).to_u32()
+    let upper=twilight(mjm_at(data,x+1,y),mjm_at(data,x,y),fx)
+    let lower=twilight(mjm_at(data,x+1,y+1),mjm_at(data,x,y+1),fx)
+    mjm_apply(raw,twilight(lower,upper,fy),amount)
+}
+
+// Native regional replay. Decode two rolling rows of gains and reuse
+// one opacity per MJV1 site. Half metres preserve the viewer's centring.
+@inline
+@overflow(wrap)
+priv fn mjm_axis(d:i32,n:i32)->MojaveAxis {
+    let q=std.num.clamp(d,0,(n-1)*100)
+    let lo=std.num.min(n-2,q/100)
+    MojaveAxis{lo:lo.to_u64(),hi:(lo+1).to_u64(),weight:((q-lo*100)*256+50).to_u32()/100}
+}
+
+@overflow(wrap)
+priv fn mjm_row(mut row:[u32],data:[u8],palette:[u32],left:i32,y:i32) {
+    let base=64u64+2*(y*7680+left).to_u64()
+    for k in 0u64..row.len() {
+        let p=base+2*k
+        row[k]=palette[std.bytes.load_u16_le(data,p).to_u64()]
+    }
+}
+
+@overflow(wrap)
+priv fn mjm_cover(mut factors:[u32],base:[u8],solar:[f64],phase:MojavePhase,
+        left:i32,y:i32,weight:u32) {
+    let up=0.0
+    let clear=0u32
+    for i in 0u64..factors.len() {
+        let x=left+i.to_i32()
+        if i==0 || (x&7)==0 {
+            up=solar[((x>>3)-(left>>3)).to_u64()]
+            clear=mjm_strength(up,MojaveSample{},weight)
+        }
+        let at=mojave_cell(x,y)
+        let kind=base[at+2]&15
+        if clear==0 || kind==4 || kind==6 || kind==7 {factors[i]=0;continue}
+        if (base[at+18+phase.first/2]|base[at+18+phase.second/2])==0 {factors[i]=clear}
+        else {factors[i]=mjm_strength(up,mojave_sample(base,at,phase),weight)}
+    }
+}
+
+@overflow(wrap)
+fn mojave_material_draw(mut area:[u32],data:[u8],base:[u8],view:MojaveView) {
+    if area.len()!=1280*832 || data.len()!=MJM_BYTES || base.len()!=MOJAVE_FILE || view.scale>=100 {return}
+    let q=mojave_camera(view)
+    let weight=std.f64.round(256.0*roof_curve((100-q.scale).to_f64()/65.0)).to_u32()
+    let sky=mojave_sky(q.ms)
+    if weight==0 || mojave_sun(sky,q.east,q.north).up<= -0.09 {return}
+    let phase=mojave_phase(q.ms)
+    let sx=2*(q.east-320000-640*q.scale)+q.scale
+    let sy=2*(4032000-q.north-416*q.scale)+q.scale
+    let end=sx+2558*q.scale
+    let left=mjm_axis(sx-50,7680).lo
+    let width=mjm_axis(end-50,7680).hi-left+1
+    let first=sx/400
+    let cells=(end/400-first+1).to_u64()
+    let xaxis=[MojaveAxis{};1280]
+    let cell=[0u64;1280]
+    for i in 0i32..1280 {
+        let d=sx+2*i*q.scale
+        let x=mjm_axis(d-50,7680)
+        xaxis[i.to_u64()]=MojaveAxis{lo:x.lo-left,hi:x.hi-left,weight:x.weight}
+        cell[i.to_u64()]=(d/400-first).to_u64()
+    }
+    // Decode the 16-bit alphabet once for this 1280 × 832 replay.
+    let palette=Vec.filled(65536,0u32)
+    for i in 0u64..65536 {palette[i]=mjm_gain(i.to_u32())}
+    let rows=[0u32;5124]
+    let cover=[0u32;642]
+    let last= -99i32
+    let solar=[0.0f64;82]
+    let west=first>>3
+    let east=(end/400)>>3
+    let tile= -1i32
+    let prev= -1i32
+    for j in 0i32..832 {
+        let d=sy+2*j*q.scale
+        let ay=mjm_axis(d-50,6400)
+        let top=ay.lo.to_i32()
+        let a=(ay.lo&1)*2562
+        let b=2562u64-a
+        if top!=last {
+            if top!=last+1 {mjm_row(mut rows[a..a+width],data,palette,left.to_i32(),top)}
+            mjm_row(mut rows[b..b+width],data,palette,left.to_i32(),top+1)
+            last=top
+        }
+        if d/400!=prev {
+            prev=d/400
+            // The same 1.6 km solar tile centres as the relief pass.
+            if prev>>3!=tile {
+                tile=prev>>3
+                for x in west..=east {
+                    solar[(x-west).to_u64()]=mojave_sun(sky,320800+1600*x,4031200-1600*tile).up
+                }
+            }
+            mjm_cover(mut cover[..cells],base,solar,phase,first,prev,weight)
+        }
+        let pos=j.to_u64()*1280
+        for i in 0u64..1280 {
+            let alpha=cover[cell[i]]
+            if alpha==0 {continue}
+            let x=xaxis[i]
+            let upper=twilight(rows[a+x.hi],rows[a+x.lo],x.weight)
+            let lower=twilight(rows[b+x.hi],rows[b+x.lo],x.weight)
+            area[pos+i]=mjm_apply(area[pos+i],twilight(lower,upper,ay.weight),alpha)
+        }
+    }
+}

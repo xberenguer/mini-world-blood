@@ -1,16 +1,56 @@
-// The host loads MJV1 and optional MJR1/MJR2 relief and MJN1 roads and presents only the completed
-// Blood glyph buffer. No map service, timers, tracking or storage writes.
+// The host passes local survey files to Blood and presents only the completed
+// glyph buffer. No map service, timers, tracking or storage writes.
 'use strict';
 const size = 73728068, reliefSize = 6647616, wideSize = 47893416, networkSize = 1172868;
 const parts = [];
 let wasm, state, stack;
 let loaded = false, stopped = false, startedAt;
+let layers = 0;
+// A late load uses the same read import as the base survey. Length checks
+// bound the copies. Blood validates the pack and reports accepted layers.
+async function additions({ material, reports, scans }) {
+  let accept = 0;
+  const local = async (a, n) => {
+    if (a instanceof Uint8Array && a.length === n) return a;
+    if (!(a instanceof Blob) || a.size !== n) return null;
+    if (typeof FileReaderSync === 'function') return a;
+    try { return new Uint8Array(await a.arrayBuffer()); } catch { return null; }
+  };
+  if (!(layers & 1) && material) {
+    const file = await local(material, 98304064);
+    if (file) {
+      parts.push(file);
+      accept |= 1;
+    }
+  }
+  if (!(layers & 2) && reports && scans) {
+    const csv = await local(reports, 611729);
+    const sky = csv && await local(scans, 94384512);
+    if (sky) {
+      parts.push(csv, sky);
+      accept |= 2;
+    }
+  }
+  return accept;
+}
 const imports = {
   mojave_web_read(pointer, length) {
     if (length === 0) return parts[0]?.length || 0;
     const next = parts.shift();
-    if (!next || next.length !== length) return 0;
-    new Uint8Array(wasm.memory.buffer, pointer, length).set(next);
+    if (!next || (next.size ?? next.length) !== length) return 0;
+    const dest = new Uint8Array(wasm.memory.buffer, pointer, length);
+    if (next instanceof Blob) {
+      // Read a few MiB at a time on this dedicated worker. Avoid a second
+      // full-size buffer while the original survey is still on screen.
+      const reader = new FileReaderSync(), step = 4 * 1024 * 1024;
+      try {
+        for (let i = 0; i < length; i += step) {
+          const chunk = reader.readAsArrayBuffer(next.slice(i, i + step));
+          if (chunk.byteLength !== Math.min(step, length - i)) return 0;
+          dest.set(new Uint8Array(chunk), i);
+        }
+      } catch { return 0; }
+    } else dest.set(next);
     // The first read announces how many surveys are available.
     return 1 + parts.length;
   },
@@ -20,24 +60,30 @@ const imports = {
       return 0;
     }
     wasm.asyncify_stop_rewind();
-    if (length !== 19 || !state) return 0;
+    if (length !== 21 || !state) return 0;
     const { ms, east, north, scale, route, metre, choice = 0, roads = false, pins = [] } = state;
     if (!Number.isInteger(choice) || choice < 0 || choice > 8 ||
         !Array.isArray(pins) || pins.length > 3 || !pins.every(pin =>
           Array.isArray(pin) && pin.length === 3 && pin.every(v => (v | 0) === v) &&
           pin[2] > 0 && pin[2] <= 7500)) throw new Error('Invalid road selection.');
-    new Int32Array(wasm.memory.buffer, pointer, length).fill(0).set([
+    const command = new Int32Array(wasm.memory.buffer, pointer, length);
+    command.fill(0).set([
       Math.floor(ms / 86400000), ms % 86400000, east, north, scale, +route, metre,
       choice, +roads, pins.length, ...pins.flat()
     ]);
+    command[19] = state.enabled & 3;
+    command[20] = state.add;
     return 1;
   },
-  mojave_web_present(pointer, length, stamp, east, north, scale, targetE, targetN, height, months, land, snow, distance) {
+  mojave_web_present(pointer, length, stamp, east, north, scale, targetE, targetN, height, months, land, snow, distance,
+                     accepted, reports, observations) {
     if (length !== 2560 * 1664) throw new Error('Unexpected frame size');
+    layers = accepted;
     const data = new Uint8ClampedArray(wasm.memory.buffer, pointer, length * 4);
     const message = {
       kind: 'picture', ms: Number(stamp), east, north, scale, targetE, targetN,
-      height, months, land, snow, distance, serial: state.serial, elapsed: performance.now() - startedAt
+      height, months, land, snow, distance, layers, reports, observations,
+      serial: state.serial, elapsed: performance.now() - startedAt
     };
     message.bytes = data.slice();
     postMessage(message, [message.bytes.buffer]);
@@ -102,7 +148,9 @@ self.onmessage = async ({ data }) => {
       loaded = true;
       postMessage({ kind: 'ready', wide, relief: !!data.relief, network: !!data.network });
     } else if (data.kind === 'view' && loaded) {
-      state = data;
+      // Keep the command but release the local files after this frame.
+      const { material, reports, scans, ...view } = data;
+      state = { ...view, add: await additions({ material, reports, scans }) };
       startedAt = performance.now();
       wasm.asyncify_start_rewind(stack);
       run();

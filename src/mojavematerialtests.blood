@@ -1,0 +1,66 @@
+namespace projector
+
+test "MJM1 materials preserve night, snow, buildings, water and missing readings" {
+    let dry=MojaveSample{primary:5}
+    assert mjm_strength(0.4,dry,256)==256 && mjm_strength(0.4,dry,1024)==256
+    assert mjm_strength(0.4,dry,0)==0 && mjm_strength( -0.06,dry,256)==0
+    assert mjm_strength(0.03,dry,256)==128
+    assert mjm_strength(0.4,MojaveSample{primary:5,snow:0.5},256)==128
+    assert mjm_strength(0.4,MojaveSample{primary:0,snow:1.0},256)==0
+    for kind in [4i32,6,7] {
+        assert mjm_strength(0.4,MojaveSample{primary:kind},256)==0
+        assert mjm_gain(0xfff0|kind.to_u32())==MJM_NEUTRAL
+    }
+    assert mjm_gain(0xffff)==MJM_NEUTRAL && mjm_gain(0x8445)==MJM_NEUTRAL
+    assert mjm_apply(0,mjm_gain(0xfff5),256)==0
+    assert mjm_apply(0x652928,mjm_gain(0x8445),256)==0x652928
+    assert mjm_apply(0xffffff,0xffffff,256)==0xffffff
+    assert !mojave_material_valid([])
+    let c=0x546234u32
+    let day=MojaveSun{up:0.67}
+    assert mojave_material_light([],617169.0,4014930.0,day,dry,c,256)==c
+    assert mojave_material_site([],5943,341,day,dry,c,256)==c
+}
+
+test "MJM1 survey centres, half-cell perimeter and rolling rows match through a reversal" {
+    let day=MojaveSun{up:0.6}
+    let p=MojaveSample{primary:5}
+    let c=0x808080u32
+    let data=Vec.filled(MJM_BYTES,255u8)
+    // The 2021 Charleston and Bristol sample words at their UTM centres.
+    let k=64u64+2*(341*7680+5943)
+    data[k]=0x25;data[k+1]=0x84
+    let m=64u64+2*(4316*7680+6005)
+    data[m]=0x65;data[m+1]=0x8c
+    let green=mjm_gain(0x8425)
+    let dry=mjm_gain(0x8c65)
+    assert green==0x7c8086 && dry==0x86827c
+    assert mojave_material_site(data,5943,341,day,p,c,256)==green
+    assert mojave_material_light(data,617175.0,4014925.0,day,p,c,256)==green
+    assert mojave_material_site(data,6005,4316,day,p,c,256)==dry
+    assert mojave_material_light(data,620275.0,3816175.0,day,p,c,256)==dry
+    assert mojave_material_light(data,620300.0,3816175.0,day,p,c,256)==twilight(c,dry,128)
+    assert mojave_material_light(data,620275.0,3816175.0,MojaveSun{},p,c,256)==c
+    assert mojave_material_site(data,7680,0,day,p,c,256)==c
+    assert mojave_material_site(data,0, -1,day,p,c,256)==c
+    data[64]=0x25;data[65]=0x84
+    data[MJM_BYTES-2]=0x65;data[MJM_BYTES-1]=0x8c
+    assert mojave_material_light(data,319999.0,4032000.0,day,p,c,256)==c
+    assert mojave_material_light(data,320000.0,4032000.0,day,p,c,256)==green
+    assert mojave_material_light(data,704000.0,3712000.0,day,p,c,256)==dry
+    assert !mojave_material_valid(data)
+    let base=Vec.filled(MOJAVE_FILE,0u8)
+    let area=Vec.filled(1280*832,c)
+    let centre=1280u64*416+640
+    for scale in [25i32,50,99,100,25] {
+        let q=MojaveView{ms:1798480800000,east:620250,north:3816200,scale:scale}
+        area[centre]=c
+        mojave_material_draw(mut area,data,base,q)
+        let s=scale.to_f64()*0.5
+        let w=std.f64.round(256.0*roof_curve((100-scale).to_f64()/65.0)).to_u32()
+        let expected=mojave_material_light(data,620250.0+s,3816200.0-s,day,p,c,w)
+        assert area[centre]==expected
+        if scale==50 {assert area[centre]==mjm_apply(c,dry,w) && w>0 && w<256}
+        if scale==100 {assert area[centre]==c}
+    }
+}
