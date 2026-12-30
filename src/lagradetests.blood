@@ -1,0 +1,112 @@
+namespace projector
+
+// The shipping check exercises the real companion. The unit tests below
+// use synthetic links and need neither the optional survey nor a display.
+fn la_grade_check_present()->bool needs {std.sys.Fs,std.sys.Stdio} {
+    try {
+        if !std.sys.Fs.exists("la-grades.bin")? {
+            std.sys.Stdio.eprintln("SKIP LA overpasses · la-grades.bin absent")
+            return true
+        }
+    } catch {std.sys.IoError{..}=>return false}
+    let d=la_grades_load()
+    if d.len()!=LA_GRADE_BYTES {return false}
+    let keys=0u64
+    let pairs=0u64
+    let used=Vec.filled(LA_GRADE_SPANS,false)
+    for bucket in 0u64..8198 {
+        let at=64+2*bucket
+        let begin=std.bytes.load_u16_le(d,at).to_u64()
+        let end=std.bytes.load_u16_le(d,at+2).to_u64()
+        if begin!=keys || end<begin || end>std.bytes.load_u32_le(d,28).to_u64() {return false}
+        for i in begin..end {
+            let pos=LA_GRADE_KEYS+4*i
+            let key=bucket*256+d[pos].to_u64()
+            let n=d[pos+1].to_u64()
+            if la_grade_key(d,key)!=pos || n<1 || n>32 ||
+                std.bytes.load_u16_le(d,pos+2).to_u64()!=pairs {return false}
+            for j in pairs..pairs+n {
+                let id=std.bytes.load_u16_le(d,LA_GRADE_LIST+2*j).to_u64()
+                if id>=LA_GRADE_SPANS {return false}
+                used[id]=true
+            }
+            pairs+=n
+            keys+=1
+        }
+    }
+    if keys!=std.bytes.load_u32_le(d,28).to_u64() || pairs!=std.bytes.load_u32_le(d,32).to_u64() {return false}
+    for i in 0u64..LA_GRADE_SPANS {
+        if !used[i] || la_grade_bridge(d,i,LaView{},0).half<=0.0 {return false}
+    }
+    // I-710 north and south pass beneath I-405 and its median. Sample
+    // on both sides of each elevated axis. Also cover a local street
+    // below I-10, and a distinct bridge on the long SR 60 survey line.
+    let masks=[LaDeck{};32]
+    for z in [0.5f64,1.0,2.5,9.0] {
+        for (key,x,y) in [
+            (3328u64,2962.32f64,-25247.31f64),(3328,2957.22,-25223.87),(3328,2959.77,-25235.59),
+            (3451,2984.87,-25249.11),(3451,2979.34,-25225.15),(3451,2982.105,-25237.13),
+            (1077718,-17776.77,-2297.83),(1541912,-17788.64,-2279.33),
+            (1317103,11507.59,-2414.08),(1771294,11507.58,-2414.08)] {
+            let v=LaView{east:x,north:y,zoom:z}
+            let p=la_xy(v,x,y,0.0)
+            let n=la_grade_masks(mut masks,d,la_grade_key(d,key),v,p)
+            if n==0 || !la_101_under(masks[..n],p.x,p.y) {return false}
+        }
+    }
+    // The compact painter must close the I-710 median at both reported
+    // camera heights. A road clip alone must leave the same probe open.
+    for z in [0.688619654f64,1.0] {
+        for (key,x,y) in [(3328u64,2959.77f64,-25235.59f64),(3451,2982.105,-25237.13)] {
+            let v=LaView{east:x,north:y,zoom:z}
+            let p=la_xy(v,x,y,0.0)
+            let n=la_grade_masks(mut masks,d,la_grade_key(d,key),v,p)
+            let pin=LaVehiclePin{east:x,north:y,de:0.0,dn:1.0}
+            let line=LaCarClip{road:la_car_stroke(v,pin,40.0,40.0,7.0),extent2:49.0}
+            let fade=la_grade_scale(z)
+            if la_car_transmission(line,masks[..0],fade,p.x,p.y)!=1.0 ||
+                    la_car_transmission(line,masks[..n],fade,p.x,p.y)!=0.0 {return false}
+        }
+    }
+    // The upper lanes never mask themselves, even on the opposite heading.
+    if la_grade_key(d,513)!=0 || la_grade_key(d,627)!=0 {return false}
+    for j in [3328u64,3451] {
+        let v=LaView{east:2940.0,north: -25155.0}
+        let n=la_grade_masks(mut masks,d,la_grade_key(d,j),v,MapPin{x:640.0,y:416.0})
+        if la_101_under(masks[..n],640.0,416.0) {return false}
+    }
+    std.sys.Stdio.eprintln("LA overpasses · ${LA_GRADE_SPANS} pieces · ${keys} lower links · ${pairs} contacts · 40 covered approaches · 4 I-710 mask checks")
+    true
+}
+
+test "LA overpasses reject missing or mismatched editions without shadowing other roads" {
+    let d=Vec.filled(LA_GRADE_BYTES,0u8)
+    assert !la_grades_valid(d)
+    assert !la_grades_valid(d[..LA_GRADE_BYTES-1])
+    assert la_grade_key(d[..0],3328)==0 && la_grade_key(d,LA_GRADE_STREET+2090316)==0
+    let shape=[LaDeck{};1]
+    assert la_grade_masks(mut shape,d,0,LaView{},MapPin{})==0
+}
+
+test "LA overpasses match the low byte within its bucket and reject adjacent links" {
+    let d=Vec.filled(LA_GRADE_BYTES,0u8)
+    d[68]=2
+    d[70]=2
+    d[LA_GRADE_KEYS]=0
+    d[LA_GRADE_KEYS+4]=255
+    assert la_grade_key(d,255)==0 && la_grade_key(d,512)==0
+    assert la_grade_key(d,256)==LA_GRADE_KEYS && la_grade_key(d,511)==LA_GRADE_KEYS+4
+    assert la_grade_key(d,257)==0 && la_grade_key(d,510)==0
+}
+
+test "LA overpasses clear the rear lamps independently without doubling a shared edge" {
+    let v=LaView{}
+    let p=LaVehiclePin{east:0.0,north:0.0,de:1.0,dn:0.0}
+    let line=LaCarClip{road:la_car_stroke(v,p,40.0,40.0,7.0),extent2:49.0}
+    let deck=LaDeck{x:640.0,y:401.0,c:0.0,s:1.0,length:30.0,half:2.0}
+    assert la_car_transmission(line,[deck],1.0,640.0,416.0)==0.0
+    assert la_car_transmission(line,[deck],1.0,643.0,414.0)==1.0
+    assert la_car_transmission(line,[deck,deck],0.5,640.0,416.0)==0.5
+    assert la_grade_scale(0.12)==0.0 && la_grade_scale(0.5)==1.0
+    assert la_grade_scale(0.25)>0.0 && la_grade_scale(0.25)<1.0
+}

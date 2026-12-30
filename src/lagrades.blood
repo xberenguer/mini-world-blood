@@ -1,0 +1,157 @@
+namespace projector
+
+// The optional LGC1 overlay is keyed to three particular editions. All
+// coordinates are decimetres on the same plane as the road centerlines.
+// A bad join must leave both the street clock and the NBI survey intact.
+const LA_GRADE_BYTES:u64=171976
+const LA_GRADE_CRC:u32=0x941b7b1c
+const LA_GRADE_SPANS:u64=4130
+const LA_GRADE_KEYS:u64=16462
+const LA_GRADE_LIST:u64=48222
+const LA_GRADE_SHAPE:u64=89372
+const LA_GRADE_STREET:u64=8192
+
+fn la_grades_valid(d:[u8])->bool {
+    if d.len()!=LA_GRADE_BYTES {return false}
+    let head=[0x3143474cu32,1,LA_GRADE_BYTES.to_u32(),0xfbb8594e,0xdeb92b8f,0xaab1e4c3,
+        LA_GRADE_SPANS.to_u32(),7940,20574,8198,64,LA_GRADE_KEYS.to_u32(),
+        LA_GRADE_LIST.to_u32(),LA_GRADE_SHAPE.to_u32(),20,8192]
+    for i in 0u64..head.len() {
+        if std.bytes.load_u32_le(d,4*i)!=head[i] {return false}
+    }
+    let end=LA_GRADE_BYTES-4
+    std.bytes.load_u32_le(d,end)==LA_GRADE_CRC && std.hash.crc32c(d[..end])==LA_GRADE_CRC
+}
+
+fn la_grades_load()->Vec<u8> needs {std.sys.Fs} {
+    let d=la_read("la-grades.bin",LA_GRADE_BYTES)
+    if !la_grades_valid(d) {return Vec.filled(0,0u8)}
+    d
+}
+
+// A link number (freeway) or outgoing point number (local street) is
+// immutable across zoom levels. Most 256-link buckets are empty.
+fn la_grade_key(d:[u8],key:u64)->u64 {
+    if d.len()!=LA_GRADE_BYTES || key>=LA_GRADE_STREET+2090316 {return 0}
+    let bucket=64+2*(key>>8)
+    let lo=std.bytes.load_u16_le(d,bucket).to_u64()
+    let hi=std.bytes.load_u16_le(d,bucket+2).to_u64()
+    let low=(key&255).to_u8()
+    while lo<hi {
+        let m=(lo+hi)/2
+        let at=LA_GRADE_KEYS+4*m
+        if at+4>LA_GRADE_LIST {return 0}
+        if d[at]==low {return at}
+        if d[at]<low {lo=m+1} else {hi=m}
+    }
+    0
+}
+
+@inline
+priv fn la_grade_pin(d:[u8],at:u64,v:LaView)->MapPin {
+    let e=std.bytes.load_u32_le(d,at).to_f64()*0.1-70000.0
+    let n=std.bytes.load_u32_le(d,at+4).to_f64()*0.1-60000.0
+    la_xy(v,e,n,0.0)
+}
+
+priv fn la_grade_bridge(d:[u8],id:u64,v:LaView,day:u32)->LaRegionalBridge {
+    if id>=LA_GRADE_SPANS {return LaRegionalBridge{}}
+    let at=LA_GRADE_SHAPE+id*20
+    let meta=std.bytes.load_u32_le(d,at+16)
+    let tier=((meta>>20)&7).to_u64()
+    let level=((meta>>23)&15).to_u8()
+    let profile=meta>>27
+    if tier>5 || level==0 || level>5 {return LaRegionalBridge{}}
+    let style=la_regional_style(tier,v.zoom,day)
+    if style.opacity<=0.0 {return LaRegionalBridge{}}
+    let a=la_grade_pin(d,at,v)
+    let b=la_grade_pin(d,at+8,v)
+    if profile==0 {
+        return LaRegionalBridge{a:a,b:b,half:style.radius,tier:tier,level:level}
+    }
+    if profile!=1 || (meta&0xfffff)!=193082 {return LaRegionalBridge{}}
+    // Caltrans 53 1210. I-405 has two directed traffic axes on one
+    // continuous 85.6 x 54.5 m deck. Its median also covers I-710.
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    let len=std.f64.sqrt(dx*dx+dy*dy)
+    if len<=0.0 {return LaRegionalBridge{}}
+    let det=0.277079*0.195327+0.267761*0.186376
+    let metres=det*85.6*v.zoom*v.zoom/len
+    LaRegionalBridge{a:a,b:b,half:metres*27.25,tier:tier,level:level,
+        divided:metres*11.64,ends:3}
+}
+
+// Only a traffic link confirmed underneath a higher road can see that
+// road in this list. Test both bounding axes before normalizing a span.
+fn la_grade_masks(mut out:[LaDeck],d:[u8],at:u64,v:LaView,p:MapPin)->u64 {
+    if d.len()!=LA_GRADE_BYTES || at<LA_GRADE_KEYS || at>LA_GRADE_LIST-4 {return 0}
+    let count=d[at+1].to_u64()
+    let base=LA_GRADE_LIST+2*std.bytes.load_u16_le(d,at+2).to_u64()
+    if count>32 || count>out.len() || base+2*count>LA_GRADE_SHAPE {return 0}
+    let n=0u64
+    for j in 0u64..count {
+        let id=std.bytes.load_u16_le(d,base+j*2).to_u64()
+        let b=la_grade_bridge(d,id,v,0)
+        if b.half<=0.0 {continue}
+        let margin=b.half+2.0+5.0*v.zoom
+        let x=p.x-b.a.x
+        let y=p.y-b.a.y
+        let dx=b.b.x-b.a.x
+        let dy=b.b.y-b.a.y
+        if (x< -margin && x-dx< -margin) || (y< -margin && y-dy< -margin) ||
+                (x>margin && x-dx>margin) || (y>margin && y-dy>margin) {continue}
+        let length=std.f64.sqrt(dx*dx+dy*dy)
+        if length<0.00001 || std.f64.abs(dx*y-dy*x)>margin*length {continue}
+        if n>=out.len() {break}
+        out[n]=LaDeck{x:b.a.x,y:b.a.y,c:dx/length,s:dy/length,length:length,half:b.half+0.32}
+        n+=1
+    }
+    n
+}
+
+// The two lamps merge into one cell before the two roadways do. Resolve
+// the deck at that scale too, then let it taper into the regional overview.
+fn la_grade_scale(z:f64)->f64 {
+    la_101_taper((z-0.12)/0.38)
+}
+
+// Do not allocate or project a single extra deck for the common case.
+// The survey and the overlay are a union. No double attenuation on a join.
+fn la_graded_car(mut view:[u32],depth:[u16],v:LaView,center:MapPin,p:LaVehiclePin,
+        pass:RimPass,day:i32,weight:f64,clip:LaCarClip,decks:[LaDeck],track:LaWetTrack,
+        brake:i32,grades:[u8],key:u64)->bool {
+    if v.zoom>0.12 && grades.len()==LA_GRADE_BYTES {
+        let at=la_grade_key(grades,key)
+        if at!=0 && decks.len()<=18 {
+            let local=[LaDeck{};50]
+            let n=la_grade_masks(mut local,grades,at,v,center)
+            if n>0 {
+                for j in 0u64..decks.len() {local[n+j]=decks[j]}
+                let line=clip
+                line.crossing=la_grade_scale(v.zoom)
+                return la_highway_brakes(mut view,depth,v,center,p,pass,day,weight,line,
+                    local[..n+decks.len()],track,brake)
+            }
+        }
+    }
+    la_highway_brakes(mut view,depth,v,center,p,pass,day,weight,clip,decks,track,brake)
+}
+
+// Prepare visible deck artwork on base refresh only. Extend this query
+// toward the sun so an off-screen bridge can still shade the viewport.
+fn la_grade_art(mut out:Vec<LaRegionalBridge>,d:[u8],v:LaView,day:u32,light:BasinLight,active:u32) {
+    if d.len()!=LA_GRADE_BYTES || v.zoom<=0.12 {return}
+    let pad=4.0+v.zoom*(12.0+29.0*std.f64.max(std.f64.abs(light.shift.x),std.f64.abs(light.shift.y)))
+    for id in 0u64..LA_GRADE_SPANS {
+        let at=LA_GRADE_SHAPE+20*id
+        let a=la_grade_pin(d,at,v)
+        let b=la_grade_pin(d,at+8,v)
+        if (a.x< -pad && b.x< -pad) || (a.y< -pad && b.y< -pad) ||
+                (a.x>=1280.0+pad && b.x>=1280.0+pad) ||
+                (a.y>=832.0+pad && b.y>=832.0+pad) {continue}
+        let span=la_grade_bridge(d,id,v,day)
+        span.mask=active&7
+        if span.half>0.0 {out.push(span)}
+    }
+}
