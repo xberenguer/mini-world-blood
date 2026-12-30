@@ -574,12 +574,44 @@ async function test(browser) {
     assert.equal(await digest(p),fine);
     assert.match(await p.textContent('#detailNote'),/200 m detail survey is ready/);
     await p.close();
+    if (process.argv[3]==='--bands') {
+      const folder=process.argv[4], zoom='#view=1780344000000,35266336,-115318755,8000,0';
+      const base='47774ddcb8d7ed34bc64adea6aee4e9f1d084b724f4ff091c0d821f29d56f29f';
+      const both='c9acad6072f776cf897abb595270f36551097b5a3ed76d09988dafde06dde4bc';
+      p=await open(zoom);
+      assert.equal(await digest(p),base);
+      await p.click('#about');
+      await p.click('#bandPick summary');
+      assert(await p.isVisible('#bandFiles'));
+      await p.setInputFiles('#bandFiles',{name:'invalid.bin',mimeType:'application/octet-stream',buffer:Buffer.alloc(8)});
+      await p.waitForFunction(()=>document.querySelector('#bandNote').textContent.includes('Could not verify'));
+      assert.equal(await digest(p),base);
+      const load=paths=>change(p,()=>p.setInputFiles('#bandFiles',paths.map(name=>join(folder,'mojave-'+name+'.bin'))));
+      await load(['relief']);
+      assert.equal(await digest(p),'1bac5978b3fad06f089b8fb000d6833941b9a0bd81fabb7d270ddb1a91f8c049');
+      await load(['material']);
+      assert.equal(await digest(p),both);
+      await p.setViewportSize({width:360,height:612});
+      assert(await p.evaluate(()=>document.querySelector('#info').scrollWidth<=document.querySelector('#info').clientWidth));
+      await change(p,()=>p.click('#bandClear'));
+      assert.equal(await digest(p),base);
+      await load(['material','relief']);
+      assert.equal(await digest(p),both);
+      await p.click('#close');
+      assert.equal(new URL(p.url()).hash,zoom,'same camera and clock');
+      await p.reload();
+      await settle(p);
+      assert.equal(await digest(p),base,'files do not persist across reloads');
+      await p.close();
+      console.log('Local Mojave relief, colour, removal, replacement and reload passed');
+    }
     if (supplement) {
       block=supplement;
       p=await open(close);
       assert.equal(await digest(p),coarse);
       await p.click('#about');
       assert(await p.isVisible('#detailFile'));
+      assert(!await p.isVisible('#bandPick'));
       const input={name:'earth-mojave-200.bin',mimeType:'application/octet-stream'};
       await p.setInputFiles('#detailFile',{...input,buffer:Buffer.alloc(8)});
       assert.equal(await digest(p),coarse);
