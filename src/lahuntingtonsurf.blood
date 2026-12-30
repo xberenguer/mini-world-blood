@@ -70,10 +70,49 @@ priv fn hunt_curl(q:HuntWaves,s:f64)->HuntCurl {
         lace:cream,breakage:0.64+0.20*chop+0.16*std.f64.cos(phase)}
 }
 
+// Split the offshore swell into a darker face and a broken trailing
+// edge. The range is an illustration, not a bathymetric profile. As a
+// group moves shoreward its apparent speed drops. Unrelated sides of
+// the phase wrap must never be joined by a stroke across the sea.
+@derive(Copy)
+struct HuntRoll {tip:MapPin,base:MapPin,cycle:f64,light:f64,height:f64}
+
+priv fn hunt_roll(v:LaView,q:HuntWaves,s:f64,c:HuntCurl)->HuntRoll {
+    let along=q.angle*s
+    let shift=q.group+0.082*s
+    let drift=std.f64.sin(shift)
+    let chop=std.f64.sin(q.chop+0.54*s-0.32*drift)
+    let swell=(c.phase+along*0.27+0.13*drift+0.05*chop+3.48)/std.f64.TAU
+    let cycle=swell-std.f64.floor(swell)
+    let h=1.0-cycle
+    let gap=std.f64.clamp(q.seconds*2.64,15.0,46.0)
+    let distance=8.8+gap*h*(0.54+0.46*h)
+    let from=c.front-c.surge-distance
+    let breaking=roof_curve((distance-8.8)/7.5)*roof_curve((33.0-distance)/20.0)
+    let life=roof_curve(cycle*7.0)*roof_curve(h*7.0)*roof_curve((from+81.0)/19.0)
+    let power=life*(0.64+0.26*drift+0.10*chop)
+    let white=roof_curve((c.lace+0.20*chop-0.25)*1.7)
+    HuntRoll{tip:hunt_pin(v,s,from),base:hunt_pin(v,s,from-0.81-0.42*(c.lace+chop)),
+        cycle:cycle,light:power*(0.07+0.25*c.lace+breaking*white),height:power}
+}
+
+priv fn hunt_roller(mut g:[u32],d:[u16],v:LaView,a:HuntRoll,b:HuntRoll,width:f64,alpha:f64,
+        shadow:u32,foam:u32) {
+    if std.f64.abs(b.cycle-a.cycle)>0.5 {return}
+    let face=((a.height+b.height)*alpha*22.0).to_i32()
+    let rim=((a.light+b.light)*alpha*53.0).to_i32()
+    if face>0 {
+        la_brush(mut g,d,v,a.tip,b.tip,width*1.47,shadow,face,false)
+    }
+    if rim>0 {
+        la_brush(mut g,d,v,a.base,b.base,width*(0.24+0.63*b.light),foam,rim,false)
+    }
+}
+
 @derive(Copy)
 struct HuntEdge {
     lead:MapPin,wash:MapPin,back:MapPin,crest:MapPin
-    line:f64,thickness:f64,foam:f64
+    line:f64,thickness:f64,foam:f64,cycle:f64,roll:HuntRoll
 }
 
 priv fn hunt_edge(v:LaView,q:HuntWaves,s:f64)->HuntEdge {
@@ -90,7 +129,7 @@ priv fn hunt_edge(v:LaView,q:HuntWaves,s:f64)->HuntEdge {
     let foam=roof_curve(turn*5.2)*roof_curve((1.0-turn)*3.9)*(0.28+0.72*c.lace)
     HuntEdge{lead:hunt_pin(v,s,toe),wash:hunt_pin(v,s,toe-flood),
         back:hunt_pin(v,s,toe-2.2*flood),crest:hunt_pin(v,s,crest),
-        line:c.lace,thickness:c.breakage,foam:foam}
+        line:c.lace,thickness:c.breakage,foam:foam,cycle:turn,roll:hunt_roll(v,q,s,c)}
 }
 
 priv fn hunt_front(mut g:[u32],d:[u16],v:LaView,l:BasinLight,q:HuntWaves) {
@@ -101,6 +140,7 @@ priv fn hunt_front(mut g:[u32],d:[u16],v:LaView,l:BasinLight,q:HuntWaves) {
     let foam=sun_pixel(0xd6dfd2,0x1b222d,l.sky)
     let wet=sun_pixel(0x809d94,0x101921,l.sky)
     let blue=sun_pixel(0x4d777a,0x080f17,l.sky)
+    let trough=sun_pixel(0x153641,0x02050a,l.sky)
     let width=std.f64.max(0.16,0.2725*v.zoom)
     let qx=0.385*v.zoom
     // At distance sample at most every 1.2 projected columns, then
@@ -122,7 +162,10 @@ priv fn hunt_front(mut g:[u32],d:[u16],v:LaView,l:BasinLight,q:HuntWaves) {
         la_brush(mut g,d,v,a.lead,b.lead,width*(0.13+0.57*a.line),foam,
             ((58.0+156.0*a.line)*tail).to_i32(),false)
         let power=(133.0+31.0*q.wind)*k*(a.foam+b.foam)*0.5
-        la_brush(mut g,d,v,a.crest,b.crest,width*(0.29+0.75*b.line),foam,power.to_i32(),false)
+        if std.f64.abs(b.cycle-a.cycle)<=0.5 {
+            la_brush(mut g,d,v,a.crest,b.crest,width*(0.29+0.75*b.line),foam,power.to_i32(),false)
+        }
+        hunt_roller(mut g,d,v,a.roll,b.roll,width,k,trough,foam)
         a=b
     }
 }

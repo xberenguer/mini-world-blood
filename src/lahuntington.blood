@@ -121,6 +121,32 @@ priv fn hunt_waterline(s:f64,tide:f64)->f64 {
     hunt_uprush(s,tide)*roof_curve(hunt_margin(s)/68.0)
 }
 
+// USGS B23 median class 2 return intensity relative to neighboring
+// stations at the same cross-shore distance. Wet sand only, columns
+// -24 to 0 m. Never use it as a water mask or an absolute colour.
+const HUNT_PATCH:[i16;105]=[
+    2,0,0,0,0,
+    0, -1,0,1, -1,
+     -2, -2, -1,1,0,
+     -1, -3, -2,0, -1,
+     -3, -3, -1, -1,1,
+     -4, -3, -1,0,0,
+     -5, -3, -1,0,0,
+     -7, -2, -2, -4, -1,
+     -4, -2, -2, -5, -1,
+     -5, -1, -1, -7, -1,
+     -3, -2, -1, -7, -1,
+     -3,0,1, -5,0,
+    2,2,2,0,1,
+    4,2,4,3,1,
+    4,3,5,5,1,
+    4,4,7,6,0,
+    4,4,6,6,1,
+    4,3,6,6,0,
+    3,3,6,6,2,
+    3,2,5,5,0,
+    0,0,2,3, -1]
+
 priv fn hunt_relief(mut bias:[f64],sun:MojaveSun,strength:f64) {
     let along=HUNT_E*sun.east+HUNT_N*sun.north
     let across=HUNT_E*sun.north-HUNT_N*sun.east
@@ -134,7 +160,8 @@ priv fn hunt_relief(mut bias:[f64],sun:MojaveSun,strength:f64) {
             let grade=(HUNT_Z[se*14+j]-HUNT_Z[nw*14+j]).to_f64()/(2000.0*(se-nw).to_f64())
             let normal=(sun.up-rise*across-grade*along)/std.f64.sqrt(1.0+rise*rise+grade*grade)
             let base=std.f64.max(0.0,HUNT_Z[i*14+j].to_f64()-325.0)
-            bias[i*14+j]=strength*(normal-sun.up)*74.0-base*0.046
+            let patch=if j>=1 && j<=5 {HUNT_PATCH[i*5+j-1].to_f64()} else {0.0}
+            bias[i*14+j]=strength*(normal-sun.up)*74.0-base*0.046+patch
         }
     }
 }
@@ -154,10 +181,25 @@ priv fn hunt_shade(bias:[f64],s:f64,u:f64)->f64 {
 @derive(Copy)
 struct HuntSand {
     sea:u32,glaze:u32,soaked:u32,terrace:u32
-    detail:f64,gain:f64,tide:f64
+    detail:f64,gain:f64,tide:f64,material:i32=0,fine:f64=0.0
 }
 
-priv fn hunt_tone(p:HuntSand,s:f64,u:f64,bias:[f64])->(u32,u32) {
+// Reintroduce the regional dry-sand survey in the measured beach
+// profile. Keep it out of the moving surf and let the existing land
+// material under the fading edges carry its own share of the signal.
+priv fn hunt_grit(p:HuntSand,s:f64,u:f64,dry:f64,material:[u8],cache:LaDetail)->f64 {
+    if p.material==0 || dry<=0.0 || u<= -12.0 {return 0.0}
+    let pos=hunt_world(s,u)
+    let x=pos.x-LA_WEST
+    let y=LA_NORTH-pos.y
+    let color=la_material_delta(material,x,y)
+    let coarse=((color>>16)+2*((color>>8)&255)+(color&255)).to_i32()-512
+    let fine=if p.fine>0.0 {la_detail_delta(cache,x,y).to_f64()*p.fine} else {0.0}
+    let delta=std.f64.clamp(coarse.to_f64()*0.086+fine, -24.0,24.0)
+    delta*p.material.to_f64()/256.0*roof_curve((u+12.0)/13.0)*dry
+}
+
+priv fn hunt_tone(p:HuntSand,s:f64,u:f64,bias:[f64],material:[u8],cache:LaDetail)->(u32,u32) {
     if s<= -280.0 || s>=120.0 || u<= -83.0 || u>=48.0 {return (0,0)}
     let edge=roof_curve(hunt_margin(s)/36.0)*roof_curve((48.0-u)/11.0)*roof_curve((u+83.0)/38.0)
     // Let the older regional material keep its broad measured patches
@@ -170,18 +212,30 @@ priv fn hunt_tone(p:HuntSand,s:f64,u:f64,bias:[f64])->(u32,u32) {
     let grain=strand_noise(s*1.1+u*0.21,u*1.42-s*0.47)
     let toe=distance+0.045*wrinkle+0.015*grain
     let water=la_101_ink(p.sea,p.glaze,roof_curve((toe+19.0)/19.0))
-    if toe< -1.7 {return (beach_tint(water,((wrinkle*0.21+grain*0.11)*p.detail).to_i32()),weight)}
+    if toe< -1.7 {
+        // Broad cross-shore streaks stay in the ground cache. Time
+        // dependent lines of surf pass over them in hunt_front.
+        let chop=strand_noise(0.102*s+0.021*u,0.245*u-0.034*s)
+        let tint=wrinkle*0.27+grain*0.13+chop*0.63*roof_curve(( -toe-1.7)/6.2)
+        return (beach_tint(water,(tint*p.detail).to_i32()),weight)
+    }
     let (i,t)=hunt_row(s)
     let mark=HUNT_LEVEL[i].3.to_f64()*(1.0-t)+HUNT_LEVEL[i+1].3.to_f64()*t
     // The upper surface stays lighter even where the tide is out.
     // Keep the wet band on the measured slope up to the berm.
     let dry=roof_curve((toe-1.4)/(mark*0.01+toe-u+2.5))
     let sand=la_101_ink(p.soaked,p.terrace,dry)
-    let wrack=std.f64.max(0.0,1.0-std.f64.abs(0.01*mark-u-1.2+0.16*wrinkle)*1.08)
     let bank=strand_noise(s*0.064+u*0.022,u*0.19-s*0.009)
     let streak=strand_noise(s*0.49+u*0.29,2.45*u-0.17*s+0.08*bank)
-    let surface=hunt_shade(bias,s,u)+wrinkle*0.82+grain*0.68+bank*0.70+
-        streak*0.53-wrack*(11.0+0.45*grain)
+    // Scatter broken ribbons of wrack just inland of the measured
+    // mean high water contour. Rising surf submerges the lower line.
+    let high=(HUNT_LEVEL[i].1.to_f64()*(1.0-t)+HUNT_LEVEL[i+1].1.to_f64()*t)*0.01
+    let gap=u-high-1.72+0.064*bank+0.031*wrinkle
+    let ribbon=roof_curve(1.0-std.f64.abs(gap)*0.94)
+    let wrack=ribbon*roof_curve((bank+0.60*grain+3.0)/7.0)*roof_curve((toe-0.18)/1.6)
+    let patch=hunt_grit(p,s,u,dry,material,cache)
+    let surface=hunt_shade(bias,s,u)+wrinkle*0.86+grain*0.76+bank*0.82+
+        streak*0.55-wrack*(26.0+0.73*grain)+patch
     let tinted=beach_tint(sand,(p.detail*surface).to_i32())
     (la_101_ink(water,tinted,roof_curve((toe+1.7)/3.1)),weight)
 }
@@ -220,7 +274,8 @@ priv fn hunt_band(mut g:[u32],above:[(u32,u32)],below:[(u32,u32)],size:i32,
     }
 }
 
-fn la_huntington_sand(mut g:[u32],v:LaView,l:BasinLight,ms:i64,wet:LaWetness,h:PortMetLevel) {
+fn la_huntington_sand(mut g:[u32],v:LaView,l:BasinLight,ms:i64,wet:LaWetness,h:PortMetLevel,
+        material:[u8],cache:LaDetail) {
     if g.len()!=1280*832 || !la_huntington_visible(v) {return}
     let damp=la_wetness(wet.surface,wet.falling).surface
     let day=std.f64.clamp(l.level.to_f64()/65536.0,0.0,1.0)
@@ -237,7 +292,9 @@ fn la_huntington_sand(mut g:[u32],v:LaView,l:BasinLight,ms:i64,wet:LaWetness,h:P
         soaked:sun_pixel(brighten(0x8e8270,light),twilight(sand,water,176),l.sky),
         terrace:sun_pixel(brighten(dry,light),sand,l.sky),
         tide:std.f64.clamp(coast_sea_level(ms,h), -1.8,1.8),detail:power*day,
-        gain:(76.0+180.0*roof_curve(day/0.62))*power}
+        gain:(76.0+180.0*roof_curve(day/0.62))*power,
+        material:if day>0.0 {la_material_weight(material.len(),v.zoom)} else {0},
+        fine:if cache.pages.len()==4*LA_DETAIL_BODY {0.84*roof_curve((v.zoom-0.9)/1.55)} else {0.0}}
     let bias=[0.0f64;294]
     hunt_relief(mut bias,sun,l.strength.to_f64()*0.01)
     let center=hunt_pin(v, -80.0, -18.0)
@@ -259,7 +316,7 @@ fn la_huntington_sand(mut g:[u32],v:LaView,l:BasinLight,ms:i64,wet:LaWetness,h:P
         let y=y0+i.to_f64()*span
         let q=hunt_station(la_ground(v,x0,y))
         for j in 0i32..=cols {
-            sheet[current+j.to_u64()]=hunt_tone(p,q.x+ds*j.to_f64(),q.y+du*j.to_f64(),bias)
+            sheet[current+j.to_u64()]=hunt_tone(p,q.x+ds*j.to_f64(),q.y+du*j.to_f64(),bias,material,cache)
         }
         if i>0 {hunt_band(mut g,sheet[previous..previous+725],sheet[current..current+725],cols,x0,y,span)}
         previous=current
