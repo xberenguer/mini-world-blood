@@ -63,6 +63,7 @@ priv fn mjr_wide_value(raw:[u8],p:u64)->i32 {
 
 struct MojaveRelief {
     stamp:i64,raw:Vec<u8>,done:Vec<u32>,shade:Vec<u8>
+    fine:MojaveFine=MojaveFine{}
 }
 
 fn mojave_relief(move raw:Vec<u8>)->MojaveRelief {
@@ -113,13 +114,13 @@ priv fn mjr_lattice(q:[f64],x:i32,y:i32,pitch:u64)->f64 {
 @inline
 priv fn mjr_blend(q:[f64],x:i32,y:i32)->f64 {mjr_lattice(q,x,y,10)}
 
-// Walk eight 50 m rows or columns toward the sun. Between grid
+// Walk 400 m along the major axis toward the sun. Between grid
 // lines use the chord through the adjacent heights. Rows increase
 // southward. A fixed reach from each site avoids a seam at tile edges.
 @derive(Copy)
 struct MojaveRay {a:i32=0,b:i32=0,mix:f64=0.0,climb:f64=0.0}
 
-priv fn mjr_path(mut path:[MojaveRay],sun:MojaveSun) {
+fn mjr_rays(mut path:[MojaveRay],sun:MojaveSun,pitch:i32,step:f64) {
     let along=std.f64.max(std.f64.abs(sun.east),std.f64.abs(sun.north))
     if along<=0.0 {return}
     let dx=sun.east/along
@@ -128,19 +129,23 @@ priv fn mjr_path(mut path:[MojaveRay],sun:MojaveSun) {
         let t=(i+1).to_f64()
         let x=t*dx
         let y=t*dy
-        let a=std.f64.floor(x).to_i32()+41*std.f64.floor(y).to_i32()
-        let b=std.f64.ceil(x).to_i32()+41*std.f64.ceil(y).to_i32()
+        let a=std.f64.floor(x).to_i32()+pitch*std.f64.floor(y).to_i32()
+        let b=std.f64.ceil(x).to_i32()+pitch*std.f64.ceil(y).to_i32()
         let c=if std.f64.abs(sun.east)>=std.f64.abs(sun.north) {y} else {x}
-        path[i]=MojaveRay{a:a,b:b,mix:c-std.f64.floor(c),climb:t*sun.up*50.0/along}
+        path[i]=MojaveRay{a:a,b:b,mix:c-std.f64.floor(c),climb:t*sun.up*step/along}
     }
 }
 
-// Reject unsupported paths. The 50 m terrain can only reduce the
+priv fn mjr_path(mut path:[MojaveRay],sun:MojaveSun) {
+    mjr_rays(mut path,sun,41,50.0)
+}
+
+// Reject unsupported paths. The finer terrain can only reduce the
 // direct beam left by the 200 m skyline. Use a margin for the two
 // surface models and for sub-cell variation within the receiving site.
 @inline
 @overflow(wrap)
-priv fn mjr_beam(z:[f64],eligible:[bool],p:u64,path:[MojaveRay])->f64 {
+fn mjr_contact(z:[f64],eligible:[bool],p:u64,path:[MojaveRay],margin:f64)->f64 {
     let h=z[p]
     let excess=0.0
     for ray in path {
@@ -148,10 +153,15 @@ priv fn mjr_beam(z:[f64],eligible:[bool],p:u64,path:[MojaveRay])->f64 {
         let b=(p.to_i32()+ray.b).to_u64()
         if !eligible[a] || !eligible[b] {break}
         let shade=ridge_lerp(z[a],z[b],ray.mix)-h-ray.climb
-        if shade>=24.0 {return 0.0}
+        if shade>=3.0*margin {return 0.0}
         if shade>excess {excess=shade}
     }
-    if excess<=8.0 {1.0} else {roof_curve((24.0-excess)/16.0)}
+    if excess<=margin {1.0} else {roof_curve((3.0*margin-excess)/(2.0*margin))}
+}
+
+@inline
+priv fn mjr_beam(z:[f64],eligible:[bool],p:u64,path:[MojaveRay])->f64 {
+    mjr_contact(z,eligible,p,path,8.0)
 }
 
 // Repeated disagreement between the regional surface and USGS bare
@@ -164,7 +174,7 @@ const MJR_DISPUTED:[i32;31]=[
     1011480,1011481,1011482,1011485,1011486,1443127,1957257,1959177,
     2394952,2394953,2396872,2494524,2496443,2519550,2519551]
 
-priv fn mjr_exclude(mut open:[bool],left:i32,top:i32) {
+fn mjr_exclude(mut open:[bool],left:i32,top:i32) {
     for cell in MJR_DISPUTED {
         let j=cell/1920-top
         if j< -1 {continue}
@@ -173,6 +183,30 @@ priv fn mjr_exclude(mut open:[bool],left:i32,top:i32) {
         if i< -1 || i>12 {continue}
         for y in std.num.max(0,j-1)..std.num.min(12,j+2) {
             for x in std.num.max(0,i-1)..std.num.min(12,i+2) {open[(y*12+x).to_u64()]=false}
+        }
+    }
+}
+
+// Both 25 m and 50 m pages replace the same MJV1 incidence beneath
+// the same distant skyline. Their local shadows must never compound.
+@overflow(wrap)
+fn mjr_reference(mut dry:[bool],mut vis:[f64],mut incidence:[f64],data:[u8],mask:[u8],
+        sun:MojaveSun,tx:i32,ty:i32) {
+    for j in 0i32..10 {
+        let y=std.num.clamp(ty*8+j-1,0,1599)
+        for i in 0i32..10 {
+            let x=std.num.clamp(tx*8+i-1,0,1919)
+            let at=mojave_cell(x,y)
+            let p=(j*10+i).to_u64()
+            let kind=data[at+2]&15
+            if kind==7 || kind==6 {continue}
+            dry[p]=true
+            let e=mojave_height(data,mojave_cell(x+1,y))-mojave_height(data,mojave_cell(x-1,y))
+            let n=mojave_height(data,mojave_cell(x,y-1))-mojave_height(data,mojave_cell(x,y+1))
+            let lit=mojave_incidence(sun,e.to_f64()*0.0025,n.to_f64()*0.0025)
+            let reach=mask[(y*1920+x).to_u64()].to_f64()/255.0
+            vis[p]=if kind==4 {reach*0.24} else {reach}
+            incidence[p]=std.f64.max(0.0,lit)*vis[p]
         }
     }
 }
@@ -191,23 +225,7 @@ priv fn mjr_light(mut codes:[u8],data:[u8],raw:[u8],mask:[u8],sky:MojaveSky,tx:i
     let dry=[false;100]
     let vis=[0.0f64;100]
     let incidence=[0.0f64;100]
-    for j in 0i32..10 {
-        let y=std.num.clamp(ty*8+j-1,0,1599)
-        for i in 0i32..10 {
-            let x=std.num.clamp(tx*8+i-1,0,1919)
-            let at=mojave_cell(x,y)
-            let p=(j*10+i).to_u64()
-            let kind=data[at+2]&15
-            if kind==7 || kind==6 {continue}
-            dry[p]=true
-            let e=mojave_height(data,mojave_cell(x+1,y))-mojave_height(data,mojave_cell(x-1,y))
-            let n=mojave_height(data,mojave_cell(x,y-1))-mojave_height(data,mojave_cell(x,y+1))
-            let lit=mojave_incidence(sun,e.to_f64()*0.0025,n.to_f64()*0.0025)
-            let reach=mask[(y*1920+x).to_u64()].to_f64()/255.0
-            vis[p]=if kind==4 {reach*0.24} else {reach}
-            incidence[p]=std.f64.max(0.0,lit)*vis[p]
-        }
-    }
+    mjr_reference(mut dry,mut vis,mut incidence,data,mask,sun,tx,ty)
     // One site beyond the tile for normals and eight up-sun for
     // shadows, crossing into the actual neighbouring elevation tiles.
     let ox=if sun.east<0.0 {8i32} else {1}
@@ -326,7 +344,8 @@ fn mojave_relief_draw(mut area:[u32],mut cache:MojaveRelief,data:[u8],mask:[u8],
             loaded+=1
         }
     }
-    if !any {return 0}
+    let power=if cache.raw.len()==MJR_WIDE_BYTES {mjf_prepare(mut cache.fine,data,mask,sky,q)} else {0i32}
+    if !any && power==0 {return 0}
     let width=right-left+1
     let rows=[128i32;5124]
     let prev= -999i32
@@ -358,6 +377,11 @@ fn mojave_relief_draw(mut area:[u32],mut cache:MojaveRelief,data:[u8],mask:[u8],
             // Multiplying by amp <= 256 stays within signed 32 bits.
             let diff=v*(256-fy)+w*fy-8388608
             let k=256+((diff*amp+4194304)>>23)
+            if power>0 {
+                let x2=sx+2*q.scale*i.to_i32()+50
+                let y2=sy+2*q.scale*j+50
+                k=mjf_mix(cache.fine.codes,x2,y2,k,power)
+            }
             if k!=256 {area[offset+i]=brighten(area[offset+i],k.to_u32())}
         }
     }

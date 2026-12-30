@@ -8,7 +8,7 @@ let loaded = false, stopped = false, startedAt;
 let layers = 0;
 // A late load uses the same read import as the base survey. Length checks
 // bound the copies. Blood validates the pack and reports accepted layers.
-async function additions({ material, reports, scans }) {
+async function additions({ material, reports, scans, fine }) {
   let accept = 0;
   const local = async (a, n) => {
     if (a instanceof Uint8Array && a.length === n) return a;
@@ -21,6 +21,13 @@ async function additions({ material, reports, scans }) {
     if (file) {
       parts.push(file);
       accept |= 1;
+    }
+  }
+  if (!(layers & 4) && fine) {
+    const file = await local(fine, 991296);
+    if (file) {
+      parts.push(file);
+      accept |= 4;
     }
   }
   if (!(layers & 2) && reports && scans) {
@@ -71,7 +78,7 @@ const imports = {
       Math.floor(ms / 86400000), ms % 86400000, east, north, scale, +route, metre,
       choice, +roads, pins.length, ...pins.flat()
     ]);
-    command[19] = state.enabled & 3;
+    command[19] = state.enabled & 7;
     command[20] = state.add;
     return 1;
   },
@@ -149,8 +156,8 @@ self.onmessage = async ({ data }) => {
       postMessage({ kind: 'ready', wide, relief: !!data.relief, network: !!data.network });
     } else if (data.kind === 'view' && loaded) {
       // Keep the command but release the local files after this frame.
-      const { material, reports, scans, ...view } = data;
-      state = { ...view, add: await additions({ material, reports, scans }) };
+      const { material, reports, scans, fine, ...view } = data;
+      state = { ...view, add: await additions({ material, reports, scans, fine }) };
       startedAt = performance.now();
       wasm.asyncify_start_rewind(stack);
       run();

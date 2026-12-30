@@ -4,6 +4,8 @@
 
 The [optional 50 m material survey](MOJAVEMATERIAL.md) adds soil and
 vegetation variation to the same slopes in the native replay.
+For narrower washes in Death Valley, compare the [25 m Black Mountains
+page](MOJAVEFINE.md) at the two closest zoom levels.
 
 ## Beyond the road corridor
 
