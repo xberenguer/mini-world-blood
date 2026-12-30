@@ -153,6 +153,54 @@ texture and shading are illustrative. The satellite cannot locate a
 cloud base or a ground shadow exactly. The surface view also accounts
 for nearby station reports, rain and mist.
 
+### Reusing the four measured columns
+
+At the [112 km storm view](https://xberenguer.github.io/mini-world-blood/earth/#view=1707170160000,35100000,-117000000,112000,1),
+adjacent rays share 94% of their regional measurement sites. The
+renderer keeps four columns for the current frame. Each ray still
+interpolates its own cover, slope and optical response. It projects
+toward the sun again and reuses that result only inside the same
+kilometre cell. A different source also invalidates the result. A new
+frame starts empty, so changing the clock or scan cannot retain an old
+shadow.
+
+These measurements cover the 5 February 2024 storm at 21:56 UTC above
+35.1° N, 117° W. Each row counts billions of CPU instructions retired
+for one Mac process, including local survey reads, all 96 regional
+records, ASCII conversion and PPM output. The two versions produced
+matching bytes. The 560 km view uses the 800 m terrain. The other
+three also have the 200 m survey available.
+
+| Camera height | Before reuse | With reuse | Reduction |
+| ---: | ---: | ---: | ---: |
+| 45 km | 9.585 | 8.445 | 11.9% |
+| 112 km | 10.600 | 9.502 | 10.4% |
+| 212 km | 11.548 | 10.497 | 9.1% |
+| 560 km | 8.589 | 8.325 | 3.1% |
+
+At 112 km both runs used about 218 MiB peak memory. With clouds off,
+instruction counts rose by 0.29% above the Strip and 0.02% over Mount
+Baldy. To repeat the middle view on macOS, use the same [Earth and
+Mojave packs](EARTHMOJAVE.md#rebuild-and-verify-the-supplement) for
+both builds and run from the public data directory.
+
+    /usr/bin/time -lp "$projector" --earth-weather 1707170160000 35100000 -117000000 112000
+
+A separate Mac test alternated the two render calls in one process.
+All 136 frame pairs matched before ASCII conversion, including a night
+scan, the boundary, a return and a clear control. Across eight cameras
+and five pairs per camera in each mode, the median change in render
+time was −8.8% held, −4.1% during gestures and −4.9% panning. Some
+individual runs were slower under concurrent load. These timings cover
+the surface computation only. They exclude file reads, conversion and
+display presentation.
+
+The [worker timing test](EARTHMOJAVE.md#work-skipped-beneath-the-visible-layer)
+matched all 138 full RGBA frames before and after this change, including
+gesture previews and returns. The storm pan at 112 km took a median
+613 ms in that run, down from 702 ms. All six public data archives
+were identical. The staged page grew by 1,556 bytes.
+
 ## Checks
 
 | UTC request | Cycle and lead | Model arrival UTC | Area-weighted global cover | Paired gzip bytes |
