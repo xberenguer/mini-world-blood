@@ -6,6 +6,20 @@
 
 ## 30 December 2026
 
+### Earth · Cloud cover and shade during a pan
+
+[Repeat the February 2024 storm test](docs/world/EARTHCLOUDS.md#reusing-the-four-measured-columns).
+The renderer now remembers up to four weather samples inside one
+frame. Each ray still uses its own sun projection. Changing a cell or
+ending the frame invalidates the relevant readings.
+
+At 112 km the native process retired 10.4% fewer instructions. In
+the browser, the median full pan fell from 702 to 613 ms. The 136
+paired source frames, 21 native pictures and 138 worker pictures
+retained the same bytes. All 34 Earth guards passed on Mac and Linux.
+Next, continue profiling full storm frames separately from clear sky
+and keep the dated archive, invalid-data and survey-edge checks.
+
 ### Earth · Spend less time drawing hidden ground
 
 [Compare identical cameras](docs/world/EARTHMOJAVE.md#work-skipped-beneath-the-visible-layer)
