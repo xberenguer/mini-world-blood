@@ -59,15 +59,29 @@ the measured positions, schedules, uncertainties and replay cameras.
   four backing sizes. The largest submission gaps were 24.7 and 27.7 ms.
   Those are valley window checks. The local road and neighborhood data
   required for a desktop promotion are still incomplete.
-* Compared a8e2b190 and 67e1765d on the public LA survey, with concurrent
-  jobs. Two rounds reversed build order at The Strand, Pier Plaza, 11th,
-  10th, AquaBus and Marina del Rey. Each build drew 864 printable frames.
-  Zoom 0.19 → 32 → 2.2 → 32, pan and hold at midday, dusk and night.
-  Median render times in ms were 192.5 → 215.9 for cold daylight,
-  108.9 → 101.6 for zoom, 98.3 → 94.9 for reversal, 105.8 → 93.9 for
-  pan and 2.2 → 2.0 for a held view. Moving frames at the 95th percentile
-  took 302.8 → 244.3 ms. Repeat under a controlled load and measure
-  interactive presentation separately. Camera changes remain too slow.
+* Timing correction. The old comparison reused the first checkout in a
+  shared Blood database. The replacement uses separate databases, three
+  distinct executable hashes and a control frame that changes when The
+  Strand enters the build. Rendered two rounds with reversed build order
+  under concurrent load on this Mac. Each build drew 1,152 printable
+  frames from eight cameras at midday, dusk and night. Each pass zoomed
+  0.19 → 32 → 2.2 → 32, panned and held. Times below are render costs.
+  Window presentation is separate.
+
+| Public LA survey | Moving median | Moving p95 | Held median |
+| --- | ---: | ---: | ---: |
+| Before The Strand, a8e2b190 | 92.39 ms | 203.21 ms | 1.47 ms |
+| The Strand, 67e1765d | 90.92 ms | 217.20 ms | 1.48 ms |
+| Skip hidden terrain, 4dd4a36e | 65.78 ms | 172.04 ms | 1.67 ms |
+
+The first two measurements do not establish a speedup. The third skips
+ground samples only where opaque water or sand covers them. Marina del Rey
+fell from 81.27 to 44.90 ms and open sea from 61.07 to 31.29 ms. Pier Plaza
+rose from 82.43 to 85.28 ms and downtown from 126.18 to 131.74 ms.
+The two rounds show different absolute costs. Keep those controls and
+profile the uncovered land and the animated Cabrillo camera separately.
+The 70 original views and 32 weather replays checked across this terrain
+change retained exactly the same pixels.
 
 Next, extend dog walks where the local rules allow them, check more of the
 county lifeguard inventory and measure the cost of a camera change by
