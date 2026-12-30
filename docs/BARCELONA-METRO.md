@@ -1,7 +1,7 @@
 # Barcelona beyond the municipal boundary
 
-Open [Barcelona.html](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-metro-20261230/Barcelona.html)
-for a place menu or [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-metro-20261230/Earth.html)
+Open [Barcelona.html](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-harbor-20261230/Barcelona.html)
+for a place menu or [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-harbor-20261230/Earth.html)
 for a continuous zoom into the city. Each download works on its own in
 a desktop browser. Drag to move and scroll to zoom. Try the B-23 beyond
 Camp Nou, then follow the coast northeast to Mataró.
@@ -161,7 +161,7 @@ file loading, display and gesture handling.
 
 ## Verification and next steps
 
-The [December 30 package](https://github.com/xberenguer/mini-world-blood/releases/tag/barcelona-metro-20261230)
+The [December 30 package](https://github.com/xberenguer/mini-world-blood/releases/tag/barcelona-harbor-20261230)
 ships the BCN3 survey and its credits separately for native use. Extract
 `barcelona-survey.zip` into a clean directory outside the repository.
 To reproduce the stills and animations, run these from the checkout.
