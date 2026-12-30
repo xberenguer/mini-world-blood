@@ -1,0 +1,120 @@
+namespace projector
+
+// Only the first block inland. Match the exact LRS1 record and
+// replace its beach end with a walk street or an access lane.
+// Two UTM points in cm from (-15000, -21000), rendered width in cm,
+// tone and flags (1 asphalt or private access, 2 keep the inland leg).
+// Way numbers belong to OpenStreetMap contributors, ODbL 1.0.
+// Widths and tones are local estimates from USDA NAIP. See HERMOSA.md.
+const HERMOSA_STREETS:[(u64,u32,u32,i32,i32,i32,i32,i32,i32,i32);25]=[
+    (212811,0x5c3544c2,0xd95,14516, -40766,17601, -40066,450,12,2), // 46145194
+    (213163,0x4b2c851c,0xb2d,32733, -96303,35738, -95250,480,12,0), // 13401099
+    (213174,0x472dc50d,0xb7b,29852, -88111,32985, -87440,500,0,1), // 13389059
+    (213190,0x4b2f0501,0xbd5,26982, -80217,30091, -79568,450,12,2), // 13319902
+    (213201,0x48b054f1,0xc29,24184, -72444,27286, -71819,480,12,2), // 13333745
+    (213216,0x3d3164e4,0xc61,21302, -64683,24414, -64058,450,12,0), // 13391126
+    (213250,0x5b32bcd9,0xced,19053, -56742,22126, -56059,480,12,2), // 13443208
+    (213261,0x433404ce,0xd15,16760, -48708,19888, -48020,480,12,2), // 13465271
+    (213295,0x3ef664b7,0xdb5,12229, -32868,15369, -32181,450,12,2), // 13390557
+    (213304,0x3cb7b4ac,0xe09,10088, -25025,13175, -24347,560,0,3), // 13331554
+    (213321,0x2cb8f4a1,0xe49,7758, -16750,11136, -16086,500,0,1), // 13389736
+    (213358,0x263b9c88,0xee9,3062,294,6171,889,420, -4,0), // 1468883354
+    (213373,0x23bcdc7e,0xf3d,860,8026,4078,8680,480,5,0), // 13427110
+    (213388,0x20be1472,0xf8d, -1291,15869,1720,16604,500,0,1), // 13287369
+    (248502,0x2fc0dc66,0x5d, -3671,23920, -842,24518,450,12,2), // 1469610307
+    (248523,0x2d421c5c,0xa9, -5968,31892, -2715,32517,480,12,2), // 13405714
+    (248538,0x29835450,0xf9, -8079,39805, -5041,40437,450,12,2), // 13426433
+    (248554,0x15848446,0x127, -10375,47745, -7469,48348,480,12,0), // 13286673
+    (248588,0x1f85d43a,0x189, -12861,55553, -9606,56300,480,12,2), // 13414060
+    (248626,0xc88441e,0x21d, -18251,71263, -15089,72391,350, -10,2), // 854384279
+    (248655,0x7898410,0x26d, -21023,79229, -18136,80481,480,12,0), // 13423017
+    (248675,0x40ab402,0x2b9, -24026,86933, -21390,88028,480,12,0), // 13314196
+    (248695,0x30be3f2,0x30d, -27205,94515, -23191,96314,350,12,2), // 13377703
+    (248713,0xfd4d13e2,0x354, -30475,102162, -26909,103576,300,12,2), // 13428377
+    (248809,0xe9d2fb91,0x4d4, -46583,140098, -43902,141281,250, -12,2) // 13387775
+]
+
+@inline
+priv fn hermosa_local(x:i32,y:i32)->MapPin {
+    MapPin{x: -15000.0+0.01*x.to_f64(),y: -21000.0+0.01*y.to_f64()}
+}
+
+priv fn hermosa_first(mut a:MapPin,v:LaView,j:u64,tile:u64,tier:u64,low:u32,high:u32)->bool {
+    if tile!=268 && tile!=300 || tier<4 || v.zoom>48.0 {return false}
+    if hermosa_gap(j,tile,tier,low,high) {return true}
+    if tier!=(if j==212811 {4u64} else {5}) || (tile==268)!=(j<220000) {return false}
+    if j<212811 || j>248809 {return false}
+    let left=0u64
+    let right=HERMOSA_STREETS.len()
+    while left<right {
+        let k=(left+right)/2
+        let rec=HERMOSA_STREETS[k]
+        if j<rec.0 {right=k;continue}
+        if j>rec.0 {left=k+1;continue}
+        if low!=rec.1 || high!=rec.2 {return false}
+        if rec.9&2==0 {return true}
+        let b=hermosa_local(rec.5,rec.6)
+        a=la_xy(v,b.x,b.y,0.0)
+        return false
+    }
+    false
+}
+
+priv fn hermosa_access_panel(mut g:[u32],d:[u16],v:LaView,l:BasinLight,
+        p:MapPin,q:MapPin,width:f64,ink:u32,power:i32,joints:bool) {
+    let de=q.x-p.x
+    let dn=q.y-p.y
+    let len=std.f64.sqrt(de*de+dn*dn)
+    let r=PortAxis{e:p.x,n:p.y,de:de/len,dn:dn/len,length:len,ident:0,width:width,start:0,tag:0}
+    let half=width*0.5
+    let a=portyard_xy(v,r, -0.1, -half,0.0)
+    let b=portyard_xy(v,r, -0.1,half,0.0)
+    let c=portyard_xy(v,r,len+0.1,half,0.0)
+    let e=portyard_xy(v,r,len+0.1, -half,0.0)
+    let curb=sun_pixel(0xb2a493,0x191823,l.sky)
+    let cut=sun_pixel(0x5b5a57,0x0d0f15,l.sky)
+    la_plane(mut g,d,a,b,c,e,ink,power)
+    let details=(power.to_f64()*roof_curve((v.zoom-0.64)/2.7)).to_i32()
+    if details<=0 {return}
+    for side in [ -1.0f64,1.0] {
+        let y=half*side
+        la_brush(mut g,d,v,portyard_xy(v,r,0.0,y,0.0),portyard_xy(v,r,len,y,0.0),
+            v.zoom*0.114,curb,details*3/4,false)
+        let groove=y-0.21*side
+        la_brush(mut g,d,v,portyard_xy(v,r,0.0,groove,0.0),portyard_xy(v,r,len,groove,0.0),
+            v.zoom*0.017,cut,details/2,false)
+    }
+    if !joints {return}
+    let x=4.4f64
+    while x<len-0.35 {
+        la_brush(mut g,d,v,portyard_xy(v,r,x, -half,0.0),portyard_xy(v,r,x,half,0.0),
+            v.zoom*0.012,cut,details/3,false)
+        x+=3.2
+    }
+}
+
+priv fn hermosa_approaches(mut g:[u32],d:[u16],v:LaView,l:BasinLight,wet:u32) {
+    let paving=sun_pixel(twilight(0x5b5554,0xb6afa6,wet),0x171820,l.sky)
+    let access=sun_pixel(twilight(0x504e52,0x817c78,wet),0x151620,l.sky)
+    let margin=19.0*v.zoom+4.0
+    for rec in HERMOSA_STREETS {
+        let p=hermosa_local(rec.3,rec.4)
+        if !grand_in(la_xy(v,p.x,p.y,0.0),margin) {continue}
+        let q=hermosa_local(rec.5,rec.6)
+        let width=rec.7.to_f64()*0.01
+        let seam=rec.9&1==0
+        let ink=if seam {tint(paving,rec.8/2)} else {access}
+        let start=if rec.0==212811 {0.089f64} else {0.21}
+        let power=(240.0*roof_curve((v.zoom-start)/0.48)).to_i32()
+        if power<=0 {continue}
+        if rec.0==213358 {
+            // 13th St bends between the bike shop and the pedestrian path.
+            for b in [hermosa_local(5265,910),hermosa_local(5602,947),hermosa_local(5891,933),q] {
+                hermosa_access_panel(mut g,d,v,l,p,b,width,ink,power,true)
+                p=b
+            }
+        } else {
+            hermosa_access_panel(mut g,d,v,l,p,q,width,ink,power,seam)
+        }
+    }
+}
