@@ -56,6 +56,18 @@ async function start(supplement) {
 
 // Exact RGB hashes from --earth-view or --earth-weather at game resolution.
 const shots = {
+  northEdge:[1798480800000,36415000,-117000000,102000,
+    '9abce0b903b073287df6e0e7abe4492cecffd41fbccae80cbbf003a07bececa3',
+    'd912146972a7af62882c798c44b431bfdd97be4f0b10c6f55f66fa6c64d78979'],
+  southEdge:[1798480800000,33550000,-117000000,102000,
+    '185a3b6316b7d4a177a1190c808e8b097c5d5ee6105b3d365cc818663f2c40df',
+    'c7d068a1d87f3cdd136b085b48e8535d40b2404a547a91305344dc5391c22cc0'],
+  eastEdge:[1798480800000,35000000,-114765000,102000,
+    '2d8896265137f04731f865989a2d58e5e39c051ee2afad40a64b5e0347fc7c27',
+    'c2e8b1a75da591126a777f7a13bebedeaa7ef8207ac75cb15f8be2d09d3fc523'],
+  westEdge:[1798480800000,35000000,-118970000,102000,
+    '64f41a506e59ba37208ac64b11f5661fdac2b8ed2e34fd1f8c35d5d54f4d03ae',
+    '81135af195cda65b22e198c47ef748e82a4e9cc07f1e922a403e77376854d4ff'],
   granite:[1798480800000,34946805,-115756368,28500,
     '6fb87fc33f495dc413df89cbc60f4bf9ff43740f3c12d87b105cab0716558cf6',
     'ddcb244460566a3f46329ce70985db9fa0311acc64e3c0dfdc96ee97aab1e357'],
@@ -137,7 +149,43 @@ async function check(name,fine=true,draft=false,repeat=false) {
   console.log(name,f.detail,draft?'gesture':'settled',Math.round(f.elapsed)+'ms');
   return f.detail;
 }
+// Explicit local timing run. Keep the comparison hashes outside the
+// render timer. A changed byte anywhere, including during a gesture,
+// is a regression for work intended only to reduce rendering cost.
+async function measure(camera,spacing) {
+  assert(['vegas','baldy','storm'].includes(camera));
+  assert(['800','200'].includes(spacing));
+  const [ms,lat,origin,alt]=shots[camera];
+  const wet=camera==='storm';
+  if (wet) assert(weather,'assemble with --weather to measure storm');
+  const fine=spacing==='200';
+  const startTime=performance.now();
+  await start(fine ? detail : null);
+  console.log('start',(performance.now()-startTime).toFixed(2));
+  let anchor;
+  const expected=fine ? 'ready' : 'local';
+  for (const kind of ['cold','held','drag','pan','return']) {
+    const draft=kind==='drag';
+    const count=kind==='cold' || kind==='return' ? 1 : 7;
+    for (let i=0;i<count;i++) {
+      const lon=origin+(draft || kind==='pan' ? 4000*(i+1) : 0);
+      const commands=[[1,lat,lon,alt,0,0]];
+      const t=performance.now();
+      const f=await ask({kind:'view',ms,commands,weather:wet,draft},'frame');
+      const elapsed=performance.now()-t;
+      assert.deepEqual([f.ms,f.lat,f.lon,f.alt,f.draft,f.weather],[ms,lat,lon,alt,draft,+wet]);
+      assert.equal(f.detail,expected);
+      const sha=crypto.createHash('sha256').update(f.bytes).digest('hex');
+      if (kind==='cold') anchor=sha;
+      if (kind==='held' || kind==='return') assert.equal(sha,anchor);
+      console.log(kind,f.elapsed.toFixed(2),elapsed.toFixed(2));
+      console.log('rgba',kind,i,sha);
+      if (i===0) assert(ascii(f.bytes)>1000);
+    }
+  }
+}
 (async()=>{
+  if (process.argv[3]==='--measure') return measure(process.argv[4],process.argv[5]);
   assert.equal(await start(detail),'pending');
   assert.equal(await check('ocean'),'pending');
   assert.equal(requests,0);
@@ -145,6 +193,7 @@ async function check(name,fine=true,draft=false,repeat=false) {
   assert.equal(await check('baldy',true,false,true),'ready');
   await check('baldy',true,false,true);
   for (const name of ['granite','close','mead','quiet','vegas','middle','limit','granite']) await check(name);
+  for (const name of ['northEdge','southEdge','eastEdge','westEdge']) await check(name);
   // Frozen UTC. Zoom both ways, revisit the Strip after two light
   // transitions and pan to the LA coast without changing the transfer.
   for (const name of ['nightWide','nightMid','vegas','nightClose','nightMid','nightWide',
@@ -161,6 +210,7 @@ async function check(name,fine=true,draft=false,repeat=false) {
   assert.equal(await check('baldy',false),'missing');
   assert.equal(await check('vegas',false),'missing');
   for (const name of ['nightWide','nightMid','nightClose','dusk','noon','vegas']) await check(name,false);
+  for (const name of ['northEdge','southEdge','eastEdge','westEdge']) await check(name,false);
   if (weather) await check('nightCloud',false);
   assert.equal(requests,2*Number(!!detail.href));
   assert.equal(await start({...detail,digest:'0'.repeat(64)}),'local');

@@ -107,26 +107,60 @@ checked the reverse zoom. With clouds on, the layer selected for
 22 February 2023 at 05:46 UTC gave the same RGB bytes from the eight
 comparison records and the full hourly archive on macOS.
 
-| Camera condition | 800 m | 200 m |
-| --- | ---: | ---: |
-| Native cold frame with local reads | 318 ms | 313 ms |
-| Native warm gesture | 18.5 ms | 16.9 ms |
-| Native warm settled pan | 268 ms | 245 ms |
-| Worker cold frame after startup | 311 ms | 431 ms |
-| Worker warm gesture | 22.3 ms | 22.3 ms |
-| Worker warm settled pan | 259 ms | 277 ms |
+### Work skipped beneath the visible layer
 
-These are local measurements of the 98 km cloud-free night camera
-before further performance work. Cold values are medians of three
-processes. Warm values cover 21 frames per mode, panning east in
-0.004° steps at fixed UTC. Gesture previews sample every fourth ray
-in each dimension. The settled view samples every ray. Both produce
-the normal printable grid. Native timings include conversion and omit
-PPM output. The Node worker used local compressed inputs with the
-extra layer fetched on approach. Its first frame includes the extra
-decode and verification where applicable. Network time, browser
-compositing and the initial viewer load are outside the worker
-measurements. A settled frame can take a quarter second on this setup.
+At full coverage the renderer can use the 200 m surface directly. The
+800 m survey still sets the shoreline and urban fades near the edges.
+Where the 800 m layer has a gap, its dry terrain still falls back to
+the global colour. Terrain and local weather share one UTM projection
+per ray. A complete set of four satellite samples replaces the cloud
+model at that point. The cloud, eclipse and ASCII passes retain their order.
+
+These timings compare the same 200 m views before and after this change
+in milliseconds. The night camera is the Strip at 98 km, daylight is
+Mount Baldy at 86 km, and the [storm camera](https://xberenguer.github.io/mini-world-blood/earth/#view=1707170160000,35100000,-117000000,112000,1)
+is at 112 km on 5 February 2024 at 21:56 UTC.
+
+| Viewer and camera | Cold | Held | Gesture | Settled pan |
+| --- | ---: | ---: | ---: | ---: |
+| Native, night | 513 → 545 | 439 → 332 | 24.7 → 20.0 | 454 → 295 |
+| Native, daylight | 448 → 352 | 335 → 212 | 25.7 → 17.4 | 343 → 219 |
+| Native, storm | 2048 → 1061 | 844 → 911 | 52.4 → 64.3 | 858 → 989 |
+| Worker, night | 435 → 383 | 275 → 220 | 26.5 → 19.5 | 318 → 221 |
+| Worker, daylight | 417 → 331 | 240 → 154 | 23.1 → 17.2 | 245 → 156 |
+| Worker, storm | 1231 → 927 | 883 → 698 | 63.5 → 52.1 | 876 → 702 |
+
+The native Earth test paired three process starts per revision,
+reversing the order on the middle run. Its cold column gives the median
+including local reads and ASCII conversion, excluding PPM output.
+The worker test used one local Node process per revision and camera.
+Its cold value starts after worker startup and includes the first
+supplement request and decode. Each process measured seven frames per
+warm condition. Warm columns give medians. A held test explicitly asks for
+another frame at the same UTC. The page can stay idle between requests.
+
+Pans move east in 0.004° steps. Gestures use the existing 4 × 4 preview
+sampling and the full printable grid. A settled frame samples every ray.
+These measurements on a shared Mac exclude network and screen presentation.
+They apply to the Earth viewer. The desktop city camera has a separate
+renderer. Other builds ran during these measurements. Individual trials
+varied widely, particularly the 800 m control. The worker improved on all three
+200 m cameras. The native storm took longer on warm frames in this run
+and native cold night startup also varied. Cloudy frames still take much
+longer to draw than clear ones.
+
+On macOS, all 113 full PPM checks matched the earlier renderer. The
+cases include all four edges, the date line, both poles and an eclipse.
+The worker comparison matched all 138 full RGBA frames, including
+gestures and returns, with and without the supplement. To repeat a worker
+sequence, run the following on each page built with weather and detail.
+Use `vegas`, `baldy` or `storm` and select either 200 or 800.
+
+    node tests/earth-detail.cjs "$out/Earth200.html" --measure storm 200
+
+The first number after each frame label is the worker time in milliseconds.
+The second includes any local file retrieval and is the one used above.
+Compare the `rgba` lines between builds for exact change detection.
 
 ## Rebuild and verify the supplement
 
@@ -158,8 +192,8 @@ survey and lighting cache together need about 23.4 MiB before temporary
 transfer buffers. The worker lights only nearby 32 × 32 tiles, reuses
 them while panning and invalidates them when UTC changes.
 
-The 29 Earth guards passed on macOS and Linux. Including the five
-web camera tests, the Mac camera check passed all 34. The two full
+The 32 Earth guards passed on macOS and Linux. Including the five
+web camera tests, the Mac camera check passed all 37. The two full
 2560 × 1664 PPM images matched byte for byte on those systems and
 after reconstructing RGB from the WebAssembly worker. The headless
 browser test covered the close camera, a denied transfer, recovery

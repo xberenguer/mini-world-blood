@@ -43,27 +43,30 @@ fn earth_cloud_grid(f:EarthCloudFrame,p:EarthHit,models:[u8],masks:[u8])->EarthC
     x=(x%1440+1440)%1440
     let next=(x+1)%1440
     let row=std.num.min(y+1,720)
-    let result=EarthCloud{}
-    if f.model>0 {
-        let j=f.model+y.to_u64()*1440
-        let k=f.model+row.to_u64()*1440
-        let nw=models[j+x.to_u64()].to_f64()*0.01
-        let ne=models[j+next.to_u64()].to_f64()*0.01
-        let sw=models[k+x.to_u64()].to_f64()*0.01
-        let se=models[k+next.to_u64()].to_f64()*0.01
-        result=earth_cover_square(nw,ne,sw,se,a,b,p)
+    // A complete satellite square replaces the model sample. Defer
+    // the four model reads until the swath is absent or incomplete.
+    let nw= -1.0
+    let ne= -1.0
+    let sw= -1.0
+    let se= -1.0
+    if f.mask!=0 && y>=144 && y<303 && (x<364 || x>=1419) {
+        nw=earth_mask_node(masks,f.mask,x,y)
+        ne=earth_mask_node(masks,f.mask,next,y)
+        sw=earth_mask_node(masks,f.mask,x,row)
+        se=earth_mask_node(masks,f.mask,next,row)
+        if nw>=0.0 && ne>=0.0 && sw>=0.0 && se>=0.0 {
+            return earth_cover_square(nw,ne,sw,se,a,b,p)
+        }
     }
-    if f.mask==0 || y<144 || y>=303 || (x>=364 && x<1419) {return result}
-    let nw=earth_mask_node(masks,f.mask,x,y)
-    let ne=earth_mask_node(masks,f.mask,next,y)
-    let sw=earth_mask_node(masks,f.mask,x,row)
-    let se=earth_mask_node(masks,f.mask,next,row)
-    if nw>=0.0 && ne>=0.0 && sw>=0.0 && se>=0.0 {
-        return earth_cover_square(nw,ne,sw,se,a,b,p)
-    }
+    if f.model==0 {return EarthCloud{}}
+    let j=f.model+y.to_u64()*1440
+    let k=f.model+row.to_u64()*1440
+    let result=earth_cover_square(models[j+x.to_u64()].to_f64()*0.01,
+        models[j+next.to_u64()].to_f64()*0.01,models[k+x.to_u64()].to_f64()*0.01,
+        models[k+next.to_u64()].to_f64()*0.01,a,b,p)
     // The swath ends along a curve. Smoothly hand back to the model over
     // the last cell without interpreting missing observations as clear.
-    if result.cover<0.0 || (nw<0.0 && ne<0.0 && sw<0.0 && se<0.0) {return result}
+    if nw<0.0 && ne<0.0 && sw<0.0 && se<0.0 {return result}
     let base=result.cover
     earth_cover_square(if nw<0.0 {base} else {nw},if ne<0.0 {base} else {ne},
         if sw<0.0 {base} else {sw},if se<0.0 {base} else {se},a,b,p)
@@ -136,9 +139,27 @@ priv fn earth_signed_mix(g:RegionCloudSquare,a:f64,b:f64,c:f64,d:f64)->f64 {
     ridge_lerp(ridge_lerp(a,b,g.u),ridge_lerp(c,d,g.u),g.v)
 }
 
-fn earth_local_cloud(f:EarthCloudFrame,p:EarthHit,base:EarthCloud,scans:[u8])->EarthCloud {
-    if f.scan.mask&4==0 || p.lat<33.50 || p.lat>36.5 || p.lon< -119.1 || p.lon> -114.7 {return base}
+// The ground and local weather use the same UTM grid. A zero
+// easting is outside both surveys and needs no projection.
+@derive(Copy)
+struct EarthSite {e:f64=0.0,n:f64=0.0,angle:f64=0.0}
+
+@inline
+fn earth_site(p:EarthHit)->EarthSite {
+    if p.lat<33.4 || p.lat>36.6 || p.lon< -119.2 || p.lon> -114.6 {return EarthSite{}}
     let (e,n,angle)=earth_weather_utm(p.lat,p.lon)
+    EarthSite{e:e,n:n,angle:angle}
+}
+
+fn earth_local_cloud(f:EarthCloudFrame,p:EarthHit,base:EarthCloud,scans:[u8])->EarthCloud {
+    earth_site_cloud(f,p,base,scans,earth_site(p))
+}
+
+fn earth_site_cloud(f:EarthCloudFrame,p:EarthHit,base:EarthCloud,scans:[u8],site:EarthSite)->EarthCloud {
+    if f.scan.mask&4==0 || p.lat<33.50 || p.lat>36.5 || p.lon< -119.1 || p.lon> -114.7 {return base}
+    let e=site.e
+    let n=site.n
+    let angle=site.angle
     let scan=f.scan
     scan.mask=scan.mask&28
     let q=region_echo(scans,scan,e,n)

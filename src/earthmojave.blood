@@ -172,6 +172,14 @@ priv fn earth_mojave_color(plane:[u32],i:u64,a:u32,b:u32)->u32 {
         earth_mojave_row(plane[i+480],plane[i+481],a),b)
 }
 
+// Shared lighting and zoom values for the entire frame. "base" is
+// used by callers that already shaded the global ground at this ray.
+@derive(Copy)
+struct EarthTerrain {
+    phase:MojavePhase=MojavePhase{},air:f64=0.0,near:u32=0
+    weight:f64=0.0,spread:f64=0.0,mix:f64=0.0,base:u32=0
+}
+
 // Colour the regional ground before any cloud, shadow or glyph. The
 // field is north-up in local UTM, matching the observations. Blend into
 // the global atlas on all four sides, never extend a sample beyond it.
@@ -181,27 +189,44 @@ fn earth_mojave_local(plane:[u32],p:EarthHit,base:u32,weight:f64,spread:f64)->u3
 
 fn earth_mojave_detail(plane:[u32],p:EarthHit,base:u32,weight:f64,spread:f64,
         fine:[u32],mix:f64,near:u32)->u32 {
-    if weight<=0.0 || plane.len()!=EARTH_MOJAVE_WORDS ||
-            p.lat<33.4 || p.lat>36.6 || p.lon< -119.2 || p.lon> -114.6 {return base}
-    let (e,n,angle)=earth_weather_utm(p.lat,p.lon)
+    let t=EarthTerrain{weight:weight,spread:spread,mix:mix,near:near,base:base}
+    earth_mojave_resolve(plane,p,earth_site(p),fine,[],t)
+}
+
+// Use the same global lighting at the boundary and in gaps. A caller
+// with a pre-lit background supplies that colour instead of EAR1.
+@inline
+priv fn earth_underlay(data:[u8],p:EarthHit,t:EarthTerrain)->u32 {
+    if data.len()==EARTH_FILE {earth_survey_light(data,[],p,t.phase,t.air,false,t.near)}
+    else {t.base}
+}
+
+fn earth_mojave_resolve(plane:[u32],p:EarthHit,site:EarthSite,fine:[u32],data:[u8],t:EarthTerrain)->u32 {
+    let weight=t.weight
+    let mix=t.mix
+    if weight<=0.0 || plane.len()!=EARTH_MOJAVE_WORDS || site.e==0.0 {
+        return earth_underlay(data,p,t)
+    }
+    let e=site.e
+    let n=site.n
     let de=std.f64.min(e-320000.0,704000.0-e)
     let dn=std.f64.min(n-3712000.0,4032000.0-n)
-    if de<=0.0 || dn<=0.0 {return base}
+    if de<=0.0 || dn<=0.0 {return earth_underlay(data,p,t)}
     let u=(e-320000.0)/800.0
     let v=(4032000.0-n)/800.0
     // The complete, unfaded 200 m interior needs no coarser colour.
-    if mix>=1.0 && fine.len()==EARTH_DETAIL_CELLS && de>=52000.0 && dn>=52000.0 && weight>=1.0 {
+    let full=mix>=1.0 && fine.len()==EARTH_DETAIL_CELLS
+    let radius=if p.sun.up<= -0.12 {29600.0} else {52000.0}
+    if full && de>=radius && dn>=radius && weight>=1.0 {
         return earth_detail_color(fine,u,v)
     }
     let x=std.num.min(std.f64.max(0.0,u-0.5).to_u64(),478u64)
     let y=std.num.min(std.f64.max(0.0,v-0.5).to_u64(),398u64)
-    let a=(desert_fraction(u-0.5-x.to_f64())*256.0+0.5).to_u32()
-    let b=(desert_fraction(v-0.5-y.to_f64())*256.0+0.5).to_u32()
     let i=y*480+x
     let stride=EARTH_MOJAVE_CELLS
     let m=i+3*stride
-    let color=earth_night_sample(plane,i,a,b,near)
-    if color==0 {color=base}
+    let water=0u32
+    let built=0u32
     // Fade broad regional tones over several global sites. Retain the
     // narrower urban and water edges closer to the surveyed perimeter.
     let fade=roof_curve(de/52000.0)*roof_curve(dn/52000.0)
@@ -210,6 +235,7 @@ fn earth_mojave_detail(plane:[u32],p:EarthHit,base:u32,weight:f64,spread:f64,
         fade=ridge_lerp(fade,night,roof_curve(-p.sun.up/0.12))
     }
     if plane[m]|plane[m+1]|plane[m+480]|plane[m+481]!=0 {
+        let spread=t.spread
         let px=4.0*u-0.5
         let py=4.0*v-0.5
         let left=std.f64.max(0.0,px-spread)
@@ -221,17 +247,13 @@ fn earth_mojave_detail(plane:[u32],p:EarthHit,base:u32,weight:f64,spread:f64,
             else if same==0xffff0000 {16384u32<<16}
             else {earth_mojave_tap(plane,left,top)+earth_mojave_tap(plane,right,top)+
                 earth_mojave_tap(plane,left,bottom)+earth_mojave_tap(plane,right,bottom)}
-        let water=counts&65535
-        let built=counts>>16
+        water=counts&65535
+        built=counts>>16
         if built>0 {
-            let city=earth_night_sample(plane,i+stride,a,b,near)
-            color=twilight(city,color,(built*256)/(16384-water))
             let town=roof_curve(de/29000.0)*roof_curve(dn/29000.0)
             fade=ridge_lerp(fade,town,built.to_f64()/16384.0)
         }
         if water>0 {
-            let sea=earth_night_sample(plane,i+2*stride,a,b,near)
-            color=twilight(sea,color,(water+32)/64)
             // Lake Mead approaches the eastern rim. Keep narrow measured
             // shoreline features for longer there than broad soil tones.
             let reach=ridge_lerp(26000.0,4800.0,roof_curve((e-675000.0)/10000.0))
@@ -239,8 +261,33 @@ fn earth_mojave_detail(plane:[u32],p:EarthHit,base:u32,weight:f64,spread:f64,
             fade=ridge_lerp(fade,shore,water.to_f64()/16384.0)
         }
     }
+    // Resolve coverage at exactly the same precision as earth_tint.
+    // Even within a fully covered tile the dry colour may be missing.
+    // In that case EAR1 is still visible beneath a partial city or lake.
+    let alpha=(std.f64.clamp(weight*fade,0.0,1.0)*256.0+0.5).to_u32()
+    if alpha==0 {return earth_underlay(data,p,t)}
+    if full {
+        let color=earth_detail_color(fine,u,v)
+        if alpha==256 {return color}
+        return twilight(color,earth_underlay(data,p,t),alpha)
+    }
+    let a=(desert_fraction(u-0.5-x.to_f64())*256.0+0.5).to_u32()
+    let b=(desert_fraction(v-0.5-y.to_f64())*256.0+0.5).to_u32()
+    let near=t.near
+    let dry=water+built<16384
+    let color=if dry {earth_night_sample(plane,i,a,b,near)} else {0u32}
+    let back=if alpha<256 || (dry && color==0) {earth_underlay(data,p,t)} else {0u32}
+    if color==0 {color=back}
+    if built>0 {
+        let city=earth_night_sample(plane,i+stride,a,b,near)
+        color=twilight(city,color,(built*256)/(16384-water))
+    }
+    if water>0 {
+        let sea=earth_night_sample(plane,i+2*stride,a,b,near)
+        color=twilight(sea,color,(water+32)/64)
+    }
     if mix>0.0 && fine.len()==EARTH_DETAIL_CELLS {
         color=earth_tint(color,earth_detail_color(fine,u,v),mix)
     }
-    earth_tint(base,color,weight*fade)
+    if alpha==256 {color} else {twilight(color,back,alpha)}
 }
