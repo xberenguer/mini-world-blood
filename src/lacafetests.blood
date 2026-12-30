@@ -1,0 +1,141 @@
+namespace projector
+
+test "LA Beach all restaurant outlines close and the two roof aisles stay inside their envelopes" {
+    let at=0u64
+    let k=0u64
+    let roofs=0i32
+    let decks=0i32
+    assert CAFE_SITES.len()==16 && CAFE_RGB.len()==16
+    for id in 0u64..CAFE_SITES.len() {
+        let c=cafe_facade(id)
+        assert c.first==at && c.cap==k && c.count>=3 && c.count<=48
+        assert c.top>=3.0 && c.top<12.0 && c.edge.length>6.5 && c.edge.length<31.0
+        for f in k..k+c.count-2 {
+            let (a,b,h)=CAFE_FACES[f]
+            assert a<b && b<h && h.to_u64()<c.count
+        }
+        for w in 0i32..7 {
+            let (start,finish)=cafe_hours(id,w)
+            assert (start==0 && finish==0) || (start>=480 && start<finish && finish<=1500)
+        }
+        at+=c.count
+        k+=c.count-2
+        if c.patio==0.0 {continue}
+        let a=cafe_deck(c)
+        assert a.places>=1 && a.half/a.places.to_f64()>1.5
+        assert std.f64.abs(a.aisle-a.table)>0.89
+        if c.patio<0.0 {
+            roofs+=1
+            assert a.floor==c.top && a.aisle>c.patio && a.table<0.0
+        } else {
+            decks+=1
+            assert a.floor==0.0 && a.aisle>0.0 && a.table<c.patio
+        }
+    }
+    assert at==CAFE_POINTS.len() && k==CAFE_FACES.len()
+    assert roofs==2 && decks==10
+}
+
+test "LA Beach seafront service respects posted days, midnight, kitchen and roof starts" {
+    let t=VegasTime{month:7,day:18,year:2026,hour:13,weekday:6,sun_up:850000}
+    let a=RegionAir{}
+    assert cafe_shift(6,t,a).shade==256
+    assert cafe_shift(0,t,a).inside==256 && cafe_shift(0,t,a).patio==0
+    t.hour=16
+    t.minute=20
+    assert cafe_shift(0,t,a).patio==256 && cafe_shift(6,t,a).inside==0
+    t.hour=21
+    assert cafe_shift(13,t,a).kitchen
+    t.minute=50
+    assert cafe_shift(13,t,a).inside==256 && !cafe_shift(13,t,a).kitchen
+    t.hour=0
+    t.minute=20
+    assert cafe_shift(7,t,a).inside==256
+    t.weekday=0
+    assert cafe_shift(7,t,a).inside==256
+    t.hour=1
+    assert cafe_shift(7,t,a).inside==0
+    t.hour=0
+    t.weekday=5
+    assert cafe_shift(7,t,a).inside==0
+    t.hour=13
+    t.weekday=1
+    assert cafe_shift(1,t,a).inside==0 && cafe_shift(8,t,a).inside==0
+    assert cafe_shift(9,t,a).inside==256 && cafe_shift(14,t,a).inside==0
+    t.month=11
+    t.day=26
+    t.weekday=4
+    assert cafe_shift(15,t,a).inside==0
+}
+
+test "LA Beach seafront demand responds to season, wet sand, rain, gusts and table turnover" {
+    let t=VegasTime{month:7,day:18,year:2026,hour:13,weekday:6,sun_up:850000}
+    let a=RegionAir{}
+    let lunch=cafe_shift(6,t,a)
+    t.month=1
+    assert cafe_shift(6,t,a).activity<lunch.activity
+    t.month=7
+    t.weekday=1
+    assert cafe_shift(6,t,a).activity<lunch.activity
+    a.surface=180
+    assert cafe_shift(6,t,a).patio<lunch.patio
+    a.sky.rain=true
+    assert cafe_shift(6,t,a).patio==0 && cafe_shift(6,t,a).inside==256
+    a.sky.rain=false
+    a.east=14.0
+    assert cafe_shift(6,t,a).shade==0 && cafe_shift(6,t,a).patio==0
+    let full=0i32
+    let empty=0i32
+    for minute in 0..120 {
+        let busy=cafe_seated(lunch,1784406300000+minute.to_i64()*60000,7)
+        if busy==256 {full+=1}
+        if busy==0 {empty+=1}
+    }
+    assert full>40 && empty>3
+}
+
+test "LA Beach restaurant staff walk within the aisle without jumping between tables" {
+    for id in 0u64..CAFE_SITES.len() {
+        let c=cafe_facade(id)
+        if c.patio==0.0 {continue}
+        let a=cafe_deck(c)
+        let x=0.0f64
+        for i in 0..1000 {
+            let (y,step)=cafe_runner(1784406300000+i.to_i64()*100,c,a)
+            assert std.f64.abs(y)<a.half && std.f64.abs(step)<=1.0
+            if i>0 {assert std.f64.abs(y-x)<0.121}
+            x=y
+        }
+    }
+}
+
+test "LA Beach patio animation survives final ASCII, protects taller blocks and rewinds" {
+    let at=1784406300000i64
+    let v=LaView{zoom:32.0,east: -24976.9,north: -2999.9}
+    let l=basin_light(la_date(at),Conditions{})
+    let base=0xc4a890u32
+    let a=Vec.filled(1280*832,base)
+    let b=Vec.filled(a.len(),base)
+    let d=Vec.filled(a.len(),0u16)
+    for i in 0u64..a.len() {
+        if i%13==0 {d[i]=201}
+    }
+    la_waterfront_food(mut a,d,v,l,at,RegionAir{})
+    la_waterfront_food(mut b,d,v,l,at+1250,RegionAir{})
+    let moved=0i32
+    for i in 0u64..a.len() {
+        if a[i]!=b[i] {moved+=1}
+        if d[i]!=0 {assert a[i]==base && b[i]==base}
+    }
+    assert moved>20
+    let keys=Vec.filled(patch_cells(),0u64)
+    let pixels=Vec.filled(2560*1664,0u32)
+    assert convert(mut pixels,a,mut keys)>0 && ascii_frame(pixels)
+    assert convert(mut pixels,b,mut keys)>2 && ascii_frame(pixels)
+    for i in 0u64..a.len() {b[i]=base}
+    la_waterfront_food(mut b,d,v,l,at,RegionAir{})
+    for i in 0u64..a.len() {assert a[i]==b[i]}
+    for i in 0u64..a.len() {b[i]=base}
+    la_waterfront_food(mut b,d,LaView{zoom:0.3,east:v.east,north:v.north},l,at,RegionAir{})
+    for pixel in b {assert pixel==base}
+}

@@ -1,0 +1,192 @@
+namespace projector
+
+@derive(Copy)
+struct CafeDeck {
+    half:f64,depth:f64,floor:f64,table:f64,aisle:f64,places:i32
+}
+
+priv fn cafe_deck(c:CafeFacade)->CafeDeck {
+    let half=c.edge.length*0.40
+    let roof=c.patio<0.0
+    let depth=std.f64.abs(c.patio)
+    let table=if roof { -1.52} else {depth-1.02}
+    let aisle=if roof {1.12-depth} else {0.72}
+    CafeDeck{half:half,depth:depth,floor:if roof {c.top} else {0.0},table:table,aisle:aisle,
+        places:std.num.max(1,(half*2.0/3.16).to_i32())}
+}
+
+// Activity is deterministic across timer seeks. Stays and empty
+// intervals vary by table and time, with no resampling per frame.
+priv fn cafe_seated(s:CafeShift,ms:i64,key:i32)->i32 {
+    if s.patio<=0 {return 0}
+    let period=1451000+(key*77197%2029000)
+    let offset=key*263717%period
+    let age=((ms+offset.to_i64())%period.to_i64()).to_i32()
+    let until=(period.to_f64()*(0.19+0.74*s.activity)).to_i32()
+    let visible=lamp_fade(std.num.min(age,until-age),12000)
+    visible*s.patio/256
+}
+
+// A server returns from the same end of the aisle after each pass.
+// Walking speed is about 1.2 m/s. Pause to take an order then reverse.
+priv fn cafe_runner(ms:i64,c:CafeFacade,a:CafeDeck)->(f64,f64) {
+    let half=std.f64.max(0.5,a.half-0.50)
+    let walk=(half*2000.0/1.20).to_i64()
+    let stop=4300+(c.id.to_i64()*519)%2300
+    let turn=walk+stop
+    let tick=(ms+17827*c.id.to_i64())%(turn*2)
+    let time=tick%turn
+    let u=std.f64.min(1.0,time.to_f64()/walk.to_f64())
+    let x=half*(2.0*u-1.0)
+    let leg=std.f64.sin(u*std.f64.PI*std.f64.round(half*3.0))
+    if tick<turn {(x,leg)} else {( -x, -leg)}
+}
+
+@inline
+priv fn cafe_stroke(mut g:[u32],d:[u16],v:LaView,c:CafeFacade,a:MapPin,b:MapPin,
+        width:f64,ink:u32,power:i32) {
+    la_brush_above(mut g,d,v,a,b,width*v.zoom,ink,power,false,c.below)
+}
+
+priv fn cafe_guest(mut g:[u32],d:[u16],v:LaView,c:CafeFacade,p:CafePaint,a:CafeDeck,x:f64,
+        key:i32,step:f64,weight:i32,walking:bool) {
+    let y=if walking {a.aisle} else {a.table}
+    let foot=cafe_xy(v,c,x,y,a.floor)
+    if !grand_in(foot,1.2*v.zoom) {return}
+    let upright=if walking {1.0} else {0.0}
+    let hip=pacific_raise(foot,v.zoom,0.45+0.44*upright)
+    let top=pacific_raise(hip,v.zoom,0.57)
+    if !walking {
+        let edge=cafe_xy(v,c,x,y+0.17,a.floor+0.89)
+        cafe_stroke(mut g,d,v,c,foot,edge,0.13,p.metal,p.fine)
+        cafe_stroke(mut g,d,v,c,hip,edge,0.17,p.timber,p.fine)
+    }
+    if weight<=0 {return}
+    let palette=[0x625283u32,0x85654b,0xecba63,0x397b81,0xc36954,0x4b7291,0xa7bcb9]
+    let shirt=if walking {0xe4dbccu32} else {palette[(key%7).to_u64()]}
+    let coat=twilight(shirt,sun_pixel(shirt,0x262534,p.sky),(p.lamps/2).to_u32())
+    let face=if key%3==1 {0xb67d55u32} else {0xe1b58c}
+    let color=coat
+    let ankle=cafe_xy(v,c,x+0.27*step*upright,y,a.floor)
+    cafe_stroke(mut g,d,v,c,ankle,hip,0.13,p.metal,weight)
+    if walking {
+        let back=cafe_xy(v,c,x-0.27*step,y,a.floor)
+        cafe_stroke(mut g,d,v,c,back,hip,0.11,p.metal,weight)
+    }
+    cafe_stroke(mut g,d,v,c,hip,top,0.159,color,weight)
+    let hand=cafe_xy(v,c,x-0.27*step,y+0.17,a.floor+0.77+upright*0.28)
+    cafe_stroke(mut g,d,v,c,top,hand,0.065,color,weight)
+    let head=pacific_raise(top,v.zoom,0.18)
+    cafe_stroke(mut g,d,v,c,top,head,0.106,twilight(face,sun_pixel(face,0x302332,p.sky),(p.lamps/2).to_u32()),weight)
+    cafe_stroke(mut g,d,v,c,head,pacific_raise(head,v.zoom,0.10),0.105,0x48362e,weight)
+}
+
+priv fn cafe_sunshade(mut g:[u32],d:[u16],v:LaView,l:BasinLight,c:CafeFacade,
+        p:CafePaint,a:CafeDeck,x:f64,q:CafeShift) {
+    let at=cafe_xy(v,c,x,a.table,a.floor)
+    let tip=pacific_raise(at,v.zoom,2.50)
+    let power=p.trim*q.shade/256
+    if power<=0 {return}
+    cafe_stroke(mut g,d,v,c,at,tip,0.038,p.metal,power)
+    let cover=std.f64.min(0.97,a.half/a.places.to_f64()-0.09)
+    let edge=cafe_xy(v,c,x+cover,a.table,a.floor+2.16)
+    for i in 1..9 {
+        let t=i.to_f64()*std.f64.TAU/8.0
+        let x1=x+cover*std.f64.cos(t)
+        let y1=a.table+cover*std.f64.sin(t)
+        let next=cafe_xy(v,c,x1,y1,a.floor+2.16)
+        let tone=if i%2==0 {twilight(p.rim,p.cloth,90)} else {p.cloth}
+        let fall=std.f64.sin(t)*l.shift.y+std.f64.cos(t)*l.shift.x
+        let ink=tint(tone,std.f64.clamp(fall*22.0, -18.0,20.0).to_i32())
+        la_plane_above(mut g,d,tip,edge,next,next,ink,power,c.below)
+        edge=next
+    }
+}
+
+priv fn cafe_patio(mut g:[u32],d:[u16],v:LaView,l:BasinLight,c:CafeFacade,p:CafePaint,
+        q:CafeShift,ms:i64) {
+    if c.patio==0.0 || p.trim<=0 {return}
+    let a=cafe_deck(c)
+    let rear=if c.patio<0.0 {c.patio+0.10} else {0.38}
+    let front=if c.patio<0.0 { -0.50} else {c.patio}
+    let r=cafe_xy(v,c, -a.half,rear,a.floor)
+    let s=cafe_xy(v,c,a.half,rear,a.floor)
+    let u=cafe_xy(v,c,a.half,front,a.floor)
+    let w=cafe_xy(v,c, -a.half,front,a.floor)
+    let wood=c.id!=6 && c.id!=4 && c.id!=5
+    if wood {
+        la_plane_above(mut g,d,r,s,u,w,p.timber,p.trim*7/8,c.below)
+        let slats=std.num.max(1,((front-rear)/0.32).to_i32())
+        for stripe in 1..slats {
+            let b=stripe.to_f64()/slats.to_f64()
+            cafe_stroke(mut g,d,v,c,pacific_mix(r,w,b),pacific_mix(s,u,b),0.03,p.metal,p.fine/3)
+        }
+    }
+    let span=2.0*a.half/a.places.to_f64()
+    let working=q.patio*p.fine/256
+    if working>0 {
+        let (x,stride)=cafe_runner(ms,c,a)
+        let base=cafe_xy(v,c,x,a.aisle,a.floor)
+        let cast=pacific_cast(pacific_raise(base,v.zoom,1.6),1.6,v,l)
+        cafe_stroke(mut g,d,v,c,base,cast,0.16,0x31313b,working*l.strength/256)
+        cafe_guest(mut g,d,v,c,p,a,x,3,stride,working,true)
+        if q.kitchen {
+            let tray=cafe_xy(v,c,x,a.aisle+0.25,a.floor+1.12)
+            cafe_stroke(mut g,d,v,c,tray,cafe_xy(v,c,x+0.41,a.aisle+0.25,a.floor+1.12),
+                0.08,p.rim,working)
+        }
+    }
+    for i in 0..a.places {
+        let x=(i.to_f64()+0.5)*span-a.half
+        let key=c.id.to_i32()*17+i+1
+        let weight=cafe_seated(q,ms,key)*p.fine/256
+        let leg=cafe_xy(v,c,x,a.table,a.floor)
+        let tray=pacific_raise(leg,v.zoom,0.78)
+        let ink=twilight(p.rim,p.timber,158)
+        let shade=i%2==0 || a.places<=2
+        if shade && q.shade>0 {
+            let shape=pacific_cast(pacific_raise(leg,v.zoom,2.3),2.3,v,l)
+            let power=q.shade*p.trim/256*l.strength/256
+            la_oval(mut g,d,shape,v.zoom*0.35,v.zoom*0.24,0x302831,power)
+        }
+        cafe_stroke(mut g,d,v,c,leg,tray,0.064,p.metal,p.trim)
+        cafe_stroke(mut g,d,v,c,cafe_xy(v,c,x-0.31,a.table,a.floor+0.78),
+            cafe_xy(v,c,x+0.31,a.table,a.floor+0.78),0.23,ink,p.trim)
+        if p.fine>0 {
+            let wave=std.f64.sin((ms%4930).to_f64()*std.f64.TAU/4930.0+key.to_f64())
+            cafe_guest(mut g,d,v,c,p,a,x+0.75,key,wave,weight,false)
+            cafe_guest(mut g,d,v,c,p,a,x-0.75,key+5, -wave,weight,false)
+        }
+        if shade {cafe_sunshade(mut g,d,v,l,c,p,a,x,q)}
+    }
+    if c.patio>=0.0 {return}
+    let top=pacific_raise(w,v.zoom,1.06)
+    let far=pacific_raise(u,v.zoom,1.06)
+    let count=a.places*2
+    for post in 0..count+1 {
+        let x=post.to_f64()/count.to_f64()
+        let rail=pacific_mix(top,far,x)
+        cafe_stroke(mut g,d,v,c,pacific_mix(w,u,x),rail,0.052,p.metal,p.trim)
+        if p.lamps>0 {
+            cafe_stroke(mut g,d,v,c,rail,pacific_raise(rail,v.zoom,0.06),
+                0.094,0xffda99,p.trim*p.lamps/256)
+        }
+    }
+    cafe_stroke(mut g,d,v,c,top,far,0.068,p.rim,p.trim)
+}
+
+fn la_waterfront_food(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,air:RegionAir) {
+    if !(v.zoom>0.34 && v.zoom<=48.0) || ms<1577836800000 || ms>4102444800000 ||
+            g.len()!=1280*832 || d.len()!=g.len() {return}
+    let margin=4.0+v.zoom*(34.0+11.0*std.f64.max(std.f64.abs(l.shift.x),std.f64.abs(l.shift.y)))
+    for id in 0u64..CAFE_SITES.len() {
+        let c=cafe_facade(id)
+        if !grand_in(cafe_xy(v,c,0.0,0.0,0.0),margin) {continue}
+        let t=la_location_date(ms,33.96, -118.45)
+        let q=cafe_shift(id,t,air)
+        let p=cafe_paint(v,id,l,q)
+        cafe_shell(mut g,d,v,l,c,p)
+        cafe_front(mut g,d,v,c,p)
+        cafe_patio(mut g,d,v,l,c,p,q,ms)
+    }
+}
