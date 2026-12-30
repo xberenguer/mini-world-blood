@@ -1,0 +1,125 @@
+namespace projector
+
+// The ocean-facing side of Cabrillo reaches into the San Pedro chart.
+// The overlap stays in place through the entire chart transition.
+priv fn strand_visible(v:LaView)->bool {
+    lah_visible(v, -6200.0, -51000.0, -3600.0, -37750.0,MapPin{},30.0)
+}
+
+// Use two independent, rotated ground grids. Each hash is anchored to
+// metres, never to a pixel, camera origin or clock. A continuous gradient
+// avoids a row of identical cells on a nearly horizontal beach.
+@inline
+priv fn strand_noise(x:f64,y:f64)->f64 {
+    let i=std.f64.floor(x).to_i32()
+    let j=std.f64.floor(y).to_i32()
+    let u=x-i.to_f64()
+    let v=y-j.to_f64()
+    let sx=u*u*(3.0-2.0*u)
+    let sy=v*v*(3.0-2.0*v)
+    let a=coast_grain(i,j).to_f64()
+    let b=coast_grain(i+1,j).to_f64()
+    let c=coast_grain(i,j+1).to_f64()
+    let d=coast_grain(i+1,j+1).to_f64()
+    (a+(b-a)*sx)*(1.0-sy)+(c+(d-c)*sx)*sy+0.5
+}
+
+// May 2024 dry sand medians change from the cooler, darker Santa
+// Monica strand to the paler sand south of Ballona. Keep the tide
+// margin, rainfall and night response from the underlying material.
+priv fn strand_sand(ink:u32,e:f64,n:f64,line:f64,fine:i32,detail:i32)->u32 {
+    if detail<=0 {return ink}
+    let field=strand_noise(0.022*e-0.018*n,0.037*n+0.026*e)
+    let rake=strand_noise(0.143*e-0.106*n,0.218*n+0.161*e)
+    let beach=la_101_taper((line-4.0)/17.0)
+    let fall=la_101_taper(( -n-6350.0)/2800.0)
+    let pale=0.71*field+0.49*rake+fine.to_f64()*0.28
+    let wrack=std.f64.max(0.0,1.0-std.f64.abs(line-6.2+0.15*field+0.07*rake)*0.67)
+    let gain=detail.to_f64()/256.0
+    let bias=(pale-wrack*std.f64.max(0.0,4.0+rake+0.5*fine.to_f64()))*gain
+    let shore=beach*gain
+    rgb_lamp(((ink>>16)&255).to_i32()+(bias+shore*(fall*12.0-12.0)).to_i32(),
+        ((ink>>8)&255).to_i32()+(bias+shore*(fall*11.0-5.0)).to_i32(),
+        (ink&255).to_i32()+(bias+shore*fall*13.0).to_i32())
+}
+
+priv fn strand_rock(e:f64,n:f64,fine:i32,detail:i32)->i32 {
+    if detail<=0 {return 0}
+    let face=strand_noise(0.226*e-0.123*n,0.341*n+0.238*e)
+    let joint=strand_noise(0.431*e-0.361*n,0.53*n+0.69*e)
+    let seam=std.f64.max(0.0,3.5-std.f64.abs(joint))
+    ((1.9*face+1.35*joint+fine.to_f64()*0.74-5.1*seam)*detail.to_f64()/256.0).to_i32()
+}
+
+priv fn strand_south(e:f64,n:f64,alpha:u32)->u32 {
+    if n>= -47500.0 || e<= -6000.0 {return alpha}
+    let east=la_101_taper((e+6000.0)/2400.0)
+    let south=la_101_taper(( -47500.0-n)/1300.0)
+    (alpha.to_f64()*(1.0-east*south)+0.5).to_u32()
+}
+
+// At Cabrillo part of the original generalized chart polygon falls
+// on measured dry sand. Restore only the visual intertidal strip and
+// exposed shelf after the port pass. Never change navigation data.
+priv fn strand_cabrillo(mut g:[u32],m:CoastMask,v:LaView,l:BasinLight,wet:LaWetness,tide:f64) {
+    if !lah_visible(v, -6300.0, -39000.0, -3600.0, -37680.0,MapPin{},10.0) {return}
+    let alpha=(la_101_taper((v.zoom-0.019)/0.13)*256.0).to_u32()
+    let light=std.num.clamp(l.level,0,65536).to_f64()/65536.0
+    let detail=(la_101_taper((v.zoom-0.18)/2.3)*(0.16+0.84*light)*256.0+0.5).to_i32()
+    let damp=la_wetness(wet.surface,wet.falling).surface
+    let sand=la_101_ink(sun_pixel(0xdccaa7,0x12131a,l.sky),sun_pixel(0xad9977,0x0e1016,l.sky),damp)
+    let shore=sun_pixel(0xa6957f,0x0d1016,l.sky)
+    let shallow=sun_pixel(0x587972,0x091017,l.sky)
+    let rock=sun_pixel(0x746c60,0x0a0d12,l.sky)
+    let shelf=sun_pixel(0x485957,0x060a10,l.sky)
+    let step=la_ground_axes(LaView{},1.0/v.zoom,0.0)
+    for y in m.top..m.bottom {
+        let a=la_ground(v,0.0,y.to_f64())
+        // Restrict both axes of the oblique screen to the affected strip.
+        let lo=std.f64.max(( -6300.0-a.x)/step.x,( -37680.0-a.y)/step.y)
+        let hi=std.f64.min(( -3600.0-a.x)/step.x,( -39000.0-a.y)/step.y)
+        let left=std.num.max(m.left,std.f64.ceil(lo).to_i32())
+        let right=std.num.min(m.right,std.f64.ceil(hi).to_i32())
+        if left>=right {continue}
+        for x in left..right {
+            let e=a.x+step.x*x.to_f64()
+            let n=a.y+step.y*x.to_f64()
+            let k=(y*1280+x).to_u64()
+            let kind=m.part[k]
+            if kind==0 || kind>=6 {continue}
+            let fade=la_101_taper((e+6300.0)/1200.0)
+            let weight=(alpha.to_f64()*fade+0.5).to_u32()
+            if weight==0 {continue}
+            let fine=coast_grain(std.f64.floor(e*1.8).to_i32(),std.f64.floor(n*1.8).to_i32())
+            if kind==4 || kind==5 {
+                let tone=strand_rock(e,n,fine,detail)
+                let color=if kind==5 {tint(rock,tone)} else {tint(shelf,tone/2)}
+                g[k]=twilight(color,g[k],if kind==5 {weight} else {weight*3/5})
+                continue
+            }
+            let distance=coast_distance(m.range,x,y)
+            let sandy=m.edge[(((y+2)>>2)*321+((x+2)>>2)).to_u64()]==3
+            let front=if sandy {(0.579-tide)*12.0} else {0.0}
+            if kind==2 {
+                let line=distance+front
+                let base=la_101_ink(shore,sand,la_101_taper((line-3.5)/21.0))
+                if line<1.8 && sandy {base=la_101_ink(shallow,base,la_101_taper((line+2.0)/3.8))}
+                let color=strand_sand(base,e,n,line,fine,detail)
+                g[k]=twilight(color,g[k],weight)
+            } else if kind==1 && distance<75.0 {
+                let line=distance-front
+                let base=shallow
+                if line<2.0 && sandy {base=la_101_ink(shore,shallow,la_101_taper((line+1.8)/3.8))}
+                let keep=(weight.to_f64()*la_101_taper(1.0-distance/75.0)+0.5).to_u32()
+                g[k]=twilight(tint(base,(fine*detail)>>10),g[k],keep)
+            }
+        }
+    }
+}
+
+fn la_strands(mut g:[u32],m:CoastMask,v:LaView,l:BasinLight,wet:LaWetness,tide:f64) {
+    if !(v.zoom>0.019 && v.zoom<=48.0) || g.len()!=1280*832 || m.part.len()!=g.len() ||
+            v.zoom!=m.pose.zoom || v.east!=m.pose.east || v.north!=m.pose.north {return}
+    strand_cabrillo(mut g,m,v,l,wet,tide)
+    strand_scarp(mut g,v,l)
+}
