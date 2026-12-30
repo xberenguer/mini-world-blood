@@ -1,0 +1,48 @@
+namespace projector
+
+// An optional, disposable local receiver snapshot. No credentials, sockets
+// or background worker. Only the host with a live wall clock calls this.
+struct PortReceiver {
+    data:Vec<u8>=Vec.filled(0,0u8),next:i64=0,stamp:i64=0
+}
+
+fn port_current(rx:PortReceiver,ms:i64)->bool {
+    rx.data.len()>=56 && ms>=rx.stamp && ms<rx.stamp+30000
+}
+
+priv fn port_accept(mut rx:PortReceiver,real:i64,move pack:Vec<u8>)->bool {
+    if !port_pack_valid(pack[..]) || pack[16]!=2 {return false}
+    let stamp=std.bytes.load_u32_le(pack[..],8).to_i64()*1000
+    if stamp<=rx.stamp || real<stamp || real>=stamp+30000 {return false}
+    rx.stamp=stamp
+    rx.data=move pack
+    true
+}
+
+fn port_receive(mut rx:PortReceiver,real:i64,enabled:bool) needs {std.sys.Fs} {
+    if !enabled || real<1577836800000 || real>=4102444800000 {
+        rx=PortReceiver{}
+        return
+    }
+    if real<rx.next && rx.next-real<=4000 {return}
+    rx.next=real+4000
+    if !port_current(rx,real) && rx.data.len()!=0 {rx.data=Vec.filled(0,0u8)}
+    let file=try {std.sys.Fs.read_regular_bounded_nofollow("port-current.bin",18464)?}
+        catch {std.sys.IoError{..}=>{
+            rx.data=Vec.filled(0,0u8)
+            return
+        }}
+    let _=port_accept(mut rx,real,std.bytes.Bytes.into_vec(move file))
+}
+
+// The same sample drives both vessel rendering and quay crane movements.
+fn port_dispatch(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,rx:PortReceiver,
+        archive:[u8],mut ships:[PortBerth])->u64 {
+    if g.len()!=1280*832 || d.len()!=g.len() || !port_visible(v) ||
+            ms<1577836800000 || ms>=4102444800000 {return 0}
+    let fleet=[PortShip{};128]
+    let reported=if port_current(rx,ms) {port_observed(mut fleet,ms,rx.data[..])} else { -1i32}
+    let n=if reported>=0 {reported.to_u64()} else {port_snapshot(mut fleet,ms,archive)}
+    let _=port_draw(mut g,d,v,l,ms,fleet[..n])
+    port_moored(mut ships,fleet[..n])
+}

@@ -246,12 +246,39 @@ irrigation and night lighting where observations support them.
 * Verify all new terrain through the same printable ASCII checks. Track
   startup cost, memory, travel across joins, date jumps and redraw cost.
 
+## Coastal and harbor realism
+
+Apply the same standard of evidence to the Los Angeles shoreline and
+the ports of Los Angeles and Long Beach as to the airports. Survey each
+beach, rocky headland, pier, breakwater, channel, anchorage and berth.
+Check placement and dimensions at visible scales. Preserve the shoreline
+through day, night, tides and zoom changes. Keep vessel hulls on navigable
+water, keep a berth occupied through a transfer and line up the crane,
+container, tractor and yard movements.
+
+Distinguish observations, historical replays and modeled vessel motion.
+Report the UTC time and coverage for a replay. Reject stale, invalid or
+unavailable live positions and keep the offline model usable. Never save
+credentials, identifiers or vessel histories in the repository. Compare
+the same departure, approach and transfer in motion and after a seek.
+
 ## Show the change in visual pull requests
 
-Use the most useful verified public captures from testing in the pull request
-description. A single picture can show a new place. Pair the same camera and
-clock for a visual fix, or show a short loop for motion. Link to the replay,
-give the image meaningful alt text and use a still for reduced motion.
+Put a verified public capture near the top of the pull request description
+as soon as it is available, even in a draft. If the draft precedes the
+capture, add it when the gallery check passes. A single picture can show a
+new place. Pair the same camera and clock for a visual fix, or show a short
+loop for motion. Include the replay coordinates, give the image meaningful
+alt text and use a still for reduced motion. Pin the media to a pushed
+revision, check that the links load and refresh the examples if the result
+changes before merge.
+
+For inline views in chat, guides and reviews, keep the characters readable
+at their native 5 × 7 size. Choose the zoom in the game and crop on whole
+cell boundaries. A crop about 120 columns wide fits most reviews. Link
+wider context separately when needed. Avoid scaling down the full display
+to make a thumbnail.
+
 Keep test results with the pictures. Skip pictures when there is no useful
 public capture or no visible change. Never publish a private desktop,
 work-in-progress capture, source artwork or local survey.

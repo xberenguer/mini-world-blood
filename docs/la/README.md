@@ -19,6 +19,8 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 
 | Choose | Try this |
 | --- | --- |
+| [Coast and ports](HARBOR.md) | Follow a pilot boat, watch a container transfer at Berth 404 and compare the raised booms on Long Beach Pier E. |
+| [Pacific Park](PACIFICPARK.md) | Watch the wheel change colors while a train runs through the helix on Santa Monica Pier. |
 | [Low-rise streets](YARDS.md) | Compare **Morning shadows** and **Afternoon shadows**. Both open the same block. |
 | [Northern buildings](NORTHBUILDINGS.md) | Visit Glendale and Pasadena to see the additional roof outlines. |
 | [Orange County blocks](ORANGEBUILDINGS.md) | Explore the 621,106 additional surveyed records in the southeast. |

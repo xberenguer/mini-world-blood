@@ -1,0 +1,152 @@
+namespace projector
+
+// Registered San Pedro Bay shorelines, islands and breakwaters in the
+// same half-metre UTM frame as all port movements. See PORTTRAFFIC.md.
+@inline
+priv fn port_position(word:u32)->MapPin {
+    MapPin{x:(word&65535).to_f64()*0.5-7000.0,y:(word>>16).to_f64()*0.5-50000.0}
+}
+
+priv fn port_visible(v:LaView)->bool {
+    if !std.f64.is_finite(v.zoom) || !std.f64.is_finite(v.east) ||
+            !std.f64.is_finite(v.north) || v.zoom<=0.019 || v.zoom>48.0 {return false}
+    let reach=2450.0/v.zoom
+    std.f64.abs(v.east-2450.0)<8950.0+reach &&
+        std.f64.abs(v.north+39400.0)<9700.0+reach
+}
+
+@inline
+priv fn port_edge(e:f64,n:f64)->f64 {
+    let margin=std.f64.min(8650.0-std.f64.abs(e-2450.0),9400.0-std.f64.abs(n+39400.0))
+    la_101_taper(margin/1300.0)
+}
+
+// A complete scanline includes all island holes. The builder measures
+// a maximum of 24 crossings for this projection, at every camera scale.
+priv fn port_fill(mut g:[u32],v:LaView,l:BasinLight,data:[u32],wall:bool) {
+    let cuts=[0u16;26624]
+    let counts=[0u8;832]
+    let first=832i32
+    let last=0i32
+    let i=0u64
+    while i<data.len() {
+        let end=i+1+data[i].to_u64()
+        let prev=port_position(data[end-1])
+        let a=la_xy(v,prev.x,prev.y,0.0)
+        i+=1
+        while i<end {
+            let p=port_position(data[i])
+            let b=la_xy(v,p.x,p.y,0.0)
+            i+=1
+            let lo=std.num.max(0,std.f64.ceil(std.f64.min(a.y,b.y)).to_i32())
+            let hi=std.num.min(832,std.f64.ceil(std.f64.max(a.y,b.y)).to_i32())
+            if hi>lo {
+                first=std.num.min(lo,first)
+                last=std.num.max(hi,last)
+                let slope=(b.x-a.x)/(b.y-a.y)
+                for y in lo..hi {
+                    let x=std.f64.clamp(std.f64.ceil(a.x+(y.to_f64()-a.y)*slope),0.0,1280.0).to_u16()
+                    let r=y.to_u64()
+                    let n=counts[r].to_u64()
+                    if n>=32 {return}
+                    let k=32*r+n
+                    while k>32*r && cuts[k-1]>x {cuts[k]=cuts[k-1];k-=1}
+                    cuts[k]=x
+                    counts[r]+=1
+                }
+            }
+            a=b
+        }
+    }
+    if first>=last {return}
+    let sea=port_sea(l)
+    let inner=sun_pixel(0x726b61,0x0a1018,l.sky)
+    let outer=sun_pixel(0xb7ad95,0x1b2026,l.sky)
+    let tone=sun_pixel(0x87a297,0x132531,l.sky)
+    let fade=la_101_taper((v.zoom-0.019)/0.13)
+    let texture=la_101_taper((v.zoom-0.17)/1.3)
+    let step=la_ground_axes(LaView{},1.0/v.zoom,0.0)
+    let origin=la_xy(v,0.0,0.0,0.0)
+    let sx=(if wall {0.90} else {0.28})/v.zoom
+    let sy=(if wall {1.2} else {2.4})/v.zoom
+    for y in first..last {
+        let r=y.to_u64()
+        let q=la_ground(v,0.0,y.to_f64())
+        let row=std.f64.floor((y.to_f64()-origin.y)*sy).to_i32()
+        for j in 0u64..counts[r].to_u64()/2 {
+            let left=cuts[32*r+2*j].to_i32()
+            let right=cuts[32*r+2*j+1].to_i32()
+            // The metre-scale texture is pinned to the coastline. Reuse
+            // the geographic blend across short swaths of one water body.
+            let x=left
+            while x<right {
+                let end=std.num.min(right,x+8)
+                let mid=0.5*(x+end-1).to_f64()
+                let e=q.x+step.x*mid
+                let n=q.y+step.y*mid
+                let gain=fade*port_edge(e,n)
+                let water=if wall {outer} else {port_sea_sample(sea,e,n)}
+                for k in x..end {
+                    let col=std.f64.floor((k.to_f64()-origin.x)*sx).to_i32()
+                    let salt=(grain(col,row)&31).to_u32()
+                    let color=if wall {twilight(outer,inner,salt*6)}
+                        else {twilight(tone,water,(salt.to_f64()*texture*0.52).to_u32())}
+                    la_mix(mut g,r*1280+k.to_u64(),color,gain)
+                }
+                x=end
+            }
+        }
+    }
+}
+
+fn port_water(mut g:[u32],v:LaView,l:BasinLight,ms:i64) {
+    if g.len()!=1280*832 || !port_visible(v) {return}
+    port_fill(mut g,v,l,port_bay_data(),false)
+    port_fill(mut g,v,l,port_wall_data(),true)
+}
+
+// Fixed, flashing, quick, Morse A, isophase and occulting characteristics.
+// The phase is modelled. Period and exposed intervals come from the marks.
+priv fn port_flash(code:u32,ms:i64)->bool {
+    let kind=(code>>2)&7
+    if kind==0 {return true}
+    if kind==2 {return ms%1000<330}
+    let period=((code>>16)&127).to_i64()*100
+    if period==0 {return false}
+    let on=((code>>23)&63).to_i64()*100
+    let t=ms%period
+    if kind==3 {return t<400 || (t>=1000 && t<3000)}
+    if kind==5 {return t>=on}
+    t<on
+}
+
+priv fn port_signals(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64) {
+    let data=port_light_data()
+    let colors=[0xfff8ddu32,0x36f69d,0xff4336,0xffc13e]
+    let inactive=[0xddd9c7u32,0x28614c,0xaa3c34,0xe6ae4b]
+    let fade=la_101_taper((v.zoom-0.045)/0.29)
+    if fade==0.0 {return}
+    let dark=1.0-l.level.to_f64()/65536.0
+    for i in 0u64..data.len()/2 {
+        let p=port_position(data[2*i])
+        let a=la_xy(v,p.x,p.y,0.0)
+        let pad=5.0+11.0*v.zoom
+        if a.x< -pad || a.x>1280.0+pad || a.y< -pad || a.y>832.0+pad {continue}
+        let code=data[2*i+1]
+        let c=(code&3).to_u64()
+        let z=((code>>6)&1023).to_f64()*0.1
+        let top=la_xy(v,p.x,p.y,z)
+        let mast=fade*la_101_taper((v.zoom-0.4)/1.4)
+        if mast>0.0 {
+            let tint=sun_pixel(inactive[c],0x172338,l.sky)
+            la_brush(mut g,d,v,a,top,0.29*v.zoom,tint,(mast*236.0).to_i32(),false)
+            if code&32!=0 {la_oval(mut g,d,a,0.50*v.zoom,0.29*v.zoom,tint,(mast*219.0).to_i32())}
+        }
+        if dark>0.0 && port_flash(code,ms+i.to_i64()*439) {
+            let glow=fade*dark
+            let r=0.84+0.043*v.zoom
+            la_oval(mut g,d,top,2.1*r,2.1*r,colors[c],(39.0*glow).to_i32())
+            la_oval(mut g,d,top,r,r,colors[c],(251.0*glow).to_i32())
+        }
+    }
+}

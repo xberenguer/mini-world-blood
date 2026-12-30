@@ -1,0 +1,108 @@
+namespace projector
+
+// Pacific Park, Santa Monica Pier. See docs/la/PACIFICPARK.md.
+// The local day, wheel light show and last full ride each have their
+// own clock. A stationary wheel can still put on a show after closing.
+@derive(Copy)
+struct PacificRides {
+    age:i32= -1,train:i32= -1,turn:f64=0.0,phase:f64=0.0
+    lights:i32=0,lamps:i32=0,holiday:bool=false
+}
+
+priv fn pacific_hours(t:VegasTime)->(i32,i32) {
+    let late=t.weekday==5 || t.weekday==6
+    if t.year==2026 && t.month==12 {
+        if t.day==1 {return (0,0)}
+        if t.day>=18 || late {return (11,22)}
+        if t.weekday==0 {return (11,21)}
+        return (12,19)
+    }
+    // Typical seasonal hours where a dated calendar is unavailable.
+    if t.month>=6 && t.month<=8 {return (if late {10} else {11},if late {23} else {22})}
+    if late {return (11,21)}
+    if t.weekday==0 {return (11,20)}
+    if t.month>=10 || t.month<=2 {(12,19)} else {(11,20)}
+}
+
+priv fn pacific_rides(ms:i64)->PacificRides {
+    let t=la_location_date(ms,34.008222, -118.497823)
+    let (start,stop)=pacific_hours(t)
+    let local=t.hour*3600000+(ms%3600000).to_i32()
+    let elapsed=local-t.sunset*60000
+    let lights=lamp_fade(std.num.min(elapsed,86400000-local),90000)
+    let scene=PacificRides{lights:lights,phase:(ms%36000).to_f64()*std.f64.PI/18000.0,
+        holiday:t.year==2026 && t.month==12 && t.day>=10 && t.day<=25}
+    if t.hour<start || t.hour>=stop {return scene}
+    scene.age=local-start*3600000
+    let left=stop*3600000-local
+    scene.lamps=lights*lamp_fade(left,30000)/256
+    let day=BuenaDay{age:scene.age,remaining:left}
+    // Two turns at 2.5 rpm. The ramps add three seconds of wall time.
+    let move_at=buena_depart(day,19000,72000,51000)
+    if move_at>=0 {scene.turn=4.0*std.f64.PI*buena_move(move_at,51000,3000,3000)}
+    let trip=PACIFIC_LINE[PACIFIC_LINE.len()-1].4.to_i32()
+    scene.train=buena_depart(day,32000,118000,trip)
+    scene
+}
+
+@derive(Copy)
+struct PacificPaint {
+    power:i32,fine:i32,shadow:i32,lights:i32,steel:u32,pale:u32,rail:u32
+    wet:f64
+}
+
+priv fn pacific_paint(v:LaView,l:BasinLight,r:PacificRides,wet:LaWetness)->PacificPaint {
+    let power=(la_101_taper((v.zoom-0.16)/0.66)*256.0).to_i32()
+    let detail=(la_101_taper((v.zoom-1.0)/3.2)*256.0).to_i32()
+    let water=la_wetness(wet.surface,wet.falling)
+    let gain=power*r.lights/256
+    let yellow=sun_pixel(0xdbae4b,0x493326,l.sky)
+    PacificPaint{power:power,fine:detail,shadow:power*std.num.clamp(l.strength,0,100)/256,
+        steel:sun_pixel(0x666777,0x212636,l.sky),
+        pale:twilight(0xc1c5db,sun_pixel(0xd5d7d4,0x323447,l.sky),gain.to_u32()/3),
+        rail:twilight(0xe8aa53,yellow,r.lamps.to_u32()/2),
+        lights:gain,wet:water.surface}
+}
+
+// The rides use the same solar projection as adjacent LA buildings.
+@inline
+priv fn pacific_cast(p:MapPin,h:f64,v:LaView,l:BasinLight)->MapPin {
+    MapPin{x:p.x+l.shift.x*h*v.zoom,y:p.y+(l.shift.y+0.2725)*h*v.zoom}
+}
+
+@inline
+priv fn pacific_raise(q:MapPin,z:f64,h:f64)->MapPin {
+    MapPin{x:q.x,y:q.y-0.2725*z*h}
+}
+
+@inline
+priv fn pacific_mix(a:MapPin,b:MapPin,t:f64)->MapPin {
+    MapPin{x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t}
+}
+
+fn la_pacific_pier(mut g:[u32],depth:[u16],v:LaView,l:BasinLight,ms:i64,wet:LaWetness) {
+    if !(v.zoom>0.16 && v.zoom<=48.0) || ms<1577836800000 || ms>4102444800000 ||
+            g.len()!=1280*832 || depth.len()!=g.len() {return}
+    let core=la_xy(v, -23579.0, -4712.0,0.0)
+    let spread=if l.strength>0 {std.f64.max(std.f64.abs(l.shift.x),std.f64.abs(l.shift.y))*26.2} else {0.0}
+    if !grand_in(core,3.0+v.zoom*(34.0+spread)) {return}
+    let rides=pacific_rides(ms)
+    let ink=pacific_paint(v,l,rides,wet)
+    if ink.power==0 {return}
+    let hubs=pacific_wheel_frame(v,rides)
+    if ink.shadow>0 {
+        pacific_rail_shadow(mut g,depth,v,l,ink)
+        pacific_wheel_shadow(mut g,depth,v,l,ink,hubs)
+    }
+    if !grand_in(core,3.0+v.zoom*34.0) {return}
+    let trip=pacific_train_at(rides.train)
+    pacific_posts(mut g,depth,v,ink)
+    // Return track passes beneath the first helix. The near helix
+    // wraps around the Scrambler and sits in front of the wheel.
+    pacific_span(mut g,depth,v,ink,rides,trip,40,80)
+    pacific_span(mut g,depth,v,ink,rides,trip,0,40)
+    pacific_station(mut g,depth,v,l,ink)
+    pacific_wheel(mut g,depth,v,l,ink,rides,hubs)
+    pacific_span(mut g,depth,v,ink,rides,trip,105,134)
+    pacific_span(mut g,depth,v,ink,rides,trip,80,105)
+}

@@ -1,0 +1,137 @@
+namespace projector
+
+// A quay crane rides two rails. Its two portal frames carry the house,
+// backreach, diagonal stays and a hinged waterside boom. A raised boom
+// keeps its reach when rotated, independent of time, zoom or AIS gaps.
+@derive(Copy)
+struct PortCrane {
+    center:f64,rail:f64,mast:f64,tip:f64,top:f64,raised:bool,
+    paint:u32,trim:u32,power:i32,wires:i32
+}
+
+priv fn portyard_crane(v:LaView,q:PortAxis,x:f64,key:u64,ink:PortInk)->PortCrane {
+    let high=q.ident==7 || q.ident==10 || q.ident==13
+    let reach=if high {68.0} else if q.ident==4 || q.ident==5 {58.0} else {51.0}
+    let hinge=if high {54.0} else if q.ident==3 {44.0} else {45.0}
+    let tower=if high {89.0} else if q.ident==3 {77.0} else {73.0}
+    let raised=key%6==5
+    let tip=if raised {5.0-0.422618*reach} else {5.0-reach}
+    let top=if raised {hinge+0.906308*reach} else {hinge}
+    let color=match q.ident {
+        1=>0x71a39eu32, 3=>0xaaa8a3, 4=>0x86785f, 5=>0x72a282, 6=>0x5e7285,
+        7=>0x7ea7bd, 8=>0xb9bdb5, 9=>0x838a9c, 10=>0xc0bbb5,
+        11 | 12=>0xa1adbb, 13=>0xb26350, _=>0x9b9795,
+    }
+    let stripe=if q.ident==10 || q.ident==8 {0xaa5043u32} else {0xd7d4c9}
+    let day=ink.day
+    PortCrane{center:x,rail:hinge,mast:tower,raised:raised,tip:tip,top:top,
+        paint:twilight(color,twilight(color,0x292939,98),day),
+        trim:twilight(stripe,0x766b65,day),power:portyard_power(v.zoom,0.066,0.58),
+        wires:portyard_power(v.zoom,0.46,1.77)}
+}
+
+@inline
+priv fn portyard_cast(v:LaView,q:PortAxis,l:BasinLight,x:f64,y:f64,z:f64,shadow:bool)->MapPin {
+    if shadow {return portyard_shift(portyard_xy(v,q,x,y,0.0),l.shift.x*z*v.zoom,l.shift.y*z*v.zoom)}
+    portyard_xy(v,q,x,y,z)
+}
+
+// Pools are projected light under the structure, with no glow painted
+// over the completed printable grid. Use a different falloff for bulbs.
+priv fn portyard_lamp(mut g:[u32],d:[u16],p:MapPin,r:f64,ink:u32,power:i32) {
+    if power<=0 || !grand_in(p,r+1.0) {return}
+    let x0=std.f64.max(0.0,p.x-r).to_i32()
+    let x1=std.f64.min(1280.0,p.x+r+1.0).to_i32()
+    let y0=std.f64.max(0.0,p.y-r).to_i32()
+    let y1=std.f64.min(832.0,p.y+r+1.0).to_i32()
+    let k=1.0/(r*r)
+    for y in y0..y1 {
+        let dy=y.to_f64()-p.y
+        for x in x0..x1 {
+            let at=(y*1280+x).to_u64()
+            if d[at]>0 {continue}
+            let dx=x.to_f64()-p.x
+            let u=1.0-(dx*dx+dy*dy)*k
+            if u>0.0 {g[at]=plus_light(g[at],ink,(u*u*power.to_f64()+0.5).to_i32())}
+        }
+    }
+}
+
+// Project the same steelwork onto the surface for its cast shadow.
+// The narrower support members fade first in the regional overview.
+priv fn portyard_structure(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,
+        ink:PortInk,c:PortCrane,shadow:bool) {
+    let z=v.zoom
+    let x=c.center
+    let mid=portyard_xy(v,q,x,0.0,0.0)
+    let extra=if shadow {std.f64.max(std.f64.abs(l.shift.x),std.f64.abs(l.shift.y))*std.f64.max(c.top,c.mast)} else {0.0}
+    if !grand_in(mid,z*(55.0+extra)+3.0) {return}
+    let paint=if shadow {0x202637u32} else {c.paint}
+    let dark=if shadow {paint} else {twilight(ink.steel,paint,132)}
+    let trim=if shadow {paint} else {c.trim}
+    let amount=if shadow {c.power*ink.strength/264} else {c.power}
+    let detail=if shadow {c.wires*ink.strength/328} else {c.wires}
+    if amount<=0 {return}
+    let pivot=portyard_cast(v,q,l,x,5.0,c.rail,shadow)
+    let house=portyard_cast(v,q,l,x,39.0,c.rail,shadow)
+    let crown=portyard_cast(v,q,l,x,10.0,c.mast,shadow)
+    let tip=portyard_cast(v,q,l,x,c.tip,c.top,shadow)
+    let aft=portyard_cast(v,q,l,x,48.0,c.rail,shadow)
+    for step in [ -1.0f64,1.0] {
+        let leg=portyard_cast(v,q,l,x+step*8.0,5.0,0.0,shadow)
+        let rear=portyard_cast(v,q,l,x+step*8.0,35.0,0.0,shadow)
+        let head=portyard_cast(v,q,l,x+step*4.5,5.0,c.rail,shadow)
+        let back=portyard_cast(v,q,l,x+step*4.5,35.0,c.rail,shadow)
+        la_brush(mut g,d,v,leg,head,0.71*z,paint,amount,false)
+        la_brush(mut g,d,v,rear,back,0.69*z,dark,amount,false)
+        la_brush(mut g,d,v,head,back,0.97*z,paint,amount,false)
+        if detail>0 {
+            let brace=portyard_cast(v,q,l,x+step*7.0,5.0,16.0,shadow)
+            let other=portyard_cast(v,q,l,x+step*7.0,35.0,16.0,shadow)
+            la_brush(mut g,d,v,brace,other,0.58*z,paint,detail,false)
+            la_brush(mut g,d,v,other,head,0.24*z,dark,detail,false)
+            la_brush(mut g,d,v,brace,back,0.23*z,dark,detail,false)
+            la_brush(mut g,d,v,head,crown,0.48*z,paint,detail,false)
+            la_brush(mut g,d,v,rear,portyard_cast(v,q,l,x+step*10.0,35.0,1.0,shadow),
+                0.92*z,dark,detail,false)
+        }
+    }
+    la_brush(mut g,d,v,pivot,crown,0.72*z,paint,amount,false)
+    la_brush(mut g,d,v,crown,aft,0.26*z,dark,amount,false)
+    la_brush(mut g,d,v,pivot,aft,1.16*z,paint,amount,false)
+    la_brush(mut g,d,v,house,aft,2.8*z,dark,amount,false)
+    la_brush(mut g,d,v,house,aft,1.78*z,trim,amount,false)
+    la_brush(mut g,d,v,pivot,tip,1.14*z,dark,amount,false)
+    la_brush(mut g,d,v,pivot,tip,0.71*z,paint,amount,false)
+    if detail>0 {
+        for f in [0.48f64,0.90] {
+            let cable=MapPin{x:pivot.x+f*(tip.x-pivot.x),y:pivot.y+f*(tip.y-pivot.y)}
+            la_brush(mut g,d,v,crown,cable,0.21*z,dark,detail,false)
+        }
+        let band=MapPin{x:pivot.x+0.86*(tip.x-pivot.x),y:pivot.y+0.86*(tip.y-pivot.y)}
+        la_brush(mut g,d,v,band,tip,0.67*z,trim,detail,false)
+        let barge=portyard_cast(v,q,l,x,7.0,c.rail-2.0,shadow)
+        la_brush(mut g,d,v,pivot,barge,1.12*z,trim,detail,false)
+    }
+}
+
+priv fn portyard_stationary(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,
+        ink:PortInk,slots:[u16]) {
+    let start=q.start
+    let end=start+q.tag.to_u64()
+    let wash=(256-ink.day.to_i32())*ink.base/256
+    for pass in 0i32..2 {
+        if pass==0 && ink.strength<=0 {continue}
+        for k in start..end {
+            let x=slots[k].to_f64()
+            let c=portyard_crane(v,q,x,k,ink)
+            if pass==1 && wash>0 {
+                let radius=4.3*v.zoom
+                portyard_lamp(mut g,d,portyard_xy(v,q,x,19.0,0.0),radius,0xffdfa9,
+                    (wash.to_f64()*(1.0-0.12*ink.damp)/4.4).to_i32())
+                portyard_lamp(mut g,d,portyard_xy(v,q,x,34.0,0.0),6.3*v.zoom,0xfff7df,wash/10)
+            }
+            if pass==0 && c.power>0 {portyard_structure(mut g,d,v,q,l,ink,c,true)}
+        }
+    }
+}

@@ -1,0 +1,257 @@
+namespace projector
+
+// Timing and traffic are modeled when an observed minute is unavailable.
+// Stations lie in the NOAA Los Angeles and Long Beach fairways up to the
+// final maneuver alongside the quay. All coordinates are LA survey metres.
+// See tools/terrain/PORTTRAFFIC.md for clearance and sampling checks.
+const PORT_LA:[(f64,f64,f64);12]=[
+    (0.0,1228.0, -43950.0),(390.0,505.0, -42000.0),(1000.0, -610.0, -39021.0),
+    (1190.0, -922.0, -38210.0),(1390.0, -1510.0, -37790.0),(1520.0, -1965.0, -37532.0),
+    (1660.0, -2280.0, -37339.0),(1820.0, -2400.0, -37100.0),(2000.0, -2328.0, -36820.0),
+    (2220.0, -2164.0, -36573.0),(2430.0, -2071.0, -36375.0),(2580.0, -2024.0, -36244.0)]
+
+const PORT_LB:[(f64,f64,f64);16]=[
+    (0.0,5499.0, -42816.0),(545.0,5310.0, -40180.0),(1170.0,5088.0, -37210.0),
+    (1300.0,5039.0, -36710.0),(1430.0,4760.0, -36412.0),(1670.0,3950.0, -35975.0),
+    (1840.0,3400.0, -35640.0),(2060.0,2750.0, -35180.0),(2250.0,2420.0, -34796.0),
+    (2470.0,2020.0, -34218.0),(2700.0,1872.0, -33870.0),(2910.0,1910.0, -33566.0),
+    (3100.0,2010.0, -33350.0),(3270.0,2147.0, -33040.0),(3500.0,2160.0, -32600.0),
+    (3650.0,2162.0, -32500.0)]
+
+@inline
+priv fn port_velocity(path:[(f64,f64,f64)],i:u64,quay:PortBerth)->MapPin {
+    if i==path.len()-1 {return MapPin{x:quay.de*0.3,y:quay.dn*0.3}}
+    let p=path[if i==0 {0u64} else {i-1}]
+    let q=path[i+1]
+    MapPin{x:(q.1-p.1)/(q.0-p.0),y:(q.2-p.2)/(q.0-p.0)}
+}
+
+@inline
+priv fn port_interp(a:f64,b:f64,u:f64,v:f64,f:f64)->(f64,f64) {
+    let c=3.0*(b-a)-2.0*u-v
+    let d=u+v-2.0*(b-a)
+    (a+f*(u+f*(c+f*d)),u+f*(2.0*c+3.0*f*d))
+}
+
+priv fn port_path(path:[(f64,f64,f64)],at:f64,quay:PortBerth)->PortShip {
+    let i=0u64
+    while i+2<path.len() && at>path[i+1].0 {i+=1}
+    let a=path[i]
+    let b=path[i+1]
+    let dt=b.0-a.0
+    let t=std.f64.clamp((at-a.0)/dt,0.0,1.0)
+    let p=port_velocity(path,i,quay)
+    let q=port_velocity(path,i+1,quay)
+    let (x,dx)=port_interp(a.1,b.1,p.x*dt,q.x*dt,t)
+    let (y,dy)=port_interp(a.2,b.2,p.y*dt,q.y*dt,t)
+    let size=std.f64.sqrt(dx*dx+dy*dy)
+    PortShip{body:PortBerth{e:x,n:y,de:dx/size,dn:dy/size,length:quay.length,width:quay.width},
+        speed:size/dt,kind:1}
+}
+
+// Lift a linear clock to zero speed on arrival at a stop and
+// accelerate back to cruise over the same distance on departure.
+priv fn port_slow(seconds:f64)->(f64,f64) {
+    let s=std.f64.max(0.0,seconds)
+    if s>=80.0 {return (s,1.0)}
+    let t=s/80.0
+    (s*t*(2.0-t),t*(4.0-3.0*t))
+}
+
+priv fn port_call(path:[(f64,f64,f64)],quay:PortBerth,pivot:f64,t:f64,depart:f64)->PortShip {
+    let last=path[path.len()-1]
+    let slide=240.0
+    let turn=360.0
+    let end=last.0+slide
+    if t>=end && t<depart {return PortShip{body:quay,state:1,kind:1}}
+    let leaving=t>=depart
+    let elapsed=if leaving {end-(t-depart)} else {t}
+    if elapsed>=last.0 {
+        let f=la_101_taper((elapsed-last.0)/slide)
+        let h=quay
+        h.e=last.1+f*(quay.e-last.1)
+        h.n=last.2+f*(quay.n-last.2)
+        return PortShip{body:h,kind:1}
+    }
+    let clock=elapsed
+    let rate=1.0
+    let spin=0.0
+    if last.0-elapsed<80.0 {
+        let (s,k)=port_slow(last.0-elapsed)
+        clock=last.0-s
+        rate=k
+    }
+    if leaving {
+        if elapsed>pivot && elapsed<pivot+80.0 {
+            let (s,k)=port_slow(elapsed-pivot)
+            clock=pivot+s
+            rate=k
+        } else if elapsed<=pivot && elapsed>=pivot-turn {
+            spin=std.f64.PI*la_101_taper((pivot-elapsed)/turn)
+            clock=pivot
+            rate=0.0
+        } else if elapsed<pivot-turn {
+            let (s,k)=port_slow(pivot-turn-elapsed)
+            clock=pivot-s
+            spin=std.f64.PI
+            rate=k
+        }
+    }
+    let ship=port_path(path,clock,quay)
+    let dx=ship.body.de
+    let dy=ship.body.dn
+    ship.body.de=dx*std.f64.cos(spin)+dy*std.f64.sin(spin)
+    ship.body.dn=dy*std.f64.cos(spin)-dx*std.f64.sin(spin)
+    // Suppress the bow wake when being pulled astern from the berth.
+    ship.speed=if leaving && spin==0.0 {0.0} else {ship.speed*rate}
+    ship.alpha=la_101_taper(clock/100.0)
+    ship
+}
+
+// Match the carrier at the pilot boarding grounds on both legs. A
+// half-integer count of patrol laps reverses the pilot boat for the
+// departure. At each meeting the derivative matches the ship's speed.
+// The outbound leg spends another 360 seconds turning in the basin.
+priv fn port_pilot_point(path:[(f64,f64,f64)],long_beach:bool,t:f64)->MapPin {
+    let station=if long_beach {120.0f64} else {690.0}
+    let cycle=if long_beach {64800.0f64} else {72000.0}
+    let gap=if long_beach {50510.0f64} else {55700.0}
+    let since=if t<station {t-station+cycle} else {t-station}
+    let incoming=since<gap
+    let span=if incoming {gap} else {cycle-gap}
+    let age=if incoming {since} else {since-gap}
+    let turns=if incoming {if long_beach {37.0f64} else {41.0}}
+        else if long_beach {11.0} else {13.0}
+    let phase=age/425.0+la_101_taper(age/span)*(turns*std.f64.PI-span/425.0)
+        +(if incoming {0.0f64} else {std.f64.PI})
+    let sin=std.f64.sin(phase)
+    let at=station+425.0*sin
+    let body=port_path(path,at,PortBerth{}).body
+    if at<0.0 {
+        // Continue the straight offshore approach of the LB fairway.
+        let v=port_velocity(path,0,PortBerth{})
+        body.e+=v.x*at
+        body.n+=v.y*at
+    }
+    let alongside=if long_beach {30.0f64} else {28.0}
+    let across=(alongside+215.0*sin*sin*sin*sin)*std.f64.cos(phase)
+    MapPin{x:body.e+across*body.dn,y:body.n-across*body.de}
+}
+
+priv fn port_pilot(path:[(f64,f64,f64)],long_beach:bool,t:f64)->PortShip {
+    let p=port_pilot_point(path,long_beach,t)
+    let a=port_pilot_point(path,long_beach,t-0.5)
+    let b=port_pilot_point(path,long_beach,t+0.5)
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    let speed=std.f64.sqrt(dx*dx+dy*dy)
+    let h=PortBerth{e:p.x,n:p.y,de:dx/speed,dn:dy/speed,length:19.3,width:6.0}
+    PortShip{body:h,kind:5,speed:speed,paint:if long_beach {1} else {0}}
+}
+
+// One tractor tug per modeled call. Stay on the open side of the
+// vessel through the final lateral move. Leave the deck clear once
+// the line crew secures the ship, well before container handling.
+priv fn port_assist(ship:PortShip,long_beach:bool,t:f64)->PortShip {
+    let gate=if long_beach {1300.0f64} else {1190.0}
+    let arrive=if long_beach {3890.0f64} else {2820.0}
+    let depart=if long_beach {46500.0f64} else {53900.0}
+    let inbound=std.f64.min(t-(gate-150.0),arrive+240.0-t)
+    let outbound=std.f64.min(t-(depart-240.0),depart+arrive+360.0-gate+150.0-t)
+    let gain=la_101_taper(std.f64.max(inbound,outbound)/150.0)
+    let side=if long_beach { -35.0f64} else {39.0}
+    let q=ship.body
+    let h=PortBerth{e:q.e+q.dn*side,n:q.n-q.de*side,de:q.de,dn:q.dn,length:29.0,width:11.0}
+    PortShip{body:h,kind:4,speed:ship.speed,paint:if long_beach {1} else {0},alpha:gain}
+}
+
+priv fn port_model(mut ships:[PortShip],ms:i64)->u64 {
+    if ships.len()<44 {return 0}
+    let slots=port_slots()
+    let la_ms=(ms%72000000+72000000-1798513308000i64%72000000)%72000000
+    let lb_ms=(ms%64800000+64800000-1798513208000i64%64800000)%64800000
+    let la=la_ms.to_f64()*0.001
+    let lb=lb_ms.to_f64()*0.001
+    let assists=[PortShip{};2]
+    let count=0u64
+    for i in 0u64..slots.len() {
+        let h=slots[i]
+        let p=PortShip{body:h,kind:if i==6 {2} else {1},state:1}
+        if i==14 {
+            h.de= -h.de
+            h.dn= -h.dn
+            let elapsed=la_ms
+            p=port_call(PORT_LA,h,1820.0,la,53900.0)
+            assists[0]=port_assist(p,false,la)
+            if p.state==1 {
+                p.body.since=ms-elapsed+2820000
+                p.body.until=ms-elapsed+53900000
+            }
+        }
+        if i==20 {
+            let elapsed=lb_ms
+            p=port_call(PORT_LB,h,2700.0,lb,46500.0)
+            assists[1]=port_assist(p,true,lb)
+            if p.state==1 {
+                p.body.since=ms-elapsed+3890000
+                p.body.until=ms-elapsed+46500000
+            }
+        }
+        if p.alpha<=0.0 {continue}
+        p.paint=(i.to_i32()*7+2)%12
+        ships[count]=p
+        count+=1
+    }
+    // NOAA ENC Harbor layer 65, anchor berths B-2/3/5/6/8, D-5/6
+    // and F-4/5/9/11. The occupancy and slow swing are illustrative.
+    let anchors=[(639.2f64, -35498.1f64),(1185.0, -35079.2),(575.2, -36182.7),
+        (1534.6, -35724.2),(875.1, -36900.1),(5855.8, -36204.8),(6692.7, -36214.4),
+        (7788.1, -39064.5),(9298.0, -38999.9),(9127.9, -41543.1),(8956.9, -42895.9)]
+    for j in 0u64..anchors.len() {
+        let q=anchors[j]
+        let tide=(ms%44714000).to_f64()*(std.f64.TAU/44714000.0)
+        let angle=3.62+0.67*std.f64.sin(tide)+0.14*std.f64.sin(j.to_f64()*8.92+3.0*tide)
+        let dx=std.f64.sin(angle)
+        let dy=std.f64.cos(angle)
+        let length=if j<=4 {168.0+10.0*j.to_f64()} else {229.0+32.0*(j%4).to_f64()}
+        let hull=PortBerth{e:q.0-dx*length*0.59,n:q.1-dy*length*0.59,de:dx,dn:dy,
+            length:length,width:length*0.16}
+        ships[count]=PortShip{body:hull,kind:if j==2 || j==7 || j==8 || j==10 {1} else {2},
+            state:2,paint:j.to_i32()}
+        count+=1
+    }
+    ships[count]=port_pilot(PORT_LA,false,la)
+    ships[count+1]=port_pilot(PORT_LB,true,lb)
+    count+=2
+    for p in assists {
+        if p.alpha>0.0 {
+            ships[count]=p
+            count+=1
+        }
+    }
+    count
+}
+
+priv fn port_snapshot(mut ships:[PortShip],ms:i64,data:[u8])->u64 {
+    if ms<1577836800000 || ms>=4102444800000 {return 0}
+    let n=port_observed(mut ships,ms,data)
+    if n>=0 {n.to_u64()} else {port_model(mut ships,ms)}
+}
+
+fn port_berths(mut out:[PortBerth],ms:i64,data:[u8])->u64 {
+    let ships=[PortShip{};128]
+    let n=port_snapshot(mut ships,ms,data)
+    port_moored(mut out,ships[..n])
+}
+
+priv fn port_moored(mut out:[PortBerth],ships:[PortShip])->u64 {
+    let count=0u64
+    for i in 0u64..ships.len() {
+        let p=ships[i]
+        if p.kind==1 && p.state==1 && count<out.len() && count<48 {
+            out[count]=p.body
+            count+=1
+        }
+    }
+    count
+}

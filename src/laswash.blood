@@ -1,0 +1,125 @@
+namespace projector
+
+// Santa Monica station 9410840, metres about local mean sea level.
+// Use mean conditions outside the calibrated interval. Ease the model back
+// over 48 h outside either end so a date change cannot move an entire beach.
+priv fn coast_tide(ms:i64)->f64 {
+    if ms>=1706918400000 && ms<=1707263640000 {return playa_gauge(ms)-0.79}
+    if ms<1767052800000 || ms>1830466800000 {return 0.0}
+    let h=(ms-1798761600000).to_f64()/3600000.0
+    let weight=la_101_taper((h+8808.0)/48.0)*la_101_taper((8807.0-h)/48.0)
+    coast_level(h)*weight
+}
+
+// Index, cross-shore distance (sixteenths of a metre), two world-locked
+// wave phases, small-scale roughness and physical edge type. Piers,
+// breakwaters, raised rocks and sheltered channel walls never join the surf.
+priv fn coast_prepare(mut mask:CoastMask,v:LaView) {
+    let origin=la_ground(v,0.0,0.0)
+    let step=la_ground(v,1.0,0.0)
+    let de=step.x-origin.x
+    let dn=step.y-origin.y
+    for y in mask.top..mask.bottom {
+        let pos=la_ground(v,mask.left.to_f64(),y.to_f64())
+        for x in mask.left..mask.right {
+            let k=(y*1280+x).to_u64()
+            let part=mask.part[k]
+            if part!=1 && part!=2 {continue}
+            let cell=(((y+2)>>2)*321+((x+2)>>2)).to_u64()
+            let face=mask.edge[cell].to_u64()
+            if face<2 {continue}
+            let r=coast_distance(mask.range,x,y)
+            if (part==2 && (r>=15.75 || face!=3)) || r>=83.0 || (face==2 && r>=28.0) {continue}
+            let e=pos.x+(x-mask.left).to_f64()*de
+            let n=pos.y+(x-mask.left).to_f64()*dn
+            // Playa del Rey has a surveyed, variable swash profile with
+            // its own foam. Avoid a second line following the high water map.
+            if v.zoom>=0.47 && e> -20200.0 && e< -18800.0 && n> -11000.0 && n< -9800.0 {
+                let u=0.87461971*(e+19850.0)+0.48480962*(n+9910.0)
+                let south=0.48480962*(e+19850.0)-0.87461971*(n+9910.0)
+                if south>=87.0 && south<=960.0 && u>= -90.0 && u<=155.0 {continue}
+            }
+            let grain=(coast_grain(std.f64.floor(e*1.37).to_i32(),std.f64.floor(n*1.42).to_i32())+16).to_u64()
+            let a=std.f64.round(6.06*e-5.67*n).to_i64()&1023
+            let b=std.f64.round(32.1*e-18.9*n).to_i64()&1023
+            let band=std.f64.round(256.0+(if part==2 { -16.0} else {16.0})*r).to_u64()
+            mask.surf.push(k|(band<<21)|(a.to_u64()<<32)|(b.to_u64()<<42)|(grain<<52)|(face<<57))
+        }
+    }
+}
+
+@inline(always)
+priv fn coast_crest(gap:i32,width:i32)->i32 {
+    std.num.max(0,width-std.i32.abs(gap))
+}
+
+// Disturbances travel towards shallower water, independently of the
+// camera. A long incident swell and a weaker crossing one break up the
+// crests. Wet sand remains visible as the uprush subsides. This is a
+// local wave model, not a measured wave train.
+priv fn coast_breakers(mut g:[u32],d:[u16],mut mask:CoastMask,v:LaView,l:BasinLight,ms:i64,air:RegionAir) {
+    if !coast_visible(v) || v.zoom<=0.19 || g.len()!=1280*832 || d.len()!=g.len() {return}
+    coast_mask(mut mask,v)
+    if mask.surf.len()==0 {return}
+    let sine=[0i32;1024]
+    for i in 0u64..1024 {
+        sine[i]=std.f64.round(32.0*std.f64.sin(i.to_f64()*std.f64.PI/512.0)).to_i32()
+    }
+    let speed=std.f64.sqrt(air.east*air.east+air.north*air.north)
+    let wind=std.f64.clamp(speed/14.0,0.0,1.0)
+    let scale=la_101_taper((v.zoom-0.19)/0.92)
+    let gain=((152.0+50.0*wind)*scale).to_i32()
+    let a=((ms%11800)*1024/11800).to_u64()
+    let b=((ms%7700)*1024/7700).to_u64()
+    let c=((ms%29000)*1024/29000).to_u64()
+    let slide=std.f64.round((0.579-coast_tide(ms))*192.0).to_i32()
+    let foam=sun_pixel(0xd2dbce,0x20242c,l.sky)
+    let trough=sun_pixel(0x2d555e,0x060a10,l.sky)
+    let wash=sun_pixel(0x929f90,0x0e131c,l.sky)
+    let ripple=sun_pixel(0x668a85,0x0d111a,l.sky)
+    let chop=34+(wind*21.0).to_i32()
+    if gain==0 {return}
+    for i in 0u64..mask.surf.len() {
+        let key=mask.surf[i]
+        let k=key&2097151
+        if d[k]!=0 {continue}
+        let beach=(key>>57)==3
+        let distance=((key>>21)&2047).to_i32()-256
+        let line=distance-(if beach {slide} else {0})
+        let e=(key>>32)&1023
+        let f=(key>>42)&1023
+        let grain=((key>>52)&31).to_i32()
+        let crossing=sine[(f+b)&1023]
+        let run=sine[(e+c)&1023]
+        let wobble=run+crossing/3+grain/3-5
+        let pulse=sine[(a+(1024+2*sine[e]).to_u64())&1023]
+        let reach=if beach {line+2*pulse+wobble/2} else {line+crossing/4}
+        if reach< -34 {continue}
+        let strength=if beach {std.num.clamp((1328-distance)/4,0,256)}
+            else {std.num.clamp((448-distance)*2,0,256)}
+        let first=coast_crest(reach,36)
+        let back=std.num.max(0,127-reach)
+        let froth=0
+        if reach>= -18 {
+            // Compress distance close to the swash. Each cycle enters
+            // from offshore and disappears at the uprush.
+            let local=std.num.max(0,line+84)
+            let u=local+std.num.min(394,local)/2
+            let offset=((u+wobble*2+(a.to_i32()*720>>10)+720)%720)-360
+            let arc=coast_crest(offset,chop)
+            let cap=std.num.clamp(29+run/2+sine[(e+b)&1023],0,48)
+            froth=arc*cap/12+std.num.max(0,112-std.i32.abs(offset+66))*cap/120
+            if offset>21 && offset<97 {
+                g[k]=twilight(trough,g[k],((97-offset)*strength*gain>>16).to_u32())
+            }
+        }
+        let lace=std.num.min(248,4*first+froth+std.num.max(0,back*(grain-5)/55))
+        let opacity=std.num.clamp((lace*strength*gain)>>16,0,255)
+        let wet=std.num.clamp((back*gain)>>8,0,116)
+        if wet>0 {g[k]=twilight(wash,g[k],wet.to_u32())}
+        if opacity!=0 {g[k]=twilight(foam,g[k],opacity.to_u32())}
+        if crossing>23 && line>42 && strength>0 {
+            g[k]=twilight(ripple,g[k],((crossing-23)*strength*gain>>14).to_u32())
+        }
+    }
+}
