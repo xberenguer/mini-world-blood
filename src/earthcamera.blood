@@ -41,16 +41,24 @@ fn earth_lens(q:EarthView)->EarthLens {
         side:sky.east*c-sky.meridian*s,axis:sky.pole}
 }
 
+// Rays equally far to either side of the centre hit the same latitude.
+// Store the shared part of the intersection. Longitude and the local
+// east component are signed separately for each side.
+@derive(Copy)
+struct EarthArc {
+    lat:f64=0.0,c:f64=1.0,s:f64=0.0,length:f64=0.0,vertical:f64=0.0,limb:f64= -1.0,d:f64=0.0
+}
+
 // Intersect a view ray with the near surface. Rationalising the smaller
 // root keeps a street-level target stable despite the size of the Earth.
 // limb is the cosine between local vertical and the ray to the camera.
-@inline
-fn earth_ray(l:EarthLens,x:f64,y:f64)->EarthHit {
+@inline(always)
+priv fn earth_arc(l:EarthLens,x:f64,y:f64)->EarthArc {
     let u=(x-640.0)/EARTH_FOCAL
     let v=(416.0-y)/EARTH_FOCAL
     let slope=u*u+v*v
     let disc=1.0-l.far*slope
-    if disc<0.0 {return EarthHit{}}
+    if disc<0.0 {return EarthArc{}}
     let t=l.far/(1.0+l.above+std.f64.sqrt(disc))
     let z=1.0+l.above-t
     let e=t*u
@@ -59,15 +67,26 @@ fn earth_ray(l:EarthLens,x:f64,y:f64)->EarthHit {
     let vertical=l.s*z+l.c*n
     let length=std.f64.sqrt(horizontal*horizontal+e*e)
     let axial=length<0.00000000001
-    let s=if axial {0.0} else {e/length}
-    let c=if axial {1.0} else {horizontal/length}
-    let meridian=l.front*c+l.side*s
-    let sun=MojaveSun{up:vertical*l.axis+length*meridian,
-        east:l.side*c-l.front*s,north:l.axis*length-vertical*meridian}
-    let d=if axial {0.0} else {std.f64.atan2(e,horizontal)}
-    EarthHit{lat:std.f64.atan2(vertical,length)/EARTH_RAD,
-        lon:earth_wrap((l.lon+d)/EARTH_RAD),cos_lat:length,
-        limb:std.f64.sqrt(disc/(1.0+slope)),sun:sun}
+    EarthArc{lat:std.f64.atan2(vertical,length)/EARTH_RAD,
+        c:if axial {1.0} else {horizontal/length},s:if axial {0.0} else {e/length},
+        length:length,vertical:vertical,limb:std.f64.sqrt(disc/(1.0+slope)),
+        d:if axial {0.0} else {std.f64.atan2(e,horizontal)}}
+}
+
+@inline(always)
+priv fn earth_arc_hit(l:EarthLens,m:EarthArc,opposite:bool)->EarthHit {
+    if m.limb<0.0 {return EarthHit{}}
+    let s=if opposite { -m.s} else {m.s}
+    let d=if opposite { -m.d} else {m.d}
+    let meridian=l.front*m.c+l.side*s
+    let sun=MojaveSun{up:m.vertical*l.axis+m.length*meridian,
+        east:l.side*m.c-l.front*s,north:l.axis*m.length-m.vertical*meridian}
+    EarthHit{lat:m.lat,lon:earth_wrap((l.lon+d)/EARTH_RAD),cos_lat:m.length,limb:m.limb,sun:sun}
+}
+
+@inline
+fn earth_ray(l:EarthLens,x:f64,y:f64)->EarthHit {
+    earth_arc_hit(l,earth_arc(l,x,y),false)
 }
 
 fn earth_focus(q:EarthView,x:f64,y:f64)->EarthView {

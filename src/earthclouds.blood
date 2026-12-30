@@ -134,41 +134,83 @@ priv fn earth_banded_surface(mut surface:[u32],data:[u8],q:EarthView,
     if data.len()!=EARTH_FILE || surface.len()!=1280*832 {return false}
     let weather=frame.opacity>0.0 && (frame.model!=0 || frame.mask!=0 || frame.scan.mask&4!=0)
     let detail=if plane.len()==EARTH_MOJAVE_WORDS {roof_curve((2000000.0-q.alt)/1400000.0)} else {0.0}
-    if !weather && detail<=0.0 && !preview {return earth_surface(mut surface,data,q)}
+    // Preserve the bare EAR1 lighting on a settled, clear global view.
+    let glow=if !weather && detail<=0.0 && !preview {0u32} else {near}
     let mix=if fine.len()==EARTH_DETAIL_CELLS && earth_detail_near(q) {earth_detail_mix(q.alt)} else {0.0}
     let local=weather && frame.scan.mask&4!=0
     let spread=std.f64.clamp(q.alt/(4.0*EARTH_FOCAL*200.0),0.0,1.5)
     let lens=earth_lens(q)
     let phase=mojave_phase(q.ms)
     let air=roof_curve(q.alt/2200000.0)
-    let terrain=EarthTerrain{phase:phase,air:air,near:near,weight:detail,spread:spread,mix:mix}
-    let taps=[EarthWeatherTap{};4]
-    let step=if preview {4u64} else {1}
-    for y in 0u64..832/step {
-        let row=y*step*1280
-        for x in 0u64..1280/step {
-            let p=earth_ray(lens,(x*step+step/2).to_f64(),(y*step+step/2).to_f64())
-            let color=0x010307u32
-            if p.limb>=0.0 {
-                let site=if detail>0.0 || local {earth_site(p)} else {EarthSite{}}
-                if detail>0.0 {
-                    color=earth_mojave_bands(plane,p,site,fine,data,terrain,bands)
-                } else {color=earth_survey_light(data,[],p,phase,air,false,near)}
-                if weather {
-                    let cloud=earth_cloud_grid(frame,p,models,masks)
-                    if local {cloud=earth_site_cloud(frame,p,cloud,scans,site,mut taps)}
-                    color=earth_cloud_light(color,p,cloud,frame)
-                }
-            }
-            let at=row+x*step
-            if preview {
-                for j in 0u64..4 {
-                    for i in 0u64..4 {surface[at+j*1280+i]=color}
-                }
-            } else {surface[at]=color}
-        }
-    }
+    let terrain=EarthTerrain{phase:phase,air:air,near:glow,weight:detail,spread:spread,mix:mix}
+    earth_pair_surface(mut surface,lens,plane,fine,data,terrain,bands,preview,weather,local,
+        frame,models,masks,scans)
     let eclipse=eclipse_for_view(q)
     if eclipse.active {eclipse_surface(mut surface,q,eclipse,false)}
     true
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn earth_pixel_write(mut surface:[u32],at:u64,color:u32,preview:bool) {
+    if preview {
+        for j in 0u64..4 {
+            for i in 0u64..4 {surface[at+j*1280+i]=color}
+        }
+    } else {surface[at]=color}
+}
+
+@inline(always)
+priv fn earth_arc_colour(p:EarthHit,line:EarthParallel,project:bool,plane:[u32],fine:[u32],data:[u8],
+        terrain:EarthTerrain,bands:EarthBands,weather:bool,local:bool,frame:EarthCloudFrame,
+        models:[u8],masks:[u8],scans:[u8],mut taps:[EarthWeatherTap])->u32 {
+    let site=if project && earth_in_region(p) {earth_project(line,p.lon)} else {EarthSite{}}
+    let color=if terrain.weight>0.0 {earth_mojave_bands(plane,p,site,fine,data,terrain,bands)}
+        else {earth_survey_light(data,[],p,terrain.phase,terrain.air,false,terrain.near)}
+    if weather {
+        let cloud=earth_cloud_grid(frame,p,models,masks)
+        if local {cloud=earth_site_cloud(frame,p,cloud,scans,site,mut taps)}
+        color=earth_cloud_light(color,p,cloud,frame)
+    }
+    color
+}
+
+// Opposite rays have the same latitude. Keep separate local cloud
+// taps for each half while both halves of a row move inward.
+@overflow(wrap)
+priv fn earth_pair_surface(mut surface:[u32],lens:EarthLens,plane:[u32],fine:[u32],data:[u8],
+        terrain:EarthTerrain,bands:EarthBands,preview:bool,weather:bool,local:bool,
+        frame:EarthCloudFrame,models:[u8],masks:[u8],scans:[u8]) {
+    let west=[EarthWeatherTap{};4]
+    let east=[EarthWeatherTap{};4]
+    let step=if preview {4u64} else {1}
+    let project=terrain.weight>0.0 || local
+    // The 320 preview centres run from 2 through 1278 in pairs.
+    // Settled samples include 0 and 640 but omit 1280. The left edge
+    // and the centre therefore each contribute one unpaired sample.
+    let columns=if preview {160u64} else {641}
+    for y in 0u64..832/step {
+        let row=y*step*1280
+        for x in 0u64..columns {
+            let left=x*step
+            let right=1280-left-2*(step/2)
+            let arc=earth_arc(lens,(left+step/2).to_f64(),(y*step+step/2).to_f64())
+            let both=right<1280 && right!=left
+            if arc.limb<0.0 {
+                earth_pixel_write(mut surface,row+left,0x010307,preview)
+                if both {earth_pixel_write(mut surface,row+right,0x010307,preview)}
+                continue
+            }
+            let line=if project && earth_region_lat(arc.lat) {earth_parallel(arc.lat)}
+                else {EarthParallel{}}
+            let a=earth_arc_colour(earth_arc_hit(lens,arc,false),line,project,plane,fine,data,
+                terrain,bands,weather,local,frame,models,masks,scans,mut west)
+            earth_pixel_write(mut surface,row+left,a,preview)
+            if both {
+                let b=earth_arc_colour(earth_arc_hit(lens,arc,true),line,project,plane,fine,data,
+                    terrain,bands,weather,local,frame,models,masks,scans,mut east)
+                earth_pixel_write(mut surface,row+right,b,preview)
+            }
+        }
+    }
 }
