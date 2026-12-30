@@ -47,8 +47,9 @@ async function ask(command,kind) {
   assert.equal(last?.kind,kind,last?.message);
   return last;
 }
-async function frame(ms,east,north,zoom,reports) {
-  const out = await ask({kind:'view',ms,reports,camera:[1,east,north,zoom,0,0,0,0],art:0},'frame');
+async function frame(ms,east,north,zoom,reports,grades,change = 0) {
+  const out = await ask({kind:'view',ms,reports,grades,camera:[1,east,north,zoom,0,0,0,0],art:0},'frame');
+  assert.equal(out.gradeChange,change);
   assert.deepEqual([out.ms,out.east,out.north,out.zoom],[ms,east,north,zoom]);
   assert(ascii(out.bytes)>1000);
   const rgb = Buffer.allocUnsafe(2560*1664*3);
@@ -62,6 +63,26 @@ async function frame(ms,east,north,zoom,reports) {
 (async () => {
   await ask({kind:'start',files},'ready');
   assert.equal(requests.size,0);
+  // Optional, local-only LGC1. Verify the same stopped frame survives
+  // zoom, an invalid replacement and removal. Never ship this input.
+  if (process.argv[3]) {
+    const grades = Uint8Array.from(fs.readFileSync(process.argv[3]));
+    const bad = grades.slice();
+    bad[73] ^= 1;
+    const at = 1798478546000;
+    const span = (zoom, overlay, change = 0) =>
+      frame(at,2970900,-25236350,zoom,undefined,overlay,change);
+    const plain = await span(689);
+    const deck = await span(689,grades,1);
+    assert.notEqual(deck,plain);
+    const closer = await span(1000);
+    assert.notEqual(closer,deck);
+    assert.equal(await span(689),deck);
+    assert.equal(await span(689,bad,-1),deck);
+    assert.equal(await span(689,null,2),plain);
+    assert.notEqual(await span(1000),closer);
+    console.log('I-710 overlay, zoom, rejected replacement and removal verified');
+  }
   // These views also include the interpolated seasonal ground observations.
   // A partial eclipse over City Hall. Match clear native frames, with no
   // artwork or observation files, across a held clock, zoom and rewind.
