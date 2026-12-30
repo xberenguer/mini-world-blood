@@ -75,7 +75,7 @@ class Destinations(unittest.TestCase):
             self.assertIn("#view=" + ",".join(marker.groups()) + ",wx", web, name)
 
     def test_ids_and_filter(self):
-        ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 36)) | set(range(41, 66)) | atlas_ids()
+        ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 41)) | set(range(41, 66)) | atlas_ids()
         self.assertEqual({row[0] for row in places.STOPS}, ids)
         self.assertEqual(len(places.STOPS), len(ids))
         self.assertEqual([r[0] for r in places.matches("MEAD lake")], [50, 48, 49, 47, 58])
@@ -95,6 +95,11 @@ class Destinations(unittest.TestCase):
         js = (root / "web/view.js").read_text()
         for code, name, area, layer, previous in (
             (34, "Circa", "West Fremont", 2, 15),
+            (38, "Four Queens", "Fremont Street", 2, 34),
+            (40, "Golden Nugget", "Carson Tower", 2, 38),
+            (39, "El Cortez", "Fremont East", 2, 40),
+            (36, "Gold Coast", "Flamingo", 2, 39),
+            (37, "The Orleans", "Tropicana", 3, 36),
             (35, "Red Rock Resort Spa", "Summerlin", 5, 29),
         ):
             label = f"{name} - {area}"
@@ -105,6 +110,13 @@ class Destinations(unittest.TestCase):
             self.assertEqual(mac.count(f'c"{label}",{code})'), 1)
             self.assertEqual(js.count(f"[{code}, '{label}', {layer}]"), 1)
         self.assertEqual([r[0] for r in places.matches("red rock")], [41, 42, 43, 44, 35])
+
+    def test_resort_shortcuts(self):
+        for query, key in (("Circa downtown", 34), ("RedRock", 35), ("red rock casino", 35),
+                           ("goldcoast", 36), ("new orleans", 37), ("4 queens", 38),
+                           ("fourqueens", 38), ("ElCortez", 39), ("goldennugget", 40)):
+            self.assertEqual([row[0] for row in places.matches(query)], [key])
+        self.assertEqual([row[0] for row in places.matches("downtown casino")], [34, 38, 40, 39])
 
     def test_silverado_ranch_park(self):
         park = (33, "Silverado Ranch Park", "South valley")

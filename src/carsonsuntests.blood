@@ -1,0 +1,156 @@
+namespace projector
+
+test "Carson sun registers only the 51 ground returns and requires the visible hotel" {
+    let plan=[0u8;84]
+    let count=0i32
+    for r in CARSON_SUN_RUNS {
+        for y in r.1..=r.2 {
+            let k=((y+1124)*14+r.0+125).to_u64()
+            assert plan[k]==0
+            plan[k]=CARSON_SUN_RISE.to_u8()
+            count+=1
+        }
+    }
+    assert count==51 && std.hash.crc32c(plan[..84])==0x1292a561
+    assert north_inset_tiles(carson_sun_inset(),CARSON_SUN_RUNS)==0xfdffcu64
+    assert plan[12]==34 && plan[13]==34 && plan[26]==0 && plan[27]==0
+    let n=North{light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32)}
+    let raw=NorthTowers{fq_south:true,cortez:true,carson:true}
+    n.hotels=NUGGET_SITE
+    let blocked=north_towers_visible(raw,n)
+    assert !blocked.carson && blocked.cortez && blocked.fq_south
+    n.carson=true
+    n.hotels=PLAZA_SITE
+    let other=north_towers_visible(raw,n)
+    assert !other.carson
+    n.hotels|=NUGGET_SITE
+    let stale=north_towers_visible(NorthTowers{},n)
+    assert !stale.carson
+    let g=SolarGrid{epoch:42,shade:.Some(Vec.filled(1,0u8)),fq_south:true,cortez:true}
+    north_towers_install(mut g,north_towers_visible(raw,n))
+    assert g.carson && g.epoch== -1
+    assert g.shade is .None
+    g.epoch=43
+    north_towers_install(mut g,raw)
+    assert g.epoch==43
+    north_towers_install(mut g,blocked)
+    assert !g.carson && g.epoch== -1 && g.fq_south && g.cortez
+}
+
+test "Carson sun keeps the stepped outline in both sweep axes including clipped upstream sources" {
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    let shade=Vec.filled(SUN_TILES,0u8)
+    let limits=Vec.filled(SUN_TILES,0i32)
+    let old=32+2*(271u64*2880+376)
+    raw[old]=10
+    let row=271u64*768
+    let active=NorthTowers{carson:true}
+    let east=MapPin{x:1.1}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],0,0,east,[],NorthTowers{})
+    assert shade[row+386]==128 && shade[row+387]==0
+    for x in mut shade {x=0}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],0,0,east,[],active)
+    assert shade[row+371]==0 && shade[row+386]==255
+    assert shade[row+409]==255 && shade[row+410]==128 && shade[row+411]==0
+    assert shade[270*768+411]==128 && shade[270*768+412]==0
+    assert limits[row+409]==384 && limits[row+410]==128 && raw[old]==10
+    for x in mut shade {x=0}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],400,0,east,[],active)
+    assert shade[row+10]==128 && shade[row+11]==0
+    for x in mut shade {x=0}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],0,0,MapPin{x: -1.1},[],active)
+    assert shade[row+337]==128 && shade[row+336]==0
+    assert shade[270*768+339]==128 && shade[270*768+338]==0
+    // The two missing northwest tiles shorten the north cast by one.
+    // On this axis j is a column relative to x, never relative to y.
+    for x in mut shade {x=0}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],0,0,MapPin{y: -1.1},[],active)
+    assert shade[236*768+372]==0 && shade[237*768+372]==128
+    assert shade[236*768+373]==128 && shade[235*768+373]==0
+    assert shade[236*768+377]==128 && shade[236*768+378]==0
+    for x in mut shade {x=0}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],0,295,MapPin{y:1.1},[],active)
+    assert shade[11*768+371]==128 && shade[12*768+371]==0
+    assert shade[11*768+376]==128 && shade[11*768+377]==0
+    assert shade[9*768+377]==128 && shade[10*768+377]==0
+    for x in mut shade {x=0}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],0,0,MapPin{},[],active)
+    assert shade[row+410]==0 && shade[236*768+373]==0
+}
+
+test "Carson sun uses the six measured regional areas in both axes and never adds a second cast" {
+    let w=WideSun{field:Vec.filled(WS_BYTES,0u8)}
+    north_inset_wide(mut w,carson_sun_inset(),CARSON_SUN_RUNS)
+    assert w.peak==34 && w.towers.len()==6
+    let p=(WS_ZERO+67*WS_PITCH+764).to_u32()
+    // Areas 4, 21, 10 and 4, 11, 1. Widths use the ordinary rounded roots.
+    let spans=[2u32,5,3,2,3,1]
+    for i in 0u64..6 {
+        let pos=p+(i/3).to_u32()*WS_PITCH.to_u32()+(i%3).to_u32()
+        assert w.towers[i]==(pos|(34u32<<24)|((spans[i]-1)<<21))
+    }
+    w.towers.push((p+1)|(10u32<<24)|(7u32<<21))
+    let k=p.to_u64()
+    let step=WS_PITCH.to_u64()
+    ws_project(mut w.field,w.sources,w.towers,w.peak,MapPin{x:1.1})
+    assert w.field[k+2]==255 && w.field[k+9]==159 && w.field[k+10]==96
+    assert w.field[k+11]==48 && w.field[k+12]==0
+    ws_project(mut w.field,w.sources,w.towers,w.peak,MapPin{y: -1.1})
+    assert w.field[k+9]==0 && w.field[k+1-8*step]==159
+    assert w.field[k+1-9*step]==80 && w.field[k+1-10*step]==0
+    ws_project(mut w.field,w.sources,w.towers,w.peak,MapPin{})
+    assert w.field[k+1-8*step]==0
+}
+
+test "Carson sun clears only 33 wall receivers in the ordinary view including clipped cache edges" {
+    assert carson_piece(-115,-1137)==0 && carson_piece(-115,-1136)==2
+    let g=SolarGrid{strength:100,carson:true}
+    g.roofs.shade=Vec.filled(4*SUN_TILES,255u8)
+    carson_wall_receivers(mut g.roofs.shade,0,0)
+    let shade=Vec.filled(SUN_TILES,0u8)
+    let closed=[0u8;756]
+    let ink=0x987652u32
+    let count=0i32
+    for y in -1141i32..= -1127 {
+        let row=[ink;14]
+        solar_samples(mut row,-125,y,g,shade,closed,NORTH_LEFT,0,[])
+        for i in 0u64..14 {
+            let wall=y<= -1128 && ((i==3 && y>= -1134) || (i==4 && y>= -1135) ||
+                ((i==9 || i==10) && y>= -1136))
+            if wall {assert row[i]==ink;count+=1}
+            else {assert row[i]==solar_tone(ink,100)}
+        }
+    }
+    assert count==33
+    // Left -121, top -1134. Three partial columns remain.
+    let clipped=Vec.filled(4*SUN_TILES,99u8)
+    carson_wall_receivers(mut clipped,373,265)
+    let cleared=0i32
+    for v in clipped {if v==0 {cleared+=1}}
+    assert cleared==21 && clipped[0]==0 && clipped[1]==99
+    assert clipped[6]==0 && clipped[7]==99 && clipped[7*1536]==99
+}
+
+test "Carson sun protects exact wide wall samples without masking mixed ground or held roofs" {
+    // Deliberately expose every ground tap to test the independent
+    // registered wall path even over a mixed, fully shadowed base.
+    let w=WideSun{bands:2,left:NORTH_LEFT,strength:100,carson:true,
+        field:Vec.filled(WS_BYTES,255u8),ground:Vec.filled(WS_AREA,0xffffffffffffffffu64)}
+    let ink=0x987652u32
+    let dark=solar_tone(ink,100)
+    assert ink!=dark
+    let count=0i32
+    for y in -1141i32..= -1127 {
+        for x in -125i32..= -112 {
+            let c=wide_shade(w,ink,x,y,2)
+            if carson_piece(x,y)==2 {assert c==ink;count+=1}
+            else {assert c==dark}
+        }
+    }
+    assert count==33 && wide_shade(w,ink,-115,-1137,2)==dark
+    assert wide_shade_mix(w,ink,-115,-1136,2,0)==dark
+    w.carson=false
+    assert wide_shade(w,ink,-115,-1136,2)==dark
+    w.strength=0
+    assert wide_shade(w,ink,-115,-1136,2)==ink
+}

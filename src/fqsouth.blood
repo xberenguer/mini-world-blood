@@ -1,0 +1,166 @@
+namespace projector
+
+// Four Queens South only. Ground samples inside both registered outlines
+// at all four quarter taps. The 3DEP B22 lower roof band is the total
+// rise, not an increment. No extension over the garage or North Tower.
+// Inclusive column runs. Preserve both gaps at x=-102 and x=-95.
+const FQ_SOUTH_OLD:i32=10
+const FQ_SOUTH_RISE:i32=33
+const FQ_SOUTH_RUNS:[(i32,i32,i32);19]=[
+    (-103,-1183,-1183),(-102,-1183,-1183),(-102,-1181,-1180),
+    (-101,-1183,-1178),(-100,-1183,-1176),(-99,-1183,-1176),
+    (-98,-1184,-1176),(-97,-1184,-1176),(-96,-1184,-1176),
+    (-95,-1184,-1181),(-95,-1178,-1177),(-94,-1184,-1181),
+    (-93,-1185,-1181),(-92,-1185,-1181),(-91,-1185,-1181),
+    (-90,-1185,-1182),(-89,-1185,-1182),(-88,-1185,-1182),
+    (-87,-1182,-1182)
+]
+
+fn fq_south_rise(x:i32,y:i32)->i32 {
+    if x< -103 || x> -87 || y< -1185 || y> -1176 {return 0}
+    for r in FQ_SOUTH_RUNS {
+        if r.0==x && y>=r.1 && y<=r.2 {return FQ_SOUTH_RISE}
+    }
+    0
+}
+
+// Tower surveys use native north-sheet coordinates, before projection.
+// Their independent local witnesses share one pinned generation.
+@derive(Copy)
+struct NorthTowers {fq_south:bool=false,cortez:bool=false,carson:bool=false}
+
+@derive(Copy)
+struct NorthInset {
+    x:i32,y:i32,cols:i32,rows:i32,rise:i32,plate:u32,taps:u32
+}
+
+priv fn fq_south_inset()->NorthInset {
+    NorthInset{x: -103-NORTH_LEFT,y: -1185-NORTH_TOP,cols:17,rows:10,
+        rise:FQ_SOUTH_RISE,plate:0x813fcef1,taps:0xd39097b5}
+}
+
+// Both loaders verify the complete MWLN and SUN1 before this check.
+// Check both original exposures with cover before north_pass, at the
+// projected cap and down to the last ground sample. No file writes.
+fn north_towers(n:North,crc:u32,sun:[u8])->NorthTowers {
+    if n.survey_time!=1798320081 || crc!=0xd8ab8858 ||
+            n.light.len()!=NORTH_SIZE || n.dark.len()!=NORTH_SIZE ||
+            sun.len()!=21286668 || !solar_grid_matches(sun,n.survey_time) ||
+            std.bytes.load_u32_le(sun,12)!=crc ||
+            std.bytes.load_u32_le(sun,sun.len()-4)!=0xa3a10ea4 {return NorthTowers{}}
+    let .Some(cover)=n.cover else {return NorthTowers{}}
+    if cover.len()!=NORTH_BAND || NORTH_LEFT!= -867 || NORTH_TOP!= -1664 ||
+            NORTH_COLS!=4224 || SOLAR_W!=2880 || SUMMERLIN_LEFT!= -6243 {return NorthTowers{}}
+    NorthTowers{fq_south:north_inset_matches(n,cover,sun,fq_south_inset()),
+        cortez:north_inset_matches(n,cover,sun,cortez_inset()),
+        carson:north_inset_matches(n,cover,sun,carson_sun_inset())}
+}
+
+priv fn north_inset_matches(n:North,cover:[u8],sun:[u8],s:NorthInset)->bool {
+    let line=[0u8;136]
+    let cols=s.cols.to_u64()
+    let x=s.x.to_u64()
+    let top=(s.y-(s.rise+1)/2).to_u64()
+    let bottom=(s.y+s.rows).to_u64()
+    let check=0u32
+    for y in top..bottom {
+        for i in 0u64..cols {
+            let at=y*4224+x+i
+            let k=8*i
+            let a=n.light[at]
+            let b=n.dark[at]
+            if ((a|b)>>24)!=0 {return false}
+            line[k]=(a&255).to_u8()
+            line[k+1]=((a>>8)&255).to_u8()
+            line[k+2]=(a>>16).to_u8()
+            line[k+3]=cover[at]
+            line[k+4]=(b&255).to_u8()
+            line[k+5]=((b>>8)&255).to_u8()
+            line[k+6]=(b>>16).to_u8()
+            line[k+7]=0
+        }
+        check=std.hash.crc32c_from(check,line[..8*cols])
+    }
+    if check!=s.plate {return false}
+    let taps=0u32
+    let width=2*((x+cols+1)/2-x/2)
+    for j in (s.y/2).to_u64()..(bottom+1)/2 {
+        let start=32+2*(j*2880+x/2)
+        taps=std.hash.crc32c_from(taps,sun[start..start+width])
+    }
+    taps==s.taps
+}
+
+fn north_towers_install(mut grid:SolarGrid,t:NorthTowers) {
+    if t.fq_south!=grid.fq_south || t.cortez!=grid.cortez || t.carson!=grid.carson {
+        grid.fq_south=t.fq_south
+        grid.cortez=t.cortez
+        grid.carson=t.carson
+        grid.epoch= -1
+        grid.shade=.None
+    }
+}
+
+// One bit per 2 x 2 SUN1 tile. Offset negative map rows before
+// dividing. Each footprint fits one word (9 x 6, 5 x 4 or 7 x 3).
+priv fn north_inset_tiles(s:NorthInset,runs:[(i32,i32,i32)])->u64 {
+    let cols=(s.x+s.cols+1)/2-s.x/2
+    let mask=0u64
+    for r in runs {
+        let i=(r.0-NORTH_LEFT)/2-s.x/2
+        for y in r.1..=r.2 {
+            let j=(y-NORTH_TOP)/2-s.y/2
+            mask|=1u64<<(j*cols+i).to_u64()
+        }
+    }
+    mask
+}
+
+// Called after reading incoming light on a line of the ordinary sweep.
+// Raising the outgoing horizon preserves intervening roofs and all
+// receiver and canopy masks. Never sum this cast with the old rise.
+@inline(always)
+priv fn north_inset_line(mut horizon:[i32],s:NorthInset,mask:u64,across:bool,
+        line:i32,lo:i32,hi:i32,offset:i32,distance:i32,reach:i32) {
+    let x=s.x/2
+    let y=s.y/2
+    let right=(s.x+s.cols+1)/2
+    let bottom=(s.y+s.rows+1)/2
+    if across {
+        if line<x || line>=right {return}
+    } else if line<y || line>=bottom {return}
+    let first=std.num.max(lo,if across {y} else {x})
+    let last=std.num.min(hi,if across {bottom} else {right})
+    if first>=last {return}
+    let high=distance+s.rise*reach
+    for j in first..last {
+        let k=if across {(j-y)*(right-x)+line-x} else {(line-y)*(right-x)+j-x}
+        if (mask&(1u64<<k.to_u64()))==0 {continue}
+        let ray=(offset+j).to_u64()
+        horizon[ray]=std.num.max(horizon[ray],high)
+    }
+}
+
+// Exact supported area in each 8 x 8 source cell, relative to Summerlin
+// even in a north-only view. ws_project takes the maximum with the
+// existing low podium and neighbouring buildings before toning once.
+priv fn north_inset_wide(mut w:WideSun,s:NorthInset,runs:[(i32,i32,i32)]) {
+    let x=(s.x+NORTH_LEFT-SUMMERLIN_LEFT)/8
+    let y=s.y/8
+    let count=[0u32;9]
+    for r in runs {
+        let i=(r.0-SUMMERLIN_LEFT)/8-x
+        for row in r.1..=r.2 {
+            let j=(row-NORTH_TOP)/8-y
+            count[(j*3+i).to_u64()]+=1
+        }
+    }
+    for k in 0i32..9 {
+        let area=count[k.to_u64()]
+        if area==0 {continue}
+        let span=std.f64.round(std.f64.sqrt(area.to_f64())).to_u32()
+        let pos=(WS_ZERO+(y+k/3)*WS_PITCH+x+k%3).to_u32()
+        w.towers.push(pos|(s.rise.to_u32()<<24)|((span-1)<<21))
+    }
+    w.peak=std.num.max(w.peak,s.rise)
+}
