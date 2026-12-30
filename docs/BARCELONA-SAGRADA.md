@@ -1,5 +1,7 @@
 # Sagrada Família at six
 
+<a href="BARCELONA-METRO.md#bcn-sagrada"><img src="gallery/bcn-sagrada.webp" alt="The lit crossing of the Sagrada Família between two shaded parks"></a>
+
 Watch the twelve-pointed star to the left of the crossing. In December
 the façade lights come on at 18:00 Barcelona time. As the stone warms,
 the four winged lanterns and central cross stand out against the park.

@@ -1,5 +1,7 @@
 # Barcelona between city and Earth
 
+<a href="BARCELONA-METRO.md#bcn-range"><img src="gallery/bcn-range.webp" alt="Wooded hills northwest of central Barcelona at the edge of the city"></a>
+
 BCR1 covers a 131.072 km square around Plaça de Catalunya. Each 128 m
 site combines elevation, terrain, two slopes, outdoor light and transport
 coverage. It contains no pictures or game models. The survey keeps the

@@ -1,5 +1,7 @@
 # Barcelona from the water
 
+<a href="BARCELONA-METRO.md#bcn-rambla"><img src="gallery/bcn-rambla.webp" alt="Two wooden bridge leaves open across the water at Port Vell"></a>
+
 At Port Vell, follow a small launch through Rambla de Mar. Pedestrians wait
 on both decks while two leaves turn, then walk across as the queue clears.
 Farther south, a solar catamaran crosses from Drassanes to Llevant.

@@ -1,5 +1,7 @@
 # Traffic beyond central Barcelona
 
+<a href="BARCELONA-METRO.md#bcn-motorway"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/bcn-motorway.webp"><img src="gallery/bcn-motorway.gif" alt="Traffic passes the ramps at the C-58 crossing"></picture></a>
+
 The metropolitan [street survey](BARCELONA-METRO.md) now carries through
 traffic. Follow the eastbound AP-7 for 56.81 km from the western edge of
 the sheet, or follow the other carriageway for 56.49 km. Each uses one

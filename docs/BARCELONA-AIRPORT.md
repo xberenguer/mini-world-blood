@@ -1,5 +1,7 @@
 # Follow a turn at Barcelona–El Prat
 
+<a href="BARCELONA-METRO.md#bcn-el-prat"><img src="gallery/bcn-el-prat.webp" alt="El Prat T1 and gates on both sides of the central pier"></a>
+
 Look between the two parallel runways for Terminal 1's pale arched roof
 and long central pier. Stand 256 faces that pier. Follow the yellow
 engines of the same modeled Airbus from the inland runway to its stand

@@ -1,5 +1,7 @@
 # Christmas morning in Port Vell
 
+<a href="BARCELONA-METRO.md#bcn-copa"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/bcn-copa.webp"><img src="gallery/bcn-copa.gif" alt="Swimmers turn around the red buoy in Port Vell"></picture></a>
+
 On 25 December 2026, watch the last heat of the Copa Nadal leave the
 Drassanes steps. Follow the swimmers out to the orange buoy. The fastest
 are already on their way back to the ladders while others are still heading

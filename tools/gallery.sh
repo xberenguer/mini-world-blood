@@ -19,6 +19,7 @@ weather_only=0
 vegas_weather=0
 gauge=0
 valley_weather=0
+bcn_only=0
 mojave_only=0
 mojave_paths=0
 mojave_ground=''
@@ -79,6 +80,13 @@ if [[ $mode == render && $# == 4 && $2 == --drive ]]; then
     drive_only=1
     set -- render "$3" "$4"
 fi
+if [[ $mode == render && $# == 4 && $2 == --barcelona ]]; then
+    bcn_only=1
+    set -- render "$3" "$4"
+elif [[ $mode == check && $# == 2 && $2 == --barcelona ]]; then
+    bcn_only=1
+    set -- check
+fi
 if [[ $mode == render && $# == 4 && $2 == --earth-detail ]]; then
     earth_detail=1
     set -- render "$3" "$4"
@@ -125,7 +133,7 @@ elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check [--mojave|--eclipse|--earth-detail] | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-middle BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-ground|--atlas|--vegas-primary|--vegas-primary-compare|--eclipse|--earth-detail|--drive|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check [--mojave|--eclipse|--earth-detail|--barcelona] | tools/gallery.sh render --barcelona MAPS NEW_DIRECTORY | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-middle BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-ground|--atlas|--vegas-primary|--vegas-primary-compare|--eclipse|--earth-detail|--drive|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -136,7 +144,11 @@ cp "$root"/src/*.blood "$work/src/"
 sed '/^pub fn main(/,/^}/d' "$root/src/main.blood" > "$work/src/main.blood"
 sed '/linux: Link/d' "$root/package.blood" > "$work/package.blood"
 cp "$root/web/terrain.blood.in" "$work/src/terrain.blood"
-if (( earth_detail )); then
+if (( bcn_only )) && [[ $mode == render ]]; then
+    sed '/if args\[0\]=="--verify"/i\
+        if args[0]=="--barcelona-view" {return bcn_proof(args)}
+' "$root/tools/gallery.blood.in" > "$work/src/gallery.blood"
+elif (( earth_detail )); then
     sed '/^pub fn main(/,$d' "$root/tools/gallery.blood.in" > "$work/src/gallery.blood"
     cp "$root/tools/gallerydetail.blood.in" "$work/src/gallerydetail.blood"
 elif (( mojave_only )) && [[ $mode == render ]]; then
@@ -181,7 +193,20 @@ PYCONTROL
     blood build projector.main --release -o previous
 fi
 cd "$work/capture"
-if (( mojave_only )) && [[ $mode == render ]]; then
+if (( bcn_only )) && [[ $mode == render ]]; then
+    python3 -BS - "$maps" "$root/tools/terrain" "$root/web/barcelona" <<'PYBCN'
+from pathlib import Path
+import sys
+sys.path[:0] = sys.argv[2:]
+from export import copy_checked
+from assemble import SIZE, DIGEST
+source = Path(sys.argv[1]) / "barcelona.bin"
+if source.is_symlink() or not source.is_file() or source.stat().st_size != SIZE:
+    raise ValueError("Need the released Barcelona metropolitan survey")
+with source.open("rb") as src, Path("barcelona.bin").open("xb") as out:
+    copy_checked(src, SIZE, DIGEST, out)
+PYBCN
+elif (( mojave_only )) && [[ $mode == render ]]; then
     # Only pinned public packs and the inputs for this comparison.
     python3 -BS - "$maps" "$corridor" "$extent" "$root/tools/terrain" "$network" "$mojave_ground" "$fine_maps" "$wide_maps" <<'PYMJR'
 from pathlib import Path
@@ -567,7 +592,9 @@ encode() {
 
 # name, epoch ms, pan x/y, first column/row, width/height in cells,
 # frame count, simulation step in ms, playback fps, still frame index.
-if (( mojave_only )); then
+if (( bcn_only )); then
+    cp "$root/tools/bcn-shots.txt" shots
+elif (( mojave_only )); then
     if [[ $mode == check ]]; then
         cp "$root/tools/mojave-shots.txt" shots
     elif [[ -n $mojave_ground ]]; then
@@ -678,9 +705,13 @@ fi
 # A final field identifies LA and drive zoom in thousandths or the
 # Mojave sampling pitch in metres. The regular Vegas archive command
 # and Pages manifests remain independent.
-if [[ $mode == check && $mojave_only == 0 && $eclipse_only == 0 && $earth_detail == 0 ]]; then cat "$root/tools/la-shots.txt" "$root/tools/la-ground-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" "$root/tools/vegas-gauge-shots.txt" "$root/tools/vegas-valley-shots.txt" "$root/tools/mojave-shots.txt" "$root/tools/atlas-shots.txt" "$root/tools/primary-shots.txt" "$root/tools/eclipse-shots.txt" "$root/tools/earth-detail-shots.txt" >> shots; fi
+if [[ $mode == check && $mojave_only == 0 && $eclipse_only == 0 && $earth_detail == 0 && $bcn_only == 0 ]]; then cat "$root/tools/bcn-shots.txt" "$root/tools/la-shots.txt" "$root/tools/la-ground-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" "$root/tools/vegas-gauge-shots.txt" "$root/tools/vegas-valley-shots.txt" "$root/tools/mojave-shots.txt" "$root/tools/atlas-shots.txt" "$root/tools/primary-shots.txt" "$root/tools/eclipse-shots.txt" "$root/tools/earth-detail-shots.txt" >> shots; fi
 while read -r name ms x y col row cols rows frames step fps poster zoom; do
-    if [[ $name == mojave-* ]]; then
+    if [[ $name == bcn-* ]]; then
+        [[ $mode == check || $bcn_only == 1 ]]
+        [[ $col =~ ^[0-9]+$ && $row =~ ^[0-9]+$ && $zoom =~ ^[0-9]+$ && $step =~ ^[1-9][0-9]*$ ]]
+        [[ $x =~ ^-?[0-9]+$ && $y =~ ^-?[0-9]+$ && $ms =~ ^[0-9]+$ ]]
+    elif [[ $name == mojave-* ]]; then
         [[ $frames == 1 && $col =~ ^[0-9]+$ && $row =~ ^[0-9]+$ ]]
         if [[ $name =~ -path[1-7]$ ]]; then
             [[ $zoom == 300 ]]
@@ -733,12 +764,25 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
     echo "$name"
     width=$((5*cols))
     height=$((7*rows))
-    if [[ $name == mojave-* || $name == earth-detail-* ]]; then
+    if [[ $name == mojave-* || $name == earth-detail-* || $name == bcn-* ]]; then
         (( col + cols <= 512 && row >= 1 && row + rows <= 237 ))
     fi
     echo "$name.webp" >> expected
     if (( frames > 1 )); then echo "$name.gif" >> expected; fi
     if [[ $mode != check ]]; then
+        if (( bcn_only )); then
+            [[ $name == bcn-* ]]
+            for ((index=0; index<frames; index++)); do
+                "$gallery" --barcelona-view "$((ms+index*step))" "$x" "$y" "$zoom"
+                "$ff" -nostdin -loglevel error -xerror -i barcelona.ppm \
+                    -vf "crop=$width:$height:$((5*col)):$((7*row-1)):exact=1" \
+                    -frames:v 1 -update 1 "frame-$index.ppm"
+                rm barcelona.ppm
+            done
+            encode "$name" "$width" "$height" "$frames" "$fps" "$poster"
+            rm frame-*.ppm
+            continue
+        fi
         if (( mojave_only || earth_detail )); then
             # The first and last rows lose one pixel each on the full
             # screen. Retain complete 5 x 7 cells only, without resampling.
@@ -809,6 +853,7 @@ done < shots
 # Also reject unregistered images, including new files with other extensions.
 shopt -s dotglob nullglob
 files=("$out"/*)
+if [[ $mode == check && $bcn_only == 1 ]]; then files=("$out"/bcn-*); fi
 if [[ $mode == check && $mojave_only == 1 ]]; then files=("$out"/mojave-*); fi
 if [[ $mode == check && $earth_detail == 1 ]]; then files=("$out"/earth-detail-*); fi
 if [[ $mode == check && $eclipse_only == 1 ]]; then files=("$out"/eclipse-*); fi

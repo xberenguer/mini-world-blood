@@ -1,5 +1,7 @@
 # Barcelona beyond the city boundary
 
+<a href="BARCELONA-METRO.md#bcn-esplugues"><img src="gallery/bcn-esplugues.webp" alt="Diagonal continues into the street grid and housing at Esplugues"></a>
+
 The first test area runs west from Camp Nou to Esplugues de Llobregat, across
 the municipal boundary into L'Hospitalet. The same survey fills eligible
 footprints around the rest of the existing city sheet. A building can have

@@ -1,5 +1,7 @@
 # Plaça de Catalunya
 
+<a href="BARCELONA-METRO.md#bcn-placa"><img src="gallery/bcn-placa.webp" alt="A pair of blue basins at the end of the square after dark"></a>
+
 At midday, look for two people walking towards the wind rose from the south. The pigeons beside their path lift in two groups, settle on either side and drift back. After dusk in December, the twin fountains light up on the opposite side of the square.
 
 ## Replay
