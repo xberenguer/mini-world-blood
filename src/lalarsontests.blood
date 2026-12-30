@@ -1,0 +1,119 @@
+namespace projector
+
+test "LA Larson only replays the two reported San Pedro dates and eases through midnight" {
+    for (start,kind) in [(1672819200000i64,1i32),(1701763200000,2)] {
+        let (prev,_)=larson_day(start-1)
+        let (first,h)=larson_day(start)
+        let (mid,t)=larson_day(start+43200000)
+        let (last,end)=larson_day(start+86399999)
+        let (next,_)=larson_day(start+86400000)
+        let (year,_)=larson_day(start+365*86400000i64)
+        assert prev==0 && first==kind && h==0 && mid==kind && t==43200000
+        assert last==kind && end==86399999 && next==0 && year==0
+        let v=LaView{east: -2788.0,north: -35443.0,zoom:32.0}
+        assert larson_searcher(v,h).alpha==0 && larson_searcher(v,end).alpha<=1
+        assert larson_searcher(v,t).alpha==256
+    }
+}
+
+test "LA Larson surveyed ways and drydock stay clear of cargo yards and fit the wider published beam" {
+    for z in [0.19f64,1.0,8.6,32.0] {
+        let v=LaView{east: -2788.0,north: -35443.0,zoom:z}
+        let p=larson_searcher(v,43200000)
+        let q=la_ground(v,p.origin.x,p.origin.y)
+        assert std.f64.abs(q.x+2788.299)<0.01 && std.f64.abs(q.y+35443.0)<0.01
+        assert std.f64.abs(p.length-95.0*0.3048)<0.001 && std.f64.abs(p.beam-25.0*0.3048)<0.001
+        let base=larson_slip(v)
+        for side in [ -1.0f64,1.0] {
+            let edge=port_pin(p,side*p.length/2.0,side*p.beam/2.0,0.0)
+            let a=la_ground(v,edge.x,edge.y)
+            let b=la_ground(v,base.origin.x,base.origin.y)
+            let u=0.86819881449*(a.x-b.x)+0.49621650368*(a.y-b.y)
+            let w=0.49621650368*(a.x-b.x)-0.86819881449*(a.y-b.y)
+            assert u> -43.2 && u<0.0 && w>30.0 && w<40.95
+        }
+        let dock=larson_dock(v)
+        assert std.f64.abs(dock.length-200.0*0.3048)<0.001
+        assert std.f64.abs(dock.beam-44.0*0.3048)<0.001
+        for x in [ -30.48f64,30.48] {
+            let foot=port_pin(dock,x,0.0,0.0)
+            let site=la_ground(v,foot.x,foot.y)
+            assert site.x> -2754.0 && site.x< -2702.0 && site.y> -35543.0 && site.y< -35498.0
+        }
+    }
+    let blocks=portyard_blocks()
+    for i in 0u64..blocks.len()/4 {
+        let q=portyard_axis(blocks,i*4)
+        let e= -2770.0-q.e
+        let n= -35463.0-q.n
+        let along=std.f64.clamp(e*q.de+n*q.dn,0.0,q.length)
+        let a=e-along*q.de
+        let b=n-along*q.dn
+        let margin=q.width*0.5+140.0
+        assert a*a+b*b>margin*margin
+    }
+}
+
+test "LA Larson empty dock rides the tide with masking and no effect outside the surveyed yard" {
+    let water=3.0+LARSON_MEAN_SEA-0.073
+    assert std.f64.abs(water+LARSON_FREEBOARD-2.34)<0.000001
+    assert std.f64.abs(water+LARSON_FREEBOARD+LARSON_WALL-8.21)<0.000001
+    let a=Vec.filled(1280*832,0x435462u32)
+    let b=Vec.filled(1280*832,0x435462u32)
+    let d=Vec.filled(1280*832,0u16)
+    let v=LaView{east: -2728.0,north: -35521.0,zoom:32.0}
+    let l=la_camera_sun(1701806400000,v)
+    for i in 0u64..d.len() {if i%19==0 {d[i]=11}}
+    la_larson_slips(mut a,d,v,l,LaWetness{}, -0.75)
+    la_larson_slips(mut b,d,v,l,LaWetness{},0.75)
+    let count=0i32
+    for i in 0u64..d.len() {
+        if d[i]>0 {assert a[i]==0x435462 && b[i]==0x435462}
+        if a[i]!=b[i] {count+=1}
+    }
+    assert count>1800
+    copy_pixels(mut b,0,a,0,a.len())
+    la_larson_slips(mut b,d,LaView{},l,LaWetness{},0.0)
+    la_larson_slips(mut b,d[..20],v,l,LaWetness{},0.0)
+    la_larson_visit(mut b,d,LaView{},l,1701806400000)
+    for i in 0u64..d.len() {assert a[i]==b[i]}
+}
+
+test "LA Larson distinct shaft and wash visits animate in printable cells under the shared clock" {
+    let base=Vec.filled(1280*832,0x435462u32)
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(1280*832,0u16)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let v=LaView{east: -2788.0,north: -35443.0,zoom:32.0}
+    let l=la_camera_sun(1701806400000,v)
+    for i in 0u64..d.len() {if i%17==0 {d[i]=16}}
+    la_larson_slips(mut base,d,v,l,LaWetness{},0.0)
+    for t in [1672862400000i64,1701806400000] {
+        copy_pixels(mut a,0,base,0,base.len())
+        la_larson_visit(mut a,d,v,l,t)
+        assert project(mut pixels,a,mut keys,mut tiles)>0 && ascii_frame(pixels)
+        for step in 0i32..5 {
+            copy_pixels(mut b,0,base,0,base.len())
+            if step==0 {la_larson_visit(mut b,d,v,l,t)}
+            if step==1 {la_larson_visit(mut b,d,v,l,t+7400)}
+            if step==2 {la_larson_visit(mut b,d,v,l,t+86400000)}
+            if step==3 {la_larson_visit(mut b,d[..20],v,l,t)}
+            if step==4 {la_larson_visit(mut b,d,v,l,t+16000000)}
+            let changed=0i32
+            for i in 0u64..base.len() {
+                if d[i]>0 {assert a[i]==0x435462 && b[i]==0x435462}
+                if b[i]!=a[i] {changed+=1}
+                if step==2 || step==3 {assert b[i]==base[i]}
+            }
+            if step==0 {assert changed==0}
+            if step==1 {
+                assert changed>24
+                assert project(mut pixels,b,mut keys,mut tiles)>0 && ascii_frame(pixels)
+            }
+            if step==4 {assert changed>16 && changed<4000}
+        }
+    }
+}
