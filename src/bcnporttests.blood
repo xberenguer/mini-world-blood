@@ -370,3 +370,76 @@ test "Barcelona port baggage cart loads only while stopped and stays parked betw
         assert !stop.open && stop.load==0.0 && stop.cart.e==a.cart.e && stop.cart.n==a.cart.n
     }
 }
+
+test "Barcelona port moorings keep the four surveyed launches clear of both fingers" {
+    // Joint 542.9 s repeat for the 6.1 s and 8.9 s components. Include
+    // the opposite phase of each, the full repeat and an earlier seek.
+    for step in -1i64..10860 {
+        let ms=1782036000000i64+50*step
+        for i in 0u64..4 {
+            let boat=energia_boat(i,ms)
+            let h=boat.body
+            assert boat.state==1 && boat.speed==0.0 && boat.kind==5
+            let p=energia_finger(i>=2)
+            let x=(h.e-p.e)*p.de+(h.n-p.n)*p.dn
+            let y=(h.e-p.e)*p.dn-(h.n-p.n)*p.de
+            assert h.de== -p.de && h.dn== -p.dn
+            assert x-h.length*0.5>3.1 && x+h.length*0.5<p.length-0.8
+            assert (if i<2 {y} else { -y})>h.width*0.5+0.44
+            assert std.f64.abs(y)<3.32
+            let prior=energia_boat(i,ms-50).body
+            let de=h.e-prior.e
+            let dn=h.n-prior.n
+            assert de*de+dn*dn<0.0001
+            if i%2==0 {
+                let other=energia_boat(i+1,ms).body
+                let dx=(h.e-other.e)*p.de+(h.n-other.n)*p.dn
+                assert dx>(h.length+other.length)*0.5+1.79
+            }
+        }
+    }
+}
+
+test "Barcelona port Torre de Control replaces only mapped structures and animates above water" {
+    let g=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(g.len(),0u16)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let ms=1782036000000i64
+    for zoom in [0.116f64,0.13,0.22,0.46,1.45,3.2,8.5,16.0,32.0] {
+        let v=if zoom==0.116 {LaView{east: -2432.0,north:640.0,zoom:zoom}}
+            else {LaView{east: -427.0,north: -5151.0,zoom:zoom}}
+        for id in [113013u64,113014,113015,113018] {
+            assert bcn_port_replaces(id,v)
+            assert !bcn_port_replaces(id,LaView{zoom:0.09})
+            assert !bcn_port_replaces(id,LaView{zoom:33.0})
+        }
+        for id in [113012u64,113016,113017,113019,127818] {assert !bcn_port_replaces(id,v)}
+        let l=basin_light(bcn_clock(ms,v),Conditions{})
+        for i in 0u64..g.len() {g[i]=0}
+        energia_ground(mut g,d,v,l,portyard_ink(v,l,LaWetness{}))
+        let painted=0u64
+        for c in g {if c!=0 {painted+=1}}
+        assert painted>0
+        energia_shift(mut g,d,v,l,ms)
+        assert project(mut pixels,g,mut keys,mut tiles)>0 && ascii_frame(pixels)
+        if zoom==8.5 {
+            let before=g.clone()
+            energia_shift(mut g,d,v,l,ms+675)
+            let changed=0u64
+            for i in 0u64..g.len() {if g[i]!=before[i] {changed+=1}}
+            assert changed>24
+        }
+    }
+    let v=LaView{east: -427.0,north: -5151.0,zoom:8.5}
+    let p=port_deck(v,energia_axis(),1.0)
+    let (a,b)=energia_radar(p,ms)
+    let (c,h)=energia_radar(p,ms-2700)
+    assert a.x==c.x && a.y==c.y && b.x==h.x && b.y==h.y
+    for i in 0u64..d.len() {d[i]=65535;g[i]=0}
+    let l=BasinLight{level:0}
+    energia_ground(mut g,d,v,l,portyard_ink(v,l,LaWetness{}))
+    energia_shift(mut g,d,v,l,ms)
+    for c in g {assert c==0}
+}

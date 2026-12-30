@@ -188,3 +188,34 @@ drawing this layer, skip exactly the six corresponding generic shapes
 using `bcn_port_replaces(gid,v)` for walls and shadows. The matching
 ground pass reaches the 0.116× whole-city cache. Preserve the generic
 buildings when the port is disabled or the camera is unsupported.
+
+## Torre de Control and the pilot pier
+
+At **E −427, N −5151**, 8.5×, look from the ship traffic tower across
+the access road to the four pilot launches. Try June 21, 2026
+at 10:00 and 21:00 UTC. The weathering steel shaft rises to an illuminated
+control room. The scanner turns above it. The four yellow craft shift
+gently against their moorings and stay clear of both pier fingers. The
+launch underway along Moll Adossat is a separate model.
+
+* The [2008 Port report](https://opendatapre.portdebarcelona.cat/dataset/f1ec923a-0843-4579-9435-0a2601c25b73/resource/05b4dee0-3850-4e99-8b9b-2fab7a200945/download/portbcn-memoriaestadistica-2008-english.pdf#page=79)
+  gives the 45 m tower height. The [architect's description](https://www.martiaviles.com/projectes/torre-control-port/torre-control-port.html)
+  guides the cladding and [local history](https://envisitadecortesia.com/2026/04/09/memories-del-port-torre-de-control-del-port/)
+  describes an approximate 10° rake. The [port authority](https://www.portdebarcelona.cat/es/comunicacion/noticias/el-port-de-barcelona-incorpora-un-nuevo-sistema-de-radares-para-mejorar-la)
+  confirms the radar. The exact rake direction, glazing, mast details,
+  2.7-second scan and night intensity are illustrative.
+* The [tower](https://www.openstreetmap.org/way/1022350928),
+  [annex](https://www.openstreetmap.org/way/1022350929),
+  [pilot station](https://www.openstreetmap.org/way/1022350930) and
+  [pier](https://www.openstreetmap.org/way/1022350931) share the dated
+  OpenStreetMap and ICGC surveys and credits above. The four orthophoto
+  lengths range from 11.2 m to 11.8 m. One centre moves 0.15 m offshore
+  to allow for fenders. Beam, motion and mooring lines are modeled.
+  The adjoining launch station retains its generic roof.
+* Repeat the preceding survey commands with `bcn_port_tower.py` in
+  place of `bcn_port_adossat.py` and `tower` as the file stem. The
+  helper verifies five mapped ways and the existing city buildings.
+  The tower replaces three old building parts and the annex replaces
+  one, through the same camera guard. The test samples every 50 ms
+  for a full repeat of the two mooring periods, including reverse seek,
+  and renders from the 0.116× city cache to 32×.
