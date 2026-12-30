@@ -33,6 +33,9 @@ struct NoaaCache {
     active:bool=false,live:bool=false,serial:u64=0,offset:i64=0
     last:i64=0,due:i64=0,pending:i64=0
     data:Vec<u8>=Vec.filled(0,0u8)
+    // A radar-only refresh can displace a valid live GOES observation.
+    // Keep that immutable packet for optics only. noaa_clear drops both.
+    held_cloud:Vec<u8>=Vec.filled(0,0u8)
 }
 
 fn noaa_clear(mut cache:NoaaCache,inq:std.sync.Channel<NoaaRequest>,outq:std.sync.Channel<NoaaReply>,serial:std.sync.Atomic<u64>) {
@@ -63,7 +66,14 @@ priv fn noaa_accept(mut cache:NoaaCache,move reply:NoaaReply,now:i64) {
     cache.pending=0
     let scan=region_scan_at(reply.scan,now)
     if scan.mask!=0 {
+        let prior=move cache.data
         cache.data=move reply.scan
+        if !r.live || scan.mask&4!=0 {
+            // A measured clear sky or missing cell also supersedes the old field.
+            cache.held_cloud=Vec.filled(0,0u8)
+        } else if region_scan_at(prior,now).mask&4!=0 {
+            cache.held_cloud=move prior
+        }
     }
     cache.due=noaa_due(scan,now)
 }
@@ -113,6 +123,9 @@ fn noaa_update(mut cache:NoaaCache,inq:std.sync.Channel<NoaaRequest>,outq:std.sy
         cache.due=ms+if live {800i64} else {1800i64}
     }
     cache.last=ms
+    if cache.held_cloud.len()!=0 && region_scan_at(cache.held_cloud,ms).mask&4==0 {
+        cache.held_cloud=Vec.filled(0,0u8)
+    }
     if cache.pending==0 && ms<cache.due {return}
     if outq.try_recv() is .Ok(result) {noaa_accept(mut cache,move result,ms)}
     if cache.pending!=0 {

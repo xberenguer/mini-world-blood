@@ -1,0 +1,146 @@
+namespace projector
+
+// Public numbers shared with the launcher fixtures. No host IO in these tests.
+test "VFS1 sources and ages separate reports, selected time and aircraft outage" {
+    let s=VfsStatus{air:vfs_air(AirDisplay{source:.Reports,age_ms:4200}),
+        weather:VfsItem{code:3,age:780000},sky:VfsItem{code:4,age:120000},cover:56}
+    assert vfs_text(s,810000)=="VFS1 810000 0 3 4200 3 780000 4 120000 56"
+    s=VfsStatus{replay:true,air:vfs_air(AirDisplay{source:.Replay}),
+        weather:VfsItem{code:6,age:90000},sky:VfsItem{code:4,age:210000},cover:100}
+    assert vfs_text(s,810000)=="VFS1 810000 1 5 -1 6 90000 4 210000 100"
+    s=VfsStatus{air:vfs_air(AirDisplay{source:.Modeled,age_ms:84000}),weather:VfsItem{code:1}}
+    assert vfs_text(s,810000)=="VFS1 810000 0 4 84000 1 -1 0 -1 -1"
+    assert vfs_text(VfsStatus{},810000)=="VFS1 810000 0 0 -1 0 -1 0 -1 -1"
+    assert vfs_air(AirDisplay{source:.Offline,age_ms:3000})==VfsItem{code:5}
+    assert vfs_air(AirDisplay{})==VfsItem{code:1}
+    assert vfs_air(AirDisplay{source:.Stale,age_ms:2147483648})==VfsItem{code:2}
+    assert vfs_age(2147483647)==2147483647 && vfs_age(-2)== -1
+}
+
+test "VFS1 accepts signed eighths and times a radar zero by acquisition" {
+    let t=1707170160000i64
+    let row=RegionReport{at:t-50000,cloud:0}
+    let scan=RegionScan{mask:5,at:t,rain_at:t-600000,cloud_at:t-50000}
+    let s=VfsStatus{}
+    vfs_weather(mut s,t,row.at,true,row,false,scan)
+    assert vfs_text(s,810000)=="VFS1 810000 0 0 -1 3 50000 3 50000 0"
+    s=VfsStatus{}
+    vfs_weather(mut s,t,row.at,false,RegionReport{at:row.at},true,scan)
+    assert s.cover== -1 && s.sky.code==0 && s.weather==VfsItem{code:6,age:600000}
+    s=VfsStatus{}
+    vfs_weather(mut s,t+1,row.at,false,RegionReport{at:t,cloud:8},true,scan)
+    assert s.weather.code==4 && s.sky.code==0
+    s=VfsStatus{}
+    vfs_weather(mut s,t,0,false,row,true,scan)
+    assert s.weather.code==5 && s.sky.code==0
+    s=VfsStatus{}
+    vfs_weather(mut s,t,0,false,row,false,scan)
+    assert s==VfsStatus{}
+    vfs_weather(mut s,row.at+REGION_TTL+1,row.at,true,row,false,scan)
+    assert s.weather.code==2 && s.cover== -1
+}
+
+test "VFS1 the bound regional sample distinguishes clear from absent, expired or replaced" {
+    let t=1707170160000i64
+    let b=linux_cloud_example(t,true,false)
+    let g=linux_weather_record(b,region_scan_at(b,t),t,true,true)
+    let c=cloud_choice(CloudReplay{},t,false,g,b)
+    let s=VfsStatus{}
+    let pt=MapPin{x:320500.0,y:4031500.0}
+    assert vfs_local(mut s,t,pt,c,b)
+    assert vfs_text(s,810000)=="VFS1 810000 0 0 -1 0 -1 4 300000 0"
+    s=VfsStatus{}
+    assert !vfs_local(mut s,t,MapPin{x:321500.0,y:4031500.0},c,b)
+    assert !vfs_local(mut s,t,pt,c,linux_cloud_example(t,true,true))
+    assert !vfs_local(mut s,t+900001,pt,c,b)
+    assert s==VfsStatus{}
+}
+
+test "VFS1 classifies the nonzero grid weights and never relabels a replay live" {
+    let t=1707170160000i64
+    let r=CloudReplay{hour:1707166800,small:earth_cloud_fixture(true),swath:earth_cloud_fixture(false)}
+    let c=cloud_choice(r,t,true,LinuxWeatherGrid{},[])
+    let s=VfsStatus{replay:true}
+    let q=EarthView{ms:t,lat:45.0,lon: -180.0}
+    vfs_cloud(mut s,q,c,r,[])
+    assert vfs_text(s,810000)=="VFS1 810000 1 0 -1 0 -1 7 126000 80"
+    q.lat=44.875
+    vfs_cloud(mut s,q,c,r,[])
+    assert vfs_text(s,810000)=="VFS1 810000 1 0 -1 0 -1 6 126000 50"
+    q.lon=140.0
+    vfs_cloud(mut s,q,c,r,[])
+    assert vfs_text(s,810000)=="VFS1 810000 1 0 -1 0 -1 5 3360000 20"
+    s=VfsStatus{}
+    vfs_cloud(mut s,q,c,r,[])
+    assert s.sky.code==0
+    s.replay=true
+    vfs_earth(mut s,t,EarthHit{},c,r.small[..63],r.swath)
+    q.ms=1707170400000
+    vfs_cloud(mut s,q,c,r,[])
+    assert s.sky.code==0
+}
+
+test "VFS1 respects retained frames, held jumps and the heartbeat budget" {
+    let p=FeedPublisher{}
+    assert !vfs_due(mut p,810000)
+    p.dir=7
+    assert vfs_due(mut p,810000) && !vfs_due(mut p,810249)
+    assert vfs_due(mut p,810250) && vfs_refresh(p,810250,p.last)
+    p.at=810250
+    assert !vfs_refresh(p,811249,p.last) && vfs_refresh(p,811250,p.last)
+    assert vfs_refresh(p,810500,VfsStatus{replay:true})
+    assert vfs_refresh(p,810500,VfsStatus{air:VfsItem{code:5}})
+    assert !vfs_ready(false,false,-1,false,false)
+    assert vfs_ready(false,true,-1,false,false)
+    assert !vfs_ready(false,true,10,false,false)
+    assert !vfs_ready(false,true,-1,false,true)
+    assert !vfs_ready(false,true,-1,true,false)
+    assert vfs_ready(true,true,-1,false,false)
+}
+
+test "VFS1 Linux statx allowlist rejects other owners, links, special files and oversize targets" {
+    let h=[0u64;32]
+    h[0]=0x30f;h[2]=(45u64<<32)|1;h[3]=0x41c0u64<<32
+    assert vfs_dir(h,45) && !vfs_file(h,45) && !vfs_dir(h,44)
+    h[3]=0x41edu64<<32
+    assert !vfs_dir(h,45)
+    h[3]=0x8180u64<<32
+    assert vfs_file(h,45) && !vfs_file(h,44)
+    h[2]+=1
+    assert !vfs_file(h,45)
+    h[2]-=1;h[5]=97
+    assert !vfs_file(h,45)
+    h[5]=32
+    for mode in [0xa1ffu64,0x81a4u64,0x1180u64,0xc180u64] {
+        h[3]=mode<<32
+        assert !vfs_file(h,45)
+    }
+}
+
+test "VFS1 honors the native dial, status owner and modeled LAX layer" {
+    let t=1707170160000i64
+    let current=CityDial{}
+    let back=CityDial{value: -120000}
+    let las=region_index("LAS")
+    let book=region_book()
+    assert region_add(mut book,las,RegionReport{at:t,cloud:1})
+    assert region_add(mut book,las,RegionReport{at:t-120000,cloud:8})
+    let live=initial_reports(true,current)
+    let layer=CloudLayer{}
+    let r=CloudReplay{}
+    let scan=RegionScan{}
+    let now=vegas_sources(book,[],live.recent,Pan{},t,t,current,true,Conditions{})
+    let s=vfs_vegas(t,t,current,true,false,live,now,book,scan,layer,r,[])
+    assert !s.replay && s.air.code==1 && s.weather.code==4 && s.sky.code==3 && s.cover==1
+    let old=vegas_sources(book,[],live.recent,Pan{},t,t-120000,back,true,Conditions{})
+    s=vfs_vegas(t-120000,t,back,true,false,live,old,book,scan,layer,r,[])
+    assert s.replay && s.air.code==5 && s.sky.age==0 && s.cover==8
+    s=vfs_vegas(t,t,back,true,false,live,now,book,scan,layer,r,[])
+    assert s.weather.code==0 && s.sky.code==0
+    let offline=initial_reports(false,current)
+    s=vfs_vegas(t,t,current,false,false,offline,now,book,scan,layer,r,[])
+    assert s.air.code==5 && s.weather.code==0 && s.cover== -1
+    let lax=LaView{east: -15417.0,north: -12240.0,zoom:1.0}
+    assert vfs_lax(lax,true,t).code==5 && vfs_lax(lax,false,t).code==0
+    assert vfs_lax(LaView{},true,t).code==0 && vfs_lax(lax,true,0).code==0
+}

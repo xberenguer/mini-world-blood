@@ -14,7 +14,7 @@ import re
 from .owner_packs import Pack, checked
 from .owner_replay import city, net, track
 
-TABLE = 'd5ffef6737e4cdf73f3422c2bbb1b11c044c2d25ad5e8df4c1879a05ea986e8f'
+TABLE = 'a1b69e31ecb9bd623878e96dd192418b40969eede3da9e8f11bf40f081ce46b1'
 pack = city.pack
 
 
@@ -26,7 +26,7 @@ def rim_claims(traffic, table):
     for group in re.findall(r'rim_link_rows\(mut rows,data,\[([^]]+)\]', source):
         values = iter(map(int, group.replace('i32', '').split(',')))
         spans.extend(zip(values, values, values, strict=True))
-    if len(spans) != 973:
+    if len(spans) != 1069:
         raise ValueError('incomplete RIM link manifest')
     taken = set()
     for rid, a, b in spans:

@@ -220,7 +220,7 @@ def split_frontage(support, parts, chords):
         last = stop
 
 
-def route_weights(database, weights, blocks, routes, slots, inventory, grid, audit):
+def route_weights(database, weights, blocks, routes, slots, inventory, grid, audit, *, observer=None):
     with weights.open(encoding='ascii') as stream:
         chords = {key: [u, None, 0, False] for key, u, _ in read_rows(stream) if u}
     connectors(blocks, routes, slots, chords)
@@ -231,6 +231,8 @@ def route_weights(database, weights, blocks, routes, slots, inventory, grid, aud
         if support.mm:
             for key, u in split_frontage(support, probes.pop(block, {}), chords):
                 row = chords[key]
+                if observer is not None:
+                    observer.front(block, key, u, row[1])
                 row[2] += u
                 if row[1] is not None:
                     by_route[row[1]][block] += u

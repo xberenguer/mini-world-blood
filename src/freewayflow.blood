@@ -133,6 +133,20 @@ fn i15_middle_point(path:[i32],times:[i32],at:i32,side:i32)->RoadPoint {
     p
 }
 
+// Empty-buffer history only. A return role may be the sole observed
+// crossing. Credit an earlier pass only when its opposite ordinal
+// actually existed nine UTC hours earlier. Keep legacy sample selection.
+priv fn i15_middle_prior(hour:i64,side:i32,forced:i32)->i64 {
+    if hour<9 {return 0}
+    let d=vegas_date((hour-9)*3600000)
+    i15_middle_volume(side^1,if forced>=0 {forced} else {d.hour},d.weekday).to_i64()
+}
+
+priv fn i15_middle_count(mut log:TrafficHistory,car:CarTrip,ordinal:i64,previous:i64) {
+    count_trip(mut log,car,0)
+    if car.home && ordinal<previous {log.prior_trips+=1}
+}
+
 fn i15_middle_plate(mut out:[u32],path:[i32],ms:i64,day:i32,forced:i32,
         mut log:TrafficHistory,clip:PlateClip) {
     if ms<7200000 {return}
@@ -144,6 +158,7 @@ fn i15_middle_plate(mut out:[u32],path:[i32],ms:i64,day:i32,forced:i32,
         let lead=FreewayAhead{}
         for hour in first/3600000..=last/3600000 {
             let batch=i15_middle_hour(hour,side,first,last,forced)
+            let previous=if audit {i15_middle_prior(hour,side,forced)} else {0i64}
             while batch.next<batch.end {
                 let car=i15_middle_trip(mut batch)
                 let clock=i15_middle_clock(side,ms,car.start)
@@ -152,7 +167,7 @@ fn i15_middle_plate(mut out:[u32],path:[i32],ms:i64,day:i32,forced:i32,
                 let pos=i15_middle_point(path,times,at,side)
                 if audit {
                     if pos.y>=0.0 && pos.y<832.0 {
-                        log.active+=1
+                        i15_middle_count(mut log,car,batch.next-1,previous)
                         if compact_road_ink(mut out,pos,car.id,car.paint,day,0,256,ms,true) {log.visible+=1}
                     }
                 } else if pos.x>(clip.left-8).to_f64() && pos.x<(clip.right+8).to_f64() &&
@@ -162,4 +177,40 @@ fn i15_middle_plate(mut out:[u32],path:[i32],ms:i64,day:i32,forced:i32,
             }
         }
     }
+}
+
+test "I-15 middle history distinguishes one-way returns from actual earlier admissions" {
+    let h=499609i64
+    let previous=i15_middle_prior(h,0,-1)
+    assert previous==1133 && i15_middle_prior(8,0,-1)==0
+    let q=i15_middle_hour(h,0,h*3600000,(h+1)*3600000-1,-1)
+    assert q.count==1152 && q.next==0
+    let log=TrafficHistory{}
+    let away=i15_middle_trip(mut q)
+    assert !away.home
+    i15_middle_count(mut log,away,q.next-1,previous)
+    assert log.active==1 && log.returning==0 && log.prior_trips==0
+    let paired=i15_middle_trip(mut q)
+    assert paired.id==20540686 && paired.start==1798592405052 && paired.home
+    i15_middle_count(mut log,paired,q.next-1,previous)
+    assert log.active==2 && log.returning==1 && log.prior_trips==1
+    q.next=previous
+    let lone=i15_middle_trip(mut q)
+    assert lone.home
+    i15_middle_count(mut log,lone,q.next-1,previous)
+    assert log.active==3 && log.returning==2 && log.prior_trips==1
+    assert log.sample_id==0 && log.visible==0
+}
+
+test "I-15 middle plate reports repeatable returns without a sample or second visible car" {
+    let probe=Vec.filled(0,0u32)
+    let a=TrafficHistory{}
+    let b=TrafficHistory{}
+    let c=TrafficHistory{}
+    let ms=1798592405052i64
+    i15_middle_plate(mut probe,freeway_path(),ms,0,-1,mut a,PlateClip{})
+    i15_middle_plate(mut probe,freeway_path(),ms-32400000,0,-1,mut b,PlateClip{})
+    i15_middle_plate(mut probe,freeway_path(),ms,0,-1,mut c,PlateClip{})
+    assert a==c && a.active>a.returning && a.returning>=a.prior_trips && a.prior_trips>0
+    assert b.returning>0 && a.visible<=a.active && a.sample_id==0
 }

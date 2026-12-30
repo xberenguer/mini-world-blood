@@ -93,6 +93,46 @@ the local layer alone puts 8 vehicles inside the camera at 21:33:17.540
 and 32 at 17:33:17.540. Rewind to 21:33 to check the same 8 IDs.
 These are counts before clipping and character conversion.
 
+## Local VFO1 directions inside the Vegas survey
+
+The December 26, 2026 OSM edition now exposes 96 existing VFO1 directions
+on 59 additional blocks (25 south, 24 west, eight east and two north).
+That is 4.388 km of road, 57 residential blocks and two unclassified.
+The 973 previous spans remain intact. The 1,069 spans cover 1,062 distinct
+directions. VNH1 reaches 51,234 blocks. The original regional spans
+add 101 distinct blocks and this change adds 59 more. Together they
+reach 51,394 of 60,376, leaving 8,982 outside this combined check.
+
+The [offline proof](../tools/neighborhood/rim_local.py) matches complete
+source chains. It requires open access, exact direction, reciprocal paths
+or both contacts on a one-way, no held grade, barrier or stop/signal
+and no conflicting owner. The parallel screens use 8 m for traffic
+packs and 4 m for VNH1, with overlap thresholds of 1 cm and 70 cm.
+A connected feeder grants no new movement. Unmarked crossings remain
+unsignalized in this packet. No new lighting, turn or demand is assigned.
+The existing profiles estimate 18,410 weekday and 7,070 weekend passages
+per week across these directions. Actual vehicle counts remain unknown.
+
+Use the reviewed census, owner ledger, VNH1 review directory containing
+both TSVs, prepared data directory and a fresh private output path.
+
+```sh
+python -m tools.neighborhood.rim_local --database "$OUTPUT" --owners "$OWNERS" \
+    --build "$REVIEW" --scene "$DATA" --output "$REPLAY"
+DISTRICT_RUN="$REPLAY" python -m unittest tools.neighborhood.test_rim_local \
+    tools.neighborhood.test_district_links
+cmp "$REPLAY/district.bin" "$DATA/district-traffic.bin"
+```
+
+Require byte-identical VUD1 (1,059 directions, CRC32C 3a9b64d2).
+Run the Blood tests and `--road-check` to seek the first Sunday noon
+ticket on each added direction.
+Inspect final ASCII at street and district zoom, including moving and
+still views. Check Creekside 1792 near (4849, 986) at 1798402071953 ms
+and 1798488230850 ms, and Harris Spring 25893 at (4892, -1282) near
+1798402579340 ms. Rewind across the cut and check night lamps for double
+exposure. Keep held direction 27375 absent and verify no fixed glow.
+
 ## Additional Vegas through streets and freeways
 
 The optional VUD1 file supplies 1,059 more directions on named through

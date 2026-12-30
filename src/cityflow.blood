@@ -124,11 +124,28 @@ priv fn city_traffic_show(mut out:[u32],mut marks:[u64],map:South,pan:Pan,data:[
     city_traffic_mark(mut out,mut marks,map,pan,p,car,f.day,f.shade,fade,near[..n],mut stream)
 }
 
+// Replacement uses the ordinary donor renderer (including decks) and
+// the shared local receiver at both scales. It outlives the 4 s agenda.
+priv fn city_visit_show(mut out:[u32],mut marks:[u64],map:South,pan:Pan,data:[u8],r:RimRoute,
+        f:RimView,v:[u8],plan:DistrictVisit,mut stream:UrbanPass)->bool {
+    let start=plan.trip.stamp-r.anchor
+    if f.phase<start-plan.early-365 || f.phase>=start+plan.late+r.length+365 {return false}
+    if f.phase>=plan.enter && f.phase<plan.exit {
+        let pose=district_visit_local(v,plan,f.phase)
+        if pose.fade<=0 {return false}
+        let car=SouthCar{ticket:plan.trip.ticket,paint:plan.trip.paint,brake:pose.brake}
+        return city_traffic_mark(mut out,mut marks,map,pan,pose.p,car,f.day,f.shade,pose.fade,[],mut stream)
+    }
+    let age=district_visit_clock(r,plan,f.phase)
+    if age<0 || age>=r.length {return false}
+    city_traffic_show(mut out,mut marks,map,pan,data,r,f,plan.trip,RimMove{clock:age},rim_seek(data,r,age),mut stream)
+}
+
 // A single booking crosses every mapped split on its route. Reuse
 // directional Rim clocks, mapped controls and the 6.4 m queue guard.
 // No entrance, turn or extra traffic at a change of camera or counter.
 priv fn city_traffic_line(mut out:[u32],mut marks:[u64],map:South,pan:Pan,data:[u8],
-        r:RimRoute,f:RimView,mut stream:UrbanPass,mut line:CityAgenda)->i32 {
+        r:RimRoute,f:RimView,mut stream:UrbanPass,mut line:CityAgenda,replaced:i64)->i32 {
     if f.phase<line.start || f.phase>=line.start+CITY_TICKET_SPAN {
         city_tickets(mut line,data,r,f.phase)
     }
@@ -136,6 +153,7 @@ priv fn city_traffic_line(mut out:[u32],mut marks:[u64],map:South,pan:Pan,data:[
     let count=0i32
     for j in 0u64..line.rides.len() {
         let ride=line.rides[j]
+        if ride.trip.ticket==replaced {continue}
         let step=city_traffic_move(data,r,ride,f.phase,line.gates)
         if step.clock>front.clock-2300 {
             let tail=rim_tail(data,r,front.clock)
@@ -160,15 +178,16 @@ fn city_traffic(mut out:[u32],mut marks:[u64],map:South,pan:Pan,data:[u8],
             ms<7200000 || pan.road_backdrop || (stream.n==0 && out.len()!=1280*832) {return 0}
     let shade=if stream.n==0 {durango_shade(t,map.solar.strength)} else {RoadShade{}}
     let f=RimView{phase:ms,day:t.daylight,shade:shade,x:0,y:0,hours:[RimHour{};4]}
-    let count=city_direction_set(mut out,mut marks,map,pan,data,f,mut stream,mut book.lines,CITY_TRAFFIC_COUNT)
+    let count=city_direction_set(mut out,mut marks,map,pan,data,f,mut stream,mut book.lines,CITY_TRAFFIC_COUNT,[],mut book.visits)
     if map.north is .Some(n) && n.secondary is .Some(d) && d.len()==DISTRICT_SIZE {
-        count+=city_direction_set(mut out,mut marks,map,pan,d,f,mut stream,mut book.local,DISTRICT_COUNT)
+        let v=if n.visits is .Some(packet) {packet[..]} else {d[..0]}
+        count+=city_direction_set(mut out,mut marks,map,pan,d,f,mut stream,mut book.local,DISTRICT_COUNT,v,mut book.visits)
     }
     count
 }
 
 priv fn city_direction_set(mut out:[u32],mut marks:[u64],map:South,pan:Pan,data:[u8],f:RimView,
-        mut stream:UrbanPass,mut lines:Vec<CityAgenda>,length:u64)->i32 {
+        mut stream:UrbanPass,mut lines:Vec<CityAgenda>,length:u64,v:[u8],mut cache:[DistrictVisit])->i32 {
     if lines.len()==0 {
         lines=Vec.with_capacity<CityAgenda>(length)
         for j in 0u64..length {lines.push(CityAgenda{})}
@@ -180,10 +199,33 @@ priv fn city_direction_set(mut out:[u32],mut marks:[u64],map:South,pan:Pan,data:
         let y=rim_word(data,a+4)
         let right=rim_word(data,a+8)
         let bottom=rim_word(data,a+12)
-        if stream.n==0 {
-            if !south_overlap(pan,x,y,right,bottom) {continue}
-        } else if !urban_inside(stream,x,y,right,bottom) {continue}
-        count+=city_traffic_line(mut out,mut marks,map,pan,data,city_traffic_route(data,a),f,mut stream,mut lines[idx])
+        let tag=if v.len()==DISTRICT_VISIT_SIZE {v[32+idx].to_u64()} else {0u64}
+        let visible=if stream.n==0 {south_overlap(pan,x,y,right,bottom)} else {urban_inside(stream,x,y,right,bottom)}
+        if !visible {
+            if tag==0 {continue}
+            let box=DISTRICT_VISIT_FIRST+64*(tag-1)+40
+            let l=rim_word(v,box)
+            let top=rim_word(v,box+4)
+            let e=rim_word(v,box+8)
+            let b=rim_word(v,box+12)
+            if stream.n==0 {
+                if !south_overlap(pan,l,top,e,b) {continue}
+            } else if !urban_inside(stream,l,top,e,b) {continue}
+        }
+        let r=city_traffic_route(data,a)
+        let replaced=0i64
+        if tag!=0 {
+            let hour=f.phase/3600000
+            if cache[tag-1].hour!=hour {
+                cache[tag-1]=district_visit_plan(data,r,v,DISTRICT_VISIT_FIRST+64*(tag-1),hour)
+            }
+            let plan=cache[tag-1]
+            if plan.at!=0 {
+                replaced=plan.trip.ticket
+                if city_visit_show(mut out,mut marks,map,pan,data,r,f,v,plan,mut stream) {count+=1}
+            }
+        }
+        if visible {count+=city_traffic_line(mut out,mut marks,map,pan,data,r,f,mut stream,mut lines[idx],replaced)}
     }
     count
 }

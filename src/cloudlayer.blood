@@ -1,0 +1,202 @@
+namespace projector
+
+// Contribution to the two colours of a printable cell. No height is
+// inferred from a cover percentage. The weak response for an unlocated
+// column is atmospheric scatter, never an asserted top or a cast shadow.
+@inline
+fn cloud_weight(alt:f64,top:i32,coarse:bool)->f64 {
+    let high=roof_curve((alt-12500.0)/47500.0)
+    if top<=0 {
+        return ridge_lerp(if coarse {0.065} else {0.125},0.67,high)
+    }
+    let h=top.to_f64()
+    let above=roof_curve((alt-h)/std.f64.clamp(0.32*h,350.0,1700.0))
+    above*ridge_lerp(0.24,0.67,high)
+}
+
+@inline
+priv fn cloud_column(m:RegionReturn,alt:f64)->f64 {
+    if m.cover<0 {return -1.0}
+    region_cloud_cell(m,1.0)*cloud_weight(alt,m.top,false)
+}
+
+// Mix the optical effects of the four columns. A neighbour cannot lend
+// its height to the centre. Clear and above-eye centres stay transparent.
+fn cloud_local_alpha(b:[u8],s:RegionScan,e:f64,n:f64,alt:f64,base:f64)->f64 {
+    let a=region_echo(b,s,e,n)
+    if a.cover<0 {return base}
+    let edge=std.f64.min(std.f64.min(e-320000.0,704000.0-e),std.f64.min(n-3712000.0,4032000.0-n))
+    let w=roof_curve(edge/12000.0)*(1.0-roof_curve((alt-600000.0)/1400000.0))
+    if w<=0.0 {return base}
+    let centre=cloud_column(a,alt)
+    if centre<=0.0 {return base*(1.0-w)}
+    let g=region_cloud_square(b,s,e,n,a)
+    let east=cloud_column(g.b,alt)
+    let north=cloud_column(g.c,alt)
+    let corner=cloud_column(g.d,alt)
+    let amount=region_cloud_mix(g,centre,east,north,corner)
+    // Taper on the visible side of a measured clear or above-eye cell.
+    let margin=if corner==0.0 {std.f64.min(g.u,g.v)} else {0.0}
+    if east==0.0 {margin=std.f64.max(margin,g.u)}
+    if north==0.0 {margin=std.f64.max(margin,g.v)}
+    ridge_lerp(base,amount*roof_curve(2.0-4.0*margin),w)
+}
+
+// Sample on the same fixed-bearing rays as the atlas. The LA and valley
+// surveys use their registered plane up to the existing curved transition.
+@derive(Copy)
+struct CloudLens {
+    view:EarthView=EarthView{},axes:PlanetAxes=PlanetAxes{},lens:EarthLens=EarthLens{}
+    centre:MapPin=MapPin{},choice:CloudChoice=CloudChoice{}
+}
+
+priv fn cloud_node(l:CloudLens,x:f64,y:f64,m:[u8],w:[u8],b:[u8])->u32 {
+    let q=l.view
+    let pos=planet_axis(l.axes,x,y)
+    let p=earth_ray(l.lens,pos.x,pos.y)
+    if p.limb<0.0 {return 0}
+    let c=l.choice
+    let alpha=0.0
+    if c.model>0 {
+        let frame=EarthCloudFrame{model:c.model,mask:c.mask}
+        let broad=earth_cloud_grid(frame,p,m,w)
+        alpha=std.f64.max(0.0,broad.cover)*cloud_weight(q.alt,0,true)
+    }
+    if c.scan.mask&4!=0 && q.alt<2000000.0 && p.lat>32.0 && p.lat<38.0 &&
+            p.lon> -121.0 && p.lon< -113.0 {
+        let pt=if q.alt<PLANET_LEVEL+150000.0 {
+            planet_grab(q,l.centre,p,x,y)
+        } else {
+            let (e,n,_)=earth_weather_utm(p.lat,p.lon)
+            MapPin{x:e,y:n}
+        }
+        alpha=cloud_local_alpha(b,c.scan,pt.x,pt.y,q.alt,alpha)
+    }
+    if alpha<=0.0 {return 0}
+    // World-fixed structure from the Earth renderer. No motion is
+    // inferred from a still mask or from a station's surface wind.
+    let fine=1.0-roof_curve((q.alt-600000.0)/1400000.0)
+    let fold=earth_cloud_folds(p,fine)
+    let day=roof_curve((p.sun.up+0.125)*4.3)
+    let dawn=roof_curve((p.sun.up+0.10)*8.0)*(1.0-roof_curve((p.sun.up-0.035)*4.1))
+    let sun=std.f64.sqrt(std.f64.max(0.0,p.sun.up))
+    let light=desert_fraction(0.23+0.65*sun+0.32*fold)
+    let bright=earth_tint(0x798ba2,0xf5f7fa,light)
+    let tint=earth_tint(0x1d2c42,earth_tint(bright,0xf0bf97,0.45*dawn),day)
+    let depth=alpha*(0.70+0.30*day)*(1.0+0.56*fold)
+    let weight=std.f64.clamp(256.0*depth+0.5,0.0,200.0).to_u32()
+    if weight==0 {0} else {(weight<<24)|tint}
+}
+
+struct CloudLayer {
+    mode:CloudChoice=CloudChoice{},at:i64= -1
+    lat:f64=0.0,lon:f64=0.0,alt:f64=0.0
+    pending:bool=false,shadow_second:i64= -1
+    ink:Vec<u32>=Vec.filled(0,0u32)
+}
+
+@inline
+priv fn cloud_lerp(a:u32,b:u32,t:u32)->u32 {
+    if a==b {return a}
+    let alpha=((256-t)*(a>>24)+t*(b>>24)+128)>>8
+    if alpha==0 {return 0}
+    let tint=if a==0 {b&0xffffff} else if b==0 {a&0xffffff} else {twilight(b,a,t)}
+    (alpha<<24)|tint
+}
+
+// The lattice covers 512 x 238 character centres. Reuse two projected
+// rows. Only the 32-bit optical response per glyph survives this call.
+priv fn cloud_rows(mut ink:[u32],l:CloudLens,m:[u8],w:[u8],b:[u8],shade:EclipseField)->bool {
+    // Continuous spacing, in 1/4096 units. Never switch an entire set
+    // of columns on one side of a zoom stop or on gesture release.
+    let factor=1.0+roof_curve((l.view.alt-6000.0)/18000.0)+2.0*roof_curve((l.view.alt-40000.0)/115000.0)
+    let scale=(factor*4096.0+0.5).to_i32()
+    let pitch=4096.0/scale.to_f64()
+    let cols=(32*scale+4095)/4096
+    let lines=(17*scale+4095)/4096
+    let grid=[0u32;258]
+    let row=[0u32;129]
+    let changed=false
+    let y=0i32
+    for j in 0..lines+1 {
+        let top=129*(1-j%2)
+        let bottom=129*(j%2)
+        let py=49.0*j.to_f64()*pitch-0.5
+        for i in 0..cols+1 {
+            grid[(bottom+i).to_u64()]=cloud_node(l,40.0*i.to_f64()*pitch,py,m,w,b)
+        }
+        if j==0 {continue}
+        while y<238 && (2*y+1)*scale<28*4096*j {
+            let v=((2*y+1)*scale-28*4096*(j-1)+224)/448
+            for i in 0..cols+1 {
+                row[i.to_u64()]=cloud_lerp(grid[(top+i).to_u64()],grid[(bottom+i).to_u64()],v.to_u32())
+            }
+            let dy=3.5*y.to_f64()+1.25-416.0
+            let limb=l.axes.curvature*(640.0*640.0+dy*dy)>1.0
+            for x in 0i32..512 {
+                let u=(2*x+1)*scale
+                let col=(u/131072).to_u64()
+                let a=cloud_lerp(row[col],row[col+1],((u%131072)/512).to_u32())
+                if limb {
+                    let dx=2.5*x.to_f64()+1.25-640.0
+                    if l.axes.curvature*(dx*dx+dy*dy)>=1.0 {a=0}
+                }
+                // Atlas ground already went through eclipse_surface. Only
+                // expose the new sky colour here, never its opacity or the
+                // underlying ground. Sample the matching oblique glyph ray.
+                if shade.event.active && a!=0 {
+                    let gain=eclipse_ray(shade,(10*x+7)/4,(14*y+7)/4)
+                    if gain>=0 && gain<256 {a=eclipse_ink(a,gain.to_u32())}
+                }
+                let k=(512*y+x).to_u64()
+                if ink[k]!=a {ink[k]=a;changed=true}
+            }
+            y+=1
+        }
+    }
+    changed
+}
+
+fn cloud_prepare(mut layer:CloudLayer,q:EarthView,c:CloudChoice,r:CloudReplay,packet:[u8]) {
+    // Atlas projects clean cloud optics onto already exposed ground.
+    let event=if (c.model!=0 || c.scan.mask&4!=0) && eclipse_index(q.ms)<ECLIPSE_ELEMENTS.len() {
+        eclipse_for_view(q)
+    } else {SolarEclipse{}}
+    cloud_build(mut layer,q,c,r,packet,event)
+}
+
+priv fn cloud_build(mut layer:CloudLayer,q:EarthView,c:CloudChoice,r:CloudReplay,
+        packet:[u8],event:SolarEclipse) {
+    // Sources expire at millisecond precision. Only the illumination
+    // clock can be reused. A pan or a source change always takes effect.
+    // A local-only mask cannot reach the far side of Earth. Give the
+    // regional footprint ample slack at the edge of the curved view.
+    let outside=q.alt<254000.0 && (q.lat<25.0 || q.lat>46.0 || q.lon< -131.0 || q.lon> -104.0)
+    if c.model==0 && (c.scan.mask&4==0 || q.alt>=2000000.0 || outside) {
+        if layer.ink.len()!=0 {layer=CloudLayer{pending:true}}
+        return
+    }
+    let second=if event.active {q.ms/1000} else { -1i64}
+    if layer.mode==c && layer.at==q.ms/10000 && layer.shadow_second==second &&
+            layer.lat==q.lat && layer.lon==q.lon && layer.alt==q.alt {return}
+    let first=layer.ink.len()==0
+    if first {layer.ink=Vec.filled(512*238,0u32)}
+    let light=q
+    light.ms=q.ms/10000*10000
+    let l=CloudLens{view:q,axes:planet_axes(q.alt),lens:earth_lens(light),choice:c}
+    if q.alt<PLANET_LEVEL+150000.0 && c.scan.mask&4!=0 &&
+            q.lat>25.0 && q.lat<46.0 && q.lon> -131.0 && q.lon< -104.0 {l.centre=planet_utm(q)}
+    let m=if c.bundle {r.small[..]} else {r.model[..]}
+    let w=if c.bundle {r.swath[..]} else {r.west[..]}
+    let b=if c.paired {r.local[..]} else {packet}
+    let shade=if event.active {eclipse_field(q,event,true)}
+        else {EclipseField{lens:l.lens,axis:l.axes,event:event,oblique:true}}
+    let changed=cloud_rows(mut layer.ink,l,m,w,b,shade)
+    layer.shadow_second=second
+    layer.pending=layer.pending || first || changed || layer.mode!=c
+    layer.mode=c
+    layer.at=q.ms/10000
+    layer.lat=q.lat
+    layer.lon=q.lon
+    layer.alt=q.alt
+}

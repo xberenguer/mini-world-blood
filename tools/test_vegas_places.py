@@ -105,7 +105,7 @@ class Destinations(unittest.TestCase):
         picker.write_bytes(Path(places.__file__).read_bytes())
         listing = subprocess.check_output([sys.executable, "-IB", picker, "--list"],
                                           cwd=self.root, env={}, text=True, timeout=5)
-        self.assertEqual(listing.splitlines(), [f"{name} · {area}" for _, name, area in places.STOPS])
+        self.assertEqual(listing.splitlines(), [f"{name} · {area}" for _, name, area in places.STOPS + places.REPLAYS])
         self.assertEqual(listing.splitlines().count("Silverado Ranch Park · South valley"), 1)
 
         # Simulate consumption in the private test directory only.

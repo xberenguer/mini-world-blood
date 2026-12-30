@@ -1,0 +1,115 @@
+namespace projector
+
+// A local hour may contain several independently sealed satellite scenes.
+// Keep just the selected hour, never the 96-record Earth history. These
+// files are optional. No network, event loop, time source or air reports.
+struct CloudReplay {
+    hour:i64= -1,slot:u64=0,valid:bool=false,checked:bool=false
+    data:Vec<u8>=Vec.filled(0,0u8)
+    model:Vec<u8>=Vec.filled(0,0u8),west:Vec<u8>=Vec.filled(0,0u8)
+    local:Vec<u8>=Vec.filled(0,0u8)
+    small:Vec<u8>=Vec.filled(0,0u8),swath:Vec<u8>=Vec.filled(0,0u8)
+}
+
+// The small ECL1 / ECM1 distribution has no retrospective late masks.
+// Only use complete historical pairs with matching request instants.
+fn cloud_bundle_valid(m:[u8],w:[u8])->bool {
+    if !earth_models_valid(m) || !earth_masks_valid(w) ||
+            m.len()/EARTH_MODEL_BYTES!=w.len()/EARTH_MASK_BYTES {return false}
+    for i in 0u64..m.len()/EARTH_MODEL_BYTES {
+        let a=m[i*EARTH_MODEL_BYTES..]
+        let b=w[i*EARTH_MASK_BYTES..]
+        if earth_cloud_word(a,8)!=earth_cloud_word(b,8) ||
+            earth_cloud_word(a,13)!=0 || earth_cloud_word(b,13)!=0 {return false}
+    }
+    true
+}
+
+fn cloud_replay_step(mut r:CloudReplay,ms:i64,read:bool) needs {std.sys.Fs} {
+    if !read || ms<NOAA_ABI_FIRST || ms>NOAA_LAST {return}
+    let hour=ms/3600000*3600
+    if r.hour!=hour {
+        r.valid=false
+        r.hour=hour
+        r.slot=0
+        r.data=la_read("earth-history/${hour}.bin",EARTH_HOUR_LIMIT)
+        if r.data.len()==0 && !r.checked {
+            r.checked=true
+            let m=la_read("earth-ecl.bin",EARTH_MAX_CLOUDS*EARTH_MODEL_BYTES)
+            let w=la_read("earth-ecm.bin",EARTH_MAX_CLOUDS*EARTH_MASK_BYTES)
+            if cloud_bundle_valid(m,w) {r.small=move m;r.swath=move w}
+        }
+    }
+    let offset=earth_hour_offset(r.data,ms)
+    if offset==r.slot {return}
+    r.slot=offset
+    r.valid=false
+    if offset==0 {return}
+    if r.model.len()==0 {
+        r.model=Vec.filled(EARTH_MODEL_BYTES,0u8)
+        r.west=Vec.filled(EARTH_MASK_BYTES,0u8)
+        r.local=Vec.filled(REGION_SCAN_BYTES,0u8)
+    }
+    r.valid=earth_hour_unpack(r.data,ms,mut r.model,mut r.west,mut r.local)
+}
+
+// Copyable offsets only. A packet chosen by the Linux weather owner wins
+// over the optional historical copy. Never borrow a different GOES epoch
+// to fill holes, and never promote a replay to a current observation.
+@derive(Copy,Eq)
+struct CloudChoice {
+    bundle:bool=false,paired:bool=false
+    model:u64=0,mask:u64=0,scan:RegionScan=RegionScan{}
+    request:i64=0,check:u32=0,posted:i64=0
+}
+
+fn cloud_choice(r:CloudReplay,ms:i64,history:bool,g:LinuxWeatherGrid,b:[u8])->CloudChoice {
+    let c=CloudChoice{}
+    if ms<=0 {return c}
+    if history && r.hour==ms/3600000*3600 {
+        if r.valid && r.slot!=0 && earth_hour_active(r.model,ms) &&
+                r.slot==earth_hour_offset(r.data,ms) {
+            c.model=64
+            c.request=earth_cloud_word(r.model,8)*1000
+            let s=region_scan_at(r.local,ms)
+            if s.mask&4!=0 {
+                c.paired=true
+                c.mask=64
+                c.scan=s
+                c.check=std.bytes.load_u32_le(r.local,REGION_SCAN_BYTES-4)
+                c.posted=earth_cloud_word(r.local,23)*1000
+            }
+        } else if r.data.len()==0 {
+            for i in 0u64..r.small.len()/EARTH_MODEL_BYTES {
+                let k=i*EARTH_MODEL_BYTES
+                if !earth_hour_active(r.small[k..k+EARTH_MODEL_BYTES],ms) {continue}
+                let p=i*EARTH_MASK_BYTES
+                c.bundle=true
+                c.model=k+64
+                c.request=earth_cloud_word(r.small[k..],8)*1000
+                let w=r.swath[p..]
+                c.mask=if ms<=earth_cloud_word(w,9)*1000+1200000 {p+64} else {0}
+            }
+        }
+    }
+    if g.live==history || !linux_cloud_bound(g,b,ms) {return c}
+    if c.mask!=0 {
+        let w=if c.bundle {r.swath[c.mask-64..]} else {r.west[..]}
+        if c.request!=g.scan.at || earth_cloud_word(w,9)*1000!=g.scan.cloud_at ||
+                earth_cloud_word(w,12)*1000!=g.cloud_posted {c.mask=0}
+    }
+    c.paired=false
+    c.scan=g.scan
+    c.check=g.check
+    c.posted=g.cloud_posted
+    c
+}
+
+// Use only packaged data for historical Earth. When sweeping the dial,
+// sample a matching resident record or defer disk IO until release.
+fn cloud_at(mut r:CloudReplay,real:i64,ms:i64,d:CityDial,g:LinuxWeatherGrid,b:[u8])->CloudChoice needs {std.sys.Fs} {
+    if ms<=0 || ms>real || ms!=selected_time(real,d) {return CloudChoice{}}
+    let history= !current_clock(d)
+    cloud_replay_step(mut r,ms,history && !d.running)
+    cloud_choice(r,ms,history,g,b)
+}

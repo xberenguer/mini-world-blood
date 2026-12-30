@@ -1,0 +1,90 @@
+namespace projector
+
+// Collect the real two tile-7111 windows without invoking the renderer.
+// Replay in reverse too. At the cut only the exit can own the body.
+priv fn rivera_witness(data:[u8],ms:i64,ticket:i64,paint:i32)->bool {
+    let box=MapBox{left: -733,right: -701,top:3372,bottom:3401}
+    let sink=RimLinkBatch{}
+    let off=[0u32]
+    for dt in [0i64, -1,0] {
+        let v=rim_frame(box,ms+dt,0,RoadShade{})
+        let seen=0i32
+        for exit in [false,true] {
+            let r=rim_route(data,if exit {33601u64} else {31675})
+            let start=if exit {0i64} else {63515}
+            let end=if exit {11243i64} else {96287}
+            rim_link_start(mut sink,Pan{x: -2712,y:5944},v.phase,v.shade)
+            let _=rim_stream(mut off[..0],data,v,box,r,start,end,[],mut sink)
+            for j in 0u64..sink.cars.len() {
+                let row=sink.cars[j]
+                if row.car.ticket!=ticket {continue}
+                if exit!=(dt==0) || row.car.paint!=paint || row.fade!=256 {return false}
+                seen+=1
+            }
+        }
+        if seen!=1 {return false}
+    }
+    true
+}
+
+fn road_check_rivera(data:[u8])->bool {
+    let a=rim_route(data,31675)
+    let b=rim_route(data,33601)
+    if rivera_bias(data,a)!=0 || rivera_bias(data,b)!=RIVERA_CUT ||
+            rivera_bias(data,rim_route(data,31692))>=0 || rivera_bias(data,rim_route(data,40993))>=0 {return false}
+    let gates=[RimGate{};2]
+    rim_gates(data,a,mut gates)
+    if gates[0].offset!=89928 || gates[1].offset!=27706 || gates[1].lag!=34815 {return false}
+    let total=[0i64;2]
+    for k in 499208i64..499376 {
+        let h=rim_hour(k)
+        for lane in 0i32..2 {
+            let n=rim_count(data,a,h,lane)
+            if n!=rim_count(data,b,h,lane) {return false}
+            total[lane.to_u64()]+=n
+        }
+    }
+    if total[0]!=43577 || total[1]!=43573 {return false}
+    // One car was accelerated twice by the old virtual tail at this bend.
+    if rim_tail(data,a,RIVERA_RELEASE)!=94138+1800 {return false}
+    let front=[RimMove{clock:a.length+7200000};8]
+    front[0].clock=RIVERA_CUT+1000
+    let local=rivera_follow(data,a,mut front,0,RimMove{clock:RIVERA_CUT+940},RIVERA_CUT)
+    if local.clock!=650 || front[0].clock!=RIVERA_CUT+650 {return false}
+    if !rivera_witness(data,1797635000167,354810876157967,481) ||
+            !rivera_witness(data,1797635448377,354810876158026,273) ||
+            !rivera_witness(data,1798597503309,354811294031983,1991) {return false}
+    // The independent exit formerly reached the crossing on Sunset's turn.
+    let box=MapBox{left: -733,right: -701,top:3372,bottom:3401}
+    let v=rim_frame(box,1797634926600,0,RoadShade{})
+    let sink=RimLinkBatch{}
+    let off=[0u32]
+    rim_link_start(mut sink,Pan{x: -2712,y:5944},v.phase,v.shade)
+    rim_stream(mut off[..0],data,v,box,b,0,2200,[],mut sink)==0
+}
+
+test "Sunset continuation requires the same open two-slot profile and known controls" {
+    let a=RimRoute{key:RIVERA_KEY,anchor:48782,points:98,length:RIVERA_CUT,rank:5,count:2,
+        stops:2,signals:RIM_MARKS+12*1858,week:RIM_WEEKS+336*146}
+    let b=RimRoute{key:THURMAN_KEY,anchor:36278,points:58,length:72552,rank:5,count:2,
+        stops:1,signals:RIM_MARKS+12*2062,week:a.week}
+    assert rivera_pair(a,b) && rivera_bias([],b)<0
+    let trip=rim_pass(rim_hour(499343),a,0,502,74)
+    assert trip.stamp==1797635336948 && trip.ticket==354810876158026 && trip.paint==273
+    for n in [129i32,235,256,307,496,944,1792,3309] {
+        let g=wide_group(n,502,5,false)
+        let (pick,weight)=wide_ticket(g,a.key,74/g.step*g.step,502)
+        assert pick==74 && weight>0
+    }
+    b.pending=true
+    assert !rivera_pair(a,b)
+    b.pending=false
+    b.stops=2
+    assert !rivera_pair(a,b)
+    b.stops=1
+    b.week+=336
+    assert !rivera_pair(a,b)
+    b.week=a.week
+    a.exact=true
+    assert !rivera_pair(a,b)
+}

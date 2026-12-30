@@ -1,0 +1,131 @@
+namespace projector
+
+test "Cloud handover respects measured top, clear centre, missing height and missing cell" {
+    let s=RegionScan{start:128,mask:28}
+    let raw=Vec.filled(REGION_SCAN_BYTES,0u8)
+    let alt=PLANET_NEAR
+    // One clear site overrides a coarse overcast. No retrieval leaves
+    // the separately registered broad estimate intact.
+    assert cloud_local_alpha(raw,s,500500.0,3872500.0,alt,0.06)==0.06
+    earth_column_fixture(mut raw,500500,3872500,0,0,0)
+    assert cloud_local_alpha(raw,s,500500.0,3872500.0,alt,0.06)==0.0
+    earth_column_fixture(mut raw,500500,3872500,0,0,3)
+    let unknown=cloud_local_alpha(raw,s,500500.0,3872500.0,alt,0.06)
+    assert unknown>0.07 && unknown<0.12
+    earth_column_fixture(mut raw,500500,3872500,1036,800,3)
+    let low=cloud_local_alpha(raw,s,500500.0,3872500.0,alt,0.06)
+    assert low>unknown && low<=0.24
+    earth_column_fixture(mut raw,501500,3872500,1036,8200,3)
+    assert cloud_local_alpha(raw,s,501500.0,3872500.0,alt,0.06)==0.0
+    assert cloud_local_alpha(raw,s,500999.999,3872500.0,alt,0.06)<0.0001
+    assert cloud_local_alpha(raw,s,501500.0,3872500.0,10000.0,0.06)>0.0
+    assert cloud_weight(8200.0,8200,false)==0.0
+    assert cloud_weight(8201.0,8200,false)<0.00001
+    assert cloud_weight(alt,0,true)<cloud_weight(alt,0,false)
+}
+
+test "Cloud replay rejects future and mismatched requests and clears the entire UTC hour" {
+    let t=1707170160000i64
+    let r=CloudReplay{hour:1707166800,small:earth_cloud_fixture(true),swath:earth_cloud_fixture(false)}
+    assert cloud_bundle_valid(r.small,r.swath)
+    let none=LinuxWeatherGrid{}
+    assert cloud_choice(r,t-1,true,none,[]).model==0
+    let c=cloud_choice(r,t,true,none,[])
+    assert c.bundle && c.model==64 && c.mask==64 && c.request==t
+    assert cloud_choice(r,1707170399999,true,none,[])==c
+    assert cloud_choice(r,1707170400000,true,none,[]).model==0
+    assert cloud_choice(r,t,false,none,[]).mask==0
+    // An independent fine mask with a different GOES time keeps only the GFS background.
+    let other=linux_cloud_example(t,false,true)
+    let g=linux_weather_record(other,region_scan_at(other,t),t,false,false)
+    let changed=cloud_choice(r,t,true,g,other)
+    assert changed.mask==0 && changed.model==64 && changed.scan==g.scan
+    std.bytes.store_u32_le_slice(mut r.swath,32,1707170161)
+    earth_cloud_seal(mut r.swath)
+    assert earth_masks_valid(r.swath) && !cloud_bundle_valid(r.small,r.swath)
+}
+
+test "Cloud coverage follows both survey origins, Baker, time reversal and a missing view" {
+    let t=1798612991805i64
+    let raw=Vec.filled(REGION_SCAN_BYTES,0u8)
+    let s=RegionScan{start:128,mask:4,at:t,cloud_at:t-300000}
+    let c=CloudChoice{scan:s,check:1}
+    let r=CloudReplay{}
+    let layer=CloudLayer{}
+    let centre=119u64*512+256
+    for point in [(664334i32,3998760i32),(385288,3768814),(584292,3902661)] {
+        // Three distinct small test neighbourhoods. A fixed Strip sample
+        // would stay clear during the LA and corridor assertions.
+        for i in -1i32..2 {
+            for j in -1i32..2 {
+                earth_column_fixture(mut raw,point.0+i*1000,point.1+j*1000,0,0,3)
+            }
+        }
+        let q=planet_degrees(point.0.to_f64(),point.1.to_f64(),PLANET_NEAR)
+        q.ms=t
+        cloud_prepare(mut layer,q,c,r,raw)
+        assert layer.pending && layer.ink.len()==512*238 && layer.ink[centre]>>24>0
+        let colour=layer.ink[centre]
+        layer.pending=false
+        cloud_prepare(mut layer,q,c,r,raw)
+        assert !layer.pending
+        q.ms-=8000
+        cloud_prepare(mut layer,q,c,r,raw)
+        q.ms=t
+        cloud_prepare(mut layer,q,c,r,raw)
+        assert layer.ink[centre]==colour
+        for i in -1i32..2 {
+            for j in -1i32..2 {
+                earth_column_fixture(mut raw,point.0+i*1000,point.1+j*1000,0,0,0)
+            }
+        }
+        c.check+=1
+        cloud_prepare(mut layer,q,c,r,raw)
+        assert layer.ink[centre]==0 && layer.pending
+        c.check+=1
+    }
+    layer.pending=false
+    cloud_prepare(mut layer,EarthView{},CloudChoice{},r,[])
+    assert layer.pending && layer.ink.len()==0
+}
+
+test "Global sky has no space spill and the two sides of the date line agree" {
+    let t=1707170160000i64
+    let r=CloudReplay{hour:1707166800,small:earth_cloud_fixture(true),swath:earth_cloud_fixture(false)}
+    let c=cloud_choice(r,t,true,LinuxWeatherGrid{},[])
+    let layer=CloudLayer{}
+    let q=EarthView{ms:t,alt:PLANET_FAR,lat:0.0,lon:180.0}
+    cloud_prepare(mut layer,q,c,r,[])
+    assert layer.ink[0]==0 && layer.ink[512*238-1]==0
+    let mid=119u64*512+256
+    let centre=layer.ink[mid]
+    assert centre>>24>0
+    q.lon= -180.0
+    cloud_prepare(mut layer,q,c,r,[])
+    assert layer.ink[mid]==centre
+}
+
+test "Cloud-only ink changes obey sparse ASCII damage and leave clean ground unmodified" {
+    let src=Vec.filled(1280*832,0x584632u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let out=Vec.filled(2560*1664,0u32)
+    let sky=Vec.filled(512*238,0u32)
+    let tiles=0u64
+    assert project(mut out,src,mut keys,mut tiles)==512*238
+    let clear=out[0]
+    let key=keys[0]
+    let mask=0x308b9caeu32
+    sky[0]=mask
+    sky[512*238-1]=mask
+    assert cloud_project(mut out,src,mut keys,mut tiles,sky)==2
+    assert keys[0]==(key|(mask.to_u64()<<32)) && out[0]==twilight(mask,clear,48)
+    assert tiles==(1u64|(1u64<<55)) && ascii_frame(out)
+    assert cloud_project(mut out,src,mut keys,mut tiles,sky)==0 && tiles==0
+    let rows=[0u64;238]
+    rows[0]=1
+    sky[0]=0
+    assert raster_rows(mut out,src,mut keys,mut tiles,rows,[],[],sky)==1
+    assert keys[0]==key && out[0]==clear && tiles==1
+    assert atlas_cloud_project(mut out,src,mut keys,true,[])==1 && ascii_frame(out)
+    assert atlas_project(mut out,src,mut keys,false)==0 && src[0]==0x584632
+}
