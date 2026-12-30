@@ -34,7 +34,10 @@ memory.grow(1);
 assert.deepEqual(put({reports,grid}),[-2,-2]); // detached inputs
 
 for (const city of ['la','drive']) {
-  const la = city === 'la', host = la ? 'env' : 'imports', len = la ? 13 : 7;
+  // DriveHost adds the Baker camera after its two weather slots.
+  // Check field positions against both Blood consumers independently.
+  const la = city === 'la', host = la ? 'env' : 'imports', len = la ? 13 : 8;
+  const weather = la ? 11 : 5;
   const ctx = {self:{},Uint8Array,Int32Array};
   runInNewContext(wire+'\n'+read(city+'/worker.js')+
     '\nself.step=(memory,frame,n)=>{'+(la?'current':'request')+'=frame;'+
@@ -50,15 +53,22 @@ for (const city of ['la','drive']) {
   input.fill(147,7,size+7);
   frame.grid = input.subarray(7,size+7);
   frame.reports = new Uint8Array([0,1,2,3,4]).subarray(1,4);
-  assert.equal(ctx.self.step(memory,frame,len-1),0);
-  assert.equal(ctx.self.step(memory,frame,len),1);
-  assert.deepEqual([...msg.slice(-2)],[3,size]);
+  msg.fill(-99);
+  for (const wrong of [len-1,len+1]) {
+    assert.equal(ctx.self.step(memory,frame,wrong),0,city);
+    assert(msg.every(x=>x===-99),city);
+  }
+  assert.equal(ctx.self.step(memory,frame,len),1,city);
+  assert.deepEqual([...msg.slice(weather,weather+2)],[3,size]);
+  if (!la) assert.equal(msg[7],0);
   assert.equal(msg[0]*86400000+msg[1],time);
   assert.deepEqual([...new Uint8Array(memory.buffer,station,3)],[1,2,3]);
   assert(cells.every(x=>x===147));
   frame.grid = null;
   frame.reports = 'archive';
+  if (!la) frame.baker = true;
   assert.equal(ctx.self.step(memory,frame,len),1);
-  assert.deepEqual([...msg.slice(-2)],[-3,0]);
+  assert.deepEqual([...msg.slice(weather,weather+2)],[-3,0]);
+  if (!la) assert.equal(msg[7],1);
 }
 console.log('LA and drive weather imports: separate commands, bounded subviews, aliasing and memory growth passed.');

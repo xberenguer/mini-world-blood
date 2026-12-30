@@ -10,6 +10,22 @@ clock. Report any one-line fallback or admission thinning separately.
 
 ## Target for every road
 
+Lane geometry and intersection behavior are one acceptance check.
+At each approach record the actual lane count, usable width, markings,
+movement per lane, merge and pocket lengths, speed limit, direction,
+signed exceptions and date. Trace a vehicle through each eligible
+movement to its receiving lane without a position or clock reset.
+Test yielding, control phases and a prohibited movement as well.
+A wide painted street with a single simulated queue is unfinished
+when several through lanes should carry traffic.
+
+Start with Las Vegas Boulevard near Sunset Road, Silverado Ranch and
+South Point. Continue outward to adjoining blocks. Include small
+streets and classify missing geometry, excluded access, missing trips
+and missing visible cars separately. Repeat across all of Las Vegas,
+then carry shared behavior to LA and the connector. Record unknowns
+instead of copying another approach's rules.
+
 Aim for 1:1 operation on the whole map, including the original city,
 connecting roads and future areas. Record a source, date, direction,
 segment limits, coverage and confidence for each feature. Distinguish

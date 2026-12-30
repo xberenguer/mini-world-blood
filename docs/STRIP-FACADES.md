@@ -87,6 +87,37 @@ after the [beam](LANDMARKS.md) shuts down. Zoomed-out coverage includes
 the glass between the letters. At this scale the small type merges into
 bands of ink.
 
+Let the glass contribute 92 of 256 parts at a fully printed pixel, more
+at the edges. Both scales use the weather-adjusted daylight exposure.
+Opacity, hue and coverage are visual estimates.
+
+## Day and night review
+
+Check the finished ASCII across all cities, the connector and the globe.
+The native proof commands report groups of eight characters (20 by 14
+pixels, clipped at the display edges). Each group includes background
+and ink. Compare its mean luma and mean channel range with the up to
+eight surrounding groups. A review flag means the mean is at least 226
+for luma or 128 for channel range, or the local increase is at least 63
+or 44 respectively. The log gives the strongest local change in screen
+pixels. These are review thresholds on 8-bit rendered colors.
+
+Compare identical poses and timestamps before and after a change. A
+bright sign, beacon or snowfield may be correct. Check the material
+and evidence before changing it. Preserve genuine points of light and
+moving shadow detail. Add local bounds to the release check for each
+confirmed problem. Never apply the diagnostic as a global dimmer.
+
+The prepared valley's `--ascii-check` includes every available survey
+camera at rest and offset by one sample, plus three registered checks
+at 1143,1115 on December 29, 2026. The latter fail when the prints
+or construction materials leave their reviewed bands. Inspect the
+camera at 12:18, 16:30 and 20:00 PST, then change scale and return.
+For a continuous sequence inspect the recording between the first
+and last sampled frames. The road trip check scans all 78 views.
+The LA, Mojave, Earth and zoom proof commands run the same block
+review. No diagnostic runs in the wallpaper frame loop.
+
 ## Grand Prix Plaza
 
 The [481-foot shaped F1 roof](https://www.f1lasvegasgp.com/2024/11/samsung-fuels-race-day-thrills-at-formula-1-las-vegas-grand-prix/)

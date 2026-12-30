@@ -121,6 +121,19 @@ the lane before the truck moves. Compare 16:20 and 17:00 to see the
 hoists park and the yard lights take over. Lamps at the crane tips
 continue overnight.
 
+The [December 16 site visit](https://131offroad.com/2026/12/19/as-new-ballpark-next-to-former-sst-finale/)
+documents crane lights after dark. The [precast contractor's June report](https://www.reviewjournal.com/?p=3844122)
+describes overnight summer shifts. Neither establishes a December
+floodlighting schedule. The eight local light pools, their exact positions
+and the reflected light on the steel and dirt are estimates. Keep the
+crane markers separate from ambient light. The vertical band west of the
+bowl comes from the Luxor beam. Exclude that band when comparing the
+construction site with its neighbors.
+
+The [material checks](STRIP-FACADES.md#day-and-night-review) compare
+the same part of the bowl at midday, dusk and night. They check rendered
+brightness, without claiming a measured illuminance.
+
 ## Checks and costs
 
 Run `blood test --release --guard -k Ballpark`. The checks include a full

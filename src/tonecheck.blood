@@ -1,0 +1,143 @@
+namespace projector
+
+// Release diagnostics only. Measure the colors that survived ASCII
+// conversion, including the paper between strokes and both clipped rows.
+// Keep this separate from exposure, vehicle admission and the frame loop.
+@derive(Copy)
+struct TonePatch {
+    light:i32=0,chroma:i32=0,high:i32=0,vivid:i32=0
+}
+
+fn tone_patch(pix:[u32],box:MapBox)->TonePatch {
+    let s=TonePatch{}
+    if pix.len()!=2560*1664 || box.left<0 || box.top<0 || box.right>2560 ||
+            box.bottom>1664 || box.right<=box.left || box.bottom<=box.top {return s}
+    for y in box.top..box.bottom {
+        let first=(y*2560+box.left).to_u64()
+        let last=first+(box.right-box.left).to_u64()
+        for c in pix[first..last] {
+            let r=(c>>16)&255
+            let g=(c>>8)&255
+            let b=c&255
+            let a=std.num.max(r,std.num.max(g,b))-std.num.min(r,std.num.min(g,b))
+            let l=luma(c)
+            s.light+=l
+            s.chroma+=a.to_i32()
+            if l>=192 {s.high+=1}
+            if a>=90 {s.vivid+=1}
+        }
+    }
+    let n=(box.right-box.left)*(box.bottom-box.top)
+    s.light=(s.light+n/2)/n
+    s.chroma=(s.chroma+n/2)/n
+    s
+}
+
+@derive(Copy)
+struct ToneReview {
+    samples:i32=0,flags:i32=0,peak:i32=0,spread:i32=0
+    x:i32=0,y:i32=0,bright:i32=0,colour:i32=0
+}
+
+// Four columns of characters by two rows, with the eight adjacent
+// blocks as reference. A lamp on dark asphalt can be almost white.
+// Look for a concentration over an area, never just a single peak.
+fn tone_review(pix:[u32])->ToneReview {
+    let q=ToneReview{}
+    if pix.len()!=2560*1664 {return q}
+    let cells=Vec.with_capacity<TonePatch>(128*119)
+    for j in 0i32..119 {
+        let top=std.num.max(0,14*j-1)
+        let bottom=std.num.min(1664,14*j+13)
+        for i in 0i32..128 {
+            cells.push(tone_patch(pix,MapBox{left:i*20,right:i*20+20,top:top,bottom:bottom}))
+        }
+    }
+    for j in 0i32..119 {
+        for i in 0i32..128 {
+            let c=cells[(j*128+i).to_u64()]
+            q.samples+=1
+            q.peak=std.num.max(q.peak,c.light)
+            q.spread=std.num.max(q.spread,c.chroma)
+            if c.light<80 && c.chroma<45 {continue}
+            let light=0i32
+            let colour=0i32
+            let n=0i32
+            for y in std.num.max(0,j-1)..std.num.min(119,j+2) {
+                for x in std.num.max(0,i-1)..std.num.min(128,i+2) {
+                    if x==i && y==j {continue}
+                    let a=cells[(128*y+x).to_u64()]
+                    light+=a.light
+                    colour+=a.chroma
+                    n+=1
+                }
+            }
+            let dl=c.light-light/n
+            let dc=c.chroma-colour/n
+            if (c.light>=226 || c.chroma>=128 || dl>=63 || dc>=44) {
+                q.flags+=1
+                if q.flags==1 || std.num.max(dl,dc)>std.num.max(q.bright,q.colour) {
+                    q.x=20*i
+                    q.y=std.num.max(0,14*j-1)
+                    q.bright=dl
+                    q.colour=dc
+                }
+            }
+        }
+    }
+    q
+}
+
+fn tone_report(pix:[u32],label:str,ms:i64)->ToneReview needs {std.sys.Stdio} {
+    let t=tone_review(pix)
+    if t.flags>0 {
+        std.sys.Stdio.eprintln("Tone review · ${label} · UTC ms ${ms} · ${t.flags}/${t.samples} blocks · peak luma ${t.peak} · channel range ${t.spread} · strongest local change ${t.x},${t.y} · luma ${t.bright} · range ${t.colour}")
+    }
+    t
+}
+
+// Registered southern camera, Dec 29 2026 PST at 12:18, 16:30 and
+// 20:00. Keep the bowl east of the Luxor beam. Test both washout and
+// disappearance. A colored stroke or a moving point light has headroom.
+fn tone_strip(pix:[u32],ms:i64)->bool needs {std.sys.Stdio} {
+    let lion=tone_patch(pix,MapBox{left:1441,top:784,right:1480,bottom:826})
+    let tower=tone_patch(pix,MapBox{left:1335,top:742,right:1385,bottom:793})
+    let steel=tone_patch(pix,MapBox{left:1508,top:386,right:1609,bottom:513})
+    std.sys.Stdio.eprintln("Strip materials · UTC ms ${ms} · gold ${lion.light}/${lion.chroma} · tower ${tower.light}/${tower.chroma} · bowl ${steel.light}/${steel.chroma}")
+    if ms==1798575480000 {
+        return lion.light>=60 && lion.light<=88 && lion.chroma<=43 && lion.vivid<100 &&
+            tower.light>=26 && tower.high<80 && tower.vivid<120 &&
+            steel.light>=98 && steel.light<=154
+    }
+    if ms==1798590600000 {
+        return lion.light>=33 && lion.light<=70 && tower.vivid<100 &&
+            steel.light>=56 && steel.light<=87
+    }
+    if ms==1798603200000 {
+        return lion.light>=22 && lion.light<=55 && tower.light>=25 && tower.light<=78 &&
+            steel.light>=34 && steel.light<=57 && steel.high<70
+    }
+    false
+}
+
+test "Tone review finds bright and saturated patches but leaves a single point light alone" {
+    let pixels=Vec.filled(2560*1664,0x191b1fu32)
+    pixels[125]=0xffffff
+    let base=tone_review(pixels)
+    assert base.samples==128*119 && base.flags==0
+    let rim=MapBox{left:2540,right:2560,top:1651,bottom:1664}
+    for y in rim.top..rim.bottom {
+        for x in rim.left..rim.right {pixels[(y*2560+x).to_u64()]=0x00ee5522}
+    }
+    let found=tone_review(pixels)
+    assert found.flags==1 && found.x==2540 && found.y==1651 && found.colour>180
+    assert tone_patch(pixels,rim).vivid==260
+    for y in 0u64..13 {
+        for x in 0u64..20 {pixels[y*2560+x]=0xffffffff}
+    }
+    let both=tone_review(pixels)
+    assert both.flags==2 && both.peak==255 && both.x==0 && both.y==0
+    assert tone_patch(pixels,MapBox{left:0,right:20,top:0,bottom:13}).high==260
+    assert tone_review(pixels[..35]).samples==0
+    assert tone_patch(pixels,MapBox{left: -1,right:1,top:0,bottom:1}).high==0
+}
