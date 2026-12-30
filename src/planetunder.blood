@@ -54,8 +54,28 @@ priv fn planet_sky_grid(mut samples:[u32],sky:[u32]) {
 
 @inline
 priv fn planet_stretch(mut out:[u32],at:u64,samples:[u32]) {
+    planet_stretch_over(mut out,at,samples,256,[])
+}
+
+// Coverage uses nine bits, including fully opaque 256. Never let
+// the sky inherit the four-pixel land footprint outside the survey.
+@inline(always)
+priv fn planet_over(mut out:[u32],i:u64,color:simd<u32,4>,alpha:simd<u32,4>) {
+    let sky=std.simd.u32x4.load_slice(out,i)
+    std.simd.u32x4.store_slice(twilight_four(color,sky,alpha),mut out,i)
+}
+
+@inline(always)
+priv fn planet_quarter(a:simd<u32,4>,b:simd<u32,4>,t:u32)->simd<u32,4> {
+    (a*std.simd.u32x4.splat(4-t)+b*std.simd.u32x4.splat(t)+std.simd.u32x4.splat(2))>>std.simd.u32x4.splat(2)
+}
+
+@inline
+priv fn planet_stretch_over(mut out:[u32],at:u64,samples:[u32],weight:i32,opacity:[u32]) {
     let prev=[0u32;32]
     let next=[0u32;32]
+    let top=[0u32;32]
+    let bottom=[0u32;32]
     for j in 0u64..9 {
         for k in 0u64..8 {
             let a=samples[9*j+k]
@@ -64,6 +84,14 @@ priv fn planet_stretch(mut out:[u32],at:u64,samples:[u32]) {
             next[4*k+1]=twilight(b,a,64)
             next[4*k+2]=twilight(b,a,128)
             next[4*k+3]=twilight(b,a,192)
+            if weight<0 {
+                let u=opacity[9*j+k]
+                let v=opacity[9*j+k+1]
+                bottom[4*k]=u
+                bottom[4*k+1]=(3*u+v+2)>>2
+                bottom[4*k+2]=(u+v+1)>>1
+                bottom[4*k+3]=(u+3*v+2)>>2
+            }
         }
         if j>0 {
             let index=at+(j-1)*5120
@@ -71,14 +99,42 @@ priv fn planet_stretch(mut out:[u32],at:u64,samples:[u32]) {
                 let x=part*4
                 let a=std.simd.u32x4.load_slice(prev,x)
                 let b=std.simd.u32x4.load_slice(next,x)
-                std.simd.u32x4.store_slice(a,mut out,index+x)
-                std.simd.u32x4.store_slice(la_four(b,a,64),mut out,index+1280+x)
-                std.simd.u32x4.store_slice(la_four(b,a,128),mut out,index+2560+x)
-                std.simd.u32x4.store_slice(la_four(b,a,192),mut out,index+3840+x)
+                if weight==256 {
+                    std.simd.u32x4.store_slice(a,mut out,index+x)
+                    std.simd.u32x4.store_slice(la_four(b,a,64),mut out,index+1280+x)
+                    std.simd.u32x4.store_slice(la_four(b,a,128),mut out,index+2560+x)
+                    std.simd.u32x4.store_slice(la_four(b,a,192),mut out,index+3840+x)
+                } else {
+                    let u=if weight<0 {std.simd.u32x4.load_slice(top,x)} else {std.simd.u32x4.splat(weight.to_u32())}
+                    let v=if weight<0 {std.simd.u32x4.load_slice(bottom,x)} else {u}
+                    planet_over(mut out,index+x,a,u)
+                    planet_over(mut out,index+1280+x,la_four(b,a,64),planet_quarter(u,v,1))
+                    planet_over(mut out,index+2560+x,la_four(b,a,128),planet_quarter(u,v,2))
+                    planet_over(mut out,index+3840+x,la_four(b,a,192),planet_quarter(u,v,3))
+                }
             }
         }
         prev=next
+        if weight<0 {top=bottom}
     }
+}
+
+// Fade the local sixteen-pixel sky into the normal globe lattice
+// before the planar camera gives way. This backdrop is needed only
+// when a non-opaque sample could reach the current viewport.
+fn planet_open_sky(c:Corridor,alt:f64,gain:f64)->i32 {
+    if c.terrain.range.sites.len()!=AREA_SITES || alt<=80000.0 {return 0}
+    if gain==1.0 {
+        let covered=true
+        for p in c.mesh {
+            if p.x<c.feather || p.y<c.feather || p.x>1919.0-c.feather || p.y>1599.0-c.feather {
+                covered=false
+                break
+            }
+        }
+        if covered {return 0}
+    }
+    (256.0*roof_curve((alt-80000.0)/(PLANET_LEVEL-80000.0))+0.5).to_i32()
 }
 
 // Both meshes share endpoints. There is no separate tile publication,
@@ -105,6 +161,9 @@ fn planet_la_layers(mut out:[u32],mut c:Corridor,chart:[u8],regional:[u8],q:Eart
     let flat=q.alt<=PLANET_LEVEL
     let land=c.data.len()==CORRIDOR_LENGTH
     if land {corridor_prepare(mut c,q)}
+    let global=if land {planet_open_sky(c,q.alt,gain)} else {0i32}
+    if global>0 {planet_sky(mut out,chart,regional,q)}
+    let opacity=[0u32;81]
     let prev=[MapPin{};41]
     let next=[MapPin{};41]
     let sky=[0u32;9]
@@ -120,7 +179,7 @@ fn planet_la_layers(mut out:[u32],mut c:Corridor,chart:[u8],regional:[u8],q:Eart
             for k in 0u64..40 {
                 let x=k.to_i32()*32
                 if flat && data.len()==LA_BASIN_BYTES && planet_covered(v,x,y,margin) {continue}
-                if !joined && !flat && planet_basin_opaque(q,v,prev[k],prev[k+1],next[k],next[k+1]) {continue}
+                if !joined && !flat && data.len()==LA_BASIN_BYTES && planet_basin_opaque(q,v,prev[k],prev[k+1],next[k],next[k+1]) {continue}
                 let at=(y*1280+x).to_u64()
                 let zone=if joined {la_orbit_zone(prev[k],prev[k+1],next[k],next[k+1])} else { -1i32}
                 if zone>0 {
@@ -130,7 +189,7 @@ fn planet_la_layers(mut out:[u32],mut c:Corridor,chart:[u8],regional:[u8],q:Eart
                 let weight=if land && corridor_cell(prev[k],prev[k+1],next[k],next[k+1]) {
                     corridor_weight(prev[k],prev[k+1],next[k],next[k+1],c.feather,gain)
                 } else { -2i32}
-                if weight!=256 {
+                if weight!=256 && global<256 {
                     for jj in 0i32..3 {
                         for ii in 0i32..3 {
                             let line=(j-1)*2+jj
@@ -143,20 +202,33 @@ fn planet_la_layers(mut out:[u32],mut c:Corridor,chart:[u8],regional:[u8],q:Eart
                         }
                     }
                     planet_sky_grid(mut samples,sky)
+                    if global>0 {planet_stretch_over(mut out,at,samples,256-global,[])}
                 }
-                if weight!= -2 {
+                if weight!= -2 && weight!=0 {
                     for jj in 0u64..9 {
                         let a=corridor_mix(prev[k],next[k],jj.to_f64()/8.0)
                         let b=corridor_mix(prev[k+1],next[k+1],jj.to_f64()/8.0)
                         for ii in 0u64..9 {
                             let pin=corridor_mix(a,b,ii.to_f64()/8.0)
                             let index=jj*9+ii
-                            samples[index]=if weight==256 {corridor_swatch(mut c,pin)}
-                                else {corridor_lookup(mut c,pin,samples[index],gain)}
+                            if weight==256 {samples[index]=corridor_swatch(mut c,pin)}
+                            else if global==0 {samples[index]=corridor_lookup(mut c,pin,samples[index],gain)}
+                            else {
+                                if weight<0 {
+                                    opacity[index]=corridor_coverage(pin,c.feather,gain)
+                                    pin.x=std.f64.clamp(pin.x,0.0,1918.999999)
+                                    pin.y=std.f64.clamp(pin.y,0.0,1598.999999)
+                                }
+                                samples[index]=corridor_swatch(mut c,pin)
+                            }
                         }
                     }
                 }
-                planet_stretch(mut out,at,samples)
+                if global==0 || weight==256 {planet_stretch(mut out,at,samples)}
+                else if weight!= -2 && weight!=0 {planet_stretch_over(mut out,at,samples,weight,opacity)}
+                if c.terrain.range.amount>0 && weight!= -2 && weight!=0 {
+                    corridor_beacons(mut out,mut c,at,samples,weight,gain,prev[k],prev[k+1],next[k],next[k+1])
+                }
                 if zone==0 {
                     la_orbit_patch(mut out,mut orbit,data,q.ms,style,at,prev[k],prev[k+1],next[k],next[k+1],zone)
                 }

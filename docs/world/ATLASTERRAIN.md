@@ -24,7 +24,7 @@ It never writes a map back to disk. With MJV1 installed, the desktop
 can reconstruct the exact five-byte records of a missing
 [compact survey](DESKTOP.md) in memory. MJC1 alone keeps its original
 rendering. Without either base survey the Earth layer remains available.
-No network access is needed. With all three files, allow about 229 MiB
+No network access is needed. With all three files, allow about 257 MiB
 more than the compact setup, including the fixed colour and shadow caches.
 
 ## Compare a ridge and a dry lake
@@ -70,7 +70,7 @@ horizon. Narrow distant ridges can be missed, especially at low sun.
 This approximation and the oblique projection can make shadows differ
 from the rectangular replay.
 
-## Checks on December 30, 2026 UTC
+## Initial fine terrain checks on December 30, 2026 UTC
 
 * All 25 compact-only frames matched the previous build byte for byte.
   With the full survey 23 changed. Two near Charleston Peak remained
@@ -94,6 +94,72 @@ from the rectangular replay.
 * The full 48-view pan test on a Mac took a median 11.3 ms per
   rendered frame, with a 24.0 ms maximum. These are renderer timings
   under concurrent load. They exclude display and window scheduling.
-  Cold wide views can still exceed that range. Further work should
-  reduce the distant projection cost and compare low-sun shadows
-  against the full sweep before extending the finer pages.
+  Cold wide views can still exceed that range. Compare low-sun
+  shadows against the full sweep before extending the finer pages.
+
+## Zooming out across the Mojave
+
+With MJV1 installed, the desktop keeps the four-pixel land sampling
+grid on both sides of the 104 km camera change. At about 53 km it
+begins blending the monthly 200 m layer into a hierarchy of area
+averages at 400 m, 800 m, 1.6 km, 3.2 km and 6.4 km. Each group of
+four child sites keeps its centre. The renderer averages February,
+May, August and November surface colours, local slope directions and
+horizon corrections. It interpolates between seasons and applies
+the selected UTC sun. Low sun will miss some individual rock shadows.
+
+The night averages use the displayed light response at each of the
+original 200 m sites. A point inside the lit area can resolve a finer
+footprint than the surrounding ground. The Strip keeps its shape
+without assigning light to roads inferred from the map. Brightness
+still represents a composite observation. During the transition from
+80 to 104 km the globe takes over the sky outside the survey. Coverage
+fades to zero by 1,240 km. The area cache costs 27.3 MiB, included in
+the estimate above, and is rebuilt at load without another download.
+
+Use the same timestamp and centre to check a one-metre step across
+the camera boundary and the more distant night view.
+
+```sh
+./projector --atlas-views \
+  1798480800000 36114200 -115172800 103999 \
+  1798480800000 36114200 -115172800 104000 \
+  1798480800000 36114200 -115172800 104001 \
+  1798480800000 36114200 -115172800 104002 \
+  1798514508000 36114200 -115172800 195000 \
+  1798514508000 36114200 -115172800 415000
+```
+
+### Distance checks on December 30, 2026 UTC
+
+Each route used 48 successive desktop views at daylight, dusk and
+night. The table gives median renderer times on one Mac, in
+milliseconds. The first pair covers the full 65–801 km sequence.
+The last pair compares the three 415 km views. Timings include
+visible city layers and exclude the display, file output and startup.
+
+| Centre | Previous | Filtered | Previous at 415 km | Filtered at 415 km |
+| --- | ---: | ---: | ---: | ---: |
+| 36.1693 N, 116.594 W | 40.47 | 10.92 | 93.04 | 14.98 |
+| Las Vegas Strip | 28.14 | 14.46 | 54.71 | 7.86 |
+| Downtown Los Angeles | 60.17 | 61.40 | 52.86 | 11.66 |
+
+* The 104,000 to 104,001 m daylight step fell from 2.142 to 0.009
+  mean absolute luminance units in the desert and from 1.779 to 0.006
+  on the Strip. Measurements average each 5 × 7 glyph before taking
+  the difference. The neighbouring one-metre steps were 0.008–0.009
+  in the desert and 0.006–0.007 on the Strip, on a 0–255 scale.
+* All 24 wide pan reversals and 18 return shots matched byte for byte.
+  The 25 compact-only comparisons still matched. Three of the 25 full
+  comparisons changed at 84 km. Six standalone regional replays at
+  daylight, dusk and night remained identical at 25 and 300 m.
+* In eight 640 × 490 centre crops per route, red pixels at 255 fell
+  from 226 to 120 across the desert and 789 to 648 on the Strip,
+  out of 2,508,800 pixels per route. All remaining desert and Strip
+  clips were in daylight. LA kept the same 65 red and 32 green clips.
+  The existing tone checks flagged the same number of frames on each
+  route, two in the desert, one on the Strip and thirteen over LA.
+* First visible city setup took about 350 ms on one run. LA below
+  200 km still pays for its dense city layers. These measurements
+  describe one workstation under concurrent load. They do not predict
+  sustained frame rates on other systems.
