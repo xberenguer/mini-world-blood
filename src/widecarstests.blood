@@ -46,7 +46,7 @@ test "WideCars conserves subpixel flux before clipping and saturates channels in
 
 test "WideCars conserves every hour including a partial group during a pinch" {
     for count in [1i64,21,39,40,41,78,97,261,322,605,710,1888] {
-        for rank in [1i32,4,7] {
+        for rank in [1i32,4,5,7] {
             for n in [256i32,275,299,300,352,367,383,384,495,496,512,875,943,944,1024,1690,1791,1792,2048,3309] {
                 let group=wide_group(n,count,rank,false)
                 if count<40 {assert group.step==1 && group.blend==0}
@@ -242,4 +242,142 @@ test "WideCars uses the motion hour during a dial hold and the selected sky for 
     assert v.day==sky.daylight && v.level==184
     let a=wide_view(0,0,512,498200i64*3600000,sky,184,false)
     assert a.hours[2].index==a.hours[3].index && a.hours[2].key!=a.hours[3].key
+}
+
+// The first two primary edges coincide. A whole-hour sum alone
+// cannot detect light moving all at once between two distant cars.
+priv fn wide_primary_weights(n:i32,seed:i64,count:i64,start:i64)->[i32;4] {
+    let out=[0i32;4]
+    let group=wide_group(n,count,5,false)
+    let j=start
+    while j<std.num.min(start+4,count) {
+        let (k,w)=wide_ticket(group,seed,j,count)
+        assert k>=j && k<j+group.step && k<count && w>0
+        out[(k-start).to_u64()]=w
+        j+=group.step
+    }
+    out
+}
+
+test "WideCars transfers busy primary lanes directly, including the final short group" {
+    for count in [48i64,49,50,51,341,1701] {
+        let start=(count-1)/4*4
+        let size=count-start
+        for seed in 0i64..4 {
+            let winner=wide_pick(seed,4,size)
+            let prev=wide_primary_weights(213,seed,count,start)
+            for i in 0i32..=84 {
+                let n=256-std.i32.abs(42-i)
+                let f=lamp_fade(n-214,42)
+                let weights=wide_primary_weights(n,seed,count,start)
+                let sum=0i32
+                for k in 0u64..size.to_u64() {
+                    let final=if winner==k.to_i64() {size.to_i32()} else {0}
+                    assert weights[k]==256+(final-1)*f
+                    assert std.i32.abs(weights[k]-prev[k])<=27
+                    sum+=weights[k]
+                }
+                assert sum==size.to_i32()*256
+                prev=weights
+            }
+        }
+    }
+    // Only lanes with a four-way promotion share the ramp.
+    for n in 214i32..255 {
+        for rank in [1i32,2,3,4,5,6,7] {
+            let count=if rank==5 {47i64} else {341}
+            let a=wide_group(n,count,rank,false)
+            assert a.step==1 && a.merge==2 && a.blend==lamp_fade(n-214,42)
+        }
+    }
+}
+
+// Public VFO1 route 38914 on December 28 at 20:00:23 PST. The
+// admitted lights at ordinals 0 and 2 are 67.35 samples apart at
+// field 254. Hold that motion under separate noon and dusk skies.
+test "WideCars keeps projected primary flux on the same continuous day and night curve" {
+    let h=rim_hour(499588)
+    let r=RimRoute{rank:5,count:1,key:1241080712,anchor:18896,length:38255}
+    let at=1798516823000i64
+    let x=[6976.7072f64,6966.0084,6916.9299,6903.7899]
+    let y=[3772.2572f64,3804.4025,3891.7839,3909.9785]
+    let dx=[0.58685f64,0.40399,0.56295,0.59759]
+    let dy=[ -0.80970f64, -0.91476, -0.82649, -0.80180]
+    let clocks=[36529i64,27777,8273,3203]
+    let taps=Vec.with_capacity<WideTap>(36)
+    for sky in [at,1798505100000,1798488000000] {
+        let t=vegas_date(sky)
+        let sums=[[0i64;4];43]
+        for i in 0i32..=84 {
+            let n=256-std.i32.abs(42-i)
+            let level=(t.sunlight+128)/256
+            let v=motor_lens(n,level,t,WideClip{})
+            // Isolate body and lamps. A cast shadow has its own
+            // coverage, and the full scene exercises it separately.
+            v.strength=0
+            let weights=wide_primary_weights(n,r.key,341,0)
+            let f=lamp_fade(n-214,42)
+            let total=[0i64;4]
+            let origin=(6947-VALLEY_TILE_LEFT)*128-640*n
+            let top=(3832-VALLEY_TILE_TOP)*128-416*n
+            for j in 0u64..4 {
+                let ticket=rim_pass(h,r,0,341,j.to_i64())
+                let age=at-ticket.stamp
+                assert age+r.anchor+rim_advance(age,ticket.ticket,341)==clocks[j]
+                let u=wide_axis(x[j],VALLEY_TILE_LEFT,origin,n)
+                let w=wide_axis(y[j],VALLEY_TILE_TOP,top,n)
+                if n==254 && j==2 {
+                    let a=wide_axis(x[0],VALLEY_TILE_LEFT,origin,n)-u
+                    let b=wide_axis(y[0],VALLEY_TILE_TOP,top,n)-w
+                    let span=std.f64.sqrt((a*a+b*b).to_f64())/256.0
+                    assert span>67.34 && span<67.36 && weights[j]==2
+                }
+                let p=RoadPoint{x:x[j],y:y[j],dx:dx[j],dy:dy[j]}
+                let car=SouthCar{ticket:ticket.ticket,paint:ticket.paint}
+                taps.truncate(0)
+                motor_mark(mut taps,v,u,w,p,car,weights[j])
+                let seen=[0i64;4]
+                let clipped=[false;4]
+                for tap in taps {
+                    if tap.keep==0 {clipped[0]=true}
+                    if tap.add>>16==255 {clipped[1]=true}
+                    if (tap.add>>8)&255==255 {clipped[2]=true}
+                    if tap.add&255==255 {clipped[3]=true}
+                    seen[0]+=256-tap.keep.to_i64()
+                    seen[1]+=(tap.add>>16).to_i64()
+                    seen[2]+=((tap.add>>8)&255).to_i64()
+                    seen[3]+=(tap.add&255).to_i64()
+                }
+                // Check all four channels before display saturation.
+                // Integral rounds body, head and tail separately and
+                // once more on addition. Allow up to ten codes when
+                // comparing the rounded unit against four units.
+                let expected=if j==0 {256+3*f} else {256-f}
+                let facing=std.f64.round(16.0*p.dy).to_i32()
+                let a=v.area*weights[j].to_f64()/256.0
+                let unit=wide_body_flux(car.paint,facing,level,t.daylight,0,v.area,v.area*v.contrast)
+                let flux=wide_body_flux(car.paint,facing,level,t.daylight,0,a,a*v.contrast)
+                let one=[unit.a,unit.r,unit.g,unit.b]
+                let all=[flux.a,flux.r,flux.g,flux.b]
+                for c in 0u64..4 {
+                    assert std.i32.abs(all[c]*256-one[c]*expected)<=10*256
+                    // The near lens rounds the three components
+                    // separately. Saturating a tap can only lower the
+                    // total. The first saturated tap contributes its cap.
+                    let cap=if c==0 {256i64} else {255}
+                    let target=all[c].to_i64()
+                    let low=if clipped[c] {cap} else {target-1}
+                    assert low<=seen[c] && seen[c]<=target+1
+                    total[c]+=seen[c]
+                }
+                assert seen[0]<=flux.a.to_i64() && (clipped[0] || seen[0]==flux.a.to_i64())
+            }
+            let pos=(n-214).to_u64()
+            for c in 0u64..4 {
+                assert total[c]>0
+                if i<=42 {sums[pos][c]=total[c]}
+                else {assert sums[pos][c]==total[c]}
+            }
+        }
+    }
 }
