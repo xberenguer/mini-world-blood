@@ -27,7 +27,16 @@ wide_maps=''
 network=''
 corridor=''
 extent=''
-if [[ $mode == render && $# == 6 && $2 == --mojave-wide ]]; then
+ten_sections=''
+if [[ $mode == render && $# == 5 && $2 == --mojave-ten ]]; then
+    mojave_only=1
+    mojave_ground=ten
+    corridor=$(cd -- "$3" && pwd -P)
+    extent="$corridor"
+    wide_maps="$corridor"
+    ten_sections=$(cd -- "$4" && pwd -P)
+    set -- render "$3" "$5"
+elif [[ $mode == render && $# == 6 && $2 == --mojave-wide ]]; then
     mojave_only=1
     mojave_ground=${2#--mojave-}
     corridor=$(cd -- "$4" && pwd -P)
@@ -125,7 +134,7 @@ elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check [--mojave|--eclipse|--earth-detail] | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-middle BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-ground|--atlas|--vegas-primary|--vegas-primary-compare|--eclipse|--earth-detail|--drive|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check [--mojave|--eclipse|--earth-detail] | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-middle BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-ground|--atlas|--vegas-primary|--vegas-primary-compare|--eclipse|--earth-detail|--drive|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -183,7 +192,7 @@ fi
 cd "$work/capture"
 if (( mojave_only )) && [[ $mode == render ]]; then
     # Only pinned public packs and the inputs for this comparison.
-    python3 -BS - "$maps" "$corridor" "$extent" "$root/tools/terrain" "$network" "$mojave_ground" "$fine_maps" "$wide_maps" <<'PYMJR'
+    python3 -BS - "$maps" "$corridor" "$extent" "$root/tools/terrain" "$network" "$mojave_ground" "$fine_maps" "$wide_maps" "$ten_sections" <<'PYMJR'
 from pathlib import Path
 import os
 import sys
@@ -223,6 +232,15 @@ elif ground:
              "20bfd1f354f81c2dcbfc16fa2d1b04e0208d3a21d8758874a905b8ef0a6d8f10")
         take(sys.argv[8], new / "mojave-cover.bin", 98304080,
              "94ef34b94bcae3c81578042150a353f9f01a57cbd8d8cec25e4955167f8bac8a")
+        if ground == "ten":
+            # Both cameras keep the same 25 m base, colour and land cover.
+            # Only the comparison receives the registered local 10 m sections.
+            for key in ("mojave-25m.bin", "mojave-cover.bin"):
+                os.link(new / key, base / key)
+            sys.path.insert(0, str(Path(sys.argv[4]).parent))
+            from gallery_ten import targets
+            for key, size, digest in targets():
+                take(sys.argv[9], new / key, size, digest)
     elif sys.argv[7]:
         take(sys.argv[7], new / "mojave-fine.bin", 991296,
              "a29a5798436503df98408d8e2e8ae52a51e47ebb128ab1ac053dd527b90feae5")
@@ -686,6 +704,8 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
             [[ $zoom == 300 ]]
         elif [[ $name =~ -middle[01]$ ]]; then
             [[ $zoom == 100 ]]
+        elif [[ $name =~ -ten[01]$ ]]; then
+            [[ $zoom =~ ^([89]|1[0-9])$ ]]
         elif [[ $name =~ -wide[01]$ ]]; then
             [[ $zoom == 25 || $zoom == 8 ]]
         else
@@ -776,6 +796,10 @@ PYORBIT
                 -frames:v 1 -update 1 frame-0.ppm
             rm "$edition/$frame"
             encode "$name" "$width" "$height" "$frames" "$fps" "$poster"
+            if [[ $name == mojave-*-ten1 ]] && cmp -s "$out/${name%1}0.webp" "$out/$name.webp"; then
+                echo "10 m terrain did not affect $name" >&2
+                exit 1
+            fi
             rm frame-0.ppm
             continue
         fi

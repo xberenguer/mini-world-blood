@@ -7,6 +7,79 @@ between Los Angeles and Las Vegas. The native regional camera uses
 installed section uses the [25 m relief](MOJAVE25.md). These files add
 no automatic download.
 
+## Three views away from the highway
+
+The sun, camera and colour measurements stay fixed at 10 am Pacific
+on December 28, 2026. Only the height grid changes. Open an image
+at its native size to inspect the 128 by 74 complete ASCII cells.
+
+### Southern Sierra Nevada
+
+Follow the dark cuts below the centre ridge and the smaller rock
+faces above the green slopes near the
+[Coyote Pass trail](https://nfs.fs2c.usda.gov/r05/sequoia/recreation/trails/farwell-gap-trail).
+
+| 25 m heights | 10 m heights |
+| --- | --- |
+| ![Southern Sierra slopes and pale ridges at 25 m](../gallery/mojave-sierra-ten0.webp) | ![Narrower shadows between the Sierra ridges at 10 m](../gallery/mojave-sierra-ten1.webp) |
+
+### Panamint Range
+
+On the [Death Valley](https://www.nps.gov/deva/learn/publications.htm)
+side of the range, compare the branching shadows along the lower edge
+of the sunlit slope. The view crosses the 117° W source sheet boundary.
+
+| 25 m heights | 10 m heights |
+| --- | --- |
+| ![Panamint slopes above Death Valley at 25 m](../gallery/mojave-panamint-ten0.webp) | ![Deep gullies and small side channels in the same Panamint slope at 10 m](../gallery/mojave-panamint-ten1.webp) |
+
+### Near Palen Pass
+
+In the [Palen area](https://www.blm.gov/visit/palenmccoy-wilderness),
+look at the short spurs either side of the bright central ridge.
+The finely divided edge comes from the terrain normals and shadows.
+
+| 25 m heights | 10 m heights |
+| --- | --- |
+| ![Desert ridge near Palen Pass at 25 m](../gallery/mojave-palen-ten0.webp) | ![More distinct rocky spurs around the central ridge at 10 m](../gallery/mojave-palen-ten1.webp) |
+
+### Reproduce the comparison
+
+All three views use 8 metres per working sample. Each crop is centred
+in the native 2560 by 1664 frame. The road distance is from that centre
+to the nearest segment of the regional `mojave-network.bin` survey.
+It describes the roads in that dataset. Smaller roads and trails exist.
+
+| Area | UTM 11N east, north | Section | Road distance |
+| --- | --- | --- | ---: |
+| Sierra | 367400, 4023552 | `mojave-04-00-4x2.mjz` | 110.7 km |
+| Panamint | 500220, 4026200 | `mojave-20-00-4x2.mjz` | 72.5 km |
+| Palen | 691140, 3752784 | `mojave-44-34-4x2.mjz` | 22.0 km |
+
+Set `maps` to a directory containing `mojave.bin`, `mojave-relief.bin`,
+`mojave-material.bin`, `mojave-25m.bin` and `mojave-cover.bin`.
+Set `parts` to the folder with the three files above. The
+[gallery plan](../../tools/gallery_ten.py) checks that each pair has
+identical framing and selects only the needed registered sections.
+Use a new output directory outside the checkout.
+
+```sh
+python3 -BS tools/test_gallery_ten.py
+tools/gallery.sh render --mojave-ten "$maps" "$parts" ../mojave-ten-comparison
+tools/gallery.sh check --mojave
+```
+
+The six lossless files matched their native RGB crops pixel for pixel.
+A changed cell has at least one different pixel in its 5 by 7 grid.
+Luma uses (54R + 183G + 19B) / 256. Contrast is its standard deviation.
+The final column counts pixels with any channel at 255.
+
+| Area | Changed cells of 9,472 | Mean luma, 25 → 10 m | Contrast | At channel limit |
+| --- | ---: | ---: | ---: | ---: |
+| Sierra | 8,478 | 128.83 → 128.02 | 50.87 → 50.87 | 0.261% → 0.280% |
+| Panamint | 8,671 | 102.58 → 101.37 | 45.40 → 45.55 | 0.252% → 0.247% |
+| Palen | 8,885 | 131.48 → 128.61 | 49.82 → 49.55 | 0.912% → 0.801% |
+
 ## Coverage
 
 The [section audit](../../tools/check_mojave_sections.py) and
