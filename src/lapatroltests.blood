@@ -1,0 +1,129 @@
+namespace projector
+
+test "LA Beach patrol vehicles stay in both lidar clearances with all corners outside visitor landings" {
+    for kind in 0i32..4 {
+        let venice=kind>=2
+        let size=patrol_size(kind)
+        let lo=if venice { -155.0f64} else {239.0}
+        let steps=if venice {620i32} else {444}
+        for i in 0i32..=steps {
+            let s=lo+i.to_f64()*0.5
+            let dir=if i%2==0 {1.0f64} else { -1.0}
+            let q=patrol_axis(venice,s,dir)
+            let prev=patrol_axis(venice,s-0.5,dir)
+            assert std.f64.abs(q.de*q.de+q.dn*q.dn-1.0)<0.00001
+            assert q.de*prev.de+q.dn*prev.dn>0.999
+            for x in [ -size.nose,size.nose] {
+                for y in [ -size.side,size.side] {
+                    let e=q.e+x*q.de-y*q.dn
+                    let n=q.n+x*q.dn+y*q.de
+                    if venice {
+                        let t=(e+21965.0)*0.564642473-(n+6600.0)*0.825335615
+                        let a=(e+21965.0)*0.825335615+(n+6600.0)*0.564642473
+                        assert t>= -160.0 && t<=160.0 && a>=5.0 && a<=24.0
+                    } else {
+                        let t=(e+19850.0)*0.48480962-(n+9910.0)*0.87461971
+                        let a=(e+19850.0)*0.87461971+(n+9910.0)*0.48480962-beach_section(t).mid
+                        assert t>=235.0 && t<=465.0 && a>=46.0 && a<=50.0
+                    }
+                }
+            }
+        }
+        assert patrol_edge(venice,lo)==0.0 && patrol_edge(venice,lo+steps.to_f64()*0.5)==0.0
+    }
+}
+
+test "LA Beach patrol brakes to rest without jumping at the pause or changing direction" {
+    for sign in [ -1.0f64,1.0] {
+        let prev=patrol_pass(false,0,288,sign, -90.0,256)
+        let braking=0i32
+        for tick in -899i32..1300 {
+            let p=patrol_pass(false,0,288,sign,tick.to_f64()*0.1,256)
+            let advance=(p.south-prev.south)*sign
+            assert advance>=0.0 && advance<=0.319
+            assert std.f64.abs(advance-(p.speed+prev.speed)*0.05)<0.00001
+            assert p.speed>=0.0 && p.speed<3.2
+            if p.brake>0 && p.speed>0.0 {braking+=1}
+            if tick>=0 && tick<=340 {assert p.south==382.0 && p.speed==0.0 && p.brake==256}
+            if tick< -50 || tick>=343 {assert p.brake==0}
+            if tick==350 {assert p.speed>0.0 && p.speed<1.0}
+            prev=p
+        }
+        assert braking>=45
+    }
+    let through=patrol_pass(true,2,50866, -1.0,0.0,256)
+    assert through.south==24.0 && through.speed>2.0 && through.brake==0
+}
+
+test "LA Beach patrol separates fleets, dated closures, offshore water notices and local gusts" {
+    let calm=PortMetSample{}
+    let dry=RegionAir{}
+    let day=1784404494000i64
+    let tower=patrol_day(day,false,dry,calm)
+    let atv=patrol_day(1784402070000,true,dry,calm)
+    let truck=patrol_day(1784402330000,false,dry,calm)
+    let utv=patrol_day(1784407970000,true,dry,calm)
+    assert tower.kind==0 && tower.south==382.0 && tower.power==256 && tower.sign==1.0
+    assert truck.kind==1 && truck.power==256 && truck.sign== -1.0
+    assert atv.kind==2 && atv.power==256 && atv.south==24.0
+    assert utv.kind==3 && utv.power==256 && utv.sign== -1.0
+    let gust=PortMetSample{wind:PortMetWind{at:day,gust:23.0}}
+    assert patrol_day(day,false,dry,gust).power==0
+    assert patrol_day(day,false,RegionAir{sky:Conditions{storm:true}},calm).power==0
+    assert patrol_day(day,false,RegionAir{sky:Conditions{rain:true}},calm).power==0
+    assert patrol_day(day,false,RegionAir{east:20.0},calm).power==0
+    let summer=0i32
+    let winter=0i32
+    let water=0i32
+    for i in 0i64..1440 {
+        let dt=i*60000
+        if patrol_day(1784358000000+dt,false,dry,calm).power>0 {
+            assert i>300 && i<1230
+            summer+=1
+        }
+        if patrol_day(1768636800000+dt,false,dry,calm).power>0 {winter+=1}
+        if patrol_day(1715410800000+dt,false,dry,calm).power>0 {water+=1}
+        assert patrol_day(1593846000000+dt,false,dry,calm).power==0
+    }
+    assert winter>0 && summer>winter && water>0
+}
+
+test "LA Beach patrol before ASCII follows the camera, depth, moving tires, zoom and reverse time" {
+    let base=0xcfb684u32
+    let dry=RegionAir{}
+    let calm=PortMetSample{}
+    let d=Vec.filled(1280*832,0u16)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let tiles=0u64
+    for i in 0u64..d.len() {if i%13==5 {d[i]=118}}
+    for t in [1784404463000i64,1784402322000,1784402059000,1784407962000] {
+        let venice=t==1784402059000 || t==1784407962000
+        let center=patrol_path(venice,if venice {24.0f64} else {382.0})
+        let v=LaView{east:center.x,north:center.y,zoom:32.0}
+        let l=la_camera_sun(t,v)
+        let held=Vec.filled(d.len(),base)
+        la_beach_patrol(mut held,d,v,l,t,dry,calm)
+        assert project(mut pixels,held,mut keys,mut tiles)>0 && ascii_frame(pixels)
+        for j in 0i32..6 {
+            let g=Vec.filled(d.len(),base)
+            let cam=v
+            if j==2 {cam.zoom=2.6}
+            if j==3 {cam.zoom=0.62}
+            if j==4 {cam.east+=3500.0}
+            if j==5 {la_beach_patrol(mut g,d[..12],v,l,t,dry,calm)}
+            else {la_beach_patrol(mut g,d,cam,l,if j==0 {t+1777} else {t},dry,calm)}
+            let count=0i32
+            let change=0i32
+            for i in 0u64..d.len() {
+                if d[i]>0 {assert held[i]==base && g[i]==base}
+                if g[i]!=base {count+=1}
+                if g[i]!=held[i] {change+=1}
+            }
+            if j==0 {assert count>180 && change>140}
+            if j==1 {assert count>180 && change==0}
+            if j==2 {assert count>0}
+            if j>=3 {assert count==0}
+        }
+    }
+}

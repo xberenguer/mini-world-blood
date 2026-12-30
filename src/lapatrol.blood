@@ -1,0 +1,95 @@
+namespace projector
+
+// Two independent, illustrative patrols. County rescue pickups pass
+// behind Tower 41. LAPD's Venice detail crosses the Thornton sand.
+// See docs/la/BEACH-PATROL.md for the measured dry corridors and dates.
+@derive(Copy)
+struct SandPatrol {
+    kind:i32=0,south:f64=0.0,sign:f64=1.0,speed:f64=0.0
+    power:i32=0,brake:i32=0
+}
+
+priv fn patrol_path(venice:bool,s:f64)->MapPin {
+    if venice {
+        // Gently swing inland, staying north and east of the outfall.
+        let u=10.0+7.0*roof_curve((s+30.0)*0.01)-5.0*roof_curve((s-70.0)/80.0)+3.2*std.f64.sin(s*0.032)
+        return MapPin{x: -21965.0+0.825335615*u+0.564642473*s,y: -6600.0+0.564642473*u-0.825335615*s}
+    }
+    let u=beach_section(s).mid+48.0+0.28*std.f64.sin((s-370.0)*0.069)
+    MapPin{x: -19850.0+0.87461971*u+0.48480962*s,y: -9910.0+0.48480962*u-0.87461971*s}
+}
+
+// World heading from a centred chord. The two wheel prints follow
+// the same curved path in either direction, even after a clock seek.
+priv fn patrol_axis(venice:bool,s:f64,dir:f64)->PortAxis {
+    let p=patrol_path(venice,s)
+    let a=patrol_path(venice,s-2.0)
+    let b=patrol_path(venice,s+2.0)
+    let x=b.x-a.x
+    let y=b.y-a.y
+    let r=dir/std.f64.sqrt(x*x+y*y)
+    PortAxis{e:p.x,n:p.y,de:x*r,dn:y*r,length:0.0,ident:0,width:0.0,start:0,tag:0}
+}
+
+priv fn patrol_edge(venice:bool,s:f64)->f64 {
+    roof_curve(if venice {(155.0-std.f64.abs(s))*0.07} else {(111.0-std.f64.abs(s-350.0))*0.07})
+}
+
+// Every pass enters and leaves its measured section at cruising
+// speed. Some pause with five seconds of braking and acceleration.
+// The integrated speed curve makes wheel contact continuous at rest.
+priv fn patrol_pass(venice:bool,kind:i32,id:i32,dir:f64,seconds:f64,power:i32)->SandPatrol {
+    let rate=2.35+(grain(id,54)%84).to_f64()*0.01
+    let wait=if id%3==1 {0.0f64} else if venice {7.0+(id%13).to_f64()} else {34.0+(id%36).to_f64()}
+    let u=if seconds<=0.0 {seconds} else {std.f64.max(0.0,seconds-wait)}
+    let speed=if wait>0.0 {std.f64.min(1.0,std.f64.abs(u)*0.2)} else {1.0f64}
+    let dist=rate*(if wait<=0.0 {u} else if speed<1.0 {u*speed*0.5} else if u<0.0 {u+2.5} else {u-2.5})
+    let stop=if venice {24.0f64} else {382.0}
+    let brake=if wait<=0.0 {0i32} else {
+        (256.0*roof_curve((u+5.0)*1.5)*roof_curve((0.25-u)*4.0)).to_i32()
+    }
+    SandPatrol{kind:kind,south:stop+dir*dist,sign:dir,speed:speed*rate,power:power,brake:brake}
+}
+
+priv fn patrol_day(ms:i64,venice:bool,air:RegionAir,m:PortMetSample)->SandPatrol {
+    let t=if venice {la_location_date(ms,33.99153, -118.47952)} else {la_location_date(ms,33.95958, -118.45329)}
+    if t.year<2020 || t.year>2099 || playa_access(t).closed || air.sky.storm || air.sky.rain {return SandPatrol{}}
+    let local=t.hour*3600+t.minute*60+t.second
+    let period=if venice {840i32} else {720i32}
+    let slot=local/period
+    let id=grain(t.year*10000+t.month*100+t.day,slot+233+(if venice {411i32} else {0}))
+    let seconds=(local%period-379-id%28).to_f64()+(ms%1000).to_f64()*0.001
+    if seconds< -94.0 || seconds>184.0 {return SandPatrol{}}
+    let wind=if m.wind.at>0 {std.f64.max(m.wind.speed,0.75*m.wind.gust)}
+        else {std.f64.sqrt(air.east*air.east+air.north*air.north)}
+    if !(wind>=0.0 && wind<15.0) {return SandPatrol{}}
+    let daylight=roof_curve((local-60*t.dawn).to_f64()/2700.0)*roof_curve((60*t.sunset-local).to_f64()/2400.0)
+    let dry=roof_curve((15.0-wind)/4.0)*roof_curve((100.0-air.sky.wet.to_f64())/100.0)
+    if dry*daylight<=0.0 {return SandPatrol{}}
+    let weekend=t.weekday==0 || t.weekday==6
+    let season=beach_season(t)*(if weekend {1.0f64} else {0.71})
+    let density=if venice {0.19+0.83*season} else {0.41+0.61*season}
+    let power=(dry*daylight*256.0*roof_curve((density-(grain(id,17)%1000).to_f64()*0.001)*19.0)).to_i32()
+    // Equipment counts guide the proportions. Local assignments are unknown.
+    let kind=if venice {if id%5==0 {3i32} else {2}} else if id%66<15 {1} else {0}
+    patrol_pass(venice,kind,id,if slot%2==0 {1.0f64} else { -1.0},seconds,power)
+}
+
+fn la_beach_patrol(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,air:RegionAir,m:PortMetSample) {
+    if !(v.zoom>0.62 && v.zoom<=48.0) || ms<1577836800000 || ms>4102444800000 ||
+            g.len()!=1280*832 || d.len()!=g.len() {return}
+    for i in 0i32..2 {
+        let venice=i==1
+        let center=patrol_path(venice,if venice {0.0f64} else {350.0})
+        if !grand_in(la_xy(v,center.x,center.y,0.0),72.0*v.zoom+4.0) {continue}
+        let p=patrol_day(ms,venice,air,m)
+        if p.power==0 {continue}
+        let power=p.power.to_f64()*roof_curve((v.zoom-0.62)/(if venice {2.2f64} else {1.29}))
+        let fade=patrol_edge(venice,p.south)
+        patrol_tracks(mut g,d,v,p,power,air.surface)
+        if fade*power<1.0 {continue}
+        let q=patrol_axis(venice,p.south,p.sign)
+        if !grand_in(portyard_xy(v,q,0.0,0.0,0.0),4.0*v.zoom+2.0) {continue}
+        patrol_vehicle(mut g,d,v,l,q,p,(power*fade).to_i32())
+    }
+}
