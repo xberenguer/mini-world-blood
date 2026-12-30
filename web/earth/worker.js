@@ -1,7 +1,8 @@
 'use strict';
 // The worker moves only clocks, gestures and complete frames across the
 // boundary. Blood owns geography, surface sampling, light and every glyph.
-const sizes = [0,58321092,8306464,492064,7865376,3264068,12288068,6303814,37332649];
+const sizes = [0,58321092,8306464,492064,7865376,3264068,12288068,6303814,37332649,58320068];
+const reliefDigest = "4b1cfc66afb3cf18c9f75534afe2228c091891b48ae6457a591941a7d7b21ae0";
 const detailDigest = "39c8dd6d2d246b55f56c6714d7cf7bc1399efc3a3efc33c362477a99d0c07968";
 let wasm, stack, layers, current, display, started, stopped = false;
 const env = {
@@ -9,7 +10,7 @@ const env = {
     if (part===10 && length===0) return bandMask() ? (generation<<2)|bandMask() : 0;
     if (part>=0x10000000) return readBand(part,pointer,length);
     if (part===8 && length===0) return current?.period?.length || 0;
-    if ((part===7 || part===9 || part===11 || part===12) && length===0) return layers[part] ? 1 : 0;
+    if ((part===7 || part===9 || part===11 || part===12 || part===13) && length===0) return layers[part] ? 1 : 0;
     const field = part===4 ? 'model' : part===5 ? 'fine' : part===6 ? 'west' : part===8 ? 'period' : null;
     const bytes = field ? current?.[field] : layers[part];
     if (!bytes || length !== bytes.length) return 0;
@@ -364,9 +365,12 @@ self.onmessage = async ({data}) => {
       const jobs = data.files.slice(0,end).map((file,index)=>decode(file,index));
       const optional = Promise.all(jobs.slice(2)).catch(() => []);
       const land = count===end ? null : decode(data.files[end],5).catch(() => null);
-      const [module,earth,clouds,mojave] = await Promise.all([jobs[0],jobs[1],optional,land]);
+      const relief = data.relief?.digest===reliefDigest ? decode(data.relief,9).catch(()=>null) : null;
+      const [module,earth,clouds,mojave,shores] =
+        await Promise.all([jobs[0],jobs[1],optional,land,relief]);
       layers = [earth,...clouds];
       layers[7] = mojave;
+      layers[13] = shores;
       for (const file of data.barcelona || []) {
         const slot=file.slot;
         if (![11,12].includes(slot) || file.digest!==cataloniaPins[slot-11] ||
@@ -394,7 +398,7 @@ self.onmessage = async ({data}) => {
         return {ms:1000*b.getUint32(32,true),observed:b.getUint32(36,true),arrival:b.getUint32(48,true),
           valid:g.getUint32(36,true),cycle:g.getUint32(44,true),posted:g.getUint32(48,true)};
       }) : historyIndex(data.history);
-      postMessage({kind:'ready',weather:pinned.length > 0,pinned,mojave:!!mojave,detail:detailState});
+      postMessage({kind:'ready',relief:!!shores,weather:pinned.length > 0,pinned,mojave:!!mojave,detail:detailState});
     } else if (data.kind === 'attach' && wasm) {
       await attachDetail(data.bytes);
     } else if (data.kind === 'bands' && wasm) {
