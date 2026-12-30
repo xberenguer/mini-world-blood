@@ -125,6 +125,9 @@ fi
 if [[ $mode == render && $# == 4 && $2 == --atlas ]]; then
     atlas_only=1
     set -- render "$3" "$4"
+elif [[ $mode == check && $# == 2 && $2 == --atlas ]]; then
+    atlas_only=1
+    set -- check
 fi
 if [[ $mode == render && $# == 4 && $2 == --la-ground ]]; then
     la_ground=1
@@ -149,7 +152,7 @@ elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check [--mojave|--eclipse|--earth-detail|--barcelona|--devore] | tools/gallery.sh render --barcelona MAPS NEW_DIRECTORY | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-middle BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-ground|--atlas|--vegas-primary|--vegas-primary-compare|--eclipse|--earth-detail|--drive|--devore|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check [--atlas|--mojave|--eclipse|--earth-detail|--barcelona|--devore] | tools/gallery.sh render --barcelona MAPS NEW_DIRECTORY | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-middle BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-ground|--atlas|--vegas-primary|--vegas-primary-compare|--eclipse|--earth-detail|--drive|--devore|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -185,7 +188,7 @@ elif (( devore_only )) && [[ $mode == render ]]; then
     sed '/if args\[0\]=="--verify"/i\
         if args[0]=="--devore-before" || args[0]=="--devore-after" {provide {std.tasks.PoolTasks} {return gallery_devore(args)}}
 ' "$root/tools/gallery.blood.in" > "$work/src/gallery.blood"
-elif (( atlas_only )); then
+elif (( atlas_only )) && [[ $mode == render ]]; then
     cp "$root/tools/galleryatlas.blood.in" "$work/src/galleryatlas.blood"
     sed '/if args\[0\]=="--verify"/i\
         if args[0]=="--atlas" || args[0]=="--atlas-time" {provide {std.tasks.PoolTasks} {return gallery_atlas(args)}}
@@ -367,7 +370,7 @@ for name, size, digest in (*SURVEY[:2], STREETS, *SURVEY[3:5], HOMES, *SUPPLEMEN
             copy_checked(src, size, digest, out)
 PYPRIMARY
     capture=--primary
-elif (( atlas_only )); then
+elif (( atlas_only )) && [[ $mode == render ]]; then
     # No private plates, local weather, device input or cached city tiles.
     python3 -BS - "$root/web" "$maps" <<'PYATLAS'
 from pathlib import Path
@@ -759,7 +762,7 @@ fi
 # A final field identifies LA and drive zoom in thousandths or the
 # Mojave sampling pitch in metres. The regular Vegas archive command
 # and Pages manifests remain independent.
-if [[ $mode == check && $mojave_only == 0 && $eclipse_only == 0 && $earth_detail == 0 && $bcn_only == 0 && $devore_only == 0 ]]; then cat "$root/tools/bcn-shots.txt" "$root/tools/la-shots.txt" "$root/tools/la-ground-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/devore-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" "$root/tools/vegas-gauge-shots.txt" "$root/tools/vegas-valley-shots.txt" "$root/tools/mojave-shots.txt" "$root/tools/atlas-shots.txt" "$root/tools/primary-shots.txt" "$root/tools/eclipse-shots.txt" "$root/tools/earth-detail-shots.txt" >> shots; fi
+if [[ $mode == check && $mojave_only == 0 && $eclipse_only == 0 && $earth_detail == 0 && $bcn_only == 0 && $devore_only == 0 && $atlas_only == 0 ]]; then cat "$root/tools/bcn-shots.txt" "$root/tools/la-shots.txt" "$root/tools/la-ground-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/devore-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" "$root/tools/vegas-gauge-shots.txt" "$root/tools/vegas-valley-shots.txt" "$root/tools/mojave-shots.txt" "$root/tools/atlas-shots.txt" "$root/tools/primary-shots.txt" "$root/tools/eclipse-shots.txt" "$root/tools/earth-detail-shots.txt" >> shots; fi
 devore_camera=
 while read -r name ms x y col row cols rows frames step fps poster zoom; do
     if [[ $name == bcn-* ]]; then
@@ -934,6 +937,7 @@ fi
 # Also reject unregistered images, including new files with other extensions.
 shopt -s dotglob nullglob
 files=("$out"/*)
+if [[ $mode == check && $atlas_only == 1 ]]; then files=("$out"/atlas-*); fi
 if [[ $mode == check && $bcn_only == 1 ]]; then files=("$out"/bcn-*); fi
 if [[ $mode == check && $mojave_only == 1 ]]; then files=("$out"/mojave-*); fi
 if [[ $mode == check && $earth_detail == 1 ]]; then files=("$out"/earth-detail-*); fi
