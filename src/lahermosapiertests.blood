@@ -65,3 +65,101 @@ test "LA Hermosa raised coast record keeps the underlying tidal class and no oth
         assert coast_under(i)==i && coast_under(128|(i<<4)|7)==i
     }
 }
+
+test "LA Hermosa pier follows Pacific hours and its own reopening, visits follow the weather" {
+    let a=RegionAir{}
+    let m=PortMetSample{}
+    let ms=1784406300000i64
+    let sat=hb_visit(ms,a,m)
+    let jan=hb_visit(1768685100000,a,m)
+    let dark=hb_visit(1784434500000,a,m)
+    assert sat.date==20260718 && sat.clock==48300000 && sat.open==256
+    assert sat.pier>jan.pier && sat.fish>jan.fish && sat.plaza>jan.plaza
+    assert sat.pier>dark.pier && dark.pier>0.0 && dark.plaza>0.0
+    let closed=hb_visit(1784437200000,a,m)
+    assert closed.open==0 && closed.plaza>0.0 && closed.pier==0.0 && closed.fish==0.0
+    assert hb_visit(1784379600000,a,m).open==0 && hb_visit(1784379750000,a,m).open==128
+    assert hb_visit(1784437050000,a,m).open==128 && hb_visit(1784379900000,a,m).open==256
+    assert hb_visit(1590271200000,a,m).plaza>0.0 && hb_visit(1590271200000,a,m).pier==0.0
+    assert hb_visit(1592172000000,a,m).open==0 && hb_visit(1592258400000,a,m).open==256
+    assert hb_visit(1593900000000,a,m).open==0 && hb_visit(1594072800000,a,m).open==256
+    assert hb_visit(2000,a,m).open==0 && hb_visit(4102444800001,a,m).open==0
+    let swell=hb_visit(ms,a,PortMetSample{wave:PortMetWave{at:ms,height:4.32}})
+    assert swell.pier==0.0 && swell.fish==0.0 && swell.plaza==sat.plaza
+    let gale=hb_visit(ms,a,PortMetSample{wind:PortMetWind{at:ms,gust:21.0}})
+    assert gale.pier==0.0 && gale.fish==0.0 && gale.plaza==0.0
+    assert hb_visit(ms,RegionAir{sky:Conditions{storm:true}},m).date==0
+    let wet=hb_visit(ms,RegionAir{sky:Conditions{rain:true}},m)
+    assert wet.pier<sat.pier && wet.fish<sat.fish && wet.plaza<sat.plaza
+}
+
+test "LA Hermosa pier parties return before closing, benches, poles and anglers leave passing room" {
+    let c=hb_visit(1784406300000,RegionAir{},PortMetSample{})
+    let approaching=false
+    let returning=false
+    let pause=false
+    for tick in 0i32..=1650 {
+        c.clock=45800000+tick*500
+        let p=hb_trip(c,12,false)
+        let q=hb_trip(c,12,true)
+        assert p.s>= -148.0 && p.s<=365.21 && std.f64.abs(p.q)<1.6
+        if p.s>8.0 {assert std.f64.abs(p.q)<0.71}
+        assert q.s< -4.7 && q.s>= -148.0 && std.f64.abs(q.q)<3.49
+        if p.s>=365.1 && p.stride==0.0 {pause=true}
+        if p.s>145.0 && p.s<300.0 && p.q>0.0 {approaching=true}
+        if p.s>145.0 && p.s<300.0 && p.q<0.0 {returning=true}
+    }
+    assert pause && approaching && returning
+    for ms in [21601000i32,79199000] {
+        c.clock=ms
+        for i in 0i32..64 {assert hb_trip(c,i,false).fade==0.0}
+    }
+    assert HB_SEATS.len()==15 && HB_DECK.len()==40 && HB_DECK[7].0>HB_DECK[38].0
+    for i in 0i32..27 {
+        let (s,q,x,y)=hb_angler(i)
+        let w=if s>HB_HEAD {HB_WING} else {HB_SHAFT}
+        assert std.f64.abs(q)<w && s<HB_END && s>198.0
+        assert s+2.0*x>HB_END || std.f64.abs(q+2.0*y)>w
+        if s<HB_HEAD {assert std.f64.abs(q)>2.1}
+        for j in 0i32..i {
+            let (b,r,d,e)=hb_angler(j)
+            assert (b-s)*(b-s)+(r-q)*(r-q)>6.25
+        }
+    }
+}
+
+test "LA Hermosa pier retains light and supports through closure, animates and restores a held ASCII frame" {
+    let ms=1784406300000i64
+    let v=LaView{east: -15304.0,north: -21160.0,zoom:32.0}
+    let l=la_camera_sun(ms,v)
+    let d=Vec.filled(1280*832,0u16)
+    let first=Vec.filled(d.len(),0u32)
+    let base=0x174454u32
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    for k in 0u64..d.len() {if k%23==0 {d[k]=42}}
+    for j in 0i32..7 {
+        let g=Vec.filled(d.len(),base)
+        let view=v
+        if j==5 {view.east=0.0}
+        let now=if j==1 {ms+2321} else if j==4 {1784438100000i64} else {ms}
+        let light=if j==4 {la_camera_sun(now,v)} else {l}
+        let m=if j==3 {PortMetSample{water:PortMetLevel{at:ms,station:9410840,height:2.1}}} else {PortMetSample{}}
+        let a=if j==6 {RegionAir{sky:Conditions{storm:true}}} else {RegionAir{}}
+        la_hermosa_pier(mut g,d,view,light,now,LaWetness{},a,m)
+        let cover=0i32
+        let diff=0i32
+        for k in 0u64..d.len() {
+            if j==0 {first[k]=g[k]}
+            if d[k]>0 {assert g[k]==base}
+            if g[k]!=base {cover+=1}
+            if g[k]!=first[k] {diff+=1}
+        }
+        if j==5 {assert cover==0;continue}
+        assert cover>10000
+        if j==2 {assert diff==0}
+        if j==1 || j==3 || j==4 || j==6 {assert diff>120}
+        if j<3 {assert project(mut pixels,g,mut keys,mut tiles)>0 && ascii_frame(pixels)}
+    }
+}
