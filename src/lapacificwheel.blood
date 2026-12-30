@@ -1,0 +1,183 @@
+namespace projector
+
+// The mapped wheel runs almost north-south. The two lidar rim bands
+// sit 1.1 m east and 0.7 m south of the OSM centre, 2.3 m apart.
+@inline
+priv fn pacific_pin(v:LaView,n:f64,w:f64,h:f64)->MapPin {
+    la_xy(v, -23601.3+0.02808*n+0.999606*w, -4735.12+0.999606*n-0.02808*w,h)
+}
+
+@derive(Copy)
+struct PacificSpoke {near:MapPin=MapPin{},far:MapPin=MapPin{},height:f64=0.0}
+
+priv fn pacific_wheel_frame(v:LaView,r:PacificRides)->[PacificSpoke;41] {
+    let out=[PacificSpoke{};41]
+    let n=std.f64.sin(r.turn)
+    let h= -std.f64.cos(r.turn)
+    for i in 0u64..40 {
+        let y=11.58*n
+        let z=13.95+11.58*h
+        out[i]=PacificSpoke{near:pacific_pin(v,y, -1.15,z),far:pacific_pin(v,y,1.15,z),height:z}
+        let a=n*0.987688340595138-h*0.156434465040231
+        h=n*0.156434465040231+h*0.987688340595138
+        n=a
+    }
+    out[40]=out[0]
+    out
+}
+
+priv fn pacific_wheel_shadow(mut g:[u32],d:[u16],v:LaView,l:BasinLight,
+        ink:PacificPaint,w:[PacificSpoke]) {
+    let steel=0x202337u32
+    let center=pacific_cast(pacific_pin(v,0.0,0.0,13.95),13.95,v,l)
+    let q=pacific_cast(w[0].near,w[0].height,v,l)
+    for i in 1u64..41 {
+        let p=pacific_cast(w[i].near,w[i].height,v,l)
+        la_brush(mut g,d,v,p,q,0.18*v.zoom,steel,ink.shadow,false)
+        if i%2==0 {
+            la_brush(mut g,d,v,center,p,0.09*v.zoom,steel,ink.shadow/2,false)
+            la_oval(mut g,d,p,0.44*v.zoom,0.34*v.zoom,steel,ink.shadow)
+        }
+        q=p
+    }
+    for n in [ -5.0f64,5.0] {
+        la_brush(mut g,d,v,pacific_pin(v,n,0.0,0.0),center,0.28*v.zoom,steel,ink.shadow,false)
+    }
+}
+
+// The station is the sole surveyed building behind the wheel in
+// projection. Its height code is 65. Keep all taller foreground depth.
+priv fn pacific_round(mut g:[u32],d:[u16],p:MapPin,rx:f64,ry:f64,ink:u32,power:i32) {
+    if power<=0 || rx<0.22 || ry<0.22 || !grand_in(p,rx+ry+1.0) {return}
+    let y0=std.num.max(0,std.f64.ceil(p.y-ry).to_i32())
+    let y1=std.num.min(832,std.f64.ceil(p.y+ry).to_i32())
+    for y in y0..y1 {
+        let h=(y.to_f64()-p.y)/ry
+        let w=rx*std.f64.sqrt(std.f64.max(0.0,1.0-h*h))
+        let x0=std.num.max(0,std.f64.ceil(p.x-w).to_i32())
+        let x1=std.num.min(1280,std.f64.ceil(p.x+w).to_i32())
+        for x in x0..x1 {
+            let index=(y*1280+x).to_u64()
+            if d[index]<=65 {g[index]=twilight(ink,g[index],power.to_u32())}
+        }
+    }
+}
+
+priv fn pacific_legs(mut g:[u32],d:[u16],v:LaView,ink:PacificPaint,w:f64) {
+    let z=v.zoom
+    let center=pacific_pin(v,0.0,w,13.95)
+    for end in [ -1.0f64,1.0] {
+        let p=pacific_pin(v,end*5.0,w*1.48,0.0)
+        la_brush_above(mut g,d,v,p,center,0.39*z,ink.steel,ink.power,false,65)
+        la_brush_above(mut g,d,v,p,center,0.26*z,ink.pale,ink.power,false,65)
+        pacific_round(mut g,d,p,0.43*z,0.23*z,ink.steel,ink.fine)
+    }
+    for h in [1.0f64,3.3,6.6] {
+        let n=5.0*(1.0-h/13.95)
+        let depth=w*(1.48-0.48*h/13.95)
+        la_brush_above(mut g,d,v,pacific_pin(v, -n,depth,h),pacific_pin(v,n,depth,h),
+            0.12*z,ink.pale,ink.fine,false,65)
+    }
+}
+
+// Original moving bands across the programmable spokes. Different clocks
+// let the lamps travel while a parked gondola is boarding passengers.
+priv fn pacific_color(r:PacificRides,i:u64,band:i32)->u32 {
+    let theta=r.turn+i.to_f64()*0.15707963267949
+    let wave=std.f64.sin(4.0*theta+band.to_f64()*0.81-6.0*r.phase)
+    let mix=std.f64.round(128.0+128.0*wave).to_u32()
+    if r.holiday {
+        let sky=twilight(0x70cdff,0x4058da,mix)
+        let flake=std.f64.sin(6.0*theta-2.0*r.phase)
+        if flake>0.79 || (band==3 && flake>0.17) {return 0xf0edee}
+        return sky
+    }
+    let hot=twilight(0xffb15e,0xf43e74,mix)
+    let cool=twilight(0x50eac8,0x5f67fc,mix)
+    let sweep=std.f64.sin(2.0*theta+band.to_f64()*0.33+3.0*r.phase)
+    twilight(hot,cool,std.f64.round(128.0+128.0*sweep).to_u32())
+}
+
+priv fn pacific_basket(mut g:[u32],d:[u16],v:LaView,l:BasinLight,
+        ink:PacificPaint,id:u64,p:MapPin) {
+    let z=v.zoom
+    let red=id%4==0
+    let day=if red {0xc03a29u32} else {0xe7b037}
+    let shell=sun_pixel(day,if red {0x542129u32} else {0x70482b},l.sky)
+    let cabin=twilight(day,shell,ink.lights.to_u32()/2)
+    let seat=pacific_raise(p,z, -1.23)
+    // Axle rotates with the wheel. The basket stays upright.
+    pacific_round(mut g,d,seat,0.49*z,0.43*z,ink.steel,ink.power)
+    pacific_round(mut g,d,seat,0.43*z,0.33*z,cabin,ink.power)
+    pacific_round(mut g,d,pacific_raise(p,z, -0.71),0.38*z,0.22*z,0x36333c,ink.fine)
+    pacific_round(mut g,d,p,0.49*z,0.31*z,cabin,ink.power)
+    pacific_round(mut g,d,pacific_raise(p,z,0.21),0.39*z,0.25*z,twilight(ink.pale,cabin,87),ink.fine)
+    if ink.fine==0 {return}
+    for shift in [ -0.30f64,0.30] {
+        let a=MapPin{x:p.x+z*shift,y:p.y}
+        let b=MapPin{x:seat.x+z*shift*0.83,y:seat.y}
+        la_brush_above(mut g,d,v,a,b,z*0.072,ink.pale,ink.fine,false,65)
+    }
+}
+
+priv fn pacific_wheel(mut g:[u32],d:[u16],v:LaView,l:BasinLight,
+        ink:PacificPaint,r:PacificRides,w:[PacificSpoke]) {
+    let z=v.zoom
+    let hub=pacific_pin(v,0.0, -1.15,13.95)
+    let back=pacific_pin(v,0.0,1.15,13.95)
+    if !grand_in(hub,6.6*z+4.0) {return}
+    let glow=pacific_color(r,0,1)
+    if ink.lights>0 {
+        let foot=pacific_pin(v,0.0,0.0,0.0)
+        grand_halo(mut g,d,foot,z*3.35,glow,
+            (ink.lights.to_f64()*(0.44+0.28*ink.wet)).to_i32())
+    }
+    pacific_legs(mut g,d,v,ink,1.6)
+    if ink.fine>0 {
+        for i in 0u64..40 {
+            la_brush_above(mut g,d,v,w[i].far,w[i+1].far,z*0.13,ink.steel,ink.fine,false,65)
+            if i%2==0 {
+                la_brush_above(mut g,d,v,w[i].far,back,z*0.09,ink.pale,ink.fine*2/3,false,65)
+                la_brush_above(mut g,d,v,w[i].far,w[i].near,z*0.12,ink.steel,ink.fine,false,65)
+            }
+        }
+    }
+    for i in 0u64..40 {
+        if i%2==0 {pacific_basket(mut g,d,v,l,ink,i,pacific_mix(w[i].near,w[i].far,0.5))}
+    }
+    let fine=(la_101_taper((z-0.82)/1.6)*256.0).to_i32()
+    let shine=ink.lights*7/8
+    for i in 0u64..40 {
+        let a=w[i].near
+        let b=w[i+1].near
+        let rim=if shine>0 {twilight(pacific_color(r,i,4),ink.pale,shine.to_u32())} else {ink.pale}
+        la_brush_above(mut g,d,v,a,b,z*0.16,rim,ink.power,false,65)
+        let alpha=if i%4==0 {ink.power} else {fine}
+        if alpha==0 {continue}
+        la_brush_above(mut g,d,v,hub,a,z*0.10,ink.pale,alpha*3/5,false,65)
+        if shine>0 {
+            let part=pacific_mix(hub,a,0.13)
+            for band in 0i32..4 {
+                let tip=pacific_mix(hub,a,0.13+(band+1).to_f64()*0.2175)
+                let hue=pacific_color(r,i,band)
+                la_brush_above(mut g,d,v,part,tip,z*0.31,hue,alpha*shine/1190,false,65)
+                la_brush_above(mut g,d,v,part,tip,z*0.105,hue,alpha*shine/256,false,65)
+                part=tip
+            }
+        }
+        if ink.fine>0 && i%2==0 {
+            let mid=pacific_mix(hub,w[i+1].near,0.86)
+            la_brush_above(mut g,d,v,a,mid,z*0.063,rim,ink.fine,false,65)
+            la_brush_above(mut g,d,v,mid,w[i+2].near,z*0.063,rim,ink.fine,false,65)
+        }
+    }
+    pacific_legs(mut g,d,v,ink, -1.6)
+    // At city scale many lamps project into the same cell. Integrate
+    // their changing color locally instead of dropping the whole show.
+    let distant=(256.0*la_101_taper((3.6-z)/2.6)).to_i32()
+    if distant>0 && shine>0 {
+        grand_halo(mut g,d,hub,1.2+4.85*z,glow,distant*shine/256)
+    }
+    pacific_round(mut g,d,hub,0.65*z,0.67*z,ink.steel,ink.power)
+    pacific_round(mut g,d,hub,0.48*z,0.53*z,twilight(glow,ink.pale,ink.lights.to_u32()),ink.power)
+}

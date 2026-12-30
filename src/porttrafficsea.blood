@@ -1,0 +1,69 @@
+namespace projector
+
+// Unitless optical weights for illustration, not soundings. Both
+// coast renderers sample the same grid, independent of camera zoom.
+struct PortSea {
+    weights:[u32;792],deep:u32,shallow:u32
+}
+
+fn port_sea(l:BasinLight)->PortSea {
+    PortSea{weights:port_sea_data(),deep:sun_pixel(0x203e51,0x030810,l.sky),
+        shallow:sun_pixel(0x668578,0x07151a,l.sky)}
+}
+
+@inline
+priv fn port_sea_coefficient(sea:PortSea,i:u64)->f64 {
+    ((sea.weights[i>>3]>>((i&7).to_u32()*4))&15).to_f64()
+}
+
+@inline
+priv fn port_sea_fit(sea:PortSea,e:f64,n:f64)->(f64,f64) {
+    let x=(e+55296.0)/768.0
+    let y=(n+50688.0)/768.0
+    if !(x>=0.0 && x<87.0 && y>=0.0 && y<71.0) {return (0.0,0.0)}
+    let col=x.to_u64()
+    let row=y.to_u64()
+    let i=88*row+col
+    let u=x-col.to_f64()
+    let v=y-row.to_f64()
+    let a=port_sea_coefficient(sea,i)
+    let b=port_sea_coefficient(sea,i+1)
+    let c=port_sea_coefficient(sea,i+88)
+    let d=port_sea_coefficient(sea,i+89)
+    let left=(1.0-u)*(1.0-v)
+    let right=u*(1.0-v)
+    let lower=(1.0-u)*v
+    let upper=u*v
+    // A zero weight means the GIS service had no usable band here.
+    // Fade gently back to the open-water palette at any survey edge.
+    let support=0.0
+    if a>0.0 {support+=left}
+    if b>0.0 {support+=right}
+    if c>0.0 {support+=lower}
+    if d>0.0 {support+=upper}
+    if support<0.00001 {return (0.0,0.0)}
+    let total=a*left+b*right+c*lower+d*upper
+    let tint=(total/support-1.0)/14.0
+    let rim=std.f64.min(std.f64.min(x,87.0-x),std.f64.min(y,71.0-y))
+    (std.f64.clamp(tint,0.0,1.0),la_101_taper(support)*la_101_taper(rim))
+}
+
+@inline
+fn port_sea_base(sea:PortSea,e:f64,n:f64)->u32 {
+    let harbor=la_101_taper((e+11600.0)/6500.0)*la_101_taper((n+42000.0)/6500.0)
+    twilight(sea.shallow,sea.deep,(20.0+54.0*harbor).to_u32())
+}
+
+@inline
+fn port_sea_color(sea:PortSea,e:f64,n:f64,base:u32)->u32 {
+    let (shade,weight)=port_sea_fit(sea,e,n)
+    if weight<=0.0 {return base}
+    let water=twilight(sea.shallow,sea.deep,(shade*256.0+0.5).to_u32())
+    if weight>=0.999 {return water}
+    twilight(water,base,(weight*256.0+0.5).to_u32())
+}
+
+@inline
+fn port_sea_sample(sea:PortSea,e:f64,n:f64)->u32 {
+    port_sea_color(sea,e,n,port_sea_base(sea,e,n))
+}

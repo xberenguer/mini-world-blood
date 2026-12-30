@@ -1,0 +1,106 @@
+namespace projector
+
+// PAI1 is an optional, local UTC timeline. No vessel identifiers,
+// networking, account state or observed traffic are built into Blood.
+// Kind 1 cargo, 2 tanker, 3 passenger, 4 tow/tug, 5 pilot.
+// State 0 under way, 1 moored, 2 anchored.
+@derive(Copy)
+struct PortShip {
+    body:PortBerth=PortBerth{},kind:i32=0,state:i32=0,speed:f64=0.0,
+    paint:i32=0,alpha:f64=1.0
+}
+
+priv fn port_header(data:[u8])->bool {
+    if data.len()<32 || data.len()>26600000 || std.bytes.load_u32_le(data,0)!=0x31494150 ||
+            std.bytes.load_u32_le(data,4).to_u64()!=data.len() {return false}
+    let start=std.bytes.load_u32_le(data,8).to_i64()
+    let n=std.bytes.load_u32_le(data,12)
+    let mode=std.bytes.load_u32_le(data,16)
+    if start<1577836800 || start>=4102444800 {return false}
+    if mode==1 {n==1440 && start%86400==0 && data.len()>=5788}
+    else {mode==2 && n==1}
+}
+
+@inline
+priv fn port_record(data:[u8],i:u64)->bool {
+    let a=port_position(std.bytes.load_u32_le(data,i+2))
+    let b=port_position(std.bytes.load_u32_le(data,i+6))
+    let length=la_half(data,i+14)
+    let beam=la_half(data,i+16)
+    data[i]<data[i+1] && data[i+1]<=60 &&
+        port_edge(a.x,a.y)>0.0 && port_edge(b.x,b.y)>0.0 &&
+        la_half(data,i+10)<3600 && la_half(data,i+12)<3600 &&
+        length>=100 && length<=4300 && beam>=30 && beam<=750 && 5*beam<=3*length+3 &&
+        data[i+18]>=1 && data[i+18]<=5 && data[i+19]<=2 &&
+        data[i+20]<=240 && data[i+21]<=240 && data[i+22]<12 && data[i+23]==0
+}
+
+// Check once when loading a pack. Each clock sample later touches just
+// two offsets plus the current minute. Empty/missing data use the model.
+fn port_pack_valid(data:[u8])->bool {
+    if !port_header(data) {return false}
+    let end=data.len()-4
+    let n=std.bytes.load_u32_le(data,12).to_u64()
+    let first=24+4*n
+    if std.bytes.load_u32_le(data,20).to_u64()!=first || first>=end ||
+            std.bytes.load_u32_le(data,end)!=std.hash.crc32c(data[..end]) {return false}
+    let p=first
+    for j in 0u64..n {
+        let q=std.bytes.load_u32_le(data,24+4*j).to_u64()
+        if q<p || q>end || q-p>768*24 || (q-p)%24!=0 {return false}
+        while p<q {
+            if !port_record(data,p) {return false}
+            if n==1 && data[p+1]>30 {return false}
+            p+=24
+        }
+    }
+    p==end
+}
+
+// Interpolate only the adjacent, water-checked spans in this minute.
+// The 359 to 0 degree turn always takes the shorter arc.
+priv fn port_observed(mut out:[PortShip],ms:i64,data:[u8])->i32 {
+    if !port_header(data) || ms<1577836800000 || ms>=4102444800000 {return -1}
+    let age=ms-std.bytes.load_u32_le(data,8).to_i64()*1000
+    let minutes=std.bytes.load_u32_le(data,12).to_i64()
+    if age<0 || age>=minutes*60000 || (minutes==1 && age>=30000) {return -1}
+    let at=20u64+4*(age/60000).to_u64()
+    let i=std.bytes.load_u32_le(data,at).to_u64()
+    let last=std.bytes.load_u32_le(data,at+4).to_u64()
+    if i<24+4*minutes.to_u64() || i>last || last>data.len()-4 ||
+            last-i>768*24 || (last-i)%24!=0 {return -1}
+    let tick=age%60000
+    let count=0u64
+    while i<last {
+        let begin=data[i].to_i64()*1000
+        let end=data[i+1].to_i64()*1000
+        if tick>=begin && tick<end {
+            if count>=out.len() || !port_record(data,i) {return -1}
+            let f=(tick-begin).to_f64()/(end-begin).to_f64()
+            let p=port_position(std.bytes.load_u32_le(data,i+2))
+            let q=port_position(std.bytes.load_u32_le(data,i+6))
+            let a=la_half(data,i+10).to_i32()
+            let b=la_half(data,i+12).to_i32()
+            let diff=(b-a+5400)%3600-1800
+            let angle=(a.to_f64()+f*diff.to_f64())*(std.f64.PI/1800.0)
+            let hull=PortBerth{e:p.x+(q.x-p.x)*f,n:p.y+(q.y-p.y)*f,
+                de:std.f64.sin(angle),dn:std.f64.cos(angle),
+                length:la_half(data,i+14).to_f64()*0.1,width:la_half(data,i+16).to_f64()*0.1}
+            let speed=(data[i+20].to_f64()*(1.0-f)+data[i+21].to_f64()*f)*0.1
+            out[count]=PortShip{body:hull,kind:data[i+18].to_i32(),state:data[i+19].to_i32(),
+                speed:speed,paint:data[i+22].to_i32()}
+            count+=1
+        }
+        i+=24
+    }
+    if count==0 { -1} else {count.to_i32()}
+}
+
+// Only the host opts into the local file. Browser and desktop can use
+// the same deterministic fallback without credentials or a network.
+fn port_pack_load()->Vec<u8> needs {std.sys.Fs} {
+    let file=try {std.sys.Fs.read_regular_bounded_nofollow("port-traffic.bin",26600000)?}
+        catch {std.sys.IoError{..}=>return Vec.filled(0,0u8)}
+    if !port_pack_valid(file.view_of()) || file.view_of()[16]!=1 {return Vec.filled(0,0u8)}
+    std.bytes.Bytes.into_vec(move file)
+}

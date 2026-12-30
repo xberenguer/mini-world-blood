@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check published guide shots, clip posters and replay registration offline."""
 import argparse
+import os
 from html.parser import HTMLParser
 from pathlib import Path
 import re
@@ -136,7 +137,7 @@ class Guide(HTMLParser):
         super().__init__()
         self.local = district or {}
         self.local_used = set()
-        self.deep = path.parent.name in ("la", "world")
+        self.archive = Path(os.path.relpath(ROOT / "docs" / "gallery", path.parent)).as_posix() + "/"
         self.page = path.name
         self.shots = shots
         self.link = ""
@@ -169,8 +170,7 @@ class Guide(HTMLParser):
         if url == DAY_RELEASE:
             url = GALLERY + "strip-day.gif"
         if not url.startswith(GALLERY):
-            archive = ("../gallery/" if self.deep else
-                       "docs/gallery/" if self.page == "README.md" else "gallery/")
+            archive = self.archive
             if url.startswith(archive):
                 path = ROOT / "docs" / "gallery" / url[len(archive):]
                 require(path.is_file() and path.parent == ROOT / "docs" / "gallery",
@@ -250,6 +250,8 @@ def main():
                    "PRIMM.md", "TRIPDUST.md", "ELMONTE.md", "RIOHONDO.md",
                    "IVANPAHFLOW.md", "MOJAVEWEATHER.md", "JEANFLOOD.md", "FREEWAYPLANTS.md", "SHADOWMTNS.md"))
     guides += [ROOT / name for name in ("README.md", "MAP.md", "DATA.md", "DEVELOPMENT.md", "PROGRESS.md")]
+    guides.extend(ROOT / "tools/terrain" / name for name in
+                  ("LAX.md", "LA-COAST.md", "PORTTRAFFIC.md", "PORTYARDS.md"))
     images = 0
     used = set()
     for path in guides:

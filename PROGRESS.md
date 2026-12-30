@@ -6,6 +6,24 @@
 
 ## 29 December 2026
 
+### Los Angeles · Shoreline and harbor movements
+
+[Follow the pilots and unload a ship at Berth 404](docs/la/HARBOR.md).
+The LA viewer has seven coastal replays, including the night approach at
+Angels Gate and [Pacific Park](docs/la/PACIFICPARK.md). The public
+simulation needs no receiver. The native geographic desktop also accepts
+a [local AIS replay or receiver](tools/terrain/PORTTRAFFIC.md). Keep those
+inputs private. The observed test day covered 119 supported vessel tracks.
+
+All 101 public LA camera samples matched between Linux and macOS, as did
+52 additional checks covering motion, replay and dated weather. The hosted
+worker matched the public berth, pilot, night and surf captures. The
+32 dated weather views passed in Chrome. Each moving example uses a native
+cell crop with a still. The gallery verified 258 images and animations.
+Next, extend [the shoreline](tools/terrain/LA-COAST.md) with measured pier
+heights, Marina del Rey moorings and time-matched coastal observations.
+Recheck the public site and the desktop separately after publication.
+
 ### Earth · Measured surfaces and city lights
 
 [Compare Bristol Dry Lake and Charleston Peak](docs/world/MOJAVEMATERIAL.md)

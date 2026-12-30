@@ -1,0 +1,119 @@
+namespace projector
+
+@inline
+priv fn pacific_rail(v:LaView,i:u64)->MapPin {
+    let a=PACIFIC_LINE[i]
+    la_xy(v, -23640.0+a.0.to_f64()*0.01, -4760.0+a.1.to_f64()*0.01,a.2.to_f64()*0.01)
+}
+
+// Distance along the actual sloping track. Interpolate the velocity
+// between measured knots, including zero at both ends of the circuit.
+priv fn pacific_train_at(elapsed:i32)->f64 {
+    let i=0u64
+    let j=PACIFIC_LINE.len()-1
+    if elapsed<0 || elapsed>PACIFIC_LINE[j].4.to_i32() {return -1.0}
+    while j-i>1 {
+        let k=(i+j)/2
+        if PACIFIC_LINE[k].4.to_i32()<=elapsed {i=k} else {j=k}
+    }
+    let a=PACIFIC_LINE[i]
+    let b=PACIFIC_LINE[j]
+    let span=(b.4-a.4).to_f64()
+    let f=(elapsed-a.4.to_i32()).to_f64()/span
+    let rate=(1.0-f)*a.5.to_f64()-f*b.5.to_f64()
+    a.3.to_f64()+(b.3-a.3).to_f64()*f*f*(3.0-2.0*f)+span*0.001*f*(1.0-f)*rate
+}
+
+priv fn pacific_car(v:LaView,cm:f64)->MapPin {
+    let i=0u64
+    let j=PACIFIC_LINE.len()-1
+    let s=if cm<0.0 {cm+PACIFIC_LINE[j].3.to_f64()} else {cm}
+    while j-i>1 {
+        let k=(i+j)/2
+        if PACIFIC_LINE[k].3.to_f64()<=s {i=k} else {j=k}
+    }
+    let f=(s-PACIFIC_LINE[i].3.to_f64())/(PACIFIC_LINE[j].3-PACIFIC_LINE[i].3).to_f64()
+    pacific_mix(pacific_rail(v,i),pacific_rail(v,j),f)
+}
+
+priv fn pacific_rail_shadow(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ink:PacificPaint) {
+    let p=MapPin{}
+    for i in 0u64..135 {
+        let top=pacific_rail(v,i)
+        let h=PACIFIC_LINE[i].2.to_f64()*0.01
+        let q=pacific_cast(top,h,v,l)
+        if i>0 {la_brush(mut g,d,v,p,q,0.43*v.zoom,0x1c2133,ink.shadow,false)}
+        if i%3==0 {
+            la_brush(mut g,d,v,pacific_raise(top,v.zoom, -h),q,
+                0.22*v.zoom,0x1c2133,ink.shadow*3/4,false)
+        }
+        p=q
+    }
+}
+
+priv fn pacific_posts(mut g:[u32],d:[u16],v:LaView,ink:PacificPaint) {
+    let z=v.zoom
+    for i in 1u64..134 {
+        if i%3!=0 {continue}
+        let p=pacific_rail(v,i)
+        let h=PACIFIC_LINE[i].2.to_f64()*0.01
+        let foot=pacific_raise(p,z, -h)
+        let steel=twilight(ink.rail,ink.steel,135)
+        la_brush(mut g,d,v,foot,p,0.21*z,steel,ink.power,false)
+        if ink.fine>0 && h>6.0 {
+            let lean=if i%2==0 {1.0f64} else { -1.0}
+            let out=MapPin{x:foot.x+z*lean*h*0.061,y:foot.y}
+            la_brush(mut g,d,v,out,pacific_raise(p,z, -0.8),0.126*z,steel,ink.fine,false)
+            la_brush(mut g,d,v,pacific_mix(foot,p,0.4),pacific_mix(out,p,0.4),0.086*z,ink.steel,ink.fine,false)
+        }
+    }
+}
+
+priv fn pacific_span(mut g:[u32],d:[u16],v:LaView,ink:PacificPaint,r:PacificRides,
+        trip:f64,begin:u64,end:u64) {
+    let z=v.zoom
+    let a=pacific_rail(v,begin)
+    let dark=twilight(ink.steel,ink.rail,139)
+    for i in begin..end {
+        let b=pacific_rail(v,i+1)
+        la_brush(mut g,d,v,pacific_raise(a,z, -0.33),pacific_raise(b,z, -0.33),
+            z*0.45,dark,ink.power,false)
+        la_brush(mut g,d,v,a,b,z*0.28,ink.rail,ink.power,false)
+        if ink.fine>0 {
+            let u=PACIFIC_LINE[i]
+            let w=PACIFIC_LINE[i+1]
+            let de=w.0.to_f64()-u.0.to_f64()
+            let dn=w.1.to_f64()-u.1.to_f64()
+            let width=z*0.62/std.f64.sqrt(de*de+dn*dn)
+            let x=( -0.277079*dn-0.267761*de)*width
+            let y=(0.186376*dn-0.195327*de)*width
+            let top=MapPin{x:a.x+x,y:a.y+y}
+            let low=MapPin{x:a.x-x,y:a.y-y}
+            la_brush(mut g,d,v,top,low,z*0.11,dark,ink.fine,false)
+            la_brush(mut g,d,v,top,MapPin{x:b.x+x,y:b.y+y},z*0.11,ink.rail,ink.fine,false)
+            la_brush(mut g,d,v,low,MapPin{x:b.x-x,y:b.y-y},z*0.11,ink.rail,ink.fine,false)
+            if r.lamps>0 && i%3==0 {
+                la_oval(mut g,d,top,0.10*z,0.09*z,0xffdb98,r.lamps*ink.fine/256)
+            }
+        }
+        a=b
+    }
+    if trip<0.0 {return}
+    // Four cars. Sample both axles separately so the rear can be
+    // on the other side of a crest from the nose. The station is covered.
+    for car in 0i32..4 {
+        let mid=trip-150.0-305.0*(3-car).to_f64()
+        if mid<PACIFIC_LINE[begin].3.to_f64() || mid>=PACIFIC_LINE[end].3.to_f64() {continue}
+        let rear=pacific_raise(pacific_car(v,mid-118.0),z,0.66)
+        let front=pacific_raise(pacific_car(v,mid+118.0),z,0.66)
+        let gold=twilight(ink.rail,0xf7cb6d,102)
+        la_brush(mut g,d,v,rear,front,z*0.85,0x392e38,ink.power,false)
+        la_brush(mut g,d,v,rear,front,z*0.66,gold,ink.power,false)
+        if ink.fine==0 {continue}
+        for f in [0.15f64,0.50,0.85] {
+            let seat=pacific_raise(pacific_mix(rear,front,f),z,0.54)
+            la_oval(mut g,d,seat,0.255*z,0.16*z,ink.steel,ink.fine)
+        }
+        if car==3 {la_oval(mut g,d,front,0.20*z,0.17*z,0xffdfa4,ink.fine)}
+    }
+}
