@@ -24,7 +24,7 @@ GFS estimates cover outside the observed area. The ASCII cloud
 texture is simulated. A white cloud alone cannot tell you if it
 was raining on the road.
 
-[Download Earth with all 96 cloud comparisons](https://github.com/xberenguer/mini-world-blood/releases/download/weather-earth-history-20261229/Earth.html). Select February 5, 2024 at 21:45 UTC, then 21:56 UTC. The forecast hour stays fixed while the GOES view changes. The first scan was published after the selected instant, so the viewer labels it as a replay. The second was already available. Check the source readout for the scan and posting times.
+[Download Earth with all 96 cloud comparisons](https://github.com/xberenguer/mini-world-blood/releases/download/earth-mojave-200-20261230/Earth.html). Select February 5, 2024 at 21:45 UTC, then 21:56 UTC. The forecast hour stays fixed while the GOES view changes. The first scan was published after the selected instant, so the viewer labels it as a replay. The second was already available. Check the source readout for the scan and posting times.
 
 The eight named skies come first. The other 88 instants are grouped by UTC date. The 96 [regional captures](WEATHER.md) span 57 GFS hours and 95 distinct satellite scans. In 60 cases the satellite product had been published by the scene time. In 36 it arrived 1–83 seconds later. These are historical reconstructions. They never qualify as current observations for a live request.
 
