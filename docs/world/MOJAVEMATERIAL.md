@@ -6,7 +6,7 @@ Charleston Peak, changes in vegetation and rock colour follow both sides
 of the shaded ridges. These places share one continuous 50 m grid across
 the full 384 × 320 km [regional survey](MOJAVEPACK.md).
 
-[Regional viewer](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-material-20261230/Regional.html) · [Optional 50 m layer](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-material-20261230/mojave-material.zip) · [Small file picker](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-material-20261230/Choose.html) · [Checksums](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-material-20261230/SHA256SUMS)
+[Regional viewer](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-slopes-20261230/Regional.html) · [Optional 50 m layer](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-material-20261230/mojave-material.zip) · [Small file picker](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-slopes-20261230/Choose.html) · [Checksums](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-material-20261230/SHA256SUMS)
 
 ## What the extra measurements reveal
 
@@ -302,7 +302,12 @@ bash tools/gallery.sh check
 
 ## Prepare the separate offline release
 
-The release tag is `mojave-material-20261230`. Keep the regional base,
+The current viewer tag is `mojave-slopes-20261230`. Its SHA-256 is
+`6fdd5777ba28df5435fda87f5a7fcf1dd33894e0fbd8fbe2332dc2b88e178022`
+for Regional.html and
+`2581bd738bc44eb610efa33274d9bc11e40398933264c4661a0698f4456ce290`
+for Choose.html. The MJM1 measurements are unchanged and remain at
+`mojave-material-20261230` with the same digest. Keep the regional base,
 MJM1 and historical weather independently downloadable. This leaves the
 hosted city and Earth pages unchanged. Use a fresh output directory
 outside Git. Set `maps` to a directory containing the three base survey
