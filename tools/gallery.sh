@@ -8,6 +8,7 @@ mode=${1:-check}
 ff=${FFMPEG:-ffmpeg}
 regional_only=0
 fremont_only=0
+home_noon_only=0
 la_only=0
 la_ground=0
 atlas_only=0
@@ -142,6 +143,10 @@ if [[ $mode == render && $# == 4 && $2 == --la ]]; then
     la_only=1
     set -- render "$3" "$4"
 fi
+if [[ $mode == render && $# == 4 && $2 == --home-noon ]]; then
+    home_noon_only=1
+    set -- render "$3" "$4"
+fi
 if [[ $mode == render && $# == 4 && $2 == --fremont ]]; then
     fremont_only=1
     set -- render "$3" "$4"
@@ -161,7 +166,7 @@ elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check [--atlas|--mojave|--eclipse|--earth-detail|--barcelona|--devore] | tools/gallery.sh render --fremont MAPS NEW_DIRECTORY | tools/gallery.sh render --atlas-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --barcelona MAPS NEW_DIRECTORY | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-middle BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-ground|--atlas|--vegas-primary|--vegas-primary-compare|--eclipse|--earth-detail|--drive|--devore|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check [--atlas|--mojave|--eclipse|--earth-detail|--barcelona|--devore] | tools/gallery.sh render --fremont MAPS NEW_DIRECTORY | tools/gallery.sh render --atlas-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --barcelona MAPS NEW_DIRECTORY | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-middle BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--home-noon|--la|--la-ground|--atlas|--vegas-primary|--vegas-primary-compare|--eclipse|--earth-detail|--drive|--devore|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -643,7 +648,7 @@ encode() {
         -c:v libwebp -lossless 1 -pix_fmt bgra "$out/$name.webp"
     verify "$out/$name.webp" "$width" "$height" 1
     if (( frames > 1 )); then
-        if [[ $name == strip-day ]]; then
+        if [[ $name == strip-day || $name == home-noon ]]; then
             # Two passes avoid buffering the whole native-size movie in
             # the palette filter. No resizing or added transition frames.
             "$ff" -nostdin -loglevel error -xerror -y -framerate "$fps" -i frame-%d.ppm \
@@ -765,6 +770,7 @@ downtown 1798437611652 -1540 -3212 106 48 238 100 1 100 10 0
 fremont 1798437611652 -1540 -3212 191 93 138 58 66 100 10 0
 gameday 1798405500000 1360 1060 98 115 245 103 1 100 10 0
 high-roller 1798437724000 0 0 292 76 92 39 68 100 10 0
+home-noon 1798401600000 0 0 0 1 512 236 30 100 10 0
 i15-late 1798541048000 504 832 196 94 120 50 160 125 8 32
 i15-rush 1798594360000 504 832 196 94 120 50 160 125 8 114
 landing 1798402811600 2682 1533 211 97 92 39 80 135 12 40
@@ -785,6 +791,10 @@ SHOTS
     # site comparisons. Keep all crop coordinates in one manifest.
     if (( fremont_only )); then : > shots; fi
     grep '^fremont-public-' "$root/tools/site-shots.txt" >> shots
+fi
+if (( home_noon_only )); then
+    grep "^home-noon " shots > hero-shot
+    mv hero-shot shots
 fi
 # A final field identifies LA and drive zoom in thousandths or the
 # Mojave sampling pitch in metres. The regular Vegas archive command

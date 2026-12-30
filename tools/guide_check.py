@@ -163,6 +163,7 @@ class Guide(HTMLParser):
     def __init__(self, path, shots, district=None):
         super().__init__()
         self.local = district or {}
+        self.docs = os.path.relpath(ROOT / "docs", path.parent)
         self.local_used = set()
         self.archive = Path(os.path.relpath(ROOT / "docs" / "gallery", path.parent)).as_posix() + "/"
         self.page = path.name
@@ -203,9 +204,12 @@ class Guide(HTMLParser):
                 require(path.is_file() and path.parent == ROOT / "docs" / "gallery",
                         f"{at} missing archive file")
                 require(args.get("alt", "").strip(), f"{at} missing alt text")
-                if path.stem.startswith(("la-", "drive-", "weather-", "eclipse-", "bcn-", "devore-")):
+                if path.stem.startswith(("la-", "drive-", "weather-", "eclipse-", "bcn-", "devore-", "home-noon")):
                     require(path.stem in self.local, f"{at} unknown local capture")
                     replay, count = self.local[path.stem]
+                    # A local camera row may be linked from README or docs/.
+                    if path.stem.startswith("bcn-"):
+                        replay = (Path(self.docs) / replay).as_posix()
                     require(self.link == replay, f"{at} mismatched local replay")
                     require(path.suffix == (".gif" if count > 1 else ".webp"),
                             f"{at} mismatched local capture type")
@@ -274,6 +278,7 @@ def main():
         name = row[0]
         require(name in ("devore-before", "devore-after") and name not in district, name)
         district[name] = (f"../gallery/{name}.gif", int(row[8]))
+    district["home-noon"] = (SITE + "?map=survey#view=1798401600000,0,0", 30)
     district_used = set()
     guides = sorted((ROOT / "docs").glob("*.md"))
     guides += sorted(p for p in (ROOT / "docs/la").glob("*.md") if p.name != "SOURCES.md")
