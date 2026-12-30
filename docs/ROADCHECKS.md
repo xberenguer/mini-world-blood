@@ -300,6 +300,11 @@ These are modeled crossings near the midpoint of section 25. Linked cars use boo
 
 **Shared stops.** Five VFO1 groups have four single-stream approaches at the same mapped point and the same first STOP control. The [reservation table](../src/rimstop.blood) uses stopped arrival order, deterministic ties and a modeled 4.5-second release separation. Match every approach and compare rolling and cold queues across hour and daylight-saving boundaries. At pan `16213 -3199`, time `1798771075717`, paths 355 and 31447 must stay separated at fields 128 and 256. Keep the other 28 candidate groupings separate until earlier controls, multiple lanes and clearance paths are verified.
 
+**Greenwood Springs.** In both [East Desert Inn lanes](REGIONALTRAFFIC.md#east-desert-inn-road-at-hollywood-boulevard),
+check the ticket on both sides of the imported route end, at the stop
+and on rewind. Compare normal scale to at least two wider views.
+A separate turn drawing must preserve the incoming timing and paint.
+
 ## Turns, signs and crossings
 
 Each figure counts directional approaches. A gate means a vehicle will encounter a control. The same physical intersection can have many gates. The replay checks the route time, phase axis and approach speed for every active record, including those downstream of a revised speed.
