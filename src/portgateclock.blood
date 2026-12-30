@@ -1,0 +1,116 @@
+namespace projector
+
+// Pier 400 publishes three shifts against the date on which first
+// shift starts. The late half of second and all of third run on the
+// following civil day. Always use Los Angeles time, including DST.
+const PORTGATE_DAY:i64=86400000
+const PORTGATE_KEY:u64=66
+const PORTGATE_IN:i64=1200000
+const PORTGATE_OUT:i64=1140000
+
+// Low three bits represent the shifts, bit 3 extends third to 08:00.
+// The dated table covers the operator's week 52 and 53 notices only.
+priv fn portgate_flags(day:i32)->i32 {
+    if day>=20808 && day<=20821 {
+        let published=[7i32,7,7,1,0,3,7,15,15,15,1,0,3,15]
+        return published[(day-20808).to_u64()]
+    }
+    // Offline illustration beyond the retained table. Keep the major
+    // tariff closures, reduced holiday eves and limited weekend shifts.
+    let year=vegas_year(day)
+    let jan=vegas_january(year)
+    let next=vegas_january(year+1)
+    let weekday=(day+4)%7
+    let july=next-184
+    let sep=next-122
+    if day==jan || day==july+4 || day==next-7 ||
+            (weekday==1 && day>=sep && day<sep+7) {return 0}
+    if weekday==1 && (day==jan+1 || day==july+5 || day==next-6) {return 0}
+    if weekday==0 {return 0}
+    if day==next-8 || day==next-1 || weekday==6 {1} else {3}
+}
+
+@derive(Copy)
+struct PortGateClock {
+    day:i32,minute:i32,shift:i32,admit:bool,dated:bool
+}
+
+priv fn portgate_clock(ms:i64)->PortGateClock {
+    let civil=la_date(ms)
+    let minute=civil.hour*60+civil.minute
+    let day=((ms+civil.offset.to_i64()*60000)/PORTGATE_DAY).to_i32()-(if minute<480 {1i32} else {0})
+    let flags=portgate_flags(day)
+    let last=if (flags&8)!=0 {480i32} else {450}
+    let first=minute>=480 && minute<990 && (flags&1)!=0
+    let second=(minute>=1020 || minute<150) && (flags&2)!=0
+    let third=minute>=180 && minute<last && (flags&4)!=0
+    let shift=if first {1i32} else if second {2} else if third {3} else {0}
+    let admit=shift>0 && !(first && (flags&2)==0 && minute>=870)
+    PortGateClock{day:day,minute:minute,shift:shift,admit:admit,dated:day>=20808 && day<=20821}
+}
+
+fn portgate_open(ms:i64)->bool {
+    ms>=1577836800000 && ms<4102444800000 && portgate_clock(ms).admit
+}
+
+// Selected appointments are in the first shift. Convert using local
+// midday's offset so the wall-clock slot survives both clock changes.
+priv fn portgate_day_origin(day:i32)->i64 {
+    let jan=vegas_january(vegas_year(day))
+    let next=vegas_january(vegas_year(day)+1)
+    let spring=vegas_sunday(jan+59+(next-jan-365))+7
+    let fall=vegas_sunday(next-61)
+    day.to_i64()*PORTGATE_DAY+(if day>=spring && day<fall {25200000i64} else {28800000})
+}
+
+// The job's landside instant is the chassis handoff in the exchange
+// bay. Modeled gate-to-gate duration follows the 39 min published
+// 2025 average. Trucks share the gate clock, never a real appointment.
+fn portgate_job(day:i32,exporting:bool)->PortJob {
+    if day<18262 || day>47481 || (portgate_flags(day)&1)==0 {return PortJob{}}
+    let slot=(if exporting {24i64} else {18})+(auto_seed(day.to_i64(),34781)%3).to_i64()
+    let at=portgate_day_origin(day)+slot*1800000+PORTGATE_IN
+    // Outbound tractors use the junction passed by the 73 rail
+    // tractor. Allow the rail crossing to clear and take the next slot.
+    let rail=portjob_rail(at-240000,73,1,[])
+    if rail.active && rail.landside<at+1140000 {at+=1800000}
+    let goal=at+(if exporting {PORTGATE_DAY} else { -PORTGATE_DAY})
+    let lead=if exporting {PORTJOB_CYCLE-360000} else {360000}
+    let aim=goal-lead
+    let start=aim+(PORTJOB_CYCLE-portyard_phase(aim,PORTGATE_KEY)%PORTJOB_CYCLE)%PORTJOB_CYCLE
+    if start<1577836800000 || start>=4102444800000 {return PortJob{}}
+    let index=portyard_phase(start,PORTGATE_KEY)/PORTJOB_CYCLE
+    PortJob{active:true,key:PORTGATE_KEY,rail:false,start:start,placed:start+lead,
+        landside:at,exporting:exporting,cargo:auto_seed(index,PORTGATE_KEY.to_i32()),
+        block:31,row:0,col:73,pocket:day%3}
+}
+
+fn portgate_land(start:i64,key:u64,ships:[PortBerth])->PortJob {
+    if key!=PORTGATE_KEY || start<1577836800000 || start>=4102444800000 {return PortJob{}}
+    let day=(start/PORTGATE_DAY).to_i32()
+    for exporting in [false,true] {
+        let job=portgate_job(day+(if exporting { -1i32} else {1}),exporting)
+        if !job.active || job.start!=start {continue}
+        let q=portyard_axis(portyard_quays(),30)
+        let slots=portyard_slots()
+        if portyard_match(q,slots[key].to_f64(),ships,start)<0.0 {return job}
+    }
+    PortJob{}
+}
+
+// A previous vessel can have left before its box is picked up. The
+// caller controls the public-model gate via portjob_public.
+fn portjob_gate(ms:i64,key:u64,step:i64,ships:[PortBerth])->PortJob {
+    if key!=PORTGATE_KEY || ms<1577836800000 || ms>=4102444800000 ||
+            (step!=0 && step!=1) {return PortJob{}}
+    let _=ships.len()
+    let day=(ms/PORTGATE_DAY).to_i32()
+    let dir=if step==1 {1i32} else { -1}
+    for i in 0i32..7 {
+        for b in [false,true] {
+            let job=portgate_job(day+dir*i,b!=(step==0))
+            if job.active && (job.landside>ms)==(step==1) {return job}
+        }
+    }
+    PortJob{}
+}
