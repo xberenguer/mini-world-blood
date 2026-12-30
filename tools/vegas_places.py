@@ -132,7 +132,8 @@ CHOICES = STOPS + REPLAYS + (LAX_TAKEOFF,)
 
 SEARCH_ALIASES = {
     LAX_TAKEOFF[0]: "runway departure take off",
-    34: "downtown casino plaza golden gate",
+    15: "gold spike goldspike",
+    34: "downtown casino plaza golden gate california hotel",
     35: "redrock casino",
     36: "goldcoast casino",
     37: "new orleans casino",

@@ -183,13 +183,47 @@ Compare pan `-1540 -3212` at fields 128, 129, 232, 255, 256 and 360.
 Repeat during the Plaza countdown, after sunset and after a return from
 a different destination.
 
+## California Hotel west wall
+
+Both towers were present. The [operator exterior](https://thecal.boydgaming.com/explore/directions)
+shows a pale upper wall on the North Main side. The
+[west footprint](https://www.openstreetmap.org/way/1459535526) and
+2022 Clark County [USGS returns](https://s3-us-west-2.amazonaws.com/usgs-lidar-public/NV_ClarkCo_2_B22/ept.json)
+agree at all four corners of the 29 selected wall samples. The
+[daylight finish](../src/calwest.blood) uses one eighth of the difference
+to the pale tower material. This is a color estimate. Keep the two existing
+wall tones distinct, preserve the night exposure and leave the Sky Walk
+and roofs untouched. Compare the upper left of the Circa view at noon
+and again after dark.
+
+## Gold Spike and Oasis
+
+The [operator](https://oasisatgoldspike.com/contact/) identifies the tower
+over the bar. [Travel Nevada](https://travelnevada.com/hotels/unique-stays/oasis-at-gold-spike/)
+distinguishes the tower from the Oasis rooms beside the pool. In the
+[Gold Spike footprint](https://www.openstreetmap.org/way/204714499),
+the old height was about 5.5 m. Two survey strips support 19.62 to
+19.90 m at 51 ground cells. Raise the 29 fully supported projected
+[roof samples](../src/spikeface.blood) by four rows. Reuse their existing
+materials with ambient light at night. The [shadow](../src/spikesun.blood)
+uses six complete ground tiles and the same receiver heights across zooms.
+The cover check screens 86 additional quarter samples from view while
+the trip continues on the street. Keep the portico, alley, Oasis and
+lower frontage intact. The survey does not resolve facade decoration.
+
+Check the upper right of the Downtown camera at `-1540 -3212` with
+fields 128, 129, 232, 255, 256 and 320. Rewind to 1798488000000 and
+1798520412000. Check the neighboring blocks and streetlight survey
+at the same times.
+
 ## Places shortcuts
 
 Choose **Downtown & Fremont Street** to return from the full valley
 to the normal street view. On Linux, type `downtown` or `fremont`.
 The complete `Downtown Los Angeles` name still brings up LA. The
 `plaza` and `golden gate` searches use the Circa view across West
-Fremont. Use `red rock` for the resort or select a named canyon stop
+Fremont. Search `California Hotel` for this view or `Gold Spike` for the
+Downtown view. Use `red rock` for the resort or select a named canyon stop
 from the same list. The full desert and town names still work.
 
 ## Other downtown checks

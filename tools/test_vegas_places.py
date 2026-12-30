@@ -136,6 +136,12 @@ class Destinations(unittest.TestCase):
             self.assertEqual(js.count(f"[{code}, '{label}', {layer}]"), 1)
         self.assertEqual([r[0] for r in places.matches("red rock")], [35, 41, 42, 43, 44])
 
+    def test_small_fremont_landmarks_find_the_nearest_existing_view(self):
+        for name, key in (("California Hotel", 34), ("Gold Spike", 15), ("GoldSpike", 15)):
+            self.assertEqual(places.matches(name)[0][0], key)
+        self.assertEqual(places.matches("gold coast")[0][0], 36)
+        self.assertEqual(places.matches("golden gate")[0][0], 34)
+
     def test_resort_shortcuts(self):
         for query, key in (("Circa downtown", 34), ("RedRock", 35), ("red rock casino", 35),
                            ("goldcoast", 36), ("new orleans", 37), ("4 queens", 38),
