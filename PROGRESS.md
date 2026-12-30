@@ -6,6 +6,34 @@
 
 ## 30 December 2026
 
+### Earth · Cloud cover and shade during a pan
+
+[Repeat the February 2024 storm test](docs/world/EARTHCLOUDS.md#reusing-the-four-measured-columns).
+The renderer now remembers up to four weather samples inside one
+frame. Each ray still uses its own sun projection. Changing a cell or
+ending the frame invalidates the relevant readings.
+
+At 112 km the native process retired 10.4% fewer instructions. In
+the browser, the median full pan fell from 702 to 613 ms. The 136
+paired source frames, 21 native pictures and 138 worker pictures
+retained the same bytes. All 34 Earth guards passed on Mac and Linux.
+Next, continue profiling full storm frames separately from clear sky
+and keep the dated archive, invalid-data and survey-edge checks.
+
+### Earth · Spend less time drawing hidden ground
+
+[Compare identical cameras](docs/world/EARTHMOJAVE.md#work-skipped-beneath-the-visible-layer)
+at the Strip, Mount Baldy and over the February 2024 storm. The renderer
+skips fully obscured terrain, shares one projection with local weather
+and checks satellite coverage before sampling the global cloud model.
+
+All 113 Mac PPM frames and 138 browser worker frames retained the same
+bytes. The 200 m worker’s median full pan fell from 318 to 221 ms above
+the Strip and from 245 to 156 ms over Mount Baldy. A storm still took
+702 ms. Native storm results varied under concurrent load and the warm
+storm run was slower. Compare paired samples in the same process next.
+These figures measure requested redraws, excluding display presentation.
+
 ### Las Vegas · Car lights at 6 km
 
 [Compare the same primary road at night](docs/PRIMARYLIGHTS.md). A
