@@ -1,0 +1,185 @@
+namespace projector
+
+// The two sets of four bell towers have different feet, heights and
+// numbers of ribs. The belfry openings and short tilted stone louvers
+// are interpolated on each taper, not mapped into a screen rectangle.
+const SAG_BELLS:[(f64,f64,f64);8]=[
+    ( -14.6,34.3,98.5),( -7.1,33.8,107.0),(8.3,33.9,107.0),(15.6,34.2,98.5),
+    ( -14.5, -36.7,107.0),( -7.3, -36.6,112.0),(6.8, -36.1,112.0),(14.0, -36.1,107.0)]
+const SAG_MARY:f64= -23.4
+const SAG_LINES:i32=1
+const SAG_LANTERN:i32=2
+const SAG_CROWN:i32=3
+const SAG_GLASS:i32=4
+
+priv fn sag_vents(mut g:[u32],mut d:[u16],s:SagSite,
+        a:SagPoint,b:SagPoint,c:SagPoint,f:SagPoint,kind:i32,col:u32,w:i32,detail:u32) {
+    let i=sag_between(a,b,0.20)
+    let j=sag_between(a,b,0.80)
+    let k=sag_between(f,c,0.80)
+    let m=sag_between(f,c,0.20)
+    let aperture=sag_stone(s,if kind==SAG_LINES {0x392e2a} else {0x54646b}, -0.5,w/8)
+    let shade=twilight(aperture,col,detail)
+    if kind==SAG_LANTERN {
+        let h=sag_between(f,c,0.5)
+        let p=sag_between(i,m,0.6)
+        let q=sag_between(j,k,0.6)
+        let foot=sag_between(a,b,0.5)
+        sag_face(mut g,mut d,foot,q,h,p,shade)
+        if detail>128 {
+            let bright=twilight(sag_stone(s,0xadc4c4,0.5,w/3),shade,140*(detail-128)/128)
+            sag_face(mut g,mut d,foot,q,h,foot,bright)
+        }
+        return
+    }
+    sag_face(mut g,mut d,i,j,k,m,shade)
+    let count=std.num.max(1,((f.h-a.h)/1.45+0.5).to_i32())
+    let light=twilight(tint(col,7),shade,detail*lamp_fade((s.zoom*100.0).to_i32()-200,240).to_u32()/256)
+    if kind==SAG_LINES && s.zoom>2.0 {
+        for n in 0i32..count {
+            let y=n.to_f64()/count.to_f64()
+            let h=(n.to_f64()+0.28)/count.to_f64()
+            let off=0.13/count.to_f64()
+            sag_face(mut g,mut d,sag_between(i,m,y),sag_between(j,k,y+off),
+                sag_between(j,k,h+off),sag_between(i,m,h),light)
+        }
+    }
+}
+
+// A band of the spire between two horizontal sections. Each facet
+// responds independently to the sun and the opposing spotlights.
+fn sag_drum(mut g:[u32],mut d:[u16],s:SagSite,x:f64,y:f64,z:f64,h:f64,
+        r:f64,r1:f64,sides:i32,day:u32,w:i32,style:i32) {
+    if h<=z {return}
+    let low=sag_p(s,x,y,z)
+    let high=sag_p(s,x,y,h)
+    let margin=std.f64.max(r,r1)*s.zoom*0.4
+    if low.y< -margin || high.y>832.0+margin || low.x< -margin || low.x>1280.0+margin {return}
+    let step=std.f64.TAU/sides.to_f64()
+    let angle= -std.f64.PI-step*0.5
+    let dx=std.f64.cos(angle)
+    let dy=std.f64.sin(angle)
+    let turn=std.f64.cos(step)
+    let bend=std.f64.sin(step)
+    let texture=std.f64.clamp((margin*step-0.7)/3.0,0.0,1.0)
+    let detail=(256.0*texture).to_u32()
+    // Contiguous bands share an edge. Skip the interior horizontal
+    // fan completely to avoid repeatedly covering the same crown.
+    let continuous=(x==0.0 && y==0.0 && z>=85.0 && h<sag_top(s.date)) ||
+        (x==SAG_MARY && z>=75.0 && h<106.5) ||
+        (std.f64.abs(x)==11.25 && z>=60.0 && h<120.0)
+    let cap=r1>0.0 && style!=SAG_LINES && !continuous
+    let a=sag_p(s,x+r*dx,y+r*dy,z)
+    let f=sag_p(s,x+r1*dx,y+r1*dy,h)
+    for j in 0i32..sides {
+        let tx=dx*turn-dy*bend
+        let ty=dy*turn+dx*bend
+        let b=sag_p(s,x+r*tx,y+r*ty,z)
+        let c=sag_p(s,x+r1*tx,y+r1*ty,h)
+        // The upper closure also fills the shelf beneath a narrower band.
+        if cap {sag_face(mut g,mut d,f,c,high,high,sag_stone(s,day,s.up,w/3))}
+        let xx=0.5*(tx+dx)
+        let yy=0.5*(ty+dy)
+        let slope=(r-r1)/(h-z)
+        if yy<=slope+0.05 {
+            let beam=(tx+dx)*0.5*s.x+(ty+dy)*0.5*s.y+slope*s.up
+            let direct=beam/std.f64.sqrt(1.0+slope*slope)
+            let watts=std.num.max(0,w-(w.to_f64()*0.46*xx*xx).to_i32())
+            let shadow=sag_shade(s,x,y,x+xx*r,y+yy*r,0.5*(z+h))
+            let stone=day
+            if style==SAG_CROWN {
+                let glass=[0xa33b36u32,0xd2b253,0x788376,0xc17545,0x71859d,0xe3d6b7]
+                stone=glass[(j%6).to_u64()]
+            }
+            if style==SAG_GLASS && j%3==1 {stone=0x869aab}
+            let cut=(shadow*(12.0+34.0*std.f64.max(0.0,direct))).to_i32()
+            let col=sag_stone(s,tint(stone,(if j%2==0 {5i32} else { -5})-cut),direct,watts)
+            let vents=style==SAG_LINES || style==SAG_LANTERN
+            if vents && detail<256 {
+                let haze=if style==SAG_LINES {85u32} else {41}
+                col=twilight(sag_stone(s,0x51423d,0.0,w/5),col,haze*(256-detail)/256)
+            }
+            sag_face(mut g,mut d,a,b,c,f,col)
+            if vents && detail>0 {sag_vents(mut g,mut d,s,a,b,c,f,style,col,watts,detail)}
+        }
+        a=b;f=c;dx=tx;dy=ty
+    }
+}
+
+fn sag_apostles(mut g:[u32],mut d:[u16],s:SagSite) {
+    for i in 0u64..SAG_BELLS.len() {
+        let (x,y,tip)=SAG_BELLS[i]
+        let front=i>=4
+        let ribs=if front {14i32} else {12}
+        let radius=if front {3.88f64} else {3.50}
+        let day=if front {0xcbac89u32} else {0xb49779}
+        let w=s.flood
+        let crown=tip-14.0
+        if !front {sag_block(mut g,mut d,s,x-3.5,y-3.5,x+3.5,y+3.5,0.0,29.0,day,w/3)}
+        let below=if front {0.0f64} else {29.0}
+        let z0=if front {14.5f64} else {below}
+        if front {sag_drum(mut g,mut d,s,x,y,below,z0,radius,radius,ribs,day,w/4,0)}
+        sag_drum(mut g,mut d,s,x,y,z0,33.0,radius,radius,ribs,day,w/2,SAG_LINES)
+        let r=radius
+        let z=33.0
+        for j in 1i32..=8 {
+            let u=j.to_f64()/8.0
+            let h=33.0+u*(crown-33.0)
+            let r1=radius*std.f64.sqrt(1.0-0.82*u*u)
+            let power=w*(164-8*j)/256
+            sag_drum(mut g,mut d,s,x,y,z,h,r,r1,ribs,day,power,SAG_LINES)
+            r=r1;z=h
+        }
+        // Mosaics read as separate coloured cap facets only at local scales.
+        sag_drum(mut g,mut d,s,x,y,crown,tip-11.6,r,2.25,12,0xd5b081,w/2,0)
+        sag_drum(mut g,mut d,s,x,y,tip-11.6,tip-10.0,2.25,1.3,12,day,w/4,SAG_CROWN)
+        sag_drum(mut g,mut d,s,x,y,tip-10.0,tip-7.8,1.3,1.9,12,0xd4cca7,w/3,0)
+        sag_drum(mut g,mut d,s,x,y,tip-7.8,tip-3.5,1.9,0.69,12,day,w/2,SAG_CROWN)
+        sag_drum(mut g,mut d,s,x,y,tip-3.5,tip,0.52,0.27,8,0xe4d9af,w/2,0)
+        sag_block(mut g,mut d,s,x-1.0,y-0.32,x+1.0,y+0.32,tip-1.9,tip-1.24,0xe1ce9d,w/2)
+    }
+}
+
+// Trace the centre of a stone facet towards the sun. Above the nave
+// even a nearby spire can put the opposite row in shade. Ease at the
+// tangent instead of switching an entire facet on at one clock tick.
+priv fn sag_intercept(s:SagSite,x:f64,y:f64,z:f64,top:f64,r:f64)->f64 {
+    let dot=x*s.x+y*s.y
+    if dot<=0.0 || z>=top {return 0.0}
+    let norm=s.x*s.x+s.y*s.y
+    if norm<0.00001 {return 0.0}
+    let h=z+dot*s.up/norm
+    if h>=top {return 0.0}
+    let ratio=std.f64.max(0.0,(h-top*0.52)/(top*0.48))
+    let radius=r*(1.0-0.76*ratio*ratio)
+    let miss=x*s.y-y*s.x
+    let distance=miss*miss/norm
+    let limb=roof_curve(0.5+(radius*radius-distance)/(5.0*radius))
+    limb*roof_curve((top-h)/3.5)
+}
+
+priv fn sag_shade(s:SagSite,x:f64,y:f64,xp:f64,yp:f64,z:f64)->f64 {
+    if s.up<=0.0 || z<30.0 {return 0.0}
+    let shadow=0.0
+    if x!=0.0 || y!=0.0 {shadow=sag_intercept(s, -xp, -yp,z,sag_top(s.date),9.3)}
+    if x!=SAG_MARY {
+        let mary=if s.date>=20211129 {138.0f64} else if s.date>=20210401 {130.5} else {106.5}
+        shadow=std.f64.max(shadow,sag_intercept(s,SAG_MARY-xp, -0.2-yp,z,mary,8.8))
+    }
+    if z<135.0 {
+        for a in [ -11.25f64,11.25] {
+            for b in [ -11.25f64,11.25] {
+                if x==a && y==b {continue}
+                let top=if sag_wings(s.date,a) {135.0f64} else {120.0}
+                shadow=std.f64.max(shadow,sag_intercept(s,a-xp,b-yp,z,top,5.5))
+            }
+        }
+    }
+    if z<112.0 {
+        for (a,b,h) in SAG_BELLS {
+            if x==a && y==b {continue}
+            shadow=std.f64.max(shadow,sag_intercept(s,a-xp,b-yp,z,h,3.7))
+        }
+    }
+    shadow*roof_curve(s.up*6.0)
+}

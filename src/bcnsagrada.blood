@@ -1,0 +1,141 @@
+namespace projector
+
+// Basilica of the Sagrada Familia. Only the measured crossing and the
+// site axes are tied to the city. Distances below use the nave grid,
+// metres towards Glory (x) and towards the Nativity facade (y).
+const SAG_E:f64=363.80
+const SAG_N:f64=1842.44
+
+@derive(Copy)
+struct SagSite {
+    center:MapPin=MapPin{},east:MapPin=MapPin{},north:MapPin=MapPin{},rise:MapPin=MapPin{}
+    zoom:f64=1.0,sky:SkyBands=SkyBands{r:65536,g:65536,b:65536}
+    x:f64=0.0,y:f64=0.0,up:f64=0.0,date:i32=0
+    flood:i32=0,mary:i32=0,evangelists:i32=0,cross:i32=0
+}
+
+// City Council monumental lighting. Both facades, the star and the
+// tetramorphs share the local monthly timetable once commissioned.
+// The gentle change in exposure at either switch is a rendering choice.
+priv fn sag_window(t:VegasTime,ms:i64,open:i32,close:i32)->i32 {
+    let m=((t.hour*60+t.minute)*60+t.second)*1000+((ms%1000+1000)%1000).to_i32()
+    lamp_fade(std.num.min(m-open*60000,close*60000-m),5000)
+}
+
+fn sag_schedule(t:VegasTime,ms:i64)->i32 {
+    let begin=[1110i32,1140,1170,1260,1290,1320,1320,1290,1260,1200,1110,1080]
+    let end=[1320i32,1380,1380,1440,1440,1440,1440,1440,1440,1380,1320,1320]
+    let i=std.num.clamp(t.month-1,0,11).to_u64()
+    sag_window(t,ms,begin[i],end[i])
+}
+
+fn sag_site(v:LaView,l:BasinLight,t:VegasTime,ms:i64,cast:bool)->SagSite {
+    let p=la_xy(v,SAG_E,SAG_N,0.0)
+    let a=la_xy(v,SAG_E+0.714451,SAG_N-0.699684,0.0)
+    let b=la_xy(v,SAG_E+0.699684,SAG_N+0.714451,0.0)
+    let scale=l.strength.to_f64()/100000000.0
+    let date=t.year*10000+t.month*100+t.day
+    let flood=sag_schedule(t,ms)
+    let s=SagSite{center:p,east:MapPin{x:a.x-p.x,y:a.y-p.y},north:MapPin{x:b.x-p.x,y:b.y-p.y},
+        rise:if cast {MapPin{x:l.shift.x*v.zoom,y:l.shift.y*v.zoom}} else {MapPin{y: -0.2725*v.zoom}},
+        zoom:v.zoom,sky:l.sky,date:date,flood:flood,
+        x:scale*(0.699684*t.cast_north.to_f64()-0.714451*t.cast_east.to_f64()),
+        y: -scale*(0.699684*t.cast_east.to_f64()+0.714451*t.cast_north.to_f64()),
+        up:scale*t.sun_up.to_f64()}
+    if date>=20211208 && date<=20220109 {s.mary=sag_window(t,ms,1080,1320)}
+    if date>=20220224 {s.mary=flood}
+    if date>=20221216 && date<=20230108 {s.evangelists=sag_window(t,ms,1080,1320)}
+    if (date>=20231112 && date<=20240106) || date>=20240412 {s.evangelists=flood}
+    // The first lighting on 10 June was a special event. Use only
+    // reflected light for this cross on the regular evenings that follow.
+    if date==20260610 {
+        s.cross=sag_cross_switch(t,ms)
+    } else if date>20260610 {s.cross=flood*2/5}
+    s
+}
+
+// Checkpoints describe the standing masonry. The model holds the last
+// finished course between works reports, without constructing future
+// Glory towers or replaying the lifting of individual pieces.
+fn sag_top(date:i32)->f64 {
+    if date>=20260220 {return 172.5}
+    if date>=20260114 {return 167.6}
+    if date>=20251027 {return 162.91}
+    if date>=20241204 {return 142.5}
+    if date>=20240523 {return 139.5}
+    if date>=20231221 {return 135.0}
+    if date>=20220701 {return 125.87}
+    if date>=20220407 {return 121.5}
+    if date>=20181016 {return 85.0}
+    60.0
+}
+
+fn sag_camera(v:LaView)->bool {
+    v.zoom>0.0 && v.zoom<=48.0 && std.f64.abs(v.east)<20000.0 && std.f64.abs(v.north)<20000.0
+}
+
+fn sag_wings(date:i32,x:f64)->bool {
+    date>=20230928 || (date>=20221129 && x<0.0)
+}
+
+fn sag_visible(s:SagSite)->bool {
+    let half=24.0*s.zoom
+    let end=std.f64.max(sag_top(s.date),138.0)
+    let a=s.center
+    let x=s.rise.x*end
+    let y=s.rise.y*end
+    a.x+std.f64.max(x,0.0)>= -half && a.x+std.f64.min(x,0.0)<1280.0+half &&
+    a.y+std.f64.max(y,0.0)>= -half && a.y+std.f64.min(y,0.0)<832.0+half
+}
+
+fn bcn_sagrada_lights(t:VegasTime,ms:i64)->i32 {
+    let lamp=sag_schedule(t,ms)
+    if t.year==2026 && t.month==6 && t.day==10 {return lamp+sag_cross_switch(t,ms)*257}
+    if t.month==1 && ((t.year==2022 && t.day<=9) || (t.year==2023 && t.day<=8)) {
+        return lamp+sag_window(t,ms,1080,1320)*257
+    }
+    lamp
+}
+
+// One inaugural evening, distinct from ordinary monument lighting.
+// Roll the gain through the published half-hour event instead of
+// claiming to replay any of its lighting cues.
+priv fn sag_cross_switch(t:VegasTime,ms:i64)->i32 {
+    let m=((t.hour*60+t.minute)*60+t.second)*1000+((ms%1000+1000)%1000).to_i32()
+    std.num.min(lamp_fade(m-77400000,1800000),lamp_fade(86400000-m,5000))
+}
+
+fn bcn_sagrada(mut g:[u32],mut d:[u16],v:LaView,l:BasinLight,ms:i64,t:VegasTime) {
+    if d.len()!=1280*832 || g.len()!=d.len() || !sag_camera(v) {return}
+    let s=sag_site(v,l,t,ms,false)
+    if !sag_visible(s) {return}
+    sag_nave(mut g,mut d,s)
+    if s.date>=20181016 {
+        for x in [ -11.25f64,11.25] {
+            for y in [ -11.25f64,11.25] {
+                sag_bridge(mut g,mut d,s,x,y)
+            }
+        }
+    }
+    sag_christ(mut g,mut d,s)
+    sag_mary(mut g,mut d,s)
+    for x in [ -11.25f64,11.25] {
+        for y in [ -11.25f64,11.25] {sag_evangelist(mut g,mut d,s,x,y)}
+    }
+    sag_apostles(mut g,mut d,s)
+    if s.mary>0 {
+        let p=sag_p(s,SAG_MARY, -0.2,134.25)
+        let r=std.num.max(2,(3.1*s.zoom).to_i32())
+        let power=s.mary*std.num.min(100,(s.zoom*39.0).to_i32())/256
+        let px=p.x.to_i32()
+        let py=p.y.to_i32()
+        let rr=r*r
+        for y in std.num.max(0,py-r)..std.num.min(832,py+r+1) {
+            for x in std.num.max(0,px-r)..std.num.min(1280,px+r+1) {
+                let q=(x-px)*(x-px)+(y-py)*(y-py)
+                let i=(y*1280+x).to_u64()
+                if q<rr && d[i]<=1381 {g[i]=plus_light(g[i],0xe0ebff,(rr-q)*power/(rr+5*q))}
+            }
+        }
+    }
+}

@@ -1,0 +1,90 @@
+namespace projector
+
+// Projected quadrilaterals clipped on integer working samples. Carry
+// actual height across each row so an aisle may mask a belfry foot
+// and still let its upper stone show in front of the roofs behind it.
+@derive(Copy)
+struct SagPoint {x:f64=0.0,y:f64=0.0,h:f64=0.0}
+
+@inline
+fn sag_p(s:SagSite,x:f64,y:f64,z:f64)->SagPoint {
+    SagPoint{x:s.center.x+s.east.x*x+s.north.x*y+s.rise.x*z,
+        y:s.center.y+s.east.y*x+s.north.y*y+s.rise.y*z,h:z}
+}
+
+@inline
+fn sag_between(a:SagPoint,b:SagPoint,t:f64)->SagPoint {
+    SagPoint{x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,h:a.h+(b.h-a.h)*t}
+}
+
+@derive(Copy)
+struct SagCut {a:f64=1.0e12,b:f64= -1.0e12,za:f64=0.0,zb:f64=0.0}
+
+@inline(always)
+priv fn sag_edge(mut r:SagCut,a:SagPoint,b:SagPoint,y:f64) {
+    if (a.y>y)==(b.y>y) {return}
+    let t=(y-a.y)/(b.y-a.y)
+    let x=a.x+(b.x-a.x)*t
+    let h=a.h+(b.h-a.h)*t
+    if x<r.a {r.a=x;r.za=h}
+    if x>r.b {r.b=x;r.zb=h}
+}
+
+fn sag_face(mut g:[u32],mut d:[u16],a:SagPoint,b:SagPoint,c:SagPoint,f:SagPoint,ink:u32) {
+    let top=std.f64.min(std.f64.min(a.y,b.y),std.f64.min(c.y,f.y))
+    let end=std.f64.max(std.f64.max(a.y,b.y),std.f64.max(c.y,f.y))
+    if end<=0.0 || top>=832.0 {return}
+    if (a.x<0.0 && b.x<0.0 && c.x<0.0 && f.x<0.0) ||
+        (a.x>=1280.0 && b.x>=1280.0 && c.x>=1280.0 && f.x>=1280.0) {return}
+    let start=std.f64.ceil(std.f64.max(0.0,top)).to_i32()
+    let stop=std.f64.ceil(std.f64.min(832.0,end)).to_i32()
+    for y in start..stop {
+        let r=SagCut{}
+        let yy=y.to_f64()
+        sag_edge(mut r,a,b,yy)
+        sag_edge(mut r,b,c,yy)
+        sag_edge(mut r,c,f,yy)
+        sag_edge(mut r,f,a,yy)
+        if r.a>=r.b || r.b<=0.0 || r.a>=1280.0 {continue}
+        let x0=std.f64.ceil(std.f64.max(0.0,r.a)).to_i32()
+        let x1=std.f64.ceil(std.f64.min(1280.0,r.b)).to_i32()
+        if x0==x1 {continue}
+        let i=(1280*y+x0).to_u64()
+        let last=i+(x1-x0).to_u64()
+        if g.len()==1 {
+            for k in i..last {d[k]=65535}
+        } else {
+            let dh=(r.zb-r.za)*10.0/(r.b-r.a)
+            let z=1.5+10.0*r.za+(x0.to_f64()-r.a)*dh
+            for k in i..last {
+                let h=z.to_u16()
+                if d[k]<=h {d[k]=h;g[k]=ink}
+                z+=dh
+            }
+        }
+    }
+}
+
+// Directional warm sandstone, an unlit blue-grey floor and the lamps
+// are kept distinct. No changes are made to the final character grid.
+fn sag_stone(s:SagSite,day:u32,normal:f64,watts:i32)->u32 {
+    let shade=std.f64.clamp(normal, -1.0,1.0)
+    let bias=(38.0*shade-8.0).to_i32()
+    let ambient=twilight(day,0x0b0e19,19)
+    sun_pixel(tint(day,bias),plus_light(ambient,0xffddac,watts),s.sky)
+}
+
+fn sag_block(mut g:[u32],mut d:[u16],s:SagSite,
+        x0:f64,y0:f64,x1:f64,y1:f64,low:f64,high:f64,col:u32,w:i32) {
+    let a=sag_p(s,x0,y0,high)
+    let b=sag_p(s,x1,y0,high)
+    let c=sag_p(s,x1,y1,high)
+    let f=sag_p(s,x0,y1,high)
+    sag_face(mut g,mut d,a,b,c,f,sag_stone(s,tint(col,7),s.up,w/4))
+    sag_face(mut g,mut d,a,b,sag_p(s,x1,y0,low),sag_p(s,x0,y0,low),sag_stone(s,col, -s.y,w))
+    if s.north.x>=0.0 {
+        sag_face(mut g,mut d,b,c,sag_p(s,x1,y1,low),sag_p(s,x1,y0,low),sag_stone(s,col,s.x,w/4))
+    } else {
+        sag_face(mut g,mut d,a,f,sag_p(s,x0,y1,low),sag_p(s,x0,y0,low),sag_stone(s,col, -s.x,w/4))
+    }
+}
