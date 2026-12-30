@@ -6,9 +6,15 @@ namespace projector
 @derive(Copy)
 struct LaOrder {
     pose:LaView=LaView{},ms:i64= -1,wide:bool=false,air:RegionAir=RegionAir{},edition:u64=0
+    catalan:bool=false
     met:PortMet=PortMet{},gain:LaNightGain=LaNightGain{}
 }
 struct LaSheet {
+    // El Prat terminals have their own occlusion scale. Empty for LA.
+    airdepth:Vec<u16>=Vec.filled(0,0u16)
+    // Only settled Barcelona detail that straddles the survey boundary
+    // needs both unblended colours. Motion precedes the edge blend.
+    foreground:Vec<u32>=Vec.filled(0,0u32),backdrop:Vec<u32>=Vec.filled(0,0u32)
     job:LaOrder=LaOrder{}
     rgb:Vec<u32>=Vec.filled(0,0u32),z:Vec<u16>=Vec.filled(0,0u16)
 }
@@ -21,8 +27,14 @@ struct LaStream {
 
 fn la_worker(map:LaSurvey,orders:std.sync.Channel<LaOrder>,results:std.sync.Channel<LaSheet>) needs {std.sys.Fs} {
     let cache=LaDetail{}
+    let layers=BcnAtlas{}
     while true {
         let q=try {orders.recv()?} catch {std.sync.ChannelClosed=>return}
+        if q.catalan {
+            let image=bcn_page(mut layers,map.catalonia,map.world,q)
+            let _=results.try_send(move image)
+            continue
+        }
         let f=LaScene{base:Vec.filled(1280*832,0u32),depth:Vec.filled(1280*832,0u16),
             surface:Vec.filled(0,0u32),pixels:Vec.filled(0,0u32),keys:Vec.filled(0,0u64)}
         f.met=q.met
@@ -139,10 +151,14 @@ struct LaRect {
 }
 
 fn la_rect(q:LaOrder,v:LaView)->LaRect {
+    la_plane_rect(q,v,0.0)
+}
+
+fn la_plane_rect(q:LaOrder,v:LaView,height:f64)->LaRect {
     if q.ms<0 {return LaRect{}}
     let s=q.pose.zoom/v.zoom
     if s<0.22 || s>2.6 {return LaRect{}}
-    let a=la_xy(q.pose,v.east,v.north,0.0)
+    let a=la_xy(q.pose,v.east,v.north,height)
     let x=a.x-640.0*s
     let y=a.y-416.0*s
     LaRect{x:x,y:y,scale:s,
@@ -298,7 +314,7 @@ fn la_transfer(mut f:LaScene,p:LaSheet,r:LaRect,skip:LaRect,vw:LaView,soft:bool)
         let dest=y.to_u64()*1280
         let first=r.left
         let last=r.right
-        if vw.zoom<0.082 {
+        if !p.job.catalan && vw.zoom<0.082 {
             let (a,b)=la_span(vw,y)
             first=std.num.max(first,a)
             last=std.num.min(last,b)
@@ -378,7 +394,7 @@ fn la_stream(mut f:LaScene,mut s:LaStream,map:LaSurvey,orders:std.sync.Channel<L
     let change=dirty || f.stamp<0
     for _ in 0i32..4 {
         let .Ok(page)=results.try_recv() else {break}
-        if page.job.edition!=s.edition {continue}
+        if page.job.catalan || page.job.edition!=s.edition {continue}
         if page.job.wide {s.margin=move page} else {s.detail=move page}
         change=true
     }

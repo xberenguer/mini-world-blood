@@ -1,0 +1,411 @@
+namespace projector
+
+// Barcelona shares the two scenery lanes with LA. Jobs carry only a
+// view and time. Both workers read the same pinned surveys. Keep the
+// moving layers, aircraft and the one ASCII conversion on the display clock.
+fn bcn_page(mut layers:BcnAtlas,data:BcnAtlas,chart:[u8],job:LaOrder)->LaSheet {
+    let v=job.pose
+    let q=bcn_sphere(v,job.ms)
+    let stamp=q.ms/10000
+    let land=data.raw[bcn_ground_start(data.raw)..bcn_bus_start(data.raw)]
+    let city=bcn_intersects(v,data.raw.len())
+    let full=bcn_contains(v,data.raw.len())
+    let air=prat_frame(v,3070.0)
+    let z=bcn_datum(land,data.area,v.east,v.north)
+    let ink=LaSheet{job:job,rgb:Vec.filled(1280*832,0u32),z:Vec.filled(1280*832,0u16)}
+    if !full || v.zoom<0.95 {
+        if layers.stamp!=stamp {
+            if layers.inks.len()==0 {layers.inks=Vec.filled(BCR_WORDS,0u32)}
+            bcr_colors(mut layers.inks,data.area,stamp*10000)
+            layers.stamp=stamp
+        }
+    }
+    if layers.lamps.len()==0 {layers.lamps=bcn_lamps(data.raw)}
+    if !full {
+        if !bcn_sheet(q) {
+            let p=PlanetPose{lens:earth_lens(q),axes:planet_axes(q.alt),phase:mojave_phase(q.ms),air:roof_curve(q.alt/2200000.0)}
+            planet_sky_rows(mut ink.rgb,chart,[],p,planet_grid(q.alt),0)
+        }
+        if v.zoom<0.18 && q.alt<94000.0 && layers.baked!=stamp &&
+                bcn_edge(v.east,v.north)> -(2350.0/v.zoom+900.0) {
+            let sheet=bcn_survey()
+            bcn_workspace(mut layers.frame)
+            bcn_still(mut layers.frame,data.raw,sheet,stamp*10000,bcn_height(land,sheet.east,sheet.north),layers.inks,layers.lamps)
+            if layers.chip.len()==0 {layers.chip=Vec.filled(1280*832,0u32)}
+            copy_pixels(mut layers.chip,0,layers.frame.base,0,1280*832)
+            layers.baked=stamp
+        }
+        bcn_region_from(mut ink.rgb,layers,data,q,planet_axes(q.alt))
+        // Same underlay as bcn_air_prepare. BCN3 also paints the city
+        // side of the fade. Both passes use the same terminal heights.
+        if air {
+            let t=bcn_clock(stamp*10000,v)
+            if layers.frame.airdepth.len()==0 {layers.frame.airdepth=Vec.filled(1280*832,0u16)}
+            bcn_airport(mut ink.rgb,mut layers.frame.airdepth,v,basin_light(t,Conditions{}),z,t,q.ms)
+        }
+    }
+    if city {
+        bcn_workspace(mut layers.frame)
+        bcn_still(mut layers.frame,data.raw,v,q.ms,z,layers.inks,layers.lamps)
+        if full {copy_pixels(mut ink.rgb,0,layers.frame.base,0,1280*832)}
+        else {
+            bcn_combine(mut layers.frame.surface,ink.rgb,layers.frame.base,v,data.raw.len())
+            if !job.wide {
+                ink.backdrop=move ink.rgb
+                ink.rgb=move layers.frame.surface
+                ink.foreground=move layers.frame.base
+                layers.frame.surface=Vec.filled(1280*832,0u32)
+                layers.frame.base=Vec.filled(1280*832,0u32)
+            } else {
+                copy_pixels(mut ink.rgb,0,layers.frame.surface,0,1280*832)
+            }
+        }
+        let empty=move ink.z
+        ink.z=move layers.frame.depth
+        layers.frame.depth=move empty
+        layers.frame.stamp= -1
+    }
+    // An approach-only page has no terminal occluders. Never export
+    // old heights from an early return or from the small city chip.
+    if air && (!full || data.raw.len()==BCN3_BYTES) && prat_frame(bcn_lift(v,4.0-z),1930.0) &&
+            la_101_taper((v.zoom-0.018)/0.094)>0.001 {
+        ink.airdepth=move layers.frame.airdepth
+        layers.frame.airdepth=Vec.filled(0,0u16)
+    }
+    ink
+}
+
+fn bcn_rect(job:LaOrder,v:LaView,data:BcnAtlas,z:f64)->LaRect {
+    if !job.catalan || job.ms<0 {return LaRect{}}
+    let h=bcn_datum(data.raw[bcn_ground_start(data.raw)..bcn_bus_start(data.raw)],data.area,job.pose.east,job.pose.north)
+    // The eye follows the ground height. At each scale project that
+    // difference along the same vertical as roofs and streets.
+    la_plane_rect(job,v,z-h)
+}
+
+fn bcn_same(q:LaOrder,v:LaView,ms:i64,exact:bool)->bool {
+    if !q.catalan || q.ms<0 || ms/10000!=q.ms/10000 {return false}
+    if q.ms!=ms && bcn_close(v) && bcn_sagrada_lights(bcn_clock(q.ms,q.pose),q.ms)!=bcn_sagrada_lights(bcn_clock(ms,v),ms) {return false}
+    if exact {return q.pose.east==v.east && q.pose.north==v.north && q.pose.zoom==v.zoom}
+    if std.f64.abs(q.pose.zoom/v.zoom-1.0)>0.055 {return false}
+    let pos=la_xy(q.pose,v.east,v.north,0.0)
+    std.f64.abs(pos.x-640.0)<95.0 && std.f64.abs(pos.y-416.0)<58.0
+}
+
+fn bcn_request(mut s:LaStream,orders:std.sync.Channel<LaOrder>,edges:std.sync.Channel<LaOrder>,
+        parallel:bool,v:LaView,ms:i64,wall:i64) {
+    let changed=v.zoom!=s.prev.zoom || v.east!=s.prev.east || v.north!=s.prev.north
+    let dt=wall-s.tick
+    if changed || s.still<0 {s.still=wall}
+    let moving=wall-s.still<50
+    let next=if changed {la_ahead(v,s.prev,dt,false)} else {v}
+    let target=LaOrder{catalan:true,pose:next,ms:ms}
+    if !bcn_same(s.detail.job,next,ms,!moving) &&
+            (!bcn_same(s.pending,next,ms,!moving) || wall-s.last>=750) {
+        if la_post(orders,target) {s.pending=target;s.last=wall}
+    }
+    if parallel && v.zoom>0.04 {
+        let edge=if changed {la_ahead(v,s.prev,dt,true)} else {v}
+        edge.zoom=if v.zoom>=0.18 {std.f64.max(0.125,v.zoom*0.625)} else {v.zoom*0.625}
+        if !bcn_same(s.margin.job,edge,ms,false) &&
+                (!bcn_same(s.guard,edge,ms,false) || wall-s.queued>=750) {
+            let q=LaOrder{catalan:true,pose:edge,ms:ms,wide:true}
+            if la_post(edges,q) {s.guard=q;s.queued=wall}
+        }
+    }
+    s.prev=v
+    s.tick=wall
+}
+
+// The display never waits for an edge. If one outruns both cached
+// surfaces, interpolate the same land cover on the current Earth rays
+// until the precise city and regional views arrive. No stale screen
+// corners or world-space motion is copied into this layer.
+fn bcn_preview_line(mut line:[u32],base:[u32],data:BcnAtlas,colors:[u32],q:EarthView,v:LaView,
+        lens:EarthLens,axes:PlanetAxes,scale:BcrScale,y:i32,z:f64) {
+    let warp=roof_curve((q.alt-PLANET_LEVEL)/150000.0)
+    let field=roof_curve((600000.0-q.alt)/355000.0)
+    let relief=roof_curve((152000.0-q.alt)/65000.0)
+    let delta=la_ground_axes(LaView{},0.0,-0.2725)
+    let prev=0u32
+    let row=1280*std.num.min(y,831)
+    for k in 0i32..321 {
+        let x=k*4
+        let p=bcr_ray(lens,axes,v,warp,x,y)
+        let h=relief*(bcr_z(data.area,p.x,p.y)-z)
+        let e=p.x+h*delta.x
+        let n=p.y+h*delta.y
+        let edge=bcr_edge(e,n)
+        let c=base[(row+std.num.min(x,1279)).to_u64()]
+        if edge>0.0 {
+            let ink=bcr_sample(colors,scale,e,n)
+            c=if edge>=13000.0 && field==1.0 {ink} else {earth_tint(c,ink,field*roof_curve(edge/13000.0))}
+        }
+        if k>0 {
+            let i=(x-4).to_u64()
+            line[i]=prev
+            line[i+1]=twilight(c,prev,64)
+            line[i+2]=twilight(c,prev,128)
+            line[i+3]=twilight(c,prev,192)
+        }
+        prev=c
+    }
+}
+
+fn bcn_preview(mut f:LaScene,mut layers:BcnAtlas,data:BcnAtlas,chart:[u8],q:EarthView,v:LaView,z:f64)
+        needs {std.tasks.Tasks} {
+    if !bcn_sheet(q) {planet_sky(mut f.base,chart,[],q)}
+    let stamp=q.ms/10000
+    if layers.stamp!=stamp {
+        if layers.inks.len()==0 {layers.inks=Vec.filled(BCR_WORDS,0u32)}
+        bcr_colors(mut layers.inks,data.area,stamp*10000)
+        layers.stamp=stamp
+    }
+    let lens=earth_lens(q)
+    let scale=bcr_scale(q)
+    let axes=planet_axes(q.alt)
+    let top=[0u32;1280]
+    let bottom=[0u32;1280]
+    bcn_preview_line(mut top,f.base,data,layers.inks,q,v,lens,axes,scale,0,z)
+    for row in 0i32..208 {
+        let y=4*row
+        bcn_preview_line(mut bottom,f.base,data,layers.inks,q,v,lens,axes,scale,y+4,z)
+        for group in 0u64..320 {
+            let i=group*4
+            let a=std.simd.u32x4.load_slice(top,i)
+            let b=std.simd.u32x4.load_slice(bottom,i)
+            let start=y.to_u64()*1280+i
+            std.simd.u32x4.store_slice(a,mut f.base,start)
+            std.simd.u32x4.store_slice(la_four(b,a,64),mut f.base,start+1280)
+            std.simd.u32x4.store_slice(la_four(b,a,128),mut f.base,start+2560)
+            std.simd.u32x4.store_slice(la_four(b,a,192),mut f.base,start+3840)
+        }
+        top=bottom
+    }
+    for i in 0u64..f.depth.len() {f.depth[i]=0}
+}
+
+fn bcn_reusable(job:LaOrder,q:EarthView)->bool {
+    // Regular solar refreshes overlap by at most one second. Never carry
+    // a view across a time seek, a different city or a lighting cue.
+    if !job.catalan || job.ms<0 || q.ms<job.ms || q.ms/10000-job.ms/10000>1 {return false}
+    if q.ms/10000!=job.ms/10000 && q.ms%10000>=1000 {return false}
+    true
+}
+
+// An exact pose still owns its unblended colours during a permitted
+// light-bin overlap. Do not bilinearly resample it and fade it twice.
+fn bcn_pinned(job:LaOrder,v:LaView,ms:i64)->bool {
+    if !job.catalan || job.ms<0 || job.pose.east!=v.east || job.pose.north!=v.north || job.pose.zoom!=v.zoom {return false}
+    bcn_same(job,v,ms,true) || bcn_reusable(job,EarthView{ms:ms})
+}
+
+// Match la_transfer: same affine datum, nearest depth and 50% edge
+// ownership. A page without terminals replaces the older mask with zero.
+fn bcn_air_transfer(mut d:[u16],p:LaSheet,r:LaRect) {
+    if r.left>=r.right || r.top>=r.bottom {return}
+    let m=la_interior(r)
+    // Smoothstep crosses half at 128. The accepted rows/columns form
+    // a single span, even where a narrow strip has no solid interior.
+    let first=r.left
+    let end=r.right
+    while first<end && la_edge(r.left,r.right,m.left,m.right,first)<128 {first+=1}
+    while first<end && la_edge(r.left,r.right,m.left,m.right,end-1)<128 {end-=1}
+    if first>=end {return}
+    let xn=[0u64;1280]
+    let pan=r.scale==1.0
+    for x in first..end {
+        let i=x.to_u64()
+        xn[i]=(std.f64.clamp(r.x+r.scale*x.to_f64(),0.0,1279.0)+0.5).to_u64()
+        if x>first && xn[i]!=xn[i-1]+1 {pan=false}
+    }
+    let a=first.to_u64()
+    let b=end.to_u64()
+    let present=p.airdepth.len()==1280*832
+    for y in r.top..r.bottom {
+        if la_edge(r.top,r.bottom,m.top,m.bottom,y)<128 {continue}
+        let line=(std.f64.clamp(r.y+r.scale*y.to_f64(),0.0,831.0)+0.5).to_u64()*1280
+        let row=y.to_u64()*1280
+        if !present {
+            for j in a..b {d[row+j]=0}
+        } else if pan {
+            let src=line+xn[a]
+            let _=std.slice.copy_from(mut d[row+a..row+b],p.airdepth[src..src+b-a])
+        } else {
+            for j in a..b {d[row+j]=p.airdepth[line+xn[j]]}
+        }
+    }
+}
+
+fn bcn_layers(mut f:LaScene,mut layers:BcnAtlas,data:BcnAtlas,chart:[u8],s:LaStream,
+        q:EarthView,v:LaView,z:f64) needs {std.tasks.Tasks} {
+    let air=bcn_air_active(data,v)
+    let exact=bcn_pinned(s.detail.job,v,q.ms)
+    if air {
+        if layers.airdepth.len()==0 {layers.airdepth=Vec.filled(1280*832,0u16)}
+        if exact && s.detail.airdepth.len()==1280*832 {
+            let _=std.slice.copy_from(mut layers.airdepth[..],s.detail.airdepth[..])
+        } else {
+            for i in 0u64..layers.airdepth.len() {layers.airdepth[i]=0}
+        }
+    }
+    if exact {
+        copy_pixels(mut f.base,0,s.detail.rgb,0,1280*832)
+        for i in 0u64..f.depth.len() {f.depth[i]=s.detail.z[i]}
+        return
+    }
+    let hi=if bcn_reusable(s.detail.job,q) {bcn_rect(s.detail.job,v,data,z)} else {LaRect{}}
+    let covered=false
+    if !la_complete(hi) {
+        let lo=if bcn_reusable(s.margin.job,q) {bcn_rect(s.margin.job,v,data,z)} else {LaRect{}}
+        if !la_complete(lo) {bcn_preview(mut f,mut layers,data,chart,q,v,z)}
+        la_transfer(mut f,s.margin,lo,la_interior(hi),v,!la_complete(lo))
+        if air && s.margin.airdepth.len()>0 {
+            bcn_air_transfer(mut layers.airdepth,s.margin,lo)
+            covered=true
+        }
+    }
+    la_transfer(mut f,s.detail,hi,LaRect{},v,!la_complete(hi))
+    if air && (covered || s.detail.airdepth.len()>0) {bcn_air_transfer(mut layers.airdepth,s.detail,hi)}
+}
+
+// In the narrow overlap only the changed moving samples need the city
+// footprint. The stationary facade and regional colours already agree.
+fn bcn_movers(mut f:LaScene,data:BcnAtlas,v:LaView,z:f64,ms:i64,page:LaSheet,airdepth:[u16]) {
+    let split=page.foreground.len()==1280*832 && page.backdrop.len()==1280*832 && bcn_pinned(page.job,v,ms)
+    let land=if split {page.foreground[..]} else {f.base[..]}
+    let back=if split {page.backdrop[..]} else {f.base[..]}
+    copy_pixels(mut f.surface,0,land,0,1280*832)
+    if !bcn_intersects(v,data.raw.len()) {return}
+    let l=basin_light(bcn_clock(ms/10000*10000,v),Conditions{})
+    bcn_motion(mut f.surface,f.depth,airdepth,data.raw,v,ms,l,z)
+    if bcn_contains(v,data.raw.len()) {return}
+    let fade=roof_curve((v.zoom-0.122)/0.058)
+    let step=la_ground_axes(LaView{},1.0/v.zoom,0.0)
+    for y in 0u64..832 {
+        let p=la_ground(v,0.0,y.to_f64())
+        for x in 0u64..1280 {
+            let i=y*1280+x
+            if f.surface[i]==land[i] {
+                if split {f.surface[i]=f.base[i]}
+                continue
+            }
+            let edge=bcn_extent(p.x+step.x*x.to_f64(),p.y+step.y*x.to_f64(),data.raw.len()==BCN3_BYTES)
+            if edge<1400.0 || fade<1.0 {f.surface[i]=earth_tint(back[i],f.surface[i],fade*roof_curve(edge/1400.0))}
+        }
+    }
+}
+
+fn bcn_air_after_city(v:LaView,bytes:u64)->bool {
+    !bcn_contains(v,bytes) && !(bytes==BCN3_BYTES && bcn_intersects(v,bytes))
+}
+
+fn bcn_stream(mut a:AtlasSession,data:BcnAtlas,chart:[u8],orders:std.sync.Channel<LaOrder>,
+        edges:std.sync.Channel<LaOrder>,results:std.sync.Channel<LaSheet>,parallel:bool,
+        q:EarthView,wall:i64,dirty:bool,weather:bool)->bool needs {std.tasks.Tasks} {
+    let v=bcn_local_view(q)
+    let refresh=dirty
+    // Poll even on an unchanged globe. The last exact page often arrives
+    // several display ticks after the pointer has stopped moving.
+    for _ in 0i32..4 {
+        let .Ok(page)=results.try_recv() else {break}
+        if !bcn_reusable(page.job,q) {continue}
+        if page.job.wide {
+            a.catalan.margin=move page
+            if !bcn_same(a.catalan.detail.job,v,q.ms,true) {refresh=true}
+        } else {
+            a.catalan.detail=move page
+            refresh=true
+        }
+    }
+    bcn_request(mut a.catalan,orders,edges,parallel,v,q.ms,wall)
+    let city=bcn_intersects(v,data.raw.len())
+    let air=bcn_air_active(data,v)
+    if !refresh && !weather && (!(city || air) || (wall-a.refresh<32 && q.ms/1000==a.last/1000)) {
+        return false
+    }
+    let z=bcn_datum(data.raw[bcn_ground_start(data.raw)..bcn_bus_start(data.raw)],data.area,v.east,v.north)
+    if refresh {
+        bcn_layers(mut a.scene,mut a.bcn,data,chart,a.catalan,q,v,z)
+    }
+    bcn_movers(mut a.scene,data,v,z,q.ms,a.catalan.detail,a.bcn.airdepth)
+    // Match bcn_air_present. The BCN3 city owns aircraft before transit
+    // and blending. The region owns them after blending in all other views.
+    if air && bcn_air_after_city(v,data.raw.len()) {
+        let t=bcn_clock(q.ms,v)
+        bcn_airport_activity(mut a.scene.surface,a.bcn.airdepth,v,basin_light(t,Conditions{}),z,t,q.ms)
+    }
+    true
+}
+
+test "Barcelona scenery stays registered through relief and rejects pages from LA or another clock" {
+    let a=LaView{east:125.0,north:455.0,zoom:0.35}
+    let b=LaView{east:251.0,north:130.0,zoom:0.41}
+    let when=1798632100200i64
+    let q=LaOrder{pose:a,ms:when,catalan:true}
+    let c=la_plane_rect(q,b,62.0)
+    let src=la_xy(a,37.0,5.0,109.0)
+    let dest=la_xy(b,37.0,5.0,47.0)
+    assert std.f64.abs(src.x-c.x-c.scale*dest.x)<0.000001
+    assert std.f64.abs(src.y-c.y-c.scale*dest.y)<0.000001
+    assert bcn_same(q,a,when,true) && !bcn_same(q,b,when,true)
+    assert !bcn_same(LaOrder{pose:a,ms:when},a,when,false)
+    assert !bcn_same(q,a,when+10000,true)
+    assert !bcn_reusable(q,EarthView{ms:when-1})
+    assert !bcn_reusable(q,EarthView{ms:when+15000})
+    assert !bcn_reusable(LaOrder{pose:a,ms:when},EarthView{ms:when})
+}
+
+test "A Barcelona drag and pinch hold the chosen ground under the pointer on the native grid" {
+    let map=BcnAtlas{area:Vec.filled(BCR_BYTES,0u8)}
+    let p=atlas_camera(PLACE_BARCELONA)
+    let start=LaView{east:350.0,north:1040.0,zoom:0.3}
+    p.pose.globe=bcn_sphere(start,1798628511000)
+    p.start=p.pose
+    p.x=493.25
+    p.y=322.5
+    let fixed=la_ground(start,p.x,p.y)
+    for ratio in [1.0f64,1.375,0.5] {
+        atlas_survey_move(mut p,21.125, -54.375,ratio,map)
+        let v=bcn_local_view(p.pose.globe)
+        let q=la_xy(v,fixed.x,fixed.y,0.0)
+        assert std.f64.abs(q.x-p.x-21.125)<0.00001
+        assert std.f64.abs(q.y-p.y+54.375)<0.00001
+        assert std.f64.abs(v.zoom-start.zoom*ratio)<0.000001
+    }
+    p.start.globe=planet_town(LaView{})
+    let expected=planet_anchor(p.start.globe,p.x,p.y,42.0,0.0,1.0)
+    atlas_survey_move(mut p,42.0,0.0,1.0,map)
+    assert p.pose.globe.lat==expected.lat && p.pose.globe.lon==expected.lon
+}
+
+test "Metro, old packs and the regional airport use one moving pass" {
+    let v=LaView{east:PRAT_E,north:PRAT_N,zoom:8.0}
+    assert !bcn_close(v) && bcn_contains(v,BCN3_BYTES)
+    assert bcn_air_after_city(v,BCN_BYTES) && bcn_air_after_city(v,BCN2_BYTES)
+    assert !bcn_air_after_city(v,BCN3_BYTES)
+    v.zoom=0.15
+    assert bcn_intersects(v,BCN3_BYTES) && !bcn_contains(v,BCN3_BYTES)
+    assert !bcn_air_after_city(v,BCN3_BYTES) && bcn_air_after_city(v,BCN2_BYTES)
+    v.zoom=0.122
+    assert bcn_air_after_city(v,BCN3_BYTES)
+    let job=LaOrder{pose:v,catalan:true,ms:19999}
+    assert bcn_pinned(job,v,20001) && !bcn_same(job,v,20001,true)
+    assert !bcn_pinned(job,v,21000)
+    v.north+=0.01
+    assert !bcn_pinned(job,v,20001)
+}
+
+test "El Prat terminal depth follows the owning pixels on a pan and a pinch" {
+    let p=LaSheet{airdepth:Vec.filled(1280*832,0u16)}
+    let d=Vec.filled(1280*832,127u16)
+    p.airdepth[2]=620
+    p.airdepth[1282]=315
+    let r=LaRect{x: -2.0,left:2,right:1280,bottom:832}
+    bcn_air_transfer(mut d,p,r)
+    assert d[3]==127 && d[4]==620 && d[1284]==315
+    bcn_air_transfer(mut d,LaSheet{},r)
+    assert d[3]==127 && d[4]==0 && d[1284]==0
+    bcn_air_transfer(mut d,p,LaRect{scale:0.5,right:1280,bottom:832})
+    assert d[3]==620 && d[1283]==315 && d[1284]==315
+}
