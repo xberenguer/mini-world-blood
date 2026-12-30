@@ -6,7 +6,7 @@ const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
 const first = 1577836800000, last = 4102444800000;
 const locations = {
   centre:[0,0,1000], blocks:[-150000,950000,1700], basilica:[411300,1891600,3050],
-  gothic:[620000,-507000,2800], mar:[1529000,-1054000,4200], port:[771000,-1600000,900],
+  gothic:[620000,-507000,2800], mar:[1529000,-1054000,4200], bogatell:[3118000,749000,12000], port:[771000,-1600000,900],
   summit:[-4264000,3944000,1100], bus:[-117200,54000,19000], city:[-2200000,540000,295]
 };
 let live=true, paused=false, stamp=Date.now(), start=performance.now(), zoom=1000, pose;
