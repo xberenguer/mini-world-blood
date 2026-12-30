@@ -1,13 +1,91 @@
-# One continuous Earth on the Linux wallpaper
+# One continuous Earth on the desktop
 
-The desktop uses one geographic focus and the same clock through both
-city views, the Mojave and the globe. Pinch inward to pull away. Drag to
+The desktop shares the map, clock and projection across the cities,
+the Mojave and the globe. On macOS use [LV → Explore the world](../CAMERA.md#beyond-las-vegas-on-macos).
+On Linux or Omarchy, pinch inward to pull away. Drag to
 recenter, then spread two fingers over the place you want to approach.
 The downtown LA area and Echo Park occupy only a portion of the basin.
 Use Vegas Places to go straight to a surveyed landmark. Command + F3
-flies to the Las Vegas Strip from the current view. The closest city view always uses the
-Las Vegas projection. The upstream diagnostic commands retain their
-original scales for inspecting survey data.
+flies to the Las Vegas Strip from the current view. The three cities
+share the original Las Vegas angle and the standard 1× limit.
+
+## Watch a takeoff
+
+Start with the regional Vegas files, `earth.bin` and the [LA basin](../la/BASIN.md),
+including the matching `la-basin.bin` and `la-regional-roads.bin`. The
+simulation works offline. The named replay uses clear air on both
+desktops. Normal LAX visits use available local weather.
+The [departure model](../../src/laxaircraft.blood) uses a historical traffic
+pattern. It does not identify a real flight on that date.
+
+* On macOS choose **LV → Explore the world → Replay LAX takeoff · 24L**.
+  Choose **Last Las Vegas view** to restore the previous camera and clock.
+* On Omarchy select **Replay LAX takeoff · 24L** in Vegas Places or run
+  `python3 tools/vegas_places.py --go 24L` with the updated desktop running.
+  Choose **LAX** to return to the wide airport and resume your previous clock.
+
+The first presented frame starts the last six seconds of the roll. The
+A321neo lifts at 10:01:12.044 Pacific on December 29, 2026. It climbs about
+44 m in eight seconds. At the normal airport view that much rise is only
+about one and a half character rows. The replay holds a 1.60× camera.
+The jet flies out of view and time keeps running. Repeat the command
+to rewind. There is no automatic loop or camera tour.
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/atlas-lax-lift.webp"><img src="../gallery/atlas-lax-lift.gif" alt="Runway 24L at a fixed angle. The A321neo accelerates to the left and gains height as its ground shadow falls away."></picture>
+
+The animation crops 26 full ASCII frames from 2.1 seconds before
+liftoff to 15.4 seconds after. Each step spans 700 ms, shown at 7× speed.
+These two 4.3× crops compare daylight and a separate predawn departure.
+The day shadow fades with altitude. Direct sun casts no shadow at night.
+
+![Daylight flight with a separate shadow on the airport surface](../gallery/atlas-lax-day.webp)
+![Predawn aircraft lights without a sun shadow](../gallery/atlas-lax-night.webp)
+
+Use `tools/gallery.sh render --atlas "$SURVEY" "$NEW_OUTPUT"` and
+`tools/gallery.sh check --atlas` to repeat the crops. On macOS,
+`./mini-world --atlas-menu-check` uses a hidden window to exercise the
+actual menus, first presentation, takeoff and return. Include the
+[Barcelona metro survey](../BARCELONA-METRO.md) to test all destinations.
+The command leaves the running wallpaper and its menu alone.
+
+## Inspecting Los Angeles and Barcelona
+
+On Linux or Omarchy, prefix your usual wallpaper launch command with
+`MINI_WORLD_CITY_INSPECTION=1` for a session. The starting camera stays
+put. Select a surveyed destination, then spread two fingers or press
+the zoom-in key to approach. Zoom reset returns to 1× over the same
+point. Omit the variable on the next launch for the standard limit.
+
+The [camera](../../src/planetdetail.blood) checks the installed survey.
+The LA basin is required to inspect LAX. A central LA survey alone
+allows inspection downtown. In Barcelona the installed city or metro
+edition sets the boundary. Up to 32× is available at least 3.8 km
+inside the boundary. The limit eases back to 1× as you move out.
+Vegas, the Mojave and the rest of the world keep their 1× limit.
+Magnification preserves the map's angle and exposes existing geometry.
+It cannot add measurements beyond the source resolution.
+
+The diagnostic `--atlas-views` command enables inspection explicitly.
+Run this example in its own staging directory with the desktop and
+city packs. It writes five printable ASCII frames. Camera height
+3,007 m is 1×, 699 m is about 4.3×, 301 m is about 10× and 94 m
+selects the 32× limit.
+
+```sh
+./mini-world --atlas-views \
+  1798567272044 33948342 -118419774 699 \
+  1798567287044 33947055 -118432339 699 \
+  1798567287044 33947055 -118432339 301 \
+  1798644662041 33941576 -118400224 94 \
+  1798490400000 41387000 2170000 94
+```
+
+Compare the simulated departure from LAX runway 24L and its shadow
+15 seconds later, then the same instant at higher magnification.
+The last two cameras inspect an aircraft at LAX and central Barcelona.
+The [camera tests](../../src/planetdetailtests.blood) cover the
+default limit, point held under a pinch, cancellation, zoom reset,
+survey edges and the return to Vegas.
 
 ## Returning to the Strip
 
@@ -64,7 +142,7 @@ hosts, including optional layers. Keep private captures out of Git.
 
 The shared local projection uses two oblique ground vectors. Their
 determinant is 0.104025233969. Each working sample covers about
-9.61 square metres at the closest scale. The same two ground vectors
+9.61 square metres at 1×. The same two ground vectors
 set the viewing angle in every frame. A radial correction keeps the globe
 circular at the horizon. It changes no bearing and preserves the scale at
 the centre. Both gestures and rendering use that projection. The globe uses a
