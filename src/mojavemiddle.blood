@@ -30,6 +30,16 @@ priv fn mj100_lattice(q:[f64],x:i32,y:i32)->f64 {
 @inline(always)
 @overflow(wrap)
 priv fn mj100_residual(z:[u8],tile:u64,x:i32,y:i32)->f64 {
+    let p=MJR_BASE+(tile-1)*1024+((2*y&31)*32+(2*x&31)).to_u64()
+    let pair=std.bytes.load_u16_le(z,p).to_u32()|(std.bytes.load_u16_le(z,p+32).to_u32()<<16)
+    // Four signed bytes shifted into unsigned lanes. A zero lane
+    // after the shift can mark a wide exception. Resolve these with
+    // the regular MJR decoder, including genuine -128 values.
+    let q=pair^0x80808080
+    if ((q-0x01010101)&(q^0xffffffff)&0x80808080)==0 {
+        let lanes=(q&0x00ff00ff)+((q>>8)&0x00ff00ff)
+        return ((lanes&65535)+(lanes>>16)).to_f64()*0.25-128.0
+    }
     let i=2*x
     let j=2*y
     let n=mjr_offset(z,tile,i,j)+mjr_offset(z,tile,i+1,j)
@@ -112,14 +122,21 @@ priv fn mj100_mean(a:u32,b:u32,c:u32,d:u32)->u32 {
 @overflow(wrap)
 fn mj100_material(data:[u8],x:i32,y:i32,palette:[u32])->u32 {
     let at=64u64+4*(y*7680+x).to_u64()
-    let a=std.bytes.load_u16_le(data,at).to_u32()
-    let b=std.bytes.load_u16_le(data,at+2).to_u32()
-    let c=std.bytes.load_u16_le(data,at+15360).to_u32()
-    let d=std.bytes.load_u16_le(data,at+15362).to_u32()
-    if !mj100_open(a) || !mj100_open(b) || !mj100_open(c) || !mj100_open(d) {return MJM_NEUTRAL}
+    let top=std.bytes.load_u32_le(data,at)
+    let bottom=std.bytes.load_u32_le(data,at+15360)
+    let a=top&65535
+    let b=top>>16
+    let c=bottom&65535
+    let d=bottom>>16
     if palette.len()==65536 {
-        return mj100_mean(palette[a.to_u64()],palette[b.to_u64()],palette[c.to_u64()],palette[d.to_u64()])
+        let u=palette[a.to_u64()]
+        let v=palette[b.to_u64()]
+        let w=palette[c.to_u64()]
+        let t=palette[d.to_u64()]
+        if ((u|v|w|t)&0x80000000)!=0 {return MJM_NEUTRAL}
+        return mj100_mean(u,v,w,t)
     }
+    if !mj100_open(a) || !mj100_open(b) || !mj100_open(c) || !mj100_open(d) {return MJM_NEUTRAL}
     mj100_mean(mjm_gain(a),mjm_gain(b),mjm_gain(c),mjm_gain(d))
 }
 
@@ -180,21 +197,73 @@ fn mj100_axis(d:i32,n:i32)->MojaveAxis {
 
 @inline(always)
 @overflow(wrap)
-priv fn mj100_index(x:u64,y:u64)->u64 {
-    let slot=(x>>4)%MJ100_COLS+MJ100_COLS*((y>>4)%MJ100_ROWS)
-    slot*256+(y&15)*16+(x&15)
+priv fn mj100_column(i:u64,cols:u64)->u64 {(i>>4)%cols*256+(i&15)}
+
+@inline(always)
+@overflow(wrap)
+priv fn mj100_row(i:u64,cols:u64,rows:u64)->u64 {(i>>4)%rows*cols*256+(i&15)*16}
+
+// Compute wrapping page offsets once per row or column. The two
+// independent offsets compose even across a corner of the ring.
+@inline
+fn mj100_x(d:i32,cols:u64)->MojaveAxis {
+    let x=mj100_axis(d,3840)
+    MojaveAxis{lo:mj100_column(x.lo,cols),hi:mj100_column(x.hi,cols),weight:x.weight}
+}
+
+@inline
+fn mj100_y(d:i32,cols:u64,rows:u64)->MojaveAxis {
+    let y=mj100_axis(d,3200)
+    MojaveAxis{lo:mj100_row(y.lo,cols,rows),hi:mj100_row(y.hi,cols,rows),weight:y.weight}
 }
 
 @inline(always)
 @overflow(wrap)
 fn mj100_diff(samples:[u8],x:MojaveAxis,y:MojaveAxis)->i32 {
-    let a=mj100_index(x.lo,y.lo)
-    let b=if (x.lo&15)==15 {mj100_index(x.hi,y.lo)} else {a+1}
-    let c=if (y.lo&15)==15 {mj100_index(x.lo,y.hi)} else {a+16}
-    let d=if (x.lo&15)==15 {if (y.lo&15)==15 {mj100_index(x.hi,y.hi)} else {b+16}} else {c+1}
+    let a=x.lo+y.lo
+    let b=x.hi+y.lo
+    let c=x.lo+y.hi
+    let d=x.hi+y.hi
     let fx=x.weight.to_i32()
     let fy=y.weight.to_i32()
     let north=samples[a].to_i32()*(256-fx)+samples[b].to_i32()*fx
     let south=samples[c].to_i32()*(256-fx)+samples[d].to_i32()*fx
     north*(256-fy)+south*fy-8388608
+}
+
+// A positive Q23 bias expresses the scalar neutral 128 and final
+// rounding without a signed right shift. One lane per terrain sample.
+@inline(always)
+@overflow(wrap)
+priv fn mj100_quad(samples:[u8],a:u64,b:u64,c:u64,d:u64)->simd<u32,4> {
+    std.simd.u32x4.from_array([samples[a].to_u32(),samples[b].to_u32(),samples[c].to_u32(),samples[d].to_u32()])
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn mj100_bright(raw:simd<u32,4>,gain:simd<u32,4>)->simd<u32,4> {
+    std.simd.u32x4.min(((raw&ink_lanes(255))*gain)>>ink_lanes(8),ink_lanes(255))
+}
+
+@overflow(wrap)
+priv fn mj100_shade(mut row:[u32],shade:[u8],mx:[MojaveAxis],y:MojaveAxis,weight:u32) {
+    let top=ink_lanes(256-y.weight)
+    let bottom=ink_lanes(y.weight)
+    let bias=ink_lanes(4194304+8388608*(256-weight))
+    for j in 0u64..320 {
+        let i=j*4
+        let a=mx[i];let b=mx[i+1];let c=mx[i+2];let d=mx[i+3]
+        let east=std.simd.u32x4.from_array([a.weight,b.weight,c.weight,d.weight])
+        let west=ink_lanes(256)-east
+        let nw=mj100_quad(shade,y.lo+a.lo,y.lo+b.lo,y.lo+c.lo,y.lo+d.lo)
+        let ne=mj100_quad(shade,y.lo+a.hi,y.lo+b.hi,y.lo+c.hi,y.lo+d.hi)
+        let sw=mj100_quad(shade,y.hi+a.lo,y.hi+b.lo,y.hi+c.lo,y.hi+d.lo)
+        let se=mj100_quad(shade,y.hi+a.hi,y.hi+b.hi,y.hi+c.hi,y.hi+d.hi)
+        let light=(nw*west+ne*east)*top+(sw*west+se*east)*bottom
+        let gain=(light*ink_lanes(weight)+bias)>>ink_lanes(23)
+        let raw=std.simd.u32x4.load_slice(row,i)
+        let rgb=mj100_bright(raw,gain)|(mj100_bright(raw>>ink_lanes(8),gain)<<ink_lanes(8))|
+            (mj100_bright(raw>>ink_lanes(16),gain)<<ink_lanes(16))
+        std.simd.u32x4.store_slice(rgb,mut row,i)
+    }
 }

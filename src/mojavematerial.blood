@@ -115,12 +115,20 @@ priv fn mjm_axis(d:i32,n:i32)->MojaveAxis {
     MojaveAxis{lo:lo.to_u64(),hi:(lo+1).to_u64(),weight:((q-lo*100)*256+50).to_u32()/100}
 }
 
+// Reserve one high bit to reject unsupported classes in a group.
+// A single-site lookup reads only the three colour channels.
+priv fn mjm_palette(mut palette:[u32]) {
+    for i in 0u64..65536 {
+        palette[i]=if mj100_open(i.to_u32()) {mjm_gain(i.to_u32())} else {0x80808080u32}
+    }
+}
+
 @overflow(wrap)
 priv fn mjm_row(mut row:[u32],data:[u8],palette:[u32],left:i32,y:i32) {
     let base=64u64+2*(y*7680+left).to_u64()
     for k in 0u64..row.len() {
         let p=base+2*k
-        row[k]=palette[std.bytes.load_u16_le(data,p).to_u64()]
+        row[k]=palette[std.bytes.load_u16_le(data,p).to_u64()]&0xffffff
     }
 }
 
@@ -153,6 +161,77 @@ priv fn mjm_span(rows:[u32],x:MojaveAxis,y:MojaveAxis)->u32 {
     twilight(lower,upper,y.weight)
 }
 
+// The 150 m view spans at most 122 by 80 pages with a single tap
+// of support. Keep a decoded 100 m palette response while this area
+// stays visible. Gains are independent of sun, month and weather.
+// The atlas owns one validated MJM1 data set for its lifetime.
+const MJM_COLS:u64=122
+const MJM_ROWS:u64=80
+const MJM_SLOTS:u64=MJM_COLS*MJM_ROWS
+struct MojaveMaterialCache {
+    owners:Vec<u32>=Vec.filled(0,0u32),gains:Vec<u32>=Vec.filled(0,0u32)
+}
+
+@overflow(wrap)
+priv fn mjm_window(mut cache:MojaveMaterialCache,data:[u8],palette:[u32],
+        left:u64,right:u64,top:u64,bottom:u64) {
+    if cache.owners.len()==0 {
+        cache.owners=Vec.filled(MJM_SLOTS,0u32)
+        cache.gains=Vec.filled(MJM_SLOTS*256,MJM_NEUTRAL)
+    }
+    for v in (top>>4)..=(bottom>>4) {
+        for u in (left>>4)..=(right>>4) {
+            let slot=(v%MJM_ROWS)*MJM_COLS+(u%MJM_COLS)
+            let tag=(v*240+u+1).to_u32()
+            if cache.owners[slot]==tag {continue}
+            for j in 0i32..16 {
+                let y=v.to_i32()*16+j
+                let start=slot*256+j.to_u64()*16
+                for i in 0i32..16 {
+                    cache.gains[start+i.to_u64()]=mj100_material(data,u.to_i32()*16+i,y,palette)
+                }
+            }
+            cache.owners[slot]=tag
+        }
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn mjm_gather(samples:[u32],a:u64,b:u64,c:u64,d:u64)->simd<u32,4> {
+    std.simd.u32x4.from_array([samples[a],samples[b],samples[c],samples[d]])
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn mjm_bright(raw:simd<u32,4>,gain:simd<u32,4>,alpha:simd<u32,4>)->simd<u32,4> {
+    let scale=ink_lanes(32768)+((gain&ink_lanes(255))-ink_lanes(128))*alpha
+    std.simd.u32x4.min((((raw&ink_lanes(255))*scale)+ink_lanes(16384))>>ink_lanes(15),ink_lanes(255))
+}
+
+// Four independent samples retain the scalar twilight rounding at
+// each interpolation step. The final multiplier is always positive.
+// The scalar path below also handles arbitrary overlapping pitches.
+@overflow(wrap)
+priv fn mjm_gains(mut row:[u32],gains:[u32],mx:[MojaveAxis],y:MojaveAxis,cover:[u32],cell:[u64]) {
+    for j in 0u64..320 {
+        let i=j*4
+        let alpha=mjm_gather(cover,cell[i],cell[i+1],cell[i+2],cell[i+3])
+        let a=mx[i];let b=mx[i+1];let c=mx[i+2];let d=mx[i+3]
+        let east=std.simd.u32x4.from_array([a.weight,b.weight,c.weight,d.weight])
+        let nw=mjm_gather(gains,y.lo+a.lo,y.lo+b.lo,y.lo+c.lo,y.lo+d.lo)
+        let ne=mjm_gather(gains,y.lo+a.hi,y.lo+b.hi,y.lo+c.hi,y.lo+d.hi)
+        let sw=mjm_gather(gains,y.hi+a.lo,y.hi+b.lo,y.hi+c.lo,y.hi+d.lo)
+        let se=mjm_gather(gains,y.hi+a.hi,y.hi+b.hi,y.hi+c.hi,y.hi+d.hi)
+        let gain=la_four(twilight_four(se,sw,east),twilight_four(ne,nw,east),y.weight)
+        let raw=std.simd.u32x4.load_slice(row,i)
+        let rgb=mjm_bright(raw,gain,alpha)|
+            (mjm_bright(raw>>ink_lanes(8),gain>>ink_lanes(8),alpha)<<ink_lanes(8))|
+            (mjm_bright(raw>>ink_lanes(16),gain>>ink_lanes(16),alpha)<<ink_lanes(16))
+        std.simd.u32x4.store_slice(rgb,mut row,i)
+    }
+}
+
 // Each level needs at most 2562 columns including the right tap. At
 // 100 m pitch and beyond only the filtered rows are addressed.
 @overflow(wrap)
@@ -174,7 +253,7 @@ priv fn mjm_rows(mut rows:[u32],data:[u8],palette:[u32],left:u64,width:u64,
 }
 
 @overflow(wrap)
-fn mojave_material_draw(mut area:[u32],data:[u8],base:[u8],view:MojaveView) {
+fn mojave_material_draw(mut area:[u32],data:[u8],base:[u8],view:MojaveView,mut cache:MojaveMaterialCache) {
     if area.len()!=1280*832 || data.len()!=MJM_BYTES || base.len()!=MOJAVE_FILE || view.scale>=200 {return}
     let q=mojave_camera(view)
     let mid=mojave_middle_weight(q.scale.to_f64())
@@ -190,6 +269,10 @@ fn mojave_material_draw(mut area:[u32],data:[u8],base:[u8],view:MojaveView) {
     let width=mjm_axis(end-50,7680).hi-left+1
     let west100=mj100_axis(sx,3840).lo
     let width100=mj100_axis(end,3840).hi-west100+1
+    // At the 100 and 150 m browser steps the filtered layer stands
+    // alone. Arbitrary wider replay scales can use the rolling rows
+    // without reserving a cache for the largest possible footprint.
+    let cached=fine==0 && q.scale<=150
     let first=sx/400
     let cells=(end/400-first+1).to_u64()
     let xaxis=[MojaveAxis{};1280]
@@ -204,7 +287,15 @@ fn mojave_material_draw(mut area:[u32],data:[u8],base:[u8],view:MojaveView) {
         cell[i.to_u64()]=(d/400-first).to_u64()
     }
     let palette=Vec.filled(65536,0u32)
-    for i in 0u64..65536 {palette[i]=mjm_gain(i.to_u32())}
+    mjm_palette(mut palette)
+    if cached {
+        let low=mj100_axis(sy,3200)
+        let high=mj100_axis(sy+1662*q.scale,3200)
+        mjm_window(mut cache,data,palette,west100,west100+width100-1,low.lo,high.hi)
+        for i in 0i32..1280 {
+            mx[i.to_u64()]=mj100_x(sx+2*i*q.scale,MJM_COLS)
+        }
+    }
     let rows=[0u32;5124]
     let broad=[0u32;5124]
     let cover=[0u32;1282]
@@ -220,7 +311,7 @@ fn mojave_material_draw(mut area:[u32],data:[u8],base:[u8],view:MojaveView) {
         let ay=mjm_axis(d-50,6400)
         let my=mj100_axis(d,3200)
         if fine!=0 {last=mjm_rows(mut rows,data,palette,left,width,last,ay.lo,false)}
-        if mid!=0 {last100=mjm_rows(mut broad,data,palette,west100,width100,last100,my.lo,true)}
+        if mid!=0 && !cached {last100=mjm_rows(mut broad,data,palette,west100,width100,last100,my.lo,true)}
         if d/400!=prev {
             prev=d/400
             if prev>>3!=tile {
@@ -232,6 +323,11 @@ fn mojave_material_draw(mut area:[u32],data:[u8],base:[u8],view:MojaveView) {
             mjm_cover(mut cover[..cells],base,solar,phase,first,prev,weight)
         }
         let pos=j.to_u64()*1280
+        if cached {
+            let ring=mj100_y(d,MJM_COLS,MJM_ROWS)
+            mjm_gains(mut area[pos..pos+1280],cache.gains,mx,ring,cover,cell)
+            continue
+        }
         for i in 0u64..1280 {
             let alpha=cover[cell[i]]
             if alpha==0 {continue}
