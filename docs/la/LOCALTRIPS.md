@@ -62,6 +62,19 @@ Check the street, district and southern endpoint using these matching cameras. E
 ./projector --la-view 1798506000000 -9499800 504900 1000
 ```
 
+## Traffic under bridges
+
+The optional [deck survey](../../tools/terrain/LA_GRADES.md) identifies
+where a higher road hides part of a lower vehicle. It affects the body,
+lamps and their short trails. The trip continues on the same schedule
+underneath. A crossing in the flat map alone cannot establish a bridge.
+
+Check the I-405 over I-710 in the same stopped view before and after
+loading **Road bridges**. At closer zoom, follow both directions below
+the deck. At regional scale the light should reappear at the far edge.
+The public browser view retains its original bridges until a matching
+local file is opened. Unmatched streets keep their previous treatment.
+
 ## Inspect and replay
 
 From the desktop release folder, render the SR 60 and Wilcox area with

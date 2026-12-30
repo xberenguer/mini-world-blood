@@ -166,7 +166,32 @@ function fail(message) {
   worker?.terminate();
   $('note').textContent = 'Could not open this view. '+message;
 }
-let ground;
+let ground, grades;
+const gradePick = $('grade-pick');
+gradePick.onclick = () => {
+  if (canvas.dataset.grades !== '1') return $('grade-file').click();
+  gradePick.disabled = true;
+  grades = null;
+  request();
+};
+$('grade-file').onchange = async () => {
+  const file = $('grade-file').files[0];
+  $('grade-file').value = '';
+  if (!file || gradePick.disabled) return;
+  gradePick.disabled = true;
+  try {
+    if (file.size !== 171976) throw Error();
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const sha = await crypto.subtle.digest('SHA-256', bytes);
+    const hex = Array.from(new Uint8Array(sha), n => n.toString(16).padStart(2,'0')).join('');
+    if (hex !== '7f0305e2ebb6e1884f7afe2050da0a8dd00117bb25a8034b711b4b5cf129db62') throw Error();
+    grades = bytes;
+    request();
+  } catch {
+    gradePick.disabled = false;
+    $('grade-info').textContent = 'Could not verify this overpass survey. The view is unchanged.';
+  }
+};
 $('ground-pick').onclick = () => $('ground-file').click();
 $('ground-file').onchange = () => {
   const file = $('ground-file').files[0];
@@ -189,7 +214,9 @@ function draw() {
   busy = true;
   changed = false;
   const ms = readTime();
-  worker.postMessage({kind:'view',ms,camera,art,plates,ground,...weather.command(ms,live)},transfer);
+  if (grades) transfer.push(grades.buffer);
+  worker.postMessage({kind:'view',ms,camera,art,plates,ground,grades,...weather.command(ms,live)},transfer);
+  grades = undefined;
   ground = undefined;
   if (art) personal = art === 1;
   plates = undefined;
@@ -205,6 +232,13 @@ function receive({data}) {
   if (data.bytes) context.putImageData(new ImageData(data.bytes,2560,1664),0,0);
   for (const field of ['ms','east','north','zoom','day']) canvas.dataset[field] = data[field];
   weather.show(data);
+  if (data.gradeChange) {
+    gradePick.disabled = false;
+    canvas.dataset.grades = data.gradeChange === 1 ? '1' : '0';
+    gradePick.textContent = data.gradeChange === 1 ? 'Remove overpass survey' : 'Open overpass survey';
+    $('grade-info').textContent = data.gradeChange === 1 ? 'Additional overpasses are on.' :
+      data.gradeChange === 2 ? '' : 'The renderer rejected this overpass survey.';
+  }
   const material = String(data.material || 0);
   if (data.groundError || data.material<0 || material !== canvas.dataset.material ||
       $('ground-info').textContent === 'Checking local terrain…') {

@@ -42,6 +42,13 @@ function readTerrain(part, ptr, len) {
 
 const env = {
   la_web_read(part, ptr, len) {
+    // A selected local file has its own slot outside the survey and terrain ranges.
+    if (part === -1) {
+      if (!current?.grades || len !== current.grades.length) return 0;
+      new Uint8Array(wasm.memory.buffer, ptr, len).set(current.grades);
+      current.grades = undefined;
+      return 1;
+    }
     if (part >= 23) return readTerrain(part, ptr, len);
     const data = layers[part];
     if (!data || len !== data.length) return 0;
@@ -64,15 +71,16 @@ const env = {
       return 0;
     }
     wasm.asyncify_stop_rewind();
-    if (length !== 14 || !current) return 0;
+    if (length !== 15 || !current) return 0;
     const [size,scan] = RegionWire.write(wasm.memory,current,weather,limit,grid,gridLimit);
     const {ms, camera, art} = current;
     new Int32Array(wasm.memory.buffer, pointer, length).set([
-      Math.floor(ms / 86400000), ms % 86400000, ...camera, art, size, scan, current.groundAction || 0
+      Math.floor(ms / 86400000), ms % 86400000, ...camera, art, size, scan, current.groundAction || 0,
+      current.grades === null ? -1 : current.grades ? 1 : 0
     ]);
     return 1;
   },
-  la_web_show(pointer, length, east, north, zoom, day, lat, lon, at, words, temp, size, material) {
+  la_web_show(pointer, length, east, north, zoom, day, lat, lon, at, words, temp, size, material, gradeChange) {
     if (length !== 2560*1664) throw new Error('Invalid projection size.');
     const rgba = new Uint8ClampedArray(wasm.memory.buffer, pointer, length*4);
     if (words !== 15) throw new Error('Invalid report summary.');
@@ -80,7 +88,7 @@ const env = {
     if (size !== 4) throw new Error('Invalid station temperature.');
     const temperature = Array.from(new Int32Array(wasm.memory.buffer,temp,size));
     const info = {kind:'frame', ms:current.ms, east, north, zoom, day, lat, lon, weather, temperature,
-      version:current.version,material,groundError:current.groundError};
+      version:current.version,material,gradeChange,groundError:current.groundError};
     if (material<0) groundFile = groundIndex = undefined;
     if (screen) {
       screen.putImageData(new ImageData(rgba, 2560, 1664), 0, 0);

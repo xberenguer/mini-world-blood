@@ -163,6 +163,19 @@ The release check covers 14 contacts and the two holds. This is a partial
 join. Confirm the camera centered on the eastern neighborhood at night,
 then rewind at peak times. Inspect lamps on both decks.
 
+## LA lower roads
+
+Run the [deck check](../tools/terrain/LA_GRADES.md) beside the matching
+road overlay. Check both I-710 directions at the I-405 deck, zoom out
+and return to the same instant. Inspect the headlight, body and tail
+separately. The higher stream stays visible. Record a missing overlay
+as untested and keep ordinary same-level junctions in the turn review.
+
+To include the optional bridge check in the staged LA browser test,
+pass the local overlay as the second argument after the page path.
+The check adds a valid overlay, attempts an invalid replacement,
+rewinds and removes it. Recheck the original image after removal.
+
 ## LA harbor approaches
 
 Run the [I-710 check](../src/laportcheck.blood) at 1798609063340 UTC ms.
