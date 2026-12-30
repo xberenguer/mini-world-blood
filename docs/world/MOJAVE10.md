@@ -1,18 +1,16 @@
 # Checking the Mojave at 10 metres
 
-The native regional camera can use 10 m elevation for nearby slopes and
-shadows. The [independent packs](#install-a-smaller-area) let you keep
-only the areas you use. The original pilot covers 15 of 1,920 pages.
-It includes a continuous run from the Panamint side
-of Death Valley across the basin to the Black Mountains, a five-page
-east-west strip near the Sheephole Mountains and an I-15 crossing.
-All pages are 8 by 8 km. The renderer uses the
-[25 m layer](MOJAVE25.md) elsewhere. No new download starts in the
-desktop, browser, Earth camera or drive.
+All 240 independent terrain files now cover the 384 by 320 km rectangle
+between Los Angeles and Las Vegas. The native regional camera uses
+10 m heights for close slope lighting and shadows. Keep
+[only the sections you want](#install-a-smaller-area). An area with no
+installed section uses the [25 m relief](MOJAVE25.md). These files add
+no automatic download.
 
 ## Coverage
 
-The [audit](../../tools/check_mojave_pages.py) decodes the whole
+The [section audit](../../tools/check_mojave_sections.py) and
+[25 m comparison](../../tools/check_mojave_pages.py) decode the whole
 384 by 320 km rectangle. These figures use projected area in UTM
 zone 11N. Each valid centre counts for one cell of the named size.
 The counts describe the elevation inputs. Lighting also needs adjacent
@@ -27,28 +25,27 @@ heights and a supported surface.
 | 25 m pages complete / partial / empty | 1,865 / 22 / 33 |
 | Valid 25 m sites | 192,205,067 of 196,608,000 |
 | 25 m voids on 10 m WorldCover water / unclassified / other | 4,400,067 / 2,866 / 0 |
-| First 10 m build, area including voids | 960 km² |
-| Valid 10 m sites | 9,563,890 of 9,600,000 |
-| 10 m valid footprint | 956.389 km², 0.7783% of the rectangle |
-| 10 m valid footprint in 14 wholly off-drive pages | 892.389 km² |
+| 10 m pages complete / partial / empty | 1,865 / 22 / 33 |
+| Valid 10 m sites | 1,201,292,338 of 1,228,800,000 |
+| 10 m voids on WorldCover water / unclassified / other | 27,489,764 / 17,898 / 0 |
+| 10 m supported area | 120,129.2338 km² (97.7614% of the rectangle) |
+| 10 m supported area outside the drive tiles | 118,288.98292 km² |
 
 The drive inventory measures the reach of a particular road dataset.
 There may be other roads in the mountains and valleys. Neither the
 source selector nor the elevation sampler considers distance to a road.
 All 25 m voids fall on 200 m cells classified as water. The independent
 [ESA WorldCover 2021](MOJAVECOVER-NOTICE.md) check uses the 10 m class
-at each void. Keep the unclassified count separate. No height is filled
-from that land cover check.
+at each void. All 17,898 unclassified 10 m sites lie in page (1, 37).
+The check leaves these sites unknown and fills no missing heights.
 
 ## Install a smaller area
 
 Keep any subset of the [registered MJZ1 files](../../tools/mojave_10m_sections.txt)
-beside the same Mojave base, relief and 25 m files. A section holds eight
-8 km pages in a rectangle 32 km east-west by 16 km north-south. This
-checkpoint verifies 123 files and 62,976 km² of heights. Of that area,
-62,109.61408 km² lies outside the mapped drive footprint. The current
-files span all 384 km across the northern 160 km plus the first 96 km
-of the next 16 km row. In
+beside `mojave.bin`, `mojave-relief.bin` and `mojave-25m.bin`. A section
+holds eight 8 km pages in a rectangle 32 km east-west by 16 km
+north-south. The complete collection occupies 491,388,277 bytes.
+The largest individual file is 3,180,317 bytes. In
 `mojave-CC-RR-4x2.mjz`, CC and RR identify the northwest page. Columns
 run east from 0 to 47 and rows run south from 0 to 39. The transport
 files work directly, without unpacking. The earlier `mojave-10m.bin`
@@ -119,7 +116,9 @@ and 546 distinct ranges. The row-major source sweep reaches 205,690,453
 bytes in use before read-ahead. New temporary ranges, including at most
 one prefetched section, are capped at 220 MiB by default. The default
 output limit is 780 MiB and the free-space reserve is 3 GiB. The checker
-compares shared 960 m borders in full, including corners and voids.
+and packer compare all 3,752 shared 960 m borders in full, including
+corners and voids. The assembly check also confirms that every one of
+the 15 original pilot pages agrees with its corresponding new file.
 Pass `--pilot` and the older MJT1 file to compare overlapping data.
 
 Each file has a 64-byte little-endian header. The first eight 32-bit
@@ -132,6 +131,11 @@ The one-dimensional edge terms preserve absolute height. The 0x8000
 void round trips with all other 16-bit values.
 
 ## Reproduce the pilot
+
+The original 15-page pilot includes a continuous run across Death
+Valley to the Black Mountains, five pages near the Sheephole Mountains
+and an I-15 crossing. Its 9,563,890 valid sites cover 956.389 km².
+The independent files above now include this area.
 
 In a fresh directory containing the verified `mojave.bin`,
 `mojave-relief.bin`, `mojave-25m.bin` and `mojave-10m.bin`, run one of
