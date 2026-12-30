@@ -1,0 +1,78 @@
+namespace projector
+
+test "Red Rock admits only registered upper returns and rejects old masks" {
+    let cells=redrock_solar_cells()
+    assert cells.len()==RR_SUN_SIZE
+    let n=[0i32;37]
+    for i in 0u64..cells.len() {n[cells[i].to_u64()]+=1}
+    assert n[0]==1077 && n[33]==21 && n[34]==164 && n[35]==150 && n[36]==28
+    assert redrock_rise(-4391,2296)==34 && redrock_rise(-4391,2295)==0
+    assert redrock_rise(-4376,2320)==0 && redrock_rise(-4376,2321)==0
+    assert redrock_rise(-4392,2296)==0 && redrock_rise(-4363,2339)==0
+    let blank=Vec.filled(WEST_SUN_BYTES,0u8)
+    assert redrock_solar_register(blank,0x8b6271aa,1798320081).len()==0
+    assert redrock_solar_register(blank[..10],0x8b6271aa,1798320081).len()==0
+    assert redrock_solar_register(blank,0x8b6271ab,1798320081).len()==0
+    assert redrock_solar_register(blank,0x8b6271aa,1798320082).len()==0
+}
+
+test "Red Rock horizon moves on both axes, handles offscreen casters and respects receivers" {
+    let cells=redrock_solar_cells()
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    let tiles=Vec.filled(WEST_SUN_BYTES,0u8)
+    let shade=Vec.filled(SUN_TILES,0u8)
+    let limits=[0i32]
+    let row=189u64*768
+    let p=row+185
+    // Horizontal ray on tile row 1989. Rightmost tower tile is
+    // x=-1751, rise 36. One tile per rise code puts the tip at -1715.
+    solar_horizon_sites(mut shade,mut limits[..0],raw,tiles,tiles,-1900,1800,MapPin{x:1.1},cells)
+    assert shade[p-1]==255 && shade[p]==128 && shade[p+1]==0
+    // Source beyond the crop edge. The same tip must survive the pan.
+    for c in mut shade {c=0}
+    solar_horizon_sites(mut shade,mut limits[..0],raw,tiles,tiles,-1730,1800,MapPin{x:1.1},cells)
+    assert shade[row+15]==128 && shade[row+16]==0
+    for c in mut shade {c=0}
+    solar_horizon_sites(mut shade,mut limits[..0],raw,tiles,tiles,-1900,1800,MapPin{y: -1.1},cells)
+    assert shade[157*768+150]==128 && shade[156*768+150]==0
+    for c in mut shade {c=0}
+    solar_horizon_sites(mut shade,mut limits[..0],raw,tiles,tiles,-1900,1800,MapPin{x: -1.1},cells)
+    assert shade[p]==0 && shade[row+110]==128 && shade[row+109]==0
+    // Two samples in one tile. Only the open low bit receives.
+    tiles[2*(1989*1344+898).to_u64()+1]=1
+    let g=SolarGrid{data:.Some(move raw),summerlin:.Some(move tiles),
+        strength:100,x: -1900,y:1800,shade:.Some(move shade)}
+    let dst=[0x887766u32;2]
+    solar_row(mut dst,SUMMERLIN_LEFT+2*898,NORTH_TOP+2*1989,g)
+    assert dst[0]==solar_tone(0x887766,50) && dst[1]==0x887766
+    g.strength=0
+    dst[0]=0x887766
+    solar_row(mut dst,SUMMERLIN_LEFT+2*898,NORTH_TOP+2*1989,g)
+    assert dst[0]==0x887766
+}
+
+test "Red Rock wide sun keeps the measured span and stops at night" {
+    let cells=redrock_solar_cells()
+    let w=WideSun{bands:3,left:SUMMERLIN_LEFT,strength:100,
+        field:Vec.filled(WS_BYTES,0u8),ground:Vec.filled(WS_AREA,0u64)}
+    redrock_wide_sun(mut w,cells[..10])
+    assert w.towers.len()==0
+    redrock_wide_sun(mut w,cells)
+    assert w.towers.len()==19 && w.peak==36
+    // At y=496 the widest caster is seven eighths across.
+    let pos=(WS_ZERO+496*WS_PITCH+239).to_u64()
+    let cell=(496*WS_COLS+239).to_u64()
+    let x=SUMMERLIN_LEFT+8*239+4
+    let y=NORTH_TOP+8*496+4
+    ws_project(mut w.field,w.sources,w.towers,w.peak,MapPin{x:1.1})
+    assert w.field[pos]==223
+    assert wide_shade(w,0xa4887766,x,y,2)==0xa4887766
+    w.ground[cell]=15u64<<48
+    assert wide_shade(w,0xa4887766,x,y,2)!=0xa4887766
+    ws_project(mut w.field,w.sources,w.towers,w.peak,MapPin{x: -1.1})
+    assert w.field[pos]==0
+    ws_project(mut w.field,w.sources,w.towers,w.peak,MapPin{x:1.1})
+    let night=1798437930000i64
+    assert wide_sun(mut w,SolarGrid{},vegas_date(night),Conditions{},night)
+    assert w.strength==0 && wide_shade(w,0xa4887766,x,y,2)==0xa4887766
+}
