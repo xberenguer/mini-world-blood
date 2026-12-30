@@ -209,10 +209,12 @@ test "Earth clouds taper on the cloudy side and preserve the fallback at voids" 
     let clear=earth_local_cloud(f,earth_probe(500001,3872200),base,raw)
     assert cloud.cover>0.8 && rim.cover>0.0 && rim.cover<0.02
     assert clear.cover==0.0 && clear.top==0.0 && clear.cast==0.0
-    let near=region_echo(raw,f.scan,499500.0,3872500.0)
-    let shadow=earth_column(near,499500.0,3872500.0,p.sun,raw,f.scan)
+    let tap=EarthWeatherTap{}
+    let near=earth_read_tap(mut tap,499500.0,3872500.0,raw,f.scan)
+    assert near.top==2000
+    let shadow=earth_tap_light(mut tap,p.sun,raw,f.scan)
     assert shadow.cast== -1.0
-    let dark=earth_column(near,499500.0,3872500.0,MojaveSun{up: -0.1},raw,f.scan)
+    let dark=earth_tap_light(mut tap,MojaveSun{up: -0.1},raw,f.scan)
     assert dark.cast==0.0 && dark.slope==0.0
     assert earth_signed_mix(RegionCloudSquare{u:0.5,v:0.5},-1.0,1.0, -0.8,0.8)==0.0
 }
@@ -234,4 +236,68 @@ test "Earth complete satellite samples supersede the model and gaps keep the mod
     assert std.f64.abs(gap.slope-0.20)<0.00001
     f.model=0
     assert earth_cloud_grid(f,p,[],mask).cover<0.0
+}
+
+test "Earth sunward observations change on exact kilometre edges and reset on replacement" {
+    let raw=Vec.filled(REGION_SCAN_BYTES,0u8)
+    let scan=RegionScan{start:128,mask:28}
+    earth_column_fixture(mut raw,500500,3872500,390,2500,3)
+    earth_column_fixture(mut raw,501500,3872500,0,0,0)
+    earth_column_fixture(mut raw,500500,3873500,175,3800,3)
+    earth_column_fixture(mut raw,502500,3872500,190,5000,2)
+    let tap=EarthWeatherTap{}
+    let q=earth_read_tap(mut tap,500500.0,3872500.0,raw,scan)
+    assert q.cover==100 && q.top==2500
+    // At this altitude the projection reaches the next cell at 0.25.
+    let sun=MojaveSun{up:0.8,east:0.249999}
+    assert earth_tap_light(mut tap,sun,raw,scan).cast==0.0
+    sun.east=0.25
+    assert earth_tap_light(mut tap,sun,raw,scan).cast== -1.0
+    sun.east=0.0
+    sun.north=0.25
+    assert earth_tap_light(mut tap,sun,raw,scan).slope==0.5
+    sun.north=0.249999
+    assert earth_tap_light(mut tap,sun,raw,scan).slope==0.0
+    sun.north=0.0
+    sun.east=0.25
+    assert earth_tap_light(mut tap,sun,raw,scan).cast== -1.0
+    let next=earth_read_tap(mut tap,502500.0,3872500.0,raw,scan)
+    sun.east= -0.25
+    // Same sunward target as before, different source and opacity.
+    let other=earth_tap_light(mut tap,sun,raw,scan)
+    assert other.cast== -earth_pixel_cloud(next) && other.cast!= -1.0
+    sun.up=0.08
+    assert earth_tap_light(mut tap,sun,raw,scan).cast==0.0
+}
+
+test "Earth local cloud taps retain exact samples on reversals and through a missing corner" {
+    let raw=Vec.filled(REGION_SCAN_BYTES,0u8)
+    let f=EarthCloudFrame{scan:RegionScan{start:128,mask:28},local:1.0,opacity:1.0}
+    let base=EarthCloud{cover:0.31,slope: -0.2}
+    for i in 0i32..6 {
+        for j in 0i32..6 {
+            if i==1 && j==2 {continue}
+            earth_column_fixture(mut raw,497500+1000*i,3869500+1000*j,
+                90+25*i+10*j,1000+400*j+100*i,1+(i+j)%3)
+        }
+    }
+    let taps=[EarthWeatherTap{};4]
+    let count=0i32
+    for step in [1i32, -1] {
+        for i in -16i32..17 {
+            let x=500000+step*i*125
+            let y=3872000+step*i*32
+            let p=earth_probe(x,y)
+            let site=EarthSite{e:x.to_f64(),n:y.to_f64()}
+            let one=[EarthWeatherTap{};4]
+            let expected=earth_site_cloud(f,p,base,raw,site,mut one)
+            let actual=earth_site_cloud(f,p,base,raw,site,mut taps)
+            assert actual.cover==expected.cover && actual.slope==expected.slope
+            assert actual.opacity==expected.opacity && actual.top==expected.top && actual.cast==expected.cast
+            if actual.cover==base.cover {count+=1}
+        }
+    }
+    assert count>0 && count<66
+    let p=earth_probe(500000,3872200)
+    assert earth_site_cloud(f,p,base,raw,earth_site(p),mut taps[..3]).cover==base.cover
 }
