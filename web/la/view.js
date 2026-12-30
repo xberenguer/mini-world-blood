@@ -166,6 +166,17 @@ function fail(message) {
   worker?.terminate();
   $('note').textContent = 'Could not open this view. '+message;
 }
+let ground;
+$('ground-pick').onclick = () => $('ground-file').click();
+$('ground-file').onchange = () => {
+  const file = $('ground-file').files[0];
+  $('ground-file').value = '';
+  if (!file) return;
+  ground = file;
+  $('ground-info').textContent = 'Checking local terrain…';
+  request();
+};
+$('ground-clear').onclick = () => { ground = null; request(); };
 function request() {
   changed = true;
   clearTimeout(timer);
@@ -178,7 +189,8 @@ function draw() {
   busy = true;
   changed = false;
   const ms = readTime();
-  worker.postMessage({kind:'view',ms,camera,art,plates,...weather.command(ms,live)},transfer);
+  worker.postMessage({kind:'view',ms,camera,art,plates,ground,...weather.command(ms,live)},transfer);
+  ground = undefined;
   if (art) personal = art === 1;
   plates = undefined;
   art = 0;
@@ -193,6 +205,16 @@ function receive({data}) {
   if (data.bytes) context.putImageData(new ImageData(data.bytes,2560,1664),0,0);
   for (const field of ['ms','east','north','zoom','day']) canvas.dataset[field] = data[field];
   weather.show(data);
+  const material = String(data.material || 0);
+  if (data.groundError || data.material<0 || material !== canvas.dataset.material ||
+      $('ground-info').textContent === 'Checking local terrain…') {
+    canvas.dataset.material = material;
+    $('ground-clear').hidden = data.material !== 1 && data.material !== -2;
+    $('ground-info').textContent = data.groundError ? 'Choose the original LA terrain ZIP. The current view is unchanged.' :
+      data.material === -1 ? 'Invalid ground layer. Using the base survey.' :
+      data.material === -2 ? 'Missing or damaged detail tile. Using 8 m ground.' :
+      data.material === 1 ? 'Local terrain is on. Zoom in to see 2 m surface detail.' : '';
+  }
   canvas.dataset.frame = ++serial;
   canvas.dataset.personal = String(personal);
   $('note').textContent = '';

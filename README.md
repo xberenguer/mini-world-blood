@@ -4,7 +4,7 @@ An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas ke
 
 **[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · **[Full map](https://xberenguer.github.io/mini-world-blood/?region=full)** · [195 things to find](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
 
-**[Explore Los Angeles](https://xberenguer.github.io/mini-world-blood/la/)** · [Offline download](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/Los-Angeles.html) · [Los Angeles guide](docs/la/README.md) · [Earth and the Mojave](docs/world/README.md)
+**[Explore Los Angeles](https://xberenguer.github.io/mini-world-blood/la/)** · [Offline download](https://github.com/xberenguer/mini-world-blood/releases/download/la-terrain-20261230/Los-Angeles.html) · [Los Angeles guide](docs/la/README.md) · [2 m ground comparison](docs/la/GROUND.md) · [Earth and the Mojave](docs/world/README.md)
 
 **[Drive from Vegas to LA](https://xberenguer.github.io/mini-world-blood/drive/)** · [Download the offline drive](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/I-15.html) · [Route and controls](docs/world/DRIVE.md) · [Cajon Wash in February 2024](docs/world/DRIVE.md#cajon-wash)
 

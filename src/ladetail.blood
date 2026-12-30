@@ -1,0 +1,110 @@
+namespace projector
+
+// LAD2 stores local contrast measured on a 2 m grid, relative to LAF1.
+// The closest surface spans < 5.3 km on either ground axis at the zoom
+// threshold. A parity cache therefore holds every tile intersecting the
+// view, including all neighbours needed by the bilinear sampler.
+const LA_DETAIL_BYTES:u64=4500068
+const LA_DETAIL_BODY:u64=4500000
+struct LaDetail {
+    pages:Vec<u8>=Vec.filled(0,0u8)
+    seen:[u32;4]=[0u32;4],ready:[u32;4]=[0u32;4]
+}
+
+fn la_detail_valid(data:[u8],id:u32)->bool {
+    if id>=192 || data.len()!=LA_DETAIL_BYTES {return false}
+    let pin=LA_DETAIL_PINS[id.to_u64()]
+    let expected=[0x3244414cu32,4500068,32611,320000+8000*(id%16),3808000-8000*(id/16),
+        4000,4000,2,8,2024,LA_MATERIAL_CRC,id,0,0,0,0]
+    if pin==0 || std.bytes.load_u32_le(data,LA_DETAIL_BYTES-4)!=pin {return false}
+    for i in 0u64..16 {
+        if std.bytes.load_u32_le(data,i*4)!=expected[i] {return false}
+    }
+    std.hash.crc32c(data[..LA_DETAIL_BYTES-4])==pin
+}
+
+@inline(always)
+priv fn la_detail_slot(id:u32)->u64 {((id&1)|((id>>3)&2)).to_u64()}
+
+fn la_detail_accept(mut cache:LaDetail,id:u32,data:[u8])->bool {
+    if id>=192 {return false}
+    let slot=la_detail_slot(id)
+    cache.ready[slot]=0
+    cache.seen[slot]=id+1
+    if !la_detail_valid(data,id) {return false}
+    if cache.pages.len()==0 {cache.pages=Vec.filled(4*LA_DETAIL_BODY,0u8)}
+    let start=slot*LA_DETAIL_BODY
+    let _=std.slice.copy_from(mut cache.pages[start..start+LA_DETAIL_BODY],data[64..LA_DETAIL_BYTES-4])
+    cache.ready[slot]=id+1
+    true
+}
+
+fn la_detail_request(view:LaView)->[u32;4] {
+    let ids=[0u32;4]
+    if !(view.zoom>0.9 && view.zoom<=48.0) {return ids}
+    let x=view.east-LA_WEST
+    let y=LA_NORTH-view.north
+    let radius=2300.0/view.zoom+2.0
+    if !(x>= -radius && y>= -radius && x<128000.0+radius && y<96000.0+radius) {return ids}
+    for i in 0u64..4 {
+        let ax=x+(if i&1==0 { -radius} else {radius})
+        let ay=y+(if i&2==0 { -radius} else {radius})
+        if ax>=0.0 && ax<128000.0 && ay>=0.0 && ay<96000.0 {
+            let id=(ay.to_u32()/8000)*16+ax.to_u32()/8000
+            if LA_DETAIL_PINS[id.to_u64()]!=0 {ids[la_detail_slot(id)]=id+1}
+        }
+    }
+    ids
+}
+
+priv fn la_detail_path(id:u32)->str {
+    if id>=192 {return ""}
+    let name=[0u8;17]
+    let _=std.slice.copy_from(mut name[..10],std.bytes.of_str("la-detail-"))
+    let n=10u64
+    if id>=100 {name[n]=49;n+=1}
+    if id>=10 {name[n]=48+((id/10)%10).to_u8();n+=1}
+    name[n]=48+(id%10).to_u8()
+    let _=std.slice.copy_from(mut name[n+1..n+5],std.bytes.of_str(".bin"))
+    std.text.from_utf8_slice(name[..n+5]) ?? ""
+}
+
+fn la_detail_load(mut cache:LaDetail,view:LaView) needs {std.sys.Fs} {
+    let ids=la_detail_request(view)
+    for i in 0u64..4 {
+        if ids[i]!=0 && cache.seen[i]!=ids[i] {
+            let data=la_read(la_detail_path(ids[i]-1),LA_DETAIL_BYTES)
+            let _=la_detail_accept(mut cache,ids[i]-1,data)
+        }
+    }
+}
+
+// Each byte holds a west-to-east group of four samples. A nibble holds
+// the mean absolute deviation for a 4 x 4 group. Limit the contrast so
+// historical shadows never cover current moving shadows or emit light.
+@inline(always)
+priv fn la_detail_site(cache:LaDetail,x:u32,y:u32)->i32 {
+    let id=(y/4000)*16+x/4000
+    let slot=la_detail_slot(id)
+    if cache.ready[slot]!=id+1 {return 0}
+    let start=slot*LA_DETAIL_BODY
+    let i=((y%4000)*1000+(x%4000)/4).to_u64()
+    let tag=(cache.pages[start+i].to_u32()>>((x&3)*2))&3
+    let j=(((y%4000)/4)*500+(x%4000)/8).to_u64()
+    let gain=(cache.pages[start+4000000+j].to_u32()>>(x&4))&15
+    let signs=[1i32, -1, -3,3]
+    signs[tag.to_u64()]*gain.to_i32()
+}
+
+@inline
+priv fn la_detail_delta(cache:LaDetail,u:f64,v:f64)->i32 {
+    let x=std.f64.clamp(u*0.5-0.5,0.0,63998.999999)
+    let y=std.f64.clamp(v*0.5-0.5,0.0,47998.999999)
+    let a=x.to_u32()
+    let b=y.to_u32()
+    let tx=((x-a.to_f64())*256.0+0.5).to_i32()
+    let ty=((y-b.to_f64())*256.0+0.5).to_i32()
+    let l=la_detail_site(cache,a,b)*(256-tx)+la_detail_site(cache,a+1,b)*tx
+    let r=la_detail_site(cache,a,b+1)*(256-tx)+la_detail_site(cache,a+1,b+1)*tx
+    (l*(256-ty)+r*ty+32768)>>16
+}
