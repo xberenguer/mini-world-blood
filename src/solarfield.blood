@@ -13,6 +13,8 @@ struct SolarGrid {
     west:Option<Vec<u8>> = .None
     summerlin:Option<Vec<u8>> = .None
     fq_south:bool=false,cortez:bool=false,carson:bool=false
+    golden_gate:bool=false,gate_roof:[u8;4]=[0u8;4]
+    gold_spike:bool=false,spike_light:[u8;24]=[0u8;24]
     redrock:bool=false,redrock_cells:Vec<u8>=Vec.filled(0,0u8)
     canopy:Option<Vec<u8>> = .None
     roofs:RoofReceivers=RoofReceivers{}
@@ -212,9 +214,11 @@ priv fn solar_horizon_registered(mut shade:[u8],mut limits:[i32],raw:[u8],west:[
     let fq=fq_south_inset()
     let ec=cortez_inset()
     let gn=carson_sun_inset()
+    let gs=spike_inset()
     let fq_mask=if towers.fq_south {north_inset_tiles(fq,FQ_SOUTH_RUNS)} else {0u64}
     let ec_mask=if towers.cortez {north_inset_tiles(ec,CORTEZ_RUNS)} else {0u64}
     let gn_mask=if towers.carson {north_inset_tiles(gn,CARSON_SUN_RUNS)} else {0u64}
+    let gs_mask=if towers.gold_spike {north_inset_tiles(gs,SPIKE_CAST_RUNS)} else {0u64}
     let horizon=[0i32;11136]
     for step in -guard..size {
         let line=first+sign*step
@@ -266,10 +270,14 @@ priv fn solar_horizon_registered(mut shade:[u8],mut limits:[i32],raw:[u8],west:[
         if gn_mask!=0 {
             north_inset_line(mut horizon,gn,gn_mask,across,line,lo,hi,offset,distance,reach)
         }
+        if gs_mask!=0 {
+            north_inset_line(mut horizon,gs,gs_mask,across,line,lo,hi,offset,distance,reach)
+        }
         if redrock && line>=rr_first && line<rr_end {
             redrock_solar_line(mut horizon,cells,across,line,lo,hi,offset,distance,reach)
         }
     }
+    if towers.golden_gate {gate_ground_sun(mut shade,raw,ox,oy,across,slope,sign,reach)}
 }
 
 fn solar_update(mut grid:SolarGrid,p:Pan,t:VegasTime,sky:Conditions,now:i64)->bool {
@@ -322,8 +330,17 @@ fn solar_update(mut grid:SolarGrid,p:Pan,t:VegasTime,sky:Conditions,now:i64)->bo
     let cells=if grid.redrock {grid.redrock_cells[..]} else {empty[..0]}
     solar_horizon_registered(mut shade,mut limits,data,west,outer,grid.x,grid.y,sun,cells,
         if grid.bands>=2 {
-            NorthTowers{fq_south:grid.fq_south,cortez:grid.cortez,carson:grid.carson}
+            NorthTowers{fq_south:grid.fq_south,cortez:grid.cortez,
+                carson:grid.carson,golden_gate:grid.golden_gate,gold_spike:grid.gold_spike}
         } else {NorthTowers{}})
+    if grid.golden_gate && grid.x<=337 && grid.x+SUN_W>332 &&
+            grid.y<=250 && grid.y+SUN_H>248 {
+        grid.gate_roof=gate_roof_light(grid,sun,limits)
+    }
+    if grid.gold_spike && grid.x<=409 && grid.x+SUN_W>404 &&
+            grid.y<=201 && grid.y+SUN_H>199 {
+        grid.spike_light=spike_roof_light(grid,sun,limits)
+    }
     if raised {
         roof_field(mut grid.roofs,limits,grid.x,grid.y,sun)
         if grid.carson && grid.bands>=2 {carson_wall_receivers(mut grid.roofs.shade,grid.x,grid.y)}
@@ -424,6 +441,7 @@ priv fn solar_samples(mut dst:[u32],x:i32,y:i32,grid:SolarGrid,shade:[u8],tiles:
     if first>=last {return}
     let row=y-NORTH_TOP
     let base=(row/2-grid.y)*SUN_W-ox
+    let gate=grid.golden_gate && left==NORTH_LEFT && y>= -1167 && y<= -1163
     let leaves=grid.canopy is .Some(_) && canopy_matches(grid.canopy_cache,grid.x,grid.y,grid.survey_center)
     let line=(row-2*grid.y)*SUN_W-ox
     let decks=if grid.i15_decks is .Some(_) && i15_deck_matches(grid.i15_cache,grid.x,grid.y) {
@@ -441,9 +459,14 @@ priv fn solar_samples(mut dst:[u32],x:i32,y:i32,grid:SolarGrid,shade:[u8],tiles:
         let extra=if i<marks.len() && marks[i]<128 {marks[i].to_i32()} else {0i32}
         let bit=(col%2+2*(row%2)).to_u8()
         if (tiles[1+2*u.to_u64()]&(1u8<<bit))==0 {
-            if left!=NORTH_LEFT || grid.roofs.shade.len()!=4*SUN_TILES {continue}
-            // Only the receiver's own height may shade a raised surface.
-            w=grid.roofs.shade[((row-2*grid.y)*2*SUN_W+col-2*ox).to_u64()].to_i32()
+            let piece=if gate {gate_piece(x+i.to_i32(),y)} else {0u32}
+            if piece==2 {continue}
+            if piece==1 {w=gate_roof_weight(grid.gate_roof,x+i.to_i32(),y)}
+            else {
+                if left!=NORTH_LEFT || grid.roofs.shade.len()!=4*SUN_TILES {continue}
+                // Only the receiver's own height may shade a raised surface.
+                w=grid.roofs.shade[((row-2*grid.y)*2*SUN_W+col-2*ox).to_u64()].to_i32()
+            }
             extra=0
         }
         if w==0 && extra==0 {continue}

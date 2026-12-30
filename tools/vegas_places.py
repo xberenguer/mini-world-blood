@@ -132,7 +132,8 @@ CHOICES = STOPS + REPLAYS + (LAX_TAKEOFF,)
 
 SEARCH_ALIASES = {
     LAX_TAKEOFF[0]: "runway departure take off",
-    34: "downtown casino",
+    15: "gold spike goldspike",
+    34: "downtown casino plaza golden gate california hotel",
     35: "redrock casino",
     36: "goldcoast casino",
     37: "new orleans casino",
@@ -146,13 +147,23 @@ SEARCH_ALIASES = {
 }
 
 
+# Keep the other matches in the list. Use the same first choice on Enter
+# and with --go, even for names shared by a city, a resort and a region.
+SHORT_NAMES = {"downtown": 15, "fremont": 15, "fremont street": 15, "red rock": 35}
+
+
+def exact_match(row, text):
+    query = " ".join(text.casefold().split())
+    return row[1].casefold() == query or SHORT_NAMES.get(query) == row[0]
+
+
 def matches(text):
     words = text.casefold().split()
     results = [row for row in CHOICES
             if all(w in (" ".join(row[1:]).casefold() + " " + SEARCH_ALIASES.get(row[0], ""))
                    for w in words)]
     # Keep the original town shortcut first when a highway stop also matches.
-    return sorted(results, key=lambda row: row[1].casefold() != text.strip().casefold())
+    return sorted(results, key=lambda row: not exact_match(row, text))
 
 
 def publish(code):
@@ -765,7 +776,7 @@ def main():
     if args.go is None:
         return picker()
     rows = matches(args.go)
-    exact = [r for r in rows if r[1].casefold() == args.go.strip().casefold()]
+    exact = [r for r in rows if exact_match(r, args.go)]
     if len(exact or rows) != 1:
         parser.error("Choose one destination from --list.")
     code, name, _ = (exact or rows)[0]

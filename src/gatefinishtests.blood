@@ -1,0 +1,105 @@
+namespace projector
+
+test "Golden Gate rejects stale ground, projection and partial cover independently" {
+    let rows=[0xfffffffffffu64,0xfffffffffff,0xfffffffffff,0xffffffff33b,0xff733100000,0x50000000000,0,0]
+    let cover=[0u8;88]
+    for j in 0u64..8 {
+        for i in 0u64..11 {cover[11*j+i]=((rows[j]>>(40-i*4))&15).to_u8()}
+    }
+    let day=[0xddc1a4u32;88]
+    let night=[0x112233u32;88]
+    let good=[0xa1f179c08b089021u64,0x06f35b4117885c80,0xe71b2d7fd65bcb4a]
+    assert gate_known(good)
+    for i in 0u64..3 {
+        good[i]^=1
+        assert !gate_known(good)
+        good[i]^=1
+    }
+    let a=gate_stamps(day,night,cover,11)
+    assert a[0]==0xa74b78939185c0b5u64
+    assert a[1]==0xdb1c4eefbf6177c3u64
+    assert a[2]==good[2] && !gate_known(a)
+    day[77]+=1
+    let b=gate_stamps(day,night,cover,11)
+    assert b[0]!=a[0] && b[1]==a[1]
+    night[2]+=1
+    let c=gate_stamps(day,night,cover,11)
+    assert c[0]==b[0] && c[1]!=b[1]
+    cover[41]=7
+    let d=gate_stamps(day,night,cover,11)
+    assert d[0]==c[0] && d[1]==c[1] && d[2]!=good[2]
+    cover[2]=7
+    let stale=gate_stamps(day,night,cover,11)
+    cover[2]=15
+    let short=gate_stamps(day,night,cover[..87],11)
+    assert stale[2]==0 && short[2]==0
+    let n=North{golden_gate:true,light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32)}
+    gate_register(mut n)
+    assert !n.golden_gate && !n.gate_pending
+}
+
+test "Golden Gate rejects a stale deferred finish and leaves partial streetlight data untouched" {
+    let n=North{golden_gate:true,gate_pending:true,survey_time:1798320081,
+        light:Vec.filled(88,0xddc1a4u32),dark:Vec.filled(88,0x112233u32)}
+    gate_bind(mut n)
+    assert n.dark[34]==0x112233 && n.light[34]==0xddc1a4
+    gate_register(mut n)
+    assert !n.golden_gate && !n.gate_pending
+    n.gate_pending=true
+    gate_register(mut n)
+    assert !n.gate_pending
+}
+
+test "Golden Gate keeps the lower drive open and lifts no projected sample twice" {
+    let day=[0xddc1a4u32;88]
+    let night=[0x112233u32;88]
+    day[30]=0x746462
+    gate_finish(mut day,mut night,11)
+    let roof=0i32
+    let wall=0i32
+    for j in 0i32..8 {
+        for i in 0i32..11 {
+            let k=(j*11+i).to_u64()
+            let x=i-203
+            let y=j-1167
+            let p=gate_piece(x,y)
+            if p==0 {assert day[k]==0xddc1a4 && night[k]==0x112233;continue}
+            for site in [CIRCA_SITE,PLAZA_SITE,NUGGET_SITE] {assert !hotel_inside(site,x,y)}
+            if p==1 {
+                roof+=1
+                assert day[k]==tint(0xddc1a4,16) && night[k]==roof_night(day[k])
+                for v in 0i32..2 {assert gate_ground(x,NORTH_TOP+(2*(y-NORTH_TOP)+v+GATE_SUN_RISE)/2)}
+            } else {
+                wall+=1
+                assert day[k]==twilight(0xddc1a4,0x746462,192) && night[k]==ink_tone(roof_night(day[k]),179)
+            }
+        }
+    }
+    assert roof==6 && wall==13 && gate_piece(-195,-1164)==0 && gate_piece(-202,-1162)==0
+}
+
+test "Golden Gate uses one fractional filter independently of the three west hotel flags" {
+    let cache=OrleansOverview{}
+    let dst=Vec.filled(1280*832,0u32)
+    let day=Vec.filled(147*144,0xc8c8c8u32)
+    let sun=WideSun{}
+    let t=vegas_date(1798488000000)
+    for n in [128i32,129,170,232,255,256,360,640] {
+        let left=( -201-VALLEY_TILE_LEFT)*128+93-n
+        let top=( -1167-VALLEY_TILE_TOP)*128+77-n
+        dst[0]=0x202020
+        wide_fremont_trim(mut dst,mut cache,0,false,true,day,day,147,sun,left,top,n,t,65536)
+        assert dst[0]==(32+(168*93*77+n*n/2)/(n*n)).to_u32()*0x010101
+    }
+    let box=wide_fremont_box()
+    let x=(box.left-VALLEY_TILE_LEFT)*128-33
+    let y=(box.top-VALLEY_TILE_TOP)*128-27
+    for gate in [true,false] {
+        wide_fremont_trim(mut dst,mut cache,7,false,gate,day,day,147,sun,x,y,232,t,0)
+        let count=0i32
+        for i in 0u64..21168 {if cache.ink[i]!=0 {count+=1}}
+        assert count==if gate {5654} else {5635}
+        assert cache.ink[95*147+62]==0
+        assert cache.ink[92*147+56]==if gate {0x1000000|night_exposure(0xc8c8c8)} else {0}
+    }
+}
