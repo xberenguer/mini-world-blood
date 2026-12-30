@@ -1,0 +1,127 @@
+namespace projector
+
+test "West Fremont accepts only registered owners and preserves canopy gaps through scratch reuse" {
+    let cache=OrleansOverview{}
+    let sun=WideSun{}
+    let dst=Vec.filled(1280*832,0u32)
+    let day=Vec.filled(150*144,0x8090a0u32)
+    let night=Vec.filled(150*144,0x102040u32)
+    let box=wide_fremont_box()
+    assert box.left== -257 && box.top== -1259 && box.right== -110 && box.bottom== -1115
+    let x=(box.left-VALLEY_TILE_LEFT)*128-33
+    let y=(box.top-VALLEY_TILE_TOP)*128-27
+    let t=vegas_date(1798488000000)
+    for flags in [0u32,8,9,0xffffffff] {
+        wide_fremont_trim(mut dst,mut cache,flags,day,night,150,sun,x,y,232,t,65536)
+    }
+    wide_fremont_trim(mut dst,mut cache,7,day[..21449],night,150,sun,x,y,232,t,65536)
+    wide_fremont_trim(mut dst,mut cache,7,day,night[..1],150,sun,x,y,232,t,65536)
+    wide_fremont_trim(mut dst,mut cache,7,day,night,146,sun,x,y,232,t,65536)
+    wide_fremont_trim(mut dst,mut cache,7,day,night,150,sun,0,0,232,t,65536)
+    assert cache.ink.len()==0 && cache.plate.len()==0
+    for flags in [4u32,3,1,6,5,2,7] {
+        wide_fremont_trim(mut dst,mut cache,flags,day,night,150,sun,x,y,232,t,65536)
+        for v in box.top..box.bottom {
+            for u in box.left..box.right {
+                let owner=0u32
+                for site in [CIRCA_SITE,PLAZA_SITE,NUGGET_SITE] {
+                    if hotel_inside(site,u,v) {assert owner==0;owner=site}
+                }
+                let c=cache.ink[((v-box.top)*147+u-box.left).to_u64()]
+                if flags&owner==0 {assert c==0;continue}
+                assert c>>24==1
+                if flags==7 {
+                    for dx in [-0.25f64,0.25] {
+                        for dy in [-0.25f64,0.25] {
+                            assert fremont_sample(u.to_f64()+dx,v.to_f64()+dy).weight==0
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert cache.ink.len()==21168 && cache.plate.len()==6600
+    // A subsequent larger Orleans shadow still needs a full physical crop.
+    wide_ink_begin(mut cache,MapBox{left:458,top:1240,right:540,bottom:1324})
+    assert cache.plate.len()>=4*82*84 && cache.ink.len()>=21168
+}
+
+test "West Fremont resolves the native names, dome, pool closing and reversible night wash once" {
+    let cache=OrleansOverview{}
+    let sun=WideSun{}
+    let dst=Vec.filled(1280*832,0u32)
+    let day=Vec.filled(150*144,0x8090a0u32)
+    let night=Vec.filled(150*144,0x102040u32)
+    let box=wide_fremont_box()
+    let x=(box.left-VALLEY_TILE_LEFT)*128-33
+    let y=(box.top-VALLEY_TILE_TOP)*128-27
+    day[13*150+49]=0x456789
+    // Half shade on open samples, no shade through a closed aperture.
+    sun.bands=2
+    sun.left=box.left
+    sun.strength=128
+    sun.field=Vec.filled((WS_ZERO+72*WS_PITCH).to_u64(),128u8)
+    sun.ground=Vec.filled((70*WS_COLS).to_u64(),0xffffffffffffffffu64)
+    let shut=((-1164-NORTH_TOP)/8*WS_COLS+(-239-SUMMERLIN_LEFT)/8).to_u64()
+    sun.ground[shut]=0
+    wide_fremont_trim(mut dst,mut cache,7,day,night,150,sun,x,y,256,vegas_date(1798488000000),65536)
+    assert cache.ink[1960]==(0x1000000|solar_tone(0x456789,64))
+    assert cache.ink[13983]==0x18090a0
+    assert cache.ink[18649]==(0x1000000|solar_tone(0x8090a0,64))
+    sun.strength=0
+    let band=0u32
+    for ms in [1798488000000i64,1798512900000,1798513200000,1798513380000,1798513200000] {
+        let t=vegas_date(ms)
+        wide_fremont_trim(mut dst,mut cache,7,day,night,150,sun,x,y,256,t,t.sunlight)
+        let base=if t.daylight==256 {0x18090a0u32} else {0x1000000|night_exposure(0x102040)}
+        assert cache.ink[1960]==if t.daylight==256 {0x1456789u32} else {base}
+        assert cache.ink[13983]==base && cache.ink[18649]==base
+        // Circa name and rear frame, Plaza dome and name, both Nugget rows.
+        for i in [3419u64,9620,12084,15459,13452,14040] {assert cache.ink[i]!=base}
+        assert (cache.ink[7702]!=base)==(ms<1798513200000)
+        assert (cache.ink[3587]!=base)==(t.daylight==0)
+        if ms==1798513200000 {
+            if band!=0 {assert band==cache.ink[3587]}
+            band=cache.ink[3587]
+        }
+        if ms==1798513380000 {assert band!=cache.ink[3587]}
+    }
+}
+
+test "West Fremont filters each fractional leading edge and integrates shared destination cells once" {
+    let cache=OrleansOverview{}
+    let sun=WideSun{}
+    let dst=Vec.filled(1280*832,0u32)
+    let day=Vec.filled(147*144,0xc8c8c8u32)
+    let t=vegas_date(1798488000000)
+    for site in [CIRCA_SITE,PLAZA_SITE,NUGGET_SITE] {
+        let x=if site==CIRCA_SITE { -198i32} else if site==PLAZA_SITE { -234} else { -163}
+        let y=hotel_bounds(site).top
+        for n in [129i32,170,232,253,254,255,256,360,640] {
+            let left=(x-VALLEY_TILE_LEFT)*128+93-n
+            let top=(y-VALLEY_TILE_TOP)*128+77-n
+            dst[0]=0x202020
+            wide_fremont_trim(mut dst,mut cache,site,day,day,147,sun,left,top,n,t,65536)
+            // Only 93 by 77 ticks of the first owned sample enter pixel zero.
+            let value=32+(168*93*77+n*n/2)/(n*n)
+            assert dst[0]==value.to_u32()*0x010101
+        }
+    }
+    let box=wide_fremont_box()
+    for n in [2800i32,REGION_FIT] {
+        let fit=n==REGION_FIT
+        let left=if fit {(REGION_X-1280*n)/2} else {(box.left-VALLEY_TILE_LEFT)*128-33}
+        let top=if fit {(REGION_Y-832*n)/2} else {(box.top-VALLEY_TILE_TOP)*128-27}
+        let indices=if fit {[473050u64,474330,474331]} else {[3841u64,3843,2561]}
+        let sums=[0i32;3]
+        for flags in [1u32,2,4,7] {
+            for k in indices {dst[k]=0}
+            wide_fremont_trim(mut dst,mut cache,flags,day,day,147,sun,left,top,n,t,65536)
+            for j in 0u64..3 {
+                let value=(dst[indices[j]]&255).to_i32()
+                if flags==7 {assert value>0 && std.i32.abs(sums[j]-value)<=1}
+                else {sums[j]+=value}
+            }
+        }
+    }
+}

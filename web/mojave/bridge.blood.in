@@ -1,13 +1,35 @@
 namespace projector
 
-// Only these three host calls cross the browser boundary. The city and
+// Only these four host calls cross the browser boundary. The city and
 // the regional renderer are separate packages with distinct memory.
 extern service AtlasHost {
     fn read(mut bytes:[u8])->i32="mojave_web_read"
     fn step(mut words:[i32])->i32="mojave_web_step"
+    fn section(id:u32,mut bytes:[u8])->i32="mojave_web_section"
     fn present(pixels:[u32],stamp:i64,east:i32,north:i32,scale:i32,
         focus_e:i32,focus_n:i32,height:i32,months:i32,colour:i32,snow:i32,distance:i32,
-        layers:i32,reports:i32,observations:u32)="mojave_web_present"
+        layers:i32,reports:i32,observations:u32,active:i32,rejected:i32)="mojave_web_present"
+}
+
+// The host keeps file handles. Ask only for sections touching this
+// window, even when the entire 384 km by 320 km collection is open.
+// Missing and invalid files both leave the checked 25 m terrain in use.
+priv fn web_sections(mut ten:MojaveTen,q:MojaveView)->(i32,i32) needs {AtlasHost} {
+    let probe=Vec.filled(0,0u8)
+    let used=0i32
+    let bad=0i32
+    for id in 0u32..240 {
+        if !mojave_section_needed(q,id) {continue}
+        let length=AtlasHost.section(id,mut probe)
+        if length==0 {continue}
+        let (n,_,_)=MJZ_PINS[id.to_u64()]
+        if length!=n.to_i32() {bad+=1;continue}
+        let raw=Vec.filled(n.to_u64(),0u8)
+        if AtlasHost.section(id,mut raw)==length && mojave_section_install(mut ten,raw,q,id) {
+            used+=1
+        } else {bad+=1}
+    }
+    (used,bad)
 }
 
 @export("mojave_web_run")
@@ -39,6 +61,10 @@ pub fn regional()->i32 needs {AtlasHost} {
     // Bit 0 is material, bit 1 paired replay, bit 2 relief and bit 3 the 25 m colour residual.
     // Read single files before the replay pair, once each.
     let command=[0i32;21]
+    // Bit 4 enables local 10 m sections over the full 25 m survey.
+    let window=MojaveWindow{}
+    let active=0i32
+    let rejected=0i32
     let layers=0i32
     let book=region_book()
     let scans=Vec.filled(0,0u8)
@@ -82,6 +108,8 @@ pub fn regional()->i32 needs {AtlasHost} {
                 layers=layers|2
             }
         }
+        let added=(command[20]&16)!=0 && (layers&4)!=0 && atlas.relief.fine.data.len()==MJF2_BYTES
+        if added {layers=layers|16}
         let enabled=layers&command[19]
         atlas.material_on=(enabled&1)!=0
         atlas.cover25_on=(enabled&9)==9
@@ -123,6 +151,17 @@ pub fn regional()->i32 needs {AtlasHost} {
         }
         let q=mojave_camera(MojaveView{ms:stamp,east:target_e,north:target_n,
             scale:command[4],route:command[5]!=0 && length>0})
+        let show=(enabled&20)==20 && q.scale<20 && mojave_sun(mojave_sky(q.ms),q.east,q.north).up> -0.03
+        let next=if show {mjz_window(q)} else {MojaveWindow{}}
+        if added || window!=next {
+            mojave_section_clear(mut atlas.relief.ten)
+            window=next
+            if show {
+                let (ok,bad)=web_sections(mut atlas.relief.ten,q)
+                active=ok
+                rejected=bad
+            } else {active=0;rejected=0}
+        }
         let now=if (enabled&2)!=0 {region_now(book,stamp)} else {RegionNow{}}
         let scan=if (enabled&2)!=0 {region_scan_at(scans,stamp)} else {RegionScan{}}
         if !mojave_region_frame(mut atlas,data,q,now,scans,scan,
@@ -134,7 +173,7 @@ pub fn regional()->i32 needs {AtlasHost} {
             canvas[i]=0xff000000u32|((c&255)<<16)|(c&65280)|((c>>16)&255)
         }
         AtlasHost.present(canvas,stamp,q.east,q.north,q.scale,target_e,target_n,point.height,
-            point.months,point.primary,(point.snow*100.0+0.5).to_i32(),length,layers,now.count,scan.mask)
+            point.months,point.primary,(point.snow*100.0+0.5).to_i32(),length,layers,now.count,scan.mask,active,rejected)
     }
     0
 }

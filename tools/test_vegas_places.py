@@ -14,6 +14,11 @@ from unittest.mock import patch
 import vegas_places as places
 
 
+def atlas_ids():
+    src = Path(places.__file__).resolve().parents[1] / "src" / "atlaslive.blood"
+    return set(map(int, re.findall(r"^const PLACE_\w+:i64=(\d+)", src.read_text(), re.M)))
+
+
 class Destinations(unittest.TestCase):
     def setUp(self):
         home = tempfile.TemporaryDirectory()
@@ -35,8 +40,8 @@ class Destinations(unittest.TestCase):
         self.assertEqual({row[0] for row in places.STOPS if 41 <= row[0] < 101}, shared)
 
     def test_atlas_destinations(self):
-        src = Path(places.__file__).resolve().parents[1] / "src" / "atlaslive.blood"
-        registered = set(map(int, re.findall(r"^const PLACE_\w+:i64=(\d+)", src.read_text(), re.M)))
+        registered = atlas_ids()
+        self.assertTrue(set(range(101, 136)) <= registered)
         self.assertEqual({row[0] for row in places.STOPS if row[0] >= 101}, registered)
         for query, code in (("LA Basin", 113), ("LAX", 115), ("Mount Wilson", 122)):
             self.assertEqual([r[0] for r in places.matches(query) if r[1] == query], [code])
@@ -70,7 +75,7 @@ class Destinations(unittest.TestCase):
             self.assertIn("#view=" + ",".join(marker.groups()) + ",wx", web, name)
 
     def test_ids_and_filter(self):
-        ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 34)) | set(range(41, 66)) | set(range(101, 136))
+        ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 36)) | set(range(41, 66)) | atlas_ids()
         self.assertEqual({row[0] for row in places.STOPS}, ids)
         self.assertEqual(len(places.STOPS), len(ids))
         self.assertEqual([r[0] for r in places.matches("MEAD lake")], [50, 48, 49, 47, 58])
@@ -83,6 +88,23 @@ class Destinations(unittest.TestCase):
         self.assertFalse(places.matches("unknown"))
         with self.assertRaises(ValueError):
             places.publish(20)
+
+    def test_resort_selectors(self):
+        root = Path(places.__file__).resolve().parents[1]
+        mac = (root / "src/macmenu.blood").read_text()
+        js = (root / "web/view.js").read_text()
+        for code, name, area, layer, previous in (
+            (34, "Circa", "West Fremont", 2, 15),
+            (35, "Red Rock Resort Spa", "Summerlin", 5, 29),
+        ):
+            label = f"{name} - {area}"
+            self.assertEqual(places.matches(f"{area} {name}"), [(code, name, area)])
+            self.assertEqual(places.matches(name)[0][0], code)
+            ids = [row[0] for row in places.STOPS]
+            self.assertEqual(ids[ids.index(previous) + 1], code)
+            self.assertEqual(mac.count(f'c"{label}",{code})'), 1)
+            self.assertEqual(js.count(f"[{code}, '{label}', {layer}]"), 1)
+        self.assertEqual([r[0] for r in places.matches("red rock")], [41, 42, 43, 44, 35])
 
     def test_silverado_ranch_park(self):
         park = (33, "Silverado Ranch Park", "South valley")

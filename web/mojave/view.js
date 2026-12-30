@@ -51,7 +51,8 @@ const view = { kind: 'view', ms: 1768507200000, east: 512000, north: 3886000,
   scale: 300, metre: -1, route: false, serial: 0, choice: 0, roads: false, pins: [], enabled: 0 };
 const landmarks = [[617169, 4014930], [491996, 4002697], [516234, 3773258],
   [529666, 3741657], [620295, 3816158], [516800, 4021600],
-  [593746, 3946809], [633307, 3788310], [666078, 3814934]];
+  [593746, 3946809], [633307, 3788310], [666078, 3814934],
+  [367400, 4023552], [500220, 4026200], [691140, 3752784]];
 let distance = 432981, required = 0;
 let worker, busy = false, ready = false;
 let queued = null, submitted = 0, layers = 0, fullRelief = false;
@@ -105,7 +106,10 @@ function unavailable(reason) {
 }
 function layerControls() {
   $('add').disabled = !ready || !!queued || !!submitted;
-  $('add').hidden = layers === (fullRelief ? 15 : 11);
+  $('add').hidden = !fullRelief && layers === 11;
+  $('ten').hidden = $('tenState').hidden = !(layers & 16);
+  $('ten').disabled = !(view.enabled & 4);
+  $('ten').setAttribute('aria-pressed', String((view.enabled & 20) === 20));
   $('ground').hidden = !(layers & 1);
   $('cover25').hidden = !(layers & 8);
   $('cover25').disabled = !(view.enabled & 1);
@@ -118,6 +122,8 @@ function layerControls() {
 }
 function queueLayers(files) {
   if (!files.length || queued || submitted) return;
+  const sections = files.filter(f => /\.mjz$/i.test(f.name));
+  files = files.filter(f => !/\.mjz$/i.test(f.name));
   const material = files.find(f => f.size === 98304064);
   const cover25 = files.find(f => f.size === 98304080);
   const fine = files.find(f => f.size === 991296 || f.size === 176284256);
@@ -129,13 +135,14 @@ function queueLayers(files) {
     return;
   }
   const mask = ((material ? 1 : 0) | (scans ? 2 : 0) | (fine ? 4 : 0) | (cover25 ? 8 : 0)) & ~layers;
-  if (!mask) {
+  const selected = mask | (sections.length ? 16 : 0);
+  if (!selected) {
     $('layerState').textContent = 'Already loaded. Use the buttons to compare layers.';
     return;
   }
   if (mask & 4) $('fine').textContent = fine.size === 176284256 ? '25 m terrain' : 'Black Mountains';
-  queued = { material, reports, scans, fine, cover25, mask };
-  view.enabled |= mask;
+  queued = { material, reports, scans, fine, cover25, sections, mask:selected };
+  view.enabled |= selected;
   $('layerState').textContent = 'Checking local files…';
   layerControls();
   if (ready) request();
@@ -214,20 +221,32 @@ function display(data) {
   // this one-time file read even when the picture itself is out of date.
   if (submitted) {
     layers = data.layers;
-    const rejected = submitted & ~layers;
+    const rejected = (submitted & ~layers) | (data.selectionError ? 16 : 0);
     submitted = 0;
     view.enabled &= layers;
-    $('layerState').textContent = (rejected & 4) && !fullRelief
+    $('layerState').textContent = data.selectionError
+      ? 'Choose distinct, unrenamed .mjz files in a browser with local worker file access.'
+      : (rejected & 16)
+      ? 'Open mojave-25m.bin with the full 50 m survey and your .mjz files.'
+      : (rejected & 4) && !fullRelief
       ? 'The 25 m layer needs the full 50 m relief survey. Reopen with mojave-relief.bin.'
       : (rejected & 8) && !(layers & 1) && !(rejected & 1)
         ? 'Open mojave-material.bin with mojave-cover.bin for the 25 m colour layer.'
       : rejected ? 'A file is damaged or incompatible. Check the download and try again.'
       : (layers & 8) && !(view.enabled & 1) ? 'Turn on Ground colour to see 25 m colour.'
+      : (layers & 16) ? 'Try Sierra Nevada, Panamint Range or Palen Pass area in daylight.'
       : 'Select a loaded layer to toggle it.';
     if (rejected && !$('notes').open) $('notes').showModal();
     layerControls();
   }
   if (data.serial !== view.serial) return send();
+  if (layers & 16) {
+    const info = (view.enabled & 20) !== 20 ? 'Turn on both terrain layers to compare.'
+      : data.rejected ? data.rejected + ' damaged in view. Using 25 m there.'
+      : data.active ? data.active + ' in view.'
+      : 'Zoom in by daylight over a selected area.';
+    $('tenState').textContent = data.registered + ' selected · ' + info;
+  }
   if (data.bytes) scene.putImageData(new ImageData(data.bytes, 2560, 1664), 0, 0);
   fitScreen();
   $('cover').hidden = true;
@@ -341,7 +360,8 @@ $('where').onchange = () => {
     routePlace(metre);
   }
   if (metre <= -10) {
-    manual(...landmarks[-10 - metre], 25);
+    // The three close terrain cameras also work with the base survey.
+    manual(...landmarks[-10 - metre], metre <= -19 ? closest() : 25);
     $('where').value = String(metre);
   }
 };
@@ -381,7 +401,7 @@ $('layerFiles').onchange = () => {
   queueLayers(Array.from($('layerFiles').files));
   $('layerFiles').value = '';
 };
-for (const [button, bit] of [['ground', 1], ['replay', 2], ['fine', 4], ['cover25', 8]]) {
+for (const [button, bit] of [['ground', 1], ['replay', 2], ['fine', 4], ['cover25', 8], ['ten', 16]]) {
   $(button).onclick = () => {
     view.enabled ^= bit;
     layerControls();

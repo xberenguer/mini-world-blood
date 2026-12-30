@@ -75,6 +75,15 @@ Vegas. In LA and Barcelona check the corresponding city and regional
 views against their own geometry, including the first frame after a
 camera jump. The Orleans itself is specific to the Vegas survey.
 
+Also check a one-pixel daylight pan across the [Gold Coast windows](GOLDCOAST.md),
+a cold zoom at [West Fremont](FREMONT-HOTELS.md), and the morning and
+afternoon silhouette at [Red Rock](REDROCK.md). LA and Barcelona should
+hold the same real-world building and lighting across lens changes using
+their own local surfaces. Apply the [apron visibility check](APRON-LIGHTS.md)
+at LAX and El Prat. The KLAS ground mask, Strip roof identifiers and
+Vegas solar fixes are specific to their checked surveys. Require evidence
+for each location before adding any extra lamps or changing a footprint.
+
 Use [map registration](../MAP.md), [the terrain recipe](TERRAIN-BUILD.md), [regional plan](VALLEYPLAN.md), [map editions](VALLEYWORK.md), [site registration](VALLEYSITES.md) and [LA validation](../src/lacity.blood). Retain the original source date, precision, bounds, confidence, checksum and license for each layer. Prefer measurements and fitted classes. Never paste imagery into a modeled surface.
 
 | Survey or behavior | LA decision and acceptance |

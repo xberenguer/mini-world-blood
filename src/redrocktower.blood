@@ -1,0 +1,130 @@
+namespace projector
+
+// At this scale each half row subtends about 1.8 m. Keep the measured
+// parapet and the west face in a single orthographic column. The pool
+// side follows the bend. The last columns turn toward the south return.
+// The angle and colours approximate the exterior seen at pool level.
+priv fn rr_glass(col:i32,below:i32,side:i32,direct:i32,bands:SkyBands)->u32 {
+    // A pane and its reflection share a world-space bay. The warm strips
+    // are narrower than a sample, so integrate them with the glass before
+    // the ordinary terrain projector supplies its 5 by 7 ASCII contrast.
+    let bay=col+side/2
+    let tier=(below*5+col%2)/11
+    let a=grain(bay,149+tier)
+    let b=grain(bay+1,149+tier)
+    let edge=if below<=1 {64} else {0}
+    let rail=if (below*5+col%2)%11<5 {26} else {6}
+    let window=if a%9<3 {41} else if b%8<3 {23} else {4}
+    let stone=std.num.clamp(42+edge+rail+direct/3,0,216)
+    let clear=twilight(0x998478,0x626675,(39+side*6).to_u32())
+    let day=twilight(0xdbc5a3,clear,stone.to_u32())
+    let bronze=twilight(0x52372b,0x282638,(38+side*5).to_u32())
+    let k=std.num.clamp(14+window+rail+edge+a%9,0,186)
+    let night=twilight(0xffca82,bronze,k.to_u32())
+    sun_pixel(day,night,bands)
+}
+
+priv fn rr_faces(mut material:[u32],cells:[u8],t:VegasTime,level:i32) {
+    if cells.len()!=RR_SUN_SIZE || material.len()!=29*60 {return}
+    let bands=sky_bands(level)
+    let power=air_sun(t,level).power
+    for i in 0i32..29 {
+        let half=[0u32;120]
+        let front=0i32
+        let z=0i32
+        // Preserve every unsupported gap between surveyed roof taps.
+        // The upper surface occludes the ground only at its own rise.
+        for j in 1i32..47 {
+            let code=cells[(30*j+i).to_u64()].to_i32()
+            if code<33 || code>36 {continue}
+            let y=2*(18+j)-code
+            let speck=grain(i,j)%9-4
+            let c=sun_pixel(tint(0xb9a993,speck),tint(0x221d24,speck/2),bands)
+            half[y.to_u64()]=0xff000000|c
+            half[(y+1).to_u64()]=0xff000000|c
+            front=y+2
+            z=code
+        }
+        if z!=0 {
+            // The lower masses are already in the survey. Stop at the
+            // 18.7 m deck and soften the meeting with the existing podium.
+            let side=std.num.clamp((i-15)*2,0,28)
+            let facing=(t.cast_east.to_f64()*(1.0-0.028*side.to_f64())+
+                t.cast_north.to_f64()*(0.052*side.to_f64()-0.47))/1100000.0
+            let direct=(std.f64.clamp(facing,0.0,1.0)*power*224.0).to_i32()
+            let depth=z-11
+            for j in 0i32..depth {
+                let w=std.num.min(255,72*(depth-j)).to_u32()
+                half[(front+j).to_u64()]=(w<<24)|rr_glass(i,j,side,direct,bands)
+            }
+        }
+        for j in 0u64..60 {
+            let a=half[2*j]
+            let b=half[2*j+1]
+            material[29*j+i.to_u64()]=wide_quarter(a,a,b,b)
+        }
+    }
+}
+
+// Use the same masked material for the native survey and for the wide
+// field beneath it. Paint before aircraft, moving cars and weather.
+priv fn redrock_tower(mut dst:[u32],mut marks:[u64],solar:SolarGrid,
+        left:i32,top:i32,n:i32,t:VegasTime,level:i32) {
+    let box=MapBox{left: -4391,top:2274,right: -4362,bottom:2334}
+    if !solar.redrock || solar.redrock_cells.len()!=RR_SUN_SIZE ||
+            !wide_event_visible(box,left,top,n) {return}
+    let material=[0u32;1740]
+    rr_faces(mut material,solar.redrock_cells,t,level)
+    wide_event_filter(mut dst,material,29,box,left,top,n,true,true)
+    if n==128 && marks.len()==832 {
+        let x=((box.left+14-VALLEY_TILE_LEFT)*128-left)/128
+        let y=((box.top+30-VALLEY_TILE_TOP)*128-top)/128
+        region_mark(mut marks,x,y,31)
+    }
+}
+
+
+test "Red Rock retains the curved roof, clear podium, responsive glass and quiet night" {
+    let near=[0u32;1740]
+    let evening=[0u32;1740]
+    let cells=redrock_solar_cells()
+    let sun=vegas_date(1798488000000)
+    rr_faces(mut near,cells,sun,65536)
+    rr_faces(mut evening,cells,vegas_date(1798437930000),0)
+    let cover=0i32
+    let warm=0i32
+    let lit=0i32
+    for i in 0u64..1740 {
+        assert (near[i]>>24)==(evening[i]>>24)
+        if near[i]==0 {continue}
+        cover+=1
+        if luma(evening[i])>=50 {warm+=1}
+        assert luma(evening[i])<158
+        if luma(near[i])>luma(evening[i]) {lit+=1}
+    }
+    assert cover>540 && cover<840 && warm>180 && lit>cover/2
+    assert near[0]==0 && near[28]==0 && near[1739]==0
+    assert near[5+29*1]!=0 && evening[5+29*1]!=0
+    let night=sky_bands(0)
+    assert rr_glass(8,2,0,0,night)==rr_glass(8,2,0,180,night)
+    let day=sky_bands(65536)
+    assert rr_glass(8,2,0,0,day)!=rr_glass(8,2,0,180,day)
+}
+
+test "Red Rock tower registration blocks partial maps and clips odd camera cuts" {
+    let scene=Vec.filled(1280*832,0x101319u32)
+    let marks=[0u64;832]
+    let solar=SolarGrid{redrock_cells:redrock_solar_cells()}
+    let x=(RR_SUN_X-VALLEY_TILE_LEFT)*128+64
+    let y=(2274-VALLEY_TILE_TOP)*128+64
+    let t=vegas_date(1798437930000)
+    redrock_tower(mut scene,mut marks,solar,x,y,128,t,0)
+    assert marks[2]==0 && scene[1280+5]==0x101319
+    solar.redrock=true
+    redrock_tower(mut scene,mut marks,solar,x,y,128,t,0)
+    assert marks[2]&1!=0 && scene[1280+5]!=0x101319
+    assert scene[1280+29]==0x101319 && scene[60*1280]==0x101319
+    let proof=scene[1280+5]
+    redrock_tower(mut scene,mut marks,solar,x+29*128,y,128,t,65536)
+    assert scene[1280+5]==proof
+}
