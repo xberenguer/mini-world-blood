@@ -160,6 +160,29 @@ and six regional cells. Protect the 33 wall samples from the shadow
 that originally fell on the low surface behind them. Check field 128,
 an odd pan, 256 and 360. The moving shadow must leave at night.
 
+## Golden Gate south addition
+
+The [owner described the planned south expansion](https://vegasinc.lasvegassun.com/business/2011/sep/21/downtown-resurgence-inspires-golden-gate-expand/)
+and the [hotel dates its new tower to 2012](https://www.goldengatecasino.com/our-story/).
+The association of this particular rear wall with that project is an
+inference. The [2022 county survey](https://s3-us-west-2.amazonaws.com/usgs-lidar-public/NV_ClarkCo_2_B22/ept.json)
+measures a continuous upper surface about 19.6 to 19.9 m above grade.
+It continues behind the older [building outline](https://www.openstreetmap.org/way/257865725).
+
+In the Circa and Fremont Street views the [registered finish](../src/gatefinish.blood)
+uses the existing wall colours for the six fully covered roof and 13
+wall samples. Leave the eleven ambiguous positions and the
+[covered drive](https://www.openstreetmap.org/way/1249454934) alone.
+The [two complete sun tiles](../src/gatesun.blood) at rise 11 come
+from eight of the fourteen measured ground positions. Restrict the
+cast to clear ground and preserve the same six roof receivers at wider
+zoom. There is no separate low-resolution caster. Do not assign the
+2017 frontage, signs, windows or extra lighting to this wall.
+
+Compare pan `-1540 -3212` at fields 128, 129, 232, 255, 256 and 360.
+Repeat during the Plaza countdown, after sunset and after a return from
+a different destination.
+
 ## Places shortcuts
 
 Choose **Downtown & Fremont Street** to return from the full valley
@@ -181,5 +204,5 @@ from the same list. The full desert and town names still work.
   podium under review. The older ground survey predates the
   [food hall expansion](https://investors.boydgaming.com/2022-11-17-Fremont-Hotel-and-Casino-to-Debut-All-New-Food-Hall-this-December).
   Rebuilding the lower parts needs a reliable view of the areas that
-  the current model hides. Verify the Golden Gate extension and the
-  north Plaza roof boundary before extending either outline.
+  the current model hides. Keep the mixed Golden Gate edges and the
+  north Plaza roof boundary under review before extending either outline.
