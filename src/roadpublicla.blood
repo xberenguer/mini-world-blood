@@ -1,0 +1,496 @@
+namespace projector
+
+// Public road edition only. The LST1 reader intentionally drops invalid
+// input at runtime. Check the files *before* that can disguise a partial
+// installation as an uninstalled one. Never use this after a private failure.
+fn road_public_la()->bool needs {std.sys.Fs,std.sys.Stdio} {
+    for path in ["la-graph.bin","la-graph-windows.bin","la-graph-opposed.bin","la-demand.bin"] {
+        let present=try {
+            let _=std.sys.Fs.lstat(path)?
+            true
+        } catch {
+            std.sys.IoError{kind:std.sys.IoKind.NotFound,..}=>false,
+            std.sys.IoError{..}=>return false
+        }
+        if present {
+            std.sys.Stdio.eprintln("LA public | LST1 input present, require the private suite")
+            return false
+        }
+    }
+    let map=la_local_map(Vec.filled(0,0u32),Vec.filled(0,0u32))
+    // la_valid checks each edition and CRC. These packs are optional for
+    // the viewer, but a missing component is never a complete road proof.
+    if map.street.paths.len()!=0 || map.street.windows.len()!=0 || map.street.opposed.len()!=0 ||
+            map.street.demand.len()!=0 || map.basin.len()==0 || map.regional.len()==0 ||
+            map.freeway.len()==0 || map.blocks.len()==0 || map.ring.len()==0 ||
+            map.orange.len()==0 || map.repairs.len()==0 || map.yards.len()==0 ||
+            map.plants.len()==0 || map.river.len()==0 || map.sepground.len()==0 ||
+            map.southroads.len()==0 || map.southcover.len()==0 || map.southblocks.len()==0 ||
+            map.roofs.len()==0 || !la_valid(map) {
+        std.sys.Stdio.eprintln("LA public | incomplete or damaged LA road and scenery edition")
+        return false
+    }
+    if !la_lrt_release(map) || !road_walk_register(map.regional) ||
+            !rpla_regional(map.freeway) || !rpla_replays(map) {
+        std.sys.Stdio.eprintln("LA public | regional links, crosswalks or section counts failed")
+        return false
+    }
+    if !rpla_101(map.roads) {
+        std.sys.Stdio.eprintln("LA public | US 101 direction, deck or clock failed")
+        return false
+    }
+    if !rpla_central(map.roads) || !rpla_broadway(map.roads) {
+        std.sys.Stdio.eprintln("LA public | central paths, admissions or closure replay failed")
+        return false
+    }
+    if !rpla_lights(map) || !rpla_frames(map) || !rpla_coast(map) {
+        std.sys.Stdio.eprintln("LA public | fixed light, road motion or coastal overlay failed")
+        return false
+    }
+    std.sys.Stdio.eprintln("LA public | 30 regional directions, US 101, Broadway and 8 central directions checked")
+    std.sys.Stdio.eprintln("LA public | LST1 absent. Local network demand, opposing traffic, approaches and closure diversions unverified")
+    true
+}
+
+// Pacific midnight on Thursday and Saturday, 17 and 19 December 2026.
+// A section total belongs to the *pair*, not to each directed path.
+priv fn rpla_regional(data:[u8])->bool {
+    let daily=[243000i64,322000,283000,243000,158000,237000,110000,224000,
+        317000,176000,193000,217000,269000,242000,216000]
+    let peak=[14700i64,20000,17300,16500,10100,15200,6600,18400,
+        19000,11300,12300,13800,18300,14800,13100]
+    for i in 0u64..15 {
+        let a=la_highway(data,i*2)
+        let b=la_highway(data,i*2+1)
+        if a.daily!=daily[i] || a.peak!=peak[i] || b.daily!=daily[i] || b.peak!=peak[i] {return false}
+        for start in [499304i64,499352] {
+            let sum=0i64
+            for j in 0i64..24 {
+                let h=rim_hour(start+j)
+                let n=la_highway_count(a,h)
+                let m=la_highway_count(b,h)
+                if n<=0 || m<=0 || n>m+1 || m>n+1 || !rpla_stream(a,h,n) || !rpla_stream(b,h,m) {return false}
+                if start==499304 && (j==8 || j==17) && n+m!=peak[i] {return false}
+                sum+=n+m
+            }
+            if sum!=daily[i] {return false}
+        }
+    }
+    true
+}
+
+// Verify every direction-hour admission. Derive the ordinal directly so
+// repeated or missing tickets cannot be hidden by an equal hourly sum.
+priv fn rpla_stream(path:LaHighway,h:RimHour,n:i64)->bool {
+    let clocks=la_clock_count(n)
+    let total=0i64
+    for rank in 0i64..clocks {
+        let stream=la_road_stream(path,h,n,rank)
+        let prior=h.key*3600000
+        if stream.size<=0 || stream.size>2300 || stream.minimum<1500 {return false}
+        for k in 0i64..stream.size {
+            let p=la_highway_pass(stream,k)
+            let j=k*clocks+rank
+            if j>=n || p.ticket!=h.key*1048576+path.id*16384+j ||
+                    p.stamp-prior<(if k==0 {750i64} else {stream.minimum}) ||
+                    p.stamp>(h.key+1)*3600000-750 {return false}
+            total+=1
+            prior=p.stamp
+        }
+    }
+    total==n
+}
+
+priv fn rpla_101(roads:[u8])->bool {
+    let v=LaView{east: -532.0,north:992.0,zoom:12.0}
+    let decks=[LaDeck{};18]
+    if la_101_decks(mut decks,roads,v)!=18 {return false}
+    for south in [false,true] {
+        let knots=[LaKnot{};68]
+        let n=la_101_path(mut knots,roads,south)
+        if n!=(if south {60u64} else {68}) || (knots[n-1].east>knots[0].east)!=south {return false}
+        let stations=if south {
+            [25.45f64,1062.19,2270.08,2566.99,2641.67,2765.51,2890.50,2994.66,3165.54]
+        } else {
+            [397.95f64,558.54,662.57,787.66,911.41,981.75,1282.30,2493.79,3530.65]
+        }
+        for lane in 0i32..3 {
+            for s in stations {
+                let p=la_101_pin(knots[..n],south,lane,s)
+                let q=la_xy(v,p.east,p.north,0.0)
+                if !la_101_under(decks,q.x,q.y) {return false}
+            }
+            // A deck predicate covering every lane everywhere would
+            // otherwise pass all nine negative controls.
+            let p=la_101_pin(knots[..n],south,lane,1700.0)
+            let q=la_xy(v,p.east,p.north,0.0)
+            if la_101_under(decks,q.x,q.y) {return false}
+        }
+    }
+    for start in [499304i64,499352] {
+        let total=0i64
+        let peak=0i64
+        let prior=[0i64;6]
+        for i in start..start+24 {
+            let h=rim_hour(i)
+            let count=0i64
+            for k in 0u64..6 {
+                let lane=(k%3).to_i32()
+                let n=la_101_count(h,k>=3,lane)
+                if n<=0 {return false}
+                count+=n
+                for j in 0i64..n {
+                    let t=la_101_ticket(h,k>=3,lane,n,j).stamp
+                    if t<i*3600000 || t>=(i+1)*3600000 || t-prior[k]<1230 {return false}
+                    prior[k]=t
+                }
+            }
+            peak=std.num.max(peak,count)
+            total+=count
+        }
+        if total!=165750 || peak>10125 || (start==499304 && peak!=10125) {return false}
+    }
+    true
+}
+
+// Four one-way approaches and the two opposing pairs on Welcome
+// and Council. The latter use interval observations, not annual counts.
+priv fn rpla_central(roads:[u8])->bool {
+    let daily=[2779i64,5733,3122,3895,81,104,179,160]
+    let annual=[16676i64,34398,18734,23371,0,0,0,0]
+    let sizes=[35u64,20,20,12,7,7,9,9]
+    let cm=[76127i64,35873,34291,27578,27321,27321,19047,19047]
+    let knots=[LaKnot{};35]
+    for r in 0u64..8 {
+        let n=lac_path(mut knots,roads,r)
+        if n!=sizes[r] || std.f64.round(100.0*knots[n-1].metres).to_i64()!=cm[r] ||
+                lac_aadt(r)!=annual[r] {return false}
+        let de=knots[n-1].east-knots[0].east
+        let dn=knots[n-1].north-knots[0].north
+        let forward=[dn, -de, -dn, -de,dn, -dn,de, -de]
+        if forward[r]<=0.0 {return false}
+        for start in [499304i64,499352] {
+            let total=0i64
+            let prior=0i64
+            let stops=[LaBroadStop{};3]
+            let queue=[LaBroadQueue{};3]
+            let used=lac_stops(mut stops,r)
+            if r<4 && used==0 {return false}
+            for i in start..start+24 {
+                let h=rim_hour(i)
+                let count=lac_count(r,h)
+                if count<0 || count>503 || (r>=4 && count>19) {return false}
+                total+=count
+                for j in 0i64..count {
+                    let t=lac_pass(r,h,count,j).stamp
+                    if t<i*3600000 || t>=(i+1)*3600000 || t-prior<3500 {return false}
+                    prior=t
+                    if r>=4 {continue}
+                    let pos=lac_move(mut queue,stops[..used],t,t+350000)
+                    if pos.spill!=0 || pos.clock<=77000 || !rpla_green(stops[..used],queue) {return false}
+                }
+            }
+            if total!=daily[r] {return false}
+        }
+    }
+    true
+}
+
+priv fn rpla_green(stops:[LaBroadStop],queue:[LaBroadQueue])->bool {
+    for i in 0u64..stops.len() {
+        let phase=la_broadway_phase(stops[i],queue[i].release)
+        if phase<2100 || phase>=stops[i].green-1000 {return false}
+    }
+    true
+}
+
+priv fn rpla_broadway(roads:[u8])->bool {
+    let knots=[LaKnot{};66]
+    if la_broadway_path(mut knots,roads)!=66 || knots[0].north>=knots[65].north {return false}
+    // Fifteen public records in each direction between Second and
+    // Temple. First sits inside the restricted span, not at its end.
+    let ids=[5643u64,5644,4923,4924,5143,5144,4949,4950,4951,4952,4953,4954,4955,5641,5642]
+    for i in 0u64..ids.len() {if knots[45+i].record!=ids[i] {return false}}
+    for (i,cm) in [(45u64,117755i64),(49,135097),(60,164348)] {
+        if std.f64.round(knots[i].metres*100.0).to_i64()!=cm {return false}
+    }
+    for south in [false,true] {
+        let left=la_broad_arm(.Park,south,false)
+        let right=la_broad_arm(.Park,south,true)
+        if left.end!=(if south {14968i64} else {117755}) ||
+                right.begin!=(if south {61561i64} else {164348}) {return false}
+    }
+    let source=[8815i64,8009,8863,6186]
+    let through=[5922i64,4795,5954,3702]
+    for k in 0u64..4 {
+        let south=k%2!=0
+        let start=if k<2 {1997216i64} else {1997408}
+        let samples=0i64
+        let total=0i64
+        let prior=0i64
+        let stops=[LaBroadStop{};12]
+        let queue=[LaBroadQueue{};12]
+        la_broadway_stops(mut stops,south)
+        for q in start..start+96 {
+            let n=la_broadway_count(q,south)
+            let raw=la_broadway_total(k>=2,south,(q-start).to_u64())
+            if n<0 || n>raw {return false}
+            samples+=raw
+            total+=n
+            for j in 0i64..n {
+                let t=la_broadway_pass(q,south,n,j).stamp
+                if t<q*900000 || t>=(q+1)*900000 || t-prior<2000 {return false}
+                prior=t
+                let pos=la_broadway_move(mut queue,stops,t,t+400000)
+                if pos.spill!=0 || pos.clock<=LA_BROADWAY_END || !rpla_green(stops,queue) {return false}
+            }
+        }
+        if samples!=source[k] || total!=through[k] {return false}
+    }
+    // Freeze the admission clock and step through the NYELA order in
+    // both directions. Only Broadway is available without the local graph.
+    let v=LaView{east: -241.75,north: -10.813,zoom:30.0}
+    let pixels=Vec.filled(1280*832,0u32)
+    let depth=Vec.filled(1280*832,0u16)
+    let times=[1798466399999i64,1798466400000,1798678799999,1798678800000,
+        1798811999999,1798812000000,1798869599999,1798869600000]
+    let baseline=0i32
+    for i in [0u64,1,2,3,4,5,6,7,6,5,4,3,2,1,0] {
+        let drawn=la_broadway(mut pixels,depth,roads,v,1798678800000,256,times[i])
+        if i==0 && baseline==0 {baseline=drawn}
+        if baseline<=0 || drawn!=(if i>=3 && i<=5 {0i32} else {baseline}) {return false}
+    }
+    true
+}
+
+// Compare complete public road paints against the same pavement with
+// just the fixed BSL pass removed. No cars, signals or building lights.
+priv fn rpla_lights(map:LaSurvey)->bool needs {std.sys.Stdio} {
+    let lit=Vec.filled(1280*832,0u32)
+    let bare=Vec.filled(1280*832,0u32)
+    let layers=[0u64,1,2,0,0,0]
+    let east=[ -36.25f64, -1474.3125, -2652.125, -142.9375,503.375,706.6875]
+    let north=[27.5f64,2258.8125, -2795.5625,95.875,197.9375,162.6875]
+    let colors=[0xc6e0ffu32,0xddeaff,0xfff0da,0xffad58,0xb6e4ff,0]
+    for i in 0u64..6 {
+        let v=LaView{east:east[i],north:north[i],zoom:32.0}
+        let local=match layers[i] {
+            1=>LaView{east:v.east+1500.0,north:v.north-2250.0,zoom:v.zoom},
+            2=>LaView{east:v.east+2750.0,north:v.north+2750.0,zoom:v.zoom},
+            _=>v
+        }
+        for day in [0i32,128,224,256] {
+            for k in 0u64..lit.len() {lit[k]=0x17171f;bare[k]=0x17171f}
+            let off=[0u16;1]
+            let a=match layers[i] {
+                1=>la_echo_roads(mut lit,map.echo,v,day),
+                2=>la_south_roads(mut lit,map.southroads,v,day),
+                _=>la_roads(mut lit,map.roads,v,day)
+            }
+            let b=match layers[i] {
+                1=>la_road_draw(mut bare,map.echo,local,day,LA_ECHO_LIGHT_START,0,mut off,BasinLight{},LaWetness{}),
+                2=>la_road_draw(mut bare,map.southroads,local,day,LA_SOUTH_LIGHT_START,0,mut off,BasinLight{},LaWetness{}),
+                _=>la_road_draw(mut bare,map.roads,local,day,LA_LIGHT_START,0,mut off,BasinLight{},LaWetness{})
+            }
+            let changed=0u64
+            for k in 0u64..lit.len() {if lit[k]!=bare[k] {changed+=1}}
+            let core=416*1280+640
+            let on=day<224 && colors[i]!=0
+            if a<=0 || b!=a || (changed>0)!=on || (lit[core]!=bare[core])!=on ||
+                    (on && (lit[core]==colors[i])!=(day==0)) {
+                std.sys.Stdio.eprintln("LA public | fixture ${i}, level ${day}, road draws ${a}/${b}, changed ${changed}")
+                return false
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("LA public | BSL three plates, five fixture cores and dark segment 158 at four light levels")
+    true
+}
+
+priv fn rpla_draw(mut pixels:[u32],depth:[u16],map:LaSurvey,v:LaView,kind:u64,ms:i64,day:i32)->i32 {
+    match kind {
+        0=>la_regional_traffic(mut pixels,depth,map.regional,map.freeway,v,ms,day,la_district_mask(map,v)),
+        1=>la_traffic(mut pixels,depth,map.roads,v,ms,day),
+        2=>la_broadway(mut pixels,depth,map.roads,v,ms,day,ms),
+        _=>la_central_traffic(mut pixels,depth,map.roads,v,ms,day)
+    }
+}
+
+priv fn rpla_frames(map:LaSurvey)->bool needs {std.sys.Stdio} {
+    let base=Vec.filled(1280*832,0u32)
+    let frame=Vec.filled(1280*832,0u32)
+    let saved=Vec.filled(1280*832,0u32)
+    let depth=Vec.filled(1280*832,0u16)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let cams=[LaView{east: -17647.0,north: -2258.0,zoom:4.0},
+        LaView{east: -532.0,north:992.0,zoom:12.0},
+        LaView{east: -242.0,north: -11.0,zoom:11.0},
+        LaView{east: -350.0,north: -100.0,zoom:4.0},
+        LaView{east: -1753.9375,north:1335.375,zoom:14.0},
+        LaView{east: -17647.0,north: -2258.0,zoom:1.0},
+        LaView{east: -532.0,north:992.0,zoom:1.0},
+        LaView{east: -242.0,north: -11.0,zoom:1.0},
+        LaView{east: -350.0,north: -100.0,zoom:1.0}]
+    for i in 0u64..cams.len() {
+        let v=cams[i]
+        for day in [256i32,0] {
+            let ms=if day==0 {1798513200000i64} else {1798473600000}
+            if i==4 {
+                // Seek the first ticket on the measured quiet-street profile.
+                let h=rim_hour(if day==0 {499324i64} else {499320})
+                let n=lac_count(4,h)
+                if n==0 {return false}
+                let stamp=lac_pass(4,h,n,0).stamp
+                let hold=stamp+lac_cross(4)+1200
+                let a=lac_residential(4,h,stamp,hold)
+                let b=lac_residential(4,h,stamp,hold+500)
+                if a.clock!=b.clock || a.brake==0 {return false}
+                // Relate the clock test to the actual stopped image.
+                for d in mut depth {d=0}
+                for k in 0u64..saved.len() {saved[k]=0;frame[k]=0}
+                if la_central_traffic(mut saved,depth,map.roads,v,hold,day)!=1 ||
+                        la_central_traffic(mut frame,depth,map.roads,v,hold+500,day)!=1 {return false}
+                for k in 0u64..frame.len() {if frame[k]!=saved[k] {return false}}
+                ms=stamp+lac_cross(4)+a.delay+1600
+            }
+            let backing=if day==0 {0x17171fu32} else {0xb9ac97}
+            for c in mut base {c=backing}
+            let kind=if i<5 {i} else {i-5}
+            let bands=if kind==0 {
+                la_regional_roads(mut base,map.regional,v,day,la_district_mask(map,v))
+            } else {la_roads(mut base,map.roads,v,day)}
+            if bands<=0 {return false}
+            let first=0i32
+            let delta=0u64
+            // A half second of movement, a five-hour backwards seek,
+            // identical return and a fully occluded camera at the same tick.
+            for step in 0i32..5 {
+                let time=match step {1=>ms+500,2=>ms-18000000,_=>ms}
+                for d in mut depth {d=if step==4 {1u16} else {0}}
+                copy_pixels(mut frame,0,base,0,base.len())
+                let seen=rpla_draw(mut frame,depth,map,v,kind,time,day)
+                if step==0 {first=seen;copy_pixels(mut saved,0,frame,0,frame.len())}
+                let moved=0u64
+                let ink=0u64
+                for k in 0u64..frame.len() {
+                    if frame[k]!=saved[k] {moved+=1}
+                    if frame[k]!=base[k] {
+                        if kind==0 && base[k]==backing {return false}
+                        ink+=1
+                    }
+                }
+                if step==1 {delta=moved}
+                if (step<=1 && (seen<=0 || ink==0)) || (step==1 && moved==0) ||
+                        (step==3 && (moved!=0 || seen!=first)) || (step==4 && (seen!=0 || ink!=0)) {
+                    std.sys.Stdio.eprintln("LA public | camera ${i} level ${day} step ${step}, ${seen} draws, ${ink} painted, ${moved} changed")
+                    return false
+                }
+                if step<=1 {
+                    if project(mut pix,frame,mut keys,mut tiles)<=0 || !ascii_frame(pix) {return false}
+                }
+            }
+            std.sys.Stdio.eprintln("LA public | camera ${i} level ${day}, ${first} draws, ${delta} changed")
+        }
+    }
+    true
+}
+
+// The public map owns these two junctions and the Queen Mary stop
+// only while LST1 is absent. Check the actual LRS1 pavement registration
+// and show that opting into the other owner removes all of their ink.
+priv fn rpla_coast(map:LaSurvey)->bool needs {std.sys.Stdio} {
+    let base=Vec.filled(1280*832,0u32)
+    let frame=Vec.filled(1280*832,0u32)
+    let depth=Vec.filled(1280*832,0u16)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let ground=Vec.filled(1280*832,0u32)
+    let times=[1784406021700i64,1784405807500,1797624634000]
+    for i in 0u64..3 {
+        let transit=i==2
+        let q=if transit {passport_axis()} else {bay_axis(i==1)}
+        let v=LaView{east:q.e,north:q.n,zoom:if transit {32.0} else {22.0}}
+        let active=la_district_mask(map,v)
+        for c in mut base {c=0xb9ac97}
+        if la_regional_roads(mut base,map.regional,v,256,active)<=0 {return false}
+        let cells=0i32
+        for step in 0u64..5 {
+            // Positive, animated, wrong owner, out-of-service, fully hidden.
+            let ms=if step==3 {if transit {1798229434000i64} else {1493226400000}}
+                else if step==1 {times[i]+1200} else {times[i]}
+            let public=step!=2
+            let l=la_camera_sun(ms,v)
+            for d in mut depth {d=if step==4 {65535u16} else {0}}
+            copy_pixels(mut ground,0,base,0,base.len())
+            if la_regional_traffic(mut ground,depth,map.regional,map.freeway,v,ms,256,active)!=0 {return false}
+            if transit {la_passport_ground(mut ground,depth,v,l,LaWetness{},map.regional,public)}
+            else {la_southbay_ground(mut ground,depth,v,l,ms,LaWetness{},public)}
+            copy_pixels(mut frame,0,ground,0,ground.len())
+            let seen=if transit {la_passport(mut frame,depth,v,l,ms,LaWetness{},map.regional,public)}
+                else {la_southbay(mut frame,depth,v,l,ms,LaWetness{},public)}
+            let changed=0u64
+            let curb=0u64
+            for k in 0u64..frame.len() {
+                if frame[k]!=ground[k] {changed+=1}
+                if ground[k]!=base[k] {curb+=1}
+            }
+            // Keep the bus curb during a holiday even with no service.
+            if (curb>0)!=(step<2 || (step==3 && transit)) {return false}
+            // The overlay counts projected actors before depth clipping.
+            if (changed>0)!=(step<2) || (seen>0)!=(step<2 || step==4) {
+                std.sys.Stdio.eprintln("LA public | coastal site ${i}, step ${step}, actors ${seen}, ink ${changed}")
+                return false
+            }
+            if step<2 {
+                cells=project(mut pix,frame,mut keys,mut tiles)
+                if cells<=0 || !ascii_frame(pix) {return false}
+            }
+        }
+        std.sys.Stdio.eprintln("LA public | coastal site ${i}, ${cells} changed ASCII cells")
+    }
+    true
+}
+
+// Date-specific weather effects use the public freeway owner. Exercise
+// the real packed segments and keep the test rain input explicit.
+priv fn rpla_replays(map:LaSurvey)->bool needs {std.sys.Stdio} {
+    for (link,id) in [(216u64,426664u64),(217,426674),(364,417558),(365,417556),
+            (775,417555),(776,417557),(777,417559),(778,417560)] {
+        if (la_link_key(map.freeway,link)&0xfffff).to_u64()!=id {return false}
+        let at=LA_REGIONAL_START+id*6
+        let low=std.bytes.load_u32_le(map.regional,at)
+        let high=basin_pair(map.regional,at+4).to_u32()
+        if la_alameda_link(id,low,high)!=(link<300) || la_sawtelle_link(id,low,high)!=(link>=300) {return false}
+    }
+    let event=Vec.filled(1280*832,0u32)
+    let reference=Vec.filled(1280*832,0u32)
+    for (v,ms) in [(LaView{east: -18252.0,north: -1316.0,zoom:4.8},1707109920000i64),
+            (LaView{east:245.0,north: -3268.0,zoom:12.5},1707113710000)] {
+        let active=la_district_mask(map,v)
+        let l=la_camera_sun(ms,v)
+        for rain in [false,true] {
+            for j in 0u64..event.len() {event[j]=0;reference[j]=0}
+            let wet=if rain {la_wetness(1.0,0.9)} else {LaWetness{}}
+            let a=la_regional_roads_wet(mut event,map.regional,v,l,active,ms,wet)
+            let b=la_regional_roads_wet(mut reference,map.regional,v,l,active,ms+604800000,wet)
+            if a<=0 || a!=b {return false}
+            let changes=0u64
+            for j in 0u64..event.len() {if event[j]!=reference[j] {changes+=1}}
+            if (changes>0)!=rain {return false}
+        }
+    }
+    for id in 0u64..30 {
+        let path=la_highway(map.freeway,id)
+        for shift in [0i64,604800000] {
+            let queue=la_arcadia(path,1707235200000+shift,0.0,path.length)
+            let flood=la_alameda(path,1707113710000+shift,0.0,path.length)
+            if (queue.loss>0.0)!=(id==6 && shift==0) ||
+                    (flood.lead>0.0)!=(id==1 && shift==0) {return false}
+        }
+    }
+    std.sys.Stdio.eprintln("LA public | 6,900,000 freeway tickets, 8 wet-road links, Arcadia and Alameda direction checks")
+    true
+}
