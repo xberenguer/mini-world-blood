@@ -1,0 +1,83 @@
+namespace projector
+
+// Keep the legacy survey and SUN1 byte-identical. A separate RFS1
+// companion describes the exposed tops and the ground visible between
+// them, before the four half-samples become one display sample.
+const ROOF_MAGIC:u32=0x31534652
+const ROOF_LIMIT:u64=128*1024*1024
+struct RoofCapture {
+    enabled:bool=false
+    faces:Vec<u8>=Vec.filled(0,0u8)
+    repairs:Vec<u8>=Vec.filled(0,0u8)
+}
+
+// Same front-to-back depth test as map_column. A visible top stores
+// its height above grade, zero is exposed ground and 255 is a wall or
+// an unresolved sample. Never project a ground ray up a vertical face.
+priv fn roof_taps(f:MapField,crop:MapBox)->Vec<u32> {
+    let width=crop.right-crop.left
+    let taps=Vec.filled((width*(crop.bottom-crop.top)).to_u64(),0xffffffffu32)
+    let limit=Vec.filled(f.cols.to_u64(),f.rows)
+    for row in 0i32..f.rows {
+        let y=f.rows-1-row
+        if y<2*crop.top {break}
+        for x in 2*crop.left..2*crop.right {
+            let h=(f.height[(y*f.cols+x).to_u64()]>>24).to_i32()
+            let top=y-h
+            if top>=limit[x.to_u64()] {continue}
+            limit[x.to_u64()]=top
+            if top<2*crop.top || top>=2*crop.bottom {continue}
+            let i=((top/2-crop.top)*width+x/2-crop.left).to_u64()
+            let shift=(8*(x%2+2*(top%2))).to_u32()
+            taps[i]=(taps[i]&(0xffffffffu32^(255u32<<shift)))|(h.to_u32()<<shift)
+        }
+    }
+    taps
+}
+
+fn roof_capture(mut dst:RoofCapture,f:MapField,crop:MapBox,left:i32,top:i32,patches:[DayPatch]) {
+    if !dst.enabled {return}
+    let taps=roof_taps(f,crop)
+    let stride=(f.cols/2).to_u64()
+    let width=crop.right-crop.left
+    let base=(top-NORTH_TOP)*VALLEY_W+left-NORTH_LEFT
+    for row in 0i32..crop.bottom-crop.top {
+        for col in 0i32..width {
+            let h=taps[(row*width+col).to_u64()]
+            if h==0 || h==0xffffffff {continue}
+            dst.faces.push_u32_le((base+row*VALLEY_W+col).to_u32())
+            dst.faces.push_u32_le(h)
+        }
+    }
+    for p in patches {
+        let col=(p.at%stride).to_i32()-crop.left
+        let row=(p.at/stride).to_i32()-crop.top
+        if col<0 || col>=width || row<0 || row>=crop.bottom-crop.top {continue}
+        let h=taps[(row*width+col).to_u64()]
+        if h==0 || h==0xffffffff {continue}
+        let plain=if p.water!=0 {p.water} else {p.prior}
+        if p.day==plain {continue}
+        dst.repairs.push_u32_le((base+row*VALLEY_W+col).to_u32())
+        dst.repairs.push_u32_le(p.day)
+        dst.repairs.push_u32_le(plain)
+    }
+}
+
+fn roof_store(dst:RoofCapture,sun:[u8])->bool needs {std.sys.Fs,std.sys.Stdio} {
+    if !dst.enabled || sun.len()<SOLAR_BASE+4 || dst.faces.len()+dst.repairs.len()+36>ROOF_LIMIT {return false}
+    let a=dst.faces.len()/8
+    let b=dst.repairs.len()/12
+    let out=Vec.with_capacity<u8>(36+dst.faces.len()+dst.repairs.len())
+    out.push_u32_le(ROOF_MAGIC)
+    for i in 1u64..5 {out.push_u32_le(std.bytes.load_u32_le(sun,4*i))}
+    out.push_u32_le(std.bytes.load_u32_le(sun,sun.len()-4))
+    out.push_u32_le(a.to_u32())
+    out.push_u32_le(b.to_u32())
+    for c in dst.faces {out.push(c)}
+    for c in dst.repairs {out.push(c)}
+    let crc=std.hash.crc32c(out)
+    out.push_u32_le(crc)
+    if !write_map_cache("roof-sun.bin",ROOF_LIMIT,out) {return false}
+    std.sys.Stdio.eprintln("Prepared roof-sun.bin · ${a} visible surfaces · ${b} daylight pairs")
+    true
+}

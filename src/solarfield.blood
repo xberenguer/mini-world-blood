@@ -12,6 +12,7 @@ struct SolarGrid {
     west:Option<Vec<u8>> = .None
     summerlin:Option<Vec<u8>> = .None
     canopy:Option<Vec<u8>> = .None
+    roofs:RoofReceivers=RoofReceivers{}
     canopy_edition:CanopyEdition=CanopyEdition{}
     canopy_cache:CanopyCache=CanopyCache{}
     i15_decks:Option<Vec<u8>> = .None
@@ -61,8 +62,12 @@ fn load_solar()->Vec<u8> needs {std.sys.Fs,std.sys.Stdio} {
 // structures and custom material passes intact. Never touch night RGB.
 fn solar_clear(data:[u8],band_id:i32,mut pixels:[u32],mut valley:[u8]) {
     if data.len()<SOLAR_BASE+4 {return}
-    for i in 0u64..(data.len()-SOLAR_BASE-4)/12 {
-        let pos=SOLAR_BASE+i*12
+    solar_repairs(data[SOLAR_BASE..data.len()-4],band_id,mut pixels,mut valley)
+}
+
+fn solar_repairs(data:[u8],band_id:i32,mut pixels:[u32],mut valley:[u8]) {
+    for i in 0u64..data.len()/12 {
+        let pos=i*12
         let n=std.bytes.load_u32_le(data,pos)
         if n>=5760*4864 {continue}
         let x=n.to_i32()%VALLEY_W+NORTH_LEFT
@@ -153,6 +158,11 @@ fn solar_horizon(mut shade:[u8],raw:[u8],west:[u8],ox:i32,oy:i32,sun:MapPin) {
 }
 
 fn solar_horizon_at(mut shade:[u8],raw:[u8],west:[u8],outer:[u8],ox:i32,oy:i32,sun:MapPin) {
+    let empty=[0i32]
+    solar_horizon_full(mut shade,mut empty[..0],raw,west,outer,ox,oy,sun)
+}
+
+priv fn solar_horizon_full(mut shade:[u8],mut limits:[i32],raw:[u8],west:[u8],outer:[u8],ox:i32,oy:i32,sun:MapPin) {
     let left=if west.len()!=WEST_SUN_BYTES {0i32} else if outer.len()==WEST_SUN_BYTES { -2*WEST_SUN_W}
         else { -WEST_SUN_W}
     if ox<left || oy<0 || ox>SOLAR_W-SUN_W || oy>SOLAR_H-SUN_H ||
@@ -220,7 +230,9 @@ fn solar_horizon_at(mut shade:[u8],raw:[u8],west:[u8],outer:[u8],ox:i32,oy:i32,s
             let last=horizon[ray]
             horizon[ray]=std.num.max(last,distance+h*reach)
             if step>=0 && j>=low && j<low+side && last>distance-128 {
-                shade[(dest+(j-low)*width).to_u64()]=std.num.min(255,last-distance+128).to_u8()
+                let k=(dest+(j-low)*width).to_u64()
+                if limits.len()==SUN_TILES {limits[k]=last-distance+128}
+                shade[k]=std.num.min(255,last-distance+128).to_u8()
             }
         }
     }
@@ -256,20 +268,26 @@ fn solar_update(mut grid:SolarGrid,p:Pan,t:VegasTime,sky:Conditions,now:i64)->bo
     let y=(p.y-PAN_NORTH)/4
     // survey_crop repeats its final column and row at the valley limits.
     // Keep the full lookahead at every interior origin, including half steps.
+    // Roof taps can be up to 254 half-samples closer to the camera.
+    let raised=grid.roofs.rows.len()!=0
+    let pad=if raised {64i32} else {0i32}
     if !reset && grid.epoch==epoch && x>=grid.x && y>=grid.y &&
             std.num.min(x+641,SOLAR_W)<=grid.x+SUN_W &&
-            std.num.min(y+417,SOLAR_H)<=grid.y+SUN_H {return changed}
+            std.num.min(y+417+pad,SOLAR_H)<=grid.y+SUN_H {return changed}
     grid.x=std.num.clamp(x-64,left,SOLAR_W-SUN_W)
-    grid.y=std.num.clamp(y-64,0,SOLAR_H-SUN_H)
+    grid.y=std.num.clamp(y-64+pad/2,0,SOLAR_H-SUN_H)
     let sun=solar_shift(vegas_date(epoch*10000+5000),1.0)
     if grid.ranch.cells is .Some(_) {grid.ranch.ray=ranch_ray(sun)}
     let tips=solar_tips(sun)
     let size=if (tips[2]|tips[3]|tips[4]|tips[5])==0 {SUN_TILES} else {2*SUN_TILES}
     let shade=Vec.filled(size,0u8)
+    let limits=Vec.filled(if raised {SUN_TILES} else {0u64},0i32)
+    let empty=[0u8]
     if grid.west is .Some(west) {
-        if grid.summerlin is .Some(outer) {solar_horizon_at(mut shade,data,west,outer,grid.x,grid.y,sun)}
-        else {solar_horizon(mut shade,data,west,grid.x,grid.y,sun)}
-    } else {solar_sweep(mut shade,data,grid.x,grid.y,sun)}
+        if grid.summerlin is .Some(outer) {solar_horizon_full(mut shade,mut limits,data,west,outer,grid.x,grid.y,sun)}
+        else {solar_horizon_full(mut shade,mut limits,data,west,empty[..0],grid.x,grid.y,sun)}
+    } else {solar_horizon_full(mut shade,mut limits,data,empty[..0],empty[..0],grid.x,grid.y,sun)}
+    if raised {roof_field(mut grid.roofs,limits,grid.x,grid.y,sun)}
     if grid.bands>=2 && grid.landmarks.strat && grid.landmarks.canopy {
         // The optional second plane belongs to short contact tips.
         nc_project(mut shade[..(SUN_W*SUN_H).to_u64()],grid.x,grid.y,grid.landmarks,sun)
@@ -369,16 +387,20 @@ priv fn solar_samples(mut dst:[u32],x:i32,y:i32,grid:SolarGrid,shade:[u8],tiles:
         let col=start+i.to_i32()
         let u=col/2
         let at=(base+u).to_u64()
-        // Mixed roof/ground tiles retain only their original exposure.
         let w=if shade.len()==2*SUN_TILES && tiles[2*u.to_u64()]==0 {
             solar_weight(shade,at,col,row)
         } else {shade[at].to_i32()}
         if i==decks.next {w=i15_deck_weight(mut decks,grid.i15_cache.rows,w)}
         if leaves {w=canopy_weight(grid.canopy_cache.counts,(line+u).to_u64(),col,w)}
         let extra=if i<marks.len() && marks[i]<128 {marks[i].to_i32()} else {0i32}
-        if w==0 && extra==0 {continue}
         let bit=(col%2+2*(row%2)).to_u8()
-        if (tiles[1+2*u.to_u64()]&(1u8<<bit))==0 {continue}
+        if (tiles[1+2*u.to_u64()]&(1u8<<bit))==0 {
+            if left!=NORTH_LEFT || grid.roofs.shade.len()!=4*SUN_TILES {continue}
+            // Only the receiver's own height may shade a raised surface.
+            w=grid.roofs.shade[((row-2*grid.y)*2*SUN_W+col-2*ox).to_u64()].to_i32()
+            extra=0
+        }
+        if w==0 && extra==0 {continue}
         // The illustration has its own lighting. Ease into the public
         // survey over the first twelve world samples outside its edge.
         let px=x+i.to_i32()

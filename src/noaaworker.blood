@@ -72,15 +72,40 @@ priv fn noaa_accept(mut cache:NoaaCache,move reply:NoaaReply,now:i64) {
 // precedence. Panning samples the existing 384 x 320 cells for free.
 fn noaa_update(mut cache:NoaaCache,inq:std.sync.Channel<NoaaRequest>,outq:std.sync.Channel<NoaaReply>,serial:std.sync.Atomic<u64>,local:[u8],real:i64,ms:i64,
         dial:CityDial,online:bool) {
-    if !online || dial.running || ms<NOAA_MRMS_FIRST || ms>NOAA_LAST || ms>real ||
+    if !online || ms<NOAA_MRMS_FIRST || ms>NOAA_LAST || ms>real ||
             ms!=selected_time(real,dial) || region_scan_at(local,ms).mask&5!=0 {
         if cache.active {noaa_clear(mut cache,inq,outq,serial)}
         return
     }
     let live=current_clock(dial)
     let offset=ms-real
-    if cache.active && (cache.offset!=offset || cache.live!=live || ms<cache.last ||
-            ms-cache.last>600000) {noaa_clear(mut cache,inq,outq,serial)}
+    if dial.running && cache.active && cache.pending==0 && cache.live==live &&
+            region_scan_at(cache.data,ms).mask&5!=0 {
+        // Retain the decoded scan only. No reply for the previous clock
+        // may be published once the user begins moving through time.
+        serial.store(0,.Release)
+        cache.last=ms
+        cache.offset=offset
+        return
+    }
+    if cache.active && (dial.running || cache.offset!=offset || cache.live!=live || ms<cache.last ||
+            ms-cache.last>600000) {
+        // Cancel the request, not a completed observation which is still
+        // valid at this instant. A scan cannot cross the live/replay gate.
+        let keep=cache.live==live && region_scan_at(cache.data,ms).mask&5!=0
+        let prior=move cache.data
+        cache.data=Vec.filled(0,0u8)
+        noaa_clear(mut cache,inq,outq,serial)
+        if keep {
+            cache.data=move prior
+            cache.active=true
+            cache.last=ms
+            cache.offset=offset
+            cache.live=live
+            cache.due=ms+1800
+        }
+    }
+    if dial.running {return}
     if !cache.active {
         cache.active=true
         cache.offset=offset

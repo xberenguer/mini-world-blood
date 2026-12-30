@@ -1,0 +1,147 @@
+namespace projector
+
+// The original centre painting compresses some towers much more than
+// others. Trace lit stone from its own cornice to its own visible foot.
+// The lower endpoint follows foreground roofs, not the building height.
+// All masks are applied during exposure preparation, never per frame.
+const STRIP_PALAZZO:i32=1
+const STRIP_VENETIAN:i32=2
+const STRIP_VENEZIA:i32=4
+
+fn grand_registration(day:[u32])->i32 {
+    let mask=0i32
+    if lot_stamp(day,MapBox{left:642,top:145,right:695,bottom:236})==0x155c187c230d516eu64 {mask+=STRIP_PALAZZO}
+    if lot_stamp(day,MapBox{left:672,top:250,right:744,bottom:310})==0xb5015e6de2aae273u64 {mask+=STRIP_VENETIAN}
+    if lot_stamp(day,MapBox{left:692,top:282,right:754,bottom:338})==0x6792a52411d5442fu64 {mask+=STRIP_VENEZIA}
+    mask
+}
+
+// A span is half open in both axes. The top and bottom of a panel
+// are interpolated independently so the stepped skyline is preserved.
+@derive(Copy)
+struct StripWall {
+    left:i32,right:i32,top:i32,lip:i32,foot:i32,end:i32
+}
+
+priv fn wall_height(a:i32,b:i32,x:i32,p:StripWall)->i32 {
+    let w=p.right-p.left
+    (a*(p.right-x)+b*(x-p.left)+w/2)/w
+}
+
+priv fn grand_wall(index:i32)->StripWall {
+    // Palazzo's west glass, forward blade and south return.
+    if index==0 {return StripWall{left:645,right:658,top:153,lip:165,foot:195,end:207}}
+    if index==1 {return StripWall{left:658,right:670,top:186,lip:188,foot:230,end:232}}
+    if index==2 {return StripWall{left:670,right:675,top:188,lip:170,foot:231,end:211}}
+    if index==3 {return StripWall{left:675,right:692,top:170,lip:167,foot:212,end:203}}
+    // Venetian. The second bend drops behind the near Venezia wing.
+    if index==4 {return StripWall{left:676,right:683,top:282,lip:285,foot:309,end:310}}
+    if index==5 {return StripWall{left:683,right:711,top:285,lip:263,foot:307,end:289}}
+    if index==6 {return StripWall{left:711,right:723,top:263,lip:262,foot:289,end:286}}
+    if index==7 {return StripWall{left:723,right:730,top:262,lip:262,foot:286,end:275}}
+    if index==8 {return StripWall{left:730,right:742,top:262,lip:263,foot:275,end:284}}
+    // The shadowed return and the pool-facing wall of Venezia.
+    if index==9 {return StripWall{left:694,right:715,top:302,lip:318,foot:324,end:337}}
+    StripWall{left:715,right:749,top:318,lip:295,foot:334,end:309}
+}
+
+priv fn grand_owner(roof:i32)->i32 {
+    if roof==656 {STRIP_PALAZZO}
+    else if roof==674 || roof==706 {STRIP_VENETIAN}
+    else if roof==697 || roof==718 {STRIP_VENEZIA}
+    else {0}
+}
+
+// Both departures and arrivals keep their existing room keys. Only
+// the physical window changes. Do not let a 3 px glow climb the roof.
+fn grand_room(mut dst:[u32],roof:i32,loc:i32,row:i32,ink:u32,amount:i32)->bool {
+    if grand_owner(roof)==0 {return strip_room(mut dst,roof,loc,row,ink,amount)}
+    let face=if roof==656 {if loc<40 {0i32} else {3}}
+        else if roof==674 {5} else if roof==706 {6+loc*3/101}
+        else if roof==697 {9} else {10}
+    let p=grand_wall(face)
+    let u=if roof==656 {if loc<40 {loc*101/40} else {(loc-40)*101/61}}
+        else if roof==706 {loc*3%101} else {loc}
+    let x=p.left+2+u*(p.right-p.left-4)/101
+    let top=wall_height(p.top,p.lip,x,p)
+    let foot=wall_height(p.foot,p.end,x,p)
+    let start=if face>=6 && face<=8 {7i32} else {4}
+    let y=top+start+(foot-top-start-3)*row/4
+    light_spot(mut dst,x,y,3,ink,amount*3/4)
+    true
+}
+
+priv fn grand_light(c:u32,old:u32,x:i32,y:i32,face:i32,top:i32,foot:i32,p:StripWall)->u32 {
+    let a=y-top
+    let z=foot-y
+    let edge=x==p.left || x==p.right-1
+    let l=luma(c)
+    let palazzo=face<4
+    let annex=face>=9
+    let shaded=face==0 || face==2 || face==4 || face==9
+    // Dark glazing, bronze mullions, cream pilasters. Preserve local
+    // shading from the painting instead of filling whole window columns.
+    let light=if palazzo {0xffc16eu32} else if annex {0xebc28a} else {0xffd698}
+    let recess=if palazzo {0x231927u32} else {0x211e2a}
+    let floor=if palazzo {std.num.clamp((l-66)*2,0,208)} else {std.num.clamp((l-68)*2,0,182)}
+    let level=if shaded {floor*3/4} else {floor}
+    let wash=twilight(light,recess,level.to_u32())
+    let col=x-p.left
+    let tone=twilight(wash,old,211)
+    if a<8 {tone=twilight(light,tone,((8-a)*9).to_u32())}
+    if a==0 {tone=if annex {0xeab779} else if palazzo {0xffcd76} else {0xffe8b2}}
+    else if a==1 {tone=twilight(light,tone,if shaded {108u32} else {185})}
+    else if face==1 {
+        // Recessed blade sign on the end of the forward wing.
+        if col>=3 && col<=8 {tone=twilight(0x482a21,tone,197)}
+        if col==1 || col==10 {tone=twilight(light,tone,207)}
+    } else if palazzo {
+        if a==4 || a==5 || a==std.num.max(12,(foot-top)/2) {
+            tone=twilight(light,tone,if a==4 {147u32} else {74})
+        } else if edge || (l>117 && z>=4) {tone=twilight(light,tone,if edge {107u32} else {52})}
+        else if l<83 {tone=twilight(recess,tone,147)}
+        if a>=6 && (x==648 || x==653 || x==679 || x==685 || x==690) {
+            tone=twilight(light,tone,if shaded {83u32} else {142})
+        }
+    } else if !annex {
+        // The arched upper bays read as small steps at home
+        // scale. Preserve dark glass between the lit vertical returns.
+        let crown=if face>=6 {6i32} else {3}
+        let phase=if face>=6 {(x-710)%4} else {col%4}
+        if a<crown {tone=twilight(0x73422c,tone,153)}
+        else if a==crown || (a==crown+1 && phase!=2) || (a==crown+2 && phase==0) {
+            tone=twilight(0xffe4ad,tone,if shaded {169u32} else {206})
+        } else if phase==0 || edge {tone=twilight(light,tone,if shaded {90u32} else {134})}
+        else {tone=twilight(recess,tone,if phase==2 {137u32} else {94})}
+    } else {
+        if a==3 || edge || col%5==1 {tone=twilight(light,tone,99)}
+        else if l<131 {tone=twilight(recess,tone,98)}
+    }
+    if a>=7 && face!=1 && face!=2 && !edge && z>2 {
+        let grid=grain(x/3,1000+face+(a+1)/3)
+        if x%3!=0 && a%3!=2 && grid%100<19 {
+            tone=plus_light(tone,if grid%5==0 {0xd6e7ffu32} else {0xffdfaf},45+grid/100%81)
+        }
+    }
+    if z<3 {tone=twilight(tone,old,if z==1 {154u32} else {207})}
+    (old&0xff000000)|tone
+}
+
+fn grand_exposure(day:[u32],mut dst:[u32],mask:i32) {
+    if mask==0 || day.len()!=1280*832 || dst.len()!=day.len() {return}
+    for f in 0i32..11 {
+        let bit=if f<4 {STRIP_PALAZZO} else if f<9 {STRIP_VENETIAN} else {STRIP_VENEZIA}
+        if (mask&bit)==0 {continue}
+        let p=grand_wall(f)
+        for x in p.left..p.right {
+            let top=wall_height(p.top,p.lip,x,p)
+            let foot=wall_height(p.foot,p.end,x,p)
+            for y in top..foot {
+                let k=(y*1280+x).to_u64()
+                dst[k]=grand_light(day[k],dst[k],x,y,f,top,foot,p)
+            }
+        }
+    }
+    if mask&STRIP_PALAZZO!=0 {palazzo_letters(mut dst)}
+    if mask&STRIP_VENETIAN!=0 {compact_crown(mut dst,"VENETIAN",711,264,0,0xfff6e5)}
+}

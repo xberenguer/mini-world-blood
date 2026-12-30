@@ -149,7 +149,7 @@ fn la_tunnel_gate(id:i64,link:u64,at:f64)->LaTunnelGate {
             return la_tunnel_interval(at,6320.68,6442.77) // 35394395
         }
     }
-    // I-110 SB and NB. District ownership still wins when active.
+    // I-110 SB and NB. Retain both portals on the detailed mainline.
     if id==16 && link==2875 {return la_tunnel_interval(at,778.25,880.46)} // 1528876151
     if id==17 && link==3147 {return la_tunnel_interval(at,32369.31,32440.27)} // 1528876154
     LaTunnelGate{}
@@ -266,8 +266,7 @@ priv fn la_highway_detail(mut view:[u32],depth:[u16],v:LaView,center:MapPin,p:La
     shown
 }
 
-// At overview scales a car is a fraction of a working sample. Integrate
-// its roof and facing lamp on the same axis as the painted primary road.
+// Project the shared road fleet along the signed travel direction.
 priv fn la_highway_paint(mut view:[u32],depth:[u16],v:LaView,center:MapPin,p:LaVehiclePin,
         pass:RimPass,day:i32,weight:f64,clip:LaCarClip,decks:[LaDeck])->bool {
     la_highway_brakes(mut view,depth,v,center,p,pass,day,weight,clip,decks,LaWetTrack{},0)
@@ -283,41 +282,48 @@ priv fn la_highway_brakes(mut view:[u32],depth:[u16],v:LaView,center:MapPin,p:La
         shown=la_highway_detail(mut view,depth,v,center,p,pass,day,weight*detail,clip,decks,track,brake)
         if detail>=1.0 {return shown}
     }
+    let small=road_compact(mut view,depth,v,center,p,pass,day,weight*(1.0-detail),clip,decks,brake)
+    shown || small
+}
+
+// Also used by through cars on the continuous drive. The signed local
+// tangent and the two independent lamp samples survive each map handoff.
+fn road_compact(mut view:[u32],depth:[u16],v:LaView,center:MapPin,p:LaVehiclePin,
+        pass:RimPass,day:i32,gain:f64,clip:LaCarClip,decks:[LaDeck],brake:i32)->bool {
+    let z=v.zoom
+    let shown=false
     let fx=0.277079*p.de-0.267761*p.dn
     let fy= -(0.186376*p.de+0.195327*p.dn)
     let scale=std.f64.sqrt(fx*fx+fy*fy)
-    let head=if pass.paint%3==0 {0xe2f3ffu32} else {0xfff5d8}
-    let tail=if brake>0 {rear_glass(brake,day)} else if pass.paint%4==0 {0xff5331u32} else {0xff2318}
-    let roof=car_roof(pass.paint,256)
-    let end=std.f64.max(0.0,1.60*scale*z-0.08)
-    // A Wilcox lane projects to 1.10 samples at 1x. Narrow the
-    // coverage kernel continuously while keeping the same paint.
-    let radius=1.15+0.15*z-0.39*la_101_taper((z-0.22)/0.78)
+    if scale<=0.000001 {return shown}
+    let car=SouthCar{ticket:pass.ticket,paint:pass.paint,brake:brake}
+    let ink=road_ink(car,std.f64.round(16.0*fy/scale).to_i32(),day,true)
     let grade=if decks.len()>0 {la_regional_grade(z)} else {0.0}
-    let pad=end+radius
+    // Retain fractional coverage as both lamps move across a character.
+    // Scale the actual separation with the map. Filter each lamp before
+    // conversion instead of mixing white and red into a neutral dot.
+    let pad=1.12+2.28*z
     let x0=std.f64.max(0.0,center.x-pad).to_i32()
     let x1=std.f64.min(1280.0,center.x+pad+1.0).to_i32()
     let y0=std.f64.max(0.0,center.y-pad).to_i32()
     let y1=std.f64.min(832.0,center.y+pad+1.0).to_i32()
+    let mark=road_filter(ink,z,fx/scale,fy/scale)
     for y in y0..y1 {
         let dy=y.to_f64()-center.y
         for x in x0..x1 {
             let id=(1280*y+x).to_u64()
-            if depth[id]!=0 {continue}
+            if depth.len()!=0 && depth[id]!=0 {continue}
             let dx=x.to_f64()-center.x
-            let along=(dx*fx+dy*fy)/scale
-            let side=(dx*fy-dy*fx)/scale
-            let gap=std.f64.max(0.0,std.f64.abs(along)-end)
-            let d=std.f64.sqrt(gap*gap+side*side)
-            if d>=radius {continue}
+            let a=std.f64.round(dx*mark.x+dy*mark.y).to_i32()
+            let b=std.f64.round(dy*mark.x-dx*mark.y).to_i32()
+            let d=road_ends(a,b,mark.nose)
+            if d.0>=1480 && d.1>=1320 {continue}
             let light=la_car_transmission(clip,decks,grade,x.to_f64(),y.to_f64())
             if light<=0.0 {continue}
-            let front=fy/scale+along*z
-            let lamp=la_101_ink(tail,head,0.5+front)
-            let ink=twilight(roof,lamp,day.to_u32())
-            let alpha=weight*light*(1.0-detail)*std.f64.min(1.0,1.45*(radius-d))
+            let power=std.f64.round(256.0*gain*light).to_i32()
+            if power<=0 {continue}
             let back=view[id]
-            let color=la_101_ink(back,ink,alpha)
+            let color=road_sample(back,ink,a,b,b*b,d.0,d.1,day,power)
             if color!=back {view[id]=color;shown=true}
         }
     }
@@ -340,8 +346,12 @@ priv fn la_highway_draw(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],v:LaVi
     let b=la_link_end(survey,lo)
     if b<=a {return false}
     let axis=la_highway_pin(roads,la_link_key(survey,lo),(at-a)/(b-a))
-    let pin=la_lane_pin(roads,survey,path,lo,axis,at-a,b-at,position.side)
-    let alpha=opacity*la_highway_fade(pin,at,path.length,v.zoom,active)
+    let guide=la_mainline(path.id,at,active)
+    let pin=la_lane_pin(roads,survey,path,lo,axis,at-a,b-at,position.side+guide.shift)
+    // A matching LAR1 mainline owns the pavement. It has no second
+    // stream of its own. Keep the same LRT1 ticket on both sides.
+    let mask=if la_count_span(path.id).1!=0 {0u32} else {active}
+    let alpha=opacity*guide.alpha*la_highway_fade(pin,at,path.length,v.zoom,mask)
     if alpha<=0.0 {return false}
     let center=la_xy(v,pin.east,pin.north,0.0)
     let pad=5.0*v.zoom+2.0
@@ -351,6 +361,15 @@ priv fn la_highway_draw(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],v:LaVi
     let gate=la_tunnel_gate(path.id,lo,at)
     if gate.sign!=0.0 && gate.clear<= -18.0 {return false}
     let clip=la_car_clip(roads,survey,v,path,lo,axis,at-a,b-at)
+    if guide.district!=0 {
+        let local=pin
+        local.east+=position.side*pin.dn
+        local.north-=position.side*pin.de
+        let run=la_core_run(path,at)
+        let half=if run.count==2 {5.4375} else {7.3125}
+        let extent=std.f64.max(0.71,half*v.zoom*0.32)+0.42-0.004*v.zoom
+        clip=LaCarClip{road:la_car_stroke(v,local,20.0,20.0,extent),extent2:extent*extent}
+    }
     if gate.sign!=0.0 && gate.clear<18.0 {
         la_car_portal(mut clip,axis,v.zoom,gate)
     }
@@ -368,7 +387,7 @@ priv fn la_highway_visible(roads:[u8],key:u32,v:LaView,visible:[bool])->bool {
     let b=la_highway_pin(roads,key,1.0)
     let p=la_xy(v,a.east,a.north,0.0)
     let q=la_xy(v,b.east,b.north,0.0)
-    let pad=8.0*v.zoom+3.0
+    let pad=15.0*v.zoom+3.0
     std.f64.max(p.x,q.x)>= -pad && std.f64.min(p.x,q.x)<1280.0+pad &&
         std.f64.max(p.y,q.y)>= -pad && std.f64.min(p.y,q.y)<832.0+pad
 }
@@ -387,7 +406,8 @@ priv fn la_highway_limit(path:LaHighway,from:f64,until:f64)->i64 {
 }
 
 priv fn la_highway_span(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],v:LaView,day:i32,
-        active:u32,path:LaHighway,begin:u64,end:u64,flow:LaFlow,now:LaRoadTime,n:i64,fleet:LaFleet,decks:[LaDeck],wet:LaWetness)->i32 {
+        active:u32,path:LaHighway,begin:u64,end:u64,flow:LaFlow,now:LaRoadTime,counts:LaCounts,fleet:LaFleet,decks:[LaDeck],wet:LaWetness)->i32 {
+    let n=counts.total
     let from=if begin==path.first {0.0} else {la_link_end(survey,begin-1)}
     let until=la_link_end(survey,end-1)
     let queue=la_arcadia(path,now.ms,from,until)
@@ -395,10 +415,12 @@ priv fn la_highway_span(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],v:LaVi
     // Include drivers displaced across a span boundary before testing
     // the final lane position. Each driver still belongs to just one span.
     let reach=465.0*queue.loss+flood.lead
-    let clocks=std.num.min(la_clock_count(n),la_highway_limit(path,from-reach,until+reach))
+    let clocks=if counts.first!=counts.last {la_clock_count(n)}
+        else {std.num.min(la_clock_count(n),la_highway_limit(path,from-reach,until+reach))}
     let seen=0i32
     for r in 0i64..clocks {
         let stream=la_road_stream(path,flow.hour,n,r)
+        let stride=if counts.first==counts.last {1i64} else {la_count_stride(stream.size)}
         let (first,last)=la_highway_window(flow,now.metres-until-reach,now.metres-from+reach,stream.size)
         let base=first/fleet.step*fleet.step
         while base<last {
@@ -412,8 +434,13 @@ priv fn la_highway_span(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],v:LaVi
             let (s,speed,brake)=if flood.lead>0.0 {la_alameda_move(flood,free,now.speed)}
                 else {la_arcadia_move(queue,free,now.speed)}
             if s<from-LA_TRAVEL_PAD || s>=until+LA_TRAVEL_PAD {continue}
-            let position=la_lane_move(la_lane_run(path,s),s,stream,k,pass)
+            let run=if counts.first==counts.last {la_lane_run(path,s)} else {la_core_run(path,s)}
+            let position=la_lane_move(run,s,stream,k,pass)
             if position.gain<=0.0 || position.station<from || position.station>=until {continue}
+            if counts.first!=counts.last {
+                opacity*=la_count_gate(counts,la_count_slot(stream,k,stride),position.station)
+                if opacity<=0.0 {continue}
+            }
             if la_highway_draw(mut view,depth,roads,survey,v,day,active,path,begin,end,
                     position,pass,opacity*position.gain,decks,LaWetTrack{wet:wet,ms:now.ms,speed:speed},brake) {seen+=1}
         }
@@ -473,10 +500,10 @@ fn la_regional_traffic_wet(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],
             for flow in [early,prev,curr] {
                 if flow.hour.key<0 || now.metres-flow.base<0.0 ||
                         now.metres-la_101_distance(flow,(flow.hour.key+1)*3600000)>path.length+LA_TRAVEL_PAD {continue}
-                let n=la_highway_count(path,flow.hour)
-                if n>0 {
+                let counts=la_count_plan(path,flow.hour)
+                if counts.total>0 {
                     seen+=la_highway_span(mut view,depth,roads,survey,v,light,active,path,begin,j,
-                        flow,now,n,fleet,decks[..covered],wet)
+                        flow,now,counts,fleet,decks[..covered],wet)
                 }
             }
         }
