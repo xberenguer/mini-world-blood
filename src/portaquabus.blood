@@ -1,0 +1,129 @@
+namespace projector
+
+// Long Beach Transit AB-188, summer 2026. LA metres and model seconds.
+// Fairway bends follow the published routes. The stops are offset to
+// the wet side of piers 200067613, 200070332 and 439654480 (OpenStreetMap
+// contributors, ODbL 1.0). See docs/la/AQUABUS.md for dates and checks.
+const AQUA_QUEEN:[(f64,f64,f64);25]=[
+    (0.0,4299.0, -33328.4),(9.41,4305.4, -33314.44),(16.77,4312.0, -33303.5),
+    (26.14,4322.0, -33289.5),(37.23,4336.0, -33273.2),(51.48,4350.7, -33248.1),
+    (62.13,4354.5, -33226.7),(73.3,4351.9, -33203.5),(205.85,4287.3, -32932.5),
+    (311.26,4235.9, -32717.0),(332.71,4228.3, -32672.8),(349.41,4233.4, -32639.1),
+    (364.17,4236.8, -32612.2),(377.83,4233.2, -32589.5),(385.54,4227.2, -32578.6),
+    (393.02,4219.2, -32569.7),(406.09,4202.2, -32554.7),(461.67,4107.9, -32491.7),
+    (474.13,4088.9, -32474.8),(487.46,4076.0, -32454.0),(498.03,4072.0, -32440.0),
+    (509.54,4076.0, -32430.6),(524.83,4085.5, -32422.74),(548.92,4100.5, -32410.42),
+    (573.0,4115.5, -32398.1)]
+
+const AQUA_DOCK_FOUR:[(f64,f64,f64);2]=[
+    (0.0,4115.5, -32398.1),(53.0,4078.0, -32428.9)]
+
+const AQUA_VILLAGE:[(f64,f64,f64);12]=[
+    (0.0,4078.0, -32428.9),(16.5,4075.0, -32443.4),(33.68,4079.0, -32458.3),
+    (55.12,4088.9, -32474.8),(83.45,4107.9, -32491.7),(232.07,4220.2, -32563.7),
+    (265.3,4248.3, -32573.7),(289.66,4270.0, -32571.0),(308.6,4287.0, -32571.0),
+    (321.59,4297.0, -32577.0),(336.08,4301.5, -32589.2),(345.0,4301.2, -32597.2)]
+
+const AQUA_BAY:[(f64,f64,f64);16]=[
+    (0.0,4301.2, -32597.2),(11.09,4300.9, -32605.2),(30.16,4296.4, -32618.8),
+    (42.85,4289.0, -32625.0),(54.7,4278.0, -32628.0),(77.33,4248.0, -32641.0),
+    (90.25,4233.2, -32654.3),(101.29,4228.3, -32672.8),(112.71,4230.1, -32692.5),
+    (125.78,4235.9, -32717.0),(241.52,4288.0, -32933.7),(385.51,4351.9, -33203.5),
+    (397.63,4354.5, -33226.7),(409.51,4350.7, -33248.1),(426.78,4336.0, -33273.2),
+    (447.0,4315.0, -33293.5)]
+
+const AQUA_SLIP:[(f64,f64,f64);2]=[
+    (0.0,4315.0, -33293.5),(52.0,4299.0, -33328.4)]
+
+// Integrate a smooth speed ramp at either end. A pair of ramps removes
+// one ramp's worth of travel, already allowed for in the knot times.
+priv fn aqua_leg(path:[(f64,f64,f64)],t:f64,ramp:f64,astern:bool)->PortShip {
+    let end=path[path.len()-1].0
+    let sec=end+ramp
+    let z=std.f64.clamp(std.f64.min(t,sec-t),0.0,sec)
+    let f=std.f64.min(z/ramp,1.0)
+    let run=f*f*f*(1.0-0.5*f)*ramp+std.f64.max(z-ramp,0.0)
+    let s=port_path(path,if t<=sec*0.5 {run} else {end-run},PortBerth{})
+    s.speed*=la_101_taper(f)
+    s.state=if t<0.0 || t>=sec {1} else {0}
+    s.kind=3
+    s.ferry=true
+    s.body.length=12.192
+    s.body.width=3.75
+    if astern {
+        s.body.de= -s.body.de
+        s.body.dn= -s.body.dn
+    }
+    s
+}
+
+// Keep the path's heading continuous through backing and winding.
+// These two swings are over clear water, away from the loading floats.
+priv fn aqua_turn(from:PortShip,to:PortShip,t:f64)->PortShip {
+    let p=from
+    let a=p.body
+    let b=to.body
+    let angle=std.f64.atan2(a.dn*b.de-a.de*b.dn,a.de*b.de+a.dn*b.dn)*la_101_taper(t)
+    p.state=0
+    p.body.de=a.de*std.f64.cos(angle)+a.dn*std.f64.sin(angle)
+    p.body.dn=a.dn*std.f64.cos(angle)-a.de*std.f64.sin(angle)
+    p
+}
+
+priv fn aqua_circuit(t:f64,layover:bool)->PortShip {
+    let leave=if layover {2700.0f64} else {900.0}
+    if t<leave {return aqua_leg(AQUA_QUEEN,t,27.0,false)}
+    let a=t-leave
+    if a<75.0 {return aqua_leg(AQUA_DOCK_FOUR,a,22.0,true)}
+    if a<145.0 {
+        return aqua_turn(aqua_leg(AQUA_DOCK_FOUR,75.0,22.0,true),
+            aqua_leg(AQUA_VILLAGE,0.0,50.0,false),(a-75.0)/70.0)
+    }
+    // Board at Dock 9 during the final minute before the listed departure.
+    if a<600.0 {return aqua_leg(AQUA_VILLAGE,a-145.0,50.0,false)}
+    let b=a-600.0
+    if b<467.0 {return aqua_leg(AQUA_BAY,b,20.0,false)}
+    if b<532.0 {
+        return aqua_turn(aqua_leg(AQUA_BAY,467.0,20.0,false),
+            aqua_leg(AQUA_SLIP,0.0,16.0,true),(b-467.0)/65.0)
+    }
+    aqua_leg(AQUA_SLIP,b-532.0,16.0,true)
+}
+
+// Only the published summer. The resumption alert gives Aug 29 but no
+// first day of suspension. Leave the rest of August blank until confirmed.
+priv fn aqua_taxi(ms:i64)->PortShip {
+    let date=la_date(ms)
+    let day=date.year*10000+date.month*100+date.day
+    if day<20260522 || (day>20260731 && day<20260829) || day>20260907 {
+        return PortShip{alpha:0.0}
+    }
+    let now=(date.hour*3600+date.minute*60+date.second).to_i64()*1000+ms%1000
+    let clock=now.to_f64()*0.001
+    // A short boarding and unloading interval brackets the eleven loops.
+    if clock<=39300.0 || clock>=67680.0 {return PortShip{alpha:0.0}}
+    let starts=[660i32,700,740,780,820,860,900,970,1010,1050,1090]
+    let pick=0u64
+    while pick+1<starts.len() && (starts[pick+1]*60).to_f64()<=clock {pick+=1}
+    let cycle=starts[pick].to_i64()*60000
+    let p=aqua_circuit((now-cycle).to_f64()*0.001,starts[pick]==900)
+    if p.state==1 {
+        let start=ms-now+cycle
+        let leave=start+if starts[pick]==900 {2700000i64} else {900000}
+        if ms<start {
+            p.body.since=start-300000
+            p.body.until=start
+        } else if ms<leave {
+            p.body.since=start+600000
+            p.body.until=leave
+        } else if ms<leave+600000 {
+            p.body.since=leave+540000
+            p.body.until=leave+600000
+        } else {
+            p.body.since=leave+1200000
+            p.body.until=p.body.since+if pick+1<starts.len() {300000i64} else {180000}
+        }
+    }
+    p.alpha=la_101_taper(std.f64.min(clock-39300.0,67680.0-clock)/30.0)
+    p
+}
