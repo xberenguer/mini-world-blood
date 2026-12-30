@@ -15,6 +15,7 @@ primary_compare=0
 eclipse_only=0
 earth_detail=0
 drive_only=0
+devore_only=0
 weather_only=0
 vegas_weather=0
 gauge=0
@@ -28,7 +29,16 @@ wide_maps=''
 network=''
 corridor=''
 extent=''
-if [[ $mode == render && $# == 6 && $2 == --mojave-wide ]]; then
+ten_sections=''
+if [[ $mode == render && $# == 5 && $2 == --mojave-ten ]]; then
+    mojave_only=1
+    mojave_ground=ten
+    corridor=$(cd -- "$3" && pwd -P)
+    extent="$corridor"
+    wide_maps="$corridor"
+    ten_sections=$(cd -- "$4" && pwd -P)
+    set -- render "$3" "$5"
+elif [[ $mode == render && $# == 6 && $2 == --mojave-wide ]]; then
     mojave_only=1
     mojave_ground=${2#--mojave-}
     corridor=$(cd -- "$4" && pwd -P)
@@ -80,7 +90,13 @@ if [[ $mode == render && $# == 4 && $2 == --drive ]]; then
     drive_only=1
     set -- render "$3" "$4"
 fi
-if [[ $mode == render && $# == 4 && $2 == --barcelona ]]; then
+if [[ $mode == render && $# == 4 && $2 == --devore ]]; then
+    devore_only=1
+    set -- render "$3" "$4"
+elif [[ $mode == check && $# == 2 && $2 == --devore ]]; then
+    devore_only=1
+    set -- check
+elif [[ $mode == render && $# == 4 && $2 == --barcelona ]]; then
     bcn_only=1
     set -- render "$3" "$4"
 elif [[ $mode == check && $# == 2 && $2 == --barcelona ]]; then
@@ -133,7 +149,7 @@ elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check [--mojave|--eclipse|--earth-detail|--barcelona] | tools/gallery.sh render --barcelona MAPS NEW_DIRECTORY | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-middle BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-ground|--atlas|--vegas-primary|--vegas-primary-compare|--eclipse|--earth-detail|--drive|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check [--mojave|--eclipse|--earth-detail|--barcelona|--devore] | tools/gallery.sh render --barcelona MAPS NEW_DIRECTORY | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-middle BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-ground|--atlas|--vegas-primary|--vegas-primary-compare|--eclipse|--earth-detail|--drive|--devore|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -164,6 +180,11 @@ elif (( primary_only )); then
     sed '/if args\[0\]=="--verify"/i\
         if args[0]=="--primary" {return gallery_primary(args)}
 ' "$root/tools/gallery.blood.in" > "$work/src/gallery.blood"
+elif (( devore_only )) && [[ $mode == render ]]; then
+    cp "$root/tools/gallerydevore.blood.in" "$work/src/gallerydevore.blood"
+    sed '/if args\[0\]=="--verify"/i\
+        if args[0]=="--devore-before" || args[0]=="--devore-after" {provide {std.tasks.PoolTasks} {return gallery_devore(args)}}
+' "$root/tools/gallery.blood.in" > "$work/src/gallery.blood"
 elif (( atlas_only )); then
     cp "$root/tools/galleryatlas.blood.in" "$work/src/galleryatlas.blood"
     sed '/if args\[0\]=="--verify"/i\
@@ -191,6 +212,23 @@ if code.count(rule) != 1:
 unit.write_text(code.replace(rule, "merge:2"))
 PYCONTROL
     blood build projector.main --release -o previous
+elif (( devore_only )) && [[ $mode == render ]]; then
+    # Restore the pre-Devore admission rules in the control build alone.
+    # Both renderers read the same nine files, including I15N and OPP2.
+    # Keep every unrelated road feature and require no Git history.
+    python3 -IB - "$work/src" <<'PYDEVORE'
+from pathlib import Path
+import sys
+
+for unit, rule in (("atlasdevore.blood", "    l.north_decks && !l.warp &&"),
+                   ("atlasroadflow.blood", "    let devore=leg==3 && p.lens.north_decks &&")):
+    path = Path(sys.argv[1]) / unit
+    code = path.read_text()
+    if code.count(rule) != 1:
+        raise SystemExit("Cannot isolate the Devore control in " + unit)
+    path.write_text(code.replace(rule, rule.replace("&&", "&& false &&", 1)))
+PYDEVORE
+    blood build projector.main --release -o previous
 fi
 cd "$work/capture"
 if (( bcn_only )) && [[ $mode == render ]]; then
@@ -208,7 +246,7 @@ with source.open("rb") as src, Path("barcelona.bin").open("xb") as out:
 PYBCN
 elif (( mojave_only )) && [[ $mode == render ]]; then
     # Only pinned public packs and the inputs for this comparison.
-    python3 -BS - "$maps" "$corridor" "$extent" "$root/tools/terrain" "$network" "$mojave_ground" "$fine_maps" "$wide_maps" <<'PYMJR'
+    python3 -BS - "$maps" "$corridor" "$extent" "$root/tools/terrain" "$network" "$mojave_ground" "$fine_maps" "$wide_maps" "$ten_sections" <<'PYMJR'
 from pathlib import Path
 import os
 import sys
@@ -248,6 +286,15 @@ elif ground:
              "20bfd1f354f81c2dcbfc16fa2d1b04e0208d3a21d8758874a905b8ef0a6d8f10")
         take(sys.argv[8], new / "mojave-cover.bin", 98304080,
              "94ef34b94bcae3c81578042150a353f9f01a57cbd8d8cec25e4955167f8bac8a")
+        if ground == "ten":
+            # Both cameras keep the same 25 m base, colour and land cover.
+            # Only the comparison receives the registered local 10 m sections.
+            for key in ("mojave-25m.bin", "mojave-cover.bin"):
+                os.link(new / key, base / key)
+            sys.path.insert(0, str(Path(sys.argv[4]).parent))
+            from gallery_ten import targets
+            for key, size, digest in targets():
+                take(sys.argv[9], new / key, size, digest)
     elif sys.argv[7]:
         take(sys.argv[7], new / "mojave-fine.bin", 991296,
              "a29a5798436503df98408d8e2e8ae52a51e47ebb128ab1ac053dd527b90feae5")
@@ -351,15 +398,19 @@ for pin in (*DRIVE,*LA,*REGIONAL_PINS,MOJAVE):
     with open(pin[0],"xb") as out:
         out.write(data)
 PYWX
-elif (( drive_only )); then
-    # This branch reads only the four pinned public surveys. It never
-    # opens the Vegas scene, a local wallpaper or a recording pack.
-    python3 -BS - "$root/web/drive" "$maps" <<'PYDRIVE'
+elif (( drive_only || devore_only )) && [[ $mode == render ]]; then
+    # Only public drive surveys. Devore also needs the published OPP2.
+    python3 -IBS - "$root/web/drive" "$maps" "$devore_only" "$root/tools/terrain" <<'PYDRIVE'
 from pathlib import Path
 import sys
 sys.path.insert(0,sys.argv[1])
 from assemble import PINS, read
-for pin in PINS:
+pins = PINS
+if sys.argv[3] == "1":
+    sys.path.insert(0,sys.argv[4])
+    from public_roads import FILES
+    pins = (*pins, ("opposite.bin", *FILES["opposite.bin"]))
+for pin in pins:
     data = read(Path(sys.argv[2]),pin)
     with open(pin[0],"xb") as out:
         out.write(data)
@@ -623,6 +674,8 @@ elif (( weather_only )); then
     cp "$root/tools/weather-shots.txt" shots
 elif (( drive_only )); then
     cp "$root/tools/drive-shots.txt" shots
+elif (( devore_only )); then
+    cp "$root/tools/devore-shots.txt" shots
 elif (( la_only )); then
     if (( la_ground )); then cp "$root/tools/la-ground-shots.txt" shots
     else cp "$root/tools/la-shots.txt" shots; fi
@@ -706,7 +759,8 @@ fi
 # A final field identifies LA and drive zoom in thousandths or the
 # Mojave sampling pitch in metres. The regular Vegas archive command
 # and Pages manifests remain independent.
-if [[ $mode == check && $mojave_only == 0 && $eclipse_only == 0 && $earth_detail == 0 && $bcn_only == 0 ]]; then cat "$root/tools/bcn-shots.txt" "$root/tools/la-shots.txt" "$root/tools/la-ground-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" "$root/tools/vegas-gauge-shots.txt" "$root/tools/vegas-valley-shots.txt" "$root/tools/mojave-shots.txt" "$root/tools/atlas-shots.txt" "$root/tools/primary-shots.txt" "$root/tools/eclipse-shots.txt" "$root/tools/earth-detail-shots.txt" >> shots; fi
+if [[ $mode == check && $mojave_only == 0 && $eclipse_only == 0 && $earth_detail == 0 && $bcn_only == 0 && $devore_only == 0 ]]; then cat "$root/tools/bcn-shots.txt" "$root/tools/la-shots.txt" "$root/tools/la-ground-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/devore-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" "$root/tools/vegas-gauge-shots.txt" "$root/tools/vegas-valley-shots.txt" "$root/tools/mojave-shots.txt" "$root/tools/atlas-shots.txt" "$root/tools/primary-shots.txt" "$root/tools/eclipse-shots.txt" "$root/tools/earth-detail-shots.txt" >> shots; fi
+devore_camera=
 while read -r name ms x y col row cols rows frames step fps poster zoom; do
     if [[ $name == bcn-* ]]; then
         [[ $mode == check || $bcn_only == 1 ]]
@@ -718,6 +772,8 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
             [[ $zoom == 300 ]]
         elif [[ $name =~ -middle[01]$ ]]; then
             [[ $zoom == 100 ]]
+        elif [[ $name =~ -ten[01]$ ]]; then
+            [[ $zoom =~ ^([89]|1[0-9])$ ]]
         elif [[ $name =~ -wide[01]$ ]]; then
             [[ $zoom == 25 || $zoom == 8 ]]
         else
@@ -731,6 +787,13 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
         [[ $zoom =~ ^[0-9]+$ && $step =~ ^[1-9][0-9]*$ && ( $mode == check || $eclipse_only == 1 ) ]]
     elif [[ $name == primary-* ]]; then
         [[ $zoom == 254 && $frames == 4 && $step == 0 && ( $mode == check || $primary_only == 1 ) ]]
+    elif [[ $name == devore-before || $name == devore-after ]]; then
+        [[ $zoom == 1000 && $frames == 24 && $step == 100 && $fps == 10 && $poster == 0 ]]
+        [[ $mode == check || $devore_only == 1 ]]
+        camera="$ms $x $y $col $row $cols $rows"
+        if [[ $name == devore-before ]]; then devore_camera=$camera
+        else [[ $camera == "$devore_camera" ]]; fi
+        capture=--$name
     elif [[ $name == atlas-* ]]; then
         # Altitude and round-trip excursion in metres, with UTC held fixed.
         [[ $zoom =~ ^[0-9]+$ && $step =~ ^[0-9]+$ && ( $mode == check || $atlas_only == 1 ) ]]
@@ -821,12 +884,16 @@ PYORBIT
                 -frames:v 1 -update 1 frame-0.ppm
             rm "$edition/$frame"
             encode "$name" "$width" "$height" "$frames" "$fps" "$poster"
+            if [[ $name == mojave-*-ten1 ]] && cmp -s "$out/${name%1}0.webp" "$out/$name.webp"; then
+                echo "10 m terrain did not affect $name" >&2
+                exit 1
+            fi
             rm frame-0.ppm
             continue
         fi
         # Bash 3.2 treats an empty array as unset with nounset enabled.
         args=("$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step")
-        if (( la_only || drive_only || weather_only || atlas_only || primary_only || eclipse_only )); then args+=("$zoom"); fi
+        if (( la_only || drive_only || devore_only || weather_only || atlas_only || primary_only || eclipse_only )); then args+=("$zoom"); fi
         if (( gauge )); then args+=(--weather-gauge)
         elif (( valley_weather )); then args+=(--weather-valley)
         elif (( vegas_weather )) && [[ $zoom != 0 ]]; then args+=(--weather); fi
@@ -841,6 +908,9 @@ PYORBIT
         if [[ $name == primary-before ]]; then
             (( primary_compare ))
             "$work/previous" "${args[@]}"
+        elif [[ $name == devore-before ]]; then
+            (( devore_only ))
+            "$work/previous" "${args[@]}"
         else
             "$gallery" "${args[@]}"
         fi
@@ -851,6 +921,14 @@ PYORBIT
         if (( frames > 1 )); then verify "$out/$name.gif" "$width" "$height" "$frames"; fi
     fi
 done < shots
+if [[ -n $devore_camera ]]; then
+    for ext in webp gif; do
+        if cmp -s "$out/devore-before.$ext" "$out/devore-after.$ext"; then
+            echo "Identical Devore $ext captures" >&2
+            exit 1
+        fi
+    done
+fi
 # Also reject unregistered images, including new files with other extensions.
 shopt -s dotglob nullglob
 files=("$out"/*)
@@ -858,6 +936,7 @@ if [[ $mode == check && $bcn_only == 1 ]]; then files=("$out"/bcn-*); fi
 if [[ $mode == check && $mojave_only == 1 ]]; then files=("$out"/mojave-*); fi
 if [[ $mode == check && $earth_detail == 1 ]]; then files=("$out"/earth-detail-*); fi
 if [[ $mode == check && $eclipse_only == 1 ]]; then files=("$out"/eclipse-*); fi
+if [[ $mode == check && $devore_only == 1 ]]; then files=("$out"/devore-*); fi
 (( ${#files[@]} > 0 ))
 for file in "${files[@]}"; do [[ -f "$file" && ! -L "$file" ]]; done
 printf '%s\n' "${files[@]##*/}" | sort > actual

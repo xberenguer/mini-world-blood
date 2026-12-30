@@ -1,0 +1,144 @@
+namespace projector
+
+// Northbound desktop traffic only. The OPP clock follows the truck branch.
+// Align the two independently measured paths at their common split and join.
+// Keep Census admission unchanged without both validated northbound inputs.
+priv fn devore_view(l:AtlasDriveLens)->bool {
+    let r=l.radius+30.0
+    l.north_decks && !l.warp && l.v.east+r>=460255.0 && l.v.east-r<=462285.0 &&
+        l.v.north+r>=3786614.0 && l.v.north-r<=3789055.0
+}
+
+priv fn devore_here(q:f64)->bool {
+    q>=DEVORE_MAIN[0].0 && q<=DEVORE_MAIN[36].0
+}
+
+// Both surveyed branches are within 118 m of the old clock axis, but
+// either can enter the frame before its Census chord. Include only the
+// clipped stations in the candidate window, once per camera change.
+priv fn devore_extend(mut range:AtlasDriveRange,l:AtlasDriveLens,path:[(f64,f64,f64,i32)]) {
+    let pad=40.0*l.v.zoom+4.0
+    let a=la_xy(l.v,path[0].1,path[0].2,0.0)
+    for i in 1u64..path.len() {
+        let b=la_xy(l.v,path[i].1,path[i].2,0.0)
+        if !atlas_drive_clip(a,b,pad) {
+            range.low=std.f64.min(range.low,path[i-1].0)
+            range.high=std.f64.max(range.high,path[i].0)
+        }
+        a=b
+    }
+}
+
+priv fn devore_sample(path:[(f64,f64,f64,i32)],q:f64)->MapPin {
+    let i=0u64
+    let j=path.len()-1
+    while i+1<j {
+        let k=(i+j)/2
+        if path[k].0>q {j=k} else {i=k}
+    }
+    let a=path[i]
+    let b=path[j]
+    let t=(q-a.0)/(b.0-a.0)
+    MapPin{x:ridge_lerp(a.1,b.1,t),y:ridge_lerp(a.2,b.2,t)}
+}
+
+priv fn devore_direction(path:[(f64,f64,f64,i32)],q:f64)->MapPin {
+    width_unit(devore_sample(path,q-5.0),devore_sample(path,q+5.0))
+}
+
+priv fn devore_main(data:[u8],q:f64)->I15Pin {
+    if !devore_here(q) {return fleet_pin(data,q,2)}
+    let center=devore_sample(DEVORE_MAIN,q)
+    let u=devore_direction(DEVORE_MAIN,q)
+    // Both outer vertices are exact OPP joins. Share their ten-metre
+    // tangent with the unmodified stream so the offset also joins.
+    let gap=std.f64.min(q-DEVORE_MAIN[0].0,DEVORE_MAIN[36].0-q)
+    if gap<10.0 {
+        let p=fleet_pin(data,q,2)
+        u=width_unit(MapPin{},corridor_mix(MapPin{x:p.de,y:p.dn},u,roof_curve(gap/10.0)))
+    }
+    I15Pin{metre:q,east:center.x,north:center.y,de:u.x,dn:u.y,stage:2}
+}
+
+priv fn devore_offset(p:MapPin,u:MapPin,side:f64)->MapPin {
+    MapPin{x:p.x+side*u.y,y:p.y-side*u.x}
+}
+
+// OSM's first bypass way is placement=transition. It goes from a shared
+// node to the centre of two lanes in 29 m. A literal centreline would
+// produce a 22 degree swerve. Join actual lane centres and tangents over
+// the split and final merge instead, without changing any other knot.
+priv fn devore_turn(q:f64,a:f64,b:f64,side:f64,outbound:bool)->MapPin {
+    let main=if outbound {a} else {b}
+    let bypass=if outbound {b} else {a}
+    let u=devore_direction(DEVORE_MAIN,main)
+    let v=devore_direction(DEVORE_TRUCK,bypass)
+    let p=devore_offset(devore_sample(DEVORE_MAIN,main),u,3.66)
+    let r=devore_offset(devore_sample(DEVORE_TRUCK,bypass),v,side)
+    let span=if outbound {b-a} else {a-b}
+    let t=(q-main)/span
+    let w=t*(1.0-t)*span
+    let k=corridor_mix(p,r,t*t*(3.0-2.0*t))
+    MapPin{x:k.x+w*((1.0-t)*u.x-t*v.x),y:k.y+w*((1.0-t)*u.y-t*v.y)}
+}
+
+priv fn devore_heavy(data:[u8],q:f64,seed:i32)->MapPin {
+    // Keep the first turn on the inside bypass lane. Outer tickets
+    // move right only once both lanes are physically separate.
+    let shift=if (seed&1)==0 {0.0f64} else {roof_curve((q-DEVORE_TRUCK[2].0)/145.0)}
+    let side= -1.83+3.66*shift
+    if q>DEVORE_MAIN[1].0 && q<DEVORE_TRUCK[37].0 {
+        if q<DEVORE_TRUCK[2].0 {
+            return devore_turn(q,DEVORE_MAIN[1].0,DEVORE_TRUCK[2].0,side,true)
+        }
+        if q>DEVORE_TRUCK[36].0 {
+            return devore_turn(q,DEVORE_TRUCK[36].0,DEVORE_TRUCK[37].0,side,false)
+        }
+        return devore_offset(devore_sample(DEVORE_TRUCK,q),devore_direction(DEVORE_TRUCK,q),side)
+    }
+    let p=devore_main(data,q)
+    MapPin{x:p.east+3.66*p.dn,y:p.north-3.66*p.de}
+}
+
+// Keep the three through tickets over the whole weave. Ramp and merge
+// pavement is visible without inventing local ramp volume. The original
+// five-lane mix resumes only after a 20 m rig can clear the joint.
+priv fn devore_placement(t:AtlasTicket,q:f64)->MapPin {
+    let w=fleet_density(t,q,3)
+    let merge=DEVORE_TRUCK[37].0+12.0
+    if q>merge {
+        w=ridge_lerp(w,fleet_density(t,q,5),roof_curve((q-merge)/(DEVORE_MAIN[36].0-merge)))
+    }
+    MapPin{x:if t.truck && t.lane==1 {0.0} else {3.66*t.lane.to_f64()},y:w}
+}
+
+priv fn devore_pin(data:[u8],p:TripPass)->I15Pin {
+    if !p.truck || p.side!=0.0 {return devore_main(data,p.at)}
+    let k=devore_heavy(data,p.at,p.seed)
+    let u=width_unit(devore_heavy(data,p.at-5.0,p.seed),devore_heavy(data,p.at+5.0,p.seed))
+    I15Pin{metre:p.at,east:k.x,north:k.y,de:u.x,dn:u.y,stage:2}
+}
+
+priv fn devore_axle(data:[u8],p:TripPass,q:f64)->MapPin {
+    if p.side==0.0 {return devore_heavy(data,q,p.seed)}
+    let a=devore_main(data,q)
+    MapPin{x:a.east+a.dn*p.side,y:a.north-a.de*p.side}
+}
+
+priv fn devore_rig(data:[u8],p:TripPass)->FleetRig {
+    let rear=devore_axle(data,p,p.at-10.0)
+    let hitch=devore_axle(data,p,p.at+5.4)
+    let nose=devore_axle(data,p,p.at+10.0)
+    let d=trip_hitch(rear,devore_axle(data,p,p.at-2.3),hitch)
+    // Keep both rigid lengths and a common hitch through bends. Match
+    // the original OPP articulated pose again over each outer connector.
+    let gain=roof_curve(std.f64.min(p.at-DEVORE_MAIN[0].0,DEVORE_MAIN[36].0-p.at)/36.0)
+    let mid=corridor_mix(rear,hitch,0.5)
+    let u=width_unit(rear,hitch)
+    rear=corridor_mix(rear,MapPin{x:mid.x-7.7*u.x,y:mid.y-7.7*u.y},gain)
+    hitch=corridor_mix(hitch,MapPin{x:mid.x+7.7*u.x,y:mid.y+7.7*u.y},gain)
+    let joint=MapPin{x:hitch.x+d.x,y:hitch.y+d.y}
+    let v=width_unit(joint,nose)
+    FleetRig{rear:MapPin{x:rear.x+d.x,y:rear.y+d.y},hitch:joint,
+        nose:corridor_mix(nose,MapPin{x:joint.x+4.6*v.x,y:joint.y+4.6*v.y},gain)}
+}

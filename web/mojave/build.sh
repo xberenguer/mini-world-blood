@@ -25,7 +25,7 @@ sed -e 's/entry: "projector.main"/entry: "projector.regional"/' \
         $2 == "base"    {name = $4}
         $2 == "kind"    {print module "." name ":" $4}
     ' boundary.json | LC_ALL=C sort)
-    expected=$(printf 'env.mojave_web_%s:func\n' present read step)
+    expected=$(printf 'env.mojave_web_%s:func\n' present read section step)
     if [[ $imports != "$expected" ]]; then
         echo "Unexpected browser imports: $imports" >&2
         exit 1
