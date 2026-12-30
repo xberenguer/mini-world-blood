@@ -1,0 +1,147 @@
+namespace projector
+
+// Local metres. For quays, increasing across goes inland on every
+// shoreline. For stack yards, across is signed from the block axis.
+@derive(Copy)
+struct PortAxis {
+    e:f64,n:f64,de:f64,dn:f64,length:f64,ident:i32,width:f64,start:u64,tag:i32
+}
+
+@inline
+priv fn portyard_point(p:u32)->MapPin {
+    MapPin{x:(p>>16).to_f64()/4.0-5500.0,y:(p&65535).to_f64()/4.0-39000.0}
+}
+
+priv fn portyard_axis(data:[u32],at:u64)->PortAxis {
+    let a=portyard_point(data[at])
+    let b=portyard_point(data[at+1])
+    let mark=data[at+2]
+    let x=b.x-a.x
+    let y=b.y-a.y
+    let len=std.f64.sqrt(x*x+y*y)
+    PortAxis{e:a.x,n:a.y,de:x/len,dn:y/len,length:len,ident:(mark>>24).to_i32(),
+        width:(mark&65535).to_f64(),start:(mark&65535).to_u64(),tag:((mark>>16)&255).to_i32()}
+}
+
+@inline
+priv fn portyard_xy(v:LaView,p:PortAxis,x:f64,y:f64,z:f64)->MapPin {
+    la_xy(v,p.e+x*p.de-y*p.dn,p.n+x*p.dn+y*p.de,z)
+}
+
+// Covers the terminal footprints plus an upper bound on the longest
+// low-sun crane shadows. The beam and its shadow use separate clipping.
+fn portyard_visible(v:LaView)->bool {
+    if !std.f64.is_finite(v.zoom) || v.zoom<=0.038 || v.zoom>48.0 {return false}
+    let d=2400.0/v.zoom
+    v.east>= -6700.0-d && v.east<=7000.0+d &&
+        v.north>= -40000.0-d && v.north<= -28700.0+d
+}
+
+@inline
+priv fn portyard_shift(pin:MapPin,x:f64,y:f64)->MapPin {
+    MapPin{x:pin.x+x,y:pin.y+y}
+}
+
+@inline
+priv fn portyard_power(z:f64,start:f64,width:f64)->i32 {
+    (la_101_taper((z-start)/width)*256.0).to_i32()
+}
+
+// Palette mixes follow the broad red, maritime blue, white, green
+// and warm zinc stacks at each yard. No operator identity is asserted.
+priv fn portyard_tints(day:u32)->[u32;12] {
+    let hues=[0x97584fu32,0x657989,0xa18975,0x69798e,0x9a6254,0x607f79,
+        0x566883,0x98574e,0xb4aea3,0x8a6151,0x797b81,0x849494]
+    let ink=[0u32;12]
+    for i in 0u64..ink.len() {
+        let shade=twilight(hues[i],0x131722,37)
+        ink[i]=twilight(hues[i],shade,day)
+    }
+    ink
+}
+
+@derive(Copy)
+struct PortInk {
+    day:u32,steel:u32,concrete:u32,asphalt:u32,stripe:u32,tints:[u32;12],
+    strength:i32,base:i32,fine:i32,damp:f64
+}
+
+priv fn portyard_ink(v:LaView,l:BasinLight,wet:LaWetness)->PortInk {
+    let day=((std.num.clamp(l.level,0,65536)+128)/256).to_u32()
+    let damp=la_wetness(wet.surface,wet.falling).surface
+    let wash=(50.0*damp).to_u32()
+    PortInk{day:day,steel:twilight(0x555761,0x141823,day),
+        concrete:twilight(0x273143,twilight(0xa8a39a,0x2d2932,day),wash),
+        asphalt:twilight(0x192336,twilight(0x787878,0x23232e,day),wash),
+        stripe:twilight(0xd0b674,0x635844,day),tints:portyard_tints(day),
+        strength:std.num.clamp(l.strength,0,100),base:portyard_power(v.zoom,0.038,0.19),
+        fine:portyard_power(v.zoom,0.33,1.65),damp:damp}
+}
+
+priv fn portyard_panel(mut g:[u32],depth:[u16],v:LaView,q:PortAxis,
+        x:f64,y:f64,w:f64,h:f64,ink:u32,power:i32) {
+    la_plane(mut g,depth,portyard_xy(v,q,x,y,0.0),portyard_xy(v,q,x+w,y,0.0),
+        portyard_xy(v,q,x+w,y+h,0.0),portyard_xy(v,q,x,y+h,0.0),ink,power)
+}
+
+// Hardstand, fender edge, two running rails, transfer lanes and a row
+// of mooring fittings. Only the wall axis comes from the survey.
+priv fn portyard_berth(mut g:[u32],d:[u16],v:LaView,q:PortAxis,ink:PortInk) {
+    let z=v.zoom
+    let n=q.length
+    portyard_panel(mut g,d,v,q,0.0,0.0,n,53.0,ink.concrete,ink.base*4/5)
+    portyard_panel(mut g,d,v,q,0.0,37.0,n,15.0,ink.asphalt,ink.base*4/5)
+    let p=portyard_power(z,0.17,0.83)
+    if p<=0 {return}
+    for lane in [0.0f64,5.0,35.0,38.0,51.0,14.0,22.0] {
+        let edge=lane==0.0
+        let rail=lane==5.0 || lane==35.0
+        let width=if edge {0.92} else if rail {0.38} else {0.13}
+        let color=if edge {ink.asphalt} else if rail {ink.steel} else {ink.stripe}
+        la_brush(mut g,d,v,portyard_xy(v,q,0.0,lane,0.0),portyard_xy(v,q,n,lane,0.0),
+            z*width,color,if edge || rail {p} else {p*3/5},false)
+    }
+    if ink.fine==0 {return}
+    let x=10.0f64
+    while x<n-5.0 {
+        let f=portyard_xy(v,q,x,0.0,0.0)
+        if grand_in(f,3.0+z*21.0) {
+            la_brush(mut g,d,v,f,portyard_xy(v,q,x+3.0,0.0,0.0),0.82*z,
+                twilight(0x303342,0x191b24,ink.day),ink.fine,false)
+            la_brush(mut g,d,v,portyard_xy(v,q,x,1.5,0.6),portyard_xy(v,q,x+1.2,1.5,0.6),
+                0.51*z,ink.stripe,ink.fine,false)
+            la_brush(mut g,d,v,portyard_xy(v,q,x,44.0,0.0),portyard_xy(v,q,x+7.0,44.0,0.0),
+                0.12*z,ink.concrete,ink.fine,false)
+        }
+        x+=24.0
+    }
+}
+
+// Cache these layers beside the port water and streets.
+// Moving containers, tractors and the working booms use the exact phase.
+fn portyard_ground(mut g:[u32],depth:[u16],v:LaView,l:BasinLight,ms:i64,wet:LaWetness)->i32 {
+    if !portyard_visible(v) || g.len()!=1280*832 || depth.len()!=g.len() {return 0}
+    if ms<1577836800000 || ms>4102444800000 {return 0}
+    let ink=portyard_ink(v,l,wet)
+    if ink.base==0 {return 0}
+    let yards=portyard_blocks()
+    let density=portyard_density()
+    let count=0i32
+    for i in 0u64..yards.len()/4 {
+        let block=portyard_axis(yards,i*4)
+        let mid=portyard_xy(v,block,block.length*0.5,0.0,0.0)
+        if !grand_in(mid,(0.20*(block.length+block.width)+80.0)*v.zoom+4.0) {continue}
+        portyard_storage(mut g,depth,v,block,l,ink,i.to_i32(),yards[i*4+3],density)
+        count+=1
+    }
+    let rails=portyard_quays()
+    let slots=portyard_slots()
+    for i in 0u64..rails.len()/3 {
+        let q=portyard_axis(rails,i*3)
+        let here=portyard_xy(v,q,q.length*0.5,24.0,0.0)
+        if !grand_in(here,(0.20*q.length+710.0)*v.zoom+4.0) {continue}
+        portyard_berth(mut g,depth,v,q,ink)
+        portyard_stationary(mut g,depth,v,q,l,ink,slots)
+    }
+    count
+}

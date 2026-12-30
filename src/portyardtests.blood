@@ -1,0 +1,153 @@
+namespace projector
+
+test "LA Harbor quays fit all thirteen inventories and retain the measured stack axes" {
+    let data=portyard_quays()
+    let slots=portyard_slots()
+    let total=0u64
+    let hits=[0i32;14]
+    assert data.len()==63 && slots.len()==151
+    for i in 0u64..data.len()/3 {
+        let p=portyard_axis(data,3*i)
+        assert p.ident>0 && p.ident<=13
+        assert p.start==total && p.tag>0
+        assert std.f64.abs(p.de*p.de+p.dn*p.dn-1.0)<0.000001
+        let last= -16.0f64
+        for j in total..total+p.tag.to_u64() {
+            let x=slots[j].to_f64()
+            assert x>=last+32.0 && x+16.0<=p.length
+            last=x
+        }
+        hits[p.ident.to_u64()]+=p.tag
+        total+=p.tag.to_u64()
+    }
+    assert total==151
+    let inventory=[0i32,10,5,10,11,8,16,19,10,3,14,15,14,16]
+    for i in 1u64..inventory.len() {assert hits[i]==inventory[i]}
+    let blocks=portyard_blocks()
+    let area=0.0f64
+    assert blocks.len()==252
+    let density=portyard_density()
+    let ranks=[0i32;16]
+    for j in 0u64..blocks.len()/4 {
+        let p=portyard_axis(blocks,4*j)
+        let layout=blocks[4*j+3]
+        let cells=((layout>>24)*((layout>>16)&255)).to_i32()
+        for slot in 0i32..cells {ranks[portyard_grade(density,layout,slot).to_u64()]+=1}
+        assert p.ident>0 && p.ident<=13 && p.tag>=25 && p.tag<=97 && p.width>=30.0
+        area+=p.length*p.width
+    }
+    assert std.f64.abs(area-2817083.0)<1.0
+    assert ranks[0]==811 && ranks[7]==228 && ranks[15]==146
+}
+
+priv fn portyard_404()->PortBerth {
+    PortBerth{e: -1598.5,n: -35887.9,de:0.9482,dn:0.3175,length:339.0,width:48.0}
+}
+
+test "LA Harbor transfer requires an aligned hull under the operating boom" {
+    let row=portyard_axis(portyard_quays(),30)
+    let ship=portyard_404()
+    let y=portyard_match(row,1364.0,[ship])
+    assert y> -29.0 && y< -27.0
+    assert portyard_match(row,1364.0,[])==0.0
+    assert portyard_match(row,464.0,[ship])==0.0
+    let test_ship=ship
+    test_ship.de= -ship.dn
+    test_ship.dn=ship.de
+    assert portyard_match(row,1364.0,[test_ship])==0.0
+    test_ship=ship
+    test_ship.n+=80.0
+    assert portyard_match(row,1364.0,[test_ship])==0.0
+    test_ship.n-=160.0
+    assert portyard_match(row,1364.0,[test_ship])==0.0
+    test_ship=ship
+    test_ship.de= -ship.de
+    test_ship.dn= -ship.dn
+    assert portyard_match(row,1364.0,[test_ship])==y
+}
+
+test "LA Harbor hoist clears the ship before crossing and hands the box to one chassis" {
+    let key=73u64
+    let base=14270000i64*126000-(auto_seed(17811,key.to_i32())%126000).to_i64()
+    let first=portyard_lift(base,key, -28.0)
+    assert first.attached && first.height==22.0 && first.y== -28.0
+    let last=first
+    for step in 1i64..1261 {
+        let lift=portyard_lift(base+100*step,key, -28.0)
+        assert lift.height>=1.399 && lift.height<=38.001 && lift.opacity>=0.0 && lift.opacity<=1.0
+        assert std.f64.abs(lift.height-last.height)<=0.219
+        assert std.f64.abs(lift.y-last.y)<=0.351
+        if step<1260 {assert lift.cargo==first.cargo}
+        if step>160 && step<400 {assert lift.height==38.0}
+        if step==680 {
+            assert !lift.attached && lift.y==18.0 && std.f64.abs(lift.height-1.4)<0.00001
+            assert lift.truck==0.0 && lift.opacity==1.0
+        }
+        last=lift
+    }
+    assert last.y==first.y && last.height==first.height
+    assert portyard_lift(base,key, -28.0).cargo==first.cargo
+}
+
+test "LA Harbor dock service respects building depth and restores a paused camera" {
+    let v=LaView{east: -1599.0,north: -35920.0,zoom:6.0}
+    let ms=1798478546000i64
+    let ink=la_camera_sun(ms,v)
+    let pic=Vec.filled(1280*832,0x453933u32)
+    let day=Vec.filled(1280*832,0u32)
+    let saved=Vec.filled(1280*832,0u32)
+    let depth=Vec.filled(1280*832,0u16)
+    let ships=[portyard_404()]
+    assert !portyard_visible(LaView{})
+    assert portyard_service(mut pic,depth,LaView{},ink,ms,LaWetness{},ships)==0
+    assert portyard_ground(mut pic,depth,LaView{},ink,ms,LaWetness{})==0
+    assert portyard_ground(mut pic,depth,v,ink,ms,LaWetness{})>0
+    for i in 0u64..day.len() {day[i]=pic[i]}
+    for k in 0i32..4 {
+        for i in 0u64..day.len() {
+            pic[i]=day[i]
+            depth[i]=if k==3 {65535u16} else {0}
+        }
+        let time=if k==1 {ms+30000} else {ms}
+        let n=portyard_service(mut pic,depth,v,ink,time,LaWetness{},ships)
+        assert n==2
+        let changed=0i32
+        for i in 0u64..day.len() {
+            assert pic[i]<=0xffffff
+            if k==0 {saved[i]=pic[i]}
+            if pic[i]!=(if k==0 || k==3 {day[i]} else {saved[i]}) {changed+=1}
+        }
+        if k<2 {assert changed>40} else {assert changed==0}
+    }
+    assert portyard_service(mut pic,depth,v,ink,ms,LaWetness{},[])==0
+}
+
+test "LA Harbor pools stay inland and boom shadows share the steelwork pivot" {
+    let q=portyard_axis(portyard_quays(),30)
+    let slots=portyard_slots()
+    let g=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(1280*832,0u16)
+    let night=BasinLight{level:0,strength:0}
+    let sun=BasinLight{strength:62,shift:MapPin{x: -0.18,y:0.27}}
+    for zoom in [0.34f64,2.18,6.0,14.36] {
+        let v=LaView{east: -1599.0,north: -35920.0,zoom:zoom}
+        let ink=portyard_ink(v,night,LaWetness{})
+        portyard_stationary(mut g,d,v,q,night,ink,slots)
+        let changed=0i32
+        for i in 0u64..g.len() {
+            if g[i]==0 {continue}
+            let p=la_ground(v,(i%1280).to_f64(),(i/1280).to_f64())
+            assert (p.y-q.n)*q.de-(p.x-q.e)*q.dn>0.0
+            g[i]=0
+            changed+=1
+        }
+        assert changed>10
+        for k in [73u64,77] {
+            let c=portyard_crane(v,q,1364.0,k,ink)
+            let top=portyard_cast(v,q,sun,c.center,c.tip,c.top,false)
+            let shade=portyard_cast(v,q,sun,c.center,c.tip,c.top,true)
+            assert std.f64.abs(shade.x-top.x-sun.shift.x*c.top*zoom)<0.000001
+            assert std.f64.abs(shade.y-top.y-(sun.shift.y+0.2725)*c.top*zoom)<0.000001
+        }
+    }
+}

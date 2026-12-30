@@ -1,0 +1,198 @@
+namespace projector
+
+// A transfer requires a moored carrier alongside this rail and under
+// this trolley. Keep over the middle half of the hull, away from the
+// superstructure. Distances along and across both use survey metres.
+priv fn portyard_match(q:PortAxis,x:f64,ships:[PortBerth])->f64 {
+    let side=0.0f64
+    for s in ships {
+        if s.length<60.0 || s.length>460.0 || s.width<12.0 || s.width>69.0 {continue}
+        let dot=s.de*q.de+s.dn*q.dn
+        if std.f64.abs(dot)<0.984 || std.f64.abs(dot)>1.001 {continue}
+        let e=s.e-q.e
+        let n=s.n-q.n
+        let along=(x-e*q.de-n*q.dn)/dot
+        if std.f64.abs(along)>s.length*0.25-6.1 {continue}
+        let y=n*q.de-e*q.dn+along*(s.dn*q.de-s.de*q.dn)
+        let clear= -y-0.5*s.width
+        if y< -7.0 && y> -44.0 && clear>= -0.5 && clear<=13.0 {
+            if side==0.0 || y>side {side=y}
+        }
+    }
+    side
+}
+
+@derive(Copy)
+struct PortLift {
+    y:f64,height:f64,attached:bool,truck:f64,opacity:f64,cargo:i32
+}
+
+@inline
+priv fn portyard_motion(t:f64,start:f64,seconds:f64)->f64 {
+    la_101_taper((t-start)/seconds)
+}
+
+// Illustrative 126 second cycle. Ship stack top is 22 m in the common
+// vessel model. Lift clear before traveling. Hand off to a chassis at
+// 1.4 m. The box stays with that tractor until it leaves this bay.
+priv fn portyard_lift(ms:i64,key:u64,ship:f64)->PortLift {
+    let at=ms+(auto_seed(17811,key.to_i32())%126000).to_i64()
+    let t=(at%126000).to_f64()*0.001
+    let travel=portyard_motion(t,16.0,24.0)-portyard_motion(t,95.0,20.0)
+    let hook=22.0+16.0*portyard_motion(t,0.0,16.0)
+        - 36.6*portyard_motion(t,40.0,28.0)+36.6*portyard_motion(t,68.0,27.0)
+        - 16.0*portyard_motion(t,115.0,11.0)
+    let truck=7.0*(portyard_motion(t,74.0,25.0)-portyard_motion(46.0-t,0.0,26.0))
+    let gain=portyard_motion(t,16.0,8.0)-portyard_motion(t,97.0,8.0)
+    PortLift{y:ship+(18.0-ship)*travel,height:hook,attached:t<68.0,truck:truck,
+        opacity:gain,cargo:auto_seed(at/126000,key.to_i32())}
+}
+
+// A rectangular projected vehicle or intermodal box with lit top and
+// two visible faces. The shadow follows the same solar shift as LA.
+priv fn portyard_box(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,x:f64,y:f64,z:f64,
+        len:f64,width:f64,h:f64,ink:u32,power:i32) {
+    if power<=0 {return}
+    let a=portyard_xy(v,q,x-len*0.5,y-width*0.5,z)
+    let b=portyard_xy(v,q,x+len*0.5,y-width*0.5,z)
+    let c=portyard_xy(v,q,x+len*0.5,y+width*0.5,z)
+    let e=portyard_xy(v,q,x-len*0.5,y+width*0.5,z)
+    if l.strength>0 && z<2.0 {
+        let dx=l.shift.x*v.zoom*(h+z)
+        let dy=l.shift.y*v.zoom*(h+z)+z*v.zoom*0.2725
+        la_plane(mut g,d,portyard_shift(a,dx,dy),portyard_shift(b,dx,dy),
+            portyard_shift(c,dx,dy),portyard_shift(e,dx,dy),0x171d30,power*l.strength/257)
+    }
+    let lift= -0.2725*v.zoom*h
+    let ta=portyard_shift(a,0.0,lift)
+    let tb=portyard_shift(b,0.0,lift)
+    let tc=portyard_shift(c,0.0,lift)
+    let te=portyard_shift(e,0.0,lift)
+    let side=twilight(0x1b1e29,ink,100)
+    let end=twilight(0x161d30,ink,133)
+    if b.x>a.x {la_plane(mut g,d,a,b,tb,ta,side,power)}
+    else {la_plane(mut g,d,c,e,te,tc,side,power)}
+    if e.x>a.x {la_plane(mut g,d,b,c,tc,tb,end,power)}
+    else {la_plane(mut g,d,a,e,te,ta,end,power)}
+    la_plane(mut g,d,ta,tb,tc,te,ink,power)
+}
+
+priv fn portyard_tractor(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,ink:PortInk,
+        x:f64,y:f64,dir:f64,cargo:i32,loaded:bool,power:i32,wait:bool) {
+    if power==0 || !grand_in(portyard_xy(v,q,x,y,0.0),4.8*v.zoom+4.0) {return}
+    let cab=if q.ident==10 {0xc1a853u32} else if cargo%3==0 {0xb8a766} else {0xbabbbd}
+    let roof=twilight(cab,0x777069,ink.day)
+    portyard_box(mut g,d,v,q,l,x,y,0.2,13.8,2.5,1.2,ink.steel,power)
+    portyard_box(mut g,d,v,q,l,x+dir*7.15,y,0.35,2.45,2.48,2.92,roof,power)
+    if loaded {
+        let hue=ink.tints[(cargo%12).to_u64()]
+        portyard_box(mut g,d,v,q,l,x,y,1.4,12.19,2.44,2.59,hue,power)
+    }
+    let lights=power*(256-ink.day.to_i32())/256
+    if lights>0 || wait {
+        let r=1.05+0.12*v.zoom
+        for side in [ -0.88f64,0.88] {
+            let head=portyard_xy(v,q,x+dir*8.45,y+side,0.95)
+            let tail=portyard_xy(v,q,x-dir*6.96,y+side,0.88)
+            portyard_lamp(mut g,d,head,r,0xffefbf,lights*3/5)
+            portyard_lamp(mut g,d,tail,r,0xff3b1d,if wait {power*3/4} else {lights/3})
+        }
+    }
+}
+
+priv fn portyard_handle(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,ink:PortInk,
+        c:PortCrane,key:u64,ms:i64,side:f64) {
+    let x=c.center
+    let lift=portyard_lift(ms,key,side)
+    let wash=(256-ink.day.to_i32())*c.power/256
+    if wash>0 {
+        let deck=portyard_xy(v,q,x,side,22.0)
+        let radius=std.f64.clamp(0.25*(-side-13.0),1.1,5.1)*v.zoom
+        portyard_lamp(mut g,d,deck,radius,0xffe6c7,wash/5)
+    }
+    let cab=portyard_xy(v,q,x,lift.y,c.rail)
+    let hook=portyard_xy(v,q,x,lift.y,lift.height+2.59)
+    let power=portyard_power(v.zoom,0.32,1.47)
+    let aim=ink.tints[(lift.cargo%12).to_u64()]
+    portyard_tractor(mut g,d,v,q,l,ink,x+lift.truck,18.0,1.0,lift.cargo,!lift.attached,
+        (power.to_f64()*lift.opacity).to_i32(),lift.truck==0.0)
+    if lift.attached {
+        portyard_box(mut g,d,v,q,l,x,lift.y,lift.height,12.19,2.44,2.59,aim,power)
+    }
+    for step in [ -1.0f64,1.0] {
+        let a=portyard_xy(v,q,x+step*2.2,lift.y,c.rail)
+        let b=portyard_xy(v,q,x+step*4.8,lift.y,lift.height+2.62)
+        la_brush(mut g,d,v,a,b,0.17*v.zoom,ink.steel,c.wires,false)
+        la_brush(mut g,d,v,hook,b,0.42*v.zoom,ink.stripe,c.wires,false)
+    }
+    let bottom=portyard_xy(v,q,x,lift.y,c.rail-2.9)
+    la_brush(mut g,d,v,cab,bottom,1.19*v.zoom,c.trim,c.power,false)
+    portyard_lamp(mut g,d,bottom,1.0+0.25*v.zoom,0xffebbd,c.power*(256-ink.day.to_i32())/448)
+}
+
+// Local circulation along the identified apron, never invented public
+// road movements. Fade at the ends where gate routing is unknown.
+priv fn portyard_haul(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,
+        ink:PortInk,ms:i64,index:i32) {
+    let power=portyard_power(v.zoom,0.34,1.47)
+    if power<=0 {return}
+    let count=std.num.max(1,(q.length/225.0).to_i32())
+    let length=q.length-28.0
+    for lane in 0i32..2 {
+        let speed=if lane==0 {4.5f64} else {5.3}
+        let dir=if lane==0 {1.0f64} else { -1.0}
+        let y=if lane==0 {40.8f64} else {47.5}
+        let duration=(length*1000.0/speed).to_i64()
+        let start=ms+auto_seed(index.to_i64(),3454+lane).to_i64()
+        for i in 0i32..count {
+            let time=start+duration*i.to_i64()/count.to_i64()
+            let u=(time%duration).to_f64()*length/duration.to_f64()
+            let x=if lane==0 {14.0+u} else {q.length-14.0-u}
+            let ramp=la_101_taper(std.f64.min(u,length-u)/30.0)
+            let roll=auto_seed(time/duration,index*128+lane*32+i)
+            portyard_tractor(mut g,d,v,q,l,ink,x,y,dir,roll,roll%5>0,
+                (power.to_f64()*ramp).to_i32(),false)
+        }
+    }
+}
+
+// Match only the supplied vessel sample. Empty data leaves yard
+// circulation running and every quayside spreader at rest.
+fn portyard_service(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,wet:LaWetness,
+        ships:[PortBerth])->i32 {
+    if !portyard_visible(v) || v.zoom<=0.066 || g.len()!=1280*832 || d.len()!=g.len() ||
+            ms<1577836800000 || ms>4102444800000 {return 0}
+    let ink=portyard_ink(v,l,wet)
+    let rails=portyard_quays()
+    let stations=portyard_slots()
+    let count=0i32
+    for i in 0u64..rails.len()/3 {
+        let q=portyard_axis(rails,3*i)
+        let x=portyard_xy(v,q,q.length*0.5,0.0,0.0)
+        if !grand_in(x,(0.20*q.length+60.0)*v.zoom+4.0) {continue}
+        portyard_haul(mut g,d,v,q,l,ink,ms,i.to_i32())
+        let start=q.start
+        for k in start..start+q.tag.to_u64() {
+            let s=stations[k].to_f64()
+            if !grand_in(portyard_xy(v,q,s,0.0,0.0),60.0*v.zoom+4.0) {continue}
+            let c=portyard_crane(v,q,s,k,ink)
+            if c.power==0 {continue}
+            // The vessel is below the steelwork. Paint the boom after the
+            // hull so the moving cables stay connected over the deck.
+            portyard_structure(mut g,d,v,q,l,ink,c,false)
+            let match_at=if c.raised {0.0} else {portyard_match(q,s,ships)}
+            if match_at<0.0 {
+                portyard_handle(mut g,d,v,q,l,ink,c,k,ms,match_at)
+                count+=1
+            }
+            let night=256-ink.day.to_i32()
+            if night>0 {
+                let p=if c.raised {portyard_xy(v,q,s,c.tip,c.top)} else {portyard_xy(v,q,s,10.0,c.mast)}
+                portyard_lamp(mut g,d,p,1.26+0.17*v.zoom,0xff4029,c.power*night/464)
+                let work=portyard_xy(v,q,s,39.0,c.rail-2.4)
+                portyard_lamp(mut g,d,work,1.22+0.26*v.zoom,0xffdfa8,c.power*night/363)
+            }
+        }
+    }
+    count
+}
