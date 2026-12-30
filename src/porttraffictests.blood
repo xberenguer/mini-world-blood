@@ -1,0 +1,150 @@
+namespace projector
+
+// A synthetic short northbound segment in open water, crossing heading zero.
+priv fn port_fixture(stamp:u32)->Vec<u8> {
+    let data=Vec.filled(0,0u8)
+    for k in [0x31494150u32,56,stamp,1,2,28,52] {data.push_u32_le(k)}
+    data.push(0)
+    data.push(18)
+    for k in [1323841200u32,1326200496,3590+(10<<16),1690+(290<<16),0x0a0a0001] {
+        data.push_u32_le(k)
+    }
+    data.push(3)
+    data.push(0)
+    let crc=std.hash.crc32c(data)
+    data.push_u32_le(crc)
+    data
+}
+
+test "Port traffic honors UTC, short heading arcs, receiver freshness and monotonic snapshots" {
+    let stamp=1798514508u32
+    let ms=stamp.to_i64()*1000
+    let d=port_fixture(stamp)
+    assert d.len()==56 && port_pack_valid(d)
+    let ships=[PortShip{};128]
+    assert port_observed(mut ships,ms-1,d)== -1
+    assert port_observed(mut ships,ms+9000,d)==1
+    let ship=ships[0]
+    assert std.f64.abs(ship.body.n+39891.0)<0.01 && ship.body.dn>0.99999
+    assert std.f64.abs(ship.body.de)<0.001 && ship.speed==1.0
+    assert port_observed(mut ships,ms+17999,d)==1
+    assert port_observed(mut ships,ms+18000,d)== -1
+    assert port_observed(mut ships,ms+30000,d)== -1
+    assert port_snapshot(mut ships,ms+18000,d)>35
+    let rx=PortReceiver{}
+    assert !port_accept(mut rx,ms-1,port_fixture(stamp))
+    assert !port_accept(mut rx,ms+30000,port_fixture(stamp))
+    assert port_accept(mut rx,ms+1000,port_fixture(stamp))
+    assert !port_accept(mut rx,ms+3000,port_fixture(stamp-1))
+    assert !port_accept(mut rx,ms+3000,port_fixture(stamp))
+    assert !port_current(rx,ms-1) && port_current(rx,ms+29999) && !port_current(rx,ms+30000)
+    assert port_accept(mut rx,ms+3000,port_fixture(stamp+3))
+    assert rx.stamp==ms+3000
+    for k in [0u64,4,12,16,20,24,28,29,31,41,45,46,47,50,51,55] {
+        let bad=port_fixture(stamp)
+        bad[k]^=255
+        assert !port_pack_valid(bad)
+        if k<52 {
+            bad.truncate(52)
+            let crc=std.hash.crc32c(bad)
+            bad.push_u32_le(crc)
+            assert !port_pack_valid(bad)
+        }
+    }
+    for k in 0u64..d.len() {assert !port_pack_valid(d[..k])}
+}
+
+priv fn port_check_approach(path:[(f64,f64,f64)],q:PortBerth,pivot:f64,depart:f64) {
+    let end=path[path.len()-1].0+240.0
+    let alongside=port_call(path,q,pivot,end,depart)
+    assert alongside.state==1 && alongside.speed==0.0
+    assert alongside.body.e==q.e && alongside.body.n==q.n
+    assert port_call(path,q,pivot,end-0.01,depart).state==0
+    assert port_call(path,q,pivot,depart,depart).state==0
+    let turn=depart+end-pivot
+    let a=port_call(path,q,pivot,turn,depart)
+    let b=port_call(path,q,pivot,turn+360.0,depart)
+    assert a.body.e==b.body.e && a.body.n==b.body.n && a.speed==0.0 && b.speed==0.0
+    assert a.body.de*b.body.de+a.body.dn*b.body.dn< -0.99999
+    for origin in [0.0f64,depart] {
+        let prev=port_call(path,q,pivot,origin,depart)
+        for i in 1i32..(end.to_i32()+361) {
+            let ship=port_call(path,q,pivot,origin+i.to_f64(),depart)
+            let p=prev.body
+            let r=ship.body
+            let dx=p.e-r.e
+            let dy=p.n-r.n
+            assert dx*dx+dy*dy<40.0 && p.de*r.de+p.dn*r.dn>0.999
+            assert ship.speed>=0.0 && ship.speed<6.4
+            prev=ship
+        }
+    }
+}
+
+test "Port traffic turns in open water and slides to the matching LA and Long Beach quays" {
+    let slots=port_slots()
+    let q=slots[14]
+    q.de= -q.de
+    q.dn= -q.dn
+    port_check_approach(PORT_LA,q,1820.0,53900.0)
+    port_check_approach(PORT_LB,slots[20],2700.0,46500.0)
+    let moored=[PortBerth{};48]
+    let t=1798513308000i64
+    assert port_berths(mut moored,t+1000000,[])==26
+    assert port_berths(mut moored,t+2820000,[])==27
+    assert port_berths(mut moored,t+3790000,[])==28
+    assert port_berths(mut moored,t+49000000,[])==27
+    assert port_berths(mut moored,t+54000000,[])==26
+    assert port_berths(mut moored[..4],t+49000000,[])==4
+    for i in 0u64..28 {assert moored[i].e!=slots[6].e}
+}
+
+test "Port traffic preserves islands, clips at distance and respects navigation light phases" {
+    let g=Vec.filled(1280*832,0u32)
+    let ms=1798514508000i64
+    let l=la_sunlight(ms)
+    let mid=416u64*1280+640
+    for v in [LaView{north: -39900.0,zoom:0.019},LaView{east: -1140.0,north: -36800.0,zoom:2.0}] {
+        port_water(mut g,v,l,ms)
+        assert g[mid]==0
+    }
+    port_water(mut g,LaView{north: -39900.0,zoom:1.5},l,ms)
+    assert g[mid]!=0
+    assert port_edge(11100.0, -35000.0)==0.0 && port_edge(0.0, -39000.0)==1.0
+    let morse=(60u32<<16)+(3<<2)
+    assert port_flash(morse,0) && !port_flash(morse,400)
+    assert port_flash(morse,1000) && !port_flash(morse,3000) && port_flash(morse,6000)
+    let occult=(60u32<<16)+(5<<2)+(12<<23)
+    assert !port_flash(occult,900) && port_flash(occult,1300)
+}
+
+test "Port traffic draws moving printable ships, replays exactly and synchronizes crane berths" {
+    let ms=1798514508000i64
+    let l=la_sunlight(ms)
+    let v=LaView{east: -949.0,north: -38165.0,zoom:2.7}
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(a.len(),0u32)
+    let d=Vec.filled(a.len(),1u16)
+    let moored=[PortBerth{};48]
+    let rx=PortReceiver{}
+    assert port_dispatch(mut a,d,v,l,ms,rx,[],mut moored)==26
+    for j in 0u64..a.len() {
+        assert a[j]==0
+        d[j]=0
+    }
+    assert port_traffic(mut a,d,v,l,ms)>0
+    assert port_traffic(mut b,d,v,l,ms+30000)>0
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    assert project(mut out,a,mut keys,mut tiles)>32 && ascii_frame(out)
+    assert project(mut out,b,mut keys,mut tiles)>32 && ascii_frame(out)
+    for j in 0u64..b.len() {b[j]=0}
+    assert port_dispatch(mut b,d,v,l,ms,rx,[],mut moored)==26
+    for j in 0u64..b.len() {assert a[j]==b[j]}
+    assert port_dispatch(mut b,d,LaView{},l,ms,rx,[],mut moored)==0
+    assert port_dispatch(mut b[..4],d,v,l,ms,rx,[],mut moored)==0
+    assert port_accept(mut rx,ms,port_fixture(1798514508))
+    assert port_dispatch(mut b,d,v,l,ms,rx,[],mut moored)==0
+    assert port_dispatch(mut b,d,v,l,ms+18000,rx,[],mut moored)==26
+}
