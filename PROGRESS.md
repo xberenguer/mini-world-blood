@@ -6,6 +6,20 @@
 
 ## 30 December 2026
 
+### Browser release · Shared LA weather
+
+The [December 30 build](https://github.com/xberenguer/mini-world-blood/actions/runs/52703931542)
+finished the LA worker checks, then rejected its 4,932,314-byte page
+while linking the two weather streams to Vegas. The drive had the
+same 4 MiB restriction. Both now use one bounded reader for LA. It
+allows room for the 10 MiB WebAssembly input and its encoded page.
+Vegas retains its separate 4 MiB limit. Both weather layers still have
+to match their original compressed and decoded digests.
+
+Run `python3 -BS web/test_observations.py` and
+`python3 -BS web/drive/test_stage.py`. Replay both hosted workers after
+linking the streams and check the final site size before deployment.
+
 ### Mojave · Ridges and dry lake beds at intermediate zoom
 
 [Compare Telescope Peak and Bristol Dry Lake](docs/world/MOJAVEMIDDLE.md)

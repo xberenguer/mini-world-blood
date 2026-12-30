@@ -169,7 +169,7 @@ class SharedReports(unittest.TestCase):
         self.page = '<html lang="en"><select id="weather-views"></select>'
         self.target.write_text(self.page)
         self.data = (b"tiny,archive", b"radar")
-        rules = patch.multiple(vegas, REPORTS=pin("stations.csv", self.data[0]),
+        rules = patch.multiple(obs, REPORTS=pin("stations.csv", self.data[0]),
                                FIELD=pin("field.bin", self.data[1]))
         rules.start()
         self.addCleanup(rules.stop)
@@ -192,6 +192,38 @@ class SharedReports(unittest.TestCase):
         self.assertFalse(list(self.site.glob('weather-*.js')))
         with self.assertRaises(ValueError):
             vegas.stage(self.site)
+
+    def test_link_after_embedded_wasm_larger_than_four_mib(self):
+        # The hosted page reached 4,932,314 bytes in the 2026-12-30 release.
+        page = self.la / "index.html"
+        text = page.read_text()
+        page.write_text(" " * (4_932_314 - len(text)) + text)
+        vegas.stage(self.site)
+        keys = [sha256(compress(data, mtime=0)).hexdigest() for data in self.data]
+        self.assertIn('data-observations="' + ':'.join(keys) + '"', self.target.read_text())
+
+    def test_both_html_inputs_are_bounded_and_cannot_redirect(self):
+        source = self.la / "index.html"
+        text = source.read_bytes()
+        with source.open("ab") as out:
+            out.truncate(16 * 1024 * 1024 + 1)
+        with self.assertRaises(ValueError):
+            vegas.stage(self.site)
+        self.assertEqual(self.target.read_text(), self.page)
+        source.unlink()
+        outside = self.site / "other.html"
+        outside.write_bytes(text)
+        source.symlink_to(outside)
+        with self.assertRaises(ValueError):
+            vegas.stage(self.site)
+        self.assertEqual(self.target.read_text(), self.page)
+        source.unlink()
+        source.write_bytes(text)
+        with self.target.open("ab") as out:
+            out.truncate(4 * 1024 * 1024 + 1)
+        with self.assertRaises(ValueError):
+            vegas.stage(self.site)
+        self.assertEqual(self.target.stat().st_size, 4 * 1024 * 1024 + 1)
 
     def test_grid_is_one_optional_hashed_reader_with_no_startup_script(self):
         marker = '<div id="grid-option" hidden></div>'

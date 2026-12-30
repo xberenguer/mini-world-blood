@@ -47,14 +47,24 @@ def find_layer(folder, page, pin):
     return key
 
 
+# The LA page embeds up to 10 MiB of WebAssembly, gzipped and base64
+# encoded, followed by the data records. Allow room for the encoded
+# module and the viewer shell, while excluding large offline pages.
+LA_PAGE_LIMIT = 16 * 1024 * 1024
+
+
 def shared_keys(site):
     """Verify both stored LA streams before another viewer links to them."""
     la = site / "la"
     source = la / "index.html"
-    if (la.is_symlink() or source.is_symlink() or not source.is_file()
-            or source.stat().st_size > 4*1024*1024):
+    if (site.is_symlink() or la.is_symlink() or source.is_symlink() or not source.is_file()
+            or source.stat().st_size > LA_PAGE_LIMIT):
         raise ValueError("Missing or invalid LA page")
-    page = source.read_text(encoding="utf-8")
+    with source.open("rb") as stream:
+        data = stream.read(LA_PAGE_LIMIT + 1)
+    if len(data) > LA_PAGE_LIMIT:
+        raise ValueError("LA page exceeds the hosted size limit")
+    page = data.decode("utf-8")
     return {pin[0]: find_layer(la, page, pin) for pin in (FIELD, REPORTS)}
 
 

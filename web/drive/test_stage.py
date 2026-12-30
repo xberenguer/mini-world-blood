@@ -153,6 +153,12 @@ class ReleaseTest(unittest.TestCase):
         (folder / "index.html").write_text("\n".join(tags))
         return folder
 
+    def test_shared_weather_with_embedded_la_engine(self):
+        source = self.weather_layers() / "index.html"
+        source.write_bytes(b" " * (4 * 1024 * 1024) + source.read_bytes())
+        stage.stage(self.archive, self.wasm, self.site, self.archive, share_weather=True)
+        self.assertEqual((self.site / "drive/index.html").read_text().count('data-share="la"'), 2)
+
     def test_only_sky_and_reports_can_be_shared(self):
         folder = self.weather_layers()
         stage.stage(self.archive, self.wasm, self.site, self.archive, share_weather=True)
