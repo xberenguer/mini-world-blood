@@ -143,11 +143,43 @@ priv fn mjm_cover(mut factors:[u32],base:[u8],solar:[f64],phase:MojavePhase,
     }
 }
 
+@inline(always)
+@overflow(wrap)
+priv fn mjm_span(rows:[u32],x:MojaveAxis,y:MojaveAxis)->u32 {
+    let a=(y.lo&1)*2562
+    let b=2562u64-a
+    let upper=twilight(rows[a+x.hi],rows[a+x.lo],x.weight)
+    let lower=twilight(rows[b+x.hi],rows[b+x.lo],x.weight)
+    twilight(lower,upper,y.weight)
+}
+
+// Each level needs at most 2562 columns including the right tap. At
+// 100 m pitch and beyond only the filtered rows are addressed.
+@overflow(wrap)
+priv fn mjm_rows(mut rows:[u32],data:[u8],palette:[u32],left:u64,width:u64,
+        last:i32,y:u64,middle:bool)->i32 {
+    let top=y.to_i32()
+    if top==last {return last}
+    for j in (if top==last+1 {1i32} else {0})..2 {
+        let start=((top+j)&1).to_u64()*2562
+        if middle {
+            for i in 0u64..width {
+                rows[start+i]=mj100_material(data,(left+i).to_i32(),top+j,palette)
+            }
+        } else {
+            mjm_row(mut rows[start..start+width],data,palette,left.to_i32(),top+j)
+        }
+    }
+    top
+}
+
 @overflow(wrap)
 fn mojave_material_draw(mut area:[u32],data:[u8],base:[u8],view:MojaveView) {
-    if area.len()!=1280*832 || data.len()!=MJM_BYTES || base.len()!=MOJAVE_FILE || view.scale>=100 {return}
+    if area.len()!=1280*832 || data.len()!=MJM_BYTES || base.len()!=MOJAVE_FILE || view.scale>=200 {return}
     let q=mojave_camera(view)
-    let weight=std.f64.round(256.0*roof_curve((100-q.scale).to_f64()/65.0)).to_u32()
+    let mid=mojave_middle_weight(q.scale.to_f64())
+    let fine=std.f64.round(256.0*roof_curve((100-q.scale).to_f64()/65.0)).to_u32()
+    let weight=fine+mid
     let sky=mojave_sky(q.ms)
     if weight==0 || mojave_sun(sky,q.east,q.north).up<= -0.09 {return}
     let phase=mojave_phase(q.ms)
@@ -156,23 +188,29 @@ fn mojave_material_draw(mut area:[u32],data:[u8],base:[u8],view:MojaveView) {
     let end=sx+2558*q.scale
     let left=mjm_axis(sx-50,7680).lo
     let width=mjm_axis(end-50,7680).hi-left+1
+    let west100=mj100_axis(sx,3840).lo
+    let width100=mj100_axis(end,3840).hi-west100+1
     let first=sx/400
     let cells=(end/400-first+1).to_u64()
     let xaxis=[MojaveAxis{};1280]
+    let mx=[MojaveAxis{};1280]
     let cell=[0u64;1280]
     for i in 0i32..1280 {
         let d=sx+2*i*q.scale
         let x=mjm_axis(d-50,7680)
         xaxis[i.to_u64()]=MojaveAxis{lo:x.lo-left,hi:x.hi-left,weight:x.weight}
+        let middle=mj100_axis(d,3840)
+        mx[i.to_u64()]=MojaveAxis{lo:middle.lo-west100,hi:middle.hi-west100,weight:middle.weight}
         cell[i.to_u64()]=(d/400-first).to_u64()
     }
-    // Decode the 16-bit alphabet once for this 1280 × 832 replay.
     let palette=Vec.filled(65536,0u32)
     for i in 0u64..65536 {palette[i]=mjm_gain(i.to_u32())}
     let rows=[0u32;5124]
-    let cover=[0u32;642]
+    let broad=[0u32;5124]
+    let cover=[0u32;1282]
     let last= -99i32
-    let solar=[0.0f64;82]
+    let last100= -99i32
+    let solar=[0.0f64;162]
     let west=first>>3
     let east=(end/400)>>3
     let tile= -1i32
@@ -180,17 +218,11 @@ fn mojave_material_draw(mut area:[u32],data:[u8],base:[u8],view:MojaveView) {
     for j in 0i32..832 {
         let d=sy+2*j*q.scale
         let ay=mjm_axis(d-50,6400)
-        let top=ay.lo.to_i32()
-        let a=(ay.lo&1)*2562
-        let b=2562u64-a
-        if top!=last {
-            if top!=last+1 {mjm_row(mut rows[a..a+width],data,palette,left.to_i32(),top)}
-            mjm_row(mut rows[b..b+width],data,palette,left.to_i32(),top+1)
-            last=top
-        }
+        let my=mj100_axis(d,3200)
+        if fine!=0 {last=mjm_rows(mut rows,data,palette,left,width,last,ay.lo,false)}
+        if mid!=0 {last100=mjm_rows(mut broad,data,palette,west100,width100,last100,my.lo,true)}
         if d/400!=prev {
             prev=d/400
-            // The same 1.6 km solar tile centres as the relief pass.
             if prev>>3!=tile {
                 tile=prev>>3
                 for x in west..=east {
@@ -203,10 +235,9 @@ fn mojave_material_draw(mut area:[u32],data:[u8],base:[u8],view:MojaveView) {
         for i in 0u64..1280 {
             let alpha=cover[cell[i]]
             if alpha==0 {continue}
-            let x=xaxis[i]
-            let upper=twilight(rows[a+x.hi],rows[a+x.lo],x.weight)
-            let lower=twilight(rows[b+x.hi],rows[b+x.lo],x.weight)
-            area[pos+i]=mjm_apply(area[pos+i],twilight(lower,upper,ay.weight),alpha)
+            let gain=if fine==0 {mjm_span(broad,mx[i],my)} else {mjm_span(rows,xaxis[i],ay)}
+            if fine!=0 && mid!=0 {gain=twilight(mjm_span(broad,mx[i],my),gain,mid)}
+            area[pos+i]=mjm_apply(area[pos+i],gain,alpha)
         }
     }
 }

@@ -117,7 +117,7 @@ async function run(cwd) {
   for (const scale of [300, 240, 200, 150, 100, 75, 50, 35, 25]) {
     const v = { ...lake, scale, roads:true };
     const on = await check(v, 1);
-    assert.equal(on === await check(v, 0), scale >= 100, 'zoom ' + scale);
+    assert.equal(on === await check(v, 0), scale >= 200, 'zoom ' + scale);
   }
   for (const ms of [1798470000000, 1798503720000, 1798505400000, 1798514508000]) {
     const v = { ...peak, ms };
