@@ -94,7 +94,8 @@ async function frame(ms,east,north,zoom,reports) {
   for (const [args,expected] of [
     [[1798582744750,-19060000,-8734000,13000],'1c1ad6ff45d2e960b24fae7cc1816d04df643f3426e76fc2efb30a796e1e11b5'],
     [[1798581666500,3611000,-32477000,12500],'19aa27983222893d49d0915a3670af277c8f936d3ffb7194f2e27fe857f73430'],
-    [[1798582662000,-19732000,-10096000,7000],'3f205d2e558dbf98d3189ba3b7e7d1271480314b7a8d9b5d167a256c69a2f080'],
+    // The native Ballona Creek view includes the tidal blend within the jetties.
+    [[1798582662000,-19732000,-10096000,7000],'0a31abffd5396e81154fe69b5c24d01d60cc4e756f7725e4e9eee21b3d3dc7f6'],
   ]) {
     assert.equal(await frame(...args),expected);
     assert.notEqual(await frame(args[0]+3000,...args.slice(1)),expected);
