@@ -1,0 +1,103 @@
+namespace projector
+
+test "LA tidal fitted contours use separate measured runs and retain the pier gap" {
+    assert TIDAL_SANTA_N.len()+TIDAL_SANTA_S.len()+TIDAL_VENICE.len()+
+        TIDAL_MANHATTAN.len()+TIDAL_HERMOSA.len()+TIDAL_ROSIE.len()==118
+    assert tidal_bay( -23596.0, -4697.0).weight==0.0
+    assert tidal_bay( -19780.0, -10440.0).weight==0.0
+    for (e,n,mid,run) in [( -22020.0f64, -6665.0f64, -13.0f64,7.9f64),
+            ( -15960.0, -18644.0,1.0,7.4),( -15064.0, -21120.0, -24.6,8.8)] {
+        let q=tidal_bay(e,n)
+        assert q.weight==1.0 && std.f64.abs(q.mid-mid)<0.001 && std.f64.abs(q.run-run)<0.001
+    }
+    let north=tidal_section(TIDAL_SANTA_N,140.0,0.0)
+    let south=tidal_section(TIDAL_SANTA_S,100.0,0.0)
+    assert north.run>16.7 && north.run<16.9 && south.run>16.6 && south.run<16.8
+    for i in 0i32..=520 {
+        let x=i.to_f64()
+        let a=tidal_section(TIDAL_VENICE,x-0.001,0.0)
+        let b=tidal_section(TIDAL_VENICE,x+0.001,0.0)
+        assert std.f64.abs(a.weight*a.mid-b.weight*b.mid)<0.002
+        assert std.f64.abs(a.weight*a.run-b.weight*b.run)<0.002
+    }
+}
+
+test "LA tidal packets track MHW in both directions over the full quantised range" {
+    for run in 60u64..=215 {
+        for r in [ -15.1f64,0.0,0.25,36.4,82.8] {
+            let key=strand_surf_key(512,1,run,r, -22020.0, -6665.0,false)
+            assert key&2097151==512 && (key>>57)&3==0
+            for h in [ -1.45f64, -0.25,0.579,0.96,1.41] {
+                let slide=std.f64.round((0.579-h)*192.0).to_i32()
+                let line=(strand_gap(key)-strand_slide(key,slide,0)).to_f64()/16.0
+                let dry=r-(0.579-h)*run.to_f64()*0.1
+                assert std.f64.abs(line-dry)<0.52
+            }
+        }
+    }
+    let deep=strand_surf_key(7,2,209, -30.0, -23744.0, -4562.0,false)
+    assert strand_gap(deep)== -480
+    let old=strand_surf_key(7,2,3,3.0, -18000.0, -15000.0,false)
+    assert (old>>57)&3==3 && strand_gap(old)== -48 && strand_slide(old,143,20)==143
+}
+
+test "LA tidal Hermosa waterline and surf share the measured contour through a zoom and return" {
+    let m=CoastMask{}
+    let sample=104u64*321+160
+    let anchor=416u64*1280+640
+    for z in [7.0f64,32.0,7.0] {
+        let v=LaView{east: -15054.969,north: -21241.702,zoom:z}
+        coast_mask(mut m,v)
+        assert m.edge[sample]==3 && m.part[anchor]==1
+        let q=tidal_bay(v.east,v.north)
+        let run=(m.fit[sample]&255).to_f64()/10.0
+        assert std.f64.abs(q.run-run)<0.06 && q.weight==1.0
+        assert std.f64.abs(m.tidal[sample]-q.mid)<0.001 && std.f64.abs(q.mid)<0.1
+        let hit=0i32
+        for key in m.surf {
+            if key&2097151==anchor {
+                assert ((key>>57)&3)==0 && std.i32.abs(strand_gap(key))<=2
+                assert strand_slide(key,192,0)>100 && strand_slide(key, -192,0)< -100
+                hit+=1
+            }
+        }
+        assert hit==1
+    }
+    coast_mask(mut m,LaView{east: -15054.969,north: -21241.702,zoom:0.18})
+    assert m.tidal.len()==0 && m.fit.len()==0 && m.surf.len()==0
+}
+
+test "LA tidal limits keep the dog area, Thornton patrol and guard sites on dry sand" {
+    let old= -33233.0f64
+    assert tidal_rosie(8900.0,1.8,old)==old && tidal_rosie(9140.0,1.8,old)==old
+    assert std.f64.abs(tidal_rosie(9020.0,0.590,old)+33229.4)<0.001
+    let j=0u64
+    for step in -940i32..=940 {
+        let x=step.to_f64()*0.1
+        let e=9020.0+0.89202073*x-0.45199449*9.0
+        let n= -33196.0-0.45199449*x-0.89202073*9.0
+        while j+2<BELMONT_SHORE.len() && e>BELMONT_SHORE[j+1].0.to_f64() {j+=1}
+        let top=tidal_rosie(e,1.8,belmont_margin(j,e,1.8).0)
+        let bottom=tidal_rosie(e, -1.8,belmont_margin(j,e, -1.8).0)
+        assert n-top>5.9 && top-bottom>32.0
+    }
+    for step in -155i32..=155 {
+        let p=patrol_path(true,step.to_f64())
+        let q=tidal_bay(p.x,p.y)
+        assert q.weight>0.99 && -q.mid-(1.8-0.579)*q.run>80.0
+    }
+    let towers=0i32
+    for (e,n,_,_,id) in BEACH_LOOKOUTS {
+        let q=tidal_bay(e.to_f64()*0.01,n.to_f64()*0.01)
+        if q.weight>0.0 && std.f64.abs(q.mid)<100.0 {
+            assert -q.mid-(1.8-0.579)*q.run>15.0
+            // Additional sites must clear the water too. Keep the four
+            // original county sites pinned even if Venice grows a tower.
+            if id==15764 {towers|=1}
+            if id==16042 {towers|=2}
+            if id==16080 {towers|=4}
+            if id==16008 {towers|=8}
+        }
+    }
+    assert towers==15
+}

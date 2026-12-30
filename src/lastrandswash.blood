@@ -21,14 +21,23 @@ priv fn strand_playa(e:f64,n:f64)->PlayaSlice {
     PlayaSlice{dist:south,mid:a.mid+f*(b.mid-a.mid)-u,run:a.run+f*(b.run-a.run)}
 }
 
-// Retain the original eight-byte packet. Two bits select a rocky (2),
-// sandy (3) or local-profile (1) shore. The spare five bits encode either
-// a slope or a bend in the front. Evaluate roughness only on camera changes.
+// Retain the original eight-byte packet. Two bits select surveyed MHW (0),
+// Playa (1), rock (2) or sand (3). Five bits encode the run on surveyed
+// shores and a bend elsewhere. Evaluate roughness only on camera changes.
 priv fn strand_surf_key(k:u64,part:u8,face:u64,r:f64,e:f64,n:f64,local:bool)->u64 {
     let edge=if face>=2 {face} else {0u64}
     let distance=if part==2 { -r} else {r}
     let extra=0u64
-    if local && e> -20200.0 && e< -18800.0 && n> -11000.0 && n< -9800.0 {
+    if face>=60 {
+        // On this face r is already signed. Store the 6..21.5 m/m run
+        // in half-metre steps and allow for a full high-tide retreat.
+        edge=0
+        distance=r
+        extra=(face-60+2)/5
+        // Bound the landward packet set to a 1.8 m high-water anomaly
+        // plus 12 m of run-up. Retain a little over the quantised limit.
+        if distance< -12.0-0.62*(12+extra).to_f64() {return 0}
+    } else if local && e> -20200.0 && e< -18800.0 && n> -11000.0 && n< -9800.0 {
         let p=strand_playa(e,n)
         if p.dist<0.0 {return 0}
         if p.dist>0.0 {
@@ -37,20 +46,26 @@ priv fn strand_surf_key(k:u64,part:u8,face:u64,r:f64,e:f64,n:f64,local:bool)->u6
             extra=std.f64.round(std.f64.clamp((p.run-6.0)*2.5,0.0,31.0)).to_u64()
         }
     }
-    if edge!=1 {
+    if edge!=1 && face<60 {
         if face<2 || (part==2 && face!=3) || (face==2 && r>=28.0) {return 0}
     }
-    if distance<= -15.75 || distance>=83.0 {return 0}
+    let zero=if edge==0 {640.0f64} else {256.0}
+    if 16.0*distance+zero<=4.0 || distance>=83.0 {return 0}
     let slow=strand_noise(0.017*e-0.014*n,0.021*n+0.013*e)
     let chop=strand_noise(0.104*e+0.043*n,0.089*n-0.073*e)
     let patch=0.55*slow+0.45*chop
-    if edge!=1 {extra=std.f64.round(patch+15.5).to_u64()}
+    if edge>=2 {extra=std.f64.round(patch+15.5).to_u64()}
     let fine=coast_grain(std.f64.floor(e*1.37).to_i32(),std.f64.floor(n*1.42).to_i32())
     let grain=std.f64.round(std.f64.clamp(16.0+0.58*fine.to_f64()+0.72*chop,0.0,31.0)).to_u64()
     let a=std.f64.round(6.06*e-5.67*n+7.9*slow+1.8*chop).to_i64()&1023
     let b=std.f64.round(32.1*e-18.9*n+14.6*chop+3.2*slow).to_i64()&1023
-    let band=std.f64.round(256.0+16.0*distance).to_u64()
+    let band=std.f64.round(zero+16.0*distance).to_u64()
     k|(band<<21)|(a.to_u64()<<32)|(b.to_u64()<<42)|(grain<<52)|(edge<<57)|(extra<<59)
+}
+
+@inline(always)
+priv fn strand_gap(key:u64)->i32 {
+    ((key>>21)&2047).to_i32()-if ((key>>57)&3)==0 {640} else {256}
 }
 
 @inline(always)
@@ -58,6 +73,7 @@ priv fn strand_slide(key:u64,slide:i32,playa:i32)->i32 {
     let face=(key>>57)&3
     if face==3 {return slide}
     if face==2 {return 0}
+    if face==0 {return (12+(key>>59).to_i32())*slide/24}
     // playa = (1.5 - local NAVD88) in 1/160 m. The encoded local
     // run is 6.0–18.4 m horizontally for 1 m of vertical water change.
     (15+(key>>59).to_i32())*playa/25
@@ -65,6 +81,6 @@ priv fn strand_slide(key:u64,slide:i32,playa:i32)->i32 {
 
 @inline(always)
 priv fn strand_break(key:u64,grain:i32)->i32 {
-    if ((key>>57)&3)==1 {return grain/2-8}
+    if ((key>>57)&3)<=1 {return grain/2-8}
     (key>>59).to_i32()-16
 }

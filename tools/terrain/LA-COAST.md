@@ -20,7 +20,7 @@ Beach colours, offline wave periods, runup, deck finishes and widths for structu
 
 [Playa del Rey at Ballona Creek](https://xberenguer.github.io/mini-world-blood/la/#view=1798582662000,-19732000,-10096000,7000) · [Santa Monica waterline](https://xberenguer.github.io/mini-world-blood/la/#view=1798582662000,-23520000,-4820000,11200)
 
-At Playa del Rey the 37 surveyed beach sections now guide the moving edge as well as the wet sand. The remaining five bits of each eight-byte surf sample encode the local slope. Elsewhere they offset the crest around small changes in the shore. The model varies the length and width of white water as a crest breaks and then leaves a weaker trail. It follows the distinction between [wave runup and the swash zone](https://www.usgs.gov/centers/spcmsc/science/swash-regime). The phases and texture are simulated. Project 513, the rock jetties, enclosed channel and pier decks are excluded from this effect.
+At Playa del Rey the 37 surveyed sections guide the moving edge and wet sand. [Another 118 profiles](../../docs/la/TIDAL-PROFILES.md) cover sections of Santa Monica, Venice, Manhattan Beach, Hermosa and Rosie’s Dog Beach. Five bits of each eight-byte surf sample encode the run on surveyed open shores. At other surf sites they bend the crest. Rosie’s uses the separate Belmont shore pass. The model varies the length and width of white water as a crest breaks and then leaves a weaker trail. It follows the distinction between [wave runup and the swash zone](https://www.usgs.gov/centers/spcmsc/science/swash-regime). The phases and texture are simulated. Project 513, the rock jetties, enclosed channel and pier decks are excluded from this effect.
 
 ## Point Fermin to Cabrillo
 
