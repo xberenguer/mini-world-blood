@@ -1,0 +1,117 @@
+namespace projector
+
+priv fn beach_for(ms:i64,a:RegionAir,m:PortMetSample)->BeachDemand {
+    let t=la_location_date(ms,33.95969, -118.45381)
+    beach_demand(t,a,m,playa_access(t))
+}
+
+test "LA Beach annual reference, Pacific daylight and weekends drive the same dry visits" {
+    let dry=RegionAir{}
+    let calm=PortMetSample{}
+    let t=1784406300000i64
+    let july=beach_for(t,dry,calm)
+    let midweek=beach_for(1784060700000,dry,calm)
+    let winter=beach_for(1768685100000,dry,calm)
+    assert july.date==20260718 && july.sit>0.99 && july.walk>0.99
+    assert midweek.sit>0.5 && midweek.sit<0.59 && midweek.walk<july.walk
+    assert winter.sit>0.05 && winter.sit<0.14 && winter.walk>0.24
+    assert beach_rate(6)==1.0 && beach_rate(10)>0.065 && beach_rate(10)<0.066
+    assert std.f64.abs(beach_season(VegasTime{year:2024,month:2,day:29,hour:23,minute:59})-
+        beach_season(VegasTime{year:2024,month:3,day:1}))<0.0001
+    assert beach_for(1784437800000,dry,calm).walk==0.0
+    for ms in [1585427100000i64,1593894300000] {
+        let closed=beach_for(ms,dry,calm)
+        assert closed.sit==0.0 && closed.walk==0.0 && closed.swim==0.0
+    }
+    let may=beach_for(1589660700000,dry,calm)
+    assert may.walk>0.0 && may.swim>0.0 && may.sit==0.0
+    assert beach_for(1592079900000,dry,calm).sit>0.0
+    let water=beach_for(1715459100000,dry,calm)
+    assert water.swim==0.0 && water.sit>0.0 && beach_for(1715545500000,dry,calm).swim>0.0
+}
+
+test "LA Beach current station wind, swell, storm and surface water limit different activities" {
+    let t=1784406300000i64
+    let calm=PortMetSample{}
+    let a=RegionAir{}
+    let storm=beach_for(t,RegionAir{sky:Conditions{storm:true}},calm)
+    let rain=beach_for(t,RegionAir{sky:Conditions{wet:141,rain:true}},calm)
+    let damp=beach_for(t,RegionAir{surface:96},calm)
+    let wind=beach_for(t,RegionAir{east:7.0,north:8.0},calm)
+    let blow=beach_for(t,a,PortMetSample{wind:PortMetWind{at:t,gust:20.0}})
+    let swell=beach_for(t,a,PortMetSample{wave:PortMetWave{at:t,height:2.0}})
+    for q in [storm,rain,blow] {assert q.walk==0.0 && q.swim==0.0 && q.sit==0.0}
+    assert damp.walk>0.5 && damp.swim==0.0 && damp.sit>0.0 && damp.sit<0.3
+    assert wind.shade==0.0 && wind.swim==0.0 && wind.walk>0.0 && wind.walk<0.5
+    assert swell.swim==0.0 && swell.sit>0.98
+}
+
+test "LA Beach visitors and paths stay on registered dry sections or seaward of both tide limits" {
+    let ms=1784406300000i64
+    let q=beach_for(ms,RegionAir{},PortMetSample{})
+    let arrivals=0i32
+    let setup=0i32
+    for step in 0i64..1200 {
+        let stamp=ms+step*3400
+        for j in 0i32..44 {
+            let r=beach_visit(q,j,stamp)
+            if r.opacity<=0 {continue}
+            if r.approach>0.0 {arrivals+=1}
+            if r.shade>0.0 && r.shade<1.0 {setup+=1}
+            assert r.aisle>240.0 && r.aisle<455.0 && r.south>242.5 && r.south<452.5
+            assert r.up>=19.3 && r.up<=40.3 && r.approach>=0.0 && r.up+r.approach<=43.501
+            if r.shade>0.0 {assert r.arrival==1.0 && r.approach==0.0}
+        }
+        for i in 0i32..18 {
+            let a=beach_track(q,i,stamp,2.0,false)
+            let p=beach_section(a.south)
+            assert a.south>=241.0 && a.south+0.57<455.0 && a.up>9.0 && a.up<14.5
+            assert p.mid+a.up>playa_edge(p,2.0)+6.1
+            if i>=9 {continue}
+            for h in [0.1f64,2.0] {
+                let b=beach_track(q,i,stamp,h,true)
+                let s=beach_section(b.south)
+                assert b.south>=241.0 && b.south<455.0
+                assert s.mid+b.up<playa_edge(s,h)-10.0 && s.mid+b.up>playa_edge(s,h)-24.1
+            }
+        }
+    }
+    assert arrivals>75 && setup>24
+}
+
+test "LA Beach printable animation rewinds, clips at depth, clears at distance and in rain" {
+    let ms=1784406300000i64
+    let v=LaView{east: -19613.0,north: -10175.0,zoom:32.0}
+    let l=la_camera_sun(ms,v)
+    let base=0xb6a285u32
+    let d=Vec.filled(1280*832,0u16)
+    let a=Vec.filled(d.len(),base)
+    for i in 0u64..d.len() {if i%13==11 {d[i]=34}}
+    let keys=Vec.filled(patch_cells(),0u64)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let tiles=0u64
+    let dry=RegionAir{}
+    let sea=PortMetSample{}
+    la_beach_visitors(mut a,d,v,l,ms,dry,sea)
+    for k in 0i32..6 {
+        let b=Vec.filled(d.len(),base)
+        if k==0 {la_beach_visitors(mut b,d,v,l,ms+5567,dry,sea)}
+        else if k==1 {la_beach_visitors(mut b,d,v,l,ms,dry,sea)}
+        else if k==2 {la_beach_visitors(mut b,d,v,l,ms,RegionAir{sky:Conditions{rain:true,wet:212}},sea)}
+        else if k==3 {
+            la_beach_visitors(mut b,d,LaView{east:v.east,north:v.north,zoom:1.0},l,ms,dry,sea)
+        } else if k==4 {la_beach_visitors(mut b,d[..16],v,l,ms,dry,sea)}
+        else {la_beach_visitors(mut b,d,LaView{zoom:32.0},l,ms,dry,sea)}
+        let count=0i32
+        let changed=0i32
+        for i in 0u64..b.len() {
+            if d[i]!=0 {assert a[i]==base && b[i]==base}
+            if b[i]!=base {count+=1}
+            if b[i]!=a[i] {changed+=1}
+        }
+        if k<2 {
+            assert count>3500 && project(mut pixels,b,mut keys,mut tiles)>0 && ascii_frame(pixels)
+            if k==1 {assert changed==0} else {assert changed>500}
+        } else {assert count==0}
+    }
+}

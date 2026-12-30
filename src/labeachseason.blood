@@ -1,0 +1,81 @@
+namespace projector
+
+// LACoFD Northern Area, monthly lifeguard reports for 2024. Use the
+// annual shape only. No Playa counter or station for personal locations.
+const BEACH_NORTH_2024:[i32;12]=[200095,135585,279800,302770,308575,1178385,
+    1549750,1262250,793710,394165,98100,162580]
+
+priv fn beach_rate(i:u64)->f64 {
+    let days=[31i32,29,31,30,31,30,31,31,30,31,30,31]
+    BEACH_NORTH_2024[i].to_f64()*31.0/(1549750.0*days[i].to_f64())
+}
+
+// Interpolate between mid-months in local days, including December
+// into January. Leap days change the spacing, not the reference rates.
+priv fn beach_season(t:VegasTime)->f64 {
+    let feb=vegas_january(t.year+1)-vegas_january(t.year)-337
+    let days=[31i32,feb,31,30,31,30,31,31,30,31,30,31]
+    let i=(t.month-1).to_u64()
+    let x=(t.day-1).to_f64()+(t.hour*60+t.minute).to_f64()/1440.0-days[i].to_f64()*0.5
+    let j=if x<0.0 {(i+11)%12} else {(i+1)%12}
+    let k=roof_curve(std.f64.abs(x)*2.0/(days[i]+days[j]).to_f64())
+    beach_rate(i)+(beach_rate(j)-beach_rate(i))*k
+}
+
+@derive(Copy)
+struct BeachAccess {closed:bool=false,active_only:bool=false,water_closed:bool=false}
+
+// Dated restrictions here, independent of atmospheric effects. The
+// daily boundaries of the May water notices are illustrative.
+priv fn playa_access(t:VegasTime)->BeachAccess {
+    let day=t.month*100+t.day
+    let a=BeachAccess{}
+    if t.year==2020 {
+        let minute=t.hour*60+t.minute
+        a.closed=day>=327 && day<513 || day==703 && minute>=1 ||
+            day==704 || day==705 || day==706 && minute<300
+        a.active_only=day>=513 && day<612
+    }
+    a.water_closed=t.year==2024 && day>=509 && day<512
+    a
+}
+
+@derive(Copy)
+struct BeachDemand {
+    walk:f64=0.0,sit:f64=0.0,shade:f64=0.0,swim:f64=0.0
+    date:i32=0
+}
+
+// Relative propensities. Actual attendance, wind shelter, arrival times
+// and the individual swimmers can't be inferred from a monthly report.
+priv fn beach_demand(t:VegasTime,a:RegionAir,m:PortMetSample,access:BeachAccess)->BeachDemand {
+    let minute=(t.hour*60+t.minute).to_f64()+t.second.to_f64()/60.0
+    let since=minute-t.dawn.to_f64()
+    let left=t.sunset.to_f64()-minute
+    if since<=0.0 || left<=0.0 || access.closed || a.sky.storm {return BeachDemand{}}
+    let wind=if m.wind.at>0 {std.f64.max(m.wind.speed,0.75*m.wind.gust)}
+        else {std.f64.sqrt(a.east*a.east+a.north*a.north)}
+    let calm=roof_curve((13.0-wind)/9.0)
+    if calm<=0.0 {return BeachDemand{}}
+    let summer=beach_season(t)
+    let weekend=t.weekday==0 || t.weekday==6
+    let social=if weekend {1.0f64} else {0.58}
+    let wet=std.f64.clamp(a.surface.to_f64()/256.0,0.0,1.0)
+    let rain=if a.sky.rain {std.num.max(a.sky.wet,24)} else {a.sky.wet}
+    let walkers=roof_curve(since/66.0)*roof_curve(left/44.0)
+    let visit=roof_curve((since-68.0)/302.0)*roof_curve((left-41.0)/165.0)
+    let q=BeachDemand{date:t.year*10000+t.month*100+t.day}
+    q.walk=walkers*(0.27+0.73*summer)*(0.35+0.65*social)*calm*
+        roof_curve((88.0-rain.to_f64())/88.0)*(1.0-0.67*wet)
+    if rain>0 || visit<=0.0 {return q}
+    let crowd=visit*social*summer*calm*roof_curve((0.55-wet)/0.55)
+    if !access.active_only {
+        q.sit=crowd
+        q.shade=roof_curve((8.5-wind)/4.0)*roof_curve((t.sun_up.to_f64()-125000.0)/405000.0)
+    }
+    if !access.water_closed && a.surface==0 {
+        let swell=if m.wave.at>0 {roof_curve((2.0-m.wave.height)/1.2)} else {1.0f64}
+        q.swim=crowd*swell*roof_curve((10.0-wind)/5.0)
+    }
+    q
+}
