@@ -5,14 +5,26 @@ namespace projector
 // over 30 days supports 420 pairs/day. Their spacing and assignment are
 // modeled. No live flight or registration is implied.
 const PRAT_PAIRS:i64=420
-const PRAT_ACTIVE:i64=384
+const PRAT_OVERNIGHT:i64=36
 const PRAT_DAY:i64=57600000
 const PRAT_DWELL:i64=37
 const PRAT_COUNT:i64=82
 
 @derive(Copy)
 struct PratTurns {
-    base:i64,prior:i64,start:i64,next:i64,after:i64,ticket:i64
+    previous:i64,base:i64,limit:i64,following:i64
+    prior:i64,start:i64,next:i64,after:i64,ticket:i64
+}
+
+// Count from each 07:00 local boundary. At the reduced rate Aena
+// announced for 16–26 November, keep 22 daytime arrivals per hour.
+// The other 19 days share the remainder of the measured monthly total.
+// The reference epoch is December, unchanged by that historic interval.
+priv fn prat_base(day:i64)->i64 {
+    let nov=std.num.clamp(day-20758,0i64,30i64)
+    let work=std.num.clamp(nov-15,0i64,11i64)
+    let ordinary=nov-work
+    day*PRAT_PAIRS-2+ordinary*18+ordinary*12/19-work*32
 }
 
 priv fn prat_open(day:i64)->i64 {
@@ -27,23 +39,30 @@ priv fn prat_turns(ms:i64,t:VegasTime)->PratTurns {
     let start=prat_open(day)
     let next=prat_open(day+1)
     let dt=ms-start
-    let ticket=if dt<PRAT_DAY {dt/150000} else {
-        PRAT_ACTIVE+(dt-PRAT_DAY)*(PRAT_PAIRS-PRAT_ACTIVE)/(next-start-PRAT_DAY)}
-    PratTurns{base:day*PRAT_PAIRS,prior:prat_open(day-1),start:start,next:next,
-        after:prat_open(day+2),ticket:day*PRAT_PAIRS+ticket}
+    let base=prat_base(day)
+    let limit=prat_base(day+1)
+    let active=limit-base-PRAT_OVERNIGHT
+    let ticket=if dt<PRAT_DAY {dt*active/PRAT_DAY}
+        else {active+(dt-PRAT_DAY)*PRAT_OVERNIGHT/(next-start-PRAT_DAY)}
+    PratTurns{previous:prat_base(day-1),base:base,limit:limit,following:prat_base(day+2),
+        prior:prat_open(day-1),start:start,next:next,
+        after:prat_open(day+2),ticket:base+ticket}
 }
 
 // Preserve all 36 night pairs even on the seven and nine hour nights.
 priv fn prat_event(b:PratTurns,id:i64,depart:bool)->i64 {
     let before=id<b.base
-    let later=id>=b.base+PRAT_PAIRS
+    let later=id>=b.limit
     let first=if before {b.prior} else if later {b.next} else {b.start}
     let last=if before {b.start} else if later {b.after} else {b.next}
-    let slot=(id-b.base+PRAT_PAIRS)%PRAT_PAIRS
+    let base=if before {b.previous} else if later {b.limit} else {b.base}
+    let limit=if before {b.base} else if later {b.following} else {b.limit}
+    let active=limit-base-PRAT_OVERNIGHT
+    let slot=id-base
     let phase=if depart {1i64} else {0}
     let jitter=auto_seed(id,25713).to_i64()%7001-3500
-    let at=if slot<PRAT_ACTIVE {(slot*2+phase)*75000}
-        else {PRAT_DAY+((slot-PRAT_ACTIVE)*2+phase)*(last-first-PRAT_DAY)/(2*(PRAT_PAIRS-PRAT_ACTIVE))}
+    let at=if slot<active {(slot*2+phase)*PRAT_DAY/(active*2)}
+        else {PRAT_DAY+((slot-active)*2+phase)*(last-first-PRAT_DAY)/(2*PRAT_OVERNIGHT)}
     first+at+20000+jitter
 }
 
