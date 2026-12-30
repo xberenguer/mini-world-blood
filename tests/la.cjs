@@ -63,6 +63,17 @@ async function frame(ms,east,north,zoom,reports) {
   await ask({kind:'start',files},'ready');
   assert.equal(requests.size,0);
   // These views also include the interpolated seasonal ground observations.
+  // A partial eclipse over City Hall. Match clear native frames, with no
+  // artwork or observation files, across a held clock, zoom and rewind.
+  const partial=1712599933200;
+  const prior=await frame(partial-86400000,0,0,1500);
+  assert.equal(prior,'b132bcaabb902374ea9f49b4dca214e401e7f8c5467913176bc6d1759088a065');
+  const peak=await frame(partial,0,0,1500);
+  assert.equal(peak,'c47216b842f82b71aea6def3ad201b9f907a2e506dc2be6789389f25e7864645');
+  assert.equal(await frame(partial,0,0,1500),peak);
+  assert.equal(await frame(partial,0,0,450),
+    '004386ea2262c0205cd3d635b9f0d2ea9974f151ea642289280aaf932a1eb955');
+  assert.equal(await frame(partial-86400000,0,0,1500),prior);
   // Pin the public fallback at the quay and the LA pilot rendezvous.
   // A clock seek must restore the entire frame, including hull shadows.
   for (const [ms,e,n,z,first,later] of [

@@ -1,0 +1,63 @@
+namespace projector
+
+test "Solar eclipse field preserves ordinary frames, night, uncovered cities and space" {
+    let dst=Vec.filled(1280*832,0x86fe9922u32)
+    for q in [EarthView{ms:1779834512000,lat:21.3,lon: -157.8583,alt:15600000.0},
+            EarthView{ms:1786556922300,lat:36.1142,lon: -115.1728,alt:104000.0},
+            EarthView{ms:1712600406200,lat: -36.1142,lon:64.8272,alt:104000.0}] {
+        let event=eclipse_for_view(q)
+        assert !event.active
+        eclipse_surface(mut dst,q,event,true)
+    }
+    for i in 0u64..dst.len() {assert dst[i]==0x86fe9922}
+    assert eclipse_ink(0x86fe9922,256)==0x86fe9922
+    assert eclipse_ink(0x86fe9922,128)==0x867f4d11
+    assert eclipse_daylight(1.0,0.0)==256 && eclipse_daylight(1.0,0.035)==136
+    let q=EarthView{ms:1712601752900,lat:32.7767,lon: -96.797,alt:15600000.0}
+    let event=eclipse_for_view(q)
+    assert event.active
+    eclipse_surface(mut dst,q,event,true)
+    assert dst[0]==0x86fe9922 && dst[416*1280+640]==eclipse_ink(0x86fe9922,16)
+}
+
+test "Solar eclipse projection uses the correct direction in both lenses at every distance" {
+    for alt in [50.0f64,3007.0,104000.0,349999.0,350001.0,1200000.0,11700000.0,15600000.0] {
+        let q=EarthView{ms:1786556922300,lat:64.1466,lon: -21.9426,alt:alt}
+        let event=eclipse_for_view(q)
+        assert event.active
+        for oblique in [true,false] {
+            let field=eclipse_field(q,event,oblique)
+            assert eclipse_ray(field,640,416)==16
+            for j in 0i32..13 {
+                for i in 0i32..20 {
+                    let x=11+64*i
+                    let y=21+64*j
+                    let hit=if oblique {atlas_surface_ray(q,x.to_f64(),y.to_f64())}
+                        else {earth_ray(field.lens,x.to_f64(),y.to_f64())}
+                    let exact=if hit.limb<0.0 { -1i32}
+                        else {eclipse_daylight(eclipse_obscuration(event,hit.lat,hit.lon),hit.sun.up)}
+                    assert eclipse_ray(field,x,y)==exact
+                }
+            }
+        }
+    }
+}
+
+test "Solar eclipse leaves no residue on a held frame or after a rewind" {
+    let q=EarthView{ms:1712600406200,lat:36.1142,lon: -115.1728,alt:3007.0}
+    let event=eclipse_for_view(q)
+    let clean=Vec.filled(1280*832,0xffebc98cu32)
+    let dst=Vec.filled(1280*832,0u32)
+    let first=0u32
+    for offset in [0i64,0,86400000,0] {
+        let _=std.slice.copy_from(mut dst[..],clean)
+        let view=q
+        view.ms+=offset
+        eclipse_surface(mut dst,view,eclipse_for_view(view),true)
+        let value=dst[416*1280+640]
+        if first==0 {first=value}
+        assert value==(if offset==0 {first} else {0xffebc98cu32})
+        assert clean[416*1280+640]==0xffebc98c
+    }
+    assert event.active && first==eclipse_ink(0xffebc98c,184)
+}

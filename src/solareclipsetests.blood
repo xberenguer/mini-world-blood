@@ -1,0 +1,97 @@
+namespace projector
+
+test "Solar alignment compares Earth directions with USNO at solstices and Lahaina Noon" {
+    // UTC milliseconds, latitude, longitude, Hc elevation and Zn azimuth
+    // in degrees. Near zenith the azimuth alone is poorly conditioned.
+    for p in [(1782071692000i64,34.053762f64,-118.242921f64,79.383324f64,180.006688f64),
+            (1797882672000,34.053762,-118.242921,32.508791,180.000319),
+            (1782070955000,36.1142,-115.1728,77.322953,180.004493),
+            (1797881935000,36.1142,-115.1728,30.448394,180.000656),
+            (1779834480000,21.3,-157.8583,89.867750,111.475006),
+            (1779834512000,21.3,-157.8583,89.951580,181.405524),
+            (1784155020000,21.3,-157.8583,89.847326,48.475225),
+            (1784155049000,21.3,-157.8583,89.898868,1.024670)] {
+        let q=EarthView{ms:p.0,lat:p.1,lon:p.2}
+        let s=earth_ray(earth_lens(q),640.0,416.0).sun
+        let alt=p.3*EARTH_RAD
+        let az=p.4*EARTH_RAD
+        let dot=s.up*std.f64.sin(alt)+std.f64.cos(alt)*(s.east*std.f64.sin(az)+s.north*std.f64.cos(az))
+        assert dot>std.f64.cos(0.006*EARTH_RAD)
+    }
+}
+
+test "Solar eclipse disk overlap is continuous at contacts and distinguishes annularity" {
+    assert eclipse_area(4.0,2.0,0.0)==0.0
+    assert eclipse_area(0.0,2.0,0.0)==1.0
+    assert eclipse_area(0.25,3.0,1.0)==0.25
+    assert eclipse_area(0.25,3.0,-1.0)==1.0
+    let third=2.0/3.0-std.f64.sqrt(3.0)/(2.0*std.f64.PI)
+    assert std.f64.abs(eclipse_area(1.0,2.0,0.0)-third)<0.000000001
+    let previous=1.0
+    for i in 0i32..=512 {
+        let d=i.to_f64()/256.0
+        let c=eclipse_area(d*d,2.0,0.0)
+        assert c>=0.0 && c<=previous && previous-c<0.003
+        assert eclipse_gain(c)>=eclipse_gain(previous)
+        previous=c
+    }
+    assert eclipse_gain(0.0)==256 && eclipse_gain(1.0)==16
+}
+
+test "Solar eclipse updates locally at independent USNO maxima across the globe" {
+    for p in [(1712599933200i64,34.053762f64,-118.242921f64,0.488f64),
+            (1697300667000,34.053762,-118.242921,0.708),
+            (1712600406200,36.1142,-115.1728,0.513),
+            (1697300795300,36.1142,-115.1728,0.819),
+            (1712601752900,32.7767,-96.797,1.0),
+            (1697301414200,35.0844,-106.6504,0.897),
+            (1786559295300,43.3623,-8.4115,1.0),
+            (1786556922300,64.1466,-21.9426,1.0),
+            (1743246200100,51.5074,-0.1278,0.306),
+            (1786558395600,51.5074,-0.1278,0.914),
+            (1712601253900,30.0474,-99.1403,1.0),
+            (1712603168100,43.07,-89.4,0.869)] {
+        let event=solar_eclipse(p.0)
+        let c=eclipse_obscuration(event,p.1,p.2)
+        assert std.f64.abs(c-p.3)<0.0012
+        if p.3==1.0 {assert c==1.0}
+        assert eclipse_obscuration(event,-p.1,p.2+180.0)==0.0
+        assert eclipse_obscuration(solar_eclipse(p.0-300000),p.1,p.2)<c
+        assert eclipse_obscuration(solar_eclipse(p.0+300000),p.1,p.2)<c
+        let lens=earth_lens(EarthView{ms:p.0,lat:p.1,lon:p.2})
+        let local=eclipse_meridian(event,lens.lon)
+        assert std.f64.abs(eclipse_obscuration_unit(local,lens.c,0.0,lens.s)-c)<0.00000001
+    }
+}
+
+test "Solar eclipse keeps the daytime outside the footprint and honours both contacts" {
+    let reykjavik=solar_eclipse(1786556922300)
+    assert eclipse_obscuration(reykjavik,36.1142,-115.1728)==0.0
+    assert eclipse_obscuration(reykjavik,34.053762,-118.242921)==0.0
+    for side in [ -1i64,1] {
+        let first=1712596361600+side*5000
+        let last=1712604644100+side*5000
+        assert (eclipse_obscuration(solar_eclipse(first),36.1142,-115.1728)>0.0)==(side>0)
+        assert (eclipse_obscuration(solar_eclipse(last),36.1142,-115.1728)>0.0)==(side<0)
+        let start=1786556891000+side*5000
+        let finish=1786556955500+side*5000
+        assert (eclipse_obscuration(solar_eclipse(start),64.1466,-21.9426)==1.0)==(side>0)
+        assert (eclipse_obscuration(solar_eclipse(finish),64.1466,-21.9426)==1.0)==(side<0)
+    }
+}
+
+test "Solar eclipse tables are ordered and never extrapolate outside each TT fit" {
+    let prior=0i64
+    for i in 0u64..ECLIPSE_ELEMENTS.len() {
+        let row=ECLIPSE_ELEMENTS[i]
+        let utc=row.tt-std.f64.round(row.delta*1000.0).to_i64()
+        assert utc-prior>21600000 && solar_eclipse(utc).active
+        for side in [ -1i64,1] {
+            assert solar_eclipse(utc+side*10799999).active
+            assert !solar_eclipse(utc+side*10800001).active
+        }
+        prior=utc
+    }
+    assert !solar_eclipse(0).active && !solar_eclipse(253402300799999).active
+    assert eclipse_obscuration(solar_eclipse(1712600406200+86400000),36.1142,-115.1728)==0.0
+}

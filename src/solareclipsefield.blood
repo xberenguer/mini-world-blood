@@ -1,0 +1,124 @@
+namespace projector
+
+// This pass sees the finished ground only once. A lunar shadow crosses
+// a road, city or cloud in the same direction as it crosses the globe.
+// Leave the astronomical horizon and warm night lamps where they were.
+@derive(Copy)
+struct EclipseField {
+    lens:EarthLens,axis:PlanetAxes,event:SolarEclipse,oblique:bool
+}
+
+fn eclipse_field(q:EarthView,event:SolarEclipse,oblique:bool)->EclipseField {
+    let lens=earth_lens(q)
+    EclipseField{lens:lens,axis:planet_axes(q.alt),
+        event:eclipse_meridian(event,lens.lon),oblique:oblique}
+}
+
+// Reject whole views before allocating or walking the lighting grid.
+// A nearby corner lies within twice the camera height on the surface.
+// Farther away the tangent to the sphere gives an upper chord bound.
+// The extra 0.02 equatorial radii cover flattening and the cone slope.
+fn eclipse_for_view(q:EarthView)->SolarEclipse {
+    let event=solar_eclipse(q.ms)
+    if !event.active {return event}
+    let l=earth_lens(q)
+    let h=l.above
+    let radius=if h<0.2 {2.0*h} else {std.f64.sqrt(2.0*h/(1.0+h))}
+    if l.c*l.front+l.s*l.axis+radius<=0.0 {return SolarEclipse{}}
+    let local=eclipse_meridian(event,l.lon)
+    let dx=event.x-l.c*local.sh
+    let dy=event.y-l.s*event.cd+l.c*local.ch*event.sd
+    let reach=event.l1+radius+0.02
+    if dx*dx+dy*dy>reach*reach {return SolarEclipse{}}
+    event
+}
+
+@inline
+fn eclipse_daylight(area:f64,up:f64)->i32 {
+    if up<=0.0 || area<=0.0 {return 256}
+    let gain=eclipse_gain(area).to_i32()
+    // Below four degrees the daylight branch is already fading to
+    // twilight. Fade the direct loss too, down to zero at the horizon.
+    if up>=0.07 {return gain}
+    let k=up/0.07
+    256-std.f64.round((256-gain).to_f64()*k*k*(3.0-2.0*k)).to_i32()
+}
+
+// Intersect the same spherical surface as earth_ray. The lens-relative
+// normal already provides all three components for the ellipsoid, with
+// no per-site conversion to longitude and latitude and back. A negative
+// sentinel distinguishes open space from illuminated ground at the rim.
+@inline
+fn eclipse_ray(p:EclipseField,x:i32,y:i32)->i32 {
+    let point=if p.oblique {planet_axis(p.axis,x.to_f64(),y.to_f64())}
+        else {MapPin{x:x.to_f64(),y:y.to_f64()}}
+    let u=(point.x-640.0)/EARTH_FOCAL
+    let v=(416.0-point.y)/EARTH_FOCAL
+    let l=p.lens
+    let disc=1.0-l.far*(u*u+v*v)
+    if disc<0.0 {return -1}
+    let t=l.far/(1.0+l.above+std.f64.sqrt(disc))
+    let z=1.0+l.above-t
+    let h=l.c*z-l.s*t*v
+    let east=t*u
+    let pole=l.s*z+l.c*t*v
+    let up=l.front*h+l.side*east+l.axis*pole
+    if up<=0.0 {return 256}
+    eclipse_daylight(eclipse_obscuration_unit(p.event,h,east,pole),up)
+}
+
+@inline(always)
+fn eclipse_ink(rgb:u32,gain:u32)->u32 {
+    let rb=(((rgb&0xff00ff)*gain+0x800080)>>8)&0xff00ff
+    let g=(((rgb&0xff00)*gain+0x8000)>>8)&0xff00
+    (rgb&0xff000000)|rb|g
+}
+
+// Operate on a transient 1280 x 832 survey before ASCII. Sample
+// four pixels apart at altitude and 16 on close terrain. At the limb, the
+// narrow umbra or a steep gradient resolve each ray inside its own cell.
+fn eclipse_surface(mut dst:[u32],q:EarthView,event:SolarEclipse,oblique:bool) {
+    if !event.active || dst.len()!=1280*832 {return}
+    let p=eclipse_field(q,event,oblique)
+    let step=if q.alt<=350000.0 {16i32} else {4}
+    let cols=1280u64/step.to_u64()
+    let area=step*step
+    let top=[0i32;321]
+    let bottom=[0i32;321]
+    for y in 0i32..=832/step {
+        for x in 0u64..=cols {bottom[x]=eclipse_ray(p,x.to_i32()*step,y*step)}
+        if y>0 {
+            for x in 0u64..cols {
+                let a=top[x]
+                let b=top[x+1]
+                let c=bottom[x]
+                let d=bottom[x+1]
+                let low=std.num.min(std.num.min(a,b),std.num.min(c,d))
+                let high=std.num.max(std.num.max(a,b),std.num.max(c,d))
+                if high<0 || low==256 {continue}
+                let exact=low<0 || high-low>5 || (low<64 && high-low>1)
+                let start=((y-1).to_u64()*1280+x)*step.to_u64()
+                if low==high {
+                    for row in 0u64..step.to_u64() {
+                        let at=start+row*1280
+                        for n in at..at+step.to_u64() {dst[n]=eclipse_ink(dst[n],low.to_u32())}
+                    }
+                    continue
+                }
+                for j in 0i32..step {
+                    let left=a*(step-j)+c*j
+                    let right=b*(step-j)+d*j
+                    for i in 0i32..step {
+                        let k=if exact {eclipse_ray(p,x.to_i32()*step+i,(y-1)*step+j)}
+                            else {(left*(step-i)+right*i+area/2)/area}
+                        if k>=0 && k<256 {
+                            let at=start+j.to_u64()*1280+i.to_u64()
+                            dst[at]=eclipse_ink(dst[at],k.to_u32())
+                        }
+                    }
+                }
+            }
+        }
+        top=bottom
+    }
+}
