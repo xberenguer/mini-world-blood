@@ -3,6 +3,17 @@
 Keep this notice with the survey files. It applies to the following
 numerical products and their displays.
 
+* [`mojave-material.bin` (MJM1)](MOJAVEMATERIAL.md) combines modified
+  ESA WorldCover 2021 v200 land cover with the [ESA WorldCover Sentinel-2
+  annual composites](https://registry.opendata.aws/esa-worldcover-vito-composites/),
+  accessed December 30, 2026. The 2021 median RGBNIR measurements are
+  resampled, converted to relative brightness, vegetation and soil colour
+  indices, and quantized. MJR2 slopes limit the brightness correction.
+  The elevation notices below also apply.
+  © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel
+  data (2021) processed by ESA WorldCover consortium.
+  [Zanaga et al., 2022](https://doi.org/10.5281/zenodo.7254221).
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 * `mojave-relief.bin` (MJR2) uses the same two elevation sources as
   MJR1. It samples 21 GLO-30 sheets, including 12 additional sheets,
   across the full 384 × 320 km rectangle. Differences are recorded at
