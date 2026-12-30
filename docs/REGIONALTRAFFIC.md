@@ -307,6 +307,19 @@ blood test --release --guard -k 'Desert Inn'
 ./projector --mountain-sequence 1798591339082 6516 -5224 96 250 1155 720 260 203
 ```
 
+Keep the eastbound vehicle when the imported road ends at Greenwood
+Springs. Both camera scales now use the same ticket and queue for the
+last 343 metres. The [release check](../src/rimlinkproof.blood)
+samples the millisecond before and after the handoff in each lane,
+then follows the brakes at Hollywood. No new trips are generated there.
+
+At pan `6516 -5224`, compare fields 128, 160, 256 and 384. The
+left-lane handoff is at `1798538671940` UTC milliseconds and the
+right at `1798538990069`. Advance 4 and 12 seconds, then stop at
+`1798538695135` or `1798539013274` respectively. Look for a single
+pair of lights travelling up and right. Wind back to the handoff
+at the same field. The paused image should match.
+
 A four-second replay from December 28 through January 3, plus clearance time, found one turn for each of 38,850 eastbound bookings. Of these, 19,427 turned left and 19,423 turned right. The longest queues were seven and five cars. Extending the booking history by four minutes gave the same departures. For 118,510 through drivers including the adjacent hours, the model predicted passage at Hollywood within 0.4 seconds of the existing queue calculation. Checks every 100 ms in 69 three-minute windows found no backward travel and at least 6.4 m of spacing along each lane. These figures describe the simulation.
 
 The isolated extension took a median 54 microseconds at dusk and 6 microseconds at 2 AM on the test Mac, including vehicle drawing. The 96-frame clip passed 144,768 printable-cell checks. Its poster matched a cold frame. The native and gallery captures matched outside the two credit rows. The Carey and Sloan control views stayed identical.
