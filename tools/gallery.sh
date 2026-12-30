@@ -86,6 +86,7 @@ if [[ $mode == render && $# == 4 && $2 == --devore ]]; then
     set -- render "$3" "$4"
 elif [[ $mode == check && $# == 2 && $2 == --devore ]]; then
     devore_only=1
+    set -- check
 elif [[ $mode == render && $# == 4 && $2 == --barcelona ]]; then
     bcn_only=1
     set -- render "$3" "$4"
