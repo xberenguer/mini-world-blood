@@ -2,6 +2,15 @@
 const $ = id => document.getElementById(id);
 const canvas = document.querySelector('canvas');
 const main = document.querySelector('main');
+const earth = $('earth');
+// The standalone pair can sit anywhere, including a folder with spaces.
+// Hosted builds have an external survey and keep their public Earth URL.
+if (!document.querySelector('script[data-archive]')) {
+  earth.href = new URL('Earth.html',location.href).href;
+  earth.textContent = 'Open this view in Earth.html (same folder)';
+}
+// Metres above Earth at 1×, from PLANET_NEAR in src/planetlens.blood.
+const earthAtOne = 3007.477477295165;
 const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
 const first = 1577836800000, last = 4102444800000;
 const locations = {
@@ -121,7 +130,9 @@ function receive({data:f}) {
   pose=f;
   const lat=Math.round(41387000+f.north*1000/111061);
   const lon=Math.round(2170000+f.east*1000/83641);
-  $('earth').hash='view='+[f.ms,lat,lon,Math.max(50,Math.round(3550000/f.zoom)),0].join(',');
+  const alt=clamp(Math.round(earthAtOne*1000/f.zoom),50,15600000);
+  // Earth accepts the last millisecond of 2099, Barcelona also accepts midnight.
+  earth.hash='view='+[Math.min(f.ms,last-1),lat,lon,alt,0].join(',');
   if (dirty) return request();
   showTime(f.ms);
   if (!paused && !document.hidden) timer=setTimeout(request,45);
