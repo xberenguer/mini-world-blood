@@ -6,6 +6,19 @@ Charleston Peak, changes in vegetation and rock colour follow both sides
 of the shaded ridges. These places share one continuous 50 m grid across
 the full 384 × 320 km [regional survey](MOJAVEPACK.md).
 
+[Regional viewer](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-material-20261230/Regional.html) · [Optional 50 m layer](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-material-20261230/mojave-material.zip) · [Small file picker](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-material-20261230/Choose.html) · [Checksums](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-material-20261230/SHA256SUMS)
+
+## What the extra measurements reveal
+
+The left column uses the elevation survey and the original 200 m colours.
+The right adds the measured 50 m surface. The sunlight, scale and camera
+stay fixed. Open either image to see the printable cells at their native size.
+
+| Existing surface | With the 50 m layer |
+| --- | --- |
+| [![Bristol Dry Lake before](../gallery/mojave-bristol-ground0.webp)](../gallery/mojave-bristol-ground0.webp) | [![Bristol Dry Lake with salt and fan detail](../gallery/mojave-bristol-ground1.webp)](../gallery/mojave-bristol-ground1.webp) |
+| [![Charleston Peak before](../gallery/mojave-charleston-ground0.webp)](../gallery/mojave-charleston-ground0.webp) | [![Charleston Peak with more vegetation and bare rock detail](../gallery/mojave-charleston-ground1.webp)](../gallery/mojave-charleston-ground1.webp) |
+
 ## Compare the same place offline
 
 Use a `Regional.html` build with **Layers & info**. The December 29
@@ -155,9 +168,17 @@ every interior pixel over the shared 2,400 × 1,510 crop. The night and
 100 m views matched the original survey. Recheck those cameras and
 refresh the land and optical layers together before using a new edition.
 
+To reproduce the four public crops, point each directory at the respective
+verified numerical file and keep the output directory outside the checkout.
+
+```sh
+bash tools/gallery.sh render --mojave-ground "$base" "$relief" "$material" "$out"
+bash tools/gallery.sh check
+```
+
 ## Prepare the separate offline release
 
-The proposed tag is `mojave-material-20261230`. Keep the regional base,
+The release tag is `mojave-material-20261230`. Keep the regional base,
 MJM1 and historical weather independently downloadable. This leaves the
 hosted city and Earth pages unchanged. Use a fresh output directory
 outside Git. Set `maps` to a directory containing the three base survey

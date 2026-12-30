@@ -15,10 +15,17 @@ gauge=0
 valley_weather=0
 mojave_only=0
 mojave_paths=0
+mojave_ground=0
 network=''
 corridor=''
 extent=''
-if [[ $mode == render && $# == 6 && $2 == --mojave ]]; then
+if [[ $mode == render && $# == 6 && $2 == --mojave-ground ]]; then
+    mojave_only=1
+    mojave_ground=1
+    corridor=$(cd -- "$4" && pwd -P)
+    extent=$(cd -- "$5" && pwd -P)
+    set -- render "$3" "$6"
+elif [[ $mode == render && $# == 6 && $2 == --mojave ]]; then
     mojave_only=1
     corridor=$(cd -- "$4" && pwd -P)
     extent=$(cd -- "$5" && pwd -P)
@@ -69,7 +76,7 @@ elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check [--mojave] | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--drive|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check [--mojave] | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--drive|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -96,7 +103,7 @@ cd "$work/capture"
 if (( mojave_only )) && [[ $mode == render ]]; then
     # Copy one verified base and either the two relief editions or the
     # road graph. No other local surveys or overlays are opened.
-    python3 -BS - "$maps" "$corridor" "$extent" "$root/tools/terrain" "$network" <<'PYMJR'
+    python3 -BS - "$maps" "$corridor" "$extent" "$root/tools/terrain" "$network" "$mojave_ground" <<'PYMJR'
 from pathlib import Path
 import os
 import sys
@@ -110,13 +117,22 @@ def take(folder, target, size, digest):
     with source.open("rb") as src, target.open("xb") as out:
         copy_checked(src, size, digest, out)
 
-base = Path("paths" if sys.argv[5] else "mjr1")
+base = Path("paths" if sys.argv[5] else "ground0" if sys.argv[6] == "1" else "mjr1")
 base.mkdir()
 take(sys.argv[1], base / "mojave.bin", 73728068,
      "ddfd043542e19119b5ea3479d9e28307e28c530c2d6919344c4846f39e30334a")
 if sys.argv[5]:
     take(sys.argv[5], base / "mojave-network.bin", 1172868,
          "fbc0069a6f34fd7c20b840eff059f6359daa1db7b9551d2340ca613f9763a577")
+elif sys.argv[6] == "1":
+    new = Path("ground1")
+    new.mkdir()
+    take(sys.argv[2], base / "mojave-relief.bin", 47893416,
+         "9538332808efaac5a9177ad51c7fc33c94d049a04f8454ccc0eb0191ef181511")
+    for name in ("mojave.bin", "mojave-relief.bin"):
+        os.link(base / name, new / name)
+    take(sys.argv[3], new / "mojave-material.bin", 98304064,
+         "6d24a27e6290408c2f397837aea1c060271733c2e08d050962108759488702f9")
 else:
     new = Path("mjr2")
     new.mkdir()
@@ -352,6 +368,8 @@ encode() {
 if (( mojave_only )); then
     if [[ $mode == check ]]; then
         cp "$root/tools/mojave-shots.txt" shots
+    elif (( mojave_ground )); then
+        grep -E '^mojave-.*-ground[01] ' "$root/tools/mojave-shots.txt" > shots
     elif (( mojave_paths )); then
         grep -E '^mojave-.*-path[1-7] ' "$root/tools/mojave-shots.txt" > shots
     else
@@ -453,7 +471,7 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
         if [[ $name =~ -path[1-7]$ ]]; then
             [[ $zoom == 300 ]]
         else
-            [[ $name =~ -mjr[12]$ && $zoom == 25 ]]
+            [[ $name =~ -(mjr[12]|ground[01])$ && $zoom == 25 ]]
         fi
     elif [[ $name == weather-vegas-* ]]; then
         # Optional last field 0 replays a timed event without the skies.
