@@ -68,7 +68,7 @@ def polygons(geom):
             yield from polygons(child)
 
 
-def pack(poly, kind):
+def pack(poly, kind, edge=None):
     rings = []
     for ring in [poly.exterior, *poly.interiors]:
         xy = []
@@ -94,7 +94,7 @@ def pack(poly, kind):
             zones = box(x-1, y-1, u+1, (y+v)/2), box(x-1, (y+v)/2, u+1, v+1)
         for zone in zones:
             for sub in polygons(poly.intersection(zone)):
-                yield from pack(sub, kind)
+                yield from pack(sub, kind, edge)
         return
     x, y = map(min, zip(*pts))
     u, v = map(max, zip(*pts))
@@ -103,6 +103,10 @@ def pack(poly, kind):
     for ring in rings:
         payload.append(len(ring))
         payload.extend(((a-x) << 16) | (b-y) for a, b in ring)
+        if kind == 1:
+            flags = [edge(*ring[j-1], *point) for j, point in enumerate(ring)]
+            for start in range(0, len(flags), 16):
+                payload.append(sum(v << (2*j) for j, v in enumerate(flags[start:start+16])))
     yield [(kind << 24) | (len(payload) + 4), x+640000, y+480000, ((u-x) << 16) | (v-y), *payload]
 
 
@@ -164,6 +168,27 @@ def features(rows):
     parts[1] = [sea]
     # Preserve mapped dry beach inland of the surveyed waterline.
     # Do not fill a marina basin with a generalized sand polygon.
+    # Match edges to their shoreline setting. An
+    # artificial polygon cut must never seed a line of breaking waves.
+    waterline = sea.boundary.buffer(0.12, quad_segs=2)
+    beach = unary_union(parts[2]).buffer(16)
+    open_coast = shore.buffer(2, quad_segs=3)
+    for area in (waterline, beach, open_coast):
+        sh.prepare(area)
+
+    def edge(a, b, c, d):
+        x, y = (a+c)/(2*SCALE), (b+d)/(2*SCALE)
+        if not sh.contains_xy(waterline, x, y):
+            return 0
+        if not sh.contains_xy(open_coast, x, y):
+            return 1 if x < -11000 and y > -16000 else 0
+        if sh.contains_xy(beach, x, y):
+            return 3
+        # Shelter the inner marinas and Ballona channel.
+        if (-20400 < x < -17500 and -10700 < y < -7600) or (-15300 < x < -13400 and -24500 < y < -21900):
+            return 1
+        return 2
+
     for kind in range(1, 9):
         group = unary_union(parts[kind])
         if kind == 2:
@@ -173,13 +198,13 @@ def features(rows):
         for p in sorted(polygons(group), key=lambda q: q.bounds):
             x, y, u, v = p.bounds
             if u-x < STEP and v-y < STEP:
-                yield from pack(p, kind)
+                yield from pack(p, kind, edge)
                 continue
             for a in range(math.floor(x/STEP), math.ceil(u/STEP)):
                 for b in range(math.floor(y/STEP), math.ceil(v/STEP)):
                     region = box(a*STEP, b*STEP, (a+1)*STEP, (b+1)*STEP)
                     for q in polygons(p.intersection(region)):
-                        yield from pack(q, kind)
+                        yield from pack(q, kind, edge)
     print(f"Shore {shore.length / 1000:.2f} km. Selected features {dict(sorted(codes.items()))}")
 
 

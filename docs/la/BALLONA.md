@@ -92,8 +92,8 @@ fit a constant and sine and cosine pairs at 24.8412 and 12.4206 hours,
 each with a linear term scaled by 48 hours. Mean absolute difference at
 the gauge is 0.032 m before display limits. This measures in-sample fit
 only. Display heights stay within 0.10–2.00 m and ease toward the
-station’s 0.79 m mean during the first and last three hours. All other
-dates use this fixed mean. The backdrop refreshes in ten-second steps.
+station’s 0.79 m mean during the first and last three hours. The [shared tide model](../../tools/terrain/LA-COAST.md) uses Santa Monica's
+2026 and 2027 predictions where available. Remaining dates use the fixed mean. The backdrop refreshes in ten-second steps.
 
 Run `blood test --release --guard -k "LA Ballona"` for the clock, geometry,
 capture path, fixed-light tide changes, occlusion, clipped pans, rewind

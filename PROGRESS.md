@@ -6,6 +6,16 @@
 
 ## 29 December 2026
 
+### Los Angeles · Shoreline and harbor movements
+
+[Watch Berth 404](tools/terrain/PORTYARDS.md) and [follow the pilots](tools/terrain/PORTTRAFFIC.md).
+Ships, tugs, cranes and tractors share a UTC sample. The public simulation
+requires no receiver. Live observations and dated replays are local options.
+[Seven piers and moving surf](tools/terrain/LA-COAST.md) use the same
+geography and printable cells. The first combined build passed 24 focused
+tests. Next check combined day and night motion, improve pier structures
+and verify the public browser, Linux and macOS before release.
+
 ### Earth · Measured surfaces and city lights
 
 [Compare Bristol Dry Lake and Charleston Peak](docs/world/MOJAVEMATERIAL.md)

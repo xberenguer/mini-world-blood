@@ -1,0 +1,90 @@
+namespace projector
+
+test "LA coast pinned records have bounded even-odd rings and no truncated edge codes" {
+    assert coast_structure(coast_layer_0(),1,1)>0
+    assert coast_structure(coast_layer_1(),2,5)>100
+    assert coast_structure(coast_layer_2(),6,6)>30
+    assert coast_structure(coast_layer_3(),7,8)>=106
+}
+
+priv fn coast_structure(data:[u32],lo:u32,hi:u32)->i32 {
+    let i=0u64
+    let records=0
+    while i<data.len() {
+        assert i+4<=data.len()
+        let after=i+(data[i]&0xffffff).to_u64()
+        let kind=data[i]>>24
+        let bound=data[i+3]
+        assert after>i+4 && after<=data.len() && kind>=lo && kind<=hi
+        i+=4
+        let edges=0u64
+        while i<after {
+            let n=data[i].to_u64()
+            assert n>=3 && n<after-i
+            edges+=n
+            for j in i+1..i+1+n {
+                assert (data[j]>>16)<=(bound>>16) && (data[j]&65535)<=(bound&65535)
+            }
+            i+=1+n
+            if kind==1 {i+=(n+15)>>4}
+        }
+        assert i==after && edges<=LAB_LIMIT
+        records+=1
+    }
+    records
+}
+
+test "LA coast preserves seven public piers and the opening inside Redondo" {
+    let m=CoastMask{}
+    let center=416u64*1280+640
+    for (e,n) in [( -23562i32, -4662i32),( -50221, -2973),( -15122, -21120),( -15984, -18638),
+            ( -20998, -8152),( -40018, -1351),( -14143, -23556)] {
+        let v=LaView{east:e.to_f64(),north:n.to_f64(),zoom:6.0}
+        assert coast_visible(v)
+        coast_mask(mut m,v)
+        assert m.part[center]==7 && coast_built(m.part,MapPin{x:640.0,y:416.0})
+    }
+    let channel=LaView{east: -14092.0,north: -23621.0,zoom:6.0}
+    coast_mask(mut m,channel)
+    assert m.part[center]!=7
+    assert !coast_visible(LaView{east: -15300.0,north: -12000.0,zoom:5.5})
+    assert !coast_visible(LaView{})
+}
+
+test "LA coast tide preserves Santa Monica observations and predicts both years about MSL" {
+    for (ms,level) in [(1767225600000i64, -0.706f64),(1784001600000,1.374),
+            (1798156800000, -1.430),(1798761600000,0.029),(1800572400000, -1.436),(1817179200000,1.363)] {
+        assert std.f64.abs(coast_tide(ms)-level)<0.03
+        assert std.f64.abs(coast_tide(ms+10000)-coast_tide(ms))<0.0025
+    }
+    assert coast_tide(1735689600000)==0.0 && coast_tide(1830466800000)==0.0
+    assert playa_level(1707170160000)>0.15 && playa_level(1707170160000)<0.21
+    assert playa_level(1798156800000)==0.1 && playa_level(1784001600000)==2.0
+}
+
+test "LA coast surge moves on exposed water with no deck or depth leak and rewinds exactly" {
+    let v=LaView{east: -23601.0,north: -4674.0,zoom:5.5}
+    let m=CoastMask{}
+    let d=Vec.filled(1280*832,0u16)
+    let base=Vec.filled(1280*832,0x423d36u32)
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(1280*832,0u32)
+    let t=1798488000000i64
+    let l=la_camera_sun(t,v)
+    coast_ground(mut base,mut m,v,l,t,LaWetness{})
+    assert m.surf.len()>1000
+    for j in 0u64..d.len() {if j%13==0 {d[j]=1}}
+    copy_pixels(mut a,0,base,0,base.len())
+    copy_pixels(mut b,0,base,0,base.len())
+    coast_breakers(mut a,d,mut m,v,l,t,RegionAir{})
+    coast_breakers(mut b,d,mut m,v,l,t+1300,RegionAir{})
+    let changed=0i32
+    for j in 0u64..d.len() {
+        if a[j]!=b[j] {changed+=1}
+        if d[j]>0 || m.part[j]>=3 {assert a[j]==base[j] && b[j]==base[j]}
+    }
+    assert changed>800
+    copy_pixels(mut b,0,base,0,base.len())
+    coast_breakers(mut b,d,mut m,v,l,t,RegionAir{})
+    for j in 0u64..d.len() {assert a[j]==b[j]}
+}
