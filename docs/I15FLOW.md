@@ -110,3 +110,43 @@ totals remain higher, including every directional booking hour. This
 is partial recovery. The counters do not identify origins, destinations or
 ramp shares. The city-side fallback without a registered southern route
 retains its own old tracks.
+
+## What a traffic counter sees
+
+Run `./projector --i15-lines 1760979600000 166` from prepared data and
+capture standard error. This is an independent offline count of the
+six scheduled streams on an unobstructed freeway. Each ticket contributes
+once per crossed line. Compare directions and UTC hour beginnings, with
+Pacific dates for survey lookup. Never sum successive cuts as distinct
+cars. The replay leaves work, incidents, special events, optical cover
+and weather out. It is a test of baseline demand, even where a measured
+period had road work.
+
+Use the regular and middle clocks, the lane normal and the leader's
+effect on motion near hour changes. For each direction match the
+simulated center of the vehicle crossing the normal through the station,
+including 0030067 and 0030061. A passage exactly on an hour belongs
+to the later bin. The clocks of six drivers at the same counter can
+differ substantially from their original booking hours.
+
+NDOT hourly reports for [north of Spring Mountain, 0030074](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0030074.pdf)
+and [south of Russell, 0031021](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0031021.pdf)
+share 166 hours from 2025-10-20 10:00 through Oct 27 07:00 PDT.
+Use only the six complete days Oct 21–26 for the table below. Count
+all mainline traffic at each station separately. The two intermediate
+controls above have other survey dates.
+
+| Approach | NDOT passages | Modeled passages | Modeled share |
+| --- | ---: | ---: | ---: |
+| North of Spring Mountain NB | 923,148 | 272,482 | 29.52% |
+| North of Spring Mountain SB | 950,351 | 288,683 | 30.38% |
+| South of Russell NB | 651,885 | 272,500 | 41.80% |
+| South of Russell SB | 557,736 | 288,647 | 51.75% |
+
+Across all 166 hours the corresponding two-way comparisons are
+645,530 / 2,135,890 and 645,504 / 1,388,400. The large difference
+between observed totals exposes missing movements. Three continuous
+streams per direction cannot represent the changing cross section or
+local entries and exits. Avoid one multiplier for the whole freeway.
+Check ramp movements at their own station and time before assigning
+a trip or substituting a connected route for an existing vehicle.

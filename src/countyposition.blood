@@ -15,6 +15,8 @@ struct CountyPosition {
     state:CountyState=CountyState.Unknown
     place:i32=0,route:i32=0,person:i32=0,purpose:i32= -1
     begin:i64=0,end:i64=0,pass:i64=0
+    // Valid only for registered I-15 owners. An away interval has no lane.
+    journey:CountyJourney=CountyJourney.Parked
 }
 
 struct CountyInstant {
@@ -71,10 +73,11 @@ fn county_position(f:HomeFleet,time:CountyInstant,v:CountyVehicle)->CountyPositi
     if v.work==.Taxi {return county_taxi_position(taxi_activity_in(time.taxi.bands,ms,v.duty))}
     let parked=CountyPosition{state:if v.home>0 {CountyState.Home} else {CountyState.Storage},place:v.home}
     if v.road!=0 {
-        let p=county_drive(v.road,ms)
+        let p=county_road_at(f.reg.outside,v.road,ms)
         if p.phase==.Parked {return parked}
         let state=if p.phase==.Away {CountyState.Outside} else if p.phase==.Diverted {CountyState.Diverted} else {CountyState.Freeway}
-        return CountyPosition{state:state,route:p.lane,begin:p.begin,end:p.end,pass:p.stamp,person:v.person}
+        return CountyPosition{state:state,route:p.lane,begin:p.begin,end:p.end,
+            pass:p.stamp,person:v.person,journey:p.phase}
     }
     if v.number>COUNTY_ACCESS {return parked}
     let i=(v.holder-HOUSEHOLD_BASE)/16
@@ -136,4 +139,44 @@ fn county_class_name(s:CountyClass)->str {
         .Moped=>"moped", .OffRoad=>"off-road", .TravelTrailer=>"travel trailer",
         .UtilityTrailer=>"utility trailer", .Missing=>"unknown",
     }
+}
+
+// Count approved windows once per Pacific departure date. A commitment
+// carried through midnight is separate from starts and from current duty.
+// Use key zero for a complete census, a sparse vehicle ID for one lookup.
+@derive(Copy,Eq)
+struct CountyCommitments {
+    starts:i32=0,carry:i32=0,active:i32=0
+}
+
+fn county_commitments(book:CountyServiceBook,time:CountyInstant,key:i32)->CountyCommitments {
+    let n=CountyCommitments{}
+    let midnight=time.dates.today.midnight
+    for q in book.rows {
+        if key!=0 && q.vehicle.key!=key {continue}
+        if q.begin>=time.dates.until_ms || q.end<=midnight {continue}
+        if q.begin<midnight {n.carry+=1} else {n.starts+=1}
+        if q.begin<=time.ms && time.ms<q.end {n.active+=1}
+    }
+    n
+}
+
+// Preserve the phase of an existing claim. A proposed shift alone
+// cannot establish a passenger, location, destination or road passage.
+fn county_activity_name(s:CountyServiceState)->str {
+    if s.role==.RideHail {return "ride-hail duty by schedule, occupancy and location unresolved"}
+    if s.role==.PassengerDelivery {return "passenger-car delivery duty by schedule, location unresolved"}
+    if s.role==.WorkVan {return "household work van duty by schedule, location unresolved"}
+    let p=s.position
+    if p.state==.Home {return "home by assignment, stall unresolved"}
+    if p.state==.Calendar {
+        if p.purpose==0 {return "scheduled work, location unresolved"}
+        if p.purpose==1 {return "scheduled errand, location unresolved"}
+        if p.purpose==2 {return "scheduled outing, location unresolved"}
+        if p.purpose==3 {return "scheduled school escort, location unresolved"}
+    }
+    if p.state==.Freeway && p.journey==.Outbound {return "I-15 outbound"}
+    if p.state==.Freeway && p.journey==.Returning {return "I-15 returning"}
+    if p.state==.Outside && p.journey==.Away {return "off corridor, estimated time away, location unresolved"}
+    county_state_name(p.state)
 }

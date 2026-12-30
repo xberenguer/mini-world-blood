@@ -61,21 +61,50 @@ priv fn neon_point(data:[u8],r:RimRoute,tick:i64)->(RoadPoint,u64) {
 }
 
 priv fn neon_pass(mut out:[u32],mut marks:[u64],map:South,pan:Pan,data:[u8],r:RimRoute,
-        f:RimView,trip:CarTrip,mut lead:FreewayAhead,mut stream:UrbanPass)->bool {
+        f:RimView,trip:CarTrip,mut lead:FreewayAhead,mut stream:UrbanPass,vfo:[u8])->bool {
     let age=neon_age(r.key.to_i32(),f.phase,trip.start)
-    if age<0 || age>=r.length {return false}
+    if age<0 {return false}
+    let lip=age-r.length
+    let lane=r.key.to_i32()
+    if lip>=0 {
+        // Native needs the inner fraction of a lamp from an exterior
+        // centre. This is outside VFI1 and must not update following.
+        if stream.n==0 && lip<=1100 && north_peer(vfo,lane,trip) {
+            return north_lip(mut out,mut marks,map,pan,vfo,lane,lip,trip,f)
+        }
+        return false
+    }
     let at=age.to_i32()
     let solo=neon_progress(at,trip.id,r.length.to_i32())
     let tick=freeway_follow(mut lead,trip,at,solo,0,r.length.to_i32(),r.key%2==0)
+    let bound=if stream.n==0 {1100i64} else {6200}
+    let matched=lip>= -bound && north_peer(vfo,lane,trip)
+    if matched && stream.n==0 {
+        return north_lip(mut out,mut marks,map,pan,vfo,lane,lip,trip,f)
+    }
     let (p,group)=neon_point(data,r,tick.to_i64())
     let x=p.x.to_i32()
     let y=p.y.to_i32()
     if stream.n==0 {
         if !south_overlap(pan,x-7,y-7,x+7,y+7) {return false}
-    } else if !urban_inside(stream,x-7,y-7,x+7,y+7) {return false}
+    } else {
+        let pad=if matched {8+stream.n/64} else {7i32}
+        if !urban_inside(stream,x-pad,y-pad,x+pad,y+pad) {return false}
+    }
     let car=SouthCar{ticket:trip.id.to_i64(),paint:trip.paint,body:.Through}
-    // Only the far edge lacks a common clock. Keep full visibility at y=0.
-    let fade=lamp_fade((r.length-age).to_i32(),1100)
+    // Keep the original fade on every unpaired terminal.
+    let fade=if matched {256i32} else {lamp_fade((r.length-age).to_i32(),1100)}
+    if matched {
+        // A single centre owns the entire filtered kernel. Keep the
+        // original deck test, ground test and central lens exclusion.
+        let near=[RimDeck{};64]
+        let n=if group==0 {0u64} else {rim_deck_near(mut near,data,group,p,f.shade)}
+        let first=stream.lens.clip.y0
+        stream.lens.clip.y0=0
+        let drew=city_traffic_mark(mut out,mut marks,map,pan,p,car,f.day,f.shade,fade,near[..n],mut stream)
+        stream.lens.clip.y0=first
+        return drew
+    }
     if group==0 {
         return city_traffic_mark(mut out,mut marks,map,pan,p,car,f.day,f.shade,fade,[],mut stream)
     }
@@ -86,13 +115,21 @@ priv fn neon_pass(mut out:[u32],mut marks:[u64],map:South,pan:Pan,data:[u8],r:Ri
 
 fn north_freeway(mut out:[u32],mut marks:[u64],map:South,pan:Pan,ms:i64,
         t:VegasTime,mut stream:UrbanPass)->i32 {
+    north_freeway_pair(mut out,mut marks,map,pan,ms,t,mut stream,[])
+}
+
+fn north_freeway_pair(mut out:[u32],mut marks:[u64],map:South,pan:Pan,ms:i64,
+        t:VegasTime,mut stream:UrbanPass,vfo:[u8])->i32 {
     if map.survey_time!=CITY_TRAFFIC_STAMP || ms<7200000 || pan.road_backdrop {return 0}
     let .Some(district)=map.north else {return 0}
     let .Some(data)=district.freeway else {return 0}
     if data.len()!=NEON_BYTES || (stream.n==0 && out.len()!=1280*832) {return 0}
     if stream.n==0 {
         if !south_overlap(pan,-920,-1673,80,10) {return 0}
-    } else if !urban_inside(stream,-920,-1673,80,10) {return 0}
+    } else if !urban_inside(stream,-920,-1673-stream.n/64,80,10) {return 0}
+    let around=if stream.n==0 {south_overlap(pan,-692,-1681,-656,-1647)}
+        else {urban_inside(stream,-714,-1681-stream.n/64,-632,-1592)}
+    let bytes=if around && north_match_ready(map,vfo) {vfo.len()} else {0u64}
     let shade=if stream.n==0 {durango_shade(t,map.solar.strength)} else {RoadShade{}}
     let f=RimView{phase:ms,day:t.daylight,shade:shade,x:0,y:0,hours:[RimHour{};4]}
     let gate=LaneGate{work:overnight_work(ms),drain:36890}
@@ -101,22 +138,23 @@ fn north_freeway(mut out:[u32],mut marks:[u64],map:South,pan:Pan,ms:i64,
     for lane in 2i32..8 {
         let r=city_traffic_route(data,96+48*(lane-2).to_u64())
         let zero=ms-neon_contact(lane)
-        let first=if lane%2==0 {zero} else {zero-r.length}
-        let last=first+r.length
+        let extra=if bytes!=0 && stream.n==0 && (lane==2 || lane==4 || lane==7) {1100i64} else {0}
+        let first=if lane%2==0 {zero} else {zero-r.length-extra}
+        let last=first+r.length+extra
         let lead=FreewayAhead{}
         if lane>=6 {
             for hour in first/3600000..=last/3600000 {
                 let h=i15_middle_hour(hour,lane-6,first,last,-1)
                 while h.next<h.end {
                     let car=i15_middle_trip(mut h)
-                    if neon_pass(mut out,mut marks,map,pan,data,r,f,car,mut lead,mut stream) {count+=1}
+                    if neon_pass(mut out,mut marks,map,pan,data,r,f,car,mut lead,mut stream,vfo[..bytes]) {count+=1}
                 }
             }
         } else {
             for ticket in freeway_ticket(first,lane)..=freeway_ticket(last,lane) {
                 let car=driver_trip(ticket,lane,FirstLight{},FirstLight{},-1,mut hours)
                 if car.id==0 || (lane==5 && routed_around(gate,car.start,0)) {continue}
-                if neon_pass(mut out,mut marks,map,pan,data,r,f,car,mut lead,mut stream) {count+=1}
+                if neon_pass(mut out,mut marks,map,pan,data,r,f,car,mut lead,mut stream,vfo[..bytes]) {count+=1}
             }
         }
     }

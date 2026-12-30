@@ -2,35 +2,76 @@ namespace projector
 
 // Replay the production schedules without rendering or drawing new
 // assignments. Keep the hours on both sides so a car cannot reuse an
-// ID at the stroke of midnight. Count a vehicle once per entrance to
-// this whole corridor, including legal diversions in a separate column.
+// ID at the stroke of midnight. Only bookings carry a 14-pass limit.
+// An outer entrance, north cut and city booking can fall in different
+// weeks. Report each on its own clock, before following holds.
 struct CountyWeek {
     ends:Vec<i64>
     trips:Vec<i32>
     passes:i32=0,highest:i32=0,active:i32=0,diverted:i32=0
-    gap:i64=864000000
+    entries:i32=0,entry_detours:i32=0
+    south_cuts:i32=0,north_cuts:i32=0
+    links:i32=0, gap:i64=864000000
 }
 
-priv fn county_week_trip(mut log:CountyWeek,r:CountyRegister,car:CarTrip,lane:i32,inside:bool)->bool {
+priv fn county_week_contains(week:i64,at:i64)->bool {at>=week && at<week+604800000}
+
+priv fn county_week_overlaps(week:i64,enter:i64,leave:i64)->bool {
+    leave>week && enter<week+604800000
+}
+
+// Zero for a city-only receipt. A registered match extends exactly one
+// end, with the cut pinned to the city clock even during the taper.
+priv fn county_week_cut(lane:i32,stamp:i64,t:(i64,i64))->i64 {
+    let core=county_road_times(lane)
+    if t==core {return 0}
+    let tick=north_city_tick(lane)
+    if (lane==2 || lane==4) && t.0<core.0 && t.1==core.1 && tick==core.0 {return stamp+tick}
+    if lane==7 && t.0==core.0 && t.1>core.1 && tick==core.1 {return stamp+tick}
+    -1
+}
+
+priv fn county_week_trip(mut log:CountyWeek,r:CountyRegister,car:CarTrip,lane:i32,week:i64)->bool {
     let i=county_road_index(car.id)
     if i<0 || i>=COUNTY_MAINLINE {return false}
     let v=county_on_road(r,car.id)
     if v.road!=car.id || v.key==0 || car.paint!=auto_seed(5401,car.id)/100 {return false}
-    let t=county_road_times(lane)
+    let t=county_road_extent(r.outside,car.id,lane,car.start)
+    let cut=county_week_cut(lane,car.start,t)
+    if cut<0 {return false}
     let enter=car.start+t.0
     let leave=car.start+t.1
     let k=i.to_u64()
     let clearance=enter-log.ends[k]
-    if clearance<0 || leave<=enter {return false}
+    if clearance<0 || enter>=car.start || leave<=car.start {return false}
     log.gap=std.num.min(log.gap,clearance)
     log.ends[k]=leave
-    if !inside {return true}
+    // A tail from the previous week still needs a valid receipt even
+    // when none of the three counted instants falls inside this week.
+    if !county_week_overlaps(week,enter,leave) {return true}
+    let booked=county_week_contains(week,car.start)
+    let entering=county_week_contains(week,enter)
+    let crossing=cut>0 && county_week_contains(week,cut)
     // The independent lookup by vehicle key must lead to the very
     // same traversal at both ends, including through a day change.
-    let a=county_drive(v.road,enter)
-    let b=county_drive(v.road,leave-1)
-    if a.lane!=lane || b.lane!=lane || a.stamp!=car.start || b.stamp!=car.start {return false}
-    if a.phase==.Diverted || b.phase==.Diverted {log.diverted+=1}
+    let a=county_road_at(r.outside,v.road,enter)
+    let b=county_road_at(r.outside,v.road,leave-1)
+    if a!=b || a.lane!=lane || a.stamp!=car.start || a.begin!=enter || a.end!=leave {return false}
+    let phase=if car.home {CountyJourney.Returning} else {CountyJourney.Outbound}
+    if a.phase==.Diverted {
+        if lane!=5 {return false}
+        if entering {log.entry_detours+=1}
+        if booked {log.diverted+=1}
+    } else {
+        if a.phase!=phase {return false}
+        if entering {log.entries+=1}
+    }
+    if cut>0 && county_road_at(r.outside,v.road,cut)!=a {return false}
+    if crossing {
+        if lane==7 {log.north_cuts+=1} else {log.south_cuts+=1}
+    }
+    if !booked {return true}
+    if cut>0 {log.links+=1}
     if log.trips[k]==0 {log.active+=1}
     log.trips[k]+=1
     log.highest=std.num.max(log.highest,log.trips[k])
@@ -38,23 +79,23 @@ priv fn county_week_trip(mut log:CountyWeek,r:CountyRegister,car:CarTrip,lane:i3
     true
 }
 
-fn county_week(s:str)->u8 needs {std.sys.Stdio} {
+fn county_week(s:str)->u8 needs {std.sys.Fs,std.sys.Stdio} {
     let .Some(ms)=view_integer(s,1578009600000,4101753600000) else {return 1}
     if ms%3600000!=0 {return 1}
     let start=ms/3600000
     let r=county_register()
+    r.outside=county_north()
     if !county_enrolled(r) {return 2}
     let log=CountyWeek{ends:Vec.filled(COUNTY_MAINLINE.to_u64(),0i64),
         trips:Vec.filled(COUNTY_MAINLINE.to_u64(),0i32)}
     let cache=[DispatchHour{};41]
     for h in start-12..start+180 {
-        let include=h>=start && h<start+168
         for lane in 2i32..6 {
             let n=lane_slots(lane).to_i64()
             let a=(h+24)*n
             for ticket in a..a+n {
                 let c=driver_trip(ticket,lane,FirstLight{},FirstLight{},-1,mut cache)
-                if c.id!=0 && !county_week_trip(mut log,r,c,lane,include) {
+                if c.id!=0 && !county_week_trip(mut log,r,c,lane,ms) {
                     std.sys.Stdio.eprintln("Check freeway ID ${c.id} in lane ${lane} at ${c.start}")
                     return 3
                 }
@@ -64,14 +105,107 @@ fn county_week(s:str)->u8 needs {std.sys.Stdio} {
             let q=i15_middle_hour(h,side,h*3600000,(h+1)*3600000-1,-1)
             while q.next<q.end {
                 let c=i15_middle_trip(mut q)
-                if !county_week_trip(mut log,r,c,6+side,include) {
+                if !county_week_trip(mut log,r,c,6+side,ms) {
                     std.sys.Stdio.eprintln("Check through ID ${c.id} in direction ${side} at ${c.start}")
                     return 4
                 }
             }
         }
     }
-    std.sys.Stdio.eprintln("I-15 · 168 hours from ${ms} · ${log.passes} bookings · ${log.diverted} diverted · ${log.active} of ${COUNTY_MAINLINE} IDs used · maximum ${log.highest} passes · shortest interval off corridor ${log.gap} ms")
+    std.sys.Stdio.eprintln("I-15 · 168 hours from ${ms} · ${log.passes} bookings · ${log.links} booked north matches · ${log.diverted} diverted · ${log.active} of ${COUNTY_MAINLINE} IDs used · maximum ${log.highest} passes · shortest interval off corridor ${log.gap} ms")
+    std.sys.Stdio.eprintln("I-15 · ${log.entries} through entries · ${log.entry_detours} diverted entries")
+    if r.outside.len()==0 {
+        std.sys.Stdio.eprintln("I-15 · city only · north handoffs unavailable")
+    } else {
+        let cuts=log.south_cuts+log.north_cuts
+        std.sys.Stdio.eprintln("I-15 · ${cuts} north cut handoffs · ${log.south_cuts} SB · ${log.north_cuts} NB")
+    }
     if log.passes==0 || log.gap<=0 || log.highest>14 {return 5}
     0
+}
+
+test "County week keeps 14 bookings and 15 entrances when a January release moves earlier" {
+    // Dec 30 at midnight Pacific. One recurring through driver, including
+    // its booked return after nine hours. No extra reservation is made.
+    let week=1798617600000i64
+    let h=week/3600000
+    let id=i15_regular_id(h,0,16)
+    let booked=0i32
+    let entered=0i32
+    assert !county_week_contains(week,week-1) && county_week_contains(week,week)
+    assert county_week_contains(week,week+604799999) && !county_week_contains(week,week+604800000)
+    for day in 0i64..8 {
+        for side in 0i32..2 {
+            let hour=h+24*day+9*side.to_i64()
+            let stamp=county_middle_start(hour,side,16)
+            assert stamp>0 && i15_regular_id(hour,side,16)==id
+            let enter=stamp+county_road_times(6+side).0
+            if county_week_contains(week,stamp) {booked+=1}
+            if county_week_contains(week,enter) {entered+=1}
+            let trip=county_road_at([],id,enter)
+            assert trip.lane==6+side && trip.stamp==stamp && trip.begin==enter
+            if side==0 && day==0 {assert enter-week==1333}
+            if side==0 && day==7 {assert enter-week==604598195}
+        }
+    }
+    assert booked==14 && entered==15
+}
+
+test "County week positions distinguish the simulated lane 5 work from NYE ramp closures" {
+    // Production ticket sequence, mock registration only. The first five
+    // bracket the Dec 30 drain and release. Then Dec 31 17:30, midnight
+    // and Jan 1 05:00. The final case is a simulated work diversion that
+    // enters the Dec 31 week but has a Jan 7 booking.
+    let tickets=[359756800i64,359756803,359756804,359757889,359757894,
+        359770669,359770670,359775360,359778963,359879041]
+    let cache=[DispatchHour{};41]
+    let f=HomeFleet{}
+    for i in 0u64..tickets.len() {
+        let car=driver_trip(tickets[i],5,FirstLight{},FirstLight{},-1,mut cache)
+        assert car.id!=0 && car.home==(tickets[i]%2==0)
+        let v=CountyVehicle{key:1,road:car.id,work:.Household}
+        let first=car.start+county_road_times(5).0
+        let end=car.start+county_road_times(5).1
+        let expected=if (i>=1 && i<=3) || i==9 {CountyState.Diverted} else {CountyState.Freeway}
+        if i==9 {
+            assert county_week_contains(1798704000000,first)
+            assert !county_week_contains(1798704000000,car.start)
+        }
+        for ms in [first-1,first,car.start,end-1,end] {
+            let p=county_position(f,CountyInstant{ms:ms,first:0},v)
+            if ms<first || ms>=end {
+                assert p.state!=.Diverted && p.state!=.Freeway
+            } else {
+                assert p.state==expected && p.route==5 && p.pass==car.start
+                assert p.begin==first && p.end==end
+            }
+        }
+    }
+}
+
+test "New Year north cut follows the matched car across midnight in each direction" {
+    // VFO1 registered Pacific hours. Both SB bookings occur after their
+    // December cuts. The NB booking precedes its January cut.
+    let week=1798790400000i64
+    // Driver 20249486 booked and crossed in December, still outside
+    // on the northern road in January. Check it without another count.
+    assert county_week_overlaps(week,1798789445848,1798791639050)
+    assert !county_week_contains(week,1798789999829) && !county_week_contains(week,1798790354589)
+    assert !county_week_overlaps(week,week-1,week)
+    assert !county_week_overlaps(week,week+604800000,week+604800001)
+    north_sample(2,499663,326,130,1798789665478,1798790337061,131503,2379)
+    north_sample(4,499663,326,130,1798789688487,1798790359526,165091,459)
+    north_sample(7,499664,277,30,1798791204974,1798790520902,20724822,1377)
+    for (lane,stamp,lo,hi,at) in [
+        (2i32,1798790622340i64, -1557691i64,569348i64,1798790337061i64),
+        (4,1798790607515, -1519532,482071,1798790359526),
+        (7,1798790166142, -553981,1639320,1798790520902)] {
+        let cut=county_week_cut(lane,stamp,(lo,hi))
+        assert cut==at && stamp+lo<cut && cut<stamp+hi
+        assert county_week_contains(week,cut)==(lane==7)
+        assert county_week_contains(week,stamp)==(lane!=7)
+        assert county_week_contains(week-604800000,cut)==(lane!=7)
+        assert county_week_cut(lane,stamp,county_road_extent([],1,lane,stamp))==0
+        assert county_week_cut(lane,stamp,(lo-1,hi+1))<0
+    }
 }

@@ -1,0 +1,138 @@
+namespace projector
+
+// Tiny detached VFO1 fixtures. Only the registered hourly count, key
+// and signed cut are needed to replay the actual two-way association.
+fn north_sample(lane:i32,hour:i64,total:i32,j:i64,stamp:i64,cut:i64,id:i32,paint:i32) {
+    let raw=[0u8;336]
+    let h=rim_hour(hour)
+    raw[2*h.index]=(total%256).to_u8()
+    raw[2*h.index+1]=(total/256).to_u8()
+    let r=RimRoute{count:2,rank:7,key:if lane==7 {NORTH_NORTH_KEY} else {NORTH_SOUTH_KEY},
+        anchor:if lane==7 {694618i64} else {600482}}
+    let slot=if lane==2 {1i32} else {0}
+    let n=rim_count(raw,r,h,slot)
+    let trip=rim_pass(h,r,slot,n,j)
+    assert trip.stamp==stamp
+    let nominal=stamp+north_outer_tick(lane)-r.anchor
+    let car=north_candidate(lane,nominal)
+    let book=NorthBook{}
+    let off=north_find(mut book,raw,r,h,slot,n,trip,lane)
+    assert off.id==0 && book.rows.len()==0
+    book.enabled=true
+    let a=north_find(mut book,raw,r,h,slot,n,trip,lane)
+    assert a.id==id && a.token==trip.ticket
+    if id==0 {
+        assert a.cut==0
+        let step=RimMove{clock:400}
+        let other=north_apply(mut book,raw,r,h,slot,n,nominal,trip,mut step)
+        assert step.clock==400 && north_body(other,trip,step).body==.Generic
+        return
+    }
+    assert car.id==id && car.paint==paint && a.paint==paint
+    assert a.cut==cut && car.start+north_city_tick(lane)==cut
+    assert north_reverse(raw,r,slot,lane,car)
+    if lane!=7 {assert !north_reachable(lane,car,stamp-r.anchor-86400000)}
+    for t in [cut,stamp,cut+4000,cut-18000,cut+18000,cut-1,cut+1,cut] {
+        let body=rim_motion(raw,r,trip,n,t,[], -1)
+        let clock=body.clock
+        let match_at=north_apply(mut book,raw,r,h,slot,n,t,trip,mut body)
+        let vehicle=north_body(match_at,trip,body)
+        assert match_at.cut==cut && surface_profile(vehicle)==fleet_model(id,paint)
+        assert vehicle.ticket==id.to_i64() && vehicle.paint==paint && vehicle.body==.Through
+        assert trip.stamp==stamp && trip.ticket==a.token
+        if t==cut {assert body.clock==north_outer_tick(lane)}
+        if std.i64.abs(t-cut)>=18000 {assert body.clock==clock}
+        if t==stamp {assert body.clock==r.anchor}
+    }
+}
+
+test "North I-15 keeps both registered bookings across the transfer and on rewind" {
+    north_sample(4,499207,279,114,1797148161123,1797148832823,176255,3503)
+    north_sample(2,499214,371,150,1797173347268,1797174018176,144486,7859)
+    north_sample(7,499215,704,72,1797174744529,1797174060428,20478574,2877)
+    assert north_pair_lane(NORTH_NORTH_KEY,1)==0
+    assert north_pair_lane(NORTH_SOUTH_KEY,2)==0
+    assert north_pair_lane(1376794894,0)==0
+    assert !north_peer([],7,CarTrip{})
+}
+
+test "North reservations reject a missing peer, a short gap and a crossing-hour change" {
+    north_sample(4,499207,279,113,1797148131628,0,0,0)
+    north_sample(2,499207,279,113,1797148179465,0,0,0)
+    north_sample(7,499218,1559,148,1797185484826,0,0,0)
+}
+
+test "One owner at the northern cut and bounded speed through each taper" {
+    for lane in [2i32,4,7] {
+        let end=if lane==2 {286159i64} else if lane==4 {248799} else {267260}
+        for t in [ -1101i64, -1,0,1,1101] {
+            let age=neon_age(lane,1797148800000+north_city_tick(lane)+t,1797148800000)
+            assert (age>=end)==north_exterior(lane,t)
+        }
+        for shift in [ -1415i64,1415] {
+            let port=north_outer_tick(lane)
+            let last=port-18000+shift
+            for i in 1i64..=2250 {
+                let dt=16*i-18000
+                let now=north_clock(lane,dt,port+dt+shift)
+                assert now-last>=11 && now-last<=20
+                if dt==0 {assert now==port}
+                last=now
+            }
+            assert last==port+18000+shift
+        }
+    }
+}
+
+test "North optical transfer conserves every parent block through all zoom regimes" {
+    for n in [129i32,256,320,384,576,624,944,1792,3309] {
+        for count in [39i64,131,838] {
+            for target in [0i64,1299000,3599999] {
+                let j=0i64
+                let total=0i64
+                while j<count {
+                    let g=north_group(n,count,target,j)
+                    let (k,w)=wide_ticket(g,1903053110,j,count)
+                    assert k>=j && k<j+g.step && k<count
+                    assert (j%16)+g.step<=16
+                    total+=w.to_i64()
+                    j+=g.step
+                }
+                assert total==256*count
+            }
+        }
+        let close=north_group(n,838,0,0)
+        assert close.step==1 && close.blend==0
+    }
+}
+
+test "A retained SB ticket stays a singleton across the real wide cursor" {
+    let h=rim_hour(499214)
+    let r=RimRoute{key:NORTH_SOUTH_KEY,rank:7,anchor:600482,count:2}
+    let raw=[0u8;336]
+    raw[2*h.index]=115
+    raw[2*h.index+1]=1
+    let count=rim_count(raw,r,h,1)
+    assert count==185
+    let stamp=1797173347268i64
+    let at=1797174018176i64
+    let low=stamp-3000
+    let high=stamp+3000
+    for n in [129i32,320,384,576,624,944,1792,3309,624,320,129] {
+        let view=wide_view(0,0,n,at,vegas_date(at),180,false)
+        let head=wide_cursor(view,r,count,low-h.key*3600000,high-h.key*3600000,true)
+        head.north_n=n
+        head.north_target=at+r.anchor-north_outer_tick(2)-h.key*3600000
+        let total=0i32
+        while true {
+            wide_advance(raw,mut head,r,h,1,low,high)
+            if head.weight==0 {break}
+            if head.ticket.stamp==stamp {
+                assert head.ticket.ticket==174494791958678
+                assert wide_weight(head,r.key+37)==256
+                total+=1
+            }
+        }
+        assert total==1
+    }
+}

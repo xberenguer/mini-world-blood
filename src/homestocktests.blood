@@ -82,7 +82,7 @@ test "Neighborhood stock replays both legs, the off-network gap and exact handba
     assert q.trip.request==r && q.phase==.Outbound && q.until_ms==r.arrive
     assert q.day==20815 && q.kind==HOME_DUTY && auto_seed(q.car.to_i64(),7449)/100==1364
     let profile=auto_seed(car.to_i64(),732)%HOME_PROFILES
-    let plans=home_plans(profile)
+    let plans=home_local_plans(profile)
     let d=home_date(q.day)
     let driver=HomeDriver{car:car,route:q.stock.route,weight:q.stock.weight}
     for back in [false,true] {
@@ -120,4 +120,58 @@ test "Neighborhood stock follows the nominal departure date through midnight and
     assert leave<home_date(q.day).midnight && q.phase==.Outbound
     assert home_stock_at(f,1062507,leave-1).until_ms==leave
     assert home_stock_at(f,1062507,home_date(q.day).midnight).trip==q.trip
+}
+
+test "Neighborhood dawn preserves every existing day and discretionary booking" {
+    let changed=0i32
+    let held=0i32
+    let early=0i32
+    for i in 0i32..HOME_PROFILES {
+        let base=home_plans(i)
+        let local=home_local_plans(i)
+        for j in 0u64..5 {
+            let a=base[j]
+            let b=local[j]
+            assert a.week==b.week && a.odds==b.odds && a.span==b.span && a.kind==b.kind
+            if j>0 {
+                assert a.depart==b.depart
+                assert (b.week&home_free(local[0],b.depart,b.span))==b.week
+            }
+        }
+        let old=base[0].depart
+        let next=local[0].depart
+        if old<10800 || old>=18000 {assert next==old;continue}
+        assert next>=old && next<18000
+        if old==next {held+=1} else {changed+=1}
+        if next<14400 {early+=1}
+    }
+    assert changed==555 && held==22 && early==160
+    // The later shift would cut into an existing errand.
+    let kept=home_local_plans(729)
+    assert kept[0].depart==13076 && kept[1].week==62
+}
+
+test "Neighborhood dawn direct lookup and paired leg clocks agree across seeks" {
+    let f=stock_fixture()
+    let car=1062408i32
+    let prior=1798461360084i64
+    let leave=1798461846084i64
+    let exit=1798492603084i64
+    let finish=1798492612324i64
+    let d=home_date(20815)
+    let profile=auto_seed(car.to_i64(),732)%HOME_PROFILES
+    let p=home_local_plans(profile)
+    let s=home_stock(f,car)
+    assert profile==1200 && s.weight==996 && s.route==80
+    let c=HomeDriver{car:car,route:s.route,weight:s.weight}
+    for back in [false,true] {
+        let e=HomeEvent{profile:profile,p:p[0],back:back}
+        assert home_booking(c,d,p[0],home_wave(e,d))==if back {exit} else {leave}
+    }
+    assert home_stock_parked(home_stock_at(f,car,prior))
+    let q=home_stock_at(f,car,leave)
+    assert q.phase==.Outbound && q.until_ms==1798461855737
+    assert home_stock_at(f,car,exit).phase==.Returning
+    assert home_stock_parked(home_stock_at(f,car,finish))
+    assert home_stock_at(f,car,leave)==q
 }
