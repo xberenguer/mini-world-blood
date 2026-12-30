@@ -6,6 +6,22 @@
 
 ## 29 December 2026
 
+### Earth · Measured surfaces and city lights
+
+[Compare Bristol Dry Lake and Charleston Peak](docs/world/MOJAVEMATERIAL.md)
+with and without the optional 50 m ground layer. The regional viewer
+loads colour and weather separately, offline. Of 49,152,000 sites,
+48,073,468 have both class and spectral measurements. Missing or
+unreliable samples leave the previous surface in place. A 25 m display
+step interpolates the survey. It does not double the measured resolution.
+
+[Replay a desktop zoom](docs/world/DESKTOP.md#checking-the-change-in-light-over-the-valley)
+across the valley and the globe. The residential sample averaged about
+50 and 49 at 78 and 220 km. It previously jumped from 24 to 127. All
+23 night heights matched across macOS and Linux with identical data.
+For the next pass, bring the finer elevation and material layers into
+this moving camera. Check distant slopes and washes well away from roads.
+
 ### Los Angeles · From the stand to the apron
 
 [Watch the bridge and aircraft separate at 76A](tools/terrain/LAX.md) or

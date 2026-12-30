@@ -46,10 +46,11 @@ const names = ['Tree cover', 'Shrubland', 'Grassland', 'Cropland', 'Built area',
   'Snow or ice', 'Water', 'Wetland', 'Mangroves', 'Moss and lichen'];
 const scales = [300, 240, 200, 150, 100, 75, 50, 35, 25];
 const view = { kind: 'view', ms: 1768507200000, east: 512000, north: 3886000,
-  scale: 300, metre: -1, route: false, serial: 0, choice: 0, roads: false, pins: [] };
-const peaks = [[617169, 4014930], [491996, 4002697], [516234, 3773258], [529666, 3741657]];
+  scale: 300, metre: -1, route: false, serial: 0, choice: 0, roads: false, pins: [], enabled: 0 };
+const landmarks = [[617169, 4014930], [491996, 4002697], [516234, 3773258], [529666, 3741657], [620295, 3816158]];
 let distance = 432981, required = 0;
 let worker, busy = false, ready = false;
+let queued = null, submitted = 0, layers = 0;
 const size = 73728068, reliefSize = 6647616, wideSize = 47893416, networkSize = 1172868;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 function local(ms) {
@@ -91,14 +92,46 @@ function busyState(status, message, failed = false) {
 function unavailable(reason) {
   if (worker) worker.terminate();
   busy = ready = false;
+  $('add').disabled = true;
   busyState('Open the terrain survey', reason, true);
+}
+function layerControls() {
+  $('add').disabled = !ready || !!queued || !!submitted;
+  $('add').hidden = layers === 3;
+  $('ground').hidden = !(layers & 1);
+  $('replay').hidden = $('weatherDates').hidden = !(layers & 2);
+  $('ground').setAttribute('aria-pressed', String(!!(view.enabled & 1)));
+  $('replay').setAttribute('aria-pressed', String(!!(view.enabled & 2)));
+}
+function queueLayers(files) {
+  if (!files.length || queued || submitted) return;
+  const material = files.find(f => f.size === 98304064);
+  const reports = files.find(f => f.size === 611729);
+  const scans = files.find(f => f.size === 94384512);
+  if (!!reports !== !!scans || files.length !== [material, reports, scans].filter(Boolean).length) {
+    $('layerState').textContent = 'Select the ground file, both weather files, or all three. Check the sizes.';
+    if (!$('notes').open) $('notes').showModal();
+    return;
+  }
+  const mask = ((material ? 1 : 0) | (scans ? 2 : 0)) & ~layers;
+  if (!mask) {
+    $('layerState').textContent = 'Already loaded. Use the buttons to compare layers.';
+    return;
+  }
+  queued = { material, reports, scans, mask };
+  view.enabled |= mask;
+  $('layerState').textContent = 'Checking local files…';
+  layerControls();
+  if (ready) request();
 }
 function send() {
   if (busy || !ready) return;
   busy = true;
   // Keep the intermediate via point from becoming a temporary destination.
   const pins = view.pins.length < required ? view.pins.slice(0, 1) : view.pins;
-  worker.postMessage({ ...view, pins });
+  submitted = queued?.mask || 0;
+  worker.postMessage({ ...view, pins, ...queued });
+  queued = null;
 }
 function radius() {
   return Math.min(7500, view.scale * 20);
@@ -155,10 +188,23 @@ function display(data) {
       : data.relief ? 'The 50 m relief file adds detail near I-15 in close daylight views.' : '';
     view.roads = data.network;
     ready = true;
+    layerControls();
     return request();
   }
   if (data.kind !== 'picture') return;
   busy = false;
+  // A navigation command might already be waiting. Accept the result of
+  // this one-time file read even when the picture itself is out of date.
+  if (submitted) {
+    layers = data.layers;
+    const rejected = submitted & ~layers;
+    submitted = 0;
+    view.enabled &= layers;
+    $('layerState').textContent = rejected ? 'A file is damaged or incompatible. Check the download and try again.'
+      : 'Select a loaded layer to toggle it.';
+    if (rejected && !$('notes').open) $('notes').showModal();
+    layerControls();
+  }
   if (data.serial !== view.serial) return send();
   if (data.bytes) scene.putImageData(new ImageData(data.bytes, 2560, 1664), 0, 0);
   fitScreen();
@@ -172,6 +218,12 @@ function display(data) {
   const detail = data.months === 12 ? '' : data.months ? ' · ' + data.months + '/12 months' : ' · no vegetation estimate';
   $('land').textContent = names[data.land] + ' · ' + altitude + extra + (data.land === 7 ? '' : detail);
   $('point').textContent = '11N  ' + data.targetE + ' E  ' + data.targetN + ' N';
+  $('weatherState').hidden = !(view.enabled & 2);
+  const observations = [];
+  if (data.reports) observations.push(data.reports + (data.reports === 1 ? ' station' : ' stations'));
+  if (data.observations & 3) observations.push('radar');
+  if (data.observations & 28) observations.push('satellite');
+  $('weatherState').textContent = observations.length ? observations.join(' · ') : 'No observations at this time';
 }
 const unpack = s => {
   if (Uint8Array.fromBase64) return Uint8Array.fromBase64(s);
@@ -179,9 +231,14 @@ const unpack = s => {
   for (let i = 0; i < raw.length; i++) a[i] = raw.charCodeAt(i);
   return a;
 };
-function start(pack, compressed, relief = null, network = null) {
+function start(pack, compressed, relief = null, network = null, files = []) {
   if (worker) worker.terminate();
   ready = busy = false;
+  layers = view.enabled = submitted = 0;
+  queued = null;
+  $('layerState').textContent = '';
+  layerControls();
+  queueLayers(files);
   busyState('Opening the survey', 'Checking the local measurements and preparing sunlight.');
   try {
     const script = URL.createObjectURL(new Blob([$('engineHost').textContent], { type: 'text/javascript' }));
@@ -206,13 +263,14 @@ $('file').onchange = async () => {
   const file = files.find(f => f.size === size);
   const relief = files.find(f => f.size === reliefSize || f.size === wideSize);
   const network = files.find(f => f.size === networkSize);
-  if (!file || files.length !== 1 + Number(!!relief) + Number(!!network)) {
+  if (!file) {
     return unavailable('Select mojave.bin with optional mojave-relief.bin and mojave-network.bin.');
   }
   try {
     start(new Uint8Array(await file.arrayBuffer()), false,
           relief ? new Uint8Array(await relief.arrayBuffer()) : null,
-          network ? new Uint8Array(await network.arrayBuffer()) : null);
+          network ? new Uint8Array(await network.arrayBuffer()) : null,
+          files.filter(f => f !== file && f !== relief && f !== network));
   }
   catch (e) { unavailable(e.message); }
 };
@@ -257,7 +315,7 @@ $('where').onchange = () => {
     routePlace(metre);
   }
   if (metre <= -10) {
-    manual(...peaks[-10 - metre], 25);
+    manual(...landmarks[-10 - metre], 25);
     $('where').value = String(metre);
   }
 };
@@ -292,6 +350,26 @@ $('less').onclick = () => setTime(view.ms - 3600000);
 $('now').onclick = () => setTime(Math.floor(Date.now() / 60000) * 60000);
 $('info').onclick = () => $('notes').showModal();
 $('dismiss').onclick = () => $('notes').close();
+$('add').onclick = () => $('layerFiles').click();
+$('layerFiles').onchange = () => {
+  queueLayers(Array.from($('layerFiles').files));
+  $('layerFiles').value = '';
+};
+for (const [button, bit] of [['ground', 1], ['replay', 2]]) {
+  $(button).onclick = () => {
+    view.enabled ^= bit;
+    layerControls();
+    request();
+  };
+}
+for (const [button, ms] of [['storm', 1707170160000], ['clearer', 1707774960000]]) {
+  $(button).onclick = () => {
+    view.enabled |= 2;
+    layerControls();
+    $('notes').close();
+    setTime(ms);
+  };
+}
 let drag, lastWheel = -Infinity;
 canvas.onpointerdown = e => {
   if (!ready || drag || e.button !== 0 || !e.isPrimary) return;
