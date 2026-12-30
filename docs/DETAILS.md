@@ -142,7 +142,7 @@ Times are local to Las Vegas. **Scheduled** marks published dates or hours, **Re
 
 - [Fremont Street Experience](../src/northwalktime.blood) · **Scheduled** — Hourly shows from 18:00 through 02:00 draw modeled arrivals and departures along the mall.
 - [Container Park shops](NORTHWALK.md) · **Scheduled** — Foot traffic follows retail hours of 11:30–20:00 Mon–Thu, 11:00–21:00 Fri–Sat and 11:00–20:00 Sun.
-- [Downtown Container Park](NORTHWALK.md) · **Scheduled** — The Mantis draws a modeled sunset gathering Wed–Sun. Dec 27, 2026 has a special 16:30–23:00 window.
+- [Downtown Container Park](NORTHWALK.md) · **Scheduled** — The Mantis draws a modeled sunset gathering Wed–Sun. Dec 27 and 30, 2026 have a special 16:30–23:00 window.
 - [East Fremont photographers](NORTHWALK.md) · **Model** — Walkers pause opposite the Mantis for 7–16 seconds before rejoining the sidewalk.
 - [Jackpot at the Llama Lot](FESTIVAL.md) · **Scheduled** — Dec 26–27, 2026, early entry at 16:30 and eight outdoor sets each night from 17:00 to 01:00.
 - [Llama Lot changeovers](../src/festival.blood) · **Scheduled** — On Dec 27, 2026 the 17:22 handoff runs straight through, then the stage pauses from 23:35 to 23:45 before the final set.
