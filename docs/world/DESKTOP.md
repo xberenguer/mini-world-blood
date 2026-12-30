@@ -5,9 +5,47 @@ city views, the Mojave and the globe. Pinch inward to pull away. Drag to
 recenter, then spread two fingers over the place you want to approach.
 The downtown LA area and Echo Park occupy only a portion of the basin.
 Use Vegas Places to go straight to a surveyed landmark. Command + F3
-flies to the Las Vegas Strip from the current view. The closest city view always uses the
-Las Vegas projection. The upstream diagnostic commands retain their
-original scales for inspecting survey data.
+flies to the Las Vegas Strip from the current view. The three cities
+share the original Las Vegas angle and the standard 1× limit.
+
+## Inspecting Los Angeles and Barcelona
+
+On Linux or Omarchy, prefix your usual wallpaper launch command with
+`MINI_WORLD_CITY_INSPECTION=1` for a session. The starting camera stays
+put. Select a surveyed destination, then spread two fingers or press
+the zoom-in key to approach. Zoom reset returns to 1× over the same
+point. Omit the variable on the next launch for the standard limit.
+
+The [camera](../../src/planetdetail.blood) checks the installed survey.
+The LA basin is required to inspect LAX. A central LA survey alone
+allows inspection downtown. In Barcelona the installed city or metro
+edition sets the boundary. Up to 32× is available at least 3.8 km
+inside the boundary. The limit eases back to 1× as you move out.
+Vegas, the Mojave and the rest of the world keep their 1× limit.
+Magnification preserves the map's angle and exposes existing geometry.
+It cannot add measurements beyond the source resolution.
+
+The diagnostic `--atlas-views` command enables inspection explicitly.
+Run this example in its own staging directory with the desktop and
+city packs. It writes five printable ASCII frames. Camera height
+3,007 m is 1×, 699 m is about 4.3×, 301 m is about 10× and 94 m
+selects the 32× limit.
+
+```sh
+./mini-world --atlas-views \
+  1798567272044 33948342 -118419774 699 \
+  1798567287044 33947055 -118432339 699 \
+  1798567287044 33947055 -118432339 301 \
+  1798644662041 33941576 -118400224 94 \
+  1798490400000 41387000 2170000 94
+```
+
+Compare the simulated departure from LAX runway 24L and its shadow
+15 seconds later, then the same instant at higher magnification.
+The last two cameras inspect an aircraft at LAX and central Barcelona.
+The [camera tests](../../src/planetdetailtests.blood) cover the
+default limit, point held under a pinch, cancellation, zoom reset,
+survey edges and the return to Vegas.
 
 ## Returning to the Strip
 
@@ -64,7 +102,7 @@ hosts, including optional layers. Keep private captures out of Git.
 
 The shared local projection uses two oblique ground vectors. Their
 determinant is 0.104025233969. Each working sample covers about
-9.61 square metres at the closest scale. The same two ground vectors
+9.61 square metres at 1×. The same two ground vectors
 set the viewing angle in every frame. A radial correction keeps the globe
 circular at the horizon. It changes no bearing and preserves the scale at
 the centre. Both gestures and rendering use that projection. The globe uses a
