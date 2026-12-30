@@ -84,8 +84,11 @@ fn bcn_rect(job:LaOrder,v:LaView,data:BcnAtlas,z:f64)->LaRect {
 }
 
 fn bcn_same(q:LaOrder,v:LaView,ms:i64,exact:bool)->bool {
-    if !q.catalan || q.ms<0 || ms/10000!=q.ms/10000 {return false}
-    if q.ms!=ms && bcn_close(v) && bcn_sagrada_lights(bcn_clock(q.ms,q.pose),q.ms)!=bcn_sagrada_lights(bcn_clock(ms,v),ms) {return false}
+    if !q.catalan || q.ms<0 || ms<0 || ms/10000!=q.ms/10000 {return false}
+    // A reversed page must be wholly on the regional sheet. The
+    // surrounding Earth sky can depend on the original request time.
+    if q.ms>ms && !bcn_sheet(bcn_sphere(q.pose,q.ms)) {return false}
+    if q.ms!=ms && (bcn_close(v) || bcn_close(q.pose)) && bcn_sagrada_lights(bcn_clock(q.ms,q.pose),q.ms)!=bcn_sagrada_lights(bcn_clock(ms,v),ms) {return false}
     if exact {return q.pose.east==v.east && q.pose.north==v.north && q.pose.zoom==v.zoom}
     if std.f64.abs(q.pose.zoom/v.zoom-1.0)>0.055 {return false}
     let pos=la_xy(q.pose,v.east,v.north,0.0)
@@ -193,6 +196,14 @@ fn bcn_reusable(job:LaOrder,q:EarthView)->bool {
     true
 }
 
+// A reverse seek can beat a worker. If the pending page still matches
+// the solar bin and monument cue, accept its scenery on arrival too.
+// Traffic, flights and the swim replay are always drawn at q.ms.
+fn bcn_static_page(job:LaOrder,q:EarthView)->bool {
+    if q.ms<job.ms {return bcn_same(job,job.pose,q.ms,true)}
+    bcn_reusable(job,q)
+}
+
 // An exact pose still owns its unblended colours during a permitted
 // light-bin overlap. Do not bilinearly resample it and fade it twice.
 fn bcn_pinned(job:LaOrder,v:LaView,ms:i64)->bool {
@@ -254,10 +265,10 @@ fn bcn_layers(mut f:LaScene,mut layers:BcnAtlas,data:BcnAtlas,chart:[u8],s:LaStr
         for i in 0u64..f.depth.len() {f.depth[i]=s.detail.z[i]}
         return
     }
-    let hi=if bcn_reusable(s.detail.job,q) {bcn_rect(s.detail.job,v,data,z)} else {LaRect{}}
+    let hi=if bcn_static_page(s.detail.job,q) {bcn_rect(s.detail.job,v,data,z)} else {LaRect{}}
     let covered=false
     if !la_complete(hi) {
-        let lo=if bcn_reusable(s.margin.job,q) {bcn_rect(s.margin.job,v,data,z)} else {LaRect{}}
+        let lo=if bcn_static_page(s.margin.job,q) {bcn_rect(s.margin.job,v,data,z)} else {LaRect{}}
         if !la_complete(lo) {bcn_preview(mut f,mut layers,data,chart,q,v,z)}
         la_transfer(mut f,s.margin,lo,la_interior(hi),v,!la_complete(lo))
         if air && s.margin.airdepth.len()>0 {
@@ -278,7 +289,7 @@ fn bcn_movers(mut f:LaScene,data:BcnAtlas,v:LaView,z:f64,ms:i64,page:LaSheet,air
     copy_pixels(mut f.surface,0,land,0,1280*832)
     if !bcn_intersects(v,data.raw.len()) {return}
     let l=basin_light(bcn_clock(ms/10000*10000,v),Conditions{})
-    bcn_motion(mut f.surface,f.depth,airdepth,data.raw,v,ms,l,z)
+    bcn_motion(mut f.surface,f.depth,airdepth,data.raw,v,ms,l,z,true)
     if bcn_contains(v,data.raw.len()) {return}
     let fade=roof_curve((v.zoom-0.122)/0.058)
     let step=la_ground_axes(LaView{},1.0/v.zoom,0.0)
@@ -296,10 +307,6 @@ fn bcn_movers(mut f:LaScene,data:BcnAtlas,v:LaView,z:f64,ms:i64,page:LaSheet,air
     }
 }
 
-fn bcn_air_after_city(v:LaView,bytes:u64)->bool {
-    !bcn_contains(v,bytes) && !(bytes==BCN3_BYTES && bcn_intersects(v,bytes))
-}
-
 fn bcn_stream(mut a:AtlasSession,data:BcnAtlas,chart:[u8],orders:std.sync.Channel<LaOrder>,
         edges:std.sync.Channel<LaOrder>,results:std.sync.Channel<LaSheet>,parallel:bool,
         q:EarthView,wall:i64,dirty:bool,weather:bool)->bool needs {std.tasks.Tasks} {
@@ -309,7 +316,7 @@ fn bcn_stream(mut a:AtlasSession,data:BcnAtlas,chart:[u8],orders:std.sync.Channe
     // several display ticks after the pointer has stopped moving.
     for _ in 0i32..4 {
         let .Ok(page)=results.try_recv() else {break}
-        if !bcn_reusable(page.job,q) {continue}
+        if !bcn_static_page(page.job,q) {continue}
         if page.job.wide {
             a.catalan.margin=move page
             if !bcn_same(a.catalan.detail.job,v,q.ms,true) {refresh=true}
@@ -329,8 +336,7 @@ fn bcn_stream(mut a:AtlasSession,data:BcnAtlas,chart:[u8],orders:std.sync.Channe
         bcn_layers(mut a.scene,mut a.bcn,data,chart,a.catalan,q,v,z)
     }
     bcn_movers(mut a.scene,data,v,z,q.ms,a.catalan.detail,a.bcn.airdepth)
-    // Match bcn_air_present. The BCN3 city owns aircraft before transit
-    // and blending. The region owns them after blending in all other views.
+    // Keep exactly one flight pass, including inside the optical fade.
     if air && bcn_air_after_city(v,data.raw.len()) {
         let t=bcn_clock(q.ms,v)
         bcn_airport_activity(mut a.scene.surface,a.bcn.airdepth,v,basin_light(t,Conditions{}),z,t,q.ms)
@@ -386,7 +392,12 @@ test "Metro, old packs and the regional airport use one moving pass" {
     assert !bcn_air_after_city(v,BCN3_BYTES)
     v.zoom=0.15
     assert bcn_intersects(v,BCN3_BYTES) && !bcn_contains(v,BCN3_BYTES)
-    assert !bcn_air_after_city(v,BCN3_BYTES) && bcn_air_after_city(v,BCN2_BYTES)
+    assert bcn_air_after_city(v,BCN3_BYTES) && bcn_air_after_city(v,BCN2_BYTES)
+    assert !bcn_city_flights(v,BCN3_BYTES,true) && bcn_city_flights(v,BCN3_BYTES,false)
+    v.zoom=0.18
+    assert !bcn_air_after_city(v,BCN3_BYTES) && bcn_city_flights(v,BCN3_BYTES,true)
+    v.zoom=0.123
+    assert bcn_air_after_city(v,BCN3_BYTES) && !bcn_city_flights(v,BCN3_BYTES,true)
     v.zoom=0.122
     assert bcn_air_after_city(v,BCN3_BYTES)
     let job=LaOrder{pose:v,catalan:true,ms:19999}
@@ -408,4 +419,24 @@ test "El Prat terminal depth follows the owning pixels on a pan and a pinch" {
     assert d[3]==127 && d[4]==0 && d[1284]==0
     bcn_air_transfer(mut d,p,LaRect{scale:0.5,right:1280,bottom:832})
     assert d[3]==620 && d[1283]==315 && d[1284]==315
+}
+
+test "A Barcelona reverse seek can use a pending road page without borrowing another light cue" {
+    let v=LaView{east: -5929.0,north:14306.0,zoom:9.6}
+    let job=LaOrder{catalan:true,ms:1798716319639,pose:v}
+    let q=EarthView{ms:1798716316639}
+    assert bcn_same(job,v,q.ms,true) && !bcn_reusable(job,q)
+    assert bcn_static_page(job,q) && bcn_pinned(job,v,q.ms)
+    assert !bcn_static_page(job,EarthView{ms:1798716309999})
+    job.pose=LaView{east:793.0,north: -1328.0,zoom:15.0}
+    job.ms=1798196504000
+    assert bcn_static_page(job,EarthView{ms:1798196502000})
+    job.pose=LaView{east:461.3,north:1944.9,zoom:9.55}
+    job.ms=1798736405000
+    assert !bcn_static_page(job,EarthView{ms:1798736401700})
+    job.pose=LaView{east:62000.0,zoom:0.2}
+    assert !bcn_static_page(job,EarthView{ms:job.ms-1})
+    job.catalan=false
+    job.pose=v
+    assert !bcn_static_page(job,EarthView{ms:job.ms-1})
 }
