@@ -48,7 +48,28 @@ priv fn city_traffic_paint(mut out:[u32],mut marks:[u64],pan:Pan,p:RoadPoint,
             fade*rim_deck_visibility(near,p.x,p.y)/256
         }
         let first=stream.taps.len()
-        if !urban_mark(mut stream,p,car,vis,bits,[]) {return false}
+        // At the near handoff a half-cell neighbour can cover the centre
+        // stencil while the car still has an exposed native ground sample.
+        // Only local household taps have the full per-pixel pass below.
+        if stream.receiver.active && !stream.receiver.regional && !stream.receiver.outer &&
+                near.len()==0 && stream.n>128 && stream.n<304 && bits.len()!=0 {
+            let u=std.f64.round(2.0*p.x).to_i32()
+            let v=std.f64.round(2.0*p.y).to_i32()
+            if !road_ground_open(bits,u,v) {
+                let x=if u<0 {(u-1)/2} else {u/2}
+                let y=if v<0 {(v-1)/2} else {v/2}
+                let exposed=false
+                for b in y..=v-y {
+                    for a in x..=u-x {
+                        if road_ground_open(bits,2*a,2*b) {exposed=true}
+                    }
+                }
+                if !exposed || !home_open(stream.receiver,[],u,v) {return false}
+                // Use the same near range as the two lateral body taps.
+                vis=vis*(256-wide_fraction(stream.n,136,304).to_i32())/256
+            }
+            if !urban_mark(mut stream,p,car,vis,[],[]) {return false}
+        } else if !urban_mark(mut stream,p,car,vis,bits,[]) {return false}
         if stream.receiver.active {return home_keep(mut stream,first,p,[],bits)}
         return true
     }
@@ -165,4 +186,64 @@ priv fn city_direction_set(mut out:[u32],mut marks:[u64],map:South,pan:Pan,data:
         count+=city_traffic_line(mut out,mut marks,map,pan,data,city_traffic_route(data,a),f,mut stream,mut lines[idx])
     }
     count
+}
+
+test "Local car keeps exposed taps across the native handoff and never paints the adjacent roof" {
+    // VNH1 route 3502, ticket 1682585, 1798594397540 ms. Recreate the
+    // north roof edge at x=1020 using only the local receiver samples.
+    let bits=Vec.filled(NORTH_BAND,0u8)
+    let row=((-1368-NORTH_TOP)*NORTH_COLS+1019-NORTH_LEFT).to_u64()
+    bits[row+1]=1
+    bits[row+2]=1
+    for j in 0u64..4 {bits[row+NORTH_COLS.to_u64()+j-1]=1}
+    let p=RoadPoint{x:1019.327403846,y: -1368.15258995,dx:0.826146789,dy: -0.563454953}
+    let car=SouthCar{ticket:1682585,paint:2947}
+    let buf=[0u32]
+    let marks=[0u64]
+    assert road_ground_open(bits,2038,-2736) && !road_ground_open(bits,2039,-2736)
+    for n in [129i32,161,224,304,576] {
+        let f=UrbanPass{n:n,left:(758+1280-2*VALLEY_TILE_LEFT)*64-640*n,
+            top:(-2950+832-2*VALLEY_TILE_TOP)*64-416*n}
+        f.lens=MotorLens{n:n,day:0,level:64,area:16384.0/(n*n).to_f64(),clip:WideClip{}}
+        f.taps.push(WideTap{at:0,keep:197,add:1})
+        for j in 0i32..5 {
+            f.receiver=home_receiver(p,false)
+            if j==0 {f.receiver.active=false}
+            if j==1 {f.receiver.regional=true}
+            if j==2 {f.receiver.rows[8]=128}
+            bits[row]=if j==3 {1u8} else {0}
+            let ok=city_traffic_paint(mut buf,mut marks,Pan{},p,car,0,RoadShade{},256,bits,[],mut f)
+            assert ok==(n<304 && j==4)
+            assert f.taps[0].keep==197 && f.taps[0].add==1
+            if !ok {assert f.taps.len()==1}
+        }
+        let body=false
+        for k in 1u64..f.taps.len() {
+            let t=f.taps[k]
+            let u=home_axis(VALLEY_TILE_LEFT,f.left,n,t.at.to_i32()%1280)
+            let v=home_axis(VALLEY_TILE_TOP,f.top,n,t.at.to_i32()/1280)
+            assert road_ground_open(bits,u,v) && home_open(f.receiver,[],u,v)
+            if t.keep<256 {body=true}
+        }
+        assert body==(n<304)
+        // A quarter second later the nearest cell has switched onto
+        // the roof. The diagonal stencil still includes open pavement.
+        if n==129 {
+            let q=RoadPoint{x:1019.7481,y: -1368.4395,dx:p.dx,dy:p.dy}
+            f.receiver=home_receiver(q,false)
+            assert !road_ground_open(bits,2040,-2736)
+            assert city_traffic_paint(mut buf,mut marks,Pan{},q,car,0,RoadShade{},256,bits,[],mut f)
+            let old=f.taps.len()
+            f.lens.day=256
+            f.lens.strength=64
+            f.lens.shade_y=256
+            assert city_traffic_paint(mut buf,mut marks,Pan{},q,car,256,RoadShade{},256,bits,[],mut f)
+            for k in old..f.taps.len() {
+                let t=f.taps[k]
+                let u=home_axis(VALLEY_TILE_LEFT,f.left,n,t.at.to_i32()%1280)
+                let v=home_axis(VALLEY_TILE_TOP,f.top,n,t.at.to_i32()/1280)
+                assert road_ground_open(bits,u,v)
+            }
+        }
+    }
 }
