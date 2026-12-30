@@ -1,10 +1,11 @@
 'use strict';
 // Optional Playwright test on a fresh offline profile.
-// node tests/mojave-browser.cjs Regional.html mojave-fine.bin
+// node tests/mojave-browser.cjs Regional.html <mojave-fine.bin or mojave-25m.bin> [mojave-material.bin mojave-cover.bin]
 const assert = require('node:assert/strict');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
-const [page, fine] = process.argv.slice(2);
+const [page, fine, material, cover] = process.argv.slice(2);
+assert.equal(!!material, !!cover);
 
 async function frame(p) {
   await p.waitForFunction(() => ready && !busy && !submitted && !queued && $('cover').hidden);
@@ -70,10 +71,64 @@ async function run() {
     await p.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     const selected = await frame(p);
     assert(Math.abs(selected.north - far.north) < 200, 'pointer uses the visible centre');
+    const wide = require('node:fs').statSync(fine).size === 176284256;
+    if (wide) {
+      for (const [choice, east, north] of [['-16',593746,3946809], ['-17',633307,3788310],
+                                          ['-18',666078,3814934]]) {
+        await p.selectOption('#where', choice);
+        const original = await frame(p);
+        assert.equal(original.east, east);
+        assert.equal(original.north, north);
+        assert.equal(original.scale, 25);
+        for (const s of [20, 15, 10, 8]) {
+          await p.click('#plus');
+          const now = await frame(p);
+          assert.equal(now.scale, s);
+          assert.equal(now.point, original.point);
+        }
+        assert(await p.isDisabled('#plus'));
+        for (let i = 0; i < 4; i++) await p.click('#minus');
+        assert.deepEqual(await frame(p), original);
+      }
+    }
+    if (cover) {
+      await p.selectOption('#where', '-14');
+      const plain = await frame(p);
+      await p.click('#info');
+      await p.setInputFiles('#layerFiles', cover);
+      await p.waitForFunction(() => $('layerState').textContent.includes('mojave-material.bin'));
+      assert.deepEqual(await frame(p), plain, 'colour residual requires its parent');
+      await p.setInputFiles('#layerFiles', [cover, material]);
+      const full = await frame(p);
+      assert.equal(full.enabled, 13);
+      await p.click('#cover25');
+      const fifty = await frame(p);
+      assert.equal(fifty.enabled, 5);
+      assert.notEqual(fifty.hash, full.hash);
+      await p.click('#cover25');
+      await p.click('#ground');
+      assert.equal((await frame(p)).hash, plain.hash);
+      assert(await p.isDisabled('#cover25'));
+      await p.click('#ground');
+      assert.deepEqual(await frame(p), full, 'ground restores its previous detail level');
+      await p.click('#dismiss');
+      await p.click('#minus');
+      await p.click('#minus');
+      const wideView = await frame(p);
+      assert.equal(wideView.scale, 50);
+      await p.click('#info');
+      await p.click('#cover25');
+      assert.equal((await frame(p)).hash, wideView.hash, 'no residual at 50 m');
+      await p.click('#cover25');
+      await p.click('#dismiss');
+      await p.click('#plus');
+      await p.click('#plus');
+      assert.deepEqual(await frame(p), full);
+    }
     await p.reload();
     assert.equal((await frame(p)).enabled, 0, 'reload releases optional files');
     assert.deepEqual(errors, []);
-    console.log('MJF1 offline zoom, clock, pointer, resize, retry and restart passed');
+    console.log(wide ? 'MJF2' : 'MJF1', 'offline zoom, clock, pointer, resize, retry and restart passed');
   } finally {
     await browser.close();
   }

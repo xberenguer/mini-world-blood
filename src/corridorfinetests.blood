@@ -1,0 +1,96 @@
+namespace projector
+
+test "Atlas 25 m oblique fade and quarter-cell registration retain half-site offsets" {
+    let meter=PLANET_NEAR/corridor_pitch(PLANET_NEAR)
+    assert mojave_cover_weight(corridor_pitch(PLANET_NEAR))==256
+    let prior=256u32
+    for i in 200i32..=550 {
+        let metres=i.to_f64()*0.1
+        let weight=mojave_cover_weight(corridor_pitch(metres*meter))
+        assert weight<=prior && prior-weight<=2
+        if i<=250 {assert weight==256}
+        if i>=500 {assert weight==0}
+        prior=weight
+    }
+    let a=corridor_fine_taps(MapPin{})
+    assert a.x==3 && a.y==3 && a.fx==128 && a.fy==128
+    let b=corridor_fine_taps(MapPin{x:1918.99999,y:1598.99999})
+    assert b.x==15355 && b.y==12795 && b.fx==128 && b.fy==128
+    let c=corridor_fine_taps(MapPin{x:(7918.0-3.5)/8.0,y:(464.0-3.5)/8.0})
+    assert c.x==7918 && c.y==464 && c.fx==0 && c.fy==0
+}
+
+test "Atlas 25 m slope joins four slots, replaces prior lighting and falls back at a void" {
+    let c=Corridor{}
+    c.terrain.fine.pages=Vec.filled(CORRIDOR_FINE_PAGES*4096,0u8)
+    c.terrain.fine.owners=Vec.filled(CORRIDOR_FINE_PAGES,0u32)
+    let values=[64u8,128,160,224]
+    for side in [1i32,16,17,32,33,199] {
+        let pos=(side*8).to_f64()-0.5
+        let t=corridor_fine_taps(MapPin{x:pos,y:pos})
+        assert t.x==side*64-1 && t.y==t.x && t.fx==128 && t.fy==128
+        let last=0u64
+        for j in 0i32..2 {
+            for i in 0i32..2 {
+                let u=side-1+i
+                let v=side-1+j
+                let slot=((u&15)+16*(v&15)).to_u64()
+                c.terrain.fine.owners[slot]=(u+240*v+1).to_u32()
+                last=4096*slot+((1-j)*4032+(1-i)*63).to_u64()
+                c.terrain.fine.pages[last]=values[(i+2*j).to_u64()]
+            }
+        }
+        c.terrain.fine.power=0
+        assert corridor_fine_gain(mut c,t,112)==112
+        c.terrain.fine.power=128
+        assert corridor_fine_gain(mut c,t,112)==200
+        c.terrain.fine.power=256
+        assert corridor_fine_gain(mut c,t,112)==288
+        assert corridor_fine_gain(mut c,t,416)==288
+        c.terrain.fine.pages[last]=0
+        assert corridor_fine_gain(mut c,t,112)==112
+    }
+}
+
+test "Atlas 25 m zoom activation invalidates fine tags alone and preserves neutral parent colour" {
+    let c=Corridor{}
+    c.terrain.fine.owners=Vec.filled(CORRIDOR_FINE_PAGES,99u32)
+    c.terrain.owners=Vec.filled(CORRIDOR_PAGES,1u32)
+    c.terrain.pages=Vec.filled(CORRIDOR_PAGES*1024,0x80808080u32)
+    c.terrain.cover=Vec.filled(CORRIDOR_PAGES*64,8448u16)
+    c.terrain.material=Vec.filled(1,1u8)
+    c.terrain.amount=256
+    corridor_fine_prepare(mut c.terrain.fine,1,256,PLANET_NEAR)
+    assert c.terrain.fine.power==0 && c.terrain.fine.pages.len()==0
+    c.terrain.fine.color=Vec.filled(MJL_BYTES,0u8)
+    c.terrain.fine.owners[0]=99
+    corridor_fine_prepare(mut c.terrain.fine,1,256,PLANET_NEAR)
+    assert c.terrain.fine.owners[0]==0 && c.terrain.owners[0]==1 && c.terrain.fine.power==256
+    c.terrain.fine.owners[0]=23
+    corridor_fine_prepare(mut c.terrain.fine,1,256,4500.0)
+    assert c.terrain.fine.owners[0]==23
+    let p=MapPin{x:0.0625,y:0.0625}
+    let q=MapPin{x:0.1875,y:0.0625}
+    let color=0x808080u32
+    let at=64u64+4*7680+2
+    c.terrain.fine.color[at]=0x41
+    assert corridor_finer(mut c,p,color)==0x838383
+    assert corridor_finer(mut c,q,color)==0x7d7d7d
+    c.terrain.fine.color[at]=0xea
+    assert corridor_finer(mut c,p,color)==mjl_gain(10,16)
+    assert corridor_finer(mut c,q,color)==mjl_gain(14,16)
+    c.terrain.cover[0]=8192
+    assert corridor_finer(mut c,p,color)==color
+    c.terrain.cover[0]=8448
+    corridor_fine_prepare(mut c.terrain.fine,1,256,11000.0)
+    assert c.terrain.fine.power==0 && corridor_finer(mut c,p,color)==color
+    for k in [33u64,34,65,66] {c.terrain.pages[k]=0x80707070}
+    assert corridor_finer(mut c,p,color)==0x707070
+    corridor_fine_prepare(mut c.terrain.fine,1,256,PLANET_NEAR)
+    assert c.terrain.fine.owners[0]==0 && c.terrain.owners[0]==1
+    c.terrain.fine.owners[0]=33
+    corridor_fine_prepare(mut c.terrain.fine,2,256,PLANET_NEAR)
+    assert c.terrain.fine.owners[0]==0 && c.terrain.fine.power==256
+    corridor_fine_prepare(mut c.terrain.fine,3,0,PLANET_NEAR)
+    assert c.terrain.fine.power==0 && c.terrain.fine.pages.len()==0
+}

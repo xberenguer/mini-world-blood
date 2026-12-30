@@ -1,0 +1,183 @@
+namespace projector
+
+// MJL1. Each pair of 25 m sites carries equal and opposite corrections
+// within one 50 m MJM1 cell. Never reapply the broad material response.
+// See docs/world/MOJAVECOVER.md for measurement sources and limits.
+const MJL_BYTES:u64=98304080
+const MJL_CRC:u32=0xb093262c
+
+fn mojave_cover_valid(data:[u8])->bool {
+    if data.len()!=MJL_BYTES {return false}
+    let header=[0x314c4a4du32,98304080,32611,320000,4032000,15360,12800,25,4,
+        2021,2,0xa52ceee4,0xb49e037c,0xad363234,3,4]
+    let footer=[704000u32,3712000,196608000,0x314c4a4d]
+    for i in 0u64..header.len() {
+        if std.bytes.load_u32_le(data,4*i)!=header[i] {return false}
+    }
+    for i in 0u64..footer.len() {
+        if std.bytes.load_u32_le(data,MJL_BYTES-16+4*i)!=footer[i] {return false}
+    }
+    std.hash.crc32c(data)==MJL_CRC
+}
+
+// Metres per surface sample. The renderer combines this once with its
+// own geographic coverage, before sun and snow attenuation.
+@inline
+fn mojave_cover_weight(scale:f64)->u32 {
+    if !(scale>0.0 && scale<50.0) {return 0}
+    if scale<=25.0 {return 256}
+    std.f64.round(256.0*roof_curve((50.0-scale)/25.0)).to_u32()
+}
+
+// No supplied month means structural canopy contrast only. Rounding
+// the magnitude before the sign keeps both sides of each pair equal.
+@inline(always)
+priv fn mjl_phase(p:MojaveSample)->i32 {
+    if p.months<=0 {return 0}
+    (std.f64.clamp(p.green*25.0,0.0,16.0)+0.5).to_i32()
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn mjl_gain(code:u32,phase:i32)->u32 {
+    if code==0 || code>=15 {return MJM_NEUTRAL}
+    let v=code.to_i32()
+    if code<=6 {
+        let brightness=128+3*if code<=3 {v} else {3-v}
+        return brightness.to_u32()*0x010101
+    }
+    let sign=if code<=10 {1i32} else { -1}
+    let n=if code<=10 {v-6} else {v-10}
+    let leaf=(n*phase+2)/4
+    let r=128-sign*(n*2+leaf)
+    let g=128+sign*((leaf+1)/2)
+    let b=128-sign*(n+leaf)
+    (r.to_u32()<<16)|(g.to_u32()<<8)|b.to_u32()
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn mjl_at(data:[u8],x:i32,y:i32)->u32 {
+    let byte=data[64+(y*7680+(x>>1)).to_u64()].to_u32()
+    if (x&1)==0 {byte&15} else {byte>>4}
+}
+
+@inline(always)
+priv fn mjl_strength(up:f64,p:MojaveSample,weight:u32)->u32 {
+    if p.primary<0 || p.primary>10 {return 0}
+    mjm_strength(up,p,weight)
+}
+
+// Exact sample centres for an already validated survey. One low nibble
+// and one high nibble per west/east pair, rows ordered north to south.
+@inline
+fn mojave_cover_site(data:[u8],x:i32,y:i32,sun:MojaveSun,point:MojaveSample,
+        raw:u32,weight:u32)->u32 {
+    if data.len()!=MJL_BYTES || x<0 || y<0 || x>=15360 || y>=12800 {return raw}
+    let amount=mjl_strength(sun.up,point,weight)
+    if amount==0 {return raw}
+    mjm_apply(raw,mjl_gain(mjl_at(data,x,y),mjl_phase(point)),amount)
+}
+
+// Interpolate decoded gains. Fade to zero response at the boundary of
+// a missing square, including diagonal approaches to an excluded corner.
+@inline(always)
+@overflow(wrap)
+priv fn mjl_taps(data:[u8],x:i32,y:i32,fx:u32,fy:u32,phase:i32,raw:u32,amount:u32)->u32 {
+    let a=mjl_at(data,x,y)
+    if fx==0 && fy==0 {return mjm_apply(raw,mjl_gain(a,phase),amount)}
+    let b=mjl_at(data,x+1,y)
+    let c=mjl_at(data,x,y+1)
+    let d=mjl_at(data,x+1,y+1)
+    if (a|b|c|d)==0 {return raw}
+    let strength=amount
+    if a==15 || b==15 || c==15 || d==15 {
+        let reach=256u32
+        if a==15 {reach=std.num.min(reach,std.num.max(fx,fy))}
+        if b==15 {reach=std.num.min(reach,std.num.max(256-fx,fy))}
+        if c==15 {reach=std.num.min(reach,std.num.max(fx,256-fy))}
+        if d==15 {reach=std.num.min(reach,std.num.max(256-fx,256-fy))}
+        if reach<=128 {return raw}
+        strength=(amount*(reach-128)+64)>>7
+    }
+    let north=twilight(mjl_gain(b,phase),mjl_gain(a,phase),fx)
+    let south=twilight(mjl_gain(d,phase),mjl_gain(c,phase),fx)
+    mjm_apply(raw,twilight(south,north,fy),strength)
+}
+
+// UTM 11N metres. Clamp only the half-cell along the outer perimeter.
+fn mojave_cover_light(data:[u8],e:f64,n:f64,sun:MojaveSun,point:MojaveSample,
+        raw:u32,weight:u32)->u32 {
+    if data.len()!=MJL_BYTES || !(e>=320000.0 && e<=704000.0 && n>=3712000.0 && n<=4032000.0) {
+        return raw
+    }
+    let amount=mjl_strength(sun.up,point,weight)
+    if amount==0 {return raw}
+    let u=std.f64.clamp((e-320012.5)/25.0,0.0,15359.0)
+    let v=std.f64.clamp((4031987.5-n)/25.0,0.0,12799.0)
+    let x=std.num.min(15358,u.to_i32())
+    let y=std.num.min(12798,v.to_i32())
+    let fx=((u-x.to_f64())*256.0+0.5).to_u32()
+    let fy=((v-y.to_f64())*256.0+0.5).to_u32()
+    mjl_taps(data,x,y,fx,fy,mjl_phase(point),raw,amount)
+}
+
+// Regional replay. Coordinates are in half metres so pans at odd
+// scales still match the arbitrary-position sampler above.
+@inline
+priv fn mjl_axis(d:i32,n:i32)->MojaveAxis {
+    let q=std.num.clamp(d-25,0,(n-1)*50)
+    let lo=std.num.min(n-2,q/50)
+    MojaveAxis{lo:lo.to_u64(),hi:(lo+1).to_u64(),weight:((q-lo*50)*256+25).to_u32()/50}
+}
+
+@derive(Copy)
+struct MojaveCover {amount:u32=0,phase:i32=0}
+
+@overflow(wrap)
+fn mojave_cover_draw(mut area:[u32],data:[u8],base:[u8],view:MojaveView) {
+    if area.len()!=1280*832 || data.len()!=MJL_BYTES || base.len()!=MOJAVE_FILE || view.scale>=50 {return}
+    let q=mojave_camera(view)
+    let weight=mojave_cover_weight(q.scale.to_f64())
+    let sky=mojave_sky(q.ms)
+    if weight==0 || mojave_sun(sky,q.east,q.north).up<= -0.09 {return}
+    let phase=mojave_phase(q.ms)
+    let sx=2*(q.east-320000-640*q.scale)+q.scale
+    let sy=2*(4032000-q.north-416*q.scale)+q.scale
+    let first=sx/400
+    let last=(sx+2558*q.scale)/400
+    let axis=[MojaveAxis{};1280]
+    let cell=[0u64;1280]
+    for i in 0i32..1280 {
+        let d=sx+2*i*q.scale
+        axis[i.to_u64()]=mjl_axis(d,15360)
+        cell[i.to_u64()]=(d/400-first).to_u64()
+    }
+    // One seasonal record per 200 m site. The solar tile centres match
+    // MJR2 and MJM1, including where the camera starts partway into a tile.
+    let cover=[MojaveCover{};322]
+    let prev= -1i32
+    for j in 0i32..832 {
+        let d=sy+2*j*q.scale
+        let ay=mjl_axis(d,12800)
+        if d/400!=prev {
+            prev=d/400
+            let up=0.0
+            for x in first..=last {
+                if x==first || (x&7)==0 {
+                    up=mojave_sun(sky,320800+1600*(x>>3),4031200-1600*(prev>>3)).up
+                }
+                let p=mojave_sample(base,mojave_cell(x,prev),phase)
+                cover[(x-first).to_u64()]=MojaveCover{amount:mjl_strength(up,p,weight),phase:mjl_phase(p)}
+            }
+        }
+        let pos=j.to_u64()*1280
+        for i in 0u64..1280 {
+            let site=cover[cell[i]]
+            if site.amount==0 {continue}
+            let ax=axis[i]
+            area[pos+i]=mjl_taps(data,ax.lo.to_i32(),ay.lo.to_i32(),ax.weight,ay.weight,
+                site.phase,area[pos+i],site.amount)
+        }
+    }
+}

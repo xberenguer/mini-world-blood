@@ -14,6 +14,7 @@ const MJF_TY:i32=(4032000-MJF_NORTH)/1600
 struct MojaveFine {
     data:Vec<u8>=Vec.filled(0,0u8),codes:Vec<u8>=Vec.filled(0,0u8)
     done:[bool;100]=[false;100],stamp:i64=0,enabled:bool=true
+    pages:Vec<u32>=Vec.filled(0,0u32)
 }
 
 fn mojave_fine_valid(data:[u8])->bool {
@@ -48,7 +49,8 @@ priv fn mjf_lattice(q:[f64],x:i32,y:i32)->f64 {
 }
 
 @overflow(wrap)
-priv fn mjf_tile(mut out:[u8],data:[u8],z:[u8],mask:[u8],sky:MojaveSky,tx:i32,ty:i32) {
+fn mjf_light(mut out:[u8],data:[u8],z:[u8],mask:[u8],sky:MojaveSky,
+        tx:i32,ty:i32,offset:u64,stride:u64) {
     let sun=mojave_sun(sky,320800+1600*tx,4031200-1600*ty)
     if sun.up<=0.0 {return}
     let vis=[0.0f64;100]
@@ -76,8 +78,9 @@ priv fn mjf_tile(mut out:[u8],data:[u8],z:[u8],mask:[u8],sky:MojaveSky,tx:i32,ty
         for i in 0i32..81 {
             let x=i-ox
             let p=(j*81+i).to_u64()
-            height[p]=mjf_z(z,((32+y0+y)*704+32+x0+x).to_u64())
-            supported[p]=field[(12*((y>>3)+2)+(x>>3)+2).to_u64()]
+            height[p]=if z.len()==MJF2_BYTES {mjf2_z(z,64*tx+x,64*ty+y)}
+                else {mjf_z(z,((32+y0+y)*704+32+x0+x).to_u64())}
+            supported[p]=height[p]> -8192.0 && field[(12*((y>>3)+2)+(x>>3)+2).to_u64()]
         }
     }
     // Retain 400 m of near-field reach along the major axis.
@@ -96,7 +99,7 @@ priv fn mjf_tile(mut out:[u8],data:[u8],z:[u8],mask:[u8],sky:MojaveSky,tx:i32,ty
             if exact>0.0 {exact*=mjr_contact(height,supported,p,path,4.0)}
             let coarse=mjf_lattice(ref,i,j)
             let gain=std.f64.round(weight*(exact-coarse)/(ambient+coarse)).to_i32()
-            out[((y0+j)*640+x0+i).to_u64()]=std.num.clamp(128+gain,48,224).to_u8()
+            out[offset+j.to_u64()*stride+i.to_u64()]=std.num.clamp(128+gain,48,224).to_u8()
         }
     }
 }
@@ -104,7 +107,9 @@ priv fn mjf_tile(mut out:[u8],data:[u8],z:[u8],mask:[u8],sky:MojaveSky,tx:i32,ty
 // Use the MJR 1.6 km solar grid. Pages cost no decoded memory until
 // the camera enters their coverage. Pan and zoom share the lit blocks.
 fn mjf_prepare(mut c:MojaveFine,base:[u8],mask:[u8],sky:MojaveSky,q:MojaveView)->i32 {
-    if !c.enabled || c.data.len()!=MJF_BYTES || !mojave_fine_visible(q) {return 0}
+    if !c.enabled || q.scale>=50 {return 0}
+    if c.data.len()==MJF2_BYTES {return mjf2_prepare(mut c,base,mask,sky,q)}
+    if c.data.len()!=MJF_BYTES || !mojave_fine_visible(q) {return 0}
     let power=std.f64.round(256.0*roof_curve((50-q.scale).to_f64()/25.0)).to_i32()
     if power==0 {return 0}
     if c.stamp!=q.ms || c.codes.len()==0 {
@@ -121,7 +126,7 @@ fn mjf_prepare(mut c:MojaveFine,base:[u8],mask:[u8],sky:MojaveSky,q:MojaveView)-
             let left=MJF_WEST+1600*x
             let i=(10*y+x).to_u64()
             if c.done[i] || left-25>q.east+640*q.scale || left+1625<q.east-640*q.scale {continue}
-            mjf_tile(mut c.codes,base,c.data,mask,sky,MJF_TX+x,MJF_TY+y)
+            mjf_light(mut c.codes,base,c.data,mask,sky,MJF_TX+x,MJF_TY+y,((y*640+x)*64).to_u64(),640)
             c.done[i]=true
         }
     }

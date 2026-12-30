@@ -1,0 +1,166 @@
+namespace projector
+
+// MJF2 carries surveyed quarter-metre heights on the complete MJV1
+// footprint. The 32-sample border and the sample origin agree with MJF1.
+// Only the lighting cache is tied to the camera. No route is required.
+const MJF2_BYTES:u64=176284256
+const MJF2_COLUMNS:u64=1928
+const MJF2_GROUPS:u64=MJF2_COLUMNS*1608
+const MJF2_FIRST:u64=64+4*(MJF2_GROUPS+1)
+const MJF2_SLOTS:u64=42*28
+
+fn mojave_wide_valid(z:[u8])->bool {
+    if z.len()!=MJF2_BYTES {return false}
+    let header=[0x32464a4du32,MJF2_BYTES.to_u32(),32611,320000,4032000,
+        15360,12800,25,32,4,5703,20261230,8,0xa52ceee4,0xb49e037c,1]
+    for k in 0u64..header.len() {
+        if std.bytes.load_u32_le(z,k*4)!=header[k] {return false}
+    }
+    if std.bytes.load_u32_le(z,64)!=MJF2_FIRST.to_u32() ||
+            std.bytes.load_u32_le(z,MJF2_BYTES-4)!=0 {return false}
+    let begin=MJF2_FIRST
+    for k in 1u64..=MJF2_GROUPS {
+        let end=std.bytes.load_u32_le(z,64+k*4).to_u64()
+        if end<begin+2 || end>begin+130 || (end-begin-2)%8!=0 || end>MJF2_BYTES-4 {return false}
+        begin=end
+    }
+    begin==MJF2_BYTES-4 && std.hash.crc32c(z)==0x9bcbb6c4
+}
+
+// Minimum + 64 unsigned differences. The last four bytes in MJF2 are
+// zero so even the final flat or 16-bit site has a bounded 32-bit load.
+@inline(always)
+@overflow(wrap)
+priv fn mjf2_group(z:[u8],base:u64,next:u64,index:u64)->i32 {
+    let floor=std.bytes.load_u16_le(z,base).to_i32()
+    if floor>=32768 {floor-=65536}
+    let width=(next-base-2)>>3
+    let bit=index*width
+    let x=std.bytes.load_u32_le(z,base+2+(bit>>3)) >> (bit&7).to_u32()
+    floor+(x&((1u32<<width.to_u32())-1)).to_i32()
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn mjf2_z(z:[u8],x:i32,y:i32)->f64 {
+    let i=(x+32).to_u64()
+    let j=(y+32).to_u64()
+    let key=64+4*((j>>3)*MJF2_COLUMNS+(i>>3))
+    let a=std.bytes.load_u32_le(z,key).to_u64()
+    let b=std.bytes.load_u32_le(z,key+4).to_u64()
+    mjf2_group(z,a,b,8*(j&7)+(i&7)).to_f64()*0.25
+}
+
+// At 49 m per working sample at most 41 × 27 blocks are in view,
+// including the two bilinear taps. Panning wraps through a slot only
+// after the prior owner has left the frame. Zero means no cached relief.
+@inline(always)
+priv fn mjf2_slot(i:i32,j:i32)->u64 {
+    (i%42+42*(j%28)).to_u64()
+}
+
+priv fn mjf2_prepare(mut c:MojaveFine,base:[u8],mask:[u8],sky:MojaveSky,q:MojaveView)->i32 {
+    let power=std.f64.round(256.0*roof_curve((50-q.scale).to_f64()/25.0)).to_i32()
+    if power==0 {return 0}
+    if c.pages.len()!=MJF2_SLOTS {
+        c.pages=Vec.filled(MJF2_SLOTS,0u32)
+        c.codes=Vec.filled(MJF2_SLOTS*4096,0u8)
+    } else if c.stamp!=q.ms {
+        for tag in mut c.pages {tag=0}
+    }
+    c.stamp=q.ms
+    let x=q.east-320000
+    let y=4032000-q.north
+    let left=std.num.max(0,x-640*q.scale-25)/1600
+    let right=std.num.min(383999,x+640*q.scale+25)/1600
+    let top=std.num.max(0,y-416*q.scale-25)/1600
+    let bottom=std.num.min(319999,y+416*q.scale+25)/1600
+    for j in top..=bottom {
+        for i in left..=right {
+            let slot=mjf2_slot(i,j)
+            let tag=(j*240+i+1).to_u32()
+            if c.pages[slot]==tag {continue}
+            let offset=slot*4096
+            for k in offset..offset+4096 {c.codes[k]=0}
+            mjf_light(mut c.codes,base,c.data,mask,sky,i,j,offset,64)
+            c.pages[slot]=tag
+        }
+    }
+    power
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn mjf2_index(x:i32,y:i32)->u64 {
+    mjf2_slot(x>>6,y>>6)*4096+((y&63)*64+(x&63)).to_u64()
+}
+
+@inline
+@overflow(wrap)
+fn mjf2_mix(samples:[u8],x2:i32,y2:i32,coarse:i32,power:i32)->i32 {
+    let u=std.num.clamp(x2-25,0,15359*50)
+    let v=std.num.clamp(y2-25,0,12799*50)
+    let x=u/50
+    let y=v/50
+    let a=mjf2_index(x,y)
+    let b=a+1
+    let d=a+64
+    let e=a+65
+    if (x&63)==63 || (y&63)==63 {
+        let ix=std.num.min(15359,x+1)
+        let iy=std.num.min(12799,y+1)
+        b=mjf2_index(ix,y)
+        d=mjf2_index(x,iy)
+        e=mjf2_index(ix,iy)
+    }
+    mjf2_gain(samples[a],samples[b],samples[d],samples[e],
+        ((u%50)*256+25)/50,((v%50)*256+25)/50,coarse,power)
+}
+
+// Signed additive corrections are estimates of the same slope at two
+// scales. Replace the 50 m result instead of applying a second shadow.
+@inline(always)
+@overflow(wrap)
+fn mjf2_gain(a:u8,b:u8,c:u8,d:u8,fx:i32,fy:i32,coarse:i32,power:i32)->i32 {
+    if a==0 || b==0 || c==0 || d==0 {return coarse}
+    let top=a.to_i32()*(256-fx)+b.to_i32()*fx
+    let bottom=c.to_i32()*(256-fx)+d.to_i32()*fx
+    let fine=(top*(256-fy)+bottom*fy+16384)>>15
+    coarse+(((fine-coarse)*power+128)>>8)
+}
+
+test "MJF2 decodes a flat void and every residual width through the final padded read" {
+    assert !mojave_wide_valid([]) && !mojave_wide_valid(b"MJF2")
+    // The first two blocks in the northwest halo. Three offsets, a
+    // flat void, a second signed minimum, its payload and four zeroes.
+    for width in 0u64..=16 {
+        let end=80+8*width
+        let z=Vec.filled(end+4,0u8)
+        std.bytes.store_u32_le_slice(mut z,0,0x32464a4d)
+        std.bytes.store_u32_le_slice(mut z,64,76)
+        std.bytes.store_u32_le_slice(mut z,68,78)
+        std.bytes.store_u32_le_slice(mut z,72,end.to_u32())
+        z[77]=128
+        z[79]=128
+        let limit=(1u64<<width)-1
+        let expected=[0i32;64]
+        for i in 0u64..64 {
+            let delta=if i==63 {limit} else {(i*3173+i*i)&limit}
+            expected[i]=delta.to_i32()-32768
+            for b in 0u64..width {
+                if delta&(1u64<<b)!=0 {
+                    let bit=i*width+b
+                    let at=80+bit/8
+                    z[at]=z[at]|(1u8<<(bit%8).to_u8())
+                }
+            }
+        }
+        // Valid records in isolation do not qualify as a complete survey.
+        assert !mojave_wide_valid(z)
+        assert mjf2_z(z,-32,-32)== -8192.0 && mjf2_z(z,-25,-25)== -8192.0
+        for i in 0u64..64 {
+            assert mjf2_z(z,(i%8).to_i32()-24,(i/8).to_i32()-32)==expected[i].to_f64()*0.25
+        }
+        if width==16 {assert mjf2_z(z,-17,-25)==8191.75}
+    }
+}
