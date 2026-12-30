@@ -64,9 +64,16 @@ async function frame(ms,east,north,zoom,reports) {
   assert.equal(requests.size,0);
   const roll=[1798514508000,-15021000,-12709000,5000];
   const atSpeed=await frame(...roll);
-  assert.equal(atSpeed,'f0ae3f29a1413de2d27191f1673262a510182d8e807da8d8b37d0d05d9326b6e');
+  assert.equal(atSpeed,'a13767d4f16502acc6218fe7d29eb90946afcc56f6cd3acc29c777fb8b431af9');
   assert.notEqual(await frame(roll[0]+600,...roll.slice(1)),atSpeed);
   assert.equal(await frame(...roll),atSpeed);
+  // Night apron, animated push from the surveyed lead-in, then rewind.
+  const gate = [-14578000,-12378000,15000];
+  assert.equal(await frame(1798514508000,-15300000,-12000000,1600),'2d9d40c086030412edfb30751a6081dd08b028800bd53ea6f29577b29ec8e584');
+  const docked=await frame(1798645151000,...gate);
+  assert.equal(docked,'262bf866d96a0b990fe6386b376348ff607562d9fffba26a1130eaab440949ee');
+  assert.equal(await frame(1798645183000,...gate),'ba320a86e80e57a42fdab8726b43139815e1c7fa491da633cb7215d96fc01df0');
+  assert.equal(await frame(1798645151000,...gate),docked);
   const hall = [1798408836217,0,0,3300];
   const original = await frame(...hall);
   const west = await frame(1798513200000,-17647000,-2258000,1000);
@@ -138,10 +145,10 @@ async function frame(ms,east,north,zoom,reports) {
     assert.equal(await frame(1707012960000,...bowl),race);
     assert.equal(await frame(1707099360000,...bowl,null),'d5701a63b58ded816c523e6bf9e473105b39f152d6194c40b8abb2360aae2741');
     const wide=[1707099657000,-15417000,-12240000,435];
-    assert.equal(await frame(...wide,'archive'),'9738c7107e4f2f1d970a5f82943f0a19c26578746fce63122b4d8ac1f37ee257');
+    assert.equal(await frame(...wide,'archive'),'f87a32b3d875e063aaac72f83f6b8b96729c2aae37b788bf6c12950207d15386');
     const approach=[1707099661000,-16030000,-13060000,6800];
     const wheels=await frame(...approach,'archive');
-    assert.equal(wheels,'24f6d996867976b20860a30f9c41293a917e38e88eabaa24cfae1a50988f53a5');
+    assert.equal(wheels,'7fc8e853c85061f74b23091488384a079f3230d0fc9969b42eb87d3abdce5bdf');
     assert.deepEqual([last.lat,last.lon],[33934134,-118414610]);
     assert.deepEqual(last.weather.slice(10,12),[410,100]);
     assert.notEqual(wheels,await frame(1707099663000,...approach.slice(1)));

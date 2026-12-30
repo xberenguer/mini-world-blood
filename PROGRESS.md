@@ -6,6 +6,21 @@
 
 ## 29 December 2026
 
+### Los Angeles · From the stand to the apron
+
+[Watch the bridge and aircraft separate at 76A](tools/terrain/LAX.md) or
+[inspect the hold lines](tools/terrain/LAXTAXI.md). The public build now draws
+123 surveyed lead-ins, 120 fitted parking positions, 116 bridges, 26 apron
+polygons and 70.1 km of taxi centerlines. The 95 holds come from the survey.
+Lamp placement, aircraft stays and ground service are modeled. Seven rapid
+exits follow mapped taxi lines. A continuous gate-to-runway trip still needs
+crossing rules, connected paths and an available stand for the same aircraft.
+
+The combined release passed 34 focused Blood tests, the LA worker replay,
+Chrome movement, resize and restart, and the full 246-file ASCII gallery check.
+The new pushback clip and the terminal, departure and weather frames were
+captured from the public survey. Refresh the hosted build after merging.
+
 ### LAX lighting and airline colors
 
 The [LAX model](tools/terrain/LAX.md#aircraft-lights-and-color) uses shared

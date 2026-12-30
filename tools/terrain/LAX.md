@@ -1,4 +1,14 @@
-# LAX runway traffic
+# Runways and gates at LAX
+
+[Gate 76A](https://xberenguer.github.io/mini-world-blood/la/#view=1798645151000,-14578000,-12378000,15000) · [Stand layout and occupancy](LAX-STANDS.md) · [Apron lights](LAX-APRON.md) · [Taxiways and holds](LAXTAXI.md)
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798645151000,-14578000,-12378000,15000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../docs/gallery/la-pushback.webp"><img src="../../docs/gallery/la-pushback.gif" alt="An aircraft powers up and backs away from the bridge at gate 76A on the yellow lead-in."></picture></a>
+
+Watch the beacon before pushback. The animation covers 56 seconds of simulated operations. An aircraft can leave the gate or follow a rapid exit, but it cannot yet taxi all the way between them.
+
+[![LAX aircraft stands and apron lighting](../../docs/gallery/la-terminal.webp)](https://xberenguer.github.io/mini-world-blood/la/#view=1798514508000,-15300000,-12000000,1600)
+
+## Runway banks
 
 Watch the west-flow arrival and departure banks over the public LA map. The model uses all four runway axes, regional ground, streets and airport buildings. No additional data file or network access is required.
 
