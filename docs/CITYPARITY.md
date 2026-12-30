@@ -66,6 +66,15 @@ top and bottom rows. Measure settled CPU separately from motion and upload.
 
 ## Terrain and buildings
 
+At a change of resolution, test permanent roofs and walls before a
+detailed tile arrives and again after it settles. Zoom out and back at
+day, twilight and night. A venue closing may turn off a sign or windows.
+Its structure must remain in place while it still covers visible cells.
+Use [The Orleans](ORLEANS.md#keeping-the-hotel-in-the-valley-view) for
+Vegas. In LA and Barcelona check the corresponding city and regional
+views against their own geometry, including the first frame after a
+camera jump. The Orleans itself is specific to the Vegas survey.
+
 Use [map registration](../MAP.md), [the terrain recipe](TERRAIN-BUILD.md), [regional plan](VALLEYPLAN.md), [map editions](VALLEYWORK.md), [site registration](VALLEYSITES.md) and [LA validation](../src/lacity.blood). Retain the original source date, precision, bounds, confidence, checksum and license for each layer. Prefer measurements and fitted classes. Never paste imagery into a modeled surface.
 
 | Survey or behavior | LA decision and acceptance |
