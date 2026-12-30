@@ -128,3 +128,39 @@ fn mjf2_gain(a:u8,b:u8,c:u8,d:u8,fx:i32,fy:i32,coarse:i32,power:i32)->i32 {
     let fine=(top*(256-fy)+bottom*fy+16384)>>15
     coarse+(((fine-coarse)*power+128)>>8)
 }
+
+test "MJF2 decodes a flat void and every residual width through the final padded read" {
+    assert !mojave_wide_valid([]) && !mojave_wide_valid(b"MJF2")
+    // The first two blocks in the northwest halo. Three offsets, a
+    // flat void, a second signed minimum, its payload and four zeroes.
+    for width in 0u64..=16 {
+        let end=80+8*width
+        let z=Vec.filled(end+4,0u8)
+        std.bytes.store_u32_le_slice(mut z,0,0x32464a4d)
+        std.bytes.store_u32_le_slice(mut z,64,76)
+        std.bytes.store_u32_le_slice(mut z,68,78)
+        std.bytes.store_u32_le_slice(mut z,72,end.to_u32())
+        z[77]=128
+        z[79]=128
+        let limit=(1u64<<width)-1
+        let expected=[0i32;64]
+        for i in 0u64..64 {
+            let delta=if i==63 {limit} else {(i*3173+i*i)&limit}
+            expected[i]=delta.to_i32()-32768
+            for b in 0u64..width {
+                if delta&(1u64<<b)!=0 {
+                    let bit=i*width+b
+                    let at=80+bit/8
+                    z[at]=z[at]|(1u8<<(bit%8).to_u8())
+                }
+            }
+        }
+        // Valid records in isolation do not qualify as a complete survey.
+        assert !mojave_wide_valid(z)
+        assert mjf2_z(z,-32,-32)== -8192.0 && mjf2_z(z,-25,-25)== -8192.0
+        for i in 0u64..64 {
+            assert mjf2_z(z,(i%8).to_i32()-24,(i/8).to_i32()-32)==expected[i].to_f64()*0.25
+        }
+        if width==16 {assert mjf2_z(z,-17,-25)==8191.75}
+    }
+}
