@@ -94,3 +94,39 @@ On 2181ab06 all 286 selected checks passed with the new pier, Plaza,
 Cyclery and road masks alongside the two signals. Four held views
 changed with time and matched again on rewind. Eight zoom sweeps from
 0.19 through 48 reproduced every corresponding frame in reverse.
+
+## Optional street graph
+
+A local trip can refer to an older regional road even where the
+first block now shows a pedestrian street. For those trips the
+renderer checks the six original LRS1 bytes, road class, position and
+direction before painting the body or lamps. It hides parallel cars
+on the reviewed sections only. A car returning to the same street
+inland fades back over 6 m after clearing the end by 2.85 m.
+
+The December 30 survey covers 48 regional records.
+
+* In Hermosa Beach these are 20 links on The Strand, its
+  [turn toward the steps](https://www.openstreetmap.org/way/34547387),
+  [Pier Plaza](https://www.openstreetmap.org/way/545584978) and 21
+  [street ends](../../src/lahermosaaccess.blood) tagged pedestrian or closed to motor vehicles.
+* In Manhattan Beach these are three links on The Strand
+  [south](https://www.openstreetmap.org/way/1452721131) and
+  [north](https://www.openstreetmap.org/way/29195528) of the pier and
+  the west ends of [11th](https://www.openstreetmap.org/way/13389724)
+  and [13th](https://www.openstreetmap.org/way/1469589448).
+
+The filter preserves perpendicular crossings. The four Hermosa access
+lanes and the Manhattan pier parking approach stay open. This filter
+changes visibility only. Route choice, trip timing and the admission
+of local data remain unchanged. Recheck the exact records after a
+regional road update.
+
+Three additional South Bay tests include a generated 32 m LST1
+segment through the real car renderer in both directions, by day
+and night at zoom 1, 12 and 48. The car test fails with the filter
+disconnected. The optional trip pack was unavailable for a full replay.
+A separate sweep against the validated public road pack checked
+18,784 samples on the mapped paths and their projections to the
+regional lines, including perpendicular crossings. All matched.
+On 10e6edbf with the filter included, 292 selected release checks passed.

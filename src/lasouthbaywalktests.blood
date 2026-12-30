@@ -1,0 +1,135 @@
+namespace projector
+
+priv fn bay_record(mut d:[u8],key:u64,low:u32,high:u32) {
+    let at=LA_REGIONAL_START+6*key
+    std.bytes.store_u32_le_slice(mut d,at,low)
+    std.bytes.store_u16_le_slice(mut d,at+4,high.to_u16())
+}
+
+test "LA South Bay only pedestrian ends suppress parallel cars on their own pavement edition" {
+    let roads=Vec.filled(LA_REGIONAL_ROAD_BYTES,0u8)
+    let protected=0i32
+    let private=0i32
+    for rec in HERMOSA_STREETS {
+        let key=rec.0
+        let tier=if key==212811 {4u64} else {5}
+        let a=hermosa_local(rec.3,rec.4)
+        let b=hermosa_local(rec.5,rec.6)
+        let h=portgate_unit(a,b)
+        let p=LaVehiclePin{east:(a.x+b.x)/2.0,north:(a.y+b.y)/2.0,de:h.x,dn:h.y}
+        bay_record(mut roads,key,rec.1,rec.2)
+        if rec.9&1!=0 {
+            assert bay_street_alpha(roads,key,tier,p)==1.0
+            private+=1
+            continue
+        }
+        protected+=1
+        assert bay_street_alpha(roads,key,tier,p)==0.0
+        assert bay_street_alpha(roads,key,tier-1,p)==1.0
+        assert bay_street_alpha([],key,tier,p)==1.0
+        p.de= -h.x
+        p.dn= -h.y
+        assert bay_street_alpha(roads,key,tier,p)==0.0
+        p.de=h.y
+        p.dn= -h.x
+        assert bay_street_alpha(roads,key,tier,p)==1.0
+        p.de=h.x
+        p.dn=h.y
+        p.east=b.x+14.0*h.x
+        p.north=b.y+14.0*h.y
+        assert bay_street_alpha(roads,key,tier,p)==1.0
+        p.east=(a.x+b.x)/2.0
+        p.north=(a.y+b.y)/2.0
+        bay_record(mut roads,key,rec.1,rec.2+1)
+        assert bay_street_alpha(roads,key,tier,p)==1.0
+    }
+    assert protected==21 && private==4
+}
+
+test "LA South Bay preserve Manhattan pier access and fade at the joint with the pedestrian end" {
+    let roads=Vec.filled(LA_REGIONAL_ROAD_BYTES,0u8)
+    for (key,low,high) in [(249015u64,0xc122f2d4u32,0x7e6u32),(249064,0xb52532b6,0x8bc),
+            (249088,0xadae7a30,0x94c),(248711,0xf892fb91,0x344),(213315,0x287e846e,0xe3d)] {
+        bay_record(mut roads,key,low,high)
+        let tile=if key==213315 {268u32} else {300}
+        let p=la_highway_pin(roads,key.to_u32()|(tile<<20),0.5)
+        assert bay_street_alpha(roads,key,5,p)==0.0
+        let side=LaVehiclePin{east:p.east+28.0*p.dn,north:p.north-28.0*p.de,de:p.de,dn:p.dn}
+        assert bay_street_alpha(roads,key,5,side)==1.0
+        bay_record(mut roads,key,low+1,high)
+        assert bay_street_alpha(roads,key,5,p)==1.0
+    }
+    // The north end turns towards the steps. Both adjacent records
+    // may cover that bend, but a crosswise heading remains visible.
+    bay_record(mut roads,248794,0xe4563368,0x4be)
+    bay_record(mut roads,248872,0xde163368,0x598)
+    let corner=LaVehiclePin{east: -15544.61,north: -19391.62,de:1.0,dn:0.0}
+    for key in [248794u64,248872] {
+        assert bay_street_alpha(roads,key,5,corner)==0.0
+        let crossing=LaVehiclePin{east:corner.east,north:corner.north,de:0.0,dn:1.0}
+        assert bay_street_alpha(roads,key,5,crossing)==1.0
+    }
+    bay_record(mut roads,249063,0xb522e2cf,0x8bc)
+    let lane=la_highway_pin(roads,249063|(300u32<<20),0.5)
+    assert bay_street_alpha(roads,249063,5,lane)==1.0
+    for (key,low,high) in [(249057u64,0xc4e1c2e6u32,0x894u32),(249119,0xdaa532b6,0x9dc)] {
+        bay_record(mut roads,key,low,high)
+        let k=key.to_u32()|(300u32<<20)
+        let prior=0.0f64
+        for i in 0i32..=1000 {
+            let p=la_highway_pin(roads,k,i.to_f64()/1000.0)
+            let gain=bay_street_alpha(roads,key,5,p)
+            if i<40 {assert gain==0.0}
+            if i>800 {assert gain==1.0}
+            assert gain>=prior && gain-prior<0.11
+            prior=gain
+        }
+    }
+}
+
+// Local, generated LST1 knots and source flags at the actual byte
+// offsets. No checksum is forged and no graph is installed. Use a
+// two-knot path so the renderer must resolve body and lamp visibility.
+priv fn bay_car_fixture(mut map:LaSurvey,p:LaVehiclePin,key:u32,reverse:bool) {
+    let scale=if reverse { -16.0f64} else {16.0}
+    for i in 0u64..2 {
+        let at=LA_TRIP_POINTS+20*i
+        let s=if i==0 { -scale} else {scale}
+        let e=((385288.0+p.east+s*p.de)*10.0+0.5).to_u32()
+        let n=((3768814.0+p.north+s*p.dn)*10.0+0.5).to_u32()
+        std.bytes.store_u32_le_slice(mut map.street.paths,at,e)
+        std.bytes.store_u32_le_slice(mut map.street.paths,at+4,n)
+        std.bytes.store_u32_le_slice(mut map.street.paths,at+8,i.to_u32()*3200)
+        std.bytes.store_u32_le_slice(mut map.street.paths,at+12,key|(5u32<<22))
+    }
+}
+
+test "LA South Bay generated LST1 car and lamps yield the pedestrian plaza but allow a crossing" {
+    let map=la_empty_survey()
+    map.regional=Vec.filled(LA_REGIONAL_ROAD_BYTES,0u8)
+    map.street.paths=Vec.filled(LA_TRIP_ATTR+16,0u8)
+    map.street.opposed=Vec.filled(1,0u8)
+    bay_record(mut map.regional,213338,0x3a7a1472,0xeb5)
+    let g=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(g.len(),0u16)
+    let route=RimRoute{first:0,points:2,count:1,key:500011,rank:5,length:3200}
+    let ride=CityRide{trip:RimPass{stamp:1784405764000,ticket:319,paint:7},n:1}
+    let plaza=la_highway_pin(map.regional,213338|(268u32<<20),0.42)
+    let v=LaView{east:plaza.east,north:plaza.north,zoom:12.0}
+    for reverse in [false,true] {
+        bay_car_fixture(mut map,plaza,213338,reverse)
+        for zoom in [1.0f64,12.0,48.0] {
+            v.zoom=zoom
+            for day in [0i32,256] {
+                assert !la_street_car(mut g,d,map,v,day,0,route,0,1600.0,ride,1.0,[])
+            }
+        }
+    }
+    for k in 0u64..g.len() {assert g[k]==0}
+    let cross=LaVehiclePin{east:plaza.east,north:plaza.north,de:plaza.dn,dn: -plaza.de}
+    bay_car_fixture(mut map,cross,213338,false)
+    assert la_street_car(mut g,d,map,v,0,0,route,0,1600.0,ride,1.0,[])
+    bay_car_fixture(mut map,plaza,213338,false)
+    bay_record(mut map.regional,213338,0x3a7a1472,0xeb4)
+    assert la_street_car(mut g,d,map,v,256,0,route,0,1600.0,ride,1.0,[])
+}
