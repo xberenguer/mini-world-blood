@@ -15,6 +15,22 @@ opening a window or moving the desktop.
 The separate drive follows a single car through Jean, Primm and Cajon Pass,
 then along I-10 and US 101 to City Hall.
 
+## Explore the Mojave offline
+
+**[Download the 10 m terrain ZIP (793 MB)](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-ten-20261230/Mojave-10m.zip)** · [Six matched views](MOJAVE10.md#three-views-away-from-the-highway) · [Release and checksums](https://github.com/xberenguer/mini-world-blood/releases/tag/mojave-ten-20261230)
+
+Extract the ZIP and open `Choose.html` in a desktop browser. Click
+**Open survey files**, enter `Terrain` and select all 246 files at once.
+Choose **Panamint Range** in daylight. In **Layers & info**, switch
+**10 m terrain** off and on to compare the shadows at the same zoom.
+The [measured ground colour](MOJAVECOVER.md) stays at 25 m spacing.
+
+For a smaller download, [Regional.html (71 MB)](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-ten-20261230/Regional.html)
+opens directly with [50 m relief](MOJAVERELIEF.md) and [seven road traces](MOJAVENETWORK.md).
+Try Charleston Peak or Telescope Peak. The [10 m setup](MOJAVE10.md#open-the-regional-viewer)
+uses extra local files. The [native globe](ATLASTERRAIN.md), the Earth
+page and the I-15 drive each load their own layers.
+
 ## Native checks
 
 Build `projector.main` with the normal [project instructions](../../README.md).
@@ -34,9 +50,11 @@ replaces `earth.ppm` after verifying every glyph. In the examples the camera
 stays over Los Angeles from daylight into the night. Try either pole or the
 date line. A ray that misses the planet leaves the camera where it was.
 
-[Explore the Mojave offline](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-slopes-20261230/Regional.html). Open the downloaded file, select Charleston Peak or Telescope Peak and change the hour. The [50 m surface](MOJAVERELIEF.md) covers 122,880 km², including terrain far from the freeway. Compare [seven connected paths](MOJAVENETWORK.md) or select your own stops. The separate drive simulates one car.
-
-New builds with **Layers & info** can also show [50 m ground colour and historical weather](MOJAVEMATERIAL.md#compare-the-same-place-offline). Compare the salt bed at Bristol Dry Lake or two February afternoons in Los Angeles. The viewer includes the base map, 50 m relief and seven routes. The [25 m regional viewer](MOJAVE25.md) covers the entire survey at close range. New source builds also carry [slope and ground colour through wider views](MOJAVEMIDDLE.md). The [desktop globe](ATLASTERRAIN.md) can use the same files between cities.
+The regional viewer can also load [historical weather](MOJAVEMATERIAL.md#compare-the-same-place-offline)
+separately. Compare two February afternoons in Los Angeles or look at
+the salt bed at Bristol Dry Lake. The [25 m terrain](MOJAVE25.md) covers
+the survey at close range and [broader slopes and ground colour](MOJAVEMIDDLE.md)
+remain visible as you zoom out.
 
 With [all three survey files](https://github.com/xberenguer/mini-world-blood/releases/tag/mojave-regional-20261229) in the current directory, use these examples for the surrounding roads, the long route through Kelso and a position 176,124 m from its start.
 

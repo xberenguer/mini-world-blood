@@ -1,11 +1,37 @@
-# Checking the Mojave at 10 metres
+# The Mojave at 10 metres
 
-All 240 independent terrain files now cover the 384 by 320 km rectangle
-between Los Angeles and Las Vegas. The native regional camera uses
-10 m heights for close slope lighting and shadows. Keep
-[only the sections you want](#install-a-smaller-area). An area with no
-installed section uses the [25 m relief](MOJAVE25.md). These files add
-no automatic download.
+**[Download Mojave-10m.zip (793 MB)](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-ten-20261230/Mojave-10m.zip)** · [Release notes, sources and checksums](https://github.com/xberenguer/mini-world-blood/releases/tag/mojave-ten-20261230)
+
+Explore a 384 × 320 km rectangle between Los Angeles and Las Vegas.
+Look for narrow gullies and the shadows they cast on nearby slopes.
+The 10 m measurements describe **elevation**. The finest
+[ground colour](MOJAVECOVER.md) in this download has 25 m spacing.
+
+## Open the regional viewer
+
+1. Extract the entire ZIP. Allow about 1.8 GB for the ZIP and extracted
+   files together. Open `Choose.html` in a desktop browser.
+2. Click **Open survey files** and go inside the extracted `Terrain`
+   folder. Select all 246 files with **Command+A** on Mac or **Ctrl+A**
+   on Linux, then click **Open**. The six `.bin` files supply the base
+   layers and roads. The 240 `.mjz` sections stay compressed on disk.
+3. Set **28 December 2026, 10:00 Pacific**. Under **Close mountain views**
+   pick **Sierra Nevada**, **Panamint Range** or **Palen Pass area**.
+4. In **Layers & info**, toggle **10 m terrain** to compare the same
+   ridge with [25 m relief](MOJAVE25.md). Leave the colour layers on.
+   Drag to explore. Look in daylight with the view narrower than 25 km.
+
+No network or account is needed after download. Reopening the page
+clears the selection. To use less memory, leave out `mojave-material.bin`
+and `mojave-cover.bin` together and choose the remaining four `.bin` files
+with [just the sections you need](#install-a-smaller-area). You can add
+sections later with **Layers & info → Open layer files**. Places without
+a selected section keep their 25 m relief.
+
+The smaller [Regional.html (71 MB)](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-ten-20261230/Regional.html)
+opens on its own with the base survey, 50 m relief and the road network.
+The ZIP includes the finer layers and its own viewer. You only need
+one download.
 
 ## Three views away from the highway
 
@@ -114,7 +140,8 @@ The check leaves these sites unknown and fills no missing heights.
 
 ## Install a smaller area
 
-Keep any subset of the [registered MJZ1 files](../../tools/mojave_10m_sections.txt)
+For native captures, use the extracted `Terrain` folder as your map
+directory or keep any subset of the [registered MJZ1 files](../../tools/mojave_10m_sections.txt)
 beside `mojave.bin`, `mojave-relief.bin` and `mojave-25m.bin`. A section
 holds eight 8 km pages in a rectangle 32 km east-west by 16 km
 north-south. The complete collection occupies 491,388,277 bytes.
@@ -144,9 +171,30 @@ CRC32C. Bad, missing, oversized and unregistered inputs contribute
 nothing. The loader decompresses one file at a time. It keeps up to
 20 pages of signed heights (32,112,640 bytes), plus lighting, the
 current transfer buffer and 11,180,032 decoded bytes. None are read
-at 20 m or coarser. The native regional command is the reference path
-for these files. The browser, interactive Earth and drive need separate
-host integration to supply them.
+at 20 m or coarser. The sections work in the regional viewer
+and the native `--mojave-view` command. The [native Earth camera](ATLASTERRAIN.md)
+can use the 25 m layers. It does not load these 10 m sections. Neither
+the Earth viewer on GitHub Pages nor the I-15 drive reads this download.
+
+## Check the download
+
+Compare the ZIP with the release [SHA256SUMS](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-ten-20261230/SHA256SUMS).
+The extracted folder also contains its own `SHA256SUMS`. From that
+folder, run `shasum -a 256 -c SHA256SUMS` on macOS or
+`sha256sum -c SHA256SUMS` on Linux to check the 250 extracted files
+listed there.
+
+The [offline browser test](../../tests/mojave-archive.cjs) opened all 246
+extracted files in one selection. Switching the 10 m layer off and on,
+resizing, then zooming out and back restored the Panamint frame. Reload
+returned to the file picker. The [regional viewer test](../../tests/mojave-browser.cjs)
+also checked all three mountain views and the night transition.
+
+The [worker test](../../tests/mojave-sections.cjs) checked all 240 section
+hashes and matched 23 printable frames against native Blood. The macOS
+and Linux runs matched all 12 native frame hashes, including the four
+corners, a section boundary, night and a weather replay. The weather
+replay used [separate historical observations](MOJAVEMATERIAL.md#compare-the-same-place-offline).
 
 ## Close terrain lighting cost
 
