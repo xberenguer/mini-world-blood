@@ -15,9 +15,10 @@ cp "$3" "$work/mountain-traffic.bin"
 cp "$root/package.blood" "$work/"
 cp "$root"/src/*.blood "$work/src/"
 sed '/^pub fn main()/,/^}/d' "$root/src/main.blood" > "$work/src/main.blood"
-# Run the existing rig and crossing proofs in the same build as the Jean check.
+# Run the Devore, rig and crossing proofs in the same build as the Jean check.
 sed 's/^pub fn main()/fn opposite_rig_proof()/' "$root/tools/atlas_rig_probe.blood.in" > "$work/src/atlas_rig_probe.blood"
 sed 's/^pub fn main()/fn opposite_crossing_proof()/' "$root/tools/atlas_crossings_probe.blood.in" > "$work/src/atlas_crossings_probe.blood"
+sed 's/^pub fn main()/fn opposite_devore_proof()/' "$root/tools/atlas_devore_probe.blood.in" > "$work/src/atlas_devore_probe.blood"
 cp "$root/tools/atlas_opposite_probe.blood.in" "$work/src/atlas_opposite_probe.blood"
 cd "$work"
 blood --db "$work/database" build projector.main --release -o opposite-check

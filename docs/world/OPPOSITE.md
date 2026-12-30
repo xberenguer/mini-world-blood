@@ -21,9 +21,10 @@ ODbL 1.0, supply lane tags using the
 and [Nevada](https://download.geofabrik.de/north-america/us/nevada.html)
 extracts from December 28 and 26, 2026. Tags can include auxiliary lanes.
 The opposing survey uses 5 m sampling and nominal 3.66 m lane spacing.
-The short northbound gap from 22,125 to 22,995 m retains the base pavement
-and has no attributed lanes or cars. The eastbound uncertainty at 34,410
-to 36,120 m falls inside LA, outside this layer.
+At [Devore](DEVORE.md), the northbound interval from 22,125 to 22,995 m
+uses separate surveyed passenger and truck routes with I15N installed.
+Without that survey it retains only the base pavement. The eastbound
+uncertainty at 34,410 to 36,120 m falls inside LA, outside this layer.
 
 ## Volumes
 
