@@ -14,6 +14,8 @@ Aerial lights fade through the visible sectors of [Rule 21](https://www.law.corn
 
 Ship dimensions, occupancy, loading, tide swing, launch routes, turns and schedules in the fallback are illustrative. Container, tanker, passenger, tug and pilot silhouettes have different equipment. The same sample selects the hulls alongside the quay for cranes. A missing observation switches to the model only when the whole instant lacks usable reports. Partial observations leave gaps instead of drawing duplicate ships.
 
+See [the shared water palette](PORTSEA.md) for depth-band attribution, dates, overlap and rendering checks.
+
 ## Reproduce the coast
 
 Use Python 3.12 with Shapely and pyproj in a local environment. Run from the repository root. A normal check compares the generated source to Git. Add `--write` only to refresh a reviewed survey.
