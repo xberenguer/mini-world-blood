@@ -6,6 +6,22 @@
 
 ## 30 December 2026
 
+### Fremont on the public survey
+
+The [three hotel updates](docs/FREMONT-HOTELS.md#public-survey-at-noon-and-at-night)
+now recognize the public district files. Both editions keep their own
+color checks and share the measured roof and shade geometry. The paired
+day and night test changed the downtown frames at seven fields while
+all four off-site controls and both original neutral views matched.
+
+For the next desktop handoff, update the Linux picker and projector
+together. Check the [24L replay](docs/world/DESKTOP.md#watch-a-takeoff),
+then pick a [mountain view](docs/world/ATLASTERRAIN.md#use-the-survey-offline)
+and return to Vegas. Verify the new Fremont cameras in a fresh browser
+build. Keep the optional LA bridge, LA street demand and Vegas night
+overlap data separate from the base checks. Next, profile the four-way
+terrain joins and continue Barcelona's outer districts and harbor.
+
 ### Three places to inspect the relief
 
 The [desktop menus](docs/CAMERA.md#beyond-las-vegas-on-macos) now open

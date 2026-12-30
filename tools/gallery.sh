@@ -7,6 +7,7 @@ root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 mode=${1:-check}
 ff=${FFMPEG:-ffmpeg}
 regional_only=0
+fremont_only=0
 la_only=0
 la_ground=0
 atlas_only=0
@@ -141,6 +142,10 @@ if [[ $mode == render && $# == 4 && $2 == --la ]]; then
     la_only=1
     set -- render "$3" "$4"
 fi
+if [[ $mode == render && $# == 4 && $2 == --fremont ]]; then
+    fremont_only=1
+    set -- render "$3" "$4"
+fi
 regional_option=--regional
 if [[ $mode == regional ]]; then regional_only=1; mode=site; fi
 if [[ $mode != survey ]]; then
@@ -156,7 +161,7 @@ elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check [--atlas|--mojave|--eclipse|--earth-detail|--barcelona|--devore] | tools/gallery.sh render --atlas-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --barcelona MAPS NEW_DIRECTORY | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-middle BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-ground|--atlas|--vegas-primary|--vegas-primary-compare|--eclipse|--earth-detail|--drive|--devore|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check [--atlas|--mojave|--eclipse|--earth-detail|--barcelona|--devore] | tools/gallery.sh render --fremont MAPS NEW_DIRECTORY | tools/gallery.sh render --atlas-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --barcelona MAPS NEW_DIRECTORY | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-middle BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-ground|--atlas|--vegas-primary|--vegas-primary-compare|--eclipse|--earth-detail|--drive|--devore|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -776,6 +781,10 @@ traffic 1798942500000 1740 1408 0 34 238 100 1 100 10 0
 vegas 1798437724000 0 0 0 1 512 236 1 100 10 0
 winter 1798428600000 -368 -1243 154 76 204 86 1 100 10 0
 SHOTS
+    # The same public Fremont cameras are useful for quick desktop and
+    # site comparisons. Keep all crop coordinates in one manifest.
+    if (( fremont_only )); then : > shots; fi
+    grep '^fremont-public-' "$root/tools/site-shots.txt" >> shots
 fi
 # A final field identifies LA and drive zoom in thousandths or the
 # Mojave sampling pitch in metres. The regular Vegas archive command

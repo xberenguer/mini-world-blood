@@ -49,6 +49,35 @@ A release macOS comparison used two ordinary offscreen `WindowCity` instances, o
 
 The next useful check is a new elevation survey or a changed OSM building part. At that point inspect the roof levels, occlusion and pool layout again before updating the site registration.
 
+## Public survey at noon and at night
+
+Look for the California Hotel on the left, the Golden Gate below it and
+Gold Spike in the upper right. The California west wall changes in
+daylight. The other two keep their roof shapes after sunset. These
+112 × 56 cell crops use the same normal downtown camera.
+
+[Noon on December 28](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-1540,-3212)
+
+![Daylight on the three West Fremont hotel blocks](gallery/fremont-public-day.webp)
+
+[9 pm on December 28](https://xberenguer.github.io/mini-world-blood/#view=1798520412000,-1540,-3212)
+
+![West Fremont after sunset, with the canopy below the hotels](gallery/fremont-public-night.webp)
+
+Run `tools/gallery.sh render --fremont "$SITE" "$NEW_OUTPUT"` with the
+[public district survey](../DEVELOPMENT.md#ascii-gallery). The native
+loader and web bridge share the [site checks](../src/fqsouth.blood).
+The public and neutral editions agree on roof coverage and the local sun
+grid. Their colors differ, so each needs its own day and night checks.
+Only the three sites above are admitted by the public path. A missing
+or mixed survey leaves the original map visible.
+
+For a desktop comparison, run `--zoom-views` at the two timestamps
+above, pan `-1540 -3212`, and fields 128, 129, 232, 255, 256, 320 and
+360. At fields 128 and 129 the control at `1009 795` should be unchanged.
+Keep testing the streetlight registration before binding the Golden
+Gate finish. The optional overlap layer is a separate check.
+
 ## Wider views on December 30, 2026
 
 Choose **Circa - West Fremont** or use pan `-1690 -3272`. The hotel,
