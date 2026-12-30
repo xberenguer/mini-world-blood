@@ -1,0 +1,106 @@
+namespace projector
+
+test "Solar eclipse softens local shadows without changing clock, solar vector or lamp schedules" {
+    let lv=vegas_date(1712600406200)
+    let la=la_date(1712599933200)
+    let tx=la_location_date(1712601752900,32.7767, -96.797)
+    let ring=vegas_date(1697300795300)
+    assert lv.beam_visible>=31800 && lv.beam_visible<=32100
+    assert la.beam_visible>=33400 && la.beam_visible<=33700
+    assert ring.beam_visible>=11700 && ring.beam_visible<=12100
+    assert tx.beam_visible==0 && eclipse_direct(tx)==0.0
+    assert lv.daylight==256 && la.daylight==256 && tx.daylight==256 && ring.daylight==256
+    assert eclipse_direct(lv)>0.85 && eclipse_direct(lv)<0.88
+    assert eclipse_direct(ring)>0.58 && eclipse_direct(ring)<0.62
+    let ordinary=vegas_date(1786556922300)
+    assert ordinary.beam_visible==65536 && eclipse_direct(ordinary)==1.0
+    for ms in [1782044640000i64,1782070920000,1782025200000,1712600406200] {
+        let a=vegas_date(ms)
+        let ray=earth_ray(earth_lens(EarthView{ms:ms,lat:36.1142,lon: -115.1728}),640.0,416.0)
+        assert std.f64.abs(a.sun_up.to_f64()-ray.sun.up*1000000.0)<1.1
+        assert std.f64.abs(a.cast_east.to_f64()+ray.sun.east*1000000.0)<1.1
+        assert std.f64.abs(a.cast_north.to_f64()+ray.sun.north*1000000.0)<1.1
+        if ms!=1712600406200 {
+            assert a.beam_visible==65536
+            assert eclipse_direct(a)==roof_curve(a.sun_up.to_f64()/260000.0)
+        }
+    }
+}
+
+test "Solar eclipse held Strip glyphs keep sparse foreground repairs and rewind cleanly" {
+    let clean=0x87f88951u32
+    let pixels=Vec.filled(2560*1664,clean)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let damage=0u64
+    let page=EclipseDisplay{}
+    let q=planet_vegas(0,0,128)
+    q.ms=1712600406200
+    let event=eclipse_for_view(q)
+    assert event.active
+    mark_foreground(mut keys,511,237)
+    eclipse_present(mut page,mut pixels,mut keys,mut damage,q,event)
+    assert page.prior.len()==pixels.len() && damage==(1u64<<56)-1
+    assert keys[damage_cells()+237]==1u64<<63
+    for t in 0u64..224 {
+        assert damaged(keys,t)
+        assert page.gain[t]>=183 && page.gain[t]<=185
+    }
+    for i in patch_rows()..patch_cells() {assert keys[i]==0xffffffffffffffff}
+    let last=pixels.len()-1
+    let high=pixels[last]
+    assert high==eclipse_ink(clean,page.gain[223]) && pixels[0]==eclipse_ink(clean,page.gain[0])
+    eclipse_restore(mut page,mut pixels)
+    assert pixels[0]==clean && pixels[last]==clean
+    clear_damage(mut keys)
+    damage=0
+    eclipse_present(mut page,mut pixels,mut keys,mut damage,q,event)
+    assert damage==0 && pixels[last]==high
+    eclipse_restore(mut page,mut pixels)
+    pixels[last]=0x67332211
+    mark_foreground(mut keys,511,237)
+    eclipse_present(mut page,mut pixels,mut keys,mut damage,q,event)
+    assert pixels[last]==eclipse_ink(0x67332211,page.gain[223])
+    assert !damaged(keys,0) && damaged(keys,223)
+    eclipse_restore(mut page,mut pixels)
+    clear_damage(mut keys)
+    eclipse_present(mut page,mut pixels,mut keys,mut damage,q,SolarEclipse{})
+    assert pixels[last]==0x67332211 && pixels[0]==clean && page.prior.len()==0
+    assert damage==(1u64<<56)-1 && damaged(keys,0) && damaged(keys,223)
+    damage=0
+    eclipse_present(mut page,mut pixels,mut keys,mut damage,q,SolarEclipse{})
+    assert damage==0 && page.prior.len()==0 && pixels[0]==clean
+}
+
+test "Solar eclipse vector ink rounds all gains exactly and preserves alpha and adjacent glyphs" {
+    let src=[0u32;162]
+    let dst=[0xc31f0000u32;162]
+    for i in 1u64..=160 {
+        src[i]=0x73000000|((i.to_u32()*0x1f3bc)&0xffffff)
+    }
+    for k in 16u32..=256 {
+        eclipse_stripe(mut dst,src,1,k)
+        for i in 1u64..=160 {assert dst[i]==eclipse_ink(src[i],k)}
+        assert dst[0]==0xc31f0000 && dst[161]==0xc31f0000
+    }
+}
+
+test "Solar eclipse LA city view replays the same ASCII without altering the cached base" {
+    let frame=la_new_scene()
+    let ms=1712599933200i64
+    let raw=0xffe8aa88u32
+    for i in 0u64..frame.base.len() {frame.base[i]=raw}
+    let shaded=0u32
+    for t in [ms,ms,1786556922300,ms] {
+        copy_pixels(mut frame.surface,0,frame.base,0,frame.base.len())
+        assert eclipse_town_project(mut frame,LaView{},t)
+        let mid=416u64*1280+640
+        assert frame.base[mid]==raw
+        if t==ms {
+            assert frame.surface[mid]==eclipse_ink(raw,188)
+            if shaded==0 {shaded=frame.pixels[0]}
+            assert frame.pixels[0]==shaded
+        } else {
+            assert frame.surface[mid]==raw && frame.pixels[0]!=shaded
+        }
+    }
+}

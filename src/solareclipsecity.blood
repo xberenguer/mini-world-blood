@@ -1,0 +1,142 @@
+namespace projector
+
+// A shadow removes direct light while the sky still illuminates it.
+// With a nominal 15% diffuse share, its relative contrast falls to
+// zero at totality. The camera handles the overall exposure separately.
+@inline
+fn eclipse_beam(t:VegasTime,strength:f64)->f64 {
+    if t.beam_visible>=65536 {return strength}
+    let visible=t.beam_visible.to_f64()/65536.0
+    strength*visible/(0.15+0.85*visible)
+}
+
+@inline
+fn eclipse_direct(t:VegasTime)->f64 {
+    eclipse_beam(t,roof_curve(t.sun_up.to_f64()/260000.0))
+}
+
+// The Strip renderer retains clean glyphs across sparse redraws and
+// adds transient foreground marks directly to those glyphs. Preserve
+// that raster while showing the eclipse, only for a locally visible
+// event. Swap it back before each draw, even on a seek out of coverage.
+struct EclipseDisplay {
+    prior:Vec<u32>=Vec.filled(0,0u32),gain:[u32;224]=[256u32;224]
+}
+
+fn eclipse_restore(mut page:EclipseDisplay,mut pixels:Vec<u32>) {
+    if page.prior.len()==0 {return}
+    let old=move pixels
+    pixels=move page.prior
+    page.prior=move old
+}
+
+// Publish a change in exposure without erasing the foreground flags
+// needed to restore the next frame. Cover exactly 32 by 17 glyphs.
+priv fn eclipse_notice(mut keys:[u64],mut damage:u64,tile:u64) {
+    damage=damage|(1u64<<((tile/32)*8+(tile%16)/2))
+    if keys.len()!=patch_cells() && keys.len()!=damage_cells() {return}
+    let at=512*238+tile/64
+    keys[at]=keys[at]|(1u64<<(tile%64))
+    if keys.len()==patch_cells() {
+        let start=patch_rows()+(tile/16)*17
+        let mask=15u64<<(tile%16*4)
+        for j in start..start+17 {keys[j]=keys[j]|mask}
+    }
+}
+
+// Each damaged row is exactly 160 display pixels. Scale four glyph
+// pixels at a time with the same round-to-nearest rule as eclipse_ink.
+// At maximum gain 0xff00ff*256+0x800080 fits an unsigned word.
+@inline(always)
+@overflow(wrap)
+priv fn eclipse_stripe(mut dst:[u32],src:[u32],at:u64,gain:u32) {
+    let k=std.simd.u32x4.splat(gain)
+    let shift=std.simd.u32x4.splat(8)
+    let rb=std.simd.u32x4.splat(0xff00ff)
+    let g=std.simd.u32x4.splat(0xff00)
+    let alpha=std.simd.u32x4.splat(0xff000000)
+    for j in 0u64..40 {
+        let i=at+j*4
+        let x=std.simd.u32x4.load_slice(src,i)
+        let a=(((x&rb)*k+std.simd.u32x4.splat(0x800080))>>shift)&rb
+        let b=(((x&g)*k+std.simd.u32x4.splat(0x8000))>>shift)&g
+        std.simd.u32x4.store_slice((x&alpha)|a|b,mut dst,i)
+    }
+}
+
+fn eclipse_present(mut page:EclipseDisplay,mut pixels:Vec<u32>,mut keys:[u64],mut damage:u64,
+        q:EarthView,event:SolarEclipse) {
+    let before=page.prior.len()!=0
+    let gain=[256u32;224]
+    let covered=false
+    if event.active && pixels.len()==2560*1664 {
+        let p=eclipse_field(q,event,true)
+        for i in 0u64..224 {
+            let k=eclipse_ray(p,(i%16*80+40).to_i32(),((tile_y(i)+59)/2).to_i32())
+            if k>=0 && k<256 {
+                gain[i]=k.to_u32()
+                covered=true
+            }
+        }
+    }
+    if !covered {
+        if before {
+            for i in 0u64..224 {
+                if page.gain[i]!=256 {eclipse_notice(mut keys,mut damage,i)}
+            }
+            page.prior=Vec.filled(0,0u32)
+            page.gain=gain
+        }
+        return
+    }
+    if !before {page.prior=Vec.filled(pixels.len(),0u32)}
+    // Fully changed views stream through both buffers in row order.
+    // A held camera visits only the dirty 160-pixel spans in each row.
+    let patches=keys.len()==patch_cells() || keys.len()==damage_cells()
+    for row in 0u64..14 {
+        let dirty=0u64
+        for col in 0u64..16 {
+            let i=row*16+col
+            if gain[i]!=page.gain[i] {eclipse_notice(mut keys,mut damage,i)}
+            else if before && patches && !damaged(keys,i) {continue}
+            dirty=dirty|(1u64<<col)
+        }
+        if dirty==0 {continue}
+        let start=tile_y(row*16)*2560
+        for y in 0u64..tile_height(row*16) {
+            let bits=dirty
+            while bits!=0 {
+                let x=std.u64.trailing_zeros(bits)
+                bits=bits&(bits-1)
+                eclipse_stripe(mut page.prior,pixels,start+y*2560+x*160,gain[row*16+x])
+            }
+        }
+    }
+    page.gain=gain
+    eclipse_restore(mut page,mut pixels)
+}
+
+// Only standalone city presentation owns exposure here. The atlas
+// combines unexposed city and terrain before projecting a single shadow.
+fn eclipse_window(mut city:WindowCity,present:bool) {
+    let q=EarthView{}
+    let event=SolarEclipse{}
+    if present && eclipse_index(city.now)<ECLIPSE_ELEMENTS.len() {
+        q=planet_vegas(city.pan.x,city.pan.y,city.lens.width)
+        q.ms=city.now
+        event=eclipse_for_view(q)
+    }
+    if event.active || city.eclipse.prior.len()!=0 {
+        eclipse_present(mut city.eclipse,mut city.pixels,mut city.keys,mut city.damage,q,event)
+    }
+}
+
+fn eclipse_town_project(mut frame:LaScene,v:LaView,ms:i64)->bool {
+    if eclipse_index(ms)<ECLIPSE_ELEMENTS.len() {
+        let q=planet_town(v)
+        q.ms=ms
+        let event=eclipse_for_view(q)
+        if event.active {eclipse_surface(mut frame.surface,q,event,true)}
+    }
+    convert(mut frame.pixels,frame.surface,mut frame.keys)>=0
+}

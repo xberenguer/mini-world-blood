@@ -86,7 +86,7 @@ prediction is fixed to that edition for repeatable offline playback.
 
 [Blood](../../src/solareclipse.blood) evaluates the
 [Besselian elements](https://eclipse.gsfc.nasa.gov/SEcat5/beselm.html)
-once per instant. It treats the UTC replay clock as UT, adds ΔT for
+at the supplied instant. It treats the UTC replay clock as UT, adds ΔT for
 the dynamical polynomials, and subtracts the corresponding sidereal
 rotation from the Greenwich hour angle. It projects the observer's
 WGS 84 sea-level position into the [local shadow geometry](https://wwwceti.obspm.fr/public/ressources_lu/pages_eclipses-soleil/circonstances-locales_impression.html).
@@ -121,3 +121,38 @@ At 24 sample views, a separate comparison against every full-resolution
 ray on a white surface found a maximum channel difference of two levels
 out of 255. The test includes both lenses over Dallas, LA, Las Vegas,
 Reykjavík, the night hemisphere and an ordinary day in Honolulu.
+
+## Street and city views
+
+LA and Las Vegas keep the normal solar vector, civil time and lighting
+schedule. Their building shadows soften according to the remaining
+direct light. With visible solar fraction `v`, the shadow contrast
+multiplier is `v / (0.15 + 0.85 v)`. The assumed 15% diffuse share is
+an artistic estimate. The usual cloud response still applies. The
+eclipse changes brightness without advancing the clock to evening.
+
+The standalone LA camera applies the same field as the geographic
+camera to a fresh copy of the ground. The standalone Vegas renderer
+retains a clean ASCII frame for sparse updates. During a local eclipse
+it keeps one additional 16.25 MiB display buffer and shades only
+changed tiles. Each tile covers 32 by 17 whole characters. Restoring
+the clean frame before every draw prevents an unmoving scene from
+getting darker over time. The geographic camera receives the original
+city colours and applies the eclipse once after combining its layers.
+
+The [city tests](../../src/solareclipsecitytests.blood) exercise a
+held clock, a foreground change in the last glyph, a rewind and an
+unaffected daylight view. Comparing the Vegas tile gains against
+individual rays at five zoom widths from 32 to 3309 showed at most
+one channel level of difference on white at the local maxima in
+October 2023 and April 2024. At Reykjavík totality in August 2026,
+both US cities retained their full normal daylight.
+
+For a direct visual comparison, use the same camera on consecutive
+days. Each pair below places the eclipse on the second day.
+
+| View | Latitude | Longitude | Height in metres | Earlier UTC ms | Eclipse UTC ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Dallas | 32.7767 | −96.797 | 1200000 | 1712515352900 | 1712601752900 |
+| Las Vegas Strip | 36.1142 | −115.1728 | 3007 | 1697214395300 | 1697300795300 |
+| LA City Hall | 34.053762 | −118.242921 | 3007 | 1712513533200 | 1712599933200 |
