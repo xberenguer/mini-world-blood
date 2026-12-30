@@ -24,6 +24,12 @@ PIERS = {22728853, 38340876, 49605145, 49605324, 49649926, 49651537, 9363404}
 STEP = 4096
 SCALE = 8
 
+# Outer Cabrillo. Northing in decimetres from -38200 m at 15 m steps
+# east from -4335 m. The October 2023 B23 ground profile is evaluated
+# at 1.386 m NAVD88 (NOAA 9410660, mean high water).
+CABRILLO = (-112, -49, 9, 69, 117, 154, 184, 209, 230, 247, 262, 276, 282,
+            289, 292, 291, 286, 279, 271, 254, 234, 216, 190, 160, 134)
+
 
 def offset(lon, lat):
     x, y = PROJECTION.transform(lon, lat)
@@ -115,10 +121,27 @@ def features(rows):
     main, *islands = sorted(coast.geoms, key=lambda p: -p.length)
     assert not main.is_ring and all(g.is_ring for g in islands)
     assert main.coords[0][0] < -65000 and main.coords[-1][0] > -4000
-    # Finish the water ring outside the coverage. The harbor survey takes
-    # over at longitude -118.300. Keep the islands as holes in the water.
-    edge = [offset(-118.300, 34.1 - i/100) for i in range(51)]
-    clip = Polygon([(-76000, 7000), *edge, (-76000, -51000)])
+    # Adjust the exposed beach profile only. Keep the inner harbor
+    # coastline and all navigational polygons in port_traffic unchanged.
+    vertices = list(main.coords)
+    first = next(i for i, (x,y) in enumerate(vertices) if -4364 < x < -4350 and y < -38150)
+    end = next(i for i, (x,y) in enumerate(vertices) if -3975 < x < -3900 and y < -38165)
+    assert first < end and 8 < end-first < 30
+    outer = [(-4335+15*i, -38200+n/10) for i,n in enumerate(CABRILLO)]
+    main = LineString(vertices[:first] + outer + vertices[end:])
+    assert main.is_simple
+    coast = sh.MultiLineString([main, *islands])
+
+    # Keep both water passes under the entire 1.3 km San Pedro blend.
+    # Return along the spine of the outer beach, avoiding the sheltered
+    # basin. The southern boundary tapers only in open water.
+    edge = [offset(-118.300, 34.1 - i/100) for i in range(39)]
+    edge += [(-5750,-37750), (-4380,-37750), (-4380,-38080),
+             (-4210,-38080), (-4110,-38108), (-3976,-38147),
+             (-3875,-38193), (-3675,-38313), (-3600,-38365),
+             (-3600,-47500), (-3600,-51000)]
+    clip = Polygon([(-76000, 7000), *edge, (-76000,-51000)])
+    assert clip.is_valid
     sea = Polygon([*main.coords, (2000, -51000), (-76000, -51000), (-76000, 5000)])
     sea = sh.make_valid(sea).difference(unary_union([Polygon(i) for i in islands]))
     marina = next(geometry(r) for r in rows if r["id"] == 27624580)
@@ -193,6 +216,9 @@ def features(rows):
         group = unary_union(parts[kind])
         if kind == 2:
             group = group.difference(sea)
+        if kind == 4:
+            # Submerged reef polygons cannot cover dry cliff faces.
+            group = group.intersection(sea)
         if kind > 1:
             group = group.simplify({2: 0.6, 3: 0.58, 4: 0.5, 5: 0.35, 6: 0.28, 7: 0.1, 8: 0.1}[kind])
         for p in sorted(polygons(group), key=lambda q: q.bounds):

@@ -1,16 +1,18 @@
 namespace projector
 
 // Timing and traffic are modeled when an observed minute is unavailable.
-// Stations lie in the NOAA Los Angeles and Long Beach fairways up to the
-// final maneuver alongside the quay. All coordinates are LA survey metres.
+// Negative times extend the approach over the offshore activity bands.
+// From time zero follow the surveyed fairways into the turning basins.
 // See tools/terrain/PORTTRAFFIC.md for clearance and sampling checks.
-const PORT_LA:[(f64,f64,f64);12]=[
+const PORT_LA:[(f64,f64,f64);13]=[
+    ( -900.0,520.0, -48700.0),
     (0.0,1228.0, -43950.0),(390.0,505.0, -42000.0),(1000.0, -610.0, -39021.0),
     (1190.0, -922.0, -38210.0),(1390.0, -1510.0, -37790.0),(1520.0, -1965.0, -37532.0),
     (1660.0, -2280.0, -37339.0),(1820.0, -2400.0, -37100.0),(2000.0, -2328.0, -36820.0),
     (2220.0, -2164.0, -36573.0),(2430.0, -2071.0, -36375.0),(2580.0, -2024.0, -36244.0)]
 
-const PORT_LB:[(f64,f64,f64);16]=[
+const PORT_LB:[(f64,f64,f64);17]=[
+    ( -1170.0,5900.0, -48700.0),
     (0.0,5499.0, -42816.0),(545.0,5310.0, -40180.0),(1170.0,5088.0, -37210.0),
     (1300.0,5039.0, -36710.0),(1430.0,4760.0, -36412.0),(1670.0,3950.0, -35975.0),
     (1840.0,3400.0, -35640.0),(2060.0,2750.0, -35180.0),(2250.0,2420.0, -34796.0),
@@ -20,8 +22,15 @@ const PORT_LB:[(f64,f64,f64);16]=[
 
 @inline
 priv fn port_velocity(path:[(f64,f64,f64)],i:u64,quay:PortBerth)->MapPin {
-    if i==path.len()-1 {return MapPin{x:quay.de*0.3,y:quay.dn*0.3}}
-    let p=path[if i==0 {0u64} else {i-1}]
+    if i==path.len()-1 {
+        if quay.length>0.0 {return MapPin{x:quay.de*0.3,y:quay.dn*0.3}}
+        // Offshore route. Keep the endpoint tangent at cruising speed.
+        let p=path[i-1]
+        let q=path[i]
+        return MapPin{x:(q.1-p.1)/(q.0-p.0),y:(q.2-p.2)/(q.0-p.0)}
+    }
+    // Preserve the original channel tangent at the offshore join.
+    let p=path[if i==0 || (i==1 && path[0].0<0.0) {i} else {i-1}]
     let q=path[i+1]
     MapPin{x:(q.1-p.1)/(q.0-p.0),y:(q.2-p.2)/(q.0-p.0)}
 }
@@ -104,7 +113,7 @@ priv fn port_call(path:[(f64,f64,f64)],quay:PortBerth,pivot:f64,t:f64,depart:f64
     ship.body.dn=dy*std.f64.cos(spin)-dx*std.f64.sin(spin)
     // Suppress the bow wake when being pulled astern from the berth.
     ship.speed=if leaving && spin==0.0 {0.0} else {ship.speed*rate}
-    ship.alpha=la_101_taper(clock/100.0)
+    ship.alpha=port_edge(ship.body.e,ship.body.n)*la_101_taper((clock-path[0].0)/65.0)
     ship
 }
 
@@ -127,13 +136,7 @@ priv fn port_pilot_point(path:[(f64,f64,f64)],long_beach:bool,t:f64)->MapPin {
     let sin=std.f64.sin(phase)
     let at=station+425.0*sin
     let body=port_path(path,at,PortBerth{}).body
-    if at<0.0 {
-        // Continue the straight offshore approach of the LB fairway.
-        let v=port_velocity(path,0,PortBerth{})
-        body.e+=v.x*at
-        body.n+=v.y*at
-    }
-    let alongside=if long_beach {30.0f64} else {28.0}
+    let alongside=if long_beach {30.0f64} else {27.5}
     let across=(alongside+215.0*sin*sin*sin*sin)*std.f64.cos(phase)
     MapPin{x:body.e+across*body.dn,y:body.n-across*body.de}
 }
@@ -145,7 +148,8 @@ priv fn port_pilot(path:[(f64,f64,f64)],long_beach:bool,t:f64)->PortShip {
     let dx=b.x-a.x
     let dy=b.y-a.y
     let speed=std.f64.sqrt(dx*dx+dy*dy)
-    let h=PortBerth{e:p.x,n:p.y,de:dx/speed,dn:dy/speed,length:19.3,width:6.0}
+    let h=PortBerth{e:p.x,n:p.y,de:dx/speed,dn:dy/speed,length:if long_beach {21.0} else {17.0},
+        width:if long_beach {6.0} else {5.0}}
     PortShip{body:h,kind:5,speed:speed,paint:if long_beach {1} else {0}}
 }
 
@@ -161,7 +165,7 @@ priv fn port_assist(ship:PortShip,long_beach:bool,t:f64)->PortShip {
     let gain=la_101_taper(std.f64.max(inbound,outbound)/150.0)
     let side=if long_beach { -35.0f64} else {39.0}
     let q=ship.body
-    let h=PortBerth{e:q.e+q.dn*side,n:q.n-q.de*side,de:q.de,dn:q.dn,length:29.0,width:11.0}
+    let h=PortBerth{e:q.e+q.dn*side,n:q.n-q.de*side,de:q.de,dn:q.dn,length:if long_beach {32.0} else {30.0},width:if long_beach {12.0} else {11.0}}
     PortShip{body:h,kind:4,speed:ship.speed,paint:if long_beach {1} else {0},alpha:gain}
 }
 
@@ -170,8 +174,10 @@ priv fn port_model(mut ships:[PortShip],ms:i64)->u64 {
     let slots=port_slots()
     let la_ms=(ms%72000000+72000000-1798513308000i64%72000000)%72000000
     let lb_ms=(ms%64800000+64800000-1798513208000i64%64800000)%64800000
-    let la=la_ms.to_f64()*0.001
-    let lb=lb_ms.to_f64()*0.001
+    // Lift the last part of each cycle into the offshore approach.
+    // Keep the historical boarding, gate, berth and departure times.
+    let la=if la_ms>=71100000 {(la_ms-72000000).to_f64()*0.001} else {la_ms.to_f64()*0.001}
+    let lb=if lb_ms>=63630000 {(lb_ms-64800000).to_f64()*0.001} else {lb_ms.to_f64()*0.001}
     let assists=[PortShip{};2]
     let count=0u64
     for i in 0u64..slots.len() {
@@ -226,6 +232,14 @@ priv fn port_model(mut ships:[PortShip],ms:i64)->u64 {
     for p in assists {
         if p.alpha>0.0 {
             ships[count]=p
+            count+=1
+        }
+    }
+    let day=la_date(ms)
+    for lb in [false,true] {
+        let boat=port_ferry(ms,day,lb)
+        if boat.alpha>0.0 && count<ships.len() {
+            ships[count]=boat
             count+=1
         }
     }

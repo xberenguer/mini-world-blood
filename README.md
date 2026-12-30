@@ -78,7 +78,7 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 
 ### At the port
 
-[Follow a pilot boat, unload a ship at Berth 404 and visit Long Beach by night](docs/la/HARBOR.md).
+[Follow the Catalina ferry, a pilot boat and a working container berth](docs/la/HARBOR.md). [Watch sailboats pass at Marina del Rey](docs/la/MARINADELREY.md).
 The public replay simulates traffic. Click to open the same camera and press **Play**.
 
 <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798569694500,-47000,-40520000,1720"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/la-pilot.webp"><img src="docs/gallery/la-pilot.gif" alt="A pilot boat runs beside the starboard side of a loaded container ship leaving Los Angeles."></picture></a>

@@ -1,0 +1,105 @@
+namespace projector
+
+// LA County's 12 December 2026 18:00 to 20:00 Pacific parade only.
+// Taper regular traffic to zero before the first illuminated participant.
+const MARINA_START:i64=1797127200000
+const MARINA_END:i64=1797134400000
+
+priv fn marina_schedule(ms:i64,clock:VegasTime,group:i32,id:i32)->i32 {
+    if group==2 {
+        if ms<=MARINA_START || ms>=MARINA_END {return 0}
+        return lamp_fade(std.num.min(ms-MARINA_START,MARINA_END-ms).to_i32(),45000)
+    }
+    let away=std.num.max(MARINA_START-ms,ms-MARINA_END)
+    if away<=600000 {return 0}
+    let regular=if away<900000 {lamp_fade((away-600000).to_i32(),300000)} else {256}
+    // Early motorized fishing trips, afternoon sailing and light returns.
+    // The combined fleet rises on summer weekends. Sparse night activity
+    // continues without turning the whole marina into an illuminated field.
+    if group==0 && id%9==0 {return regular}
+    let weekend=clock.weekday==0 || clock.weekday==6
+    if id%3==2 && !weekend {return 0}
+    if id%5==4 && (clock.month<5 || clock.month>9) {return 0}
+    let minute=clock.hour*3600000+(ms%3600000).to_i32()
+    let start=if group==1 {610+id%6*29} else {clock.dawn-95+id%7*58}
+    let stop=if group==1 {clock.sunset+6-id%4*19} else {clock.sunset+214-id%6*56}
+    let age=std.num.min(minute-start*60000,stop*60000-minute)
+    regular*lamp_fade(age,840000)/256
+}
+
+priv fn marina_sample(track:[(u32,u32)],s:f64)->MapPin {
+    let lo=0u64
+    let hi=track.len()-1
+    let lap=track[hi].1.to_f64()
+    let k=if s<0.0 {s+lap} else if s>=lap {s-lap} else {s}
+    while hi-lo>1 {
+        let mid=(lo+hi)/2
+        if track[mid].1.to_f64()<=k {lo=mid} else {hi=mid}
+    }
+    let (a,start)=track[lo]
+    let (b,end)=track[hi]
+    let fraction=(k-start.to_f64())/(end-start).to_f64()
+    let x=(a>>16).to_f64()
+    let y=(a&65535).to_f64()
+    MapPin{x: -22000.0+(x+((b>>16).to_f64()-x)*fraction)*0.1,
+        y: -11700.0+(y+((b&65535).to_f64()-y)*fraction)*0.1}
+}
+
+priv fn marina_course(track:[(u32,u32)],s:f64)->MapPin {
+    // An 11 m chord keeps heading continuous around the channel bends
+    // and across both ends of a closed course.
+    let a=marina_sample(track,s-55.0)
+    let b=marina_sample(track,s+55.0)
+    let de=b.x-a.x
+    let dn=b.y-a.y
+    let span=std.f64.sqrt(de*de+dn*dn)
+    MapPin{x:de/span,y:dn/span}
+}
+
+priv fn marina_progress(ms:i64,period:i64,id:i32,count:i32,seed:i32)->f64 {
+    let age=(ms%period).to_f64()/period.to_f64()
+    let start=(id.to_f64()+0.000001*seed.to_f64()*0.39)/count.to_f64()
+    let turn=age+start
+    if turn>=1.0 {turn-1.0} else {turn}
+}
+
+priv fn marina_fleet(mut g:[u32],d:[u16],v:LaView,ms:i64,ink:MarinaInk,clock:VegasTime,
+        group:i32,track:[(u32,u32)],period:i64,count:i32) {
+    let lap=track[track.len()-1].1.to_f64()
+    for id in 0i32..count {
+        let window=marina_schedule(ms,clock,group,id)
+        if window<=0 {continue}
+        let seed=auto_seed(883+group.to_i64(),id+210)
+        let pos=lap*marina_progress(ms,period,id,count,seed)
+        let p=marina_sample(track,pos)
+        let pin=la_xy(v,p.x,p.y,0.0)
+        if !grand_in(pin,9.0*v.zoom+3.0) {continue}
+        let q=marina_course(track,pos)
+        let sail=group==1
+        let parade=group==2
+        let rig=sail || (parade && id%3!=1)
+        let length=(if rig {8.8f64} else {7.3})+(seed%68).to_f64()/10.0
+        let mast=if rig {length*(1.18+(seed%33).to_f64()*0.01)} else {0.0}
+        let boat=marina_boat(pin,q.x,q.y,length,length*(if rig {0.29} else {0.345}),
+            mast,seed%15,seed,v.zoom)
+        boat.sail=sail
+        boat.parade=parade
+        let damp=if parade {256i32} else {256-(ink.fall*96.0).to_i32()}
+        let amount=ink.gain*window*damp/65536
+        marina_wake(mut g,d,v,boat,ink,amount)
+        marina_draw(mut g,d,v,boat,ink,amount)
+        marina_lights(mut g,d,v,boat,ink,ms,amount)
+    }
+}
+
+priv fn marina_channel(mut g:[u32],d:[u16],v:LaView,ms:i64,ink:MarinaInk) {
+    let clock=la_location_date(ms,33.975, -118.447)
+    // Speeds follow measured course length and elapsed UTC milliseconds.
+    // About 3.96 knots under power, 3.11 sailing and 4.00 in the parade.
+    if ms>MARINA_START && ms<MARINA_END {
+        marina_fleet(mut g,d,v,ms,ink,clock,2,MARINA_HOLIDAY,2092500,36)
+    } else {
+        marina_fleet(mut g,d,v,ms,ink,clock,0,MARINA_MOTOR,5760000,26)
+        marina_fleet(mut g,d,v,ms,ink,clock,1,MARINA_SAIL,6000000,23)
+    }
+}

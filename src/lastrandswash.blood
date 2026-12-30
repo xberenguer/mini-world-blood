@@ -1,0 +1,70 @@
+namespace projector
+
+// Match the nearest Playa del Rey transects in the same local frame
+// used by playa_profile. The casing of Project 513 stands above surf.
+priv fn strand_playa(e:f64,n:f64)->PlayaSlice {
+    let u=0.87461971*(e+19850.0)+0.48480962*(n+9910.0)
+    let south=0.48480962*(e+19850.0)-0.87461971*(n+9910.0)
+    if south<87.0 || south>960.0 || u< -90.0 || u>155.0 {return PlayaSlice{dist:0.0,mid:0.0,run:0.0}}
+    if south<92.0 || (std.f64.abs(south-741.0)<5.5 && u> -10.0) {
+        return PlayaSlice{dist: -1.0,mid:0.0,run:0.0}
+    }
+    let lo=0u64
+    let hi=PLAYA_SECTIONS.len()-1
+    while hi>lo+1 {
+        let i=(lo+hi)>>1
+        if playa_slice(i).dist<=south {lo=i} else {hi=i}
+    }
+    let a=playa_slice(lo)
+    let b=playa_slice(hi)
+    let f=(south-a.dist)/(b.dist-a.dist)
+    PlayaSlice{dist:south,mid:a.mid+f*(b.mid-a.mid)-u,run:a.run+f*(b.run-a.run)}
+}
+
+// Retain the original eight-byte packet. Two bits select a rocky (2),
+// sandy (3) or local-profile (1) shore. The spare five bits encode either
+// a slope or a bend in the front. Evaluate roughness only on camera changes.
+priv fn strand_surf_key(k:u64,part:u8,face:u64,r:f64,e:f64,n:f64,local:bool)->u64 {
+    let edge=if face>=2 {face} else {0u64}
+    let distance=if part==2 { -r} else {r}
+    let extra=0u64
+    if local && e> -20200.0 && e< -18800.0 && n> -11000.0 && n< -9800.0 {
+        let p=strand_playa(e,n)
+        if p.dist<0.0 {return 0}
+        if p.dist>0.0 {
+            edge=1
+            distance=p.mid
+            extra=std.f64.round(std.f64.clamp((p.run-6.0)*2.5,0.0,31.0)).to_u64()
+        }
+    }
+    if edge!=1 {
+        if face<2 || (part==2 && face!=3) || (face==2 && r>=28.0) {return 0}
+    }
+    if distance<= -15.75 || distance>=83.0 {return 0}
+    let slow=strand_noise(0.017*e-0.014*n,0.021*n+0.013*e)
+    let chop=strand_noise(0.104*e+0.043*n,0.089*n-0.073*e)
+    let patch=0.55*slow+0.45*chop
+    if edge!=1 {extra=std.f64.round(patch+15.5).to_u64()}
+    let fine=coast_grain(std.f64.floor(e*1.37).to_i32(),std.f64.floor(n*1.42).to_i32())
+    let grain=std.f64.round(std.f64.clamp(16.0+0.58*fine.to_f64()+0.72*chop,0.0,31.0)).to_u64()
+    let a=std.f64.round(6.06*e-5.67*n+7.9*slow+1.8*chop).to_i64()&1023
+    let b=std.f64.round(32.1*e-18.9*n+14.6*chop+3.2*slow).to_i64()&1023
+    let band=std.f64.round(256.0+16.0*distance).to_u64()
+    k|(band<<21)|(a.to_u64()<<32)|(b.to_u64()<<42)|(grain<<52)|(edge<<57)|(extra<<59)
+}
+
+@inline(always)
+priv fn strand_slide(key:u64,slide:i32,playa:i32)->i32 {
+    let face=(key>>57)&3
+    if face==3 {return slide}
+    if face==2 {return 0}
+    // playa = (1.5 - local NAVD88) in 1/160 m. The encoded local
+    // run is 6.0–18.4 m horizontally for 1 m of vertical water change.
+    (15+(key>>59).to_i32())*playa/25
+}
+
+@inline(always)
+priv fn strand_break(key:u64,grain:i32)->i32 {
+    if ((key>>57)&3)==1 {return grain/2-8}
+    (key>>59).to_i32()-16
+}

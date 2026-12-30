@@ -19,6 +19,7 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 
 | Choose | Try this |
 | --- | --- |
+| [Marina del Rey](MARINADELREY.md) | Follow two sailboats, inspect the berths and rewind to the December 2026 holiday parade. |
 | [Coast and ports](HARBOR.md) | Follow a pilot boat, watch a container transfer at Berth 404 and compare the raised booms on Long Beach Pier E. |
 | [Pacific Park](PACIFICPARK.md) | Watch the wheel change colors while a train runs through the helix on Santa Monica Pier. |
 | [Low-rise streets](YARDS.md) | Compare **Morning shadows** and **Afternoon shadows**. Both open the same block. |

@@ -246,6 +246,14 @@ irrigation and night lighting where observations support them.
 * Verify all new terrain through the same printable ASCII checks. Track
   startup cost, memory, travel across joins, date jumps and redraw cost.
 
+Treat every point in the 384 × 320 km LA–Vegas survey as a close-up
+destination. Plan and track coverage by geographic area, independent of
+roads, towns and landmarks. Check remote valley floors, ridges, washes
+and all four corners as well as the highway. Distinguish base coverage,
+higher-resolution surveys, the detail available to each renderer and the
+detail that is actually visible. A complete base grid alone does not
+finish the close-up work.
+
 ## Coastal and harbor realism
 
 Apply the same standard of evidence to the Los Angeles shoreline and
@@ -261,6 +269,14 @@ Report the UTC time and coverage for a replay. Reject stale, invalid or
 unavailable live positions and keep the offline model usable. Never save
 credentials, identifiers or vessel histories in the repository. Compare
 the same departure, approach and transfer in motion and after a seek.
+
+Keep each modeled transfer consistent from a vessel slot to the spreader,
+carrier, storage stack and outbound truck or train, and back for exports.
+Validate inventory, loading order, turnarounds and replay after a time jump.
+Use published terminal layouts, equipment, throughput, shifts and hours.
+Verify port buildings, gate queues, inspections, empty returns and repairs.
+Label inferred dispatches and any gaps in observed coverage. Keep private
+cargo records and vehicle or vessel identifiers out of public builds.
 
 ## Show the change in visual pull requests
 

@@ -1,0 +1,143 @@
+namespace projector
+
+// Public station reports with their own observation times, in UTC ms.
+// Wave height in metres, dominant period in seconds, wind in m/s, both
+// directions FROM true north. Tide in metres above local MLLW.
+@derive(Copy)
+struct PortMetWave {
+    at:i64=0,height:f64=0.0,period:f64=0.0,direction:f64=0.0,station:u32=0
+}
+@derive(Copy)
+struct PortMetWind {
+    at:i64=0,speed:f64=0.0,gust:f64=0.0,direction:f64=0.0,station:u32=0
+}
+@derive(Copy)
+struct PortMetLevel {
+    at:i64=0,height:f64=0.0,preliminary:bool=false,excluded:i32=0,station:u32=0
+}
+
+@derive(Copy)
+struct PortMet {
+    live:bool=false,selected:i64=0
+    waves:[PortMetWave;4]=[PortMetWave{};4]
+    winds:[PortMetWind;3]=[PortMetWind{};3]
+    water:[PortMetLevel;3]=[PortMetLevel{};3]
+}
+
+@derive(Copy)
+struct PortMetSample {
+    wave:PortMetWave=PortMetWave{},wind:PortMetWind=PortMetWind{},water:PortMetLevel=PortMetLevel{}
+}
+
+const PORTMET_BUOYS:[u32;4]=[46221,46222,46253,46256]
+const PORTMET_GAUGES:[u32;3]=[9410840,9410660,9410678]
+const PORTMET_WINDS:[u32;3]=[9410840,9410647,9410665]
+
+priv fn portmet_age(at:i64,ms:i64,wave:bool,live:bool)->bool {
+    let age=if !wave {1080000i64} else if live {4500000} else {2700000}
+    at>=1577836800000 && at<=ms && ms<=DIAL_LAST && ms-at<age
+}
+
+// A frame cannot accidentally display yesterday's buoy report after
+// a seek. Individual measurements also age out independently of one another.
+fn portmet_fresh(m:PortMet,ms:i64)->PortMet {
+    if m.selected<DIAL_FIRST || ms<m.selected || ms>DIAL_LAST {return PortMet{}}
+    let result=PortMet{selected:m.selected,live:m.live}
+    let any=false
+    for i in 0u64..4 {
+        let q=m.waves[i]
+        if q.at<=m.selected && portmet_age(q.at,ms,true,m.live) && q.station==PORTMET_BUOYS[i] &&
+                q.height>=0.0 && q.height<=35.0 && q.period>=1.0 && q.period<=40.0 &&
+                q.direction>=0.0 && q.direction<=360.0 {
+            result.waves[i]=q
+            any=true
+        }
+    }
+    for i in 0u64..3 {
+        let w=m.winds[i]
+        if w.at<=m.selected && portmet_age(w.at,ms,false,m.live) && w.station==PORTMET_WINDS[i] &&
+                w.speed>=0.0 && w.speed<=80.0 && w.gust>=w.speed && w.gust<=99.0 &&
+                w.direction>=0.0 && w.direction<=360.0 {
+            result.winds[i]=w
+            any=true
+        }
+        let h=m.water[i]
+        if h.at<=m.selected && portmet_age(h.at,ms,false,m.live) && h.station==PORTMET_GAUGES[i] &&
+                h.height>= -4.0 && h.height<=6.0 && h.excluded>=0 && h.excluded<=360 &&
+                (h.preliminary || h.excluded==0) {
+            result.water[i]=h
+            any=true
+        }
+    }
+    if any {result} else {PortMet{}}
+}
+
+// Invalidate cached backdrops on a new sample, correction or expiry.
+// A refresh of the same observation does not invalidate the backdrop.
+@overflow(wrap)
+fn portmet_key(m:PortMet,ms:i64)->u64 {
+    let current=portmet_fresh(m,ms)
+    if current.selected==0 {return 0}
+    let k=1u64
+    for q in current.waves {
+        if q.at==0 {continue}
+        k=k*1000003+q.at.to_u64()+q.station.to_u64()
+        k=k*1000003+(q.height*1000.0+0.5).to_u64()
+        k=k*1000003+(q.period*1000.0+0.5).to_u64()
+        k=k*1000003+(q.direction*1000.0+0.5).to_u64()
+    }
+    for q in current.winds {
+        if q.at==0 {continue}
+        k=k*1000003+q.at.to_u64()+q.station.to_u64()
+        k=k*1000003+(q.speed*1000.0+0.5).to_u64()
+        k=k*1000003+(q.gust*1000.0+0.5).to_u64()
+        k=k*1000003+(q.direction*1000.0+0.5).to_u64()
+    }
+    for q in current.water {
+        if q.at==0 {continue}
+        k=k*1000003+q.at.to_u64()+q.station.to_u64()
+        k=k*1000003+(q.height*1000.0+4000.5).to_u64()
+        k=k*1000003+q.excluded.to_u64()*2+if q.preliminary {1u64} else {0}
+    }
+    k*4+if current.live {3u64} else {1}
+}
+
+@inline
+priv fn portmet_distance(e:f64,n:f64,p:(f64,f64))->f64 {
+    let dx=e-p.0
+    let dy=n-p.1
+    dx*dx+dy*dy
+}
+
+// Preserve the station of record. Never borrow a distant harbor reading
+// to light a bay whose reporting station is unavailable. The sea surface
+// model decides how a local breakwater or sheltered inlet changes a swell.
+fn portmet_sample(m:PortMet,ms:i64,e:f64,n:f64)->PortMetSample {
+    let sample=PortMetSample{}
+    if !(e>= -56000.0 && e<=12800.0 && n>= -56200.0 && n<=3800.0) {return sample}
+    let now=portmet_fresh(m,ms)
+    if now.selected==0 {return sample}
+    let wave=[( -37086.9f64, -20969.4f64),( -7183.3, -48681.7),(5014.5, -53042.9),(3410.7, -39273.3)]
+    let gauges=[( -23802.2f64, -4723.5f64),( -3142.2, -36976.9),(2101.5, -33957.1)]
+    let winds=[( -23802.2f64, -4723.5f64),( -748.9, -37468.5),(4871.7, -35630.6)]
+    let coast=e< -10300.0 && n> -30000.0
+    let closest=if coast {36500.0*36500.0} else {26500.0*26500.0}
+    for i in 0u64..4 {
+        if (i==0)!=coast || now.waves[i].at==0 {continue}
+        // The Long Beach Channel buoy is east of the LA approaches.
+        // Keep the western entrance on the offshore San Pedro report.
+        if i==3 && e<0.0 {continue}
+        let d=portmet_distance(e,n,wave[i])
+        if d<closest {closest=d;sample.wave=now.waves[i]}
+    }
+    let level=if coast {33000.0*33000.0} else {21000.0*21000.0}
+    let wind=level
+    for i in 0u64..3 {
+        if (i==0)!=coast {continue}
+        let d=portmet_distance(e,n,gauges[i])
+        if now.water[i].at>0 && d<level {level=d;sample.water=now.water[i]}
+        let w=portmet_distance(e,n,winds[i])
+        if now.winds[i].at>0 && w<wind {wind=w;sample.wind=now.winds[i]}
+    }
+    sample
+}
