@@ -43,6 +43,49 @@ gusts and swell affect the four activities separately. Without matching
 measurements the simulation uses the seasonal daylight pattern in calm
 conditions. All thresholds and weekday factors are design choices.
 
+## Offshore temperature and swimming
+
+Scripps [buoy 46221](https://www.ndbc.noaa.gov/station_page.php/?station=46221)
+samples water about 0.46 m below the surface in Santa Monica Bay, roughly
+20 km offshore from this scene. Temperature can differ at the waterline.
+A fresh report adjusts the likelihood of modeled swimmers entering the
+water. It leaves the people on land, air temperature, waves and tide alone.
+Closures, rain and surf still take precedence.
+
+The attendance curve already reflects seasonal change. Compare the
+reported temperature with the median for that time of year, using
+17,298 readings from the [2024 NDBC station archive](https://www.ndbc.noaa.gov/data/historical/stdmet/46221h2024.txt.gz).
+Group readings by UTC month and ease between those medians on the same
+local calendar as the attendance curve. A difference of 3 °C or more in
+either direction changes swimming demand by up to 20%. The response
+curve is a modeling choice. One year of offshore readings cannot describe
+long-term climate or tell us how many swimmers entered the water.
+
+The [native marine worker](../PORTMET.md#host-integration) uses only a
+matching report at or before the selected time. Missing, stale or disabled
+observations leave the prior seasonal behavior intact. The public browser
+and offline captures use that fallback.
+
+To verify the monthly reference, save the linked archive outside the
+repository and run the following offline check from the project root.
+It checks the uncompressed edition, timestamps, units and Blood table.
+
+```sh
+python3 -BS tools/weather/check_playa_sst.py ../46221h2024.txt.gz
+```
+
+On December 30, 2026 a native check with the 18 public LA survey files
+held wave measurements and the clock fixed and switched just the
+temperature report. At 32×, 17.9 °C on August 3, 2024 at 20:26 UTC
+reduced active tracks from seven to five. On September 8 at 20:56 UTC,
+22 °C raised two to four. These are model counts with wind, level and air
+inputs left at their defaults. Each centered view changed 20 printable
+cells. Reversing the zoom, shifting the camera and then clearing the
+temperature restored each comparison frame. Dusk, night and 0.4× views
+were unchanged. Across 36 comparisons the mean brightness and standard
+deviation each moved less than 0.002 on a 0–255 scale. The count of
+pixels with a channel at 255 stayed unchanged.
+
 ## Footing and access
 
 The dry paths occupy 7,740 square metres, 240–455 m south of Ballona

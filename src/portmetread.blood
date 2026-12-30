@@ -100,16 +100,17 @@ priv fn portmet_buoy(code:str)->u64 {
     }
 }
 
-priv fn portmet_wave(fields:[str],offset:u64,ms:i64,live:bool,id:u32)->PortMetWave {
-    let none=PortMetWave{}
-    let f=fields[offset..]
+priv fn portmet_time(f:[str])->i64 {
     let year=f[0]
     let month=f[1]
     let day=f[2]
     let h=f[3]
     let minute=f[4]
-    let at=region_stamp("${year}-${month}-${day} ${h}:${minute}")
-    if !portmet_age(at,ms,true,live) {return none}
+    region_stamp("${year}-${month}-${day} ${h}:${minute}")
+}
+
+priv fn portmet_wave(f:[str],at:i64,id:u32)->PortMetWave {
+    let none=PortMetWave{}
     let .Some(height)=portmet_number(f[8],0.0,35.0) else {return none}
     let .Some(period)=portmet_number(f[9],1.0,40.0) else {return none}
     let .Some(direction)=portmet_number(f[11],0.0,360.0) else {return none}
@@ -135,6 +136,12 @@ priv fn portmet_ndbc(raw:[u8],slot:u64,mut m:PortMet)->bool {
     let offset=if summary {3u64} else {0}
     let fields=["","","","","","","","","","","","","","","","","","","","","",""]
     let staged=[PortMetWave{};4]
+    // PTDY moves before ATMP in latest_obs. Verify both the heading
+    // and the unit before interpreting any temperature in either layout.
+    let column=if summary {18u64} else {14}
+    let thermometer=false
+    let sea=PortMetSst{}
+    let conflict=false
     let lines=0u64
     let count=0u64
     let start=0u64
@@ -158,21 +165,37 @@ priv fn portmet_ndbc(raw:[u8],slot:u64,mut m:PortMet)->bool {
                     fields[offset+8]!="WVHT" || fields[offset+9]!="DPD" || fields[offset+11]!="MWD" {
                 return false
             }
+            thermometer=(summary || slot==0) && n>column+1 && fields[column-1]=="ATMP" &&
+                fields[column]=="WTMP" && fields[column+1]=="DEWP"
             continue
         }
         if lines==2 {
             if n<offset+12 || fields[offset+8]!="m" || fields[offset+9]!="sec" ||
                     (fields[offset+11]!="degT" && fields[offset+11]!="deg") {return false}
+            thermometer=thermometer && n>column && fields[column]=="degC"
             continue
         }
         if n!=offset+19 && n!=offset+18 {continue}
         let i=if summary {portmet_buoy(fields[0])} else {slot}
         if i>=4 {continue}
-        let q=portmet_wave(fields,offset,m.selected,m.live,PORTMET_BUOYS[i])
+        let at=portmet_time(fields[offset..n])
+        if !portmet_age(at,m.selected,true,m.live) {continue}
+        if i==0 && thermometer {
+            if portmet_number(fields[column],0.0,35.0) is .Some(celsius) {
+                if at>sea.at {
+                    sea=PortMetSst{at:at,celsius:celsius,station:PORTMET_BUOYS[i]}
+                    conflict=false
+                } else if at==sea.at && celsius!=sea.celsius {conflict=true}
+            }
+        }
+        let q=portmet_wave(fields[offset..n],at,PORTMET_BUOYS[i])
         if q.at==0 {continue}
         if q.at==staged[i].at {return false}
         if q.at>staged[i].at {staged[i]=q;count+=1}
     }
+    // Staged independently of wave validity. Keep returning wave status
+    // so a thermometer-only row cannot suppress the existing wave retry.
+    if !conflict && sea.at>m.sst.at {m.sst=sea}
     if count==0 {return false}
     for i in 0u64..4 {
         if staged[i].at>m.waves[i].at {m.waves[i]=staged[i]}

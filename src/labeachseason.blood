@@ -12,14 +12,33 @@ priv fn beach_rate(i:u64)->f64 {
 
 // Interpolate between mid-months in local days, including December
 // into January. Leap days change the spacing, not the reference rates.
-priv fn beach_season(t:VegasTime)->f64 {
+priv fn beach_months(t:VegasTime)->(u64,u64,f64) {
     let feb=vegas_january(t.year+1)-vegas_january(t.year)-337
     let days=[31i32,feb,31,30,31,30,31,31,30,31,30,31]
     let i=(t.month-1).to_u64()
     let x=(t.day-1).to_f64()+(t.hour*60+t.minute).to_f64()/1440.0-days[i].to_f64()*0.5
     let j=if x<0.0 {(i+11)%12} else {(i+1)%12}
     let k=roof_curve(std.f64.abs(x)*2.0/(days[i]+days[j]).to_f64())
+    (i,j,k)
+}
+
+priv fn beach_season(t:VegasTime)->f64 {
+    let (i,j,k)=beach_months(t)
     beach_rate(i)+(beach_rate(j)-beach_rate(i))*k
+}
+
+// Santa Monica Bay, CDIP 028 / NDBC 46221. Median reported WTMP
+// in Celsius per UTC month in the same year as the attendance curve.
+// Reproduce with tools/weather/check_playa_sst.py.
+const PLAYA_SST_2024:[f64;12]=[15.7,15.2,15.1,14.5,15.4,17.2,20.0,21.3,19.5,18.5,15.8,14.7]
+
+priv fn beach_swim_factor(t:VegasTime,sea:PortMetSst)->f64 {
+    if sea.at<=0 || sea.station!=46221 || !(sea.celsius>=0.0 && sea.celsius<=35.0) {return 1.0}
+    let (i,j,k)=beach_months(t)
+    let reference=PLAYA_SST_2024[i]+(PLAYA_SST_2024[j]-PLAYA_SST_2024[i])*k
+    // The monthly visitor counts already include seasonality. Model only
+    // deviations from that year's cycle. No local swimmer counts are known.
+    0.8+0.4*roof_curve((sea.celsius-reference+3.0)/6.0)
 }
 
 @derive(Copy)
@@ -76,6 +95,7 @@ priv fn beach_demand(t:VegasTime,a:RegionAir,m:PortMetSample,access:BeachAccess)
     if !access.water_closed && a.surface==0 {
         let swell=if m.wave.at>0 {roof_curve((2.0-m.wave.height)/1.2)} else {1.0f64}
         q.swim=crowd*swell*roof_curve((10.0-wind)/5.0)
+        if m.sst.at>0 {q.swim=std.f64.min(1.0,q.swim*beach_swim_factor(t,m.sst))}
     }
     q
 }

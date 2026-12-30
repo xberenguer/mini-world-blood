@@ -1,0 +1,78 @@
+namespace projector
+
+test "LA Beach sea anomaly preserves seasonal demand, land visitors and access restrictions" {
+    let cool=1722716760000i64
+    let warm=1725828960000i64
+    let dry=RegionAir{}
+    for ms in [cool,warm] {
+        let marine=PortMetSample{sst:PortMetSst{at:ms,station:46221,
+            celsius:if ms==cool {17.9} else {22.0}}}
+        let base=beach_for(ms,dry,PortMetSample{})
+        let actual=beach_for(ms,dry,marine)
+        assert actual.sit==base.sit && actual.shade==base.shade && actual.walk==base.walk
+        assert actual.date==base.date && base.swim>0.0
+        if ms==cool {assert actual.swim<0.85*base.swim && actual.swim>=0.8*base.swim}
+        else {assert actual.swim>1.10*base.swim && actual.swim<=1.201*base.swim}
+        assert beach_for(ms,RegionAir{sky:Conditions{storm:true}},marine).swim==0.0
+        assert beach_for(ms,RegionAir{sky:Conditions{rain:true}},marine).swim==0.0
+        assert beach_for(ms,RegionAir{surface:17},marine).swim==0.0
+        marine.wave=PortMetWave{at:ms,height:2.3}
+        assert beach_for(ms,dry,marine).swim==0.0
+        marine.wave=PortMetWave{}
+        marine.sst.station=46222
+        assert beach_for(ms,dry,marine).swim==base.swim
+        marine.sst.station=46221
+        marine.sst.at=0
+        assert beach_for(ms,dry,marine).swim==base.swim
+    }
+    for ms in [1722738360000i64,1722749160000] {
+        let sea=PortMetSample{sst:PortMetSst{at:ms,station:46221,celsius:22.0}}
+        assert beach_for(ms,dry,sea).swim==0.0
+    }
+    let closed=1715459100000i64
+    let m=PortMetSample{sst:PortMetSst{at:closed,station:46221,celsius:22.0}}
+    assert beach_for(closed,dry,m).swim==0.0
+    let a=VegasTime{year:2024,month:12,day:31,hour:23,minute:59}
+    let b=VegasTime{year:2025,month:1,day:1}
+    let sample=PortMetSst{at:1735718400000,station:46221,celsius:15.3}
+    assert std.f64.abs(beach_swim_factor(a,sample)-beach_swim_factor(b,sample))<0.0001
+}
+
+test "LA Beach offshore reading changes only swimmer ink at playable zoom and clears on rewind" {
+    let ms=1722716760000i64
+    let air=RegionAir{}
+    let offshore=PortMet{selected:ms,sst:PortMetSst{at:ms,station:46221,celsius:17.9}}
+    let measured=portmet_sample(offshore,ms, -19620.0, -10163.0)
+    let tide=playa_level(ms/10000*10000)
+    let q=beach_for(ms,air,PortMetSample{})
+    let changed=beach_for(ms,air,measured)
+    let most=0i32
+    let v=LaView{zoom:32.0}
+    for i in 0i32..9 {
+        let a=beach_track(q,i,ms,tide,true)
+        let b=beach_track(changed,i,ms,tide,true)
+        assert a.id==b.id && a.south==b.south && a.up==b.up && a.power>=b.power
+        if a.power-b.power<=most {continue}
+        most=a.power-b.power
+        let pin=beach_pin(LaView{},a.south,a.up)
+        let p=la_ground(LaView{},pin.x,pin.y)
+        v.east=p.x
+        v.north=p.y
+    }
+    assert most>100
+    let base=0x154462u32
+    let d=Vec.filled(1280*832,0u16)
+    let raw=Vec.filled(d.len(),base)
+    let check=Vec.filled(d.len(),base)
+    let l=la_camera_sun(ms,v)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let pixels=Vec.filled(2560*1664,0u32)
+    la_beach_visitors(mut raw,d,v,l,ms,air,PortMetSample{})
+    assert convert(mut pixels,raw,mut keys)>0 && ascii_frame(pixels)
+    la_beach_visitors(mut check,d,v,l,ms,air,measured)
+    assert convert(mut pixels,check,mut keys)>0 && ascii_frame(pixels)
+    for j in 0u64..d.len() {check[j]=base}
+    let no_report=portmet_sample(offshore,ms-1,v.east,v.north)
+    la_beach_visitors(mut check,d,v,l,ms,air,no_report)
+    for j in 0u64..d.len() {assert check[j]==raw[j]}
+}

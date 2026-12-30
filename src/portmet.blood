@@ -3,6 +3,7 @@ namespace projector
 // Public station reports with their own observation times, in UTC ms.
 // Wave height in metres, dominant period in seconds, wind in m/s, both
 // directions FROM true north. Tide in metres above local MLLW.
+// The optional Santa Monica Bay thermometer reports Celsius.
 @derive(Copy)
 struct PortMetWave {
     at:i64=0,height:f64=0.0,period:f64=0.0,direction:f64=0.0,station:u32=0
@@ -17,8 +18,14 @@ struct PortMetLevel {
 }
 
 @derive(Copy)
+struct PortMetSst {
+    at:i64=0,celsius:f64=0.0,station:u32=0
+}
+
+@derive(Copy)
 struct PortMet {
     live:bool=false,selected:i64=0
+    sst:PortMetSst=PortMetSst{}
     waves:[PortMetWave;4]=[PortMetWave{};4]
     winds:[PortMetWind;3]=[PortMetWind{};3]
     water:[PortMetLevel;3]=[PortMetLevel{};3]
@@ -26,6 +33,7 @@ struct PortMet {
 
 @derive(Copy)
 struct PortMetSample {
+    sst:PortMetSst=PortMetSst{}
     wave:PortMetWave=PortMetWave{},wind:PortMetWind=PortMetWind{},water:PortMetLevel=PortMetLevel{}
 }
 
@@ -44,6 +52,12 @@ fn portmet_fresh(m:PortMet,ms:i64)->PortMet {
     if m.selected<DIAL_FIRST || ms<m.selected || ms>DIAL_LAST {return PortMet{}}
     let result=PortMet{selected:m.selected,live:m.live}
     let any=false
+    let sea=m.sst
+    if sea.at<=m.selected && portmet_age(sea.at,ms,true,m.live) && sea.station==46221 &&
+            sea.celsius>=0.0 && sea.celsius<=35.0 {
+        result.sst=sea
+        any=true
+    }
     for i in 0u64..4 {
         let q=m.waves[i]
         if q.at<=m.selected && portmet_age(q.at,ms,true,m.live) && q.station==PORTMET_BUOYS[i] &&
@@ -76,7 +90,11 @@ fn portmet_fresh(m:PortMet,ms:i64)->PortMet {
 // A refresh of the same observation does not invalidate the backdrop.
 @overflow(wrap)
 fn portmet_key(m:PortMet,ms:i64)->u64 {
-    let current=portmet_fresh(m,ms)
+    // Temperature affects the moving swimmers only. It cannot evict a
+    // held water backdrop or imply a tide, a swell or an air reading.
+    let backdrop=m
+    backdrop.sst=PortMetSst{}
+    let current=portmet_fresh(backdrop,ms)
     if current.selected==0 {return 0}
     let k=1u64
     for q in current.waves {
@@ -122,6 +140,7 @@ fn portmet_sample(m:PortMet,ms:i64,e:f64,n:f64)->PortMetSample {
     let winds=[( -23802.2f64, -4723.5f64),( -748.9, -37468.5),(4871.7, -35630.6)]
     let coast=e< -10300.0 && n> -30000.0
     let closest=if coast {36500.0*36500.0} else {26500.0*26500.0}
+    if coast && now.sst.at>0 && portmet_distance(e,n,wave[0])<closest {sample.sst=now.sst}
     for i in 0u64..4 {
         if (i==0)!=coast || now.waves[i].at==0 {continue}
         // The Long Beach Channel buoy is east of the LA approaches.
