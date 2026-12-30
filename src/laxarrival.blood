@@ -1,0 +1,138 @@
+namespace projector
+
+// Surface movements use the same UTC booking, model and paint as the
+// approach. The camera, the previous frame and the order of seeks are
+// deliberately absent here. All clearance and gate choices are modeled.
+@derive(Copy)
+struct LaxTransfer {
+    time:i64=0,ticket:i64=0,path:u64=0,route:u64=0,end:i64=0
+}
+
+priv fn lax_west_slot(time:i64)->bool {
+    // Select by operation. Allow a west arrival to clear the crossing
+    // before the archived reversal and avoid a mid-flight timetable cut.
+    time<LAX_EAST_FROM-300000 || time>=LAX_EAST_UNTIL+120000
+}
+
+priv fn lax_stop_ms(path:u64)->i64 {
+    // First whole millisecond at rest on each of V, Y, H7 and H9.
+    [62520i64,74250,78650,87491][path]
+}
+
+priv fn lax_receiver(path:u64,time:i64)->u64 {
+    let sizes=lax_route_counts()
+    let index=0u64
+    for j in 0u64..path {index+=sizes[j].to_u64()}
+    // The shortest same-runway arrival interval is over 125 seconds.
+    // Successive reservations circulate through compatible leads.
+    index+(time/125000).to_u64()%sizes[path].to_u64()
+}
+
+priv fn lax_crossing(time:i64,axis:u64,run:i64)->i64 {
+    // Reserve the whole inner runway from line-up through climb-out.
+    // The crossing must clear with the tail before the next line-up.
+    let open=time
+    for key in time/3600000-1..time/3600000+2 {
+        let count=lax_hour(axis,rim_hour(key).index%24)
+        for j in 0i64..count {
+            let (roll,id)=lax_stamp(axis,key,j,count)
+            if !lax_west_slot(roll) || roll+62000<=open {continue}
+            if roll-11000>=open+run {return open}
+            open=roll+62000
+        }
+    }
+    open
+}
+
+priv fn lax_book_surface(mut jobs:[LaxTransfer],now:i64)->u64 {
+    let used=0u64
+    for key in now/3600000-1..now/3600000+1 {
+        let h=rim_hour(key).index%24
+        for axis in [0u64,3] {
+            let n=lax_hour(axis,h)
+            for j in 0i64..n {
+                let (time,id)=lax_stamp(axis,key,j,n)
+                if time>now-62000 || time<=now-2700000 || !lax_west_slot(time) {continue}
+                let path=lax_exit_id(lax_strip(axis),lax_type(id).length>5200)
+                if now<time+lax_stop_ms(path) {continue}
+                let route=lax_receiver(path,time)
+                // Reclaim a parked stand before its next inbound reaches
+                // the apron. The earlier trip must already be at the gate.
+                for j in 0u64..used {
+                    if jobs[j].route==route {
+                        jobs[j].end=std.num.min(jobs[j].end,time+135000)
+                    }
+                }
+                if used>=jobs.len() {return used}
+                jobs[used]=LaxTransfer{time:time,ticket:id,path:path,route:route,end:time+2700000}
+                used+=1
+            }
+        }
+    }
+    used
+}
+
+@inline
+priv fn lax_route_xy(w:u32)->MapPin {
+    MapPin{x:(w&65535).to_f64()/16.0-18000.0,y:(w>>16).to_f64()/16.0-13000.0}
+}
+
+@derive(Copy)
+struct LaxSurfacePose {jet:LaxFlight,surface:LaxJetSurface}
+
+// Adjacent knots share the same tangent and speed. Integrate linear
+// acceleration for distance, then use that distance on the cubic.
+priv fn lax_ground_pose(job:LaxTransfer,now:i64,info:[u32],points:[u32])->LaxSurfacePose {
+    let k=job.route*5
+    let first=info[k].to_u64()
+    let data=points[first..first+info[k+2].to_u64()]
+    let hold=info[k+3].to_i64()
+    let clear=info[k+4].to_i64()
+    let axis=if job.path<2 {1u64} else {2}
+    let enter=job.time+lax_stop_ms(job.path)
+    let ready=enter+hold
+    let dock=prat_local_time(data,data.len()/3-1)
+    let jet=lax_flight(lax_strip(if axis==1 {0} else {3}),job.ticket,0.0)
+    let queued=ready+4500+(auto_seed(job.ticket,18326)%6700).to_i64()
+    let start=if now>=enter+dock+150000 {queued} else {lax_crossing(queued,axis,clear)}
+    let t=std.num.clamp(prat_after_hold(now-enter,hold,start-ready),0i64,dock)
+    let a=0u64
+    let b=data.len()/3-1
+    while a+1<b {
+        let m=(a+b)/2
+        if prat_local_time(data,m)>t {b=m} else {a=m}
+    }
+    let low=prat_local_time(data,a)
+    let high=prat_local_time(data,b)
+    let f=(t-low).to_f64()/(high-low).to_f64()
+    let v0=(data[3*a+2]>>20).to_f64()/100.0
+    let v1=(data[3*b+2]>>20).to_f64()/100.0
+    let u=f*(2.0*v0+(v1-v0)*f)/(v0+v1)
+    let p=lax_route_xy(data[3*a])
+    let q=lax_route_xy(data[3*b])
+    let da=prat_taxi_vector(data[3*a+1])
+    let db=prat_taxi_vector(data[3*b+1])
+    let len=std.f64.sqrt((q.x-p.x)*(q.x-p.x)+(q.y-p.y)*(q.y-p.y))
+    let x=lax_cubic(p.x,q.x,len*da.x,len*db.x,u)
+    let y=lax_cubic(p.y,q.y,len*da.y,len*db.y,u)
+    let norm=1.0/std.f64.sqrt(x.1*x.1+y.1*y.1)
+    let apron=la_101_taper(1.0-(dock-t).to_f64()/42000.0)
+    // All aircraft on the lead finish with the nose at the same mark.
+    let delta=if job.path%2==1 {36.93f64} else {22.255}
+    let align=(delta-jet.model.length.to_f64()*0.005)*la_101_taper(1.0-(dock-t).to_f64()/18000.0)
+    let end=prat_taxi_vector(data[data.len()-2])
+    jet.e=x.0+align*end.x
+    jet.n=y.0+align*end.y
+    jet.de=x.1*norm
+    jet.dn=y.1*norm
+    jet.z=0.0
+    jet.tilt=0.0
+    jet.phase=if t>=dock {.Gate} else {.TaxiIn}
+    jet.exit_knots=(v0+f*(v1-v0))*1.94384449
+    jet.weight=if t<dock {1.0} else {la_101_taper((job.end-now).to_f64()/26000.0)}
+    let r=lax_strip(axis)
+    let lateral=std.f64.abs((jet.n-r.n)*r.de-(jet.e-r.e)*r.dn)
+    let crossing=lateral<r.half+jet.model.length.to_f64()*0.005
+    LaxSurfacePose{jet:jet,surface:LaxJetSurface{apron:apron,knots:jet.exit_knots,
+        axis:if crossing {axis.to_i32()} else { -1}}}
+}

@@ -124,12 +124,12 @@ async function frame(ms,east,north,zoom,reports,grades,change = 0) {
   }
   const roll=[1798514508000,-15021000,-12709000,5000];
   const atSpeed=await frame(...roll);
-  assert.equal(atSpeed,'a13767d4f16502acc6218fe7d29eb90946afcc56f6cd3acc29c777fb8b431af9');
+  assert.equal(atSpeed,'28d672782d7ec1fdcc5f159f4b8db548e5b4619df8bc33d87a7b8a1d12ef0adc');
   assert.notEqual(await frame(roll[0]+600,...roll.slice(1)),atSpeed);
   assert.equal(await frame(...roll),atSpeed);
   // Night apron, animated push from the surveyed lead-in, then rewind.
   const gate = [-14578000,-12378000,15000];
-  assert.equal(await frame(1798514508000,-15300000,-12000000,1600),'2d9d40c086030412edfb30751a6081dd08b028800bd53ea6f29577b29ec8e584');
+  assert.equal(await frame(1798514508000,-15300000,-12000000,1600),'5a3e4b59e3baa37b0eb285d69e0723ca1d10a34f9847e7cf6b30dc4309f3b101');
   const docked=await frame(1798645151000,...gate);
   assert.equal(docked,'262bf866d96a0b990fe6386b376348ff607562d9fffba26a1130eaab440949ee');
   assert.equal(await frame(1798645183000,...gate),'ba320a86e80e57a42fdab8726b43139815e1c7fa491da633cb7215d96fc01df0');
@@ -182,26 +182,47 @@ async function frame(ms,east,north,zoom,reports,grades,change = 0) {
     // These full-frame hashes belong only to the 24-file public edition.
     const climb = [
       [-3000,-16261175,-11453427,
-        'c4d0d9b79b39d94e3643f66c699883b04958e15762fbc7678a02f9a266463251',
+        'fc1315e42d36bbde29723fbb2bed753315721c10b2defe8f83380f8dd83be5ad',
         '5e5d7d02fa1e327135130c4ac39cfc7b7fe7e48ebf5d671519677500d92a53f1'],
       [0,-16485492,-11477848,
-        '1eb7b3400daee5fdd6b9da3ea1a69712dec1cfe3d88764f8abd9fa83ef861d57',
-        '1aa15b738b5d38af881115f8813a417124fec288e70614511ecde9d9b65de5fe'],
+        'bdb3af9db368e550ee03ece15336f8fea993b348c1787151e08593760d42d62c',
+        'edc41b908f0331552f1d591ec56a25729de714f7050198af30d54b412630cd3d'],
       [3000,-16718118,-11503174,
-        'af8da3a6682deed44704539aba2d555121feccee637fcaa14beed20951b29e77',
-        '28750ec30e484d13d374d2703a1a057ae5b158d2ae04983cffed523a092a8594'],
+        '3c4c86996e13bdc81dcb6820765cdbfe1870432e23d7c9e8614712810916b605',
+        '00bb2331513a0218e15c5edc7eeae55dcd22530285252c10bd58b78e29feba23'],
       [8000,-17105827,-11545383,
-        '11ad71289b4a87574d440323baadb2326053f321b32db31c0514da54b3966487',
-        '2d82b69295412e506b438f5a7f149c71f9837171f921335e28a6015c9776c9de'],
+        '400c759bb44006d01eb21f17919755ee3d627e256dde9c39901cd6c2514ea8a5',
+        '77b673aa7c5abad95d90c5e80deb5f5a7a8e39960e9ab25b0bb216ed57f23d7c'],
       [15000,-17648620,-11604477,
-        '7c4b58cac21bbc333d4c95e9a4cfe1aad8d5e8957b5e2bd8a08ce5d192366f6a',
-        'f1b40a94ec38ed5be5a4f82634e3c2899b46853b6af6b83654661852aa99f830']
+        'ef069e5c1cf6d1ffc277d5dee955a2d76237536768fd98ffdeff876fcce54e8c',
+        '24b4e4f19da4a2b652426468719445ab8cff8a14000106f3026475495dbd8f21']
     ];
     for (const [lift,slot] of [[1798567272044,3],[1798547399086,4]]) {
       for (const row of [...climb,climb[1]]) {
         const [offset,e,n] = row;
         assert.equal(await frame(lift+offset,e,n,4300),row[slot],
           `24L lift ${lift} offset ${offset} ms`);
+      }
+    }
+    // Match the native runway exits, including the wait on V and the
+    // subsequent movement across the inner strip. Rewind on the same worker.
+    for (const [start,e,n,z,shots] of [
+      [1798648951824,-16752000,-11507000,1600,[
+        [0,'4369ffe60b7db00742ed9588af07951eaf422da6c349a09f767afd0554ee0f2e'],
+        [55000,'9873c1358e672f98326db4373e1c8d70b5e5bfa876e604cea2d5f84e4eee2feb'],
+        [83000,'9770275dfad284a96d10fdfa3ca6675412bd769f70693123b47f2b9d3cbdb25b'],
+        [105000,'751eac4db80a701c174d3dad14fa574a236027eb2627ab502b40bb7d9d3fdb7a'],
+      ]],
+      [1798649541630,-15511000,-12762000,1290,[
+        [0,'bfdf26f3bc057d6f67329091b363443d73b78b495234f5fc427be874396c6d78'],
+        [55000,'2ddb8595aed1dadec68927a0de9efb626a74408e5d3adadb91618fd9b0bf3bc7'],
+        [83000,'307253e32623deac349731e5b1580145c5161033db9a1ec5ca9175e2f4bba644'],
+        [105000,'9f12d7c36ff0123e5057be1d33b745aedd0b64c7d605ec6beebe1d35af070889'],
+      ]],
+    ]) {
+      for (const [dt,expected] of [...shots,shots[0]]) {
+        assert.equal(await frame(start+dt,e,n,z),expected,
+          `LAX arrival ${start} offset ${dt} ms`);
       }
     }
     // Weather fixtures include the continuous seasonal ground field and
@@ -235,10 +256,10 @@ async function frame(ms,east,north,zoom,reports,grades,change = 0) {
     assert.equal(await frame(1707012960000,...bowl),race);
     assert.equal(await frame(1707099360000,...bowl,null),'d5701a63b58ded816c523e6bf9e473105b39f152d6194c40b8abb2360aae2741');
     const wide=[1707099657000,-15417000,-12240000,435];
-    assert.equal(await frame(...wide,'archive'),'528bb67df4f7f98b896df110cb5fe174693f5dc85b359a681def47d9911c995d');
+    assert.equal(await frame(...wide,'archive'),'f96fac4de0396b3cafe5e9f65bb716f4fd84480853238e2fcb07784322339b78');
     const approach=[1707099661000,-16030000,-13060000,6800];
     const wheels=await frame(...approach,'archive');
-    assert.equal(wheels,'7fc8e853c85061f74b23091488384a079f3230d0fc9969b42eb87d3abdce5bdf');
+    assert.equal(wheels,'7087bd813cf94859d9f1b55b6a1ce1b95933a48bd0fefb8bdae202a5ffc9f863');
     assert.deepEqual([last.lat,last.lon],[33934134,-118414610]);
     assert.deepEqual(last.weather.slice(10,12),[410,100]);
     assert.notEqual(wheels,await frame(1707099663000,...approach.slice(1)));
