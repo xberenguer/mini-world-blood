@@ -1,11 +1,12 @@
 # Checking the Mojave at 10 metres
 
-The native regional camera can replace its close slope lighting with a
-small, optional 10 m elevation survey. The first build covers **15 of
-1,920 sections**. It includes a continuous run from the Panamint side
-of Death Valley across the basin to the Black Mountains, a five-section
+The native regional camera can use 10 m elevation for nearby slopes and
+shadows. The [independent packs](#install-a-smaller-area) let you keep
+only the areas you use. The original pilot covers 15 of 1,920 pages.
+It includes a continuous run from the Panamint side
+of Death Valley across the basin to the Black Mountains, a five-page
 east-west strip near the Sheephole Mountains and an I-15 crossing.
-All sections are 8 by 8 km. The renderer uses the
+All pages are 8 by 8 km. The renderer uses the
 [25 m layer](MOJAVE25.md) elsewhere. No new download starts in the
 desktop, browser, Earth camera or drive.
 
@@ -22,14 +23,14 @@ heights and a supported surface.
 | Entire survey | 122,880 km² |
 | Inside the sparse 512 m drive tile inventory | 1,840.25088 km² |
 | Outside that inventory | 121,039.74912 km² |
-| Sections entirely outside the drive tiles | 1,819 |
-| 25 m sections complete / partial / empty | 1,865 / 22 / 33 |
+| Pages entirely outside the drive tiles | 1,819 |
+| 25 m pages complete / partial / empty | 1,865 / 22 / 33 |
 | Valid 25 m sites | 192,205,067 of 196,608,000 |
 | 25 m voids on 10 m WorldCover water / unclassified / other | 4,400,067 / 2,866 / 0 |
 | First 10 m build, area including voids | 960 km² |
 | Valid 10 m sites | 9,563,890 of 9,600,000 |
 | 10 m valid footprint | 956.389 km², 0.7783% of the rectangle |
-| 10 m valid footprint in 14 wholly off-drive sections | 892.389 km² |
+| 10 m valid footprint in 14 wholly off-drive pages | 892.389 km² |
 
 The drive inventory measures the reach of a particular road dataset.
 There may be other roads in the mountains and valleys. Neither the
@@ -39,7 +40,93 @@ All 25 m voids fall on 200 m cells classified as water. The independent
 at each void. Keep the unclassified count separate. No height is filled
 from that land cover check.
 
-## Try a native frame
+## Install a smaller area
+
+Keep any subset of the [registered MJZ1 files](../../tools/mojave_10m_sections.txt)
+beside the same Mojave base, relief and 25 m files. A section holds eight
+8 km pages in a rectangle 32 km east-west by 16 km north-south. This
+first checkpoint contains the 36 northern files, 18,432 km². In
+`mojave-CC-RR-4x2.mjz`, CC and RR identify the northwest page. Columns
+run east from 0 to 47 and rows run south from 0 to 39. The transport
+files work directly, without unpacking. The earlier `mojave-10m.bin`
+is optional. It provides coverage only where the selected MJZ1 files
+leave gaps.
+
+For example, `mojave-20-00-4x2.mjz` and `mojave-24-00-4x2.mjz` join
+at easting 512000. To check the cache and cross the shared edge, set
+`maps` to your map directory and `projector` to the native executable.
+
+```sh
+python3 -B tools/check_mojave_sections.py "$maps" --partial
+cd "$maps"
+"$projector" --mojave-view 1798480800000 500000 4027500 8
+"$projector" --mojave-view 1798480800000 512000 4020000 8
+"$projector" --mojave-view 1798480800000 520000 4024000 8
+```
+
+A camera can touch up to six sections including its 266 m interpolation
+margin. The [Blood reader](../../src/mojavesections.blood) validates
+each position's length, compressed CRC32C, geometry and uncompressed
+CRC32C. Bad, missing, oversized and unregistered inputs contribute
+nothing. The loader decompresses one file at a time. It keeps up to
+20 pages of signed heights (32,112,640 bytes), plus lighting, the
+current transfer buffer and 11,180,032 decoded bytes. None are read
+at 20 m or coarser. The native regional command is the reference path
+for these files. The browser, interactive Earth and drive need separate
+host integration to supply them.
+
+## Rebuild independent sections
+
+Use the dependencies below and zlib 1.2.12 for release bytes. A change
+of compressor can change the file digest even with identical elevations.
+Start with a single section. Existing range files under `cache` are
+read-only. New elevation ranges use a temporary directory under `parts`.
+A source range is discarded after its final consumer passes verification.
+A stopped run leaves verified sections in place. Rerun the command with
+the same destination to continue. Keep every output outside Git.
+
+```sh
+mkdir -p "$cache" "$parts"
+export PROJ_NETWORK=OFF
+python3 -B tools/test_mojave_sections.py
+python3 -B tools/stage_mojave_sections.py "$cache" --download --rect 20 0 4 2 --output "$parts"
+python3 -B tools/check_mojave_sections.py "$parts" --partial
+```
+
+Omit `--rect` for all 240 sections. A complete sweep needs an explicit
+source budget. The following checks the geographic inventory, retrieves
+the data and independently checks the result against the release
+registry. Use `--count N` on the staging command to limit the next run to
+N new sections. This can require fetching some shared ranges again.
+Use `--partial` for an incomplete local delivery. For a new source
+revision, `--output NEW_DIRECTORY` on the checker writes candidate pins
+and, with `--report`, an area CSV for review.
+
+```sh
+python3 -B tools/stage_mojave_sections.py "$cache" --download
+python3 -B tools/stage_mojave_sections.py "$cache" --download --source-limit 3963068628 --output "$parts"
+python3 -B tools/check_mojave_sections.py "$parts" --report "$maps"
+```
+
+The source directory pins and ranges come from the 25 m manifest. No
+25 m sample is upscaled. A complete cold plan uses 6,064 native blocks
+and 546 distinct ranges. The row-major source sweep reaches 205,690,453
+bytes in use before read-ahead. New temporary ranges, including at most
+one prefetched section, are capped at 220 MiB by default. The default
+output limit is 780 MiB and the free-space reserve is 3 GiB. The checker
+compares shared 960 m borders in full, including corners and voids.
+Pass `--pilot` and the older MJT1 file to compare overlapping data.
+
+Each file has a 64-byte little-endian header. The first eight 32-bit
+words are the magic `MJZ1`, column, row, width 4, height 2, site count
+5,590,016, step 10 and the 25 m CRC32C. The next 32 bytes are the
+SHA-256 of signed little-endian heights in row order, including the
+48-cell halo. A zlib stream follows. It stores 3,296 by 1,696 mixed
+differences modulo 65,536, zigzag encoded with the low byte plane first.
+The one-dimensional edge terms preserve absolute height. The 0x8000
+void round trips with all other 16-bit values.
+
+## Reproduce the pilot
 
 In a fresh directory containing the verified `mojave.bin`,
 `mojave-relief.bin`, `mojave-25m.bin` and `mojave-10m.bin`, run one of

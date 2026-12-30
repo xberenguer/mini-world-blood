@@ -1,0 +1,147 @@
+namespace projector
+
+// MJZ1 carries four by two adjacent pages without duplicate borders.
+// Only decompress sections that can touch the view or its transition.
+// A source below MJZ_START is a byte address in the earlier MJT1 file.
+// Higher addresses are signed quarter metres in the current view window.
+const MJZ_START:u64=0x80000000
+const MJZ_SITES:u64=3296*1696
+const MJZ_PAGE:u64=896*896
+
+@derive(Copy,Eq)
+struct MojaveWindow {
+    west:i32=0,north:i32=0,east:i32= -1,south:i32= -1
+}
+
+priv fn mjz_window(q:MojaveView)->MojaveWindow {
+    if q.scale<8 || q.scale>=20 {return MojaveWindow{}}
+    let camera=mojave_camera(q)
+    let x=camera.east-320000
+    let y=4032000-camera.north
+    // 256 m blend plus the adjacent interpolation tap.
+    let w=640*q.scale+266
+    let h=416*q.scale+266
+    MojaveWindow{west:std.num.max(0,x-w)/8000,east:std.num.min(383999,x+w)/8000,
+        north:std.num.max(0,y-h)/8000,south:std.num.min(319999,y+h)/8000}
+}
+
+priv fn mjz_touches(w:MojaveWindow,id:u32)->bool {
+    if id>=240 || w.east<0 {return false}
+    let i=(id%12).to_i32()*4
+    let j=(id/12).to_i32()*2
+    i<=w.east && i+3>=w.west && j<=w.south && j+1>=w.north
+}
+
+fn mojave_section_needed(q:MojaveView,id:u32)->bool {
+    if !mjz_touches(mjz_window(q),id) {return false}
+    let (n,_,_)=MJZ_PINS[id.to_u64()]
+    n!=0
+}
+
+fn mojave_section_clear(mut c:MojaveTen) {
+    c.raw=Vec.filled(0,0u16)
+    c.sources=Vec.filled(0,0u32)
+    c.window=MojaveWindow{}
+    for tag in mut c.tags {tag=0}
+}
+
+// Validate the compressed file first, then the exact size and CRC of the
+// two uncompressed byte planes. Both pins are specific to the address.
+priv fn mjz_planes(raw:[u8],id:u32)->Option<Vec<u8>> {
+    if id>=240 || raw.len()<=64 {return .None}
+    let (n,file,check)=MJZ_PINS[id.to_u64()]
+    if raw.len()!=n.to_u64() || std.hash.crc32c(raw)!=file {return .None}
+    let header=[0x315a4a4du32,4*(id%12),2*(id/12),4,2,MJZ_SITES.to_u32(),10,0x9bcbb6c4]
+    for k in 0u64..8 {
+        if std.bytes.load_u32_le(raw,k*4)!=header[k] {return .None}
+    }
+    let z=try {std.compress.deflate.inflate_zlib(raw[64..],
+            std.compress.deflate.Options{max_out:MJZ_SITES*2,size_hint:MJZ_SITES*2})?}
+        catch {
+            std.compress.deflate.Error.Malformed | std.compress.deflate.Error.Truncated |
+            std.compress.deflate.Error.OutputTooLarge | std.compress.deflate.Error.ChecksumMismatch |
+            std.compress.deflate.Error.BlockLimit | std.compress.deflate.Error.UnsupportedDictionary=>return .None
+        }
+    if z.len()!=MJZ_SITES*2 || std.hash.crc32c(z)!=check {return .None}
+    .Some(move z)
+}
+
+// Invert zigzag and both differences modulo 65536. Keep the bytes in
+// place, including the 0x8000 void, until the wanted pages are copied.
+@overflow(wrap)
+priv fn mjz_restore(mut z:[u8],width:u64) {
+    let n=z.len()/2
+    let above=[0u16;3296]
+    let at=0u64
+    while at<n {
+        let row=0u16
+        for i in 0u64..width {
+            let k=at+i
+            let pair=z[k].to_u16() | (z[k+n].to_u16()<<8)
+            row+=(pair>>1) ^ (0u16-(pair&1))
+            let height=above[i]+row
+            above[i]=height
+            z[k]=(height&255).to_u8()
+            z[k+n]=(height>>8).to_u8()
+        }
+        at+=width
+    }
+}
+
+@inline(always)
+priv fn mjz_height(z:[u16],page:u64,x:i32,y:i32)->f64 {
+    let h=z[page-MJZ_START+((y+48)*896+x+48).to_u64()].to_i32()
+    if h>=32768 {(h-65536).to_f64()*0.25} else {h.to_f64()*0.25}
+}
+
+priv fn mjz_copy(mut out:[u16],src:[u8],x:i32,y:i32) {
+    for j in 0u64..896 {
+        let at=(y.to_u64()*800+j)*3296+x.to_u64()*800
+        let to=j*896
+        for i in 0u64..896 {
+            out[to+i]=src[at+i].to_u16() | (src[at+i+MJZ_SITES].to_u16()<<8)
+        }
+    }
+}
+
+fn mojave_section_install(mut c:MojaveTen,raw:[u8],q:MojaveView,id:u32)->bool {
+    let w=mjz_window(q)
+    if !mjz_touches(w,id) {return false}
+    let .Some(z)=mjz_planes(raw,id) else {return false}
+    mjz_restore(mut z,3296)
+    let width=w.east-w.west+1
+    let height=w.south-w.north+1
+    if c.window!=w {
+        mojave_section_clear(mut c)
+        c.window=w
+        mjt_register(mut c)
+        c.raw=Vec.filled((width*height).to_u64()*MJZ_PAGE,0u16)
+    }
+    let x=(id%12).to_i32()*4
+    let y=(id/12).to_i32()*2
+    for j in std.num.max(y,w.north)..=std.num.min(y+1,w.south) {
+        for i in std.num.max(x,w.west)..=std.num.min(x+3,w.east) {
+            let offset=((j-w.north)*width+i-w.west).to_u64()*MJZ_PAGE
+            mjz_copy(mut c.raw[offset..offset+MJZ_PAGE],z,i-x,j-y)
+            c.sources[(j*48+i).to_u64()]=(MJZ_START+offset).to_u32()
+        }
+    }
+    for tag in mut c.tags {tag=0}
+    true
+}
+
+fn mojave_section_files(mut c:MojaveTen,q:MojaveView) needs {std.sys.Fs,std.sys.Stdio} {
+    for id in 0u32..240 {
+        if !mojave_section_needed(q,id) {continue}
+        let i=(id%12)*4
+        let j=(id/12)*2
+        let x=if i<10 {"0${i}"} else {"${i}"}
+        let y=if j<10 {"0${j}"} else {"${j}"}
+        let path="mojave-${x}-${y}-4x2.mjz"
+        let (n,_,_)=MJZ_PINS[id.to_u64()]
+        let raw=la_read(path,n.to_u64()+1)
+        if raw.len()!=0 && !mojave_section_install(mut c,raw,q,id) {
+            std.sys.Stdio.eprintln("Invalid ${path}, retaining prior relief")
+        }
+    }
+}
