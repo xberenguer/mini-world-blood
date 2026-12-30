@@ -122,3 +122,69 @@ cycle every 50 ms for cab and trailer clearance. The terminal shares
 the BCN1 sea-level datum. Cache `bcn_port_ground` directly after the
 streets and draw `bcn_port` after the moving water, passing Barcelona
 civil time before the UTC timestamp. Ship meshes stay in the cached base.
+
+## Moll Adossat and the passenger ships
+
+Set the clock to June 21, 2026 at 10:00 UTC (Barcelona noon). Try the
+following metric cameras. At 21:00 UTC the carts have returned to their
+bays and the ships have their deck lights on.
+
+| View | East (m) | North (m) | Zoom |
+| --- | ---: | ---: | ---: |
+| Port Vell, Moll Sud and Moll Adossat | 280 | −3020 | 0.46× |
+| Passenger ships across from the container terminal | 348 | −3855 | 1.45× |
+| Terminal E and the two boarding bridges | 302 | −3994 | 3.2× |
+| Pilot launch in transit | 229.64 | −3815.37 | 12× |
+| Terminal E baggage cart | 303.88 | −3999.95 | 12× |
+
+The 1,881 m face uses the [mapped quay](https://www.openstreetmap.org/way/4791315)
+and six building outlines from © OpenStreetMap contributors, ODbL 1.0,
+on December 30, 2026 at 10:52:53 UTC. The fixed 2025
+[ICGC orthophoto](https://www.icgc.cat/en/Geoinformation-and-Maps/Online-services-Geoservices/WMS-Orthoimages/WMS-Territorial-Orthophoto)
+(CC BY 4.0) places two ships alongside. The apparent bow-to-stern
+distances along the quay are about 290 m at D and 345 m at E. Parallax
+limits precision on high decks. Beams, superstructures, balconies,
+roof layouts, colors, lights and parking occupancy are illustrative.
+Neither ship generates a wake at berth. There is no live arrivals feed.
+
+The [port facilities guide, pages 18–19](https://www.portdebarcelona.cat/sites/default/files/content/file/2025/02/19/98/bcf.pdf#page=18)
+documents passenger and luggage handling. Small groups pass over the
+boarding bridges while carts load at rest, circle the service area and
+unload at the other bay. The two-minute circuits and local 07:00–20:00
+window at E and 08:00–21:00 at D are examples. The
+[November 2026 closure of C](https://www.portdebarcelona.cat/en/communication/news/port-barcelona-takes-steps-reorganise-cruise-terminals-adossat-wharf)
+leaves a historical shell here. C has no boarding activity.
+
+[Barcelona Pilots](https://www.barcelonapilots.es/spa/corporacion.php)
+operate around the clock. A modeled 13.5 m launch passes a small craft's
+wake in the survey at 4.85 knots, below the
+[inner port limit](https://www.boe.es/buscar/doc.php?id=BOE-A-2023-6719).
+The craft's identity and route are unknown. A 20-minute circuit keeps
+the entire hull in mapped water. Its smallest clearance to a dry BCN1
+cell is 14.99 m after accounting for hull dimensions and cell size.
+
+### Recheck the quay and the water
+
+Keep source files outside Git. The helper prints the pinned Overpass query
+and the ICGC request separately. Reuse the lab directory and BCN1 file
+from the city build.
+
+```sh
+python3 -B tools/bcn_port_adossat.py > "$lab/requests"
+head -n 1 "$lab/requests" > "$lab/adossat.osmql"
+curl -fsSL -A 'mini-world-blood/1 (+https://github.com/xberenguer/mini-world-blood)' \
+  --data-urlencode "data@$lab/adossat.osmql" https://overpass-api.de/api/interpreter \
+  -o "$lab/adossat.json"
+curl -fsSL "$(tail -n 1 "$lab/requests")" -o "$lab/adossat.jpg"
+python3 -B tools/bcn_port_adossat.py "$lab/adossat.json" \
+  --ortho "$lab/adossat.jpg" --city "$lab/barcelona.bin"
+blood test --release --guard -k 'Barcelona port'
+```
+
+The launch test follows 24,000 successive 50 ms steps through both
+turns and the wrap. Cart checks cover both directions, load changes and
+overnight parking. The port uses the original two draw calls. While
+drawing this layer, skip exactly the six corresponding generic shapes
+using `bcn_port_replaces(gid,v)` for walls and shadows. The matching
+ground pass reaches the 0.116× whole-city cache. Preserve the generic
+buildings when the port is disabled or the camera is unsupported.
