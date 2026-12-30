@@ -1,0 +1,138 @@
+namespace projector
+
+// Stand 256 is slot 30 in the shuffled survey. West flow reaches R6,
+// then N10, ES, M, E, J5 and Q6. Return via LS, K and the G2 hold.
+// All stamps use the existing booking. A path never claims a flight
+// across a north-flow change or during the single-strip works.
+const PRAT_256_SLOT:i64=30
+const PRAT_256_ENTRY:i64=84027  // Fourteenth R6 knot at 12 m/s.
+const PRAT_256_RELEASE:i64=9000
+const PRAT_256_CLEAR:i64=5000
+
+@derive(Copy)
+struct PratTarmac {
+    start:i64,end:i64,linked_in:bool=false,linked_out:bool=false
+}
+
+priv fn prat_west(ms:i64)->bool {
+    let t=bcn_clock(ms,LaView{})
+    !prat_work(t) && !prat_north(t)
+}
+
+priv fn prat_tarmac(id:i64,gate:i32,touch:i64,roll:i64)->PratTarmac {
+    let t=PratTarmac{start:touch+295000+auto_seed(id,7881).to_i64()%128000,
+        end:roll-410000-auto_seed(id,8224).to_i64()%115000}
+    if gate!=256 {return t}
+    // Extend only short taxi windows. The runway pair and number of
+    // simultaneously occupied stands do not change. Excess time at
+    // the inner holds is simulated waiting for a local clearance.
+    let dock=std.num.max(t.start,touch+PRAT_256_ENTRY+PRAT_256_DOCK+8000)
+    let lead=PRAT_256_RELEASE+PRAT_256_CLEAR+PRAT_256_ROLL+8000
+    let release=std.num.min(t.end,roll-lead)
+    if prat_west(touch) && prat_west(dock) {t.start=dock;t.linked_in=true}
+    if prat_west(roll) && prat_west(release) {t.end=release;t.linked_out=true}
+    t
+}
+
+@derive(Copy)
+struct PratTaxi {
+    jet:LaxFlight=LaxFlight{}
+    surface:LaxJetSurface=LaxJetSurface{apron:0.0,knots:0.0,axis: -1}
+}
+
+@inline
+priv fn prat_after_hold(ms:i64,stamp:i64,duration:i64)->i64 {
+    ms-std.num.clamp(ms-stamp,0i64,duration)
+}
+
+@inline
+priv fn prat_local_time(data:[u32],k:u64)->i64 {(data[3*k+2]&1048575).to_i64()}
+
+@inline
+priv fn prat_taxi_xy(w:u32)->MapPin {
+    MapPin{x:(w&65535).to_f64()/16.0-8000.0,y:(w>>16).to_f64()/16.0-11500.0}
+}
+
+@inline
+priv fn prat_taxi_vector(w:u32)->MapPin {
+    MapPin{x:((w&65535).to_f64()-32768.0)/32767.0,
+        y:((w>>16).to_f64()-32768.0)/32767.0}
+}
+
+// Speed changes along the curve. Keep the heading finite when stopped.
+// The tug reverses its travel direction while the nose stays aligned.
+priv fn prat_leg(data:[u32],ms:i64,depart:bool,id:i64,g:LaxLead)->PratTaxi {
+    let i=0u64
+    let j=data.len()/3-1
+    while i+1<j {
+        let k=(i+j)/2
+        if prat_local_time(data,k)>ms {j=k} else {i=k}
+    }
+    let a=prat_local_time(data,i)
+    let b=prat_local_time(data,j)
+    let tau=(ms-a).to_f64()/(b-a).to_f64()
+    let va=(data[3*i+2]>>20).to_f64()*0.01
+    let vb=(data[3*j+2]>>20).to_f64()*0.01
+    let u=tau*(2.0*va+(vb-va)*tau)/(va+vb)
+    let start=prat_taxi_xy(data[3*i])
+    let end=prat_taxi_xy(data[3*j])
+    let dx=end.x-start.x
+    let dy=end.y-start.y
+    let length=std.f64.sqrt(dx*dx+dy*dy)
+    let p=prat_taxi_vector(data[3*i+1])
+    let q=prat_taxi_vector(data[3*j+1])
+    let sign=if depart && a==PRAT_256_TUG { -length} else {length}
+    let x=lax_cubic(start.x,end.x,p.x*sign,q.x*length,u)
+    let y=lax_cubic(start.y,end.y,p.y*sign,q.y*length,u)
+    let backing=depart && ms<=PRAT_256_TUG
+    let forward=if depart && a<PRAT_256_TUG { -1.0f64} else {1.0}
+    let norm=forward/std.f64.sqrt(x.1*x.1+y.1*y.1)
+    let plane=prat_plane(g,id)
+    let jet=LaxFlight{e:x.0,n:y.0,de:x.1*norm,dn:y.1*norm,ticket:id,
+        weight:1.0,model:plane.0,paint:plane.1,
+        phase:if backing {.Pushback} else if depart {.TaxiOut} else {.TaxiIn}}
+    if (depart && i==0) || (!depart && b==PRAT_256_DOCK) {
+        // A320 and A321 stop with the same nose, so their centres
+        // differ by 3.47 m. Ease in the residual on the straight.
+        let anchor=if depart {start} else {end}
+        let ratio=la_101_taper(if depart {1.0-tau} else {tau})
+        let offset=jet.model.length.to_f64()*0.005+5.5
+        jet.e+=ratio*(g.at.x-offset*g.de-anchor.x)
+        jet.n+=ratio*(g.at.y-offset*g.dn-anchor.y)
+    }
+    let apron=if depart {1.0-la_101_taper((ms-PRAT_256_OUT_FADE).to_f64()/PRAT_256_OUT_SPAN.to_f64())}
+        else {la_101_taper((ms-PRAT_256_IN_FADE).to_f64()/PRAT_256_IN_SPAN.to_f64())}
+    // The 02 approach crosses K between the K7 and K6 markings.
+    // Cover the entire aircraft. No strobe in the ordinary taxi lanes.
+    let axis= -1i32
+    if depart && ms>PRAT_256_K7 && ms<PRAT_256_K6+2400 {axis=1}
+    if depart && ms>PRAT_256_G2 {axis=0}
+    let speed=(va+tau*(vb-va))/0.514444
+    PratTaxi{jet:jet,surface:LaxJetSurface{knots:speed,apron:apron,axis:axis}}
+}
+
+priv fn prat_transfer(b:PratTurns,ms:i64)->PratTaxi {
+    // The stand repeats every 82 bookings, well beyond its 37-ticket
+    // dwell. One modular lookup also covers the previous local day.
+    let id=b.ticket-((b.ticket-PRAT_256_SLOT)%PRAT_COUNT+PRAT_COUNT)%PRAT_COUNT
+    if id<b.ticket-PRAT_DWELL {return PratTaxi{}}
+    let touch=prat_event(b,id,false)
+    let roll=prat_event(b,id+PRAT_DWELL,true)
+    if ms<touch+PRAT_256_ENTRY || ms>=roll || (ms>touch+423000 && ms<roll-525000) {
+        return PratTaxi{}
+    }
+    let g=prat_gate(id)
+    let t=prat_tarmac(id,g.key,touch,roll)
+    if t.linked_in && ms<=t.start {
+        let hold=t.start-touch-PRAT_256_ENTRY-PRAT_256_DOCK
+        let leg=prat_after_hold(ms-touch-PRAT_256_ENTRY,PRAT_256_R6,hold)
+        return prat_leg(prat_256_in(),leg,false,id,g)
+    }
+    if t.linked_out && ms>=t.end {
+        let drop=prat_after_hold(ms-t.end,PRAT_256_TUG,PRAT_256_RELEASE)
+        let cross=prat_after_hold(drop,PRAT_256_K7,PRAT_256_CLEAR)
+        let hold=roll-t.end-PRAT_256_ROLL-PRAT_256_RELEASE-PRAT_256_CLEAR
+        return prat_leg(prat_256_out(),prat_after_hold(cross,PRAT_256_G2,hold),true,id,g)
+    }
+    PratTaxi{}
+}

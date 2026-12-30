@@ -18,9 +18,16 @@ The service clock uses Barcelona local time.
 | Both terminals and all three strips | 1798721300000 | 41296329 | 2082722 | 4774 |
 | Over the 24R numbers | 1798716313440 | 41305423 | 2102841 | 376 |
 | Slowing through exit R6 | 1798716373417 | 41297339 | 2080155 | 442 |
+| Exit to apron via N10 | 1798716538059 | 41294726 | 2079409 | 188 |
+| Swinging back to the stand | 1798716697059 | 41289874 | 2081758 | 188 |
 | Rolling onto stand 256 | 1798716744277 | 41290440 | 2081171 | 94 |
 | Cart arriving on the right | 1798716813797 | 41290440 | 2081171 | 94 |
 | First metres of pushback | 1798721505863 | 41290440 | 2081171 | 94 |
+| Tail out onto the apron | 1798721549863 | 41289986 | 2081443 | 125 |
+| Waiting at K7 | 1798721677463 | 41287084 | 2082798 | 188 |
+| Crossing 02/20 | 1798721700863 | 41287492 | 2083998 | 188 |
+| Pausing at G2 | 1798721865763 | 41292989 | 2101755 | 188 |
+| Lining up on 24L | 1798721925531 | 41292393 | 2103041 | 188 |
 | Departure roll on 24L | 1798721950650 | 41291884 | 2102293 | 376 |
 | T1 after sunset | 1798740000000 | 41288937 | 2075585 | 1319 |
 | A different jet approaching the illuminated 24R | 1798740013836 | 41305423 | 2102841 | 376 |
@@ -102,10 +109,40 @@ estimates. The jet bridges remain retracted.
   to 07:00 arrivals normally use 02 and UB, departures 06R. The November
   works replay uses 24L and G8. The four measured exit curves come from
   OSM ways 199201663, 189212423, 205056742 and 211257199. Each is
-  sampled at 17 equal distance stations. The model omits intervening taxi
-  legs between the exit, stand and departure queue. It keeps the same
-  aircraft through those gaps. Wind shifts, tactical clearances and
-  unscheduled closures are outside this replay.
+  sampled at 17 equal distance stations. Except for the stand 256 legs
+  below, the aircraft disappears between exit, stand and departure queue.
+  Wind shifts, tactical clearances and unscheduled closures are outside
+  this replay.
+
+## One continuous turn at stand 256
+
+Follow the same A320 or A321 through Ramp 13 during west flow. After
+R6 the model follows N10, ES, M, E, J5 and Q6 toward the nose-in stop.
+The 1,525 m leg includes a simulated pause after the rapid exit. The
+2,430 m departure starts in reverse. After a nine-second tow release it
+taxies via LS and K, pauses at K7, crosses 02/20 and waits again at G2
+before lining up. Strobes come on over the crossing and on the departure
+runway. The line-up, pushback arc, stops and speed changes are modeled.
+The same clock drives the runway, gate and waiting times. A leg crossing
+a change of configuration retains the old fade.
+
+The [stand chart, page 8](https://aip.enaire.es/AIP/contenido_AIP/AD/AD2/LEBL/LE_AD_2_LEBL_PDC_1_en.pdf#page=8)
+and section 20 of AD 2 LEBL guide the routing. The controls derive from
+27 OSM ways at the same survey time as the airport above. The following
+commands reproduce the numeric controls from a dated Overpass query.
+Use Python with NumPy and keep survey responses outside the checkout.
+
+```sh
+out=$(mktemp -d)
+python3 tools/bcn_airport_taxi.py > "$out/leg.osmql"
+curl -fsSL --data-urlencode "data@$out/leg.osmql" https://overpass-api.de/api/interpreter -o "$out/leg.json"
+python3 tools/bcn_airport_taxi.py "$out/leg.json" | cmp - src/bcnairporttaxiway.blood
+```
+
+A local 0.1 s sweep of rectangular aircraft envelopes left 9.4 m or
+more to the other parked envelopes and 20.2 m or more to T1. The
+50 ms motion tests cover both aircraft, heading and position at each
+handoff, all four holds and lighting on the two runways.
 
 Run the release guards with the filters `Barcelona airport` and
 `Air paint`. They check the runway ends, threshold and closure behavior,
