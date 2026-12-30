@@ -23,6 +23,16 @@ grid. Keep the simulation and scene rendering in shared Blood code.
 * Keep artwork, local maps, personal data, observations, media packs,
   credentials, saved state and intermediate captures out of Git.
 
+## Keep new detail soft in its surroundings
+
+For every city and corridor, check each addition at the same camera
+before and after, near and far, by day, at dusk and at night. Inspect
+the finished characters. Measure brightness, contrast and saturated
+areas against neighboring blocks as well as the previous frame. Flag
+outliers for review. Preserve observed light sources, signals, motion
+and material texture. Keep the checks out of the live frame loop.
+Record dated evidence and explain any unusually bright exception.
+
 ## Keep rendering cost tied to the view
 
 Keep the simulation and rendering in Blood. A larger world should increase
