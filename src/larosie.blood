@@ -1,0 +1,124 @@
+namespace projector
+
+// A 188 x 20 m rectangle wholly inside the marked exercise area.
+// x runs along the shore towards Granada. y increases inland.
+// The lane edges are x = +/-94 and y = -9, +11. See ROSIE.md.
+@inline
+priv fn rosie_pin(v:LaView,x:f64,y:f64,h:f64)->MapPin {
+    la_xy(v,9020.0+0.89202073*x+0.45199449*y, -33196.0-0.45199449*x+0.89202073*y,h)
+}
+
+priv fn rosie_demand(ms:i64,air:RegionAir,m:PortMetSample)->BeachDemand {
+    let t=la_location_date(ms,33.755376, -118.141209)
+    if t.hour<6 || t.hour>=20 {return BeachDemand{}}
+    let visits=beach_demand(t,air,m,playa_access(t))
+    let seconds=t.hour*3600+t.minute*60+t.second
+    let hours=roof_curve(std.num.min(seconds-21600,72000-seconds).to_f64()/600.0)
+    let dry=roof_curve((1.73-coast_sea_level(ms,m.water))/0.58)
+    visits.walk*=hours*dry
+    visits
+}
+
+@derive(Copy)
+struct RosiePair {
+    x:f64=0.0,y:f64=0.0,stride:f64=0.0,dog:f64=0.0,side:f64=0.0
+    dx:f64=1.0,dy:f64=0.0,step:f64=0.0,wag:f64=0.0,sniff:f64=0.0
+    size:f64=1.0,lead:bool=false,id:i32=0,opacity:i32=0
+}
+
+// The two through routes have opposite directions. Separate each
+// handler from the next by the same phase interval for the entire pass.
+priv fn rosie_walk(ms:i64,q:BeachDemand,i:i32)->RosiePair {
+    let lane=i%2
+    let cycle=132000+grain(q.date,lane+57)%25800
+    let off=(ms%cycle.to_i64()).to_i32()+i/2*(cycle/4)+grain(q.date,lane+814)%cycle
+    let f=(off%cycle).to_f64()/cycle.to_f64()
+    let id=grain(q.date,i+234)
+    let dir=if lane==0 {1.0f64} else { -1.0}
+    let x=dir*(176.0*f-88.0)
+    let y=(if lane==0 { -5.25f64} else {7.22})+0.48*std.f64.sin(x*0.15+id.to_f64())
+    let edge=roof_curve(std.f64.min(f,1.0-f)*15.0)
+    let visible=beach_presence(q.walk*0.91,id)
+    let lead=id%3==1
+    let a=(ms%(7810+id%2710).to_i64()).to_f64()*std.f64.TAU/(7810+id%2710).to_f64()
+    let forward=if lead {0.77+0.16*std.f64.cos(a)} else {1.32+2.19*std.f64.cos(a)}
+    let side=if lead {0.78+0.14*std.f64.sin(a)} else {0.98+0.79*std.f64.sin(a)}
+    let nose=if lead {0.0f64} else {roof_curve((std.f64.sin(a)-0.64)*2.9)}
+    let step=std.f64.sin((ms%445).to_f64()*std.f64.TAU/445.0)
+    RosiePair{x:x,y:y,stride:std.f64.sin((ms%950).to_f64()*std.f64.TAU/950.0),
+        dog:x+dir*forward,side:y+dir*side,dx:dir,step:step*(1.0-nose),sniff:nose,
+        wag:std.f64.sin((ms%333).to_f64()*std.f64.TAU/333.0),lead:lead,
+        size:0.69+(id%41).to_f64()*0.01,id:id,opacity:(edge*visible.to_f64()).to_i32()}
+}
+
+@derive(Copy)
+struct RosieGame {pair:RosiePair,ball:f64,y:f64,height:f64}
+
+// A small thrown ball, two short bounces and a roll. Start and stop
+// on the ground beside the handler. The same ball comes back in the
+// dog's mouth after pickup. t is seconds relative to release.
+priv fn rosie_game(t:f64,x:f64,y:f64,id:i32,power:i32)->RosieGame {
+    let raise=roof_curve(t+1.0)
+    let chase=roof_curve((t-0.14)/2.35)
+    let spin=roof_curve((t-2.56)/0.52)
+    let back=roof_curve((t-3.08)/2.70)
+    let rest=roof_curve((t-6.44)/0.83)
+    let face=std.f64.PI*(spin+rest)
+    let sniff=roof_curve((t-2.20)/0.29)-roof_curve((t-2.59)/0.24)+
+        roof_curve((t-5.62)/0.37)-roof_curve((t-6.26)/0.61)
+    let running=4.0*(chase*(1.0-chase)+back*(1.0-back))
+    let dog=RosiePair{x:x,y:y,dog:x+1.25+9.59*chase-9.59*back,
+        side:y+0.29*std.f64.sin(back*std.f64.PI),dx:std.f64.cos(face),dy:std.f64.sin(face),
+        step:std.f64.sin(t*std.f64.TAU/0.31)*running,sniff:sniff,
+        wag:std.f64.sin(t*std.f64.TAU/0.44),id:id,opacity:power}
+    let roll=std.f64.clamp((t-1.11)/0.84,0.0,1.0)
+    let ball=x+0.59+8.49*std.f64.clamp(t/1.11,0.0,1.0)+2.34*roll*(2.0-roll)
+    let h=0.08+1.08*raise
+    let side=y
+    if t>=0.0 && t<1.11 {
+        h=0.08+(1.11-t)*(1.08/1.11+4.905*t)
+    } else if t>=1.11 && t<1.43 {
+        h=0.08+4.905*(t-1.11)*(1.43-t)
+    } else if t>=1.43 && t<1.57 {
+        h=0.08+4.905*(t-1.43)*(1.57-t)
+    } else if t>=1.57 {h=0.08}
+    let held=roof_curve((t-2.42)/0.13)-roof_curve((t-6.07)/0.15)
+    ball+=(dog.dog+dog.dx*0.58-ball)*held
+    side+=(dog.side+dog.dy*0.58-side)*held
+    h+=held*(0.61-0.53*sniff-h)
+    if t>=6.07 {ball=x+0.59+0.08*std.f64.max(0.0,1.0-(t-6.07)/0.32)}
+    RosieGame{pair:dog,ball:ball,y:side,height:h}
+}
+
+fn la_rosie(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,a:RegionAir,met:PortMet) {
+    if !(v.zoom>1.6 && v.zoom<=48.0) || ms<1577836800000 || ms>4102444800000 ||
+            g.len()!=1280*832 || d.len()!=g.len() ||
+            !grand_in(rosie_pin(v,0.0,1.0,0.0),v.zoom*39.0+4.0) {return}
+    let q=rosie_demand(ms,a,portmet_sample(met,ms,9020.0, -33196.0))
+    if q.walk<=0.0 {return}
+    let detail=roof_curve((v.zoom-1.6)/4.0)
+    for i in 0i32..8 {
+        let p=rosie_walk(ms,q,i)
+        rosie_pair(mut g,d,v,l,p,detail)
+    }
+    for i in 0i32..3 {
+        let id=grain(q.date,i+805)
+        let cycle=27000+id%18400
+        let elapsed=ms+(id*917).to_i64()
+        let tick=elapsed%cycle.to_i64()
+        let turn=(elapsed/cycle.to_i64()).to_i32()
+        let rank=grain(id,turn/22)
+        let x= -6.0+(i-1).to_f64()*52.0+(rank%215).to_f64()*0.01-1.0
+        let y=0.28+(rank%145).to_f64()*0.01
+        if !grand_in(rosie_pin(v,x+5.5,y,0.0),v.zoom*3.5+3.0) {continue}
+        let age=(turn%22)*cycle+tick.to_i32()
+        let stay=roof_curve(std.num.min(age,cycle*20-age).to_f64()/8400.0)
+        let power=beach_presence(q.walk*(if i==1 {1.0f64} else {0.70}),rank)
+        let visible=(power.to_f64()*stay).to_i32()
+        if visible<=0 {continue}
+        let r=rosie_game(tick.to_f64()*0.001-2.0,x,y,rank,visible)
+        r.pair.wag=std.f64.sin((ms%440).to_f64()*std.f64.TAU/440.0)
+        rosie_pair(mut g,d,v,l,r.pair,detail)
+        rosie_toss(mut g,d,v,l,r,detail)
+    }
+}
