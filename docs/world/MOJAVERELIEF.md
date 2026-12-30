@@ -4,8 +4,9 @@
 
 The [optional 50 m material survey](MOJAVEMATERIAL.md) adds soil and
 vegetation variation to the same slopes in the native replay.
-For narrower washes in Death Valley, compare the [25 m Black Mountains
-page](MOJAVEFINE.md) at the two closest zoom levels.
+See [Telescope Peak at 128 km across](MOJAVEMIDDLE.md) for the
+current blend into the 200 m survey. For narrower washes, compare the
+[25 m surveys across the whole region](MOJAVE25.md).
 
 ## Black Mountains at 25 m
 
@@ -127,8 +128,9 @@ The [gallery recipes](../../tools/mojave-shots.txt) use identical crop
 coordinates for both editions. Rendering checks the full frames and
 the decoded WebPs. The focused check verifies the committed copies.
 On these cameras, panning 2 km east and 1.75 km north left the complete
-overlapping cells pixel-identical. At Charleston Peak the editions
-also matched at midnight and in the 100 m daytime overview.
+overlapping cells pixel-identical. The original editions also matched
+at midnight and in the 100 m daytime overview. Current MJR2 builds
+retain [grouped daytime relief](MOJAVEMIDDLE.md) at 100 m.
 
 ## Original corridor download and examples
 
@@ -261,9 +263,11 @@ Both editions share the daylight and shadow calculations.
    come from the regional model.
 5. Cache a brightness correction per occupied site. Sample it with the
    same half-metre camera registration as the regional plane. Fade the
-   correction with scale from 35 to 100 m per displayed sample. At 100 m
-   and farther or in full darkness the layer is idle. Draw the route
-   key after the correction and before the common 5 × 7 glyph pass.
+   correction with scale from 35 to 100 m per displayed sample. MJR1
+   stops there. Current MJR2 builds blend in 100 m groups and then
+   return to the base survey by 200 m. Neither layer adds light at
+   night. Draw the route key after the correction and before the
+   common 5 × 7 glyph pass.
 
 ## Low sun in the ravines
 

@@ -1,0 +1,189 @@
+namespace projector
+
+test "Mojave 100 m optical and slope weights conserve full light across both pitch boundaries" {
+    let previous=0u32
+    for i in 0i32..=2200 {
+        let step=i.to_f64()*0.1
+        let fine=std.f64.round(256.0*roof_curve((100.0-step)/65.0)).to_u32()
+        let mid=mojave_middle_weight(step)
+        assert mid<=256 && fine+mid<=256
+        if step<=100.0 {assert fine+mid==256 && mid>=previous && mid-previous<=1}
+        else {assert mid<=previous && previous-mid<=1}
+        if step<=35.0 || step>=200.0 {assert mid==0}
+        previous=mid
+    }
+    assert mojave_middle_weight(100.0)==256 && mojave_middle_weight(150.0)==128
+    let h=[0.0f64;100]
+    for i in 0u64..100 {h[i]=(80*(i%10)+40*(i/10)).to_f64()}
+    assert mj100_lattice(h, -1, -1)==30.0 && mj100_lattice(h,0,0)==90.0
+    assert mj100_lattice(h,15,15)==990.0 && mj100_lattice(h,16,16)==1050.0
+    assert mj100_axis(0,3840)==MojaveAxis{lo:0,hi:1,weight:0}
+    assert mj100_axis(768000,3840)==MojaveAxis{lo:3838,hi:3839,weight:256}
+    assert mj100_axis(3200,3840)==MojaveAxis{lo:15,hi:16,weight:128}
+}
+
+test "Mojave 100 m keeps all four signed observations and uses the real adjacent tile" {
+    let raw=Vec.filled(MJR_BASE+2048,0u8)
+    let base=Vec.filled(64+4096*24,0u8)
+    let mask=Vec.filled(1920*10,255u8)
+    let codes=[0u8;256]
+    let sun=MojaveSun{east:0.8,north:0.0,up:0.6}
+    let k=8u64*16+15
+    raw[64]=1
+    let end=MJR_BASE+1024+16*32
+    raw[end]=97;raw[end+1]=98;raw[end+32]=248;raw[end+33]=113
+    assert mj100_residual(raw,2,0,8)==75.0
+    mj100_light(mut codes,base,raw,mask,sun,0,0)
+    assert codes[k]==128
+    raw[66]=2
+    mj100_light(mut codes,base,raw,mask,sun,0,0)
+    assert codes[k]<100 && codes[k-1]==128
+    sun.east= -0.8
+    mj100_light(mut codes,base,raw,mask,sun,0,0)
+    assert codes[k]>140
+    for kind in [4u8,6,7] {
+        for x in [7i32,8] {
+            let m=mojave_cell(x,4)+2
+            base[m]=kind
+            mj100_light(mut codes,base,raw,mask,sun,0,0)
+            assert codes[k]==128
+            base[m]=0
+        }
+    }
+    for tap in mut mask {tap=0}
+    mj100_light(mut codes,base,raw,mask,sun,0,0)
+    assert codes[k]==128
+    mj100_light(mut codes,base,raw,mask,MojaveSun{},0,0)
+    for q in codes {assert q==128}
+}
+
+test "Mojave 100 m rejects incomplete optical groups and averages responses, never categories" {
+    let data=Vec.filled(64+15364,0u8)
+    let palette=Vec.filled(65536,0u32)
+    mjm_palette(mut palette)
+    for at in [64u64,66,15424,15426] {data[at]=0x25;data[at+1]=0x84}
+    assert mj100_material(data,0,0,[])==0x7c8086
+    for at in [66u64,15424] {data[at]=0x65;data[at+1]=0x8c}
+    assert mj100_material(data,0,0,[])==0x818181
+    assert mj100_material(data,0,0,palette)==0x818181
+    for kind in [4u8,6,7,11,255] {
+        for at in [64u64,66,15424,15426] {
+            let old=data[at]
+            data[at]=kind
+            assert mj100_material(data,0,0,palette)==MJM_NEUTRAL
+            data[at]=old
+        }
+    }
+}
+
+test "Atlas 100 m joins wraparound pages and blends with 50 m only once" {
+    let c=Corridor{}
+    c.terrain.middle.pages=Vec.filled(CORRIDOR_MIDDLE_PAGES*256,0x80808080u32)
+    c.terrain.middle.owners=Vec.filled(CORRIDOR_MIDDLE_PAGES,0u32)
+    c.terrain.owners=Vec.filled(CORRIDOR_PAGES,0u32)
+    c.terrain.pages=Vec.filled(CORRIDOR_PAGES*1024,0x70808080u32)
+    let codes=Vec.filled(MJ100_SLOTS*256,128u8)
+    let values=[64u8,128,160,224]
+    for side in [1i32,32,64,106,162,199] {
+        let pos=(side*8).to_f64()-0.5
+        let p=MapPin{x:pos,y:pos}
+        for j in 0i32..2 {
+            for i in 0i32..2 {
+                let u=side-1+i
+                let v=side-1+j
+                let tag=(u+240*v+1).to_u32()
+                let slot=((u&63)+64*(v&63)).to_u64()
+                let k=((1-j)*240+(1-i)*15).to_u64()
+                let val=values[(i+2*j).to_u64()]
+                c.terrain.owners[((u&31)+32*(v&31)).to_u64()]=tag
+                c.terrain.middle.owners[slot]=tag
+                c.terrain.middle.pages[256*slot+k]=(val.to_u32()<<24)|MJM_NEUTRAL
+                codes[256*mj100_slot(u,v)+k]=val
+            }
+        }
+        let delta=mj100_diff(codes,mj100_x(side*3200,MJ100_COLS),mj100_y(side*3200,MJ100_COLS,MJ100_ROWS))
+        assert delta==16*65536 && corridor_middle(mut c,p).slope==delta
+        let raw=0x808080u32
+        c.terrain.amount=0;c.terrain.middle.power=256
+        assert corridor_finer(mut c,p,raw)==0x909090
+        c.terrain.amount=128;c.terrain.middle.power=128
+        assert corridor_finer(mut c,p,raw)==raw
+        c.terrain.amount=256;c.terrain.middle.power=0
+        assert corridor_finer(mut c,p,raw)==0x707070
+    }
+}
+
+test "Mojave 100 m four-lane shading agrees with scalar slopes and spectral response" {
+    let row=[0u32;1280]
+    let expected=[0u32;1280]
+    let xs=[MojaveAxis{};1280]
+    let cell=[0u64;1280]
+    let alpha=[0u32;640]
+    let hue=[0u32;2048]
+    let shade=[0u8;2048]
+    for i in 0u64..2048 {
+        let word=(i*15817%65536).to_u32()
+        hue[i]=mjm_gain(word)
+        shade[i]=(48+(i*127)%177).to_u8()
+    }
+    for i in 0u64..640 {alpha[i]=(i*19%257).to_u32()}
+    for i in 0u64..1280 {
+        let left=i*37%1024
+        xs[i]=MojaveAxis{lo:left,hi:(left+1)%1024,weight:(i*13%257).to_u32()}
+        cell[i]=i/2
+    }
+    for weight in [0u32,1,95,128,254,256] {
+        let y=MojaveAxis{lo:0,hi:1024,weight:256-weight}
+        for i in 0u64..1280 {
+            row[i]=(i*270073%16777216).to_u32()
+            let x=xs[i]
+            let diff=mj100_diff(shade,x,y)
+            let k=256+((diff*weight.to_i32()+4194304)>>23)
+            let lit=brighten(row[i],k.to_u32())
+            let top=twilight(hue[x.hi],hue[x.lo],x.weight)
+            let bottom=twilight(hue[1024+x.hi],hue[1024+x.lo],x.weight)
+            expected[i]=mjm_apply(lit,twilight(bottom,top,y.weight),alpha[cell[i]])
+        }
+        mj100_shade(mut row,shade,xs,y,weight)
+        mjm_gains(mut row,hue,xs,y,alpha,cell)
+        for i in 0u64..1280 {assert row[i]==expected[i]}
+    }
+}
+
+test "Mojave 100 m optical ring holds both taps at every pan phase through 150 m" {
+    for offset in 0i32..1600 {
+        let d=2*offset+150
+        let left=mj100_axis(d,3840).lo>>4
+        let right=mj100_axis(d+2558*150,3840).hi>>4
+        let bottom=mj100_axis(d+1662*150,3200).hi>>4
+        assert right-left<MJM_COLS && bottom-left<MJM_ROWS
+    }
+    // The byte mean shortcut must keep the exceptional -128 code.
+    let raw=Vec.filled(MJR_BASE+1024,0u8)
+    for i in 0u64..256 {
+        let x=(i%16).to_i32()
+        let y=(i/16).to_i32()
+        let p=MJR_BASE+i%16*2+i/16*64
+        raw[p]=i.to_u8();raw[p+1]=(255-i).to_u8()
+        raw[p+32]=(i*17%256).to_u8();raw[p+33]=(i*61%256).to_u8()
+        let top=mjr_offset(raw,1,2*x,2*y)+mjr_offset(raw,1,2*x+1,2*y)
+        let low=mjr_offset(raw,1,2*x,2*y+1)+mjr_offset(raw,1,2*x+1,2*y+1)
+        assert mj100_residual(raw,1,x,y)==(top+low).to_f64()*0.25
+    }
+}
+
+test "Atlas 100 m light changes clear the right pages, including a clock reversal" {
+    let c=Corridor{}
+    c.terrain.survey=Vec.filled(1,0u8)
+    c.terrain.middle.owners=Vec.filled(3,0u32)
+    let ms=1798480800000i64
+    corridor_time(mut c,ms)
+    c.terrain.middle.owners[0]=85
+    corridor_time(mut c,ms+29999)
+    assert c.terrain.middle.owners[0]==85
+    corridor_time(mut c,ms+30000)
+    assert c.terrain.middle.owners[0]==0
+    c.terrain.middle.owners[2]=89
+    corridor_time(mut c,ms)
+    assert c.terrain.middle.owners[2]==0
+}

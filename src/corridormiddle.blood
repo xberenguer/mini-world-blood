@@ -1,0 +1,92 @@
+namespace projector
+
+// The geographic camera requests only visible 100 m pages. The 64 x 64
+// ring spans 102.4 km per axis. A tag guards every reuse, even on a
+// teleport. The 50/25 m caches retain their own ownership and lifetime.
+const CORRIDOR_MIDDLE_PAGES:u64=64*64
+
+struct CorridorMiddle {
+    power:u32=0,owners:Vec<u32>=Vec.filled(0,0u32)
+    pages:Vec<u32>=Vec.filled(0,0u32),cover:Vec<u16>=Vec.filled(0,0u16)
+}
+
+@derive(Copy)
+struct CorridorResponse {
+    slope:i32=0,tint:u32=MJM_NEUTRAL,amount:u32=0
+}
+
+@overflow(wrap)
+priv fn corridor_middle_load(mut c:Corridor,x:i32,y:i32,slot:u64,tag:u32) {
+    let t=mojave_sun(c.terrain.sky,320800+1600*x,4031200-1600*y)
+    let shade=[128u8;256]
+    if c.terrain.relief.len()==MJR_WIDE_BYTES && mjr_tile(c.terrain.relief,x,y)>0 {
+        corridor_reference(mut c,x,y)
+        mj100_light(mut shade,c.terrain.survey,c.terrain.relief,c.terrain.mask,t,x,y)
+    }
+    let start=slot*256
+    if c.terrain.material.len()==MJM_BYTES {
+        for j in 0i32..8 {
+            let row=((y*8+j)&511)*512
+            for i in 0i32..8 {
+                let at=mojave_cell(x*8+i,y*8+j)
+                let point=mojave_sample(c.terrain.survey,at,c.terrain.phase)
+                c.terrain.middle.cover[(row+((x*8+i)&511)).to_u64()]=mjm_strength(t.up,point,256).to_u16()
+            }
+        }
+        for j in 0i32..16 {
+            for i in 0i32..16 {
+                let k=(j*16+i).to_u64()
+                let gain=mj100_material(c.terrain.material,x*16+i,y*16+j,[])
+                c.terrain.middle.pages[start+k]=(shade[k].to_u32()<<24)|gain
+            }
+        }
+    } else {
+        for k in 0u64..256 {c.terrain.middle.pages[start+k]=(shade[k].to_u32()<<24)|MJM_NEUTRAL}
+    }
+    c.terrain.middle.owners[slot]=tag
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn corridor_middle_address(mut c:Corridor,x:i32,y:i32)->u64 {
+    let u=x>>4
+    let v=y>>4
+    let slot=((u&63)+64*(v&63)).to_u64()
+    let tag=(u+240*v+1).to_u32()
+    if c.terrain.middle.owners[slot]!=tag {corridor_middle_load(mut c,u,v,slot,tag)}
+    slot*256+((y&15)*16+(x&15)).to_u64()
+}
+
+// Return a signed Q16 incidence difference and interpolated optical
+// gain separately. The caller combines levels before touching RGB.
+@overflow(wrap)
+fn corridor_middle(mut c:Corridor,p:MapPin)->CorridorResponse {
+    if c.terrain.middle.owners.len()==0 {
+        c.terrain.middle.pages=Vec.filled(CORRIDOR_MIDDLE_PAGES*256,0x80808080u32)
+        c.terrain.middle.owners=Vec.filled(CORRIDOR_MIDDLE_PAGES,0u32)
+        if c.terrain.material.len()==MJM_BYTES {c.terrain.middle.cover=Vec.filled(CORRIDOR_MIDDLE_PAGES*64,0u16)}
+    }
+    let u=2.0*p.x+0.5
+    let v=2.0*p.y+0.5
+    let x=u.to_i32()
+    let y=v.to_i32()
+    let fx=((u-x.to_f64())*256.0+0.5).to_i32()
+    let fy=((v-y.to_f64())*256.0+0.5).to_i32()
+    let a=corridor_middle_address(mut c,x,y)
+    let b=if (x&15)==15 {corridor_middle_address(mut c,x+1,y)} else {a+1}
+    let d=if (y&15)==15 {corridor_middle_address(mut c,x,y+1)} else {a+16}
+    let e=if (y&15)==15 {if (x&15)==15 {corridor_middle_address(mut c,x+1,y+1)} else {d+1}} else {b+16}
+    let nw=c.terrain.middle.pages[a]
+    let ne=c.terrain.middle.pages[b]
+    let sw=c.terrain.middle.pages[d]
+    let se=c.terrain.middle.pages[e]
+    let top=(nw>>24).to_i32()*(256-fx)+(ne>>24).to_i32()*fx
+    let bottom=(sw>>24).to_i32()*(256-fx)+(se>>24).to_i32()*fx
+    let diff=top*(256-fy)+bottom*fy-8388608
+    if c.terrain.material.len()==0 {return CorridorResponse{slope:diff}}
+    let gain=corridor_texel(nw,ne,sw,se,fx.to_u32(),fy.to_u32())
+    let i=(p.x+0.5).to_i32()
+    let j=(p.y+0.5).to_i32()
+    let amount=c.terrain.middle.cover[((j&511)*512+(i&511)).to_u64()].to_u32()
+    CorridorResponse{slope:diff,tint:gain,amount:amount}
+}

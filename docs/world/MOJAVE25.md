@@ -5,7 +5,8 @@ Try **Sheephole Valley** at 10 am Pacific on December 28, 2026. Zoom to
 where the slopes meet the valley floor. Keep the camera still and switch
 to 3 pm to see how the sun changes the shaded side. The same grid reaches
 all the way to the Black Mountains and Charleston Peak, including land
-far from any road.
+far from any road. For a wider look, [compare the same region at
+128 km across](MOJAVEMIDDLE.md).
 
 ## Follow the wash
 

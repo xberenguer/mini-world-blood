@@ -1,0 +1,269 @@
+namespace projector
+
+// MJR2 and MJM1 at intermediate distances. A 100 m receiver occupies
+// a registered two by two block of 50 m observations. A direct gain and
+// a material gain each replace the corresponding 50 m contribution.
+// No extra survey, new coverage or route-dependent detail.
+@inline
+fn mojave_middle_weight(step:f64)->u32 {
+    if !(step>35.0 && step<200.0) {return 0}
+    if step<100.0 {return 256-std.f64.round(256.0*roof_curve((100.0-step)/65.0)).to_u32()}
+    std.f64.round(256.0*roof_curve((200.0-step)/100.0)).to_u32()
+}
+
+// The 200 m knot just west of x=0 is at x=-1.5 in receiver units.
+// At x=-1..16 this accesses exactly the ten parent sites with halo.
+@inline(always)
+@overflow(wrap)
+priv fn mj100_lattice(q:[f64],x:i32,y:i32)->f64 {
+    let u=x*2+3
+    let v=y*2+3
+    let p=((u>>2)+10*(v>>2)).to_u64()
+    let fx=(u&3).to_f64()*0.25
+    let fy=(v&3).to_f64()*0.25
+    ridge_lerp(ridge_lerp(q[p],q[p+1],fx),ridge_lerp(q[p+10],q[p+11],fx),fy)
+}
+
+// The four 50 m sites all lie inside one linear MJV1 patch. Its mean
+// is therefore its value at their centre. Keep all four residuals
+// signed until after summing, including the 13 wide exceptions.
+@inline(always)
+@overflow(wrap)
+priv fn mj100_residual(z:[u8],tile:u64,x:i32,y:i32)->f64 {
+    let p=MJR_BASE+(tile-1)*1024+((2*y&31)*32+(2*x&31)).to_u64()
+    let pair=std.bytes.load_u16_le(z,p).to_u32()|(std.bytes.load_u16_le(z,p+32).to_u32()<<16)
+    // Four signed bytes shifted into unsigned lanes. A zero lane
+    // after the shift can mark a wide exception. Resolve these with
+    // the regular MJR decoder, including genuine -128 values.
+    let q=pair^0x80808080
+    if ((q-0x01010101)&(q^0xffffffff)&0x80808080)==0 {
+        let lanes=(q&0x00ff00ff)+((q>>8)&0x00ff00ff)
+        return ((lanes&65535)+(lanes>>16)).to_f64()*0.25-128.0
+    }
+    let i=2*x
+    let j=2*y
+    let n=mjr_offset(z,tile,i,j)+mjr_offset(z,tile,i+1,j)
+    let s=mjr_offset(z,tile,i,j+1)+mjr_offset(z,tile,i+1,j+1)
+    (n+s).to_f64()*0.25
+}
+
+// Compute a centred 200 m derivative of the area means. Keep the
+// measured long skyline instead of adding another short contact ray
+// when the 50 m detail recedes. Missing, developed, snow/ice, water
+// and disputed taps do not contribute a local slope.
+@overflow(wrap)
+fn mj100_light(mut codes:[u8],base:[u8],z:[u8],mask:[u8],sun:MojaveSun,
+        tx:i32,ty:i32) {
+    for code in mut codes {code=128}
+    let own=mjr_tile(z,tx,ty)
+    if own==0 || sun.up<=0.0 {return}
+    let dry=[false;100]
+    let vis=[0.0f64;100]
+    let ref=[0.0f64;100]
+    mjr_reference(mut dry,mut vis,mut ref,base,mask,sun,tx,ty)
+    let land=[false;144]
+    let parent=[0.0f64;100]
+    for j in 0i32..10 {
+        for i in 0i32..10 {
+            let at=mojave_cell(8*tx+i-1,8*ty+j-1)
+            let k=(10*j+i).to_u64()
+            parent[k]=mojave_height(base,at).to_f64()
+            land[(12*j+i).to_u64()]=dry[k] && (base[at+2]&15)!=4
+        }
+    }
+    mjr_exclude(mut land,tx*8-1,ty*8-1)
+    let h=[0.0f64;324]
+    let open=[false;324]
+    for j in -1i32..=16 {
+        let side=ty+(j>>4)
+        let middle=if side==ty {own} else {mjr_tile(z,tx,side)}
+        for i in -1i32..=16 {
+            let k=(18*(j+1)+i+1).to_u64()
+            if !land[(12*((j>>1)+1)+(i>>1)+1).to_u64()] {continue}
+            let tile=if i>=0 && i<16 {middle} else {mjr_tile(z,tx+(i>>4),side)}
+            if tile==0 {continue}
+            h[k]=mj100_lattice(parent,i,j)+mj100_residual(z,tile,i,j)
+            open[k]=true
+        }
+    }
+    let ambient=(0.37+0.10*desert_fraction(sun.up*2.0))/0.73
+    let weight=128.0*roof_curve(sun.up/0.16)
+    for j in 0i32..16 {
+        for i in 0i32..16 {
+            let k=(18*(j+1)+i+1).to_u64()
+            if !open[k] || !open[k-1] || !open[k+1] || !open[k-18] || !open[k+18] {continue}
+            let e=(h[k+1]-h[k-1])*0.005
+            let n=(h[k-18]-h[k+18])*0.005
+            let hit=std.f64.max(0.0,mojave_incidence(sun,e,n))*mj100_lattice(vis,i,j)
+            let broad=mj100_lattice(ref,i,j)
+            let gain=std.f64.round(weight*(hit-broad)/(ambient+broad)).to_i32()
+            codes[(16*j+i).to_u64()]=std.num.clamp(128+gain,48,224).to_u8()
+        }
+    }
+}
+
+// Average the actual display response, never the packed class or
+// reflectance fields. An unsupported quarter neutralizes that block.
+@inline(always)
+priv fn mj100_open(word:u32)->bool {
+    let k=word&15
+    k<=10 && k!=4 && k!=6 && k!=7
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn mj100_mean(a:u32,b:u32,c:u32,d:u32)->u32 {
+    let rb=(a&0xff00ff)+(b&0xff00ff)+(c&0xff00ff)+(d&0xff00ff)
+    let g=(a&0xff00)+(b&0xff00)+(c&0xff00)+(d&0xff00)
+    (((rb+0x020002)>>2)&0xff00ff)|(((g+0x200)>>2)&0xff00)
+}
+
+@inline(always)
+@overflow(wrap)
+fn mj100_material(data:[u8],x:i32,y:i32,palette:[u32])->u32 {
+    let at=64u64+4*(y*7680+x).to_u64()
+    let top=std.bytes.load_u32_le(data,at)
+    let bottom=std.bytes.load_u32_le(data,at+15360)
+    let a=top&65535
+    let b=top>>16
+    let c=bottom&65535
+    let d=bottom>>16
+    if palette.len()==65536 {
+        let u=palette[a.to_u64()]
+        let v=palette[b.to_u64()]
+        let w=palette[c.to_u64()]
+        let t=palette[d.to_u64()]
+        if ((u|v|w|t)&0x80000000)!=0 {return MJM_NEUTRAL}
+        return mj100_mean(u,v,w,t)
+    }
+    if !mj100_open(a) || !mj100_open(b) || !mj100_open(c) || !mj100_open(d) {return MJM_NEUTRAL}
+    mj100_mean(mjm_gain(a),mjm_gain(b),mjm_gain(c),mjm_gain(d))
+}
+
+// The 199 m edge sees fewer than 162 by 106 tiles including the halo.
+// Cache only one byte per 100 m site. The regional camera can replay a
+// zoom or a weather update at the same UTC without recomputing slopes.
+const MJ100_COLS:u64=162
+const MJ100_ROWS:u64=106
+const MJ100_SLOTS:u64=MJ100_COLS*MJ100_ROWS
+struct MojaveMiddle {
+    stamp:i64=0,owners:Vec<u32>=Vec.filled(0,0u32),shade:Vec<u8>=Vec.filled(0,0u8)
+}
+
+@inline(always)
+priv fn mj100_slot(x:i32,y:i32)->u64 {
+    x.to_u64()%MJ100_COLS+MJ100_COLS*(y.to_u64()%MJ100_ROWS)
+}
+
+@overflow(wrap)
+fn mj100_prepare(mut c:MojaveMiddle,base:[u8],raw:[u8],mask:[u8],sky:MojaveSky,
+        q:MojaveView)->u64 {
+    if c.owners.len()!=MJ100_SLOTS {
+        c.owners=Vec.filled(MJ100_SLOTS,0u32)
+        c.shade=Vec.filled(256*MJ100_SLOTS,128u8)
+    } else if c.stamp!=q.ms {
+        for tag in mut c.owners {tag=0}
+    }
+    c.stamp=q.ms
+    let left=std.num.max(0,q.east-320000-640*q.scale-100)/1600
+    let right=std.num.min(383999,q.east-320000+640*q.scale+100)/1600
+    let top=std.num.max(0,4032000-q.north-416*q.scale-100)/1600
+    let bottom=std.num.min(319999,4032000-q.north+416*q.scale+100)/1600
+    let loaded=0u64
+    for y in top..=bottom {
+        for x in left..=right {
+            let slot=mj100_slot(x,y)
+            let tag=(240*y+x+1).to_u32()
+            if c.owners[slot]==tag {continue}
+            let p=slot*256
+            let sun=mojave_sun(sky,320800+1600*x,4031200-1600*y)
+            mj100_light(mut c.shade[p..p+256],base,raw,mask,sun,x,y)
+            c.owners[slot]=tag
+            loaded+=1
+        }
+    }
+    loaded
+}
+
+// Sample locations in half metres, including odd pitch and the final
+// half square. Clamp the coordinate before the interpolation fraction.
+@inline(always)
+@overflow(wrap)
+fn mj100_axis(d:i32,n:i32)->MojaveAxis {
+    let q=std.num.clamp(d-100,0,(n-1)*200)
+    let lo=std.num.min(n-2,q/200)
+    MojaveAxis{lo:lo.to_u64(),hi:(lo+1).to_u64(),weight:((q-lo*200)*256+100).to_u32()/200}
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn mj100_column(i:u64,cols:u64)->u64 {(i>>4)%cols*256+(i&15)}
+
+@inline(always)
+@overflow(wrap)
+priv fn mj100_row(i:u64,cols:u64,rows:u64)->u64 {(i>>4)%rows*cols*256+(i&15)*16}
+
+// Compute wrapping page offsets once per row or column. The two
+// independent offsets compose even across a corner of the ring.
+@inline
+fn mj100_x(d:i32,cols:u64)->MojaveAxis {
+    let x=mj100_axis(d,3840)
+    MojaveAxis{lo:mj100_column(x.lo,cols),hi:mj100_column(x.hi,cols),weight:x.weight}
+}
+
+@inline
+fn mj100_y(d:i32,cols:u64,rows:u64)->MojaveAxis {
+    let y=mj100_axis(d,3200)
+    MojaveAxis{lo:mj100_row(y.lo,cols,rows),hi:mj100_row(y.hi,cols,rows),weight:y.weight}
+}
+
+@inline(always)
+@overflow(wrap)
+fn mj100_diff(samples:[u8],x:MojaveAxis,y:MojaveAxis)->i32 {
+    let a=x.lo+y.lo
+    let b=x.hi+y.lo
+    let c=x.lo+y.hi
+    let d=x.hi+y.hi
+    let fx=x.weight.to_i32()
+    let fy=y.weight.to_i32()
+    let north=samples[a].to_i32()*(256-fx)+samples[b].to_i32()*fx
+    let south=samples[c].to_i32()*(256-fx)+samples[d].to_i32()*fx
+    north*(256-fy)+south*fy-8388608
+}
+
+// A positive Q23 bias expresses the scalar neutral 128 and final
+// rounding without a signed right shift. One lane per terrain sample.
+@inline(always)
+@overflow(wrap)
+priv fn mj100_quad(samples:[u8],a:u64,b:u64,c:u64,d:u64)->simd<u32,4> {
+    std.simd.u32x4.from_array([samples[a].to_u32(),samples[b].to_u32(),samples[c].to_u32(),samples[d].to_u32()])
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn mj100_bright(raw:simd<u32,4>,gain:simd<u32,4>)->simd<u32,4> {
+    std.simd.u32x4.min(((raw&ink_lanes(255))*gain)>>ink_lanes(8),ink_lanes(255))
+}
+
+@overflow(wrap)
+priv fn mj100_shade(mut row:[u32],shade:[u8],mx:[MojaveAxis],y:MojaveAxis,weight:u32) {
+    let top=ink_lanes(256-y.weight)
+    let bottom=ink_lanes(y.weight)
+    let bias=ink_lanes(4194304+8388608*(256-weight))
+    for j in 0u64..320 {
+        let i=j*4
+        let a=mx[i];let b=mx[i+1];let c=mx[i+2];let d=mx[i+3]
+        let east=std.simd.u32x4.from_array([a.weight,b.weight,c.weight,d.weight])
+        let west=ink_lanes(256)-east
+        let nw=mj100_quad(shade,y.lo+a.lo,y.lo+b.lo,y.lo+c.lo,y.lo+d.lo)
+        let ne=mj100_quad(shade,y.lo+a.hi,y.lo+b.hi,y.lo+c.hi,y.lo+d.hi)
+        let sw=mj100_quad(shade,y.hi+a.lo,y.hi+b.lo,y.hi+c.lo,y.hi+d.lo)
+        let se=mj100_quad(shade,y.hi+a.hi,y.hi+b.hi,y.hi+c.hi,y.hi+d.hi)
+        let light=(nw*west+ne*east)*top+(sw*west+se*east)*bottom
+        let gain=(light*ink_lanes(weight)+bias)>>ink_lanes(23)
+        let raw=std.simd.u32x4.load_slice(row,i)
+        let rgb=mj100_bright(raw,gain)|(mj100_bright(raw>>ink_lanes(8),gain)<<ink_lanes(8))|
+            (mj100_bright(raw>>ink_lanes(16),gain)<<ink_lanes(16))
+        std.simd.u32x4.store_slice(rgb,mut row,i)
+    }
+}

@@ -9,7 +9,7 @@ const CORRIDOR_PAGES:u64=32*32
 struct CorridorCeiling {near:i32=5000,middle:i32=5000,far:i32=5000}
 struct CorridorTerrain {
     range:CorridorDistance=CorridorDistance{}
-    fine:CorridorFine=CorridorFine{}
+    fine:CorridorFine=CorridorFine{},middle:CorridorMiddle=CorridorMiddle{}
     cast:Vec<u32>=Vec.filled(0,0u32),shadow:u32=0
     limits:Vec<CorridorCeiling>=Vec.filled(0,CorridorCeiling{})
     cover:Vec<u16>=Vec.filled(0,0u16)
@@ -104,6 +104,8 @@ fn corridor_prepare(mut c:Corridor,q:EarthView) {
     c.exposure=corridor_exposure(q.alt,up)
     c.terrain.shadow=if c.terrain.cast.len()==0 || up<= -0.11 {0u32} else {corridor_detail(q.alt*0.25)}
     c.terrain.amount=if c.terrain.owners.len()==0 || up<= -0.11 {0u32} else {corridor_detail(q.alt)}
+    c.terrain.middle.power=if c.terrain.owners.len()==0 || up<= -0.11 {0u32}
+        else {mojave_middle_weight(corridor_pitch(q.alt))}
     corridor_fine_prepare(mut c.terrain.fine,c.slot,c.terrain.amount,q.alt)
 }
 
@@ -248,6 +250,14 @@ priv fn corridor_address(mut c:Corridor,x:i32,y:i32)->u64 {
 
 @overflow(wrap)
 priv fn corridor_finer(mut c:Corridor,p:MapPin,raw:u32)->u32 {
+    let mid=c.terrain.middle.power
+    let response=if mid!=0 {corridor_middle(mut c,p)} else {CorridorResponse{}}
+    let broad=response.slope*mid.to_i32()
+    if c.terrain.amount==0 {
+        let k=256+((broad+4194304)>>23)
+        let lit=if k==256 {raw} else {brighten(raw,k.to_u32())}
+        return mjm_apply(lit,response.tint,(response.amount*mid+128)>>8)
+    }
     // p measures distance from the first 200 m centre. The first 50 m
     // centre lies 75 m farther west and north. No half-cell drift.
     let u=4.0*p.x+1.5
@@ -267,7 +277,7 @@ priv fn corridor_finer(mut c:Corridor,p:MapPin,raw:u32)->u32 {
     let top=(nw>>24).to_i32()*(256-fx)+(ne>>24).to_i32()*fx
     let bottom=(sw>>24).to_i32()*(256-fx)+(se>>24).to_i32()*fx
     let diff=top*(256-fy)+bottom*fy-8388608
-    let k=256+((diff*c.terrain.amount.to_i32()+4194304)>>23)
+    let k=256+((diff*c.terrain.amount.to_i32()+broad+4194304)>>23)
     let power=c.terrain.fine.power
     let taps=CorridorTaps{}
     if power!=0 {
@@ -277,11 +287,12 @@ priv fn corridor_finer(mut c:Corridor,p:MapPin,raw:u32)->u32 {
     let lit=if k==256 {raw} else {brighten(raw,k.to_u32())}
     if c.terrain.material.len()==0 {return lit}
     let gain=corridor_texel(nw,ne,sw,se,fx.to_u32(),fy.to_u32())
+    if mid!=0 {gain=twilight(response.tint,gain,mid)}
     let fine=power!=0 && c.terrain.fine.color.len()==MJL_BYTES
     if gain==MJM_NEUTRAL && !fine {return lit}
     let i=(p.x+0.5).to_i32()
     let j=(p.y+0.5).to_i32()
     let factor=c.terrain.cover[((j&255)*256+(i&255)).to_u64()].to_u32()
-    let color=mjm_apply(lit,gain,((factor&511)*c.terrain.amount+128)>>8)
+    let color=mjm_apply(lit,gain,((factor&511)*(c.terrain.amount+mid)+128)>>8)
     if fine {corridor_fine_color(c.terrain.fine.color,taps,factor,power,color)} else {color}
 }
