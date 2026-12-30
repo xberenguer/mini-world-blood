@@ -28,10 +28,11 @@ fn i15_middle_cut(side:i32)->i32 {if side==0 {88646} else {88956}}
 fn i15_middle_second(side:i32)->i32 {if side==0 {151468} else {151886}}
 
 const I15_MIDDLE_PACE:i32=8279
-const I15_MIDDLE_BASE:i32=7000006
+// Keep road aliases clear of all household, home and member keys.
+const I15_MIDDLE_BASE:i32=20000006
 
 fn i15_middle_driver(id:i32)->bool {
-    id>=I15_MIDDLE_BASE && id<I15_MIDDLE_BASE+168*2*2048*8 && id%8==6
+    id>=I15_MIDDLE_BASE && id<I15_MIDDLE_BASE+24*2*2048*8 && id%8==6
 }
 
 @inline
@@ -52,8 +53,8 @@ fn i15_middle_times(path:[i32])->[i32;37] {
 }
 
 // Absolute UTC hours keep the two fall 1 AMs distinct. Only the
-// volume lookup uses civil time. The profile is at most 1370/h, so
-// even across hour seams 80% of a slot leaves at least 2101 ms.
+// volume lookup uses civil time. Each booked crossing receives its
+// clearance before the remaining time is shared among arrival groups.
 struct MiddleHour {
     hour:i64=0,side:i32=0,count:i64=0,next:i64=0,end:i64=0
 }
@@ -62,22 +63,31 @@ fn i15_middle_hour(hour:i64,side:i32,first:i64,last:i64,forced:i32)->MiddleHour 
     let epoch=hour*3600000
     let d=vegas_date(epoch)
     let count=i15_middle_volume(side,if forced>=0 {forced} else {d.hour},d.weekday).to_i64()
-    let lo=std.num.max(0i64,(first-epoch)*count/3600000)
-    let hi=std.num.min(count,(last-epoch)*count/3600000+1)
+    let lo=freeway_first(hour,6+side,count,I15_THROUGH_MS,first)
+    let hi=freeway_first(hour,6+side,count,I15_THROUGH_MS,last+1)
     MiddleHour{hour:hour,side:side,count:count,next:lo,end:hi}
 }
 
-// A new through identity owns one crossing and all its projections.
-// Keep this namespace separate from the return roster and responders.
+// The same driver can take the opposite direction nine hours later.
+// Divide primary directions evenly. Keep a single booking key for
+// both legs and all views. Unequal counter totals leave some one-way
+// observations. Never make up an extra passage to balance those.
+const I15_THROUGH_CAP:i32=1370
+
+fn i15_regular_id(hour:i64,side:i32,j:i64)->i32 {
+    let main=j%2
+    let back=side.to_i64()!=main
+    let anchor=(hour+24-(if back {9i64} else {0}))%24
+    I15_MIDDLE_BASE+8*((anchor*2+main)*2048+j).to_i32()
+}
 fn i15_middle_trip(mut h:MiddleHour)->CarTrip {
     let j=h.next
     h.next+=1
     // Role 3 excludes hotel pickups and cabs. The compact painter
     // only admits responder bars on existing linked bookings.
-    let id=I15_MIDDLE_BASE+8*((h.hour%168*2+h.side.to_i64())*2048+j).to_i32()
-    let roll=400+auto_seed(h.hour,id)%201
-    let stamp=h.hour*3600000+(j*1000+roll.to_i64())*3600/h.count
-    CarTrip{id:id,start:stamp,paint:auto_seed(5401,id)/100}
+    let id=i15_regular_id(h.hour,h.side,j)
+    let stamp=freeway_release(h.hour,6+h.side,h.count,I15_THROUGH_MS,j)
+    CarTrip{id:id,start:stamp,paint:auto_seed(5401,id)/100,home:h.side.to_i64()!=j%2}
 }
 
 @inline
@@ -131,13 +141,14 @@ fn i15_middle_plate(mut out:[u32],path:[i32],ms:i64,day:i32,forced:i32,
     let times=i15_middle_times(path)
     for side in 0i32..2 {
         let (first,last)=i15_middle_range(side,ms,0,times[36])
+        let lead=FreewayAhead{}
         for hour in first/3600000..=last/3600000 {
             let batch=i15_middle_hour(hour,side,first,last,forced)
             while batch.next<batch.end {
                 let car=i15_middle_trip(mut batch)
                 let clock=i15_middle_clock(side,ms,car.start)
                 if clock<0 || clock>=times[36] {continue}
-                let at=i15_middle_progress(clock,car.id,side)
+                let at=freeway_middle_follow(mut lead,car,clock,side)
                 let pos=i15_middle_point(path,times,at,side)
                 if audit {
                     if pos.y>=0.0 && pos.y<832.0 {

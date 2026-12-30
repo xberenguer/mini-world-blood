@@ -1,0 +1,83 @@
+namespace projector
+
+// Offline arrivals at the y=832 joint in ordinary conditions. Measure
+// scheduled crossings in one direction, not vehicles owned in the county,
+// pixels or a capacity estimate for ramps we cannot yet follow. Compare
+// the same admitted tickets with the previous near-periodic dispatch.
+@derive(Copy)
+struct I15Windows {
+    now:[i32;360]=[0i32;360],control:[i32;360]=[0i32;360]
+}
+
+priv fn i15_add_interval(mut row:[i32],at:i64) {
+    if at>=0 && at<3600000 {row[(at/10000).to_u64()]+=1}
+}
+
+fn i15_arrival_intervals(epoch:i64,side:i32)->I15Windows {
+    let a=I15Windows{}
+    let hours=[DispatchHour{};41]
+    for pair in 1i32..3 {
+        let lane=2*pair+side
+        let contact=i15_contact(lane).0
+        let from=epoch-contact
+        let rate=lane_slots(lane).to_i64()
+        // Full neighboring hours, including the two partial windows.
+        let first=(24+from/3600000)*rate
+        for j in first..first+2*rate {
+            let c=driver_trip(j,lane,FirstLight{},FirstLight{},-1,mut hours)
+            if c.id==0 {continue}
+            let old=ticket_time(j,lane)+(3600000/lane_slots(lane)*(122+auto_seed(j,c.id)%348)/1000).to_i64()
+            i15_add_interval(mut a.now,c.start-from)
+            i15_add_interval(mut a.control,old-from)
+        }
+    }
+    let offset=(i15_middle_join(side)-i15_middle_cut(side)).to_i64()
+    let from=if side==0 {epoch-offset} else {epoch+offset}
+    let start=from/3600000
+    for h in start..=start+1 {
+        let batch=i15_middle_hour(h,side,h*3600000,(h+1)*3600000-1,-1)
+        while batch.next<batch.end {
+            let j=batch.next
+            let c=i15_middle_trip(mut batch)
+            let old_id=7000006+8*((h%168*2+side.to_i64())*2048+j).to_i32()
+            let roll=400+auto_seed(h,old_id)%201
+            let old=h*3600000+(j*1000+roll.to_i64())*3600/batch.count
+            i15_add_interval(mut a.now,c.start-from)
+            i15_add_interval(mut a.control,old-from)
+        }
+    }
+    a
+}
+
+priv fn i15_statistics(ms:i64,side:i32,version:str,bins:[i32]) needs {std.sys.Stdio} {
+    let sum=0i32
+    let low=999i32
+    let high=0i32
+    let square=0i32
+    let quiet=0i32
+    let busy=0i32
+    for n in bins {
+        sum+=n
+        low=std.num.min(low,n)
+        high=std.num.max(high,n)
+        square+=n*n
+        if n<=2 {quiet+=1}
+        if n>=9 {busy+=1}
+    }
+    let dir=if side==0 {"S"} else {"N"}
+    std.sys.Stdio.eprintln("I-15 ${ms} ${dir} ${version} per hour ${sum} | 10s min ${low} max ${high} | at most two ${quiet} | nine or more ${busy} | sum of squares ${square}")
+}
+
+fn i15_probe(args:[str])->u8 needs {std.sys.Stdio} {
+    if args.len()<2 || args.len()>25 {return 1}
+    for i in 1u64..args.len() {
+        let .Some(ms)=view_integer(args[i],1577836800000,4102444800000) else {return 1}
+        let epoch=ms/3600000*3600000
+        for side in 0i32..2 {
+            let a=i15_arrival_intervals(epoch,side)
+            i15_statistics(epoch,side,"control",a.control)
+            i15_statistics(epoch,side,"groups",a.now)
+        }
+    }
+    0
+}

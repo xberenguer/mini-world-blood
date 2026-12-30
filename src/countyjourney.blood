@@ -1,0 +1,256 @@
+namespace projector
+
+// No allocation, simulation steps or replay history. Use exactly the
+// same booking and local date as all three renderers. Times correspond
+// to the outer limits of the two surveyed extensions, in ms relative
+// to the booking timestamp. The renderer owns subpixel motion.
+@derive(Copy,Eq)
+enum CountyJourney {Parked,Outbound,Away,Returning,Diverted}
+@derive(Copy,Eq)
+struct CountyDrive {
+    phase:CountyJourney=CountyJourney.Parked
+    lane:i32=0,stamp:i64=0,begin:i64=0,end:i64=0
+}
+
+fn county_road_times(lane:i32)->(i64,i64) {
+    let k=(lane-2).to_u64()
+    let north=neon_contact(lane)
+    let head=[286159i64,286764,248799,249306,266707,267260]
+    let tail=[434646i64,451815,367733,386833,484577,484574]
+    if lane<6 {
+        let south=i15_contact(lane).0
+        if lane%2==0 {return (north-head[k],south+tail[k])}
+        return (south-tail[k],north+head[k])
+    }
+    let offset=(i15_middle_join(lane-6)-i15_middle_cut(lane-6)).to_i64()
+    if lane==6 {(north-head[k],offset+tail[k])}
+    else {(-offset-tail[k],north+head[k])}
+}
+
+priv fn county_booking(ms:i64,lane:i32,out:i64,back:i64)->CountyDrive {
+    let a=county_road_times(lane)
+    let b=county_road_times(lane^1)
+    if out>0 && ms>=out+a.0 && ms<out+a.1 {
+        let blocked=lane==5 && routed_around(LaneGate{work:overnight_work(ms),drain:36890},out,0)
+        return CountyDrive{phase:if blocked {CountyJourney.Diverted} else {CountyJourney.Outbound},
+            lane:lane,stamp:out,begin:out+a.0,end:out+a.1}
+    }
+    if back>0 && ms>=back+b.0 && ms<back+b.1 {
+        let blocked=(lane^1)==5 && routed_around(LaneGate{work:overnight_work(ms),drain:36890},back,0)
+        return CountyDrive{phase:if blocked {CountyJourney.Diverted} else {CountyJourney.Returning},
+            lane:lane^1,stamp:back,begin:back+b.0,end:back+b.1}
+    }
+    if out>0 && back>0 && ms>=out+a.1 && ms<back+b.0 {
+        return CountyDrive{phase:CountyJourney.Away,begin:out+a.1,end:back+b.0}
+    }
+    CountyDrive{}
+}
+
+priv fn county_middle_start(hour:i64,side:i32,j:i64)->i64 {
+    let d=vegas_date(hour*3600000)
+    let n=i15_middle_volume(side,d.hour,d.weekday)
+    if j>=n.to_i64() {return 0}
+    freeway_release(hour,6+side,n.to_i64(),I15_THROUGH_MS,j)
+}
+
+fn county_drive(id:i32,ms:i64)->CountyDrive {
+    let slot=county_road_index(id)
+    if slot<0 || ms<1577836800000 || ms>4102444800000 || county_road_id(slot)!=id {return CountyDrive{}}
+    if slot>=COUNTY_OUTER {
+        let j=((slot-COUNTY_OUTER)%I15_THROUGH_CAP).to_i64()
+        let side=(j%2).to_i32()
+        let usual=((slot-COUNTY_OUTER)/I15_THROUGH_CAP).to_i64()
+        let current=ms/3600000
+        // The nearest scheduled start within [-10,+1] hours. A single
+        // admitted direction never causes an invented reverse trip.
+        let hour=current+1-(current+1-usual)%24
+        if hour<current-10 {return CountyDrive{}}
+        let a=county_middle_start(hour,side,j)
+        let b=county_middle_start(hour+9,side^1,j)
+        let state=county_booking(ms,6+side,a,b)
+        if state.phase!=.Parked || (a==0)==(b==0) {return state}
+        // One crossing only. Bound the unobserved part of the same
+        // nine-hour outing by the matching shift. Never book a phantom
+        // crossing to send this vehicle back to its holder.
+        let ta=county_road_times(6+side)
+        let tb=county_road_times(6+(side^1))
+        let lo=if a==0 {b-32400000+ta.0} else {a+ta.1}
+        let hi=if b==0 {a+32400000+tb.1} else {b+tb.0}
+        if ms>=lo && ms<hi {return CountyDrive{phase:.Away,begin:lo,end:hi}}
+        return state
+    }
+    let lane=(if id<160000 {2i32} else {4})+id%2
+    let j=(id-(if id<160000 {130000i32} else {160000})).to_i64()
+    let plan=car_plan(j,lane)
+    let now=driver_ticket(ms,lane)
+    let anchor=now-(now-j)%plan.rotation
+    let hours=[DispatchHour{};41]
+    // Allow the release to land on either side of a nominal rotation.
+    for k in [anchor-plan.rotation,anchor,anchor+plan.rotation] {
+        if ticket_time(k,lane)>ms+1800000 || ticket_time(k+plan.visit,lane)<ms-1800000 {continue}
+        let trip=driver_trip(k,lane,FirstLight{},FirstLight{},-1,mut hours)
+        if trip.id!=id {continue}
+        let back=freeway_trip_start(k+plan.visit,lane^1)
+        let state=county_booking(ms,lane,trip.start,back)
+        if state.phase!=.Parked {return state}
+    }
+    CountyDrive{}
+}
+
+test "County freeway roster inverts admitted passages across days, DST and returns" {
+    let hours=[DispatchHour{};41]
+    for base in [1772964000000i64,1793523600000,1798592400000,1798790400000] {
+        for lane in 2i32..8 {
+            let times=county_road_times(lane)
+            assert times.0<0 && times.1>0
+            if lane<6 {
+                let first=driver_ticket(base,lane)
+                for j in 0i64..lane_slots(lane).to_i64() {
+                    let k=first+j
+                    let trip=driver_trip(k,lane,FirstLight{},FirstLight{},-1,mut hours)
+                    if trip.id==0 {continue}
+                    if !trip.home {
+                        let t=freeway_trip_start(k+car_plan(k,lane).visit,lane^1)
+                        assert trip.start+times.1<t+county_road_times(lane^1).0
+                    }
+                    for age in [times.0,0i64,times.1-1] {
+                        let state=county_drive(trip.id,trip.start+age)
+                        assert state.stamp==trip.start && state.lane==lane
+                        assert (state.phase==.Returning)==trip.home || state.phase==.Diverted
+                    }
+                }
+            } else {
+                let batch=i15_middle_hour(base/3600000,lane-6,base,base+3599999,-1)
+                while batch.next<batch.end {
+                    let trip=i15_middle_trip(mut batch)
+                    for age in [times.0,0i64,times.1-1] {
+                        let state=county_drive(trip.id,trip.start+age)
+                        assert state.stamp==trip.start && state.lane==lane
+                        assert (state.phase==.Returning)==trip.home
+                    }
+                }
+            }
+        }
+    }
+}
+
+// These timings are edition-specific. Check them against the projected
+// centerline before accepting a new survey, not just against the
+// inverse scheduler which uses the same constants.
+fn county_south_geometry(route:[u32])->bool {
+    if route.len()!=2*I15_JOIN_ROWS {return false}
+    let row=I15_JOIN_ROWS.to_i32()-1
+    for lane in 2i32..8 {
+        let side=lane%2
+        let k=side.to_u64()*I15_JOIN_ROWS
+        let line=route[k..k+I15_JOIN_ROWS]
+        let times=county_road_times(lane)
+        let offset=if lane<6 {i15_contact(lane).0}
+            else {(i15_middle_join(side)-i15_middle_cut(side)).to_i64()*(if side==0 {1i64} else {-1i64})}
+        let duration=if lane<6 {i15_road_time(line,lane,row)} else {i15_middle_time(line,side,row).to_i64()}
+        if (side==0 && offset+duration!=times.1) || (side==1 && offset-duration!=times.0) {return false}
+    }
+    true
+}
+
+fn county_north_geometry(lane:i32,duration:i64)->bool {
+    if lane<2 || lane>7 {return false}
+    let contact=neon_contact(lane)
+    let limits=county_road_times(lane)
+    if lane%2==0 {contact-duration==limits.0} else {contact+duration==limits.1}
+}
+
+test "County vehicle shapes survive roads, turns, alternate views and returns" {
+    let f=county_register()
+    assert county_enrolled(f)
+    let lorry=0i32
+    let people=0i32
+    let vans=0i32
+    for i in 0i32..4800 {
+        let v=county_by_number(f,i+1)
+        let c=SouthCar{ticket:v.key.to_i64(),paint:auto_seed(v.key.to_i64(),7449)/100,body:home_body(v)}
+        let m=surface_profile(c)
+        assert m.trim!=.Taxi && m.trim!=.Shuttle
+        if v.category==.AutoRV {
+            assert m.kind==.Sedan || m.kind==.Compact || m.kind==.Utility
+            people+=1
+        } else if v.work==.Commercial {
+            assert m.kind==.Panel
+            vans+=1
+        } else {assert m.kind==.Pickup;lorry+=1}
+    }
+    assert lorry>0 && people>0 && vans>0
+    for slot in 0i32..COUNTY_MAINLINE {
+        let id=county_road_id(slot)
+        if id==0 {continue}
+        let paint=auto_seed(5401,id)/100
+        let c=SouthCar{ticket:id.to_i64(),paint:paint,body:.Through}
+        assert surface_profile(c)==fleet_model(id,paint)
+    }
+}
+
+test "County unpaired crossings leave a single bounded off-corridor visit" {
+    let forward=false
+    let returning=false
+    let noon=1798574400000i64/3600000
+    for hour in noon-12..noon+12 {
+        for side in 0i32..2 {
+            let n=i15_middle_volume(side,vegas_date(hour*3600000).hour,vegas_date(hour*3600000).weekday)
+            let j=n.to_i64()-(n.to_i64()+1-side.to_i64())%2-1
+            for pos in [j,j+2] {
+                if pos<0 || pos>=I15_THROUGH_CAP.to_i64() {continue}
+                let out=county_middle_start(hour,side,pos)
+                let back=county_middle_start(hour+9,side^1,pos)
+                if (out==0)==(back==0) {continue}
+                let id=i15_regular_id(hour,side,pos)
+                let s=county_drive(id,(hour+4)*3600000)
+                assert s.phase==.Away && s.end>s.begin
+                assert county_drive(id,s.begin)==s && county_drive(id,s.end-1)==s
+                if out!=0 {
+                    assert county_drive(id,s.begin-1).phase==.Outbound && county_drive(id,s.end).phase==.Parked
+                    forward=true
+                } else {
+                    assert county_drive(id,s.begin-1).phase==.Parked && county_drive(id,s.end).phase==.Returning
+                    returning=true
+                }
+            }
+        }
+    }
+    assert forward && returning
+}
+
+test "County freeway bookings keep the NYE ramp window separate from mainline calls and work" {
+    // Simulation fixtures only. The Dec 31 morning stop has a two-minute
+    // shoulder phase after the lane opens. It ends before the ramp order.
+    let e=freeway_call(1798730994000,true)
+    assert e.north && e.row==580 && e.open==1798736754000 && e.clear==1798736874000
+    assert freeway_call(e.open,true)==e && freeway_call(e.clear,true)==FreewayCall{}
+    assert county_booking(e.open,4,0,e.open).phase==.Returning
+
+    // Dec 31 17:30 to Jan 1 05:00 PST, including full Strip closure,
+    // midnight and modeled Strip release. Exercise through trips
+    // in each direction on both halves of a linked pair.
+    for edge in [1798767000000i64,1798776000000,1798790400000,1798797600000,1798808400000] {
+        for delta in [-1i64,0,1] {
+            let ms=edge+delta
+            assert freeway_call(ms,false)==FreewayCall{} && freeway_call(ms,true)==FreewayCall{}
+            for lane in 2i32..8 {
+                let out=county_booking(ms,lane,edge,edge+32400000)
+                let back=county_booking(ms,lane^1,edge-32400000,edge)
+                assert out.phase==.Outbound && out.lane==lane && out.stamp==edge
+                assert back.phase==.Returning && back.lane==lane && back.stamp==edge
+            }
+        }
+    }
+
+    // Positive control. Simulated Dec 30 work diverts only lane 5,
+    // including the pre-entry drain, and admits the exact release.
+    let work=overnight_work(1798697700000)
+    assert work.origin==1 && work.begin==1798697700000 && work.end==1798703100000
+    for ms in [work.begin-36891,work.begin-36890,work.end-1,work.end] {
+        let blocked=ms>=work.begin-36890 && ms<work.end
+        assert (county_booking(ms,5,ms,0).phase==.Diverted)==blocked
+        assert (county_booking(ms,4,0,ms).phase==.Diverted)==blocked
+        assert county_booking(ms,2,0,ms).phase==.Returning
+    }
+}

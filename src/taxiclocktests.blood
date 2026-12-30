@@ -1,0 +1,143 @@
+namespace projector
+
+test "Taxi clock preserves Clark monthly budgets and local day lengths" {
+    let at=1764576000000i64 // Dec 1, 2025 PST
+    let totals=[986715i32,1096474,1026633,1234250,1096997,1221797,
+        966018,957686,1004458,1017667,1202188,958186,986715]
+    let days=[31i32,31,28,31,30,31,30,31,31,30,31,30,31]
+    for m in 0u64..13 {
+        let n=0i32
+        for j in 0i32..days[m] {
+            let clock=taxi_clock(at)
+            assert clock.bands[18].at==at
+            let next=clock.bands[24].at
+            let hours=if at==1772956800000 {23i64} else if at==1793516400000 {25} else {24}
+            assert next-at==hours*3600000
+            for k in 18u64..24 {
+                let b=clock.bands[k]
+                assert b.trips>=b.seats && b.trips<=15*b.seats
+                n+=b.trips
+            }
+            at=next
+        }
+        assert n==totals[m]
+    }
+    assert at==1798790400000
+    assert taxi_month_trips(0)==0 && taxi_month_trips(13)==0
+}
+
+test "Taxi clock accounts once for every cab and driver across midnight" {
+    let midnight=1798790400000i64
+    let before=taxi_clock(midnight-1)
+    let after=taxi_clock(midnight)
+    assert taxi_activity_in(before.bands,midnight,0).phase==.Invalid
+    assert taxi_activity_in([],midnight,0).phase==.Invalid
+    assert taxi_activity(midnight,-1).phase==.Invalid
+    assert taxi_activity(midnight,3089).phase==.Invalid
+    assert taxi_activity(-1,0).phase==.Invalid
+    let used=[false;4651]
+    let counts=[0i32;6]
+    for id in 0i32..TAXI_SERVICES {
+        let a=taxi_activity_in(after.bands,midnight,id)
+        let b=taxi_activity_in(before.bands,midnight-1,id)
+        assert a.service==id && a.begin<=midnight && a.end>midnight
+        if b.end==midnight {assert a.begin==midnight} else {assert a==b}
+        if a.phase==.Parked {
+            assert a.driver== -1 && a.trip== -1 && a.shift== -1
+        } else {
+            assert a.driver>=0 && a.driver<TAXI_DRIVERS && a.trip/32==a.shift
+            let k=a.driver.to_u64()
+            assert !used[k]
+            used[k]=true
+        }
+        let slot=match a.phase {
+            .Parked=>0u64,.Waiting=>1,.Pickup=>2,.Carrying=>3,.Dropoff=>4,.Reposition=>5,.Invalid=>6
+        }
+        assert slot<6
+        counts[slot]+=1
+    }
+    let expected=[2154i32,258,41,413,27,196]
+    for j in 0u64..6 {assert counts[j]==expected[j]}
+    let rest=taxi_activity(midnight,3088)
+    assert rest.phase==.Parked && rest.begin==1798675036515 && rest.end==1798906458750
+    assert taxi_activity(rest.begin-1,3088).phase==.Reposition
+    assert taxi_activity(rest.end,3088).phase==.Reposition
+}
+
+test "Taxi clock supports seeking and exact curb and shift edges" {
+    let a=taxi_activity(1798790400000,2)
+    assert a.phase==.Carrying && a.driver==3892 && a.trip==3098509129
+    assert a.pickup==1798790259375 && a.depart==1798790335375 && a.drop==1798791518375
+    assert a.empty==1798791558375 && a.release==1798792008375 && a.next_pickup==0
+    assert taxi_activity(a.release,2).phase==.Parked
+    assert taxi_activity(a.empty,2).phase==.Reposition
+    assert taxi_activity(a.drop,2).phase==.Dropoff
+    assert taxi_activity(a.depart,2)==a && taxi_activity(a.drop-1,2)==a
+    assert taxi_activity(a.pickup,2).phase==.Pickup
+    assert taxi_activity(a.pickup-1,2).phase==.Waiting
+    // The driver changes after a parked interval. Vehicle zero remains zero.
+    let rest=taxi_activity(1798732763109,0)
+    assert rest.phase==.Parked && rest.end==1798748595585
+    let left=taxi_activity(rest.begin-1,0)
+    let right=taxi_activity(rest.end,0)
+    assert left.phase==.Reposition && right.phase==.Reposition
+    assert left.driver==0 && right.driver==1874 && left.service==right.service
+    assert left.release==rest.begin && right.end<right.pickup
+    let edge=1798850057142i64 // first millisecond of slot two of seven
+    let first=taxi_activity(edge,1597)
+    let last=taxi_activity(edge-1,1597)
+    assert first.phase==.Pickup && first.begin==edge && first.trip==3098657505
+    assert last.phase==.Waiting && last.end==edge && last.trip==first.trip
+}
+
+test "Taxi clock skips no elapsed service in a gap or a repeated Pacific hour" {
+    let spring=1772964000000i64
+    let autumn=1793523600000i64
+    let a=taxi_activity(spring,0)
+    assert a==taxi_activity(spring-1,0) && a.phase==.Carrying && a.trip==3054032643
+    assert taxi_activity(autumn,0)==taxi_activity(autumn-1,0)
+    let early=taxi_activity(autumn-1800000,0)
+    let late=taxi_activity(autumn+1800000,0)
+    assert early.driver==late.driver && early.shift==late.shift
+    assert early.trip==3089454657 && late.trip==3089454659
+}
+
+test "Taxi clock admits the daily pickup budget exactly once with no phase gaps" {
+    let start=1798704000000i64
+    let clock=taxi_clock(start)
+    let count=0i32
+    for id in 0i32..TAXI_SERVICES {
+        let at=start
+        let previous=TaxiActivity{}
+        while at<clock.bands[24].at {
+            let a=taxi_activity_in(clock.bands,at,id)
+            assert a.service==id && a.end>at && a.begin<=at
+            if at!=start {
+                assert a.begin==at
+                if previous.phase!=.Parked && a.phase!=.Parked {
+                    assert previous.shift==a.shift && previous.driver==a.driver
+                }
+            }
+            if a.phase==.Pickup && a.pickup>=start {count+=1}
+            previous=a
+            at=a.end
+        }
+    }
+    assert count==29694
+}
+
+test "Taxi NYE order needs a known corridor endpoint and a dated metered interval" {
+    let open=1798768800000i64
+    let close=1798797600000i64
+    assert taxi_nye_2026(open-60000,open-1,.Strip,.Strip)==.Ordinary
+    assert taxi_nye_2026(open-1,open+60000,.Strip,.Outside)==.Review
+    assert taxi_nye_2026(open,open+60000,.Strip,.Outside)==.SingleTen
+    assert taxi_nye_2026(close-60000,close-1,.Outside,.Strip)==.SingleTen
+    assert taxi_nye_2026(open,close-1,.Strip,.Strip)==.SingleTen
+    assert taxi_nye_2026(open,close-1,.Outside,.Outside)==.Ordinary
+    assert taxi_nye_2026(open,close-1,.Unknown,.Outside)==.Review
+    assert taxi_nye_2026(open,close,.Strip,.Strip)==.Review
+    assert taxi_nye_2026(close,close+60000,.Strip,.Strip)==.Ordinary
+    assert taxi_nye_2026(open-86400000,open-86340000,.Strip,.Strip)==.Ordinary
+    assert taxi_nye_2026(open+31536000000,close+31536000000,.Strip,.Strip)==.Ordinary
+}

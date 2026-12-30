@@ -1,0 +1,221 @@
+namespace projector
+
+// Calendar only. No roster mutation, route, address, stall or new road ticket.
+// One primary car per adult. A quiet VNH1 family remains owned by VNH1.
+@derive(Copy,Eq)
+enum CountyClaim { Unknown, Held, Spare, Primary }
+
+@derive(Copy,Eq)
+enum CountyJob { Regular, Hospitality, Rideshare, Delivery }
+
+@derive(Copy,Eq)
+enum CountyActivity { Idle, Work, SchoolEscort, Errand, Outing }
+
+@derive(Copy,Eq)
+struct CountyDriver {
+    claim:CountyClaim=CountyClaim.Unknown
+    car:i32=0,person:i32=0,home:i32=0,profile:i32=0,escort:bool=false
+}
+
+@derive(Copy,Eq)
+struct CountyDates {
+    today:HomeDay=HomeDay{},previous:HomeDay=HomeDay{},until_ms:i64=0
+    school:bool=false,prior_school:bool=false
+}
+
+// Use the contiguous home_family enrollment, including fractional samples,
+// not home_stock_at(...).parked. Both accepted editions skip 64 Meadows
+// homes. The last 49,152 household indices always belong to Sphere.
+fn county_day_first(f:HomeFleet)->i32 {
+    if !county_enrolled(f.reg) || !home_sized(f.raw) {return -1}
+    if f.reg.lower<0 || f.reg.lower>COUNTY_ACCESS ||
+            f.reg.lower!=f.reg.first[COUNTY_ROAD_START.to_u64()] ||
+            f.reg.roads.len()!=COUNTY_MAINLINE.to_u64() ||
+            f.reg.routes.len()!=(COUNTY_ROAD+COUNTY_MOTORCYCLE-f.reg.lower).to_u64() {return -1}
+    let n=home_pairs(f.raw)
+    if f.first_home.len()!=n+1 || f.first_home[0]!=0 || f.first_home[HOME_PARENT_PAIRS]!=496147 {return -1}
+    let count=f.first_home[n]
+    if n==HOME_PAIRS && count!=COUNTY_ENROLLED {return -1}
+    count+64
+}
+
+// A road claim is permanent for these purposes, including days when
+// county_drive says Parked. Check every sibling key, not just the query.
+// Linked motorcycles go to members without a car slot of their own.
+fn county_day_claim(r:CountyRegister,v:CountyVehicle,first:i32)->CountyDriver {
+    if (first!=496147+64 && first!=COUNTY_ROAD_START) || v.key==0 {return CountyDriver{}}
+    let a=CountyDriver{claim:.Held,car:v.key,home:v.home}
+    if v.work!=.Household || v.duty>=0 || v.road!=0 || v.holder<HOUSEHOLD_BASE || v.key>=COUNTY_SEPARATE {return a}
+    let i=(v.holder-HOUSEHOLD_BASE)/16
+    if i<first || i>=COUNTY_ROAD_END {return a}
+    let h=household(i)
+    let k=county_slot(h,v.key)
+    if h.home!=v.home || h.id!=v.holder || county_car_key(h,k)!=v.key {return a}
+    let n=county_car_count(h)
+    let start=v.number-k
+    if start<1 || start>COUNTY_ACCESS-n+1 {return a}
+    if i>=COUNTY_ROAD_START && (start<=r.lower || (start+n-1-r.lower).to_u64()>r.routes.len()) {
+        return CountyDriver{}
+    }
+    for j in 0i32..n {
+        if county_road_for(r,start+j)!=0 {return a}
+    }
+    if k>=h.drivers {a.claim=.Spare;return a}
+    if v.person!=household_person(h,k) {return a}
+    a.person=v.person
+    a.claim=.Primary
+    a.profile=auto_seed(v.key.to_i64(),732)%HOME_PROFILES
+    a.escort=k==0 && h.members>h.drivers
+    a
+}
+
+fn county_day_driver(f:HomeFleet,key:i32)->CountyDriver {
+    let first=county_day_first(f)
+    if first<0 {return CountyDriver{}}
+    county_day_claim(f.reg,county_by_key(f.reg,key),first)
+}
+
+// No fallback to a relative's car. Slots 4 and 5 use county keys 13 and
+// 14, which household_car and home_stock do not resolve as vehicle IDs.
+fn county_day_person(f:HomeFleet,person:i32)->CountyDriver {
+    let h=household_owner(person)
+    if h.id==0 {return CountyDriver{}}
+    let k=person-h.id-1
+    if !household_can_drive(h,k) {return CountyDriver{}}
+    county_day_driver(f,county_car_key(h,k))
+}
+
+// Only the published subset encoded in discoveryclock is available.
+// Its Monday omission is a coverage limit, not a school closure.
+priv fn county_day_school(d:HomeDay)->bool {
+    if (d.week&60)==0 {return false}
+    let t=vegas_date(d.midnight+43200000)
+    discovery_school(t.year*10000+100*t.month+t.day,t.weekday)
+}
+
+// Share once across drivers. Never subtract 24 hours from a local instant.
+fn county_dates(ms:i64)->CountyDates {
+    if ms<1167638400000 || ms>253402214399999 {return CountyDates{}}
+    let i=(ms/86400000).to_i32()
+    if ms<home_date(i).midnight {i-=1}
+    let d=home_date(i)
+    let p=home_date(i-1)
+    CountyDates{today:d,previous:p,until_ms:home_date(i+1).midnight,
+        school:county_day_school(d),prior_school:county_day_school(p)}
+}
+
+@derive(Copy,Eq)
+struct CountySlot {
+    day:i32= -1,weekday:i32= -1,slot:i32= -1
+    car:i32=0,person:i32=0,home:i32=0,token:i32=0
+    kind:CountyActivity=CountyActivity.Idle,job:CountyJob=CountyJob.Regular,night:bool=false
+    leave:i64=0,back:i64=0
+}
+
+@derive(Copy,Eq)
+struct CountyDiary {
+    driver:CountyDriver=CountyDriver{},dates:CountyDates=CountyDates{}
+    slots:[CountySlot;6]=[CountySlot{};6]
+    no_start_ppm:i32= -1,stay_ppm:i32= -1,home_all_day:bool=false
+}
+
+// No proportions of private cars in service follow from RTC mode trips.
+// Callers may tag an existing job. The designation changes neither the
+// admission nor the (car, local day, slot) identity. Tokens are lookup
+// seeds for recurring destinations and never refer to surveyed places.
+priv fn county_day_event(a:CountyDriver,d:HomeDay,p:HomePlan,school:bool,job:CountyJob)->CountySlot {
+    let wave=home_wave(HomeEvent{profile:a.profile,p:p},d)
+    let leave=home_booking(HomeDriver{car:a.car,weight:1000},d,p,wave)
+    if leave<0 {return CountySlot{}}
+    let end=d.midnight+(86400-3600*d.change).to_i64()*1000
+    // Bound the existing jitter to the assigned date and first fold.
+    if leave<d.midnight || leave>=end || (d.change<0 &&
+            leave>=d.midnight+7200000 && leave<d.midnight+10800000) {leave=home_leave(d,p)}
+    let q=CountySlot{day:d.id,weekday:(d.id+4)%7,slot:p.kind,car:a.car,
+        person:a.person,home:a.home,leave:leave,back:leave+p.span.to_i64()*1000}
+    if p.kind==HOME_DUTY {
+        q.kind=.Work
+        q.job=job
+        q.night=p.depart<18000 || p.depart>=72000 || q.back>end
+        if job==.Regular || job==.Hospitality {q.token=2*a.person}
+    } else {
+        q.kind=if p.kind==HOME_ERRAND {CountyActivity.Errand} else {CountyActivity.Outing}
+        // One possible escort lead. Model windows, not observed bell times.
+        if a.escort && school && ((p.depart>=25200 && p.depart<32400) ||
+                (p.depart>=50400 && p.depart<57600)) {
+            q.kind=.SchoolEscort
+            q.token=2*a.home+1
+        }
+    }
+    q
+}
+
+// Fixed three purpose slots per date. Use home_plans' existing weekly
+// exclusions, days off, night shifts and Sunday participation. Its span
+// is the modeled away window here. No return leg geometry is inferred.
+fn county_diary(a:CountyDriver,dates:CountyDates,job:CountyJob)->CountyDiary {
+    let book=CountyDiary{driver:a,dates:dates}
+    if a.claim!=.Primary || dates.until_ms==0 {return book}
+    let plans=home_plans(a.profile)
+    let odds=1000000000i64
+    book.home_all_day=true
+    let carry=false
+    for prior in [false,true] {
+        let d=if prior {dates.previous} else {dates.today}
+        let school=if prior {dates.prior_school} else {dates.school}
+        let offset=if prior {3u64} else {0}
+        let rest=if (d.week&65)!=0 {1u64} else {0}
+        for k in 0u64..3 {
+            let index=if k==0 {0u64} else {2*k-1+rest}
+            let p=plans[index]
+            if (d.week&p.week)==0 || home_leave(d,p)<0 {continue}
+            if !prior {
+                let rate=if d.week==1 && k!=0 {p.odds*73/100} else {p.odds}
+                odds=odds/1000*(1000-rate).to_i64()
+            }
+            let q=county_day_event(a,d,p,school,job)
+            if q.slot<0 {continue}
+            book.slots[offset+k]=q
+            if q.back>dates.today.midnight {
+                book.home_all_day=false
+                if prior {carry=true}
+            }
+        }
+    }
+    book.no_start_ppm=((odds+500)/1000).to_i32()
+    book.stay_ppm=if carry {0i32} else {book.no_start_ppm}
+    book
+}
+
+fn county_day_slot(book:CountyDiary,previous:bool,slot:i32)->CountySlot {
+    if slot<0 || slot>2 {return CountySlot{}}
+    book.slots[slot.to_u64()+(if previous {3u64} else {0})]
+}
+
+// Sunday is zero. A quiet date still has a weekday even with no active slot.
+fn county_day_weekday(dates:CountyDates,previous:bool)->i32 {
+    if dates.until_ms==0 {return -1}
+    let d=if previous {dates.previous} else {dates.today}
+    (d.id+4)%7
+}
+
+// A zero car means no calendar authority, stale dates or a conflict.
+// An idle primary retains its IDs. All intervals are half-open in UTC.
+fn county_day_now(book:CountyDiary,ms:i64)->CountySlot {
+    let a=book.driver
+    let d=book.dates.today
+    if a.claim!=.Primary || ms<d.midnight || ms>=book.dates.until_ms {return CountySlot{}}
+    let active=CountySlot{day:d.id,weekday:(d.id+4)%7,car:a.car,person:a.person,home:a.home}
+    for q in book.slots {
+        if q.slot<0 || ms<q.leave || ms>=q.back {continue}
+        if active.slot>=0 {return CountySlot{}}
+        active=q
+    }
+    active
+}
+
+fn county_day_at(f:HomeFleet,key:i32,ms:i64)->CountySlot {
+    let a=county_day_driver(f,key)
+    if a.claim!=.Primary {return CountySlot{}}
+    county_day_now(county_diary(a,county_dates(ms),.Regular),ms)
+}

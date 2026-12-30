@@ -1,0 +1,105 @@
+namespace projector
+
+test "I-15 arrival groups retain every dispatch on arbitrary view and hour boundaries" {
+    // The spring change, repeated civil hour and NYE are consecutive
+    // UTC reservations. A seek at the exact boundary must be inclusive.
+    for epoch in [1772964000000i64,1793523600000,1798592400000,1798790400000] {
+        let hour=epoch/3600000
+        for lane in 2i32..6 {
+            let n=lane_slots(lane).to_i64()
+            let first=(hour+24)*n
+            let prior=freeway_trip_start(first-1,lane)
+            for j in 0i64..n {
+                let t=freeway_trip_start(first+j,lane)
+                assert t>=epoch && t<epoch+3600000 && t-prior>=I15_FOLLOW_MS
+                if j%13==0 || j+1==n {
+                    assert freeway_ticket(t,lane)==first+j
+                    assert freeway_ticket(t-1,lane)==first+j-1
+                    assert freeway_ticket((t+prior)/2,lane)==first+j-1
+                }
+                prior=t
+            }
+            assert freeway_ticket(epoch+3600000,lane)==first+n-1
+        }
+    }
+    assert freeway_release(1,4,0,2450,0)== -1 && freeway_release(1,4,1500,2450,0)== -1
+    assert freeway_release(1,4,720,2450,720)== -1
+}
+
+test "I-15 traffic includes platoons and open gaps without changing through volumes" {
+    for hour in [1798538400000i64/3600000,1798592400000i64/3600000] {
+        for side in 0i32..2 {
+            let epoch=hour*3600000
+            let h=i15_middle_hour(hour,side,epoch,epoch+3599999,-1)
+            let last=0i64
+            let close=0i32
+            let open=0i32
+            let run=0i32
+            let packs=0i32
+            let bins=[0i32;360]
+            while h.next<h.end {
+                let car=i15_middle_trip(mut h)
+                let t=car.start
+                let k=((t-epoch)/10000).to_u64()
+                bins[k]+=1
+                if last>0 {
+                    let step=t-last
+                    assert step>=I15_THROUGH_MS
+                    let slack=3600000/h.count-I15_THROUGH_MS
+                    if step-I15_THROUGH_MS<slack/2 {
+                        close+=1
+                        run+=1
+                        if run==2 {packs+=1}
+                    } else {run=0}
+                    if step-I15_THROUGH_MS>slack*3 {open+=1}
+                }
+                if h.next%31==0 {
+                    let exact=i15_middle_hour(hour,side,t,t,-1)
+                    assert exact.next+1==h.next && exact.end==h.next
+                    assert i15_middle_trip(mut exact)==car
+                }
+                last=t
+            }
+            let lo=10i32
+            let hi=0i32
+            let total=0i32
+            for k in 0u64..360 {
+                let a=epoch+10000*k.to_i64()
+                let sub=i15_middle_hour(hour,side,a,a+9999,-1)
+                assert sub.end-sub.next==bins[k].to_i64()
+                lo=std.num.min(lo,bins[k])
+                hi=std.num.max(hi,bins[k])
+                total+=bins[k]
+            }
+            assert total==h.count.to_i32()
+            assert close>total/6 && open>total/30 && packs>total/40
+            assert hi-lo>=3
+        }
+    }
+}
+
+test "I-15 cadence varies by date without unpairing the driver and vehicle" {
+    let hours=[DispatchHour{};41]
+    for lane in 2i32..6 {
+        let n=lane_slots(lane).to_i64()
+        let first=driver_ticket(1798592400000,lane)
+        let accepted=0i32
+        let changed=0i32
+        for j in 0i64..n {
+            let k=first+j
+            let plan=car_plan(k,lane)
+            if plan.home {continue}
+            let a=driver_trip(k,lane,FirstLight{},FirstLight{},-1,mut hours)
+            let b=driver_trip(k+plan.visit,lane^1,FirstLight{},FirstLight{},-1,mut hours)
+            assert a.id==b.id && a.paint==b.paint
+            if a.id==0 {continue}
+            assert a.start<b.start && b.previous==a.start && b.home && !a.home
+            assert freeway_ticket(a.start,lane)==k && freeway_ticket(b.start,lane^1)==k+plan.visit
+            let next=k+24*n
+            assert car_plan(next,lane).id==a.id
+            if std.i64.abs(freeway_trip_start(next,lane)-86400000-a.start)>1000 {changed+=1}
+            accepted+=1
+        }
+        assert accepted>50 && changed>accepted/2
+    }
+}

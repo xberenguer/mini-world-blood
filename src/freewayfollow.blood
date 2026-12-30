@@ -1,0 +1,95 @@
+namespace projector
+
+// A small, seekable car-following model for one lane. Resolve bookings
+// oldest first. Keep the *actual* predecessor after absences, diversion,
+// and any earlier driver it already had to follow. No frame-step state.
+// The only calibrated inputs here are counts and geography. The pace
+// choices and time gaps below are modeling assumptions, in milliseconds.
+struct FreewayAhead {
+    stamp:i64=0,delta:i32=0
+}
+
+const I15_LEAD_MS:i64=10500
+const I15_VIEW_MS:i32=3600
+
+// Add a longer change of pace to the short variation in freeway_progress.
+// The driver can use clear road, but gives back the time around known
+// contacts. Different drivers start and finish passing through a wave at
+// different places. There is no random draw on a frame, seek, or zoom.
+fn freeway_wish(at:i32,id:i32,first:i32,last:i32)->i32 {
+    let span=last-first
+    if span<14000 || at<=first+1100 || at>=last-1100 {return 0}
+    let skew=auto_seed(63397,id)
+    let n=std.num.max(1,(span+skew%21000)/45500)
+    let width=span/n
+    let k=std.num.min(n-1,(at-first)/width)
+    let start=first+k*width
+    let end=if k+1==n {last} else {start+width}
+    let a=start+1100+width*(skew/17%12)/100
+    let b=end-1100-width*(skew/271%12)/100
+    if at<=a || at>=b {return 0}
+    // The derivative of (1-z*z)^2 for z in [-1,1] is bounded by
+    // 3.08 / duration in clock time. At most 11.1% additional speed.
+    let z=2.0*(at-a).to_f64()/(b-a).to_f64()-1.0
+    let q=1.0-z*z
+    let peak=std.num.clamp((b-a)*freeway_preference(id)/2000,-420,1200)
+    std.f64.round(peak.to_f64()*q*q).to_i32()
+}
+
+// Compare on a common forward clock. At the limit a follower inherits
+// the speed of the leader. Blend the last 72 ms of room, so a pair can
+// close gradually and separate without snapping on a slow frame.
+// Free displacements are in [-870,1650]. The tightest booked gap is
+// 2102 for the middle and 2450 on the other lanes. Each additional
+// leader has at least min(2102-1460,2450-1635)-72=570 ms more
+// room, so the fifth cannot constrain even opposite preferences. Four
+// steps can only matter inside 4*1707+2520 ms. The 10.5 s pre-roll
+// includes those predecessors regardless of pan or frame rate.
+fn freeway_follow(mut lead:FreewayAhead,car:CarTrip,at:i32,solo:i32,
+        first:i32,last:i32,reverse:bool)->i32 {
+    let sign=if reverse {-1i32} else {1i32}
+    let advance=sign*(solo-at)+freeway_wish(at,car.id,first,last)
+    let gap=car.start-lead.stamp
+    if lead.stamp!=0 && gap>0 && gap<4100 {
+        let room=if i15_middle_driver(car.id) {1320+auto_seed(90823,car.id)%141}
+            else {1515+auto_seed(90823,car.id)%121}
+        let limit=lead.delta+gap.to_i32()-room
+        advance-=auto_ramp(advance-limit,72)
+    }
+    lead.stamp=car.start
+    lead.delta=advance
+    at+sign*advance
+}
+
+fn freeway_plate_follow(mut lead:FreewayAhead,car:CarTrip,at:i32,path:[i32],times:[i32],reverse:bool)->i32 {
+    let n=path.len()/3
+    let begin=0i32
+    for j in 0u64..n {
+        if path[3*j+2]!= -1 && j+1<n {continue}
+        if at<=times[j] {
+            let pos=freeway_progress(at,car.id,path,times)
+            return freeway_follow(mut lead,car,at,pos,begin,times[j],reverse)
+        }
+        if j+1==n {break}
+        begin=times[j+1]
+        if at<=begin {break}
+    }
+    // Retain the same clock in an underpass even though the roof hides it.
+    freeway_follow(mut lead,car,at,at,0,0,reverse)
+}
+
+fn freeway_middle_follow(mut lead:FreewayAhead,car:CarTrip,at:i32,side:i32)->i32 {
+    let a=i15_middle_cut(side)
+    let b=i15_middle_second(side)
+    let first=if at<a {0i32} else if at<b {a} else {b}
+    let last=if at<a {a} else if at<b {b} else {i15_middle_join(side)}
+    freeway_follow(mut lead,car,at,i15_middle_progress(at,car.id,side),first,last,side==1)
+}
+
+fn freeway_south_follow(mut lead:FreewayAhead,car:CarTrip,at:i32,pace:i32,reverse:bool)->i32 {
+    let split=1230000000/pace
+    let end=split+(2830000000i64/pace.to_i64()).to_i32()
+    let first=if at<split {0} else {split}
+    let last=if at<split {split} else {end}
+    freeway_follow(mut lead,car,at,i15_progress(at,car.id,pace),first,last,reverse)
+}

@@ -1,0 +1,125 @@
+namespace projector
+
+// Compact single-household slices of the current synthetic register.
+// lower is the number of household cars before this family.
+priv fn county_fixture(i:i32,k:i32,lower:i32)->CountyVehicle {
+    let h=household(i)
+    CountyVehicle{key:county_car_key(h,k),number:lower+k+1,home:h.home,holder:h.id,
+        person:household_person(h,k%h.drivers),category:.AutoRV,work:.Household}
+}
+
+priv fn county_fixture_driver(i:i32,k:i32,lower:i32)->CountyDriver {
+    let reg=CountyRegister{lower:lower,routes:Vec.filled(6,0i32)}
+    county_day_claim(reg,county_fixture(i,k,lower),COUNTY_ROAD_START)
+}
+
+test "County calendar holds enrolled, reserved, freeway and mixed duty households or cars" {
+    let f=HomeFleet{}
+    assert county_day_first(f)== -1
+    assert county_day_driver(f,9032680).claim==.Unknown
+    assert county_day_person(f,9032673).claim==.Unknown
+    assert county_day_at(f,9032680,1798531200000).car==0
+    assert county_fixture_driver(499005,0,881011).claim==.Held
+    let parent=CountyRegister{lower:881012}
+    let last=county_fixture(499005,0,881011)
+    assert county_day_claim(parent,last,496147+64).claim==.Primary
+    assert county_day_claim(parent,county_fixture(499006,0,881012),COUNTY_ROAD_START).claim==.Unknown
+    assert county_fixture_driver(499006,0,881012).claim==.Primary
+    assert county_fixture_driver(844226,0,1490510).claim==.Held
+    let reg=CountyRegister{lower:1088747,routes:Vec.filled(3,0i32)}
+    let other=county_fixture(616672,1,1088747)
+    assert county_day_claim(reg,other,COUNTY_ROAD_START).claim==.Primary
+    reg.routes[0]=7780942
+    assert other.road==0 && county_day_claim(reg,other,COUNTY_ROAD_START).claim==.Held
+    reg.routes[0]=0
+    other.road=7780942
+    assert county_day_claim(reg,other,COUNTY_ROAD_START).claim==.Held
+    other.road=0
+    other.work=.Commercial
+    other.duty=1
+    assert county_day_claim(reg,other,COUNTY_ROAD_START).claim==.Held
+    other.work=.Household
+    other.duty= -1
+    other.person-=1
+    assert county_day_claim(reg,other,COUNTY_ROAD_START).claim==.Held
+}
+
+test "County calendar spares stay idle and high primary slots keep their own IDs" {
+    let first=county_fixture_driver(499010,0,881017)
+    let second=county_fixture_driver(499010,1,881017)
+    assert first.claim==.Primary && first.person==9032737 && first.car==9032744
+    assert second.claim==.Spare && second.person==0 && second.car==9032745
+    let ms=1798531200000i64
+    let b=county_diary(second,county_dates(ms),.Rideshare)
+    assert county_day_now(b,ms).car==0 && b.stay_ppm== -1
+    let fifth=county_fixture_driver(499933,4,882650)
+    let sixth=county_fixture_driver(841323,5,1485394)
+    assert fifth.claim==.Primary && fifth.car==9047517 && fifth.car-fifth.home==1
+    assert sixth.claim==.Primary && sixth.car==14509758 && sixth.car-sixth.home==2
+    let q=county_day_slot(county_diary(fifth,county_dates(ms),.Regular),false,0)
+    assert q.person==fifth.person && q.car==fifth.car && q.leave==1798570927881
+}
+
+test "County calendar shares one work window across roles, seeks and local midnight" {
+    let a=county_fixture_driver(499010,0,881017)
+    let ms=1798531200000i64
+    let d=county_dates(ms)
+    assert d.today.id==20816 && d.previous.id==20815
+    assert county_day_weekday(d,false)==2 && county_day_weekday(d,true)==1
+    assert county_day_weekday(county_dates(0),false)== -1
+    for job in [CountyJob.Regular,CountyJob.Hospitality,CountyJob.Rideshare,CountyJob.Delivery] {
+        let b=county_diary(a,d,job)
+        let old=county_day_slot(b,true,0)
+        let q=county_day_slot(b,false,0)
+        assert old.leave==1798503526731 && old.back==1798538441731
+        assert q.leave==1798589903447 && q.back==1798624818447
+        assert q.night && q.kind==.Work && q.weekday==2 && q.slot==0 && q.job==job
+        assert old.weekday==1 && old.car==q.car && old.person==q.person && old.token==q.token
+        if job==.Regular || job==.Hospitality {assert q.token==2*a.person} else {assert q.token==0}
+        assert county_day_now(b,ms)==old && county_day_now(b,old.back-1)==old
+        assert county_day_now(b,old.back).kind==.Idle
+        assert county_day_now(b,q.leave)==q && county_day_now(b,q.leave-1).slot== -1
+        assert county_day_now(b,ms-1).car==0 && county_day_now(b,d.until_ms).car==0
+        assert county_day_now(county_diary(a,county_dates(d.until_ms),job),d.until_ms)==q
+        assert county_day_now(b,ms)==old && !b.home_all_day && b.stay_ppm==0
+        assert b.no_start_ppm==25756 && county_day_slot(b,true,3).slot== -1
+    }
+}
+
+test "County calendar keeps one school seed on supported dates and leaves breaks quiet" {
+    let driver=county_fixture_driver(843093,0,1488518)
+    assert driver.escort && driver.profile==4198
+    let a=county_diary(driver,county_dates(1799187697616),.Regular)
+    let b=county_diary(driver,county_dates(1799446779495),.Regular)
+    let x=county_day_slot(a,false,2)
+    let y=county_day_slot(b,false,2)
+    assert x.kind==.SchoolEscort && y.kind==.SchoolEscort
+    assert x.leave==1799187697616 && y.leave==1799446779495
+    assert x.token==2*driver.home+1 && y.token==x.token
+    assert county_day_slot(a,false,0).token!=x.token
+    assert !county_dates(1798531200000).school && !county_dates(1805180400000).school
+    assert !county_dates(1799049600000).school
+    let quiet=county_diary(county_fixture_driver(499006,0,881012),county_dates(1798444800000),.Regular)
+    assert quiet.home_all_day && quiet.no_start_ppm==345788 && quiet.stay_ppm==345788
+    assert county_day_now(quiet,1798444800000).car==9032680
+    assert county_day_now(quiet,1798444800000).kind==.Idle
+    let no_school=county_diary(driver,county_dates(1798531200000),.Regular)
+    assert county_day_slot(no_school,false,2).kind!=.SchoolEscort
+}
+
+test "Both Vegas clock changes keep the prior shift on its own date with elapsed durations" {
+    let a=county_fixture_driver(841850,0,1486325)
+    assert a.profile==2469
+    for ms in [1772964000000i64,1793523600000] {
+        let d=county_dates(ms)
+        let b=county_diary(a,d,.Hospitality)
+        let event=county_day_slot(b,true,0)
+        assert d.until_ms-d.today.midnight==(86400-3600*d.today.change).to_i64()*1000
+        assert event.day==d.previous.id && event.weekday==6 && event.night
+        assert event.back-event.leave==34700000
+        assert event.leave==(if d.today.change==1 {1772941476925i64} else {1793500795091})
+        assert county_day_now(b,ms-1)==event && county_day_now(b,ms)==event
+        assert county_day_now(b,event.back).kind==.Idle
+        assert b.no_start_ppm==464640 && b.stay_ppm==0 && !b.home_all_day
+    }
+}
