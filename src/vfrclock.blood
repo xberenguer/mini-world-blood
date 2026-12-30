@@ -1,0 +1,125 @@
+namespace projector
+
+// The VFO frontier reads VFO layout indices. Interior paths instead
+// use the same 6.4 m pitch and the VFC lane sweeps checked offline.
+// The two slots never coincide. Only the seven endpoint sweeps bind.
+fn vfr_follow(data:[u8],pack:[u8],w:VfrWire,path:RimRoute,mut front:[RimMove],
+        lane:i32,raw:RimMove)->RimMove {
+    if !w.inside {return rim_follow(data,path,mut front,lane,raw)}
+    let step=raw
+    for j in 0i32..2 {
+        let lead=front[j.to_u64()]
+        if step.clock<=lead.clock-1900 {continue}
+        let tail=rim_tail(data,path,lead.clock)
+        if step.clock<=tail {continue}
+        let limit=tail
+        if j!=lane {
+            let room=4800i64
+            for k in 0u64..3 {
+                let a=std.bytes.load_u32_le(pack,w.row+36+4*k).to_i64()
+                if a==0 {break}
+                let sweep=std.num.max(a-3700-tail,(tail-a-1800)/2)
+                room=std.num.min(room,std.num.max(0i64,sweep))
+            }
+            limit+=room
+        }
+        if step.clock>limit {
+            step.clock=limit
+            step.brake=std.num.max(step.brake,lead.brake)
+        }
+    }
+    front[lane.to_u64()]=step
+    step
+}
+
+@derive(Copy)
+struct VfrHead {
+    split:VfrSplit=VfrSplit{},k:i64=0,hi:i64=0
+    group:WideGroup=WideGroup{step:1,blend:0}
+    trip:RimPass=RimPass{},ready:bool=false
+}
+
+struct VfrScan {
+    source:RimRoute,path:RimRoute,first:i64,last:i64,begin:i64,end:i64,phase:i64,zoom:i32
+    hour:u64=0,current:RimHour=RimHour{}
+    heads:[VfrHead;2]=[VfrHead{};2],front:[RimMove;2]=[RimMove{clock:7200000};2]
+}
+
+@derive(Copy)
+struct VfrHit {
+    trip:RimPass=RimPass{},step:RimMove=RimMove{},lane:i32= -1,weight:i32=0
+}
+
+// Half-open local interval. Keep both hour neighbours of a count line
+// and the original two-stream lookback. No work on the rest of a route.
+fn vfr_scan(vfo:[u8],w:VfrWire,path:RimRoute,a:i64,b:i64,phase:i64,zoom:i32)->VfrScan {
+    let first=phase+w.anchor-b-61000
+    let last=phase+w.anchor-a+600
+    VfrScan{source:rim_route(vfo,w.source),path:path,phase:phase,zoom:zoom,begin:a,end:b,
+        first:first,last:last}
+}
+
+priv fn vfr_ready(mut head:VfrHead,h:RimHour,r:RimRoute,lane:i32,first:i64,last:i64) {
+    head.ready=false
+    while head.k<head.hi {
+        let j=vfr_ordinal(head.split,head.k)
+        let trip=rim_pass(h,r,lane,head.split.n,j)
+        if trip.stamp<first {head.k+=1;continue}
+        if trip.stamp>last {break}
+        head.trip=trip
+        head.ready=true
+        return
+    }
+}
+
+// On a full hour the sum of these weights is exactly 256 * kept.
+// Group by retained ordinal identically on all ten physical pieces.
+@inline
+fn vfr_weight(head:VfrHead,seed:i64)->i32 {
+    let base=head.k/head.group.step*head.group.step
+    let (pick,weight)=wide_ticket(head.group,seed,base,head.split.kept)
+    if pick==head.k {weight} else {0}
+}
+
+fn vfr_next(mut s:VfrScan,vfo:[u8],data:[u8],pack:[u8],w:VfrWire,hours:[RimHour])->VfrHit {
+    while true {
+        if !s.heads[0].ready && !s.heads[1].ready {
+            if s.hour>=hours.len() {return VfrHit{}}
+            let i=s.hour
+            let h=hours[i]
+            s.hour+=1
+            let epoch=h.key*3600000
+            if s.first>=epoch+3600000 || s.last<epoch {continue}
+            s.current=h
+            let prev=if i==0 {rim_hour(h.key-1)} else {hours[i-1]}
+            let next=if i+1==hours.len() {rim_hour(h.key+1)} else {hours[i+1]}
+            for lane in 0i32..2 {
+                let split=vfr_split(vfo,pack,w,s.source,prev,h,next,lane)
+                if split.kept<=0 {continue}
+                let lo=std.num.max(0i64,(s.first-epoch)*split.n/3600000/4*4)
+                let hi=std.num.min(split.n,((s.last-epoch)*split.n/3600000/4+1)*4)
+                if lo>=hi {continue}
+                let head=VfrHead{split:split,k:vfr_before(split,lo),hi:vfr_before(split,hi),
+                    group:wide_group(s.zoom,split.kept,7,true)}
+                vfr_ready(mut head,h,s.source,lane,s.first,s.last)
+                s.heads[lane.to_u64()]=head
+            }
+            continue
+        }
+        let k=if !s.heads[0].ready || (s.heads[1].ready &&
+                s.heads[1].trip.stamp<s.heads[0].trip.stamp) {1u64} else {0u64}
+        let lane=k.to_i32()
+        let head=s.heads[k]
+        let trip=head.trip
+        let raw=rim_motion(data,s.path,trip,head.split.n,s.phase,[], -1)
+        let step=vfr_follow(data,pack,w,s.path,mut s.front,lane,raw)
+        let weight=vfr_weight(head,w.key+lane.to_i64()*37)
+        head.k+=1
+        vfr_ready(mut head,s.current,s.source,lane,s.first,s.last)
+        s.heads[k]=head
+        if weight>0 && step.clock>=s.begin && step.clock<s.end {
+            return VfrHit{trip:trip,step:step,lane:lane,weight:weight}
+        }
+    }
+    VfrHit{}
+}

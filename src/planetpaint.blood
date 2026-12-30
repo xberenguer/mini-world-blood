@@ -316,8 +316,12 @@ priv fn planet_survey_view(q:EarthView,valley:bool,drive:bool)->bool {
 // history but copy the resulting picture as one run, without building
 // thousands of near-full runs. A settled camera resumes exact damage.
 fn atlas_project(mut out:[u32],src:[u32],mut keys:[u64],displaced:bool)->i32 {
-    if !displaced || keys.len()!=patch_cells() {return convert(mut out,src,mut keys)}
-    let n=convert(mut out,src,mut keys[..512*238])
+    atlas_cloud_project(mut out,src,mut keys,displaced,[])
+}
+priv fn atlas_cloud_project(mut out:[u32],src:[u32],mut keys:[u64],displaced:bool,sky:[u32])->i32 {
+    let tiles=0u64
+    if !displaced || keys.len()!=patch_cells() {return cloud_project(mut out,src,mut keys,mut tiles,sky)}
+    let n=cloud_project(mut out,src,mut keys[..512*238],mut tiles,sky)
     clear_damage(mut keys)
     if n>0 {
         for i in 512u64*238..damage_cells()-1 {keys[i]=0xffffffffffffffff}
@@ -348,9 +352,9 @@ fn atlas_surface(mut a:AtlasSession,interior:bool,displaced:bool,compare:bool)->
     if compare {
         let rows=projection_changes(mut a.basin,a.scene.surface,false)
         let tiles=0u64
-        return project_groups(mut a.scene.pixels,a.scene.surface,mut a.scene.keys,mut tiles,rows)
+        return cloud_groups(mut a.scene.pixels,a.scene.surface,mut a.scene.keys,mut tiles,rows,a.clouds.ink)
     }
-    atlas_project(mut a.scene.pixels,a.scene.surface,mut a.scene.keys,displaced)
+    atlas_cloud_project(mut a.scene.pixels,a.scene.surface,mut a.scene.keys,displaced,a.clouds.ink)
 }
 
 // The clock belongs to the simulation. Each worker receives one bounded
@@ -410,7 +414,7 @@ fn atlas_frame(mut a:AtlasSession,map:LaSurvey,orders:std.sync.Channel<LaOrder>,
     // Move the shadow on the simulation clock. The underlying terrain cache
     // can still use the normal ten-second rebuild interval.
     let transit=eclipse.active && ms/1000!=a.last/1000
-    if !dirty && !transit && !w.near && (!local || (wall-a.refresh<32 && ms/1000==a.last/1000)) &&
+    if !dirty && !transit && !a.clouds.pending && !w.near && (!local || (wall-a.refresh<32 && ms/1000==a.last/1000)) &&
             atlas_traffic_tick(a.road_plan,phase)==a.road_tick {return false}
     let selecting=(a.last<0 || a.land.arrival>=0) && !a.input.drag && !a.input.pinch && a.flight.span==0
     a.last=ms;a.refresh=wall;a.input.dirty=false
@@ -465,9 +469,10 @@ fn atlas_frame(mut a:AtlasSession,map:LaSurvey,orders:std.sync.Channel<LaOrder>,
         if moving {atlas_drive_occlude(mut a.basin,a.base,a.road_scene)}
     }
     let interior=core && wide && view.alt<=PLANET_LEVEL && !moving
-    let compare=atlas_rotate(mut a,interior,dirty)
+    let compare=atlas_rotate(mut a,interior,dirty || a.clouds.pending)
     let painted=false
     if local {
+        a.scene.atlas_weather=wide
         if threaded && wide {
             painted=la_stream(mut a.scene,mut a.land,map,orders,edges,results,streets,parallel,v,ms,phase,wall,dirty,selecting)
             if !painted {return false}
@@ -480,16 +485,16 @@ fn atlas_frame(mut a:AtlasSession,map:LaSurvey,orders:std.sync.Channel<LaOrder>,
         if wide && view.alt>PLANET_LEVEL {
             planet_basin_mesh(mut a.basin,a.scene.surface,a.base,view,v,a.ground.mesh)
             if eclipse.active {eclipse_surface(mut a.basin,view,eclipse,true)}
-            return atlas_project(mut a.scene.pixels,a.basin,mut a.scene.keys,displaced)>=0
+            return atlas_cloud_project(mut a.scene.pixels,a.basin,mut a.scene.keys,displaced,a.clouds.ink)>=0
         }
         if moving {planet_wash(mut a.scene.surface,a.basin,v,wide)}
         else if !core {planet_wash(mut a.scene.surface,a.base,v,wide)}
     } else if !w.near {
         if moving {
             if eclipse.active {eclipse_surface(mut a.basin,view,eclipse,true)}
-            return atlas_project(mut a.scene.pixels,a.basin,mut a.scene.keys,displaced)>=0
+            return atlas_cloud_project(mut a.scene.pixels,a.basin,mut a.scene.keys,displaced,a.clouds.ink)>=0
         }
-        if !eclipse.active {return atlas_project(mut a.scene.pixels,a.base,mut a.scene.keys,displaced)>=0}
+        if !eclipse.active {return atlas_cloud_project(mut a.scene.pixels,a.base,mut a.scene.keys,displaced,a.clouds.ink)>=0}
         // Reuse the scene scratch. A held clock must never multiply the
         // retained ground again when the camera or the vehicles move.
         copy_pixels(mut a.scene.surface,0,a.base,0,1280*832)

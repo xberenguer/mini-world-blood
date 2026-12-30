@@ -96,7 +96,7 @@ def rates(row, county):
             (int(row['workers'])*1000+n//2)//n)
 
 
-def allocate(bg, county, blocks, by_route, slots, audit):
+def allocate(bg, county, blocks, by_route, slots, audit, *, observer=None):
     # Every route debits its actual enrolled indices. Fractional allocation
     # avoids converting frontage weights into claimed household locations.
     debt = Counter()
@@ -146,6 +146,8 @@ def allocate(bg, county, blocks, by_route, slots, audit):
                                 {i: debt[i] for i in subset})
             for key, count in assigned.items():
                 b = blocks[key]
+                if observer is not None:
+                    observer.capacity(ordinal, key, b, count, debt[key])
                 flags = fallback | (MAPPED if token else 0) | (0 if b.mm else NO_FRONTAGE)
                 result[ordinal, token, flags, cars, workers] += count
                 stats[b.reason]['new'] += count
@@ -193,7 +195,7 @@ def decode(data):
     return rows
 
 
-def compile_groups(paths):
+def compile_groups(paths, *, observer=None):
     for key, pin in PINS.items():
         with paths[key].open('rb') as f:
             require(file_digest(f, 'sha256').hexdigest() == pin, 'unexpected input '+key)
@@ -204,8 +206,8 @@ def compile_groups(paths):
     inventory, grid = src.inventory(paths['tiger'], paths['ledger'], regions, audit)
     del regions
     routes = src.route_weights(paths['database'], paths['weights'], paths['blocks'],
-                               paths['routes'], slots, inventory, grid, audit)
-    rows = allocate(bg, county, inventory, routes, slots, audit)
+                               paths['routes'], slots, inventory, grid, audit, observer=observer)
+    rows = allocate(bg, county, inventory, routes, slots, audit, observer=observer)
     data = encode(rows)
     require(decode(data) == rows, 'failed round trip')
     audit.update(enrolled=ENROLLED, remaining=REST, total=TOTAL, groups=len(rows),

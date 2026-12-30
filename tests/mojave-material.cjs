@@ -256,6 +256,13 @@ async function run(cwd) {
     }
     await check({ ...storm, scale:8 }, both | 2);
     await check({ ...lake, east:572800, north:4003200, scale:10 }, both);
+    if (wide) {
+      // Remote 50 m tree and shrub responses under the 25 m terrain.
+      for (const [east, north] of [[652925, 3903875], [635075, 3998075],
+              [498375, 3783425], [666175, 3943225]]) {
+        await check({ east, north, ms:1780344000000, scale:8 }, both);
+      }
+    }
     assert.equal(await check(lake, both), withCover, 'pan and time reversal');
     assert.equal(await check(lake, baseline), without, 'disable returns 50 m colour');
   }

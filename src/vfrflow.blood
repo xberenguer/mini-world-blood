@@ -1,0 +1,89 @@
+namespace projector
+
+// Enter here only for a registered VFO wire. The untouched east side
+// still uses its original full lane schedule and station reservations.
+fn vfr_native(mut out:[u32],vfo:[u8],pack:[u8],row:u64,v:RimView,box:MapBox,r:RimRoute,
+        a:i64,b:i64,bits:[u8],mut sink:RimLinkBatch)->i32 {
+    let (left,right)=vfr_original(pack,row,a,b)
+    let n=0i32
+    if left<=right {n+=rim_ordered(mut out,vfo,v,box,r,left,right,bits,mut sink)}
+    let w=vfr_wire(pack,row)
+    let begin=std.num.max(a,w.lo)
+    let end=std.num.min(b+1,w.hi)
+    if begin>=end {return n}
+    let path=vfr_path(w,r)
+    let scan=vfr_scan(vfo,w,path,begin,end,v.phase,128)
+    while true {
+        let car=vfr_next(mut scan,vfo,vfo,pack,w,v.hours)
+        if car.lane<0 {break}
+        n+=rim_show(mut out,vfo,v,box,path,begin,end-1,car.lane,car.trip,car.step,bits,mut sink)
+    }
+    n
+}
+
+// Wide emitters choose complementary rounded centres, not native taps.
+// Retain the whole selected kernel across the city boundary. Applying
+// the old per-tap hole as well loses part of a lamp or even the whole
+// subpixel car. Keep canvas and regional gutter bounds intact.
+fn vfr_kernel(clip:WideClip)->WideClip {
+    let full=clip
+    full.b=full.a
+    full
+}
+
+fn vfr_wide(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan,
+        row:u64,mut sink:RimLinkBatch) {
+    let vfo=atlas.traffic[..]
+    let pack=atlas.vfr[..]
+    let (left,right)=vfr_original(pack,row,s.a.to_i64(),s.b.to_i64())
+    if left<=right {
+        let old=WideSpan{id:s.id,a:left.to_u32(),b:right.to_u32()}
+        wide_lane_original(mut taps,atlas,v,old,mut sink)
+    }
+    let w=vfr_wire(pack,row)
+    let a=std.num.max(s.a.to_i64(),w.lo)
+    let b=std.num.min(s.b.to_i64()+1,w.hi)
+    if a>=b {return}
+    let path=vfr_path(w,rim_route(vfo,s.id.to_u64()))
+    let lens=v
+    lens.motor.clip=vfr_kernel(v.motor.clip)
+    let scan=vfr_scan(vfo,w,path,a,b,v.phase,v.n)
+    while true {
+        let car=vfr_next(mut scan,vfo,vfo,pack,w,v.hours)
+        if car.lane<0 {break}
+        wide_emit(mut taps,atlas,lens,path,car.lane,car.trip,car.step,car.weight,mut sink)
+    }
+}
+
+// The two emitters have complementary sample ownership across a cut.
+// For a straddling car, use exactly the same exterior pose, deck table
+// and wide deck quantization. Native still clips each individual tap.
+fn vfr_inside(mut out:[u32],mut marks:[u64],map:South,pan:Pan,mut stream:UrbanPass,
+        vfo:[u8],data:[u8],pack:[u8],row:u64,c:VfcPiece,v:WideView,shade:RoadShade) {
+    let w=vfr_wire(pack,row)
+    let local=c
+    local.bias=0
+    local.ports=3
+    let (a,b)=vfc_window(pan,stream,data,local)
+    if a>=b {return}
+    let scan=vfr_scan(vfo,w,vfr_path(w,c.path),a,b,v.phase,v.n)
+    while true {
+        let hit=vfr_next(mut scan,vfo,data,pack,w,v.hours)
+        if hit.lane<0 {break}
+        let pose=vfr_pose(vfo,data,pack,w,c,hit.step.clock,hit.lane)
+        if pose.p.under || pose.fade==0 {continue}
+        let car=SouthCar{ticket:hit.trip.ticket,paint:hit.trip.paint,brake:hit.step.brake}
+        let power=pose.fade
+        let code=pose.code
+        if pose.outer && stream.n!=0 && code>=4 {
+            let x=std.f64.round(pose.p.x).to_i32()
+            let y=std.f64.round(pose.p.y).to_i32()
+            power=power*wide_deck(vfo,code/4,pose.p,x,y)/256
+            code=code&3
+        }
+        if power<=0 {continue}
+        let decks=if pose.outer {vfo} else {data}
+        vfc_show(mut out,mut marks,map,pan,mut stream,decks,pose.p,code,car,v.day,shade,
+            (power*hit.weight+128)/256,false)
+    }
+}

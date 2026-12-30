@@ -1,0 +1,163 @@
+namespace projector
+
+test "VFR1 absent or short data leaves both route directories alone" {
+    assert !vfr_valid([],[],[])
+    for id in [8u64,9,10,11,14567,14568,28120,28688,31724,32172] {
+        assert vfr_outer([],id)==0 && vfr_inner([],id)==0
+        assert vfr_outer([1u8],id)==0 && vfr_inner([1u8],id)==0
+    }
+}
+
+test "VFR1 through ordinal inversion preserves the eastern booking interval" {
+    let a=VfrBand{size:80,quota:17,offset:51,roll:7}
+    let b=VfrBand{size:71,quota:19,roll:57}
+    let e=vfr_prefix(a,29)
+    let s=VfrSplit{n:63,cut:29,early:e,kept:e+vfr_prefix(b,34),a:a,b:b}
+    let k=0i64
+    for j in 0i64..s.n {
+        if vfr_before(s,j+1)==vfr_before(s,j) {continue}
+        assert vfr_ordinal(s,k)==j && vfr_before(s,j)==k
+        k+=1
+    }
+    assert k==s.kept && vfr_ordinal(s,k)==s.n
+}
+
+test "VFR1 nested exposure gives the last group exactly its retained weight" {
+    for n in [1i64,5,51,169,217,255] {
+        for zoom in [128i32,320,341,384,480,512,624,944,1792,3309] {
+            let head=VfrHead{group:wide_group(zoom,n,7,true),split:VfrSplit{kept:n}}
+            let light=0i32
+            for k in 0i64..n {
+                head.k=k
+                let energy=vfr_weight(head,1590450393)
+                if zoom<=320 {assert energy==256}
+                light+=energy
+            }
+            assert light.to_i64()==256*n
+        }
+    }
+}
+
+// Run only from --road-check. Compare physical counter hours, not
+// simultaneous bookings. Include both US clock changes in 2026.
+priv fn vfr_check_hours(vfo:[u8],pack:[u8],w:VfrWire)->bool {
+    let r=rim_route(vfo,w.source)
+    let total=0i64
+    for start in [499544i64,492488,498199] {
+        let size=if start==499544 {168i64} else {6}
+        for j in 0i64..size {
+            let h=rim_hour(start+j)
+            let from=h.key-(if w.delay>0 {1i64} else {0})
+            let p=rim_hour(from-1)
+            let a=rim_hour(from)
+            let b=rim_hour(from+1)
+            let q=rim_hour(from+2)
+            let crossings=0i64
+            for lane in 0i32..2 {
+                let x=vfr_split(vfo,pack,w,r,p,a,b,lane)
+                let y=vfr_split(vfo,pack,w,r,a,b,q,lane)
+                if x.n!=rim_count(vfo,r,a,lane) || y.n!=rim_count(vfo,r,b,lane) {return false}
+                crossings+=x.kept-x.early+y.early
+            }
+            if crossings!=basin_pair(pack,w.week+2*h.index).to_i64() {return false}
+            if start==499544 {total+=crossings}
+        }
+    }
+    total==45150
+}
+
+priv fn vfr_find(vfo:[u8],data:[u8],pack:[u8],w:VfrWire,r:RimRoute,
+        clock:i64,phase:i64,id:i64)->VfrHit {
+    let h=phase/3600000
+    let hours=[rim_hour(h-2),rim_hour(h-1),rim_hour(h),rim_hour(h+1)]
+    let scan=vfr_scan(vfo,w,r,clock-1800,clock+1800,phase,128)
+    while true {
+        let car=vfr_next(mut scan,vfo,data,pack,w,hours)
+        if car.lane<0 || car.trip.ticket==id {return car}
+    }
+    VfrHit{}
+}
+
+// Exercise the real clipped cursor in both time orders at both ends of
+// each interior. Interior deck indices must never index the outer file.
+priv fn vfr_check_cuts(vfo:[u8],data:[u8],pack:[u8])->bool {
+    let h=rim_hour(499609)
+    let counts=[487i64,488,411,411]
+    let cuts=[173i64,174,264,265]
+    let kept=[169i64,170,217,218]
+    let stamps=[8965i64,10790,2895,10604]
+    let tickets=[482853600133120i64,482853600239616,578523699019776,578523699126272]
+    for i in 8u64..12 {
+        let c=vfc_piece(vfo,data,i)
+        let w=vfr_wire(pack,vfr_inner(pack,i))
+        let source=rim_route(vfo,w.source)
+        let path=vfr_path(w,c.path)
+        if w.hi!=c.end || w.anchor+w.origin!=source.anchor {return false}
+        for side in 0u64..2 {
+            let peer=vfr_wire(pack,if side==0 {w.row-48} else {w.row+48})
+            let id=std.bytes.load_u32_le(pack,peer.row).to_u64()
+            if peer.row!=vfr_outer(pack,id) {return false}
+            let exterior=vfr_path(peer,rim_route(vfo,id))
+            let clock=if side==0 {0i64} else {c.end}
+            let age=w.origin+clock-peer.origin
+            if age-1800<peer.lo || age+1800>peer.hi || age<3320 ||
+                    age+3320>exterior.length {return false}
+            for lane in 0i32..2 {
+                let k=lane.to_u64()+(if i<10 {0u64} else {2u64})
+                let split=vfr_split(vfo,pack,w,source,rim_hour(h.key-1),h,rim_hour(h.key+1),lane)
+                if split.n!=counts[k] || split.cut!=cuts[k] || split.kept!=kept[k] ||
+                        vfr_ordinal(split,0)!=0 {return false}
+                let trip=rim_booking(vfo,h,source,lane,split.n,0)
+                if trip.ticket!=tickets[k] || trip.stamp!=h.key*3600000+stamps[k] {return false}
+                for dt in [0i64,800, -800,0] {
+                    let phase=trip.stamp-w.anchor+clock+dt
+                    let one=vfr_find(vfo,vfo,pack,peer,exterior,age,phase,trip.ticket)
+                    let two=vfr_find(vfo,data,pack,w,path,clock,phase,trip.ticket)
+                    if one.lane!=lane || two.lane!=lane || one.weight!=256 || two.weight!=256 ||
+                            one.step.clock+peer.origin!=two.step.clock+w.origin ||
+                            one.trip.paint!=two.trip.paint || one.trip.stamp!=two.trip.stamp {return false}
+                    let pose=vfr_pose(vfo,data,pack,w,c,two.step.clock,lane)
+                    let at=rim_seek(vfo,exterior,one.step.clock)
+                    let p=rim_point_at(vfo,exterior,one.step.clock,lane,at)
+                    if !pose.outer || pose.p.under || pose.fade!=256 ||
+                            pose.code!=basin_pair(vfo,at+14) || p.x!=pose.p.x || p.y!=pose.p.y ||
+                            p.dx!=pose.p.dx || p.dy!=pose.p.dy {return false}
+                }
+            }
+        }
+    }
+    true
+}
+
+fn vfr_check_present(vfo:[u8],vfc:[u8])->bool needs {std.sys.Fs,std.sys.Stdio} {
+    try {
+        if !std.sys.Fs.exists("freeway-routes.bin")? {return true}
+    } catch {std.sys.IoError{..}=>return false}
+    let pack=vfr_load(vfo,vfc)
+    if pack.len()!=VFR_BYTES {return false}
+    let hits=0i32
+    for id in 0u64..41663 {
+        if vfr_outer(pack,id)!=0 {hits+=1}
+    }
+    if hits!=6 || vfr_inner(pack,7)!=0 || vfr_inner(pack,12)!=0 ||
+            !vfr_check_hours(vfo,pack,vfr_wire(pack,64)) ||
+            !vfr_check_hours(vfo,pack,vfr_wire(pack,496)) ||
+            !vfr_check_cuts(vfo,vfc,pack) {return false}
+    pack[544]^=1u8
+    if vfr_valid(vfo,vfc,pack) {return false}
+    std.sys.Stdio.eprintln("US 95 | 8 contacts | 2 through lanes | 45150 weekly western crossings per direction")
+    true
+}
+
+test "VFR1 wide centre owner keeps the opposite half of the lamp kernel" {
+    let old=WideClip{x0:4,x1:1170,y0:6,y1:800,a:100,b:640,c:0,d:200}
+    let full=vfr_kernel(old)
+    assert full.x0==4 && full.x1==1170 && full.y0==6 && full.y1==800
+    let taps=Vec.with_capacity<WideTap>(4)
+    let flux=WideFlux{a:200,r:0,g:0,b:0}
+    wide_split(mut taps,old,99*256+128,100*256,flux)
+    assert taps.len()==1 && taps[0].keep==156
+    taps.truncate(0)
+    wide_split(mut taps,full,99*256+128,100*256,flux)
+    assert taps.len()==2 && taps[0].keep+taps[1].keep==312
+}

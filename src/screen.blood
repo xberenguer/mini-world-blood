@@ -124,17 +124,24 @@ fn project(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64)->i32 {
     project_groups(mut out,src,mut prev,mut tiles,all)
 }
 fn project_groups(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64,rows:[u64])->i32 {
+    cloud_groups(mut out,src,mut prev,mut tiles,rows,[])
+}
+fn cloud_project(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64,sky:[u32])->i32 {
+    let all=[0xffffffffffffffffu64;238]
+    cloud_groups(mut out,src,mut prev,mut tiles,all,sky)
+}
+fn cloud_groups(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64,rows:[u64],sky:[u32])->i32 {
     let table=[0u16;3535]
     let shapes=[0u64;127]
     ink_table(mut table,mut shapes)
-    raster_rows(mut out,src,mut prev,mut tiles,rows,table,shapes)
+    raster_rows(mut out,src,mut prev,mut tiles,rows,table,shapes,sky)
 }
 // Sparse updates avoid both table builds and keep the direct formula.
 fn project_rows(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64,rows:[u64])->i32 {
-    raster_rows(mut out,src,mut prev,mut tiles,rows,[],[])
+    raster_rows(mut out,src,mut prev,mut tiles,rows,[],[],[])
 }
 priv fn raster_rows(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64,
-        rows:[u64],table:[u16],shapes:[u64])->i32 {
+        rows:[u64],table:[u16],shapes:[u64],sky:[u32])->i32 {
     tiles=0
     clear_damage(mut prev)
     let pitch=(src.len()/832).to_i32()
@@ -176,7 +183,11 @@ priv fn raster_rows(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64,
                 let ch=packed>>24
                 let base=packed&0xffffff
                 let k=(y*512+x).to_u64()
-                let key=packed.to_u64()+1
+                // The upper word belongs to this cell's optical response.
+                // Zero still means restore foreground. Keep the original
+                // printable glyph and blend both colours before rasterizing.
+                let veil=if sky.len()==512*238 {sky[k]} else {0u32}
+                let key=(packed.to_u64()+1)|(veil.to_u64()<<32)
                 if prev[k]==key {continue}
                 prev[k]=key
                 count=count+1
@@ -184,7 +195,13 @@ priv fn raster_rows(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64,
                 let mask=shape&0x7ffffffff
                 let palette=if table.len()==0 {colours(base,mask)}
                     else {table_colours(base,shape>>35,table)}
-                ink_cell(mut out,(start+x*5).to_u64(),height,mask>>skip,palette.0,palette.1)
+                let dst=(start+x*5).to_u64()
+                if veil==0 {ink_cell(mut out,dst,height,mask>>skip,palette.0,palette.1)}
+                else {
+                    let opacity=veil>>24
+                    ink_cell(mut out,dst,height,mask>>skip,
+                        twilight(veil,palette.0,opacity),twilight(veil,palette.1,opacity))
+                }
             }
             // Each eight-cell block lies wholly within one 32-cell patch
             // and one 64-cell summary bit. Report its damage just once.

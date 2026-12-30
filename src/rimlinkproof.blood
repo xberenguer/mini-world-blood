@@ -8,6 +8,8 @@ fn rim_link_proof(data:[u8])->bool {
     let last=0u32
     let until=0u32
     let count=0i32
+    let local_count=0i32
+    let chords=0u64
     for x in links.ranges {
         let w=x.span
         let r=rim_route(data,w.id.to_u64())
@@ -18,11 +20,20 @@ fn rim_link_proof(data:[u8])->bool {
         until=w.b
         let first=rim_seek(data,r,w.a.to_i64())
         let end=rim_seek(data,r,w.b.to_i64())
+        let key=rim_local_key(w.id)
+        if key!=0 {
+            let flags=std.bytes.load_u32_le(data,RIM_ROUTES+32*w.id.to_u64()+28)
+            if flags!=8 || !rim_local_whole(w,r,key) {return false}
+            if !rim_local_booking(data,links.ranges,r) {return false}
+            local_count+=1
+            chords+=r.points-1
+        }
         for j in 0u64..=((end-first)/16) {
-            if (data[first+16*j+14]&1)!=0 {return false}
+            let flags=basin_pair(data,first+16*j+14)
+            if (flags&1)!=0 || (key!=0 && flags!=0) {return false}
         }
     }
-    if count!=966 {return false}
+    if count!=1062 || local_count!=96 || chords!=250 {return false}
     for east in [true,false] {
         let when=if east {1798590581143i64} else {1798590674242i64}
         let ticket=if east {503615168979301i64} else {94385705542092i64}
@@ -63,4 +74,65 @@ fn rim_link_deck_proof(data:[u8])->bool {
         if rim_deck_visibility(near,p.x,p.y)!=light || city_deck_light(near,x*2,y*2)!=light {return false}
     }
     true
+}
+
+// Release checks only. A route index must still identify the original
+// directional clock. A different edition needs a new ownership review.
+fn rim_local_key(id:u32)->i64 {
+    match id {
+        1792=>573054605, 1793=>1361921879, 5190=>1998931062, 5191=>1036545814,
+        8030=>1286059413, 8031=>2003471228, 11949=>313021346, 11950=>309023783,
+        14164=>2050572843, 14165=>393700411, 19323=>1994149855, 19324=>1493143601,
+        19331=>62850132, 19332=>1092511306, 19337=>897396684, 19338=>843973899,
+        24649=>155215876, 24650=>1248564469, 24669=>755990102, 24670=>2064259232,
+        25532=>613621815, 25533=>1959304839, 25893=>36470294, 25894=>1286117919,
+        33905=>1392386887, 33906=>951947405, 33907=>1626191163, 33908=>80393734,
+        34757=>374269819, 34758=>1817440919, 34759=>979060284, 34760=>1488088828,
+        36085=>381439507, 36086=>1882475168, 36087=>786314094, 36088=>787032557,
+        36091=>2057168733, 36092=>504502534, 36887=>870784029, 36888=>1788232448,
+        36889=>2144043101, 36890=>209611442, 36891=>621694002, 36892=>1710198053,
+        36893=>153171173, 36894=>2126775361, 36895=>1491315211, 36896=>1367360008,
+        36897=>242482945, 37168=>1203025173, 37169=>993607643, 37170=>281227375,
+        37171=>1913839093, 37172=>1026482626, 37173=>1781692613, 37174=>1029048239,
+        37175=>1562073832, 37176=>1941773883, 37177=>234386560, 37779=>335020760,
+        37780=>445343999, 37781=>817434703, 37782=>899436192, 37846=>1986766317,
+        37847=>1092530087, 37986=>8107941, 37987=>605314185, 39121=>1137262720,
+        39122=>1650047056, 39127=>158165939, 39128=>1631199367, 39129=>484859687,
+        39130=>1044256832, 39131=>1453708379, 39132=>247809356, 39135=>147194907,
+        39136=>1248540452, 39193=>1934847381, 39194=>915924698, 39320=>38434312,
+        39321=>1235148339, 39483=>1137995162, 39496=>189238891, 39497=>2099356881,
+        39532=>1478270318, 39533=>1917540720, 39534=>1665791103, 39535=>2140000001,
+        40214=>231908327, 40215=>1667363091, 40654=>851909917, 40655=>603415138,
+        40844=>2117021357, 40845=>869319062, 41093=>841181258, 41313=>734755633,
+        _=>0
+    }
+}
+
+fn rim_local_whole(w:WideSpan,r:RimRoute,key:i64)->bool {
+    key!=0 && r.key==key && r.rank==1 && r.count==1 && r.stops==0 && !r.pending &&
+        r.leg==0 && !r.exact && r.percent==100 && r.points>=2 && r.anchor>0 &&
+        r.anchor<r.length && w.a==0 && w.b.to_i64()+1==r.length
+}
+
+// Sunday noon PST, 27 December 2026. Every reviewed direction has a
+// booking in this hour. Seek each ticket at its original count line,
+// through the full collector so double exposure fails the check too.
+fn rim_local_booking(data:[u8],rows:[RimLink],r:RimRoute)->bool {
+    let h=rim_hour(499556)
+    let n=rim_count(data,r,h,0)
+    if h.index!=12 || n<=0 {return false}
+    let trip=rim_pass(h,r,0,n,0)
+    let p=rim_point(data,r,r.anchor,0)
+    if p.under || home_outer(p) {return false}
+    let pan=Pan{x:2*(std.f64.floor(p.x).to_i32()-640),y:2*(std.f64.floor(p.y).to_i32()-416)}
+    let batch=RimLinkBatch{}
+    rim_link_run(mut batch,rows,data,pan,trip.stamp,trip.stamp,256,RoadShade{})
+    let seen=0i32
+    for v in batch.cars {
+        if v.car.ticket!=trip.ticket {continue}
+        if v.car.paint!=trip.paint || v.fade!=256 || v.raised || v.first!=v.last ||
+                std.f64.abs(p.x-v.p.x)>0.001 || std.f64.abs(p.y-v.p.y)>0.001 {return false}
+        seen+=1
+    }
+    seen==1
 }

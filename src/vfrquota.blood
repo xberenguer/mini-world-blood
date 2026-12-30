@@ -1,0 +1,80 @@
+namespace projector
+
+// Crossing the western estimate screen is earlier than the eastern
+// reservation on SB, later on NB. Each source hour intersects exactly
+// two arrival hours. Partition the ORIGINAL bookings by arrival time.
+@derive(Copy)
+struct VfrBand {size:i64=0,quota:i64=0,roll:i64=0,offset:i64=0}
+
+@derive(Copy)
+struct VfrSplit {
+    n:i64=0,cut:i64=0,early:i64=0,kept:i64=0
+    a:VfrBand=VfrBand{},b:VfrBand=VfrBand{}
+}
+
+@inline
+fn vfr_prefix(b:VfrBand,j:i64)->i64 {
+    if b.size<=0 {return 0}
+    ((b.offset+j)*b.quota+b.roll)/b.size-(b.offset*b.quota+b.roll)/b.size
+}
+
+@inline
+fn vfr_before(s:VfrSplit,j:i64)->i64 {
+    if j<=s.cut {return vfr_prefix(s.a,j)}
+    s.early+vfr_prefix(s.b,j-s.cut)
+}
+
+// Invert the prefix directly. Never scan all discarded urban tickets
+// or reschedule a selected ticket with the smaller rural count.
+@inline
+fn vfr_inverse(b:VfrBand,k:i64)->i64 {
+    let base=(b.offset*b.quota+b.roll)/b.size
+    ((base+k+1)*b.size-b.roll-1)/b.quota-b.offset
+}
+
+@inline
+fn vfr_ordinal(s:VfrSplit,k:i64)->i64 {
+    if k<0 || k>=s.kept {return s.n}
+    if k<s.early {return vfr_inverse(s.a,k)}
+    s.cut+vfr_inverse(s.b,k-s.early)
+}
+
+// At the last millisecond before the western hour changes, a 365 ms
+// advance cannot skip a group boundary with its 615 ms end margins.
+fn vfr_cut(r:RimRoute,h:RimHour,lane:i32,n:i64,delay:i64)->i64 {
+    if n<=0 {return 0}
+    let edge=if delay>0 {3600000i64} else {0}
+    let lo=(edge-delay)*n/3600000/4*4
+    let hi=std.num.min(n,lo+4)
+    for j in lo..hi {
+        let trip=rim_pass(h,r,lane,n,j)
+        let age=h.key*3600000+edge-1-trip.stamp
+        if age+rim_advance(age,trip.ticket,n)<delay {return j}
+    }
+    hi
+}
+
+priv fn vfr_band(pack:[u8],w:VfrWire,h:RimHour,lane:i32,n:i64,offset:i64)->VfrBand {
+    let total=basin_pair(pack,w.week+2*h.index).to_i64()
+    let k=lane.to_i64()
+    let quota=(total+(w.key+h.key+k)%2)/2
+    if n<=0 || quota<=0 || quota>n {return VfrBand{}}
+    VfrBand{size:n,quota:quota,offset:offset,roll:auto_seed(w.key+h.key*13+k*37,9501).to_i64()%n}
+}
+
+fn vfr_split(vfo:[u8],pack:[u8],w:VfrWire,r:RimRoute,
+        prev:RimHour,h:RimHour,next:RimHour,lane:i32)->VfrSplit {
+    if lane<0 || lane>1 || h.index>=168 || prev.index>=168 || next.index>=168 ||
+            r.key!=w.key || r.exact || r.pending || r.leg!=0 || r.stops!=0 {return VfrSplit{}}
+    let n=rim_count(vfo,r,h,lane)
+    let a=rim_count(vfo,r,prev,lane)
+    let b=rim_count(vfo,r,next,lane)
+    let cut=vfr_cut(r,h,lane,n,w.delay)
+    let left=a-vfr_cut(r,prev,lane,a,w.delay)
+    let right=vfr_cut(r,next,lane,b,w.delay)
+    let early=vfr_band(pack,w,if w.delay>0 {h} else {prev},lane,left+cut,left)
+    let late=vfr_band(pack,w,if w.delay>0 {next} else {h},lane,n-cut+right,0)
+    if early.size==0 || late.size==0 {return VfrSplit{}}
+    let k=vfr_prefix(early,cut)
+    VfrSplit{n:n,cut:cut,early:k,kept:k+vfr_prefix(late,n-cut),a:early,b:late}
+}

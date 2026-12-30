@@ -1,6 +1,6 @@
 # Telescope Peak and Bristol Dry Lake at 128 km across
 
-[Download the regional viewer](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-mid-20261230/Regional.html) · [Use the 25 m terrain layers](MOJAVE25.md)
+[Download the regional viewer](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-slopes-20261230/Regional.html) · [Use the 25 m terrain layers](MOJAVE25.md)
 
 At this zoom the old renderer showed the 200 m survey alone. Look at
 the shaded gullies on either side of Telescope Peak and the edge of the

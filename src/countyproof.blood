@@ -10,7 +10,7 @@ struct CountyCounts {
     links:i32=0,area:i32=0,unsited:i32=0,interest:i32=0
     jobs:i32=0,escort:i32=0,errands:i32=0,outings:i32=0
     hail:i32=0,delivery:i32=0,vans:i32=0
-    roads:i32=0,actors:i32=0,first_home:i32=0,first_driver:i32=0,first_return:i32=0
+    aisle:i32=0,roads:i32=0,actors:i32=0,first_home:i32=0,first_driver:i32=0,first_return:i32=0
 }
 
 priv fn county_booked(mut n:CountyCounts,v:CountyVehicle,s:CountyServiceState) {
@@ -20,6 +20,7 @@ priv fn county_booked(mut n:CountyCounts,v:CountyVehicle,s:CountyServiceState) {
         .Storage=>{n.stored+=1},
         .Leaving=>{n.leaving+=1;if n.first_driver==0 {n.first_driver=v.key}},
         .Returning=>{n.returning+=1;if n.first_return==0 {n.first_return=v.key}},
+        .ErrandParked=>{n.aisle+=1},
         .Outside=>{n.outside+=1}, .Freeway=>{n.road+=1}, .Diverted=>{n.detour+=1},
         .Sphere=>{n.plaza+=1},
         .Calendar=>{
@@ -91,7 +92,7 @@ priv fn county_snapshot(mut f:HomeFleet,ms:i64,book:CountyServiceBook)->bool nee
     let commitments=county_commitments(book,frame,0)
     if n.hail+n.delivery+n.vans!=commitments.active {return false}
     let taxis=n.idle+n.wait+n.pick+n.rides+n.drop+n.empty
-    let inventory=n.home+n.stored+n.leaving+n.returning+n.outside+n.road+n.detour+n.plaza+n.calendar+taxis
+    let inventory=n.home+n.stored+n.leaving+n.returning+n.outside+n.aisle+n.road+n.detour+n.plaza+n.calendar+taxis
     if inventory!=COUNTY_TOTAL || taxis!=TAXI_SERVICES || !county_valid_totals(classes) ||
         n.links+n.area+n.unsited!=COUNTY_ACCESS || n.actors!=COUNTY_MAINLINE ||
         n.calendar!=n.jobs+n.errands+n.outings+n.escort {return false}
@@ -106,6 +107,26 @@ priv fn county_snapshot(mut f:HomeFleet,ms:i64,book:CountyServiceBook)->bool nee
             (trip.back && p.state!=.Returning) || (!trip.back && p.state!=.Leaving) {return false}
         n.roads+=1
     }
+    // The companion consumes a calendar interval. Include its moving
+    // legs exactly once, with no extra inventory entry during parking.
+    if f.errands.len()==ERRAND_FILE {
+        let parked=0i32
+        let moving=0i32
+        for at in [32u64,96u64] {
+            let key=rim_word(f.errands,at)
+            let p=county_service_position(f,frame,county_by_key(f.reg,key),book).position
+            let q=errand_position(f.errands,county_day_at(f,key,ms),ms)
+            if q.errand==0 {if p.errand!=0 {return false};continue}
+            if p!=q {return false}
+            if p.state==.ErrandParked {parked+=1;continue}
+            let leg=errand_leg(f.errands,at,p.state==.Returning)
+            if ms<p.begin || ms>=p.end || p.end-p.begin!=home_mark_time(f.errands,leg.last) {return false}
+            moving+=1
+        }
+        if parked!=n.aisle || moving+parked>1 {return false}
+        n.roads+=moving
+        std.sys.Stdio.eprintln("Mapped errands - ${moving} on approach or return, ${parked} parked by estimate")
+    }
     if n.roads!=n.leaving+n.returning {return false}
     std.sys.Stdio.eprintln("Clark County · model at UTC ms ${ms} · ${inventory} registrations · ${COUNTY_ROAD} cars/RVs/trucks/vans/buses")
     std.sys.Stdio.eprintln("Household access · ${n.links} linked home areas (${n.local} VNH1 keys) · ${n.area} coarse area · ${n.unsited} area unresolved · ${COUNTY_ACCESS} total")
@@ -116,7 +137,7 @@ priv fn county_snapshot(mut f:HomeFleet,ms:i64,book:CountyServiceBook)->bool nee
     // Destination time and taxi waits commit the vehicle without establishing motion.
     let mapped=n.road+n.leaving+n.returning
     let taxi_active=taxis-n.idle
-    let committed=mapped+n.detour+n.plaza+n.outside+n.calendar+taxi_active
+    let committed=mapped+n.detour+n.plaza+n.outside+n.aisle+n.calendar+taxi_active
     std.sys.Stdio.eprintln("Committed stock now ${committed} including waits and time away. Mapped travel legs ${mapped}.")
     std.sys.Stdio.eprintln("For-hire subset in this scenario - ${taxi_active} taxi duties including waits, ${n.hail} supplied ride-hail windows. Occupancy unresolved outside the taxi model.")
     if book.rows.len()>0 {
@@ -190,6 +211,7 @@ fn county_proof(args:[str])->u8 needs {std.sys.Stdio,std.sys.Fs} {
     while stop<args.len() && args[stop]!="--service" {stop+=1}
     if stop==first || (report && stop>24) || (!report && stop>26) {return 1}
     let f=home_read()
+    if !errand_check(mut f) {return 4}
     county_connect(mut f.reg)
     if !county_enrolled(f.reg) {std.sys.Stdio.eprintln("A signed-off neighborhood pack is required");return 2}
     let v=CountyVehicle{}

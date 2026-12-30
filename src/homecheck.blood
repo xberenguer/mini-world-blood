@@ -92,13 +92,62 @@ fn home_check_short(mut f:HomeFleet)->bool needs {std.sys.Stdio} {
 // decoder, wrong version or corrupt payload must fail promotion.
 fn home_check_present()->bool needs {std.sys.Fs,std.sys.Stdio} {
     try {
-        if !std.sys.Fs.exists("neighborhood-trips.bin")? {return true}
+        if !std.sys.Fs.exists("neighborhood-trips.bin")? {
+            if std.sys.Fs.exists("county-errands.bin")? {return false}
+            return true
+        }
     } catch {std.sys.IoError{..}=>return false}
     let f=home_read()
     try {
         if std.sys.Fs.exists("neighborhood-places.bin")? && f.places.len()!=HOME_PLACE_FILE {return false}
     } catch {std.sys.IoError{..}=>return false}
-    home_check_short(mut f)
+    errand_check(mut f) && home_check_short(mut f)
+}
+
+// A local date labels the whole tour. For actual road occupancy, intersect
+// the two mapped legs with the half-open week. Time away is not movement.
+priv fn home_week_mask(lo:i64,hi:i64,leave:i64,exit:i64,out:i64,back:i64)->u8 {
+    let mask=0u8
+    if leave<hi && leave+out>lo {mask|=1}
+    if exit<hi && exit+back>lo {mask|=2}
+    mask
+}
+
+// Most routes already have a complete tour away from either boundary.
+// Revisit only the rest, including bookings from either adjacent date.
+priv fn home_week_edges(f:HomeFleet,mut legs:[u8],first:i32,days:i32) {
+    let lo=home_date(first).midnight
+    let hi=home_date(first+days).midnight
+    for c in f.cars {
+        let j=c.route.to_u64()
+        if legs[j]==3 {continue}
+        let out=home_mark_time(f.raw,home_leg(f.raw,j,false).last)
+        let back=home_mark_time(f.raw,home_leg(f.raw,j,true).last)
+        let profile=auto_seed(c.car.to_i64(),732)%HOME_PROFILES
+        let plans=home_local_plans(profile)
+        for day in first-1..=first+days {
+            let d=home_date(day)
+            for p in plans {
+                if (p.week&d.week)==0 {continue}
+                let wave=home_wave(HomeEvent{profile:profile,p:p},d)
+                let raw=home_booking(c,d,p,wave)
+                if raw<0 || raw>=hi {continue}
+                let leave=home_release(f.spacing,f.cars,f.raw,c,d,p,wave,raw,false)
+                let exit=leave+p.span.to_i64()*1000
+                legs[j]|=home_week_mask(lo,hi,leave,exit,out,back)
+            }
+            if legs[j]==3 {break}
+        }
+    }
+}
+
+test "Neighborhood week counts the two legs separately across Pacific midnight" {
+    let lo=home_date(20815).midnight
+    let hi=home_date(20822).midnight
+    assert home_week_mask(lo,hi,1798427875507,1798460889507,2606,2371)==2
+    assert home_week_mask(lo,hi,1799049544160,1799082041160,208251,441654)==1
+    assert home_week_mask(lo,hi,lo-100,hi,100,100)==0
+    assert home_week_mask(lo,hi,lo-99,hi-1,100,100)==3
 }
 
 // Count complete bookings by their original local departure day. The
@@ -106,6 +155,10 @@ fn home_check_present()->bool needs {std.sys.Fs,std.sys.Stdio} {
 fn home_week(f:HomeFleet,days:i32)->bool needs {std.sys.Stdio} {
     let routes=home_pairs(f.raw)
     let eligible=Vec.filled(routes,0u32)
+    let legs=Vec.filled(routes,0u8)
+    let first=vegas_january(2026)+361
+    let lo=home_date(first).midnight
+    let hi=home_date(first+days).midnight
     let total=0i64
     let pairs=0i64
     let jobs=0i64
@@ -118,7 +171,7 @@ fn home_week(f:HomeFleet,days:i32)->bool needs {std.sys.Stdio} {
     }
     let units=std.bytes.load_u32_le(f.raw,20).to_i64()*9424/10000000
     for i in 0..days {
-        let d=home_date(vegas_january(2026)+361+i)
+        let d=home_date(first+i)
         for n in mut each {n=0}
         let outbound=0i32
         let duty=0i32
@@ -135,6 +188,8 @@ fn home_week(f:HomeFleet,days:i32)->bool needs {std.sys.Stdio} {
                 let ms=home_booking(c,d,e.p,wave)
                 if ms<0 {continue}
                 let j=c.route.to_u64()
+                // Spacing only delays a start. This bound covers either leg.
+                if ms>=lo && ms+e.p.span.to_i64()*1000+HOME_CLEAR_MS+HOME_MAX_MS<=hi {legs[j]=3}
                 if each[j]==0 {eligible[j]+=1}
                 each[j]+=1
                 outbound+=1
@@ -160,6 +215,16 @@ fn home_week(f:HomeFleet,days:i32)->bool needs {std.sys.Stdio} {
     }
     let den=units*dawn.to_i64()
     if den==0 {return false}
+    home_week_edges(f,mut legs,first,days)
+    let both=0i32
+    let leaving=0i32
+    let returning=0i32
+    for mask in legs {
+        if mask==3 {both+=1} else if mask==1 {leaving+=1} else if mask==2 {returning+=1}
+    }
+    std.sys.Stdio.eprintln("Residential interval | ${both} routes both ways | ${leaving} outbound only | ${returning} return only | ${have-both-leaving-returning} idle")
+    if days==7 && f.raw.len()==HOME_FILE && (both!=50099 || leaving!=2 || returning!=1 ||
+            legs[96]!=2 || legs[44856]!=1 || legs[45275]!=1) {return false}
     let quiet=home_first_year(f,eligible)
     std.sys.Stdio.eprintln("Residential reach | ${seen} active in sample | ${quiet} more in calendar year | ${have-seen-quiet} still quiet")
     std.sys.Stdio.eprintln("Residential week | ${days} days | ${units} occupied estimate | ${slots} driver samples | ${have}/${routes} plausible | ${seen} active | ${total} round trips | ${pairs*1000/den} tours and ${jobs*1000/den} work tours per 1000 occupied weekday")
@@ -170,7 +235,7 @@ fn home_check()->u8 needs {std.sys.Fs,std.sys.Clock,std.sys.Stdio} {
     let start=std.sys.Clock.now()
     let f=home_read()
     std.sys.Stdio.eprintln("Residential index us ${(std.sys.Clock.now()-start)/1000}")
-    if !home_check_short(mut f) {return 2}
+    if !errand_check(mut f) || !home_check_short(mut f) {return 2}
     if !home_check_knots(f.raw) {return 3}
     if !home_check_stock(mut f) {return 6}
     if !home_check_lens(mut f) {return 7}

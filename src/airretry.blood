@@ -1,0 +1,158 @@
+namespace projector
+
+// Only the Linux release holding lock_state may read or replace this file.
+// UTC milliseconds survive restarts. Keep a second clock in RAM for jumps.
+// Never checkpoint a response, a track, identifiers or a successful packet.
+@derive(Copy,std.Json)
+struct FiPause {version:i32=0,until:i64=0,failed:i64=0}
+@derive(Copy)
+struct FiRetry {owner:bool=false,blocked:bool=false,tick:i64=0}
+
+priv fn fi_path()->str {"../../State/adsbfi-retry.json"}
+
+fn fi_after(now:i64,scheduled:i64,code:i64,seconds:i64)->i64 {
+    let due=scheduled
+    // The provider also counts 400 and 404 toward invalid requests.
+    if code>=400 && code<500 {due=std.num.max(due,now+1800000)}
+    // Reject absurd values without overflowing seconds * 1000.
+    if seconds>31536000000 {return 32503680000000}
+    if seconds>0 {due=std.num.max(due,std.num.min(32503680000000i64,now+seconds*1000))}
+    due
+}
+
+fn fi_ready(live:Observations,now:i64,tick:i64)->bool {
+    live.air.group!=0 || (!live.fi.blocked && now>=live.air.due && tick>=live.fi.tick)
+}
+
+// A cancellation or time jump while curl is active must not turn into
+// an immediate second request, even before the first response completes.
+fn fi_poll(mut live:Observations,now:i64,tick:i64)->bool {
+    if !fi_ready(live,now,tick) {return false}
+    if live.air.group==0 {live.fi.tick=tick+120000}
+    true
+}
+
+priv fn fi_read(path:str)->Option<FiPause> needs {std.sys.Fs} {
+    let raw=try {
+        if !std.sys.Fs.exists(path)? {return .Some(FiPause{})}
+        std.sys.Fs.read_regular_bounded_nofollow(path,160)?.to_str() ?? ""
+    } catch {std.sys.IoError {..}=>return .None}
+    let item=try {std.json.decode<FiPause>(raw)?} catch {std.json.Bad {..}=>return .None}
+    if item.version!=1 || item.until<=0 || item.until>32503680000000 ||
+            item.failed<0 || item.failed>=item.until || raw!=std.json.encode(item) {return .None}
+    .Some(item)
+}
+
+priv fn fi_restore(mut live:Observations,item:FiPause,now:i64,tick:i64) {
+    if item.until<=now {return}
+    live.air.due=item.until
+    live.fi.tick=tick+(item.until-now)
+    // Still inside this checkpoint's cooldown. Only an explicit failed
+    // delivery is evidence. Never infer failure from a scheduled poll.
+    if item.failed>0 && item.failed<=now && now-item.failed<=AIR_HOLD_LIMIT_MS {
+        air_delivery(mut live,false,item.failed)
+    }
+}
+
+fn fi_begin(mut live:Observations,now:i64) needs {Back,std.sys.Fs,std.sys.Stdio} {
+    live.fi.owner=true
+    if fi_read(fi_path()) is .Some(item) {
+        fi_restore(mut live,item,now,Back.now()/1000)
+    } else {
+        live.fi.blocked=true
+        std.sys.Stdio.eprintln("adsb.fi · paused · retry state unavailable")
+    }
+}
+
+priv fn fi_write(path:str,item:FiPause)->bool needs {std.sys.Fs} {
+    try {std.sys.Fs.write_atomic(path,std.bytes.of_str(std.json.encode(item)))?}
+        catch {std.sys.IoError {..}=>return false}
+    true
+}
+
+fn fi_save(mut live:Observations,now:i64) needs {Back,std.sys.Fs,std.sys.Stdio} {
+    if !live.fi.owner || live.fi.blocked {return}
+    let due=std.num.max(live.air.due,now+std.num.max(0i64,live.fi.tick-Back.now()/1000))
+    if due<=now {return}
+    let failed=if air_failure_current(live,now) {live.air_finished_at} else {0i64}
+    if !fi_write(fi_path(),FiPause{version:1,until:due,failed:failed}) {
+        live.fi.blocked=true
+        std.sys.Stdio.eprintln("adsb.fi · paused · could not persist retry deadline")
+    }
+}
+
+test "Linux air retry never loses a throttle on clock jumps or restart" {
+    let t=1798300800000i64
+    let live=initial_reports(true,CityDial{})
+    let pending=initial_reports(true,CityDial{})
+    assert fi_poll(mut pending,t,100)
+    assert !fi_poll(mut pending,t+500000,101)
+    assert fi_poll(mut pending,t+500000,120100)
+    assert fi_after(t,t+100000,429,60)==t+1800000
+    assert fi_after(t,t+100000,404,0)==t+1800000
+    assert fi_after(t,t+100000,503,7200)==t+7200000
+    assert fi_after(t,t+100000,503,9223372036854775807)==32503680000000
+    fi_restore(mut live,FiPause{version:1,until:t+7200000,failed:t},t+1000,99)
+    assert !fi_ready(live,t-3600001,99999999)
+    assert !fi_ready(live,t+7200001,100)
+    assert fi_ready(live,t+7200000,7199099)
+    assert live.air_outage && live.flights.stamp==0 && live.reports==0
+    assert air_display(live,t+30000,CityDial{}).source==.Modeled
+    assert air_display(live,t+30000,CityDial{value: -1}).source==.Replay
+    live.fi.blocked=true
+    assert !fi_ready(live,t+7200000,7199099)
+}
+
+test "Linux air retry stores only clocks and rejects a broken checkpoint" {
+    provide {std.sys.Host} {
+        provide {std.sys.MemFs} {
+            let f="retry.json"
+            let .Some(blank)=fi_read(f) else {assert false;return}
+            assert blank.until==0
+            let t=1798300800000i64
+            assert fi_write(f,FiPause{version:1,until:t+5000})
+            let .Some(item)=fi_read(f) else {assert false;return}
+            let live=initial_reports(true,CityDial{})
+            fi_restore(mut live,item,t+1000,200)
+            assert !live.air_outage && !fi_ready(live,t+4999,4200)
+            assert fi_ready(live,t+5000,4200)
+            assert fi_write(f,FiPause{version:1,until:t,failed:t+1})
+            assert fi_read(f) is .None
+            try {std.sys.Fs.write(f,b"{")?} catch {std.sys.IoError {..}=>assert false}
+            assert fi_read(f) is .None
+        }
+    }
+}
+
+test "Linux air long Retry-After outlives the default evidence window and survives restart" {
+    let t=1798361742500i64
+    let later=t+AIR_OUTAGE_MAX_MS+1
+    let live=initial_reports(true,CityDial{})
+    live.fi.owner=true
+    live.air.due=fi_after(t,t+120000,429,7200)
+    let _=finish_air_report(mut live,ReportRead{code:429},false,t)
+    assert live.air.due==t+7200000
+    assert fi_after(t,t+120000,503,31536000000)==32503680000000
+    assert air_display(live,later,CityDial{}).source==.Modeled
+    assert air_display(live,later,CityDial{value: -1}).source==.Replay
+    let next=initial_reports(true,CityDial{})
+    fi_restore(mut next,FiPause{version:1,until:live.air.due,failed:t},later,500)
+    assert air_display(next,later,CityDial{}).source==.Modeled
+    assert !fi_ready(next,t+7199999,10000000)
+    assert !fi_ready(next,t+7200000,500)
+    assert fi_ready(next,t+7200000,10000000)
+    let clean=initial_reports(true,CityDial{})
+    fi_restore(mut clean,FiPause{version:1,until:live.air.due},later,500)
+    assert air_display(clean,later,CityDial{}).source==.Waiting
+    let old=t+AIR_HOLD_LIMIT_MS+1
+    fi_restore(mut clean,FiPause{version:1,until:old+120000,failed:t},old,500)
+    assert !clean.air_outage && !fi_ready(clean,old,10000000)
+    assert report_start(mut next.air,t+7200000)
+    assert air_display(next,t+7210000,CityDial{}).source==.Modeled
+    assert air_display(next,t+7220001,CityDial{}).source==.Waiting
+    let empty=r#"{"now":1798368942500,"ac":[]}"#
+    assert update_flights(mut live.flights,empty,t+7200000)
+    let _=finish_air_report(mut live,ReportRead{code:200,size:empty.len()},true,t+7200000)
+    assert live.air_hold_until==0 && !live.air_outage
+    assert air_display(live,t+7200000,CityDial{}).source==.Reports
+}

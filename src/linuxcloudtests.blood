@@ -1,0 +1,114 @@
+namespace projector
+
+// Only synthetic MWX1 data. A missing cell must remain unknown even
+// when its neighbours are clear and radar is independently available.
+priv fn linux_cloud_example(t:i64,live:bool,cloudy:bool)->Vec<u8> {
+    let r=NoaaRequest{serial:1,ms:t,live:live}
+    let cloud=NoaaObject{at:t-300000,posted:t/1000-250}
+    let cover=Vec.filled(122880,255u8)
+    let state=Vec.filled(122880,0u8)
+    cover[0]=if cloudy {100u8} else {0}
+    state[0]=if cloudy {3u8} else {0}
+    let rain=Vec.filled(122880,65535u16)
+    rain[0]=0
+    noaa_encode(r,t,NoaaObject{at:t-60000,posted:t/1000-30},cloud,rain,cover,state)
+}
+
+test "Linux cloud owner binds the second local record and rejects another valid buffer" {
+    let ms=1707170160000i64
+    let real=ms+86400000
+    let d=CityDial{replay:ms-real}
+    let first=linux_cloud_example(ms-3600000,false,false)
+    let last=linux_cloud_example(ms,false,true)
+    let archive=Vec.filled(2*REGION_SCAN_BYTES,0u8)
+    let _=std.slice.copy_from(mut archive[..REGION_SCAN_BYTES],first)
+    let _=std.slice.copy_from(mut archive[REGION_SCAN_BYTES..],last)
+    assert region_scans_valid(archive)
+    let c=NoaaCache{active:true,last:ms,offset:ms-real,data:linux_cloud_example(ms,false,false)}
+    let g=linux_weather_grid(archive,c,real,ms,d,true,true)
+    assert !g.downloaded && !g.live && g.begin==REGION_SCAN_BYTES && g.end==archive.len()
+    let packet=archive[g.begin..g.end]
+    assert g.scan.start==128 && linux_cloud_bound(g,packet,ms)
+    assert !linux_cloud_bound(g,c.data,ms) && !linux_cloud_bound(g,archive,ms)
+    assert region_echo(packet,g.scan,320500.0,4031500.0).cover==100
+    assert region_echo(packet,g.scan,321500.0,4031500.0).cover== -1
+    assert linux_weather_grid(archive,c,real,ms,d,true,false)==g
+    assert linux_weather_grid(archive,c,real,ms,d,false,true).scan.mask==0
+}
+
+test "Linux worker uses the selected clock and expires radar and clouds independently" {
+    let t=1707170160000i64
+    let c=NoaaCache{active:true,live:true,last:t,data:linux_cloud_example(t,true,false)}
+    let d=CityDial{}
+    let g=linux_weather_grid([],c,t,t,d,true,true)
+    assert g.downloaded && g.live && g.scan.mask==5 && g.cloud_posted==t-250000
+    assert linux_cloud_bound(g,c.data,t)
+    assert region_echo(c.data,g.scan,320500.0,4031500.0).cover==0
+    assert linux_weather_grid([],c,t,t,d,true,false).scan.mask==0
+    assert linux_weather_grid([],c,t,t,d,false,true).scan.mask==0
+    assert linux_weather_grid([],c,t,t+1,d,true,true).scan.mask==0
+    assert linux_weather_grid([],c,t+1,t,d,true,true).scan.mask==0
+    assert linux_weather_grid([],c,t+1000,t,CityDial{replay: -1000},true,true).scan.mask==0
+    c.last=t+540001
+    let next=linux_weather_grid([],c,c.last,c.last,d,true,true)
+    assert next.scan.mask==4 && !linux_cloud_bound(g,c.data,c.last)
+    assert linux_cloud_bound(next,c.data,t+900000)
+    assert !linux_cloud_bound(next,c.data,t+900001)
+    c.last=t+900001
+    assert linux_weather_grid([],c,c.last,c.last,d,true,true).scan.mask==0
+    c.last=t
+    c.data=linux_cloud_example(t,false,true)
+    assert linux_weather_grid([],c,t,t,d,true,true).scan.mask==0
+}
+
+test "Linux holds a radar-only local interval and never borrows a live cloud" {
+    let t=1707170160000i64
+    let c=NoaaCache{active:true,live:true,last:t,data:linux_cloud_example(t,true,true)}
+    let radar=NoaaObject{at:t-30000,posted:t/1000-5}
+    let rates=Vec.filled(122880,0u16)
+    let own=noaa_encode(NoaaRequest{serial:4,ms:t,live:true},t,radar,NoaaObject{},rates,[],[])
+    let g=linux_weather_grid(own,c,t,t,CityDial{},true,true)
+    assert !g.downloaded && g.scan.mask==1 && !linux_cloud_bound(g,own,t)
+    let site=MapPin{x:320500.0,y:4031500.0}
+    assert linux_cloud_sample(g,own,t,site).cover== -1
+    let next=linux_weather_grid([],c,t,t,CityDial{},true,true)
+    let cloudy=linux_cloud_sample(next,c.data,t,site)
+    assert cloudy.cover==100 && cloudy.state==3 && cloudy.top== -1 && cloudy.depth== -1
+    assert linux_cloud_sample(next,c.data,t,MapPin{x:704000.0,y:4031500.0}).cover== -1
+    assert linux_cloud_sample(next,own,t,site).cover== -1
+}
+
+test "Linux cloud binding rejects an unpublished replay on the live clock" {
+    let t=1707170160000i64
+    let obj=NoaaObject{at:t-60000,posted:t/1000+34}
+    let cover=Vec.filled(122880,100u8)
+    let state=Vec.filled(122880,3u8)
+    let local=noaa_encode(NoaaRequest{serial:1,ms:t},t+60000,NoaaObject{},obj,[],cover,state)
+    assert region_scan_valid(local)
+    assert linux_weather_grid(local,NoaaCache{},t,t,CityDial{},true,false).scan.mask==0
+    let g=linux_weather_grid(local,NoaaCache{},t+60000,t,CityDial{replay: -60000},true,false)
+    assert !g.live && !g.downloaded && g.cloud_posted==t+34000 && linux_cloud_bound(g,local,t)
+}
+
+test "Linux cloud packet preserves the Vegas station and independently adds a measured grid" {
+    let t=1798612991805i64
+    let v=VegasArchive{}
+    let local=region_book()
+    assert region_add(mut local,28,RegionReport{at:t-60000,cloud:0,knots:5,direction:120})
+    let o=NoaaObject{at:1798612735700,posted:1798612774}
+    let cover=Vec.filled(122880,100u8)
+    let state=Vec.filled(122880,3u8)
+    let data=noaa_encode(NoaaRequest{serial:1,ms:t,live:true},t,NoaaObject{},o,[],cover,state)
+    let c=NoaaCache{active:true,live:true,last:t}
+    c.data=move data
+    let d=CityDial{}
+    let g=linux_weather_grid(v.scans,c,t,t,d,true,true)
+    assert g.downloaded && g.scan.mask==4
+    let before=vegas_downloads(v,c.data,local,Pan{},t,t,d,true,Conditions{})
+    let after=vegas_sources(v.book,c.data[g.begin..g.end],local,Pan{},t,t,d,true,Conditions{})
+    assert before==after && after.source.site==28 && after.source.clouds && !after.source.radar
+    assert after.sky.cover==2048
+    let key="ABI-L2-ACMC/2026/364/06/OR_ABI-L2-ACMC-M6_G18_s20263640636184_e20263640638557_c20263640639298.nc"
+    assert noaa_goes_open(std.bytes.of_str(key),3444291,1798612774,1798612735).valid
+    assert !noaa_goes_open(std.bytes.of_str(key),3444291,1798612774,1798612736).valid
+}

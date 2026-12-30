@@ -82,3 +82,33 @@ Compute p = (4051*i + 7321) % 394436 and binary search for the first end
 strictly greater than p. The multiplier is coprime to the rank count.
 Row number from one is the edition-local synthetic group. Subtract the
 previous end (initially zero) for its zero-based slot. Keep k as identity.
+
+## Optional offline frontage review
+
+Use the same nine pinned inputs above, each as a Path in the dictionary
+accepted by county_home.compile_groups. Pass the exact existing VCH1
+file separately. A mismatch fails the review. No file is written.
+
+```python
+from tools.neighborhood.county_anchor import review
+
+groups = review(paths, county_home_path)
+```
+
+Each result proposes a tuple of household indices (households) on
+an unused VNH1 road block. Census block, group ordinal, area token and
+millionths of a housing unit describe the support. Run the existing
+county tests and tools.neighborhood.test_county_anchor together.
+
+Within a mapped row with frontage, order Census blocks by code. Use
+the existing residual for each and the same deficit apportionment over
+zero-use road blocks and all other frontage combined. Existing VNH1
+samples debit the latter. Put that share first, then road blocks by ID.
+Use the registered permutation to map each index to its row slot.
+Skip Meadows, Sphere and frontage below one unit without moving their
+shares. Even held roads consume their share before travel is considered.
+
+The subdivision is a model. The packet identifies an aggregate area.
+No output locates an occupied property, assigns a driver, permits a
+turn or licenses entry. Require separate road, address, ownership,
+booking and stop evidence. Keep all resulting rows private.

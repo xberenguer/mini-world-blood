@@ -9,7 +9,7 @@ detailed turns and the passenger inspection lanes at Mountain Pass.
 
 ## Follow the gold line
 
-[Download Regional.html](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-regional-20261229/Regional.html) and open it in a browser. The file works offline. Use **All roads** to switch the background road layer on or off. Choose **Pick two points** or **Pick three points** and click near road vertices in travel order. Drag between selections. Each point keeps the search radius shown when you picked it. **Clear** starts a new trace. On a disconnected selection the viewer clears the old path and disables the distance slider.
+[Download Regional.html](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-slopes-20261230/Regional.html) and open it in a browser. The file works offline. Use **All roads** to switch the background road layer on or off. Choose **Pick two points** or **Pick three points** and click near road vertices in travel order. Drag between selections. Each point keeps the search radius shown when you picked it. **Clear** starts a new trace. On a disconnected selection the viewer clears the old path and disables the distance slider.
 
 The **Trace** menu offers seven comparisons with the same endpoints.
 Near Los Angeles, follow the line from the upper right. Path 1 crosses

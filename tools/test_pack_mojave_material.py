@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import numpy as np
 
+import check_mojave_vegetation as vegetation
 import pack_mojave_material as m
 
 
@@ -46,6 +47,23 @@ class Materials(unittest.TestCase):
         with patch.object(m, "HEIGHT", shape[0]):
             split = np.vstack(list(m.material_rows(cover, lambda rows: heights[rows], optics)))
         np.testing.assert_array_equal(full, split)
+
+    def test_vegetation_grade_spans_64_row_boundary(self):
+        z = np.zeros((130, 9), "f4")
+        z[64:] += 30
+        z[:, 6:] += 12
+        words = np.full(z.shape, 0xffff, "<u2")
+        words[:, 0] = 0x87c0
+        words[:, 1] = 0x8141
+        words[:, 2] = 0x87c2  # grass
+        words[:, 6] = 0x8c40
+        table = vegetation.counts(words, lambda rows: z[rows])
+        # The north-south step influences the two rows on either side.
+        # Column six also has 12% grade beyond those four rows.
+        self.assertEqual(table[:, 15, 16].tolist(), [126, 0, 4])
+        self.assertEqual(table[:, 2, 16].tolist(), [126, 0, 4])
+        self.assertEqual(table[:, 8, 17].tolist(), [0, 126, 4])
+        self.assertEqual(int(table.sum()), 390)
 
     def test_header_and_revision(self):
         raw = bytearray(m.HEADER + bytes.fromhex("2584658cffff"))

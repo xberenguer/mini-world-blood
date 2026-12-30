@@ -1,0 +1,143 @@
+namespace projector
+
+// Optional VDV1. One indexed group per signed VUD1 donor. Each record
+// gives a through interval, two surveyed legs and a padded group box.
+// Only this checked edition, all ten donors without a controller.
+const DISTRICT_VISIT_SIZE:u64=26936
+const DISTRICT_VISIT_FIRST:u64=1092
+const DISTRICT_VISIT_SITES:u64=11
+
+fn district_visit_valid(data:[u8],v:[u8])->bool {
+    if v.len()!=DISTRICT_VISIT_SIZE || !district_valid(data) {return false}
+    let header=[0x31564456u32,0x3a9b64d2,11,26936,0x01804a06,0x7db90df4,1798320081,1092]
+    for j in 0u64..header.len() {
+        if std.bytes.load_u32_le(v,j*4)!=header[j] {return false}
+    }
+    if std.hash.crc32c(v[32..])!=header[4] {return false}
+    let next=0u64
+    let pos=DISTRICT_VISIT_FIRST+64*DISTRICT_VISIT_SITES
+    for i in 0u64..DISTRICT_COUNT {
+        let tag=v[32+i].to_u64()
+        if tag==0 {continue}
+        if tag!=next+1 || tag>DISTRICT_VISIT_SITES {return false}
+        let r=city_traffic_route(data,96+48*i)
+        let n=std.bytes.load_u32_le(v,DISTRICT_VISIT_FIRST+64*next+56).to_u64()
+        if n<1 || next+n>DISTRICT_VISIT_SITES || r.stops!=0 {return false}
+        for j in next..next+n {
+            let a=DISTRICT_VISIT_FIRST+64*j
+            let k=std.bytes.load_u32_le(v,a+8).to_u64()
+            let gate=rim_word(v,a+12).to_i64()
+            let lo=rim_word(v,a+16).to_i64()
+            let hi=rim_word(v,a+20).to_i64()
+            let mid=std.bytes.load_u32_le(v,a+28).to_u64()
+            let end=std.bytes.load_u32_le(v,a+32).to_u64()
+            if std.bytes.load_u32_le(v,a).to_u64()!=i || rim_word(v,a+4).to_i64()!=r.key ||
+                    k==0 || k+1>=r.points || rim_word(data,r.first+16*k+8).to_i64()!=gate ||
+                    lo<1800 || lo>=gate || hi<=gate || hi+1800>r.length ||
+                    (lo<=r.anchor && r.anchor<=hi) {return false}
+            if std.bytes.load_u32_le(v,a+24).to_u64()!=pos || mid<pos+24 || end<mid+24 ||
+                    end>v.len() || (mid-pos)%12!=0 || (end-mid)%12!=0 ||
+                    home_mark_time(v,pos)!=0 || home_mark_time(v,mid)!=0 ||
+                    rim_word(v,a+36).to_i64()<60000+home_mark_time(v,mid-12)+home_mark_time(v,end-12) {return false}
+            pos=end
+        }
+        next+=n
+    }
+    next==DISTRICT_VISIT_SITES && pos==v.len()
+}
+
+fn district_visit_load(data:[u8])->Option<Vec<u8>> needs {std.sys.Fs,std.sys.Stdio} {
+    let file=try {std.sys.Fs.read_regular_bounded_nofollow("district-visits.bin",DISTRICT_VISIT_SIZE)?}
+        catch {std.sys.IoError{..}=>return .None}
+    if !district_visit_valid(data,file.view_of()) {
+        std.sys.Stdio.eprintln("Roads | holding mismatched district-visits.bin")
+        return .None
+    }
+    .Some(std.bytes.Bytes.into_vec(move file))
+}
+
+@derive(Copy)
+struct DistrictVisit {
+    hour:i64= -1,at:u64=0,trip:RimPass=RimPass{},n:i64=0
+    early:i64=0,late:i64=0,enter:i64=0,exit:i64=0
+}
+
+// A shifted leg must fit strictly between two registered passes. Other
+// through cars may pass during the visit. No ticket swaps or new IDs.
+fn district_visit_clear(r:RimRoute,h:RimHour,n:i64,j:i64,stamp:i64,shifted:i64)->bool {
+    if j<=0 || j+1>=n {return false}
+    let pad=18000+r.length*6/100
+    if stamp-rim_pass(h,r,0,n,j-1).stamp<=pad || rim_pass(h,r,0,n,j+1).stamp-stamp<=pad {return false}
+    let a=0i64
+    let b=n-1
+    while a+1<b {
+        let mid=(a+b)/2
+        if rim_pass(h,r,0,n,mid).stamp<shifted {a=mid} else {b=mid}
+    }
+    shifted-rim_pass(h,r,0,n,a).stamp>pad && rim_pass(h,r,0,n,b).stamp-shifted>pad
+}
+
+// Invert the actual millisecond speed wave, not an average velocity.
+// These donors have no stops. Its amplitude is at most 365 ms.
+fn district_visit_cut(r:RimRoute,trip:RimPass,n:i64,mark:i64)->i64 {
+    let lo=trip.stamp-r.anchor+mark-366
+    let hi=lo+732
+    while lo<hi {
+        let mid=(lo+hi)/2
+        if city_ticket_free(r,trip,n,mid)<mark {lo=mid+1} else {hi=mid}
+    }
+    lo
+}
+
+// One nomination per visible owner-hour. Daytime eligibility is a
+// model bound, not opening hours. Both clocks fit inside the same hour.
+fn district_visit_plan(data:[u8],r:RimRoute,v:[u8],first:u64,hour:i64)->DistrictVisit {
+    let none=DistrictVisit{hour:hour}
+    let h=rim_hour(hour)
+    if r.count!=1 || r.stops!=0 || h.index%24<8 || h.index%24>=18 ||
+            first>v.len() || v.len()-first<64 {return none}
+    let sites=std.bytes.load_u32_le(v,first+56).to_u64()
+    if sites==0 || sites>(v.len()-first)/64 {return none}
+    let n=rim_count(data,r,h,0)
+    if n<3 || n>96 {return none}
+    let j=auto_seed(rim_pass_key(h,r,0),1831).to_i64()%n
+    let trip=rim_pass(h,r,0,n,j)
+    let a=first+64*(hour.to_u64()%sites)
+    let enter=rim_word(v,a+16).to_i64()
+    let exit=rim_word(v,a+20).to_i64()
+    let shift=rim_word(v,a+36).to_i64()
+    let early=if exit<r.anchor {shift} else {0i64}
+    let late=shift-early
+    if trip.stamp-early-1000<hour*3600000+r.anchor || trip.stamp+late+r.length+1000>=(hour+1)*3600000 ||
+            !district_visit_clear(r,h,n,j,trip.stamp,trip.stamp-early+late) {return none}
+    DistrictVisit{hour:hour,at:a,trip:trip,n:n,early:early,late:late,
+        enter:district_visit_cut(r,trip,n,enter)-early,exit:district_visit_cut(r,trip,n,exit)+late}
+}
+
+// The two aisle ends are the only terminals. Never fade at a public
+// turn. No surveyed stall, so emit no body during the off-road interval.
+fn district_visit_local(v:[u8],plan:DistrictVisit,phase:i64)->HomePose {
+    if phase<plan.enter || phase>=plan.exit {return HomePose{}}
+    let a=plan.at
+    let mid=std.bytes.load_u32_le(v,a+28).to_u64()
+    let age=phase-plan.enter
+    let left=home_mark_time(v,mid-12)-age
+    let leg=HomeLeg{first:std.bytes.load_u32_le(v,a+24).to_u64(),last:mid-12}
+    if left<=0 {
+        leg=HomeLeg{first:mid,last:std.bytes.load_u32_le(v,a+32).to_u64()-12}
+        age=home_mark_time(v,leg.last)-(plan.exit-phase)
+        if age<0 {return HomePose{}}
+        left=age
+    }
+    let pose=home_point(v,leg,age)
+    pose.fade=lamp_fade(left.to_i32(),1600)
+    pose
+}
+
+// Negative during the diversion. Before and after, use the original
+// through clock on the counted side and the reserved slot on the other.
+fn district_visit_clock(r:RimRoute,plan:DistrictVisit,phase:i64)->i64 {
+    if phase>=plan.enter && phase<plan.exit {return -1}
+    let ms=if phase<plan.enter {phase+plan.early} else {phase-plan.late}
+    city_ticket_free(r,plan.trip,plan.n,ms)
+}

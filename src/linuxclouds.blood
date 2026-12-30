@@ -1,0 +1,88 @@
+namespace projector
+
+// Host-side view of an already verified, immutable regional packet.
+// No network here. noaa_update owns the sole fetch and cancellation path.
+// Pair scan with source[begin..end] only. Never save that borrowed slice
+// across a frame or send it to a worker. The offset is rebased to 128.
+@derive(Copy,Eq)
+struct LinuxWeatherGrid {
+    downloaded:bool=false,live:bool=false
+    begin:u64=0,end:u64=0,check:u32=0
+    scan:RegionScan=RegionScan{},cloud_posted:i64=0
+}
+
+// Call only with vegas_archive (region_scans_valid) or a packet from
+// noaa_encode (region_scan_valid). Never validate a whole archive on paint.
+priv fn linux_weather_record(data:[u8],s:RegionScan,ms:i64,downloaded:bool,live:bool)->LinuxWeatherGrid {
+    if s.mask==0 || s.start<128 || s.at<=0 || s.at>ms {return LinuxWeatherGrid{}}
+    let p=s.start-128
+    if p%REGION_SCAN_BYTES!=0 || p+REGION_SCAN_BYTES>data.len() {return LinuxWeatherGrid{}}
+    let b=data[p..p+REGION_SCAN_BYTES]
+    let mode=region_stamp_word(b,11)
+    if region_stamp_word(b,9)*1000!=s.at || mode>1 ||
+            (downloaded && (mode==1)!=live) {return LinuxWeatherGrid{}}
+    // A retrospective local scan must not leak an unpublished product
+    // into a live frame. Never mix different scans to repair a missing bit.
+    if live {
+        for i in 0u64..5 {
+            if (s.mask&(1u32<<i.to_u32()))!=0 && region_stamp_word(b,21+i)>ms/1000 {
+                return LinuxWeatherGrid{}
+            }
+        }
+    }
+    let scan=s
+    scan.start=128
+    let posted=if (s.mask&4)!=0 {region_stamp_word(b,23)*1000} else {0i64}
+    LinuxWeatherGrid{downloaded:downloaded,live:live,begin:p,end:p+REGION_SCAN_BYTES,
+        scan:scan,cloud_posted:posted,check:std.bytes.load_u32_le(b,REGION_SCAN_BYTES-4)}
+}
+
+// Linux only. Call immediately after the existing noaa_update, using
+// the same real and selected UTC milliseconds. The worker may be absent.
+// An eligible local radar OR cloud scan has precedence, including holds.
+fn linux_weather_grid(local:[u8],cache:NoaaCache,real:i64,ms:i64,dial:CityDial,
+        online:bool,worker:bool)->LinuxWeatherGrid {
+    if !online || real<=0 || ms<=0 || ms>real || ms!=selected_time(real,dial) {
+        return LinuxWeatherGrid{}
+    }
+    let live=current_clock(dial)
+    let own=region_scan_at(local,ms)
+    if (own.mask&5)==0 && worker && cache.active && cache.live==live &&
+            cache.last==ms && cache.offset==ms-real && cache.data.len()==REGION_SCAN_BYTES {
+        let scan=region_scan_at(cache.data,ms)
+        if (scan.mask&5)!=0 {return linux_weather_record(cache.data,scan,ms,true,live)}
+    }
+    linux_weather_record(local,own,ms,false,live)
+}
+
+// Only the live owner may use the displaced observation. Keep the new
+// weather packet, retry schedule and local precedence intact. Never splice
+// fields, rewrite timestamps or fill a hole in a newer satellite scene.
+fn desktop_cloud_grid(g:LinuxWeatherGrid,cache:NoaaCache,real:i64,ms:i64,d:CityDial,
+        worker:bool)->(LinuxWeatherGrid,bool) {
+    if cache.held_cloud.len()!=REGION_SCAN_BYTES || !worker || !current_clock(d) ||
+            ms!=real || !cache.active || !cache.live || cache.offset!=0 || cache.last!=ms ||
+            g.scan.mask&4!=0 || (!g.downloaded && g.scan.mask&5!=0) {return (g,false)}
+    let scan=region_scan_at(cache.held_cloud,ms)
+    let prior=linux_weather_record(cache.held_cloud,scan,ms,true,true)
+    if prior.scan.mask&4!=0 {(prior,true)} else {(g,false)}
+}
+
+// Check the identity once when binding a view, not per pixel. The stored
+// checksum is a change token for trusted buffers, never input validation.
+fn linux_cloud_bound(g:LinuxWeatherGrid,packet:[u8],ms:i64)->bool {
+    if packet.len()!=REGION_SCAN_BYTES || (g.scan.mask&4)==0 || g.scan.start!=128 ||
+            ms<g.scan.at || ms<g.scan.cloud_at || ms-g.scan.cloud_at>1200000 ||
+            (g.live && g.cloud_posted>ms) {return false}
+    std.bytes.load_u32_le(packet,REGION_SCAN_BYTES-4)==g.check &&
+        region_stamp_word(packet,9)*1000==g.scan.at &&
+        region_stamp_word(packet,18)*1000==g.scan.cloud_at &&
+        region_stamp_word(packet,23)*1000==g.cloud_posted && region_scan_at(packet,ms)==g.scan
+}
+
+// At an Earth / corridor camera pass planet_utm(view). At the Strip pass
+// vegas_weather_point(pan). Retain an unknown value for gaps and bad DQF.
+fn linux_cloud_sample(g:LinuxWeatherGrid,packet:[u8],ms:i64,at:MapPin)->RegionReturn {
+    if !linux_cloud_bound(g,packet,ms) {return RegionReturn{}}
+    region_echo(packet,g.scan,at.x,at.y)
+}

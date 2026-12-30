@@ -90,7 +90,12 @@ car must not reappear inside a restricted section on release.
 
 The same county notice covers both directions of the I-15 Flamingo
 entrances and exits, Tropicana exits, the northbound Harmon exit and
-Hotel Rio at Dean Martin. These need separately registered movements.
-Leave through lanes, unrelated driveways and crossing roads alone.
+Hotel Rio at Dean Martin. [Nevada 511](https://www.nvroads.com/list/events/traffic)
+also lists [36334](https://www.nvroads.com/map#Closures-346007), **W Harmon
+Avenue onto southbound I-15**, separately from [36333](https://www.nvroads.com/map#Closures-346006),
+**northbound I-15 onto W Harmon Avenue**. Both were scheduled for Dec 31
+17:30 to Jan 1 05:00 PST as of Dec 30 at 01:49 PST. These need separately
+registered movements. Leave through lanes, unrelated driveways and crossing
+roads alone.
 The northern preview shares the through roster. It cannot represent
 independent local-only trips north of Spring Mountain.

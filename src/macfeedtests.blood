@@ -75,6 +75,9 @@ test "Mac feed scheduling skips missed intervals, retries slowly and honors thro
     assert mac_feed_ready(now,now)
     assert mac_feed_ready(now-3600000,now)
     assert mac_feed_ready(now+3600001,now)
+    assert !mac_pull_ready(.Air,now+3600001,now)
+    assert mac_pull_ready(.Bus,now+3600001,now)
+    assert mac_pull_ready(.Air,now,now)
     assert mac_feed_delay(.Air,200,true)==5000
     assert mac_feed_delay(.Bus,200,true)==35000
     assert mac_feed_delay(.Sky,200,true)==900000
@@ -165,6 +168,10 @@ test "Mac feed cancelled, over-limit and throttled tasks never publish a prefix"
         mac_feed_chunk(sky,chunk,200,262144)
         assert mac_feed_body(sky) is .None
         assert mac_feed_read(sky,c"mwFeedDone")==0
+        let now=1798361742500i64
+        mac_pause_feeds(mut feeds,now)
+        assert feeds.air.task==0 && feeds.air.due==now+1800000
+        assert feeds.bus.due==0 && feeds.sky.due==0
     }
 }
 
@@ -285,4 +292,33 @@ test "Mac RTC labels return to fresh service only while live forecasts are avail
         else if enabled {assert status=="RTC · awaiting trip updates"}
         else {assert status=="RTC · simulated timetables"}
     }
+}
+
+test "Mac aircraft label distinguishes packet freshness, held, replay, outage and recovery" {
+    let t=1798361742500i64
+    let live=initial_reports(true,CityDial{})
+    let d=CityDial{}
+    let sky=Conditions{}
+    let packet=test_air_packet()
+    assert mac_feed_accept(.Air,std.bytes.of_str(packet),mut live,mut sky,t,empty_rtc())
+    let _=mac_delivery_delay(.Air,mut live,t,200,true)
+    let a=air_display(live,t+5000,d)
+    assert mac_air_label(a,true,false,0).contains("live packet 5 s old")
+    let _=mac_delivery_delay(.Air,mut live,t+5001,429,false)
+    let b=air_display(live,t+5001,d)
+    assert a.source==b.source && mac_air_label(b,true,false,0).contains("held packet 5 s old")
+    assert mac_air_label(b,true,true,0).contains("paused")
+    assert mac_air_label(air_display(live,t+19601,d),true,false,0).contains("stale")
+    assert mac_air_label(air_display(live,t+35001,d),true,false,0).contains("MODELED")
+    mac_feed_expire(mut live,mut sky,t+35001)
+    assert live.flights.stamp==0
+    assert !mac_feed_accept(.Air,std.bytes.of_str(packet),mut live,mut sky,t+2000,empty_rtc())
+    assert live.flights.stamp==0 && live.air_outage && live.reports==1
+    let replay=air_display(live,t+35001,CityDial{value: -1})
+    assert mac_air_label(replay,true,false,0).contains("Airport model · replay")
+    assert mac_air_label(a,false,false,0).contains("offline")
+    let empty=r#"{"now":1798363547501,"ac":[]}"#
+    assert mac_feed_accept(.Air,std.bytes.of_str(empty),mut live,mut sky,t+1805001,empty_rtc())
+    let _=mac_delivery_delay(.Air,mut live,t+1805001,200,true)
+    assert mac_air_label(air_display(live,t+1805001,d),true,false,0).contains("live packet 0 s old")
 }

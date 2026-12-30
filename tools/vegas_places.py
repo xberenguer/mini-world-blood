@@ -234,6 +234,301 @@ def zoom_controls(Gtk, Gdk, window, keys, bar, box, report):
     window.connect("notify::is-active", lambda *_: pressed.clear())
 
 
+# VFS1 is one private snapshot for the displayed view. Native resolves
+# source and eligibility. No provider text, identifiers or paths cross over.
+FEED_NAME = "vegas-ascii.feeds"
+FEED_BYTES = 96
+FEED_TTL = 5000
+# Match AIR_REPORT_END and AIR_POOL_MS in flights.blood.
+_AIR_EXPIRES = 19600
+_AIR_POOL = _AIR_EXPIRES + 800 + 2000
+
+# Codes 0..2 are shared. Each subsequent entry is a closed label, maximum
+# age in ms (inclusive) and whether the field is a spatial/model estimate.
+_PENDING = (("Unavailable", None, False), ("Waiting", None, False), ("Stale", None, False))
+_PLANES = _PENDING + (("ADS-B", _AIR_EXPIRES, False), ("MODELED · ADS-B outage", None, False),
+                      ("Airport model", None, False))
+_WEATHER = _PENDING + (("METAR", 5400000, False), ("Stations", 5400000, True),
+                       ("MRMS radar", 600000, True), ("Stations + radar", 600000, True),
+                       ("Modeled", None, False))
+_SKY = _PENDING + (("METAR", 5400000, False), ("GOES", 1200000, False),
+                   ("GFS", 3599999, True), ("GOES + GFS", 1200000, True),
+                   ("GOES", 1200000, True))
+
+
+def _age(ms):
+    if ms < 0:
+        return ""
+    for unit, size in (("d", 86400000), ("h", 3600000), ("min", 60000), ("s", 1000)):
+        if ms >= size:
+            return f"{ms // size} {unit}"
+    return "<1 s"
+
+
+class _OutageRows(tuple):
+    """Manual, single-check permission from a recent native Linux heartbeat."""
+
+
+def feed_rows(raw, now_ms, *, file_age_ms=0):
+    """VFS1 stays generic. VFS2 appends provider and a one-check gate."""
+    if len(raw) > FEED_BYTES:
+        return None
+    tag, *fields = raw.removesuffix(b"\n").split(b" ")
+    expected = {b"VFS1": 9, b"VFS2": 11}.get(tag)
+    if len(fields) != expected or any(
+            f != b"-1" and (not f.isdigit() or (len(f) > 1 and f.startswith(b"0")))
+            for f in fields):
+        return None
+    tick, replay, air, aa, weather, wa, sky, sa, cover, *origin = map(int, fields)
+    # The native host confirms a failed refresh with a still-usable
+    # primary packet. Give this VFS2-only state the same hard expiry.
+    held = tag == b"VFS2" and air == 6
+    if held:
+        air = 3
+    if origin and (origin not in ([1, 0], [1, 1]) or replay or not 1 <= air <= 4
+                   or (origin[1] and air != 4) or (air == 3 and aa < 0)):
+        return None
+    # A native outage cannot precede the end of the regional pool.
+    # Check the age at publication, before any time spent in the picker.
+    if origin and air == 4 and 0 <= aa < _AIR_POOL:
+        return None
+    if not 0 < tick <= now_ms or tick > 2**63 - 1 or replay not in (0, 1):
+        return None
+    elapsed = max(now_ms - tick, file_age_ms)
+    if elapsed > FEED_TTL:
+        return None
+    if replay and air not in (0, 5):
+        return None
+    # Unknown cover survives as unknown. Only a valid zero may show clear.
+    maximum = -1 if sky < 3 else 8 if sky == 3 else 100
+    if not -1 <= cover <= maximum:
+        return None
+    rows = []
+    for table, code, age in ((_PLANES, air, aa), (_WEATHER, weather, wa), (_SKY, sky, sa)):
+        if not 0 <= code < len(table) or not -1 <= age <= 2147483647:
+            return None
+        if (code < 2 or (table is _PLANES and code == 5) or
+                (table is _WEATHER and code == 7)) and age != -1:
+            return None
+        # Never advance an archive sample against the host wall clock.
+        if age >= 0 and not replay:
+            age += elapsed
+        name, limit, estimate = table[code]
+        if limit is not None and age > limit:
+            name += " · stale replay" if replay else " · stale"
+        elif limit is not None:
+            if estimate:
+                name += " · replay estimate" if replay else " · estimate"
+            else:
+                name += " · replay" if replay else " · live"
+            if table is _SKY and cover >= 0:
+                unit = "/8" if sky == 3 else "% nearby" if sky == 4 else "%"
+                name += f" · {cover}{unit}"
+        elif replay and code:
+            name += " · replay"
+        if table is _PLANES and code in (1, 2):
+            name = "ADS-B · " + name.lower()
+        if table is _PLANES and origin:
+            if code == 4:
+                name = "MODELED · adsb.fi outage"
+            elif code == 3 and age <= limit:
+                name = "adsb.fi · held report" if held else "adsb.fi · live reports"
+            else:
+                name = name.replace("ADS-B", "adsb.fi")
+        when = _age(age)
+        if when and table is _PLANES and code == 4:
+            when = f"Report {when} old"
+        elif when:
+            when += " old"
+        rows.append((name, when))
+    if origin == [1, 1] and elapsed <= 2000:
+        return _OutageRows(rows)
+    return tuple(rows)
+
+
+def read_feeds():
+    """Read once from the same private directory as zoom, without consuming a command."""
+    root = os.environ.get("XDG_RUNTIME_DIR", "").rstrip("/")
+    if not root.startswith("/"):
+        return None
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    try:
+        directory = os.open(root, flags | os.O_DIRECTORY)
+        try:
+            parent = os.fstat(directory)
+            if parent.st_uid != os.getuid() or parent.st_mode & 0o077:
+                return None
+            fd = os.open(FEED_NAME, flags, dir_fd=directory)
+            try:
+                info = os.fstat(fd)
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
+                        info.st_uid != os.getuid() or info.st_mode & 0o077 or
+                        not 0 < info.st_size <= FEED_BYTES):
+                    return None
+                raw = os.read(fd, FEED_BYTES + 1)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(directory)
+        # CLOCK_MONOTONIC stops during suspend. Also reject old inodes on wake.
+        # A short suspend can expire a report before the mailbox expires.
+        # Use the longer interval. File time can never extend a permission.
+        wall_ns = time.time_ns() - info.st_mtime_ns
+        if len(raw) == info.st_size and 0 <= wall_ns <= FEED_TTL * 1000000:
+            return feed_rows(raw, time.monotonic_ns() // 1000000,
+                             file_age_ms=(wall_ns + 999999) // 1000000)
+    except OSError:
+        pass
+    return None
+
+
+def _air_label(result, now):
+    if result is not None:
+        text, until, stamp = result
+        if stamp and 0 <= now - stamp <= _AIR_EXPIRES:
+            return f"adsb.lol · {text} · packet {_age(now - stamp)} old", False
+        if until > now:
+            seconds = (until - now + 999) // 1000
+            left = f"{seconds} s" if seconds <= 600 else f"{(seconds + 59) // 60} min"
+            return f"adsb.lol · {text if not stamp else 'Check again'} · {left} left", False
+        if not until:
+            return "adsb.lol · Check unavailable", False
+    return "Check adsb.lol once · Las Vegas · 9 NM", True
+
+
+def _air_action(Gtk, GLib, group):
+    """Created lazily for an opted-in release. Refresh itself never sends a request."""
+    import threading
+    helper = Path(__file__).resolve().with_name("vegas_air.py")
+    if not helper.is_file():
+        return None
+    button = Gtk.Button()
+    button.add_css_class("air-check")
+    button.set_tooltip_text("Ask adsb.lol for one regional count under ODbL 1.0. "
+                           "Sends your IP and a fixed Vegas circle. Planes stay modeled.")
+    group.attach(button, 0, 3, 3, 1)
+    active = threading.Event()
+    result = None
+    pending = False
+
+    def refresh(show):
+        nonlocal active, result
+        if not show:
+            if active.is_set():
+                active.clear()  # Revocation is final even if the picker reopens.
+                active = threading.Event()
+            # Recovery and replay revoke counts. A known retry deadline
+            # still belongs to this picker if the outage later resumes.
+            result = ("Budget paused", result[1], 0) if result and result[1] else None
+            button.set_visible(False)
+            return
+        active.set()
+        now = time.time_ns() // 1000000
+        if result and result[2] and not 0 <= now - result[2] <= _AIR_EXPIRES:
+            result = ("Check again", result[1], 0)
+        text, ready = _air_label(result, now)
+        button.set_label("Checking adsb.lol…" if pending else text)
+        button.set_sensitive(ready and not pending)
+        button.set_visible(True)
+
+    def complete(token, value):
+        nonlocal pending, result
+        pending = False
+        if token.is_set():
+            result = value
+            refresh(isinstance(read_feeds(), _OutageRows))
+        elif value[1]:
+            # A revoked request can still have spent a slot.
+            result = ("Budget paused", value[1], 0)
+        return False
+
+    def work(token):
+        def allowed():
+            return token.is_set() and isinstance(read_feeds(), _OutageRows)
+        try:
+            value = runpy.run_path(str(helper))["snapshot"](allowed)
+        except Exception:
+            value = ("Check unavailable", 0, 0)
+        GLib.idle_add(complete, token, value)
+
+    def click(*_):
+        nonlocal pending
+        if (pending or not active.is_set() or not _air_label(result, time.time_ns() // 1000000)[1]
+                or not isinstance(read_feeds(), _OutageRows)):
+            return
+        pending = True
+        refresh(True)
+        try:
+            threading.Thread(target=work, args=(active,), daemon=True).start()
+        except RuntimeError:
+            complete(active, ("Check unavailable", 0, 0))
+
+    button.connect("clicked", click)
+    return refresh
+
+
+def feed_group(Gtk, GLib, window, body):
+    """Passive feed labels plus a separate manual action during confirmed outages."""
+    group = Gtk.Grid(column_spacing=10, row_spacing=2, visible=False)
+    group.add_css_class("feeds")
+    body.append(group)
+    cells = []
+    for row, title in enumerate(("Planes", "Weather", "Sky cover")):
+        key = Gtk.Label(label=title, xalign=0)
+        detail = Gtk.Label(xalign=0, hexpand=True)
+        age = Gtk.Label(xalign=1)
+        detail.add_css_class("reading")
+        if row == 0:
+            detail.set_tooltip_text("Age is for the last report. Held means a refresh failed "
+                                    "while that report was still usable. MODELED uses the airport schedule.")
+        for col, label in enumerate((key, detail, age)):
+            group.attach(label, col, row, 1, 1)
+        cells.append((detail, age))
+
+    timer = None
+    previous = None
+    action = None
+
+    def refresh():
+        nonlocal previous, action
+        rows = read_feeds()
+        show = isinstance(rows, _OutageRows)
+        if show and action is None:
+            action = _air_action(Gtk, GLib, group)
+        if action is not None:
+            action(show)
+        if rows is None:
+            if previous is None:
+                return True  # Older projectors keep the original picker.
+            rows = (("Unavailable", ""),) * 3
+        if rows != previous:
+            for pair, values in zip(cells, rows):
+                for label, text in zip(pair, values):
+                    if label.get_label() != text:
+                        label.set_label(text)
+            if previous is None:
+                group.set_visible(True)
+            previous = rows
+        return True
+
+    def start(*_):
+        nonlocal timer
+        if timer is None:
+            refresh()
+            timer = GLib.timeout_add_seconds(1, refresh)
+
+    def stop(*_):
+        nonlocal timer
+        if action is not None:
+            action(False)
+        if timer is not None:
+            GLib.source_remove(timer)
+            timer = None
+
+    window.connect("map", start)
+    window.connect("unmap", stop)
+
+
 def picker():
     import gi
     gi.require_version("Gdk", "4.0")
@@ -269,6 +564,11 @@ def picker():
         .vegas list row:hover { background: #262f3a; }
         .vegas list row:selected { background: #264563; color: #fff; }
         .vegas list row:selected .muted { color: #c1e1fc; }
+        .vegas .feeds { border-top: 1px solid #303b46; padding: 6px 2px 0;
+                        color: #9baec0; font-size: 12px; }
+        .vegas .feeds .reading { color: #d8e4ee; }
+        .vegas .air-check { background: #242b35; color: #8acaff; padding: 3px 6px;
+                            border-radius: 6px; font-size: 12px; }
         .vegas .status { font-size: 12px; color: #a6b7c8; margin: 9px 2px; }
         .vegas .status.error { color: #ffd4ab; }
         """)
@@ -302,6 +602,7 @@ def picker():
         box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         scroll.set_child(box)
         body.append(scroll)
+        feed_group(Gtk, GLib, window, body)
         status = Gtk.Label(xalign=0)
         status.add_css_class("status")
         status.set_wrap(True)
