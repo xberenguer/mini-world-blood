@@ -87,6 +87,16 @@ The source sheets meet at 117° W inside this view.
    also reads the download. The hosted Earth page and I-15 viewer keep
    their existing resolutions.
 
+The three 1× views need just [three sections](MOJAVE10.md#three-views-away-from-the-highway)
+on top of the survey layers. The files together take 7,019,110 bytes.
+Panning farther away can bring adjacent sections into view.
+
+| Desktop destination | 10 m section |
+| --- | --- |
+| Coyote Creek · Sierra Nevada | `mojave-04-00-4x2.mjz` |
+| Panamint Range | `mojave-20-00-4x2.mjz` |
+| Little Maria Mountains | `mojave-44-34-4x2.mjz` |
+
 From the prepared desktop data directory, point `projector` at the release
 executable. These examples visit the Sierra, Panamint and Little Maria
 views in order. The CLI writes full local PPM frames into that directory.
