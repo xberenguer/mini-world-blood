@@ -148,7 +148,7 @@ SEARCH_ALIASES = {
     65: "i15 interstate 15 us93 us-93 apex garnet",
     137: "coyote pass",
     138: "death valley",
-    139: "palen pass",
+    139: "palen pass area",
     **{k: "i15 interstate 15" for k, _, region in STOPS if region == "I-15"},
 }
 

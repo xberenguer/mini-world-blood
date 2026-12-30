@@ -67,7 +67,7 @@ class Destinations(unittest.TestCase):
             return True
 
         aliases = (("Sierra", "Coyote Creek", "Coyote Pass"),
-                   ("Panamint", "Death Valley"), ("Little Maria", "Palen Pass"))
+                   ("Panamint", "Death Valley"), ("Little Maria", "Palen Pass", "Palen Pass area"))
         for row, names in zip(terrain, aliases):
             code, label, _ = row
             symbols = re.findall(rf"^const (PLACE_\w+):i64={code}$", atlas, re.M)
