@@ -188,7 +188,7 @@ elif (( devore_only )) && [[ $mode == render ]]; then
 elif (( atlas_only )); then
     cp "$root/tools/galleryatlas.blood.in" "$work/src/galleryatlas.blood"
     sed '/if args\[0\]=="--verify"/i\
-        if args[0]=="--atlas" {provide {std.tasks.PoolTasks} {return gallery_atlas(args)}}
+        if args[0]=="--atlas" || args[0]=="--atlas-time" {provide {std.tasks.PoolTasks} {return gallery_atlas(args)}}
 ' "$root/tools/gallery.blood.in" > "$work/src/gallery.blood"
 else
     cp "$root/tools/gallery.blood.in" "$work/src/gallery.blood"
@@ -795,7 +795,9 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
         else [[ $camera == "$devore_camera" ]]; fi
         capture=--$name
     elif [[ $name == atlas-* ]]; then
-        # Altitude and round-trip excursion in metres, with UTC held fixed.
+        # Replay time at a fixed LAX camera. Other atlas rows vary altitude.
+        if [[ $name == atlas-lax-* ]]; then capture=--atlas-time
+        else capture=--atlas; fi
         [[ $zoom =~ ^[0-9]+$ && $step =~ ^[0-9]+$ && ( $mode == check || $atlas_only == 1 ) ]]
     elif [[ $name == weather-vegas-* ]]; then
         # Optional last field 0 replays a timed event without the skies.
