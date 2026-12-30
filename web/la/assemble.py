@@ -83,7 +83,7 @@ def assemble(wasm, maps, target, *, online=False):
     for mark, value in [("__TERRAIN_NOTICE__", (BASE.parent / "terrain-notice.html").read_text(encoding="utf-8")),
                         ("__LA_INPUTS__", "\n".join(parts) + regional_worker(online)),
                         ("__LA_WORKER__", script("../weather/wire.js") + "\n" + script("worker.js")),
-                        ("__LA_VIEW__", regional_view(online, script))]:
+                        ("__LA_VIEW__", regional_view(online, script) + "\n" + script("../city-gestures.js"))]:
         if html.count(mark) != 1:
             raise ValueError(f"Invalid template marker {mark}")
         html = html.replace(mark, value)
