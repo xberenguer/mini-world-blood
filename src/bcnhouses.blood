@@ -1,0 +1,81 @@
+namespace projector
+
+// Regional finishes are representative. Footprints, inner courts, height,
+// raised storeys and age come from the public survey, unless a particular
+// landmark is rebuilt from newer measurements. Reuse LA's actual scan,
+// glass, shadow and window code, including its fractional depth convention.
+priv fn bcn_finish(raw:[u8],at:u64,v:LaView,l:BasinLight,e:f64,n:f64)->LabBody {
+    let h=lab_pair(raw,at+8)
+    let base=lab_pair(raw,at+10)
+    let year=lab_pair(raw,at+12)
+    let seed=grain(std.f64.floor(e).to_i32(),std.f64.floor(n).to_i32())
+    let k=(seed%8).to_u64()
+    let old=year>0 && year<=1940
+    let newish=year>=1990 || h>=420
+    let clay=[0xbb7657u32,0xc5886a,0xb67a5c,0xa56952,0xd49873,0xc68d6a,0xb68164,0xc49880]
+    let terrace=[0xc09c87u32,0xd8bca4,0xc29c83,0xc4937a,0xb08e78,0xc5afa1,0xcf9c80,0xd2b79e]
+    let stone=[0xdfc698u32,0xd9b091,0xe4d6b9,0xceae8b,0xb98670,0xe4c29b,0xd3bda8,0xc6b699]
+    let roof=if old {clay[k]} else if newish {twilight(terrace[k],0xbfc2bf,81)} else {terrace[k]}
+    let cap=tint(roof,(seed/8)%23-11)
+    let wall=stone[(seed/128%8).to_u64()]
+    let scale=v.zoom*0.02725
+    let finish=la_finish_for(false,0,seed,h,false)
+    let glass=if newish {0x4d6973u32} else {0x605b54}
+    let deck=twilight(0x31292d,0x1c1d28,if old {156u32} else {98})
+    LabBody{rise:scale*h.to_f64(),foot:scale*base.to_f64(),scale:scale,
+        top:(h+1).to_u16(),seed:seed,civic:false,finish:finish,
+        wall:if finish.style!=0 {finish.wall} else {wall},
+        glass:if finish.style!=0 {finish.glass} else {glass},
+        night:if newish {0x39384au32} else {0x46373a},
+        roof:sun_pixel(cap,deck,l.sky),rim:sun_pixel(tint(cap,26),tint(deck,11),l.sky)}
+}
+
+@inline
+priv fn bcn_vertex(raw:[u8],at:u64,tile:BcnTile,v:LaView,z:f64)->MapPin {
+    la_xy(v,bcn_local(raw,at,tile.e),bcn_local(raw,at+2,tile.n),z)
+}
+
+priv fn bcn_buildings(mut g:[u32],mut d:[u16],raw:[u8],land:[u8],v:LaView,l:BasinLight,
+        ref_z:f64,shadow:bool) {
+    if shadow && l.strength<=0 {return}
+    let scan=lab_scan()
+    let direction=if shadow {l.shift} else {MapPin{y: -0.2725}}
+    let unit=lah_shift(v.zoom,direction)
+    let pad=if shadow {290.0*std.f64.max(std.f64.abs(unit.x),std.f64.abs(unit.y))+10.0} else {1.0}
+    for k in 0u64..BCN_TILES {
+        let tile=bcn_tile(raw,k,v,ref_z,pad)
+        let cursor=tile.buildings
+        while cursor<tile.streets {
+            let at=cursor
+            let rings=raw[at+20].to_u64()
+            let vertices=raw[at+21].to_u64()
+            let pt=at+22+rings
+            cursor=pt+4*vertices
+            let e0=bcn_local(raw,at,tile.e)
+            let n0=bcn_local(raw,at+2,tile.n)
+            let e1=bcn_local(raw,at+4,tile.e)
+            let n1=bcn_local(raw,at+6,tile.n)
+            let h=lab_pair(raw,at+8)
+            let z=bcn_height(land,(e0+e1)*0.5,(n0+n1)*0.5)-ref_z
+            let shift=lah_shift(h.to_f64()*0.1,unit)
+            let reach=if shadow && lab_pair(raw,at+10)==0 {la_foot_reach(h,v.zoom)} else {0.0}
+            if !lah_visible(bcn_lift(v,z),e0,n0,e1,n1,shift,la_foot_border(reach)) {continue}
+            for ring in 0u64..rings {
+                let count=raw[at+22+ring].to_u64()
+                let a=bcn_vertex(raw,pt+4*(count-1),tile,v,z)
+                for j in 0u64..count {
+                    let b=bcn_vertex(raw,pt,tile,v,z)
+                    if shadow {
+                        lab_cast(mut d,a,b,shift)
+                        if reach>0.0 {la_foot_edge(mut d,a,b,reach)}
+                    } else {lab_edge(mut scan,a,b,v.zoom)}
+                    a=b
+                    pt+=4
+                }
+            }
+            if !shadow && scan.count!=0 {
+                lab_fill(mut scan,mut g,mut d,bcn_finish(raw,at,v,l,e0,n0),l,false)
+            }
+        }
+    }
+}
