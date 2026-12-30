@@ -1,0 +1,241 @@
+namespace projector
+
+// BCA1 carries timing, lane and visibility information. All positions
+// remain in the surveyed BCN3 streets, in their original travel order.
+const BCA_GROUPS:u64=460
+const BCA_PIECES:u64=3699
+const BCA_COVERS:u64=557
+const BCA_PATH:u64=32+BCA_GROUPS*10
+const BCA_SCREEN:u64=BCA_PATH+BCA_PIECES*14
+const BCA_SIZE:u64=BCA_SCREEN+BCA_COVERS*4
+
+@inline
+priv fn bca_header(routes:[u8])->bool {
+    routes.len()==BCA_SIZE && std.bytes.load_u32_le(routes,0)==0x31414342 &&
+        std.bytes.load_u32_le(routes,4).to_u64()==BCA_GROUPS &&
+        std.bytes.load_u32_le(routes,8).to_u64()==BCA_PIECES &&
+        std.bytes.load_u32_le(routes,12).to_u64()==BCA_COVERS &&
+        std.bytes.load_u32_le(routes,16)==32 &&
+        std.bytes.load_u32_le(routes,20).to_u64()==BCA_PATH &&
+        std.bytes.load_u32_le(routes,24).to_u64()==BCA_SCREEN &&
+        std.bytes.load_u32_le(routes,28).to_u64()==BCA_SIZE
+}
+
+fn bcn3_arterials_valid(routes:[u8])->bool {
+    bca_header(routes) && std.hash.crc32c(routes)==0x007d803b
+}
+
+@derive(Copy)
+struct BcaDrive {
+    first:u64,last:u64,duration:i64,kind:i32,lanes:i32
+}
+
+@inline
+priv fn bca_drive(routes:[u8],key:u64)->BcaDrive {
+    let i=32+key*10
+    BcaDrive{first:basin_pair(routes,i),last:basin_pair(routes,i+2),
+        duration:std.bytes.load_u32_le(routes,i+4).to_i64(),
+        kind:routes[i+8].to_i32(),lanes:routes[i+9].to_i32()}
+}
+
+@derive(Copy)
+struct BcaSpan {
+    road:u64,tile:BcnTile,n:u64,idx:u64,begin:i64,end:i64,va:f64,vb:f64
+}
+
+@inline
+priv fn bca_span(routes:[u8],index:u64,road:u64,count:u64,tile:BcnTile,start:i64)->BcaSpan {
+    let k=BCA_PATH+index*14
+    BcaSpan{road:road,tile:tile,n:count,idx:index,begin:start,
+        end:std.bytes.load_u32_le(routes,k+8).to_i64(),
+        va:routes[k+12].to_f64()*0.125,vb:routes[k+13].to_f64()*0.125}
+}
+
+@inline
+priv fn bca_vector(raw:[u8],j:u64)->MapPin {
+    MapPin{x:(basin_pair(raw,j+4).to_f64()-basin_pair(raw,j).to_f64())*0.1,
+        y:(basin_pair(raw,j+6).to_f64()-basin_pair(raw,j+2).to_f64())*0.1}
+}
+
+// The neighbouring street may be registered to a different tile.
+// Local coordinate differences cancel its origin exactly.
+priv fn bca_neighbour(raw:[u8],routes:[u8],index:u64,previous:bool)->MapPin {
+    let at=std.bytes.load_u32_le(routes,BCA_PATH+14*index).to_u64()
+    if at+12>raw.len() {return MapPin{}}
+    let n=raw[at+3].to_u64()
+    if n<2 || at+4+4*n>raw.len() {return MapPin{}}
+    bca_vector(raw,if previous {at+4*(n-1)} else {at+4})
+}
+
+// A vehicle entering a lower passage dims over roughly one wheelbase.
+// Higher decks retain their own traffic. No positions inside tunnels.
+priv fn bca_under(routes:[u8],index:u64,station:f64)->f64 {
+    let k=BCA_PATH+14*index+6
+    let head=basin_pair(routes,k)
+    let tail=if index+1==BCA_PIECES {BCA_COVERS} else {basin_pair(routes,k+14)}
+    if head>tail || tail>BCA_COVERS {return 0.0}
+    let visible=1.0f64
+    for i in head..tail {
+        let at=BCA_SCREEN+4*i
+        let a=basin_pair(routes,at).to_f64()*0.1
+        let b=basin_pair(routes,at+2).to_f64()*0.1
+        let gap=std.f64.max(a-station,station-b)
+        visible=std.f64.min(visible,la_101_taper(gap/3.0))
+    }
+    visible
+}
+
+priv fn bca_lengths(mut lengths:[f64],raw:[u8],s:BcaSpan) {
+    lengths[0]=0.0
+    for i in 1u64..s.n {
+        let v=bca_vector(raw,s.road+4*i)
+        lengths[i]=lengths[i-1]+std.f64.sqrt(v.x*v.x+v.y*v.y)
+    }
+}
+
+// Integrate the per-piece velocity. Using the actual span in the time
+// ratio avoids accumulating rounding errors over a 56 km through run.
+priv fn bca_pose(raw:[u8],routes:[u8],r:BcaDrive,s:BcaSpan,
+        lengths:[f64],age:i64,side:f64)->BcnDrive {
+    let dt=(s.end-s.begin).to_f64()
+    let u=(age-s.begin).to_f64()/dt
+    let f=u*(2.0*s.va+u*(s.vb-s.va))/(s.va+s.vb)
+    let station=lengths[s.n-1]*std.f64.clamp(f,0.0,1.0)
+    let i=0u64
+    let j=s.n-1
+    while i+1<j {
+        let mid=(i+j)/2
+        if lengths[mid]<=station {i=mid} else {j=mid}
+    }
+    let part=lengths[j]-lengths[i]
+    if part<0.01 {return BcnDrive{}}
+    let at=s.road+4+4*i
+    let v=bca_vector(raw,at)
+    let q=BcnDrive{de:v.x/part,dn:v.y/part}
+    let along=station-lengths[i]
+    q.e=bcn_local(raw,at,s.tile.e)+along*q.de
+    q.n=bcn_local(raw,at+2,s.tile.n)+along*q.dn
+    // Round only the heading and lateral offset. A shared endpoint has
+    // one tangent, including across BCN3 owner tile boundaries.
+    let span=std.f64.max(4.0,part)
+    let before=along*span/part
+    let after=span-before
+    if before<2.0 {
+        if i>0 {bcn_car_bend(mut q,bca_vector(raw,at-4),before)}
+        else if s.idx>r.first {
+            bcn_car_bend(mut q,bca_neighbour(raw,routes,s.idx-1,true),before)
+        }
+    } else if after<2.0 {
+        if j+1<s.n {bcn_car_bend(mut q,bca_vector(raw,at+4),after)}
+        else if s.idx+1<r.last {
+            bcn_car_bend(mut q,bca_neighbour(raw,routes,s.idx+1,false),after)
+        }
+    }
+    q.e+=side*q.dn
+    q.n-=side*q.de
+    q.brake=(256.0*la_101_taper((s.va-s.vb)*1000.0/(1.55*dt))).to_i32()
+    let window=std.num.min(age,r.duration-age).to_f64()
+    q.fade=bca_under(routes,s.idx,station)*la_101_taper(window/1900.0)
+    q
+}
+
+// Each stream has a stable offset and bounded departure jitter. The
+// keep decision uses local time at dispatch, never the camera or current
+// hour. The longest run is under 43 min and both clock changes lie in
+// the same night demand band. No seek history or car list is stored.
+@inline
+priv fn bca_headway(kind:i32,lane:i32)->i64 {
+    if kind==0 {if lane==0 {3530i64} else {4650}}
+    else if kind==1 {if lane==0 {4370i64} else {5840}}
+    else {if lane==0 {6550i64} else {7970}}
+}
+
+@inline
+priv fn bca_vehicle(seed:i32,kind:i32)->i32 {
+    let n=seed%100
+    if n<1+kind {1} else if n<4+4*kind {2} else {0}
+}
+
+@inline
+priv fn bca_launch(slot:i64,headway:i64,seed:i32)->i64 {
+    slot*headway+headway*(seed%500).to_i64()/1000
+}
+
+priv fn bca_pass(mut g:[u32],d:[u16],raw:[u8],routes:[u8],land:[u8],v:LaView,
+        l:BasinLight,ref_z:f64,t:VegasTime,ms:i64,key:u64,r:BcaDrive,s:BcaSpan)->i32 {
+    let lengths=[0.0f64;73]
+    let ready=false
+    let drawn=0i32
+    let day=std.num.clamp((l.level+128)/256,0,256)
+    let clock=3600000i64*(24+t.hour).to_i64()+60000*t.minute.to_i64()+1000*t.second.to_i64()+ms%1000
+    for lane in 0i32..r.lanes {
+        let side=if r.lanes==1 {0.0f64} else if lane==0 {1.66} else { -1.66}
+        // A steady slower right lane allows a passing stream without
+        // lane changes or cars catching one another on a single track.
+        let slow=lane==0 && r.lanes==2
+        let now=if slow {ms*23/25} else {ms}
+        if now<s.begin {continue}
+        let period=bca_headway(r.kind,lane)
+        let salt=key.to_i32()*2+lane+32879
+        let slot=(now-s.begin)/period
+        while slot>=0 {
+            let seed=auto_seed(slot,salt)
+            let age=now-bca_launch(slot,period,seed)
+            slot-=1
+            if age>=s.end {break}
+            if age<s.begin {continue}
+            let elapsed=if slow {age*25/23} else {age}
+            let hour=((clock-elapsed)/3600000).to_i32()%24
+            if seed/1000>=bcn_car_demand(hour,false) {continue}
+            if !ready {bca_lengths(mut lengths,raw,s);ready=true}
+            let q=bca_pose(raw,routes,r,s,lengths,age,side)
+            if q.fade<=0.001 {continue}
+            let z=if land.len()==0 {0.0f64} else {bcn_height(land,q.e,q.n)-ref_z}
+            let p=la_xy(v,q.e,q.n,z)
+            if !bcn_in(p,5.0*v.zoom+2.0) {continue}
+            q.kind=bca_vehicle(seed,r.kind)
+            q.paint=seed%10000
+            bcn_car_draw(mut g,d,v,l,p,q,day)
+            drawn+=1
+        }
+    }
+    drawn
+}
+
+priv fn bca_run(mut g:[u32],d:[u16],raw:[u8],routes:[u8],land:[u8],v:LaView,
+        l:BasinLight,ref_z:f64,t:VegasTime,ms:i64)->i32 {
+    if g.len()!=1280*832 || d.len()!=g.len() || ms<0 || ms>253402300799999 ||
+            !(v.zoom>=0.13 && v.zoom<=48.0) || raw.len()<104 || !bca_header(routes) ||
+            (land.len()!=0 && land.len()!=140937993) {return 0}
+    let drawn=0i32
+    for key in 0u64..BCA_GROUPS {
+        let r=bca_drive(routes,key)
+        if r.last>BCA_PIECES || r.first>=r.last || r.lanes<1 || r.lanes>2 ||
+                r.duration<1000 || r.duration>2600000 || r.kind>2 {continue}
+        for i in r.first..r.last {
+            let k=BCA_PATH+14*i
+            let owner=basin_pair(routes,k+4)
+            if 64+40*(owner+1)>raw.len() {continue}
+            let tile=bcn_tile(raw,owner,v,ref_z,6.0*v.zoom+2.0)
+            if tile.streets==tile.trees {continue}
+            let road=std.bytes.load_u32_le(routes,k).to_u64()
+            if road<tile.streets || road+12>tile.trees || tile.trees>raw.len() {continue}
+            let n=raw[road+3].to_u64()
+            let flag=raw[road+2]
+            if n<2 || n>73 || flag<128 || flag%16>1 || road+4+4*n>tile.trees {continue}
+            let begin=if i==r.first {0i64} else {std.bytes.load_u32_le(routes,k-6).to_i64()}
+            let s=bca_span(routes,i,road,n,tile,begin)
+            if s.end<=begin || s.end>r.duration || s.va<=0.0 || s.vb<=0.0 {continue}
+            drawn+=bca_pass(mut g,d,raw,routes,land,v,l,ref_z,t,ms,key,r,s)
+        }
+    }
+    drawn
+}
+
+// Called only after the host validates the complete BCN3 and BCA1.
+// Older editions have no BCA1 and retain the original central traffic.
+fn bcn3_arterials(mut g:[u32],d:[u16],raw:[u8],routes:[u8],land:[u8],v:LaView,
+        l:BasinLight,ref_z:f64,t:VegasTime,ms:i64) {
+    if raw.len()<231596235 || std.bytes.load_u32_le(raw,0)!=0x334e4342 {return}
+    let _=bca_run(mut g,d,raw,routes,land,v,l,ref_z,t,ms)
+}
