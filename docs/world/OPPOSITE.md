@@ -108,6 +108,12 @@ transition mesh. The [rig probe](../../tools/check_atlas_rig.sh) tests
 a northbound Barstow bend at 121 positions forward and in reverse.
 It checks the trailer, cab, hitch, replay and clearance from the divider.
 
+## Obtain the numerical release
+
+Use the [optional public road pair](PUBLIC-ROADS.md) to stage and verify
+OPP2 with VUC1. A working OPP1 file remains supported. Keep it intact when
+trying the new edition in a separate directory.
+
 ## Rebuild opposite.bin
 
 OPP2 comes from four US Census Bureau [2026 TIGER/Line All Roads](https://www2.census.gov/geo/tiger/TIGER2026/ROADS/)
