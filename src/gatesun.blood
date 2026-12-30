@@ -64,24 +64,36 @@ priv fn gate_inset_high(s:NorthInset,mask:u64,x:i32,y:i32)->i32 {
 
 priv fn gate_roof_light(g:SolarGrid,sun:MapPin,limits:[i32])->[u8;4] {
     let out=[0u8;4]
-    if !g.golden_gate || g.bands<2 {return out}
+    if g.golden_gate && g.bands>=2 {
+        north_roof_light(mut out,g,sun,limits,GATE_U,GATE_V,3,GATE_SUN_RISE)
+    }
+    out
+}
+
+// Both registered caps have rise 11. Neither can shade the other.
+// Use the same incoming limits or trace upstream from grade when the
+// optional roof plane is absent, cropped or on the wide path.
+priv fn north_roof_light(mut out:[u8],g:SolarGrid,sun:MapPin,limits:[i32],
+        x:i32,y:i32,cols:i32,rise:i32) {
     let across=std.f64.abs(sun.x)>std.f64.abs(sun.y)
     let a=if across {sun.x} else {sun.y}
     let b=if across {sun.y} else {sun.x}
     let reach=std.f64.round(std.f64.abs(a)*256.0/1.1).to_i32()
-    if reach==0 {return out}
-    let floor=GATE_SUN_RISE*reach
-    if limits.len()==SUN_TILES && g.x<=GATE_U && g.x+SUN_W>GATE_U+2 &&
-            g.y<=GATE_V && g.y+SUN_H>GATE_V+1 {
-        let p=((GATE_V-g.y)*SUN_W+GATE_U-g.x).to_u64()
-        for i in 0u64..4 {
-            let k=if i==3 {p+SUN_W.to_u64()} else {p+i}
-            out[i]=std.num.clamp(limits[k]-floor,0,255).to_u8()
+    if reach==0 {return}
+    let floor=rise*reach
+    let count=out.len().to_i32()
+    let rows=(count+cols-1)/cols
+    if limits.len()==SUN_TILES && g.x<=x && g.x+SUN_W>=x+cols &&
+            g.y<=y && g.y+SUN_H>=y+rows {
+        let p=(y-g.y)*SUN_W+x-g.x
+        for i in 0i32..count {
+            let k=(p+(i/cols)*SUN_W+i%cols).to_u64()
+            out[i.to_u64()]=std.num.clamp(limits[k]-floor,0,255).to_u8()
         }
-        return out
+        return
     }
-    let .Some(raw)=g.data else {return out}
-    if raw.len()<SOLAR_BASE {return out}
+    let .Some(raw)=g.data else {return}
+    if raw.len()<SOLAR_BASE {return}
     let slope=b/a
     let sign=if a>0.0 {1i32} else { -1}
     let fq=fq_south_inset()
@@ -90,10 +102,10 @@ priv fn gate_roof_light(g:SolarGrid,sun:MapPin,limits:[i32])->[u8;4] {
     let qm=if g.fq_south {north_inset_tiles(fq,FQ_SOUTH_RUNS)} else {0u64}
     let em=if g.cortez {north_inset_tiles(ec,CORTEZ_RUNS)} else {0u64}
     let nm=if g.carson {north_inset_tiles(gn,CARSON_SUN_RUNS)} else {0u64}
-    let span=((255-GATE_SUN_RISE)*reach+127)/256
-    for k in 0i32..4 {
-        let u=GATE_U+k%3
-        let v=GATE_V+k/3
+    let span=((255-rise)*reach+127)/256
+    for k in 0i32..count {
+        let u=x+k%cols
+        let v=y+k/cols
         let line=if across {u} else {v}
         let ray=(if across {v} else {u})-std.f64.round(slope*line.to_f64()).to_i32()
         let high=0i32
@@ -117,12 +129,11 @@ priv fn gate_roof_light(g:SolarGrid,sun:MapPin,limits:[i32])->[u8;4] {
                     z=std.num.max(z,gate_inset_high(gn,nm,i,j))
                 }
             }
-            high=std.num.max(high,128+(z-GATE_SUN_RISE)*reach-256*d)
+            high=std.num.max(high,128+(z-rise)*reach-256*d)
             if high>=255 {break}
         }
         out[k.to_u64()]=std.num.min(255,high).to_u8()
     }
-    out
 }
 
 // Only called for registered upper-surface samples. At rise 11 the

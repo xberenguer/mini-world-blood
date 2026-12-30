@@ -1,0 +1,106 @@
+namespace projector
+
+// Gold Spike (OSM 204714499). The B22 repeat checks support 29
+// complete projected roof samples. No middle wall, frontage or sign
+// is inferred. A lower wing and the separate Oasis remain untouched.
+priv fn spike_box()->MapBox {
+    MapBox{left: -58,top: -1266,right: -47,bottom: -1261}
+}
+
+// Use the existing roof directly below each checked point. Both lifts
+// are odd, so the offset is an integral four rows without resampling.
+// Reuse map_column's ambient night treatment, never its point lights.
+priv fn spike_pack(mut face:[u32],mut cover:[u8],day:[u32],stride:i32,limits:[i32])->bool {
+    if face.len()!=110 || stride<11 || stride>NORTH_COLS || limits.len()!=11 {return false}
+    let size=(8*stride+11).to_u64()
+    if cover.len()<size || day.len()<size || SPIKE_RISE!=11 || SPIKE_OLD!=3 {return false}
+    let box=spike_box()
+    let taps=[0u8;110]
+    let count=0i32
+    for y in box.top..box.bottom {
+        for x in box.left..box.right {
+            if !spike_roof(x,y) {continue}
+            let i=x-box.left
+            let j=y-box.top
+            let source=((j+(SPIKE_RISE-SPIKE_OLD)/2)*stride+i).to_u64()
+            if cover[source]!=15 || day[source]==0 || day[source]>0xffffff {return false}
+            for v in 0i32..2 {
+                let row=2*y+v
+                let gy=NORTH_TOP+(row-2*NORTH_TOP+SPIKE_RISE)/2
+                if row>=limits[i.to_u64()] || !spike_ground(x,gy) {return false}
+                let tap=front_tap(x,row,SPIKE_RISE)
+                if (tap&3)!=3 {return false}
+                taps[((2*j+v)*11+i).to_u64()]=tap
+            }
+            let k=(j*11+i).to_u64()
+            face[k]=day[source]
+            face[55+k]=night_exposure(roof_night(day[source]))
+            count+=1
+        }
+    }
+    if count!=29 {return false}
+    // Commit all four taps only after the full depth check. Traffic
+    // keeps its ground route under the projected edge of the roof.
+    let s=FremontFront{x:box.left,y:box.top,w:11,h:5,rise:SPIKE_RISE,sill:SPIKE_RISE}
+    front_cover(mut cover,stride,taps,s)
+    true
+}
+
+// Both hosts arrive after the original survey checks. ULN1 has
+// finished on desktop. Neither source exposure is ever overwritten.
+priv fn spike_bind(mut n:North,sun:[u8]) {
+    if !n.gold_spike || n.spike_face.len()!=0 || n.survey_time!=1798320081 ||
+            n.light.len()!=NORTH_SIZE || n.dark.len()!=NORTH_SIZE || sun.len()<SOLAR_BASE {return}
+    let .Some(cover)=move n.cover else {n.cover=.None;return}
+    if cover.len()==NORTH_BAND {
+        let box=spike_box()
+        let limits=[0i32;11]
+        for r in SPIKE_RUNS {
+            if r.0>=box.left && r.0<box.right {
+                limits[(r.0-box.left).to_u64()]=front_limit(sun,r.0,r.2,SPIKE_RISE)
+            }
+        }
+        let at=((box.top-NORTH_TOP)*NORTH_COLS+box.left-NORTH_LEFT).to_u64()
+        let face=Vec.filled(110,0u32)
+        if spike_pack(mut face,mut cover[at..],n.light[at..],NORTH_COLS,limits) {n.spike_face=move face}
+    }
+    n.cover=.Some(move cover)
+}
+
+// Only the light receiver differs between the two camera paths. Each
+// composites once over fresh terrain, ahead of the travel-page blend.
+priv fn spike_show(mut dst:[u32],mut plane:[u32],face:[u32],left:i32,top:i32,n:i32,level:i32) {
+    let bands=sky_bands(level)
+    for i in 0u64..55 {
+        if face[i]!=0 {plane[i]=0x1000000|sun_pixel(plane[i],face[55+i],bands)}
+    }
+    wide_event_composite(mut dst,plane,11,spike_box(),left,top,n,true)
+}
+
+priv fn spike_near(mut dst:[u32],mut marks:[u64],face:[u32],grid:SolarGrid,left:i32,top:i32,level:i32) {
+    let box=spike_box()
+    if !grid.gold_spike || face.len()!=110 || !wide_event_visible(box,left,top,128) {return}
+    let plane=[0u32;55]
+    if level>0 {
+        for i in 0u64..55 {
+            if face[i]!=0 {plane[i]=spike_shade(grid,face[i],box.left+i.to_i32()%11,box.top+i.to_i32()/11)}
+        }
+    }
+    spike_show(mut dst,mut plane,face,left,top,128,level)
+    region_mark(mut marks,((box.left+5-VALLEY_TILE_LEFT)*128-left)/128,
+        ((box.top+2-VALLEY_TILE_TOP)*128-top)/128,6)
+}
+
+priv fn spike_wide(mut dst:[u32],face:[u32],sun:WideSun,left:i32,top:i32,n:i32,level:i32) {
+    let box=spike_box()
+    if face.len()!=110 || !wide_event_visible(box,left,top,n) {return}
+    let plane=[0u32;55]
+    if level>0 {
+        for i in 0u64..55 {
+            if face[i]==0 {continue}
+            plane[i]=if sun.gold_spike {wide_shade(sun,face[i],box.left+i.to_i32()%11,box.top+i.to_i32()/11,2)}
+                else {face[i]}
+        }
+    }
+    spike_show(mut dst,mut plane,face,left,top,n,level)
+}
