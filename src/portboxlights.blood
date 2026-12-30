@@ -1,0 +1,88 @@
+namespace projector
+
+// The three clear aisles pass four high masts each. Shaft coordinates
+// and median crown height above local ground use USGS B23, 2023-10-03.
+// The two traffic banks occupy different elevations on the sloping yard.
+priv fn portbox_mast(lane:u64,n:u64)->(f64,f64,f64) {
+    let data=[
+        (561.2f64,89.5f64,36.6f64),(561.4,229.2,36.7),(561.3,369.6,36.5),(561.1,509.4,36.5),
+        (1088.6,89.2,36.7),(1088.6,229.2,36.7),(1088.9,369.2,36.7),(1088.8,509.2,36.5),
+        (1441.3,89.2,37.2),(1441.4,229.2,37.5),(1441.3,369.2,37.5),(1441.3,509.3,37.3)]
+    data[lane*4+n]
+}
+
+// Ellipses stop inland of the quay. The brightness is illustrative,
+// with the same falloff at a moving load as at the pavement beneath.
+@inline
+priv fn portbox_light(p:(f64,f64,f64))->PortRailLight {
+    PortRailLight{x:p.0,y:p.1,rx:86.0,ry:68.0}
+}
+
+fn portbox_reflected(base:PortInk,x:f64,y:f64)->PortInk {
+    let gain=0.45*portrail_power(base)
+    if gain<0.5 || y<20.0 || y>578.0 {return base}
+    let lane=if x<825.0 {0u64} else if x<1265.0 {1} else {2}
+    let row=std.num.clamp(((y-19.0)/140.0).to_i32(),0,3)
+    let p=portbox_light(portbox_mast(lane,row.to_u64()))
+    let dx=(x-p.x)/p.rx
+    let dy=(y-p.y)/p.ry
+    let k=1.0-dx*dx-dy*dy
+    if k<=0.0 {return base}
+    let level=(gain*k*k+0.5).to_i32()
+    let out=base
+    out.steel=plus_light(base.steel,0xaeac9f,level)
+    for i in 0u64..base.tints.len() {out.tints[i]=plus_light(base.tints[i],0xf3f1dc,level)}
+    out
+}
+
+fn portbox_ground(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,wet:LaWetness) {
+    if !portyard_visible(v) || g.len()!=1280*832 || d.len()!=g.len() ||
+            ms<1577836800000 || ms>=4102444800000 {return}
+    let q=portyard_axis(portyard_quays(),30)
+    let ink=portyard_ink(v,l,wet)
+    let wash=0.45*portrail_power(ink)
+    let detail=portyard_power(v.zoom,0.15,1.4)
+    if wash<0.5 && detail==0 {return}
+    for lane in 0u64..3 {
+        for n in 0u64..4 {
+            let p=portbox_mast(lane,n)
+            if wash>=0.5 {portrail_wash(mut g,d,v,q,portbox_light(p),wash)}
+            if detail==0 || l.strength==0 {continue}
+            let base=portyard_xy(v,q,p.0,p.1,0.0)
+            let shadow=portyard_cast(v,q,l,p.0,p.1,p.2,true)
+            la_brush(mut g,d,v,base,shadow,0.18*v.zoom,0x222738,detail*l.strength/245,false)
+            la_oval(mut g,d,shadow,0.69*v.zoom,0.36*v.zoom,0x222738,detail*l.strength/250)
+        }
+    }
+}
+
+// Split foreground and background poles about the moving carrier.
+// The crown is a crossbar with two banks of downlights. Pole positions
+// remain visible on replay days even when all public jobs are gated.
+priv fn portbox_poles(mut g:[u32],d:[u16],v:LaView,q:PortAxis,ink:PortInk,lane:u64,
+        split:f64,behind:bool) {
+    let detail=portyard_power(v.zoom,0.15,1.4)
+    let halo=(256-ink.day.to_i32())*portyard_power(v.zoom,0.095,0.52)/256
+    if detail==0 && halo==0 {return}
+    let z=v.zoom
+    let steel=twilight(0x888b89,0x383a41,ink.day)
+    for n in 0u64..4 {
+        let p=portbox_mast(lane,n)
+        let base=portyard_xy(v,q,p.0,p.1,0.0)
+        if (base.y<split)!=behind || !grand_in(base,11.5*z+3.0) {continue}
+        let top=portyard_xy(v,q,p.0,p.1,p.2)
+        la_oval(mut g,d,base,0.35*z,0.23*z,ink.steel,detail)
+        la_brush(mut g,d,v,base,top,z*0.17,steel,detail*7/8,false)
+        let a=portyard_xy(v,q,p.0-3.06,p.1,p.2)
+        let b=portyard_xy(v,q,p.0+3.06,p.1,p.2)
+        la_brush(mut g,d,v,a,b,0.27*z,steel,detail,false)
+        for dx in [ -1.84f64,1.84] {
+            let bar=portyard_xy(v,q,p.0+dx,p.1,p.2)
+            la_oval(mut g,d,bar,0.41*z,0.24*z,steel,detail)
+            if halo>0 {
+                portyard_lamp(mut g,d,bar,0.89+0.63*z,0xfff6db,halo/4)
+                portyard_lamp(mut g,d,bar,0.56+0.29*z,0xfff7df,halo/2)
+            }
+        }
+    }
+}
