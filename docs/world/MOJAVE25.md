@@ -7,9 +7,41 @@ to 3 pm to see how the sun changes the shaded side. The same grid reaches
 all the way to the Black Mountains and Charleston Peak, including land
 far from any road.
 
+## Follow the wash
+
+The two morning views use the same camera and sunlight. Follow the thin
+drainage channels where the ridge on the right reaches the open valley.
+The last view moves the sun five hours west without moving the camera.
+
+| Sheephole Valley at 10 am, 50 m | Same time and view, 25 m |
+| --- | --- |
+| ![50 m ridges above the valley](../gallery/mojave-sheephole-wide0.webp) | ![25 m ridges and the small washes at their foot](../gallery/mojave-sheephole-wide1.webp) |
+
+![Sheephole Valley at 3 pm with the western slopes lit](../gallery/mojave-sheephole-pm-wide1.webp)
+
+At Bristol Dry Lake the flats have little relief. Compare the margins of
+the salt bed to see where the colour observations add detail.
+
+| Bristol Dry Lake, 50 m | Same time and view, 25 m |
+| --- | --- |
+| ![Bristol salt bed and fans at 50 m](../gallery/mojave-bristol-wide0.webp) | ![Finer differences along the salt bed at 25 m](../gallery/mojave-bristol-wide1.webp) |
+
+All five images are unscaled crops of complete ASCII cells. Each pair
+switches both relief and colour. The Sheephole camera uses the closest
+regional view, 8 m per render sample. Its underlying terrain still has
+25 m spacing. Bristol uses 25 m per render sample.
+
+To reproduce them, put the extracted survey, relief and material files
+in one directory outside Git. Set `data` to that directory, then run
+
+```sh
+tools/gallery.sh render --mojave-wide "$data" "$data" "$data" ../mojave-comparison
+tools/gallery.sh check --mojave
+```
+
 ## Open the survey offline
 
-The planned release `mojave-25m-20261230` is pending final verification.
+[Download the regional viewer and 25 m layers](https://github.com/xberenguer/mini-world-blood/releases/tag/mojave-25m-20261230).
 
 | File | Use |
 | --- | --- |

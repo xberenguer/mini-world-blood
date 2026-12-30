@@ -6,6 +6,8 @@ a single 50 m square. On Charleston Peak, the most useful signal comes
 from vegetation. Here the terrain is steep enough to reject the fixed
 brightness pattern in the annual measurements.
 
+[Download the two 25 m layers](https://github.com/xberenguer/mini-world-blood/releases/tag/mojave-25m-20261230) · [Compare five ASCII views](MOJAVE25.md#follow-the-wash)
+
 ## Compare the same view
 
 Use a regional viewer that offers **25 m colour**. Open
