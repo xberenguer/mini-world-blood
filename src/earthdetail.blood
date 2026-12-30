@@ -1,0 +1,176 @@
+namespace projector
+
+// Optional 200 m detail for the EAR1 globe. EMD1 and EMJ1 use the same
+// MJV1 source, cell centres and survey boundary. Keep the smaller EMJ1
+// layer for seasonal observations, the distant view and offline fallback.
+const EARTH_DETAIL_CELLS:u64=1920*1600
+const EARTH_DETAIL_BYTES:u64=64+4*EARTH_DETAIL_CELLS+4
+const EARTH_DETAIL_CRC:u32=0xe1b1060d
+
+struct EarthDetail {
+    raw:Vec<u8>=Vec.filled(0,0u8),colors:Vec<u32>=Vec.filled(0,0u32),
+    ready:Vec<u8>=Vec.filled(0,0u8),ms:i64=0
+}
+
+// After validation, turn two planes of row-relative deltas back into
+// the little-endian, offset-by-512 metres levels. No duplicate buffer.
+priv fn earth_detail_rows(mut raw:[u8],width:u64,height:u64)->bool {
+    let n=width*height
+    for y in 0u64..height {
+        let level=0i32
+        for x in 0u64..width {
+            let i=64+y*width+x
+            let code=raw[i].to_i32()+(raw[n+i].to_i32()<<8)
+            level+=if code&1==0 {code>>1} else {-(code>>1)-1}
+            if level<112 || level>5512 || raw[i+3*n]&15>10 {return false}
+            raw[i]=(level&255).to_u8()
+            raw[n+i]=(level>>8).to_u8()
+        }
+    }
+    true
+}
+
+fn earth_detail_unpack(mut raw:[u8])->bool {
+    if raw.len()!=EARTH_DETAIL_BYTES {return false}
+    let header=[0x31444d45u32,1,64,32611,320000,4032000,1920,1600,200,4,
+                0xa52ceee4,0x8087b49a,2021,2025,0,0]
+    for i in 0u64..16 {
+        if std.bytes.load_u32_le(raw,4*i)!=header[i] {return false}
+    }
+    let end=EARTH_DETAIL_BYTES-4
+    if std.bytes.load_u32_le(raw,end)!=EARTH_DETAIL_CRC ||
+            std.hash.crc32c(raw[..end])!=EARTH_DETAIL_CRC {return false}
+    earth_detail_rows(mut raw,1920,1600)
+}
+
+@inline
+priv fn earth_detail_height(raw:[u8],i:u64)->i32 {
+    raw[64+i].to_i32()+(raw[64+EARTH_DETAIL_CELLS+i].to_i32()<<8)-512
+}
+
+@derive(Copy)
+struct EarthDetailSeason {green:f64=0.08,snow:f64=0.0}
+
+@inline
+priv fn earth_detail_season(data:[u8],i:u64,phase:MojavePhase)->EarthDetailSeason {
+    let a=data[64+5*EARTH_MOJAVE_CELLS+i]
+    let b=data[64+6*EARTH_MOJAVE_CELLS+i]
+    let green=if a==0 {0.08} else {ridge_lerp(earth_mojave_green(a,b,phase.first),
+        earth_mojave_green(a,b,phase.second),phase.mix)}
+    let snow=ridge_lerp(earth_mojave_snow(data,i,phase.first),
+        earth_mojave_snow(data,i,phase.second),phase.mix)
+    EarthDetailSeason{green:green,snow:snow}
+}
+
+@inline
+priv fn earth_detail_lerp(a:EarthDetailSeason,b:EarthDetailSeason,t:f64)->EarthDetailSeason {
+    EarthDetailSeason{green:ridge_lerp(a.green,b.green,t),snow:ridge_lerp(a.snow,b.snow,t)}
+}
+
+// Every 32x32 tile uses eight by eight EMJ1 sites plus a shared one-site
+// halo. Sample seasons at the child cell centre, including across tiles.
+// The sun is interpolated from four local UTM corners. Use the true grade
+// from adjacent 200 m centres. Water and ice use the level surface path.
+priv fn earth_detail_tile(raw:[u8],data:[u8],mut colors:[u32],tx:i32,ty:i32,
+        sky:MojaveSky,phase:MojavePhase) {
+    let seasonal=[EarthDetailSeason{};100]
+    for y in 0i32..10 {
+        let row=std.num.clamp(ty*8+y-1,0,399)*480
+        for x in 0i32..10 {
+            let i=(row+std.num.clamp(tx*8+x-1,0,479)).to_u64()
+            seasonal[(10*y+x).to_u64()]=earth_detail_season(data,i,phase)
+        }
+    }
+    let e=320000+6400*tx
+    let n=4032000-6400*ty
+    let nw=mojave_sun(sky,e,n)
+    let ne=mojave_sun(sky,e+6400,n)
+    let sw=mojave_sun(sky,e,n-6400)
+    let se=mojave_sun(sky,e+6400,n-6400)
+    for y in 0i32..32 {
+        let v=ty*32+y
+        let t=(y.to_f64()+0.5)/32.0
+        let west=mojave_sun_mix(nw,sw,t)
+        let east=mojave_sun_mix(ne,se,t)
+        let row=((2*y+5)>>3)*10
+        let fy=((2*y+5)&7).to_f64()*0.125
+        for x in 0i32..32 {
+            let u=tx*32+x
+            let i=(v*1920+u).to_u64()
+            let sun=mojave_sun_mix(west,east,(x.to_f64()+0.5)/32.0)
+            let k=(row+((2*x+5)>>3)).to_u64()
+            let fx=((2*x+5)&7).to_f64()*0.125
+            let season=earth_detail_lerp(
+                earth_detail_lerp(seasonal[k],seasonal[k+1],fx),
+                earth_detail_lerp(seasonal[k+10],seasonal[k+11],fx),fy)
+            let tag=raw[64+3*EARTH_DETAIL_CELLS+i].to_i32()
+            let point=MojaveSample{height:earth_detail_height(raw,i),primary:tag&15,weight:255,
+                albedo:tag>>4,months:4,green:season.green,snow:season.snow,
+                night:raw[64+2*EARTH_DETAIL_CELLS+i].to_i32()}
+            let left=if u==0 {i} else {i-1}
+            let right=if u==1919 {i} else {i+1}
+            let top=if v==0 {i} else {i-1920}
+            let bottom=if v==1599 {i} else {i+1920}
+            let dx=(earth_detail_height(raw,right)-earth_detail_height(raw,left)).to_f64()
+            let dy=(earth_detail_height(raw,top)-earth_detail_height(raw,bottom)).to_f64()
+            let de=dx*(if u==0 || u==1919 {0.005} else {0.0025})
+            let dn=dy*(if v==0 || v==1599 {0.005} else {0.0025})
+            colors[i]=mojave_ground(point,sun,de,dn,1.0)
+        }
+    }
+}
+
+fn earth_detail_near(q:EarthView)->bool {
+    q.alt<320000.0 && q.lat>=30.0 && q.lat<=40.0 && q.lon>= -124.0 && q.lon<= -110.0
+}
+
+// The farthest corner at this altitude reaches less than one camera
+// height on the ground. Pad for both interpolation taps and grid scale.
+// Clear the tiny page directory on time changes, never the raw survey.
+fn earth_detail_prepare(mut d:EarthDetail,data:[u8],q:EarthView)->bool {
+    if !earth_detail_near(q) || d.raw.len()!=EARTH_DETAIL_BYTES ||
+            data.len()!=EARTH_MOJAVE_BYTES || q.ms<1577836800000 || q.ms>=4102444800000 {return false}
+    let (e,n,angle)=earth_weather_utm(q.lat,q.lon)
+    let r=q.alt+500.0
+    let left=std.num.max(0,std.f64.floor((e-320000.0-r)/6400.0).to_i32())
+    let right=std.num.min(59,std.f64.floor((e-320000.0+r)/6400.0).to_i32())
+    let top=std.num.max(0,std.f64.floor((4032000.0-n-r)/6400.0).to_i32())
+    let bottom=std.num.min(49,std.f64.floor((4032000.0-n+r)/6400.0).to_i32())
+    if left>right || top>bottom {return false}
+    if d.colors.len()==0 {
+        d.colors=Vec.filled(EARTH_DETAIL_CELLS,0u32)
+        d.ready=Vec.filled(3000,0u8)
+    }
+    if d.ms!=q.ms {
+        for i in 0u64..3000 {d.ready[i]=0}
+        d.ms=q.ms
+    }
+    let sky=mojave_sky(q.ms)
+    let phase=mojave_phase(q.ms)
+    for y in top..=bottom {
+        for x in left..=right {
+            let i=(y*60+x).to_u64()
+            if d.ready[i]!=0 {continue}
+            earth_detail_tile(d.raw,data,mut d.colors,x,y,sky,phase)
+            d.ready[i]=1
+        }
+    }
+    true
+}
+
+@inline
+fn earth_detail_mix(alt:f64)->f64 {
+    roof_curve((320000.0-alt)/216000.0)
+}
+
+@inline
+fn earth_detail_color(colors:[u32],u:f64,v:f64)->u32 {
+    let px=std.f64.clamp(4.0*u-0.5,0.0,1919.0)
+    let py=std.f64.clamp(4.0*v-0.5,0.0,1599.0)
+    let x=std.num.min(px.to_u64(),1918u64)
+    let y=std.num.min(py.to_u64(),1598u64)
+    let a=((px-x.to_f64())*256.0+0.5).to_u32()
+    let b=((py-y.to_f64())*256.0+0.5).to_u32()
+    let i=y*1920+x
+    twilight(twilight(colors[i+1921],colors[i+1920],a),twilight(colors[i+1],colors[i],a),b)
+}
