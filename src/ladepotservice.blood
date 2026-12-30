@@ -1,0 +1,106 @@
+namespace projector
+
+// Model a short inspection inside the posted weekday gate window.
+// Appointment-only openings and individual work orders are unknown.
+priv fn depot_age(ms:i64,reefer:bool)->i32 {
+    if ms<1577836800000 || ms>4102444800000 {return -1}
+    let t=la_location_date(ms,33.7820, -118.2183)
+    if t.weekday==0 || t.weekday==6 {return -1}
+    let local=t.hour*3600000+(ms%3600000).to_i32()
+    if local<27000000 || local>=57600000 {return -1}
+    let age=(local-27000000)%360000-(if reefer {180000i32} else {0})
+    if age<0 || age>=96000 { -1} else {age}
+}
+
+@inline
+priv fn depot_phase(age:i32,start:i32,end:i32)->f64 {
+    la_101_taper((age-start).to_f64()/(end-start).to_f64())
+}
+
+priv fn depot_doors(mut g:[u32],d:[u16],v:LaView,q:PortAxis,tone:u32,power:i32,opening:f64) {
+    if power<=0 {return}
+    let hinge= -6.095
+    let z=v.zoom
+    let trim=twilight(0x283242,tone,143)
+    // The right door clears the center bars before the second leaf swings.
+    if opening>0.0 {
+        la_plane(mut g,d,portyard_xy(v,q,hinge, -1.22,1.23),portyard_xy(v,q,hinge,1.22,1.23),
+            portyard_xy(v,q,hinge,1.22,3.82),portyard_xy(v,q,hinge, -1.22,3.82),0x151d26,power)
+    }
+    for side in [1.0f64, -1.0] {
+        let u=if side<0.0 {opening*1.9} else {opening*1.9-0.9}
+        let angle=la_101_taper(u)*1.81
+        let x=hinge-1.19*std.f64.sin(angle)
+        let y=side*(1.22-1.19*std.f64.cos(angle))
+        let a=portyard_xy(v,q,hinge,side*1.22,1.23)
+        let b=portyard_xy(v,q,x,y,1.23)
+        let c=portyard_xy(v,q,x,y,3.82)
+        let e=portyard_xy(v,q,hinge,side*1.22,3.82)
+        la_plane(mut g,d,a,b,c,e,twilight(0x24272e,tone,81),power)
+        for t in [0.19f64,0.76] {
+            la_brush(mut g,d,v,pacific_mix(a,b,t),pacific_mix(e,c,t),0.048*z,trim,power,false)
+        }
+        la_brush(mut g,d,v,b,c,0.042*z,0x232835,power,false)
+    }
+}
+
+priv fn depot_reefer(mut g:[u32],d:[u16],v:LaView,q:PortAxis,opening:f64,fade:i32) {
+    let a=portyard_xy(v,q, -6.11, -0.94,0.43)
+    let b=portyard_xy(v,q, -6.11,0.94,0.43)
+    let c=portyard_xy(v,q, -6.11,0.94,1.54)
+    let e=portyard_xy(v,q, -6.11, -0.94,1.54)
+    la_plane(mut g,d,a,b,c,e,0x1a242b,fade)
+    for i in 0i32..5 {
+        let u=0.1+0.20*i.to_f64()
+        la_brush(mut g,d,v,pacific_mix(a,e,u),pacific_mix(b,c,u),0.05*v.zoom,0x6c746f,fade,false)
+    }
+    let x= -6.11-1.11*std.f64.sin(1.78*opening)
+    let h=1.54-1.11*std.f64.cos(1.78*opening)
+    la_plane(mut g,d,e,c,portyard_xy(v,q,x,0.94,h),portyard_xy(v,q,x, -0.94,h),0x948f80,fade)
+}
+
+priv fn depot_visit(mut g:[u32],d:[u16],v:LaView,l:BasinLight,age:i32,reefer:bool) {
+    if age<0 {return}
+    let q=if reefer {depot_axis(189.5,91.0,3.0,12.19,194)} else {depot_axis(109.6,73.5,4.0,12.19,1)}
+    let door=portyard_xy(v,q, -6.1,0.0,1.2)
+    if !grand_in(door,v.zoom*6.0+3.0) {return}
+    let power=portyard_power(v.zoom,1.25,2.8)
+    let fade=power*lamp_fade(std.num.min(age,96000-age),1950)/256
+    if fade<=0 {return}
+    let arrived=depot_phase(age,2000,11600)-depot_phase(age,81700,94000)
+    let opening=depot_phase(age,13400,23100)-depot_phase(age,58200,71600)
+    let inspect=depot_phase(age,24500,28500)-depot_phase(age,51600,57300)
+    let cart=if reefer { -9.1f64} else { -7.71}
+    let x=if reefer { -8.22-4.5*(1.0-arrived)} else { -8.05}
+    let y= -5.9+4.88*arrived
+    let work=std.f64.sin(age.to_f64()/1200.0)
+    if reefer {depot_reefer(mut g,d,v,q,opening,fade)}
+    else if opening>0.0 {
+        depot_doors(mut g,d,v,q,sun_pixel(0xb9584f,0x20191f,l.sky),power,opening)
+    }
+    // The cart remains outside both door arcs. The inspection follows
+    // the lower reefer panel or the empty box's exposed locking rods.
+    let tools=if reefer {x-0.88} else {cart}
+    let stand=y-0.82
+    let steel=sun_pixel(0x495e68,0x1a2534,l.sky)
+    portyard_box(mut g,d,v,q,l,tools,stand,0.11,0.71,0.89,0.67,steel,fade)
+    let top=portyard_xy(v,q,tools,stand,0.78)
+    la_brush(mut g,d,v,top,pacific_raise(top,v.zoom,0.29),v.zoom*0.13,0xa7a9a1,fade,false)
+    let tech=portyard_xy(v,q,x+0.13*inspect,y+inspect*(1.06+0.55*work),0.0)
+    let stride=std.f64.sin(age.to_f64()*std.f64.PI/452.0)*(1.0-arrived)
+    grand_person(mut g,d,v,l,tech,if reefer {5} else {1},fade,stride)
+    let hat=pacific_raise(tech,v.zoom,1.76)
+    la_oval(mut g,d,hat,v.zoom*0.082,v.zoom*0.052,sun_pixel(0xf6d775,0x9a833a,l.sky),fade)
+    if inspect>0.0 {
+        let target=portyard_xy(v,q, -7.09,0.24*work,if reefer {0.97} else {1.51})
+        let glove=pacific_raise(tech,v.zoom,1.14)
+        la_brush(mut g,d,v,glove,target,0.074*v.zoom,steel,(fade.to_f64()*inspect).to_i32(),false)
+    }
+}
+
+fn la_depot_service(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64) {
+    if v.zoom<=1.25 || !portyard_visible(v) || g.len()!=1280*832 || d.len()!=g.len() ||
+            !lah_visible(v,1899.0, -30172.0,1986.0, -30137.0,MapPin{},5.0*v.zoom) {return}
+    depot_visit(mut g,d,v,l,depot_age(ms,false),false)
+    depot_visit(mut g,d,v,l,depot_age(ms,true),true)
+}
