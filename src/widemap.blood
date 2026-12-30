@@ -76,6 +76,25 @@ priv fn wide_soil_color(c:u32,lut:[u32])->u32 {
     (lut[((c>>16)&255).to_u64()]&0xff0000)|(lut[((c>>8)&255).to_u64()]&0xff00)|(lut[(c&255).to_u64()]&255)
 }
 
+// Downsampling the display-encoded night sheet averages away small sources.
+// Expand only the signal above unlit soil. Use a soft shoulder for existing
+// bright signs and leave saturated blue light and the desert floor intact.
+// This is evaluated before daylight, road traffic and glyph quantization.
+@inline(always)
+fn wide_lamps(raw:u32,strength:u32)->u32 {
+    let r=raw>>16
+    let g=(raw>>8)&255
+    let b=raw&255
+    if strength==0 || r<=12 || g<=10 || b>=r+23 {return raw}
+    let signal=std.num.min(r-12,g-10)
+    let neutral=std.num.min(12u32,r+23-b)
+    let head=(signal*318*neutral)/((signal+106)*12)
+    let red=r+((255-r)*head+127)/255
+    let green=g+((255-g)*head*193+32640)/65280
+    let blue=b+((255-b)*head*(107+signal/3)+32640)/65280
+    twilight((red<<16)|(green<<8)|blue,raw,strength)
+}
+
 // Reconstruct both mip levels in the same walk. Transfer shadows and
 // daylight once, after the raw colour interpolation. In particular, no
 // second frame-sized pass or intermediate lighting can reach the display.
@@ -85,6 +104,7 @@ priv fn wide_pass(mut dst:[u32],day:[u8],night:[u8],base:u64,next_day:[u8],next_
     let nx=REGION_X/unit
     let ny=REGION_Y/unit
     let stride=nx*3
+    let lamps=wide_fraction(n,212,1620)
     let bands=sky_bands(level*256)
     let shade=level>0 && terrain.len()==WIDE_SITES && cover.len()==WIDE_SITES
     let lut=[0u32;256]
@@ -115,7 +135,7 @@ priv fn wide_pass(mut dst:[u32],day:[u8],night:[u8],base:u64,next_day:[u8],next_
             let exposed=c
             let dark=0u32
             if level<256 {
-                dark=wide_sample(night,next_night,u,v,beside[i],low,base,next,mix)
+                dark=wide_lamps(wide_sample(night,next_night,u,v,beside[i],low,base,next,mix),lamps)
                 c=if level==0 {dark} else {sun_pixel(c,dark,bands)}
             }
             if shade {

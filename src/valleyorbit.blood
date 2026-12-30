@@ -1,0 +1,130 @@
+namespace projector
+
+// Night radiance between a valley view and the globe. Reuse the validated
+// RGN2 exposure on its registered projection. The three small RGB levels
+// represent about 99, 198 and 397 m per sample. No private pixels or new
+// data files need to travel with the program.
+const VALLEY_LIGHT_HALF:u64=1024*672
+const VALLEY_LIGHT_SUM:u64=VALLEY_LIGHT_HALF+512*336+256*168
+
+@inline(always)
+@overflow(wrap)
+priv fn valley_four(a:u32,b:u32,c:u32,d:u32)->u32 {
+    let t=zoom_pack(a)+zoom_pack(b)+zoom_pack(c)+zoom_pack(d)+0x200020002u64
+    region_rgb((t>>2)&0xff00ff00ffu64)
+}
+
+@overflow(wrap)
+fn valley_light_grid(raw:[u8])->Vec<u32> {
+    if raw.len()!=REGION_FILE {return Vec.filled(0,0u32)}
+    let grid=Vec.filled(VALLEY_LIGHT_SUM,0u32)
+    for y in 0u64..672 {
+        for x in 0u64..1024 {
+            let p=REGION_FINE+y*12288+x*6
+            let a=overview_pixel(raw,p)+overview_pixel(raw,p+3)
+            let b=overview_pixel(raw,p+6144)+overview_pixel(raw,p+6147)
+            let c=region_rgb(((a+b+0x200020002u64)>>2)&0xff00ff00ffu64)
+            grid[y*1024+x]=wide_lamps(c,256)
+        }
+    }
+    let head=0u64
+    for w in [512u64,256] {
+        let next=head+w*w*21/8
+        for y in 0u64..(w*21/32) {
+            for x in 0u64..w {
+                let i=head+y*4*w+x*2
+                grid[next+y*w+x]=valley_four(grid[i],grid[i+1],grid[i+2*w],grid[i+2*w+1])
+            }
+        }
+        head=next
+    }
+    grid
+}
+
+@inline(always)
+priv fn valley_lamp_pin(site:MapPin)->MapPin {
+    let ll=planet_degrees(320100.0+200.0*site.x,4031900.0-200.0*site.y,PLANET_LEVEL)
+    let uv=strip_xy(ll.lat,ll.lon)
+    MapPin{x:(uv.x-VALLEY_TILE_LEFT.to_f64())/32.0,y:(uv.y-VALLEY_TILE_TOP.to_f64())/32.0}
+}
+
+@inline(always)
+priv fn valley_lamp_tap(grid:[u32],u:f64,v:f64,w:u64,base:u64)->u32 {
+    let x=u.to_u64()
+    let y=v.to_u64()
+    let i=base+y*w+x
+    let a=((u-x.to_f64())*256.0+0.5).to_u32()
+    let b=((v-y.to_f64())*256.0+0.5).to_u32()
+    corridor_texel(grid[i],grid[i+1],grid[i+w],grid[i+w+1],a,b)
+}
+
+@inline(always)
+priv fn valley_lamp_read(grid:[u32],p:MapPin,mix:u32)->u32 {
+    let b=valley_lamp_tap(grid,p.x*0.5-0.5,p.y*0.5-0.5,512,VALLEY_LIGHT_HALF)
+    if mix==256 {return b}
+    if mix<256 {
+        let a=valley_lamp_tap(grid,p.x-0.5,p.y-0.5,1024,0)
+        return twilight(b,a,mix)
+    }
+    let c=valley_lamp_tap(grid,p.x*0.25-0.5,p.y*0.25-0.5,256,VALLEY_LIGHT_HALF+512*336)
+    twilight(c,b,mix-256)
+}
+
+fn valley_lamp_visible(q:EarthView)->bool {
+    q.alt>77000.0 && q.alt<490000.0 && std.f64.abs(q.lat-36.12)<7.0 &&
+        std.f64.abs(q.lon+115.17)<8.0 && vegas_date(q.ms).sunlight<65536
+}
+
+// Draw only the overlapping part of the night sheet. Both layers use
+// exactly the same 32-sample ray mesh, including when the camera is over
+// the desert or the projection is beginning to curve. Keep radiance from
+// the surrounding satellite layer and restore the smaller street pattern.
+fn valley_lamp_join(mut out:[u32],mut c:Corridor,q:EarthView,grid:[u32]) {
+    if grid.len()!=VALLEY_LIGHT_SUM || !valley_lamp_visible(q) {return}
+    let night=1.0-vegas_date(q.ms).sunlight.to_f64()/65536.0
+    let w=night*0.73*(1.0-roof_curve((q.alt-107000.0)/383000.0))
+    let strength=(w*256.0+0.5).to_u32()
+    if strength==0 {return}
+    corridor_mesh(mut c,q)
+    let fine=roof_curve((q.alt-108000.0)/106000.0)
+    let low=roof_curve((q.alt-214000.0)/203000.0)
+    let mix=((fine+low)*256.0+0.5).to_u32()
+    let last=[MapPin{};41]
+    let row=[MapPin{};41]
+    for j in 0u64..27 {
+        for k in 0u64..41 {
+            let z=c.mesh[41*j+k]
+            row[k]=if z.x== -4096.0 {z} else {valley_lamp_pin(z)}
+        }
+        if j!=0 {
+            for k in 0u64..40 {
+                let a=last[k]
+                let b=last[k+1]
+                let d=row[k]
+                let e=row[k+1]
+                if !corridor_cell(a,b,d,e) {continue}
+                if (a.x<4.0 && b.x<4.0 && d.x<4.0 && e.x<4.0) ||
+                    (a.x>=1020.0 && b.x>=1020.0 && d.x>=1020.0 && e.x>=1020.0) ||
+                    (a.y<4.0 && b.y<4.0 && d.y<4.0 && e.y<4.0) ||
+                    (a.y>=668.0 && b.y>=668.0 && d.y>=668.0 && e.y>=668.0) {continue}
+                let at=((j-1)*1280+k)*32
+                for y in 0u64..32 {
+                    let f=y.to_f64()/32.0
+                    let left=corridor_mix(a,d,f)
+                    let right=corridor_mix(b,e,f)
+                    for x in 0u64..32 {
+                        let p=corridor_mix(left,right,x.to_f64()/32.0)
+                        let h=std.f64.min(std.f64.min(p.x,1024.0-p.x),std.f64.min(p.y,672.0-p.y))
+                        if h<=4.0 {continue}
+                        let scalar=if h>=57.0 {strength}
+                            else {(strength.to_f64()*roof_curve((h-4.0)/53.0)+0.5).to_u32()}
+                        let ink=valley_lamp_read(grid,p,mix)
+                        let i=at+y*1280+x
+                        out[i]=twilight(ink,out[i],scalar)
+                    }
+                }
+            }
+        }
+        last=row
+    }
+}
