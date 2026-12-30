@@ -4,7 +4,10 @@ namespace projector
 // then two bit planes at 200 m. No offsets come from the wire.
 const EARTH_MOJAVE_CELLS:u64=480*400
 const EARTH_MOJAVE_BYTES:u64=64+17*EARTH_MOJAVE_CELLS+4
-const EARTH_MOJAVE_WORDS:u64=4*EARTH_MOJAVE_CELLS
+// The first three colour planes are the orbital response. The fourth
+// stores masks. Keep three parallel near responses for the same instant,
+// so a drag or zoom never rebuilds the 800 m solar grid.
+const EARTH_MOJAVE_WORDS:u64=7*EARTH_MOJAVE_CELLS
 
 @inline
 priv fn earth_mojave_height(data:[u8],i:u64)->i32 {
@@ -122,12 +125,15 @@ fn earth_mojave_prepare(data:[u8],ms:i64,mut plane:[u32])->bool {
                 let de=dx*(if x==0 || x==479 {0.0025} else {0.00125})
                 let dn=dy*(if y==0 || y==399 {0.0025} else {0.00125})
                 plane[i]=if kinds==255 {0u32} else {mojave_ground(point,sun,de,dn,1.0)}
+                plane[4*n+i]=if kinds==255 {0u32} else {earth_near_light(point,sun,de,dn,plane[i])}
                 point.primary=4
                 point.weight=255
                 plane[n+i]=mojave_ground(point,sun,de,dn,1.0)
+                plane[5*n+i]=earth_near_light(point,sun,de,dn,plane[n+i])
                 point.primary=7
                 plane[2*n+i]=mojave_ground(point,sun,0.0,0.0,1.0)
                 plane[3*n+i]=earth_mojave_bits(data,x,y)
+                plane[6*n+i]=earth_near_light(point,sun,0.0,0.0,plane[2*n+i])
             }
         }
     }
@@ -170,11 +176,11 @@ priv fn earth_mojave_color(plane:[u32],i:u64,a:u32,b:u32)->u32 {
 // field is north-up in local UTM, matching the observations. Blend into
 // the global atlas on all four sides, never extend a sample beyond it.
 fn earth_mojave_local(plane:[u32],p:EarthHit,base:u32,weight:f64,spread:f64)->u32 {
-    earth_mojave_detail(plane,p,base,weight,spread,[],0.0)
+    earth_mojave_detail(plane,p,base,weight,spread,[],0.0,0)
 }
 
 fn earth_mojave_detail(plane:[u32],p:EarthHit,base:u32,weight:f64,spread:f64,
-        fine:[u32],mix:f64)->u32 {
+        fine:[u32],mix:f64,near:u32)->u32 {
     if weight<=0.0 || plane.len()!=EARTH_MOJAVE_WORDS ||
             p.lat<33.4 || p.lat>36.6 || p.lon< -119.2 || p.lon> -114.6 {return base}
     let (e,n,angle)=earth_weather_utm(p.lat,p.lon)
@@ -183,6 +189,10 @@ fn earth_mojave_detail(plane:[u32],p:EarthHit,base:u32,weight:f64,spread:f64,
     if de<=0.0 || dn<=0.0 {return base}
     let u=(e-320000.0)/800.0
     let v=(4032000.0-n)/800.0
+    // The complete, unfaded 200 m interior needs no coarser colour.
+    if mix>=1.0 && fine.len()==EARTH_DETAIL_CELLS && de>=52000.0 && dn>=52000.0 && weight>=1.0 {
+        return earth_detail_color(fine,u,v)
+    }
     let x=std.num.min(std.f64.max(0.0,u-0.5).to_u64(),478u64)
     let y=std.num.min(std.f64.max(0.0,v-0.5).to_u64(),398u64)
     let a=(desert_fraction(u-0.5-x.to_f64())*256.0+0.5).to_u32()
@@ -190,7 +200,7 @@ fn earth_mojave_detail(plane:[u32],p:EarthHit,base:u32,weight:f64,spread:f64,
     let i=y*480+x
     let stride=EARTH_MOJAVE_CELLS
     let m=i+3*stride
-    let color=earth_mojave_color(plane,i,a,b)
+    let color=earth_night_sample(plane,i,a,b,near)
     if color==0 {color=base}
     // Fade broad regional tones over several global sites. Retain the
     // narrower urban and water edges closer to the surveyed perimeter.
@@ -214,13 +224,13 @@ fn earth_mojave_detail(plane:[u32],p:EarthHit,base:u32,weight:f64,spread:f64,
         let water=counts&65535
         let built=counts>>16
         if built>0 {
-            let city=earth_mojave_color(plane,i+stride,a,b)
+            let city=earth_night_sample(plane,i+stride,a,b,near)
             color=twilight(city,color,(built*256)/(16384-water))
             let town=roof_curve(de/29000.0)*roof_curve(dn/29000.0)
             fade=ridge_lerp(fade,town,built.to_f64()/16384.0)
         }
         if water>0 {
-            let sea=earth_mojave_color(plane,i+2*stride,a,b)
+            let sea=earth_night_sample(plane,i+2*stride,a,b,near)
             color=twilight(sea,color,(water+32)/64)
             // Lake Mead approaches the eastern rim. Keep narrow measured
             // shoreline features for longer there than broad soil tones.

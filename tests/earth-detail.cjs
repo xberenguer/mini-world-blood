@@ -63,7 +63,7 @@ const shots = {
     '1716613d39ff0942289615213dba365a23b11b1b78e29085148a57b168a53ddb',
     'c85f9d971e75a848ff5c65a12f98778778f0387c165fd5a04e3878e90f7e5dc7'],
   quiet:[1798513200000,34480000,-115690000,44000,
-    'fc91ec25a54aa9f6a365377271e8da6d72eb6fcaa0c69788ae5067b77da5f1bd',
+    '8fac9a4aaa056d621f70a452609b2e66058e9c08817e405a2fadd729b3b65602',
     '8fac9a4aaa056d621f70a452609b2e66058e9c08817e405a2fadd729b3b65602'],
   storm:[1707170160000,35100000,-117000000,112000,
     '2bd47bef2d4cd9f0aad4e141cf51a626b04869d3c43437ae938ea5c7e47db12f',
@@ -83,9 +83,33 @@ const shots = {
   baldy:[1798480800000,34289000,-117646000,86000,
     'c799d1b24caccf74bbcf17ee7a1730d1ad5ddc5c7ca9c63daa60fe847cde2f59',
     '5575aee76091c435eaff3b5cdd40609205d630c5140c328780b583ccbda81d92'],
+  nightWide:[1798513200000,36114200,-115172800,560000,
+    'da96629bf173a1ce38ebd6619e901f90b5afecef09a7231a298b554a5abab327',
+    'da96629bf173a1ce38ebd6619e901f90b5afecef09a7231a298b554a5abab327'],
+  nightMid:[1798513200000,36114200,-115172800,212000,
+    '231d7df24b048dddf040aa845223aaf3d36acdf64824fdfef81d5ea53db9ddc6',
+    '782e16132a91e77a45443fe790ca5865f7201dff2805166bd406598d2b646433'],
+  nightClose:[1798513200000,36114200,-115172800,77500,
+    '7a6845dfc34dd3371e933d551ab4a6f2a37abb978ddee3f28f4e815d48387add',
+    '66cc14e370b40d091afedc0f9873ad7c10a9a8dae0a70669f6e26702e632e965'],
+  dawn:[1798469700000,36114200,-115172800,98000,
+    '185d73a5d061d5c619fe2f33a851bdcc03dbab149a389b643831b52007445424',
+    '52e341369b48e4bfe87507865e577288251128d2aa69396e31e371232af9c95a'],
+  dusk:[1798504800000,36114200,-115172800,98000,
+    '19d1fe9f972fb6a59cde690b74c0cd29f7435936709dbed14ecc0c1365c3a6b7',
+    '81347ab097a32f335b24f89773d66553e89b3959634ff67d9706234d33d08ca6'],
+  noon:[1798480800000,36114200,-115172800,98000,
+    'fba7bd105ddffda7c974ff6e20c72cd7741300967030fc02c326bfcfdc4a3089',
+    'ee689d09015f45b7f793b79b88ca8fb22b819dc1593b70a64087a7edb0c71c78'],
+  coast:[1798513200000,33940000,-118408000,76000,
+    '3ce4b0d6bc4301f22e40989affefb3c3712e441b893be29a4cec7a1cf6ad597f',
+    '57883b09bf2332751382eddaced7e123a29c79d29bd52ec1a6927b125923f2d8'],
+  basin:[1798513200000,34053762,-118242921,146000,
+    '24bfcf8c6fec2e94fb15df2a30683d28f8d9245c9577744ca8ae71d49868b93a',
+    '407932c4c663a003004a34ef3902f9e676b2b99ad5509feea11d974880d0c210'],
   vegas:[1798513200000,36114200,-115172800,98000,
-    '7af3c367c760d143b18cc27dfa4516783d3b1e032b4a99490c72393015d1fb3b',
-    '9da78f475ab2409fc90993afd53f7de9f0b8323be7f350552d4d06e6333428cd'],
+    '3a2c37613e5a022771f5f929a6555af2217efc24815bdbfb614afa90219f72b3',
+    '81da85548c8ccbd508058e64b33fa411c48be64285eb7640084bbc24c9368579'],
 };
 async function check(name,fine=true,draft=false,repeat=false) {
   const [ms,lat,lon,alt,detailHash,baseHash]=shots[name];
@@ -117,6 +141,10 @@ async function check(name,fine=true,draft=false,repeat=false) {
   assert.equal(await check('baldy',true,false,true),'ready');
   await check('baldy',true,false,true);
   for (const name of ['granite','close','mead','quiet','vegas','middle','limit','granite']) await check(name);
+  // Frozen UTC. Zoom both ways, revisit the Strip after two light
+  // transitions and pan to the LA coast without changing the transfer.
+  for (const name of ['nightWide','nightMid','vegas','nightClose','nightMid','nightWide',
+                      'dawn','noon','dusk','vegas','basin','coast']) await check(name);
   if (weather) await check('storm');
   assert.equal(requests,Number(!!detail.href));
   interrupt=true;
@@ -124,6 +152,7 @@ async function check(name,fine=true,draft=false,repeat=false) {
   assert.equal(await start(broken),'pending');
   assert.equal(await check('baldy',false),'missing');
   assert.equal(await check('vegas',false),'missing');
+  for (const name of ['nightWide','nightMid','nightClose','dusk','noon','vegas']) await check(name,false);
   assert.equal(requests,2*Number(!!detail.href));
   assert.equal(await start({...detail,digest:'0'.repeat(64)}),'local');
   const wrong=await ask({kind:'attach',bytes:new ArrayBuffer(detail.size)},'detail');
