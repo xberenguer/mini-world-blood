@@ -1,0 +1,96 @@
+namespace projector
+
+// The public service clock keeps the same appointment at sea, at the
+// apron, in a stack and on the way out. Reverse the entire 126 s lift
+// for an export. At 99 s the yard carrier takes over at the crane's
+// exact parking position. The spreader still has to return to sea.
+priv fn portyard_assigned(ms:i64,key:u64,side:f64,bay:PortTransfer,job:PortJob)->PortLift {
+    if !job.active || job.key!=key || ms<job.start || ms>=job.start+PORTJOB_CYCLE {
+        return portyard_lift(ms,key,side,bay)
+    }
+    let age=if job.exporting {job.start+PORTJOB_CYCLE-1-ms} else {ms-job.start}
+    let lift=portyard_lift(job.start+age,key,side,bay)
+    lift.cargo=job.cargo
+    if age>=99000 {lift.opacity=0.0}
+    lift
+}
+
+// Two surveyed blocks cover the three transverse aisles at Pier 400.
+// Clear every coarse storage cell intersecting the 8.2 m corridor.
+// The three reserved rack faces are redrawn slot by slot below.
+@inline
+priv fn portstorage_clear(id:i32,row:i32,col:i32)->bool {
+    if id==30 {return col==8 || col==28 || col==29 || col==59 || col==60}
+    if id!=31 {return false}
+    col==17 || col==18 || col==38 || col==69 ||
+        (row==0 && (col==33 || col==35 || col==73))
+}
+
+// The landside crane, not the pile, owns the last 120 s of a pick.
+// Exports arrive by land and leave the stack at the start of the
+// reverse transfer. Half-open boundaries also work during rewind.
+@inline
+priv fn portstorage_holds(job:PortJob,ms:i64)->bool {
+    job.active && (if job.exporting {ms>=job.landside+120000 && ms<job.placed}
+        else {ms>=job.placed && ms<job.landside-120000})
+}
+
+priv fn portstorage_pockets(ms:i64,key:u64)->[PortJob;6] {
+    let slots=[PortJob{};6]
+    if ms<1577836800000 || ms>=4102444800000 || (key!=66 && key!=72 && key!=73) {return slots}
+    let call=portjob_origin(ms)
+    let today=(ms/PORTGATE_DAY).to_i32()
+    // Each 20 h call reuses a pocket only after 60 h. Rail dwell is
+    // 48 h. The local day may have 23 or 25 hours for the gate jobs.
+    for k in -3i64..=3 {
+        for send in [false,true] {
+            let job=if key==66 {portgate_job(today+k.to_i32(),send)}
+                else {portjob_selected(call+k*PIER400_PERIOD,key,send)}
+            if portstorage_holds(job,ms) {
+                let j=job.pocket.to_u64()+(if send {3u64} else {0})
+                slots[j]=job
+            }
+        }
+    }
+    slots
+}
+
+priv fn portstorage_service(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,
+        wet:LaWetness,public:bool)->i32 {
+    if !portyard_visible(v) || v.zoom<=0.13 || g.len()!=1280*832 || d.len()!=g.len() ||
+            ms<1577836800000 || ms>=4102444800000 {return 0}
+    let q=portyard_axis(portyard_quays(),30)
+    let power=portyard_power(v.zoom,0.13,0.83)
+    let ink=portyard_ink(v,l,wet)
+    let count=0i32
+    for key in [66u64,72,73] {
+        let col=if key==66 {73i32} else if key==72 {35} else {33}
+        let cx=portjob_pose(PortJob{col:col}).0
+        if !grand_in(portyard_xy(v,q,cx,502.6,0.0),10.0*v.zoom+3.0) {continue}
+        let slots=if public {portstorage_pockets(ms,key)} else {[PortJob{};6]}
+        // At this quay both rack rows are viewed from the land side.
+        // Paint the more distant row before the near one, bottom up.
+        for turn in 0i32..2 {
+            for pocket in [ -1i32,0,1] {
+                let site=if pocket<0 {2i32} else {pocket}
+                let b=PortJob{col:col,pocket:site,exporting:turn==0}
+                let (x,y,z)=portjob_pose(b)
+                let axis=portrail_frame(q,x,y,0.0,1.0)
+                let field=portrail_reflected(portbox_reflected(ink,x,y),x,y)
+                let id=site.to_u64()+(if turn==0 {3u64} else {0})
+                for tier in 0i32..(if z>4.0 {2i32} else {1}) {
+                    let seed=auto_seed(key.to_i64()+51172,tier+7*id.to_i32())
+                    portyard_box(mut g,d,v,axis,l,0.0,0.0,2.59*tier.to_f64(),
+                        12.19,2.44,2.59,field.tints[port_cargo(seed)],power)
+                }
+                let job=slots[id]
+                if job.active {
+                    portyard_box(mut g,d,v,axis,l,0.0,0.0,z,12.19,2.44,2.59,
+                        field.tints[port_cargo(job.cargo)],power)
+                    count+=1
+                }
+            }
+        }
+    }
+    count
+}
