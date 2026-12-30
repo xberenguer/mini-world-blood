@@ -1,0 +1,93 @@
+namespace projector
+
+test "Atlas distance keeps all seasonal anchors and averages visible colours" {
+    let record=[0u8;24]
+    record[1]=3
+    record[2]=4
+    record[3]=255
+    record[4]=192
+    record[5]=12
+    for i in 0u64..12 {record[i+6]=(45+11*i).to_u8()}
+    record[18]=0xf0
+    let compact=[0u8;9634]
+    compact[33]=3
+    compact[38]=3
+    compact[9633]=3
+    let a=corridor_area(record,0,compact,0,0)
+    for k in 0u64..4 {
+        let s=mojave_sample(record,0,MojavePhase{first:1+3*k,second:1+3*k})
+        assert a.body[k]==mojave_pigment(s) && a.lamps==corridor_night(s)
+    }
+    assert a.normal&0xffffff==0x7f7fff
+    let flat=corridor_four(a,a,a,a)
+    assert flat.normal==a.normal && flat.lamps==a.lamps
+    for i in 0u64..4 {assert flat.body[i]==a.body[i]}
+    let dark=CorridorArea{lamps:0x040810}
+    let hot=CorridorArea{lamps:0xf8f0e0}
+    assert corridor_four(hot,dark,dark,dark).lamps==0x414244
+    let range=CorridorDistance{}
+    for i in 0u64..12 {
+        corridor_distance_time(mut range,MojavePhase{first:i,second:(i+1)%12},0)
+        assert range.first==(i+11)%12/3 && range.second==(range.first+1)%4
+        assert range.season==if (i+11)%3==0 {0u32} else if (i+11)%3==1 {85u32} else {171u32}
+    }
+}
+
+test "Atlas distance each filter advances at the centre of the same parent cell" {
+    let c=Corridor{epoch:1}
+    c.terrain.range.colors=Vec.filled(AREA_SITES,0x01000000u32)
+    let r=CorridorDistance{}
+    for k in 1u64..6 {
+        let step=1u64<<k
+        let width=1920/step
+        let height=1600/step
+        let base=AREA_OFFSETS[k]
+        let end=base+width*height
+        if k==5 {assert end==AREA_SITES} else {assert end==AREA_OFFSETS[k+1]}
+        c.terrain.range.colors[base]=0x01102030
+        c.terrain.range.colors[base+1]=0x01304050
+        c.terrain.range.colors[end-1]=0x01aabbcc
+        let centre=step.to_f64()*0.5-0.5
+        assert corridor_distance_tap(mut c,MapPin{},k)==0x102030
+        assert corridor_distance_tap(mut c,MapPin{x:centre,y:centre},k)==0x102030
+        assert corridor_distance_tap(mut c,MapPin{x:2.0*centre+0.5,y:centre},k)==0x203040
+        assert corridor_distance_tap(mut c,MapPin{x:1918.99,y:1598.99},k)==0xaabbcc
+        let h=380.0*PLANET_NEAR*step.to_f64()/(8.0*PLANET_UNIT)
+        corridor_distance_scale(mut r,h-0.1,0.1)
+        assert r.fine==k-1 && r.mix==256 && r.amount==0
+        corridor_distance_scale(mut r,h+0.1,0.1)
+        assert r.fine==k && r.mix==0
+    }
+    corridor_distance_scale(mut r,195000.0, -0.28)
+    assert r.fine==2 && r.lamps==0 && r.amount==256
+    corridor_distance_scale(mut r,415000.0, -0.28)
+    assert r.fine==3 && r.lamps==1 && r.amount==256
+}
+
+test "Atlas distance varying geographic edges preserve the exact unmeasured sky" {
+    let out=Vec.filled(1280*32,0x010203u32)
+    let samples=[0u32;81]
+    let mask=[0u32;81]
+    for i in 0u64..81 {
+        samples[i]=((i*187043+i*i*211)&0xffffff).to_u32()
+        mask[i]=((i%9)*32).to_u32()
+    }
+    for weight in [0i32,113,256, -1] {
+        for z in mut out {z=0x010203}
+        planet_stretch_over(mut out,19,samples,weight,mask)
+        for y in 0u64..32 {
+            let p=19+1280*y
+            assert out[p-1]==0x010203 && out[p+32]==0x010203
+            for x in 0u64..32 {
+                let alpha=if weight<0 {(x*8).to_u32()} else {weight.to_u32()}
+                let rgb=corridor_sparse(samples,x,y)
+                assert out[p+x]==twilight(rgb,0x010203,alpha)
+                assert corridor_change(rgb,rgb,0xa63422,alpha)==twilight(0xa63422,rgb,alpha)
+            }
+        }
+    }
+    assert corridor_coverage(MapPin{x: -1.0,y:12.0},52.0,1.0)==0
+    assert corridor_coverage(MapPin{x:1919.0,y:40.0},52.0,1.0)==0
+    assert corridor_coverage(MapPin{x:1800.0,y:26.0},52.0,1.0)==128
+    assert corridor_coverage(MapPin{x:1800.0,y:26.0},52.0,0.5)==64
+}
