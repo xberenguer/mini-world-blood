@@ -1,0 +1,90 @@
+namespace projector
+
+// A completed failure starts one uninterrupted interval. A later good
+// packet ends it immediately, including an advancing empty response.
+// Wait longer than the playback delay, last fade and gate restoration.
+const AIR_OUTAGE_GRACE_MS:i64=30000
+// Default client-error cooldown plus two 10 s request deadlines.
+// Do not reuse yesterday's failed poll after a suspended host resumes.
+const AIR_OUTAGE_MAX_MS:i64=1800000+20000
+
+@derive(Copy,Eq)
+enum AirDisplaySource { Offline, Replay, Waiting, Reports, Stale, Modeled }
+
+@derive(Copy,Eq)
+struct AirDisplay {
+    source:AirDisplaySource=AirDisplaySource.Waiting
+    packet_at:i64=0,age_ms:i64= -1,outage_ms:i64= -1
+}
+
+// A server may explicitly defer the next attempt beyond 30 minutes.
+// Limit display evidence to one day even on an enormous retry value.
+// This never shortens the transport cooldown or starts a new request.
+const AIR_HOLD_LIMIT_MS:i64=86400000
+
+// A later poll start must never make stale evidence current again.
+fn air_failure_current(live:Observations,now:i64)->bool {
+    live.air_outage && live.air_failed_at>0 &&
+        live.air_failed_at<=live.air_finished_at && live.air_finished_at<=now &&
+        (now-live.air_finished_at<=AIR_OUTAGE_MAX_MS || now<=live.air_hold_until)
+}
+
+// Call once for the final aircraft outcome, never for a pending poll,
+// a camera count, a cancelled subscription or another service. The
+// transport owns retry timing. Keep only clocks across pool expiry.
+fn air_delivery(mut live:Observations,accepted:bool,now:i64) {
+    if accepted {
+        live.air_packet_at=live.flights.stamp
+        live.air_failed_at=0
+    } else if !air_failure_current(live,now) {
+        live.air_failed_at=now
+    }
+    live.air_hold_until=if !accepted && live.air.due>now+1800000 {
+        std.num.min(now+AIR_HOLD_LIMIT_MS,live.air.due+20000)
+    } else {0i64}
+    live.air_finished_at=now
+    live.air_outage= !accepted
+}
+
+// Query on the host wall clock. Reports is packet freshness, even with
+// zero tracks. Age is since the last accepted packet, never a fix age.
+// -1 means no packet or no confirmed outage, respectively.
+fn air_display(live:Observations,real:i64,dial:CityDial)->AirDisplay {
+    if !current_clock(dial) {return AirDisplay{source:.Replay}}
+    let pool=airport_mode(live.flights,real)
+    if pool==.Model {return AirDisplay{source:.Offline}}
+    let at=if live.flights.stamp>0 {live.flights.stamp} else {live.air_packet_at}
+    let s=AirDisplay{packet_at:at}
+    if at>0 {
+        s.source=.Stale
+        if at<=real+2000 {s.age_ms=std.num.max(0i64,real-at)}
+    }
+    if air_failure_current(live,real) {
+        s.outage_ms=real-live.air_failed_at
+    }
+    if pool==.Reports {s.source=.Reports;return s}
+    // AIR_POOL_MS also covers the +2 s admission tolerance. This is
+    // stronger than testing flight_points or an individual viewport.
+    if live.flights.tracking && s.outage_ms>=AIR_OUTAGE_GRACE_MS &&
+            (at==0 || s.age_ms>=AIR_POOL_MS) {
+        s.source=.Modeled
+    }
+    s
+}
+
+// A render-only view. The normal offline airport sampler follows the
+// existing clock, never the time of the failure. Keep the current bus
+// estimates and T1 calls. Weather has already been selected separately.
+// No handles, track records or report counters enter this temporary.
+fn air_model_inputs(live:Observations)->Observations {
+    Observations{feed:live.feed,updates:live.updates,terminal:live.terminal}
+}
+
+// Stable, aggregate labels for a host status line. The host handles
+// paused and hidden states before presenting the underlying source.
+fn air_display_name(s:AirDisplay)->str {
+    match s.source {
+        .Offline=>"OFFLINE",.Replay=>"REPLAY",.Waiting=>"WAITING",
+        .Reports=>"REPORTS",.Stale=>"STALE",.Modeled=>"MODELED"
+    }
+}

@@ -1,0 +1,122 @@
+namespace projector
+
+fn vfc_visible(pan:Pan,stream:UrbanPass,x:i32,y:i32,right:i32,bottom:i32)->bool {
+    if stream.n==0 {return south_overlap(pan,x,y,right,bottom)}
+    let pad=stream.n/32
+    urban_inside(stream,x-pad,y-pad,right+pad,bottom+pad)
+}
+
+// Bound the ticket scan by visible chords, including lane offsets,
+// heads and tails. Overlapping bounds never admit a second copy.
+fn vfc_window(pan:Pan,stream:UrbanPass,data:[u8],c:VfcPiece)->(i64,i64) {
+    let first=c.end
+    let last=c.start
+    for j in 0u64..c.path.points-1 {
+        let at=c.path.first+16*j
+        let x=rim_word(data,at)/64
+        let y=rim_word(data,at+4)/64
+        let u=rim_word(data,at+16)/64
+        let v=rim_word(data,at+20)/64
+        if !vfc_visible(pan,stream,std.num.min(x,u)-12,std.num.min(y,v)-12,
+                std.num.max(x,u)+12,std.num.max(y,v)+12) {continue}
+        let a=std.bytes.load_u32_le(data,at+8).to_i64()
+        let b=std.bytes.load_u32_le(data,at+24).to_i64()
+        if a>=c.end || b<=c.start {continue}
+        first=std.num.min(first,a)
+        last=std.num.max(last,b)
+    }
+    if first==0 && (c.ports&1)!=0 {first-=1800}
+    if last==c.end && (c.ports&2)!=0 {last+=1800}
+    (c.bias+first,c.bias+last)
+}
+
+// Use the exterior scheduler even before its old beginning and beyond
+// its old end. A close camera is the unit-ticket case of wide_cursor.
+// Keep the absolute hour and the tie order of the existing lane merge.
+fn vfc_lane(mut out:[u32],mut marks:[u64],map:South,pan:Pan,mut stream:UrbanPass,
+        vfo:[u8],data:[u8],c:VfcPiece,v:WideView,shade:RoadShade,begin:i64,end:i64) {
+    let r=c.src
+    let first=v.phase+r.anchor-end-26000*r.count.to_i64()-9000
+    let last=v.phase+r.anchor-begin+600
+    let precise=wide_freeway(r,vfo[RIM_ROUTES+32*c.id+28])
+    let front=[RimMove{clock:r.length+7200000};8]
+    for h in v.hours {
+        let epoch=h.key*3600000
+        if last<epoch || first>=epoch+3600000 {continue}
+        let heads=[WideHead{};4]
+        for lane in 0i32..r.count {
+            let n=rim_count(vfo,r,h,lane)
+            if n==0 {continue}
+            let k=lane.to_u64()
+            heads[k]=wide_cursor(v,r,n,first-epoch,last-epoch,precise)
+            wide_advance(vfo,mut heads[k],r,h,lane,first,last)
+        }
+        while true {
+            let best=last+1
+            let lane= -1i32
+            for j in 0i32..r.count {
+                let a=heads[j.to_u64()]
+                if a.weight>0 && a.ticket.stamp<best {best=a.ticket.stamp;lane=j}
+            }
+            if lane<0 {break}
+            let k=lane.to_u64()
+            let a=heads[k]
+            let trip=a.ticket
+            let raw=rim_motion(vfo,r,trip,a.count,v.phase,[], -1)
+            let step=rim_follow(vfo,r,mut front,lane,raw)
+            let weight=wide_weight(a,r.key+lane.to_i64()*37)
+            wide_advance(vfo,mut heads[k],r,h,lane,first,last)
+            if weight==0 || step.clock<begin || step.clock>=end {continue}
+            let (p,code,fade)=vfc_pose(vfo,data,c,step.clock,lane)
+            if p.under || fade<=0 {continue}
+            let car=SouthCar{ticket:trip.ticket,paint:trip.paint,brake:step.brake}
+            let age=step.clock-c.bias
+            let lip=c.airport && (if c.ports==1 {c.end-age} else {age})<5000
+            vfc_show(mut out,mut marks,map,pan,mut stream,data,p,code,car,v.day,shade,(fade*weight+128)/256,lip)
+        }
+    }
+}
+
+fn vfc_flow(mut out:[u32],mut marks:[u64],map:South,pan:Pan,mut stream:UrbanPass,
+        vfo:[u8],data:[u8],phase:i64,t:VegasTime,pack:[u8]) {
+    if data.len()!=VFC_BYTES || vfo.len()!=RIM_SIZE || pan.road_backdrop || phase<7200000 ||
+            map.survey_time!=CITY_TRAFFIC_STAMP || (stream.n==0 && out.len()!=1280*832) {return}
+    let mask=0u64
+    for i in 0u64..VFC_COUNT {
+        let a=96+48*i
+        if vfc_visible(pan,stream,rim_word(data,a),rim_word(data,a+4),
+                rim_word(data,a+8),rim_word(data,a+12)) {mask=mask|(1u64<<i)}
+    }
+    if mask==0 {return}
+    let v=wide_view(stream.left,stream.top,std.num.max(128,stream.n),phase,t,stream.lens.level,false)
+    let shade=if stream.n==0 {durango_shade(t,map.solar.strength)} else {RoadShade{}}
+    for i in 0u64..VFC_COUNT {
+        if mask&(1u64<<i)==0 {continue}
+        let c=vfc_piece(vfo,data,i)
+        let wire=vfr_inner(pack,i)
+        if wire!=0 {
+            vfr_inside(mut out,mut marks,map,pan,mut stream,vfo,data,pack,wire,c,v,shade)
+            continue
+        }
+        let (begin,end)=vfc_window(pan,stream,data,c)
+        if begin<end {
+            vfc_lane(mut out,mut marks,map,pan,mut stream,vfo,data,c,v,shade,begin,end)
+        }
+    }
+}
+
+fn vfc_city(mut out:[u32],mut marks:[u64],map:South,pan:Pan,vfo:[u8],data:[u8],phase:i64,t:VegasTime,pack:[u8]) {
+    let stream=UrbanPass{}
+    vfc_flow(mut out,mut marks,map,pan,mut stream,vfo,data,phase,t,pack)
+}
+
+// wide_cars uses the current motion phase. The current and outgoing
+// district crops are rendered separately before their existing blend.
+fn vfc_wide(mut stream:UrbanPass,map:South,atlas:RidgeAtlas,x:i32,y:i32,n:i32,phase:i64,t:VegasTime) {
+    if n<=128 || n>REGION_FIT || stream.n!=n || stream.left!=x || stream.top!=y {return}
+    let cut=stream.lens.clip
+    if cut.x0>=cut.x1 || cut.y0>=cut.y1 {return}
+    let off=[0u32]
+    let bits=[0u64]
+    vfc_flow(mut off[..0],mut bits[..0],map,Pan{},mut stream,atlas.traffic,atlas.vfc,phase,t,atlas.vfr)
+}

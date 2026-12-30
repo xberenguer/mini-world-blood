@@ -81,6 +81,7 @@ fn la_clock_size(n:i64,clocks:i64,r:i64)->i64 {(n+clocks-1-r)/clocks}
 struct LaRoadStream {
     base:i64,seed:i64,origin:i64,clocks:i64,rank:i64,size:i64
     gap:i64,swing:i64,minimum:i64,wave:f64
+    route:i64,length:f64,salt:i32,offset:i64
 }
 
 fn la_road_stream(path:LaHighway,h:RimHour,n:i64,r:i64)->LaRoadStream {
@@ -92,7 +93,9 @@ fn la_road_stream(path:LaHighway,h:RimHour,n:i64,r:i64)->LaRoadStream {
     let swing=7*(gap-1500)
     let minimum=gap-(3*swing+63)/64-1
     let wave=(minimum-1500).to_f64()/730.0
-    LaRoadStream{base:h.key*1048576+path.id*16384,origin:h.key*3600000,
+    let salt=7031+(path.id*139+r*47).to_i32()
+    LaRoadStream{route:path.id,length:path.length,salt:salt,offset:auto_seed(path.id,salt).to_i64()%51000,
+        base:h.key*1048576+path.id*16384,origin:h.key*3600000,
         seed:(path.id*37+h.key*191+r*13)*8192,clocks:clocks,rank:r,
         size:size,gap:gap,swing:swing,minimum:minimum,wave:wave}
 }
@@ -139,8 +142,9 @@ fn la_highway_cut(flow:LaFlow,d:f64,size:i64)->i64 {
 // At most 17 m of progression plus 0.24 x 0.365 s at 24.5 m/s.
 // Include both partial groups and filter by the final station.
 const LA_TRAVEL_PAD:f64=20.0
-// Add 1.26 seconds at 24.5 m/s for the nominal group inversion only.
-const LA_SEARCH_PAD:f64=52.0
+// Invert nominal groups with up to 1.26 s at 24.5 m/s and 12 m of pace.
+// The span filter below uses the already displaced station.
+const LA_SEARCH_PAD:f64=64.0
 
 fn la_highway_window(flow:LaFlow,near:f64,far:f64,size:i64)->(i64,i64) {
     let first=la_highway_cut(flow,near-LA_SEARCH_PAD,size)/4*4
@@ -158,11 +162,99 @@ fn la_road_time(flow:LaFlow,ms:i64)->LaRoadTime {
     LaRoadTime{ms:ms,metres:la_101_distance(flow,ms),speed:flow.rate+2.0*flow.delta*seconds}
 }
 
-// Always use the current speed for the small driver correction, even
-// for an earlier hour's ticket. Age zero remains the exact admission.
-fn la_highway_station(flow:LaFlow,now:LaRoadTime,pass:RimPass,stream:LaRoadStream)->f64 {
+// Smooth, unequal groups in admission time. The phase drifts by one
+// admission second per three elapsed seconds. Adjacent tickets sample
+// the same field, including on opposite sides of an hour boundary.
+// 14..20 s between troughs, 4..5 s to open a gap, >=9 s to close it.
+// Return the unit offset and its time derivative for the spray model.
+priv fn la_pace_wave(stamp:i64,now:i64,salt:i32,offset:i64)->(f64,f64) {
+    let phase=3*stamp-now+21600000+offset
+    let j=phase/51000
+    let x=phase%51000
+    let start=auto_seed(j,salt+1).to_i64()%9001
+    let stop=0i64
+    if x<start {
+        j-=1
+        x+=51000
+        stop=51000+start
+        start=auto_seed(j,salt+1).to_i64()%9001
+    } else {stop=51000+auto_seed(j+1,salt+1).to_i64()%9001}
+    let peak=stop-12000-auto_seed(j,salt+3).to_i64()%3001
+    let up=x<peak
+    let span=(if up {peak-start} else {stop-peak}).to_f64()
+    let t=(x-(if up {start} else {peak})).to_f64()/span
+    let low= -0.40-auto_seed(if up {j} else {j+1},salt).to_f64()*0.00000060
+    let high=0.40+auto_seed(j,salt+2).to_f64()*0.00000060
+    let a=if up {low} else {high}
+    let change=if up {high-low} else {low-high}
+    (a+change*la_101_taper(t), -change*6000.0*t*(1.0-t)/span)
+}
+
+// Give the two dated motion overrides their original inputs throughout.
+// The approach depends only on simulation time, never on the visible span.
+priv fn la_pace_weight(id:i64,ms:i64)->(f64,f64) {
+    if id!=1 && id!=6 {return (1.0,0.0)}
+    let first=if id==1 {LA_ALAMEDA_START} else {LA_ARCADIA_MS-300000}
+    let last=if id==1 {LA_ALAMEDA_END} else {LA_ARCADIA_MS+360000}
+    let d=std.num.max(first-ms,ms-last)
+    if d<=0 {return (0.0,0.0)}
+    if d>=120000 {return (1.0,0.0)}
+    let u=d.to_f64()/120000.0
+    (la_101_taper(u),(if ms<first { -0.05} else {0.05})*u*(1.0-u))
+}
+
+// Protect existing count gates (+/-45 m, plus lane progression) and
+// the full 245 m joining region of each additional rank. Never infer
+// pavement width for the continuous representative on missing surveys.
+priv fn la_pace_room(stream:LaRoadStream,s:f64)->(f64,f64) {
+    let lo=0.0f64
+    let hi=stream.length
+    let (first,last)=la_count_span(stream.route)
+    if stream.rank!=0 {
+        let path=LaHighway{id:stream.route}
+        let run=if first==last {la_lane_run(path,s)} else {la_core_run(path,s)}
+        if run.count.to_i64()<=stream.rank {return (0.0,0.0)}
+        lo=std.f64.max(lo,run.first+245.0)
+        hi=std.f64.min(hi,run.end-245.0)
+    }
+    if first<last {
+        for i in first..last {
+            let at=LA_COUNT_SECTIONS[i].0.to_f64()*0.1
+            if s<at {hi=std.f64.min(hi,at-80.0);break}
+            lo=std.f64.max(lo,at+80.0)
+        }
+        let end=LA_COUNT_SECTIONS[last-1].1.to_f64()*0.1
+        if s<end {hi=std.f64.min(hi,end-80.0)} else {lo=std.f64.max(lo,end+80.0)}
+    }
+    if s<=lo || s>=hi {return (0.0,0.0)}
+    let a=std.f64.min(1.0,(s-lo)/600.0)
+    let b=std.f64.min(1.0,(hi-s)/600.0)
+    let u=la_101_taper(a)
+    let v=la_101_taper(b)
+    (u*v,0.01*(a*(1.0-a)*v-b*(1.0-b)*u))
+}
+
+// Keep the original pass at the entry and the original exit. At the
+// steepest closing edge the field consumes at most amplitude/3 metres
+// per second between starts. Limit it by the actual entry speed and
+// let the original bounded driver correction work alone in slow flow.
+fn la_highway_motion(flow:LaFlow,now:LaRoadTime,pass:RimPass,stream:LaRoadStream)->(f64,f64) {
     let slip=rim_advance_ms(now.ms-pass.stamp,pass.ticket,stream.size)
-    now.metres-la_101_distance(flow,pass.stamp)+now.speed*0.001*stream.wave*slip
+    let free=now.metres-la_101_distance(flow,pass.stamp)+now.speed*0.001*stream.wave*slip
+    let entry=flow.rate+2.0*flow.delta*(pass.stamp-stream.origin).to_f64()*0.001
+    if entry<=17.6 || free<=0.0 || free>=stream.length {return (free,now.speed)}
+    let (gain,rate)=la_pace_weight(stream.route,now.ms)
+    if gain==0.0 {return (free,now.speed)}
+    let (edge,gradient)=la_pace_room(stream,free)
+    if edge==0.0 {return (free,now.speed)}
+    let (wave,slope)=la_pace_wave(pass.stamp,now.ms,stream.salt,stream.offset)
+    let amp=std.f64.min(12.0,3.0*(entry-17.6))
+    let speed=now.speed+amp*(gain*(slope*edge+wave*gradient*now.speed)+rate*wave*edge)
+    (free+amp*gain*wave*edge,speed)
+}
+
+fn la_highway_station(flow:LaFlow,now:LaRoadTime,pass:RimPass,stream:LaRoadStream)->f64 {
+    la_highway_motion(flow,now,pass,stream).0
 }
 
 // Each link has the regional road index in the low twenty bits,

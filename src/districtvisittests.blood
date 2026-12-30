@@ -1,0 +1,106 @@
+namespace projector
+
+// Private edition doctor. Replay an absolute Sunday-Saturday week,
+// including original agenda ownership and both public joins.
+fn district_visit_check(data:[u8],v:[u8])->bool {
+    let count=0i64
+    let early=0i64
+    let weekly=0i64
+    let used=[false;11]
+    let line=CityAgenda{}
+    for i in 0u64..DISTRICT_COUNT {
+        let tag=v[32+i].to_u64()
+        if tag==0 {continue}
+        let first=DISTRICT_VISIT_FIRST+64*(tag-1)
+        let r=city_traffic_route(data,96+48*i)
+        for hour in 499544i64..499712 {
+            weekly+=rim_count(data,r,rim_hour(hour),0)
+            let plan=district_visit_plan(data,r,v,first,hour)
+            if plan.at==0 {continue}
+            let tick=plan.trip.stamp
+            if district_visit_clock(r,plan,tick)!=r.anchor {return false}
+            city_tickets(mut line,data,r,tick)
+            let hits=0i32
+            for ride in line.rides {
+                if ride.trip.ticket!=plan.trip.ticket {continue}
+                if ride.trip.stamp!=tick || ride.trip.paint!=plan.trip.paint || ride.n!=plan.n {return false}
+                hits+=1
+            }
+            if hits!=1 {return false}
+            let mid=std.bytes.load_u32_le(v,plan.at+28).to_u64()
+            let park=plan.enter+home_mark_time(v,mid-12)
+            if district_visit_local(v,plan,park).fade!=0 || district_visit_clock(r,plan,park)!= -1 {return false}
+            for back in [false,true] {
+                let ms=if back {plan.exit} else {plan.enter-1}
+                let age=district_visit_clock(r,plan,ms)
+                if age<0 || age>=r.length {return false}
+                let p=city_traffic_point(data,rim_seek(data,r,age),age)
+                let q=district_visit_local(v,plan,if back {ms-1} else {ms+1})
+                if q.fade!=256 || std.f64.abs(p.x-q.p.x)>0.03 || std.f64.abs(p.y-q.p.y)>0.03 ||
+                        p.dx*q.p.dx+p.dy*q.p.dy<0.995 {return false}
+            }
+            used[(plan.at-DISTRICT_VISIT_FIRST)/64]=true
+            count+=1
+            if plan.early!=0 {early+=1}
+        }
+    }
+    for seen in used {if !seen {return false}}
+    weekly==49696 && count==229 && early==127
+}
+
+test "VDV1 after-count visit keeps identity, allows the next through car and refuses a blocked return" {
+    let r=RimRoute{key:2077671529,count:1,rank:3,anchor:29170,length:58340}
+    let hour=499600i64
+    let h=rim_hour(hour)
+    let data=[0u8;336]
+    data[h.index*2]=14
+    let v=[0u8;68]
+    std.bytes.store_u32_le_slice(mut v,20,37962)
+    std.bytes.store_u32_le_slice(mut v,24,48992)
+    std.bytes.store_u32_le_slice(mut v,40,285000)
+    std.bytes.store_u32_le_slice(mut v,60,1)
+    let plan=district_visit_plan(data,r,v,4,hour)
+    assert plan.at==4 && plan.trip.ticket==630532261257218 && plan.trip.paint==7549
+    assert plan.early==0 && plan.late==285000 && plan.trip.stamp==1798560761011
+    assert plan.enter==1798560769630 && plan.exit==1798561065614
+    assert district_visit_clock(r,plan,plan.enter-1)<37962
+    assert district_visit_clock(r,plan,plan.enter)== -1
+    assert district_visit_clock(r,plan,plan.exit-1)== -1
+    assert district_visit_clock(r,plan,plan.exit)>=48992
+    assert district_visit_clock(r,plan,plan.trip.stamp)==r.anchor
+    let next=rim_pass(h,r,0,14,3)
+    assert next.stamp>plan.enter && next.stamp<plan.exit && next.ticket!=plan.trip.ticket
+    assert !district_visit_clear(r,h,14,2,plan.trip.stamp,next.stamp)
+    assert !district_visit_clear(r,h,14,0,plan.trip.stamp,next.stamp)
+    assert district_visit_plan(data,r,v,4,hour-1).at==0
+    assert district_visit_plan(data,r,v,4,hour).trip.ticket==plan.trip.ticket
+}
+
+test "VDV1 before-count visit uses the same rejoin and cannot claim a control or wrong pack" {
+    assert !district_visit_valid([],[])
+    let r=RimRoute{key:766789237,count:1,rank:3,anchor:52785,length:105571}
+    let data=[0u8;336]
+    for i in 0u64..168 {data[2*i]=14}
+    let v=[0u8;68]
+    std.bytes.store_u32_le_slice(mut v,20,9656)
+    std.bytes.store_u32_le_slice(mut v,24,20672)
+    std.bytes.store_u32_le_slice(mut v,40,190000)
+    std.bytes.store_u32_le_slice(mut v,60,1)
+    let plan=district_visit_plan(data,r,v,4,499600)
+    assert plan.trip.ticket==233198595022852 && plan.early==190000 && plan.late==0
+    assert plan.enter==1798560813096 && plan.exit==1798561013769
+    assert district_visit_clock(r,plan,1798561046095)==r.anchor
+    for ms in [1772964000000i64,1793523600000] {
+        assert district_visit_plan(data,r,v,4,ms/3600000).at==0
+        assert district_visit_plan(data,r,v,4,ms/3600000-1).at==0
+    }
+    assert district_visit_plan(data,r,v[0..67],4,499600).at==0
+    r.count=0
+    assert district_visit_plan(data,r,v,4,499600).at==0
+    r.count=1
+    std.bytes.store_u32_le_slice(mut v,60,0)
+    assert district_visit_plan(data,r,v,4,499600).at==0
+    std.bytes.store_u32_le_slice(mut v,60,1)
+    r.stops=1
+    assert district_visit_plan(data,r,v,4,499600).at==0
+}

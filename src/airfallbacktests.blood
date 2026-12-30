@@ -1,0 +1,149 @@
+namespace projector
+
+// No HTTP or device interaction. All input is generated in memory.
+test "Aircraft outage requires a subscription, a failed delivery and continuous grace" {
+    let t=1800000000000i64
+    let d=CityDial{}
+    let live=initial_reports(true,d)
+    assert air_display(live,t,d)==AirDisplay{}
+    assert report_start(mut live.air,t)
+    assert air_display(live,t+9000,d).source==.Waiting
+    let _=finish_air_report(mut live,ReportRead{},false,t+10000)
+    assert live.air.due==t+120000
+    assert air_display(live,t+39999,d).source==.Waiting
+    let s=air_display(live,t+40000,d)
+    assert s.source==.Modeled && air_display_name(s)=="MODELED"
+    assert s.packet_at==0 && s.age_ms== -1 && s.outage_ms==30000
+    assert airport_mode(live.flights,t+40000)==.Waiting && live.reports==0
+    assert report_start(mut live.air,t+120000)
+    assert finish_air_report(mut live,ReportRead{},false,t+121000)==""
+    assert air_display(live,t+121000,d).outage_ms==111000
+    for shift in [CityDial{calendar:true},CityDial{value: -60000},CityDial{running:true},CityDial{replay: -1}] {
+        assert air_display(live,t+121000,shift)==AirDisplay{source:.Replay}
+    }
+    let resume=t+121000+AIR_OUTAGE_MAX_MS+1
+    assert air_display(live,resume-1,d).source==.Modeled
+    assert air_display(live,resume,d).source==.Waiting
+    air_delivery(mut live,false,resume)
+    assert air_display(live,resume,d).outage_ms==0
+    live.flights.tracking=false
+    assert air_display(live,resume+30000,d)==AirDisplay{source:.Offline}
+}
+
+test "Aircraft outage preserves a regional pair through fade and drops the model on an empty recovery" {
+    let t=1798361742000i64
+    let d=CityDial{}
+    let live=initial_reports(true,d)
+    let first=test_air_packet()
+    let second=first.replace("1742500","1747500").replace("36.080","36.083")
+    for i in 0i64..2 {
+        let raw=if i==0 {first} else {second}
+        let now=t+600+5100*i
+        assert update_flights(mut live.flights,raw,now)
+        let _=finish_air_report(mut live,ReportRead{code:200,size:raw.len()},true,now)
+    }
+    let out=[Plane{};1]
+    let loss=report_finish(mut live.air,t+11000,429,false,0,262144)
+    let _=finish_air_report(mut live,loss,false,t+11000)
+    assert live.air.due==t+1811000 && live.reports==2
+    assert air_display(live,t+11000,d).source==.Reports
+    assert flight_points(mut out,live.flights,t+11000)==0
+    assert flight_points(mut out,live.flights,t+20500)==1 && out[0].opacity==256
+    assert flight_points(mut out,live.flights,t+23800)==1 && out[0].opacity==128
+    assert air_display(live,t+23800,d).source==.Reports
+    assert flight_points(mut out,live.flights,t+24600)==0
+    assert air_display(live,t+25100,d).source==.Reports
+    assert air_display(live,t+25101,d).source==.Stale
+    assert air_display(live,t+40999,d).source==.Stale
+    let status=air_display(live,t+41000,d)
+    assert status.source==.Modeled && status.packet_at==t+5500 && status.age_ms==35500
+    assert air_check_points(mut out,live.flights,t+41000)==0 && live.reports==2
+    let releases=[GateRelease{};1]
+    assert gate_releases(mut releases,live.flights,t+41000)==0
+    assert !report_start(mut live.air,t+1810999) && report_start(mut live.air,t+1811000)
+    let empty=r#"{"now":1798363554000,"ac":[]}"#
+    let at=t+1812000
+    assert update_flights(mut live.flights,empty,at)
+    assert finish_air_report(mut live,ReportRead{code:200,size:empty.len()},true,at).contains("recovered")
+    let fresh=air_display(live,at,d)
+    assert fresh.source==.Reports && fresh.age_ms==0 && fresh.outage_ms== -1
+    assert flight_points(mut out,live.flights,at)==0 && live.reports==3
+    // A silent clock alone, without a new failure, cannot trigger modeling.
+    assert air_display(live,at+120000,d).source==.Stale
+}
+
+test "Aircraft outage on Mac survives report pool expiry and ignores other services" {
+    let t=1798361742500i64
+    let d=CityDial{}
+    let live=initial_reports(true,d)
+    let sky=Conditions{}
+    let packet=test_air_packet()
+    assert mac_feed_accept(.Air,std.bytes.of_str(packet),mut live,mut sky,t,empty_rtc())
+    assert mac_delivery_delay(.Air,mut live,t,200,true)==5000
+    assert mac_delivery_delay(.Air,mut live,t+5000,503,false)==120000
+    assert mac_delivery_delay(.Bus,mut live,t+8000,200,true)==35000
+    assert mac_delivery_delay(.Sky,mut live,t+12000,429,false)==1800000
+    mac_feed_expire(mut live,mut sky,t+AIR_POOL_MS+1)
+    assert live.flights.stamp==0 && live.air_outage
+    let status=air_display(live,t+35000,d)
+    assert status.source==.Modeled && status.packet_at==t && status.age_ms==35000
+    assert status.outage_ms==30000 && live.reports==1
+    let next=packet.replace("1742500","1867500")
+    assert mac_feed_accept(.Air,std.bytes.of_str(next),mut live,mut sky,t+125000,empty_rtc())
+    assert mac_delivery_delay(.Air,mut live,t+125000,200,true)==5000
+    assert air_display(live,t+125000,d).source==.Reports && !live.air_outage
+    let points=[Plane{};1]
+    assert flight_points(mut points,live.flights,t+125000)==0
+    assert mac_delivery_delay(.Bus,mut live,t+126000,0,false)==120000
+    assert !live.air_outage && live.reports==2
+}
+
+test "Aircraft outage suppresses backward clock spill and protects a newer observation" {
+    let t=1800000000000i64
+    let d=CityDial{}
+    let live=initial_reports(true,d)
+    air_delivery(mut live,false,t)
+    air_delivery(mut live,false,t+60000)
+    assert air_display(live,t+50000,d).source==.Waiting
+    air_delivery(mut live,false,t+50000)
+    assert air_display(live,t+79999,d).source==.Waiting
+    assert air_display(live,t+80000,d).source==.Modeled
+    live.flights.stamp=t+83000
+    assert air_display(live,t+80000,d).source==.Stale
+    assert air_display(live,t+81000,d).source==.Reports
+    assert air_display(live,t+81000,d).age_ms==0
+    assert air_display(live,t+83000+AIR_REPORT_END+1,d).source==.Stale
+    assert air_display(live,t+83000+AIR_POOL_MS-1,d).source==.Stale
+}
+
+test "Aircraft outage uses the same booked KLAS landing and keeps transit on its own clock" {
+    let d=CityDial{}
+    let start=1798536000000i64
+    let live=initial_reports(true,d)
+    air_delivery(mut live,false,start-60000)
+    let model=air_model_inputs(live)
+    let jets=[RampJet{};16]
+    for age in [9000i64,17000,9000] {
+        let now=start+age
+        assert air_display(live,now,d).source==.Modeled
+        let turn=mapped_turn(0,now,valley_pan(3672,392))
+        let p=turn.plane
+        let xy=apron_world(p)
+        let pan=valley_pan((xy.0*2.0).to_i32()-1280,(xy.1*2.0).to_i32()-832)
+        let n=camera_turns(mut jets,[],0,now,pan,model.flights,true,AircraftSun{})
+        let seen=0i32
+        for j in jets[..n] {
+            assert j.style!=.Reported
+            if j.p.lat==p.lat && j.p.lon==p.lon {
+                assert j.style==.Model && j.p.ground==(age==17000)
+                seen+=1
+            }
+        }
+        assert seen==1 && model.flights.stamp==0 && live.flights.tracking
+    }
+    let rtc=t1_delayed(1798482080000)
+    rtc.updates[63].stamp=start
+    let kept=air_model_inputs(rtc)
+    assert kept.feed.stamp==rtc.feed.stamp && kept.updates[63].stamp==start
+    assert kept.terminal.current.size==2 && kept.terminal.changed==rtc.terminal.changed
+}

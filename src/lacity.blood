@@ -9,6 +9,7 @@ struct LaSurvey {
     street:LaStreetData=LaStreetData{}
     basin:Vec<u8>,regional:Vec<u8>,blocks:Vec<u8>,ring:Vec<u8>,orange:Vec<u8>,repairs:Vec<u8>,freeway:Vec<u8>
     plants:Vec<u8>=Vec.filled(0,0u8)
+    soil:Vec<u8>=Vec.filled(0,0u8)
     yards:Vec<u8>,nearby:Vec<u8>=Vec.filled(0,0u8)
     river:Vec<u8>=Vec.filled(0,0u8),sepground:Vec<u8>=Vec.filled(0,0u8),scans:Vec<u8>=Vec.filled(0,0u8)
     relief:Vec<u8>,cover:Vec<u8>,roads:Vec<u8>,echo:Vec<u8>,buildings:Vec<u8>,park:Vec<u8>
@@ -25,6 +26,7 @@ struct LaScene {
     base:Vec<u32>,surface:Vec<u32>,depth:Vec<u16>,pixels:Vec<u32>,keys:Vec<u64>
     stamp:i64= -1,pose:LaView=LaView{},light:BasinLight=BasinLight{}
     reports:RegionNow=RegionNow{},wind:RegionWind=RegionWind{},air:RegionAir=RegionAir{}
+    cloud_layer:bool=false,atlas_weather:bool=false
     observed:bool=false,scan:RegionScan=RegionScan{},pier:EchoWeather=EchoWeather{}
 }
 
@@ -35,6 +37,11 @@ fn la_new_scene()->LaScene {
 }
 
 fn la_valid(map:LaSurvey)->bool {
+    // CRC and edition are checked on ingress. Neither plane is useful
+    // without the regional parent. Each site has one 8 m material owner.
+    if map.material.len()!=0 && (map.material.len()!=LA_MATERIAL_BYTES ||
+            map.basin.len()!=LA_BASIN_BYTES || map.soil.len()!=0) {return false}
+    if map.soil.len()!=0 && (map.soil.len()!=LA_SOIL_BYTES || map.basin.len()!=LA_BASIN_BYTES) {return false}
     if (map.sepground.len()!=0 && !la_sepulveda_ground_valid(map.sepground)) ||
             (map.river.len()!=0 && !la_sepulveda_valid(map.river)) ||
             (map.scans.len()!=0 && !region_scans_valid(map.scans)) {return false}
@@ -212,8 +219,8 @@ fn la_geography(v:LaView)->LaView {
 // The caller owns the final ASCII conversion after any atlas compositing.
 fn la_scene_finish(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64) {
     if frame.reports.count>0 || frame.scan.mask!=0 {
-        region_finish(mut frame.surface,la_geography(v),ms,(frame.light.level+128)/256,
-            frame.reports,frame.wind,frame.air,map.scans,frame.scan)
+        region_atmosphere(mut frame.surface,la_geography(v),ms,(frame.light.level+128)/256,
+            frame.reports,frame.wind,frame.air,map.scans,frame.scan,0,!frame.cloud_layer,frame.atlas_weather)
     }
 }
 
@@ -225,10 +232,11 @@ fn la_view_air(frame:LaScene,map:LaSurvey,v:LaView)->RegionAir {
 
 fn la_backdrop(mut frame:LaScene,map:LaSurvey,v:LaView,selected:i64) {
     let air=la_view_air(frame,map,v)
-    la_backdrop_weather(mut frame,map,v,selected,air)
+    la_backdrop_weather(mut frame,map,v,selected,air,la_night_gain(v.zoom,map.material.len()))
 }
 
-fn la_backdrop_weather(mut frame:LaScene,map:LaSurvey,v:LaView,selected:i64,air:RegionAir) {
+fn la_backdrop_weather(mut frame:LaScene,map:LaSurvey,v:LaView,selected:i64,air:RegionAir,
+        gain:LaNightGain) {
     let ms=la_ground_time(selected)
     frame.met_key=portmet_key(frame.met,selected)
     let p=la_geography(v)
@@ -248,11 +256,17 @@ fn la_backdrop_weather(mut frame:LaScene,map:LaSurvey,v:LaView,selected:i64,air:
         // still draw in their original order, including below piers.
         let skip=coast_can_cover(v)
         if skip {coast_mask(mut frame.coast,v)}
-        la_area_ground(mut frame.base,mut frame.surface,map.basin,map.yards,map.material,frame.texture,v,light,ms,
+        la_area_ground(mut frame.base,mut frame.surface,map.basin,map.yards,map.soil,
+            map.material,frame.texture,v,light,ms,gain,
             frame.coast.part[..if skip {frame.coast.part.len()} else {0}])
         coast_ground_at(mut frame.base,mut frame.coast,v,light,ms,wet,marine)
+        bol_mouth(mut frame.base,v,light)
         port_water(mut frame.base,v,light,ms)
         la_belmont_ground(mut frame.base,v,light,wet,coast_sea_level(ms,marine.water))
+        if la_huntington_visible(v) {
+            let beach=hunt_marine(frame.met,selected)
+            la_huntington_sand(mut frame.base,v,light,ms,wet,beach.water,map.material,frame.texture)
+        }
         la_strands(mut frame.base,frame.coast,v,light,wet,coast_sea_level(ms,marine.water))
         la_freeway_plants(mut frame.base,mut frame.surface,map.plants,map.basin,p,light,day.to_u32(),ms)
         rio_hondo(mut frame.base,[],p,day.to_u32(),ms,.Bed)
@@ -282,8 +296,11 @@ fn la_backdrop_weather(mut frame:LaScene,map:LaSurvey,v:LaView,selected:i64,air:
         la_claremont_ground(mut frame.base,frame.depth,v,light,ms,wet)
         la_strand_ground(mut frame.base,frame.depth,v,light,wet)
         la_hermosa_ground(mut frame.base,frame.depth,v,light,wet)
+        la_bolsa_ground(mut frame.base,frame.depth,v,light,wet)
+        la_hermosa_apron(mut frame.base,frame.depth,v,light,wet)
         la_cyclery_ground(mut frame.base,frame.depth,v,light,wet)
         la_southbay_ground(mut frame.base,frame.depth,v,light,ms,wet,map.street.paths.len()==0)
+        la_passport_ground(mut frame.base,frame.depth,v,light,wet,map.regional,map.street.paths.len()==0)
         la_belmont_deck(mut frame.base,v,light,wet)
         la_larson_slips(mut frame.base,frame.depth,v,light,wet,coast_sea_level(ms,marine.water))
         // A tower can remain readable long after individual lanes and
@@ -331,8 +348,11 @@ fn la_backdrop_weather(mut frame:LaScene,map:LaSurvey,v:LaView,selected:i64,air:
         la_claremont_ground(mut frame.base,frame.depth,v,light,ms,wet)
         la_strand_ground(mut frame.base,frame.depth,v,light,wet)
         la_hermosa_ground(mut frame.base,frame.depth,v,light,wet)
+        la_bolsa_ground(mut frame.base,frame.depth,v,light,wet)
+        la_hermosa_apron(mut frame.base,frame.depth,v,light,wet)
         la_cyclery_ground(mut frame.base,frame.depth,v,light,wet)
         la_southbay_ground(mut frame.base,frame.depth,v,light,ms,wet,map.street.paths.len()==0)
+        la_passport_ground(mut frame.base,frame.depth,v,light,wet,map.regional,map.street.paths.len()==0)
         la_belmont_deck(mut frame.base,v,light,wet)
         la_larson_slips(mut frame.base,frame.depth,v,light,wet,coast_sea_level(ms,marine.water))
     }
@@ -421,6 +441,7 @@ priv fn la_paint_activity(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64,phase:i
             let marine=portmet_sample(frame.met,ms,v.east,v.north)
             coast_breakers_at(mut frame.surface,frame.depth,mut frame.coast,v,frame.light,ms,frame.air,marine)
             la_hermosa_pier(mut frame.surface,frame.depth,v,frame.light,ms,wet,frame.air,marine)
+            la_hermosa_hq(mut frame.surface,frame.depth,v,frame.light,ms,frame.air,marine)
             la_beach_visitors(mut frame.surface,frame.depth,v,frame.light,ms,frame.air,marine)
             la_beach_patrol(mut frame.surface,frame.depth,v,frame.light,ms,frame.air,marine)
             la_beach_lifeguards(mut frame.surface,frame.depth,v,frame.light,ms,frame.air,marine)
@@ -458,9 +479,12 @@ priv fn la_paint_activity(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64,phase:i
         la_hennesseys(mut frame.surface,frame.depth,v,frame.light,ms,frame.air,
             map.blocks.len()==LA_BASIN_BUILDING_BYTES)
         la_rosie(mut frame.surface,frame.depth,v,frame.light,ms,frame.air,frame.met)
+        la_bolsa(mut frame.surface,frame.depth,v,frame.light,ms,frame.air)
+        la_huntington(mut frame.surface,frame.depth,v,frame.light,ms,frame.air,frame.met)
         la_hermosa_walk(mut frame.surface,frame.depth,v,frame.light,ms,frame.air,frame.met)
         let _=la_cyclery(mut frame.surface,frame.depth,v,frame.light,ms,frame.air)
         let _=la_southbay(mut frame.surface,frame.depth,v,frame.light,ms,wet,map.street.paths.len()==0)
+        let _=la_passport(mut frame.surface,frame.depth,v,frame.light,ms,wet,map.regional,map.street.paths.len()==0)
         la_claremont(mut frame.surface,frame.depth,v,frame.light,ms,frame.air,frame.met)
         la_fanfare(mut frame.surface,frame.depth,v,frame.light,ms)
         la_cabrillo(mut frame.surface,frame.depth,v,frame.light,ms,frame.reports,frame.wind,map.scans,frame.scan)

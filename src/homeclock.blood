@@ -21,8 +21,7 @@ fn home_booking(driver:HomeDriver,d:HomeDay,p:HomePlan,wave:i64)->i64 {
     wave+(shift-500000)*90000/500000
 }
 
-fn home_append(mut frame:HomeFrame,data:[u8],driver:HomeDriver,begin:i64,back:bool,kind:i32) {
-    let leg=home_leg(data,driver.route.to_u64(),back)
+fn home_append(mut frame:HomeFrame,data:[u8],driver:HomeDriver,leg:HomeLeg,begin:i64,back:bool,kind:i32) {
     let age=frame.from_ms-begin
     if age>=home_mark_time(data,leg.last) || begin>=frame.until_ms {return}
     let p=home_point(data,leg,std.num.max(0i64,age)).p
@@ -37,7 +36,7 @@ fn home_append(mut frame:HomeFrame,data:[u8],driver:HomeDriver,begin:i64,back:bo
 }
 
 priv fn home_day_window(mut f:HomeFrame,data:[u8],drivers:[i32],cars:[HomeDriver],
-        slots:[i32],events:[HomeEvent],d:HomeDay) {
+        slots:[i32],events:[HomeEvent],spacing:HomeSpacing,d:HomeDay) {
     let skip=if d.change==0 {0i64} else {3600000}
     let last=(f.until_ms-d.midnight+skip+HOME_JITTER)/60000
     if last<0 {return}
@@ -59,9 +58,13 @@ priv fn home_day_window(mut f:HomeFrame,data:[u8],drivers:[i32],cars:[HomeDriver
                     let c=cars[index.to_u64()]
                     index=c.next
                     let ms=home_booking(c,d,e.p,wave)
-                    if ms>=0 && ms<f.until_ms && ms+peak>f.from_ms {
-                        home_append(mut f,data,c,ms,e.back,e.p.kind)
-                    }
+                    // The final release still lies inside the original wave
+                    // bounds. A raw leg can finish just before this window.
+                    if ms<0 || ms>=f.until_ms || ms+peak+HOME_CLEAR_MS<=f.from_ms {continue}
+                    let leg=home_leg(data,c.route.to_u64(),e.back)
+                    if ms+home_mark_time(data,leg.last)+HOME_CLEAR_MS<=f.from_ms {continue}
+                    let begin=home_release(spacing,cars,data,c,d,e.p,wave,ms,e.back)
+                    home_append(mut f,data,c,leg,begin,e.back,e.p.kind)
                 }
             }
         }
@@ -71,8 +74,8 @@ priv fn home_day_window(mut f:HomeFrame,data:[u8],drivers:[i32],cars:[HomeDriver
 // Position is always evaluated at the exact frame timestamp. Only the
 // short list of vehicles that can occupy an interval is retained.
 fn home_refresh(mut frame:HomeFrame,raw:[u8],drivers:[i32],cars:[HomeDriver],
-        slots:[i32],events:[HomeEvent],phase:i64) {
-    if raw.len()!=HOME_FILE || (phase>=frame.from_ms && phase<frame.until_ms) {return}
+        slots:[i32],events:[HomeEvent],spacing:HomeSpacing,phase:i64) {
+    if !home_sized(raw) || (phase>=frame.from_ms && phase<frame.until_ms) {return}
     if frame.tiles.len()==0 {
         frame.tiles=Vec.filled((VALLEY_TILE_COLS*VALLEY_TILE_ROWS).to_u64(), -1i32)
         frame.active=Vec.with_capacity<HomeTrip>(4096)
@@ -86,14 +89,14 @@ fn home_refresh(mut frame:HomeFrame,raw:[u8],drivers:[i32],cars:[HomeDriver],
     let offset=vegas_date(frame.from_ms).offset
     let day=((frame.from_ms+offset.to_i64()*60000)/86400000).to_i32()
     for delta in -1i32..=1 {
-        home_day_window(mut frame,raw,drivers,cars,slots,events,home_date(day+delta))
+        home_day_window(mut frame,raw,drivers,cars,slots,events,spacing,home_date(day+delta))
     }
 }
 
 fn home_clock(mut f:HomeFleet,phase:i64,old:bool) {
     if old {
-        home_refresh(mut f.old,f.raw,f.drivers,f.cars,f.slots,f.events,phase)
+        home_refresh(mut f.old,f.raw,f.drivers,f.cars,f.slots,f.events,f.spacing,phase)
     } else {
-        home_refresh(mut f.now,f.raw,f.drivers,f.cars,f.slots,f.events,phase)
+        home_refresh(mut f.now,f.raw,f.drivers,f.cars,f.slots,f.events,f.spacing,phase)
     }
 }

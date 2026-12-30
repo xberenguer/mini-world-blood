@@ -9,12 +9,15 @@ struct WideTap {at:u32,keep:u32,add:u32}
 struct WideSpan {id:u32,a:u32,b:u32}
 
 struct WideCars {
+    outer:RimLinkBatch=RimLinkBatch{}
+    bridge:UrbanPass=UrbanPass{}
+    incoming:RimLinkBatch=RimLinkBatch{}
     gaps:Vec<WideGap>=Vec.filled(0,WideGap{})
     slots:Vec<u16>=Vec.filled(0,0u16)
     seen:Vec<u64>=Vec.filled(0,0u64),order:Vec<u16>=Vec.filled(0,0u16)
     roads:Vec<WideSpan>=Vec.filled(0,WideSpan{id:0,a:0,b:0})
     taps:Vec<WideTap>=Vec.filled(0,WideTap{at:0,keep:0,add:0})
-    tiles:[u16;88]=[0u16;88],masks:u64=0
+    tiles:[u16;88]=[0u16;88],masks:u64=0,vfr_bytes:u64=0
     bounds:i64= -1,tick:i64= -1,left:i32=0,top:i32=0,n:i32=0,level:i32=0,day:i32=0
 }
 
@@ -272,7 +275,14 @@ fn wide_axis(x:f64,low:i32,start:i32,n:i32)->i32 {
 }
 
 fn wide_emit(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,r:RimRoute,lane:i32,
-        trip:RimPass,step:RimMove,weight:i32) {
+        trip:RimPass,step:RimMove,weight:i32,mut sink:RimLinkBatch) {
+    wide_emit_at(mut taps,atlas,v,r,lane,trip,step,weight,mut sink,NorthMatch{})
+}
+
+fn wide_emit_at(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,r:RimRoute,lane:i32,
+        trip:RimPass,step:RimMove,weight:i32,mut sink:RimLinkBatch,mate:NorthMatch) {
+    let handoff=mate.id!=0 && std.i64.abs(v.phase-mate.cut)<=6200
+    if handoff && !transfer_outer(r.key,lane,v.phase-mate.cut) {return}
     let data=atlas.traffic[..]
     let time=step.clock
     if time<0 || time>=r.length || !rim_visible_trip(trip,time) {return}
@@ -285,17 +295,24 @@ fn wide_emit(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,r:RimRoute,lane:i
     if u<= -256 || w<= -256 || u>=1280*256 || w>=832*256 {return}
     let x=std.f64.round(p.x).to_i32()
     let y=std.f64.round(p.y).to_i32()
-    if !rim_open(x,y) || x<VALLEY_TILE_LEFT || x>=VALLEY_TILE_RIGHT ||
+    if (!handoff && !sink.collect && !rim_open(x,y)) || x<VALLEY_TILE_LEFT || x>=VALLEY_TILE_RIGHT ||
             y<VALLEY_TILE_TOP || y>=VALLEY_TILE_BOTTOM {return}
-    let edge=rim_fleet_edge(trip,time,r.length)
-    let span=std.num.min(1520i64,r.length/4)
+    let edge=rivera_edge(data,r,trip,time)
+    let span=boulder_span(r,time)
     let fade=if edge>=span {256i32} else {lamp_fade(edge.to_i32(),span.to_i32())}
     let flags=basin_pair(data,at+14)
     if flags>=4 {fade=fade*wide_deck(data,flags/4,p,x,y)/256}
-    else if flags==0 && v.cover && wide_blocked(atlas,x,y) {return}
+    else if flags==0 && v.cover && (!sink.collect || rim_open(x,y)) && wide_blocked(atlas,x,y) {return}
     if fade==0 {return}
-    let car=SouthCar{ticket:trip.ticket,paint:trip.paint,brake:step.brake}
-    motor_mark(mut taps,v.motor,u,w,p,car,(fade*weight+128)/256)
+    let car=north_body(mate,trip,step)
+    if sink.collect {
+        // The wide deck test above already attenuated this exact position.
+        let _=rim_link_push(mut sink,data,flags&3,p,car,(fade*weight+128)/256)
+        return
+    }
+    let lens=v.motor
+    if handoff {lens.clip.a=0;lens.clip.b=0}
+    motor_mark(mut taps,lens,u,w,p,car,(fade*weight+128)/256)
 }
 
 // Nested groups of actual admissions within each lane and hour. At a
@@ -320,6 +337,8 @@ fn wide_group(n:i32,count:i64,rank:i32,precise:bool)->WideGroup {
     // Keep the through freeway streams finer and retain quiet lanes whole.
     let trunk=rank>=6
     let density=if rank>=3 && rank<=5 {24i64} else {40}
+    // Primary traffic shares its first two thresholds. A single
+    // four-way promotion below keeps the final ticket at every zoom.
     let second=if trunk {384i32} else if rank==5 {256} else {300}
     // Give each ticket its own light through n=320. Transfer weight
     // to siblings as the motor lens integrates the body and lamps. End
@@ -368,6 +387,7 @@ fn wide_ticket(group:WideGroup,seed:i64,start:i64,count:i64)->(i64,i32) {
 
 @derive(Copy)
 struct WideHead {
+    north_n:i32=0,north_target:i64=0
     next:i64=0,lo:i64=0,hi:i64=0,count:i64=0
     group:WideGroup=WideGroup{step:1,blend:0}
     ticket:RimPass=RimPass{},weight:i32=0,whole:bool=false
@@ -394,6 +414,10 @@ fn wide_advance(data:[u8],mut cursor:WideHead,r:RimRoute,h:RimHour,lane:i32,firs
     let seed=r.key+lane.to_i64()*37
     let single=cursor.whole || (cursor.group.step==1 && cursor.group.blend==0)
     while cursor.next<cursor.hi {
+        if cursor.north_n>0 {
+            cursor.group=north_group(cursor.north_n,cursor.count,cursor.north_target,cursor.next)
+            single=cursor.whole || (cursor.group.step==1 && cursor.group.blend==0)
+        }
         let (j,weight)=if single {(cursor.next,256i32)}
             else {wide_ticket(cursor.group,seed,cursor.next,cursor.count)}
         cursor.next+=if single {1i64} else {cursor.group.step}
@@ -417,12 +441,50 @@ fn wide_weight(head:WideHead,seed:i64)->i32 {
     if j==pick {weight} else {0}
 }
 
-// Merge the retained tickets in the same lane tie order as rim_ordered.
-// Gates and following use the same clock. On grouped approaches a
-// skipped leader can still shorten the queue seen from a distance.
+// On the checked VFO1, several booking streams can approach one
+// physical stop line. Decide from its own layout, once per direction.
+// This is separate from protected phases and the STOP arbiter.
+priv fn wide_shared_signal(data:[u8],r:RimRoute)->bool {
+    if r.count<2 || r.exact || r.stops==0 || data[r.signals+10]!=1 {return false}
+    let mark=std.bytes.load_u32_le(data,r.signals).to_i64()
+    let at=rim_seek(data,r,mark)
+    if (data[at+14]&1)!=0 {return false}
+    let side=rim_lane(data,at,0)
+    for i in 1i32..r.count {if rim_lane(data,at,i)!=side {return false}}
+    true
+}
+
+@inline
+priv fn wide_ordered_head(v:WideView,r:RimRoute,count:i64,first:i64,last:i64,
+        precise:bool,leaders:bool)->WideHead {
+    let head=wide_cursor(v,r,count,first,last,precise)
+    // The two inbound Boulder slots shift together at the cover.
+    // Resolve the same leaders as native before grouping their lights.
+    if leaders || r.boulder<0 {head.whole=true}
+    head
+}
+
+// Merge in rim_ordered tie order. On a shared entry signal, project
+// only after all predecessors have advanced the physical queue.
 fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
+    let outer=RimLinkBatch{}
+    wide_lane_to(mut taps,atlas,v,s,mut outer)
+}
+
+fn wide_lane_to(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan,mut sink:RimLinkBatch) {
+    let row=vfr_outer(atlas.vfr,s.id.to_u64())
+    if row!=0 && !sink.collect {
+        vfr_wide(mut taps,atlas,v,s,row,mut sink)
+        return
+    }
+    wide_lane_original(mut taps,atlas,v,s,mut sink)
+}
+
+fn wide_lane_original(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan,mut sink:RimLinkBatch) {
     let data=atlas.traffic[..]
-    let r=rim_route(data,s.id.to_u64())
+    let road=boulder_route(data,s.id.to_u64())
+    let bias=rivera_bias(data,road)
+    let r=if bias>0 {rim_route(data,31675)} else {road}
     let precise=wide_freeway(r,data[RIM_ROUTES+32*s.id.to_u64()+28])
     let site=rim_stop_site(data,r)
     let queue=RimStopQueue{}
@@ -434,15 +496,19 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
     let previous=[0i64;3]
     let close=0i64
     // Only these signed controls require every preceding ticket.
-    let controlled=puebla>=0 || r.key==ANTHEM_SOUTH
+    let controlled=puebla>=0 || r.key==ANTHEM_SOUTH || bias>=0
     for j in 0u64..r.stops {if gates[j].red>0 {controlled=true;break}}
+    let leaders=controlled || site!=RIM_STOP_NONE || wide_shared_signal(data,r)
     let ordered=controlled || r.stops!=0 || (r.count>1 && !r.exact)
     let pad=if site!=RIM_STOP_NONE {rim_stop_pad(r)}
         else if controlled {anthem_lookback(r.key,90000*r.stops.to_i64()+26000*r.count.to_i64()+9000)}
         else if ordered {56000*r.stops.to_i64()+26000*r.count.to_i64()+9000} else {600i64}
     if puebla>=0 {pad+=70000}
-    let first=v.phase+r.anchor-s.b.to_i64()-pad
-    let last=v.phase+r.anchor-s.a.to_i64()+600
+    let handoff=sink.north.enabled && (r.key==NORTH_SOUTH_KEY || r.key==NORTH_NORTH_KEY)
+    let sloan=sink.sloan.enabled && sloan_side(r.key)>=0
+    if sloan {pad=2400}
+    let first=v.phase+r.anchor-(if bias>=0 {RIVERA_END} else {s.b.to_i64()})-pad
+    let last=v.phase+r.anchor-s.a.to_i64()-std.num.max(bias,0i64)+(if handoff || sloan {2400i64} else {600})
     let front=[RimMove{clock:r.length+7200000};8]
     for hour in v.hours {
         let epoch=hour.key*3600000
@@ -452,12 +518,20 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
                 let count=rim_count(data,r,hour,lane)
                 if count==0 {continue}
                 let cursor=wide_cursor(v,r,count,first-epoch,last-epoch,precise)
+                if sloan && lane==1 && v.n>320 {
+                    cursor.north_n=v.n
+                    cursor.north_target=v.phase+r.anchor-sloan_tick(sloan_side(r.key))-epoch
+                }
                 while cursor.next<cursor.hi {
                     wide_advance(data,mut cursor,r,hour,lane,first,last)
                     if cursor.weight==0 {break}
                     let step=rim_travel(data,r,cursor.ticket,count,v.phase,[])
+                    let mate=NorthMatch{}
+                    if sloan && lane==1 {
+                        mate=sloan_apply(mut sink.sloan,data,r,hour,lane,count,v.phase,cursor.ticket,mut step)
+                    }
                     if step.clock>=s.a.to_i64() && step.clock<=s.b.to_i64() {
-                        wide_emit(mut taps,atlas,v,r,lane,cursor.ticket,step,cursor.weight)
+                        wide_emit_at(mut taps,atlas,v,r,lane,cursor.ticket,step,cursor.weight,mut sink,mate)
                     }
                 }
             }
@@ -468,10 +542,14 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
             let count=rim_count(data,r,hour,lane)
             if count==0 {continue}
             let k=lane.to_u64()
-            heads[k]=wide_cursor(v,r,count,first-epoch,last-epoch,precise)
-            // Keep every predecessor until after following, even when
-            // the other three arms lie outside the painted road list.
-            if controlled || site!=RIM_STOP_NONE {heads[k].whole=true}
+            heads[k]=wide_ordered_head(v,r,count,first-epoch,last-epoch,precise,leaders)
+            if handoff && v.n>320 {
+                let port=north_pair_lane(r.key,lane)
+                if port!=0 {
+                    heads[k].north_n=v.n
+                    heads[k].north_target=v.phase+r.anchor-north_outer_tick(port)-epoch
+                }
+            }
             wide_advance(data,mut heads[k],r,hour,lane,first,last)
         }
         while true {
@@ -494,10 +572,14 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
             } else {rim_queued(data,r,trip,heads[k].count,v.phase,gates,site,v.hours,mut queue)}
             if puebla>0 {step=puebla_hold(mut ready,puebla,trip,heads[k].count,v.phase,step)}
             if cheyenne && previous[slot]>close {close=cheyenne_cycle(mut previous,slot)}
-            step=rim_follow(data,r,mut front,lane,step)
+            step=rivera_follow(data,r,mut front,lane,step,bias)
+            let mate=NorthMatch{}
+            if handoff && step.clock>=s.a.to_i64()-2200 && step.clock<=s.b.to_i64()+2200 {
+                mate=north_apply(mut sink.north,data,r,hour,lane,heads[k].count,v.phase,trip,mut step)
+            }
             if step.clock>=s.a.to_i64() && step.clock<=s.b.to_i64() {
                 let weight=wide_weight(heads[k],r.key+lane.to_i64()*37)
-                if weight>0 {wide_emit(mut taps,atlas,v,r,lane,trip,step,weight)}
+                if weight>0 {wide_emit_at(mut taps,atlas,v,road,lane,trip,step,weight,mut sink,mate)}
             }
             wide_advance(data,mut heads[k],r,hour,lane,first,last)
         }
@@ -519,7 +601,7 @@ fn wide_masks(r:RidgeAtlas)->u64 {
 }
 
 fn wide_reuse(work:WideCars,r:RidgeAtlas,masks:u64)->bool {
-    if work.masks!=masks {return false}
+    if work.masks!=masks || work.vfr_bytes!=r.vfr.len() {return false}
     if masks!=0 {
         for k in 0u64..r.lot_ids.len() {
             if work.tiles[k]!=r.lot_ids[k] {return false}
@@ -554,9 +636,10 @@ fn wide_cars(mut dst:[u32],mut work:WideCars,r:RidgeAtlas,left:i32,top:i32,n:i32
         for i in work.order {
             let span=work.roads[i.to_u64()]
             if wide_asleep(mut work.gaps,r.traffic,view,span.id.to_u64()) {continue}
-            wide_lane(mut work.taps,r,view,span)
+            wide_lane_to(mut work.taps,r,view,span,mut work.outer)
         }
         work.masks=masks
+        work.vfr_bytes=r.vfr.len()
         if masks!=0 {work.tiles=r.lot_ids}
         work.left=left
         work.top=top

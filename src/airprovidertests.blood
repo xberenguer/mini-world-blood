@@ -1,0 +1,102 @@
+namespace projector
+
+test "Linux air provenance distinguishes a release outage from a report or preview" {
+    let t=1798300800000i64
+    let live=initial_reports(true,CityDial{})
+    live.fi.owner=true
+    live.air.due=t+120000
+    air_delivery(mut live,false,t)
+    let s=VfsStatus{air:vfs_air(air_display(live,t+30000,CityDial{}))}
+    vfs_air_origin(mut s,live,t+30000)
+    assert vfs_text(s,810000)=="VFS2 810000 0 4 -1 0 -1 0 -1 -1 1 1"
+    let publisher=FeedPublisher{at:810000,last:s}
+    vfs_air_origin(mut s,live,t+105000)
+    assert !s.check && vfs_refresh(publisher,810001,s)
+    live.air.group=1
+    vfs_air_origin(mut s,live,t+30000)
+    assert !s.check
+    live.air.group=0
+    live.fi.owner=false
+    vfs_air_origin(mut s,live,t+30000)
+    assert !s.check
+    live.fi.owner=true
+    live.flights.stamp=t+32000
+    air_delivery(mut live,true,t+32000)
+    s=VfsStatus{air:vfs_air(air_display(live,t+36200,CityDial{}))}
+    vfs_air_origin(mut s,live,t+36200)
+    assert vfs_text(s,810000)=="VFS2 810000 0 3 4200 0 -1 0 -1 -1 1 0"
+    s=VfsStatus{replay:true,air:VfsItem{code:5}}
+    vfs_air_origin(mut s,live,t+36200)
+    assert vfs_text(s,810000)=="VFS1 810000 1 5 -1 0 -1 0 -1 -1"
+}
+
+// Same packet timing as Linux air continuity. A failed delivery does
+// not replace the last observations, silently extend them, or force
+// a model ahead of the existing airport playback gate.
+priv fn vfs_air_probe(live:Observations,t:i64)->VfsStatus {
+    vfs_vegas(t,t,CityDial{},true,false,live,VegasSky{},live.recent,
+        RegionScan{},CloudLayer{},CloudReplay{},[])
+}
+
+test "Linux air provenance follows buffered playback through a 429 and an empty recovery" {
+    let t=1798361742000i64
+    let live=initial_reports(true,CityDial{})
+    live.fi.owner=true
+    let first=test_air_packet()
+    let second=first.replace("1742500","1747500").replace("36.080","36.083")
+    for i in 0i64..2 {
+        let raw=if i==0 {first} else {second}
+        let now=t+600+i*5100
+        assert update_flights(mut live.flights,raw,now)
+        let _=finish_air_report(mut live,ReportRead{code:200,size:raw.len()},true,now)
+    }
+    assert report_start(mut live.air,t+10700)
+    let before=vfs_air_probe(live,t+10999)
+    assert before.air.code==3 && before.air.age==5499 && !before.check
+    let response=report_finish(mut live.air,t+11000,429,false,0,262144)
+    let _=finish_air_report(mut live,response,false,t+11000)
+    let p=FeedPublisher{at:820999,last:before}
+    assert vfs_refresh(p,821000,vfs_air_probe(live,t+11000))
+    let held=vfs_air_probe(live,t+20500)
+    assert vfs_text(held,830500)=="VFS2 830500 0 6 15000 0 -1 0 -1 -1 1 0"
+    let out=[Plane{};2]
+    assert flight_points(mut out,live.flights,t+20500)==1
+    assert vfs_air_probe(live,t+25100).air.code==6
+    assert vfs_air_probe(live,t+25101).air.code==2
+    assert vfs_air_probe(live,t+40999).air.code==2
+    let model=vfs_air_probe(live,t+41000)
+    assert vfs_text(model,851000)=="VFS2 851000 0 4 35500 0 -1 0 -1 -1 1 1"
+    assert !vfs_air_probe(live,t+1796000).check
+    assert !fi_ready(live,t+1810999,9999999) && report_start(mut live.air,t+1811000)
+    let empty=r#"{"now":1798363554000,"ac":[]}"#
+    assert update_flights(mut live.flights,empty,t+1812000)
+    let _=finish_air_report(mut live,ReportRead{code:200,size:empty.len()},true,t+1812000)
+    let ok=vfs_air_probe(live,t+1812000)
+    assert ok.air.code==3 && ok.air.age==0 && !ok.check && !live.air_outage
+    assert flight_points(mut out,live.flights,t+1812000)==0
+}
+
+test "Invalid aircraft arrays cannot refresh a held packet or terminate modeled fallback" {
+    let t=1798361742500i64
+    let live=initial_reports(true,CityDial{})
+    live.fi.owner=true
+    let packet=test_air_packet()
+    assert update_flights(mut live.flights,packet,t)
+    let _=finish_air_report(mut live,ReportRead{code:200,size:packet.len()},true,t)
+    assert !update_flights(mut live.flights,r#"{"now":1798361747500,"ac":[{}]}"#,t+5000)
+    let raw=r#"{"now":1798361747500,"ac":[{"seen":1},null]}"#
+    assert !update_flights(mut live.flights,raw,t+5000)
+    assert live.flights.stamp==t
+    let _=finish_air_report(mut live,ReportRead{code:200,size:raw.len()},false,t+5000)
+    assert vfs_air_probe(live,t+5000).air.code==6
+    assert vfs_air_probe(live,t+19601).air.code==2
+    let bad=r#"{"now":1798361782500,"ac":[false]}"#
+    assert !update_flights(mut live.flights,bad,t+40000)
+    let _=finish_air_report(mut live,ReportRead{code:200,size:bad.len()},false,t+40000)
+    let state=vfs_air_probe(live,t+40000)
+    assert state.air.code==4 && state.air.age==40000 && state.check && live.reports==1
+    let empty=r#"{"now":1798361802500,"ac":[]}"#
+    assert update_flights(mut live.flights,empty,t+60000)
+    let _=finish_air_report(mut live,ReportRead{code:200,size:empty.len()},true,t+60000)
+    assert vfs_air_probe(live,t+60000).air.code==3 && !live.air_outage
+}

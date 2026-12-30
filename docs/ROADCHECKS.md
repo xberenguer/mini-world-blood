@@ -1,5 +1,47 @@
 # Road verification record
 
+## Inventory and movement
+
+Start with the [county register](VEHICLES.md). Count by key at one time.
+The [I-15 release and following checks](I15FLOW.md#arrival-patterns)
+count passages separately. A person going out and returning produces
+two crossings. A single car can also cross several counters.
+Neither road coverage nor a scheduled departure guarantees a readable
+pair of lights at a particular zoom.
+
+## Las Vegas I-15 at the survey boundaries
+
+Compare the [four mainline cuts](I15FLOW.md#what-a-traffic-counter-sees)
+with the [county registration replay](VEHICLES.md). Use the Dec 26, 2026
+mapped roads, registered VFI1 and VFO1 directions and common Pacific
+clock. All assignments between two time series are modeled. NDOT
+observations are aggregate counts. They never identify a vehicle.
+
+* At the northern contact y = −1664, match southbound slots 0 and 1 of
+  regional route 14512 to city streams 4 and 2, and northbound slot 0
+  of 22609 to city stream 7. Those three position errors are under
+  2 cm. Leave slot 1 of 22609 independent. Its center misses by 3.65 m.
+  For Dec 13–19 Pacific, 74,764 matched crossings represent 39,517
+  recurring IDs, 42,120 southbound and 32,644 northbound passages.
+  There are 255,503 regional and 655,654 city candidates at this cut.
+  Unmatched schedules, including the misaligned lane, remain separate.
+  Test the center of driver 176255 at 1797148832823 and pan −2629,−4160,
+  then repeat one pixel away and across the 128 to 129 zoom transition.
+* At Sloan use the rounded city boundary y = 3199.5, slot 1 on regional
+  routes 30939 and 28775 and only the compatible middle streams. OSM ways
+  610426295 and 619101590 are the local axes. The center errors are under
+  11 cm. Hold the other four alignments with errors over 2 m. The same
+  week gives 18,341 southbound and 17,874 northbound crossings in 70,032
+  and 72,302 regional candidates respectively. Replay 1797148809070
+  at pan 6967,5567 and 1797149776776 at 6983,5567. Compare held,
+  moving, half-pixel and wide views.
+* Require a single active owner and body through each admitted match.
+  Preserve the agency totals at their own reference points, the actual
+  predecessor and the original masks. These contacts are open mainline.
+  Introduce no turn, signal, change to right of way or fixed lamp at a
+  boundary. Check both with no matching car. Road lighting is unchanged.
+  Do not extend the claim to Jean, the state line or a complete commute.
+
 ## Las Vegas neighborhood round trips
 
 The optional desktop VNH1 layer owns the local portion of a round trip. It
@@ -8,17 +50,18 @@ the November address review and the [local routing audit](../tools/neighborhood/
 Trips, yields, dwell times and speeds are modeled. No counter was used
 to assign a car count to a particular driveway.
 
-* Of 60,376 candidate local blocks, 49,942 originate a returnable path and
-  998 more carry a path in at least one direction. Of 54,533 blocks with
-  positive housing weights, 50,408 appear in a path. These counts describe
+* Of 60,376 candidate local blocks, 50,216 originate a returnable path and
+  1,018 more carry a path in at least one direction. Of 54,533 blocks with
+  positive housing weights, 50,702 appear in a path. These counts describe
   graph coverage. A car may start or stop partway along a block.
-* The 9,436 blocks without a path include 4,539 with no frontage estimate,
-  3,708 lacking paired access, 1,061 held for signal review, 90 on the
-  dedicated central map, 24 short links and 14 pending circulation review.
+* The 9,142 blocks without a path include 4,539 with no frontage estimate,
+  3,413 lacking paired access, 1,061 held for signal review, 90 on the
+  dedicated central map, 24 short links, 14 pending circulation review and
+  one at an unresolved public handoff.
   Keep the signal holds in the separate city layer independent.
 * Run `--road-check` with the pinned pack. At 17:59:47.928 Pacific on
   December 29 the sample inside the wide camera at (350, 2449), field 777,
-  has 177 cars leaving and 243 returning. At 02:15 on December 29 it
+  has 179 cars leaving and 245 returning. At 02:15 on December 29 it
   has 4 leaving and 44 returning. Rewind and require the same totals.
   These are vehicles within the sample before building masks and character
   conversion. For a visible comparison, use the same program, place, time
@@ -32,6 +75,93 @@ to assign a car count to a particular driveway.
   no stationary light after departure. The schedule creates no streetlamps.
   Verify `--neighborhood-check` for the full week, quiet routes over a
   calendar year, the independent booking scan and continuity at clock jumps.
+
+The current edition adds 274 checkpoint trips. Recheck the original
+49,942 route pairs and their identities at four fixed times. Only two
+outbound and two returning cars are new in the first camera above. The
+weekly sample includes 50,100 active origins. Another 116 make a booking
+elsewhere in the 2026 calendar. A booked trip can be mostly outside the
+view. The [home roster](../tools/neighborhood/PLACES.md) counts 866,563
+vehicle IDs in the sample, including vehicles at home. Use the housing
+weights when estimating totals. These IDs do not represent the full fleet.
+
+At 17:59:47.928 Pacific on December 29, the full sample has 722,409
+IDs at home, 494 leaving, 719 returning and 142,941 outside local paths.
+The last category still lacks a linked destination or connecting vehicle
+on the main roads. At the US 95 camera (−5433, −1469), field 128,
+the local layer alone puts 8 vehicles inside the camera at 21:33:17.540
+and 32 at 17:33:17.540. Rewind to 21:33 to check the same 8 IDs.
+These are counts before clipping and character conversion.
+
+## Local VFO1 directions inside the Vegas survey
+
+The December 26, 2026 OSM edition now exposes 96 existing VFO1 directions
+on 59 additional blocks (25 south, 24 west, eight east and two north).
+That is 4.388 km of road, 57 residential blocks and two unclassified.
+The 973 previous spans remain intact. The 1,069 spans cover 1,062 distinct
+directions. VNH1 reaches 51,234 blocks. The original regional spans
+add 101 distinct blocks and this change adds 59 more. Together they
+reach 51,394 of 60,376, leaving 8,982 outside this combined check.
+
+The [offline proof](../tools/neighborhood/rim_local.py) matches complete
+source chains. It requires open access, exact direction, reciprocal paths
+or both contacts on a one-way, no held grade, barrier or stop/signal
+and no conflicting owner. The parallel screens use 8 m for traffic
+packs and 4 m for VNH1, with overlap thresholds of 1 cm and 70 cm.
+A connected feeder grants no new movement. Unmarked crossings remain
+unsignalized in this packet. No new lighting, turn or demand is assigned.
+The existing profiles estimate 18,410 weekday and 7,070 weekend passages
+per week across these directions. Actual vehicle counts remain unknown.
+
+Use the reviewed census, owner ledger, VNH1 review directory containing
+both TSVs, prepared data directory and a fresh private output path.
+
+```sh
+python -m tools.neighborhood.rim_local --database "$OUTPUT" --owners "$OWNERS" \
+    --build "$REVIEW" --scene "$DATA" --output "$REPLAY"
+DISTRICT_RUN="$REPLAY" python -m unittest tools.neighborhood.test_rim_local \
+    tools.neighborhood.test_district_links
+cmp "$REPLAY/district.bin" "$DATA/district-traffic.bin"
+```
+
+Require byte-identical VUD1 (1,059 directions, CRC32C 3a9b64d2).
+Run the Blood tests and `--road-check` to seek the first Sunday noon
+ticket on each added direction.
+Inspect final ASCII at street and district zoom, including moving and
+still views. Check Creekside 1792 near (4849, 986) at 1798402071953 ms
+and 1798488230850 ms, and Harris Spring 25893 at (4892, -1282) near
+1798402579340 ms. Rewind across the cut and check night lamps for double
+exposure. Keep held direction 27375 absent and verify no fixed glow.
+
+## Additional Vegas through streets and freeways
+
+The optional VUD1 file supplies 1,059 more directions on named through
+streets. It shares the city drawing, stops, lights and weekly schedule
+format. Compare the signed approaches against VNH1, VUC1 and regional
+owners. Exclude the duplicate Fort Apache northbound section between
+Alexander and Craig. Replay both the city and district data at once.
+The estimates describe one movement per direction, with no new fixed
+lighting and no claim of verified lane counts or turn permissions.
+See [the district procedure](../tools/neighborhood/README.md#district-directions).
+
+Check the [interior freeway file](../tools/neighborhood/FREEWAY_INTERIOR.md)
+with the regional file. Keep the two western construction gaps closed to
+the added schedules until both detours have evidence. The interior US 95
+pair uses one through clock each way across the center. The four outer
+schedule changes still need matching traffic, including on and off ramps.
+The release check covers 14 contacts and the two holds. This is a partial
+join. Confirm the camera centered on the eastern neighborhood at night,
+then rewind at peak times. Inspect lamps on both decks.
+
+## LA harbor approaches
+
+Run the [I-710 check](../src/laportcheck.blood) at 1798609063340 UTC ms.
+It follows the visible clock on each of paths 18 and 19 and checks the
+same passes at four camera heights from 3,008 through 6,016 m. Measure
+spacing along the road and speed over one second. Above that range lamps
+can share a cell and the sample thins by stable ID. Check the final glyphs
+while moving and held. Unverified additional lanes stay off. Neither a
+stored car ID nor the reference-line schedule proves a lamp was readable.
 
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798594166884,13568,5824"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-anthem-signal.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-anthem-signal.gif?v=28r2" alt="Red tail lamps line up on Bicentennial Parkway and clear in stages." width="500"></picture></a>
 
@@ -75,6 +205,18 @@ instead. This avoids drawing two independent signals and queues.
   cars, signals and the dark hold with vehicles absent. The
   [pier lights](la/HERMOSA.md) belong to the pier. They do not
   establish road lighting or a measured light level.
+
+## Long Beach Passport at the Queen Mary
+
+[Stop 2514](la/PASSPORT.md) sits on a one-way approach. The only
+regional road link here is 123277, with zero of 4,954 LRT1 assignments.
+The scheduled scene yields to a loaded street graph. The August 23,
+2026 through February 6, 2027 timetable gives 2,190 modeled outbound
+starts after two published diversions. Of those, 672 Friday trips serve
+the stop and 1,518 other trips pass it. Christmas and New Year's Day
+have no scheduled service. Check the guide for the dates, crossings
+and brake lights. The seven-second dwell and passenger movements are
+illustrative. This count excludes other routes and unscheduled service.
 
 ## Release procedure
 

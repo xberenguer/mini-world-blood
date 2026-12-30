@@ -430,7 +430,7 @@ priv fn placed_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32
     let pace=lane_pace(lane)
     let headway=3600000/lane_slots(lane)
     let delta=strip_gate_delta(selected,ms,lane)
-    let visible=if lane<2 || lane>=12 {service_fade(selected,false)} else {256}
+    let visible=if lane<2 {service_fade(selected,false)} else {256}
     let reverse=lane%2==1
     let n=path.len()/3
     let times=[0i32;64]
@@ -459,6 +459,7 @@ priv fn placed_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32
     let door=if strip_call==0 {0i32} else if reverse {duration-times[15]+740} else {times[19]+870}
     let frontage=bellagio_frontage(mut buf,selected,lane,path,times)
     let gate=replay_lane_gate(selected,ms,lane,path,times)
+    let west=nye_flamingo(selected,ms,lane,path,times)
     if gate.work.origin!=0 {work_lamps(mut buf,gate,path,ms,lane,offset)}
     for j in 1u64..(n-1) {
         let k=if reverse {n-1-j} else {j}
@@ -499,8 +500,11 @@ priv fn placed_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32
     let front=window+100000
     let front_brake=0i32
     let gap=(if lane<2 {5350000i32} else {6100000})/pace
-    let count=window/headway+2
-    let newest=driver_ticket(ms,lane)
+    let newest=freeway_ticket(ms,lane)
+    // Count actual reservations in this time window. A dense arrival
+    // group can exceed the old nominal rate even if the hour matches.
+    let count=if freeway_main(lane) {(newest-freeway_ticket(freeway_trip_start(newest,lane)-window.to_i64(),lane)).to_i32()+2}
+        else {window/headway+2}
     // Routes here are immutable per lane. Advance or rewind by one
     // ticket and even the oldest prior reservation can change, so
     // invalidate the entire lane. The two -2000000 sentinels cannot
@@ -558,6 +562,7 @@ priv fn placed_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32
     // The north extension can reserve a few later entries without
     // replacing any live slot. Only its cold pass needs these plans.
     let ahead=if preview && !reuse {NORTH_BOOK_AHEAD} else {0}
+    let lead=FreewayAhead{}
     for slot in 0i32..(count+ahead) {
         let ticket=newest-(count-1-slot).to_i64()
         let index=if cache {base+(ticket%192).to_u64()} else {0u64}
@@ -708,7 +713,7 @@ priv fn placed_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32
         }
         if lane>=2 && lane<=5 && lamps==0 && elapsed<duration {
             let at=if reverse {duration-elapsed} else {elapsed}
-            let varied=freeway_progress(at,trip.id,path,times)
+            let varied=freeway_plate_follow(mut lead,trip,at,path,times,reverse)
             elapsed=if reverse {duration-varied} else {varied}
         }
         // A wave reaching the next queue can never advance through its
@@ -743,7 +748,7 @@ priv fn placed_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32
             }
         }
         let at=if reverse {duration-elapsed} else {elapsed}
-        if gate.work.origin!=0 && routed_around(gate,trip.start,at) {continue}
+        if (gate.work.origin!=0 && routed_around(gate,trip.start,at)) || nye_blocked(west,trip.start,at) {continue}
         if buf.len()==0 {
             count_trip(mut log,trip,braking)
             for s in 0u64..lamps {
@@ -906,15 +911,15 @@ fn dated_routes(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:i32,
         for lane in 0i32..2 {
             dated_batch(mut buf,ms,day,forced,strip,lane,strip_car_offset(),mut log,mut rows,mut sides,false,clip,lane==0 && reserved,selected)
         }
-        let cross=sands_path()
-        for lane in 12i32..14 {
-            dated_batch(mut buf,ms,day,forced,cross,lane,2.0,mut log,mut rows,mut sides,false,clip,false,selected)
-        }
-        // A history probe can carry the fleet for clearance and vetoes
-        // without a plate on which to paint the actual coach bodies.
-        if buf.len()==1280*832 {
-            for i in 0i32..count {draw_coach(mut buf,buses[i.to_u64()],strip,day)}
-        }
+    }
+    // The Spring Mountain crossing remains open in both directions.
+    // Keep the ordinary z-order below coaches and the freeway decks.
+    let cross=sands_path()
+    for lane in 12i32..14 {
+        dated_batch(mut buf,ms,day,forced,cross,lane,2.0,mut log,mut rows,mut sides,false,clip,false,selected)
+    }
+    if !closed && buf.len()==1280*832 {
+        for i in 0i32..count {draw_coach(mut buf,buses[i.to_u64()],strip,day)}
     }
     let freeway=freeway_path()
     for lane in 2i32..6 {
@@ -925,7 +930,7 @@ fn dated_routes(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:i32,
     cross_pair_lanes(mut buf,selected,ms,day,forced,flamingo_path(),8,2.0,mut log,mut rows,mut sides,clip,mut extra.cross)
     cross_pair_lanes(mut buf,selected,ms,day,forced,east_path(),10,1.8,mut log,mut rows,mut sides,clip,mut extra.cross)
     if ms>=0 && buf.len()>0 {
-        if !closed {crossing_lights(mut buf,ms,day)}
+        if closed {sands_lights(mut buf,ms,day)} else {crossing_lights(mut buf,ms,day)}
         local_lights(mut buf,ms,day)
         if sides.len()==199*832 && !clip.road_backdrop {
             curb_signals(mut sides,ms,day,east_curb_points())
@@ -1062,8 +1067,14 @@ fn crossing_lights(mut out:[u32],ms:i64,light:i32) {
     let points=[
         803i32,501,4, 827,504,4, 816,493,18, 814,513,10,
         498,23,1, 517,25,1, 572,206,2, 592,212,13, 680,405,3, 700,399,3,
-        543,136,11, 565,144,11, 626,319,12, 639,326,12,
-        597,211,14, 567,211,15, 478,267,16, 491,278,16, 20,538,17, 42,539,17
+        543,136,11, 565,144,11, 626,319,12, 639,326,12
+    ]
+    curb_signals(mut out,ms,light,points)
+    sands_lights(mut out,ms,light)
+}
+fn sands_lights(mut out:[u32],ms:i64,light:i32) {
+    let points=[
+        597i32,211,14, 567,211,15, 478,267,16, 491,278,16, 20,538,17, 42,539,17
     ]
     curb_signals(mut out,ms,light,points)
 }

@@ -1,0 +1,216 @@
+namespace projector
+
+// Directional reference-line counts in the normal, unobstructed schedule.
+// Compare the same approach and same hour to NDOT. This is an offline
+// diagnostic only. Never count every roadway piece as a separate car.
+// A vehicle that crosses two stations contributes once to each of them.
+// These four cuts do not share a survey date. No gate, incident, work
+// zone, special event delay, or optical thinning is applied to the replay.
+@derive(Copy)
+struct FreewayLine {
+    x:f64,y:f64,a:f64,b:f64,offset:[i32;6]
+}
+
+// Projection of each station onto the nearest center chord using
+// valley_road_dot. The normal crosses each lane at a different time.
+// The offsets from the start of a booking are narrow search hints only.
+// SB/NB outer pair, SB/NB inner pair, SB/NB middle pair, respectively.
+fn freeway_line(site:i32)->FreewayLine {
+    match site {
+        74=>FreewayLine{x:73.73504547,y:190.72175256,a:0.88901714,b:3.47185356,
+            offset:[22527,118942,19139,101938,-58513,58564]},
+        67=>FreewayLine{x:430.86818833,y:494.45982313,a:1.7526186,b:2.71598543,
+            offset:[73646,65692,62419,56371,0,0]},
+        61=>FreewayLine{x:852.40712847,y:801.67161699,a:1.83758497,b:2.59902537,
+            offset:[130048,6968,110130,6078,62822,-62930]},
+        _=>FreewayLine{x:1732.60468359,y:1450.30340625,a:1.79450456,b:2.65964512,
+            offset:[248453,-116068,210302,-99293,194786,-194917]},
+    }
+}
+
+priv fn freeway_axis_time(path:[i32],lane:i32)->[i32;37] {
+    if lane>=6 {return i15_middle_times(path)}
+    let times=[0i32;37]
+    for j in 1u64..37 {
+        let x=(path[3*j]-path[3*j-3]).to_f64()
+        let y=(path[3*j+1]-path[3*j-2]).to_f64()
+        let seconds=std.f64.sqrt(x*x+y*y)*1000.0/lane_pace(lane).to_f64()
+        times[j]=times[j-1]+std.f64.round(seconds*1000.0).to_i32()
+    }
+    times
+}
+
+// At a boundary, evaluate the same free-road and leader constraints as
+// the drawing pass. Work from signed distance so that a vehicle at the
+// exact start belongs to this hour, while one at the end belongs to next.
+priv fn freeway_past(mut lead:FreewayAhead,car:CarTrip,lane:i32,edge:i64,
+        path:[i32],times:[i32],line:[u32],site:i32,cut:FreewayLine)->bool {
+    let side=lane%2
+    let back=side==1
+    let p=RoadPoint{x:0.0,y:0.0,dx:0.0,dy:0.0}
+    if site==1021 {
+        let dt=edge-car.start-(if lane<6 {i15_contact(lane).0} else {0i64})
+        let age=if lane>=6 {i15_middle_clock(side,edge,car.start)-i15_middle_join(side)}
+            else if back {(-dt).to_i32()} else {dt.to_i32()}
+        let pace=if lane<6 {lane_pace(lane)} else {I15_MIDDLE_PACE}
+        let t=freeway_south_follow(mut lead,car,age,pace,back)
+        p=if lane>=6 {i15_middle_pose(line,side,t)}
+            else {i15_pose(line,lane,t.to_f64()*pace.to_f64()/1000000.0)}
+    } else {
+        let dt=(edge-car.start).to_i32()
+        let age=if lane>=6 {i15_middle_clock(side,edge,car.start)}
+            else if back {times[36]-dt} else {dt}
+        if age<0 {return back}
+        if age>times[36] {return !back}
+        if lane>=6 {
+            let t=freeway_middle_follow(mut lead,car,age,side)
+            p=i15_middle_point(path,times,t,side)
+        } else {
+            let t=freeway_plate_follow(mut lead,car,age,path,times,back)
+            let j=1u64
+            while j<36 && t>times[j] {j+=1}
+            let f=(t-times[j-1]).to_f64()/(times[j]-times[j-1]).to_f64()
+            p=lane_point(path,3*(j-1),f,if back {-1.0} else {1.0},freeway_offset(lane),1.4)
+        }
+    }
+    let q=(p.x-cut.x)*cut.a+(p.y-cut.y)*cut.b
+    if back {q<0.0} else {q>0.0}
+}
+
+struct FreewayBins {
+    counts:Vec<i32>,first:i64,hours:i64
+    leaders:[FreewayAhead;4]=[FreewayAhead{};4]
+}
+
+priv fn freeway_tally(mut bins:FreewayBins,car:CarTrip,lane:i32,
+        path:[i32],times:[i32],line:[u32]) {
+    let col=(lane-2).to_u64()
+    for station in 0u64..4 {
+        let site=[74i32,67,61,1021][station]
+        let cut=freeway_line(site)
+        let nominal=car.start+cut.offset[col].to_i64()
+        let edge=(nominal+1800000)/3600000*3600000
+        let hour=nominal/3600000
+        // Only drivers very near a boundary can move into another bin.
+        // Include a full predecessor window on both sides of that band.
+        if std.i64.abs(nominal-edge)<18000 {
+            let crossed=freeway_past(mut bins.leaders[station],car,lane,edge,path,times,line,site,cut)
+            hour=edge/3600000-(if crossed {1i64} else {0})
+        }
+        let i=hour-bins.first
+        if i>=0 && i<bins.hours {bins.counts[i.to_u64()*24+station*6+col]+=1}
+    }
+}
+
+fn freeway_lines(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    if args.len()!=3 {return 1}
+    let .Some(ms)=view_integer(args[1],1578009600000,4101667200000) else {return 1}
+    let .Some(span)=view_integer(args[2],1,168) else {return 1}
+    if ms%3600000!=0 {return 1}
+    let block=try {std.sys.Fs.read_regular_bounded_nofollow("south.bin",SOUTH_FILE)?}
+        catch {std.sys.IoError{..}=>return 2}
+    let raw=block.view_of()
+    if !south_valid(raw) || std.bytes.load_u64_le(raw,16)!=CITY_TRAFFIC_STAMP {return 2}
+    let route=[0u32;1408]
+    i15_load(mut route,raw)
+    if !i15_valid(route) {return 2}
+    let bins=FreewayBins{first:ms/3600000,hours:span,counts:Vec.filled(span.to_u64()*24,0i32)}
+    let path=freeway_path()
+    let cache=[DispatchHour{};41]
+    for lane in 2i32..8 {
+        bins.leaders=[FreewayAhead{};4]
+        let side=(lane%2).to_u64()
+        let line=route[side*704..side*704+704]
+        let times=freeway_axis_time(path,lane)
+        for h in bins.first-1..bins.first+span+1 {
+            if lane<6 {
+                let n=lane_slots(lane).to_i64()
+                let j=(h+24)*n
+                for k in j..j+n {
+                    let c=driver_trip(k,lane,FirstLight{},FirstLight{},-1,mut cache)
+                    if c.id!=0 {freeway_tally(mut bins,c,lane,path,times,line)}
+                }
+            } else {
+                let batch=i15_middle_hour(h,side.to_i32(),h*3600000,(h+1)*3600000-1,-1)
+                while batch.next<batch.end {
+                    let c=i15_middle_trip(mut batch)
+                    freeway_tally(mut bins,c,lane,path,times,line)
+                }
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("utc_hour_ms,station,SB,NB,SB_outer,NB_outer,SB_inner,NB_inner,SB_middle,NB_middle")
+    for hour in 0i64..span {
+        let epoch=ms+3600000*hour
+        for j in 0u64..4 {
+            let at=hour.to_u64()*24+j*6
+            let c=bins.counts[at..at+6]
+            let south=c[0]+c[2]+c[4]
+            let north=c[1]+c[3]+c[5]
+            let station=["0030074","0030067","0030061","0031021"][j]
+            std.sys.Stdio.eprintln("${epoch},${station},${south},${north},${c[0]},${c[1]},${c[2]},${c[3]},${c[4]},${c[5]}")
+        }
+    }
+    0
+}
+
+test "I-15 screen lines cross each moving stream once near its own projection" {
+    let path=freeway_path()
+    let ms=1760979600000i64
+    let c=CarTrip{id:131040,start:ms}
+    for lane in 2i32..8 {
+        let times=freeway_axis_time(path,lane)
+        assert times[0]==0 && times[36]>100000
+        for i in 1u64..37 {assert times[i]>times[i-1]}
+        let last=0i64
+        for site in [74i32,67,61] {
+            let cut=freeway_line(site)
+            let guess=ms+cut.offset[(lane-2).to_u64()].to_i64()
+            let lo=guess-4000
+            let hi=guess+4000
+            let lead=FreewayAhead{}
+            assert !freeway_past(mut lead,c,lane,lo,path,times,[],site,cut)
+            assert freeway_past(mut lead,c,lane,hi,path,times,[],site,cut)
+            while lo+1<hi {
+                let t=lo+(hi-lo)/2
+                if freeway_past(mut lead,c,lane,t,path,times,[],site,cut) {hi=t} else {lo=t}
+            }
+            if last!=0 {assert (hi>last)==(lane%2==0)}
+            if lane>=6 && (site==67 || site==61) {assert std.i64.abs(hi-guess)<=2}
+            last=hi
+        }
+    }
+}
+
+test "I-15 signed line keeps an exact boundary crossing in the new hour" {
+    let path=freeway_path()
+    let ms=1760979600000i64
+    for lane in 6i32..8 {
+        let t=freeway_axis_time(path,lane)
+        let side=lane%2
+        let c=CarTrip{id:i15_regular_id(ms/3600000,side,5),start:ms}
+        let p=i15_middle_point(path,t,i15_middle_cut(side),side)
+        let cut=freeway_line(67)
+        cut.x=p.x
+        cut.y=p.y
+        let lead=FreewayAhead{}
+        assert !freeway_past(mut lead,c,lane,ms-1,path,t,[],67,cut)
+        assert !freeway_past(mut lead,c,lane,ms,path,t,[],67,cut)
+        assert freeway_past(mut lead,c,lane,ms+1,path,t,[],67,cut)
+    }
+}
+
+test "I-15 Russell sensor sees both directions after the southern join" {
+    let cut=freeway_line(1021)
+    let ms=1760979600000i64
+    let line=[0u32;704]
+    for lane in 2i32..8 {
+        let base=if lane%2==0 {882u64} else {899}
+        for j in 0u64..704 {line[j]=(base*16+j*546/25).to_u32()|0xffff0000}
+        let c=CarTrip{id:131040,start:ms}
+        let guess=ms+cut.offset[(lane-2).to_u64()].to_i64()
+        let lead=FreewayAhead{}
+        assert !freeway_past(mut lead,c,lane,guess-5600,[],[],line,1021,cut)
+        assert freeway_past(mut lead,c,lane,guess+5600,[],[],line,1021,cut)
+    }
+}

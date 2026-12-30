@@ -62,10 +62,11 @@ tools/gallery.sh render --vegas-primary-compare ../maps ../comparison
 tools/gallery.sh check
 ```
 
-The optional comparison command loads only the old traffic model and its
-tests from commit `a8e2b190` into a disposable build directory. It needs
-that commit in local history. The current render and gallery verification
-work without historical files. See [the exact sequence](../tools/primary-shots.txt)
+The comparison command builds the current renderer twice. In the temporary
+control build, each group hands off to its parent pair as in `a8e2b190`.
+Only the fanout changes. Both builds use the same route clocks, camera
+and boundary handling. This also works in a shallow checkout.
+See [the exact sequence](../tools/primary-shots.txt)
 and [the gallery entry point](../tools/galleryprimary.blood.in).
 
 The native pan is (12614, 6832), with the regional center at (6947, 3832)

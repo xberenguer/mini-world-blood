@@ -1,10 +1,15 @@
 # Explore Los Angeles
 
 [Explore Los Angeles in your browser](https://xberenguer.github.io/mini-world-blood/la/)
-or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/la-strand-20261230/Los-Angeles.html)
+or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/la-dog-beach-20261230/Los-Angeles.html)
 and open it in a recent desktop browser. The file works offline. No install,
 account or local artwork is needed. Start at City Hall at 2 PM Pacific on
 December 27, 2026. **Live** returns to the current time in Los Angeles.
+
+[Walk through the foam at Huntington Dog Beach](HUNTINGTON.md),
+[catch a Saturday set at SeaLegs](SEALEGS.md) or
+[board the Friday Passport bus in Long Beach](PASSPORT.md).
+In Hermosa, look for the [morning rescue board check](HERMOSA-HQ.md).
 
 [Walk a dog on The Strand](HERMOSA.md) or [follow a rescue pickup](TENTH.md)
 to the 10th Street tower. Find [beach cruisers](CYCLERY.md) near the palm

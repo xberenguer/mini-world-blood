@@ -1,0 +1,192 @@
+namespace projector
+
+test "LA Huntington profiled strand follows MSL, high water, survey axes and the two shoulders" {
+    assert std.f64.abs(hunt_uprush(0.0,0.0)+25.97)<0.0001
+    assert std.f64.abs(hunt_uprush(0.0,0.579)+11.72)<0.0001
+    for i in 0u64..21 {
+        let (a,b,c,d)=HUNT_LEVEL[i]
+        assert a<b && b<c && c<d
+        assert HUNT_Z[i*14+13]>HUNT_Z[i*14+9] && HUNT_Z[i*14+9]>HUNT_Z[i*14]
+        let s=i.to_f64()*20.0-280.0
+        for u in [ -48.0f64, -11.0,18.0,48.0] {
+            let local=hunt_station(hunt_world(s,u))
+            assert std.f64.abs(local.x-s)<0.0001 && std.f64.abs(local.y-u)<0.0001
+        }
+        let last=hunt_uprush(s, -1.8)
+        assert last>a.to_f64()*0.01-12.0
+        for j in -179i32..181 {
+            let value=hunt_uprush(s,j.to_f64()*0.01)
+            assert value>last && value-last<0.32
+            last=value
+        }
+    }
+    assert hunt_waterline( -280.0,0.0)==0.0 && hunt_waterline(120.0,0.0)==0.0
+}
+
+test "LA Huntington shoreline closures, wind, rain, tide and regional season" {
+    let ms=1784406245825i64
+    let a=RegionAir{}
+    let m=PortMetSample{}
+    let w=hunt_waves(ms,a,m)
+    let q=hunt_demand(ms,a,m,w)
+    assert q.date==20260718 && q.walk>0.95
+    for t in [1588534200000i64,1633721400000,1784437800000] {
+        assert hunt_demand(t,a,m,hunt_waves(t,a,m)).walk==0.0
+    }
+    assert hunt_demand(1633980600000,a,m,hunt_waves(1633980600000,a,m)).walk>0.0
+    assert hunt_demand(1768768200000,a,m,hunt_waves(1768768200000,a,m)).walk<q.walk
+    for wet in [RegionAir{surface:16},RegionAir{sky:Conditions{rain:true}},RegionAir{sky:Conditions{storm:true}}] {
+        assert hunt_demand(ms,wet,m,w).walk==0.0
+    }
+    for sample in [PortMetSample{water:PortMetLevel{at:ms,station:9410678,height:2.4}},
+            PortMetSample{wind:PortMetWind{at:ms,speed:9.0,gust:21.0}},
+            PortMetSample{wave:PortMetWave{at:ms,height:2.41,period:11.0,direction:218.0}}] {
+        assert hunt_demand(ms,a,sample,hunt_waves(ms,a,sample)).walk==0.0
+    }
+    let winter=hunt_waves(1768768200000,a,m)
+    assert w.reach>winter.reach && w.angle>winter.angle
+    let swell=PortMetWave{at:ms,height:1.1,period:8.0,direction:219.0}
+    let fresh=hunt_waves(ms,a,PortMetSample{wave:swell})
+    assert fresh.seconds==8.0 && fresh.reach>w.reach && fresh.angle!=w.angle
+    let midnight=ms-ms%86400000
+    let prev=hunt_waves(midnight-1,a,m)
+    let after=hunt_waves(midnight,a,m)
+    assert std.f64.abs(std.f64.sin(prev.turn)-std.f64.sin(after.turn))<0.001
+}
+
+// Include the sag at the midpoint of the rendered lead. Both segments
+// must fit within the six feet even at full stride or with a lowered head.
+priv fn hunt_lead(p:HuntWalk)->f64 {
+    let r=p.pair
+    let sign=if r.left {1.0f64} else { -1.0}
+    let dx=p.dog_s-p.s+p.dir*(0.34*r.size+0.29*r.stride*sign)
+    let dy=p.dog_u-p.u-0.24*p.dir*sign
+    let half=(dx*dx+dy*dy)*0.25
+    let z=((0.52+0.05*std.f64.abs(r.step)-0.27*r.sniff)*r.size-braude_height(r.id,r.stride)*0.54)*0.5
+    std.f64.sqrt(half+(z-0.14)*(z-0.14))+std.f64.sqrt(half+(z+0.14)*(z+0.14))
+}
+
+test "LA Huntington two dry lanes, moving paws and six-foot leads through a full loop" {
+    let start=1784406000000i64
+    let q=BeachDemand{walk:1.0,date:20260718}
+    let splashes=0i32
+    let rests=0i32
+    for j in 0i64..2250 {
+        let ms=start+j*100
+        let w=hunt_waves(ms,RegionAir{},PortMetSample{})
+        for i in 0i32..8 {
+            let p=hunt_walk(ms,q,w,i)
+            assert p.pair.lead && p.pair.pavement && hunt_lead(p)<1.8288
+            assert p.s>= -212.0 && p.s<=52.0
+            assert p.u<17.0 && p.u>hunt_curl(w,p.s).front+0.20
+            if p.pair.sniff>0.98 && p.pair.opacity>0 {
+                assert p.pair.step==0.0 && p.pair.stride==0.0
+                rests+=1
+            }
+            if p.dog_u<hunt_curl(w,p.dog_s).front && p.pair.opacity>0 {
+                assert p.dir>0.0
+                splashes+=1
+            }
+            if p.pair.opacity>0 {
+                let f=hunt_walk(ms+25,q,w,i)
+                assert std.f64.abs(f.s-p.s)<0.035
+                assert std.f64.abs(f.dog_s-p.dog_s)<0.045
+            }
+        }
+    }
+    assert splashes>100 && rests>300
+}
+
+test "LA Huntington wet-sand replay protects depth and returns printable animated frames" {
+    let ms=1784406245825i64
+    let v=LaView{east:19477.511,north: -42294.477,zoom:32.0}
+    let l=la_camera_sun(ms,v)
+    let d=Vec.filled(1280*832,0u16)
+    let a=Vec.filled(d.len(),0x435971u32)
+    la_huntington_sand(mut a,v,l,ms,LaWetness{},PortMetLevel{},[],LaDetail{})
+    let b=Vec.filled(d.len(),0u32)
+    let c=Vec.filled(d.len(),0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let pixels=Vec.filled(2560*1664,0u32)
+    for i in 0u64..d.len() {if i%11==4 {d[i]=78}}
+    for j in 0i32..6 {
+        copy_pixels(mut b,0,a,0,d.len())
+        let t=if j==1 {ms+1437} else {ms}
+        let air=if j==3 {RegionAir{sky:Conditions{storm:true}}} else {RegionAir{}}
+        let cam=if j==4 {LaView{}} else if j==5 {LaView{east:v.east,north:v.north,zoom:0.20}} else {v}
+        la_huntington(mut b,d,cam,l,t,air,PortMet{})
+        let changed=0i32
+        let difference=0i32
+        for i in 0u64..d.len() {
+            if d[i]!=0 {assert b[i]==a[i]}
+            if b[i]!=a[i] {changed+=1}
+            if b[i]!=c[i] {difference+=1}
+        }
+        if j<2 {assert changed>400 && project(mut pixels,b,mut keys,mut tiles)>0 && ascii_frame(pixels)}
+        if j==0 {copy_pixels(mut c,0,b,0,b.len())}
+        if j==1 {assert difference>600}
+        if j==2 {assert difference==0}
+        if j==3 {assert difference>70 && changed>100}
+        if j>3 {assert changed==0}
+    }
+}
+
+test "LA Huntington keeps regional ambient water at night and a smooth fade from distance" {
+    let ms=1784437800000i64
+    let v=LaView{east:19479.812,north: -42295.020,zoom:1.0}
+    let l=la_camera_sun(ms,v)
+    assert l.level==0
+    let dark=la_basin_dark(8,0,0,0)
+    let g=Vec.filled(1280*832,dark)
+    for z in [0.19f64,0.25,0.30,0.48,1.0,1.27,1.30,3.25,11.2,32.0,48.0] {
+        v.zoom=z
+        for i in 0u64..g.len() {g[i]=dark}
+        la_huntington_sand(mut g,v,l,ms,LaWetness{},PortMetLevel{},[],LaDetail{})
+        for y in 0u64..832 {
+            for x in 0u64..1280 {
+                let c=g[y*1280+x]
+                if z<=0.25 {assert c==dark}
+                assert ((c>>16)&255)<=5 && ((c>>8)&255)<=11 && (c&255)<=19
+            }
+        }
+    }
+}
+
+test "LA Huntington never draws a stripe through the phase wrap of the incoming swell" {
+    let v=LaView{east:19479.812,north: -42295.020,zoom:32.0}
+    let n=1280*832u64
+    let g=Vec.filled(n,0x305060u32)
+    let d=Vec.filled(n,0u16)
+    let a=HuntRoll{tip:MapPin{x:422.0,y:300.0},base:MapPin{x:422.0,y:305.0},
+        height:1.0,light:1.0,cycle:0.998}
+    let b=HuntRoll{tip:MapPin{x:428.0,y:512.0},base:MapPin{x:428.0,y:517.0},
+        height:1.0,light:1.0,cycle:0.001}
+    hunt_roller(mut g,d,v,a,b,8.72,1.0,0x153641,0xd6dfd2)
+    for i in 0u64..n {assert g[i]==0x305060}
+    b.cycle=0.981
+    b.tip.y=300.0
+    b.base.y=305.0
+    hunt_roller(mut g,d,v,a,b,8.72,1.0,0x153641,0xd6dfd2)
+    assert g[300*1280+425]!=0x305060 && g[305*1280+425]!=0x305060
+    assert g[400*1280+425]==0x305060
+}
+
+test "LA Huntington advances a broken wave shoreward, with a quiet start and finish" {
+    let v=LaView{east:19527.325,north: -42340.238,zoom:13.0}
+    let w=hunt_waves(1784406247240,RegionAir{},PortMetSample{})
+    let previous=0.0f64
+    for j in 0i32..101 {
+        let c=HuntCurl{front: -20.0,surge:0.0,lace:0.81,breakage:0.7,
+            phase:(j.to_f64()*0.0098+0.01)*std.f64.TAU-3.48}
+        let fixed=w
+        fixed.chop=0.0
+        fixed.group=0.0
+        let r=hunt_roll(v,fixed,0.0,c)
+        if j!=0 {assert r.tip.y<previous}
+        if j==0 || j==100 {assert r.height<0.02}
+        if j==50 {assert r.light>0.10 && r.height>0.55}
+        assert r.base.y>r.tip.y
+        previous=r.tip.y
+    }
+}

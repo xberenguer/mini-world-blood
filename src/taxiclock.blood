@@ -1,0 +1,275 @@
+namespace projector
+
+// One fixture per service slot, including parked time. These are proposed
+// occupations in UTC milliseconds, never observed positions or dispatches.
+// Keep a delayed cab on its existing route and reject conflicting proposals.
+const TAXI_SERVICES:i32=3089
+const TAXI_DRIVERS:i32=4651
+
+@derive(Copy,Eq)
+enum TaxiPhase {Invalid,Parked,Waiting,Pickup,Carrying,Dropoff,Reposition}
+@derive(Copy,Eq)
+struct TaxiActivity {
+    service:i32= -1,driver:i32= -1,shift:i64= -1,trip:i64= -1
+    phase:TaxiPhase=TaxiPhase.Invalid,begin:i64=0,end:i64=0
+    pickup:i64=0,depart:i64=0,drop:i64=0,empty:i64=0,release:i64=0
+    next_pickup:i64=0
+}
+
+// Nevada Taxicab Authority, Clark certificate holders. Jan–Nov 2026 and
+// Dec 2025. June uses the carrier sum and the Q2 and November YTD checks.
+// Replay those same monthly budgets in other years. Count pickup starts.
+fn taxi_month_trips(month:i32)->i32 {
+    if month<1 || month>12 {return 0}
+    [1096474i32,1026633,1234250,1096997,1221797,966018,
+        957686,1004458,1017667,1202188,958186,986715][(month-1).to_u64()]
+}
+
+// Broad proxy only. Sum both directions of NDOT 0030270 in counters.blood
+// into four-hour bands, keeping Mon–Thu, Fri and Sat–Sun separate.
+// The taxi reports supply totals, never an extra road crossing.
+priv fn taxi_weight(dow:i32,band:i32)->i32 {
+    let k=band.to_u64()
+    if dow==0 || dow==6 {return [7266i32,3585,8173,11670,11892,10498][k]}
+    if dow==5 {return [4406i32,3881,8939,11790,13077,11701][k]}
+    [3621i32,3245,8476,9716,10915,8993][k]
+}
+
+priv fn taxi_before(first:i32,days:i32)->i32 {
+    let sum=days/7*339826
+    for i in 0i32..(days%7) {
+        let w=(first+i)%7
+        sum+=if w==0 || w==6 {53084} else if w==5 {53794} else {44966}
+    }
+    sum
+}
+
+// Six start groups. Roughly weight an eight-hour duty by its two bands.
+// Cab ranks [0,1057), [1057,2078), [2078,3089) have paired start
+// opportunities twelve hours apart. 1,562 cabs have a second driver.
+// Model five days on, two off with staggered rest days for the two seats.
+@derive(Copy)
+struct TaxiRoster {first:i32,size:i32,base:i32,bias:i32,count:i32}
+priv fn taxi_prefix(n:i32)->i32 {n/7*5+std.num.min(n%7,5)}
+priv fn taxi_roster(serial:i32)->TaxiRoster {
+    let k=(serial%6).to_u64()
+    let first=[0i32,1057,2078,0,1057,2390][k]
+    let size=[393i32,570,911,1057,1021,699][k]
+    let base=[0i32,393,963,1874,2931,3952][k]
+    let bias=(serial/6+4+if k<3 {0i32} else {3})%7
+    let count=taxi_prefix(first+size+bias)-taxi_prefix(first+bias)
+    TaxiRoster{first:first,size:size,base:base,bias:bias,count:count}
+}
+
+@derive(Copy)
+struct TaxiBand {
+    at:i64=0,serial:i32=0,trips:i32=0,prior:i32=0,seats:i32=0,rotate:i32=0
+}
+struct TaxiClock {bands:[TaxiBand;48]=[TaxiBand{};48]}
+
+// Match time.blood's Pacific rules. At the two Sunday changes remove
+// the missing 02 hour or add the repeated 01 hour, including its weight
+// in the month's denominator. Use elapsed time inside each band.
+priv fn taxi_day(mut bands:[TaxiBand],d:i32) {
+    let year=vegas_year(d)
+    let jan=vegas_january(year)
+    let leap=vegas_january(year+1)-jan-365
+    let month=1i32
+    let first=jan
+    let days=0i32
+    for n in [31i32,28+leap,31,30,31,30,31,31,30,31,30,31] {
+        if d<first+n {days=n;break}
+        month+=1
+        first+=n
+    }
+    let spring=vegas_sunday(jan+59+leap)+7
+    let fall=vegas_sunday(jan+304+leap)
+    let change=if month==3 {spring} else {fall}
+    let delta=if month==3 {-1550i32} else if month==11 {1863} else {0}
+    let weekday=(first+4)%7
+    let total=taxi_month_trips(month).to_i64()
+    let denom=(taxi_before(weekday,days)+delta).to_i64()
+    let sum=taxi_before(weekday,d-first)
+    if d>change {sum+=delta}
+    let offset=if d>spring && d<=fall {7i32} else {8}
+    let prior=taxi_roster(d*6-1).count
+    for i in 0i32..6 {
+        let serial=d*6+i
+        let seats=taxi_roster(serial).count
+        let a=total*sum.to_i64()/denom
+        sum+=taxi_weight((d+4)%7,i)
+        if i==0 && d==change {sum+=delta}
+        let b=total*sum.to_i64()/denom
+        bands[i.to_u64()]=TaxiBand{at:(d.to_i64()*24+(4*i+offset).to_i64())*3600000,
+            serial:serial,trips:(b-a).to_i32(),prior:prior,seats:prior+seats,
+            rotate:auto_seed(serial.to_i64(),90315)%(prior+seats)}
+        prior=seats
+        if i==0 {offset=if d>=spring && d<fall {7} else {8}}
+    }
+}
+
+// Build once per local date. Keep three days before and four
+// after to bracket rest days and include the last possible duty tail.
+fn taxi_clock(ms:i64)->TaxiClock {
+    let book=TaxiClock{}
+    if ms<1167638400000 || ms>253402300799999 {return book}
+    let d=((ms+vegas_date(ms).offset.to_i64()*60000)/86400000).to_i32()
+    for i in 0i32..8 {
+        let k=i.to_u64()*6
+        taxi_day(mut book.bands[k..k+6],d-3+i)
+    }
+    book
+}
+
+// Allocate the band exactly once across continuing then incoming drivers.
+// A rotating remainder avoids permanently favouring one service ID.
+priv fn taxi_share(b:TaxiBand,rank:i32)->i32 {
+    (b.trips*(rank+1)+b.rotate)/b.seats-(b.trips*rank+b.rotate)/b.seats
+}
+
+@derive(Copy)
+struct TaxiDuty {
+    driver:i32= -1,key:i64= -1,first:i64=0,split:i64=0,end:i64=0
+    left:i32=0,right:i32=0,stratum:i32=0
+}
+
+priv fn taxi_duty(bands:[TaxiBand],k:u64,cab:i32)->TaxiDuty {
+    let a=bands[k]
+    let r=taxi_roster(a.serial)
+    if cab<r.first || cab>=r.first+r.size || (cab+r.bias)%7>=5 {return TaxiDuty{}}
+    let rank=taxi_prefix(cab+r.bias)-taxi_prefix(r.first+r.bias)
+    let driver=r.base+cab-r.first
+    let key=(a.serial/6).to_i64()*TAXI_DRIVERS.to_i64()+driver.to_i64()
+    let b=bands[k+1]
+    TaxiDuty{driver:driver,key:key,first:a.at,split:b.at,end:bands[k+2].at,
+        left:taxi_share(a,a.prior+rank),right:taxi_share(b,rank),
+        stratum:auto_seed(key,90316)%4}
+}
+
+// Every duty has its own position within a slot. Jitter inside the same
+// quarter of successive slots preserves at least 3/4 of the shorter
+// spacing, even across a band boundary. No queue flush at midnight.
+priv fn taxi_pickup(d:TaxiDuty,i:i32)->i64 {
+    let part=d.stratum*1024+auto_seed(d.key,90400+i)%1024
+    if i<d.left {
+        return d.first+(d.split-d.first)*(i*4096+part).to_i64()/(4096*d.left).to_i64()
+    }
+    d.split+(d.end-d.split)*((i-d.left)*4096+part).to_i64()/(4096*d.right).to_i64()
+}
+
+// These service times are illustrative. Reserve curb time and at least
+// a minute waiting before the next pickup. A real route that cannot fit
+// takes precedence over the next proposal. Never accelerate it to fit.
+priv fn taxi_trip(d:TaxiDuty,i:i32,service:i32)->TaxiActivity {
+    let trip=d.key*32+i.to_i64()
+    let pickup=taxi_pickup(d,i)
+    let next=if i+1<d.left+d.right {taxi_pickup(d,i+1)} else {0i64}
+    let board=60000i64+(auto_seed(trip,90501)%61).to_i64()*1000
+    let unload=30000i64+(auto_seed(trip,90502)%61).to_i64()*1000
+    let run=480000i64+(auto_seed(trip,90503)%961).to_i64()*1000
+    let empty_run=180000i64+(auto_seed(trip,90504)%541).to_i64()*1000
+    if next>0 {
+        let room=next-pickup-board-unload-60000
+        if room<run+empty_run {
+            run=run*room/(run+empty_run)
+            empty_run=room-run
+        }
+    }
+    let drop=pickup+board+run
+    TaxiActivity{service:service,driver:d.driver,shift:d.key,trip:trip,
+        pickup:pickup,depart:pickup+board,drop:drop,empty:drop+unload,
+        release:drop+unload+empty_run,next_pickup:next}
+}
+
+priv fn taxi_interval(a:TaxiActivity,phase:TaxiPhase,begin:i64,end:i64)->TaxiActivity {
+    let r=a
+    r.phase=phase
+    r.begin=begin
+    r.end=end
+    r
+}
+
+// A partial parked interval is private to this lookup. Its opposite
+// endpoint comes from the nearest other duty for this very same cab.
+priv fn taxi_on_duty(d:TaxiDuty,ms:i64,service:i32)->TaxiActivity {
+    // Invert the floored slot edges inclusively. A pickup may land on
+    // the very first millisecond of a slot whose width is fractional.
+    let i=0i32
+    if ms>=d.end {i=d.left+d.right-1}
+    else if ms>=d.split {i=d.left+(((ms-d.split+1)*d.right.to_i64()-1)/(d.end-d.split)).to_i32()}
+    else if ms>d.first {i=(((ms-d.first+1)*d.left.to_i64()-1)/(d.split-d.first)).to_i32()}
+    if i>0 && ms<taxi_pickup(d,i) {i-=1}
+    let a=taxi_trip(d,i,service)
+    if ms<a.pickup {
+        let ready=a.pickup-(1+auto_seed(d.key,90505)%10).to_i64()*60000
+        let start=ready-(3+auto_seed(d.key,90506)%7).to_i64()*60000
+        if ms<start {return TaxiActivity{phase:TaxiPhase.Parked,end:start}}
+        if ms<ready {return taxi_interval(a,.Reposition,start,ready)}
+        return taxi_interval(a,.Waiting,ready,a.pickup)
+    }
+    if ms<a.depart {return taxi_interval(a,.Pickup,a.pickup,a.depart)}
+    if ms<a.drop {return taxi_interval(a,.Carrying,a.depart,a.drop)}
+    if ms<a.empty {return taxi_interval(a,.Dropoff,a.drop,a.empty)}
+    if ms<a.release {return taxi_interval(a,.Reposition,a.empty,a.release)}
+    if a.next_pickup==0 {return TaxiActivity{phase:TaxiPhase.Parked,begin:a.release}}
+    taxi_interval(taxi_trip(d,i+1,service),.Waiting,a.release,a.next_pickup)
+}
+
+// Batch API. Pass taxi_clock(ms).bands, rebuilt only on a local date
+// change. The slice avoids copying the book per cab. Intervals are
+// half-open, so callers can cache a fixture up to (but excluding) end.
+fn taxi_activity_in(bands:[TaxiBand],ms:i64,service:i32)->TaxiActivity {
+    if service<0 || service>=TAXI_SERVICES || bands.len()!=48 ||
+        ms<bands[18].at || ms>=bands[24].at {return TaxiActivity{}}
+    let cab=service*1009%TAXI_SERVICES
+    let pair=if cab<1057 {0i32} else if cab<2078 {1} else {2}
+    let here=18i32
+    for i in 19i32..24 {if ms>=bands[i.to_u64()].at {here=i}}
+    let anchor=here-(here-pair)%3
+    let parked=TaxiActivity{service:service,phase:TaxiPhase.Parked}
+    for j in 0i32..7 {
+        let k=anchor-j*3
+        if k<0 {break}
+        let d=taxi_duty(bands,k.to_u64(),cab)
+        if d.driver<0 {continue}
+        let a=taxi_on_duty(d,ms,service)
+        if a.phase!=.Parked {return a}
+        if a.end>ms {parked.end=a.end;continue}
+        parked.begin=a.begin
+        break
+    }
+    if parked.end==0 {
+        for j in 1i32..7 {
+            let d=taxi_duty(bands,(anchor+j*3).to_u64(),cab)
+            if d.driver<0 {continue}
+            let a=taxi_on_duty(d,ms,service)
+            if a.phase!=.Parked {return a}
+            parked.end=a.end
+            break
+        }
+    }
+    if parked.begin==0 || parked.end<=ms {return TaxiActivity{}}
+    parked
+}
+
+fn taxi_activity(ms:i64,service:i32)->TaxiActivity {
+    if service<0 || service>=TAXI_SERVICES {return TaxiActivity{}}
+    let book=taxi_clock(ms)
+    taxi_activity_in(book.bands,ms,service)
+}
+
+// Nevada Taxicab Authority order, May 5, 2026. Evaluate actual metered
+// endpoints only. No extra cabs or fares, no corridor test along a path.
+// Pass .Unknown where no verified endpoint zone is available.
+@derive(Copy,Eq)
+enum TaxiZone {Unknown,Outside,Strip}
+@derive(Copy,Eq)
+enum TaxiNye {Ordinary,Review,SingleTen}
+fn taxi_nye_2026(start:i64,end:i64,origin:TaxiZone,destination:TaxiZone)->TaxiNye {
+    let open=1798768800000i64  // Dec 31 18:00 PST
+    let close=1798797600000i64 // Jan 1 02:00 PST
+    if end<=start {return .Review}
+    if end<open || start>=close || (origin==.Outside && destination==.Outside) {return .Ordinary}
+    if start<open || end>=close {return .Review}
+    if origin==.Strip || destination==.Strip {.SingleTen} else {.Review}
+}

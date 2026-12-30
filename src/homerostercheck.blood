@@ -1,0 +1,100 @@
+namespace projector
+
+// Offline audit. Count both unweighted samples and the calibrated sum.
+// A home without a surveyed group remains attached to its local route.
+fn home_check_stock(mut f:HomeFleet)->bool needs {std.sys.Stdio} {
+    let sites=0i32
+    let households=0i32
+    let stock=0i32
+    let parked=0i32
+    let journeys=0i32
+    let outbound=0i32
+    let returning=0i32
+    let elsewhere=0i32
+    let storage=0i64
+    let people=0i64
+    let ms=1798595987928i64
+    for route in 0u64..home_pairs(f.raw) {
+        let weight=0i64
+        for j in 0i32..home_stock_count(f,route) {
+            let s=home_stock_sample(f,route,j)
+            if s.h.id==0 || s.weight<=0 {return false}
+            let h=s.h
+            let home=home_place_enrolled(f,s)
+            if home.home!=h.home || home.route.to_u64()!=route {return false}
+            if home.token>=HOME_PLACE_AREA {sites+=1}
+            households+=1
+            weight+=s.weight.to_i64()
+            storage+=h.cars.to_i64()*s.weight.to_i64()
+            people+=h.members.to_i64()*s.weight.to_i64()
+            for slot in 0i32..h.cars {
+                let car=household_car(h,slot)
+                let q=home_stock_at(f,car,ms)
+                if q.car!=car || q.stock!=s {return false}
+                stock+=1
+                if home_stock_parked(q) {parked+=1;continue}
+                if q.trip.home!=h.home || q.trip.car!=car || q.trip.request.member!=slot {return false}
+                let trip=q.trip.request
+                let finish=home_parked_place(f,car,trip.back)
+                if finish!=home || home_parked_place(f,car,trip.leave).home!=0 {return false}
+                if q.phase==.Outbound {outbound+=1}
+                else if q.phase==.Returning {returning+=1}
+                else if q.phase==.AtDestination {elsewhere+=1}
+                else {return false}
+                journeys+=1
+            }
+        }
+        if weight!=home_stock_milli(f.raw,route) {return false}
+    }
+    std.sys.Stdio.eprintln("Residential stock | ${households} samples | ${sites} survey links | ${stock} car IDs | ${parked} home | ${journeys} away")
+    std.sys.Stdio.eprintln("Residential weighted estimate | ${people/1000} people | ${storage/1000} cars")
+    std.sys.Stdio.eprintln("Residential status | ${outbound} leaving | ${returning} returning | ${elsewhere} outside local paths")
+    // Cross-check the independent owner lookup against every active
+    // movement. The six-second admission window includes future starts
+    // and completed trips. Only compare exact booked intervals.
+    home_clock(mut f,ms,false)
+    let drawn=0i32
+    let visited=Vec.filled((16*HOUSEHOLD_COUNT).to_u64(),false)
+    for v in f.now.active {
+        if v.begin>ms || ms>=v.begin+home_mark_time(f.raw,v.last) {continue}
+        let row=home_stock_at(f,v.car,ms)
+        if row.car!=v.car || row.stock.route.to_i32()!=v.route {return false}
+        if (v.back && row.phase!=.Returning) || (!v.back && row.phase!=.Outbound) {return false}
+        let i=(v.car-HOUSEHOLD_BASE).to_u64()
+        if i>=visited.len() || visited[i] {return false}
+        visited[i]=true
+        drawn+=1
+    }
+    drawn==outbound+returning && parked>0 && journeys>0 && stock==parked+journeys && journeys==outbound+returning+elsewhere &&
+        (f.places.len()==0 || sites==7219)
+}
+
+// The same unpadded neighborhood window at rush hour and at night.
+// Count visible candidates on the ground separately from final glyphs.
+fn home_check_lens(mut f:HomeFleet)->bool needs {std.sys.Stdio} {
+    let pan=ridge_pan( -5433, -1469)
+    let first=0i64
+    let count=0i64
+    for ms in [1798608797540i64,1798594397540,1798608797540] {
+        home_visible(mut f,home_bounds(pan),ms,false)
+        let n=0i64
+        let ids=0i64
+        for v in f.visible {
+            let x=2.0*v.pose.p.x-pan.x.to_f64()
+            let y=2.0*v.pose.p.y-pan.y.to_f64()
+            if x<0.0 || y<0.0 || x>=2560.0 || y>=1664.0 {continue}
+            let q=home_stock_at(f,v.car.ticket.to_i32(),ms)
+            if q.car.to_i64()!=v.car.ticket || (q.phase!=.Outbound && q.phase!=.Returning) {return false}
+            n+=1
+            ids+=v.car.ticket
+        }
+        if ms==1798608797540 {
+            if count>0 && (n!=count || first!=ids) {return false}
+            first=ids
+            count=n
+        }
+        if n==0 {return false}
+        std.sys.Stdio.eprintln("Residential US 95 camera | ${ms} | ${n} car IDs before masking")
+    }
+    true
+}

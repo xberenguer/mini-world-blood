@@ -1,0 +1,104 @@
+namespace projector
+
+test "LAM8 exact cardinality, absent input and smooth zoom endpoints" {
+    assert LA_SOIL_BYTES==64+16000u64*12000/2
+    assert !la_soil_valid([]) && !la_soil_valid(b"LAM8")
+    assert la_soil_power(1.0,0)==0 && la_soil_power(1.0,LA_SOIL_BYTES-1)==0
+    assert la_soil_power(0.125,LA_SOIL_BYTES)==0
+    assert la_soil_power(0.3425,LA_SOIL_BYTES)==128
+    assert la_soil_power(0.56,LA_SOIL_BYTES)==256
+    let last=0u32
+    for k in 0i32..1001 {
+        let w=la_soil_power(k.to_f64()/1000.0,LA_SOIL_BYTES)
+        assert w>=last && w<=last+1
+        last=w
+    }
+    assert last==256
+}
+
+test "LAM8 eastward pairs, signed palette and clamped channels" {
+    let row=[0xa4u8,0x8f]
+    assert la_soil_pair(row,0,false)==0xa4 && la_soil_pair(row,0,true)==0xfa
+    assert la_soil_pair(row,1,false)==0x8f
+    let c=0x808080u32
+    let gain=[0u32,5,11,18]
+    for code in 0u32..16 {
+        let q=la_soil_add(c,la_soil_delta(code))
+        assert (q>>16)+2*((q>>8)&255)+(q&255)==512+4*gain[(code&3).to_u64()]
+    }
+    assert la_soil_add(c,la_soil_delta(0))==c
+    assert la_soil_add(c,la_soil_delta(12))==0x828378
+    assert la_soil_add(0xfdfe00,la_soil_delta(4))==0xfffe00
+    assert la_soil_add(0x010103,la_soil_delta(8))==0x000700
+}
+
+test "LAM8 interpolation is continuous across packed bytes and 8 m samples" {
+    // The sample at v=12 is centered on row two. Bilinear lookup
+    // also reads its lower neighbor even when that weight is zero.
+    let d=Vec.filled(64+2*8000+2,0u8)
+    d[64]=0x40
+    d[65]=0x83
+    d[8064]=0x81
+    d[8065]=0x40
+    let c=0x808080u32
+    assert la_soil_sample(d,0.0,0.0,c,256)==c
+    assert la_soil_sample(d,12.0,4.0,c,256)==0x888078
+    assert la_soil_sample(d,20.0,4.0,c,256)==0x929292
+    assert la_soil_sample(d,12.0,12.0,c,256)==0x7a867a
+    assert la_soil_sample(d,16.0,4.0,c,256)==0x8d8985
+    assert la_soil_sample(d,12.0,4.0,c,128)==0x84807c
+    assert la_soil_base([],12.0,4.0,c,0)==c
+}
+
+test "LAM8 cannot feather any new detail inside the yard or review hold" {
+    let c=0x808080u32
+    assert la_soil_base([],32000.0,32000.0,c,256)==c
+    assert la_soil_base([],79999.9,55999.9,c,256)==c
+    assert la_soil_base([],80000.0,66048.0,c,256)==c
+    assert la_soil_base([],85119.9,70399.9,c,256)==c
+    assert la_soil_gain(0.0,12000.0,256)==0
+    assert la_soil_gain(64.0,12000.0,256)==128
+    assert la_soil_gain(127936.0,12000.0,256)==128
+    assert la_soil_gain(128.0,128.0,256)==256
+    assert la_soil_gain(80064.0,46000.0,256)==128
+    assert la_soil_gain(79936.0,68000.0,256)==128
+    assert la_soil_gain(85184.0,68000.0,128)==64
+    assert la_soil_gain(82000.0,65984.0,256)==128
+    assert la_soil_gain(82000.0,70464.0,256)==128
+    assert la_soil_gain(82000.0,70528.0,256)==256
+}
+
+test "LA regional canopy weights follow the colour centres in both axes" {
+    let cells=[0u8,0x10,0,0x20,0,0x80,0,0x50]
+    assert la_cover_at(cells,0,4,0,0)==128
+    assert la_cover_at(cells,0,4,256,0)==256
+    assert la_cover_at(cells,0,4,128,128)==96
+    assert la_cover_at(cells,0,4,128,256)==0
+    let c=0x808080u32
+    assert la_season_apply(c,256,36)==c
+    assert la_season_apply(c,0,153)==c
+    assert la_season_apply(c,128,153)==twilight(0x477036,c,58)
+    assert la_season_apply(c,256,0)==twilight(0xad874c,c,72)
+    assert la_season_code(MojaveSample{height:700,green:0.9,snow:1.0})==36
+    assert la_season_ink(c,8,MojaveSample{height:800,months:12,green:0.9,snow:1.0})==c
+}
+
+test "LA climate centres blend across the former 200 m step and respect the selected month" {
+    let d=[0u8;96]
+    d[5]=12
+    d[6]=40
+    d[7]=180
+    d[29]=12
+    d[30]=180
+    d[31]=40
+    let jan=la_season_block(d,0,48,MojavePhase{})
+    let feb=la_season_block(d,0,48,MojavePhase{first:1,second:2})
+    assert jan.a==0 && jan.b==153 && jan.c==36 && jan.d==36 && !jan.flat
+    assert feb.a==153 && feb.b==0
+    jan.site=LA_BASIN_SEASONS
+    assert la_season_at(mut jan,[],100.0,100.0,MojavePhase{})==0
+    assert la_season_at(mut jan,[],199.99,100.0,MojavePhase{})==77
+    assert la_season_at(mut jan,[],200.01,100.0,MojavePhase{})==77
+    assert la_season_at(mut jan,[],200.0,200.0,MojavePhase{})==57
+    assert la_season_at(mut jan,[],0.0,0.0,MojavePhase{})==0
+}

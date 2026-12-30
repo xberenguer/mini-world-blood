@@ -1,0 +1,108 @@
+namespace projector
+
+// CC 215 frontage at Sunset. Rafael Rivera Way (662786782) has two
+// legal through lanes into Brent Thurman Way (847006892) at 13463301911.
+// The left-only lane is excluded. VFO1 split at the name change.
+const RIVERA_KEY:i64=1168013514
+const THURMAN_KEY:i64=2139051700
+const RIVERA_CUT:i64=96287
+const RIVERA_END:i64=168839
+// Knot 93, lateral easing horizon and the last 6.4 m of measured path.
+const RIVERA_RELEASE:i64=94138+1800+319
+
+priv fn rivera_open(r:RimRoute)->bool {
+    r.rank==5 && r.count==2 && r.week==RIM_WEEKS+336*146 && !r.exact &&
+        !r.pending && r.leg==0 && r.percent==100
+}
+
+priv fn rivera_pair(a:RimRoute,b:RimRoute)->bool {
+    rivera_open(a) && rivera_open(b) && a.key==RIVERA_KEY && a.anchor==48782 &&
+        a.points==98 && a.length==RIVERA_CUT && a.stops==2 && a.signals==RIM_MARKS+12*1858 &&
+        b.key==THURMAN_KEY && b.anchor==36278 && b.points==58 && b.stops==1 &&
+        b.signals==RIM_MARKS+12*2062 && a.length+b.length==RIVERA_END
+}
+
+priv fn rivera_slots(data:[u8],at:u64)->bool {
+    rim_lane(data,at,0)==0 && rim_lane(data,at,1)==35
+}
+
+priv fn rivera_pin(data:[u8],at:u64)->bool {
+    rim_word(data,at)== -45806 && rim_word(data,at+4)==216823 &&
+        basin_pair(data,at+14)==0 && rivera_slots(data,at)
+}
+
+// Both controls on the approach stay in force. The first control on
+// the exit is crossing 12899382842, 46.95 m from approach light
+// 13463301913. outer_pack.stopping groups these within 52 m when
+// compiled as one chain. No further control exists on this exit.
+priv fn rivera_signal(data:[u8],at:u64,mark:u32,key:u32,axis:u8)->bool {
+    std.bytes.load_u32_le(data,at)==mark && std.bytes.load_u32_le(data,at+4)==key &&
+        basin_pair(data,at+8)==201 && data[at+10]==1 && data[at+11]==axis
+}
+
+// The loader already validated the complete payload. A negative bias
+// leaves the old roster alone. A zero bias identifies the approach.
+@inline
+fn rivera_bias(data:[u8],road:RimRoute)->i64 {
+    if road.key!=RIVERA_KEY && road.key!=THURMAN_KEY {return -1}
+    rivera_checked_bias(data,road)
+}
+
+priv fn rivera_checked_bias(data:[u8],road:RimRoute)->i64 {
+    if data.len()!=RIM_SIZE || std.bytes.load_u32_le(data,32)!=56831826 ||
+            !rivera_open(road) || data[RIM_ROUTES+32*31675+28]!=8 ||
+            data[RIM_ROUTES+32*33601+28]!=8 {return -1}
+    let a=rim_route(data,31675)
+    let b=rim_route(data,33601)
+    if a.first!=RIM_KNOTS+16*359864 || b.first!=RIM_KNOTS+16*384106 {return -1}
+    if !rivera_pair(a,b) || !rivera_pin(data,a.first+16*97) || !rivera_pin(data,b.first) ||
+            !rivera_signal(data,a.signals,48881,1936662547,1) ||
+            !rivera_signal(data,a.signals+12,95240,54176466,0) ||
+            !rivera_signal(data,b.signals,1288,912487980,0) {return -1}
+    if std.bytes.load_u32_le(data,a.first+16*93+8)!=94138 ||
+            rim_lane(data,a.first+16*92,1)!=18 || !rivera_slots(data,a.first+16*93) {return -1}
+    if road.first==a.first && rivera_pair(road,b) {return 0}
+    if road.first==b.first && rivera_pair(a,road) {return RIVERA_CUT}
+    -1
+}
+
+// Resolve both windows in the same station clock, including leaders
+// already past the cut. The normal 34 m/s virtual tail would leave
+// only 3.8 m at 45 mph. Ease into 350 ms over the last bend so the
+// offset lanes keep 6.4 m too. The exit has two distinct slots throughout.
+@inline
+fn rivera_follow(data:[u8],r:RimRoute,mut front:[RimMove],lane:i32,raw:RimMove,bias:i64)->RimMove {
+    if bias<0 {return rim_follow(data,r,mut front,lane,raw)}
+    let lead=front[lane.to_u64()]
+    let step=raw
+    let pitch=std.num.clamp((lead.clock-RIVERA_CUT+4000)/4,0i64,350i64)
+    if step.clock>lead.clock-pitch {
+        step.clock=lead.clock-pitch
+        step.brake=std.num.max(step.brake,lead.brake)
+    }
+    // At the end of the last lateral sweep the adjacent bound was
+    // lead - 319 ms. Let it relax by 125 ms/s. Otherwise the virtual
+    // 34 m/s tail compounds with the ordinary 1.5x merge release.
+    let other=front[(1-lane).to_u64()]
+    if other.clock>=RIVERA_RELEASE {
+        let limit=other.clock-319+(other.clock-RIVERA_RELEASE)/8
+        if step.clock>limit {
+            step.clock=limit
+            step.brake=std.num.max(step.brake,other.brake)
+        }
+    }
+    let local=rim_follow(data,r,mut front,lane,step)
+    // Keep the stored frontier global. Only the paint clock is local.
+    local.clock-=bias
+    local
+}
+
+// Keep the taper at both remote endpoints. The two original half-open
+// geometry windows meet exactly once with full energy at the cut.
+@inline
+fn rivera_edge(data:[u8],road:RimRoute,trip:RimPass,time:i64)->i64 {
+    if (road.key==RIVERA_KEY && road.length-time<1520) || (road.key==THURMAN_KEY && time<1520) {
+        if rivera_bias(data,road)>=0 {return 1520}
+    }
+    rim_fleet_edge(trip,time,road.length)
+}

@@ -6,7 +6,7 @@ Charleston Peak, changes in vegetation and rock colour follow both sides
 of the shaded ridges. These places share one continuous 50 m grid across
 the full 384 × 320 km [regional survey](MOJAVEPACK.md).
 
-[Regional viewer](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-material-20261230/Regional.html) · [Optional 50 m layer](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-material-20261230/mojave-material.zip) · [Small file picker](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-material-20261230/Choose.html) · [Checksums](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-material-20261230/SHA256SUMS)
+[Regional viewer](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-slopes-20261230/Regional.html) · [Optional 50 m layer](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-material-20261230/mojave-material.zip) · [Small file picker](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-slopes-20261230/Choose.html) · [Checksums](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-material-20261230/SHA256SUMS)
 
 ## What the extra measurements reveal
 
@@ -126,6 +126,29 @@ could be closer. Greenness ranges refer to the 200 m cell at the centre.
 | Northern slope | 666175, 3943225 | 12,052 m | 0.300–0.355 |
 | Canyon | 635075, 3998075 | 4,540 m | 0.170–0.255 |
 | Southern woodland | 498375, 3783425 | 3,694 m | 0.530–0.595 |
+
+### Look beyond the nearest road
+
+These four crops come from the same instant. Each view shows 128 × 74
+characters at their original size. The 8 m setting controls the spacing
+between samples in the view. The vegetation measurements are 50 m apart.
+
+**Eastern ridge** · The nearest mapped segment in this survey is over 14 km away.
+
+![Groups of shrubs on both sides of a sunlit, rocky ridge](../gallery/mojave-ridge-wide1.webp)
+
+**Canyon** · Follow the dark band where the ravine turns.
+
+![The shadowed channel between two slopes with patches of green](../gallery/mojave-canyon-wide1.webp)
+
+<details>
+<summary>Compare the northern slope and southern woodland</summary>
+
+![A patchy northern slope, 12 km from the closest mapped road](../gallery/mojave-north-wide1.webp)
+
+![A wooded slope in the southern part of the survey](../gallery/mojave-woods-wide1.webp)
+
+</details>
 
 The [100 m view](MOJAVEMIDDLE.md) averages four gains. The [25 m
 layer](MOJAVECOVER.md) retains its finer variation. Snow and darkness
@@ -279,7 +302,12 @@ bash tools/gallery.sh check
 
 ## Prepare the separate offline release
 
-The release tag is `mojave-material-20261230`. Keep the regional base,
+The current viewer tag is `mojave-slopes-20261230`. Its SHA-256 is
+`6fdd5777ba28df5435fda87f5a7fcf1dd33894e0fbd8fbe2332dc2b88e178022`
+for Regional.html and
+`2581bd738bc44eb610efa33274d9bc11e40398933264c4661a0698f4456ce290`
+for Choose.html. The MJM1 measurements are unchanged and remain at
+`mojave-material-20261230` with the same digest. Keep the regional base,
 MJM1 and historical weather independently downloadable. This leaves the
 hosted city and Earth pages unchanged. Use a fresh output directory
 outside Git. Set `maps` to a directory containing the three base survey

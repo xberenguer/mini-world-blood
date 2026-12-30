@@ -1,0 +1,73 @@
+namespace projector
+
+// Two alternating duties are a model. No train roster or live station
+// log is published. The ride time includes both sheltered transfers.
+const APPLE_OPEN_MS:i32=39600000
+const APPLE_RIDE_MS:i32=160000
+const APPLE_LAST_MS:i32=46800000-APPLE_RIDE_MS
+const APPLE_EXPOSED_MS:i32=25302
+
+@derive(Copy,Eq)
+struct AppleSlot {trip:i32= -1,departure:i32= -1}
+
+// Vary the wait at load and unload. The timestamp belongs to a particular
+// departure. Rewinding, recentering and joining midway never re-roll it.
+// Even consecutive extremes leave at least 96 s between launches
+// and 32 s at the station after the same train finishes its circuit.
+priv fn apple_slot(seed:i64,trip:i32,base:i32,interval:i32)->AppleSlot {
+    if trip==0 {return AppleSlot{trip:0,departure:0}}
+    let toss=auto_seed(seed+trip.to_i64(),3803)
+    let load=auto_seed(seed+trip.to_i64(),3811)
+    let limit=std.num.min(interval-96000,if load<120000 {21999i32} else {9499})
+    AppleSlot{trip:trip,departure:base+toss%(limit+1)}
+}
+
+// Advance by whole civil hours, never replay hundreds of earlier rides.
+// Keep residual time from the preceding hour. The first trip is at 11
+// and the last one must finish the entire indoor return by midnight.
+priv fn apple_dispatch(t:VegasTime,elapsed:i32)->AppleSlot {
+    if elapsed<0 {return AppleSlot{}}
+    let seed=(t.year*512+t.month*32+t.day).to_i64()*512
+    let target=std.num.min(elapsed,APPLE_LAST_MS)
+    let spacing=apple_spacing(t)
+    let delays=[14500i32,8800,4400,2600,1600,3300,4900,3500,1200,0,2000,6000,13000]
+    let next=0i32
+    let index=0i32
+    let prior=AppleSlot{}
+    for hour in 0i32..13 {
+        if target<next {break}
+        // Occasional overlap in the evening. This is a modeled load
+        // pattern, not a published timetable or a live dispatch feed.
+        let peak=if spacing<140000 && hour>=8 && hour<=10 {16900i32} else {0}
+        let interval=spacing+delays[hour.to_u64()]-peak+auto_seed(seed+hour.to_i64(),3821)%4200
+        let last=std.num.min(target,(hour+1)*3600000-1)
+        let count=(last-next)/interval
+        let due=next+count*interval
+        let chosen=apple_slot(seed,index+count,due,interval)
+        if chosen.departure>target {
+            if count==0 {return prior}
+            return apple_slot(seed,index+count-1,due-interval,interval)
+        }
+        prior=chosen
+        index+=count+1
+        next=due+interval
+    }
+    prior
+}
+
+// Ease out of the station and into the same stop. These changes are
+// confined to the sheltered track, with matched derivatives where the
+// measured outdoor leg begins and ends. A parked train stays at zero.
+priv fn apple_train_distance(a:[i32],age:i32)->f64 {
+    if age<=0 || age>=APPLE_RIDE_MS {return 0.0}
+    let remain=APPLE_RIDE_MS-age
+    let time=age.to_f64()
+    if age<16000 {
+        let k=1.0-time/16000.0
+        time-=time*k*k
+    } else if remain<20000 {
+        let k=1.0-remain.to_f64()/20000.0
+        time+=remain.to_f64()*k*k
+    }
+    return apple_travel(a,time)
+}

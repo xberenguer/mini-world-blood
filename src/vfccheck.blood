@@ -1,0 +1,88 @@
+namespace projector
+
+test "215 half-pan corners split deck and exterior ownership once" {
+    let map=no_extension()
+    let right=2*VALLEY_RIGHT
+    let top=2*NORTH_TOP
+    let left=2*SUMMERLIN_LEFT
+    assert vfc_light(map,right-2,top,true,[],[])==256
+    assert vfc_light(map,right-1,top,true,[],[])==128
+    assert vfc_light(map,right,top,true,[],[])==0
+    assert vfc_light(map,left-1,top-1,true,[],[])==64
+    assert vfc_light(map,right-1,2*VALLEY_BASE-1,true,[],[])==64
+    assert vfc_light(map,0,0,false,[],[])==0
+    let higher=[RimDeck{x:0.0,y:0.0,dx:1.0,dy:0.0,inv:0.148,half:4.0}]
+    assert vfc_light(map,0,0,true,higher,[])==0
+    assert vfc_light(map,0,0,true,[],[])==256
+    assert !vfc_valid([],[])
+}
+
+test "215 time windows preserve signed age and group picks across replay" {
+    let r=RimRoute{key:394452771,anchor:48642,count:3,rank:7}
+    let h=rim_hour(1798605378400/3600000)
+    let n=512i64
+    let g=wide_group(640,n,r.rank,true)
+    let (j,weight)=wide_ticket(g,r.key+37,0,n)
+    let a=rim_pass(h,r,1,n,j)
+    let phase=a.stamp-r.anchor-100000
+    let first=rim_motion([],r,a,n,phase,[], -1)
+    let _=rim_motion([],r,a,n,phase+3600000,[], -1)
+    let b=rim_pass(h,r,1,n,j)
+    let again=rim_motion([],r,b,n,phase,[], -1)
+    assert weight>0 && first.clock<0 && first.clock+168933>0
+    assert a.ticket==b.ticket && a.paint==b.paint && first.clock==again.clock
+}
+
+// Against the real packet check all ten contacts, actual hour bookings,
+// signed travel, reverse seek, cover and both held construction chords.
+fn vfc_check_present(vfo:[u8])->bool needs {std.sys.Fs,std.sys.Stdio} {
+    try {
+        if !std.sys.Fs.exists("freeway-interior.bin")? {
+            if std.sys.Fs.exists("freeway-routes.bin")? {return false}
+            return true
+        }
+    } catch {std.sys.IoError{..}=>return false}
+    let data=vfc_load(vfo)
+    if data.len()!=VFC_BYTES || !vfr_check_present(vfo,data) {return false}
+    let ages=[68607i64, -168933, -237161,139311,113716, -585483,465227,648583, -311213,131435, -810482,119212]
+    let h=rim_hour(1798605378400/3600000)
+    let contacts=0i32
+    for i in 0u64..VFC_COUNT {
+        let c=vfc_piece(vfo,data,i)
+        if c.bias!=ages[i] {return false}
+        for side in [1u64,2] {
+            if c.ports&side==0 {continue}
+            let age=if side==1 {c.bias} else {c.bias+c.end}
+            for lane in 0i32..c.src.count {
+                let n=rim_count(vfo,c.src,h,lane)
+                if n<4 {return false}
+                let trip=rim_booking(vfo,h,c.src,lane,n,n/2)
+                let phase=trip.stamp-c.src.anchor+age
+                for dt in [0i64,800, -800,0] {
+                    let step=rim_travel(vfo,c.src,trip,n,phase+dt,[])
+                    let (p,code,fade)=vfc_pose(vfo,data,c,step.clock,lane)
+                    let q=rim_point(vfo,c.src,step.clock,lane)
+                    if p.under || !p.freeway || fade!=256 || code&1!=0 || p.x!=q.x ||
+                            p.y!=q.y || p.dx*q.dx+p.dy*q.dy<0.99999 {return false}
+                }
+            }
+            contacts+=1
+        }
+    }
+    let wb=vfc_piece(vfo,data,0)
+    let eb=vfc_piece(vfo,data,1)
+    let (p,upper,a)=vfc_pose(vfo,data,wb,wb.bias+1500,0)
+    let (q,code,b)=vfc_pose(vfo,data,eb,eb.bias+eb.end-200,0)
+    if upper&2==0 || code&1!=0 || a!=256 || b!=256 || p.dx*q.dx+p.dy*q.dy> -0.99 {return false}
+    let nb=vfc_piece(vfo,data,4)
+    let sb=vfc_piece(vfo,data,5)
+    let narrow=vfc_piece(vfo,data,3)
+    let (u,uc,uf)=vfc_pose(vfo,data,nb,nb.bias+224900,0)
+    let (v,vc,vf)=vfc_pose(vfo,data,nb,nb.bias+471438,0)
+    let (w,wc,wf)=vfc_pose(vfo,data,sb,sb.bias+139000,0)
+    let (z,zc,zf)=vfc_pose(vfo,data,narrow,narrow.bias+220000,2)
+    if !u.under || uc&1==0 || uf!=0 || !v.under || vc!=0 || vf!=0 ||
+            !w.under || wc!=0 || wf!=0 || !z.under || zc&1!=0 || zf!=0 || contacts!=14 {return false}
+    std.sys.Stdio.eprintln("I-215 and US 95 | 12 interior pieces | 14 VFO contacts | two construction holds")
+    true
+}

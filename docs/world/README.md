@@ -34,7 +34,7 @@ replaces `earth.ppm` after verifying every glyph. In the examples the camera
 stays over Los Angeles from daylight into the night. Try either pole or the
 date line. A ray that misses the planet leaves the camera where it was.
 
-[Explore the Mojave offline](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-mid-20261230/Regional.html). Open the downloaded file, select Charleston Peak or Telescope Peak and change the hour. The [50 m surface](MOJAVERELIEF.md) covers 122,880 km², including terrain far from the freeway. Compare [seven connected paths](MOJAVENETWORK.md) or select your own stops. The separate drive simulates one car.
+[Explore the Mojave offline](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-slopes-20261230/Regional.html). Open the downloaded file, select Charleston Peak or Telescope Peak and change the hour. The [50 m surface](MOJAVERELIEF.md) covers 122,880 km², including terrain far from the freeway. Compare [seven connected paths](MOJAVENETWORK.md) or select your own stops. The separate drive simulates one car.
 
 New builds with **Layers & info** can also show [50 m ground colour and historical weather](MOJAVEMATERIAL.md#compare-the-same-place-offline). Compare the salt bed at Bristol Dry Lake or two February afternoons in Los Angeles. The viewer includes the base map, 50 m relief and seven routes. The [25 m regional viewer](MOJAVE25.md) covers the entire survey at close range. New source builds also carry [slope and ground colour through wider views](MOJAVEMIDDLE.md). The [desktop globe](ATLASTERRAIN.md) can use the same files between cities.
 

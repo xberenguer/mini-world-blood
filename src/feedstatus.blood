@@ -1,0 +1,211 @@
+namespace projector
+
+// VFS1 contains source classes, selected-clock ages and one signed amount.
+// It never accepts arbitrary provider text or aircraft records.
+@derive(Copy,Eq)
+struct VfsItem {code:i32=0,age:i64= -1}
+
+@derive(Copy,Eq)
+struct VfsStatus {
+    fi:bool=false,check:bool=false
+    replay:bool=false,air:VfsItem=VfsItem{},weather:VfsItem=VfsItem{}
+    sky:VfsItem=VfsItem{},cover:i32= -1
+}
+
+priv fn vfs_age(age:i64)->i64 {
+    if age<0 || age>2147483647 { -1i64} else {age}
+}
+
+priv fn vfs_text(s:VfsStatus,tick:i64)->str {
+    let mode=if s.replay {1i32} else {0}
+    let body="${tick} ${mode} ${s.air.code} ${s.air.age} ${s.weather.code} ${s.weather.age} ${s.sky.code} ${s.sky.age} ${s.cover}"
+    // VFS2 adds an explicit provider (1 = adsb.fi) and a manual check gate.
+    // Legacy VFS1 stays generic. Never infer a provider from a packet age.
+    if s.fi && !s.replay && ((s.air.code>=1 && s.air.code<=4) || s.air.code==6) {
+        let button=if s.check && s.air.code==4 {1i32} else {0}
+        return "VFS2 ${body} 1 ${button}"
+    }
+    "VFS1 ${body}"
+}
+
+priv fn vfs_air(a:AirDisplay)->VfsItem {
+    let code=match a.source {
+        .Waiting=>1i32,.Stale=>2,.Reports=>3,.Modeled=>4,.Offline=>5,.Replay=>5
+    }
+    VfsItem{code:code,age:if code>=2 && code<=4 {vfs_age(a.age_ms)} else { -1i64}}
+}
+
+// Regional interpolation names the nearest contributing report. Only a
+// signed observation at that same instant can supply METAR sky eighths.
+priv fn vfs_weather(mut s:VfsStatus,ms:i64,at:i64,direct:bool,row:RegionReport,
+        radar:bool,scan:RegionScan) {
+    let station=vegas_fresh(at,ms)
+    if station {
+        s.weather=VfsItem{code:if direct {3i32} else {4},age:ms-at}
+        if row.at==at && row.cloud>=0 && row.cloud<=8 {
+            s.sky=VfsItem{code:3,age:ms-at}
+            s.cover=row.cloud
+        }
+    } else if at>0 && ms>=at {s.weather=VfsItem{code:2,age:vfs_age(ms-at)}}
+    if radar && scan.mask&1!=0 && scan.rain_at>0 && scan.rain_at<=scan.at &&
+            ms-scan.rain_at<=600000 && scan.at<=ms {
+        s.weather=VfsItem{code:if station {6i32} else {5},age:ms-scan.rain_at}
+    }
+}
+
+// Mirror earth_cloud_grid's support, including its non-wrapping swath
+// ends. A missing vertex of zero weight does not imply a mixed sample.
+priv fn vfs_support(p:EarthHit,w:[u8],mask:u64)->i32 {
+    let u=(p.lon+180.0)*4.0
+    let v=(90.0-p.lat)*4.0
+    let x=std.f64.floor(u).to_i32()
+    let y=std.f64.floor(v).to_i32()
+    let east=u>x.to_f64()
+    x=(x%1440+1440)%1440
+    if mask==0 || y<144 || y>=303 || (x>=364 && x<1419) {return 5}
+    let swath=false
+    let model=false
+    for j in 0i32..2 {
+        if j==1 && v==y.to_f64() {continue}
+        for i in 0i32..2 {
+            if i==1 && !east {continue}
+            if earth_mask_node(w,mask,(x+i)%1440,y+j)>=0.0 {swath=true} else {model=true}
+        }
+    }
+    if !swath {5} else if model {6} else {7}
+}
+
+priv fn vfs_earth(mut s:VfsStatus,ms:i64,p:EarthHit,c:CloudChoice,m:[u8],w:[u8]) {
+    if !s.replay || c.model<64 || c.request<=0 || c.request>ms {return}
+    let k=c.model-64
+    if k%EARTH_MODEL_BYTES!=0 || k>m.len() || m.len()-k<EARTH_MODEL_BYTES {return}
+    let b=m[k..k+EARTH_MODEL_BYTES]
+    if !earth_hour_active(b,ms) || earth_cloud_word(b,8)*1000!=c.request {return}
+    let mask=0u64
+    let start=earth_cloud_word(b,9)*1000
+    if start<=0 || start>ms || ms-start>=3600000 {return}
+    let age=ms-start
+    let code=5i32
+    if c.mask>=64 {
+        let j=c.mask-64
+        if j%EARTH_MASK_BYTES==0 && j<=w.len() && w.len()-j>=EARTH_MASK_BYTES {
+            let h=w[j..j+EARTH_MASK_BYTES]
+            let at=earth_cloud_word(h,9)*1000
+            if earth_cloud_word(h,8)*1000==c.request && at>0 && at<=ms && ms-at<=1200000 {
+                mask=c.mask
+                code=vfs_support(p,w,mask)
+                if code!=5 {age=ms-at}
+            }
+        }
+    }
+    let f=EarthCloudFrame{model:c.model,mask:mask}
+    let cloud=earth_cloud_grid(f,p,m,w)
+    if cloud.cover>=0.0 && cloud.cover<=1.000001 {
+        s.sky=VfsItem{code:code,age:age}
+        s.cover=std.f64.round(cloud.cover*100.0).to_i32()
+    }
+}
+
+priv fn vfs_local(mut s:VfsStatus,ms:i64,pt:MapPin,c:CloudChoice,b:[u8])->bool {
+    let g=LinuxWeatherGrid{live:!s.replay,scan:c.scan,cloud_posted:c.posted,check:c.check}
+    let z=linux_cloud_sample(g,b,ms,pt)
+    if z.cover<0 || z.cover>100 {return false}
+    s.sky=VfsItem{code:4,age:ms-c.scan.cloud_at}
+    s.cover=z.cover
+    true
+}
+
+// One sample of the bound buffers at the actual camera, independent of
+// optical opacity. No disk access, archive scan or per-pixel work here.
+priv fn vfs_cloud(mut s:VfsStatus,q:EarthView,c:CloudChoice,r:CloudReplay,b:[u8]) {
+    if !(q.alt>0.0 && q.lat>= -90.0 && q.lat<=90.0 && q.lon>= -180.0 && q.lon<=180.0) {return}
+    let p=EarthHit{lat:q.lat,lon:q.lon}
+    if c.scan.mask&4!=0 && q.alt<2000000.0 && q.lat>32.0 && q.lat<38.0 &&
+            q.lon> -121.0 && q.lon< -113.0 && (!c.paired || s.replay) {
+        let pt=if q.alt<PLANET_LEVEL+150000.0 {
+            planet_grab(q,planet_utm(q),p,640.0,416.0)
+        } else {
+            let (e,n,_)=earth_weather_utm(q.lat,q.lon)
+            MapPin{x:e,y:n}
+        }
+        let local=if c.paired {r.local[..]} else {b}
+        if vfs_local(mut s,q.ms,pt,c,local) {return}
+    }
+    if c.model==0 || !s.replay {return}
+    if c.bundle {vfs_earth(mut s,q.ms,p,c,r.small,r.swath)}
+    else {vfs_earth(mut s,q.ms,p,c,r.model,r.west)}
+}
+
+priv fn vfs_air_origin(mut s:VfsStatus,live:Observations,real:i64) {
+    if s.replay || !live.flights.tracking || s.air.code<1 || s.air.code>4 {return}
+    s.fi=true
+    // Only a stalled release with the ordinary fallback already active.
+    // An empty healthy packet or a viewport miss never enables this.
+    s.check=s.air.code==4 && live.fi.owner && !live.fi.blocked &&
+        live.air.group==0 && live.air.due>real+15000
+}
+
+priv fn vfs_vegas(ms:i64,real:i64,dial:CityDial,online:bool,waiting:bool,live:Observations,
+        chosen:VegasSky,book:RegionBook,scan:RegionScan,layer:CloudLayer,r:CloudReplay,b:[u8])->VfsStatus {
+    let s=VfsStatus{replay:!current_clock(dial)}
+    // Availability of the native airport source, independent of a crop
+    // or an empty successful packet. Preview planes are always modeled.
+    let aircraft=air_display(live,real,dial)
+    s.air=vfs_air(aircraft)
+    if ms<=0 || ms>real || ms!=selected_time(real,dial) {return s}
+    if online {
+        vfs_air_origin(mut s,live,real)
+        // VFS2 only. A failed refresh can overlap the remaining playback
+        // window. The last packet keeps its original age and expiry.
+        if s.fi && aircraft.source==.Reports && aircraft.outage_ms>=0 {s.air.code=6}
+        if waiting && !s.replay {s.weather=VfsItem{code:1}}
+        let src=chosen.source
+        let direct=src.at==0 && !s.replay && chosen.sky.at>0
+        let at=if direct {chosen.sky.at} else if src.site<REGION_SITES {src.at} else {0i64}
+        let row=RegionReport{}
+        if at>0 {
+            let site=if direct {region_index("LAS")} else {src.site}
+            if !direct {row=region_latest(book,site,ms)}
+            if row.at!=at {row=region_latest(live.recent,site,ms)}
+        }
+        vfs_weather(mut s,ms,at,direct,row,src.radar,scan)
+    }
+    if layer.ink.len()!=0 && (online || s.replay) {
+        let q=EarthView{lat:layer.lat,lon:layer.lon,alt:layer.alt,ms:ms}
+        vfs_cloud(mut s,q,layer.mode,r,b)
+    }
+    s
+}
+
+priv fn vfs_lax(v:LaView,wide:bool,phase:i64)->VfsItem {
+    if wide && lax_visible(v) && phase>=1577836800000 && phase<=4102444800000 {
+        return VfsItem{code:5}
+    }
+    VfsItem{}
+}
+
+priv fn vfs_atlas(a:AtlasSession,map:LaSurvey,q:EarthView,near:bool,phase:i64,real:i64,
+        dial:CityDial,online:bool,c:CloudChoice,r:CloudReplay,b:[u8])->VfsStatus {
+    let s=VfsStatus{replay:!current_clock(dial)}
+    let wide=map.basin.len()==LA_BASIN_BYTES
+    let local=false
+    if map.relief.len()>0 && a.scene.stamp>=0 && q.alt>0.0 &&
+            planet_survey_view(q,near,wide && a.drive_ready) {
+        let v=planet_la(q)
+        if wide {v.zoom*=1.0-0.055*roof_curve((q.alt-PLANET_LEVEL)/150000.0)}
+        // A previous LA backdrop may still exist on a corridor view.
+        local=v.east==a.scene.pose.east && v.north==a.scene.pose.north && v.zoom==a.scene.pose.zoom
+        if local {s.air=vfs_lax(v,wide,phase)}
+    }
+    let ms=q.ms
+    if ms<=0 || ms>real || ms!=selected_time(real,dial) {return s}
+    if online && a.scene.observed && a.report_second==ms/1000 &&
+            (local || (a.road_sheet && q.alt<=PLANET_LEVEL)) {
+        let air=if local {a.scene.air} else {a.road_air}
+        let row=if air.site<REGION_SITES {a.scene.reports.rows[air.site]} else {RegionReport{}}
+        let at=if air.site<REGION_SITES && row.at==air.sky.at {row.at} else {0i64}
+        vfs_weather(mut s,ms,at,false,row,air.observed.rate>=0,a.scene.scan)
+    }
+    if online || s.replay {vfs_cloud(mut s,q,c,r,b)}
+    s
+}

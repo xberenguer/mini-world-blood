@@ -1,0 +1,165 @@
+namespace projector
+
+// Continuations on the inside of the original survey, on the identical
+// VFO1 ticket. No new geometry, demand, phase or lane assignments.
+@derive(Copy)
+struct RimLink {
+    span:WideSpan,box:MapBox
+}
+
+@derive(Copy)
+struct RimLinkCar {
+    p:RoadPoint,car:SouthCar,fade:i32,raised:bool,first:u64,last:u64
+}
+
+struct RimLinkBatch {
+    north:NorthBook=NorthBook{}
+    sloan:SloanBook=SloanBook{}
+    collect:bool=false,phase:i64= -1,x:i32=0,y:i32=0
+    shade:RoadShade=RoadShade{}
+    cars:Vec<RimLinkCar>=Vec.with_capacity<RimLinkCar>(0)
+    decks:Vec<RimDeck>=Vec.with_capacity<RimDeck>(0)
+}
+
+struct RimLinks {
+    outer:RimLinkBatch=RimLinkBatch{}
+    ranges:Vec<RimLink>=Vec.with_capacity<RimLink>(0)
+    current:RimLinkBatch=RimLinkBatch{},prior:RimLinkBatch=RimLinkBatch{}
+}
+
+// Packed first/last knot numbers are half open in chord space. No
+// interval crosses a suppressed or independently occupied chord.
+fn rim_link_rows(mut rows:Vec<RimLink>,data:[u8],ids:[i32]) {
+    for j in 0u64..ids.len()/3 {
+        let id=ids[j*3].to_u64()
+        let first=ids[j*3+1].to_u64()
+        let last=ids[j*3+2].to_u64()
+        let k=RIM_ROUTES+32*id
+        if k+32>RIM_KNOTS || first>=last || last>=basin_pair(data,k+20) ||
+                data[k+27]<1 || data[k+27]>5 {return}
+        let p=RIM_KNOTS+16*std.bytes.load_u32_le(data,k).to_u64()
+        if p+16*(last+1)>RIM_MARKS {return}
+        let x0=VALLEY_TILE_RIGHT
+        let y0=VALLEY_TILE_BOTTOM
+        let x1=VALLEY_TILE_LEFT
+        let y1=VALLEY_TILE_TOP
+        for i in first..=last {
+            let q=p+16*i
+            if i<last && (data[q+14]&1)!=0 {return}
+            let x=rim_word(data,q)/64
+            let y=rim_word(data,q+4)/64
+            x0=std.num.min(x0,x)
+            x1=std.num.max(x1,x)
+            y0=std.num.min(y0,y)
+            y1=std.num.max(y1,y)
+        }
+        let a=std.bytes.load_u32_le(data,p+16*first+8)
+        let b=std.bytes.load_u32_le(data,p+16*last+8)
+        if a>=b {return}
+        // 16 samples cover lane offsets, the receiver and rounding.
+        rows.push(RimLink{span:WideSpan{id:id.to_u32(),a:a,b:b-1},
+            box:MapBox{left:x0-16,right:x1+17,top:y0-16,bottom:y1+17}})
+    }
+}
+
+// The loader has already validated the whole packet and finite decks.
+// Do not touch the registration table for an unrelated city viewport.
+fn rim_links_ready(mut links:RimLinks,data:[u8],box:MapBox)->bool {
+    if data.len()!=RIM_SIZE || std.bytes.load_u32_le(data,32)!=56831826 ||
+            box.right<=SUMMERLIN_LEFT || box.left>=VALLEY_RIGHT ||
+            box.bottom<=NORTH_TOP || box.top>=VALLEY_BASE {return false}
+    if box.left>=SUMMERLIN_LEFT+448 && box.right<=VALLEY_RIGHT-448 &&
+            box.top>=NORTH_TOP+448 && box.bottom<=VALLEY_BASE-448 {return false}
+    if links.ranges.len()==0 {rim_link_table(mut links.ranges,data)}
+    links.ranges.len()==RIM_LINK_COUNT
+}
+
+fn rim_link_hit(a:MapBox,b:MapBox)->bool {
+    a.left<b.right && a.right>b.left && a.top<b.bottom && a.bottom>b.top
+}
+
+fn rim_link_push(mut sink:RimLinkBatch,data:[u8],flags:u64,p:RoadPoint,car:SouthCar,fade:i32)->i32 {
+    if p.under || fade<=0 || (flags&1)!=0 {return 0}
+    let a=sink.decks.len()
+    if flags>=4 {
+        let near=[RimDeck{};64]
+        let n=rim_deck_near(mut near,data,flags/4,p,sink.shade)
+        for j in 0u64..n {sink.decks.push(near[j])}
+    }
+    let b=sink.decks.len()
+    sink.cars.push(RimLinkCar{p:p,car:car,fade:fade,raised:(flags&2)!=0,first:a,last:b})
+    1
+}
+
+fn rim_link_start(mut sink:RimLinkBatch,pan:Pan,phase:i64,shade:RoadShade) {
+    sink.collect=true
+    sink.cars.truncate(0)
+    sink.decks.truncate(0)
+    sink.x=pan.x
+    sink.y=pan.y
+    sink.phase=phase
+    sink.shade=shade
+}
+
+// The regular stream includes all leaders and signal queues. Only the
+// final exposure is restricted to the selected time and camera windows.
+fn rim_link_run(mut sink:RimLinkBatch,links:[RimLink],data:[u8],pan:Pan,
+        phase:i64,selected:i64,day:i32,shade:RoadShade) {
+    rim_link_start(mut sink,pan,phase,shade)
+    if phase<7200000 {return}
+    let box=home_bounds(pan)
+    let v=rim_frame(box,phase,day,shade)
+    let split=phase!=selected && (puebla_window(selected) || puebla_window(phase))
+    let calendar=if split {rim_frame(box,selected,day,shade)} else {v}
+    let off=[0u32]
+    for row in links {
+        if !rim_link_hit(row.box,box) {continue}
+        let r=rim_route(data,row.span.id.to_u64())
+        let clock=if split && puebla_arm(r.key)>=0 {calendar} else {v}
+        let _=rim_stream(mut off[..0],data,clock,box,r,row.span.a.to_i64(),row.span.b.to_i64(),[],mut sink)
+    }
+}
+
+// A mixed frame paints disjoint world samples before the half-pan filter.
+// A wholly city frame paints once in district_view, including dirty bits.
+fn rim_link_draw(mut view:[u32],mut marks:[u64],map:South,pan:Pan,
+        day:i32,phase:i64,batch:RimLinkBatch) {
+    if pan.road_backdrop || batch.phase!=phase || batch.x!=pan.x || batch.y!=pan.y || batch.cars.len()==0 {return}
+    let size=if city_housing_ready(map) {city_span_length(map.houses.len())} else {0u64}
+    let ink=UrbanPass{}
+    for item in batch.cars {
+        ink.receiver=home_receiver(item.p,false)
+        ink.receiver.regional=true
+        if !item.raised && !home_east(mut ink.receiver,map.east,size) && size!=0 {
+            home_spans(mut ink.receiver,map.houses[..size],40,128)
+        }
+        let _=city_traffic_mark(mut view,mut marks,map,pan,item.p,item.car,day,batch.shade,item.fade,
+            batch.decks[item.first..item.last],mut ink)
+    }
+}
+
+fn rim_link_city(mut city:WindowCity,t:VegasTime,level:i32) {
+    city.cache.links.current.phase= -1
+    city.cache.links.prior.phase= -1
+    let pan=city.pan
+    if !pan.mountains || pan.road_backdrop || (city.cache.capturing && city.lens.overview.n!=0) {return}
+    if !rim_links_ready(mut city.cache.links,city.ridges.traffic,home_bounds(pan)) {return}
+    let shade=durango_shade(t,std.f64.round(100.0*air_sun(t,level).power).to_i32())
+    let join=city.cache.join
+    if join.weight!=0 {
+        rim_link_run(mut city.cache.links.prior,city.cache.links.ranges,city.ridges.traffic,pan,
+            join.outgoing,city.now,t.daylight,shade)
+    }
+    rim_link_run(mut city.cache.links.current,city.cache.links.ranges,city.ridges.traffic,pan,
+        city.phase,city.now,t.daylight,shade)
+}
+
+fn rim_link_grid(mut grid:[u32],mut links:RimLinks,data:[u8],map:South,w:ValleyTiles,
+        phase:i64,selected:i64,day:i32,shade:RoadShade) {
+    let pan=Pan{x:w.source.left*2,y:w.source.top*2}
+    if !rim_links_ready(mut links,data,home_bounds(pan)) {return}
+    let empty=[0u64]
+    rim_link_run(mut links.current,links.ranges,data,pan,phase,selected,day,shade)
+    rim_link_draw(mut grid,mut empty[..0],map,pan,day,phase,links.current)
+    links.current.phase= -1
+}

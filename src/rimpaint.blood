@@ -63,7 +63,12 @@ fn rim_in_box(p:RoadPoint,box:MapBox)->bool {
 }
 
 fn rim_show(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
-        begin:i64,end:i64,lane:i32,trip:RimPass,step:RimMove,bits:[u8])->i32 {
+        begin:i64,end:i64,lane:i32,trip:RimPass,step:RimMove,bits:[u8],mut sink:RimLinkBatch)->i32 {
+    rim_show_at(mut out,data,v,box,r,begin,end,lane,trip,step,bits,mut sink,NorthMatch{})
+}
+
+fn rim_show_at(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
+        begin:i64,end:i64,lane:i32,trip:RimPass,step:RimMove,bits:[u8],mut sink:RimLinkBatch,mate:NorthMatch)->i32 {
     let pan=Pan{x:v.x*2,y:v.y*2}
     let time=step.clock
     if time<begin || time>end || time<0 || time>=r.length || !rim_visible_trip(trip,time) {return 0}
@@ -72,20 +77,32 @@ fn rim_show(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
     if trip.leg!=0 {p=rim_turn(data,trip,time,p)}
     if !rim_in_box(p,box) {return 0}
     // East Desert Inn continues on the same ticket across the VFO1 cut.
-    let edge=if r.key==DESERT_EAST {time} else {rim_fleet_edge(trip,time,r.length)}
-    let span=std.num.min(1520i64,r.length/4)
+    let edge=if r.key==DESERT_EAST {time} else {rivera_edge(data,r,trip,time)}
+    let span=boulder_span(r,time)
     let fade=if edge>=span {256i32} else {lamp_fade(edge.to_i32(),span.to_i32())}
     if fade==0 {return 0}
-    let car=SouthCar{ticket:trip.ticket,paint:trip.paint,brake:step.brake}
-    // Use the actual queue-adjusted chord. Neither ticket nor age changes.
-    let group=basin_pair(data,at+14)/4
+    let car=north_body(mate,trip,step)
+    // Always select the deck on the chord actually painted.
+    let flags=basin_pair(data,at+14)
+    if sink.collect {return rim_link_push(mut sink,data,flags,p,car,fade)}
+    let group=flags/4
     if group!=0 {
-        return rim_deck_draw(mut out,data,group,pan,p,car,v.day,v.shade,fade)
+        let drew=rim_deck_draw(mut out,data,group,pan,p,car,v.day,v.shade,fade)
+        if mate.id!=0 && group==86 && sloan_side(r.key)>=0 {
+            let side=sloan_side(r.key)
+            sloan_note(mut sink.sloan,v.phase,side,p,car)
+            if !sloan_exterior(side,v.phase-mate.cut) {return 0}
+        }
+        return drew
     }
     // Flagged decks retain their existing precedence and stencils.
     let count=if lot_mask_size(bits.len()) && (data[at+14]&2)==0 {bits.len()} else {0u64}
     rim_shadow_cover(mut out,pan,p,v.shade,fade,[],bits[..count])
-    if road_fleet_pixels(mut out,pan,p,car,v.day,fade,[],bits[..count],false) {return 1}
+    if road_fleet_pixels(mut out,pan,p,car,v.day,fade,[],bits[..count],false) {
+        // An exterior lamp fraction from an interior centre is not a pass.
+        if mate.id!=0 && !transfer_outer(r.key,lane,v.phase-mate.cut) {return 0}
+        return 1
+    }
     0
 }
 
@@ -107,8 +124,10 @@ fn rim_head(data:[u8],r:RimRoute,h:RimHour,lane:i32,first:i64,last:i64)->RimHead
 
 // Bound the predecessor chain using this pack's peak group rates
 // and road-clock excess. Include both partial four-ticket groups.
-fn rim_ordered(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
-        begin:i64,end:i64,bits:[u8])->i32 {
+fn rim_ordered(mut out:[u32],data:[u8],v:RimView,box:MapBox,road:RimRoute,
+        begin:i64,end:i64,bits:[u8],mut sink:RimLinkBatch)->i32 {
+    let bias=rivera_bias(data,road)
+    let r=if bias>0 {rim_route(data,31675)} else {road}
     let site=rim_stop_site(data,r)
     let queue=RimStopQueue{}
     let pad=if site==RIM_STOP_NONE {90000*r.stops.to_i64()+26000*r.count.to_i64()+9000}
@@ -120,8 +139,9 @@ fn rim_ordered(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
     let cheyenne=r.key==CHEYENNE_WEST || r.key==CHEYENNE_EAST
     let previous=[0i64;3]
     let close=0i64
-    let first=v.phase+r.anchor-end-pad
-    let last=v.phase+r.anchor-begin+600
+    let handoff=sink.north.enabled && (r.key==NORTH_SOUTH_KEY || r.key==NORTH_NORTH_KEY)
+    let first=v.phase+r.anchor-(if bias>=0 {RIVERA_END} else {end})-pad
+    let last=v.phase+r.anchor-begin-std.num.max(bias,0i64)+(if handoff {2400i64} else {600})
     let front=[RimMove{clock:r.length+7200000};8]
     let gates=[RimGate{};24]
     rim_gates(data,r,mut gates)
@@ -156,22 +176,28 @@ fn rim_ordered(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
             } else {rim_queued(data,r,trip,head.n,v.phase,gates,site,v.hours,mut queue)}
             if puebla>0 {raw=puebla_hold(mut ready,puebla,trip,head.n,v.phase,raw)}
             if cheyenne && previous[slot]>close {close=cheyenne_cycle(mut previous,slot)}
-            let step=rim_follow(data,r,mut front,lane,raw)
-            count+=rim_show(mut out,data,v,box,r,begin,end,lane,trip,step,bits)
+            let step=rivera_follow(data,r,mut front,lane,raw,bias)
+            let mate=NorthMatch{}
+            if handoff && step.clock>=begin-2200 && step.clock<=end+2200 {
+                mate=north_apply(mut sink.north,data,r,h,lane,head.n,v.phase,trip,mut step)
+            }
+            count+=rim_show_at(mut out,data,v,box,road,begin,end,lane,trip,step,bits,mut sink,mate)
         }
     }
     count
 }
 
 fn rim_stream(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
-        begin:i64,end:i64,bits:[u8])->i32 {
+        begin:i64,end:i64,bits:[u8],mut sink:RimLinkBatch)->i32 {
     // No stop or merge in this edition's measured Sloan through lanes.
     if r.stops!=0 || (r.count>1 && !r.exact) || (puebla_window(v.phase) && puebla_arm(r.key)>0) {
-        return rim_ordered(mut out,data,v,box,r,begin,end,bits)
+        return rim_ordered(mut out,data,v,box,r,begin,end,bits,mut sink)
     }
     let previous=0i64
-    let first=v.phase+r.anchor-end-600-r.stops.to_i64()*56000
-    let last=v.phase+r.anchor-begin+600
+    let sloan=sink.sloan.enabled && sloan_side(r.key)>=0
+    let pad=if sloan {2400i64} else {600}
+    let first=v.phase+r.anchor-end-pad-r.stops.to_i64()*56000
+    let last=v.phase+r.anchor-begin+pad
     let count=0i32
     for h in v.hours {
         let epoch=h.key*3600000
@@ -188,7 +214,11 @@ fn rim_stream(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
                 if trip.stamp<first {continue}
                 if trip.stamp>last {break}
                 let step=rim_travel_controlled(data,r,trip,n,v.phase,[],mut previous)
-                count+=rim_show(mut out,data,v,box,r,begin,end,lane,trip,step,bits)
+                let mate=NorthMatch{}
+                if sloan && lane==1 {
+                    mate=sloan_apply(mut sink.sloan,data,r,h,lane,n,v.phase,trip,mut step)
+                }
+                count+=rim_show_at(mut out,data,v,box,r,begin,end,lane,trip,step,bits,mut sink,mate)
             }
         }
     }
@@ -206,6 +236,12 @@ fn rim_flow(mut out:[u32],data:[u8],w:ValleyTiles,phase:i64,day:i32,shade:RoadSh
 
 fn rim_flow_cover(mut out:[u32],data:[u8],w:ValleyTiles,phase:i64,selected:i64,
         day:i32,shade:RoadShade,bits:[u8])->i32 {
+    let outer=RimLinkBatch{}
+    rim_flow_book(mut out,data,w,phase,selected,day,shade,bits,[],mut outer)
+}
+
+fn rim_flow_book(mut out:[u32],data:[u8],w:ValleyTiles,phase:i64,selected:i64,
+        day:i32,shade:RoadShade,bits:[u8],pack:[u8],mut outer:RimLinkBatch)->i32 {
     if data.len()!=RIM_SIZE || out.len()!=CROP_SIZE || phase<7200000 || w.count>30 {return 0}
     let v=rim_frame(w.source,phase,day,shade)
     // During an accelerated calendar scrub, only the four affected
@@ -260,17 +296,23 @@ fn rim_flow_cover(mut out:[u32],data:[u8],w:ValleyTiles,phase:i64,selected:i64,
                 if s.route==id+1 {
                     if !s.used {
                         spans[id%128]=RimSpan{route:id+1,used:true}
-                        let route=rim_route(data,id)
+                        let route=boulder_route(data,id)
                         let clock=if split && puebla_arm(route.key)>=0 {calendar} else {v}
-                        n+=rim_ordered(mut out,data,clock,crop,route,s.lo,s.hi,bits)
+                        let wire=vfr_outer(pack,id)
+                        if wire!=0 {
+                            n+=vfr_native(mut out,data,pack,wire,clock,crop,route,s.lo,s.hi,bits,mut outer)
+                        } else {n+=rim_ordered(mut out,data,clock,crop,route,s.lo,s.hi,bits,mut outer)}
                     }
                     continue
                 }
-                let r=rim_route(data,id)
+                let r=boulder_route(data,id)
                 let a=std.bytes.load_u32_le(data,q+4).to_i64()
                 let b=std.bytes.load_u32_le(data,q+8).to_i64()
                 let clock=if split && puebla_arm(r.key)>=0 {calendar} else {v}
-                n+=rim_stream(mut out,data,clock,box,r,a,b,bits)
+                let wire=vfr_outer(pack,id)
+                if wire!=0 {
+                    n+=vfr_native(mut out,data,pack,wire,clock,box,r,a,b,bits,mut outer)
+                } else {n+=rim_stream(mut out,data,clock,box,r,a,b,bits,mut outer)}
             }
         }
     }
@@ -294,16 +336,29 @@ fn rim_drive(mut city:WindowCity,w:ValleyTiles,t:VegasTime,level:i32) {
             city.ridges.lot_bits.len()==size {
         size
     } else {0u64}
+    city.cache.links.outer.north.enabled= !city.pan.road_backdrop && north_match_ready(city.cache.south,city.ridges.traffic)
+    city.cache.links.outer.sloan.enabled= !city.pan.road_backdrop && sloan_match_ready(city.cache.south,city.ridges.traffic)
+    city.cache.links.outer.sloan.size=0
     let join=city.cache.join
     if join.weight!=0 {
         if city.ridges.outgoing.len()!=CROP_SIZE {city.ridges.outgoing=Vec.filled(CROP_SIZE,0u32)}
         copy_pixels(mut city.ridges.outgoing,0,city.ridges.grid,0,CROP_SIZE)
         let _=home_edge(mut city.ridges.outgoing,mut city.cache.resident,w,t.daylight,shade,city.ridges.lot_bits[..cover],
             city.ridges.basin,join.outgoing,true)
-        let _=rim_flow_cover(mut city.ridges.outgoing,city.ridges.traffic,w,join.outgoing,city.now,t.daylight,shade,city.ridges.lot_bits[..cover])
+        let _=rim_flow_book(mut city.ridges.outgoing,city.ridges.traffic,w,join.outgoing,city.now,t.daylight,shade,
+            city.ridges.lot_bits[..cover],city.ridges.vfr,mut city.cache.links.outer)
+        if !city.pan.road_backdrop {
+            rim_link_grid(mut city.ridges.outgoing,mut city.cache.links,city.ridges.traffic,city.cache.south,w,
+                join.outgoing,city.now,t.daylight,shade)
+        }
     }
     let _=home_edge(mut city.ridges.grid,mut city.cache.resident,w,t.daylight,shade,city.ridges.lot_bits[..cover],
         city.ridges.basin,city.phase,false)
-    let _=rim_flow_cover(mut city.ridges.grid,city.ridges.traffic,w,city.phase,city.now,t.daylight,shade,city.ridges.lot_bits[..cover])
+    let _=rim_flow_book(mut city.ridges.grid,city.ridges.traffic,w,city.phase,city.now,t.daylight,shade,
+        city.ridges.lot_bits[..cover],city.ridges.vfr,mut city.cache.links.outer)
+    if !city.pan.road_backdrop {
+        rim_link_grid(mut city.ridges.grid,mut city.cache.links,city.ridges.traffic,city.cache.south,w,
+            city.phase,city.now,t.daylight,shade)
+    }
     if join.weight!=0 {join_pixels(mut city.ridges.grid,city.ridges.outgoing,join.weight)}
 }

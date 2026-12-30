@@ -125,6 +125,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     defer close_feed(runtime)
     let places=PlaceInput{last:place_inode(runtime)}
     let zoom=zoom_reader(runtime)
+    let feeds=vfs_publisher(runtime)
     let last_inode=dial_inode(runtime)
     if last_inode!=0 {read_dial(mut city.dial,0,true)}
     let selection=take_update(runtime,last_inode,Back.now()/1000,vegas_now())
@@ -178,9 +179,12 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     }
     let archive=vegas_archive(online)
     let grid=NoaaCache{}
+    let replay_clouds=CloudReplay{}
     let comparisons=vegas_comparisons(archive.book)
     vegas_wash(mut city.ridges,city.pan.mountains && archive.public_replay)
     let live=initial_reports(online,city.dial)
+    if online && fd>=0 {fi_begin(mut live,vegas_now())}
+    defer fi_save(mut live,vegas_now())
     defer close_observations(mut live)
     let air=Vec.filled(262144,0u8)
     let arrivals=Vec.filled(1048576,0u8)
@@ -191,7 +195,11 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     let first=vegas_select(archive.book,archive.scans,city.pan,wall,city.now,city.dial,online,sky)
     city.level=conditions_light(vegas_date(city.now),first.sky)
     mirror_build(mut city.cache.optics,city.cache.south,day,night)
-    window_selected(mut city,day,night,margin_day,margin_night,rtc,wall,first,live)
+    let initial_grid=linux_weather_grid(archive.scans,grid,wall,city.now,city.dial,online,false)
+    let initial_bytes=archive.scans[initial_grid.begin..initial_grid.end]
+    let initial_clouds=cloud_at(mut replay_clouds,wall,city.now,city.dial,initial_grid,initial_bytes)
+    cloud_window(mut city,day,night,margin_day,margin_night,rtc,wall,first,live,
+        initial_clouds,replay_clouds,initial_bytes)
     mirror_report(city.cache.optics)
     live.flights.tracking=online
     let buffers=PicturePool{}
@@ -228,6 +236,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     let saving=fd>=0 && ready
     // Validate once after the first picture, outside the gesture path.
     if ready && city.pan.mountains && region_ready(city.lens.overview) {let _=atlas_load(mut atlas)}
+    atlas.road_pool.sloan.enabled=sloan_match_ready(city.cache.south,city.ridges.traffic)
     // The immutable survey is shared, never copied across the render boundary.
     let survey=move atlas.map
     atlas.map=la_empty_survey()
@@ -347,7 +356,23 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
             atlas.scene.met=portmet_now(sea,city.now)
         }
         if atlas.chart.len()!=0 {port_receive(mut atlas.scene.port,real,live_time)}
-        let selected=vegas_downloads(archive,grid.data,live.recent,city.pan,real,city.now,city.dial,online,effective)
+        // Borrow one validated MWX1 record for this host tick. Source and
+        // scan offsets stay together across the native / atlas branch.
+        let weather_grid=linux_weather_grid(archive.scans,grid,real,city.now,city.dial,online,regional)
+        let weather_source=if weather_grid.downloaded {grid.data[..]} else {archive.scans[..]}
+        let weather_packet=weather_source[weather_grid.begin..weather_grid.end]
+        let selected=vegas_sources(archive.book,weather_packet,live.recent,city.pan,real,city.now,
+            city.dial,online,effective)
+        // Local numeric history needs no network authorization. A live
+        // sample is always subject to the existing city weather opt-in.
+        let offline= !online && !live_time
+        let (optics,retained)=desktop_cloud_grid(weather_grid,grid,real,city.now,city.dial,online && regional)
+        let cloud_grid=if offline {
+            linux_weather_record(survey.scans,region_scan_at(survey.scans,city.now),city.now,false,false)
+        } else {optics}
+        let cloud_bytes=if offline {survey.scans[cloud_grid.begin..cloud_grid.end]}
+            else if retained {grid.held_cloud[..]} else {weather_packet}
+        let clouds=cloud_at(mut replay_clouds,real,city.now,city.dial,cloud_grid,cloud_bytes)
         if atlas.input.mode!=0 {
             let arrived=planet_advance(mut atlas,camera_ms)
             let box=planet_window(atlas.input.pose.globe)
@@ -375,14 +400,28 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
                 }
                 let weather=selected.sky
                 atlas_observe(mut atlas,archive.book,survey.scans,city.now,online)
+                let eye=atlas.input.pose.globe
+                eye.ms=city.now
+                cloud_prepare(mut atlas.clouds,eye,clouds,replay_clouds,cloud_bytes)
+                atlas.scene.cloud_layer=atlas.clouds.ink.len()!=0
                 let produced=atlas_frame(mut atlas,survey,orders,edges,results,streets,threaded,parallel,city.now,city.phase,monotonic,box,city.lens.field,city.lens.overview.lamps,city.ridges.traffic,weather)
-                let .Some(n)=atlas_submission(produced,atlas_front,atlas.scene.keys) else {continue}
-                if deliver_picture(mut gpu,mut buffers,picture,builder,atlas.scene.pixels,atlas.scene.keys[..n])==0 {status=1;break}
-                atlas_front=true
+                if produced {atlas.clouds.pending=false}
+                if atlas_submission(produced,atlas_front,atlas.scene.keys) is .Some(n) {
+                    if deliver_picture(mut gpu,mut buffers,picture,builder,atlas.scene.pixels,atlas.scene.keys[..n])==0 {status=1;break}
+                    atlas_front=true
+                }
+                // A retained frame still needs a heartbeat. A held jump does not.
+                if vfs_ready(produced,atlas_front,atlas.land.arrival,atlas.input.dirty,atlas.clouds.pending) &&
+                        vfs_due(mut feeds,monotonic) {
+                    let sample=vfs_atlas(atlas,survey,eye,box.near,city.phase,real,city.dial,
+                        online,clouds,replay_clouds,cloud_bytes)
+                    vfs_offer(mut feeds,monotonic,sample)
+                }
                 continue
             }
         }
-        window_selected(mut city,day,night,margin_day,margin_night,rtc,real,selected,live)
+        cloud_window(mut city,day,night,margin_day,margin_night,rtc,real,selected,live,
+            clouds,replay_clouds,cloud_bytes)
         if !logged && live_time {
             let t=vegas_date(city.now)
             if show_age(t,city.now)>=0 {
@@ -401,6 +440,11 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
             if deliver_picture(mut gpu,mut buffers,picture,builder,city.pixels,[])==0 {status=1;break}
             atlas_front=false
         } else if city.damage!=0 && deliver_picture(mut gpu,mut buffers,picture,builder,city.pixels,city.keys)==0 {status=1;break}
+        if vfs_due(mut feeds,monotonic) {
+            let sample=vfs_vegas(city.now,real,city.dial,online,req.group!=0,live,selected,
+                archive.book,weather_grid.scan,city.cache.clouds,replay_clouds,cloud_bytes)
+            vfs_offer(mut feeds,monotonic,sample)
+        }
         if was_gl && gpu.b==0 {std.sys.Stdio.eprintln("Continuing with memory textures")}
         // Update at most once per two-minute slot or after a finished
         // gesture. Keep FS work out of the interaction and first refresh.
@@ -468,6 +512,10 @@ fn vegas_archive(enabled:bool)->VegasArchive needs {std.sys.Fs} {
 }
 
 fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now:i64,phase:i64,t:VegasTime,sky:Conditions,rtc:Timetable,pan:Pan,rooms:[RoomReturn],live:Observations,mut coachview:CoachView,mut pix:[u32],mut prev:[u64],mut tiles:u64,mut snapshot:ProjectionCache,mut sides:[u32])->i32 {
+    vfc_draw_view(mut frame,mut view,base,day,wings,now,phase,t,sky,rtc,pan,rooms,live,mut coachview,mut pix,mut prev,mut tiles,mut snapshot,mut sides,[],[],[])
+}
+
+fn vfc_draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now:i64,phase:i64,t:VegasTime,sky:Conditions,rtc:Timetable,pan:Pan,rooms:[RoomReturn],live:Observations,mut coachview:CoachView,mut pix:[u32],mut prev:[u64],mut tiles:u64,mut snapshot:ProjectionCache,mut sides:[u32],vfo:[u8],vfc:[u8],vfr:[u8])->i32 {
     if !snapshot.capturing {view_coaches(mut coachview,now,phase,t,rtc,live)}
     // The centered plate already fills the screen. For any shifted
     // camera draw the same atmosphere once over the assembled view.
@@ -483,7 +531,7 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
     if far_available(pan,snapshot.south) {
         let points=[Plane{};48]
         let count=flight_points(mut points,live.flights,now)
-        let seen_far=district_view(mut view,mut pix,mut prev,mut tiles,mut snapshot,pan,conditions_light(t,sky),points,count,district,t,live.flights)
+        let seen_far=vfc_district_view(mut view,mut pix,mut prev,mut tiles,mut snapshot,pan,conditions_light(t,sky),points,count,district,t,live.flights,vfo,vfc,vfr)
         if pan.north && pan.y<0 {northwalk_overlay(mut pix,mut prev,mut tiles,pan,now,phase,t,snapshot.join,sky)}
         circus_park(mut pix,mut prev,mut tiles,snapshot.south,pan,t,district)
         shot_ride(mut pix,mut prev,mut tiles,snapshot.south,pan,t,district)
@@ -541,8 +589,8 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
     let seen=0i32
     if beyond_plate(pan) && snapshot.south.current.len()==CROP_SIZE {
         world_view(mut view,frame,sides,mut snapshot.south,pan,conditions_light(t,sky))
-        seen=district_view(mut view,mut pix,mut prev,mut tiles,mut snapshot,pan,conditions_light(t,sky),
-            points,count,district,t,live.flights)
+        seen=vfc_district_view(mut view,mut pix,mut prev,mut tiles,mut snapshot,pan,conditions_light(t,sky),
+            points,count,district,t,live.flights,vfo,vfc,vfr)
     } else if snapshot.capturing {
         if center {copy_pixels(mut view,0,frame,0,view.len())}
         else {viewport(mut view,frame,sides,pan.x,pan.y)}
@@ -562,13 +610,13 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
         if snapshot.dense {snapshot.valid=false}
         if center {
             if count>0 {seen=airborne(mut frame,points,count,now,t.daylight)}
-            let _=project(mut pix,frame,mut prev,mut tiles)
+            let _=cloud_project(mut pix,frame,mut prev,mut tiles, snapshot.clouds.ink)
         } else {
             viewport(mut view,frame,sides,pan.x,pan.y)
             if count>0 {seen=aircraft_in_view(mut view,points,count,now,t.daylight,pan.x,pan.y)}
             let spare=[0u64;1]
             rain_view(mut view,mut spare[..0],rain,now)
-            if snapshot.dense {let _=project(mut pix,view,mut prev,mut tiles)}
+            if snapshot.dense {let _=cloud_project(mut pix,view,mut prev,mut tiles, snapshot.clouds.ink)}
             else {let _=project_cached(mut pix,view,mut prev,mut tiles,mut snapshot,pan.x,pan.y)}
         }
     } else if aligned {

@@ -1,0 +1,63 @@
+namespace projector
+
+// Explicit offline diagnostic. Use real inputs and the same ground shader
+// as the camera without a window, a render loop or requests for weather.
+priv fn la_soil_probe(d:[u8],yards:[u8],soil:[u8],ms:i64,u:f64,v:f64,zoom:f64)->u32 {
+    let block=LaNightBlock{}
+    let climate=LaSeasonBlock{}
+    let light=la_sunlight(ms)
+    let sun=mojave_sun(mojave_sky(ms),LA_ORIGIN_E,LA_ORIGIN_N)
+    let grid=la_grid(zoom<0.046)
+    let fade=172.0*roof_curve((zoom-0.17)/0.53)
+    la_area_color(mut block,mut climate,d,grid,yards,fade,soil,la_soil_power(zoom,soil.len()),
+        u,v,1.0/grid.step,[],la_night_distance(zoom),light,sun,mojave_phase(ms))
+}
+
+fn la_soil_check(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    if args.len()!=1 {return 1}
+    let d=la_read("la-basin.bin",LA_BASIN_BYTES)
+    let yards=la_read("la-yards.bin",LA_YARD_BYTES)
+    let soil=la_soil_load()
+    if !la_basin_valid(d) || !la_yards_valid(yards) || soil.len()!=LA_SOIL_BYTES {
+        std.sys.Stdio.eprintln("Expected matching LAG1, LAV1 and LAM8 in the working directory")
+        return 2
+    }
+    let base=0x808080u32
+    if la_soil_base(soil,68012.0,30004.0,base,256)!=0x929292 ||
+        la_soil_base(soil,90004.0,70004.0,base,256)!=0x858585 ||
+        la_soil_sample(soil,127999.9,95999.9,base,256)!=base {return 3}
+    // Actual LAG1 pair at monthly noon anchors. The previous January
+    // lookup stepped from 144 to 41 on this meridian. Both sides now
+    // give 93. A new pass must also see July and then January again.
+    for k in 0u64..3 {
+        let phase=mojave_phase(if k==1 {1784142000000i64} else {1768507200000i64})
+        let climate=LaSeasonBlock{}
+        let left=la_season_at(mut climate,d,52399.99,16300.0,phase)
+        let right=la_season_at(mut climate,d,52400.01,16300.0,phase)
+        let expected=if k==1 {120u32} else {93u32}
+        if left!=expected || right!=expected {
+            std.sys.Stdio.eprintln("LA seasonal centre or phase mismatch")
+            return 5
+        }
+    }
+    // Daylight change at a registered land sample only. Test a second
+    // pass in reverse order to catch any state leaking between clocks.
+    let us=[68012.0f64,20004.0,34004.0,80000.1,85119.9,68012.0,68012.0]
+    let vs=[30004.0f64,80004.0,34004.0,66048.1,70399.9,30004.0,30004.0]
+    let zs=[0.58f64,0.58,0.70,0.58,0.58,0.125,0.04]
+    for k in 0u64..4 {
+        let day=k==0 || k==3
+        let ms=if day {1798488000000i64} else {1798531200000i64}
+        for j in 0u64..us.len() {
+            let i=if k<2 {j} else {us.len()-1-j}
+            let a=la_soil_probe(d,yards,[],ms,us[i],vs[i],zs[i])
+            let b=la_soil_probe(d,yards,soil,ms,us[i],vs[i],zs[i])
+            if (a!=b)!=(day && i==0) {
+                std.sys.Stdio.eprintln("LA daylight, night or exclusion check failed")
+                return 4
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("LA soil registration, water, yards, hold, zoom and night OK")
+    0
+}

@@ -17,21 +17,23 @@ fn city_deck_light(near:[RimDeck],x:i32,y:i32)->i32 {
 fn city_traffic_shade(mut out:[u32],pan:Pan,p:RoadPoint,shade:RoadShade,
         fade:i32,bits:[u8],near:[RimDeck],receiver:HomeReceiver)->bool {
     if shade.power<=0 {return false}
+    let width=if out.len()==CROP_SIZE {1281i32} else {1280}
+    let height=if out.len()==CROP_SIZE {833i32} else {832}
     let x=p.x+shade.delta.x-0.5*pan.x.to_f64()
     let y=p.y+shade.delta.y-0.5*pan.y.to_f64()
     let a=std.f64.floor(x).to_i32()
     let b=std.f64.floor(y).to_i32()
     let drawn=false
-    for j in std.num.max(0,b)..std.num.min(832,b+2) {
+    for j in std.num.max(0,b)..std.num.min(height,b+2) {
         let v=(1.0-std.f64.abs(j.to_f64()-y))*(shade.power*fade).to_f64()/256.0
-        for i in std.num.max(0,a)..std.num.min(1280,a+2) {
+        for i in std.num.max(0,a)..std.num.min(width,a+2) {
             let u=pan.x+2*i
             let w=pan.y+2*j
             let alpha=(v*(1.0-std.f64.abs(i.to_f64()-x))).to_i32()
             if near.len()!=0 {alpha=alpha*city_deck_light(near,u,w)/256}
             if alpha<=0 || !road_ground_open(bits,u,w) {continue}
             if receiver.active && !home_open(receiver,[],u,w) {continue}
-            let k=(j*1280+i).to_u64()
+            let k=(j*width+i).to_u64()
             out[k]=solar_tone(out[k],alpha)
             drawn=true
         }
@@ -46,7 +48,28 @@ priv fn city_traffic_paint(mut out:[u32],mut marks:[u64],pan:Pan,p:RoadPoint,
             fade*rim_deck_visibility(near,p.x,p.y)/256
         }
         let first=stream.taps.len()
-        if !urban_mark(mut stream,p,car,vis,bits,[]) {return false}
+        // At the near handoff a half-cell neighbour can cover the centre
+        // stencil while the car still has an exposed native ground sample.
+        // Only local household taps have the full per-pixel pass below.
+        if stream.receiver.active && !stream.receiver.regional && !stream.receiver.outer &&
+                near.len()==0 && stream.n>128 && stream.n<304 && bits.len()!=0 {
+            let u=std.f64.round(2.0*p.x).to_i32()
+            let v=std.f64.round(2.0*p.y).to_i32()
+            if !road_ground_open(bits,u,v) {
+                let x=if u<0 {(u-1)/2} else {u/2}
+                let y=if v<0 {(v-1)/2} else {v/2}
+                let exposed=false
+                for b in y..=v-y {
+                    for a in x..=u-x {
+                        if road_ground_open(bits,2*a,2*b) {exposed=true}
+                    }
+                }
+                if !exposed || !home_open(stream.receiver,[],u,v) {return false}
+                // Use the same near range as the two lateral body taps.
+                vis=vis*(256-wide_fraction(stream.n,136,304).to_i32())/256
+            }
+            if !urban_mark(mut stream,p,car,vis,[],[]) {return false}
+        } else if !urban_mark(mut stream,p,car,vis,bits,[]) {return false}
         if stream.receiver.active {return home_keep(mut stream,first,p,[],bits)}
         return true
     }
@@ -101,11 +124,28 @@ priv fn city_traffic_show(mut out:[u32],mut marks:[u64],map:South,pan:Pan,data:[
     city_traffic_mark(mut out,mut marks,map,pan,p,car,f.day,f.shade,fade,near[..n],mut stream)
 }
 
+// Replacement uses the ordinary donor renderer (including decks) and
+// the shared local receiver at both scales. It outlives the 4 s agenda.
+priv fn city_visit_show(mut out:[u32],mut marks:[u64],map:South,pan:Pan,data:[u8],r:RimRoute,
+        f:RimView,v:[u8],plan:DistrictVisit,mut stream:UrbanPass)->bool {
+    let start=plan.trip.stamp-r.anchor
+    if f.phase<start-plan.early-365 || f.phase>=start+plan.late+r.length+365 {return false}
+    if f.phase>=plan.enter && f.phase<plan.exit {
+        let pose=district_visit_local(v,plan,f.phase)
+        if pose.fade<=0 {return false}
+        let car=SouthCar{ticket:plan.trip.ticket,paint:plan.trip.paint,brake:pose.brake}
+        return city_traffic_mark(mut out,mut marks,map,pan,pose.p,car,f.day,f.shade,pose.fade,[],mut stream)
+    }
+    let age=district_visit_clock(r,plan,f.phase)
+    if age<0 || age>=r.length {return false}
+    city_traffic_show(mut out,mut marks,map,pan,data,r,f,plan.trip,RimMove{clock:age},rim_seek(data,r,age),mut stream)
+}
+
 // A single booking crosses every mapped split on its route. Reuse
 // directional Rim clocks, mapped controls and the 6.4 m queue guard.
 // No entrance, turn or extra traffic at a change of camera or counter.
 priv fn city_traffic_line(mut out:[u32],mut marks:[u64],map:South,pan:Pan,data:[u8],
-        r:RimRoute,f:RimView,mut stream:UrbanPass,mut line:CityAgenda)->i32 {
+        r:RimRoute,f:RimView,mut stream:UrbanPass,mut line:CityAgenda,replaced:i64)->i32 {
     if f.phase<line.start || f.phase>=line.start+CITY_TICKET_SPAN {
         city_tickets(mut line,data,r,f.phase)
     }
@@ -113,6 +153,7 @@ priv fn city_traffic_line(mut out:[u32],mut marks:[u64],map:South,pan:Pan,data:[
     let count=0i32
     for j in 0u64..line.rides.len() {
         let ride=line.rides[j]
+        if ride.trip.ticket==replaced {continue}
         let step=city_traffic_move(data,r,ride,f.phase,line.gates)
         if step.clock>front.clock-2300 {
             let tail=rim_tail(data,r,front.clock)
@@ -137,21 +178,114 @@ fn city_traffic(mut out:[u32],mut marks:[u64],map:South,pan:Pan,data:[u8],
             ms<7200000 || pan.road_backdrop || (stream.n==0 && out.len()!=1280*832) {return 0}
     let shade=if stream.n==0 {durango_shade(t,map.solar.strength)} else {RoadShade{}}
     let f=RimView{phase:ms,day:t.daylight,shade:shade,x:0,y:0,hours:[RimHour{};4]}
-    if book.lines.len()==0 {
-        book.lines=Vec.with_capacity<CityAgenda>(CITY_TRAFFIC_COUNT)
-        for j in 0u64..CITY_TRAFFIC_COUNT {book.lines.push(CityAgenda{})}
+    let count=city_direction_set(mut out,mut marks,map,pan,data,f,mut stream,mut book.lines,CITY_TRAFFIC_COUNT,[],mut book.visits)
+    if map.north is .Some(n) && n.secondary is .Some(d) && d.len()==DISTRICT_SIZE {
+        let v=if n.visits is .Some(packet) {packet[..]} else {d[..0]}
+        count+=city_direction_set(mut out,mut marks,map,pan,d,f,mut stream,mut book.local,DISTRICT_COUNT,v,mut book.visits)
+    }
+    count
+}
+
+priv fn city_direction_set(mut out:[u32],mut marks:[u64],map:South,pan:Pan,data:[u8],f:RimView,
+        mut stream:UrbanPass,mut lines:Vec<CityAgenda>,length:u64,v:[u8],mut cache:[DistrictVisit])->i32 {
+    if lines.len()==0 {
+        lines=Vec.with_capacity<CityAgenda>(length)
+        for j in 0u64..length {lines.push(CityAgenda{})}
     }
     let count=0i32
-    for idx in 0u64..CITY_TRAFFIC_COUNT {
+    for idx in 0u64..length {
         let a=96+48*idx
         let x=rim_word(data,a)
         let y=rim_word(data,a+4)
         let right=rim_word(data,a+8)
         let bottom=rim_word(data,a+12)
-        if stream.n==0 {
-            if !south_overlap(pan,x,y,right,bottom) {continue}
-        } else if !urban_inside(stream,x,y,right,bottom) {continue}
-        count+=city_traffic_line(mut out,mut marks,map,pan,data,city_traffic_route(data,a),f,mut stream,mut book.lines[idx])
+        let tag=if v.len()==DISTRICT_VISIT_SIZE {v[32+idx].to_u64()} else {0u64}
+        let visible=if stream.n==0 {south_overlap(pan,x,y,right,bottom)} else {urban_inside(stream,x,y,right,bottom)}
+        if !visible {
+            if tag==0 {continue}
+            let box=DISTRICT_VISIT_FIRST+64*(tag-1)+40
+            let l=rim_word(v,box)
+            let top=rim_word(v,box+4)
+            let e=rim_word(v,box+8)
+            let b=rim_word(v,box+12)
+            if stream.n==0 {
+                if !south_overlap(pan,l,top,e,b) {continue}
+            } else if !urban_inside(stream,l,top,e,b) {continue}
+        }
+        let r=city_traffic_route(data,a)
+        let replaced=0i64
+        if tag!=0 {
+            let hour=f.phase/3600000
+            if cache[tag-1].hour!=hour {
+                cache[tag-1]=district_visit_plan(data,r,v,DISTRICT_VISIT_FIRST+64*(tag-1),hour)
+            }
+            let plan=cache[tag-1]
+            if plan.at!=0 {
+                replaced=plan.trip.ticket
+                if city_visit_show(mut out,mut marks,map,pan,data,r,f,v,plan,mut stream) {count+=1}
+            }
+        }
+        if visible {count+=city_traffic_line(mut out,mut marks,map,pan,data,r,f,mut stream,mut lines[idx],replaced)}
     }
     count
+}
+
+test "Local car keeps exposed taps across the native handoff and never paints the adjacent roof" {
+    // VNH1 route 3502, ticket 1682585, 1798594397540 ms. Recreate the
+    // north roof edge at x=1020 using only the local receiver samples.
+    let bits=Vec.filled(NORTH_BAND,0u8)
+    let row=((-1368-NORTH_TOP)*NORTH_COLS+1019-NORTH_LEFT).to_u64()
+    bits[row+1]=1
+    bits[row+2]=1
+    for j in 0u64..4 {bits[row+NORTH_COLS.to_u64()+j-1]=1}
+    let p=RoadPoint{x:1019.327403846,y: -1368.15258995,dx:0.826146789,dy: -0.563454953}
+    let car=SouthCar{ticket:1682585,paint:2947}
+    let buf=[0u32]
+    let marks=[0u64]
+    assert road_ground_open(bits,2038,-2736) && !road_ground_open(bits,2039,-2736)
+    for n in [129i32,161,224,304,576] {
+        let f=UrbanPass{n:n,left:(758+1280-2*VALLEY_TILE_LEFT)*64-640*n,
+            top:(-2950+832-2*VALLEY_TILE_TOP)*64-416*n}
+        f.lens=MotorLens{n:n,day:0,level:64,area:16384.0/(n*n).to_f64(),clip:WideClip{}}
+        f.taps.push(WideTap{at:0,keep:197,add:1})
+        for j in 0i32..5 {
+            f.receiver=home_receiver(p,false)
+            if j==0 {f.receiver.active=false}
+            if j==1 {f.receiver.regional=true}
+            if j==2 {f.receiver.rows[8]=128}
+            bits[row]=if j==3 {1u8} else {0}
+            let ok=city_traffic_paint(mut buf,mut marks,Pan{},p,car,0,RoadShade{},256,bits,[],mut f)
+            assert ok==(n<304 && j==4)
+            assert f.taps[0].keep==197 && f.taps[0].add==1
+            if !ok {assert f.taps.len()==1}
+        }
+        let body=false
+        for k in 1u64..f.taps.len() {
+            let t=f.taps[k]
+            let u=home_axis(VALLEY_TILE_LEFT,f.left,n,t.at.to_i32()%1280)
+            let v=home_axis(VALLEY_TILE_TOP,f.top,n,t.at.to_i32()/1280)
+            assert road_ground_open(bits,u,v) && home_open(f.receiver,[],u,v)
+            if t.keep<256 {body=true}
+        }
+        assert body==(n<304)
+        // A quarter second later the nearest cell has switched onto
+        // the roof. The diagonal stencil still includes open pavement.
+        if n==129 {
+            let q=RoadPoint{x:1019.7481,y: -1368.4395,dx:p.dx,dy:p.dy}
+            f.receiver=home_receiver(q,false)
+            assert !road_ground_open(bits,2040,-2736)
+            assert city_traffic_paint(mut buf,mut marks,Pan{},q,car,0,RoadShade{},256,bits,[],mut f)
+            let old=f.taps.len()
+            f.lens.day=256
+            f.lens.strength=64
+            f.lens.shade_y=256
+            assert city_traffic_paint(mut buf,mut marks,Pan{},q,car,256,RoadShade{},256,bits,[],mut f)
+            for k in old..f.taps.len() {
+                let t=f.taps[k]
+                let u=home_axis(VALLEY_TILE_LEFT,f.left,n,t.at.to_i32()%1280)
+                let v=home_axis(VALLEY_TILE_TOP,f.top,n,t.at.to_i32()/1280)
+                assert road_ground_open(bits,u,v)
+            }
+        }
+    }
 }

@@ -126,13 +126,69 @@ fn window_selected_layers(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:
     eclipse_restore(mut city.eclipse,mut city.pixels)
     zoom_consume(mut city)
     zoom_tick(mut city.lens,real)
+    if present && city.cache.clouds.ink.len()!=0 {
+        city.cache.clouds=CloudLayer{}
+        city.cache.valid=false
+        city.cache.far=false
+    }
+    window_composite(mut city,day,night,md,mn,rtc,real,selected,reports,present,first)
+}
+
+// Match zoom_scene's ground registration at both sides of 1x.
+priv fn cloud_native_view(p:Pan,n:i32,margin:bool,overview:bool)->EarthView {
+    if overview {return planet_vegas(p.x,p.y,n)}
+    let lo=if margin {left_stop(p)} else {0i32}
+    let hi=if margin {right_stop(p)} else {0i32}
+    let top=top_stop(p)
+    let bottom=bottom_stop(p)
+    let width=if n<32 || n>224 || (hi-lo+2560)*64<1280*n || (bottom-top+1664)*64<832*n {128i32} else {n}
+    let x=lens_anchor(p.x,lo,hi,1280,width)
+    let y=lens_anchor(p.y,top,bottom,832,width)
+    planet_nevada(0.5*x.to_f64(),0.5*y.to_f64(),PLANET_NEAR*width.to_f64()/128.0)
+}
+
+// Compute the layer only for the final, clamped camera. The native panels
+// used inside the valley/Earth handover remain clean source samples.
+fn cloud_window(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],rtc:Timetable,
+        real:i64,selected:VegasSky,reports:Observations,c:CloudChoice,r:CloudReplay,b:[u8]) {
+    eclipse_restore(mut city.eclipse,mut city.pixels)
+    zoom_consume(mut city)
+    zoom_tick(mut city.lens,real)
+    let n=city.lens.width
+    let q=EarthView{}
+    if c.model!=0 || c.scan.mask&4!=0 {
+        let overview=n>128 && n<=REGION_FIT && md.len()!=0 && city.pan.mountains &&
+            region_ready(city.lens.overview) && ridge_ready(city.ridges)
+        q=cloud_native_view(city.pan,n,md.len()!=0,overview)
+    }
+    q.ms=city.now
+    // eclipse_window owns the entire native picture, including this
+    // tint. Never multiply the native tint before the final exposure.
+    cloud_build(mut city.cache.clouds,q,c,r,b,SolarEclipse{})
+    if city.cache.clouds.pending {
+        // A far district can return before projecting a single group.
+        // A changed optical grid needs one complete key comparison.
+        city.cache.valid=false
+        city.cache.far=false
+        city.cache.clouds.pending=false
+    }
+    window_composite(mut city,day,night,md,mn,rtc,real,selected,reports,true,0)
+}
+
+priv fn window_composite(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
+        rtc:Timetable,real:i64,selected:VegasSky,reports:Observations,present:bool,first:i32) {
     if selected.dust.flow.amount>0.0 || city.cache.south.dust.amount>0.0 {
         vegas_dust_select(mut city.cache,selected,city.pan,real,city.now,city.dial)
     }
     advance_rooms(mut city.rooms,mut city.memory,real)
     let t=vegas_date(city.now)
     if current_clock(city.dial) {
-        window_scene(mut city,day,night,md,mn,rtc,t,selected.sky,reports,present,first)
+        // Resolve once per view before zoom tiles and motion joins.
+        if city.now==real && air_display(reports,real,city.dial).source==.Modeled {
+            window_scene(mut city,day,night,md,mn,rtc,t,selected.sky,air_model_inputs(reports),present,first)
+        } else {
+            window_scene(mut city,day,night,md,mn,rtc,t,selected.sky,reports,present,first)
+        }
     } else {
         preview_rooms(mut city.visits,mut city.alternate,city.now,t)
         let sky=preview_sky(selected,real,city.now,city.dial)
@@ -171,9 +227,10 @@ priv fn window_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32]
         mut city.edge,city.pan,city.level,light,t,sky,city.now)
     city.level=light
     let stays=if current_clock(city.dial) {city.rooms.stays[..city.rooms.size]} else {city.visits.stays[..city.visits.size]}
-    city.reported=draw_view(mut city.frame,mut city.view,city.base,day,city.wings,city.now,city.phase,t,
+    rim_link_city(mut city,t,light)
+    city.reported=vfc_draw_view(mut city.frame,mut city.view,city.base,day,city.wings,city.now,city.phase,t,
         sky,rtc,city.pan,stays,reports,mut city.bus,mut city.pixels,mut city.keys,
-        mut city.damage,mut city.cache,mut city.sides)
+        mut city.damage,mut city.cache,mut city.sides,city.ridges.traffic,city.ridges.vfc,city.ridges.vfr)
 }
 
 

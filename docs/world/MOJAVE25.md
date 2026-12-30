@@ -42,7 +42,7 @@ tools/gallery.sh check --mojave
 
 ## Open the survey offline
 
-[Download the current regional viewer](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-mid-20261230/Regional.html) and the [25 m layers](https://github.com/xberenguer/mini-world-blood/releases/tag/mojave-25m-20261230).
+[Download the current regional viewer](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-slopes-20261230/Regional.html) and the [25 m layers](https://github.com/xberenguer/mini-world-blood/releases/tag/mojave-25m-20261230).
 
 | File | Use |
 | --- | --- |
