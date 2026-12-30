@@ -45,9 +45,21 @@ fn travel_step(n:i32)->i32 {
 @derive(Copy)
 struct TravelCut {a:i32=0,b:i32=0,pan:i32=0,at:i32=0}
 
-// Compare against the last successful capture, including after a drag
-// offscreen. Only window changes need priority. Motion inside a window
-// continues on the ordinary page cycle, even during accelerated replay.
+// Bit 7 is never requested. Retire an interrupted downtown exposure until
+// travel_captured succeeds, even if a seek crosses the same edge twice.
+// Consecutive frames inside a window keep the ordinary one-page cycle.
+priv fn travel_interrupt(mut a:TravelAtlas,k:u64) {
+    if a.pages[k].captured!=0 {a.pages[k].captured=128}
+}
+
+priv fn travel_downtown(mut a:TravelAtlas,k:u64,mask:u8) {
+    let last=a.pages[k].touched
+    if mask!=a.pages[k].captured || (last!=0 && last+1<a.serial) {
+        travel_interrupt(mut a,k)
+    }
+    a.pages[k].requested=mask
+}
+
 fn travel_windows(mut a:TravelAtlas,cols:[TravelCut],rows:[TravelCut],ms:i64,t:VegasTime,sky:Conditions) {
     if rows[11].a<rows[11].b {
         if cols[14].a<cols[14].b {
@@ -56,11 +68,18 @@ fn travel_windows(mut a:TravelAtlas,cols:[TravelCut],rows:[TravelCut],ms:i64,t:V
             if age>=0 && age<PLAZA_SHOW_MS {west|=1}
             if canopy_age(ms,t)>=0 {west|=2}
             if hotel_pool_power(t)>0 {west|=4}
-            a.pages[TRAVEL_FREMONT.to_u64()].requested=west
+            if plaza_watch_time(ms) {west|=8}
+            // All ten lamp anchors share this fade, including the clearing tail.
+            if north_diversion(32,1,ms).strength>0 {west|=16}
+            travel_downtown(mut a,TRAVEL_FREMONT.to_u64(),west)
         }
         if cols[15].a<cols[15].b {
             let night=mantis_night(t,DistrictClock{now:ms,phase:ms,sky:sky})
-            a.pages[TRAVEL_MANTIS.to_u64()].requested=if night.power>0 {1u8} else {0}
+            let east=if night.power>0 {1u8} else {0}
+            // Two festival days with eight outdoor slots and a dark gap each.
+            let f=east_festival(ms)
+            if f.day!=0 {east|=((f.day-1)*9+f.show+2).to_u8()<<1}
+            travel_downtown(mut a,TRAVEL_MANTIS.to_u64(),east)
         }
     }
     if rows[12].a<rows[12].b && cols[15].a<cols[15].b {

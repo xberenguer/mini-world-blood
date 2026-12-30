@@ -1,23 +1,34 @@
 namespace projector
 
-// Four Queens South, OSM part 206291999. A half-row records its rise
-// in the upper six bits, and which of its west/east taps are visible.
-// Keep this separate from both registered north exposures and SUN1.
+// North tower faces share one half-row projection. The upper six bits
+// encode the rise, the two low bits are the west and east visible taps.
+@derive(Copy)
+struct FremontFront {
+    x:i32,y:i32,w:i32,h:i32,rise:i32,sill:i32,cortez:bool=false
+}
+
 const FQ_LEFT:i32= -103
 const FQ_TOP:i32= -1202
 const FQ_WIDTH:i32=17
 const FQ_ROWS:i32=22
 const FQ_TAPS:u64=17*44
 
-priv fn fq_box()->MapBox {
-    MapBox{left:FQ_LEFT,top:FQ_TOP,right:FQ_LEFT+FQ_WIDTH,bottom:FQ_TOP+FQ_ROWS}
+priv fn fq_front()->FremontFront {
+    // Four Queens South retains the first old roof pixel.
+    FremontFront{x:FQ_LEFT,y:FQ_TOP,w:FQ_WIDTH,h:FQ_ROWS,rise:FQ_SOUTH_RISE,sill:FQ_SOUTH_OLD+1}
+}
+
+priv fn cortez_front()->FremontFront {
+    // El Cortez includes the last tap of its own old top in the sill.
+    // No part of the lower rooms, garage or entrance is extended.
+    FremontFront{x:33,y: -1279,w:10,h:17,rise:CORTEZ_RISE,sill:CORTEZ_OLD,cortez:true}
 }
 
 // A SUN1 tile gives an upper bound, never a new footprint. A closer
 // building whose earliest possible roof reaches this column wins.
 // Look ahead by the same 225 half-rows as north_hidden, once at load.
-priv fn fq_front_limit(sun:[u8],x:i32,front:i32)->i32 {
-    let stop=2*front+1-FQ_SOUTH_OLD
+priv fn front_limit(sun:[u8],x:i32,front:i32,sill:i32)->i32 {
+    let stop=2*front+2-sill
     let col=(x-NORTH_LEFT)/2
     for y in front+1..=front+113 {
         let at=32+2*(((y-NORTH_TOP)/2)*SOLAR_W+col)
@@ -28,8 +39,7 @@ priv fn fq_front_limit(sun:[u8],x:i32,front:i32)->i32 {
 }
 
 // Match north_structure's four ray positions and its strict depth tie.
-// A column in front of the new surface still owns its tap.
-priv fn fq_face_tap(x:i32,row:i32,z:i32)->u8 {
+priv fn front_tap(x:i32,row:i32,z:i32)->u8 {
     let taps=0u8
     for u in 0i32..2 {
         let ink=fremont_sample(x.to_f64()+u.to_f64()*0.5-0.25,row.to_f64()*0.5-0.25)
@@ -38,66 +48,76 @@ priv fn fq_face_tap(x:i32,row:i32,z:i32)->u8 {
     if taps==0 {0u8} else {(z.to_u8()<<2)|taps}
 }
 
-priv fn fq_faces(mut taps:[u8],limits:[i32]) {
-    if taps.len()!=FQ_TAPS || limits.len()!=17 {return}
+priv fn front_faces(mut taps:[u8],limits:[i32],s:FremontFront,runs:[(i32,i32,i32)]) {
+    let w=s.w.to_u64()
+    if taps.len()!=(2*s.w*s.h).to_u64() || limits.len()<w {return}
     let edge=[0i32;17]
     // Runs are ordered from back to front. Project both half-rows of
     // each roof sample exactly once, retaining gaps between the runs.
-    for r in FQ_SOUTH_RUNS {
-        let col=(r.0-FQ_LEFT).to_u64()
-        let first=2*r.1-FQ_SOUTH_RISE
-        let end=2*r.2+2-FQ_SOUTH_RISE
+    for r in runs {
+        let col=(r.0-s.x).to_u64()
+        let first=2*r.1-s.rise
+        let end=2*r.2+2-s.rise
         for y in first..std.num.min(end,limits[col]) {
-            taps[(y-2*FQ_TOP).to_u64()*17+col]=fq_face_tap(r.0,y,FQ_SOUTH_RISE)
+            taps[(y-2*s.y).to_u64()*w+col]=front_tap(r.0,y,s.rise)
         }
         edge[col]=end
     }
-    // Only the nearest run has a visible front wall. Keep the old
-    // ten-half-sample podium itself, including its first roof pixel.
-    for col in 0u64..17 {
+    // Only the nearest run has a visible front wall.
+    for col in 0u64..w {
         let first=edge[col]
         if first==0 {continue}
-        let end=std.num.min(limits[col],first+FQ_SOUTH_RISE-FQ_SOUTH_OLD-1)
+        let end=std.num.min(limits[col],first+s.rise-s.sill)
         for y in first..end {
-            let z=FQ_SOUTH_RISE-1-(y-first)
-            taps[(y-2*FQ_TOP).to_u64()*17+col]=fq_face_tap(FQ_LEFT+col.to_i32(),y,z)
+            let z=s.rise-1-(y-first)
+            taps[(y-2*s.y).to_u64()*w+col]=front_tap(s.x+col.to_i32(),y,z)
         }
     }
 }
 
-priv fn fq_cover(mut mask:[u8],stride:i32,taps:[u8]) {
-    if stride<FQ_WIDTH || stride>NORTH_COLS || taps.len()!=FQ_TAPS ||
-            mask.len()<((FQ_ROWS-1)*stride+FQ_WIDTH).to_u64() {return}
-    for j in 0u64..22 {
-        for i in 0u64..17 {
-            let a=j*34+i
-            mask[j*stride.to_u64()+i]|=(taps[a]&3)|((taps[a+17]&3)<<2)
+priv fn front_cover(mut mask:[u8],stride:i32,taps:[u8],s:FremontFront) {
+    if stride<s.w || stride>NORTH_COLS || taps.len()!=(2*s.w*s.h).to_u64() ||
+            mask.len()<((s.h-1)*stride+s.w).to_u64() {return}
+    let w=s.w.to_u64()
+    for j in 0u64..s.h.to_u64() {
+        for i in 0u64..w {
+            let a=j*2*w+i
+            mask[j*stride.to_u64()+i]|=(taps[a]&3)|((taps[a+w]&3)<<2)
         }
     }
 }
 
-// Bind the same visible taps to both the close and regional traffic
-// masks only after the original surveys have passed all checks.
-priv fn fq_attach(mut n:North,sun:[u8]) {
-    if sun.len()<SOLAR_BASE || n.fq_face.len()!=0 {return}
+priv fn front_attach(mut cover:[u8],sun:[u8],s:FremontFront,runs:[(i32,i32,i32)])->Vec<u8> {
+    let limit=[0i32;17]
+    for r in runs {
+        limit[(r.0-s.x).to_u64()]=front_limit(sun,r.0,r.2,s.sill)
+    }
+    let taps=Vec.filled((2*s.w*s.h).to_u64(),0u8)
+    front_faces(mut taps,limit,s,runs)
+    let at=((s.y-NORTH_TOP)*NORTH_COLS+s.x-NORTH_LEFT).to_u64()
+    front_cover(mut cover[at..],NORTH_COLS,taps,s)
+    taps
+}
+
+// Bind visible taps to traffic cover only after both survey checks.
+// Eligibility and storage are independent for each property.
+priv fn front_bind(mut n:North,sun:[u8],queens:bool,cortez:bool) {
+    if sun.len()<SOLAR_BASE {return}
     let .Some(cover)=move n.cover else {n.cover=.None;return}
     if cover.len()==NORTH_BAND {
-        let limit=[0i32;17]
-        for r in FQ_SOUTH_RUNS {
-            limit[(r.0-FQ_LEFT).to_u64()]=fq_front_limit(sun,r.0,r.2)
+        if queens && n.fq_face.len()==0 {
+            n.fq_face=front_attach(mut cover,sun,fq_front(),FQ_SOUTH_RUNS)
         }
-        let taps=Vec.filled(FQ_TAPS,0u8)
-        fq_faces(mut taps,limit)
-        let at=((FQ_TOP-NORTH_TOP)*NORTH_COLS+FQ_LEFT-NORTH_LEFT).to_u64()
-        fq_cover(mut cover[at..],NORTH_COLS,taps)
-        n.fq_face=move taps
+        if cortez && n.cortez_face.len()==0 {
+            n.cortez_face=front_attach(mut cover,sun,cortez_front(),CORTEZ_RUNS)
+        }
     }
     n.cover=.Some(move cover)
 }
 
-fn fq_face_install(mut map:South) {
-    if !map.solar.fq_south {return}
+fn fremont_faces_install(mut map:South) {
+    if !map.solar.fq_south && !map.solar.cortez {return}
     let .Some(n)=move map.north else {map.north=.None;return}
-    if map.solar.data is .Some(sun) {fq_attach(mut n,sun)}
+    if map.solar.data is .Some(sun) {front_bind(mut n,sun,map.solar.fq_south,map.solar.cortez)}
     map.north=.Some(move n)
 }

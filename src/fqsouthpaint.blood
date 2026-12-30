@@ -14,16 +14,44 @@ priv fn fq_finish(u:i32,row:i32,z:i32,light:i32,bands:SkyBands)->u32 {
     let rail=below%2==0
     let mullion=u%3==0
     let trim=if below==0 {126i32} else if rail {79} else if mullion {46} else {0}
-    let weight=std.num.min(230,46+trim+light/3)
+    // Resolve the thin window reveals with the glass. Their share of
+    // a warm room stays in the same bay as the projected sample shrinks.
+    let glass=if rail || mullion {0i32} else {seed%43-22}
+    let weight=std.num.min(230,46+trim+light/3+glass)
     let day=twilight(0xd9c2b1,0x625b63,weight.to_u32())
-    let glow=if below==0 {29i32} else if rail {12} else if mullion {9}
-        else if seed%11<3 {78} else if seed%7<3 {35} else {7}
+    let room=if seed%11<3 {99i32} else if seed%7<3 {41} else {5}
+    let glow=if below==0 {29i32} else if mullion {8+room/8}
+        else if rail {10+room/3} else {room}
     let night=twilight(0xf4c58d,0x211d2a,(glow+seed%5).to_u32())
     sun_pixel(day,night,bands)
 }
 
-priv fn fq_material(mut plane:[u32],taps:[u8],t:VegasTime,level:i32) {
-    if plane.len()!=FQ_TAPS/2 || taps.len()!=FQ_TAPS {return}
+// El Cortez, OSM 204346639. Restrict individual window contrasts to
+// the two supported front bands. These are material estimates. The
+// north entrance sign is separate from the hotel.
+priv fn cortez_finish(u:i32,row:i32,z:i32,light:i32,bands:SkyBands)->u32 {
+    if z==CORTEZ_RISE {
+        let grainlet=grain(211+u/4,row/3)%7-3
+        return sun_pixel(tint(0xc2b6a9,grainlet),tint(0x25212b,grainlet/2),bands)
+    }
+    let below=CORTEZ_RISE-z-1
+    let col=u/2
+    let bay=(col>=1 && col<=2) || (col>=6 && col<=7)
+    let seed=grain(937+col,79+below/2)
+    let sill=z==CORTEZ_OLD
+    let band=below%2==0
+    let trim=if sill {115i32} else if below==0 {146} else if band {110} else if bay {9+seed%33} else {57}
+    let day=twilight(0xdbc7af,0x605e62,(trim+light/3).to_u32())
+    let room=if seed%8<3 {89i32} else if seed%5<2 {36} else {4}
+    let glow=if sill {8i32} else if below==0 {24}
+        else if !bay {if band {14i32} else {12}}
+        else if band {11+room/3} else {room}
+    let night=twilight(0xeec088,0x25202a,glow.to_u32())
+    sun_pixel(day,night,bands)
+}
+
+priv fn front_material(mut plane:[u32],taps:[u8],s:FremontFront,t:VegasTime,level:i32) {
+    if plane.len()!=(s.w*s.h).to_u64() || taps.len()!=2*plane.len() {return}
     let bands=sky_bands(level)
     let power=air_sun(t,level).power
     // Visible southwest face and short return in the Fremont grid.
@@ -32,38 +60,48 @@ priv fn fq_material(mut plane:[u32],taps:[u8],t:VegasTime,level:i32) {
     let n=t.cast_north.to_f64()/1000000.0
     let front=(224.0*power*std.f64.clamp(0.467*e+0.884*n,0.0,1.0)).to_i32()
     let side=(224.0*power*std.f64.clamp(0.884*e-0.467*n,0.0,1.0)).to_i32()
-    for j in 0i32..FQ_ROWS {
-        for i in 0i32..FQ_WIDTH {
+    for j in 0i32..s.h {
+        for i in 0i32..s.w {
             let samples=[0u32;4]
-            let direct=if i<3 {side} else {front}
+            let direct=if !s.cortez && i<3 {side} else {front}
             for v in 0i32..2 {
                 let row=2*j+v
-                let m=taps[(FQ_WIDTH*row+i).to_u64()]
+                let m=taps[(s.w*row+i).to_u64()]
                 if m==0 {continue}
                 for u in 0i32..2 {
                     if (m&(1u8<<u.to_u8()))==0 {continue}
-                    let c=fq_finish(2*i+u,row,(m>>2).to_i32(),direct,bands)
+                    let z=(m>>2).to_i32()
+                    let c=if s.cortez {cortez_finish(2*i+u,row,z,direct,bands)}
+                        else {fq_finish(2*i+u,row,z,direct,bands)}
                     samples[(2*v+u).to_u64()]=0xff000000|c
                 }
             }
-            plane[(j*FQ_WIDTH+i).to_u64()]=wide_quarter(samples[0],samples[1],samples[2],samples[3])
+            plane[(j*s.w+i).to_u64()]=wide_quarter(samples[0],samples[1],samples[2],samples[3])
         }
     }
 }
 
 // Both views start with fresh survey material. The normal travel blend
 // exchanges these two renderings once, before the final ASCII projection.
-fn fq_tower(mut dst:[u32],mut marks:[u64],map:South,
+priv fn front_draw(mut dst:[u32],mut marks:[u64],taps:[u8],s:FremontFront,
         left:i32,top:i32,n:i32,t:VegasTime,level:i32) {
-    if !map.solar.fq_south || !wide_event_visible(fq_box(),left,top,n) {return}
-    let .Some(north)=map.north else {return}
-    if north.fq_face.len()!=FQ_TAPS || dst.len()!=1280*832 {return}
+    let box=MapBox{left:s.x,top:s.y,right:s.x+s.w,bottom:s.y+s.h}
+    let size=(s.w*s.h).to_u64()
+    if taps.len()!=size*2 || !wide_event_visible(box,left,top,n) {return}
     let plane=[0u32;374]
-    fq_material(mut plane,north.fq_face,t,level)
-    wide_event_filter(mut dst,plane,FQ_WIDTH,fq_box(),left,top,n,true,true)
+    front_material(mut plane[..size],taps,s,t,level)
+    wide_event_filter(mut dst,plane[..size],s.w,box,left,top,n,true,true)
     if n==128 && marks.len()==832 {
-        let x=((FQ_LEFT+8-VALLEY_TILE_LEFT)*128-left)/128
-        let y=((FQ_TOP+11-VALLEY_TILE_TOP)*128-top)/128
-        region_mark(mut marks,x,y,12)
+        let x=((s.x+s.w/2-VALLEY_TILE_LEFT)*128-left)/128
+        let y=((s.y+s.h/2-VALLEY_TILE_TOP)*128-top)/128
+        region_mark(mut marks,x,y,std.num.max(s.w,s.h)/2+1)
     }
+}
+
+fn fremont_towers(mut dst:[u32],mut marks:[u64],map:South,
+        left:i32,top:i32,n:i32,t:VegasTime,level:i32) {
+    if dst.len()!=1280*832 || (!map.solar.fq_south && !map.solar.cortez) {return}
+    let .Some(north)=map.north else {return}
+    if map.solar.fq_south {front_draw(mut dst,mut marks,north.fq_face,fq_front(),left,top,n,t,level)}
+    if map.solar.cortez {front_draw(mut dst,mut marks,north.cortez_face,cortez_front(),left,top,n,t,level)}
 }

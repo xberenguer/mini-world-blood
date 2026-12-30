@@ -84,8 +84,9 @@ at LAX and El Prat. The KLAS ground mask, Strip roof identifiers and
 Vegas solar fixes are specific to their checked surveys. Require evidence
 for each location before adding any extra lamps or changing a footprint.
 
-At [Four Queens South](FREMONT-HOTELS.md#four-queens-south-tower), check a
-taller roof next to a moving canopy. Test foreground coverage and sun
+At [Four Queens South](FREMONT-HOTELS.md#four-queens-south-tower) and
+[El Cortez](FREMONT-HOTELS.md#el-cortez-on-fremont-east), check a
+taller roof above the original lower floors. Test foreground coverage and sun
 direction on both sides of the detailed view. Keep the correction keyed
 to its Vegas survey. In LA and Barcelona, verify foreground occlusion
 and a reversible clock seek using registered local buildings before

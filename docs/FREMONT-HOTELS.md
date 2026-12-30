@@ -111,3 +111,27 @@ x 1358–1359 and y 811–812. Check both sides of the half-pixel offset,
 the moving canopy and the return trip from the regional view. In a
 replay, seek across a pool or show closing time and compare the result
 with a fresh view at the same instant once the visible pages refresh.
+
+## El Cortez on Fremont East
+
+Choose **El Cortez** in Places or use `-1205 -3328` at field 128. The
+view stops at the northern pan limit. Look just above the centre of
+the screen. The rear tower is distinct from the low casino, Cabana
+Suites and parking garage. The [hotel history](https://elcortezhotelcasino.com/about-us/timeline/)
+identifies the 15-storey addition.
+
+In the Clark County survey, the continuous roof band over the
+[mapped building](https://www.openstreetmap.org/way/204346639) stands
+52.23–54.14 metres above grade. The [registered inset](../src/cortez.blood)
+uses all 59 positions with four interior samples on this band. Replace
+the low rise of 10 half-samples with the absolute rise of 29 there.
+Retain the original high end and isolated returns pending more evidence.
+Check 27 complete roof cells and 36 front cells in projection. The
+[same sweep](../src/fqsouth.blood) updates 18 near sun cells and two
+regional ones. Casts depend on sun direction and disappear at night.
+
+The pale surface, banding and sparse room lighting are estimates. Only
+the two well-supported front sections receive window contrast. The
+[historic sign](https://npgallery.nps.gov/pdfhost/docs/NRHP/Text/13000010.pdf#page=6)
+belongs on the lower wing. The [new north entrance sign](https://www.yesco.com/yesco-fabricates-installs-new-signage-for-historic-el-cortez-hotel-casino-in-las-vegas/)
+is also separate. Leave both off the tower.
