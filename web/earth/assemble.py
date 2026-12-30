@@ -13,7 +13,7 @@ PROVIDERS = ("../weather/region-grid.js", "../weather/goes.js", "../weather/arch
              "west.js", "gfs.js")
 BARCELONA = (
     ("barcelona-region.bin", 6303814, "1c8ddd95b46cf96662a85039241dad17c98a3c5d2cb9636e47981ad6ad86ee4a"),
-    ("barcelona.bin", 231596235, "10fa1d84b9ff2c0b561d8fcbf5692649d85da8cbe8a18f4e643aa001accb37e9"),
+    ("barcelona.bin", 231654881, "126328a2492baf992b73b0a10f63c3d8f7f0f4b59318c7655ca0af3b3456b77b"),
 )
 EARTH = ("earth.bin", 58321092, "2223e7be369e238236784b788d32647ed043c267392083432203b13405510d48")
 MOJAVE = ("earth-mojave.bin", 3264068, "a1d99fe7f18e5186e8d6620d992f1c68cedd174c341aeb2d806fe6ff50761035")
@@ -154,13 +154,26 @@ def assemble(wasm, maps, target, *, online=False, weather=False, mojave=None, hi
                 raise ValueError("Use a local Barcelona survey directory")
             for number, pin in enumerate(BARCELONA, 11):
                 layers.append(payload(survey(barcelona, pin), folder if online else None, city=number))
-        for mark, value in [("__EARTH_CURRENT__", forecast), ("__EARTH_INPUTS__", "\n".join(layers)), ("__EARTH_WORKER__", script("worker.js")),
+        for mark, value in [("__EARTH_CURRENT__", forecast), ("__EARTH_WORKER__", script("worker.js")),
                             ("__EARTH_VIEW__", script("view.js"))]:
             if html.count(mark) != 1:
                 raise ValueError(f"Unexpected template marker {mark}")
             html = html.replace(mark, value)
+        # Keep large ASCII payloads out of the multilingual Unicode
+        # template. Widening each embedded byte for a single glyph used
+        # several extra copies of the entire survey at each replacement.
+        if html.count("__EARTH_INPUTS__") != 1:
+            raise ValueError("Unexpected input marker")
+        before, after = html.split("__EARTH_INPUTS__")
         page = folder / "page"
-        page.write_text(html, encoding="utf-8")
+        with page.open("xb") as out:
+            out.write(before.encode("utf-8"))
+            for index, layer in enumerate(layers):
+                if index:
+                    out.write(b"\n")
+                out.write(layer.encode("ascii"))
+            out.write(after.encode("utf-8"))
+        layers.clear()
         outputs = [(p, target.parent / p.name) for p in sorted(folder.iterdir()) if p != page] + [(page, target)]
         for _, destination in outputs:
             if destination.exists() or destination.is_symlink():
@@ -168,7 +181,11 @@ def assemble(wasm, maps, target, *, online=False, weather=False, mojave=None, hi
         for source, destination in outputs:
             source.chmod(0o644)
             os.link(source, destination)
-            print(destination.name, destination.stat().st_size, digest(destination.read_bytes()))
+            checksum = hashlib.sha256()
+            with destination.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    checksum.update(chunk)
+            print(destination.name, destination.stat().st_size, checksum.hexdigest())
 
 
 if __name__ == "__main__":

@@ -31,31 +31,41 @@ fn bcn_paint(mut frame:BcnScene,raw:[u8],v:LaView,ms:i64,ref_z:f64,area:[u32],la
 
 fn bcn_still(mut frame:BcnScene,raw:[u8],v:LaView,ms:i64,ref_z:f64,area:[u32],lamps:[u32]) {
     let land=raw[bcn_ground_start(raw)..bcn_bus_start(raw)]
+    let harbor=if raw.len()==BCN3_BYTES {raw[BCN3_HARBOR..BCN3_ARTERIALS]}
+        else if raw.len()==BCN2_BYTES {raw[BCN2_HARBOR..]} else {raw[..0]}
     let t=bcn_clock(ms,v)
     let stamp=ms/10000
     let site=bcn_lift(v,bcn_height(land,SAG_E,SAG_N)-ref_z)
     let clock=bcn_sagrada_lights(t,ms)
     let air=raw.len()==BCN3_BYTES && prat_frame(v,3070.0)
     if frame.sag!=clock || frame.stamp!=stamp || frame.pose.east!=v.east || frame.pose.north!=v.north || frame.pose.zoom!=v.zoom {
-        let l=basin_light(bcn_clock(stamp*10000,v),Conditions{})
-        bcn_terrain(mut frame.base,land,v,t,l,ref_z,area,lamps)
+        // The cached geometry, terrain and cast shadows share one solar
+        // sample. Using the first playback second here left different
+        // shadows after a rewind to the same UTC instant.
+        let sun=bcn_clock(stamp*10000,v)
+        let l=basin_light(sun,Conditions{})
+        bcn_terrain(mut frame.base,land,v,sun,l,ref_z,area,lamps)
         for k in 0u64..frame.depth.len() {frame.depth[k]=0}
         bcn_streets(mut frame.base,frame.depth,raw,land,v,l,ref_z)
         bcn_port_ground(mut frame.base,frame.depth,land,v,l,ref_z)
-        bcn_placa_ground(mut frame.base,frame.depth,land,v,l,ref_z,t)
+        bcn_placa_ground(mut frame.base,frame.depth,land,v,l,ref_z,sun)
         bcn_buildings(mut frame.base,mut frame.depth,raw,land,v,l,ref_z,true)
-        bcn_sagrada_shadow(mut frame.depth,site,l,t)
+        bcn_sagrada_shadow(mut frame.depth,site,l,sun)
         la_building_light(mut frame.base,mut frame.depth,l)
         bcn_buildings(mut frame.base,mut frame.depth,raw,land,v,l,ref_z,false)
-        bcn_sagrada(mut frame.base,mut frame.depth,site,l,ms,t)
+        // Scheduled lamps keep their exact second and millisecond. Their
+        // intensity already participates in the cache key above.
+        let monument=sun
+        monument.second=t.second
+        bcn_sagrada(mut frame.base,mut frame.depth,site,l,ms,monument)
         bcn_points(mut frame.base,frame.depth,raw,land,v,l,ref_z)
-        bcn_beach(mut frame.base,frame.depth,land,v,l,ref_z,t)
+        bcn_beach(mut frame.base,frame.depth,land,v,l,ref_z,sun)
         if raw.len()>=BCN2_BYTES {
-            bcn_harbor(mut frame.base,frame.depth,land,v,l,ref_z,t,raw[raw.len()-11616..])
+            bcn_harbor(mut frame.base,frame.depth,land,v,l,ref_z,sun,harbor)
         }
         if air {
             if frame.airdepth.len()==0 {frame.airdepth=Vec.filled(1280*832,0u16)}
-            bcn_airport(mut frame.base,mut frame.airdepth,v,l,ref_z,t,ms)
+            bcn_airport(mut frame.base,mut frame.airdepth,v,l,ref_z,sun,stamp*10000)
         }
         frame.sag=clock
         frame.stamp=stamp
@@ -72,8 +82,13 @@ fn bcn_motion(mut out:[u32],depth:[u16],airdepth:[u16],raw:[u8],v:LaView,ms:i64,
     bcn_port(mut out,depth,land,v,l,ref_z,t,ms)
     bcn_placa_activity(mut out,depth,land,v,l,ref_z,t,ms)
     if raw.len()>=BCN2_BYTES {
-        bcn_boats(mut out,depth,land,v,l,ref_z,t,ms,raw[raw.len()-11616..])
+        let harbor=if raw.len()==BCN3_BYTES {raw[BCN3_HARBOR..BCN3_ARTERIALS]} else {raw[BCN2_HARBOR..]}
+        bcn_copa_nadal(mut out,depth,land,v,l,ref_z,ms)
+        bcn_boats(mut out,depth,land,v,l,ref_z,t,ms,harbor)
         bcn_traffic(mut out,depth,raw,land,v,l,ref_z,t,ms)
+    }
+    if raw.len()==BCN3_BYTES {
+        bcn3_arterials(mut out,depth,raw,raw[BCN3_ARTERIALS..],land,v,l,ref_z,t,ms)
     }
     if air {bcn_airport_activity(mut out,airdepth,v,l,ref_z,t,ms)}
     let bus=bcn_bus_start(raw)

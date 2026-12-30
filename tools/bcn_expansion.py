@@ -12,7 +12,7 @@ from pack_sphere import crc32c
 
 ORIGINAL = "dd3d313d7288dec8fbbac37460a2e615e88f1800cfac75c3edcce9f43ae7a454"
 CORE = "7928cd7ba5145aac4349a3a9f6346ffa3259037d9b5bf78113a8d64816b74fe3"
-METRO = "10fa1d84b9ff2c0b561d8fcbf5692649d85da8cbe8a18f4e643aa001accb37e9"
+METRO = "126328a2492baf992b73b0a10f63c3d8f7f0f4b59318c7655ca0af3b3456b77b"
 STREETS = (
     ("inside.gz", 2908460, "6345931fae87ce84daa89a82507b9ff46428db35b88aff4e7655671b94f29772"),
     ("outside.gz", 10737948, "0cb9e690c01f909c5548de1a691871b84104ee473aa1a89e4bae6514fc080f66"),
@@ -137,6 +137,7 @@ def city(root):
 
 def metropolitan(root):
     from bcn_metro import metro_buildings
+    from bcn_arterials import arterials
     from bcn_metro_land import metropolitan_ground
 
     sheet = District()
@@ -153,9 +154,15 @@ def metropolitan(root):
     total = last + len(services)
     if total != end + 11616:
         raise ValueError("Unknown public transport or harbor payload")
-    header = HEADER.pack(b"BCN3", total, len(sheet.tiles), first, last,
+    # Traffic refers to exact packed path offsets. The lookup validates
+    # the entire geometry section independently of the file length.
+    prefix = HEADER.pack(b"BCN3", total, len(sheet.tiles), first, last,
                          *sheet.counts, start, end, total, 0, 0)
-    return b''.join((header, body, land, terrain, services))
+    table = arterials(root, prefix+body)
+    size = total+len(table)
+    header = HEADER.pack(b"BCN3", size, len(sheet.tiles), first, last,
+                         *sheet.counts, start, end, total, size, 0)
+    return b''.join((header, body, land, terrain, services, table))
 
 
 def build(root, path, outer=False):

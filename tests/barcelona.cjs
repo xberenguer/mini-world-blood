@@ -71,13 +71,15 @@ async function frame(row) {
   await ask({kind:'start',files},'ready');
   assert.equal(requests.size,0);
   for (const row of hashes) await frame(row);
-  for (const tag of ['sag-lit','sagBefore','sagDuring','sag-lit','sand-next','sand','sand-next','busTurn','bus19','busTurn'])
-    await frame(hashes.find(row=>row[0]===tag));
+  const replay = ['sag-lit','sagBefore','sagDuring','sag-lit','sand-next','sand','sand-next',
+    'busTurn','bus19','busTurn','mataronight','edge','mataro','mataronight','c581','c580',
+    'ap71','ap70','c321','c320','turn','clearwater','swim2','swim','t1night','t1'];
+  for (const tag of replay) await frame(hashes.find(row=>row[0]===tag));
   const ms=+hashes[0][1];
   const pose=await ask({kind:'view',ms,commands:[[1,0,0,0,0,1000],[2,640000,416000,0,0,16000]]},'frame');
   assert.deepEqual([pose.east,pose.north,pose.zoom],[0,0,16000]);
   const drag=await ask({kind:'view',ms,commands:[[2,640000,416000,-140000,24000,16000]]},'frame');
   assert(drag.east>0 && drag.north<0);
   await ask({kind:'view',ms,commands:[[1,0,0,0,0,34000]]},'error');
-  console.log(hashes.length,'native views, 10 replay frames, centred zoom, pan and rejection passed');
+  console.log(hashes.length,'native views,',replay.length,'replay frames, centred zoom, pan and rejection passed');
 })().catch(e=>{console.error(e); process.exitCode=1;});
