@@ -1,0 +1,97 @@
+namespace projector
+
+// Mapped location in LA centimetres, seaward unit vector in 10,000ths
+// and LA County tower inventory ID. The county points identify sites.
+// The coastline and footprint, where available, supply the orientation.
+const BEACH_LOOKOUTS:[(i32,i32,i16,i16,u16);27]=[
+    (-2554694,-269175,-6689,-7434,16607),
+    (-2520718,-299574,-5891,-8080,15881),
+    (-2504830,-313669,-7176,-6964,15882),
+    (-2486670,-329830,-6499,-7600,16608),
+    (-2348543,-476989,-5871,-8095,15764),
+    (-2287512,-545198,-8276,-5613,16609),
+    (-2264328,-574573,-8181,-5750,15766),
+    (-2253600,-589285,-7486,-6631,15992),
+    (-2247398,-597862,-8566,-5161,15767),
+    (-2224310,-630265,-8536,-5210,15820),
+    (-2147826,-732998,-6483,-7614,15935),
+    (-2138271,-744888,-7797,-6261,15907),
+    (-2127099,-754821,-8159,-5781,16012),
+    (-2045084,-873157,-8634,-5045,15823),
+    (-1957304,-1019291,-8916,-4529,15801),
+    (-1855484,-1229233,-8843,-4668,15804),
+    (-1824540,-1296921,-9553,-2956,16059),
+    (-1815126,-1321757,-9411,-3382,16015),
+    (-1654272,-1703049,-9426,-3339,16065),
+    (-1645527,-1730776,-9426,-3339,16060),
+    (-1634833,-1757642,-9309,-3652,16061),
+    (-1612374,-1812995,-9123,-4095,16079),
+    (-1601086,-1840018,-9189,-3945,16042),
+    (-1594792,-1853219,-9189,-3945,16080),
+    (-1587737,-1872430,-9192,-3938,16008),
+    (-1578339,-1889105,-9192,-3938,16009),
+    (-1566812,-1916999,-9264,-3765,16617)]
+
+// The Tower 41 ramp and cone enclosure project to 374.4–384.3 m
+// south, 30.6–42.8 m up the strand. Leave clear approaches on both sides.
+priv fn beach_reserved(r:BeachVisit)->bool {
+    r.south+2.2>=374.0 && std.f64.min(r.south-2.0,r.aisle-0.55)<=385.0
+}
+
+@derive(Copy)
+struct BeachWatch {open:f64=0.0,cones:f64=0.0,look:f64=0.0,flag:f64=0.0}
+
+// LACoFD's example summer duty day. The season and opening sequence
+// are modeled. No individual shift records or safety instructions.
+priv fn beach_watch(t:VegasTime,ms:i64,id:i32)->BeachWatch {
+    let day=100*t.month+t.day
+    if day<624 || day>907 || playa_access(t).closed {return BeachWatch{}}
+    let s=(3600*t.hour+60*t.minute+t.second).to_f64()+(ms%1000).to_f64()*0.001
+    let lead=(id%37).to_f64()
+    let start=35870.0+lead
+    let end=64800.0-lead
+    if s<=start || s>=end {return BeachWatch{}}
+    let open=roof_curve(std.f64.min(s-start,end-s)/50.0)
+    let cones=roof_curve((s-start-35.0)/42.0)*roof_curve((61440.0+lead-s)/196.0)
+    let flag=roof_curve(std.f64.min(s-start-55.0,end-s-26.0)/18.0)
+    let period=(19500+id%5230).to_i64()
+    let phase=(ms%period).to_f64()*6.28318530718/period.to_f64()
+    BeachWatch{open:open,cones:cones,flag:flag,look:std.f64.sin(phase)}
+}
+
+@derive(Copy)
+struct GuardPlatform {p:MapPin,along:MapPin,sea:MapPin,z:f64,id:i32}
+
+priv fn guard_platform(v:LaView,i:u64)->GuardPlatform {
+    let (x,y,e,n,id)=BEACH_LOOKOUTS[i]
+    let de=e.to_f64()*0.0001
+    let dn=n.to_f64()*0.0001
+    let z=v.zoom
+    GuardPlatform{p:la_xy(v,x.to_f64()*0.01,y.to_f64()*0.01,0.0),id:id.to_i32(),z:z,
+        along:MapPin{x:z*( -0.277079*dn-0.267761*de),y:z*(0.186376*dn-0.195327*de)},
+        sea:MapPin{x:z*(0.277079*de-0.267761*dn),y:z*( -0.186376*de-0.195327*dn)}}
+}
+
+@inline
+priv fn guard_pin(a:GuardPlatform,x:f64,y:f64,h:f64)->MapPin {
+    MapPin{x:a.p.x+x*a.along.x+y*a.sea.x,y:a.p.y+x*a.along.y+y*a.sea.y-0.2725*a.z*h}
+}
+
+fn la_beach_lifeguards(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,air:RegionAir,m:PortMetSample) {
+    if !(v.zoom>0.41 && v.zoom<=48.0) || ms<1577836800000 || ms>4102444800000 ||
+            g.len()!=1280*832 || d.len()!=g.len() {return}
+    let body=(roof_curve((v.zoom-0.41)/1.63)*256.0).to_i32()
+    let detail=(roof_curve((v.zoom-1.75)/3.50)*256.0).to_i32()
+    if body==0 {return}
+    let reach=v.zoom*(3.6+4.0*std.f64.max(std.f64.abs(l.shift.x),std.f64.abs(l.shift.y)))+3.0
+    for i in 0u64..BEACH_LOOKOUTS.len() {
+        let a=guard_platform(v,i)
+        if !grand_in(a.p,reach) {continue}
+        let point=la_ground(v,a.p.x,a.p.y)
+        let place=planet_degrees(LA_ORIGIN_E.to_f64()+point.x,LA_ORIGIN_N.to_f64()+point.y,PLANET_NEAR)
+        let watch=beach_watch(la_location_date(ms,place.lat,place.lon),ms,a.id)
+        guard_porch(mut g,d,v,l,a,body,detail)
+        guard_room(mut g,d,v,l,a,watch,body,detail)
+        if detail>0 && watch.open>0.0 {guard_post(mut g,d,v,l,a,watch,ms,air,m,detail)}
+    }
+}
