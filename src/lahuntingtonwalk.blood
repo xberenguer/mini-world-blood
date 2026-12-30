@@ -1,0 +1,146 @@
+namespace projector
+
+// Huntington Beach Municipal Code 13.08.070(A). Stay within the
+// Seapoint to 22nd Street exception and keep a six-foot maximum lead.
+priv fn hunt_demand(ms:i64,a:RegionAir,m:PortMetSample,w:HuntWaves)->BeachDemand {
+    let t=la_location_date(ms,33.67384, -118.02686)
+    let day=t.month*100+t.day
+    if t.hour<5 || t.hour>=22 || a.sky.rain || a.sky.wet>0 || a.surface>0 ||
+            t.year==2020 && day>=501 && day<=504 ||
+            t.year==2021 && day>=1003 && (day<=1010 || day==1011 && t.hour<6) {return BeachDemand{}}
+    let q=beach_demand(t,a,m,BeachAccess{})
+    // There is no dog count at this resolution. Use the regional
+    // seasonal attendance curve only for relative walking propensity.
+    q.walk*=roof_curve((1.35-w.tide)/0.42)*roof_curve((2.05-w.reach)/0.55)
+    if m.wave.at>0 {q.walk*=roof_curve((2.25-m.wave.height)/0.90)}
+    q
+}
+
+@derive(Copy)
+struct HuntWalk {
+    pair:RosiePair,s:f64,u:f64,distance:f64,dir:f64,dog_s:f64,dog_u:f64
+}
+
+// Ease to rest, sniff, then pick up the same stride. Each stride is
+// driven by distance, so the feet stay planted through the stop.
+priv fn hunt_walk(ms:i64,q:BeachDemand,w:HuntWaves,i:i32)->HuntWalk {
+    let lane=i%2
+    let dir=if lane==0 {1.0f64} else { -1.0}
+    let seed=grain(q.date,531+lane)
+    let now=ms+seed.to_i64()*3+(i/2).to_i64()*56250
+    let lap=(now/225000).to_i32()
+    let id=grain(lap+i*117,seed)
+    let t=(now%37500).to_f64()*0.001
+    let halt=11.0+0.001*(id%12700).to_f64()
+    let r=t-halt
+    let a=std.f64.clamp(r,0.0,1.0)
+    let b=std.f64.clamp(r-5.0,0.0,1.0)
+    let speed=1.0-a+b
+    let pause=0.5*a*a+std.f64.clamp(r-1.0,0.0,4.0)+0.5*b*(2.0-b)
+    let meters=(now%225000/37500).to_f64()*44.0+(t-pause)*(44.0/32.5)
+    let s= -80.0+dir*(meters-132.0)
+    let along=0.13*s+id.to_f64()
+    let curve=std.f64.sin(along)
+    let inland=if lane==0 {0.55+0.91*w.reach+0.16*curve} else {7.9+1.25*curve}
+    let u=hunt_uprush(s,w.tide)+inland
+    let handler=hunt_world(s,u)
+    let nose=roof_curve((r-1.0)/0.72)*roof_curve((4.74-r)/0.92)
+    let size=0.77+0.01*(id%35).to_f64()
+    let ds=0.62+0.10*std.f64.sin(meters*1.42)+nose*0.07
+    let du=0.95+0.045*std.f64.sin(along*1.41)
+    let dog=hunt_world(s+dir*ds,u-du)
+    let fade=roof_curve(std.f64.min(meters,264.0-meters)/14.0)
+    let power=beach_presence(q.walk*(if lane==0 {1.0f64} else {0.80}),id)
+    let p=RosiePair{x:handler.x,y:handler.y,dog:dog.x,side:dog.y,dx:HUNT_E*dir,dy:HUNT_N*dir,
+        step:std.f64.sin(meters*std.f64.TAU/(0.71*size))*speed,
+        stride:std.f64.sin(meters*std.f64.TAU/1.34)*speed,
+        wag:std.f64.sin((ms%390).to_f64()*std.f64.TAU/390.0),sniff:nose,
+        size:size,id:id,opacity:(fade*power.to_f64()).to_i32(),lead:true,left:lane==1,pavement:true}
+    HuntWalk{pair:p,s:s,u:u,distance:meters,dir:dir,dog_s:s+dir*ds,dog_u:u-du}
+}
+
+priv fn hunt_prints(mut g:[u32],d:[u16],v:LaView,w:HuntWaves,p:HuntWalk,k:f64) {
+    let power=k*roof_curve((v.zoom-6.0)/13.0)*p.pair.opacity.to_f64()
+    if power<=0.0 {return}
+    let upper=p.dir<0.0
+    // Work back to the last planted shoe. A new wave covers the marks
+    // on the water side. Do not shift the prints every frame with a foot.
+    let footprint=p.distance/0.67-0.5
+    let last=std.f64.floor(footprint).to_i32()
+    for i in 0i32..9 {
+        if last<i {break}
+        let step=last-i
+        let diff=(footprint-step.to_f64())*0.67
+        let s=p.s-p.dir*diff
+        let curve=std.f64.sin(s*0.13+p.pair.id.to_f64())
+        let rise=if upper {7.9+1.25*curve} else {0.55+0.91*w.reach+0.16*curve}
+        let side=if step%2==0 {0.10f64} else { -0.10}
+        let u=hunt_uprush(s,w.tide)+rise
+        let fade=power*roof_curve((5.9-diff)/4.6)
+        let shoe=hunt_pin(v,s,u+side*p.dir)
+        la_oval(mut g,d,shoe,0.048*v.zoom,0.018*v.zoom,0x55453c,(fade*0.39).to_i32())
+        let low=u-0.97
+        let dry=if upper {1.0f64} else {roof_curve((low-hunt_curl(w,s).front)/0.4)}
+        if dry>0.0 {
+            for sign in [ -1.0f64,1.0] {
+                let paw=hunt_pin(v,s+0.16*sign,low+0.081*sign)
+                la_oval(mut g,d,paw,0.019*v.zoom,0.014*v.zoom,0x4d403a,(dry*fade*0.39).to_i32())
+            }
+        }
+    }
+}
+
+// A diffuse, broken reflection only on the fresh wet strip. Mirror
+// at ground height and let the next lip of foam hide the reflection.
+priv fn hunt_reflection(mut g:[u32],d:[u16],v:LaView,w:HuntWaves,p:HuntWalk,k:f64) {
+    if p.dir<0.0 {return}
+    let r=p.pair
+    let surf=hunt_curl(w,p.dog_s)
+    let shine=roof_curve((2.1+surf.front-p.dog_u)/1.5)*roof_curve((p.dog_u-surf.front+0.24)/0.54)
+    let alpha=(r.opacity.to_f64()*k*shine*0.38).to_i32()
+    if alpha<=0 {return}
+    let hip=rosie_joint(v,r, -0.25,0.0, -0.4)
+    let neck=rosie_joint(v,r,0.33,0.0, -0.46+r.sniff*0.21)
+    let shade=if r.id%6==4 {0xbfb39eu32} else {0x453836}
+    la_brush(mut g,d,v,hip,neck,0.103*v.zoom*r.size,shade,alpha,false)
+    let leg=la_xy(v,r.x,r.y,0.0)
+    let shoe=la_xy(v,r.x-0.17*r.stride*r.dx,r.y-0.17*r.stride*r.dy, -0.86)
+    la_brush(mut g,d,v,leg,shoe,0.096*v.zoom,0x473d42,alpha,false)
+}
+
+priv fn hunt_splash(mut g:[u32],d:[u16],v:LaView,l:BasinLight,w:HuntWaves,p:HuntWalk,k:f64) {
+    if p.dir<0.0 {return}
+    let r=p.pair
+    let surf=hunt_curl(w,p.dog_s)
+    let depth=surf.front-p.dog_u
+    let power=r.opacity.to_f64()*k*roof_curve((depth+0.11)/0.23)
+    if power<=0.0 {return}
+    let foam=sun_pixel(0xdbe6df,0x151b1e,l.sky)
+    for sign in [ -1.0f64,1.0] {
+        let paw=rosie_joint(v,r,sign*(0.21-0.16*r.step), -0.115,0.02)
+        let height=std.f64.max(0.0, -r.step*sign)
+        let droplet=rosie_joint(v,r,sign*0.26-0.21*height, -0.17,0.03+height*0.18)
+        la_oval(mut g,d,paw,0.047*v.zoom,0.017*v.zoom,foam,(power*0.68).to_i32())
+        la_oval(mut g,d,droplet,0.014*v.zoom,0.013*v.zoom,foam,(power*height*0.82).to_i32())
+    }
+}
+
+fn la_huntington(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,a:RegionAir,met:PortMet) {
+    if !la_huntington_visible(v) || !(v.zoom>0.52) || g.len()!=1280*832 || d.len()!=g.len() ||
+            ms<1577836800000 || ms>4102444800000 {return}
+    let m=portmet_sample(met,ms,v.east,v.north)
+    let w=hunt_waves(ms,a,m)
+    hunt_front(mut g,d,v,l,w)
+    if v.zoom<=1.6 {return}
+    let q=hunt_demand(ms,a,m,w)
+    if q.walk<=0.0 {return}
+    let detail=roof_curve((v.zoom-1.6)/4.0)
+    for i in 0i32..8 {
+        let p=hunt_walk(ms,q,w,i)
+        if p.pair.opacity<=0 || !grand_in(hunt_pin(v,p.s,p.u),3.2*v.zoom+3.0) {continue}
+        hunt_prints(mut g,d,v,w,p,detail)
+        hunt_reflection(mut g,d,v,w,p,detail)
+        rosie_pair(mut g,d,v,l,p.pair,detail)
+        hunt_splash(mut g,d,v,l,w,p,detail)
+    }
+}

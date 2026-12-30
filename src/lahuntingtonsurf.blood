@@ -1,0 +1,128 @@
+namespace projector
+
+// Seconds and metres. The swell clock and alongshore phase come from
+// a fresh regional report when the marine sampler has one. Convert
+// the virtual offshore wave to bounded, refracted motion on the beach.
+@derive(Copy)
+struct HuntWaves {
+    tide:f64,seconds:f64,turn:f64,group:f64,chop:f64
+    angle:f64,reach:f64,wind:f64
+}
+
+// Long Beach Channel 46256, 2025. Median significant wave height
+// and dominant period, then circular mean of the associated incoming
+// directions. Each row is one UTC month. See HUNTINGTON.md.
+const HUNT_SWELL:[(f64,f64,f64);12]=[
+    (0.67,15.38,231.0),(0.86,14.29,228.0),(0.93,14.29,231.0),
+    (0.86,15.38,211.0),(0.99,15.38,203.0),(0.90,15.38,204.0),
+    (0.90,15.38,207.0),(0.90,15.38,200.0),(0.92,14.29,209.0),
+    (0.76,14.29,213.0),(0.84,14.29,214.0),(0.64,13.33,227.0)]
+
+priv fn hunt_reference(ms:i64)->(f64,f64,f64) {
+    let utc=la_date(ms-ms%86400000+43200000)
+    utc.hour=12
+    let (i,j,t)=beach_months(utc)
+    let (a,b,c)=HUNT_SWELL[i]
+    let (x,y,z)=HUNT_SWELL[j]
+    (a+t*(x-a),b+t*(y-b),c+t*(z-c))
+}
+
+priv fn hunt_waves(ms:i64,a:RegionAir,m:PortMetSample)->HuntWaves {
+    let observed=m.wave.at>0 && m.wave.period>=1.0 && m.wave.period<=40.0
+    let (height,seconds,degrees)=hunt_reference(ms)
+    // Round the offline rate to whole daily cycles. A changing period
+    // can then cross midnight without jumping a crest along the shore.
+    let cycles=std.f64.round(86400.0/seconds).to_i64()
+    let rotation=((ms%86400000)*cycles%86400000).to_f64()*std.f64.TAU/86400000.0
+    if observed {
+        height=m.wave.height
+        seconds=m.wave.period
+        degrees=m.wave.direction
+        let period=std.f64.round(seconds*1000.0).to_i64()
+        rotation=(ms%period).to_f64()*std.f64.TAU/period.to_f64()
+    }
+    let strength=std.f64.sqrt(std.f64.clamp(height/1.27,0.0,3.3))
+    let from=degrees*std.f64.PI/180.0
+    let along=HUNT_E*std.f64.sin(from)+HUNT_N*std.f64.cos(from)
+    let angle=along*std.f64.TAU/std.f64.clamp(seconds*6.0,30.0,185.0)
+    let wind=if m.wind.at!=0 {m.wind.speed} else {std.f64.sqrt(a.east*a.east+a.north*a.north)}
+    let h=coast_sea_level(la_ground_time(ms),m.water)
+    HuntWaves{tide:std.f64.clamp(h, -1.8,1.8),seconds:seconds,
+        turn:rotation,angle:angle,
+        group:(ms%35400).to_f64()*std.f64.TAU/35400.0,chop:(ms%4270).to_f64()*std.f64.TAU/4270.0,
+        reach:1.52*strength,wind:std.f64.clamp(wind/10.0,0.0,1.0)}
+}
+
+@derive(Copy)
+struct HuntCurl {front:f64,surge:f64,phase:f64,lace:f64,breakage:f64}
+
+@inline
+priv fn hunt_curl(q:HuntWaves,s:f64)->HuntCurl {
+    let bar=std.f64.sin(q.group+0.131*s)
+    let shoal=std.f64.sin(0.386*s-0.78*bar)
+    let bend=strand_noise(s*0.45,9.0)*0.022
+    let phase=q.turn+s*q.angle+0.31*bar+0.19*shoal+bend
+    let spill=std.f64.sin(phase)
+    let chop=std.f64.sin(q.chop+0.68*s+0.59*shoal)
+    let surge=q.reach*(0.80*spill+0.12*bar+0.08*chop)
+    let cream=std.f64.clamp(0.63+0.22*bar+0.15*shoal+0.14*chop+0.72*bend,0.0,1.0)
+    HuntCurl{front:hunt_waterline(s,q.tide)+surge,surge:surge,phase:phase,
+        lace:cream,breakage:0.64+0.20*chop+0.16*std.f64.cos(phase)}
+}
+
+@derive(Copy)
+struct HuntEdge {
+    lead:MapPin,wash:MapPin,back:MapPin,crest:MapPin
+    line:f64,thickness:f64,foam:f64
+}
+
+priv fn hunt_edge(v:LaView,q:HuntWaves,s:f64)->HuntEdge {
+    let c=hunt_curl(q,s)
+    let flood=0.46+0.55*c.breakage+0.48*c.lace+0.32*c.surge
+    // A second breaker moves shoreward, then fades on the falling lip.
+    // Its apparent speed drops as it reaches shallower water.
+    let cycle=(c.phase+1.37)/std.f64.TAU
+    let turn=cycle-std.f64.floor(cycle)
+    let shoulder=(1.0-turn)*(1.0-turn)
+    let off=2.4+(0.38+0.62*shoulder)*q.seconds
+    let toe=c.front
+    let crest=toe-c.surge-off+1.37*c.lace
+    let foam=roof_curve(turn*5.2)*roof_curve((1.0-turn)*3.9)*(0.28+0.72*c.lace)
+    HuntEdge{lead:hunt_pin(v,s,toe),wash:hunt_pin(v,s,toe-flood),
+        back:hunt_pin(v,s,toe-2.2*flood),crest:hunt_pin(v,s,crest),
+        line:c.lace,thickness:c.breakage,foam:foam}
+}
+
+priv fn hunt_front(mut g:[u32],d:[u16],v:LaView,l:BasinLight,q:HuntWaves) {
+    let alpha=roof_curve((v.zoom-0.52)/1.47)*std.f64.min(1.0,0.69*q.reach)
+    if alpha<=0.0 {return}
+    let center=hunt_pin(v, -80.0, -17.0)
+    if center.y< -16.0*v.zoom-3.0 || center.y>832.0+16.0*v.zoom+3.0 {return}
+    let foam=sun_pixel(0xd6dfd2,0x1b222d,l.sky)
+    let wet=sun_pixel(0x809d94,0x101921,l.sky)
+    let blue=sun_pixel(0x4d777a,0x080f17,l.sky)
+    let width=std.f64.max(0.16,0.2725*v.zoom)
+    let qx=0.385*v.zoom
+    // At distance sample at most every 1.2 projected columns, then
+    // stay on the same 50 cm world grid once individual paws resolve.
+    let pitch=std.f64.clamp(1.2/qx,0.5,4.0)
+    let first=std.f64.max( -280.0,std.f64.floor((( -center.x-4.0)/qx-84.0)/pitch)*pitch)
+    let last=std.f64.min(120.0,(1284.0-center.x)/qx-76.0)
+    if first>=last {return}
+    let a=hunt_edge(v,q,first)
+    let count=std.f64.ceil((last-first)/pitch).to_i32()
+    for i in 1i32..=count {
+        let s=std.f64.min(last,first+i.to_f64()*pitch)
+        let b=hunt_edge(v,q,s)
+        let k=alpha*roof_curve(hunt_margin(s-0.5*pitch)/66.0)
+        let tail=k*(0.41+0.59*a.thickness)
+        la_plane(mut g,d,a.wash,b.wash,b.back,a.back,blue,(69.0*tail).to_i32())
+        la_plane(mut g,d,a.lead,b.lead,b.wash,a.wash,wet,(134.0*tail).to_i32())
+        la_brush(mut g,d,v,a.wash,b.wash,width*(0.15+0.25*a.line),foam,(54.0*a.line*k).to_i32(),false)
+        la_brush(mut g,d,v,a.lead,b.lead,width*(0.13+0.57*a.line),foam,
+            ((58.0+156.0*a.line)*tail).to_i32(),false)
+        let power=(133.0+31.0*q.wind)*k*(a.foam+b.foam)*0.5
+        la_brush(mut g,d,v,a.crest,b.crest,width*(0.29+0.75*b.line),foam,power.to_i32(),false)
+        a=b
+    }
+}

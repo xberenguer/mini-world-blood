@@ -1,0 +1,268 @@
+namespace projector
+
+// Huntington Dog Beach. Metres along the strand towards 22nd Street,
+// then inland toward the bluff. The selected reach is between the
+// 24 and 26 towers. See docs/la/HUNTINGTON.md for the survey method.
+const HUNT_E:f64=0.741318343
+const HUNT_N:f64= -0.671153570
+
+@inline
+priv fn hunt_world(s:f64,u:f64)->MapPin {
+    MapPin{x:19592.0+HUNT_E*s-HUNT_N*u,y: -42388.0+HUNT_N*s+HUNT_E*u}
+}
+
+@inline
+priv fn hunt_station(p:MapPin)->MapPin {
+    let e=p.x-19592.0
+    let n=p.y+42388.0
+    MapPin{x:HUNT_E*e+HUNT_N*n,y:HUNT_E*n-HUNT_N*e}
+}
+
+@inline
+priv fn hunt_pin(v:LaView,s:f64,u:f64)->MapPin {
+    let p=hunt_world(s,u)
+    la_xy(v,p.x,p.y,0.0)
+}
+
+fn la_huntington_visible(v:LaView)->bool {
+    if !(v.zoom>0.25 && v.zoom<=48.0) {return false}
+    let q=hunt_pin(v, -80.0, -18.0)
+    let dx=v.zoom*79.0+3.0
+    let dy=v.zoom*21.0+3.0
+    q.x>= -dx && q.x<1280.0+dx && q.y>= -dy && q.y<832.0+dy
+}
+
+// USGS California Gaps 2 B23, tile 11SMT404726. Each row holds
+// centimetres inland to z=0.790, 1.369, 2.000 and 3.000 m NAVD88.
+// The stations run from -280 m to +120 m at 20 m intervals.
+const HUNT_LEVEL:[(i16,i16,i16,i16);21]=[
+    ( -2300, -881, -90,938),
+    ( -2262, -948, -184,926),
+    ( -2195, -992, -237,851),
+    ( -2169, -1040, -271,896),
+    ( -2221, -1106, -281,890),
+    ( -2316, -1127, -244,847),
+    ( -2369, -1060, -183,815),
+    ( -2247, -908, -73,846),
+    ( -2091, -775,37,870),
+    ( -2034, -680,75,832),
+    ( -2100, -644,55,780),
+    ( -2236, -723, -32,760),
+    ( -2363, -846, -146,701),
+    ( -2534, -1023, -268,759),
+    ( -2597, -1172, -384,759),
+    ( -2653, -1242, -405,685),
+    ( -2731, -1220, -401,644),
+    ( -2688, -1242, -408,691),
+    ( -2679, -1249, -413,713),
+    ( -2579, -1167, -400,695),
+    ( -2389, -1074, -352,659)]
+
+// Ground medians, centimetres NAVD88. Across each of the same sections,
+// the bins are six metres wide, centered at -30, -24, ... 48 m inland.
+const HUNT_Z:[i16;294]=[
+    59,78,98,121,155,208,264,318,322,318,329,369,401,418,
+    61,75,99,123,160,221,278,318,323,320,331,370,405,424,
+    64,73,96,125,164,228,284,322,322,318,334,381,404,431,
+    75,72,98,128,169,230,282,320,323,318,336,382,411,440,
+    73,74,102,131,170,230,279,322,321,315,335,380,414,460,
+    57,77,105,134,171,224,279,326,322,320,334,386,427,473,
+    63,80,104,130,165,217,275,329,324,318,337,392,426,476,
+    60,76,101,124,158,207,264,331,326,319,338,396,431,486,
+    63,68,93,117,147,196,258,332,326,320,339,393,430,476,
+    61,67,88,112,141,192,262,331,324,320,341,395,437,486,
+    65,70,89,110,140,194,273,329,324,324,343,394,443,488,
+    69,75,92,114,145,204,282,327,324,319,340,388,444,495,
+    67,78,96,118,154,216,290,327,321,323,335,379,426,478,
+    68,83,102,126,168,229,285,327,321,320,331,380,430,504,
+    67,85,107,135,180,241,285,327,322,314,328,381,416,472,
+    68,88,112,139,182,243,289,336,329,323,337,369,395,454,
+    72,90,111,138,180,243,292,340,329,319,339,388,448,540,
+    72,89,111,138,183,242,285,342,329,319,345,399,468,532,
+    70,88,111,139,183,241,285,347,334,325,358,419,490,524,
+    68,84,108,135,181,245,289,350,338,331,366,419,473,625,
+    62,80,102,129,174,241,294,352,340,337,379,435,500,624]
+
+@inline
+priv fn hunt_row(s:f64)->(u64,f64) {
+    let k=std.f64.clamp((s+280.0)*0.05,0.0,20.0)
+    let i=std.num.min(k.to_u64(),19)
+    (i,k-i.to_f64())
+}
+
+@inline
+priv fn hunt_level(i:u64,sea:f64)->f64 {
+    let (lo,hi,run,cap)=HUNT_LEVEL[i]
+    // No sounding below exposed sand. Compress extrapolation there
+    // to a break at most twelve metres beyond the mean contour.
+    if sea<0.0 {
+        let pull=(hi-lo).to_f64()*sea/57.9
+        return lo.to_f64()*0.01+pull/(1.0-pull/12.0)
+    }
+    if sea<0.579 {return lo.to_f64()*0.01+(hi-lo).to_f64()*sea/57.9}
+    if sea<1.21 {return hi.to_f64()*0.01+(run-hi).to_f64()*(sea-0.579)/63.1}
+    run.to_f64()*0.01+(cap-run).to_f64()*0.01*(sea-1.21)
+}
+
+@inline
+priv fn hunt_uprush(s:f64,tide:f64)->f64 {
+    let (i,t)=hunt_row(s)
+    let a=hunt_level(i,tide)
+    a+(hunt_level(i+1,tide)-a)*t
+}
+
+@inline
+priv fn hunt_margin(s:f64)->f64 {std.f64.min(280.0+s,120.0-s)}
+
+// Return to the underlying shoreline progressively at either end.
+// Rush, the nearby dog and the cached ground all share this contour.
+@inline
+priv fn hunt_waterline(s:f64,tide:f64)->f64 {
+    hunt_uprush(s,tide)*roof_curve(hunt_margin(s)/68.0)
+}
+
+priv fn hunt_relief(mut bias:[f64],sun:MojaveSun,strength:f64) {
+    let along=HUNT_E*sun.east+HUNT_N*sun.north
+    let across=HUNT_E*sun.north-HUNT_N*sun.east
+    for i in 0u64..21 {
+        let nw=if i>0 {i-1} else {i}
+        let se=if i<20 {i+1} else {i}
+        for j in 0u64..14 {
+            let low=if j>0 {j-1} else {j}
+            let high=if j<13 {j+1} else {j}
+            let rise=(HUNT_Z[i*14+high]-HUNT_Z[i*14+low]).to_f64()/(600.0*(high-low).to_f64())
+            let grade=(HUNT_Z[se*14+j]-HUNT_Z[nw*14+j]).to_f64()/(2000.0*(se-nw).to_f64())
+            let normal=(sun.up-rise*across-grade*along)/std.f64.sqrt(1.0+rise*rise+grade*grade)
+            let base=std.f64.max(0.0,HUNT_Z[i*14+j].to_f64()-325.0)
+            bias[i*14+j]=strength*(normal-sun.up)*74.0-base*0.046
+        }
+    }
+}
+
+@inline
+priv fn hunt_shade(bias:[f64],s:f64,u:f64)->f64 {
+    let (i,t)=hunt_row(s)
+    let x=std.f64.clamp((u+30.0)/6.0,0.0,13.0)
+    let col=std.num.min(x.to_u64(),12)
+    let f=x-col.to_f64()
+    let p=i*14+col
+    let a=bias[p]+(bias[p+1]-bias[p])*f
+    let b=bias[p+14]+(bias[p+15]-bias[p+14])*f
+    a+(b-a)*t
+}
+
+@derive(Copy)
+struct HuntSand {
+    sea:u32,glaze:u32,soaked:u32,terrace:u32
+    detail:f64,gain:f64,tide:f64
+}
+
+priv fn hunt_tone(p:HuntSand,s:f64,u:f64,bias:[f64])->(u32,u32) {
+    if s<= -280.0 || s>=120.0 || u<= -83.0 || u>=48.0 {return (0,0)}
+    let edge=roof_curve(hunt_margin(s)/36.0)*roof_curve((48.0-u)/11.0)*roof_curve((u+83.0)/38.0)
+    // Let the older regional material keep its broad measured patches
+    // on the dry sand. The old jagged ocean edge is further seaward.
+    let overlap=1.0-0.38*roof_curve((u-10.0)/12.0)
+    let weight=(p.gain*edge*overlap+0.5).to_u32()
+    if weight==0 {return (0,0)}
+    let distance=u-hunt_waterline(s,p.tide)
+    let wrinkle=strand_noise(s*0.17+u*0.058,u*0.69-s*0.031)
+    let grain=strand_noise(s*1.1+u*0.21,u*1.42-s*0.47)
+    let toe=distance+0.045*wrinkle+0.015*grain
+    let water=la_101_ink(p.sea,p.glaze,roof_curve((toe+19.0)/19.0))
+    if toe< -1.7 {return (beach_tint(water,((wrinkle*0.21+grain*0.11)*p.detail).to_i32()),weight)}
+    let (i,t)=hunt_row(s)
+    let mark=HUNT_LEVEL[i].3.to_f64()*(1.0-t)+HUNT_LEVEL[i+1].3.to_f64()*t
+    // The upper surface stays lighter even where the tide is out.
+    // Keep the wet band on the measured slope up to the berm.
+    let dry=roof_curve((toe-1.4)/(mark*0.01+toe-u+2.5))
+    let sand=la_101_ink(p.soaked,p.terrace,dry)
+    let wrack=std.f64.max(0.0,1.0-std.f64.abs(0.01*mark-u-1.2+0.16*wrinkle)*1.08)
+    let bank=strand_noise(s*0.064+u*0.022,u*0.19-s*0.009)
+    let streak=strand_noise(s*0.49+u*0.29,2.45*u-0.17*s+0.08*bank)
+    let surface=hunt_shade(bias,s,u)+wrinkle*0.82+grain*0.68+bank*0.70+
+        streak*0.53-wrack*(11.0+0.45*grain)
+    let tinted=beach_tint(sand,(p.detail*surface).to_i32())
+    (la_101_ink(water,tinted,roof_curve((toe+1.7)/3.1)),weight)
+}
+
+// A ground-fixed sample pitch of 22 cm at close range. Carry its
+// fractional origin through the interpolation so a moving camera
+// cannot drag a fixed pattern across the strand.
+priv fn hunt_band(mut g:[u32],above:[(u32,u32)],below:[(u32,u32)],size:i32,
+        x0:f64,y0:f64,span:f64) {
+    let first=std.num.clamp(std.f64.ceil(y0-span).to_i32(),0,832)
+    let last=std.num.clamp(std.f64.ceil(y0).to_i32(),0,832)
+    for y in first..last {
+        let mix=((y.to_f64()-y0+span)*256.0/span).to_u32()
+        let (left,a)=belmont_blend(above[0],below[0],mix)
+        let x=std.num.clamp(std.f64.ceil(x0).to_i32(),0,1280)
+        for j in 1i32..=size {
+            let k=j.to_u64()
+            let (right,b)=belmont_blend(above[k],below[k],mix)
+            let edge=x0+span*j.to_f64()
+            let end=std.num.clamp(std.f64.ceil(edge).to_i32(),0,1280)
+            if (a|b)>0 {
+                let l=if a>0 {left} else {right}
+                let r=if b>0 {right} else {left}
+                for col in x..end {
+                    let t=((col.to_f64()-edge+span)*256.0/span).to_u32()
+                    let w=(a*(256-t)+b*t+128)>>8
+                    let pos=(y*1280+col).to_u64()
+                    let color=twilight(r,l,t)
+                    g[pos]=if w==256 {color} else {twilight(color,g[pos],w)}
+                }
+            }
+            left=right
+            a=b
+            x=end
+        }
+    }
+}
+
+fn la_huntington_sand(mut g:[u32],v:LaView,l:BasinLight,ms:i64,wet:LaWetness,h:PortMetLevel) {
+    if g.len()!=1280*832 || !la_huntington_visible(v) {return}
+    let damp=la_wetness(wet.surface,wet.falling).surface
+    let day=std.f64.clamp(l.level.to_f64()/65536.0,0.0,1.0)
+    let power=roof_curve((v.zoom-0.25)/1.03)
+    // Use the regional low-sun exposure and dark water/ground values.
+    // Keep measured ambient light in the base as the sun goes down.
+    let sun=mojave_sun(mojave_sky(ms),404880,3726426)
+    let light=std.f64.round((0.77+0.32*std.f64.clamp(sun.up*1.65,0.0,1.0))*256.0/1.09).to_u32()
+    let water=la_basin_dark(8,0,0,0)
+    let sand=la_basin_dark(6,0,0,0)
+    let dry=la_101_ink(0xd3c3a9,0xa29684,damp)
+    let p=HuntSand{sea:sun_pixel(brighten(0x37606d,light),water,l.sky),
+        glaze:sun_pixel(brighten(0x74867f,light),twilight(sand,water,96),l.sky),
+        soaked:sun_pixel(brighten(0x8e8270,light),twilight(sand,water,176),l.sky),
+        terrace:sun_pixel(brighten(dry,light),sand,l.sky),
+        tide:std.f64.clamp(coast_sea_level(ms,h), -1.8,1.8),detail:power*day,
+        gain:(76.0+180.0*roof_curve(day/0.62))*power}
+    let bias=[0.0f64;294]
+    hunt_relief(mut bias,sun,l.strength.to_f64()*0.01)
+    let center=hunt_pin(v, -80.0, -18.0)
+    let span=std.f64.max(1.0,0.22*v.zoom)
+    let w=std.f64.ceil(v.zoom*79.0/span)+1.0
+    let hgt=std.f64.ceil(v.zoom*21.0/span)+1.0
+    let x0=center.x-span*std.f64.min(w,std.f64.ceil(center.x/span))
+    let y0=center.y-span*std.f64.min(hgt,std.f64.ceil(center.y/span))
+    let cols=std.num.clamp(std.f64.ceil((std.f64.min(center.x+w*span,1280.0)-x0)/span).to_i32(),0,724)
+    let rows=std.num.clamp(std.f64.ceil((std.f64.min(center.y+hgt*span,832.0)-y0)/span).to_i32(),0,196)
+    if rows==0 || cols==0 {return}
+    let step=la_ground_axes(LaView{},span/v.zoom,0.0)
+    let ds=step.x*HUNT_E+step.y*HUNT_N
+    let du=step.y*HUNT_E-step.x*HUNT_N
+    let sheet=[(0u32,0u32);1450]
+    let previous=725u64
+    let current=0u64
+    for i in 0i32..=rows {
+        let y=y0+i.to_f64()*span
+        let q=hunt_station(la_ground(v,x0,y))
+        for j in 0i32..=cols {
+            sheet[current+j.to_u64()]=hunt_tone(p,q.x+ds*j.to_f64(),q.y+du*j.to_f64(),bias)
+        }
+        if i>0 {hunt_band(mut g,sheet[previous..previous+725],sheet[current..current+725],cols,x0,y,span)}
+        previous=current
+        current=725-current
+    }
+}
