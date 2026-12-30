@@ -8,7 +8,7 @@ An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas ke
 
 **[Drive from Vegas to LA](https://xberenguer.github.io/mini-world-blood/drive/)** · [Download the offline drive](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/I-15.html) · [Route and controls](docs/world/DRIVE.md) · [Cajon Wash in February 2024](docs/world/DRIVE.md#cajon-wash)
 
-**[Explore the Mojave offline](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-material-20261230/Regional.html)** · [50 m ground detail](docs/world/MOJAVEMATERIAL.md) · [Seven ways across the desert](docs/world/MOJAVENETWORK.md) · [Mountain views](docs/world/MOJAVERELIEF.md)
+**[Explore the Mojave offline](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-fine-20261230/Regional.html)** · [25 m Black Mountains](docs/world/MOJAVERELIEF.md#black-mountains-at-25-m) · [50 m ground detail](docs/world/MOJAVEMATERIAL.md) · [Seven ways across the desert](docs/world/MOJAVENETWORK.md) · [Mountain views](docs/world/MOJAVERELIEF.md)
 
 **[Explore Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · [Offline globe](https://github.com/xberenguer/mini-world-blood/releases/download/weather-earth-history-20261229/Earth.html) · [Weather and historical replays](docs/world/WEATHER.md)
 

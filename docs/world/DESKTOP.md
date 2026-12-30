@@ -80,6 +80,8 @@ a 2016 night composite. Its samples are about 15 km at the equator.
 Zooming past available observations enlarges measured terrain. No
 generated street grid fills gaps.
 
+For 200 m seasons and optional 50 m detail, see the [Mojave desktop setup and replay](ATLASTERRAIN.md).
+
 The optional corridor.bin MJC1 edition is an independent five-byte
 subset of the [Mojave fields](MOJAVEPACK.md). Use tools/pack_corridor.py
 with the two registered GLO-90 and ESA WorldCover grids, the local

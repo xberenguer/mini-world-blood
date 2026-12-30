@@ -4,6 +4,7 @@ namespace projector
 // independent 2025 night sample. No invented monthly or snow codes.
 const CORRIDOR_LENGTH:u64=32+1920*1600*5+4
 struct Corridor {
+    terrain:CorridorTerrain=CorridorTerrain{}
     data:Vec<u8>=Vec.filled(0,0u8),colors:Vec<u32>=Vec.filled(0,0u32)
     solar:[MojaveSun;806]=[MojaveSun{};806]
     mesh:[MapPin;1107]=[MapPin{};1107],pose:EarthView=EarthView{alt:0.0}
@@ -32,8 +33,14 @@ priv fn corridor_advance(mut colors:[u32],old:u32)->u32 {
 fn corridor_time(mut c:Corridor,ms:i64) {
     if c.slot==ms/30000 {return}
     c.slot=ms/30000
+    if c.terrain.cast.len()!=0 {let _=corridor_advance(mut c.terrain.cast,c.epoch)}
     c.epoch=corridor_advance(mut c.colors,c.epoch)
     let sky=mojave_sky(ms)
+    if c.terrain.survey.len()!=0 {
+        c.terrain.sky=sky
+        c.terrain.phase=mojave_phase(ms)
+        for k in mut c.terrain.owners {k=0}
+    }
     for y in 0i32..26 {
         for x in 0i32..31 {
             c.solar[(y*31+x).to_u64()]=mojave_sun(sky,320000+x*12800,4032000-y*12800)
@@ -46,6 +53,12 @@ fn corridor_time(mut c:Corridor,ms:i64) {
 @inline(always)
 fn corridor_light(mut c:Corridor,x:i32,y:i32)->u32 {
     let i=(1920*y+x).to_u64()
+    if c.terrain.shadow!=0 {
+        let cast=c.terrain.cast[i]
+        if cast>>24!=c.epoch {return corridor_miss(mut c,x,y,i)}
+        if c.terrain.shadow==256 {return cast&0xffffff}
+        return twilight(cast&0xffffff,c.colors[i]&0xffffff,c.terrain.shadow)
+    }
     let packed=c.colors[i]
     if packed>>24==c.epoch {return packed&0xffffff}
     corridor_miss(mut c,x,y,i)
@@ -71,9 +84,18 @@ priv fn corridor_miss(mut c:Corridor,x:i32,y:i32,i:u64)->u32 {
         de=(e-w).to_f64()*0.0025
         dn=(n-s).to_f64()*0.0025
     }
+    if c.terrain.survey.len()==MOJAVE_FILE && sun.up> -0.12 {
+        point=mojave_sample(c.terrain.survey,mojave_cell(x,y),c.terrain.phase)
+    }
     let rgb=mojave_surface(point,sun,de,dn,1.0,true)
     c.colors[i]=rgb|(c.epoch<<24)
-    rgb
+    if c.terrain.shadow==0 {return rgb}
+    let limits=c.terrain.limits[((y>>3)*240+(x>>3)).to_u64()]
+    let sky=corridor_skyline(c.data,limits,sun,x,y,point.height)
+    if c.terrain.mask.len()!=0 {c.terrain.mask[i]=sky}
+    let lit=if sky==255 {rgb} else {mojave_surface(point,sun,de,dn,sky.to_f64()/255.0,true)}
+    c.terrain.cast[i]=lit|(c.epoch<<24)
+    if c.terrain.shadow==256 {lit} else {twilight(lit,rgb,c.terrain.shadow)}
 }
 fn corridor_pin(q:EarthView,lens:EarthLens,axes:PlanetAxes,utm:MapPin,x:i32,y:i32)->MapPin {
     if q.alt<PLANET_LEVEL && q.lat<34.85 && q.lat>33.0 && q.lon< -116.8 && q.lon> -119.7 {
@@ -114,6 +136,7 @@ priv fn corridor_swatch(mut c:Corridor,p:MapPin)->u32 {
     let sw=corridor_light(mut c,x,y+1)
     let se=corridor_light(mut c,x+1,y+1)
     let color=corridor_texel(nw,ne,sw,se,a,b)
+    if c.terrain.amount!=0 {color=corridor_finer(mut c,p,color)}
     // Night eye adaptation precedes the geographic feather.
     if c.exposure<256 {twilight(color,0x0a0e18,c.exposure)} else {color}
 }
@@ -187,10 +210,8 @@ fn corridor_paint(mut out:[u32],mut c:Corridor,q:EarthView) {
     if c.data.len()!=CORRIDOR_LENGTH || q.alt>=1240000.0 ||
         std.f64.abs(q.lat-35.0)>19.0 || std.f64.abs(q.lon+117.0)>25.0 {return}
     corridor_mesh(mut c,q)
-    corridor_time(mut c,q.ms)
+    corridor_prepare(mut c,q)
     let gain=1.0-roof_curve((q.alt-195000.0)/1045000.0)
-    c.feather=corridor_feather(q.alt)
-    c.exposure=corridor_exposure(q.alt,c.solar[13*31+15].up)
     for j in 0u64..26 {
         for k in 0u64..40 {
             let t=j*41+k
