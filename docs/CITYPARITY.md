@@ -336,6 +336,7 @@ Keep the original test and a local LA comparison for each fix. Vegas **pan**, **
 
 | Build and host | Feature, place and edition | Source date and coverage | Camera, time and input | Motion and quiet evidence | Frame cost and memory | Decision, gap and next review |
 |---|---|---|---|---|---|---|
+| Dec 30, 2026 · macOS and headless Linux | [LAX runway 24L](world/DESKTOP.md#watch-a-takeoff), regional edition | LAWA Q4 2025 profile, synthetic departure, no live source required | 33.94795, −118.4228, 1,879 m, UTC ms 1798567266044. Mac menu and Places 24L | Both clocks start at the final six seconds of roll. The shadow separates in daylight. A predawn departure has no direct sun shadow. LAX and Last Vegas view restore the prior time. | The Linux software compositor acknowledged the replay and delivered five checked views. No hardware frame-rate claim. | Survey coverage matters. Recheck the clock after a cold page load, an explicit clock change and a return to the wide airport. Keep private LST1 neighborhood traffic outside this result. |
 | To record | LA performance | Baseline and candidate | Same two-way route | Pending | Pending | Verify next build |
 | To record | LA 1× traffic | SR 60 and district evidence | Same weekday, weekend and night | Pending | Pending | Verify next build |
 | To record | Vegas reviewed LED fix | Program, mesh and exposure rate | Independent loops and zoom | Pending | Pending | Verify next build |
