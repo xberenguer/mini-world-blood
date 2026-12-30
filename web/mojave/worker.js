@@ -3,6 +3,26 @@
 'use strict';
 const size = 73728068, reliefSize = 6647616, wideSize = 47893416, networkSize = 1172868;
 const parts = [];
+// Keep handles to the user's selection. Never expand the entire region
+// in JavaScript. Blood requests each visible section by its grid address.
+const localSections = new Map();
+function registerSections(files) {
+  if (!Array.isArray(files) || !files.length || files.length > 240 ||
+      typeof FileReaderSync !== 'function') return false;
+  const pending = new Map();
+  for (const file of files) {
+    if (!(file instanceof Blob) || typeof file.name !== 'string' || file.size > 12*1024*1024) return false;
+    const match = /^mojave-(\d\d)-(\d\d)-4x2\.mjz$/.exec(file.name);
+    if (!match) return false;
+    const col = +match[1], row = +match[2];
+    if (col >= 48 || row >= 40 || col % 4 || row % 2) return false;
+    const id = 12*(row/2) + col/4;
+    if (pending.has(id)) return false;
+    pending.set(id,file);
+  }
+  for (const [id,file] of pending) localSections.set(id,file);
+  return true;
+}
 let wasm, state, stack;
 let loaded = false, stopped = false, startedAt;
 let layers = 0;
@@ -68,6 +88,18 @@ const imports = {
     // The first read announces how many surveys are available.
     return 1 + parts.length;
   },
+  mojave_web_section(id, pointer, length) {
+    const file = localSections.get(id);
+    if (!file) return 0;
+    if (!length) return file.size || -1;
+    if (file.size !== length) return -1;
+    try {
+      const chunk = new FileReaderSync().readAsArrayBuffer(file);
+      if (chunk.byteLength !== length) return -1;
+      new Uint8Array(wasm.memory.buffer, pointer, length).set(new Uint8Array(chunk));
+      return length;
+    } catch { return -1; }
+  },
   mojave_web_step(pointer, length) {
     if (wasm.asyncify_get_state() !== 2) {
       wasm.asyncify_start_unwind(stack);
@@ -85,18 +117,22 @@ const imports = {
       Math.floor(ms / 86400000), ms % 86400000, east, north, scale, +route, metre,
       choice, +roads, pins.length, ...pins.flat()
     ]);
-    command[19] = state.enabled & 15;
+    command[19] = state.enabled & 31;
     command[20] = state.add;
     return 1;
   },
   mojave_web_present(pointer, length, stamp, east, north, scale, targetE, targetN, height, months, land, snow, distance,
-                     accepted, reports, observations) {
+                     accepted, reports, observations, active, rejected) {
     if (length !== 2560 * 1664) throw new Error('Unexpected frame size');
     layers = accepted;
+    // A failed 25 m parent must not silently carry a rejected selection
+    // into a later, unrelated file pick.
+    if (!(layers & 16)) localSections.clear();
     const data = new Uint8ClampedArray(wasm.memory.buffer, pointer, length * 4);
     const message = {
       kind: 'picture', ms: Number(stamp), east, north, scale, targetE, targetN,
       height, months, land, snow, distance, layers, reports, observations,
+      active, rejected, registered: localSections.size, selectionError: state.selectionError,
       serial: state.serial, elapsed: performance.now() - startedAt
     };
     message.bytes = data.slice();
@@ -162,9 +198,12 @@ self.onmessage = async ({ data }) => {
       loaded = true;
       postMessage({ kind: 'ready', wide, relief: !!data.relief, network: !!data.network });
     } else if (data.kind === 'view' && loaded) {
-      // Keep the command but release the local files after this frame.
-      const { material, reports, scans, fine, cover25, ...view } = data;
-      state = { ...view, add: await additions({ material, reports, scans, fine, cover25 }) };
+      // Base layers are copied once. Only the 10 m files remain addressable.
+      const { material, reports, scans, fine, cover25, sections, ...view } = data;
+      const add = await additions({ material, reports, scans, fine, cover25 });
+      const selected = sections?.length && registerSections(sections);
+      state = { ...view, add: add | (selected ? 16 : 0),
+        selectionError: !!sections?.length && !selected };
       startedAt = performance.now();
       wasm.asyncify_start_rewind(stack);
       run();

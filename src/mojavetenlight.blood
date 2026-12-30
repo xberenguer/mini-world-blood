@@ -1,0 +1,189 @@
+namespace projector
+
+// A 10 m site is 5 m inside its cell. Interpolate the MJV1
+// precomputed skyline and incident beam at these same centres.
+@inline(always)
+priv fn mjt_lattice(q:[f64],x:i32,y:i32)->f64 {
+    let u=x*2+21
+    let v=y*2+21
+    let k=(u/40+10*(v/40)).to_u64()
+    let fx=(u%40).to_f64()*0.025
+    let fy=(v%40).to_f64()*0.025
+    ridge_lerp(ridge_lerp(q[k],q[k+1],fx),ridge_lerp(q[k+10],q[k+11],fx),fy)
+}
+
+// Every 4 x 4 group of receivers touches at most five adjacent samples
+// on either axis at a given ray step, including interpolation. An 8 x 8
+// maximum on a four-site boundary covers that entire footprint.
+// Keep the original test for every step that could influence the beam.
+@derive(Copy)
+struct MojaveReach {all:f64=0.0,after4:f64=0.0,after12:f64=0.0,after24:f64=0.0}
+
+// Scratch for one 160 x 160 block, shared by every visible page.
+// Keep the working arrays off the Wasm stack and allocate only on demand.
+struct MojaveRayWindow {
+    edge:Vec<MojaveReach>=Vec.filled(0,MojaveReach{})
+    peak:Vec<f64>=Vec.filled(0,0.0f64)
+    slot:Vec<u64>=Vec.filled(0,0u64)
+}
+
+@overflow(wrap)
+priv fn mjt_clearance(mut r:MojaveRayWindow,height:[f64],path:[MojaveRay],ox:i32,oy:i32) {
+    if r.edge.len()==0 {
+        r.edge=Vec.filled(1600,MojaveReach{})
+        r.peak=Vec.filled(2704,0.0f64)
+        r.slot=Vec.filled(40,0u64)
+    }
+    // Leave a row and a column of voids after the last of the 51 groups.
+    for x in mut r.peak {x= -8192.0}
+    for y in 0u64..201 {
+        for x in 0u64..201 {
+            let j=(y/4)*52+x/4
+            r.peak[j]=std.f64.max(r.peak[j],height[y*201+x])
+        }
+    }
+    for y in 0u64..51 {
+        for x in 0u64..51 {
+            let j=y*52+x
+            r.peak[j]=std.f64.max(std.f64.max(r.peak[j],r.peak[j+1]),
+                std.f64.max(r.peak[j+52],r.peak[j+53]))
+        }
+    }
+    for t in 0u64..40 {
+        let first=(oy*201+ox+path[t].a).to_u64()
+        r.slot[t]=(first/201/4)*52+(first%201)/4
+    }
+    for y in 0u64..40 {
+        for x in 0u64..40 {
+            let edge=MojaveReach{}
+            let bound= -8192.0
+            let t=40u64
+            while t>0 {
+                t-=1
+                // Use 1 cm less than the 4 m margin, so even rounding
+                // a chord up at an exact grazing angle is conservative.
+                bound=std.f64.max(bound,r.peak[y*52+x+r.slot[t]]-path[t].climb-3.99)
+                if t==24 {edge.after24=bound}
+                if t==12 {edge.after12=bound}
+                if t==4 {edge.after4=bound}
+            }
+            edge.all=bound
+            r.edge[y*40+x]=edge
+        }
+    }
+}
+
+@inline(always)
+priv fn mjt_reach(edge:MojaveReach,height:f64)->u64 {
+    if height>=edge.all {0u64} else if height>=edge.after4 {4}
+    else if height>=edge.after12 {12} else if height>=edge.after24 {24} else {40}
+}
+
+@overflow(wrap)
+fn mjt_light(mut out:[u8],mut rays:MojaveRayWindow,data:[u8],z:[u8],raw:[u16],mask:[u8],sky:MojaveSky,
+        tx:i32,ty:i32,page:u64,offset:u64) {
+    let sun=mojave_sun(sky,320800+1600*tx,4031200-1600*ty)
+    if sun.up<=0.0 {return}
+    let vis=[0.0f64;100]
+    let ref=[0.0f64;100]
+    let field=[false;144]
+    let dry=[false;100]
+    mjr_reference(mut dry,mut vis,mut ref,data,mask,sun,tx,ty)
+    for j in 0i32..12 {
+        for i in 0i32..12 {
+            let k=data[mojave_cell(tx*8+i-2,ty*8+j-2)+2]&15
+            field[(12*j+i).to_u64()]=k!=4 && k!=6 && k!=7
+        }
+    }
+    mjr_exclude(mut field,tx*8-2,ty*8-2)
+    // The caller zeroed the corrections. A fully excluded block needs
+    // no heights or rays. For a small sliver the direct walk costs less.
+    let open=0i32
+    for j in 2i32..10 {
+        for i in 2i32..10 {if field[(12*j+i).to_u64()] {open+=1}}
+    }
+    if open==0 {return}
+    // One neighbour for the normal, 40 sites toward the sun. This keeps
+    // the 400 m reach and masks identical to those of the 25 m layer.
+    let ox=if sun.east<0.0 {40i32} else {1}
+    let oy=if sun.north>0.0 {40i32} else {1}
+    let x0=160*(tx%5)
+    let y0=160*(ty%5)
+    let height=[0.0f64;40401]
+    let supported=[false;40401]
+    for j in 0i32..201 {
+        let y=j-oy
+        for i in 0i32..201 {
+            let x=i-ox
+            let p=(j*201+i).to_u64()
+            height[p]=if page>=MJZ_START {mjz_height(raw,page,x0+x,y0+y)}
+                else {mjt_z(z,page,x0+x,y0+y)}
+            supported[p]=height[p]> -8192.0 && field[(12*((y+40)/20)+(x+40)/20).to_u64()]
+        }
+    }
+    let path=[MojaveRay{};40]
+    mjr_rays(mut path,sun,201,10.0)
+    if open>=20 {mjt_clearance(mut rays,height,path,ox,oy)}
+    let ambient=(0.37+0.10*desert_fraction(sun.up*2.0))/0.73
+    let weight=128.0*roof_curve(sun.up/0.16)
+    for j in 0i32..160 {
+        for i in 0i32..160 {
+            let p=((j+oy)*201+i+ox).to_u64()
+            if !supported[p] || !supported[p-1] || !supported[p+1] ||
+                    !supported[p-201] || !supported[p+201] {continue}
+            let e=(height[p+1]-height[p-1])*0.05
+            let n=(height[p-201]-height[p+201])*0.05
+            let exact=std.f64.max(0.0,mojave_incidence(sun,e,n))*mjt_lattice(vis,i,j)
+            if exact>0.0 {
+                let steps=if open<20 {40u64} else {
+                    mjt_reach(rays.edge[(j/4*40+i/4).to_u64()],height[p])
+                }
+                if steps!=0 {exact*=mjr_contact(height,supported,p,path[..steps],4.0)}
+            }
+            let coarse=mjt_lattice(ref,i,j)
+            let gain=std.f64.round(weight*(exact-coarse)/(ambient+coarse)).to_i32()
+            out[offset+(j*160+i).to_u64()]=std.num.clamp(128+gain,48,224).to_u8()
+        }
+    }
+}
+
+test "MJT1 short rays preserve full contact shadows in every quadrant and at voids" {
+    let heights=[0.0f64;40401]
+    let valid=[true;40401]
+    for k in 0u64..40401 {
+        let x=k%201
+        let y=k/201
+        // Ramps below sea level, broken ridges, a high plateau and voids.
+        heights[k]=((x+3*y)%73).to_f64()*0.25-84.0
+        if x%57==2 && y%11<8 {heights[k]+=45.0}
+        if x>140 && y>124 {heights[k]=3051.0}
+        if k%239==41 {valid[k]=false;heights[k]= -8192.0}
+    }
+    let sun=[MojaveSun{east:0.63,north:0.42,up:0.65},MojaveSun{east:0.31,north: -0.87,up:0.30},
+        MojaveSun{east: -0.89,north:0.36,up:0.08},MojaveSun{east: -0.23,north: -0.71,up:0.69},
+        MojaveSun{east:0.75,north:0.75,up:0.0001},MojaveSun{east:0.0,north:0.81,up:0.61},
+        MojaveSun{east: -0.70,north:0.0,up:0.71},MojaveSun{east:0.001,north:0.002,up:0.999}]
+    let shortened=0u64
+    let shadow=0u64
+    for s in sun {
+        let ox=if s.east<0.0 {40i32} else {1}
+        let oy=if s.north>0.0 {40i32} else {1}
+        let ray=[MojaveRay{};40]
+        mjr_rays(mut ray,s,201,10.0)
+        let reach=MojaveRayWindow{}
+        mjt_clearance(mut reach,heights,ray,ox,oy)
+        for j in 0i32..160 {
+            for i in 0i32..160 {
+                let p=((j+oy)*201+i+ox).to_u64()
+                if !valid[p] {continue}
+                let steps=mjt_reach(reach.edge[(j/4*40+i/4).to_u64()],heights[p])
+                let expected=mjr_contact(heights,valid,p,ray,4.0)
+                let actual=if steps==0 {1.0} else {mjr_contact(heights,valid,p,ray[..steps],4.0)}
+                assert expected==actual
+                if steps<40 {shortened+=1}
+                if expected<1.0 {shadow+=1}
+            }
+        }
+    }
+    assert shortened>100000 && shadow>1000
+}
