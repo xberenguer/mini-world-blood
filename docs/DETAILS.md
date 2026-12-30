@@ -20,6 +20,9 @@ Times follow Las Vegas. The [illustrated Strip and street survey](BROWSER.md) sh
 - [Rio](GALLERY.md#the-strip) — Look west across I-15 after dark for violet and blue light climbing both curved towers.
 - [Bellagio lake](STRIP-LIGHTS.md#quiet-water-and-working-fountains) — Try 9 p.m. for sweeping white jets and reflections. The [show times](../DATA.md#local-simulation) follow Bellagio’s schedule.
 - [Paris Eiffel Tower](parisiron.md) — From sunset through midnight, watch five minutes of color and white flashes on the hour and half hour. The midnight start is modeled.
+- [Red Rock Resort](REDROCK.md) in Summerlin follows the bend above the pool. Compare morning and afternoon at the new west valley stop.
+- [Circa](FREMONT-HOTELS.md) on West Fremont keeps its blue facade, the Plaza dome and Golden Nugget lettering through the regional zoom.
+- [Strip roof lights](../src/stripred.blood) use two red records in the [FAA daily obstruction file](https://www.faa.gov/air_traffic/flight_info/aeronav/digital_products/dailydof/) reviewed December 30, 2026. Look near the Trump roof (32-020050) and Luxor apex (32-000190) at night. Each mark approximates the combined light at the top. Exact lamp counts, timing, brightness and operating status are unknown, so both marks are steady.
 - [Luxor](LANDMARKS.md#shape-and-light) — From sunset, the white beam shines for about eight hours. Blue pyramid edges last until dawn.
 - [Mandalay Bay and W](desertpanels.md) — At night, watch light travel along the gold tower strips in an estimated 18-second cycle.
 - [Welcome sign](WELCOME.md) — After dark on the south Strip, warm bulbs chase around the white diamond every 4.8 seconds.

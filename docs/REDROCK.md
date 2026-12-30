@@ -62,4 +62,3 @@ should still reach the visible surface. The evening pass uses
 `1798677660000` for sunset. Inspect the final 5 by 7 cells at rest and
 during a zoom. Recheck ground registration and height agreement after
 any new western survey before refreshing the fingerprints.
-
