@@ -1,0 +1,117 @@
+namespace projector
+
+@derive(Copy)
+struct TramInk {
+    edge:u32,leg:u32,bar:u32,rail:u32,roof:u32,rim:u32,concrete:u32
+    glass:u32,light:u32,room:u32,red:u32,dark:u32,top:u32
+}
+
+priv fn tram_ink(l:BasinLight,clock:TramTime)->TramInk {
+    let steel=bcn_dye(0x52565a,0x141821,l)
+    let glass=bcn_dye(0x4a6770,0x161d28,l)
+    let active=if clock.open {0x927558u32} else {0x161d28}
+    let lit=twilight(0xf5c785,0x1e2831,clock.dinner.to_u32())
+    TramInk{edge:bcn_dye(tint(0x94918a,l.pitch_x/3),0x303038,l),leg:steel,
+        bar:bcn_dye(0x383d43,0x0c1018,l),rail:bcn_dye(0x151a23,0x0d1014,l),
+        roof:bcn_dye(0x9b978c,0x222430,l),rim:bcn_dye(0xd4cec0,0x393947,l),
+        concrete:bcn_dye(0x9d9080,0x272534,l),glass:glass,
+        light:bcn_dye(0x85a1a9,active,l),room:bcn_dye(0x769399,lit,l),
+        red:bcn_dye(0xcf381d,0x3e1b1a,l),dark:bcn_dye(0x962f23,0x24161a,l),
+        top:bcn_dye(0xe6ddc6,0x343541,l)}
+}
+
+// Station axes follow the carrier. z is elevation above local sea
+// level. Relative height is for the city's building visibility test.
+@derive(Copy)
+struct TramFrame {
+    v:LaView,base:MapPin,x:MapPin,y:MapPin,z:MapPin,foot:f64
+}
+
+priv fn tram_frame(v:LaView,ref_z:f64,p:TramPin,foot:f64)->TramFrame {
+    let a=la_xy(v,p.e,p.n, -ref_z)
+    let b=la_xy(v,p.e+0.98290631,p.n+0.18410645, -ref_z)
+    let c=la_xy(v,p.e-0.18410645,p.n+0.98290631, -ref_z)
+    TramFrame{v:v,base:a,x:MapPin{x:b.x-a.x,y:b.y-a.y},y:MapPin{x:c.x-a.x,y:c.y-a.y},
+        z:MapPin{x:0.0,y: -0.2725*v.zoom},foot:foot}
+}
+
+@inline
+priv fn tram_xy(s:TramFrame,a:MapPin,z:f64)->MapPin {
+    MapPin{x:s.base.x+s.x.x*a.x+s.y.x*a.y+s.z.x*z,
+        y:s.base.y+s.x.y*a.x+s.y.y*a.y+s.z.y*z}
+}
+
+@inline
+priv fn tram_depth(s:TramFrame,height:f64)->u16 {
+    (std.f64.max(height-s.foot,0.0)*10.0+1.5).to_u16()
+}
+
+@inline
+priv fn tram_beam(mut g:[u32],d:[u16],s:TramFrame,a:MapPin,z:f64,b:MapPin,h:f64,
+        width:f64,ink:u32,power:i32) {
+    let w=std.f64.max(0.65,width*0.36*s.v.zoom)
+    la_brush_above(mut g,d,s.v,tram_xy(s,a,z),tram_xy(s,b,h),w,ink,power,false,
+        tram_depth(s,std.f64.min(z,h)))
+}
+
+@inline
+priv fn tram_face(mut g:[u32],d:[u16],s:TramFrame,a:MapPin,b:MapPin,z:f64,h:f64,ink:u32,alpha:i32) {
+    la_plane_above(mut g,d,tram_xy(s,a,z),tram_xy(s,b,z),tram_xy(s,b,h),tram_xy(s,a,h),
+        ink,alpha,tram_depth(s,z))
+}
+
+@inline
+priv fn tram_fill(mut g:[u32],d:[u16],s:TramFrame,p:MapPin,q:MapPin,r:MapPin,a:MapPin,
+        z:f64,ink:u32,alpha:i32) {
+    la_plane_above(mut g,d,tram_xy(s,p,z),tram_xy(s,q,z),tram_xy(s,r,z),tram_xy(s,a,z),
+        ink,alpha,tram_depth(s,z))
+}
+
+priv fn tram_box(mut g:[u32],d:[u16],s:TramFrame,a:f64,b:f64,w:f64,r:f64,
+        z:f64,h:f64,color:u32,roof:u32,power:i32) {
+    let p=MapPin{x:a-w,y:b-r}
+    let q=MapPin{x:a+w,y:b-r}
+    let k=MapPin{x:a+w,y:b+r}
+    let m=MapPin{x:a-w,y:b+r}
+    tram_face(mut g,d,s,p,q,z,h,color,power)
+    tram_face(mut g,d,s,p,m,z,h,twilight(0x0c1018,color,48),power)
+    tram_fill(mut g,d,s,p,q,k,m,h,roof,power)
+}
+
+@inline
+priv fn tram_along(a:MapPin,b:MapPin,q:f64)->MapPin {
+    MapPin{x:a.x+q*(b.x-a.x),y:a.y+q*(b.y-a.y)}
+}
+
+// Clockwise outline. On this oblique view only the southwest-facing
+// panels are visible. Glazing stays below the overhanging roof.
+priv fn tram_room(mut g:[u32],d:[u16],s:TramFrame,ink:TramInk,ring:[MapPin],middle:MapPin,
+        z:f64,h:f64,glass:u32,window:f64) {
+    let trim=portyard_power(s.v.zoom,1.0,3.6)
+    let fine=portyard_power(s.v.zoom,3.6,6.0)
+    for i in 0u64..ring.len() {
+        let a=ring[i]
+        let b=ring[(i+1)%ring.len()]
+        let dx=b.x-a.x
+        let dy=b.y-a.y
+        if dy*0.219<=dx*0.158 {continue}
+        let wall=if dx<0.0 {glass} else {twilight(ink.bar,glass,74)}
+        tram_face(mut g,d,s,a,b,z,h,ink.leg,256)
+        tram_face(mut g,d,s,a,b,z+0.55,h-0.36,wall,239)
+        tram_beam(mut g,d,s,a,z,b,z,0.26,ink.rim,trim)
+        tram_beam(mut g,d,s,a,z+0.48,b,z+0.48,0.12,ink.edge,fine)
+        let count=std.num.max(1,(std.f64.sqrt(dx*dx+dy*dy)/window+0.5).to_i32())
+        for k in 0i32..count {
+            let p=tram_along(a,b,k.to_f64()/count.to_f64())
+            tram_beam(mut g,d,s,p,z,p,h,0.14,ink.bar,trim)
+            let m=tram_along(a,b,(k.to_f64()+0.41)/count.to_f64())
+            tram_beam(mut g,d,s,m,z+0.8,m,h-0.52,0.19,ink.rim,fine/4)
+        }
+    }
+    for i in 0u64..ring.len() {
+        let a=ring[i]
+        let b=ring[(i+1)%ring.len()]
+        tram_fill(mut g,d,s,middle,a,b,middle,h,ink.roof,256)
+        tram_beam(mut g,d,s,a,h,b,h,0.16,ink.rim,trim)
+    }
+}

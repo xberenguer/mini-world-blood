@@ -1,0 +1,99 @@
+namespace projector
+
+// El Rengle, Plaça Gran, Mataró. The market itself and the outdoor
+// produce trade have different timetables. See docs/BARCELONA-RENGLE.md.
+const RENGLE_E:f64=23156.967
+const RENGLE_N:f64=17015.074
+
+@derive(Copy)
+struct Rengle {
+    v:LaView,ref:f64,day:i32,shop:i32,street:i32,trade:i32
+}
+
+@inline
+fn bcn_rengle_replaces(gid:u64)->bool {gid==1008343}
+
+// These are the common hours in the municipal listing and market
+// plan. In particular do not extend street sales to Friday night.
+priv fn rengle_hours(v:LaView,ref:f64,t:VegasTime)->Rengle {
+    let day=t.month*100+t.day
+    let c=Rengle{v:v,ref:ref,day:day,shop:0,street:0,trade:0}
+    if t.weekday<2 || t.weekday>6 || day==101 || day==727 || day==1225 {return c}
+    let s=(t.hour*60+t.minute)*60+t.second
+    // Separate morning setup and packing from active trading.
+    c.street=std.num.min(lamp_fade(s-24300,900),lamp_fade(51600-s,1200))
+    c.trade=lamp_fade(std.num.min(s-25200,50400-s),90)
+    c.shop=lamp_fade(std.num.min(s-28800,48600-s),25)
+    if t.weekday<6 && s>=63000 {c.shop=lamp_fade(std.num.min(s-63000,72000-s),25)}
+    c
+}
+
+// Local x follows the NE ridge. y points toward the NW half of the
+// pedestrian square. The measured ground rises about 4 cm per metre.
+@inline
+priv fn rengle_at(c:Rengle,x:f64,y:f64,z:f64)->MapPin {
+    la_xy(c.v,RENGLE_E+0.94933257*x-0.31427324*y,RENGLE_N+0.31427324*x+0.94933257*y,z-c.ref)
+}
+@inline
+priv fn rengle_walk(c:Rengle,x:f64,y:f64)->MapPin {rengle_at(c,x,y,0.04*y)}
+
+priv fn rengle_slab(mut g:[u32],d:[u16],c:Rengle,x:f64,y:f64,w:f64,b:f64,z:f64,ink:u32,a:i32) {
+    la_plane(mut g,d,rengle_at(c,x-w,y-b,z),rengle_at(c,x+w,y-b,z),
+        rengle_at(c,x+w,y+b,z),rengle_at(c,x-w,y+b,z),ink,a)
+}
+
+priv fn rengle_line(mut g:[u32],d:[u16],c:Rengle,p:MapPin,q:MapPin,ink:u32,a:i32,w:f64) {
+    la_brush(mut g,d,c.v,p,q,std.f64.max(0.59,c.v.zoom*w),ink,a,false)
+}
+
+fn bcn_rengle_ground(mut g:[u32],mut d:[u16],land:[u8],v:LaView,l:BasinLight,ref_z:f64,t:VegasTime) {
+    if land.len()!=BCN_METRO_SURFACE || g.len()!=1280*832 || d.len()!=g.len() {return}
+    let ref=ref_z-bcn_height(land,RENGLE_E,RENGLE_N)
+    let p=la_xy(v,RENGLE_E,RENGLE_N, -ref)
+    let end=MapPin{x:p.x+l.shift.x*6.0*v.zoom,y:p.y+l.shift.y*6.0*v.zoom}
+    if !bcn_coast_visible(p,end,11.0*v.zoom+2.0) {return}
+    let c=rengle_hours(v,ref,t)
+    let alpha=portyard_power(v.zoom,0.65,1.8)
+    let seams=portyard_power(v.zoom,6.0,10.0)
+    if alpha>0 {
+        // Inset from the measured public square. The roads around
+        // the outside remain intact. Draw before the shadow pass.
+        let tile=bcn_dye(0xb4a490,0x322b2a,l)
+        la_plane(mut g,d,rengle_walk(c, -23.0, -10.0),rengle_walk(c,20.9, -11.0),
+            rengle_walk(c,19.91,11.35),rengle_walk(c, -23.0,10.0),tile,alpha*3/4)
+        if seams>0 {
+            for i in -9i32..9 {
+                let x=i.to_f64()*2.28
+                rengle_line(mut g,d,c,rengle_walk(c,x, -9.96),rengle_walk(c,x,9.96),0x392f32,seams/5,0.052)
+            }
+            for y in [ -9.5f64,9.5] {
+                rengle_line(mut g,d,c,rengle_walk(c, -22.6,y),rengle_walk(c,19.8,y),0x392f32,seams/3,0.12)
+            }
+        }
+    }
+    if l.strength<=0 {return}
+    let p0=rengle_at(c, -12.7, -4.0,0.0)
+    let p1=rengle_at(c,9.75, -4.0,0.0)
+    let p2=rengle_at(c,9.75,2.76,0.0)
+    let p3=rengle_at(c, -12.7,2.76,0.0)
+    let shadow=MapPin{x:l.shift.x*v.zoom*4.8,y:l.shift.y*v.zoom*4.8}
+    lab_cast(mut d,p0,p1,shadow)
+    lab_cast(mut d,p1,p2,shadow)
+    lab_cast(mut d,p2,p3,shadow)
+    lab_cast(mut d,p3,p0,shadow)
+}
+
+fn bcn_rengle(mut g:[u32],d:[u16],land:[u8],v:LaView,l:BasinLight,ref_z:f64,t:VegasTime,ms:i64) {
+    if land.len()!=BCN_METRO_SURFACE || g.len()!=1280*832 || d.len()!=g.len() {return}
+    let ref=ref_z-bcn_height(land,RENGLE_E,RENGLE_N)
+    if !bcn_in(la_xy(v,RENGLE_E,RENGLE_N, -ref),11.0*v.zoom+2.0) {return}
+    let c=rengle_hours(v,ref,t)
+    rengle_activity(mut g,d,c,l,ms)
+}
+
+priv fn rengle_activity(mut g:[u32],d:[u16],c:Rengle,l:BasinLight,ms:i64) {
+    let walk=portyard_power(c.v.zoom,1.6,3.1)
+    if c.shop>0 && walk>0 {rengle_queue(mut g,d,c,l,ms,walk*c.shop/256,true)}
+    rengle_hall(mut g,d,c,l)
+    if c.street>0 {rengle_cart(mut g,d,c,l,ms,walk)}
+}
