@@ -33,7 +33,7 @@ fn la_regional_owned(e:f64,n:f64,active:u32)->bool {
 struct LaRegionalStyle {
     color:u32,edge:u32,opacity:f64,radius:f64,inner:f64
     close:f64=0.0,border:f64=0.0,road:u32=0,curb:u32=0,seal:u32=0
-    stripe:u32=0,dash:f64=0.0,order:u8=0,ends:u8=0,approach:f64=0.0,cast:u8=0
+    stripe:u32=0,dash:f64=0.0,order:u8=0,ends:u8=0,approach:f64=0.0,cast:u8=0,stacked:bool=false
     divided:f64=0.0
     film:f64=0.0,standing:f64=0.0,alameda:f64=0.0
     walk:f64=0.0,gap:f64=0.0,foot:u32=0,strip:u32=0
@@ -366,6 +366,8 @@ priv fn la_regional_band(mut view:[u32],mut cover:[u8],mut fringe:[u64],v:LaView
     let mark=if style.dash>0.0 || style.standing>0.0 {la_regional_mark(v,a,b)} else {MapPin{}}
     let skin=style.close>0.0 || style.ends!=0
     let priority=cover.len()==view.len()
+    // Preserve the full 63 ranks for ground and inventory-only decks.
+    let steps=if style.stacked {23.0} else {62.0}
     let scale=if u<x { -1.0/across} else {1.0/across}
     let length=std.f64.abs(u-x)*across
     let taper=std.f64.min(style.radius*1.25,length*0.24)
@@ -412,8 +414,12 @@ priv fn la_regional_band(mut view:[u32],mut cover:[u8],mut fringe:[u64],v:LaView
                 // Ground ranks end at 127 and decks start at 129. Reserve
                 // 128 while a partial cast waits for any stronger overlap.
                 let rank=cover[id]
-                if rank==255 || (style.cast==1 && rank>128) ||
-                        (style.cast==2 && rank<128) {continue}
+                if rank==255 || (style.cast==1 && rank>128) {continue}
+                if !style.stacked && style.cast==2 && rank<128 {continue}
+                if style.stacked && style.cast>=2 && rank!=128 {
+                    let floor=128u8+24*(style.cast-2)
+                    if rank<=floor || rank>floor+24 {continue}
+                }
                 if d>radius-0.5 {
                     // Keep RGB intact. The high byte holds the same rounded
                     // weight as la_mix (at most 110 for full sun).
@@ -430,7 +436,7 @@ priv fn la_regional_band(mut view:[u32],mut cover:[u8],mut fringe:[u64],v:LaView
             } else if priority {
                 let limit=if style.order==0 {style.border*1.5+1.0} else {half}
                 // Through pavement wins over perpendicular sidewalks.
-                let rank=style.order+1+std.f64.min((half-d)*62.0/limit,62.0).to_u8()
+                let rank=style.order+1+std.f64.min((half-d)*steps/limit,steps).to_u8()
                 if style.walk>0.0 && style.order==0 {
                     let inner=radius-style.walk-d
                     rank=if inner<0.0 {1+std.f64.min((half-d)*29.0/(style.walk+0.5),29.0).to_u8()}
@@ -462,7 +468,7 @@ fn la_regional_grade(z:f64)->f64 {
 @derive(Copy)
 struct LaRegionalBridge {
     a:MapPin=MapPin{},b:MapPin=MapPin{},half:f64=0.0,tier:u64=0,under:u32=0,ends:u8=0,walk:f64=0.0
-    lower_street:u32=0,divided:f64=0.0
+    lower_street:u32=0,divided:f64=0.0,level:u8=0,mask:u32=0
 }
 
 // FHWA National Bridge Inventory, 20 June 2025, USDOT/BTS NTAD:
@@ -589,21 +595,29 @@ priv fn la_grade_cover(mut decks:[LaDeck],spans:[LaRegionalBridge],bit:u32,key:u
     count
 }
 
-// Resolve each receiver before painting the next level. The upper
-// connector and the lower spans share a single ground shadow.
+// Surveyed NBI connectors are on the second level. For the overlay
+// only explicit source ordering establishes which road is above.
+priv fn la_bridge_level(s:LaRegionalBridge)->u8 {
+    if s.level!=0 {s.level} else if s.tier==3 {2u8} else {1u8}
+}
+
+// Resolve each receiver before painting the next level. All spans
+// share a single ground shadow. Heights are modeled, not surveyed.
 priv fn la_regional_casts(mut view:[u32],mut cover:[u8],v:LaView,
-        spans:[LaRegionalBridge],day:u32,light:BasinLight,fade:f64,upper:bool) {
+        spans:[LaRegionalBridge],day:u32,light:BasinLight,receiver:u8,stacked:bool) {
     let fringe=[0u64;832]
     for s in spans {
-        if upper && s.tier!=3 {continue}
-        let rise=if !upper && s.tier==3 {11.6*v.zoom} else {5.8*v.zoom}
+        let level=la_bridge_level(s)
+        if level<=receiver {continue}
+        let rise=(level-receiver).to_f64()*5.8*v.zoom
+        let fade=if s.level==0 {la_regional_grade(v.zoom)} else {la_grade_scale(v.zoom)}
         let dx=rise*light.shift.x
         let dy=rise*light.shift.y
         let shade=LaRegionalStyle{radius:s.half,inner:s.half,color:0x191925,edge:0,
             opacity:fade*light.strength.to_f64()*0.0043,ends:s.ends,
-            approach:la_regional_style(s.tier,v.zoom,day).radius+s.divided,cast:if upper {2u8} else {1}}
+            approach:la_regional_style(s.tier,v.zoom,day).radius+s.divided,cast:receiver+1,stacked:stacked}
         la_regional_band(mut view,mut cover,mut fringe,v,MapPin{x:s.a.x+dx,y:s.a.y+dy},
-            MapPin{x:s.b.x+dx,y:s.b.y+dy},shade,0)
+            MapPin{x:s.b.x+dx,y:s.b.y+dy},shade,s.mask)
     }
     // Only revisit the 20-sample groups touched by fractional coverage.
     for y in 0u64..832 {
@@ -630,26 +644,38 @@ priv fn la_regional_crossings(mut view:[u32],mut cover:[u8],v:LaView,
 
 priv fn la_regional_decks(mut view:[u32],mut cover:[u8],v:LaView,
         spans:[LaRegionalBridge],day:u32,light:BasinLight,wet:LaWetness) {
-    let fade=la_regional_grade(v.zoom)
-    for upper in [false,true] {
-        if day>0 && light.strength>0 {
-            la_regional_casts(mut view,mut cover,v,spans,day,light,fade,upper)
+    let ceiling=0u8
+    let stacked=false
+    for s in spans {
+        if s.level!=0 {stacked=true}
+        let level=la_bridge_level(s)
+        if level>ceiling {ceiling=level}
+    }
+    for level in [1u8,2,3,4,5] {
+        if level>ceiling {break}
+        if day>0 && light.strength>0 && cover.len()==view.len() {
+            la_regional_casts(mut view,mut cover,v,spans,day,light,level-1,stacked)
         }
         for s in spans {
-            if (s.tier==3)!=upper {continue}
+            if la_bridge_level(s)!=level {continue}
+            let fade=if s.level==0 {la_regional_grade(v.zoom)} else {la_grade_scale(v.zoom)}
             let rim=std.f64.max(0.45,0.22*v.zoom)
             let face=LaRegionalStyle{radius:s.half,inner:s.half,color:0x191925,edge:0,
                 opacity:fade*0.78,ends:s.ends,
                 approach:la_regional_style(s.tier,v.zoom,day).radius+s.divided}
             la_regional_line(mut view,v,MapPin{x:s.a.x,y:s.a.y+rim},
-                MapPin{x:s.b.x,y:s.b.y+rim},face,0)
+                MapPin{x:s.b.x,y:s.b.y+rim},face,s.mask)
         }
         for s in spans {
-            if (s.tier==3)!=upper {continue}
+            if la_bridge_level(s)!=level {continue}
+            let fade=if s.level==0 {la_regional_grade(v.zoom)} else {la_grade_scale(v.zoom)}
             let top=la_regional_style(s.tier,v.zoom,day)
             la_regional_film(mut top,day,wet)
-            top.order=if upper {191u8} else {128}
-            top.opacity=fade
+            // Five surveyed levels use 24 ranks each. The original
+            // two inventory levels keep exactly their old ranges.
+            top.stacked=stacked
+            top.order=if stacked {128u8+24*(level-1)} else if level==2 {191u8} else {128}
+            top.opacity=if s.level==0 {fade} else {fade*top.opacity}
             top.ends=s.ends
             top.approach=top.radius+s.divided
             top.divided=s.divided
@@ -661,7 +687,7 @@ priv fn la_regional_decks(mut view:[u32],mut cover:[u8],v:LaView,
             } else {top.border=std.f64.max(top.border,0.12*(s.half-s.divided))}
             top.radius=s.half
             top.curb=twilight(0xd6ccb7,0x716e70,day)
-            la_regional_stroke(mut view,mut cover,v,s.a,s.b,top,0)
+            la_regional_stroke(mut view,mut cover,v,s.a,s.b,top,s.mask)
         }
     }
 }
@@ -685,6 +711,11 @@ fn la_regional_roads_lit(mut view:[u32],data:[u8],v:LaView,lighting:BasinLight,a
 }
 
 fn la_regional_roads_wet(mut view:[u32],data:[u8],v:LaView,lighting:BasinLight,active:u32,
+        ms:i64,moisture:LaWetness)->i32 {
+    la_graded_roads(mut view,data,data[..0],v,lighting,active,ms,moisture)
+}
+
+fn la_graded_roads(mut view:[u32],data:[u8],grades:[u8],v:LaView,lighting:BasinLight,active:u32,
         ms:i64,moisture:LaWetness)->i32 {
     if view.len()!=1280*832 || !la_regional_road_header(data) ||
             !std.f64.is_finite(v.zoom) || !std.f64.is_finite(v.east) || !std.f64.is_finite(v.north) ||
@@ -766,6 +797,11 @@ fn la_regional_roads_wet(mut view:[u32],data:[u8],v:LaView,lighting:BasinLight,a
     mp_crosswalks(mut view,data,cover,v,light,field)
     let spans=[LaRegionalBridge{};18]
     let count=la_regional_bridges(mut spans,data,v)
-    if count>0 {la_regional_decks(mut view,mut cover,v,spans[..count],light,lighting,wet)}
+    if grades.len()==LA_GRADE_BYTES && z>0.12 {
+        let visible=Vec.with_capacity<LaRegionalBridge>(128)
+        for i in 0u64..count {visible.push(spans[i])}
+        la_grade_art(mut visible,grades,v,light,lighting,active)
+        la_regional_decks(mut view,mut cover,v,visible,light,lighting,wet)
+    } else if count>0 {la_regional_decks(mut view,mut cover,v,spans[..count],light,lighting,wet)}
     seen
 }

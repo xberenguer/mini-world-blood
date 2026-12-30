@@ -116,7 +116,7 @@ fn la_car_ink(stroke:LaCarStroke,x:f64,y:f64,extent2:f64)->bool {
 
 @derive(Copy)
 struct LaCarClip {
-    road:LaCarStroke,extent2:f64
+    road:LaCarStroke,extent2:f64,crossing:f64=0.0
     prev:LaCarStroke=LaCarStroke{},next:LaCarStroke=LaCarStroke{}
     // Projected portal half-plane, relative to road.x/y. Inactive on
     // ordinary links, including users of the shared local car painter.
@@ -300,7 +300,7 @@ fn road_compact(mut view:[u32],depth:[u16],v:LaView,center:MapPin,p:LaVehiclePin
     if scale<=0.000001 {return shown}
     let car=SouthCar{ticket:pass.ticket,paint:pass.paint,brake:brake}
     let ink=road_ink(car,std.f64.round(16.0*fy/scale).to_i32(),day,true)
-    let grade=if decks.len()>0 {la_regional_grade(z)} else {0.0}
+    let grade=if decks.len()>0 {std.f64.max(clip.crossing,la_regional_grade(z))} else {0.0}
     // Retain fractional coverage as both lamps move across a character.
     // Scale the actual separation with the map. Filter each lamp before
     // conversion instead of mixing white and red into a neutral dot.
@@ -334,7 +334,7 @@ fn road_compact(mut view:[u32],depth:[u16],v:LaView,center:MapPin,p:LaVehiclePin
 
 // Draw one admitted car on a half-open interval containing its final
 // station. Defer the road clip until the projected center is in range.
-priv fn la_highway_draw(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],v:LaView,day:i32,
+priv fn la_highway_draw(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],grades:[u8],v:LaView,day:i32,
         active:u32,path:LaHighway,begin:u64,end:u64,position:LaLaneMove,pass:RimPass,opacity:f64,decks:[LaDeck],
         track:LaWetTrack,brake:i32)->bool {
     let at=position.station
@@ -375,7 +375,7 @@ priv fn la_highway_draw(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],v:LaVi
     if gate.sign!=0.0 && gate.clear<18.0 {
         la_car_portal(mut clip,axis,v.zoom,gate)
     }
-    la_highway_brakes(mut view,depth,v,center,pin,pass,day,alpha,clip,decks,track,brake)
+    la_graded_car(mut view,depth,v,center,pin,pass,day,alpha,clip,decks,track,brake,grades,lo)
 }
 
 // Project only links near the viewport at close scales. The margin
@@ -407,7 +407,7 @@ priv fn la_highway_limit(path:LaHighway,from:f64,until:f64)->i64 {
     bound.to_i64()
 }
 
-priv fn la_highway_span(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],v:LaView,day:i32,
+priv fn la_highway_span(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],grades:[u8],v:LaView,day:i32,
         active:u32,path:LaHighway,begin:u64,end:u64,flow:LaFlow,now:LaRoadTime,counts:LaCounts,fleet:LaFleet,decks:[LaDeck],wet:LaWetness)->i32 {
     let n=counts.total
     let from=if begin==path.first {0.0} else {la_link_end(survey,begin-1)}
@@ -443,7 +443,7 @@ priv fn la_highway_span(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],v:LaVi
                 opacity*=la_count_gate(counts,la_count_slot(stream,k,stride),position.station)
                 if opacity<=0.0 {continue}
             }
-            if la_highway_draw(mut view,depth,roads,survey,v,day,active,path,begin,end,
+            if la_highway_draw(mut view,depth,roads,survey,grades,v,day,active,path,begin,end,
                     position,pass,opacity*position.gain,decks,LaWetTrack{wet:wet,ms:now.ms,speed:speed},brake) {seen+=1}
         }
     }
@@ -458,6 +458,11 @@ fn la_regional_traffic(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],
 }
 
 fn la_regional_traffic_wet(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],
+        v:LaView,ms:i64,day:i32,active:u32,moisture:LaWetness)->i32 {
+    la_graded_traffic(mut view,depth,roads,survey,survey[..0],v,ms,day,active,moisture)
+}
+
+fn la_graded_traffic(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],grades:[u8],
         v:LaView,ms:i64,day:i32,active:u32,moisture:LaWetness)->i32 {
     let wet=la_wetness(moisture.surface,moisture.falling)
     if view.len()!=1280*832 || depth.len()!=view.len() ||
@@ -504,7 +509,7 @@ fn la_regional_traffic_wet(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],
                         now.metres-la_101_distance(flow,(flow.hour.key+1)*3600000)>path.length+LA_TRAVEL_PAD {continue}
                 let counts=la_count_plan(path,flow.hour)
                 if counts.total>0 {
-                    seen+=la_highway_span(mut view,depth,roads,survey,v,light,active,path,begin,j,
+                    seen+=la_highway_span(mut view,depth,roads,survey,grades,v,light,active,path,begin,j,
                         flow,now,counts,fleet,decks[..covered],wet)
                 }
             }
