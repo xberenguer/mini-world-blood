@@ -1,12 +1,51 @@
-# One continuous Earth on the Linux wallpaper
+# One continuous Earth on the desktop
 
-The desktop uses one geographic focus and the same clock through both
-city views, the Mojave and the globe. Pinch inward to pull away. Drag to
+The desktop shares the map, clock and projection across the cities,
+the Mojave and the globe. On macOS use [LV → Explore the world](../CAMERA.md#beyond-las-vegas-on-macos).
+On Linux or Omarchy, pinch inward to pull away. Drag to
 recenter, then spread two fingers over the place you want to approach.
 The downtown LA area and Echo Park occupy only a portion of the basin.
 Use Vegas Places to go straight to a surveyed landmark. Command + F3
 flies to the Las Vegas Strip from the current view. The three cities
 share the original Las Vegas angle and the standard 1× limit.
+
+## Watch a takeoff
+
+Start with the regional Vegas files, `earth.bin` and the [LA basin](../la/BASIN.md),
+including the matching `la-basin.bin` and `la-regional-roads.bin`. The
+simulation works offline. A weather connection can change the sky.
+The [departure model](../../src/laxaircraft.blood) uses a historical traffic
+pattern. It does not identify a real flight on that date.
+
+* On macOS choose **LV → Explore the world → Replay LAX takeoff · 24L**.
+  Choose **Last Las Vegas view** to restore the previous camera and clock.
+* On Omarchy select **Replay LAX takeoff · 24L** in Vegas Places or run
+  `python3 tools/vegas_places.py --go 24L` with the updated desktop running.
+  Choose **LAX** to return to the wide airport and resume your previous clock.
+
+The first presented frame starts the last six seconds of the roll. The
+A321neo lifts at 10:01:12.044 Pacific on December 29, 2026. It climbs about
+44 m in eight seconds. At the normal airport view that much rise is only
+about one and a half character rows. The replay holds a 1.60× camera.
+The jet flies out of view and time keeps running. Repeat the command
+to rewind. There is no automatic loop or camera tour.
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/atlas-lax-lift.webp"><img src="../gallery/atlas-lax-lift.gif" alt="Runway 24L at a fixed angle. The A321neo accelerates to the left and gains height as its ground shadow falls away."></picture>
+
+The animation crops 26 full ASCII frames from 2.1 seconds before
+liftoff to 15.4 seconds after. Each step spans 700 ms, shown at 7× speed.
+These two 4.3× crops compare daylight and a separate predawn departure.
+The day shadow fades with altitude. Direct sun casts no shadow at night.
+
+![Daylight flight with a separate shadow on the airport surface](../gallery/atlas-lax-day.webp)
+![Predawn aircraft lights without a sun shadow](../gallery/atlas-lax-night.webp)
+
+Use `tools/gallery.sh render --atlas "$SURVEY" "$NEW_OUTPUT"` and
+`tools/gallery.sh check --atlas` to repeat the crops. On macOS,
+`./mini-world --atlas-menu-check` uses a hidden window to exercise the
+actual menus, first presentation, takeoff and return. Include the
+[Barcelona metro survey](../BARCELONA-METRO.md) to test all destinations.
+The command leaves the running wallpaper and its menu alone.
 
 ## Inspecting Los Angeles and Barcelona
 

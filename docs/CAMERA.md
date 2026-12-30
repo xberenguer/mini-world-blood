@@ -15,7 +15,7 @@ The desktop layer passes clicks through to Finder. Open **LV** in the menu bar t
 | Move left or right | Move map → Left or Right | Tap or hold A or D |
 | Move up or down | Move map → Up or Down | Tap or hold W or S |
 | Center on the Strip | Central Strip | H or Home |
-| Zoom out, restore 1× or zoom in | — | Command with minus, 0 or plus |
+| Zoom out, restore 1× or zoom in | Explore the world → Zoom out or Zoom in while exploring | Command with minus, 0 or plus |
 | Stop the tour here | Move map → Hold this view | The window starts in manual mode |
 | Restart the tour | Tour the map | Available in desktop mode |
 | Return to live time | Return to current time | L |
@@ -23,6 +23,20 @@ The desktop layer passes clicks through to Finder. Open **LV** in the menu bar t
 Menu and keyboard commands move along one axis. On the extended map a step moves 320 display pixels across or 224 vertically, with a stop at the center when crossing either axis. A direction at the map limit stays there. The opposite direction always moves back. Choose a named district to jump farther. Without the southern map, only the side margins are available. Without registered margins, the view stays centered.
 
 The focused map uses the physical W, A, S, D and H positions on a US keyboard. For plus, press Command + Shift + equals. Each zoom press sends one request. Holding a key does not repeat it. The arrow keys control time. Switching windows cancels a held key. No global shortcut, accessibility permission or wallpaper setting is required.
+
+### Beyond Las Vegas on macOS
+
+From **LV → Explore the world**, choose Earth, Los Angeles, Los Angeles
+Airport, Los Angeles Harbor or Barcelona. Use **Move map** for direction.
+**Inspect closer · LA or Barcelona** takes a zoom step and enables closer
+inspection for that visit. The normal limit is 1×. Survey interiors can
+reach 32×. This changes no global shortcut or saved setting.
+
+For a daylight example, choose **Replay LAX takeoff · 24L**. Watch the
+aircraft pull away from its shadow. **Last Las Vegas view** takes you
+back to your parked camera and the previous clock. If a survey is missing
+the app keeps the last view. The [replay and installation guide](world/DESKTOP.md#watch-a-takeoff)
+shows the matching Omarchy action and actual desktop frames.
 
 ### Resuming a desktop view on macOS
 
