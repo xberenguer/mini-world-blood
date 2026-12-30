@@ -1,0 +1,67 @@
+namespace projector
+
+// A 10 m site is 5 m inside its cell. Interpolate the MJV1
+// precomputed skyline and incident beam at these same centres.
+@inline(always)
+priv fn mjt_lattice(q:[f64],x:i32,y:i32)->f64 {
+    let u=x*2+21
+    let v=y*2+21
+    let k=(u/40+10*(v/40)).to_u64()
+    let fx=(u%40).to_f64()*0.025
+    let fy=(v%40).to_f64()*0.025
+    ridge_lerp(ridge_lerp(q[k],q[k+1],fx),ridge_lerp(q[k+10],q[k+11],fx),fy)
+}
+
+@overflow(wrap)
+fn mjt_light(mut out:[u8],data:[u8],z:[u8],mask:[u8],sky:MojaveSky,
+        tx:i32,ty:i32,page:u64,offset:u64) {
+    let sun=mojave_sun(sky,320800+1600*tx,4031200-1600*ty)
+    if sun.up<=0.0 {return}
+    let vis=[0.0f64;100]
+    let ref=[0.0f64;100]
+    let field=[false;144]
+    let dry=[false;100]
+    mjr_reference(mut dry,mut vis,mut ref,data,mask,sun,tx,ty)
+    for j in 0i32..12 {
+        for i in 0i32..12 {
+            let k=data[mojave_cell(tx*8+i-2,ty*8+j-2)+2]&15
+            field[(12*j+i).to_u64()]=k!=4 && k!=6 && k!=7
+        }
+    }
+    mjr_exclude(mut field,tx*8-2,ty*8-2)
+    // One neighbour for the normal, 40 sites toward the sun. This keeps
+    // the 400 m reach and masks identical to those of the 25 m layer.
+    let ox=if sun.east<0.0 {40i32} else {1}
+    let oy=if sun.north>0.0 {40i32} else {1}
+    let x0=160*(tx%5)
+    let y0=160*(ty%5)
+    let height=[0.0f64;40401]
+    let supported=[false;40401]
+    for j in 0i32..201 {
+        let y=j-oy
+        for i in 0i32..201 {
+            let x=i-ox
+            let p=(j*201+i).to_u64()
+            height[p]=mjt_z(z,page,x0+x,y0+y)
+            supported[p]=height[p]> -8192.0 && field[(12*((y+40)/20)+(x+40)/20).to_u64()]
+        }
+    }
+    let path=[MojaveRay{};40]
+    mjr_rays(mut path,sun,201,10.0)
+    let ambient=(0.37+0.10*desert_fraction(sun.up*2.0))/0.73
+    let weight=128.0*roof_curve(sun.up/0.16)
+    for j in 0i32..160 {
+        for i in 0i32..160 {
+            let p=((j+oy)*201+i+ox).to_u64()
+            if !supported[p] || !supported[p-1] || !supported[p+1] ||
+                    !supported[p-201] || !supported[p+201] {continue}
+            let e=(height[p+1]-height[p-1])*0.05
+            let n=(height[p-201]-height[p+201])*0.05
+            let exact=std.f64.max(0.0,mojave_incidence(sun,e,n))*mjt_lattice(vis,i,j)
+            if exact>0.0 {exact*=mjr_contact(height,supported,p,path,4.0)}
+            let coarse=mjt_lattice(ref,i,j)
+            let gain=std.f64.round(weight*(exact-coarse)/(ambient+coarse)).to_i32()
+            out[offset+(j*160+i).to_u64()]=std.num.clamp(128+gain,48,224).to_u8()
+        }
+    }
+}
