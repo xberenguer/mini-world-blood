@@ -1,0 +1,115 @@
+namespace projector
+
+test "LA Hermosa HQ matches one surveyed body south of the pier" {
+    assert hb_hq_base(LA_BASIN_BUILDING_BYTES,4242700, -15005.5, -21114.0,96)
+    assert !hb_hq_base(LA_BASIN_BUILDING_BYTES,4242216, -15005.5, -21114.0,96)
+    assert !hb_hq_base(LA_BASIN_RING_BYTES,4242700, -15005.5, -21114.0,96)
+    assert !hb_hq_base(LA_BASIN_BUILDING_BYTES,4242700, -15005.5, -21114.0,95)
+    assert !hb_hq_base(LA_BASIN_BUILDING_BYTES,4242700, -15005.0, -21114.0,96)
+    assert !hb_hq_base(LA_BASIN_BUILDING_BYTES,4242700, -15005.5, -21114.5,96)
+    let c=hb_axis(55.0, -10.2)
+    assert std.f64.abs(c.e+14996.824)<0.001 && std.f64.abs(c.n+21106.472)<0.001
+    assert HB_SHAFT<3.79
+}
+
+test "LA Hermosa HQ board stays above the slab and clear of the parked pickup and gate" {
+    let truck=patrol_size(0)
+    assert 51.5+truck.nose<55.23 && -19.25+truck.side< -17.4
+    let prior=hq_check(0.01)
+    for i in 1i32..5000 {
+        let age=i.to_f64()*0.01
+        let c=hq_check(age)
+        let x=c.station
+        let (y,z,dy,dz)=hq_board_pose(c)
+        assert std.f64.abs(dy*dy+dz*dz-1.0)<0.00001
+        assert x-1.6>=38.3 && x+1.6<=51.9
+        assert y-0.32>= -22.6 && y+0.32< -19.25-truck.side
+        assert z>=0.064+0.32*dz
+        assert std.f64.abs(c.station-prior.station)<0.014
+        if c.squat>0.0 {assert c.station==50.15}
+        if std.f64.abs(c.inspect)>0.0 {assert c.squat==1.0}
+        prior=c
+    }
+    assert hq_check(0.0).fade==0.0 && hq_check(50.0).fade==0.0
+    assert hq_check(20.5).inspect>0.99 && hq_check(29.0).inspect< -0.99
+}
+
+test "LA Hermosa HQ outdoor activity follows daylight weather and an independent local opening" {
+    let ms=1784393358940i64
+    let air=RegionAir{}
+    let m=PortMetSample{}
+    let (watch,crew)=hq_duty(ms,air,m)
+    assert watch==1.0 && crew.fade==1.0 && crew.station>45.0 && crew.station<46.0
+    let (later,quiet)=hq_duty(ms+72000,air,m)
+    assert later>0.99 && quiet.fade==0.0
+    let (winter,cold)=hq_duty(1770486796000,air,m)
+    assert winter>0.99 && cold.fade>0.99
+    let (night,none)=hq_duty(1784437800000,air,m)
+    assert night==0.0 && none.fade==0.0
+    let (rain,indoor)=hq_duty(ms,RegionAir{sky:Conditions{rain:true}},m)
+    assert rain==0.0 && indoor.fade==0.0
+    let (closed,still)=hq_duty(ms,air,PortMetSample{wind:PortMetWind{at:ms,gust:23.0}})
+    assert closed==0.0 && still.fade==0.0
+    let (wind,stow)=hq_duty(ms,RegionAir{east:12.0},m)
+    assert wind>0.99 && stow.fade==0.0
+    let (outside,absent)=hq_duty( -1,air,m)
+    assert outside==0.0 && absent.fade==0.0
+}
+
+test "LA Hermosa HQ moves in the final printable frame without covering nearer objects or advancing on a hold" {
+    let ms=1784393358940i64
+    let v=LaView{east: -14993.306,north: -21108.598,zoom:32.0}
+    let light=la_camera_sun(ms,v)
+    let depth=Vec.filled(1280*832,0u16)
+    for k in 0u64..depth.len() {if k%23==0 {depth[k]=16}}
+    let base=0xb69573u32
+    let first=Vec.filled(depth.len(),base)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    for j in 0i32..5 {
+        let g=Vec.filled(depth.len(),base)
+        let camera=v
+        if j==3 {camera.east=0.0}
+        if j==4 {camera.zoom=0.01}
+        let at=if j==1 {ms+1980} else {ms}
+        la_hermosa_apron(mut g,depth,camera,light,LaWetness{})
+        la_hermosa_hq(mut g,depth,camera,light,at,RegionAir{},PortMetSample{})
+        let diff=0i32
+        let body=0i32
+        for k in 0u64..depth.len() {
+            if j==0 {first[k]=g[k]}
+            if depth[k]!=0 {assert g[k]==base}
+            if g[k]!=base {body+=1}
+            if g[k]!=first[k] {diff+=1}
+        }
+        if j>=3 {assert body==0;continue}
+        assert body>12000
+        if j==1 {assert diff>90} else {assert diff==0}
+        assert project(mut pixels,g,mut keys,mut tiles)>0 && ascii_frame(pixels)
+    }
+}
+
+test "LA Hermosa HQ pavement leaves the southern gate clear and darkens with wetness" {
+    let v=LaView{east: -14982.0,north: -21125.0,zoom:32.0}
+    let p=hq_skin(v,BasinLight{})
+    let base=0xb49674u32
+    let d=Vec.filled(1280*832,0u16)
+    let g=Vec.filled(d.len(),base)
+    hq_boundary(mut g,d,v,p)
+    for i in 0..3 {
+        let s=if i==0 {38.0f64} else if i==1 {43.0} else {51.0}
+        let pin=hb_at(v,s, -32.67,1.04)
+        let k=((pin.y+0.5).to_u64()*1280+(pin.x+0.5).to_u64())
+        if i==1 {assert g[k]==base} else {assert g[k]!=base}
+    }
+    let pin=hb_at(v,44.0, -23.50,0.0)
+    let at=pin.y.to_u64()*1280+pin.x.to_u64()
+    let prior=g[at]
+    la_hermosa_apron(mut g,d,v,BasinLight{},LaWetness{})
+    let dry=g[at]
+    assert dry!=prior
+    g[at]=prior
+    la_hermosa_apron(mut g,d,v,BasinLight{},LaWetness{surface:1.0})
+    assert g[at]<dry
+}

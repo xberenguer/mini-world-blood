@@ -1,0 +1,189 @@
+namespace projector
+
+@derive(Copy)
+struct BolsaShift {bar:i32=0,guests:i32=0,stage:i32=0,fire:i32=0}
+
+// Public weekend hours are seasonal. The operator posts starts, not
+// continuous set lists. Fade the representative sets at both ends.
+// Weather limits here are visual model choices, not venue policy.
+priv fn bolsa_shift(t:VegasTime,air:RegionAir)->BolsaShift {
+    let weekend=t.weekday==6 || t.weekday==0
+    let date=t.month*100+t.day
+    let first=if t.year==2027 {313i32} else {307}
+    if (!weekend && t.weekday!=5) || t.year<2017 || t.year>2099 || date<first || date>1101 ||
+            air.sky.rain || air.sky.storm || air.snow>0 || air.observed.rate>0 {return BolsaShift{}}
+    let wind=std.f64.sqrt(air.east*air.east+air.north*air.north)
+    if !(wind<13.0) {return BolsaShift{}}
+    let now=(t.hour*60+t.minute)*60+t.second
+    let start=if weekend {36000i32} else {57600}
+    let left=t.sunset*60-now
+    let span=std.num.min(now-start,left)
+    if span<=0 {return BolsaShift{}}
+    let stage=if now<46800 {std.num.min(now-36000,43200-now)} else {std.num.min(now-50400,64800-now)}
+    let crowd=(roof_curve((13.0-wind)/6.0)*lamp_fade(span,1560).to_f64()).to_i32()
+    let acts=if weekend {lamp_fade(std.num.min(span,stage),240)*crowd/256} else {0}
+    let fire=if wind<6.5 {lamp_fade(5520-left,2400)*crowd/256} else {0}
+    BolsaShift{bar:lamp_fade(span,240),guests:crowd,stage:acts,fire:fire}
+}
+
+@derive(Copy)
+struct BolsaOrder {x:f64=52.2,y:f64=10.5,dx:f64=0.0,dy:f64=1.0,alpha:i32=0,carry:bool=false}
+
+// One arrival from the surveyed parking approach, a wait for counter
+// service and a return along the same clear aisle. Fade at its far end.
+priv fn bolsa_order(age:i32)->BolsaOrder {
+    if age<0 || age>=54000 {return BolsaOrder{}}
+    let out=age>27000
+    let second=std.num.min(age,54000-age)
+    let s=std.f64.min(23.0,second.to_f64()*0.00125)
+    let dir=if out { -1.0f64} else {1.0}
+    let a=lamp_fade(second,2450)
+    if s<=5.65 {return BolsaOrder{y:10.5+s,dy:dir,alpha:a,carry:out}}
+    if s<=19.9 {
+        return BolsaOrder{x:57.85-s,y:16.15,dx: -dir,dy:0.0,alpha:a,carry:out}
+    }
+    BolsaOrder{x:37.95,y:36.05-s,dy:if s<23.0 { -dir} else { -1.0},alpha:a,carry:age>=33000}
+}
+
+priv fn bolsa_counter(mut g:[u32],d:[u16],v:LaView,l:BasinLight,p:CafePaint,q:BolsaShift,ms:i64) {
+    let age=(ms%82000).to_i32()
+    let order=bolsa_order(age)
+    let bar=p.trim*q.bar/256
+    let warm=grand_night(l)
+    let inside=twilight(0xb67336,p.glass,(warm*2/3).to_u32())
+    for x in [7.75f64,37.16] {
+        bolsa_plane(mut g,d,v,x-2.85,10.85,1.15,x+2.85,10.85,2.55,inside,bar)
+        let t=strip_wave_phase(ms,0.63)+x
+        let location=x+0.82*std.f64.sin(t)
+        let staff=bolsa_axis(location,11.35,1.0,0.0)
+        braude_walk(mut g,d,v,l,staff,6,std.f64.cos(t)*0.37,q.bar*p.fine/256)
+        bolsa_plane(mut g,d,v,x-2.8,12.2,0.0,x+2.8,12.2,1.11,brighten(p.cloth,179),bar)
+        bolsa_plane(mut g,d,v,x-2.8,11.72,1.11,x+2.8,12.5,1.11,p.timber,bar)
+        for j in 0i32..4 {
+            let at=x-2.28+1.52*j.to_f64()
+            let lamp=bolsa_pin(v,at,11.81,2.57)
+            la_oval(mut g,d,lamp,0.079*v.zoom,0.054*v.zoom,0xffcf86,bar*(warm+68)/324)
+        }
+    }
+    let power=p.fine*q.guests/256*order.alpha/256
+    if power<=0 {return}
+    let walk=bolsa_axis(order.x,order.y,order.dx,order.dy)
+    let pause=std.num.max(18400-age,age-35600)
+    let step=std.f64.sin(strip_wave_phase(ms,5.71))*lamp_fade(pause,490).to_f64()/256.0
+    braude_walk(mut g,d,v,l,walk,2,step,power)
+    if order.carry {
+        let cup=portyard_xy(v,walk,0.25,0.18,1.11)
+        la_brush(mut g,d,v,cup,pacific_raise(cup,v.zoom,0.18),0.054*v.zoom,p.rim,power,false)
+    }
+}
+
+priv fn bolsa_show(mut g:[u32],d:[u16],v:LaView,l:BasinLight,p:CafePaint,power:i32,ms:i64) {
+    if power<=0 {return}
+    let z=v.zoom*0.2725
+    let beat=strip_wave_phase(ms,5.87)
+    for i in 0i32..4 {
+        let drum=i==1
+        let x=22.46+2.02*i.to_f64()
+        let y=if drum {16.15f64} else {17.13}
+        let tick=beat+1.51*i.to_f64()
+        let foot=bolsa_pin(v,x,y,0.56)
+        let neck=bolsa_pin(v,x+0.16*std.f64.sin(tick),y,if drum {1.52} else {2.01+0.064*std.f64.cos(tick)})
+        let hip=pacific_mix(foot,neck,0.53)
+        let shirt=braude_shirt(i+5,l)
+        la_brush(mut g,d,v,foot,hip,0.37*z,p.glass,power,false)
+        la_brush(mut g,d,v,hip,neck,0.56*z,shirt,power,false)
+        la_oval(mut g,d,pacific_raise(neck,v.zoom,0.18),0.23*z,0.25*z,p.timber,power)
+        if drum {
+            let kit=bolsa_pin(v,x,16.61,0.99)
+            la_oval(mut g,d,kit,0.54*z,0.48*z,p.glass,power)
+            la_oval(mut g,d,kit,0.39*z,0.34*z,p.roof,power)
+        } else if i==2 {
+            let hand=bolsa_pin(v,x+0.39,y,2.08)
+            la_brush(mut g,d,v,hand,foot,0.10*z,p.metal,power,false)
+            la_brush(mut g,d,v,neck,hand,0.18*z,p.rim,power,false)
+        } else {
+            let end=bolsa_pin(v,x+0.88,y,1.78+0.14*std.f64.cos(tick))
+            la_brush(mut g,d,v,hip,end,0.16*z,p.rim,power,false)
+            la_oval(mut g,d,hip,0.43*z,0.32*z,p.timber,power)
+        }
+    }
+}
+
+priv fn bolsa_audience(mut g:[u32],d:[u16],v:LaView,l:BasinLight,p:CafePaint,q:BolsaShift,ms:i64) {
+    let fine=p.fine*q.guests/256
+    if fine<=0 {return}
+    let c=CafeFacade{edge:bolsa_axis(0.0,0.0,1.0,0.0),id:0,top:3.65,patio:19.0,below:0,first:0,count:0,cap:0}
+    for i in 0u64..BOLSA_TABLES.len() {
+        let (x,y)=BOLSA_TABLES[i]
+        for j in 0i32..3 {
+            let key=i.to_i32()*3+j+11
+            let cycle=344000+key*23465
+            let since=((ms+key.to_i64()*122389)%cycle.to_i64()).to_i32()
+            let power=fine*lamp_fade(std.num.min(since,cycle*3/4-since),21000)/256
+            if power<=0 {continue}
+            let seat=if j==0 {0.76f64} else { -0.76}
+            let at=x+0.6*(j-1).to_f64()
+            let a=CafeDeck{half:1.0,depth:1.0,floor:0.0,table: -y-seat,aisle:0.0,places:3}
+            cafe_guest(mut g,d,v,c,p,a,at,key,std.f64.sin(strip_wave_phase(ms,1.73)+x),power,false)
+        }
+    }
+    // Small groups face the stage. Keep both side aisles open and
+    // stagger arrival so that the audience never appears all at once.
+    let day=((ms-28800000)/86400000).to_i32()
+    let sway=strip_wave_phase(ms,2.95)
+    for i in 0i32..30 {
+        if q.stage<=0 {break}
+        let start=grain(i,213)%142
+        let power=lamp_fade(q.stage-start,114)*p.fine/256
+        if power<=0 {continue}
+        let roll=grain(i,day+429)
+        if roll%7==1 {continue}
+        let stride=std.f64.sin(sway+roll.to_f64()*0.00011)
+        let x=21.19+(i%6).to_f64()*1.38+0.011*(roll%80).to_f64()+0.11*stride
+        let y=19.80+(i/6).to_f64()*1.41+0.015*(roll/173%63).to_f64()
+        braude_walk(mut g,d,v,l,bolsa_axis(x,y,0.0, -1.0),i+5,0.32*stride,power)
+    }
+    if q.fire<=0 {return}
+    for (x,y) in BOLSA_RINGS {
+        let at=bolsa_pin(v,x,y,0.59)
+        let height=0.31+0.11*std.f64.cos(y+strip_wave_phase(ms,10.34))
+        let alpha=q.fire*p.fine/256
+        la_oval(mut g,d,at,0.45*v.zoom,0.28*v.zoom,0xe45c27,alpha/5)
+        la_brush(mut g,d,v,at,pacific_raise(at,v.zoom,height),0.24*v.zoom,0xfda437,alpha,false)
+    }
+}
+
+// One car-sized return aligned across the parking aisle in the 2023
+// survey. Model up to three visits along the same alignment, avoiding
+// the lane turning at x60 y23. These are visits, not measured counts.
+priv fn bolsa_parking(mut g:[u32],d:[u16],v:LaView,l:BasinLight,p:CafePaint,q:BolsaShift,ms:i64) {
+    if q.guests<=0 || !grand_in(bolsa_pin(v,71.0,13.2,0.0),3.1*v.zoom+4.0) {return}
+    let glass=sun_pixel(0x424853,0x0e121c,l.sky)
+    let paint=[0xcac9bcu32,0x5b7584,0x813d39,0x30353b,0x818083]
+    for i in 0i32..3 {
+        let k=i.to_f64()
+        let spot=bolsa_axis(74.19-2.71*k,12.16+1.09*k,0.373,0.92783)
+        let day=((ms-28800000)/86400000).to_i32()
+        let id=grain(day,221+i)
+        let a=p.trim*q.guests/256
+        let age=((ms+id.to_i64()*137)%5880000).to_i32()
+        let alpha=if i==0 {a} else {a*lamp_fade(std.num.min(age,4390000-age),195000)/256}
+        if alpha<=0 {continue}
+        let color=sun_pixel(paint[(id%5).to_u64()],0x161721,l.sky)
+        portyard_box(mut g,d,v,spot,l,0.0,0.0,0.24,4.65,1.84,0.74,color,alpha)
+        portyard_box(mut g,d,v,spot,l, -0.11,0.0,0.98,2.91,1.68,0.50,glass,alpha)
+        portyard_box(mut g,d,v,spot,l, -0.12,0.0,1.48,2.36,1.56,0.10,color,alpha)
+    }
+}
+
+fn la_bolsa(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,air:RegionAir) {
+    if v.zoom<=0.48 || !bolsa_visible(v,l) {return}
+    let q=bolsa_shift(la_location_date(ms,33.708932, -118.061471),air)
+    if q.bar<=0 {return}
+    let p=bolsa_paint(v,l)
+    bolsa_parking(mut g,d,v,l,p,q,ms)
+    bolsa_counter(mut g,d,v,l,p,q,ms)
+    if p.fine<=0 {return}
+    bolsa_show(mut g,d,v,l,p,p.fine*q.stage/256,ms)
+    bolsa_audience(mut g,d,v,l,p,q,ms)
+}

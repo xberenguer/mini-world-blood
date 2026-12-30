@@ -206,6 +206,18 @@ instead. This avoids drawing two independent signals and queues.
   [pier lights](la/HERMOSA.md) belong to the pier. They do not
   establish road lighting or a measured light level.
 
+## Long Beach Passport at the Queen Mary
+
+[Stop 2514](la/PASSPORT.md) sits on a one-way approach. The only
+regional road link here is 123277, with zero of 4,954 LRT1 assignments.
+The scheduled scene yields to a loaded street graph. The August 23,
+2026 through February 6, 2027 timetable gives 2,190 modeled outbound
+starts after two published diversions. Of those, 672 Friday trips serve
+the stop and 1,518 other trips pass it. Christmas and New Year's Day
+have no scheduled service. Check the guide for the dates, crossings
+and brake lights. The seven-second dwell and passenger movements are
+illustrative. This count excludes other routes and unscheduled service.
+
 ## Release procedure
 
 1. Identify the source revision, survey edition, time zone, clock, camera, lane direction, visible area and coverage denominator. For each new region add its owner, evidence, exclusions and unresolved defects below. Keep the earlier cases.

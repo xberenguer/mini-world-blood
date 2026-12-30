@@ -21,6 +21,16 @@ using a measurement.
 | LA entrance and San Pedro | 46222 | 9410647 Angels Gate | 9410660 Los Angeles |
 | Southern San Pedro Bay approach | 46253 | Nearest in range | Nearest in range |
 | Long Beach | 46256 Long Beach Channel | 9410665 Pier J | 9410678 Fire Boat Pier |
+| Huntington Dog Beach | 46256 Long Beach Channel | 9410665 Pier J | 9410678, then 9410660 Los Angeles |
+
+[Huntington Dog Beach](la/HUNTINGTON.md#what-moves-the-water) uses
+a fixed point on its surveyed reach outside the harbor chart. Panning
+along the beach keeps the same stations. If Fire Boat Pier lacks an
+accepted water level, the native sampler tries Outer Harbor. Replay
+`./projector --la-sea 1758211200000 19479812 -42295020 32000`
+with the September 2025 archive to exercise that case. Without an
+accepted observation the model uses a fit to 2020–2028 Outer Harbor
+predictions, fading to mean level beyond those years.
 
 The four [Scripps buoys](https://www.ndbc.noaa.gov/activestations.xml)
 report through NOAA NDBC. The [NDBC field definitions](https://www.ndbc.noaa.gov/faq/measdes.shtml)

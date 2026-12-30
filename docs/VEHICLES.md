@@ -7,6 +7,12 @@ report. Keep it while the vehicle is parked. At any instant ask the
 register for the holder, usual driver, category and strongest supported
 activity. A calendar entry alone cannot put a car on a road.
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437600000,1360,1060"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/marquees-i15.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/marquees-i15.gif?v=vegas1" alt="I-15 traffic passes between the stadium sign and Mandalay Bay." width="285"></picture></a>
+
+Follow the headlights on I-15 between Mandalay Bay and the stadium.
+An outbound trip and the return can produce two counts on this road
+while the car occupies one place in the county register.
+
 ## Inventory
 
 The [Nevada DMV, August 2026](https://epubs.nsla.nv.gov/statepubs/epubs/524983-2026-08.pdf)
