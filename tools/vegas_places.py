@@ -120,15 +120,21 @@ REPLAYS = (
     (216, "Replay Kyle Canyon departure", "Sep 9, 2023"),
 )
 
-ROAD_ALIASES = {63: "i15 interstate 15", 64: "i15 interstate 15 las vegas blvd",
-                65: "i15 interstate 15 us93 us-93 apex garnet",
-                **{k: "i15 interstate 15" for k, _, region in STOPS if region == "I-15"}}
+# The airport replay runs from its local simulation, even offline. Keep
+# its ID outside both the weather markers and ordinary camera stops.
+LAX_TAKEOFF = (1004, "Replay LAX takeoff · 24L", "Los Angeles")
+CHOICES = STOPS + REPLAYS + (LAX_TAKEOFF,)
+
+ALIASES = {LAX_TAKEOFF[0]: "runway departure take off",
+           63: "i15 interstate 15", 64: "i15 interstate 15 las vegas blvd",
+           65: "i15 interstate 15 us93 us-93 apex garnet",
+           **{k: "i15 interstate 15" for k, _, region in STOPS if region == "I-15"}}
 
 
 def matches(text):
     words = text.casefold().split()
-    results = [row for row in STOPS + REPLAYS
-            if all(w in (" ".join(row[1:]).casefold() + " " + ROAD_ALIASES.get(row[0], ""))
+    results = [row for row in CHOICES
+            if all(w in (" ".join(row[1:]).casefold() + " " + ALIASES.get(row[0], ""))
                    for w in words)]
     # Keep the original town shortcut first when a highway stop also matches.
     return sorted(results, key=lambda row: row[1].casefold() != text.strip().casefold())
@@ -142,7 +148,7 @@ def publish(code):
     info = root.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise OSError("This session needs a private runtime directory.")
-    if code not in {row[0] for row in STOPS + REPLAYS}:
+    if code not in {row[0] for row in CHOICES}:
         raise ValueError("Unknown camera")
     target = root / "vegas-ascii.place"
     with tempfile.TemporaryDirectory(dir=root, prefix=".vegas-place-") as work:
@@ -184,7 +190,7 @@ def confirmed(request, code):
     try:
         return accepted(request)
     except TimeoutError:
-        name, region = next((name, region) for number, name, region in STOPS + REPLAYS
+        name, region = next((name, region) for number, name, region in CHOICES
                             if number == code)
         if region == "Los Angeles":
             files = ("earth.bin and the Los Angeles maps. For the wider region, including LAX, "
@@ -688,7 +694,10 @@ def picker():
             except OSError as e:
                 report(str(e), True)
                 return
-            report("Opening weather replay…" if row.code >= 201 else "Moving the camera…")
+            if row.code == LAX_TAKEOFF[0]:
+                report("Opening the simulated 24L departure…")
+            else:
+                report("Opening weather replay…" if row.code >= 201 else "Moving the camera…")
             body.set_sensitive(False)
             GLib.timeout_add(40, confirm, row.code)
 
@@ -735,7 +744,7 @@ def main():
     action.add_argument("--go", metavar="NAME", help="visit a named place without opening the picker")
     args = parser.parse_args()
     if args.list:
-        for _, name, region in STOPS + REPLAYS:
+        for _, name, region in CHOICES:
             print(f"{name} · {region}")
         return 0
     if args.go is None:

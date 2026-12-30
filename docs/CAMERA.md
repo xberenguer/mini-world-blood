@@ -49,6 +49,19 @@ The Linux picker needs the complete Summerlin map. That covers Silverado Ranch P
 
 For **LAX**, type `LAX` and press Enter or run `python3 tools/vegas_places.py --go LAX`. Start the updated wallpaper with the regional Vegas maps, `earth.bin` and the [Los Angeles survey](la/BASIN.md). The airport needs the matching `la-basin.bin` and `la-regional-roads.bin` pair. Downtown can open with just the central LA survey.
 
+For a simulated departure, choose **Replay LAX takeoff · 24L** or run
+`python3 tools/vegas_places.py --go 24L`. The camera stays fixed at 1.60×.
+An A321neo rolls for six seconds before lifting off at 10:01:12.044 AM
+Pacific on December 29, 2026. Watch the shadow separate to the left.
+The aircraft leaves the frame about 22 seconds after liftoff. The clock
+keeps running and the camera stays put until you move it.
+
+This replay works offline with the same LAX maps. Select **LAX** to
+restore your prior clock and the regular 0.435× airport view, or choose
+**Last Vegas view** to return to your previous position. A manual clock
+change takes precedence. The normal 1× limit returns when you leave the
+replay unless you enabled city inspection for this session.
+
 If a destination is unavailable, the wallpaper keeps the current view and clock. The picker stays open with guidance after the request expires. The command line exits with an error. Release any held gesture, check the maps in the wallpaper’s working directory and restart it after adding files. Update both the projector and picker together. The same request format still works with older releases, but an older projector can acknowledge a request before checking coverage.
 
 Keep [vegas_zoom.py](../tools/vegas_zoom.py) beside [vegas_places.py](../tools/vegas_places.py). A launcher can send a single tap with `/usr/bin/python3 -ISB tools/vegas_zoom.py +`, substituting `-` or `0` for zoom out or reset. Neither file installs a shortcut. The active wallpaper reads zoom requests by default. To disable the reader, start the projector with `MINI_WORLD_ZOOM_KEYS=0`.

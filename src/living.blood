@@ -149,6 +149,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     defer Edge.remove(touch,pinch)
     let pad=MapPinch{}
     let atlas=atlas_idle()
+    let departure=LaxReplay{}
     let inspection=std.sys.Env.var("MINI_WORLD_CITY_INSPECTION") ?? ""
     planet_inspect(mut atlas,planet_inspection_requested(inspection))
     let sea=PortMetCache{}
@@ -275,10 +276,35 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         let calendar=city.dial.calendar
         let previous=city.dial.replay+city.dial.value
         let held=city.dial.running
+        let contact=city.dial.contact
         clock_requests(time_queue,mut city.dial,monotonic,runtime,mut last_inode)
+        if departure.active {
+            if city.dial.contact!=contact {
+                // A newer clock command supersedes the original preview.
+                lax_replay_leave(mut departure,mut atlas,mut city.dial,real,false)
+            } else if city.dial.home || atlas.input.mode==0 {
+                lax_replay_leave(mut departure,mut atlas,mut city.dial,real,true)
+            } else if departure.armed {
+                city.dial.replay=LAX_REPLAY_START-real
+            }
+        }
         if city.pan.summerlin && !city.pan.held && !city.dial.home {
             let code=take_place(runtime,mut places,monotonic,city,archive.public_replay,comparisons,real,atlas,survey)
-            if vegas_offered(code,comparisons) && vegas_replay(mut city,code,real,camera_ms) {
+            if departure.active && code!=0 && code!=LAX_REPLAY_PLACE {
+                if code==10 {city.dial.home=true}
+                lax_replay_leave(mut departure,mut atlas,mut city.dial,real,true)
+            }
+            if code==LAX_REPLAY_PLACE {
+                if atlas_open(mut atlas,PLACE_LA_LAX,survey,city.pan,city.lens) {
+                    resume=false
+                    pad.active=false
+                    lax_replay_begin(mut departure,mut atlas,mut city.dial,real,monotonic)
+                    city.bus.last=0
+                    stop_weather(mut req)
+                    close_observations(mut live)
+                    std.sys.Stdio.eprintln("LAX · simulated runway 24L takeoff · select LAX to restore the previous clock")
+                }
+            } else if vegas_offered(code,comparisons) && vegas_replay(mut city,code,real,camera_ms) {
                 resume=atlas.input.mode!=0
                 planet_position(mut city.pan,mut city.lens,city.pan.x,city.pan.y,128)
                 stop_weather(mut req)
@@ -410,6 +436,9 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
                 if atlas_submission(produced,atlas_front,atlas.scene.keys) is .Some(n) {
                     if deliver_picture(mut gpu,mut buffers,picture,builder,atlas.scene.pixels,atlas.scene.keys[..n])==0 {status=1;break}
                     atlas_front=true
+                }
+                if departure.armed && produced && atlas_front {
+                    lax_replay_shown(mut departure,mut city.dial,vegas_now(),Back.now()/1000)
                 }
                 // A retained frame still needs a heartbeat. A held jump does not.
                 if vfs_ready(produced,atlas_front,atlas.land.arrival,atlas.input.dirty,atlas.clouds.pending) &&

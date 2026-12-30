@@ -48,7 +48,7 @@ class Destinations(unittest.TestCase):
 
     def test_explicit_replays_share_mac_ids_without_overwriting_clock(self):
         menu = (Path(places.__file__).resolve().parents[1] / "src" / "macmenu.blood").read_text()
-        self.assertEqual([row[0] for row in places.matches("replay")], list(range(201, 217)))
+        self.assertEqual([row[0] for row in places.matches("replay")], [*range(201, 217), 1004])
         clock = self.root / "vegas-ascii.clock"
         clock.write_bytes(b"clock")
         for number, name, _ in places.REPLAYS:
@@ -58,6 +58,31 @@ class Destinations(unittest.TestCase):
             self.assertEqual(json.loads(target.read_text())["place"], number)
             self.assertEqual(clock.read_bytes(), b"clock")
             target.unlink()
+
+    def test_lax_takeoff_is_explicit_and_separate_from_the_clock_and_weather(self):
+        root = Path(places.__file__).resolve().parents[1] / "src"
+        code, label, _ = places.LAX_TAKEOFF
+        self.assertIn(f"const LAX_REPLAY_PLACE:i64={code}", (root / "laxreplay.blood").read_text())
+        self.assertIn(f'c"{label}"', (root / "macatlas.blood").read_text())
+        self.assertEqual([row[0] for row in places.matches("LAX")], [115, code])
+        for query in ("24L", "LAX departure", "take off lax", label):
+            self.assertEqual(places.matches(query), [places.LAX_TAKEOFF])
+        clock = self.root / "vegas-ascii.clock"
+        clock.write_bytes(b"clock")
+
+        def consume(request):
+            self.assertEqual(json.loads(request[0].read_text())["place"], number)
+            request[0].unlink()
+            return True
+
+        for query, number in (("LAX", 115), ("24L", code), (label, code)):
+            with patch.object(sys, "argv", ["picker", "--go", query]), \
+                    patch.object(places, "accepted", side_effect=consume), \
+                    patch.object(sys, "stdout", new_callable=io.StringIO) as output:
+                self.assertEqual(places.main(), 0)
+                self.assertEqual(output.getvalue().strip(), "LAX" if number == 115 else label)
+            self.assertEqual(list(self.root.iterdir()), [clock])
+            self.assertEqual(clock.read_bytes(), b"clock")
 
     def test_local_replays_keep_the_browser_clock_and_camera(self):
         root = Path(places.__file__).resolve().parents[1]
@@ -127,7 +152,7 @@ class Destinations(unittest.TestCase):
         picker.write_bytes(Path(places.__file__).read_bytes())
         listing = subprocess.check_output([sys.executable, "-IB", picker, "--list"],
                                           cwd=self.root, env={}, text=True, timeout=5)
-        self.assertEqual(listing.splitlines(), [f"{name} · {area}" for _, name, area in places.STOPS + places.REPLAYS])
+        self.assertEqual(listing.splitlines(), [f"{name} · {area}" for _, name, area in places.CHOICES])
         self.assertEqual(listing.splitlines().count("Silverado Ranch Park · South valley"), 1)
 
         # Simulate consumption in the private test directory only.
@@ -239,7 +264,8 @@ class Destinations(unittest.TestCase):
         self.assertEqual(list(self.root.iterdir()), [clock])
 
     def test_unconfirmed_cli_jump_never_prints_success(self):
-        for query, hint in (("LAX", "la-basin.bin"), ("Earth", "earth.bin"),
+        for query, hint in (("LAX", "la-basin.bin"), ("24L", "la-regional-roads.bin"),
+                            ("Earth", "earth.bin"),
                             ("Barcelona", "barcelona.bin"), ("Cajon Pass", "corridor.bin"),
                             ("Replay Airport dust", "weather archive")):
             with self.subTest(query=query), patch.object(sys, "argv", ["picker", "--go", query]), \
