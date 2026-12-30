@@ -346,6 +346,17 @@ fn bcn_movers(mut f:LaScene,data:BcnAtlas,v:LaView,z:f64,ms:i64,page:LaSheet,air
     }
 }
 
+// A pinch can return to an exact page before the intervening request
+// finishes. Its late response must not evict the current edge blend.
+// Retire only that request so a second pinch need not wait for timeout.
+priv fn bcn_take_detail(mut s:LaStream,job:LaOrder,v:LaView,ms:i64)->bool {
+    if !bcn_same(s.detail.job,v,ms,true) || bcn_same(job,v,ms,true) {return true}
+    if s.pending.ms==job.ms && bcn_same(s.pending,job.pose,job.ms,true) {
+        s.pending.ms= -1
+    }
+    false
+}
+
 fn bcn_stream(mut a:AtlasSession,data:BcnAtlas,chart:[u8],orders:std.sync.Channel<LaOrder>,
         edges:std.sync.Channel<LaOrder>,results:std.sync.Channel<LaSheet>,parallel:bool,
         q:EarthView,wall:i64,dirty:bool,weather:bool)->bool needs {std.tasks.Tasks} {
@@ -359,7 +370,7 @@ fn bcn_stream(mut a:AtlasSession,data:BcnAtlas,chart:[u8],orders:std.sync.Channe
         if page.job.wide {
             a.catalan.margin=move page
             if !bcn_same(a.catalan.detail.job,v,q.ms,true) {refresh=true}
-        } else {
+        } else if bcn_take_detail(mut a.catalan,page.job,v,q.ms) {
             a.catalan.detail=move page
             refresh=true
         }
@@ -381,6 +392,27 @@ fn bcn_stream(mut a:AtlasSession,data:BcnAtlas,chart:[u8],orders:std.sync.Channe
         bcn_airport_activity(mut a.scene.surface,a.bcn.airdepth,v,basin_light(t,Conditions{}),z,t,q.ms)
     }
     true
+}
+
+test "A late regional page cannot displace exact Barcelona detail on a zoom reversal" {
+    let ms=1782043500000i64
+    let v=LaView{east:31616.0,north:21632.0,zoom:0.20}
+    let low=LaView{east:v.east,north:v.north,zoom:0.10}
+    let reply=LaOrder{pose:low,catalan:true,ms:ms}
+    let here=LaOrder{pose:v,catalan:true,ms:ms}
+    let s=LaStream{}
+    s.detail.job=here
+    s.pending=reply
+    assert bcn_intersects(v,BCN3_BYTES) && !bcn_contains(v,BCN3_BYTES)
+    assert !bcn_intersects(low,BCN3_BYTES) && bcn_static_page(reply,EarthView{ms:ms})
+    assert bcn_page_fit(low.zoom,v.zoom) && la_complete(la_plane_rect(reply,v,0.0))
+    assert !bcn_take_detail(mut s,reply,v,ms) && s.pending.ms<0
+    s.pending=here
+    assert !bcn_take_detail(mut s,reply,v,ms) && s.pending.ms==ms
+    assert bcn_take_detail(mut s,reply,low,ms)
+    assert bcn_take_detail(mut s,here,v,ms)
+    s.detail.job.ms=ms-1
+    assert bcn_take_detail(mut s,reply,v,ms)
 }
 
 test "Barcelona scenery stays registered through relief and rejects pages from LA or another clock" {
