@@ -47,11 +47,14 @@ priv fn portmet_address(r:PortMetRequest,slot:u64,previous:bool)->str {
         return "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?${when}&station=${id}&product=${product}&time_zone=gmt&units=metric&format=json&application=MiniWorld"
     }
     if !r.waves {return ""}
+    let id=PORTMET_BUOYS[slot-6]
     if r.live {
-        if previous || slot!=6 {return ""}
+        // The station summary can omit MWD even when the individual
+        // buoy has reported it. Retry only stations without a full row.
+        if previous {return "https://www.ndbc.noaa.gov/data/realtime2/${id}.txt"}
+        if slot!=6 {return ""}
         return "https://www.ndbc.noaa.gov/data/latest_obs/latest_obs.txt"
     }
-    let id=PORTMET_BUOYS[slot-6]
     if portmet_rolling(r) {
         if previous {return ""}
         return "https://www.ndbc.noaa.gov/data/realtime2/${id}.txt"
@@ -109,7 +112,7 @@ priv fn portmet_fetch(mut reply:PortMetReply,slot:u64,previous:bool,
     if body.len()>3145728-reply.bytes {return false}
     reply.bytes+=body.len()
     if slot<6 {return portmet_coops(body,slot%3,slot>=3,mut reply.data)}
-    if r.live {return portmet_ndbc(body,4,mut reply.data)}
+    if r.live && !previous {return portmet_ndbc(body,4,mut reply.data)}
     if portmet_rolling(r) {return portmet_ndbc(body,slot-6,mut reply.data)}
     portmet_gzip(body,slot-6,mut reply.data)
 }
@@ -127,6 +130,12 @@ fn portmet_read(r:PortMetRequest,signal:std.sync.Atomic<u64>)->PortMetReply need
         if !portmet_fetch(mut reply,slot,false,signal,begin) && slot>=6 && !r.live &&
                 r.ms%86400000<2700000 {
             let _=portmet_fetch(mut reply,slot,true,signal,begin)
+        }
+    }
+    if r.live && r.waves {
+        for slot in 6u64..10 {
+            if signal.load(.Acquire)!=r.serial {break}
+            if reply.data.waves[slot-6].at==0 {let _=portmet_fetch(mut reply,slot,true,signal,begin)}
         }
     }
     reply.elapsed=(std.sys.Clock.now()-begin)/1000000

@@ -14,9 +14,43 @@ fn portmet_check(args:[str])->u8 needs {std.sys.Clock,std.sys.Process,std.sys.St
         let .Some(ms)=view_integer(args[1],DIAL_FIRST,std.num.min(DIAL_LAST,wall)) else {return 1}
         when=ms
     }
+    portmet_report(portmet_snapshot(wall,when,live))
+}
+
+priv fn portmet_snapshot(wall:i64,when:i64,live:bool)->PortMetReply needs {std.sys.Clock,std.sys.Process} {
     let serial=std.sync.Atomic.new(1u64)
     let reply=portmet_read(PortMetRequest{serial:1,real:wall,ms:when,live:live},serial)
     let _=std.sync.Atomic.into_inner(move serial)
+    reply
+}
+
+// This opt-in camera uses exactly the standard scene, projection and
+// printable output. Neither ordinary proof frames nor galleries go online.
+fn portmet_view(args:[str])->u8 needs {std.sys.Clock,std.sys.Process,std.sys.Fs,std.sys.Stdio} {
+    if args.len()!=5 {
+        std.sys.Stdio.eprintln("Use --la-sea now|UTC_MS EAST_MM NORTH_MM ZOOM_PER_MILLE")
+        return 1
+    }
+    let wall=std.sys.Clock.wall().ns/1000000
+    let live=args[1]=="now"
+    let time=if live {"${wall}"} else {args[1].clone()}
+    let .Some(q)=la_capture(["--la-view",time,args[2].clone(),args[3].clone(),args[4].clone()]) else {return 1}
+    if q.ms>wall || !portmet_near(planet_town(q.view)) {return 1}
+    let map=la_local_map(Vec.filled(0,0u32),Vec.filled(0,0u32))
+    if map.basin.len()!=LA_BASIN_BYTES || !la_valid(map) {
+        std.sys.Stdio.eprintln("Place the matching LA basin surveys in the working directory")
+        return 3
+    }
+    let reply=portmet_snapshot(wall,q.ms,live)
+    let _=portmet_report(reply)
+    let sea=portmet_sample(reply.data,q.ms,q.view.east,q.view.north)
+    std.sys.Stdio.eprintln("At this camera · wave ${sea.wave.station} · wind ${sea.wind.station} · gauge ${sea.water.station} · 0 means fallback")
+    la_proof_sea(q,move map,reply.data)
+}
+
+priv fn portmet_report(reply:PortMetReply)->u8 needs {std.sys.Stdio} {
+    let when=reply.request.ms
+    let live=reply.request.live
     let m=portmet_fresh(reply.data,when)
     let count=0u64
     let calls=reply.calls
