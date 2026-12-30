@@ -18,6 +18,7 @@ linked recipes for source dates, hashes and redistribution notices.
 | [mojave-material.bin](MOJAVEMATERIAL.md) | MJM1 at 50 m. Local colour variation from 2021 WorldCover and Sentinel-2. |
 | [mojave-25m.bin](MOJAVE25.md) | MJF2 at 25 m. USGS elevations for fine slopes and local shadows. |
 | [mojave-cover.bin](MOJAVECOVER.md) | MJL1 at 25 m. Local colour differences within the 50 m surface. |
+| [mojave-CC-RR-4x2.mjz](MOJAVE10.md) | Optional 10 m USGS heights for [close mountain views](#mountain-detail-at-desktop-zoom) over the 25 m elevation grid. |
 
 The two 50 m files each work with MJV1 and can be omitted independently.
 Each 25 m file needs its corresponding 50 m parent.
@@ -30,6 +31,124 @@ rendering. Without either base survey the Earth layer remains available.
 No network access is needed. With the first three files, allow about
 262 MiB more than the compact setup, including the colour and shadow
 caches. Both 25 m layers together add about 263 MiB.
+
+## Mountain detail at desktop zoom
+
+These are the same three places as the [regional comparisons](MOJAVE10.md#three-views-away-from-the-highway)
+at 10 am Pacific on December 28, 2026. The camera is at the desktop's
+normal 1× limit. Each lossless crop contains 128 × 62 complete characters.
+Follow the slopes into the darker rock gullies. Colour and time stay fixed.
+
+### Little Maria Mountains
+
+The [Little Maria Mountains](https://prd-tnm.s3.amazonaws.com/StagedProducts/Maps/USTopo/PDF/CA/CA_Little_Maria_Mountains_20211210_TM_geo.pdf)
+lie east of Palen Pass. Look for the branches below the bright ridge on the left.
+
+| 25 m heights | With 10 m heights |
+| --- | --- |
+| ![Broad sunlit ridge above a dark gully](../gallery/atlas-terrain-palen-ten0.webp) | ![Finer side channels break up the same sunlit ridge](../gallery/atlas-terrain-palen-ten1.webp) |
+
+### Southern Sierra Nevada
+
+Compare the shadow on the steep slope above the
+[Coyote Creek headwaters](https://prd-tnm.s3.amazonaws.com/StagedProducts/Maps/USTopo/PDF/CA/CA_Kern_Lake_20211204_TM_geo.pdf).
+
+| 25 m heights | With 10 m heights |
+| --- | --- |
+| ![Sierra rock faces in the original desktop view](../gallery/atlas-terrain-sierra-ten0.webp) | ![More distinct Sierra rock faces in the same light](../gallery/atlas-terrain-sierra-ten1.webp) |
+
+### Eastern Panamint Range
+
+Thin folds cross the [slope above Death Valley](https://prd-tnm.s3.amazonaws.com/StagedProducts/Maps/USTopo/PDF/CA/CA_West_of_Furnace_Creek_20211203_TM_geo.pdf).
+The source sheets meet at 117° W inside this view.
+
+| 25 m heights | With 10 m heights |
+| --- | --- |
+| ![Soft edges along the Panamint slope](../gallery/atlas-terrain-panamint-ten0.webp) | ![Smaller shadows along the same Panamint slope](../gallery/atlas-terrain-panamint-ten1.webp) |
+
+### Use the survey offline
+
+1. Extract the [Mojave download](https://github.com/xberenguer/mini-world-blood/releases/tag/mojave-ten-20261230).
+   Keep the survey outside Git. Use the prepared [desktop](DESKTOP.md)
+   with `earth.bin`, `mojave.bin`, `mojave-relief.bin` and `mojave-25m.bin`.
+   Include `mojave-material.bin` and `mojave-cover.bin` to match the colours.
+2. Put the 240 `.mjz` files in the same data directory, or select the
+   [sections you want](MOJAVE10.md#install-a-smaller-area). On Linux this is the
+   wallpaper's working directory. On macOS stage them in `Contents/Resources`
+   **before signing**. Modifying an installed bundle breaks its signature.
+   Restart the desktop to pick up previously missing sections.
+3. Zoom in over the survey in daylight. The local terrain uses the same
+   surface camera and clock as the rest of Earth. The [offline browser](MOJAVE10.md#open-the-regional-viewer)
+   also reads the download. The hosted Earth page and I-15 viewer keep
+   their existing resolutions.
+
+From the prepared desktop data directory, point `projector` at the release
+executable. These examples visit the Sierra, Panamint and Little Maria
+views in order. The CLI writes full local PPM frames into that directory.
+
+```sh
+"$projector" --atlas-views \
+  1798480800000 36347915 -118477716 3007 \
+  1798480800000 36380925 -116997547 3007 \
+  1798480800000 33898126 -114932852 3007
+```
+
+To reproduce just the public crops, point `maps` at the public Earth and LA
+inputs used by `--atlas`, plus `earth-relief.bin` and the five Mojave base
+files above. The two northern sites sit in the transition to global relief.
+Point `parts` at the extracted sections. Pick a new directory outside Git.
+
+```sh
+tools/gallery.sh render --atlas-ten "$maps" "$parts" ../desktop-mountains
+tools/gallery.sh check --atlas
+```
+
+### What the extra heights change
+
+The [reader](../../src/corridorten.blood) changes slope light and short shadows.
+A four-pixel survey step spans about 14.8 m along its longer axis at 1×.
+At a supported interior sample the 10 m layer supplies 135/256 of the
+slope correction at that zoom. Its share falls to zero as the step
+approaches 20 m. No extra inspection zoom is needed. Ground colour still
+uses the 25 m survey. Water, missing heights and unlit terrain keep the
+existing response.
+
+Each view needs at most four 8 km pages. One decoded section, resident
+pages and lighting caches cost about 22 MiB, plus temporary decoding
+space. A missing or damaged section leaves the coarser surface intact.
+The correction fades within 256 m of an unsupported neighbour. Only
+lighting blocks touching the oblique view and interpolation margin get
+shaded. The shadow rays still use the full measured border. A clock jump
+through darkness invalidates old sunlight even when the renderer skips
+the fine pass.
+
+### Desktop checks on December 30, 2026
+
+The gallery captures matched all six native crops byte for byte. Luma
+uses (54R + 183G + 19B) / 256. Contrast is its standard deviation.
+The last column counts pixels with any channel at 255.
+
+| Crop | Changed cells of 7,936 | Mean luma, 25 m → blended | Contrast | At channel limit |
+| --- | ---: | ---: | ---: | ---: |
+| Little Maria | 7,314 | 137.78 → 135.86 | 50.82 → 51.10 | 1.572% → 1.392% |
+| Sierra | 7,239 | 140.21 → 139.82 | 51.01 → 51.14 | 0.438% → 0.547% |
+| Panamint | 6,582 | 88.40 → 88.05 | 36.40 → 36.27 | 0% → 0% |
+
+At 16:20 Pacific the full-frame mean changed by at most 0.04 on the
+0–255 scale. All three views matched the coarser render at 17:10 and
+22:00. At Panamint, jump from UTC ms `1798480800000` to `1798524000000`
+then back to `1798480829000`. The last frame must match a fresh start at
+that time. Also cross the four-section junction at UTM 11N 512000,
+4016000, reverse direction and check the matching frames.
+
+On one Mac, three passes per build visited those four locations in
+daylight. Each visit included six small eastward steps. Skipping
+off-screen lighting reduced median first visits from 107.81 to 83.31 ms
+and median warm draws from 15.03 to 14.91 ms. All 168 output frames
+matched their references. The junction still took a median 163.50 ms
+to enter. These numbers time rendering under load and exclude display
+scheduling. Next, measure decoding and lighting separately and test
+prefetching the next section without delaying manual navigation.
 
 ## Compare a ridge and a dry lake
 

@@ -158,7 +158,8 @@ a 2016 night composite. Its samples are about 15 km at the equator.
 Zooming past available observations enlarges measured terrain. No
 generated street grid fills gaps.
 
-For 200 m seasons and optional 50 m detail, see the [Mojave desktop setup and replay](ATLASTERRAIN.md).
+The [Mojave desktop setup](ATLASTERRAIN.md) covers 200 m seasons, 50 m
+and 25 m surface detail and optional [10 m mountain shadows](ATLASTERRAIN.md#mountain-detail-at-desktop-zoom).
 The [orbital zoom checks](ATLASGRID.md) cover the transition to the full globe.
 
 The optional corridor.bin MJC1 edition is an independent five-byte

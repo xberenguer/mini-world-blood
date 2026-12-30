@@ -59,9 +59,9 @@ of the sunlit slope. The view crosses the 117° W source sheet boundary.
 | --- | --- |
 | ![Panamint slopes above Death Valley at 25 m](../gallery/mojave-panamint-ten0.webp) | ![Deep gullies and small side channels in the same Panamint slope at 10 m](../gallery/mojave-panamint-ten1.webp) |
 
-### Near Palen Pass
+### Little Maria Mountains
 
-In the [Palen area](https://www.blm.gov/visit/palenmccoy-wilderness),
+East of Palen Pass in the [Little Maria Mountains](https://prd-tnm.s3.amazonaws.com/StagedProducts/Maps/USTopo/PDF/CA/CA_Little_Maria_Mountains_20211210_TM_geo.pdf),
 look at the short spurs either side of the bright central ridge.
 The finely divided edge comes from the terrain normals and shadows.
 
@@ -171,10 +171,11 @@ CRC32C. Bad, missing, oversized and unregistered inputs contribute
 nothing. The loader decompresses one file at a time. It keeps up to
 20 pages of signed heights (32,112,640 bytes), plus lighting, the
 current transfer buffer and 11,180,032 decoded bytes. None are read
-at 20 m or coarser. The sections work in the regional viewer
-and the native `--mojave-view` command. The [native Earth camera](ATLASTERRAIN.md)
-can use the 25 m layers. It does not load these 10 m sections. Neither
-the Earth viewer on GitHub Pages nor the I-15 drive reads this download.
+at 20 m or coarser. These limits apply to the regional viewer
+and native `--mojave-view` command. The [native Earth camera](ATLASTERRAIN.md#mountain-detail-at-desktop-zoom)
+uses these same files in a smaller four-page cache. Its standard 1×
+view blends 10 m and 25 m slopes. The Earth viewer on GitHub Pages and
+the I-15 drive still use their own data.
 
 ## Check the download
 

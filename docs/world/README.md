@@ -28,8 +28,9 @@ The [measured ground colour](MOJAVECOVER.md) stays at 25 m spacing.
 For a smaller download, [Regional.html (71 MB)](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-ten-20261230/Regional.html)
 opens directly with [50 m relief](MOJAVERELIEF.md) and [seven road traces](MOJAVENETWORK.md).
 Try Charleston Peak or Telescope Peak. The [10 m setup](MOJAVE10.md#open-the-regional-viewer)
-uses extra local files. The [native globe](ATLASTERRAIN.md), the Earth
-page and the I-15 drive each load their own layers.
+uses extra local files. The [native desktop](ATLASTERRAIN.md#mountain-detail-at-desktop-zoom)
+reads the same sections at close zoom. The hosted Earth page and
+the I-15 drive each load their own layers.
 
 ## Native checks
 

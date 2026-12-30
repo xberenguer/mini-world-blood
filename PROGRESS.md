@@ -6,6 +6,25 @@
 
 ## 30 December 2026
 
+### From the Strip to the mountains
+
+The Mac and Linux [desktop camera](docs/world/ATLASTERRAIN.md#mountain-detail-at-desktop-zoom)
+can shade close slopes with the same [10 m sections](docs/world/MOJAVE10.md)
+as the offline regional viewer. Install the files with the other desktop
+maps before signing or launching. At night the original lighting stays
+intact. The hosted globe and I-15 drive keep their own surveys.
+
+The first cross-platform run matched 24 frames. The subsequent lighting
+change kept all 24 references, corrected a 29-second solar rewind and
+cut median first visits by 23% on one Mac. The [gallery](DEVELOPMENT.md#ascii-gallery)
+verified 444 files with bounded temporary storage. Next, reduce stalls
+at four-section joins and check the same route during live camera input.
+
+For a flight check without weather or traffic feeds, choose
+[Replay LAX takeoff · 24L](docs/world/DESKTOP.md#watch-a-takeoff).
+The first frame gives six seconds to watch the roll before the shadow
+separates from the aircraft.
+
 The [Earth camera](docs/world/EARTHBANDS.md) can now resolve the same
 384 × 320 km Mojave survey down to 50 m with local relief or surface
 files. Mac and Linux passed 54 focused checks apiece. Browser tests
