@@ -25,7 +25,9 @@ const weather = extended || html.includes('data-size="8306464"');
 const mojave = html.includes('data-size="3264068"');
 const period = ms => hours.find(h=>h.hour===Math.floor(+ms/3600000)*3600).file;
 const hourly = new Set(hours.map(h=>h.file));
-const startup = archives.filter(name=>!hourly.has(name));
+const extra=html.match(/data-detail data-bytes="12288068"[^>]*>/);
+const supplement=extra && archiveName(extra[0]);
+const startup = archives.filter(name=>name!==supplement && !hourly.has(name));
 let url = pathToFileURL(file).href;
 const seen = new Set();
 const pulls = [];
@@ -173,6 +175,7 @@ async function test(browser) {
   assert.equal(first.ms,epoch);
   assert.equal(first.weather,weather ? '1' : '0');
   assert.equal(first.frame,'1');
+  if (supplement) assert(!seen.has(supplement),'A world visit must not fetch the close survey');
   const overcast='3e3b3a28cd363c817a83f56e689c6542e68aab5d040fe27424d56f20ed34c7f1';
   assert.equal(await digest(p),weather ? overcast : base);
   let earlierBase;
@@ -308,7 +311,7 @@ async function test(browser) {
     assert.equal(await p.getAttribute('#drive','href'),'../drive/#drive='+vegas.ms+',0,7000');
     if (extended) {
       const visited=[...skyViews.keys(),Date.UTC(2024,1,6,21,56)].map(period);
-      assert.deepEqual(seen,new Set([...startup,...visited]));
+      assert.deepEqual(seen,new Set([...startup,...visited,...(supplement?[supplement]:[])]));
       assert.deepEqual(new Set(pulls),new Set(visited));
     } else assert.equal(seen.size,archives.length);
   }
@@ -538,6 +541,32 @@ async function test(browser) {
       assert.deepEqual(pulls.slice(mark),[epoch,control,late,epoch].map(period));
     }
     await p.close();
+  }
+  if (extra) {
+    const close='#view=1798480800000,34289000,-117646000,86000,0';
+    const fine='c799d1b24caccf74bbcf17ee7a1730d1ad5ddc5c7ca9c63daa60fe847cde2f59';
+    const coarse='5575aee76091c435eaff3b5cdd40609205d630c5140c328780b583ccbda81d92';
+    block='';
+    p=await open(close);
+    assert.equal(await digest(p),fine);
+    assert.match(await p.textContent('#detailNote'),/200 m detail survey is ready/);
+    await p.close();
+    if (supplement) {
+      block=supplement;
+      p=await open(close);
+      assert.equal(await digest(p),coarse);
+      await p.click('#about');
+      assert(await p.isVisible('#detailFile'));
+      const input={name:'earth-mojave-200.bin',mimeType:'application/octet-stream'};
+      await p.setInputFiles('#detailFile',{...input,buffer:Buffer.alloc(8)});
+      assert.equal(await digest(p),coarse);
+      const raw=require('node:zlib').gunzipSync(readFileSync(join(dirname(file),supplement)));
+      await change(p,()=>p.setInputFiles('#detailFile',{...input,buffer:raw}));
+      assert.equal(await digest(p),fine);
+      assert(!await p.isVisible('#detailFile'));
+      assert.equal(new URL(p.url()).hash,close);
+      await p.close();
+    }
   }
   if (hosted && mojave) {
     block = archiveName(html.match(/data-size="3264068"[^>]*>/)[0]);

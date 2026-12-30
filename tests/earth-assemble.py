@@ -96,6 +96,29 @@ class TestEarthAssembly(unittest.TestCase):
             with self.assertRaises(ValueError):
                 history.columns(bad)
 
+    def test_detail_requires_pinned_regional_and_separate_lazy_manifest(self):
+        regional = self.folder / earth.MOJAVE[0]
+        detail = self.folder / earth.DETAIL[0]
+        regional.write_bytes(b"EMJ1")
+        detail.write_bytes(b"EMD1")
+        with (patch.object(earth, "EARTH", self.pin), patch.object(earth, "planes", bytes),
+              patch.object(earth, "MOJAVE", (regional.name, 4, earth.digest(b"EMJ1"))),
+              patch.object(earth, "DETAIL", (detail.name, 4, earth.digest(b"EMD1")))):
+            for parent, path in ((None, detail), (regional, self.file), (regional, detail)):
+                if parent and path == detail:
+                    path.write_bytes(b"EMD2")
+                with self.assertRaises(ValueError):
+                    earth.assemble(self.wasm, self.folder, self.target, online=True, mojave=parent, detail=path)
+                self.assertFalse(self.target.exists())
+                self.assertEqual(list(self.folder.glob("*.gz")), [])
+            detail.write_bytes(b"EMD1")
+            earth.assemble(self.wasm, self.folder, self.target, online=True, mojave=regional, detail=detail)
+        html = self.target.read_text()
+        self.assertEqual(html.count('type="application/octet-stream" data-size='), 3)
+        self.assertIn('data-detail data-bytes="4" data-digest="' + earth.digest(b"EMD1") + '" data-archive=', html)
+        self.assertEqual(len(list(self.folder.glob("*.gz"))), 3)
+        self.assertIn("connect-src 'self'", html)
+
     def test_optional_terrain_has_its_own_pin(self):
         regional = self.folder / "earth-mojave.bin"
         regional.write_bytes(b"EMJ1")
