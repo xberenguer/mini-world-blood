@@ -138,8 +138,18 @@ fn desert_point(left:bool,s:f64)->RoadPoint {
         y: -2228.640625-0.186376*east-0.195327*north,dx:dx*inv,dy:dy*inv}
 }
 
-fn desert_flow(mut out:[u32],data:[u8],v:RimView,box:MapBox,bits:[u8])->i32 {
-    if box.right<=3848 || box.left>=3958 || box.bottom<= -2239 || box.top>= -2160 {return 0}
+@inline
+fn desert_visible(box:MapBox)->bool {
+    box.right>3848 && box.left<3958 && box.bottom> -2239 && box.top< -2160
+}
+
+// The two halves must see the same leaders even if tile windows split
+// the final chord. This is the reviewed continuation's original horizon.
+@inline
+fn desert_first(phase:i64,r:RimRoute)->i64 {phase+r.anchor-r.length-320000}
+
+fn desert_flow(mut out:[u32],data:[u8],v:RimView,box:MapBox,bits:[u8],mut sink:RimLinkBatch)->i32 {
+    if !desert_visible(box) {return 0}
     // One pass per crop, independent of how many route windows touch
     // the old endpoint. Reuse the original two-stream ordering and
     // upstream traffic controls to join with the same paint and lamps.
@@ -153,7 +163,7 @@ fn desert_flow(mut out:[u32],data:[u8],v:RimView,box:MapBox,bits:[u8])->i32 {
     let pan=Pan{x:v.x*2,y:v.y*2}
     // Carry the history of both stop lines through hour changes.
     // A further 240 s gave identical departures in the weekly replay.
-    let first=v.phase+r.anchor-r.length-320000
+    let first=desert_first(v.phase,r)
     let last=v.phase+r.anchor-r.length+600
     let gates=[RimGate{};24]
     rim_gates(data,r,mut gates)
@@ -199,6 +209,12 @@ fn desert_flow(mut out:[u32],data:[u8],v:RimView,box:MapBox,bits:[u8])->i32 {
             if !rim_in_box(p,box) {continue}
             let car=SouthCar{ticket:trip.ticket,paint:trip.paint,brake:pose.brake}
             let fade=if rolling<8080 {256i32} else {lamp_fade((9600-rolling).to_i32(),1520)}
+            // Collect the same physical car for the regional lens. The
+            // continuation is at grade and has no separate admissions.
+            if sink.collect {
+                count+=rim_link_push(mut sink,data,0,p,car,fade)
+                continue
+            }
             rim_shadow_cover(mut out,pan,p,v.shade,fade,[],bits)
             if road_fleet_pixels(mut out,pan,p,car,v.day,fade,[],bits,false) {count+=1}
         }
