@@ -327,7 +327,10 @@ fn wide_group(n:i32,count:i64,rank:i32,precise:bool)->WideGroup {
     // Keep the through freeway streams finer and retain quiet lanes whole.
     let trunk=rank>=6
     let density=if rank>=3 && rank<=5 {24i64} else {40}
-    let second=if trunk {384i32} else if rank==5 {256} else {300}
+    // A primary's second reduction used to end at the same n as its
+    // first, dropping half the retained pairs at one zoom increment.
+    // 307 - floor(307/6) = 256. Keep the distant schedule from 307 on.
+    let second=if trunk {384i32} else if rank==5 {307} else {300}
     // Give each ticket its own light through n=320. Transfer weight
     // to siblings as the motor lens integrates the body and lamps. End
     // each ramp before the next begins and rejoin the far schedule.
@@ -416,9 +419,29 @@ fn wide_weight(head:WideHead,seed:i64)->i32 {
     if j==pick {weight} else {0}
 }
 
-// Merge the retained tickets in the same lane tie order as rim_ordered.
-// Gates and following use the same clock. On grouped approaches a
-// skipped leader can still shorten the queue seen from a distance.
+// On the checked VFO1, several booking streams can approach one
+// physical stop line. Decide from its own layout, once per direction.
+// This is separate from protected phases and the STOP arbiter.
+priv fn wide_shared_signal(data:[u8],r:RimRoute)->bool {
+    if r.count<2 || r.exact || r.stops==0 || data[r.signals+10]!=1 {return false}
+    let mark=std.bytes.load_u32_le(data,r.signals).to_i64()
+    let at=rim_seek(data,r,mark)
+    if (data[at+14]&1)!=0 {return false}
+    let side=rim_lane(data,at,0)
+    for i in 1i32..r.count {if rim_lane(data,at,i)!=side {return false}}
+    true
+}
+
+@inline
+priv fn wide_ordered_head(v:WideView,r:RimRoute,count:i64,first:i64,last:i64,
+        precise:bool,leaders:bool)->WideHead {
+    let head=wide_cursor(v,r,count,first,last,precise)
+    if leaders {head.whole=true}
+    head
+}
+
+// Merge in rim_ordered tie order. On a shared entry signal, project
+// only after all predecessors have advanced the physical queue.
 fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
     let outer=RimLinkBatch{}
     wide_lane_to(mut taps,atlas,v,s,mut outer)
@@ -440,6 +463,7 @@ fn wide_lane_to(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan,mut
     // Only these signed controls require every preceding ticket.
     let controlled=puebla>=0 || r.key==ANTHEM_SOUTH
     for j in 0u64..r.stops {if gates[j].red>0 {controlled=true;break}}
+    let leaders=controlled || site!=RIM_STOP_NONE || wide_shared_signal(data,r)
     let ordered=controlled || r.stops!=0 || (r.count>1 && !r.exact)
     let pad=if site!=RIM_STOP_NONE {rim_stop_pad(r)}
         else if controlled {anthem_lookback(r.key,90000*r.stops.to_i64()+26000*r.count.to_i64()+9000)}
@@ -472,10 +496,7 @@ fn wide_lane_to(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan,mut
             let count=rim_count(data,r,hour,lane)
             if count==0 {continue}
             let k=lane.to_u64()
-            heads[k]=wide_cursor(v,r,count,first-epoch,last-epoch,precise)
-            // Keep every predecessor until after following, even when
-            // the other three arms lie outside the painted road list.
-            if controlled || site!=RIM_STOP_NONE {heads[k].whole=true}
+            heads[k]=wide_ordered_head(v,r,count,first-epoch,last-epoch,precise,leaders)
             wide_advance(data,mut heads[k],r,hour,lane,first,last)
         }
         while true {

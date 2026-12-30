@@ -1,0 +1,63 @@
+namespace projector
+
+test "Two bookings at one stop line retain the unseen leaders through optical grouping" {
+    // VFO1 37965. Only the first mark and its containing chord are
+    // needed for this stationary portion of the queue.
+    let data=Vec.filled(RIM_LANES+32,0u8)
+    let first=RIM_KNOTS
+    let sig=RIM_MARKS+12*2972
+    for item in [(0u64,191612u32),(4,251788),(8,34214),(12,1),
+            (16,189259),(20,249959),(24,41282),(28,1)] {
+        std.bytes.store_u32_le_slice(mut data,first+item.0,item.1)
+    }
+    std.bytes.store_u32_le_slice(mut data,sig,40784)
+    std.bytes.store_u32_le_slice(mut data,sig+4,810304147)
+    data[sig+8]=201
+    data[sig+10]=1
+    let r=RimRoute{first:first,points:2,signals:sig,stops:1,key:1480181353,
+        count:2,rank:5,anchor:158673,length:41282}
+    let gates=[RimGate{};1]
+    rim_gates(data,r,mut gates)
+    assert gates[0].red==0 && wide_shared_signal(data,r)
+    data[RIM_LANES+18]=35
+    assert !wide_shared_signal(data,r)
+    data[RIM_LANES+18]=0
+    data[first+14]=1
+    assert !wide_shared_signal(data,r)
+    data[first+14]=0
+    data[sig+10]=2
+    assert !wide_shared_signal(data,r)
+    data[sig+10]=1
+    assert !wide_shared_signal([],RimRoute{count:1,stops:1})
+    let ms=1798503701853i64
+    let h=rim_hour(499584)
+    let epoch=h.key*3600000
+    let a=1798503780654i64
+    let b=1798503813839i64
+    for n in [129i32,254,255,256,307,384,624,944,1792,3309] {
+        let v=wide_view(0,0,n,ms,vegas_date(ms),160,false)
+        let heads=[WideHead{};2]
+        let front=[RimMove{clock:r.length+7200000};2]
+        for k in 0u64..2 {
+            heads[k]=wide_ordered_head(v,r,529,a-epoch,b-epoch,false,wide_shared_signal(data,r))
+            wide_advance(data,mut heads[k],r,h,k.to_i32(),a,b)
+        }
+        let seen=0i64
+        while heads[0].weight>0 || heads[1].weight>0 {
+            let k=if heads[1].weight==0 || (heads[0].weight>0 &&
+                    heads[0].ticket.stamp<=heads[1].ticket.stamp) {0u64} else {1}
+            let trip=heads[k].ticket
+            let raw=rim_travel(data,r,trip,529,ms,gates)
+            assert raw.clock==40784 && raw.brake==256
+            let step=rim_follow(data,r,mut front,k.to_i32(),raw)
+            assert step.clock==40784-319*seen
+            if seen==7 {
+                assert trip.ticket==449430573916365 && step.clock==38551
+                if n==256 {assert wide_weight(heads[k],r.key+k.to_i64()*37)>0}
+            }
+            seen+=1
+            wide_advance(data,mut heads[k],r,h,k.to_i32(),a,b)
+        }
+        assert seen==12
+    }
+}
