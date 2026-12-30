@@ -1,0 +1,128 @@
+namespace projector
+
+test "Atlas terrain projects both oblique pitches into the regional fade" {
+    let vertical=gate_metres(MapPin{y:4.0},MapPin{})
+    let horizontal=gate_metres(MapPin{x:4.0},MapPin{})
+    let step=std.f64.sqrt(gate_sq(vertical))
+    assert gate_sq(vertical)>gate_sq(horizontal)
+    assert corridor_detail(PLANET_NEAR)==256 && corridor_detail(PLANET_LEVEL*0.25)==0
+    for metres in 1i32..=140 {
+        let h=metres.to_f64()*PLANET_NEAR/step
+        let weight=(256.0*roof_curve((100.0-metres.to_f64())/65.0)+0.5).to_u32()
+        assert corridor_detail(h)==weight
+    }
+    let last=256u32
+    for i in 0i32..1200 {
+        let amount=corridor_detail(PLANET_NEAR+20.0*i.to_f64())
+        assert amount<=last && last-amount<=1
+        last=amount
+    }
+    assert last==0
+}
+
+test "Atlas terrain rebuilds MJC1 row order and never copies seasonal bytes into VIIRS" {
+    assert corridor_compact([]).len()==0
+    let full=Vec.filled(MOJAVE_FILE,0u8)
+    for x in [0i32,63,64,1919] {
+        for y in [0i32,63,64,1599] {
+            let p=mojave_cell(x,y)
+            std.bytes.store_u32_le_slice(mut full,p,(1920*y+x+1).to_u32())
+            full[p+4]=253
+            full[p+5]=80
+        }
+    }
+    let compact=corridor_compact(full)
+    assert compact.len()==CORRIDOR_LENGTH
+    for x in [0i32,63,64,1919] {
+        for y in [0i32,63,64,1599] {
+            let p=32+5*(1920*y+x).to_u64()
+            assert std.bytes.load_u32_le(compact,p)==(1920*y+x+1).to_u32() && compact[p+4]==253
+        }
+    }
+    assert !corridor_valid(compact)
+}
+
+test "Atlas terrain a tile boundary and a slot wrap keep the four measured gains" {
+    let c=Corridor{}
+    c.terrain.owners=Vec.filled(CORRIDOR_PAGES,0u32)
+    c.terrain.pages=Vec.filled(CORRIDOR_PAGES*1024,0u32)
+    c.terrain.amount=256
+    let color=0x604020u32
+    for side in [1i32,32,64,199] {
+        let x=32*side-1
+        let y=32*side-1
+        // 4p+1.5 = 32*side-0.5 at this 1.6 km page corner.
+        let p=MapPin{x:(side*8).to_f64()-0.5,y:(side*8).to_f64()-0.5}
+        let a=corridor_address(mut c,x,y)
+        let b=corridor_address(mut c,x+1,y)
+        let d=corridor_address(mut c,x,y+1)
+        let e=corridor_address(mut c,x+1,y+1)
+        c.terrain.pages[a]=0x40808080
+        c.terrain.pages[b]=0x80808080
+        c.terrain.pages[d]=0xa0808080
+        c.terrain.pages[e]=0xe0808080
+        assert corridor_finer(mut c,p,color)==brighten(color,288)
+        assert corridor_finer(mut c,MapPin{x:p.x-0.125,y:p.y-0.125},color)==brighten(color,128)
+        assert corridor_finer(mut c,MapPin{x:p.x+0.125,y:p.y+0.125},color)==brighten(color,448)
+        // 32 pages away has the same slot. Neither direction can
+        // borrow a stale sample from the other side of the valley.
+        let other=if x<6400 {x+1024} else {x-1024}
+        assert corridor_address(mut c,other,y)==a && c.terrain.pages[a]==0x80808080
+        assert corridor_address(mut c,x,y)==a && c.terrain.pages[a]==0x80808080
+    }
+    for p in [MapPin{},MapPin{x:1918.9999,y:1598.9999}] {
+        assert corridor_finer(mut c,p,color)==color
+    }
+}
+
+test "Atlas terrain skyline crosses the next block and stops at the measured boundary" {
+    let land=Vec.filled(CORRIDOR_LENGTH,0u8)
+    for y in 0i32..1600 {
+        for x in 0i32..1920 {land[33+5*(1920*y+x).to_u64()]=2}
+    }
+    let west=7i32
+    let row=80i32
+    let q=32+5*(1920*row+west+1).to_u64()
+    land[q]=66
+    let s=MojaveSun{east:1.0,north:0.0,up:0.25}
+    let p=CorridorCeiling{}
+    assert corridor_skyline(land,p,s,west,row,0)==127
+    assert corridor_skyline(land,p,s,1919,row,0)==255
+    assert corridor_skyline(land,p,MojaveSun{east:1.0,up: -0.3},west,row,0)==255
+    let peaks=corridor_ceilings(land)
+    assert peaks[(row/8*240).to_u64()].near==66 && peaks[0].near==0
+    assert peaks[0].far==66 && peaks[0].middle==0
+    for y in [0i32,79,80,81,1599] {
+        for x in [0i32,6,7,8,9,11,1919] {
+            let limits=peaks[(y/8*240+x/8).to_u64()]
+            for up in [0.01f64,0.14,0.25,0.50] {
+                for east in [ -1.0f64,0.25,1.0] {
+                    let sun=MojaveSun{east:east,north:0.5,up:up}
+                    assert corridor_skyline(land,p,sun,x,y,0)==corridor_skyline(land,limits,sun,x,y,0)
+                }
+            }
+        }
+    }
+}
+
+test "Atlas terrain reuses illumination through a zoom and invalidates it on a UTC seek" {
+    let c=Corridor{}
+    c.terrain.survey=Vec.filled(1,1u8)
+    c.terrain.cast=Vec.filled(255,0u32)
+    c.terrain.owners=Vec.filled(CORRIDOR_PAGES,1u32)
+    c.colors=Vec.filled(255,0u32)
+    let q=EarthView{alt:PLANET_NEAR,ms:1798480800000}
+    corridor_prepare(mut c,q)
+    assert c.terrain.amount==256 && c.terrain.shadow==256 && c.terrain.owners[0]==0
+    c.terrain.owners[0]=7
+    let epoch=c.epoch
+    q.alt=84000.0
+    corridor_prepare(mut c,q)
+    assert c.terrain.amount==0 && c.terrain.shadow==0
+    assert c.terrain.owners[0]==7 && c.epoch==epoch
+    q.alt=PLANET_NEAR
+    q.ms=1798514508000
+    corridor_prepare(mut c,q)
+    assert c.terrain.owners[0]==0 && c.epoch!=epoch
+    assert c.terrain.amount==0 && c.terrain.shadow==0
+}

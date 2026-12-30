@@ -1,0 +1,205 @@
+namespace projector
+
+// MJF1. The Black Mountains page replaces the MJR2 correction locally.
+// Signed quarter metres from USGS 3DEP in NAVD88. Only derivatives and
+// relative heights from this one source enter the lighting calculation.
+// See docs/world/MOJAVEFINE.md for registration and scope.
+const MJF_BYTES:u64=991296
+const MJF_WEST:i32=508800
+const MJF_NORTH:i32=4030400
+const MJF_EDGE:i32=16000
+const MJF_TX:i32=(MJF_WEST-320000)/1600
+const MJF_TY:i32=(4032000-MJF_NORTH)/1600
+
+struct MojaveFine {
+    data:Vec<u8>=Vec.filled(0,0u8),codes:Vec<u8>=Vec.filled(0,0u8)
+    done:[bool;100]=[false;100],stamp:i64=0,enabled:bool=true
+}
+
+fn mojave_fine_valid(data:[u8])->bool {
+    if data.len()!=MJF_BYTES {return false}
+    let header=[0x31464a4du32,991296,32611,508800,4030400,640,640,
+        25,32,4,5703,20260610,300137,0xa52ceee4,0xb49e037c,1]
+    for i in 0u64..header.len() {
+        if std.bytes.load_u32_le(data,4*i)!=header[i] {return false}
+    }
+    std.hash.crc32c(data)==0x74293648
+}
+
+fn mojave_fine_visible(q:MojaveView)->bool {
+    q.scale<50 && q.east+640*q.scale>=MJF_WEST && q.east-640*q.scale<=MJF_WEST+MJF_EDGE &&
+        q.north+416*q.scale>=MJF_NORTH-MJF_EDGE && q.north-416*q.scale<=MJF_NORTH
+}
+
+@inline(always)
+priv fn mjf_z(z:[u8],p:u64)->f64 {
+    let q=std.bytes.load_u16_le(z,64+p*2).to_i32()
+    if q>=32768 {(q-65536).to_f64()*0.25} else {q.to_f64()*0.25}
+}
+
+@inline(always)
+priv fn mjf_lattice(q:[f64],x:i32,y:i32)->f64 {
+    let u=x*2+9
+    let v=y*2+9
+    let k=((u>>4)+10*(v>>4)).to_u64()
+    let fx=(u&15).to_f64()*0.0625
+    let fy=(v&15).to_f64()*0.0625
+    ridge_lerp(ridge_lerp(q[k],q[k+1],fx),ridge_lerp(q[k+10],q[k+11],fx),fy)
+}
+
+@overflow(wrap)
+priv fn mjf_tile(mut out:[u8],data:[u8],z:[u8],mask:[u8],sky:MojaveSky,tx:i32,ty:i32) {
+    let sun=mojave_sun(sky,320800+1600*tx,4031200-1600*ty)
+    if sun.up<=0.0 {return}
+    let vis=[0.0f64;100]
+    let ref=[0.0f64;100]
+    let field=[false;144]
+    let dry=[false;100]
+    mjr_reference(mut dry,mut vis,mut ref,data,mask,sun,tx,ty)
+    for j in 0i32..12 {
+        for i in 0i32..12 {
+            let k=data[mojave_cell(tx*8+i-2,ty*8+j-2)+2]&15
+            field[(12*j+i).to_u64()]=k!=4 && k!=6 && k!=7
+        }
+    }
+    mjr_exclude(mut field,tx*8-2,ty*8-2)
+    // One neighbour for the normal, sixteen sites toward the sun.
+    // Each tile borrows from the same continuous 800 m page halo.
+    let ox=if sun.east<0.0 {16i32} else {1}
+    let oy=if sun.north>0.0 {16i32} else {1}
+    let x0=64*(tx-MJF_TX)
+    let y0=64*(ty-MJF_TY)
+    let height=[0.0f64;6561]
+    let supported=[false;6561]
+    for j in 0i32..81 {
+        let y=j-oy
+        for i in 0i32..81 {
+            let x=i-ox
+            let p=(j*81+i).to_u64()
+            height[p]=mjf_z(z,((32+y0+y)*704+32+x0+x).to_u64())
+            supported[p]=field[(12*((y>>3)+2)+(x>>3)+2).to_u64()]
+        }
+    }
+    // Retain 400 m of near-field reach along the major axis.
+    let path=[MojaveRay{};16]
+    mjr_rays(mut path,sun,81,25.0)
+    let ambient=(0.37+0.10*desert_fraction(sun.up*2.0))/0.73
+    let weight=128.0*roof_curve(sun.up/0.16)
+    for j in 0i32..64 {
+        for i in 0i32..64 {
+            let p=((j+oy)*81+i+ox).to_u64()
+            if !supported[p] || !supported[p-1] || !supported[p+1] ||
+                    !supported[p-81] || !supported[p+81] {continue}
+            let e=(height[p+1]-height[p-1])*0.02
+            let n=(height[p-81]-height[p+81])*0.02
+            let exact=std.f64.max(0.0,mojave_incidence(sun,e,n))*mjf_lattice(vis,i,j)
+            if exact>0.0 {exact*=mjr_contact(height,supported,p,path,4.0)}
+            let coarse=mjf_lattice(ref,i,j)
+            let gain=std.f64.round(weight*(exact-coarse)/(ambient+coarse)).to_i32()
+            out[((y0+j)*640+x0+i).to_u64()]=std.num.clamp(128+gain,48,224).to_u8()
+        }
+    }
+}
+
+// Use the MJR 1.6 km solar grid. Pages cost no decoded memory until
+// the camera enters their coverage. Pan and zoom share the lit blocks.
+fn mjf_prepare(mut c:MojaveFine,base:[u8],mask:[u8],sky:MojaveSky,q:MojaveView)->i32 {
+    if !c.enabled || c.data.len()!=MJF_BYTES || !mojave_fine_visible(q) {return 0}
+    let power=std.f64.round(256.0*roof_curve((50-q.scale).to_f64()/25.0)).to_i32()
+    if power==0 {return 0}
+    if c.stamp!=q.ms || c.codes.len()==0 {
+        if c.codes.len()==0 {c.codes=Vec.filled(640*640,0u8)}
+        else {for i in 0u64..c.codes.len() {c.codes[i]=0}}
+        c.done=[false;100]
+        c.stamp=q.ms
+    }
+    // Include both bilinear taps even if the second lies across a tile edge.
+    for y in 0i32..10 {
+        let top=MJF_NORTH-1600*y
+        if top+25<q.north-416*q.scale || top-1625>q.north+416*q.scale {continue}
+        for x in 0i32..10 {
+            let left=MJF_WEST+1600*x
+            let i=(10*y+x).to_u64()
+            if c.done[i] || left-25>q.east+640*q.scale || left+1625<q.east-640*q.scale {continue}
+            mjf_tile(mut c.codes,base,c.data,mask,sky,MJF_TX+x,MJF_TY+y)
+            c.done[i]=true
+        }
+    }
+    power
+}
+
+@inline(always)
+priv fn mjf_edge(d:i32)->f64 {
+    if d>=1600 {1.0} else {roof_curve(d.to_f64()/1600.0)}
+}
+
+@inline
+@overflow(wrap)
+fn mjf_mix(c:[u8],x2:i32,y2:i32,prior:i32,power:i32)->i32 {
+    // x2, y2 are half-metres from the MJV1 north-west boundary.
+    // MJF1 centres lie another 12.5 metres inside the page.
+    let u=x2-2*(MJF_WEST-320000)-25
+    let v=y2-2*(4032000-MJF_NORTH)-25
+    if u<=0 || v<=0 || u>=31950 || v>=31950 {return prior}
+    let k=(u/50+(v/50)*640).to_u64()
+    if c[k]==0 || c[k+1]==0 || c[k+640]==0 || c[k+641]==0 {return prior}
+    let fx=((u%50)*256+25)/50
+    let fy=((v%50)*256+25)/50
+    let top=c[k].to_i32()*(256-fx)+c[k+1].to_i32()*fx
+    let bottom=c[k+640].to_i32()*(256-fx)+c[k+641].to_i32()*fx
+    let fine=(top*(256-fy)+bottom*fy+16384)>>15
+    // Taper smoothly on each axis over 800 m at the outer boundary.
+    // The interior joins have no taper and share the same sun rays.
+    let fade=mjf_edge(std.num.min(u,31950-u))*mjf_edge(std.num.min(v,31950-v))
+    let mix=if fade>=1.0 {power} else {std.f64.round(power.to_f64()*fade).to_i32()}
+    prior+(((fine-prior)*mix+128)>>8)
+}
+
+test "MJF1 checks bounds, below sea level heights and 25 m site registration" {
+    assert !mojave_fine_valid([])
+    let pack=Vec.filled(MJF_BYTES,0u8)
+    assert !mojave_fine_valid(pack)
+    pack[64]=172;pack[65]=254
+    pack[66]=255;pack[67]=127
+    assert mjf_z(pack,0)== -85.0 && mjf_z(pack,1)==8191.75
+    let z=[0.0f64;100]
+    for i in 0u64..100 {z[i]=(80*(i%10)+40*(i/10)).to_f64()}
+    assert mjf_lattice(z,0,0)==67.5 && mjf_lattice(z,63,63)==1012.5
+    let q=MojaveView{east:516800,north:4021600,scale:25}
+    assert mojave_fine_visible(q)
+    q.scale=50
+    assert !mojave_fine_visible(q)
+    q.scale=25;q.east=620295
+    assert !mojave_fine_visible(q)
+}
+
+test "MJF1 tapers only at the outer edge and reads both sides of an internal tile" {
+    let c=Vec.filled(640*640,96u8)
+    let west=2*(MJF_WEST-320000)+25
+    let y=2*(4032000-MJF_NORTH)+25+320*50
+    assert mjf_mix(c,west,y,256,256)==256
+    assert mjf_mix(c,west+800,y,256,256)==224
+    assert mjf_mix(c,west+1600,y,256,256)==192
+    assert mjf_mix(c,west+31950,y,256,256)==256
+    assert mjf_mix(c,west+31950-800,y,256,256)==224
+    for row in 320u64..322 {c[row*640+64]=160}
+    assert mjf_mix(c,west+63*50,y,256,256)==192
+    assert mjf_mix(c,west+63*50+25,y,256,256)==256
+    assert mjf_mix(c,west+64*50,y,256,256)==320
+    assert mjf_mix(c,west+64*50,y,256,128)==288
+    c[320*640+64]=0
+    assert mjf_mix(c,west+64*50,y,212,256)==212
+}
+
+test "MJF1 uses the same near-field reach at twice the sample rate" {
+    let path=[MojaveRay{};16]
+    mjr_rays(mut path,MojaveSun{east:1.0,north:0.5,up:0.125},81,25.0)
+    assert path[15].climb==50.0 && path[15].a==16-8*81
+    let z=[0.0f64;6561]
+    let allowed=[true;6561]
+    let at=40u64*81+40
+    z[at+16-8*81]=58.0
+    assert mjr_contact(z,allowed,at,path,4.0)==0.5
+    allowed[at+16-8*81]=false
+    assert mjr_contact(z,allowed,at,path,4.0)==1.0
+}

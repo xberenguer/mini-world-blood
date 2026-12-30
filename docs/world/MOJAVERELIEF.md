@@ -1,9 +1,52 @@
 # Closer views of the Mojave passes
 
-[Open the full survey offline](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-regional-20261229/Regional.html) · [Numerical packs and checksums](https://github.com/xberenguer/mini-world-blood/releases/tag/mojave-regional-20261229) · [Road comparisons](MOJAVENETWORK.md)
+[Open the full survey offline](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-fine-20261230/Regional.html) · [Numerical packs and checksums](https://github.com/xberenguer/mini-world-blood/releases/tag/mojave-regional-20261229) · [Road comparisons](MOJAVENETWORK.md)
 
 The [optional 50 m material survey](MOJAVEMATERIAL.md) adds soil and
 vegetation variation to the same slopes in the native replay.
+For narrower washes in Death Valley, compare the [25 m Black Mountains
+page](MOJAVEFINE.md) at the two closest zoom levels.
+
+## Black Mountains at 25 m
+
+Select **Black Mountains** in the [regional viewer](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-fine-20261230/Regional.html).
+Extract [mojave-fine.zip](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-fine-20261230/mojave-fine.zip) and use **Layers & info**
+→ **Open layer files** to open `mojave-fine.bin`. For the colors below,
+also load [mojave-material.bin](MOJAVEMATERIAL.md).
+The 25 m survey covers a single 16 × 16 km tract. It blends into the 50 m
+terrain outside that tract. The [source notes](MOJAVEFINE.md) include the
+USGS 3DEP survey dates, precision and limits.
+
+Compare the same slope at 10 a.m. Pacific on December 28, 2026.
+Look for the branching shadows that run through the central saddle.
+The camera and vegetation stay fixed. Each picture contains 120 columns
+and 70 rows at the original character size.
+
+**Regional 50 m relief**
+
+![A broad highlighted saddle above dark washes in the Black Mountains](../gallery/mojave-black-fine0.webp)
+
+**With the 25 m survey**
+
+![Narrow shaded side gullies inside the same saddle with USGS relief](../gallery/mojave-black-fine1.webp)
+
+**The same 25 m view at 3 p.m.**
+
+![Shadows across the Black Mountains ridge after the sun moves west](../gallery/mojave-black-pm-fine1.webp)
+
+For a local comparison, the 10 a.m. camera is
+`--mojave-view 1798480800000 516800 4021600 25`.
+Use `1798498800000` for the afternoon. To reproduce the three public crops,
+supply separate directories or the same local directory for each input.
+The gallery renderer verifies each pack before use.
+
+```sh
+bash tools/gallery.sh render --mojave-fine "$base" "$relief" "$material" "$fine" "$out"
+bash tools/gallery.sh check --mojave
+```
+
+The [continuous desktop view](ATLASTERRAIN.md) now reads the 50 m terrain
+across the region. The 25 m comparison above uses the regional viewer.
 
 ## Beyond the road corridor
 

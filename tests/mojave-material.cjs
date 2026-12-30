@@ -1,5 +1,5 @@
 'use strict';
-// node tests/mojave-material.cjs CHOOSE.html NATIVE_PROJECTOR SURVEY_FOLDER
+// node tests/mojave-material.cjs CHOOSE.html NATIVE_PROJECTOR SURVEY_FOLDER [--fine]
 // Use only published inputs. Run the native projector in a private temporary
 // directory so an unrelated live weather file cannot change the reference.
 const assert = require('node:assert/strict');
@@ -9,7 +9,8 @@ const os = require('node:os');
 const { createHash } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const printable = require('./printable.cjs');
-const [page, executable, folder] = process.argv.slice(2);
+const [page, executable, folder, option] = process.argv.slice(2);
+assert(!option || option === '--fine');
 const html = fs.readFileSync(page, 'utf8');
 const input = name => path.join(folder, name);
 const read = name => fs.readFileSync(input(name));
@@ -33,16 +34,18 @@ const samples = [
   'mojave.bin', 'mojave-relief.bin', 'mojave-network.bin',
   'mojave-material.bin', 'regional-replay.csv', 'regional-skies.bin'
 ];
+if (option) samples.push('mojave-fine.bin');
+const bits = [0, 0, 0, 1, 2, 2, 4];
 const seen = new Map();
 function native(cwd, v) {
   const args = [v.enabled & 2 ? '--mojave-weather' : '--mojave-view',
     v.ms, v.east, v.north, v.scale].map(String);
   if (v.roads) args.push('--roads');
-  const key = args.join(' ') + ':' + (v.enabled & 1);
+  const key = args.join(' ') + ':' + (v.enabled & 5);
   if (!seen.has(key)) {
     for (const [i, file] of samples.entries()) {
       const dest = path.join(cwd, file);
-      if (i < 3 || (v.enabled & (i === 3 ? 1 : 2))) {
+      if (!bits[i] || (v.enabled & bits[i])) {
         if (!fs.existsSync(dest)) fs.copyFileSync(input(file), dest, fs.constants.COPYFILE_FICLONE);
       } else if (fs.existsSync(dest)) fs.unlinkSync(dest);
     }
@@ -68,7 +71,7 @@ async function run(cwd) {
     assert.equal(frame.layers, expected, 'available layers at frame ' + serial);
     assert.equal(frame.serial, serial);
     assert.equal(frame.bytes.length, 2560 * 1664 * 4);
-    assert(printable(frame.bytes) > 1000);
+    const ink = printable(frame.bytes);
     for (let i = 0, j = 0; i < frame.bytes.length; i += 4) {
       rgb[j++] = frame.bytes[i];
       rgb[j++] = frame.bytes[i+1];
@@ -76,6 +79,12 @@ async function run(cwd) {
       if (frame.bytes[i+3] !== 255) throw Error('Transparent map');
     }
     const actual = createHash('sha256').update('P6\n2560 1664\n255\n').update(rgb).digest('hex');
+    // This unlit 32 km desert view uses only space cells with different
+    // background colours. Require its exact original native image.
+    if (ink <= 1000) {
+      assert.equal(ink, 0);
+      assert.equal(actual, 'd29747332307c2d258e9b8d0cc92fb10d057384fa63b42e93c739908fc0dd45d');
+    }
     const reference = native(cwd, { ...command, enabled:enabled & expected });
     assert.equal(actual, reference, 'native frame ' + serial + ' ' + JSON.stringify(command));
     return actual;
@@ -122,6 +131,50 @@ async function run(cwd) {
   await check({ ...peak, ms:1707084027000 }, 3);
   assert.equal(await check(peak, 3), added);
   assert.equal(frame.reports | frame.observations, 0, 'outside observation times');
+  if (option) {
+    const tract = { ...peak, east:516800, north:4021600 };
+    const before = await check(tract, 1);
+    const original = frame.bytes;
+    const fine = read(samples[6]);
+    assert.equal(await check(tract, 5, {fine:fine.subarray(1)}), before);
+    fine[900000] ^= 1;
+    assert.equal(await check(tract, 5, {fine}), before);
+    fine[900000] ^= 1;
+    expected = 7;
+    const after = await check(tract, 5, {fine});
+    assert.notEqual(after, before);
+    // One font cell of support around the projected 16 km page. Nothing
+    // outside that rectangle can be altered by a local lighting correction.
+    const fineDay = frame.bytes;
+    const words = a => new Uint32Array(a.buffer, a.byteOffset, 2560 * 1664);
+    const old = words(original), next = words(fineDay);
+    let changed = 0;
+    for (let y = 0; y < 1664; y++) {
+      for (let x = 0; x < 2560; x++) {
+        const p = y * 2560 + x;
+        if (old[p] === next[p]) continue;
+        if (x < 635 || x >= 1925 || y < 121 || y >= 1415) throw Error('MJF1 spill');
+        changed++;
+      }
+    }
+    assert(changed > 0);
+    await check({ ...tract, east:518800, north:4019850 }, 5);
+    const pan = words(frame.bytes);
+    for (let y = 7; y < 1517; y++) {
+      const a = (y + 140) * 2560 + 160, b = y * 2560;
+      assert(next.subarray(a, a + 2400).every((v, i) => v === pan[b+i]), 'registered pan');
+    }
+    for (const scale of [35, 45, 49, 50, 75]) {
+      const q = { ...tract, scale };
+      assert.equal((await check(q, 5)) === (await check(q, 1)), scale >= 49, 'fine scale ' + scale);
+    }
+    const night = { ...tract, ms:1798514508000 };
+    assert.equal(await check(night, 5), await check(night, 1));
+    assert.equal(await check(lake, 5), await check(lake, 1));
+    await check({ ...tract, ms:storm.ms }, 7);
+    await check(tract, 4);
+    assert.equal(await check(tract, 5), after);
+  }
   console.log(serial, 'native and browser frames match,', seen.size, 'references, all 9 scales');
 }
 

@@ -47,10 +47,15 @@ const names = ['Tree cover', 'Shrubland', 'Grassland', 'Cropland', 'Built area',
 const scales = [300, 240, 200, 150, 100, 75, 50, 35, 25];
 const view = { kind: 'view', ms: 1768507200000, east: 512000, north: 3886000,
   scale: 300, metre: -1, route: false, serial: 0, choice: 0, roads: false, pins: [], enabled: 0 };
-const landmarks = [[617169, 4014930], [491996, 4002697], [516234, 3773258], [529666, 3741657], [620295, 3816158]];
+const landmarks = [[617169, 4014930], [491996, 4002697], [516234, 3773258],
+  [529666, 3741657], [620295, 3816158], [516800, 4021600]];
 let distance = 432981, required = 0;
 let worker, busy = false, ready = false;
-let queued = null, submitted = 0, layers = 0;
+let queued = null, submitted = 0, layers = 0, fullRelief = false;
+// Near the survey edge, the camera moves just enough to avoid empty
+// borders. Keep its selected location through centre zooms and clock
+// changes. Pointer panning still starts from the actual visible centre.
+let focusPoint = null;
 const size = 73728068, reliefSize = 6647616, wideSize = 47893416, networkSize = 1172868;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 function local(ms) {
@@ -97,28 +102,31 @@ function unavailable(reason) {
 }
 function layerControls() {
   $('add').disabled = !ready || !!queued || !!submitted;
-  $('add').hidden = layers === 3;
+  $('add').hidden = layers === (fullRelief ? 7 : 3);
   $('ground').hidden = !(layers & 1);
+  $('fine').hidden = !(layers & 4);
   $('replay').hidden = $('weatherDates').hidden = !(layers & 2);
   $('ground').setAttribute('aria-pressed', String(!!(view.enabled & 1)));
+  $('fine').setAttribute('aria-pressed', String(!!(view.enabled & 4)));
   $('replay').setAttribute('aria-pressed', String(!!(view.enabled & 2)));
 }
 function queueLayers(files) {
   if (!files.length || queued || submitted) return;
   const material = files.find(f => f.size === 98304064);
+  const fine = files.find(f => f.size === 991296);
   const reports = files.find(f => f.size === 611729);
   const scans = files.find(f => f.size === 94384512);
-  if (!!reports !== !!scans || files.length !== [material, reports, scans].filter(Boolean).length) {
-    $('layerState').textContent = 'Select the ground file, both weather files, or all three. Check the sizes.';
+  if (!!reports !== !!scans || files.length !== [material, fine, reports, scans].filter(Boolean).length) {
+    $('layerState').textContent = 'Check the layer files. For weather, select both files together.';
     if (!$('notes').open) $('notes').showModal();
     return;
   }
-  const mask = ((material ? 1 : 0) | (scans ? 2 : 0)) & ~layers;
+  const mask = ((material ? 1 : 0) | (scans ? 2 : 0) | (fine ? 4 : 0)) & ~layers;
   if (!mask) {
     $('layerState').textContent = 'Already loaded. Use the buttons to compare layers.';
     return;
   }
-  queued = { material, reports, scans, mask };
+  queued = { material, reports, scans, fine, mask };
   view.enabled |= mask;
   $('layerState').textContent = 'Checking local files…';
   layerControls();
@@ -130,7 +138,7 @@ function send() {
   // Keep the intermediate via point from becoming a temporary destination.
   const pins = view.pins.length < required ? view.pins.slice(0, 1) : view.pins;
   submitted = queued?.mask || 0;
-  worker.postMessage({ ...view, pins, ...queued });
+  worker.postMessage({ ...view, ...focusPoint, pins, ...queued });
   queued = null;
 }
 function radius() {
@@ -182,6 +190,7 @@ function request() {
 function display(data) {
   if (data.kind === 'error') return unavailable(data.message);
   if (data.kind === 'ready') {
+    fullRelief = data.wide;
     $('paths').hidden = $('pathNote').hidden = !data.network;
     $('detailNote').textContent = data.wide
       ? 'At close range in daylight, 50 m measurements shade ridges and gullies throughout the survey.'
@@ -200,8 +209,10 @@ function display(data) {
     const rejected = submitted & ~layers;
     submitted = 0;
     view.enabled &= layers;
-    $('layerState').textContent = rejected ? 'A file is damaged or incompatible. Check the download and try again.'
-      : 'Select a loaded layer to toggle it.';
+    $('layerState').textContent = (rejected & 4) && !fullRelief
+      ? 'Black Mountains needs the full 50 m relief survey. Reopen with mojave-relief.bin.'
+      : rejected ? 'A file is damaged or incompatible. Check the download and try again.'
+        : 'Select a loaded layer to toggle it.';
     if (rejected && !$('notes').open) $('notes').showModal();
     layerControls();
   }
@@ -213,6 +224,7 @@ function display(data) {
   showPath();
   view.east = data.east;
   view.north = data.north;
+  focusPoint = { east:data.targetE, north:data.targetN };
   const altitude = data.height.toLocaleString('en-US') + ' m';
   const extra = data.snow > 0 ? ' · recurring snow signal' : '';
   const detail = data.months === 12 ? '' : data.months ? ' · ' + data.months + '/12 months' : ' · no vegetation estimate';
@@ -275,6 +287,7 @@ $('file').onchange = async () => {
   catch (e) { unavailable(e.message); }
 };
 function manual(east, north, scale = view.scale) {
+  focusPoint = null;
   view.east = clamp(Math.round(east), 320000 + 640 * scale, 704000 - 640 * scale);
   view.north = clamp(Math.round(north), 3712000 + 416 * scale, 4032000 - 416 * scale);
   view.scale = scale;
@@ -283,6 +296,7 @@ function manual(east, north, scale = view.scale) {
   request();
 }
 function home() {
+  focusPoint = null;
   view.metre = -1;
   view.east = 512000;
   view.north = 3886000;
@@ -291,6 +305,7 @@ function home() {
   request();
 }
 function routePlace(metre) {
+  focusPoint = null;
   view.metre = metre;
   view.scale = Math.min(view.scale, 50);
   request();
@@ -355,7 +370,7 @@ $('layerFiles').onchange = () => {
   queueLayers(Array.from($('layerFiles').files));
   $('layerFiles').value = '';
 };
-for (const [button, bit] of [['ground', 1], ['replay', 2]]) {
+for (const [button, bit] of [['ground', 1], ['replay', 2], ['fine', 4]]) {
   $(button).onclick = () => {
     view.enabled ^= bit;
     layerControls();
