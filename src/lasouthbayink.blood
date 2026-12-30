@@ -1,0 +1,101 @@
+namespace projector
+
+// Small local indications, shown only with their own movement clock.
+// Keep the amber lens separate and draw on the same depth-tested
+// surface as the approaching traffic, before the common glyph fit.
+priv fn bay_signal_head(mut g:[u32],d:[u16],v:LaView,q:PortAxis,x:f64,y:f64,
+        state:i32,ink:PortInk) {
+    let height=3.82f64
+    let p=portyard_xy(v,q,x,y,0.0)
+    let top=portyard_xy(v,q,x,y,height)
+    let alpha=portyard_power(v.zoom,0.83,2.91)
+    if alpha<=0 || !grand_in(top,v.zoom+2.0) {return}
+    la_brush(mut g,d,v,p,top,0.043*v.zoom,ink.steel,alpha,false)
+    la_brush(mut g,d,v,portyard_xy(v,q,x,y,height-1.02),top,
+        0.12*v.zoom,0x1b2026,alpha,false)
+    let lens=portyard_xy(v,q,x,y,height-0.19-0.32*state.to_f64())
+    let color=if state==2 {0x51bd85u32} else if state==1 {0xf5b442} else {0xec4631}
+    portyard_lamp(mut g,d,lens,0.78+0.106*v.zoom,color,alpha*(434-ink.day.to_i32()/2)/448)
+}
+
+priv fn bay_draw_car(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,
+        ink:PortInk,b:BayActor,ms:i64,alpha:i32) {
+    let at=portrail_vehicle(q,b.pose)
+    let night=256-ink.day.to_i32()
+    let glow=alpha*night/256
+    let len=if b.kind==0 {2.33f64} else {2.76}
+    if glow>0 && ink.fine>0 {
+        for sign in [ -1.0f64,1.0] {
+            let road=portyard_xy(v,at,len+0.1,sign*0.68,0.0)
+            let end=portyard_xy(v,at,len+4.45,sign*1.13,0.0)
+            la_brush(mut g,d,v,road,end,0.41*v.zoom,0xf3e8cd,glow*ink.fine/3040,false)
+            if ink.damp>0.08 && b.brake {
+                let tail=portyard_xy(v,at, -len,sign*0.70,0.0)
+                let tip=portyard_xy(v,at, -len-2.65,sign*0.74,0.0)
+                la_brush(mut g,d,v,tail,tip,0.24*v.zoom,0xd13c29,
+                    (0.18*ink.damp*glow.to_f64()).to_i32(),false)
+            }
+        }
+    }
+    let auto=PortGateRig{body:b.pose,cu:b.pose.u,cw:b.pose.w,brake:b.brake,reverse:false}
+    portdray_auto(mut g,d,v,q,l,ink,auto,b.id,b.kind,alpha)
+    if b.turn && (ms/375)%2==0 {
+        for x in [ -2.29f64,2.29] {
+            portyard_lamp(mut g,d,portyard_xy(v,at,x, -0.81,0.76),
+                0.65+0.095*v.zoom,0xfbae39,alpha*ink.fine/340)
+        }
+    }
+}
+
+priv fn bay_scene(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,wet:LaWetness,mb:bool)->i32 {
+    let q=bay_axis(mb)
+    if !grand_in(la_xy(v,q.e,q.n,0.0),32.0*v.zoom+8.0) {return 0}
+    let start=bay_origin(mb,ms)
+    let now=(ms-start).to_f64()*0.001
+    let ink=portyard_ink(v,l,wet)
+    let gain=portyard_power(v.zoom,0.31,1.27)
+    let walkers=portyard_power(v.zoom,1.02,3.35)
+    let a=[BayActor{pose:bay_pose(0.0,0.0,1.0,0.0),id:0,kind:0};48]
+    let used=bay_collect(mut a,0,bay_plan(mb,start),now)
+    // A driver who is braking at the end of a cycle has a ticket on
+    // the next green, including a red that straddles local midnight.
+    let advance=bay_period(mb)
+    if ms-start>=advance-24000 {
+        used=bay_collect(mut a,used,bay_plan(mb,start+advance),now-advance.to_f64()*0.001)
+    }
+    let visible=0i32
+    for k in 0u64..used {
+        let b=a[k]
+        let power=(b.alpha*(if b.kind==3 {walkers} else {gain}).to_f64()).to_i32()
+        if power<=0 {continue}
+        let center=portyard_xy(v,q,b.pose.x,b.pose.y,0.0)
+        if !grand_in(center,v.zoom*3.3+4.0) {continue}
+        if b.kind==3 {
+            braude_walk(mut g,d,v,l,portrail_vehicle(q,b.pose),b.id,b.stride,power)
+        } else {
+            bay_draw_car(mut g,d,v,q,l,ink,b,ms,power)
+        }
+        visible+=1
+    }
+    let main=bay_signal(mb,false,now)
+    let side=bay_signal(mb,true,now)
+    if mb {
+        bay_signal_head(mut g,d,v,q,8.60,10.80,main,ink)
+        bay_signal_head(mut g,d,v,q, -9.54, -10.34,main,ink)
+        bay_signal_head(mut g,d,v,q, -10.46,8.20,side,ink)
+        bay_signal_head(mut g,d,v,q,11.22, -10.36,side,ink)
+    } else {
+        bay_signal_head(mut g,d,v,q, -11.10,10.34,main,ink)
+        bay_signal_head(mut g,d,v,q,10.94, -9.06,main,ink)
+        bay_signal_head(mut g,d,v,q, -17.58, -5.72,side,ink)
+    }
+    visible
+}
+
+fn la_southbay(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,wet:LaWetness,public:bool)->i32 {
+    if g.len()!=1280*832 || d.len()!=g.len() || !bay_visible(v,ms,public) ||
+            v.zoom<=0.31 {return 0}
+    let visible=0i32
+    for mb in [false,true] {visible+=bay_scene(mut g,d,v,l,ms,wet,mb)}
+    visible
+}

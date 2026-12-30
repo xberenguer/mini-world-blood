@@ -6,11 +6,20 @@ and open it in a recent desktop browser. The file works offline. No install,
 account or local artwork is needed. Start at City Hall at 2 PM Pacific on
 December 27, 2026. **Live** returns to the current time in Los Angeles.
 
+[Walk a dog on The Strand](HERMOSA.md) or [follow a rescue pickup](TENTH.md)
+to the 10th Street tower. Find [beach cruisers](CYCLERY.md) near the palm
+rows and [two dinner terraces](HENNESSEY.md) at Pier Plaza.
+[Cross the street in the South Bay](SOUTHBAY.md), [watch the Junior
+Lifeguards at Claremont](CLAREMONT.md) or [skate at Santa Monica’s
+winter market](WINTER-VILLAGE.md).
+
 [Meet the dogs at Rosie's](ROSIE.md), [watch a beach patrol](BEACH-PATROL.md),
 [play doubles](BEACH-COURTS.md) or [follow the Santa Monica cycle path](BEACH-PATH.md).
 [Follow a skater through the deep bowl](VENICE-SKATEPARK.md) or
 [compare two tides at Hermosa](TIDAL-PROFILES.md).
 [Find a waterfront table](WATERFRONT.md) before the [evening pier lights](BELMONT.md).
+Look for foam on [Marina del Rey’s breakwater](COAST-ROCKS.md) and
+catch the [AquaBus](AQUABUS.md) or [AquaLink](AQUALINK.md) in Long Beach.
 
 [Compare City Hall during the partial eclipse](../world/SOLARALIGNMENT.md#city-hall-and-baker-boulevard)
 with the same angle and clock one day earlier.

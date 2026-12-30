@@ -9,6 +9,10 @@ look for the combs of pale hulls and dark gaps beside the docks. At 13×
 two sailboats pass in opposite directions. At 32× the moorings resolve
 into individual bows, cabins, canvas, masts and stays.
 
+The [detached breakwater](COAST-ROCKS.md) has a pale crest, a wet ocean
+face and two flashing entrance lights. Compare both openings at 1× and
+watch the breaking waves at 6×.
+
 ## Survey coverage
 
 The model fits **2,382** distinct boat-like shapes. [Los Angeles County](https://beaches.lacounty.gov/anchorages-and-boat-slips/)

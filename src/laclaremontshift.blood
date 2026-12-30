@@ -1,0 +1,120 @@
+namespace projector
+
+// Headquarters sessions follow local dates, including the midday
+// break. The gaps in the published series use a six-week estimate.
+// Public access to the path and rinse sits outside the school hours.
+priv fn clar_term(t:VegasTime)->bool {
+    if t.year<2023 || t.weekday==0 || t.weekday==6 {return false}
+    let day=t.month*100+t.day
+    if day==704 {return false}
+    if t.year==2023 {return day>=626 && day<=804}
+    if t.year==2024 {return day>=624 && day<=802}
+    if t.year==2026 {return day>=622 && day<=731}
+    if t.year==2027 {return day>=621 && day<=730}
+    if t.month<6 || t.month>8 {return false}
+    let mark=if t.month==6 {t.day-21} else if t.month==7 {t.day+9} else {t.day+40}
+    let monday=(1-t.weekday+mark+28)%7
+    mark>=monday && mark<monday+40
+}
+
+@derive(Copy)
+struct ClarShift {
+    day:i32=0,station:f64=0.0,lessons:f64=0.0,rinse:f64=0.0
+    flags:MapPin=MapPin{},wind:f64=0.0
+}
+
+priv fn clar_clock(t:VegasTime,air:RegionAir,m:PortMetSample)->ClarShift {
+    let plan=ClarShift{day:t.year*10000+t.month*100+t.day}
+    let now=(t.hour*60+t.minute).to_f64()+t.second.to_f64()/60.0
+    if now<=t.dawn.to_f64() || now>=t.sunset.to_f64() || air.sky.storm ||
+            air.sky.rain || air.sky.wet>0 {return plan}
+    let measured=m.wind.at>0
+    let from=m.wind.direction*std.f64.PI/180.0
+    let east=if measured { -std.f64.sin(from)*m.wind.speed} else {air.east}
+    let north=if measured { -std.f64.cos(from)*m.wind.speed} else {air.north}
+    let speed=std.f64.sqrt(east*east+north*north)
+    let gust=if measured {std.f64.max(speed,m.wind.gust*0.75)} else {speed}
+    let calm=roof_curve((13.0-gust)/5.0)
+    if calm<=0.0 {return plan}
+    let k=1.0/std.f64.max(0.05,speed)
+    plan.flags=MapPin{x:k*(0.277079*east-0.267761*north),y:k*( -0.186376*east-0.195327*north)}
+    plan.wind=roof_curve(speed/6.5)
+    let light=calm*roof_curve((t.sunset.to_f64()-now)/22.0)
+    if clar_term(t) {
+        let start=if now<750.0 {540.0f64} else {780.0}
+        plan.station=light*roof_curve(std.f64.min(now-start,start+180.0-now)/3.0)
+    }
+    let summer=beach_season(t)
+    let demand=beach_demand(t,air,m,BeachAccess{})
+    plan.rinse=demand.walk*roof_curve((now-470.0)/90.0)
+    // Operator posts 11:15 setup for booked 11:30 sessions. Booking
+    // and afternoon extension are modeled. No kite enters the water.
+    let chance=if t.weekday==6 || t.weekday==0 {0.57f64} else {0.35}
+    let rank=beach_presence(chance+summer*0.74,grain(plan.day,284)).to_f64()/256.0
+    let close=890.0+145.0*roof_curve((speed-2.0)/3.0)
+    plan.lessons=rank*light*roof_curve(std.f64.min(now-675.0,close-now)/11.0)
+    plan
+}
+
+// A wet-board rinse and the short trip along the path. The approach
+// stays on the side of the tap clear of the existing county footprint.
+@derive(Copy)
+struct ClarWash {
+    u:f64=0.0,w:f64=0.0,flow:f64=0.0,water:f64=0.0,arrival:f64=0.0
+}
+
+priv fn clar_wash(when:i32)->ClarWash {
+    let t=when.to_f64()*0.001
+    let clock=std.f64.min(t,52.0-t)
+    let lane=std.f64.clamp((clock-2.0)/12.2,0.0,1.0)
+    let turn=roof_curve((clock-14.2)/1.75)
+    let last=std.f64.clamp((clock-15.95)/5.3,0.0,1.0)
+    let u= -7.48+0.35*lane+0.98*turn+5.69*last
+    let w= -16.08+14.13*lane+0.84*turn
+    let flow=roof_curve((clock-22.0)/0.48)
+    let puddle=roof_curve((t-22.0)/2.0)*roof_curve((63.0-t)/33.0)
+    ClarWash{u:u,w:w,flow:flow,water:puddle,arrival:roof_curve(clock/3.7)}
+}
+
+priv fn clar_shower(mut g:[u32],d:[u16],v:LaView,p:PortDeck,l:BasinLight,s:ClarShift,ms:i64,alpha:i32) {
+    let uid=grain(s.day,1105)
+    let clock=ms+(46200+uid%9100).to_i64()
+    let id=grain(uid,(clock/76000).to_i32())
+    let visit=beach_presence(0.12+0.90*s.rinse,id)
+    if visit<=0 || s.rinse<=0.0 {return}
+    let gain=alpha*visit/256
+    let age=(clock%76000).to_i32()
+    let q=clar_wash(age)
+    let z=v.zoom
+    let floor=port_pin(p, -0.35, -0.36,0.0)
+    let wet=(q.water*gain.to_f64()).to_i32()
+    if wet>0 {
+        la_oval(mut g,d,floor,z*0.30,z*0.19,sun_pixel(0x515872,0x0e1016,l.sky),wet/2)
+    }
+    let opacity=(q.arrival*gain.to_f64()*roof_curve(s.rinse*5.5)).to_i32()
+    if opacity<=0 {return}
+    let gait=std.f64.sin(age.to_f64()*0.0058)*(1.0-q.flow)
+    let foot=port_pin(p,q.u,q.w,0.0)
+    grand_person(mut g,d,v,l,foot,id,opacity,gait)
+    // Wetsuit gear on a short board. Rotate it under the stream,
+    // then carry it out with the same visitor.
+    let reach=0.38+q.flow*0.32
+    let sway=0.08*std.f64.sin(age.to_f64()*0.003)*q.flow
+    let toe=port_pin(p,q.u+0.1,q.w+reach,0.17)
+    let tip=port_pin(p,q.u-0.06+sway,q.w+reach+0.16,1.61)
+    la_brush(mut g,d,v,toe,tip,z*0.163,sun_pixel(0xcc653a,0x322331,l.sky),opacity,false)
+    la_brush(mut g,d,v,pacific_mix(toe,tip,0.67),pacific_mix(toe,tip,0.79),
+        z*0.166,sun_pixel(0xe1ce9d,0x382f2d,l.sky),opacity,false)
+    if q.flow<=0.0 {return}
+    let jet=(q.flow*opacity.to_f64()).to_i32()
+    let mist=sun_pixel(0xc1d7dd,0x1d2334,l.sky)
+    let nozzle=port_pin(p, -0.35, -0.24,2.14)
+    for j in 0i32..5 {
+        let progress=((age+97*j)%485).to_f64()/485.0
+        let x=(j-2).to_f64()*0.043
+        let end=port_pin(p, -0.35+x, -0.52+x,0.06)
+        let a=pacific_mix(nozzle,end,progress*progress)
+        let b=pacific_mix(nozzle,end,std.f64.min(1.0,progress*progress+0.19))
+        la_brush(mut g,d,v,a,b,z*0.038,mist,jet*3/4,false)
+    }
+}

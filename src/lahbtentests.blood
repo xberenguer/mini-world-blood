@@ -1,0 +1,171 @@
+namespace projector
+
+test "LA Beach 10th Street follows the south ramp and the pickup clears posts in both sizes" {
+    let v=LaView{east: -14992.0,north: -21281.0,zoom:32.0}
+    let a=tenth_platform(v)
+    let center=la_ground(v,a.p.x,a.p.y)
+    assert std.f64.abs(center.x+14991.61)<0.001 && std.f64.abs(center.y+21278.52)<0.001
+    let ramp=guard_pin(a, -1.1,7.26,0.0)
+    let toe=la_ground(v,ramp.x,ramp.y)
+    assert toe.x<center.x-6.5 && toe.y<center.y-2.8
+    let stop=guard_pin(a, -4.71,1.04,0.0)
+    let bay=la_ground(v,stop.x,stop.y)
+    let parked=tenth_path(0.0)
+    assert std.f64.abs(parked.e-bay.x)<0.001 && std.f64.abs(parked.n-bay.y)<0.001
+
+    let prior=tenth_path( -62.0)
+    for i in 0..5721 {
+        let q=tenth_path( -62.0+i.to_f64()*0.025)
+        let step=(q.e-prior.e)*(q.e-prior.e)+(q.n-prior.n)*(q.n-prior.n)
+        let dot=q.de*prior.de+q.dn*prior.dn
+        assert dot>0.99998 && dot<1.00001
+        if i>0 {assert step>0.000624 && step<0.000626}
+        for kind in 0i32..2 {
+            let size=patrol_size(kind)
+            for x in [2.64f64,6.78] {
+                for y in [ -1.94f64,4.02] {
+                    let cone=tenth_axis(x,y,0.0,1.0)
+                    let e=cone.e-q.e
+                    let n=cone.n-q.n
+                    let along=std.f64.abs(e*q.de+n*q.dn)-size.nose
+                    let across=std.f64.abs(n*q.de-e*q.dn)-size.side
+                    assert along>0.48 || across>0.48
+                }
+            }
+            for u in [ -size.nose,size.nose] {
+                for r in [ -size.side,size.side] {
+                    let e=q.e+u*q.de-r*q.dn
+                    let n=q.n+u*q.dn+r*q.de
+                    // Stay on the plateau inland of the tide profile.
+                    let inland=0.96715687*(e+15064.0)+0.25418023*(n+21120.0)
+                    // The fitted widest truck reaches u=14.1297.
+                    assert inland>14.1
+                    let x=0.27941034*(e-center.x)-0.96017179*(n-center.y)
+                    let y= -0.96017179*(e-center.x)-0.27941034*(n-center.y)
+                    assert std.f64.abs(x)>2.55 || y< -2.7 || y>7.79
+                }
+            }
+        }
+        prior=q
+    }
+}
+
+test "LA Beach 10th Street crew approach on foot only after a full stop" {
+    let when=1784405878000i64
+    let t=la_location_date(when,33.860161, -118.402165)
+    let w=beach_watch(t,when,16048)
+    let air=RegionAir{}
+    let met=PortMetSample{}
+    let p=tenth_pass(when,t,w,air,met)
+    assert p.kind==0 && p.power==256 && p.speed==0.0 && p.south==0.0
+    assert p.brake==256 && w.cones==1.0
+    let (_,age,pause)=tenth_stint(t,when)
+    assert age==0.0 && pause==53.0
+    let previous= -63.0f64
+    for i in 0..1241 {
+        let at=when-32000+i.to_i64()*100
+        let now=la_location_date(at,33.860161, -118.402165)
+        let s=tenth_pass(at,now,w,air,met)
+        if s.power==0 {continue}
+        assert s.south>=previous
+        if previous> -62.0 {assert s.south-previous<0.27}
+        if at>=when && at<=when+53000 {
+            assert s.speed==0.0 && s.south==0.0
+        }
+        previous=s.south
+    }
+    assert previous>80.0
+    let second=1784494138000i64
+    let sunday=la_location_date(second,33.860161, -118.402165)
+    let tundra=tenth_pass(second,sunday,beach_watch(sunday,second,16048),air,met)
+    assert tundra.kind==1 && tundra.speed==0.0 && tundra.power==256
+    for i in 0..1101 {
+        let (x,y,step)=tenth_on_foot(i.to_f64()*0.01)
+        assert x>3.1 && x<6.2 && y>1.2 && y<5.4 && std.f64.abs(step)<=1.0
+        assert x>5.98 || y>4.32
+        assert (6.78-x)*(6.78-x)+(4.02-y)*(4.02-y)>0.36
+        assert (2.64-x)*(2.64-x)+(4.02-y)*(4.02-y)>0.36
+    }
+}
+
+test "LA Beach 10th Street shuts the cone visit in winter, closures, squalls and high waves" {
+    let when=1784405878000i64
+    let t=la_location_date(when,33.860161, -118.402165)
+    let air=RegionAir{}
+    let w=beach_watch(t,when,16048)
+    let m=PortMetSample{}
+    assert tenth_pass(when,t,w,air,m).power>0
+    air.sky.rain=true
+    assert tenth_pass(when,t,w,air,m).power==0
+    air.sky.rain=false
+    m.wind=PortMetWind{at:when,gust:21.0}
+    assert tenth_pass(when,t,w,air,m).power==0
+    m.wind=PortMetWind{}
+    m.wave=PortMetWave{at:when,height:3.4}
+    assert tenth_pass(when,t,w,air,m).power==0
+    t.year=2020
+    t.day=4
+    assert beach_watch(t,when,16048).open==0.0
+    t.year=2026
+    t.month=1
+    assert beach_watch(t,when,16048).open==0.0
+    t.month=8
+    t.hour=21
+    assert beach_watch(t,when,16048).open==0.0
+}
+
+test "LA Beach 10th Street stop survives final character fitting and replays across zoom" {
+    let v=LaView{east: -14992.0,north: -21281.0,zoom:32.0}
+    let air=RegionAir{}
+    let m=PortMetSample{}
+    let at=1784418425000i64
+    let l=la_camera_sun(at,v)
+    let base=0xceae82u32
+    let a=Vec.filled(1280*832,base)
+    let b=Vec.filled(a.len(),base)
+    let d=Vec.filled(a.len(),0u16)
+    for i in 0u64..d.len() {if i%11==0 {d[i]=1}}
+    la_hermosa_tenth(mut a,d,v,l,at,air,m)
+    la_hermosa_tenth(mut b,d,v,l,at+6000,air,m)
+    let moved=0i32
+    for i in 0u64..a.len() {
+        if d[i]!=0 {assert a[i]==base && b[i]==base}
+        if a[i]!=b[i] {moved+=1}
+    }
+    assert moved>400
+    let ink=Vec.filled(patch_cells(),0u64)
+    let pixels=Vec.filled(2560*1664,0u32)
+    assert convert(mut pixels,a,mut ink)>0 && ascii_frame(pixels)
+    assert convert(mut pixels,b,mut ink)>5 && ascii_frame(pixels)
+    for i in 0u64..b.len() {b[i]=base}
+    la_hermosa_tenth(mut b,d,LaView{},l,at,air,m)
+    la_hermosa_tenth(mut b,d,LaView{east:v.east,north:v.north,zoom:0.4},l,at,air,m)
+    la_hermosa_tenth(mut b,d,v,l, -1,air,m)
+    for sample in b {assert sample==base}
+    la_hermosa_tenth(mut b,d,v,l,at,air,m)
+    for i in 0u64..a.len() {assert a[i]==b[i]}
+}
+
+test "LA Beach 10th Street measured canopy shades only the sun-away side" {
+    let v=LaView{east: -14991.61,north: -21278.52,zoom:32.0}
+    let a=tenth_platform(v)
+    let base=0xceae82u32
+    let g=Vec.filled(1280*832,base)
+    let d=Vec.filled(g.len(),0u16)
+    let l=BasinLight{strength:170,shift:MapPin{x:0.78,y:0.0}}
+    let west=guard_pin(a,1.85,1.85,0.0)
+    let east=guard_pin(a, -1.85, -1.85,0.0)
+    let dx=0.78*3.55*v.zoom
+    let near=((west.y+0.5).to_i32()*1280+(west.x-dx+0.5).to_i32()).to_u64()
+    let far=((east.y+0.5).to_i32()*1280+(east.x+dx+0.5).to_i32()).to_u64()
+    tenth_shadow(mut g,d,v,l,a,256)
+    assert g[near]==base && g[far]!=base
+    for i in 0u64..g.len() {g[i]=base}
+    l.shift.x= -0.78
+    tenth_shadow(mut g,d,v,l,a,256)
+    assert g[near]!=base && g[far]==base
+    for i in 0u64..g.len() {g[i]=base}
+    l.strength=0
+    tenth_shadow(mut g,d,v,l,a,256)
+    for pixel in g {assert pixel==base}
+}

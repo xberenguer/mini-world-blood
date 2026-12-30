@@ -41,6 +41,41 @@ Review date 29 December 2026. The target is one real road system at every scale.
 
 A count describes a place, direction and time interval. A scheduled movement is the model assigning a vehicle to a path. One vehicle may occupy multiple links. A crossing is a passage at a reference line. A drawing is a visible sample after occlusion and zoom filters. Report each separately. No live traffic feed drives these replays.
 
+## South Bay beach crossings
+
+[Hermosa and Manhattan Beach](la/SOUTHBAY.md) use the
+[2026 Census and July 2024 Caltrans lines](../tools/terrain/LA_REGIONAL_ROADS.md),
+May 6, 2024 NAIP, local street information and OpenStreetMap at
+01:50:36 UTC on December 30, 2026. Among the 58 Hermosa and 41
+Manhattan Beach regional links in the two windows, none has a freeway
+traffic trace. Two junctions have local demonstrations on the public
+survey for dates from 2024. A loaded local trip graph owns the junctions
+instead. This avoids drawing two independent signals and queues.
+
+* **Hermosa Avenue at 11th** has one modeled stream each way.
+  The city study used August 2015 counts adjusted to 2016. Only the
+  peak direction informed the model. Each 84-second round admits up to
+  16 through trips per direction and at most one exit from Lot A. Track
+  the southbound turn after the stop. A crossing group goes first.
+* **Manhattan Avenue at the Boulevard** holds all four approaches
+  for the two diagonal crossings. A 100-second round allows at most
+  ten trips each way on the Boulevard and eight each way on the avenue.
+  No movement turns on red. These bounds describe the simulation.
+  Current phase plans, turning counts, signed speeds and occupancy
+  remain unknown. Treat signal head positions as estimates.
+* **The Strand and its approaches** exclude parallel cars on 48
+  specific records, including five in Manhattan Beach. Check the
+  perpendicular crossing, all four Hermosa access lanes and the
+  Manhattan pier parking entrance. The filter affects visible bodies
+  and vehicle lights only. Compare the 18,784 public route samples and
+  the generated local trip fixture in both directions. A drive with
+  the optional local pack still needs verification.
+* **Fixed lighting** remains separate. LRS1 has no pole inventory.
+  No road lamp was added along either avenue. Inspect the stopped
+  cars, signals and the dark hold with vehicles absent. The
+  [pier lights](la/HERMOSA.md) belong to the pier. They do not
+  establish road lighting or a measured light level.
+
 ## Release procedure
 
 1. Identify the source revision, survey edition, time zone, clock, camera, lane direction, visible area and coverage denominator. For each new region add its owner, evidence, exclusions and unresolved defects below. Keep the earlier cases.

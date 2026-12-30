@@ -1,0 +1,168 @@
+namespace projector
+
+test "LA South Bay round the Lot A exit and stay clear of the opposing driveway" {
+    let q=bay_axis(false)
+    let entry=portyard_xy(LaView{zoom:1.0},q, -61.28,0.43,0.0)
+    let prev=bay_exit(0.0)
+    for i in 1i32..=6420 {
+        let at=i.to_f64()*0.025
+        let a=bay_exit(at)
+        let dx=a.x-prev.x
+        let dy=a.y-prev.y
+        assert std.f64.abs(dx*dx+dy*dy-0.000625)<0.000002
+        assert a.u*prev.u+a.w*prev.w>0.99998
+        assert a.u*dx+a.w*dy>0.0249
+        if a.y>4.1 && a.y<15.2 {assert a.x< -70.5}
+        if a.y< -8.0 {assert a.x== -8.25}
+        prev=a
+    }
+    let held=bay_lot(53.5)
+    assert held.brake && held.turn && held.pose.x< -20.0
+    assert bay_lot(54.5).turn && !bay_lot(54.5).brake
+    assert bay_lot(68.0).pose.w== -1.0
+    let point=portyard_xy(LaView{zoom:1.0},q, -70.47,0.50,0.0)
+    assert point.x!=entry.x && point.y!=entry.y
+    let stalls=0i32
+    let sweep=la_date(1784377500000)
+    let summer=la_date(1784405995000)
+    let busy=0i32
+    for row in 0i32..5 {
+        for i in 0i32..26 {
+            let stall=bay_stall(row,i)
+            if !stall.1 {continue}
+            stalls+=1
+            if row<2 {assert stall.0.x<= -80.0 || stall.0.x>= -57.0}
+            assert bay_parked(sweep,row,i).1==0.0
+            if bay_parked(summer,row,i).1>0.5 {busy+=1}
+        }
+    }
+    assert stalls==111 && busy>45 && busy<stalls
+}
+
+test "LA South Bay staged queues clear on their own phase" {
+    for mb in [false,true] {
+        for lane in 0i32..(if mb {4i32} else {2}) {
+            let cap=if !mb {16i32} else if lane<2 {10} else {8}
+            for n in 1i32..=cap {
+                for speed in [6.7f64,7.29,7.60,8.19] {
+                    if (speed<7.5)!=mb {continue}
+                    for step in -200i32..740 {
+                        let t=step.to_f64()*0.1
+                        let front=10000.0f64
+                        for i in 0i32..n {
+                            let run=bay_drive(mb,lane,i,n,speed,t)
+                            let prev=bay_drive(mb,lane,i,n,speed,t-0.1)
+                            assert run.0>=prev.0 && run.0-prev.0<=speed*0.10001
+                            if std.f64.abs(run.0)<60.0 {assert front-run.0>7.39}
+                            if run.0> -bay_stop(mb,lane)+0.02 && run.0<14.0 {
+                                assert bay_signal(mb,lane>=2,t)>0 && !run.1
+                            }
+                            front=run.0
+                        }
+                    }
+                }
+            }
+        }
+        for step in 0i64..bay_period(mb)/100 {
+            let now=step.to_f64()*0.1
+            assert bay_signal(mb,false,now)*bay_signal(mb,true,now)==0
+            if mb && now>=65.0 {
+                assert bay_signal(true,false,now)==0 && bay_signal(true,true,now)==0
+            }
+        }
+    }
+}
+
+priv fn bay_extent(a:BayActor,u:f64,w:f64)->f64 {
+    let len=if a.kind==3 {0.39f64} else {2.795}
+    let half=if a.kind==3 {0.32f64} else {1.01}
+    len*std.f64.abs(a.pose.u*u+a.pose.w*w)+half*std.f64.abs(a.pose.u*w-a.pose.w*u)
+}
+
+priv fn bay_separated(a:BayActor,b:BayActor)->bool {
+    let x=b.pose.x-a.pose.x
+    let y=b.pose.y-a.pose.y
+    if x*x+y*y>39.0 {return true}
+    for q in [a.pose,b.pose] {
+        for pair in [(q.u,q.w),(q.w, -q.u)] {
+            let u=pair.0
+            let w=pair.1
+            if std.f64.abs(x*u+y*w)>bay_extent(a,u,w)+bay_extent(b,u,w)+0.04 {return true}
+        }
+    }
+    false
+}
+
+test "LA South Bay keep both walking diagonals and the next queue physically clear" {
+    let a=[BayActor{pose:bay_pose(0.0,0.0,1.0,0.0),id:0,kind:0};48]
+    for mb in [false,true] {
+        let period=bay_period(mb)
+        for key in [3i32,38,83,114] {
+            let n=if mb {10i32} else {16}
+            let p=BayPlan{mb:mb,key:key,main:n,opposite:n,up:8,down:8,first:3,last:2,exit:!mb}
+            for tick in 0i64..period/50 {
+                let t=tick.to_f64()*0.05
+                let start=bay_collect(mut a,0,p,t)
+                let used=bay_collect(mut a,start,p,t-period.to_f64()*0.001)
+                assert used<48
+                for i in 0u64..used {
+                    for j in i+1..used {assert bay_separated(a[i],a[j])}
+                }
+            }
+            assert bay_collect(mut a,0,p,period.to_f64()*0.001)==0
+            assert bay_collect(mut a,0,p, -24.0)==0
+        }
+    }
+}
+
+test "LA South Bay regional fallback respects graph ownership and time selection" {
+    for mb in [false,true] {
+        let period=bay_period(mb)
+        for now in [1772964000000i64,1793523600000,1784406021700,1784405807500] {
+            let green=bay_origin(mb,now)
+            assert green<=now && green+period>now
+            assert bay_origin(mb,green-1)==green-period
+            let p=bay_plan(mb,green)
+            assert p.key==bay_plan(mb,bay_origin(mb,green)).key
+            assert !mb || !p.exit
+        }
+    }
+    let g=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(g.len(),65535u16)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    for mb in [false,true] {
+        let origin=bay_axis(mb)
+        let v=LaView{east:origin.e,north:origin.n,zoom:22.0}
+        let time=if mb {1784405807500i64} else {1784406021700}
+        let sun=la_camera_sun(time,v)
+        let wet=LaWetness{}
+        for i in 0u64..d.len() {d[i]=65535;g[i]=0}
+        la_southbay_ground(mut g,d,v,sun,time,wet,true)
+        assert la_southbay(mut g,d,v,sun,time,wet,true)>0
+        for i in 0u64..d.len() {assert g[i]==0;d[i]=0}
+        la_southbay_ground(mut g,d,v,sun,time,wet,false)
+        assert la_southbay(mut g,d,v,sun,time,wet,false)==0
+        for i in 0u64..d.len() {assert g[i]==0}
+        let old=0u64
+        for t in [time,time+1200,time,time+30600000] {
+            for i in 0u64..g.len() {g[i]=0}
+            let l=la_camera_sun(t,v)
+            let rain=if t==time+1200 {la_wetness(1.0,0.8)} else {wet}
+            la_southbay_ground(mut g,d,v,l,t,rain,true)
+            let _=la_southbay(mut g,d,v,l,t,rain,true)
+            assert project(mut pixels,g,mut keys,mut tiles)>0 && ascii_frame(pixels)
+            let code=0u64
+            for i in 0u64..g.len() {code+=(1+i%997)*g[i].to_u64()}
+            if t==time {
+                if old>0 {assert old==code}
+                old=code
+            } else {assert code!=old}
+        }
+        assert !bay_visible(v,1493226400000,true)
+        assert la_southbay(mut g,d[..20],v,sun,time,wet,true)==0
+        v.zoom=0.16
+        assert !bay_visible(v,time,true)
+    }
+}
