@@ -58,7 +58,7 @@ The [simulation](../src/bcntram.blood) allows 70 seconds for boarding,
 480 seconds of travel and 50 seconds to exit. Both cabins accelerate and
 brake over 16 seconds. The lift makes four round trips per cycle, including
 an ascent before departure and a descent after arrival. This is a model
-of the timetable published on 30 December 2026. It has no live dispatch,
+of the timetable checked on 30 December 2026. It has no live dispatch,
 actual lift records, weather shutdowns or historical service exceptions.
 
 ## Geometry and checks
