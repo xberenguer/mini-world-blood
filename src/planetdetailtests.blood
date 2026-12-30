@@ -1,0 +1,162 @@
+namespace projector
+
+test "Native detail altitude follows the loaded survey rather than a city or airport name" {
+    let d=PlanetDetail{la:true,wide:true,bcn:BCN3_BYTES}
+    let lax=atlas_camera(PLACE_LA_LAX).pose.globe
+    assert std.f64.abs(PLANET_NEAR/lax.alt-0.435)<0.00000001
+    assert planet_floor(d,lax)==PLANET_CLOSE
+    assert planet_floor(PlanetDetail{la:true},lax)==PLANET_NEAR
+    assert planet_floor(PlanetDetail{la:true},planet_town(LaView{}))==PLANET_CLOSE
+    let centre=bcn_sphere(LaView{},1000)
+    let north=bcn_sphere(LaView{east:8400.0,north:17100.0},1000)
+    for bytes in [BCN_BYTES,BCN2_BYTES,BCN3_BYTES] {
+        assert planet_floor(PlanetDetail{bcn:bytes},centre)==PLANET_CLOSE
+        assert (planet_floor(PlanetDetail{bcn:bytes},north)==PLANET_CLOSE)==(bytes==BCN3_BYTES)
+    }
+    assert planet_floor(PlanetDetail{bcn:BCN3_BYTES-1},centre)==PLANET_NEAR
+    let empty=atlas_idle()
+    planet_resume(mut empty,planet_town(LaView{zoom:10.0}))
+    assert empty.input.pose.globe.alt==PLANET_NEAR
+    for here in [planet_vegas(0,0,128),planet_degrees(591000.0,3930000.0,PLANET_NEAR),
+            EarthView{lat:90.0,lon:180.0,alt:PLANET_NEAR},EarthView{lat:0.0,lon:10.0,alt:PLANET_NEAR}] {
+        assert planet_floor(d,here)==PLANET_NEAR
+        let stop=planet_detail_anchor(d,here,433.0,223.0,0.0,0.0,12.0)
+        assert stop.lat==here.lat && stop.lon==here.lon && stop.alt==PLANET_NEAR
+    }
+}
+
+test "Native detail keeps the LA and Barcelona ground sample under a fractional pinch and drag" {
+    let d=PlanetDetail{la:true,wide:true,bcn:BCN3_BYTES}
+    for bcn in [false,true] {
+        let start=if bcn {bcn_sphere(LaView{},1000)} else {atlas_camera(PLACE_LA_LAX).pose.globe}
+        let origin=if bcn {bcn_local_view(start)} else {planet_la(start)}
+        let held=la_ground(origin,738.41,363.17)
+        for z in [4.3f64,10.0,32.0,96.0] {
+            let end=planet_detail_anchor(d,start,738.41,363.17, -52.05,13.825,z/origin.zoom)
+            let v=if bcn {bcn_local_view(end)} else {planet_la(end)}
+            assert std.f64.abs(v.zoom-std.f64.min(z,32.0))<0.000001
+            let focus=la_xy(v,held.x,held.y,0.0)
+            assert std.f64.abs(focus.x-686.36)<0.0001 && std.f64.abs(focus.y-376.995)<0.0001
+            let point=la_xy(v,v.east+12.0,v.north-8.0,6.0)
+            let vector=gate_pixels(12.0,-8.0)
+            assert std.f64.abs(point.x-640.0-vector.x*v.zoom)<0.00001
+            assert std.f64.abs(point.y-416.0-(vector.y-6.0*0.2725)*v.zoom)<0.00001
+            assert end.ms==start.ms && !planet_window(end).near
+        }
+        let p=AtlasInput{mode:PLACE_EARTH,detail:d,pose:AtlasLook{globe:start}}
+        atlas_event(mut p,pinch_message(0,2,1.0,1522,832))
+        atlas_event(mut p,pinch_message(1,2,128.0,0,0))
+        assert p.pose.globe.alt==PLANET_CLOSE
+        atlas_event(mut p,pinch_message(3,2,1.0,0,0))
+        assert !p.pinch && planet_unchanged(p)
+    }
+}
+
+test "Native detail zoom taps keep scale, reset and home continuous across 1x" {
+    provide {std.sys.Host} {
+        let a=atlas_idle()
+        let city=window_city()
+        let d=PlanetDetail{la:true,wide:true,bcn:BCN3_BYTES}
+        for code in [PLACE_LA_LAX,PLACE_BARCELONA] {
+            a.input=atlas_camera(code)
+            a.input.detail=d
+            let origin=a.input.pose.globe
+            for _ in 0i32..16 {assert zoom_press(mut city.zoom_keys,ZOOM_IN)}
+            planet_keys(mut a,mut city,100)
+            assert a.input.pose.globe.alt==origin.alt
+            planet_keys(mut a,mut city,198)
+            assert a.input.pose.globe.alt<origin.alt && a.input.pose.globe.alt>PLANET_CLOSE
+            planet_keys(mut a,mut city,296)
+            let end=a.input.pose.globe
+            assert end.alt==PLANET_CLOSE && end.lat==origin.lat && end.lon==origin.lon
+            planet_depart(mut a,300)
+            assert a.flight.span>0 && !planet_advance(mut a,309)
+            assert a.input.pose.globe.alt>=PLANET_CLOSE && a.input.pose.globe.alt<1.01*PLANET_CLOSE
+            assert zoom_press(mut city.zoom_keys,ZOOM_IN)
+            planet_keys(mut a,mut city,310)
+            assert a.flight.span==0
+            planet_keys(mut a,mut city,506)
+            assert a.input.pose.globe.alt==PLANET_CLOSE
+            assert zoom_press(mut city.zoom_keys,ZOOM_RESET)
+            planet_keys(mut a,mut city,510)
+            planet_keys(mut a,mut city,706)
+            assert a.input.pose.globe.alt==PLANET_NEAR
+            assert zoom_press(mut city.zoom_keys,ZOOM_OUT)
+            planet_keys(mut a,mut city,710)
+            planet_keys(mut a,mut city,906)
+            assert a.input.pose.globe.alt>PLANET_NEAR
+        }
+    }
+}
+
+test "Native detail city edges ease back to 1x without dropping the held point" {
+    let d=PlanetDetail{la:true,wide:true,bcn:BCN3_BYTES}
+    for bcn in [false,true] {
+        let prior=PLANET_NEAR
+        for step in 0i32..391 {
+            let v=LaView{east:(if bcn { -20480.0f64} else {LA_WEST})+10.0*step.to_f64()}
+            let q=if bcn {bcn_sphere(v,1000)} else {planet_town(v)}
+            let h=planet_floor(d,q)
+            assert h<=prior+0.00001 && prior-h<=12.0
+            prior=h
+        }
+        assert prior==PLANET_CLOSE
+        let v=LaView{east:(if bcn { -20480.0f64} else {LA_WEST})+2600.0}
+        let q=if bcn {bcn_sphere(v,1000)} else {planet_town(v)}
+        let ground=la_ground(v,420.0,570.0)
+        let end=planet_detail_anchor(d,q,420.0,570.0,0.0,0.0,32.0)
+        assert end.alt>PLANET_CLOSE && end.alt<PLANET_NEAR
+        assert end.alt>=planet_floor(d,end) && end.alt-planet_floor(d,end)<0.0001
+        let lens=if bcn {bcn_local_view(end)} else {planet_la(end)}
+        let focus=la_xy(lens,ground.x,ground.y,0.0)
+        assert std.f64.abs(focus.x-420.0)<0.0001 && std.f64.abs(focus.y-570.0)<0.0001
+    }
+}
+
+test "Native detail threaded LA sheets retain terminal scale when moving and resting" {
+    for zoom in [4.3f64,10.0,32.0] {
+        let v=LaView{east: -16485.492,north: -11477.848,zoom:zoom}
+        let gain=la_night_gain(zoom,0)
+        for wide in [false,true] {
+            let predicted=la_ahead(v,v,16,wide)
+            assert predicted.zoom==zoom
+            let page=la_order(predicted,2000,wide,gain)
+            assert la_current(page,v,2001,wide,gain)
+            assert la_complete(la_rect(page,v))
+            if !wide {assert la_ready(page,v,2001,true,gain)}
+            let prior=la_move(v,640.0,416.0, -9.0, -8.0,zoom)
+            let moving=la_ahead(v,prior,16,wide)
+            assert moving.zoom==zoom && moving.east!=v.east
+        }
+    }
+}
+
+test "Native detail atlas proof accepts local close scales without moving the global floor" {
+    let .Some(job)=view_proof_job(["--atlas-views","1798567287044","33947055","-118432339","699",
+        "1798567287044","33947055","-118432339","301","1798490400000","41387000","2170000","94"])
+        else {assert false;return}
+    assert job.shots.len()==3 && planet_proof_height(job.shots[2].alt)==PLANET_CLOSE
+    assert planet_proof_height(3007)==PLANET_NEAR
+    for bad in ["93","0","-1","300.5"] {
+        assert view_proof_job(["--atlas-views","1798490400000","41387000","2170000",bad.clone()]) is .None
+    }
+    assert view_proof_job(["--atlas-views","1798490400000","36114200","-115172800","301"]) is .None
+}
+
+test "Native detail 24L liftoff gains visible separation from its runway at both close scales" {
+    let q=EarthView{lat:33.947055,lon: -118.432339,alt:PLANET_NEAR,ms:LAX_LIFT_DAY+15000}
+    let p=lax_flight(lax_strip(1),lax_lift_id(LAX_LIFT_DAY),57.0)
+    let d=PlanetDetail{la:true,wide:true}
+    for z in [4.3f64,10.0] {
+        let here=planet_detail_anchor(d,q,640.0,416.0,0.0,0.0,z)
+        let v=planet_la(here)
+        let ground=la_xy(v,p.e,p.n,0.0)
+        let body=la_xy(v,p.e,p.n,p.z+3.2)
+        assert std.f64.abs(ground.x-640.0)<0.5 && std.f64.abs(ground.y-416.0)<0.5
+        assert body.x==ground.x && body.y>0.0
+        let lift=ground.y-body.y
+        assert std.f64.abs(lift-0.2725*(96.2+3.2)*z)<0.001
+        // Two output pixels per working sample and seven rows per glyph.
+        assert lift*2.0/7.0>(if z>5.0 {77.0f64} else {33.0})
+    }
+}
