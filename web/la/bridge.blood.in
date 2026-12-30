@@ -6,7 +6,7 @@ extern service LaHost {
     fn read(part:i32,mut bytes:[u8])->i32="la_web_read"
     fn plates(mut one:[u32],mut two:[u32])->i32="la_web_plates"
     fn step(mut command:[i32],mut raw:[u8],mut grid:[u8])->i32="la_web_step"
-    fn show(pixels:[u32],east:i32,north:i32,zoom:i32,day:i32,lat:i32,lon:i32,weather:[i32],temperature:[i32])="la_web_show"
+    fn show(pixels:[u32],east:i32,north:i32,zoom:i32,day:i32,lat:i32,lon:i32,weather:[i32],temperature:[i32],material:i32)="la_web_show"
 }
 
 @export("la_web_run")
@@ -52,7 +52,9 @@ pub fn los_angeles()->i32 needs {LaHost} {
     if !la_valid(map) {return 1}
     let frame=la_new_scene()
     let remote=region_web_input()
-    let cmd=[0i32;13]
+    let cmd=[0i32;14]
+    let tile=Vec.filled(0,0u8)
+    let material=0i32
     let view=LaView{}
     let rgba=Vec.filled(2560*1664,0u32)
     while LaHost.step(mut cmd,mut reports.wire,mut remote.wire)>0 {
@@ -74,6 +76,36 @@ pub fn los_angeles()->i32 needs {LaHost} {
             map.lake=Vec.filled(0,0u32)
             frame.stamp= -1
         }
+        if cmd[13]!=0 {
+            frame.texture=LaDetail{}
+            frame.stamp= -1
+            material=0
+            if cmd[13]==1 {
+                if map.material.len()!=LA_MATERIAL_BYTES {map.material=Vec.filled(LA_MATERIAL_BYTES,0u8)}
+                if LaHost.read(23,mut map.material)==1 && la_material_valid(map.material) {
+                    material=1
+                } else {material= -1}
+            }
+            if material!=1 {
+                map.material=Vec.filled(0,0u8)
+                tile=Vec.filled(0,0u8)
+            }
+        }
+        if material==1 {
+            let ids=la_detail_request(view)
+            for i in 0u64..4 {
+                if ids[i]==0 || ids[i]==frame.texture.seen[i] {continue}
+                if tile.len()!=LA_DETAIL_BYTES {tile=Vec.filled(LA_DETAIL_BYTES,0u8)}
+                let id=ids[i]-1
+                if LaHost.read(24+id.to_i32(),mut tile)!=1 ||
+                        !la_detail_accept(mut frame.texture,id,tile) {
+                    material= -2
+                    frame.texture=LaDetail{}
+                    frame.stamp= -1
+                    break
+                }
+            }
+        }
         region_input_tick(mut reports,cmd[11],ms)
         region_web_tick(mut remote,cmd[12],ms)
         if cmd[12]!= -1 {frame.stamp= -1}
@@ -94,7 +126,7 @@ pub fn los_angeles()->i32 needs {LaHost} {
         LaHost.show(rgba,std.f64.round(view.east*1000.0).to_i32(),
             std.f64.round(view.north*1000.0).to_i32(),std.f64.round(view.zoom*1000.0).to_i32(),
             (frame.light.level+128)/256,lat,lon,region_summary(reports,frame.air,ms,frame.scan),
-            region_temperature(reports.latest,frame.air,ms))
+            region_temperature(reports.latest,frame.air,ms),material)
     }
     0
 }

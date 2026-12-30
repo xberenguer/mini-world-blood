@@ -54,7 +54,8 @@ def read_shots():
 
 def la_shots():
     result = {}
-    for row in (ROOT / "tools/la-shots.txt").read_text().splitlines():
+    for row in ((ROOT / "tools/la-shots.txt").read_text().splitlines() +
+                (ROOT / "tools/la-ground-shots.txt").read_text().splitlines()):
         name, *fields = row.split()
         require(re.fullmatch(r"la-[a-z0-9-]+", name) and name not in result, name)
         ms, e, n, col, line, w, h, count, step, fps, poster, zoom = map(int, fields)
