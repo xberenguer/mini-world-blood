@@ -1,0 +1,162 @@
+namespace projector
+
+// Local City Hall metres. The compact path header shares one pair of
+// station and point arrays across all active views and render times.
+@derive(Copy)
+struct PortDrayLine {id:i32,first:u64,end:u64,length:f64,stop:f64,last:f64}
+
+@derive(Copy)
+struct PortDraySpan {id:i32,start:f64,end:f64}
+
+@inline
+priv fn portdray_point(word:u32)->MapPin {
+    MapPin{x:(word>>16).to_f64()*0.1-3500.0,y:(word&65535).to_f64()*0.1-38000.0}
+}
+
+@inline
+priv fn portdray_station(word:u32)->f64 {(word&0xffffff).to_f64()*0.01}
+
+priv fn portdray_in(v:LaView)->bool {
+    if !portyard_visible(v) || v.zoom<=0.047 {return false}
+    let pad=2450.0/v.zoom
+    v.east>= -3170.0-pad && v.east<=100.0+pad &&
+        v.north>= -36960.0-pad && v.north<= -33210.0+pad
+}
+
+// Estimated elevation above the surrounding road. Give the short
+// tidal passage less clearance than the two road-over-rail bridges.
+priv fn portdray_z(id:i32,s:f64)->f64 {
+    for span in portdray_spans() {
+        if span.id!=id || s<span.start-98.0 || s>span.end+98.0 {continue}
+        let primary=id==0 || (id==2 && span.start>1000.0 && span.start<1800.0) ||
+            (id==1 && span.start>2000.0)
+        let h=if primary {2.20f64} else {7.05}
+        let slope=if primary {48.0f64} else {98.0}
+        let up=if span.start==0.0 {1.0f64} else {portyard_motion(s,span.start-slope,slope)}
+        return h*up*(1.0-portyard_motion(s,span.end,slope))
+    }
+    0.0
+}
+
+@inline
+priv fn portdray_view(v:LaView,z:f64)->LaView {
+    if z<0.00001 {return v}
+    let pin=la_ground_axes(v,0.0, -0.2725*z)
+    let next=v
+    next.east=pin.x
+    next.north=pin.y
+    next
+}
+
+priv fn portdray_at(data:[u32],path:PortDrayLine,s:f64)->MapPin {
+    let a=path.first
+    let b=path.end-2
+    while b>a+2 {
+        let k=((a+b)/4)*2
+        if portdray_station(data[k+1])<=s {a=k} else {b=k}
+    }
+    let x=portdray_station(data[a+1])
+    let y=portdray_station(data[b+1])
+    // Extend the end tangents for steering axles outside the clip.
+    let u=(std.f64.clamp(s, -12.0,path.length+12.0)-x)/(y-x)
+    let p=portdray_point(data[a])
+    let q=portdray_point(data[b])
+    MapPin{x:p.x+u*(q.x-p.x),y:p.y+u*(q.y-p.y)}
+}
+
+// The ramp joins from the right. The automobile stream moves left
+// while the truck stream holds right to the designated entrance.
+priv fn portdray_lateral(id:i32,s:f64)->f64 {
+    if id==0 {return -1.82*portyard_motion(s,759.0,152.0)*(1.0-portyard_motion(s,2221.0,56.0))}
+    if id==2 {
+        return ( -3.54*portyard_motion(s,552.0,86.0)+5.36*portyard_motion(s,878.0,209.0))*
+            (1.0-portyard_motion(s,2131.0,140.0))
+    }
+    if id==3 {return -3.61*(1.0-portyard_motion(s,212.0,29.0))}
+    0.0
+}
+
+priv fn portdray_lane_pin(data:[u32],line:PortDrayLine,s:f64)->MapPin {
+    let p=portdray_at(data,line,s)
+    let side=portdray_lateral(line.id,s)
+    if side==0.0 {return p}
+    let u=portgate_unit(portdray_at(data,line,s-3.0),portdray_at(data,line,s+3.0))
+    MapPin{x:p.x-side*u.y,y:p.y+side*u.x}
+}
+
+// A truck's trailer cannot pivot around a single mapped node. Join
+// the two approach tangents over the open part of the intersection.
+// Ease the speed through the turn without changing the stop phase.
+priv fn portdray_pin(data:[u32],line:PortDrayLine,s:f64)->MapPin {
+    if line.id<3 {return portdray_lane_pin(data,line,s)}
+    let west=line.id==3
+    let center=if west {213.0f64} else {2828.0}
+    let span=if west {22.0f64} else {23.0}
+    let v=(s-center)/span
+    if std.f64.abs(v)>=1.0 {return portdray_lane_pin(data,line,s)}
+    let a=portdray_lane_pin(data,line,center-span)
+    let b=portdray_lane_pin(data,line,center-span+2.0)
+    let c=portdray_lane_pin(data,line,center+span-2.0)
+    let e=portdray_lane_pin(data,line,center+span)
+    let h=portgate_unit(a,b)
+    let k=portgate_unit(c,e)
+    let t=((e.x-a.x)*k.y-(e.y-a.y)*k.x)/(h.x*k.y-h.y*k.x)
+    let r=MapPin{x:a.x+t*h.x,y:a.y+t*h.y}
+    let u=0.5+0.5*v*(1.0-0.37*(1.0-v*v)*(1.0-v*v))
+    let w=1.0-u
+    MapPin{x:a.x*w*w+2.0*r.x*w*u+e.x*u*u,y:a.y*w*w+2.0*r.y*w*u+e.y*u*u}
+}
+
+@inline
+priv fn portdray_local(q:PortAxis,p:MapPin)->MapPin {
+    MapPin{x:(p.x-q.e)*q.de+(p.y-q.n)*q.dn,y:(p.y-q.n)*q.de-(p.x-q.e)*q.dn}
+}
+
+priv fn portdray_rig(data:[u32],line:PortDrayLine,q:PortAxis,s:f64,brake:bool)->PortGateRig {
+    let p=portdray_pin(data,line,s)
+    let king=portdray_pin(data,line,s+5.2)
+    let h=portgate_unit(portdray_pin(data,line,s-5.2),king)
+    let c=if line.length-s<5.9 {h} else {portgate_unit(king,portdray_pin(data,line,s+10.4))}
+    let local=portdray_local(q,p)
+    let frame=PortRailLoad{x:local.x,y:local.y,z:1.4,u:h.x*q.de+h.y*q.dn,w:h.y*q.de-h.x*q.dn}
+    let rig=PortGateRig{body:frame,cu:c.x*q.de+c.y*q.dn,cw:c.y*q.de-c.x*q.dn,brake:brake,reverse:false}
+    if line.id==0 && s>=line.length-12.0 || line.id==1 && s<=12.0 {
+        // The two surveys use separate local frames and cm rounding.
+        // Reconcile both the kingpin and tractor tangent at the join.
+        let entering=line.id==0
+        let other=portgate_road(portgate_route(),if entering {0.0f64} else {PORTGATE_END},brake)
+        let f=1.0-portyard_motion(if entering {line.length-s} else {s},0.0,12.0)
+        let here=if entering {portdray_at(data,line,line.length)} else {portdray_at(data,line,0.0)}
+        let shift=portdray_local(q,here)
+        rig.body.x+=f*(other.body.x-shift.x)
+        rig.body.y+=f*(other.body.y-shift.y)
+        let origin=MapPin{x:0.0,y:0.0}
+        let u=portgate_unit(origin,MapPin{x:rig.body.u+f*(other.body.u-rig.body.u),
+            y:rig.body.w+f*(other.body.w-rig.body.w)})
+        let a=portgate_unit(origin,MapPin{x:rig.cu+f*(other.cu-rig.cu),y:rig.cw+f*(other.cw-rig.cw)})
+        rig.body.u=u.x
+        rig.body.w=u.y
+        rig.cu=a.x
+        rig.cw=a.y
+    }
+    rig
+}
+
+// Registered only against TIGER 2026 tier 5 in tile 176. A single
+// road crossed the tidal gap and a second continued down the storage
+// tracks. Leave Nimitz Road, the freeway and northern spur untouched.
+// Tier 5 begins after the two replacement surfaces begin to fade in.
+@inline
+priv fn portdray_gap(j:u64,tile:u64,tier:u64,low:u32,high:u32)->bool {
+    if tile!=176 || tier!=5 {return false}
+    (j==122793 && low==0x75253166 && high==0x6bc) ||
+        (j==122836 && low==0x59a59165 && high==0x94c) ||
+        (j==122837 && low==0x59acf117 && high==0x94c) ||
+        (j==122841 && low==0x59e59165 && high==0x984) ||
+        (j==122844 && low==0x5a261167 && high==0x998) ||
+        (j==122845 && low==0x5a26a166 && high==0x998) ||
+        (j==122847 && low==0x59a7e95a && high==0x9a8) ||
+        (j==122854 && low==0x56ada11d && high==0x9fa) ||
+        (j==122868 && low==0x477270eb && high==0xb68) ||
+        (j==122895 && low==0x3af320e0 && high==0xc9c)
+}

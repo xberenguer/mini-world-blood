@@ -1,0 +1,376 @@
+namespace projector
+
+test "LA Harbor drayage locates each lane on land or over the measured tidal channel" {
+    let data=portdray_roads()
+    let lines=portdray_lines()
+    let wet=port_bay_data()
+    let q=portyard_axis(portyard_quays(),30)
+    let cursor=0u64
+    for line in lines {
+        assert line.first==cursor && line.end>=line.first+4 && line.end<=data.len()
+        let k=line.first
+        let s= -1.0f64
+        while k<line.end {
+            let station=portdray_station(data[k+1])
+            assert station>s && data[k+1]>>24>=1 && data[k+1]>>24<=6
+            let p=portdray_point(data[k])
+            let at=portdray_at(data,line,station)
+            assert std.f64.abs(p.x-at.x)+std.f64.abs(p.y-at.y)<0.000001
+            s=station
+            k+=2
+        }
+        assert std.f64.abs(s-line.length)<0.00001
+        cursor=line.end
+        let water=0i32
+        let prior=portdray_rig(data,line,q,0.0,false)
+        for i in 0i32..line.length.to_i32() {
+            let x=i.to_f64()
+            let rig=portdray_rig(data,line,q,x,false)
+            let p=portrail_vehicle(q,rig.body)
+            let ground=portdray_pin(data,line,x)
+            assert std.f64.abs(p.e-ground.x)+std.f64.abs(p.n-ground.y)<0.16
+            assert std.f64.abs(p.de*p.de+p.dn*p.dn-1.0)<0.000001
+            assert std.f64.abs(rig.cu*rig.cu+rig.cw*rig.cw-1.0)<0.000001
+            assert portrail_gap(rig.body,prior.body)<1.56
+            assert prior.body.u*rig.body.u+prior.body.w*rig.body.w>0.956
+            if i%4==0 && port_in_water(wet,p.e,p.n) {
+                assert portdray_z(line.id,x)>2.18
+                water+=1
+            }
+            prior=rig
+        }
+        if line.id<3 {assert water>=23 && water<=27} else {assert water==0}
+    }
+    assert cursor==data.len()
+    let tracks=portdray_tracks()
+    let decks=portdray_rail_decks()
+    assert tracks[0]==12 && tracks[11].to_u64()==tracks.len() && decks.len()==22
+    for row in 0u64..11 {
+        let a=portdray_point(decks[2*row])
+        let b=portdray_point(decks[2*row+1])
+        assert tracks[row+1]>tracks[row]+3
+        assert !port_in_water(wet,a.x,a.y) && !port_in_water(wet,b.x,b.y)
+        assert port_in_water(wet,(a.x+b.x)*0.5,(a.y+b.y)*0.5)
+    }
+    let crossings=portdray_crossings()
+    let rails=portdray_cross_rails()
+    assert crossings.len()==8 && rails[0]==5 && rails[4].to_u64()==rails.len()
+    for word in crossings {
+        let line=lines[(word>>24).to_u64()]
+        let m=portdray_at(data,line,portdray_station(word))
+        assert line.id>=3 && !port_in_water(wet,m.x,m.y)
+        assert portdray_z(line.id,portdray_station(word))==0.0
+    }
+}
+
+test "LA Harbor drayage matches both surveyed terminal joins and each selected truck" {
+    let roads=portdray_roads()
+    let lines=portdray_lines()
+    let q=portyard_axis(portyard_quays(),30)
+    let route=portgate_route()
+    for exp in [false,true] {
+        for day in [20815i32,20670,20991] {
+            let job=portgate_job(day,exp)
+            if !job.active {continue}
+            for outbound in [false,true] {
+                let t=if outbound {5.0f64} else {210.0}
+                let start=job.landside+(if outbound {PORTDRAY_AFTER} else { -PORTDRAY_BEFORE})
+                assert start%PORTDRAY_PERIOD==0
+                let line=lines[if outbound {1u64} else {0}]
+                let selected=portdray_booking(line.id,start)
+                assert selected.active && selected.landside==job.landside
+                assert selected.cargo==job.cargo && selected.exporting==exp
+                assert !portdray_booking(line.id,start-PORTDRAY_PERIOD).active
+                assert !portdray_booking(line.id,start+PORTDRAY_PERIOD).active
+                let elapsed=(start-job.landside).to_f64()*0.001+t
+                let booth=portgate_trip(route,elapsed)
+                let s=portdray_distance(line,t,0,true)
+                let join=portdray_rig(roads,line,q,s,false)
+                assert portrail_gap(join.body,booth.body)<0.000001
+                assert join.body.u*booth.body.u+join.body.w*booth.body.w>0.999999
+                assert join.cu*booth.cu+join.cw*booth.cw>0.999999
+                assert portdray_gain(line,s,true)>0.99999 && portdray_gain(line,s,false)==0.0
+                assert std.f64.abs(s-portdray_distance(line,t+0.001,0,true))<0.0001
+                assert std.f64.abs(s-portdray_distance(line,t-0.001,0,true))<0.0001
+            }
+        }
+    }
+    assert portdray_book_count(20815)==2 && portdray_book_count(20812)==0
+}
+
+priv fn portdray_book_count(day:i32)->i32 {
+    let n=0i32
+    for slot in 0i64..960 {
+        let ms=day.to_i64()*PORTGATE_DAY+slot*PORTDRAY_PERIOD
+        if portdray_booking(0,ms).active {n+=1}
+    }
+    n
+}
+
+test "LA Harbor drayage respects modeled red phases and never turns through a stopped queue" {
+    let lines=portdray_lines()
+    let day=1798476660000i64
+    assert day%90000==0
+    for line in lines {
+        let vehicles=portdray_headway(line.id,day)
+        assert vehicles==(if line.id<2 {5} else if line.id==2 {3} else {4})
+        let holiday=portdray_headway(line.id,1798218000000)
+        if line.id<2 {assert holiday==0} else {assert holiday==1}
+        if line.id==2 {continue}
+        for rank in 0i32..vehicles {
+            let s=portdray_distance(line, -162.0,rank,false)
+            let entered=0i32
+            for k in -809i64..=2110 {
+                let t=k.to_f64()*0.2
+                let x=portdray_distance(line,t,rank,false)
+                assert x>=s-0.000001 && x-s<=2.31
+                for last in [false,true] {
+                    let target=if last {line.last} else {line.stop}
+                    if target>0.0 && s<target-9.8 && x>=target-9.8 {
+                        assert portdray_signal(line.id,last,day+200*k)==2
+                        entered+=1
+                    }
+                }
+                s=x
+            }
+            assert entered==(if line.last>0.0 {2} else {1})
+        }
+    }
+    for last in [false,true] {
+        let t=day+(if last {45000i64} else {0})
+        assert portdray_signal(4,last,t)==2 && portdray_signal(4,last,t+33999)==2
+        assert portdray_signal(4,last,t+34000)==1 && portdray_signal(4,last,t+37999)==1
+        assert portdray_signal(4,last,t+38000)==0 && portdray_signal(4,last,t+89999)==0
+    }
+    assert portdray_signal(0,false,day)!=portdray_signal(4,true,day)
+}
+
+// Worst-case boxes with a margin around the largest vehicles. Compare
+// both headings and the deck heights at the four shared approaches.
+@derive(Copy)
+struct PortDrayTestBody {
+    x:f64=0.0,y:f64=0.0,u:f64=0.0,w:f64=0.0,z:f64=0.0,half:f64=0.0
+}
+
+priv fn portdray_clear(a:PortDrayTestBody,b:PortDrayTestBody)->bool {
+    let dx=a.x-b.x
+    let dy=a.y-b.y
+    if dx*dx+dy*dy>400.0 || std.f64.abs(a.z-b.z)>=4.6 {return true}
+    let c=std.f64.abs(a.u*b.u+a.w*b.w)
+    let s=std.f64.abs(a.u*b.w-a.w*b.u)
+    let width=1.40f64
+    std.f64.abs(dx*a.u+dy*a.w)>a.half+c*b.half+width*s ||
+        std.f64.abs(dx*b.u+dy*b.w)>b.half+c*a.half+width*s ||
+        std.f64.abs(dx*a.w-dy*a.u)>width*(1.0+c)+s*b.half ||
+        std.f64.abs(dx*b.w-dy*b.u)>width*(1.0+c)+s*a.half
+}
+
+test "LA Harbor drayage platoons clear the opposing lanes, shared ramps and protected turns" {
+    let bodies=[PortDrayTestBody{};120]
+    let data=portdray_roads()
+    let lines=portdray_lines()
+    let q=portyard_axis(portyard_quays(),30)
+    let start=1798476660000i64
+    for tick in 0i64..450 {
+        let count=0u64
+        for line in lines {
+            let max=portdray_headway(line.id,start)
+            for cycle in -6i64..=2 {
+                let t=tick.to_f64()*0.2-90.0*cycle.to_f64()
+                for rank in 0i32..max {
+                    let selected=line.id==0 && cycle== -2 && rank==0
+                    let s=portdray_distance(line,t,rank,selected)
+                    if s<=0.0 || s>=line.length || selected && t>210.0 {continue}
+                    let rig=portdray_rig(data,line,q,s,false)
+                    let p=rig.body
+                    let x=if line.id==2 {0.0f64} else {1.8}
+                    let body=PortDrayTestBody{x:p.x+x*p.u,y:p.y+x*p.w,u:p.u,w:p.w,z:portdray_z(line.id,s),
+                        half:if line.id==2 {2.88f64} else {8.10}}
+                    for j in 0u64..count {assert portdray_clear(body,bodies[j])}
+                    assert count<bodies.len()
+                    bodies[count]=body
+                    count+=1
+                }
+            }
+        }
+        assert count>=66 && count<=109
+    }
+}
+
+test "LA Harbor drayage masks only ten exact LRS1 tier five records across the storage yard" {
+    let words=[
+        (122793u64,0x75253166u32,0x6bcu32),(122836,0x59a59165,0x94c),(122837,0x59acf117,0x94c),
+        (122841,0x59e59165,0x984),(122844,0x5a261167,0x998),(122845,0x5a26a166,0x998),
+        (122847,0x59a7e95a,0x9a8),(122854,0x56ada11d,0x9fa),(122868,0x477270eb,0xb68),
+        (122895,0x3af320e0,0xc9c)]
+    for row in words {
+        assert portdray_gap(row.0,176,5,row.1,row.2)
+        assert !portdray_gap(row.0,175,5,row.1,row.2)
+        assert !portdray_gap(row.0,176,4,row.1,row.2)
+        assert !portdray_gap(row.0-1,176,5,row.1,row.2)
+        assert !portdray_gap(row.0+1,176,5,row.1,row.2)
+        assert !portdray_gap(row.0,176,5,row.1+1,row.2)
+        assert !portdray_gap(row.0,176,5,row.1,row.2+2)
+    }
+    let id=words[0].0
+    let tile=176u64
+    let data=Vec.filled(LA_REGIONAL_ROAD_BYTES,0u8)
+    let hdr=[0x3153524cu32,32611,2026,320000,3712000,448000,3808000,
+        4000,32,24,6,6,2,883534,18500,20240703]
+    for i in 0u64..hdr.len() {std.bytes.store_u32_le_slice(mut data,i*4,hdr[i])}
+    for i in 0u64..=768*6 {
+        let n=if i>tile*6+5 {id+1} else {id}
+        std.bytes.store_u32_le_slice(mut data,64+i*4,n.to_u32())
+    }
+    let at=LA_REGIONAL_START+6*id
+    std.bytes.store_u32_le_slice(mut data,at,words[0].1)
+    std.bytes.store_u32_le_slice(mut data,at+4,words[0].2)
+    let g=Vec.filled(1280*832,0x153949u32)
+    let v=LaView{east: -462.0,north: -34762.0,zoom:6.7}
+    assert la_regional_roads(mut g,data,v,256,0)==0 && g[416*1280+640]==0x153949
+    std.bytes.store_u32_le_slice(mut data,at+4,words[0].2-2)
+    assert la_regional_roads(mut g,data,v,256,0)==1 && g[416*1280+640]!=0x153949
+}
+
+test "LA Harbor drayage keeps one trailer and one paint at both sides of the gate handoff" {
+    let g=Vec.filled(1280*832,0u32)
+    let saved=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(1280*832,0u16)
+    let lines=portdray_lines()
+    let data=portdray_roads()
+    let q=portyard_axis(portyard_quays(),30)
+    for exp in [false,true] {
+        let job=portgate_job(20815,exp)
+        for out in [false,true] {
+            let line=lines[if out {1u64} else {0}]
+            let start=job.landside+(if out {PORTDRAY_AFTER} else { -PORTDRAY_BEFORE})
+            let ms=start+(if out {5000i64} else {210000})
+            let a=portdray_pin(data,line,if out {0.0f64} else {line.length})
+            let v=LaView{east:a.x,north:a.y,zoom:6.7}
+            let l=la_camera_sun(ms,v)
+            let ink=portyard_ink(v,l,LaWetness{})
+            portgate_dispatch(mut saved,d,v,q,l,ink,job,ms,256)
+            let n=portdray_platoon(mut g,d,v,q,l,ink,data,line,start,ms,256)
+            assert n>=1
+            let painted=0i32
+            for y in 402u64..430 {
+                for x in 616u64..664 {
+                    let k=1280*y+x
+                    assert g[k]==saved[k]
+                    if g[k]!=0 {painted+=1}
+                }
+            }
+            assert painted>35
+            for k in 0u64..g.len() {
+                saved[k]=0
+                g[k]=0
+            }
+            // Just inside the terminal, no additional drayage pass
+            // may paint the same chassis on top of the booked trip.
+            let _=portdray_platoon(mut g,d,v,q,l,ink,data,line,start,ms+(if out { -1i64} else {1}),256)
+            for y in 402u64..430 {
+                for x in 616u64..664 {assert g[1280*y+x]==0}
+            }
+            for k in 0u64..g.len() {g[k]=0}
+        }
+    }
+}
+
+test "LA Harbor drayage preserves the grade, stationary lighting, protected depth and reverse seek" {
+    let frame=Vec.filled(1280*832,0u32)
+    let saved=Vec.filled(1280*832,0u32)
+    let depth=Vec.filled(1280*832,0u16)
+    let light=1798476797900i64
+    for v in [LaView{east: -530.0,north: -34550.0,zoom:6.7},
+            LaView{east: -1114.0,north: -33525.0,zoom:6.7}] {
+        for span in portdray_spans() {
+            let z=portdray_z(span.id,(span.start+span.end)*0.5)
+            for p in [MapPin{x:v.east,y:v.north},MapPin{x:v.east+32.0,y:v.north-18.0}] {
+                let a=la_xy(portdray_view(v,z),p.x,p.y,0.0)
+                let b=la_xy(v,p.x,p.y,z)
+                assert std.f64.abs(a.x-b.x)+std.f64.abs(a.y-b.y)<0.0001
+            }
+        }
+        for step in 0i32..7 {
+            let ms=if step==1 {light+9300} else if step==2 {1798514508000i64} else {light}
+            let camera=v
+            if step==3 {camera.zoom=0.055}
+            let sun=la_camera_sun(ms,camera)
+            for k in 0u64..depth.len() {
+                depth[k]=if step==4 {65535u16} else {0}
+                frame[k]=0x191b25
+            }
+            let wet=if step==5 {la_wetness(0.88,0.53)} else {LaWetness{}}
+            portdray_ground(mut frame,depth,camera,sun,wet)
+            let n=portdray_traffic(mut frame,depth,camera,sun,ms,wet)
+            if step==3 {assert n==0} else {assert n>0}
+            let diff=0i32
+            for k in 0u64..depth.len() {
+                assert frame[k]<0x1000000
+                if step==0 {saved[k]=frame[k]}
+                let comparison=if step==0 || step==3 || step==4 {0x191b25u32} else {saved[k]}
+                if comparison!=frame[k] {diff+=1}
+            }
+            if step==0 || step==2 || step==5 {assert diff>2000}
+            else if step==1 {assert diff>40} else {assert diff==0}
+        }
+    }
+    assert portdray_traffic(mut frame,depth,LaView{},BasinLight{},light,LaWetness{})==0
+}
+
+test "LA Harbor drayage annual simulated platoons conserve return tractors across shift and DST changes" {
+    // Independent Pacific calendar replay, 2026. These are scheduled
+    // departures over five selected paths, not observed junction counts.
+    let start=1767254400000i64
+    let end=1798790400000i64
+    let counts=[0i64;5]
+    let sunday=[0i64;5]
+    let instant=start
+    while instant<end {
+        let day=la_date(instant)
+        for line in 0u64..5 {
+            let n=portdray_headway(line.to_i32(),instant)
+            counts[line]+=n.to_i64()
+            if day.weekday==0 {sunday[line]+=n.to_i64()}
+            if line<2 && portdray_booking(line.to_i32(),instant).active {assert n>0}
+        }
+        instant+=PORTDRAY_PERIOD
+    }
+    assert counts[0]==899080 && counts[1]==counts[0]
+    assert counts[2]==750680 && counts[3]==864560 && counts[4]==counts[3]
+    assert sunday[0]==3220 && sunday[1]==3220 && sunday[2]==51360
+    assert sunday[3]==51700 && sunday[4]==51700
+}
+
+test "LA Harbor drayage distinguishes passive night pavement from signals and moving headlights" {
+    let v=LaView{east: -530.0,north: -34550.0,zoom:6.7}
+    let ms=1798514508000i64
+    let g=Vec.filled(1280*832,0u32)
+    let base=Vec.filled(1280*832,0u32)
+    let depth=Vec.filled(1280*832,0u16)
+    let night=la_camera_sun(ms,v)
+    let ink=portyard_ink(v,night,LaWetness{})
+    assert ink.day<5
+    portdray_ground(mut g,depth,v,night,LaWetness{})
+    for i in 0u64..g.len() {
+        // No fixed source belongs to the channel road surface.
+        let c=g[i]
+        assert (c>>16)<106 && ((c>>8)&255)<106 && (c&255)<106
+        base[i]=c
+    }
+    let data=portdray_roads()
+    for line in portdray_lines() {portdray_control(mut g,depth,v,data,line,ms,ink)}
+    for i in 0u64..g.len() {assert g[i]==base[i]}
+    let active=portdray_traffic(mut g,depth,v,night,ms,LaWetness{})
+    let lamps=0i32
+    for i in 0u64..g.len() {
+        if g[i]>>16>112 && (g[i]>>16)>(base[i]>>16)+35 {lamps+=1}
+    }
+    assert active>0 && lamps>0
+    let v2=LaView{east: -1114.0,north: -33525.0,zoom:6.7}
+    for i in 0u64..g.len() {g[i]=0}
+    for line in portdray_lines() {portdray_control(mut g,depth,v2,data,line,ms,ink)}
+    let hits=0i32
+    for c in g {if c!=0 {hits+=1}}
+    assert hits>2 && hits<80
+}

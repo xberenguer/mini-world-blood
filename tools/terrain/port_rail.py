@@ -105,7 +105,7 @@ def measured(path):
     return stations
 
 
-def roof_shapes(folder):
+def roof_shapes(folder, window=(-3200, 1150, -38000, -34500)):
     """County pack roof shapes in local Pier 400 coordinates."""
     roofs = []
     for name, edition in (("la-basin-buildings.bin", wire.CORE),
@@ -123,7 +123,7 @@ def roof_shapes(folder):
                 pos += 4
             x = edition.extent[0]+250*(tile % columns)-385288
             y = edition.extent[1]+250*(tile//columns)-3768814
-            if -3200 < x < 1150 and -38000 < y < -34500:
+            if window[0] < x < window[1] and window[2] < y < window[3]:
                 for roof, *_ in reader.records(raw, pos, x, y, False):
                     roofs.append(affine_transform(roof, [U/2, V/2, -V/2, U/2, *MATRIX[4:]]))
     return roofs

@@ -5,6 +5,9 @@
 [Follow the exit](https://xberenguer.github.io/mini-world-blood/la/#view=1798479532200,-1174400,-36872500,6700) ·
 [Reverse the cargo flow](https://xberenguer.github.io/mini-world-blood/la/#view=1798489200000,-639429,-36177531,6700)
 
+[On Navy Way](PORTDRAY.md), the same trucks join traffic before
+reaching the terminal and continue north after clearing the exit.
+
 One public simulation links the LA402 crane, a stack, a straddle lift and
 a road tractor. On December 28, 2026 the first truck arrives empty. At
 the marked bay, watch the spreader rise above the adjacent boxes, turn

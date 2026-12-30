@@ -1,0 +1,101 @@
+namespace projector
+
+// Modeled 90 s intersection cycle. All clocks are functions of absolute
+// time. There are no persisted truck records and no frame-to-frame state.
+const PORTDRAY_PERIOD:i64=90000
+const PORTDRAY_BEFORE:i64=1740000
+const PORTDRAY_AFTER:i64=1320000
+
+// An eight second ramp up to cruise speed, or the same ramp backwards
+// to stop. The integral is continuous in position and speed.
+@inline
+priv fn portdray_roll(t:f64)->f64 {
+    if t<=0.0 {0.0f64} else if t<8.0 {t*t/16.0} else {t-4.0}
+}
+
+@inline
+priv fn portdray_link(t:f64,span:f64)->f64 {
+    if t<=0.0 {0.0f64} else if t>=span {1.0}
+    else {(portdray_roll(t)-portdray_roll(t-span+8.0))/(span-8.0)}
+}
+
+// A loaded trailer needs more stopping room than a sedan. Each
+// position releases in turn, keeping at least one truck length clear.
+priv fn portdray_distance(line:PortDrayLine,t:f64,rank:i32,booked:bool)->f64 {
+    let r=rank.to_f64()
+    let lead=10.4+23.0*r
+    let first=line.stop-lead
+    let last=line.last-lead
+    let wait=t-2.2*r
+    if line.id==2 {return 11.2*(t-50.0-8.0*r)}
+    if line.id==1 {
+        if t<360.0 {
+            return first*portdray_link(t-5.0-7.0*r,320.0-2.0*r)
+        }
+        return first+10.5*portdray_roll(wait-360.0)
+    }
+    if t<0.0 {return first-10.5*portdray_roll( -t-27.0+4.0*r)}
+    if line.id==0 {
+        let length=line.length-line.stop+10.4
+        if booked {return first+length*portdray_link(wait,210.0)}
+        return first+length*portdray_roll(wait)/206.0
+    }
+    let green=if line.id==3 {180.0f64} else {225.0}
+    if t<green {return first+(last-first)*portdray_link(wait,green-20.0)}
+    last+10.5*portdray_roll(wait-green)
+}
+
+// A selected gate job replaces the first generic slot in a platoon.
+// Its first and last poses meet the existing booth drive exactly.
+priv fn portdray_booking(id:i32,start:i64)->PortJob {
+    if id!=0 && id!=1 {return PortJob{}}
+    let at=start+(if id==0 {PORTDRAY_BEFORE} else { -PORTDRAY_AFTER})
+    if at%1800000!=1200000 {return PortJob{}}
+    for exp in [false,true] {
+        let job=portgate_job((at/PORTGATE_DAY).to_i32(),exp)
+        if job.active && job.landside==at {return job}
+    }
+    PortJob{}
+}
+
+priv fn portdray_headway(id:i32,start:i64)->i32 {
+    // The public spur and Terminal Way still carry local vehicles
+    // between shifts. Freight pulses are tied to admission or exit.
+    let delay=if id==0 {540000i64} else if id==1 { -2520000} else {0}
+    let clock=portgate_clock(start+delay)
+    if id<2 {
+        if !clock.admit {return 0}
+        return if clock.shift==1 {5} else if clock.shift==2 {4} else {2}
+    }
+    if id==2 {return if clock.admit {3} else {1}}
+    if clock.shift==1 {4} else if clock.admit {3} else {1}
+}
+
+@inline
+priv fn portdray_class(id:i32,key:i32)->i32 {
+    let kind=key%100
+    if id==2 {return if kind<62 {0i32} else if kind<89 {1} else {2}}
+    if id>=3 && kind<53 {return if kind<29 {0i32} else if kind<42 {1} else {2}}
+    let u=(key/100)%100
+    // Bobtail, bare chassis and container movements are illustrative.
+    if u<16 {3} else if u<39 {4} else {5}
+}
+
+@inline
+priv fn portdray_gain(line:PortDrayLine,s:f64,booked:bool)->f64 {
+    let a=if booked && line.id==1 {1.0f64} else {portyard_motion(s,1.0,44.0)}
+    let b=if booked && line.id==0 {1.0f64} else if line.id==0 {
+        // Generic traffic leaves the modeled queue upstream of the
+        // dedicated gate link. Do not chase it through a staging stop.
+        portyard_motion(line.length-s,53.0,55.0)
+    } else {portyard_motion(line.length-s,1.0,44.0)}
+    a*b
+}
+
+// Ferry Street through traffic and both Navy directions have the
+// first green. Terminal Way's turn into Navy Way has a protected phase.
+priv fn portdray_signal(id:i32,last:bool,ms:i64)->i32 {
+    let offset=if id==4 && last {45000i64} else {0}
+    let t=(ms-offset)%PORTDRAY_PERIOD
+    if t<34000 {2} else if t<38000 {1} else {0}
+}

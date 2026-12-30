@@ -21,11 +21,17 @@ priv fn portgate_chassis(mut g:[u32],d:[u16],v:LaView,p:PortAxis,l:BasinLight,in
 
 priv fn portgate_vehicle(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,ink:PortInk,
         rig:PortGateRig,id:i32,loaded:bool,power:i32) {
+    portgate_tractor(mut g,d,v,q,l,ink,rig,id,true,loaded,power)
+}
+
+priv fn portgate_tractor(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,ink:PortInk,
+        rig:PortGateRig,id:i32,towing:bool,loaded:bool,power:i32) {
     if power<=0 {return}
     let p=rig.body
     let frame=portrail_vehicle(q,p)
     if !grand_in(la_xy(v,frame.e,frame.n,0.0),v.zoom*5.4+2.0) {return}
-    let cab=portrail_frame(q,p.x+5.2*p.u,p.y+5.2*p.w,rig.cu,rig.cw)
+    let cab=if towing {portrail_frame(q,p.x+5.2*p.u,p.y+5.2*p.w,rig.cu,rig.cw)}
+        else {portrail_frame(q,p.x-1.7*p.u,p.y-1.7*p.w,p.u,p.w)}
     let detail=power*ink.fine/256
     let tire=twilight(0x35363c,0x10131c,ink.day)
     let body=[0xd4d5cdu32,0xb8b2ab,0xdaceb0,0x53657e,0xa2483d,0x617f7a,0xbcbebe,0x444b54]
@@ -35,7 +41,11 @@ priv fn portgate_vehicle(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,in
     let paint=twilight(hue,twilight(hue,0x191f2c,49),ink.day)
     let glass=twilight(0x3a505d,0x152534,ink.day)
     let nose=if short {3.35f64} else {4.53}
-    portgate_chassis(mut g,d,v,frame,l,ink,power)
+    if towing {portgate_chassis(mut g,d,v,frame,l,ink,power)}
+    else {
+        portyard_box(mut g,d,v,cab,l,0.57,0.0,0.71,3.28,1.21,0.38,ink.steel,power)
+        portyard_box(mut g,d,v,cab,l,0.0,0.0,1.09,0.93,0.96,0.27,tire,detail)
+    }
     for x in [ -0.56f64,0.73,nose-0.50] {
         portyard_box(mut g,d,v,cab,l,x,0.0,0.0,1.08,2.4,1.09,tire,power)
     }
@@ -46,24 +56,29 @@ priv fn portgate_vehicle(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,in
         portyard_box(mut g,d,v,cab,l,3.90,0.0,0.91,1.26,1.97,0.88,paint,power)
     }
     portyard_box(mut g,d,v,cab,l,nose,0.0,0.61,0.17,2.03,0.35,ink.steel,detail)
-    if loaded {
+    if towing && loaded {
         let field=portrail_reflected(ink,p.x,p.y)
         portyard_box(mut g,d,v,frame,l,0.0,0.0,p.z,12.19,2.44,2.59,field.tints[port_cargo(id)],power)
     }
     let night=256-ink.day.to_i32()
     if night>0 || rig.reverse || rig.brake {
         let tail=if rig.brake {79+night/2} else {night/4}
+        // The two lamps merge sooner than the vehicle disappears.
+        // Retain a fraction of their light between those two scales.
+        let bulbs=power*(64+ink.fine*3/4)/256
         for y in [ -0.93f64,0.93] {
-            portyard_lamp(mut g,d,portyard_xy(v,frame, -6.22,y,1.12),
-                0.83+v.zoom*0.119,0xff3927,detail*tail/256)
+            let lamp=if towing {portyard_xy(v,frame, -6.22,y,1.12)}
+                else {portyard_xy(v,cab, -1.13,y,0.86)}
+            portyard_lamp(mut g,d,lamp,
+                0.83+v.zoom*0.119,0xff3927,bulbs*tail/256)
             if night>0 {
                 portyard_lamp(mut g,d,portyard_xy(v,cab,nose,y,1.09),
-                    0.81+v.zoom*0.15,0xfff3cf,detail*night/309)
+                    0.81+v.zoom*0.15,0xfff3cf,bulbs*night/309)
             }
         }
         if rig.reverse {
             portyard_lamp(mut g,d,portyard_xy(v,frame, -6.24,0.0,0.84),
-                0.89+v.zoom*0.161,0xfff3df,detail*(79+night/3)/256)
+                0.89+v.zoom*0.161,0xfff3df,bulbs*(79+night/3)/256)
         }
     }
 }
@@ -74,10 +89,12 @@ priv fn portgate_dispatch(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,i
         job:PortJob,ms:i64,gain:i32) {
     let age=ms-job.landside
     let elapsed=age.to_f64()*0.001
-    let k=portyard_motion(elapsed, -1530.0,14.0)-portyard_motion(elapsed,1311.0,14.0)
-    let power=(k*gain.to_f64()).to_i32()
+    // The booked vehicle is already visible on Navy Way at each
+    // limit. Exactly one of the two passes owns it at the join.
+    let power=gain
     if power<=0 {return}
     let truck=portgate_trip(portgate_route(),elapsed)
+    if elapsed<= -1529.75 || elapsed>=1324.75 {truck.brake=true}
     let owns=(age>=0)!=job.exporting
     let t=portrail_time(age,job.exporting)
     // Leave the cargo on the chassis throughout the seven-second
