@@ -1,0 +1,118 @@
+namespace projector
+
+// The truck, its trailer and the straddle share a bottom-centre box
+// pose in quay-local metres. The steering axle can turn independently.
+@derive(Copy)
+struct PortGateRig {
+    body:PortRailLoad,cu:f64,cw:f64,brake:bool,reverse:bool
+}
+
+priv fn portgate_at(data:[u32],meters:f64)->MapPin {
+    let mm=std.f64.clamp(meters,0.0,PORTGATE_END)*1000.0
+    let a=0u64
+    let b=data.len()/2-1
+    while b-a>1 {
+        let j=(a+b)/2
+        if data[2*j].to_f64()<=mm {a=j} else {b=j}
+    }
+    let u=(mm-data[2*a].to_f64())/(data[2*b]-data[2*a]).to_f64()
+    let p=portrail_point(data[2*a+1])
+    let q=portrail_point(data[2*b+1])
+    MapPin{x:p.x+u*(q.x-p.x),y:p.y+u*(q.y-p.y)}
+}
+
+@inline
+priv fn portgate_unit(a:MapPin,b:MapPin)->MapPin {
+    let x=b.x-a.x
+    let y=b.y-a.y
+    let n=std.f64.sqrt(x*x+y*y)
+    if n<0.00001 {MapPin{x:1.0,y:0.0}} else {MapPin{x:x/n,y:y/n}}
+}
+
+priv fn portgate_road(data:[u32],distance:f64,brake:bool)->PortGateRig {
+    let p=portgate_at(data,distance)
+    let king=portgate_at(data,distance+5.2)
+    let u=portgate_unit(portgate_at(data,distance-5.2),king)
+    let h=portgate_unit(king,portgate_at(data,distance+10.4))
+    if distance>PORTGATE_END-6.0 {h=u}
+    PortGateRig{body:PortRailLoad{x:p.x,y:p.y,z:1.4,u:u.x,w:u.y},cu:h.x,cw:h.y,
+        brake:brake,reverse:false}
+}
+
+// Ease into a diagonal exchange position from the spine road, then
+// return along the same arc. The tractor faces the road at both ends.
+priv fn portgate_reverse(data:[u32],u:f64,back:bool)->PortGateRig {
+    let end=portgate_road(data,PORTGATE_TURN,true)
+    let v=1.0-u
+    let ax=522.0f64
+    let ay=551.0f64
+    let bx=ax+11.0
+    let by=ay+11.0
+    let dx=end.body.x
+    let dy=end.body.y
+    let cx=dx-12.0*end.body.u
+    let cy=dy-12.0*end.body.w
+    let x=v*v*v*ax+3.0*v*v*u*bx+3.0*v*u*u*cx+u*u*u*dx
+    let y=v*v*v*ay+3.0*v*v*u*by+3.0*v*u*u*cy+u*u*u*dy
+    let a=MapPin{x:v*v*ax+2.0*v*u*bx+u*u*cx,y:v*v*ay+2.0*v*u*by+u*u*cy}
+    let b=MapPin{x:v*v*bx+2.0*v*u*cx+u*u*dx,y:v*v*by+2.0*v*u*cy+u*u*dy}
+    let heading=portgate_unit(a,b)
+    let steer=portgate_unit(MapPin{x:0.0,y:0.0},
+        MapPin{x:heading.x+0.61*u*v,y:heading.y-0.61*u*v})
+    PortGateRig{body:PortRailLoad{x:x,y:y,z:1.4,u:heading.x,w:heading.y},
+        cu:steer.x,cw:steer.y,brake:u<0.01 || u>0.99,reverse:back && u>0.0 && u<1.0}
+}
+
+@inline
+priv fn portgate_roll(t:f64,start:f64,span:f64)->f64 {
+    let u=std.f64.clamp((t-start)/span,0.0,1.0)
+    if u<0.12 {u*u/0.2112}
+    else if u>0.88 {1.0-(1.0-u)*(1.0-u)/0.2112}
+    else {(u-0.06)/0.88}
+}
+
+// Relative seconds from the customer's box handoff. Queue creep and
+// delays are illustrative. Exactly 39 minutes from entry to exit.
+priv fn portgate_trip(data:[u32],t:f64)->PortGateRig {
+    if t>= -1030.0 && t<=200.0 {
+        let u=1.0-portyard_motion(t, -1010.0,40.0)+portyard_motion(t,160.0,40.0)
+        return portgate_reverse(data,u,t<0.0)
+    }
+    let inbound=PORTGATE_INBOUND-7.0
+    let outbound=PORTGATE_OUTBOUND-7.0
+    if t< -1030.0 {
+        let m=(inbound-66.0)*portgate_roll(t, -1530.0,152.0)
+            +22.0*portyard_motion(t, -1350.0,14.0)
+            +22.0*portyard_motion(t, -1300.0,14.0)
+            +22.0*portyard_motion(t, -1250.0,14.0)
+            +(PORTGATE_TURN-inbound)*portgate_roll(t, -1200.0,170.0)
+        let brake=(t>= -1378.0 && t< -1350.0) || (t>= -1336.0 && t< -1300.0) ||
+            (t>= -1286.0 && t< -1250.0) || (t>= -1236.0 && t< -1200.0)
+        return portgate_road(data,m,brake)
+    }
+    let m=PORTGATE_TURN+(outbound-PORTGATE_TURN-44.0)*portgate_roll(t,200.0,748.0)
+        +22.0*portyard_motion(t,997.0,14.0)
+        +22.0*portyard_motion(t,1069.0,14.0)
+        +(PORTGATE_END-outbound)*portgate_roll(t,1140.0,185.0)
+    let brake=(t>=948.0 && t<997.0) || (t>=1011.0 && t<1069.0) || (t>=1083.0 && t<1140.0)
+    portgate_road(data,m,brake)
+}
+
+// Raise over the three-high bank, center the trolley, round the open
+// corner, then approach the chassis along the marked stall direction.
+priv fn portgate_lift(bank:(f64,f64,f64),t:f64)->PortRailLoad {
+    let x=portrail_origin(PORTGATE_KEY)
+    let k=std.f64.sqrt(0.5)
+    let r=16.0f64
+    let arc=r*std.f64.TAU/8.0
+    let last=(522.0-x-r*(1.0-k))/k
+    let first=551.0-r*k-last*k-bank.1
+    let meters=(first+arc+last)*portyard_motion(t,10.0,84.0)
+    let angle=std.f64.clamp(meters-first,0.0,arc)/r
+    let dx=std.f64.sin(angle)
+    let dy=std.f64.cos(angle)
+    let straight=std.f64.max(0.0,meters-first-arc)
+    let z=bank.2+(8.46-bank.2)*portyard_motion(t,0.0,10.0)-7.06*portyard_motion(t,94.0,19.0)
+    PortRailLoad{x:x+portrail_shift(bank,PORTGATE_KEY,t*0.5)+r*(1.0-dy)+straight*k,
+        y:bank.1+std.f64.min(meters,first)+r*dx+straight*k,z:z,u:dx,w:dy}
+}

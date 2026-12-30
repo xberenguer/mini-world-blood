@@ -1,0 +1,124 @@
+namespace projector
+
+// Pier 400 uses the surveyed quay at index 10 as a local metre frame.
+// The loading tracks are ordered from the stack side toward the water.
+@inline
+priv fn portrail_point(word:u32)->MapPin {
+    MapPin{x:(word>>16).to_f64()*0.05-200.0,y:(word&65535).to_f64()*0.05}
+}
+
+@inline
+priv fn portrail_frame(q:PortAxis,x:f64,y:f64,u:f64,w:f64)->PortAxis {
+    let p=q
+    p.e=q.e+x*q.de-y*q.dn
+    p.n=q.n+x*q.dn+y*q.de
+    p.de=q.de*u-q.dn*w
+    p.dn=q.dn*u+q.de*w
+    p
+}
+
+// Resolve a rail center and tangent against the polyline rather than
+// spreading the twelve tracks on one artificial grid. Placement is
+// restricted to the increasing-x portion of each working track.
+priv fn portrail_at(q:PortAxis,data:[u32],track:u64,x:f64)->PortAxis {
+    let first=data[track].to_u64()
+    let j=data[track+1].to_u64()-1
+    while j>first+1 && portrail_point(data[j-1]).x>x {j-=1}
+    let a=portrail_point(data[j-1])
+    let b=portrail_point(data[j])
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    let length=std.f64.sqrt(dx*dx+dy*dy)
+    let f=std.f64.clamp((x-a.x)/dx,0.0,1.0)
+    portrail_frame(q,a.x+f*dx,a.y+f*dy,dx/length,dy/length)
+}
+
+@inline
+priv fn portrail_in(v:LaView,q:PortAxis)->bool {
+    portyard_visible(v) && v.zoom>0.055 && grand_in(portyard_xy(v,q,517.0,436.0,0.0),315.0*v.zoom+2.0)
+}
+
+priv fn portrail_segment(mut g:[u32],d:[u16],v:LaView,q:PortAxis,ink:PortInk,
+        a:MapPin,b:MapPin,road:bool) {
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    let length=std.f64.sqrt(dx*dx+dy*dy)
+    if length<0.05 {return}
+    let p=portrail_frame(q,a.x,a.y,dx/length,dy/length)
+    let z=v.zoom
+    if !grand_in(portyard_xy(v,p,length*0.5,0.0,0.0),z*(0.2*length+3.2)+2.0) {return}
+    let power=portyard_power(z,0.055,0.43)
+    let start=portyard_xy(v,p,0.0,0.0,0.0)
+    let end=portyard_xy(v,p,length,0.0,0.0)
+    if road {
+        la_brush(mut g,d,v,start,end,z*2.2,ink.asphalt,power*3/5,false)
+        if ink.fine>0 {
+            for side in [ -3.50f64,3.50] {
+                la_brush(mut g,d,v,portyard_xy(v,p,0.0,side,0.0),portyard_xy(v,p,length,side,0.0),
+                    z*0.038,ink.stripe,ink.fine/2,false)
+            }
+        }
+        return
+    }
+    let stone=twilight(ink.steel,ink.concrete,106)
+    let steel=twilight(0xbebbb5,0x363849,ink.day)
+    let ties=portyard_power(z,3.0,3.2)
+    la_brush(mut g,d,v,start,end,z*1.12,stone,power*7/8,false)
+    if ties>0 {
+        let step=0.35f64
+        while step<length {
+            let u=portyard_xy(v,p,step, -1.26,0.0)
+            if grand_in(u,1.0+z) {
+                la_brush(mut g,d,v,u,portyard_xy(v,p,step,1.26,0.0),z*0.085,
+                    twilight(0x5b5045,0x171725,ink.day),ties/2,false)
+            }
+            step+=0.71
+        }
+    }
+    if ink.fine>0 {
+        for side in [ -0.7175f64,0.7175] {
+            la_brush(mut g,d,v,portyard_xy(v,p,0.0,side,0.0),portyard_xy(v,p,length,side,0.0),
+                z*0.058,steel,ink.fine*3/4,false)
+        }
+    }
+}
+
+// Static geometry belongs with the existing cached apron pass.
+// The first track is kept clear for the shared clock's transfer job.
+fn portrail_ground(mut g:[u32],d:[u16],v:LaView,l:BasinLight,wet:LaWetness) {
+    if g.len()!=1280*832 || d.len()!=g.len() {return}
+    let q=portyard_axis(portyard_quays(),30)
+    if !portrail_in(v,q) {return}
+    let ink=portyard_ink(v,l,wet)
+    let data=portrail_paths()
+    for line in 0u64..19 {
+        let first=data[line].to_u64()
+        let end=data[line+1].to_u64()
+        for j in first+1..end {
+            portrail_segment(mut g,d,v,q,ink,portrail_point(data[j-1]),portrail_point(data[j]),line>=14)
+        }
+    }
+    let power=portyard_power(v.zoom,0.13,0.83)
+    if power==0 {
+        portrail_lights(mut g,d,v,q,l,ink)
+        return
+    }
+    // Representative cuts, not a live occupancy survey. Keep groups
+    // coupled in five platforms with room at the throat and stub end.
+    for line in 1u64..12 {
+        for group in 0i32..8 {
+            let code=auto_seed(line.to_i64()+34002,group)
+            if code%11>=4 {continue}
+            let x=449.0+group.to_f64()*93.0
+            if !grand_in(portyard_xy(v,q,x,666.0,0.0),v.zoom*42.0+3.0) {continue}
+            for k in 0i32..5 {
+                let at=x+18.6*(k-2).to_f64()
+                let car=portrail_at(q,data,line,at)
+                let id=auto_seed(code.to_i64(),k)
+                let tiers=if id%7<2 {0i32} else if id%7<4 {1} else {2}
+                portrail_well(mut g,d,v,car,l,ink,id,tiers,power)
+            }
+        }
+    }
+    portrail_lights(mut g,d,v,q,l,ink)
+}

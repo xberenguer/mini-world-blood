@@ -1,0 +1,157 @@
+namespace projector
+
+// Belmont Veterans Memorial Pier, Long Beach. See docs/la/BELMONT.md.
+// LAH1 ring byte offsets identify just the two generic boxes replaced by
+// measured roofs. Shadow and building passes must agree on this decision.
+@inline
+fn la_belmont_roof(size:u64,at:u64,e:f64,n:f64)->bool {
+    size==LA_BASIN_RING_BYTES &&
+        ((at==4118050 && e==8294.5 && n== -33195.5) ||
+         (at==4197870 && e==8335.5 && n== -33058.0))
+}
+
+// East, south at mean high water, south at the landward limit, inverse
+// beach slope. Within the B23 sample, fit the MHW line and slope to
+// class 2 returns. Outside, follow the surveyed beach with a local mean.
+const BELMONT_SHORE:[(i32,i32,i32,i32);37]=[
+    (7100,32505,32400,12),(7210,32523,32407,12),(7300,32544,32431,12),
+    (7400,32570,32457,12),(7500,32599,32483,12),(7600,32631,32509,12),
+    (7700,32669,32538,12),(7800,32711,32568,12),(7900,32744,32597,12),
+    (8000,32779,32627,12),(8080,32811,32656,12),(8150,32836,32682,12),
+    (8210,32864,32704,13),(8250,32876,32718,13),(8290,32887,32733,13),
+    (8330,32900,32747,12),(8360,32910,32758,11),(8370,32914,32799,11),
+    (8380,32917,32802,11),(8400,32925,32807,12),(8410,32928,32849,12),
+    (8420,32931,32836,12),(8450,32943,32843,13),(8490,32963,32854,12),
+    (8510,32972,32859,13),(8600,33000,32934,12),(8700,33053,32933,12),
+    (8800,33110,32997,12),(8900,33165,33013,12),(8980,33208,33052,12),
+    (9060,33258,33091,12),(9140,33310,33131,12),(9200,33349,33160,12),
+    (9300,33406,33136,12),(9400,33456,33186,12),(9500,33502,33281,12),
+    (9600,33550,33285,12)
+]
+
+@inline
+priv fn belmont_margin(i:u64,e:f64,sea:f64)->(f64,f64) {
+    let (x,f,b,s)=BELMONT_SHORE[i]
+    let (y,g,c,t)=BELMONT_SHORE[i+1]
+    let u=(e-x.to_f64())/(y-x).to_f64()
+    let front=f.to_f64()+u*(g-f).to_f64()
+    let slope=s.to_f64()+u*(t-s).to_f64()
+    ( -front+(sea-0.588)*slope, -b.to_f64()-u*(c-b).to_f64())
+}
+
+// The chart subtracts the OSM pier footprint for navigation. Fill its
+// old water-level silhouette with matching local water before projecting
+// the raised deck. Keep the navigable polygon itself unchanged.
+@inline
+priv fn belmont_hole(e:f64,n:f64)->bool {
+    if e<8251.0 || e>8400.0 || n< -33217.0 {return false}
+    let x=e-8390.11
+    let y=n+32881.52
+    let s= -0.2514*x-0.967883278*y
+    let q=std.f64.abs(0.967883278*x-0.2514*y)
+    (s<330.0 && s>293.0 && q<56.0) || q<6.0 || (s>159.0 && s<196.0 && q<14.0)
+}
+
+priv fn belmont_beach(mut g:[u32],v:LaView,l:BasinLight,damp:f64,tide:f64) {
+    if !lah_visible(v,7100.0, -33618.0,9600.0, -32399.0,MapPin{},1.0) {return}
+    let alpha=la_101_taper((v.zoom-0.019)/0.13)
+    let day=std.f64.clamp(l.level.to_f64()/65536.0,0.0,1.0)
+    let detail=(la_101_taper((v.zoom-0.17)/1.3)*(42.0+214.0*day)).to_i32()
+    let dry=la_101_ink(sun_pixel(0xd2c5ab,0x11131b,l.sky),
+        sun_pixel(0xa3967f,0x0d1016,l.sky),damp)
+    let wet=sun_pixel(0x938a7b,0x0b0d14,l.sky)
+    let wash=sun_pixel(0xb8b4a6,0x171e25,l.sky)
+    let sea=port_sea(l)
+    let shallow=sun_pixel(0x667f76,0x0a1219,l.sky)
+    let step=la_ground_axes(LaView{},1.0/v.zoom,0.0)
+    // Sample a continuous shade field and interpolate in short strips,
+    // using one shared row at each boundary. At 32x, ten working pixels
+    // span less than one metre on the ground. Each row is stack-bounded.
+    let span=3+std.num.clamp((v.zoom*0.4).to_i32(),0,7)
+    let high=2+std.num.clamp((v.zoom*0.21).to_i32(),0,4)
+    let cols=(1280+span-1)/span
+    let above=[(0u32,0u32);428]
+    let below=[(0u32,0u32);428]
+    let y=0i32
+    while y<832+high {
+        let a=la_ground(v,0.0,y.to_f64())
+        let i=0u64
+        for j in 0i32..=cols {
+            let p=j.to_u64()
+            let x=(j*span).to_f64()
+            let e=a.x+step.x*x
+            let n=a.y+step.y*x
+            below[p]=(0,0)
+            if e<7100.0 || e>=9600.0 || n< -33618.0 || n> -32399.0 {continue}
+            while i+2<BELMONT_SHORE.len() && e>=BELMONT_SHORE[i+1].0.to_f64() {i+=1}
+            let (charted,back)=belmont_margin(i,e,tide)
+            let front=tidal_rosie(e,tide,charted)
+            let d=n-front
+            if n>=back {continue}
+            if d< -54.0 {
+                if belmont_hole(e,n) {below[p]=(port_sea_sample(sea,e,n),(alpha*256.0+0.5).to_u32())}
+                continue
+            }
+            let weight=alpha*la_101_taper(std.f64.min(e-7100.0,9600.0-e)/180.0)*
+                la_101_taper((back-n)/12.0)*la_101_taper((d+54.0)/24.0)
+            let fine=coast_grain(std.f64.floor(e*1.8).to_i32(),std.f64.floor(n*1.8).to_i32())
+            let grain=if d<23.0 {strand_noise(0.093*e-0.03*n,0.037*n+0.04*e)} else {0.0}
+            let line=d+grain*0.14
+            let color=if line> -1.6 {
+                let sand=la_101_ink(wet,dry,la_101_taper((line-1.8)/19.0))
+                strand_sand(sand,e,n,line,fine,detail)
+            } else {wet}
+            if line<1.8 {
+                let water=la_101_ink(port_sea_sample(sea,e,n),shallow,la_101_taper((line+42.0)/42.0))
+                let foam=std.f64.max(0.0,1.0-std.f64.abs(line+1.0)*0.85)
+                let rim=la_101_ink(water,wash,foam*std.f64.clamp(0.34+0.065*grain,0.0,0.65))
+                color=la_101_ink(rim,color,la_101_taper((line+1.6)/3.4))
+            }
+            below[p]=(color,(weight*256.0+0.5).to_u32())
+        }
+        if y>0 {
+            for j in 0i32..cols {
+                let p=j.to_u64()
+                if (above[p].1|above[p+1].1|below[p].1|below[p+1].1)==0 {continue}
+                let start=j*span
+                let end=std.num.min(1280,start+span)
+                for row in y-high..std.num.min(832,y) {
+                    let weight=(((row-y+high)*256)/high).to_u32()
+                    let (a0,f0)=belmont_blend(above[p],below[p],weight)
+                    let (a1,f1)=belmont_blend(above[p+1],below[p+1],weight)
+                    if f0+f1==0 {continue}
+                    let left=if f0>0 {a0} else {a1}
+                    let right=if f1>0 {a1} else {a0}
+                    for x in start..end {
+                        let t=((x-start)*256/span).to_u32()
+                        let k=(1280*row+x).to_u64()
+                        let power=(f0*(256-t)+f1*t+128)>>8
+                        let color=twilight(right,left,t)
+                        g[k]=if power==256 {color} else {twilight(color,g[k],power)}
+                    }
+                }
+            }
+        }
+        for j in 0u64..=cols.to_u64() {above[j]=below[j]}
+        y+=high
+    }
+}
+
+@inline
+priv fn belmont_blend(a:(u32,u32),b:(u32,u32),t:u32)->(u32,u32) {
+    let color=if a.1==0 {b.0} else if b.1==0 {a.0} else {twilight(b.0,a.0,t)}
+    (color,(a.1*(256-t)+b.1*t+128)>>8)
+}
+
+fn la_belmont_ground(mut g:[u32],v:LaView,l:BasinLight,wet:LaWetness,tide:f64) {
+    if g.len()!=1280*832 || !port_visible(v) ||
+            !lah_visible(v,7100.0, -33620.0,9600.0, -32395.0,MapPin{},2.0) {return}
+    let damp=la_wetness(wet.surface,wet.falling).surface
+    belmont_beach(mut g,v,l,damp,std.f64.clamp(tide, -1.8,1.8))
+}
+
+fn la_belmont_deck(mut g:[u32],v:LaView,l:BasinLight,wet:LaWetness) {
+    if g.len()!=1280*832 || !port_visible(v) || !lah_visible(v,8180.0, -33260.0,8540.0, -32700.0,MapPin{},2.0+40.0*v.zoom) {return}
+    let ink=belmont_paint(v,l,la_wetness(wet.surface,wet.falling).surface)
+    if ink.deck>0 {belmont_pier(mut g,v,l,ink)}
+}

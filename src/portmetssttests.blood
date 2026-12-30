@@ -1,0 +1,82 @@
+namespace projector
+
+test "Port met reads distinct WTMP positions in station files and latest reports" {
+    let t=region_stamp("2024-08-03 20:30")
+    let now=PortMet{selected:t,live:true}
+    let latest=b"#STN LAT LON YYYY MM DD hh mm WDIR WSPD GST WVHT DPD APD MWD PRES PTDY ATMP WTMP DEWP VIS TIDE\n#text deg deg yr mo day hr mn degT m/s m/s m sec sec degT hPa hPa degC degC degC nmi ft\n46221 33.860 -118.641 2024 08 03 20 26 MM MM MM 0.7 17 5.2 207 MM MM 25.0 17.9 12.0 MM MM\n46222 33.618 -118.317 2024 08 03 20 28 MM MM MM 2.3 16 8.3 260 MM MM 26.1 20.1 13.4 MM MM\n"
+    assert portmet_ndbc(latest,4,mut now)
+    assert now.sst.station==46221 && now.sst.at==t-240000 && now.sst.celsius==17.9
+    assert now.waves[0].at==now.sst.at && now.waves[1].height==2.3
+    let archive=b"#YY MM DD hh mm WDIR WSPD GST WVHT DPD APD MWD PRES ATMP WTMP DEWP VIS TIDE\n#yr mo dy hr mn degT m/s m/s m sec sec deg hPa degC degC degC mi ft\n2024 08 03 19 56 MM MM MM 0.71 11.76 5.56 191 MM 23.6 18.0 14.3 MM MM\n2024 08 03 20 26 MM MM MM 0.71 16.67 5.16 207 MM 24.0 17.9 15.1 MM MM\n2024 08 03 20 56 MM MM MM 0.71 16.67 5.03 199 MM 24.1 21.7 15.1 MM MM\n"
+    let prior=PortMet{selected:t}
+    assert portmet_ndbc(archive,0,mut prior)
+    assert prior.sst.at==t-240000 && prior.sst.celsius==17.9
+    let other=PortMet{selected:t}
+    assert portmet_ndbc(archive,1,mut other) && other.waves[1].at>0 && other.sst.at==0
+    // Today's single-station layout has one extra column at the end.
+    let current=b"#YY MM DD hh mm WDIR WSPD GST WVHT DPD APD MWD PRES ATMP WTMP DEWP VIS PTDY TIDE\n#yr mo dy hr mn degT m/s m/s m sec sec degT hPa degC degC degC nmi hPa ft\n2024 08 03 20 26 MM MM MM 0.7 17 5.2 207 MM MM 17.9 MM MM MM MM\n"
+    let rolling=PortMet{selected:t,live:true}
+    assert portmet_ndbc(current,0,mut rolling)
+    assert rolling.sst.at==now.sst.at && rolling.sst.celsius==now.sst.celsius
+}
+
+test "Port met rejects missing, ambiguous and mislabelled thermometers independently of waves" {
+    let t=region_stamp("2024-08-03 20:30")
+    let header="#YY MM DD hh mm WDIR WSPD GST WVHT DPD APD MWD PRES ATMP WTMP DEWP VIS TIDE\n"
+    let units="#yr mo dy hr mn degT m/s m/s m sec sec deg hPa degC degC degC mi ft\n"
+    let wave="2024 08 03 20 26 MM MM MM 0.71 11.00 5.56 191 MM 20.0"
+    for s in ["MM","999.0","nan","-1.0","35.1","0x10","1e1","20.0000"] {
+        let p=PortMet{selected:t}
+        let text="${header}${units}${wave} ${s} 18.1 MM MM\n"
+        assert portmet_ndbc(std.bytes.of_str(text),0,mut p)
+        assert p.sst.at==0 && p.waves[0].at==t-240000
+    }
+    let warm="${wave} 21.6 17.4 MM MM\n"
+    let swapped="#YY MM DD hh mm WDIR WSPD GST WVHT DPD APD MWD PRES WTMP ATMP DEWP VIS TIDE\n"
+    let fahrenheit="#yr mo dy hr mn degT m/s m/s m sec sec deg hPa degC degF degC mi ft\n"
+    for text in ["${swapped}${units}${warm}","${header}${fahrenheit}${warm}"] {
+        let p=PortMet{selected:t}
+        assert portmet_ndbc(std.bytes.of_str(text),0,mut p)
+        assert p.waves[0].height==0.71 && p.sst.at==0
+    }
+    let no_wave="2024 08 03 20 26 MM MM MM 0.7 17 5.2 MM MM MM"
+    let valid="${header}${units}${no_wave} 19.2 MM MM MM\n"
+    let p=PortMet{selected:t}
+    assert !portmet_ndbc(std.bytes.of_str(valid),0,mut p)
+    assert p.sst.at==t-240000 && p.sst.celsius==19.2 && p.waves[0].at==0
+    let bad="${valid}${no_wave} 14.4 MM MM MM\n"
+    let collision=PortMet{selected:t}
+    assert !portmet_ndbc(std.bytes.of_str(bad),0,mut collision) && collision.sst.at==0
+}
+
+test "Port met temperatures expire, rewind and merge without refreshing the water backdrop" {
+    let t=1722716760000i64
+    let old=portmet_test_data(t,false)
+    let m=old
+    m.sst=PortMetSst{at:t,station:46221,celsius:17.9}
+    let here=portmet_sample(m,t, -19620.0, -10163.0)
+    assert here.sst.at==t && here.wave.station==46221 && here.water.station==9410840
+    assert portmet_sample(m,t, -3142.2, -36976.9).sst.at==0
+    assert portmet_sample(m,t,4100.0, -34800.0).sst.at==0
+    assert portmet_sample(m,t, -10300.0,3799.0).sst.at==0
+    assert portmet_key(m,t)==portmet_key(old,t)
+    let one=PortMet{selected:t,sst:m.sst}
+    assert portmet_key(one,t)==0 && portmet_fresh(one,t).selected==t
+    assert portmet_fresh(m,t-1).sst.at==0 && portmet_fresh(m,t+2699999).sst.at==t
+    assert portmet_fresh(m,t+2700000).sst.at==0
+    one.live=true
+    assert portmet_fresh(one,t+4499999).sst.at==t && portmet_fresh(one,t+4500000).sst.at==0
+    one.sst.at=t+1
+    assert portmet_fresh(one,t+1).sst.at==0
+    one.sst.at=t
+    one.sst.station=46222
+    assert portmet_fresh(one,t).sst.at==0
+    let r=PortMetRequest{serial:1,ms:t,real:t+300000,live:false}
+    let corrected=m
+    corrected.sst.celsius=17.8
+    assert portmet_merge(m,r,corrected,t).sst.celsius==17.8
+    corrected.sst.at=t-300000
+    assert portmet_merge(m,r,corrected,t).sst.celsius==17.9
+    r.waves=false
+    assert portmet_merge(m,r,old,t).sst.at==t && portmet_merge(old,r,m,t).sst.at==0
+}

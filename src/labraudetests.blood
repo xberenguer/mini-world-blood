@@ -1,0 +1,163 @@
+namespace projector
+
+test "LA Beach path keeps the two surveyed crossings on their concrete approaches" {
+    for (s,x,y,ax,ay) in BRAUDE_KNOTS {
+        let q=braude_axis(s.to_f64()*0.01)
+        assert std.f64.abs(q.e+23250.0-x.to_f64()*0.01)<0.001
+        assert std.f64.abs(q.n+4800.0-y.to_f64()*0.01)<0.001
+        assert std.f64.abs(q.de-ax.to_f64()*0.0001)<0.0001
+        assert std.f64.abs(q.dn-ay.to_f64()*0.0001)<0.0001
+    }
+    for k in 0i32..2 {
+        let x=braude_cross_axis(k,if k==0 {5.08f64} else {3.695},1.0)
+        assert std.f64.abs(x.e+(if k==0 {23364.0f64} else {23158.3}))<0.04
+        assert std.f64.abs(x.n+(if k==0 {4710.77f64} else {4853.65}))<0.04
+    }
+    // Check actual travel distance and alignment through both the
+    // inside and outside of the bends, including both sides of a pair.
+    for i in 0i32..4 {
+        let f=braude_flow(20260718,i)
+        let side=if f.bike {0.73f64} else {0.463}
+        for y in [f.lane-side,f.lane+side] {
+            if f.bike {assert y> -0.9 && y<4.56}
+            else {assert y> -4.58 && y< -1.5}
+            let a=braude_lane(4.0,y,f.dir)
+            for j in 17i32..1961 {
+                let b=braude_lane(0.25*j.to_f64(),y,f.dir)
+                let dx=b.e-a.e
+                let dy=b.n-a.n
+                let step=std.f64.sqrt(dx*dx+dy*dy)
+                assert std.f64.abs(step-0.25)<0.009
+                assert f.dir*(dx*b.de+dy*b.dn)>0.239
+                assert a.de*b.de+a.dn*b.dn>0.998
+                a=b
+            }
+        }
+    }
+}
+
+test "LA Beach path yields in both directions, then resumes without running into the next party" {
+    let date=20260718
+    let base=1784404715397i64/BRAUDE_PERIOD
+    for i in 0i32..4 {
+        let f=braude_flow(date,i)
+        let first=0i32
+        let second=0i32
+        let both=0i32
+        for slot in base-30..base+52 {
+            let start=braude_depart(f,slot)
+            let prev=braude_depart(f,slot-1)
+            assert start-prev>=23900
+            let q=braude_trip(f,date,start,start)
+            let waits=0i32
+            for tick in 1i64..2051 {
+                let ms=start+tick*200
+                let p=braude_trip(f,date,start,ms)
+                let dist=(p.along-q.along)*f.dir
+                assert dist>= -0.00001 && dist<=f.pace*0.2+0.00001
+                assert p.rate>=0.0 && p.rate<=f.pace+0.00001
+                assert std.f64.abs(p.rate-q.rate)<0.29
+                if p.rate==0.0 {waits|=if p.waiting==0 {1i32} else {2}}
+                let lead=braude_trip(f,date,prev,ms)
+                assert (lead.along-p.along)*f.dir>(if f.bike {5.0f64} else {3.0})
+                if p.along<0.0 || p.along>BRAUDE_END {break}
+                for k in 0i32..2 {
+                    let (s,_)=braude_zebra(k)
+                    if std.f64.abs(p.along-s)>7.0 {continue}
+                    let visit=braude_visit(ms,k,date)
+                    let y=(ms-visit.at).to_f64()*0.001*visit.speed
+                    if !visit.visible || std.f64.abs(y-f.lane)>1.72 {continue}
+                    let center=braude_cross_axis(k,y,1.0)
+                    for side in [ -1.0f64,0.0,1.0] {
+                        let r=braude_lane(p.along,f.lane+side*(if f.bike {0.73f64} else {0.463}),f.dir)
+                        let dx=r.e-center.e
+                        let dy=r.n-center.n
+                        // Includes the rider's front wheel, both body
+                        // widths, the companion offset and half a tick.
+                        assert dx*dx+dy*dy>(if f.bike {3.24f64} else {1.44})
+                    }
+                }
+                q=p
+            }
+            if (waits&1)!=0 {first+=1}
+            if (waits&2)!=0 {second+=1}
+            if waits==3 {both+=1}
+        }
+        assert first>2 && second>2 && both>0
+    }
+}
+
+test "LA Beach path actors cross in both directions with ASCII depth, weather and rewind" {
+    let d=Vec.filled(1280*832,0u16)
+    for i in 0u64..d.len() {if i%11==7 {d[i]=82}}
+    let keys=Vec.filled(patch_cells(),0u64)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let tiles=0u64
+    let base=0xcabd98u32
+    for k in 0i32..2 {
+        let ms=if k==0 {1784404715397i64} else {1784404395131}
+        let p=braude_cross_axis(k,0.0,1.0)
+        let visit=braude_visit(ms,k,20260718)
+        assert visit.visible && (visit.speed>0.0)==(k==0)
+        let v=LaView{east:p.e,north:p.n,zoom:32.0}
+        let l=la_camera_sun(ms,v)
+        let ground=Vec.filled(d.len(),base)
+        let held=Vec.filled(d.len(),base)
+        la_strand_ground(mut ground,d,v,l,LaWetness{})
+        la_strand_ground(mut held,d,v,l,LaWetness{})
+        la_strand_pass(mut held,d,v,l,ms,RegionAir{},PortMetSample{})
+        assert project(mut pixels,held,mut keys,mut tiles)>0 && ascii_frame(pixels)
+        for i in 0i32..9 {
+            let g=Vec.filled(d.len(),base)
+            let air=RegionAir{}
+            let met=PortMetSample{}
+            let cam=v
+            let now=ms
+            if i==0 {now+=8834}
+            if i==1 {air.sky.rain=true}
+            if i==2 {air.sky.storm=true}
+            if i==3 {met.wind=PortMetWind{at:ms,gust:24.0}}
+            if i==4 {now+=43200000}
+            if i==5 {cam.zoom=3.5}
+            if i==6 {cam.east+=600.0}
+            if i==7 {cam.zoom=1.08}
+            la_strand_ground(mut g,d,cam,l,LaWetness{})
+            la_strand_pass(mut g,d,cam,l,now,air,met)
+            let actors=0i32
+            let change=0i32
+            let lanes=0i32
+            for j in 0u64..g.len() {
+                if d[j]>0 {assert held[j]==base && g[j]==base}
+                if g[j]!=ground[j] {actors+=1}
+                if g[j]!=held[j] {change+=1}
+                if g[j]!=base {lanes+=1}
+            }
+            if i==0 {assert change>190 && actors>65}
+            if i>=1 && i<=4 {assert change>190 && actors==0}
+            if i==5 || i==7 {assert lanes>200 && change>200}
+            if i==6 {assert lanes==0}
+            if i==8 {assert change==0 && actors>190 && lanes>38000}
+        }
+    }
+}
+
+test "LA Beach path keeps all eight bicycle places clear of the pedestrian approach" {
+    let a=braude_cross_axis(0,0.0,1.0)
+    let total=0.0f64
+    for i in 0i32..8 {
+        let bike=braude_rack(a,i)
+        let x=(bike.e-a.e)*a.de+(bike.n-a.n)*a.dn
+        let y=(bike.n-a.n)*a.de-(bike.e-a.e)*a.dn
+        // Both wheels clear the 2.26 m approach and stay inside
+        // the measured shoulder. Adjacent bars face opposite ways.
+        assert x>6.6 && x<10.55
+        assert y-0.90>1.36 && y+0.90<3.78
+        total+=x
+        if i>0 {
+            let prev=braude_rack(a,i-1)
+            assert prev.de*bike.de+prev.dn*bike.dn< -0.9999
+            assert (bike.e-prev.e)*a.de+(bike.n-prev.n)*a.dn>0.47
+        }
+    }
+    assert std.f64.abs(total/8.0-8.829)<0.12
+}

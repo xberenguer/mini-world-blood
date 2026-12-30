@@ -1,0 +1,76 @@
+namespace projector
+
+// ENC Direct, Harbour 65. Anchors are fixed in the map coordinate system.
+// The sampled pilotage plan selects a subset of the circles. Tying a
+// vessel to a quay instead uses the tangent of the actual berth.
+@derive(Copy)
+struct BayCircle {e:f64=0.0,n:f64=0.0,r:f64=0.0}
+
+priv fn port_circles()->[BayCircle;11] {
+    [
+        BayCircle{e:639.2,n: -35498.1,r:320.0},BayCircle{e:1185.0,n: -35079.2,r:365.8},
+        BayCircle{e:575.2,n: -36182.7,r:365.8},BayCircle{e:1534.6,n: -35724.2,r:365.8},
+        BayCircle{e:875.1,n: -36900.1,r:411.5},BayCircle{e:5855.8,n: -36204.8,r:411.5},
+        BayCircle{e:6692.7,n: -36214.4,r:411.5},BayCircle{e:7788.1,n: -39064.5,r:548.6},
+        BayCircle{e:9298.0,n: -38999.9,r:548.6},BayCircle{e:9127.9,n: -41543.1,r:548.6},
+        BayCircle{e:8956.9,n: -42895.9,r:548.6}
+    ]
+}
+
+@inline
+priv fn harbor_period(ms:i64,period:i64)->f64 {
+    (ms%period).to_f64()*(std.f64.TAU/period.to_f64())
+}
+
+// No daily random redraws. Model shared wind and reversing flow, a
+// slightly different response lag at each anchor, then yaw about the
+// bow. An actual reported heading always bypasses this calculation.
+// A water-level measurement alone does not give the set of the current.
+priv fn port_swing(ms:i64,j:u64,length:f64,wind:PortMetWind)->(f64,f64) {
+    let group=if j<5 {0.0f64} else if j<7 {1.0} else {2.0}
+    let phase=j.to_f64()*2.39996323
+    let lag=(length*2.85).to_i64()+((j*419)%719).to_i64()
+    let shifted=ms-lag*1000
+    let semidiurnal=harbor_period(shifted,44714164)+0.43*group
+    let daily=harbor_period(shifted,86400000)
+    let spring=harbor_period(shifted,1275720000)
+    let drift=harbor_period(shifted,337000000)
+    let pulse=std.f64.sin(semidiurnal+0.15*std.f64.sin(phase))
+    let swell=(0.59+0.22*std.f64.cos(spring))*pulse
+    let spread=(0.239+group*0.097)*(1.0-0.40*std.f64.abs(swell))
+    // A prevailing afternoon onshore breeze and a weaker morning
+    // reversal are estimates for offline time. Keep changes continuous.
+    let air=3.19+1.32*std.f64.cos(daily+0.26)+0.29*std.f64.sin(drift)
+    let local=std.f64.sin(phase+0.37*std.f64.sin(drift+phase))
+    let azimuth=air+0.17*group+swell+spread*local+0.27*std.f64.sin(phase+semidiurnal)
+    if wind.at>0 && wind.speed>=0.0 {
+        // Wind FROM true north to grid north at the San Pedro anchorages.
+        // Use a circular residual to avoid a spurious turn at north.
+        let from=wind.direction*(std.f64.PI/180.0)+0.0118
+        let back=la_101_taper((wind.speed-0.45)/7.0)
+        let target=from+0.32*swell+0.68*spread*local
+        let delta=target-azimuth
+        let turn=std.f64.atan2(std.f64.sin(delta),std.f64.cos(delta))
+        azimuth+=turn*back
+    }
+    let yaw=harbor_period(ms,1133000+((j*911)%1484).to_i64()*1000)
+    let swing=(0.127+group*0.041)*std.f64.sin(yaw+phase)
+    (azimuth+swing*0.35,azimuth+swing+0.042*std.f64.sin(2.0*yaw+drift))
+}
+
+priv fn harbor_rest(c:BayCircle,j:u64,ms:i64,wind:PortMetWind)->PortShip {
+    // Representative sizes in the assigned circles, with no manifest or
+    // claim about a particular ship. B and D are inside the breakwater.
+    let types=[2i32,2,10,2,2,2,10,1,10,2,11]
+    let length=[168.0f64,178.0,188.0,198.0,208.0,261.0,229.0,325.0,229.0,261.0,293.0][j]
+    let beam=[28.0f64,30.0,32.0,32.2,34.0,44.0,32.3,43.0,32.3,44.0,44.0][j]
+    let (bearing,angle)=port_swing(ms,j,length,wind)
+    let dx=std.f64.sin(angle)
+    let dy=std.f64.cos(angle)
+    let chain=std.f64.min(c.r-1.02*length,length*(0.22+0.045*(j%3).to_f64()))
+    let anchor_e=c.e-std.f64.sin(bearing)*chain
+    let anchor_n=c.n-std.f64.cos(bearing)*chain
+    let h=PortBerth{e:anchor_e-dx*length*0.445,n:anchor_n-dy*length*0.445,
+        de:dx,dn:dy,length:length,width:beam}
+    PortShip{body:h,kind:types[j],state:2,paint:j.to_i32(),station:29+j.to_i32()}
+}

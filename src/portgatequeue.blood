@@ -1,0 +1,135 @@
+namespace projector
+
+// The north and south queues point in different directions. Follow
+// the measured approach, covered lane and short clear apron separately.
+priv fn portgate_lane(lines:[u32],i:u64,x:f64)->MapPin {
+    let j=4*i
+    let p=portrail_point(lines[j+1])
+    let q=portrail_point(lines[j+2])
+    let dx=q.x-p.x
+    let dy=q.y-p.y
+    let n=std.f64.sqrt(dx*dx+dy*dy)
+    let h=if x<0.0 {portgate_unit(portrail_point(lines[j]),p)}
+        else if x<=n {MapPin{x:dx/n,y:dy/n}}
+        else {portgate_unit(q,portrail_point(lines[j+3]))}
+    if x<=n {MapPin{x:p.x+x*h.x,y:p.y+x*h.y}}
+    else {MapPin{x:q.x+(x-n)*h.x,y:q.y+(x-n)*h.y}}
+}
+
+// One visit per lane period at most. Followers creep forward in turn,
+// with at least 19 m between successive box centers at the same UTC.
+priv fn portgate_step(t:f64,span:f64,outward:bool)->f64 {
+    let lead=19.0*portyard_motion(t,0.0,14.0)
+    let next=22.0*(1.0-portyard_motion(t,2.0-span,16.0))
+    let back=if outward {0.0f64} else {
+        22.0*(2.0-portyard_motion(t,4.0-2.0*span,16.0)-portyard_motion(t,6.0-3.0*span,16.0))
+    }
+    let enter=if outward {2.0f64} else {4.0}
+    let last=8.0*(1.0-portyard_motion(t,24.0-enter*span,12.0))
+    -7.0+lead-next-back-last
+}
+
+priv fn portgate_wait(lines:[u32],i:u64,t:f64,span:f64)->PortGateRig {
+    let x=portgate_step(t,span,i>=24)
+    let p=portgate_lane(lines,i,x)
+    let king=portgate_lane(lines,i,x+5.2)
+    let h=portgate_unit(portgate_lane(lines,i,x-5.2),king)
+    let c=portgate_unit(king,portgate_lane(lines,i,x+10.4))
+    let stopped=portgate_step(t+0.1,span,i>=24)-x<0.006
+    PortGateRig{body:PortRailLoad{x:p.x,y:p.y,z:1.4,u:h.x,w:h.y},
+        cu:c.x,cw:c.y,brake:stopped,reverse:false}
+}
+
+priv fn portgate_queue(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,
+        ink:PortInk,ms:i64,outward:bool,power:i32)->i32 {
+    let x=if outward {1231.0f64} else {113.0}
+    let y=if outward {1074.0f64} else {567.0}
+    if !grand_in(portyard_xy(v,q,x,y,0.0),v.zoom*32.0+2.0) {return 0}
+    // Exit activity reflects earlier admissions and cannot continue
+    // through a closed servicing shift. The headways are illustrative.
+    let now=portgate_clock(ms)
+    let then=if outward {portgate_clock(ms-PORTGATE_IN-PORTGATE_OUT)} else {now}
+    let open=now.shift>0 && then.admit
+    let second=(ms%60000).to_f64()*0.001
+    let volume=if !open {0.0f64}
+        else if second<16.0 && (!portgate_open(ms-16000-(if outward {2340000i64} else {0})) ||
+                (outward && portgate_clock(ms-16000).shift==0)) {portyard_motion(second,0.0,16.0)}
+        else if second>=44.0 && (!portgate_open(ms+16000-(if outward {2340000i64} else {0})) ||
+                (outward && portgate_clock(ms+16000).shift==0)) {1.0-portyard_motion(second,44.0,16.0)}
+        else {1.0}
+    let lines=portgate_lanes()
+    let count=0i32
+    let offset=if outward {24u64} else {0}
+    let lanes=if outward {20u64} else {24}
+    let cycle=lanes.to_i64()*10000
+    let span=cycle.to_f64()*0.001
+    let slots=if outward {2i64} else {4}
+    let night=256-ink.day.to_i32()
+    for i in offset..offset+lanes {
+        let origin=portrail_point(lines[4*i+1])
+        let at=portyard_xy(v,q,origin.x,origin.y,0.0)
+        if !grand_in(at,32.0*v.zoom+2.0) {continue}
+        let dedicated=i==11 || i==34
+        let phase=((i*7+5)%lanes).to_i64()*10000
+        let elapsed=(ms+phase)%cycle
+        let stamp=ms-elapsed
+        let cleared=open && !dedicated && elapsed<14000
+        let bulb=if cleared {0x62db8eu32} else {0xfa6442}
+        let lamp=if outward {portyard_xy(v,q,origin.x+1.69,origin.y+3.2,3.17)}
+            else {portyard_xy(v,q,origin.x-3.2,origin.y+1.69,3.17)}
+        if !dedicated {
+            portyard_lamp(mut g,d,lamp,0.83+v.zoom*0.182,bulb,ink.fine*(55+night/3)/256)
+        }
+        if dedicated || volume<=0.0 {continue}
+        for k in 0i64..=slots {
+            let visit=stamp+k*cycle
+            let age=(ms-visit).to_f64()*0.001
+            // The previous tail leaves this holding point at +22 s.
+            let arrival=portyard_motion(age,24.0-span*slots.to_f64(),12.0)
+            // The common queue ends under the inspection roof. Stop
+            // there before its straight tangent crosses a turning lane.
+            let departure=portyard_motion(age,4.5,3.0)
+            if arrival<=departure {continue}
+            let id=auto_seed(visit/1000,i.to_i32()+64021)
+            let limit=if then.shift==1 {59i32} else if then.shift==2 {44} else {25}
+            if id%100>=limit {continue}
+            let level=(power.to_f64()*volume*(arrival-departure)).to_i32()
+            if level<=0 {continue}
+            let rig=portgate_wait(lines,i,age,span)
+            portgate_vehicle(mut g,d,v,q,l,ink,rig,id,id/100%7<4,level)
+            count+=1
+        }
+    }
+    count
+}
+
+// Only the public jobs use this pass. Neither live nor dated vessel
+// positions disclose an individual truck's transaction.
+fn portgate_service(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,wet:LaWetness,
+        ships:[PortBerth])->i32 {
+    if g.len()!=1280*832 || d.len()!=g.len() || ms<1577836800000 || ms>=4102444800000 ||
+            !portyard_visible(v) || v.zoom<=0.13 {return 0}
+    let _=portdray_traffic(mut g,d,v,l,ms,wet)
+    let q=portyard_axis(portyard_quays(),30)
+    if !grand_in(portyard_xy(v,q,780.0,710.0,0.0),v.zoom*389.0+3.0) {return 0}
+    let gain=portyard_power(v.zoom,0.13,0.83)
+    if gain<=0 {return 0}
+    let ink=portyard_ink(v,l,wet)
+    let total=0i32
+    for outward in [false,true] {
+        total+=portgate_queue(mut g,d,v,q,l,ink,ms,outward,gain)
+    }
+    // Even the earliest summer arrival and the latest winter exit
+    // stay in one UTC day. No need to scan an entire holiday weekend
+    // or look up the vessel that originally landed this box.
+    let _=ships.len()
+    let hour=(ms%PORTGATE_DAY)/3600000
+    if hour<15 || hour>22 {return total}
+    for exporting in [false,true] {
+        let job=portgate_job((ms/PORTGATE_DAY).to_i32(),exporting)
+        if !job.active || job.landside<=ms-1325000 || job.landside>=ms+1530000 {continue}
+        portgate_dispatch(mut g,d,v,q,l,ink,job,ms,gain)
+        return total+1
+    }
+    total
+}

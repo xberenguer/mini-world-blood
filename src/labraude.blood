@@ -1,0 +1,201 @@
+namespace projector
+
+// Southbound along Santa Monica Beach Path, Original Muscle Beach
+// toward Bay Street. OSM way 689508227, © OpenStreetMap contributors,
+// ODbL 1.0, 2026-12-30. Chainage and offsets from (-23250,-4800)
+// in centimetres. Unit tangents scaled by 10000 and weighted toward
+// longer chords. See docs/la/BEACH-PATH.md.
+const BRAUDE_END:f64=494.1
+const BRAUDE_KNOTS:[(i32,i16,i16,i16,i16);32]=[
+    (0, -19845,15535,5361, -8441),(893, -19367,14782,5557, -8314),
+    (1876, -18802,13976,6585, -7526),(2592, -18264,13505,7772, -6293),
+    (3286, -17707,13090,8592, -5116),(3970, -17086,12803,9479, -3186),
+    (5163, -15930,12509,9632, -2687),(5666, -15451,12354,9233, -3840),
+    (6242, -14938,12094,8127, -5827),(6909, -14455,11635,6634, -7483),
+    (9342, -12909,9756,6469, -7626),(10492, -12143,8897,6964, -7177),
+    (10990, -11771,8566,7999, -6002),(11387, -11433,8359,8607, -5092),
+    (13954, -9218,7062,8769, -4806),(29178,4198, -135,8790, -4768),
+    (29846,4773, -474,8237, -5670),(30605,5370, -944,7332, -6800),
+    (31237,5792, -1414,6660, -7460),(32104,6368, -2062,5496, -8354),
+    (33794,7162, -3555,5061, -8624),(34683,7659, -4291,6370, -7708),
+    (36471,8880, -5597,7009, -7133),(38262,10166, -6843,7002, -7140),
+    (39526,11022, -7774,6651, -7467),(40482,11644, -8499,5790, -8153),
+    (41399,12103, -9293,4341, -9009),(42724,12607, -10519,3440, -9390),
+    (45988,13663, -13608,3616, -9323),(46619,13959, -14164,5575, -8302),
+    (47627,14583, -14956,6650, -7468),(49410,15823, -16238,6955, -7185)
+]
+
+priv fn braude_here(g:[u32],d:[u16],v:LaView)->bool {
+    if !(v.zoom>0.16 && v.zoom<=48.0) || g.len()!=1280*832 || d.len()!=g.len() {return false}
+    grand_in(la_xy(v, -23250.0, -4800.0,0.0),103.0*v.zoom+6.0)
+}
+
+// One tangent-continuous cubic for the path, slabs, tyres and shoes.
+// Across is positive inland. Both directions keep to their own right.
+priv fn braude_axis(s:f64)->PortAxis {
+    let lo=0u64
+    let hi=BRAUDE_KNOTS.len()-1
+    while hi-lo>1 {
+        let mid=(lo+hi)/2
+        if BRAUDE_KNOTS[mid].0.to_f64()<=s*100.0 {lo=mid} else {hi=mid}
+    }
+    let (s0,x,y,ax,ay)=BRAUDE_KNOTS[lo]
+    let (s1,r,w,bx,by)=BRAUDE_KNOTS[hi]
+    let span=(s1-s0).to_f64()
+    let f=std.f64.clamp((s*100.0-s0.to_f64())/span,0.0,1.0)
+    let dx=r.to_f64()-x.to_f64()
+    let dy=w.to_f64()-y.to_f64()
+    let ux=span*ax.to_f64()*0.0001
+    let uy=span*ay.to_f64()*0.0001
+    let ex=span*bx.to_f64()*0.0001
+    let ey=span*by.to_f64()*0.0001
+    let mx=3.0*dx-2.0*ux-ex
+    let my=3.0*dy-2.0*uy-ey
+    let lx=ux+ex-2.0*dx
+    let ly=uy+ey-2.0*dy
+    let vx=ux+f*(2.0*mx+3.0*lx*f)
+    let vy=uy+f*(2.0*my+3.0*ly*f)
+    let len=std.f64.sqrt(vx*vx+vy*vy)
+    PortAxis{e: -23250.0+0.01*(x.to_f64()+f*(ux+f*(mx+f*lx))),
+        n: -4800.0+0.01*(y.to_f64()+f*(uy+f*(my+f*ly))),
+        de:vx/len,dn:vy/len,length:0.0,ident:0,width:0.0,start:0,tag:0}
+}
+
+@inline
+priv fn braude_along(a:PortAxis,x:f64,y:f64,dir:f64)->PortAxis {
+    let axis=a
+    axis.e+=a.de*x-a.dn*y
+    axis.n+=a.dn*x+a.de*y
+    axis.de*=dir
+    axis.dn*=dir
+    axis
+}
+
+// An outside lane covers extra distance in a bend. Invert the offset
+// arc length using the heading change in radians about a fixed datum.
+priv fn braude_lane(distance:f64,y:f64,dir:f64)->PortAxis {
+    let s=distance
+    for _ in 0i32..5 {
+        let a=braude_axis(s)
+        let fix=distance+y*(std.f64.atan2(a.dn,a.de)+0.8)
+        if std.f64.abs(fix-s)<0.001 {break}
+        s=fix
+    }
+    braude_along(braude_axis(s),0.0,y,dir)
+}
+
+// Marked crossing nodes 400817446 and 400817480. Project each short
+// crossing way along the local tangent to retain its angle.
+@inline
+priv fn braude_zebra(k:i32)->(f64,f64) {
+    if k==0 {(109.90f64,0.16192f64)} else {(364.71f64,0.10170f64)}
+}
+
+priv fn braude_cross_axis(k:i32,y:f64,dir:f64)->PortAxis {
+    let (s,skew)=braude_zebra(k)
+    let a=braude_axis(s)
+    let axis=braude_along(a,y*skew,y,1.0)
+    let scale=dir/std.f64.sqrt(1.0+skew*skew)
+    axis.de=(a.de*skew-a.dn)*scale
+    axis.dn=(a.dn*skew+a.de)*scale
+    axis
+}
+
+// Blend toward the underlying paths at both ends. Bands follow the
+// 20 ft bikeway and 12 ft walk along its seaward edge. No fixed lamps.
+fn la_strand_ground(mut g:[u32],d:[u16],v:LaView,l:BasinLight,wet:LaWetness) {
+    if !braude_here(g,d,v) {return}
+    let z=v.zoom
+    let opacity=roof_curve((z-0.16)/0.72)
+    let detail=roof_curve((z-0.74)/3.6)
+    let wash=(68.0*la_wetness(wet.surface,wet.falling).surface).to_u32()
+    let bike=sun_pixel(twilight(0x383b43,0xa4a49a,wash),0x11121a,l.sky)
+    let walk=sun_pixel(twilight(0x514e46,0xbdb9a9,wash),0x16151c,l.sky)
+    let seam=sun_pixel(0x797973,0x0f1018,l.sky)
+    let pale=sun_pixel(0xe8e1ce,0x1f1f25,l.sky)
+    let a=braude_axis(0.0)
+    for i in 1i32..=162 {
+        let s=BRAUDE_END*i.to_f64()/162.0
+        let b=braude_axis(s)
+        let edge=roof_curve(std.f64.min(s,BRAUDE_END+3.05-s)/17.0)
+        let power=(opacity*edge*236.0).to_i32()
+        if power>0 && grand_in(portyard_xy(v,b,0.0,0.0,0.0),3.5*z+2.0) {
+            let a0=portyard_xy(v,a,0.0, -4.8768,0.0)
+            let a1=portyard_xy(v,a,0.0, -1.2192,0.0)
+            let a2=portyard_xy(v,a,0.0,4.8768,0.0)
+            let b0=portyard_xy(v,b,0.0, -4.8768,0.0)
+            let b1=portyard_xy(v,b,0.0, -1.2192,0.0)
+            let b2=portyard_xy(v,b,0.0,4.8768,0.0)
+            let tone=grain(i,139)%9-4
+            la_plane(mut g,d,a0,b0,b1,a1,tint(walk,tone/2),power)
+            la_plane(mut g,d,a1,b1,b2,a2,tint(bike,tone/2),power)
+            let fine=(power.to_f64()*detail).to_i32()
+            if fine>0 {
+                la_brush(mut g,d,v,b0,b2,0.025*z,seam,fine/3,false)
+                la_brush(mut g,d,v,a1,b1,0.038*z,pale,fine*2/3,false)
+                if i%2==1 && std.f64.abs(s-111.4)>3.35 && std.f64.abs(s-366.2)>3.35 {
+                    la_brush(mut g,d,v,portyard_xy(v,a,0.0,1.8288,0.0),
+                        portyard_xy(v,b,0.0,1.8288,0.0),0.034*z,pale,fine/2,false)
+                }
+            }
+        }
+        a=b
+    }
+    for k in 0i32..2 {
+        let p=braude_cross_axis(k,0.0,1.0)
+        if !grand_in(portyard_xy(v,p,0.0,0.0,0.0),9.0*z+4.0) {continue}
+        if k==0 {braude_pads(mut g,d,v,l,p,walk,seam,opacity)}
+        // Shore side of the two mapped foot approaches, ending before
+        // either one bends into its plaza. No connection to a roadway.
+        for i in 0i32..6 {
+            let u=4.85+2.6*i.to_f64()
+            let end=u+2.6
+            let gain=opacity*roof_curve((20.5-u)/7.8)*196.0
+            la_plane(mut g,d,portyard_xy(v,p,u, -1.13,0.0),portyard_xy(v,p,end, -1.13,0.0),
+                portyard_xy(v,p,end,1.13,0.0),portyard_xy(v,p,u,1.13,0.0),walk,gain.to_i32())
+        }
+        for j in 0i32..7 {
+            let x= -1.08+0.85*j.to_f64()
+            la_plane(mut g,d,portyard_xy(v,p,x, -1.71,0.0),portyard_xy(v,p,x,1.71,0.0),
+                portyard_xy(v,p,x+0.46,1.71,0.0),portyard_xy(v,p,x+0.46, -1.71,0.0),
+                pale,(185.0*detail).to_i32())
+        }
+    }
+}
+
+// The OSM beach boundary (relation 6103417) leaves two paved
+// landings at 400817446. Fill the notches in the same crossing
+// frame. Keep the raised lip seaward and to the side of the walk.
+priv fn braude_pads(mut g:[u32],d:[u16],v:LaView,l:BasinLight,p:PortAxis,
+        slab:u32,seam:u32,opacity:f64) {
+    let power=(opacity*229.0).to_i32()
+    la_plane(mut g,d,portyard_xy(v,p,4.44,3.78,0.0),portyard_xy(v,p,10.81,3.82,0.0),
+        portyard_xy(v,p,10.85, -3.55,0.0),portyard_xy(v,p,5.56, -3.49,0.0),slab,power)
+    la_plane(mut g,d,portyard_xy(v,p, -4.44,3.38,0.0),portyard_xy(v,p, -7.94,3.33,0.0),
+        portyard_xy(v,p, -8.05, -3.70,0.0),portyard_xy(v,p, -4.95, -3.58,0.0),slab,power)
+    let fine=(roof_curve((v.zoom-1.4)/3.8)*229.0).to_i32()
+    if fine==0 {return}
+    for y in [ -1.13f64,1.13] {
+        la_brush(mut g,d,v,portyard_xy(v,p,5.2,y,0.0),portyard_xy(v,p,10.86,y,0.0),
+            v.zoom*0.032,seam,fine/2,false)
+    }
+    let a=portyard_xy(v,p, -8.55, -0.81,0.35)
+    let b=portyard_xy(v,p, -8.41, -3.22,0.35)
+    la_brush(mut g,d,v,pacific_cast(a,0.35,v,l),pacific_cast(b,0.35,v,l),
+        v.zoom*0.16,0x231d29,l.strength*fine/385,false)
+    la_brush(mut g,d,v,a,b,v.zoom*0.186,seam,fine,false)
+    la_brush(mut g,d,v,a,b,v.zoom*0.127,slab,fine,false)
+    // Eight places. The four hoops are an interpretation of the
+    // capacity tag at the inland pad, not four measured fixtures.
+    let steel=sun_pixel(0x565c5d,0x11141c,l.sky)
+    for j in 0i32..4 {
+        let x=7.22+j.to_f64()
+        let left=portyard_xy(v,p,x,2.50,0.83)
+        let right=portyard_xy(v,p,x,3.32,0.83)
+        la_brush(mut g,d,v,pacific_cast(left,0.83,v,l),pacific_cast(right,0.83,v,l),
+            v.zoom*0.033,0x231d29,l.strength*fine/340,false)
+        la_brush(mut g,d,v,portyard_xy(v,p,x,2.50,0.0),left,v.zoom*0.042,steel,fine,false)
+        la_brush(mut g,d,v,portyard_xy(v,p,x,3.32,0.0),right,v.zoom*0.042,steel,fine,false)
+        la_brush(mut g,d,v,left,right,v.zoom*0.044,steel,fine,false)
+    }
+}

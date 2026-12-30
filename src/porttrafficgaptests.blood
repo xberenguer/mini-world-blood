@@ -1,0 +1,69 @@
+namespace projector
+
+// Five synthetic, stationary UTC intervals, with one short hole across
+// a minute boundary, one long hole and a final report ending at 23:59:58.
+priv fn port_day_fixture(stamp:u32)->Vec<u8> {
+    let one=port_fixture(stamp)
+    for i in 0u64..4 {one[34+i]=one[30+i]}
+    for i in 0u64..2 {one[40+i]=one[38+i]}
+    one[47]=1
+    one[48]=0
+    one[49]=0
+    let data=Vec.filled(0,0u8)
+    for k in [0x31494150u32,5908,stamp,1440,1] {data.push_u32_le(k)}
+    for t in 0u32..=1440 {
+        let n=if t<3 {t} else if t==1440 {5u32} else {4}
+        data.push_u32_le(5784+n*24)
+    }
+    for span in [(0u8,16u8),(44,59),(1,11),(51,59),(40,58)] {
+        data.push(span.0)
+        data.push(span.1)
+        for i in 30u64..52 {data.push(one[i])}
+    }
+    let crc=std.hash.crc32c(data)
+    data.push_u32_le(crc)
+    data
+}
+
+test "Port traffic dated gaps avoid phantom ships, loading and extrapolation across UTC midnight" {
+    let stamp=1798502400u32
+    let day=stamp.to_i64()*1000
+    let data=port_day_fixture(stamp)
+    assert port_pack_valid(data)
+    let ships=[PortShip{};128]
+    let berths=[PortBerth{};48]
+    for age in [0i64,15999,104000,118999,121000,130999,171000,86397999] {
+        let n=port_snapshot(mut ships,day+age,data)
+        assert n==1 && ships[0].alpha==1.0 && ships[0].state==1
+        assert port_moored(mut berths,ships[..n])==1
+    }
+    for age in [ -1i64,16000,119000,120000,120999,86398000,86399999,86400000] {
+        assert port_observed(mut ships,day+age,data)== -1
+        assert port_snapshot(mut ships,day+age,data)==0
+        assert port_berths(mut berths,day+age,data)==0
+    }
+    for age in [ -11000i64,27000,93000,142000,160000,86409000] {
+        let n=port_snapshot(mut ships,day+age,data)
+        assert n>35 && port_moored(mut berths,ships[..n])==0
+        for i in 0u64..n {assert ships[i].alpha<=0.5}
+        assert ships[0].alpha==0.5
+    }
+    for age in [ -20000i64,36000,84000,151000,86418000,172800000] {
+        assert port_snapshot(mut ships,day+age,data)>35 && ships[0].alpha==1.0
+        assert port_berths(mut berths,day+age,data)>20
+    }
+    let prev=0.0f64
+    for s in 0i64..=200 {
+        let gain=port_fallback_gain(data,day+86398000+s*100)
+        assert gain>=prev && gain-prev<0.009
+        assert gain==port_fallback_gain(data,day-s*100)
+        prev=gain
+    }
+    // Receiver expiry and an absent or invalid archive still select
+    // the existing model immediately. No hold applies to current data.
+    assert port_snapshot(mut ships,day+18000,port_fixture(stamp))>35 && ships[0].alpha==1.0
+    assert port_snapshot(mut ships,day+16000,[])>35 && ships[0].alpha==1.0
+    data[20]=0
+    assert !port_pack_valid(data)
+    assert port_snapshot(mut ships,day+16000,data)>35 && ships[0].alpha==1.0
+}

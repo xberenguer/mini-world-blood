@@ -16,7 +16,7 @@ The pilot boat is the small craft below the carrier. [Replay both ports](../../d
 
 Aerial lights fade through the visible sectors of [Rule 21](https://www.law.cornell.edu/cfr/text/33/83.21). A pilot on duty shows white over red under [Rule 29](https://www.law.cornell.edu/cfr/text/33/83.29). [Rule 30](https://www.law.cornell.edu/cfr/text/33/83.30) informs the white anchor pair and working illumination of large anchored vessels. The wake follows a simplified [Kelvin envelope](https://science.nasa.gov/earth/earth-observatory/waves-in-the-sky-behind-the-auckland-islands-91435/) with a narrower animated propeller wash. Real wakes depend on speed, depth, weather and hull design.
 
-Ship dimensions, occupancy, loading, tide swing, launch routes, turns and schedules in the fallback are illustrative. Container, tanker, passenger, tug and pilot silhouettes have different equipment. The same sample selects the hulls alongside the quay for cranes. A missing observation switches to the model only when the whole instant lacks usable reports. Partial observations leave gaps instead of drawing duplicate ships.
+Ship dimensions, occupancy, loading, tide swing, launch routes, turns and schedules in the fallback are illustrative. Container, tanker, passenger, tug and pilot silhouettes have different equipment. The same sample selects the hulls alongside the quay for cranes. When a dated archive has no usable reports at an instant, the offline model eases in after a short gap. Partial observations leave gaps to avoid duplicate ships.
 
 See [the shared water palette](PORTSEA.md) for depth-band attribution, dates, overlap and rendering checks.
 
@@ -36,9 +36,10 @@ The pinned geometry also supplies seven water polygons adjoining the mouths
 of the LA River, Dominguez Channel and local marinas. The coastline alone
 closed off 1.56 km of the Long Beach route. The generator now joins
 those polygons before subtracting the surveyed islands and pier footprints.
-The 2026-12-30 check found 64 water rings and at most 34 scanline cuts.
-The fixed array allows 40. The same water mask constrains the local AIS
-packer and the shared ferry model.
+The 2026-12-30 check found 64 connected-water rings. A separate enclosed
+lagoon brings the visual survey to 65 rings and at most 34 scanline cuts.
+The fixed array allows 40. The local AIS packer and the shared ferry
+model stay in the connected water.
 
 The [operator timetable](https://catalinaexpress.com/schedule-fares/)
 published for October 20, 2026 through March 31, 2027 supplies the
@@ -80,6 +81,41 @@ bands to the southern edge. These are modeled connectors beyond the
 charted fairways. The reported speeds only describe this sample and
 are distinct from [published port speed rules](https://portoflosangeles.org/kmedia/getmedia/032862cd-8f0b-4167-8c50-9aa149c34e1f/2026-pola-mariners-guide#page=45).
 
+## Queen Mary at Long Beach
+
+At `--la-view 1798478546000 4518000 -33420000 6700`, the ship fills the
+center of the frame. Try `1798514508000 4518000 -33420000 4200` for the
+hotel at night, or change the zoom to `1450` to see the district.
+
+The [extra OSM survey](port_liner.osmql) uses the same date, attribution
+and license as the coastline. Way [438331516](https://www.openstreetmap.org/way/438331516)
+sets the orientation and 17 hull sections. The mapped rectangle measures
+310.22 × 36.74 m. Ways 439768915–917 locate the three funnels. The
+9,137.91 m² footprint clears the shore of way 44687400 by at least
+7.47 m. This enclosed basin is visible even when the liner fades away
+at regional scale. Moving ships cannot enter it.
+
+The [National Register description](https://npgallery.nps.gov/GetAsset/NRHP/92001714_text#page=2)
+documents the teak, white upper decks, black sides, two masts and
+red funnels with black bands. The [ship's guide](https://www.queenmary.com/files/6994/QM24_Guide_Map_July_ADA.pdf)
+gives a 220.68 m promenade and elliptical 10.97 × 7.1 m stacks.
+The forward stack reaches about 43.17 m above the water when using
+the original 12 m draft. Current draft, other heights, railings, deck
+machinery and window placement are estimates. The davits reflect the
+[2022 lifeboat removal project](https://slcprdwordpressstorage.blob.core.windows.net/wordpressdata/2022/06/06-23-22_44.pdf#page=2).
+
+The hotel has no running lights, smoke or wake. The sun casts a
+continuous deck shadow. Room lights vary with the selected clock and
+return to the same pattern on rewind. The [local holiday guide](https://www.visitlongbeach.com/blog/the-most-instagrammable-holiday-spots-in-long-beach/)
+describes the illuminated stacks. December timing and colors are
+illustrative. No guest counts or live lighting data are used.
+
+The county boarding structure remains visible in front. With the
+registered LAH1 ring, the only intersecting roof starts at byte
+4051256. Its 1,324.625 m² outline overlaps the ship by just 0.2674 m².
+Keep the original building, its shade and its low-zoom fallback.
+The optional `--ring` check below verifies this against the local pack.
+
 ## Reproduce the coast
 
 Use Python 3.12 with Shapely and pyproj in a local environment. Run from the repository root. A normal check compares the generated source to Git. Add `--write` only to refresh a reviewed survey.
@@ -89,7 +125,31 @@ work=$(mktemp -d)
 curl -fsS --data-urlencode data@tools/terrain/harbor.osmql \
   https://overpass-api.de/api/interpreter -o "$work/harbor.json"
 python3 tools/terrain/port_traffic.py "$work/harbor.json"
+curl -fsS --data-urlencode data@tools/terrain/port_liner.osmql \
+  https://overpass-api.de/api/interpreter -o "$work/liner.json"
+python3 tools/terrain/port_liner.py "$work/liner.json"
+# Optional, with the registered county ring locally available
+python3 tools/terrain/port_liner.py "$work/liner.json" --ring /path/to/la-basin-ring.bin
 ```
+
+## Busy samples and coverage
+
+The PAI1 reader, replay, current receiver and drawing pass share a limit
+of 768 time segments in each minute. Segments from one moving ship can
+occupy different portions of the same minute. The viewer selects active
+intervals before culling offscreen hulls and sorting by waterline. A
+129th active report no longer sends the harbor back to modeled traffic.
+The berth service gets up to 48 eligible moored container hulls. It does
+not cap the vessels drawn. Fishing craft, sailboats, pleasure boats,
+service vessels, tankers, bulk carriers, unspecified cargo and unknown
+types have separate handling. A cargo code alone cannot identify a
+containership or a company.
+
+The public web scenes remain repeatable simulations. For the native
+viewer, coverage depends on the supplied feed, receiver range, dates,
+position quality and the checks below. No receiver can supply unreported
+craft. No vessel identity, callsign, history or receiver address is
+required by the renderer. The capacity guards use synthetic traffic.
 
 ## Optional private historical replay
 
@@ -111,6 +171,19 @@ python3 tools/terrain/port_profile.py "${RUNTIME:?}/port-traffic.bin"
 ```
 
 A local 2026-09-30 check produced 111,511 segments from 119 supported tracks. Seeking all 86,400 seconds found at least one supported vessel in 86,398 seconds and a peak of 74 at once. These counts describe coverage of the filtered file. They do not measure total vessel activity. AIS can locate the antenna away from the center. Stable moored reports use a median with a bounded cross-deck adjustment. Unsupported hull positions and large report gaps are discarded. The maximum gaps are 120 seconds under way and 390 seconds stopped. Hull identity, paint, decks, crew activity and cargo type remain illustrative.
+
+A dated replay interpolates only within verified intervals. No position
+is extended beyond either endpoint. When no ships are supported, the
+model stays hidden for two seconds from the nearest report boundary,
+then eases to full strength over the next 18 seconds. Quay cranes cannot
+claim those ships until the fade completes. This also works in reverse
+and across either UTC midnight. At most two minute buckets are examined.
+Receiver expiry still follows its own freshness limit.
+
+The last interval in that sample ended at 23:59:58 UTC. Those two
+seconds stay clear of synthetic traffic before a gradual return to the
+model. Synthetic tests exercise both midnight edges, a gap across a
+minute boundary, a longer outage, reverse playback and loading eligibility.
 
 ## Optional private current reports
 

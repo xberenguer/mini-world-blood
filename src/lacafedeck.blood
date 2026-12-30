@@ -1,0 +1,122 @@
+namespace projector
+
+// Ground-referenced medians, USGS CA_LosAngeles_1_B23. See
+// tools/terrain/shore_heights.py. The upper sections are separate
+// from the occupied terraces. Dimensions and elevations are metres.
+@derive(Copy)
+struct CafeUpper {
+    left:f64,right:f64,back:f64,front:f64,top:f64,open:bool
+}
+
+priv fn cafe_upper(id:u64)->CafeUpper {
+    if id==0 {
+        return CafeUpper{left: -5.7,right:11.7,back: -6.0,front: -2.82,top:8.03,open:true}
+    }
+    CafeUpper{left: -1.70,right:8.24,back: -7.8,front: -0.25,top:6.0,open:false}
+}
+
+// The original six-vertex county extrusion has one high roof over the
+// entire Whaler, including its open terrace. Both the base and its
+// shadow must agree on the lower surveyed level at every zoom.
+@inline
+priv fn cafe_whaler_base(bytes:u64,at:u64,e:f64,n:f64,h:u64)->bool {
+    at==23626288 && h==75 && bytes==LA_BASIN_BUILDING_BYTES &&
+        e== -20779.5 && n== -8030.5
+}
+
+priv fn cafe_cover(mut g:[u32],d:[u16],v:LaView,l:BasinLight,c:CafeFacade,p:CafePaint) {
+    if c.patio>=0.0 {return}
+    let u=cafe_upper(c.id)
+    let left=cafe_xy(v,c,u.left,u.back,c.top)
+    let right=cafe_xy(v,c,u.right,u.back,c.top)
+    let fore=cafe_xy(v,c,u.right,u.front,c.top)
+    let aft=cafe_xy(v,c,u.left,u.front,c.top)
+    let floor=[left,right,fore,aft]
+    let cap=[MapPin{};4]
+    let rise=u.top-c.top
+    let below=(u.top*10.0+1.0).to_u16()
+    for i in 0u64..4 {cap[i]=pacific_raise(floor[i],v.zoom,rise)}
+    let shadow=l.strength*p.body/256
+    if shadow>0 {
+        let cast=[MapPin{};4]
+        for i in 0u64..4 {cast[i]=pacific_cast(cap[i],rise,v,l)}
+        // The deck receives the shade. At low sun continue onto ground
+        // rather than project the whole shadow at terrace height.
+        let center=0.5*(u.left+u.right)
+        let along=(l.shift.x*0.195327-l.shift.y*0.267761)/0.104
+        let north=( -l.shift.y*0.277079-l.shift.x*0.186376)/0.104
+        let x=center+(along*c.edge.de+north*c.edge.dn)*rise
+        let y=(u.back+u.front)*0.5+(north*c.edge.de-along*c.edge.dn)*rise
+        let across=roof_curve((c.edge.length*0.5-std.f64.abs(x))/3.0)
+        let blend=(across*roof_curve((y+8.0)/2.0)*roof_curve( -y/2.0)*shadow.to_f64()).to_i32()
+        la_plane_above(mut g,d,cast[0],cast[1],cast[2],cast[3],0x201f2b,blend,c.below)
+        if blend<shadow {
+            for i in 0u64..4 {cast[i]=pacific_cast(cap[i],u.top,v,l)}
+            la_plane(mut g,d,cast[0],cast[1],cast[2],cast[3],0x201f2b,shadow-blend)
+        }
+    }
+    for i in 0u64..4 {
+        let j=(i+1)%4
+        if !u.open && cap[i].x<cap[j].x {
+            let ink=if i%2==0 {p.wall} else {twilight(p.metal,p.wall,82)}
+            la_plane_above(mut g,d,cap[i],cap[j],floor[j],floor[i],ink,p.body,below)
+            let n=if i%2==0 {5i32} else {4}
+            for k in 0..n {
+                let a=pacific_mix(floor[i],floor[j],(k.to_f64()+0.10)/n.to_f64())
+                let b=pacific_mix(floor[i],floor[j],(k.to_f64()+0.90)/n.to_f64())
+                la_plane_above(mut g,d,pacific_raise(a,v.zoom,0.73),pacific_raise(b,v.zoom,0.73),
+                    pacific_raise(b,v.zoom,2.31),pacific_raise(a,v.zoom,2.31),p.glass,p.trim,below)
+            }
+        } else if u.open {
+            la_brush_above(mut g,d,v,floor[i],cap[i],v.zoom*0.089,p.metal,p.trim,false,below)
+            if i%2==0 {
+                for k in 1..4 {
+                    let t=k.to_f64()/4.0
+                    let post=pacific_mix(floor[i],floor[j],t)
+                    let tip=pacific_mix(cap[i],cap[j],t)
+                    la_brush_above(mut g,d,v,post,tip,v.zoom*0.082,p.metal,p.trim,false,below)
+                }
+            }
+        }
+    }
+    let roof=if u.open {sun_pixel(0xd8cbb9,0x342f33,l.sky)} else {p.roof}
+    la_plane_above(mut g,d,cap[0],cap[1],cap[2],cap[3],roof,p.body,below)
+    for i in 0u64..4 {
+        let j=(i+1)%4
+        let rim=if cap[i].x<cap[j].x {p.metal} else {p.rim}
+        la_brush_above(mut g,d,v,cap[i],cap[j],v.zoom*0.08,rim,p.trim,false,below)
+    }
+    for i in 1..10 {
+        let t=i.to_f64()*0.1
+        let a=pacific_mix(cap[0],cap[1],t)
+        let b=pacific_mix(cap[3],cap[2],t)
+        la_brush_above(mut g,d,v,a,b,v.zoom*0.058,p.metal,p.fine/3,false,below)
+    }
+}
+
+// A narrow string along the open edge, with a sag between supports.
+// Keep the bulbs and their reflection on the deck at separate heights.
+priv fn cafe_string(mut g:[u32],d:[u16],v:LaView,c:CafeFacade,p:CafePaint,a:CafeDeck) {
+    if p.fine<=0 {return}
+    let sections=std.num.max(2,(a.half/2.16).to_i32())
+    let n=sections*6
+    let rail=cafe_xy(v,c, -a.half, -0.52,a.floor+2.72)
+    let gain=p.fine*p.lamps/256
+    for i in 0..n+1 {
+        let x=a.half*(2.0*i.to_f64()/n.to_f64()-1.0)
+        let q=(i%6).to_f64()/6.0
+        let sag=0.88*q*(1.0-q)
+        let tip=cafe_xy(v,c,x, -0.52,a.floor+2.72-sag)
+        if i%6==0 {
+            let post=cafe_xy(v,c,x, -0.52,a.floor+1.04)
+            cafe_stroke(mut g,d,v,c,post,tip,0.039,p.metal,p.fine)
+        }
+        if i>0 {cafe_stroke(mut g,d,v,c,rail,tip,0.029,p.metal,p.fine)}
+        if gain>0 {
+            let bulb=pacific_raise(tip,v.zoom, -0.115)
+            cafe_stroke(mut g,d,v,c,tip,bulb,0.258,0xeaa260,gain/5)
+            cafe_stroke(mut g,d,v,c,tip,bulb,0.083,0xffe5af,gain)
+        }
+        rail=tip
+    }
+}

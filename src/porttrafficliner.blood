@@ -1,0 +1,300 @@
+namespace projector
+
+// RMS Queen Mary in Long Beach. Waterline sections (along, port,
+// starboard) and stack centers are rounded LA-local metres derived from
+// OpenStreetMap contributors, ODbL 1.0. See tools/terrain/PORTTRAFFIC.md.
+const PORT_LINER:[(f64,f64,f64);17]=[
+    ( -155.0, -0.5,0.2),( -152.0, -6.5,4.6),( -148.0, -9.2,7.2),
+    ( -140.0, -12.0,9.4),( -123.0, -14.8,12.6),( -108.0, -16.3,14.8),
+    ( -86.0, -17.8,16.3),( -52.0, -18.2,17.8),(0.0, -18.2,18.4),
+    (34.0, -17.9,18.1),(72.0, -15.0,16.6),(96.0, -11.5,14.1),
+    (118.0, -8.6,11.2),(137.0, -5.0,8.8),(149.0, -1.9,5.5),
+    (154.0,0.7,3.6),(155.0,1.4,2.2)]
+
+const PORT_FUNNELS:[(f64,f64,f64);3]=[( -31.4, -0.4,41.1),(14.0,0.4,42.2),(58.3,0.4,43.17)]
+
+priv fn port_liner_body()->PortBerth {
+    PortBerth{e:4516.94,n: -33421.03,de: -0.9150167332,dn:0.4034158870,length:310.22,width:36.74}
+}
+
+// The original white ribbon and black sides follow the mapped taper.
+// The rake, camber, glazing and upper deck layout are approximate.
+priv fn port_liner_shell(mut g:[u32],d:[u16],v:LaView,l:BasinLight,p:PortDeck) {
+    let hull=sun_pixel(0x222632,0x0e131d,l.sky)
+    let belt=sun_pixel(0x7f3c2c,0x2d1e20,l.sky)
+    let white=sun_pixel(0xd9d4bf,0x685f4c,l.sky)
+    let teak=sun_pixel(0xad8054,0x42382e,l.sky)
+    for i in 0u64..16 {
+        let a=PORT_LINER[i]
+        let b=PORT_LINER[i+1]
+        let h=11.8+std.f64.max(0.0,a.0-84.0)*0.048
+        let k=11.8+std.f64.max(0.0,b.0-84.0)*0.048
+        let rail=port_pin(p,a.0,a.1,h)
+        let fore=port_pin(p,b.0,b.1,k)
+        let end=port_pin(p,b.0,b.2,k)
+        for starboard in [true,false] {
+            let u=if starboard {a.2} else {a.1}
+            let w=if starboard {b.2} else {b.1}
+            let m=port_pin(p,a.0,u,0.0)
+            let n=port_pin(p,b.0,w,0.0)
+            la_plane(mut g,d,m,n,port_pin(p,b.0,w,k),port_pin(p,a.0,u,h),hull,p.detail)
+            la_brush(mut g,d,v,m,n,p.up*0.86,belt,p.detail,false)
+        }
+        la_plane(mut g,d,rail,fore,end,port_pin(p,a.0,a.2,h),teak,p.detail)
+        la_brush(mut g,d,v,rail,fore,p.up*1.0,white,p.detail,false)
+        if i>=13 {la_brush(mut g,d,v,fore,end,p.up*0.43,white,p.detail/2,false)}
+    }
+}
+
+priv fn port_liner_rooms(mut g:[u32],d:[u16],v:LaView,l:BasinLight,p:PortDeck,ms:i64,sharp:i32) {
+    if sharp<=0 {return}
+    let frame=sun_pixel(0x2b3947,0x161f2b,l.sky)
+    let honey=sun_pixel(0x465c6b,0xe7b071,l.sky)
+    let tick=(ms/900000).to_i32()
+    for j in 0i32..5 {
+        let upper=j>=3
+        let h=if upper {13.6+(j-3).to_f64()*3.15} else {3.8+j.to_f64()*2.85}
+        for i in 0i32..57 {
+            let x= -107.0+3.6*i.to_f64()
+            if upper && (x>85.0 || x< -91.0) {continue}
+            let y=if upper { -14.3} else {
+                let step=0u64
+                while step<15 && x>PORT_LINER[step+1].0 {step+=1}
+                let a=PORT_LINER[step]
+                let b=PORT_LINER[step+1]
+                a.1+(x-a.0)*(b.1-a.1)/(b.0-a.0)
+            }
+            let slot=grain(i/2,j*5)
+            let before=grain(slot,tick-1)%7
+            let after=grain(slot,tick)%7
+            let lower=if before<3 {0u32} else {256}
+            let higher=if after<3 {0u32} else {256}
+            let t=la_101_taper(((ms%900000).to_f64()-(slot%51000).to_f64())/12000.0)
+            let light=(lower.to_f64()*(1.0-t)+higher.to_f64()*t).to_u32()
+            let color=twilight(honey,frame,light)
+            if upper {
+                la_brush(mut g,d,v,port_pin(p,x-1.38,y,h),port_pin(p,x+1.38,y,h),
+                    p.up*1.38,color,sharp,false)
+            } else {
+                let a=port_pin(p,x,y,h)
+                la_oval(mut g,d,a,p.up*0.51,p.up*0.56,color,sharp)
+            }
+        }
+    }
+}
+
+// Three elliptical casings, with the forward top about 43 m above the
+// waterline. Model a slight rake toward the stern and the dark crown.
+priv fn port_liner_funnel(mut g:[u32],d:[u16],p:PortDeck,l:BasinLight,
+        stack:(f64,f64,f64),holiday:bool,sharp:i32) {
+    let x=stack.0
+    let y=stack.1
+    let h=stack.2
+    let deep=sun_pixel(0x8a3225,0x612617,l.sky)
+    let red=sun_pixel(0xd95736,0xde542e,l.sky)
+    let iron=sun_pixel(0x262932,0x19191e,l.sky)
+    let cap=sun_pixel(0x343135,0x211b1c,l.sky)
+    let z=[23.0f64,27.7,28.18,32.7,33.18,h-4.4,h]
+    let top=port_pin(p,x-1.5,y,h)
+    for i in 0i32..16 {
+        let a=i.to_f64()*(std.f64.PI/8.0)
+        let b=a+std.f64.PI/8.0
+        let u=5.48*std.f64.cos(a)
+        let w=3.55*std.f64.sin(a)
+        let m=5.48*std.f64.cos(b)
+        let n=3.55*std.f64.sin(b)
+        if (u+m)*p.along.y*0.42+(w+n)*p.star.y<=0.0 {continue}
+        let tone=std.f64.clamp(0.44+0.048*(u+m),0.0,1.0)
+        let ink=twilight(red,deep,(tone*256.0).to_u32())
+        for j in 0u64..6 {
+            let lo=z[j]
+            let hi=z[j+1]
+            let r=x-1.5*(lo-23.0)/(h-23.0)
+            let s=x-1.5*(hi-23.0)/(h-23.0)
+            let color=if j==5 {iron} else if j%2==1 {twilight(iron,ink,152)} else {ink}
+            la_plane(mut g,d,port_pin(p,r+u,y+w,lo),port_pin(p,r+m,y+n,lo),
+                port_pin(p,s+m,y+n,hi),port_pin(p,s+u,y+w,hi),color,p.detail)
+        }
+        if holiday && sharp>0 && i%2==0 {
+            let glow=(65536-l.level)*sharp/65536
+            for k in 0i32..3 {
+                let z0=26.0+4.2*k.to_f64()
+                let lamp=port_pin(p,x+u-1.5*(z0-23.0)/(h-23.0),y+w,z0)
+                la_oval(mut g,d,lamp,p.up*0.57,p.up*0.55,0xffdc9b,glow*3/4)
+            }
+        }
+    }
+    for i in 0i32..16 {
+        let a=i.to_f64()*(std.f64.PI/8.0)
+        let b=a+std.f64.PI/8.0
+        let u=port_pin(p,x-1.5+5.48*std.f64.cos(a),y+3.55*std.f64.sin(a),h)
+        let w=port_pin(p,x-1.5+5.48*std.f64.cos(b),y+3.55*std.f64.sin(b),h)
+        la_plane(mut g,d,top,u,w,top,cap,p.detail)
+    }
+    la_oval(mut g,d,top,p.up*3.81,p.up*2.57,sun_pixel(0x110f13,0x09090e,l.sky),sharp)
+}
+
+// The liner is permanently berthed. It casts with the sun but carries
+// hotel lighting, no moving-vessel lamps, smoke, wake or AIS behavior.
+priv fn port_liner_shade(mut g:[u32],d:[u16],v:LaView,l:BasinLight,p:PortDeck) {
+    if l.strength<=0 || p.detail<=0 {return}
+    let shadow=0x0c1320u32
+    // Sweep a continuous deck silhouette to the solar displacement.
+    // Separate stamps left bands of sunlight under a low winter sun.
+    let base=[port_pin(p, -110.0, -14.0,0.0),port_pin(p,90.0, -14.0,0.0),
+        port_pin(p,90.0,14.0,0.0),port_pin(p, -110.0,14.0,0.0)]
+    let cap=base
+    let dx=l.shift.x*22.0*v.zoom
+    let dy=l.shift.y*22.0*v.zoom
+    let power=l.strength*p.detail/405
+    for i in 0u64..4 {cap[i]=MapPin{x:base[i].x+dx,y:base[i].y+dy}}
+    for i in 0u64..4 {
+        let j=(i+1)%4
+        let a=base[i]
+        let b=base[j]
+        if (b.x-a.x)*dy>(b.y-a.y)*dx {la_plane(mut g,d,a,b,cap[j],cap[i],shadow,power)}
+    }
+    la_plane(mut g,d,cap[0],cap[1],cap[2],cap[3],shadow,power)
+    for q in PORT_FUNNELS {
+        let base=port_pin(p,q.0,q.1,0.0)
+        let a0=MapPin{x:base.x+l.shift.x*22.0*v.zoom,y:base.y+l.shift.y*22.0*v.zoom}
+        let a1=MapPin{x:base.x+l.shift.x*q.2*v.zoom,y:base.y+l.shift.y*q.2*v.zoom}
+        la_brush(mut g,d,v,a0,a1,p.up*7.2,shadow,l.strength*p.detail/570,false)
+    }
+}
+
+priv fn port_liner_mast(mut g:[u32],d:[u16],v:LaView,p:PortDeck,l:BasinLight,
+        x:f64,h:f64,sharp:i32) {
+    if sharp<=0 {return}
+    let bronze=sun_pixel(0xb3966d,0x7d6650,l.sky)
+    let low=port_pin(p,x,0.0,12.2)
+    let top=port_pin(p,x-2.3,0.0,h)
+    la_brush(mut g,d,v,low,top,p.up*1.1,bronze,sharp,false)
+    for sign in [ -1.0f64,1.0] {
+        let a=port_pin(p,x-1.8,0.0,h-7.8)
+        let b=port_pin(p,x-1.8,8.5*sign,h-7.8)
+        let c=port_pin(p,x+10.5*sign,6.7*sign,13.0)
+        la_brush(mut g,d,v,a,b,p.up*0.67,bronze,sharp,false)
+        la_brush(mut g,d,v,b,top,p.up*0.24,bronze,sharp*3/4,false)
+        la_brush(mut g,d,v,c,a,p.up*0.19,bronze,sharp*2/3,false)
+    }
+}
+
+priv fn port_liner(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64)->bool {
+    let h=port_liner_body()
+    let center=la_xy(v,h.e,h.n,0.0)
+    let cast=if l.strength>0 {43.2*std.f64.max(std.f64.abs(l.shift.x),std.f64.abs(l.shift.y))} else {0.0}
+    let pad=(75.0+cast)*v.zoom+3.0
+    if center.x< -pad || center.x>1280.0+pad || center.y< -pad || center.y>832.0+pad {return false}
+    let fade=la_101_taper((v.zoom-0.019)/0.11)
+    if fade<0.002 {return false}
+    let p=port_deck(v,h,fade)
+    p.detail=(p.alpha.to_f64()*la_101_taper((v.zoom-0.055)/0.42)).to_i32()
+    let sharp=(p.detail.to_f64()*la_101_taper((v.zoom-0.36)/2.2)).to_i32()
+    if p.detail<p.alpha {
+        let a=port_pin(p, -136.0,0.0,10.0)
+        let b=port_pin(p,140.0,0.0,10.0)
+        la_brush(mut g,d,v,a,b,p.up*24.0,sun_pixel(0xb5a892,0x97613c,l.sky),p.alpha-p.detail,false)
+    }
+    if p.detail<=0 {return true}
+    port_liner_shade(mut g,d,v,l,p)
+    port_liner_shell(mut g,d,v,l,p)
+    let trim=sun_pixel(0xe4ddc7,0x958369,l.sky)
+    let wall=sun_pixel(0xd1cdbf,0x6a645b,l.sky)
+    let teak=sun_pixel(0xae865a,0x514137,l.sky)
+    let dark=sun_pixel(0x344253,0x1a2432,l.sky)
+    // The promenade includes the open afterdeck and the forward
+    // observation area. The stepped terraces narrow toward the stern.
+    port_box(mut g,d,p, -130.7, -103.0, -9.5,9.5,11.8,13.25,wall,p.detail)
+    port_box(mut g,d,p, -126.0, -96.0, -10.7,10.7,13.25,14.45,teak,p.detail)
+    port_box(mut g,d,p, -118.0, -99.0, -8.5,8.5,14.45,16.1,wall,p.detail)
+    port_box(mut g,d,p, -103.0,87.0, -14.3,14.3,11.8,18.5,trim,p.detail)
+    port_box(mut g,d,p, -104.0,90.0, -15.1,15.1,18.5,19.35,teak,p.detail)
+    port_liner_rooms(mut g,d,v,l,p,ms,sharp)
+    port_box(mut g,d,p, -79.0,84.0, -10.4,10.4,19.35,22.85,wall,p.detail)
+    port_box(mut g,d,p, -80.0,85.0, -11.0,11.0,22.85,23.28,trim,p.detail)
+    // A glazed bridge overhanging the promenade, with viewing wings
+    // and narrow exterior railings. Keep the ship's foredeck open.
+    port_box(mut g,d,p,69.0,86.4, -16.0,16.0,23.28,24.55,trim,p.detail)
+    port_box(mut g,d,p,70.5,85.4, -12.5,12.5,24.55,26.6,dark,p.detail)
+    port_box(mut g,d,p,69.8,86.0, -13.0,13.0,26.6,27.25,trim,p.detail)
+    if sharp>0 {
+        let lever=sun_pixel(0x786d61,0x53463b,l.sky)
+        // Continuous timber rail on the two exposed deck edges, with
+        // an inset run of vents, deck machinery and a raised skylight.
+        for i in 0u64..16 {
+            let a=PORT_LINER[i]
+            let b=PORT_LINER[i+1]
+            if a.0>= -104.0 && b.0<=90.0 {continue}
+            for side in [true,false] {
+                let y0=if side {a.1} else {a.2}
+                let y1=if side {b.1} else {b.2}
+                let u=port_pin(p,a.0,y0,12.93+std.f64.max(0.0,a.0-84.0)*0.048)
+                let w=port_pin(p,b.0,y1,12.93+std.f64.max(0.0,b.0-84.0)*0.048)
+                la_brush(mut g,d,v,u,w,p.up*0.35,trim,sharp,false)
+            }
+        }
+        port_box(mut g,d,p, -74.0, -51.0, -4.1,4.1,23.28,24.65,wall,sharp)
+        for i in 0i32..5 {
+            let x= -72.7+i.to_f64()*4.25
+            port_box(mut g,d,p,x,x+3.4, -3.25,3.25,24.65,24.99,dark,sharp)
+        }
+        for x in [ -9.0f64,36.2] {
+            port_box(mut g,d,p,x-6.0,x+6.0, -3.7,3.7,23.28,24.8,wall,sharp)
+            for k in 0i32..4 {
+                let u=x-4.6+2.85*k.to_f64()
+                la_brush(mut g,d,v,port_pin(p,u, -2.9,24.9),port_pin(p,u,2.9,24.9),
+                    p.up*0.72,lever,sharp,false)
+            }
+        }
+        for side in [ -1.0f64,1.0] {
+            let y=side*14.7
+            la_brush(mut g,d,v,port_pin(p, -103.0,y,20.5),port_pin(p,87.0,y,20.5),
+                p.up*0.34,trim,sharp,false)
+            for j in 0i32..15 {
+                let x= -85.0+10.5*j.to_f64()
+                let foot=port_pin(p,x,side*12.8,19.35)
+                let crown=port_pin(p,x,side*14.4,22.5)
+                la_brush(mut g,d,v,foot,crown,p.up*0.61,trim,sharp,false)
+                la_brush(mut g,d,v,crown,port_pin(p,x,side*15.2,21.7),p.up*0.59,trim,sharp,false)
+            }
+            for j in 0i32..6 {
+                let x= -69.0+21.6*j.to_f64()
+                let u=side*6.6
+                port_box(mut g,d,p,x,x+6.0,u-1.5,u+1.5,23.28,24.9,wall,sharp)
+                port_box(mut g,d,p,x+0.6,x+5.2,u-1.2,u+1.2,24.9,25.18,dark,sharp)
+            }
+            for x in [ -133.0f64,108.0,125.0] {
+                let u=side*4.8
+                let z=if x>0.0 {14.1f64} else {11.9}
+                port_box(mut g,d,p,x,x+4.2,u-1.2,u+1.2,z,z+1.8,wall,sharp)
+            }
+        }
+    }
+    let calendar=la_date(ms)
+    let holiday=calendar.month==12
+    port_liner_mast(mut g,d,v,p,l, -102.0,48.0,sharp)
+    for q in PORT_FUNNELS {
+        if sharp>0 {
+            let x=q.0
+            let housing=sun_pixel(0x5c544d,0x4b3c31,l.sky)
+            port_box(mut g,d,p,x-6.7,x+6.7, -4.5,4.5,23.28,24.1,housing,sharp)
+        }
+        port_liner_funnel(mut g,d,p,l,q,holiday,sharp)
+    }
+    port_liner_mast(mut g,d,v,p,l,105.0,53.0,sharp)
+    if sharp>0 && l.level<65536 {
+        let lit=(65536-l.level)*sharp/65536
+        // Upper deck rail lighting. Room occupancy follows the selected
+        // clock, so rewinding restores the same windows.
+        for i in 0i32..33 {
+            let a=i.to_f64()/32.0
+            let x= -102.0+195.0*a
+            let y= -14.45
+            let z=20.6
+            let amber=if i%3==1 {0xf4c57bu32} else {0xffdb9b}
+            la_oval(mut g,d,port_pin(p,x,y,z),p.up*0.58,p.up*0.56,amber,lit*4/5)
+        }
+    }
+    true
+}

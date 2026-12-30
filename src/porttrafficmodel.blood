@@ -136,7 +136,9 @@ priv fn port_pilot_point(path:[(f64,f64,f64)],long_beach:bool,t:f64)->MapPin {
     let sin=std.f64.sin(phase)
     let at=station+425.0*sin
     let body=port_path(path,at,PortBerth{}).body
-    let alongside=if long_beach {30.0f64} else {27.5}
+    // Keep 2.4 m between hulls at transfer, as either ship changes.
+    let beam=port_slots()[if long_beach {20u64} else {14}].width
+    let alongside=0.5*beam+(if long_beach {3.0f64} else {2.5})+2.4
     let across=(alongside+215.0*sin*sin*sin*sin)*std.f64.cos(phase)
     MapPin{x:body.e+across*body.dn,y:body.n-across*body.de}
 }
@@ -170,6 +172,10 @@ priv fn port_assist(ship:PortShip,long_beach:bool,t:f64)->PortShip {
 }
 
 priv fn port_model(mut ships:[PortShip],ms:i64)->u64 {
+    port_model_weather(mut ships,ms,PortMet{})
+}
+
+priv fn port_model_weather(mut ships:[PortShip],ms:i64,met:PortMet)->u64 {
     if ships.len()<44 {return 0}
     let slots=port_slots()
     let la_ms=(ms%72000000+72000000-1798513308000i64%72000000)%72000000
@@ -204,26 +210,16 @@ priv fn port_model(mut ships:[PortShip],ms:i64)->u64 {
             }
         }
         if p.alpha<=0.0 {continue}
+        p.station=i.to_i32()
         p.paint=(i.to_i32()*7+2)%12
         ships[count]=p
         count+=1
     }
-    // NOAA ENC Harbor layer 65, anchor berths B-2/3/5/6/8, D-5/6
-    // and F-4/5/9/11. The occupancy and slow swing are illustrative.
-    let anchors=[(639.2f64, -35498.1f64),(1185.0, -35079.2),(575.2, -36182.7),
-        (1534.6, -35724.2),(875.1, -36900.1),(5855.8, -36204.8),(6692.7, -36214.4),
-        (7788.1, -39064.5),(9298.0, -38999.9),(9127.9, -41543.1),(8956.9, -42895.9)]
-    for j in 0u64..anchors.len() {
-        let q=anchors[j]
-        let tide=(ms%44714000).to_f64()*(std.f64.TAU/44714000.0)
-        let angle=3.62+0.67*std.f64.sin(tide)+0.14*std.f64.sin(j.to_f64()*8.92+3.0*tide)
-        let dx=std.f64.sin(angle)
-        let dy=std.f64.cos(angle)
-        let length=if j<=4 {168.0+10.0*j.to_f64()} else {229.0+32.0*(j%4).to_f64()}
-        let hull=PortBerth{e:q.0-dx*length*0.59,n:q.1-dy*length*0.59,de:dx,dn:dy,
-            length:length,width:length*0.16}
-        ships[count]=PortShip{body:hull,kind:if j==2 || j==7 || j==8 || j==10 {1} else {2},
-            state:2,paint:j.to_i32()}
+    let circles=port_circles()
+    for j in 0u64..circles.len() {
+        let c=circles[j]
+        let wind=if met.selected==0 {PortMetWind{}} else {portmet_sample(met,ms,c.e,c.n).wind}
+        ships[count]=harbor_rest(c,j,ms,wind)
         count+=1
     }
     ships[count]=port_pilot(PORT_LA,false,la)
@@ -248,12 +244,24 @@ priv fn port_model(mut ships:[PortShip],ms:i64)->u64 {
 
 priv fn port_snapshot(mut ships:[PortShip],ms:i64,data:[u8])->u64 {
     if ms<1577836800000 || ms>=4102444800000 {return 0}
+    port_snapshot_weather(mut ships,ms,data,PortMet{})
+}
+
+priv fn port_snapshot_weather(mut ships:[PortShip],ms:i64,data:[u8],met:PortMet)->u64 {
+    if ms<1577836800000 || ms>=4102444800000 {return 0}
     let n=port_observed(mut ships,ms,data)
-    if n>=0 {n.to_u64()} else {port_model(mut ships,ms)}
+    if n>=0 {return n.to_u64()}
+    let gain=port_fallback_gain(data,ms)
+    if gain<0.002 {return 0}
+    let count=port_model_weather(mut ships,ms,met)
+    if gain<1.0 {
+        for i in 0u64..count {ships[i].alpha*=gain}
+    }
+    count
 }
 
 fn port_berths(mut out:[PortBerth],ms:i64,data:[u8])->u64 {
-    let ships=[PortShip{};128]
+    let ships=[PortShip{};768]
     let n=port_snapshot(mut ships,ms,data)
     port_moored(mut out,ships[..n])
 }
@@ -262,7 +270,8 @@ priv fn port_moored(mut out:[PortBerth],ships:[PortShip])->u64 {
     let count=0u64
     for i in 0u64..ships.len() {
         let p=ships[i]
-        if p.kind==1 && p.state==1 && count<out.len() && count<48 {
+        // A partially visible fallback is not ready to receive a lift.
+        if p.kind==1 && p.state==1 && p.alpha>=1.0 && count<out.len() && count<48 {
             out[count]=p.body
             count+=1
         }

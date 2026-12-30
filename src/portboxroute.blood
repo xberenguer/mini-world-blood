@@ -1,0 +1,178 @@
+namespace projector
+
+// Pier 400. Distances are metres in the same quay frame used by
+// portjob_pose and the truck and rail exchanges. Time increases from
+// vessel to stack, including for an export played in reverse.
+@derive(Copy)
+struct BoxRoad {
+    station:f64,launch:f64,aisle:f64,stand:f64,dir:f64
+    first:f64,through:f64,last:f64
+}
+
+priv fn portbox_road(key:u64)->BoxRoad {
+    let station=portyard_slots()[key].to_f64()
+    let aisle=if key==66 {565.6f64} else if key==72 {1093.0} else {1446.0}
+    let launch=if key==66 {aisle} else {station+23.0}
+    let stand=portrail_origin(key)+24.5*portrail_sign(key)
+    let dir= -portrail_sign(key)
+    let first=launch-station-12.5
+    let a=first+12.5*std.f64.TAU*0.25+67.5
+    if key!=66 {a+=std.f64.abs(aisle-launch)+24.8*(std.f64.TAU*0.25-2.0)}
+    let last=14.0*std.f64.TAU*0.25+std.f64.abs(aisle-stand)-14.0
+    BoxRoad{station:station,launch:launch,aisle:aisle,stand:stand,dir:dir,first:first,through:a,last:last}
+}
+
+@inline
+priv fn portbox_age(job:PortJob,ms:i64)->i64 {
+    if job.exporting {job.start+PORTJOB_CYCLE-1-ms} else {ms-job.start}
+}
+
+@inline
+priv fn portbox_time(job:PortJob,age:i64)->i64 {
+    if job.exporting {job.start+PORTJOB_CYCLE-1-age} else {job.start+age}
+}
+
+// The quay handler owns the box through the twistlock and first lift.
+// At 360 s the same cargo is the top unit in the job's exact pocket.
+@inline
+priv fn portbox_holds(age:i64)->bool {age>=99000 && age<360000}
+
+// Resolve the selected cycle even when it is no longer the cycle at
+// this crane. Only the three regular calls have a transfer plan.
+priv fn portbox_pick(ms:i64,key:u64,ships:[PortBerth])->PortJob {
+    if ms<1577836800000 || ms>=4102444800000 ||
+            (key!=66 && key!=72 && key!=73) {return PortJob{}}
+    let day=(ms/PORTGATE_DAY).to_i32()
+    for outward in [false,true] {
+        let job=if key==66 {portgate_job(day+(if outward { -1i32} else {1}),outward)}
+            else {portjob_selected(portjob_origin(ms),key,outward)}
+        if !job.active {continue}
+        let age=portbox_age(job,ms)
+        if age<99000 || age>=376000 {continue}
+        // The berth must be valid for the original crane cycle. A
+        // missing recording is never evidence of a modeled movement.
+        return portjob_land(job.start,key,0,ships)
+    }
+    PortJob{}
+}
+
+// Turn between perpendicular legs with matching tangents. Clamping
+// the distance lets the same function describe either direction.
+priv fn portbox_arc(x:f64,y:f64,u:f64,w:f64,turn:f64,r:f64,s:f64)->PortRailLoad {
+    let a=std.f64.clamp(s/r,0.0,std.f64.TAU*0.25)
+    let sn=std.f64.sin(a)
+    let cs=std.f64.cos(a)
+    let off=turn*(1.0-cs)
+    PortRailLoad{x:x+r*(u*sn-w*off),y:y+r*(w*sn+u*off),z:1.30,
+        u:u*cs-turn*w*sn,w:w*cs+turn*u*sn}
+}
+
+// Clear the crane's rear leg, cross both circulating lanes and
+// complete the lateral move on the open apron before the first stack.
+priv fn portbox_start(r:BoxRoad,s:f64)->PortRailLoad {
+    if s<r.first {return PortRailLoad{x:r.station+s,y:18.0,z:1.30,u:1.0,w:0.0}}
+    let arc=std.f64.TAU*0.25
+    let a=s-r.first
+    if a<12.5*arc {return portbox_arc(r.launch-12.5,18.0,1.0,0.0,1.0,12.5,a)}
+    let b=a-12.5*arc
+    if b<27.5 || r.launch==r.aisle {
+        return PortRailLoad{x:r.launch,y:30.5+b,z:1.30,u:0.0,w:1.0}
+    }
+    let c=b-27.5
+    if c<14.0*arc {return portbox_arc(r.launch,58.0,0.0,1.0,r.dir,14.0,c)}
+    let d=c-14.0*arc
+    // Tighter turn here keeps the trailing corners clear of the first mast.
+    let across=std.f64.abs(r.launch-r.aisle)-24.8
+    if d<across {return PortRailLoad{x:r.launch-r.dir*(14.0+d),y:72.0,z:1.30,u: -r.dir,w:0.0}}
+    let e=d-across
+    if e<10.8*arc {return portbox_arc(r.aisle+r.dir*10.8,72.0, -r.dir,0.0, -r.dir,10.8,e)}
+    PortRailLoad{x:r.aisle,y:82.8+e-10.8*arc,z:1.30,u:0.0,w:1.0}
+}
+
+priv fn portbox_end(r:BoxRoad,s:f64)->PortRailLoad {
+    let arc=14.0*std.f64.TAU*0.25
+    if s<arc {return portbox_arc(r.aisle,526.6,0.0,1.0, -r.dir,14.0,s)}
+    PortRailLoad{x:r.aisle+r.dir*(14.0+s-arc),y:540.6,z:1.30,u:r.dir,w:0.0}
+}
+
+// Portyard_haul has equally spaced carriers in two opposite lanes.
+// Solve the nearest gap at the instant our axle crosses. A 26 m
+// guard includes both 40 ft lengths and motion through the crossing.
+// Only the selected carrier waits. Other vehicle clocks keep running.
+priv fn portbox_gap(q:PortAxis,x:f64,ms:i64,lane:i32)->f64 {
+    let span=portyard_run(q,0)
+    let len=span.1-span.0
+    let count=std.num.max(1,(len/225.0).to_i32())
+    let pitch=len/count.to_f64()
+    let speed=if lane==0 {4.5f64} else {5.3}
+    let period=(len*1000.0/speed).to_i64()
+    let age=(ms+auto_seed(10,3454+lane).to_i64())%period
+    let u=len*age.to_f64()/period.to_f64()
+    let next=if lane==0 {span.0+u} else {span.1-u}
+    let f=(x-next)/pitch
+    std.f64.abs(f-std.f64.round(f))*pitch
+}
+
+priv fn portbox_crossing(r:BoxRoad,lane:i32)->f64 {
+    let y=if lane==0 {40.8f64} else {47.5}
+    2.5+(r.first+12.5*std.f64.TAU*0.25+y-30.5)/3.55
+}
+
+priv fn portbox_wait(q:PortAxis,r:BoxRoad,job:PortJob)->f64 {
+    let a=99000+(portbox_crossing(r,0)*1000.0).to_i64()
+    let b=99000+(portbox_crossing(r,1)*1000.0).to_i64()
+    for i in 0i64..=25 {
+        if portbox_gap(q,r.launch,portbox_time(job,a+1000*i),0)>=26.0 &&
+                portbox_gap(q,r.launch,portbox_time(job,b+1000*i),1)>=26.0 {return i.to_f64()}
+    }
+    26.0
+}
+
+// The bends run at 3.55 m/s, with a five second ramp at either
+// end. A long transverse leg gains 54.25 m over 35 seconds. The
+// main straight changes cruising speed after any crossing wait.
+// Joining both speed ramps analytically keeps the box continuous
+// under a rewind without caching any prior vehicle position.
+@inline
+priv fn portbox_run(t:f64)->f64 {
+    if t<=0.0 {0.0f64} else if t<5.0 {0.355*t*t} else {3.55*(t-2.5)}
+}
+
+priv fn portbox_boost(t:f64)->f64 {
+    if t<=0.0 {return 0.0}
+    if t>=35.0 {return 54.25}
+    if t<4.0 {return 1.75*t*t/8.0}
+    if t>31.0 {return 54.25-1.75*(35.0-t)*(35.0-t)/8.0}
+    1.75*(t-2.0)
+}
+
+priv fn portbox_drive(r:BoxRoad,t:f64,wait:f64)->PortRailLoad {
+    let start=99.0+wait
+    let before=r.through>200.0
+    let after=r.last>200.0
+    let first=start+2.5+(r.through-(if before {54.25f64} else {0.0}))/3.55
+    let last=295.0-2.5-(r.last-(if after {54.25f64} else {0.0}))/3.55
+    if t<first {
+        let s=portbox_run(t-start)
+        return portbox_start(r,s+(if before {portbox_boost(t-start-26.0)} else {0.0}))
+    }
+    if t>=last {
+        let s=portbox_run(295.0-t)
+        return portbox_end(r,r.last-s-(if after {portbox_boost(288.0-t)} else {0.0}))
+    }
+    let elapsed=t-first
+    let span=last-first
+    let cruise=(428.6-3.55*8.0)/(span-8.0)
+    let ramp=if elapsed<8.0 {elapsed*elapsed/16.0}
+        else if last-t<8.0 {span-8.0-(last-t)*(last-t)/16.0}
+        else {elapsed-4.0}
+    let y=98.0+3.55*elapsed+(cruise-3.55)*ramp
+    PortRailLoad{x:r.aisle,y:y,z:1.30,u:0.0,w:1.0}
+}
+
+priv fn portbox_load(r:BoxRoad,job:PortJob,t:f64,wait:f64)->PortRailLoad {
+    if t>=329.0 {return portrail_rack(portjob_pose(job),job.key,360.0-t)}
+    let p=portbox_drive(r,t,wait)
+    p.z+=0.32*portyard_motion(t,275.0,8.0)-0.22*portyard_motion(t,295.0,4.0)
+    p
+}

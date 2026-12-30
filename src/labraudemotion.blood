@@ -1,0 +1,144 @@
+namespace projector
+
+// The four streams use the solar clock and seasonal beach demand.
+// All arrivals are modeled. Debounce a crossing by keying the whole
+// visit, including a wait on either approach, to a single UTC slot.
+@derive(Copy)
+struct BraudeVisit {
+    visible:bool=false,at:i64=0,id:i32=0,speed:f64=0.0
+}
+
+priv fn braude_visit(ms:i64,k:i32,date:i32)->BraudeVisit {
+    let span=if k==0 {42000i64} else {51000}
+    let slot=ms/span
+    let id=grain(date+3279*k,slot.to_i32())
+    let center=slot*span+span/2+(grain(id,71)%4701-2350).to_i64()
+    let pace=1.29+0.01*(grain(id,117)%24).to_f64()
+    BraudeVisit{visible:id%6!=0,at:center,id:id,speed:if id%7<4 {pace} else { -pace}}
+}
+
+@derive(Copy)
+struct BraudeFlow {
+    bike:bool,dir:f64,lane:f64,pace:f64,key:i32
+}
+
+priv fn braude_flow(date:i32,i:i32)->BraudeFlow {
+    let bike=i<2
+    let sign=if i%2==0 {1.0f64} else { -1.0}
+    let key=grain(date,1401+i)
+    BraudeFlow{bike:bike,dir:sign,key:key,
+        lane:if bike {1.8288-1.51*sign} else { -3.048-0.88*sign},
+        pace:if bike {3.71+0.01*(key%32).to_f64()} else {1.29+0.01*(key%18).to_f64()}}
+}
+
+const BRAUDE_PERIOD:i64=25800
+
+// The jitter is bounded. Even a rider who stops at both stripes has
+// time to exit before the following rider closes the last few metres.
+priv fn braude_depart(f:BraudeFlow,slot:i64)->i64 {
+    slot*BRAUDE_PERIOD+(f.key%20900+2000+grain(f.key,slot.to_i32())%1901-950).to_i64()
+}
+
+@derive(Copy)
+struct BraudeMotion {
+    along:f64,rate:f64,waiting:i32= -1
+}
+
+// Recover a pass from the fixed entry instant. Work down the path in
+// travel order so that a wait at the first crossing shifts arrival at
+// the second. The signed lane is independent of the camera and zoom.
+priv fn braude_trip(f:BraudeFlow,date:i32,start:i64,ms:i64)->BraudeMotion {
+    let r=if f.bike {1.44f64} else {0.84}
+    let center=if f.bike {1.8288f64} else { -3.048}
+    let clear=if f.bike {3.05f64} else {2.18}
+    let margin=if f.bike {5.48f64} else {3.58}
+    let from=if f.dir>0.0 {0.0f64} else {BRAUDE_END}
+    let elapsed=(ms-start).to_f64()*0.001
+    let lag=0.0f64
+    for i in 0i32..2 {
+        let k=if f.dir>0.0 {i} else {1-i}
+        let (s,skew)=braude_zebra(k)
+        // Correct the lane chainage for its crossing angle and turn.
+        let heading=if k==0 {0.1562f64} else {0.0058}
+        let target=s+f.lane*(skew-heading)
+        let free=lag+f.dir*(target-from)/f.pace
+        let stop=free-margin/f.pace
+        if elapsed<stop-r {break}
+        let p=braude_visit(start+(free*1000.0).to_i64(),k,date)
+        if !p.visible {continue}
+        let at=(p.at-start).to_f64()*0.001+center/p.speed
+        if std.f64.abs(free-at)>3.76 {continue}
+        let release=std.f64.max(r+0.42,at+clear-stop)
+        let t=elapsed-stop
+        if t>=release+2.0*r {
+            lag+=release+r
+            continue
+        }
+        // Integrate constant braking to zero and the matching restart.
+        let u=if t<r {t-r} else {std.f64.max(0.0,t-release)}
+        let speed=f.pace*std.f64.abs(u)/(2.0*r)
+        return BraudeMotion{along:target+f.dir*(0.5*u*speed-margin),rate:speed,waiting:k}
+    }
+    BraudeMotion{along:from+f.dir*f.pace*(elapsed-lag),rate:f.pace}
+}
+
+priv fn braude_arrival(mut g:[u32],d:[u16],v:LaView,l:BasinLight,f:BraudeFlow,
+        visit:BraudeMotion,id:i32,gain:f64) {
+    let s=visit.along
+    let fade=gain*roof_curve(std.f64.min(s-4.0,BRAUDE_END-s-4.0)*0.083)
+    if fade<1.0 {return}
+    let pair=if f.bike {id%7==1} else {id%3==2}
+    let space=if !pair {0.0f64} else if f.bike {0.66} else {0.393}
+    for j in 0i32..(if pair {2i32} else {1}) {
+        let who=if j==0 {id} else {grain(id,317)}
+        let along=s-(if j==0 {0.0f64} else {0.28*f.dir})
+        let y=f.lane+space*(2*j-1).to_f64()+0.069*std.f64.sin(0.088*s+who.to_f64())
+        let axis=braude_lane(along,y,f.dir)
+        if !grand_in(portyard_xy(v,axis,0.0,0.0,0.0),1.55*v.zoom+3.0) {continue}
+        let turn=f.dir*s
+        if f.bike {
+            braude_ride(mut g,d,v,l,axis,who,turn*1.66+who.to_f64(),visit.rate,fade.to_i32())
+        } else {
+            let stride=std.f64.sin(turn*4.49+who.to_f64())*roof_curve(visit.rate)
+            braude_walk(mut g,d,v,l,axis,who,stride,fade.to_i32())
+        }
+    }
+}
+
+fn la_strand_pass(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,air:RegionAir,m:PortMetSample) {
+    if !(v.zoom>1.08) || !braude_here(g,d,v) || ms<1609459200000 || ms>=4102444800000 {return}
+    let t=la_location_date(ms,34.00768, -118.49401)
+    if t.year<2021 {return}
+    let q=beach_demand(t,air,m,playa_access(t))
+    if q.walk<=0.0 || air.sky.rain {return}
+    let gain=roof_curve((v.zoom-1.08)/3.68)*roof_curve(q.walk*5.0)
+    if gain*256.0<1.0 {return}
+    braude_parked(mut g,d,v,l,q,gain)
+    // The far lane goes first. Candidate count is bounded by the time
+    // needed to walk the whole route, including two complete waits.
+    let last=ms/BRAUDE_PERIOD
+    for i in [1i32,0,3,2] {
+        let f=braude_flow(q.date,i)
+        let count=if f.bike {8i64} else {18}
+        for j in 0i64..count {
+            let start=braude_depart(f,last-j)
+            if start>ms {continue}
+            let id=grain(f.key+31,(last-j).to_i32())
+            let power=beach_presence(0.11+0.94*q.walk,id)
+            if power<=0 {continue}
+            let visit=braude_trip(f,q.date,start,ms)
+            braude_arrival(mut g,d,v,l,f,visit,id,power.to_f64()*gain)
+        }
+    }
+    for k in 0i32..2 {
+        let p=braude_visit(ms,k,q.date)
+        if !p.visible {continue}
+        let y=(ms-p.at).to_f64()*0.001*p.speed
+        let fade=(256.0*gain*roof_curve((y+12.0)/4.0)*roof_curve((17.0-y)/4.0)).to_i32()
+        if fade<=0 {continue}
+        let axis=braude_cross_axis(k,y,if p.speed>0.0 {1.0f64} else { -1.0})
+        if grand_in(portyard_xy(v,axis,0.0,0.0,0.0),1.55*v.zoom+3.0) {
+            braude_walk(mut g,d,v,l,axis,p.id,std.f64.sin(4.52*y),fade)
+        }
+    }
+}

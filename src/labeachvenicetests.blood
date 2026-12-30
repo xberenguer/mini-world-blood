@@ -1,0 +1,87 @@
+namespace projector
+
+test "LA Beach packed channel adjustments equal scalar clamped ink on both beaches" {
+    for r in [0u32,1,14,31,88,190,224,254,255] {
+        for g in [0u32,1,48,183,252,255] {
+            for b in [0u32,1,22,72,150,222,253,255] {
+                let x=(r<<16)|(g<<8)|b
+                for n in [ -167i32, -86, -27, -11, -2, -1,0,1,2,18,38,93,163] {
+                    assert beach_tint(x,n)==tint(x,n)
+                    let pixels=[x,x,x,x]
+                    beach_quad(mut pixels,0,n*16384+7091,22646)
+                    for j in 0u64..4 {
+                        assert pixels[j]==tint(x,n+((7091+j.to_i32()*22646)>>14))
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "LA Beach Venice measured hollow and crest, limited tide reach and sub-metre filtering" {
+    assert VENICE_RISE.len()==875 && VENICE_BANDS.len()==1023
+    for n in VENICE_RISE {assert n>=272 && n<=499}
+    for r in VENICE_BANDS {assert r>= -14 && r<=14}
+    let bias=[0.0f64;875]
+    let reverse=[0.0f64;875]
+    venice_facets(mut bias,MojaveSun{east:0.80,up:0.60,north:0.0},1.0)
+    venice_facets(mut reverse,MojaveSun{east: -0.80,up:0.60,north:0.0},1.0)
+    assert venice_hollow(80.0, -30.0)>0.99
+    assert venice_hollow(80.0, -76.0)==0.0 && venice_hollow(80.0,6.0)==0.0
+    assert venice_tone(bias,80.0, -30.0,0.5,0.9,1.0)<venice_tone(bias,80.0, -30.0,0.5,0.0,1.0)-19.0
+    // The measured edge leaves the old -67 m sample dry at both levels.
+    assert venice_tone(bias,0.0, -67.0,1.0,0.0,1.0)==venice_tone(bias,0.0, -67.0,0.0,0.0,1.0)
+    assert venice_tone(bias,0.0, -74.0,1.0,0.0,1.0)<venice_tone(bias,0.0, -74.0,0.0,0.0,1.0)
+    assert venice_tone(bias,0.0, -76.0,1.0,0.0,1.0)==0.0
+    assert venice_tone(bias,136.0,30.0,1.0,0.0,1.0)==0.0
+    assert venice_tone(bias,0.0,68.0,1.0,0.0,1.0)==0.0
+    assert std.f64.abs(bias[27*25+11]-reverse[27*25+11])>3.0
+    assert venice_flutes(24.0, -1.0)==0.0 && venice_flutes(0.0,48.0)==0.0
+    for path in 0i32..3 {
+        for s in -128i32..128 {
+            let x=venice_path(path,s.to_f64())
+            assert x> -31.0 && x<30.0
+            assert venice_hollow(s.to_f64(),x)==0.0
+        }
+    }
+}
+
+test "LA Beach Thornton solar relief respects depth, night, zoom and a shifted frame" {
+    let v=LaView{east: -21938.126,north: -6610.694,zoom:32.0}
+    let ms=1784402059000i64
+    let l=la_camera_sun(ms,v)
+    let a=Vec.filled(1280*832,0xbca58du32)
+    let b=Vec.filled(a.len(),0xbca58du32)
+    let d=Vec.filled(a.len(),0u16)
+    for i in 0u64..d.len() {if i%29==11 {d[i]=256}}
+    let dry=LaWetness{}
+    let sea=PortMetLevel{}
+    la_beach_sand(mut a,d,LaView{east:v.east,north:v.north,zoom:0.6},l,ms,dry,sea)
+    la_beach_sand(mut a,d,v,BasinLight{level:0},ms,dry,sea)
+    la_beach_sand(mut a,d[..3],v,l,ms,dry,sea)
+    for c in a {assert c==0xbca58d}
+    la_beach_sand(mut a,d,v,l,ms,dry,sea)
+    let n=0i32
+    for i in 0u64..d.len() {
+        if d[i]!=0 {assert a[i]==0xbca58d}
+        if a[i]!=0xbca58d {n+=1}
+        d[i]=0
+        a[i]=0xbca58d
+    }
+    assert n>410000
+    let other=la_ground(v,667.0,429.0)
+    let pan=LaView{east:other.x,north:other.y,zoom:32.0}
+    la_beach_sand(mut a,d,v,l,ms,dry,sea)
+    la_beach_sand(mut b,d,pan,l,ms,dry,sea)
+    let diff=0i32
+    for y in 0u64..819 {
+        for x in 0u64..1253 {
+            if a[(y+13)*1280+x+27]!=b[y*1280+x] {diff+=1}
+        }
+    }
+    assert diff<40
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    assert project(mut pixels,a,mut keys,mut tiles)>0 && ascii_frame(pixels)
+}

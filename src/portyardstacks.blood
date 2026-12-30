@@ -1,20 +1,53 @@
 namespace projector
 
+// Seven cumulative thresholds split a 255-step sample into eight
+// measured colour families. The roof never encodes a company name.
+// The low and high bytes of independent rolls vary hue and wear.
+@inline
+priv fn portroof_family(profile:u64,k:u64)->u64 {
+    if k<((profile>>24)&255) {
+        if k<((profile>>8)&255) {return if k<(profile&255) {0u64} else {1}}
+        return if k<((profile>>16)&255) {2u64} else {3}
+    }
+    if k<((profile>>40)&255) {return if k<((profile>>32)&255) {4u64} else {5}}
+    if k<((profile>>48)&255) {6} else {7}
+}
+
+@inline
+priv fn portroof_ink(profile:u64,id:i32)->u64 {
+    let f=portroof_family(profile,(id%255).to_u64())
+    let n=(id/255).to_u64()
+    if f==0 {
+        let rust=[12u64,13,14,15,16,2,19,10]
+        return rust[n%8]
+    }
+    if f==1 {return 3}
+    if f==2 {return 21}
+    if f==3 {return if n%4==0 {23u64} else {4}}
+    if f==4 {
+        let cool=[5u64,6,7,8,9,17,20]
+        return cool[n%7]
+    }
+    if f==5 {return 1}
+    if f==6 {return 18}
+    if n%3==0 {0} else if n%3==1 {11} else {22}
+}
+
 @derive(Copy)
 struct PortLid {left:u32=0,right:u32=0,pair:bool=false}
 
 @inline
-priv fn portyard_lid(key:i32,index:i32,paint:[u32])->PortLid {
+priv fn portyard_lid(key:i32,index:i32,profile:u64,paint:[u32])->PortLid {
     let n=auto_seed(key.to_i64(),index)
-    let face=paint[(n%12).to_u64()]
-    if n%7==0 {return PortLid{left:face,right:paint[(n/19%12).to_u64()],pair:true}}
+    let face=paint[portroof_ink(profile,n)]
+    if n%7==0 {return PortLid{left:face,right:paint[portroof_ink(profile,auto_seed(n.to_i64(),837))],pair:true}}
     PortLid{left:face,right:face}
 }
 
 // A single inverse across a stack roof resolves individual container
 // roofs without iterating over every box in a distant terminal.
 priv fn portyard_roof(mut g:[u32],d:[u16],v:LaView,a:MapPin,b:MapPin,c:MapPin,e:MapPin,
-        length:f64,width:f64,base:u32,key:i32,ink:PortInk) {
+        length:f64,width:f64,base:u32,key:i32,profile:u64,ink:PortInk) {
     let detail=portyard_power(v.zoom,0.21,1.1)
     if detail==0 {
         la_plane(mut g,d,a,b,c,e,base,ink.base*7/8)
@@ -35,14 +68,14 @@ priv fn portyard_roof(mut g:[u32],d:[u16],v:LaView,a:MapPin,b:MapPin,c:MapPin,e:
     let ribs=portyard_power(v.zoom,9.0,17.0)
     // Generate each occupied slot once per bank. A larger future
     // survey can use the same paint function without a local table.
-    let paint=[0u32;12]
+    let paint=[0u32;24]
     let mix=(detail*7/8).to_u32()
     for i in 0u64..paint.len() {paint[i]=twilight(ink.tints[i],base,mix)}
     let count=cols.to_i32()
     let cells=[PortLid{};64]
     let limit=if v.zoom>=0.72 && count*rows.to_i32()<=64 {rows.to_i32()} else {0}
     for j in 0i32..limit {
-        for i in 0i32..count {cells[(j*count+i).to_u64()]=portyard_lid(key,i+103*j,paint)}
+        for i in 0i32..count {cells[(j*count+i).to_u64()]=portyard_lid(key,i+103*j,profile,paint)}
     }
     let pts=[a,b,c,e,a]
     let top=832i32
@@ -75,7 +108,7 @@ priv fn portyard_roof(mut g:[u32],d:[u16],v:LaView,a:MapPin,b:MapPin,c:MapPin,e:
             let i=col.to_i32()
             let j=row.to_i32()
             let lid=if i<0 || j<0 || i>=count || j>=limit {
-                portyard_lid(key,i+103*j,paint)
+                portyard_lid(key,i+103*j,profile,paint)
             } else {cells[(j*count+i).to_u64()]}
             // Occasional pairs of twenties share a forty-foot bay.
             let along=if lid.pair {2.0*(u-col)} else {u-col}
@@ -98,7 +131,7 @@ priv fn portyard_roof(mut g:[u32],d:[u16],v:LaView,a:MapPin,b:MapPin,c:MapPin,e:
 }
 
 priv fn portyard_heap(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,ink:PortInk,
-        cx:f64,cy:f64,len:f64,w:f64,height:f64,seed:i32,shadow:bool) {
+        cx:f64,cy:f64,len:f64,w:f64,height:f64,seed:i32,profile:u64,shadow:bool) {
     let px=portyard_xy(v,q,cx,cy,0.0)
     let margin=v.zoom*(0.21*(len+w)+0.28*height)+2.0
     let rx=height*l.shift.x*v.zoom
@@ -134,8 +167,7 @@ priv fn portyard_heap(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,ink:P
     let tb=portyard_shift(b,0.0,lift)
     let tc=portyard_shift(c,0.0,lift)
     let te=portyard_shift(e,0.0,lift)
-    let tint=if q.ident==5 && seed%5<3 {5u64}
-        else if q.ident==3 && seed%3==0 {0u64} else {(seed%12).to_u64()}
+    let tint=portroof_ink(profile,seed)
     let roof=twilight(ink.tints[tint],ink.asphalt,136)
     let dark=twilight(ink.steel,roof,129)
     let side=twilight(ink.asphalt,roof,88)
@@ -144,9 +176,9 @@ priv fn portyard_heap(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,ink:P
     if e.x>a.x {la_plane(mut g,d,b,c,tc,tb,side,ink.base)}
     else {la_plane(mut g,d,a,e,te,ta,side,ink.base)}
     if q.ident==7 {
-        portyard_roof(mut g,d,v,ta,te,tc,tb,w,len,roof,seed,ink)
+        portyard_roof(mut g,d,v,ta,te,tc,tb,w,len,roof,seed,profile,ink)
     } else {
-        portyard_roof(mut g,d,v,ta,tb,tc,te,len,w,roof,seed,ink)
+        portyard_roof(mut g,d,v,ta,tb,tc,te,len,w,roof,seed,profile,ink)
     }
 }
 
@@ -184,6 +216,7 @@ priv fn portyard_storage(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,
             let y=(k.to_f64()+0.5)*row-0.5*q.width
             for i in first..last {
                 let m=if reverse {last-1-i+first} else {i}
+                if q.ident==7 && portstorage_clear(id,k,m) {continue}
                 let grade=portyard_grade(density,layout,k*columns+m)
                 if grade==0 {continue}
                 let roll=auto_seed(id.to_i64()+15749,k*4096+m)
@@ -192,13 +225,14 @@ priv fn portyard_storage(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,
                 let fullness=std.num.min(16,6+grade+roll%4)
                 let nx=std.num.clamp((along*fullness+roll/10%12)/16,1,along)
                 let ny=std.num.clamp((across*fullness+roll/100%13)/16,1,across)
-                let h=1+std.num.min(4,(grade+roll/1000%9)/5)
+                let h=1+std.num.min(if end_on {2i32} else {4},(grade+roll/1000%9)/5)
                 let length=dx*nx.to_f64()-0.18
                 let width=dy*ny.to_f64()-0.18
                 let shift=(cell-length)*(if roll/10000%2==0 {0.38} else { -0.38})
                 let inset=(row-width)*(if roll/100000%2==0 {0.38} else { -0.38})
                 let x=(m.to_f64()+0.5)*cell+shift
-                portyard_heap(mut g,d,v,q,l,ink,x,y+inset,length,width,2.6*h.to_f64(),roll,pass==0)
+                let zone=(3*id+((2*m+1)*3)/(2*columns)).to_u64()
+                portyard_heap(mut g,d,v,q,l,ink,x,y+inset,length,width,2.6*h.to_f64(),roll,PORT_ROOFS[zone],pass==0)
             }
         }
     }
