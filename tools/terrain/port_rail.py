@@ -105,8 +105,8 @@ def measured(path):
     return stations
 
 
-def check(stations, harbor, folder):
-    """Use the registered county packs to verify the full track and transfer footprints."""
+def roof_shapes(folder):
+    """County pack roof shapes in local Pier 400 coordinates."""
     roofs = []
     for name, edition in (("la-basin-buildings.bin", wire.CORE),
                           ("la-basin-repairs.bin", wire.NORTH),
@@ -126,6 +126,12 @@ def check(stations, harbor, folder):
             if -3200 < x < 1150 and -38000 < y < -34500:
                 for roof, *_ in reader.records(raw, pos, x, y, False):
                     roofs.append(affine_transform(roof, [U/2, V/2, -V/2, U/2, *MATRIX[4:]]))
+    return roofs
+
+
+def check(stations, harbor, folder):
+    """Use the registered county packs to verify the full track and transfer footprints."""
+    roofs = roof_shapes(folder)
     walls = sh.STRtree(roofs)
     sea = affine_transform(port_traffic.water(harbor_osm.elements(harbor)), MATRIX)
     rail = sh.MultiLineString([stations[k] for k in TRACKS + SPURS])
