@@ -37,13 +37,28 @@ priv fn bcn_place_bodies(mut frame:BcnScene) {
 // Keep the unconverted scene available to the surrounding world. A city
 // may cover a corner even when the focus falls beyond the city rectangle.
 fn bcn_paint(mut frame:BcnScene,raw:[u8],v:LaView,ms:i64,ref_z:f64,area:[u32],lamps:[u32]) {
+    bcn_still(mut frame,raw,v,ms,ref_z,area,lamps)
+    copy_pixels(mut frame.surface,0,frame.base,0,frame.base.len())
+    bcn_motion(mut frame.surface,frame.depth,frame.airdepth,raw,v,ms,frame.light,ref_z,area.len()==BCR_WORDS)
+}
+
+// Only the lit monument uses the sub-bin cue. Relief changes y alone.
+// Match sag_visible's horizontal span for the upright body with one
+// extra column for roundoff. Solar shadows still use the full time bin.
+fn bcn_cue_columns(v:LaView)->bool {
+    let x=la_xy(v,SAG_E,SAG_N,0.0).x
+    let pad=24.0*v.zoom+1.0
+    x>= -pad && x<1280.0+pad
+}
+
+fn bcn_still(mut frame:BcnScene,raw:[u8],v:LaView,ms:i64,ref_z:f64,area:[u32],lamps:[u32]) {
     let land=raw[bcn_ground_start(raw)..bcn_bus_start(raw)]
     let harbor=if raw.len()==BCN3_BYTES {raw[BCN3_HARBOR..BCN3_ARTERIALS]}
         else if raw.len()==BCN2_BYTES {raw[BCN2_HARBOR..]} else {raw[..0]}
     let t=bcn_clock(ms,v)
     let stamp=ms/10000
     let site=bcn_lift(v,bcn_height(land,SAG_E,SAG_N)-ref_z)
-    let clock=bcn_sagrada_lights(t,ms)
+    let clock=if bcn_cue_columns(v) {bcn_sagrada_lights(t,ms)} else {0}
     let air=raw.len()==BCN3_BYTES && prat_frame(v,3070.0)
     if frame.sag!=clock || frame.stamp!=stamp || frame.pose.east!=v.east || frame.pose.north!=v.north || frame.pose.zoom!=v.zoom {
         // The cached geometry, terrain and cast shadows share one solar
@@ -86,21 +101,34 @@ fn bcn_paint(mut frame:BcnScene,raw:[u8],v:LaView,ms:i64,ref_z:f64,area:[u32],la
         frame.pose=v
         frame.light=l
     }
-    copy_pixels(mut frame.surface,0,frame.base,0,frame.base.len())
-    bcn_water(mut frame.surface,frame.depth,land,v,frame.light,ref_z,t,ms)
-    bcn_port(mut frame.surface,frame.depth,land,v,frame.light,ref_z,t,ms)
-    bcn_placa_activity(mut frame.surface,frame.depth,land,v,frame.light,ref_z,t,ms)
+}
+
+// BCR1 already has the airport. Keep its flights above the optical
+// city fade until the city can carry their full weight. Without BCR1
+// the metro is the only owner, including during the fade.
+fn bcn_city_flights(v:LaView,bytes:u64,has_region:bool)->bool {
+    bytes==BCN3_BYTES && (!has_region || v.zoom>=0.18)
+}
+
+fn bcn_motion(mut out:[u32],depth:[u16],airdepth:[u16],raw:[u8],v:LaView,ms:i64,l:BasinLight,ref_z:f64,has_region:bool) {
+    let land=raw[bcn_ground_start(raw)..bcn_bus_start(raw)]
+    let t=bcn_clock(ms,v)
+    let air=bcn_city_flights(v,raw.len(),has_region) && prat_frame(v,3070.0)
+    bcn_water(mut out,depth,land,v,l,ref_z,t,ms)
+    bcn_port(mut out,depth,land,v,l,ref_z,t,ms)
+    bcn_placa_activity(mut out,depth,land,v,l,ref_z,t,ms)
     if raw.len()>=BCN2_BYTES {
-        bcn_copa_nadal(mut frame.surface,frame.depth,land,v,frame.light,ref_z,ms)
-        bcn_boats(mut frame.surface,frame.depth,land,v,frame.light,ref_z,t,ms,harbor)
-        bcn_traffic(mut frame.surface,frame.depth,raw,land,v,frame.light,ref_z,t,ms)
+        let harbor=if raw.len()==BCN3_BYTES {raw[BCN3_HARBOR..BCN3_ARTERIALS]} else {raw[BCN2_HARBOR..]}
+        bcn_copa_nadal(mut out,depth,land,v,l,ref_z,ms)
+        bcn_boats(mut out,depth,land,v,l,ref_z,t,ms,harbor)
+        bcn_traffic(mut out,depth,raw,land,v,l,ref_z,t,ms)
     }
     if raw.len()==BCN3_BYTES {
-        bcn_rengle(mut frame.surface,frame.depth,land,v,frame.light,ref_z,t,ms)
-        bcn3_arterials(mut frame.surface,frame.depth,raw,raw[BCN3_ARTERIALS..],land,v,frame.light,ref_z,t,ms)
+        bcn_rengle(mut out,depth,land,v,l,ref_z,t,ms)
+        bcn3_arterials(mut out,depth,raw,raw[BCN3_ARTERIALS..],land,v,l,ref_z,t,ms)
     }
-    if air {bcn_airport_activity(mut frame.surface,frame.airdepth,v,frame.light,ref_z,t,ms)}
+    if air {bcn_airport_activity(mut out,airdepth,v,l,ref_z,t,ms)}
     let bus=bcn_bus_start(raw)
-    bcn_transit(mut frame.surface,frame.depth,v,frame.light,ms,t,raw[bus..bus+950],land,ref_z)
-    bcn_tram(mut frame.surface,frame.depth,v,frame.light,ref_z,t,ms)
+    bcn_transit(mut out,depth,v,l,ms,t,raw[bus..bus+950],land,ref_z)
+    bcn_tram(mut out,depth,v,l,ref_z,t,ms)
 }

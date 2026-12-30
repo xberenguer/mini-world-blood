@@ -68,6 +68,9 @@ struct AtlasInput {
     from_native:bool=false,x:f64=640.0,y:f64=416.0,drag:bool=false,pinch:bool=false,dirty:bool=true
 }
 struct AtlasSession {
+    stream_bcn:bool=false,catalan:LaStream=LaStream{},over_bcn:bool=false
+    // Retain just the admitted dimensions when the workers take ownership.
+    stream_size:u64=0
     inspection:bool=false
     clouds:CloudLayer=CloudLayer{}
     drive:TripMap=atlas_empty_drive(),drive_ready:bool=false,drive_pulse:i32= -1
@@ -138,7 +141,7 @@ fn atlas_camera(code:i64)->AtlasInput {
 }
 
 fn atlas_load(mut a:AtlasSession)->bool needs {std.sys.Fs,std.sys.Stdio} {
-    if a.chart.len()==0 {
+    if !a.stream_bcn && a.chart.len()==0 {
         let chart=la_read("earth.bin",EARTH_FILE)
         if !earth_valid(chart) {std.sys.Stdio.eprintln("Atlas · unavailable Earth survey");return false}
         a.chart=earth_with_relief(move chart,la_read("earth-relief.bin",EARTH_RELIEF_FILE))
@@ -196,9 +199,13 @@ fn atlas_load(mut a:AtlasSession)->bool needs {std.sys.Fs,std.sys.Stdio} {
 // run_city moved the admitted survey out of a.map for the render workers.
 // a.basin is a reusable pixel buffer, not evidence of regional coverage.
 fn atlas_available(a:AtlasSession,code:i64,survey:LaSurvey)->bool {
-    if !atlas_code(code) || code==PLACE_VEGAS || a.chart.len()==0 {return false}
+    let earth=if a.stream_bcn {survey.world.len()} else {a.chart.len()}
+    if !atlas_code(code) || code==PLACE_VEGAS || earth==0 {return false}
     if code==PLACE_EARTH {return true}
-    if code==PLACE_BARCELONA {return bcn_size(a.bcn.raw.len())}
+    if code==PLACE_BARCELONA {
+        if a.stream_bcn {return bcn_size(a.stream_size) && survey.catalonia.raw.len()==a.stream_size}
+        return bcn_size(a.bcn.raw.len())
+    }
     if !a.surveyed || survey.relief.len()!=LA_GROUND_BYTES {return false}
     if code>=PLACE_I15_JEAN && code<=PLACE_I15_CAJON {return a.drive_ready}
     la_camera_covered(atlas_camera(code).pose.town,survey.basin.len())
@@ -255,7 +262,25 @@ fn atlas_anchor(q:EarthView,x:f64,y:f64,dx:f64,dy:f64,ratio:f64)->EarthView {
 }
 
 fn atlas_move(mut p:AtlasInput,dx:f64,dy:f64,ratio:f64) {
-    p.pose.globe=planet_detail_anchor(p.detail,p.start.globe,p.x,p.y,dx,dy,ratio)
+    atlas_survey_move(mut p,dx,dy,ratio,BcnAtlas{})
+}
+
+fn atlas_survey_move(mut p:AtlasInput,dx:f64,dy:f64,ratio:f64,b:BcnAtlas) {
+    let start=p.start.globe
+    let dest=planet_survey_anchor(p.detail,start,p.x,p.y,dx,dy,ratio,b)
+    let high=std.f64.max(start.alt,dest.alt)
+    // Keep the same ground point under a grab in the native metre grid.
+    // Use the web globe's curvature crossover. Never quantise the anchor
+    // or use the size or position of the most recent worker page.
+    let fixed=dx==0.0 && dy==0.0 && (start.alt==dest.alt || (p.x==640.0 && p.y==416.0))
+    // Inspection resolves this hold inside its altitude search.
+    if !bcn_size(p.detail.bcn) && !fixed && high<150000.0 && (bcn_visible(b,start) || bcn_visible(b,dest)) {
+        let local=bcn_hold(b,start,p.x,p.y,p.x+dx,p.y+dy,dest.alt)
+        let k=roof_curve((150000.0-high)/65000.0)
+        dest.lat+=k*(local.lat-dest.lat)
+        dest.lon+=k*(local.lon-dest.lon)
+    }
+    p.pose.globe=dest
     let q=p.pose.globe
     if q.alt<PLANET_LEVEL && q.lat>33.0 && q.lat<35.0 && q.lon> -119.0 && q.lon< -117.0 {
         p.pose.town=planet_la(q)
@@ -267,6 +292,10 @@ fn atlas_event(mut p:AtlasInput,event:u64) {
 }
 
 fn atlas_packet(mut p:AtlasInput,event:u64,fine:MapPin) {
+    atlas_survey_packet(mut p,event,fine,BcnAtlas{})
+}
+
+fn atlas_survey_packet(mut p:AtlasInput,event:u64,fine:MapPin,b:BcnAtlas) {
     if event&CAMERA_PINCH!=0 {
         let phase=event&3
         if phase==0 {
@@ -278,7 +307,7 @@ fn atlas_packet(mut p:AtlasInput,event:u64,fine:MapPin) {
         } else if p.pinch {
             if phase==1 {
                 let ratio=((event>>2)&0x1fffffff).to_f64()/PINCH_RATE.to_f64()
-                if ratio>0.0 {atlas_move(mut p,0.0,0.0,ratio)}
+                if ratio>0.0 {atlas_survey_move(mut p,0.0,0.0,ratio,b)}
             } else {
                 if phase==3 {p.pose=p.start}
                 p.pinch=false;p.dirty=true
@@ -296,7 +325,7 @@ fn atlas_packet(mut p:AtlasInput,event:u64,fine:MapPin) {
             p.x=640.0;p.y=416.0
         }
     } else if p.drag {
-        atlas_move(mut p,x,y,1.0)
+        atlas_survey_move(mut p,x,y,1.0,b)
         if kind==3 {p.drag=false}
     }
 }

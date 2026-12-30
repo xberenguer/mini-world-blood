@@ -159,6 +159,27 @@ depth, surface and final pixel comparison matched in 91 BCN1, 91 BCN2
 and 255 BCN3 frames and a repeat of the BCN3 run. The timings exclude
 file loading, display and gesture handling.
 
+## Barcelona on the continuous desktop globe
+
+During a drag or pinch, the desktop keeps the nearest valid scenery
+and prepares the next view off the display thread. Reproject only
+where the source contains the requested ground. Outside the available
+area the preview samples that part of Earth again. Keep vehicles, the
+Port Vell cable car, the Mataró stalls and aircraft on the display clock.
+When the camera stops, the matching full scene replaces the preview.
+
+At the regional boundary, compare the same Earth approach in daylight
+and at night. The blend broadens across both survey axes from 65,536 m
+through 131,072 m altitude. The regional weight falls to zero at
+600,000 m. The airport continues to supply aircraft while the city
+is faint, then transfers the same activity to the city at full strength.
+Check the 24,000 m El Prat views and scrub back through the transition.
+
+For the paired frame checks, use the city and regional surveys with
+the standard Earth file. Keep the optional two-minute relief out of
+this comparison. It changes the underlying Earth pixels. Test that
+version separately at the same cameras.
+
 ## Verification and next steps
 
 The [December 30 package](https://github.com/xberenguer/mini-world-blood/releases/tag/barcelona-harbor-20261230)
