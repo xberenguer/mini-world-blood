@@ -11,6 +11,7 @@ la_only=0
 la_ground=0
 atlas_only=0
 eclipse_only=0
+earth_detail=0
 drive_only=0
 weather_only=0
 vegas_weather=0
@@ -76,6 +77,13 @@ if [[ $mode == render && $# == 4 && $2 == --drive ]]; then
     drive_only=1
     set -- render "$3" "$4"
 fi
+if [[ $mode == render && $# == 4 && $2 == --earth-detail ]]; then
+    earth_detail=1
+    set -- render "$3" "$4"
+elif [[ $mode == check && $# == 2 && $2 == --earth-detail ]]; then
+    earth_detail=1
+    set -- check
+fi
 if [[ $mode == render && $# == 4 && $2 == --eclipse ]]; then
     eclipse_only=1
     set -- render "$3" "$4"
@@ -110,7 +118,7 @@ elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check [--mojave|--eclipse] | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-middle BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-ground|--atlas|--eclipse|--drive|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check [--mojave|--eclipse|--earth-detail] | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-middle BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-ground|--atlas|--eclipse|--earth-detail|--drive|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -121,7 +129,10 @@ cp "$root"/src/*.blood "$work/src/"
 sed '/^pub fn main(/,/^}/d' "$root/src/main.blood" > "$work/src/main.blood"
 sed '/linux: Link/d' "$root/package.blood" > "$work/package.blood"
 cp "$root/web/terrain.blood.in" "$work/src/terrain.blood"
-if (( mojave_only )) && [[ $mode == render ]]; then
+if (( earth_detail )); then
+    sed '/^pub fn main(/,$d' "$root/tools/gallery.blood.in" > "$work/src/gallery.blood"
+    cp "$root/tools/gallerydetail.blood.in" "$work/src/gallerydetail.blood"
+elif (( mojave_only )) && [[ $mode == render ]]; then
     # Use the native full-frame command and its printable-grid check verbatim.
     sed '/if args\[0\]=="--verify"/i\
         if args[0]=="--mojave-view" {return mojave_proof(args)}
@@ -196,6 +207,23 @@ else:
     take(sys.argv[3], new / "mojave-relief.bin", 47893416,
          "9538332808efaac5a9177ad51c7fc33c94d049a04f8454ccc0eb0191ef181511")
 PYMJR
+elif (( earth_detail )) && [[ $mode == render ]]; then
+    # Two otherwise identical native --earth-view runs. Only the second
+    # directory has EMD1. Nothing else can enter the comparison.
+    python3 -BS - "$root/web/earth" "$maps" <<'PYDETAIL'
+from pathlib import Path
+import os
+import sys
+sys.path.insert(0, sys.argv[1])
+from assemble import EARTH, MOJAVE, DETAIL, survey
+base, extra = Path("800"), Path("200")
+base.mkdir()
+extra.mkdir()
+for pin in (EARTH, MOJAVE):
+    (base / pin[0]).write_bytes(survey(Path(sys.argv[2]), pin))
+    os.link(base / pin[0], extra / pin[0])
+(extra / DETAIL[0]).write_bytes(survey(Path(sys.argv[2]), DETAIL))
+PYDETAIL
 elif (( eclipse_only )) && [[ $mode == render ]]; then
     # No city layers, weather files or local media enter this comparison.
     python3 -BS - "$root/web/earth" "$maps" <<'PYECLIPSE'
@@ -490,6 +518,8 @@ if (( mojave_only )); then
     else
         grep -E '^mojave-.*-mjr[12] ' "$root/tools/mojave-shots.txt" > shots
     fi
+elif (( earth_detail )); then
+    cp "$root/tools/earth-detail-shots.txt" shots
 elif (( eclipse_only )); then
     cp "$root/tools/eclipse-shots.txt" shots
 elif (( atlas_only )); then
@@ -586,7 +616,7 @@ fi
 # A final field identifies LA and drive zoom in thousandths or the
 # Mojave sampling pitch in metres. The regular Vegas archive command
 # and Pages manifests remain independent.
-if [[ $mode == check && $mojave_only == 0 && $eclipse_only == 0 ]]; then cat "$root/tools/la-shots.txt" "$root/tools/la-ground-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" "$root/tools/vegas-gauge-shots.txt" "$root/tools/vegas-valley-shots.txt" "$root/tools/mojave-shots.txt" "$root/tools/atlas-shots.txt" "$root/tools/eclipse-shots.txt" >> shots; fi
+if [[ $mode == check && $mojave_only == 0 && $eclipse_only == 0 && $earth_detail == 0 ]]; then cat "$root/tools/la-shots.txt" "$root/tools/la-ground-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" "$root/tools/vegas-gauge-shots.txt" "$root/tools/vegas-valley-shots.txt" "$root/tools/mojave-shots.txt" "$root/tools/atlas-shots.txt" "$root/tools/eclipse-shots.txt" "$root/tools/earth-detail-shots.txt" >> shots; fi
 while read -r name ms x y col row cols rows frames step fps poster zoom; do
     if [[ $name == mojave-* ]]; then
         [[ $frames == 1 && $col =~ ^[0-9]+$ && $row =~ ^[0-9]+$ ]]
@@ -599,6 +629,9 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
         else
             [[ $name =~ -(mjr[12]|ground[01]|fine[01])$ && $zoom == 25 ]]
         fi
+    elif [[ $name == earth-detail-* ]]; then
+        [[ $frames == 1 && $col =~ ^[0-9]+$ && $row =~ ^[0-9]+$ && $zoom =~ ^[0-9]+$ ]]
+        [[ $name =~ -(200|800|orbit)$ && ( $mode == check || $earth_detail == 1 ) ]]
     elif [[ $name == eclipse-* ]]; then
         # Fixed altitude in metres and elapsed milliseconds per frame.
         [[ $zoom =~ ^[0-9]+$ && $step =~ ^[1-9][0-9]*$ && ( $mode == check || $eclipse_only == 1 ) ]]
@@ -636,28 +669,48 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
     echo "$name"
     width=$((5*cols))
     height=$((7*rows))
-    if [[ $name == mojave-* ]]; then
+    if [[ $name == mojave-* || $name == earth-detail-* ]]; then
         (( col + cols <= 512 && row >= 1 && row + rows <= 237 ))
     fi
     echo "$name.webp" >> expected
     if (( frames > 1 )); then echo "$name.gif" >> expected; fi
     if [[ $mode != check ]]; then
-        if (( mojave_only )); then
+        if (( mojave_only || earth_detail )); then
             # The first and last rows lose one pixel each on the full
             # screen. Retain complete 5 x 7 cells only, without resampling.
-            [[ $name == mojave-* ]]
-            args=(--mojave-view "$ms" "$x" "$y" "$zoom")
-            if (( mojave_paths )); then
-                edition=paths
-                args+=(--path "${name##*-path}")
+            edition=${name##*-}
+            if (( earth_detail )); then
+                [[ $name == earth-detail-* ]]
+                args=(--earth-view "$ms" "$x" "$y" "$zoom")
+                if [[ $edition == orbit ]]; then
+                    edition=800
+                    args[0]=--earth-orbit
+                fi
+                frame=earth.ppm
             else
-                edition=${name##*-}
+                [[ $name == mojave-* ]]
+                args=(--mojave-view "$ms" "$x" "$y" "$zoom")
+                frame=mojave.ppm
+                if (( mojave_paths )); then
+                    edition=paths
+                    args+=(--path "${name##*-path}")
+                fi
             fi
             (cd "$edition" && "$gallery" "${args[@]}")
-            "$ff" -nostdin -loglevel error -xerror -i "$edition/mojave.ppm" \
+            if [[ $name == earth-detail-*-orbit ]]; then
+                # SHA-256 of the matched 800 m control from 639db9fe.
+                python3 -BS - "$edition/$frame" <<'PYORBIT'
+import hashlib
+import sys
+with open(sys.argv[1], "rb") as stream:
+    if hashlib.sha256(stream.read()).hexdigest() != "9da78f475ab2409fc90993afd53f7de9f0b8323be7f350552d4d06e6333428cd":
+        raise SystemExit("Earth exposure control differs from the original")
+PYORBIT
+            fi
+            "$ff" -nostdin -loglevel error -xerror -i "$edition/$frame" \
                 -vf "crop=$width:$height:$((5*col)):$((7*row-1)):exact=1" \
                 -frames:v 1 -update 1 frame-0.ppm
-            rm "$edition/mojave.ppm"
+            rm "$edition/$frame"
             encode "$name" "$width" "$height" "$frames" "$fps" "$poster"
             rm frame-0.ppm
             continue
@@ -688,6 +741,7 @@ done < shots
 shopt -s dotglob nullglob
 files=("$out"/*)
 if [[ $mode == check && $mojave_only == 1 ]]; then files=("$out"/mojave-*); fi
+if [[ $mode == check && $earth_detail == 1 ]]; then files=("$out"/earth-detail-*); fi
 if [[ $mode == check && $eclipse_only == 1 ]]; then files=("$out"/eclipse-*); fi
 (( ${#files[@]} > 0 ))
 for file in "${files[@]}"; do [[ -f "$file" && ! -L "$file" ]]; done
