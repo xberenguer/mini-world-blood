@@ -297,7 +297,7 @@ fn wide_emit_at(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,r:RimRoute,lan
     let y=std.f64.round(p.y).to_i32()
     if (!handoff && !sink.collect && !rim_open(x,y)) || x<VALLEY_TILE_LEFT || x>=VALLEY_TILE_RIGHT ||
             y<VALLEY_TILE_TOP || y>=VALLEY_TILE_BOTTOM {return}
-    let edge=rivera_edge(data,r,trip,time)
+    let edge=rim_stream_edge(data,r,trip,time)
     let span=boulder_span(r,time)
     let fade=if edge>=span {256i32} else {lamp_fade(edge.to_i32(),span.to_i32())}
     let flags=basin_pair(data,at+14)
@@ -398,7 +398,8 @@ fn wide_cursor(v:WideView,r:RimRoute,count:i64,first:i64,last:i64,precise:bool)-
     // Keep each feeder ticket and its queue leaders at unit weight.
     // Grouping only one side of a visit erases or doubles it at the T.
     // visit_leg identifies exactly two one-stream feeders in this VFO1.
-    let group=if r.leg==3 || r.leg==4 {WideGroup{step:1,blend:0}}
+    // Both turn-only lanes at Greenwood Springs keep individual tickets.
+    let group=if r.leg==3 || r.leg==4 || r.key==DESERT_EAST {WideGroup{step:1,blend:0}}
         else {wide_group(v.n,count,r.rank,precise)}
     let lo=std.num.max(0i64,first*count/3600000/4*4)
     let hi=std.num.min(count,(last*count/3600000/4+1)*4)
@@ -507,7 +508,8 @@ fn wide_lane_original(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSp
     let handoff=sink.north.enabled && (r.key==NORTH_SOUTH_KEY || r.key==NORTH_NORTH_KEY)
     let sloan=sink.sloan.enabled && sloan_side(r.key)>=0
     if sloan {pad=2400}
-    let first=v.phase+r.anchor-(if bias>=0 {RIVERA_END} else {s.b.to_i64()})-pad
+    let first=if r.key==DESERT_EAST {desert_first(v.phase,r)}
+        else {v.phase+r.anchor-(if bias>=0 {RIVERA_END} else {s.b.to_i64()})-pad}
     let last=v.phase+r.anchor-s.a.to_i64()-std.num.max(bias,0i64)+(if handoff || sloan {2400i64} else {600})
     let front=[RimMove{clock:r.length+7200000};8]
     for hour in v.hours {
@@ -620,6 +622,29 @@ fn wide_cars_prepare(mut work:WideCars,r:RidgeAtlas,left:i32,top:i32,n:i32)->boo
     true
 }
 
+// The Hollywood approach has no VFO1 tile of its own. Collect it once
+// per fresh frame, even when the last upstream tile is outside the crop.
+// The later rim_link_wide pass starts a fresh batch on the same scratch.
+fn wide_desert(mut taps:Vec<WideTap>,mut batch:RimLinkBatch,r:RidgeAtlas,v:WideView) {
+    let pad=8+v.n/32
+    let box=MapBox{left:VALLEY_TILE_LEFT+v.left/128-pad,top:VALLEY_TILE_TOP+v.top/128-pad,
+        right:VALLEY_TILE_LEFT+(v.left+1280*v.n)/128+pad,bottom:VALLEY_TILE_TOP+(v.top+832*v.n)/128+pad}
+    if !desert_visible(box) {return}
+    let clock=RimView{phase:v.phase,day:v.day,hours:v.hours,x:box.left,y:box.top,shade:RoadShade{}}
+    rim_link_start(mut batch,Pan{},v.phase,RoadShade{})
+    let off=[0u32]
+    let _=desert_flow(mut off[..0],r.traffic,clock,box,[],mut batch)
+    for item in batch.cars {
+        let p=item.p
+        let x=std.f64.round(p.x).to_i32()
+        let y=std.f64.round(p.y).to_i32()
+        if !rim_open(x,y) || (v.cover && wide_blocked(r,x,y)) {continue}
+        let u=wide_axis(p.x,VALLEY_TILE_LEFT,v.left,v.n)
+        let w=wide_axis(p.y,VALLEY_TILE_TOP,v.top,v.n)
+        motor_mark(mut taps,v.motor,u,w,p,item.car,item.fade)
+    }
+}
+
 // Supply a fresh pre-ASCII field each frame. The atlas owns the immutable,
 // registered VFO1. Never modify a baked base or sample an old output pixel.
 fn wide_cars(mut dst:[u32],mut work:WideCars,r:RidgeAtlas,left:i32,top:i32,n:i32,
@@ -638,6 +663,7 @@ fn wide_cars(mut dst:[u32],mut work:WideCars,r:RidgeAtlas,left:i32,top:i32,n:i32
             if wide_asleep(mut work.gaps,r.traffic,view,span.id.to_u64()) {continue}
             wide_lane_to(mut work.taps,r,view,span,mut work.outer)
         }
+        wide_desert(mut work.taps,mut work.incoming,r,view)
         work.masks=masks
         work.vfr_bytes=r.vfr.len()
         if masks!=0 {work.tiles=r.lot_ids}
