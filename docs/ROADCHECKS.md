@@ -1,5 +1,38 @@
 # Road verification record
 
+## Las Vegas neighborhood round trips
+
+The optional desktop VNH1 layer owns the local portion of a round trip. It
+uses the December 26, 2026 OpenStreetMap snapshot, Census housing weights,
+the November address review and the [local routing audit](../tools/neighborhood/README.md).
+Trips, yields, dwell times and speeds are modeled. No counter was used
+to assign a car count to a particular driveway.
+
+* Of 60,376 candidate local blocks, 49,942 originate a returnable path and
+  998 more carry a path in at least one direction. Of 54,533 blocks with
+  positive housing weights, 50,408 appear in a path. These counts describe
+  graph coverage. A car may start or stop partway along a block.
+* The 9,436 blocks without a path include 4,539 with no frontage estimate,
+  3,708 lacking paired access, 1,061 held for signal review, 90 on the
+  dedicated central map, 24 short links and 14 pending circulation review.
+  Keep the signal holds in the separate city layer independent.
+* Run `--road-check` with the pinned pack. At 17:59:47.928 Pacific on
+  December 29 the sample inside the wide camera at (350, 2449), field 777,
+  has 177 cars leaving and 243 returning. At 02:15 on December 29 it
+  has 4 leaving and 44 returning. Rewind and require the same totals.
+  These are vehicles within the sample before building masks and character
+  conversion. For a visible comparison, use the same program, place, time
+  and zoom with and without the optional pack.
+* The admission rules in [home_graph](../tools/neighborhood/home_graph.py)
+  keep signed prohibitions, access conflicts, unresolved crossings and
+  existing route ownership separate. The first source block, on way
+  14278330, stays outside the released pairs. The second, on 14278332,
+  carries a two-way trip. An unresolved turn on red stays closed.
+* Confirm that headlights follow the car, respect covered ground and leave
+  no stationary light after departure. The schedule creates no streetlamps.
+  Verify `--neighborhood-check` for the full week, quiet routes over a
+  calendar year, the independent booking scan and continuity at clock jumps.
+
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798594166884,13568,5824"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-anthem-signal.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-anthem-signal.gif?v=28r2" alt="Red tail lamps line up on Bicentennial Parkway and clear in stages." width="500"></picture></a>
 
 The Anthem signal shows the difference between a queue and a daily count.

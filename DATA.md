@@ -1,5 +1,13 @@
 # Las Vegas data
 
+The [neighborhood route preparation](tools/neighborhood/README.md) and
+[housing estimates](tools/neighborhood/HOUSING.md) cover the optional
+desktop residential trips. Road geometry and restrictions are © OpenStreetMap
+contributors, [ODbL 1.0](https://www.openstreetmap.org/copyright). No personal
+addresses, license plates, phone tracks or observed household trips are
+included. The [night survey](docs/CITYNIGHT.md) also covers the four
+overlaps at the original Strip boundary.
+
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798315267000,4000,500"><img src="https://xberenguer.github.io/mini-world-blood/gallery/airfield.webp?v=vegas1" alt="Airside aprons and taxiways around the terminal buildings." width="612"></a>
 
 [Inspect the airport](https://xberenguer.github.io/mini-world-blood/#view=1798315267000,4000,500) · This fixed view uses the illustrated airport survey and the local flight model.

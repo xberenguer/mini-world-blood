@@ -1,5 +1,17 @@
 # Private old-city night correction
 
+## Original Strip boundary
+
+To extend ULN1 to the four survey overlaps, use the same private inputs
+and Blood emitter as below. Run
+`python tools/city_join.py "$NEUTRAL" "$DECK" "$POLES" "$BAKER" "$OUTPUT/urban-join.bin"`.
+The ULJ1 companion checks its source survey and the ULN1 edition. It
+applies the changed survey share using the actual join weights, leaving
+the illustrated share, protected ground and the day palette alone.
+Prepare the night overview again with both companions present. Verify
+the paired dates and compare field 128 with the wider night replay.
+Loading a new companion alone cannot correct an old baked overview.
+
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798437600000,6072,365"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sunset-dark.webp?v=vegas1" alt="Dark park grounds with lit roads at Sunset Park." width="690"></a>
 
 Use the edge of the park to compare unlit ground against nearby lamps. This public camera shows the baseline.

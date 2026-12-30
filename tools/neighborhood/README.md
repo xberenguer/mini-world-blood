@@ -1,5 +1,51 @@
 # Offline valley road census
 
+## Reproduce the optional desktop trips
+
+Use the owner ledger from [the ownership review](OWNERSHIP.md) and the
+expanded November edition from [the housing review](HOUSING.md). Keep the
+database, ledgers, station data and generated geometry outside the checkout.
+From the root, run the following with the prepared paths and a fresh output
+directory.
+
+```sh
+python -m unittest discover -t . -s tools/neighborhood
+python -m tools.neighborhood.compile_routes "$OUTPUT" "$OWNERS" "$HOUSING" "$REVIEW"
+```
+
+Only the reviewed `neighborhood-trips.bin` goes beside a prepared desktop
+projector. The compiler checks the input hashes and the complete result.
+The Blood loader checks the 46,854,660-byte VNH1 layout and CRC32C b0ae8d96.
+A missing pack leaves the pre-existing layers available. Check the load
+message and run `--neighborhood-check` to require the new layer.
+
+Each signed block in `routes.tsv` identifies a row of `blocks.tsv`. The
+sign selects source direction. Count a block once across both legs.
+`excluded.tsv` and `report.json` explain the holds. Read the two totals
+separately. A block without a home departure can still carry another
+household's car. For example, 3,972 proposed origins lacked paired access.
+3,708 of those blocks remain completely unused.
+
+This edition estimates 445,950 occupied homes on the released paths.
+Fractional units weight representative families. A minimum sampling pool on
+very short blocks does not guarantee a booking. Driver IDs link the local
+exit and return. Outside that boundary the destination and duration remain
+estimates. Do not sum these driver samples with registrations, other route
+owners or the number of parked vehicles.
+
+The [2025 ACS B08132](https://data.census.gov/table/ACSDT1Y2025.B08132)
+Clark County solo-driver departure bins shape a modeled work schedule.
+Days off, part-time shifts, visits, errands and home stays are estimates.
+The [Southern Nevada household survey](https://www.rtcsnv.com/projects-initiatives/wp-content/uploads/sites/4/2026/02/2023-Southern-Nevada-Household-Travel-Survey-Final-Document.pdf)
+and [RTC model](https://www.rtcsnv.com/projects-initiatives/wp-content/uploads/sites/4/2021/06/Appendix-E-Travel-Demand-Model-Methodology-and-Air-Quality-Conformity-Analysis.pdf)
+inform a rough weekday check. Multiplying 7.63 trips per household by a
+0.624 driver share and a 0.6446 home-end share, then dividing by two legs,
+gives 1.53 round trips per occupied household. Combining different survey
+years introduces uncertainty. Neither this check nor a daily counter gives
+the number of moving cars at a particular minute.
+
+## Prepare the database
+
 Requires Python 3.11 or newer, pyosmium with FileProcessor and ThreadPool support, and SQLite with JSON functions. Run from the repository root. Select the pinned Nevada extract and a new SQLite path in an existing directory on a filesystem supporting hard links.
 
 ```sh
