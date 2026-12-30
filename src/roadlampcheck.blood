@@ -69,14 +69,59 @@ priv fn road_night_pixel(data:[u8],x:i32,y:i32)->i32 {
     std.num.max(data[i],std.num.max(data[i+1],data[i+2])).to_i32()
 }
 
+// The outermost sample always has full survey weight on every legal cut.
+// Check native RGB before night_plate. The wings use packed columns 0 and
+// 1279 for world x = -99 and 1379. A pending companion was never consumed.
+priv fn road_join_edges(night:[u32],wings:[u32],pending:u64)->bool {
+    pending==0 && night.len()==1280*832 && wings.len()==night.len() &&
+        wings[600*1280]==0x151627 && wings[708*1280+1279]==0x332c3b &&
+        night[488]==0x372e3c && night[831*1280+868]==0x061319
+}
+
+// Exercise the desktop loader, including DKS1, CNP1 and the ULN1 source
+// checks. A valid sidecar on disk is insufficient if the loader skipped it.
+// Blank scratch plates are safe at depth zero. Drop the surveys and all
+// four plates before reading either large regional image.
+priv fn road_check_join()->bool needs {std.sys.Fs,std.sys.Stdio} {
+    let map=south_load()
+    if !urban_join_valid(map.solar.join_light,map.dark) {return false}
+    let day=Vec.filled(1280*832,0u32)
+    let night=Vec.filled(day.len(),0u32)
+    let md=Vec.filled(day.len(),0u32)
+    let mn=Vec.filled(day.len(),0u32)
+    join_exposures(mut day,mut night,mut md,mut mn,mut map)
+    road_join_edges(night,mn,map.solar.join_light.len())
+}
+
+// Each 4x4 cell has sixteen ULJ1 replacements. Peak channels after
+// night_exposure and region_reduce, west, east, north and south.
+// The west cell starts at -96 to stay entirely inside the survey join.
+priv fn road_join_peaks(w:i32,e:i32,n:i32,s:i32)->bool {
+    w==12 && e==25 && n==29 && s==17
+}
+
 // Do not ship the previous night image with the new close view.
 // The coarse cell is an average, so test for exposure, not a white dot.
 priv fn road_check_exposure()->bool needs {std.sys.Fs,std.sys.Stdio} {
-    if !urban_night_header(la_read("urban-night.bin",URBAN_NIGHT_FILE)) {return false}
+    let joined=try {std.sys.Fs.exists("urban-join.bin")?} catch {std.sys.IoError{..}=>return false}
+    if joined {
+        if !road_check_join() {
+            std.sys.Stdio.eprintln("Supplied urban-join.bin failed registration or native exposure")
+            return false
+        }
+    } else if !urban_night_header(la_read("urban-night.bin",URBAN_NIGHT_FILE)) {return false}
     let day=region_read("region-day.bin",0x32444752)
     let night=region_read("region-night.bin",0x324e4752)
     if day.len()!=REGION_FILE || night.len()!=REGION_FILE ||
             std.bytes.load_u32_le(day,REGION_DATA+4)!=std.bytes.load_u32_le(night,REGION_DATA+4) {return false}
+    if joined {
+        if !road_join_peaks(road_night_pixel(night,-96,600),road_night_pixel(night,1376,708),
+                road_night_pixel(night,488,0),road_night_pixel(night,868,828)) {
+            std.sys.Stdio.eprintln("Strip join mismatch in region-night.bin. Rebuild paired overviews with ULJ1.")
+            return false
+        }
+        std.sys.Stdio.eprintln("Lighting | ULJ1 registered | four Strip edges and overview exposures")
+    }
     let xy=exit_median()
     for i in 0u64..16 {
         let x=xy[2*i]/64
@@ -97,4 +142,37 @@ priv fn road_check_exposure()->bool needs {std.sys.Fs,std.sys.Stdio} {
     }
     std.sys.Stdio.eprintln("Lighting | ULN1 + paired regional overviews | 16 median samples and 5 dark controls")
     true
+}
+
+test "Strip join release check rejects a skipped companion and an uncorrected wing or plate" {
+    let night=Vec.filled(1280*832,0u32)
+    let wings=Vec.filled(night.len(),0u32)
+    // Minimum legal cuts give the smallest possible surveyed share.
+    let cuts=Vec.filled(URBAN_CUTS,11u8)
+    for i in 0u64..1479 {cuts[1664+i]=4;cuts[3143+i]=5}
+    for (x,y,a,b) in [( -99i32,600i32,0x202537u32,0x151627u32),(1379,708,0x5a4a4c,0x332c3b),
+            (488,0,0xf9ffff,0x372e3c),(868,831,0x947f55,0x061319)] {
+        let gain=urban_join_gain(x-MAP_LEFT,y,cuts)
+        assert gain==65536
+        let j=join_address(x,y).0
+        let c=urban_join_mix(a,a,b,gain)
+        if x<0 || x>=1280 {wings[j]=c} else {night[j]=c}
+    }
+    assert road_join_edges(night,wings,0)
+    assert !road_join_edges(night,wings,URBAN_JOIN_FILE)
+    assert !road_join_edges(night,wings[..0],0)
+    wings[600*1280]=0x202537
+    assert !road_join_edges(night,wings,0)
+    wings[600*1280]=0x151627
+    night[488]=0xf9ffff
+    assert !road_join_edges(night,wings,0)
+}
+
+test "Strip join overview rejects pre-ULJ1 exposure independently on every side" {
+    assert road_join_peaks(12,25,29,17)
+    assert !road_join_peaks(118,25,29,17)
+    assert !road_join_peaks(12,120,29,17)
+    assert !road_join_peaks(12,25,168,17)
+    assert !road_join_peaks(12,25,29,161)
+    assert !road_join_peaks(0,0,0,0)
 }
