@@ -24,6 +24,103 @@ Shorelines can change. Vegetation and snow are seasonal estimates for
 2020–25. Night lights summarize five months in 2025. None of these
 surveys supplies observations of the selected day.
 
+## Follow the ridges at 200 m
+
+At 86 km altitude, look for the smaller spurs descending from the pale
+summit. These are native 128 × 74 cell crops of the same
+[San Gabriel Mountains camera](https://xberenguer.github.io/mini-world-blood/earth/#view=1798480800000,34289000,-117646000,86000,0)
+at 18:00 UTC on 28 December 2026. The clock, sun and camera stay fixed.
+Clouds are off to expose the slope shading.
+
+**800 m regional terrain**
+
+![Broad shaded slopes around Mount Baldy at 800 m spacing](../gallery/earth-detail-baldy-800.webp)
+
+**200 m regional terrain**
+
+![Smaller ridges and ravines around Mount Baldy at 200 m spacing](../gallery/earth-detail-baldy-200.webp)
+
+The optional `EMD1` survey adds measured heights, dominant cover, a red
+reflectance code and typical night radiance across the same rectangle,
+including sites far from roads. The transition begins below 320 km
+altitude and reaches full strength at 104 km. Zooming further magnifies
+these samples. The [regional viewer](MOJAVE25.md) has separate, finer
+relief layers. The weather pictures above use the 800 m edition.
+
+Open **Explore Earth** to see which survey is available. A page built
+with the 200 m layer can fetch it from its own site while approaching
+the region below 500 km. An offline build can carry the same compressed
+bytes. With the 800 m survey alone, or after a failed transfer, choose
+the verified earth-mojave-200.bin in that panel to add it for this tab.
+The browser reads this file locally and keeps the current camera and
+clock. The 800 m terrain remains usable on a missing or damaged file.
+
+### Rebuild and verify the supplement
+
+Use the same MJV1 as the 800 m conversion below. Keep the [source
+credits](#source-credits) and [regional notices](REGIONAL-TERRAIN.md)
+with the numeric derivative. All output paths must be outside the
+checkout. The following commands expect earth-mojave.bin in the output
+directory and earth.bin in the maps directory.
+
+    python3 -B tools/pack_earth_detail.py "$maps/mojave.bin" "$out/earth-mojave-200.bin"
+    python3 -B tests/earth-detail.py --compare "$maps/mojave.bin" "$out/earth-mojave-200.bin"
+    python3 -B web/earth/assemble.py "$out/earth.wasm" "$maps" "$out/Earth200.html" \
+      --mojave "$out/earth-mojave.bin" --detail "$out/earth-mojave-200.bin"
+    node tests/earth-detail.cjs "$out/Earth200.html"
+
+The stage command below accepts the same optional `--detail` argument.
+For native views put both regional files beside earth.bin. Run
+the projector from that directory. To reproduce the public pair,
+set `maps` to that same directory.
+
+    "$projector" --earth-view 1798480800000 34289000 -117646000 86000
+    bash tools/gallery.sh render --earth-detail "$maps" "$out/earth-controls"
+    bash tools/gallery.sh check --earth-detail
+
+The 12,288,068-byte EMD1 output has SHA-256
+`39c8dd6d2d246b55f56c6714d7cf7bc1399efc3a3efc33c362477a99d0c07968`.
+The test build transferred 3,800,609 bytes at gzip level 6. The decoded
+survey and lighting cache together need about 23.4 MiB before temporary
+transfer buffers. The worker lights only nearby 32 × 32 tiles, reuses
+them while panning and invalidates them when UTC changes.
+
+The 26 Earth guard tests passed on macOS and Linux. The two full
+2560 × 1664 PPM images matched byte for byte on those systems and
+after reconstructing RGB from the WebAssembly worker. The headless
+browser test covered the close camera, a denied transfer, recovery
+with a local file and the original camera and weather controls.
+The recorded grid sizes and platform checks apply to this edition.
+
+| Baldy camera | Full PPM SHA-256 |
+| --- | --- |
+| 800 m | `5575aee76091c435eaff3b5cdd40609205d630c5140c328780b583ccbda81d92` |
+| 200 m | `c799d1b24caccf74bbcf17ee7a1730d1ad5ddc5c7ca9c63daa60fe847cde2f59` |
+
+### What the 200 m layer preserves
+
+The independent comparison reads each original 64 × 64 source tile.
+All 3,072,000 sites match the four retained MJV1 fields exactly.
+Heights range from −86 to 3,720 m. The source's second cover class and
+mixture fraction are omitted. Vegetation and snow still interpolate
+from the four seasonal vegetation anchors and twelve monthly snow
+fields in the 800 m layer. The 200 m shading uses the measured grade
+between adjacent sites, the same solar clock and a level water surface.
+The 200 m grid spacing does not increase the optical or radiance
+resolution of the [source instruments](MOJAVEPACK.md#source-measurements-and-limits).
+
+The header contains sixteen little-endian 32-bit words. They encode
+EMD1, version 1, header length 64, EPSG 32611, northwest corner
+320000 and 4032000, width 1920, height 1600, 200 m spacing, four
+planes, the MJV1 and EMJ1 checksums, the cover and radiance years
+2021 and 2025, and two zero words. Each byte plane runs west to east,
+then north to south. Decode the first two as the low and high bytes
+of a ZigZag-encoded height difference. Accumulate from zero at the
+start of each row and subtract 512 m from the cumulative level.
+Plane three stores night light. Plane four stores the high nibble
+of the source reflectance byte and the low nibble of the dominant
+cover byte. The trailing little-endian CRC32C is 0xe1b1060d.
+
 ## Rebuild from the public numerical survey
 
 Use Python 3.11+, NumPy and the pinned [MJV1 file](MOJAVEPACK.md).
