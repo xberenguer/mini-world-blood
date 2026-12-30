@@ -2,8 +2,47 @@
 // Host only. All layers, movement, occlusion and ASCII are shared Blood.
 let wasm, stack, layers, current, localArt, screen;
 let broken = false;
+// This release uses an uncompressed ZIP for bounded random access.
+// Only its small, pinned directory is decoded. Never extract paths.
+// Blood checks each payload's full header, edition and CRC before use.
+let groundFile, groundIndex;
+async function terrainIndex(file) {
+  if (file.size !== 766526506 || typeof FileReaderSync !== 'function') throw Error();
+  const raw = await file.slice(766517142).arrayBuffer();
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),
+    n => n.toString(16).padStart(2,'0')).join('');
+  if (digest !== '9e3dc63b7133c399b28c0f058c91677850ac1cde32f7a8d53327ba3f2da2b8e7') throw Error();
+  const entries = new Map(), data = new DataView(raw);
+  let at = 0;
+  for (let i=0;i<150;i++) {
+    const n = data.getUint16(at+28,true);
+    const name = new TextDecoder().decode(new Uint8Array(raw,at+46,n));
+    const part = i ? 24+Number(/^la-detail-(\d+)\.bin$/.exec(name)[1]) : 23;
+    const offset = data.getUint32(at+42,true)+30+n;
+    const size = data.getUint32(at+24,true);
+    if (size !== (i ? 4500068 : 96000068) || offset+size>766517142) throw Error();
+    entries.set(part,{offset,size});
+    at += 46+n;
+  }
+  return entries;
+}
+
+function readTerrain(part, ptr, len) {
+  const span = groundIndex?.get(part);
+  if (!groundFile || !span || span.size !== len) return 0;
+  try {
+    // FileReaderSync runs only in this dedicated worker. Never retain
+    // a second set of decoded tiles in JS or transfer the full ZIP.
+    const raw = new FileReaderSync().readAsArrayBuffer(groundFile.slice(span.offset,span.offset+len));
+    if (raw.byteLength !== len) return 0;
+    new Uint8Array(wasm.memory.buffer, ptr, len).set(new Uint8Array(raw));
+    return 1;
+  } catch { return 0; }
+}
+
 const env = {
   la_web_read(part, ptr, len) {
+    if (part >= 23) return readTerrain(part, ptr, len);
     const data = layers[part];
     if (!data || len !== data.length) return 0;
     new Uint8Array(wasm.memory.buffer, ptr, len).set(data);
@@ -25,15 +64,15 @@ const env = {
       return 0;
     }
     wasm.asyncify_stop_rewind();
-    if (length !== 13 || !current) return 0;
+    if (length !== 14 || !current) return 0;
     const [size,scan] = RegionWire.write(wasm.memory,current,weather,limit,grid,gridLimit);
     const {ms, camera, art} = current;
     new Int32Array(wasm.memory.buffer, pointer, length).set([
-      Math.floor(ms / 86400000), ms % 86400000, ...camera, art, size, scan
+      Math.floor(ms / 86400000), ms % 86400000, ...camera, art, size, scan, current.groundAction || 0
     ]);
     return 1;
   },
-  la_web_show(pointer, length, east, north, zoom, day, lat, lon, at, words, temp, size) {
+  la_web_show(pointer, length, east, north, zoom, day, lat, lon, at, words, temp, size, material) {
     if (length !== 2560*1664) throw new Error('Invalid projection size.');
     const rgba = new Uint8ClampedArray(wasm.memory.buffer, pointer, length*4);
     if (words !== 15) throw new Error('Invalid report summary.');
@@ -41,7 +80,8 @@ const env = {
     if (size !== 4) throw new Error('Invalid station temperature.');
     const temperature = Array.from(new Int32Array(wasm.memory.buffer,temp,size));
     const info = {kind:'frame', ms:current.ms, east, north, zoom, day, lat, lon, weather, temperature,
-      version:current.version};
+      version:current.version,material,groundError:current.groundError};
+    if (material<0) groundFile = groundIndex = undefined;
     if (screen) {
       screen.putImageData(new ImageData(rgba, 2560, 1664), 0, 0);
       postMessage(info);
@@ -273,6 +313,17 @@ self.onmessage = async ({data}) => {
     } else if (data.kind === 'view' && wasm) {
       current = data;
       localArt = data.plates;
+      if (data.ground === null) {
+        groundFile = groundIndex = undefined;
+        current.groundAction = -1;
+      } else if (data.ground) {
+        try {
+          groundIndex = await terrainIndex(data.ground);
+          groundFile = data.ground;
+          current.groundAction = 1;
+        } catch { current.groundError = true; }
+      }
+      current.ground = undefined;
       wasm.asyncify_start_rewind(stack);
       resume();
     }
