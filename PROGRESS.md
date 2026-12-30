@@ -20,7 +20,9 @@ their movements are simulated. The browser uses the offline sea model.
 
 * After integrating #200, 3,473 macOS guards and 951 selected Linux
   guards passed. All 176 fixed LA frames and 32 weather frames matched
-  between both native builds and the hosted-layout Chromium test.
+  between both native builds and Chromium in both hosted and
+  [standalone](https://github.com/xberenguer/mini-world-blood/releases/tag/la-dog-beach-20261230)
+  tests. The offline run made no external requests.
   All 392 gallery files passed verification. The desktop ASCII check
   covered 81,765,376 cells. Each of four window runs changed the image
   through 96 updates and four sizes. The last two runs had one and zero
