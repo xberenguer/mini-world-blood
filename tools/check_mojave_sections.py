@@ -6,13 +6,25 @@ import zlib
 
 import numpy as np
 
+from mojave_page_sources import origin
 from mojave_sections import (HEADER, LIMIT, VERSION, grid, name,
                              pages, unpack, HALO, CELLS, wide)
 from pack_mojave_fine import write_new
 from pack_sphere import crc32c
 
 
-def inventory(folder, partial=False, previous=None, pilot=None):
+def voids(key, centre, classes):
+    """Independently classify missing 10 m centres. Keep class zero unknown."""
+    r, c = np.nonzero(centre == wide.VOID)
+    if not len(r):
+        return 0, 0, 0
+    west, north = origin(*key)
+    cover = classes(west+5+10*c, north-5-10*r)
+    return (int(np.sum(cover == 80)), int(np.sum(cover == 0)),
+            int(np.sum((cover != 80) & (cover != 0))))
+
+
+def inventory(folder, partial=False, previous=None, pilot=None, inspect=None):
     """Verify compressed bytes and elevation checksums, then compare borders."""
     rows, heights, edges = {}, {}, {}
     prior = {}
@@ -47,7 +59,10 @@ def inventory(folder, partial=False, previous=None, pilot=None):
         for address, tile in pages(z, rect):
             if pilot and address in pilot and sha256(tile.tobytes()).digest() != pilot[address]:
                 raise ValueError(f'pilot mismatch at {address}')
-            heights[address] = int(np.sum(tile[HALO:-HALO, HALO:-HALO] != wide.VOID))
+            centre = tile[HALO:-HALO, HALO:-HALO]
+            heights[address] = int(np.sum(centre != wide.VOID))
+            if inspect is not None:
+                inspect(address, centre)
         inside = z[HALO:-HALO, HALO:-HALO]
         valid = inside[inside != wide.VOID]
         lo, hi = (int(valid.min()), int(valid.max())) if valid.size else ('-', '-')
@@ -105,15 +120,30 @@ def main():
     parser.add_argument('--previous', type=Path, help='prior verified local cache of CRCs')
     parser.add_argument('--pilot', type=Path, help='verify earlier MJT1 proof overlaps')
     parser.add_argument('--output', type=Path, help='new directory for digest text and Blood constants')
+    parser.add_argument('--worldcover', type=Path, help='inspect 10 m voids against original ESA tiles')
     parser.add_argument('--report', type=Path, help='optional directory with MJV1, MJF2 and i15-land.bin')
     args = parser.parse_args()
     pilot = pilot_pages(args.pilot) if args.pilot else None
-    rows, heights = inventory(args.folder, args.partial, args.previous, pilot)
+    status = {}
+    inspect = None
+    if args.worldcover:
+        from check_mojave_pages import classes
+        read = classes(args.worldcover)
+
+        def inspect(key, data):
+            status[key] = voids(key, data, read)
+
+    rows, heights = inventory(args.folder, args.partial, args.previous, pilot, inspect)
     n = sum(heights.values())
     print(f'{len(rows)} sections, {len(heights)} pages, {n} of {len(heights)*CELLS**2} valid heights')
     print(f'{sum(v[0] for v in rows.values())} bytes, {n/10000:.4f} km2 measured')
     if pilot:
         print(f'{len(set(heights) & set(pilot))} exact pilot pages')
+    if status:
+        water, unknown, other = map(sum, zip(*status.values()))
+        print(f'10 m void centres on 2021 water {water}, unknown {unknown}, other {other}')
+        if n+water+unknown+other != len(heights)*CELLS**2:
+            raise ValueError('unclassified void counts')
     manifest, pins = release(rows)
     if args.output:
         from pack_mojave_fine import external
@@ -132,6 +162,14 @@ def main():
         selected = [r for r in report if r['valid10'] != '']
         outside = [r for r in selected if r['drive_m2'] == 0]
         print(f"{len(outside)} pages outside drive containing {sum(r['valid10'] for r in outside)} valid sites")
+        road = [r for r in selected if r['drive_m2'] > 0]
+        if all(r['valid10'] == CELLS**2 for r in road):
+            drive = sum(r['drive_m2'] for r in road)
+            print(f'{drive} m2 on drive footprint and {n*100-drive} m2 away from it')
+        if status:
+            for r in report:
+                key = (r['col'], r['row'])
+                r['void10_water'], r['void10_unknown'], r['void10_other'] = status.get(key, ('', '', ''))
         if args.output:
             out = io.StringIO()
             writer = csv.DictWriter(out, fieldnames=report[0], lineterminator='\n')

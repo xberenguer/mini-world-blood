@@ -36,6 +36,15 @@ class Coverage(unittest.TestCase):
             with self.assertRaises(ValueError):
                 stage.members(rect)
 
+    def test_missing_height_centres_sample_water_unknown_and_nonwater_separately(self):
+        def read(e, n):
+            assert_array_equal(e, [496005, 496025, 496015])
+            assert_array_equal(n, [4023995, 4023995, 4023985])
+            return np.array([80, 0, 60], dtype='u1')
+        data = np.array([[-32768, -1, -32768], [104, -32768, 0]], dtype='<i2')
+        self.assertEqual(check.voids((22, 1), data, read), (1, 1, 1))
+        self.assertEqual(check.voids((22, 1), np.zeros_like(data), None), (0, 0, 0))
+
     def test_partial_cache_uses_only_registered_bytes(self):
         key = stage.name(stage.grid()[0])
         peer = stage.name(stage.grid()[1])

@@ -45,7 +45,10 @@ from that land cover check.
 Keep any subset of the [registered MJZ1 files](../../tools/mojave_10m_sections.txt)
 beside the same Mojave base, relief and 25 m files. A section holds eight
 8 km pages in a rectangle 32 km east-west by 16 km north-south. This
-first checkpoint contains the 36 northern files, 18,432 km². In
+checkpoint verifies 123 files and 62,976 km² of heights. Of that area,
+62,109.61408 km² lies outside the mapped drive footprint. The current
+files span all 384 km across the northern 160 km plus the first 96 km
+of the next 16 km row. In
 `mojave-CC-RR-4x2.mjz`, CC and RR identify the northwest page. Columns
 run east from 0 to 47 and rows run south from 0 to 39. The transport
 files work directly, without unpacking. The earlier `mojave-10m.bin`
@@ -100,7 +103,9 @@ registry. Use `--count N` on the staging command to limit the next run to
 N new sections. This can require fetching some shared ranges again.
 Use `--partial` for an incomplete local delivery. For a new source
 revision, `--output NEW_DIRECTORY` on the checker writes candidate pins
-and, with `--report`, an area CSV for review.
+and, with `--report`, an area CSV for review. Use `--worldcover "$esa"`
+on the checker to count missing 10 m centres on WorldCover water,
+unknown and other classes independently. Keep the source tiles external.
 
 ```sh
 python3 -B tools/stage_mojave_sections.py "$cache" --download
