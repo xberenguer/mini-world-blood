@@ -1,0 +1,97 @@
+namespace projector
+
+// LAF1. Subcell material, never a second sun, a roof height or a
+// light source. Zero is a measured neutral surface or a missing site.
+const LA_MATERIAL_BYTES:u64=96000068
+const LA_MATERIAL_CRC:u32=0x09fe2c4c
+
+fn la_material_valid(d:[u8])->bool {
+    if d.len()!=LA_MATERIAL_BYTES {return false}
+    let expected=[0x3146414cu32,96000068,32611,320000,3808000,16000,12000,8,4,
+        2024,0x85436709,40,0,0,0,0]
+    for i in 0u64..16 {
+        if std.bytes.load_u32_le(d,i*4)!=expected[i] {return false}
+    }
+    std.bytes.load_u32_le(d,LA_MATERIAL_BYTES-4)==LA_MATERIAL_CRC &&
+        std.hash.crc32c(d[..LA_MATERIAL_BYTES-4])==LA_MATERIAL_CRC
+}
+
+fn la_material_read()->Vec<u8> needs {std.sys.Fs} {
+    let d=la_read("la-material.bin",LA_MATERIAL_BYTES)
+    if la_material_valid(d) {return d}
+    Vec.filled(0,0u8)
+}
+
+// Mid-grey means zero in every channel. Four darker and four lighter
+// surfaces, four relative vegetation tones and three warm soil tones.
+// The spread is narrower than the input so static shadows stay subdued.
+const LA_MATERIAL:[u32;16]=[0x808080,0x767676,0x696969,0x5b5b5b,0x505050,
+    0x8a8a8a,0x979797,0xa5a5a5,0xb0b0b0,0x515e4f,0x64715e,0x778270,0x8a9481,
+    0x726456,0x8b7e71,0xa39484]
+
+@inline(always)
+priv fn la_material_code(d:[u8],index:u64)->u32 {
+    LA_MATERIAL[((d[64+index/2].to_u64()>>((index&1)*4))&15)]
+}
+
+@inline
+priv fn la_material_delta(d:[u8],u:f64,v:f64)->u32 {
+    // Site centres have a four metre offset. The westernmost and
+    // easternmost half-cells hold the edge value instead of wrapping.
+    let x=std.f64.clamp(u*0.125-0.5,0.0,15998.999999)
+    let y=std.f64.clamp(v*0.125-0.5,0.0,11998.999999)
+    let i=x.to_u64()+16000*y.to_u64()
+    let tx=((x-x.to_u64().to_f64())*256.0+0.5).to_u32()
+    let ty=((y-y.to_u64().to_f64())*256.0+0.5).to_u32()
+    la_area_mix(la_material_code(d,i),la_material_code(d,i+1),
+        la_material_code(d,i+16000),la_material_code(d,i+16001),tx,ty)
+}
+
+@inline(always)
+priv fn la_adjusted_channel(base:u32,delta:u32,amount:i32)->u32 {
+    let gain=((delta&255).to_i32()-128)*amount
+    std.num.clamp((base&255).to_i32()+((gain+128)>>8),0,255).to_u32()
+}
+
+@inline
+priv fn la_material_color(base:u32,delta:u32,amount:i32)->u32 {
+    if delta==0x808080 || amount<=0 {return base}
+    (la_adjusted_channel(base>>16,delta>>16,amount)<<16)|
+        (la_adjusted_channel(base>>8,delta>>8,amount)<<8)|la_adjusted_channel(base,delta,amount)
+}
+
+@inline
+priv fn la_material_weight(size:u64,zoom:f64)->i32 {
+    if size!=LA_MATERIAL_BYTES || zoom<=0.21 {return 0}
+    (roof_curve((zoom-0.21)/0.86)*236.0+0.5).to_i32()
+}
+
+test "LA material west nibble, north row, half-cell interpolation and stable border" {
+    let d=Vec.filled(16066,0u8)
+    d[64]=0x61
+    d[8064]=0x95
+    assert la_material_delta(d,0.0,0.0)==LA_MATERIAL[1]
+    assert la_material_delta(d,4.0,4.0)==LA_MATERIAL[1]
+    assert la_material_delta(d,12.0,4.0)==LA_MATERIAL[6]
+    assert la_material_delta(d,4.0,12.0)==LA_MATERIAL[5]
+    assert la_material_delta(d,12.0,12.0)==LA_MATERIAL[9]
+    assert la_material_delta(d,8.0,4.0)==twilight(LA_MATERIAL[1],LA_MATERIAL[6],128)
+    assert la_material_delta(d,4.0,8.0)==0x808080
+    assert la_material_delta(d,8.0,8.0)==la_area_mix(LA_MATERIAL[1],LA_MATERIAL[6],
+        LA_MATERIAL[5],LA_MATERIAL[9],128,128)
+    assert !la_material_valid(d)
+}
+
+test "LA material never changes neutral or distant views and corrections saturate without channel spill" {
+    assert la_material_weight(0,32.0)==0 && la_material_weight(LA_MATERIAL_BYTES,0.21)==0
+    let last=0i32
+    for i in 0i32..1200 {
+        let w=la_material_weight(LA_MATERIAL_BYTES,i.to_f64()*0.001)
+        assert w>=last && w-last<=1 && w<=236
+        last=w
+    }
+    assert last==236 && la_material_color(0x144874,0x808080,236)==0x144874
+    assert la_material_color(0x08020a,0x505050,256)==0
+    assert la_material_color(0xff0081,0xb0b0b0,256)==0xff30b1
+    assert la_material_color(0x010203,0x81807f,256)==0x020202
+}
