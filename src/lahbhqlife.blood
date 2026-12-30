@@ -1,0 +1,158 @@
+namespace projector
+
+// The observer covers 6.94 m of the upper balcony. Pause before
+// raising the field glasses. Return by the same line behind the rail.
+priv fn hq_watch(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,power:i32) {
+    let step=(ms%110000).to_f64()*0.001
+    let q= -13.60+6.94*(roof_curve((step-14.0)/9.0)-roof_curve((step-71.0)/9.0))
+    let z=6.24
+    let along=std.f64.sin((q+13.60)*std.f64.TAU*5.0/6.94)
+    let swing=std.f64.sin((ms%15900).to_f64()*std.f64.TAU/15900.0)
+    let raised=roof_curve((step-30.0)/1.7)-roof_curve((step-49.0)/1.2)+
+        roof_curve((step-88.0)/2.1)-roof_curve((step-102.0)/1.4)
+    let hip=hb_at(v,61.58,q,z+0.81)
+    let neck=hb_at(v,61.62,q,z+1.40)
+    let eye=hb_at(v,61.68,q+0.07*swing,z+1.58)
+    let cap=hb_at(v,61.73,q+0.08*swing,z+1.73)
+    let skin=sun_pixel(0xd6a072,0x231d27,l.sky)
+    let red=sun_pixel(0xce382b,0x391626,l.sky)
+    let trim=sun_pixel(0x253748,0x11141d,l.sky)
+    let width=v.zoom*0.31
+    for side in [ -1.0f64,1.0] {
+        let shoe=hb_at(v,61.58+side*0.11,q+0.33*side*along,z+0.06)
+        la_brush(mut g,d,v,shoe,hip,width*0.18,skin,power,false)
+        la_brush(mut g,d,v,pacific_mix(hip,shoe,0.46),hip,width*0.27,red,power,false)
+        let hold=hb_at(v,61.98,q+side*(0.25-0.14*raised)+0.16*raised*swing,z+1.07+0.50*raised)
+        let elbow=hb_at(v,61.80,q+side*0.29,z+1.11)
+        la_brush(mut g,d,v,neck,elbow,width*0.14,trim,power,false)
+        la_brush(mut g,d,v,elbow,hold,width*0.14,skin,power,false)
+    }
+    la_brush(mut g,d,v,hip,neck,width*0.5,trim,power,false)
+    la_brush(mut g,d,v,neck,eye,width*0.30,skin,power,false)
+    la_oval(mut g,d,cap,width*0.21,width*0.11,red,power)
+    let field=hb_at(v,62.04,q+0.16*raised*swing,z+1.07+0.50*raised)
+    la_oval(mut g,d,field,width*0.19,width*0.09,trim,power)
+}
+
+// One modeled walk out from the service side of the apron, a check
+// on the ground, then a return trip. The board never leaves the yard.
+// Distances, not frame count, drive footsteps and the small rocker.
+@derive(Copy)
+struct HqCheck {
+    station:f64=0.0,step:f64=0.0,squat:f64=0.0,roll:f64=0.0
+    inspect:f64=0.0,fade:f64=0.0
+}
+
+priv fn hq_check(age:f64)->HqCheck {
+    if age<=0.0 || age>=50.0 {return HqCheck{}}
+    let t=std.f64.min(age,50.0-age)
+    let progress=roof_curve(t/11.0)
+    let low=roof_curve((t-11.75)/2.68)
+    let turn=roof_curve((t-11.35)/1.36)
+    let scan=roof_curve((age-15.4)/5.1)-2.0*roof_curve((age-21.3)/7.2)+roof_curve((age-29.1)/5.1)
+    HqCheck{station:40.0+10.15*progress,step:std.f64.sin(progress*7.0*std.f64.TAU),squat:low,
+        roll:turn,inspect:scan,fade:roof_curve((t-0.40)/2.54)}
+}
+
+// Staff work here year round. Only model the outdoor activity. The
+// 09:45 to 10:00 opening window and weather tapers are illustrative.
+priv fn hq_duty(ms:i64,air:RegionAir,m:PortMetSample)->(f64,HqCheck) {
+    if ms<1577836800000 || ms>4102444800000 || air.sky.rain || air.sky.storm {return (0.0,HqCheck{})}
+    let t=la_location_date(ms,33.86171, -118.40225)
+    let sec=3600*t.hour+60*t.minute+t.second
+    if sec<60*t.dawn || sec>60*t.sunset || playa_access(t).closed {return (0.0,HqCheck{})}
+    let wind=if m.wind.at>0 {std.f64.max(m.wind.speed,0.75*m.wind.gust)}
+        else {std.f64.sqrt(air.east*air.east+air.north*air.north)}
+    if !(wind>=0.0 && wind<16.0) {return (0.0,HqCheck{})}
+    let light=roof_curve((sec-60*t.dawn).to_f64()/2610.0)*roof_curve((60*t.sunset-sec).to_f64()/2430.0)
+    let watch=light*roof_curve((16.0-wind)/4.0)
+    let offset=grain(10000*t.year+100*t.month+t.day,1201)%900
+    let age=(sec-35100-offset).to_f64()+(ms%1000).to_f64()*0.001
+    let c=hq_check(age)
+    c.fade*=light*roof_curve((11.0-wind)/4.0)*roof_curve(1.0-air.sky.wet.to_f64()*0.01)
+    (watch,c)
+}
+
+// A 3.20 x 0.64 x 0.13 m rescue board. The broad section rolls
+// down before lowering onto the slab. Ends and recessed grips move
+// with the center. The board remains on the south side of the crew.
+priv fn hq_board_pose(c:HqCheck)->(f64,f64,f64,f64) {
+    let y= -21.73-0.27*c.roll
+    let angle=1.37*(1.0-c.roll)
+    let dz=std.f64.sin(angle)
+    let dy=std.f64.cos(angle)
+    let height=1.01-0.93*c.squat-0.034*c.step*c.step
+    (y,height,dy,dz)
+}
+
+priv fn hq_board(mut g:[u32],d:[u16],v:LaView,l:BasinLight,c:HqCheck,power:i32) {
+    let (y,height,dy,dz)=hq_board_pose(c)
+    let gold=sun_pixel(0xf0c244,0x352321,l.sky)
+    let edge=sun_pixel(0xc57527,0x211820,l.sky)
+    let strap=sun_pixel(0x5a3430,0x17111d,l.sky)
+    let start=hb_at(v,c.station-1.60,y,height)
+    let end=hb_at(v,c.station+1.49,y,height+0.08)
+    la_brush(mut g,d,v,pacific_cast(start,height,v,l),pacific_cast(end,height+0.08,v,l),
+        (0.046+0.12*dy)*v.zoom,0x493c38,power*l.strength/235,false)
+    let lo=start
+    let hi=start
+    for (x,w,rise) in [( -1.35f64,0.22f64,0.0f64),( -0.70,0.30,0.0),(0.52,0.32,0.0),
+            (1.13,0.27,0.04),(1.42,0.17,0.08),(1.60,0.0,0.13)] {
+        let a=hb_at(v,c.station+x,y-w*dy,height+rise-w*dz)
+        let b=hb_at(v,c.station+x,y+w*dy,height+rise+w*dz)
+        la_plane(mut g,d,lo,a,b,hi,gold,power)
+        la_brush(mut g,d,v,lo,a,0.043*v.zoom,edge,power,false)
+        la_brush(mut g,d,v,hi,b,0.030*v.zoom,0xffdf87,power,false)
+        lo=a
+        hi=b
+    }
+    for x in [ -0.72f64,0.58] {
+        let u=hb_at(v,c.station+x,y+0.18*dy,height+0.18*dz+0.05)
+        let w=hb_at(v,c.station+x+0.32,y+0.18*dy,height+0.18*dz+0.05)
+        la_brush(mut g,d,v,u,w,0.037*v.zoom,strap,power,false)
+    }
+}
+
+priv fn hq_carry(mut g:[u32],d:[u16],v:LaView,l:BasinLight,c:HqCheck,power:i32) {
+    if power<=0 {return}
+    let x=c.station
+    let y= -21.20
+    let z=v.zoom*0.313
+    let red=sun_pixel(0xbd352d,0x3c1a23,l.sky)
+    let dark=sun_pixel(0x223c53,0x0d1018,l.sky)
+    let skin=sun_pixel(0xce8965,0x291e21,l.sky)
+    let lean=0.24*c.inspect
+    let hip=hb_at(v,x,y,0.84-0.52*c.squat)
+    let neck=hb_at(v,x+lean,y-0.31*c.squat,1.43-0.73*c.squat)
+    let head=hb_at(v,x+lean,y-0.44*c.squat,1.63-0.85*c.squat)
+    let foot=hb_at(v,x,y,0.0)
+    la_brush(mut g,d,v,foot,pacific_cast(head,1.63-0.85*c.squat,v,l),0.41*z,0x4f3c33,power*l.strength/200,false)
+    for side in [ -1.0f64,1.0] {
+        let shoe=hb_at(v,x+side*0.31*c.step,y+0.13*side,0.06)
+        let knee=hb_at(v,x+side*0.15*c.step+0.27*c.squat,y+0.14*side,0.44-0.18*c.squat)
+        let hand=hb_at(v,x+0.21*side+0.56*c.inspect,y-0.35-0.31*c.squat,1.04-0.82*c.squat)
+        la_brush(mut g,d,v,shoe,knee,0.17*z,skin,power,false)
+        la_brush(mut g,d,v,knee,hip,0.25*z,red,power,false)
+        la_brush(mut g,d,v,neck,hand,0.15*z,skin,power,false)
+    }
+    la_brush(mut g,d,v,hip,neck,0.50*z,dark,power,false)
+    la_brush(mut g,d,v,neck,head,0.32*z,skin,power,false)
+    la_oval(mut g,d,pacific_raise(head,v.zoom,0.11),z*0.244,z*0.10,red,power)
+    hq_board(mut g,d,v,l,c,power)
+}
+
+fn la_hermosa_hq(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,air:RegionAir,m:PortMetSample) {
+    if !(v.zoom>0.045 && v.zoom<=48.0) || g.len()!=1280*832 || d.len()!=g.len() {return}
+    if !grand_in(hb_at(v,53.0, -13.0,3.5),9.6*v.zoom+3.0) {return}
+    let p=hq_skin(v,l)
+    if p.body==0 {return}
+    let watch=0i32
+    let crew=HqCheck{}
+    if p.detail>0 {
+        let (duty,check)=hq_duty(ms,air,m)
+        watch=(p.detail.to_f64()*duty).to_i32()
+        crew=check
+    }
+    hq_house(mut g,d,v,l,p,ms,watch)
+    hq_carry(mut g,d,v,l,crew,(crew.fade*p.detail.to_f64()).to_i32())
+}

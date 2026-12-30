@@ -1,0 +1,65 @@
+namespace projector
+
+// The city of Huntington Beach uses Los Angeles Outer Harbor as a
+// tide reference. The nine yearly fits use one common UTC epoch so
+// there is no local-time discontinuity on daylight saving weekends.
+priv fn la_outer_year(hours:f64,year:u64)->f64 {
+    let j=year*47
+    let water=LA_OUTER_FIT[j].to_f64()
+    for k in 0u64..23 {
+        let phase=hours*LA_OUTER_SPEED[k]
+        water+=LA_OUTER_FIT[j+1+k].to_f64()*std.f64.cos(phase)+
+            LA_OUTER_FIT[j+24+k].to_f64()*std.f64.sin(phase)
+    }
+    water*0.000001
+}
+
+priv fn la_outer_level(ms:i64)->f64 {
+    if ms<1577664000000 || ms>=1862092800000 {return 0.0}
+    let hours=(ms-1577836800000).to_f64()/3600000.0
+    let year=0u64
+    while year<8 && hours>=LA_OUTER_HOURS[year+1].to_f64()+12.0 {year+=1}
+    let level=la_outer_year(hours,year)
+    if year<8 {
+        let t=hours-LA_OUTER_HOURS[year+1].to_f64()
+        if t> -12.0 {level+=(la_outer_year(hours,year+1)-level)*roof_curve((t+12.0)/24.0)}
+    }
+    // Fade for two days beyond either end. Unsupported years then
+    // remain at the local mean instead of repeating a previous year.
+    level*roof_curve((hours+48.0)/48.0)*roof_curve((78960.0-hours)/48.0)
+}
+
+priv fn hunt_sea_level(ms:i64,h:PortMetLevel)->f64 {
+    if h.at!=0 && (h.station==9410678 || h.station==9410660) {return coast_sea_level(ms,h)}
+    la_outer_level(ms)
+}
+
+test "LA Huntington reproduces withheld hourly predictions including leap day" {
+    for example in [(1672531200000i64,0.038f64),(1709164800000, -0.499),
+            (1758211200000,0.572),(1784404800000,0.570),(1794153600000,1.057),
+            (1856476800000, -0.055)] {
+        assert std.f64.abs(la_outer_level(example.0)-example.1)<0.015
+    }
+    let t=1758211200000i64
+    assert std.f64.abs(hunt_sea_level(t,PortMetLevel{})-0.572)<0.002
+    assert std.f64.abs(hunt_sea_level(t,PortMetLevel{at:t,station:9410660,height:1.518})-0.657)<0.0001
+    assert std.f64.abs(hunt_sea_level(t,PortMetLevel{at:t,station:9410678,height:1.710})-0.847)<0.0001
+    assert hunt_sea_level(t,PortMetLevel{at:t,station:9410840,height:2.0})==la_outer_level(t)
+}
+
+test "LA Huntington tide fades only outside the calibrated interval and crosses all eight year boundaries" {
+    assert la_outer_level(1577664000000)==0.0 && la_outer_level(1862092800000)==0.0
+    assert la_outer_level(0)==0.0 && la_outer_level(4102444800000)==0.0
+    for k in 0u64..10 {
+        let ms=1577836800000i64+LA_OUTER_HOURS[k].to_i64()*3600000
+        for offset in [ -43200000i64,0,43200000] {
+            let t=ms+offset
+            assert std.f64.abs(la_outer_level(t-1)-la_outer_level(t+1))<0.000001
+            assert std.f64.abs(la_outer_level(t+10000)-la_outer_level(t))<0.0026
+        }
+    }
+    let high=la_outer_level(1794153600000)
+    let low=la_outer_level(1794176640000)
+    assert high>1.0 && low< -0.9
+    assert hunt_waterline(0.0,high)-hunt_waterline(0.0,low)>25.0
+}

@@ -6,6 +6,12 @@ The [32 m regional ground](BASIN.md) remains the fallback. Both modes
 smooth the growing-season colour and snow between observation centres.
 The web bridge uses that same seasonal code with its existing assets.
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1774044000000,-5710000,17775000,14000,wx"><img src="../gallery/weather-la-stough-closed.webp" alt="The public ground behind the trail gate at Stough Canyon in daylight."></a>
+
+Open [Stough Canyon](STOUGH.md) to see the public version in daylight.
+This replay uses the regional fallback. The optional 8 m colour
+correction requires a separate native pack.
+
 ## Evidence and exclusions
 
 The [offline compiler](../../tools/terrain/la_soil) uses the 40 USDA NAIP

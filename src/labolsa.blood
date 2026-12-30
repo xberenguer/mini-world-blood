@@ -1,0 +1,217 @@
+namespace projector
+
+// North concession at Bolsa Chica. Local x runs southeast along the bar,
+// y toward the ocean. Source, datums and model limits in docs/la/SEALEGS.md.
+@inline
+priv fn bolsa_base(bytes:u64,at:u64,e:f64,n:f64,h:u64)->bool {
+    bytes==LA_ORANGE_BUILDING_BYTES && at==5296800 && e==16338.0 && n== -38434.0 && h==36
+}
+
+@inline
+priv fn bolsa_axis(x:f64,y:f64,dx:f64,dy:f64)->PortAxis {
+    let a=0.685045124f64
+    let b= -0.728500637f64
+    PortAxis{e:16348.104+a*x+b*y,n: -38396.900+b*x-a*y,de:a*dx+b*dy,dn:b*dx-a*dy,
+        length:0.0,ident:0,width:0.0,start:0,tag:0}
+}
+
+@inline
+priv fn bolsa_pin(v:LaView,x:f64,y:f64,h:f64)->MapPin {
+    let q=bolsa_axis(x,y,1.0,0.0)
+    la_xy(v,q.e,q.n,h)
+}
+
+priv fn bolsa_visible(v:LaView,l:BasinLight)->bool {
+    if !(v.zoom>0.055 && v.zoom<=48.0) {return false}
+    let extra=5.0*std.f64.max(std.f64.abs(l.shift.x),std.f64.abs(l.shift.y))
+    grand_in(bolsa_pin(v,24.0,13.0,0.0),4.0+(27.2+extra)*v.zoom)
+}
+
+priv fn bolsa_paint(v:LaView,l:BasinLight)->CafePaint {
+    CafePaint{sky:l.sky,body:(roof_curve((v.zoom-0.055)/0.53)*256.0).to_i32(),
+        trim:(roof_curve((v.zoom-0.48)/1.96)*256.0).to_i32(),
+        fine:(roof_curve((v.zoom-2.15)/4.7)*256.0).to_i32(),lamps:0,
+        roof:sun_pixel(0xb7b7ac,0x22232f,l.sky),rim:sun_pixel(0xede7d9,0x2b2c36,l.sky),
+        wall:sun_pixel(0xc0b392,0x201d26,l.sky),metal:sun_pixel(0x504c4b,0x111220,l.sky),
+        glass:sun_pixel(0x30363b,0x090b16,l.sky),cloth:sun_pixel(0x28708b,0x131a29,l.sky),
+        timber:sun_pixel(0x996747,0x17151b,l.sky)}
+}
+
+priv fn bolsa_plane(mut g:[u32],d:[u16],v:LaView,x:f64,y:f64,h:f64,
+        right:f64,front:f64,lip:f64,ink:u32,a:i32) {
+    if a<=0 {return}
+    la_plane(mut g,d,bolsa_pin(v,x,y,h),bolsa_pin(v,right,y,h),
+        bolsa_pin(v,right,front,lip),bolsa_pin(v,x,front,lip),ink,a)
+}
+
+priv fn bolsa_post(mut g:[u32],d:[u16],v:LaView,x:f64,y:f64,h:f64,ink:u32,a:i32) {
+    let p=bolsa_pin(v,x,y,0.0)
+    la_brush(mut g,d,v,p,pacific_raise(p,v.zoom,h),0.075*v.zoom,ink,a,false)
+}
+
+// The survey has continuous ground and high returns beneath the side
+// wings. Let both sun and sky through the slats instead of extruding
+// the whole concession as a solid 3.6 m block.
+priv fn bolsa_shadow(mut g:[u32],d:[u16],v:LaView,l:BasinLight,x:f64,y:f64,right:f64,
+        front:f64,h:f64,alpha:i32,solid:bool) {
+    if l.strength<=0 || alpha<=0 {return}
+    let a=bolsa_pin(v,x,y,0.0)
+    let b=bolsa_pin(v,right,y,0.0)
+    let c=bolsa_pin(v,right,front,0.0)
+    let e=bolsa_pin(v,x,front,0.0)
+    let off=MapPin{x:l.shift.x*v.zoom*h,y:l.shift.y*v.zoom*h}
+    let top=MapPin{x:a.x+off.x,y:a.y+off.y}
+    let end=MapPin{x:b.x+off.x,y:b.y+off.y}
+    let edge=MapPin{x:c.x+off.x,y:c.y+off.y}
+    let far=MapPin{x:e.x+off.x,y:e.y+off.y}
+    let strength=alpha*l.strength/256
+    la_plane(mut g,d,top,end,edge,far,0x322941,strength)
+    if !solid {return}
+    // Only the edges facing the sun leave additional exposed shadow.
+    let between=(b.x-a.x)*off.y-(b.y-a.y)*off.x
+    if between>0.0 {la_plane(mut g,d,a,b,end,top,0x322941,strength)}
+    else {la_plane(mut g,d,e,c,edge,far,0x322941,strength)}
+    if (e.y-a.y)*off.x>(e.x-a.x)*off.y {la_plane(mut g,d,a,e,far,top,0x322941,strength)}
+    else {la_plane(mut g,d,b,c,edge,end,0x322941,strength)}
+}
+
+// Paired edges of the asphalt band measured in B23 intensity. Soften
+// both surveyed ends into the existing beach, leave the service road.
+priv fn bolsa_trail(mut g:[u32],d:[u16],v:LaView,l:BasinLight,wet:LaWetness,p:CafePaint) {
+    let trail=[( -25.0f64,28.8f64,37.2f64),( -15.0,32.8,40.4),( -5.0,34.7,41.9),
+        (0.0,35.4,42.6),(10.0,34.2,41.4),(20.0,32.6,39.0),(30.0,30.6,36.2),
+        (40.0,27.7,35.3),(50.0,27.5,35.1),(60.0,28.1,35.7),(70.0,30.0,37.2),(80.0,32.3,40.3)]
+    let asphalt=brighten(sun_pixel(0x7e7b75,0x14141d,l.sky),256-(wet.surface*64.0).to_u32())
+    let concrete=brighten(sun_pixel(0xbcb6ab,0x1b1a24,l.sky),256-(wet.surface*39.0).to_u32())
+    for i in 1u64..trail.len() {
+        let (x,lo,hi)=trail[i-1]
+        let (z,u,w)=trail[i]
+        let a=bolsa_pin(v,x,lo,0.0)
+        let b=bolsa_pin(v,z,u,0.0)
+        let c=bolsa_pin(v,z,w,0.0)
+        let f=bolsa_pin(v,x,hi,0.0)
+        let count=if i<=2 || i>=trail.len()-2 {10i32} else {1}
+        for j in 0i32..count {
+            let s=j.to_f64()/count.to_f64()
+            let t=(j+1).to_f64()/count.to_f64()
+            let middle=x+(z-x)*(s+t)*0.5
+            let fade=roof_curve(std.f64.min(middle+25.0,80.0-middle)/20.0)
+            let power=(p.body.to_f64()*fade).to_i32()
+            let left=pacific_mix(a,b,s)
+            let right=pacific_mix(a,b,t)
+            let l0=pacific_mix(f,c,s)
+            let l1=pacific_mix(f,c,t)
+            la_plane(mut g,d,left,right,l1,l0,asphalt,power)
+            la_brush(mut g,d,v,l0,l1,0.19*v.zoom,concrete,p.trim*power/335,false)
+            la_brush(mut g,d,v,left,right,0.13*v.zoom,concrete,p.trim*power/358,false)
+        }
+    }
+    // The public approach runs inland of the trail, on the level strip
+    // between the right-hand cabana and the end of the bar.
+    bolsa_plane(mut g,d,v,0.4,2.8,0.0,42.0,17.65,0.0,concrete,p.body)
+    bolsa_plane(mut g,d,v,42.0,13.55,0.0,52.5,17.65,0.0,concrete,p.body)
+    // The entrance narrows before the bend. An island of much
+    // stronger returns on its inland side separates the access roads.
+    let left=bolsa_pin(v,51.0, -3.2,0.0)
+    let foot=bolsa_pin(v,51.0,26.5,0.0)
+    for i in 0i32..39 {
+        let x=51.0+i.to_f64()
+        let a=(roof_curve((90.0-x)/14.0)*p.body.to_f64()).to_i32()
+        let y=if i<3 { -3.2-0.95*(i+1).to_f64()} else if i<8 { -6.05f64}
+            else if i<12 { -6.05+(i-7).to_f64()*1.17} else {std.f64.min(4.9, -1.37+(x-62.0)*0.47)}
+        let end=26.5+std.f64.max(x-59.0,0.0)*0.098
+        let right=bolsa_pin(v,x+1.0,y,0.0)
+        let tip=bolsa_pin(v,x+1.0,end,0.0)
+        la_plane(mut g,d,left,right,tip,foot,asphalt,a)
+        la_brush(mut g,d,v,left,right,0.084*v.zoom,concrete,p.trim*a/272,false)
+        left=right
+        foot=tip
+    }
+    // Diffuse edges of foot traffic between hardscape and dry sand.
+    // Use world-space strokes anchored to the table and stage rather
+    // than a screen-space dither which would swim under the camera.
+    if p.trim<=0 {return}
+    for i in 0i32..4 {
+        let k=i.to_f64()-0.5
+        let stripe=bolsa_axis(74.19-2.71*k,12.16+1.09*k,0.373,0.92783)
+        portyard_panel(mut g,d,v,stripe, -2.47, -0.06,4.94,0.12,p.rim,p.trim/2)
+    }
+    let worn=sun_pixel(0x98775a,0x13121a,l.sky)
+    for (x,y,u,w) in [(15.2f64,17.6f64,11.2f64,29.9f64),(35.6,17.6,37.43,28.6),
+            (23.0,18.9,24.6,29.42),(26.06,18.9,24.6,29.42),(33.2,17.6,27.55,21.2)] {
+        let a=bolsa_pin(v,x,y,0.0)
+        let b=bolsa_pin(v,u,w,0.0)
+        for j in 0i32..6 {
+            let c=pacific_mix(a,b,j.to_f64()/6.0)
+            let e=pacific_mix(a,b,(j+1).to_f64()/6.0)
+            let width=(0.43+0.005*(grain(j,x.to_i32())%46).to_f64())*v.zoom
+            la_brush(mut g,d,v,c,e,width*1.62,worn,p.trim/13,false)
+            la_brush(mut g,d,v,c,e,width,worn,p.trim/9,false)
+        }
+    }
+    for j in 0i32..13 {
+        let x=1.7+3.33*j.to_f64()
+        la_brush(mut g,d,v,bolsa_pin(v,x,12.5,0.0),bolsa_pin(v,x,17.55,0.0),0.037*v.zoom,p.metal,p.fine/3,false)
+    }
+}
+
+priv fn bolsa_wing(mut g:[u32],d:[u16],v:LaView,p:CafePaint,left:f64,right:f64,count:i32) {
+    let under=brighten(p.cloth,178)
+    bolsa_plane(mut g,d,v,left,7.65,0.0,right,7.65,2.7,p.glass,p.body)
+    bolsa_plane(mut g,d,v,left,12.14,0.0,right,12.14,1.11,under,p.body)
+    bolsa_plane(mut g,d,v,left,11.72,1.11,right,12.50,1.11,p.timber,p.trim)
+    for i in 0i32..=count {
+        let x=left+(right-left)*i.to_f64()/count.to_f64()
+        bolsa_post(mut g,d,v,x,12.40,3.31,p.wall,p.trim)
+        if i<count {
+            let at=x+(right-left)*0.5/count.to_f64()
+            la_brush(mut g,d,v,bolsa_pin(v,at,4.0,3.26),bolsa_pin(v,at,12.45,3.26),
+                0.15*v.zoom,p.metal,p.trim,false)
+        }
+    }
+    bolsa_plane(mut g,d,v,left,3.6,3.32,right,12.45,3.32,under,p.body*4/7)
+    for i in 0i32..14 {
+        let y=3.65+0.643*i.to_f64()
+        la_brush(mut g,d,v,bolsa_pin(v,left,y,3.32),bolsa_pin(v,right,y,3.32),0.109*v.zoom,p.cloth,p.trim,false)
+    }
+    bolsa_plane(mut g,d,v,left,12.45,3.05,right,12.45,3.32,p.rim,p.trim)
+}
+
+fn la_bolsa_ground(mut g:[u32],d:[u16],v:LaView,l:BasinLight,wet:LaWetness) {
+    if !bolsa_visible(v,l) {return}
+    let p=bolsa_paint(v,l)
+    if p.body<=0 {return}
+    bolsa_trail(mut g,d,v,l,wet,p)
+    bolsa_shadow(mut g,d,v,l,17.8, -0.88,33.52,13.52,4.0,p.body,true)
+    bolsa_shadow(mut g,d,v,l,0.5,3.6,17.8,12.45,3.32,p.body/2,false)
+    bolsa_shadow(mut g,d,v,l,33.52,3.6,40.6,12.45,3.32,p.body/2,false)
+    bolsa_shadow(mut g,d,v,l,21.0,13.52,30.0,17.8,3.8,p.body*3/4,false)
+    bolsa_wing(mut g,d,v,p,0.5,17.8,5)
+    bolsa_wing(mut g,d,v,p,33.52,40.6,2)
+    // The kitchen roof steps down towards the audience.
+    bolsa_plane(mut g,d,v,17.8,13.52,0.0,33.52,13.52,3.32,p.wall,p.body)
+    bolsa_plane(mut g,d,v,17.8,3.90,4.0,33.52,13.52,3.32,p.roof,p.body)
+    bolsa_plane(mut g,d,v,17.8,3.90,4.0,33.52,3.90,4.95,p.metal,p.body)
+    bolsa_plane(mut g,d,v,17.8, -0.88,4.95,33.52,3.90,4.95,p.rim,p.body)
+    for j in 0i32..8 {
+        let x=18.1+2.13*j.to_f64()
+        la_brush(mut g,d,v,bolsa_pin(v,x,3.9,4.0),bolsa_pin(v,x,13.52,3.32),0.048*v.zoom,p.metal,p.trim/3,false)
+    }
+    la_brush(mut g,d,v,bolsa_pin(v,17.8,13.52,3.32),bolsa_pin(v,33.52,13.52,3.32),
+        0.047*v.zoom,p.metal,p.trim,false)
+    for x in [19.5f64,26.8,29.3] {
+        bolsa_plane(mut g,d,v,x,0.35,5.02,x+1.82,2.53,5.02,p.metal,p.trim)
+    }
+    bolsa_plane(mut g,d,v,20.8,13.52,0.52,30.1,18.85,0.52,p.metal,p.body)
+    bolsa_plane(mut g,d,v,20.8,18.85,0.0,30.1,18.85,0.52,p.timber,p.body)
+    bolsa_plane(mut g,d,v,21.0,13.6,0.52,30.0,13.6,3.7,p.cloth,p.body)
+    for x in [21.0f64,30.0] {
+        bolsa_post(mut g,d,v,x,17.8,3.8,p.rim,p.trim)
+        bolsa_plane(mut g,d,v,x-0.32,17.65,0.52,x+0.32,17.65,1.95,p.glass,p.trim)
+    }
+    bolsa_plane(mut g,d,v,21.0,13.52,3.8,30.0,17.8,3.8,p.rim,p.body)
+    for x in [21.15f64,23.17,25.19,27.21,29.23] {
+        bolsa_plane(mut g,d,v,x,13.52,3.8,x+0.66,17.8,3.8,p.cloth,p.trim)
+    }
+    bolsa_deck(mut g,d,v,l,p)
+}
