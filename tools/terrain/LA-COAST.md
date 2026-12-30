@@ -16,6 +16,12 @@ The [dated query](la_coast.osmql) samples the coast west of the harbor survey. S
 
 Beach colours, wave periods, runup, deck finishes and widths for structures drawn as lines are illustrative. Projected geometry uses eighths of a metre for storage. Survey accuracy is lower and varies by feature.
 
+### Breaking surf
+
+[Playa del Rey at Ballona Creek](https://xberenguer.github.io/mini-world-blood/la/#view=1798582662000,-19732000,-10096000,7000) · [Santa Monica waterline](https://xberenguer.github.io/mini-world-blood/la/#view=1798582662000,-23520000,-4820000,11200)
+
+At Playa del Rey the 37 surveyed beach sections now guide the moving edge as well as the wet sand. The remaining five bits of each eight-byte surf sample encode the local slope. Elsewhere they offset the crest around small changes in the shore. The model varies the length and width of white water as a crest breaks and then leaves a weaker trail. It follows the distinction between [wave runup and the swash zone](https://www.usgs.gov/centers/spcmsc/science/swash-regime). The phases and texture are simulated. Project 513, the rock jetties, enclosed channel and pier decks are excluded from this effect.
+
 ## Point Fermin to Cabrillo
 
 [Point Fermin cliffs](https://xberenguer.github.io/mini-world-blood/la/#view=1798582662000,-5730000,-37860000,3550) · [Outer Cabrillo](https://xberenguer.github.io/mini-world-blood/la/#view=1798582662000,-4163000,-38190000,16000) · [Harbor approach](https://xberenguer.github.io/mini-world-blood/la/#view=1798582662000,-4560000,-38030000,1000)
