@@ -136,3 +136,19 @@ milliseconds. Check fields 128, 129, 170, 232, 255, 256, 257, 360 and
 shrink in place across the regional transition. The surrounding car park
 must stay transparent. Gold Coast on Flamingo is a separate central
 plate check.
+
+## Glazing in motion
+
+The December 30 glazing revision integrates the window rhythm across
+the projected facade. A smooth transition into the plaster keeps the
+edge of a narrow green or warm strip from changing the entire bay.
+Roof colour, gaming floor lighting and inset windows have separate
+weights. The aerial comparison above describes the earlier balance
+pass. It does not set a required brightness for every window.
+
+Use the [Flamingo camera sequence](GOLDCOAST.md#window-alignment-during-camera-movement)
+with the same clock and compare the two long walls at Tropicana.
+Across 1,193 matched wall pixels and 17 one-pixel steps the initial
+mean absolute luma change fell from 42.95 to 9.87. The fraction above
+40 fell from 35.63% to 2.40%. Recheck the moving sign, the roof against
+its neighbours and the absence of a fixed cast after any material change.

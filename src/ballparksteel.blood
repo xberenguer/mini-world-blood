@@ -4,7 +4,7 @@ namespace projector
 // in display coordinates so every origin and clock uses the same steel.
 @derive(Copy)
 struct YardBeam {a:MapPin,b:MapPin,day:u32,night:u32,alpha:i32}
-struct YardSteel {stage:YardStage,lines:Vec<YardBeam>,back:u64=0,paint:YardInk}
+struct YardSteel {stage:YardStage,lines:Vec<YardBeam>,back:u64=0,overhead:u64=0,paint:YardInk}
 
 priv fn yard_line(mut sketch:YardSteel,a:MapPin,b:MapPin,day:u32,night:u32,alpha:i32) {
     sketch.lines.push(YardBeam{a:a,b:b,day:day,night:yard_ambient(night),alpha:alpha})
@@ -191,6 +191,7 @@ fn yard_steel(stage:YardStage)->YardSteel {
         yard_compile(mut sketch.paint,sketch.lines)
         return sketch
     }
+    sketch.overhead=sketch.lines.len()
     for k in 0i32..4 {
         let i=3-k
         if i>stage.spans {continue}
@@ -256,4 +257,61 @@ fn yard_detail(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,cache:YardCache,
     } else {
         yard_paint(mut pix,p,sky,d,d.back,d.lines.len())
     }
+}
+
+// RGN2 already has the lot and concrete. Preserve only the upper structure
+// already surveyed for the selected date. No baked crane, crew or shadow.
+struct WideYardRoof {
+    stage:YardStage=YardStage{},level:i32= -1
+    raw:Vec<u32>=Vec.filled(0,0u32),ink:Vec<u32>=Vec.filled(0,0u32)
+}
+
+priv fn wide_yard_roof(mut dst:[u32],mut cache:WideYardRoof,mut p:ProjectionCache,
+        left:i32,top:i32,n:i32,t:VegasTime,level:i32) {
+    // Fixed half-sample clip [2560,2816) x [1440,1664), east of the
+    // continuously rendered home page. All current roof strokes fit here.
+    let box=MapBox{left:1280,top:720,right:1408,bottom:832}
+    if !wide_event_visible(box,left,top,n) {return}
+    let stage=yard_stage(t.year*10000+t.month*100+t.day)
+    if !stage.shoring || !yard_registered(p.south) {return}
+    if cache.level!=level || cache.stage!=stage {
+        if !(p.yard.steel is .Some(plan) && plan.stage==stage) {
+            p.yard.steel=.Some(yard_steel(stage))
+        }
+        let .Some(d)=p.yard.steel else {return}
+        blank_panel(mut cache.raw,256*224)
+        let sky=sky_bands(level*256)
+        let k=if d.overhead==0 {0u64} else {d.paint.end[d.overhead-1]}
+        for j in d.overhead..d.lines.len() {
+            let line=d.lines[j]
+            let color=sun_pixel(line.day,line.night,sky)
+            let end=d.paint.end[j]
+            for i in k..end {
+                let tap=d.paint.taps[i]
+                let delta=(tap&0xffffff).to_i32()
+                let x=delta%2560+YARD_LEFT-2*box.left
+                let y=delta/2560+YARD_TOP-2*box.top
+                if x<0 || x>=256 || y<0 || y>=224 {continue}
+                let index=(y*256+x).to_u64()
+                let prior=cache.raw[index]
+                // Source over, in the order used by yard_paint. Resolve
+                // coverage before averaging so a gap stays transparent.
+                let a=1+(tap>>24)
+                let hit=a+(((prior>>24)*(256-a)+128)>>8)
+                let ink=twilight(color,prior,(a*256+hit/2)/hit)
+                cache.raw[index]=(std.num.min(255u32,hit)<<24)|ink
+            }
+            k=end
+        }
+        if cache.ink.len()==0 {cache.ink=Vec.filled(128*112,0u32)}
+        for j in 0u64..112 {
+            for i in 0u64..128 {
+                let a=j*512+i*2
+                cache.ink[j*128+i]=wide_quarter(cache.raw[a],cache.raw[a+1],cache.raw[a+256],cache.raw[a+257])
+            }
+        }
+        cache.level=level
+        cache.stage=stage
+    }
+    wide_event_filter(mut dst,cache.ink,128,box,left,top,n,true,true)
 }
