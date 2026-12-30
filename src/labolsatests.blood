@@ -1,0 +1,124 @@
+namespace projector
+
+test "LA Bolsa open wings replace only the north concession, including its old cast" {
+    let bytes=LA_ORANGE_BUILDING_BYTES
+    assert bolsa_base(bytes,5296800,16338.0, -38434.0,36)
+    assert !bolsa_base(bytes,5296826,16332.0, -38402.5,34)
+    assert !bolsa_base(bytes,5296800,16338.0, -38434.0,38)
+    assert !bolsa_base(bytes,5296800,16338.5, -38434.0,36)
+    assert !bolsa_base(bytes,5296800,16338.0, -38434.5,36)
+    assert !bolsa_base(bytes-1,5296800,16338.0, -38434.0,36)
+    let q=bolsa_axis(21.0,16.0,1.0,0.0)
+    assert std.f64.abs(q.e-16350.834)<0.001 && std.f64.abs(q.n+38423.159)<0.001
+    let a=LaView{east:q.e,north:q.n,zoom:32.0}
+    assert bolsa_visible(a,BasinLight{})
+    assert !bolsa_visible(LaView{zoom:32.0},BasinLight{})
+    assert !bolsa_visible(LaView{zoom:0.05,east:q.e,north:q.n},BasinLight{})
+    let previous=0i32
+    for j in 1i32..=320 {
+        a.zoom=j.to_f64()*0.1
+        let p=bolsa_paint(a,BasinLight{})
+        let next=p.fine+p.trim+p.body
+        assert p.fine<=p.trim && p.trim<=p.body && next>=previous && next-previous<84
+        previous=next
+    }
+    assert previous==768
+}
+
+test "LA Bolsa bar observes local seasons sunset sets and modeled weather closures" {
+    let t=la_location_date(1784413500000,33.708932, -118.061471)
+    let a=RegionAir{}
+    let s=bolsa_shift(t,a)
+    assert t.weekday==6 && t.hour==15 && t.minute==25
+    assert s.stage==256 && s.guests==256 && s.fire==0 && s.bar==256
+    assert bolsa_shift(t,RegionAir{sky:Conditions{rain:true}}).bar==0
+    assert bolsa_shift(t,RegionAir{sky:Conditions{storm:true}}).guests==0
+    assert bolsa_shift(t,RegionAir{east:13.0}).stage==0
+    assert bolsa_shift(t,RegionAir{east:8.0}).guests<256
+    t.hour=9
+    assert bolsa_shift(t,a).bar==0
+    t.hour=10
+    assert bolsa_shift(t,a).stage>180
+    t.hour=13
+    let gap=bolsa_shift(t,a)
+    assert gap.guests>0 && gap.stage==0 && gap.bar==256
+    t.weekday=5
+    assert bolsa_shift(t,a).bar==0
+    t.hour=17
+    assert bolsa_shift(t,a).bar==256 && bolsa_shift(t,a).stage==0
+    t.weekday=0
+    assert bolsa_shift(t,a).stage>0
+    t.weekday=4
+    assert bolsa_shift(t,a).bar==0
+    t.weekday=6
+    t.hour=19
+    t.sunset=1200
+    assert bolsa_shift(t,a).fire>0 && bolsa_shift(t,RegionAir{east:7.0}).fire==0
+    t.hour=20
+    assert bolsa_shift(t,a).bar==0
+    t.hour=15
+    t.month=11
+    t.day=7
+    assert bolsa_shift(t,a).bar==0
+    t.year=2027
+    t.month=3
+    t.day=6
+    assert bolsa_shift(t,a).bar==0
+    t.day=13
+    assert bolsa_shift(t,a).stage==256
+}
+
+test "LA Bolsa walk reaches the bar and returns without crossing the stage cabanas or drive aisle" {
+    let before=bolsa_order(0)
+    for i in 1i32..=5400 {
+        let a=bolsa_order(i*10)
+        assert a.x>=37.94 && a.x<=52.21 && a.y<=16.16 && a.y>=10.49
+        if a.x<52.19 && a.y<16.14 {assert a.x<37.96 && a.y>=13.04}
+        let dx=a.x-before.x
+        let dy=a.y-before.y
+        assert dx*dx+dy*dy<0.000157
+        if i>=1840 && i<=3560 {
+            assert std.f64.abs(a.x-37.95)<0.001 && std.f64.abs(a.y-13.05)<0.001
+        }
+        if i<3300 {assert !a.carry}
+        if i>3570 && i<5300 {assert a.carry}
+        before=a
+    }
+    assert bolsa_order(0).alpha==0 && bolsa_order(70000).alpha==0
+}
+
+test "LA Bolsa depth motion rewind parking and shared ASCII at the native camera" {
+    let ms=1784413492000i64
+    let l=la_sunlight(ms)
+    let base=0xb4a588u32
+    let d=Vec.filled(1280*832,0u16)
+    for i in 0u64..d.len() {if i%17==0 {d[i]=85}}
+    let first=Vec.filled(d.len(),base)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let tiles=0u64
+    let v=LaView{east:16368.004,north: -38439.958,zoom:32.0}
+    for j in 0i32..6 {
+        let g=Vec.filled(d.len(),base)
+        let z=v
+        if j==3 {z.east=0.0}
+        if j==4 {z.zoom=0.05}
+        if j==5 {z.zoom=3.2}
+        let time=if j==1 {ms+1370} else {ms}
+        la_bolsa_ground(mut g,d,z,l,LaWetness{})
+        la_bolsa(mut g,d,z,l,time,RegionAir{})
+        let diff=0i32
+        let body=0i32
+        for k in 0u64..g.len() {
+            if j==0 {first[k]=g[k]}
+            if d[k]!=0 {assert g[k]==base}
+            if g[k]!=base {body+=1}
+            if g[k]!=first[k] {diff+=1}
+        }
+        if j==3 || j==4 {assert body==0;continue}
+        if j==5 {assert body>750} else {assert body>10000}
+        if j==1 {assert diff>100}
+        if j==2 {assert diff==0}
+        assert project(mut pixels,g,mut keys,mut tiles)>0 && ascii_frame(pixels)
+    }
+}
