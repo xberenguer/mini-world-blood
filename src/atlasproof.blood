@@ -1,0 +1,71 @@
+namespace projector
+
+// Replay the interactive compositing path with a single UTC clock and no
+// live observations. Keep the cameras in order so optical transitions,
+// standing still, and moving back across a boundary exercise the caches.
+fn atlas_proof(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
+        rtc:Timetable,shots:[ViewProof])->u8 needs {std.sys.Fs,std.sys.Stdio,std.sys.Clock,std.tasks.Tasks} {
+    let a=atlas_idle()
+    if !atlas_load(mut a) {return 3}
+    let survey=move a.map
+    a.map=la_empty_survey()
+    let orders=std.sync.Channel<LaOrder>.new(1)
+    let edges=std.sync.Channel<LaOrder>.new(1)
+    let results=std.sync.Channel<LaSheet>.new(4)
+    let streets=LaStreetPool{enabled:false,requests:std.sync.Channel<LaStreetRequest>.new(1),
+        replies:std.sync.Channel<LaStreetBook>.new(1)}
+    defer std.sync.Channel.release(move orders)
+    defer std.sync.Channel.release(move edges)
+    defer std.sync.Channel.release(move results)
+    defer std.sync.Channel.release(move streets.requests)
+    defer std.sync.Channel.release(move streets.replies)
+    let crop=MapBox{left:0,top:0,right:2560,bottom:1664}
+    a.input=AtlasInput{mode:PLACE_EARTH}
+    for i in 0u64..shots.len() {
+        let q=shots[i]
+        let globe=EarthView{ms:q.ms,lat:q.lat.to_f64()/1000000.0,lon:q.lon.to_f64()/1000000.0,
+            alt:std.f64.max(PLANET_NEAR,q.alt.to_f64())}
+        a.input.pose.globe=globe
+        a.input.dirty=true
+        let box=planet_window(globe)
+        if ((box.near && box.n>128) || valley_lamp_visible(globe)) && !region_ready(city.lens.overview) {
+            city.lens.overview=overview_load(city.ridges,city.cache.south.solar)
+            if box.near && !region_ready(city.lens.overview) {
+                std.sys.Stdio.eprintln("Atlas proof needs both registered Vegas overview files")
+                return 3
+            }
+        }
+        let start=std.sys.Clock.now()
+        if box.near {
+            city.pan=ridge_pan(box.x,box.y)
+            planet_position(mut city.pan,mut city.lens,box.x,box.y,box.n)
+            if !window_start(mut city,day,night,md,mn,q.ms,0,[],[]) {return 4}
+            window_layers(mut city,day,night,md,mn,rtc,q.ms,Conditions{},Observations{},
+                box.inside,valley_first_row(box))
+            if city.lens.width!=box.n {return 4}
+        }
+        if !box.inside && !atlas_frame(mut a,survey,orders,edges,results,streets,false,false,
+                q.ms,q.ms,i.to_i64()*16,box,city.lens.field,city.lens.overview.lamps,city.ridges.traffic,Conditions{}) {return 4}
+        let cost=(std.sys.Clock.now()-start)/1000
+        let pixels=if box.inside {city.pixels[..]} else {a.scene.pixels[..]}
+        if !ascii_frame(pixels) {return 4}
+        let name="atlas-${i}.ppm"
+        let _=tone_report(pixels,name,q.ms)
+        if ppm_write(name,pixels,crop,true)!=0 {return 5}
+        std.sys.Stdio.eprintln("${name} · ${q.alt} m · ${cost} us · UTC ms ${q.ms} · ${q.lat},${q.lon}")
+    }
+    0
+}
+
+test "Atlas proof checks all requested views before rendering" {
+    let .Some(job)=view_proof_job(["--atlas-views","1798434000000","36114200","-115172800","3007",
+        "1798434000000","-90000000","180000000","15600000"]) else {assert false;return}
+    assert job.atlas && job.shots.len()==2 && job.shots[1].lat== -90000000 && job.shots[0].lon== -115172800
+    for bad in ["3006","15600001","-1","", "1000.0"] {
+        assert view_proof_job(["--atlas-views","1798434000000","0","0","62000",
+            "1798434000000","0","0",bad.clone()]) is .None
+    }
+    assert view_proof_job(["--atlas-views","1798434000000","90000001","0","3007"]) is .None
+    assert view_proof_job(["--atlas-views","1798434000000","0","-180000001","3007"]) is .None
+    assert view_proof_job(["--atlas-views","1798434000000","0","0"]) is .None
+}
