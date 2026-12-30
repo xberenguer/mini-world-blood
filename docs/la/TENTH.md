@@ -25,8 +25,8 @@ when or whether a cabin moved.
   recorded the site December 8, 2023, between 08:30 and 08:58 UTC.
   Use EPSG:32611 metres relative to (385288, 3768814). The retained
   window spans E −15066 to −14912, N −21343 to −21163 and Z 0 to 11 m.
-* Use the [Hermosa tide section](TIDAL-PROFILES.md) axes with the pier
-  as station zero. Between 167 and 178 m south and 20 to 34 m inland,
+* Use the [Hermosa tide section](TIDAL-PROFILES.md) axes centered at
+  (−15064, −21120). Between 167 and 178 m south and 20 to 34 m inland,
   exclude class 7. A minimum rotated rectangle around 234 returns at
   7.65 to 8.35 m gives a 4.08 by 4.15 m roof at (−14991.61, −21278.52).
   Median roof elevation is 7.97 m. A 2,595-return class 2 sample from
@@ -64,8 +64,10 @@ to the simulation only.
 The `LA Beach 10th Street` guards exercise both trucks, the continuous
 turns and stop, the walk, closures, depth, zoom, rewind and final ASCII
 conversion. At 32× a 1.237-second step on Saturday afternoon changed
-3,313 display samples within a 120 by 60 character crop. Rewinding
+3,278 display samples within a 120 by 60 character crop. Rewinding
 restored the original frame. At this zoom mean brightness of the
 affected samples fell from 180 to 165 on a 0–255 scale. The tower and
-pickup cast shadows across pale sand. About 2.3% of affected samples
+pickup cast shadows across pale sand. The canopy projects 3.85 m above
+sand, with a separate check for each sun direction and darkness.
+About 2.25% of affected samples
 have a channel spread over 85, mostly the County red paint.
