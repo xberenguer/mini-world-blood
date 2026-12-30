@@ -246,6 +246,22 @@ irrigation and night lighting where observations support them.
 * Verify all new terrain through the same printable ASCII checks. Track
   startup cost, memory, travel across joins, date jumps and redraw cost.
 
+## Coastal and harbor realism
+
+Apply the same standard of evidence to the Los Angeles shoreline and
+the ports of Los Angeles and Long Beach as to the airports. Survey each
+beach, rocky headland, pier, breakwater, channel, anchorage and berth.
+Check placement and dimensions at visible scales. Preserve the shoreline
+through day, night, tides and zoom changes. Keep vessel hulls on navigable
+water, keep a berth occupied through a transfer and line up the crane,
+container, tractor and yard movements.
+
+Distinguish observations, historical replays and modeled vessel motion.
+Report the UTC time and coverage for a replay. Reject stale, invalid or
+unavailable live positions and keep the offline model usable. Never save
+credentials, identifiers or vessel histories in the repository. Compare
+the same departure, approach and transfer in motion and after a seek.
+
 ## Show the change in visual pull requests
 
 Use the most useful verified public captures from testing in the pull request
