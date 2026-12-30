@@ -77,3 +77,37 @@ and separate [west](https://www.openstreetmap.org/way/1459535526) and
 Circa masks much of the east wing in this projection. Verify actual
 visible surfaces before treating an obscured part as missing. For the
 separate west valley stop see [Red Rock Resort](REDROCK.md).
+
+## Four Queens South Tower
+
+Use **Four Queens - Fremont Street** or pan `-1470 -3214`. At the
+[original Fremont camera](https://xberenguer.github.io/mini-world-blood/#view=1798437611652,-1540,-3212)
+look just to the right of centre. The [south part](https://www.openstreetmap.org/way/206291999)
+of the [hotel](https://www.openstreetmap.org/way/206291994) shared the low
+base height in this edition. The central 20 unambiguous ground samples
+put the broad roof about 59.4 metres above grade in the Clark County
+returns described above. That projects to 33 half-samples. The lower
+survey surface had 10. Use the absolute roof height once.
+
+The [inset](../src/fqsouth.blood) includes 91 positions with all four
+taps inside both outlines. It keeps the two internal gaps and leaves
+the [north part](https://www.openstreetmap.org/way/206291997), garage
+and upper equipment alone. Both source exposures and the sun grid must
+match before enabling it. The [projected mask](../src/fqsouthface.blood)
+checks nearer roofs and the curved canopy. It shares the same
+[material](../src/fqsouthpaint.blood) across zooms. The sun grid uses
+31 cells close up and seven cells at regional scale. No permanent shadow
+is added to either image.
+
+The [hotel](https://www.fourqueens.com/hotel/) distinguishes the two
+towers. The [2025 window work](https://ceibuilders.com/four-queens-north-tower-renovation/)
+describes the north tower. Use the [south views](https://commons.wikimedia.org/wiki/Category:Four_Queens_South_Tower)
+for general bay rhythm only. Window light and materials are estimates.
+There is no supported roof sign or live room occupancy here.
+
+Check `-1470 -3214` at fields 32, 128, 232, 254, 256 and 448. At
+`-1540 -3212`, native field 128, one registered roof sample lands at
+x 1358–1359 and y 811–812. Check both sides of the half-pixel offset,
+the moving canopy and the return trip from the regional view. In a
+replay, seek across a pool or show closing time and compare the result
+with a fresh view at the same instant once the visible pages refresh.

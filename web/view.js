@@ -11,7 +11,8 @@ const region = ['20261228b','20261228c'].includes(regionVersion) && typeof dialo
 const destinations = [
   [13, 'City tour', 3], [10, 'Central Strip', 1], [11, 'South Strip', 1],
   [14, 'The STRAT', 2], [22, 'Fontainebleau', 2], [15, 'Fremont Street', 2],
-  [34, 'Circa - West Fremont', 2],
+  [34, 'Circa - West Fremont', 2], [38, 'Four Queens - Fremont Street', 2],
+  [36, 'Gold Coast - Flamingo', 2], [37, 'The Orleans - Tropicana', 3],
   [12, 'Harry Reid Airport', 1], [25, 'Allegiant Stadium', 3], [24, 'UNLV', 2],
   [16, 'Town Square', 3], [17, 'Sunset Park', 3], [18, 'Silverton', 3],
   [19, 'South Point', 3], [33, 'Silverado Ranch Park', 3], [23, 'Cactus Garden', 3],

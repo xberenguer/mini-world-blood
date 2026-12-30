@@ -84,6 +84,14 @@ at LAX and El Prat. The KLAS ground mask, Strip roof identifiers and
 Vegas solar fixes are specific to their checked surveys. Require evidence
 for each location before adding any extra lamps or changing a footprint.
 
+At [Four Queens South](FREMONT-HOTELS.md#four-queens-south-tower), check a
+taller roof next to a moving canopy. Test foreground coverage and sun
+direction on both sides of the detailed view. Keep the correction keyed
+to its Vegas survey. In LA and Barcelona, verify foreground occlusion
+and a reversible clock seek using registered local buildings before
+adding any height correction. Recheck scheduled lighting after leaving
+a view, crossing a show boundary and coming back.
+
 Use [map registration](../MAP.md), [the terrain recipe](TERRAIN-BUILD.md), [regional plan](VALLEYPLAN.md), [map editions](VALLEYWORK.md), [site registration](VALLEYSITES.md) and [LA validation](../src/lacity.blood). Retain the original source date, precision, bounds, confidence, checksum and license for each layer. Prefer measurements and fitted classes. Never paste imagery into a modeled surface.
 
 | Survey or behavior | LA decision and acceptance |

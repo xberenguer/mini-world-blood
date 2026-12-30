@@ -1,0 +1,69 @@
+namespace projector
+
+// At this resolution three half-columns span about four metres along
+// Fremont. Pair half-rows into restrained window and spandrel bands.
+// Bay variation is a stable material pattern, never an occupancy feed.
+priv fn fq_finish(u:i32,row:i32,z:i32,light:i32,bands:SkyBands)->u32 {
+    if z==FQ_SOUTH_RISE {
+        let grainlet=grain(u/4,row/3)%9-4
+        return sun_pixel(tint(0xb7a79e,grainlet),tint(0x211d28,grainlet/2),bands)
+    }
+    let below=FQ_SOUTH_RISE-z-1
+    let bay=u/3
+    let seed=grain(421+bay,43+below/2)
+    let rail=below%2==0
+    let mullion=u%3==0
+    let trim=if below==0 {126i32} else if rail {79} else if mullion {46} else {0}
+    let weight=std.num.min(230,46+trim+light/3)
+    let day=twilight(0xd9c2b1,0x625b63,weight.to_u32())
+    let glow=if below==0 {29i32} else if rail {12} else if mullion {9}
+        else if seed%11<3 {78} else if seed%7<3 {35} else {7}
+    let night=twilight(0xf4c58d,0x211d2a,(glow+seed%5).to_u32())
+    sun_pixel(day,night,bands)
+}
+
+priv fn fq_material(mut plane:[u32],taps:[u8],t:VegasTime,level:i32) {
+    if plane.len()!=FQ_TAPS/2 || taps.len()!=FQ_TAPS {return}
+    let bands=sky_bands(level)
+    let power=air_sun(t,level).power
+    // Visible southwest face and short return in the Fremont grid.
+    // The horizontal cast vector points away from the selected sun.
+    let e=t.cast_east.to_f64()/1000000.0
+    let n=t.cast_north.to_f64()/1000000.0
+    let front=(224.0*power*std.f64.clamp(0.467*e+0.884*n,0.0,1.0)).to_i32()
+    let side=(224.0*power*std.f64.clamp(0.884*e-0.467*n,0.0,1.0)).to_i32()
+    for j in 0i32..FQ_ROWS {
+        for i in 0i32..FQ_WIDTH {
+            let samples=[0u32;4]
+            let direct=if i<3 {side} else {front}
+            for v in 0i32..2 {
+                let row=2*j+v
+                let m=taps[(FQ_WIDTH*row+i).to_u64()]
+                if m==0 {continue}
+                for u in 0i32..2 {
+                    if (m&(1u8<<u.to_u8()))==0 {continue}
+                    let c=fq_finish(2*i+u,row,(m>>2).to_i32(),direct,bands)
+                    samples[(2*v+u).to_u64()]=0xff000000|c
+                }
+            }
+            plane[(j*FQ_WIDTH+i).to_u64()]=wide_quarter(samples[0],samples[1],samples[2],samples[3])
+        }
+    }
+}
+
+// Both views start with fresh survey material. The normal travel blend
+// exchanges these two renderings once, before the final ASCII projection.
+fn fq_tower(mut dst:[u32],mut marks:[u64],map:South,
+        left:i32,top:i32,n:i32,t:VegasTime,level:i32) {
+    if !map.solar.fq_south || !wide_event_visible(fq_box(),left,top,n) {return}
+    let .Some(north)=map.north else {return}
+    if north.fq_face.len()!=FQ_TAPS || dst.len()!=1280*832 {return}
+    let plane=[0u32;374]
+    fq_material(mut plane,north.fq_face,t,level)
+    wide_event_filter(mut dst,plane,FQ_WIDTH,fq_box(),left,top,n,true,true)
+    if n==128 && marks.len()==832 {
+        let x=((FQ_LEFT+8-VALLEY_TILE_LEFT)*128-left)/128
+        let y=((FQ_TOP+11-VALLEY_TILE_TOP)*128-top)/128
+        region_mark(mut marks,x,y,12)
+    }
+}

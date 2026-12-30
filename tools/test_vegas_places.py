@@ -75,7 +75,7 @@ class Destinations(unittest.TestCase):
             self.assertIn("#view=" + ",".join(marker.groups()) + ",wx", web, name)
 
     def test_ids_and_filter(self):
-        ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 36)) | set(range(41, 66)) | atlas_ids()
+        ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 39)) | set(range(41, 66)) | atlas_ids()
         self.assertEqual({row[0] for row in places.STOPS}, ids)
         self.assertEqual(len(places.STOPS), len(ids))
         self.assertEqual([r[0] for r in places.matches("MEAD lake")], [50, 48, 49, 47, 58])
@@ -95,6 +95,9 @@ class Destinations(unittest.TestCase):
         js = (root / "web/view.js").read_text()
         for code, name, area, layer, previous in (
             (34, "Circa", "West Fremont", 2, 15),
+            (38, "Four Queens", "Fremont Street", 2, 34),
+            (36, "Gold Coast", "Flamingo", 2, 38),
+            (37, "The Orleans", "Tropicana", 3, 36),
             (35, "Red Rock Resort Spa", "Summerlin", 5, 29),
         ):
             label = f"{name} - {area}"

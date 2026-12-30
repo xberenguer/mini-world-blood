@@ -6,10 +6,13 @@ namespace projector
 const TRAVEL_COLS:i32=26
 const TRAVEL_CORE:i32=13*26+15
 const TRAVEL_NORTH:i32=12*26+15
+const TRAVEL_FREMONT:i32=11*26+14
+const TRAVEL_MANTIS:i32=11*26+15
 struct TravelPage {
     shadow:TravelLight=TravelLight{}
     cells:Vec<u32>=Vec.filled(0,0u32),scale:i32=0
     touched:i64=0,changed:i64=0,first:i64=0,light:i32= -1
+    captured:u8=0,requested:u8=0
     // The ground is immutable between exposures. Only the moving layer
     // needs to revisit it, even when several cameras share the timeline.
     crop:Vec<u32>=Vec.with_capacity<u32>(0),origin:u64=0,level:i32= -1,season:i32= -1
@@ -41,6 +44,38 @@ fn travel_step(n:i32)->i32 {
 
 @derive(Copy)
 struct TravelCut {a:i32=0,b:i32=0,pan:i32=0,at:i32=0}
+
+// Compare against the last successful capture, including after a drag
+// offscreen. Only window changes need priority. Motion inside a window
+// continues on the ordinary page cycle, even during accelerated replay.
+fn travel_windows(mut a:TravelAtlas,cols:[TravelCut],rows:[TravelCut],ms:i64,t:VegasTime,sky:Conditions) {
+    if rows[11].a<rows[11].b {
+        if cols[14].a<cols[14].b {
+            let age=newyear_age(ms)
+            let west=0u8
+            if age>=0 && age<PLAZA_SHOW_MS {west|=1}
+            if canopy_age(ms,t)>=0 {west|=2}
+            if hotel_pool_power(t)>0 {west|=4}
+            a.pages[TRAVEL_FREMONT.to_u64()].requested=west
+        }
+        if cols[15].a<cols[15].b {
+            let night=mantis_night(t,DistrictClock{now:ms,phase:ms,sky:sky})
+            a.pages[TRAVEL_MANTIS.to_u64()].requested=if night.power>0 {1u8} else {0}
+        }
+    }
+    if rows[12].a<rows[12].b && cols[15].a<cols[15].b {
+        let deck=oasis_program(ms,sky)
+        let north=0u8
+        if newyear_age(ms)>=0 {north|=1}
+        if deck.winter {north|=2}
+        if deck.doors {north|=4}
+        if deck.ice {north|=8}
+        if deck.party {north|=16}
+        if deck.movie {north|=32}
+        if deck.tree {north|=64}
+        a.pages[TRAVEL_NORTH.to_u64()].requested=north
+    }
+}
 
 fn travel_after(cut:TravelCut,first:i32,n:i32)->TravelCut {
     if cut.a>=cut.b || first<=cut.a {return cut}
@@ -231,13 +266,19 @@ fn travel_capture(mut city:WindowCity,mut a:TravelAtlas,id:i32,u:TravelCut,v:Tra
     travel_size(mut a,id,s)
     if city.cache.plain {travel_reduce(mut a.pages[k].cells,city.view,s)}
     else {travel_reduce(mut a.pages[k].cells,city.lens.rgb,s)}
+    travel_captured(mut a,k,level)
+    true
+}
+
+priv fn travel_captured(mut a:TravelAtlas,k:u64,level:i32) {
     a.pages[k].changed=a.serial
     a.pages[k].light=level
-    true
+    a.pages[k].captured=a.pages[k].requested
 }
 
 fn travel_visible(mut a:TravelAtlas,cols:[TravelCut],rows:[TravelCut],n:i32,level:i32)->i32 {
     let best= -1i32
+    let expired= -1i32
     let max_score= -1i64
     let s=travel_step(n)
     let words=0u64
@@ -252,6 +293,11 @@ fn travel_visible(mut a:TravelAtlas,cols:[TravelCut],rows:[TravelCut],n:i32,leve
         shield+=count
         a.pages[k].touched=a.serial
         if i==TRAVEL_CORE {continue}
+        // Use the existing one-page budget. If two windows switch at
+        // once, keep the older capture first and the rest out of the blend.
+        if a.pages[k].scale!=0 && a.pages[k].captured!=a.pages[k].requested {
+            if expired<0 || a.pages[k].changed<a.pages[expired.to_u64()].changed {expired=i}
+        }
         let age=a.serial-a.pages[k].changed
         // Fill the centre and newly exposed strips before cycling older
         // terrain. A pan never restarts a scan or invalidates a page.
@@ -273,7 +319,7 @@ fn travel_visible(mut a:TravelAtlas,cols:[TravelCut],rows:[TravelCut],n:i32,leve
             }
         }
     }
-    best
+    if expired>=0 {expired} else {best}
 }
 
 // A page at first=0 has been requested, but has never been displayed.
@@ -283,7 +329,7 @@ fn travel_visible(mut a:TravelAtlas,cols:[TravelCut],rows:[TravelCut],n:i32,leve
 fn travel_publish(mut a:TravelAtlas,n:i32) {
     if n>128 {
         for p in a.pages {
-            if p.touched==a.serial && p.scale==0 {return}
+            if p.touched==a.serial && (p.scale==0 || p.captured!=p.requested) {return}
         }
     }
     for i in 0u64..a.pages.len() {
@@ -329,7 +375,7 @@ fn travel_covered(a:TravelAtlas,cols:[TravelCut],rows:[TravelCut],n:i32,level:i3
         let v=rows[k/26]
         if u.a>=u.b || v.a>=v.b {continue}
         let p=a.pages[k]
-        if p.scale!=1 || p.first==0 || p.first+11>a.serial || p.light!=level {return false}
+        if p.scale!=1 || p.first==0 || p.first+11>a.serial || p.light!=level || p.captured!=p.requested {return false}
         area+=(u.b-u.a)*(v.b-v.a)
     }
     area==1280*832
@@ -345,7 +391,7 @@ fn travel_details(mut dst:[u32],mut a:TravelAtlas,cols:[TravelCut],rows:[TravelC
     for k in 0u64..a.pages.len() {
         if k==TRAVEL_CORE.to_u64() {continue}
         let page=a.pages[k]
-        if page.touched!=a.serial || page.scale==0 || page.first==0 {continue}
+        if page.touched!=a.serial || page.scale==0 || page.first==0 || page.captured!=page.requested {continue}
         let age=std.num.clamp(a.serial-page.first+1,0,12).to_i32()
         let light=std.i32.abs(level-page.light)
         let weight=(detail*wide_fraction(age,0,12)*(256-wide_fraction(light,0,5))+32768)>>16
