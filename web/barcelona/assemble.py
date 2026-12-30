@@ -54,16 +54,27 @@ def build(wasm, pack, target, online=False):
             raise ValueError("Invalid offline policy")
         html = html.replace("connect-src 'none'", "connect-src 'self'")
     for tag, value in [
-        ("__BCN_FILES__", payload(code) + "\n" + payload(raw, target.parent if online else None)),
         ("__BCN_WORKER__", script("worker.js")),
         ("__BCN_VIEW__", script("view.js") + "\n" + script("../city-gestures.js")),
     ]:
         if html.count(tag) != 1:
             raise ValueError("Invalid template")
         html = html.replace(tag, value)
+    # Avoid widening a large ASCII payload to the Unicode character
+    # width of the page. The emitted bytes and archive pins stay identical.
+    if html.count("__BCN_FILES__") != 1:
+        raise ValueError("Invalid survey marker")
+    before, after = html.split("__BCN_FILES__")
+    module = payload(code)
+    survey = payload(raw, target.parent if online else None)
+    del raw
+    checksum = hashlib.sha256()
     with target.open("xb") as file:
-        file.write(html.encode("utf-8"))
-    print(target.name, target.stat().st_size, digest(target.read_bytes()))
+        for chunk in (before.encode("utf-8"), module.encode("ascii"), b"\n",
+                      survey.encode("ascii"), after.encode("utf-8")):
+            file.write(chunk)
+            checksum.update(chunk)
+    print(target.name, target.stat().st_size, checksum.hexdigest())
 
 
 if __name__ == "__main__":

@@ -154,13 +154,26 @@ def assemble(wasm, maps, target, *, online=False, weather=False, mojave=None, hi
                 raise ValueError("Use a local Barcelona survey directory")
             for number, pin in enumerate(BARCELONA, 11):
                 layers.append(payload(survey(barcelona, pin), folder if online else None, city=number))
-        for mark, value in [("__EARTH_CURRENT__", forecast), ("__EARTH_INPUTS__", "\n".join(layers)), ("__EARTH_WORKER__", script("worker.js")),
+        for mark, value in [("__EARTH_CURRENT__", forecast), ("__EARTH_WORKER__", script("worker.js")),
                             ("__EARTH_VIEW__", script("view.js"))]:
             if html.count(mark) != 1:
                 raise ValueError(f"Unexpected template marker {mark}")
             html = html.replace(mark, value)
+        # Keep large ASCII payloads out of the multilingual Unicode
+        # template. Widening each embedded byte for a single glyph used
+        # several extra copies of the entire survey at each replacement.
+        if html.count("__EARTH_INPUTS__") != 1:
+            raise ValueError("Unexpected input marker")
+        before, after = html.split("__EARTH_INPUTS__")
         page = folder / "page"
-        page.write_text(html, encoding="utf-8")
+        with page.open("xb") as out:
+            out.write(before.encode("utf-8"))
+            for index, layer in enumerate(layers):
+                if index:
+                    out.write(b"\n")
+                out.write(layer.encode("ascii"))
+            out.write(after.encode("utf-8"))
+        layers.clear()
         outputs = [(p, target.parent / p.name) for p in sorted(folder.iterdir()) if p != page] + [(page, target)]
         for _, destination in outputs:
             if destination.exists() or destination.is_symlink():
@@ -168,7 +181,11 @@ def assemble(wasm, maps, target, *, online=False, weather=False, mojave=None, hi
         for source, destination in outputs:
             source.chmod(0o644)
             os.link(source, destination)
-            print(destination.name, destination.stat().st_size, digest(destination.read_bytes()))
+            checksum = hashlib.sha256()
+            with destination.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    checksum.update(chunk)
+            print(destination.name, destination.stat().st_size, checksum.hexdigest())
 
 
 if __name__ == "__main__":
