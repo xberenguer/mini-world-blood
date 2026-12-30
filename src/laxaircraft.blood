@@ -12,6 +12,17 @@ priv fn lax_shadow(ms:i64)->MapPin {
         y: -(0.999905829*n-0.013723452*e)/up}
 }
 
+// A departure is already on its assigned strip while lining up.
+// TaxiIn begins only after the tail clears. The turn advances at
+// 12 metres per second along the runway, well above taxi lamp cut-in.
+fn lax_lights(p:LaxFlight,ms:i64)->JetLights {
+    let line=p.phase==.TaxiOut
+    let jet=Plane{ground:p.phase!=.Approach && p.phase!=.Climb,
+        speed:if p.phase==.TaxiIn {23.33} else {0.0},feet:p.z/0.3048,
+        lamp_offset:(auto_seed(p.ticket,11101)%1200).to_u16(),model:p.model}
+    jet_phase_lights(jet,p.phase,if line {0} else { -1},0,ms)
+}
+
 // Use the shared airframe plan in local fuselage coordinates. The
 // airport overview expands small silhouettes until their tips resolve.
 // Ground positions, altitude and shadow displacement stay in metres.
@@ -34,15 +45,16 @@ priv fn lax_jet(mut view:[u32],depth:[u16],v:LaView,p:LaxFlight,ms:i64,day:u32,
         6.0*std.f64.abs(fy)+14.5*std.f64.abs(sy))+4.0
     if center.x< -rx || center.x>=1280.0+rx || center.y< -ry || center.y>=832.0+ry {return false}
     let plan=jet_plan(p.model)
-    let trim=[0x2658afu32,0x158b82,0xdf4c38,0x3c4e83,0xf39a29]
-    let tail=trim[auto_seed(p.ticket,10805).to_u64()%5]
-    let hull=twilight(0xfffefb,0xa0b6d6,day)
+    let coat=air_coat(p.paint,day.to_i32())
+    let lamps=lax_lights(p,ms)
     let wing=twilight(0xc4d0da,0x7184ad,day)
     let grain=0.32*std.f64.min(length,width)
     let gain=p.weight*la_101_taper((v.zoom-0.065)/0.14)
     let lights=(256-day).to_f64()/256.0
-    let flash=(ms+auto_seed(p.ticket,11101).to_i64())%1350<113
-    let lit=(if flash {1.00} else {0.76})*(0.19+0.81*lights)
+    let lit=0.19+0.81*lights
+    let flash=lamps.strobe.to_f64()/256.0
+    let red=lamps.beacon.to_f64()/256.0
+    let front_gain=lights*(lamps.landing.to_f64()+0.58*lamps.taxi.to_f64())/256.0
     let shade=0.54*day.to_f64()/256.0*(1.0-la_101_taper(h/320.0))
     let x0=std.f64.max(0.0,center.x-rx).to_i32()
     let x1=std.f64.min(1280.0,center.x+rx+1.0).to_i32()
@@ -67,17 +79,24 @@ priv fn lax_jet(mut view:[u32],depth:[u16],v:LaView,p:LaxFlight,ms:i64,day:u32,
             let back=view[at]
             let color=la_101_ink(back,0x101627,0.94*std.f64.min(1.0,cover+1.06))
             if cover>0.0 {
-                let body=if a< -9.6 {tail} else if shape.body>0.0 {hull}
-                    else if shape.engine>0.0 {0x485773u32} else {wing}
-                if a>12.1 && a<13.5 && shape.body>0.0 {body=0x1d3652}
-                color=la_101_ink(color,body,cover)
+                let body=if shape.body>0.0 {
+                    if a>12.0 && a<13.8 && t<1.2 {0x363d5bu32}
+                    else if b< -0.95 {coat.side} else {air_panel(coat,a)}
+                } else if shape.fin>0.0 {coat.side}
+                else if shape.engine>0.0 {if a>jet_lip(plan,t) {0x414561u32} else {coat.engine}}
+                else {wing}
+                // Positive b is port in the LA projection. Vegas measures starboard.
+                color=la_101_ink(color,flight_ink(lamps,a,-b,t,body),cover)
             }
             let scale=std.f64.min(1.15,grain)
             let tip=lax_bleed(a+3.8,t-13.75,scale)
             let front=lax_bleed(a-14.6,t,scale*0.72)
-            let nav=if flash {0xf8ffffu32} else if b>0.0 {0xff2612} else {0x27ff9d}
-            color=la_101_ink(color,nav,tip*lit)
-            color=la_101_ink(color,0xfff4cd,front*lights)
+            let nav=if b>0.0 {0xff261au32} else {0x18f183}
+            color=la_101_ink(color,nav,0.76*tip*lit)
+            if flash>0.0 {color=la_101_ink(color,0xf5fbff,tip*lit*flash)}
+            if red>0.0 {color=la_101_ink(color,0xff3325,lax_bleed(a,t,scale)*red*lit)}
+            color=la_101_ink(color,0xfffbef,lax_bleed(a+15.0,t,scale)*lights*0.42)
+            color=la_101_ink(color,if lamps.landing>0 {0xf5fbff} else {0xffecd8},front*front_gain)
             if color!=back {
                 la_mix(mut view,at,color,gain)
                 seen=true

@@ -62,6 +62,11 @@ async function frame(ms,east,north,zoom,reports) {
 (async () => {
   await ask({kind:'start',files},'ready');
   assert.equal(requests.size,0);
+  const roll=[1798514508000,-15021000,-12709000,5000];
+  const atSpeed=await frame(...roll);
+  assert.equal(atSpeed,'f0ae3f29a1413de2d27191f1673262a510182d8e807da8d8b37d0d05d9326b6e');
+  assert.notEqual(await frame(roll[0]+600,...roll.slice(1)),atSpeed);
+  assert.equal(await frame(...roll),atSpeed);
   const hall = [1798408836217,0,0,3300];
   const original = await frame(...hall);
   const west = await frame(1798513200000,-17647000,-2258000,1000);
@@ -132,9 +137,11 @@ async function frame(ms,east,north,zoom,reports) {
     assert.equal(await frame(1707099360000,...bowl),'c080aea92fefee853638cd430b18469f800c56a070979a1f3d04d99a670db980');
     assert.equal(await frame(1707012960000,...bowl),race);
     assert.equal(await frame(1707099360000,...bowl,null),'d5701a63b58ded816c523e6bf9e473105b39f152d6194c40b8abb2360aae2741');
+    const wide=[1707099657000,-15417000,-12240000,435];
+    assert.equal(await frame(...wide,'archive'),'9738c7107e4f2f1d970a5f82943f0a19c26578746fce63122b4d8ac1f37ee257');
     const approach=[1707099661000,-16030000,-13060000,6800];
     const wheels=await frame(...approach,'archive');
-    assert.equal(wheels,'33f64009d8a9880c4ac6656519080ed1886c1d269c7eb586983f363a6889765f');
+    assert.equal(wheels,'24f6d996867976b20860a30f9c41293a917e38e88eabaa24cfae1a50988f53a5');
     assert.deepEqual([last.lat,last.lon],[33934134,-118414610]);
     assert.deepEqual(last.weather.slice(10,12),[410,100]);
     assert.notEqual(wheels,await frame(1707099663000,...approach.slice(1)));
