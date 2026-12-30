@@ -60,7 +60,8 @@ hours, including Monday reports of easterly operations, retain the usual
 model. Approximate touchdowns use the [threshold elevations and 3° slopes](https://www.airnav.com/airport/KLAX)
 and 69 m/s approaches. Reports have minute precision and no aircraft identity.
 Treating each as a separate arrival, staggering other movements about 182 s
-apart on each runway and mirroring the exits are illustrative choices.
+apart on each runway and assigning L, B5 and H1 as the eastbound exits
+are illustrative choices.
 
 [FAA approach lighting](https://www.faa.gov/about/office_org/headquarters_offices/ato/service_units/techops/navservices/lsg/malsr)
 sets the 200 ft spacing, crossbar and direction of the five flashers.
@@ -81,7 +82,7 @@ The [FAA data for LAX effective 24 December 2026](https://www.airnav.com/airport
 | 25R | −12801.88, −12466.88 | −16716.83, −12893.23 | 3938.10 | 150 |
 | 25L | −13076.99, −12742.09 | −16438.16, −13108.09 | 3381.04 | 200 |
 
-The [FAA airport diagram for cycle 2613](https://aeronav.faa.gov/d-tpp/2613/00237AD.PDF) shows rapid exits from the outer runways toward the inner pair. Short curves approximate the beginning of these exits. Aircraft fade before reaching the neighboring runway. Terminal stands, full taxi routes and runway crossings remain outside this model. The [FAA lighting](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap2_section_1.html) and [marking](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap2_section_3.html) references guide the aiming marks, threshold bars, 50 ft centerline lights, end colors and approach cues. The painting simplifies individual lights and paint at small scales.
+The [FAA airport diagram for cycle 2613](https://aeronav.faa.gov/d-tpp/2613/00237AD.PDF) shows rapid exits from the outer runways toward the inner pair. [Mapped taxiways and holding lights](LAXTAXI.md) place the first seven simulated exit paths on surveyed centerlines. Aircraft fade short of the parallel runway. Through taxi routes, crossing clearances and gate assignments remain outside this traffic model. The [FAA lighting](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap2_section_1.html) and [marking](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap2_section_3.html) references guide the aiming marks, threshold bars, 50 ft centerline lights, end colors and approach cues. The painting simplifies individual lights and paint at small scales.
 
 ## Traffic assumptions
 

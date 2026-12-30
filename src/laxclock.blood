@@ -6,7 +6,7 @@ namespace projector
 @derive(Copy)
 struct LaxStrip {
     e:f64,n:f64,de:f64,dn:f64,length:f64,half:f64
-    near:f64,far:f64,arrival:bool,exit:f64,side:f64
+    near:f64,far:f64,arrival:bool,index:u64,side:f64
 }
 
 fn lax_strip(index:u64)->LaxStrip {
@@ -21,7 +21,7 @@ fn lax_strip(index:u64)->LaxStrip {
     let length=std.f64.sqrt(x*x+y*y)
     LaxStrip{e:east[index],n:north[index],de:x/length,dn:y/length,length:length,
         half:if index==3 {30.48} else {22.86},near:near[index],far:far[index],
-        arrival:index==0 || index==3,exit:if index==0 {1820.0} else {1780.0},
+        arrival:index==0 || index==3,index:index,
         side:if index<2 {1.0} else { -1.0}}
 }
 
@@ -84,11 +84,6 @@ fn lax_booking(slot:u32,code:str)->u8 {
     0
 }
 
-// The first stretch only, stopping before the parallel runway.
-fn lax_turn(r:LaxStrip,roll:f64)->f64 {
-    r.side*0.50*(if roll<56.0 {roll*roll/112.0} else {roll-28.0})
-}
-
 // Modelled final approach, braking and the beginning of a rapid exit.
 // On the inner pair, line-up leads into a constant-acceleration roll
 // then a smooth climb. The same ground distance holds at both joins.
@@ -111,7 +106,8 @@ fn lax_flight_model(r:LaxStrip,ticket:i64,t:f64,model:Airframe)->LaxFlight {
     if r.arrival {
         let speed=if heavy {73.0} else {69.0}
         let touch=r.near+(if heavy {346.0} else {310.0})
-        let exit=r.exit+(if heavy {200.0} else {0.0})
+        let path=lax_exit_id(r,heavy)
+        let exit=lax_exit_start(path)
         let duration=2.0*(exit-touch)/(speed+12.0)
         if t<0.0 {
             phase=.Approach
@@ -124,15 +120,15 @@ fn lax_flight_model(r:LaxStrip,ticket:i64,t:f64,model:Airframe)->LaxFlight {
             s=touch+speed*t-0.5*(speed-12.0)*t*t/duration
             tilt=0.08*(1.0-la_101_taper(t/3.5))
         } else {
-            let roll=(t-duration)*12.0
-            s=exit+roll
-            turn=r.side*0.50*std.f64.min(1.0,roll/56.0)
-            across=lax_turn(r,roll)
+            let arc=lax_exit_at(path,(t-duration)*12.0)
+            s=arc.s
+            turn=r.side*arc.slope
+            across=r.side*arc.cross
             // Keep strobes through the turn until the tail clears
             // the pavement edge, including on the opposite heading.
             let tail=0.005*model.length.to_f64()*std.f64.abs(turn)/std.f64.sqrt(1.0+turn*turn)
             if std.f64.abs(across)>r.half+tail {phase=.TaxiIn}
-            opacity=1.0-la_101_taper((roll-118.0)/72.0)
+            opacity=la_101_taper(arc.remaining/42.0)
         }
     } else {
         let v=if heavy {85.0} else {78.0}
