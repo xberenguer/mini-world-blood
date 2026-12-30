@@ -6,6 +6,11 @@ for a continuous zoom into the city. Each download works on its own in
 a desktop browser. Drag to move and scroll to zoom. Try the B-23 beyond
 Camp Nou, then follow the coast northeast to Mataró.
 
+For the offline link, save `Earth.html` beside `Barcelona.html`. Choose
+**Info → Open this view in Earth.html (same folder)** to carry the camera
+and time to the globe. Earth rounds altitude to whole metres. Earlier
+downloads with **See this location on Earth** open the public website.
+
 <a href="BARCELONA-METRO.md#bcn-diagonal"><img src="gallery/bcn-diagonal.webp" alt="Ramps next to housing and a wooded hillside at the western end of Diagonal"></a>
 
 The [metropolitan survey](#metropolitan-rectangle) spans 53.248 × 46.080 km.
