@@ -160,6 +160,15 @@ and six regional cells. Protect the 33 wall samples from the shadow
 that originally fell on the low surface behind them. Check field 128,
 an odd pan, 256 and 360. The moving shadow must leave at night.
 
+## Places shortcuts
+
+Choose **Downtown & Fremont Street** to return from the full valley
+to the normal street view. On Linux, type `downtown` or `fremont`.
+The complete `Downtown Los Angeles` name still brings up LA. The
+`plaza` and `golden gate` searches use the Circa view across West
+Fremont. Use `red rock` for the resort or select a named canyon stop
+from the same list. The full desert and town names still work.
+
 ## Other downtown checks
 
 * [Main Street Station](https://www.openstreetmap.org/way/1459535527)
