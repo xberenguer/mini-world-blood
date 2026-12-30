@@ -6,6 +6,36 @@
 
 ## 30 December 2026
 
+### LA coast · Dogs in the wash and a Friday bus
+
+[Huntington Dog Beach](docs/la/HUNTINGTON.md) follows 400 m of measured
+shoreline. At 1784406243240 UTC milliseconds, center the LA view on
+19479812, −42295020 at 32×. Follow the wet paw prints as the wash
+runs back. Compare the same sand at high and low water in the guide.
+See [the rescue board check](docs/la/HERMOSA-HQ.md),
+[SeaLegs at Bolsa Chica](docs/la/SEALEGS.md) and
+[the Passport shuttle](docs/la/PASSPORT.md) for the other replays.
+They use public geography, surveys and schedules. The individuals and
+their movements are simulated. The browser uses the offline sea model.
+
+* After integrating #200, 3,473 macOS guards and 951 selected Linux
+  guards passed. All 176 fixed LA frames and 32 weather frames matched
+  between both native builds and the hosted-layout Chromium test.
+  All 392 gallery files passed verification. The desktop ASCII check
+  covered 81,765,376 cells. Each of four window runs changed the image
+  through 96 updates and four sizes. The last two runs had one and zero
+  gaps above 1.5 intervals, respectively.
+* Before the upstream merge, two rounds over eight LA cameras at three
+  times gave 1,152 frames per build. Median zoom time moved from 180.79
+  to 165.95 ms, pan from 164.17 to 181.68 ms and held frames from 2.42
+  to 3.04 ms. Load varied widely between rounds. Camera changes still
+  take too long for smooth navigation. Profile terrain rebuilds separately.
+* Desktop handoff is pending the complete road survey. The Jean
+  continuity check and neighborhood trips could not pass on the
+  available local packs. Keep the tested desktop in place. Rerun both
+  checks with the matching data before signing and switching.
+  Next coastal checks cover winter shorebirds and the pier footways.
+
 ### Earth · Cloud cover and shade during a pan
 
 [Repeat the February 2024 storm test](docs/world/EARTHCLOUDS.md#reusing-the-four-measured-columns).
