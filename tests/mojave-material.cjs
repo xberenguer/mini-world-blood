@@ -101,6 +101,16 @@ async function run(cwd) {
     assert.equal(actual, reference, 'native frame ' + serial + ' ' + JSON.stringify(command));
     return actual;
   }
+  const words = a => new Uint32Array(a.buffer, a.byteOffset, 2560 * 1664);
+  function registeredPan(base, label) {
+    const pan = words(frame.bytes);
+    // The shifted camera moves 80 samples east and 70 south. Both
+    // displacements are whole characters. Ignore the clipped edge rows.
+    for (let y = 7; y < 1517; y++) {
+      const a = (y + 140) * 2560 + 160, b = y * 2560;
+      assert(base.subarray(a, a + 2400).every((v, i) => v === pan[b+i]), label);
+    }
+  }
   const original = await check(peak, 0);
   const cover25 = cover && read('mojave-cover.bin');
   if (cover) assert.equal(await check(peak, 8, {cover25}), original, 'no 25 m effect without material');
@@ -117,7 +127,19 @@ async function run(cwd) {
   for (const scale of [300, 240, 200, 150, 100, 75, 50, 35, 25]) {
     const v = { ...lake, scale, roads:true };
     const on = await check(v, 1);
-    assert.equal(on === await check(v, 0), scale >= 100, 'zoom ' + scale);
+    assert.equal(on === await check(v, 0), scale >= 200, 'zoom ' + scale);
+  }
+  // Both sides of the middle distance transition, including the
+  // 100 m sample centres. No road or weather overlays in these pans.
+  for (const scale of [75, 100, 150]) {
+    const middle = { ...lake, east:540000, north:3910300, scale };
+    const before = await check(middle, 1);
+    const last = words(frame.bytes);
+    await check({ ...middle, east:middle.east + 80*scale, north:middle.north - 70*scale }, 1);
+    registeredPan(last, 'middle distance pan at ' + scale);
+    const dark = { ...middle, ms:1798514508000 };
+    assert.equal(await check(dark, 1), await check(dark, 0), 'night at ' + scale);
+    assert.equal(await check(middle, 1), before, 'restore daylight at ' + scale);
   }
   for (const ms of [1798470000000, 1798503720000, 1798505400000, 1798514508000]) {
     const v = { ...peak, ms };
@@ -141,6 +163,8 @@ async function run(cwd) {
   await check(storm, 2);
   assert.equal(await check(storm, 1), dry);
   assert.equal(await check(storm, 3), wet);
+  const wideStorm = { ...storm, scale:100 };
+  assert.notEqual(await check(wideStorm, 3), await check(wideStorm, 1), 'weather over intermediate relief');
   await check({ ...storm, ms:1707774960000 }, 3);
   await check({ ...peak, ms:1707084027000 }, 3);
   assert.equal(await check(peak, 3), added);
@@ -160,7 +184,6 @@ async function run(cwd) {
     // One font cell of support around the projected 16 km page. Nothing
     // outside that rectangle can be altered by a local lighting correction.
     const fineDay = frame.bytes;
-    const words = a => new Uint32Array(a.buffer, a.byteOffset, 2560 * 1664);
     const old = words(original), next = words(fineDay);
     let changed = 0, outside = 0;
     for (let y = 0; y < 1664; y++) {
@@ -174,11 +197,7 @@ async function run(cwd) {
     assert(changed > 0);
     assert.equal(outside > 0, wide, '25 m correction outside the Black Mountains');
     await check({ ...tract, east:518800, north:4019850 }, 5);
-    const pan = words(frame.bytes);
-    for (let y = 7; y < 1517; y++) {
-      const a = (y + 140) * 2560 + 160, b = y * 2560;
-      assert(next.subarray(a, a + 2400).every((v, i) => v === pan[b+i]), 'registered pan');
-    }
+    registeredPan(next, '25 m registered pan');
     for (const scale of [35, 45, 49, 50, 75]) {
       const q = { ...tract, scale };
       const fineHash = await check(q, 5);
