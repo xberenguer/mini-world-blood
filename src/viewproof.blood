@@ -3,7 +3,7 @@ namespace projector
 // Offline native frames, independent camera cuts or a fixed-camera sequence. Keep this diagnostic out of the
 // portable and web source sets along with both desktop entry points.
 @derive(Copy,Eq)
-struct ViewProof {ms:i64,x:i32,y:i32,mountains:bool=false,lens:i32=128,weather:bool=false,
+struct ViewProof {lat:i32=0,lon:i32=0,alt:i32=0,ms:i64,x:i32,y:i32,mountains:bool=false,lens:i32=128,weather:bool=false,
     frames:i32=1,step:i64=0,left:i32=0,top:i32=0,width:i32=2560,height:i32=1664}
 
 // At most 13 decimal digits fit the simulation horizon. Check the
@@ -28,6 +28,7 @@ fn view_proof_usage()->u8 needs {std.sys.Stdio} {
     std.sys.Stdio.eprintln("Use --view-proof TIMEMS PANX PANY · UTC ms 1577836800000..4102444800000 · x ${PAN_WEST}..${PAN_FAR_EAST} (down to ${PAN_FAR_WEST} with matching west.bin, or ${PAN_SUMMERLIN} with both v2 western maps) · y ${PAN_NORTH}..${PAN_FAR_SOUTH}")
     std.sys.Stdio.eprintln("Use --mountain-proof TIMEMS PANX PANY with the regional survey · x ${RIDGE_LEFT}..${RIDGE_RIGHT} · y ${RIDGE_TOP}..${RIDGE_BOTTOM}")
     std.sys.Stdio.eprintln("Use --mountain-views TIMEMS X Y [TIMEMS X Y ...] · 1..48 independent full regional views in argument order")
+    std.sys.Stdio.eprintln("Use --atlas-views TIMEMS LAT_MICRODEG LON_MICRODEG ALT_METRES · 1..48 successive desktop views")
     std.sys.Stdio.eprintln("Use --weather-proof TIMEMS PANX PANY with the regional survey and local station archive")
     std.sys.Stdio.eprintln("Use --mountain-sequence TIMEMS PANX PANY COUNT STEPMS LEFT TOP WIDTH HEIGHT · 1..240 frames · up to 384 MiB RGB")
     std.sys.Stdio.eprintln("Use --zoom-views TIMEMS X Y FIELD [TIMEMS X Y FIELD ...] or --zoom-sequence with an extra FIELD after HEIGHT · 32..3309 in 128ths with a registered overview")
@@ -37,7 +38,7 @@ fn view_proof_usage()->u8 needs {std.sys.Stdio} {
 fn view_proof_mode(args:[str])->bool {
     args.len()>0 && (args[0]=="--prepare-overview" || args[0]=="--view-proof" || args[0]=="--weather-proof" || args[0]=="--mountain-proof" ||
         args[0]=="--mountain-sequence" || args[0]=="--mountain-views" ||
-        args[0]=="--zoom-views" || args[0]=="--zoom-sequence")
+        args[0]=="--zoom-views" || args[0]=="--zoom-sequence" || args[0]=="--atlas-views")
 }
 
 priv fn proof_triplet(values:[str],wide:bool)->Option<ViewProof> {
@@ -82,13 +83,28 @@ fn view_proof_args(args:[str])->Option<ViewProof> {
 
 // A one-cut job is still numbered. Validate even the last triplet before
 // either host opens any survey data or writes its first output file.
-struct ViewProofJob {shots:Vec<ViewProof>,cuts:bool,bake:bool=false}
+struct ViewProofJob {shots:Vec<ViewProof>,cuts:bool,bake:bool=false,atlas:bool=false}
 
 fn view_proof_job(args:[str])->Option<ViewProofJob> {
     if args.len()==2 && args[0]=="--prepare-overview" {
         let .Some(at)=view_integer(args[1],1577836800000,4102444800000) else {return .None}
         let q=ViewProof{ms:at,x:0,y:0,mountains:true}
         return .Some(ViewProofJob{shots:Vec.filled(1,q),cuts:false,bake:true})
+    }
+    if args.len()>0 && args[0]=="--atlas-views" {
+        if args.len()<5 || args.len()>193 || (args.len()-1)%4!=0 {return .None}
+        let n=(args.len()-1)/4
+        let shots=Vec.with_capacity<ViewProof>(n)
+        for i in 0u64..n {
+            let start=1u64+4u64*i
+            let .Some(ms)=view_integer(args[start],1577836800000,4102444800000) else {return .None}
+            let .Some(lat)=view_integer(args[start+1], -90000000,90000000) else {return .None}
+            let .Some(lon)=view_integer(args[start+2], -180000000,180000000) else {return .None}
+            let .Some(alt)=view_integer(args[start+3],3007,15600000) else {return .None}
+            shots.push(ViewProof{ms:ms,x:0,y:0,mountains:true,
+                lat:lat.to_i32(),lon:lon.to_i32(),alt:alt.to_i32()})
+        }
+        return .Some(ViewProofJob{shots:move shots,cuts:true,atlas:true})
     }
     if args.len()>0 && args[0]=="--zoom-views" {
         if args.len()<5 || args.len()>193 || (args.len()-1)%4!=0 {return .None}
@@ -201,7 +217,7 @@ priv fn proof_output(numbered:bool,i:i32)->str {
     if numbered {"view-proof-${i}.ppm"} else {"view-proof.ppm"}
 }
 
-fn view_proof(job:ViewProofJob,day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->u8 needs {std.sys.Fs,std.sys.Stdio,std.sys.Clock} {
+fn view_proof(job:ViewProofJob,day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->u8 needs {std.sys.Fs,std.sys.Stdio,std.sys.Clock,std.tasks.Tasks} {
     if job.shots.len()==0 || job.shots.len()>48 {return view_proof_usage()}
     let q=job.shots[0]
     if !valley_ready(map) || map.solar.data is .None {
@@ -237,6 +253,7 @@ fn view_proof(job:ViewProofJob,day:[u32],night:[u32],md:[u32],mn:[u32],move map:
     // the scene and LED phase use the requested millisecond directly.
     let rtc=rtc_load()
     if job.bake {return prepare_region(mut city,day,night,md,mn,rtc,q.ms)}
+    if job.atlas {return atlas_proof(mut city,day,night,md,mn,rtc,job.shots)}
     for item in job.shots {
         if item.lens>128 {city.lens.overview=overview_load(city.ridges,city.cache.south.solar);break}
     }
