@@ -33,6 +33,13 @@ outliers for review. Preserve observed light sources, signals, motion
 and material texture. Keep the checks out of the live frame loop.
 Record dated evidence and explain any unusually bright exception.
 
+Preserve the survey checks that identify a compatible map. When a new
+facade shares samples with a citywide lighting, road or shadow layer,
+validate against the original samples and apply the finish after those
+layers have loaded. Check the loader report and compare a few unchanged
+blocks outside the edit at the same clock and zoom. Include both sides
+of each scale change. See the [Fremont night check](docs/FREMONT-HOTELS.md#preserve-the-streetlight-survey).
+
 ## Keep rendering cost tied to the view
 
 Keep the simulation and rendering in Blood. A larger world should increase
