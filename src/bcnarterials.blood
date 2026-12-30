@@ -67,8 +67,10 @@ priv fn bca_neighbour(raw:[u8],routes:[u8],index:u64,previous:bool)->MapPin {
     bca_vector(raw,if previous {at+4*(n-1)} else {at+4})
 }
 
-// A vehicle entering a lower passage dims over roughly one wheelbase.
-// Higher decks retain their own traffic. No positions inside tunnels.
+// A lower vehicle must clear the deck by the length of half its body,
+// the projected shoulder and part of the lamp pool. Oblique crossings
+// produce longer intervals and displace an offset lane farther under
+// the span. These are visual clearances, not added road geometry.
 priv fn bca_under(routes:[u8],index:u64,station:f64)->f64 {
     let k=BCA_PATH+14*index+6
     let head=basin_pair(routes,k)
@@ -80,7 +82,42 @@ priv fn bca_under(routes:[u8],index:u64,station:f64)->f64 {
         let a=basin_pair(routes,at).to_f64()*0.1
         let b=basin_pair(routes,at+2).to_f64()*0.1
         let gap=std.f64.max(a-station,station-b)
-        visible=std.f64.min(visible,la_101_taper(gap/3.0))
+        let shoulder=3.2+std.f64.clamp((b-a-5.0)*0.21,0.0,3.0)
+        visible=std.f64.min(visible,la_101_taper((gap-shoulder)/3.0))
+    }
+    visible
+}
+
+priv fn bca_metres(raw:[u8],routes:[u8],index:u64)->f64 {
+    let at=std.bytes.load_u32_le(routes,BCA_PATH+14*index).to_u64()
+    if at+12>raw.len() {return 10.0}
+    let n=raw[at+3].to_u64()
+    if n<2 || n>73 || at+4+4*n>raw.len() {return 10.0}
+    let length=0.0f64
+    for i in 1u64..n {
+        let v=bca_vector(raw,at+4*i)
+        length+=std.f64.sqrt(v.x*v.x+v.y*v.y)
+    }
+    length
+}
+
+// The occlusion window can straddle a record boundary. Walk only
+// the adjacent metres on this chain and never blend across a gap.
+priv fn bca_deck(raw:[u8],routes:[u8],r:BcaDrive,index:u64,at:f64,left:f64)->f64 {
+    let visible=bca_under(routes,index,at)
+    let k=index
+    let prev=at
+    while k>r.first && prev<9.2 && visible>0.0 {
+        k-=1
+        prev+=bca_metres(raw,routes,k)
+        visible=std.f64.min(visible,bca_under(routes,k,prev))
+    }
+    k=index
+    let next=left
+    while k+1<r.last && next<9.2 && visible>0.0 {
+        k+=1
+        visible=std.f64.min(visible,bca_under(routes,k, -next))
+        if k+1<r.last {next+=bca_metres(raw,routes,k)}
     }
     visible
 }
@@ -135,7 +172,8 @@ priv fn bca_pose(raw:[u8],routes:[u8],r:BcaDrive,s:BcaSpan,
     q.n-=side*q.de
     q.brake=(256.0*la_101_taper((s.va-s.vb)*1000.0/(1.55*dt))).to_i32()
     let window=std.num.min(age,r.duration-age).to_f64()
-    q.fade=bca_under(routes,s.idx,station)*la_101_taper(window/1900.0)
+    let cover=bca_deck(raw,routes,r,s.idx,station,lengths[s.n-1]-station)
+    q.fade=cover*la_101_taper(window/1900.0)
     q
 }
 
