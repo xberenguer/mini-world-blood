@@ -81,6 +81,7 @@ Zooming past available observations enlarges measured terrain. No
 generated street grid fills gaps.
 
 For 200 m seasons and optional 50 m detail, see the [Mojave desktop setup and replay](ATLASTERRAIN.md).
+The [orbital zoom checks](ATLASGRID.md) cover the transition to the full globe.
 
 The optional corridor.bin MJC1 edition is an independent five-byte
 subset of the [Mojave fields](MOJAVEPACK.md). Use tools/pack_corridor.py

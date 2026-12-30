@@ -6,6 +6,16 @@
 
 ## 29 December 2026
 
+### Earth · Continuous zoom from 104 km to orbit
+
+[Follow the Mojave ridges through the transition](docs/world/ATLASTERRAIN.md#zooming-out-across-the-mojave).
+The geographic renderer now filters the survey by the ground area each
+sample covers. The city lights retain small bright features as the field
+widens. All 32 desktop frames agreed on Mac and Linux, including daylight,
+night and a return to the same viewpoint. [Orbital sampling](docs/world/ATLASGRID.md)
+also changes gradually around 600, 1,800 and 5,400 km. Remaining work includes the
+first Vegas load and the cost of close LA layers.
+
 ### Mojave · Measured terrain outside the highway corridor
 
 The [geographic desktop](docs/world/ATLASTERRAIN.md) can use the full

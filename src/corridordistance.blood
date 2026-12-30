@@ -1,0 +1,271 @@
+namespace projector
+
+// The four February, May, August and November anchors match the
+// browser's regional seasonal grid. They use the full MJV1 colour
+// model. Average the 200 m pigments before applying today's light,
+// never the source class codes or logarithmic VIIRS bytes.
+@derive(Copy)
+struct CorridorArea {
+    body:[u32;4]=[0u32;4]
+    lamps:u32=0,normal:u32=0
+}
+
+const AREA_SITES:u64=960*800+480*400+240*200+120*100+60*50
+const AREA_OFFSETS:[u64;6]=[0,0,768000,960000,1008000,1020000]
+
+struct CorridorDistance {
+    sites:Vec<CorridorArea>=Vec.filled(0,CorridorArea{})
+    colors:Vec<u32>=Vec.filled(0,0u32)
+    first:u64=0,second:u64=0,season:u32=0
+    fine:u64=0,mix:u32=0
+    lamps:u64=0,blend:u32=0,amount:u32=0
+}
+
+@inline
+@overflow(wrap)
+priv fn corridor_norm(e:f64,n:f64,up:f64,h:f64)->u32 {
+    let x=(127.5+127.0*e).to_u32()
+    let y=(127.5+127.0*n).to_u32()
+    let z=(0.5+255.0*up).to_u32()
+    let drop=(0.5+6000.0*h).to_u32()
+    (drop<<24)|(x<<16)|(y<<8)|z
+}
+
+@inline
+priv fn corridor_four(a:CorridorArea,b:CorridorArea,c:CorridorArea,d:CorridorArea)->CorridorArea {
+    let site=CorridorArea{}
+    for k in 0u64..4 {site.body[k]=valley_four(a.body[k],b.body[k],c.body[k],d.body[k])}
+    site.lamps=valley_four(a.lamps,b.lamps,c.lamps,d.lamps)
+    let h=((a.normal>>24)+(b.normal>>24)+(c.normal>>24)+(d.normal>>24)+2)/4
+    site.normal=valley_four(a.normal,b.normal,c.normal,d.normal)|(h<<24)
+    site
+}
+
+@overflow(wrap)
+priv fn corridor_area(data:[u8],at:u64,d:[u8],x:i32,y:i32)->CorridorArea {
+    let area=CorridorArea{}
+    let sample=mojave_sample(data,at,MojavePhase{first:1,second:1})
+    area.lamps=corridor_night(sample)
+    let dry=sample.primary!=6 && sample.primary!=7
+    let u=0.0
+    let v=0.0
+    if dry {
+        let p=32+(1920*y+x).to_u64()*5
+        let e=if x<1919 {mojave_height(d,p+5)} else {sample.height}
+        let w=if x>0 {mojave_height(d,p-5)} else {sample.height}
+        let n=if y>0 {mojave_height(d,p-9600)} else {sample.height}
+        let s=if y<1599 {mojave_height(d,p+9600)} else {sample.height}
+        u=(w-e).to_f64()*0.0025
+        v=(s-n).to_f64()*0.0025
+    }
+    let unit=1.0/std.f64.sqrt(1.0+u*u+v*v)
+    let h=std.f64.sqrt(2.0*std.f64.max(0.0,sample.height.to_f64())/6371000.0)
+    area.normal=corridor_norm(u*unit,v*unit,unit,h)
+    area.body[0]=mojave_pigment(sample)
+    for k in 1u64..4 {
+        let month=3*k+1
+        let green=(data[at+6+month].to_f64()-40.0)/200.0
+        let snow=mojave_snow(data,at,month)/15.0
+        if green==sample.green && snow==sample.snow {area.body[k]=area.body[k-1]}
+        else {
+            sample.green=green
+            sample.snow=snow
+            area.body[k]=mojave_pigment(sample)
+        }
+    }
+    area
+}
+
+@overflow(wrap)
+fn corridor_pyramid(data:[u8],d:[u8])->CorridorDistance {
+    let sites=Vec.filled(AREA_SITES,CorridorArea{})
+    for y in 0i32..800 {
+        for x in 0i32..960 {
+            // An even pair never crosses a 64-site MJV1 storage tile.
+            let p=mojave_cell(x*2,y*2)
+            let a=corridor_area(data,p,d,x*2,y*2)
+            let b=corridor_area(data,p+24,d,x*2+1,y*2)
+            let left=corridor_area(data,p+64*24,d,x*2,y*2+1)
+            let right=corridor_area(data,p+65*24,d,x*2+1,y*2+1)
+            sites[(y*960+x).to_u64()]=corridor_four(a,b,left,right)
+        }
+    }
+    for k in 2u64..6 {
+        let r=1920u64>>k
+        for y in 0u64..(1600u64>>k) {
+            for x in 0u64..r {
+                let p=AREA_OFFSETS[k-1]+y*4*r+2*x
+                sites[AREA_OFFSETS[k]+y*r+x]=corridor_four(sites[p],sites[p+1],
+                    sites[p+2*r],sites[p+2*r+1])
+            }
+        }
+    }
+    CorridorDistance{sites:move sites,colors:Vec.filled(AREA_SITES,0u32)}
+}
+
+fn corridor_distance_time(mut range:CorridorDistance,phase:MojavePhase,old:u32) {
+    let _=corridor_advance(mut range.colors,old)
+    let m=(phase.first+11)%12
+    range.first=m/3
+    range.second=(range.first+1)%4
+    range.season=(((m%3).to_f64()+phase.mix)*256.0/3.0+0.5).to_u32()
+}
+
+// Each level halves the axis count. Blend before the four-pixel
+// footprint runs past a measured site, then keep only the next level.
+fn corridor_distance_scale(mut range:CorridorDistance,alt:f64,up:f64) {
+    let step=4.0*PLANET_UNIT*alt/PLANET_NEAR
+    let level=0u64
+    while step>=380.0 && level<5 {step*=0.5;level+=1}
+    range.fine=level
+    range.mix=if level==5 {0u32} else {(256.0*roof_curve((step-220.0)/160.0)+0.5).to_u32()}
+    // Luminous islands can still be much smaller than a land sample.
+    // Resolve those patches at one pixel, with the same area filter.
+    range.amount=(256.0*roof_curve((alt-PLANET_LEVEL)/76000.0)*roof_curve((-0.15-up)/0.08)+0.5).to_u32()
+    step=PLANET_UNIT*alt/PLANET_NEAR
+    level=0
+    while step>=380.0 && level<5 {step*=0.5;level+=1}
+    range.lamps=level
+    range.blend=if level==5 {0u32} else {(256.0*roof_curve((step-220.0)/160.0)+0.5).to_u32()}
+}
+
+@overflow(wrap)
+priv fn corridor_distance_miss(mut c:Corridor,x:i32,y:i32,level:u64,at:u64)->u32 {
+    let r=c.terrain.range.sites[at]
+    let step=1i32<<level.to_i32()
+    let sx=x*step+step/2
+    let sy=y*step+step/2
+    let k=(sy/64*31+sx/64).to_u64()
+    let u=(sx&63).to_f64()/64.0
+    let v=(sy&63).to_f64()/64.0
+    let sun=mojave_sun_mix(mojave_sun_mix(c.solar[k],c.solar[k+1],u),
+        mojave_sun_mix(c.solar[k+31],c.solar[k+32],u),v)
+    let color=r.lamps
+    if sun.up> -0.12 {
+        let first=r.body[c.terrain.range.first]
+        let second=r.body[c.terrain.range.second]
+        let body=twilight(second,first,c.terrain.range.season)
+        let a=((r.normal>>16)&255).to_f64()-127.0
+        let b=((r.normal>>8)&255).to_f64()-127.0
+        let z=(r.normal&255).to_f64()/255.0
+        let exposure=(a*sun.east+b*sun.north)/127.0+z*sun.up
+        let horizon=(r.normal>>24).to_f64()/6000.0
+        color=mojave_flux(body,sun.up,exposure,horizon,1.0,r.lamps)
+    }
+    c.terrain.range.colors[at]=color|(c.epoch<<24)
+    color
+}
+
+@inline(always)
+priv fn corridor_distance_light(mut c:Corridor,x:i32,y:i32,level:u64,at:u64)->u32 {
+    let color=c.terrain.range.colors[at]
+    if (color>>24)==c.epoch {return color&0xffffff}
+    corridor_distance_miss(mut c,x,y,level,at)
+}
+
+@inline
+@overflow(wrap)
+priv fn corridor_distance_tap(mut c:Corridor,p:MapPin,level:u64)->u32 {
+    if level==0 {return corridor_near(mut c,p)}
+    let pitch=1920i32>>level.to_i32()
+    let step=1.0/(1u32<<level.to_u32()).to_f64()
+    let u=std.f64.clamp((p.x+0.5)*step-0.5,0.0,(pitch-1).to_f64())
+    let v=std.f64.clamp((p.y+0.5)*step-0.5,0.0,((1600i32>>level.to_i32())-1).to_f64())
+    let x=std.num.min(pitch-2,u.to_i32())
+    let y=std.num.min((1600i32>>level.to_i32())-2,v.to_i32())
+    let a=((u-x.to_f64())*256.0+0.5).to_u32()
+    let b=((v-y.to_f64())*256.0+0.5).to_u32()
+    let i=AREA_OFFSETS[level]+(y*pitch+x).to_u64()
+    let j=i+pitch.to_u64()
+    let nw=corridor_distance_light(mut c,x,y,level,i)
+    let ne=corridor_distance_light(mut c,x+1,y,level,i+1)
+    let sw=corridor_distance_light(mut c,x,y+1,level,j)
+    let se=corridor_distance_light(mut c,x+1,y+1,level,j+1)
+    corridor_texel(nw,ne,sw,se,a,b)
+}
+
+@inline
+priv fn corridor_between(mut c:Corridor,p:MapPin,level:u64,f:u32)->u32 {
+    if f==256 {return corridor_distance_tap(mut c,p,level+1)}
+    let a=corridor_distance_tap(mut c,p,level)
+    if f==0 {return a}
+    twilight(corridor_distance_tap(mut c,p,level+1),a,f)
+}
+
+priv fn corridor_far(mut c:Corridor,p:MapPin)->u32 {
+    corridor_between(mut c,p,c.terrain.range.fine,c.terrain.range.mix)
+}
+
+// The sparse sample is fully visible in the interior. At the edge
+// evaluate the same colour before the sky mix and apply the light
+// difference once. Unrelated global lights cannot trigger refinement.
+@inline
+priv fn corridor_sparse(samples:[u32],x:u64,y:u64)->u32 {
+    let k=(y/4)*9+x/4
+    let u=(x%4*64).to_u32()
+    let a=twilight(samples[k+1],samples[k],u)
+    let b=twilight(samples[k+10],samples[k+9],u)
+    twilight(b,a,(y%4*64).to_u32())
+}
+
+@inline
+priv fn corridor_change(rgb:u32,coarse:u32,fine:u32,k:u32)->u32 {
+    let weight=k.to_i32()
+    let r=(fine>>16).to_i32()-(coarse>>16).to_i32()
+    let g=((fine>>8)&255).to_i32()-((coarse>>8)&255).to_i32()
+    let b=(fine&255).to_i32()-(coarse&255).to_i32()
+    rgb_lamp((rgb>>16).to_i32()+((weight*r+128)>>8),
+        ((rgb>>8)&255).to_i32()+((weight*g+128)>>8),
+        (rgb&255).to_i32()+((weight*b+128)>>8))
+}
+
+// Refine only measured warm emitters. The interpolated sample
+// controls the gain continuously, so skipping a dark 32 px patch
+// is identical to evaluating every pixel inside. This cannot turn
+// a dark road into a lighting source. Preserve the geographic fade.
+fn corridor_beacons(mut out:[u32],mut c:Corridor,at:u64,samples:[u32],weight:i32,gain:f64,
+        nw:MapPin,ne:MapPin,sw:MapPin,se:MapPin) {
+    let bright=false
+    for color in samples {if color>>16>11 {bright=true;break}}
+    if !bright {return}
+    let level=c.terrain.range.lamps
+    let mix=c.terrain.range.blend
+    let amount=c.terrain.range.amount
+    for y in 0u64..32 {
+        let a=corridor_mix(nw,sw,y.to_f64()/32.0)
+        let b=corridor_mix(ne,se,y.to_f64()/32.0)
+        let row=at+1280*y
+        for x in 0u64..32 {
+            let rgb=out[row+x]
+            let coarse=if weight==256 {rgb} else {corridor_sparse(samples,x,y)}
+            let red=coarse>>16
+            if red<=11 {continue}
+            let p=corridor_mix(a,b,x.to_f64()/32.0)
+            let coverage=if weight>=0 {weight.to_u32()} else {corridor_coverage(p,c.feather,gain)}
+            let alpha=(std.num.min(256u32,(red-11)*28)*amount*coverage+32768)>>16
+            if alpha==0 {continue}
+            let light=corridor_between(mut c,p,level,mix)
+            if c.exposure<256 {light=twilight(light,0x0a0e18,c.exposure)}
+            out[row+x]=if weight==256 {twilight(light,rgb,alpha)} else {corridor_change(rgb,coarse,light,alpha)}
+        }
+    }
+}
+
+// Keep the oblique sampling lattice across the edge of the local
+// camera. On distant rays verify actual intersection before switching.
+fn corridor_distance_field(mut c:Corridor,q:EarthView)->bool {
+    if c.terrain.range.sites.len()!=AREA_SITES || q.alt<=PLANET_LEVEL || q.alt>=1240000.0 ||
+            std.f64.abs(q.lat-35.0)>19.0 || std.f64.abs(q.lon+117.0)>25.0 {return false}
+    corridor_mesh(mut c,q)
+    for y in 0u64..26 {
+        for x in 0u64..40 {
+            let p=y*41+x
+            let a=c.mesh[p]
+            let b=c.mesh[p+1]
+            let d=c.mesh[p+41]
+            let e=c.mesh[p+42]
+            if corridor_cell(a,b,d,e) && corridor_weight(a,b,d,e,0.0,1.0)!= -2 {return true}
+        }
+    }
+    false
+}

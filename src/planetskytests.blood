@@ -1,0 +1,91 @@
+namespace projector
+
+test "Planet grid advances continuously through every camera handoff" {
+    let old=0u32
+    for i in 0i32..31000 {
+        let g=planet_grid(i.to_f64()*200.0)
+        assert g.across==0 || g.down==0
+        assert g.x==10 || g.x==4 || g.x==2
+        assert g.y==10 || g.y==4 || g.y==2
+        assert 1280%g.x==0 && g.coverage>=1 && g.coverage<=256
+        let stage=if g.x==10 {0u32} else if g.x==2 {768}
+            else if g.y==2 {512+g.across} else {g.coverage+g.down}
+        assert stage>=old && stage-old<=1
+        old=stage
+    }
+    assert old==768
+    assert planet_grid(600000.0).coverage==128
+    assert planet_grid(1800000.0).down==128
+    assert planet_grid(4800000.0).across==128
+    assert planet_grid(5400000.0).across==216
+}
+
+// Evaluate the four exact rays at an arbitrary site on the old or
+// new lattice. This path deliberately does not reuse any scanlines.
+priv fn planet_test_pixel(data:[u8],p:PlanetPose,x:i32,y:i32,w:i32,h:i32)->u32 {
+    let left=x/w*w
+    let top=y/h*h
+    let a=planet_sample(data,[],p.lens,p.axes,p.phase,p.air,left,top)
+    let b=planet_sample(data,[],p.lens,p.axes,p.phase,p.air,left+w,top)
+    let c=planet_sample(data,[],p.lens,p.axes,p.phase,p.air,left,top+h)
+    let d=planet_sample(data,[],p.lens,p.axes,p.phase,p.air,left+w,top+h)
+    let t=((x-left)*256/w).to_u32()
+    twilight(twilight(d,c,t),twilight(b,a,t),((y-top)*256/h).to_u32())
+}
+
+test "Planet grid preserves pixel positions when a row or column is inserted" {
+    let data=Vec.filled(EARTH_FILE,0u8)
+    std.bytes.store_u32_le_slice(mut data,64,0x7d6943)
+    std.bytes.store_u32_le_slice(mut data,68,0x3d704b)
+    let ms=1798480800000i64
+    let phase=mojave_phase(ms)
+    for y in 260i32..540 {
+        for x in 320i32..620 {
+            let k=earth_address(x,y)
+            data[k+phase.first]=((x+y)&1).to_u8()
+            data[k+phase.second]=((x+y)&1).to_u8()
+            data[k+14]=(64+x%5+y%3).to_u8()
+        }
+    }
+    let out=Vec.filled(1280*832+1,0xdeadc0deu32)
+    let single=Vec.filled(1280*832,0u32)
+    for alt in [300000.0f64,600000.0,900000.0,1800000.0,2800000.0,5400000.0,15600000.0] {
+        let q=EarthView{ms:ms,lat:36.1142,lon: -115.1728,alt:alt}
+        let p=PlanetPose{lens:earth_lens(q),axes:planet_axes(alt),phase:phase,air:roof_curve(alt/2200000.0)}
+        let g=planet_grid(alt)
+        provide {std.tasks.PoolTasks} {planet_sky(mut out,data,[],q)}
+        assert out[1280*832]==0xdeadc0de
+        planet_sky_rows(mut single,data,[],p,g,0)
+        for i in 0u64..single.len() {assert out[i]==single[i]}
+        for y in [0i32,1,2,3,411,415,416,417,418,419,828,829,830,831] {
+            for x in [0i32,3,611,628,630,632,637,638,639,640,641,657,1274,1279] {
+                let target=planet_test_pixel(data,p,x,y,g.x,g.y)
+                if g.coverage<256 {target=twilight(target,planet_test_pixel(data,p,x,y,10,10),g.coverage)}
+                if g.down>0 {target=twilight(planet_test_pixel(data,p,x,y,4,2),target,g.down)}
+                if g.across>0 {target=twilight(planet_test_pixel(data,p,x,y,2,2),target,g.across)}
+                let color=out[(1280*y+x).to_u64()]
+                // Blending columns before interpolating the vertical
+                // pair can move the rounded result by one.
+                for shift in [0u32,8,16] {
+                    let delta=((color>>shift)&255).to_i32()-((target>>shift)&255).to_i32()
+                    let limit=if g.across>0 {1i32} else {0}
+                    assert delta>= -limit && delta<=limit
+                }
+            }
+        }
+    }
+}
+
+test "Planet grid leaves four worker lanes free and aligns every band to both lattices" {
+    for alt in [415000.0f64,600000.0,900000.0,1800000.0,2800000.0,5400000.0,15600000.0] {
+        let g=planet_grid(alt)
+        for width in 1u64..65 {
+            let rows=planet_sky_height(width,g)
+            if width<=5 || alt<=450000.0 {assert rows==832;continue}
+            let bands=(832+rows-1)/rows
+            assert rows%20==0 && bands+4<=width && bands<=6
+            assert bands<=4 || g.across!=0 || g.x==2
+            assert rows*(bands-1)<832 && rows*bands>=832
+        }
+    }
+}

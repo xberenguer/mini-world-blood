@@ -34,11 +34,13 @@ fn corridor_time(mut c:Corridor,ms:i64) {
     if c.slot==ms/30000 {return}
     c.slot=ms/30000
     if c.terrain.cast.len()!=0 {let _=corridor_advance(mut c.terrain.cast,c.epoch)}
+    let old=c.epoch
     c.epoch=corridor_advance(mut c.colors,c.epoch)
     let sky=mojave_sky(ms)
     if c.terrain.survey.len()!=0 {
         c.terrain.sky=sky
         c.terrain.phase=mojave_phase(ms)
+        corridor_distance_time(mut c.terrain.range,c.terrain.phase,old)
         for k in mut c.terrain.owners {k=0}
     }
     for y in 0i32..26 {
@@ -126,7 +128,7 @@ priv fn corridor_texel(nw:u32,ne:u32,sw:u32,se:u32,a:u32,b:u32)->u32 {
 }
 
 @inline(always)
-priv fn corridor_swatch(mut c:Corridor,p:MapPin)->u32 {
+priv fn corridor_near(mut c:Corridor,p:MapPin)->u32 {
     let x=p.x.to_i32()
     let y=p.y.to_i32()
     let a=((p.x-x.to_f64())*256.0+0.5).to_u32()
@@ -137,20 +139,36 @@ priv fn corridor_swatch(mut c:Corridor,p:MapPin)->u32 {
     let se=corridor_light(mut c,x+1,y+1)
     let color=corridor_texel(nw,ne,sw,se,a,b)
     if c.terrain.amount!=0 {color=corridor_finer(mut c,p,color)}
+    color
+}
+
+@inline(always)
+priv fn corridor_swatch(mut c:Corridor,p:MapPin)->u32 {
+    let color=if c.terrain.range.fine==0 && c.terrain.range.mix==0 {corridor_near(mut c,p)}
+        else {corridor_far(mut c,p)}
     // Night eye adaptation precedes the geographic feather.
     if c.exposure<256 {twilight(color,0x0a0e18,c.exposure)} else {color}
 }
 
 @inline(always)
-fn corridor_lookup(mut c:Corridor,p:MapPin,base:u32,gain:f64)->u32 {
-    if p.x<0.0 || p.y<0.0 || p.x>=1919.0 || p.y>=1599.0 {return base}
+fn corridor_coverage(p:MapPin,feather:f64,gain:f64)->u32 {
+    if p.x<0.0 || p.y<0.0 || p.x>=1919.0 || p.y>=1599.0 {return 0}
     let east=std.f64.min(p.x,1919.0-p.x)
     let north=std.f64.min(p.y,1599.0-p.y)
     let mix=256u32
-    if east<c.feather || north<c.feather || gain!=1.0 {
-        let strength=roof_curve(east/c.feather)*roof_curve(north/c.feather)
+    if east<feather || north<feather || gain!=1.0 {
+        let strength=roof_curve(east/feather)*roof_curve(north/feather)
         mix=(std.f64.clamp(gain*strength,0.0,1.0)*256.0+0.5).to_u32()
-        if mix==0 {return base&0xffffff}
+    }
+    mix
+}
+
+@inline(always)
+fn corridor_lookup(mut c:Corridor,p:MapPin,base:u32,gain:f64)->u32 {
+    let mix=corridor_coverage(p,c.feather,gain)
+    if mix==0 {
+        if p.x<0.0 || p.y<0.0 || p.x>=1919.0 || p.y>=1599.0 {return base}
+        return base&0xffffff
     }
     let light=corridor_swatch(mut c,p)
     if mix==256 {return light}
