@@ -22,9 +22,10 @@ after midnight belongs to the preceding evening. Monday and Tuesday
 have no regular display. The time of sunset comes from the existing
 Las Vegas solar clock. Retail hours remain separate.
 
-The [December 27 listing](https://downtowncontainerpark.com/events/community-sunset-drum-circle)
-gave 4:30 to 11 p.m. for that Sunday in 2026, weather permitting.
-The same page may later show another date. The
+The [park’s dated listing](https://downtowncontainerpark.com/events/community-sunset-drum-circle)
+gave 4:30 to 11 p.m. for Sunday, December 27 and Wednesday, December 30,
+2026, weather permitting. The page changes dates. Only these two
+evenings use that window. The
 [Christmas Eve early close](https://downtowncontainerpark.com/events/closing-early-christmas-eve-2026)
 at 5 p.m. and the [Christmas closure](https://downtowncontainerpark.com/events/closed-christmas-day-2026)
 also apply only to 2026. Check the park's calendar before adding
