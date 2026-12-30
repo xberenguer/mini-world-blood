@@ -40,7 +40,7 @@ fn bcn_valid(data:[u8])->bool {
         std.bytes.load_u32_le(data,8).to_u64()==BCN_TILES &&
         std.bytes.load_u32_le(data,12).to_u64()==BCN_LAND &&
         std.bytes.load_u32_le(data,16).to_u64()==BCN_BUS &&
-        std.hash.crc32c(data)==0x441e05b8
+        bcn_transit_valid(data[BCN_BUS..]) && std.hash.crc32c(data)==0x441e05b8
 }
 
 test "Barcelona LA and Las Vegas agree on cardinal offsets and metre scale" {
@@ -76,4 +76,37 @@ test "Barcelona moves through both EU clock changes with a continuous solar vect
     assert year.year==2027 && year.month==1 && year.day==1 && year.hour==0
     let june=bcn_clock(1782043200000,v)
     assert june.dawn>360 && june.dawn<405 && june.sunset>1260 && june.sunset<1310
+}
+
+// Keep the actual terrain under the pointer during drag and wheel zoom.
+// The height at the new optical centre changes as the camera climbs.
+fn bcn_move(land:[u8],v:LaView,x:f64,y:f64,dx:f64,dy:f64,zoom:f64)->LaView {
+    let z=std.f64.clamp(zoom,0.25,32.0)
+    let ref_z=bcn_height(land,v.east,v.north)
+    let ray=la_ground_axes(LaView{},0.0,-0.2725)
+    let anchor=bcn_ground(land,la_ground(v,x,y),ray,ref_z)
+    let h=bcn_height(land,anchor.x,anchor.y)
+    let flat=la_ground(LaView{zoom:z},x+dx,y+dy)
+    let view=v
+    for i in 0..10 {
+        let diff=h-bcn_height(land,view.east,view.north)
+        let e=std.f64.clamp(anchor.x-flat.x-ray.x*diff, -10240.0,5376.0)
+        let n=std.f64.clamp(anchor.y-flat.y-ray.y*diff, -8192.0,9472.0)
+        let stable=std.f64.abs(view.east-e)+std.f64.abs(view.north-n)<0.0001
+        view=LaView{east:e,north:n,zoom:z}
+        if stable {break}
+    }
+    view
+}
+
+test "Barcelona pointer, reverse zoom and survey limits follow the shared metre camera" {
+    let v=LaView{east: -1563.0,north:902.5,zoom:1.7}
+    let empty=Vec.filled(0,0u8)
+    let q=bcn_move(empty,v,360.0,670.0,74.0, -125.0,9.3)
+    let s=la_move(v,360.0,670.0,74.0, -125.0,9.3)
+    assert q.east==s.east && q.north==s.north && q.zoom==s.zoom
+    let p=bcn_move(empty,q,434.0,545.0,-74.0,125.0,v.zoom)
+    assert std.f64.abs(p.east-v.east)<0.0001 && std.f64.abs(p.north-v.north)<0.0001
+    assert bcn_camera(bcn_move(empty,v,500.0,299.0,120000.0,-91000.0,0.01))
+    assert !bcn_camera(LaView{zoom:32.001}) && !bcn_camera(LaView{east:5376.001})
 }
