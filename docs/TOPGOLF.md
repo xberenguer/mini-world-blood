@@ -20,10 +20,12 @@ The simulation applies that schedule from August 1, 2022, the end of the terrain
 The [model](../src/golfrange.blood) samples 17 central positions across the venue's 120 bays. Each shot starts behind the canopy, follows a gravity arc and bends slightly with the wind. Misses can roll on the turf. The cart takes two passes through the western gap every five minutes while its shadow follows the sun. The tee positions, weekend cadence, cart route, [brief ring flashes and enlarged traces](../src/golfrangeink.blood) are estimates. There is no live attendance or scoring feed.
 
 The ten rings keep their different colors. Their strongest strokes
-blend with the underlying grass at up to 178/256 after dark and
-127/256 at noon. The center fades with the score instead of switching
-to white. The far trench uses the same night ceiling. These are
-display choices, separate from the hours, flying balls and cart.
+blend with the underlying grass at up to 133/256 after dark and
+105/256 in full sun. The recess keeps less color than the rim.
+The center fades with the score. The far trench uses the same night
+ceiling. A [view from above the Las Vegas range](https://images.squarespace-cdn.com/content/v1/684e121dd3ef4156ea68934b/e3237c7e-69ac-4118-8130-d4b214648b88/33-web-or-mls-FJ7A8609.jpg)
+shows the colored targets after dark. The mix and scoring pulse are
+visual estimates. Neither determines the hours, flying balls or cart.
 
 <details>
 <summary>Survey and replay checks</summary>
