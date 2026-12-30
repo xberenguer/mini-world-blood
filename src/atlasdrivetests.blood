@@ -100,15 +100,59 @@ test "Atlas road stops use the city lens and ignore invalid or old navigation re
     let v=planet_la(a.pose.globe)
     assert std.f64.abs(v.east-10750.973)<0.001 && std.f64.abs(v.north+2052.009)<0.001
     assert v.zoom==1.0
-    for code in PLACE_LA_WILCOX..=PLACE_BARCELONA {
+    for code in PLACE_LA_WILCOX..=PLACE_LITTLE_MARIA {
         let raw="{\"place\":${code},\"monotonic_ms\":1000}"
         assert place_packet(raw,1000,true)==code
         assert place_packet(raw,4000,true)==0 && place_packet(raw,1000,false)==0
     }
     let bcn=atlas_camera(PLACE_BARCELONA).pose.globe
     assert bcn.lat==41.387 && bcn.lon==2.17 && bcn.alt==PLANET_NEAR
-    assert !atlas_code(PLACE_BARCELONA+1)
+    assert !atlas_code(PLACE_LITTLE_MARIA+1)
     assert atlas_road_destination(999,[]).alt==EarthView{}.alt
+}
+
+test "Atlas mountain shortcuts use surveyed coordinates without a road or LA and preserve the Vegas return" {
+    let a=atlas_idle()
+    let map=la_empty_survey()
+    let p=ridge_pan(6072,365)
+    let l=CityLens{width:317}
+    let wall=1798480800000i64
+    let east=[367400.0f64,500220.0,691140.0]
+    let north=[4023552.0f64,4026200.0,3752784.0]
+    assert !atlas_mountain(PLACE_BARCELONA) && !atlas_mountain(PLACE_LITTLE_MARIA+1)
+    a.chart=Vec.filled(1,0u8)
+    for code in PLACE_SIERRA..=PLACE_LITTLE_MARIA {
+        assert !place_ready(code,p,false,0,wall,a,map)
+        assert !atlas_open(mut a,code,map,p,l)
+        assert a.input.mode==0 && a.field==128 && a.back_x==0 && a.back_y==0
+    }
+    // Model the registered MJV1 length after corridor_survey. Finer
+    // layers are optional and daylight never changes availability.
+    a.ground.terrain.survey=Vec.filled(MOJAVE_FILE,0u8)
+    assert !a.surveyed && !a.drive_ready
+    for code in PLACE_SIERRA..=PLACE_LITTLE_MARIA {
+        assert place_ready(code,p,false,0,wall,a,map)
+        assert place_ready(code,p,false,0,wall+43200000,a,map)
+        assert !place_ready(code,summerlin_pan(0,0),false,0,wall,a,map)
+        let first=code==PLACE_SIERRA
+        let from=if first {p} else {ridge_pan(0,0)}
+        let lens=CityLens{width:if first {317} else {128}}
+        assert atlas_open(mut a,code,map,from,lens)
+        let q=a.input.pose.globe
+        let pos=planet_utm(q)
+        let n=(code-PLACE_SIERRA).to_u64()
+        assert std.f64.abs(pos.x-east[n])<3.0 && std.f64.abs(pos.y-north[n])<3.0
+        assert q.alt==PLANET_NEAR && planet_floor(a.input.detail,q)==PLANET_NEAR
+        assert a.input.dirty && a.input.mode==code && a.flight.span==0
+        assert a.back_x==6072 && a.back_y==365 && a.field==317
+        a.input.dirty=false
+    }
+    let prior=a.input.pose.globe
+    a.ground.terrain.survey=Vec.filled(0,0u8)
+    assert !atlas_open(mut a,PLACE_PANAMINT,map,p,l)
+    let still=a.input.pose.globe
+    assert prior.lat==still.lat && prior.lon==still.lon && prior.alt==still.alt
+    assert a.input.mode==PLACE_LITTLE_MARIA && !a.input.dirty
 }
 
 test "Atlas small road exposure blends the final lane exactly once including shoulders and caps" {
