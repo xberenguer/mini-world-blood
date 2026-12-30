@@ -542,6 +542,29 @@ async function test(browser) {
     }
     await p.close();
   }
+  if (mojave) {
+    // Both the optional package and the original deployment use the
+    // same stationary night camera. Return by URL to verify a reverse zoom.
+    block='';
+    const view='#view=1798513200000,36114200,-115172800,';
+    const cases=[
+      [98000,'3a2c37613e5a022771f5f929a6555af2217efc24815bdbfb614afa90219f72b3',
+             '81da85548c8ccbd508058e64b33fa411c48be64285eb7640084bbc24c9368579'],
+      [212000,'231d7df24b048dddf040aa845223aaf3d36acdf64824fdfef81d5ea53db9ddc6',
+             '782e16132a91e77a45443fe790ca5865f7201dff2805166bd406598d2b646433'],
+      [560000,'da96629bf173a1ce38ebd6619e901f90b5afecef09a7231a298b554a5abab327',
+             'da96629bf173a1ce38ebd6619e901f90b5afecef09a7231a298b554a5abab327'],
+    ];
+    p=await open(view+'98000,0');
+    for (const [altitude,fine,coarse] of [...cases,...cases.slice(0,2).reverse()]) {
+      const target=view+altitude+',0';
+      if (new URL(p.url()).hash!==target) {
+        await change(p,()=>p.evaluate(hash=>{location.hash=hash;},target));
+      }
+      assert.equal(await digest(p),extra ? fine : coarse,'night altitude '+altitude);
+    }
+    await p.close();
+  }
   if (extra) {
     const close='#view=1798480800000,34289000,-117646000,86000,0';
     const fine='c799d1b24caccf74bbcf17ee7a1730d1ad5ddc5c7ca9c63daa60fe847cde2f59';

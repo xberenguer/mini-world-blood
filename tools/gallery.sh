@@ -629,7 +629,7 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
         fi
     elif [[ $name == earth-detail-* ]]; then
         [[ $frames == 1 && $col =~ ^[0-9]+$ && $row =~ ^[0-9]+$ && $zoom =~ ^[0-9]+$ ]]
-        [[ $name =~ -(200|800)$ && ( $mode == check || $earth_detail == 1 ) ]]
+        [[ $name =~ -(200|800|orbit)$ && ( $mode == check || $earth_detail == 1 ) ]]
     elif [[ $name == eclipse-* ]]; then
         # Fixed altitude in metres and elapsed milliseconds per frame.
         [[ $zoom =~ ^[0-9]+$ && $step =~ ^[1-9][0-9]*$ && ( $mode == check || $eclipse_only == 1 ) ]]
@@ -680,6 +680,10 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
             if (( earth_detail )); then
                 [[ $name == earth-detail-* ]]
                 args=(--earth-view "$ms" "$x" "$y" "$zoom")
+                if [[ $edition == orbit ]]; then
+                    edition=800
+                    args[0]=--earth-orbit
+                fi
                 frame=earth.ppm
             else
                 [[ $name == mojave-* ]]
@@ -691,6 +695,16 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
                 fi
             fi
             (cd "$edition" && "$gallery" "${args[@]}")
+            if [[ $name == earth-detail-*-orbit ]]; then
+                # SHA-256 of the matched 800 m control from 639db9fe.
+                python3 -BS - "$edition/$frame" <<'PYORBIT'
+import hashlib
+import sys
+with open(sys.argv[1], "rb") as stream:
+    if hashlib.sha256(stream.read()).hexdigest() != "9da78f475ab2409fc90993afd53f7de9f0b8323be7f350552d4d06e6333428cd":
+        raise SystemExit("Earth exposure control differs from the original")
+PYORBIT
+            fi
             "$ff" -nostdin -loglevel error -xerror -i "$edition/$frame" \
                 -vf "crop=$width:$height:$((5*col)):$((7*row-1)):exact=1" \
                 -frames:v 1 -update 1 frame-0.ppm

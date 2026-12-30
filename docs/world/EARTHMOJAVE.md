@@ -55,6 +55,48 @@ the verified earth-mojave-200.bin in that panel to add it for this tab.
 The browser reads this file locally and keeps the current camera and
 clock. The 800 m terrain remains usable on a missing or damaged file.
 
+## Watch the Strip on approach
+
+[Open the 98 km night camera](https://xberenguer.github.io/mini-world-blood/earth/#view=1798513200000,36114200,-115172800,98000,0)
+at 03:00 UTC on 29 December 2026. The cloud layer is off for this
+comparison. Look for the north–south chain of bright commercial lights,
+the darker airport and the gaps between neighbourhoods.
+
+**Former orbital exposure at 98 km**
+
+![The former globe exposure spreads amber light across Las Vegas](../gallery/earth-detail-vegas-orbit.webp)
+
+**Same 800 m survey and clock with the closer exposure**
+
+![The bright Strip and east–west roads emerge from darker surroundings](../gallery/earth-detail-vegas-800.webp)
+
+**Same exposure with the optional 200 m supplement**
+
+![Closer-spaced survey sites resolve additional gaps around the Strip](../gallery/earth-detail-vegas-200.webp)
+
+The previous globe display saturated many built-up cells at the same
+brightness. The camera now eases from the orbital response at 560 km
+to the geographic desktop's lamp curve at 104 km. It follows the
+logarithm of altitude so in and out gestures cover the same sequence.
+The distant 15 km light halo also recedes near the survey boundary.
+Below 104 km this viewer keeps the last measured lamp response.
+The detailed desktop can bring in finer local street lights separately.
+
+The three crops share column 192, row 82 and a 128 × 74 character
+window. On the 800 m survey, the fraction of displayed pixels above
+or equal to 125 on an 8-bit weighted RGB scale fell from 40.16% to
+1.15%. The optional 200 m survey gives 1.31%. These figures describe
+the display using 0.2126 R + 0.7152 G + 0.0722 B. The mapping is a
+visual approximation of median satellite radiance. It cannot locate
+individual lamps or report which businesses are open.
+
+The same gallery command below regenerates all three views. It checks
+the old full frame against the original public PPM before cropping.
+The near lamp responses for land, buildings and water add 2.2 MiB of
+memory to the 800 m layer and use the existing survey bytes. A camera
+change reuses them while the UTC instant stays fixed. Full daylight
+and the 560 km weather comparisons retain their earlier output.
+
 ### Rebuild and verify the supplement
 
 Use the same MJV1 as the 800 m conversion below. Keep the [source

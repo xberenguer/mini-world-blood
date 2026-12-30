@@ -65,6 +65,9 @@ const shots = {
   quiet:[1798513200000,34480000,-115690000,44000,
     '8fac9a4aaa056d621f70a452609b2e66058e9c08817e405a2fadd729b3b65602',
     '8fac9a4aaa056d621f70a452609b2e66058e9c08817e405a2fadd729b3b65602'],
+  nightCloud:[1677044760000,36114200,-115172800,98000,
+    '3ee93d1f65eddf0325eb0b8296319dbb298715afd01e32b7f203ea39c772f7ba',
+    '6bf0fc2f883929839ff58f35825e2c967743682b118929e18c3f0ae6c3065925'],
   storm:[1707170160000,35100000,-117000000,112000,
     '2bd47bef2d4cd9f0aad4e141cf51a626b04869d3c43437ae938ea5c7e47db12f',
     '920f0449aa171b8c972075a22daf108867f44749746046cd863a522a7a8c4587'],
@@ -114,9 +117,10 @@ const shots = {
 async function check(name,fine=true,draft=false,repeat=false) {
   const [ms,lat,lon,alt,detailHash,baseHash]=shots[name];
   const commands=repeat ? [] : [[1,lat,lon,alt,0,0]];
-  const f=await ask({kind:'view',ms,commands,weather:name==='storm',draft},'frame');
+  const clouds=name==='storm' || name==='nightCloud';
+  const f=await ask({kind:'view',ms,commands,weather:clouds,draft},'frame');
   assert.deepEqual([f.ms,f.lat,f.lon,f.alt,f.draft],[ms,lat,lon,alt,draft]);
-  assert.equal(f.weather,Number(name==='storm'));
+  assert.equal(f.weather,Number(clouds));
   const ink=ascii(f.bytes);
   if (name==='quiet') assert(ink<1000);
   else assert(ink>1000);
@@ -145,7 +149,11 @@ async function check(name,fine=true,draft=false,repeat=false) {
   // transitions and pan to the LA coast without changing the transfer.
   for (const name of ['nightWide','nightMid','vegas','nightClose','nightMid','nightWide',
                       'dawn','noon','dusk','vegas','basin','coast']) await check(name);
-  if (weather) await check('storm');
+  if (weather) {
+    await check('storm');
+    await check('nightCloud');
+    await check('vegas');
+  }
   assert.equal(requests,Number(!!detail.href));
   interrupt=true;
   const broken=detail.href ? detail : {...detail,bytes:new Uint8Array(8)};
@@ -153,6 +161,7 @@ async function check(name,fine=true,draft=false,repeat=false) {
   assert.equal(await check('baldy',false),'missing');
   assert.equal(await check('vegas',false),'missing');
   for (const name of ['nightWide','nightMid','nightClose','dusk','noon','vegas']) await check(name,false);
+  if (weather) await check('nightCloud',false);
   assert.equal(requests,2*Number(!!detail.href));
   assert.equal(await start({...detail,digest:'0'.repeat(64)}),'local');
   const wrong=await ask({kind:'attach',bytes:new ArrayBuffer(detail.size)},'detail');
