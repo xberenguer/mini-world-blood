@@ -203,7 +203,7 @@ class Guide(HTMLParser):
                 require(path.is_file() and path.parent == ROOT / "docs" / "gallery",
                         f"{at} missing archive file")
                 require(args.get("alt", "").strip(), f"{at} missing alt text")
-                if path.stem.startswith(("la-", "drive-", "weather-", "eclipse-", "bcn-")):
+                if path.stem.startswith(("la-", "drive-", "weather-", "eclipse-", "bcn-", "devore-")):
                     require(path.stem in self.local, f"{at} unknown local capture")
                     replay, count = self.local[path.stem]
                     require(self.link == replay, f"{at} mismatched local replay")
@@ -267,12 +267,19 @@ def main():
     args = parser.parse_args()
     shots = read_shots()
     district = {**bcn_shots(), **la_shots(), **drive_shots(), **replay_shots()}
+    # These are desktop comparisons. Keep the guide linked to the
+    # exact offline clip instead of a different guided-drive camera.
+    for line in (ROOT / "tools/devore-shots.txt").read_text().splitlines():
+        row = line.split()
+        name = row[0]
+        require(name in ("devore-before", "devore-after") and name not in district, name)
+        district[name] = (f"../gallery/{name}.gif", int(row[8]))
     district_used = set()
     guides = sorted((ROOT / "docs").glob("*.md"))
     guides += sorted(p for p in (ROOT / "docs/la").glob("*.md") if p.name != "SOURCES.md")
     guides.extend(ROOT / "docs/world" / name for name in
                   ("DRIVE.md", "WEATHER.md", "README.md", "I15SNOW.md", "EARTHCLOUDS.md", "SOLARALIGNMENT.md",
-                   "HALLORAN.md", "BARSTOW.md", "BAKER.md", "HALLORANGROUND.md",
+                   "HALLORAN.md", "BARSTOW.md", "BAKER.md", "HALLORANGROUND.md", "DEVORE.md",
                    "VICTORVILLE.md", "EARTHMOJAVE.md", "JEAN.md", "IVANPAH.md",
                    "PRIMM.md", "TRIPDUST.md", "ELMONTE.md", "RIOHONDO.md",
                    "IVANPAHFLOW.md", "MOJAVEWEATHER.md", "JEANFLOOD.md", "FREEWAYPLANTS.md", "SHADOWMTNS.md"))

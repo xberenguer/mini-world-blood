@@ -1,0 +1,69 @@
+namespace projector
+
+// Shift only these individually registered TRS1 segments. Keep I-215,
+// its ramps, the wash and the entire southbound survey in their layers.
+priv fn devore_replaces(id:u64)->bool {
+    if id<DEVORE_ROADS[0] || id>DEVORE_ROADS[DEVORE_ROADS.len()-1] {return false}
+    let i=0u64
+    let j=DEVORE_ROADS.len()
+    while i<j {
+        let k=(i+j)/2
+        if DEVORE_ROADS[k]<id {i=k+1} else {j=k}
+    }
+    i<DEVORE_ROADS.len() && DEVORE_ROADS[i]==id
+}
+
+priv fn devore_pave_knot(v:LaView,path:[(f64,f64,f64,i32)],i:u64,side:f64,truck:bool)->MapPin {
+    let (q,e,n,_)=path[i]
+    // First truck way is tagged as a transition. Start over the
+    // right-hand exit lane, not on top of the passenger median.
+    let offset=if truck && i==0 {7.32f64} else {side}
+    if offset==0.0 {return la_xy(v,e,n,0.0)}
+    let u=if truck {devore_direction(DEVORE_MAIN,q)} else {devore_direction(path,q)}
+    la_xy(v,e+offset*u.y,n-offset*u.x,0.0)
+}
+
+priv fn devore_ribbon(mut g:[u32],v:LaView,path:[(f64,f64,f64,i32)],truck:bool,ink:LaStroke) {
+    let f=0.277079*0.195327+0.267761*0.186376
+    let axis=WidthAxis{stage:0,first:0,past:0,vertex:0,low:0.0,high:0.0,hold:0.0,resume:0.0}
+    for j in 1u64..path.len() {
+        let i=j-1
+        let (low,e,n,lanes)=path[i]
+        let (high,x,y,_)=path[j]
+        // The fourth lane peels right. Way 11420090 is explicitly
+        // placed in lane three with the sixth lane merging on the right.
+        let side=if lanes==4 || lanes==6 {1.83f64} else {0.0}
+        let a=devore_pave_knot(v,path,i,side,truck)
+        let b=devore_pave_knot(v,path,j,side,truck)
+        if atlas_drive_clip(a,b,12.0*v.zoom+3.0) {continue}
+        let dx=b.x-a.x
+        let dy=b.y-a.y
+        let length=std.f64.sqrt(dx*dx+dy*dy)
+        if length<0.000001 {continue}
+        let along=MapPin{x:dx/length,y:dy/length}
+        let begin=along
+        let end=along
+        if i>0 {
+            let prev=devore_pave_knot(v,path,i-1,side,truck)
+            begin=width_join(width_unit(prev,a),along)
+        }
+        if j+1<path.len() {
+            let next=devore_pave_knot(v,path,j+1,side,truck)
+            end=width_join(along,width_unit(b,next))
+        }
+        let metres=if truck && i==0 {high-low} else {std.f64.sqrt((x-e)*(x-e)+(y-n)*(y-n))}
+        let across=f*v.zoom*v.zoom*metres/length
+        let band=WidthBand{a:a,b:b,begin:begin,end:end,q:MapPin{x:low,y:high},axis:axis,
+            profile:lanes,gradient:width_gradient(dx,dy,high-low),across:across}
+        width_band(mut g,band,ink)
+    }
+}
+
+priv fn devore_pave(mut g:[u32],v:LaView,day:u32,power:u32) {
+    if power==0 {return}
+    let style=LaStroke{kind:7,flags:36,lanes:3,half:6.2,phase:0.0,first:false,last:false,
+        body:twilight(0x777678,TRIP_DARK,day),curb:twilight(0xb7ab9d,TRIP_CURB,day),
+        paint:twilight(0xe1dbcb,TRIP_WHITE,day),median:twilight(0xe2b463,TRIP_GOLD,day),opacity:power}
+    devore_ribbon(mut g,v,DEVORE_TRUCK,true,style)
+    devore_ribbon(mut g,v,DEVORE_MAIN,false,style)
+}
