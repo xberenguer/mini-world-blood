@@ -69,6 +69,7 @@ def source(pbf):
 def records(road):
     """Key by every vertex, direction, width, deck and rank."""
     if (len(road) < 90265312 or road[:4] != b"BCN3" or
+            struct.unpack_from("<II", road, 8) != (20854, 90265312) or
             sha256(memoryview(road)[64:90265312]).hexdigest() != ROADS):
         raise ValueError("Different BCN3 roads")
     lookup = {}

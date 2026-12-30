@@ -6,8 +6,8 @@ import hashlib
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
-SIZE = 231596235
-DIGEST = "10fa1d84b9ff2c0b561d8fcbf5692649d85da8cbe8a18f4e643aa001accb37e9"
+SIZE = 231654881
+DIGEST = "126328a2492baf992b73b0a10f63c3d8f7f0f4b59318c7655ca0af3b3456b77b"
 
 
 def digest(data):
