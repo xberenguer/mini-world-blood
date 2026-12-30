@@ -1,0 +1,66 @@
+namespace projector
+
+// Five strips visible inside municipal Lot A. Their locations and tilt
+// are estimates from the May 2024 NAIP survey, not a stall register.
+// Leave out the two 11th Street driveways and the irregular end bays.
+priv fn bay_stall(row:i32,i:i32)->(PortRailLoad,bool) {
+    let x= -95.3+2.72*i.to_f64()
+    let vacant=row<2 && x> -80.0 && x< -57.0 || row==4 && i==0
+    let y=[9.18f64,14.79,24.84,30.22,39.97]
+    let u=if row==0 {0.06975647f64} else if row<3 {0.20791169} else { -0.20791169}
+    let w=if row==0 {0.99756405f64} else if row%2==1 { -0.97814760} else {0.97814760}
+    (bay_pose(x,y[row.to_u64()],u,w),!vacant)
+}
+
+// A daylight and evening sample. Independent staggered visits are
+// shorter than the posted 12 hours and leave the morning sweep clear.
+// Occupancy never claims that the passing car used a particular bay.
+priv fn bay_parked(t:VegasTime,row:i32,i:i32)->(i32,f64) {
+    if t.hour<6 || t.hour>=23 {return (0,0.0)}
+    let now=(t.hour-6)*3600+t.minute*60+t.second
+    let day=grain(t.year*10000+t.month*100+t.day,row*61+i)
+    let offset=grain(day,821)%18000
+    let window=(now+offset)/18000
+    let id=grain(day,38+window)
+    let begin=window*18000-offset
+    let lower=std.num.max(0,begin)+grain(id,287)%2800
+    let upper=std.num.min(61200,begin+18000)-grain(id,348)%2600
+    let busy=if t.weekday==0 || t.weekday==6 {0.88f64} else {0.62}
+    let chance=busy*(0.76+0.24*beach_season(t))
+    if grain(id,169)%1000>=(1000.0*chance).to_i32() {return (id,0.0)}
+    (id,roof_curve(std.num.min(now-lower,upper-now).to_f64()/240.0))
+}
+
+priv fn bay_lot_ground(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,
+        ms:i64,paint:u32,road:u32,power:i32) {
+    if !grand_in(portyard_xy(v,q, -66.0,22.0,0.0),15.5*v.zoom+6.0) {return}
+    portyard_panel(mut g,d,v,q, -110.0,6.1,88.0,35.4,twilight(road,paint,236),power)
+    // Give the entrance its own opening on the right of the exit.
+    let entry=portrail_frame(q, -61.28,0.43, -0.2006,0.97967)
+    portyard_panel(mut g,d,v,entry,3.50, -2.44,13.88,4.88,road,power*4/5)
+    let light=portyard_power(v.zoom,0.38,1.32)
+    let fine=portyard_power(v.zoom,0.81,3.24)
+    if light<=0 {return}
+    let date=la_date(ms)
+    let body=[0x9b978eu32,0x546376,0xacb3b7,0xccccc8,0x383d46,0x8e3935,0xd6d6d0,0x414044]
+    for row in 0i32..5 {
+        for i in 0i32..26 {
+            let spot=bay_stall(row,i)
+            if !spot.1 {continue}
+            let a=portrail_vehicle(q,spot.0)
+            if !grand_in(la_xy(v,a.e,a.n,0.0),2.0*v.zoom+5.0) {continue}
+            portyard_panel(mut g,d,v,a, -2.46,1.27,4.92,0.102,paint,fine*3/5)
+            let parked=bay_parked(date,row,i)
+            let alpha=(light.to_f64()*parked.1).to_i32()
+            if alpha<=0 {continue}
+            let key=parked.0
+            let color=sun_pixel(body[(key%8).to_u64()],0x151823,l.sky)
+            let glass=sun_pixel(0x404957,0x0d131c,l.sky)
+            let len=4.17+0.055*(key/73%11).to_f64()
+            let cab=if key%3==0 {1.72f64} else {1.43}
+            portyard_box(mut g,d,v,a,l,0.0,0.0,0.24,len,1.82,0.74,color,alpha)
+            portyard_box(mut g,d,v,a,l, -0.11,0.0,0.98,len-1.74,1.68,cab-1.08,glass,alpha)
+            portyard_box(mut g,d,v,a,l, -0.12,0.0,cab-0.10,len-2.29,1.56,0.10,color,alpha)
+        }
+    }
+}

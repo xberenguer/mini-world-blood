@@ -1,0 +1,96 @@
+namespace projector
+
+// Public access on the pier follows a different clock from the Strand.
+// These are estimates of activity. No person, catch or arrival is tracked.
+@derive(Copy)
+struct HermosaDay {
+    date:i32=0,clock:i32=0,open:i32=0
+    pier:f64=0.0,plaza:f64=0.0,fish:f64=0.0
+}
+
+priv fn hb_visit(ms:i64,a:RegionAir,m:PortMetSample)->HermosaDay {
+    if ms<1577836800000 || ms>4102444800000 || a.sky.storm {return HermosaDay{}}
+    let t=la_location_date(ms,33.862, -118.401)
+    let day=t.month*100+t.day
+    let clock=t.hour*3600000+(ms%3600000).to_i32()
+    let pier_out=t.year==2020 && day>=327 && day<615
+    let closed=hermosa_access(t).closed
+    let open=if pier_out || closed {0i32} else {
+        lamp_fade(std.num.min(clock-21600000,79200000-clock),300000)
+    }
+    let h=clock.to_f64()/3600000.0
+    let weekend=t.weekday==0 || t.weekday==6
+    let heat=beach_season(t)
+    let wind=if m.wind.at>0 {std.f64.max(m.wind.speed,m.wind.gust*0.75)}
+        else {std.f64.sqrt(a.east*a.east+a.north*a.north)}
+    let rain=if a.sky.rain {std.num.max(24,a.sky.wet)} else {a.sky.wet}
+    let dry=roof_curve((88.0-rain.to_f64())/88.0)*(1.0-0.62*roof_curve(a.surface.to_f64()/256.0))
+    let fair=dry*roof_curve((13.0-wind)/8.0)
+    let wave=if m.wave.at==0 {1.0f64} else {roof_curve((4.1-m.wave.height)/1.8)}
+    let salt=fair*wave
+    let foot=beach_demand(t,a,m,BeachAccess{closed:closed}).walk
+    let local=if weekend {1.0f64} else {0.76}
+    let dinner=roof_curve((4.0-std.f64.abs(h-19.5))/2.4)
+    let around=std.f64.min(1.0,0.17+0.58*foot+0.57*dinner+0.18*heat)
+    let plaza=if closed {0.0f64} else {local*fair*around*roof_curve((h-5.5)*0.68)*roof_curve(24.0-h)}
+    let angle=std.f64.min(std.f64.abs(h-t.dawn.to_f64()/60.0),std.f64.abs(h-t.sunset.to_f64()/60.0))
+    let fishing=0.30+0.26*heat+0.36*roof_curve((3.0-angle)*0.5)
+    let available=open.to_f64()/256.0
+    HermosaDay{date:t.year*10000+day,clock:clock,open:open,plaza:plaza,
+        pier:available*wave*std.f64.min(1.0,0.62*foot+local*fair*(0.22+0.26*dinner+0.16*heat)),
+        fish:available*salt*local*fishing}
+}
+
+@derive(Copy)
+struct HermosaTrip {
+    s:f64,q:f64,stride:f64,fade:f64,id:i32
+}
+
+// Leave from Pier Avenue. A second shorter circuit stays in the plaza.
+// Share a cadence along each route, with small differences in departure
+// times. The group slows to a stop before crossing to the return lane.
+priv fn hb_trip(c:HermosaDay,i:i32,short:bool)->HermosaTrip {
+    let id=grain(c.date,14503+i+(if short {96i32} else {0}))
+    let leg=if short {109000i32} else {404000}
+    let stay=if short {4500i32} else {14400}
+    let span=leg*2+stay
+    let groups=if short {36i32} else {64}
+    let since=if short {c.clock} else {c.clock-21600000}
+    let start=(id%2901)+i*span/groups
+    let phase=(since+span-start)%span
+    let gap=std.num.min(phase,span-phase)
+    let walk=std.f64.min(1.0,gap.to_f64()/leg.to_f64())
+    let turn=roof_curve((phase-leg-stay/2+1800).to_f64()/3600.0)
+    let tip=if short { -4.8f64} else {365.2}
+    let speed=roof_curve((leg-gap).to_f64()/1150.0)
+    let s= -148.0+(tip+148.0)*walk
+    let lane=0.48+(id%20).to_f64()*0.01
+    let wide=roof_curve(( -s-3.0)/26.0)
+    let side=(1.0-2.0*turn)*(lane+(if short {2.72f64} else {0.85*wide}))
+    let here=roof_curve(gap.to_f64()/6200.0)
+    let present=if short {1.0f64} else {roof_curve((since-phase).to_f64()/40000.0)*
+        roof_curve((79200000-c.clock-span+phase).to_f64()/40000.0)}
+    HermosaTrip{s:s,q:side,stride:speed*std.f64.sin(s*4.45+id.to_f64()),fade:here*present,id:id}
+}
+
+priv fn hb_walk(mut g:[u32],d:[u16],v:LaView,l:BasinLight,c:HermosaDay,short:bool) {
+    let load=if short {c.plaza} else {c.pier}
+    if load<=0.0 {return}
+    let scale=roof_curve((v.zoom-1.6)/4.0)
+    let groups=if short {36i32} else {64}
+    for i in 0i32..groups {
+        let p=hb_trip(c,i,short)
+        let point=hb_pin(v,p.s,p.q,0.0)
+        if p.fade<=0.0 || !grand_in(point,2.2*v.zoom+3.0) {continue}
+        let opacity=(scale*p.fade*beach_presence(load,p.id).to_f64()).to_i32()
+        if opacity==0 {continue}
+        grand_person(mut g,d,v,l,point,p.id,opacity,p.stride)
+        if grain(p.id,21)%5>=2 {continue}
+        // Remain abreast on the open walk. Round the end one behind
+        // the other, keeping a full shoulder between the two people.
+        let outer=if p.q>=0.0 {1.0f64} else { -1.0}
+        let lane=roof_curve(std.f64.abs(p.q)*2.0)
+        let companion=hb_pin(v,p.s+0.81-0.57*lane,p.q+0.82*lane*outer,0.0)
+        grand_person(mut g,d,v,l,companion,grain(p.id,407),opacity, -p.stride)
+    }
+}

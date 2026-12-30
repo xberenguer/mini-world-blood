@@ -1,0 +1,101 @@
+namespace projector
+
+// Two small, independent windows on the South Bay grid. Local x points
+// inland along the cross street. Local y increases up the coast. See
+// docs/la/SOUTHBAY.md for the survey, source IDs and uncertainty.
+priv fn bay_axis(mb:bool)->PortAxis {
+    if mb {
+        return PortAxis{e: -15748.153,n: -18542.284,de:0.92368772,dn:0.38314617,
+            length:0.0,ident:1,width:0.0,start:0,tag:0}
+    }
+    PortAxis{e: -14772.813,n: -21138.085,de:0.97981748,dn:0.19989426,
+        length:0.0,ident:0,width:0.0,start:0,tag:0}
+}
+
+priv fn bay_visible(v:LaView,ms:i64,public:bool)->bool {
+    if !public || ms<1704096000000 || ms>=4102444800000 ||
+            !std.f64.is_finite(v.zoom) || v.zoom<=0.18 || v.zoom>48.0 {return false}
+    let margin=2550.0/v.zoom
+    v.east>= -15855.0-margin && v.east<= -14660.0+margin &&
+        v.north>= -21252.0-margin && v.north<= -18430.0+margin
+}
+
+@inline
+priv fn bay_pose(x:f64,y:f64,u:f64,w:f64)->PortRailLoad {
+    PortRailLoad{x:x,y:y,z:0.0,u:u,w:w}
+}
+
+// Hermosa's directions are on two different, one-way lines. Give
+// each car one through lane rather than the median of the TIGER line.
+// Manhattan Avenue runs about a degree off the Boulevard normal.
+priv fn bay_through(mb:bool,lane:i32,s:f64)->PortRailLoad {
+    let sign=if lane%2==0 {1.0f64} else { -1.0}
+    let r=sign*s
+    if !mb {
+        return bay_pose(sign*7.84-0.0046*r,r, -0.0046*sign,0.99998942*sign)
+    }
+    if lane<2 {
+        return bay_pose(r, -2.07*sign-0.0063*r,0.99998016*sign, -0.0063*sign)
+    }
+    bay_pose(sign*1.84-0.0196*r,r, -0.01959624*sign,0.99980798*sign)
+}
+
+const BAY_STOP:f64=92.26034653
+
+// Lot A. The one-way aisle (116574108) meets the outbound driveway
+// (116574119) at (-74.81,19.85). Its adjacent driveway is entrance
+// only. Round the surveyed change in bearing over 6 m radii, with
+// a separate 6.65 m right turn into the southbound through lane.
+priv fn bay_exit(s:f64)->PortRailLoad {
+    if s<19.38667093 {return bay_pose(s-99.0,19.85,1.0,0.0)}
+    if s<27.48762098 {
+        let turn=(s-19.38667093)/6.0
+        let u=std.f64.cos(turn)
+        let w=std.f64.sin(turn)
+        return bay_pose(6.0*w-79.61332907,13.85+6.0*u,u, -w)
+    }
+    if s<39.60766095 {
+        let t=s-27.48762098
+        return bay_pose( -73.75878093+0.21885219*t,15.16311312-0.97575802*t,0.21885219, -0.97575802)
+    }
+    if s<47.708611 {
+        let turn=(47.708611-s)/6.0
+        let u=std.f64.cos(turn)
+        let w=std.f64.sin(turn)
+        return bay_pose( -65.25173553-6.0*w,4.65-6.0*u,u, -w)
+    }
+    if s<BAY_STOP+5.8 {return bay_pose(s-BAY_STOP-20.70, -1.35,1.0,0.0)}
+    if s<108.50614210 {
+        let turn=(s-BAY_STOP-5.8)/6.65
+        let u=std.f64.cos(turn)
+        let w=std.f64.sin(turn)
+        return bay_pose(6.65*w-14.90,6.65*u-8.0,u, -w)
+    }
+    bay_pose( -8.25,100.50614210-s,0.0, -1.0)
+}
+
+// Edges of the crossings are actual lowered kerbs. In Hermosa the
+// longer walk has a refuge and crosses both one-way carriageways.
+// Manhattan has a scramble. Both diagonal ways go through node
+// 122826475. The small offsets represent the width of a walking track.
+priv fn bay_kerbs(mb:bool,line:i32)->(f64,f64,f64,f64) {
+    if !mb {
+        if line==0 {return ( -14.50,6.98,11.57,7.24)}
+        return ( -14.68, -7.61, -14.50,6.98)
+    }
+    if line==0 {return ( -8.98,8.74,10.21, -9.93)}
+    if line==1 {return (8.43,9.35, -9.22, -8.95)}
+    if line==2 {return ( -7.96,11.64,7.06,11.59)}
+    if line==3 {return (9.51, -10.98, -7.98, -10.75)}
+    if line==4 {return ( -11.18, -7.40, -11.75,6.21)}
+    (10.62,6.98,11.26, -9.28)
+}
+
+priv fn bay_walkline(mb:bool,line:i32,reverse:bool)->(PortRailLoad,f64) {
+    let a=bay_kerbs(mb,line)
+    let x=a.2-a.0
+    let y=a.3-a.1
+    let len=std.f64.sqrt(x*x+y*y)
+    if reverse {return (bay_pose(a.2,a.3, -x/len, -y/len),len)}
+    (bay_pose(a.0,a.1,x/len,y/len),len)
+}
