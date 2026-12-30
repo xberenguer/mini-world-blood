@@ -1,0 +1,164 @@
+namespace projector
+
+// Median ground elevation in cm NAVD88, B23 (2023). Rows are the
+// twelve sections 240, 260, ... 460 m south of Ballona. Each row
+// starts at the local 1.5 m contour and steps inland by four metres.
+const PLAYA_RISE:[i16;168]=[
+    154,208,266,372,382,369,353,336,323,322,352,382,392,394,
+    150,205,264,375,382,369,354,342,337,345,375,392,395,395,
+    150,208,268,376,387,375,361,349,339,340,376,397,404,404,
+    149,207,261,382,389,376,360,347,339,347,392,410,412,408,
+    157,205,266,388,390,378,364,354,349,362,405,418,420,416,
+    156,210,267,397,394,381,365,352,346,356,406,421,422,420,
+    156,210,270,399,393,380,367,354,346,350,400,424,427,424,
+    154,213,273,402,397,383,368,354,345,348,387,412,417,418,
+    154,211,278,405,397,380,364,348,338,338,339,345,353,363,
+    152,207,280,406,397,382,366,353,343,336,328,321,327,345,
+    155,203,286,411,404,389,370,355,342,338,336,339,350,363,
+    163,200,299,414,406,388,369,354,348,357,378,394,396,394]
+
+// Lighting from the gradients across and along the strand. The
+// contour curves in plan, so remove the cross-slope contribution to
+// a change between consecutive rows before taking the solar dot.
+priv fn beach_facets(mut bias:[f64],sun:MojaveSun,strength:f64) {
+    let across=0.87461971*sun.east+0.48480962*sun.north
+    let along=0.48480962*sun.east-0.87461971*sun.north
+    for i in 0u64..12 {
+        let north=if i==0 {i} else {i-1}
+        let south=if i==11 {i} else {i+1}
+        let arc=(south-north).to_f64()*20.0
+        let dx=beach_section(240.0+20.0*south.to_f64()).mid-
+            beach_section(240.0+20.0*north.to_f64()).mid
+        for j in 0u64..14 {
+            let lo=if j==0 {j} else {j-1}
+            let hi=if j==13 {j} else {j+1}
+            let slope=(PLAYA_RISE[i*14+hi]-PLAYA_RISE[i*14+lo]).to_f64()/(400.0*(hi-lo).to_f64())
+            let grade=((PLAYA_RISE[south*14+j]-PLAYA_RISE[north*14+j]).to_f64()*0.01-slope*dx)/arc
+            let direction=(sun.up-across*slope-along*grade)/std.f64.sqrt(1.0+slope*slope+grade*grade)
+            let base=(PLAYA_RISE[i*14+j].to_f64()-367.0)*0.041
+            bias[i*14+j]=base+strength*(direction-sun.up)*69.0
+        }
+    }
+}
+
+@inline
+priv fn beach_relief(bias:[f64],s:f64,u:f64)->f64 {
+    let row=(s-240.0)*0.05
+    let i=std.f64.min(row,10.0).to_u64()
+    let col=std.f64.max(0.0,u)*0.25
+    let j=std.f64.min(col,12.0).to_u64()
+    let k=i*14+j
+    let x=col-j.to_f64()
+    let a=bias[k]+(bias[k+1]-bias[k])*x
+    let b=bias[k+14]+(bias[k+15]-bias[k+14])*x
+    a+(b-a)*(row-i.to_f64())
+}
+
+// The measured berm carries a little pale, less compact sand. The
+// smaller streaks, dark strand line and moisture are illustrative.
+// Use the existing tide and wet road clock, never wall time.
+@inline
+priv fn beach_tone(bias:[f64],s:f64,u:f64,level:f64,damp:f64)->f64 {
+    if s<=240.0 || s>=460.0 {return 0.0}
+    let row=beach_section(s)
+    let inland=u-row.mid
+    let line=u-playa_edge(row,level)
+    if line<=0.0 || inland>=52.0 {return 0.0}
+    let edge=roof_curve(std.f64.min(s-240.0,460.0-s)/24.0)*
+        roof_curve((52.0-inland)/13.0)*roof_curve(line*0.45)
+    let dune=beach_relief(bias,s,inland)
+    let streak=strand_noise(s*0.11+u*0.031,inland*0.32+s*0.014)
+    let shell=strand_noise(s*0.41-u*0.16,u*0.83+s*0.11)
+    let front=line+streak*0.13+shell*0.042
+    let wet=roof_curve((8.7-front)/6.1)
+    let wrack=std.f64.max(0.0,1.0-std.f64.abs(front-6.4)*1.3)
+    edge*(dune+0.46*streak+0.37*shell-8.5*wet-11.0*damp-
+        wrack*std.f64.max(0.0,5.5+0.6*shell))
+}
+
+fn la_beach_sand(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,wet:LaWetness,h:PortMetLevel) {
+    if !(v.zoom>0.65 && v.zoom<=48.0) || g.len()!=1280*832 || d.len()!=g.len() ||
+            !grand_in(bol_pin(v,73.0, -350.0,0.0),59.0*v.zoom+3.0) {return}
+    let intensity=roof_curve((v.zoom-0.65)/2.35)*l.level.to_f64()/65536.0
+    if intensity<0.014 {return}
+    let stamp=ms/10000*10000
+    let level=if h.at>0 && h.station==9410840 {std.f64.clamp(h.height-0.057,0.1,2.0)}
+        else {playa_level(stamp)}
+    let bias=[0.0f64;168]
+    beach_facets(mut bias,mojave_sun(mojave_sky(stamp),365675,3758640),l.strength.to_f64()*0.01)
+    let step=la_ground_axes(LaView{},1.0/v.zoom,0.0)
+    let ds=0.48480962*step.x-0.87461971*step.y
+    let du=0.87461971*step.x+0.48480962*step.y
+    // A fine world-anchored grid changes only with the sun or tide.
+    // Interpolate between consecutive rows instead of recomputing a
+    // ground normal and two material fields at every working pixel.
+    let span=std.f64.max(1.0,0.20*v.zoom)
+    let inv=1.0/span
+    let pin=bol_pin(v,73.0, -350.0,0.0)
+    let origin=pin.x-std.f64.ceil(pin.x*inv)*span
+    let y0=pin.y-std.f64.ceil(pin.y*inv)*span
+    let dust=0.42*roof_curve((v.zoom-3.2)/5.6)
+    let rain=la_wetness(wet.surface,wet.falling).surface
+    let row=[0.0f64;2568]
+    let previous=1284u64
+    let pl=1283i32
+    let pr=0i32
+    let y=0i32
+    while y<832 {
+        let current=1284-previous
+        let p=la_ground(v,origin,y0)
+        let a=0.48480962*(p.x+19850.0)-0.87461971*(p.y+9910.0)
+        let b=0.87461971*(p.x+19850.0)+0.48480962*(p.y+9910.0)
+        let left=std.f64.max((240.0-a)/ds,(17.0-b)/du)
+        let right=std.f64.min((460.0-a)/ds,(129.0-b)/du)
+        let first=std.num.clamp(std.f64.floor(left*inv).to_i32(),0,1282)
+        let last=std.num.clamp(std.f64.ceil(std.f64.min(right,1280.0-origin)*inv).to_i32(),0,1282)
+        for i in first..=last {
+            let jump=i.to_f64()*span
+            let s=a+ds*jump
+            let u=b+du*jump
+            let value=beach_tone(bias,s,u,level,rain)
+            let noise=coast_grain(std.f64.floor(2.7*s+1.1*u).to_i32(),std.f64.floor(2.7*u-1.1*s).to_i32())
+            let fine=noise.to_f64()*dust*std.f64.min(1.0,std.f64.abs(value)*0.62)
+            row[current+i.to_u64()]=(value+fine)*intensity
+        }
+        let bottom=std.num.clamp(std.f64.ceil(y0).to_i32(),0,832)
+        let lo=std.num.min(first,pl)
+        let hi=std.num.max(last,pr)
+        if y<bottom && lo<hi {
+            for i in lo..=hi {
+                if i<first || i>last {row[current+i.to_u64()]=0.0}
+                if i<pl || i>pr {row[previous+i.to_u64()]=0.0}
+            }
+            for k in y..bottom {
+                let mix=(y0-k.to_f64())*inv
+                let prior=0.0f64
+                let edge=origin+lo.to_f64()*span
+                let x=std.num.clamp(std.f64.ceil(edge).to_i32(),0,1280)
+                for i in lo..=hi {
+                    let below=row[current+i.to_u64()]
+                    let value=below+(row[previous+i.to_u64()]-below)*mix
+                    let end=std.num.clamp(std.f64.ceil(edge).to_i32(),0,1280)
+                    if x<end && (prior!=0.0 || value!=0.0) {
+                        let slope=(value-prior)*inv
+                        let delta=std.f64.round(slope*16384.0).to_i32()
+                        let gain=std.f64.round((value+(x.to_f64()-edge)*slope)*16384.0).to_i32()+8192
+                        for j in x..end {
+                            let idx=(k*1280+j).to_u64()
+                            if d[idx]==0 {g[idx]=tint(g[idx],gain>>14)}
+                            gain+=delta
+                        }
+                    }
+                    prior=value
+                    x=end
+                    edge+=span
+                }
+            }
+        }
+        y=bottom
+        y0+=span
+        previous=current
+        pl=first
+        pr=last
+    }
+}

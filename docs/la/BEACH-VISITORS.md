@@ -77,3 +77,24 @@ routes at both tide limits, depth occlusion, rewind and printable output.
 For the arrival replay use the native 600 × 420 crop at x 980 and y 616
 in the 2,560 × 1,664 display. The three instants above use the same
 camera at −19,620 m east, −10,163 m north and 32×.
+
+## Sand and tide
+
+The winter survey captures a low berm, a gentle dip behind it and
+a change of grade near the southern end. Across this part of the strand,
+12 transects at 20 m intervals start 240 m south of Ballona Creek.
+At each station, take the median classified ground elevation in 14
+adjoining 4 m cross-shore bins centered 0–52 m inland from the existing
+1.5 m contour. Each bin spans 20 m alongshore. The 168 medians draw on
+168,856 returns from the same B23 survey, including the dry visitor area.
+The sparsest bin had 314 returns.
+
+The renderer uses those slopes to vary the sunlight across the sand.
+The surface softens at both ends and toward the upper beach. It follows
+the [same nearshore tide as the breakers](BALLONA.md) and dims when
+rain leaves a wet surface. Small streaks, the shell line and compressed
+edges by the towels are illustrative. The berm reflects a winter survey.
+Seasonal grading or later storms may move it.
+
+The guard suite checks both directions of sunlight, dry and wet sand,
+clipped pans, high-water clearance and the unmodified night scene.
