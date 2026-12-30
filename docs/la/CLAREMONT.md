@@ -1,7 +1,8 @@
 # Claremont launch, Long Beach
 
-[Headquarters](https://xberenguer.github.io/mini-world-blood/la/#view=1784147700000,9656000,-33488000,32000) ·
-[Public rinse](https://xberenguer.github.io/mini-world-blood/la/#view=1784147700000,9667000,-33463000,32000) ·
+[Board check](https://xberenguer.github.io/mini-world-blood/la/#view=1784147687000,9649000,-33497000,28500) ·
+[Kite lesson](https://xberenguer.github.io/mini-world-blood/la/#view=1784147690000,9637000,-33455000,32000) ·
+[Public rinse](https://xberenguer.github.io/mini-world-blood/la/#view=1784146411020,9667000,-33463000,32000) ·
 [Ramp and sand](https://xberenguer.github.io/mini-world-blood/la/#view=1784147700000,9655000,-33469000,11200) ·
 [After dark](https://xberenguer.github.io/mini-world-blood/la/#view=1784178780000,9656000,-33483000,22000)
 
@@ -13,6 +14,43 @@ describes the modular building and raised deck. The blue-gray siding,
 red trim and glazing are interpretations of the opening views in
 [Marina Reader](https://myemail.constantcontact.com/Marina-Reader-July---August-Newsletter.html?aid=6zTEIWxFSMI&soid=1128522681879)
 and [COAR's announcement](https://www.coargroup.com/news/cityoflongbeachcelebratesnewjuniorlifeguardheadquarters).
+
+## A July afternoon
+
+The links above use Wednesday, July 15, 2026, Pacific time. At
+13:34:47, watch the leftmost yellow rescue board leave a row of
+four. The instructor carries it out across the sand and brings
+it back. Watch the footprints during the return. The
+[side door](https://xberenguer.github.io/mini-world-blood/la/#view=1784147852188,9650000,-33490000,32000)
+shows the next approach. At [12:33](https://xberenguer.github.io/mini-world-blood/la/#view=1784143980000,9656000,-33488000,32000)
+the deck is quiet while the public path and kite school can stay busy.
+
+* The [2026 handbook](https://www.longbeachjgs.com/_files/ugd/1f2285_691b885a12fa4cfaaacbce235c32f7bb.pdf#page=3)
+  gives June 22–July 31, weekdays from 9 to noon and 1 to 4.
+  The [holiday notice](https://www.longbeachjgs.com/_files/ugd/1f2285_691b885a12fa4cfaaacbce235c32f7bb.pdf#page=17)
+  excludes July 4. Other dates follow the
+  [2023 handbook](https://www.longbeachjgs.com/_files/ugd/1f2285_75ad87fa47c945528e1dddb40bc951b6.pdf#page=3),
+  [2024 season listing](https://californiasbestbeaches.com/long/long_activities.html)
+  and [2027 program](https://www.longbeachjgs.com/summer-program).
+  For 2025 and years beyond 2027, the scene estimates six weeks
+  starting on the first Monday on or after June 21.
+* Facing the water, look to the right of the approach for the
+  [school's red tent](https://socalkitesurfing.com/contact).
+  Its [lesson instructions](https://socalkitesurfing.com/lesson-day-info)
+  locate the chairs, table and black flags opposite the restrooms.
+  On booked days the operator describes setup around 11:15, an
+  introductory class at 11:30 and an afternoon session that depends
+  on wind. The instructor checks the canopy on the ground. There is
+  no simulated launch or water lesson.
+* The public rinse follows the shared seasonal beach attendance
+  curve as a regional proxy. Follow the orange board to the tap,
+  then watch the wet patch fade as the visitor walks back.
+  The station positions, gear count, visits, bookings and movements
+  are illustrative. No attendance or staff records enter the scene.
+  Current rain, storms and strong winds suppress activity. The
+  weather thresholds are simulation choices. Wind comes from the
+  marine sample at the site when available, otherwise from regional
+  weather. A missing wind vector leaves the flags hanging.
 
 ## Check the geometry
 
@@ -63,4 +101,15 @@ replaces sand. Unchanged pixels nearby average 226, 51 and 12 for
 the same three views. Fewer than 0.04% of changed pixels had a channel
 spread over 85. The quiet nighttime roof has no billboard light.
 Run the `LA Claremont` guards for registration, opening date, depth
-and a shifted-camera comparison.
+and a shifted-camera comparison. They also sample the instructor
+and rinse routes every 10 ms, check lunch and weather, compare a
+repeated seek, and verify the final ASCII projection.
+
+The animated pass measured 0.014 ms at 11.2× and 0.038 ms at 32×
+in a separate 20-sample run centered on (9656, −33480). A 48-frame
+day, dusk and night zoom sweep passed the printable glyph check.
+In native 120 by 60 cell crops at 32×, the board, lesson and rinse
+views each showed movement, and returning to the original instant
+reproduced the whole frame exactly. The deck crop matched the
+static scene at lunch and in January. At 22:13 the entire frame
+matched the static scene.
