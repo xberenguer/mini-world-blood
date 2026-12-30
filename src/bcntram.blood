@@ -1,0 +1,92 @@
+namespace projector
+
+// Telefèric del Port. East, north and elevation are metres in BCN1's
+// local grid. The three stations stay fixed while the cables sag between
+// them. See docs/BARCELONA-TRAM.md for the operating assumptions.
+const TRAM_LEFT:f64=645.747
+const TRAM_LENGTH:f64=1299.000
+
+@derive(Copy)
+struct TramTime {at:f64=0.0,lift:f64=0.0,open:bool=false,dinner:i32=0}
+
+@derive(Copy)
+struct TramPin {e:f64,n:f64,z:f64}
+
+// Constant velocity in the middle with finite acceleration and braking.
+// Minutes at the terminal and the eight-minute trip share a single clock.
+priv fn tram_progress(seconds:f64,duration:f64,ramp:f64)->f64 {
+    let u=std.f64.clamp(seconds,0.0,duration)
+    let x=std.f64.min(u,duration-u)
+    let s=(if x<ramp {x*x/(2.0*ramp)} else {x-ramp*0.5})/(duration-ramp)
+    if u>duration*0.5 {1.0-s} else {s}
+}
+
+priv fn tram_clock(t:VegasTime,ms:i64)->TramTime {
+    let date=t.month*100+t.day
+    let winter=date<301 || date>=1031
+    let summer=date>=601 && date<=911
+    let first=if winter {660i32} else {630}
+    let last=if winter {1050i32} else if summer {1200} else {1140}
+    let now=((t.hour*60+t.minute)*60+t.second)*1000+((ms%1000+1000)%1000).to_i32()
+    let holiday=date==1225
+    let day=std.num.clamp(ms,0i64,253402300799999i64)+t.offset.to_i64()*60000
+    let age=if holiday {0i32} else {std.num.clamp(now-first*60000,0,(last-first)*60000)}
+    let open=!holiday && now>=first*60000 && now<last*60000
+    // Each operating day has an odd number of trips. Keep both cars on
+    // their own carrier through closing, midnight and the Christmas layover.
+    let past=day/86400000-(t.year-1970).to_i64()-(if date>1225 {1i64} else {0})
+    let reverse=(past+(age/600000).to_i64())%2!=0
+    let f=tram_progress((age%600000).to_f64()*0.001-70.0,480.0,16.0)
+    let at=TRAM_LENGTH*(if reverse {1.0-f} else {f})
+    // A modeled lift cycle. The first ascent precedes boarding. The last
+    // descent leaves after the two cars reach their terminal platforms.
+    let dining=now>=68400000 && now<82800000
+    let s=(now%150000).to_f64()*0.001
+    let h=if dining {75.0f64} else if open {70.0} else {0.0}
+    let lift=h*(tram_progress(s-5.0,43.0,4.0)-tram_progress(s-106.0,40.0,4.0))
+    let lit=lamp_fade(std.num.min(now-68400000,82800000-now),24000)
+    TramTime{at:at,lift:lift,open:open,dinner:lit}
+}
+
+// Carrier and car use the same floor height function. The two short
+// spans are approximated with parabolas. Sag is a model, not a survey.
+@inline
+priv fn tram_rail(u:f64)->TramPin {
+    let west=u<TRAM_LEFT
+    let s=if west {u/TRAM_LEFT} else {(u-TRAM_LEFT)/(TRAM_LENGTH-TRAM_LEFT)}
+    let z=if west {57.0+44.0*s-72.0*s*(1.0-s)} else {101.0-31.0*s-75.0*s*(1.0-s)}
+    if west {TramPin{e:211.361+634.710*s,n: -1776.210+118.880*s,z:z}}
+    else {TramPin{e:846.071+642.086*s,n: -1657.330+120.268*s,z:z}}
+}
+
+@inline
+priv fn tram_seat(u:f64,side:f64)->TramPin {
+    let p=tram_rail(u)
+    TramPin{e:p.e-0.18410645*side,n:p.n+0.98290631*side,z:p.z}
+}
+
+@inline
+fn bcn_tram_replaces(gid:u64)->bool {
+    // The two generic prisms include air under the actual platforms.
+    // Preserve Miramar and the separate ground-level enclosures.
+    gid==128303 || gid==131110
+}
+
+fn bcn_tram(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ref_z:f64,t:VegasTime,ms:i64) {
+    if v.zoom<=0.0 || g.len()!=1280*832 || d.len()!=g.len() {return}
+    let p=la_xy(v,211.361, -1776.210,47.0-ref_z)
+    let q=la_xy(v,1488.157, -1537.062,78.4-ref_z)
+    if !bcn_coast_visible(p,q,25.0*v.zoom+2.0) {return}
+    let clock=tram_clock(t,ms)
+    let ink=tram_ink(l,clock)
+    let near=portyard_power(v.zoom,0.4,1.45)
+    // Draw the shaft, supports and platforms, then the cars, then the
+    // canopies. A departing cabin clears the tower in that order.
+    tram_station(mut g,d,v,ref_z,ink,clock,false)
+    if near>0 {
+        tram_wires(mut g,d,v,ref_z,ink,near)
+        tram_car(mut g,d,v,ref_z,ink,tram_seat(clock.at,3.0),near)
+        tram_car(mut g,d,v,ref_z,ink,tram_seat(TRAM_LENGTH-clock.at, -3.0),near)
+    }
+    tram_station(mut g,d,v,ref_z,ink,clock,true)
+}
