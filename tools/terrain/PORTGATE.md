@@ -32,6 +32,20 @@ daily transactions use a modeled stay of about a day. The
 truck leaves time to clear both rail transfer lanes. If either route
 is occupied, the clock chooses an adjacent half-hour slot.
 
+The [quay carrier](PORTBOX.md) and the gate lift share a narrow aisle
+at the stack. Truck handoffs stay at 20 or 50 minutes past the hour.
+The simulated ship transfer targets the preceding day for an import
+and the following day for an export. Its stack handoff starts 14 minutes
+later than the corresponding truck time in UTC, rounded forward to
+the next 126-second crane cycle. That separates the two lifts by more
+than 13 minutes and 54 seconds even when Pacific time changes. The
+selected cycle determines the cargo paint from the vessel to Navy Way.
+
+For an import the apron carrier releases the box to the stack 360
+seconds after the quay cycle starts. For an export it takes ownership
+234 seconds before the cycle starts, then hands the load to the quay
+at second 27. These are simulated movements in both directions.
+
 ## What is measured
 
 * [APM's driver information](https://www2.apmterminals.com/en/los-angeles/practical-information/driver-information)
@@ -95,6 +109,10 @@ building margin. Use `--write` only to regenerate `src/portgatemap.blood`.
 Guards walk the drive in tenths of a second, check both handoffs in
 each of the three pockets, verify the queues against the roof mask
 and compare the same frame after moving through time and zoom.
+The gate clock regression covers the March 2020 overlap, the two 2026
+Pacific clock changes and the posted winter schedule. It checks adjacent
+appointments, the signed quay cycle, the correct berth and a single
+owner for the box at the stack.
 
 On December 30, 2026 we compared the three cameras above at zoom 6.7
 and 1.48 with the same cargo palette and the gate passes disabled.

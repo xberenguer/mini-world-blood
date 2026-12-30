@@ -68,3 +68,42 @@ test "LA Harbor gate appointment keeps one bay through pickup and the vessel cyc
     assert !portjob_gate(1798650000000,72,0,[]).active
     assert !portjob_gate(1798650000000,key,2,[]).active
 }
+
+test "LA Harbor gate and quay carriers clear the same aisle across both Pacific clock changes" {
+    let ships=[PortBerth{};48]
+    let key=PORTGATE_KEY
+    let q=portyard_axis(portyard_quays(),30)
+    let bay=portyard_transfer(q,portyard_slots(),key)
+    // The original 7 March 2020 conflict, two subsequent clock
+    // transitions and the operator's dated winter calendar.
+    for center in [18328i32,20520,20758,20815] {
+        for day in center-7..=center+7 {
+            for out in [false,true] {
+                let job=portgate_job(day,out)
+                if !job.active {continue}
+                let at=job.landside
+                let target=at+(if out {PORTGATE_DAY} else { -PORTGATE_DAY})
+                assert at%1800000==1200000
+                assert job.placed>=target+840000 && job.placed<target+966000
+                let before=portjob_gate(job.placed,key,0,[])
+                let after=portjob_gate(job.placed,key,1,[])
+                assert before.active && after.active
+                assert before.landside<job.placed-834000 && after.landside>job.placed+834000
+                // A reverse cycle leaves the stack before its quay
+                // movement. Resolve both directions at a signed offset.
+                assert job.placed-job.start==(if out { -234000i64} else {360000})
+                let n=port_berths(mut ships,job.start,[])
+                assert n>0 && portyard_phase(job.start,key)%PORTJOB_CYCLE==0
+                let step=if out {2i64} else { -2}
+                assert portjob_land(job.placed,key,step,ships[..n])==job
+                assert portjob_land(job.start-1,key,1,ships[..n])==job
+                assert portjob_land(job.start+PORTJOB_CYCLE,key, -1,ships[..n])==job
+                assert portyard_lift(job.start,key, -26.0,bay).cargo==job.cargo%1000000
+                assert portbox_pick(job.placed,key,ships[..n])==job
+                assert portbox_holds(portbox_age(job,job.placed))==out
+                assert portbox_holds(portbox_age(job,job.placed-1))!=out
+                assert !portjob_land(job.placed,key,step,[]).active
+            }
+        }
+    }
+}
