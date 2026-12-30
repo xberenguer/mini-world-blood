@@ -1,0 +1,127 @@
+namespace projector
+
+test "LA Skate daylight, weekday and weekend opening, wet and wind closures" {
+    let t=VegasTime{year:2026,month:7,day:18,weekday:6,hour:9,sunset:1203}
+    let air=RegionAir{}
+    let m=PortMetSample{}
+    assert skate_open(t,air,m)==0.0
+    t.minute=6
+    assert skate_open(t,air,m)==0.5
+    t.minute=15
+    assert skate_open(t,air,m)==1.0
+    t.weekday=1
+    t.day=20
+    t.hour=11
+    assert skate_open(t,air,m)==0.0
+    t.month=9
+    t.day=7
+    assert skate_open(t,air,m)==1.0
+    t.day=14
+    t.hour=12
+    assert skate_open(t,air,m)==1.0
+    assert skate_open(t,RegionAir{sky:Conditions{rain:true}},m)==0.0
+    assert skate_open(t,RegionAir{sky:Conditions{storm:true}},m)==0.0
+    assert skate_open(t,RegionAir{sky:Conditions{wet:1}},m)==0.0
+    assert skate_open(t,RegionAir{surface:1},m)==0.0
+    assert skate_open(t,RegionAir{east:14.0},m)==0.0
+    assert skate_open(t,air,PortMetSample{wind:PortMetWind{at:1,gust:18.0}})==0.0
+    t.hour=20
+    assert skate_open(t,air,m)==0.0
+    t.hour=12
+    t.year=2020
+    assert skate_open(t,air,m)==0.0
+}
+
+priv fn skate_inside(p:MapPin,rim:[(i16,i16)])->bool {
+    let hit=false
+    for j in 1u64..rim.len() {
+        let a=rim[j-1]
+        let b=rim[j]
+        let y=p.y*100.0
+        if (a.1.to_f64()>y)==(b.1.to_f64()>y) {continue}
+        let k=(y-a.1.to_f64())/(b.1-a.1).to_f64()
+        if p.x*100.0<a.0.to_f64()+k*(b.0-a.0).to_f64() {hit= !hit}
+    }
+    hit
+}
+
+priv fn skate_lane_guard(path:[(i16,i16)],rim:[(i16,i16)],period:i32,deck:MapPin) {
+    let end=period*3
+    let prev=skate_turn(path,period,deck, -1100,end)
+    assert prev.x==deck.x && prev.y==deck.y && !skate_inside(prev,rim)
+    for sample in 0i32..(end+2210)/10 {
+        let t=sample*10-1100
+        let p=skate_turn(path,period,deck,t,end)
+        let a=p.x-prev.x
+        let b=p.y-prev.y
+        assert a*a+b*b<0.005
+        prev=p
+        if t<0 || t>=period {continue}
+        let q=skate_pose(path,period,deck,t,end)
+        assert std.f64.abs(q.de*q.de+q.dn*q.dn-1.0)<0.00001
+        assert std.f64.abs(q.lean)<=0.6 && q.bend>=0.0 && q.bend<=1.0
+        assert q.h<0.6 && q.h> -2.2
+        for pos in [ -0.41f64,0.0,0.41] {
+            let pin=MapPin{x:p.x+pos*q.de,y:p.y+pos*q.dn}
+            assert skate_inside(pin,rim)
+        }
+        let next=skate_turn(path,period,deck,t+period,end)
+        assert p.x==next.x && p.y==next.y
+    }
+    assert prev.x==deck.x && prev.y==deck.y
+}
+
+test "LA Skate board length, transitions, continuous lap and return to the deck" {
+    skate_lane_guard(SKATE_PATH_DEEP,SKATE_DEEP,SKATE_TIME_DEEP,MapPin{x: -9.14,y:20.53})
+    skate_lane_guard(SKATE_PATH_LOW,SKATE_LOW,SKATE_TIME_LOW,MapPin{x: -7.13,y: -0.98})
+    skate_lane_guard(SKATE_PATH_RUN,SKATE_RUN,SKATE_TIME_RUN,MapPin{x: -7.58,y:9.14})
+    for spot in SKATE_WATCH {
+        let p=MapPin{x:spot.0.to_f64()*0.01,y:spot.1.to_f64()*0.01}
+        assert !skate_inside(p,SKATE_DEEP) && !skate_inside(p,SKATE_LOW) && !skate_inside(p,SKATE_RUN)
+        assert skate_surface(p.x,p.y)>0.47
+    }
+}
+
+test "LA Skate same UTC seek, handoff empty interval, visibility and final glyphs" {
+    let v=LaView{east: -21571.0,north: -7109.0,zoom:32.0}
+    let ms=1784402075000i64
+    let l=la_camera_sun(ms,v)
+    let lap=[SKATE_TIME_DEEP,SKATE_TIME_LOW,SKATE_TIME_RUN]
+    for i in 0u64..lap.len() {
+        let turn=skate_slot(20260718,ms,i.to_i32(),lap[i],1.0)
+        assert turn.alpha==256 && turn.time>=0 && turn.time<turn.end
+        let exit=ms+(turn.end-turn.time+5700).to_i64()
+        assert skate_slot(20260718,exit,i.to_i32(),lap[i],1.0).alpha==0
+    }
+    let a=Vec.filled(1280*832,0xbdb5adu32)
+    let b=Vec.filled(a.len(),0xbdb5adu32)
+    let c=Vec.filled(a.len(),0xbdb5adu32)
+    let d=Vec.filled(a.len(),0u16)
+    let air=RegionAir{}
+    let m=PortMetSample{}
+    la_skatepark(mut a,d,v,l,ms,RegionAir{surface:33},m)
+    la_skatepark(mut a,d,v,l,1784437800000,air,m)
+    la_skatepark(mut a,d,v,l,1609000000000,air,m)
+    la_skatepark(mut a,d,v,l,ms,air,PortMetSample{wind:PortMetWind{at:ms,speed:14.0}})
+    la_skatepark(mut a,d,LaView{east:v.east,north:v.north,zoom:1.0},l,ms,air,m)
+    la_skatepark(mut a,d[..10],v,l,ms,air,m)
+    for i in 0u64..a.len() {
+        assert a[i]==0xbdb5ad
+        if i%11==0 {d[i]=555}
+    }
+    la_skatepark(mut a,d,v,l,ms,air,m)
+    la_skatepark(mut b,d,v,l,ms+860,air,m)
+    la_skatepark(mut c,d,v,l,ms,air,m)
+    let delta=0i32
+    for i in 0u64..a.len() {
+        assert a[i]==c[i]
+        if d[i]!=0 {assert a[i]==0xbdb5ad && b[i]==0xbdb5ad}
+        if a[i]!=b[i] {delta+=1}
+    }
+    assert delta>160 && delta<1850
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    assert project(mut pixels,a,mut keys,mut tiles)>0 && ascii_frame(pixels)
+    assert project(mut pixels,b,mut keys,mut tiles)>0 && ascii_frame(pixels)
+}

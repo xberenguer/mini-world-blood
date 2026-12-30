@@ -1,0 +1,94 @@
+namespace projector
+
+// City of Los Angeles Municipal Code 63.44 N.1. Model only dry
+// activity from 2021 onward. The 2020 closures and sand covering
+// are outside this replay. Local holidays use the shared calendar.
+priv fn skate_open(t:VegasTime,air:RegionAir,m:PortMetSample)->f64 {
+    if t.year<2021 || air.sky.rain || air.sky.storm || air.sky.wet>0 || air.surface>0 {return 0.0}
+    let start=if t.weekday==0 || t.weekday==6 || holiday(t) {540.0f64} else {720.0}
+    let now=(t.hour*60+t.minute).to_f64()+t.second.to_f64()/60.0
+    let wind=if m.wind.at>0 {std.f64.max(m.wind.speed,0.75*m.wind.gust)}
+        else {std.f64.sqrt(air.east*air.east+air.north*air.north)}
+    roof_curve((now-start)/12.0)*roof_curve((t.sunset.to_f64()-now)/18.0)*roof_curve((13.0-wind)/7.0)
+}
+
+@inline
+priv fn skate_curve(a:i16,b:i16,c:i16,d:i16,f:f64)->f64 {
+    let p=b.to_f64()
+    let delta=c.to_f64()-p
+    let left=(c-a).to_f64()*0.5
+    let right=(d-b).to_f64()*0.5
+    0.01*(p+f*(left+f*(3.0*delta-2.0*left-right+f*(left+right-2.0*delta))))
+}
+
+// Catmull-Rom on time-spaced survey-relative knots. The skater runs
+// faster along the deeper flats than on the banks or in tight turns.
+priv fn skate_pass(line:[(i16,i16)],period:i32,t:i32)->MapPin {
+    let n=line.len()
+    let u=((t%period+period)%period).to_f64()*n.to_f64()/period.to_f64()
+    let i=u.to_u64()
+    let f=u-i.to_f64()
+    let a=line[(i+n-1)%n]
+    let b=line[i]
+    let c=line[(i+1)%n]
+    let d=line[(i+2)%n]
+    MapPin{x:skate_curve(a.0,b.0,c.0,d.0,f),y:skate_curve(a.1,b.1,c.1,d.1,f)}
+}
+
+// Leave the deck once per turn and roll back out at the same edge.
+// Match both tangents at the join, and come to rest before handoff.
+priv fn skate_turn(line:[(i16,i16)],period:i32,deck:MapPin,t:i32,end:i32)->MapPin {
+    if t>=0 && t<=end {return skate_pass(line,period,t)}
+    let entry=t<0
+    let ms=if entry { -t} else {t-end}
+    if ms>=1050 {return deck}
+    let u=ms.to_f64()/1050.0
+    let start=skate_pass(line,period,0)
+    let p=pacific_mix(start,deck,roof_curve(u))
+    let before=skate_pass(line,period, -37)
+    let after=skate_pass(line,period,37)
+    let mix=u*(1.0-u)*(1.0-u)*(if entry { -1050.0f64} else {1050.0})/74.0
+    MapPin{x:p.x+mix*(after.x-before.x),y:p.y+mix*(after.y-before.y)}
+}
+
+@derive(Copy)
+struct SkateRider {
+    e:f64,n:f64,h:f64,de:f64,dn:f64,pitch:f64,lean:f64,bend:f64
+}
+
+priv fn skate_pose(line:[(i16,i16)],period:i32,deck:MapPin,t:i32,end:i32)->SkateRider {
+    let at=skate_turn(line,period,deck,t,end)
+    let age=std.num.clamp(t, -1020,end+1020)
+    let before=skate_turn(line,period,deck,age-60,end)
+    let center=skate_turn(line,period,deck,age,end)
+    let after=skate_turn(line,period,deck,age+60,end)
+    let de=after.x-before.x
+    let dn=after.y-before.y
+    let speed=std.f64.max(0.000001,std.f64.sqrt(de*de+dn*dn))
+    de/=speed
+    dn/=speed
+    let a=skate_surface(at.x-0.24*de,at.y-0.24*dn)
+    let b=skate_surface(at.x+0.24*de,at.y+0.24*dn)
+    let h=(a+b)*0.5+0.075
+    let pitch=(b-a)/0.48
+    let acc=de*(after.y+before.y-2.0*center.y)-dn*(after.x+before.x-2.0*center.x)
+    // Lateral acceleration / g. Ease to upright at rest.
+    let lean=std.f64.clamp(acc/0.035316, -0.6,0.6)*roof_curve(speed/0.29)
+    let bend=roof_curve(speed/0.68)*0.41+std.f64.abs(lean)*0.37+roof_curve(std.f64.abs(pitch))*0.30
+    SkateRider{e:at.x,n:at.y,h:h,de:de,dn:dn,pitch:pitch,lean:lean,bend:bend}
+}
+
+@derive(Copy)
+struct SkateTurn {time:i32,end:i32,alpha:i32,id:i32}
+
+priv fn skate_slot(day:i32,ms:i64,bowl:i32,period:i32,open:f64)->SkateTurn {
+    let seed=grain(day,723+bowl)
+    let laps=if bowl==2 {2i32} else {4+seed%2}
+    let end=laps*period
+    let length=end+15200+seed%5600
+    let clock=ms+(seed%5291).to_i64()*191
+    let time=(clock%length.to_i64()).to_i32()-4750
+    let id=grain(seed,(clock/length.to_i64()).to_i32())
+    let alpha=roof_curve(std.num.min(time+4750,end+4750-time).to_f64()/1900.0)
+    SkateTurn{time:time,end:end,id:id,alpha:(open*alpha*256.0).to_i32()}
+}
