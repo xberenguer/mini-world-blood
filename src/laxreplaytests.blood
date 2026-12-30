@@ -1,0 +1,91 @@
+namespace projector
+
+test "LAX replay has a distinct fresh regional request and no weather prerequisite" {
+    let raw=r#"{"place":1004,"monotonic_ms":30000}"#
+    assert !atlas_code(LAX_REPLAY_PLACE) && !place_available(LAX_REPLAY_PLACE,true)
+    assert !vegas_offered(LAX_REPLAY_PLACE,2047)
+    assert destination_packet(raw,30000,true,false,false)==LAX_REPLAY_PLACE
+    assert destination_packet(raw,32999,true,true,true)==LAX_REPLAY_PLACE
+    assert place_packet(raw,30000,false)==0 && place_packet(raw,33000,true)==0
+    assert place_packet(raw.replace("1004","1003"),30000,true)==0
+    assert place_packet(raw.replace("1004","115"),30000,true)==PLACE_LA_LAX
+}
+
+test "LAX replay frames six seconds of roll, liftoff and separated shadow on the same 24L lens" {
+    let a=atlas_idle()
+    a.surveyed=true
+    a.orbit.sites=Vec.filled(1,LaOrbitSite{})
+    let run=LaxReplay{}
+    let d=CityDial{}
+    let wall=1798700000000i64
+    lax_replay_begin(mut run,mut a,mut d,wall,10)
+    assert run.armed && selected_time(wall,d)==LAX_REPLAY_START
+    // A nine-second cold open must not skip liftoff. Later presents
+    // advance the clock by their actual elapsed time.
+    let start=wall+9000
+    lax_replay_shown(mut run,mut d,start,9010)
+    assert !run.armed && selected_time(start,d)==LAX_REPLAY_START
+    let key=LAX_REPLAY_LIFT/3600000
+    let (roll,ticket)=lax_stamp(1,key,0,lax_hour(1,rim_hour(key).index%24))
+    assert lax_code(ticket)=="A21N" && roll+42000==LAX_REPLAY_LIFT
+    let v=planet_la(a.input.pose.globe)
+    assert std.f64.abs(v.zoom-1.600573431)<0.000001
+    assert std.f64.abs(v.east+16765.708)<0.01 && std.f64.abs(v.north+11517.454)<0.01
+    for dt in [0i64,6000,9000,14000,21000] {
+        lax_replay_shown(mut run,mut d,start+dt,9010+dt)
+        let ms=motion_time(start+dt,d,9010+dt)
+        assert ms==LAX_REPLAY_START+dt && selected_time(start+dt,d)==ms
+        let p=lax_flight(lax_strip(1),ticket,(ms-roll).to_f64()/1000.0)
+        let h=p.z+3.2
+        let shift=lax_shadow(ms)
+        let plane=la_xy(v,p.e,p.n,h)
+        let shade=la_xy(v,p.e+h*shift.x,p.n+h*shift.y,0.0)
+        for pin in [plane,shade] {
+            assert pin.x>32.0 && pin.x<1248.0 && pin.y>32.0 && pin.y<800.0
+        }
+        if dt==0 {assert p.phase==.Takeoff}
+        if dt==6000 {assert p.phase==.Climb && p.z==0.0}
+        if dt==21000 {
+            assert std.f64.abs(p.z-96.2)<0.00001
+            assert (plane.x-shade.x)*2.0/5.0>46.0 && (shade.y-plane.y)*2.0/7.0>4.9
+        }
+    }
+    lax_replay_leave(mut run,mut a,mut d,start+22000,true)
+    assert current_clock(d) && !a.inspection && !run.active
+    assert a.input.pose.globe.alt==PLANET_NEAR
+    assert atlas_camera(PLACE_LA_LAX).pose.town.zoom==0.435
+}
+
+test "LAX replay restores previous time and inspection while preserving newer clock commands" {
+    let a=atlas_idle()
+    a.surveyed=true
+    a.orbit.sites=Vec.filled(1,LaOrbitSite{})
+    let run=LaxReplay{}
+    let wall=1798700000000i64
+    for prior in [CityDial{value: -7200000},CityDial{calendar:true,value:1209600000},
+            CityDial{replay: -864000000,value:60000}] {
+        planet_inspect(mut a,true)
+        let d=prior
+        lax_replay_begin(mut run,mut a,mut d,wall,0)
+        lax_replay_begin(mut run,mut a,mut d,wall+15000,15000)
+        assert selected_time(wall+15000,d)==LAX_REPLAY_START
+        d.serial=83
+        lax_replay_leave(mut run,mut a,mut d,wall+20000,true)
+        assert d.serial==83 && !run.active && !run.armed && a.inspection
+        assert selected_time(wall+20000,d)==selected_time(wall+20000,prior)
+    }
+    planet_inspect(mut a,false)
+    let d=CityDial{value: -3600000}
+    lax_replay_begin(mut run,mut a,mut d,wall,0)
+    clock_shortcut(mut d,3,100)
+    lax_replay_leave(mut run,mut a,mut d,wall+100,false)
+    lax_replay_shown(mut run,mut d,wall+200,200)
+    assert current_clock(d) && !a.inspection && !run.armed
+    lax_replay_begin(mut run,mut a,mut d,wall+300,300)
+    dial_key(mut d,6,400)
+    let here=a.input.pose.globe
+    lax_replay_leave(mut run,mut a,mut d,wall+400,true)
+    assert current_clock(d) && d.home && !a.inspection
+    planet_depart(mut a,400)
+    assert a.flight.origin.alt==here.alt && a.flight.origin.lat==here.lat && a.flight.origin.lon==here.lon
+}

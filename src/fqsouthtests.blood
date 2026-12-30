@@ -1,0 +1,104 @@
+namespace projector
+
+test "Four Queens South registration preserves both gaps and the north and garage boundaries" {
+    let plan=[0u8;170]
+    let count=0i32
+    for j in 0i32..10 {
+        for i in 0i32..17 {
+            let z=fq_south_rise(i-103,j-1185)
+            plan[(17*j+i).to_u64()]=z.to_u8()
+            if z!=0 {count+=1;assert z==33}
+        }
+    }
+    assert count==91 && std.hash.crc32c(plan[..170])==0x150a8af3
+    assert north_inset_tiles(fq_south_inset(),FQ_SOUTH_RUNS)==0x1c1e07ffdfee0u64
+    assert fq_south_rise(-102,-1182)==0 && fq_south_rise(-87,-1183)==0
+    assert fq_south_rise(-95,-1180)==0 && fq_south_rise(-95,-1179)==0
+    assert fq_south_rise(-104,-1183)==0 && fq_south_rise(-91,-1186)==0
+    assert fq_south_rise(-86,-1182)==0 && fq_south_rise(-96,-1175)==0
+    let z=fq_south_rise(-91,-1184)
+    assert z-FQ_SOUTH_OLD==23 && 2i32*( -91)+1540==1358 && 2i32*( -1184)-z+3212==811
+    let blank=North{light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32),survey_time:1798320081}
+    let missing=north_towers(blank,0xd8ab8858,[])
+    assert !missing.fq_south && !missing.cortez
+    let g=SolarGrid{shade:.Some(Vec.filled(4,0u8)),epoch:51}
+    assert !g.fq_south
+    north_towers_install(mut g,NorthTowers{fq_south:true})
+    assert g.fq_south && g.epoch== -1
+    assert g.shade is .None
+    g.epoch=52
+    north_towers_install(mut g,NorthTowers{fq_south:true})
+    assert g.epoch==52
+    north_towers_install(mut g,NorthTowers{})
+    assert !g.fq_south && g.epoch== -1
+}
+
+test "Four Queens adds only the extra horizon and keeps incoming light and roof clearance" {
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    let shade=Vec.filled(SUN_TILES,0u8)
+    let limits=Vec.filled(SUN_TILES,0i32)
+    let row=241u64*768
+    let old=32+2*(241u64*2880+390)
+    raw[old]=10
+    let east=MapPin{x:1.1}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],0,0,east,[],NorthTowers{})
+    assert shade[row+400]==128 && shade[row+401]==0
+    for x in mut shade {x=0}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],0,0,east,[],NorthTowers{fq_south:true})
+    assert shade[row+382]==0 && shade[row+400]==255
+    assert shade[row+422]==255 && shade[row+423]==128 && shade[row+424]==0
+    assert limits[row+422]==384 && limits[row+423]==128
+    assert raw[old]==10 && raw[old+1]==0
+    // Ground row 482, original projected roof row 477. Subtract
+    // rise 10 before clamping. An unknown wall gets no roof shade.
+    let rows=Vec.filled(VALLEY_H.to_u64()+1,4u32)
+    for i in 0u64..=477 {rows[i]=0}
+    let faces=Vec.filled(0,0u64)
+    faces.push((0x0a0a0a0au64<<32)|824)
+    faces.push((0xffff0a0au64<<32)|825)
+    faces.push((0x0a0a0a0au64<<32)|826)
+    faces.push((0x0a0a0a0au64<<32)|828)
+    let roofs=RoofReceivers{rows:move rows,faces:move faces}
+    roof_field(mut roofs,limits,0,0,east)
+    let p=477u64*1536+824
+    assert roofs.shade[p]==255 && roofs.shade[p+1]==128
+    assert roofs.shade[p+2]==128 && roofs.shade[p+4]==0
+    // Nearest source is 15 tiles outside the visible rectangle.
+    for x in mut shade {x=0}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],405,0,east,[],NorthTowers{fq_south:true})
+    assert shade[row+18]==128 && shade[row+19]==0
+    for x in mut shade {x=0}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],0,0,MapPin{x: -1.1},[],NorthTowers{fq_south:true})
+    assert shade[row+423]==0 && shade[row+349]==128 && shade[row+348]==0
+    for x in mut shade {x=0}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],0,0,MapPin{y: -1.1},[],NorthTowers{fq_south:true})
+    assert shade[206*768+388]==128 && shade[205*768+388]==0
+    for x in mut shade {x=0}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],0,0,MapPin{},[],NorthTowers{fq_south:true})
+    assert shade[206*768+388]==0 && shade[row+423]==0
+}
+
+test "Four Queens regional cast keeps the area of the seven cells and merges by maximum" {
+    let w=WideSun{bands:2,left:NORTH_LEFT,strength:100,
+        field:Vec.filled(WS_BYTES,0u8),ground:Vec.filled(WS_AREA,0u64)}
+    north_inset_wide(mut w,fq_south_inset(),FQ_SOUTH_RUNS)
+    assert w.towers.len()==7 && w.peak==33
+    let pos=(WS_ZERO+60*WS_PITCH+768).to_u32()
+    assert w.towers[3]==(pos|(33u32<<24)|(6u32<<21))
+    let k=pos.to_u64()+7
+    let center=(60*WS_COLS+775).to_u64()
+    let x=SUMMERLIN_LEFT+775*8+4
+    let y=NORTH_TOP+60*8+4
+    w.towers.push(pos|(10u32<<24)|(7u32<<21))
+    ws_project(mut w.field,w.sources,w.towers,w.peak,MapPin{x:1.1})
+    assert w.field[pos.to_u64()+1]==255 && w.field[k]==223
+    assert wide_shade(w,0xb09e83,x,y,2)==0xb09e83
+    w.ground[center]=15u64<<48
+    assert wide_shade(w,0xb09e83,x,y,2)!=0xb09e83
+    ws_project(mut w.field,w.sources,w.towers,w.peak,MapPin{x: -1.1})
+    assert w.field[k]==0
+    ws_project(mut w.field,w.sources,w.towers,w.peak,MapPin{x:1.1})
+    let night=1798437611652i64
+    assert wide_sun(mut w,SolarGrid{},vegas_date(night),Conditions{},night)
+    assert w.strength==0 && wide_shade(w,0xb09e83,x,y,2)==0xb09e83
+}

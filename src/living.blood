@@ -149,6 +149,9 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     defer Edge.remove(touch,pinch)
     let pad=MapPinch{}
     let atlas=atlas_idle()
+    let departure=LaxReplay{}
+    let inspection=std.sys.Env.var("MINI_WORLD_CITY_INSPECTION") ?? ""
+    planet_inspect(mut atlas,planet_inspection_requested(inspection))
     let sea=PortMetCache{}
     let rim=Back.empty()
     defer Back.clear(rim)
@@ -273,24 +276,48 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         let calendar=city.dial.calendar
         let previous=city.dial.replay+city.dial.value
         let held=city.dial.running
+        let contact=city.dial.contact
         clock_requests(time_queue,mut city.dial,monotonic,runtime,mut last_inode)
+        if departure.active {
+            if city.dial.contact!=contact {
+                // A newer clock command supersedes the original preview.
+                lax_replay_leave(mut departure,mut atlas,mut city.dial,real,false)
+            } else if city.dial.home || atlas.input.mode==0 {
+                lax_replay_leave(mut departure,mut atlas,mut city.dial,real,true)
+            } else if departure.armed {
+                city.dial.replay=LAX_REPLAY_START-real
+            }
+        }
         if city.pan.summerlin && !city.pan.held && !city.dial.home {
-            let code=take_place(runtime,mut places,monotonic,city.pan.mountains,archive.public_replay,city.ridges.flamingo_active)
-            if vegas_offered(code,comparisons) && vegas_replay(mut city,code,real,camera_ms) {
+            let code=take_place(runtime,mut places,monotonic,city,archive.public_replay,comparisons,real,atlas,survey)
+            if departure.active && code!=0 && code!=LAX_REPLAY_PLACE {
+                if code==10 {city.dial.home=true}
+                lax_replay_leave(mut departure,mut atlas,mut city.dial,real,true)
+            }
+            if code==LAX_REPLAY_PLACE {
+                if atlas_open(mut atlas,PLACE_LA_LAX,survey,city.pan,city.lens) {
+                    resume=false
+                    pad.active=false
+                    lax_replay_begin(mut departure,mut atlas,mut city.dial,real,monotonic)
+                    city.bus.last=0
+                    stop_weather(mut req)
+                    close_observations(mut live)
+                    std.sys.Stdio.eprintln("LAX · simulated runway 24L takeoff · select LAX to restore the previous clock")
+                }
+            } else if vegas_offered(code,comparisons) && vegas_replay(mut city,code,real,camera_ms) {
                 resume=atlas.input.mode!=0
                 planet_position(mut city.pan,mut city.lens,city.pan.x,city.pan.y,128)
                 stop_weather(mut req)
                 close_observations(mut live)
                 std.sys.Stdio.eprintln("Weather replay ${code} · ${city.pan.x},${city.pan.y} · return to current time with the normal reset")
             } else if atlas_code(code) && code!=PLACE_VEGAS {
-                atlas_save(mut atlas,city.pan,city.lens)
-                if atlas_open(mut atlas,code) {
+                if atlas_open(mut atlas,code,survey,city.pan,city.lens) {
+                    std.sys.Stdio.eprintln("Atlas · selected ${code} · drag and pinch · Command F3 returns to Las Vegas")
                     pad.active=false
                     if code==PLACE_EARTH && places.resume {
-                        atlas.input.pose.globe=places.view
-                        atlas.input.dirty=true
+                        planet_resume(mut atlas,places.view)
                         places.resume=false
-                        planet_log(places.view)
+                        planet_log(atlas.input.pose.globe)
                     }
                 }
             } else if code==10 && atlas.input.mode!=0 {
@@ -365,14 +392,17 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
             city.dial,online,effective)
         // Local numeric history needs no network authorization. A live
         // sample is always subject to the existing city weather opt-in.
-        let offline= !online && !live_time
+        let offline= !online && !live_time && !departure.active
         let (optics,retained)=desktop_cloud_grid(weather_grid,grid,real,city.now,city.dial,online && regional)
         let cloud_grid=if offline {
             linux_weather_record(survey.scans,region_scan_at(survey.scans,city.now),city.now,false,false)
         } else {optics}
         let cloud_bytes=if offline {survey.scans[cloud_grid.begin..cloud_grid.end]}
             else if retained {grid.held_cloud[..]} else {weather_packet}
-        let clouds=cloud_at(mut replay_clouds,real,city.now,city.dial,cloud_grid,cloud_bytes)
+        // Only the named 24L demonstration uses clear air. Ordinary LAX
+        // visits retain both current and historical observations.
+        let clouds=if departure.active {CloudChoice{}}
+            else {cloud_at(mut replay_clouds,real,city.now,city.dial,cloud_grid,cloud_bytes)}
         if atlas.input.mode!=0 {
             let arrived=planet_advance(mut atlas,camera_ms)
             let box=planet_window(atlas.input.pose.globe)
@@ -399,7 +429,8 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
                     window_selected_layers(mut city,day,night,margin_day,margin_night,rtc,real,selected,live,false,valley_first_row(box))
                 }
                 let weather=selected.sky
-                atlas_observe(mut atlas,archive.book,survey.scans,city.now,online)
+                let observe=online && !departure.active
+                atlas_observe(mut atlas,archive.book,survey.scans,city.now,observe)
                 let eye=atlas.input.pose.globe
                 eye.ms=city.now
                 cloud_prepare(mut atlas.clouds,eye,clouds,replay_clouds,cloud_bytes)
@@ -414,8 +445,14 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
                 if vfs_ready(produced,atlas_front,atlas.land.arrival,atlas.input.dirty,atlas.clouds.pending) &&
                         vfs_due(mut feeds,monotonic) {
                     let sample=vfs_atlas(atlas,survey,eye,box.near,city.phase,real,city.dial,
-                        online,clouds,replay_clouds,cloud_bytes)
+                        observe,clouds,replay_clouds,cloud_bytes)
                     vfs_offer(mut feeds,monotonic,sample)
+                }
+                // Attribute the frame under its original clock before
+                // reanchoring for the following display tick.
+                if departure.armed && produced && atlas_front {
+                    lax_replay_shown(mut departure,mut city.dial,vegas_now(),Back.now()/1000)
+                    std.sys.Stdio.eprintln("LAX · 24L replay started · UTC ms ${city.now}")
                 }
                 continue
             }
