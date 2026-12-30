@@ -75,6 +75,54 @@ fn earth_web_camera(q:EarthView,c:[i32])->EarthView {
     q
 }
 
+// The exact same viewing basis is used for picking and drawing. At a
+// geographic edge the target basis also depends on the new centre.
+fn earth_web_world(q:EarthView,c:[i32],b:BcnAtlas)->EarthView {
+    if c[0]==1 || !bcn_ready(b) || (c[0]!=2 && c[0]!=3) {return earth_web_camera(q,c)}
+    let x=c[1].to_f64()/1000.0
+    let y=c[2].to_f64()/1000.0
+    let tx=if c[0]==3 {640.0f64} else {c[3].to_f64()/1000.0}
+    let ty=if c[0]==3 {416.0f64} else {c[4].to_f64()/1000.0}
+    let alt=if c[0]==3 {q.alt} else {std.f64.clamp(c[5].to_f64(),50.0,PLANET_FAR)}
+    if x==tx && y==ty && (alt==q.alt || (x==640.0 && y==416.0)) {
+        let v=q
+        v.alt=alt
+        return v
+    }
+    let orig=planet_axis(bcn_axes(q),x,y)
+    let dest=EarthView{lat:q.lat,lon:q.lon,ms:q.ms,alt:alt}
+    if c[0]==3 {
+        dest=earth_focus(q,orig.x,orig.y)
+    } else {
+        for i in 0..5 {
+            let p=planet_axis(bcn_axes(dest),tx,ty)
+            let k=bcn_tilt(dest)
+            dest=earth_web_move(q,orig.x,orig.y,p.x,p.y,alt)
+            if k==bcn_tilt(dest) {break}
+        }
+    }
+    let near=std.f64.max(alt,q.alt)
+    if near<150000.0 && (bcr_near(q) || bcr_near(dest)) {
+        let local=bcn_hold(b,q,x,y,tx,ty,alt)
+        let k=roof_curve((150000.0-near)/65000.0)
+        dest.lat+=k*(local.lat-dest.lat)
+        dest.lon+=k*(local.lon-dest.lon)
+    }
+    dest
+}
+
+fn earth_web_city(mut b:BcnAtlas) needs {EarthHost} {
+    let probe=Vec.filled(0,0u8)
+    if b.area.len()==0 && EarthHost.read(11,mut probe)==1 {
+        let table=Vec.filled(BCR_BYTES,0u8)
+        if EarthHost.read(11,mut table)==1 && bcr_valid(table) {b.area=move table}
+    }
+    if b.raw.len()==0 && EarthHost.read(12,mut probe)==1 {
+        let table=Vec.filled(BCN_BYTES,0u8)
+        if EarthHost.read(12,mut table)==1 && bcn_valid(table) {b.raw=move table}
+    }
+}
+
 fn earth_web_current(b:[u8],ms:i64)->bool {
     b.len()==EARTH_MODEL_BYTES && earth_models_valid(b) && earth_cloud_word(b,13)==1 &&
         ms>=earth_cloud_word(b,8)*1000 && ms<earth_cloud_word(b,10)*1000
@@ -213,11 +261,13 @@ pub fn earth_browser()->i32 needs {EarthHost} {
     let rgba=Vec.filled(2560*1664,0u32)
     let keys=Vec.filled(512*238,0u64)
     let q=EarthView{}
+    let bcn=BcnAtlas{}
     let cmd=[0i32;197]
     while EarthHost.step(mut cmd)>0 {
         q.ms=cmd[0].to_i64()*86400000+cmd[1].to_i64()
         if q.ms<1577836800000 || q.ms>=4102444800000 || cmd[4]<0 || cmd[4]>32 {return 3}
-        for i in 0u64..cmd[4].to_u64() {q=earth_web_camera(q,cmd[5+6*i..11+6*i])}
+        earth_web_city(mut bcn)
+        for i in 0u64..cmd[4].to_u64() {q=earth_web_world(q,cmd[5+6*i..11+6*i],bcn)}
         // Preserve sub-step drags. A settled frame and its share link use
         // exactly the same signed millionths of a degree as the native CLI.
         if cmd[3]==0 {
@@ -297,10 +347,10 @@ pub fn earth_browser()->i32 needs {EarthHost} {
         let preview=cmd[3]!=0
         if weather>=2 {
             frame=earth_paired_frame(q,west,local)
-            if !earth_band_surface(mut surface,data,q,live,west,local,frame,plane,detail.colors,preview,detail.bands) {return 4}
+            if !bcn_earth_surface(mut surface,data,q,mut bcn,live,west,local,frame,plane,detail.colors,preview,detail.bands) {return 4}
         } else if weather==1 && archive {
             frame=earth_paired_frame(q,swath,nearby)
-            if !earth_band_surface(mut surface,data,q,past,swath,nearby,frame,plane,detail.colors,preview,detail.bands) {return 4}
+            if !bcn_earth_surface(mut surface,data,q,mut bcn,past,swath,nearby,frame,plane,detail.colors,preview,detail.bands) {return 4}
         } else if weather==1 {
             frame=earth_cloud_frame(q,[],[],[])
             frame.model=preset*EARTH_MODEL_BYTES+64
@@ -312,8 +362,8 @@ pub fn earth_browser()->i32 needs {EarthHost} {
                 frame.mask=preset*EARTH_MASK_BYTES+64
                 if frame.local>0.0 {frame.scan=active}
             }
-            if !earth_band_surface(mut surface,data,q,models,masks,scans,frame,plane,detail.colors,preview,detail.bands) {return 4}
-        } else if !earth_band_surface(mut surface,data,q,[],[],[],frame,plane,detail.colors,preview,detail.bands) {return 4}
+            if !bcn_earth_surface(mut surface,data,q,mut bcn,models,masks,scans,frame,plane,detail.colors,preview,detail.bands) {return 4}
+        } else if !bcn_earth_surface(mut surface,data,q,mut bcn,[],[],[],frame,plane,detail.colors,preview,detail.bands) {return 4}
         let changed=convert(mut pixels,surface,mut keys)
         if changed<0 {return 4}
         if changed>0 {

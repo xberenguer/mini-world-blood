@@ -6,7 +6,7 @@ namespace projector
 struct BcnAtlas {
     raw:Vec<u8>=Vec.filled(0,0u8),area:Vec<u8>=Vec.filled(0,0u8)
     inks:Vec<u32>=Vec.filled(0,0u32),chip:Vec<u32>=Vec.filled(0,0u32)
-    scratch:Vec<u32>=Vec.filled(0,0u32)
+    scratch:Vec<u32>=Vec.filled(0,0u32),lamps:Vec<u32>=Vec.filled(0,0u32)
     stamp:i64= -1,baked:i64= -1,frame:BcnScene=BcnScene{}
 }
 
@@ -49,18 +49,19 @@ fn bcn_workspace(mut frame:BcnScene) {
 fn bcn_prepare(mut b:BcnAtlas,q:EarthView) {
     let v=bcn_local_view(q)
     let stamp=q.ms/10000
-    if b.raw.len()==BCN_BYTES && bcn_full(v) {return}
+    if b.raw.len()==BCN_BYTES && bcn_full(v) && v.zoom>=0.95 {return}
     if b.area.len()==BCR_BYTES && stamp!=b.stamp {
         if b.inks.len()==0 {b.inks=Vec.filled(BCR_WORDS,0u32)}
         bcr_colors(mut b.inks,b.area,stamp*10000)
         b.stamp=stamp
     }
+    if b.raw.len()==BCN_BYTES && b.lamps.len()==0 {b.lamps=bcn_lamps(b.raw)}
     if b.raw.len()!=BCN_BYTES || q.alt>=94000.0 || v.zoom>=0.18 ||
             bcn_edge(v.east,v.north)<= -(2350.0/v.zoom+900.0) || stamp==b.baked {return}
     let city=bcn_survey()
     let z=bcn_height(b.raw[BCN_LAND..BCN_BUS],city.east,city.north)
     bcn_workspace(mut b.frame)
-    bcn_paint(mut b.frame,b.raw,city,stamp*10000,z)
+    bcn_paint(mut b.frame,b.raw,city,stamp*10000,z,b.inks,b.lamps)
     if b.chip.len()==0 {b.chip=Vec.filled(1280*832,0u32)}
     copy_pixels(mut b.chip,0,b.frame.base,0,1280*832)
     b.baked=stamp
@@ -147,7 +148,7 @@ fn bcn_present(mut out:[u32],back:[u32],mut b:BcnAtlas,q:EarthView) {
     }
     let ref_z=bcn_datum(b.raw[BCN_LAND..BCN_BUS],b.area,v.east,v.north)
     bcn_workspace(mut b.frame)
-    bcn_paint(mut b.frame,b.raw,v,q.ms,ref_z)
+    bcn_paint(mut b.frame,b.raw,v,q.ms,ref_z,b.inks,b.lamps)
     if bcn_full(v) {
         copy_pixels(mut out,0,b.frame.surface,0,1280*832)
         return
@@ -186,4 +187,31 @@ test "Barcelona does not claim unrelated places or cut the city off at the optic
     assert !bcn_full(LaView{east:6600.0})
     assert bcn_full(LaView{}) && !bcn_full(LaView{zoom:0.25})
     assert !bcr_valid([])
+}
+
+// A pan can start in the old town and end offshore. Solve the height at
+// both ends and keep working in metres until the spherical rays take over.
+fn bcn_hold(b:BcnAtlas,q:EarthView,x:f64,y:f64,tx:f64,ty:f64,alt:f64)->EarthView {
+    let v=bcn_local_view(q)
+    let ratio=PLANET_NEAR/alt
+    let basis=la_ground_axes(LaView{},0.0,-0.2725)
+    let flat=la_ground(v,x,y)
+    let land=if b.raw.len()==BCN_BYTES {b.raw[BCN_LAND..BCN_BUS]} else {b.raw[..0]}
+    let from=bcn_datum(land,b.area,v.east,v.north)
+    let anchor=flat
+    for j in 0..8 {
+        let dz=bcn_datum(land,b.area,anchor.x,anchor.y)-from
+        anchor=MapPin{x:flat.x+dz*basis.x,y:flat.y+dz*basis.y}
+    }
+    let h=bcn_datum(land,b.area,anchor.x,anchor.y)
+    let at=la_ground(LaView{zoom:ratio},tx,ty)
+    let next=LaView{east:anchor.x-at.x,north:anchor.y-at.y,zoom:ratio}
+    for j in 0..10 {
+        let dh=h-bcn_datum(land,b.area,next.east,next.north)
+        next.east=anchor.x-at.x-basis.x*dh
+        next.north=anchor.y-at.y-basis.y*dh
+    }
+    let held=bcn_sphere(next,q.ms)
+    held.alt=alt
+    held
 }

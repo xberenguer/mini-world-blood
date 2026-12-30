@@ -11,6 +11,10 @@ from tempfile import TemporaryDirectory
 BASE = Path(__file__).resolve().parent
 PROVIDERS = ("../weather/region-grid.js", "../weather/goes.js", "../weather/archive.js",
              "west.js", "gfs.js")
+BARCELONA = (
+    ("barcelona-region.bin", 6303814, "1c8ddd95b46cf96662a85039241dad17c98a3c5d2cb9636e47981ad6ad86ee4a"),
+    ("barcelona.bin", 37332649, "dd3d313d7288dec8fbbac37460a2e615e88f1800cfac75c3edcce9f43ae7a454"),
+)
 EARTH = ("earth.bin", 58321092, "2223e7be369e238236784b788d32647ed043c267392083432203b13405510d48")
 MOJAVE = ("earth-mojave.bin", 3264068, "a1d99fe7f18e5186e8d6620d992f1c68cedd174c341aeb2d806fe6ff50761035")
 DETAIL = ("earth-mojave-200.bin", 12288068, "39c8dd6d2d246b55f56c6714d7cf7bc1399efc3a3efc33c362477a99d0c07968")
@@ -65,9 +69,11 @@ def planes(data):
     return out
 
 
-def payload(raw, folder=None, *, earth=False, hour=None, records=None, detail=False):
+def payload(raw, folder=None, *, earth=False, hour=None, records=None, detail=False, city=None):
     wire = gzip.compress(planes(raw) if earth else raw, compresslevel=6, mtime=0)
-    if detail:
+    if city is not None:
+        info = f'data-barcelona="{city}" data-bytes="{len(raw)}"'
+    elif detail:
         info = f'data-detail data-bytes="{len(raw)}"'
     elif hour is None:
         info = f'data-size="{len(raw)}"'
@@ -93,7 +99,7 @@ def script(name):
     return text
 
 
-def assemble(wasm, maps, target, *, online=False, weather=False, mojave=None, history=None, detail=None):
+def assemble(wasm, maps, target, *, online=False, weather=False, mojave=None, history=None, detail=None, barcelona=None):
     if (wasm.is_symlink() or not wasm.is_file() or not 8 <= wasm.stat().st_size <= 4*1024*1024
             or maps.is_symlink() or not maps.is_dir() or target.is_symlink()
             or target.resolve().is_relative_to(BASE.parents[1])):
@@ -136,6 +142,11 @@ def assemble(wasm, maps, target, *, online=False, weather=False, mojave=None, hi
             if mojave is None or detail.name != DETAIL[0]:
                 raise ValueError("Use earth-mojave-200.bin alongside earth-mojave.bin")
             layers.append(payload(survey(detail.parent, DETAIL), folder if online else None, detail=True))
+        if barcelona is not None:
+            if barcelona.is_symlink() or not barcelona.is_dir():
+                raise ValueError("Use a local Barcelona survey directory")
+            for number, pin in enumerate(BARCELONA, 11):
+                layers.append(payload(survey(barcelona, pin), folder if online else None, city=number))
         for mark, value in [("__EARTH_CURRENT__", forecast), ("__EARTH_INPUTS__", "\n".join(layers)), ("__EARTH_WORKER__", script("worker.js")),
                             ("__EARTH_VIEW__", script("view.js"))]:
             if html.count(mark) != 1:
@@ -161,7 +172,8 @@ if __name__ == "__main__":
     parser.add_argument("--weather", action="store_true", help="Include eight NOAA cloud comparisons")
     parser.add_argument("--mojave", type=Path, help="Optional path to earth-mojave.bin for closer views")
     parser.add_argument("--online", action="store_true", help="Keep SHA-named compressed layers beside the page")
+    parser.add_argument("--barcelona", type=Path, help="Directory with the city and regional Barcelona surveys")
     parser.add_argument("--detail", type=Path, help="Optional 200 m supplement for --mojave")
     parser.add_argument("--history", type=Path, help="Use the expanded NOAA comparison directory")
     args = parser.parse_args()
-    assemble(args.wasm, args.maps, args.output, weather=args.weather, online=args.online, mojave=args.mojave, history=args.history, detail=args.detail)
+    assemble(args.wasm, args.maps, args.output, weather=args.weather, online=args.online, mojave=args.mojave, history=args.history, detail=args.detail, barcelona=args.barcelona)
