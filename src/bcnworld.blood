@@ -1,0 +1,189 @@
+namespace projector
+
+// One world camera, one surface, one conversion to the character grid.
+// The atlas retains the regional colors and a small whole-city projection
+// for distant views. Neither depends on the frame rate or input state.
+struct BcnAtlas {
+    raw:Vec<u8>=Vec.filled(0,0u8),area:Vec<u8>=Vec.filled(0,0u8)
+    inks:Vec<u32>=Vec.filled(0,0u32),chip:Vec<u32>=Vec.filled(0,0u32)
+    scratch:Vec<u32>=Vec.filled(0,0u32)
+    stamp:i64= -1,baked:i64= -1,frame:BcnScene=BcnScene{}
+}
+
+fn bcn_load(mut b:BcnAtlas) needs {std.sys.Fs} {
+    let area=la_read("barcelona-region.bin",BCR_BYTES)
+    if bcr_valid(area) {b.area=move area}
+    let streets=la_read("barcelona.bin",BCN_BYTES)
+    if bcn_valid(streets) {b.raw=move streets}
+}
+
+fn bcn_visible(b:BcnAtlas,q:EarthView)->bool {
+    if !bcr_near(q) {return false}
+    if b.area.len()==BCR_BYTES {return true}
+    let v=bcn_local_view(q)
+    b.raw.len()==BCN_BYTES && q.alt<94000.0 && bcn_edge(v.east,v.north)> -(2350.0/v.zoom+900.0)
+}
+
+fn bcn_close(v:LaView)->bool {
+    v.zoom>0.122 && bcn_edge(v.east,v.north)> -(2350.0/v.zoom+900.0)
+}
+
+fn bcn_full(v:LaView)->bool {
+    v.zoom>=0.18 && bcn_edge(v.east,v.north)>2350.0/v.zoom+1600.0
+}
+
+fn bcn_sheet(q:EarthView)->bool {
+    let v=bcn_local_view(q)
+    q.alt<=245000.0 && bcr_edge(v.east,v.north)>2350.0/v.zoom+15300.0
+}
+
+fn bcn_survey()->LaView {LaView{east: -2432.0,north:640.0,zoom:0.116}}
+
+fn bcn_workspace(mut frame:BcnScene) {
+    if frame.base.len()>0 {return}
+    frame.base=Vec.filled(1280*832,0u32)
+    frame.surface=Vec.filled(1280*832,0u32)
+    frame.depth=Vec.filled(1280*832,0u16)
+}
+
+fn bcn_prepare(mut b:BcnAtlas,q:EarthView) {
+    let v=bcn_local_view(q)
+    let stamp=q.ms/10000
+    if b.raw.len()==BCN_BYTES && bcn_full(v) {return}
+    if b.area.len()==BCR_BYTES && stamp!=b.stamp {
+        if b.inks.len()==0 {b.inks=Vec.filled(BCR_WORDS,0u32)}
+        bcr_colors(mut b.inks,b.area,stamp*10000)
+        b.stamp=stamp
+    }
+    if b.raw.len()!=BCN_BYTES || q.alt>=94000.0 || v.zoom>=0.18 ||
+            bcn_edge(v.east,v.north)<= -(2350.0/v.zoom+900.0) || stamp==b.baked {return}
+    let city=bcn_survey()
+    let z=bcn_height(b.raw[BCN_LAND..BCN_BUS],city.east,city.north)
+    bcn_workspace(mut b.frame)
+    bcn_paint(mut b.frame,b.raw,city,stamp*10000,z)
+    if b.chip.len()==0 {b.chip=Vec.filled(1280*832,0u32)}
+    copy_pixels(mut b.chip,0,b.frame.base,0,1280*832)
+    b.baked=stamp
+}
+
+// Use the actual spherical ray as curvature becomes visible. Near land
+// the exact affine inverse keeps buildings and roads registered. Evaluate
+// curvature once per short horizontal interval, never once per feature.
+fn bcr_ray(lens:EarthLens,axes:PlanetAxes,v:LaView,warp:f64,x:i32,y:i32)->MapPin {
+    let p=la_ground(v,x.to_f64(),y.to_f64())
+    if warp==0.0 {return p}
+    let pos=planet_axis(axes,x.to_f64(),y.to_f64())
+    let hit=earth_ray(lens,pos.x,pos.y)
+    let world=MapPin{x:83641.0*(hit.lon-2.170),y:111061.0*(hit.lat-41.387)}
+    corridor_mix(p,world,warp)
+}
+
+// Regional and city material footprints meet on the same projected ray.
+// Both have a soft overlap in metres. Light, height and time are evaluated
+// before blending, with a second overlap for the optical footprint.
+fn bcn_backdrop(mut base:[u32],b:BcnAtlas,q:EarthView,axes:PlanetAxes) {
+    let v=bcn_local_view(q)
+    let area=b.area.len()==BCR_BYTES && b.inks.len()==BCR_WORDS
+    let city=b.raw.len()==BCN_BYTES && v.zoom<0.18 && q.alt<94000.0 && b.baked==q.ms/10000
+    if !area && !city {return}
+    let lens=earth_lens(q)
+    let warp=roof_curve((q.alt-PLANET_LEVEL)/150000.0)
+    let scale=bcr_scale(q)
+    let field=roof_curve((600000.0-q.alt)/355000.0)
+    let fade=roof_curve((94000.0-q.alt)/72000.0)
+    let sheet=bcn_survey()
+    let delta=la_ground_axes(LaView{},0.0,-0.2725)
+    let land=if b.raw.len()==BCN_BYTES {b.raw[BCN_LAND..BCN_BUS]} else {b.raw[..0]}
+    let ref_z=bcn_datum(land,b.area,v.east,v.north)
+    let height=bcn_height(land,sheet.east,sheet.north)-ref_z
+    let relief=roof_curve((152000.0-q.alt)/65000.0)
+    for y in 0i32..832 {
+        let a=bcr_ray(lens,axes,v,warp,0,y)
+        for span in 0i32..80 {
+            let x0=span*16
+            let z=bcr_ray(lens,axes,v,warp,x0+16,y)
+            let dx=(z.x-a.x)/16.0
+            let dy=(z.y-a.y)/16.0
+            for j in 0i32..16 {
+                let i=(1280*y+x0+j).to_u64()
+                let e=a.x+dx*j.to_f64()
+                let n=a.y+dy*j.to_f64()
+                if area && bcr_edge(e,n)> -2000.0 {
+                    let h=0.0f64
+                    if relief>0.0 {
+                        h=relief*(bcr_z(b.area,e,n)-ref_z)
+                        h=relief*(bcr_z(b.area,e+h*delta.x,n+h*delta.y)-ref_z)
+                    }
+                    let east=e+delta.x*h
+                    let north=n+delta.y*h
+                    let edge=bcr_edge(east,north)
+                    if edge>0.00001 {
+                        let ink=bcr_sample(b.inks,scale,east,north)
+                        if edge>=13000.0 && field==1.0 {base[i]=ink}
+                        else {base[i]=earth_tint(base[i],ink,field*roof_curve(edge/13000.0))}
+                    }
+                }
+                if !city {continue}
+                let inside=bcn_edge(e,n)
+                if inside<=0.0 {continue}
+                let pt=la_xy(sheet,e,n, -height)
+                if pt.x>=0.0 && pt.x<1279.0 && pt.y>=0.0 && pt.y<831.0 {
+                    let ink=bcn_filter(b.chip,0,1280,pt.x,pt.y)
+                    base[i]=earth_tint(base[i],ink,fade*roof_curve(inside/1400.0))
+                }
+            }
+            a=z
+        }
+    }
+}
+
+// Keep a copy of the clean regional underlay for animated frames. Only
+// the city in front of it changes when time advances within a light bin.
+fn bcn_present(mut out:[u32],back:[u32],mut b:BcnAtlas,q:EarthView) {
+    let v=bcn_local_view(q)
+    if b.raw.len()!=BCN_BYTES || !bcn_close(v) {
+        copy_pixels(mut out,0,back,0,1280*832)
+        return
+    }
+    let ref_z=bcn_datum(b.raw[BCN_LAND..BCN_BUS],b.area,v.east,v.north)
+    bcn_workspace(mut b.frame)
+    bcn_paint(mut b.frame,b.raw,v,q.ms,ref_z)
+    if bcn_full(v) {
+        copy_pixels(mut out,0,b.frame.surface,0,1280*832)
+        return
+    }
+    let fade=roof_curve((v.zoom-0.122)/0.058)
+    let step=la_ground_axes(LaView{},1.0/v.zoom,0.0)
+    for y in 0i32..832 {
+        let p=la_ground(v,0.0,y.to_f64())
+        for x in 0i32..1280 {
+            let i=(y*1280+x).to_u64()
+            let edge=bcn_edge(p.x+step.x*x.to_f64(),p.y+step.y*x.to_f64())
+            if edge<=0.0 {out[i]=back[i]}
+            else if fade==1.0 && edge>=1400.0 {out[i]=b.frame.surface[i]}
+            else {out[i]=earth_tint(back[i],b.frame.surface[i],fade*roof_curve(edge/1400.0))}
+        }
+    }
+}
+
+test "Barcelona uses the same Earth focus through both surveys in either direction" {
+    for h in [15600000.0f64,600000.0,390000.0,104000.0,78000.0,21000.0,14000.0,PLANET_NEAR,100.0] {
+        let q=EarthView{lat:41.40411,lon:2.17441,alt:h}
+        let home=bcn_sphere(bcn_local_view(q),q.ms)
+        assert std.f64.abs(home.lat-q.lat)<0.000000001 && std.f64.abs(home.lon-q.lon)<0.000000001
+        assert std.f64.abs(home.alt-h)<0.000001
+        let a=bcr_ray(earth_lens(q),planet_axes(h),bcn_local_view(q),0.5,640,416)
+        assert std.f64.abs(a.x-bcn_local_view(q).east)<0.0001
+        assert std.f64.abs(a.y-bcn_local_view(q).north)<0.0001
+    }
+}
+
+test "Barcelona does not claim unrelated places or cut the city off at the optical centre" {
+    assert !bcr_near(EarthView{alt:10000.0})
+    assert !bcr_near(EarthView{lat:41.387,lon:2.17,alt:600000.0})
+    assert bcr_near(EarthView{lat:41.387,lon:2.17,alt:599999.0})
+    assert bcn_close(LaView{east:6600.0})
+    assert !bcn_full(LaView{east:6600.0})
+    assert bcn_full(LaView{}) && !bcn_full(LaView{zoom:0.25})
+    assert !bcr_valid([])
+}

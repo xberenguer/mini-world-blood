@@ -1,0 +1,90 @@
+namespace projector
+
+// The public Earth viewer normally looks north. Away from Catalonia
+// retain that convention. Turn the lens progressively on approach so it
+// shares the atlas's oblique bearing long before the first city sample.
+// The interactive desktop already uses this bearing all the way to space.
+fn bcn_tilt(q:EarthView)->f64 {
+    if q.alt>=1900000.0 {return 0.0}
+    let v=bcn_local_view(q)
+    let range=std.f64.sqrt(v.east*v.east+v.north*v.north)
+    roof_curve((1900000.0-q.alt)/1300000.0)*roof_curve((3100000.0-range)/1450000.0)
+}
+
+fn bcn_axes(q:EarthView)->PlanetAxes {
+    let k=bcn_tilt(q)
+    if k<=0.0 {return PlanetAxes{}}
+    let a=planet_axes(q.alt)
+    if k>=1.0 {return a}
+    PlanetAxes{xx:1.0+(a.xx-1.0)*k,xy:a.xy*k,yx:a.yx*k,yy:1.0+(a.yy-1.0)*k,curvature:a.curvature}
+}
+
+fn bcn_ready(b:BcnAtlas)->bool {b.raw.len()==BCN_BYTES || b.area.len()==BCR_BYTES}
+
+fn bcn_earth_surface(mut surface:[u32],data:[u8],q:EarthView,mut b:BcnAtlas,
+        models:[u8],masks:[u8],scans:[u8],frame:EarthCloudFrame,plane:[u32],fine:[u32],preview:bool)->bool {
+    if !bcn_ready(b) || bcn_tilt(q)<=0.0 {
+        return earth_detail_surface(mut surface,data,q,models,masks,scans,frame,plane,fine,preview)
+    }
+    if data.len()!=EARTH_FILE || surface.len()!=1280*832 {return false}
+    let axes=bcn_axes(q)
+    let lens=earth_lens(q)
+    let v=bcn_local_view(q)
+    let city=b.raw.len()==BCN_BYTES && bcn_full(v)
+    let nearby=bcn_visible(b,q)
+    if !city && !(b.area.len()==BCR_BYTES && bcn_sheet(q)) {
+        let p=PlanetPose{lens:lens,axes:axes,phase:mojave_phase(q.ms),air:roof_curve(q.alt/2200000.0)}
+        planet_sky_rows(mut surface,data,[],p,planet_grid(q.alt),0)
+    }
+    if nearby {
+        if !city {
+            bcn_prepare(mut b,q)
+            bcn_backdrop(mut surface,b,q,axes)
+        }
+        if b.raw.len()==BCN_BYTES && bcn_close(v) {
+            if b.scratch.len()==0 {b.scratch=Vec.filled(1280*832,0u32)}
+            let scratch=move b.scratch
+            b.scratch=Vec.filled(0,0u32)
+            bcn_present(mut scratch,surface,mut b,q)
+            copy_pixels(mut surface,0,scratch,0,1280*832)
+            b.scratch=move scratch
+        }
+    }
+    // Only the global forecast reaches this longitude. The western US
+    // satellite samples and LA street observations cannot cover Europe.
+    if frame.opacity>0.0 && frame.model!=0 {
+        let step=if preview {4u64} else {1}
+        for y in 0u64..832/step {
+            for x in 0u64..1280/step {
+                let a=planet_axis(axes,(x*step+step/2).to_f64(),(y*step+step/2).to_f64())
+                let p=earth_ray(lens,a.x,a.y)
+                if p.limb<0.0 {continue}
+                let cloud=earth_cloud_grid(frame,p,models,masks)
+                for row in 0u64..step {
+                    let i=(y*step+row)*1280+x*step
+                    for k in i..i+step {surface[k]=earth_cloud_light(surface[k],p,cloud,frame)}
+                }
+            }
+        }
+    }
+    let event=eclipse_for_view(q)
+    if event.active {eclipse_surface_axes(mut surface,q,event,true,axes)}
+    true
+}
+
+test "Barcelona zoom meets the desktop lens before regional coverage and leaves California untouched" {
+    let home=EarthView{lat:41.387,lon:2.17,alt:600000.0}
+    let scene=bcn_axes(home)
+    let atlas=planet_axes(home.alt)
+    assert scene.xx==atlas.xx && scene.xy==atlas.xy && scene.yy==atlas.yy
+    assert bcn_tilt(EarthView{alt:8500.0})==0.0
+    assert bcn_tilt(EarthView{lat:41.387,lon:2.17,alt:1900000.0})==0.0
+    let t=1.0f64
+    for i in 1..=200 {
+        let v=home
+        v.alt+=i.to_f64()*6500.0
+        let k=bcn_tilt(v)
+        assert k<=t && k>=t-0.008
+        t=k
+    }
+}
