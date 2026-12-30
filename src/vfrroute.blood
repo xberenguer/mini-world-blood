@@ -1,0 +1,124 @@
+namespace projector
+
+// Optional index for the pinned VFO1 + VFC1 pair. It owns no geometry.
+// tools/neighborhood/freeway_routes.py derives clocks and both estimates.
+const VFR_BYTES:u64=1216
+
+// Called once after ridge_traffic and vfc_load validated both originals.
+// The exact header and payload checksum also pin all IDs, row offsets,
+// signed anchors, contact windows, sweep stations and quota indices.
+fn vfr_valid(vfo:[u8],vfc:[u8],pack:[u8])->bool {
+    if vfo.len()!=RIM_SIZE || vfc.len()!=VFC_BYTES || pack.len()!=VFR_BYTES {return false}
+    let words=[0x31524656u32,1798320081,10,1216,935250561,56831826,3506378654,
+        544,464914,489159,0,0,0,0,0,0]
+    for j in 0u64..16 {
+        if std.bytes.load_u32_le(pack,4*j)!=words[j] {return false}
+    }
+    if std.bytes.load_u32_le(vfo,32)!=words[5] ||
+            std.bytes.load_u32_le(vfc,16)!=words[6] ||
+            std.bytes.load_u32_le(vfc,32)!=words[5] ||
+            std.hash.crc32c(pack[64..])!=words[4] {return false}
+    for k in [0u64,2,4,5,7,9] {
+        let row=64+48*k
+        let id=std.bytes.load_u32_le(pack,row).to_u64()
+        let r=rim_route(vfo,id)
+        let root=k==0 || k==9
+        if r.exact || r.pending || r.leg!=0 || r.stops!=0 || r.count<2 ||
+                r.length<std.bytes.load_u32_le(pack,row+20).to_i64() ||
+                vfo[RIM_ROUTES+32*id+28]!=(if root {4u8} else {8}) {return false}
+        if root && (r.key!=std.bytes.load_u32_le(pack,row+24).to_i64() ||
+                r.anchor!=rim_word(pack,row+32).to_i64()) {return false}
+    }
+    true
+}
+
+fn vfr_load(vfo:[u8],vfc:[u8])->Vec<u8> needs {std.sys.Fs} {
+    if vfo.len()!=RIM_SIZE || vfc.len()!=VFC_BYTES {return Vec.filled(0,0u8)}
+    let buf=try {std.sys.Fs.read_regular_bounded_nofollow("freeway-routes.bin",VFR_BYTES)?}
+        catch {std.sys.IoError{..}=>return Vec.filled(0,0u8)}
+    if !vfr_valid(vfo,vfc,buf.view_of()) {return Vec.filled(0,0u8)}
+    std.bytes.Bytes.into_vec(move buf)
+}
+
+// Return the wire's absolute byte offset. VFO IDs 8..11 are unrelated
+// streets. Only the separate VFC lookup may opt in those piece numbers.
+@inline
+fn vfr_outer(pack:[u8],id:u64)->u64 {
+    if pack.len()!=VFR_BYTES {return 0}
+    match id {
+        28120=>64,14567=>160,31724=>256,
+        28688=>304,14568=>400,32172=>496,
+        _=>0
+    }
+}
+
+@inline
+fn vfr_inner(pack:[u8],i:u64)->u64 {
+    if pack.len()!=VFR_BYTES {return 0}
+    match i {8=>112,9=>208,10=>352,11=>448,_=>0}
+}
+
+@derive(Copy)
+struct VfrWire {
+    row:u64,source:u64,origin:i64,delay:i64,lo:i64,hi:i64
+    key:i64,week:u64,anchor:i64,inside:bool
+}
+
+fn vfr_wire(pack:[u8],row:u64)->VfrWire {
+    VfrWire{row:row,source:std.bytes.load_u32_le(pack,row+4).to_u64(),
+        origin:rim_word(pack,row+8).to_i64(),delay:rim_word(pack,row+12).to_i64(),
+        lo:std.bytes.load_u32_le(pack,row+16).to_i64(),
+        hi:std.bytes.load_u32_le(pack,row+20).to_i64(),
+        key:std.bytes.load_u32_le(pack,row+24).to_i64(),
+        week:std.bytes.load_u32_le(pack,row+28).to_u64(),
+        anchor:rim_word(pack,row+32).to_i64(),inside:row==112 || row==208 || row==352 || row==448}
+}
+
+// Retain the physical route and lane layout. Only the two common
+// through lanes participate here. Booking uses the ORIGINAL eastern
+// route, including its original count divisor, week, stamp and ticket.
+fn vfr_path(w:VfrWire,r:RimRoute)->RimRoute {
+    let path=r
+    path.key=w.key
+    path.rank=7
+    path.count=2
+    path.anchor=w.anchor
+    // In VFC1 the peer ID is stored in the nominal stops field.
+    path.stops=0
+    path
+}
+
+// Original eastern schedule, inclusive VFO windows. Cut only in the
+// existing College reservation, never at the station or an open lane.
+fn vfr_original(pack:[u8],row:u64,a:i64,b:i64)->(i64,i64) {
+    if row==64 {return (a,std.num.min(b,rim_word(pack,32).to_i64()-1))}
+    if row==496 {return (std.num.max(a,rim_word(pack,36).to_i64()),b)}
+    (1i64,0i64)
+}
+
+// Local ages, including material on the far side of a split. The
+// source packet of the returned deck group must travel with the pose.
+@derive(Copy)
+struct VfrPose {p:RoadPoint,code:u64=0,fade:i32=0,outer:bool=false}
+
+fn vfr_pose(vfo:[u8],data:[u8],pack:[u8],w:VfrWire,c:VfcPiece,t:i64,lane:i32)->VfrPose {
+    let blank=VfrPose{p:RoadPoint{x:0.0,y:0.0,dx:0.0,dy:0.0,under:true}}
+    if !w.inside || lane<0 || lane>1 || t< -1800 || t>=c.end+1800 {return blank}
+    if t<1800 || t>=c.end-1800 {
+        let row=if t<1800 {w.row-48} else {w.row+48}
+        let id=std.bytes.load_u32_le(pack,row).to_u64()
+        let r=rim_route(vfo,id)
+        let age=w.origin+t-rim_word(pack,row+8).to_i64()
+        if age<0 || age>=r.length {return blank}
+        let at=rim_seek(vfo,r,age)
+        let p=rim_point_at(vfo,r,age,lane,at)
+        if p.under {return blank}
+        return VfrPose{p:p,code:basin_pair(vfo,at+14),fade:256,outer:true}
+    }
+    let inner=c
+    inner.ports=0
+    inner.bias=0
+    inner.src.count=2
+    let (p,code,fade)=vfc_pose(vfo,data,inner,t,lane)
+    VfrPose{p:p,code:code,fade:fade}
+}

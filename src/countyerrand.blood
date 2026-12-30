@@ -1,0 +1,120 @@
+namespace projector
+
+// VHE1. Two household cars share a surveyed parking approach on disjoint
+// local weekdays. The destination is an estimate. No clock is stored here.
+// Header, two 64-byte directory records sorted by car, VNH1-style Q64 legs.
+const ERRAND_FILE:u64=3712
+
+fn errand_leg(d:[u8],p:u64,back:bool)->HomeLeg {
+    let k=p+(if back {36u64} else {32})
+    HomeLeg{first:std.bytes.load_u32_le(d,k).to_u64(),last:std.bytes.load_u32_le(d,k+4).to_u64()-12}
+}
+
+fn errand_valid(f:HomeFleet,d:[u8])->bool {
+    if d.len()!=ERRAND_FILE || std.hash.crc32c(d)!=0x9aa552a2 ||
+            county_day_first(f)!=COUNTY_ROAD_START || !county_home_valid(f,f.reg.areas) {return false}
+    let header=[0x31454856u32,2,3712,HOME_PACK_CRC,COUNTY_HOME_HASH,0x3a9b64d2,0x90e8e6ff,160]
+    for k in 0u64..header.len() {
+        if std.bytes.load_u32_le(d,4*k)!=header[k] {return false}
+    }
+    let cursor=160u64
+    let prior=0i32
+    let week=0i32
+    for p in [32u64,96u64] {
+        let key=rim_word(d,p)
+        let index=rim_word(d,p+8)
+        if key<=prior || index<COUNTY_ROAD_START || index>=COUNTY_ROAD_END {return false}
+        let a=county_area(f.reg.areas,index)
+        let owner=county_day_driver(f,key)
+        let car=county_by_key(f.reg,key)
+        if a.token==0 || a.flags!=1 || a.zone!=rim_word(d,p+12) || a.group!=rim_word(d,p+16) ||
+                a.slot!=rim_word(d,p+20) || a.token!=std.bytes.load_u32_le(d,p+24) ||
+                car.category!=.AutoRV || car.holder!=HOUSEHOLD_BASE+16*index ||
+                owner.claim!=.Primary || owner.car!=key || owner.person!=rim_word(d,p+4) {return false}
+        let mask=rim_word(d,p+28)
+        if mask<=0 || (mask&week)!=0 || rim_word(d,p+44)!=1 {return false}
+        week=week|mask
+        prior=key
+        for back in [false,true] {
+            let leg=errand_leg(d,p,back)
+            if leg.first!=cursor || leg.last<=cursor || leg.last+12>d.len() ||
+                    (leg.last-cursor)%12!=0 || home_mark_time(d,cursor)!=0 {return false}
+            let last= -1i64
+            while cursor<=leg.last {
+                let ms=home_mark_time(d,cursor)
+                let x=rim_word(d,cursor)
+                let y=rim_word(d,cursor+4)
+                if ms<=last || ms>90000 || x<64*rim_word(d,p+48) || x>=64*rim_word(d,p+56) ||
+                        y<64*rim_word(d,p+52) || y>=64*rim_word(d,p+60) {return false}
+                cursor+=12
+                last=ms
+            }
+        }
+    }
+    cursor==d.len() && week==127
+}
+
+// Hold the small optional supplement when another district visit edition
+// could have claimed the approach. Older installations can omit both.
+fn errand_read(f:HomeFleet)->Vec<u8> needs {std.sys.Fs,std.sys.Stdio} {
+    let file=try {std.sys.Fs.read_regular_bounded_nofollow("county-errands.bin",ERRAND_FILE)?}
+        catch {std.sys.IoError{..}=>return Vec.filled(0,0u8)}
+    if !errand_valid(f,file.view_of()) {return Vec.filled(0,0u8)}
+    try {
+        if std.sys.Fs.exists("district-visits.bin")? {
+            let v=std.sys.Fs.read_regular_bounded_nofollow("district-visits.bin",26936)?
+            let data=v.view_of()
+            if data.len()!=26936 || std.hash.crc32c(data)!=0x2570d804 {
+                return Vec.filled(0,0u8)
+            }
+        }
+    } catch {std.sys.IoError{..}=>return Vec.filled(0,0u8)}
+    std.sys.Stdio.eprintln("Optional mapped errands - two cars, one estimated aisle, existing calendar")
+    std.bytes.Bytes.into_vec(move file)
+}
+
+// Use the nominal departure weekday, even for a return after midnight.
+// All excluded cases keep their original calendar state and booking.
+fn errand_position(d:[u8],q:CountySlot,ms:i64)->CountyPosition {
+    let a=county_trip_state(q)
+    if d.len()!=ERRAND_FILE || q.kind!=.Errand || q.slot!=HOME_ERRAND || ms<q.leave ||
+            ms>=q.back || q.weekday<0 || q.weekday>6 || q.weekday!=(q.day+4)%7 {return a}
+    let p=if q.car==rim_word(d,32) {32u64} else {96u64}
+    if q.car!=rim_word(d,p) || q.person!=rim_word(d,p+4) ||
+            q.home!=HOUSEHOLD_BASE+16*rim_word(d,p+8)+12 ||
+            (rim_word(d,p+28)&(1i32<<q.weekday))==0 {return a}
+    let arrive=q.leave+home_mark_time(d,errand_leg(d,p,false).last)
+    let depart=q.back-home_mark_time(d,errand_leg(d,p,true).last)
+    if arrive>=depart {return a}
+    a.errand=if p==32 {1} else {2}
+    if ms<arrive {a.state=.Leaving;a.end=arrive}
+    else if ms>=depart {a.state=.Returning;a.begin=depart}
+    else {a.state=.ErrandParked;a.begin=arrive;a.end=depart}
+    a
+}
+
+// Native and wide callers consume the same pose, paint, brakes and masks.
+// Nothing is emitted while parked. HomeFleet.now/old still index VNH1 only.
+fn errand_marks(mut f:HomeFleet,box:MapBox,ms:i64) {
+    if f.errands.len()!=ERRAND_FILE || f.errand_days.len()!=2 {return}
+    for p in [32u64,96u64] {
+        if box.right<=rim_word(f.errands,p+48) || box.bottom<=rim_word(f.errands,p+52) ||
+                box.left>=rim_word(f.errands,p+56) || box.top>=rim_word(f.errands,p+60) {continue}
+        let key=rim_word(f.errands,p)
+        let j=(p-32)/64
+        let dates=f.errand_days[j].dates
+        if ms<dates.today.midnight || ms>=dates.until_ms {
+            let day=county_diary(county_day_driver(f,key),county_dates(ms),.Regular)
+            f.errand_days[j]=day
+        }
+        let a=errand_position(f.errands,county_day_now(f.errand_days[j],ms),ms)
+        if a.state!=.Leaving && a.state!=.Returning {continue}
+        let leg=errand_leg(f.errands,p,a.state==.Returning)
+        let pose=home_point(f.errands,leg,ms-a.begin)
+        if pose.fade<=0 || !rim_in_box(pose.p,box) {continue}
+        let ticket=key.to_i64()
+        let car=SouthCar{ticket:ticket,paint:auto_seed(ticket,7449)/100,brake:pose.brake,
+            body:home_body(county_by_key(f.reg,key))}
+        f.visible.push(HomeVehicle{pose:pose,car:car})
+    }
+}

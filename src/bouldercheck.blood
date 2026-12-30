@@ -1,0 +1,125 @@
+namespace projector
+
+// A predecessor omitted from the optical group still holds the follower
+// under cover. Reproduce the actual ordered heads and lane geometry.
+priv fn boulder_leaders(data:[u8],r:RimRoute)->bool {
+    let ms=1798592810652i64
+    let h=rim_hour(499609)
+    let v=wide_view(0,0,496,ms,vegas_date(ms),0,false)
+    let front=[RimMove{clock:r.length+7200000};8]
+    for lane in [1i32,0] {
+        let n=rim_count(data,r,h,lane)
+        if n!=1007 {return false}
+        let stamp=if lane==1 {1798592908152i64} else {1798592908239}
+        let at=stamp-h.key*3600000
+        let head=wide_ordered_head(v,r,n,at,at,false,false)
+        wide_advance(data,mut head,r,h,lane,stamp,stamp)
+        if !head.whole || head.ticket.stamp!=stamp || head.next!=143 {return false}
+        let mass=wide_weight(head,r.key+37*lane.to_i64())
+        let free=rim_travel(data,r,head.ticket,n,ms,[])
+        let step=rim_follow(data,r,mut front,lane,free)
+        if lane==1 {
+            if mass!=0 || free.clock!=106 || step.clock!=106 {return false}
+        } else if mass!=2048 || free.clock!=366 || step.clock!= -147 {return false}
+    }
+    true
+}
+
+// Use the checked pack, never synthetic route data in the release check.
+fn road_check_boulder(data:[u8])->bool {
+    for inbound in [false,true] {
+        let a=boulder_route(data,if inbound {32066u64} else {14571})
+        let b=boulder_route(data,if inbound {32532u64} else {32531})
+        if a.boulder!=(if inbound { -1} else {1}) || b.boulder!=2*a.boulder ||
+                a.key!=b.key || a.count!=b.count || a.week!=b.week ||
+                a.anchor-a.length-b.anchor!=(if inbound {1245i64} else {759}) {return false}
+        if inbound && !boulder_leaders(data,b) {return false}
+        let total=0i64
+        for hour in 499208i64..499376 {
+            let h=rim_hour(hour)
+            let flow=0i64
+            for lane in 0i32..a.count {
+                let n=rim_count(data,a,h,lane)
+                if n<1 || n!=rim_count(data,b,h,lane) {return false}
+                flow+=n
+                for j in [0i64,n-1] {
+                    let x=rim_booking(data,h,a,lane,n,j)
+                    let y=rim_booking(data,h,b,lane,n,j)
+                    if x.ticket!=y.ticket || x.stamp!=y.stamp || x.paint!=y.paint {return false}
+                }
+            }
+            if flow!=basin_pair(data,a.week+h.index*2).to_i64() {return false}
+            total+=flow
+        }
+        if total!=229250 {return false}
+    }
+    true
+}
+
+test "Boulder keeps one approach clock under cover and fails closed on different permissions" {
+    let a=RimRoute{key:1567738522,anchor:79135,length:160519,count:3,rank:7,week:RIM_WEEKS+336*114}
+    let b=RimRoute{key:290858953,anchor:5809,length:11030,count:3,rank:7,week:a.week}
+    let exit=boulder_join(a,b,false,false)
+    assert exit.anchor== -82143 && exit.key==a.key && exit.boulder==2
+    let h=rim_hour(499610)
+    let trip=rim_pass(h,exit,0,513,138)
+    assert trip.ticket==475969542750346 && trip.paint==1797 && trip.stamp==1798596965258
+    for phase in [1798597047436i64,1798597046653,1798597046654,1798597047435,1798597047436] {
+        let x=rim_travel([],a,trip,513,phase,[]).clock
+        let y=rim_travel([],exit,trip,513,phase,[]).clock
+        assert x-y==161278
+        assert (x<a.length)==(phase<1798597046654)
+        assert (y>=0)==(phase>=1798597047436)
+    }
+    assert boulder_route([],32531).pending
+    a.pending=true
+    assert boulder_join(a,b,false,false).key==b.key
+    a.pending=false
+    b.exact=true
+    assert boulder_join(a,b,false,true).boulder==0
+    b.exact=false
+    a.stops=1
+    assert boulder_join(a,b,false,false).anchor==5809
+    a.stops=0
+    a.week+=336
+    assert boulder_join(a,b,false,false).boulder==0
+}
+
+test "Boulder returns two streams and leaves the slight right lane alone" {
+    let a=RimRoute{key:1882574683,anchor:20151,length:44587,count:2,rank:7,week:RIM_WEEKS+336*114}
+    let b=RimRoute{key:1288886398,anchor:97757,length:167597,count:2,rank:7,week:a.week}
+    let entry=boulder_join(a,b,true,true)
+    assert entry.key==b.key && entry.anchor==143589 && entry.boulder== -1
+    assert entry.anchor-entry.length==b.anchor+1245
+    let h=rim_hour(499610)
+    let trip=rim_pass(h,entry,0,769,78)
+    assert trip.ticket==391448348557390 && trip.paint==3025 && trip.stamp==1798596369944
+    for phase in [1798596271070i64,1798596271071,1798596272316,1798596272317] {
+        let x=rim_travel([],entry,trip,769,phase,[]).clock
+        let y=rim_travel([],b,trip,769,phase,[]).clock
+        assert (x<entry.length)==(phase<1798596271071)
+        assert (y>=0)==(phase>=1798596272317)
+    }
+    b.count=3
+    assert boulder_join(a,b,true,true).key==a.key
+    b.count=2
+    b.key+=1
+    assert boulder_join(a,b,true,true).boulder==0
+}
+
+test "Only a validated covered end shortens its taper in both lenses" {
+    for (role,span) in [(1i32,297i64),(2,352),( -1,545),( -2,545)] {
+        let r=RimRoute{length:11030,boulder:role}
+        let enter=role==1 || role== -1
+        for d in [0i64,1,span/2,span,span+1,1520] {
+            let time=if enter {r.length-d} else {d}
+            assert boulder_span(r,time)==span
+            assert boulder_span(r,r.length-time)==1520
+            let f=lamp_fade(d.to_i32(),boulder_span(r,time).to_i32())
+            if d==0 {assert f==0}
+            if d>=span {assert f==256}
+        }
+    }
+    assert boulder_span(RimRoute{length:1000},500)==250
+    assert boulder_span(RimRoute{length:44587},44586)==1520
+}

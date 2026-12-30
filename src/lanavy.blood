@@ -1,0 +1,88 @@
+namespace projector
+
+// LST1 places these unmetered Navy Way spans on two LRS1 tier-5
+// strokes already removed by portdray_gap. They are not extra lanes
+// on the surveyed port bridge. Leave the tickets, waits and leaders
+// intact on the way to the next supported station.
+priv fn la_navy_span(r:RimRoute,i:u64,key:u64,cm:f64)->f64 {
+    if r.rank!=4 || r.exact || r.leg!=0 || r.pending {return 1.0}
+    if r.key==648627 && r.first==1449502 && r.points==13 && r.count==4 &&
+            r.stops==0 && r.length==107441 {
+        if (key==122837 && i==1449506) || (key==122793 && i>=1449507 && i<=1449512) {return 0.0}
+        // The bordering chords are each longer than the stock 10.5 m fade.
+        if key==122864 && i==1449505 {return la_101_taper((9480.0-cm)/1050.0)}
+        if key==122792 && i==1449513 {return la_101_taper((cm-130719.0)/1050.0)}
+    }
+    if r.key==658431 && r.first==1703046 && r.points==33 && r.count==3 &&
+            r.stops==1 && r.length==121125 {
+        if (key==122793 && i>=1703046 && i<=1703048) ||
+                (key==122837 && i>=1703049 && i<=1703052) {return 0.0}
+        if key==122865 && i==1703053 {return la_101_taper((cm-77868.0)/1050.0)}
+    }
+    1.0
+}
+
+priv fn la_navy_stroke(roads:[u8],id:u64)->bool {
+    let a=LA_REGIONAL_START+6*id
+    let low=std.bytes.load_u32_le(roads,a)
+    let high=roads[a+4].to_u32()+256*roads[a+5].to_u32()
+    portdray_gap(id,176,5,low,high)
+}
+
+// Match the replacement ground layer, independent of public gate
+// activity. An absent port job cannot restore a removed road.
+priv fn la_navy_alpha(map:LaSurvey,v:LaView,r:RimRoute,i:u64,key:u64,cm:f64)->f64 {
+    if map.basin.len()!=LA_BASIN_BYTES || map.regional.len()!=LA_REGIONAL_ROAD_BYTES ||
+            !portdray_in(v) || r.week+20>map.street.demand.len() ||
+            la_trip_read(map.street.demand,r.week)!=6256 || la_trip_read(map.street.demand,r.week+16)!=0 ||
+            !la_navy_stroke(map.regional,122793) || !la_navy_stroke(map.regional,122837) {return 1.0}
+    la_navy_span(r,i,key,cm)
+}
+
+test "Navy Way ignores only the two replaced strokes and keeps the next road" {
+    let south=RimRoute{key:648627,first:1449502,points:13,count:4,rank:4,length:107441}
+    let north=RimRoute{key:658431,first:1703046,points:33,count:3,rank:4,stops:1,length:121125}
+    assert la_navy_span(south,1449505,122864,8430.0)==1.0
+    assert la_navy_span(south,1449505,122864,8955.0)==0.5
+    assert la_navy_span(south,1449506,122837,9480.0)==0.0
+    assert la_navy_span(south,1449508,122793,79750.0)==0.0
+    assert la_navy_span(south,1449513,122792,130719.0)==0.0
+    assert la_navy_span(south,1449513,122792,131769.0)==1.0
+    assert la_navy_span(north,1703047,122793,15100.0)==0.0
+    assert la_navy_span(north,1703052,122837,77867.0)==0.0
+    assert la_navy_span(north,1703053,122865,78393.0)==0.5
+    assert la_navy_span(north,1703053,122865,78918.0)==1.0
+    assert la_navy_span(north,1703047,122792,15100.0)==1.0
+    north.exact=true
+    assert la_navy_span(north,1703047,122793,15100.0)==1.0
+    south.length+=1
+    assert la_navy_span(south,1449508,122793,79750.0)==1.0
+}
+
+test "Navy Way conflicting graph ticket keeps its clock through the port crossing" {
+    let h=rim_hour(499576)
+    let r=RimRoute{key:648627,first:1449502,points:13,count:4,rank:4,length:107441}
+    let n=la_street_share(406,r,h,3)
+    let trip=rim_pass(h,r,3,n,88)
+    assert n==102 && trip.ticket==978274336856 && trip.stamp==1798476733174
+    let ms=1798476793100i64
+    let tick=city_ticket_free(r,trip,n,ms)
+    assert tick==59814
+    let cm=66517.0+(tick-49889).to_f64()*15688.0/11766.0
+    // Before either correction, these two tracks meet within one
+    // working pixel. Use the old free station for a stable witness.
+    let u=(cm-66517.0)/15688.0
+    let len=std.f64.sqrt(49.8*49.8+148.7*148.7)
+    let side=la_trip_offset(3.85,true,4,3)
+    let v=LaView{east: -517.0,north: -34608.0,zoom:1.0}
+    let a=la_xy(v, -556.1+49.8*u-148.7*side/len, -34481.3-148.7*u-49.8*side/len,0.0)
+    let lines=portdray_lines()
+    let s=portdray_distance(lines[0],133.1,2,false)
+    let p=portdray_pin(portdray_roads(),lines[0],s)
+    let b=la_xy(v,p.x,p.y,portdray_z(0,s))
+    let gap=std.f64.sqrt((a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y))
+    assert std.f64.abs(gap-0.3749)<0.001 && portdray_in(v)
+    assert la_navy_span(r,1449508,122793,cm)==0.0
+    assert city_ticket_free(r,trip,n,ms+1000)>tick
+    assert city_ticket_free(r,trip,n,ms)==tick
+}

@@ -24,13 +24,26 @@ fn open_report(mut req:Fetch,mut bytes:[u8],air:bool)->bool needs {Weather} {
     Weather.add(req.group,h)==0
 }
 // None means waiting. Only a finished attempt can change feed health.
+// A response can already have carried a throttle when a body stalls
+// or a preview cancels the transfer. Read the metadata before cleanup.
+priv fn fi_interrupted(mut req:Fetch,now:i64) needs {Routes} {
+    if req.easy==0 {return}
+    let code=[0i64;1]
+    let after=[0i64;1]
+    let _=Routes.status(req.easy,0x200002,mut code)
+    let _=Routes.status(req.easy,0x600039,mut after)
+    req.due=fi_after(now,req.due,code[0],after[0])
+}
+
 fn fetch_report(mut req:Fetch,mut bytes:[u8],now:i64,air:bool)->Option<ReportRead> needs {Weather,Routes} {
     if req.group==0 {
+        if air && now<req.due {return .None}
         if !report_start(mut req,now) {return .None}
         if !open_report(mut req,mut bytes,air) {stop_weather(mut req);return .Some(ReportRead{})}
     }
     let active=[1i32;1]
     if now>req.end || now<req.end-11000 || Weather.poll(req.group,mut active)!=0 {
+        if air {fi_interrupted(mut req,now)}
         stop_weather(mut req)
         return .Some(ReportRead{})
     }
@@ -38,15 +51,21 @@ fn fetch_report(mut req:Fetch,mut bytes:[u8],now:i64,air:bool)->Option<ReportRea
     let code=[0i64;1]
     let ok=Routes.status(req.easy,0x200002,mut code)==0 && code[0]==200 && Weather.flush(req.file)==0
     let n=Weather.size(req.file)
+    let after=[0i64;1]
+    // CURLINFO_RETRY_AFTER, in seconds. A longer server deadline always wins.
+    if air && code[0]!=200 {let _=Routes.status(req.easy,0x600039,mut after)}
     stop_weather(mut req)
-    .Some(report_finish(mut req,now,code[0],ok,n,bytes.len()))
+    let reply=report_finish(mut req,now,code[0],ok,n,bytes.len())
+    if air {req.due=fi_after(now,req.due,code[0],after[0])}
+    .Some(reply)
 }
 struct Observations {
     recent:RegionBook=RegionBook{samples:Vec.filled(0,RegionReport{})}
     flights:FlightPool=FlightPool{},feed:DeuceFeed=DeuceFeed{}
     updates:[DeuceTrip;64]=[DeuceTrip{};64]
-    terminal:TerminalFeed=TerminalFeed{}
+    terminal:TerminalFeed=TerminalFeed{},fi:FiRetry=FiRetry{}
     air:Fetch=Fetch{},rtc:Fetch=Fetch{},reports:i32=0,air_outage:bool=false
+    air_packet_at:i64=0,air_failed_at:i64=0,air_finished_at:i64=0,air_hold_until:i64=0
 }
 
 @derive(Copy)
@@ -69,24 +88,23 @@ fn report_finish(mut req:Fetch,now:i64,code:i64,ok:bool,n:i64,capacity:u64)->Rep
 // One notice per transition. Recovery requires an advancing packet,
 // even when it has no aircraft in the active camera.
 fn finish_air_report(mut live:Observations,reply:ReportRead,accepted:bool,now:i64)->str {
+    let was_out=live.air_outage
+    air_delivery(mut live,reply.size>0 && accepted,now)
     if reply.size>0 && accepted {
         live.air.due=now+5000
         let first=live.reports==0
-        let recovered=live.air_outage
-        live.air_outage=false
         live.reports=std.num.min(999,live.reports+1)
         if first {
             let credit="adsb.fi · fresh Las Vegas aircraft data · https://adsb.fi/"
-            if recovered {return "${credit} · aircraft feed recovered"}
+            if was_out {return "${credit} · aircraft feed recovered"}
             return credit
         }
-        if recovered {return "adsb.fi · aircraft feed recovered"}
+        if was_out {return "adsb.fi · aircraft feed recovered"}
         return ""
     }
     // Schedule every rejection, including repeats that produce no log.
     if reply.size>0 {live.air.due=now+20000}
-    if live.air_outage {return ""}
-    live.air_outage=true
+    if was_out {return ""}
     let why=if reply.size>0 {"packet rejected"} else if reply.code==200 {"unusable body"}
         else if reply.code>0 {"HTTP ${reply.code}"} else {"no HTTP status"}
     let seconds=(std.num.max(0i64,live.air.due-now)+999)/1000
@@ -115,16 +133,28 @@ fn rtc_publish(mut live:Observations,raw:[u8],now:i64,rtc:Timetable)->DeuceFeed 
     feed
 }
 
-fn close_observations(mut live:Observations) needs {Weather} {
+fn close_observations(mut live:Observations) needs {Back,Weather,Routes} {
+    // Preserve a known cooldown across a replay. Cancellation alone is
+    // neither an outage nor a recovery.
+    if live.air.easy!=0 {
+        let now=vegas_now()
+        fi_interrupted(mut live.air,now)
+        live.fi.tick=std.num.max(live.fi.tick,Back.now()/1000+std.num.max(0i64,live.air.due-now))
+    }
     live.terminal=TerminalFeed{}
     stop_weather(mut live.air)
     stop_weather(mut live.rtc)
 }
-fn live_tick(mut live:Observations,mut air:[u8],mut bus:[u8],now:i64,rtc:Timetable) needs {Weather,Routes,std.sys.Stdio} {
+fn live_tick(mut live:Observations,mut air:[u8],mut bus:[u8],now:i64,rtc:Timetable) needs {Back,Weather,Routes,std.sys.Fs,std.sys.Stdio} {
     terminal_expire(mut live.terminal,now)
-    if fetch_report(mut live.air,mut air,now,true) is .Some(reply) {
+    if fi_poll(mut live,now,Back.now()/1000) && fetch_report(mut live.air,mut air,now,true) is .Some(reply) {
+        if reply.code==0 {
+            live.air.due=std.num.max(live.air.due,now+std.num.max(0i64,live.fi.tick-Back.now()/1000))
+        }
         let accepted=reply.size>0 && update_flights(mut live.flights,std.text.from_utf8_slice(air[..reply.size]) ?? "",now)
         let notice=finish_air_report(mut live,reply,accepted,now)
+        live.fi.tick=Back.now()/1000+std.num.max(0i64,live.air.due-now)
+        if !accepted {fi_save(mut live,now)}
         if notice!="" {std.sys.Stdio.eprintln(notice)}
     }
     if fetch_report(mut live.rtc,mut bus,now,false) is .Some(bus_reply) && bus_reply.size>0 {
@@ -139,9 +169,20 @@ fn live_tick(mut live:Observations,mut air:[u8],mut bus:[u8],now:i64,rtc:Timetab
         }
     }
 }
-fn data_check()->i32 needs {Back,Weather,Routes,std.sys.Stdio,std.sys.Fs} {
+fn data_check()->i32 needs {Back,Weather,Routes,Diary,Gst,std.sys.Stdio,std.sys.Fs} {
+    let fd=lock_state()
+    if fd== -2 {std.sys.Stdio.eprintln("Air check skipped · active writer");return 1}
+    defer close_feed(fd)
     let rtc=rtc_load()
     let live=Observations{}
+    if fd>=0 {
+        fi_begin(mut live,vegas_now())
+        if !fi_ready(live,vegas_now(),Back.now()/1000) {
+            std.sys.Stdio.eprintln("Air check skipped · retry pending")
+            return 1
+        }
+    }
+    defer fi_save(mut live,vegas_now())
     defer close_observations(mut live)
     let air=Vec.filled(262144,0u8)
     let bus=Vec.filled(1048576,0u8)

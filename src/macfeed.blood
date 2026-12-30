@@ -219,6 +219,26 @@ fn mac_feed_close(mut feeds:MacFeeds) needs {MacFeedNet,Cocoa} {
     }
 }
 
+// Inspect only an already received refusal. Never publish an unfinished
+// body, start a request or infer a failed delivery from cancellation.
+priv fn mac_air_refusal(task:MacObject,done:i64)->i64 needs {MacFeedNet} {
+    if done>=400 && done<500 {return done}
+    let status=mac_http_status(task)
+    if status>=400 && status<500 {status} else {done}
+}
+
+fn mac_pause_feeds(mut feeds:MacFeeds,now:i64) needs {MacFeedNet,Cocoa} {
+    if feeds.air.task!=0 {
+        let task=MacObject{raw:feeds.air.task}
+        let code=mac_air_refusal(task,mac_feed_read(task,c"mwFeedDone"))
+        if code>=400 && code<500 {
+            let start=std.num.max(now,feeds.air.deadline-10000)
+            feeds.air.due=std.num.max(feeds.air.due,start+mac_feed_delay(.Air,code,false))
+        }
+    }
+    mac_feed_close(mut feeds)
+}
+
 // Preserve a valid prior sample through a transient miss. Each shared
 // parser applies its own timestamp, schema and source checks.
 fn mac_feed_sky_current(stamp:i64,now:i64)->bool {
@@ -228,7 +248,14 @@ fn mac_feed_accept(kind:MacSource,raw:[u8],mut live:Observations,mut sky:Conditi
     if raw.len()==0 || raw.len()>mac_feed_limit(kind) {return false}
     match kind {
         .Air=>{
-            if !update_flights(mut live.flights,std.text.from_utf8_slice(raw) ?? "",now) {return false}
+            // Pool expiry frees lines but must not re-admit the same
+            // packet after the clock moves back. Restore on rejection.
+            let prior=live.flights.stamp
+            live.flights.stamp=std.num.max(prior,live.air_packet_at)
+            if !update_flights(mut live.flights,std.text.from_utf8_slice(raw) ?? "",now) {
+                live.flights.stamp=prior
+                return false
+            }
             live.reports=std.num.min(999,live.reports+1)
             true
         },
@@ -265,8 +292,19 @@ fn mac_feed_delay(kind:MacSource,code:i64,accepted:bool)->i64 {
     match kind {.Air=>5000i64,.Bus=>35000,.Sky=>VEGAS_REFRESH}
 }
 
+// A completed attempt affects only its own source and cooldown.
+fn mac_delivery_delay(kind:MacSource,mut live:Observations,now:i64,code:i64,accepted:bool)->i64 {
+    if kind==.Air {air_delivery(mut live,accepted,now)}
+    mac_feed_delay(kind,code,accepted)
+}
+
 fn mac_feed_ready(due:i64,now:i64)->bool {
     now>=due || due-now>3600000
+}
+
+// A large backward wall-clock correction cannot clear an air cooldown.
+fn mac_pull_ready(kind:MacSource,due:i64,now:i64)->bool {
+    if kind==.Air {now>=due} else {mac_feed_ready(due,now)}
 }
 
 fn mac_feed_publish(kind:MacSource,task:MacObject,mut live:Observations,mut sky:Conditions,now:i64,rtc:Timetable)->bool needs {MacFeedNet,Cocoa,std.sys.Stdio} {
@@ -290,21 +328,26 @@ fn mac_feed_publish(kind:MacSource,task:MacObject,mut live:Observations,mut sky:
 
 fn mac_feed_step(mut pull:MacPull,kind:MacSource,session:MacObject,mut live:Observations,mut sky:Conditions,now:i64,rtc:Timetable) needs {MacFeedNet,Cocoa,std.sys.Stdio} {
     if pull.task==0 {
-        if !mac_feed_ready(pull.due,now) {return}
+        if !mac_pull_ready(kind,pull.due,now) {return}
         pull.due=now+120000
         pull.task=mac_feed_task(session,kind)
         if pull.task!=0 {
             pull.deadline=now+10000
             MacFeedNet.start(MacObject{raw:pull.task})
-        } else {pull.status=0}
+        } else {
+            pull.status=0
+            if kind==.Air {air_delivery(mut live,false,now)}
+        }
         return
     }
     let task=MacObject{raw:pull.task}
     let code=mac_feed_read(task,c"mwFeedDone")
     if now>=pull.deadline || now<pull.deadline-11000 {
+        let received=if kind==.Air {mac_air_refusal(task,code)} else {code}
+        let start=if kind==.Air {std.num.max(now,pull.deadline-10000)} else {now}
         mac_feed_cancel(mut pull)
         pull.status=0
-        pull.due=now+mac_feed_delay(kind,code,false)
+        pull.due=start+mac_delivery_delay(kind,mut live,now,received,false)
         return
     }
     if code<0 {return}
@@ -314,7 +357,7 @@ fn mac_feed_step(mut pull:MacPull,kind:MacSource,session:MacObject,mut live:Obse
     pull.deadline=0
     pull.status=code
     let accepted=code==200 && mac_feed_publish(kind,task,mut live,mut sky,now,rtc)
-    pull.due=now+mac_feed_delay(kind,code,accepted)
+    pull.due=now+mac_delivery_delay(kind,mut live,now,code,accepted)
 }
 
 // Call only in live mode, from the main event loop with real UTC
@@ -324,7 +367,11 @@ fn mac_feed_tick(mut feeds:MacFeeds,mut live:Observations,mut sky:Conditions,now
     if feeds.session==0 {
         if !mac_feed_ready(feeds.retry,now) {return}
         feeds.session=mac_feed_open()
-        if feeds.session==0 {feeds.retry=now+120000;return}
+        if feeds.session==0 {
+            if mac_pull_ready(.Air,feeds.air.due,now) {air_delivery(mut live,false,now)}
+            feeds.retry=now+120000
+            return
+        }
     }
     let session=MacObject{raw:feeds.session}
     mac_feed_step(mut feeds.air,.Air,session,mut live,mut sky,now,rtc)

@@ -77,8 +77,8 @@ fn rim_show_at(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
     if trip.leg!=0 {p=rim_turn(data,trip,time,p)}
     if !rim_in_box(p,box) {return 0}
     // East Desert Inn continues on the same ticket across the VFO1 cut.
-    let edge=if r.key==DESERT_EAST {time} else {rim_fleet_edge(trip,time,r.length)}
-    let span=std.num.min(1520i64,r.length/4)
+    let edge=if r.key==DESERT_EAST {time} else {rivera_edge(data,r,trip,time)}
+    let span=boulder_span(r,time)
     let fade=if edge>=span {256i32} else {lamp_fade(edge.to_i32(),span.to_i32())}
     if fade==0 {return 0}
     let car=north_body(mate,trip,step)
@@ -124,8 +124,10 @@ fn rim_head(data:[u8],r:RimRoute,h:RimHour,lane:i32,first:i64,last:i64)->RimHead
 
 // Bound the predecessor chain using this pack's peak group rates
 // and road-clock excess. Include both partial four-ticket groups.
-fn rim_ordered(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
+fn rim_ordered(mut out:[u32],data:[u8],v:RimView,box:MapBox,road:RimRoute,
         begin:i64,end:i64,bits:[u8],mut sink:RimLinkBatch)->i32 {
+    let bias=rivera_bias(data,road)
+    let r=if bias>0 {rim_route(data,31675)} else {road}
     let site=rim_stop_site(data,r)
     let queue=RimStopQueue{}
     let pad=if site==RIM_STOP_NONE {90000*r.stops.to_i64()+26000*r.count.to_i64()+9000}
@@ -138,8 +140,8 @@ fn rim_ordered(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
     let previous=[0i64;3]
     let close=0i64
     let handoff=sink.north.enabled && (r.key==NORTH_SOUTH_KEY || r.key==NORTH_NORTH_KEY)
-    let first=v.phase+r.anchor-end-pad
-    let last=v.phase+r.anchor-begin+(if handoff {2400i64} else {600})
+    let first=v.phase+r.anchor-(if bias>=0 {RIVERA_END} else {end})-pad
+    let last=v.phase+r.anchor-begin-std.num.max(bias,0i64)+(if handoff {2400i64} else {600})
     let front=[RimMove{clock:r.length+7200000};8]
     let gates=[RimGate{};24]
     rim_gates(data,r,mut gates)
@@ -174,12 +176,12 @@ fn rim_ordered(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
             } else {rim_queued(data,r,trip,head.n,v.phase,gates,site,v.hours,mut queue)}
             if puebla>0 {raw=puebla_hold(mut ready,puebla,trip,head.n,v.phase,raw)}
             if cheyenne && previous[slot]>close {close=cheyenne_cycle(mut previous,slot)}
-            let step=rim_follow(data,r,mut front,lane,raw)
+            let step=rivera_follow(data,r,mut front,lane,raw,bias)
             let mate=NorthMatch{}
             if handoff && step.clock>=begin-2200 && step.clock<=end+2200 {
                 mate=north_apply(mut sink.north,data,r,h,lane,head.n,v.phase,trip,mut step)
             }
-            count+=rim_show_at(mut out,data,v,box,r,begin,end,lane,trip,step,bits,mut sink,mate)
+            count+=rim_show_at(mut out,data,v,box,road,begin,end,lane,trip,step,bits,mut sink,mate)
         }
     }
     count
@@ -235,11 +237,11 @@ fn rim_flow(mut out:[u32],data:[u8],w:ValleyTiles,phase:i64,day:i32,shade:RoadSh
 fn rim_flow_cover(mut out:[u32],data:[u8],w:ValleyTiles,phase:i64,selected:i64,
         day:i32,shade:RoadShade,bits:[u8])->i32 {
     let outer=RimLinkBatch{}
-    rim_flow_book(mut out,data,w,phase,selected,day,shade,bits,mut outer)
+    rim_flow_book(mut out,data,w,phase,selected,day,shade,bits,[],mut outer)
 }
 
 fn rim_flow_book(mut out:[u32],data:[u8],w:ValleyTiles,phase:i64,selected:i64,
-        day:i32,shade:RoadShade,bits:[u8],mut outer:RimLinkBatch)->i32 {
+        day:i32,shade:RoadShade,bits:[u8],pack:[u8],mut outer:RimLinkBatch)->i32 {
     if data.len()!=RIM_SIZE || out.len()!=CROP_SIZE || phase<7200000 || w.count>30 {return 0}
     let v=rim_frame(w.source,phase,day,shade)
     // During an accelerated calendar scrub, only the four affected
@@ -294,17 +296,23 @@ fn rim_flow_book(mut out:[u32],data:[u8],w:ValleyTiles,phase:i64,selected:i64,
                 if s.route==id+1 {
                     if !s.used {
                         spans[id%128]=RimSpan{route:id+1,used:true}
-                        let route=rim_route(data,id)
+                        let route=boulder_route(data,id)
                         let clock=if split && puebla_arm(route.key)>=0 {calendar} else {v}
-                        n+=rim_ordered(mut out,data,clock,crop,route,s.lo,s.hi,bits,mut outer)
+                        let wire=vfr_outer(pack,id)
+                        if wire!=0 {
+                            n+=vfr_native(mut out,data,pack,wire,clock,crop,route,s.lo,s.hi,bits,mut outer)
+                        } else {n+=rim_ordered(mut out,data,clock,crop,route,s.lo,s.hi,bits,mut outer)}
                     }
                     continue
                 }
-                let r=rim_route(data,id)
+                let r=boulder_route(data,id)
                 let a=std.bytes.load_u32_le(data,q+4).to_i64()
                 let b=std.bytes.load_u32_le(data,q+8).to_i64()
                 let clock=if split && puebla_arm(r.key)>=0 {calendar} else {v}
-                n+=rim_stream(mut out,data,clock,box,r,a,b,bits,mut outer)
+                let wire=vfr_outer(pack,id)
+                if wire!=0 {
+                    n+=vfr_native(mut out,data,pack,wire,clock,box,r,a,b,bits,mut outer)
+                } else {n+=rim_stream(mut out,data,clock,box,r,a,b,bits,mut outer)}
             }
         }
     }
@@ -338,7 +346,7 @@ fn rim_drive(mut city:WindowCity,w:ValleyTiles,t:VegasTime,level:i32) {
         let _=home_edge(mut city.ridges.outgoing,mut city.cache.resident,w,t.daylight,shade,city.ridges.lot_bits[..cover],
             city.ridges.basin,join.outgoing,true)
         let _=rim_flow_book(mut city.ridges.outgoing,city.ridges.traffic,w,join.outgoing,city.now,t.daylight,shade,
-            city.ridges.lot_bits[..cover],mut city.cache.links.outer)
+            city.ridges.lot_bits[..cover],city.ridges.vfr,mut city.cache.links.outer)
         if !city.pan.road_backdrop {
             rim_link_grid(mut city.ridges.outgoing,mut city.cache.links,city.ridges.traffic,city.cache.south,w,
                 join.outgoing,city.now,t.daylight,shade)
@@ -347,7 +355,7 @@ fn rim_drive(mut city:WindowCity,w:ValleyTiles,t:VegasTime,level:i32) {
     let _=home_edge(mut city.ridges.grid,mut city.cache.resident,w,t.daylight,shade,city.ridges.lot_bits[..cover],
         city.ridges.basin,city.phase,false)
     let _=rim_flow_book(mut city.ridges.grid,city.ridges.traffic,w,city.phase,city.now,t.daylight,shade,
-        city.ridges.lot_bits[..cover],mut city.cache.links.outer)
+        city.ridges.lot_bits[..cover],city.ridges.vfr,mut city.cache.links.outer)
     if !city.pan.road_backdrop {
         rim_link_grid(mut city.ridges.grid,mut city.cache.links,city.ridges.traffic,city.cache.south,w,
             city.phase,city.now,t.daylight,shade)

@@ -106,3 +106,13 @@ the public LA layers and observations, compare the same camera at 7×.
 ./projector --la-weather 1707170160000 -19782000 -9907000 7000
 ./projector --la-weather 1707206400000 -19782000 -9907000 7000
 ```
+
+## Water at the channel entrance
+
+The coast polygon and the inland water grid meet near the shorter
+jetty. Follow the [B23 bank coordinates](../../src/laballonabanks.blood)
+and blend the water colours in metres before fitting the banks, bridge
+and boats. The `bol_mouth_tint` weights are illustrative. They do not
+measure discharge, turbidity or depth. Compare a daytime replay at
+`--la-view 1798582860000 -19681146 -9965710 1000` against a night
+view at `1798625760000` with the same camera.

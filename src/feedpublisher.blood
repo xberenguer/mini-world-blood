@@ -1,0 +1,93 @@
+namespace projector
+
+// Linux only. Borrow the ledger owner's session descriptor. Neither
+// g_get_user_runtime_dir's non-XDG fallback nor the ledger is a sink.
+struct FeedPublisher {
+    dir:i32= -1,owner:u64=0,after:i64=0,at:i64=0,last:VfsStatus=VfsStatus{}
+}
+
+priv fn vfs_dir(info:[u64],uid:u64)->bool {
+    info.len()>=32 && (info[0]&0x10b)==0x10b && info[2]>>32==uid &&
+        ((info[3]>>32)&0xffff)==0x41c0
+}
+
+priv fn vfs_file(info:[u64],uid:u64)->bool {
+    info.len()>=32 && (info[0]&0x30f)==0x30f && info[2]>>32==uid &&
+        (info[2]&0xffffffff)==1 && ((info[3]>>32)&0xffff)==0x8180 && info[5]<=96
+}
+
+priv fn vfs_root(p:FeedPublisher)->bool needs {Gst,Edge} {
+    let dir=[0u64;32]
+    let named=[0u64;32]
+    // AT_EMPTY_PATH and AT_SYMLINK_NOFOLLOW. Check device and inode too.
+    Gst.stat(p.dir,c"",0x1000,0x10b,mut dir)==0 && vfs_dir(dir,p.owner) &&
+        Gst.stat(-100,Edge.runtime_dir(),0x100,0x10b,mut named)==0 && vfs_dir(named,p.owner) &&
+        dir[4]==named[4] && dir[17]==named[17]
+}
+
+fn vfs_publisher(dir:i32)->FeedPublisher needs {Gst,Edge,std.sys.Env} {
+    if dir<0 {return FeedPublisher{}}
+    let root=std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+    if !root.starts_with("/") || root.ends_with("/") ||
+            root!=(Edge.runtime_dir().to_str() ?? "") {return FeedPublisher{}}
+    let p=FeedPublisher{dir:dir,owner:Gst.feed_uid().to_u64()}
+    if vfs_root(p) {p} else {FeedPublisher{}}
+}
+
+// Only a private 0600 single-link regular file can be replaced. If stat
+// fails, RENAME_NOREPLACE prevents clobbering an unreadable existing name.
+priv fn vfs_write(p:FeedPublisher,tick:i64,s:VfsStatus)->bool needs {Gst,Edge} {
+    if tick<=0 || !vfs_root(p) {return false}
+    let dst=[0u64;32]
+    let exists=Gst.stat(p.dir,c"vegas-ascii.feeds",0x100,0x30f,mut dst)==0
+    if exists && !vfs_file(dst,p.owner) {return false}
+    let text=vfs_text(s,tick)
+    let data=std.bytes.of_str(text)
+    if data.len()==0 || data.len()>96 {return false}
+    let name=".vegas-ascii.feeds.${tick}\0"
+    let tmp=std.bytes.of_str(name)
+    if tmp.len()==0 || tmp[tmp.len()-1]!=0 {return false}
+    // O_CLOEXEC | O_EXCL | O_CREAT | O_WRONLY. Never open the destination.
+    let fd=Gst.feed_new(p.dir,tmp,0x800c1,0x180)
+    if fd<0 {return false}
+    let info=[0u64;32]
+    let good=Gst.stat(fd,c"",0x1000,0x30f,mut info)==0 &&
+        vfs_file(info,p.owner) && info[5]==0 &&
+        Gst.feed_send(fd,data,data.len())==data.len().to_i64()
+    let closed=Gst.close(fd)==0
+    let staged=[0u64;32]
+    if Gst.feed_stat(p.dir,tmp,0x100,0x30f,mut staged)!=0 ||
+            staged[4]!=info[4] || staged[17]!=info[17] {return false}
+    let flag=if exists {0u32} else {1u32}
+    if good && closed && vfs_file(staged,p.owner) && staged[5]==data.len() &&
+            Gst.feed_move(p.dir,tmp,p.dir,c"vegas-ascii.feeds",flag)==0 {return true}
+    let _=Gst.feed_remove(p.dir,tmp,0)
+    false
+}
+
+fn vfs_due(mut p:FeedPublisher,ms:i64)->bool {
+    if p.dir<0 || ms<=0 || ms<p.after {return false}
+    p.after=ms+250
+    true
+}
+
+priv fn vfs_changed(a:VfsItem,b:VfsItem)->bool {
+    a.code!=b.code || (a.age<0)!=(b.age<0) || a.age<b.age || a.age>b.age+1500
+}
+
+priv fn vfs_refresh(p:FeedPublisher,ms:i64,s:VfsStatus)->bool {
+    p.at==0 || ms-p.at>=1000 || p.last.replay!=s.replay || p.last.cover!=s.cover ||
+        p.last.fi!=s.fi || p.last.check!=s.check ||
+        vfs_changed(p.last.air,s.air) || vfs_changed(p.last.weather,s.weather) ||
+        vfs_changed(p.last.sky,s.sky)
+}
+
+fn vfs_offer(mut p:FeedPublisher,ms:i64,s:VfsStatus) needs {Gst,Edge} {
+    if !vfs_refresh(p,ms,s) {return}
+    if vfs_write(p,ms,s) {p.last=s;p.at=ms}
+    else {p.after=ms+2000}
+}
+
+priv fn vfs_ready(produced:bool,front:bool,arrival:i64,dirty:bool,pending:bool)->bool {
+    front && (produced || (arrival<0 && !dirty && !pending))
+}

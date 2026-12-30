@@ -1,0 +1,100 @@
+namespace projector
+
+// I-11 / US 93, Boulder City Bypass. The public one-way links 742004037
+// and 742004039 have covered=yes, so neither has a VFO1 surface. Keep
+// both clocks running underneath. The original half-open windows never
+// paint an extra chord. All four VFO1 profiles carry ESTIMATE only.
+const BOULDER_OUT_MS:i64=759
+const BOULDER_IN_MS:i64=1245
+
+// The loader has checked the complete CRC. Check both rows before
+// following an index into the opposite end of the same covered way.
+priv fn boulder_row(data:[u8],id:u64,first:u64,points:u64)->bool {
+    let p=RIM_ROUTES+32*id
+    std.bytes.load_u32_le(data,p).to_u64()==first && basin_pair(data,p+20)==points &&
+        std.bytes.load_u32_le(data,p+28)==8
+}
+
+priv fn boulder_port(data:[u8],p:u64,x:i32,y:i32,slot:u64)->bool {
+    rim_word(data,p)==x && rim_word(data,p+4)==y &&
+        basin_pair(data,p+12)==slot && basin_pair(data,p+14)==0
+}
+
+priv fn boulder_open(r:RimRoute,count:i32)->bool {
+    r.week==RIM_WEEKS+114*336 && r.rank==7 && r.count==count && r.percent==100 &&
+        !r.pending && !r.exact && r.stops==0 && r.leg==0
+}
+
+priv fn boulder_pair(a:RimRoute,b:RimRoute,inbound:bool)->bool {
+    let n=if inbound {2i32} else {3}
+    if !boulder_open(a,n) || !boulder_open(b,n) {return false}
+    if inbound {
+        // The third lane is slight_right. Neither clock may use it.
+        return a.key==1882574683 && a.anchor==20151 && a.length==44587 &&
+            b.key==1288886398 && b.anchor==97757 && b.length==167597
+    }
+    a.key==1567738522 && a.anchor==79135 && a.length==160519 &&
+        b.key==290858953 && b.anchor==5809 && b.length==11030
+}
+
+// Match the longer chain on each side of the pass. A signed origin
+// preserves both the absolute-hour ticket and rim_advance's phase.
+// The raw survey, including the short section's old key, stays readable.
+priv fn boulder_join(a:RimRoute,b:RimRoute,inbound:bool,enter:bool)->RimRoute {
+    let r=if enter {a} else {b}
+    if !boulder_pair(a,b,inbound) {return r}
+    if inbound {
+        r.boulder=if enter { -1} else { -2}
+        if enter {
+            r.key=b.key
+            r.anchor=b.anchor+a.length+BOULDER_IN_MS
+        }
+    } else {
+        r.boulder=if enter {1} else {2}
+        if !enter {
+            r.key=a.key
+            r.anchor=a.anchor-a.length-BOULDER_OUT_MS
+        }
+    }
+    r
+}
+
+@inline
+fn boulder_route(data:[u8],id:u64)->RimRoute {
+    if id!=14571 && id!=32531 && id!=32066 && id!=32532 {return rim_route(data,id)}
+    if data.len()!=RIM_SIZE {return RimRoute{pending:true}}
+    let r=rim_route(data,id)
+    if std.bytes.load_u32_le(data,32)!=56831826 {return r}
+    if id==32066 || id==32532 {
+        if !boulder_row(data,32066,365350,23) || !boulder_row(data,32532,370603,210) {return r}
+        let a=if id==32066 {r} else {rim_route(data,32066)}
+        let b=if id==32532 {r} else {rim_route(data,32532)}
+        if !boulder_port(data,a.first+16*22,881381, -198388,8) ||
+                !boulder_port(data,b.first,881030, -198540,8) {return r}
+        return boulder_join(a,b,true,id==32066)
+    }
+    if !boulder_row(data,14571,144288,247) || !boulder_row(data,32531,370588,15) {return r}
+    let a=if id==14571 {r} else {rim_route(data,14571)}
+    let b=if id==32531 {r} else {rim_route(data,32531)}
+    if !boulder_port(data,a.first+16*246,880797, -198286,53) ||
+            !boulder_port(data,b.first,881149, -198131,53) {return r}
+    boulder_join(a,b,false,id==14571)
+}
+
+// Only fade over the registered VRD1 cap on a covered end. Rows
+// 42/46 and 53/51 in tile 3839 have a 7.3 m half-width. Divide by
+// the speed on the exposed VFO1 chord, keeping the other end intact.
+@inline
+fn boulder_span(r:RimRoute,time:i64)->i64 {
+    if r.boulder!=0 {
+        if r.length-time<=1520 {
+            if r.boulder==1 {return 297}
+            if r.boulder== -1 {return 545}
+        }
+        if time<=1520 {
+            if r.boulder==2 {return 352}
+            if r.boulder== -2 {return 545}
+        }
+    }
+    std.num.min(1520i64,r.length/4)
+}

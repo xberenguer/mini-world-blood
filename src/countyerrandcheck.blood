@@ -1,0 +1,87 @@
+namespace projector
+
+// Offline only. Check the loaded owners, lane index, coverage of both
+// phases and the exact existing booking boundaries, including seeks.
+fn errand_check(mut f:HomeFleet)->bool needs {std.sys.Fs,std.sys.Stdio} {
+    try {
+        if !std.sys.Fs.exists("county-errands.bin")? {return f.errands.len()==0}
+    } catch {std.sys.IoError{..}=>return false}
+    if f.errand_days.len()!=2 || !errand_valid(f,f.errands) {return false}
+    let box=MapBox{left: -440,right: -300,top: -60,bottom:10}
+    for j in 0u64..2 {
+        let p=32+64*j
+        let key=rim_word(f.errands,p)
+        let car=county_by_key(f.reg,key)
+        let leave=if j==0 {1798921534923i64} else {1798579425855i64}
+        let back=if j==0 {1798925525923i64} else {1798583628855i64}
+        let arrive=leave+home_mark_time(f.errands,errand_leg(f.errands,p,false).last)
+        let depart=back-home_mark_time(f.errands,errand_leg(f.errands,p,true).last)
+        for ms in [leave-1,leave,arrive-1,arrive,depart-1,depart,back-1,back] {
+            let q=county_position(f,county_instant(f,ms),car)
+            if ms<leave || ms>=back {
+                if q.state!=.Home || q.errand!=0 {return false}
+            } else {
+                if q.errand!=j.to_i32()+1 || q.person!=car.person || q.purpose!=1 {return false}
+                if ms<arrive {
+                    if q.state!=.Leaving || q.begin!=leave || q.end!=arrive {return false}
+                } else if ms<depart {
+                    if q.state!=.ErrandParked || q.begin!=arrive || q.end!=depart {return false}
+                } else if q.state!=.Returning || q.begin!=depart || q.end!=back {return false}
+            }
+        }
+        for ms in [(depart+back)/2,arrive,(leave+arrive)/2,back] {
+            f.visible.truncate(0)
+            errand_marks(mut f,box,ms)
+            if ms==arrive || ms==back {
+                if f.visible.len()!=0 {return false}
+            } else if f.visible.len()!=1 || f.visible[0].car.ticket!=key.to_i64() ||
+                    f.visible[0].pose.fade!=256 {return false}
+        }
+    }
+    // Saturday, an actual Campbell errand after the El Camino car is home.
+    // Keeping the booking does not license a second visit that day.
+    let t=1798927271883i64
+    let other=county_position(f,county_instant(f,t),county_by_key(f.reg,12490200))
+    f.visible.truncate(0)
+    errand_marks(mut f,box,t)
+    other.state==.Calendar && other.purpose==1 && other.errand==0 && f.visible.len()==0
+}
+
+test "Errand accepts only the same primary, home, weekday and errand interval" {
+    let d=Vec.filled(ERRAND_FILE,0u8)
+    let head=[9032680u32,9032673,499006,1,1,0,0,65,160,184,208,1]
+    for j in 0u64..head.len() {std.bytes.store_u32_le_slice(mut d,32+4*j,head[j])}
+    std.bytes.store_u32_le_slice(mut d,180,3000)
+    std.bytes.store_u32_le_slice(mut d,204,4000)
+    let q=CountySlot{car:9032680,person:9032673,home:9032684,day:10,weekday:0,
+        kind:.Errand,slot:1,leave:1000,back:15000}
+    assert errand_position(d,q,1000).state==.Leaving
+    assert errand_position(d,q,3999).end==4000
+    assert errand_position(d,q,4000).state==.ErrandParked
+    assert errand_position(d,q,10999).end==11000
+    assert errand_position(d,q,11000).state==.Returning
+    assert errand_position(d,q,14999).begin==11000
+    assert errand_position(d,q,15000).errand==0
+    assert errand_position([],q,4000).state==.Calendar
+    assert !errand_valid(HomeFleet{},d)
+    let b=q
+    b.kind=.SchoolEscort
+    assert errand_position(d,b,4000).errand==0
+    b=q;b.person+=1
+    assert errand_position(d,b,4000).errand==0
+    b=q;b.home+=1
+    assert errand_position(d,b,4000).errand==0
+    b=q;b.day=11;b.weekday=1
+    assert errand_position(d,b,4000).errand==0
+    b=q;b.back=8000
+    assert errand_position(d,b,4000).errand==0
+}
+
+test "An estimated errand stop commits one registration without a second calendar or road claim" {
+    let n=CountyCounts{}
+    let v=CountyVehicle{key:9032680,person:9032673}
+    let p=CountyPosition{state:.ErrandParked,person:v.person,errand:1,purpose:1}
+    county_booked(mut n,v,CountyServiceState{position:p})
+    assert n.aisle==1 && n.calendar==0 && n.home==0 && n.outside==0
+    assert n.leaving==0 && n.returning==0 && n.road==0 && n.errands==0
+}

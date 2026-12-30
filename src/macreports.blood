@@ -6,11 +6,12 @@ struct MacReports {
     feeds:MacFeeds=MacFeeds{},live:Observations=Observations{}
     sky:Conditions=Conditions{},before:Conditions=Conditions{},effective:Conditions=Conditions{}
     local:VegasSkySource=VegasSkySource{}
+    air_source:AirDisplaySource=AirDisplaySource.Waiting,air_held:bool=false,air_stamp:i64=0
     changed:i64=0,last_second:i64= -1,was_current:bool=false,was_hidden:bool=false,was_online:bool=false
 }
 
-fn mac_disconnect(mut data:MacReports) needs {Cocoa,MacFeedNet} {
-    mac_feed_close(mut data.feeds)
+fn mac_disconnect(mut data:MacReports) needs {Cocoa,MacFeedNet,MacImage} {
+    mac_pause_feeds(mut data.feeds,(MacImage.clock(0)/1000000).to_i64())
     // Keep source cooldowns even if the user switches modes repeatedly.
     data.live=Observations{}
     data.sky=Conditions{}
@@ -23,7 +24,7 @@ fn mac_disconnect(mut data:MacReports) needs {Cocoa,MacFeedNet} {
 fn mac_observe(mut data:MacReports,now:i64,rtc:Timetable,current:bool) needs {Cocoa,MacFeedNet,std.sys.Stdio} {
     data.live.flights.tracking=true
     if !current {
-        if data.feeds.session!=0 {mac_feed_close(mut data.feeds)}
+        if data.feeds.session!=0 {mac_pause_feeds(mut data.feeds,now)}
         return
     }
     let stamp=data.sky.at
@@ -48,17 +49,42 @@ fn mac_coverage(menu:MacMenu,c:AirCoverage) needs {Cocoa} {
     Cocoa.conceal(menu.coverage,0)
 }
 
+// Packet age and the fixed playback delay are different clocks.
+fn mac_air_label(air:AirDisplay,online:bool,hidden:bool,seen:i32)->str {
+    if air.source==.Replay {return "Airport model · replay · amber tails"}
+    if !online {return "Airport model · offline · amber tails"}
+    if hidden {return "Flight updates paused while covered"}
+    if air.source==.Modeled {
+        return "MODELED · adsb.fi outage ${air.outage_ms/1000} s · amber tails"
+    }
+    if air.source==.Reports {
+        let state=if air.outage_ms>=0 {"held"} else {"live"}
+        return "adsb.fi · ${state} packet ${air.age_ms/1000} s old · ${seen} in view · 18 s delay · cyan tails"
+    }
+    if air.source==.Stale {
+        if air.age_ms>=0 {return "adsb.fi · stale packet ${air.age_ms/1000} s old · tracks hidden"}
+        return "adsb.fi · stale · tracks hidden"
+    }
+    "adsb.fi · awaiting reports"
+}
+
 fn mac_report_labels(menu:MacMenu,mut data:MacReports,nav:MacNavigation,dial:CityDial,now:i64,seen:i32,hidden:bool) needs {Cocoa} {
     let online=nav.online
     let current=current_clock(dial)
     let at=now/1000
-    if data.last_second==at && current==data.was_current && hidden==data.was_hidden && online==data.was_online {return}
+    let air=air_display(data.live,now,dial)
+    if data.last_second==at && current==data.was_current && hidden==data.was_hidden &&
+            online==data.was_online && data.air_source==air.source &&
+            data.air_held==(air.outage_ms>=0) && data.air_stamp==air.packet_at {return}
+    data.air_source=air.source
+    data.air_held=air.outage_ms>=0
+    data.air_stamp=air.packet_at
     data.last_second=at
     data.was_current=current
     data.was_hidden=hidden
     data.was_online=online
     let coverage=AirCoverage{}
-    if online && current && !hidden && airport_mode(data.live.flights,now)==.Reports {
+    if online && current && !hidden && air.source==.Reports {
         let points=[Plane{};48]
         let n=flight_points(mut points,data.live.flights,now)
         coverage=air_coverage(points,n)
@@ -66,23 +92,16 @@ fn mac_report_labels(menu:MacMenu,mut data:MacReports,nav:MacNavigation,dial:Cit
     mac_coverage(menu,coverage)
     mac_label(menu.bus,mac_rtc_status(data.live,online,current,hidden,now))
     mac_label(menu.mode,if online {"Use offline simulation"} else {"Use live feeds · adsb.fi, RTC & NOAA"})
+    mac_label(menu.air,mac_air_label(air,online,hidden,seen))
     if !online || !current {
-        mac_label(menu.air,"Airport · simulated · amber tails")
         if online && !hidden && data.local.at>0 {mac_label(menu.sky,vegas_source_text(data.local,false))}
         else {mac_label(menu.sky,"Weather · simulated")}
         return
     }
     if hidden {
-        mac_label(menu.air,"Flight updates paused while covered")
         mac_label(menu.sky,"Weather updates paused")
         return
     }
-    let mode=airport_mode(data.live.flights,now)
-    if mode==.Reports {
-        mac_label(menu.air,"adsb.fi · ${seen} in view · 18 s delay · cyan tails")
-    } else if mode==.Stale || data.live.reports>0 {
-        mac_label(menu.air,"adsb.fi · stale · tracks hidden")
-    } else {mac_label(menu.air,"adsb.fi · awaiting reports")}
     if data.local.at>0 {mac_label(menu.sky,vegas_source_text(data.local,true))}
     else if vegas_fresh(data.sky.at,now) {
         let age=std.num.max(0i64,now-data.sky.at)/60000

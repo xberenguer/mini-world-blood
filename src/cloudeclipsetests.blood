@@ -1,0 +1,102 @@
+namespace projector
+
+// Synthetic atmosphere at a real fitted instant. No packaged regional
+// observation is claimed at an eclipse time.
+test "Atlas cloud tint receives only its own exposure and the native tint stays clean" {
+    let ms=1712600406200i64
+    let raw=Vec.filled(REGION_SCAN_BYTES,0u8)
+    for i in -1i32..2 {
+        for j in -1i32..2 {
+            earth_column_fixture(mut raw,665500+i*1000,3993500+j*1000,1036,800,3)
+        }
+    }
+    let c=CloudChoice{scan:RegionScan{start:128,mask:28,at:ms,cloud_at:ms-300000},check:1}
+    let r=CloudReplay{}
+    let q=planet_degrees(665500.0,3993500.0,PLANET_NEAR)
+    q.ms=ms
+    let e=eclipse_for_view(q)
+    assert e.active
+    let field=eclipse_field(q,e,true)
+    let k=eclipse_ray(field,641,418)
+    assert k>0 && k<256
+    let i=119u64*512+256
+    let layer=CloudLayer{}
+    cloud_build(mut layer,q,c,r,raw,SolarEclipse{})
+    let clean=layer.ink[i]
+    assert clean>>24>0 && layer.shadow_second<0
+    layer.pending=false
+    cloud_prepare(mut layer,q,c,r,raw)
+    let shaded=eclipse_ink(clean,k.to_u32())
+    assert layer.pending && layer.ink[i]==shaded && clean!=shaded
+    assert layer.shadow_second==ms/1000 && shaded>>24==clean>>24
+    layer.pending=false
+    cloud_prepare(mut layer,q,c,r,raw)
+    assert !layer.pending && layer.ink[i]==shaded
+    q.ms+=1000
+    cloud_prepare(mut layer,q,c,r,raw)
+    assert layer.shadow_second==ms/1000+1
+    q.ms=ms
+    cloud_prepare(mut layer,q,c,r,raw)
+    assert layer.ink[i]==shaded
+    // Leaving the eclipse at the same light bucket must restore the tint.
+    layer.pending=false
+    cloud_build(mut layer,q,c,r,raw,SolarEclipse{})
+    assert layer.pending && layer.ink[i]==clean
+}
+
+test "Regional joined sky removes just the cloud cap, keeping wet ground and shade" {
+    let ms=1709487840000i64
+    let scan=RegionScan{start:128,mask:28,at:ms}
+    let b=Vec.filled(REGION_SCAN_BYTES,0u8)
+    earth_column_fixture(mut b,385500,3768500,2400,800,3)
+    let echo=region_echo(b,scan,385500.0,3768500.0)
+    let air=region_combine(RegionAir{mist:96,surface:200},echo,scan)
+    let sun=MojaveSun{up:0.7,east:0.25,north:0.4}
+    let a=region_veil(air,385500.0,3768500.0,ms,1.0,256,b,scan,sun,true)
+    let z=region_veil(air,385500.0,3768500.0,ms,1.0,256,b,scan,sun,false)
+    assert a>>16==z>>16 && z>>16>0
+    assert (a&255)==(z&255) && (z&255)==100
+    assert ((a>>8)&255)>((z>>8)&255) && ((z>>8)&255)>0
+    assert region_veil(air,385500.0,3768500.0,ms,0.0,256,b,scan,sun,true)==
+        region_veil(air,385500.0,3768500.0,ms,0.0,256,b,scan,sun,false)
+}
+
+test "Curved LA keeps ground weather to the basin fade without changing the independent map" {
+    let ms=1709487840000i64
+    let at=416u64*1280+640
+    let color=0x785c44u32
+    let g=Vec.filled(1280*832,color)
+    let reports=RegionNow{count:1}
+    reports.rows[0]=RegionReport{at:ms,cloud:8,fog:164}
+    let wind=region_wind(reports)
+    let v=LaView{east:371862.0,north:3756169.0,zoom:0.015}
+    let a=region_air(reports,wind,v.east,v.north)
+    region_finish(mut g,v,ms,256,reports,wind,a,[],RegionScan{})
+    assert g[at]==color
+    for z in [0.016001f64,0.015999,0.0125,0.016001] {
+        g[at]=color
+        v.zoom=z
+        region_atmosphere(mut g,v,ms,256,reports,wind,a,[],RegionScan{},0,false,true)
+        assert g[at]!=color
+    }
+    let low=PLANET_NEAR/PLANET_LA_LIMIT
+    assert low*(1.0-0.055*roof_curve((PLANET_LA_LIMIT-PLANET_LEVEL)/150000.0))>0.012
+    assert planet_fade(low,true)==0.0
+}
+
+test "Cloud camera follows the actual native centre and zoom thresholds in either direction" {
+    let p=ridge_pan(0,0)
+    let a=cloud_native_view(p,128,true,false)
+    let b=planet_vegas(0,0,128)
+    assert a.lat==b.lat && a.lon==b.lon && a.alt==b.alt
+    for n in [129i32,256,1024,REGION_FIT,256,129] {
+        let q=cloud_native_view(p,n,true,true)
+        let same=planet_vegas(p.x,p.y,n)
+        assert q.lat==same.lat && q.lon==same.lon && q.alt==same.alt
+    }
+    let invalid=cloud_native_view(p,240,false,false)
+    assert invalid.alt==PLANET_NEAR
+    for h in [12500.0f64,60000.0,104000.0,229000.0,254000.0,600000.0,2000000.0] {
+        assert std.f64.abs(cloud_weight(h-0.01,800,false)-cloud_weight(h+0.01,800,false))<0.00001
+    }
+}

@@ -1,0 +1,90 @@
+namespace projector
+
+// Synthetic UTC midnight. All replies go through the worker's admission check.
+// No real worker, clock, filesystem, station service or network.
+test "Desktop sky retains GOES across live radar refreshes only until its original deadline" {
+    let t=1798588620000i64
+    let d=CityDial{}
+    let cache=NoaaCache{active:true,live:true,data:linux_cloud_example(t,true,true)}
+    let crc=std.bytes.load_u32_le(cache.data,REGION_SCAN_BYTES-4)
+    let rates=Vec.filled(122880,42u16)
+    for delta in [300000i64,420000,540000,660000,780000] {
+        let now=t+delta
+        cache.serial+=1
+        cache.pending=now
+        cache.last=now
+        let req=NoaaRequest{serial:cache.serial,ms:now,live:true}
+        let rain=NoaaObject{at:now-60000,posted:now/1000-30}
+        let raw=noaa_encode(req,now,rain,NoaaObject{},rates,[],[])
+        let reply=NoaaReply{request:req,scan:move raw}
+        noaa_accept(mut cache,move reply,now)
+        let g=linux_weather_grid([],cache,now,now,d,true,true)
+        assert cache.pending==0 && cache.due==now+120000
+        assert g.downloaded && g.scan.mask==1 && g.scan.rain_at==rain.at
+        assert region_echo(cache.data,g.scan,320500.0,4031500.0).rate==42
+        let (sky,held)=desktop_cloud_grid(g,cache,now,now,d,true)
+        assert held && sky.check==crc && sky.scan.cloud_at==t-300000
+        assert linux_cloud_bound(sky,cache.held_cloud,now) && !linux_cloud_bound(sky,cache.data,now)
+        let spot=MapPin{x:320500.0,y:4031500.0}
+        assert linux_cloud_sample(sky,cache.held_cloud,now,spot).cover==100
+        assert !desktop_cloud_grid(g,cache,now,now,d,false).1
+        assert !desktop_cloud_grid(g,cache,now,now,CityDial{calendar:true},true).1
+        let local=linux_weather_grid(cache.data,cache,now,now,d,true,true)
+        assert !local.downloaded && !desktop_cloud_grid(local,cache,now,now,d,true).1
+    }
+    let end=t+900000
+    cache.last=end
+    let fresh=linux_weather_grid([],cache,end,end,d,true,true)
+    assert desktop_cloud_grid(fresh,cache,end,end,d,true).1
+    cache.last=end+1
+    let expired=linux_weather_grid([],cache,end+1,end+1,d,true,true)
+    assert !desktop_cloud_grid(expired,cache,end+1,end+1,d,true).1
+}
+
+test "Desktop sky rejects a late reply and replaces the whole held field even for clear and missing cells" {
+    let t=1798588620000i64
+    let d=CityDial{}
+    let cache=NoaaCache{active:true,live:true,last:t,pending:t,serial:2,
+        held_cloud:linux_cloud_example(t-120000,true,true)}
+    let req=NoaaRequest{ms:t,serial:1,live:true}
+    let stale=NoaaReply{request:req,scan:linux_cloud_example(t,true,false)}
+    noaa_accept(mut cache,move stale,t)
+    assert cache.pending==t && cache.held_cloud.len()==REGION_SCAN_BYTES
+    req.serial=2
+    let clear=NoaaReply{request:req,scan:linux_cloud_example(t,true,false)}
+    noaa_accept(mut cache,move clear,t)
+    assert cache.pending==0 && cache.held_cloud.len()==0
+    let g=linux_weather_grid([],cache,t,t,d,true,true)
+    assert !desktop_cloud_grid(g,cache,t,t,d,true).1
+    assert region_echo(cache.data,g.scan,320500.0,4031500.0).cover==0
+    assert region_echo(cache.data,g.scan,321500.0,4031500.0).cover== -1
+}
+
+test "Desktop sky binds a night mask without a station and rejects a distant airport" {
+    let t=1798613059462i64
+    let d=CityDial{}
+    let cover=Vec.filled(122880,100u8)
+    let state=Vec.filled(122880,3u8)
+    let cloud=NoaaObject{at:1798612735700,posted:1798612774}
+    let packet=noaa_encode(NoaaRequest{ms:1798612991805,serial:1,live:true},t,NoaaObject{},cloud,[],cover,state)
+    let cache=NoaaCache{active:true,live:true,last:t,data:move packet}
+    let book=region_book()
+    let empty=VegasArchive{}
+    let g=linux_weather_grid([],cache,t,t,d,true,true)
+    let r=CloudReplay{}
+    let c=cloud_choice(r,t,false,g,cache.data)
+    assert c.model==0 && c.scan.mask==4 && c.scan.cloud_at==1798612735000
+    let q=planet_vegas(0,0,128)
+    q.ms=t
+    let layer=CloudLayer{}
+    for i in 0i32..2 {
+        if i==1 {assert region_add(mut book,region_index("CQT"),RegionReport{at:t-10000,cloud:0,rain:256})}
+        let selected=vegas_sources(book,cache.data,empty.book,Pan{},t,t,d,true,Conditions{})
+        assert selected.source.site==REGION_SITES && !selected.sky.rain && selected.source.clouds
+        cloud_prepare(mut layer,q,c,r,cache.data)
+        let opacity=layer.ink[119*512+256]>>24
+        assert opacity>=12 && opacity<=22
+        assert layer.pending==(i==0)
+        layer.pending=false
+    }
+}
