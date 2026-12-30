@@ -1,0 +1,213 @@
+namespace projector
+
+// Surveyed coastline and beaches. The polygon test stays at working resolution.
+// The auxiliary grid measures distance to actual edges in ground metres. It
+// never moves a pier or cuts corners off the mapped beach.
+struct CoastMask {
+    pose:LaView=LaView{},part:Vec<u8>=Vec.filled(0,0u8)
+    range:Vec<f64>=Vec.filled(0,0.0f64)
+    left:i32=1280,right:i32=0,top:i32=832,bottom:i32=0
+}
+
+priv fn coast_visible(v:LaView)->bool {
+    if v.zoom<0.048 || v.zoom>64.0 {return false}
+    // Exclude inland views, including LAX's terminal frontage, before any
+    // allocation or polygon traversal. Boxes overlap at bay entrances.
+    lah_visible(v, -68000.0, -5440.0, -23000.0,3250.0,MapPin{},32.0) ||
+    lah_visible(v, -24300.0, -12000.0, -17700.0, -4010.0,MapPin{},32.0) ||
+    lah_visible(v, -19800.0, -20200.0, -14700.0, -10050.0,MapPin{},32.0) ||
+    lah_visible(v, -17800.0, -31600.0, -13000.0, -19300.0,MapPin{},32.0) ||
+    lah_visible(v, -20100.0, -40000.0, -5560.0, -29800.0,MapPin{},32.0)
+}
+
+@inline(always)
+priv fn coast_pin(a:f64,b:f64,word:u32)->MapPin {
+    MapPin{x:a+(word>>16).to_f64()*0.125,y:b+(word&65535).to_f64()*0.125}
+}
+
+// One sample every fourth projected point. Both spatial axes of the
+// distance calculation are metric, including on the oblique LA view.
+priv fn coast_limit(mut distance:[f64],v:LaView,a:MapPin,b:MapPin,p:MapPin,q:MapPin) {
+    // A clipped sea polygon also contains artificial closing edges.
+    // Ignore them for distance, but include them in the inside test.
+    if (a.x==b.x && a.x.to_i32()%4096==0) || (a.y==b.y && a.y.to_i32()%4096==0) {return}
+    if a.x> -5800.0 && b.x> -5800.0 && std.f64.abs(a.y-b.y)>500.0 {return}
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    let square=dx*dx+dy*dy
+    if square<0.000001 {return}
+    let r=40.0*v.zoom+5.0
+    let left=std.num.max(0,std.f64.floor((std.f64.min(p.x,q.x)-r)*0.25).to_i32())
+    let right=std.num.min(320,std.f64.ceil((std.f64.max(p.x,q.x)+r)*0.25).to_i32())
+    let top=std.num.max(0,std.f64.floor((std.f64.min(p.y,q.y)-r)*0.25).to_i32())
+    let bottom=std.num.min(208,std.f64.ceil((std.f64.max(p.y,q.y)+r)*0.25).to_i32())
+    if left>right || top>bottom {return}
+    let scale=1.0/square
+    let u=la_ground(v,0.0,0.0)
+    let step=la_ground(v,4.0,0.0)
+    let de=step.x-u.x
+    let dn=step.y-u.y
+    for y in top..=bottom {
+        let x0=la_ground(v,left.to_f64()*4.0,y.to_f64()*4.0)
+        let e=x0.x-a.x
+        let n=x0.y-a.y
+        let j=(y*321+left).to_u64()
+        for x in left..=right {
+            let ratio=std.f64.clamp((e*dx+n*dy)*scale,0.0,1.0)
+            let h=e-dx*ratio
+            let t=n-dy*ratio
+            distance[j]=std.f64.min(distance[j],h*h+t*t)
+            e+=de
+            n+=dn
+            j+=1
+        }
+    }
+}
+
+priv fn coast_mark(mut mask:CoastMask,mut scan:LabScan,kind:u8) {
+    let count=0u64
+    for y in scan.left..scan.right {
+        count=lab_crossings(mut scan,y,count)
+        if y>=832 {continue}
+        for j in 0u64..count/2 {
+            let left=std.f64.ceil(std.f64.clamp(scan.hits[2*j].y,0.0,1280.0)).to_i32()
+            let right=std.f64.ceil(std.f64.clamp(scan.hits[2*j+1].y,0.0,1280.0)).to_i32()
+            if right<=left {continue}
+            mask.left=std.num.min(mask.left,left)
+            mask.right=std.num.max(mask.right,right)
+            mask.top=std.num.min(mask.top,y)
+            mask.bottom=std.num.max(mask.bottom,y+1)
+            let head=(y*1280).to_u64()
+            for x in left.to_u64()..right.to_u64() {
+                let k=head+x
+                mask.part[k]=kind
+            }
+        }
+    }
+    scan.count=0
+    scan.left=1280
+    scan.right=0
+}
+
+priv fn coast_shape(mut mask:CoastMask,mut scan:LabScan,v:LaView,data:[u32]) {
+    let i=0u64
+    while i<data.len() {
+        let kind=(data[i]>>24).to_u8()
+        let after=i+(data[i]&0xffffff).to_u64()
+        let x=data[i+1].to_f64()*0.125-80000.0
+        let y=data[i+2].to_f64()*0.125-60000.0
+        let end=coast_pin(x,y,data[i+3])
+        let margin=if kind==1 {v.zoom*40.0+5.0} else {1.0}
+        if !lah_visible(v,x,y,end.x,end.y,MapPin{},margin) {i=after;continue}
+        i+=4
+        while i<after {
+            let n=data[i].to_u64()
+            let last=i+1+n
+            let a=coast_pin(x,y,data[last-1])
+            let p=la_xy(v,a.x,a.y,0.0)
+            for k in i+1..last {
+                let b=coast_pin(x,y,data[k])
+                let q=la_xy(v,b.x,b.y,0.0)
+                if kind==1 {coast_limit(mut mask.range,v,a,b,p,q)}
+                lab_edge(mut scan,MapPin{x:p.y,y:p.x},MapPin{x:q.y,y:q.x},v.zoom)
+                a=b
+                p=q
+            }
+            i=last
+        }
+        coast_mark(mut mask,mut scan,kind)
+    }
+}
+
+priv fn coast_mask(mut mask:CoastMask,v:LaView) {
+    if v.zoom==mask.pose.zoom && v.east==mask.pose.east && v.north==mask.pose.north &&
+            mask.part.len()>0 {return}
+    mask=CoastMask{pose:v,part:Vec.filled(1280*832,0u8),range:Vec.filled(321*209,10000.0f64)}
+    let scan=lab_scan()
+    coast_shape(mut mask,mut scan,v,coast_layer_0())
+    coast_shape(mut mask,mut scan,v,coast_layer_1())
+    if v.zoom>=0.36 {coast_shape(mut mask,mut scan,v,coast_layer_2())}
+    coast_shape(mut mask,mut scan,v,coast_layer_3())
+    for j in 0u64..mask.range.len() {mask.range[j]=std.f64.sqrt(mask.range[j])}
+}
+
+@inline(always)
+priv fn coast_distance(d:[f64],x:i32,y:i32)->f64 {
+    let j=((x>>2)+(y>>2)*321).to_u64()
+    let sx=(x&3).to_f64()*0.25
+    let sy=(y&3).to_f64()*0.25
+    let a=d[j]+(d[j+1]-d[j])*sx
+    let b=d[j+321]+(d[j+322]-d[j+321])*sx
+    a+(b-a)*sy
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn coast_grain(e:i32,n:i32)->i32 {
+    let h=e.to_u32()*1531124933+n.to_u32()*27644437
+    ((((h^(h>>13))*2246822519)>>27).to_i32()-16)
+}
+
+priv fn coast_ground(mut g:[u32],mut mask:CoastMask,v:LaView,l:BasinLight,ms:i64,wet:LaWetness) {
+    if g.len()!=1280*832 || !coast_visible(v) {return}
+    coast_mask(mut mask,v)
+    if mask.left>=mask.right {return}
+    let ramp=la_101_taper((v.zoom-0.048)/0.11)
+    let fade=(ramp*256.0+0.5).to_u32()
+    let daylight=std.num.clamp(l.level,0,65536).to_f64()/65536.0
+    let damp=la_wetness(wet.surface,wet.falling).surface
+    let sand=la_101_ink(sun_pixel(0xd5bd96,0x141319,l.sky),sun_pixel(0xb79d79,0x101017,l.sky),damp)
+    let shore=sun_pixel(0xa89477,0x0e1016,l.sky)
+    let cliff=sun_pixel(0x8e7c68,0x101017,l.sky)
+    let rock=sun_pixel(0x6d675e,0x0b0d12,l.sky)
+    let shelf=sun_pixel(0x476f70,0x090e15,l.sky)
+    let near=sun_pixel(0x607f79,0x0b1016,l.sky)
+    let deep=sun_pixel(0x28525f,0x060a11,l.sky)
+    let piers=sun_pixel(0xb49e7f,0x43362d,l.sky)
+    let docks=sun_pixel(0xbab4a3,0x252630,l.sky)
+    let tower=sun_pixel(0x90b0bf,0x202530,l.sky)
+    let detail=(la_101_taper((v.zoom-0.18)/2.3)*(0.16+daylight*0.84)*256.0+0.5).to_i32()
+    let p=la_ground(v,0.0,0.0)
+    let q=la_ground(v,1.0,0.0)
+    let de=q.x-p.x
+    let dn=q.y-p.y
+    for y in mask.top..mask.bottom {
+        let pos=la_ground(v,mask.left.to_f64(),y.to_f64())
+        let e=pos.x
+        let n=pos.y
+        for x in mask.left..mask.right {
+            let k=(y*1280+x).to_u64()
+            let kind=mask.part[k]
+            let fine=coast_grain(std.f64.floor(e*1.8).to_i32(),std.f64.floor(n*1.8).to_i32())
+            e+=de
+            n+=dn
+            if kind==0 {continue}
+            let distance=coast_distance(mask.range,x,y)
+            let ink=g[k]
+            let gain=0
+            let alpha=fade
+            if kind==1 {
+                if distance>=99.98 {continue}
+                ink=la_101_ink(near,deep,la_101_taper(distance/82.0))
+                alpha=(256.0*ramp*la_101_taper((100.0-distance)/38.0)+0.5).to_u32()
+            } else if kind==2 {
+                ink=la_101_ink(shore,sand,la_101_taper((distance-4.0)/22.0))
+                gain=(fine*detail)>>10
+            } else if kind==3 || kind==5 {
+                ink=if kind==3 {cliff} else {rock}
+                gain=(fine*detail)>>7
+            } else if kind==4 {
+                ink=shelf
+                alpha=fade*3/5
+            } else if kind==6 {
+                ink=docks
+                alpha=(256.0*la_101_taper((v.zoom-0.36)/0.96)+0.5).to_u32()
+            } else if kind==7 {
+                ink=piers
+                gain=(fine*detail)>>10
+            } else {ink=tower}
+            if gain!=0 {ink=tint(ink,gain)}
+            if alpha!=0 {g[k]=twilight(ink,g[k],alpha)}
+        }
+    }
+}
