@@ -1,5 +1,7 @@
 # The Orleans on West Tropicana Avenue
 
+Choose **The Orleans - Tropicana** in Places to centre this hotel.
+
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798427040000,-150,1408"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/orleans.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/orleans.gif?v=vegas1" alt="The roadside display at The Orleans changes above a bright entrance." width="540"></picture></a>
 
 [Open West Tropicana](https://xberenguer.github.io/mini-world-blood/#view=1798427040000,-150,1408) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/orleans-view.webp?v=vegas1) · Follow the amber canopy from the sign to the hotel.

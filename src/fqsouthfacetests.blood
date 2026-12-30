@@ -1,0 +1,125 @@
+namespace projector
+
+priv fn fq_test_face()->Vec<u8> {
+    let taps=Vec.filled(FQ_TAPS,0u8)
+    let limits=[0i32;17]
+    front_faces(mut taps,limits,fq_front(),FQ_SOUTH_RUNS)
+    taps
+}
+
+test "Four Queens South projects only the inset taps and respects Fremont and the low roof" {
+    let taps=fq_test_face()
+    let cover=[0u8;396]
+    front_cover(mut cover,18,taps,fq_front())
+    let caps=0i32
+    let walls=0i32
+    let occupied=0i32
+    let contacts=0i32
+    for j in 0i32..22 {
+        assert cover[(j*18+17).to_u64()]==0
+        for i in 0i32..17 {
+            let m=cover[(j*18+i).to_u64()]
+            if m==0 {continue}
+            occupied+=1
+            let x=FQ_LEFT+i
+            let y=FQ_TOP+j
+            let steel=0i32
+            for v in 0i32..2 {
+                let z=(taps[((2*j+v)*17+i).to_u64()]>>2).to_i32()
+                for u in 0i32..2 {
+                    let ink=fremont_sample(x.to_f64()+u.to_f64()*0.5-0.25,y.to_f64()+v.to_f64()*0.5-0.25)
+                    if ink.weight>0 {steel+=1}
+                    if m&(1u8<<(2*v+u).to_u8())==0 {continue}
+                    assert z>10 && z<=33
+                    assert ink.weight==0 || z>(ink.lift*2.0).to_i32()
+                    let ground=NORTH_TOP+(2*(y-NORTH_TOP)+v+z)/2
+                    assert fq_south_rise(x,ground)==33
+                    if z==33 {caps+=1} else {walls+=1}
+                }
+            }
+            // A registered show lamp requires all four steel taps.
+            assert steel<4
+            if steel>0 {contacts+=1}
+        }
+    }
+    assert caps==364 && walls==748 && occupied==297 && contacts==6
+    // Two holes, then the reference cap at world (-182,-2401).
+    assert taps[7*17+1]==0 && taps[8*17+1]==0
+    assert taps[11*17+8]==0 && taps[14*17+8]==0
+    assert taps[3*17+12]>>2==33 && taps[4*17+12]>>2==33
+    assert front_tap(-97,-2401,2)&3==2
+    assert front_tap(-97,-2401,33)&3==3
+}
+
+test "Four Queens South clips at a closer roof and preserves prior street cover" {
+    let sun=Vec.filled(1800000,0u8)
+    let x= -91i32
+    let limit=[0i32;17]
+    assert front_limit(sun,x,-1181,fq_front().sill)== -2371
+    let k=32+2*(((-1178-NORTH_TOP)/2)*SOLAR_W+(x-NORTH_LEFT)/2)
+    sun[k.to_u64()]=45
+    limit[12]=front_limit(sun,x,-1181,fq_front().sill)
+    assert limit[12]== -2401
+    let taps=[0u8;748]
+    front_faces(mut taps,limit,fq_front(),FQ_SOUTH_RUNS)
+    assert taps[2*17+12]!=0 && taps[3*17+12]==0 && taps[4*17+11]!=0
+    let cover=[1u8;374]
+    front_cover(mut cover,17,taps,fq_front())
+    assert cover[12]==13 && cover[17+12]==3 && cover[34+12]==1
+    assert cover[0]==1 && cover[21*17+16]==1
+}
+
+test "Four Queens South uses the same wall at half pans, panel retirement and regional fit" {
+    let map=no_extension()
+    let pixels=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    let left=(FQ_LEFT-VALLEY_TILE_LEFT)*128
+    let top=(FQ_TOP-VALLEY_TILE_TOP)*128
+    let noon=vegas_date(1798488000000)
+    let night=vegas_date(1798520400000)
+    map.solar.fq_south=true
+    fremont_towers(mut pixels,mut marks,map,left,top,128,noon,65536)
+    assert marks[0]==0
+    map.north=.Some(North{light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32),fq_face:Vec.filled(747,0u8)})
+    fremont_towers(mut pixels,mut marks,map,left,top,128,noon,65536)
+    assert marks[0]==0
+    map.north=.Some(North{light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32),fq_face:fq_test_face()})
+    map.solar.fq_south=false
+    fremont_towers(mut pixels,mut marks,map,left,top,128,noon,65536)
+    assert marks[0]==0 && pixels[12]==0
+    map.solar.fq_south=true
+    fremont_towers(mut pixels,mut marks,map,left,top,128,noon,65536)
+    let wall=pixels[15*1280+6]
+    assert marks[0]&1!=0 && pixels[12]!=0 && wall!=0 && pixels[6*1280+8]==0
+    let plane=[0u32;374]
+    let taps=fq_test_face()
+    front_material(mut plane,taps,fq_front(),night,0)
+    let dim=plane[15*17+6]&0xffffff
+    let bay=plane[14*17+5]&0xffffff
+    assert luma(dim)<luma(bay) && luma(bay)<luma(wall) && (bay>>16)>(bay&255)
+    let day=sky_bands(65536)
+    let dark=sky_bands(0)
+    assert fq_finish(14,30,23,0,dark)==fq_finish(14,30,23,224,dark)
+    assert luma(fq_finish(14,30,23,0,day))<luma(fq_finish(14,30,23,224,day))
+    let scratch=WideEvents{}
+    pixels[15*1280+6]=0
+    wide_events(mut pixels,mut scratch,map,left,top,128,1798520400000,0,night,Conditions{},0)
+    assert pixels[15*1280+6]==dim
+    for n in [128i32,129,170,232,253,254,255,256,360,640,REGION_FIT] {
+        for step in [0i32,1] {
+            for y in 0u64..26 {
+                for x in 0u64..21 {pixels[y*1280+x]=0}
+            }
+            fremont_towers(mut pixels,mut marks,map,left-2*n-64*step,top-2*n-64*step,n,night,0)
+            let power=0u32
+            for y in 0u64..26 {
+                for x in 0u64..21 {
+                    let c=pixels[y*1280+x]
+                    if x<=1 || x>=20 || y<=1 || y>=25 {assert c==0}
+                    power+=c&255
+                }
+            }
+            assert power>0
+        }
+    }
+}

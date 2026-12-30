@@ -1,0 +1,119 @@
+namespace projector
+
+test "Carson keeps the original Nugget registration and holds the mixed roof margin" {
+    let old=0i32
+    let overlap=0i32
+    let painted=0i32
+    let held=0i32
+    let face=0i32
+    let box=hotel_bounds(NUGGET_SITE)
+    let walls=[0u32,0,0,0x1fc0,0x1fe0,0,0,0,0,0x1ff0,0x1ff0]
+    let roofs=[0x1eu32,0xe,0xe,0x1e,0x1e,0xf,7,7,7,0xf,0xf]
+    for y in box.top..box.bottom {
+        for x in box.left..box.right {
+            let prior=hotel_surface(NUGGET_SITE,x,y)
+            let inside=hotel_inside(NUGGET_SITE,x,y)
+            if inside {old+=1}
+            if prior {painted+=1}
+            assert hotel_finish_at(NUGGET_SITE,x,y,false)==prior
+            let piece=carson_piece(x,y)
+            let extra=false
+            if x>= -125 && x<= -115 && y>= -1140 && y<= -1128 {
+                let k=(x+125).to_u64()
+                let bit=1u32<<(y+1140).to_u32()
+                extra=(walls[k]&bit)!=0
+                if (roofs[k]&bit)!=0 {
+                    assert piece==0 && !inside && !prior
+                    held+=1
+                }
+            }
+            assert (piece!=0)==extra
+            assert hotel_finish_at(NUGGET_SITE,x,y,true)==(prior || extra)
+            if !extra {continue}
+            assert !prior && !hotel_finish_at(PLAZA_SITE,x,y,true)
+            if inside {overlap+=1}
+            assert piece==2
+            face+=1
+            for u in [-0.25f64,0.25] {
+                for v in [-0.25f64,0.25] {
+                    let ink=nugget_ink(hotel_ray(NUGGET_SITE,x.to_f64()+u,y.to_f64()+v))
+                    assert ink.weight==256 && ink.lift>11.0 && ink.lift<62.0
+                }
+            }
+        }
+    }
+    assert old==1310 && painted==645 && held==39 && face==33 && overlap==9
+    let line=[0x202020u32;21]
+    let dst=[0u32;20]
+    for i in 0u64..21 {
+        if hotel_finish_at(NUGGET_SITE,i.to_i32()-126,-1136,true) {line[i]=0xc8c8c8}
+    }
+    let _=settled_span(mut dst,0,line,0,false)
+    assert dst[9]==0x202020 && dst[10]==0xc8c8c8 && dst[12]==0x202020
+    let _=settled_span(mut dst,0,line,0,true)
+    assert dst[8]==0x202020 && dst[9]==0x747474 && dst[10]==0xc8c8c8 && dst[11]==0x747474 && dst[12]==0x202020
+}
+
+test "Carson rejects stale grade, back row, front, combined grade or incomplete cover" {
+    let h=[0x0f04b131d3034137u64,0x00a01df240676095,0xd4dfc4e8bad1cf86,0x4e37f0bf22ec4fb7]
+    assert carson_known(h)
+    for k in 0u64..4 {
+        h[k]^=1
+        assert !carson_known(h)
+        h[k]^=1
+    }
+    let day=[0x112233u32;252]
+    let night=[0x0b0c0du32;252]
+    let cover=[15u8;252]
+    let a=carson_stamps(day,night,cover,14)
+    // Synthetic constant exposures fingerprint 49, 2, 33 and 51 samples.
+    assert a[0]==0x8584b7c126144fb2u64 && a[1]==0x5d3d44c3036a57a3u64
+    assert a[2]==0x0fe31de34977d142u64 && a[3]==0xf098126b59499000u64
+    assert !carson_known(a)
+    day[0]^=1 // held roof
+    night[13*14+12]^=1 // directly below the new back row
+    let same=carson_stamps(day,night,cover,14)
+    for k in 0u64..4 {assert same[k]==a[k]}
+    for col in [12u64,13] {
+        let at=168u64+col
+        day[at]^=1
+        let b=carson_stamps(day,night,cover,14)
+        assert b[0]==a[0] && b[1]!=a[1] && b[2]==a[2] && b[3]!=a[3]
+        day[at]^=1
+        cover[at]=7
+        let stale=carson_stamps(day,night,cover,14)
+        assert stale[0]==0
+        cover[at]=15
+    }
+    night[9]^=1
+    let c=carson_stamps(day,night,cover,14)
+    assert c[2]!=a[2] && c[3]==a[3]
+    let short=carson_stamps(day,night[..251],cover,14)
+    assert short[3]==0
+}
+
+test "Carson regional area fades at the native edge and forgets the previous registration" {
+    let dst=Vec.filled(1280*832,0u32)
+    let cache=OrleansOverview{}
+    let day=Vec.filled(147*144,0xc8c8c8u32)
+    let t=vegas_date(1798488000000)
+    let sun=WideSun{}
+    for n in [128i32,129,170,232,253,254,255,256,360,640] {
+        let left=( -116-VALLEY_TILE_LEFT)*128+93-n
+        let top=( -1136-VALLEY_TILE_TOP)*128+77-n
+        for wing in [true,false] {
+            dst[0]=0x202020
+            wide_fremont_trim(mut dst,mut cache,NUGGET_SITE,wing,day,day,147,sun,left,top,n,t,65536)
+            let add=if wing {(168*93*77+n*n/2)/(n*n)} else {0}
+            assert dst[0]==(32+add).to_u32()*0x010101
+            if n==256 {
+                let count=0i32
+                for i in 0u64..21168 {if cache.ink[i]!=0 {count+=1}}
+                assert count==if wing {1334} else {1310}
+                let box=wide_fremont_box()
+                let at=(( -1136-box.top)*147-116-box.left).to_u64()
+                assert (cache.ink[at]!=0)==wing && cache.ink[at-147]==0
+            }
+        }
+    }
+}

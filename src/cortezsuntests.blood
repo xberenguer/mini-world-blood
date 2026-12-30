@@ -1,0 +1,108 @@
+namespace projector
+
+test "El Cortez registered height is confined to 59 ground samples" {
+    let plan=[0u8;70]
+    let count=0i32
+    for j in 0i32..7 {
+        for i in 0i32..10 {
+            let z=cortez_rise(i+33,j-1264)
+            plan[(10*j+i).to_u64()]=z.to_u8()
+            if z!=0 {count+=1;assert z==29}
+        }
+    }
+    assert count==59 && std.hash.crc32c(plan[..70])==0x371439fb
+    assert north_inset_tiles(cortez_inset(),CORTEZ_RUNS)==0x3ffffu64
+    assert cortez_rise(38,-1264)==0 && cortez_rise(39,-1264)==29
+    assert cortez_rise(37,-1258)==29 && cortez_rise(38,-1258)==0
+    assert cortez_rise(32,-1261)==0 && cortez_rise(43,-1261)==0
+    assert cortez_rise(41,-1279)==0 && cortez_rise(33,-1257)==0
+    assert CORTEZ_RISE-CORTEZ_OLD==19 && fq_south_rise(39,-1264)==0
+}
+
+test "El Cortez and Four Queens reject stale local samples independently and reset shade on change" {
+    // Two one-column synthetic plates with distinct SUN1 taps.
+    let blank=[0u8;16]
+    let base=[10u8,0]
+    let a=NorthInset{x:0,y:1,cols:1,rows:1,rise:1,
+        plate:std.hash.crc32c(blank[..16]),taps:std.hash.crc32c(base[..2])}
+    let b=a
+    b.x=2
+    let n=North{light:Vec.filled(4227,0u32),dark:Vec.filled(4227,0u32)}
+    let cover=Vec.filled(4227,0u8)
+    let sun=[0u8;36]
+    sun[32]=10
+    sun[34]=10
+    assert north_inset_matches(n,cover,sun,a) && north_inset_matches(n,cover,sun,b)
+    n.dark[4226]=1
+    assert north_inset_matches(n,cover,sun,a) && !north_inset_matches(n,cover,sun,b)
+    n.dark[4226]=0
+    cover[0]=1
+    assert !north_inset_matches(n,cover,sun,a) && north_inset_matches(n,cover,sun,b)
+    cover[0]=0
+    sun[35]=1
+    assert north_inset_matches(n,cover,sun,a) && !north_inset_matches(n,cover,sun,b)
+    let g=SolarGrid{epoch:41,fq_south:true,shade:.Some(Vec.filled(1,0u8))}
+    assert !g.cortez
+    north_towers_install(mut g,NorthTowers{fq_south:true,cortez:true})
+    assert g.fq_south && g.cortez && g.epoch== -1
+    assert g.shade is .None
+    g.epoch=42
+    north_towers_install(mut g,NorthTowers{fq_south:true,cortez:true})
+    assert g.epoch==42
+    north_towers_install(mut g,NorthTowers{cortez:true})
+    assert !g.fq_south && g.cortez && g.epoch== -1
+    north_towers_install(mut g,NorthTowers{})
+    assert !g.cortez && !g.fq_south
+}
+
+test "El Cortez raises only the outgoing horizon with offscreen sources and the stepped south edge" {
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    let shade=Vec.filled(SUN_TILES,0u8)
+    let limits=Vec.filled(SUN_TILES,0i32)
+    let row=201u64*768
+    let old=32+2*(201u64*2880+454)
+    raw[old]=10
+    let east=MapPin{x:1.1}
+    let both=NorthTowers{fq_south:true,cortez:true}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],0,0,east,[],NorthTowers{fq_south:true})
+    assert shade[row+464]==128 && shade[row+465]==0
+    for x in mut shade {x=0}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],0,0,east,[],both)
+    assert shade[row+450]==0 && shade[row+464]==255
+    assert shade[row+482]==255 && shade[row+483]==128 && shade[row+484]==0
+    assert limits[row+482]==384 && limits[row+483]==128 && raw[old]==10
+    assert shade[241*768+423]==128
+    for x in mut shade {x=0}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],470,0,east,[],both)
+    assert shade[row+13]==128 && shade[row+14]==0
+    for x in mut shade {x=0}
+    let one=NorthTowers{cortez:true}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],0,0,MapPin{x: -1.1},[],one)
+    assert shade[row+421]==128 && shade[row+420]==0 && shade[row+483]==0
+    for x in mut shade {x=0}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],0,0,MapPin{y:1.1},[],one)
+    assert shade[232*768+452]==128 && shade[232*768+453]==0
+    assert shade[231*768+454]==128 && shade[231*768+455]==0
+    for x in mut shade {x=0}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],0,0,MapPin{},[],both)
+    assert shade[231*768+454]==0 && shade[row+483]==0
+}
+
+test "El Cortez regional sun retains 24 and 35 ground samples and merges with the low roof once" {
+    let w=WideSun{field:Vec.filled(WS_BYTES,0u8)}
+    north_inset_wide(mut w,cortez_inset(),CORTEZ_RUNS)
+    let p=(WS_ZERO+50*WS_PITCH+785).to_u32()
+    assert w.peak==29 && w.towers.len()==2
+    assert w.towers[0]==((p-1)|(29u32<<24)|(4u32<<21))
+    assert w.towers[1]==(p|(29u32<<24)|(5u32<<21))
+    north_inset_wide(mut w,fq_south_inset(),FQ_SOUTH_RUNS)
+    assert w.peak==33 && w.towers.len()==9
+    let k=p.to_u64()
+    w.towers.push(p|(10u32<<24)|(7u32<<21))
+    ws_project(mut w.field,w.sources,w.towers,w.peak,MapPin{x:1.1})
+    assert w.field[k+1]==255 && w.field[k+6]==191 && w.field[k+8]==48 && w.field[k+9]==0
+    ws_project(mut w.field,w.sources,w.towers,w.peak,MapPin{x: -1.1})
+    assert w.field[k+6]==0 && w.field[k-8]==159
+    ws_project(mut w.field,w.sources,w.towers,w.peak,MapPin{})
+    assert w.field[k-8]==0 && w.field[k+1]==0
+}

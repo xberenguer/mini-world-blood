@@ -1,5 +1,7 @@
 # Gold Coast on Flamingo
 
+Choose **Gold Coast - Flamingo** in Places to centre this hotel.
+
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798435481000,0,96"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/gold-coast-202.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/gold-coast-202.gif?v=vegas1" alt="A small blue coach moves up and right beside the lit Gold Coast frontage on Flamingo" width="720"></picture></a>
 
 [Follow the eastbound 202](https://xberenguer.github.io/mini-world-blood/#view=1798435481000,0,96) · Watch just left of center. The coach moves a few cells toward the stop before the foreground hides it.

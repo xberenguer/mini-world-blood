@@ -13,7 +13,8 @@ share the original Las Vegas angle and the standard 1× limit.
 
 Start with the regional Vegas files, `earth.bin` and the [LA basin](../la/BASIN.md),
 including the matching `la-basin.bin` and `la-regional-roads.bin`. The
-simulation works offline. A weather connection can change the sky.
+simulation works offline. The named replay uses clear air on both
+desktops. Normal LAX visits use available local weather.
 The [departure model](../../src/laxaircraft.blood) uses a historical traffic
 pattern. It does not identify a real flight on that date.
 
