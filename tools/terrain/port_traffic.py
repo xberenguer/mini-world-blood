@@ -91,16 +91,19 @@ def point(e, n):
     return x | (y << 16)
 
 
-def rings(surface, tolerance):
+def rings(surface, tolerance, *inland):
     # Render all rings together with even/odd fill. Round only after
     # simplification and repair subpixel collapsed segments in GEOS.
     out = []
     rings = []
-    simple = sh.set_precision(sh.simplify(surface, tolerance), 0.5).normalize()
-    for poly in sh.get_parts(simple):
-        if poly.area < 4:
-            continue
-        rings.extend(sh.get_rings(poly))
+    # Preserve each disjoint body's existing coastline and ring order.
+    # Count scanline cuts across all of them together.
+    for body in (surface, *inland):
+        simple = sh.set_precision(sh.simplify(body, tolerance), 0.5).normalize()
+        for poly in sh.get_parts(simple):
+            if poly.area < 4:
+                continue
+            rings.extend(sh.get_rings(poly))
     ranks = collections.Counter()
     for ring in rings:
         pts = list(ring.coords)[:-1]
@@ -224,7 +227,14 @@ def generate(path):
            "// Generated with tools/terrain/port_traffic.py. See PORTTRAFFIC.md."]
     sea = water(rows)
     out.extend(moorings(sea))
-    out.extend(emit("bay_data", rings(sea, 1.5)))
+    # The permanently moored Queen Mary floats in a separate basin.
+    # Show its water without admitting moving AIS tracks into the pool.
+    enclosure, = [r for r in tagged(rows, "natural", "water")
+                  if r["type"] == "way" and r["id"] == 44687400]
+    pool = sh.Polygon(line(enclosure).coords)
+    if not pool.is_valid or not pool.disjoint(sea):
+        raise ValueError("Check the Queen Mary basin")
+    out.extend(emit("bay_data", rings(sea, 1.5, pool)))
     out.extend(emit("wall_data", rings(breakwaters(rows), 1.0)))
     out.extend(emit("light_data", signals(rows)))
     return "\n".join(out)

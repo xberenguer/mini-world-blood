@@ -36,9 +36,10 @@ The pinned geometry also supplies seven water polygons adjoining the mouths
 of the LA River, Dominguez Channel and local marinas. The coastline alone
 closed off 1.56 km of the Long Beach route. The generator now joins
 those polygons before subtracting the surveyed islands and pier footprints.
-The 2026-12-30 check found 64 water rings and at most 34 scanline cuts.
-The fixed array allows 40. The same water mask constrains the local AIS
-packer and the shared ferry model.
+The 2026-12-30 check found 64 connected-water rings. A separate enclosed
+lagoon brings the visual survey to 65 rings and at most 34 scanline cuts.
+The fixed array allows 40. The local AIS packer and the shared ferry
+model stay in the connected water.
 
 The [operator timetable](https://catalinaexpress.com/schedule-fares/)
 published for October 20, 2026 through March 31, 2027 supplies the
@@ -80,6 +81,41 @@ bands to the southern edge. These are modeled connectors beyond the
 charted fairways. The reported speeds only describe this sample and
 are distinct from [published port speed rules](https://portoflosangeles.org/kmedia/getmedia/032862cd-8f0b-4167-8c50-9aa149c34e1f/2026-pola-mariners-guide#page=45).
 
+## Queen Mary at Long Beach
+
+At `--la-view 1798478546000 4518000 -33420000 6700`, the ship fills the
+center of the frame. Try `1798514508000 4518000 -33420000 4200` for the
+hotel at night, or change the zoom to `1450` to see the district.
+
+The [extra OSM survey](port_liner.osmql) uses the same date, attribution
+and license as the coastline. Way [438331516](https://www.openstreetmap.org/way/438331516)
+sets the orientation and 17 hull sections. The mapped rectangle measures
+310.22 × 36.74 m. Ways 439768915–917 locate the three funnels. The
+9,137.91 m² footprint clears the shore of way 44687400 by at least
+7.47 m. This enclosed basin is visible even when the liner fades away
+at regional scale. Moving ships cannot enter it.
+
+The [National Register description](https://npgallery.nps.gov/GetAsset/NRHP/92001714_text#page=2)
+documents the teak, white upper decks, black sides, two masts and
+red funnels with black bands. The [ship's guide](https://www.queenmary.com/files/6994/QM24_Guide_Map_July_ADA.pdf)
+gives a 220.68 m promenade and elliptical 10.97 × 7.1 m stacks.
+The forward stack reaches about 43.17 m above the water when using
+the original 12 m draft. Current draft, other heights, railings, deck
+machinery and window placement are estimates. The davits reflect the
+[2022 lifeboat removal project](https://slcprdwordpressstorage.blob.core.windows.net/wordpressdata/2022/06/06-23-22_44.pdf#page=2).
+
+The hotel has no running lights, smoke or wake. The sun casts a
+continuous deck shadow. Room lights vary with the selected clock and
+return to the same pattern on rewind. The [local holiday guide](https://www.visitlongbeach.com/blog/the-most-instagrammable-holiday-spots-in-long-beach/)
+describes the illuminated stacks. December timing and colors are
+illustrative. No guest counts or live lighting data are used.
+
+The county boarding structure remains visible in front. With the
+registered LAH1 ring, the only intersecting roof starts at byte
+4051256. Its 1,324.625 m² outline overlaps the ship by just 0.2674 m².
+Keep the original building, its shade and its low-zoom fallback.
+The optional `--ring` check below verifies this against the local pack.
+
 ## Reproduce the coast
 
 Use Python 3.12 with Shapely and pyproj in a local environment. Run from the repository root. A normal check compares the generated source to Git. Add `--write` only to refresh a reviewed survey.
@@ -89,6 +125,11 @@ work=$(mktemp -d)
 curl -fsS --data-urlencode data@tools/terrain/harbor.osmql \
   https://overpass-api.de/api/interpreter -o "$work/harbor.json"
 python3 tools/terrain/port_traffic.py "$work/harbor.json"
+curl -fsS --data-urlencode data@tools/terrain/port_liner.osmql \
+  https://overpass-api.de/api/interpreter -o "$work/liner.json"
+python3 tools/terrain/port_liner.py "$work/liner.json"
+# Optional, with the registered county ring locally available
+python3 tools/terrain/port_liner.py "$work/liner.json" --ring /path/to/la-basin-ring.bin
 ```
 
 ## Optional private historical replay
