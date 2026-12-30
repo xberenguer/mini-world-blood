@@ -77,3 +77,100 @@ and separate [west](https://www.openstreetmap.org/way/1459535526) and
 Circa masks much of the east wing in this projection. Verify actual
 visible surfaces before treating an obscured part as missing. For the
 separate west valley stop see [Red Rock Resort](REDROCK.md).
+
+## Four Queens South Tower
+
+Use **Four Queens - Fremont Street** or pan `-1470 -3214`. At the
+[original Fremont camera](https://xberenguer.github.io/mini-world-blood/#view=1798437611652,-1540,-3212)
+look just to the right of centre. The [south part](https://www.openstreetmap.org/way/206291999)
+of the [hotel](https://www.openstreetmap.org/way/206291994) shared the low
+base height in this edition. The central 20 unambiguous ground samples
+put the broad roof about 59.4 metres above grade in the Clark County
+returns described above. That projects to 33 half-samples. The lower
+survey surface had 10. Use the absolute roof height once.
+
+The [inset](../src/fqsouth.blood) includes 91 positions with all four
+taps inside both outlines. It keeps the two internal gaps and leaves
+the [north part](https://www.openstreetmap.org/way/206291997), garage
+and upper equipment alone. Both source exposures and the sun grid must
+match before enabling it. The [projected mask](../src/fqsouthface.blood)
+checks nearer roofs and the curved canopy. It shares the same
+[material](../src/fqsouthpaint.blood) across zooms. The sun grid uses
+31 cells close up and seven cells at regional scale. No permanent shadow
+is added to either image.
+
+The [hotel](https://www.fourqueens.com/hotel/) distinguishes the two
+towers. The [2025 window work](https://ceibuilders.com/four-queens-north-tower-renovation/)
+describes the north tower. Use the [south views](https://commons.wikimedia.org/wiki/Category:Four_Queens_South_Tower)
+for general bay rhythm only. Window light and materials are estimates.
+There is no supported roof sign or live room occupancy here.
+
+Check `-1470 -3214` at fields 32, 128, 232, 254, 256 and 448. At
+`-1540 -3212`, native field 128, one registered roof sample lands at
+x 1358–1359 and y 811–812. Check both sides of the half-pixel offset,
+the moving canopy and the return trip from the regional view. In a
+replay, seek across a pool or show closing time and compare the result
+with a fresh view at the same instant once the visible pages refresh.
+
+## El Cortez on Fremont East
+
+Choose **El Cortez** in Places or use `-1205 -3328` at field 128. The
+view stops at the northern pan limit. Look just above the centre of
+the screen. The rear tower is distinct from the low casino, Cabana
+Suites and parking garage. The [hotel history](https://elcortezhotelcasino.com/about-us/timeline/)
+identifies the 15-storey addition.
+
+In the Clark County survey, the continuous roof band over the
+[mapped building](https://www.openstreetmap.org/way/204346639) stands
+52.23–54.14 metres above grade. The [registered inset](../src/cortez.blood)
+uses all 59 positions with four interior samples on this band. Replace
+the low rise of 10 half-samples with the absolute rise of 29 there.
+Retain the original high end and isolated returns pending more evidence.
+Check 27 complete roof cells and 36 front cells in projection. The
+[same sweep](../src/fqsouth.blood) updates 18 near sun cells and two
+regional ones. Casts depend on sun direction and disappear at night.
+
+The pale surface, banding and sparse room lighting are estimates. Only
+the two well-supported front sections receive window contrast. The
+[historic sign](https://npgallery.nps.gov/pdfhost/docs/NRHP/Text/13000010.pdf#page=6)
+belongs on the lower wing. The [new north entrance sign](https://www.yesco.com/yesco-fabricates-installs-new-signage-for-historic-el-cortez-hotel-casino-in-las-vegas/)
+is also separate. Leave both off the tower.
+
+## Golden Nugget and Carson Tower
+
+In Places choose **Golden Nugget** or pan to `-1578 -3120`. The
+[resort map](https://www.goldennugget.com/globalassets/las-vegas/_pdf/3212917-gnlv-property-maps-april-2025-10_ae20251215.pdf#page=1)
+distinguishes Carson from Rush. Look just right of centre for the
+short return of the [Carson wing](https://www.openstreetmap.org/way/206151448).
+The original 62 metre model was cut off at the interior coverage limit.
+
+The [surface check](../src/carsonfinish.blood) matches both exposures,
+the original 1,310-cell site and the cover mask. It admits 33 more
+wall samples after checking the surrounding footprint out to three
+columns and four rows. Use the same Carson material on these samples
+and preserve the other fronts, signs, courtyard and garage. The 39
+further roof samples remain unchanged because their surrounding pixels
+can include another structure.
+
+The [ground samples](../src/carsonsun.blood) are separate from the
+projected wall. The Clark County returns on this strip of the wing
+range from 61.79 to 62.16 metres above grade. Only 51 supported
+positions enter the sun calculation. They occupy 17 local tiles
+and six regional cells. Protect the 33 wall samples from the shadow
+that originally fell on the low surface behind them. Check field 128,
+an odd pan, 256 and 360. The moving shadow must leave at night.
+
+## Other downtown checks
+
+* [Main Street Station](https://www.openstreetmap.org/way/1459535527)
+  and both California towers are present. Circa hides some of the east
+  wing in this view. Recheck the lower connection to the Sky Walk with
+  a source showing its height and clearance.
+* The Downtown Grand towers and the tall part of The D already appear.
+  Resolve the canopy in front of The D before changing the lower wing.
+* Keep the [Fremont](https://www.openstreetmap.org/way/699874292)
+  podium under review. The older ground survey predates the
+  [food hall expansion](https://investors.boydgaming.com/2022-11-17-Fremont-Hotel-and-Casino-to-Debut-All-New-Food-Hall-this-December).
+  Rebuilding the lower parts needs a reliable view of the areas that
+  the current model hides. Verify the Golden Gate extension and the
+  north Plaza roof boundary before extending either outline.

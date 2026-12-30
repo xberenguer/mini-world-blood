@@ -59,6 +59,7 @@ struct WebSheet {
     valley:Valley=Valley{bytes:Vec.filled(0,0u8)}
     plan:Option<NorthCorrections> = .None
     sites:NorthSites=NorthSites{}
+    towers:NorthTowers=NorthTowers{}
     decoded:bool=false
     north_step:NorthPass=.Sites,valley_step:ValleyPass=.Venues
     west:WestSheet=WestSheet{}
@@ -182,9 +183,13 @@ fn web_decode(mut s:WebSheet,map:South,part:i32,sliced:bool,mut west:Vec<u8>,sum
             if !matched {s.bands=std.num.min(s.bands,part-1)}
             if part==2 {
                 s.raw=Vec.filled(0,0u8)
-                if sliced && matched && s.bands>=2 && map.solar.data is .Some(sun) {
-                    s.plan=web_north_plan(s.north,sun,map.survey_time,std.bytes.load_u32_le(s.header,32))
+                s.towers=NorthTowers{}
+                if matched && s.bands>=2 && map.solar.data is .Some(sun) {
+                    let crc=std.bytes.load_u32_le(s.header,32)
+                    if s.north.survey_time==map.survey_time {s.towers=north_towers(s.north,crc,sun)}
+                    if sliced {s.plan=web_north_plan(s.north,sun,map.survey_time,crc)}
                 }
+                s.north.carson=s.towers.carson
             } else {
                 s.valley.bytes=move s.raw
                 s.raw=Vec.filled(0,0u8)
@@ -287,9 +292,12 @@ fn web_install(mut map:South,part:i32,move s:WebSheet)->bool {
             map.solar.epoch= -1
         }
         map.level= -1
+        let towers=if s.bands>=2 {north_towers_visible(s.towers,s.north)} else {NorthTowers{}}
+        north_towers_install(mut map.solar,towers)
         map.north=.Some(move s.north)
         map.solar.bands=s.bands
         if s.rows.len()!=0 {map.solar.plants.north=.Some(move s.rows)}
+        fremont_faces_install(mut map)
     } else if part==3 {
         map.valley=.Some(move s.valley)
         map.solar.bands=s.bands
@@ -987,6 +995,44 @@ test "Web north cast length is bounded before allocation" {
     assert web_cast_size(NC_LIMIT.to_i32()) && !web_cast_size(NC_LIMIT.to_i32()+20)
 }
 
+test "Web Carson sun requires both the raw North check and committed hotel permission" {
+    let map=no_extension()
+    let t=NorthTowers{cortez:true,carson:true}
+    let pending=WebSheet{towers:t,bands:2}
+    pending.north.hotels=NUGGET_SITE
+    pending.north.carson=true
+    assert !web_install(mut map,2,move pending)
+    assert !map.solar.carson
+    let denied=WebSheet{ready:true,towers:t,bands:2,north_step:.Done}
+    denied.north.hotels=NUGGET_SITE
+    assert web_install(mut map,2,move denied)
+    assert !map.solar.carson && map.solar.cortez
+    let allowed=WebSheet{ready:true,towers:t,bands:2,north_step:.Done}
+    allowed.north.hotels=NUGGET_SITE
+    allowed.north.carson=true
+    assert web_install(mut map,2,move allowed)
+    assert map.solar.carson && map.solar.cortez
+    let stale=WebSheet{ready:true,towers:t,bands:1,north_step:.Done}
+    stale.north.hotels=NUGGET_SITE
+    stale.north.carson=true
+    assert web_install(mut map,2,move stale)
+    assert !map.solar.carson && !map.solar.cortez
+}
+
+test "Web El Cortez stays staged until North commits and clears on an unmatched sheet" {
+    let map=no_extension()
+    let towers=NorthTowers{cortez:true}
+    let partial=WebSheet{bands:2,towers:towers}
+    assert !web_install(mut map,2,move partial)
+    assert !map.solar.cortez && !map.solar.fq_south
+    let ready=WebSheet{ready:true,bands:2,towers:towers}
+    assert web_install(mut map,2,move ready)
+    assert map.solar.cortez && !map.solar.fq_south
+    let stale=WebSheet{ready:true,bands:1,towers:towers}
+    assert web_install(mut map,2,move stale)
+    assert !map.solar.cortez && !map.solar.fq_south
+}
+
 test "Web staged North mask keeps uncovered samples and the next row" {
     let box=MapBox{left:NORTH_LEFT,right:NORTH_LEFT+2,top:NORTH_TOP,bottom:NORTH_TOP+1}
     let cover=[1u8,0u8]
@@ -1215,25 +1261,23 @@ test "Web zoom steps and reset leave the replay, camera, tour and clock input al
     words[3]=1
     words[8]=7
     let normal=city.lens.width
-    for direction in [1i32,1,0,-1,2,0] {
-        let previous=city.lens.target
-        words[9]=direction
+    // Native detail is the closest interactive stop. Check both
+    // directions, saturation at that stop, malformed input and reset.
+    for step in [(1i32,128i32),(-1,160),(-1,192),(1,160),(2,160),(0,128),(1,128)] {
+        words[9]=step.0
         web_dispatch(mut city,mut nav,mut input,mut clock,words,1000,1798428600000)
-        if direction==1 {assert city.lens.target<previous}
-        else if direction== -1 {assert city.lens.target>previous}
-        else if direction==0 {assert city.lens.target==normal}
-        else {assert city.lens.target==previous}
+        assert city.lens.target==step.1 && city.lens.width==normal
     }
     // Neither a malformed command nor the empty next frame resets a tap.
     words[3]=2
-    words[9]=1
+    words[9]= -1
     words[12]=7
     words[13]=0
     words[14]=1
     web_dispatch(mut city,mut nav,mut input,mut clock,words,1001,1798428600001)
     words[3]=0
     web_dispatch(mut city,mut nav,mut input,mut clock,words,1002,1798428600002)
-    assert city.lens.target<normal && city.lens.width==normal
+    assert city.lens.target==160 && city.lens.width==normal
     assert nav.choice==13 && nav.start_ms==500 && city.pan.x==320 && city.pan.y==224
     assert clock.replay && clock.shift== -123456 && input.keys.count==0 && input.pointer.count==0
 }
