@@ -201,7 +201,7 @@ priv fn la_season_ink(color:u32,kind:u32,point:MojaveSample)->u32 {
 
 @inline
 priv fn la_area_color(mut block:LaNightBlock,d:[u8],grid:LaGrid,yards:[u8],fade:f64,
-        detail:[u8],mix:i32,u:f64,v:f64,scale:f64,tint:[u32],distant:i32,light:BasinLight,
+        detail:[u8],mix:i32,cache:LaDetail,grain:i32,u:f64,v:f64,scale:f64,tint:[u32],distant:i32,light:BasinLight,
         sun:MojaveSun,phase:MojavePhase)->u32 {
     if u<0.0 || u>=128000.0 || v<0.0 || v>=96000.0 {return 0x060912}
     let x=std.f64.clamp(u*scale-0.5,0.0,grid.width.to_f64()-1.000001)
@@ -222,6 +222,7 @@ priv fn la_area_color(mut block:LaNightBlock,d:[u8],grid:LaGrid,yards:[u8],fade:
     let dark=light.level==0 || (light.level<65536 && (light.sky.r|light.sky.g|light.sky.b)<128)
     let base=if dark {0u32} else {la_area_rgb(d,grid.colors+i,pitch,tx,ty)}
     let patch=if mix>0 && kind!=8 {la_material_delta(detail,u,v)} else {0x808080u32}
+    let delta=if grain>0 && kind!=8 && !dark {la_detail_delta(cache,u,v)} else {0}
     let night=0u32
     if light.level<65536 {
         let glow=if kind==8 {0i32} else {la_area_glow(d,u,v)}
@@ -246,7 +247,8 @@ priv fn la_area_color(mut block:LaNightBlock,d:[u8],grid:LaGrid,yards:[u8],fade:
         if dark {return night}
     }
     let site=LA_BASIN_SEASONS+24*((u/200.0).to_u64()+640*(v/200.0).to_u64())
-    let fine=la_material_color(base,patch,mix)
+    let tint8=la_material_color(base,patch,mix)
+    let fine=if delta==0 {tint8} else {la_material_color(tint8,(delta+128).to_u32()*0x010101,grain)}
     let measured=if kind!=8 && fade>0.0 {la_yard_base(yards,u-32000.0,v-32000.0,fine,fade)} else {fine}
     // Non-growing ground below the snow line needs no monthly observations.
     let phase_color=if kind==8 || (kind>4 && mojave_height(d,site)<=LA_SNOW_LINE) {measured}
@@ -273,11 +275,14 @@ priv fn la_night_distance(z:f64)->i32 {
     std.f64.round(224.0-152.0*roof_curve((z-0.035)/0.56)).to_i32()
 }
 
-fn la_area_ground(mut ground:[u32],mut tint:[u32],data:[u8],yards:[u8],detail:[u8],
+fn la_area_ground(mut ground:[u32],mut tint:[u32],data:[u8],yards:[u8],detail:[u8],cache:LaDetail,
         v:LaView,light:BasinLight,ms:i64) {
     if data.len()!=LA_BASIN_BYTES || ground.len()!=1280*832 || v.zoom<=0.0 {return}
     let grid=la_grid(v.zoom<0.046)
     let mix=la_material_weight(detail.len(),v.zoom)
+    let grain=if cache.pages.len()!=4*LA_DETAIL_BODY || mix==0 {0} else {
+        (roof_curve((v.zoom-0.9)/1.55)*218.0+0.5).to_i32()
+    }
     let fade=if yards.len()==LA_YARD_BYTES {172.0*roof_curve((v.zoom-0.17)/0.53)} else {0.0}
     let sun=mojave_sun(mojave_sky(ms),LA_ORIGIN_E+v.east.to_i32(),LA_ORIGIN_N+v.north.to_i32())
     let phase=mojave_phase(ms)
@@ -293,7 +298,7 @@ fn la_area_ground(mut ground:[u32],mut tint:[u32],data:[u8],yards:[u8],detail:[u
         let row=y.to_u64()*1280
         for x in 0i32..1280 {
             let p=la_ground_axes(v,col[x.to_u64()],b)
-            ground[row+x.to_u64()]=la_area_color(mut block,data,grid,yards,fade,detail,mix,p.x-LA_WEST,LA_NORTH-p.y,
+            ground[row+x.to_u64()]=la_area_color(mut block,data,grid,yards,fade,detail,mix,cache,grain,p.x-LA_WEST,LA_NORTH-p.y,
                 scale,tint,distant,light,sun,phase)
         }
     }
@@ -320,6 +325,7 @@ test "LA basin grid owns all planar words and its seasonal tail" {
 // elevation, measured night light and seasonal colors. Never stretch the
 // last city over new coordinates or block a drag waiting for a full survey.
 fn la_land_preview(mut ground:[u32],data:[u8],v:LaView,l:BasinLight,ms:i64) {
+    let empty=LaDetail{}
     if data.len()!=LA_BASIN_BYTES || ground.len()!=1280*832 || v.zoom<=0.0 {return}
     let grid=la_grid(v.zoom<0.046)
     let scale=1.0/grid.step
@@ -333,7 +339,7 @@ fn la_land_preview(mut ground:[u32],data:[u8],v:LaView,l:BasinLight,ms:i64) {
         let a=0u32
         for k in 0i32..161 {
             let p=la_ground(v,(k*8).to_f64(),(j*8).to_f64())
-            let b=la_area_color(mut block,data,grid,[],0.0,[],0,p.x-LA_WEST,LA_NORTH-p.y,
+            let b=la_area_color(mut block,data,grid,[],0.0,[],0,empty,0,p.x-LA_WEST,LA_NORTH-p.y,
                 scale,[],distant,l,sun,phase)
             if k>0 {
                 for i in 0u64..8 {cur[(k-1).to_u64()*8+i]=twilight(b,a,i.to_u32()*32)}

@@ -13,6 +13,7 @@ import tempfile
 from la_basin_sources import AIR, load_naip, verify, verify_naip
 from pack_sphere import crc32c
 
+DIGEST = "0c2bf3176d70371446db98b6cd1fdb240862cc61b6be22896c67264f556d430f"
 W, H = 16000, 12000
 WEST, NORTH = 320000, 3808000
 SIZE = 64 + W * H // 2 + 4
@@ -99,7 +100,7 @@ def make(folder, basin, output):
                     valid += ok
                     gaps += missing
             print(window.name, valid, gaps, flush=True)
-        if valid < 100000000 or gaps > 1000000:
+        if (valid, gaps) != (135735876, 556):
             raise ValueError("Check missing data or sea classification")
         grid.flush()
         del grid
@@ -108,6 +109,8 @@ def make(folder, basin, output):
         crc = crc32c(body)
         scratch.write(struct.pack("<I", crc))
         scratch.flush()
+        if crc != 0x09fe2c4c or sha256(body + struct.pack("<I", crc)).hexdigest() != DIGEST:
+            raise ValueError("Unexpected material edition")
         os.link(scratch.name, output)
     print("Valid, missing, codes", valid, gaps, counts.tolist())
     print(SIZE, f"{crc:08x}", sha256(output.read_bytes()).hexdigest())
