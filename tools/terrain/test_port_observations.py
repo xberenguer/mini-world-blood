@@ -37,11 +37,18 @@ def line(t=T, **kwargs):
     return ",".join(str(data[k]) for k in FIELDS)+"\n"
 
 
+def vdm(pyais, msg_type, **values):
+    from inspect import signature
+    args = (dict(talker_id="AIVDM") if "talker_id" in signature(pyais.encode_dict).parameters
+            else dict(sentence_type="VDM"))
+    return pyais.encode_dict(dict(msg_type=msg_type, mmsi=1, **values), seq_id=1, **args)
+
+
 class TrafficTests(unittest.TestCase):
     def test_categories_and_position_validation(self):
-        self.assertEqual([category(k) for k in [70, 85, 60, 52, 50, 37]], [1, 2, 3, 4, 5, 0])
+        self.assertEqual([category(k) for k in [70, 85, 60, 52, 50, 37]], [11, 2, 3, 4, 5, 8])
         for args in [dict(cog=360, heading=511), dict(length=0), dict(width=88), dict(sog=48),
-                     dict(longitude=-119), dict(latitude=float("nan")), dict(vessel_type=37)]:
+                     dict(longitude=-119), dict(latitude=float("nan")), dict(vessel_type=0)]:
             self.assertIsNone(sample(row(**args)))
         self.assertEqual(sample(row(sog=0, status="5")).state, 1)
         self.assertEqual(sample(row(sog=0, status="1")).state, 2)
@@ -110,6 +117,52 @@ class TrafficTests(unittest.TestCase):
             run(source, Receiver(SEA), f, lambda:T)
             self.assertEqual(list(directory.iterdir()), [])
 
+    def test_never_infer_box_decks_from_a_cargo_code(self):
+        for code in range(70, 80):
+            self.assertEqual(category(code), 11)
+            self.assertEqual(category(code, "container"), 1)
+            self.assertEqual(category(code, "bulk"), 10)
+            self.assertEqual(category(code, "unknown"), 11)
+        self.assertEqual(category(82, "container"), 2)
+        self.assertEqual(category(36, "bulk"), 7)
+        for code, kind in ((30, 6), (36, 7), (37, 8), (33, 9), (53, 9), (51, 9), (90, 12)):
+            p = sample(row(vessel_type=code, length=7, width=2, heading=0))
+            self.assertEqual((p.kind, p.size, p.beam), (kind, 7, 2))
+            self.assertLess(p.angle, 1.3)
+            record = RECORD.unpack_from(pack([[p]], SEA, T, True, verbose=False), 28)
+            self.assertEqual(record[6:9], (70, 20, kind))
+
+    def test_drifting_craft_never_use_course_as_a_parked_heading(self):
+        for h in ("", 511, None):
+            self.assertIsNone(sample(row(vessel_type=37, sog=0, heading=h, cog=22)))
+            self.assertIsNotNone(sample(row(vessel_type=36, sog=3.7, heading=h, cog=22)))
+        for length, width in ((3.9, 2), (4.0, 1.1), (6.0, 4.0), (12.0, 0.0)):
+            self.assertIsNone(sample(row(vessel_type=30, length=length, width=width)))
+
+    def test_nmea_class_b_static_join_and_extended_position(self):
+        try:
+            import pyais
+        except ImportError:
+            self.skipTest("optional pyais required for local radio")
+        def encode(msg_type, **values):
+            return vdm(pyais, msg_type, **values)
+        dims = dict(ship_type=36, to_bow=7, to_stern=4, to_port=2, to_starboard=1)
+        pos = dict(lon=-118.24, lat=33.68, heading=511, course=80, speed=3.2, second=T%60)
+        feed = Receiver(SEA, Radio())
+        boat = encode(18, **pos)[0]
+        self.assertFalse(feed.feed(boat, T))
+        self.assertFalse(feed.feed(encode(24, partno=0)[0], T))
+        self.assertFalse(feed.feed(boat, T))
+        self.assertFalse(feed.feed(encode(24, partno=1, **dims)[0], T))
+        self.assertFalse(feed.feed(encode(1, **pos)[0], T))
+        self.assertTrue(feed.feed(boat, T))
+        self.assertEqual(RECORD.unpack_from(feed.snapshot(T), 28)[6:10], (110,30,7,0))
+        self.assertFalse(feed.feed(boat, T+900))
+        fresh = Receiver(SEA, Radio())
+        result = [fresh.feed(line, T) for line in encode(19, **pos, **dict(dims, ship_type=37))]
+        self.assertTrue(result[-1])
+        self.assertEqual(RECORD.unpack_from(fresh.snapshot(T), 28)[8:10], (8,0))
+
     def test_nmea_class_a_and_equipment_expiry(self):
         try:
             import pyais
@@ -117,8 +170,7 @@ class TrafficTests(unittest.TestCase):
             self.skipTest("optional pyais required for local radio")
         def encode(msg_type, **values):
             # Use an invalid one-digit test identity, never a real ship.
-            return pyais.encode_dict(dict(msg_type=msg_type, mmsi=1, **values),
-                                     sentence_type="VDM", seq_id=1)
+            return vdm(pyais, msg_type, **values)
         feed = Receiver(SEA, Radio())
         a, b = encode(5, ship_type=70, to_bow=113, to_stern=29, to_port=12, to_starboard=11)
         def pos(t=T, k=1):

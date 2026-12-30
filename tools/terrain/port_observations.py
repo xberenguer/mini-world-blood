@@ -50,31 +50,44 @@ def utc(text):
     return int(stamp.timestamp())
 
 
-def category(code):
+# PAI1 keeps the original five classes. A 7x message alone says
+# cargo, not what is on deck. Only a positive local type match can
+# select container (1) or bulk (10) instead of general cargo (11).
+TYPES = ("", "container", "tanker", "passenger", "tow", "pilot", "fishing",
+         "sail", "pleasure", "service", "bulk", "cargo", "other")
+
+
+def category(code, hull=""):
     if 70 <= code <= 79:
-        return 1
+        return {"container": 1, "bulk": 10}.get(hull, 11)
     if 80 <= code <= 89:
         return 2
-    if 60 <= code <= 69 or code == 40:
+    if 60 <= code <= 69 or 40 <= code <= 49:
         return 3
     if code in (31, 32, 52):
         return 4
-    return 5 if code == 50 else 0
+    if code in (33, 34, 51, 53, 54, 55, 58, 59):
+        return 9
+    if 90 <= code <= 99 or code == 35:
+        return 12
+    return {50: 5, 30: 6, 36: 7, 37: 8}.get(code, 0)
 
 
 def sample(row):
     # Never guess unknown dimensions, a missing direction or a mixed
-    # position and timestamp. Skip small craft and personal vessels.
-    kind = category(int(row["vessel_type"]))
+    # position and timestamp. Treat unverified cargo as general cargo.
+    kind = category(int(row["vessel_type"]), row.get("hull", ""))
     if not kind:
         return None
     length, beam = float(row["length"]), float(row["width"])
     lon, lat = float(row["longitude"]), float(row["latitude"])
     speed = float(row["sog"]) * 1852 / 3600
-    if not (10 <= length <= 430 and 3 <= beam <= min(75, length * 0.6)
+    small = kind in (6, 7, 8, 9, 12)
+    if not ((4 if small else 10) <= length <= 430 and
+            (1.2 if small else 3) <= beam <= min(75, length * 0.6)
             and -118.3 <= lon <= -118.111 and 33.605 <= lat <= 33.812 and 0 <= speed <= 24):
         return None
-    if kind < 3 and (length < 75 or beam < 12 or speed > 13):
+    if kind in (1, 2, 10, 11) and (length < 75 or beam < 12 or speed > 13):
         return None
     e, n = projected(lon, lat)
     if not (EXTENT[0] < e < EXTENT[2] and EXTENT[1] < n < EXTENT[3]):
@@ -82,14 +95,15 @@ def sample(row):
     # Grid north in the same UTM projection as the map.
     a, b = projected(lon, lat + 0.0001)
     rotation = math.degrees(math.atan2(a-e, b-n))
-    heading, course = float(row["heading"] or -1), float(row["cog"] or -1)
+    heading, course = (float(row[k]) if row[k] not in ("", None) else -1
+                       for k in ("heading", "cog"))
     if not 0 <= heading < 360:
         if not (0 <= course < 360 and speed > 0.5):
             return None
         heading = course
     if not 0 <= course < 360:
         course = heading
-    status = row["status"]
+    status = str(row["status"])
     state = (1 if status == "5" else 2 if status == "1" else 0) if speed < 0.4 else 0
     return Sample(utc(row["base_date_time"]), e, n, (heading+rotation) % 360,
                   (course+rotation) % 360, speed, length, beam, kind, state)
@@ -152,7 +166,7 @@ def aligned(samples, sea):
     while i < len(samples):
         a = samples[i]
         j = i+1
-        if a.state == 1 and a.kind in (1, 2):
+        if a.state == 1 and a.kind in (1, 2, 10, 11):
             while j < len(samples):
                 q = samples[j]
                 if (q.state != 1 or q.kind != a.kind or q.size != a.size or q.beam != a.beam
