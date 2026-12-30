@@ -1,0 +1,108 @@
+namespace projector
+
+test "LA Depot both handoffs keep the single box on its support with room to reverse" {
+    let q=depot_slot(DEPOT_PICK)
+    assert q.tag==65 && q.length==12.19 && depot_height(q)==2.591
+    let parked=depot_move( -1)
+    assert depot_move(0)==parked && depot_move(359999)==parked
+    assert depot_move(depot_cycle(1790535960000))==parked
+    assert depot_move(depot_cycle(1790692200000+30600000))==parked
+    let previous=parked
+    let transfers=0i32
+    for sample in 0i32..36000 {
+        let age=10*sample
+        let p=depot_move(age)
+        if p.aboard!=previous.aboard {transfers+=1}
+        assert !(p.aboard && p.locked)
+        if p.locked {
+            assert p.along==0.0 && p.handler==p.across
+            assert std.f64.abs(p.jaws-p.base-2.591)<0.000001
+        } else if p.aboard {
+            assert p.across==DEPOT_LANE && p.base==DEPOT_BED && p.along==p.tractor
+        } else {assert p.base==0.0 && p.along==0.0 && p.across==0.0}
+        if std.f64.abs(p.along-p.tractor)<12.8 && std.f64.abs(p.across-DEPOT_LANE)<2.46 {
+            assert p.base>=DEPOT_BED
+            if !p.aboard {assert p.tractor==0.0}
+        }
+        if p.tractor<12.8 {assert p.handler>=DEPOT_LANE}
+        if p.check>0.0 {assert p.aboard && p.tractor==22.0 && !p.active}
+        assert std.f64.abs(p.tractor-previous.tractor)<0.020
+        assert std.f64.abs(p.handler-previous.handler)<0.017
+        assert std.f64.abs(p.jaws-previous.jaws)<0.0036
+        assert std.f64.abs(p.base-previous.base)<0.0036
+        assert std.f64.abs(p.along-previous.along)<0.020
+        assert std.f64.abs(p.across-previous.across)<0.017
+        previous=p
+    }
+    assert transfers==2
+    let start=1790708760000i64
+    assert depot_move(depot_cycle(start+34000)).locked
+    assert depot_move(depot_cycle(start+53000)).reverse
+    assert depot_move(depot_cycle(start+128000)).check>0.9
+    assert depot_move(depot_cycle(start+306000)).tractor>0.0
+}
+
+priv fn depot_sweep(q:PortAxis,x:f64,y:f64,length:f64,width:f64)->PortAxis {
+    let body=depot_at(q,x,y)
+    body.width=width
+    body.length=length
+    body
+}
+
+test "LA Depot box, spreader, handler and inspection sweeps fit between roofs and parked rows" {
+    let q=depot_slot(DEPOT_PICK)
+    let roof=depot_axis(187.25,34.0,0.0,18.5,0)
+    roof.width=8.0
+    let reefer=depot_axis(179.0,94.15,0.0,8.0,0)
+    reefer.width=14.3
+    for envelope in [
+        depot_sweep(q,0.0,8.75,12.19,19.94),
+        depot_sweep(q,0.0,10.39,12.24,19.30),
+        depot_sweep(q,0.0,14.10,4.10,24.72),
+        depot_sweep(q,11.9,DEPOT_LANE,37.16,2.54),
+        depot_sweep(q,23.25,DEPOT_LANE-1.99,12.75,1.04)
+    ] {
+        for i in 0u64..DEPOT_STACKS.len() {
+            if i!=DEPOT_PICK {assert depot_separate(envelope,depot_slot(i))}
+        }
+        assert depot_separate(envelope,roof) && depot_separate(envelope,reefer)
+    }
+}
+
+test "LA Depot one empty footprint follows the load through afternoon, wet and blocked views" {
+    let ms=1790708760000i64
+    let v=LaView{east:1980.0,north: -30120.0,zoom:32.0}
+    let l=la_camera_sun(ms,v)
+    let q=depot_slot(DEPOT_PICK)
+    let pin=portyard_xy(v,q,0.0,0.0,depot_height(q))
+    let k=(pin.y.to_i32()*1280+pin.x.to_i32()).to_u64()
+    let base=Vec.filled(1280*832,0x55585bu32)
+    let d=Vec.filled(1280*832,0u16)
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(1280*832,0u32)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    for i in 0u64..d.len() {if i%31==11 && i!=k {d[i]=12}}
+    la_depot_pad(mut base,d,v,l,LaWetness{})
+    la_depot_ground(mut base,d,v,l,LaWetness{})
+    copy_pixels(mut a,0,base,0,base.len())
+    la_depot_service(mut a,d,v,l,ms)
+    assert a[k]!=base[k]
+    for (step,dt) in [(0i32,34000i64),(1,72000),(2,128000),(3,360000),(4,0),(5,0)] {
+        copy_pixels(mut b,0,base,0,base.len())
+        if step==4 {la_depot_service_wet(mut b,d,v,l,ms,la_wetness(0.95,0.25))}
+        else if step==5 {la_depot_service(mut b,d[..7],v,l,ms)}
+        else {la_depot_service(mut b,d,v,l,ms+dt)}
+        let diff=0i32
+        for i in 0u64..base.len() {
+            if d[i]!=0 {assert b[i]==0x55585b}
+            if b[i]!=a[i] {diff+=1}
+            if step==5 {assert b[i]==base[i]}
+        }
+        if step<3 {assert b[k]==base[k] && diff>2000}
+        if step==3 {assert diff==0}
+        if step==4 {assert diff>100}
+        if step<5 {assert project(mut pixels,b,mut keys,mut tiles)>0 && ascii_frame(pixels)}
+    }
+}

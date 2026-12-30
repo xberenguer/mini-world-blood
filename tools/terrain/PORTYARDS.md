@@ -3,12 +3,12 @@
 [Both ports](https://xberenguer.github.io/mini-world-blood/la/#view=1798478546000,0,-34000000,324) · [Pier 400](https://xberenguer.github.io/mini-world-blood/la/#view=1798478546000,-1230000,-36150000,2180) · [Berth 404, close](https://xberenguer.github.io/mini-world-blood/la/#view=1798478546000,-1599000,-35920000,6000) · [Long Beach Pier E at night](https://xberenguer.github.io/mini-world-blood/la/#view=1798514508000,2290000,-32900000,4500)
 
 At Berth 404, watch the spreader lift a container clear of the ship,
-travel inland and lower it onto a chassis. Look for the idle raised
+travel inland and lower it onto the apron for a straddle carrier. Look for the idle raised
 booms, two directions of tractor traffic and shadows that follow the
 same sun as the buildings. A carrier has to be alongside for a lift.
 An observed vessel pack can change which berths are active.
 
-<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798478546000,-1599000,-35920000,6000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../docs/gallery/la-quay-lift.webp"><img src="../../docs/gallery/la-quay-lift.gif" alt="Crane trolleys lift containers clear of the ship, roll over the quay and lower them onto waiting chassis."></picture></a>
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798478546000,-1599000,-35920000,6000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../docs/gallery/la-quay-lift.webp"><img src="../../docs/gallery/la-quay-lift.gif" alt="Crane trolleys lift containers clear of the ship and travel over the quay."></picture></a>
 
 This replay covers a complete lift cycle at 20× speed. [See the whole berth and Pier E at night](../../docs/la/HARBOR.md).
 
@@ -63,7 +63,9 @@ are approximations.
 The vessel pass supplies moored cargo hulls for the same timestamp. An
 operating crane must line up with the middle half of a nearby hull, with
 at most 13 m of quay clearance. The 126 s cycle moves a 12.19 m box from
-a modeled 22 m stack top to 38 m and then down to the 1.4 m chassis.
+a modeled 22 m stack top to 38 m and then down to the transfer lane.
+The spreader pauses from second 66 through 69 to release its twistlocks.
+A container changes hands once. It keeps the same dimensions and paint.
 When secured and departure times are available, Blood reserves five
 simulated minutes on either side of the call and starts only complete
 cycles. A missing timestamp leaves that end of the window open.
@@ -71,6 +73,39 @@ Tractors circulate on terminal lanes. Even with observations, the boxes,
 truck movements, work assignments and loading times are simulated. This
 pass covers selected container yards. Rail transfers, gate queues, bulk
 cargo and individual yard cranes remain future work.
+
+### Vehicle handoffs
+
+* The [Port of Los Angeles](https://portoflosangeles.org/news/digital-library)
+  shows yard tractors queuing under working cranes. Conventional bays
+  receive the box on a stopped 1.4 m chassis. Watch an empty frame pick
+  up its load at Everport with `--la-view 1798478552080 -3048198 -34099785 6700`.
+* [TraPac](https://www.trapac.com/news/port-technology-moving-up-out/)
+  describes landing cargo on the apron before pickup by a straddle
+  carrier. [Pier 400](https://www2.apmterminals.com/en/los-angeles/practical-information/news-and-alerts/2025/250625-pier-400-auto-strad-pilot)
+  also uses automated straddle carriers. The model stages the machine
+  13 m back until the crane clears. At second 95 it grips the grounded
+  box and lifts it 1.3 m. Frame proportions use a
+  [Kalmar carrier](https://www.kalmarglobal.com/4ad21b/globalassets/equipment/shuttle-carriers/shuttle-carrier-datasheet.pdf#page=4)
+  as a size reference. Try `1798478546146 -1607131 -35939612 6700`.
+* [Long Beach Container Terminal](https://www.lbct.com/how-advanced-terminal-technology-improves-turn-times/)
+  uses automated guided vehicles. The model sends a low battery platform
+  without a cab. Try `1798514494030 2311426 -32897684 6700` at Pier E.
+
+These assignments, vehicle designs and loading times are illustrative.
+The 2026-12-30 survey check swept 151 exchange bays and 44 haul lanes,
+including space for the tractor cab. Bay margins were at least 4.29 m to
+water and 20.23 m to a roof. Haul routes leave 13.25 m to water and
+2.31 m to a roof. Terminate them before corners or surveyed obstructions.
+The two LA TiL faces have three buildings beside the lane. Keep the
+breaks at those buildings until an onward connection is surveyed.
+
+For the same change, 18 native camera pairs covered the three sites
+in daylight, dusk and night at 1.48× and 6.10×. On the central 500 × 205
+samples of each final ASCII frame the largest mean luminance change
+was 0.59 on a 255 scale. Contrast changed by at most 0.36 standard
+deviation units. The share with a channel range of at least 100 changed
+by at most 0.14 percentage points.
 
 ## Reproduce and check
 

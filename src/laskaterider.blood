@@ -1,0 +1,102 @@
+namespace projector
+
+@inline
+priv fn skate_joint(v:LaView,q:SkateRider,along:f64,side:f64,up:f64)->MapPin {
+    skate_xy(v,q.e+along*q.de-side*q.dn,q.n+along*q.dn+side*q.de,q.h+up)
+}
+
+// A standing figure fits in roughly four rows of the final ASCII
+// display at 32x. Emphasize the tilt, board, jersey and helmet.
+// The elbow and knee pads share the dark limb strokes.
+priv fn skate_draw(mut g:[u32],d:[u16],v:LaView,l:BasinLight,q:SkateRider,id:i32,alpha:i32) {
+    let z=v.zoom
+    let mid=skate_joint(v,q,0.0,0.0,0.0)
+    if alpha<=0 || !grand_in(mid,2.0*z+3.0) {return}
+    let jerseys=[0xc34c39u32,0x315492,0x2e7d76,0xce8337,0x904469,0x443b60]
+    let skin=[0xb67143u32,0xd49965,0x87482f,0xe7b08a]
+    let shirt=sun_pixel(jerseys[(id%6).to_u64()],0x2c2432,l.sky)
+    let arm=sun_pixel(skin[(grain(id,83)%4).to_u64()],0x251c29,l.sky)
+    let gear=sun_pixel(0x292737,0x161523,l.sky)
+    let lid=sun_pixel(if id%3==0 {0xf0d69au32} else {0x232538},0x191924,l.sky)
+    let crouch=q.bend
+    let head_h=1.61-0.51*crouch
+    let hip=skate_joint(v,q, -0.08,q.lean*0.64,0.87-0.30*crouch)
+    let neck=skate_joint(v,q,0.075+0.09*crouch,q.lean*1.05,head_h-0.23)
+    let head=skate_joint(v,q,0.12+0.12*crouch,q.lean*1.12,head_h)
+    if l.strength>0 {
+        // A shadow crossing a transition stops on its slope instead
+        // of continuing through the wall onto the path beyond.
+        let axis=la_ground_axes(LaView{},l.shift.x, -l.shift.y)
+        let cast=head_h+0.08
+        for j in 1i32..=9 {
+            let reach=cast*j.to_f64()/9.0
+            let h=skate_surface(q.e+reach*axis.x,q.n+reach*axis.y)
+            if h>q.h+head_h-reach {
+                cast=reach
+                break
+            }
+        }
+        la_brush(mut g,d,v,mid,pacific_cast(head,cast,v,l),0.17*z,0x282336,alpha*l.strength/218,false)
+    }
+    let flat=1.0/std.f64.sqrt(1.0+q.pitch*q.pitch)
+    let front=skate_joint(v,q,0.41*flat,0.0,0.41*flat*q.pitch+0.04)
+    let back=skate_joint(v,q, -0.41*flat,0.0, -0.41*flat*q.pitch+0.04)
+    la_brush(mut g,d,v,back,front,0.078*z,gear,alpha,false)
+    for side in [ -1.0f64,1.0] {
+        let foot=skate_joint(v,q,0.225*side*flat,0.0,0.225*side*flat*q.pitch)
+        let knee=skate_joint(v,q,side*(0.19+0.13*crouch),q.lean*0.24,0.43-0.15*crouch)
+        let elbow=skate_joint(v,q,0.41*side,q.lean*0.78,head_h-0.48+0.16*q.lean*side)
+        let hand=skate_joint(v,q,0.59*side,q.lean*0.72,head_h-0.60+0.25*q.lean*side)
+        la_brush(mut g,d,v,foot,knee,0.056*z,gear,alpha,false)
+        la_brush(mut g,d,v,knee,hip,0.068*z,gear,alpha,false)
+        la_brush(mut g,d,v,neck,elbow,0.057*z,gear,alpha,false)
+        la_brush(mut g,d,v,elbow,hand,0.041*z,arm,alpha,false)
+    }
+    la_brush(mut g,d,v,hip,neck,0.17*z,shirt,alpha,false)
+    la_brush(mut g,d,v,neck,head,0.079*z,arm,alpha,false)
+    la_oval(mut g,d,head,0.061*z,0.054*z,lid,alpha)
+}
+
+priv fn skate_bowl(mut g:[u32],d:[u16],v:LaView,l:BasinLight,day:i32,ms:i64,open:f64,
+        busy:f64,i:i32,path:[(i16,i16)],period:i32,deck:MapPin) {
+    let turn=skate_slot(day,ms,i,period,open)
+    let mix=if i==0 {256i32} else {beach_presence(busy,turn.id)}
+    let alpha=turn.alpha*mix/256
+    if alpha==0 {return}
+    skate_draw(mut g,d,v,l,skate_pose(path,period,deck,turn.time,turn.end),turn.id,alpha)
+}
+
+// Standing places sit 1.15 m from the mapped spectator fence, on
+// level concrete. Each group stays several minutes between changes.
+const SKATE_WATCH:[(i16,i16);13]=[
+    (1158,-1615),(1461,-1511),(1947,-1103),(2099,-822),(2185,-195),
+    (2105,113),(1948,389),(1714,606),(1446,780),(1222,1270),(1313,1888),
+    (1185,2177),(-278,2695)]
+
+fn la_skatepark(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,air:RegionAir,m:PortMetSample) {
+    if !(v.zoom>1.35 && v.zoom<=48.0) || ms<1609459200000 || ms>4102444800000 ||
+            g.len()!=1280*832 || d.len()!=g.len() {return}
+    if !grand_in(skate_xy(v,0.0,0.0,0.0),14.0*v.zoom+4.0) {return}
+    let t=la_location_date(ms,33.987085, -118.475472)
+    let open=skate_open(t,air,m)*roof_curve((v.zoom-1.35)/3.6)
+    if open<=0.0 {return}
+    let day=t.year*10000+t.month*100+t.day
+    let weekend=t.weekday==0 || t.weekday==6 || holiday(t)
+    let busy=(if weekend {0.73f64} else {0.49})+0.27*beach_season(t)
+    for i in 0u64..SKATE_WATCH.len() {
+        let seed=grain(day,i.to_i32()+801)
+        let duration=225000+seed%51*3900
+        let stamp=ms+(seed%6161).to_i64()*151
+        let age=(stamp%duration.to_i64()).to_i32()
+        let id=grain(seed,(stamp/duration.to_i64()).to_i32())
+        let fade=roof_curve(std.num.min(age,duration-age-16000).to_f64()/11800.0)
+        let alpha=(open*fade*beach_presence(0.83*busy,id).to_f64()).to_i32()
+        if alpha<=0 {continue}
+        let (e,n)=SKATE_WATCH[i]
+        let p=skate_xy(v,e.to_f64()*0.01,n.to_f64()*0.01,0.53)
+        grand_person(mut g,d,v,l,p,id,alpha,0.29)
+    }
+    skate_bowl(mut g,d,v,l,day,ms,open,busy,0,SKATE_PATH_DEEP,SKATE_TIME_DEEP,MapPin{x: -9.14,y:20.53})
+    skate_bowl(mut g,d,v,l,day,ms,open,busy,1,SKATE_PATH_LOW,SKATE_TIME_LOW,MapPin{x: -7.13,y: -0.98})
+    skate_bowl(mut g,d,v,l,day,ms,open,busy,2,SKATE_PATH_RUN,SKATE_TIME_RUN,MapPin{x: -7.58,y:9.14})
+}

@@ -1,0 +1,256 @@
+namespace projector
+
+// Distances along the shaft (s) and east of its OSM reference axis (q).
+// The measured deck center is 1.6 m east of that axis. Deck elevation
+// 5.70 m NAVD88 less 0.75 m MSL. Keep the piles rooted at water level.
+@inline
+priv fn belmont_pin(v:LaView,s:f64,q:f64,h:f64)->MapPin {
+    la_xy(v,8390.11-0.2514*s+0.967883278*q, -32881.52-0.967883278*s-0.2514*q,h)
+}
+
+@derive(Copy)
+struct BelmontPaint {
+    deck:i32,fine:i32,shadow:i32,night:i32,concrete:u32,steel:u32,edge:u32,post:u32,glass:u32
+}
+
+priv fn belmont_paint(v:LaView,l:BasinLight,damp:f64)->BelmontPaint {
+    let cover=(la_101_taper((v.zoom-0.073)/0.33)*256.0+0.5).to_i32()
+    let fine=(la_101_taper((v.zoom-0.66)/3.2)*256.0+0.5).to_i32()
+    let dark=256-std.num.clamp(l.level/256,0,256)
+    let slab=la_101_ink(sun_pixel(0xcfc9b9,0x23242a,l.sky),sun_pixel(0x99988d,0x1b2029,l.sky),damp)
+    BelmontPaint{deck:cover,fine:fine,shadow:std.num.clamp(l.strength,0,136)*cover/256,
+        night:dark*cover/256,concrete:slab,steel:sun_pixel(0x505857,0x17202a,l.sky),
+        edge:sun_pixel(0xe8ddcc,0x393835,l.sky),post:sun_pixel(0x736e66,0x151722,l.sky),
+        glass:sun_pixel(0x3d565f,0x131a24,l.sky)}
+}
+
+// A pair of adjacent cross-sections per slab, station and offset.
+const BELMONT_SLAB:[(f64,f64,f64,f64,f64,f64,f64,f64);9]=[
+    ( -84.0, -2.5, -84.0,5.6,164.5, -2.5,164.5,5.6),
+    (164.5, -5.7,164.5,8.9,179.0, -9.0,179.0,12.3),
+    (179.0, -9.0,179.0,12.3,193.5, -5.8,193.5,8.8),
+    (193.5, -2.5,193.5,5.6,303.3, -2.5,303.3,5.6),
+    (306.0, -17.4,301.1,1.5,322.4, -13.1,327.2,1.5),
+    (301.1,1.5,306.0,20.2,327.2,1.5,322.4,15.9),
+    (319.4, -51.8,309.9, -16.3,327.1, -49.8,317.5, -14.2),
+    (309.9,19.1,319.6,54.6,317.5,17.1,327.3,52.5),
+    (298.6, -8.6,298.6, -2.4,305.0, -8.6,305.0, -2.4)
+]
+
+priv fn belmont_slab(mut g:[u32],v:LaView,l:BasinLight,ink:BelmontPaint,index:u64,cast:bool) {
+    let (s0,q0,s1,q1,s2,q2,s3,q3)=BELMONT_SLAB[index]
+    let a=belmont_pin(v,s0,q0,4.95)
+    let b=belmont_pin(v,s1,q1,4.95)
+    let c=belmont_pin(v,s3,q3,4.95)
+    let d=belmont_pin(v,s2,q2,4.95)
+    if cast {
+        if ink.shadow==0 {return}
+        // At the approach the concrete passes over the beach, not water.
+        let high=if index==0 {2.0f64} else {4.95}
+        let u=pacific_cast(a,high,v,l)
+        let w=pacific_cast(b,high,v,l)
+        let x=pacific_cast(c,4.95,v,l)
+        let y=pacific_cast(d,4.95,v,l)
+        la_plane(mut g,[],u,w,x,y,0x081421,ink.shadow)
+        return
+    }
+    let points=[a,b,c,d,a]
+    for j in 0u64..4 {
+        if (index==5 && j==3) || (index==4 && j==1) {continue}
+        let p=points[j]
+        let r=points[j+1]
+        la_plane(mut g,[],p,r,pacific_raise(r,v.zoom, -0.68),pacific_raise(p,v.zoom, -0.68),ink.post,ink.deck)
+    }
+    la_plane(mut g,[],a,b,c,d,ink.concrete,ink.deck)
+    if ink.fine>0 {
+        for j in 0u64..4 {
+            let ends=index==6 || index==7
+            if (j==0 || j==2) && !ends {continue}
+            if (j==1 && (index==4 || index==6)) || (j==3 && (index==5 || index==7)) {continue}
+            if index==4 || index==5 {continue}
+            let p=points[j]
+            let r=points[j+1]
+            la_brush(mut g,[],v,p,r,0.125*v.zoom,ink.steel,ink.fine*3/4,false)
+            la_brush(mut g,[],v,pacific_raise(p,v.zoom,1.07),pacific_raise(r,v.zoom,1.07),
+                0.075*v.zoom,ink.edge,ink.fine,false)
+        }
+    }
+}
+
+// Double posts alternate along the shaft and follow the flared refuge.
+// Only use lamp heads with a cluster above the handrail in the survey.
+const BELMONT_LIGHTS:[(i32,i32);54]=[
+    ( -722, -23),( -722,57),( -540,57),( -358, -24),( -358,55),( -175, -23),( -175,57),
+    (191, -25),(191,58),(372, -23),(374,56),(556, -24),(556,57),(740, -22),(740,56),
+    (922, -24),(923,56),(1106, -24),(1105,56),(1288, -25),(1287,56),(1471, -25),(1470,56),
+    (1655, -54),(1655,85),(1721, -72),(1721,105),(1791,121),(1860, -74),(1860,104),
+    (1927, -59),(1928,88),(2113, -25),(2111,54),(2294, -24),(2294,56),
+    (2477, -25),(2476,55),(2659, -25),(2658,56),(2842, -25),(3030,56),
+    (3060, -171),(3150, -339),(3193, -514),(3269, -492),(3226, -130),
+    (3272,14),(3224,157),(3059,200),(3152,368),(3227,348),(3197,544),(3272,523)
+]
+
+priv fn belmont_lamp(mut g:[u32],v:LaView,l:BasinLight,ink:BelmontPaint,s:f64,q:f64) {
+    let a=belmont_pin(v,s,q,4.95)
+    let b=pacific_raise(a,v.zoom,4.55)
+    if ink.shadow>0 {la_brush(mut g,[],v,a,pacific_cast(b,4.55,v,l),0.062*v.zoom,0x2d3433,
+        ink.shadow*ink.fine/256,false)}
+    la_brush(mut g,[],v,a,b,0.070*v.zoom,ink.steel,ink.fine,false)
+    let span=0.14*v.zoom
+    la_oval(mut g,[],b,span,span*0.66,ink.edge,ink.fine)
+    if ink.night>0 {
+        let gain=ink.night.to_f64()/256.0
+        let foot=belmont_pin(v,s,q+(if q<1.6 {2.0f64} else { -2.0}),4.95)
+        lax_lamp(mut g,[],foot,1.12*v.zoom,0xffcd87,0.225*gain)
+        lax_lamp(mut g,[],b,0.58+0.094*v.zoom,0xffeac4,0.72*gain)
+    }
+}
+
+// A pair of trapezoidal service pavilion wings abut the high fishing rail.
+priv fn belmont_shelter(mut g:[u32],v:LaView,l:BasinLight,ink:BelmontPaint,
+        back:f64,front:f64,q0:f64,q1:f64,h:f64,main:bool) {
+    let mid=0.5*(q0+q1)
+    let slope=if main {2.8f64} else {0.0}
+    let ring=[belmont_pin(v,back+slope,q0,h),belmont_pin(v,back,mid,h),
+        belmont_pin(v,back+slope,q1,h),belmont_pin(v,front-slope,q1,h),
+        belmont_pin(v,front,mid,h),belmont_pin(v,front-slope,q0,h),belmont_pin(v,back+slope,q0,h)]
+    let rise=h-4.95
+    if ink.shadow>0 {
+        for i in 0u64..6 {
+            let a=ring[i]
+            let b=ring[i+1]
+            la_plane(mut g,[],pacific_raise(a,v.zoom, -rise),pacific_raise(b,v.zoom, -rise),
+                pacific_cast(b,rise,v,l),pacific_cast(a,rise,v,l),0x121b25,ink.shadow/2)
+        }
+    }
+    for i in 0u64..6 {
+        let a=ring[i]
+        let b=ring[i+1]
+        if b.x>=a.x {continue}
+        let lo=pacific_raise(a,v.zoom, -rise)
+        let hi=pacific_raise(b,v.zoom, -rise)
+        la_plane(mut g,[],a,b,hi,lo,if i==4 {ink.post} else {tint(ink.concrete, -16)},ink.deck)
+        let x=pacific_mix(a,lo,0.31)
+        let y=pacific_mix(b,hi,0.31)
+        la_plane(mut g,[],x,y,pacific_mix(b,hi,0.78),pacific_mix(a,lo,0.78),ink.glass,ink.fine)
+        for j in 0i32..5 {
+            let u=j.to_f64()*0.25
+            la_brush(mut g,[],v,pacific_mix(a,b,u),pacific_mix(lo,hi,u),0.118*v.zoom,ink.edge,ink.fine,false)
+        }
+    }
+    let roof=if main {sun_pixel(0x797570,0x171c24,l.sky)} else {ink.edge}
+    la_plane(mut g,[],ring[0],ring[1],ring[4],ring[5],roof,ink.deck)
+    la_plane(mut g,[],ring[1],ring[2],ring[3],ring[4],twilight(ink.steel,roof,38),ink.deck)
+    for i in 0u64..6 {
+        la_brush(mut g,[],v,ring[i],ring[i+1],0.093*v.zoom,ink.post,ink.fine,false)
+    }
+    if main {
+        let p=belmont_pin(v,313.2,0.0,h)
+        la_brush(mut g,[],v,p,pacific_raise(p,v.zoom,0.94),0.82*v.zoom,ink.post,ink.fine,false)
+    }
+}
+
+priv fn belmont_pier(mut g:[u32],v:LaView,l:BasinLight,ink:BelmontPaint) {
+    belmont_approach(mut g,v,l,ink)
+    for i in 0u64..BELMONT_SLAB.len() {belmont_slab(mut g,v,l,ink,i,true)}
+    let piles=la_101_taper((v.zoom-0.15)/1.7)
+    let tone=(piles*256.0).to_i32()
+    if tone>0 {
+        for i in 0i32..42 {
+            let s= -71.7+9.14*i.to_f64()
+            for q in [ -1.8f64,5.0] {
+                let a=belmont_pin(v,s,q,if s<0.0 {2.1f64} else {0.0})
+                let b=belmont_pin(v,s,q,4.8)
+                la_brush(mut g,[],v,a,b,0.26*v.zoom,ink.post,tone,false)
+            }
+        }
+        for side in [ -1.0f64,1.0] {
+            for i in 0i32..5 {
+                let q=17.6+i.to_f64()*8.7
+                let s=313.7+(q-17.6)*0.27
+                let a=belmont_pin(v,s,1.5+side*q,0.0)
+                la_brush(mut g,[],v,a,pacific_raise(a,v.zoom,4.82),0.30*v.zoom,ink.post,tone,false)
+            }
+        }
+    }
+    for i in 0u64..BELMONT_SLAB.len() {belmont_slab(mut g,v,l,ink,i,false)}
+    for i in 0i32..41 {
+        let s= -71.7+9.14*i.to_f64()
+        la_brush(mut g,[],v,belmont_pin(v,s, -2.41,4.95),belmont_pin(v,s,5.44,4.95),
+            0.076*v.zoom,ink.steel,ink.fine/4,false)
+    }
+    belmont_gateway(mut g,v,l,ink)
+    for (s,q) in BELMONT_LIGHTS {belmont_lamp(mut g,v,l,ink,s.to_f64()*0.1,q.to_f64()*0.1)}
+    // The archival survey shows remnant columns. No replacement ferry dock.
+    for (s,q) in [(270.6f64,38.6f64),(280.0,49.0),(281.0,26.0),(292.7,38.0)] {
+        let a=belmont_pin(v,s,q,0.0)
+        let b=pacific_raise(a,v.zoom,5.9)
+        la_brush(mut g,[],v,a,b,0.58*v.zoom,ink.post,tone,false)
+        la_oval(mut g,[],b,0.56*v.zoom,0.4*v.zoom,ink.concrete,tone)
+    }
+    belmont_shelter(mut g,v,l,ink, -54.6, -48.8, -2.1,0.9,8.0,false)
+    belmont_shelter(mut g,v,l,ink,174.0,184.0, -7.5, -2.9,8.71,false)
+    belmont_shelter(mut g,v,l,ink,298.5,303.4, -8.5, -2.8,8.0,false)
+    belmont_shelter(mut g,v,l,ink,306.3,319.9, -8.8,11.8,11.54,true)
+}
+
+// Deck entrance frame at station 0.6 and the two observed rows of
+// palms beside the path. The west beach lookout roof lies off the deck.
+priv fn belmont_approach(mut g:[u32],v:LaView,l:BasinLight,ink:BelmontPaint) {
+    if !lah_visible(v,8195.0, -32925.0,8520.0, -32735.0,MapPin{},22.0*v.zoom) {return}
+    let path=[(8200i32,32749i32),(8255,32770),(8308,32789),(8345,32790),(8414,32802),
+        (8411,32830),(8414,32844),(8421,32851),(8432,32855),(8491,32872),
+        (8500,32879),(8506,32888),(8513,32910),(8520,32918)]
+    for i in 1u64..path.len() {
+        let a=la_xy(v,path[i-1].0.to_f64(), -path[i-1].1.to_f64(),0.0)
+        let b=la_xy(v,path[i].0.to_f64(), -path[i].1.to_f64(),0.0)
+        let fade=if i==1 || i==path.len()-1 {ink.deck/3} else {ink.deck}
+        la_brush(mut g,[],v,a,b,1.76*v.zoom,ink.post,fade*3/5,false)
+        la_brush(mut g,[],v,a,b,1.47*v.zoom,ink.concrete,fade,false)
+        la_brush(mut g,[],v,a,b,0.12*v.zoom,ink.edge,fade/2,false)
+    }
+    // 3DEP canopy maxima minus the 3.5 m parking surface.
+    let palms=[(26.4f64,71.6f64,18.4f64),(37.7,71.9,19.0),(59.2,71.1,20.4),
+        (27.4,48.8,12.1),(36.1,48.3,12.7),(45.7,48.8,12.9),(54.6,48.9,11.7),(60.2,48.1,19.2)]
+    let leaf=sun_pixel(0x667037,0x10201d,l.sky)
+    for (q,s,h) in palms {
+        let p=belmont_pin(v, -s,q,0.0)
+        let top=pacific_raise(p,v.zoom,h)
+        if ink.shadow>0 {
+            let tip=pacific_cast(top,h,v,l)
+            la_brush(mut g,[],v,p,tip,0.14*v.zoom,0x172526,ink.shadow,false)
+            la_oval(mut g,[],tip,0.88*v.zoom,0.57*v.zoom,0x172526,ink.shadow)
+        }
+        la_brush(mut g,[],v,p,top,0.16*v.zoom,ink.post,ink.deck,false)
+        la_oval(mut g,[],top,0.8*v.zoom,0.54*v.zoom,leaf,ink.deck)
+        for j in 0i32..7 {
+            let angle=0.898*j.to_f64()+s
+            let a=belmont_pin(v, -s+2.4*std.f64.cos(angle),q+2.4*std.f64.sin(angle),h-0.6)
+            la_brush(mut g,[],v,top,a,0.20*v.zoom,if j%3==0 {tint(leaf,7)} else {leaf},ink.fine,false)
+        }
+    }
+    let roof=sun_pixel(0x8ed3d9,0x112331,l.sky)
+    let p=la_xy(v,8293.1, -32861.1,0.0)
+    let top=pacific_raise(p,v.zoom,3.9)
+    la_brush(mut g,[],v,p,pacific_cast(top,3.9,v,l),1.25*v.zoom,0x202734,ink.shadow,false)
+    la_brush(mut g,[],v,p,top,1.04*v.zoom,ink.glass,ink.deck,false)
+    la_plane(mut g,[],la_xy(v,8294.5, -32863.5,3.9),la_xy(v,8290.5, -32862.1,3.9),
+        la_xy(v,8291.6, -32858.7,3.9),la_xy(v,8295.6, -32860.0,3.9),roof,ink.deck)
+}
+
+priv fn belmont_gateway(mut g:[u32],v:LaView,l:BasinLight,ink:BelmontPaint) {
+    let a=belmont_pin(v,0.6, -2.7,4.95)
+    let b=belmont_pin(v,0.6,6.0,4.95)
+    let h=pacific_raise(a,v.zoom,5.1)
+    let j=pacific_raise(b,v.zoom,5.1)
+    let top=belmont_pin(v,0.6,1.65,12.7)
+    let frame=sun_pixel(0x354654,0x141f2b,l.sky)
+    for p in [a,b] {
+        let u=pacific_raise(p,v.zoom,5.1)
+        la_brush(mut g,[],v,p,pacific_cast(u,5.1,v,l),0.113*v.zoom,0x132028,ink.shadow,false)
+        la_brush(mut g,[],v,p,u,0.15*v.zoom,frame,ink.deck,false)
+        la_brush(mut g,[],v,u,top,0.113*v.zoom,frame,ink.fine,false)
+    }
+    la_brush(mut g,[],v,h,j,0.38*v.zoom,frame,ink.deck,false)
+    la_brush(mut g,[],v,h,j,0.09*v.zoom,ink.edge,ink.fine,false)
+}

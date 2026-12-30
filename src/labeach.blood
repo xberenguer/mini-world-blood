@@ -1,0 +1,119 @@
+namespace projector
+
+// Distance along Playa del Rey and offset inland from the B23
+// 1.5 m contour. Restrict all three dry routes to survey sections
+// between 225 and 475 m south of Ballona Creek.
+priv fn beach_section(s:f64)->PlayaSlice {
+    let i=9u64+std.num.clamp(((s-225.0)/25.0).to_i32(),0,9).to_u64()
+    let a=playa_slice(i)
+    let b=playa_slice(i+1)
+    let f=(s-a.dist)/25.0
+    PlayaSlice{dist:s,mid:a.mid+f*(b.mid-a.mid),run:a.run+f*(b.run-a.run)}
+}
+
+priv fn beach_pin(v:LaView,s:f64,up:f64)->MapPin {
+    bol_pin(v,beach_section(s).mid+up, -s,0.0)
+}
+
+priv fn beach_presence(demand:f64,id:i32)->i32 {
+    let rank=(grain(id,457)%1000).to_f64()*0.001
+    (256.0*roof_curve((demand-rank)*14.0)).to_i32()
+}
+
+@derive(Copy)
+struct BeachVisit {
+    south:f64,up:f64,aisle:f64,approach:f64,arrival:f64,shade:f64
+    opacity:i32,cover:i32,id:i32
+}
+
+// The party carries its things down the dry backshore. On departure
+// the canopy folds before the blanket disappears. Vary the duration,
+// gaps and oblique approach. The same visit survives every zoom.
+priv fn beach_visit(q:BeachDemand,slot:i32,ms:i64)->BeachVisit {
+    let outer=slot%2==0
+    let seed=grain(q.date,slot+99)
+    let period=1220000+grain(seed,59)%2300*1000
+    let elapsed=ms+(grain(seed,79)*47).to_i64()
+    let age=(elapsed%period.to_i64()).to_i32()
+    let id=grain(seed,(elapsed/period.to_i64()).to_i32())
+    let center=244.8+(slot/2).to_f64()*9.7
+    let south=center+(grain(id,6)%390).to_f64()*0.01-1.95
+    let aisle=if outer {center-4.20} else {south-1.25}
+    let front=19.3+(grain(q.date,slot/2+841)%701).to_f64()*0.01
+    let up=front+(if outer {(grain(id,157)%167).to_f64()*0.01}
+        else {7.15+(grain(id,55)%679).to_f64()*0.01})
+    let until=std.num.min(age,period*9/10-age).to_f64()*0.001
+    let shown=beach_presence(q.sit*(if outer {0.83f64} else {0.69}),id)
+    let speed=0.92+(grain(id,14)%54).to_f64()*0.01
+    let walk=(43.5-up)/speed
+    let approach=std.f64.max(0.0,43.5-up-speed*until)
+    let place=roof_curve((until-walk-0.5)/4.0)
+    let shade=roof_curve((until-walk-5.0)/7.0)
+    BeachVisit{south:south,up:up,aisle:aisle,approach:std.f64.min(43.5-up,approach),arrival:place,shade:shade,
+        opacity:(shown.to_f64()*roof_curve(until/2.4)).to_i32(),
+        cover:beach_presence(q.shade*0.71,id+92),id:id}
+}
+
+// Passing walkers have separate lanes. Their motion runs along the
+// beach rather than a screen direction. Swimmers track the instantaneous
+// wet contour a few metres out, clear of the outfall and both rock arms.
+@derive(Copy)
+struct BeachTrack {south:f64,up:f64,power:i32,step:f64,id:i32}
+
+priv fn beach_track(q:BeachDemand,i:i32,ms:i64,level:f64,swim:bool)->BeachTrack {
+    let id=grain(q.date,if swim {i+214} else {i+6})
+    let lane=grain(q.date,i%2)
+    let pace=if swim {265000+lane} else {137000+lane%60000}
+    let count=if swim {9i32} else {18i32}
+    let gap=pace/count
+    let turn=(ms%pace.to_i64()).to_i32()
+    let pass=(turn+gap*i+grain(id,23)%(gap/2))%pace
+    let f=pass.to_f64()/pace.to_f64()
+    let south=241.0+212.0*(if i%2==0 {f} else {1.0-f})
+    let step=std.f64.sin((ms%(864+id%153).to_i64()).to_f64()*6.283185307/(864+id%153).to_f64())
+    let curve=std.f64.sin(south*0.16+id.to_f64())
+    let pos=beach_section(south)
+    let up=if swim {(level-1.5)*pos.run-11.0-(i%3).to_f64()*5.0-(i%2).to_f64()*2.4+0.58*curve}
+        else {11.1+(i%2).to_f64()*2.7+0.55*curve}
+    let power=beach_presence(if swim {q.swim*0.78} else {q.walk},id)
+    BeachTrack{south:south,up:up,step:step,id:id,
+        power:(power.to_f64()*roof_curve(std.f64.min(f,1.0-f)*21.0)).to_i32()}
+}
+
+fn la_beach_visitors(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,air:RegionAir,m:PortMetSample) {
+    if !(v.zoom>1.0 && v.zoom<=48.0) || ms<1577836800000 || ms>4102444800000 ||
+            g.len()!=1280*832 || d.len()!=g.len() ||
+            !grand_in(bol_pin(v,68.0, -347.5,0.0),58.0*v.zoom+5.0) {return}
+    let local=la_location_date(ms,33.95969, -118.45381)
+    let q=beach_demand(local,air,m,playa_access(local))
+    if q.sit<=0.0 && q.swim<=0.0 && q.walk<=0.0 {return}
+    let people=roof_curve((v.zoom-1.3)/3.5)
+    if q.sit>0.0 {
+        let cloth=roof_curve((v.zoom-1.0)/2.6)
+        for i in 0i32..44 {
+            let r=beach_visit(q,i,ms)
+            if r.opacity<=0 || beach_reserved(r) {continue}
+            beach_party(mut g,d,v,l,r,ms,cloth,people)
+        }
+    }
+    if q.walk>0.0 && people>0.0 {
+        for i in 0i32..18 {
+            let p=beach_track(q,i,ms,0.0,false)
+            let power=(people*p.power.to_f64()).to_i32()
+            if power<=0 {continue}
+            beach_prints(mut g,d,v,q,i,p,ms,power)
+            grand_person(mut g,d,v,l,beach_pin(v,p.south,p.up),p.id,power,p.step)
+            if p.id%4==0 {
+                grand_person(mut g,d,v,l,beach_pin(v,p.south+0.57,p.up+0.89),p.id+3,power, -p.step)
+            }
+        }
+    }
+    if q.swim<=0.0 || v.zoom<=2.3 {return}
+    let tide=if m.water.at>0 && m.water.station==9410840 {std.f64.clamp(m.water.height-0.057,0.1,2.0)}
+        else {playa_level(ms/10000*10000)}
+    let detail=roof_curve((v.zoom-2.3)/4.1)
+    for i in 0i32..9 {
+        let p=beach_track(q,i,ms,tide,true)
+        if p.power>0 {beach_swimmer(mut g,d,v,l,p,detail,i%2==0)}
+    }
+}

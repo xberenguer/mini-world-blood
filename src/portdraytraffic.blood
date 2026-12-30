@@ -1,0 +1,125 @@
+namespace projector
+
+// Local automobiles, pickups and panel vans share the grade, the sun
+// and the stop signal with the articulated rigs. Selection is stable
+// for the whole journey, including after a reverse seek.
+priv fn portdray_auto(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,ink:PortInk,
+        rig:PortGateRig,key:i32,kind:i32,power:i32) {
+    let p=portrail_vehicle(q,rig.body)
+    let pickup=kind==1
+    let van=kind==2
+    let length=if van {5.48f64} else if pickup {5.59} else {4.67}
+    let width=if van || pickup {2.02f64} else {1.82}
+    let height=if van {2.38f64} else if pickup {1.84} else {1.49}
+    let body=[0xd7d7d2u32,0xa19b8c,0x7e8790,0x34353d,0xb6b9bb,0xa24539,0x3f5981,0xcec6b2]
+    let hue=if van && key%4==0 {0xdcd8cdu32} else {body[(key/1000%8).to_u64()]}
+    let shade=twilight(hue,twilight(hue,0x121725,42),ink.day)
+    let glass=twilight(0x384659,0x182232,ink.day)
+    let center=if pickup {0.55f64} else if van { -0.42} else { -0.08}
+    let roof=if pickup {2.49f64} else if van {4.34} else {2.83}
+    let fine=power*ink.fine/256
+    for side in [ -0.315f64,0.315] {
+        portyard_box(mut g,d,v,p,l,length*side,0.0,0.0,0.75,width,0.68,0x161823,fine)
+    }
+    portyard_box(mut g,d,v,p,l,0.0,0.0,0.28,length,width,0.71,shade,power)
+    portyard_box(mut g,d,v,p,l,center,0.0,0.99,roof,width-0.11,height-1.09,glass,power)
+    let top=if van {4.22f64} else {roof-0.59}
+    portyard_box(mut g,d,v,p,l,center,0.0,height-0.10,top,width-0.19,0.10,shade,power)
+    if pickup {
+        portyard_box(mut g,d,v,p,l, -1.69,0.0,0.99,1.8,width-0.35,0.06,ink.steel,fine)
+    } else if van {
+        portyard_box(mut g,d,v,p,l, -1.22,0.0,0.99,2.75,width-0.04,height-1.09,shade,fine)
+    }
+    let night=256-ink.day.to_i32()
+    let tail=if rig.brake {82+night/2} else {night/4}
+    let bulbs=power*(64+ink.fine*3/4)/256
+    for side in [ -0.72f64,0.72] {
+        portyard_lamp(mut g,d,portyard_xy(v,p, -length*0.5,side,0.71),
+            0.78+v.zoom*0.11,0xff4730,bulbs*tail/256)
+        portyard_lamp(mut g,d,portyard_xy(v,p,length*0.5,side,0.74),
+            0.77+v.zoom*0.13,0xfff3da,bulbs*night/336)
+    }
+}
+
+// Green in the direction of travel is modeled. The positions of the
+// stop lines come from the six dated signal-node/approach pairs.
+priv fn portdray_control(mut g:[u32],d:[u16],v:LaView,data:[u32],line:PortDrayLine,
+        ms:i64,ink:PortInk) {
+    if ink.fine==0 || line.id==2 {return}
+    for last in [false,true] {
+        let s=if last {line.last} else {line.stop}
+        if s<=0.0 || line.id==3 && !last {continue}
+        let m=portdray_at(data,line,s)
+        let h=portgate_unit(portdray_at(data,line,s-6.0),m)
+        let a=la_xy(v,m.x+h.y*5.2,m.y-h.x*5.2,0.0)
+        let b=la_xy(v,m.x+h.y*5.2,m.y-h.x*5.2,4.7)
+        if !grand_in(b,3.0*v.zoom+2.0) {continue}
+        la_brush(mut g,d,v,a,b,0.11*v.zoom,ink.steel,ink.fine,false)
+        let signal=portdray_signal(line.id,last,ms)
+        let color=if signal==2 {0x4ce095u32} else if signal==1 {0xffb73b} else {0xff4733}
+        let night=256-ink.day.to_i32()
+        portyard_lamp(mut g,d,b,0.86+v.zoom*0.16,color,ink.fine*(88+night/3)/256)
+    }
+}
+
+priv fn portdray_platoon(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,
+        ink:PortInk,data:[u32],line:PortDrayLine,start:i64,ms:i64,gain:i32)->i32 {
+    let t=(ms-start).to_f64()*0.001
+    if line.id==0 && (t< -50.0 || t>238.0) || line.id==1 && (t<5.0 || t>417.0) ||
+            line.id==2 && (t<50.0 || t>481.0) || line.id==3 && (t< -50.0 || t>325.0) ||
+            line.id==4 && (t< -159.0 || t>269.0) {return 0}
+    let booked=portdray_booking(line.id,start)
+    let count=portdray_headway(line.id,start)
+    let total=0i32
+    for rank in 0i32..std.num.max(count,if booked.active {1i32} else {0}) {
+        let selected=booked.active && rank==0
+        if selected && line.id==0 && t>210.0 {continue}
+        let s=portdray_distance(line,t,rank,selected)
+        if s<0.0 || s>line.length+0.0001 {continue}
+        let power=(gain.to_f64()*portdray_gain(line,s,selected)).to_i32()
+        if power<=0 {continue}
+        let m=portdray_at(data,line,s)
+        let z=portdray_z(line.id,s)
+        if !grand_in(la_xy(v,m.x,m.y,z),7.1*v.zoom+2.0) {continue}
+        let speed=portdray_distance(line,t+0.5,rank,selected)-s
+        let prior=s-portdray_distance(line,t-0.5,rank,selected)
+        let brake=speed<0.028 || speed<prior-0.022 || selected && line.id==1 && t<=5.25
+        let rig=portdray_rig(data,line,q,s,brake)
+        let view=portdray_view(v,z)
+        let key=if selected {booked.cargo} else {auto_seed(start/1000,rank+line.id*38761)}
+        let kind=if selected {if booked.exporting==(line.id==0) {5i32} else {4}}
+            else {portdray_class(line.id,key)}
+        if kind>=3 {
+            portgate_tractor(mut g,d,view,q,l,ink,rig,key,kind!=3,kind==5,power)
+        } else {portdray_auto(mut g,d,view,q,l,ink,rig,key,kind,power)}
+        total+=1
+    }
+    total
+}
+
+priv fn portdray_traffic(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,wet:LaWetness)->i32 {
+    if !portdray_in(v) || g.len()!=1280*832 || d.len()!=g.len() ||
+            ms<1577836800000 || ms>=4102444800000 {return 0}
+    let gain=portyard_power(v.zoom,0.13,0.83)
+    if gain<=0 {return 0}
+    let q=portyard_axis(portyard_quays(),30)
+    let ink=portyard_ink(v,l,wet)
+    let origin=ms-ms%PORTDRAY_PERIOD
+    let data=portdray_roads()
+    let lines=portdray_lines()
+    let count=0i32
+    // Show the high flyover above Terminal Way traffic at the junction.
+    for key in [0u64,1,3,4,2] {
+        let line=lines[key]
+        if key==2 && grand_in(la_xy(v, -1130.0, -33538.0,7.05),46.0*v.zoom+2.0) {
+            // Redraw the high ramp after the cars passing underneath.
+            // Both the static and live layers share exactly one deck.
+            portdray_lane(mut g,d,v,l,ink,data,line,gain,true,false)
+        }
+        portdray_control(mut g,d,v,data,line,ms,ink)
+        for cycle in -6i64..=2 {
+            count+=portdray_platoon(mut g,d,v,q,l,ink,data,line,origin+cycle*PORTDRAY_PERIOD,ms,gain)
+        }
+    }
+    count
+}

@@ -11,16 +11,15 @@ from statistics import median
 import struct
 
 if __package__:
-    from .port_observations import HEADER, RECORD, crc32c
+    from .port_observations import HEADER, RECORD, TYPES, crc32c
 else:
-    from port_observations import HEADER, RECORD, crc32c
+    from port_observations import HEADER, RECORD, TYPES, crc32c
 
 
 # UTM 11N survey metres. Nearest opposing tips of the two breakwaters
 # from harbor.osmql, rounded to metres. Both lines run west to east.
 GATES = {"Angels": ((-1236, -38265), (-636, -38038)),
          "Queens": ((4776, -36715), (5307, -36717))}
-TYPES = ("", "cargo", "tanker", "passenger", "tow", "pilot")
 
 
 def unpack(value):
@@ -60,7 +59,7 @@ def profile(data):
             raise ValueError("Invalid minute")
         for part in RECORD.iter_unpack(data[a:b]):
             first, last, start, end, _, _, length, width, kind, _, speed, *_ = part
-            if not 0 <= first < last <= 60 or not 1 <= kind <= 5:
+            if not 0 <= first < last <= 60 or not 1 <= kind < len(TYPES):
                 raise ValueError("Invalid movement")
             spans += 1
             delta[i*60+first] += 1

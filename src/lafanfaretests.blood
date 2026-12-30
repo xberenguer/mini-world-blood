@@ -1,0 +1,102 @@
+namespace projector
+
+test "LA Fanfare respects the reopening, Pacific summer and winter hours and both shorter intervals" {
+    assert !fanfare_show(1754614799999).open && fanfare_show(1754614800000).age==0
+    assert fanfare_show(1777605000000).age<0
+    assert fanfare_show(1777691400000).age==0
+    assert fanfare_show(1790709000000).age==0
+    assert fanfare_show(1790737800000).age==0
+    assert fanfare_show(1790737979999).age==179999
+    assert fanfare_show(1790737980000).age<0 && fanfare_show(1790738100000).open
+    assert fanfare_show(1790738400000).age==0
+    assert fanfare_show(1796103000000).age==0
+    assert fanfare_show(1796184600000).age<0 && fanfare_show(1796181000000).age==0
+    assert !fanfare_show(1796189400000).open
+    assert fanfare_show(1798229400000).age==0 && fanfare_show(1798254600000).age==0
+    assert !fanfare_show(1798261200000).open
+}
+
+priv fn fanfare_inside(e:f64,n:f64)->bool {
+    for i in 0u64..FANFARE_SHORE.len() {
+        let (x,y)=FANFARE_SHORE[i]
+        let (a,b)=FANFARE_SHORE[(i+1)%FANFARE_SHORE.len()]
+        let delta=(a-x).to_f64()*(n*10.0-y.to_f64())-(b-y).to_f64()*(e*10.0-x.to_f64())
+        if delta>0.0 {return false}
+    }
+    // Keep jets on the lower side of the 12-foot public walkway.
+    41.1*(e+20.1)+37.0*(n-54.0)< -102.0
+}
+
+test "LA Fanfare emitter rows and steering limits remain in the main pool" {
+    for i in 0i32..40 {
+        let mount=fanfare_mount(i,false)
+        assert fanfare_inside(mount.x,mount.y)
+    }
+    for i in 0i32..18 {
+        let mount=fanfare_mount(i,true)
+        for side in [ -5.0f64,0.0,5.0] {
+            assert fanfare_inside(mount.x+side*0.85,mount.y-side*0.52)
+        }
+    }
+}
+
+test "LA Fanfare pulses fall, settle and stay within the two published design heights" {
+    let peak=0.0f64
+    let arc=0.0f64
+    for j in 0i32..900 {
+        let show=FanfareShow{age:j*40,variant:1,open:true}
+        for i in 0i32..40 {
+            let pulse=fanfare_burst(show,i)
+            assert pulse.top>=pulse.bottom && pulse.bottom>=0.0
+            assert pulse.weight>=0.0 && pulse.weight<=1.0
+            if j%225==224 {assert pulse.weight==0.0}
+            peak=std.f64.max(peak,pulse.top)
+        }
+        for i in 0i32..18 {
+            let (side,rise)=fanfare_drop(i,show,2.08)
+            assert std.f64.abs(side)<5.0
+            arc=std.f64.max(arc,rise)
+        }
+    }
+    assert peak>30.0 && peak<=30.48 && arc>20.0 && arc<=21.336
+    assert fanfare_burst(FanfareShow{age:180000},12).weight==0.0
+    let (x,y)=fanfare_drop(0,FanfareShow{age:179999},4.0)
+    assert y<=0.0 && x==0.0
+}
+
+test "LA Fanfare changes printable cells at map scale and replays with depth and camera clipping" {
+    let base=Vec.filled(1280*832,0x2e343fu32)
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(1280*832,0u16)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let ms=1790737811200i64
+    for i in 0u64..d.len() {if i%9==0 {d[i]=11}}
+    for z in [1.0f64,3.55,11.2,32.0,48.0] {
+        let v=LaView{east: -3810.0,north: -33870.0,zoom:z}
+        let l=la_camera_sun(ms,v)
+        copy_pixels(mut a,0,base,0,base.len())
+        la_fanfare(mut a,d,v,l,ms)
+        assert project(mut pixels,a,mut keys,mut tiles)>0 && ascii_frame(pixels)
+        for step in 0i32..4 {
+            copy_pixels(mut b,0,base,0,base.len())
+            let t=if step==1 {ms+1700} else {ms}
+            let eye=if step==2 {LaView{}} else {v}
+            if step==3 {la_fanfare(mut b[0..104],d,eye,l,t)}
+            else {la_fanfare(mut b,d,eye,l,t)}
+            let diff=0i32
+            for i in 0u64..a.len() {
+                if d[i]!=0 {assert a[i]==base[i] && b[i]==base[i]}
+                if step>1 {assert b[i]==base[i]}
+                if a[i]!=b[i] {diff+=1}
+            }
+            if step==0 {assert diff==0}
+            if step==1 {
+                assert diff>8
+                assert project(mut pixels,b,mut keys,mut tiles)>0 && ascii_frame(pixels)
+            }
+        }
+    }
+}

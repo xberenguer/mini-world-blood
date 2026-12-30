@@ -1,0 +1,89 @@
+namespace projector
+
+// Regular hours in Pacific time. Values above 1440 belong to a shift
+// that starts the previous day. Hours and exceptions in WATERFRONT.md.
+priv fn cafe_hours(id:u64,w:i32)->(i32,i32) {
+    let weekend=w==0 || w==6
+    let late=w==5 || w==6
+    if id==0 {
+        if late {return (600,1320)}
+        if w==0 {return (600,1260)}
+        return (660,1200)
+    }
+    if id==1 {return if w==1 {(0,0)} else {(540,1080)}}
+    if id==2 {return if weekend {(660,1260)} else {(720,1200)}}
+    if id==3 || id==4 {return if weekend {(540,1200)} else {(570,1170)}}
+    if id==5 {return if weekend {(570,1170)} else {(630,1140)}}
+    if id==6 {return if weekend {(480,960)} else {(540,900)}}
+    if id==7 {
+        let first=if weekend {540i32} else {660}
+        let last=if late {1500i32} else if w==4 {1440} else {1380}
+        return (first,last)
+    }
+    if id==8 {
+        if weekend {return (720,1260)}
+        if w>=4 {return (900,1260)}
+        return (0,0)
+    }
+    if id==9 {return if weekend {(480,1320)} else {(540,1320)}}
+    if id==10 {return if weekend {(660,1260)} else {(690,1260)}}
+    if id==11 {return (480,1320)}
+    if id==12 {return if late {(630,1380)} else {(630,1320)}}
+    if id==13 {
+        if w==6 {return (540,1380)}
+        if w==0 {return (540,1320)}
+        return (690,1320)
+    }
+    if id==14 {
+        // The ground-floor dining room, not the upper lounge.
+        if w==1 {return (960,1260)}
+        return (if weekend {600} else {690},if late {1320} else {1260})
+    }
+    if id==15 {
+        if w==1 {return (720,1140)}
+        if w==5 {return (660,1260)}
+        if weekend {return (600,1200)}
+        return (660,1200)
+    }
+    (0,0)
+}
+
+@derive(Copy)
+struct CafeShift {
+    inside:i32=0,patio:i32=0,shade:i32=0,activity:f64=0.0,kitchen:bool=false
+}
+
+// Smoothly empty the patio before closing. Indoor service survives rain.
+// Observations affect the likelihood of a seat being used, never the
+// building or the posted hours. A closed day has no residual staff loop.
+priv fn cafe_shift(id:u64,t:VegasTime,air:RegionAir)->CafeShift {
+    let clock=t.hour*3600+t.minute*60+t.second
+    let (from,until)=cafe_hours(id,t.weekday)
+    let (_,prior)=cafe_hours(id,(t.weekday+6)%7)
+    let seconds=if prior>1440 && clock<(prior-1440)*60 {clock+86400} else {clock}
+    let left=(if seconds>=86400 {prior} else {until})*60-seconds
+    let age=seconds-from*60
+    if age<0 || left<=0 || (id==15 && t.month==11 && t.weekday==4 && t.day>=22 && t.day<=28) {
+        return CafeShift{}
+    }
+    let open=lamp_fade(std.num.min(age,left),360)
+    let shift=CafeShift{inside:open,kitchen:true}
+    if id==13 {shift.kitchen=clock<(if t.weekday==6 {1290} else {1260})*60}
+    let since=if id==0 {clock-57600} else {age}
+    if since<=0 || air.sky.rain || air.sky.storm {return shift}
+    let wind=std.f64.sqrt(air.east*air.east+air.north*air.north)
+    let dry=1.0-0.86*roof_curve(air.surface.to_f64()/256.0)
+    let outdoor=roof_curve((13.0-wind)/6.0)*dry
+    let patio=lamp_fade(std.num.min(since,left),540)
+    shift.patio=(outdoor*patio.to_f64()).to_i32()
+    let sun=lamp_fade(t.sun_up-40000,300000)
+    shift.shade=(roof_curve((9.0-wind)/4.0)*shift.patio.to_f64()*sun.to_f64()/256.0).to_i32()
+    let hour=clock.to_f64()/3600.0
+    let lunch=roof_curve(1.0-std.f64.abs(hour-13.0)/3.2)
+    let late=if id==7 || id==13 || id==8 {20.25} else {18.5}
+    let dinner=roof_curve(1.0-std.f64.abs(hour-late)/3.9)
+    let day=if t.weekday==0 || t.weekday==6 {1.0f64} else {0.76}
+    let draw=std.f64.max(lunch,dinner)
+    shift.activity=(0.47+0.53*draw)*day*(0.7+0.3*beach_season(t))*outdoor
+    shift
+}

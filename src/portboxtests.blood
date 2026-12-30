@@ -1,0 +1,217 @@
+namespace projector
+
+priv fn portbox_sample(key:u64,out:bool)->PortJob {
+    if key==66 {portgate_job(20815,out)} else {portjob_selected(PIER400_EPOCH,key,out)}
+}
+
+test "LA Harbor box follows only a selected public lift with the same cargo at both boundaries" {
+    let q=portyard_axis(portyard_quays(),30)
+    let ships=[PortBerth{};48]
+    let slots=portyard_slots()
+    for key in [66u64,72,73] {
+        let road=portbox_road(key)
+        for out in [false,true] {
+            let job=portbox_sample(key,out)
+            assert job.active && job.key==key && job.exporting==out
+            let wait=portbox_wait(q,road,job)
+            let lift=portyard_lift(job.start+99000,key, -26.0,portyard_transfer(q,slots,key))
+            let launch=portbox_load(road,job,99.0,wait)
+            assert launch.x==road.station+lift.truck && launch.y==18.0 && lift.pickup
+            assert std.f64.abs(launch.z-lift.load)<0.00001 && launch.u==1.0
+            for age in [98999i64,99000,171892,298999,299000,328999,329000,359999,360000,376000] {
+                let instant=portbox_time(job,age)
+                let n=port_berths(mut ships,instant,[])
+                assert portbox_age(job,instant)==age
+                assert n>0 && !portbox_pick(instant,key,[]).active
+                let active=portbox_pick(instant,key,ships[..n])
+                if age<99000 || age>=376000 {assert !active.active}
+                else {assert active==job && port_cargo(active.cargo)==port_cargo(job.cargo)}
+                let owner=portbox_owner(age)
+                if age<99000 || age>=360000 {assert owner== -1}
+                else if age<299000 {assert owner==0}
+                else if age<329000 {assert owner==1}
+                else {assert owner==2}
+            }
+            assert portbox_holds(portbox_age(job,job.placed))==out
+            assert portbox_holds(portbox_age(job,job.placed-1))!=out
+            for pocket in 0i32..3 {
+                let unit=job
+                unit.pocket=pocket
+                let end=portbox_load(road,unit,360.0,wait)
+                let pos=portjob_pose(unit)
+                assert std.f64.abs(end.x-pos.0)<0.00001 && end.y==pos.1 && end.z==pos.2
+                assert end.u==0.0 && end.w==1.0
+            }
+        }
+    }
+}
+
+test "LA Harbor box stays off water and clears the masts, crane legs and stacked sections" {
+    let shore=port_bay_data()
+    let q=portyard_axis(portyard_quays(),30)
+    for key in [66u64,72,73] {
+        let lane=if key==66 {0u64} else if key==72 {1} else {2}
+        let r=portbox_road(key)
+        for wait in [0.0f64,25.0] {
+            let prev=portbox_drive(r,99.0,wait)
+            for tick in 991i32..=2950 {
+                let p=portbox_drive(r,tick.to_f64()*0.1,wait)
+                let dx=p.x-prev.x
+                let dy=p.y-prev.y
+                assert std.f64.abs(p.u*p.u+p.w*p.w-1.0)<0.00001
+                assert p.u*prev.u+p.w*prev.w>0.999
+                assert dx*dx+dy*dy<=0.48 && dx*p.u+dy*p.w>= -0.00001
+                if tick%20==0 {
+                    let a=portrail_vehicle(q,p)
+                    assert !port_in_water(shore,a.e,a.n)
+                }
+                if p.y>=94.0 && p.y<=523.5 {
+                    assert std.f64.abs(p.x-r.aisle)<0.01 && p.w==1.0
+                }
+                for j in 0u64..4 {
+                    let a=portbox_mast(lane,j)
+                    let x=a.0-p.x
+                    let y=a.1-p.y
+                    assert a.2>=36.5 && a.2<=37.5
+                    assert std.f64.abs(x*p.u+y*p.w)>7.0 || std.f64.abs(y*p.u-x*p.w)>3.85
+                }
+                for x in [r.station-8.0,r.station+8.0] {
+                    let u=x-p.x
+                    let w=35.0-p.y
+                    assert std.f64.abs(u*p.u+w*p.w)>8.0 || std.f64.abs(w*p.u-u*p.w)>4.5
+                }
+                prev=p
+            }
+            assert std.f64.abs(prev.x-r.stand)<0.0001 && prev.y==540.6
+            assert prev.u==r.dir && prev.w==0.0
+        }
+    }
+}
+
+test "LA Harbor box enters both opposing apron lanes between carriers including reverse journeys" {
+    let q=portyard_axis(portyard_quays(),30)
+    let active=0i32
+    let held=0i32
+    for key in [66u64,72,73] {
+        let road=portbox_road(key)
+        for step in 0i32..440 {
+            for out in [false,true] {
+                let job=if key==66 {portgate_job(20454+step,out)}
+                    else {portjob_selected(PIER400_EPOCH-PIER400_PERIOD*step.to_i64(),key,out)}
+                if !job.active {continue}
+                let delay=portbox_wait(q,road,job)
+                active+=1
+                assert delay>=0.0 && delay<=25.0
+                if delay>0.0 {held+=1}
+                for lane in [0i32,1] {
+                    let t=99.0+delay+portbox_crossing(road,lane)
+                    let p=portbox_drive(road,t,delay)
+                    assert std.f64.abs(p.x-road.launch)<0.00001
+                    let y=if lane==0 {40.8f64} else {47.5}
+                    assert std.f64.abs(p.y-y)<0.00001
+                    for offset in [ -2550i64,0,2550] {
+                        let at=portbox_time(job,(t*1000.0).to_i64()+offset)
+                        let gap=portbox_gap(q,road.launch,at,lane)
+                        assert gap>12.0
+                    }
+                }
+            }
+        }
+    }
+    assert active>2400 && held>400 && held<active
+}
+
+test "LA Harbor box keeps both lock poses, paint, depth, ASCII and the private feed boundary" {
+    let q=portyard_axis(portyard_quays(),30)
+    let ships=[PortBerth{};48]
+    let base=0x172029u32
+    let a=Vec.filled(1280*832,base)
+    let b=Vec.filled(1280*832,base)
+    let d=Vec.filled(1280*832,0u16)
+    for i in 0u64..d.len() {if i%29==7 {d[i]=86}}
+    let keys=Vec.filled(patch_cells(),0u64)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let tiles=0u64
+    for key in [66u64,72,73] {
+        let r=portbox_road(key)
+        let pos=portrail_frame(q,r.stand,540.6,1.0,0.0)
+        let v=LaView{east:pos.e,north:pos.n,zoom:8.0}
+        for out in [false,true] {
+            let job=portbox_sample(key,out)
+            let n=port_berths(mut ships,job.start,[])
+            for phase in [299000i64,329000] {
+                let ms=portbox_time(job,phase)
+                let prior=portbox_time(job,phase-1)
+                let l=la_camera_sun(ms,v)
+                for i in 0u64..d.len() {a[i]=base;b[i]=base}
+                assert portbox_service(mut a,d,v,l,ms,LaWetness{},ships[..n],true)==1
+                assert portbox_service(mut b,d,v,l,prior,LaWetness{},ships[..n],true)==1
+                let diff=0i32
+                let count=0i32
+                for i in 0u64..d.len() {
+                    if a[i]!=b[i] {diff+=1}
+                    if a[i]!=base {count+=1}
+                    if d[i]>0 {assert a[i]==base && b[i]==base}
+                    b[i]=base
+                }
+                assert diff<4 && count>150
+                assert portbox_service(mut b,d,v,l,ms,LaWetness{},ships[..n],false)==0
+                for i in 0u64..d.len() {a[i]=base}
+                assert portbox_service(mut a,d,v,l,ms,LaWetness{},[],true)==0
+                for i in 0u64..d.len() {assert a[i]==b[i]}
+            }
+            let ms=portbox_time(job,215000)
+            let p=portbox_load(r,job,215.0,portbox_wait(q,r,job))
+            let carrier=portrail_vehicle(q,p)
+            let cam=LaView{east:carrier.e,north:carrier.n,zoom:7.20}
+            let l=la_camera_sun(ms,cam)
+            for i in 0u64..d.len() {a[i]=base}
+            portbox_ground(mut a,d,cam,l,ms,LaWetness{})
+            assert portbox_service(mut a,d,cam,l,ms,LaWetness{},ships[..n],true)==1
+            assert project(mut pixels,a,mut keys,mut tiles)>0 && ascii_frame(pixels)
+        }
+    }
+}
+
+test "LA Harbor box mast wash stays inland, preserves depth and follows local light" {
+    let q=portyard_axis(portyard_quays(),30)
+    let focus=portrail_frame(q,1088.6,89.2,1.0,0.0)
+    let v=LaView{east:focus.e,north:focus.n,zoom:7.0}
+    let wet=LaWetness{}
+    let sun=BasinLight{level:65536}
+    let night=BasinLight{level:0}
+    let ink=portyard_ink(v,night,wet)
+    let day=portyard_ink(v,sun,wet)
+    let shore=port_bay_data()
+    let base=0x17191du32
+    let g=Vec.filled(1280*832,base)
+    let d=Vec.filled(1280*832,0u16)
+    for lane in 0u64..3 {
+        for row in 0u64..4 {
+            let p=portbox_mast(lane,row)
+            let a=portbox_light(p)
+            for ix in -4i32..=4 {
+                for iy in -4i32..=4 {
+                    let x=a.x+ix.to_f64()*a.rx*0.25
+                    let y=a.y+iy.to_f64()*a.ry*0.25
+                    let point=portrail_frame(q,x,y,1.0,0.0)
+                    assert !port_in_water(shore,point.e,point.n)
+                }
+            }
+            assert portbox_reflected(ink,a.x,a.y).tints[0]!=ink.tints[0]
+            assert portbox_reflected(day,a.x,a.y).tints[0]==day.tints[0]
+            assert portbox_reflected(ink,a.x,18.0).steel==ink.steel
+        }
+    }
+    for k in 0u64..d.len() {if k%13==1 {d[k]=50}}
+    portbox_ground(mut g,d,v,sun,PIER400_EPOCH,wet)
+    portbox_ground(mut g,d[..3],v,night,PIER400_EPOCH,wet)
+    for c in g {assert c==base}
+    portbox_ground(mut g,d,v,night,PIER400_EPOCH,wet)
+    let lit=0i32
+    for k in 0u64..g.len() {
+        if d[k]!=0 {assert g[k]==base}
+        if g[k]!=base {lit+=1}
+    }
+    assert lit>1000 && lit<500000
+}

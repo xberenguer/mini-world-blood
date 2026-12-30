@@ -91,16 +91,19 @@ def point(e, n):
     return x | (y << 16)
 
 
-def rings(surface, tolerance):
+def rings(surface, tolerance, *inland):
     # Render all rings together with even/odd fill. Round only after
     # simplification and repair subpixel collapsed segments in GEOS.
     out = []
     rings = []
-    simple = sh.set_precision(sh.simplify(surface, tolerance), 0.5).normalize()
-    for poly in sh.get_parts(simple):
-        if poly.area < 4:
-            continue
-        rings.extend(sh.get_rings(poly))
+    # Preserve each disjoint body's existing coastline and ring order.
+    # Count scanline cuts across all of them together.
+    for body in (surface, *inland):
+        simple = sh.set_precision(sh.simplify(body, tolerance), 0.5).normalize()
+        for poly in sh.get_parts(simple):
+            if poly.area < 4:
+                continue
+            rings.extend(sh.get_rings(poly))
     ranks = collections.Counter()
     for ring in rings:
         pts = list(ring.coords)[:-1]
@@ -176,15 +179,17 @@ QUAYS = [
     ("LA229", -2917, -33807, -3369, -34680, 347, 359, 48, 1),
     ("LA304", -2056, -35747, -894, -35359, 539, 312, 45, -1),
     ("LA305", -2056, -35747, -894, -35359, 965, 316, 46, -1),
-    ("LA402", -319, -35489, -1854, -36003, 469, 347, 45, 1),
-    ("LA404", -319, -35489, -1854, -36003, 1340, 339, 48, -1),
-    ("LA406", -1854, -36003, -2068, -36535, 287, 321, 45, 1),
+    # Documented Pier 400 visitors. The assignments to 402 and 404
+    # are representative. See PORTPAINT.md for the two IMO references.
+    ("LA402", -319, -35489, -1854, -36003, 469, 366.93, 42.8, 1),
+    ("LA404", -319, -35489, -1854, -36003, 1340, 366, 48.2, -1),
+    ("LA406", -1854, -36003, -2068, -36535, 287, 366.47, 48.2, 1),
     ("LB96", 52, -31753, 1101, -31475, 195, 302, 41, 1),
     ("LB92", 52, -31753, 1101, -31475, 519, 265, 34, 1),
     ("LB90", 52, -31753, 1101, -31475, 829, 262, 36, -1),
     ("LB83", 1760, -31124, 2040, -30950, 152, 178, 29, 1),
-    ("LB62", 1769, -31612, 2269, -31382, 214, 254, 37, -1),
-    ("LB26", 2301, -32300, 2290, -33159, 200, 348, 49, -1),
+    ("LB62", 1769, -31612, 2269, -31382, 214, 260.30, 35.0, -1),
+    ("LB26", 2301, -32300, 2290, -33159, 200, 366.469, 48.2, -1),
     ("LB24", 2301, -32300, 2290, -33159, 597, 361, 51, -1),
     ("LB212", 2967, -33693, 2960, -34274, 242, 240, 35, 1),
     ("LB236", 3870, -34421, 4256, -34426, 197, 325, 48, 1),
@@ -212,7 +217,7 @@ def moorings(sea):
             raise ValueError(f"Detached berth at {name}")
         hulls.append(hull)
         result.append(f"        PortBerth{{e: {e:.2f},n: {n:.2f},de: {u*direction:.7f},dn: {v*direction:.7f},"
-                      f"length:{length}.0,width:{width}.0}}, // {name}")
+                      f"length:{float(length)},width:{float(width)}}}, // {name}")
     result.extend(["    ]", "}", ""])
     return result
 
@@ -224,7 +229,14 @@ def generate(path):
            "// Generated with tools/terrain/port_traffic.py. See PORTTRAFFIC.md."]
     sea = water(rows)
     out.extend(moorings(sea))
-    out.extend(emit("bay_data", rings(sea, 1.5)))
+    # The permanently moored Queen Mary floats in a separate basin.
+    # Show its water without admitting moving AIS tracks into the pool.
+    enclosure, = [r for r in tagged(rows, "natural", "water")
+                  if r["type"] == "way" and r["id"] == 44687400]
+    pool = sh.Polygon(line(enclosure).coords)
+    if not pool.is_valid or not pool.disjoint(sea):
+        raise ValueError("Check the Queen Mary basin")
+    out.extend(emit("bay_data", rings(sea, 1.5, pool)))
     out.extend(emit("wall_data", rings(breakwaters(rows), 1.0)))
     out.extend(emit("light_data", signals(rows)))
     return "\n".join(out)

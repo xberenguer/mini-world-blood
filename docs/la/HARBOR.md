@@ -42,6 +42,18 @@ lifts first, crosses the quay and lowers the container onto a chassis.
 A tractor carries it away. An approaching ship has to finish berthing
 before the crane can start a transfer.
 
+## From quay to stack
+
+Keep the date and follow one red container. [Start at the crane](https://xberenguer.github.io/mini-world-blood/la/#view=1798662870241,-1539809,-35917058,6500).
+Move to the apron, then to the stack. The carrier and the yard crane
+take turns holding the same box. A reserved slot changes when the lift
+finishes. The [four stops](../../tools/terrain/PORTBOX.md) describe
+the timetable, the handoff and the limits of this simulated service.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798662984241,-1272149,-36086405,20000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-stack-haul.webp"><img src="../gallery/la-stack-haul.gif" alt="A loaded carrier passes between the Pier 400 stacks."></picture></a>
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798663070241,-1216775,-36359983,7100"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-stack-lift.webp"><img src="../gallery/la-stack-lift.gif" alt="A yard portal takes a box from its stand and places it on the reserved row."></picture></a>
+
 ## Look across Long Beach after dark
 
 <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798514508000,2290000,-32900000,1450"><img src="../gallery/la-pier-e.webp" alt="Long Beach Pier E at night with raised booms, apron lights and a ship alongside."></a>

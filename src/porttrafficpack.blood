@@ -1,13 +1,20 @@
 namespace projector
 
+// Maximum reports in a PAI1 minute, including short overlapping segments.
+const PORT_REPORT_LIMIT:u64=768
+
 // PAI1 is an optional, local UTC timeline. No vessel identifiers,
 // networking, account state or observed traffic are built into Blood.
-// Kind 1 cargo, 2 tanker, 3 passenger, 4 tow/tug, 5 pilot.
+// Kind 1 legacy cargo/container, 2 tanker, 3 passenger, 4 tow/tug, 5 pilot,
+// 6 fishing, 7 sail, 8 pleasure, 9 working boat, 10 dry bulk,
+// 11 general cargo (subtype unknown), 12 unclassified vessel.
 // State 0 under way, 1 moored, 2 anchored.
 @derive(Copy)
 struct PortShip {
     body:PortBerth=PortBerth{},kind:i32=0,state:i32=0,speed:f64=0.0,
-    paint:i32=0,alpha:f64=1.0,ferry:bool=false
+    paint:i32=0,alpha:f64=1.0,ferry:bool=false,
+    // Public slot only. Observations never acquire a named berth model.
+    station:i32= -1
 }
 
 priv fn port_header(data:[u8])->bool {
@@ -27,11 +34,14 @@ priv fn port_record(data:[u8],i:u64)->bool {
     let b=port_position(std.bytes.load_u32_le(data,i+6))
     let length=la_half(data,i+14)
     let beam=la_half(data,i+16)
+    let kind=data[i+18]
+    let small=(kind>=6 && kind<=9) || kind==12
     data[i]<data[i+1] && data[i+1]<=60 &&
         port_edge(a.x,a.y)>0.0 && port_edge(b.x,b.y)>0.0 &&
         la_half(data,i+10)<3600 && la_half(data,i+12)<3600 &&
-        length>=100 && length<=4300 && beam>=30 && beam<=750 && 5*beam<=3*length+3 &&
-        data[i+18]>=1 && data[i+18]<=5 && data[i+19]<=2 &&
+        length>=(if small {40u32} else {100}) && length<=4300 &&
+        beam>=(if small {12u32} else {30}) && beam<=750 && 5*beam<=3*length+3 &&
+        kind>=1 && kind<=12 && data[i+19]<=2 &&
         data[i+20]<=240 && data[i+21]<=240 && data[i+22]<12 && data[i+23]==0
 }
 
@@ -47,7 +57,7 @@ fn port_pack_valid(data:[u8])->bool {
     let p=first
     for j in 0u64..n {
         let q=std.bytes.load_u32_le(data,24+4*j).to_u64()
-        if q<p || q>end || q-p>768*24 || (q-p)%24!=0 {return false}
+        if q<p || q>end || q-p>PORT_REPORT_LIMIT*24 || (q-p)%24!=0 {return false}
         while p<q {
             if !port_record(data,p) {return false}
             if n==1 && data[p+1]>30 {return false}
@@ -68,7 +78,7 @@ priv fn port_observed(mut out:[PortShip],ms:i64,data:[u8])->i32 {
     let i=std.bytes.load_u32_le(data,at).to_u64()
     let last=std.bytes.load_u32_le(data,at+4).to_u64()
     if i<24+4*minutes.to_u64() || i>last || last>data.len()-4 ||
-            last-i>768*24 || (last-i)%24!=0 {return -1}
+            last-i>PORT_REPORT_LIMIT*24 || (last-i)%24!=0 {return -1}
     let tick=age%60000
     let count=0u64
     while i<last {
@@ -94,6 +104,38 @@ priv fn port_observed(mut out:[PortShip],ms:i64,data:[u8])->i32 {
         i+=24
     }
     if count==0 { -1} else {count.to_i32()}
+}
+
+// Never bridge an unsupported interval with a reported position. Ease
+// only the offline fleet near a dated coverage edge. A two-second gap
+// gets no phantom traffic. This touches at most two one-minute buckets,
+// including either side of midnight, with no dependence on render order.
+priv fn port_fallback_gain(data:[u8],ms:i64)->f64 {
+    if !port_header(data) || data[16]!=1 {return 1.0}
+    let age=ms-std.bytes.load_u32_le(data,8).to_i64()*1000
+    if age<= -20000 || age>=86420000 {return 1.0}
+    let first=if age<=20000 {0i64} else {(age-20000)/60000}
+    let last=if age>=86380000 {1439i64} else {(age+20000)/60000}
+    let gap=20000i64
+    for minute in first..=last {
+        let at=20u64+4*minute.to_u64()
+        let i=std.bytes.load_u32_le(data,at).to_u64()
+        let end=std.bytes.load_u32_le(data,at+4).to_u64()
+        if i<5784 || i>end || end>data.len()-4 || end-i>PORT_REPORT_LIMIT*24 || (end-i)%24!=0 {return 1.0}
+        let tick=age-minute*60000
+        while i<end {
+            let a=data[i].to_i64()*1000
+            let b=data[i+1].to_i64()*1000
+            let delta=if tick<a {a-tick} else {tick-b}
+            if delta<gap {
+                if !port_record(data,i) {return 1.0}
+                if delta<0 {return 0.0}
+                gap=delta
+            }
+            i+=24
+        }
+    }
+    la_101_taper((gap-2000).to_f64()/18000.0)
 }
 
 // Only the host opts into the local file. Browser and desktop can use

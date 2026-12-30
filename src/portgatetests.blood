@@ -1,0 +1,191 @@
+namespace projector
+
+test "LA Harbor gate queues and approaches stay on dry ground at the surveyed booths" {
+    let lanes=portgate_lanes()
+    let road=portgate_route()
+    let links=portgate_links()
+    let q=portyard_axis(portyard_quays(),30)
+    let shore=port_bay_data()
+    assert lanes.len()==44*4 && road.len()%2==0 && links[0].to_u64()==PORTGATE_APPROACH+89
+    assert links[links[0].to_u64()-1].to_u64()==links.len()
+    for k in 0u64..road.len()/2 {
+        if k>0 {assert road[k*2]>road[k*2-2]}
+        let a=portgate_at(road,road[k*2].to_f64()*0.001)
+        let b=portrail_point(road[k*2+1])
+        assert std.f64.abs(a.x-b.x)+std.f64.abs(a.y-b.y)<0.00001
+    }
+    for i in links[0].to_u64()..links.len() {
+        let p=portrail_point(links[i])
+        let w=portrail_frame(q,p.x,p.y,1.0,0.0)
+        assert !port_in_water(shore,w.e,w.n)
+    }
+    for i in 0u64..44 {
+        let out=i>=24
+        let start=portgate_lane(lanes,i,0.0)
+        let clear=portgate_lane(lanes,i,10.0)
+        // South lane 8 shifts 1.02 m laterally under the roof.
+        if out {assert start.y-clear.y>9.94} else {assert clear.x-start.x>9.97}
+        assert std.f64.abs((start.y-clear.y)*(start.y-clear.y)+
+            (start.x-clear.x)*(start.x-clear.x)-100.0)<0.000001
+        if i==11 || i==34 {
+            let at=if out {PORTGATE_OUTBOUND} else {PORTGATE_INBOUND}
+            let p=portgate_at(road,at)
+            assert std.f64.abs(p.x-start.x)+std.f64.abs(p.y-start.y)<0.28
+        }
+        let first=if out { -43i32} else { -87}
+        for j in first..14 {
+            let p=portgate_lane(lanes,i,j.to_f64())
+            let w=portrail_frame(q,p.x,p.y,1.0,0.0)
+            assert !port_in_water(shore,w.e,w.n)
+            if i==23 || i==43 {continue}
+            let b=portgate_lane(lanes,i+1,j.to_f64())
+            assert (p.x-b.x)*(p.x-b.x)+(p.y-b.y)*(p.y-b.y)>3.1*3.1
+        }
+    }
+}
+
+test "LA Harbor gate articulated tractor follows the mapped road and reverses into the berth" {
+    let path=portgate_route()
+    let q=portyard_axis(portyard_quays(),30)
+    let shore=port_bay_data()
+    let prev=portgate_trip(path, -1530.0)
+    for i in -15300i64..=13250 {
+        let t=i.to_f64()*0.1
+        let p=portgate_trip(path,t)
+        let a=p.body
+        let ds=portrail_gap(a,prev.body)
+        assert ds<=0.81
+        assert std.f64.abs(a.u*a.u+a.w*a.w-1.0)<0.000001
+        assert std.f64.abs(p.cu*p.cu+p.cw*p.cw-1.0)<0.000001
+        assert prev.body.u*a.u+prev.body.w*a.w>0.992
+        assert prev.cu*p.cu+prev.cw*p.cw>0.968
+        if i%10==0 {
+            let m=portrail_vehicle(q,a)
+            assert !port_in_water(shore,m.e,m.n)
+        }
+        if i>= -9700 && i<=1600 {
+            assert p.brake && !p.reverse
+            assert std.f64.abs(a.x-522.0)+std.f64.abs(a.y-551.0)<0.0001
+            assert a.u>0.707 && a.w>0.707
+        }
+        if i> -10100 && i< -9700 {assert p.reverse}
+        if i>= -9700 {assert !p.reverse}
+        if i== -12000 || i==11400 {
+            let booth=if i<0 {PORTGATE_INBOUND} else {PORTGATE_OUTBOUND}
+            assert portrail_gap(a,portgate_road(path,booth-7.0,true).body)<0.00001
+        }
+        prev=p
+    }
+}
+
+test "LA Harbor gate staggered queue maintains space across each release" {
+    let lanes=portgate_lanes()
+    for out in [false,true] {
+        let span=if out {200.0f64} else {240.0}
+        let slots=if out {2i32} else {4}
+        let first=241-10*span.to_i32()*slots
+        let i=if out {31u64} else {6}
+        for x in first..76 {
+            let t=x.to_f64()*0.1
+            let p=portgate_wait(lanes,i,t,span)
+            let ahead=portgate_wait(lanes,i,t+span,span)
+            if t+span<7.5 {assert portrail_gap(p.body,ahead.body)>=18.9}
+            let step=portgate_step(t+0.1,span,out)-portgate_step(t,span,out)
+            assert step>=0.0 && step<0.21
+            if t>= -42.0 && t<= -1.0 {assert p.brake}
+            if t>2.0 && t<7.0 {assert !p.brake}
+        }
+    }
+}
+
+test "LA Harbor gate lifts over every stack then locks exactly onto the booked chassis" {
+    let path=portgate_route()
+    let truck=portgate_trip(path,0.0)
+    for day in 20815i32..=20817 {
+        for exp in [false,true] {
+            let job=portgate_job(day,exp)
+            assert job.active && job.exporting==exp && job.key==PORTGATE_KEY
+            let bank=portjob_pose(job)
+            let prev=portgate_lift(bank,0.0)
+            assert prev.x==bank.0 && prev.y==bank.1 && prev.z==bank.2
+            for tick in 0i64..1201 {
+                let t=tick.to_f64()*0.1
+                let p=portgate_lift(bank,t)
+                assert std.f64.abs(p.u*p.u+p.w*p.w-1.0)<0.000001
+                assert portrail_gap(p,prev)<0.19 && p.u*prev.u+p.w*prev.w>0.999
+                if t<=10.0 {assert p.x==bank.0 && p.y==bank.1}
+                if t>=10.0 && p.y<521.2 {assert p.z>8.45}
+                if t>=113.0 {
+                    assert portrail_gap(truck.body,p)<0.000001
+                    assert truck.body.u*p.u+truck.body.w*p.w>0.999999
+                }
+                prev=p
+            }
+        }
+    }
+}
+
+test "LA Harbor gate exposure and rewind preserve the locked cargo on both appointments" {
+    let v=LaView{east: -639.429,north: -36177.531,zoom:6.7}
+    let saved=Vec.filled(1280*832,0u32)
+    let g=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(1280*832,0u16)
+    let q=portyard_axis(portyard_quays(),30)
+    for exp in [false,true] {
+        let job=portgate_job(20815,exp)
+        assert job.landside==(if exp {1798489200000i64} else {1798478400000})
+        let l=la_camera_sun(job.landside,v)
+        let ink=portyard_ink(v,l,LaWetness{})
+        let dir=if exp {1i64} else { -1}
+        for k in 0i32..6 {
+            for i in 0u64..g.len() {
+                g[i]=0x292c33
+                d[i]=if k==5 {65535u16} else {0}
+            }
+            let age=if k==1 { -1i64} else if k==2 {dir*59000} else if k==3 {dir*23000} else {0}
+            portgate_dispatch(mut g,d,v,q,l,ink,job,job.landside+age,256)
+            let diff=0i32
+            for i in 0u64..g.len() {
+                if k==0 {saved[i]=g[i]}
+                assert g[i]<0x1000000
+                if g[i]!=(if k==0 || k==5 {0x292c33} else {saved[i]}) {diff+=1}
+            }
+            if k==0 || k==2 || k==3 {assert diff>30} else {assert diff==0}
+        }
+    }
+}
+
+test "LA Harbor gate renders both queues by shift behind roofs and dims through regional zoom" {
+    let g=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(1280*832,0u16)
+    let saved=Vec.filled(1280*832,0u32)
+    for out in [false,true] {
+        let v=if out {LaView{east: -1174.4,north: -36872.5,zoom:6.7}}
+             else {LaView{east: -282.3,north: -36072.6,zoom:6.7}}
+        let day=if out {1798479532200i64} else {1798477192200}
+        for k in 0i32..7 {
+            let at=if k==1 {day+7900} else if k==2 {1798514508000i64}
+                else if k==3 {1798218000000i64} else {day}
+            let camera=v
+            if k==4 {camera.zoom=0.055}
+            let l=la_camera_sun(at,camera)
+            for i in 0u64..g.len() {
+                g[i]=0x28292a
+                d[i]=if k==5 {65535u16} else {0}
+            }
+            portgate_ground(mut g,d,camera,l,LaWetness{})
+            let n=portgate_service(mut g,d,camera,l,at,LaWetness{},[])
+            if k==3 || k==4 {assert n==0} else {assert n>1 && n<98}
+            let diff=0i32
+            for i in 0u64..g.len() {
+                assert g[i]<0x1000000
+                if k==0 {saved[i]=g[i]}
+                if g[i]!=(if k==0 || k==4 || k==5 {0x28292a} else {saved[i]}) {diff+=1}
+            }
+            if k==0 {assert diff>1500}
+            if k==1 {assert diff>20}
+            if k==2 || k==3 {assert diff>500}
+            if k>=4 {assert diff==0}
+        }
+    }
+}

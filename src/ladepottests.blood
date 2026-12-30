@@ -1,0 +1,144 @@
+namespace projector
+
+// Separating axes for the 2D ground rectangles. Each axis passes
+// through the centre of the footprint under test.
+priv fn depot_separate(a:PortAxis,b:PortAxis)->bool {
+    for p in [a,b] {
+        let dx=b.e-a.e
+        let dy=b.n-a.n
+        let along=std.f64.abs(dx*p.de+dy*p.dn)
+        let across=std.f64.abs(dy*p.de-dx*p.dn)
+        let q=if p.e==a.e && p.n==a.n {b} else {a}
+        let u=std.f64.abs(p.de*q.de+p.dn*q.dn)
+        let w=std.f64.abs(p.de*q.dn-p.dn*q.de)
+        if 2.0*along>=p.length+u*q.length+w*q.width ||
+                2.0*across>=p.width+w*q.length+u*q.width {return true}
+    }
+    false
+}
+
+test "LA Depot registered stacks leave the repair paths free and clear every working terminal" {
+    let blocks=portyard_blocks()
+    let dry=depot_axis(109.6,73.5,4.0,12.19,1)
+    let west=depot_axis(102.15,75.8,0.0,2.5,0)
+    west.width=11.0
+    let east=depot_axis(179.0,94.15,0.0,8.0,0)
+    east.width=14.3
+    let total=0i32
+    let footprint=0.0f64
+    let count=[0i32;6]
+    for i in 0u64..DEPOT_STACKS.len() {
+        let q=depot_slot(i)
+        let levels=q.tag&7
+        assert levels>=1 && levels<=5 && depot_height(q)<14.5
+        assert ((q.tag>>4)&7)<6 && q.length>6.0 && q.length<12.2
+        assert std.f64.abs(q.de*q.de+q.dn*q.dn-1.0)<0.000001
+        count[levels.to_u64()]+=1
+        total+=levels
+        footprint+=q.length*q.width
+        for j in 0u64..i {assert depot_separate(q,depot_slot(j))}
+        assert depot_separate(q,dry) && depot_separate(q,west) && depot_separate(q,east)
+        for (u,w,h) in DEPOT_CROWNS {
+            let root=depot_root(u,w)
+            for t in [0.0f64,10.0*depot_height(q)/h.to_f64()] {
+                let x=1800.0+root.x+(u.to_f64()*0.1-root.x)*t-q.e
+                let y= -30070.0-root.y-(w.to_f64()*0.1-root.y)*t-q.n
+                let dx=std.f64.abs(x*q.de+y*q.dn)
+                let dy=std.f64.abs(y*q.de-x*q.dn)
+                assert dx>q.length*0.5+0.15 || dy>q.width*0.5+0.15
+            }
+        }
+        for j in 0u64..blocks.len()/4 {
+            let block=portyard_axis(blocks,j*4)
+            block.e+=0.5*block.length*block.de
+            block.n+=0.5*block.length*block.dn
+            assert depot_separate(q,block)
+        }
+    }
+    assert DEPOT_STACKS.len()==109 && total==266 && std.f64.abs(footprint-3077.52)<0.01
+    assert count[1]==31 && count[2]==26 && count[3]==26 && count[4]==25 && count[5]==1
+}
+
+priv fn depot_age(ms:i64,reefer:bool)->i32 {
+    depot_visit_age(depot_cycle(ms),reefer)
+}
+
+test "LA Depot local weekday hours follow Pacific daylight time and the later winter opening in UTC" {
+    for start in [1790692200000i64,1798558200000] {
+        assert depot_age(start-1,false)<0 && depot_age(start,false)==0
+        assert depot_age(start+95999,false)==95999 && depot_age(start+96000,false)<0
+        assert depot_age(start+180000,true)==0 && depot_age(start+180000,false)<0
+        assert depot_age(start+30600000,false)<0
+    }
+    assert depot_age(1790535960000,false)<0 && depot_age(1790536140000,true)<0
+    assert depot_age(1790708778000,false)==18000 && depot_age(1790708977000,true)==37000
+    assert depot_age(0,false)<0 && depot_age(4102444800001,true)<0
+}
+
+test "LA Depot worker, doors and refrigeration panel animate over one stable printable yard" {
+    let base=Vec.filled(1280*832,0x434c51u32)
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(1280*832,0u16)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    for i in 0u64..d.len() {if i%13==0 {d[i]=5}}
+    for (x,y,clock) in [(1906.0f64, -30143.0f64,1790708760000i64),(1983.0, -30161.0,1790708940000)] {
+        let v=LaView{east:x,north:y,zoom:32.0}
+        let l=la_camera_sun(clock,v)
+        for i in 0u64..base.len() {base[i]=0x434c51}
+        la_depot_pad(mut base,d,v,l,LaWetness{})
+        la_depot_ground(mut base,d,v,l,LaWetness{})
+        copy_pixels(mut a,0,base,0,base.len())
+        depot_crew(mut a,d,v,l,depot_cycle(clock+17900))
+        assert project(mut pixels,a,mut keys,mut tiles)>0 && ascii_frame(pixels)
+        for step in 0i32..5 {
+            copy_pixels(mut b,0,base,0,base.len())
+            if step==0 {depot_crew(mut b,d,v,l,depot_cycle(clock+17900))}
+            if step==1 {depot_crew(mut b,d,v,l,depot_cycle(clock+32500))}
+            if step==2 {depot_crew(mut b,d,v,l,depot_cycle(clock+97000))}
+            if step==3 {depot_crew(mut b,d[..7],v,l,depot_cycle(clock+17900))}
+            if step==4 {
+                la_depot_pad(mut b,d,LaView{},l,LaWetness{})
+                la_depot_ground(mut b,d,LaView{},l,LaWetness{})
+                depot_crew(mut b,d,LaView{},l,depot_cycle(clock+17900))
+            }
+            let difference=0i32
+            for i in 0u64..a.len() {
+                if d[i]!=0 {assert a[i]==0x434c51 && b[i]==0x434c51}
+                if a[i]!=b[i] {difference+=1}
+                if step>=2 {assert b[i]==base[i]}
+            }
+            if step==0 {assert difference==0}
+            if step==1 {assert difference>32 && project(mut pixels,b,mut keys,mut tiles)>0 && ascii_frame(pixels)}
+        }
+    }
+}
+
+test "LA Depot yard access keeps the surveyed centerline and a clear lane across zooms" {
+    let j=157519u64
+    let tile=208u64
+    let low=0x9e693664u32
+    let high=0xa4bu32
+    assert la_depot_spur(j,tile,5,low,high)
+    assert !la_depot_spur(j+1,tile,5,low,high) && !la_depot_spur(j,tile,4,low,high)
+    assert !la_depot_spur(j,tile-1,5,low,high) && !la_depot_spur(j,tile,5,low-1,high)
+    assert !la_depot_spur(j,tile,5,low,high+1)
+    let q=depot_axis(205.0,109.0,0.0,42.05,0)
+    q.de=42.0/std.f64.sqrt(1768.0)
+    q.dn= -2.0/std.f64.sqrt(1768.0)
+    q.width=5.0
+    for i in 0u64..DEPOT_STACKS.len() {assert depot_separate(q,depot_slot(i))}
+    for z in [0.36f64,0.361,1.0,3.5,11.0,32.0] {
+        let v=LaView{east:2005.0,north: -30179.0,zoom:z}
+        let a=la_xy(v,1984.0, -30178.0,0.0)
+        let b=la_xy(v,2026.0, -30180.0,0.0)
+        let s=la_regional_style(5,z,256)
+        la_regional_film(mut s,256,la_wetness(0.8,0.4))
+        let lane=la_depot_lane(v,a,b,s)
+        assert lane.gap==0.0 && lane.walk==0.0 && lane.film==s.film && lane.road==s.road
+        if z<0.37 {assert std.f64.abs(lane.radius-s.radius)<0.00001}
+        if z>=1.0 {assert std.f64.abs(lane.radius/la_alley_scale(v,a,b)-2.5)<0.000001}
+    }
+}

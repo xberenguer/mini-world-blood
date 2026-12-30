@@ -1,0 +1,90 @@
+namespace projector
+
+test "LA Belmont replacement matches only the two surveyed LAH1 ring records" {
+    for (at,e,n) in [(4118050u64,8294.5f64, -33195.5f64),(4197870,8335.5, -33058.0)] {
+        assert la_belmont_roof(LA_BASIN_RING_BYTES,at,e,n)
+        assert !la_belmont_roof(LA_BASIN_BUILDING_BYTES,at,e,n)
+        assert !la_belmont_roof(LA_BASIN_RING_BYTES,at+1,e,n)
+        assert !la_belmont_roof(LA_BASIN_RING_BYTES,at,e+0.5,n)
+        assert !la_belmont_roof(LA_BASIN_RING_BYTES,at,e,n-0.5)
+    }
+    // Registered coordinates at 1.6 m east of the chart axis.
+    let v=LaView{}
+    let p=belmont_pin(v,314.7,1.6,0.0)
+    let map=la_ground(v,p.x,p.y)
+    assert std.f64.abs(map.x-8312.0)<1.0 && std.f64.abs(map.y+33186.4)<1.0
+    assert belmont_hole(map.x,map.y) && belmont_hole(8340.0, -33054.0)
+    assert !belmont_hole(8295.0, -33010.0) && !belmont_hole(8308.0, -33233.0)
+}
+
+test "LA Belmont tide moves the wet sand continuously and leaves the backshore fixed" {
+    for i in 0u64..BELMONT_SHORE.len()-1 {
+        let x=BELMONT_SHORE[i].0.to_f64()
+        let y=BELMONT_SHORE[i+1].0.to_f64()
+        assert x<y
+        let (lo,dry)=belmont_margin(i,x, -0.412)
+        let (hi,back)=belmont_margin(i,x,1.588)
+        assert dry==back && hi<dry-46.0 && hi-lo>=22.0 && hi-lo<=26.0
+        let (end,stop)=belmont_margin(i,y,0.588)
+        assert end== -BELMONT_SHORE[i+1].1.to_f64() && stop== -BELMONT_SHORE[i+1].2.to_f64()
+    }
+}
+
+test "LA Belmont visitors keep public hours and use the clear aisle between both shelters" {
+    for ms in [1790709011200i64,1798060211200] {
+        let t=la_location_date(ms,33.756444, -118.148565)
+        let midnight=ms-(ms%3600000)-t.hour.to_i64()*3600000
+        let opening=midnight+(t.dawn-60).to_i64()*60000
+        assert belmont_open(la_location_date(opening-1000,33.756444, -118.148565),opening-1000)==0
+        assert belmont_open(la_location_date(opening+300000,33.756444, -118.148565),opening+300000)==256
+        assert belmont_open(la_date(midnight),midnight)==0 && belmont_open(t,ms)==256
+    }
+    for i in 0i32..26 {
+        let id=grain(i,1971)
+        for j in 0i32..900 {
+            let (s,q)=belmont_walk(j*1000,id)
+            assert s>= -79.0 && s<=294.5 && q>1.3 && q+0.69<5.0
+            if s>= -58.0 && s<= -49.0 {assert q>2.5}
+        }
+    }
+}
+
+test "LA Belmont animated anglers and walkers are deterministic depth aware printable and bounded" {
+    let base=Vec.filled(1280*832,0x2e343fu32)
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(1280*832,0u16)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let ms=1790709011200i64
+    let v=LaView{east:8312.0,north: -33181.0,zoom:21.0}
+    let l=la_camera_sun(ms,v)
+    la_belmont_ground(mut base,v,l,LaWetness{},0.18)
+    la_belmont_deck(mut base,v,l,LaWetness{})
+    copy_pixels(mut a,0,base,0,base.len())
+    for i in 0u64..d.len() {if i%11==0 {d[i]=30}}
+    la_belmont(mut a,d,v,l,ms)
+    assert project(mut pixels,a,mut keys,mut tiles)>0 && ascii_frame(pixels)
+    for step in 0i32..6 {
+        copy_pixels(mut b,0,base,0,base.len())
+        if step==0 {la_belmont(mut b,d,v,l,ms)}
+        if step==1 {la_belmont(mut b,d,v,l,ms+6300)}
+        if step==2 {la_belmont(mut b,d,v,l,1790665200000)}
+        if step==3 {la_belmont(mut b,d[..123],v,l,ms)}
+        if step==4 {
+            la_belmont_ground(mut b,LaView{},l,LaWetness{},0.18)
+            la_belmont_deck(mut b,LaView{},l,LaWetness{})
+            la_belmont(mut b,d,LaView{},l,ms)
+        }
+        if step==5 {la_belmont(mut b,d,LaView{east:v.east,north:v.north,zoom:1.0},l,ms)}
+        let diff=0i32
+        for i in 0u64..a.len() {
+            if d[i]!=0 {assert a[i]==base[i] && b[i]==base[i]}
+            if step>1 {assert b[i]==base[i]}
+            if a[i]!=b[i] {diff+=1}
+        }
+        if step==0 {assert diff==0}
+        if step==1 {assert diff>20 && project(mut pixels,b,mut keys,mut tiles)>0 && ascii_frame(pixels)}
+    }
+}

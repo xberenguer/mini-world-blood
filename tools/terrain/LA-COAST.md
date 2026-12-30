@@ -14,13 +14,13 @@ Follow [a ship into San Pedro Bay](PORTTRAFFIC.md) and [a box from a vessel to a
 
 The [dated query](la_coast.osmql) samples the coast west of the harbor survey. Source geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/), 30 December 2026 at 01:50:36 UTC. The 112.99 km figure includes inlets, structures and islands. The renderer projects this geography in UTM zone 11N, retaining openings in pier decks and actual water in the Marina del Rey basin. It identifies sandy, rocky, sheltered and artificial edges independently. A data boundary cannot generate breaking waves.
 
-Beach colours, wave periods, runup, deck finishes and widths for structures drawn as lines are illustrative. Projected geometry uses eighths of a metre for storage. Survey accuracy is lower and varies by feature.
+Beach colours, offline wave periods, runup, deck finishes and widths for structures drawn as lines are illustrative. A matching [native marine report](../../docs/PORTMET.md#santa-monica-bay-beyond-the-breakers) can drive swell and wind chop beyond the breakers in Santa Monica Bay. Projected geometry uses eighths of a metre for storage. Survey accuracy is lower and varies by feature.
 
 ### Breaking surf
 
 [Playa del Rey at Ballona Creek](https://xberenguer.github.io/mini-world-blood/la/#view=1798582662000,-19732000,-10096000,7000) · [Santa Monica waterline](https://xberenguer.github.io/mini-world-blood/la/#view=1798582662000,-23520000,-4820000,11200)
 
-At Playa del Rey the 37 surveyed beach sections now guide the moving edge as well as the wet sand. The remaining five bits of each eight-byte surf sample encode the local slope. Elsewhere they offset the crest around small changes in the shore. The model varies the length and width of white water as a crest breaks and then leaves a weaker trail. It follows the distinction between [wave runup and the swash zone](https://www.usgs.gov/centers/spcmsc/science/swash-regime). The phases and texture are simulated. Project 513, the rock jetties, enclosed channel and pier decks are excluded from this effect.
+At Playa del Rey the 37 surveyed sections guide the moving edge and wet sand. [Another 118 profiles](../../docs/la/TIDAL-PROFILES.md) cover sections of Santa Monica, Venice, Manhattan Beach, Hermosa and Rosie’s Dog Beach. Five bits of each eight-byte surf sample encode the run on surveyed open shores. At other surf sites they bend the crest. Rosie’s uses the separate Belmont shore pass. The model varies the length and width of white water as a crest breaks and then leaves a weaker trail. It follows the distinction between [wave runup and the swash zone](https://www.usgs.gov/centers/spcmsc/science/swash-regime). The phases and texture are simulated. Project 513, the rock jetties, enclosed channel and pier decks are excluded from this effect.
 
 ## Point Fermin to Cabrillo
 

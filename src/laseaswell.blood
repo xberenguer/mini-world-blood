@@ -1,0 +1,186 @@
+namespace projector
+
+// A wave observation gives the dominant period and direction, never a
+// crest position. Model a small directional spread and shorter waves in
+// the same moving field. The optional wind can drive its own cross chop.
+@derive(Copy)
+struct BayWave {bearing:CoastBearing=CoastBearing{},weight:i32=0}
+
+struct BaySwell {band:[BayWave;8]=[BayWave{};8],count:u64=0,wind:u64=0}
+
+priv fn bay_band(mut field:BaySwell,v:LaView,ms:i64,from:f64,period:f64,strength:f64) {
+    // Deep water spacing in metres. This exposed-water approximation
+    // hands the last metres back to the measured beach profiles.
+    let q=coast_bearing(v,from,1.56*period*period)
+    // One turn is 1024 angles with 16 fractional bits. At the four
+    // sample pitch, fade out wavelengths from 24 to 10 raw samples
+    // so unresolved ripples cannot turn into broad false stripes.
+    let cycles=std.f64.max(std.f64.abs(q.x.to_f64()),std.f64.abs(q.y.to_f64()))
+    let resolve=la_101_taper((67108864.0/std.f64.max(1.0,cycles)-10.0)/14.0)
+    let weight=std.f64.round(strength*resolve*64.0).to_i32()
+    if weight<=0 {return}
+    // The station reports the direction the wave comes FROM. Positive
+    // time moves a crest against the spatial phase gradient.
+    let span=std.f64.round(period*1000.0).to_i64()
+    q.base+=(ms%span)*67108864/span
+    field.band[field.count]=BayWave{bearing:q,weight:weight}
+    field.count+=1
+}
+
+// The Santa Monica side of portmet_sample, including the outer
+// selection limits. Keep moving illumination away from the boundary.
+@inline
+priv fn bay_margin(e:f64,n:f64)->f64 {
+    let width=std.f64.min(e+56000.0, -10300.0-e)
+    let height=std.f64.min(n+30000.0,3800.0-n)
+    std.f64.min(width,height)
+}
+
+priv fn bay_swell(v:LaView,l:BasinLight,ms:i64,sea:PortMetSample)->BaySwell {
+    let field=BaySwell{}
+    let daylight=la_101_taper(l.level.to_f64()/65536.0)
+    let sun=0.54+0.46*std.f64.clamp(l.strength.to_f64()/100.0,0.0,1.0)
+    // Ease the camera support too. A pan past the sampler's edge
+    // must not switch off the far side of a wide view.
+    let margin=bay_margin(v.east,v.north)
+    let scale=daylight*sun*la_101_taper((v.zoom-0.19)/0.16)*la_101_taper(margin/600.0)
+    if scale<=0.0 {return field}
+    // True to grid azimuth at each instrument in UTM 11N. The sampler
+    // already enforces age and range for each report independently.
+    let h=sea.wave
+    if h.station==46221 && h.at>0 && h.at<=ms && h.height>0.0 && h.height<=35.0 &&
+            h.period>=1.0 && h.period<=40.0 && h.direction>=0.0 && h.direction<=360.0 {
+        let a=h.direction+0.91448
+        let rim=bay_range(v.east+37086.9,v.north+20969.4,36500.0)
+        let power=10.0*scale*rim*std.f64.min(1.0,std.f64.sqrt(h.height/3.0))
+        bay_band(mut field,v,ms,a,h.period,power*0.26)
+        bay_band(mut field,v,ms,a-11.0,h.period*0.83,power*0.19)
+        bay_band(mut field,v,ms,a+14.0,h.period*0.56,power*0.17)
+        bay_band(mut field,v,ms,a-6.0,h.period*0.36,power*0.16)
+        bay_band(mut field,v,ms,a+23.0,h.period*0.22,power*0.13)
+        bay_band(mut field,v,ms,a-18.0,h.period*0.13,power*0.09)
+    }
+    field.wind=field.count
+    let w=sea.wind
+    if w.station==9410840 && w.at>0 && w.at<=ms && w.speed>0.0 && w.speed<=80.0 &&
+            w.gust>=w.speed && w.gust<=99.0 && w.direction>=0.0 && w.direction<=360.0 {
+        let a=w.direction+0.83910
+        let breeze=std.f64.min(14.0,w.speed+0.15*(w.gust-w.speed))
+        let rim=bay_range(v.east+23802.2,v.north+4723.5,33000.0)
+        let power=scale*4.0*rim*la_101_taper(breeze/12.0)
+        let period=1.25+0.19*breeze
+        bay_band(mut field,v,ms,a,period,power*0.65)
+        bay_band(mut field,v,ms,a+22.0,period*0.58,power*0.35)
+    }
+    field
+}
+
+// Use the Ballona survey axes at the mouth so the protected channel
+// can include its rock arms without blanking the open water offshore
+// of Playa. The rectangle also encloses all 2,382 surveyed moorings.
+// King Harbor uses the shelter area in tools/terrain/la_coast.py.
+@inline
+priv fn bay_harbor(e:f64,n:f64)->f64 {
+    let u=0.87461971*(e+19850.0)+0.48480962*(n+9910.0)
+    let w=0.87461971*(n+9910.0)-0.48480962*(e+19850.0)
+    let ballona=std.f64.max(std.f64.abs(u-950.0)-1550.0,std.f64.abs(w-1050.0)-1170.0)
+    let king=std.f64.max(std.f64.abs(e+14350.0)-950.0,std.f64.abs(n+23200.0)-1300.0)
+    std.f64.min(ballona,king)
+}
+
+@inline
+priv fn bay_open(e:f64,n:f64,r:f64)->f64 {
+    if r<=42.0 {return 0.0}
+    let edge=bay_margin(e,n)
+    la_101_taper((r-42.0)/58.0)*la_101_taper((bay_harbor(e,n)-80.0)/240.0)*
+        la_101_taper(edge/1800.0)
+}
+
+@inline
+priv fn bay_range(x:f64,y:f64,radius:f64)->f64 {
+    la_101_taper((radius*radius-x*x-y*y)/(radius*4800.0))
+}
+
+// Sample smooth variation every four ground samples like the shore
+// distance field. Two rows suffice even for a whole screen of water.
+priv fn bay_row(mut row:[i32],field:BaySwell,sine:[i32],ranges:[f64],v:LaView,
+        step:MapPin,y:u64,left:u64,right:u64)->bool {
+    let swell=[0i32;321]
+    let chop=[0i32;321]
+    for i in 0u64..field.count {
+        let q=field.band[i].bearing
+        let phase=q.base+q.y*(y*4).to_i64()+q.x*(left*4).to_i64()
+        let power=field.band[i].weight
+        for x in left..=right {
+            let wave=sine[((phase>>16)&1023).to_u64()]*power
+            if i<field.wind {swell[x]+=wave} else {chop[x]+=wave}
+            phase+=q.x*4
+        }
+    }
+    let active=false
+    let p=la_ground(v,(left*4).to_f64(),(y*4).to_f64())
+    for x in left..=right {
+        let open=bay_open(p.x,p.y,ranges[y*321+x])
+        let a=bay_range(p.x+37086.9,p.y+20969.4,36500.0)
+        let b=bay_range(p.x+23802.2,p.y+4723.5,33000.0)
+        row[x]=((swell[x].to_f64()*a+chop[x].to_f64()*b)*open).to_i32()
+        if row[x]>=4096 || row[x]< -4096 {active=true}
+        p.x+=step.x
+        p.y+=step.y
+    }
+    active
+}
+
+priv fn bay_water(mut g:[u32],d:[u16],mask:CoastMask,v:LaView,l:BasinLight,ms:i64,sea:PortMetSample) {
+    if (sea.wave.at==0 && sea.wind.at==0) || mask.left>=mask.right ||
+            mask.part.len()!=g.len() || mask.range.len()!=321*209 ||
+            bay_harbor(v.east,v.north)+2400.0/v.zoom<=80.0 {return}
+    let field=bay_swell(v,l,ms,sea)
+    if field.count==0 {return}
+    let sine=[0i32;1024]
+    // Sharper sunlit facets, softer troughs. Subtract the cycle mean
+    // of ((1 + sin(x)) / 2)^8 to leave the chart's average tone alone.
+    for i in 0u64..1024 {
+        let a=std.f64.sin(i.to_f64()*std.f64.PI/512.0)
+        let shine=(1.0+a)*0.5
+        shine*=shine
+        shine*=shine
+        shine*=shine
+        sine[i]=std.f64.round(128.0*(0.68*a+1.4*(shine-0.196380615234375))).to_i32()
+    }
+    let p=la_ground(v,0.0,0.0)
+    let q=la_ground(v,4.0,0.0)
+    let step=MapPin{x:q.x-p.x,y:q.y-p.y}
+    let left=(mask.left>>2).to_u64()
+    let right=((mask.right+3)>>2).to_u64()
+    let top=(mask.top>>2).to_u64()
+    let bottom=((mask.bottom+3)>>2).to_u64()
+    // Samples carry 128 × 64 units per brightness step. Interpolating
+    // both axes in quarters multiplies this by 16. Skip a row or span
+    // only if all its values round to a change of zero.
+    let upper=[0i32;321]
+    let lower=[0i32;321]
+    let active=bay_row(mut upper,field,sine,mask.range,v,step,top,left,right)
+    for y in top..bottom {
+        let next=bay_row(mut lower,field,sine,mask.range,v,step,y+1,left,right)
+        if !next && !active {upper=lower;continue}
+        active=next
+        for j in 0i32..4 {
+            let at=(4*y+j.to_u64())*1280
+            let a=upper[left]*(4-j)+lower[left]*j
+            for x in left..right {
+                let b=upper[x+1]*(4-j)+lower[x+1]*j
+                if a>= -16384 && a<16384 && b>= -16384 && b<16384 {a=b;continue}
+                let value=4*a
+                let k=at+x*4
+                for i in k..k+4 {
+                    let bias=(value+65536)>>17
+                    if bias!=0 && mask.part[i]==1 && d[i]==0 {g[i]=tint(g[i],bias)}
+                    value+=b-a
+                }
+                a=b
+            }
+        }
+        upper=lower
+    }
+}

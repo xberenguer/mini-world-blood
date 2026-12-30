@@ -1,0 +1,97 @@
+namespace projector
+
+// Absolute UTC, in milliseconds. An import occupies a slot between placed
+// and landside. An export runs that journey in the opposite direction.
+// These are repeatable public simulation jobs, never observed manifests.
+const PIER400_PERIOD:i64=72000000
+const PIER400_EPOCH:i64=1798513308000
+const PORTJOB_CYCLE:i64=126000
+
+@derive(Copy,Eq)
+struct PortJob {
+    active:bool=false,exporting:bool=false,rail:bool=false,key:u64=0
+    start:i64=0,placed:i64=0,landside:i64=0,cargo:i32=0
+    block:i32= -1,row:i32= -1,col:i32= -1,pocket:i32=0
+}
+
+@inline
+priv fn portjob_origin(ms:i64)->i64 {
+    ms-(ms-PIER400_EPOCH%PIER400_PERIOD)%PIER400_PERIOD
+}
+
+// One representative import and one export on each of two crane lines
+// per modeled LA404 call. Keep clear of approach and departure. The
+// selected jobs share the global quay clock, including after a rewind.
+priv fn portjob_selected(origin:i64,key:u64,exporting:bool)->PortJob {
+    if key!=72 && key!=73 {return PortJob{}}
+    let aim=origin+(if exporting {41400000i64} else {5400000})+(if key==73 {1800000i64} else {0})
+    let phase=portyard_phase(aim,key)%PORTJOB_CYCLE
+    let start=aim+(PORTJOB_CYCLE-phase)%PORTJOB_CYCLE
+    let index=portyard_phase(start,key)/PORTJOB_CYCLE
+    let placed=if exporting {start+PORTJOB_CYCLE-360000} else {start+360000}
+    // Two modeled days in the yard. The three alternating pockets
+    // repeat every 60 hours, after the preceding box has cleared.
+    let landside=if exporting {placed-172800000} else {placed+172800000}
+    PortJob{active:true,rail:true,start:start,key:key,placed:placed,landside:landside,
+        exporting:exporting,cargo:port_job_id(auto_seed(index,key.to_i32()),exporting),block:31,row:0,
+        col:if key==72 {35} else {33},pocket:(origin/PIER400_PERIOD%3).to_i32()}
+}
+
+// Position of the bottom centre of the job in Pier 400 metres. The
+// length of each 40 ft unit runs normal to the quay. The import row is
+// nearer the tracks. Keep the older piles below the exchange positions.
+fn portjob_pose(job:PortJob)->(f64,f64,f64) {
+    let x=if job.col==35 {1151.9f64} else if job.col==73 {501.5} else {1184.1}
+    let offset=if job.pocket==0 {0.0f64} else if job.pocket==1 {2.62} else { -2.62}
+    (x+offset,if job.exporting {496.35} else {508.90},if job.col==35 {2.59} else {5.18})
+}
+
+// Each stream has one rail appointment per call. Its spacing can vary
+// by one cycle as the two clocks pass one another. Search both sides
+// of the appropriate call independently of the current ship. A box can
+// spend longer at the terminal than its ship. The renderer only uses
+// these jobs with the public model, never to fill holes in a receiver.
+fn portjob_rail(ms:i64,key:u64,step:i64,ships:[PortBerth])->PortJob {
+    if ms<1577836800000 || ms>=4102444800000 || (key!=72 && key!=73) ||
+            (step!=0 && step!=1) {return PortJob{}}
+    let best=PortJob{}
+    for outward in [false,true] {
+        let call=portjob_origin(ms+(if outward {172800000i64} else { -172800000}))
+        for delta in -1i64..=1 {
+            let job=portjob_selected(call+delta*PIER400_PERIOD,key,outward)
+            if step==0 {
+                if job.landside<=ms && (!best.active || job.landside>best.landside) {best=job}
+            } else if job.landside>ms && (!best.active || job.landside<best.landside) {best=job}
+        }
+    }
+    let _=ships.len()
+    best
+}
+
+// Exact quay cycle. The signed offset permits ongoing carriers from the
+// last few cycles to be resolved without a counter or a saved timeline.
+fn portjob_land(ms:i64,key:u64,step:i64,ships:[PortBerth])->PortJob {
+    if ms<1577836800000 || ms>=4102444800000 || (key!=72 && key!=73 && key!=66) ||
+            step< -8 || step>8 {return PortJob{}}
+    let start=ms-portyard_phase(ms,key)%PORTJOB_CYCLE+step*PORTJOB_CYCLE
+    if key==66 {return portgate_land(start,key,ships)}
+    let q=portyard_axis(portyard_quays(),30)
+    let slots=portyard_slots()
+    if portyard_match(q,slots[key].to_f64(),ships,start)==0.0 {return PortJob{}}
+    let origin=portjob_origin(start)
+    for outward in [false,true] {
+        let job=portjob_selected(origin,key,outward)
+        if start==job.start {return job}
+    }
+    PortJob{}
+}
+
+// Private position data does not contain rail or container movements.
+// Keep the selected public calls out of recorded days and live windows.
+fn portjob_public(ms:i64,rx:PortReceiver,data:[u8])->bool {
+    if port_current(rx,ms) || ms<1577836800000 || ms>=4102444800000 {return false}
+    if !port_header(data) {return true}
+    let start=std.bytes.load_u32_le(data,8).to_i64()*1000
+    let end=start+std.bytes.load_u32_le(data,12).to_i64()*60000
+    ms<start-20000 || ms>=end+20000
+}

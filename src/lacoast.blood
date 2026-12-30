@@ -6,6 +6,7 @@ namespace projector
 struct CoastMask {
     pose:LaView=LaView{},part:Vec<u8>=Vec.filled(0,0u8)
     range:Vec<f64>=Vec.filled(0,0.0f64),edge:Vec<u8>=Vec.filled(0,0u8)
+    tidal:Vec<f64>=Vec.filled(0,0.0f64),fit:Vec<u16>=Vec.filled(0,0u16)
     surf:Vec<u64>=Vec.filled(0,0u64)
     left:i32=1280,right:i32=0,top:i32=832,bottom:i32=0
 }
@@ -144,7 +145,10 @@ priv fn coast_mask(mut mask:CoastMask,v:LaView) {
     if v.zoom>=0.36 {coast_shape(mut mask,mut scan,v,coast_layer_2())}
     coast_shape(mut mask,mut scan,v,coast_layer_3())
     for j in 0u64..mask.range.len() {mask.range[j]=std.f64.sqrt(mask.range[j])}
-    if v.zoom>0.19 && mask.left<mask.right {coast_prepare(mut mask,v)}
+    if v.zoom>0.19 && mask.left<mask.right {
+        tidal_grid(mut mask,v)
+        coast_prepare(mut mask,v)
+    }
 }
 
 @inline(always)
@@ -213,9 +217,17 @@ priv fn coast_ground_at(mut g:[u32],mut mask:CoastMask,v:LaView,l:BasinLight,ms:
             n+=dn
             if kind==0 {continue}
             let fine=coast_grain(std.f64.floor(east*1.8).to_i32(),std.f64.floor(north*1.8).to_i32())
-            let distance=coast_distance(mask.range,x,y)
             let cell=(((y+2)>>2)*321+((x+2)>>2)).to_u64()
             let sandy=mask.edge[cell]==3
+            let fit=if sandy && mask.fit.len()>0 {mask.fit[cell]} else {0u16}
+            let offset=front
+            let distance=0.0f64
+            if fit!=0 && kind<=2 {
+                let mid=coast_distance(mask.tidal,x,y)
+                offset=front*(fit&255).to_f64()/120.0
+                kind=if mid<0.0 {2u8} else {1u8}
+                distance=std.f64.abs(mid)
+            } else {distance=coast_distance(mask.range,x,y)}
             let ink=g[k]
             let gain=0
             let alpha=fade
@@ -224,7 +236,7 @@ priv fn coast_ground_at(mut g:[u32],mut mask:CoastMask,v:LaView,l:BasinLight,ms:
                 let fx=((x&7)*32).to_u32()
                 let fy=((y&7)*32).to_u32()
                 let deep=twilight(twilight(sea[j+162],sea[j+161],fx),twilight(sea[j+1],sea[j],fx),fy)
-                let line=if sandy {distance-front} else {distance}
+                let line=if sandy {distance-offset} else {distance}
                 ink=la_101_ink(near,deep,la_101_taper(line/82.0))
                 if line<2.0 && sandy {ink=la_101_ink(shore,ink,la_101_taper((line+1.8)/3.8))}
                 gain=(fine*detail)>>11
@@ -237,10 +249,15 @@ priv fn coast_ground_at(mut g:[u32],mut mask:CoastMask,v:LaView,l:BasinLight,ms:
                 }
                 alpha=strand_south(east,north,alpha)
             } else if kind==2 {
-                let line=if sandy {distance+front} else {distance}
-                ink=la_101_ink(shore,sand,la_101_taper((line-3.5)/21.0))
+                let line=if sandy {distance+offset} else {distance}
+                // Sand just above mean high water stays damp as the tide
+                // recedes. Blend into the old shade at each survey limit.
+                let dry=if fit!=0 && offset>0.0 {
+                    line-std.f64.max(0.0,offset-0.65*distance)*(fit>>8).to_f64()/255.0
+                } else {line}
+                ink=la_101_ink(shore,sand,la_101_taper((dry-3.5)/21.0))
                 if line<1.8 && sandy {ink=la_101_ink(near,ink,la_101_taper((line+2.0)/3.8))}
-                ink=strand_sand(ink,east,north,line,fine,detail)
+                ink=strand_sand(ink,east,north,dry,fine,detail)
             } else if kind==3 || kind==5 {
                 ink=if kind==3 {cliff} else {rock}
                 gain=strand_rock(east,north,fine,detail)

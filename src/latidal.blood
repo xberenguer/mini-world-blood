@@ -1,0 +1,99 @@
+namespace projector
+
+// A signed distance to mean high water and the horizontal movement in
+// metres for one metre of tide. Positive distance points out to sea.
+@derive(Copy)
+struct TidalProfile {mid:f64=0.0,run:f64=12.0,weight:f64=0.0}
+
+priv fn tidal_section(rows:[(i16,i16)],along:f64,inland:f64)->TidalProfile {
+    let length=(rows.len()-1).to_f64()*20.0
+    if along<=0.0 || along>=length {return TidalProfile{}}
+    let i=std.num.min((along*0.05).to_u64(),rows.len()-2)
+    let t=(along-i.to_f64()*20.0)*0.05
+    let (a,b)=rows[i]
+    let (c,d)=rows[i+1]
+    TidalProfile{mid:0.1*(a.to_f64()+(c-a).to_f64()*t)-inland,
+        run:0.1*(b.to_f64()+(d-b).to_f64()*t),
+        weight:la_101_taper(std.f64.min(along,length-along)/60.0)}
+}
+
+// The two sides of Santa Monica Pier have separate fits. The unsurveyed
+// gap, Project 513 at Ballona Creek and sheltered channels keep their own edges.
+priv fn tidal_bay(e:f64,n:f64)->TidalProfile {
+    if n> -5050.0 && n< -4340.0 {
+        let x=e+23596.0
+        let y=n+4697.0
+        let u=0.71860644578*x+0.69541698001*y
+        let s=0.69541698001*x-0.71860644578*y
+        if s<0.0 {return tidal_section(TIDAL_SANTA_N,s+340.0,u)}
+        return tidal_section(TIDAL_SANTA_S,s-60.0,u)
+    }
+    if n> -6960.0 && n< -6370.0 {
+        let x=e+22020.0
+        let y=n+6665.0
+        return tidal_section(TIDAL_VENICE,260.0+0.56464247340*x-0.82533561491*y,
+            0.82533561491*x+0.56464247340*y)
+    }
+    if n> -18940.0 && n< -18350.0 {
+        let x=e+15960.0
+        let y=n+18644.0
+        return tidal_section(TIDAL_MANHATTAN,260.0+0.39401876037*x-0.91910239717*y,
+            0.91910239717*x+0.39401876037*y)
+    }
+    if n> -21360.0 && n< -20880.0 {
+        let x=e+15064.0
+        let y=n+21120.0
+        return tidal_section(TIDAL_HERMOSA,200.0+0.25418022944*x-0.96715686988*y,
+            0.96715686988*x+0.25418022944*y)
+    }
+    TidalProfile{}
+}
+
+// Build once per camera, on the existing four-sample coast lattice.
+// Keep signed distances through the old polygon boundary. Using unsigned
+// distance there would fold the face and leave a second line at low tide.
+// The low byte stores the run (60..215 dm/m), the high byte its influence.
+// The original absolute range continues to suppress offshore swell near land.
+priv fn tidal_grid(mut mask:CoastMask,v:LaView) {
+    if v.zoom<=0.19 || !(
+            lah_visible(v, -23945.0, -5050.0, -23240.0, -4340.0,MapPin{},8.0) ||
+            lah_visible(v, -22280.0, -6960.0, -21770.0, -6370.0,MapPin{},8.0) ||
+            lah_visible(v, -16170.0, -18940.0, -15750.0, -18350.0,MapPin{},8.0) ||
+            lah_visible(v, -15240.0, -21360.0, -14890.0, -20880.0,MapPin{},8.0)) {return}
+    let zoom=la_101_taper((v.zoom-0.19)/1.45)
+    mask.tidal=Vec.filled(321*209,0.0f64)
+    mask.fit=Vec.filled(321*209,0u16)
+    let step=la_ground_axes(LaView{},4.0/v.zoom,0.0)
+    for y in 0i32..209 {
+        let a=la_ground(v,0.0,(4*y).to_f64())
+        let row=std.num.min(831,y*4)*1280
+        for x in 0i32..321 {
+            let j=(y*321+x).to_u64()
+            let r=mask.range[j]
+            let kind=mask.part[(row+std.num.min(1279,x*4)).to_u64()]
+            let signed=if kind==2 { -r} else {r}
+            mask.tidal[j]=signed
+            if mask.edge[j]!=3 || r>=92.0 {continue}
+            let q=tidal_bay(a.x+x.to_f64()*step.x,a.y+x.to_f64()*step.y)
+            if q.weight<=0.0 || std.f64.abs(q.mid)>=90.0 {continue}
+            let weight=zoom*q.weight*la_101_taper((92.0-r)/32.0)*
+                la_101_taper((90.0-std.f64.abs(q.mid))/36.0)
+            let mix=std.f64.round(weight*255.0).to_u16()
+            if mix==0 {continue}
+            let mid=signed+weight*(q.mid-signed)
+            mask.tidal[j]=mid
+            mask.range[j]=std.f64.abs(mid)
+            mask.fit[j]=(mix<<8)|std.f64.round(120.0+weight*(10.0*q.run-120.0)).to_u16()
+        }
+    }
+}
+
+// The Long Beach strip interpolates in easting. Use that direction here
+// too, keeping the exact back of the beach and both ends of the chart.
+@inline
+priv fn tidal_rosie(e:f64,tide:f64,charted:f64)->f64 {
+    if e<=8900.0 || e>=9140.0 {return charted}
+    let q=tidal_section(TIDAL_ROSIE,e-8900.0,0.0)
+    let front= -33234.0+q.mid+(tide-0.590)*q.run
+    charted+q.weight*(front-charted)
+}

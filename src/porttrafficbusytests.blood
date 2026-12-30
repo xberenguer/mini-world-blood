@@ -1,0 +1,137 @@
+namespace projector
+
+// Synthetic open-water points only. A busy input must not be replaced
+// by a much smaller offline fleet. Keep every record except the last
+// outside the close camera so the last one has to pass the draw stage.
+priv fn port_busy_fixture(n:u32)->Vec<u8> {
+    let packet=Vec.filled(0,0u8)
+    let stamp=1798514508u32
+    let one=port_fixture(stamp)
+    let end=28+24*n
+    for k in [0x31494150u32,end+4,stamp,1,2,28,end] {packet.push_u32_le(k)}
+    for i in 0u32..n {
+        packet.push(0)
+        packet.push(18)
+        let dx=if i+1==n {0u32} else {3800+(i%32)*20}
+        let dy=if i+1==n {0u32} else {(i/32)*24}
+        let pos=1323841200u32+dx+(dy<<16)
+        packet.push_u32_le(pos)
+        packet.push_u32_le(pos+36*65536)
+        for j in 38u64..46 {packet.push(one[j])}
+        packet.push((1+i%12).to_u8())
+        for j in 47u64..52 {packet.push(one[j])}
+    }
+    let crc=std.hash.crc32c(packet)
+    packet.push_u32_le(crc)
+    packet
+}
+
+test "Port traffic accepts mixed busy minutes without replacing the last reported ship" {
+    let ms=1798514517000i64
+    let v=LaView{east:0.0,north: -39891.0,zoom:6.7}
+    let l=la_sunlight(ms)
+    let ships=[PortShip{};768]
+    assert ships.len()==PORT_REPORT_LIMIT
+    for count in [128u32,129,149,767,768] {
+        let data=port_busy_fixture(count)
+        assert port_pack_valid(data)
+        let n=port_snapshot(mut ships,ms,data)
+        assert n==count.to_u64()
+        for j in 0u64..n {
+            let s=ships[j]
+            assert s.station== -1 && s.kind==1+(j%12).to_i32()
+            assert !port_has_bays(s) || s.kind==1
+            assert port_lettering(port_fleet(s).line)==""
+        }
+        let order=[0u64;768]
+        assert port_order(mut order,v,ships[..n])==1 && order[0]==n-1
+    }
+    assert !port_pack_valid(port_busy_fixture(769))
+    let data=port_busy_fixture(768)
+    let g=Vec.filled(1280*832,0x324a5au32)
+    let d=Vec.filled(g.len(),0u16)
+    let other=Vec.filled(g.len(),0x324a5au32)
+    let current=PortReceiver{}
+    assert port_accept(mut current,ms,port_busy_fixture(768))
+    let quay=[PortBerth{};48]
+    assert port_dispatch(mut g,d,v,l,ms,current,[],mut quay)==0
+    let n=port_snapshot(mut ships,ms,data)
+    assert n==768 && ships[767].kind==12
+    assert port_draw(mut other,d,v,l,ms,ships[767..768])>0
+    let seen=0i32
+    for i in 0u64..g.len() {
+        assert g[i]==other[i]
+        if g[i]!=0x324a5a {seen+=1}
+    }
+    assert seen>500
+    let keys=Vec.filled(patch_cells(),0u64)
+    let pixels=Vec.filled(2560*1664,0u32)
+    assert convert(mut pixels,g,mut keys)>0 && ascii_frame(pixels)
+}
+
+test "Port traffic waterline order is stable for partial runs and reverse headings" {
+    let v=LaView{east:0.0,north: -39891.0,zoom:0.1}
+    let order=[0u64;768]
+    let fleet=[PortShip{};768]
+    for i in 0u64..768 {
+        fleet[i].body=PortBerth{e:(i/4).to_f64(),n:v.north,de:0.0,dn:1.0,length:47.0,width:7.8}
+    }
+    for count in [0u64,1,7,16,17,29,31,32,33,128,129,149,697,761,768] {
+        let n=port_order(mut order,v,fleet[..count])
+        assert n==count
+        let seen=[false;768]
+        for j in 0u64..n {
+            let a=order[j]
+            assert a<n && !seen[a]
+            seen[a]=true
+            if j>0 {
+                let b=order[j-1]
+                assert a/4<b/4 || (a/4==b/4 && a>b)
+            }
+        }
+    }
+    assert port_order(mut order[..12],v,fleet[..15])==0
+}
+
+test "Port traffic eleven swing circles keep the bow inside and respond to wind without a midnight reset" {
+    let circles=port_circles()
+    let ms=1798588800000i64
+    let first=harbor_rest(circles[0],0,ms,PortMetWind{}).body
+    let spread=0i32
+    for i in 0u64..11 {
+        let c=circles[i]
+        let a=harbor_rest(c,i,ms-1,PortMetWind{})
+        let b=harbor_rest(c,i,ms+1,PortMetWind{})
+        assert a.state==2 && a.station==29+i.to_i32() && b.kind==a.kind
+        assert std.f64.abs(a.body.e-b.body.e)<0.03 && std.f64.abs(a.body.n-b.body.n)<0.03
+        if first.de*a.body.de+first.dn*a.body.dn<0.985 {spread+=1}
+        for k in 0i64..144 {
+            let t=ms+k*600000
+            let h=harbor_rest(c,i,t,PortMetWind{}).body
+            let dx=h.e-c.e
+            let dy=h.n-c.n
+            let radius=std.f64.sqrt(dx*dx+dy*dy)+0.5*std.f64.sqrt(h.length*h.length+h.width*h.width)
+            assert radius<c.r
+        }
+        let n=harbor_rest(c,i,ms,PortMetWind{at:ms,speed:14.0,direction:359.999}).body
+        let s=harbor_rest(c,i,ms,PortMetWind{at:ms,speed:14.0,direction:0.001}).body
+        assert n.dn>0.7 && n.de*s.de+n.dn*s.dn>0.999
+    }
+    assert spread>2
+}
+
+test "Port traffic modelled container ship superstructures and markings stay separate from unknown cargo" {
+    let hull=PortBerth{length:366.0,width:48.2}
+    let f=port_fleet(PortShip{body:hull,station:13,kind:1})
+    let g=port_fleet(PortShip{body:hull,station:12,kind:1})
+    let p=port_fleet(PortShip{body:hull,station:20,kind:1})
+    assert f.bridge>0.0 && f.funnel<0.0 && f.bays==24 && f.lanes==19
+    assert g.bridge<0.0 && g.funnel<g.bridge && g.lanes==17
+    assert p.bridge>f.bridge && p.line!=f.line && port_lettering(p.line)=="OOCL"
+    assert port_lettering(f.line)=="MAERSK LINE"
+    assert port_shell(f.line,1)!=port_shell(p.line,1)
+    assert !port_has_bays(PortShip{body:hull,kind:10})
+    assert !port_has_bays(PortShip{body:hull,kind:11})
+    assert !port_has_bays(PortShip{body:hull,kind:12})
+    assert !port_has_bays(PortShip{body:PortBerth{length:90.0,width:13.3},kind:1})
+}

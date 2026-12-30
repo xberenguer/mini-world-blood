@@ -1,0 +1,158 @@
+namespace projector
+
+// Fractions of LOA, from aft to forward. The three top cells under
+// nominated spreaders are centred on their actual measured axes.
+priv fn port_hatch(f:PortFleet,slot:i32,i:i32)->f64 {
+    let x=i.to_f64()
+    if slot==13 || slot==14 {
+        if i<11 {return -0.481+0.03772*x}
+        return -0.067+(x-11.0)*0.0388
+    }
+    if slot==12 {return 0.19502+(x-17.0)*0.03825}
+    -0.469+(x+0.5)*0.892/f.bays.to_f64()
+}
+
+priv fn port_hatch_key(slot:i32,i:i32)->u64 {
+    if slot==13 && i==16 {72} else if slot==13 && i==11 {73}
+    else if slot==12 && i==17 {66} else {0}
+}
+
+// One working slot on each of the three selected crane lines. A
+// departing export is already on deck, an incoming import waits until
+// the hook takes it. The deck is unoccupied between the two handoffs.
+priv fn port_deck_job(ms:i64,key:u64)->PortJob {
+    if key==0 {return PortJob{}}
+    let call=portjob_origin(ms)
+    let day=(ms/PORTGATE_DAY).to_i32()
+    for outward in [false,true] {
+        let job=if key==66 {portgate_job(day+(if outward { -1i32} else {1}),outward)}
+            else {portjob_selected(call,key,outward)}
+        if !job.active {continue}
+        if (!outward && ms<job.start) || (outward && ms>=job.start+PORTJOB_CYCLE) {return job}
+    }
+    PortJob{}
+}
+
+// A row near the bow ends before the ship starts to narrow. A stack
+// can be split into two twenties, mixed with 40 ft boxes one bay over.
+priv fn port_lanes(f:PortFleet,x:f64)->i32 {
+    let scale=if x>0.392 {0.685f64} else if x>0.338 {0.855}
+        else if x< -0.446 {0.84} else {1.0}
+    std.num.max(1,(scale*f.lanes.to_f64()).to_i32())
+}
+
+priv fn port_box_name(ink:u64)->str {
+    if ink==11 {return "MAERSK"}
+    if ink==22 {return "SEALAND"}
+    if ink==21 {return "MSC"}
+    if ink==5 {return "COSCO"}
+    if ink==23 {return "CHINA"}
+    if ink==6 {return "CMA CGM"}
+    if ink==3 {return "HAPAG"}
+    if ink==0 {return "YANG MING"}
+    port_lettering(ink)
+}
+
+// Actual width of a 40 ft dry box. Draw the visible outer faces,
+// including markings only on the long side on which they are painted.
+priv fn port_box_label(mut g:[u32],d:[u16],p:PortDeck,x:f64,y:f64,z:f64,
+        line:u64,day:u32,power:i32) {
+    if p.up<1.8 || power<=0 {return}
+    let word=port_box_name(line)
+    if word.len()==0 {return}
+    let color=if line==11 || line==21 || line==22 {0x121f29u32}
+        else if line==0 {0xbd3032} else if line==3 {0x1b3252} else {0xe2e5da}
+    let ink=twilight(color,0x252535,day)
+    let span=std.f64.min(word.len().to_f64()*1.31,10.32)
+    let near=if p.along.x>0.0 {1.0f64} else { -1.0}
+    port_inscription(mut g,d,p,x,y+near*1.22,z+2.11,span,1.64,word,ink,power)
+}
+
+priv fn port_tiers(mut g:[u32],d:[u16],p:PortDeck,f:PortFleet,ink:[u32],day:u32,
+        i:i32,j:i32,x:f64,y:f64,lanes:i32,tiers:i32,tag:u64,job:PortJob) {
+    let seed=auto_seed((f.base+67*i).to_i64(),j+7415)
+    let group=auto_seed((f.base+67*i).to_i64(),j/4+813)
+    let outward=group%2==0
+    let color=port_stow(seed,group,f.line,f.terminal,outward)
+    let top=f.deck+2.59*tiers.to_f64()
+    let a=x-6.095
+    let b=x+6.095
+    let u=y-1.22
+    let w=y+1.22
+    let outer=if p.along.x>0.0 {j==lanes-1} else {j==0}
+    let split=seed%7==0 && tag==0
+    let base=if p.up>0.63 && outer {f.deck} else {std.f64.max(f.deck,top-2.59)}
+    // At district scale collapse the hidden sides to a single wall.
+    if base>f.deck {
+        port_box(mut g,d,p,a,b,u,w,f.deck,base,twilight(ink[color],ink[14],141),p.detail)
+    } else if top>f.deck+2.60 {
+        let z=f.deck
+        for k in 1i32..tiers {
+            let lower=port_stow(auto_seed(seed.to_i64(),k),group,f.line,f.terminal,outward)
+            port_box(mut g,d,p,a,b,u,w,z,z+2.52,ink[lower],p.detail)
+            port_box_label(mut g,d,p,x,y,z,lower,day,p.detail)
+            z+=2.59
+        }
+    }
+    if split {
+        let c=port_stow(auto_seed(seed.to_i64(),15),group,f.line,f.terminal,outward)
+        port_box(mut g,d,p,a,x-0.037,u,w,top-2.59,top,ink[color],p.detail)
+        port_box(mut g,d,p,x+0.037,b,u,w,top-2.59,top,ink[c],p.detail)
+    } else {
+        port_box(mut g,d,p,a,b,u,w,top-2.59,top,ink[color],p.detail)
+        if outer {port_box_label(mut g,d,p,x,y,top-2.59,color,day,p.detail)}
+    }
+    if tag!=0 && job.active {
+        port_box(mut g,d,p,a,b,u,w,22.0,24.59,ink[port_cargo(job.cargo)],p.detail)
+    }
+}
+
+priv fn port_load(mut g:[u32],d:[u16],p:PortDeck,f:PortFleet,l:BasinLight,
+        ship:PortShip,ms:i64,v:LaView) {
+    let day=((std.num.clamp(l.level,0,65536)+128)/256).to_u32()
+    let ink=portyard_tints(day)
+    let stern=p.along.y>0.0
+    let clearance=6.11/p.length
+    let wheel=false
+    let vent=false
+    let clarity=la_101_taper((p.up-0.105)/0.255)
+    let detail=p
+    detail.detail=(clarity*p.detail.to_f64()).to_i32()
+    let average=p
+    average.detail=(la_101_taper((0.55-p.up)/0.19)*p.detail.to_f64()).to_i32()
+    for bay in 0i32..f.bays {
+        let i=if stern {bay} else {f.bays-1-bay}
+        let s=port_hatch(f,ship.station,i)
+        let x=p.length*s
+        if !vent && (if stern {s>=f.funnel} else {s<=f.funnel}) {
+            port_island(mut g,d,v,p,f,l,false)
+            vent=true
+        }
+        if !wheel && (if stern {s>=f.bridge} else {s<=f.bridge}) {
+            port_island(mut g,d,v,p,f,l,true)
+            wheel=true
+        }
+        if std.f64.abs(s-f.bridge)<clearance+0.012 || std.f64.abs(s-f.funnel)<clearance+0.013 {continue}
+        let lanes=port_lanes(f,s)
+        let key=port_hatch_key(ship.station,i)
+        let job=port_deck_job(ms,key)
+        let peak=if f.wide {if s>f.bridge {7i32} else {9}}
+            else if p.length>245.0 {6} else if p.length>150.0 {4} else {3}
+        let count=std.num.max(1,peak-(if i==0 || s>0.362 {2i32} else {0}))
+        let cap=std.num.max(1,count-auto_seed(f.base.to_i64(),i+89)%3)
+        let marker=port_pin(p,x,0.0,0.5*(f.deck+27.0))
+        if !grand_in(marker,p.up*(38.0+0.8*p.beam)+2.0) {continue}
+        if average.detail>0 {port_span(mut g,d,average,f,ink,i,x,lanes,cap)}
+        if detail.detail<=0 {continue}
+        for k in 0i32..lanes {
+            let j=if p.star.y<0.0 {lanes-1-k} else {k}
+            let y=(j.to_f64()-0.5*(lanes-1).to_f64())*2.47
+            if !grand_in(port_pin(p,x,y,18.0),p.up*30.0+3.0) {continue}
+            let tag=if 2*j==lanes-1 {key} else {0u64}
+            let low=auto_seed((f.base+11*i).to_i64(),j/3+185)
+            let tiers=if tag!=0 {4i32}
+                else {std.num.max(1,cap-(if low%5==0 {1i32} else {0}))}
+            port_tiers(mut g,d,detail,f,ink,day,i,j,x,y,lanes,tiers,tag,job)
+        }
+    }
+}

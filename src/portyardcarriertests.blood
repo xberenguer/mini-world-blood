@@ -1,0 +1,116 @@
+namespace projector
+
+test "LA Harbor all 151 transfer bays keep one stopped handoff and clear adjacent trucks" {
+    let quays=portyard_quays()
+    let slots=portyard_slots()
+    let fleet=[0i32;3]
+    for i in 0u64..quays.len()/3 {
+        let q=portyard_axis(quays,i*3)
+        let end=0.0f64
+        for k in q.start..q.start+q.tag.to_u64() {
+            let bay=portyard_transfer(q,slots,k)
+            let mode=if bay.straddle {2u64} else if q.ident==10 {1u64} else {0u64}
+            fleet[mode]+=1
+            let x=slots[k].to_f64()
+            assert bay.incoming>=4.0 && bay.outgoing>=4.0
+            assert x-bay.incoming-8.5>=end+1.0
+            end=x+bay.outgoing+8.5
+            assert end<=q.length-1.0
+            let base=14270000i64*126000-(auto_seed(17811,k.to_i32())%126000).to_i64()
+            let previous=portyard_lift(base,k, -28.0,bay)
+            assert previous.opacity==0.0 && previous.attached && !previous.pickup
+            for j in 1i64..1260 {
+                let p=portyard_lift(base+100*j,k, -28.0,bay)
+                assert p.cargo==previous.cargo && p.opacity>=0.0 && p.opacity<=1.0
+                assert p.truck>= -bay.incoming-0.00001 && p.truck<=bay.outgoing+0.00001
+                assert p.truck>=previous.truck-0.00001 && p.truck-previous.truck<0.223
+                assert std.f64.abs(p.height-previous.height)<=0.220
+                assert !(p.attached && p.pickup)
+                if j>=660 && j<=690 {
+                    assert p.waiting && p.opacity==1.0 && p.y==18.0
+                    let height=if bay.straddle {0.0f64} else {1.4}
+                    assert std.f64.abs(p.height-height)<0.00001
+                    assert p.attached==(j<680)
+                }
+                if bay.straddle {
+                    assert bay.incoming>=13.0
+                    if j<800 {assert p.truck<= -12.99999}
+                    if p.truck> -12.2 {assert p.height>10.5}
+                    if j>=680 && j<950 {assert !p.attached && !p.pickup && p.load==0.0}
+                    if j>=920 && j<=990 {assert p.waiting && std.f64.abs(p.truck)<0.00001}
+                    if j>=950 {
+                        assert p.pickup && std.f64.abs(p.load+2.59-p.spreader)<0.0001
+                    }
+                } else {
+                    assert p.pickup==(j>=680)
+                    if j>=460 && j<780 {assert p.truck==0.0 && p.waiting}
+                }
+                previous=p
+            }
+            assert previous.pickup && previous.opacity<0.001
+        }
+    }
+    assert fleet[0]==108 && fleet[1]==14 && fleet[2]==29
+}
+
+test "LA Harbor exchange equipment leaves readable silhouettes and honors depth at native zoom" {
+    let ms=1798478546000i64
+    let v=LaView{east: -1599.0,north: -35920.0,zoom:4.2}
+    let l=la_camera_sun(ms,v)
+    let ink=portyard_ink(v,l,LaWetness{})
+    let q=portyard_axis(portyard_quays(),30)
+    q.e=v.east
+    q.n=v.north
+    let g=Vec.filled(1280*832,0u32)
+    let depth=Vec.filled(g.len(),0u16)
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let p=PortCarrier{x:0.0,y:0.0,dir:1.0,cargo:7,loaded:false,power:256,wait:true,load:1.4,spreader:5.9}
+    for id in [5i32,10,7] {
+        q.ident=id
+        for loaded in [false,true] {
+            p.loaded=loaded
+            p.spreader=if loaded {3.99} else {5.9}
+            for i in 0u64..g.len() {g[i]=0}
+            portyard_vehicle(mut g,depth,v,q,l,ink,p,ms)
+            let cells=project(mut out,g,mut keys,mut tiles)
+            assert cells>1 && ascii_frame(out)
+        }
+    }
+    for i in 0u64..g.len() {
+        depth[i]=1
+        g[i]=0
+    }
+    let dark=la_camera_sun(ms+36000000,v)
+    portyard_vehicle(mut g,depth,v,q,dark,portyard_ink(v,dark,LaWetness{}),p,ms+36000000)
+    for value in g {assert value==0}
+}
+
+test "LA Harbor terminal haul lanes keep their full swept footprint clear of the water" {
+    let quays=portyard_quays()
+    let coast=port_bay_data()
+    let lanes=0i32
+    for i in 0u64..quays.len()/3 {
+        let q=portyard_axis(quays,i*3)
+        for part in 0i32..2 {
+            let span=portyard_run(q,part)
+            if span.0==span.1 {continue}
+            assert span.0>=45.0 && span.1<=q.length-45.0 && span.1-span.0>120.0
+            if i==1 {assert span.1==235.0}
+            if i==2 {
+                assert (span.0==59.0 && span.1==661.0) || span.0==750.0
+            }
+            // The survey checker tests the full continuous footprint.
+            // Spot-check both outside edges after water quantization.
+            for y in [38.2f64,50.1] {
+                lanes+=1
+                for j in 0i32..=24 {
+                    let x=span.0-8.5+(span.1-span.0+17.0)*j.to_f64()/24.0
+                    assert !port_in_water(coast,q.e+q.de*x-q.dn*y,q.n+q.dn*x+q.de*y)
+                }
+            }
+        }
+    }
+    assert lanes==44
+}

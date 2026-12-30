@@ -193,6 +193,56 @@ def pack(x, y):
     return a << 16 | b
 
 
+def check_transfer_lanes(quays, sea, walls):
+    """Sweep every chassis bay in the same quarter-metre coordinates as Blood."""
+    from shapely.affinity import affine_transform
+
+    bays = []
+    lanes = []
+    coast_gap = roof_gap = float("inf")
+    for index, (ident, front, stations) in enumerate(quays):
+        a, b = ([round(t*4)/4 for t in point] for point in front.coords)
+        length = hypot(b[0]-a[0], b[1]-a[1])
+        dx, dy = (b[0]-a[0])/length, (b[1]-a[1])/length
+        transform = [dx, -dy, dy, dx, *a]
+        for j, center in enumerate(stations):
+            left = (stations[j-1]+center)/2 if j else 3.5
+            right = (stations[j+1]+center)/2 if j+1 < len(stations) else length-3.5
+            incoming = min(37, center-left-9.5)
+            outgoing = min(37, right-center-9.5)
+            if min(incoming, outgoing) < 4 or (ident in (3, 7) and incoming < 13):
+                raise ValueError(f"Too little room at {ident}, station {center}")
+            # Half-length includes front cab and tail. The 6 m strip
+            # also covers the full width of a straddle carrier.
+            box = sh.box(center-incoming-8.5, 15, center+outgoing+8.5, 21)
+            path = affine_transform(box, transform)
+            coast_gap = min(coast_gap, path.distance(sea))
+            roof_gap = min(roof_gap, path.distance(walls.geometries[walls.nearest(path)]))
+            if coast_gap < 4 or roof_gap < 1 or any(path.distance(other) < 1 for other in bays):
+                raise ValueError(f"Check transfer clearance at {ident}, station {center}")
+            bays.append(path)
+        # Stop before intersecting aprons. Split around the three sheds
+        # beside the LA TiL crane rails, as in portyard_run.
+        if index == 1:
+            spans = [(45, 235)]
+        elif index == 2:
+            spans = [(59, 661), (750, length-45)]
+        else:
+            spans = [(45, length-45)]
+        for start, end in spans:
+            for y in (40.8, 47.5):
+                bounds = sh.box(start-8.5, y-2.6, end+8.5, y+2.6)
+                lanes.append(affine_transform(bounds, transform))
+    print(f"{len(bays)} vehicle bays, minimum shore gap {coast_gap:.2f} m, roof gap {roof_gap:.2f} m")
+    coast_gap = roof_gap = float("inf")
+    for i, lane in enumerate(lanes):
+        coast_gap = min(coast_gap, lane.distance(sea))
+        roof_gap = min(roof_gap, lane.distance(walls.geometries[walls.nearest(lane)]))
+        if coast_gap < 4 or roof_gap < 1 or any(lane.distance(p) < 1 for p in bays + lanes[:i]):
+            raise ValueError(f"Review terminal vehicle lane {i}")
+    print(f"{len(lanes)} haul lanes, minimum shore gap {coast_gap:.2f} m, roof gap {roof_gap:.2f} m")
+
+
 def check_yards(folder, rows, quays, blocks):
     from struct import unpack_from
     from shapely.affinity import affine_transform
@@ -223,6 +273,7 @@ def check_yards(folder, rows, quays, blocks):
                     roofs.append(affine_transform(shape, [.5, 0, 0, .5, 0, 0]))
     walls = sh.STRtree(roofs)
     sea = port_traffic.water(rows)
+    check_transfer_lanes(quays, sea, walls)
     margins = []
     for ident, front, stations in quays:
         margins.append(front.buffer(56, single_sided=True, cap_style="flat"))

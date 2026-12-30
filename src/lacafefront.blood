@@ -1,0 +1,143 @@
+namespace projector
+
+// Geometry is surveyed. Finishes are approximate, kept independent of
+// service so a late-night closure never changes a building's silhouette.
+@derive(Copy)
+struct CafeFacade {
+    edge:PortAxis,id:u64,top:f64,patio:f64,below:u16
+    first:u64,count:u64,cap:u64
+}
+
+priv fn cafe_facade(id:u64)->CafeFacade {
+    let (e,n,h,a,b,patio,first,count,cap)=CAFE_SITES[id]
+    let (u,v)=CAFE_POINTS[first+a]
+    let (x,y)=CAFE_POINTS[first+b]
+    let dx=(x-u).to_f64()
+    let dy=(y-v).to_f64()
+    let length=std.f64.sqrt(dx*dx+dy*dy)
+    let edge=PortAxis{e:e.to_f64()/100.0,n:n.to_f64()/100.0,de:dx/length,dn:dy/length,
+        length:length/100.0,ident:id.to_i32(),width:0.0,start:0,tag:0}
+    let level=if id==0 {4.14f64} else if id==7 {3.21} else {h.to_f64()*0.1}
+    CafeFacade{edge:edge,id:id,top:level,patio:patio.to_f64()*0.1,
+        below:(level*10.0+1.5).to_u16(),first:first,count:count,cap:cap}
+}
+
+@inline
+priv fn cafe_xy(v:LaView,c:CafeFacade,x:f64,y:f64,h:f64)->MapPin {
+    portyard_xy(v,c.edge,x,y,h)
+}
+
+@derive(Copy)
+struct CafePaint {
+    body:i32,trim:i32,fine:i32,lamps:i32,sky:SkyBands
+    roof:u32,wall:u32,rim:u32,cloth:u32,metal:u32,glass:u32,timber:u32
+}
+
+priv fn cafe_paint(v:LaView,id:u64,l:BasinLight,q:CafeShift)->CafePaint {
+    let cloth=[0xa76747u32,0x688e9b,0xa44736,0x4f8285,0x467794,0x56788e,
+        0x718da2,0x566f7b,0xc89c6b,0x9a503d,0x527185,0x994638,0x4c757e,
+        0x516c66,0x496072,0x526852]
+    let roofs=[0xc6b399u32,0xc6c1b2,0xb67753,0xc3b8a3,0xb1afa6,0xd5c9b0,
+        0xccbfb3,0xac9680,0xc5bca9,0xafa595,0xb9afa6,0xd1cabe,0x94a2a0,
+        0xbba994,0xa3aaaa,0xbaaa93]
+    let frame=if id==0 || id==2 || id==7 || id==13 {0xbda386u32} else {0xded7c9}
+    let pixel=CAFE_RGB[id].to_u64()
+    let roof=if pixel==0 {roofs[id]} else {twilight(lah_rgb(pixel),roofs[id],180)}
+    let warm=grand_night(l)*q.inside/256
+    let layer=(roof_curve((v.zoom-0.34)/1.30)*256.0).to_i32()
+    CafePaint{sky:l.sky,body:layer,trim:(roof_curve((v.zoom-1.2)/2.6)*256.0).to_i32(),
+        fine:(roof_curve((v.zoom-2.7)/5.7)*256.0).to_i32(),lamps:warm,
+        roof:sun_pixel(roof,0x282835,l.sky),
+        rim:sun_pixel(tint(roof,20),0x34323c,l.sky),
+        wall:sun_pixel(frame,0x25222b,l.sky),metal:sun_pixel(0x585d5e,0x191c27,l.sky),
+        glass:twilight(0xe3ac72,sun_pixel(0x596e76,0x181929,l.sky),warm.to_u32()),
+        cloth:sun_pixel(cloth[id],twilight(cloth[id],0x292733,(warm/4).to_u32()),l.sky),
+        timber:twilight(0x835437,sun_pixel(0xae8f6d,0x26252d,l.sky),(warm/2).to_u32())}
+}
+
+// Bound the roof to a simple cap triangulated off-line. In particular
+// the paths through the recesses at Junipero and Belmont remain clear.
+priv fn cafe_shell(mut g:[u32],d:[u16],v:LaView,l:BasinLight,c:CafeFacade,p:CafePaint,
+        cast:bool) {
+    let a=[MapPin{};48]
+    let b=[MapPin{};48]
+    let foot=[MapPin{};48]
+    let shadow=l.strength*p.body/256
+    for i in 0u64..c.count {
+        let (dx,dy)=CAFE_POINTS[c.first+i]
+        let at=la_xy(v,c.edge.e+dx.to_f64()/100.0,c.edge.n+dy.to_f64()/100.0,0.0)
+        foot[i]=at
+        a[i]=pacific_raise(at,v.zoom,c.top)
+        b[i]=pacific_cast(a[i],c.top,v,l)
+    }
+    // Keep this choice independent of the position on the screen.
+    // Avoid a second shadow where LAH1 already cast the building.
+    if shadow>0 && cast {
+        for i in 0u64..c.count {
+            let j=(i+1)%c.count
+            let det=(foot[j].x-foot[i].x)*l.shift.y-(foot[j].y-foot[i].y)*l.shift.x
+            if det<0.0 {la_plane(mut g,d,foot[i],foot[j],b[j],b[i],0x282238,shadow)}
+        }
+    }
+    for i in 0u64..c.count {
+        let j=(i+1)%c.count
+        if a[i].x<=a[j].x {continue}
+        let side=(a[i].y-a[j].y)/(a[i].x-a[j].x)
+        let solar=std.f64.clamp((side*l.shift.x-l.shift.y)*5.0, -1.0,1.0)
+        let wall=tint(p.wall,(solar*l.strength.to_f64()*0.21).to_i32())
+        la_plane_above(mut g,d,foot[i],foot[j],a[j],a[i],wall,p.body,c.below)
+        if p.trim==0 {continue}
+        let offset=if c.top>5.8 {3.15f64} else {0.0}
+        let lower=pacific_raise(foot[i],v.zoom,offset+0.65)
+        let upper=pacific_raise(foot[j],v.zoom,offset+0.65)
+        let span=std.f64.sqrt((a[i].x-a[j].x)*(a[i].x-a[j].x)+(a[i].y-a[j].y)*(a[i].y-a[j].y))
+        let windows=std.num.clamp((span/(0.95*v.zoom)).to_i32(),1,24)
+        let glass=if offset>0.0 {twilight(p.glass,p.metal,91)} else {p.glass}
+        for m in 0..windows {
+            let start=pacific_mix(lower,upper,(m.to_f64()+0.1)/windows.to_f64())
+            let end=pacific_mix(lower,upper,(m.to_f64()+0.9)/windows.to_f64())
+            let high=std.f64.min(c.top-offset-1.12,1.86)
+            la_plane_above(mut g,d,start,end,pacific_raise(end,v.zoom,high),
+                pacific_raise(start,v.zoom,high),glass,p.trim*3/4,c.below)
+        }
+    }
+    for i in 0u64..c.count-2 {
+        let (m,n,o)=CAFE_FACES[c.cap+i]
+        let k=a[o.to_u64()]
+        la_plane_above(mut g,d,a[m.to_u64()],a[n.to_u64()],k,k,p.roof,p.body,c.below)
+    }
+    for i in 0u64..c.count {
+        let j=(i+1)%c.count
+        la_brush_above(mut g,d,v,a[i],a[j],0.087*v.zoom,p.rim,p.trim,false,c.below)
+    }
+}
+
+priv fn cafe_front(mut g:[u32],d:[u16],v:LaView,c:CafeFacade,p:CafePaint) {
+    if p.trim<=0 {return}
+    let bays=std.num.clamp((c.edge.length/2.5).to_i32(),2,14)
+    let pitch=c.edge.length*0.96/bays.to_f64()
+    let reach=if c.patio==0.0 {0.23} else if c.patio<0.0 {0.35} else {0.89}
+    let upper=std.f64.min(c.top-0.37,3.45)
+    for i in 0..bays {
+        let x=(i.to_f64()-bays.to_f64()*0.5)*pitch
+        let y=x+pitch
+        let a=cafe_xy(v,c,x+0.08,0.07,0.34)
+        let b=cafe_xy(v,c,y-0.08,0.07,0.34)
+        let q=cafe_xy(v,c,y,0.0,upper)
+        let r=cafe_xy(v,c,x,0.0,upper)
+        let band=if i%3==0 {twilight(p.glass,p.metal,201)} else {p.glass}
+        la_plane_above(mut g,d,a,b,cafe_xy(v,c,y-0.08,0.07,upper-0.38),
+            cafe_xy(v,c,x+0.08,0.07,upper-0.38),band,p.trim,c.below)
+        let tip=cafe_xy(v,c,x,reach,upper-0.36)
+        let end=cafe_xy(v,c,y,reach,upper-0.36)
+        la_plane_above(mut g,d,r,q,end,tip,p.cloth,p.trim,c.below)
+        la_brush_above(mut g,d,v,tip,end,0.086*v.zoom,p.rim,p.trim,false,c.below)
+        if p.lamps>0 {
+            let lamp=cafe_xy(v,c,x+0.3,reach,upper-0.56)
+            la_brush_above(mut g,d,v,lamp,pacific_raise(lamp,v.zoom,0.14),
+                0.082*v.zoom,0xfada9e,p.lamps*p.trim/256,false,c.below)
+            portyard_lamp(mut g,d,cafe_xy(v,c,x+0.45,0.57,0.0),0.72*v.zoom,
+                0xb46730,p.lamps*p.trim/1900)
+        }
+    }
+}

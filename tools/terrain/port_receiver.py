@@ -19,7 +19,7 @@ MAX_TRACKS = 512
 
 
 class Radio:
-    """Join fresh Class A positions to recent static dimensions in memory."""
+    """Join Class A (5 + 1/2/3) and B (24B + 18 or 19) data in memory."""
 
     def __init__(self):
         import pyais
@@ -60,29 +60,37 @@ class Radio:
         key = msg.mmsi
         if not 0 < key <= 999999999:
             return None
-        if msg.msg_type == 5:
+        # Part A carries only a name. Never retain that text. A type 24
+        # auxiliary can carry its mother ship's identity instead of size.
+        if msg.msg_type == 24 and (msg.partno != 1 or key // 10000000 == 98):
+            return None
+        if msg.msg_type in (5, 19, 24):
             self.equipment = {k: v for k, v in self.equipment.items() if 0 <= now-v[0] < 900}
             if key not in self.equipment and len(self.equipment) >= MAX_TRACKS:
                 return None
-            if key in self.equipment and stamp <= self.equipment[key][0]:
+            if key in self.equipment and stamp < self.equipment[key][0]:
                 return None
             size = msg.to_bow + msg.to_stern
             beam = msg.to_port + msg.to_starboard
-            self.equipment[key] = stamp, int(msg.ship_type), size, beam
+            if not 4 <= size <= 430 or not 1.2 <= beam <= min(75, size * 0.6):
+                return None
+            self.equipment[key] = stamp, int(msg.ship_type), size, beam, msg.msg_type != 5
+            if msg.msg_type != 19:
+                return None
+        if msg.msg_type not in (1, 2, 3, 18, 19) or key not in self.equipment or not 0 <= msg.second < 60:
             return None
-        if msg.msg_type not in (1, 2, 3) or key not in self.equipment or not 0 <= msg.second < 60:
+        received, code, size, beam, class_b = self.equipment[key]
+        if class_b != (msg.msg_type in (18, 19)) or not 0 <= stamp-received < 900:
             return None
-        received, code, size, beam = self.equipment[key]
-        if not 0 <= stamp-received < 900:
-            return None
-        # Class A transmits UTC seconds without a date. Honor the receiver's
+        # The position transmits UTC seconds without a date. Honor the receiver's
         # date, reject unavailable seconds, and bound even that short offset.
         stamp -= (stamp-msg.second) % 60
         if now-stamp > 20:
             return None
         position = dict(vessel_type=code, length=size, width=beam, latitude=msg.lat, longitude=msg.lon,
                         base_date_time=dt.datetime.fromtimestamp(stamp, dt.timezone.utc).isoformat(),
-                        sog=msg.speed, cog=str(msg.course), heading=str(msg.heading), status=str(int(msg.status)))
+                        sog=msg.speed, cog=str(msg.course), heading=str(msg.heading),
+                        status="" if class_b else str(int(msg.status)))
         return key, sample(position)
 
 

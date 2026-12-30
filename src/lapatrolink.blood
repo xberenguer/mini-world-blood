@@ -1,0 +1,181 @@
+namespace projector
+
+// Metres from the axle centreline. The fourth unit is a side-by-side,
+// with a roll cage and roof instead of the single exposed ATV saddle.
+@derive(Copy)
+struct PatrolSize {nose:f64,side:f64,axle:f64,track:f64,wheel:f64}
+
+priv fn patrol_size(kind:i32)->PatrolSize {
+    if kind==2 {return PatrolSize{nose:1.05,side:0.60,axle:0.64,track:0.47,wheel:0.32}}
+    if kind==3 {return PatrolSize{nose:1.46,side:0.76,axle:0.98,track:0.61,wheel:0.32}}
+    if kind==1 {return PatrolSize{nose:2.97,side:1.02,axle:1.85,track:0.87,wheel:0.41}}
+    PatrolSize{nose:2.70,side:0.98,axle:1.68,track:0.82,wheel:0.39}
+}
+
+// Bound the trace to the last few body lengths. Keep the samples
+// fixed in sand coordinates to prevent crawling at slow speed.
+priv fn patrol_tracks(mut g:[u32],d:[u16],v:LaView,p:SandPatrol,power:f64,surface:i32) {
+    let amount=power*roof_curve((v.zoom-1.8)/4.0)*(0.295+0.05*std.f64.clamp(surface.to_f64()/256.0,0.0,1.0))
+    if amount<1.0 {return}
+    let venice=p.kind>=2
+    let size=patrol_size(p.kind)
+    let rear=p.south-p.sign*size.axle
+    let anchor=std.f64.floor(rear*0.5)*2.0
+    let mark=if venice {0.078f64} else {0.098}
+    for i in 0i32..19 {
+        let end=anchor-2.0*(if p.sign>0.0 {i.to_f64()} else { -1.0-i.to_f64()})
+        let start=if i==0 {rear} else {end+p.sign*2.0}
+        let delta=(rear-end)*p.sign
+        let fade=roof_curve((36.0-delta)*0.041)*patrol_edge(venice,(start+end)*0.5)
+        let alpha=(fade*amount).to_i32()
+        if alpha==0 || std.f64.abs(end-start)<0.001 {continue}
+        let a=patrol_axis(venice,start,p.sign)
+        let b=patrol_axis(venice,end,p.sign)
+        for y in [ -size.track,size.track] {
+            let u=portyard_xy(v,a,0.0,y,0.0)
+            let w=portyard_xy(v,b,0.0,y,0.0)
+            la_brush(mut g,d,v,u,w,v.zoom*mark,0x624e41,alpha,false)
+        }
+    }
+}
+
+// A tapered prism. The glasshouse narrows towards the cab roof and
+// the hood projects beyond the windshield. Every face observes depth.
+priv fn patrol_shell(mut g:[u32],d:[u16],v:LaView,q:PortAxis,back:f64,front:f64,w:f64,z:f64,
+        rear:f64,nose:f64,side:f64,h:f64,ink:u32,power:i32) {
+    if power<=0 {return}
+    let a=portyard_xy(v,q,back, -w,z)
+    let b=portyard_xy(v,q,front, -w,z)
+    let c=portyard_xy(v,q,front,w,z)
+    let e=portyard_xy(v,q,back,w,z)
+    let r=portyard_xy(v,q,rear, -side,h)
+    let s=portyard_xy(v,q,nose, -side,h)
+    let t=portyard_xy(v,q,nose,side,h)
+    let u=portyard_xy(v,q,rear,side,h)
+    let flank=brighten(ink,186)
+    let tip=brighten(ink,215)
+    if a.x<b.x {la_plane(mut g,d,a,b,s,r,flank,power)}
+    else {la_plane(mut g,d,c,e,u,t,flank,power)}
+    if e.x>a.x {la_plane(mut g,d,b,c,t,s,tip,power)}
+    else {la_plane(mut g,d,a,e,u,r,tip,power)}
+    la_plane(mut g,d,r,s,t,u,ink,power)
+}
+
+priv fn patrol_pickup(mut g:[u32],d:[u16],v:LaView,l:BasinLight,q:PortAxis,p:SandPatrol,
+        size:PatrolSize,power:i32,trim:i32,detail:i32) {
+    let w=size.side
+    let x=size.nose
+    let top=if p.kind==1 {1.98f64} else {1.86}
+    let sill=top-0.68
+    let red=sun_pixel(0xc63930,0x431d2b,l.sky)
+    let glass=sun_pixel(0x426172,0x242532,l.sky)
+    let metal=sun_pixel(0x373941,0x161623,l.sky)
+    let white=sun_pixel(0xf1e5cd,0x5d5460,l.sky)
+    let zoom=v.zoom
+    patrol_shell(mut g,d,v,q, -x,x,w,0.37, -x+0.06,x-0.1,w-0.04,sill,red,power)
+    patrol_shell(mut g,d,v,q, -0.94,1.53,w-0.04,sill, -0.80,0.92,w-0.2,top,glass,trim)
+    patrol_shell(mut g,d,v,q, -0.80,0.92,w-0.20,top, -0.74,0.84,w-0.25,top+0.09,red,trim)
+    let rack=top-0.11
+    patrol_shell(mut g,d,v,q, -x+0.18, -1.10,w-0.14,sill, -x+0.18, -1.10,w-0.14,rack,metal,trim)
+    if detail<=0 {return}
+    // Two raised storage pods flank the red flotation gear.
+    for side in [ -1.0f64,1.0] {
+        let y=(w-0.33)*side
+        la_brush(mut g,d,v,portyard_xy(v,q, -x+0.23,y,rack),portyard_xy(v,q, -1.16,y,rack),
+            0.083*zoom,0x626569,detail,false)
+        la_brush(mut g,d,v,portyard_xy(v,q, -0.05,(w-0.04)*side,sill),portyard_xy(v,q, -0.08,(w-0.2)*side,top),
+            0.045*zoom,metal,detail,false)
+        la_brush(mut g,d,v,portyard_xy(v,q, -0.94,w*side,sill-0.12),portyard_xy(v,q,1.44,w*side,sill-0.12),
+            0.071*zoom,white,detail,false)
+    }
+    la_brush(mut g,d,v,portyard_xy(v,q, -x+0.37,0.0,rack+0.12),portyard_xy(v,q, -1.26,0.0,rack+0.12),
+        0.11*zoom,sun_pixel(0xe74c2f,0x562329,l.sky),detail,false)
+    // The emergency bar stays unlit on a routine pass.
+    la_brush(mut g,d,v,portyard_xy(v,q,0.40, -0.73,top+0.1),portyard_xy(v,q,0.40,0.73,top+0.1),
+        0.09*zoom,metal,detail,false)
+    la_brush(mut g,d,v,portyard_xy(v,q,0.40, -0.55,top+0.16),portyard_xy(v,q,0.40,0.55,top+0.16),
+        0.06*zoom,white,detail,false)
+}
+
+priv fn patrol_quad(mut g:[u32],d:[u16],v:LaView,l:BasinLight,q:PortAxis,p:SandPatrol,
+        size:PatrolSize,power:i32,trim:i32,detail:i32) {
+    let w=size.side
+    let x=size.nose
+    let z=v.zoom
+    let white=sun_pixel(0xe5e1d6,0x504e53,l.sky)
+    let dark=sun_pixel(0x222632,0x151827,l.sky)
+    let shirt=sun_pixel(0x34415d,0x202030,l.sky)
+    patrol_shell(mut g,d,v,q, -x,x,w-0.12,0.24, -x+0.06,x-0.1,w-0.04,0.78,white,power)
+    if p.kind==3 {
+        patrol_shell(mut g,d,v,q, -1.38, -0.56,0.68,0.76, -1.38, -0.56,0.68,1.08,dark,trim)
+        for y in [ -0.33f64,0.33] {
+            la_brush(mut g,d,v,portyard_xy(v,q,0.01,y,0.77),portyard_xy(v,q, -0.05,y,1.38),z*0.16,shirt,trim,false)
+            la_oval(mut g,d,portyard_xy(v,q,0.02,y,1.54),0.064*z,0.061*z,white,detail)
+        }
+        for y in [ -0.69f64,0.69] {
+            la_brush(mut g,d,v,portyard_xy(v,q, -0.53,y,0.78),portyard_xy(v,q, -0.52,y,1.89),z*0.05,dark,trim,false)
+            la_brush(mut g,d,v,portyard_xy(v,q,0.98,y,0.78),portyard_xy(v,q,0.50,y,1.89),z*0.05,dark,trim,false)
+        }
+        patrol_shell(mut g,d,v,q, -0.68,0.64,0.73,1.85, -0.64,0.60,0.73,1.94,dark,trim)
+        la_brush(mut g,d,v,portyard_xy(v,q,0.4, -0.53,1.97),portyard_xy(v,q,0.4,0.53,1.97),z*0.062,white,detail,false)
+        return
+    }
+    // Racks, saddle, grips and the seated rider share one pose.
+    for x0 in [ -0.77f64,0.74] {
+        la_brush(mut g,d,v,portyard_xy(v,q,x0, -0.40,0.90),portyard_xy(v,q,x0,0.40,0.90),z*0.125,dark,trim,false)
+    }
+    la_brush(mut g,d,v,portyard_xy(v,q, -0.46,0.0,0.88),portyard_xy(v,q,0.32,0.0,0.88),z*0.13,dark,trim,false)
+    for y in [ -0.28f64,0.28] {
+        la_brush(mut g,d,v,portyard_xy(v,q,0.12,y,0.47),portyard_xy(v,q, -0.09,y,0.97),z*0.08,dark,trim,false)
+        la_brush(mut g,d,v,portyard_xy(v,q,0.02,0.66*y,1.31),portyard_xy(v,q,0.42,y,1.18),z*0.06,shirt,detail,false)
+    }
+    la_brush(mut g,d,v,portyard_xy(v,q,0.42, -0.36,1.18),portyard_xy(v,q,0.42,0.36,1.18),z*0.041,dark,detail,false)
+    la_brush(mut g,d,v,portyard_xy(v,q, -0.13,0.0,0.91),portyard_xy(v,q,0.04,0.0,1.46),z*0.17,shirt,power,false)
+    let head=portyard_xy(v,q,0.12,0.0,1.60)
+    la_oval(mut g,d,head,0.081*z,0.074*z,dark,trim)
+    la_oval(mut g,d,portyard_shift(head,0.0, -z*0.023),0.073*z,0.060*z,white,trim)
+}
+
+priv fn patrol_vehicle(mut g:[u32],d:[u16],v:LaView,l:BasinLight,q:PortAxis,p:SandPatrol,power:i32) {
+    let size=patrol_size(p.kind)
+    let z=v.zoom
+    let trim=(power.to_f64()*roof_curve((z-1.3)/3.4)).to_i32()
+    let detail=(power.to_f64()*roof_curve((z-4.6)/5.1)).to_i32()
+    let top=if p.kind==2 {1.0f64} else {1.80}
+    let a=portyard_xy(v,q, -size.nose*0.86,0.0,0.0)
+    let b=portyard_xy(v,q,size.nose*0.86,0.0,0.0)
+    let width=0.55*z*size.side
+    if l.strength>0 {
+        let dx=l.shift.x*z*top
+        let dy=l.shift.y*z*top
+        la_brush(mut g,d,v,portyard_shift(a,dx,dy),portyard_shift(b,dx,dy),width,0x423843,power*l.strength/227,false)
+    }
+    la_brush(mut g,d,v,a,b,width,0x302b36,power/2,false)
+    let r=size.wheel*z*0.34
+    for x in [ -size.axle,size.axle] {
+        for y in [ -size.track,size.track] {
+            let h=portyard_xy(v,q,x,y,size.wheel)
+            la_oval(mut g,d,h,r,0.87*r,0x24222a,power)
+            la_oval(mut g,d,h,r*0.48,r*0.41,0x817974,detail)
+        }
+    }
+    if p.kind<2 {patrol_pickup(mut g,d,v,l,q,p,size,power,trim,detail)}
+    else {patrol_quad(mut g,d,v,l,q,p,size,power,trim,detail)}
+    if trim<=0 {return}
+    // The closer wheel sidewalls project across the body.
+    let near=if portyard_xy(v,q,0.0,1.0,0.0).y>a.y*0.5+b.y*0.5 {size.side} else { -size.side}
+    for x in [ -size.axle,size.axle] {
+        let p0=portyard_xy(v,q,x,near,size.wheel)
+        la_oval(mut g,d,p0,1.10*r,0.96*r,0x1e1e25,trim)
+        la_oval(mut g,d,p0,0.57*r,0.47*r,0x979491,detail)
+        la_oval(mut g,d,p0,0.29*r,0.26*r,0x464851,detail)
+    }
+    let forward=a.y<b.y
+    let front=if forward {size.nose} else { -size.nose}
+    let lamp=if forward {sun_pixel(0xf4efdc,0xe9d6ac,l.sky)} else {twilight(0xfa4429,0x8d211c,p.brake.to_u32())}
+    for y in [ -size.track,size.track] {
+        let lens=portyard_xy(v,q,front,0.92*y,if p.kind<2 {0.89f64} else {0.65})
+        la_oval(mut g,d,lens,0.054*z,0.037*z,lamp,trim)
+        if !forward && p.brake>0 {portyard_lamp(mut g,d,lens,0.105*z,0xe53821,trim*p.brake/388)}
+    }
+}

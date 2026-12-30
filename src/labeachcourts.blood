@@ -1,0 +1,154 @@
+namespace projector
+
+// Post centres from USGS CA_LosAngeles_1_B23. Each row has two
+// (east, north, height) triples and the observed central net height.
+// Centimetres relative to (-19400, -10300) m and the local sand.
+// Identification and elevation limits are in BEACH-COURTS.md.
+const PLAYA_NETS:[(i16,i16,i16,i16,i16,i16,i16);13]=[
+    (-7093, 4610,296,-6179, 5162,316,228),
+    (-5889, 5311,310,-4905, 5814,342,233),
+    (-5778, 1969,286,-4807, 2602,298,240),
+    (-4464, 2831,295,-3574, 3382,267,233),
+    (-4434, -504,261,-3388,  101,302,236),
+    (-3085,  271,265,-2183,  806,318,237),
+    (-3028,-2849,306,-2026,-2305,288,231),
+    (-1777,-2215,284, -801,-1646,279,234),
+    (-1729,-5219,289, -784,-4691,328,234),
+    ( -417,-4504,316,  519,-3947,331,214),
+    ( -364,-7641,282,  583,-7086,287,245),
+    (  890,-6990,277, 1918,-6448,284,224),
+    ( 4287,-14357,289,5282,-13874,304,238)]
+
+@derive(Copy)
+struct VolleyCourt {
+    mid:MapPin,x:MapPin,y:MapPin,width:f64,left:f64,right:f64,net:f64,z:f64
+}
+
+priv fn volley_court(v:LaView,i:u64)->VolleyCourt {
+    let (x,y,h,u,w,k,t)=PLAYA_NETS[i]
+    let east= -19400.0+0.005*(x+u).to_f64()
+    let north= -10300.0+0.005*(y+w).to_f64()
+    let de=(u-x).to_f64()*0.01
+    let dn=(w-y).to_f64()*0.01
+    let span=std.f64.sqrt(de*de+dn*dn)
+    let c=la_xy(v,east,north,0.0)
+    let a=la_xy(v,east+dn/span,north-de/span,0.0)
+    let b=la_xy(v,east+de/span,north+dn/span,0.0)
+    VolleyCourt{mid:c,x:MapPin{x:a.x-c.x,y:a.y-c.y},y:MapPin{x:b.x-c.x,y:b.y-c.y},
+        width:span*0.5,left:h.to_f64()*0.01,right:k.to_f64()*0.01,net:t.to_f64()*0.01,z:v.zoom}
+}
+
+@inline
+priv fn volley_pin(q:VolleyCourt,x:f64,y:f64,h:f64)->MapPin {
+    MapPin{x:q.mid.x+q.x.x*x+q.y.x*y,y:q.mid.y+q.x.y*x+q.y.y*y-q.z*0.2725*h}
+}
+
+priv fn volley_net(mut g:[u32],d:[u16],v:LaView,l:BasinLight,c:VolleyCourt,alpha:i32,players:i32,drift:f64) {
+    let z=v.zoom
+    let near=roof_curve((z-2.5)/5.0)
+    let cord=sun_pixel(0x63524a,0x1b1723,l.sky)
+    let post=sun_pixel(0x526070,0x14172b,l.sky)
+    let band=sun_pixel(0xf4ebd7,0x38354a,l.sky)
+    let a=volley_pin(c,0.0, -4.25,c.net)
+    let b=volley_pin(c,0.0,4.25,c.net)
+    let p=pacific_raise(a,z, -1.0)
+    let q=pacific_raise(b,z, -1.0)
+    let power=l.strength*alpha/244
+    if power>0 {
+        let top=pacific_cast(a,c.net,v,l)
+        let end=pacific_cast(b,c.net,v,l)
+        let foot=pacific_cast(p,c.net-1.0,v,l)
+        let far=pacific_cast(q,c.net-1.0,v,l)
+        la_plane(mut g,d,top,end,far,foot,0x363142,power/7)
+        la_brush(mut g,d,v,top,end,0.034*z,0x362d38,power,false)
+    }
+    if players>0 {
+        // Darken scuffed approach marks around the two repeated routes
+        // to the net. Use actual foot anchors, leaving clear sand beyond.
+        let worn=(players.to_f64()*roof_curve((z-7.0)/11.0)).to_i32()
+        if worn>0 {
+            for player in [0i32,2] {
+                let from=if player==0 {6u64} else {3u64}
+                let (x,y)=volley_feet(from,player)
+                let (u,w)=volley_feet(from+1,player)
+                let (m,n)=volley_feet(from+2,player)
+                let a0=volley_pin(c,x,y*drift,0.0)
+                let a1=volley_pin(c,u,w*drift,0.0)
+                let a2=volley_pin(c,m,n*drift,0.0)
+                la_brush(mut g,d,v,a0,a1,0.24*z,0x957758,worn/8,false)
+                la_brush(mut g,d,v,a1,a2,0.19*z,0x957758,worn/8,false)
+                la_oval(mut g,d,a2,0.225*z,0.133*z,0x725839,worn/6)
+                la_oval(mut g,d,a1,0.135*z,0.097*z,0x866a4c,worn/6)
+            }
+        }
+        let tape=sun_pixel(0x427b95,0x262638,l.sky)
+        for side in [ -1.0f64,1.0] {
+            let start=volley_pin(c, -8.0,side*4.0,0.0)
+            let finish=volley_pin(c,8.0,side*4.0,0.0)
+            let edge=volley_pin(c,side*8.0, -4.0,0.0)
+            let corner=volley_pin(c,side*8.0,4.0,0.0)
+            la_brush(mut g,d,v,start,finish,z*0.023,tape,players,false)
+            la_brush(mut g,d,v,edge,corner,z*0.023,tape,players,false)
+        }
+    }
+    for side in [ -1.0f64,1.0] {
+        let h=if side<0.0 {c.left} else {c.right}
+        let foot=volley_pin(c,0.0,side*c.width,0.0)
+        let head=pacific_raise(foot,z,h)
+        if power>0 {la_brush(mut g,d,v,foot,pacific_cast(head,h,v,l),z*0.053,0x362d38,power,false)}
+        la_brush(mut g,d,v,foot,head,z*0.060,post,alpha,false)
+        let hook=volley_pin(c,0.0,side*c.width,c.net+0.06)
+        let join=volley_pin(c,0.0,side*4.25,c.net)
+        la_brush(mut g,d,v,hook,join,z*0.011,cord,alpha,false)
+        if near>0.0 {
+            la_brush(mut g,d,v,foot,pacific_raise(foot,z,1.40),z*0.087,post,
+                (near*alpha.to_f64()).to_i32(),false)
+            la_brush(mut g,d,v,join,pacific_raise(join,z, -1.0),z*0.03,band,
+                (near*alpha.to_f64()).to_i32(),false)
+        }
+    }
+    // At maximum zoom the 10 cm mesh would occupy a fraction of a
+    // single ASCII cell. Integrate its coverage below the light tape.
+    la_plane(mut g,d,a,b,q,p,cord,alpha/4)
+    la_brush(mut g,d,v,a,b,z*0.032,band,alpha,false)
+    la_brush(mut g,d,v,p,q,z*0.024,cord,alpha,false)
+}
+
+priv fn volley_round(q:BeachDemand,ms:i64,i:i32)->(i32,i32,i32) {
+    let seed=grain(q.date,83+i)
+    let duration=20400+seed%5100
+    let when=ms+(seed*547).to_i64()
+    let turn=(when/duration.to_i64()).to_i32()
+    let tick=(when%duration.to_i64()).to_i32()
+    let age=turn%61*duration+tick
+    let player=grain(seed,turn/61)
+    let stay=roof_curve(std.num.min(age,52*duration-age).to_f64()/18200.0)
+    let choose=beach_presence(q.sit*0.73,player)
+    (std.num.min(tick,19899),player,(stay*choose.to_f64()).to_i32())
+}
+
+fn la_beach_courts(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,air:RegionAir,m:PortMetSample) {
+    if !(v.zoom>0.53 && v.zoom<=48.0) || ms<1577836800000 || ms>4102444800000 ||
+            g.len()!=1280*832 || d.len()!=g.len() {return}
+    let span=v.zoom*3.5*std.f64.max(std.f64.abs(l.shift.x),std.f64.abs(l.shift.y))
+    if !grand_in(la_xy(v, -19408.0, -10341.0,0.0),v.zoom*51.0+span+4.0) {return}
+    let nets=(roof_curve((v.zoom-0.53)/1.66)*256.0).to_i32()
+    if nets<=0 {return}
+    let people=roof_curve((v.zoom-1.58)/3.45)
+    let t=la_location_date(ms,33.958358, -118.451755)
+    let demand=beach_demand(t,air,m,playa_access(t))
+    for i in 0u64..PLAYA_NETS.len() {
+        let c=volley_court(v,i)
+        if !grand_in(c.mid,4.5*v.zoom+span+4.0) {continue}
+        let (tick,seed,playing)=volley_round(demand,ms,i.to_i32())
+        let a=(playing.to_f64()*people).to_i32()
+        // Vary the line of each attack smoothly without jumping at reset.
+        let wave=if a>0 {std.f64.sin((ms%145100).to_f64()*std.f64.TAU/145100.0+seed.to_f64())} else {0.0f64}
+        let drift=if seed%2==0 {1.0+wave*0.22} else { -1.0-wave*0.22}
+        volley_net(mut g,d,v,l,c,nets,a,if drift<0.0 { -1.0f64} else {1.0})
+        if a>0 {
+            let r=volley_rally(tick,drift)
+            volley_action(mut g,d,v,l,c,r,a,seed)
+        }
+    }
+}
