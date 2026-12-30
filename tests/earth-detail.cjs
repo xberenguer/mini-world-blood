@@ -185,6 +185,7 @@ async function measure(camera,spacing) {
   }
 }
 (async()=>{
+  if (process.argv[3]==='--bands') return require('./earth-bands.cjs')({start,ask,detail,weather},process.argv[4]);
   if (process.argv[3]==='--measure') return measure(process.argv[4],process.argv[5]);
   assert.equal(await start(detail),'pending');
   assert.equal(await check('ocean'),'pending');

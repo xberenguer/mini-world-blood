@@ -1,0 +1,155 @@
+namespace projector
+
+// The local MJR2 and MJM1 files stay with their owner. Every 1.6 km
+// north/south band is contiguous in both releases. A view needs at most
+// 32 such strips plus a halo and some room for the next pan.
+const EARTH_BAND_ROWS:i32=36
+const EARTH_BAND_COLOR:u64=32*7680*2
+const EARTH_BAND_Z:u64=240*1024
+const EARTH_BAND_ZERO:u32=0x80808080
+
+@derive(Copy)
+struct EarthBandView {
+    left:i32=0,right:i32=0,top:i32=0,bottom:i32=0
+    first:i32=0,past:i32=0,near:u32=0,middle:u32=0
+}
+
+struct EarthBandFiles {
+    index:Vec<u8>=Vec.filled(0,0u8),wide:Vec<u8>=Vec.filled(0,0u8)
+    heights:Vec<u8>=Vec.filled(0,0u8),paint:Vec<u8>=Vec.filled(0,0u8)
+    palette:Vec<u32>=Vec.filled(0,0u32)
+    first:i32=0,past:i32=0,begin:u64=0,end:u64=0
+    edition:i32=0,ready:bool=false
+}
+
+struct EarthBandLevel {
+    tags:Vec<u32>=Vec.filled(0,0u32),cells:Vec<u32>=Vec.filled(0,0u32)
+    stamp:i64=0
+}
+
+struct EarthBands {
+    files:EarthBandFiles=EarthBandFiles{}
+    near:EarthBandLevel=EarthBandLevel{},middle:EarthBandLevel=EarthBandLevel{}
+    view:EarthBandView=EarthBandView{}
+}
+
+// The 4 by 4 gesture rays determine the same scale for a moving and
+// a still camera. Both lenses see one complete view at the same time.
+// The local UTM projection adds a small rotation to a half-frame of
+// 0.660 by 0.429 camera heights. Include bilinear taps and slope halos.
+fn earth_band_view(q:EarthView)->EarthBandView {
+    let blank=EarthBandView{}
+    if !earth_detail_near(q) || !(q.alt>=50.0 && q.alt<48500.0) {return blank}
+    if earth_ray(earth_lens(q),640.0,416.0).sun.up<= -0.08 {return blank}
+    let pitch=4.0*q.alt/EARTH_FOCAL
+    let near=std.f64.round(256.0*roof_curve((100.0-pitch)/65.0)).to_u32()
+    let middle=mojave_middle_weight(pitch)
+    if near+middle==0 {return blank}
+    let (e,n,angle)=earth_weather_utm(q.lat,q.lon)
+    let x=e-320000.0
+    let y=4032000.0-n
+    let dx=q.alt*0.75+100.0
+    let dy=q.alt*0.50+100.0
+    if x+dx<=0.0 || x-dx>=384000.0 || y+dy<=0.0 || y-dy>=320000.0 {return blank}
+    let left=std.num.max(0,std.f64.floor((x-dx)/1600.0).to_i32())
+    let right=std.num.min(240,std.f64.floor((x+dx)/1600.0).to_i32()+1)
+    let top=std.num.max(0,std.f64.floor((y-dy)/1600.0).to_i32())
+    let bottom=std.num.min(200,std.f64.floor((y+dy)/1600.0).to_i32()+1)
+    let first=std.num.max(0,top-1)
+    let past=std.num.min(200,bottom+1)
+    let limit=if near>0 {32} else {64}
+    if past-first>EARTH_BAND_ROWS || right-left>limit || bottom-top>limit {return blank}
+    EarthBandView{left:left,right:right,top:top,bottom:bottom,first:first,past:past,
+        near:near,middle:middle}
+}
+
+fn earth_band_clear(mut bands:EarthBands) {
+    bands.view=EarthBandView{}
+    bands.files.ready=false
+    bands.files.first=0
+    bands.files.past=0
+    bands.files.edition=0
+    bands.near.stamp=0
+    bands.middle.stamp=0
+}
+
+// A generation change invalidates the cached rows and both shade
+// directories, even if a replacement has exactly the same layer bits.
+fn earth_band_select(mut bands:EarthBands,edition:i32) {
+    bands.view=EarthBandView{}
+    if edition<=0 || (edition&3)==0 {
+        if bands.files.edition!=0 {earth_band_clear(mut bands)}
+        return
+    }
+    if edition==bands.files.edition {return}
+    earth_band_clear(mut bands)
+    bands.files.edition=edition
+    if edition&1!=0 && bands.files.index.len()==0 {
+        bands.files.index=Vec.filled(MJR_BASE,0u8)
+        bands.files.wide=Vec.filled(MJR_WIDE_EXCEPTIONS*8,0u8)
+    }
+    if edition&2!=0 && bands.files.paint.len()==0 {
+        bands.files.paint=Vec.filled(64+EARTH_BAND_ROWS.to_u64()*EARTH_BAND_COLOR,0u8)
+    }
+}
+
+// The host pins the entire selected file. Check the row directory,
+// signed exceptions and material header again before using any offset.
+fn earth_band_validate(mut files:EarthBandFiles)->bool {
+    if files.edition<=0 || files.edition&3==0 {return false}
+    if files.edition&1!=0 {
+        if files.index.len()!=MJR_BASE || files.wide.len()!=MJR_WIDE_EXCEPTIONS*8 ||
+            std.hash.crc32c(files.index)!=0x0276b73b || std.hash.crc32c(files.wide)!=0x0013e5dd {return false}
+        if files.heights.len()==0 {
+            files.heights=Vec.filled(EARTH_BAND_ROWS.to_u64()*EARTH_BAND_Z,0u8)
+        }
+    }
+    if files.edition&2!=0 {
+        if files.paint.len()<64 || std.hash.crc32c(files.paint[..64])!=0x11bb9184 {return false}
+        if files.palette.len()==0 {
+            files.palette=Vec.filled(65536,0u32)
+            mjm_palette(mut files.palette)
+        }
+    }
+    files.ready=true
+    true
+}
+
+@inline
+fn earth_band_resident(f:EarthBandFiles,v:EarthBandView)->bool {
+    f.ready && f.first<=v.first && f.past>=v.past
+}
+
+// Plan one contiguous read per selected layer. Keep the preceding
+// window on small pans. A zero-height strip over the ocean is valid.
+fn earth_band_window(mut f:EarthBandFiles,v:EarthBandView)->bool {
+    if !f.ready || v.near+v.middle==0 || v.first<0 || v.past>200 || v.first>=v.past ||
+            v.past-v.first>EARTH_BAND_ROWS {return false}
+    f.first=std.num.max(0,v.first-1)
+    f.past=std.num.min(200,std.num.min(v.past+1,f.first+EARTH_BAND_ROWS))
+    if f.past<v.past {f.first=v.first;f.past=v.past}
+    f.begin=0
+    f.end=0
+    if f.edition&1!=0 {
+        let a=f.first.to_u64()*240
+        let b=f.past.to_u64()*240
+        for i in a..b {
+            let id=basin_pair(f.index,64+2*i)
+            if id==0 {continue}
+            if id>MJR_WIDE_TILES || (f.end!=0 && id!=f.end+1) {return false}
+            if f.end==0 {f.begin=id-1}
+            f.end=id
+        }
+        if (f.end-f.begin)*1024>f.heights.len() {return false}
+    }
+    true
+}
+
+@inline
+fn earth_band_z_start(f:EarthBandFiles)->u64 {MJR_BASE+1024*f.begin}
+@inline
+fn earth_band_z_size(f:EarthBandFiles)->u64 {1024*(f.end-f.begin)}
+@inline
+fn earth_band_paint_start(f:EarthBandFiles)->u64 {64+f.first.to_u64()*EARTH_BAND_COLOR}
+@inline
+fn earth_band_paint_size(f:EarthBandFiles)->u64 {(f.past-f.first).to_u64()*EARTH_BAND_COLOR}

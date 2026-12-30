@@ -6,6 +6,8 @@ const detailDigest = "39c8dd6d2d246b55f56c6714d7cf7bc1399efc3a3efc33c362477a99d0
 let wasm, stack, layers, current, display, started, stopped = false;
 const env = {
   earth_web_read(part, pointer, length) {
+    if (part===10 && length===0) return bandMask() ? (generation<<2)|bandMask() : 0;
+    if (part>=0x10000000) return readBand(part,pointer,length);
     if (part===8 && length===0) return current?.period?.length || 0;
     if ((part===7 || part===9) && length===0) return layers[part] ? 1 : 0;
     const field = part===4 ? 'model' : part===5 ? 'fine' : part===6 ? 'west' : part===8 ? 'period' : null;
@@ -222,6 +224,76 @@ async function selectDetail(data) {
   if (!data.draft && alt<320000) await detailFlight;
 }
 
+// User-selected Mojave survey files never leave this worker. Hash one at
+// a time, then retain just the immutable File snapshots. Blood requests
+// complete strips by offset and owns all projection and interpolation.
+const bandPins = [
+  [47893416,'9538332808efaac5a9177ad51c7fc33c94d049a04f8454ccc0eb0191ef181511'],
+  [98304064,'6d24a27e6290408c2f397837aea1c060271733c2e08d050962108759488702f9']
+];
+const bands = [null,null];
+let generation = 0, selection = 0, pending = Promise.resolve();
+function bandMask() {
+  return (bands[0] ? 1 : 0) | (bands[1] ? 2 : 0);
+}
+function bandStatus(state,changed=false) {
+  if (changed) generation = (generation+1) & 0x1fffffff;
+  postMessage({kind:'bands',mask:bandMask(),state,changed});
+}
+
+function chooseBands(files) {
+  if (detailState!=='ready' || !Array.isArray(files)) return;
+  const ticket = ++selection;
+  if (!files.length) {
+    bands.fill(null);
+    return bandStatus('ready',true);
+  }
+  if (files.length>2 || typeof FileReaderSync!=='function') return bandStatus('invalid');
+  bandStatus('checking');
+  pending = pending.then(async () => {
+    const additions = new Map();
+    let rejected = false;
+    for (const file of files) {
+      if (selection!==ticket || stopped) return;
+      try {
+        const id = bandPins.findIndex(([size])=>file instanceof File && file.size===size);
+        if (id<0 || additions.has(id)) throw new Error();
+        const bytes = await file.arrayBuffer();
+        if (bytes.byteLength!==file.size) throw new Error();
+        await checked(new Uint8Array(bytes),bandPins[id][1]);
+        additions.set(id,file);
+      } catch {
+        rejected = true;
+      }
+    }
+    if (selection!==ticket || stopped) return;
+    for (const [id,file] of additions) bands[id] = file;
+    bandStatus(rejected ? 'invalid' : 'ready',additions.size>0);
+  });
+  return pending;
+}
+
+function readBand(part,pointer,length) {
+  if (!Number.isSafeInteger(part) || !Number.isSafeInteger(pointer) ||
+      !Number.isSafeInteger(length) || pointer<0 || length<=0 || length>36*32*7680*2) return 0;
+  const id = Math.floor(part/0x10000000)-1;
+  if (id<0 || id>1) return 0;
+  const file = bands[id], offset = part-(id+1)*0x10000000;
+  if (!file || offset+length>file.size || pointer+length>wasm.memory.buffer.byteLength) return 0;
+  try {
+    const bytes = new FileReaderSync().readAsArrayBuffer(file.slice(offset,offset+length));
+    if (bytes.byteLength!==length) throw new Error();
+    new Uint8Array(wasm.memory.buffer,pointer,length).set(new Uint8Array(bytes));
+    return 1;
+  } catch {
+    // A local file can be moved or deleted after verification. Drop just
+    // that layer and request a settled redraw using the remaining data.
+    bands[id] = null;
+    bandStatus('lost',true);
+    return 0;
+  }
+}
+
 // A manually selected supplement stays in this worker for this tab only.
 // On failure the verified survey still renders and another file can be tried.
 async function attachDetail(bytes) {
@@ -277,6 +349,8 @@ self.onmessage = async ({data}) => {
       postMessage({kind:'ready',weather:pinned.length > 0,pinned,mojave:!!mojave,detail:detailState});
     } else if (data.kind === 'attach' && wasm) {
       await attachDetail(data.bytes);
+    } else if (data.kind === 'bands' && wasm) {
+      await chooseBands(data.files);
     } else if (data.kind === 'view' && wasm) {
       await Promise.all([selectDetail(data),data.weather && historyHours.size ? selectHour(data) : null]);
       current = data;

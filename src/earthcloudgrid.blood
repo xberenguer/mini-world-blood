@@ -72,11 +72,17 @@ fn earth_cloud_grid(f:EarthCloudFrame,p:EarthHit,models:[u8],masks:[u8])->EarthC
         if sw<0.0 {base} else {sw},if se<0.0 {base} else {se},a,b,p)
 }
 
-// Forward counterpart of mojave_basis, restricted to the MWX1 region.
-// WGS84 / UTM zone 11N. Also return the grid convergence in radians.
-fn earth_weather_utm(lat:f64,lon:f64)->(f64,f64,f64) {
+// Northing of the central meridian and the latitude-dependent terms
+// in the UTM forward projection. Equal latitudes share this calculation.
+@derive(Copy)
+struct EarthParallel {
+    s:f64=0.0,c:f64=0.0,m:f64=0.0,k:f64=0.0,ky:f64=0.0
+    x2:f64=0.0,x4:f64=0.0,y2:f64=0.0,y4:f64=0.0,angle:f64=0.0
+}
+
+@inline(always)
+priv fn earth_parallel(lat:f64)->EarthParallel {
     let phi=lat*EARTH_RAD
-    let d=(lon+117.0)*EARTH_RAD
     let s=std.f64.sin(phi)
     let c=std.f64.cos(phi)
     let s2=2.0*s*c
@@ -89,12 +95,26 @@ fn earth_weather_utm(lat:f64,lon:f64)->(f64,f64,f64) {
     let k=6375585.7452/std.f64.sqrt(1.0-e2*s*s)
     let t=s*s/(c*c)
     let h=ep*c*c
-    let a=d*c
+    EarthParallel{s:s,c:c,m:m,k:k,ky:k*(s/c),
+        x2:(1.0-t+h)/6.0,x4:5.0-18.0*t+t*t+72.0*h-58.0*ep,
+        y2:(5.0-t+9.0*h+4.0*h*h)/24.0,y4:61.0-58.0*t+t*t+600.0*h-330.0*ep,
+        angle:1.0+3.0*h}
+}
+
+@inline(always)
+priv fn earth_lon_utm(line:EarthParallel,lon:f64)->(f64,f64,f64) {
+    let d=(lon+117.0)*EARTH_RAD
+    let a=d*line.c
     let u=a*a
-    let x=500000.0+k*a*(1.0+u*((1.0-t+h)/6.0+u*(5.0-18.0*t+t*t+72.0*h-58.0*ep)/120.0))
-    let y=m+k*(s/c)*u*(0.5+u*((5.0-t+9.0*h+4.0*h*h)/24.0+
-        u*(61.0-58.0*t+t*t+600.0*h-330.0*ep)/720.0))
-    (x,y,s*d*(1.0+u*(1.0+3.0*h)/3.0))
+    let x=500000.0+line.k*a*(1.0+u*(line.x2+u*line.x4/120.0))
+    let y=line.m+line.ky*u*(0.5+u*(line.y2+u*line.y4/720.0))
+    (x,y,line.s*d*(1.0+u*line.angle/3.0))
+}
+
+// Forward counterpart of mojave_basis, restricted to the MWX1 region.
+// WGS84 / UTM zone 11N. Also return the grid convergence in radians.
+fn earth_weather_utm(lat:f64,lon:f64)->(f64,f64,f64) {
+    earth_lon_utm(earth_parallel(lat),lon)
 }
 
 @inline
@@ -173,11 +193,24 @@ priv fn earth_signed_mix(g:RegionCloudSquare,a:f64,b:f64,c:f64,d:f64)->f64 {
 @derive(Copy)
 struct EarthSite {e:f64=0.0,n:f64=0.0,angle:f64=0.0}
 
+@inline(always)
+priv fn earth_region_lat(lat:f64)->bool {lat>=33.4 && lat<=36.6}
+
+@inline(always)
+priv fn earth_in_region(p:EarthHit)->bool {
+    earth_region_lat(p.lat) && p.lon>= -119.2 && p.lon<= -114.6
+}
+
+@inline(always)
+priv fn earth_project(line:EarthParallel,lon:f64)->EarthSite {
+    let (e,n,angle)=earth_lon_utm(line,lon)
+    EarthSite{e:e,n:n,angle:angle}
+}
+
 @inline
 fn earth_site(p:EarthHit)->EarthSite {
-    if p.lat<33.4 || p.lat>36.6 || p.lon< -119.2 || p.lon> -114.6 {return EarthSite{}}
-    let (e,n,angle)=earth_weather_utm(p.lat,p.lon)
-    EarthSite{e:e,n:n,angle:angle}
+    if !earth_in_region(p) {return EarthSite{}}
+    earth_project(earth_parallel(p.lat),p.lon)
 }
 
 fn earth_local_cloud(f:EarthCloudFrame,p:EarthHit,base:EarthCloud,scans:[u8])->EarthCloud {

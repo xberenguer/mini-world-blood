@@ -1,0 +1,169 @@
+namespace projector
+
+test "Earth band requests enclose the four ray corners including the UTM tilt at every scale" {
+    let q=EarthView{ms:1780344000000}
+    for lat in [33.6f64,34.0,35.35,36.23,36.4] {
+        for lon in [ -119.0f64, -117.0, -115.0, -114.76] {
+            q.lat=lat
+            q.lon=lon
+            for alt in [50.0f64,1000.0,8000.0,16000.0,24000.0,24250.0,36000.0,47500.0] {
+                q.alt=alt
+                let v=earth_band_view(q)
+                assert v.past-v.first<=EARTH_BAND_ROWS
+                assert v.first>=0 && v.past<=200
+                assert v.right-v.left<=if v.near!=0 {32} else {64}
+                for x in [0.0f64,1280.0] {
+                    for y in [0.0f64,832.0] {
+                        let site=earth_site(earth_ray(earth_lens(q),x,y))
+                        let u=site.e-320000.0
+                        let w=4032000.0-site.n
+                        if u<0.0 || w<0.0 || u>=384000.0 || w>=320000.0 {continue}
+                        assert v.near+v.middle>0 && v.near+v.middle<=256
+                        assert (v.left*1600).to_f64()<=u && (v.right*1600).to_f64()>u
+                        assert (v.top*1600).to_f64()<=w && (v.bottom*1600).to_f64()>w
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "Earth band blends keep the same weights on reversal and skip night, orbit and distant sites" {
+    let q=EarthView{ms:1780344000000,lat:35.266336,lon: -115.318755,alt:50.0}
+    let last=256u32
+    let sum=256u32
+    for h in 0i32..=485 {
+        q.alt=std.num.max(50,h*100).to_f64()
+        let v=earth_band_view(q)
+        assert v.near<=last && last-v.near<=3
+        assert v.near+v.middle<=sum && sum-v.near-v.middle<=2
+        if h<=242 {assert v.near+v.middle==256}
+        if h>=243 {assert v.near==0}
+        last=v.near
+        sum=v.near+v.middle
+    }
+    assert sum==0
+    q.alt=24250.0
+    assert earth_band_view(q).middle==256
+    q.alt=8000.0
+    assert earth_band_view(q).near==256
+    q.lat=32.0
+    assert earth_band_view(q).near==0
+    q.lat=35.266336
+    q.ms+=43200000
+    assert earth_band_view(q).near==0
+}
+
+test "Earth band windows check strip continuity, signed exceptions, generations and short input" {
+    let b=EarthBands{}
+    let v=EarthBandView{first:4,past:7,near:256}
+    earth_band_select(mut b,1)
+    assert !earth_band_validate(mut b.files)
+    assert !earth_band_window(mut b.files,v)
+    b.files.ready=true
+    b.files.heights=Vec.filled(2048,0u8)
+    let k=64+2*240*4u64
+    b.files.index[k]=51
+    b.files.index[k+2]=53
+    assert !earth_band_window(mut b.files,v)
+    b.files.index[k+2]=52
+    assert earth_band_window(mut b.files,v)
+    assert b.files.first==3 && b.files.past==8
+    assert earth_band_z_start(b.files)==MJR_BASE+50*1024
+    assert earth_band_z_size(b.files)==2048
+    assert earth_band_id(b.files,0,4)==51 && earth_band_id(b.files,1,4)==52
+    assert earth_band_id(b.files,2,4)==0 && earth_band_id(b.files,0,8)==0
+    b.files.heights[0]=128
+    b.files.heights[1]=128
+    b.files.heights[32]=127
+    b.files.heights[33]=255
+    std.bytes.store_u32_le_slice(mut b.files.wide,8,50*1024)
+    std.bytes.store_u32_le_slice(mut b.files.wide,12,0xffffff2f)
+    assert earth_band_height(b.files,51,0,0,false)== -209.0
+    assert earth_band_height(b.files,51,1,0,false)== -128.0
+    assert earth_band_height(b.files,51,0,0,true)== -52.75
+    b.near.stamp=100
+    b.middle.stamp=200
+    assert earth_band_resident(b.files,v)
+    earth_band_select(mut b,1)
+    assert earth_band_resident(b.files,v) && b.near.stamp==100 && b.middle.stamp==200
+    earth_band_select(mut b,5)
+    assert !earth_band_resident(b.files,v) && b.near.stamp==0 && b.middle.stamp==0
+    earth_band_select(mut b,2)
+    assert !earth_band_validate(mut b.files)
+    b.files.ready=true
+    assert earth_band_window(mut b.files,EarthBandView{first:164,past:200,middle:1})
+    assert earth_band_paint_start(b.files)==64+164*EARTH_BAND_COLOR
+    assert earth_band_paint_size(b.files)==36*EARTH_BAND_COLOR
+    assert earth_band_paint_size(b.files)<=18*1024*1024
+    assert !earth_band_window(mut b.files,EarthBandView{first:163,past:200,middle:1})
+    earth_band_select(mut b,0)
+    assert !b.files.ready && b.files.edition==0
+}
+
+test "Earth band gains wrap on cache pages, clamp on survey edges and protect excluded taps" {
+    let a=0xe0be6a5au32
+    let b=0x3064c9b0u32
+    for k in 0u32..=256 {
+        let mix=earth_band_mix(a,b,k)
+        assert (mix&0xffffff)==twilight(a,b,k)
+        assert (mix>>24)==(224*k+48*(256-k)+128)>>8
+    }
+    let cells=Vec.filled(1024*1024,a)
+    cells[0]=b
+    for factor in [16.0f64,8.0] {
+        let m=factor==8.0
+        assert earth_band_sample(cells,0.0,0.0,m)==b
+        assert earth_band_sample(cells,480.0,400.0,m)==a
+        assert earth_band_sample(cells,1024.0/factor,0.5/factor,m)==earth_band_mix(b,a,128)
+        assert earth_band_sample(cells,0.5/factor,1024.0/factor,m)==earth_band_mix(b,a,128)
+    }
+    cells[0]=0
+    assert earth_band_sample(cells,0.5/16.0,0.5/16.0,false)==EARTH_BAND_ZERO
+    assert earth_band_sample(cells,1.0/16.0,0.5/16.0,false)==EARTH_BAND_ZERO
+    assert earth_band_sample(cells,1.5/16.0,0.5/16.0,false)==a
+}
+
+test "Earth band slope halos cross the slot seam and skip water, missing relief and stale times" {
+    let bands=EarthBands{}
+    let view=EarthBandView{left:31,right:33,top:1,bottom:2,first:0,past:3,near:128,middle:128}
+    let q=EarthView{ms:1780329600000,alt:16000.0}
+    let raw=Vec.filled(EARTH_DETAIL_BYTES,0u8)
+    let seasons=Vec.filled(EARTH_MOJAVE_BYTES,0u8)
+    earth_band_select(mut bands,1)
+    bands.files.heights=Vec.filled(2048,0u8)
+    bands.files.ready=true
+    let at=64+2*(240u64+31)
+    bands.files.index[at]=1
+    bands.files.index[at+2]=2
+    assert earth_band_window(mut bands.files,view)
+    // In a synthetic flat reference lift the first two columns of page 32.
+    // The last column of page 31 sees that neighbour across the ring wrap.
+    for j in 0u64..32 {
+        bands.files.heights[1024+j*32]=45
+        bands.files.heights[1025+j*32]=45
+    }
+    earth_band_prepare(mut bands,raw,seasons,q,view)
+    let left=1024u64*(32+12)+1023
+    let right=1024u64*(32+12)+2
+    let west=bands.near.cells[left]
+    assert west>>24<128 && bands.near.cells[right]>>24>128
+    assert (west&0xffffff)==MJM_NEUTRAL
+    assert bands.middle.cells[1024*(16+6)+511]>>24<128
+    assert bands.near.tags[63]==272 && bands.near.tags[32]==273
+    let cell=64+3*EARTH_DETAIL_CELLS+1920*(8+3)+256
+    raw[cell]=6
+    earth_band_prepare(mut bands,raw,seasons,q,view)
+    assert bands.near.cells[left]==west
+    q.ms+=1
+    earth_band_prepare(mut bands,raw,seasons,q,view)
+    assert bands.near.cells[left]==EARTH_BAND_ZERO
+    assert bands.near.cells[right]==0
+    raw[cell]=0
+    bands.files.index[at+2]=0
+    q.ms+=1
+    earth_band_prepare(mut bands,raw,seasons,q,view)
+    assert bands.near.cells[left]==EARTH_BAND_ZERO && bands.near.cells[right]==EARTH_BAND_ZERO
+    earth_band_prepare(mut bands,[],seasons,q,view)
+    assert bands.view.near==0 && bands.view.middle==0
+}

@@ -280,6 +280,7 @@ let detailStatus;
 function showDetail(state) {
   if (state===detailStatus) return;
   detailStatus=state;
+  $('bandPick').hidden = state!=='ready';
   $('detailPick').hidden = state!=='local' && state!=='missing';
   $('detailNote').textContent = state==='ready' ? 'The 200 m detail survey is ready.' :
     state==='pending' ? 'The 200 m survey loads when approaching the region.' :
@@ -302,7 +303,24 @@ $('detailFile').onchange = async e => {
   }
 };
 
+$('bandFiles').onchange = e => {
+  const files = Array.from(e.target.files);
+  e.target.value = '';
+  if (files.length) worker.postMessage({kind:'bands',files});
+};
+$('bandClear').onclick = () => worker.postMessage({kind:'bands',files:[]});
+function showBands({state,mask,changed}) {
+  const loaded = ['Using the 200 m survey.', '50 m relief ready.',
+    '50 m ground colour ready.', '50 m relief and ground colour ready.'][mask];
+  const note = {checking:'Checking the selected files… ',invalid:'Could not verify one or more files. ',
+    lost:'A local file is unavailable. '}[state] || '';
+  $('bandNote').textContent = note+loaded;
+  $('bandClear').hidden = !mask && state!=='checking';
+  if (changed) request(false);
+}
+
 function receive({data:f}) {
+  if (f.kind==='bands') return showBands(f);
   if (f.detail) showDetail(f.detail);
   if (f.kind==='detail') {
     $('detailFile').disabled=false;
