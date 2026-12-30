@@ -87,19 +87,24 @@ def drive_shots():
     return result
 
 
-def weather_shots():
-    """Keep each illustrated observation tied to its exact place and clock."""
+def replay_shots():
+    """Keep each weather or eclipse replay tied to its place and clock."""
     result = {}
-    for sheet in ("weather", "vegas-weather", "vegas-gauge", "vegas-valley"):
+    for sheet in ("weather", "vegas-weather", "vegas-gauge", "vegas-valley", "eclipse"):
         for row in (ROOT / f"tools/{sheet}-shots.txt").read_text().splitlines():
             name, *fields = row.split()
-            require(re.fullmatch(r"weather-(earth|la|drive|vegas)-[a-z0-9-]+", name)
-                    and name not in result, name)
+            prefix = "eclipse" if sheet == "eclipse" else r"weather-(earth|la|drive|vegas)"
+            require(re.fullmatch(prefix + r"-[a-z0-9-]+", name) and name not in result, name)
             ms, x, y, col, line, w, h, count, step, fps, poster, *scale = map(int, fields)
             require(0 <= col < col+w <= 512 and 1 <= line < line+h <= 237, name)
             require(0 <= poster < count <= 160 and 1 <= fps <= 99 and count*w*h <= 1600000, name)
             require(1 <= step <= 604800000 and 1577836800000 <= ms <= ms+(count-1)*step <= 4102444800000, name)
-            if sheet in ("vegas-weather", "vegas-gauge", "vegas-valley"):
+            if sheet == "eclipse":
+                altitude, = scale
+                require(50 <= altitude <= 15600000 and -90000000 <= x <= 90000000 and
+                        -180000000 <= y <= 180000000, name)
+                url = f"earth/#view={ms},{x},{y},{altitude},0"
+            elif sheet in ("vegas-weather", "vegas-gauge", "vegas-valley"):
                 require(name.startswith("weather-vegas-") and (not scale or (sheet == "vegas-weather" and scale == [0])), name)
                 if sheet == "vegas-gauge":
                     require((x, y) == (4069, -4620) and
@@ -125,7 +130,7 @@ def weather_shots():
                 require(-90000000 <= x <= 90000000 and -180000000 <= y <= 180000000, name)
                 url = f"earth/#view={ms},{x},{y},{altitude},1"
             result[name] = (SITE + url, count)
-    require(result, "Empty weather capture list")
+    require(result, "Empty replay capture list")
     return result
 
 
@@ -177,7 +182,7 @@ class Guide(HTMLParser):
                 require(path.is_file() and path.parent == ROOT / "docs" / "gallery",
                         f"{at} missing archive file")
                 require(args.get("alt", "").strip(), f"{at} missing alt text")
-                if path.stem.startswith(("la-", "drive-", "weather-")):
+                if path.stem.startswith(("la-", "drive-", "weather-", "eclipse-")):
                     require(path.stem in self.local, f"{at} unknown local capture")
                     replay, count = self.local[path.stem]
                     require(self.link == replay, f"{at} mismatched local replay")
@@ -240,12 +245,12 @@ def main():
     parser.add_argument("--coverage", action="store_true", help="require images in every guide")
     args = parser.parse_args()
     shots = read_shots()
-    district = {**la_shots(), **drive_shots(), **weather_shots()}
+    district = {**la_shots(), **drive_shots(), **replay_shots()}
     district_used = set()
     guides = sorted((ROOT / "docs").glob("*.md"))
     guides += sorted(p for p in (ROOT / "docs/la").glob("*.md") if p.name != "SOURCES.md")
     guides.extend(ROOT / "docs/world" / name for name in
-                  ("DRIVE.md", "WEATHER.md", "README.md", "I15SNOW.md", "EARTHCLOUDS.md",
+                  ("DRIVE.md", "WEATHER.md", "README.md", "I15SNOW.md", "EARTHCLOUDS.md", "SOLARALIGNMENT.md",
                    "HALLORAN.md", "BARSTOW.md", "BAKER.md", "HALLORANGROUND.md",
                    "VICTORVILLE.md", "EARTHMOJAVE.md", "JEAN.md", "IVANPAH.md",
                    "PRIMM.md", "TRIPDUST.md", "ELMONTE.md", "RIOHONDO.md",

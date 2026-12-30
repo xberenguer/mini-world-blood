@@ -12,6 +12,9 @@ December 27, 2026. **Live** returns to the current time in Los Angeles.
 [compare two tides at Hermosa](TIDAL-PROFILES.md).
 [Find a waterfront table](WATERFRONT.md) before the [evening pier lights](BELMONT.md).
 
+[Compare City Hall during the partial eclipse](../world/SOLARALIGNMENT.md#city-hall-and-baker-boulevard)
+with the same angle and clock one day earlier.
+
 [Compare ground detail](GROUND.md) in the mountains and among houses.
 The optional 2 m texture is available throughout the regional land survey.
 

@@ -48,6 +48,10 @@ reservations from crossings and visible vehicles.
 
 ## What the survey shows
 
+[Compare the partial eclipse at Baker](SOLARALIGNMENT.md#city-hall-and-baker-boulevard)
+with the same trip one day earlier. The camera reaches the boulevard
+at 18:10 UTC, about 84 minutes after leaving Las Vegas.
+
 | Feb 9 | Feb 12 |
 | --- | --- |
 | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707500399968,88800000,3500,wx"><img src="../gallery/weather-drive-snow.webp" alt="Snow among shrubs beside the Mountain Pass bend" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707759599968,88800000,3500,wx"><img src="../gallery/weather-drive-thaw.webp" alt="The same bend three days later with exposed ground" width="100%"></a> |
