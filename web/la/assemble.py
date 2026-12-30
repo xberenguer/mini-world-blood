@@ -58,7 +58,7 @@ def script(name):
     return text
 
 
-def assemble(wasm, maps, target, *, online=False):
+def assemble(wasm, maps, target, *, online=False, compact=False):
     if (wasm.is_symlink() or not wasm.is_file() or not 8 <= wasm.stat().st_size <= 10*1024*1024
             or target.resolve().is_relative_to(BASE.parents[1])):
         raise ValueError("Need a regular Wasm module and an output outside Git")
@@ -77,7 +77,8 @@ def assemble(wasm, maps, target, *, online=False):
         if html.count("connect-src 'none'") != 1:
             raise ValueError("Invalid offline policy")
         html = html.replace("connect-src 'none'", "connect-src " + REGION_CONNECT)
-        parts.extend(hosted(target.parent, pin[0], survey(maps, pin)) for pin in pins)
+        parts.extend(hosted(target.parent, pin[0], survey(maps, pin), compact=compact)
+                     for pin in pins)
     else:
         parts.extend(blob(survey(maps, pin)) for pin in pins)
     for mark, value in [("__TERRAIN_NOTICE__", (BASE.parent / "terrain-notice.html").read_text(encoding="utf-8")),

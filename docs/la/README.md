@@ -281,6 +281,13 @@ node tests/la.cjs "$work/site/la/index.html"
 LA_HOSTED=1 node web/la/check.cjs "$work/site/la/index.html"
 ```
 
+For the smaller Pages build, add `--compact` to the staging command with
+`libdeflate-gzip` installed. The builder tries a second gzip encoding for
+layers of at least 256 KiB. It keeps a smaller file only after comparing
+every decoded byte. The archive name comes from the selected file, so
+the LA viewer and both shared weather readers fetch the same version.
+The regular command and offline build keep their original compressor.
+
 The last command serves only the staged page and its registered layers
 on an ephemeral loopback port. It exercises both raw gzip files and HTTP
 responses whose content encoding is gzip.

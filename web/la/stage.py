@@ -32,7 +32,7 @@ def read_archive(archive, folder):
                 output.write(data)
 
 
-def stage(archive, wasm, site, weather=None):
+def stage(archive, wasm, site, weather=None, *, compact=False):
     target = site / "la"
     if (not site.is_dir() or site.is_symlink() or target.exists() or target.is_symlink()
             or site.resolve().is_relative_to(Path(__file__).resolve().parents[2])):
@@ -45,7 +45,7 @@ def stage(archive, wasm, site, weather=None):
         public = folder / "la"
         public.mkdir(mode=0o755)
         index = public / "index.html"
-        assemble(wasm, folder, index, online=True)
+        assemble(wasm, folder, index, online=True, compact=compact)
         index.chmod(0o644)
         public.rename(target)
 
@@ -56,5 +56,7 @@ if __name__ == "__main__":
     cli.add_argument("wasm", type=Path)
     cli.add_argument("site", type=Path)
     cli.add_argument("--weather", type=Path)
+    cli.add_argument("--compact", action="store_true",
+                     help="Try a smaller, verified gzip using libdeflate-gzip")
     args = cli.parse_args()
-    stage(args.archive, args.wasm, args.site, args.weather)
+    stage(args.archive, args.wasm, args.site, args.weather, compact=args.compact)

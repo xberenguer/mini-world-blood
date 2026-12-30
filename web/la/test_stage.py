@@ -15,6 +15,34 @@ import stage
 import transport
 
 
+class LayerCompressionTest(unittest.TestCase):
+    def test_small_and_default_do_not_require_external_tools(self):
+        with patch.object(transport.subprocess, "run") as run:
+            for compact in (False, True):
+                self.assertEqual(transport.layer_gzip(b"test", compact=compact),
+                                 gzip.compress(b"test", compresslevel=6, mtime=0))
+            with patch.object(transport.gzip, "compress", return_value=b"z" * 262144):
+                self.assertEqual(len(transport.layer_gzip(b"test", compact=False)), 262144)
+            run.assert_not_called()
+
+    def test_candidate_must_be_smaller_and_identical(self):
+        original = b"x" * 262144
+        packed = b"public survey" * 200
+        smaller = gzip.compress(packed, mtime=0)
+        different = gzip.compress(packed[:-1] + b"!", mtime=0)
+        with patch.object(transport.gzip, "compress", return_value=original), \
+                patch.object(transport.subprocess, "run") as run:
+            run.return_value.stdout = original + b"more"
+            self.assertIs(transport.layer_gzip(packed, compact=True), original)
+            run.return_value.stdout = different
+            with self.assertRaisesRegex(ValueError, "Changed LA layer"):
+                transport.layer_gzip(packed, compact=True)
+            run.return_value.stdout = smaller
+            self.assertEqual(transport.layer_gzip(packed, compact=True), smaller)
+            self.assertEqual(run.call_args.kwargs["input"], packed)
+            self.assertTrue(run.call_args.kwargs["check"])
+
+
 class ReleaseTest(unittest.TestCase):
     def setUp(self):
         root = tempfile.TemporaryDirectory()
