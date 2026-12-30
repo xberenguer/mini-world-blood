@@ -6,6 +6,8 @@ An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas ke
 
 **[Explore Los Angeles](https://xberenguer.github.io/mini-world-blood/la/)** · [Offline download](https://github.com/xberenguer/mini-world-blood/releases/download/la-dog-beach-20261230/Los-Angeles.html) · [Los Angeles guide](docs/la/README.md) · [2 m ground comparison](docs/la/GROUND.md) · [Earth and the Mojave](docs/world/README.md)
 
+**[Download Barcelona](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-metro-20261230/Barcelona.html)** · [Zoom from Earth into Barcelona](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-metro-20261230/Earth.html) · [Metro guide and replays](docs/BARCELONA-METRO.md)
+
 **[Drive from Vegas to LA](https://xberenguer.github.io/mini-world-blood/drive/)** · [Download the offline drive](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/I-15.html) · [Route and controls](docs/world/DRIVE.md) · [Cajon Wash in February 2024](docs/world/DRIVE.md#cajon-wash)
 
 **[Download the Mojave with 10 m relief (793 MB)](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-ten-20261230/Mojave-10m.zip)** · [Setup and six mountain views](docs/world/MOJAVE10.md) · [Smaller offline viewer (71 MB)](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-ten-20261230/Regional.html) · [25 m ground colour](docs/world/MOJAVECOVER.md) · [Seven ways across the desert](docs/world/MOJAVENETWORK.md)

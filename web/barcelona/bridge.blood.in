@@ -1,0 +1,45 @@
+namespace projector
+
+// A single immutable geographic input. The host supplies the display,
+// a UTC instant and queued gestures. All scene logic remains in Blood.
+extern service BcnHost {
+    fn read(mut bytes:[u8])->i32="bcn_web_read"
+    fn step(mut command:[i32])->i32="bcn_web_step"
+    fn show(pixels:[u32],east:i32,north:i32,zoom:i32,day:i32,offset:i32)="bcn_web_show"
+}
+
+@export("bcn_web_run")
+pub fn barcelona()->i32 needs {BcnHost} {
+    let data=Vec.filled(BCN3_BYTES,0u8)
+    if BcnHost.read(mut data)!=1 || !bcn_valid(data) {return 1}
+    let frame=bcn_new_scene()
+    let cmd=[0i32;195]
+    let v=LaView{}
+    let rgba=Vec.filled(2560*1664,0u32)
+    while BcnHost.step(mut cmd)>0 {
+        let ms=cmd[0].to_i64()*86400000+cmd[1].to_i64()
+        if cmd[2]<0 || cmd[2]>32 || ms<1577836800000 || ms>4102444800000 {return 2}
+        for index in 0u64..cmd[2].to_u64() {
+            let at=3+index*6
+            let a=cmd[at+1].to_f64()/1000.0
+            let b=cmd[at+2].to_f64()/1000.0
+            let z=cmd[at+5].to_f64()/1000.0
+            if cmd[at]==1 {
+                v=LaView{east:a,north:b,zoom:z}
+            } else if cmd[at]==2 {
+                v=bcn_move(data[bcn_ground_start(data)..bcn_bus_start(data)],v,a,b,
+                    cmd[at+3].to_f64()/1000.0,cmd[at+4].to_f64()/1000.0,z)
+            } else {return 2}
+        }
+        if !bcn_render(mut frame,data,v,ms) {return 2}
+        for i in 0u64..rgba.len() {
+            let c=frame.pixels[i]
+            rgba[i]=0xff000000u32|((c&255)<<16)|(c&65280)|((c>>16)&255)
+        }
+        let t=bcn_clock(ms,v)
+        BcnHost.show(rgba,std.f64.round(v.east*1000.0).to_i32(),
+            std.f64.round(v.north*1000.0).to_i32(),std.f64.round(v.zoom*1000.0).to_i32(),
+            (frame.light.level+128)/256,t.offset)
+    }
+    0
+}

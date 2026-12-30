@@ -1,0 +1,189 @@
+namespace projector
+
+// ENAIRE AD 2 LEBL §§12–15, AIRAC 11/26. The projected axis times
+// the published length reaches the opposite end, preserving the tiny
+// difference between chart metres and the viewer's linear metre grid.
+@derive(Copy)
+struct PratStrip {
+    i:i32,e:f64,n:f64,de:f64,dn:f64,length:f64,half:f64
+    displaced:f64=0.0,low:f64,high:f64,pitch:f64
+}
+
+priv fn prat_strip(i:i32)->PratStrip {
+    if i==0 {
+        return PratStrip{i:i,e: -8592.022,n: -10412.586,de:0.9094517046,dn:0.4135152090,
+            length:3352.0,half:30.0,displaced:430.0,low:720.0,high:720.0,pitch:60.0}
+    }
+    if i==1 {
+        return PratStrip{i:i,e: -8000.959,n: -11626.853,de:0.9096919538,dn:0.4136952663,
+            length:2660.0,half:30.0,low:900.0,high:420.0,pitch:50.0}
+    }
+    PratStrip{i:i,e: -7123.890,n: -11021.879,de:0.3250683643,dn:0.9461321345,
+        length:2528.0,half:22.5,low:720.0,high:0.0,pitch:50.0}
+}
+
+@inline
+priv fn prat_axis(r:PratStrip,s:f64,w:f64)->MapPin {
+    MapPin{x:r.e+s*r.de-w*r.dn,y:r.n+s*r.dn+w*r.de}
+}
+
+// Painted runway designators in metres, on the surface beneath air
+// traffic. Local x is rightwards as seen from the incoming centreline.
+priv fn prat_digit(code:i32,x:f64,y:f64)->bool {
+    if x<0.0 || x>9.0 || y<0.0 || y>24.0 {return false}
+    let left=x<=1.65
+    let right=x>=7.35
+    let mid=std.f64.abs(y-12.0)<0.88
+    if code==0 {return left || right || y<1.78 || y>22.22}
+    if code==2 {return y<1.78 || y>22.22 || mid || (if y>12.0 {right} else {left})}
+    if code==4 {return right || mid || (left && y>12.0)}
+    if code==6 {return left || y<1.78 || y>22.22 || mid || (right && y<12.0)}
+    if code==7 {return left || y<1.78}
+    left || y>22.22 || mid || (right && y>12.0) || (y<12.0 && std.f64.abs(x+0.48*y-8.0)<1.05)
+}
+
+priv fn prat_designation(r:PratStrip,first:bool,s:f64,w:f64)->bool {
+    if s<48.0 || s>109.0 {return false}
+    let x=if first { -w} else {w}
+    let second=if r.i==2 {if first {2i32} else {0}} else if first {6} else {4}
+    if s<=72.0 {
+        return if x<0.0 {prat_digit(if first {0i32} else {2},x+11.5,s-48.0)}
+            else {prat_digit(second,x-2.5,s-48.0)}
+    }
+    if r.i==2 {return false}
+    prat_digit(if first==(r.i==0) {7i32} else {8},x+4.5,s-84.0)
+}
+
+priv fn prat_mark(r:PratStrip,s:f64,w:f64)->f64 {
+    let side=std.f64.abs(w)
+    let first=s-r.displaced<r.length-s
+    let from=if first {s-r.displaced} else {r.length-s}
+    let outside=r.half-side
+    let paint=0.52-std.f64.abs(outside-1.0)
+    if from<0.0 {
+        let u= -from-9.0
+        if side<4.3 && u>=0.0 {
+            let head=0.57-lax_interval(u-1.88*side,60.0)
+            paint=std.f64.max(paint,head)
+            if lax_interval(u-16.0,60.0)<13.0 {paint=std.f64.max(paint,0.42-side)}
+        }
+        return paint
+    }
+    if from<1.8 && outside>0.0 {paint=1.0}
+    let landing=r.i!=2 || first
+    if landing && from>=6.0 && from<36.0 {
+        let pitch=if r.i==2 {3.18f64} else {3.24}
+        if side<pitch*(if r.i==2 {6.5f64} else {8.5}) {
+            paint=std.f64.max(paint,std.f64.min(side-2.25,0.9-lax_interval(side,pitch)))
+        }
+    }
+    if prat_designation(r,first,from,w) {paint=1.0}
+    if from>117.0 && lax_interval(s-r.displaced,60.0)<15.0 {
+        paint=std.f64.max(paint,0.46-side)
+    }
+    if landing && from>=400.0 && from<448.0 {
+        paint=std.f64.max(paint,3.0-std.f64.abs(side-12.0))
+    }
+    if landing && from>=150.0 && from<923.0 && !(from>=450.0 && from<475.0) {
+        let k=std.f64.floor(from/150.0)
+        if from-150.0*k<22.5 && side>=9.0 {
+            let bars=if k<=2.0 {3.0f64} else if k<=4.0 {2.0} else {1.0}
+            if side<9.0+bars*3.0 {paint=std.f64.max(paint,0.9-lax_interval(side-10.24,3.0))}
+        }
+    }
+    paint
+}
+
+// Directional runway lights follow the preferential flow. At this
+// scale a single optical sample represents each fitting's visible side.
+priv fn prat_ink(r:PratStrip,s:f64,w:f64,gain:f64,day:u32,reverse:bool,closed:bool)->u32 {
+    let side=std.f64.abs(w)
+    let edge=r.half-side
+    let from=if reverse {r.length-s} else {s}
+    let left=r.length-from
+    let distance=if reverse {from} else {from-r.displaced}
+    let k=std.f64.min(0.69,gain)
+    let dark=(256-day).to_f64()/256.0
+    let asphalt=twilight(0x706d6a,0x1c2029,day)
+    let tire=std.f64.max(0.0,1.0-std.f64.abs(side-4.1)/4.0)
+    let wear=if s<r.displaced+165.0 || left<155.0 {0.0f64} else {0.2}
+    let ink=la_101_ink(asphalt,twilight(0x373739,0x12141e,day),wear*tire)
+    let mark=prat_mark(r,s,w)
+    ink=la_101_ink(ink,twilight(0xf6f3e7,0x586073,day),(0.5+gain*mark)*std.f64.min(1.0,gain*5.0))
+    if dark<=0.0 || closed {return ink}
+    let white=0xfff2d9u32
+    let red=0xff4234u32
+    let edge_lamp=if distance<0.0 {red} else if left<600.0 {0xffc04au32} else {white}
+    let rim=lax_bleed(lax_interval(from,r.pitch),edge,k)
+    ink=la_101_ink(ink,edge_lamp,dark*rim)
+    if distance>=0.0 {
+        let stop=left<300.0 || (left<900.0 && lax_interval(from,30.0)<7.5)
+        let center=lax_bleed(lax_interval(from,15.0),side,k)
+        ink=la_101_ink(ink,if stop {red} else {0xeff7ffu32},0.86*dark*center)
+    }
+    let threshold=std.f64.min(std.f64.abs(distance),left)
+    if threshold<6.0 && edge>=0.0 {
+        let row=lax_bleed(lax_interval(w,3.0),threshold,k)
+        ink=la_101_ink(ink,if left<6.0 {red} else {0x53ff9du32},row*dark)
+    }
+    if r.i!=2 && distance>=30.0 && distance<=900.0 {
+        let row=lax_bleed(lax_interval(distance,30.0),std.f64.max(0.0,std.f64.abs(side-10.0)-1.4),k)
+        ink=la_101_ink(ink,white,dark*row*0.79)
+    }
+    ink
+}
+
+priv fn prat_band(mut g:[u32],v:LaView,r:PratStrip,day:u32,reverse:bool,closed:bool,fade:f64) {
+    let o=la_xy(v,r.e,r.n,0.0)
+    let fx=v.zoom*(0.277079*r.de-0.267761*r.dn)
+    let fy= -v.zoom*(0.186376*r.de+0.195327*r.dn)
+    let wx= -v.zoom*(0.277079*r.dn+0.267761*r.de)
+    let wy=v.zoom*(0.186376*r.dn-0.195327*r.de)
+    let inv=1.0/(fx*wy-fy*wx)
+    let k=0.32*v.zoom
+    let lo=if !reverse && !closed {r.displaced-r.low} else {0.0}
+    let hi=if reverse && !closed {r.length+r.high} else {r.length}
+    let y0=std.num.max(0i32,std.f64.floor(o.y+hi*fy-(r.half+8.0)*std.f64.abs(wy)).to_i32())
+    let y1=std.num.min(832i32,std.f64.ceil(o.y+lo*fy+(r.half+8.0)*std.f64.abs(wy)).to_i32())
+    let width=(r.half+6.0)*std.f64.abs(wx-wy*fx/fy)+1.0
+    let contrast=(256-day).to_f64()/256.0
+    for y in y0..y1 {
+        let dy=y.to_f64()-o.y
+        let mid=o.x+dy*fx/fy
+        let left=std.num.max(0i32,std.f64.floor(mid-width).to_i32())
+        let right=std.num.min(1280i32,std.f64.ceil(mid+width).to_i32())
+        for x in left..right {
+            let dx=x.to_f64()-o.x
+            let s=(dx*wy-dy*wx)*inv
+            let w=(dy*fx-dx*fy)*inv
+            if s<lo || s>hi || std.f64.abs(w)>r.half+6.0 {continue}
+            let i=(y*1280+x).to_u64()
+            if s>=0.0 && s<=r.length {
+                let distance=r.half-std.f64.abs(w)
+                let cover=std.f64.clamp(0.50+distance*k,0.0,1.0)
+                if cover>0.0 {la_mix(mut g,i,prat_ink(r,s,w,k,day,reverse,closed),cover*fade)}
+            }
+            let approach=if reverse {s-r.length} else {r.displaced-s}
+            if !closed && approach>0.0 && contrast>0.0 {
+                let bar=if std.f64.abs(approach-300.0)<6.0 {14.9f64} else {2.15}
+                let xgap=lax_interval(approach,30.0)
+                let spread=std.f64.max(0.0,std.f64.abs(w)-bar)
+                let radius=std.f64.min(0.76,k)
+                la_mix(mut g,i,0xfff1da,lax_bleed(xgap,spread,radius)*contrast*fade)
+                if r.i!=2 && approach<270.0 {
+                    la_mix(mut g,i,0xff3529,lax_bleed(xgap,std.f64.abs(w)-9.0,radius)*contrast*fade)
+                }
+            }
+        }
+    }
+}
+
+priv fn prat_strips(mut g:[u32],v:LaView,l:BasinLight,t:VegasTime,fade:f64) {
+    let day=std.num.clamp((l.level+128)/256,0,256).to_u32()
+    let night=prat_north(t)
+    let work=prat_work(t)
+    // Paint the active runway last at the 02/20 × 06L/24R intersection.
+    prat_band(mut g,v,prat_strip(if night {0i32} else {2}),day,!night && !work,true,fade)
+    prat_band(mut g,v,prat_strip(1),day,!night,false,fade)
+    prat_band(mut g,v,prat_strip(if night {2i32} else {0}),day,!night,work,fade)
+}

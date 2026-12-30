@@ -1,0 +1,67 @@
+namespace projector
+
+// The registered masks are disjoint, but a distant pixel can cross two
+// hotels. Resolve both against the same background in a single area pass.
+priv fn wide_fremont_box()->MapBox {
+    let east=hotel_bounds(NUGGET_SITE)
+    MapBox{left:hotel_bounds(PLAZA_SITE).left,top:hotel_bounds(CIRCA_SITE).top,
+        right:east.right,bottom:east.bottom}
+}
+
+// Day and night start at the northwest corner of wide_fremont_box.
+// North already contains the inset finishes. Restore only topmost hotel
+// samples, leaving the canopy, its columns and all other owners untouched.
+priv fn wide_fremont_trim(mut dst:[u32],mut cache:OrleansOverview,flags:u32,
+        day:[u32],night:[u32],stride:i32,sun:WideSun,left:i32,top:i32,n:i32,t:VegasTime,level:i32) {
+    let all=CIRCA_SITE|PLAZA_SITE|NUGGET_SITE
+    if flags==0 || (flags&all)!=flags || dst.len()!=1280*832 {return}
+    let area=wide_fremont_box()
+    let w=area.right-area.left
+    let h=area.bottom-area.top
+    if stride<w || stride>NORTH_COLS {return}
+    let size=((h-1)*stride+w).to_u64()
+    if day.len()<size || night.len()<size {return}
+    let active=0u32
+    for site in [CIRCA_SITE,PLAZA_SITE,NUGGET_SITE] {
+        if (flags&site)!=0 && wide_event_visible(hotel_bounds(site),left,top,n) {active=active|site}
+    }
+    if active==0 {return}
+    let count=(w*h).to_u64()
+    if cache.ink.len()<count {cache.ink=Vec.filled(count,0u32)}
+    else {for i in 0u64..count {cache.ink[i]=0}}
+    let bands=sky_bands(level)
+    let lamps=wide_fraction(n,212,1620)
+    let empty=[0u64]
+    let bits=0u64
+    for site in [CIRCA_SITE,PLAZA_SITE,NUGGET_SITE] {
+        if (active&site)==0 {continue}
+        // Keep the physical scratch at the original tight stroke extents.
+        let box=if site==CIRCA_SITE {MapBox{left: -222,top: -1239,right: -189,bottom: -1189}}
+            else if site==PLAZA_SITE {MapBox{left: -233,top: -1179,right: -218,bottom: -1150}}
+            else {MapBox{left: -182,top: -1172,right: -163,bottom: -1160}}
+        wide_ink_begin(mut cache,box)
+        let pitch=2*(box.right-box.left)
+        let dots=(2*pitch*(box.bottom-box.top)).to_u64()
+        let p=Pan{x:2*box.left,y:2*box.top,extended:true,north:true}
+        fremont_strokes(mut cache.plate[..dots],mut empty[..0],mut bits,site,p,t,pitch)
+
+        let shell=hotel_bounds(site)
+        for y in shell.top..shell.bottom {
+            for x in shell.left..shell.right {
+                if !hotel_inside(site,x,y) {continue}
+                let k=((y-area.top)*stride+x-area.left).to_u64()
+                let d=if level==0 {0u32} else {wide_shade(sun,day[k],x,y,2)}
+                let dark=if level==65536 {0u32} else {wide_lamps(night_exposure(night[k]),lamps)}
+                let c=sun_pixel(d,dark,bands)
+                if x>=box.left && x<box.right && y>=box.top && y<box.bottom {
+                    let i=(2*((y-box.top)*pitch+x-box.left)).to_u64()
+                    let j=i+pitch.to_u64()
+                    let mark=wide_quarter(cache.plate[i],cache.plate[i+1],cache.plate[j],cache.plate[j+1])
+                    if mark!=0 {c=twilight(mark,c,mark>>24)}
+                }
+                cache.ink[((y-area.top)*w+x-area.left).to_u64()]=0x1000000|c
+            }
+        }
+    }
+    wide_event_composite(mut dst,cache.ink,w,area,left,top,n,true)
+}

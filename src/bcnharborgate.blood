@@ -1,0 +1,118 @@
+namespace projector
+
+// Central passage of Rambla de Mar. Local civil time, stationary camera.
+// The public description gives an hourly opening and a 35 s turn.
+// The minute within the hour, hold duration and gate lead are modeled.
+// Overnight passage follows the marina guide. See BARCELONA-HARBOR.md.
+@derive(Copy)
+struct BhBridge {
+    angle:f64=0.0,blocked:bool=false
+}
+
+priv fn bh_gate(t:VegasTime,ms:i64)->BhBridge {
+    let s=(60*t.minute+t.second).to_f64()+(ms%1000).to_f64()*0.001
+    if t.hour>=2 && t.hour<=7 {
+        let duration=(t.hour-2).to_f64()*3600.0+s
+        let angle=la_101_taper(std.f64.min(duration,20700.0-duration)/35.0)
+        return BhBridge{angle:angle,blocked:duration<20704.0}
+    }
+    let angle=if t.hour==8 {0.0f64} else {la_101_taper(std.f64.min(s,150.0-s)/35.0)}
+    BhBridge{angle:angle,blocked:(t.hour!=8 && s<154.0) || s>=3568.0}
+}
+
+// Vertical hinges at opposite platform corners. Infer the central joint
+// from the mapped throat (OSM 1552128920, 367744581). Both leaves are
+// rigid and follow the same quarter-turn. The two edges clear one another.
+priv fn bh_joint(side:f64,angle:f64,main:bool,across:f64)->MapPin {
+    let u=if main {8.25+0.9*0.879*across+2.05*0.476*across} else { -0.86*across}
+    let w=if main { -4.46-0.9*0.476*across+2.05*0.879*across} else {3.0*across}
+    let a=std.f64.cos(angle*1.5707963267948966)
+    let b=std.f64.sin(angle*1.5707963267948966)
+    MapPin{x:920.3+side*( -9.11+a*(u+0.86)-b*(w-3.0)),
+        y: -1326.8+side*(7.46+b*(u+0.86)+a*(w-3.0))}
+}
+
+priv fn bh_move_leaf(mut g:[u32],d:[u16],q:BhLight,gate:BhBridge,side:f64) {
+    let first=bh_joint(side,gate.angle,false,1.0)
+    let second=bh_joint(side,gate.angle,true,1.0)
+    let third=bh_joint(side,gate.angle,true, -1.0)
+    let fourth=bh_joint(side,gate.angle,false, -1.0)
+    let points=[first,second,third,fourth,first]
+    let deck=[MapPin{};5]
+    let scale=q.v.zoom
+    for i in 0u64..5 {
+        deck[i]=la_xy(q.v,points[i].x,points[i].y,1.45-q.ref)
+    }
+    let rail=twilight(0xe1e1d7,0xc3a974,q.k)
+    let ink=twilight(0xb88963,0x574033,q.k)
+    for i in 0u64..4 {
+        let a=deck[i]
+        let b=deck[i+1]
+        if a.x>=b.x {
+            let c=MapPin{x:a.x,y:a.y+0.34*scale}
+            let e=MapPin{x:b.x,y:b.y+0.34*scale}
+            la_plane(mut g,d,a,b,e,c,q.wall,256)
+        }
+    }
+    la_plane(mut g,d,deck[0],deck[1],deck[2],deck[3],ink,256)
+    for j in [0u64,2] {
+        let a=MapPin{x:deck[j].x,y:deck[j].y-0.292*scale}
+        let b=MapPin{x:deck[j+1].x,y:deck[j+1].y-0.292*scale}
+        la_brush(mut g,d,q.v,a,b,0.091*scale,rail,238,false)
+        for i in 0..=4 {
+            let t=0.25*i.to_f64()
+            let p=MapPin{x:a.x+t*(b.x-a.x),y:a.y+t*(b.y-a.y)}
+            la_brush(mut g,d,q.v,p,MapPin{x:p.x,y:p.y+0.292*scale},0.063*scale,rail,186,false)
+        }
+    }
+    // The waiting line is on solid deck. A fixed sill covers the small
+    // coordinate mismatch at the bank. No moving patch covers open water.
+    let lo=bh_span_xy(q, -14.4*side, -1.72,2.52)
+    let hi=bh_span_xy(q, -14.4*side,1.72,2.52)
+    let last=bh_joint(side,0.0,false, -1.0)
+    la_brush(mut g,d,q.v,la_xy(q.v,first.x,first.y,1.46-q.ref),
+        la_xy(q.v,last.x,last.y,1.46-q.ref),0.213*scale,q.wall,234,false)
+    if gate.blocked {la_brush(mut g,d,q.v,lo,hi,0.115*scale,0xd67450,235,false)}
+    marina_lamp(mut g,d,lo,1.22*scale,if gate.blocked {0xff472bu32} else {0x4ea872},234)
+}
+
+priv fn bh_crossing(mut g:[u32],d:[u16],q:BhLight,t:VegasTime,ms:i64) {
+    let gate=bh_gate(t,ms)
+    bh_move_leaf(mut g,d,q,gate, -1.0)
+    bh_move_leaf(mut g,d,q,gate,1.0)
+}
+
+test "Barcelona harbor leaves wait, rotate, clear the passage and close before walkers enter" {
+    let t=VegasTime{hour:12,minute:59,second:31}
+    let g=bh_gate(t,0)
+    assert g.angle==0.0 && g.blocked
+    t.hour=13
+    t.minute=0
+    t.second=17
+    assert std.f64.abs(bh_gate(t,500).angle-0.5)<0.00001
+    t.minute=1
+    assert bh_gate(t,0).angle==1.0
+    t.minute=2
+    t.second=35
+    assert !bh_gate(t,0).blocked && bh_gate(t,0).angle==0.0
+    t.hour=3
+    assert bh_gate(t,0).blocked && bh_gate(t,0).angle==1.0
+    t.hour=7
+    t.minute=46
+    assert !bh_gate(t,0).blocked && bh_gate(t,0).angle==0.0
+    let left=bh_joint(1.0,0.0,true,1.0)
+    let right=bh_joint( -1.0,0.0,true, -1.0)
+    assert std.f64.abs(left.x-right.x)+std.f64.abs(left.y-right.y)<0.00001
+    let anchor=bh_joint(1.0,0.0,false,1.0)
+    for j in 0..=35 {
+        let f=j.to_f64()/35.0
+        let axis=bh_joint(1.0,f,false,1.0)
+        assert axis.x==anchor.x && axis.y==anchor.y
+        let p=bh_joint(1.0,f,true,1.0)
+        let a=p.x-axis.x
+        let b=p.y-axis.y
+        let e=left.x-anchor.x
+        let n=left.y-anchor.y
+        assert std.f64.abs(a*a+b*b-e*e-n*n)<0.00001
+    }
+}

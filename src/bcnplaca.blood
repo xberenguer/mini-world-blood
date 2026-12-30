@@ -1,0 +1,166 @@
+namespace projector
+
+// Plaça de Catalunya. Surveyed walking perimeter, six inner gardens,
+// twin basins, southeast pools and ellipse fits in docs/BARCELONA-PLACA.md.
+// The point layer still supplies the actual trees, lamps and furniture.
+@derive(Copy)
+struct PlacaView {
+    v:LaView,ref_z:f64
+}
+
+@inline
+priv fn placa_pin(p:PlacaView,land:[u8],e:f64,n:f64)->MapPin {
+    la_xy(p.v,e,n,bcn_height(land,e,n)-p.ref_z)
+}
+
+priv fn placa_visible(p:PlacaView,land:[u8])->bool {
+    let c=placa_pin(p,land,0.0,0.0)
+    let z=p.v.zoom
+    // Screen extents of the whole pedestrian island and its water jets.
+    c.x>= -34.0*z-2.0 && c.x<=1282.0+39.0*z &&
+        c.y>= -30.0*z-2.0 && c.y<=834.0+25.0*z
+}
+
+// Fit the paved boundary to the terrain. Evaluate slab joints in a fixed
+// tangent plane so a moving camera cannot drag the texture along with it.
+priv fn placa_flags(mut g:[u32],d:[u16],p:PlacaView,land:[u8],l:BasinLight) {
+    let edge=[ -87i32,43, -59,58, -11,85, 23,66, 81,3, 82, -7, 64, -32, 30, -79,
+        5, -107, -39, -43, -60, -10, -59,3, -87,43]
+    let pts=[MapPin{};13]
+    let top=832i32
+    let bottom=0i32
+    for j in 0u64..pts.len() {
+        pts[j]=placa_pin(p,land,edge[j*2].to_f64(),edge[j*2+1].to_f64())
+        let y=std.f64.ceil(pts[j].y).to_i32()
+        top=std.num.min(y,top)
+        bottom=std.num.max(y,bottom)
+    }
+    let stone=bcn_dye(0xbeb5a7,0x362c29,l)
+    let v=bcn_lift(p.v,bcn_height(land,3.2,0.7)-p.ref_z)
+    let k=std.f64.clamp((v.zoom-1.0)*0.18,0.0,1.0)*(0.23+0.77*l.level.to_f64()/65536.0)
+    let dx=la_ground_axes(LaView{},1.0/v.zoom,0.0)
+    // Fixed point keeps the frame-sized inner loop free of per-pixel
+    // conversions and the palette does the lighting work just once.
+    let du=std.f64.round(65536.0*(0.476*dx.x-0.634*dx.y)).to_i32()
+    let dw=std.f64.round(65536.0*(0.915*dx.x+0.688*dx.y)).to_i32()
+    let palette=[0u32;64]
+    for i in 0u64..64 {
+        let bias=(i%32).to_i32()-15-if i>=32 {24i32} else {0}
+        palette[i]=tint(stone,(bias.to_f64()*k).to_i32())
+    }
+    for y in std.num.max(0,top)..std.num.min(832,bottom) {
+        let lo=1280i32
+        let hi=0i32
+        for j in 1u64..pts.len() {
+            let a=pts[j-1]
+            let b=pts[j]
+            if (a.y<=y.to_f64())==(b.y<=y.to_f64()) {continue}
+            let x=std.f64.ceil(a.x+(y.to_f64()-a.y)*(b.x-a.x)/(b.y-a.y)).to_i32()
+            lo=std.num.min(lo,x)
+            hi=std.num.max(hi,x)
+        }
+        lo=std.num.max(0,lo)
+        let m=la_ground(v,lo.to_f64(),y.to_f64())
+        let u=std.f64.round((512.0+0.476*m.x-0.634*m.y)*65536.0).to_i32()
+        let w=std.f64.round((512.0+0.915*m.x+0.688*m.y)*65536.0).to_i32()
+        for x in lo..std.num.min(1280,hi) {
+            let at=(1280*y+x).to_u64()
+            let joint=if (u&65535)<3110 || (w&65535)<3950 {32i32} else {0}
+            let tone=grain(u>>16,w>>16)&31
+            if d[at]==0 {g[at]=palette[(tone+joint).to_u64()]}
+            u+=du
+            w+=dw
+        }
+    }
+}
+
+// Simplified beds and surrounds are small star-shaped patches. All edges
+// project independently at the local height rather than on a shared decal.
+priv fn placa_bed(mut g:[u32],d:[u16],p:PlacaView,land:[u8],ring:[i32],
+        base:u32,edge:u32,grain_power:i32) {
+    let mid=placa_pin(p,land,ring[0].to_f64(),ring[1].to_f64())
+    let prev=placa_pin(p,land,ring[ring.len()-2].to_f64(),ring[ring.len()-1].to_f64())
+    for j in 1u64..ring.len()/2 {
+        let q=placa_pin(p,land,ring[j*2].to_f64(),ring[j*2+1].to_f64())
+        let c=tint(base,(grain(j.to_i32(),ring[0])%19-9)*grain_power/100)
+        la_plane(mut g,d,mid,prev,q,mid,c,256)
+        if p.v.zoom>0.9 {
+            la_brush(mut g,d,p.v,prev,q,0.15*p.v.zoom,edge,247,false)
+        }
+        prev=q
+    }
+}
+
+// Two independently fitted ellipses. Keep an original, low-frequency
+// compass pattern on the central ceramic floor, without importing artwork.
+priv fn placa_ellipse(p:PlacaView,land:[u8],x:f64,y:f64,outer:bool)->MapPin {
+    let e=if outer {3.91+19.064*x+22.084*y} else {3.17+18.419*x+19.349*y}
+    let n=if outer {0.34-27.34*x+15.39*y} else {0.74-24.398*x+14.601*y}
+    placa_pin(p,land,e,n)
+}
+
+priv fn placa_compass(mut g:[u32],d:[u16],p:PlacaView,land:[u8],l:BasinLight) {
+    let mid=placa_ellipse(p,land,0.0,0.0,false)
+    if !bcn_in(mid,13.3*p.v.zoom+1.0) {return}
+    let plain=bcn_dye(0xd4cdbe,0x413931,l)
+    let dark=bcn_dye(0x6f6357,0x201d1c,l)
+    let ochre=bcn_dye(0xb6895a,0x34251d,l)
+    let slate=bcn_dye(0x767f80,0x222124,l)
+    let red=bcn_dye(0x9f6752,0x2e201d,l)
+    let width=std.f64.min(1.0,p.v.zoom*0.20)
+    let many=64i32
+    let step=many/32
+    let outer=placa_ellipse(p,land,1.0,0.0,true)
+    let inner=placa_ellipse(p,land,1.0,0.0,false)
+    let peak=placa_ellipse(p,land,0.86,0.0,false)
+    for i in 1..=many {
+        let a=i.to_f64()*2.0*std.f64.PI/many.to_f64()
+        let x=std.f64.cos(a)
+        let y=std.f64.sin(a)
+        let b=placa_ellipse(p,land,x,y,true)
+        let c=placa_ellipse(p,land,x,y,false)
+        la_plane(mut g,d,mid,inner,c,mid,tint(plain,if i%2==0 {1i32} else { -4}),256)
+        la_plane(mut g,d,outer,inner,c,b,slate,227)
+        la_brush(mut g,d,p.v,inner,c,0.18*p.v.zoom,dark,220,false)
+        if i%step==0 {
+            let j=i/step
+            let r=if j%8==0 {0.86f64} else if j%4==0 {0.72} else if j%2==0 {0.58} else {0.23}
+            let next=placa_ellipse(p,land,r*x,r*y,false)
+            let ink=if j%2==1 {if j%4==1 {red} else {dark}} else if j%4==0 {ochre} else {slate}
+            la_plane(mut g,d,mid,peak,next,mid,ink,(246.0*width).to_i32())
+            peak=next
+        }
+        outer=b
+        inner=c
+    }
+    let z=p.v.zoom
+    la_oval(mut g,d,mid,1.12*z,0.82*z,dark,232)
+    la_oval(mut g,d,mid,0.89*z,0.62*z,ochre,241)
+    la_oval(mut g,d,mid,0.59*z,0.42*z,plain,242)
+}
+
+fn bcn_placa_ground(mut g:[u32],d:[u16],land:[u8],v:LaView,l:BasinLight,ref_z:f64,t:VegasTime) {
+    if g.len()!=1280*832 || d.len()!=g.len() || (land.len()!=0 && !bcn_material(land.len())) ||
+            !(v.zoom>=0.13 && v.zoom<=32.0) {return}
+    let p=PlacaView{v:v,ref_z:ref_z}
+    if !placa_visible(p,land) {return}
+    placa_flags(mut g,d,p,land,l)
+    let summer=t.month>=6 && t.month<=9
+    let lawn=bcn_dye(if summer {0x879453u32} else {0x76894d},0x151915,l)
+    let border=bcn_dye(0xd2c3aa,0x47392b,l)
+    placa_paths(mut g,d,p,land,l,lawn,border)
+    let power=l.level/656
+    placa_bed(mut g,d,p,land,[ -47,30, -74,38, -73,31, -71,24, -66,19, -61,17, -32,10, -28,12, -24,22,
+        -21,26, -32,35, -43,43, -54,48, -62,49, -68,47, -72,43],lawn,border,power)
+    placa_bed(mut g,d,p,land,[ -11,55, -29,37, -21,26, -17,30, -10,33, 3,36, 5,55, 4,64, 1,71,
+        -8,75, -15,75, -26,69, -29,66, -26,55, -24,49],lawn,border,power)
+    placa_bed(mut g,d,p,land,[26,54, 19,60, 16,54, 27,50, 38,41, 40,43, 22,61],lawn,border,power)
+    placa_bed(mut g,d,p,land,[21,31, 11,42, 21,38, 30,31, 29,27, 30,25, 26,21, 24,22, 13,32, 11,37],lawn,border,power)
+    placa_bed(mut g,d,p,land,[37,12, 37,4, 30,15, 30,18, 33,21, 36,19, 39,20, 46,5],lawn,border,power)
+    placa_bed(mut g,d,p,land,[ -14, -31, -4, -31, -9, -29, -20, -21, -25, -23, -25, -28, -22, -32, -7, -42, -3, -34],lawn,border,power)
+    placa_bed(mut g,d,p,land,[ -31, -7, -23, -14, -26, -9, -29,1, -32,3, -38,2, -37, -6, -33, -16, -28, -19, -23, -16],lawn,border,power)
+    placa_bed(mut g,d,p,land,[39, -16, 37, -11, 33, -22, 37, -25, 42, -23, 46, -10, 39, -9],lawn,border,power)
+    placa_bed(mut g,d,p,land,[26, -33, 30, -27, 27, -27, 19, -32, 18, -35, 22, -41, 34, -34, 34, -29],lawn,border,power)
+    placa_compass(mut g,d,p,land,l)
+    placa_pools(mut g,d,p,land,l,t)
+}

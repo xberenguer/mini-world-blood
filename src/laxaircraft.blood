@@ -12,15 +12,30 @@ priv fn lax_shadow(ms:i64)->MapPin {
         y: -(0.999905829*n-0.013723452*e)/up}
 }
 
+// A moving jet can approach the true scale of an adjacent stand
+// before stopping. Axis -1 is clear, 0 is the booked departure strip,
+// and a positive axis is a crossing. Knots control the taxi beam.
+@derive(Copy)
+struct LaxJetSurface {apron:f64,axis:i32,knots:f64}
+
 // A departure is already on its assigned strip while lining up.
 // TaxiIn begins only after the tail clears. The turn advances at
 // 12 metres per second along the exit, well above taxi lamp cut-in.
+priv fn lax_surface(p:LaxFlight)->LaxJetSurface {
+    LaxJetSurface{apron:if p.phase==.Gate || p.phase==.Pushback {1.0} else {0.0},
+        axis:if p.phase==.TaxiOut {0} else { -1},
+        knots:if p.phase==.TaxiIn {23.33} else {0.0}}
+}
+
 fn lax_lights(p:LaxFlight,ms:i64)->JetLights {
-    let line=p.phase==.TaxiOut
+    lax_surface_lights(p,ms,lax_surface(p))
+}
+
+priv fn lax_surface_lights(p:LaxFlight,ms:i64,s:LaxJetSurface)->JetLights {
     let jet=Plane{ground:p.phase!=.Approach && p.phase!=.Climb,
-        speed:if p.phase==.TaxiIn {23.33} else {0.0},feet:p.z/0.3048,
+        speed:s.knots,feet:p.z/0.3048,
         lamp_offset:(auto_seed(p.ticket,11101)%1200).to_u16(),model:p.model}
-    jet_phase_lights(jet,p.phase,if line {0} else { -1},0,ms)
+    jet_phase_lights(jet,p.phase,s.axis,0,ms)
 }
 
 // Use the shared airframe plan in local fuselage coordinates. The
@@ -28,11 +43,21 @@ fn lax_lights(p:LaxFlight,ms:i64)->JetLights {
 // Ground positions, altitude and shadow displacement stay in metres.
 priv fn lax_jet(mut view:[u32],depth:[u16],v:LaView,p:LaxFlight,ms:i64,day:u32,
         shift:MapPin,shadow:bool)->bool {
+    lax_jet_surface(mut view,depth,v,p,ms,day,shift,shadow,lax_surface(p))
+}
+
+@inline
+priv fn lax_apron(a:f64,b:f64,f:f64)->f64 {
+    if f<=0.0 {a} else if f>=1.0 {b} else {a+(b-a)*f}
+}
+
+priv fn lax_jet_surface(mut view:[u32],depth:[u16],v:LaView,p:LaxFlight,ms:i64,day:u32,
+        shift:MapPin,shadow:bool,s:LaxJetSurface)->bool {
     let h=p.z+(if p.model.length>=5200 {5.1} else {3.2})
     let center=if shadow {la_xy(v,p.e+h*shift.x,p.n+h*shift.y,0.0)}
         else {la_xy(v,p.e,p.n,h)}
-    let docked=p.phase==.Gate || p.phase==.Pushback
-    let z=if docked {v.zoom} else {v.zoom*std.f64.clamp(1.25/v.zoom,1.0,2.9)}
+    let docked=s.apron>=1.0
+    let z=if docked {v.zoom} else {lax_apron(v.zoom*std.f64.clamp(1.25/v.zoom,1.0,2.9),v.zoom,s.apron)}
     let length=z*p.model.length.to_f64()/3240.0
     let width=z*p.model.span.to_f64()/2800.0
     let fx=length*(0.277079*p.de-0.267761*p.dn)
@@ -46,19 +71,19 @@ priv fn lax_jet(mut view:[u32],depth:[u16],v:LaView,p:LaxFlight,ms:i64,day:u32,
         6.0*std.f64.abs(fy)+14.5*std.f64.abs(sy))+4.0
     if center.x< -rx || center.x>=1280.0+rx || center.y< -ry || center.y>=832.0+ry {return false}
     let plan=jet_plan(p.model)
-    let wash=if docked {(256-day.to_i32())*46/256} else {0}
+    let wash=(((256-day.to_i32())*46/256).to_f64()*s.apron).to_i32()
     let coat=lax_gate_coat(air_coat(p.paint,day.to_i32()),wash)
-    let lamps=lax_lights(p,ms)
+    let lamps=lax_surface_lights(p,ms,s)
     let wing=plus_light(twilight(0xc4d0da,0x7184ad,day),0xfff3d4,wash/2)
     let grain=0.32*std.f64.min(length,width)
-    let gain=p.weight*(if docked {la_101_taper((v.zoom-0.10)/0.40)}
-        else {la_101_taper((v.zoom-0.065)/0.14)})
+    let gain=p.weight*lax_apron(la_101_taper((v.zoom-0.065)/0.14),
+        la_101_taper((v.zoom-0.10)/0.40),s.apron)
     let lights=(256-day).to_f64()/256.0
     let lit=0.19+0.81*lights
     let flash=lamps.strobe.to_f64()/256.0
     let red=lamps.beacon.to_f64()/256.0
     let front_gain=lights*(lamps.landing.to_f64()+0.58*lamps.taxi.to_f64())/256.0
-    let rim=if docked {0.82*la_101_taper((v.zoom-0.42)/1.55)} else {0.94}
+    let rim=lax_apron(0.94,0.82*la_101_taper((v.zoom-0.42)/1.55),s.apron)
     let clipped=docked && (!lamps.position || shadow)
     let margin=if clipped {(if shadow || rim==0.0 {0.56} else {1.62})/grain+0.00001} else {0.0}
     let shade=0.54*day.to_f64()/256.0*(1.0-la_101_taper(h/320.0))

@@ -1,0 +1,235 @@
+namespace projector
+
+test "Barcelona airport six strip ends, displaced 06L and 02/20 separation" {
+    let end_e=[ -5543.54f64, -5581.18, -6302.12]
+    let end_n=[ -9026.48f64, -10526.41, -8630.06]
+    for i in 0i32..3 {
+        let r=prat_strip(i)
+        let end=prat_axis(r,r.length,0.0)
+        assert std.f64.abs(end.x-end_e[i.to_u64()])<0.1
+        assert std.f64.abs(end.y-end_n[i.to_u64()])<0.1
+        assert prat_mark(r,r.displaced+1.0,3.0)>0.0
+        assert prat_mark(r,r.displaced+420.0,12.0)>0.0
+        assert prat_designation(r,true,48.2,10.4)
+        assert prat_designation(r,false,48.2,10.4)
+        assert prat_designation(r,true,96.0,4.0)==(i!=2)
+    }
+    let a=prat_strip(0)
+    assert a.displaced==430.0 && prat_mark(a,12.0,12.0)<0.0
+    assert prat_strip(2).high==0.0
+}
+
+test "Barcelona airport preferred flows and dated November resurfacing" {
+    let t=VegasTime{year:2026,month:11,day:15,hour:22}
+    assert !prat_work(t) && !prat_north(t)
+    t.hour=23
+    assert prat_north(t)
+    t.day=16
+    assert prat_work(t) && !prat_north(t)
+    t.day=26
+    assert prat_work(t)
+    t.day=27
+    t.hour=6
+    assert !prat_work(t) && prat_north(t)
+    t.hour=7
+    assert !prat_north(t)
+    t.day=16
+    t.year=2027
+    assert !prat_work(t)
+}
+
+test "Barcelona airport tower depth, low zoom fade and printable scene" {
+    let v=LaView{east: -6262.3,north: -10148.8,zoom:10.0}
+    let g=Vec.filled(1280*832,0x161728u32)
+    let d=Vec.filled(1280*832,0u16)
+    let stamp=1798740000000i64
+    let t=bcn_clock(stamp,v)
+    let l=basin_light(t,Conditions{})
+    bcn_airport(mut g,mut d,v,l,4.0,t,stamp)
+    let top=la_xy(v,v.east,v.north,62.0)
+    assert d[top.y.to_u64()*1280+640]>=620
+    bcn_airport_activity(mut g,d,v,l,4.0,t,stamp)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    assert convert(mut pixels,g,mut keys)>=0 && ascii_frame(pixels)
+    for zoom in [0.017f64,0.019,0.025,0.059,0.113,0.35] {
+        v.zoom=zoom
+        for i in 0u64..g.len() {g[i]=0x161728}
+        bcn_airport(mut g,mut d,v,l,4.0,t,stamp)
+        let count=0i32
+        for c in g {if c!=0x161728 {count+=1}}
+        assert (count==0)==(zoom<0.02)
+    }
+    let b=[3u32;1]
+    let a=[2u16;1]
+    bcn_airport(mut b,mut a,v,l,4.0,t,stamp)
+    bcn_airport_activity(mut b,a,v,l,4.0,t,stamp)
+    assert b[0]==3 && a[0]==2
+}
+
+test "Barcelona airport parking positions, conservative envelopes and operator evidence" {
+    let points=prat_stands()
+    let offsets=prat_stand_index()
+    assert offsets.len().to_i64()==PRAT_COUNT
+    let used=[false;350]
+    let at=0u64
+    for i in 0u64..offsets.len() {
+        assert offsets[i].to_u64()==at
+        let gate=prat_lead(points,at)
+        assert gate.key>=81 && gate.key<=342 && !used[gate.key.to_u64()]
+        used[gate.key.to_u64()]=true
+        let last=at+2+(points[at]&255).to_u64()
+        assert last<=points.len() && last>=at+4
+        assert std.f64.abs(gate.de*gate.de+gate.dn*gate.dn-1.0)<0.00001
+        for id in 0i64..128 {
+            let p=prat_plane(gate,id)
+            assert p.0.form==.Swept
+            assert p.0.length<=if gate.fit==0 {4020i32} else if gate.fit==1 {4550} else {5600}
+            assert p.0.span<=if gate.fit==2 {5200i32} else {3650}
+            if p.1==VLG_YELLOW {assert gate.key>=200 && (p.0==airframe("A320","") || p.0==airframe("A321",""))}
+            if p.1==RYR_NAVY {assert gate.key<200 && p.0==airframe("B738","")}
+            if p.1==EZY_ORANGE {assert gate.key<200 && p.0==airframe("A320","")}
+            if p.0.span>4757 {assert gate.key!=115 && gate.key!=131 && gate.key!=132 && gate.key!=138 && gate.key!=224 && gate.key!=226 && gate.key!=266}
+        }
+        at=last
+    }
+    assert at==points.len() && used[281] && used[285] && used[287] && used[291] && used[295]
+}
+
+test "Barcelona airport gate turns preserve identity, gaps and count through DST" {
+    let hours=[23i64,25,24]
+    let days=[20540i64,20750,20817]
+    for j in 0u64..3 {
+        let start=prat_open(days[j])
+        let b=prat_turns(start,bcn_clock(start,LaView{}))
+        assert b.next-b.start==hours[j]*3600000 && b.ticket==b.base
+        let prev=prat_event(b,b.base-1,true)
+        for id in b.base..b.base+PRAT_PAIRS {
+            let a=prat_event(b,id,false)
+            let d=prat_event(b,id,true)
+            assert a-prev>67000 && d-a>=75000
+            prev=d
+            let gate=prat_gate(id)
+            let p=prat_plane(gate,id)
+            assert prat_visit(b,id,gate,a).power==0
+            let visit=prat_visit(b,id,gate,a+810000)
+            assert visit.power==256 && visit.model==p.0 && visit.paint==p.1
+            assert prat_visit(b,id,gate,prat_event(b,id+PRAT_DWELL,true)).power==0
+        }
+        let c=prat_turns(b.next,bcn_clock(b.next,LaView{}))
+        assert prat_event(c,b.base+PRAT_PAIRS-1,true)==prev
+        assert prat_event(c,b.base+PRAT_PAIRS,false)==prat_event(b,b.base+PRAT_PAIRS,false)
+    }
+}
+
+test "Barcelona airport on-axis arrival, wheel contact, strobes and continuous rapid exits" {
+    for path in 0u64..4 {
+        let start=prat_arc(path,0.0)
+        let end=prat_arc(path,1000.0)
+        assert start.w==0.0 && start.ds==1.0 && start.dw==0.0
+        assert end.w>=180.0 && end.remaining==0.0
+        let prev=start
+        for m in 1i32..620 {
+            let a=prat_arc(path,m.to_f64())
+            assert std.f64.abs(a.ds*a.ds+a.dw*a.dw-1.0)<0.0001
+            assert a.ds*prev.ds+a.dw*prev.dw>0.98
+            assert a.remaining<=prev.remaining
+            prev=a
+        }
+        for code in ["A320","B763"] {
+            let model=airframe(code,"")
+            let a=prat_arrival(path,1, -5.0,model)
+            assert a.phase==.Approach && a.z>14.0 && a.z<18.0 && a.weight==1.0
+            let p=prat_arrival(path,1,0.0,model)
+            assert p.phase==.Landing && p.z==0.0
+            let spotted=false
+            for i in 1i32..1020 {
+                let dt=i.to_f64()/10.0
+                let q=prat_arrival(path,1,dt,model)
+                let dx=q.e-p.e
+                let dy=q.n-p.n
+                assert p.de*q.de+p.dn*q.dn>0.98 && dx*dx+dy*dy<55.0
+                if q.phase==.TaxiIn && q.weight>0.99 {spotted=true}
+                p=q
+            }
+            assert spotted && p.weight==0.0
+        }
+    }
+}
+
+test "Barcelona airport one booking reaches the assigned stand then takes off in matching paint" {
+    let now=1798721300000i64
+    let b=prat_turns(now,bcn_clock(now,LaView{}))
+    let gate=prat_gate(b.ticket)
+    assert gate.key==320
+    let touch=prat_event(b,b.ticket,false)
+    let depart=prat_event(b,b.ticket+PRAT_DWELL,true)
+    let a=prat_move(b,b.ticket,false,touch)
+    let q=prat_visit(b,b.ticket,gate,touch+650000)
+    let out=prat_move(b,b.ticket+PRAT_DWELL,true,depart)
+    let climb=prat_move(b,b.ticket+PRAT_DWELL,true,depart+56000)
+    assert a.phase==.Landing && a.de<0.0 && a.paint==VLG_YELLOW
+    assert a.model==q.model && q.model==out.model && a.paint==q.paint && q.paint==out.paint
+    assert q.power==256 && q.back==0.0 && out.phase==.Takeoff
+    assert climb.phase==.Climb && climb.z>0.0 && climb.de<0.0
+    // Overnight 02 and 06R, then the single-strip stage in November.
+    for stamp in [1798762200000i64,1795262400000] {
+        let t=bcn_clock(stamp,LaView{})
+        let turn=prat_turns(stamp,t)
+        let at=prat_event(turn,turn.ticket,false)
+        let launch=prat_event(turn,turn.ticket,true)
+        let land=prat_move(turn,turn.ticket,false,at)
+        let dep=prat_move(turn,turn.ticket,true,launch)
+        if prat_work(t) {
+            assert land.de<0.0 && dep.de<0.0 && land.n< -10500.0
+            let gone=prat_move(turn,turn.ticket,false,launch-10000)
+            assert gone.phase==.TaxiIn || gone.weight==0.0
+        } else {
+            assert land.dn>0.94 && dep.de>0.9
+        }
+    }
+}
+
+test "Barcelona airport airborne ASCII moves at camera scale and survives a time seek" {
+    let now=1798721266530i64
+    let v=LaView{east: -5617.1,north: -9060.0,zoom:8.0}
+    let t=bcn_clock(now,v)
+    let l=basin_light(t,Conditions{})
+    let g=Vec.filled(1280*832,0x1d2730u32)
+    let d=Vec.filled(1280*832,0u16)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let prior=Vec.filled(1280*832,0u32)
+    for step in 0i32..3 {
+        let at=now+if step==1 {300i64} else {0}
+        bcn_airport_activity(mut g,d,v,l,4.0,t,at)
+        let changed=0i32
+        for i in 0u64..g.len() {
+            if step==0 {prior[i]=g[i]}
+            else if prior[i]!=g[i] {changed+=1}
+        }
+        assert convert(mut pixels,g,mut keys)>=0 && ascii_frame(pixels)
+        if step==1 {assert changed>1000}
+        if step==2 {assert changed==0}
+        for i in 0u64..g.len() {g[i]=0x1d2730}
+    }
+}
+
+test "Barcelona airport keeps the November movement total with reduced capacity during works" {
+    assert (prat_base(20788)-prat_base(20758))*2==25204
+    for day in 20758i64..20788 {
+        let begin=prat_open(day)
+        let b=prat_turns(begin,bcn_clock(begin,LaView{}))
+        let active=b.limit-b.base-PRAT_OVERNIGHT
+        if day>=20773 && day<=20783 {assert active==22*16}
+        else {assert active==402 || active==403}
+        let last=prat_event(b,b.base-1,true)
+        for slot in b.base..b.limit {
+            let start=prat_event(b,slot,false)
+            let out=prat_event(b,slot,true)
+            assert start>last+64000 && out>start+71000
+            assert prat_turns(start,bcn_clock(start,LaView{})).ticket==slot
+            last=out
+        }
+    }
+}

@@ -34,3 +34,29 @@ Run `blood test --release --guard -k 'Gate floodlights' -k 'KLAS' -k taxiway -k 
 Against `2a2212c`, the December 26 survey changed 20,439 night samples, raising their average 8-bit luma from 32.7 to 74.4. All daylight and traffic bytes matched. An independent check of the four subpixel positions against five runway, 343 taxiway and 30 taxilane ways found no intersection with their pavement or casing. The December 27 noon, 16:52, 21:00 and following 01:00 crops were checked at native scale with and without the experimental darker night exposure. Both noon comparisons matched exactly. Every changed pixel in the other six comparisons fell inside the 3,439 affected character cells.
 
 At the next survey, compare the candidate positions with an airport fixture inventory if one becomes public. Recheck the fixture directions and terminal changes before making stronger claims about individual stands.
+
+## Prepared survey adjustment on December 30, 2026
+
+The [viewer](../src/klaslight.blood) now softens the return on the concrete
+once, after validating the southern survey and its road and solar joins.
+It identifies the warm contribution only where the day slab and clear
+ground mask agree. Six local diffusion steps weight horizontal and
+vertical distances separately. The filter cannot carry light across a
+missing sample. Keep the original grain and beam centres, and taper the
+middle of the return. This is an optical approximation. A bright patch
+at an aircraft position does not imply a fixture at every nose. The
+prepared composite includes 106 beams, of which 57 have a corresponding
+parked-aircraft record. Replaying the gate roster would double the light.
+
+The neutral shoulders of the bright white runway edge lights get a
+separate bounded lift. Their cores, painted markings, coloured fixtures,
+taxiway edges, aircraft, cars and day surfaces retain their own lighting.
+No full-scene path tracing runs every frame. The correction follows the
+survey's ordinary blend toward the independent regional image.
+
+Compare pan `4070 576` for the apron and `3718 1118` for 08L at fields
+64 and 256. With the December 26 data the 400 by 240 central crop of the
+field 64 apron at 03:00 Pacific changed from 33.67 to 34.86 mean luma.
+The runway crop changed from 12.25 to 12.32. Both noon crops were
+identical. Use `1798455600000`, `1798660800000` and `1798677660000`
+to reproduce night, noon and sunset. These are display-space comparisons.

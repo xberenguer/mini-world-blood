@@ -69,6 +69,27 @@ def la_shots():
     return result
 
 
+def bcn_shots():
+    result = {}
+    guide = (ROOT / "docs/BARCELONA-METRO.md").read_text()
+    for row in (ROOT / "tools/bcn-shots.txt").read_text().splitlines():
+        name, *fields = row.split()
+        require(re.fullmatch(r"bcn-[a-z0-9-]+", name) and name not in result, name)
+        ms, e, n, col, line, w, h, count, step, fps, poster, zoom = map(int, fields)
+        require(-20480000 <= e <= 32768000 and -15360000 <= n <= 30720000, name)
+        require(0 <= col < col+w <= 512 and 1 <= line < line+h <= 237, name)
+        require(250 <= zoom <= 32000 and 0 <= poster < count <= 160, name)
+        require(1 <= fps <= 99 and 1 <= step <= 604800000 and count*w*h <= 1600000, name)
+        require(1577836800000 <= ms <= ms+(count-1)*step <= 4102444800000, name)
+        # The browser package opens from disk. Each picture links to the
+        # exact fragment to paste into that copy, on one named table row.
+        rows = [r for r in guide.splitlines() if f'<a name="{name}"></a>' in r]
+        require(len(rows) == 1 and f"`#view={ms},{e},{n},{zoom}`" in rows[0], name)
+        result[name] = (f"BARCELONA-METRO.md#{name}", count)
+    require(result, "Empty Barcelona capture list")
+    return result
+
+
 def drive_shots():
     result = {}
     for row in (ROOT / "tools/drive-shots.txt").read_text().splitlines():
@@ -182,7 +203,7 @@ class Guide(HTMLParser):
                 require(path.is_file() and path.parent == ROOT / "docs" / "gallery",
                         f"{at} missing archive file")
                 require(args.get("alt", "").strip(), f"{at} missing alt text")
-                if path.stem.startswith(("la-", "drive-", "weather-", "eclipse-")):
+                if path.stem.startswith(("la-", "drive-", "weather-", "eclipse-", "bcn-", "devore-")):
                     require(path.stem in self.local, f"{at} unknown local capture")
                     replay, count = self.local[path.stem]
                     require(self.link == replay, f"{at} mismatched local replay")
@@ -245,13 +266,20 @@ def main():
     parser.add_argument("--coverage", action="store_true", help="require images in every guide")
     args = parser.parse_args()
     shots = read_shots()
-    district = {**la_shots(), **drive_shots(), **replay_shots()}
+    district = {**bcn_shots(), **la_shots(), **drive_shots(), **replay_shots()}
+    # These are desktop comparisons. Keep the guide linked to the
+    # exact offline clip instead of a different guided-drive camera.
+    for line in (ROOT / "tools/devore-shots.txt").read_text().splitlines():
+        row = line.split()
+        name = row[0]
+        require(name in ("devore-before", "devore-after") and name not in district, name)
+        district[name] = (f"../gallery/{name}.gif", int(row[8]))
     district_used = set()
     guides = sorted((ROOT / "docs").glob("*.md"))
     guides += sorted(p for p in (ROOT / "docs/la").glob("*.md") if p.name != "SOURCES.md")
     guides.extend(ROOT / "docs/world" / name for name in
                   ("DRIVE.md", "WEATHER.md", "README.md", "I15SNOW.md", "EARTHCLOUDS.md", "SOLARALIGNMENT.md",
-                   "HALLORAN.md", "BARSTOW.md", "BAKER.md", "HALLORANGROUND.md",
+                   "HALLORAN.md", "BARSTOW.md", "BAKER.md", "HALLORANGROUND.md", "DEVORE.md",
                    "VICTORVILLE.md", "EARTHMOJAVE.md", "JEAN.md", "IVANPAH.md",
                    "PRIMM.md", "TRIPDUST.md", "ELMONTE.md", "RIOHONDO.md",
                    "IVANPAHFLOW.md", "MOJAVEWEATHER.md", "JEANFLOOD.md", "FREEWAYPLANTS.md", "SHADOWMTNS.md"))

@@ -1,0 +1,99 @@
+namespace projector
+
+// The apron survey contains service roads that do not appear in the
+// public BCN1 street graph. End the sampled approach on the cross aisle
+// beyond the roundabout. No public-road connection is inferred.
+@inline
+priv fn bcn_gate_length(way:[u32])->f64 {way[way.len()-2].to_f64()*0.001}
+
+priv fn bcn_gate_point(way:[u32],tail:[u32],meters:f64)->MapPin {
+    let n=bcn_gate_length(way)
+    if meters<n {portgate_at(way,meters)}
+    else {portgate_at(tail,std.f64.min(meters-n,bcn_gate_length(tail)))}
+}
+
+priv fn bcn_gate_rig(way:[u32],tail:[u32],at:f64,brake:bool)->PortGateRig {
+    let p=bcn_gate_point(way,tail,at)
+    let pin=bcn_gate_point(way,tail,at+5.2)
+    let u=portgate_unit(bcn_gate_point(way,tail,at-5.2),pin)
+    let h=portgate_unit(pin,bcn_gate_point(way,tail,at+10.4))
+    PortGateRig{body:PortRailLoad{x:p.x,y:p.y,z:1.4,u:u.x,w:u.y},cu:h.x,cw:h.y,
+        brake:brake,reverse:false}
+}
+
+priv fn bcn_gate_distance(roof:f64,end:f64,t:f64)->f64 {
+    (roof-34.0)*portgate_roll(t, -132.0,86.0)
+        +22.0*portyard_motion(t, -29.0,12.0)
+        +(end-roof)*portgate_roll(t,0.0,150.0)
+}
+
+priv fn bcn_gate_brake(t:f64)->bool {
+    (t>= -51.0 && t< -29.0) || (t>= -20.0 && t<0.0)
+}
+
+priv fn bcn_gate_ground(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,ink:PortInk) {
+    if !grand_in(portyard_xy(v,q,120.0,530.0,0.0),v.zoom*177.0+4.0) {return}
+    let data=bcn_gate_ways()
+    let cuts=bcn_gate_offsets()
+    let stops=bcn_gate_roof()
+    for lane in 0u64..9 {
+        let line=data[cuts[lane]..cuts[lane+1]]
+        let half=if lane==8 {3.9f64} else {2.62}
+        for j in 1u64..line.len()/2 {
+            let a=portrail_point(line[2*j-1])
+            let b=portrail_point(line[2*j+1])
+            let u=portgate_unit(a,b)
+            let s=bcn_port_offset(q,a.x,a.y,u.x,u.y)
+            let n=(line[2*j]-line[2*j-2]).to_f64()*0.001
+            portyard_panel(mut g,d,v,s, -0.2, -half,n+0.4,2.0*half,ink.asphalt,ink.base*5/6)
+            if ink.fine<=0 || n<35.0 {continue}
+            for edge in [ -half+0.39,half-0.39] {
+                la_brush(mut g,d,v,portyard_xy(v,s,0.0,edge,0.0),portyard_xy(v,s,n,edge,0.0),
+                    0.12*v.zoom,ink.concrete,ink.fine*2/3,false)
+            }
+        }
+        if lane==8 || ink.fine<=0 {continue}
+        let gate=stops[lane].to_f64()*0.001
+        let unit=portgate_road(line,gate,false)
+        let s=portrail_vehicle(q,unit.body)
+        if !grand_in(portyard_xy(v,s,0.0,0.0,0.0),v.zoom*12.0+4.0) {continue}
+        portyard_panel(mut g,d,v,s, -4.2, -1.9,0.32,3.8,ink.concrete,ink.fine)
+        portyard_panel(mut g,d,v,s, -26.2, -1.9,0.19,3.8,ink.stripe,ink.fine)
+        let wash=ink.fine*(256-ink.day.to_i32())/256
+        portyard_lamp(mut g,d,portyard_xy(v,s,0.0,0.0,0.0),2.4*v.zoom,0xffecc9,wash/4)
+        for side in [ -2.45f64,2.45] {
+            portyard_box(mut g,d,v,s,l, -1.1,side,0.0,10.5,0.48,0.22,ink.concrete,ink.fine)
+            for x in [ -2.0f64,2.0] {
+                portyard_box(mut g,d,v,s,l,x,side,0.22,0.41,0.42,3.88,ink.steel,ink.fine)
+            }
+            portyard_box(mut g,d,v,s,l, -5.25,side,0.22,0.76,0.68,1.89,ink.stripe,ink.fine)
+        }
+    }
+}
+
+priv fn bcn_gate_traffic(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,
+        ink:PortInk,t:VegasTime,ms:i64) {
+    let power=portyard_power(v.zoom,0.24,1.46)
+    if power<=0 || !grand_in(portyard_xy(v,q,120.0,530.0,0.0),v.zoom*177.0+4.0) {return}
+    let data=bcn_gate_ways()
+    let cuts=bcn_gate_offsets()
+    let stops=bcn_gate_roof()
+    let tail=data[cuts[8]..cuts[9]]
+    for lane in 0u64..8 {
+        let line=data[cuts[lane]..cuts[lane+1]]
+        let roof=stops[lane].to_f64()*0.001
+        let end=bcn_gate_length(line)+bcn_gate_length(tail)
+        for second in [false,true] {
+            let slot=bcn_gate_time(t,ms,lane,second)
+            if !slot.active {continue}
+            let s=bcn_gate_distance(roof,end,slot.seconds)
+            // Taper only near the outer survey limits. Keep the complete
+            // entry, waiting, covered passage and merge at full strength.
+            let gain=la_101_taper(std.f64.min(s-9.0,end-s-13.0)/42.0)
+            let opacity=(power.to_f64()*gain).to_i32()
+            if opacity<=0 {continue}
+            let truck=bcn_gate_rig(line,tail,s,bcn_gate_brake(slot.seconds))
+            portgate_vehicle(mut g,d,v,q,l,ink,truck,slot.id,slot.laden,opacity)
+        }
+    }
+}
