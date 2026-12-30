@@ -160,3 +160,38 @@ def assemble(items, land, bus):
     stop = start + len(land)
     header = struct.pack("<4s15I", b"BCN1", stop+len(bus), n, start, stop, *counts, 0, 0, 0, 0, 0)
     return header + content + land + bus
+
+
+
+def build(directory, target):
+    from hashlib import sha256
+
+    from bcn_terrain import terrain
+    from bcn_transit import transit
+
+    data = Path(directory) / "public/data"
+    target = Path(target)
+    if target.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
+        raise ValueError("write the compiled pack outside the checkout")
+    road = data / "streets.json"
+    if road.is_symlink() or road.stat().st_size != 4606316 or sha256(road.read_bytes()).hexdigest() != (
+            "89924f91ef51d5827f3013c0e07a1c595f61576e48f1df696d504773598f6847"):
+        raise ValueError("different street edition")
+    land = terrain(data).tobytes()
+    raw = assemble(geometry(data), land, transit(data))
+    pin = sha256(raw).hexdigest()
+    if pin != "dd3d313d7288dec8fbbac37460a2e615e88f1800cfac75c3edcce9f43ae7a454":
+        raise ValueError(f"unexpected Barcelona build {pin}")
+    with target.open("xb") as out:
+        out.write(raw)
+    print(target.name, len(raw), pin)
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("target", type=Path)
+    args = parser.parse_args()
+    build(args.directory, args.target)
