@@ -24,6 +24,36 @@ The [September 2026 port permit](https://ceqanet.lci.ca.gov/2026090596)
 covers additional parcels farther east. Those lots need their own survey.
 Vessel reports have no bearing on this independent land operation.
 
+## From a single stack to the chassis
+
+On Tuesday, September 29, 2026 the six-minute simulation starts at
+12:06 p.m. Pacific. Stand at [the end of the row](https://xberenguer.github.io/mini-world-blood/la/#view=1790708760000,1980000,-30120000,32000)
+and follow the pale 40 ft box next to the two blue tiers.
+
+| Elapsed | What to watch at 32× |
+| ---: | --- |
+| [34 s](https://xberenguer.github.io/mini-world-blood/la/#view=1790708794000,1980000,-30120000,32000) | A red handler backs out with the box. Four scuffs remain on the vacant pavement. |
+| [53 s](https://xberenguer.github.io/mini-world-blood/la/#view=1790708813000,1980000,-30120000,32000) | The empty chassis reverses into the clear lane. |
+| [70 s](https://xberenguer.github.io/mini-world-blood/la/#view=1790708830000,1980000,-30120000,32000) | The handler lowers the same box onto the stopped chassis. |
+| [128 s](https://xberenguer.github.io/mini-world-blood/la/#view=1790708888000,1984000,-30140000,32000) | After a 22 m drive a technician walks back to the rear wheels. |
+| [326 s](https://xberenguer.github.io/mini-world-blood/la/#view=1790709086000,1980000,-30120000,32000) | The return trip fills the original footprint. |
+
+[ATSI](https://atsicontainer.com/services) confirms empty storage, handling,
+equipment on wheels and inspections. The sequence, worker, vehicle types,
+tyre wear and six-minute cycle are illustrative. Individual lifts and the
+actual fleet are unknown. The side spreader follows the [Kalmar DCG90-45ES
+four-high reference, p. 10](https://www.kalmarglobal.com/4a5661/globalassets/media/215551/215551_Kalmar-Empty-Container-Handler-DCG80-11_web-version0-English--Metric.pdf#page=10).
+Its 4.55 m wheelbase, 4.1 m front width, 4 m cab, 7.1 m lowered mast and
+12.22 m extended spreader set the silhouette. The lift carries low at
+0.68 m, pauses, then raises to 1.84 m to clear the 1.40 m chassis.
+
+Slot 5, the sixth surveyed footprint, is centred at (1969.5, −30118.1) m.
+The projected path stays inside the surveyed yard. Its nearest other stack
+is 1.67 m from the swept box footprint. The tractor and handler use separate
+lanes until the chassis stops. A single cargo pose feeds both vehicles
+and the shadow, so a replay, pause or zoom never duplicates the box.
+The 266 estimated boxes include this one, even while its slot is vacant.
+
 ## Survey and limits
 
 * Fit row axes, lengths and dominant top colors on [USDA NAIP](https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer)
@@ -75,3 +105,17 @@ and the crew took about 7 µs per frame on this Apple silicon run.
 These timings exclude presentation. Check live panning and the public
 links again after deployment. Revisit occupancy when a newer matched
 aerial and elevation survey becomes available.
+
+On December 30, 2026, 63 focused guards passed with the transfer enabled.
+The new checks sample both handoffs every 10 ms, test swept footprints
+and check the vacancy, wet finish, blocked pixels and printable replay.
+Two paired native zoom sweeps covered 192 before/after ASCII frames at
+daylight, dusk and night, including reversal and a stationary hold.
+At 32×, changed daytime pixels near pickup moved from 130/48 brightness
+and contrast to 114/53, compared with 120/43 nearby. The red handler
+raised the fraction with RGB spread over 85 from 0.09% to 2.84% on those
+pixels. At night brightness moved from 29 to 26 with no new saturated
+lights. Median cost of the animated depot pass during transfer was
+108–116 µs at 32× and about 2 µs at 1× on this Mac. The complete native
+sweep took 56–70 ms per moving frame and 1.6 ms on hold, excluding
+presentation. The browser and Linux still need integrated visual checks.
