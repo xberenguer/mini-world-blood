@@ -1,0 +1,149 @@
+namespace projector
+
+// Axes through the measured opening of Rambla de Mar. Positive u goes
+// toward Moll d'Espanya and positive r faces the inner basin.
+@inline
+priv fn bh_span_xy(q:BhLight,u:f64,r:f64,z:f64)->MapPin {
+    la_xy(q.v,920.3+0.879*u+0.476*r, -1326.8-0.476*u+0.879*r,z-q.ref)
+}
+
+@inline
+priv fn bh_span_in(q:BhLight)->bool {
+    bcn_in(bh_span_xy(q,0.0,0.0,0.0),73.0*q.v.zoom+3.0)
+}
+
+@inline
+priv fn bh_plank(q:BhLight,pts:[i16],i:u64,z:f64)->MapPin {
+    la_xy(q.v,0.1*pts[2*i].to_f64(),0.1*pts[2*i+1].to_f64(),z-q.ref)
+}
+
+priv fn bh_platform(mut g:[u32],d:[u16],q:BhLight,pts:[i16],tri:[u8],west:bool) {
+    let wood=twilight(0xad8767,0x433228,q.k)
+    let edge=twilight(0x735c4e,0x2e2927,q.k)
+    let metal=twilight(0xd6d3c7,0x837258,q.k)
+    let scale=q.v.zoom
+    // Low floating pontoon, shadow line and timber apron.
+    let count=pts.len()/2
+    for i in 0u64..count {
+        let k=(i+1)%count
+        let a=bh_plank(q,pts,i,0.0)
+        let b=bh_plank(q,pts,k,0.0)
+        if a.x>b.x || !bcn_coast_visible(a,b,1.0*scale+3.0) {continue}
+        la_brush(mut g,d,q.v,a,b,0.95*scale,0x06202b,108,false)
+        la_plane(mut g,d,a,b,bh_plank(q,pts,k,1.45),bh_plank(q,pts,i,1.45),edge,256)
+    }
+    for j in 0u64..tri.len()/3 {
+        let a=bh_plank(q,pts,tri[3*j].to_u64(),1.45)
+        let b=bh_plank(q,pts,tri[3*j+1].to_u64(),1.45)
+        let c=bh_plank(q,pts,tri[3*j+2].to_u64(),1.45)
+        la_plane(mut g,d,a,b,c,c,wood,256)
+    }
+    // Longitudinal groups of boards on the same deck plane. Apply the
+    // small tone offsets only to covered deck samples within this ring.
+    let gain=la_101_taper((scale-1.4)*0.27)
+    if gain>0.0 {
+        let lo=MapPin{x:1280.0,y:832.0}
+        let hi=MapPin{}
+        for i in 0u64..count {
+            let p=bh_plank(q,pts,i,1.45)
+            lo.x=std.f64.min(lo.x,p.x)
+            lo.y=std.f64.min(lo.y,p.y)
+            hi.x=std.f64.max(hi.x,p.x)
+            hi.y=std.f64.max(hi.y,p.y)
+        }
+        let mul=(gain*(0.33+q.k.to_f64()*0.0026)*256.0).to_i32()
+        let rise=(1.45-q.ref)*0.2725*scale
+        for y in std.num.max(0i32,lo.y.to_i32())..std.num.min(832i32,hi.y.to_i32()+1) {
+            for x in std.num.max(0i32,lo.x.to_i32())..std.num.min(1280i32,hi.x.to_i32()+1) {
+                let k=(1280*y+x).to_u64()
+                if d[k]!=0 || g[k]!=wood {continue}
+                let site=la_ground(q.v,x.to_f64(),y.to_f64()+rise)
+                let e=site.x-920.3
+                let n=site.y+1326.8
+                let r=std.f64.floor((0.476*e+0.879*n)*0.98).to_i32()
+                let u=std.f64.floor((0.879*e-0.476*n)*0.117+(r%3).to_f64()*0.26).to_i32()
+                let ink=(ridge_hash(r,u)%23).to_i32()-11
+                g[k]=tint(wood,ink*mul/256)
+            }
+        }
+    }
+    for i in 0u64..count {
+        let k=(i+1)%count
+        if (west && ((i>=59 && i<=60) || (i>=27 && i<=31))) ||
+                (!west && ((i>=9 && i<=10) || i==33 || i==0 || i==1)) {continue}
+        let a=bh_plank(q,pts,i,2.54)
+        let b=bh_plank(q,pts,k,2.54)
+        if !bcn_coast_visible(a,b,1.0*scale+3.0) {continue}
+        la_brush(mut g,d,q.v,bh_plank(q,pts,i,1.45),bh_plank(q,pts,k,1.45),
+            scale*0.19,edge,185,false)
+        la_brush(mut g,d,q.v,a,b,scale*0.062,metal,217,false)
+        let x=b.x-a.x
+        let y=b.y-a.y
+        let posts=std.num.max(1,std.f64.round(std.f64.sqrt(x*x+y*y)/scale*1.08).to_i32())
+        for j in 0..posts {
+            let u=j.to_f64()/posts.to_f64()
+            let p=MapPin{x:a.x+u*x,y:a.y+u*y}
+            la_brush(mut g,d,q.v,p,MapPin{x:p.x,y:p.y+0.297*scale},0.052*scale,metal,185,false)
+        }
+    }
+}
+
+priv fn bh_wave_height(t:f64)->f64 {
+    7.7-2.4*std.f64.cos(6.283185307179586*t)
+}
+
+// Five curved steel members, supported on the two fixed decks. The
+// stations, section sizes and illumination are fitted architecture.
+priv fn bh_wave(mut g:[u32],d:[u16],q:BhLight,a:f64,b:f64,r:f64) {
+    let scale=q.v.zoom
+    let night=256-q.k.to_i32()
+    let steel=twilight(0xe5e5d9,0xb89b76,q.k)
+    let face=twilight(0x536468,0x423936,q.k)
+    let shadow=MapPin{x:scale*(0.277079*q.se-0.267761*q.sn),y:scale*( -0.186376*q.se-0.195327*q.sn)}
+    let prev=bh_span_xy(q,a,r,bh_wave_height(0.0))
+    let low=bh_span_xy(q,a,r,1.45)
+    let extra=bh_wave_height(0.0)-1.45
+    let shade=MapPin{x:low.x+extra*shadow.x,y:low.y+extra*shadow.y}
+    for i in 0..=24 {
+        let t=i.to_f64()/24.0
+        let s=a+t*(b-a)
+        let z=bh_wave_height(t)
+        let p=bh_span_xy(q,s,r,z)
+        let foot=bh_span_xy(q,s,r,1.45)
+        let shadow_at=MapPin{x:foot.x+(z-1.45)*shadow.x,y:foot.y+(z-1.45)*shadow.y}
+        if i>0 {
+            if q.shade>0 {la_brush(mut g,d,q.v,shade,shadow_at,0.28*scale,0x302838,q.shade,false)}
+            la_brush(mut g,d,q.v,low,foot,0.066*scale,q.rope,62,false)
+        }
+        if i%8==0 {
+            if q.shade>0 {la_brush(mut g,d,q.v,foot,shadow_at,0.185*scale,0x342639,q.shade,false)}
+            la_oval(mut g,d,foot,1.46*scale,0.9*scale,0xf6b469,night/7)
+            la_brush(mut g,d,q.v,foot,p,0.245*scale,face,246,false)
+            la_brush(mut g,d,q.v,foot,p,0.102*scale,steel,224,false)
+            marina_lamp(mut g,d,p,scale,0xffdd9a,night*4/5)
+            if i==8 || i==16 {
+                let end=bh_span_xy(q,s+3.35,r,1.87)
+                la_brush(mut g,d,q.v,bh_span_xy(q,s+0.55,r,1.87),end,0.36*scale,q.wood,230,false)
+            }
+        }
+        if i>0 {
+            la_brush(mut g,d,q.v,prev,p,0.43*scale,face,249,false)
+            let u=MapPin{x:prev.x,y:prev.y-0.146*scale}
+            let v=MapPin{x:p.x,y:p.y-0.146*scale}
+            la_brush(mut g,d,q.v,u,v,0.22*scale,steel,245,false)
+        }
+        prev=p
+        shade=shadow_at
+        low=foot
+    }
+}
+
+priv fn bh_rambla(mut g:[u32],d:[u16],q:BhLight) {
+    if !bh_span_in(q) {return}
+    bh_platforms(mut g,d,q)
+    bh_wave(mut g,d,q, -144.0, -106.0,12.0)
+    bh_wave(mut g,d,q, -99.0, -72.0,3.5)
+    bh_wave(mut g,d,q, -65.0, -18.0,2.4)
+    bh_wave(mut g,d,q,18.0,74.0,1.2)
+    bh_wave(mut g,d,q,81.0,142.0,1.85)
+}

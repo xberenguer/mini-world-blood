@@ -1,0 +1,150 @@
+namespace projector
+
+// Positions along the four measured exits. UB bends back on itself,
+// so a heading expressed only as the slope of the taxiway would flip
+// through 180 degrees at its apex. Keep the two signed derivatives.
+@derive(Copy)
+struct PratArc {s:f64,w:f64,ds:f64,dw:f64,remaining:f64}
+
+@inline
+priv fn prat_rate(a:f64,b:f64)->f64 {
+    if a<0.0 { -lax_rate( -a, -b)} else {lax_rate(a,b)}
+}
+
+priv fn prat_arc(path:u64,distance:f64)->PratArc {
+    let data=prat_exits()
+    let stride=data[path*18].to_f64()*0.001
+    let scale=std.f64.clamp(distance/stride,0.0,16.0)
+    let i=std.num.min(15u64,scale.to_u64())
+    let j=path*18+i+1
+    let a=lax_knot(data[j])
+    let b=lax_knot(data[j+1])
+    let delta=MapPin{x:b.x-a.x,y:b.y-a.y}
+    let left=MapPin{x:stride,y:0.0}
+    let right=delta
+    if i>0 {
+        let p=lax_knot(data[j-1])
+        left=MapPin{x:prat_rate(a.x-p.x,delta.x),y:prat_rate(a.y-p.y,delta.y)}
+    }
+    if i<15 {
+        let q=lax_knot(data[j+2])
+        right=MapPin{x:prat_rate(delta.x,q.x-b.x),y:prat_rate(delta.y,q.y-b.y)}
+    }
+    let u=scale-i.to_f64()
+    let x=lax_cubic(a.x,b.x,left.x,right.x,u)
+    let y=lax_cubic(a.y,b.y,left.y,right.y,u)
+    let z=1.0/std.f64.max(0.00001,std.f64.sqrt(x.1*x.1+y.1*y.1))
+    PratArc{s:x.0,w:y.0,ds:x.1*z,dw:y.1*z,remaining:(16.0-scale)*stride}
+}
+
+// Flight direction is measured from the threshold in use. A runway
+// number from another airport never chooses a Barcelona rapid exit.
+priv fn prat_run(r:PratStrip,forward:bool,landing:bool,side:f64)->LaxStrip {
+    let o=prat_axis(r,if forward {0.0} else {r.length},0.0)
+    let k=if forward {1.0f64} else { -1.0}
+    LaxStrip{e:o.x,n:o.y,de:r.de*k,dn:r.dn*k,length:r.length,half:r.half,
+        near:0.0,far:0.0,arrival:landing,index:0,side:side}
+}
+
+priv fn prat_arrival(path:u64,ticket:i64,dt:f64,model:Airframe)->LaxFlight {
+    // R6 south to T1, P6 north to T2, UB from 02 or G8 from 24L.
+    let r=prat_run(prat_strip(if path==2 {2i32} else if path==3 {1} else {0}),path==2,
+        true,if path==0 || path==2 {1.0} else { -1.0})
+    let heavy=model.length>5200
+    let speed=if heavy {73.0f64} else {69.0}
+    let touch=if heavy {346.0f64} else {310.0}
+    let turn=if path==2 {9.0f64} else {12.0}
+    let first=lax_knot(prat_exits()[18*path+1]).x
+    let roll=2.0*(first-touch)/(speed+turn)
+    let q=LaxFlight{model:model,phase:.Landing,weight:1.0,ticket:ticket,de:r.de,dn:r.dn}
+    let s=touch
+    let across=0.0f64
+    if dt<0.0 {
+        let gap= -speed*dt
+        s-=gap
+        q.phase=.Approach
+        q.z=0.052408*(if gap<90.0 {gap*gap/180.0} else {gap-45.0})
+        q.tilt=0.04+0.04*la_101_taper(1.0+dt/4.0)
+        q.weight=la_101_taper((dt+65.0)/11.0)
+    } else if dt<roll {
+        s+=speed*dt-0.5*(speed-turn)*dt*dt/roll
+        q.tilt=0.08*(1.0-la_101_taper(dt/3.5))
+    } else {
+        let arc=prat_arc(path,(dt-roll)*turn)
+        s=arc.s
+        across=r.side*arc.w
+        q.de=r.de*arc.ds-r.dn*r.side*arc.dw
+        q.dn=r.dn*arc.ds+r.de*r.side*arc.dw
+        let tail=0.005*model.length.to_f64()*std.f64.abs(arc.dw)
+        if arc.w>r.half+tail {q.phase=.TaxiIn}
+        q.weight=la_101_taper(arc.remaining/47.0)
+    }
+    let p=lax_xy(r,s,across)
+    q.e=p.x
+    q.n=p.y
+    q
+}
+
+priv fn prat_move(b:PratTurns,slot:i64,depart:bool,ms:i64)->LaxFlight {
+    let when=prat_event(b,slot,depart)
+    let dt=(ms-when).to_f64()*0.001
+    if dt>(if depart {99.0f64} else {102.0}) || dt<(if depart { -10.0f64} else { -65.0}) {
+        return LaxFlight{}
+    }
+    let id=if depart {slot-PRAT_DWELL} else {slot}
+    let gate=prat_gate(id)
+    let plane=prat_plane(gate,id)
+    // Choose the runway at touchdown or roll start, even if the
+    // preferred flow changes while a jet is in the air.
+    let t=bcn_clock(when,LaView{})
+    let north=prat_north(t)
+    let jet=LaxFlight{}
+    if depart {
+        let r=prat_run(prat_strip(1),north,false,0.0)
+        jet=lax_flight_model(r,id,dt,plane.0)
+        jet.weight*=1.0-la_101_taper((dt-87.0)/12.0)
+    } else {
+        let path=if prat_work(t) {3u64} else if north {2} else if gate.key>=200 {0} else {1}
+        jet=prat_arrival(path,id,dt,plane.0)
+    }
+    jet.paint=plane.1
+    jet
+}
+
+priv fn prat_traffic(mut g:[u32],d:[u16],v:LaView,b:PratTurns,ms:i64,day:u32,shift:MapPin) {
+    let transfer=prat_transfer(b,ms)
+    let live=transfer.jet.weight>0.0
+    let jets=[LaxFlight{};6]
+    let n=0u64
+    for i in b.ticket-1..b.ticket+2 {
+        for depart in [false,true] {
+            let q=prat_move(b,i,depart,ms)
+            if q.weight<=0.0 || (live && q.ticket==transfer.jet.ticket) {continue}
+            jets[n]=q
+            n+=1
+        }
+    }
+    if day>0 {
+        if live {let _=lax_jet_surface(mut g,d,v,transfer.jet,ms,day,shift,true,transfer.surface)}
+        for q in jets[..n] {let _=lax_jet(mut g,d,v,q,ms,day,shift,true)}
+    }
+    if live {let _=lax_jet_surface(mut g,d,v,transfer.jet,ms,day,shift,false,transfer.surface)}
+    for q in jets[..n] {let _=lax_jet(mut g,d,v,q,ms,day,shift,false)}
+}
+
+fn bcn_airport_activity(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ref_z:f64,t:VegasTime,ms:i64) {
+    if g.len()!=1280*832 || d.len()!=g.len() || v.zoom<=0.065 {return}
+    let local=bcn_lift(v,4.0-ref_z)
+    if !prat_frame(local,2880.0) {return}
+    let turns=prat_turns(ms,t)
+    let day=std.num.clamp((l.level+128)/256,0,256).to_u32()
+    let shift=prat_sun(t)
+    prat_gates(mut g,d,local,turns,ms,day,shift)
+    let tower=la_xy(local, -6262.3, -10148.8,62.0)
+    if l.level<65536 && bcn_in(tower,4.0*v.zoom+2.0) {
+        let power=(256-(l.level+128)/256)*if ms%1700<195 {1i32} else {0}
+        let tip=MapPin{x:tower.x,y:tower.y-v.zoom*0.35}
+        la_brush_above(mut g,d,local,tower,tip,0.16*v.zoom,0xff4034,power,false,621)
+    }
+    prat_traffic(mut g,d,local,turns,ms,day,shift)
+}

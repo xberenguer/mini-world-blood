@@ -1,0 +1,93 @@
+namespace projector
+
+@derive(Copy)
+struct BhFloat {
+    heave:f64,trim:f64,roll:f64
+}
+
+// Two small sheltered-water oscillations per berth. Periods and phase
+// come from the stable slot index and UTC, never the animation frame or
+// camera. Large hulls move less. No horizontal translation of a slip.
+priv fn bh_float(ms:i64,seed:u32,len:f64)->BhFloat {
+    let a=ridge_hash(seed.to_i32(),71)
+    let b=ridge_hash(seed.to_i32(),83)
+    let first=3233i64+(a%2681).to_i64()
+    let second=5203i64+(b%4879).to_i64()
+    let u=std.f64.TAU*((ms%first).to_f64()/first.to_f64()+(a>>20).to_f64()/4096.0)
+    let v=std.f64.TAU*((ms%second).to_f64()/second.to_f64()+(b>>20).to_f64()/4096.0)
+    let rise=std.f64.sin(u)
+    let fall=std.f64.sin(v)
+    let weight=1.0/(1.0+len*0.032)
+    BhFloat{heave:weight*(0.085*rise+0.074*fall),
+        trim:weight*(0.070*fall-0.096*rise),roll:weight*0.092*std.f64.cos(u+0.43*fall)}
+}
+
+// A short trip from cockpit to aft cleat, pausing to check the line.
+// Service windows and movement are a model. The survey contains no
+// information about people, appointments or vessel ownership.
+priv fn bh_prep(ms:i64,hour:i32,kind:u8,len:f64,seed:u32)->f64 {
+    if kind==5 || len<6.0 || hour<(if kind==4 {5i32} else {8}) || hour>=21 {return -1.0}
+    let hash=ridge_hash(seed.to_i32(),54)
+    let period=if kind==4 {988000i64} else if len>=22.0 {2118000i64} else {4046000i64}
+    let tick=(ms%period+(hash>>4).to_i64())%period
+    let duration=if len>=22.0 {131000i64} else {71000i64}
+    if tick>=duration {return -1.0}
+    tick.to_f64()/duration.to_f64()
+}
+
+priv fn bh_crew(mut g:[u32],d:[u16],q:BhLight,l:BasinLight,h:BhHull,b:MarinaBoat,
+        seed:u32,phase:f64) {
+    let gain=la_101_taper((q.v.zoom-2.5)*0.28)
+    let t=std.f64.min(phase,1.0-phase)
+    let amount=(gain*238.0*la_101_taper(t*14.0)).to_i32()
+    if amount<=0 {return}
+    let walk=la_101_taper(t*4.3)
+    let side=if seed%2==1 {1.0f64} else { -1.0}
+    let lift=0.35+0.13*b.beam
+    let p=marina_pin(b, -0.265-0.136*walk,side*0.24*walk,lift)
+    let stride=std.f64.sin(3.2*h.len*walk)*(if walk<1.0 {1.0} else {0.0})
+    grand_person(mut g,d,q.v,l,p,seed.to_i32(),amount,stride)
+}
+
+priv fn bh_slips(mut g:[u32],d:[u16],q:BhLight,l:BasinLight,paint:MarinaInk,
+        table:[u8],t:VegasTime,ms:i64) {
+    let v=q.v
+    let light=l
+    light.shift=MapPin{x:0.277079*q.se-0.267761*q.sn,y: -0.186376*q.se-0.195327*q.sn}
+    // Distant first. Unobserved sockets retain their fingers. Do not
+    // infer a craft from berth capacity or assume live occupancy.
+    for i in 0u64..572 {
+        let at=16+i*16
+        let kind=table[at+11]&7
+        if kind==0 {continue}
+        let h=bh_slot(table,at)
+        if !bcn_in(bh_pin(q,h,0.0,0.0),2.0+0.61*v.zoom*h.len) {continue}
+        let tie=la_xy(v,bh_signed(table,at+12)*0.1,bh_signed(table,at+14)*0.1,0.60-q.ref)
+        let seed=i.to_u32()
+        let drift=bh_float(ms,seed,h.len)
+        let pose=q
+        pose.ref=q.ref-drift.heave
+        bh_moor(mut g,d,pose,paint,h,kind,seed,tie,drift)
+        if v.zoom<=2.5 {continue}
+        let phase=bh_prep(ms,t.hour,kind,h.len,seed)
+        if phase>=0.0 {bh_crew(mut g,d,pose,light,h,bh_boat(pose,h,kind,seed),seed,phase)}
+    }
+}
+
+test "Barcelona harbor motion is bounded for every slot and repeats when time is held" {
+    let ms=1783771200000i64
+    let first=bh_float(ms,0,14.0)
+    let varied=0i32
+    let active=0i32
+    for i in 0u32..572 {
+        let a=bh_float(ms,i,14.0)
+        let b=bh_float(ms,i,14.0)
+        let c=bh_float(ms+545,i,14.0)
+        assert a.heave==b.heave && a.roll==b.roll && a.trim==b.trim
+        assert a.heave!=c.heave && std.f64.abs(a.heave)<0.12 && std.f64.abs(a.roll)<0.07
+        if std.f64.abs(first.heave-a.heave)>0.01 {varied=varied+1}
+        if bh_prep(ms,14,1,14.0,i)>=0.0 {active=active+1}
+        assert bh_prep(ms,3,1,14.0,i)<0.0 && bh_prep(ms,14,5,4.0,i)<0.0
+    }
+    assert varied>380 && active>0 && active<50
+}

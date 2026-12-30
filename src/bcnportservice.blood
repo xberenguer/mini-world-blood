@@ -1,0 +1,105 @@
+namespace projector
+
+// Closed path with tangent semicircles. Both paths are local, measured
+// clearance envelopes, not traces of tracked vessels or employees.
+priv fn adossat_circuit(a:f64,b:f64,side:f64,r:f64,phase:f64)->PortBerth {
+    let half=b-a+std.f64.PI*r
+    let back=phase>=0.5
+    let run=(if back {phase-0.5} else {phase})*2.0*half
+    let sign=if back { -1.0f64} else {1.0}
+    let x=if back {b} else {a}
+    let y=side+r*sign
+    let co=sign
+    let si=0.0f64
+    if run<=b-a {x+=sign*run}
+    else {
+        let angle=(run-(b-a))/r
+        co=sign*std.f64.cos(angle)
+        si= -sign*std.f64.sin(angle)
+        x=(if back {a} else {b})-r*si
+        y=side+r*co
+    }
+    let pose=adossat_axis(x,y,1.0,0.0,0.0)
+    let e=pose.de
+    let n=pose.dn
+    pose.de=co*e+si*n
+    pose.dn=co*n-si*e
+    pose
+}
+
+// Barcelona pilots operate 24 h. This illustrative run passes the
+// observed small-craft wake on the port approach, inside the 6 kn limit.
+priv fn adossat_launch(ms:i64)->PortShip {
+    let phase=((ms+111000)%1200000).to_f64()/1200000.0
+    let h=adossat_circuit(70.0,1480.0, -166.75,28.0,phase)
+    h.length=13.5
+    h.width=4.6
+    PortShip{body:h,kind:5,paint:1,state:0,speed:(1410.0+28.0*std.f64.PI)/600.0}
+}
+
+@derive(Copy)
+struct AdossatHandler {
+    cart:PortBerth,load:f64,open:bool
+}
+
+priv fn adossat_cart(ms:i64,t:VegasTime,helix:bool)->AdossatHandler {
+    // Independent electric baggage carts. The 13-hour window holds
+    // exactly 390 returns, so the empty cart stays at its first bay.
+    let center=if helix {213.6f64} else {583.7}
+    let hour=if helix {7i32} else {8}
+    let live=t.hour>=hour && t.hour<hour+13
+    let u=if live {(ms%120000).to_f64()*0.001} else {0.0}
+    let back=u>=60.0
+    let r=if back {u-60.0} else {u}
+    let pos=0.5*la_101_taper((r-14.0)/46.0)+(if back {0.5f64} else {0.0})
+    let fade=la_101_taper((r-4.0)/7.0)
+    AdossatHandler{cart:adossat_circuit(center-32.0,center+32.0,8.7,3.35,pos),
+        load:if back {1.0-fade} else {fade},open:live}
+}
+
+priv fn adossat_checkin(mut g:[u32],d:[u16],v:LaView,quay:PortDeck,ink:PortInk,
+        t:VegasTime,ms:i64,helix:bool) {
+    let center=if helix {213.6f64} else {583.7}
+    if !grand_in(port_pin(quay,center,7.8,4.0),24.0*v.zoom+3.0) {return}
+    let gain=portyard_power(v.zoom,0.62,1.27)
+    if gain==0 {return}
+    let h=adossat_cart(ms,t,helix)
+    let p=port_deck(v,h.cart,1.0)
+    let yellow=twilight(0xe2ae3b,0x5c4a38,ink.day)
+    let white=twilight(0xe6e2d6,0x737271,ink.day)
+    let blue=twilight(0x2c5474,0x242d3d,ink.day)
+    port_box(mut g,d,p, -2.3,2.1, -0.89,0.89,0.18,0.68,ink.steel,gain)
+    port_box(mut g,d,p,0.58,2.25, -0.88,0.88,0.53,1.29,yellow,gain)
+    port_box(mut g,d,p,0.63,1.86, -0.73,0.73,1.29,1.99,blue,gain)
+    port_box(mut g,d,p,0.48,1.97, -0.84,0.84,1.99,2.11,white,gain)
+    for j in 0i32..4 {
+        let x= -2.19+0.66*j.to_f64()
+        let power=(gain.to_f64()*std.f64.clamp(h.load*4.0-j.to_f64(),0.0,1.0)).to_i32()
+        port_box(mut g,d,p,x,x+0.61, -0.73,0.73,0.68,1.54,if j%2==0 {blue} else {white},power)
+    }
+    if !h.open {return}
+    if ms%1440<350 {portyard_lamp(mut g,d,port_pin(p,0.7,0.0,2.26),0.8+0.06*v.zoom,0xff9c35,gain*3/5)}
+    // Travellers pass behind the windows of the two elevated gangways.
+    let group=(ms+(if helix {3100i64} else {23500}))%48000
+    for dir in 0i64..2 {
+        let x=if dir==0 {center-53.0} else {center+54.0}
+        for i in 0i64..5 {
+            let r=((group+i*3400+dir*13300)%48000).to_f64()/16000.0
+            if r>=1.0 {continue}
+            let side=if dir==0 {r} else {1.0-r}
+            let y= -2.9+16.9*side
+            let a=port_pin(quay,x-2.04,y,6.41)
+            let b=port_pin(quay,x-2.04,y,7.83)
+            la_brush(mut g,d,v,a,b,0.25*v.zoom,if i%2==0 {blue} else {ink.steel},gain,false)
+            la_brush(mut g,d,v,b,port_pin(quay,x-2.04,y,8.12),0.16*v.zoom,
+                twilight(0xb47b5d,0x755644,ink.day),gain,false)
+        }
+    }
+}
+
+priv fn adossat_service(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ink:PortInk,t:VegasTime,ms:i64) {
+    let p=adossat_deck(v)
+    if !grand_in(port_pin(p,760.0, -96.0,0.0),222.0*v.zoom+4.0) {return}
+    for helix in [false,true] {adossat_checkin(mut g,d,v,p,ink,t,ms,helix)}
+    let _=port_ship(mut g,d,v,l,adossat_launch(ms),ms)
+}

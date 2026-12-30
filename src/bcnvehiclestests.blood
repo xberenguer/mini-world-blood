@@ -1,0 +1,106 @@
+namespace projector
+
+// A tiny synthetic two-link trajectory. Never embed the imported map in Git.
+priv fn bcn_test_knot(mut raw:[u8],i:u64,x:i32,y:i32,t:u64,v:u64) {
+    let x0=(131072+x).to_u64()
+    let y0=(131072+y).to_u64()
+    std.bytes.store_u64_le_slice(mut raw,BCN_CAR_DATA+8*i,x0|(y0<<18)|(t<<36)|(v<<56))
+}
+
+test "Barcelona vehicles stop on the approach, hold the brake and leave continuously" {
+    let g=Vec.filled(BCN_CAR_BYTES,0u8)
+    assert !bcn_traffic_valid(g)
+    bcn_test_knot(mut g,0, -500,30,0,100)
+    bcn_test_knot(mut g,1,0,30,1000,0)
+    bcn_test_knot(mut g,2,0,30,1800,0)
+    bcn_test_knot(mut g,3,500,30,2800,100)
+    let old= -50.0f64
+    for i in 0i64..2800 {
+        let q=bcn_car_pose(g,0,4,10*i,true)
+        assert q.e>=old-0.000001 && q.e-old<=0.101
+        assert q.n==3.0 && q.de==1.0 && q.dn==0.0
+        if i>=1000 && i<1800 {assert q.brake==256 && q.e==0.0}
+        if i>1900 {assert q.brake==0 && q.e>0.0}
+        old=q.e
+    }
+    assert bcn_car_pose(g,0,4,15000,false).e==0.0
+    assert bcn_car_pose(g,0,4,11000,true).e==0.0
+    assert bcn_car_pose(g,0,4,5000,true).e== -12.5
+    assert bcn_car_pose(g,0,4,23000,true).e==12.5
+}
+
+test "Barcelona vehicles respect missing data, depth, lamps and native ASCII at every zoom" {
+    let g=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(g.len(),65535u16)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let live=BasinLight{level:0}
+    let v=LaView{zoom:32.0}
+    let pin=MapPin{x:640.0,y:416.0}
+    let q=BcnDrive{fade:1.0,paint:428}
+    let cruising=bcn_vehicle(q,0, -1.0)
+    q.brake=256
+    assert bcn_vehicle(q,0, -1.0).brake>cruising.brake
+    assert bcn_vehicle(q,0, -1.0).shine==cruising.shine
+    assert bcn_cars(mut g,d,[],[],v,live,0.0,VegasTime{},120000)==0
+    bcn_car_draw(mut g,d,v,live,pin,q,0)
+    for i in 0u64..d.len() {assert g[i]==0;d[i]=0}
+    for zoom in [0.25f64,0.5,1.0,2.0,4.0,8.0,16.0,32.0] {
+        let wide=LaView{zoom:zoom}
+        for i in 0u64..g.len() {g[i]=0}
+        for k in 0i32..3 {
+            q.kind=k
+            bcn_car_draw(mut g,d,wide,live,portyard_shift(pin,(k-1).to_f64()*100.0,0.0),q,0)
+        }
+        let count=0u64
+        for pixel in g {if pixel!=0 {count+=1}}
+        assert count>0
+        assert project(mut pixels,g,mut keys,mut tiles)>0 && ascii_frame(pixels)
+    }
+}
+
+test "Barcelona street dispatch is stable across seeks and refuses a clipped table" {
+    let table=Vec.filled(BCN_CAR_BYTES,0u8)
+    for (at,word) in [(0u64,0x31544342u32),(4,BCN_CAR_ROUTES.to_u32()),
+            (8,BCN_CAR_KNOTS.to_u32()),(12,60),(28,3),(32,2000)] {
+        std.bytes.store_u32_le_slice(mut table,at,word)
+    }
+    for i in 0u64..4 {
+        let edge=if i<2 {23800u16} else {24200}
+        std.bytes.store_u16_le_slice(mut table,16+2*i,edge)
+    }
+    table[36]=2
+    table[37]=0
+    table[38]=255
+    bcn_test_knot(mut table,0, -500,0,0,50)
+    bcn_test_knot(mut table,1,0,0,1000,50)
+    bcn_test_knot(mut table,2,480,140,2000,50)
+    assert bcn_traffic_header(table) && !bcn_traffic_valid(table)
+    let a=bcn_car_pose(table,0,3,9999,true)
+    let b=bcn_car_pose(table,0,3,10001,true)
+    assert a.e<0.0 && b.e>0.0 && a.de*b.de+a.dn*b.dn>0.9999
+    assert bcn_car_class(5,2)==1 && bcn_car_class(17,2)==2 && bcn_car_class(17,0)==0
+    let g=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(g.len(),0u16)
+    let v=LaView{zoom:16.0}
+    let t=VegasTime{hour:8}
+    let start=120000i64
+    while auto_seed(start/1000,0)/1000>=bcn_car_demand(8,false) {start+=60000}
+    let old=0u64
+    for dt in [10000i64,7600,11200,10000] {
+        for i in 0u64..g.len() {g[i]=0}
+        assert bcn_cars(mut g,d,table,[],v,BasinLight{},0.0,t,start+dt)==1
+        let code=0u64
+        for i in 0u64..g.len() {code+=(1+i%997)*g[i].to_u64()}
+        assert code>0
+        if dt==10000 {assert old==0 || code==old;old=code} else {assert code!=old}
+    }
+    let far=LaView{east:8300.0,zoom:32.0}
+    assert bcn_cars(mut g,d,table,[],far,BasinLight{},0.0,t,start+10000)==0
+    assert bcn_cars(mut g,d,table[..32],[],v,BasinLight{},0.0,t,start+10000)==0
+    assert bcn_cars(mut g,d,table,[],v,BasinLight{},0.0,t,start+24000)==0
+    assert bcn_cars(mut g,d,table,[0u8],v,BasinLight{},0.0,t,start+10000)==0
+    std.bytes.store_u32_le_slice(mut table,28,BCN_CAR_KNOTS.to_u32()+1)
+    assert bcn_cars(mut g,d,table,[],v,BasinLight{},0.0,t,start+10000)==0
+}

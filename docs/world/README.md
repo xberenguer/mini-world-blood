@@ -1,6 +1,6 @@
 # Earth and the first two cities
 
-**[Open Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · [Download Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/earth-bands-20261230/Earth.html) · [50 m terrain](EARTHBANDS.md) · [Weather replays](WEATHER.md) · [Noon shadows and eclipses](SOLARALIGNMENT.md)
+**[Open Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · [Download Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/earth-relief-20261230/Earth.html) · [Global relief and coastlines](RELIEF.md) · [50 m terrain](EARTHBANDS.md) · [Weather replays](WEATHER.md) · [Noon shadows and eclipses](SOLARALIGNMENT.md)
 
 | February 5 at 21:56 UTC | February 12 at 21:56 UTC |
 | --- | --- |

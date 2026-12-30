@@ -357,3 +357,20 @@ Check pole and date line crossings, boundaries between resolutions,
 independent city timing and parity on Mac, Linux and web.
 Leave permitted personal wallpapers and any derivatives on the user's
 machine. Share source, public numeric data instructions and tests.
+
+## Barcelona and future cities
+
+Bring Barcelona to the same level of detail as Las Vegas or better.
+Use the shared metre projection for Los Angeles and Las Vegas. At each
+zoom a metre east, north or up must produce the same screen displacement
+in every city. Test all three axes, inverse picking and a real landmark
+span. Keep the selected position through the Earth handoff. Use local
+sunlight, civil time, weather and seasons with a reproducible UTC clock.
+
+Cover the municipality, waterfront and hills. Check building footprints
+and heights, courtyards, the street grid, parks and trees, beaches, the
+port, light, shade, landmarks, walking, roads, buses and rail. Keep a
+dated list of verified coverage and missing layers. Use Volta's public
+geographic sources as a reference for future regions. Check each data
+licence and distribute approved numerical packs separately. Keep the
+shared render and simulation in Blood and every view in printable ASCII.

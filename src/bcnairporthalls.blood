@@ -1,0 +1,113 @@
+namespace projector
+
+priv fn prat_body(h:u64,v:LaView,l:BasinLight)->LabBody {
+    let body=lax_finish(h,v,l)
+    let garage=h==269 || h==211
+    let tower=h>400
+    let glass=if tower {0x415160u32} else {0x54939c}
+    let bright=if garage {0xa69f91u32} else if h==100 {0xb9ae9b} else if h==70 {0x9da1ac}
+        else if h==161 || h==129 {0xb6c4cc} else if h==160 || h==132 {0xe3dfd2}
+        else if h==222 || h==237 {0xeeece3} else {0xc1c6c9}
+    let cap=if garage || h==100 {0x24232bu32} else if h==237 {0x43505d} else {0x353f4e}
+    body.finish=la_finish(bright,glass,if garage || h==481 {LA_RIBS} else {LA_BANDS},3.45,51,0.138)
+    body.wall=bright
+    body.glass=glass
+    body.roof=bcn_dye(bright,cap,l)
+    body.rim=bcn_dye(tint(bright,15),tint(cap,19),l)
+    body.seed=11897+h.to_i32()
+    if h==535 {body.foot=body.scale*479.0}
+    if h==605 {body.foot=body.scale*534.0}
+    if h==620 {body.foot=body.scale*604.0}
+    body
+}
+
+priv fn prat_hall_pass(mut scan:LabScan,mut g:[u32],mut d:[u16],v:LaView,l:BasinLight,
+        data:[u32],shadow:bool) {
+    let unit=if shadow {l.shift} else {MapPin{y: -0.2725}}
+    let at=0u64
+    while at<data.len() {
+        let n=(data[at]&65535).to_u64()
+        let h=(data[at]>>16).to_u64()
+        let a=prat_point(data[at+1])
+        let b=prat_point(data[at+2])
+        let shift=lah_shift(h.to_f64()*0.10*v.zoom,unit)
+        let reach=if shadow {la_foot_reach(h,v.zoom)} else {0.0}
+        at+=3
+        if lah_visible(v,a.x,a.y,b.x,b.y,shift,la_foot_border(reach)) {
+            let prev=prat_pin(v,data[at+n-1])
+            for k in at..at+n {
+                let pt=prat_pin(v,data[k])
+                if shadow {
+                    lab_cast(mut d,prev,pt,shift)
+                    if reach>0.0 {la_foot_edge(mut d,prev,pt,reach)}
+                } else {lab_edge(mut scan,prev,pt,v.zoom)}
+                prev=pt
+            }
+            if !shadow && scan.count>0 {lab_fill(mut scan,mut g,mut d,prat_body(h,v,l),l,false)}
+        }
+        at+=n
+    }
+}
+
+priv fn prat_light_strip(mut g:[u32],d:[u16],v:LaView,x0:f64,y0:f64,x1:f64,y1:f64,
+        h:f64,glass:u32,edge:u32,power:i32) {
+    let r=prat_strip(0)
+    let a=prat_axis(r,x0,y0)
+    let b=prat_axis(r,x1,y1)
+    let start=la_xy(v,a.x,a.y,h)
+    let end=la_xy(v,b.x,b.y,h)
+    let key=(h*10.0+1.5).to_u16()
+    la_brush_above(mut g,d,v,start,end,v.zoom*1.28,edge,power,false,key)
+    la_brush_above(mut g,d,v,start,end,v.zoom*0.90,glass,power,false,key)
+}
+
+// Approximate the long curved roof lights of T1 using the measured
+// control axis of the concourse. The old terminal has separate halls.
+priv fn prat_roof(mut g:[u32],d:[u16],v:LaView,l:BasinLight) {
+    let power=(247.0*la_101_taper((v.zoom-0.32)/0.72)).to_i32()
+    if power==0 {return}
+    let glass=bcn_dye(0x7395a0,0xf9d491,l)
+    let edge=bcn_dye(0xc0ccd1,0x737079,l)
+    let shade=bcn_dye(0xb0b4b6,0x2e3542,l)
+    for j in 0i32..8 {
+        let fixed= -775.0+28.4*j.to_f64()
+        let dx=11.0*std.f64.cos(j.to_f64()*0.807)
+        prat_light_strip(mut g,d,v,279.0,fixed,334.0,fixed+dx,23.7,glass,edge,power)
+        prat_light_strip(mut g,d,v,334.0,fixed+dx,411.0,fixed,23.7,glass,edge,power)
+    }
+    for j in 0i32..11 {
+        let x=542.0+j.to_f64()*42.0
+        prat_light_strip(mut g,d,v,x, -675.0,x+31.0, -675.0,16.0,glass,shade,power)
+    }
+    for j in 0i32..6 {
+        let x=45.0+j.to_f64()*55.0
+        for y in [ -458.5f64, -900.0] {
+            prat_light_strip(mut g,d,v,x,y,x+41.0,y,13.2,glass,shade,power*3/4)
+        }
+    }
+    for j in 0i32..12 {
+        let x=740.0+j.to_f64()*55.0
+        prat_light_strip(mut g,d,v,x,605.0,x+36.0,605.0,16.1,glass,shade,power)
+    }
+}
+
+priv fn prat_structures(mut scan:LabScan,mut g:[u32],mut d:[u16],v:LaView,l:BasinLight,fade:f64) {
+    let power=(fade*(256-(l.level+128)/256).to_f64()).to_i32()
+    let close=la_101_taper((v.zoom-0.07)/0.16)
+    let steel=bcn_dye(0x75777b,0x454655,l)
+    for word in prat_masts() {
+        let p=prat_pin(v,word)
+        let h=MapPin{x:p.x,y:p.y-5.4*v.zoom}
+        if !bcn_in(p,11.0*v.zoom) {continue}
+        if power>0 {grand_halo(mut g,d,p,10.0*v.zoom,0xffeac0,power*3/4)}
+        la_brush(mut g,d,v,p,h,v.zoom*0.17,steel,(close*220.0).to_i32(),false)
+        if power>0 {grand_halo(mut g,d,h,0.74*v.zoom+0.6,0xffecc4,power)}
+    }
+    let data=prat_halls()
+    if l.strength>0 {
+        prat_hall_pass(mut scan,mut g,mut d,v,l,data,true)
+        la_building_light(mut g,mut d,l)
+    }
+    prat_hall_pass(mut scan,mut g,mut d,v,l,data,false)
+    prat_roof(mut g,d,v,l)
+}
