@@ -20,12 +20,12 @@ are released under the same licence.
 
 ```sh
 python3 tools/bcn_roads.py DIR
-python3 tools/bcn_expansion.py DIR DIR/extended/barcelona.bin
+python3 tools/bcn_expansion.py DIR DIR/b2/barcelona.bin
 ```
 
-Use an empty DIR/extended folder. The commands expect Python 3.12, NumPy,
-Pillow, pyosmium and Shapely 2. The page and native viewer read the same
-52,085,669-byte survey. The first 64 bytes register its tile directory,
+Use an empty DIR/b2 folder. The commands expect Python 3.12, NumPy,
+Pillow, pyosmium and Shapely 2. This produces the
+52,085,669-byte BCN2 intermediate survey. The first 64 bytes register its tile directory,
 land, bus, street traffic and harbor. The native reader retains its
 separate registered BCN1 decoder. Never concatenate two different surveys.
 
@@ -43,10 +43,42 @@ replay remain registered. The new release also connects the container and
 cruise piers, control tower, marina, square and El Prat activity to Earth.
 Moving cranes, passengers, boats, aircraft and vehicles are simulations.
 
+## Metropolitan rectangle
+
+The [municipal building pass](BARCELONA-BUILDINGS.md) uses the Spanish
+cadastre surrounding Volta. Prepare those inputs in the same working
+directory. Keep both the source and generated files outside Git.
+
+```sh
+mkdir DIR/b3
+python3 tools/bcn_metro_land.py DIR/metro/icgc --fetch
+python3 tools/bcn_expansion.py DIR DIR/b3/barcelona.bin --metro
+```
+
+BCN3 covers 53.248 × 46.080 km. East runs from −20,480 to +32,768 m and
+north from −15,360 to +30,720 m. Each city uses the same metre and
+isometric axes. In Earth the 128 m Catalonia survey remains behind this
+layer and fills the outer transition. Local files from the BCN1 and BCN2
+releases retain their own extents when opened with the native program.
+
+The converter samples the ICGC 5 m elevation tiles and 2024 land cover
+at 8 m spacing using Volta's geographic transform. It validates all 792
+source tiles together. Exterior records use 1/32 m height units, a land
+material and class-average canopy density estimated from the measured
+overlap. Height storage precision does not imply survey accuracy. The old
+terrain is authoritative inside its rectangle. Along the border a 128 m
+band corrects the local height mismatch, retaining raw relief beyond it.
+
+The new survey adds 1,083,362 building parts, 113,917 street records,
+63,018 trees and 19,946 lamps. Some outlying towns supply very few
+individual trees or lights. A tall building can include several records.
+Unknown surfaces, measured floor counts converted to heights, atmospheric
+light and vehicle assignments should be treated as estimates.
+
 ## Handoff
 
-The first integrated Mac run passed 57 guarded checks and 13 printable
-views, including the B-23, L'Hospitalet, Moll Adossat and control tower.
-Repeat at the old boundary and at night, verify animated worker frames and
-publish the numeric package separately. The next concentric pass is
-the full Barcelona metropolitan rectangle through Sabadell and Mataró.
+The first expanded native build passed 57 guarded checks and rendered 15
+printable cameras including Mataró, Sabadell, Terrassa, Granollers, El Prat,
+Camp Nou, the former western boundary and Moll Adossat. Verify the same
+frames in the Linux and browser builds with moving traffic and sun changes.
+Keep the geographic downloads and attribution separate from the source.

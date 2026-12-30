@@ -6,8 +6,8 @@ import hashlib
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
-SIZE = 52085669
-DIGEST = "7928cd7ba5145aac4349a3a9f6346ffa3259037d9b5bf78113a8d64816b74fe3"
+SIZE = 231596235
+DIGEST = "10fa1d84b9ff2c0b561d8fcbf5692649d85da8cbe8a18f4e643aa001accb37e9"
 
 
 def digest(data):
@@ -44,7 +44,7 @@ def build(wasm, pack, target, online=False):
     if not code.startswith(b"\0asm\1\0\0\0"):
         raise ValueError("Invalid WebAssembly")
     if pack.is_symlink() or not pack.is_file() or pack.stat().st_size != SIZE:
-        raise ValueError("Need the complete BCN1 survey")
+        raise ValueError("Need the complete BCN3 survey")
     raw = pack.read_bytes()
     if digest(raw) != DIGEST:
         raise ValueError("Different Barcelona survey")

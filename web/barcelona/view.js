@@ -7,6 +7,15 @@ const first = 1577836800000, last = 4102444800000;
 const locations = {
   centre:[0,0,1000], blocks:[-150000,950000,1700], basilica:[411300,1891600,3050],
   gothic:[620000,-507000,2800], mar:[1529000,-1054000,4200], bogatell:[3118000,749000,12000], port:[771000,-1600000,900],
+  diagonal:[-6030000,-270000,1700],
+  adossat:[348000,-3855000,1400],
+  prat:[-7170000,-10640000,1400],
+  mataro:[22671000,17202000,900],
+  sabadell:[-5437000,17957000,880],
+  terrassa:[-12956000,19660000,930],
+  granollers:[9859000,24416000,1200],
+  badalona:[6465000,6996000,1100],
+  santcugat:[-7400000,9550000,1200],
   summit:[-4264000,3944000,1100], bus:[-117200,54000,19000], city:[-2200000,540000,295]
 };
 let live=true, paused=false, stamp=Date.now(), start=performance.now(), zoom=1000, pose;
@@ -125,7 +134,7 @@ function replay() {
   const m=/^#view=(\d{13}),(-?\d{1,8}),(-?\d{1,8}),(\d{1,5})$/.exec(location.hash);
   if (!m) return false;
   const [ms,e,n,z]=m.slice(1).map(Number);
-  if (ms<first || ms>last || e< -10240000 || e>5376000 || n< -8192000 || n>9472000 || z<250 || z>32000) return false;
+  if (ms<first || ms>last || e< -20480000 || e>32768000 || n< -15360000 || n>30720000 || z<250 || z>32000) return false;
   jump('free',[e,n,z]);
   setTime(ms,true);
   return true;

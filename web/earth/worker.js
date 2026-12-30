@@ -1,7 +1,7 @@
 'use strict';
 // The worker moves only clocks, gestures and complete frames across the
 // boundary. Blood owns geography, surface sampling, light and every glyph.
-const sizes = [0,58321092,8306464,492064,7865376,3264068,12288068,6303814,52085669,58320068];
+const sizes = [0,58321092,8306464,492064,7865376,3264068,12288068,6303814,231596235,58320068];
 const reliefDigest = "4b1cfc66afb3cf18c9f75534afe2228c091891b48ae6457a591941a7d7b21ae0";
 const detailDigest = "39c8dd6d2d246b55f56c6714d7cf7bc1399efc3a3efc33c362477a99d0c07968";
 let wasm, stack, layers, current, display, started, stopped = false;
@@ -205,7 +205,7 @@ let previousPose = [0,0,15600000], detailFile, detailFlight, detailState = 'none
 // file leaves the other verified surveys available.
 const cataloniaPins=[
   "1c8ddd95b46cf96662a85039241dad17c98a3c5d2cb9636e47981ad6ad86ee4a",
-  "7928cd7ba5145aac4349a3a9f6346ffa3259037d9b5bf78113a8d64816b74fe3"
+  "10fa1d84b9ff2c0b561d8fcbf5692649d85da8cbe8a18f4e643aa001accb37e9"
 ];
 const catalonia=[];
 async function selectBarcelona(data) {

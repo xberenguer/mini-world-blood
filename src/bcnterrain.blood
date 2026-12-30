@@ -5,11 +5,42 @@ namespace projector
 @inline
 priv fn bcn_z(land:[u8],at:u64)->f64 {std.bytes.load_u16_le(land,at).to_f64()}
 
+// BCN3's exterior uses the same 8 m lattice and diagonal. Storage is
+// 1/32 m with one combined cover/material byte. BCN1 owns the full
+// inner rectangle, including its last row and column.
+@inline
+priv fn bcn_metro_height(land:[u8],e:f64,n:f64)->f64 {
+    let x=(e+20480.0)*0.125
+    let y=(30720.0-n)*0.125
+    if land.len()!=BCN_METRO_SURFACE || x<0.0 || y<0.0 || x>6656.0 || y>5760.0 {return 0.0}
+    let u=std.num.min(x.to_u64(),6655u64)
+    let v=std.num.min(y.to_u64(),5759u64)
+    let i=BCN_CORE_SURFACE+(6657*v+u)*3
+    let dx=x-u.to_f64()
+    let dy=y-v.to_f64()
+    let a=bcn_z(land,i)
+    let b=bcn_z(land,i+19974)
+    if dx>dy {return ((1.0-dx)*a+(dx-dy)*bcn_z(land,i+3)+dy*b)/32.0}
+    ((1.0-dy)*a+(dy-dx)*bcn_z(land,i+19971)+dx*b)/32.0
+}
+
+@inline
+priv fn bcn_gradient(land:[u8],i:u64,a:u64,b:u64)->f64 {
+    let left=land[a+2]&15
+    let right=land[b+2]&15
+    let dry0=a!=i && left!=6 && left!=7
+    let dry1=b!=i && right!=6 && right!=7
+    if !dry0 && !dry1 {return 0.0}
+    let rise=bcn_z(land,if dry1 {b} else {i})-bcn_z(land,if dry0 {a} else {i})
+    std.f64.clamp(rise*(if dry0 && dry1 {0.1875} else {0.375}),-127.0,127.0)
+}
+
 @inline
 fn bcn_height(land:[u8],e:f64,n:f64)->f64 {
     let x=(e+10240.0)*0.125
     let y=(9472.0-n)*0.125
-    if land.len()==0 || x<0.0 || y<0.0 || x>1952.0 || y>2208.0 {return 0.0}
+    if land.len()==0 {return 0.0}
+    if x<0.0 || y<0.0 || x>1952.0 || y>2208.0 {return bcn_metro_height(land,e,n)}
     let u=std.num.min(x.to_u64(),1951u64)
     let v=std.num.min(y.to_u64(),2207u64)
     let i=(1953*v+u)*6
@@ -82,6 +113,7 @@ fn bcn_lamp_gap(mask:[u32],e:f64,n:f64)->f64 {
     if mask.len()==0 {return 0.0}
     let x=e/256.0+41.5
     let y=n/256.0+33.5
+    if x<0.0 || x>=65.0 || y<0.0 || y>=73.0 {return 1.0}
     let k=bcn_filter(mask,0,66,x,y)
     1.0-0.77*roof_curve(k.to_f64()/118.0)
 }
@@ -111,9 +143,13 @@ priv fn bcn_terrain(mut g:[u32],land:[u8],v:LaView,t:VegasTime,l:BasinLight,ref_
             let q=bcn_ground(land,p,delta,ref_z)
             let u=(q.x+10244.0)*0.125
             let w=(9476.0-q.y)*0.125
-            if u<0.0 || u>=1953.0 || w<0.0 || w>=2209.0 {g[i]=inks[0];continue}
-            let at=6*(1953*w.to_u64()+u.to_u64())
-            let kind=land[at+2].to_u64()
+            let outer=u<0.0 || u>=1953.0 || w<0.0 || w>=2209.0
+            if outer && (land.len()!=BCN_METRO_SURFACE || u< -1280.0 || u>=5377.0 ||
+                    w< -2656.0 || w>=3105.0) {g[i]=inks[0];continue}
+            let col=(u+1280.0).to_u64()
+            let row=(w+2656.0).to_u64()
+            let at=if outer {BCN_CORE_SURFACE+3*(6657*row+col)} else {6*(1953*w.to_u64()+u.to_u64())}
+            let kind=(land[at+2]&15).to_u64()
             let c=inks[kind]
             let hash=bcn_grit(q.x,q.y,scale)
             let speck=(hash&15).to_i32()-7
@@ -123,11 +159,17 @@ priv fn bcn_terrain(mut g:[u32],land:[u8],v:LaView,t:VegasTime,l:BasinLight,ref_
                 let wave=bcn_grit(q.x+q.y*0.23,q.y-q.x*0.17,0.13)
                 bias=bias+(wave&7).to_i32()-3
             } else {
-                let pitch=east*bcn_signed(land[at+4])+north*bcn_signed(land[at+5])
+                let pitch=if !outer {east*bcn_signed(land[at+4])+north*bcn_signed(land[at+5])}
+                    else if sun==0.0 {0.0}
+                    else {
+                        let dx=bcn_gradient(land,at,if col==0 {at} else {at-3},if col==6656 {at} else {at+3})
+                        let dy=bcn_gradient(land,at,if row==5760 {at} else {at+19971},if row==0 {at} else {at-19971})
+                        east*dx+north*dy
+                    }
                 bias=bias+std.f64.clamp(pitch*sun,-65.0,47.0).to_i32()
                 if kind==3 || kind==4 {
                     bias=bias+speck+grain
-                    let density=land[at+3].to_u32()
+                    let density=if outer {(land[at+2]>>4).to_u32()*17} else {land[at+3].to_u32()}
                     let canopy=twilight(0x425132,0x0a1210,((l.level+128)/256).to_u32())
                     c=twilight(canopy,c,density/2)
                     if summer>0 {c=twilight(inks[1],c,if kind==3 {48u32} else {14})}

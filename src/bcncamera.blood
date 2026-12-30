@@ -41,19 +41,52 @@ const BCN2_LAND:u64=25807677
 const BCN2_BUS:u64=51692739
 const BCN2_HARBOR:u64=52074053
 
-@inline
-fn bcn_size(n:u64)->bool {n==BCN_BYTES || n==BCN2_BYTES}
+const BCN3_BYTES:u64=231596235
+const BCN3_LAND:u64=90265312
+const BCN3_BUS:u64=231203305
+const BCN3_HARBOR:u64=231584619
+const BCN_CORE_SURFACE:u64=BCN_BUS-BCN_LAND
+const BCN_METRO_SURFACE:u64=BCN3_BUS-BCN3_LAND
 
 @inline
-fn bcn_tiles(data:[u8])->u64 {if data.len()==BCN2_BYTES {3439u64} else {BCN_TILES}}
+fn bcn_material(size:u64)->bool {size==BCN_CORE_SURFACE || size==BCN_METRO_SURFACE}
 
 @inline
-fn bcn_ground_start(data:[u8])->u64 {if data.len()==BCN2_BYTES {BCN2_LAND} else {BCN_LAND}}
+fn bcn_domain(v:LaView,size:u64)->bool {
+    if size!=BCN3_BYTES {return bcn_camera(v)}
+    v.zoom>=0.25 && v.zoom<=32.0 && v.east>= -20480.0 && v.east<=32768.0 &&
+        v.north>= -15360.0 && v.north<=30720.0
+}
 
 @inline
-fn bcn_bus_start(data:[u8])->u64 {if data.len()==BCN2_BYTES {BCN2_BUS} else {BCN_BUS}}
+fn bcn_size(n:u64)->bool {n==BCN_BYTES || n==BCN2_BYTES || n==BCN3_BYTES}
+
+@inline
+fn bcn_tiles(data:[u8])->u64 {
+    if data.len()==BCN3_BYTES {20854u64} else if data.len()==BCN2_BYTES {3439u64} else {BCN_TILES}
+}
+
+@inline
+fn bcn_ground_start(data:[u8])->u64 {
+    if data.len()==BCN3_BYTES {BCN3_LAND} else if data.len()==BCN2_BYTES {BCN2_LAND} else {BCN_LAND}
+}
+
+@inline
+fn bcn_bus_start(data:[u8])->u64 {
+    if data.len()==BCN3_BYTES {BCN3_BUS} else if data.len()==BCN2_BYTES {BCN2_BUS} else {BCN_BUS}
+}
 
 fn bcn_valid(data:[u8])->bool {
+    if data.len()==BCN3_BYTES {
+        let head=[0x334e4342u32,231596235,20854,90265312,231203305,593,1434127,1497258,
+            11512860,169782,603860,231204255,231584619,231596235,0,0]
+        for i in 0u64..head.len() {
+            if std.bytes.load_u32_le(data,i*4)!=head[i] {return false}
+        }
+        return bcn_transit_valid(data[BCN3_BUS..BCN3_BUS+950]) &&
+            bcn_traffic_valid(data[BCN3_BUS+950..BCN3_HARBOR]) &&
+            bcn_harbor_valid(data[BCN3_HARBOR..]) && std.hash.crc32c(data)==0x24a55550
+    }
     if data.len()==BCN2_BYTES {
         let head=[0x324e4342u32,52085669,3439,25807677,51692739,593,350765,389343,
             3207273,55865,520896,51693689,52074053,52085669,0,0]
@@ -116,11 +149,14 @@ fn bcn_move(land:[u8],v:LaView,x:f64,y:f64,dx:f64,dy:f64,zoom:f64)->LaView {
     let anchor=bcn_ground(land,la_ground(v,x,y),ray,ref_z)
     let h=bcn_height(land,anchor.x,anchor.y)
     let flat=la_ground(LaView{zoom:z},x+dx,y+dy)
+    let metro=land.len()==BCN_METRO_SURFACE
     let view=v
     for i in 0..10 {
         let diff=h-bcn_height(land,view.east,view.north)
-        let e=std.f64.clamp(anchor.x-flat.x-ray.x*diff, -10240.0,5376.0)
-        let n=std.f64.clamp(anchor.y-flat.y-ray.y*diff, -8192.0,9472.0)
+        let e=std.f64.clamp(anchor.x-flat.x-ray.x*diff,
+            if metro { -20480.0} else { -10240.0},if metro {32768.0} else {5376.0})
+        let n=std.f64.clamp(anchor.y-flat.y-ray.y*diff,
+            if metro { -15360.0} else { -8192.0},if metro {30720.0} else {9472.0})
         let stable=std.f64.abs(view.east-e)+std.f64.abs(view.north-n)<0.0001
         view=LaView{east:e,north:n,zoom:z}
         if stable {break}

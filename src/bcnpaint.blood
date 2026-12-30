@@ -2,6 +2,7 @@ namespace projector
 
 struct BcnScene {
     base:Vec<u32>=Vec.filled(0,0u32),surface:Vec<u32>=Vec.filled(0,0u32),depth:Vec<u16>=Vec.filled(0,0u16)
+    airdepth:Vec<u16>=Vec.filled(0,0u16)
     pixels:Vec<u32>=Vec.filled(0,0u32),keys:Vec<u64>=Vec.filled(0,0u64)
     stamp:i64= -1,sag:i32= -1,pose:LaView=LaView{},light:BasinLight=BasinLight{}
 }
@@ -14,7 +15,7 @@ fn bcn_new_scene()->BcnScene {
 
 // The owner validates the survey once at load time, before passing it here.
 fn bcn_render(mut frame:BcnScene,raw:[u8],v:LaView,ms:i64)->bool {
-    if !bcn_size(raw.len()) || !bcn_camera(v) || frame.base.len()!=1280*832 ||
+    if !bcn_size(raw.len()) || !bcn_domain(v,raw.len()) || frame.base.len()!=1280*832 ||
             frame.depth.len()!=frame.base.len() || frame.surface.len()!=frame.base.len() {return false}
     bcn_paint(mut frame,raw,v,ms,bcn_height(raw[bcn_ground_start(raw)..bcn_bus_start(raw)],v.east,v.north),[],[])
     convert(mut frame.pixels,frame.surface,mut frame.keys)>=0
@@ -28,6 +29,7 @@ fn bcn_paint(mut frame:BcnScene,raw:[u8],v:LaView,ms:i64,ref_z:f64,area:[u32],la
     let stamp=ms/10000
     let site=bcn_lift(v,bcn_height(land,SAG_E,SAG_N)-ref_z)
     let clock=bcn_sagrada_lights(t,ms)
+    let air=raw.len()==BCN3_BYTES && prat_frame(v,3070.0)
     if frame.sag!=clock || frame.stamp!=stamp || frame.pose.east!=v.east || frame.pose.north!=v.north || frame.pose.zoom!=v.zoom {
         let l=basin_light(bcn_clock(stamp*10000,v),Conditions{})
         bcn_terrain(mut frame.base,land,v,t,l,ref_z,area,lamps)
@@ -42,8 +44,12 @@ fn bcn_paint(mut frame:BcnScene,raw:[u8],v:LaView,ms:i64,ref_z:f64,area:[u32],la
         bcn_sagrada(mut frame.base,mut frame.depth,site,l,ms,t)
         bcn_points(mut frame.base,frame.depth,raw,land,v,l,ref_z)
         bcn_beach(mut frame.base,frame.depth,land,v,l,ref_z,t)
-        if raw.len()==BCN2_BYTES {
-            bcn_harbor(mut frame.base,frame.depth,land,v,l,ref_z,t,raw[BCN2_HARBOR..])
+        if raw.len()>=BCN2_BYTES {
+            bcn_harbor(mut frame.base,frame.depth,land,v,l,ref_z,t,raw[raw.len()-11616..])
+        }
+        if air {
+            if frame.airdepth.len()==0 {frame.airdepth=Vec.filled(1280*832,0u16)}
+            bcn_airport(mut frame.base,mut frame.airdepth,v,l,ref_z,t,ms)
         }
         frame.sag=clock
         frame.stamp=stamp
@@ -54,10 +60,11 @@ fn bcn_paint(mut frame:BcnScene,raw:[u8],v:LaView,ms:i64,ref_z:f64,area:[u32],la
     bcn_water(mut frame.surface,frame.depth,land,v,frame.light,ref_z,t,ms)
     bcn_port(mut frame.surface,frame.depth,land,v,frame.light,ref_z,t,ms)
     bcn_placa_activity(mut frame.surface,frame.depth,land,v,frame.light,ref_z,t,ms)
-    if raw.len()==BCN2_BYTES {
-        bcn_boats(mut frame.surface,frame.depth,land,v,frame.light,ref_z,t,ms,raw[BCN2_HARBOR..])
+    if raw.len()>=BCN2_BYTES {
+        bcn_boats(mut frame.surface,frame.depth,land,v,frame.light,ref_z,t,ms,raw[raw.len()-11616..])
         bcn_traffic(mut frame.surface,frame.depth,raw,land,v,frame.light,ref_z,t,ms)
     }
+    if air {bcn_airport_activity(mut frame.surface,frame.airdepth,v,frame.light,ref_z,t,ms)}
     let bus=bcn_bus_start(raw)
     bcn_transit(mut frame.surface,frame.depth,v,frame.light,ms,t,raw[bus..bus+950],land,ref_z)
 }

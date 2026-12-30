@@ -11,6 +11,8 @@ from bcn_west import west_buildings
 from pack_sphere import crc32c
 
 ORIGINAL = "dd3d313d7288dec8fbbac37460a2e615e88f1800cfac75c3edcce9f43ae7a454"
+CORE = "7928cd7ba5145aac4349a3a9f6346ffa3259037d9b5bf78113a8d64816b74fe3"
+METRO = "10fa1d84b9ff2c0b561d8fcbf5692649d85da8cbe8a18f4e643aa001accb37e9"
 STREETS = (
     ("inside.gz", 2908460, "6345931fae87ce84daa89a82507b9ff46428db35b88aff4e7655671b94f29772"),
     ("outside.gz", 10737948, "0cb9e690c01f909c5548de1a691871b84104ee473aa1a89e4bae6514fc080f66"),
@@ -37,7 +39,9 @@ class District:
 
     def restore(self, source):
         magic, total, count, first, last, *fields = HEADER.unpack_from(source)
-        if (magic, total, count, first, last) != (b"BCN1", 37332649, 1752, 11446637, 37331699):
+        if (magic, total, count, first, last) not in (
+                (b"BCN1", 37332649, 1752, 11446637, 37331699),
+                (b"BCN2", 52085669, 3439, 25807677, 51692739)):
             raise ValueError("Unrecognised core survey")
         self.counts = fields[:6]
         for e, n, a, b, c, d, i, j, k, end in INDEX.iter_unpack(source[64:64+40*count]):
@@ -131,12 +135,35 @@ def city(root):
     return header + body + land + bus + cars + berths
 
 
-def build(root, path):
+def metropolitan(root):
+    from bcn_metro import metro_buildings
+    from bcn_metro_land import metropolitan_ground
+
+    sheet = District()
+    land, services = sheet.restore(checked(root/'b2/barcelona.bin', 52085669, CORE))
+    for i, n in enumerate(metro_buildings(root/'public/data', sheet.span), 1):
+        sheet.counts[i] += n
+    sheet.roads(root/'metro', True)
+    body = sheet.geometry()
+    first = 64 + len(body)
+    terrain = metropolitan_ground(root/'metro/icgc', land)
+    last = first + len(land) + len(terrain)
+    start = last + 950
+    end = start + 380364
+    total = last + len(services)
+    if total != end + 11616:
+        raise ValueError("Unknown public transport or harbor payload")
+    header = HEADER.pack(b"BCN3", total, len(sheet.tiles), first, last,
+                         *sheet.counts, start, end, total, 0, 0)
+    return b''.join((header, body, land, terrain, services))
+
+
+def build(root, path, outer=False):
     if path.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
         raise ValueError("Choose an external output folder")
-    raw = city(root)
-    if sha256(raw).hexdigest() != '7928cd7ba5145aac4349a3a9f6346ffa3259037d9b5bf78113a8d64816b74fe3':
-        raise ValueError("Unexpected BCN2 edition")
+    raw = metropolitan(root) if outer else city(root)
+    if sha256(raw).hexdigest() != (METRO if outer else CORE):
+        raise ValueError("Unexpected Barcelona edition")
     print(HEADER.unpack_from(raw), flush=True)
     print(len(raw), sha256(raw).hexdigest(), f"{crc32c(raw):08x}", flush=True)
     with path.open("xb") as out:
@@ -147,5 +174,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--metro", action="store_true")
     opt = parser.parse_args()
-    build(opt.directory, opt.output)
+    build(opt.directory, opt.output, opt.metro)

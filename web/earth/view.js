@@ -11,6 +11,15 @@ const places = {
   barcelona:[41387000,2170000,9000],catalonia:[41387000,2170000,125000],
   placa:[41387000,2170000,580],sagrada:[41404032,2174917,985],
   portvell:[41377276,2181956,2200],tibidabo:[41422512,2119020,2600],
+  diagonal:[41384569,2097906,1769],
+  adossat:[41352289,2174161,2148],
+  prat:[41291197,2084276,2148],
+  mataro:[41541888,2441051,3342],
+  sabadell:[41548686,2104996,3418],
+  terrassa:[41564020,2015100,3234],
+  granollers:[41606843,2287873,2506],
+  badalona:[41449992,2247295,2734],
+  santcugat:[41472989,2081527,2506],
   europe:[51000000,9000000,4500000],africa:[4000000,19000000,9300000],
   asia:[35000000,100000000,8700000],australia:[-26000000,134000000,5900000],
   north:[90000000,0,9200000],south:[-90000000,0,9200000]
@@ -401,8 +410,8 @@ function receive({data:f}) {
   const fragment = '#view='+[f.ms,f.lat,f.lon,f.alt,+weather].join(',');
   if (playing) {
     clearTimeout(timer);
-    timer=setTimeout(tick,f.lat>41200000 && f.lat<41500000 && f.lon>1940000 &&
-        f.lon<2300000 && f.alt<25000 ? 16 : 950);
+    timer=setTimeout(tick,f.lat>41230000 && f.lat<41680000 && f.lon>1900000 &&
+        f.lon<2580000 && f.alt<25000 ? 16 : 950);
   } else if (location.hash !== fragment) history.replaceState(null,'',fragment);
 }
 document.onvisibilitychange = () => {

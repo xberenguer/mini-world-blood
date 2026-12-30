@@ -43,7 +43,7 @@ function advance() {
 }
 
 async function decode({size,digest,bytes,href}) {
-  if (!Number.isSafeInteger(size) || size<8 || size>64*1024*1024) throw new Error('Bad survey length.');
+  if (!Number.isSafeInteger(size) || size<8 || (size>64*1024*1024 && size!==231596235)) throw new Error('Bad survey length.');
   let stream;
   if (href) {
     const url = new URL(href);
