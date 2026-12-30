@@ -39,6 +39,9 @@ priv fn neutral_begin(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32
         std.sys.Stdio.eprintln("Neutral overview requires the matched surveys, streets, lamps and buildings")
         return false
     }
+    if edition==2 && !city_housing_ready(city.cache.south) {
+        std.sys.Stdio.eprintln("Neutral overview without registered city-homes.bin, using eastern infill only")
+    }
     city.cache.south.level= -1
     city.cache.south.solar.strength=0
     city.cache.south.solar.shade=.None
@@ -78,12 +81,15 @@ priv fn neutral_begin(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32
     true
 }
 
-priv fn neutral_east(mut grid:[u32],source:MapBox,a:ValleyTile,ink:[u32]) {
+// As in infill_crop, the complete VIB1 survey replaces the inner
+// VLB1 pass. The two-sample border is guaranteed by both validators.
+priv fn neutral_houses(mut grid:[u32],source:MapBox,a:ValleyTile,ink:[u32],city:bool) {
     let c=a.clip
-    let left=std.num.max(MAP_RIGHT+2,c.left)
+    let left=std.num.max((if city {SUMMERLIN_LEFT} else {MAP_RIGHT})+2,c.left)
     let right=std.num.min(VALLEY_RIGHT-2,c.right)
     if left>=right {return}
-    for y in std.num.max(NORTH_TOP,c.top)..std.num.min(MAP_H-2,c.bottom) {
+    let bottom=if city {VALLEY_BASE-2} else {MAP_H-2}
+    for y in std.num.max(NORTH_TOP,c.top)..std.num.min(bottom,c.bottom) {
         let i=((y-a.y)*256+left-a.x).to_u64()
         let j=((y-source.top)*1281+left-source.left).to_u64()
         for k in 0u64..(right-left).to_u64() {
@@ -92,7 +98,11 @@ priv fn neutral_east(mut grid:[u32],source:MapBox,a:ValleyTile,ink:[u32]) {
     }
 }
 
-priv fn neutral_tiles(mut r:RidgeAtlas,w:ValleyTiles,l:BasinLight,phase:MojavePhase)->bool {
+priv fn neutral_tiles(mut r:RidgeAtlas,w:ValleyTiles,l:BasinLight,phase:MojavePhase,houses:[u8])->bool {
+    let cut=city_span_length(houses.len())
+    let city=cut!=0
+    let west=if city {SUMMERLIN_LEFT+2} else {MAP_RIGHT+2}
+    let south=if city {VALLEY_BASE-2} else {MAP_H-2}
     let details=if r.details.len()==RIM_DETAILS && valley_street_size(r.streets.len()) {RIM_DETAILS} else {0u64}
     let spare=[0u8]
     for k in 0u64..w.count {
@@ -119,17 +129,26 @@ priv fn neutral_tiles(mut r:RidgeAtlas,w:ValleyTiles,l:BasinLight,phase:MojavePh
                 neutral_copy(mut r.grid,w.source,a.outside[j],r.ink[offset..offset+65536],a.x,a.y,256)
             }
         }
-        // The live east_prepare derives another light from the minute.
-        // Draw only the VLB1 surfaces with the same light as the basin.
-        if a.clip.right>MAP_RIGHT+2 && a.clip.left<VALLEY_RIGHT-2 && a.clip.top<MAP_H-2 &&
-                a.clip.bottom>NORTH_TOP && infill_size(r.infill.len()) && lot_neighbors(r.infill,col,row) {
-            let key=a.id+10752
+        // Neutral light has no cast, roof pitch or occupied windows.
+        // Use the same inline paint and night field as the live city.
+        // The VSC1 tail contains only casters. Do not draw it as roofs.
+        if a.clip.right<=west || a.clip.left>=VALLEY_RIGHT-2 ||
+                a.clip.top>=south || a.clip.bottom<=NORTH_TOP {continue}
+        let key=a.id+(if city {21504u64} else {10752u64})
+        if city {
+            if !lot_neighbors(houses[..cut],col,row) {continue}
+            if r.stored[slot]!=key {
+                east_section(mut r.ink[offset..offset+65536],houses[..cut],[],
+                    houses[cut..cut+CITY_NIGHT],[],col,row,l)
+            }
+        } else {
+            if !infill_size(r.infill.len()) || !lot_neighbors(r.infill,col,row) {continue}
             if r.stored[slot]!=key {
                 east_section(mut r.ink[offset..offset+65536],r.infill,r.colors,r.climate,[],col,row,l)
-                r.stored[slot]=key
             }
-            neutral_east(mut r.grid,w.source,a,r.ink[offset..offset+65536])
         }
+        r.stored[slot]=key
+        neutral_houses(mut r.grid,w.source,a,r.ink[offset..offset+65536],city)
     }
     true
 }
@@ -147,7 +166,8 @@ fn neutral_region_draw(mut city:WindowCity)->bool {
     if box.left!=box.right {
         neutral_survey(mut city.ridges.grid,mut city.cache.south,city.frame,city.wings,w,city.level)
     }
-    if !neutral_tiles(mut city.ridges,w,l,phase) {return false}
+    let size=if city_housing_ready(city.cache.south) {city.cache.south.houses.len()} else {0u64}
+    if !neutral_tiles(mut city.ridges,w,l,phase,city.cache.south.houses[..size]) {return false}
     neutral_rail_and_track(mut city.ridges.grid,w.source,t.daylight)
     sample_south(mut city.view,city.ridges.grid,false,false)
     if box.left!=box.right {neutral_sites(mut city.view,mut city.cache,p,t,city.now,city.phase==0)}
@@ -159,10 +179,10 @@ test "Neutral eastern overlay skips cast marks, preserves opaque black and clips
     let ink=[EAST_SURFACE|7u32,EAST_SURFACE|1,100,0,EAST_SURFACE,EAST_SURFACE|8,EAST_SURFACE|9]
     let grid=[44u32;7]
     let s=MapBox{left:MAP_RIGHT,top:12,right:MAP_RIGHT+6,bottom:13}
-    neutral_east(mut grid,s,ValleyTile{x:s.left,y:s.top,clip:s},ink)
+    neutral_houses(mut grid,s,ValleyTile{x:s.left,y:s.top,clip:s},ink,false)
     assert grid[0]==44 && grid[1]==44 && grid[2]==44 && grid[3]==44
     assert grid[4]==0 && grid[5]==8 && grid[6]==44
     let edge=MapBox{left:VALLEY_RIGHT-4,top:12,right:VALLEY_RIGHT,bottom:13}
-    neutral_east(mut grid,edge,ValleyTile{x:edge.left,y:edge.top,clip:edge},ink)
+    neutral_houses(mut grid,edge,ValleyTile{x:edge.left,y:edge.top,clip:edge},ink,false)
     assert grid[0]==7 && grid[1]==1 && grid[2]==44 && grid[3]==44
 }
