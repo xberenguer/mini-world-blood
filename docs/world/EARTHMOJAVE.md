@@ -97,7 +97,36 @@ memory to the 800 m layer and use the existing survey bytes. A camera
 change reuses them while the UTC instant stays fixed. Full daylight
 and the 560 km weather comparisons retain their earlier output.
 
-### Rebuild and verify the supplement
+### Night replay and timing checks
+
+The 98 km Vegas frame matched on macOS, Linux and in the WebAssembly
+worker, with and without the supplement. A headless Chrome run also
+checked the reverse zoom. With clouds on, the layer selected for
+22 February 2023 at 05:46 UTC gave the same RGB bytes from the eight
+comparison records and the full hourly archive on macOS.
+
+| Camera condition | 800 m | 200 m |
+| --- | ---: | ---: |
+| Native cold frame with local reads | 318 ms | 313 ms |
+| Native warm gesture | 18.5 ms | 16.9 ms |
+| Native warm settled pan | 268 ms | 245 ms |
+| Worker cold frame after startup | 311 ms | 431 ms |
+| Worker warm gesture | 22.3 ms | 22.3 ms |
+| Worker warm settled pan | 259 ms | 277 ms |
+
+These are local measurements of the 98 km cloud-free night camera
+before further performance work. Cold values are medians of three
+processes. Warm values cover 21 frames per mode, panning east in
+0.004° steps at fixed UTC. Gesture previews sample every fourth ray
+in each dimension. The settled view samples every ray. Both produce
+the normal printable grid. Native timings include conversion and omit
+PPM output. The Node worker used local compressed inputs with the
+extra layer fetched on approach. Its first frame includes the extra
+decode and verification where applicable. Network time, browser
+compositing and the initial viewer load are outside the worker
+measurements. A settled frame can take a quarter second on this setup.
+
+## Rebuild and verify the supplement
 
 Use the same MJV1 as the 800 m conversion below. Keep the [source
 credits](#source-credits) and [regional notices](REGIONAL-TERRAIN.md)
@@ -127,7 +156,8 @@ survey and lighting cache together need about 23.4 MiB before temporary
 transfer buffers. The worker lights only nearby 32 × 32 tiles, reuses
 them while panning and invalidates them when UTC changes.
 
-The 26 Earth guard tests passed on macOS and Linux. The two full
+The 29 Earth guards passed on macOS and Linux. Including the five
+web camera tests, the Mac camera check passed all 34. The two full
 2560 × 1664 PPM images matched byte for byte on those systems and
 after reconstructing RGB from the WebAssembly worker. The headless
 browser test covered the close camera, a denied transfer, recovery
