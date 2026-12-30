@@ -1,5 +1,7 @@
 # The rise and hollow at Thornton Avenue
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784402059000,-21965000,-6600000,11200"><img src="../gallery/la-venice-hollow.webp" alt="Uneven sand on the seaward side of the Venice Beach trail."></a>
+
 [See the beach from the waterline to the promenade](https://xberenguer.github.io/mini-world-blood/la/#view=1784402059000,-21965000,-6600000,11200) ·
 [Watch the ATV pass](https://xberenguer.github.io/mini-world-blood/la/#view=1784402059000,-21938126,-6610694,32000) ·
 [Look down into the hollow](https://xberenguer.github.io/mini-world-blood/la/#view=1784402059000,-21943000,-6685000,32000)

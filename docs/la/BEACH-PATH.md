@@ -1,5 +1,7 @@
 # Bikes and walkers at Original Muscle Beach
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784404712397,-23367710,-4714340,32000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-beach-path.webp"><img src="../gallery/la-beach-path.gif" alt="A beach walker crosses the path as opposing cyclists brake and wait."></picture></a>
+
 [Watch a crossing near the pier](https://xberenguer.github.io/mini-world-blood/la/#view=1784404715397,-23367710,-4714340,32000)
 or [follow the bend toward Bay Street](https://xberenguer.github.io/mini-world-blood/la/#view=1784404395131,-23161190,-4855970,32000).
 Run the first view for eight seconds. Riders on opposite sides of the

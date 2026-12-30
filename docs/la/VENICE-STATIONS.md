@@ -1,5 +1,7 @@
 # Two more shelters at Venice Beach
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784402059000,-21991110,-6664690,32000"><img src="../gallery/la-venice-ramp.webp" alt="The lifeguard shelter and ramp by Thornton Avenue on a summer afternoon."></a>
+
 [North of the patrol](https://xberenguer.github.io/mini-world-blood/la/#view=1784402059000,-22108350,-6499710,32000) ·
 [By the Thornton Avenue hollow](https://xberenguer.github.io/mini-world-blood/la/#view=1784402059000,-21991110,-6664690,32000) ·
 [Closed after dark](https://xberenguer.github.io/mini-world-blood/la/#view=1784437800000,-21991110,-6664690,32000)

@@ -6,6 +6,10 @@ and open it in a recent desktop browser. The file works offline. No install,
 account or local artwork is needed. Start at City Hall at 2 PM Pacific on
 December 27, 2026. **Live** returns to the current time in Los Angeles.
 
+[Meet the dogs at Rosie's](ROSIE.md), [watch a beach patrol](BEACH-PATROL.md),
+[play doubles](BEACH-COURTS.md) or [follow the Santa Monica cycle path](BEACH-PATH.md).
+[Find a waterfront table](WATERFRONT.md) before the [evening pier lights](BELMONT.md).
+
 [Compare ground detail](GROUND.md) in the mountains and among houses.
 The optional 2 m texture is available throughout the regional land survey.
 
