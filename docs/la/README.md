@@ -1,10 +1,13 @@
 # Explore Los Angeles
 
 [Explore Los Angeles in your browser](https://xberenguer.github.io/mini-world-blood/la/)
-or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/Los-Angeles.html)
+or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/la-terrain-20261230/Los-Angeles.html)
 and open it in a recent desktop browser. The file works offline. No install,
 account or local artwork is needed. Start at City Hall at 2 PM Pacific on
 December 27, 2026. **Live** returns to the current time in Los Angeles.
+
+[Compare ground detail](GROUND.md) in the mountains and among houses.
+The optional 2 m texture is available throughout the regional land survey.
 
 [Compare two Sundays at Griffith Park](GRIFFITHRUN.md). The same trail
 is empty in February and full of runners in March. Farther east,

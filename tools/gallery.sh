@@ -8,6 +8,7 @@ mode=${1:-check}
 ff=${FFMPEG:-ffmpeg}
 regional_only=0
 la_only=0
+la_ground=0
 atlas_only=0
 drive_only=0
 weather_only=0
@@ -78,6 +79,10 @@ if [[ $mode == render && $# == 4 && $2 == --atlas ]]; then
     atlas_only=1
     set -- render "$3" "$4"
 fi
+if [[ $mode == render && $# == 4 && $2 == --la-ground ]]; then
+    la_ground=1
+    set -- render --la "$3" "$4"
+fi
 if [[ $mode == render && $# == 4 && $2 == --la ]]; then
     la_only=1
     set -- render "$3" "$4"
@@ -97,7 +102,7 @@ elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check [--mojave] | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--atlas|--drive|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check [--mojave] | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-ground|--atlas|--drive|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -237,6 +242,40 @@ for pin in PINS:
     with open(pin[0],"xb") as out:
         out.write(data)
 PYLA
+    if (( la_ground )); then
+        # Copy only public classifications needed by the paired cameras.
+        # A local archive can also hold observation feeds and personal art.
+        python3 -BS - "$root/tools" "$maps" <<'PYFINE'
+from hashlib import sha256
+from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1])
+from archive_la_detail import records
+need = {"la-material.bin"}
+for row in (Path(sys.argv[1]) / "la-ground-shots.txt").read_text().splitlines():
+    name, _, east, north, *_, zoom = row.split()
+    if not name.startswith("la-ground-"):
+        continue
+    radius = 2300000/int(zoom) + 2
+    for dx in (-radius, radius):
+        for dy in (-radius, radius):
+            x = int(east)/1000 + 65288 + dx
+            y = 39186 - int(north)/1000 + dy
+            if 0 <= x < 128000 and 0 <= y < 96000:
+                need.add(f"la-detail-{int(y//8000)*16+int(x//8000)}.bin")
+for name, size, digest in records():
+    if name not in need:
+        continue
+    p = Path(sys.argv[2])/name
+    if p.is_symlink() or not p.is_file() or p.stat().st_size != size:
+        raise ValueError(f"Missing or invalid {name}")
+    raw = p.read_bytes()
+    if len(raw) != size or sha256(raw).hexdigest() != digest:
+        raise ValueError(f"Unrecognized {name}")
+    with open(name, "xb") as stream:
+        stream.write(raw)
+PYFINE
+    fi
     capture=--la
 elif [[ $mode != check ]]; then
     # The archive also visits Spanish Trail, across the west join.
@@ -443,7 +482,8 @@ elif (( weather_only )); then
 elif (( drive_only )); then
     cp "$root/tools/drive-shots.txt" shots
 elif (( la_only )); then
-    cp "$root/tools/la-shots.txt" shots
+    if (( la_ground )); then cp "$root/tools/la-ground-shots.txt" shots
+    else cp "$root/tools/la-shots.txt" shots; fi
 elif [[ $mode == site ]]; then
     if (( regional_only )); then : > shots; else cp "$root/tools/site-shots.txt" shots; fi
     if [[ -f "$maps/index.html" ]] && grep -Eq 'data-region="20261228[bc]"' "$maps/index.html"; then
@@ -521,7 +561,7 @@ fi
 # A final field identifies LA and drive zoom in thousandths or the
 # Mojave sampling pitch in metres. The regular Vegas archive command
 # and Pages manifests remain independent.
-if [[ $mode == check && $mojave_only == 0 ]]; then cat "$root/tools/la-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" "$root/tools/vegas-gauge-shots.txt" "$root/tools/vegas-valley-shots.txt" "$root/tools/mojave-shots.txt" "$root/tools/atlas-shots.txt" >> shots; fi
+if [[ $mode == check && $mojave_only == 0 ]]; then cat "$root/tools/la-shots.txt" "$root/tools/la-ground-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" "$root/tools/vegas-gauge-shots.txt" "$root/tools/vegas-valley-shots.txt" "$root/tools/mojave-shots.txt" "$root/tools/atlas-shots.txt" >> shots; fi
 while read -r name ms x y col row cols rows frames step fps poster zoom; do
     if [[ $name == mojave-* ]]; then
         [[ $frames == 1 && $col =~ ^[0-9]+$ && $row =~ ^[0-9]+$ ]]
@@ -549,6 +589,13 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
     elif [[ $name == drive-* ]]; then
         [[ $zoom =~ ^[0-9]+$ && ( $mode == check || $drive_only == 1 ) ]]
     elif [[ $name == la-* ]]; then
+        if (( la_ground )); then
+            case "$name" in
+                la-ground-*) capture=--la-ground ;;
+                la-regional-*) capture=--la ;;
+                *) exit 2 ;;
+            esac
+        fi
         [[ $zoom =~ ^[0-9]+$ && ( $mode == check || $la_only == 1 ) ]]
     else
         [[ -z $zoom ]]
