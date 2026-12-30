@@ -2,6 +2,7 @@ namespace projector
 
 struct BcnScene {
     base:Vec<u32>=Vec.filled(0,0u32),surface:Vec<u32>=Vec.filled(0,0u32),depth:Vec<u16>=Vec.filled(0,0u16)
+    solid:Vec<u16>=Vec.filled(0,0u16)
     airdepth:Vec<u16>=Vec.filled(0,0u16)
     pixels:Vec<u32>=Vec.filled(0,0u32),keys:Vec<u64>=Vec.filled(0,0u64)
     stamp:i64= -1,sag:i32= -1,pose:LaView=LaView{},light:BasinLight=BasinLight{}
@@ -21,6 +22,18 @@ fn bcn_render(mut frame:BcnScene,raw:[u8],v:LaView,ms:i64)->bool {
     convert(mut frame.pixels,frame.surface,mut frame.keys)>=0
 }
 
+// Restore only the fully opaque columns. Their temporary depth is zero
+// again before the next bake, including after a seek or camera reversal.
+priv fn bcn_place_bodies(mut frame:BcnScene) {
+    for k in 0u64..frame.depth.len() {
+        let z=frame.solid[k]
+        if z==0 {continue}
+        frame.depth[k]=z
+        frame.base[k]=frame.surface[k]
+        frame.solid[k]=0
+    }
+}
+
 // Keep the unconverted scene available to the surrounding world. A city
 // may cover a corner even when the focus falls beyond the city rectangle.
 fn bcn_paint(mut frame:BcnScene,raw:[u8],v:LaView,ms:i64,ref_z:f64,area:[u32],lamps:[u32]) {
@@ -38,7 +51,12 @@ fn bcn_paint(mut frame:BcnScene,raw:[u8],v:LaView,ms:i64,ref_z:f64,area:[u32],la
         // shadows after a rewind to the same UTC instant.
         let sun=bcn_clock(stamp*10000,v)
         let l=basin_light(sun,Conditions{})
-        bcn_terrain(mut frame.base,land,v,sun,l,ref_z,area,lamps)
+        // Opaque walls and roofs replace every covered sample. Draw them
+        // into the free surface first to skip rays hidden by those columns.
+        // A separate depth plane keeps streets and cast shadows unchanged.
+        if frame.solid.len()==0 {frame.solid=Vec.filled(1280*832,0u16)}
+        bcn_buildings(mut frame.surface,mut frame.solid,raw,land,v,l,ref_z,false)
+        bcn_terrain(mut frame.base,frame.solid,land,v,sun,l,ref_z,area,lamps)
         for k in 0u64..frame.depth.len() {frame.depth[k]=0}
         bcn_streets(mut frame.base,frame.depth,raw,land,v,l,ref_z)
         bcn_port_ground(mut frame.base,frame.depth,land,v,l,ref_z)
@@ -46,7 +64,7 @@ fn bcn_paint(mut frame:BcnScene,raw:[u8],v:LaView,ms:i64,ref_z:f64,area:[u32],la
         bcn_buildings(mut frame.base,mut frame.depth,raw,land,v,l,ref_z,true)
         bcn_sagrada_shadow(mut frame.depth,site,l,sun)
         la_building_light(mut frame.base,mut frame.depth,l)
-        bcn_buildings(mut frame.base,mut frame.depth,raw,land,v,l,ref_z,false)
+        bcn_place_bodies(mut frame)
         // Scheduled lamps keep their exact second and millisecond. Their
         // intensity already participates in the cache key above.
         let monument=sun
