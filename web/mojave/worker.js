@@ -8,7 +8,7 @@ let loaded = false, stopped = false, startedAt;
 let layers = 0;
 // A late load uses the same read import as the base survey. Length checks
 // bound the copies. Blood validates the pack and reports accepted layers.
-async function additions({ material, reports, scans, fine }) {
+async function additions({ material, reports, scans, fine, cover25 }) {
   let accept = 0;
   const local = async (a, n) => {
     if (a instanceof Uint8Array && a.length === n) return a;
@@ -24,10 +24,17 @@ async function additions({ material, reports, scans, fine }) {
     }
   }
   if (!(layers & 4) && fine) {
-    const file = await local(fine, 991296);
+    const file = await local(fine, (fine.size ?? fine.length) === 176284256 ? 176284256 : 991296);
     if (file) {
       parts.push(file);
       accept |= 4;
+    }
+  }
+  if (((layers | accept) & 1) && !(layers & 8) && cover25) {
+    const file = await local(cover25, 98304080);
+    if (file) {
+      parts.push(file);
+      accept |= 8;
     }
   }
   if (!(layers & 2) && reports && scans) {
@@ -42,7 +49,7 @@ async function additions({ material, reports, scans, fine }) {
 }
 const imports = {
   mojave_web_read(pointer, length) {
-    if (length === 0) return parts[0]?.length || 0;
+    if (length === 0) return parts[0]?.size ?? parts[0]?.length ?? 0;
     const next = parts.shift();
     if (!next || (next.size ?? next.length) !== length) return 0;
     const dest = new Uint8Array(wasm.memory.buffer, pointer, length);
@@ -78,7 +85,7 @@ const imports = {
       Math.floor(ms / 86400000), ms % 86400000, east, north, scale, +route, metre,
       choice, +roads, pins.length, ...pins.flat()
     ]);
-    command[19] = state.enabled & 7;
+    command[19] = state.enabled & 15;
     command[20] = state.add;
     return 1;
   },
@@ -156,8 +163,8 @@ self.onmessage = async ({ data }) => {
       postMessage({ kind: 'ready', wide, relief: !!data.relief, network: !!data.network });
     } else if (data.kind === 'view' && loaded) {
       // Keep the command but release the local files after this frame.
-      const { material, reports, scans, fine, ...view } = data;
-      state = { ...view, add: await additions({ material, reports, scans, fine }) };
+      const { material, reports, scans, fine, cover25, ...view } = data;
+      state = { ...view, add: await additions({ material, reports, scans, fine, cover25 }) };
       startedAt = performance.now();
       wasm.asyncify_start_rewind(stack);
       run();

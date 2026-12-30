@@ -44,11 +44,14 @@ const pacific = new Intl.DateTimeFormat('en-CA', {
 });
 const names = ['Tree cover', 'Shrubland', 'Grassland', 'Cropland', 'Built area', 'Bare ground',
   'Snow or ice', 'Water', 'Wetland', 'Mangroves', 'Moss and lichen'];
-const scales = [300, 240, 200, 150, 100, 75, 50, 35, 25];
+const scales = [300, 240, 200, 150, 100, 75, 50, 35, 25, 20, 15, 10, 8];
+// Keep the same stops while switching the survey off for comparison.
+const closest = () => (layers & 4) ? 8 : 25;
 const view = { kind: 'view', ms: 1768507200000, east: 512000, north: 3886000,
   scale: 300, metre: -1, route: false, serial: 0, choice: 0, roads: false, pins: [], enabled: 0 };
 const landmarks = [[617169, 4014930], [491996, 4002697], [516234, 3773258],
-  [529666, 3741657], [620295, 3816158], [516800, 4021600]];
+  [529666, 3741657], [620295, 3816158], [516800, 4021600],
+  [593746, 3946809], [633307, 3788310], [666078, 3814934]];
 let distance = 432981, required = 0;
 let worker, busy = false, ready = false;
 let queued = null, submitted = 0, layers = 0, fullRelief = false;
@@ -102,8 +105,11 @@ function unavailable(reason) {
 }
 function layerControls() {
   $('add').disabled = !ready || !!queued || !!submitted;
-  $('add').hidden = layers === (fullRelief ? 7 : 3);
+  $('add').hidden = layers === (fullRelief ? 15 : 11);
   $('ground').hidden = !(layers & 1);
+  $('cover25').hidden = !(layers & 8);
+  $('cover25').disabled = !(view.enabled & 1);
+  $('cover25').setAttribute('aria-pressed', String((view.enabled & 9) === 9));
   $('fine').hidden = !(layers & 4);
   $('replay').hidden = $('weatherDates').hidden = !(layers & 2);
   $('ground').setAttribute('aria-pressed', String(!!(view.enabled & 1)));
@@ -113,20 +119,22 @@ function layerControls() {
 function queueLayers(files) {
   if (!files.length || queued || submitted) return;
   const material = files.find(f => f.size === 98304064);
-  const fine = files.find(f => f.size === 991296);
+  const cover25 = files.find(f => f.size === 98304080);
+  const fine = files.find(f => f.size === 991296 || f.size === 176284256);
   const reports = files.find(f => f.size === 611729);
   const scans = files.find(f => f.size === 94384512);
-  if (!!reports !== !!scans || files.length !== [material, fine, reports, scans].filter(Boolean).length) {
+  if (!!reports !== !!scans || files.length !== [material, fine, cover25, reports, scans].filter(Boolean).length) {
     $('layerState').textContent = 'Check the layer files. For weather, select both files together.';
     if (!$('notes').open) $('notes').showModal();
     return;
   }
-  const mask = ((material ? 1 : 0) | (scans ? 2 : 0) | (fine ? 4 : 0)) & ~layers;
+  const mask = ((material ? 1 : 0) | (scans ? 2 : 0) | (fine ? 4 : 0) | (cover25 ? 8 : 0)) & ~layers;
   if (!mask) {
     $('layerState').textContent = 'Already loaded. Use the buttons to compare layers.';
     return;
   }
-  queued = { material, reports, scans, fine, mask };
+  if (mask & 4) $('fine').textContent = fine.size === 176284256 ? '25 m terrain' : 'Black Mountains';
+  queued = { material, reports, scans, fine, cover25, mask };
   view.enabled |= mask;
   $('layerState').textContent = 'Checking local files…';
   layerControls();
@@ -180,7 +188,7 @@ function choosePath(value) {
 function request() {
   view.serial++;
   $('scale').textContent = +(view.scale * 1.28).toFixed(1) + ' km';
-  $('plus').disabled = view.scale === 25;
+  $('plus').disabled = view.scale === closest();
   $('minus').disabled = view.scale === 300;
   $('road').setAttribute('aria-pressed', String(view.route));
   $('road').textContent = view.route ? 'Hide road' : 'Show road';
@@ -210,9 +218,12 @@ function display(data) {
     submitted = 0;
     view.enabled &= layers;
     $('layerState').textContent = (rejected & 4) && !fullRelief
-      ? 'Black Mountains needs the full 50 m relief survey. Reopen with mojave-relief.bin.'
+      ? 'The 25 m layer needs the full 50 m relief survey. Reopen with mojave-relief.bin.'
+      : (rejected & 8) && !(layers & 1) && !(rejected & 1)
+        ? 'Open mojave-material.bin with mojave-cover.bin for the 25 m colour layer.'
       : rejected ? 'A file is damaged or incompatible. Check the download and try again.'
-        : 'Select a loaded layer to toggle it.';
+      : (layers & 8) && !(view.enabled & 1) ? 'Turn on Ground colour to see 25 m colour.'
+      : 'Select a loaded layer to toggle it.';
     if (rejected && !$('notes').open) $('notes').showModal();
     layerControls();
   }
@@ -311,7 +322,7 @@ function routePlace(metre) {
   request();
 }
 function zoom(direction, fx = 0, fy = 0) {
-  const next = scales[clamp(scales.indexOf(view.scale) + direction, 0, scales.length - 1)];
+  const next = scales[clamp(scales.indexOf(view.scale) + direction, 0, scales.indexOf(closest()))];
   if (next === view.scale) return;
   if (fx || fy) {
     const delta = view.scale - next;
@@ -370,7 +381,7 @@ $('layerFiles').onchange = () => {
   queueLayers(Array.from($('layerFiles').files));
   $('layerFiles').value = '';
 };
-for (const [button, bit] of [['ground', 1], ['replay', 2], ['fine', 4]]) {
+for (const [button, bit] of [['ground', 1], ['replay', 2], ['fine', 4], ['cover25', 8]]) {
   $(button).onclick = () => {
     view.enabled ^= bit;
     layerControls();
