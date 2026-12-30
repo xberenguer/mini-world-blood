@@ -1,0 +1,84 @@
+namespace projector
+
+test "MJL1 preserves broad light and seasonal colour in each sibling pair" {
+    assert !mojave_cover_valid([])
+    assert mjl_gain(0,0)==MJM_NEUTRAL && mjl_gain(15,16)==MJM_NEUTRAL
+    for phase in 0i32..17 {
+        for i in 1u32..11 {
+            if i>3 && i<7 {continue}
+            let opposite=if i<=3 {i+3} else {i+4}
+            let a=mjl_gain(i,phase)
+            let b=mjl_gain(opposite,phase)
+            assert twilight(a,b,128)==MJM_NEUTRAL
+            assert mjm_apply(0,a,256)==0 && mjm_apply(0,b,256)==0
+        }
+    }
+    assert mjl_gain(3,0)==0x898989 && mjl_gain(6,16)==0x777777
+    assert mjl_phase(MojaveSample{months:0,green:0.9})==0
+    assert mjl_phase(MojaveSample{months:12,green:0.9})==16
+    assert mjl_gain(10,16)==0x68886c && mjl_gain(10,0)==0x78807c
+    assert mjl_gain(14,16)==0x987894 && mjl_gain(14,0)==0x888084
+    assert mojave_cover_weight( -1.0)==0 && mojave_cover_weight(0.0)==0
+    assert mojave_cover_weight(1.0)==256 && mojave_cover_weight(25.0)==256
+    assert mojave_cover_weight(37.5)==128 && mojave_cover_weight(50.0)==0
+    let previous=256u32
+    for i in 250i32..=505 {
+        let amount=mojave_cover_weight(i.to_f64()/10.0)
+        assert amount<=previous && previous-amount<=2
+        previous=amount
+    }
+}
+
+test "MJL1 balances Black Mountains samples and excludes missing land through zoom reversals" {
+    let dry=MojaveSample{primary:5}
+    let day=MojaveSun{up:0.6}
+    let c=0x808080u32
+    assert mojave_cover_light([],517962.5,4020387.5,day,dry,c,256)==c
+    assert mojave_cover_site([],7918,464,day,dry,c,256)==c
+    let data=Vec.filled(MJL_BYTES,0u8)
+    assert !mojave_cover_valid(data)
+    // Paired observations from the 2021 Black Mountains survey.
+    let k=64u64+464*7680+3959
+    data[k]=0x01;data[k+7680]=0x04
+    data[k+1]=0x40;data[k+7681]=0x01
+    let light=0x838383u32
+    let dark=0x7d7d7du32
+    assert mojave_cover_site(data,7918,464,day,dry,c,256)==light
+    assert mojave_cover_site(data,7919,464,day,dry,c,256)==c
+    assert mojave_cover_site(data,7921,464,day,dry,c,256)==dark
+    assert mojave_cover_light(data,517962.5,4020387.5,day,dry,c,256)==light
+    assert mojave_cover_light(data,517962.5,4020362.5,day,dry,c,256)==dark
+    assert mojave_cover_light(data,517962.5,4020375.0,day,dry,c,256)==c
+    assert mojave_cover_light(data,517962.5,4020387.5,MojaveSun{up: -0.2},dry,c,256)==c
+    assert mojave_cover_site(data,7918,464,day,MojaveSample{snow:1.0},c,256)==c
+    assert mojave_cover_site(data,7918,464,day,dry,c,0)==c
+    for kind in [4i32,6,7,15] {
+        assert mojave_cover_site(data,7918,464,day,MojaveSample{primary:kind},c,256)==c
+    }
+    data[64]=0x63
+    data[MJL_BYTES-17]=0x36
+    assert mojave_cover_light(data,320000.0,4032000.0,day,dry,c,256)==0x898989
+    assert mojave_cover_light(data,704000.0,3712000.0,day,dry,c,256)==0x898989
+    assert mojave_cover_light(data,704000.1,3712000.0,day,dry,c,256)==c
+    assert mojave_cover_site(data, -1,0,day,dry,c,256)==c
+    assert mojave_cover_site(data,15360,0,day,dry,c,256)==c
+    assert mojave_cover_site(data,0,12800,day,dry,c,256)==c
+    data[65]=0xff;data[7745]=0xff
+    assert mojave_cover_light(data,320050.0,4031987.5,day,dry,c,256)==c
+    assert mojave_cover_light(data,320055.0,4031987.5,day,dry,c,256)==c
+    assert mojave_cover_light(data,320046.0,4031987.5,day,dry,c,256)<c
+    let base=Vec.filled(MOJAVE_FILE,0u8)
+    let area=Vec.filled(1280*832,c)
+    let centre=1280u64*416+640
+    for scale in [8i32,10,15,20,25,27,36,49,50,100,25] {
+        let q=mojave_camera(MojaveView{ms:1798480800000,east:517950,north:4020400,scale:scale})
+        area[centre]=c
+        mojave_cover_draw(mut area,data,base,q)
+        let s=q.scale.to_f64()*0.5
+        let w=mojave_cover_weight(q.scale.to_f64())
+        let expected=mojave_cover_light(data,q.east.to_f64()+s,q.north.to_f64()-s,day,dry,c,w)
+        assert area[centre]==expected
+        if scale==25 {assert area[centre]==light}
+        if scale>=50 {assert area[centre]==c}
+    }
+}

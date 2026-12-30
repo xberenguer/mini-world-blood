@@ -9,6 +9,7 @@ const CORRIDOR_PAGES:u64=32*32
 struct CorridorCeiling {near:i32=5000,middle:i32=5000,far:i32=5000}
 struct CorridorTerrain {
     range:CorridorDistance=CorridorDistance{}
+    fine:CorridorFine=CorridorFine{}
     cast:Vec<u32>=Vec.filled(0,0u32),shadow:u32=0
     limits:Vec<CorridorCeiling>=Vec.filled(0,CorridorCeiling{})
     cover:Vec<u16>=Vec.filled(0,0u16)
@@ -77,6 +78,7 @@ fn corridor_survey(mut c:Corridor) needs {std.sys.Fs,std.sys.Stdio} {
     if c.terrain.relief.len()!=0 || c.terrain.material.len()!=0 {
         c.terrain.owners=Vec.filled(CORRIDOR_PAGES,0u32)
         c.terrain.pages=Vec.filled(CORRIDOR_PAGES*1024,0u32)
+        corridor_fine_layers(mut c)
     }
 }
 
@@ -84,9 +86,13 @@ fn corridor_survey(mut c:Corridor) needs {std.sys.Fs,std.sys.Stdio} {
 // underlay. Preserve the regional 35..100 m fade for 50 m terrain.
 // At four times that distance only the 200 m normal and seasonal
 // fields still resolve. Both paths keep the measured albedo and VIIRS.
-fn corridor_detail(alt:f64)->u32 {
+fn corridor_pitch(alt:f64)->f64 {
     let vertical=gate_metres(MapPin{y:4.0},MapPin{})
-    let step=std.f64.sqrt(gate_sq(vertical))*alt/PLANET_NEAR
+    std.f64.sqrt(gate_sq(vertical))*alt/PLANET_NEAR
+}
+
+fn corridor_detail(alt:f64)->u32 {
+    let step=corridor_pitch(alt)
     (256.0*roof_curve((100.0-step)/65.0)+0.5).to_u32()
 }
 
@@ -98,6 +104,7 @@ fn corridor_prepare(mut c:Corridor,q:EarthView) {
     c.exposure=corridor_exposure(q.alt,up)
     c.terrain.shadow=if c.terrain.cast.len()==0 || up<= -0.11 {0u32} else {corridor_detail(q.alt*0.25)}
     c.terrain.amount=if c.terrain.owners.len()==0 || up<= -0.11 {0u32} else {corridor_detail(q.alt)}
+    corridor_fine_prepare(mut c.terrain.fine,c.slot,c.terrain.amount,q.alt)
 }
 
 // Conservative height bounds at 8, 32 and 128 sites from each 8×8
@@ -185,16 +192,20 @@ priv fn corridor_skyline(d:[u8],limits:CorridorCeiling,sun:MojaveSun,x:i32,y:i32
     (255.0-top*8.0).to_u8()
 }
 
+fn corridor_reference(mut c:Corridor,x:i32,y:i32) {
+    // mjr_reference uses one real 200 m site across every edge.
+    for j in std.num.max(0,y*8-1)..std.num.min(1600,y*8+9) {
+        for i in std.num.max(0,x*8-1)..std.num.min(1920,x*8+9) {
+            let _=corridor_light(mut c,i,j)
+        }
+    }
+}
+
 @overflow(wrap)
 priv fn corridor_load_page(mut c:Corridor,x:i32,y:i32,slot:u64,tag:u32) {
     let shade=[128u8;1024]
     if c.terrain.relief.len()==MJR_WIDE_BYTES && mjr_tile(c.terrain.relief,x,y)>0 {
-        // mjr_reference uses one real 200 m site across every edge.
-        for j in std.num.max(0,y*8-1)..std.num.min(1600,y*8+9) {
-            for i in std.num.max(0,x*8-1)..std.num.min(1920,x*8+9) {
-                let _=corridor_light(mut c,i,j)
-            }
-        }
+        corridor_reference(mut c,x,y)
         mjr_light(mut shade,c.terrain.survey,c.terrain.relief,c.terrain.mask,c.terrain.sky,x,y,1)
     }
     let start=slot*1024
@@ -207,7 +218,8 @@ priv fn corridor_load_page(mut c:Corridor,x:i32,y:i32,slot:u64,tag:u32) {
             for i in 0i32..8 {
                 let at=mojave_cell(x*8+i,y*8+j)
                 let point=mojave_sample(c.terrain.survey,at,c.terrain.phase)
-                c.terrain.cover[(row+((x*8+i)&255)).to_u64()]=mjm_strength(up,point,256).to_u16()
+                let phase=if c.terrain.fine.color.len()!=0 {mjl_phase(point).to_u32()<<9} else {0u32}
+                c.terrain.cover[(row+((x*8+i)&255)).to_u64()]=(phase|mjm_strength(up,point,256)).to_u16()
             }
         }
         for j in 0i32..32 {
@@ -256,12 +268,20 @@ priv fn corridor_finer(mut c:Corridor,p:MapPin,raw:u32)->u32 {
     let bottom=(sw>>24).to_i32()*(256-fx)+(se>>24).to_i32()*fx
     let diff=top*(256-fy)+bottom*fy-8388608
     let k=256+((diff*c.terrain.amount.to_i32()+4194304)>>23)
+    let power=c.terrain.fine.power
+    let taps=CorridorTaps{}
+    if power!=0 {
+        taps=corridor_fine_taps(p)
+        if c.terrain.fine.heights.len()==MJF2_BYTES {k=corridor_fine_gain(mut c,taps,k)}
+    }
     let lit=if k==256 {raw} else {brighten(raw,k.to_u32())}
     if c.terrain.material.len()==0 {return lit}
     let gain=corridor_texel(nw,ne,sw,se,fx.to_u32(),fy.to_u32())
-    if gain==MJM_NEUTRAL {return lit}
+    let fine=power!=0 && c.terrain.fine.color.len()==MJL_BYTES
+    if gain==MJM_NEUTRAL && !fine {return lit}
     let i=(p.x+0.5).to_i32()
     let j=(p.y+0.5).to_i32()
     let factor=c.terrain.cover[((j&255)*256+(i&255)).to_u64()].to_u32()
-    mjm_apply(lit,gain,(factor*c.terrain.amount+128)>>8)
+    let color=mjm_apply(lit,gain,((factor&511)*c.terrain.amount+128)>>8)
+    if fine {corridor_fine_color(c.terrain.fine.color,taps,factor,power,color)} else {color}
 }
