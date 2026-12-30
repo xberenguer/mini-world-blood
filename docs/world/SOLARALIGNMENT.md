@@ -25,6 +25,34 @@ includes this eclipse table. Earlier releases accept the coordinates
 but show ordinary daylight. These are clear-sky simulations. The
 underlying land survey is historical and weather layers are off.
 
+## City Hall and Baker Boulevard
+
+A partial eclipse leaves the streets in daylight. Compare the sunlit
+roofs with the shadows beside them. The shadows soften as the direct
+sunlight fades. The streetlights stay on their usual schedule.
+
+**Los Angeles · 18:12:13.2 UTC.** The camera is centred on City Hall.
+The Moon covers 48.83% of the Sun’s apparent disk in this model.
+
+| April 7 · ordinary daylight | April 8 · partial eclipse |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1712513533200,0,0,1500"><img src="../gallery/la-eclipse-before.webp" alt="Daylight on the blocks around Los Angeles City Hall"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1712599933200,0,0,1500"><img src="../gallery/la-eclipse-partial.webp" alt="The same City Hall blocks under the partial eclipse"></a> |
+
+**Baker · 18:10 UTC.** Both drives start at 16:45:40.827 UTC. By the
+time the car reaches the 142.005 km mark, 5,059,173 ms have elapsed.
+Look for the tall red thermometer and its shadow across the road.
+The drive uses the clock at the car, including elapsed time.
+
+| April 7 · ordinary daylight | April 8 · partial eclipse |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1712508340827,142004660,7000,baker"><img src="../gallery/drive-eclipse-before.webp" alt="Baker Boulevard in ordinary desert sunlight"></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1712594740827,142004660,7000,baker"><img src="../gallery/drive-eclipse-partial.webp" alt="Baker Boulevard in dimmer light at the same hour during the eclipse"></a> |
+
+Open a still for its exact camera. These clear-sky views use the public
+terrain without personal artwork. They reconstruct illumination on the
+current map. Buildings and traffic reflect the simulation. No historical
+weather observations enter these views. Older downloads that predate eclipse support
+will show ordinary sunlight on both days.
+
 ## Check the Sun against the clock
 
 At summer solar noon, a one-metre pole on level ground casts roughly
@@ -165,6 +193,12 @@ the clean frame before every draw prevents an unmoving scene from
 getting darker over time. The geographic camera receives the original
 city colours and applies the eclipse once after combining its layers.
 
+The [drive](../../src/tripview.blood) shades the final camera position,
+including the side view along Baker Boulevard. The clock includes any
+time spent in a queue. Terrain slopes and cast shadows use the same
+loss of direct sunlight. The scene applies the remaining exposure to
+the ground and weather together, once before fitting the glyphs.
+
 The [city tests](../../src/solareclipsecitytests.blood) exercise a
 held clock, a foreground change in the last glyph, a rewind and an
 unaffected daylight view. Comparing the Vegas tile gains against
@@ -182,6 +216,30 @@ days. Each pair below places the eclipse on the second day.
 | Las Vegas Strip | 36.1142 | −115.1728 | 3007 | 1697214395300 | 1697300795300 |
 | LA City Hall | 34.053762 | −118.242921 | 3007 | 1712513533200 | 1712599933200 |
 
+
+### Comparing the finished glyphs
+
+On December 29, 2026, we rendered 25 full ASCII views on macOS against
+`faada82c`, holding place, time, zoom and public maps fixed. All 16
+controls matched byte for byte, including twilight, night and the
+previous day. The nine eclipse frames darkened locally. The values below
+compare the same April 8 clock with and without the new lighting.
+The pictures above use consecutive days so either view can be replayed.
+
+| Camera | Mean luma | Luma spread | Bright pixels |
+| --- | ---: | ---: | ---: |
+| Dallas at 15,600 km | 87.77 → 63.49 | 46.23 → 34.37 | 2.30% → 0.41% |
+| Dallas at 7,000 km | 103.63 → 50.59 | 47.06 → 28.38 | 3.83% → 0.00% |
+| LA City Hall at 1.5× | 134.16 → 98.30 | 52.38 → 41.16 | 8.36% → 0.25% |
+| Baker Boulevard at 7× | 143.52 → 102.43 | 49.19 → 38.20 | 16.69% → 0.06% |
+
+Each measurement uses all pixels of the central 128 × 74 whole glyphs.
+Luma uses 0.2126 red, 0.7152 green and 0.0722 blue on the displayed
+0–255 channels. Spread is the population standard deviation. A bright
+pixel has at least one channel above 250. Wider views of LA at 0.45×
+and Baker at 2.5× showed similar losses in mean luma, 27% and 28%.
+These are renderer comparisons. Exposure in a real photograph depends
+on the camera and the atmosphere.
 
 ## Rebuild the comparison
 
@@ -207,4 +265,19 @@ selects 128 × 74 whole characters starting at column 192 and row 82.
 The animation runs at ten frames per second. Its WebP poster uses frame
 30, counting from zero. The second command checks the committed crops.
 Both commands decode every output frame and reject non-ASCII cells.
-Run `tools/gallery.sh check` for the entire archive.
+To reproduce the street comparisons, use the [LA](../la/README.md)
+and [drive](DRIVE.md) public surveys in a separate directory. The
+[LA](../../tools/la-shots.txt) and [drive](../../tools/drive-shots.txt)
+capture lists use the same crop as the Earth views. These two commands
+rebuild their respective galleries, including the four eclipse stills.
+
+```sh
+tools/gallery.sh render --la ../public-maps ../la-review
+tools/gallery.sh render --drive ../public-maps ../drive-review
+tools/gallery.sh check
+```
+
+The final command checks the complete committed archive. The worker
+tests for [Earth](../../tests/earth.cjs), [LA](../../tests/la.cjs)
+and [the drive](../../tests/drive.cjs) compare full 2560 × 1664 frames
+with native captures and repeat a previous view after a clock change.
