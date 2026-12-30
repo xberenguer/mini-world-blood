@@ -231,55 +231,71 @@ fn south_signal(phase:i32)->u32 {
     if phase<SOUTH_GREEN {0x44ffad} else if phase<SOUTH_GREEN+4000 {0xffbf30} else {0xff3231}
 }
 
-// Current closures are on the calendar clock, even when the motion
-// clock is being accelerated. Las Vegas Blvd reopens south of Russell.
-// The existing northbound I-15 work zone starts at the Tropicana deck.
+// OSM 2026-12-26 via strip_xy. First full metre south of West Reno
+// (137492737), northbound at East Reno (530533356). EB West Tropicana
+// starts its restriction beyond Valley View (13315752964) and ends at
+// Las Vegas Blvd (13130044223). See docs/NYEGATES.md.
+const NYE_RENO_SB:i32=830
+const NYE_RENO_NB:i32=3704
+const NYE_TROP_BEGIN:i32=2729
+const NYE_TROP_END:i32=4238
+
 @derive(Copy,Eq)
-enum SouthRestriction { Open, StripDiversion, I15Work }
+enum SouthRestriction { Open, StripDiversion, I15Work, WestTropicana }
 fn south_open(id:i32,metre:i32,restriction:SouthRestriction)->bool {
     if restriction==.I15Work && id==SOUTH_I15_NB && metre>=3625 {return false}
+    if restriction==.WestTropicana && id==SOUTH_TROP_WEST_EB {
+        return metre<NYE_TROP_BEGIN || metre>=NYE_TROP_END
+    }
     if restriction!=.StripDiversion {return true}
-    if id==SOUTH_STRIP_SB {return metre>=2100}
-    if id==SOUTH_STRIP_NB {return metre<2425}
+    if id==SOUTH_STRIP_SB {return metre>=NYE_RENO_SB}
+    if id==SOUTH_STRIP_NB {return metre<NYE_RENO_NB}
     true
 }
 
 // south_follow leaves over 10 m between centres. At most two
-// tickets per lane can occupy the final 16 m before Russell.
+// tickets per lane can occupy the final 16 m before a boundary.
 @derive(Copy)
 struct SouthOpening {
     closed:i64= -1,count:u64=0
     tickets:[i64;2]=[0i64;2],alpha:[i32;2]=[256i32;2]
 }
 
-// Only during the bounded replay tail after the assumed NYE reopening.
-// Each lane advances in ticket order. The last ticket already inside
-// the closure at the preceding millisecond could not have entered.
-// Reconstruct the queue, including upstream stops and off-screen cars.
-// A northbound arrival still short of Russell can enter after release.
+// A trip already diverted must not reappear mid-block on release.
+// Recover its last ticket once per affected lane in the bounded tail.
+// Preserve the exposure of the two nearest eligible upstream cars.
 priv fn south_opening(r:SouthRoad,lane:i32,selected:i64,motion:i64)->SouthOpening {
+    if r.id==SOUTH_TROP_WEST_EB {
+        return south_release_at(r,lane,selected,motion,NYE_WEST_END,NYE_TROP_BEGIN)
+    }
+    if r.id>SOUTH_STRIP_NB {return SouthOpening{}}
+    let limit=if r.id==SOUTH_STRIP_SB {NYE_RENO_SB} else {NYE_RENO_NB}
+    south_release_at(r,lane,selected,motion,NEWYEAR_2027+7200000,limit)
+}
+
+priv fn south_release_at(r:SouthRoad,lane:i32,selected:i64,motion:i64,release:i64,limit:i32)->SouthOpening {
     let opening=SouthOpening{}
-    let release=NEWYEAR_2027+7200000
     let age=selected-release
-    if r.id>SOUTH_STRIP_NB || age<0 || age>=SOUTH_EVENT_TAIL.to_i64() {return opening}
+    if age<0 || age>=SOUTH_EVENT_TAIL.to_i64() {return opening}
     let prior=motion-age-1
     let t=vegas_date(release-1)
     let d=south_demand(r,south_clock(prior,(0,0)))
     d.route=r.id
     d.event=south_event(release-1)
     d.stadium=stadium_admission(release-1,t)
-    d.shift=workzone_shift(release-1,t)
+    if r.id<=SOUTH_STRIP_NB {d.shift=workzone_shift(release-1,t)}
     let cars=[SouthCar{};256]
     let n=south_lane(mut cars,r,lane,prior,d)
-    let blend=r.id==SOUTH_STRIP_NB && age<8192
+    let blend=r.id!=SOUTH_STRIP_SB && age<8192
     for i in 0u64..n {
         let m=cars[i].metres.to_i32()
-        if !south_open(r.id,m,.StripDiversion) {opening.closed=cars[i].ticket}
-        else if blend && 2425-m<16 && opening.count<2 {
+        let passed=if r.id==SOUTH_STRIP_SB {m<limit} else {m>=limit}
+        if passed {opening.closed=cars[i].ticket}
+        else if blend && limit-m<16 && opening.count<2 {
             // Start at this ticket's projected T-1 exposure, even if
             // it subsequently crosses the line. Use service_fade's
             // selected-clock cadence without looking up another date.
-            let from=lamp_fade(2425-m,16)
+            let from=lamp_fade(limit-m,16)
             opening.tickets[opening.count]=cars[i].ticket
             opening.alpha[opening.count]=from+(256-from)*(age.to_i32()/32)/256
             opening.count+=1
@@ -296,10 +312,12 @@ priv fn south_last_closed(r:SouthRoad,lane:i32,selected:i64,motion:i64)->i64 {
 priv fn south_ticket_fade(id:i32,ticket:i64,metre:i32,edge:i32,rule:SouthRestriction,opening:SouthOpening)->i32 {
     let distance=edge
     if rule==.StripDiversion {
-        distance=std.num.min(edge,if id==SOUTH_STRIP_SB {metre-2100} else {2425-metre})
+        distance=std.num.min(edge,if id==SOUTH_STRIP_SB {metre-NYE_RENO_SB} else {NYE_RENO_NB-metre})
+    } else if rule==.WestTropicana {
+        distance=std.num.min(edge,if metre<NYE_TROP_BEGIN {NYE_TROP_BEGIN-metre} else {metre-NYE_TROP_END})
     }
     let fade=if distance>=16 {256i32} else {lamp_fade(distance,16)}
-    if id==SOUTH_STRIP_NB && rule==.Open {
+    if opening.count>0 && rule==.Open {
         for i in 0u64..opening.count {
             if ticket==opening.tickets[i] {return std.num.min(fade,opening.alpha[i])}
         }
@@ -308,6 +326,7 @@ priv fn south_ticket_fade(id:i32,ticket:i64,metre:i32,edge:i32,rule:SouthRestric
 }
 
 priv fn south_car_rule(id:i32,car:SouthCar,t:VegasTime,closed:i64,route:SouthRestriction)->SouthRestriction {
+    if id==SOUTH_TROP_WEST_EB && car.ticket<=closed {return .WestTropicana}
     if id<=SOUTH_STRIP_NB && (car.ticket<=closed || strip_diversion(t,car.paint)) {
         return .StripDiversion
     }
@@ -338,6 +357,7 @@ fn south_project(mut view:[u32],pan:Pan,selected:i64,motion:i64,t:VegasTime,even
     let stadium=stadium_admission(selected,t)
     let day=std.num.clamp(t.daylight,0,256)
     let restriction=if party_closure(t) {SouthRestriction.StripDiversion} else {SouthRestriction.Open}
+    let west=nye_west_order(selected)
     let strip=workzone_shift(selected,t)
     let trop=tropicana_work(selected,t)
     let advance=south_track_work(selected,trop)
@@ -376,7 +396,9 @@ fn south_project(mut view:[u32],pan:Pan,selected:i64,motion:i64,t:VegasTime,even
                 demand.shift=advance.shift
                 if demand.shift.elapsed>=0 && demand.shift.elapsed<demand.shift.finish {continue}
             }
-            let route=if shift && lane==0 && id==SOUTH_I15_NB {SouthRestriction.I15Work} else {SouthRestriction.Open}
+            let route=if shift && lane==0 && id==SOUTH_I15_NB {SouthRestriction.I15Work}
+                else if west && id==SOUTH_TROP_WEST_EB {SouthRestriction.WestTropicana}
+                else {SouthRestriction.Open}
             let slot=south_book_slot(id,lane,through)
             let n=if slot>=0 && slot.to_u64()<books.len() {
                 booked_south(mut cars,road,lane,motion,demand,mut books[slot.to_u64()])
@@ -384,7 +406,9 @@ fn south_project(mut view:[u32],pan:Pan,selected:i64,motion:i64,t:VegasTime,even
             let first=south_track_first(road,lane)
             let end=south_track_last(road,lane)
             let segment=road.size-2
-            let opening=if n>0 && id<=SOUTH_STRIP_NB {south_opening(road,lane,selected,motion)} else {SouthOpening{}}
+            let opening=if n>0 && (id<=SOUTH_STRIP_NB || id==SOUTH_TROP_WEST_EB) {
+                south_opening(road,lane,selected,motion)
+            } else {SouthOpening{}}
             for j in 0u64..n {
                 let car=cars[j]
                 let metre=car.metres.to_i32()
