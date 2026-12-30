@@ -62,12 +62,13 @@ async function frame(ms,east,north,zoom,reports) {
 (async () => {
   await ask({kind:'start',files},'ready');
   assert.equal(requests.size,0);
+  // These views also include the interpolated seasonal ground observations.
   // Pin the public fallback at the quay and the LA pilot rendezvous.
   // A clock seek must restore the entire frame, including hull shadows.
   for (const [ms,e,n,z,first,later] of [
     [1798478546000,-1599000,-35920000,6000,
-      '5e9a2e9bb682e249662cf2f9c911555965d7c49d18a1d2c0f45f5a567cc704fc',
-      '68449ba7ec44bb6e3efe44d468baf4048d3424de95e5f41df756d36b7ad36f46'],
+      '6a80683cce7a734e30a622ba334607bae85190362fe1179bfbde54b48cd4ff13',
+      'ee345d761fa519241be2ef03c7c947db5ad574ab25d45905aa310ca2448ee39c'],
     [1798569698000,-47000,-40520000,6600,
       '9260ec2235853cf8b9599f5ca01c47505d7606369b8897574cc8055224428fec',
       'bf7b5c9f658e53c20321ce58f5f4b509aacbc161ad355ad24fba1a9211c2b0a4']
@@ -81,7 +82,7 @@ async function frame(ms,east,north,zoom,reports) {
   // Daytime ferry, channel sailboats and measured profiles at Playa del Rey.
   for (const [args,expected] of [
     [[1798582744750,-19060000,-8734000,13000],'1c1ad6ff45d2e960b24fae7cc1816d04df643f3426e76fc2efb30a796e1e11b5'],
-    [[1798581666500,3611000,-32477000,12500],'952099a411201efc0f17335bfa25c034b3435354e546633503c629452053dbe1'],
+    [[1798581666500,3611000,-32477000,12500],'19aa27983222893d49d0915a3670af277c8f936d3ffb7194f2e27fe857f73430'],
     [[1798582662000,-19732000,-10096000,7000],'da85b7b821188c00060686c6312ee674d68948662cfda797d0962b4542ae3a0c'],
   ]) {
     assert.equal(await frame(...args),expected);
