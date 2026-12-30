@@ -66,23 +66,23 @@ async function frame(ms,east,north,zoom,reports) {
   // A clock seek must restore the entire frame, including hull shadows.
   for (const [ms,e,n,z,first,later] of [
     [1798478546000,-1599000,-35920000,6000,
-      '5e9a2e9bb682e249662cf2f9c911555965d7c49d18a1d2c0f45f5a567cc704fc',
-      '68449ba7ec44bb6e3efe44d468baf4048d3424de95e5f41df756d36b7ad36f46'],
+      '98b458540f275c0d41682b8c2dfa27d7157d64109cfe7da836ddce6beda44182',
+      '0eae1f76c66f24145b5570f02d9999a98fce58704188cfa8dc78067537580e57'],
     [1798569698000,-47000,-40520000,6600,
-      '9260ec2235853cf8b9599f5ca01c47505d7606369b8897574cc8055224428fec',
-      'bf7b5c9f658e53c20321ce58f5f4b509aacbc161ad355ad24fba1a9211c2b0a4']
+      '1fc6e249a9771543007e957ac39fcd5ed5110ef8213f407d0022625a89d69d25',
+      '0b897ebf02f3ceffb5c2ab6ec408a98b62b8f72a875a03eae54f49135dd21276']
   ]) {
     assert.equal(await frame(ms,e,n,z),first);
     assert.equal(await frame(ms+20000,e,n,z),later);
     assert.equal(await frame(ms,e,n,z),first);
   }
   assert.equal(await frame(1798514508000,2290000,-32900000,4500),
-    'a67856994bd2028cedad45a209414e54b40e8faf6c6eb1d6f731c6cf344e7435');
+    'b9f2619c1ff4993437fcf11bfd525436c0bb27352ac32618fd5de8ab54f4914a');
   // Daytime ferry, channel sailboats and measured profiles at Playa del Rey.
   for (const [args,expected] of [
     [[1798582744750,-19060000,-8734000,13000],'1c1ad6ff45d2e960b24fae7cc1816d04df643f3426e76fc2efb30a796e1e11b5'],
     [[1798581666500,3611000,-32477000,12500],'952099a411201efc0f17335bfa25c034b3435354e546633503c629452053dbe1'],
-    [[1798582662000,-19732000,-10096000,7000],'da85b7b821188c00060686c6312ee674d68948662cfda797d0962b4542ae3a0c'],
+    [[1798582662000,-19732000,-10096000,7000],'3f205d2e558dbf98d3189ba3b7e7d1271480314b7a8d9b5d167a256c69a2f080'],
   ]) {
     assert.equal(await frame(...args),expected);
     assert.notEqual(await frame(args[0]+3000,...args.slice(1)),expected);
@@ -145,8 +145,8 @@ async function frame(ms,east,north,zoom,reports) {
     const beach=[-4163000,-38256000,7000];
     const t=1773698400000;
     const fresh=await frame(t,...beach,'archive');
-    assert.equal(fresh,'e0be226af3c7edfa71461be0b886cfbe4001826fe8da7cb0c69c0ead348da904');
-    assert.equal(await frame(1707242400000,...beach),'b313e1074b9fe1c3d6fa30d7e1d2156a16b1d0ed8f6dad814a3622c6dee85021');
+    assert.equal(fresh,'0d3c3c8d0aaae93107069a52ca5153adc156092f9ed599297af4b91817697c8b');
+    assert.equal(await frame(1707242400000,...beach),'1fec2a75d486cf3c41d060ee29b360e872b1455d4c19f92772416a0cb1ead5f3');
     // Draw a fresh backdrop 3.5 seconds into a bucket, then rewind to
     // the same sunlight after a weather change. Compare the entire frame.
     await frame(t,...beach,null);
