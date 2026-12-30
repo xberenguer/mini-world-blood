@@ -27,6 +27,39 @@ the poles, Los Angeles and within the valley. Check the night exposure
 as city lights resolve into individual sources, the heading during the
 whole trip and the exact centre and 1× field on arrival.
 
+## Checking the change in light over the valley
+
+The smaller views sample the same registered night map used in the valley.
+Three filtered copies retain the position and relative strength of the
+Strip, individual neighborhoods and dark terrain. They overlap the
+regional night measurements as the camera pulls away. Existing lamps
+enter the exposure curve before daytime light, traffic and printable
+characters. An absent regional map leaves the measurement underneath.
+This is a visual exposure model. Pixel brightness does not measure lux.
+
+The desktop proof uses the interactive geographic compositor, ground
+cache and printable output with the selected UTC instant. Run it in a
+private staging directory with the desktop maps, including the matching
+region pair. It accepts up to 48 groups of UTC milliseconds, latitude
+and longitude in millionths of a degree, and altitude in metres.
+
+```sh
+./mini-world --atlas-views \
+  1798434000000 36119627 -115173984 78000 \
+  1798434000000 36119627 -115173984 103999 \
+  1798434000000 36119627 -115173984 104000 \
+  1798434000000 36119627 -115173984 104001 \
+  1798434000000 36119627 -115173984 220000 \
+  1798434000000 36119627 -115173984 78000
+cmp atlas-0.ppm atlas-5.ppm
+```
+
+Check the **same geographic areas** at each height. A screen rectangle
+changes its ground footprint with every step. Compare a bright commercial
+strip, housing, a park and an unlit ridge separately. Repeat at midday
+and both sides of sunset. Compare matching source and input hashes across
+hosts, including optional layers. Keep private captures out of Git.
+
 ## Registration and coverage
 
 The shared local projection uses two oblique ground vectors. Their
