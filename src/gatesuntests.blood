@@ -1,0 +1,122 @@
+namespace projector
+
+test "Golden Gate sun requires independent survey and surface permission and only two full tiles" {
+    let counts=[0u8;12]
+    let total=0i32
+    for r in GATE_GRADE_RUNS {
+        for y in r.1..=r.2 {
+            let i=(r.0-NORTH_LEFT)/2-332
+            let j=(y-NORTH_TOP)/2-251
+            counts[(j*6+i).to_u64()]+=1
+            total+=1
+        }
+    }
+    assert total==14 && GATE_U==333 && GATE_V==251
+    for k in 0u64..12 {
+        assert (counts[k]==4)==(k==1 || k==2)
+    }
+    let n=North{light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32),hotels:NUGGET_SITE,carson:true}
+    let all=NorthTowers{fq_south:true,cortez:true,carson:true,golden_gate:true}
+    let veto=north_towers_visible(all,n)
+    assert !veto.golden_gate && veto.fq_south && veto.cortez && veto.carson
+    n.golden_gate=true
+    let stale=north_towers_visible(NorthTowers{},n)
+    assert !stale.golden_gate
+    n.hotels=0
+    let only=north_towers_visible(all,n)
+    assert only.golden_gate && !only.carson
+    let g=SolarGrid{epoch:17,fq_south:true,cortez:true,shade:.Some(Vec.filled(1,0u8))}
+    north_towers_install(mut g,only)
+    assert g.golden_gate && g.epoch== -1
+    assert g.shade is .None
+    g.epoch=18
+    north_towers_install(mut g,only)
+    assert g.epoch==18
+    north_towers_install(mut g,NorthTowers{fq_south:true,cortez:true})
+    assert !g.golden_gate && g.epoch== -1
+}
+
+test "Golden Gate sun clips both axes to open ground and preserves mixed pixels and the covered drive" {
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    for j in 239u64..264 {
+        for i in 320u64..347 {raw[33+2*(j*2880+i)]=15}
+    }
+    let row=251u64*768
+    let shade=Vec.filled(SUN_TILES,0u8)
+    raw[33+2*(251u64*2880+340)]=7
+    raw[32+2*(251u64*2880+341)]=1
+    gate_ground_sun(mut shade,raw,0,0,true,0.0,1,256)
+    assert shade[row+333]==0 && shade[row+337]==0 && shade[row+338]==255
+    assert shade[row+340]==0 && shade[row+341]==0
+    assert shade[row+344]==255 && shade[row+345]==128 && shade[row+346]==0
+    shade[row+345]=191
+    gate_ground_sun(mut shade,raw,0,0,true,0.0,1,256)
+    assert shade[row+345]==191
+    for c in mut shade {c=0}
+    gate_ground_sun(mut shade,raw,340,0,true,0.0,1,256)
+    assert shade[row+4]==255 && shade[row+5]==128 && shade[row+6]==0
+    for c in mut shade {c=0}
+    gate_ground_sun(mut shade,raw,0,0,false,0.0,1,256)
+    for j in 252u64..255 {assert shade[j*768+333]==0 && shade[j*768+334]==0}
+    assert shade[255*768+333]==255 && shade[255*768+334]==255
+    assert shade[262*768+333]==128 && shade[263*768+333]==0
+    assert shade[255*768+332]==0 && shade[255*768+335]==0
+    for c in mut shade {c=0}
+    gate_ground_sun(mut shade,raw,0,0,false,0.0,-1,256)
+    assert shade[240*768+334]==128 && shade[239*768+334]==0
+    assert shade[247*768+334]==255 && shade[248*768+334]==0
+}
+
+test "Golden Gate sun restores six roofs with identical normal and sparse incoming rays" {
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    raw[32+2*(251u64*2880+332)]=13
+    raw[32+2*(252u64*2880+332)]=12
+    raw[32+2*(250u64*2880+333)]=13
+    raw[32+2*(250u64*2880+334)]=12
+    let limits=Vec.filled(SUN_TILES,0i32)
+    let shade=Vec.filled(SUN_TILES,0u8)
+    let east=MapPin{x:1.1}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],0,0,east,[],NorthTowers{golden_gate:true})
+    let g=SolarGrid{golden_gate:true,data:.Some(move raw)}
+    let full=gate_roof_light(g,east,limits)
+    let small=gate_roof_light(g,east,[])
+    for i in 0u64..4 {assert full[i]==small[i]}
+    assert small[0]==255 && small[1]==128 && small[2]==0 && small[3]==128
+    assert gate_roof_weight(small,-201,-1166)==192
+    let south=gate_roof_light(g,MapPin{y:1.1},[])
+    assert south[0]==255 && south[1]==128 && south[2]==0 && south[3]==128
+    let night=gate_roof_light(g,MapPin{},[])
+    for c in night {assert c==0}
+}
+
+test "Golden Gate sun protects only the 19 registered samples before ordinary and wide filtering" {
+    let ink=0x92836fu32
+    let g=SolarGrid{golden_gate:true,gate_roof:[255u8,128,0,128],strength:100}
+    g.roofs.shade=Vec.filled(4*SUN_TILES,255u8)
+    let w=WideSun{bands:2,left:NORTH_LEFT,strength:100,golden_gate:true,gate_roof:[255u8,128,0,128],
+        field:Vec.filled(WS_BYTES,255u8),ground:Vec.filled(WS_AREA,0xffffffffffffffffu64)}
+    let shade=Vec.filled(SUN_TILES,0u8)
+    let closed=[0u8;676]
+    let roofs=0i32
+    let walls=0i32
+    for y in -1167i32..= -1162 {
+        let row=[ink;11]
+        solar_samples(mut row,-203,y,g,shade,closed,NORTH_LEFT,0,[])
+        for i in 0u64..11 {
+            let x=i.to_i32()-203
+            let piece=gate_piece(x,y)
+            if piece==1 {roofs+=1}
+            if piece==2 {walls+=1}
+            let power=if piece==2 {0i32} else if piece==0 {100}
+                else if y== -1166 {75} else if x<= -200 {100} else if x<= -198 {50} else {0}
+            let want=if power==0 {ink} else {solar_tone(ink,power)}
+            assert row[i]==want && wide_shade(w,ink,x,y,2)==want
+        }
+    }
+    assert roofs==6 && walls==13
+    w.golden_gate=false
+    assert wide_shade(w,ink,-202,-1164,2)==solar_tone(ink,100)
+    w.golden_gate=true
+    w.strength=0
+    assert wide_shade(w,ink,-201,-1167,2)==ink
+}
