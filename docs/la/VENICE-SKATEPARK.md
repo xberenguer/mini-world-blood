@@ -1,5 +1,9 @@
 # Venice Skatepark
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784402075000,-21571000,-7092000,32000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-venice-deep.webp"><img src="../gallery/la-venice-deep.gif" alt="A skater carves through the deep end while the next group watches beside the coping."></picture></a>
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784402059000,-21564000,-7111000,32000"><img src="../gallery/la-venice-snake.webp" alt="Sunlit concrete transitions in the snake run at Venice."></a>
+
 [Whole park](https://xberenguer.github.io/mini-world-blood/la/#view=1784402059000,-21571000,-7109000,15600) ·
 [Deep bowl](https://xberenguer.github.io/mini-world-blood/la/#view=1784402059000,-21571000,-7092000,32000) ·
 [Snake run](https://xberenguer.github.io/mini-world-blood/la/#view=1784402059000,-21564000,-7111000,32000) ·

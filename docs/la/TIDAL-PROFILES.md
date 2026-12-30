@@ -1,5 +1,11 @@
 # Where the tide reaches the sand
 
+**Hermosa Beach, November 8, 2026** · Same view at 8 AM and 2:24 PM Pacific.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1794153600000,-15054800,-21241700,7000"><img src="../gallery/la-hermosa-high.webp" alt="Hermosa Beach near high tide at 8 in the morning on November 8."></a>
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1794176640000,-15054800,-21241700,7000"><img src="../gallery/la-hermosa-low.webp" alt="Wider exposed sand at the same camera at 2:24 in the afternoon."></a>
+
 [Santa Monica south of the pier](https://xberenguer.github.io/mini-world-blood/la/#view=1794153600000,-23489800,-4816800,7000) · [Venice](https://xberenguer.github.io/mini-world-blood/la/#view=1794176640000,-22099300,-6573900,7000) · [Manhattan Beach](https://xberenguer.github.io/mini-world-blood/la/#view=1794153600000,-15934500,-18698400,7000) · [Hermosa](https://xberenguer.github.io/mini-world-blood/la/#view=1794176640000,-15054800,-21241700,7000) · [Rosie's](https://xberenguer.github.io/mini-world-blood/la/#view=1794176640000,9020000,-33229400,7000)
 
 These camera links use the LA viewer after its next coastal build. The

@@ -8,6 +8,8 @@ December 27, 2026. **Live** returns to the current time in Los Angeles.
 
 [Meet the dogs at Rosie's](ROSIE.md), [watch a beach patrol](BEACH-PATROL.md),
 [play doubles](BEACH-COURTS.md) or [follow the Santa Monica cycle path](BEACH-PATH.md).
+[Follow a skater through the deep bowl](VENICE-SKATEPARK.md) or
+[compare two tides at Hermosa](TIDAL-PROFILES.md).
 [Find a waterfront table](WATERFRONT.md) before the [evening pier lights](BELMONT.md).
 
 [Compare ground detail](GROUND.md) in the mountains and among houses.
