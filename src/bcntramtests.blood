@@ -1,0 +1,125 @@
+namespace projector
+
+priv fn tram_test_time(ms:i64)->TramTime {
+    tram_clock(bcn_clock(ms,LaView{}),ms)
+}
+
+test "Barcelona aerial terminals keep local hours through CET, CEST and Christmas" {
+    // Winter, March opening, both DST Sundays, summer's inclusive
+    // last day, the two autumn closing changes and New Year's Day.
+    let begin=[1772272800000i64,1772357400000,1774773000000,1780216200000,
+        1780302600000,1789115400000,1789201800000,1792920600000,
+        1793352600000,1793440800000,1798106400000,1798279200000,1798797600000]
+    let end=[1772296200000i64,1772388000000,1774803600000,1780246800000,
+        1780336800000,1789149600000,1789232400000,1792951200000,
+        1793383200000,1793464200000,1798129800000,1798302600000,1798821000000]
+    for i in 0u64..begin.len() {
+        let a=begin[i]
+        let b=end[i]
+        assert !tram_test_time(a-1).open && tram_test_time(a).open
+        assert tram_test_time(b-1).open && !tram_test_time(b).open
+        assert tram_test_time(a).at==tram_test_time(a-1).at
+        assert tram_test_time(b).at==tram_test_time(b-1).at
+        assert tram_test_time(b).at!=tram_test_time(a).at
+    }
+    let left=tram_test_time(1798129800000).at
+    for i in 0i64..40 {
+        let t=tram_test_time(1798192800000+600000*i)
+        assert !t.open && t.at==left && t.lift==0.0
+    }
+    assert tram_test_time(1798279200000).at==left
+}
+
+test "Barcelona aerial two cars stay on opposite wires without a Jaume I dwell" {
+    assert bcn_tram_replaces(128303) && bcn_tram_replaces(131110)
+    for gid in [32567u64,32569,32570,17398,17400,128302,131111] {assert !bcn_tram_replaces(gid)}
+    let west=tram_rail(0.0)
+    let mid=tram_rail(TRAM_LEFT)
+    let east=tram_rail(TRAM_LENGTH)
+    assert std.f64.abs(west.e-211.361)<0.001 && west.z==57.0
+    assert std.f64.abs(mid.n+1657.330)<0.001 && mid.z==101.0
+    assert std.f64.abs(east.e-1488.157)<0.001 && east.z==70.0
+    let first=1782043200000i64
+    let p=tram_test_time(first)
+    assert p.at==0.0 && p.open
+    assert tram_test_time(first+70000).at==p.at
+    assert tram_test_time(first+550000).at==TRAM_LENGTH
+    assert tram_test_time(first+600000).at==TRAM_LENGTH
+    assert tram_test_time(first+1200000).at==0.0
+    let prev=west
+    for i in 0i64..1201 {
+        let time=tram_test_time(first+1000*i)
+        let a=tram_seat(time.at,3.0)
+        let b=tram_seat(TRAM_LENGTH-time.at, -3.0)
+        assert a.z>54.0 && a.z<=101.0 && b.z>54.0 && b.z<=101.0
+        let dx=a.e-b.e
+        let dy=a.n-b.n
+        assert dx*dx+dy*dy>35.99
+        let point=tram_rail(time.at)
+        let e=point.e-prev.e
+        let n=point.n-prev.n
+        let h=point.z-prev.z
+        assert e*e+n*n+h*h<4.8*4.8
+        if std.f64.abs(time.at-TRAM_LEFT)<12.0 {assert e*e+n*n>7.0}
+        prev=point
+    }
+}
+
+test "Barcelona aerial lift reaches boarding before departure and serves only the restaurant at night" {
+    let first=1782043200000i64
+    assert tram_test_time(first).lift==0.0
+    assert tram_test_time(first+30000).lift>10.0
+    assert tram_test_time(first+65000).lift==70.0
+    assert tram_test_time(first+550000).lift==70.0
+    assert tram_test_time(first+599999).lift==0.0
+    let dinner=1798653600000i64
+    let a=tram_test_time(dinner-1)
+    let b=tram_test_time(dinner+60000)
+    let c=tram_test_time(1798668000000)
+    assert a.dinner==0 && b.dinner==256 && c.dinner==0
+    assert !a.open && !b.open && !c.open && a.at==b.at && b.at==c.at
+    assert a.lift==0.0 && b.lift==75.0 && c.lift==0.0
+}
+
+test "Barcelona aerial live pass respects occlusion and reproduces the crossing on return" {
+    let v=LaView{east:914.0,north: -1580.0,zoom:22.5}
+    let g=Vec.filled(1280*832,0x124468u32)
+    let a=Vec.filled(g.len(),0x124468u32)
+    let d=Vec.filled(g.len(),65535u16)
+    let ms=1782043504000i64
+    let t=bcn_clock(ms,v)
+    let l=basin_light(t,Conditions{})
+    bcn_tram(mut g,d,v,l,0.0,t,ms)
+    for i in 0u64..g.len() {assert g[i]==0x124468;d[i]=0}
+    bcn_tram(mut g,d,v,l,0.0,t,ms)
+    bcn_tram(mut a,d,v,l,0.0,bcn_clock(ms+1200,v),ms+1200)
+    let changed=0i32
+    let painted=0i32
+    for i in 0u64..g.len() {
+        if g[i]!=a[i] {changed+=1}
+        if g[i]!=0x124468 {painted+=1}
+        a[i]=0x124468
+    }
+    assert painted>400 && changed>90
+    bcn_tram(mut a,d,v,l,0.0,t,ms)
+    for i in 0u64..g.len() {assert g[i]==a[i]}
+    bcn_tram_shadow(mut d,v,BasinLight{},0.0)
+    for i in 0u64..g.len() {assert d[i]==0}
+}
+
+test "Barcelona aerial shadows leave openings and ignore offsite cameras" {
+    let v=LaView{east:1488.0,north: -1537.0,zoom:9.0}
+    let d=Vec.filled(1280*832,0u16)
+    let l=basin_light(bcn_clock(1782043200000,v),Conditions{})
+    bcn_tram_shadow(mut d,LaView{east:363.8,north:1842.4,zoom:32.0},l,0.0)
+    for i in 0u64..d.len() {assert d[i]==0}
+    bcn_tram_shadow(mut d,v,l,0.0)
+    let hit=0i32
+    for i in 0u64..d.len() {
+        if d[i]!=0 {
+            assert d[i]==65535
+            hit+=1
+        }
+    }
+    assert hit>1000 && hit<40000
+}

@@ -118,7 +118,7 @@ fn bcn_lamp_gap(mask:[u32],e:f64,n:f64)->f64 {
     1.0-0.77*roof_curve(k.to_f64()/118.0)
 }
 
-priv fn bcn_terrain(mut g:[u32],land:[u8],v:LaView,t:VegasTime,l:BasinLight,ref_z:f64,
+priv fn bcn_terrain(mut g:[u32],solid:[u16],land:[u8],v:LaView,t:VegasTime,l:BasinLight,ref_z:f64,
         area:[u32],lamps:[u32]) {
     let ambience=if area.len()==BCR_WORDS {
         roof_curve((0.95-v.zoom)/0.72)*(1.0-l.level.to_f64()/65536.0)
@@ -135,11 +135,18 @@ priv fn bcn_terrain(mut g:[u32],land:[u8],v:LaView,t:VegasTime,l:BasinLight,ref_
     let sun=l.strength.to_f64()*1.14
     let summer=if t.month>=6 && t.month<=9 {14i32} else {0}
     let scale=std.f64.clamp(v.zoom*0.125,0.05,1.0)
+    // Use the same quotient as la_ground for every row, without
+    // accumulating a horizontal step or rounding the camera.
+    let column=[0.0f64;1280]
+    for x in 0u64..1280 {column[x]=(x.to_f64()-640.0)/v.zoom}
     for y in 0..832 {
         let b=(416.0-y.to_f64())/v.zoom
+        let sample=land.len()
+        let tone=0i32
         for x in 0..1280 {
             let i=1280*y+x
-            let p=la_ground_axes(v,(x.to_f64()-640.0)/v.zoom,b)
+            let p=la_ground_axes(v,column[x],b)
+            if solid[i]!=0 {continue}
             let q=bcn_ground(land,p,delta,ref_z)
             let u=(q.x+10244.0)*0.125
             let w=(9476.0-q.y)*0.125
@@ -159,14 +166,19 @@ priv fn bcn_terrain(mut g:[u32],land:[u8],v:LaView,t:VegasTime,l:BasinLight,ref_
                 let wave=bcn_grit(q.x+q.y*0.23,q.y-q.x*0.17,0.13)
                 bias=bias+(wave&7).to_i32()-3
             } else {
-                let pitch=if !outer {east*bcn_signed(land[at+4])+north*bcn_signed(land[at+5])}
-                    else if sun==0.0 {0.0}
-                    else {
-                        let dx=bcn_gradient(land,at,if col==0 {at} else {at-3},if col==6656 {at} else {at+3})
-                        let dy=bcn_gradient(land,at,if row==5760 {at} else {at+19971},if row==0 {at} else {at-19971})
-                        east*dx+north*dy
-                    }
-                bias=bias+std.f64.clamp(pitch*sun,-65.0,47.0).to_i32()
+                // Slope and sunlight agree at the same survey address.
+                // Never reuse the ray, texture, water or lamp coverage.
+                if sun!=0.0 && sample!=at {
+                    sample=at
+                    let pitch=if !outer {east*bcn_signed(land[at+4])+north*bcn_signed(land[at+5])}
+                        else {
+                            let dx=bcn_gradient(land,at,if col==0 {at} else {at-3},if col==6656 {at} else {at+3})
+                            let dy=bcn_gradient(land,at,if row==5760 {at} else {at+19971},if row==0 {at} else {at-19971})
+                            east*dx+north*dy
+                        }
+                    tone=std.f64.clamp(pitch*sun,-65.0,47.0).to_i32()
+                }
+                bias=bias+tone
                 if kind==3 || kind==4 {
                     bias=bias+speck+grain
                     let density=if outer {(land[at+2]>>4).to_u32()*17} else {land[at+3].to_u32()}
