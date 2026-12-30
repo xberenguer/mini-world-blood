@@ -176,7 +176,31 @@ def accepted(request):
     if time.monotonic() < deadline:
         return False
     path.unlink(missing_ok=True)
-    raise OSError("Open the updated wallpaper with the required map files.")
+    raise TimeoutError("Open the updated wallpaper with the required map files.")
+
+
+def confirmed(request, code):
+    """A timeout can also mean the projector was stopped or holding a gesture."""
+    try:
+        return accepted(request)
+    except TimeoutError:
+        name, region = next((name, region) for number, name, region in STOPS + REPLAYS
+                            if number == code)
+        if region == "Los Angeles":
+            files = ("earth.bin and the Los Angeles maps. For the wider region, including LAX, "
+                     "check la-basin.bin and la-regional-roads.bin")
+        elif region == "I-15":
+            files = "earth.bin, the LA survey, corridor.bin and the matching I-15 maps"
+        elif code == 136:
+            files = "earth.bin and barcelona.bin"
+        elif code == 101:
+            files = "earth.bin"
+        elif code >= 201:
+            files = "the map and the weather archive for that date"
+        else:
+            raise
+        raise TimeoutError(f"{name} was not confirmed. Check {files}. "
+                           "Restart the updated wallpaper with the regional maps and retry.") from None
 
 
 def zoom_controls(Gtk, Gdk, window, keys, bar, box, report):
@@ -642,10 +666,10 @@ def picker():
             else:
                 report("No matches. Try a place or an area like Lake Mead.")
 
-        def confirm():
+        def confirm(code):
             nonlocal pending
             try:
-                if not accepted(pending):
+                if not confirmed(pending, code):
                     return True
                 window.close()
             except OSError as e:
@@ -666,7 +690,7 @@ def picker():
                 return
             report("Opening weather replay…" if row.code >= 201 else "Moving the camera…")
             body.set_sensitive(False)
-            GLib.timeout_add(40, confirm)
+            GLib.timeout_add(40, confirm, row.code)
 
         def key(_, value, code, modifiers):
             if value == Gdk.KEY_Escape:
@@ -723,7 +747,7 @@ def main():
     code, name, _ = (exact or rows)[0]
     try:
         request = publish(code)
-        while not accepted(request):
+        while not confirmed(request, code):
             time.sleep(.04)
     except OSError as e:
         parser.error(str(e))

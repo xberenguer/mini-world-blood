@@ -47,6 +47,10 @@ python3 tools/vegas_places.py --go "Callville Bay"
 
 The Linux picker needs the complete Summerlin map. That covers Silverado Ranch Park. For regional stops such as Hemenway Harbor, add the [regional files](VALLEYWORK.md). Requests expire after three seconds. The picker sends named locations and zoom requests through separate private files in `XDG_RUNTIME_DIR`. It leaves desktop display scale, shortcuts and the clock queue alone.
 
+For **LAX**, type `LAX` and press Enter or run `python3 tools/vegas_places.py --go LAX`. Start the updated wallpaper with the regional Vegas maps, `earth.bin` and the [Los Angeles survey](la/BASIN.md). The airport needs the matching `la-basin.bin` and `la-regional-roads.bin` pair. Downtown can open with just the central LA survey.
+
+If a destination is unavailable, the wallpaper keeps the current view and clock. The picker stays open with guidance after the request expires. The command line exits with an error. Release any held gesture, check the maps in the wallpaper’s working directory and restart it after adding files. Update both the projector and picker together. The same request format still works with older releases, but an older projector can acknowledge a request before checking coverage.
+
 Keep [vegas_zoom.py](../tools/vegas_zoom.py) beside [vegas_places.py](../tools/vegas_places.py). A launcher can send a single tap with `/usr/bin/python3 -ISB tools/vegas_zoom.py +`, substituting `-` or `0` for zoom out or reset. Neither file installs a shortcut. The active wallpaper reads zoom requests by default. To disable the reader, start the projector with `MINI_WORLD_ZOOM_KEYS=0`.
 
 ## Returning to a saved view on Linux

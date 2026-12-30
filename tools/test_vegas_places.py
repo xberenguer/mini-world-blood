@@ -218,6 +218,42 @@ class Destinations(unittest.TestCase):
         self.assertEqual(clock.read_bytes(), b"\x11\x04")
         self.assertEqual(list(self.root.iterdir()), [clock])
 
+    def test_lax_keeps_the_legacy_packet_and_reports_unconfirmed_selection(self):
+        clock = self.root / "vegas-ascii.clock"
+        clock.write_bytes(b"clock")
+        request = places.publish(115)
+        path, inode, _ = request
+        packet = json.loads(path.read_bytes())
+        self.assertEqual(set(packet), {"place", "monotonic_ms"})
+        self.assertEqual(packet["place"], 115)
+        self.assertFalse(places.confirmed(request, 115))
+        with self.assertRaisesRegex(TimeoutError, r"LAX .*earth\.bin.*la-basin\.bin.*la-regional-roads\.bin"):
+            places.confirmed((path, inode, time.monotonic() - 1), 115)
+        self.assertEqual(list(self.root.iterdir()), [clock])
+        self.assertEqual(clock.read_bytes(), b"clock")
+
+        # An earlier reader still acknowledges by removing this exact request.
+        retry = places.publish(115)
+        retry[0].unlink()
+        self.assertTrue(places.confirmed(retry, 115))
+        self.assertEqual(list(self.root.iterdir()), [clock])
+
+    def test_unconfirmed_cli_jump_never_prints_success(self):
+        for query, hint in (("LAX", "la-basin.bin"), ("Earth", "earth.bin"),
+                            ("Barcelona", "barcelona.bin"), ("Cajon Pass", "corridor.bin"),
+                            ("Replay Airport dust", "weather archive")):
+            with self.subTest(query=query), patch.object(sys, "argv", ["picker", "--go", query]), \
+                    patch.object(places.time, "monotonic", side_effect=[100, 104]), \
+                    patch.object(sys, "stdout", new_callable=io.StringIO) as out, \
+                    patch.object(sys, "stderr", new_callable=io.StringIO) as err:
+                with self.assertRaises(SystemExit) as failure:
+                    places.main()
+                self.assertNotEqual(failure.exception.code, 0)
+                self.assertEqual(out.getvalue(), "")
+                self.assertIn(hint, err.getvalue())
+                self.assertIn("Restart", err.getvalue())
+                self.assertFalse(list(self.root.iterdir()))
+
     def test_stale_or_replaced_request(self):
         old = places.publish(49)
         os.utime(old[0], (time.time()-10, time.time()-10))
