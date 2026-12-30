@@ -6,6 +6,35 @@ Charleston Peak, changes in vegetation and rock colour follow both sides
 of the shaded ridges. These places share one continuous 50 m grid across
 the full 384 × 320 km [regional survey](MOJAVEPACK.md).
 
+## Compare the same place offline
+
+Use a `Regional.html` build with **Layers & info**. The December 29
+viewer predates this control. Extract `mojave-material.zip`, then use
+**Open layer files** to select `mojave-material.bin`. Choose **Bristol
+Dry Lake** in the landmark list. Turn **Ground colour** off and on
+without moving the camera or changing the clock. Try the same comparison
+at **Charleston Peak**. The signal is strongest at widths of 32 and
+44.8 km, fades at 64 and 96 km, and disappears at 128 km and above.
+
+For weather, extract the existing [observations archive](https://github.com/xberenguer/mini-world-blood/releases/download/weather-foothills-20261229/observations.zip)
+and keep its notices. Select `regional-replay.csv` and `regional-skies.bin`
+together in **Open layer files**. Choose **Los Angeles** and compare
+February 5 and 12, 2024 with the two buttons. They keep the same camera
+and Pacific time of day. The station count applies to the whole survey.
+Radar and satellite readings expire separately. Outside the 96 selected
+skies and reporting windows the viewer shows the ordinary sun and terrain
+and reports that observations are missing. **Now** sets the clock only.
+See [measurement limits and source times](MOJAVEWEATHER.md).
+
+`Choose.html` is the small viewer for people who already have
+[the three base files](https://github.com/xberenguer/mini-world-blood/releases/tag/mojave-regional-20261229).
+Select these and any optional layers together at startup, or add the
+optional files later. The viewer checks them locally. A rejected layer
+can be retried without restarting the survey. Closing the page releases
+the measurements. It never downloads or stores them.
+
+## Native comparison
+
 Place the optional `mojave-material.bin` beside `mojave.bin` and the
 [relief survey](MOJAVERELIEF.md). To compare the same camera without the
 material layer, run a second copy of the command in a directory containing
@@ -18,9 +47,15 @@ working directory and checks all 121,856 printable ASCII cells.
 ./projector --mojave-view 1798480800000 491996 4002697 25
 ./projector --mojave-view 1798503720000 617169 4014930 25
 ./projector --mojave-view 1798514508000 617169 4014930 25
+./projector --mojave-weather 1707170160000 384000 3766000 25 --roads
+./projector --mojave-weather 1707774960000 384000 3766000 25 --roads
 ```
 
-The last argument is metres per working sample. At 25 m, the 50 m
+The last two checks need `mojave-network.bin` and both weather files.
+Use a separate directory so a local `regional-weather.csv` cannot
+override the archive.
+
+The number following the northing is metres per working sample. At 25 m, the 50 m
 measurements are interpolated. The layer has full weight through 35 m,
 fades smoothly up to 100 m and contributes nothing beyond that. Roads,
 weather and the ASCII conversion follow the material pass.
@@ -119,3 +154,32 @@ for byte. A 2 km east and 1.75 km north pan at Charleston Peak matched
 every interior pixel over the shared 2,400 × 1,510 crop. The night and
 100 m views matched the original survey. Recheck those cameras and
 refresh the land and optical layers together before using a new edition.
+
+## Prepare the separate offline release
+
+The proposed tag is `mojave-material-20261230`. Keep the regional base,
+MJM1 and historical weather independently downloadable. This leaves the
+hosted city and Earth pages unchanged. Use a fresh output directory
+outside Git. Set `maps` to a directory containing the three base survey
+files, MJM1 and both weather files. Set `projector` to the native Blood
+executable built from the same source.
+
+```sh
+bash web/mojave/build.sh "$out/atlas.wasm"
+python3 -BS web/mojave/assemble.py "$out/atlas.wasm" "$out/Choose.html"
+python3 -BS web/mojave/assemble.py "$out/atlas.wasm" "$out/Regional.html" \
+    --survey "$maps/mojave.bin" --relief "$maps/mojave-relief.bin" \
+    --network "$maps/mojave-network.bin"
+python3 -BS web/mojave/archive.py "$maps/mojave-material.bin" "$out/mojave-material.zip"
+node tests/mojave.cjs "$out/Regional.html"
+node tests/mojave-material.cjs "$out/Choose.html" "$projector" "$maps"
+(cd "$out" && shasum -a 256 Choose.html Regional.html mojave-material.zip > SHA256SUMS)
+```
+
+The archive contains just the verified numerical pack, this guide and
+the source notice. Both HTML variants leave MJM1 and the weather pair
+out of the initial load. In a local WebAssembly replay, memory grew from
+176.4 MiB for all three base files to 270.4 MiB with MJM1 and 361.8 MiB
+with both extra layers. Browser buffers, the page and temporary file
+reads cost additional memory. Toggling preserves the validated data for
+quick comparison. Reload the page to reclaim that memory.

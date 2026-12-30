@@ -6,7 +6,8 @@ extern service AtlasHost {
     fn read(mut bytes:[u8])->i32="mojave_web_read"
     fn step(mut words:[i32])->i32="mojave_web_step"
     fn present(pixels:[u32],stamp:i64,east:i32,north:i32,scale:i32,
-        focus_e:i32,focus_n:i32,height:i32,months:i32,colour:i32,snow:i32,distance:i32)="mojave_web_present"
+        focus_e:i32,focus_n:i32,height:i32,months:i32,colour:i32,snow:i32,distance:i32,
+        layers:i32,reports:i32,observations:u32)="mojave_web_present"
 }
 
 @export("mojave_web_run")
@@ -34,11 +35,35 @@ pub fn regional()->i32 needs {AtlasHost} {
     // Day, millisecond of day, centre easting and northing, metres per
     // sample, road visibility, optional distance along the surveyed route.
     // Survey choice, network visibility and up to three selected stops.
-    let command=[0i32;19]
+    // Words 19 and 20 select active and newly supplied layers, respectively.
+    // Bit 0 is material, bit 1 the paired replay. Read each payload once.
+    let command=[0i32;21]
+    let layers=0i32
+    let book=region_book()
+    let scans=Vec.filled(0,0u8)
     let last=[0i32;10]
     let last_choice= -1i32
     let path=MojavePath{}
     while AtlasHost.step(mut command)>0 {
+        // A rejected file leaves the original survey usable. Keep a failed
+        // allocation for the next read, never expose unverified samples.
+        if (command[20]&1)!=0 && (layers&1)==0 {
+            if atlas.material.len()==0 {atlas.material=Vec.filled(MJM_BYTES,0u8)}
+            if AtlasHost.read(mut atlas.material)>0 && mojave_material_valid(atlas.material) {
+                layers=layers|1
+            }
+        }
+        if (command[20]&2)!=0 && (layers&2)==0 {
+            let reports=Vec.filled(REGION_REPLAY_BYTES,0u8)
+            if scans.len()==0 {scans=Vec.filled(REGION_MAX_SCANS*REGION_SCAN_BYTES,0u8)}
+            let count=AtlasHost.read(mut reports)
+            if AtlasHost.read(mut scans)==1 && count==2 && region_scans_valid(scans)
+                    && region_load(mut book,reports) {
+                layers=layers|2
+            }
+        }
+        let enabled=layers&command[19]
+        atlas.material_on=(enabled&1)!=0
         let stamp=command[0].to_i64()*86400000+command[1].to_i64()
         let target_e=std.num.clamp(command[2],320000,703999)
         let target_n=std.num.clamp(command[3],3712001,4032000)
@@ -76,7 +101,9 @@ pub fn regional()->i32 needs {AtlasHost} {
         }
         let q=mojave_camera(MojaveView{ms:stamp,east:target_e,north:target_n,
             scale:command[4],route:command[5]!=0 && length>0})
-        if !mojave_region_frame(mut atlas,data,q,RegionNow{},[],RegionScan{},
+        let now=if (enabled&2)!=0 {region_now(book,stamp)} else {RegionNow{}}
+        let scan=if (enabled&2)!=0 {region_scan_at(scans,stamp)} else {RegionScan{}}
+        if !mojave_region_frame(mut atlas,data,q,now,scans,scan,
                 network,path.vertices,command[8]!=0) {return 2}
         let offset=mojave_focus(target_e,target_n)
         let point=mojave_sample(data,offset,mojave_phase(stamp))
@@ -85,7 +112,7 @@ pub fn regional()->i32 needs {AtlasHost} {
             canvas[i]=0xff000000u32|((c&255)<<16)|(c&65280)|((c>>16)&255)
         }
         AtlasHost.present(canvas,stamp,q.east,q.north,q.scale,target_e,target_n,point.height,
-            point.months,point.primary,(point.snow*100.0+0.5).to_i32(),length)
+            point.months,point.primary,(point.snow*100.0+0.5).to_i32(),length,layers,now.count,scan.mask)
     }
     0
 }
