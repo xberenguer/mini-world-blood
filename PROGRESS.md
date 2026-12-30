@@ -6,6 +6,19 @@
 
 ## 30 December 2026
 
+### Mojave · Vegetation away from the highways
+
+Four [off-road views](docs/world/MOJAVEMATERIAL.md#look-beyond-the-nearest-road)
+show the colour of wooded slopes, canyons and ridges from 3.7 to 14.2 km
+from a mapped road. The new [regional viewer](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-slopes-20261230/Regional.html)
+uses the existing 50 m measurements. Compare Telescope Peak at
+1798480800000 UTC ms, UTM 11N 491996, 3990400, spacing 100 m.
+
+The Linux guard suite passed 143 checks. All 610 browser comparison
+frames matched the native output, including the 480-frame zoom sweep.
+The browser also passed pan, clock, resize, retry and restart checks.
+The next comparison follows the same slopes from Earth into the region.
+
 ### LA coast · Dogs in the wash and a Friday bus
 
 [Huntington Dog Beach](docs/la/HUNTINGTON.md) follows 400 m of measured

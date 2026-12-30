@@ -8,7 +8,7 @@ An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas ke
 
 **[Drive from Vegas to LA](https://xberenguer.github.io/mini-world-blood/drive/)** · [Download the offline drive](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/I-15.html) · [Route and controls](docs/world/DRIVE.md) · [Cajon Wash in February 2024](docs/world/DRIVE.md#cajon-wash)
 
-**[Explore the Mojave offline](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-mid-20261230/Regional.html)** · [25 m terrain across the region](docs/world/MOJAVE25.md) · [25 m ground colour](docs/world/MOJAVECOVER.md) · [Seven ways across the desert](docs/world/MOJAVENETWORK.md) · [Mountain views](docs/world/MOJAVERELIEF.md)
+**[Explore the Mojave offline](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-slopes-20261230/Regional.html)** · [25 m terrain across the region](docs/world/MOJAVE25.md) · [25 m ground colour](docs/world/MOJAVECOVER.md) · [Seven ways across the desert](docs/world/MOJAVENETWORK.md) · [Mountain views](docs/world/MOJAVERELIEF.md)
 
 **[Explore Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · [Offline globe](https://github.com/xberenguer/mini-world-blood/releases/download/earth-mojave-200-20261230/Earth.html) · [Las Vegas at night and the San Gabriels at 200 m](docs/world/EARTHMOJAVE.md) · [Weather and historical replays](docs/world/WEATHER.md)
 
