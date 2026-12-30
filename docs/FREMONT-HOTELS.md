@@ -206,3 +206,15 @@ from the same list. The full desert and town names still work.
   Rebuilding the lower parts needs a reliable view of the areas that
   the current model hides. Keep the mixed Golden Gate edges and the
   north Plaza roof boundary under review before extending either outline.
+
+### Preserve the streetlight survey
+
+The Golden Gate addition overlaps samples that the city night file uses
+to validate its source. Identify the building during northern survey
+registration. Write its 19 finished samples only in the shared final
+Fremont pass after streetlight registration. Keep the entire source
+check intact. On a desktop replay with the matching five survey sheets,
+require both the urban joins and the City of Las Vegas streetlight credit.
+Compare the surrounding blocks at night at fields 128 and 129 as well
+as the roof itself. A whole-sheet fallback can look like a local change
+in a tightly cropped hotel comparison.
