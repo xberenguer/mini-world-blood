@@ -14,7 +14,7 @@ struct BcnAtlas {
 fn bcn_load(mut b:BcnAtlas) needs {std.sys.Fs} {
     let area=la_read("barcelona-region.bin",BCR_BYTES)
     if bcr_valid(area) {b.area=move area}
-    let streets=la_read("barcelona.bin",BCN_BYTES)
+    let streets=la_read("barcelona.bin",BCN2_BYTES)
     if bcn_valid(streets) {b.raw=move streets}
 }
 
@@ -22,7 +22,7 @@ fn bcn_visible(b:BcnAtlas,q:EarthView)->bool {
     if !bcr_near(q) {return false}
     if b.area.len()==BCR_BYTES {return true}
     let v=bcn_local_view(q)
-    b.raw.len()==BCN_BYTES && q.alt<94000.0 && bcn_edge(v.east,v.north)> -(2350.0/v.zoom+900.0)
+    bcn_size(b.raw.len()) && q.alt<94000.0 && bcn_edge(v.east,v.north)> -(2350.0/v.zoom+900.0)
 }
 
 fn bcn_close(v:LaView)->bool {
@@ -50,17 +50,17 @@ fn bcn_workspace(mut frame:BcnScene) {
 fn bcn_prepare(mut b:BcnAtlas,q:EarthView) {
     let v=bcn_local_view(q)
     let stamp=q.ms/10000
-    if b.raw.len()==BCN_BYTES && bcn_full(v) && v.zoom>=0.95 {return}
+    if bcn_size(b.raw.len()) && bcn_full(v) && v.zoom>=0.95 {return}
     if b.area.len()==BCR_BYTES && stamp!=b.stamp {
         if b.inks.len()==0 {b.inks=Vec.filled(BCR_WORDS,0u32)}
         bcr_colors(mut b.inks,b.area,stamp*10000)
         b.stamp=stamp
     }
-    if b.raw.len()==BCN_BYTES && b.lamps.len()==0 {b.lamps=bcn_lamps(b.raw)}
-    if b.raw.len()!=BCN_BYTES || q.alt>=94000.0 || v.zoom>=0.18 ||
+    if bcn_size(b.raw.len()) && b.lamps.len()==0 {b.lamps=bcn_lamps(b.raw)}
+    if !bcn_size(b.raw.len()) || q.alt>=94000.0 || v.zoom>=0.18 ||
             bcn_edge(v.east,v.north)<= -(2350.0/v.zoom+900.0) || stamp==b.baked {return}
     let city=bcn_survey()
-    let z=bcn_height(b.raw[BCN_LAND..BCN_BUS],city.east,city.north)
+    let z=bcn_height(b.raw[bcn_ground_start(b.raw)..bcn_bus_start(b.raw)],city.east,city.north)
     bcn_workspace(mut b.frame)
     bcn_paint(mut b.frame,b.raw,city,stamp*10000,z,b.inks,b.lamps)
     if b.chip.len()==0 {b.chip=Vec.filled(1280*832,0u32)}
@@ -86,7 +86,7 @@ fn bcr_ray(lens:EarthLens,axes:PlanetAxes,v:LaView,warp:f64,x:i32,y:i32)->MapPin
 fn bcn_backdrop(mut base:[u32],b:BcnAtlas,q:EarthView,axes:PlanetAxes) {
     let v=bcn_local_view(q)
     let area=b.area.len()==BCR_BYTES && b.inks.len()==BCR_WORDS
-    let city=b.raw.len()==BCN_BYTES && v.zoom<0.18 && q.alt<94000.0 && b.baked==q.ms/10000
+    let city=bcn_size(b.raw.len()) && v.zoom<0.18 && q.alt<94000.0 && b.baked==q.ms/10000
     if !area && !city {return}
     let lens=earth_lens(q)
     let warp=roof_curve((q.alt-PLANET_LEVEL)/150000.0)
@@ -95,7 +95,7 @@ fn bcn_backdrop(mut base:[u32],b:BcnAtlas,q:EarthView,axes:PlanetAxes) {
     let fade=roof_curve((94000.0-q.alt)/72000.0)
     let sheet=bcn_survey()
     let delta=la_ground_axes(LaView{},0.0,-0.2725)
-    let land=if b.raw.len()==BCN_BYTES {b.raw[BCN_LAND..BCN_BUS]} else {b.raw[..0]}
+    let land=if bcn_size(b.raw.len()) {b.raw[bcn_ground_start(b.raw)..bcn_bus_start(b.raw)]} else {b.raw[..0]}
     let ref_z=bcn_datum(land,b.area,v.east,v.north)
     let height=bcn_height(land,sheet.east,sheet.north)-ref_z
     let relief=roof_curve((152000.0-q.alt)/65000.0)
@@ -143,11 +143,11 @@ fn bcn_backdrop(mut base:[u32],b:BcnAtlas,q:EarthView,axes:PlanetAxes) {
 // the city in front of it changes when time advances within a light bin.
 fn bcn_present(mut out:[u32],back:[u32],mut b:BcnAtlas,q:EarthView) {
     let v=bcn_local_view(q)
-    if b.raw.len()!=BCN_BYTES || !bcn_close(v) {
+    if !bcn_size(b.raw.len()) || !bcn_close(v) {
         copy_pixels(mut out,0,back,0,1280*832)
         return
     }
-    let ref_z=bcn_datum(b.raw[BCN_LAND..BCN_BUS],b.area,v.east,v.north)
+    let ref_z=bcn_datum(b.raw[bcn_ground_start(b.raw)..bcn_bus_start(b.raw)],b.area,v.east,v.north)
     bcn_workspace(mut b.frame)
     bcn_paint(mut b.frame,b.raw,v,q.ms,ref_z,b.inks,b.lamps)
     if bcn_full(v) {
@@ -197,7 +197,7 @@ fn bcn_hold(b:BcnAtlas,q:EarthView,x:f64,y:f64,tx:f64,ty:f64,alt:f64)->EarthView
     let ratio=PLANET_NEAR/alt
     let basis=la_ground_axes(LaView{},0.0,-0.2725)
     let flat=la_ground(v,x,y)
-    let land=if b.raw.len()==BCN_BYTES {b.raw[BCN_LAND..BCN_BUS]} else {b.raw[..0]}
+    let land=if bcn_size(b.raw.len()) {b.raw[bcn_ground_start(b.raw)..bcn_bus_start(b.raw)]} else {b.raw[..0]}
     let from=bcn_datum(land,b.area,v.east,v.north)
     let anchor=flat
     for j in 0..8 {

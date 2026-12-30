@@ -13,8 +13,8 @@ from urllib.request import Request, urlopen
 from bcn_pack import REVISION
 from bcn_terrain import fetch_cover
 
-SELECTION = re.compile(r"public/data/(?:cells/-?\d+_-?\d+|land|woods|streets|transit/(?:bus|net|buspath))\.json")
-MANIFEST = "44db0219da03078ad7e9239962ce1f59ed450f852646117e2e5db88e6c41cf1a"
+SELECTION = re.compile(r"public/data/(?:cells/-?\d+_-?\d+|outline|port/(?:berths|quay-fingers)|land|woods|streets|transit/(?:bus|net|buspath))\.json")
+MANIFEST = "dd4b5c1335c2976de2623325a5b7d3b04871bf6af97b37c754de42a9257a9a8b"
 HEADERS = {"User-Agent": "Mini-World-Blood-Barcelona-Geography"}
 LOCAL = threading.local()
 

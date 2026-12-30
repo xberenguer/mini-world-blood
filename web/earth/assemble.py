@@ -13,7 +13,7 @@ PROVIDERS = ("../weather/region-grid.js", "../weather/goes.js", "../weather/arch
              "west.js", "gfs.js")
 BARCELONA = (
     ("barcelona-region.bin", 6303814, "1c8ddd95b46cf96662a85039241dad17c98a3c5d2cb9636e47981ad6ad86ee4a"),
-    ("barcelona.bin", 37332649, "dd3d313d7288dec8fbbac37460a2e615e88f1800cfac75c3edcce9f43ae7a454"),
+    ("barcelona.bin", 52085669, "7928cd7ba5145aac4349a3a9f6346ffa3259037d9b5bf78113a8d64816b74fe3"),
 )
 EARTH = ("earth.bin", 58321092, "2223e7be369e238236784b788d32647ed043c267392083432203b13405510d48")
 MOJAVE = ("earth-mojave.bin", 3264068, "a1d99fe7f18e5186e8d6620d992f1c68cedd174c341aeb2d806fe6ff50761035")
