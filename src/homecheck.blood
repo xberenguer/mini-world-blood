@@ -4,7 +4,7 @@ namespace projector
 // Projected positions are not traffic counts. Keep the schedule,
 // currently traveling legs and final ASCII comparisons separate.
 fn home_check_knots(raw:[u8])->bool {
-    for i in 0u64..HOME_PAIRS {
+    for i in 0u64..home_pairs(raw) {
         for back in [false,true] {
             let leg=home_leg(raw,i,back)
             let at=leg.first
@@ -37,18 +37,31 @@ fn home_check_at(mut f:HomeFleet,ms:i64,box:MapBox,out:i32,back:i32,ids:i64)->bo
     let errand=0i32
     let returning=0i32
     let checksum=0i64
+    let extra_out=0i32
+    let extra_back=0i32
+    let extra_ids=0i64
     for trip in f.now.active {
         let age=ms-trip.begin
         let leg=HomeLeg{first:trip.first,last:trip.last}
         let p=home_point(f.raw,leg,age)
         if p.fade==0 || !rim_in_box(p.p,box) {continue}
+        // Preserve every original ticket across append-only route editions.
+        if trip.route>=49942 {
+            extra_ids+=trip.car.to_i64()
+            if trip.back {extra_back+=1} else {extra_out+=1}
+        }
         checksum+=trip.car.to_i64()
         if trip.back {returning+=1} else {leaving+=1}
         if trip.kind==HOME_DUTY {work+=1}
         if trip.kind==HOME_ERRAND {errand+=1}
     }
     let n=f.visible.len().to_i32()
-    if leaving+returning!=n || leaving!=out || returning!=back || checksum!=ids {return false}
+    if leaving+returning!=n || leaving!=out+extra_out || returning!=back+extra_back || checksum!=ids+extra_ids {return false}
+    let parent=f.raw.len()==HOME_PARENT_FILE
+    let expected=if parent {0i64} else if ms==1798595987928 {36002753i64} else if ms==1798558200000 {27033035} else {0}
+    let expected_back=if parent {0i32} else if ms==1798595987928 {2i32} else if ms==1798558200000 {1} else {0}
+    if extra_ids!=expected || extra_back!=expected_back || extra_out!=(if expected>0 {2i32} else {0}) {return false}
+    std.sys.Stdio.eprintln("Residential extension | ${ms} | out ${extra_out} | back ${extra_back} | ticket sum ${extra_ids}")
     for v in f.visible {checksum-=v.car.ticket}
     if checksum!=0 {return false}
     std.sys.Stdio.eprintln("Residential sample | ${ms} | out ${leaving} | returning ${returning} | work ${work} | errands ${errand} | outings ${n-work-errand} | total ${n}")
@@ -64,7 +77,7 @@ fn home_district()->MapBox {
 }
 
 fn home_check_short(mut f:HomeFleet)->bool needs {std.sys.Stdio} {
-    if f.raw.len()!=HOME_FILE || f.events.len()==0 || f.cars.len()==0 {return false}
+    if !home_sized(f.raw) || f.events.len()==0 || f.cars.len()==0 {return false}
     let box=home_district()
     // Freeze independent ticket sums and directions from the reviewed
     // pack. A dead scheduler and an equally empty tile index cannot pass.
@@ -82,17 +95,21 @@ fn home_check_present()->bool needs {std.sys.Fs,std.sys.Stdio} {
         if !std.sys.Fs.exists("neighborhood-trips.bin")? {return true}
     } catch {std.sys.IoError{..}=>return false}
     let f=home_read()
+    try {
+        if std.sys.Fs.exists("neighborhood-places.bin")? && f.places.len()!=HOME_PLACE_FILE {return false}
+    } catch {std.sys.IoError{..}=>return false}
     home_check_short(mut f)
 }
 
 // Count complete bookings by their original local departure day. The
 // returning leg can occur the next day. Never count it as a new tour.
 fn home_week(f:HomeFleet,days:i32)->bool needs {std.sys.Stdio} {
-    let eligible=Vec.filled(HOME_PAIRS,0u32)
+    let routes=home_pairs(f.raw)
+    let eligible=Vec.filled(routes,0u32)
     let total=0i64
     let pairs=0i64
     let jobs=0i64
-    let each=Vec.filled(HOME_PAIRS,0i32)
+    let each=Vec.filled(routes,0i32)
     let dawn=0i32
     let slots=0i32
     for car in f.cars {
@@ -145,8 +162,8 @@ fn home_week(f:HomeFleet,days:i32)->bool needs {std.sys.Stdio} {
     if den==0 {return false}
     let quiet=home_first_year(f,eligible)
     std.sys.Stdio.eprintln("Residential reach | ${seen} active in sample | ${quiet} more in calendar year | ${have-seen-quiet} still quiet")
-    std.sys.Stdio.eprintln("Residential week | ${days} days | ${units} occupied estimate | ${slots} driver samples | ${have}/${HOME_PAIRS} plausible | ${seen} active | ${total} round trips | ${pairs*1000/den} tours and ${jobs*1000/den} work tours per 1000 occupied weekday")
-    total>0 && seen>0 && have==HOME_PAIRS.to_i32()
+    std.sys.Stdio.eprintln("Residential week | ${days} days | ${units} occupied estimate | ${slots} driver samples | ${have}/${routes} plausible | ${seen} active | ${total} round trips | ${pairs*1000/den} tours and ${jobs*1000/den} work tours per 1000 occupied weekday")
+    total>0 && seen>0 && have==routes.to_i32()
 }
 
 fn home_check()->u8 needs {std.sys.Fs,std.sys.Clock,std.sys.Stdio} {
@@ -155,6 +172,8 @@ fn home_check()->u8 needs {std.sys.Fs,std.sys.Clock,std.sys.Stdio} {
     std.sys.Stdio.eprintln("Residential index us ${(std.sys.Clock.now()-start)/1000}")
     if !home_check_short(mut f) {return 2}
     if !home_check_knots(f.raw) {return 3}
+    if !home_check_stock(mut f) {return 6}
+    if !home_check_lens(mut f) {return 7}
     if !home_week(f,7) {return 4}
     if !home_intervals(mut f) {return 5}
     let ms=1798595987928i64

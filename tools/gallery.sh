@@ -165,12 +165,19 @@ cd "$work"
 blood build projector.main --release -o gallery
 gallery="$work/gallery"
 if (( primary_compare )); then
-    # Only an explicit local comparison needs the historical model.
-    # The current renderer and every gallery check work in a shallow clone.
-    before=a8e2b1902cb5691b3415adb5abf64937682128e5
-    for unit in widecars widecarstests; do
-        git -C "$root" show "$before:src/$unit.blood" > "$work/src/$unit.blood"
-    done
+    # Hold all road clocks, survey seams and paint code fixed. Restoring
+    # an entire old widecars unit here would drop new handoff functions.
+    # Change only the parent fanout in the disposable control renderer.
+    python3 -IB - "$work/src/widecars.blood" <<'PYCONTROL'
+from pathlib import Path
+import sys
+unit = Path(sys.argv[1])
+code = unit.read_text()
+rule = "merge:if four {4} else {2}"
+if code.count(rule) != 1:
+    raise SystemExit("Cannot isolate the historical primary weighting")
+unit.write_text(code.replace(rule, "merge:2"))
+PYCONTROL
     blood build projector.main --release -o previous
 fi
 cd "$work/capture"
@@ -643,6 +650,8 @@ downtown 1798437611652 -1540 -3212 106 48 238 100 1 100 10 0
 fremont 1798437611652 -1540 -3212 191 93 138 58 66 100 10 0
 gameday 1798405500000 1360 1060 98 115 245 103 1 100 10 0
 high-roller 1798437724000 0 0 292 76 92 39 68 100 10 0
+i15-late 1798541048000 504 832 196 94 120 50 160 125 8 32
+i15-rush 1798594360000 504 832 196 94 120 50 160 125 8 114
 landing 1798402811600 2682 1533 211 97 92 39 80 135 12 40
 luxor 1798437600000 1540 920 108 11 216 154 1 100 10 0
 plaza 1798790456600 -1540 -3212 168 87 92 39 75 80 12 20

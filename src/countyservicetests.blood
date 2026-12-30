@@ -1,0 +1,198 @@
+namespace projector
+
+// Single-family slices of the checked register. No file or county build.
+priv fn service_fixture(i:i32,k:i32,lower:i32)->CountyVehicle {
+    let h=household(i)
+    let n=lower+k
+    let rank=((n.to_i64()*712871+114407)%COUNTY_ACCESS.to_i64()).to_i32()
+    let v=CountyVehicle{key:county_car_key(h,k),number:n+1,home:h.home,holder:h.id,
+        person:household_person(h,k%h.drivers),category:.AutoRV,work:.Household}
+    if rank<COUNTY_PICKUPS {v.category=.TruckVanBus}
+    if rank<67797 {v.work=.Commercial;v.duty=rank}
+    v
+}
+
+priv fn service_slice(lower:i32)->CountyRegister {
+    CountyRegister{lower:lower,routes:Vec.filled(6,0i32)}
+}
+
+priv fn service_probe(v:CountyVehicle,day:i32,start:i32,span:i32)->CountyOffer {
+    CountyOffer{car:v.key,person:v.person,role:.RideHail,day:day,depart:start,span:span}
+}
+
+priv fn service_time(ms:i64)->CountyInstant {
+    CountyInstant{ms:ms,first:COUNTY_ROAD_START,dates:county_dates(ms)}
+}
+
+test "County service preserves owner duty, denies aliases and checks the entire family" {
+    let b=CountyServiceBook{}
+    let first=COUNTY_ROAD_START
+    let v=service_fixture(499010,0,881017)
+    let r=service_slice(881017)
+    let o=service_probe(v,20816,28800,3600)
+    assert !county_service_add(mut b,HomeFleet{},o) && b.rows.len()==0
+    assert county_service_plan(r,first,v,o).role==.RideHail
+    o.person+=1
+    assert county_service_plan(r,first,v,o).role==.Off
+    for spare in [service_fixture(499010,1,881017),service_fixture(499006,0,881012),
+            service_fixture(499030,0,881054),service_fixture(499005,0,881011),
+            service_fixture(844226,0,1490510)] {
+        let reg=service_slice(spare.number-1-county_slot(household_owner(spare.holder),spare.key))
+        assert county_service_plan(reg,first,spare,service_probe(spare,20816,14400,900)).role==.Off
+    }
+    let sibling=service_fixture(616672,1,1088747)
+    let claim=service_slice(1088747)
+    let request=service_probe(sibling,20816,14400,900)
+    let window=county_service_plan(claim,first,sibling,request)
+    assert window.role==.RideHail && county_service_append(mut b,first,window)
+    claim.routes[0]=i15_regular_id(23,1,1361)
+    assert claim.routes[0]==20780942 && county_road_index(7780942)== -1
+    assert sibling.road==0 && county_service_plan(claim,first,sibling,request).role==.Off
+    assert county_service_plan(CountyRegister{},first,sibling,request).role==.Off
+    let stale=county_service_position(HomeFleet{reg:claim},service_time(window.begin),sibling,b)
+    assert stale.role==.Off && stale.position.state==.Home
+}
+
+test "County service rejects whole windows for carry, upcoming work, errands and school" {
+    let first=COUNTY_ROAD_START
+    let v=service_fixture(499010,0,881017)
+    let r=service_slice(881017)
+    // Monday's work returns Tuesday at 02:00:41.731. The new duty
+    // begins at 16:18:23.447. Second-aligned edges must respect both.
+    assert county_service_plan(r,first,v,service_probe(v,20816,7241,60)).role==.Off
+    assert county_service_plan(r,first,v,service_probe(v,20816,7242,60)).role==.RideHail
+    assert county_service_plan(r,first,v,service_probe(v,20816,57600,1103)).role==.RideHail
+    assert county_service_plan(r,first,v,service_probe(v,20816,57600,1104)).role==.Off
+    assert county_service_plan(r,first,v,service_probe(v,20520,46800,3600)).role==.Off
+    let escort=service_fixture(843093,0,1488518)
+    assert county_service_plan(service_slice(1488518),first,escort,service_probe(escort,20823,50400,7200)).role==.Off
+    // Fifth primary crosses midnight. Wednesday's work starts at 11:03.
+    let fifth=service_fixture(499933,4,882650)
+    let reg=service_slice(882650)
+    let q=county_service_plan(reg,first,fifth,service_probe(fifth,20816,82800,43200))
+    let b=CountyServiceBook{}
+    assert q.role==.RideHail && county_service_append(mut b,first,q)
+    let other=service_probe(fifth,20817,0,900)
+    assert county_service_plan(reg,first,fifth,other).role==.RideHail
+    assert !county_service_append(mut b,first,county_service_plan(reg,first,fifth,other))
+    let f=HomeFleet{reg:service_slice(882650)}
+    assert county_service_position(f,service_time(1798617600000),fifth,b).role==.RideHail
+    assert county_service_plan(reg,first,fifth,service_probe(fifth,20816,82800,45000)).role==.Off
+}
+
+test "County service shares a sorted calendar and keeps one exact position on replay" {
+    let f=HomeFleet{reg:service_slice(881017)}
+    let v=service_fixture(499010,0,881017)
+    let b=CountyServiceBook{}
+    let first=COUNTY_ROAD_START
+    let o=service_probe(v,20816,28800,3600)
+    let q=county_service_plan(f.reg,first,v,o)
+    assert q.vehicle==v && q.begin==1798560000000 && q.end==1798563600000
+    assert county_service_append(mut b,first,q)
+    assert !county_service_append(mut b,first,q)
+    o.role=.PassengerDelivery
+    o.depart=32399
+    assert !county_service_append(mut b,first,county_service_plan(f.reg,first,v,o))
+    o.depart=32400
+    let next=county_service_plan(f.reg,first,v,o)
+    assert !county_service_append(mut b,496147+64,next)
+    assert county_service_append(mut b,first,next) && b.rows.len()==2
+    assert !county_service_append(mut b,first,q)
+    for ms in [q.begin,q.end-1,q.begin] {
+        let time=service_time(ms)
+        assert county_position(f,time,v).state==.Home
+        let s=county_service_position(f,time,v,b)
+        assert s.role==.RideHail && s.position.state==.Calendar && s.position.person==9032737
+        assert s.position.purpose==0 && s.position.place==0 && s.position.route==0
+        assert s.position.begin==q.begin && s.position.end==q.end
+    }
+    assert county_service_position(f,service_time(q.end),v,b).role==.PassengerDelivery
+    for ms in [q.begin-1,next.end,1798589903447] {
+        let time=service_time(ms)
+        let s=county_service_position(f,time,v,b)
+        assert s.role==.Off && s.position==county_position(f,time,v)
+    }
+}
+
+test "County service uses the first repeated hour and skips nonexistent Vegas starts" {
+    let r=service_slice(881017)
+    let v=service_fixture(499010,0,881017)
+    let first=COUNTY_ROAD_START
+    for o in [service_probe(v,20520,9000,900),service_probe(v,20816,86400,1),
+            service_probe(v,20816,14400,0),service_probe(v,20816,0,82801),
+            service_probe(v,2147483647,14400,1)] {
+        assert county_service_plan(r,first,v,o).role==.Off
+    }
+    let spring=county_service_plan(r,first,v,service_probe(v,20520,5400,3600))
+    assert spring.begin==1772962200000 && spring.end==1772965800000
+    let fall=county_service_plan(r,first,v,service_probe(v,20758,5400,5400))
+    assert fall.begin==1793521800000 && fall.end==1793527200000
+    let b=CountyServiceBook{}
+    assert county_service_append(mut b,first,fall)
+    assert county_service_position(HomeFleet{reg:r},service_time(fall.begin+3600000),v,b).role==.RideHail
+}
+
+test "County work vans use a single latent duty, preserve quiet days and never borrow" {
+    let first=COUNTY_ROAD_START
+    let v=service_fixture(499022,0,881036)
+    let f=HomeFleet{reg:service_slice(881036)}
+    let o=CountyOffer{car:v.key,person:v.person,day:20816,role:.WorkVan}
+    assert v.key==9032936 && v.duty==41763 && county_day_claim(f.reg,v,first).claim==.Held
+    assert county_service_plan(f.reg,first,v,service_probe(v,20816,3600,900)).role==.Off
+    let q=county_service_plan(f.reg,first,v,o)
+    assert q.begin==1798557254276 && q.end==1798592720276
+    let b=CountyServiceBook{}
+    assert county_service_append(mut b,first,q)
+    assert !county_service_append(mut b,first,q)
+    assert county_service_position(f,service_time(q.begin),v,b).role==.WorkVan
+    assert county_service_position(f,service_time(q.end),v,b).position.state==.Home
+    o.day=20823
+    assert county_service_plan(f.reg,first,v,o).role==.Off
+    o.day=20816
+    o.depart=0
+    assert county_service_plan(f.reg,first,v,o).role==.Off
+    let enrolled=service_fixture(498985,0,880974)
+    let old=CountyRegister{lower:881012}
+    let parent=CountyOffer{car:enrolled.key,person:enrolled.person,day:20816,role:.WorkVan}
+    assert county_service_plan(old,496147+64,enrolled,parent).role==.WorkVan
+    assert county_service_plan(old,first,enrolled,parent).role==.Off
+    assert county_service_van(old,enrolled,first).claim==.Unknown
+    assert county_service_van(old,enrolled,496147+64).claim==.Primary
+    let spare=service_fixture(499142,1,881254)
+    assert county_service_van(service_slice(881254),spare,first).claim==.Unknown
+}
+
+test "County service blocks the expanded I-15 roster and keeps distinct motorcycle drivers separate" {
+    let first=COUNTY_ROAD_START
+    // Four previously free primaries. Slot one has no direct road
+    // link but the first car in that household carries the booking.
+    let a=service_fixture(499009,0,881015)
+    let b=service_fixture(499024,1,881039)
+    let c=service_fixture(499420,0,881744)
+    let d=service_fixture(500748,1,884084)
+    let aliases=[148995i32,160679,146502,144279]
+    let members=[a,b,c,d]
+    for j in 0u64..4 {
+        let v=members[j]
+        let k=(j%2).to_i32()
+        let r=service_slice(v.number-1-k)
+        let o=service_probe(v,20816,3600,900)
+        if j>=2 {o=CountyOffer{car:v.key,person:v.person,role:.WorkVan,day:20816}}
+        assert county_service_plan(r,first,v,o).role==o.role
+        r.routes[0]=aliases[j]
+        v.road=county_road_for(r,v.number)
+        assert (v.road==0)==(k==1)
+        assert county_service_plan(r,first,v,o).role==.Off
+    }
+    // Bike ticket 149407 is assigned to the seventh adult. Neither
+    // car is booked to that member. A rider cannot borrow car zero.
+    let car=service_fixture(499316,0,881560)
+    let reg=service_slice(881560)
+    let h=household(499316)
+    let rider=household_person(h,h.drivers-1)
+    assert rider==9037639 && county_car_count(h)==2
+    let o=service_probe(car,20816,3600,900)
+    assert county_service_plan(reg,first,car,o).role==.RideHail
+    o.person=rider
+    assert county_service_plan(reg,first,car,o).role==.Off
+}

@@ -7,7 +7,7 @@ namespace projector
 @derive(Copy)
 struct AtlasTraffic {
     north:AtlasDriveRange=AtlasDriveRange{},east:AtlasDriveRange=AtlasDriveRange{}
-    lens:AtlasDriveLens,lo:f64=TRIP_END,hi:f64=0.0,rail:bool=false,jean:bool=false
+    lens:AtlasDriveLens,lo:f64=TRIP_END,hi:f64=0.0,rail:bool=false,jean:bool=false,lights:i32=0
 }
 
 // Inverse of the native Vegas south edge and the wide LA east edge on
@@ -48,13 +48,21 @@ fn atlas_traffic_start(l:AtlasDriveLens,paired:bool)->Option<AtlasTraffic> {
 // Compute once on a pose or immutable pack change, after atlas_drive_valid.
 // No stored cursor. A panned view gets the same departures as a direct seek.
 fn atlas_traffic_plan(route:[u8],opposite:[u8],q:EarthView)->Option<AtlasTraffic> {
-    let .Some(l)=atlas_drive_lens(q) else {return .None}
+    // The ordinary lens ends before the last resolvable desert lights.
+    // Borrow the pavement lens only for supported, paired surveys.
+    let .Some(l)=atlas_pavement_lens(q) else {return .None}
+    let lamps=desert_lamp_power(l.v.zoom)
+    if lamps==0 && jean_only(l.v.zoom) && jean_power(l.v.zoom)==0 {return .None}
     // The drive loader already validated the optional opposite axis.
     // Recheck its exact edition only at the Jean handoff, on a new pose.
     let paired=opposite.len()==OPP_BYTES && (!jean_window(l) || opposite_valid(opposite))
-    let .Some(p)=atlas_traffic_start(l,paired) else {return .None}
+    let broad=lamps>0 && paired
+    let p=AtlasTraffic{lens:l}
+    if atlas_traffic_start(l,paired) is .Some(old) {p=old}
+    else if !broad {return .None}
+    if broad {p.lights=lamps}
     if !i15_route_valid(route) {return .None}
-    if jean_only(l.v.zoom) {return .Some(p)}
+    if jean_only(l.v.zoom) && !broad {return .Some(p)}
     let i=I15_HEADER[10].to_u64()
     let last=I15_HEADER[13].to_u64()
     while i<last {
@@ -78,7 +86,7 @@ fn atlas_traffic_plan(route:[u8],opposite:[u8],q:EarthView)->Option<AtlasTraffic
     p.lo=std.f64.max(p.lo,ATLAS_FLOW_START)
     p.hi=std.f64.min(p.hi,ATLAS_FLOW_END)
     let box=atlas_traffic_rail_box(l.v)
-    p.rail=box.x<box.right && box.y<box.bottom
+    p.rail=!jean_only(l.v.zoom) && box.x<box.right && box.y<box.bottom
     if paired {
         p.north=opposite_window(opposite,l,2)
         p.east=opposite_window(opposite,l,4)
@@ -90,7 +98,7 @@ fn atlas_traffic_plan(route:[u8],opposite:[u8],q:EarthView)->Option<AtlasTraffic
 @derive(Copy)
 struct AtlasTrafficPass {
     pass:TripPass=TripPass{},eye:LaView=LaView{}
-    back:u32=0,next:u64=0
+    back:u32=0,next:u64=0,glint:i32=0
     // A nonempty range is one already filtered Jean vehicle, sorted
     // in the same depth pass as the corridor instead of painted last.
     tap_start:u32=0,tap_end:u32=0
@@ -372,17 +380,18 @@ fn atlas_traffic_join(mut g:[u32],base:[u32],route:[u8],opposite:[u8],mut pool:A
     p.jean=p.jean && phase>=7200000 && opposite.len()==OPP_BYTES && jean_registered(traffic)
     if p.jean {jean_taps(mut pool,mut rows,traffic,route,opposite,mesh,p.lens,ms,phase,sky)}
     let first=pool.n
-    if !jean_only(p.lens.v.zoom) {
+    let (light,_)=trip_sky_light(ms,p.lens.v,air.sky)
+    p.lights=p.lights*desert_transmission(air,grand_night(light))/256
+    if !jean_only(p.lens.v.zoom) || p.lights>0 {
         atlas_road_pack(mut pool,mut rows,route,opposite,mesh,p,phase)
     }
     let count=pool.n
     if count==0 && !p.rail {return false}
     copy_pixels(mut g,0,base,0,base.len())
-    let (light,_)=trip_sky_light(ms,p.lens.v,air.sky)
     if p.rail {atlas_traffic_cajon(mut g,base,p.lens.v,light,phase)}
     for i in first..count {
         let item=pool.items[i]
-        trip_traffic_ground(mut g,item.eye,item.pass,light,ms,air)
+        if item.pass.alpha>0 {trip_traffic_ground(mut g,item.eye,item.pass,light,ms,air)}
     }
     for row in 0u64..rows.len() {
         let link=rows[row]
@@ -394,8 +403,13 @@ fn atlas_traffic_join(mut g:[u32],base:[u32],route:[u8],opposite:[u8],mut pool:A
                     let i=tap.at.to_u64()
                     g[i]=wide_over(g[i],tap.keep,tap.add)
                 }
-            } else if item.back>0 {atlas_traffic_body(mut g,opposite,item,light)}
-            else {atlas_traffic_body(mut g,route,item,light)}
+            } else {
+                if item.pass.alpha>0 {
+                    if item.back>0 {atlas_traffic_body(mut g,opposite,item,light)}
+                    else {atlas_traffic_body(mut g,route,item,light)}
+                }
+                if item.glint>0 {desert_glint(mut g,item)}
+            }
             link=item.next
         }
     }

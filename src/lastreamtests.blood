@@ -4,12 +4,13 @@ test "LA pages keep a shared world origin and reproject roofs at the same scale 
     for i in 0i32..3 {
         let v=LaView{east:10750.973,north: -2052.009,zoom:if i==0 {1.0} else if i==1 {0.25} else {0.016}}
         for j in 0i32..2 {
-            let page=la_order(v,2000,j==1)
+            let gain=la_night_gain(v.zoom,0)
+            let page=la_order(v,2000,j==1,gain)
             let origin=la_xy(page.pose,0.0,0.0,0.0)
             assert std.f64.abs(std.f64.round(origin.x)-origin.x)<0.00000001
             assert std.f64.abs(std.f64.round(origin.y)-origin.y)<0.00000001
             assert la_complete(la_rect(page,v))
-            assert la_current(page,v,9999,j==1) && !la_current(page,v,10000,j==1)
+            assert la_current(page,v,9999,j==1,gain) && !la_current(page,v,10000,j==1,gain)
             let shifted=la_move(v,644.0,417.0,32.0, -24.0,v.zoom)
             let r=la_rect(page,shifted)
             let a=la_xy(shifted,v.east+32.0,v.north-88.0,109.5)
@@ -17,9 +18,9 @@ test "LA pages keep a shared world origin and reproject roofs at the same scale 
             assert std.f64.abs(r.x+r.scale*a.x-b.x)<0.00000001
             assert std.f64.abs(r.y+r.scale*a.y-b.y)<0.00000001
             if j==0 {
-                assert la_ready(page,v,2000,true)
-                assert la_ready(page,shifted,2000,false)
-                assert !la_ready(page,shifted,2000,true)
+                assert la_ready(page,v,2000,true,gain)
+                assert la_ready(page,shifted,2000,false,gain)
+                assert !la_ready(page,shifted,2000,true,gain)
             }
         }
     }
@@ -133,4 +134,119 @@ test "LA street interval hints cannot change a boundary, reverse seek or separat
         }
     }
     assert la_street_segment(times,0,15,49049,6)==7
+}
+
+test "LA night pan matches detail, exterior margin and preview on a held clock" {
+    let orders=std.sync.Channel.new<LaOrder>(1)
+    let edges=std.sync.Channel.new<LaOrder>(1)
+    defer std.sync.Channel.release(move orders)
+    defer std.sync.Channel.release(move edges)
+    let a=atlas_idle()
+    a.scene.light.level=0
+    let ms=1798531200000i64
+    let v=LaView{east:17215.713,north: -30705.830,zoom:PLANET_NEAR/5167.0}
+    let before=la_move(v,640.0,416.0,640.0,0.0,v.zoom)
+    let s=LaStream{}
+    la_schedule(mut s,orders,edges,true,before,ms,1000,a.scene,a.map)
+    let .Ok(page)=orders.try_recv() else {assert false;return}
+    let .Ok(margin)=edges.try_recv() else {assert false;return}
+    let hi=la_rect(page,v)
+    let lo=la_rect(margin,v)
+    assert hi.right==640 && lo.right==1023 && std.f64.abs(lo.scale-0.625)<0.00000001
+    assert page.gain.distant==72 && margin.gain.distant==72
+    assert la_night_distance(margin.pose.zoom)==128
+    let preview=la_preview_gain(margin,lo,la_interior(hi),v,ms,0).distant
+    let ink=la_basin_dark(5,110,preview,155)
+    assert ink==0x18171d && la_basin_dark(5,110,page.gain.distant,155)==ink
+    assert la_basin_dark(5,110,la_night_distance(margin.pose.zoom),155)==0x262123
+    // One flat row isolates the unblended join from resolution and depth.
+    let tile=LaSheet{job:margin,rgb:Vec.filled(2560,la_basin_dark(5,110,margin.gain.distant,155)),z:Vec.filled(2560,7u16)}
+    let row=LaScene{base:Vec.filled(1280,ink),depth:Vec.filled(1280,0u16),
+        surface:Vec.filled(0,0u32),pixels:Vec.filled(0,0u32),keys:Vec.filled(0,0u64)}
+    let strip=LaRect{x:lo.x,scale:lo.scale,right:lo.right,bottom:1}
+    la_transfer(mut row,tile,strip,LaRect{},v,false)
+    assert row.base[1022]==ink && row.base[1023]==ink
+    assert row.depth[1022]==7 && row.depth[1023]==0
+}
+
+test "LA night pinch and reversal keep the displayed gain on predicted pages" {
+    let orders=std.sync.Channel.new<LaOrder>(1)
+    let edges=std.sync.Channel.new<LaOrder>(1)
+    defer std.sync.Channel.release(move orders)
+    defer std.sync.Channel.release(move edges)
+    let a=atlas_idle()
+    a.scene.light.level=0
+    let s=LaStream{prev:LaView{zoom:0.44},tick:100}
+    for z in [0.48f64,0.44] {
+        let v=LaView{zoom:z}
+        let wall=s.tick+16
+        la_schedule(mut s,orders,edges,true,v,2000,wall,a.scene,a.map)
+        let .Ok(page)=orders.try_recv() else {assert false;return}
+        let .Ok(margin)=edges.try_recv() else {assert false;return}
+        assert page.gain.distant==la_night_distance(z) && margin.gain.distant==page.gain.distant
+        assert la_night_distance(page.pose.zoom)!=page.gain.distant
+        assert la_night_distance(margin.pose.zoom)!=margin.gain.distant
+    }
+    let v=LaView{zoom:0.48}
+    let edge=LaRect{right:1040,bottom:832}
+    // A partial previous margin can still meet the preview during a pinch.
+    let previous=la_order(LaView{zoom:0.44},2000,true,LaNightGain{distant:100})
+    assert la_preview_gain(previous,edge,LaRect{},v,9999,0).distant==100
+    assert la_preview_gain(s.guard,edge,LaRect{},v,9999,0).distant==89
+    assert la_preview_gain(previous,edge,edge,v,9999,0).distant==89
+    assert la_preview_gain(previous,LaRect{},LaRect{},v,9999,0).distant==89
+    assert la_preview_gain(previous,edge,LaRect{},v,10000,0).distant==89
+}
+
+test "LA night serial worker retires stale cached and queued gains once at rest" {
+    let orders=std.sync.Channel.new<LaOrder>(1)
+    let edges=std.sync.Channel.new<LaOrder>(1)
+    defer std.sync.Channel.release(move orders)
+    defer std.sync.Channel.release(move edges)
+    let a=atlas_idle()
+    let v=LaView{zoom:PLANET_NEAR/7000.0}
+    let s=LaStream{prev:v,tick:1000,still:800,last:1000,queued:1000}
+    s.detail.job=la_order(v,2000,false,LaNightGain{distant:72})
+    s.margin.job=la_order(v,2000,true,LaNightGain{distant:72})
+    s.pending=s.detail.job
+    s.guard=s.margin.job
+    // A gain change alone costs no daylight work.
+    la_schedule(mut s,orders,edges,false,v,2000,1016,a.scene,a.map)
+    assert orders.try_recv() is .Err(_)
+    a.scene.light.level=0
+    la_schedule(mut s,orders,edges,false,v,2000,1032,a.scene,a.map)
+    let .Ok(page)=orders.try_recv() else {assert false;return}
+    assert !page.wide && page.gain.distant==104
+    la_schedule(mut s,orders,edges,false,v,2000,1048,a.scene,a.map)
+    assert orders.try_recv() is .Err(_)
+    s.detail.job=page
+    la_schedule(mut s,orders,edges,false,v,2000,1064,a.scene,a.map)
+    let .Ok(margin)=orders.try_recv() else {assert false;return}
+    assert margin.wide && margin.gain.distant==104 && la_night_distance(margin.pose.zoom)==167
+    s.margin.job=margin
+    la_schedule(mut s,orders,edges,false,v,2000,1700,a.scene,a.map)
+    assert orders.try_recv() is .Err(_)
+    assert edges.try_recv() is .Err(_)
+}
+
+test "LA night holds LAF1 reflectance independently of the saturated regional gain" {
+    let old=la_night_gain(0.70,LA_MATERIAL_BYTES)
+    let v=LaView{zoom:0.72}
+    let now=la_night_gain(v.zoom,LA_MATERIAL_BYTES)
+    assert old.distant==72 && now.distant==72 && old.material==143 && now.material==151
+    let edge=la_order(LaView{zoom:0.70},2000,true,old)
+    let lo=LaRect{right:1040,bottom:832}
+    assert la_current(edge,v,9999,true,LaNightGain{})
+    assert !la_current(edge,v,9999,true,now)
+    assert la_preview_gain(edge,lo,LaRect{},v,9999,LA_MATERIAL_BYTES)==old
+    assert la_preview_gain(edge,lo,lo,v,9999,LA_MATERIAL_BYTES)==now
+    assert la_preview_gain(edge,lo,LaRect{},v,10000,LA_MATERIAL_BYTES)==now
+    assert la_preview_gain(edge,lo,LaRect{},v,9999,0).material==0
+    assert la_night_gain(0.21,LA_MATERIAL_BYTES).material==0
+    assert la_night_gain(1.0,LA_SOIL_BYTES).material==0
+    let ink=0x404040u32
+    assert la_night_reflect(0x070b15,0x505050,236)==0x070b15
+    assert la_night_reflect(ink,0x808080,236)==ink
+    assert la_night_reflect(ink,0x505050,0)==ink
+    assert la_night_reflect(ink,0xb0b0b0,now.material)>ink
 }

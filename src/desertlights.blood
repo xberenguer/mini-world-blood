@@ -1,0 +1,96 @@
+namespace projector
+
+// Distant I-15 light points. One physical booking, two complementary
+// filters. The car and rig renderers still use their measured dimensions.
+// These display gains are visual estimates for the 1280 x 832 grid.
+// A plateau at airplane scales rolls away with the mapped pavement.
+fn desert_lamp_power(z:f64)->i32 {
+    let broad=atlas_drive_gain(z,0.067,0.185)
+    let body=atlas_drive_gain(z,0.34,0.60)
+    ((broad*(256-body)+128)>>8).to_i32()
+}
+
+// Keep weather local to the corridor replay. Coverage is in eighths.
+// A reported overcast has a much larger effect than sparse high cloud.
+fn desert_transmission(air:RegionAir,night:i32)->i32 {
+    if night<=0 {return 0}
+    let cover=if air.sky.interpolated {air.sky.cover} else {air.sky.clouds*256}
+    let clouds=std.num.clamp(cover/8,0,256)
+    let obscured=std.num.clamp(std.num.max(air.mist,air.dust),0,256)
+    let clear=256-(clouds*clouds*212+32768)/65536
+    let open=256-(obscured*220+128)/256
+    (night*clear*open+32768)/65536
+}
+
+// Compress overlapping lamps into one dimmer group as the road narrows.
+// Never brighten a lit sign or reduce the underlying value.
+@inline
+priv fn desert_channel(old:u32,add:u32)->u32 {
+    if old>=166 {return old}
+    old+((166-old)*add+83)/166
+}
+
+priv fn desert_lamp_tap(mut g:[u32],p:MapPin,hue:u32,power:i32) {
+    if power<2 || !grand_in(p,2.0) {return}
+    let x0=std.f64.floor(p.x).to_i32()
+    let y0=std.f64.floor(p.y).to_i32()
+    for y in std.num.max(0,y0-1)..std.num.min(832,y0+3) {
+        let dy=y.to_f64()-p.y
+        for x in std.num.max(0,x0-1)..std.num.min(1280,x0+3) {
+            let dx=x.to_f64()-p.x
+            let t=1.0-0.48*(dx*dx+dy*dy)
+            if t<=0.0 {continue}
+            let k=(power.to_f64()*t*t+0.5).to_u32()
+            let i=(1280*y+x).to_u64()
+            let c=g[i]
+            let r=desert_channel((c>>16)&255,((hue>>16)*k)>>8)
+            let v=desert_channel((c>>8)&255,(((hue>>8)&255)*k)>>8)
+            let b=desert_channel(c&255,((hue&255)*k)>>8)
+            g[i]=(r<<16)|(v<<8)|b
+        }
+    }
+}
+
+fn desert_glint(mut g:[u32],item:AtlasTrafficPass) {
+    let p=item.pass
+    let c=trip_pose_at(item.eye,p.ground,p.de,p.dn,item.eye.zoom)
+    let length=std.f64.sqrt(c.along.x*c.along.x+c.along.y*c.along.y)
+    if length<0.00001 {return}
+    let face=std.f64.round(10.0*c.along.y/length).to_i32()
+    let brake=if p.brake {256i32} else {0i32}
+    let (white,red)=car_lamps(face,0,brake)
+    let span=if p.truck {8.5f64} else {2.25}
+    desert_lamp_tap(mut g,trip_point(c,span,0.0,0.70),0xfff1db,white*item.glint/256)
+    desert_lamp_tap(mut g,trip_point(c,-span,0.0,0.70),rear_glass(brake,0),red*item.glint/256)
+}
+
+test "Desert lights cross the vehicle cutoff and go out with distance, cloud and sunrise" {
+    for z in [0.13f64,0.17,0.25,0.339,0.34,0.341,0.46,0.59] {
+        assert desert_lamp_power(z)>0
+        let combined=desert_lamp_power(z)+atlas_drive_gain(z,0.34,0.60).to_i32()
+        assert combined<=256 && (z<0.185 || combined==256)
+    }
+    assert desert_lamp_power(1.0)==0 && desert_lamp_power(0.06)==0
+    let clear=RegionAir{}
+    assert desert_transmission(clear,256)==256 && desert_transmission(clear,0)==0
+    let wet=RegionAir{sky:Conditions{clouds:8}}
+    let layer=desert_transmission(wet,256)
+    assert layer<60 && layer>0
+    wet.sky=Conditions{interpolated:true,cover:2048}
+    wet.mist=215
+    assert desert_transmission(wet,256)<layer
+    assert desert_channel(223,100)==223 && desert_channel(10,0)==10
+}
+
+test "Desert lamps survive at fractional cells and overlap without clipping or wrapping" {
+    let g=Vec.filled(1280*832,0x080910u32)
+    let p=MapPin{x:1279.5,y:0.5}
+    desert_lamp_tap(mut g,p,0xffecdb,85)
+    assert g[1279]!=g[0] && g[1279]==g[2559] && g[1280]==g[0]
+    let a=g[1279]
+    for _ in 0..50 {desert_lamp_tap(mut g,p,0xffecdb,85)}
+    assert g[1279]>a && g[1279]<=0xa6a6a6 && g[1280]==g[0]
+    desert_lamp_tap(mut g,MapPin{x: -0.2,y:831.0},0xee4036,120)
+    let c=g[831*1280]
+    assert c>>16>((c>>8)&255)*2 && g[831*1280-1]==g[0]
+}

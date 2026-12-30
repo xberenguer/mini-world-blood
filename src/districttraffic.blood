@@ -1,0 +1,78 @@
+namespace projector
+
+// VUD1 is the complement of VUC1 on the surveyed interior streets.
+// One position per uncounted direction. The 168 hours are estimates.
+// Keep the original counters, signal clocks, lane and deck semantics.
+const DISTRICT_SIZE:u64=1333684
+const DISTRICT_COUNT:u64=1059
+
+fn district_valid(raw:[u8])->bool {
+    if raw.len()!=DISTRICT_SIZE {return false}
+    let head=[0x31445556u32,1798320081,1059,1333684,0x3a9b64d2]
+    for i in 0u64..head.len() {
+        if std.bytes.load_u32_le(raw,i*4)!=head[i] {return false}
+    }
+    for i in 20u64..92 {if raw[i]!=0 {return false}}
+    std.bytes.load_u32_le(raw,92)==8116 && std.hash.crc32c(raw[96..])==head[4]
+}
+
+fn district_load()->Option<Vec<u8>> needs {std.sys.Fs,std.sys.Stdio} {
+    let file=try {std.sys.Fs.read_regular_bounded_nofollow("district-traffic.bin",DISTRICT_SIZE)?}
+        catch {std.sys.IoError{..}=>return .None}
+    if !district_valid(file.view_of()) {
+        std.sys.Stdio.eprintln("Roads · holding mismatched district-traffic.bin")
+        return .None
+    }
+    std.sys.Stdio.eprintln("Roads · 1059 additional Vegas directions · estimated schedules")
+    .Some(std.bytes.Bytes.into_vec(move file))
+}
+
+test "District trips reject other road editions, partial headers and corrupt bodies" {
+    assert !district_valid([])
+    let sample=Vec.filled(DISTRICT_SIZE,0u8)
+    assert !district_valid(sample)
+    let words=[0x31445556u32,1798320081,1059,1333684,0x3a9b64d2]
+    for i in 0u64..words.len() {std.bytes.store_u32_le_slice(mut sample,i*4,words[i])}
+    std.bytes.store_u32_le_slice(mut sample,92,8116)
+    assert !district_valid(sample)
+    assert !city_traffic_valid(sample)
+}
+
+// Offline only. Check the renderer's actual reader and admission rule
+// at every hour. A valid secondary file also needs its city parent.
+fn district_check_present()->bool needs {std.sys.Fs,std.sys.Stdio} {
+    try {
+        if !std.sys.Fs.exists("district-traffic.bin")? {return true}
+    } catch {std.sys.IoError{..}=>return false}
+    if city_traffic_load(CITY_TRAFFIC_STAMP) is .None {return false}
+    if district_load() is .Some(data) {
+        let off=96+48*DISTRICT_COUNT
+        let week=0i64
+        let stops=0u64
+        let knots=0u64
+        let apache=0i32
+        for i in 0u64..DISTRICT_COUNT {
+            let r=city_traffic_route(data,96+48*i)
+            if r.first!=off || r.points<2 || r.stops>48 || r.signals!=off+16*r.points ||
+                    r.week!=r.signals+12*r.stops || r.rank<3 || r.rank>5 {return false}
+            off=r.week+336
+            stops+=r.stops
+            knots+=r.points
+            if r.key==705106308 {
+                if r.points!=38 || r.length!=112380 || r.anchor!=82538 {return false}
+                apache+=1
+            }
+            let booked=0i64
+            for hour in 0u64..168 {
+                let n=rim_count(data,r,RimHour{index:hour},0)
+                if n<0 || n>950 {return false}
+                booked+=n
+            }
+            if booked==0 {return false}
+            week+=booked
+        }
+        std.sys.Stdio.eprintln("Vegas district | ${DISTRICT_COUNT} directions | ${knots} knots | ${stops} controls | ${week} weekly passages")
+        return apache==1 && week==9280122 && knots==56130 && stops==1728 && off+8116==DISTRICT_SIZE
+    }
+    false
+}

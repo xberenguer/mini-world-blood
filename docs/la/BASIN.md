@@ -55,6 +55,9 @@ building heights inside the detailed districts have their own depth pass.
 A high sun gives short shadows. The shadow length tapers near the horizon
 and the direct lighting vanishes at night. Seasonal vegetation color and
 snow use the [same monthly series as the Mojave](../world/MOJAVEPACK.md).
+The regional view blends the seasonal response between observation
+centres. The optional [8 m daylight materials](MATERIALS.md) use only
+registered land outside existing detailed yards and a protected area.
 The regional night view distributes observed 2025 radiance over the
 different land classes. The survey does not resolve which windows or
 businesses were illuminated. The detailed districts include selected

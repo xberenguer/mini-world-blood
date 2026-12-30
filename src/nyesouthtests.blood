@@ -1,6 +1,6 @@
 namespace projector
 
-test "NYE south opening keeps the former through ticket outside the closed segment" {
+test "NYE south opening leaves the ticket between Reno and Russell visible" {
     let t=1798797600000i64
     let r=south_route(SOUTH_STRIP_SB)
     for now in [t-1,t,t+1,t-1] {
@@ -22,12 +22,13 @@ test "NYE south opening keeps the former through ticket outside the closed segme
             let live=south_lane_point(r,car.metres,south_position(r,0,car.metres,d),mut segment)
             assert std.f64.abs(p.x-live.x)<0.001 && std.f64.abs(p.y-live.y)<0.001
             assert std.f64.abs(p.x-1600.5)<1.0 && std.f64.abs(p.y-1081.5)<1.0
-            assert south_sight(r,0,1850)==256 && !south_open(r.id,1850,.StripDiversion)
+            assert south_sight(r,0,1850)==256 && south_open(r.id,1850,.StripDiversion)
             assert strip_diversion(vegas_date(now),car.paint)==(now<t)
             assert strip_diversion(vegas_date(t-139156),car.paint)
             let last=south_last_closed(r,0,now,now)
-            if now>=t {assert car.ticket<=last}
-            assert south_car_rule(r.id,car,vegas_date(now),last,.Open)==.StripDiversion
+            let rule=south_car_rule(r.id,car,vegas_date(now),last,.Open)
+            assert south_open(r.id,1850,rule)
+            assert south_ticket_fade(r.id,car.ticket,1850,1850,rule,south_opening(r,0,now,now))==256
             assert south_car_rule(r.id,car,vegas_date(t+2100000), -1,.Open)==.Open
         }
         assert seen==1
@@ -81,12 +82,12 @@ test "Flamingo pre-release bookings have exited before the gate expires" {
 }
 
 test "NYE each southern lane preserves upstream cars at reopening and clears after its last booking" {
-    let t=1798797600000i64
     let upstream=0i32
     let held=0i32
     let admitted=0i32
-    for id in [SOUTH_STRIP_SB,SOUTH_STRIP_NB] {
+    for id in [SOUTH_STRIP_SB,SOUTH_STRIP_NB,SOUTH_TROP_WEST_EB] {
         let r=south_route(id)
+        let t=if id==SOUTH_TROP_WEST_EB {NYE_WEST_END} else {NEWYEAR_2027+7200000}
         for lane in 0i32..south_tracks(r) {
             let last=south_last_closed(r,lane,t,t)
             assert last==south_last_closed(r,lane,t+19000,t+19000)
@@ -104,9 +105,14 @@ test "NYE each southern lane preserves upstream cars at reopening and clears aft
                 let c=cars[j]
                 let m=c.metres.to_i32()
                 let route=south_car_rule(id,c,vegas_date(t),last,.Open)
-                assert south_open(id,m,route)==south_open(id,m,.StripDiversion)
+                let before=if id==SOUTH_TROP_WEST_EB {SouthRestriction.WestTropicana}
+                    else {SouthRestriction.StripDiversion}
+                assert south_open(id,m,route)==south_open(id,m,before)
                 if route==.Open {admitted+=1}
-                if id==SOUTH_STRIP_NB && m<2425 {upstream+=1;assert route==.Open}
+                if (id==SOUTH_STRIP_NB && m<3704) || (id==SOUTH_TROP_WEST_EB && m<2729) {
+                    upstream+=1
+                    assert route==.Open
+                }
                 if !south_open(id,m,route) {held+=1}
             }
         }
@@ -114,6 +120,9 @@ test "NYE each southern lane preserves upstream cars at reopening and clears aft
     assert upstream>0 && admitted>=upstream && held>0
 }
 
+// Keep the original exact two-ticket fade fixture on the Russell
+// stop line. This exercises the generic release solver independently
+// of the current Reno boundary verified above.
 priv fn russell_exposure(now:i64,phase:i64,ticket:i64)->i32 {
     let r=south_route(SOUTH_STRIP_NB)
     let t=vegas_date(now)
@@ -124,23 +133,26 @@ priv fn russell_exposure(now:i64,phase:i64,ticket:i64)->i32 {
     d.shift=workzone_shift(now,t)
     let cars=[SouthCar{};256]
     let n=south_lane(mut cars,r,0,phase,d)
-    let opening=south_opening(r,0,now,phase)
+    let opening=south_release_at(r,0,now,phase,NEWYEAR_2027+7200000,2425)
     for i in 0u64..n {
         let c=cars[i]
         if c.ticket!=ticket {continue}
         let m=c.metres.to_i32()
         let rule=south_car_rule(r.id,c,t,opening.closed,.Open)
-        if !south_open(r.id,m,rule) {return -1}
+        if rule==.StripDiversion {
+            if m>=2425 {return -1}
+            return lamp_fade(2425-m,16)
+        }
         return south_ticket_fade(r.id,ticket,m,std.num.min(m,r.length-m),rule,opening)
     }
     -2
 }
 
-test "NYE Russell preserves separate northbound exposures through release and rewind" {
+test "NYE release solver preserves the two northbound exposures through release and rewind" {
     let t=1798797600000i64
     let phase=t-60000
     let r=south_route(SOUTH_STRIP_NB)
-    let opening=south_opening(r,0,t,phase)
+    let opening=south_release_at(r,0,t,phase,t,2425)
     assert opening.closed==285537075 && opening.count==2
     for (dt,alpha) in [(-1i64,40i32),(0,40),(32,40),(2048,94),(4096,148),
             (6144,202),(8191,255),(8192,256),(4096,148),(0,40),(-1,40)] {
@@ -156,5 +168,28 @@ test "NYE Russell preserves separate northbound exposures through release and re
     assert russell_exposure(t+4096,t-11500+4096,285537085)==129
     assert russell_exposure(t+4096,t-11000+4096,285537085)== -1
     assert russell_exposure(t+4096,t-11500+4096,285537085)==129
-    for lane in 0i32..south_tracks(r) {assert south_opening(r,lane,t,t).count==0}
+    for lane in 0i32..south_tracks(r) {assert south_release_at(r,lane,t,t,t,2425).count==0}
+}
+
+test "NYE west order ends at five and touches only eastbound West Tropicana" {
+    let a=1798767000000i64
+    let b=1798808400000i64
+    for at in [a-86400000,a-1,a,a+1,NEWYEAR_2027,NEWYEAR_2027+7200000,b-1,b,b+1,b+86400000,a] {
+        assert nye_west_order(at)==(at>=a && at<b)
+    }
+    for id in 0i32..SOUTH_ROUTES {
+        for m in [0i32,2702,2728,2729,3483,4237,4238] {
+            let cut=id==SOUTH_TROP_WEST_EB && m>=2729 && m<4238
+            assert south_open(id,m,.WestTropicana)== !cut
+        }
+    }
+    let road=south_route(SOUTH_TROP_WEST_EB)
+    assert road.gates[4].metre==2702 && road.path[27].metre==2728 && road.length==4261
+    for lane in 0i32..south_tracks(road) {
+        let phase=b-86400000
+        let prior=south_last_closed(road,lane,b,phase)
+        assert south_last_closed(road,lane,b+1,phase+1)==prior
+        assert south_last_closed(road,lane,b-1,phase-1)== -1
+        assert south_last_closed(road,lane,b,phase)==prior
+    }
 }

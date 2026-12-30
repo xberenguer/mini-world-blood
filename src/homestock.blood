@@ -1,0 +1,117 @@
+namespace projector
+
+// First-household offsets belong to this VNH1 edition. A positive weight
+// is an enrolled sample, never evidence of a specific house or stall.
+@derive(Copy,Eq)
+struct HomeStock {
+    h:Household=Household{},route:u32=0,weight:i32=0
+}
+
+fn home_stock_milli(raw:[u8],route:u64)->i64 {
+    let units=std.bytes.load_u32_le(raw,32+40*route+28).to_i64()
+    std.num.max(1i64,(units*9424+5000)/10000)
+}
+
+fn home_stock_weight(milli:i64,j:i32,count:i32)->i32 {
+    let a=milli*(j+1).to_i64()/count.to_i64()
+    let b=milli*j.to_i64()/count.to_i64()
+    (a-b).to_i32()
+}
+
+fn home_stock_count(f:HomeFleet,route:u64)->i32 {
+    if route>=home_pairs(f.raw) || f.first_home.len()!=home_pairs(f.raw)+1 || f.first_home[home_pairs(f.raw)]==0 {return 0}
+    f.first_home[route+1]-f.first_home[route]
+}
+
+fn home_stock_sample(f:HomeFleet,route:u64,j:i32)->HomeStock {
+    let count=home_stock_count(f,route)
+    if j<0 || j>=count {return HomeStock{}}
+    let weight=home_stock_weight(home_stock_milli(f.raw,route),j,count)
+    if weight<=0 {return HomeStock{}}
+    HomeStock{h:home_family(f.first_home[route]+j),route:route.to_u32(),weight:weight}
+}
+
+// Household, person, car and home IDs all round-trip through the same
+// sample. Comparing the forward result also excludes the reserved ranges.
+fn home_stock(f:HomeFleet,id:i32)->HomeStock {
+    let h=household_owner(id)
+    if h.id==0 || f.first_home.len()!=home_pairs(f.raw)+1 {return HomeStock{}}
+    let k=(h.id-HOUSEHOLD_BASE)/16
+    let i=if k<190000 {k} else {k-64}
+    if i>=f.first_home[home_pairs(f.raw)] {return HomeStock{}}
+    let lo=0u64
+    let hi=home_pairs(f.raw)
+    while hi-lo>1 {
+        let mid=(lo+hi)/2
+        if f.first_home[mid]<=i {lo=mid} else {hi=mid}
+    }
+    let row=home_stock_sample(f,lo,i-f.first_home[lo])
+    if row.h.id==h.id {row} else {HomeStock{}}
+}
+
+// car==0 means unresolved. Only a live local booking has a trip and
+// purpose. AtDestination means off the local legs, place unknown.
+@derive(Copy,Eq)
+struct HomeLocation {
+    car:i32=0,stock:HomeStock=HomeStock{},phase:HouseholdPhase=HouseholdPhase.Home
+    kind:i32= -1,day:i32= -1,trip:HouseholdTrip=HouseholdTrip{},until_ms:i64=0
+}
+
+fn home_stock_parked(q:HomeLocation)->bool {
+    q.car!=0 && q.phase==.Home
+}
+
+// On demand only. Read both marks from the same registered pair used by
+// home_append. A six-second motion window cannot establish presence.
+fn home_stock_at(f:HomeFleet,car:i32,ms:i64)->HomeLocation {
+    if ms<86400000 || ms>253402214399999 {return HomeLocation{}}
+    let s=home_stock(f,car)
+    if s.h.id==0 {return HomeLocation{}}
+    let slot=car-s.h.id-8
+    if household_car(s.h,slot)!=car {return HomeLocation{}}
+    let end=253402214400000i64
+    let q=HomeLocation{car:car,stock:s,until_ms:end}
+    if slot>=s.h.drivers {return q}
+    // Pacific midnight is always later than UTC midnight on that date.
+    let day=(ms/86400000).to_i32()
+    if ms<home_date(day).midnight {day-=1}
+    q.until_ms=std.num.min(end,home_date(day+1).midnight)
+    let driver=HomeDriver{car:car,route:s.route,weight:s.weight}
+    let profile=auto_seed(car.to_i64(),732)%HOME_PROFILES
+    let plans=home_local_plans(profile)
+    for delta in -1i32..=1 {
+        let d=home_date(day+delta)
+        for p in plans {
+            if (p.week&d.week)==0 {continue}
+            let wave=home_wave(HomeEvent{profile:profile,p:p},d)
+            let initial=home_booking(driver,d,p,wave)
+            if initial<0 || initial>=q.until_ms {continue}
+            let span=p.span.to_i64()*1000
+            if ms>=initial+span+HOME_MAX_MS+HOME_CLEAR_MS {continue}
+            let leave=home_release(f.spacing,f.cars,f.raw,driver,d,p,wave,initial,false)
+            if leave>ms {q.until_ms=std.num.min(q.until_ms,leave);continue}
+            // Span includes the outbound leg. The return uses the same
+            // departure date, admission and jitter, even across DST.
+            let exit=leave+span
+            if ms>=exit+HOME_MAX_MS {continue}
+            let route=s.route.to_u64()
+            let back=exit+home_mark_time(f.raw,home_leg(f.raw,route,true).last)
+            if ms>=back {continue}
+            if q.trip.car!=0 {return HomeLocation{}}
+            let arrive=leave+home_mark_time(f.raw,home_leg(f.raw,route,false).last)
+            // Each eligible slot has its own lead and exact car. Never
+            // substitute another ticket or book speculative passengers.
+            let plan=household_plan(s.h)
+            let t=household_book(mut plan,HouseholdRequest{member:slot,leave:leave,
+                arrive:arrive,exit:exit,back:back})
+            if t.mode!=.Drive || t.car!=car {return HomeLocation{}}
+            q.trip=t
+            q.phase=household_phase(t,ms)
+            q.kind=p.kind
+            q.day=d.id
+            let next=if ms<arrive {arrive} else if ms<exit {exit} else {back}
+            q.until_ms=std.num.min(q.until_ms,next)
+        }
+    }
+    q
+}

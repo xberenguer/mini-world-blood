@@ -1,0 +1,82 @@
+namespace projector
+
+// Return exactly to the two surveyed clocks. At the cut the last
+// VFI1 chord speeds divided by 29.10 m/s are .9221, .7988 and .8572.
+// Over the next second relax the slope without a speed step or overshoot.
+// The sign is forward in travel time on both VFO1 routes.
+fn north_tangent(lane:i32,elapsed:i64)->i64 {
+    let slow=if lane==4 {0.0779} else if lane==2 {0.2012} else {0.1428}
+    let q=std.i64.abs(elapsed)
+    let u=std.f64.clamp((q-1100).to_f64()/1000.0,0.0,1.0)
+    let lag=std.num.min(q,1100i64).to_f64()+1000.0*u*(1.0-u*0.5)
+    let sign=if elapsed<0 { -1i64} else {1i64}
+    north_outer_tick(lane)+elapsed-sign*std.f64.round(slow*lag).to_i64()
+}
+
+fn north_clock(lane:i32,elapsed:i64,raw:i64)->i64 {
+    let d=std.i64.abs(elapsed)
+    if d>=18000 {return raw}
+    let pin=north_tangent(lane,elapsed)
+    if d<=1100 {return pin}
+    let a=(d-1100).to_f64()/16900.0
+    pin+std.f64.round((raw-pin).to_f64()*a*a*(3.0-2.0*a)).to_i64()
+}
+
+// Keep the source token until after all controls and following. Use
+// the matched vehicle across the entire regional journey, including
+// cameras that never see the cut. Only its terminal approach changes.
+fn north_apply(mut book:NorthBook,data:[u8],r:RimRoute,h:RimHour,slot:i32,n:i64,
+        phase:i64,trip:RimPass,mut step:RimMove)->NorthMatch {
+    let lane=north_pair_lane(r.key,slot)
+    if lane==0 {return NorthMatch{}}
+    let hit=north_find(mut book,data,r,h,slot,n,trip,lane)
+    if hit.id==0 {return hit}
+    let elapsed=phase-hit.cut
+    step.clock=north_clock(lane,elapsed,step.clock)
+    hit
+}
+
+@inline
+fn north_body(mate:NorthMatch,trip:RimPass,step:RimMove)->SouthCar {
+    if mate.id!=0 {
+        return SouthCar{ticket:mate.id.to_i64(),paint:mate.paint,brake:step.brake,body:.Through}
+    }
+    SouthCar{ticket:trip.ticket,paint:trip.paint,brake:step.brake}
+}
+
+// Each 16-reservation block contains whole nested optical groups. All
+// siblings choose the same effective width. Keep each ticket in the
+// overlap and ease out to normal grouping as it travels away. No
+// weighting change at any distance for n<=320, or outside these slots.
+fn north_group(n:i32,count:i64,target:i64,j:i64)->WideGroup {
+    let first=j/16*16
+    let a=first*3600000/count
+    let b=std.num.min(count,first+16)*3600000/count
+    let d=std.num.max(a-target,target-b)
+    let z=std.num.min(n,320+std.num.max(0i64,d-8000).to_i32()/20)
+    wide_group(z,count,7,true)
+}
+
+// Last registered interior chord plus the complementary side of an
+// exterior centre. At a half pan vfc_native covers only the interior
+// fraction. rim_show already clips each exterior sample separately.
+fn north_lip(mut out:[u32],mut marks:[u64],map:South,pan:Pan,vfo:[u8],lane:i32,
+        age:i64,car:CarTrip,f:RimView)->bool {
+    let r=rim_route(vfo,if lane==7 {22609u64} else {14512})
+    let elapsed=if lane==7 {age} else { -age}
+    let p=rim_point(vfo,r,north_tangent(lane,elapsed),if lane==2 {1i32} else {0})
+    let x=std.f64.round(p.x).to_i32()
+    let y=std.f64.round(p.y).to_i32()
+    if p.under || !south_overlap(pan,x-5,y-5,x+5,y+5) {return false}
+    let a=SouthCar{ticket:car.id.to_i64(),paint:car.paint,body:.Through}
+    vfc_native(mut out,mut marks,map,pan,p,a,f.day,f.shade,256,false,[],[])
+    // Only the centre counts. An exterior car can still light this side.
+    age<0
+}
+
+// Half-open centre ownership for wide kernels. The endpoint itself
+// belongs to the outer schedule for both directions.
+@inline
+fn north_exterior(lane:i32,elapsed:i64)->bool {
+    if lane==7 {elapsed>=0} else {elapsed<=0}
+}

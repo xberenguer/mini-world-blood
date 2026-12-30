@@ -1,7 +1,11 @@
 namespace projector
 
 priv fn apple_sample(ms:i64,sky:Conditions)->AppleRun {
-    apple_run(vegas_date(ms),DistrictClock{now:ms,phase:ms,sky:sky})
+    apple_trains(vegas_date(ms),DistrictClock{now:ms,phase:ms,sky:sky})[0]
+}
+
+priv fn apple_paint(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,sky:SkyBands,run:AppleRun) {
+    apple_pair_paint(mut pix,mut keys,mut tiles,p,sky,[run])
 }
 
 test "Big Apple rides daily including box-office closures, honors weather and returns before midnight" {
@@ -15,15 +19,34 @@ test "Big Apple rides daily including box-office closures, honors weather and re
         let prior=apple_sample(open+70000,clear)
         assert prior.age==70000 && prior.power==256
         assert apple_sample(open-1,clear).age<0 && apple_sample(open+25301,clear).age<0
-        let n=0i64
-        while n*interval<=46800000-160000 {
-            let ms=open+n*interval
-            assert apple_sample(ms+25302,clear).age==25302
-            assert apple_sample(ms+138000,clear).age==138000
-            n+=1
+        let slot=apple_dispatch(t,46800000)
+        assert slot.departure<=APPLE_LAST_MS && slot.trip>=240 && slot.trip<=400
+        let fast=300000i32
+        let slow=0i32
+        let overlap=false
+        while slot.trip>=0 {
+            let ms=open+slot.departure.to_i64()
+            let train=slot.trip%2
+            let older=apple_dispatch(t,slot.departure-1)
+            let runs=apple_trains(vegas_date(ms+25302),DistrictClock{now:ms+25302,phase:ms+25302,sky:clear})
+            assert runs[0].age==25302 && runs[0].train==train
+            if older.trip>=0 {
+                let interval_ms=slot.departure-older.departure
+                assert interval_ms>=96000 && older.trip+1==slot.trip
+                fast=std.num.min(fast,interval_ms)
+                slow=std.num.max(slow,interval_ms)
+                if interval_ms+25302<140000 {
+                    assert runs[1].train==1-train && runs[1].age==interval_ms+25302
+                    overlap=true
+                } else {assert runs[1].age<0}
+            }
+            let tail=apple_trains(vegas_date(ms+138000),DistrictClock{now:ms+138000,phase:ms+138000,sky:clear})
+            assert tail[0].age==138000 || tail[1].age==138000
+            assert apple_dispatch(t,slot.departure)==slot
+            slot=older
         }
-        assert n>=279 && n<=390
-        assert apple_sample(open+n*interval+25302,clear).age<0
+        assert slow-fast>10000
+        if t.weekday!=6 {assert !overlap}
         assert apple_sample(open+46799999,clear).age<0 && apple_sample(open+46800000,clear).age<0
         assert apple_sample(open+70000,Conditions{rain:true}).age<0
         assert apple_sample(open+70000,Conditions{storm:true}).age<0
@@ -166,4 +189,82 @@ test "Big Apple requires the paired Strip join and south apron from the same sur
     assert !apple_pair(old,apron) && !apple_pair(cleared,old_apron)
     assert !apple_pair(cleared^1,apron) && !apple_pair(cleared,apron^1)
     assert !apple_registered([],[]) && !cove_registered([])
+}
+
+test "Big Apple alternates through a full dry year and stops each duty before loading" {
+    let count=0i32
+    let overlap=0i32
+    let least=3600000i32
+    let most=0i32
+    let low=99i32
+    let high=0i32
+    let dwell=3600000i32
+    for day in 0i64..365 {
+        let t=vegas_date(1767297600000+86400000*day)
+        let slot=apple_dispatch(t,46800000)
+        let hours=[0i32;13]
+        let second= -1i32
+        let following= -1i32
+        while slot.trip>=0 {
+            let hour=(slot.departure/3600000).to_u64()
+            hours[hour]+=1
+            count+=1
+            if second>=0 {
+                dwell=std.num.min(dwell,second-slot.departure-APPLE_RIDE_MS)
+            }
+            let earlier=apple_dispatch(t,slot.departure-1)
+            if earlier.trip>=0 {
+                let headway=slot.departure-earlier.departure
+                least=std.num.min(least,headway)
+                most=std.num.max(most,headway)
+                if headway+APPLE_EXPOSED_MS<138801 {overlap+=1}
+            }
+            second=following
+            following=slot.departure
+            slot=earlier
+        }
+        for n in hours {low=std.num.min(low,n);high=std.num.max(high,n)}
+    }
+    assert count==115416 && least==96194 && most==203476
+    assert overlap==7011 && dwell==40784 && low==19 && high==35
+    let a=apple_route()
+    assert apple_train_distance(a,0)==0.0 && apple_train_distance(a,170000)==0.0
+    assert apple_train_distance(a,10)<0.001 && apple_train_distance(a,159990)>14559.999
+    let before=0.0f64
+    for step in 1i32..16000 {
+        let at=apple_train_distance(a,step*10)
+        assert at>before && at-before<3.0
+        if step>=2531 && step<=14000 {assert at==apple_distance(a,step*10)}
+        before=at
+    }
+}
+
+test "Big Apple draws both trains on the same sorted steel during an evening overlap" {
+    let ms=1798346745280i64
+    let clock=DistrictClock{now:ms,phase:ms}
+    let runs=apple_trains(vegas_date(ms),clock)
+    assert runs[0].age==26879 && runs[1].age==125000 && runs[0].train!=runs[1].train
+    let pan=valley_pan(1009,795)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    let sky=sky_bands(0)
+    let both=Vec.filled(2560*1664,0x1a1722u32)
+    let one=Vec.filled(both.len(),0x1a1722u32)
+    clear_damage(mut keys)
+    apple_pair_paint(mut both,mut keys,mut tiles,pan,sky,runs)
+    ascii_finish(mut both,keys)
+    for i in 0u64..2 {
+        for c in mut one {c=0x1a1722}
+        clear_damage(mut keys)
+        apple_paint(mut one,mut keys,mut tiles,pan,sky,runs[i])
+        ascii_finish(mut one,keys)
+        let changed=0i32
+        for y in 717i32..916 {
+            for x in 1185i32..1380 {
+                let k=(2560*y+x).to_u64()
+                if one[k]!=both[k] {changed+=1}
+            }
+        }
+        assert changed>8
+    }
 }

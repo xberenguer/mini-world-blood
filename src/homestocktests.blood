@@ -1,0 +1,177 @@
+namespace projector
+
+// VNH1 b0ae8d96. Preserve five directory ranges, weights and terminal
+// clocks. Compact point offsets only. No private geometry or calendar.
+priv fn stock_pair(mut f:HomeFleet,mark:u32,r:u64,first:i32,past:i32,units:u32,out:u32,back:u32) {
+    f.first_home[r]=first
+    for i in r+1..=HOME_PAIRS {f.first_home[i]=past}
+    let pos=32+40*r
+    std.bytes.store_u32_le_slice(mut f.raw,pos+28,units)
+    std.bytes.store_u32_le_slice(mut f.raw,pos,mark)
+    std.bytes.store_u32_le_slice(mut f.raw,pos+4,mark+2)
+    std.bytes.store_u32_le_slice(mut f.raw,pos+8,mark+4)
+    let base=HOME_POINTS+12*mark.to_u64()
+    std.bytes.store_u32_le_slice(mut f.raw,base+20,out|0x80000000u32)
+    std.bytes.store_u32_le_slice(mut f.raw,base+44,back)
+}
+
+priv fn stock_fixture()->HomeFleet {
+    let f=HomeFleet{first_home:Vec.filled(HOME_PAIRS+1,0i32),raw:Vec.filled(HOME_POINTS+240,0u8)}
+    stock_pair(mut f,0,0,0,4,1932,17232,16745)
+    stock_pair(mut f,4,1,4,12,7767,14101,13567)
+    stock_pair(mut f,8,80,855,887,33839,9653,9240)
+    stock_pair(mut f,12,16474,189995,190002,6409,20626,20057)
+    stock_pair(mut f,16,49941,496136,496147,10711,21971,20575)
+    f
+}
+
+test "Neighborhood stock inverts enrollment including car-free homes and high pairs" {
+    let f=stock_fixture()
+    assert home_stock_count(f,0)==4 && home_stock_count(f,1)==8
+    assert home_stock_count(f,HOME_PAIRS)==0 && home_stock_sample(f,0,4).h.id==0
+    let sum=0i32
+    for j in 0i32..4 {
+        let s=home_stock_sample(f,0,j)
+        assert s.h==household(j) && s.weight==if j==3 {456i32} else {455}
+        sum+=s.weight
+    }
+    assert sum==1821 && home_stock_weight(1,0,4)==0 && home_stock_weight(1,3,4)==1
+    for r in [0u64,1,80,16474,49941] {
+        for j in 0i32..home_stock_count(f,r) {
+            let s=home_stock_sample(f,r,j)
+            assert s.route.to_u64()==r && s.h.id>0 && home_stock(f,s.h.home)==s
+            assert home_stock(f,s.h.id)==s
+            for k in 0i32..s.h.members {assert home_stock(f,household_person(s.h,k))==s}
+            for k in 0i32..s.h.cars {assert home_stock(f,household_car(s.h,k))==s}
+        }
+    }
+    let quiet=home_stock(f,1048652)
+    assert quiet.route==1 && quiet.h.members==1 && quiet.h.cars==0
+    assert home_stock(f,8987944).route==49941 && home_stock(f,8987944).weight==918
+    for k in [190000i32,190063,HOUSEHOLD_COUNT-49152,HOUSEHOLD_COUNT] {
+        assert home_stock(f,household(k).home)==HomeStock{}
+    }
+    assert home_stock(f,home_family(496147).home).h.id==0
+    assert home_stock(f,1048601).h.id==0 && home_stock(HomeFleet{},1048600).h.id==0
+}
+
+test "Neighborhood stock keeps spare and idle cars and rejects non-car claims" {
+    let f=stock_fixture()
+    let ms=1798963200000i64
+    for car in [0i32,1048593,1048604,1048601,1048648] {
+        let q=home_stock_at(f,car,ms)
+        assert q.car==0 && !home_stock_parked(q)
+    }
+    assert home_stock_at(f,1048584, -1).car==0
+    let spare=home_stock_at(f,1048635,ms)
+    assert home_stock_parked(spare) && spare.stock.h.home==1048636 && spare.kind== -1
+    let idle=home_stock_at(f,1048584,ms)
+    assert home_stock_parked(idle) && idle.until_ms==ms+86400000
+    assert home_stock_parked(home_stock_at(f,1048584,idle.until_ms-1))
+}
+
+test "Neighborhood stock replays both legs, the off-network gap and exact handback" {
+    let f=stock_fixture()
+    let car=1048600i32
+    let r=HouseholdRequest{leave:1798481634120,arrive:1798481651352,
+        exit:1798515289120,back:1798515305865}
+    let before=home_stock_at(f,car,r.leave-1)
+    assert home_stock_parked(before) && before.until_ms==r.leave
+    let q=home_stock_at(f,car,r.leave)
+    assert q.car==car && q.trip.car==car && q.trip.person==1048593 && q.trip.home==1048604
+    assert q.trip.request==r && q.phase==.Outbound && q.until_ms==r.arrive
+    assert q.day==20815 && q.kind==HOME_DUTY && auto_seed(q.car.to_i64(),7449)/100==1364
+    let profile=auto_seed(car.to_i64(),732)%HOME_PROFILES
+    let plans=home_local_plans(profile)
+    let d=home_date(q.day)
+    let driver=HomeDriver{car:car,route:q.stock.route,weight:q.stock.weight}
+    for back in [false,true] {
+        let wave=home_wave(HomeEvent{profile:profile,p:plans[0],back:back},d)
+        assert home_booking(driver,d,plans[0],wave)==if back {r.exit} else {r.leave}
+    }
+    assert home_stock_at(f,car,r.arrive).phase==.AtDestination
+    assert home_stock_at(f,car,r.exit-1).until_ms==r.exit
+    assert home_stock_at(f,car,r.exit).phase==.Returning
+    assert home_stock_at(f,car,r.back-1).until_ms==r.back
+    assert home_stock_parked(home_stock_at(f,car,r.back))
+    assert home_stock_at(f,car,r.leave)==q
+    let errand=home_stock_at(f,8987944,1798497435963)
+    assert errand.kind==HOME_ERRAND && errand.phase==.Outbound
+    assert errand.trip.request.arrive==1798497457934 && errand.trip.request.back==1798503745538
+}
+
+test "Neighborhood stock follows the nominal departure date through midnight and both clock changes" {
+    let f=stock_fixture()
+    for (day,change,exit) in [(20519i32,1772964000000i64,1772964728016i64),
+            (20757,1793523600000,1793524681292)] {
+        let midnight=home_date(day+1).midnight
+        for t in [midnight-1,midnight,change-1,change] {
+            let q=home_stock_at(f,1048600,t)
+            assert q.phase==.AtDestination && q.kind==HOME_OUTING && q.day==day
+            assert q.trip.request.exit==exit && q.until_ms>t
+        }
+        assert home_stock_at(f,1048600,exit).phase==.Returning
+        assert home_stock_parked(home_stock_at(f,1048600,exit+16745))
+    }
+    // Slot 3's jitter advances tomorrow's admitted duty into today.
+    let leave=1789714712731i64
+    let q=home_stock_at(f,1062507,leave)
+    assert q.day==20714 && q.trip.request.member==3 && q.trip.car==1062507
+    assert leave<home_date(q.day).midnight && q.phase==.Outbound
+    assert home_stock_at(f,1062507,leave-1).until_ms==leave
+    assert home_stock_at(f,1062507,home_date(q.day).midnight).trip==q.trip
+}
+
+test "Neighborhood dawn preserves every existing day and discretionary booking" {
+    let changed=0i32
+    let held=0i32
+    let early=0i32
+    for i in 0i32..HOME_PROFILES {
+        let base=home_plans(i)
+        let local=home_local_plans(i)
+        for j in 0u64..5 {
+            let a=base[j]
+            let b=local[j]
+            assert a.week==b.week && a.odds==b.odds && a.span==b.span && a.kind==b.kind
+            if j>0 {
+                assert a.depart==b.depart
+                assert (b.week&home_free(local[0],b.depart,b.span))==b.week
+            }
+        }
+        let old=base[0].depart
+        let next=local[0].depart
+        if old<10800 || old>=18000 {assert next==old;continue}
+        assert next>=old && next<18000
+        if old==next {held+=1} else {changed+=1}
+        if next<14400 {early+=1}
+    }
+    assert changed==555 && held==22 && early==160
+    // The later shift would cut into an existing errand.
+    let kept=home_local_plans(729)
+    assert kept[0].depart==13076 && kept[1].week==62
+}
+
+test "Neighborhood dawn direct lookup and paired leg clocks agree across seeks" {
+    let f=stock_fixture()
+    let car=1062408i32
+    let prior=1798461360084i64
+    let leave=1798461846084i64
+    let exit=1798492603084i64
+    let finish=1798492612324i64
+    let d=home_date(20815)
+    let profile=auto_seed(car.to_i64(),732)%HOME_PROFILES
+    let p=home_local_plans(profile)
+    let s=home_stock(f,car)
+    assert profile==1200 && s.weight==996 && s.route==80
+    let c=HomeDriver{car:car,route:s.route,weight:s.weight}
+    for back in [false,true] {
+        let e=HomeEvent{profile:profile,p:p[0],back:back}
+        assert home_booking(c,d,p[0],home_wave(e,d))==if back {exit} else {leave}
+    }
+    assert home_stock_parked(home_stock_at(f,car,prior))
+    let q=home_stock_at(f,car,leave)
+    assert q.phase==.Outbound && q.until_ms==1798461855737
+    assert home_stock_at(f,car,exit).phase==.Returning
+    assert home_stock_parked(home_stock_at(f,car,finish))
+    assert home_stock_at(f,car,leave)==q
+}

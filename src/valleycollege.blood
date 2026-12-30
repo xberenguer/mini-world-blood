@@ -169,7 +169,15 @@ priv fn college_departure(s:f64)->BeltMove {
 }
 
 priv fn college_flow(mut view:[u32],pan:Pan,phase:i64,day:i32,shade:RoadShade,horizon:bool)->i32 {
-    if view.len()!=1280*832 || phase<105000 {return 0}
+    let off=Vec.with_capacity<WideTap>(0)
+    college_project(mut view,pan,phase,day,shade,horizon,mut off,.None)
+}
+
+// One model for both lenses. Never rebook an Exit 20 movement after
+// the split or add an admission from the ramp's separate count.
+priv fn college_project(mut view:[u32],pan:Pan,phase:i64,day:i32,shade:RoadShade,
+        horizon:bool,mut taps:Vec<WideTap>,wide:Option<WideView>)->i32 {
+    if phase<105000 || (wide is .None && view.len()!=1280*832) {return 0}
     let deck=[college_portal()]
     let count=0i32
     // The longest travel from the screen line is 2,636 m at a
@@ -198,18 +206,34 @@ priv fn college_flow(mut view:[u32],pan:Pan,phase:i64,day:i32,shade:RoadShade,ho
                     let run=if leave {college_departure(s)} else {BeltMove{metres:s}}
                     if run.metres<0.0 || (!run.branch && s>=path.length.to_f64()) {continue}
                     let p=if run.branch {belt_pose(ramp,run.metres,false)} else {belt_pose(path,s,false)}
-                    let x=p.x*2.0-pan.x.to_f64()
-                    let y=p.y*2.0-pan.y.to_f64()
-                    if x< -10.0 || x>2570.0 || y< -10.0 || y>1674.0 {continue}
+                    if wide is .None {
+                        let x=p.x*2.0-pan.x.to_f64()
+                        let y=p.y*2.0-pan.y.to_f64()
+                        if x< -10.0 || x>2570.0 || y< -10.0 || y>1674.0 {continue}
+                    }
                     let edge=if north {s} else {path.length.to_f64()-s}
                     let weight=if run.branch {lamp_fade((564.0-run.metres).to_i32(),48)}
                         else if edge>=135.0 {256i32} else {lamp_fade(edge.to_i32(),135)}
                     if weight==0 {continue}
                     let car=SouthCar{ticket:trip.ticket,metres:run.metres,paint:trip.paint,brake:run.brake}
+                    let flash=leave && s>=COLLEGE_FORK-116.0 && s<COLLEGE_FORK+92.0
+                    if wide is .Some(v) {
+                        let x=std.f64.round(2.0*p.x).to_i32()
+                        let y=std.f64.round(2.0*p.y).to_i32()
+                        let power=weight*south_exposure(deck,x,y)/256
+                        let before=taps.len()
+                        wide_i15_mark(mut taps,v,p,car,power)
+                        if taps.len()!=before {count+=1}
+                        if flash {
+                            let age=(phase+trip.ticket*233)%720-4500
+                            wide_i15_signal(mut taps,v,p,false,age,day,deck)
+                        }
+                        continue
+                    }
                     let cast=RoadShade{delta:shade.delta,power:shade.power*weight/256}
                     let _=cliff_shadow(mut view,pan,p,cast,deck)
                     if road_fleet_pixels(mut view,pan,p,car,day,weight,deck,[],false) {count+=1}
-                    if leave && s>=COLLEGE_FORK-116.0 && s<COLLEGE_FORK+92.0 {
+                    if flash {
                         let age=(phase+trip.ticket*233)%720-4500
                         belt_indicator(mut view,p,pan,false,age,day,deck)
                     }
@@ -220,12 +244,28 @@ priv fn college_flow(mut view:[u32],pan:Pan,phase:i64,day:i32,shade:RoadShade,ho
     count
 }
 
+// College is east of the city cut. urban_collect can return before
+// initializing its interior lens here. Use the active regional lens
+// and only borrow its cleared tap buffer. Cull before checking VRD1.
+fn college_wide(mut taps:Vec<WideTap>,roads:[u8],left:i32,top:i32,n:i32,
+        phase:i64,t:VegasTime,level:i32) {
+    if n<=128 || n>REGION_FIT || phase<105000 {return}
+    let pad=4*n
+    if left+1280*n+pad<(8422-VALLEY_TILE_LEFT)*128 || left-pad>(9719-VALLEY_TILE_LEFT)*128 ||
+            top+832*n+pad<( -713-VALLEY_TILE_TOP)*128 || top-pad>( -261-VALLEY_TILE_TOP)*128 {return}
+    if !college_registered(roads) {return}
+    let v=wide_view(left,top,n,phase,t,level,false)
+    let off=[0u32]
+    let _=college_project(mut off[..0],Pan{},phase,t.daylight,RoadShade{},
+        college_exit_registered(roads),mut taps,.Some(v))
+}
+
 // The freshly sampled regional ground has no dirty rows. This route
 // never reaches the registered city. Copy only its overlap for a dial
 // release and composite before rain, aircraft and the final ASCII fit.
 fn valley_college(mut city:WindowCity,t:VegasTime,level:i32) {
     let p=city.pan
-    if !p.mountains || !south_overlap(p,8422, -713,9719, -261) ||
+    if p.road_backdrop || !p.mountains || !south_overlap(p,8422, -713,9719, -261) ||
             city.view.len()!=1280*832 || !college_registered(city.ridges.roads) {return}
     let sun=air_sun(t,level)
     let shade=durango_shade(t,std.f64.round(100.0*sun.power).to_i32())

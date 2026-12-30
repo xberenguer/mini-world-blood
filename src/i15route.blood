@@ -28,7 +28,7 @@ priv fn i15_road_time(line:[u32],lane:i32,j:i32)->i64 {
 
 // Invert the public route projection at both visible row boundaries.
 // Keep room for the 16-sample scratch tile, subpixel pans, endpoint
-// extrapolation and the original driver's less than 450 ms pace shift.
+// extrapolation and the additional 1.65 s open-road allowance.
 fn i15_window(line:[u32],lane:i32,pan:Pan)->(i64,i64) {
     let top=std.num.max(0,pan.y/2-832-12)
     let bottom=std.num.min(I15_JOIN_ROWS.to_i32()-1,pan.y/2+12)
@@ -36,7 +36,7 @@ fn i15_window(line:[u32],lane:i32,pan:Pan)->(i64,i64) {
     let left=i15_left(pan.x)
     if left>i15_center(line,bottom.to_u64())+8 ||
         left+1280<i15_center(line,top.to_u64())-8 {return (1i64,0i64)}
-    (i15_road_time(line,lane,top)-2000,i15_road_time(line,lane,bottom)+2000)
+    (i15_road_time(line,lane,top)-I15_VIEW_MS.to_i64(),i15_road_time(line,lane,bottom)+I15_VIEW_MS.to_i64())
 }
 
 // Keep exactly the previous pace curve up to its old end. The next
@@ -96,13 +96,19 @@ test "Valley I-15 preserves returning drivers and bounded clock variation past t
 
 test "Valley I-15 admitted box truck keeps its return while the inner stream passes" {
     let hours=[DispatchHour{};41]
-    let box=driver_trip(479638160,2,FirstLight{},FirstLight{},-1,mut hours)
-    let car=driver_trip(359728630,4,FirstLight{},FirstLight{},-1,mut hours)
-    let back=driver_trip(479638640,3,FirstLight{},FirstLight{},-1,mut hours)
-    assert box.id==131040 && !box.home && car.id==170870
+    // The 24-hour roster puts box 131040 at 17:05 Pacific on Dec 29.
+    let box=driver_trip(479647760,2,FirstLight{},FirstLight{},-1,mut hours)
+    let car=driver_trip(359735826,4,FirstLight{},FirstLight{},-1,mut hours)
+    let back=driver_trip(479648720,3,FirstLight{},FirstLight{},-1,mut hours)
+    assert box.id==131040 && !box.home && car.id==160786
     assert back.id==box.id && back.home && back.paint==box.paint
     assert fleet_chassis(box.id,box.paint).kind==.Box
-    let cross=1798557035519i64
+    // The same admitted pair still passes on the surveyed section.
+    // Derive the instant from their departures after upstream delays.
+    let start=box.start+i15_contact(2).0
+    let late=car.start+i15_contact(4).0-start
+    let cross=start+late*lane_pace(4).to_i64()/(lane_pace(4)-lane_pace(2)).to_i64()
+    assert cross>car.start+i15_contact(4).0+6000 && cross-start<4060000000i64/lane_pace(2).to_i64()-6000
     for delta in [-6000i64,6000] {
         let t=cross+delta
         let a=i15_progress((t-box.start-i15_contact(2).0).to_i32(),box.id,lane_pace(2))

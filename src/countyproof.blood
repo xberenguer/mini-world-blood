@@ -1,0 +1,225 @@
+namespace projector
+
+// All reporting runs on demand in a separate process. A frame never
+// needs a full scan, even with the parked and towable stock included.
+@derive(Copy)
+struct CountyCounts {
+    home:i32=0,stored:i32=0,leaving:i32=0,returning:i32=0,outside:i32=0
+    road:i32=0,detour:i32=0,plaza:i32=0,calendar:i32=0,local:i32=0
+    idle:i32=0,wait:i32=0,pick:i32=0,rides:i32=0,drop:i32=0,empty:i32=0
+    links:i32=0,area:i32=0,unsited:i32=0,interest:i32=0
+    jobs:i32=0,escort:i32=0,errands:i32=0,outings:i32=0
+    hail:i32=0,delivery:i32=0,vans:i32=0
+    roads:i32=0,actors:i32=0,first_home:i32=0,first_driver:i32=0,first_return:i32=0
+}
+
+priv fn county_booked(mut n:CountyCounts,v:CountyVehicle,s:CountyServiceState) {
+    let p=s.position
+    match p.state {
+        .Home=>{n.home+=1;if n.first_home==0 && v.number<=COUNTY_ACCESS {n.first_home=v.key}},
+        .Storage=>{n.stored+=1},
+        .Leaving=>{n.leaving+=1;if n.first_driver==0 {n.first_driver=v.key}},
+        .Returning=>{n.returning+=1;if n.first_return==0 {n.first_return=v.key}},
+        .Outside=>{n.outside+=1}, .Freeway=>{n.road+=1}, .Diverted=>{n.detour+=1},
+        .Sphere=>{n.plaza+=1},
+        .Calendar=>{
+            n.calendar+=1
+            if p.purpose==0 {
+                n.jobs+=1
+                if s.role==.RideHail {n.hail+=1}
+                else if s.role==.PassengerDelivery {n.delivery+=1}
+                else if s.role==.WorkVan {n.vans+=1}
+            }
+            else if p.purpose==1 {n.errands+=1}
+            else if p.purpose==2 {n.outings+=1}
+            else if p.purpose==3 {n.escort+=1}
+        },
+        .TaxiIdle=>{n.idle+=1}, .TaxiWait=>{n.wait+=1}, .TaxiBoard=>{n.pick+=1},
+        .TaxiPassenger=>{n.rides+=1}, .TaxiDrop=>{n.drop+=1}, .TaxiEmpty=>{n.empty+=1},
+        .Unknown=>{},
+    }
+}
+
+priv fn county_snapshot(mut f:HomeFleet,ms:i64,book:CountyServiceBook)->bool needs {std.sys.Stdio} {
+    let frame=county_instant(f,ms)
+    if frame.first<0 {return false}
+    let n=CountyCounts{}
+    let classes=CountyTotals{}
+    // Dense slots own one and only one state. One driver cannot also
+    // take a second vehicle at that instant. Taxi shifts are independent.
+    let active=Vec.filled(HOUSEHOLD_COUNT.to_u64(),0u8)
+    let cabs=[false;4651]
+    for i in 1i32..=COUNTY_TOTAL {
+        let v=county_by_number(f.reg,i)
+        if v.key<=0 || v.number!=i {return false}
+        county_tally(mut classes,v)
+        let reading=county_service_position(f,frame,v,book)
+        let p=reading.position
+        if p.state==.Unknown {
+            std.sys.Stdio.eprintln("Unresolved county vehicle ${v.key} at ${ms}")
+            return false
+        }
+        if v.road!=0 {n.actors+=1}
+        if p.person>0 {
+            if v.work==.Taxi {
+                if p.person>TAXI_DRIVERS || cabs[(p.person-1).to_u64()] {return false}
+                cabs[(p.person-1).to_u64()]=true
+            } else {
+                let rank=(v.holder-HOUSEHOLD_BASE)/16
+                let k=p.person-v.holder-1
+                if rank<0 || rank>=HOUSEHOLD_COUNT || k<0 || k>=7 {return false}
+                let flag=1u8<<k.to_u8()
+                if (active[rank.to_u64()]&flag)!=0 {
+                    std.sys.Stdio.eprintln("Overlapping driver commitments for ${p.person}")
+                    return false
+                }
+                active[rank.to_u64()]=active[rank.to_u64()]|flag
+            }
+        }
+        if v.number<=COUNTY_ACCESS {
+            let rank=(v.holder-HOUSEHOLD_BASE)/16
+            if rank<frame.first && (rank<190000 || rank>=190064) {
+                n.links+=1
+                if v.key-v.holder<=11 {n.local+=1}
+            } else {
+                let a=county_area(f.reg.areas,rank)
+                if a.token!=0 {n.area+=1} else {n.unsited+=1}
+            }
+        }
+        county_booked(mut n,v,reading)
+    }
+    let commitments=county_commitments(book,frame,0)
+    if n.hail+n.delivery+n.vans!=commitments.active {return false}
+    let taxis=n.idle+n.wait+n.pick+n.rides+n.drop+n.empty
+    let inventory=n.home+n.stored+n.leaving+n.returning+n.outside+n.road+n.detour+n.plaza+n.calendar+taxis
+    if inventory!=COUNTY_TOTAL || taxis!=TAXI_SERVICES || !county_valid_totals(classes) ||
+        n.links+n.area+n.unsited!=COUNTY_ACCESS || n.actors!=COUNTY_MAINLINE ||
+        n.calendar!=n.jobs+n.errands+n.outings+n.escort {return false}
+    // Compare to every local pose admitted by the renderer, including
+    // underneath bridges and away from the current camera.
+    home_clock(mut f,ms,false)
+    for trip in f.now.active {
+        if ms<trip.begin || ms>=trip.begin+home_mark_time(f.raw,trip.last) {continue}
+        let v=county_by_key(f.reg,trip.car)
+        let p=county_service_position(f,frame,v,book).position
+        if v.road!=0 || p.route!=trip.route+1 || p.begin!=trip.begin ||
+            (trip.back && p.state!=.Returning) || (!trip.back && p.state!=.Leaving) {return false}
+        n.roads+=1
+    }
+    if n.roads!=n.leaving+n.returning {return false}
+    std.sys.Stdio.eprintln("Clark County · model at UTC ms ${ms} · ${inventory} registrations · ${COUNTY_ROAD} cars/RVs/trucks/vans/buses")
+    std.sys.Stdio.eprintln("Household access · ${n.links} linked home areas (${n.local} VNH1 keys) · ${n.area} coarse area · ${n.unsited} area unresolved · ${COUNTY_ACCESS} total")
+    std.sys.Stdio.eprintln("Stock · ${n.home} home · ${n.stored} unassigned fleet storage · ${n.plaza} Sphere · ${n.outside} beyond modeled legs")
+    std.sys.Stdio.eprintln("Mapped schedules · ${n.leaving} leaving neighborhoods · ${n.returning} returning · ${n.road} I-15 · ${n.detour} diverted · ${n.actors} recurring I-15 IDs")
+    std.sys.Stdio.eprintln("Additional calendar only · ${n.jobs} work · ${n.escort} school escort · ${n.errands} errands · ${n.outings} outings")
+    std.sys.Stdio.eprintln("Taxi schedule · ${n.idle} parked · ${n.wait} waiting · ${n.pick} boarding · ${n.rides} occupied · ${n.drop} disembarking · ${n.empty} repositioning")
+    // Destination time and taxi waits commit the vehicle without establishing motion.
+    let mapped=n.road+n.leaving+n.returning
+    let taxi_active=taxis-n.idle
+    let committed=mapped+n.detour+n.plaza+n.outside+n.calendar+taxi_active
+    std.sys.Stdio.eprintln("Committed stock now ${committed} including waits and time away. Mapped travel legs ${mapped}.")
+    std.sys.Stdio.eprintln("For-hire subset in this scenario - ${taxi_active} taxi duties including waits, ${n.hail} supplied ride-hail windows. Occupancy unresolved outside the taxi model.")
+    if book.rows.len()>0 {
+        std.sys.Stdio.eprintln("Work subset now - ride hail ${n.hail}, passenger-car delivery ${n.delivery}, household work vans ${n.vans}")
+        std.sys.Stdio.eprintln("Supplied commitments for this local day - ${commitments.starts} starts, ${commitments.carry} carried in, ${commitments.active} active now")
+    } else {std.sys.Stdio.eprintln("No household service offers supplied. Participation unresolved.")}
+    std.sys.Stdio.eprintln("Example IDs · ${n.first_home} home · ${n.first_driver} leaving · ${n.first_return} returning")
+    true
+}
+
+fn county_lookup(f:HomeFleet,v:CountyVehicle,ms:i64,book:CountyServiceBook)->bool needs {std.sys.Stdio} {
+    let frame=county_instant(f,ms)
+    let reading=county_service_position(f,frame,v,book)
+    let p=reading.position
+    if v.key==0 || p.state==.Unknown {return false}
+    let kind=county_class_name(v.category)
+    let state=county_activity_name(reading)
+    let day=county_commitments(book,frame,v.key)
+    if day.active!=(if reading.role==.Off {0i32} else {1}) {return false}
+    std.sys.Stdio.eprintln("Synthetic Clark registration ${v.number} · key ${v.key} · ${kind} · home ${v.home} · household ${v.holder} · usual member ${v.person}")
+    if v.home>0 {
+        let a=county_area(f.reg.areas,(v.holder-HOUSEHOLD_BASE)/16)
+        let place=home_place(f,v.home)
+        if place.home!=0 {std.sys.Stdio.eprintln("Residential pair ${place.route+1} · group ${place.token}")}
+        else if a.token!=0 {
+            let cell=home_place_cell(HomePlace{home:v.home,token:a.token})
+            std.sys.Stdio.eprintln("Estimated home cell · west ${cell.west} m · south ${cell.south} m · ${cell.metres} m square")
+        } else {std.sys.Stdio.eprintln("Home outside coverage or unresolved")}
+    }
+    if v.work==.Taxi {
+        if p.state==.TaxiIdle {std.sys.Stdio.eprintln("Taxi service ${v.duty} off duty, parking unresolved")}
+        else {std.sys.Stdio.eprintln("Taxi service ${v.duty}, driver seat ${p.person}, schedule reference ${p.pass}, location unresolved")}
+    }
+    if v.road!=0 {
+        if p.state==.Freeway || p.state==.Diverted {
+            std.sys.Stdio.eprintln("I-15 booking ${v.road}, scheduled lane ${p.route}, passage reference ${p.pass}")
+        } else {std.sys.Stdio.eprintln("I-15 booking ${v.road}, no corridor passage now")}
+    }
+    if day.starts+day.carry>0 {
+        std.sys.Stdio.eprintln("Household service commitments for this local day - ${day.starts} starts, ${day.carry} carried in, ${day.active} active now")
+    }
+    std.sys.Stdio.eprintln("At ${ms} · ${state} · modeled interval [${p.begin}, ${p.end}) · zeros indicate no interval")
+    true
+}
+
+// Optional explicit scenario inputs following the original timestamps.
+// The caller supplies a single ordered stream across all service roles.
+// No assumed market shares, company allocations or extra registrations.
+priv fn county_offer_arg(a:[str])->CountyOffer {
+    if a.len()<5 || a[0]!="--service" {return CountyOffer{}}
+    let max_id=(HOUSEHOLD_BASE+16*HOUSEHOLD_COUNT-1).to_i64()
+    let .Some(key)=view_integer(a[2],HOUSEHOLD_BASE.to_i64(),max_id) else {return CountyOffer{}}
+    let .Some(person)=view_integer(a[3],HOUSEHOLD_BASE.to_i64(),max_id) else {return CountyOffer{}}
+    let .Some(day)=view_integer(a[4],0,2147483647) else {return CountyOffer{}}
+    let o=CountyOffer{car:key.to_i32(),person:person.to_i32(),day:day.to_i32()}
+    if a[1]=="van" && a.len()==5 {o.role=.WorkVan;return o}
+    if a.len()!=7 || (a[1]!="hail" && a[1]!="delivery") {return CountyOffer{}}
+    let .Some(start)=view_integer(a[5],0,86399) else {return CountyOffer{}}
+    let .Some(span)=view_integer(a[6],1,82800) else {return CountyOffer{}}
+    o.role=if a[1]=="hail" {CountyService.RideHail} else {CountyService.PassengerDelivery}
+    o.depart=start.to_i32()
+    o.span=span.to_i32()
+    o
+}
+
+fn county_proof(args:[str])->u8 needs {std.sys.Stdio,std.sys.Fs} {
+    if args.len()==0 {return 1}
+    let report=args[0]=="--fleet-check"
+    let first=if report {1u64} else {2}
+    let stop=first
+    while stop<args.len() && args[stop]!="--service" {stop+=1}
+    if stop==first || (report && stop>24) || (!report && stop>26) {return 1}
+    let f=home_read()
+    county_connect(mut f.reg)
+    if !county_enrolled(f.reg) {std.sys.Stdio.eprintln("A signed-off neighborhood pack is required");return 2}
+    let v=CountyVehicle{}
+    if report {
+        if !county_verify(f.reg) {return 3}
+        if f.reg.areas.len()!=0 && !county_home_check(f) {return 4}
+    } else {
+        let .Some(id)=view_integer(args[1],1,2147483647) else {return 1}
+        v=if args[0]=="--vehicle-at" {county_by_key(f.reg,id.to_i32())}
+            else if args[0]=="--i15-driver" {county_on_road(f.reg,id.to_i32())}
+            else {county_by_number(f.reg,id.to_i32())}
+        if v.key==0 {std.sys.Stdio.eprintln("No matching simulated registration");return 5}
+    }
+    let book=CountyServiceBook{}
+    let i=stop
+    while i<args.len() {
+        let end=i+1
+        while end<args.len() && args[end]!="--service" {end+=1}
+        let offer=county_offer_arg(args[i..end])
+        if offer.role==.Off || !county_service_add(mut book,f,offer) {
+            std.sys.Stdio.eprintln("Rejected household service at argument ${i}. Check car, driver, day, order and full window.")
+            return 8
+        }
+        i=end
+    }
+    for j in first..stop {
+        let .Some(ms)=view_integer(args[j],1577836800000,4102444800000) else {return 1}
+        if report {
+            if !county_snapshot(mut f,ms,book) {return 6}
+        } else if !county_lookup(f,v,ms,book) {return 7}
+    }
+    0
+}

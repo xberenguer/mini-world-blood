@@ -1,0 +1,114 @@
+namespace projector
+
+// Aggregate residual housing, pinned to the 50,216-pair VNH1 edition.
+// A 512 m geography is not a driveway. Keep it distinct from both
+// a VHP1 survey link and a route assignment. Zero means unresolved.
+const COUNTY_ENROLLED:i32=498942
+const COUNTY_REST:i32=HOUSEHOLD_COUNT-COUNTY_ENROLLED
+const COUNTY_GROUPS:u64=4017
+const COUNTY_HOME_BYTES:u64=32+16*COUNTY_GROUPS
+const COUNTY_HOME_HASH:u32=0x8650a66c
+
+@derive(Copy,Eq)
+struct CountyArea {
+    group:i32=0,slot:i32=0,token:u32=0,zone:i32=0,flags:i32=0
+    mobile:i32=0,workers:i32=0
+}
+
+fn county_residual(i:i32)->i32 {
+    if i>=190000 && i<190064 {return i-190000}
+    if i>=COUNTY_ENROLLED+64 && i<HOUSEHOLD_COUNT {return i-COUNTY_ENROLLED}
+    -1
+}
+
+priv fn county_row(data:[u8],j:u64,slot:i32)->CountyArea {
+    let p=32+16*j
+    let m=std.bytes.load_u32_le(data,p+8)
+    let r=std.bytes.load_u32_le(data,p+12)
+    CountyArea{group:j.to_i32()+1,slot:slot,token:std.bytes.load_u32_le(data,p+4),
+        zone:(m&65535).to_i32(),flags:(m>>16).to_i32(),mobile:(r&65535).to_i32(),workers:(r>>16).to_i32()}
+}
+
+fn county_home_valid(f:HomeFleet,data:[u8])->bool {
+    // home_read checked the full parent hash before calculating this index.
+    if f.raw.len()!=HOME_FILE || HOME_PACK_CRC!=0x9e27dc99 ||
+        f.first_home.len()!=HOME_PAIRS+1 || f.first_home[HOME_PAIRS]!=COUNTY_ENROLLED ||
+        data.len()!=COUNTY_HOME_BYTES || std.hash.crc32c(data)!=COUNTY_HOME_HASH {return false}
+    let header=[0x31484356u32,1,0x9e27dc99,498942,394436,4017,367693,0x77899104]
+    for j in 0u64..8 {
+        if std.bytes.load_u32_le(data,4*j)!=header[j] {return false}
+    }
+    let prior=0i32
+    let mapped=0i32
+    let no_road=0i32
+    for j in 0u64..COUNTY_GROUPS {
+        let next=std.bytes.load_u32_le(data,32+16*j).to_i64()
+        let a=county_row(data,j,0)
+        if next<=prior.to_i64() || next>COUNTY_REST.to_i64() || a.zone<1 || a.zone>1325 ||
+            a.flags>7 || a.mobile>1000 || a.workers>7000 {return false}
+        if (a.flags&1)!=0 {
+            if a.token>>22!=10 || !home_place_area_valid(a.token) {return false}
+            mapped+=next.to_i32()-prior
+            if (a.flags&2)!=0 {no_road+=next.to_i32()-prior}
+        } else if a.token!=0 {return false}
+        prior=next.to_i32()
+    }
+    prior==COUNTY_REST && mapped==367693 && no_road==47191
+}
+
+fn county_area(data:[u8],index:i32)->CountyArea {
+    let i=county_residual(index)
+    if data.len()!=COUNTY_HOME_BYTES || i<0 {return CountyArea{}}
+    let rank=((i*4051+7321)%COUNTY_REST).to_u32()
+    let lo=0u64
+    let hi=COUNTY_GROUPS
+    while lo<hi {
+        let mid=(lo+hi)/2
+        if std.bytes.load_u32_le(data,32+16*mid)>rank {hi=mid} else {lo=mid+1}
+    }
+    if lo>=COUNTY_GROUPS {return CountyArea{}}
+    let start=if lo==0 {0u32} else {std.bytes.load_u32_le(data,16+16*lo)}
+    county_row(data,lo,(rank-start).to_i32())
+}
+
+fn county_home_read(f:HomeFleet)->Vec<u8> needs {std.sys.Fs,std.sys.Stdio} {
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("county-home.bin",COUNTY_HOME_BYTES)?}
+        catch {std.sys.IoError{..}=>return Vec.filled(0,0u8)}
+    if !county_home_valid(f,bytes.view_of()) {
+        std.sys.Stdio.eprintln("Skipping incompatible county-home.bin")
+        return Vec.filled(0,0u8)
+    }
+    std.sys.Stdio.eprintln("Clark County housing · 367,693 additional area estimates · 26,743 unresolved or outside coverage")
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+fn county_home_check(f:HomeFleet)->bool {
+    if !county_home_valid(f,f.reg.areas) {return false}
+    let mapped=0i32
+    let none=0i32
+    let known=[190000i32,190063,499006,844225,844226,893377]
+    let group=[151i32,2882,2906,879,925,112]
+    let slot=[30i32,474,204,409,28,273]
+    for j in 0u64..6 {
+        let a=county_area(f.reg.areas,known[j])
+        if a.group!=group[j] || a.slot!=slot[j] {return false}
+    }
+    for i in 0i32..HOUSEHOLD_COUNT {
+        let a=county_area(f.reg.areas,i)
+        if county_residual(i)<0 {
+            if a.group!=0 {return false}
+        } else {
+            if a.group<1 || a.slot<0 {return false}
+            if a.token!=0 {mapped+=1} else {none+=1}
+        }
+    }
+    mapped==367693 && none==26743
+}
+
+test "County geography cannot claim a neighborhood booking or a partial housing pack" {
+    assert county_residual(189999)== -1 && county_residual(190064)== -1
+    assert county_residual(499005)== -1 && county_residual(HOUSEHOLD_COUNT)== -1
+    assert county_residual(190000)==0 && county_residual(190063)==63
+    assert county_residual(499006)==64 && county_residual(893377)==COUNTY_REST-1
+    assert county_area([],190000).group==0 && !county_home_valid(HomeFleet{},b"VCH1")
+}

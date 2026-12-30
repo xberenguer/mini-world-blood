@@ -1,0 +1,124 @@
+namespace projector
+
+// Offline census only. The two contacts are independent. A short
+// city survey or absent north freeway cannot enable the other end.
+@derive(Copy)
+struct CountyCuts {north:bool=false,sloan:bool=false}
+
+priv fn county_plate(mut line:[u32])->bool needs {std.sys.Fs} {
+    let b=try {std.sys.Fs.read_regular_bounded_nofollow("south.bin",SOUTH_FILE)?}
+        catch {std.sys.IoError{..}=>return false}
+    let raw=b.view_of()
+    if !south_valid(raw) || std.bytes.load_u64_le(raw,16)!=CITY_TRAFFIC_STAMP {return false}
+    i15_load(mut line,raw)
+    true
+}
+
+// Valley placement needs a valid northern band. Only the northern
+// through extension requires its version-two cover and VFI1.
+priv fn county_band_version()->i32 needs {std.sys.Fs} {
+    let b=try {std.sys.Fs.read_regular_bounded_nofollow("north.bin",NORTH_FILE)?}
+        catch {std.sys.IoError{..}=>return 0}
+    let raw=b.view_of()
+    if !north_valid(raw) {return 0}
+    if north_mask_size(raw)==NORTH_BAND {2} else {1}
+}
+
+priv fn county_valley_join(line:[u32])->bool needs {std.sys.Fs} {
+    if !i15_valid(line) {return false}
+    let b=try {std.sys.Fs.read_regular_bounded_nofollow("valley.bin",VALLEY_DRIVE_FILE)?}
+        catch {std.sys.IoError{..}=>return false}
+    let raw=b.view_of()
+    sloan_plate_ready(raw) && valley_valid(raw) && (valley_join(raw,line,CITY_TRAFFIC_STAMP) is .Some(_))
+}
+
+fn county_connect(mut r:CountyRegister) needs {std.sys.Fs,std.sys.Stdio} {
+    r.cuts=CountyCuts{}
+    r.outside.truncate(0)
+    let line=[0u32;1408]
+    if !county_plate(mut line) {return}
+    let band=county_band_version()
+    if band==0 {return}
+    let sloan=county_valley_join(line)
+    let north=false
+    if band==2 && neon_load() is .Some(f) {north=f.len()==NEON_BYTES}
+    if !north && !sloan {return}
+    let data=ridge_traffic()
+    r.cuts=CountyCuts{north:north && north_outer_ready(data),sloan:sloan && sloan_outer_ready(data)}
+    if r.cuts.north || r.cuts.sloan {r.outside=move data}
+}
+
+// Inverse of sloan_pair for a known city admission. A rejected or
+// unrelated key never acquires an extent. No re-scheduling on lookup.
+fn sloan_reservation(data:[u8],r:RimRoute,side:i32,id:i32,stamp:i64)->(RimPass,i64,i64) {
+    if id==0 || !i15_middle_driver(id) || (id-I15_MIDDLE_BASE)/8%2!=0 ||
+            side!=sloan_side(r.key) || stamp<=0 {return (RimPass{},0,0)}
+    let target=stamp+sloan_offset(side)+r.anchor-sloan_tick(side)
+    let a=target-NORTH_PAIR_MS
+    let b=target+NORTH_PAIR_MS
+    for hour in a/3600000..=b/3600000 {
+        let h=rim_hour(hour)
+        let line=rim_head(data,r,h,1,a,b)
+        if line.n==0 {continue}
+        for j in line.j..line.hi {
+            let trip=rim_pass(h,r,1,line.n,j)
+            if trip.stamp>b {break}
+            if trip.stamp<a {continue}
+            let pair=sloan_pair(data,r,h,line.n,trip,side)
+            if pair.mate.id==id && sloan_city(side,trip.stamp-r.anchor+sloan_tick(side)).start==stamp {
+                return (trip,line.n,pair.mate.cut)
+            }
+        }
+    }
+    (RimPass{},0,0)
+}
+
+fn county_limits(data:[u8],cuts:CountyCuts,id:i32,lane:i32,stamp:i64)->(i64,i64) {
+    let base=if cuts.north {county_road_extent(data,id,lane,stamp)} else {county_road_times(lane)}
+    let t=county_extend(data,cuts,id,lane,stamp,base)
+    (t.0,t.1)
+}
+
+fn county_extend(data:[u8],cuts:CountyCuts,id:i32,lane:i32,stamp:i64,base:(i64,i64))->(i64,i64,i64) {
+    if !cuts.sloan || data.len()!=RIM_SIZE || (lane!=6 && lane!=7) || stamp<=0 {return (base.0,base.1,0)}
+    let r=rim_route(data,if lane==6 {30939u64} else {28775})
+    let (p,n,cut)=sloan_reservation(data,r,lane-6,id,stamp)
+    if n==0 {return (base.0,base.1,0)}
+    // The near clock is eased for 18 s only. At the far limit use the
+    // original raw booking, irrespective of the separate Jean feather.
+    if lane==6 {return (base.0,county_outer_limit(r,p,n,r.length)-stamp,cut)}
+    (county_outer_limit(r,p,n,0)-stamp,base.1,cut)
+}
+
+test "County Sloan inverse rejects a wrong time and preserves the other endpoint" {
+    let data=[0u8;1008]
+    let h=rim_hour(499208)
+    data[336+2*h.index]=145
+    let r=RimRoute{count:3,rank:7,exact:true,key:SLOAN_TO_JEAN,anchor:370909,length:1092186}
+    let id=20234118i32
+    let start=1797148256244i64
+    let (t,n,cut)=sloan_reservation(data,r,0,id,start)
+    assert cut==1797148809070
+    assert n==145 && t.stamp==1797149150024 && t.ticket==418093136437261
+    assert sloan_reservation(data,r,0,id,start-1).1==0
+    assert sloan_reservation(data,r,0,id+8,start).1==0
+    assert sloan_reservation(data,r,1,id,start).1==0
+    for lane in [6i32,7] {
+        assert county_limits([],CountyCuts{north:true,sloan:true},id,lane,start)==county_road_times(lane)
+    }
+    let finish=county_outer_limit(r,t,n,r.length)
+    assert finish>start+county_road_times(6).1 && county_drive(id,finish-1).phase==.Away
+}
+
+test "County Sloan inverse keeps the inbound registration and rejects the parked half" {
+    let data=[0u8;1008]
+    let h=rim_hour(499207)
+    data[336+2*h.index]=34
+    data[337+2*h.index]=1
+    let r=RimRoute{count:3,rank:7,exact:true,key:SLOAN_TO_TOWN,anchor:722797,length:1094134}
+    let (t,n,cut)=sloan_reservation(data,r,1,20754934,1797149553583)
+    assert cut==1797148999441
+    assert n==290 && t.ticket==513524107739414
+    assert sloan_reservation(data,r,1,i15_regular_id(499208,1,117),1797149365744).1==0
+    assert county_drive(20754934,county_outer_limit(r,t,n,0)).phase==.Away
+}
