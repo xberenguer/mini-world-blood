@@ -161,6 +161,8 @@ Use `vegas`, `baldy` or `storm` and select either 200 or 800.
 The first number after each frame label is the worker time in milliseconds.
 The second includes any local file retrieval and is the one used above.
 Compare the `rgba` lines between builds for exact change detection.
+The [four-column cloud test](EARTHCLOUDS.md#reusing-the-four-measured-columns)
+measures a subsequent change against this version.
 
 ## Rebuild and verify the supplement
 
@@ -192,8 +194,8 @@ survey and lighting cache together need about 23.4 MiB before temporary
 transfer buffers. The worker lights only nearby 32 × 32 tiles, reuses
 them while panning and invalidates them when UTC changes.
 
-The 32 Earth guards passed on macOS and Linux. Including the five
-web camera tests, the Mac camera check passed all 37. The two full
+The 34 Earth guards passed on macOS and Linux. Including the five
+web camera tests, the Mac camera check passed all 39. The two full
 2560 × 1664 PPM images matched byte for byte on those systems and
 after reconstructing RGB from the WebAssembly worker. The headless
 browser test covered the close camera, a denied transfer, recovery
