@@ -1,0 +1,270 @@
+namespace projector
+
+// OSM apron outlines and stand axes, with USGS high returns. All locations
+// are projected metres in the LA frame. See tools/terrain/LAX-APRON.md.
+@inline
+priv fn lax_apron_point(word:u32)->MapPin {
+    MapPin{x: -18000.0+0.25*(word&65535).to_f64(),y: -13600.0+0.25*(word>>16).to_f64()}
+}
+
+@inline
+priv fn lax_apron_vertex(v:LaView,word:u32,h:f64)->MapPin {
+    let p=lax_apron_point(word)
+    la_xy(v,p.x,p.y,h)
+}
+
+// Center and inward direction are the boarding line's, independent of
+// the aircraft currently at the gate. Only measured candidates have
+// visible emitters. The remaining gates get a ground wash alone.
+priv fn lax_apron_beam(center:MapPin,source:MapPin,meta:u32)->ApronBeam {
+    let dx=source.x-center.x
+    let dy=source.y-center.y
+    let n=std.f64.sqrt(dx*dx+dy*dy)
+    ApronBeam{east:dx/n,north:dy/n,distance:n,height:(meta&65535).to_f64()*0.1,matched:meta>>16!=0}
+}
+
+@inline
+priv fn lax_apron_sample(beam:ApronBeam,p:MapPin,center:MapPin)->u8 {
+    let delta=MapPin{x:p.x-center.x,y:p.y-center.y}
+    let along=delta.x*beam.east+delta.y*beam.north
+    let side=delta.x*beam.north-delta.y*beam.east
+    let range=beam.distance-along
+    // The near-field wash spreads forward from the terminal. Its edge
+    // narrows behind the face and vanishes inside 300 ft of the source.
+    let d2=range*range+side*side
+    if range< -8.0 || d2>=8281.0 || std.f64.abs(side)>=45.0 {return 0}
+    let out=la_101_taper((range+8.0)/17.0)
+    let radius=std.f64.min(45.0,beam.height*1.10+0.43*std.f64.max(0.0,range))
+    let across=la_101_taper(1.0-std.f64.abs(side)/radius)
+    let stop=la_101_taper((8281.0-d2)/6100.0)
+    let h=beam.height*beam.height
+    let wash=out*across*stop*(h+900.0)/(h+900.0+0.43*d2)
+    // Closer focus on the occupied or vacant aircraft service area
+    // uses the Vegas optics. Keep peaks bounded between adjacent gates.
+    (69.0*wash+0.30*out*stop*apron_strength(beam,delta).to_f64()+0.5).to_u8()
+}
+
+// A bounded union lets adjacent beams share a service strip without
+// blowing out the concrete. Store rows in sweep order. Work area
+// illumination changes slowly, so cap the projected sampling density
+// and resolve it bilinearly from the same ground coordinates at closer zooms.
+@derive(Copy)
+struct LaxGrid {rate:u32,cols:i32,rows:i32}
+
+priv fn lax_apron_grid(v:LaView)->LaxGrid {
+    let q=std.f64.round(65536.0*std.f64.min(1.0,0.54/v.zoom)).to_u32()
+    LaxGrid{rate:q,cols:2+((q*1279)>>16).to_i32(),rows:2+((q*831)>>16).to_i32()}
+}
+
+priv fn lax_apron_power(mut power:[u8],v:LaView,g:LaxGrid) {
+    let beams=lax_beam_data()
+    let scale=g.rate.to_f64()/65536.0
+    let sub=LaView{east:v.east,north:v.north,zoom:scale*v.zoom}
+    // Match the original upper-left ray while scaling both screen axes.
+    let origin=la_ground(sub,640.0*(2.0-scale),416.0*(2.0-scale))
+    sub.east=origin.x
+    sub.north=origin.y
+    let sx=26.0*sub.zoom+1.0
+    let sy=18.2*sub.zoom+1.0
+    let integrate=la_101_taper((0.36-v.zoom)/0.19)
+    for i in 0u64..beams.len()/3 {
+        let at=lax_apron_point(beams[3*i])
+        let source=lax_apron_point(beams[3*i+1])
+        let lamp=lax_apron_beam(at,source,beams[3*i+2])
+        let q=la_xy(sub,source.x-41.5*lamp.east,source.y-41.5*lamp.north,0.0)
+        if q.x< -sx || q.y< -sy || q.x>=g.cols.to_f64()+sx || q.y>=g.rows.to_f64()+sy {continue}
+        let x0=std.f64.max(q.x-sx,0.0).to_i32()
+        let y0=std.f64.max(q.y-sy,0.0).to_i32()
+        let x1=std.f64.min(q.x+sx+1.0,g.cols.to_f64()).to_i32()
+        let y1=std.f64.min(q.y+sy+1.0,g.rows.to_f64()).to_i32()
+        for y in y0..y1 {
+            let fy=y.to_f64()
+            for x in x0..x1 {
+                let fx=x.to_f64()
+                let k=(y*g.cols+x).to_u64()
+                let strength=lax_apron_sample(lamp,la_ground(sub,fx,fy),at)
+                if integrate>0.0 {
+                    let sum=0i32
+                    for dx in [ -0.25f64,0.25] {
+                        for dy in [ -0.25f64,0.25] {
+                            sum+=lax_apron_sample(lamp,la_ground(sub,fx+dx,fy+dy),at).to_i32()
+                        }
+                    }
+                    strength=(strength.to_f64()*(1.0-integrate)+0.25*sum.to_f64()*integrate+0.5).to_u8()
+                }
+                if strength>0 {
+                    let room=104-power[k].to_i32()
+                    power[k]+=((room*strength.to_i32()+52)/104).to_u8()
+                }
+            }
+        }
+    }
+}
+
+@inline(always)
+priv fn lax_apron_blend(power:[u8],grid:LaxGrid,row:u64,fy:u32,x:i32)->u64 {
+    let u=x.to_u32()*grid.rate
+    let k=row+(u>>16).to_u64()
+    if grid.rate==65536 {return power[k].to_u64()}
+    let fx=(u>>8)&255
+    let j=k+grid.cols.to_u64()
+    let a=power[k].to_u32()*(256-fx)+power[k+1].to_u32()*fx
+    let b=power[j].to_u32()*(256-fx)+power[j+1].to_u32()*fx
+    ((a*(256-fy)+b*fy+32768)>>16).to_u64()
+}
+
+@derive(Copy)
+struct LaxSurface {base:u32,fade:f64,lamp:f64,seams:f64}
+
+// Model local concrete variation in 20 ft bays aligned to the runway
+// family. Suppress subpixel joints. The lidar does not resolve each joint.
+@inline
+priv fn lax_apron_bays(p:MapPin)->MapPin {
+    let e=p.x+18000.0
+    let n=p.y+13600.0
+    MapPin{x:(0.994122*e+0.108264*n)/6.096,y:(0.994122*n-0.108264*e)/6.096}
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn lax_apron_concrete(a:i32,b:i32,slope:i32,amount:i32,base:u32)->u32 {
+    let u=a&1048575
+    let w=b&1048575
+    let edge=std.num.min(std.num.min(u,1048575-u),std.num.min(w,1048575-w))
+    let line=std.num.max(0,23-((edge*slope+524288)>>20))
+    let hash=(a>>20).to_u32()*2654435761+(b>>20).to_u32()*793317991
+    let value=(((hash^(hash>>16))*2246822519)>>28).to_i32()-7
+    let bias=(amount*(value-line)+128)>>8
+    // The concrete palette reserves 30 dark and 8 light steps per channel.
+    base+0x010101*bias.to_u32()
+}
+
+// Transpose the terminal sweep for contiguous spans. Aprons lie under
+// taxi markings and runway lights, then shadows and buildings cover them.
+priv fn lax_apron_fill(mut scan:LabScan,mut g:[u32],power:[u8],grid:LaxGrid,v:LaView,s:LaxSurface) {
+    let count=0u64
+    let alpha=(s.fade*256.0+0.5).to_u32()
+    let slope=std.f64.round(v.zoom*1.80*23.0).to_i32()
+    let strength=std.f64.round(s.seams*256.0).to_i32()
+    // Advance in 12.20 panel coordinates and reset at every span.
+    let t=lax_apron_bays(la_ground(v,0.0,0.0))
+    let d=lax_apron_bays(la_ground(v,1.0,0.0))
+    let dx=std.f64.round((d.x-t.x)*1048576.0).to_i32()
+    let dy=std.f64.round((d.y-t.y)*1048576.0).to_i32()
+    let palette=[s.base;105]
+    if power.len()>0 {
+        for k in 1u64..105 {palette[k]=plus_light(s.base,0xfff3d4,(s.lamp*k.to_f64()+0.5).to_i32())}
+    }
+    for y in scan.left..scan.right {
+        count=lab_crossings(mut scan,y,count)
+        if y>=832 {continue}
+        let row=y.to_u32()*grid.rate
+        let offset=(row>>16).to_u64()*grid.cols.to_u64()
+        let fy=(row>>8)&255
+        for j in 0u64..count/2 {
+            let start=std.f64.ceil(std.f64.clamp(scan.hits[2*j].y,0.0,1280.0)).to_i32()
+            let end=std.f64.ceil(std.f64.clamp(scan.hits[2*j+1].y,0.0,1280.0)).to_i32()
+            if start>=end {continue}
+            let p=lax_apron_bays(la_ground(v,start.to_f64(),y.to_f64()))
+            let a=std.f64.round(p.x*1048576.0).to_i32()
+            let b=std.f64.round(p.y*1048576.0).to_i32()
+            for x in start..end {
+                let k=(y*1280+x).to_u64()
+                let c=s.base
+                if power.len()>0 {c=palette[lax_apron_blend(power,grid,offset,fy,x)]}
+                if strength>0 {
+                    c=lax_apron_concrete(a,b,slope,strength,c)
+                    a+=dx
+                    b+=dy
+                }
+                g[k]=twilight(c,g[k],alpha)
+            }
+        }
+    }
+    scan.count=0
+    scan.left=1280
+    scan.right=0
+}
+
+fn la_lax_aprons(mut g:[u32],v:LaView,l:BasinLight,wet:LaWetness) {
+    if g.len()!=1280*832 || !lax_visible(v) ||
+            !lah_visible(v, -17902.0, -13395.0, -12743.0, -11519.0,MapPin{},0.0) {return}
+    let light=std.num.clamp(l.level,0,65536).to_f64()/65536.0
+    let damp=la_wetness(wet.surface,wet.falling).surface
+    let fade=la_101_taper((v.zoom-0.065)/0.125)
+    if 0.88*fade*256.0<0.5 {return}
+    let seams=la_101_taper((v.zoom-1.0)/2.1)*(0.38+0.62*light)
+    let night=1.0-light
+    let lights=night*104.0>=0.5 && lah_visible(v, -17515.0, -12590.0, -14005.0, -11480.0,MapPin{},0.0)
+    let grid=lax_apron_grid(v)
+    let power=Vec.filled(if lights {(grid.cols*grid.rows).to_u64()} else {0},0u8)
+    if lights {lax_apron_power(mut power,v,grid)}
+    let concrete=la_101_ink(sun_pixel(0xaba69a,0x2b2b35,l.sky),0x121b28,0.19*damp)
+    let asphalt=la_101_ink(sun_pixel(0x848388,0x242733,l.sky),0x0d141f,0.36*damp)
+    let scan=lab_scan()
+    let data=lax_apron_data()
+    let at=0u64
+    while at<data.len() {
+        let n=(data[at]&65535).to_u64()
+        let paved=data[at]>>16!=0
+        let a=lax_apron_point(data[at+1])
+        let b=lax_apron_point(data[at+2])
+        at+=3
+        if lah_visible(v,a.x,a.y,b.x,b.y,MapPin{},0.0) {
+            let previous=lax_apron_vertex(v,data[at+n-1],0.0)
+            for i in at..at+n {
+                let point=lax_apron_vertex(v,data[i],0.0)
+                lab_edge(mut scan,MapPin{x:previous.y,y:previous.x},MapPin{x:point.y,y:point.x},v.zoom)
+                previous=point
+            }
+            if scan.count>0 {
+                let surface=LaxSurface{base:if paved {asphalt} else {concrete},fade:0.88*fade,
+                    lamp:night*(1.0-0.10*damp),seams:if paved {0.0} else {seams}}
+                lax_apron_fill(mut scan,mut g,power,grid,v,surface)
+            }
+        }
+        at+=n
+    }
+}
+
+// Use only elevated groups associated with a surveyed gate. Their long
+// axes come from the returns. Exact lamp count, color and aim are unknown.
+fn la_lax_heads(mut g:[u32],depth:[u16],v:LaView,l:BasinLight) {
+    if g.len()!=1280*832 || depth.len()!=g.len() || !lax_visible(v) ||
+            !lah_visible(v, -17940.0, -12650.0, -13975.0, -11430.0,MapPin{x:0.0,y: -7.1*v.zoom},4.0) {return}
+    let data=lax_head_data()
+    let dark=1.0-std.num.clamp(l.level,0,65536).to_f64()/65536.0
+    let gain=dark*la_101_taper((v.zoom-0.08)/0.45)
+    if gain<=0.0 {return}
+    let radius=0.75+0.12*v.zoom
+    let pad=radius+3.0
+    for i in 0u64..data.len()/3 {
+        let dm=data[i*3+2]
+        let a=lax_apron_vertex(v,data[i*3],dm.to_f64()*0.1)
+        let b=lax_apron_vertex(v,data[i*3+1],dm.to_f64()*0.1)
+        let x0=std.f64.clamp(std.f64.min(a.x,b.x)-pad,0.0,1280.0).to_i32()
+        let x1=std.f64.clamp(std.f64.max(a.x,b.x)+pad+1.0,0.0,1280.0).to_i32()
+        let y0=std.f64.clamp(std.f64.min(a.y,b.y)-pad,0.0,832.0).to_i32()
+        let y1=std.f64.clamp(std.f64.max(a.y,b.y)+pad+1.0,0.0,832.0).to_i32()
+        if x0>=x1 || y0>=y1 {continue}
+        let dx=b.x-a.x
+        let dy=b.y-a.y
+        let inv=1.0/(dx*dx+dy*dy)
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let k=(y*1280+x).to_u64()
+                if depth[k].to_u32()>dm+1 {continue}
+                let px=x.to_f64()-a.x
+                let py=y.to_f64()-a.y
+                let t=std.f64.clamp((px*dx+py*dy)*inv,0.0,1.0)
+                let u=px-dx*t
+                let w=py-dy*t
+                let dist=std.f64.sqrt(u*u+w*w)-radius
+                let core=std.f64.clamp(0.44-dist,0.0,1.0)
+                let glow=la_101_taper(1.0-dist/2.6)
+                let amount=(gain*(166.0*core+44.0*glow)+0.5).to_i32()
+                if amount>0 {g[k]=plus_light(g[k],0xfff2ce,amount)}
+            }
+        }
+    }
+}

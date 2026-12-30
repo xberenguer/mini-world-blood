@@ -1,0 +1,125 @@
+namespace projector
+
+test "LA LAX apron rings keep measured areas and stay off all four runway strips" {
+    let words=lax_apron_data()
+    let start=0u64
+    let area=0i64
+    let rings=0i32
+    let edges=0u64
+    let asphalt=0i32
+    while start<words.len() {
+        let n=(words[start]&65535).to_u64()
+        assert n>=3 && n<=LAB_LIMIT && start+3+n<=words.len()
+        if words[start]>>16!=0 {asphalt+=1}
+        let a=lax_apron_point(words[start+1])
+        let b=lax_apron_point(words[start+2])
+        assert a.x>= -17902.0 && b.x<= -12743.0 && a.y>= -13395.0 && b.y<= -11519.0
+        let prev=words[start+n+2]
+        let twice=0i64
+        for k in start+3..start+3+n {
+            let q=words[k]
+            twice+=(prev&65535).to_i64()*(q>>16).to_i64()-(q&65535).to_i64()*(prev>>16).to_i64()
+            let p=lax_apron_point(q)
+            assert p.x>=a.x && p.x<=b.x && p.y>=a.y && p.y<=b.y
+            for r in 0u64..4 {
+                let strip=lax_strip(r)
+                let gap=(p.y-strip.n)*strip.de-(p.x-strip.e)*strip.dn
+                assert std.f64.abs(gap)>strip.half+125.0
+            }
+            prev=q
+        }
+        area+=if twice<0 { -twice} else {twice}
+        edges+=n
+        rings+=1
+        start+=3+n
+    }
+    assert rings==26 && asphalt==1 && edges==897 && area==56999765
+}
+
+test "LA LAX apron work washes end inside 300 feet and fade behind the source" {
+    let beams=lax_beam_data()
+    let matched=0i32
+    assert beams.len()==123*3
+    for i in 0u64..beams.len()/3 {
+        let at=lax_apron_point(beams[3*i])
+        let source=lax_apron_point(beams[3*i+1])
+        let b=lax_apron_beam(at,source,beams[3*i+2])
+        if b.matched {matched+=1}
+        assert b.height>=16.5 && b.height<=25.1
+        assert b.distance>22.0 && b.distance<77.0
+        assert std.f64.abs(b.east*b.east+b.north*b.north-1.0)<0.000001
+        let peak=lax_apron_sample(b,at,at)
+        assert peak>0 && peak<=104
+        let near=MapPin{x:source.x-60.0*b.east,y:source.y-60.0*b.north}
+        let far=MapPin{x:source.x-91.1*b.east,y:source.y-91.1*b.north}
+        let rear=MapPin{x:source.x+8.1*b.east,y:source.y+8.1*b.north}
+        let side=MapPin{x:at.x-45.1*b.north,y:at.y+45.1*b.east}
+        assert lax_apron_sample(b,near,at)>0
+        assert lax_apron_sample(b,far,at)==0 && lax_apron_sample(b,rear,at)==0
+        assert lax_apron_sample(b,side,at)==0
+    }
+    assert matched==105
+    let heads=lax_head_data()
+    assert heads.len()==85*3
+    for i in 0u64..heads.len()/3 {
+        let a=lax_apron_point(heads[3*i])
+        let b=lax_apron_point(heads[3*i+1])
+        let sq=(a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y)
+        assert sq>4.0 && sq<36.0
+        assert heads[3*i+2]>=165 && heads[3*i+2]<=251
+    }
+}
+
+test "LA LAX apron light stays registered through zoom reversal, rain and daylight" {
+    let night=BasinLight{level:0,sky:sky_bands(0)}
+    let dusk=BasinLight{level:32768,sky:sky_bands(32768)}
+    let g=Vec.filled(1280*832,0x13161eu32)
+    let d=Vec.filled(1280*832,65535u16)
+    let v=LaView{east: -15417.0,north: -12240.0,zoom:0.435}
+    la_lax_aprons(mut g,LaView{},night,LaWetness{})
+    la_lax_aprons(mut g,LaView{east:v.east,north:v.north,zoom:0.065},night,LaWetness{})
+    la_lax_heads(mut g,d,v,night)
+    for p in mut d {p=0}
+    la_lax_heads(mut g,d,v,BasinLight{})
+    for p in g {assert p==0x13161e}
+    la_lax_heads(mut g,d,v,night)
+    let glints=0i32
+    for p in mut g {
+        if p!=0x13161e {glints+=1}
+        p=0x13161e
+    }
+    assert glints>100 && glints<5000
+    la_lax_aprons(mut g,v,night,LaWetness{})
+    let changed=0i32
+    for p in g {if p!=0x13161e {changed+=1}}
+    assert changed>34300 && changed<35750
+    for i in 0u64..4 {
+        let r=lax_strip(i)
+        let q=la_xy(v,r.e+0.5*r.length*r.de,r.n+0.5*r.length*r.dn,0.0)
+        assert g[q.y.to_u64()*1280+q.x.to_u64()]==0x13161e
+    }
+    let spot=lax_apron_point(lax_beam_data()[0])
+    let center=416u64*1280+640
+    let first=0u32
+    for z in [0.435f64,0.54,0.541,1.6,6.9,24.0,0.435] {
+        let camera=LaView{east:spot.x,north:spot.y,zoom:z}
+        g[center]=0x13161e
+        la_lax_aprons(mut g,camera,night,LaWetness{})
+        let red=g[center]>>16
+        assert red>51 && red<150
+        if first==0 {first=red}
+        if z==0.435 {assert first==red}
+        if z==1.6 {
+            g[center]=0x13161e
+            la_lax_aprons(mut g,camera,night,LaWetness{surface:1.0})
+            assert (g[center]>>16)<red
+            g[center]=0x13161e
+            la_lax_aprons(mut g,camera,dusk,LaWetness{})
+            let mid=g[center]>>16
+            assert mid>red
+            g[center]=0x13161e
+            la_lax_aprons(mut g,camera,BasinLight{},LaWetness{})
+            assert (g[center]>>16)>mid
+        }
+    }
+}

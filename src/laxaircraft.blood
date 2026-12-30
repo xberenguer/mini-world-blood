@@ -14,7 +14,7 @@ priv fn lax_shadow(ms:i64)->MapPin {
 
 // A departure is already on its assigned strip while lining up.
 // TaxiIn begins only after the tail clears. The turn advances at
-// 12 metres per second along the runway, well above taxi lamp cut-in.
+// 12 metres per second along the exit, well above taxi lamp cut-in.
 fn lax_lights(p:LaxFlight,ms:i64)->JetLights {
     let line=p.phase==.TaxiOut
     let jet=Plane{ground:p.phase!=.Approach && p.phase!=.Climb,
@@ -31,7 +31,8 @@ priv fn lax_jet(mut view:[u32],depth:[u16],v:LaView,p:LaxFlight,ms:i64,day:u32,
     let h=p.z+(if p.model.length>=5200 {5.1} else {3.2})
     let center=if shadow {la_xy(v,p.e+h*shift.x,p.n+h*shift.y,0.0)}
         else {la_xy(v,p.e,p.n,h)}
-    let z=v.zoom*std.f64.clamp(1.25/v.zoom,1.0,2.9)
+    let docked=p.phase==.Gate || p.phase==.Pushback
+    let z=if docked {v.zoom} else {v.zoom*std.f64.clamp(1.25/v.zoom,1.0,2.9)}
     let length=z*p.model.length.to_f64()/3240.0
     let width=z*p.model.span.to_f64()/2800.0
     let fx=length*(0.277079*p.de-0.267761*p.dn)
@@ -45,16 +46,21 @@ priv fn lax_jet(mut view:[u32],depth:[u16],v:LaView,p:LaxFlight,ms:i64,day:u32,
         6.0*std.f64.abs(fy)+14.5*std.f64.abs(sy))+4.0
     if center.x< -rx || center.x>=1280.0+rx || center.y< -ry || center.y>=832.0+ry {return false}
     let plan=jet_plan(p.model)
-    let coat=air_coat(p.paint,day.to_i32())
+    let wash=if docked {(256-day.to_i32())*46/256} else {0}
+    let coat=lax_gate_coat(air_coat(p.paint,day.to_i32()),wash)
     let lamps=lax_lights(p,ms)
-    let wing=twilight(0xc4d0da,0x7184ad,day)
+    let wing=plus_light(twilight(0xc4d0da,0x7184ad,day),0xfff3d4,wash/2)
     let grain=0.32*std.f64.min(length,width)
-    let gain=p.weight*la_101_taper((v.zoom-0.065)/0.14)
+    let gain=p.weight*(if docked {la_101_taper((v.zoom-0.10)/0.40)}
+        else {la_101_taper((v.zoom-0.065)/0.14)})
     let lights=(256-day).to_f64()/256.0
     let lit=0.19+0.81*lights
     let flash=lamps.strobe.to_f64()/256.0
     let red=lamps.beacon.to_f64()/256.0
     let front_gain=lights*(lamps.landing.to_f64()+0.58*lamps.taxi.to_f64())/256.0
+    let rim=if docked {0.82*la_101_taper((v.zoom-0.42)/1.55)} else {0.94}
+    let clipped=docked && (!lamps.position || shadow)
+    let margin=if clipped {(if shadow || rim==0.0 {0.56} else {1.62})/grain+0.00001} else {0.0}
     let shade=0.54*day.to_f64()/256.0*(1.0-la_101_taper(h/320.0))
     let x0=std.f64.max(0.0,center.x-rx).to_i32()
     let x1=std.f64.min(1280.0,center.x+rx+1.0).to_i32()
@@ -70,6 +76,7 @@ priv fn lax_jet(mut view:[u32],depth:[u16],v:LaView,p:LaxFlight,ms:i64,day:u32,
             let a=(dx*sy-dy*sx)*inv
             let b=(dy*fx-dx*fy)*inv
             let t=std.f64.abs(b)
+            if clipped && lax_stand_clear(a,t,margin) {continue}
             let shape=jet_outline(plan,a,t)
             let cover=0.56+grain*shape.edge
             if shadow {
@@ -77,7 +84,7 @@ priv fn lax_jet(mut view:[u32],depth:[u16],v:LaView,p:LaxFlight,ms:i64,day:u32,
                 continue
             }
             let back=view[at]
-            let color=la_101_ink(back,0x101627,0.94*std.f64.min(1.0,cover+1.06))
+            let color=la_101_ink(back,0x101627,rim*std.f64.min(1.0,cover+1.06))
             if cover>0.0 {
                 let body=if shape.body>0.0 {
                     if a>12.0 && a<13.8 && t<1.2 {0x363d5bu32}
@@ -86,17 +93,20 @@ priv fn lax_jet(mut view:[u32],depth:[u16],v:LaView,p:LaxFlight,ms:i64,day:u32,
                 else if shape.engine>0.0 {if a>jet_lip(plan,t) {0x414561u32} else {coat.engine}}
                 else {wing}
                 // Positive b is port in the LA projection. Vegas measures starboard.
-                color=la_101_ink(color,flight_ink(lamps,a,-b,t,body),cover)
+                if lamps.position {body=flight_ink(lamps,a,-b,t,body)}
+                color=la_101_ink(color,body,cover)
             }
-            let scale=std.f64.min(1.15,grain)
-            let tip=lax_bleed(a+3.8,t-13.75,scale)
-            let front=lax_bleed(a-14.6,t,scale*0.72)
-            let nav=if b>0.0 {0xff261au32} else {0x18f183}
-            color=la_101_ink(color,nav,0.76*tip*lit)
-            if flash>0.0 {color=la_101_ink(color,0xf5fbff,tip*lit*flash)}
-            if red>0.0 {color=la_101_ink(color,0xff3325,lax_bleed(a,t,scale)*red*lit)}
-            color=la_101_ink(color,0xfffbef,lax_bleed(a+15.0,t,scale)*lights*0.42)
-            color=la_101_ink(color,if lamps.landing>0 {0xf5fbff} else {0xffecd8},front*front_gain)
+            if lamps.position {
+                let scale=std.f64.min(1.15,grain)
+                let tip=lax_bleed(a+3.8,t-13.75,scale)
+                let front=lax_bleed(a-14.6,t,scale*0.72)
+                let nav=if b>0.0 {0xff261au32} else {0x18f183}
+                color=la_101_ink(color,nav,0.76*tip*lit)
+                if flash>0.0 {color=la_101_ink(color,0xf5fbff,tip*lit*flash)}
+                if red>0.0 {color=la_101_ink(color,0xff3325,lax_bleed(a,t,scale)*red*lit)}
+                color=la_101_ink(color,0xfffbef,lax_bleed(a+15.0,t,scale)*lights*0.42)
+                color=la_101_ink(color,if lamps.landing>0 {0xf5fbff} else {0xffecd8},front*front_gain)
+            }
             if color!=back {
                 la_mix(mut view,at,color,gain)
                 seen=true
@@ -117,7 +127,9 @@ fn la_lax_aircraft_wet(mut view:[u32],depth:[u16],v:LaView,ms:i64,day:i32,wet:La
     if view.len()!=1280*832 || depth.len()!=view.len() || !lax_visible(v) ||
             ms<1577836800000 || ms>4102444800000 {return 0}
     let level=std.num.clamp(day,0,256).to_u32()
+    lax_taxi_guards(mut view,depth,v,ms,level)
     let shift=lax_shadow(ms)
+    let _=lax_docks(mut view,depth,v,ms,level,shift,la_wetness(wet.surface,wet.falling))
     if lax_east_window(ms) {
         return lax_storm(mut view,depth,v,ms,level,shift,la_wetness(wet.surface,wet.falling))
     }
