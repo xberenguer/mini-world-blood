@@ -1,0 +1,127 @@
+namespace projector
+
+// VFC1 holds geometry only. Continue the 215 and the central US 95
+// bookings through both ends of their clips in the northern survey.
+const VFC_BYTES:u64=77444
+const VFC_LAYOUTS:u64=27472
+const VFC_COUNT:u64=12
+
+@derive(Copy)
+struct VfcPiece {
+    id:u64,src:RimRoute,path:RimRoute,bias:i64,ports:u64
+    start:i64,end:i64,airport:bool
+}
+
+fn vfc_piece(vfo:[u8],data:[u8],i:u64)->VfcPiece {
+    let rec=96+48*i
+    let path=city_traffic_route(data,rec)
+    let id=std.bytes.load_u32_le(data,rec+24).to_u64()
+    if i>=8 {
+        let shared=if i<10 {14567u64} else {14568}
+        let source=rim_route(vfo,shared)
+        let from_centre=i==9 || i==11
+        let start=if from_centre {rim_word(data,rec+32).to_i64()} else {
+            std.bytes.load_u32_le(data,rec+20).to_i64()-path.length
+        }
+        return VfcPiece{id:shared,src:source,path:path,bias:start,
+            ports:if from_centre {1u64} else {2},start:0,end:path.length,airport:false}
+    }
+    // Hold the western fragments beyond the two construction nodes.
+    // Exclude the entire flagged outgoing chord in both directions.
+    VfcPiece{id:id,src:rim_route(vfo,id),path:path,bias:rim_word(data,rec+32).to_i64(),
+        ports:basin_pair(data,rec+46),start:if i==5 {140303i64} else {0},
+        end:if i==4 {471438i64} else {path.length},airport:i<2}
+}
+
+// The caller already loaded and checked VFO1, including its payload CRC.
+fn vfc_valid(vfo:[u8],data:[u8])->bool {
+    if vfo.len()!=RIM_SIZE || data.len()!=VFC_BYTES {return false}
+    let head=[0x31434656u32,1798320081,12,77444,3506378654,1675,27472,35,56831826]
+    for j in 0u64..head.len() {
+        if std.bytes.load_u32_le(data,4*j)!=head[j] {return false}
+    }
+    for j in 36u64..92 {if data[j]!=0 {return false}}
+    if std.bytes.load_u32_le(vfo,32)!=head[8] || std.bytes.load_u32_le(data,92)!=49412 ||
+            std.hash.crc32c(data[96..])!=head[4] ||
+            !rim_deck_valid(data[28032..],data[672..VFC_LAYOUTS]) {return false}
+    let ids=[31681u32,31683,34868,31682,34868,31682,31680,31688,28120,14567,28688,14568]
+    for i in 0u64..VFC_COUNT {
+        let rec=96+48*i
+        if std.bytes.load_u32_le(data,rec+24)!=ids[i] {return false}
+        let c=vfc_piece(vfo,data,i)
+        if i>=8 {
+            let from=rim_route(vfo,ids[i].to_u64())
+            let to=basin_pair(data,rec+42)
+            if from.key!=c.path.key || c.src.stops!=0 || c.src.count!=3 || c.src.rank!=7 ||
+                    c.src.pending || c.src.leg!=0 || (c.id!=ids[i].to_u64() && c.id!=to) {return false}
+            continue
+        }
+        if c.src.key!=c.path.key || c.src.stops!=0 || c.src.rank!=7 || c.src.pending ||
+                c.src.leg!=0 || c.src.count!=data[rec+44].to_i32() {return false}
+        if c.ports==3 && (basin_pair(data,rec+42)!=c.id ||
+                std.bytes.load_u32_le(data,rec+20).to_i64()!=c.bias+c.end) {return false}
+    }
+    true
+}
+
+fn vfc_load(vfo:[u8])->Vec<u8> needs {std.sys.Fs} {
+    let raw=try {std.sys.Fs.read_regular_bounded_nofollow("freeway-interior.bin",VFC_BYTES)?}
+        catch {std.sys.IoError{..}=>return Vec.filled(0,0u8)}
+    if !vfc_valid(vfo,raw.view_of()) {return Vec.filled(0,0u8)}
+    std.bytes.Bytes.into_vec(move raw)
+}
+
+@inline
+fn vfc_supported(data:[u8],at:u64,lane:i32)->bool {
+    let row=VFC_LAYOUTS+16*basin_pair(data,at+12)
+    let cap=data[row+14].to_i32()
+    (data[row+12]&16)==0 && (cap==0 || lane<cap)
+}
+
+// Only supported offsets may participate in a lateral interpolation.
+// Preserve the reservation on the far side of a slot gap. Never move
+// an extra ticket onto a neighbour or treat padding as the centre lane.
+fn vfc_pose(vfo:[u8],data:[u8],c:VfcPiece,clock:i64,lane:i32)->(RoadPoint,u64,i32) {
+    let age=clock-c.bias
+    let hidden=RoadPoint{x:0.0,y:0.0,dx:0.0,dy:0.0,under:true}
+    let head=(c.ports&1)!=0
+    let tail=(c.ports&2)!=0
+    let first=if head { -1800i64} else {c.start}
+    let last=if tail {c.end+1800} else {c.end}
+    if age<first || age>=last || lane<0 || lane>=c.src.count {return (hidden,0u64,0i32)}
+    let at=rim_seek(data,c.path,age)
+    let code=basin_pair(data,at+14)
+    if (code&1)!=0 || !vfc_supported(data,at,lane) {return (hidden,code,0i32)}
+    // Original pose for a straddling chassis, including both NW cuts and
+    // any lateral transition whose outer knot is missing from VFC1.
+    if (head && age<1800) || (tail && age>=c.end-1800) || (head && tail) {
+        return (rim_point(vfo,c.src,clock,lane),code,256i32)
+    }
+    let room=1800i64
+    if !head {room=std.num.min(room,age-c.start)}
+    if !tail {room=std.num.min(room,c.end-age)}
+    let before=at
+    let after=at
+    while before>c.path.first {
+        let d=age-std.bytes.load_u32_le(data,before+8).to_i64()
+        if d>=1800 {break}
+        if !vfc_supported(data,before-16,lane) {room=std.num.min(room,d);break}
+        before-=16
+    }
+    while after+32<c.path.first+16*c.path.points {
+        let d=std.bytes.load_u32_le(data,after+24).to_i64()-age
+        if d>=1800 {break}
+        if !vfc_supported(data,after+16,lane) {room=std.num.min(room,d);break}
+        after+=16
+    }
+    let offset=rim_lateral(data,VFC_LAYOUTS+lane.to_u64()*2,before,after,age)
+    let p=city_traffic_point(data,at,age)
+    // Same geographic right and signed driving tangent as rim_point_at.
+    let scale=offset*0.1/std.f64.sqrt(valley_road_dot(p.dx,p.dy,p.dx,p.dy))
+    let e=(-0.195327*p.dx+0.267761*p.dy)/ -0.104025233969
+    let n=(0.186376*p.dx+0.277079*p.dy)/ -0.104025233969
+    p.x+=(0.277079*n+0.267761*e)*scale
+    p.y+=(0.195327*e-0.186376*n)*scale
+    p.freeway=true
+    (p,code,lamp_fade(room.to_i32(),1800))
+}

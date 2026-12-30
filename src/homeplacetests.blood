@@ -1,0 +1,90 @@
+namespace projector
+
+// Compact synthetic cohorts. Only the roster's existing route 0 clock
+// fixture is needed. No survey points or source household details.
+priv fn place_fixture()->HomeFleet {
+    let f=HomeFleet{first_home:Vec.filled(HOME_PAIRS+1,12i32),
+        raw:Vec.filled(HOME_POINTS+48,0u8),places:Vec.filled(56,0u8)}
+    f.first_home[0]=0
+    f.first_home[1]=4
+    std.bytes.store_u32_le_slice(mut f.raw,36,2)
+    std.bytes.store_u32_le_slice(mut f.raw,40,4)
+    std.bytes.store_u32_le_slice(mut f.raw,60,1932)
+    std.bytes.store_u32_le_slice(mut f.raw,100,7767)
+    std.bytes.store_u32_le_slice(mut f.raw,HOME_POINTS+20,17232)
+    std.bytes.store_u32_le_slice(mut f.raw,HOME_POINTS+44,16745)
+    let words=[2u32,2,910,1,0,1,HOME_PLACE_AREA+1,0,2,HOME_PLACE_AREA+2]
+    for k in 0u64..words.len() {
+        std.bytes.store_u32_le_slice(mut f.places,16+4*k,words[k])
+    }
+    f
+}
+
+test "Neighborhood places keep car-free homes and route fallback without the optional file" {
+    let f=place_fixture()
+    assert home_place_rows(f,f.places) && !home_places_valid(f,f.places)
+    let box=home_place_cell(HomePlace{home:1,token:35652608})
+    assert box.west==0 && box.south==0 && box.metres==128
+    let p=home_place(f,1048600)
+    assert home_place_surveyed(p) && p.token==HOME_PLACE_AREA+2
+    assert p==home_place(f,household(1).home) && p==home_place(f,household(1).id+1)
+    assert home_place(f,household(0).id).token==HOME_PLACE_AREA+1
+    assert home_place(f,household(2).id).token==1
+    let quiet=home_place(f,1048652)
+    assert quiet.home==1048652 && quiet.token==2 && !home_place_surveyed(quiet)
+    assert home_place(f,1048601).home==0 && home_place(f,0).token==0
+    f.places=Vec.filled(0,0u8)
+    let q=home_place(f,1048600)
+    assert p.home==q.home && p.route==q.route && q.token==1
+    assert !home_place_surveyed(q) && home_place(f,1048652)==quiet
+    assert home_place_cell(q).metres==0
+    assert home_place(HomeFleet{},1048600).home==0
+}
+
+test "Neighborhood places reject repeated, unregistered and out-of-range assignments" {
+    let f=place_fixture()
+    std.bytes.store_u32_le_slice(mut f.places,48,1)
+    assert !home_place_rows(f,f.places)
+    std.bytes.store_u32_le_slice(mut f.places,48,16)
+    assert !home_place_rows(f,f.places)
+    std.bytes.store_u32_le_slice(mut f.places,48,2)
+    std.bytes.store_u32_le_slice(mut f.places,52,HOME_PLACE_AREA+1)
+    assert !home_place_rows(f,f.places)
+    std.bytes.store_u32_le_slice(mut f.places,52,HOME_PLACE_AREA+2)
+    std.bytes.store_u32_le_slice(mut f.places,24,911)
+    assert !home_place_rows(f,f.places)
+    assert home_place_token([],49941,0)==49942
+}
+
+test "Neighborhood place masks handle bit 31, another word and the reserved household gap" {
+    let f=place_fixture()
+    std.bytes.store_u32_le_slice(mut f.places,36,0x80000000u32)
+    std.bytes.store_u32_le_slice(mut f.places,44,1)
+    assert home_place_token(f.places,0,31)==HOME_PLACE_AREA+1
+    assert home_place_token(f.places,0,32)==1
+    assert home_place_token(f.places,0,33)==HOME_PLACE_AREA+2
+    for k in 1u64..=HOME_PAIRS {f.first_home[k]=if k==1 {189995i32} else {190002}}
+    std.bytes.store_u32_le_slice(mut f.places,44,64)
+    std.bytes.store_u32_le_slice(mut f.places,48,32)
+    assert home_place(f,household(190000).home).home==0
+    assert home_place(f,household(190063).home).home==0
+    assert home_place(f,household(190064).home).token==HOME_PLACE_AREA+2
+    assert home_place(f,household(190065).home).token==2
+}
+
+test "Neighborhood place is stable while parked lookup follows both legs on reverse seeks" {
+    let f=place_fixture()
+    let car=1048600i32
+    let p=home_place(f,car)
+    let begin=1798481634120i64
+    let finish=1798515305865i64
+    assert home_parked_place(f,car,begin-1)==p
+    for ms in [begin,1798481651352,1798515289120,finish-1] {
+        assert home_parked_place(f,car,ms).home==0
+    }
+    assert home_parked_place(f,car,finish)==p
+    assert home_parked_place(f,car,begin).home==0
+    assert home_parked_place(f,car,begin-1)==p
+    assert home_parked_place(f,p.home,finish).home==0
+    assert home_parked_place(f,car, -1).home==0
+}

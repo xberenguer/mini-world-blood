@@ -1,0 +1,80 @@
+namespace projector
+
+// Interpolate responses, not raw class numbers or monthly indices.
+// Low byte = signed dry/green strength + 36, high byte = snow opacity.
+// A missing EVI vote is neutral. Gate snow at each source observation
+// before interpolation so lowland readings cannot seed a snow patch.
+const LA_SNOW_LINE:i32=700
+
+@inline
+priv fn la_season_code(point:MojaveSample)->u32 {
+    let green=if point.months>0 {std.num.clamp(((point.green-0.15)*386.0).to_i32(), -36,117)} else {0}
+    let snow=if point.snow>0.0 && point.height>LA_SNOW_LINE {
+        std.f64.min(232.0,point.snow*270.0).to_u32()
+    } else {0u32}
+    (snow<<8)|(green+36).to_u32()
+}
+
+// One cache per pass and phase. Neighbouring pixels almost always share
+// the same four 200 m observations, including when the camera is rotated.
+@derive(Copy)
+struct LaSeasonBlock {
+    site:u64=0,a:u32=36,b:u32=36,c:u32=36,d:u32=36,flat:bool=true
+}
+
+priv fn la_season_block(data:[u8],site:u64,pitch:u64,phase:MojavePhase)->LaSeasonBlock {
+    let a=la_season_code(mojave_sample(data,site,phase))
+    let b=la_season_code(mojave_sample(data,site+24,phase))
+    let c=la_season_code(mojave_sample(data,site+pitch,phase))
+    let d=la_season_code(mojave_sample(data,site+pitch+24,phase))
+    LaSeasonBlock{site:site,a:a,b:b,c:c,d:d,flat:a==b && a==c && a==d}
+}
+
+@inline
+priv fn la_season_at(mut cache:LaSeasonBlock,data:[u8],u:f64,v:f64,phase:MojavePhase)->u32 {
+    let x=std.f64.clamp(u*0.005-0.5,0.0,638.999999)
+    let y=std.f64.clamp(v*0.005-0.5,0.0,478.999999)
+    let ix=x.to_u64()
+    let iy=y.to_u64()
+    let site=LA_BASIN_SEASONS+24*(ix+640*iy)
+    if cache.site!=site {cache=la_season_block(data,site,15360,phase)}
+    if cache.flat {return cache.a}
+    la_area_mix(cache.a,cache.b,cache.c,cache.d,
+        (256.0*(x-ix.to_f64())+0.5).to_u32(),(256.0*(y-iy.to_f64())+0.5).to_u32())
+}
+
+@inline
+priv fn la_cover_weight(kind:u32)->u32 {
+    if kind==1 {128u32} else if kind>=2 && kind<=4 {256u32} else {0u32}
+}
+
+// Use exactly the same four 32 or 128 m centres as the colour plane.
+@inline
+priv fn la_cover_at(data:[u8],p:u64,w:u64,x:u32,y:u32)->u32 {
+    let a=la_cover_weight(data[p+1].to_u32()>>4)
+    let b=la_cover_weight(data[p+3].to_u32()>>4)
+    let c=la_cover_weight(data[p+w+1].to_u32()>>4)
+    let d=la_cover_weight(data[p+w+3].to_u32()>>4)
+    if a==b && a==c && a==d {return a}
+    let top=a*(256-x)+b*x
+    let bottom=c*(256-x)+d*x
+    (top*(256-y)+bottom*y+32768)>>16
+}
+
+@inline
+priv fn la_season_apply(color:u32,cover:u32,code:u32)->u32 {
+    let c=color
+    let green=(code&255).to_i32()-36
+    if cover!=0 && green!=0 {
+        let tint=if green>0 {0x477036u32} else {0xad874c}
+        let amount=if green>0 {green} else { -2*green}
+        c=twilight(tint,c,(amount.to_u32()*cover)>>8)
+    }
+    if code>=256 {c=twilight(0xe6edf0,c,code>>8)}
+    c
+}
+
+priv fn la_season_ink(color:u32,kind:u32,point:MojaveSample)->u32 {
+    if kind==8 {return color}
+    la_season_apply(color,la_cover_weight(kind),la_season_code(point))
+}

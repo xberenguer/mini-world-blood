@@ -15,7 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..valley_roads import crc32c
-from . import owner_checks
+from . import home_estates, home_residents, owner_checks
 from .home_detours import SignalDetours
 from .home_graph import AREA, inside, load, ownership
 from .home_paths import BRAKE, Unresolved
@@ -27,7 +27,7 @@ RECORD = struct.Struct("<IIIiiiiIII")
 KNOT = struct.Struct("<iiI")
 CENTRAL = (-100, 0, 1380, 832)
 FRONTAGE = "3bd2ebe6efc121da8887a5b17661aa4f8338b6fd484e62398f273027ae9e47ad"
-REVIEWED_PACK = "389d3f33240b063f522b33c71f8a56965f5150b59414eff66dca34c8b719680e"
+REVIEWED_PACK = "03a0aeab046a967778575d09624562e31e9945bcfb1b5c0f10cf9c587e1fabda"
 
 
 def verify_file(path, expected):
@@ -37,7 +37,7 @@ def verify_file(path, expected):
         raise ValueError(f"{path.name} differs from the reviewed edition ({value})")
 
 
-def network(database, owners, housing):
+def network(database, owners, housing, *, checkpoints=False, residents=False):
     verify_file(owners, owner_checks.EXPECTED)
     verify_file(housing, FRONTAGE)
     with owner_checks.database(database) as db:
@@ -45,6 +45,9 @@ def network(database, owners, housing):
         # source nodes in a TEMP table in memory on this connection.
         db.execute("PRAGMA query_only=OFF")
         net = load(db, ownership(owners), True, reach=True)
+        net.checkpoints = home_estates.survey(net, db) if checkpoints else ()
+        if residents:
+            net.checkpoints += home_residents.survey(net, db)
     # Supplemental blocks keep stable routing IDs at the tail. Join frontage
     # in source order, retaining the original Block identities and indices.
     attach(sorted(net.blocks[1:], key=lambda b: (b.way, b.seq)), housing)
@@ -78,6 +81,19 @@ def route_check(net, i, a, b):
             raise ValueError("turn restriction or disconnected geometry")
 
 
+def reviewed_pairs(net, claimed, used):
+    for graph, i, a, b in releases(net):
+        yield graph, i, a, b, None
+    # Only the review API can supply verified physical endpoints. The regular
+    # command line and its digest check stay pinned to the existing edition.
+    mouths = getattr(net, "checkpoints", ())
+    if mouths:
+        for i, a, b, m in home_estates.candidates(net, mouths, claimed, used):
+            if i in claimed:
+                raise ValueError("duplicate checkpoint home")
+            yield net, i, a, b, m
+
+
 def encode(net, audit):
     router = SignalDetours(net)
     directory = bytearray()
@@ -87,7 +103,7 @@ def encode(net, audit):
     used = Counter()
     candidates = set()
     print("block\troute\treason\tways_out\tways_in", file=audit)
-    for graph, i, a, b in releases(net):
+    for graph, i, a, b, m in reviewed_pairs(net, candidates, used):
         if router.net is not graph:
             router = SignalDetours(graph)
         candidates.add(i)
@@ -98,20 +114,23 @@ def encode(net, audit):
                 raise Unresolved("no local frontage estimate")
             if not 0 < subtotal <= 2000000:
                 raise ValueError("unexpected household allocation")
-            a, b, out, ret = router.pair(a, b, hazard)
-            route_check(graph, i, a, b)
+            if m is None:
+                a, b, out, ret = router.pair(a, b, hazard)
+                route_check(graph, i, a, b)
+            else:
+                out, ret = home_estates.inside_pair(net, i, a, b, m, hazard)
         except Unresolved as failure:
             status[str(failure)] += 1
             print(i, "-", str(failure), "-", "-", sep="\t", file=audit)
             continue
         for j in a + b:
             used[abs(j)] += 1
-        status["resident access" if home.gated else "open"] += 1
+        status["checkpoint" if m else "resident access" if home.gated else "open"] += 1
         first = len(points) // KNOT.size
         cuts = out + ret
         xs, ys, _ = zip(*cuts)
         peak = max(peak, out[-1][2], ret[-1][2])
-        flags = int(home.gated) | (int(not home.local) << 1) | (int(home.dirs != 3) << 2)
+        flags = int(home.gated or m is not None) | (int(not home.local) << 1) | (int(home.dirs != 3) << 2)
         units += subtotal
         print(
             i,
@@ -207,7 +226,7 @@ def main():
     if os.path.lexists(args.output):
         parser.error("choose a fresh private review directory")
     with TemporaryDirectory(dir=args.output.parent) as tmp:
-        net = network(args.database, args.owners, args.housing)
+        net = network(args.database, args.owners, args.housing, checkpoints=True, residents=True)
         staged = Path(tmp) / "review"
         staged.mkdir(mode=0o700)
         report = write_private(net, staged)

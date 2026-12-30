@@ -177,30 +177,9 @@ priv fn la_night_tints(mut tint:[u32],distant:i32)->bool {
     true
 }
 
-const LA_SNOW_LINE:i32=700
-
-// Monthly EVI and snow come from the containing 200 m observation.
-// A tree canopy, dry grass, asphalt and seawater respond differently
-// to the same seasonal signal.
 @inline
-priv fn la_season_ink(color:u32,kind:u32,point:MojaveSample)->u32 {
-    if kind==8 {return color}
-    let c=color
-    if kind<=4 && point.months>0 {
-        let green=std.num.clamp(((point.green-0.15)*386.0).to_i32(), -36,117)
-        let tint=if green>0 {0x477036u32} else {0xad874c}
-        let amount=if green>0 {green} else { -2*green}
-        let strength=if kind==1 {amount/2} else {amount}
-        c=twilight(tint,c,strength.to_u32())
-    }
-    if point.snow>0.0 && point.height>LA_SNOW_LINE {
-        c=twilight(0xe6edf0,c,std.f64.min(232.0,point.snow*270.0).to_u32())
-    }
-    c
-}
-
-@inline
-priv fn la_area_color(mut block:LaNightBlock,d:[u8],grid:LaGrid,yards:[u8],fade:f64,
+priv fn la_area_color(mut block:LaNightBlock,mut climate:LaSeasonBlock,d:[u8],grid:LaGrid,
+        yards:[u8],fade:f64,soil:[u8],power:u32,
         u:f64,v:f64,scale:f64,tint:[u32],distant:i32,light:BasinLight,
         sun:MojaveSun,phase:MojavePhase)->u32 {
     if u<0.0 || u>=128000.0 || v<0.0 || v>=96000.0 {return 0x060912}
@@ -238,11 +217,21 @@ priv fn la_area_color(mut block:LaNightBlock,d:[u8],grid:LaGrid,yards:[u8],fade:
             else {tint[(glow*256+weight).to_u64()]}
         if dark {return night}
     }
-    let site=LA_BASIN_SEASONS+24*((u/200.0).to_u64()+640*(v/200.0).to_u64())
-    let measured=if kind!=8 && fade>0.0 {la_yard_base(yards,u-32000.0,v-32000.0,base,fade)} else {base}
-    // Non-growing ground below the snow line needs no monthly observations.
-    let phase_color=if kind==8 || (kind>4 && mojave_height(d,site)<=LA_SNOW_LINE) {measured}
-        else {la_season_ink(measured,kind,mojave_sample(d,site,phase))}
+    // The measured night response above sees the unmodified regional base.
+    // Land-only material refinements precede the existing slope and sky.
+    let phase_color=base
+    if kind!=8 {
+        if fade>0.0 && u>=32000.0 && u<80000.0 && v>=32000.0 && v<56000.0 {
+            phase_color=la_yard_base(yards,u-32000.0,v-32000.0,base,fade)
+        } else if power!=0 {
+            phase_color=la_soil_base(soil,u,v,base,power)
+        }
+        let code=la_season_at(mut climate,d,u,v,phase)
+        if code!=36 {
+            let cover=if (code&255)==36 {0u32} else {la_cover_at(d,p,pitch,tx,ty)}
+            phase_color=la_season_apply(phase_color,cover,code)
+        }
+    }
     let exposure=0.77+0.32*std.f64.clamp(sun.up*1.65,0.0,1.0)
     if light.strength!=0 && kind!=8 {
         let a=(la_half(d,p)&4095).to_f64()
@@ -265,10 +254,11 @@ priv fn la_night_distance(z:f64)->i32 {
     std.f64.round(224.0-152.0*roof_curve((z-0.035)/0.56)).to_i32()
 }
 
-fn la_area_ground(mut ground:[u32],mut tint:[u32],data:[u8],yards:[u8],
+fn la_area_ground(mut ground:[u32],mut tint:[u32],data:[u8],yards:[u8],soil:[u8],
         v:LaView,light:BasinLight,ms:i64) {
     if data.len()!=LA_BASIN_BYTES || ground.len()!=1280*832 || v.zoom<=0.0 {return}
     let grid=la_grid(v.zoom<0.046)
+    let power=la_soil_power(v.zoom,soil.len())
     let fade=if yards.len()==LA_YARD_BYTES {172.0*roof_curve((v.zoom-0.17)/0.53)} else {0.0}
     let sun=mojave_sun(mojave_sky(ms),LA_ORIGIN_E+v.east.to_i32(),LA_ORIGIN_N+v.north.to_i32())
     let phase=mojave_phase(ms)
@@ -277,6 +267,7 @@ fn la_area_ground(mut ground:[u32],mut tint:[u32],data:[u8],yards:[u8],
     // Both grid steps (32 m, 128 m) have exact binary reciprocals.
     let scale=1.0/grid.step
     let block=LaNightBlock{}
+    let climate=LaSeasonBlock{}
     let col=[0.0f64;1280]
     for x in 0u64..1280 {col[x]=(x.to_f64()-640.0)/v.zoom}
     for y in 0i32..832 {
@@ -284,8 +275,8 @@ fn la_area_ground(mut ground:[u32],mut tint:[u32],data:[u8],yards:[u8],
         let row=y.to_u64()*1280
         for x in 0i32..1280 {
             let p=la_ground_axes(v,col[x.to_u64()],b)
-            ground[row+x.to_u64()]=la_area_color(mut block,data,grid,yards,fade,p.x-LA_WEST,LA_NORTH-p.y,
-                scale,tint,distant,light,sun,phase)
+            ground[row+x.to_u64()]=la_area_color(mut block,mut climate,data,grid,yards,fade,soil,power,
+                p.x-LA_WEST,LA_NORTH-p.y,scale,tint,distant,light,sun,phase)
         }
     }
 }
@@ -316,6 +307,7 @@ fn la_land_preview(mut ground:[u32],data:[u8],v:LaView,l:BasinLight,ms:i64) {
     let scale=1.0/grid.step
     let distant=la_night_distance(v.zoom)
     let block=LaNightBlock{}
+    let climate=LaSeasonBlock{}
     let sun=mojave_sun(mojave_sky(ms),LA_ORIGIN_E+v.east.to_i32(),LA_ORIGIN_N+v.north.to_i32())
     let phase=mojave_phase(ms)
     let prev=[0u32;1280]
@@ -324,8 +316,8 @@ fn la_land_preview(mut ground:[u32],data:[u8],v:LaView,l:BasinLight,ms:i64) {
         let a=0u32
         for k in 0i32..161 {
             let p=la_ground(v,(k*8).to_f64(),(j*8).to_f64())
-            let b=la_area_color(mut block,data,grid,[],0.0,p.x-LA_WEST,LA_NORTH-p.y,
-                scale,[],distant,l,sun,phase)
+            let b=la_area_color(mut block,mut climate,data,grid,[],0.0,[],0,
+                p.x-LA_WEST,LA_NORTH-p.y,scale,[],distant,l,sun,phase)
             if k>0 {
                 for i in 0u64..8 {cur[(k-1).to_u64()*8+i]=twilight(b,a,i.to_u32()*32)}
             }

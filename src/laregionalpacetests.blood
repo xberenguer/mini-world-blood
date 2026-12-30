@@ -1,0 +1,97 @@
+namespace projector
+
+test "LA traffic I-405 groups move at different speeds without changing booked cars" {
+    // Dec 29 2026, 20:36:18.400 PST. Southbound centerline clip at 3008 m.
+    let path=LaHighway{id:2,length:78281.82,daily:322000,peak:20000}
+    let h=rim_hour(499612)
+    let flow=la_101_flow(h,rim_hour(h.key+1),1,0.0)
+    let now=la_road_time(flow,1798605378400)
+    let later=la_road_time(flow,now.ms+1000)
+    let n=la_highway_count(path,h)
+    let stream=la_road_stream(path,h,n,0)
+    assert n==6759 && stream.size==2253
+    let check=la_highway_pass(stream,320)
+    assert check.ticket==523881186240 && check.stamp==1798603711983 && check.paint==8375
+    let (at,pace)=la_highway_motion(flow,now,check,stream)
+    assert std.f64.abs(at-34245.93535)<0.001 && std.f64.abs(pace-20.34064)<0.001
+    let (first,last)=la_highway_window(flow,now.metres-35500.0,now.metres-32084.0,stream.size)
+    let seen=0i64
+    let front=0.0f64
+    let widest=0.0f64
+    let slow=100.0f64
+    let fast=0.0f64
+    for k in 0i64..stream.size {
+        let pass=la_highway_pass(stream,k)
+        if pass.stamp>now.ms {break}
+        let s=la_highway_station(flow,now,pass,stream)
+        if s<32084.0 || s>=35500.0 {continue}
+        let car=la_lane_move(la_lane_run(path,s),s,stream,k,pass)
+        assert k==282+seen && k>=first && k<last
+        assert car.station==s && car.side==0.0 && car.gain==1.0
+        if seen>0 {
+            assert front-s>28.0 && front-s<42.0
+            widest=std.f64.max(widest,front-s)
+        }
+        front=s
+        let delta=la_highway_station(flow,later,pass,stream)-s
+        assert delta>19.0 && delta<23.0
+        slow=std.f64.min(slow,delta)
+        fast=std.f64.max(fast,delta)
+        assert la_highway_station(flow,now,pass,stream)==s
+        seen+=1
+    }
+    assert seen==105 && widest>39.0 && slow<20.5 && fast>22.0
+}
+
+test "LA traffic grouped motion keeps clock seams and the camera inverse continuous" {
+    for key in [499613i64,492490,498201] {
+        let h=rim_hour(key)
+        let prev=rim_hour(key-1)
+        let edge=key*3600000
+        let a=la_101_flow(prev,h,1,0.0)
+        let b=la_101_flow(h,rim_hour(key+1),1,la_101_distance(a,edge))
+        let path=LaHighway{id:2,length:78281.82,daily:322000,peak:20000}
+        let stream=la_road_stream(path,prev,la_highway_count(path,prev),0)
+        let pass=la_highway_pass(stream,stream.size/2)
+        assert la_highway_station(a,la_road_time(a,pass.stamp),pass,stream)==0.0
+        let left=la_highway_station(a,la_road_time(a,edge-1),pass,stream)
+        let mid=la_highway_station(a,la_road_time(a,edge),pass,stream)
+        let right=la_highway_station(a,la_road_time(b,edge+1),pass,stream)
+        assert std.f64.abs(mid-la_highway_station(a,la_road_time(b,edge),pass,stream))<0.000001
+        assert left<mid && mid<right && std.f64.abs(left+right-2.0*mid)<0.00001
+        let cut=la_101_distance(a,edge)-mid
+        let (first,last)=la_highway_window(a,cut,cut,stream.size)
+        assert first<=stream.size/2 && last>stream.size/2
+    }
+}
+
+test "LA traffic retains signed lane joins count gates and dated override inputs" {
+    let h=rim_hour(499612)
+    let path=LaHighway{id:3,length:78268.42}
+    let extra=la_road_stream(path,h,6760,1)
+    for s in [45289.17f64,45289.18,45489.18,46293.56,46493.57] {
+        let (edge,slope)=la_pace_room(extra,s)
+        assert edge==0.0 && slope==0.0
+    }
+    assert la_pace_room(extra,45890.0).0>0.0
+    for id in [0i64,1,12,13,16,17,22,23] {
+        let stream=la_road_stream(LaHighway{id:id,length:60000.0},h,5000,0)
+        let (first,last)=la_count_span(id)
+        for i in first..last {
+            let row=LA_COUNT_SECTIONS[i]
+            for m in [row.0,row.1] {
+                for d in [ -62.0f64,0.0,62.0] {
+                    assert la_pace_room(stream,m.to_f64()*0.1+d).0==0.0
+                }
+            }
+        }
+    }
+    for ms in [LA_ARCADIA_MS-300000,LA_ARCADIA_MS,LA_ARCADIA_MS+360000] {
+        assert la_pace_weight(6,ms).0==0.0 && la_pace_weight(2,ms).0==1.0
+    }
+    for ms in [LA_ALAMEDA_START,LA_ALAMEDA_START+70000,LA_ALAMEDA_END] {
+        assert la_pace_weight(1,ms).0==0.0 && la_pace_weight(2,ms).0==1.0
+    }
+    assert la_pace_weight(6,LA_ARCADIA_MS+480000).0==1.0
+    assert la_pace_weight(1,LA_ALAMEDA_START-120000).0==1.0
+}

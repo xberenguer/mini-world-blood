@@ -1,0 +1,104 @@
+namespace projector
+
+// Use the mask of the actual tap. A chassis can straddle two surveyed
+// tiles or an exterior cut. An elevated span clears ground obstructions
+// but still passes under each higher finite stroke registered to it.
+fn vfc_ground(map:South,x:i32,y:i32)->bool {
+    if x<WEST_LEFT {
+        if map.solar.summerlin is .Some(s) && s.len()==WEST_SUN_BYTES {
+            return city_traffic_open(s[1..],2*x,2*y)
+        }
+    } else if x<NORTH_LEFT {
+        if map.solar.west is .Some(w) {return west_ground_open(w,2*x,2*y)}
+    } else {
+        if y< -6 && x<MAP_RIGHT-6 && map.north is .Some(n) && n.cover is .Some(c) {
+            return north_ground_open(c,2*x,2*y)
+        }
+        if map.solar.data is .Some(sun) && sun.len()==SOLAR_BASE {
+            return city_traffic_open(sun[33..],2*x,2*y)
+        }
+    }
+    false
+}
+
+fn vfc_light(map:South,x:i32,y:i32,upper:bool,near:[RimDeck],bands:[SouthBand])->i32 {
+    let a=if x<0 {(x-1)/2} else {x/2}
+    let b=if y<0 {(y-1)/2} else {y/2}
+    let w=x-2*a+1
+    let h=y-2*b+1
+    let count=0i32
+    for v in b..b+h {
+        for u in a..a+w {
+            if rim_open(u,v) {continue}
+            if !upper && !vfc_ground(map,u,v) {return 0}
+            count+=1
+        }
+    }
+    let light=256*count/(w*h)
+    if near.len()!=0 {light=light*city_deck_light(near,x,y)/256}
+    if bands.len()!=0 {light=light*south_exposure(bands,x,y)/256}
+    light
+}
+
+// Use the VFO1 model, direction and lamps. Only the interior fraction
+// of a half tap is available here. The exterior pass owns its complement.
+fn vfc_native(mut out:[u32],mut marks:[u64],map:South,pan:Pan,p:RoadPoint,car:SouthCar,
+        day:i32,shade:RoadShade,fade:i32,upper:bool,near:[RimDeck],bands:[SouthBand]) {
+    let cx=std.f64.round(p.x*16.0).to_i32()-pan.x*8
+    let cy=std.f64.round(p.y*16.0).to_i32()-pan.y*8
+    let dx=std.f64.round(p.dx*16.0).to_i32()
+    let dy=std.f64.round(p.dy*16.0).to_i32()
+    let ink=road_ink(car,dy,day,true)
+    if shade.power>0 {
+        let x=p.x+shade.delta.x-0.5*pan.x.to_f64()
+        let y=p.y+shade.delta.y-0.5*pan.y.to_f64()
+        let a=std.f64.floor(x).to_i32()
+        let b=std.f64.floor(y).to_i32()
+        for j in std.num.max(0,b)..std.num.min(832,b+2) {
+            let v=(1.0-std.f64.abs(j.to_f64()-y))*(shade.power*fade).to_f64()/256.0
+            for i in std.num.max(0,a)..std.num.min(1280,a+2) {
+                let alpha=(v*(1.0-std.f64.abs(i.to_f64()-x))).to_i32()
+                alpha=alpha*vfc_light(map,pan.x+2*i,pan.y+2*j,upper,near,bands)/256
+                let k=(j*1280+i).to_u64()
+                if alpha>0 {out[k]=solar_tone(out[k],alpha)}
+            }
+        }
+    }
+    for y in std.num.max(0,(cy-54)/16)..=std.num.min(831,(cy+54)/16) {
+        let v=16*y-cy
+        for x in std.num.max(0,(cx-54)/16)..=std.num.min(1279,(cx+54)/16) {
+            let u=16*x-cx
+            let a=(u*dx+v*dy)/16
+            let b=(v*dx-u*dy)/16
+            let (nose,back)=road_ends(a,b,ink.nose_at)
+            if nose>=1480 && back>=1320 {continue}
+            let power=fade*vfc_light(map,2*x+pan.x,2*y+pan.y,upper,near,bands)/256
+            if power<=0 {continue}
+            let k=(y*1280+x).to_u64()
+            out[k]=road_sample(out[k],ink,a,b,b*b,nose,back,day,power)
+        }
+    }
+    region_mark(mut marks,std.f64.round(p.x-0.5*pan.x.to_f64()).to_i32(),
+        std.f64.round(p.y-0.5*pan.y.to_f64()).to_i32(),6)
+}
+
+fn vfc_show(mut out:[u32],mut marks:[u64],map:South,pan:Pan,mut stream:UrbanPass,
+        data:[u8],p:RoadPoint,code:u64,car:SouthCar,day:i32,shade:RoadShade,fade:i32,airport:bool) {
+    let x=std.f64.round(p.x).to_i32()
+    let y=std.f64.round(p.y).to_i32()
+    if stream.n==0 && !south_overlap(pan,x-7,y-7,x+7,y+7) {return}
+    let near=[RimDeck{};64]
+    let count=if code<4 {0u64} else {rim_deck_near(mut near,data,code/4,p,shade)}
+    let upper=(code&2)!=0
+    let band=[belt_strip(38,-253,-395600,-390850)]
+    let n=if airport {1u64} else {0u64}
+    if stream.n==0 {
+        vfc_native(mut out,mut marks,map,pan,p,car,day,shade,fade,upper,near[..count],band[..n])
+    } else {
+        // Same rounded centre ownership as wide_emit. UrbanPass also
+        // clips every tap against the outer survey and live centre.
+        if rim_open(x,y) || (!upper && !vfc_ground(map,x,y)) {return}
+        let vis=if count==0 {fade} else {fade*rim_deck_visibility(near[..count],p.x,p.y)/256}
+        let _=urban_mark(mut stream,p,car,vis,[],band[..n])
+    }
+}

@@ -8,17 +8,17 @@ the November address review and the [local routing audit](../tools/neighborhood/
 Trips, yields, dwell times and speeds are modeled. No counter was used
 to assign a car count to a particular driveway.
 
-* Of 60,376 candidate local blocks, 49,942 originate a returnable path and
-  998 more carry a path in at least one direction. Of 54,533 blocks with
-  positive housing weights, 50,408 appear in a path. These counts describe
+* Of 60,376 candidate local blocks, 50,216 originate a returnable path and
+  1,018 more carry a path in at least one direction. Of 54,533 blocks with
+  positive housing weights, 50,702 appear in a path. These counts describe
   graph coverage. A car may start or stop partway along a block.
-* The 9,436 blocks without a path include 4,539 with no frontage estimate,
-  3,708 lacking paired access, 1,061 held for signal review, 90 on the
-  dedicated central map, 24 short links and 14 pending circulation review.
+* The 9,142 blocks without a path include 4,539 with no frontage estimate,
+  3,413 lacking paired access, 1,061 held for signal review, 90 on the
+  dedicated central map, 24 short links 14 pending circulation review and one at an unresolved public handoff.
   Keep the signal holds in the separate city layer independent.
 * Run `--road-check` with the pinned pack. At 17:59:47.928 Pacific on
   December 29 the sample inside the wide camera at (350, 2449), field 777,
-  has 177 cars leaving and 243 returning. At 02:15 on December 29 it
+  has 179 cars leaving and 245 returning. At 02:15 on December 29 it
   has 4 leaving and 44 returning. Rewind and require the same totals.
   These are vehicles within the sample before building masks and character
   conversion. For a visible comparison, use the same program, place, time
@@ -32,6 +32,53 @@ to assign a car count to a particular driveway.
   no stationary light after departure. The schedule creates no streetlamps.
   Verify `--neighborhood-check` for the full week, quiet routes over a
   calendar year, the independent booking scan and continuity at clock jumps.
+
+The current edition adds 274 checkpoint trips. Recheck the original
+49,942 route pairs and their identities at four fixed times. Only two
+outbound and two returning cars are new in the first camera above. The
+weekly sample includes 50,100 active origins. Another 116 make a booking
+elsewhere in the 2026 calendar. A booked trip can be mostly outside the
+view. The [home roster](../tools/neighborhood/PLACES.md) counts 866,563
+vehicle IDs in the sample, including vehicles at home. Use the housing
+weights when estimating totals. These IDs do not represent the full fleet.
+
+At 17:59:47.928 Pacific on December 29, the full sample has 722,409
+IDs at home, 494 leaving, 719 returning and 142,941 outside local paths.
+The last category still lacks a linked destination or connecting vehicle
+on the main roads. At the US 95 camera (−5433, −1469), field 128,
+the local layer alone puts 8 vehicles inside the camera at 21:33:17.540
+and 32 at 17:33:17.540. Rewind to 21:33 to check the same 8 IDs.
+These are counts before clipping and character conversion.
+
+## Additional Vegas through streets and freeways
+
+The optional VUD1 file supplies 1,059 more directions on named through
+streets. It shares the city drawing, stops, lights and weekly schedule
+format. Compare the signed approaches against VNH1, VUC1 and regional
+owners. Exclude the duplicate Fort Apache northbound section between
+Alexander and Craig. Replay both the city and district data at once.
+The estimates describe one movement per direction, with no new fixed
+lighting and no claim of verified lane counts or turn permissions.
+See [the district procedure](../tools/neighborhood/README.md#district-directions).
+
+Check the [interior freeway file](../tools/neighborhood/FREEWAY_INTERIOR.md)
+with the regional file. Keep the two western construction gaps closed to
+the added schedules until both detours have evidence. The interior US 95
+pair uses one through clock each way across the center. The four outer
+schedule changes still need matching traffic, including on and off ramps.
+The release check covers 14 contacts and the two holds. This is a partial
+join. Confirm the camera centered on the eastern neighborhood at night,
+then rewind at peak times. Inspect lamps on both decks.
+
+## LA harbor approaches
+
+Run the [I-710 check](../src/laportcheck.blood) at 1798609063340 UTC ms.
+It follows the visible clock on each of paths 18 and 19 and checks the
+same passes at four camera heights from 3,008 through 6,016 m. Measure
+spacing along the road and speed over one second. Above that range lamps
+can share a cell and the sample thins by stable ID. Check the final glyphs
+while moving and held. Unverified additional lanes stay off. Neither a
+stored car ID nor the reference-line schedule proves a lamp was readable.
 
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798594166884,13568,5824"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-anthem-signal.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-anthem-signal.gif?v=28r2" alt="Red tail lamps line up on Bicentennial Parkway and clear in stages." width="500"></picture></a>
 

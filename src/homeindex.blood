@@ -29,6 +29,8 @@ struct HomeFleet {
     visible:Vec<HomeVehicle>=Vec.with_capacity<HomeVehicle>(0)
     ink:UrbanPass=UrbanPass{}
     raw:Vec<u8>=Vec.filled(0,0u8)
+    places:Vec<u8>=Vec.filled(0,0u8)
+    first_home:Vec<i32>=Vec.filled(0,0i32)
     cars:Vec<HomeDriver>=Vec.with_capacity<HomeDriver>(0)
     drivers:Vec<i32>=Vec.filled(0,0i32)
     events:Vec<HomeEvent>=Vec.with_capacity<HomeEvent>(0)
@@ -77,10 +79,11 @@ fn home_family(i:i32)->Household {
 fn home_drivers(mut f:HomeFleet) {
     f.cars=Vec.with_capacity<HomeDriver>(740000)
     f.drivers=Vec.filled((HOME_PROFILES*3).to_u64(), -1i32)
+    let pairs=home_pairs(f.raw)
+    f.first_home=Vec.filled(pairs+1,0i32)
     let first=0i32
-    for i in 0u64..HOME_PAIRS {
-        let units=std.bytes.load_u32_le(f.raw,32+40*i+28).to_i64()
-        let milli=std.num.max(1i64,(units*9424+5000)/10000)
+    for i in 0u64..pairs {
+        let milli=home_stock_milli(f.raw,i)
         let count=std.num.max(4i32,((milli+999)/1000).to_i32())
         let out=home_leg(f.raw,i,false)
         let back=home_leg(f.raw,i,true)
@@ -94,20 +97,20 @@ fn home_drivers(mut f:HomeFleet) {
             for j in 0i32..count {
                 let h=home_family(first+j)
                 if h.id==0 {return}
-                let a=milli*(j+1).to_i64()/count.to_i64()
-                let b=milli*j.to_i64()/count.to_i64()
-                if a<=b {continue}
+                let weight=home_stock_weight(milli,j,count)
+                if weight<=0 {continue}
                 for passenger in 0i32..std.num.min(h.cars,h.drivers) {
                     let car=household_car(h,passenger)
                     let key=(group*HOME_PROFILES+auto_seed(car.to_i64(),732)%HOME_PROFILES).to_u64()
                     let at=f.cars.len().to_i32()
-                    f.cars.push(HomeDriver{car:car,route:i.to_u32(),weight:(a-b).to_i32(),next:f.drivers[key]})
+                    f.cars.push(HomeDriver{car:car,route:i.to_u32(),weight:weight,next:f.drivers[key]})
                     f.drivers[key]=at
                 }
             }
             if f.cars.len()==before {count+=1}
         }
         first+=count
+        f.first_home[i+1]=first
     }
 }
 
@@ -128,10 +131,11 @@ fn home_read()->HomeFleet needs {std.sys.Fs,std.sys.Stdio} {
     }
     let f=HomeFleet{raw:std.bytes.Bytes.into_vec(move data)}
     home_drivers(mut f)
-    if f.cars.len()==0 || f.cars[f.cars.len()-1].route.to_u64()+1!=HOME_PAIRS {
+    if f.cars.len()==0 || f.cars[f.cars.len()-1].route.to_u64()+1!=home_pairs(f.raw) {
         std.sys.Stdio.eprintln("Neighborhood driver sample exceeds unclaimed households")
         return HomeFleet{}
     }
+    f.places=home_places_read(f)
     home_index(mut f)
     std.sys.Stdio.eprintln("Las Vegas residential round trips · modeled from Census and RTC · © OpenStreetMap contributors")
     f

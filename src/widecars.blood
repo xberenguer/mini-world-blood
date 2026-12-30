@@ -9,6 +9,8 @@ struct WideTap {at:u32,keep:u32,add:u32}
 struct WideSpan {id:u32,a:u32,b:u32}
 
 struct WideCars {
+    bridge:UrbanPass=UrbanPass{}
+    incoming:RimLinkBatch=RimLinkBatch{}
     gaps:Vec<WideGap>=Vec.filled(0,WideGap{})
     slots:Vec<u16>=Vec.filled(0,0u16)
     seen:Vec<u64>=Vec.filled(0,0u64),order:Vec<u16>=Vec.filled(0,0u16)
@@ -272,7 +274,7 @@ fn wide_axis(x:f64,low:i32,start:i32,n:i32)->i32 {
 }
 
 fn wide_emit(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,r:RimRoute,lane:i32,
-        trip:RimPass,step:RimMove,weight:i32) {
+        trip:RimPass,step:RimMove,weight:i32,mut sink:RimLinkBatch) {
     let data=atlas.traffic[..]
     let time=step.clock
     if time<0 || time>=r.length || !rim_visible_trip(trip,time) {return}
@@ -285,16 +287,21 @@ fn wide_emit(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,r:RimRoute,lane:i
     if u<= -256 || w<= -256 || u>=1280*256 || w>=832*256 {return}
     let x=std.f64.round(p.x).to_i32()
     let y=std.f64.round(p.y).to_i32()
-    if !rim_open(x,y) || x<VALLEY_TILE_LEFT || x>=VALLEY_TILE_RIGHT ||
+    if (!sink.collect && !rim_open(x,y)) || x<VALLEY_TILE_LEFT || x>=VALLEY_TILE_RIGHT ||
             y<VALLEY_TILE_TOP || y>=VALLEY_TILE_BOTTOM {return}
     let edge=rim_fleet_edge(trip,time,r.length)
     let span=std.num.min(1520i64,r.length/4)
     let fade=if edge>=span {256i32} else {lamp_fade(edge.to_i32(),span.to_i32())}
     let flags=basin_pair(data,at+14)
     if flags>=4 {fade=fade*wide_deck(data,flags/4,p,x,y)/256}
-    else if flags==0 && v.cover && wide_blocked(atlas,x,y) {return}
+    else if flags==0 && v.cover && (!sink.collect || rim_open(x,y)) && wide_blocked(atlas,x,y) {return}
     if fade==0 {return}
     let car=SouthCar{ticket:trip.ticket,paint:trip.paint,brake:step.brake}
+    if sink.collect {
+        // The wide deck test above already attenuated this exact position.
+        let _=rim_link_push(mut sink,data,flags&3,p,car,(fade*weight+128)/256)
+        return
+    }
     motor_mark(mut taps,v.motor,u,w,p,car,(fade*weight+128)/256)
 }
 
@@ -413,6 +420,11 @@ fn wide_weight(head:WideHead,seed:i64)->i32 {
 // Gates and following use the same clock. On grouped approaches a
 // skipped leader can still shorten the queue seen from a distance.
 fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
+    let outer=RimLinkBatch{}
+    wide_lane_to(mut taps,atlas,v,s,mut outer)
+}
+
+fn wide_lane_to(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan,mut sink:RimLinkBatch) {
     let data=atlas.traffic[..]
     let r=rim_route(data,s.id.to_u64())
     let precise=wide_freeway(r,data[RIM_ROUTES+32*s.id.to_u64()+28])
@@ -449,7 +461,7 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
                     if cursor.weight==0 {break}
                     let step=rim_travel(data,r,cursor.ticket,count,v.phase,[])
                     if step.clock>=s.a.to_i64() && step.clock<=s.b.to_i64() {
-                        wide_emit(mut taps,atlas,v,r,lane,cursor.ticket,step,cursor.weight)
+                        wide_emit(mut taps,atlas,v,r,lane,cursor.ticket,step,cursor.weight,mut sink)
                     }
                 }
             }
@@ -489,7 +501,7 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
             step=rim_follow(data,r,mut front,lane,step)
             if step.clock>=s.a.to_i64() && step.clock<=s.b.to_i64() {
                 let weight=wide_weight(heads[k],r.key+lane.to_i64()*37)
-                if weight>0 {wide_emit(mut taps,atlas,v,r,lane,trip,step,weight)}
+                if weight>0 {wide_emit(mut taps,atlas,v,r,lane,trip,step,weight,mut sink)}
             }
             wide_advance(data,mut heads[k],r,hour,lane,first,last)
         }
@@ -543,10 +555,11 @@ fn wide_cars(mut dst:[u32],mut work:WideCars,r:RidgeAtlas,left:i32,top:i32,n:i32
             work.level!=level || work.day!=t.daylight || !wide_reuse(work,r,masks) {
         work.taps.truncate(0)
         let view=wide_view(left,top,n,now,t,level,masks!=0)
+        let outer=RimLinkBatch{}
         for i in work.order {
             let span=work.roads[i.to_u64()]
             if wide_asleep(mut work.gaps,r.traffic,view,span.id.to_u64()) {continue}
-            wide_lane(mut work.taps,r,view,span)
+            wide_lane_to(mut work.taps,r,view,span,mut outer)
         }
         work.masks=masks
         if masks!=0 {work.tiles=r.lot_ids}

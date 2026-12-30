@@ -1,0 +1,94 @@
+namespace projector
+
+// Optional LAM8. One immutable, north-first plane shared by LA cameras.
+// Check the edition once at file ingress. A failed supplement falls back
+// to the independently checked LAG1, including in stores without LAM8.
+const LA_SOIL_BYTES:u64=96000064
+
+fn la_soil_valid(data:[u8])->bool {
+    if data.len()!=LA_SOIL_BYTES {return false}
+    let head=[0x384d414cu32,LA_SOIL_BYTES.to_u32(),32611,320000,3808000,16000,
+        12000,8,4,1,32,2024,0x85436709,0x56d77174,1,0]
+    for i in 0u64..head.len() {
+        if std.bytes.load_u32_le(data,i*4)!=head[i] {return false}
+    }
+    std.hash.crc32c(data)==0x855492f5
+}
+
+fn la_soil_load()->Vec<u8> needs {std.sys.Fs} {
+    let data=la_read("la-materials.bin",LA_SOIL_BYTES)
+    if !la_soil_valid(data) {return Vec.filled(0,0u8)}
+    data
+}
+
+// Compute once per pass. Skip all detail taps on the regional overview.
+fn la_soil_power(zoom:f64,size:u64)->u32 {
+    if size!=LA_SOIL_BYTES || zoom<=0.125 {return 0}
+    std.f64.round(256.0*roof_curve((zoom-0.125)/0.435)).to_u32()
+}
+
+// Fade on the *outside* only. All points inside either exclusion use
+// the pre-existing ground even when a bilinear tap falls outside it.
+@inline
+priv fn la_soil_gain(u:f64,v:f64,power:u32)->u32 {
+    let dist=128.0f64
+    if v>31872.0 && v<56128.0 && u>31872.0 && u<80128.0 {
+        dist=std.f64.max(std.f64.max(32000.0-u,u-80000.0),std.f64.max(32000.0-v,v-56000.0))
+    } else if v>65920.0 && v<70528.0 && u>79872.0 && u<85248.0 {
+        dist=std.f64.max(std.f64.max(80000.0-u,u-85120.0),std.f64.max(66048.0-v,v-70400.0))
+    } else if u<128.0 || v<128.0 || u>127872.0 || v>95872.0 {
+        dist=std.f64.min(std.f64.min(u,128000.0-u),std.f64.min(v,96000.0-v))
+    } else {return power}
+    if dist<=0.0 {return 0}
+    std.f64.round(power.to_f64()*roof_curve(dist/128.0)).to_u32()
+}
+
+// Store the signed correction biased by eight so RGB interpolation can
+// use the existing packed arithmetic. Decode each class before blending.
+const LA_SOIL_INK:[u32;16]=[0x080808u32,0x0d0d0d,0x131313,0x1a1a1a,
+        0x100800,0x150d05,0x1b130b,0x221a12,
+        0x020e02,0x071307,0x0d190d,0x142014,
+        0x0a0b00,0x0f1005,0x15160b,0x1c1d12]
+
+@inline
+priv fn la_soil_delta(code:u32)->u32 {
+    LA_SOIL_INK[code.to_u64()]
+}
+
+@inline
+priv fn la_soil_pair(data:[u8],p:u64,odd:bool)->u32 {
+    let n=data[p].to_u32()
+    if odd {(n>>4)|((data[p+1].to_u32()&15)<<4)} else {n}
+}
+
+@inline
+priv fn la_soil_add(base:u32,delta:u32)->u32 {
+    let r=std.num.clamp((base>>16).to_i32()+(delta>>16).to_i32()-8,0,255)
+    let g=std.num.clamp(((base>>8)&255).to_i32()+((delta>>8)&255).to_i32()-8,0,255)
+    let b=std.num.clamp((base&255).to_i32()+(delta&255).to_i32()-8,0,255)
+    (r.to_u32()<<16)|(g.to_u32()<<8)|b.to_u32()
+}
+
+@inline
+priv fn la_soil_base(data:[u8],u:f64,v:f64,base:u32,power:u32)->u32 {
+    let gain=la_soil_gain(u,v,power)
+    if gain==0 {return base}
+    la_soil_sample(data,u,v,base,gain)
+}
+
+@inline
+priv fn la_soil_sample(data:[u8],u:f64,v:f64,base:u32,gain:u32)->u32 {
+    let x=std.f64.clamp(u*0.125-0.5,0.0,15998.999999)
+    let y=std.f64.clamp(v*0.125-0.5,0.0,11998.999999)
+    let ix=x.to_u64()
+    let iy=y.to_u64()
+    let p=64+(ix>>1)+8000*iy
+    let odd=(ix&1)!=0
+    let top=la_soil_pair(data,p,odd)
+    let bottom=la_soil_pair(data,p+8000,odd)
+    if (top|bottom)==0 {return base}
+    let ink=la_area_mix(la_soil_delta(top&15),la_soil_delta(top>>4),
+        la_soil_delta(bottom&15),la_soil_delta(bottom>>4),
+        (256.0*(x-ix.to_f64())+0.5).to_u32(),(256.0*(y-iy.to_f64())+0.5).to_u32())
+    la_soil_add(base,if gain==256 {ink} else {twilight(ink,0x080808,gain)})
+}

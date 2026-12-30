@@ -15,7 +15,11 @@ python -m tools.neighborhood.compile_routes "$OUTPUT" "$OWNERS" "$HOUSING" "$REV
 
 Only the reviewed `neighborhood-trips.bin` goes beside a prepared desktop
 projector. The compiler checks the input hashes and the complete result.
-The Blood loader checks the 46,854,660-byte VNH1 layout and CRC32C b0ae8d96.
+The Blood loader checks the 47,032,504-byte VNH1 layout and CRC32C 9e27dc99.
+It also accepts the reviewed parent (46,854,660 bytes, CRC32C b0ae8d96).
+The first 49,942 pairs retain their geometry, IDs, housing weights and clocks.
+The 274 additional pairs start behind a reviewed residential checkpoint.
+Resident access cannot be used to route unrelated through traffic.
 A missing pack leaves the pre-existing layers available. Check the load
 message and run `--neighborhood-check` to require the new layer.
 
@@ -23,10 +27,10 @@ Each signed block in `routes.tsv` identifies a row of `blocks.tsv`. The
 sign selects source direction. Count a block once across both legs.
 `excluded.tsv` and `report.json` explain the holds. Read the two totals
 separately. A block without a home departure can still carry another
-household's car. For example, 3,972 proposed origins lacked paired access.
-3,708 of those blocks remain completely unused.
+household's car. For example, 3,697 proposed origins lacked paired access.
+3,413 of those blocks remain completely unused.
 
-This edition estimates 445,950 occupied homes on the released paths.
+This edition estimates 448,508 occupied homes on the released paths.
 Fractional units weight representative families. A minimum sampling pool on
 very short blocks does not guarantee a booking. Driver IDs link the local
 exit and return. Outside that boundary the destination and duration remain
@@ -43,6 +47,28 @@ inform a rough weekday check. Multiplying 7.63 trips per household by a
 gives 1.53 round trips per occupied household. Combining different survey
 years introduces uncertainty. Neither this check nor a daily counter gives
 the number of moving cars at a particular minute.
+
+## District directions
+
+The [district compiler](district.py) uses the dated valley census, a
+prepared city-traffic.bin and the sibling mountain-traffic.bin. Keep the
+review files private. Run from the source root.
+
+```sh
+python -m tools.neighborhood.district "$OUTPUT" "$DATA/city-traffic.bin" "$REVIEW"
+```
+
+The loader expects the approved district.bin under the name
+district-traffic.bin. Verify SHA-256
+`3909626a204ccb634daabd8177196a49866df28e97902e09915ceea244d430f2`.
+The Dec 26, 2026 OpenStreetMap edition supplies the street geometry.
+The [boundary review](district_links.py) excludes other owners, holds
+unresolved ends and permits only reviewed continuations. The released
+1,059 directional schedules cover 1,592 km counting directions separately.
+The 168-hour estimates borrow nearby same-class profiles from the 110
+city directions. No live or individual household data enter the profiles.
+Inspect both sides of the joins. Shared endpoints do not yet guarantee
+one car can traverse two independently scheduled roads.
 
 ## Prepare the database
 
