@@ -132,6 +132,25 @@ python3 tools/terrain/port_liner.py "$work/liner.json"
 python3 tools/terrain/port_liner.py "$work/liner.json" --ring /path/to/la-basin-ring.bin
 ```
 
+## Busy samples and coverage
+
+The PAI1 reader, replay, current receiver and drawing pass share a limit
+of 768 time segments in each minute. Segments from one moving ship can
+occupy different portions of the same minute. The viewer selects active
+intervals before culling offscreen hulls and sorting by waterline. A
+129th active report no longer sends the harbor back to modeled traffic.
+The berth service gets up to 48 eligible moored container hulls. It does
+not cap the vessels drawn. Fishing craft, sailboats, pleasure boats,
+service vessels, tankers, bulk carriers, unspecified cargo and unknown
+types have separate handling. A cargo code alone cannot identify a
+containership or a company.
+
+The public web scenes remain repeatable simulations. For the native
+viewer, coverage depends on the supplied feed, receiver range, dates,
+position quality and the checks below. No receiver can supply unreported
+craft. No vessel identity, callsign, history or receiver address is
+required by the renderer. The capacity guards use synthetic traffic.
+
 ## Optional private historical replay
 
 The [NOAA AIS FAQ](https://coast.noaa.gov/data/marinecadastre/ais/faq.pdf) explains the archive lag, coverage and use conditions. The [daily catalog](https://noaaocm.blob.core.windows.net/ais/csv2/csv2026/index.html) provides historical data. Keep downloads, generated observations, receiver details and identifiers outside Git, public releases and the browser bundle. Use only data you are allowed to receive and process. No commercial tracking site is scraped.

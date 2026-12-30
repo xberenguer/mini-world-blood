@@ -198,11 +198,16 @@ priv fn port_bridge(mut g:[u32],d:[u16],v:LaView,l:BasinLight,p:PortDeck,kind:i3
         p.up*1.0,sun_pixel(0x7e9296,0x363f4d,l.sky),sharp,false)
 }
 
+@inline
+priv fn port_in_frame(v:LaView,h:PortBerth,at:MapPin)->bool {
+    let pad=(h.length*0.55+20.0)*v.zoom+2.0
+    at.x>= -pad && at.x<1280.0+pad && at.y>= -pad && at.y<832.0+pad
+}
+
 priv fn port_ship(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ship:PortShip,ms:i64)->bool {
     let h=ship.body
     let at=la_xy(v,h.e,h.n,0.0)
-    let pad=(h.length*0.55+20.0)*v.zoom+2.0
-    if at.x< -pad || at.x>=1280.0+pad || at.y< -pad || at.y>=832.0+pad {return false}
+    if !port_in_frame(v,h,at) {return false}
     let gain=ship.alpha*la_101_taper((v.zoom-0.019)/0.11)*la_101_taper(h.width*v.zoom/3.2)
     if gain<0.002 {return false}
     let p=port_deck(v,h,gain)
@@ -271,33 +276,71 @@ priv fn port_ship(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ship:PortShip,ms:i64
 fn port_traffic_sample(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,data:[u8])->i32 {
     if g.len()!=1280*832 || d.len()!=g.len() || !port_visible(v) ||
             ms<1577836800000 || ms>=4102444800000 {return 0}
-    let ships=[PortShip{};128]
+    let ships=[PortShip{};768]
     let n=port_snapshot(mut ships,ms,data)
     port_draw(mut g,d,v,l,ms,ships[..n])
 }
 
+// Cull before sorting. The normal public fleet is small enough to use
+// insertion sort. Dense reports merge runs so crowded, reverse-sorted
+// snapshots cannot turn a pan into a quadratic sorting pass.
+priv fn port_order(mut order:[u64],v:LaView,ships:[PortShip])->u64 {
+    if order.len()<ships.len() || ships.len()>PORT_REPORT_LIMIT {return 0}
+    let depth=[0.0f64;768]
+    let count=0u64
+    for i in 0u64..ships.len() {
+        let h=ships[i].body
+        let at=la_xy(v,h.e,h.n,0.0)
+        if !port_in_frame(v,h,at) {continue}
+        let j=count
+        let first=(count/16)*16
+        while j>first && depth[order[j-1]]>at.y {
+            order[j]=order[j-1]
+            j-=1
+        }
+        order[j]=i
+        depth[i]=at.y
+        count+=1
+    }
+    if count<=16 {return count}
+    let tmp=[0u64;768]
+    let width=16u64
+    while width<count {
+        let left=0u64
+        while left+width<count {
+            let split=left+width
+            let right=std.num.min(count,split+width)
+            if depth[order[split-1]]>depth[order[split]] {
+                let a=left
+                let b=split
+                for k in left..right {
+                    if a<split && (b==right || depth[order[a]]<=depth[order[b]]) {
+                        tmp[k]=order[a]
+                        a+=1
+                    } else {
+                        tmp[k]=order[b]
+                        b+=1
+                    }
+                }
+                for k in left..right {order[k]=tmp[k]}
+            }
+            left=right
+        }
+        width*=2
+    }
+    count
+}
+
 priv fn port_draw(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,ships:[PortShip])->i32 {
-    if ships.len()>128 {return 0}
+    if ships.len()>PORT_REPORT_LIMIT {return 0}
     let seen=0i32
     port_signals(mut g,d,v,l,ms)
     if port_liner(mut g,d,v,l,ms) {seen+=1}
     // A far-side pilot or assisting tug can be hidden by container
     // stacks. Sort by waterline rather than the incoming report order.
-    let order=[0u64;128]
-    let depth=[0.0f64;128]
-    for i in 0u64..ships.len() {
-        let hull=ships[i].body
-        let y=la_xy(v,hull.e,hull.n,0.0).y
-        let j=i
-        while j>0 && depth[j-1]>y {
-            order[j]=order[j-1]
-            depth[j]=depth[j-1]
-            j-=1
-        }
-        order[j]=i
-        depth[j]=y
-    }
-    for i in 0u64..ships.len() {
+    let order=[0u64;768]
+    let active=port_order(mut order,v,ships)
+    for i in 0u64..active {
         if port_ship(mut g,d,v,l,ships[order[i]],ms) {seen+=1}
     }
     seen
