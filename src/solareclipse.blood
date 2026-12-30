@@ -1,0 +1,105 @@
+namespace projector
+
+// Besselian elements at the UTC instant. Evaluate once per frame. The
+// Sun's direction and the day/night boundary remain the existing ones.
+// Eclipse Predictions by Fred Espenak, NASA's GSFC. See SOLARALIGNMENT.
+@derive(Copy)
+struct SolarEclipse {
+    active:bool=false,x:f64=0.0,y:f64=0.0,sd:f64=0.0,cd:f64=1.0
+    sh:f64=0.0,ch:f64=1.0,l1:f64=0.0,l2:f64=0.0,f1:f64=0.0,f2:f64=0.0
+}
+
+fn solar_eclipse(ms:i64)->SolarEclipse {
+    // A table spans six hours in dynamical time. The guard is in UTC
+    // and includes a margin for Delta T. Never extrapolate a polynomial.
+    let lo=0u64
+    let hi=ECLIPSE_ELEMENTS.len()
+    while lo<hi {
+        let mid=lo+(hi-lo)/2
+        if ECLIPSE_ELEMENTS[mid].tt+10800000<ms {lo=mid+1} else {hi=mid}
+    }
+    if lo==ECLIPSE_ELEMENTS.len() || ms<ECLIPSE_ELEMENTS[lo].tt-10900000 {
+        return SolarEclipse{}
+    }
+    let a=ECLIPSE_ELEMENTS[lo]
+    let t=((ms-a.tt).to_f64()*0.001+a.delta)/3600.0
+    if std.f64.abs(t)>3.0 {return SolarEclipse{}}
+    let dec=(a.dec[0]+t*(a.dec[1]+t*a.dec[2]))*EARTH_RAD
+    // Greenwich hour angle. Account separately for Earth rotation
+    // during TT minus UT, in sidereal degrees per second.
+    let mu=(a.mu[0]+t*a.mu[1]-a.delta*0.0041780746223)*EARTH_RAD
+    SolarEclipse{active:true,sd:std.f64.sin(dec),cd:std.f64.cos(dec),
+        sh:std.f64.sin(mu),ch:std.f64.cos(mu),
+        x:a.x[0]+t*(a.x[1]+t*(a.x[2]+t*a.x[3])),
+        y:a.y[0]+t*(a.y[1]+t*(a.y[2]+t*a.y[3])),
+        l1:a.l1[0]+t*(a.l1[1]+t*a.l1[2]),l2:a.l2[0]+t*(a.l2[1]+t*a.l2[2]),
+        f1:a.tangent[0],f2:a.tangent[1]}
+}
+
+// Set the longitude origin once when using the camera-aligned vectors
+// in earth_ray. Angle is the lens longitude in radians, positive east.
+fn eclipse_meridian(e:SolarEclipse,angle:f64)->SolarEclipse {
+    if !e.active {return e}
+    let s=std.f64.sin(angle)
+    let c=std.f64.cos(angle)
+    let out=e
+    out.sh=e.sh*c+e.ch*s
+    out.ch=e.ch*c-e.sh*s
+    out
+}
+
+// Local penumbra and signed inner cone radii are the sum and difference
+// of the two projected disk radii. Compute area, not diameter magnitude.
+priv fn eclipse_area(d2:f64,sum:f64,difference:f64)->f64 {
+    if d2>=sum*sum {return 0.0}
+    let sun=(sum+difference)*0.5
+    let moon=(sum-difference)*0.5
+    let s2=sun*sun
+    let m2=moon*moon
+    if d2<=difference*difference {
+        if difference<=0.0 {return 1.0}
+        return m2/s2
+    }
+    let distance=std.f64.sqrt(d2)
+    let a=std.f64.clamp((d2+s2-m2)/(2.0*distance*sun),-1.0,1.0)
+    let b=std.f64.clamp((d2+m2-s2)/(2.0*distance*moon),-1.0,1.0)
+    let triangle=0.5*std.f64.sqrt((sum*sum-d2)*(d2-difference*difference))
+    let area=s2*std.f64.acos(a)+m2*std.f64.acos(b)-triangle
+    std.f64.clamp(area/(std.f64.PI*s2),0.0,1.0)
+}
+
+// Unit surface normal in equatorial axes (prime meridian, east, pole).
+// Convert geodetic latitude to the WGS84 ellipsoid at sea level. The
+// observer moves relative to both cones, so the footprint is local even
+// within the same city. Night and uncovered ground leave the light alone.
+@inline
+fn eclipse_obscuration_unit(e:SolarEclipse,prime:f64,east:f64,pole:f64)->f64 {
+    if !e.active {return 0.0}
+    let meridian=prime*e.ch-east*e.sh
+    if meridian*e.cd+pole*e.sd<=0.0 {return 0.0}
+    let e2=0.0066943799901413165
+    let r=1.0/std.f64.sqrt(1.0-e2*pole*pole)
+    let axial=pole*(1.0-e2)
+    let dx=e.x-r*(prime*e.sh+east*e.ch)
+    let dy=e.y-r*(axial*e.cd-meridian*e.sd)
+    let z=r*(axial*e.sd+meridian*e.cd)
+    eclipse_area(dx*dx+dy*dy,e.l1-z*e.f1,e.l2-z*e.f2)
+}
+
+// Convenience entry for cities. Use unrotated elements and degrees.
+fn eclipse_obscuration(e:SolarEclipse,lat:f64,lon:f64)->f64 {
+    if !e.active {return 0.0}
+    let c=std.f64.cos(lat*EARTH_RAD)
+    eclipse_obscuration_unit(e,c*std.f64.cos(lon*EARTH_RAD),
+        c*std.f64.sin(lon*EARTH_RAD),std.f64.sin(lat*EARTH_RAD))
+}
+
+// Display mapping, not a lux measurement. Follow the existing square
+// root daylight response and retain a small diffuse floor at totality.
+// Apply once on sunlit colours, before emissive overlays or ASCII.
+@inline
+fn eclipse_gain(obscuration:f64)->u32 {
+    if obscuration<=0.0 {return 256}
+    if obscuration>=1.0 {return 16}
+    16+std.f64.round(240.0*std.f64.sqrt(1.0-obscuration)).to_u32()
+}

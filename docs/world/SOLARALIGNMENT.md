@@ -1,0 +1,105 @@
+# Noon shadows and solar eclipses
+
+At summer solar noon, a one-metre pole on level ground casts roughly
+19 cm of shadow at LA City Hall and 22.5 cm on the Las Vegas Strip.
+Neither city reaches the tropical overhead Sun. In Honolulu, an upright
+object can appear to lose its shadow twice a year.
+
+## Check the Sun against the clock
+
+The [Bishop Museum calendar](https://www.bishopmuseum.org/planetarium/astronomy-resources/lahaina-noon/)
+lists Honolulu's 2026 Lāhainā Noon on May 26 at 12:28 pm and July 15
+at 12:37 pm Hawaii Standard Time. These are rounded times for a city.
+The minimum shadow depends on position within the city and the exact
+instant. The following figures use latitude 21.3° N, longitude 157.8583° W.
+
+| 2026 local date and solar transit | Blood elevation | USNO elevation | Shadow per upright metre |
+| --- | ---: | ---: | ---: |
+| Honolulu · May 26 · 12:28:32 HST | 89.950° | 89.952° | 0.9 mm |
+| Honolulu · July 15 · 12:37:29 HST | 89.901° | 89.899° | 1.7 mm |
+| LA City Hall · June 21 · 12:54:52 PDT | 79.381° | 79.383° | 18.7 cm |
+| LA City Hall · December 21 · 11:51:12 PST | 32.511° | 32.509° | 1.57 m |
+| Las Vegas Strip · June 21 · 12:42:35 PDT | 77.321° | 77.323° | 22.5 cm |
+| Las Vegas Strip · December 21 · 11:38:55 PST | 30.450° | 30.448° | 1.70 m |
+
+Transit times are rounded to the nearest second. The [US Naval Observatory
+API](https://aa.usno.navy.mil/data/api) supplies upper transit to a minute
+and [celestial navigation data](https://aa.usno.navy.mil/data/celnav)
+at a UTC second. Refine the time by about 240 seconds per degree of
+difference between west longitude and the Sun's Greenwich hour angle.
+Use the calculated centre altitude Hc and azimuth Zn before applying
+observation corrections. LA is at 34.053762, −118.242921 and the
+Strip at 36.1142, −115.1728. The numbers use a clear geometric
+horizon. The pole lengths are ideal projections, independent of what
+fits into one ASCII character.
+
+The [shared solar direction](MOJAVESUN.md) drives the [Earth camera](../../src/earthcamera.blood).
+Tests compare the three components of its unit vector with USNO because
+near zenith a tiny horizontal change can swing azimuth by several degrees.
+Across the six transits and both museum clock minutes the largest vector
+separation was under 0.0055°.
+
+## Local eclipse checks
+
+**Eclipse Predictions by Fred Espenak, NASA's GSFC.**
+
+The [element table](../../src/solareclipseelements.blood) covers the
+32 [solar eclipses](https://eclipse.gsfc.nasa.gov/SEcat5/SE2001-2100.html)
+from 2017 through 2030. There are twelve partial, ten annular, nine
+total and one hybrid event. Outside the table and the six-hour interval
+of each fit, the eclipse calculation is inactive. Inside the interval,
+each location sees only its own overlap during daylight.
+
+| Place | Date | UTC near maximum | Blood covered area | USNO covered area |
+| --- | --- | --- | ---: | ---: |
+| Albuquerque | 2023-10-14 | 16:36:54 | 89.59% | 89.7% |
+| Las Vegas Strip | 2023-10-14 | 16:26:35 | 81.84% | 81.9% |
+| LA City Hall | 2024-04-08 | 18:12:13 | 48.83% | 48.8% |
+| Las Vegas Strip | 2024-04-08 | 18:20:06 | 51.24% | 51.3% |
+| Dallas | 2024-04-08 | 18:42:33 | 100% | 100% |
+| London | 2025-03-29 | 11:03:20 | 30.62% | 30.6% |
+| Reykjavík | 2026-08-12 | 17:48:42 | 100% | 100% |
+| London | 2026-08-12 | 18:13:16 | 91.35% | 91.4% |
+| A Coruña | 2026-08-12 | 18:28:15 | 100% | 100% |
+
+Use the [USNO Solar Eclipse Computer](https://aa.usno.navy.mil/data/SolarEclipses)
+at zero metres elevation. The [guarded tests](../../src/solareclipsetests.blood)
+record coordinates and UTC milliseconds. Twelve local comparisons at USNO
+maximum differed by less than 0.11 percentage points. A separate search
+for 24 exterior contacts and eight totality boundaries differed by at
+most 4.3 seconds. The USNO and NASA predictions use different time and
+lunar models. At the NASA coordinates of greatest eclipse all ten total
+or hybrid cases reached full coverage. For ten annular centres the
+computed area was within 0.008 percentage points of the squared published
+diameter ratio. The twelve partial eclipses each produced a shadow on
+a one-degree daylight grid at the published instant.
+
+## How the shadow moves
+
+Each comment in the table is the NASA file stem. For example, see
+[October 2023](https://eclipse.gsfc.nasa.gov/SEbeselm/SEbeselm2001/SE2023Oct14Abeselm.html),
+[April 2024](https://eclipse.gsfc.nasa.gov/SEbeselm/SEbeselm2001/SE2024Apr08Tbeselm.html)
+and [August 2026](https://eclipse.gsfc.nasa.gov/SEbeselm/SEbeselm2001/SE2026Aug12Tbeselm.html).
+Read the polynomial coefficients in ascending powers of hours, the
+two tangent values, TT reference time and the edition's ΔT. Each
+prediction is fixed to that edition for repeatable offline playback.
+
+[Blood](../../src/solareclipse.blood) evaluates the
+[Besselian elements](https://eclipse.gsfc.nasa.gov/SEcat5/beselm.html)
+once per instant. It treats the UTC replay clock as UT, adds ΔT for
+the dynamical polynomials, and subtracts the corresponding sidereal
+rotation from the Greenwich hour angle. It projects the observer's
+WGS 84 sea-level position into the [local shadow geometry](https://wwwceti.obspm.fr/public/ressources_lu/pages_eclipses-soleil/circonstances-locales_impression.html).
+The cone radii give the sum and signed difference of two apparent disk
+radii. The intersection area divided by the solar disk area gives
+obscuration. A smaller central Moon leaves a bright annulus.
+
+The display gain follows the square root of uncovered area with a
+small diffuse floor at totality. This is a visual approximation.
+Atmospheric scattering, the uneven lunar limb, solar limb darkening,
+local elevation and the observer's skyline can change actual visibility
+and brightness. The calculation provides no observing or timing guidance.
+
+```sh
+blood test --release --guard -k "Solar alignment" -k "Solar eclipse"
+```
