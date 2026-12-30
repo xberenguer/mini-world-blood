@@ -121,3 +121,96 @@ test "Barcelona airport gate turns preserve identity, gaps and count through DST
         assert prat_event(c,b.base+PRAT_PAIRS,false)==prat_event(b,b.base+PRAT_PAIRS,false)
     }
 }
+
+test "Barcelona airport on-axis arrival, wheel contact, strobes and continuous rapid exits" {
+    for path in 0u64..4 {
+        let start=prat_arc(path,0.0)
+        let end=prat_arc(path,1000.0)
+        assert start.w==0.0 && start.ds==1.0 && start.dw==0.0
+        assert end.w>=180.0 && end.remaining==0.0
+        let prev=start
+        for m in 1i32..620 {
+            let a=prat_arc(path,m.to_f64())
+            assert std.f64.abs(a.ds*a.ds+a.dw*a.dw-1.0)<0.0001
+            assert a.ds*prev.ds+a.dw*prev.dw>0.98
+            assert a.remaining<=prev.remaining
+            prev=a
+        }
+        for code in ["A320","B763"] {
+            let model=airframe(code,"")
+            let a=prat_arrival(path,1, -5.0,model)
+            assert a.phase==.Approach && a.z>14.0 && a.z<18.0 && a.weight==1.0
+            let p=prat_arrival(path,1,0.0,model)
+            assert p.phase==.Landing && p.z==0.0
+            let spotted=false
+            for i in 1i32..1020 {
+                let dt=i.to_f64()/10.0
+                let q=prat_arrival(path,1,dt,model)
+                let dx=q.e-p.e
+                let dy=q.n-p.n
+                assert p.de*q.de+p.dn*q.dn>0.98 && dx*dx+dy*dy<55.0
+                if q.phase==.TaxiIn && q.weight>0.99 {spotted=true}
+                p=q
+            }
+            assert spotted && p.weight==0.0
+        }
+    }
+}
+
+test "Barcelona airport one booking reaches the assigned stand then takes off in matching paint" {
+    let now=1798721300000i64
+    let b=prat_turns(now,bcn_clock(now,LaView{}))
+    let gate=prat_gate(b.ticket)
+    assert gate.key==320
+    let touch=prat_event(b,b.ticket,false)
+    let depart=prat_event(b,b.ticket+PRAT_DWELL,true)
+    let a=prat_move(b,b.ticket,false,touch)
+    let q=prat_visit(b,b.ticket,gate,touch+650000)
+    let out=prat_move(b,b.ticket+PRAT_DWELL,true,depart)
+    let climb=prat_move(b,b.ticket+PRAT_DWELL,true,depart+56000)
+    assert a.phase==.Landing && a.de<0.0 && a.paint==VLG_YELLOW
+    assert a.model==q.model && q.model==out.model && a.paint==q.paint && q.paint==out.paint
+    assert q.power==256 && q.back==0.0 && out.phase==.Takeoff
+    assert climb.phase==.Climb && climb.z>0.0 && climb.de<0.0
+    // Overnight 02 and 06R, then the single-strip stage in November.
+    for stamp in [1798762200000i64,1795262400000] {
+        let t=bcn_clock(stamp,LaView{})
+        let turn=prat_turns(stamp,t)
+        let at=prat_event(turn,turn.ticket,false)
+        let launch=prat_event(turn,turn.ticket,true)
+        let land=prat_move(turn,turn.ticket,false,at)
+        let dep=prat_move(turn,turn.ticket,true,launch)
+        if prat_work(t) {
+            assert land.de<0.0 && dep.de<0.0 && land.n< -10500.0
+            let gone=prat_move(turn,turn.ticket,false,launch-10000)
+            assert gone.phase==.TaxiIn || gone.weight==0.0
+        } else {
+            assert land.dn>0.94 && dep.de>0.9
+        }
+    }
+}
+
+test "Barcelona airport airborne ASCII moves at camera scale and survives a time seek" {
+    let now=1798721266530i64
+    let v=LaView{east: -5617.1,north: -9060.0,zoom:8.0}
+    let t=bcn_clock(now,v)
+    let l=basin_light(t,Conditions{})
+    let g=Vec.filled(1280*832,0x1d2730u32)
+    let d=Vec.filled(1280*832,0u16)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let prior=Vec.filled(1280*832,0u32)
+    for step in 0i32..3 {
+        let at=now+if step==1 {300i64} else {0}
+        bcn_airport_activity(mut g,d,v,l,4.0,t,at)
+        let changed=0i32
+        for i in 0u64..g.len() {
+            if step==0 {prior[i]=g[i]}
+            else if prior[i]!=g[i] {changed+=1}
+        }
+        assert convert(mut pixels,g,mut keys)>=0 && ascii_frame(pixels)
+        if step==1 {assert changed>1000}
+        if step==2 {assert changed==0}
+        for i in 0u64..g.len() {g[i]=0x1d2730}
+    }
+}
