@@ -1,0 +1,179 @@
+namespace projector
+
+priv fn clar_flag(mut g:[u32],d:[u16],v:LaView,l:BasinLight,p:PortDeck,s:ClarShift,
+        ms:i64,c:ClarFinish,alpha:i32) {
+    let z=v.zoom
+    let top=port_pin(p, -34.45,6.88,3.46+4.05*s.station)
+    let left=top
+    let navy=sun_pixel(0x314c79,0x151829,l.sky)
+    let phase=(ms%2039).to_f64()*std.f64.TAU/2039.0
+    for j in 1i32..=5 {
+        let f=j.to_f64()*0.2
+        let curl=s.wind*f*std.f64.sin(phase-5.1*f)
+        let run=f*1.6*s.wind
+        let tip=MapPin{x:top.x+z*(s.flags.x*run+0.064*curl+0.107*f*(1.0-s.wind)),
+            y:top.y+z*(s.flags.y*run+0.074*curl+f*f*(0.24-0.21*s.wind))}
+        la_plane(mut g,d,left,tip,pacific_raise(tip,z, -0.80),pacific_raise(left,z, -0.80),
+            c.trim,alpha)
+        for h in [ -0.24f64, -0.57] {
+            la_brush(mut g,d,v,pacific_raise(left,z,h),pacific_raise(tip,z,h),0.035*z,c.pale,alpha,false)
+        }
+        if j<3 {
+            la_plane(mut g,d,left,tip,pacific_raise(tip,z, -0.39),pacific_raise(left,z, -0.39),navy,alpha)
+        }
+        left=tip
+    }
+}
+
+// Clip the watcher's shadow to the raised deck. Beyond the rail a
+// continuation at ground level would fall inside the building shadow.
+priv fn clar_deck_cast(p:PortDeck,u:f64,w:f64,start:MapPin,finish:MapPin)->MapPin {
+    let dx=finish.x-start.x
+    let dy=finish.y-start.y
+    let inverse=1.0/(p.along.x*p.star.y-p.star.x*p.along.y)
+    let du=(dx*p.star.y-dy*p.star.x)*inverse
+    let dw=(dy*p.along.x-dx*p.along.y)*inverse
+    let t=1.0f64
+    if u+du< -37.72 {t=std.f64.min(t,( -37.72-u)/du)}
+    if u+du> -33.84 {t=std.f64.min(t,( -33.84-u)/du)}
+    if w+dw< -0.97 {t=std.f64.min(t,( -0.97-w)/dw)}
+    if w+dw>6.88 {t=std.f64.min(t,(6.88-w)/dw)}
+    pacific_mix(start,finish,t)
+}
+
+priv fn clar_staff(mut g:[u32],d:[u16],v:LaView,p:PortDeck,l:BasinLight,
+        u:f64,w:f64,h:f64,alpha:i32,stride:f64,across:bool) {
+    let z=v.zoom
+    let mid=port_pin(p,u,w,h)
+    let hip=pacific_raise(mid,z,0.84)
+    let neck=pacific_raise(mid,z,1.44+stride*0.04)
+    let cap=pacific_raise(neck,z,0.25)
+    let navy=sun_pixel(0x273854,0x151829,l.sky)
+    let red=sun_pixel(0xb03835,0x23161a,l.sky)
+    let arm=sun_pixel(0xc08d64,0x352537,l.sky)
+    if l.strength>0 {
+        let end=pacific_cast(cap,1.69+stride*0.04,v,l)
+        if h>0.5 {end=clar_deck_cast(p,u,w,mid,end)}
+        la_brush(mut g,d,v,mid,end,z*0.14,0x211a28,alpha*l.strength/258,false)
+    }
+    for side in [ -1.0f64,1.0] {
+        let rise=0.26*side*stride
+        let foot=if across {port_pin(p,u+side*0.13,w+rise,h)}
+            else {port_pin(p,u+rise,w+side*0.13,h)}
+        la_brush(mut g,d,v,foot,hip,z*0.052,arm,alpha,false)
+    }
+    la_brush(mut g,d,v,pacific_raise(hip,z, -0.29),hip,z*0.15,red,alpha,false)
+    la_brush(mut g,d,v,hip,neck,z*0.18,navy,alpha,false)
+    la_brush(mut g,d,v,neck,cap,z*0.09,arm,alpha,false)
+    la_oval(mut g,d,cap,0.076*z,0.045*z,red,alpha)
+}
+
+priv fn clar_board(mut g:[u32],d:[u16],v:LaView,p:PortDeck,l:BasinLight,c:ClarFinish,
+        u:f64,w:f64,h:f64,alpha:i32) {
+    let a=port_pin(p,u-1.46,w,h)
+    let b=port_pin(p,u+1.46,w,h)
+    let z=v.zoom
+    let yellow=sun_pixel(0xe5bb3f,0x382f27,l.sky)
+    if c.shade>0 {
+        la_brush(mut g,d,v,pacific_cast(a,h,v,l),pacific_cast(b,h,v,l),0.19*z,c.dark,
+            c.shade*alpha/256,false)
+    }
+    la_brush(mut g,d,v,a,b,0.21*z,yellow,alpha,false)
+    for point in [a,b] {la_oval(mut g,d,point,0.105*z,0.065*z,yellow,alpha)}
+    for f in [0.16f64,0.77] {
+        la_brush(mut g,d,v,pacific_mix(a,b,f),pacific_mix(a,b,f+0.09),0.214*z,c.trim,alpha,false)
+    }
+}
+
+@derive(Copy)
+struct ClarCarry {
+    u:f64,w:f64,board:f64,high:f64,power:f64,across:bool,moving:bool
+}
+
+priv fn clar_walk(clock:f64)->f64 {
+    let t=std.f64.clamp(clock,0.0,1.0)
+    0.65*t+0.35*roof_curve(t)
+}
+
+// Walk from the side door and round the seaward corner on the
+// building side of the grounded boards. Check one and return it.
+priv fn clar_transfer(age:i32)->ClarCarry {
+    let phase=if age>88000 {age-176000} else {age}
+    let clock=std.num.min(phase,37700-phase).to_f64()
+    let lift=roof_curve((clock-3500.0)/1300.0)
+    let trip=11.8*clar_walk((clock-5300.0)/11200.0)
+    let exit=clar_walk((clock+13400.0)/1200.0)
+    let side=clar_walk((clock+12200.0)/7350.0)
+    let cross=clar_walk((clock+4850.0)/2900.0)
+    let rack=clar_walk((clock+1950.0)/1850.0)
+    ClarCarry{u: -30.60-8.33*side-2.12*rack-trip,w: -0.80-0.74*exit+3.31*cross,
+        board: -41.05-trip,high:0.13+0.65*lift,power:roof_curve((clock+13400.0)/850.0),
+        across:exit<1.0 || cross>0.0 && cross<1.0,
+        moving:clock< -100.0 || trip>0.0 && trip<11.8}
+}
+
+// Each 507 ms half stride follows the same 6.2 rad/s gait used
+// below. Leave a trace on sand only during actual travel.
+priv fn clar_board_prints(mut g:[u32],d:[u16],v:LaView,p:PortDeck,
+        clock:i32,active:i32) {
+    if v.zoom<=9.0 || clock<=5300 || clock>63500 {return}
+    let power=active.to_f64()*roof_curve((v.zoom-9.0)/11.0)*0.42
+    for i in 11i32..64 {
+        let age=i*507+253
+        let dt=clock-age
+        if dt<=0 {break}
+        if dt>=31000 || age>16500 && age<21200 {continue}
+        let center=clar_transfer(age).u
+        let lead=if age<16500 { -1.0f64} else {1.0}
+        let u=center+0.26*lead
+        let w=1.77+lead*(if i%2==0 {0.13f64} else { -0.13})
+        let alpha=(power*roof_curve(dt.to_f64()*0.008)*(1.0-dt.to_f64()/31000.0)).to_i32()
+        la_brush(mut g,d,v,port_pin(p,u-0.10,w,0.0),port_pin(p,u+0.10,w,0.0),
+            0.064*v.zoom,0x6a503a,alpha,false)
+    }
+}
+
+priv fn clar_program(mut g:[u32],d:[u16],v:LaView,p:PortDeck,l:BasinLight,
+        c:ClarFinish,s:ClarShift,ms:i64,alpha:i32) {
+    let active=(s.station*alpha.to_f64()).to_i32()
+    if active<=0 {return}
+    clar_flag(mut g,d,v,l,p,s,ms,c,active)
+    let offset=grain(s.day,1033)
+    let scan=((ms+offset.to_i64()*113)%29300).to_i32()
+    let travel=roof_curve((std.num.min(scan,29300-scan)-4900).to_f64()/5700.0)
+    let pace=std.f64.sin(scan.to_f64()*0.0059)*travel*(1.0-travel)*4.0
+    clar_staff(mut g,d,v,p,l, -36.66,0.32+5.65*travel,3.4,active,pace,true)
+    let overlay=p
+    overlay.alpha=active
+    overlay.detail=active*p.detail/256
+    clar_front_rail(mut g,d,v,overlay,c)
+    let clock=((ms+31400+(offset%19000).to_i64())%176000).to_i32()
+    let trip=clar_transfer(clock)
+    let step=if trip.moving {std.f64.sin(clock.to_f64()*0.0062)} else {0.0f64}
+    clar_board_prints(mut g,d,v,p,clock,active)
+    for w in [5.60f64,4.64,3.68] {
+        clar_board(mut g,d,v,p,l,c, -41.05,w,0.13,active)
+    }
+    if trip.power>0.0 {
+        clar_staff(mut g,d,v,p,l,trip.u,trip.w,0.0,(active.to_f64()*trip.power).to_i32(),step,trip.across)
+    }
+    clar_board(mut g,d,v,p,l,c,trip.board,1.24,trip.high,active)
+}
+
+fn la_claremont(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,air:RegionAir,met:PortMet) {
+    if !(v.zoom>0.89 && v.zoom<=48.0) || g.len()!=1280*832 || d.len()!=g.len() ||
+            ms<1609459200000 || ms>4102444800000 {return}
+    let p=clar_site(v)
+    if !grand_in(p.origin,19.0*v.zoom+4.0) {return}
+    let t=la_location_date(ms,33.75306, -118.13416)
+    let s=clar_clock(t,air,portmet_sample(met,ms,9670.0, -33460.0))
+    if s.station<=0.0 && s.lessons<=0.0 && s.rinse<=0.0 {return}
+    let c=clar_finish(l,region_wet(air),p)
+    let alpha=(roof_curve((v.zoom-1.48)/3.51)*256.0).to_i32()
+    if s.lessons>0.0 {clar_school(mut g,d,v,p,l,s,ms,c)}
+    if alpha<=0 {return}
+    if s.station>0.0 {
+        clar_program(mut g,d,v,p,l,c,s,ms,alpha)
+    }
+    if s.rinse>0.0 {clar_shower(mut g,d,v,p,l,s,ms,alpha)}
+}

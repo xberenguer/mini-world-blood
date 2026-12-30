@@ -6,6 +6,51 @@
 
 ## 30 December 2026
 
+### Los Angeles · Walk from Pier Plaza to the water
+
+[Walk a dog along The Strand](docs/la/HERMOSA.md), watch over the beach
+from the [10th Street tower](docs/la/TENTH.md), or follow three
+customers from [the bike shop](docs/la/CYCLERY.md) to the path. The pier,
+plaza palms, benches, fishing and [terraces](docs/la/HENNESSEY.md)
+share the world clock. Wind, season and local access rules affect who
+comes out. The [crossings and Lot A](docs/la/SOUTHBAY.md) have local
+traffic examples. See the [road inventory](docs/ROADCHECKS.md#south-bay-beach-crossings)
+for their limits.
+
+Long Beach adds a [summer class and rinse](docs/la/CLAREMONT.md) and
+[two ferries leaving the Queen Mary landing](docs/la/AQUALINK.md).
+Farther north the [Marina entrance](docs/la/COAST-ROCKS.md) gets wet
+rock and moving foam. Santa Monica’s [winter market](docs/la/WINTER-VILLAGE.md)
+includes a working rink. People, rescue visits, traffic and boat
+movements are simulations. The [guide](docs/la/README.md) links to
+the measured positions, schedules, uncertainties and replay cameras.
+
+* 3,328 Mac guards and 416 focused Linux guards passed. A local hosted
+  Chrome build matched both native builds at 153 fixed cameras and 32
+  weather replays. The Marina rocks explain the two changed storm frames.
+  Chrome exercised time, pan, zoom, resize, animation and restart.
+* Checked all 358 gallery files, including 15 new views with ten loops.
+  The [light review](docs/la/HERMOSA.md#light-on-the-waterfront) covers
+  84 matched camera and time pairs plus the opening night at the rink.
+* The Mac executable passed 671 printable frames and returned exactly to
+  its first valley camera. Two window runs produced 96 updates each at
+  four backing sizes. The largest submission gaps were 24.7 and 27.7 ms.
+  Those are valley window checks. The local road and neighborhood data
+  required for a desktop promotion are still incomplete.
+* Compared a8e2b190 and 67e1765d on the public LA survey, with concurrent
+  jobs. Two rounds reversed build order at The Strand, Pier Plaza, 11th,
+  10th, AquaBus and Marina del Rey. Each build drew 864 printable frames.
+  Zoom 0.19 → 32 → 2.2 → 32, pan and hold at midday, dusk and night.
+  Median render times in ms were 192.5 → 215.9 for cold daylight,
+  108.9 → 101.6 for zoom, 98.3 → 94.9 for reversal, 105.8 → 93.9 for
+  pan and 2.2 → 2.0 for a held view. Moving frames at the 95th percentile
+  took 302.8 → 244.3 ms. Repeat under a controlled load and measure
+  interactive presentation separately. Camera changes remain too slow.
+
+Next, extend dog walks where the local rules allow them, check more of the
+county lifeguard inventory and measure the cost of a camera change by
+layer. The optional local street graph needs a complete drive check.
+
 ### Browser release · Shared LA weather
 
 The [December 30 build](https://github.com/xberenguer/mini-world-blood/actions/runs/52703931542)

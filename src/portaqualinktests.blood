@@ -1,0 +1,162 @@
+namespace projector
+
+// Only used by guards. Conservative water inside the survey east of the
+// public harbor mask, ending at Berth 3. The same OSM survey, in 0.5 m.
+const LINK_LANDING_WATER:[u32;36]=[
+    0x00000023,0x79558e37,0x797c8e54,0x7a038ea9,0x7a708ee7,0x7ab58ef1,0x7b018ee0,
+    0x7b2d8ed3,0x7b218e9b,0x7b9b8dea,0x7bca8db1,0x7be78d7c,0x7c0d8d54,0x7c4a8d06,
+    0x7ce38d06,0x7ce38fb4,0x7cc08fbc,0x7cb88f9a,0x7cd78f94,0x7cd58f8c,0x7c9b8f97,
+    0x7c9e8f9f,0x7cb08f9c,0x7cb88fbe,0x7cb48fbf,0x7c4f8fbf,0x7c4e8fba,0x7c338fb9,
+    0x7c768fab,0x7c738f9f,0x7be08fbf,0x795c8fbf,0x75328d63,0x75328d06,0x77398d06,
+    0x79008e0b]
+
+priv fn link_join(ms:i64,extra:bool) {
+    let s=link_taxi(ms,extra)
+    assert s.alpha==1.0 && s.speed<0.0001
+    for off in [ -1i64,1] {
+        let v=link_taxi(ms+off,extra)
+        assert std.f64.abs(v.body.e-s.body.e)<0.00001 && std.f64.abs(v.body.n-s.body.n)<0.00001
+        assert v.body.de*s.body.de+v.body.dn*s.body.dn>0.999999 && v.speed<0.0001
+    }
+}
+
+priv fn link_stop(ms:i64,extra:bool,sec:i64,e:f64) {
+    let end=ms+sec*1000
+    for t in [ms+1,end-1] {
+        let s=link_taxi(t,extra)
+        assert s.state==1 && s.body.since==ms && s.body.until==end
+        assert s.speed==0.0 && std.f64.abs(s.body.e-e)<0.01
+    }
+}
+
+test "Port traffic AquaLink stays in its GTFS service blocks and reverses at rest" {
+    // 14:00 PDT. Calendar substitutions matter in both directions.
+    for t in [1779483600000i64,1779742800000,1781902800000,1787950800000,1788814800000] {
+        assert link_taxi(t,true).alpha==1.0 && link_taxi(t,false).alpha==1.0
+    }
+    for t in [1780779600000i64,1783112400000,1786741200000,1786827600000,1781902800000-86400000] {
+        assert link_taxi(t,true).alpha==0.0 && link_taxi(t,false).alpha==1.0
+    }
+    for t in [1779483600000i64-86400000,1788814800000i64+86400000,1781902800000i64+365*86400000i64] {
+        assert link_taxi(t,true).alpha==0.0 && link_taxi(t,false).alpha==0.0
+    }
+    let day=1781892000000i64-11*3600000
+    for extra in [false,true] {
+        let start=day+if extra {50400000i64} else {41400000}
+        let finish=day+if extra {76500000i64} else {70800000}
+        assert link_taxi(start-900000,extra).alpha==0.0
+        assert link_taxi(start-885000,extra).alpha==0.5
+        link_stop(start-900000,extra,900,11370.6)
+        let d=start
+        for i in 0i32..4 {
+            let delay=if (extra && i==1) || (!extra && i==2) {2100i64} else {300}
+            let a=d+2400000+delay*1000
+            link_stop(d+2400000,extra,delay,4096.13)
+            link_stop(a+786000,extra,114,4284.8)
+            link_stop(a+2700000,extra,if extra && i==3 {180i64} else {900},11370.6)
+            for ms in [d,d+2400000,a,a+70000,a+120000,a+667000,a+717000,a+786000,
+                    a+900000,a+2540000,a+2605000,a+2700000] {link_join(ms,extra)}
+            d=a+3600000
+        }
+        if !extra {
+            link_join(d,false)
+            link_join(finish,false)
+            link_stop(finish,false,180,4096.13)
+        }
+        assert link_taxi(finish+165000,extra).alpha==0.5
+        assert link_taxi(finish+180000,extra).alpha==0.0
+    }
+}
+
+test "Port traffic AquaLink hull and turns stay within water to the Alamitos float" {
+    let shore=port_bay_data()
+    let start=1781893800000i64
+    let prev=link_taxi(start,false).body
+    for i in 1i64..=10800 {
+        let s=link_taxi(start+i*500,false)
+        let h=s.body
+        let x=h.e-prev.e
+        let y=h.n-prev.n
+        assert h.length==19.78 && h.width==7.32 && s.kind==3 && s.ferry
+        assert s.speed>=0.0 && s.speed<=10.75 && x*x+y*y<29.0
+        assert h.de*prev.de+h.dn*prev.dn>0.9987
+        if h.e>11074.0 {port_wet_hull(LINK_LANDING_WATER,h)}
+        else if i%4==0 {port_wet_hull(shore,h)}
+        prev=h
+    }
+}
+
+// Separating axes for two oriented rectangles. A centre distance would
+// report false collisions on parallel berths on either side of a float.
+priv fn link_gap(h:PortBerth,b:PortBerth)->f64 {
+    let parallel=std.f64.abs(h.de*b.de+h.dn*b.dn)
+    let cross=std.f64.abs(h.de*b.dn-h.dn*b.de)
+    let x=b.e-h.e
+    let y=b.n-h.n
+    let a=std.f64.abs(h.de*x+h.dn*y)-0.5*(h.length+b.length*parallel+b.width*cross)
+    let c=std.f64.abs(h.dn*x-h.de*y)-0.5*(h.width+b.width*parallel+b.length*cross)
+    std.f64.max(a,c)
+}
+
+test "Port traffic AquaLink clears the AquaBus departures, second ferry and public fleet" {
+    let fleet=[PortShip{};64]
+    for day in [1781892000000i64,1781978400000,1782064800000] {
+        for j in 0i64..=6150 {
+            let t=day+j*6000
+            let n=port_model(mut fleet,t)
+            for extra in [false,true] {
+                let s=link_taxi(t,extra)
+                if s.alpha==0.0 {continue}
+                for i in 0u64..n {
+                    if fleet[i].alpha<=0.0 {continue}
+                    let b=fleet[i].body
+                    let x=b.e-s.body.e
+                    let y=b.n-s.body.n
+                    let r=0.5*std.f64.sqrt(b.width*b.width+b.length*b.length)+40.0
+                    assert x*x+y*y>r*r
+                }
+            }
+        }
+    }
+    for i in 0i64..74000 {
+        let t=1781892000000i64+i*500
+        let a=link_taxi(t,false)
+        let b=link_taxi(t,true)
+        if a.alpha>0.0 && b.alpha>0.0 {assert link_gap(a.body,b.body)>8.0}
+        let bus=aqua_taxi(t)
+        if bus.alpha==0.0 {continue}
+        for ship in [a,b] {
+            if ship.alpha<=0.0 {continue}
+            let h=ship.body
+            assert std.f64.max(link_gap(h,bus.body),link_gap(bus.body,h))>6.0
+        }
+    }
+}
+
+test "Port traffic AquaLink respects observation windows and projects final printable cells" {
+    let g=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(g.len(),0u16)
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let empty=Vec.filled(0,0u8)
+    for t in [1781893782000i64,1781896219000,1781906382000,1781927623000,1781928918000] {
+        let s=link_taxi(t,t>=1781906382000)
+        let v=LaView{east:s.body.e,north:s.body.n,zoom:8.3}
+        let light=la_camera_sun(t,v)
+        let rx=PortReceiver{}
+        let live=PortReceiver{stamp:t,data:port_fixture((t/1000).to_u32())}
+        let day=port_day_fixture((t/86400000*86400).to_u32())
+        assert port_aqualink(mut g,d,v,light,t,PortMet{},portjob_public(t,live,empty))==0
+        assert port_aqualink(mut g,d,v,light,t,PortMet{},portjob_public(t,rx,day))==0
+        assert port_aqualink(mut g,d,v,light,t+10*3600000,PortMet{},true)==0
+        assert port_aqualink(mut g,d,LaView{},light,t,PortMet{},true)==0
+        assert port_aqualink(mut g,d[..d.len()-1],v,light,t,PortMet{},true)==0
+        for z in [1.4f64,8.3,32.0] {
+            v.zoom=z
+            for i in 0u64..g.len() {g[i]=0}
+            assert port_aqualink(mut g,d,v,light,t,PortMet{},portjob_public(t,rx,empty))==1
+            assert project(mut out,g,mut keys,mut tiles)>0 && ascii_frame(out)
+        }
+    }
+}

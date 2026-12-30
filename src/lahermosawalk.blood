@@ -1,0 +1,113 @@
+namespace projector
+
+// Hermosa closed The Strand separately from the sand in spring 2020.
+// Apply local clock boundaries before the seasonal/wind/rain model.
+priv fn hermosa_access(t:VegasTime)->BeachAccess {
+    if t.year!=2020 {return BeachAccess{}}
+    let day=t.month*100+t.day
+    let minute=t.hour*60+t.minute
+    let spring=day==328 && t.hour>=6 || day>328 && day<523 || day==523 && t.hour<6
+    let july=day==703 && minute>=1 || day==704 || day==705 || day==706 && t.hour<5
+    BeachAccess{closed:spring || july}
+}
+
+priv fn hermosa_demand(ms:i64,a:RegionAir,m:PortMetSample)->BeachDemand {
+    let t=la_location_date(ms,33.862, -118.401)
+    let q=beach_demand(t,a,m,hermosa_access(t))
+    // Commuters and local walks are less tied to a summer beach day
+    // than an afternoon on the sand. Keep the same weather response.
+    let hour=t.hour.to_f64()+t.minute.to_f64()/60.0+t.second.to_f64()/3600.0
+    let errands=roof_curve((3.0-std.f64.min(std.f64.abs(hour-8.0),std.f64.abs(hour-17.5)))*0.5)
+    q.walk=std.f64.min(1.0,q.walk*(0.76+0.45*errands))
+    q
+}
+
+@derive(Copy)
+struct HermosaPace {
+    s:f64,dir:f64,rate:f64,sniff:f64,id:i32,dog:bool
+}
+
+// Integral of a one-second smoothstep. Distance stays constant while
+// the nose is down. Both feet and paws resume at the same phase.
+@inline
+priv fn hermosa_ease(u:f64)->f64 {
+    if u<=0.0 {return 0.0}
+    if u>=1.0 {return u-0.5}
+    u*u*u*(1.0-0.5*u)
+}
+
+// Two streams keeping right. At peak, six start slots per 120 m per
+// direction. The largest stop delay is less than the minimum headway.
+// Each 120 m block is traversed in exactly the same time within a lane.
+priv fn hermosa_pace(ms:i64,date:i32,i:i32)->HermosaPace {
+    let lane=i%2
+    let slot=i/2
+    let id=grain(date,8015+i)
+    let dog=grain(id,78)%10<3
+    let span=88000+grain(date,lane+97)%8001
+    let cycle=24*span
+    let tick=((ms%cycle.to_i64()).to_i32()+slot*span/6+
+        grain(date,lane+871)*23+(grain(id,500)%5201)-2600+cycle)%cycle
+    let block=tick/span
+    let t=(tick%span).to_f64()*0.001
+    let seconds=span.to_f64()*0.001
+    let duration=0.0f64
+    let stopped=0.0f64
+    let sniff=0.0f64
+    let rate=1.0f64
+    if dog {
+        let seed=grain(id,block+104)
+        if seed%3!=0 {
+            let start=14.0+(seed%5200).to_f64()*0.01
+            duration=2.8+(grain(seed,47)%1601).to_f64()*0.001
+            let u=t-start
+            stopped=hermosa_ease(u)-hermosa_ease(u-duration)
+            rate=1.0-roof_curve(u)+roof_curve(u-duration)
+            sniff=roof_curve((u-0.65)*2.0)-roof_curve((u-duration+0.24)*2.0)
+        }
+    }
+    let walk=120.0*(block.to_f64()+(t-stopped)/(seconds-duration))
+    HermosaPace{s:if lane==0 {HERMOSA_START+walk} else {HERMOSA_END-walk},
+        dir:if lane==0 {1.0f64} else { -1.0},rate:rate,sniff:sniff,id:id,dog:dog}
+}
+
+priv fn hermosa_pair(ms:i64,a:HermosaStrip,p:HermosaPace,alpha:i32)->RosiePair {
+    let s=p.s*p.dir
+    let phase=s+p.id.to_f64()
+    let width=if p.dir>0.0 {a.city} else {a.sea}
+    // Most pairs heel on the left. Keep the animal on its half of
+    // the walkway as well as inside the narrowest piece of concrete.
+    let left=p.dog && grain(p.id,353)%4!=0
+    let near=0.47+0.052*std.f64.sin(phase*0.17)
+    let far=std.f64.min(width-0.31,1.15+0.053*std.f64.sin(phase*0.76)+0.051*p.sniff)
+    let lane=if left {far} else {near}
+    let owner=braude_along(a.line,0.0, -p.dir*lane,p.dir)
+    let forward=(if left {0.43f64} else { -0.26})+0.15*std.f64.sin(phase*0.91)-0.08*p.sniff
+    let offset=if left {far-near} else {near-far}
+    let pup=braude_along(owner,forward,offset,1.0)
+    let size=0.67+(grain(p.id,172)%45).to_f64()*0.01
+    RosiePair{x:owner.e,y:owner.n,dx:owner.de,dy:owner.dn,dog:pup.e,side:pup.n,
+        stride:p.rate*std.f64.sin(s*std.f64.TAU/1.39),
+        step:p.rate*std.f64.sin(s*std.f64.TAU/(0.73*size)),
+        wag:std.f64.sin((ms%392).to_f64()*std.f64.TAU/392.0+phase*0.026),
+        sniff:p.sniff,size:size,id:p.id,opacity:alpha,lead:p.dog,pavement:true,left:left}
+}
+
+fn la_hermosa_walk(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,a:RegionAir,met:PortMet) {
+    if v.zoom<=1.6 || ms<1577836800000 || ms>4102444800000 || !hermosa_here(g,d,v) {return}
+    let q=hermosa_demand(ms,a,portmet_sample(met,ms, -14946.0, -21080.0))
+    if q.walk<=0.0 {return}
+    let detail=roof_curve((v.zoom-1.6)/4.0)
+    let pad=3.0*v.zoom+4.0
+    for i in 0i32..288 {
+        let p=hermosa_pace(ms,q.date,i)
+        let edge=roof_curve(std.f64.min(p.s-HERMOSA_START,HERMOSA_END-p.s)/16.0)
+        let opacity=(edge*detail*beach_presence(q.walk,p.id).to_f64()).to_i32()
+        if opacity<=0 {continue}
+        let b=hermosa_strip(p.s)
+        if !grand_in(portyard_xy(v,b.line,0.0,0.0,0.0),pad) {continue}
+        let r=hermosa_pair(ms,b,p,opacity)
+        if r.lead {rosie_pair(mut g,d,v,l,r,1.0)}
+        else {braude_walk(mut g,d,v,l,rosie_axis(r),r.id,r.stride,opacity)}
+    }
+}

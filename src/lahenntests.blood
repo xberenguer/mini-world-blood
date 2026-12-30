@@ -1,0 +1,125 @@
+namespace projector
+
+test "LA Hennesseys confines the roof split to one confirmed six-corner extrusion" {
+    assert henn_base(LA_BASIN_BUILDING_BYTES,4241662, -14937.5, -21111.5,78)
+    assert !henn_base(LA_BASIN_RING_BYTES,4241662, -14937.5, -21111.5,78)
+    assert !henn_base(LA_BASIN_BUILDING_BYTES,4241684, -14937.5, -21111.5,78)
+    assert !henn_base(LA_BASIN_BUILDING_BYTES,4241662, -14937.0, -21111.5,78)
+    assert !henn_base(LA_BASIN_BUILDING_BYTES,4241662, -14937.5, -21111.0,78)
+    assert !henn_base(LA_BASIN_BUILDING_BYTES,4241662, -14937.5, -21111.5,79)
+    let c=henn_axis()
+    let v=LaView{east: -14932.0,north: -21100.0,zoom:32.0}
+    assert henn_roof(v,c,0).height==5.60
+    assert henn_roof(v,c,1).height==7.15
+    assert henn_roof(v,c,2).height==7.86
+    // Plaza centerline (545584978) has y 16.53 to 16.07 over this
+    // reach. Leave more than nine metres between its axis and the rail.
+    let rail=cafe_xy(v,c,7.86,6.72,0.0)
+    let end=la_ground(v,rail.x,rail.y)
+    let across=(end.y-c.edge.n)*c.edge.de-(end.x-c.edge.e)*c.edge.dn
+    assert across>6.71 && 16.07-across>9.3
+    assert std.f64.abs(end.x+14931.16)<0.1 && std.f64.abs(end.y+21089.83)<0.1
+}
+
+test "LA Hennesseys observes the previous opening day after midnight and leaves rain off the deck" {
+    let t=VegasTime{year:2026,month:7,day:17,hour:7,minute:59,weekday:5,sun_up:710000}
+    let air=RegionAir{}
+    assert henn_shift(t,air).inside==0
+    t.hour=8
+    t.minute=10
+    assert henn_shift(t,air).shade==256
+    t.hour=14
+    t.minute=55
+    let afternoon=henn_shift(t,air)
+    t.hour=17
+    assert henn_shift(t,air).activity>afternoon.activity
+    air.sky.rain=true
+    let wet=henn_shift(t,air)
+    assert wet.inside==256 && wet.patio==0 && wet.shade==0
+    air.sky.rain=false
+    air.east=10.1
+    assert henn_shift(t,air).shade==0 && henn_shift(t,air).patio>0
+    air.north=11.0
+    assert henn_shift(t,air).patio==0
+    for w in 0i32..7 {
+        t.weekday=w
+        t.hour=1
+        t.minute=35
+        let open=w==6 || w==0 || w==1
+        assert (henn_shift(t,RegionAir{}).inside>0)==open
+        t.hour=2
+        t.minute=0
+        assert henn_shift(t,RegionAir{}).inside==0
+    }
+    let sat=la_location_date(1784362980000,33.86178, -118.40153)
+    let mon=la_location_date(1784537340000,33.86178, -118.40153)
+    let tue=la_location_date(1784622180000,33.86178, -118.40153)
+    assert henn_shift(sat,RegionAir{}).inside==256
+    assert henn_shift(mon,RegionAir{}).inside==256 && henn_shift(tue,RegionAir{}).inside==0
+}
+
+test "LA Hennesseys higher cap alone extends the County shadow on the sun-away side" {
+    let v=LaView{east: -14932.0,north: -21101.0,zoom:22.0}
+    let a=Vec.filled(1280*832,0xab9988u32)
+    let b=Vec.filled(a.len(),0xab9988u32)
+    let d=Vec.filled(a.len(),0u16)
+    let l=BasinLight{shift:MapPin{x: -0.62,y:0.0},strength:115}
+    let p=henn_paint(v,l,CafeShift{})
+    let c=henn_axis()
+    let west=henn_roof(v,c,2)
+    let lo=std.f64.min(west.corner[0].x,west.corner[3].x)
+    henn_shadows(mut a,d,v,l,c,p,true)
+    l.shift.x=0.62
+    henn_shadows(mut b,d,v,l,c,p,true)
+    let left=0i32
+    let right=0i32
+    for i in 0u64..a.len() {
+        let x=(i%1280).to_f64()
+        if a[i]!=0xab9988 && x<lo-5.6*0.62*v.zoom {left+=1}
+        if b[i]!=0xab9988 && x<lo-5.6*0.62*v.zoom {right+=1}
+    }
+    assert left>30 && right==0
+    l.strength=0
+    for i in 0u64..a.len() {a[i]=0xab9988}
+    henn_shadows(mut a,d,v,l,c,p,true)
+    for item in a {assert item==0xab9988}
+}
+
+test "LA Hennesseys diners and flag move in ASCII, rewind, protect depth and fade at distance" {
+    let ms=1784406300000i64
+    let v=LaView{east: -14932.0,north: -21101.0,zoom:32.0}
+    let l=la_camera_sun(ms,v)
+    let base=0xab9988u32
+    let a=Vec.filled(1280*832,base)
+    let b=Vec.filled(a.len(),base)
+    let d=Vec.filled(a.len(),0u16)
+    for i in 0u64..a.len() {
+        if i%7==0 {d[i]=58}
+    }
+    let ink=Vec.filled(patch_cells(),0u64)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let air=RegionAir{north:1.3,east:4.1}
+    for packed in [true,false] {
+        la_hennesseys(mut a,d,v,l,ms,air,packed)
+        la_hennesseys(mut b,d,v,l,ms+1080,air,packed)
+        let moved=0i32
+        for i in 0u64..a.len() {
+            if d[i]==58 {assert a[i]==base && b[i]==base}
+            if a[i]!=b[i] {moved+=1}
+        }
+        assert moved>35
+        assert convert(mut pixels,a,mut ink)>0 && ascii_frame(pixels)
+        assert convert(mut pixels,b,mut ink)>2 && ascii_frame(pixels)
+        for i in 0u64..b.len() {b[i]=base}
+        la_hennesseys(mut b,d,v,l,ms,air,packed)
+        for i in 0u64..a.len() {
+            assert a[i]==b[i]
+            a[i]=base
+            b[i]=base
+        }
+    }
+    la_hennesseys(mut a,d,LaView{east:v.east,north:v.north,zoom:0.3},l,ms,air,true)
+    la_hennesseys(mut a,d,LaView{},l,ms,air,true)
+    la_hennesseys(mut a,d,v,l, -1,air,true)
+    for item in a {assert item==base}
+}
