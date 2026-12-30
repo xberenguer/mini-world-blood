@@ -1,0 +1,147 @@
+namespace projector
+
+test "LA Marina packs separate moorings, rig heights and back-to-front coverage" {
+    let records=MARINA_HULLS
+    let rigs=0i32
+    let last= -100000.0f64
+    let canvas=[0i32;4]
+    assert records.len()==2382
+    for row in records {
+        let (xy,form)=row
+        let e= -20100.0+((xy>>14)&16383).to_f64()*0.125
+        let n= -9400.0+(xy&16383).to_f64()*0.125
+        assert e> -20088.0 && e< -18288.0 && n> -9400.0 && n< -7420.0
+        let y= -0.186376*e-0.195327*n
+        assert y>=last
+        last=y
+        let length=(form>>15)&511
+        let width=(form>>8)&127
+        assert length>=47 && length<=380 && width>=15 && width<=87
+        if form&255!=0 {rigs+=1}
+        canvas[(xy>>30).to_u64()]+=1
+    }
+    assert rigs==1058
+    for count in canvas {assert count>25}
+}
+
+priv fn marina_track_test(track:[(u32,u32)],period:i64,count:i32,group:i32) {
+    let len=track[track.len()-1].1.to_f64()
+    assert track[0].0==track[track.len()-1].0 && track[0].1==0
+    let knots=len*100.0/period.to_f64()/0.514444
+    assert knots>=3.0 && knots<4.1
+    for i in 1u64..track.len() {assert track[i].1>track[i-1].1}
+    let last=marina_sample(track, -0.25)
+    let course=marina_course(track, -0.25)
+    for j in 0i32..=8192 {
+        let s=len*j.to_f64()/8192.0
+        let q=marina_sample(track,s)
+        let t=marina_course(track,s)
+        let dx=q.x-last.x
+        let dy=q.y-last.y
+        assert dx*dx+dy*dy<2.25
+        assert t.x*course.x+t.y*course.y>0.996
+        assert std.f64.abs(t.x*t.x+t.y*t.y-1.0)<0.000001
+        last=q
+        course=t
+    }
+    let ms=1798582662000i64
+    let prev= -1.0f64
+    for j in 0i32..=count {
+        let id=j%count
+        let seed=auto_seed(883+group.to_i64(),id+210)
+        let u=marina_progress(ms,period,id,count,seed)
+        let v=marina_progress(ms+period,period,id,count,seed)
+        assert u>=0.0 && u<1.0 && u==v
+        if j>0 {
+            let gap=if u>prev {u-prev} else {1.0+u-prev}
+            assert gap*len>670.0
+        }
+        prev=u
+    }
+}
+
+test "LA Marina power and sail loops pass both detached breakwater openings and turn smoothly" {
+    marina_track_test(MARINA_MOTOR,5760000,26,0)
+    marina_track_test(MARINA_SAIL,6000000,23,1)
+    marina_track_test(MARINA_HOLIDAY,2092500,36,2)
+    let north=marina_sample(MARINA_MOTOR,27697.0)
+    let south=marina_sample(MARINA_SAIL,68051.0)
+    assert north.x< -20420.0 && north.y> -9750.0
+    assert south.x> -20340.0 && south.y< -10135.0
+}
+
+test "LA Marina holiday flotilla owns the channel only in the county's 2026 window" {
+    let ms=1797130800000i64
+    let clock=la_location_date(ms,33.975, -118.447)
+    assert clock.month==12 && clock.day==12 && clock.hour==19
+    assert marina_schedule(ms,clock,2,0)==256
+    assert marina_schedule(ms,clock,0,0)==0
+    assert marina_schedule(ms,clock,1,0)==0
+    assert marina_schedule(MARINA_START,clock,2,0)==0
+    assert marina_schedule(MARINA_START+22500,clock,2,0)==128
+    assert marina_schedule(MARINA_END,clock,2,0)==0
+    assert marina_schedule(MARINA_END+1800000,clock,0,0)==256
+    assert marina_schedule(ms+365*86400000i64,clock,2,0)==0
+    let noon=1798582662000i64
+    let day=la_location_date(noon,33.975, -118.447)
+    assert marina_schedule(noon,day,1,3)==256
+    let night=1798603962000i64
+    assert marina_schedule(night,la_location_date(night,33.975, -118.447),1,3)==0
+}
+
+test "LA Marina coverage follows continuous scale, solar light and wetness" {
+    let prev=0i32
+    let detail=0i32
+    let fine=0i32
+    for j in 0i32..=801 {
+        let v=LaView{zoom:j.to_f64()/100.0}
+        let ink=marina_ink(v,BasinLight{},LaWetness{})
+        assert ink.gain>=prev && ink.gain-prev<=5
+        assert ink.detail>=detail && ink.detail-detail<=2
+        assert ink.fine>=fine && ink.fine-fine<=1
+        assert ink.shade==0 && ink.dark==0
+        prev=ink.gain
+        detail=ink.detail
+        fine=ink.fine
+    }
+    assert prev==256 && detail==256 && fine==256
+    let v=LaView{east: -19760.0,north: -7920.0,zoom:32.0}
+    let day=la_camera_sun(1798582662000,v)
+    let night=la_camera_sun(1798603962000,v)
+    let dry=marina_ink(v,day,LaWetness{})
+    let rain=marina_ink(v,day,LaWetness{surface:1.0,falling:1.0})
+    let dark=marina_ink(v,night,LaWetness{})
+    assert dry.deck>rain.deck && rain.deck>dark.deck
+    assert dry.shade>0 && dark.shade==0
+    assert dry.dark<dark.dark
+}
+
+test "LA Marina moving and moored cameras honor depth, seek, culling and bounded RGB" {
+    let g=Vec.filled(1280*832,0x434754u32)
+    let seen=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(1280*832,0u16)
+    for (e,n,z,ms) in [( -19370.0f64, -8275.0f64,1.0f64,1798582662000i64),
+            ( -19760.0, -7920.0,32.0,1798582662000),
+            ( -19048.0, -8735.0,20.0,1798582662000),
+            ( -19037.0, -9261.0,32.0,1797130800000)] {
+        let v=LaView{east:e,north:n,zoom:z}
+        let l=la_camera_sun(ms,v)
+        for step in 0i32..6 {
+            for i in 0u64..g.len() {
+                d[i]=if step==3 {65535u16} else {0}
+                g[i]=0x434754
+            }
+            let now=if step==1 {ms+4000} else {ms}
+            let eye=if step==4 {LaView{}} else if step==5 {LaView{east:e,north:n,zoom:0.25}} else {v}
+            la_marina(mut g,d,eye,l,now,LaWetness{})
+            let diff=0i32
+            for i in 0u64..g.len() {
+                assert g[i]<=0xffffff
+                if step==0 {seen[i]=g[i]}
+                let ref=if step==1 || step==2 {seen[i]} else {0x434754u32}
+                if g[i]!=ref {diff+=1}
+            }
+            if step==0 || (step==1 && e!= -19760.0) {assert diff>8} else {assert diff==0}
+        }
+    }
+}
