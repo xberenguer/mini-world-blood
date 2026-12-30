@@ -34,9 +34,9 @@ memory.grow(1);
 assert.deepEqual(put({reports,grid}),[-2,-2]); // detached inputs
 
 for (const city of ['la','drive']) {
-  // DriveHost adds the Baker camera after its two weather slots.
-  // Check field positions against both Blood consumers independently.
-  const la = city === 'la', host = la ? 'env' : 'imports', len = la ? 13 : 8;
+  // Each Blood bridge has one control after both weather slots.
+  // LA uses it for the local terrain pack. Drive uses it for Baker.
+  const la = city === 'la', host = la ? 'env' : 'imports', len = la ? 14 : 8;
   const weather = la ? 11 : 5;
   const ctx = {self:{},Uint8Array,Int32Array};
   runInNewContext(wire+'\n'+read(city+'/worker.js')+
@@ -60,15 +60,25 @@ for (const city of ['la','drive']) {
   }
   assert.equal(ctx.self.step(memory,frame,len),1,city);
   assert.deepEqual([...msg.slice(weather,weather+2)],[3,size]);
-  if (!la) assert.equal(msg[7],0);
+  assert.equal(msg[len-1],0,city);
+  if (la) assert.deepEqual([...msg.slice(2,11)],[...frame.camera,frame.art]);
   assert.equal(msg[0]*86400000+msg[1],time);
   assert.deepEqual([...new Uint8Array(memory.buffer,station,3)],[1,2,3]);
   assert(cells.every(x=>x===147));
   frame.grid = null;
   frame.reports = 'archive';
-  if (!la) frame.baker = true;
+  if (la) frame.groundAction = 1;
+  else frame.baker = true;
   assert.equal(ctx.self.step(memory,frame,len),1);
   assert.deepEqual([...msg.slice(weather,weather+2)],[-3,0]);
-  if (!la) assert.equal(msg[7],1);
+  assert.equal(msg[len-1],1,city);
+  if (la) {
+    // Unloading terrain and the next ordinary frame keep both inputs.
+    for (const action of [-1,undefined]) {
+      frame.groundAction = action;
+      assert.equal(ctx.self.step(memory,frame,len),1);
+      assert.deepEqual([...msg.slice(11)],[-3,0,action ?? 0]);
+    }
+  }
 }
 console.log('LA and drive weather imports: separate commands, bounded subviews, aliasing and memory growth passed.');
