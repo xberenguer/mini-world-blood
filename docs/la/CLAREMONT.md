@@ -1,5 +1,7 @@
 # Claremont launch, Long Beach
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784147687000,9649000,-33497000,28500"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-claremont-board.webp"><img src="../gallery/la-claremont-board.gif" alt="A Junior Lifeguard instructor lifts a rescue board from the yellow row by the Long Beach station."></picture></a>
+
 [Board check](https://xberenguer.github.io/mini-world-blood/la/#view=1784147687000,9649000,-33497000,28500) ·
 [Kite lesson](https://xberenguer.github.io/mini-world-blood/la/#view=1784147690000,9637000,-33455000,32000) ·
 [Public rinse](https://xberenguer.github.io/mini-world-blood/la/#view=1784146411020,9667000,-33463000,32000) ·
@@ -51,6 +53,8 @@ the deck is quiet while the public path and kite school can stay busy.
   weather thresholds are simulation choices. Wind comes from the
   marine sample at the site when available, otherwise from regional
   weather. A missing wind vector leaves the flags hanging.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784146411020,9667000,-33463000,32000"><img src="../gallery/la-claremont-rinse.webp" alt="A visitor stops at the public tap to rinse a board at Claremont."></a>
 
 ## Check the geometry
 

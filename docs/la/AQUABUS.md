@@ -1,5 +1,7 @@
 # Long Beach AquaBus
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1781893459000,4301200,-32597200,32000"><img src="../gallery/la-aquabus-berth.webp" alt="Passengers walk between a red and yellow AquaBus and the Shoreline Village landing."></a>
+
 [Follow the boat across Queensway Bay](https://xberenguer.github.io/mini-world-blood/la/#view=1781892190000,4301706,-32992493,32000)
 or [watch the exchange at Shoreline Village](https://xberenguer.github.io/mini-world-blood/la/#view=1781893459000,4301200,-32597200,32000).
 Choose **Play** to run the summer timetable. At night and outside the

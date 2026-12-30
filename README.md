@@ -76,6 +76,15 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](docs/la/SOURCES.md)
 
+### Along the beach
+
+[Walk a dog on The Strand](docs/la/HERMOSA.md) or [follow a rescue pickup to the tower](docs/la/TENTH.md).
+At Pier Plaza, [pull up a chair on the roof](docs/la/HENNESSEY.md).
+
+| The Strand | 10th Street |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784406310670,-14961001,-21027692,32000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/la-strand-dog.webp"><img src="docs/gallery/la-strand-dog.gif" alt="A leashed dog pauses, lowers its nose and resumes walking on the paved Strand."></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784418423500,-14992000,-21281000,32000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/la-tenth-tower.webp"><img src="docs/gallery/la-tenth-tower.gif" alt="A red rescue pickup slows between the cones at the blue 10th Street tower."></picture></a> |
+
 ### At the port
 
 [Follow the Catalina ferry, a pilot boat and a working container berth](docs/la/HARBOR.md). [Watch sailboats pass at Marina del Rey](docs/la/MARINADELREY.md).

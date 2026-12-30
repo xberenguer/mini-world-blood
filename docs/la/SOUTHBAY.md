@@ -1,11 +1,15 @@
 # South Bay street crossings
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784406021700,-14772813,-21138085,32000"><img src="../gallery/la-hermosa-turn.webp" alt="A driver turns past the striped crossing at 11th Street, Hermosa Beach."></a>
+
 [Watch a driver leave Lot A](https://xberenguer.github.io/mini-world-blood/la/#view=1784405995000,-14846178,-21133661,23500)
 in Hermosa Beach. Follow the car to
 [the right turn on 11th](https://xberenguer.github.io/mini-world-blood/la/#view=1784406021700,-14772813,-21138085,32000).
 The driver uses the western exit and signals while waiting at the zebra.
 [Move forward to the waiting lines](https://xberenguer.github.io/mini-world-blood/la/#view=1784406043800,-14772813,-21138085,13700).
 The first few vehicles brake, wait and pull away in sequence.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784405807500,-15748153,-18542284,32000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-manhattan-scramble.webp"><img src="../gallery/la-manhattan-scramble.gif" alt="Two groups take the diagonal crossings at Manhattan Beach Boulevard while cars wait."></picture></a>
 
 A little farther north, [watch the Manhattan Beach scramble](https://xberenguer.github.io/mini-world-blood/la/#view=1784405807500,-15748153,-18542284,32000).
 Vehicles in both directions wait while two groups use the diagonal
@@ -82,8 +86,9 @@ span of at least 100.
 Light roofs account for most of the daytime highlights. The wider
 divided road replaces some pale ground in Hermosa. At night the
 intersection averaged 24.94 between adjacent samples of 20.78 and
-45.91. The two existing Hermosa tide crops stayed identical. Their
-full frames change where the lot enters the view.
+45.91. The road change alone left both tide crops intact. In the combined
+release, the right edge also picks up the [10th Street tower](TENTH.md).
+The lot enters the wider view.
 
 For 120 moving-camera samples per view at zoom 32 the added ground
 averaged 0.11–1.18 ms and the motion layer 0.012–0.056 ms. A held view

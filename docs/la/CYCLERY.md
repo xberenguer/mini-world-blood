@@ -1,13 +1,15 @@
 # Walk a beach cruiser to The Strand
 
-[Watch three customers pass the palms](https://xberenguer.github.io/mini-world-blood/la/#view=1784405809900,-14953959,-20992809,46000)
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784405809900,-14953959,-20992809,32000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-hermosa-cruisers.webp"><img src="../gallery/la-hermosa-cruisers.gif" alt="Customers push beach cruisers between the palms on 13th Street."></picture></a>
+
+[Watch three customers pass the palms](https://xberenguer.github.io/mini-world-blood/la/#view=1784405809900,-14953959,-20992809,32000)
 on July 18, 2026. Select **Play**. They leave in single file, wait at
 Beach Drive and walk around the planters on 13th Street, about 80 m
 north of Hermosa Pier.
 
 * [See the turn](https://xberenguer.github.io/mini-world-blood/la/#view=1784405796500,-14945609,-20993020,27600)
   between the shop and beach.
-* [Catch the return](https://xberenguer.github.io/mini-world-blood/la/#view=1784410300800,-14938523,-21000002,39000).
+* [Catch the return](https://xberenguer.github.io/mini-world-blood/la/#view=1784410300800,-14938523,-21000002,32000).
   The last bike out comes back first. The customers stop to swing each
   bike around before backing it into the line.
 * [See the same access at dusk](https://xberenguer.github.io/mini-world-blood/la/#view=1794100109000,-14946153,-20994827,32000).

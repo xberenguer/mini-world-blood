@@ -1,5 +1,7 @@
 # The detached breakwater at Marina del Rey
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798582662000,-20460000,-10030000,6000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-marina-rough.webp"><img src="../gallery/la-marina-rough.gif" alt="Foam crosses the wet edge of the stone breakwater at Marina del Rey."></picture></a>
+
 [See both openings at 1×](https://xberenguer.github.io/mini-world-blood/la/#view=1798582662000,-20460000,-10030000,1000) ·
 [Follow the wet rocks at 6×](https://xberenguer.github.io/mini-world-blood/la/#view=1798582662000,-20460000,-10030000,6000) ·
 [North light](https://xberenguer.github.io/mini-world-blood/la/#view=1798603962200,-20585053,-9735799,14000) ·

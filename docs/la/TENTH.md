@@ -1,5 +1,7 @@
 # A pickup at Hermosa Beach’s 10th Street tower
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784418423500,-14992000,-21281000,32000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-tenth-tower.webp"><img src="../gallery/la-tenth-tower.gif" alt="A red rescue pickup slows between the cones at the blue 10th Street tower."></picture></a>
+
 [Watch the turn](https://xberenguer.github.io/mini-world-blood/la/#view=1784418423500,-14992000,-21281000,32000) ·
 [Walk to the ramp](https://xberenguer.github.io/mini-world-blood/la/#view=1784418435100,-14992000,-21281000,32000) ·
 [Follow the loop out](https://xberenguer.github.io/mini-world-blood/la/#view=1784418475500,-14995000,-21288000,18300) ·

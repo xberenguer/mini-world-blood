@@ -1,5 +1,7 @@
 # One winter on Santa Monica Pier
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1795059840000,-23496000,-4632000,13700"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-winter-village.webp"><img src="../gallery/la-winter-village.gif" alt="Skaters circle in front of the tree and market stalls at Santa Monica Pier."></picture></a>
+
 [Opening night](https://xberenguer.github.io/mini-world-blood/la/#view=1795059840000,-23496000,-4632000,13700) ·
 [Skate after dark](https://xberenguer.github.io/mini-world-blood/la/#view=1797738240000,-23504000,-4639000,22400) ·
 [The shared tables](https://xberenguer.github.io/mini-world-blood/la/#view=1797738240000,-23452000,-4598000,22300) ·

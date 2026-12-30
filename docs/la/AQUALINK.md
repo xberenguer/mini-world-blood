@@ -1,5 +1,7 @@
 # Long Beach AquaLink
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1781906431000,4300000,-33314000,14600"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-queensway-duo.webp"><img src="../gallery/la-queensway-duo.gif" alt="AquaLink and AquaBus leave opposite faces of the float at Queen Mary."></picture></a>
+
 [Watch the two departures at Queen Mary](https://xberenguer.github.io/mini-world-blood/la/#view=1781906431000,4300000,-33314000,14600).
 The small red [AquaBus](AQUABUS.md) is already moving north while the
 larger yellow catamaran eases off the far side of the float. Both are

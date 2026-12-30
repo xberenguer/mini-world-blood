@@ -1,5 +1,7 @@
 # The two decks at 8 Pier Avenue
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1797738240800,-14932000,-21100500,32000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-hermosa-terraces.webp"><img src="../gallery/la-hermosa-terraces.gif" alt="Two servers move past the rail lights on the lower patio and rooftop terrace."></picture></a>
+
 [Saturday lunch](https://xberenguer.github.io/mini-world-blood/la/#view=1784406300000,-14932000,-21100500,32000) ·
 [December dusk](https://xberenguer.github.io/mini-world-blood/la/#view=1797728100000,-14933000,-21100500,19800) ·
 [Saturday evening](https://xberenguer.github.io/mini-world-blood/la/#view=1797738240000,-14932000,-21100500,32000) ·
