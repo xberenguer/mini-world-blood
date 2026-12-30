@@ -111,6 +111,13 @@ class Destinations(unittest.TestCase):
             self.assertEqual(js.count(f"[{code}, '{label}', {layer}]"), 1)
         self.assertEqual([r[0] for r in places.matches("red rock")], [41, 42, 43, 44, 35])
 
+    def test_resort_shortcuts(self):
+        for query, key in (("Circa downtown", 34), ("RedRock", 35), ("red rock casino", 35),
+                           ("goldcoast", 36), ("new orleans", 37), ("4 queens", 38),
+                           ("fourqueens", 38), ("ElCortez", 39), ("goldennugget", 40)):
+            self.assertEqual([row[0] for row in places.matches(query)], [key])
+        self.assertEqual([row[0] for row in places.matches("downtown casino")], [34, 38, 40, 39])
+
     def test_silverado_ranch_park(self):
         park = (33, "Silverado Ranch Park", "South valley")
         for query in ("Silverado", "ranch park", "PARK south silverado"):

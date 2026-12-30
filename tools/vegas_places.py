@@ -125,15 +125,25 @@ REPLAYS = (
     (216, "Replay Kyle Canyon departure", "Sep 9, 2023"),
 )
 
-ROAD_ALIASES = {63: "i15 interstate 15", 64: "i15 interstate 15 las vegas blvd",
-                65: "i15 interstate 15 us93 us-93 apex garnet",
-                **{k: "i15 interstate 15" for k, _, region in STOPS if region == "I-15"}}
+SEARCH_ALIASES = {
+    34: "downtown casino",
+    35: "redrock casino",
+    36: "goldcoast casino",
+    37: "new orleans casino",
+    38: "downtown fourqueens 4queens casino",
+    39: "downtown elcortez casino",
+    40: "downtown goldennugget casino",
+    63: "i15 interstate 15",
+    64: "i15 interstate 15 las vegas blvd",
+    65: "i15 interstate 15 us93 us-93 apex garnet",
+    **{k: "i15 interstate 15" for k, _, region in STOPS if region == "I-15"},
+}
 
 
 def matches(text):
     words = text.casefold().split()
     results = [row for row in STOPS + REPLAYS
-            if all(w in (" ".join(row[1:]).casefold() + " " + ROAD_ALIASES.get(row[0], ""))
+            if all(w in (" ".join(row[1:]).casefold() + " " + SEARCH_ALIASES.get(row[0], ""))
                    for w in words)]
     # Keep the original town shortcut first when a highway stop also matches.
     return sorted(results, key=lambda row: row[1].casefold() != text.strip().casefold())

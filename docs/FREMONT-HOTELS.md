@@ -135,3 +135,42 @@ the two well-supported front sections receive window contrast. The
 [historic sign](https://npgallery.nps.gov/pdfhost/docs/NRHP/Text/13000010.pdf#page=6)
 belongs on the lower wing. The [new north entrance sign](https://www.yesco.com/yesco-fabricates-installs-new-signage-for-historic-el-cortez-hotel-casino-in-las-vegas/)
 is also separate. Leave both off the tower.
+
+## Golden Nugget and Carson Tower
+
+In Places choose **Golden Nugget** or pan to `-1578 -3120`. The
+[resort map](https://www.goldennugget.com/globalassets/las-vegas/_pdf/3212917-gnlv-property-maps-april-2025-10_ae20251215.pdf#page=1)
+distinguishes Carson from Rush. Look just right of centre for the
+short return of the [Carson wing](https://www.openstreetmap.org/way/206151448).
+The original 62 metre model was cut off at the interior coverage limit.
+
+The [surface check](../src/carsonfinish.blood) matches both exposures,
+the original 1,310-cell site and the cover mask. It admits 33 more
+wall samples after checking the surrounding footprint out to three
+columns and four rows. Use the same Carson material on these samples
+and preserve the other fronts, signs, courtyard and garage. The 39
+further roof samples remain unchanged because their surrounding pixels
+can include another structure.
+
+The [ground samples](../src/carsonsun.blood) are separate from the
+projected wall. The Clark County returns on this strip of the wing
+range from 61.79 to 62.16 metres above grade. Only 51 supported
+positions enter the sun calculation. They occupy 17 local tiles
+and six regional cells. Protect the 33 wall samples from the shadow
+that originally fell on the low surface behind them. Check field 128,
+an odd pan, 256 and 360. The moving shadow must leave at night.
+
+## Other downtown checks
+
+* [Main Street Station](https://www.openstreetmap.org/way/1459535527)
+  and both California towers are present. Circa hides some of the east
+  wing in this view. Recheck the lower connection to the Sky Walk with
+  a source showing its height and clearance.
+* The Downtown Grand towers and the tall part of The D already appear.
+  Resolve the canopy in front of The D before changing the lower wing.
+* Keep the [Fremont](https://www.openstreetmap.org/way/699874292)
+  podium under review. The older ground survey predates the
+  [food hall expansion](https://investors.boydgaming.com/2022-11-17-Fremont-Hotel-and-Casino-to-Debut-All-New-Food-Hall-this-December).
+  Rebuilding the lower parts needs a reliable view of the areas that
+  the current model hides. Verify the Golden Gate extension and the
+  north Plaza roof boundary before extending either outline.
