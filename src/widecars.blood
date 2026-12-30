@@ -6,10 +6,10 @@ namespace projector
 struct WideTap {at:u32,keep:u32,add:u32}
 
 @derive(Copy)
-struct WideSpan {id:u32,a:u32,b:u32,limit:i32=8192}
+struct WideSpan {id:u32,a:u32,b:u32}
 
 struct WideCars {
-    limits:Vec<u16>=Vec.filled(0,0u16)
+    gaps:Vec<WideGap>=Vec.filled(0,WideGap{})
     slots:Vec<u16>=Vec.filled(0,0u16)
     seen:Vec<u64>=Vec.filled(0,0u64),order:Vec<u16>=Vec.filled(0,0u16)
     roads:Vec<WideSpan>=Vec.filled(0,WideSpan{id:0,a:0,b:0})
@@ -53,8 +53,8 @@ fn wide_view(left:i32,top:i32,n:i32,phase:i64,t:VegasTime,level:i32,cover:bool)-
         motor:motor_lens(n,level,t,wide_clip(left,top,n))}
 }
 
-// VFO1's annual count constraints still use the estimate bit. The route
-// generator audit identifies these 52 rank-one exceptions in this pack.
+// For the release check only. VFO1's annual count constraints still use
+// the estimate bit. The old selection exempted these 52 directions.
 fn wide_assigned(id:u64)->bool {
     match id {
         11|12|797|1474|2926|2927|3705|3812|3813|3970=>true,
@@ -67,17 +67,55 @@ fn wide_assigned(id:u64)->bool {
     }
 }
 
-// Only short, estimated local links recede. A projected group spans
-// eight 5x7 cells. x,y are in 1/64 sample, or two overview ticks each.
-// Check screen extent, independent of pan. Preserve ramps and loops.
-fn wide_limit(data:[u8],id:u64)->i32 {
-    let p=RIM_ROUTES+32*id
-    if data[p+27]!=1 || data[p+28]!=8 || wide_assigned(id) {return 8192}
-    let a=RIM_KNOTS+16*std.bytes.load_u32_le(data,p).to_u64()
-    let b=a+16*(basin_pair(data,p+20)-1)
-    let x=std.i32.abs(rim_word(data,b)-rim_word(data,a))/10
-    let y=std.i32.abs(rim_word(data,b+4)-rim_word(data,a+4))/14
-    std.num.clamp(std.num.max(x,y),352,8192)
+// A gap is valid for the complete direction, independent of the visible
+// station interval. A change of lens or tile cannot hide an approaching car.
+// An old interval is harmless on rewind. Never cache a vehicle position.
+@derive(Copy)
+struct WideGap {start:i64=0,stop:i64=0}
+
+@inline
+fn wide_idle(gap:WideGap,ms:i64)->bool {gap.start<=ms && ms<gap.stop}
+
+// Only the ordinary, single-lane, uninterrupted schedule can take this
+// shortcut. Stops, visits, coordinated streams and counted lanes still run
+// their complete queue model. The free clock varies by at most 365 ms.
+// Match wide_lane's wider +/-600 ms envelope, including both hour edges.
+fn wide_gap(data:[u8],r:RimRoute,hours:[RimHour],ms:i64)->WideGap {
+    if r.rank!=1 || r.count!=1 || r.stops!=0 || r.exact || r.leg!=0 {return WideGap{}}
+    let first=ms+r.anchor-r.length-600
+    let last=ms+r.anchor+600
+    let until=last+120000
+    for h in hours {
+        let epoch=h.key*3600000
+        if first>=epoch+3600000 || last<epoch {continue}
+        until=std.num.min(until,epoch+3600000)
+        let count=rim_count(data,r,h,0)
+        if count==0 {continue}
+        let key=rim_pass_key(h,r,0)
+        // Offsets are sorted within each four-ticket block. The last
+        // block can have fewer than four. Never round a sparse hour up.
+        let j=std.num.max(0i64,(first-epoch)*count/3600000/4*4)
+        while j<count {
+            let stamp=epoch+rim_pass_offset(key,count,j,1830)
+            if stamp>=first {
+                if stamp<=last {return WideGap{}}
+                until=std.num.min(until,stamp)
+                break
+            }
+            j+=1
+        }
+    }
+    WideGap{start:ms,stop:ms+(until-last)}
+}
+
+@inline
+fn wide_asleep(mut gaps:[WideGap],data:[u8],v:WideView,id:u64)->bool {
+    if wide_idle(gaps[id],v.phase) {return true}
+    let p=RIM_ROUTES+id*32
+    if data[p+27]!=1 || data[p+28]!=8 || data[p+26]!=1 || basin_pair(data,p+22)!=0 {return false}
+    let span=wide_gap(data,rim_route(data,id),v.hours,v.phase)
+    gaps[id]=span
+    span.stop>v.phase
 }
 
 // Union all visible time windows for each direction before sampling tickets.
@@ -87,21 +125,15 @@ fn wide_windows(mut work:WideCars,data:[u8],left:i32,top:i32,n:i32) {
     let x1=std.num.min(128,(left+1281*n+32767)/32768)
     let y0=std.num.max(0,top-n)/32768
     let y1=std.num.min(84,(top+833*n+32767)/32768)
-    let band=n/128
-    let key=((band*256+x0)*256+x1).to_i64()*16384+(y0*128+y1).to_i64()
+    let key=(x0*256+x1).to_i64()*16384+(y0*128+y1).to_i64()
     if work.bounds==key {return}
     if work.slots.len()==0 {
-        work.limits=Vec.filled((RIM_KNOTS-RIM_ROUTES)/32,0u16)
+        work.gaps=Vec.filled((RIM_KNOTS-RIM_ROUTES)/32,WideGap{})
         work.slots=Vec.filled((RIM_KNOTS-RIM_ROUTES)/32,0u16)
         work.seen=Vec.filled((work.slots.len()+63)/64,0u64)
         work.order=Vec.with_capacity<u16>(4096)
         work.roads=Vec.with_capacity<WideSpan>(4096)
         work.taps=Vec.with_capacity<WideTap>(16384)
-        // On a first distant view read the route and knot tables in
-        // packet order. Smaller cameras only visit the required windows.
-        if n>=1792 {
-            for id in 0u64..work.limits.len() {work.limits[id]=wide_limit(data,id).to_u16()}
-        }
     }
     for s in work.roads {work.slots[s.id.to_u64()]=0}
     work.roads.truncate(0)
@@ -112,17 +144,11 @@ fn wide_windows(mut work:WideCars,data:[u8],left:i32,top:i32,n:i32) {
         for k in lo..hi {
             let q=RIM_WINDOWS+12*k
             let id=std.bytes.load_u32_le(data,q)
-            let limit=work.limits[id.to_u64()].to_i32()
-            if limit==0 {
-                limit=wide_limit(data,id.to_u64())
-                work.limits[id.to_u64()]=limit.to_u16()
-            }
-            if limit<=band*128 {continue}
             let at=work.slots[id.to_u64()]
             let a=std.bytes.load_u32_le(data,q+4)
             let b=std.bytes.load_u32_le(data,q+8)
             if at==0 {
-                work.roads.push(WideSpan{id:id,a:a,b:b,limit:limit})
+                work.roads.push(WideSpan{id:id,a:a,b:b})
                 work.slots[id.to_u64()]=work.roads.len().to_u16()
                 let word=id.to_u64()/64
                 work.seen[word]|=1u64<<(id.to_u64()%64)
@@ -383,10 +409,6 @@ fn wide_weight(head:WideHead,seed:i64)->i32 {
 // Gates and following use the same clock. On grouped approaches a
 // skipped leader can still shorten the queue seen from a distance.
 fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
-    if s.limit<=v.n {return}
-    let ramp=std.num.max(96,s.limit/4)
-    let gain=if s.limit-v.n>=ramp {256i32} else {lamp_fade(s.limit-v.n,ramp)}
-    if gain==0 {return}
     let data=atlas.traffic[..]
     let r=rim_route(data,s.id.to_u64())
     let precise=wide_freeway(r,data[RIM_ROUTES+32*s.id.to_u64()+28])
@@ -423,7 +445,7 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
                     if cursor.weight==0 {break}
                     let step=rim_travel(data,r,cursor.ticket,count,v.phase,[])
                     if step.clock>=s.a.to_i64() && step.clock<=s.b.to_i64() {
-                        wide_emit(mut taps,atlas,v,r,lane,cursor.ticket,step,(gain*cursor.weight+128)/256)
+                        wide_emit(mut taps,atlas,v,r,lane,cursor.ticket,step,cursor.weight)
                     }
                 }
             }
@@ -463,7 +485,7 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
             step=rim_follow(data,r,mut front,lane,step)
             if step.clock>=s.a.to_i64() && step.clock<=s.b.to_i64() {
                 let weight=wide_weight(heads[k],r.key+lane.to_i64()*37)
-                if weight>0 {wide_emit(mut taps,atlas,v,r,lane,trip,step,(gain*weight+128)/256)}
+                if weight>0 {wide_emit(mut taps,atlas,v,r,lane,trip,step,weight)}
             }
             wide_advance(data,mut heads[k],r,hour,lane,first,last)
         }
@@ -517,7 +539,11 @@ fn wide_cars(mut dst:[u32],mut work:WideCars,r:RidgeAtlas,left:i32,top:i32,n:i32
             work.level!=level || work.day!=t.daylight || !wide_reuse(work,r,masks) {
         work.taps.truncate(0)
         let view=wide_view(left,top,n,now,t,level,masks!=0)
-        for i in work.order {wide_lane(mut work.taps,r,view,work.roads[i.to_u64()])}
+        for i in work.order {
+            let span=work.roads[i.to_u64()]
+            if wide_asleep(mut work.gaps,r.traffic,view,span.id.to_u64()) {continue}
+            wide_lane(mut work.taps,r,view,span)
+        }
         work.masks=masks
         if masks!=0 {work.tiles=r.lot_ids}
         work.left=left
