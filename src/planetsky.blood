@@ -1,0 +1,104 @@
+namespace projector
+
+// Use one fixed screen origin throughout a pinch, drag or still view.
+// Through the oblique camera one vertical pixel spans more ground than
+// one horizontal pixel. Halve that pitch first. The final 2 x 2 field
+// retains the original whole-Earth rays.
+@derive(Copy)
+struct PlanetGrid {
+    x:i32=10,y:i32=10
+    across:u32=0,down:u32=0,coverage:u32=256
+}
+
+@inline
+priv fn planet_refine(alt:f64,start:f64,span:f64)->u32 {
+    (256.0*roof_curve((alt-start)/span)+0.5).to_u32()
+}
+
+fn planet_grid(alt:f64)->PlanetGrid {
+    let coverage=planet_refine(alt,450000.0,300000.0)
+    if coverage==0 {return PlanetGrid{}}
+    let vertical=planet_refine(alt,1350000.0,900000.0)
+    let horizontal=planet_refine(alt,3600000.0,2400000.0)
+    let g=PlanetGrid{x:4,y:4,coverage:coverage}
+    if vertical==256 {g.y=2} else {g.down=vertical}
+    if horizontal==256 {g.x=2} else {g.across=horizontal}
+    g
+}
+
+@derive(Copy)
+struct PlanetPose {
+    lens:EarthLens,axes:PlanetAxes,phase:MojavePhase,air:f64
+}
+
+// Both nested levels reuse every older ray. Add a midpoint only
+// when it contributes, so transitions need at most the finer grid.
+priv fn planet_sky_line(mut row:[u32],chart:[u8],regional:[u8],p:PlanetPose,
+        y:i32,step:i32,across:u32) {
+    let x=0i32
+    let a=planet_sample(chart,regional,p.lens,p.axes,p.phase,p.air,0,y)
+    while x<1280 {
+        let b=planet_sample(chart,regional,p.lens,p.axes,p.phase,p.air,x+step,y)
+        let i=x.to_u64()
+        row[i]=a
+        if step==2 {row[i+1]=twilight(b,a,128)}
+        else if step==4 {
+            let q=twilight(b,a,64)
+            let h=twilight(b,a,128)
+            let r=twilight(b,a,192)
+            if across!=0 {
+                let m=planet_sample(chart,regional,p.lens,p.axes,p.phase,p.air,x+2,y)
+                q=twilight(twilight(m,a,128),q,across)
+                h=twilight(m,h,across)
+                r=twilight(twilight(b,m,128),r,across)
+            }
+            row[i+1]=q
+            row[i+2]=h
+            row[i+3]=r
+        } else {
+            for k in 1i32..10 {row[i+k.to_u64()]=twilight(b,a,(k*256/10).to_u32())}
+        }
+        x+=step
+        a=b
+    }
+}
+
+priv fn planet_sky_pass(mut dst:[u32],chart:[u8],regional:[u8],p:PlanetPose,g:PlanetGrid) {
+    let top=[0u32;1280]
+    let middle=[0u32;1280]
+    let bottom=[0u32;1280]
+    planet_sky_line(mut top,chart,regional,p,0,g.x,g.across)
+    let y=0i32
+    while y<832 {
+        planet_sky_line(mut bottom,chart,regional,p,y+g.y,g.x,g.across)
+        if g.down!=0 {planet_sky_line(mut middle,chart,regional,p,y+2,g.x,g.across)}
+        for j in y..std.num.min(832,y+g.y) {
+            let start=j.to_u64()*1280
+            let f=((j-y)*256/g.y).to_u32()
+            for k in 0u64..320 {
+                let i=k*4
+                let a=std.simd.u32x4.load_slice(top,i)
+                let b=std.simd.u32x4.load_slice(bottom,i)
+                let color=la_four(b,a,f)
+                if g.down!=0 && j!=y {
+                    let m=std.simd.u32x4.load_slice(middle,i)
+                    let fine=if j==y+2 {m} else if j==y+1 {la_four(m,a,128)} else {la_four(b,m,128)}
+                    color=la_four(fine,color,g.down)
+                }
+                if g.coverage<256 {color=la_four(color,std.simd.u32x4.load_slice(dst,start+i),g.coverage)}
+                std.simd.u32x4.store_slice(color,mut dst,start+i)
+            }
+        }
+        top=bottom
+        y+=g.y
+    }
+}
+
+// The first two grids have different spacing. Interpolate their
+// colours at the same projected pixel, keeping only three scanlines.
+fn planet_sky(mut dst:[u32],chart:[u8],regional:[u8],q:EarthView) {
+    let p=PlanetPose{lens:earth_lens(q),axes:planet_axes(q.alt),phase:mojave_phase(q.ms),air:roof_curve(q.alt/2200000.0)}
+    let g=planet_grid(q.alt)
+    if g.coverage<256 {planet_sky_pass(mut dst,chart,regional,p,PlanetGrid{})}
+    planet_sky_pass(mut dst,chart,regional,p,g)
+}
