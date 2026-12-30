@@ -1,5 +1,7 @@
 # The Mojave from Earth
 
+[Open Earth](https://xberenguer.github.io/mini-world-blood/earth/) · [Download the 200 m globe with 96 skies](https://github.com/xberenguer/mini-world-blood/releases/download/earth-mojave-200-20261230/Earth.html) · [Get the native supplement](https://github.com/xberenguer/mini-world-blood/releases/download/earth-mojave-200-20261230/earth-mojave-200.bin)
+
 | February 5 · storm | February 12 · break in the clouds |
 | --- | --- |
 | <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707170160000,35100000,-117000000,560000,1"><img src="../gallery/weather-earth-mojave-storm.webp" alt="A connected cloud deck over the mountain passes and the basin" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707774960000,35100000,-117000000,560000,1"><img src="../gallery/weather-earth-mojave.webp" alt="Los Angeles, Las Vegas and the desert between them emerge under scattered cloud" width="100%"></a> |

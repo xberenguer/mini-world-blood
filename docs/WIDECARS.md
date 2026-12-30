@@ -55,6 +55,10 @@ can already contain frozen cars. Check the bake inputs before rollout.
   The overview inherits sparse corrections and gate visits through
   `rim_count` and `rim_booking`.
 
+See [a four-car transfer on a busy primary road](PRIMARYLIGHTS.md).
+The same camera and clock show where two simultaneous reductions once
+caused a jump in the night lights.
+
 ## Freeways with hourly profiles
 
 The checked VFO1 has eight open rank-seven directions without stops or
