@@ -35,6 +35,32 @@ The offline check uses the shipped files. Its week and year loops never run in t
 
 A normal Sunday-through-Saturday Pacific week starting 4 January 2026 checks for missing weekday and weekend demand on eligible Vegas directions. The LA replay sums each lane, then each hour, and requires seven times each positive daily budget. This gives 958,119,015 **directional path entries**, including estimates, before exceptional closures. A nonzero budget cannot prove arrival or visibility. Use the published route and street replays as well.
 
+## Short streets at district zoom
+
+Repeat the view at pan `350 2449`, UTC milliseconds `1798595987928`,
+field `777`. The December 26 VFO1 includes local directions outside
+the original city. A former distance test dropped 35,104 of 38,214
+eligible rank-one directions across the valley at this scale before
+looking for a car. A loop could fail because its ends were close.
+
+[Check the complete time window](../src/roadlocalcheck.blood) for each
+visible local direction against a replay with the gap cache bypassed.
+Eight camera and time samples cover 38,795 direction windows including
+repeats. At the reference time 78 previously excluded directions
+contribute samples to the traffic pass before the separate roof masks
+and final character fitting. A passing lamp can be too small to change
+a character. No fixed fixture, admission, lane or private access changed.
+Keep the five held pairs, the Knight Ranch trip and all counted profiles.
+
+The December 26 Nevada source includes 51,578 residential ways with
+positive mapped length and at least one potential car direction.
+15,450 of these have private access. A way may be part of a street.
+The inventory includes one-way, dead-end and gated streets. Neither
+an access tag nor a drawn surface establishes a trip. Audit the inner
+city, resident access and public through routes separately. In LA,
+retain the local trip index and check its visibility at the same ground
+scale. The VFO1 cache applies to the Vegas schedule only.
+
 ## Counter and branch checks
 
 **Las Vegas Boulevard.** The [saved NDOT 0030270 profile](../src/counters.blood) covers 6–13 May 2025, about 545 feet north of Flamingo. All 144 directional bins match the [original NDOT report](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0030270.pdf) using complete local dates, Monday through Thursday, Friday and weekend means with ties rounded to even. The model uses grouped historical hours. The old 384 starts per direction per hour describe the linked roster alone. Additional vehicles fill the remaining station budget after subtracting cars bound for the line. Coaches keep their separate paths. At the line, verify four distinct southbound positions and three northbound positions including the linked stream. Check lane tapers on both sides. Keep turn pockets out of through counts.
