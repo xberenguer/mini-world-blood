@@ -1,5 +1,14 @@
 # Road verification record
 
+## Inventory and movement
+
+Start with the [county register](VEHICLES.md). Count by key at one time.
+The [I-15 release and following checks](I15FLOW.md#arrival-patterns)
+count passages separately. A person going out and returning produces
+two crossings. A single car can also cross several counters.
+Neither road coverage nor a scheduled departure guarantees a readable
+pair of lights at a particular zoom.
+
 ## Las Vegas neighborhood round trips
 
 The optional desktop VNH1 layer owns the local portion of a round trip. It

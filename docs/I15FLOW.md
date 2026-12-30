@@ -50,11 +50,41 @@ streets with different controls.
   Follow the registered carriageway axis, easing from this contact
   over 26 rows. Continue through row 1536 on the joined survey.
 * Slots use absolute hours, including the repeated fall hour. At most
-  1370/h per added direction, with 40-60% in-slot jitter. The minimum
-  scheduled separation is 2101 ms. Two bounded pace corrections leave
-  over 1200 ms. The existing incident taper uses the mean retardation
-  of the adjacent streams. Lane 5 still drains during overnight work.
-  Keep full travel behind deck masks, including lamp and half-step taps.
+  1,370/h per added direction. The through release keeps at least
+  2,102 ms between slots. The two other streams reserve 2,450 ms.
+  Following can shorten those intervals after departure. The existing
+  incident taper uses the mean retardation of the adjacent streams.
+  Lane 5 still drains during overnight work. Keep full travel behind
+  deck masks, including lamp and half-step taps.
+
+## Arrival patterns
+
+[Each driver](../src/drivers.blood) has a usual time, direction and
+duration away. Linked drivers can miss a day. The middle stream pairs
+opposite crossings nine hours apart if both directional counts admit
+that driver. Check the [registration and week replay](VEHICLES.md)
+before adding demand or making any overlap available to another road.
+
+[Distribute spare time](../src/freewayrelease.blood) in longer waves
+and shorter lane groups. Preserve a characteristic time of day and
+vary the pattern within it. Never randomize by screen coordinates or
+drawing order. At each instant, [follow the preceding admitted driver](../src/freewayfollow.blood)
+including vehicles just outside the frame. Free cars can catch up and
+pass in an adjacent stream. A driver behind a slower vehicle in the same
+stream must give it room. This does not model discretionary lane changes.
+
+At the south edge of the original illustration (y = 832), compare the
+same booked trips with the earlier regular spacing. On Dec 29, 2026
+at 17:00 Pacific, the southbound schedule has 2,574 crossings in an
+hour. Counts in 10 s intervals range from 3 to 11, with 70 intervals
+of nine or more. The spacing control has 2,567, ranging from 4 to 10,
+with 23 such intervals. Trips can shift across the edges of the hour.
+At 02:00 the new schedule has 825, with 211 intervals of two or fewer.
+These are simulated bookings in ordinary conditions. Neither the
+[Spring Mountain data](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0030067.pdf)
+nor the [Flamingo data](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0030061.pdf)
+establish an observed distribution of 10 s gaps. The three streams
+still carry only part of the freeway flow.
 
 ## Replay
 
@@ -65,13 +95,16 @@ Run the focused Blood tests matching `I-15 middle`, `I-15 through`,
 unique ID and booking crossing each ground normal in the appropriate
 direction. Require a body pixel on both adjacent samples.
 
+The following is the historical comparison when the middle stream was
+introduced, before the current driver schedules.
+
 | Site | Old SB/NB | With through stream SB/NB | Total | Normalized two-way |
 |---|---|---|---:|---:|
 | 0030067 | 1366/1438 | 2524/2545 | 5069 | 11327 |
 | 0030061 | 1368/1437 | 2528/2545 | 5073 | 16493 |
 
 The same added tickets reach the next cut 62.822 or 62.930 seconds
-later. Hour boundaries therefore need not agree. In a full 2026 booking
+later. Hour boundaries therefore need not agree. In the earlier full 2026 booking
 check the mean increased from 51942 to 93714 per day. Both site
 totals remain higher, including every directional booking hour. This
 is partial recovery. The counters do not identify origins, destinations or
