@@ -1,0 +1,47 @@
+namespace projector
+
+// The same geographic compositor and glyph grid as the desktop. The
+// gallery stages public Earth, LA and MJV1 only. Skip private Valley tiles.
+priv fn gallery_atlas(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio,std.tasks.Tasks} {
+    if args.len()!=11 {return 2}
+    let .Some(q)=earth_args(["--earth-weather",args[1].clone(),args[2].clone(),
+        args[3].clone(),args[10].clone()]) else {return 2}
+    let .Some(col)=view_integer(args[4],0,511) else {return 2}
+    let .Some(row)=view_integer(args[5],1,236) else {return 2}
+    let .Some(cols)=view_integer(args[6],1,512-col) else {return 2}
+    let .Some(rows)=view_integer(args[7],1,237-row) else {return 2}
+    let .Some(count)=view_integer(args[8],1,120) else {return 2}
+    let .Some(step)=view_integer(args[9],0,15600000) else {return 2}
+    if q.alt<3008.0 || q.alt+step.to_f64()>15600000.0 || count*cols*rows>1600000 {return 2}
+    let clip=MapBox{left:col.to_i32()*5,right:(col+cols).to_i32()*5,
+        top:row.to_i32()*7-1,bottom:(row+rows).to_i32()*7-1}
+    let a=atlas_idle()
+    if !atlas_load(mut a) || a.ground.terrain.survey.len()!=MOJAVE_FILE || !a.surveyed || a.map.basin.len()!=LA_BASIN_BYTES || a.drive_ready {return 3}
+    let survey=move a.map
+    a.map=la_empty_survey()
+    let orders=std.sync.Channel<LaOrder>.new(1)
+    let edges=std.sync.Channel<LaOrder>.new(1)
+    let results=std.sync.Channel<LaSheet>.new(4)
+    let streets=LaStreetPool{enabled:false,requests:std.sync.Channel<LaStreetRequest>.new(1),
+        replies:std.sync.Channel<LaStreetBook>.new(1)}
+    defer std.sync.Channel.release(move orders)
+    defer std.sync.Channel.release(move edges)
+    defer std.sync.Channel.release(move results)
+    defer std.sync.Channel.release(move streets.requests)
+    defer std.sync.Channel.release(move streets.replies)
+    a.input=AtlasInput{mode:PLACE_EARTH}
+    let start=q.alt
+    for i in 0i64..count {
+        // Hold the date and selected point. Ease out and back in metres.
+        let t=0.5-0.5*std.f64.cos(2.0*std.f64.PI*i.to_f64()/count.to_f64())
+        q.alt=start+std.f64.round(t*step.to_f64())
+        let box=planet_window(q)
+        if box.near || valley_lamp_visible(q) {return 2}
+        a.input.pose.globe=q
+        a.input.dirty=true
+        if !atlas_frame(mut a,survey,orders,edges,results,streets,false,false,
+                q.ms,q.ms,i*16,box,[],[],[],Conditions{}) || !ascii_frame(a.scene.pixels) {return 4}
+        if ppm_region("frame-${i}.ppm",a.scene.pixels,clip)!=0 {return 6}
+    }
+    0
+}
