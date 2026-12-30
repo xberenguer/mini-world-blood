@@ -108,33 +108,71 @@ priv fn port_call(path:[(f64,f64,f64)],quay:PortBerth,pivot:f64,t:f64,depart:f64
     ship
 }
 
-// Pilot and assist craft work back and forth on opposite sides of
-// the approach. A curved return avoids snapping the heading at rest.
-priv fn port_launch_point(path:[(f64,f64,f64)],phase:f64,north:f64)->MapPin {
-    let at=0.5*(1.0-std.f64.cos(phase))*north
-    let hull=port_path(path,at,PortBerth{}).body
-    let across=59.0*std.f64.sin(phase)
-    MapPin{x:hull.e+across*hull.dn,y:hull.n-across*hull.de}
+// Match the carrier at the pilot boarding grounds on both legs. A
+// half-integer count of patrol laps reverses the pilot boat for the
+// departure. At each meeting the derivative matches the ship's speed.
+// The outbound leg spends another 360 seconds turning in the basin.
+priv fn port_pilot_point(path:[(f64,f64,f64)],long_beach:bool,t:f64)->MapPin {
+    let station=if long_beach {120.0f64} else {690.0}
+    let cycle=if long_beach {64800.0f64} else {72000.0}
+    let gap=if long_beach {50510.0f64} else {55700.0}
+    let since=if t<station {t-station+cycle} else {t-station}
+    let incoming=since<gap
+    let span=if incoming {gap} else {cycle-gap}
+    let age=if incoming {since} else {since-gap}
+    let turns=if incoming {if long_beach {37.0f64} else {41.0}}
+        else if long_beach {11.0} else {13.0}
+    let phase=age/425.0+la_101_taper(age/span)*(turns*std.f64.PI-span/425.0)
+        +(if incoming {0.0f64} else {std.f64.PI})
+    let sin=std.f64.sin(phase)
+    let at=station+425.0*sin
+    let body=port_path(path,at,PortBerth{}).body
+    if at<0.0 {
+        // Continue the straight offshore approach of the LB fairway.
+        let v=port_velocity(path,0,PortBerth{})
+        body.e+=v.x*at
+        body.n+=v.y*at
+    }
+    let alongside=if long_beach {30.0f64} else {28.0}
+    let across=(alongside+215.0*sin*sin*sin*sin)*std.f64.cos(phase)
+    MapPin{x:body.e+across*body.dn,y:body.n-across*body.de}
 }
 
-priv fn port_launch(path:[(f64,f64,f64)],ms:i64,tug:bool,end:f64)->PortShip {
-    let cycle=if tug {4200000i64} else {2780000i64}
-    let rate=std.f64.TAU/cycle.to_f64()
-    let phase=(ms%cycle).to_f64()*rate
-    let p=port_launch_point(path,phase,end)
-    let a=port_launch_point(path,phase-rate*500.0,end)
-    let b=port_launch_point(path,phase+rate*500.0,end)
+priv fn port_pilot(path:[(f64,f64,f64)],long_beach:bool,t:f64)->PortShip {
+    let p=port_pilot_point(path,long_beach,t)
+    let a=port_pilot_point(path,long_beach,t-0.5)
+    let b=port_pilot_point(path,long_beach,t+0.5)
     let dx=b.x-a.x
     let dy=b.y-a.y
     let speed=std.f64.sqrt(dx*dx+dy*dy)
-    let h=PortBerth{e:p.x,n:p.y,de:dx/speed,dn:dy/speed,
-        length:if tug {29.0} else {20.0},width:if tug {11.0} else {6.0}}
-    PortShip{body:h,kind:if tug {4} else {5},speed:speed}
+    let h=PortBerth{e:p.x,n:p.y,de:dx/speed,dn:dy/speed,length:19.3,width:6.0}
+    PortShip{body:h,kind:5,speed:speed,paint:if long_beach {1} else {0}}
+}
+
+// One tractor tug per modeled call. Stay on the open side of the
+// vessel through the final lateral move. Leave the deck clear once
+// the line crew secures the ship, well before container handling.
+priv fn port_assist(ship:PortShip,long_beach:bool,t:f64)->PortShip {
+    let gate=if long_beach {1300.0f64} else {1190.0}
+    let arrive=if long_beach {3890.0f64} else {2820.0}
+    let depart=if long_beach {46500.0f64} else {53900.0}
+    let inbound=std.f64.min(t-(gate-150.0),arrive+240.0-t)
+    let outbound=std.f64.min(t-(depart-240.0),depart+arrive+360.0-gate+150.0-t)
+    let gain=la_101_taper(std.f64.max(inbound,outbound)/150.0)
+    let side=if long_beach { -35.0f64} else {39.0}
+    let q=ship.body
+    let h=PortBerth{e:q.e+q.dn*side,n:q.n-q.de*side,de:q.de,dn:q.dn,length:29.0,width:11.0}
+    PortShip{body:h,kind:4,speed:ship.speed,paint:if long_beach {1} else {0},alpha:gain}
 }
 
 priv fn port_model(mut ships:[PortShip],ms:i64)->u64 {
     if ships.len()<44 {return 0}
     let slots=port_slots()
+    let la_ms=(ms%72000000+72000000-1798513308000i64%72000000)%72000000
+    let lb_ms=(ms%64800000+64800000-1798513208000i64%64800000)%64800000
+    let la=la_ms.to_f64()*0.001
+    let lb=lb_ms.to_f64()*0.001
+    let assists=[PortShip{};2]
     let count=0u64
     for i in 0u64..slots.len() {
         let h=slots[i]
@@ -142,16 +180,18 @@ priv fn port_model(mut ships:[PortShip],ms:i64)->u64 {
         if i==14 {
             h.de= -h.de
             h.dn= -h.dn
-            let elapsed=(ms%72000000+72000000-1798513308000i64%72000000)%72000000
-            p=port_call(PORT_LA,h,1820.0,elapsed.to_f64()*0.001,53900.0)
+            let elapsed=la_ms
+            p=port_call(PORT_LA,h,1820.0,la,53900.0)
+            assists[0]=port_assist(p,false,la)
             if p.state==1 {
                 p.body.since=ms-elapsed+2820000
                 p.body.until=ms-elapsed+53900000
             }
         }
         if i==20 {
-            let elapsed=(ms%64800000+64800000-1798513208000i64%64800000)%64800000
-            p=port_call(PORT_LB,h,2700.0,elapsed.to_f64()*0.001,46500.0)
+            let elapsed=lb_ms
+            p=port_call(PORT_LB,h,2700.0,lb,46500.0)
+            assists[1]=port_assist(p,true,lb)
             if p.state==1 {
                 p.body.since=ms-elapsed+3890000
                 p.body.until=ms-elapsed+46500000
@@ -180,11 +220,16 @@ priv fn port_model(mut ships:[PortShip],ms:i64)->u64 {
             state:2,paint:j.to_i32()}
         count+=1
     }
-    ships[count]=port_launch(PORT_LA,ms,false,1795.0)
-    ships[count+1]=port_launch(PORT_LA,ms+780000,true,1720.0)
-    ships[count+2]=port_launch(PORT_LB,ms+195000,false,2030.0)
-    ships[count+3]=port_launch(PORT_LB,ms+443000,true,2110.0)
-    count+4
+    ships[count]=port_pilot(PORT_LA,false,la)
+    ships[count+1]=port_pilot(PORT_LB,true,lb)
+    count+=2
+    for p in assists {
+        if p.alpha>0.0 {
+            ships[count]=p
+            count+=1
+        }
+    }
+    count
 }
 
 priv fn port_snapshot(mut ships:[PortShip],ms:i64,data:[u8])->u64 {

@@ -151,3 +151,74 @@ test "Port traffic draws moving printable ships, replays exactly and synchronize
     assert port_dispatch(mut b,d,v,l,ms,rx,[],mut moored)==0
     assert port_dispatch(mut b,d,v,l,ms+18000,rx,[],mut moored)==26
 }
+
+priv fn port_check_support(path:[(f64,f64,f64)],lb:bool,q:PortBerth,pivot:f64,
+        station:f64,end:f64,depart:f64,cycle:f64) {
+    for tick in [station,depart+end+360.0-station] {
+        let ship=port_call(path,q,pivot,tick,depart)
+        let pilot=port_pilot(path,lb,tick)
+        let h=ship.body
+        let p=pilot.body
+        let e=p.e-h.e
+        let n=p.n-h.n
+        let starboard=e*h.dn-n*h.de
+        let along=e*h.de+n*h.dn
+        let gap=starboard-0.5*(h.width+p.width)
+        assert std.f64.abs(along)<0.01 && gap>1.8 && gap<3.0
+        assert p.de*h.de+p.dn*h.dn>0.999
+        assert std.f64.abs(pilot.speed-ship.speed)<0.01
+        assert pilot.kind==5 && pilot.state==0
+    }
+    let prev=port_pilot(path,lb,0.0)
+    for t in 1i32..(cycle.to_i32()+1) {
+        let p=port_pilot(path,lb,t.to_f64())
+        let e=p.body.e-prev.body.e
+        let n=p.body.n-prev.body.n
+        assert e*e+n*n<38.0 && p.speed>0.39 && p.speed<6.16
+        assert p.body.de*prev.body.de+p.body.dn*prev.body.dn>0.995
+        prev=p
+    }
+    for tick in [end-100.0,end,depart,depart+end-pivot+160.0] {
+        let ship=port_call(path,q,pivot,tick,depart)
+        let tug=port_assist(ship,lb,tick)
+        let e=tug.body.e-ship.body.e
+        let n=tug.body.n-ship.body.n
+        let spacing=std.f64.sqrt(e*e+n*n)
+        assert tug.kind==4 && tug.alpha==1.0 && tug.speed==ship.speed
+        assert spacing>0.5*(tug.body.width+ship.body.width)+3.0
+        assert std.f64.abs(e*ship.body.de+n*ship.body.dn)<0.001
+    }
+    let berth=port_call(path,q,pivot,end+300.0,depart)
+    assert port_assist(berth,lb,end+300.0).alpha==0.0
+    assert port_assist(berth,lb,depart-300.0).alpha==0.0
+}
+
+test "Port traffic pilots rendezvous to starboard on each leg and tugs clear the work window" {
+    let slots=port_slots()
+    let q=slots[14]
+    q.de= -q.de
+    q.dn= -q.dn
+    port_check_support(PORT_LA,false,q,1820.0,690.0,2820.0,53900.0,72000.0)
+    port_check_support(PORT_LB,true,slots[20],2700.0,120.0,3890.0,46500.0,64800.0)
+}
+
+test "Port traffic work and anchor lamps switch with status, duty and daylight" {
+    let day=la_sunlight(1798478546000)
+    let night=la_sunlight(1798513998000)
+    let v=LaView{zoom:6.7}
+    let body=PortBerth{de:0.0,dn:1.0,length:189.0,width:28.0}
+    let p=port_deck(v,body,1.0)
+    let g=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(g.len(),0u16)
+    let count=[0i32;4]
+    for k in 0u64..4 {
+        let l=if k==3 {day} else {night}
+        let ship=PortShip{body:body,state:(k%3).to_i32(),kind:2}
+        port_lamps(mut g,d,v,l,p,ship,7.0)
+        for j in 0u64..g.len() {
+            if g[j]!=0 {count[k]+=1}
+            g[j]=0
+        }
+    }
+    assert count[0]>0 && count[1]>count[0] && count[2]>count[1] && count[3]==0
+}

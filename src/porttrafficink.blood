@@ -34,10 +34,17 @@ priv fn port_box(mut g:[u32],d:[u16],p:PortDeck,a:f64,b:f64,u:f64,v:f64,
         ink,power)
 }
 
-priv fn port_bow(mut g:[u32],d:[u16],p:PortDeck,h:f64,ink:u32) {
+priv fn port_bow(mut g:[u32],d:[u16],p:PortDeck,kind:i32,h:f64,ink:u32) {
     let x=[ -0.5f64, -0.465, -0.38,0.33,0.405,0.469,0.50]
     let y=[0.29f64,0.46,0.5,0.5,0.43,0.25,0.018]
+    if kind==2 {y=[0.35,0.47,0.5,0.5,0.47,0.33,0.13]}
+    if kind==4 {y=[0.24,0.4,0.5,0.5,0.46,0.36,0.16]}
+    if kind==5 {y=[0.42,0.45,0.5,0.4,0.29,0.14,0.018]}
     let side=twilight(ink,0x0a0c17,171)
+    let stern= -0.5*p.length
+    let beam=y[0]*p.beam
+    la_plane(mut g,d,port_pin(p,stern, -beam*0.93,0.0),port_pin(p,stern,beam*0.93,0.0),
+        port_pin(p,stern,beam,h),port_pin(p,stern, -beam,h),side,p.alpha)
     for i in 0u64..6 {
         let a=x[i]*p.length
         let b=x[i+1]*p.length
@@ -87,20 +94,41 @@ priv fn port_containers(mut g:[u32],d:[u16],p:PortDeck,l:BasinLight,paint:i32,h:
 
 priv fn port_wake(mut g:[u32],d:[u16],v:LaView,l:BasinLight,p:PortDeck,ship:PortShip,ms:i64) {
     if ship.state!=0 || ship.speed<0.38 {return}
-    let gain=la_101_taper((ship.speed-0.38)/4.5)*p.alpha.to_f64()
-    let extent=std.f64.min(p.length*1.5,ship.speed*13.5)
-    let ink=sun_pixel(0xd3ddcd,0x344a57,l.sky)
-    let t=(ms%7600).to_f64()/7600.0
+    // Slow displacement vessels leave divergent crests bounded by the
+    // Kelvin half-angle, atan(1/sqrt(8)). The wash decays downstream.
+    let gain=la_101_taper((ship.speed-0.38)/4.1)*p.alpha.to_f64()
+    let extent=std.f64.min(p.length*2.2,ship.speed*18.0)
+    let ink=sun_pixel(0xd5e0d2,0x526575,l.sky)
+    let foam=sun_pixel(0xb7ceca,0x384a55,l.sky)
+    let period=if ship.kind==5 {1580i64} else if ship.kind==4 {1890} else {2960}
+    let c=(ms%period).to_f64()/period.to_f64()
+    let z=std.f64.clamp(p.beam*0.083,0.92,2.25)
     for side in [ -1.0f64,1.0] {
-        let a=port_pin(p, -0.44*p.length,p.beam*side*0.4,0.0)
-        let b=port_pin(p, -0.50*p.length-extent,(p.beam*0.4+extent*0.27)*side,0.0)
-        la_brush(mut g,d,v,a,b,p.up*1.35,ink,(gain*0.57).to_i32(),false)
-        for j in 0i32..9 {
-            let u=(j.to_f64()+t)/9.0
-            let s= -0.50*p.length-u*extent
-            let w=p.beam*side*0.28*(0.15+0.85*u)
-            la_brush(mut g,d,v,port_pin(p,s,0.0,0.0),port_pin(p,s-0.1*extent,w,0.0),
-                p.up*(0.9+u*3.4),ink,(gain*0.79*(1.0-u)).to_i32(),false)
+        let start=p.beam*side
+        let m=0.35355339*side
+        // Small bow crests emerge from the flare of a moving hull.
+        la_brush(mut g,d,v,port_pin(p,0.446*p.length,start*0.29,1.0),
+            port_pin(p,0.34*p.length,start*0.57,0.0),p.up*z,ink,(gain*0.82).to_i32(),false)
+        // A continuous propeller wash underlies the moving broken foam.
+        for j in 0i32..5 {
+            let u=0.2*j.to_f64()
+            let x= -0.474*p.length-u*extent
+            let wash=start*(0.095+u*0.087)
+            let weight=(gain*0.44*(1.0-u)).to_i32()
+            la_brush(mut g,d,v,port_pin(p,x,wash,0.0),port_pin(p,x-0.213*extent,wash*1.12,0.0),
+                p.up*(z*1.5+p.beam*(0.14+u*0.129)),foam,weight,false)
+        }
+        for j in 0i32..6 {
+            let u=(j.to_f64()+c)/6.0
+            let x= -0.46*p.length-u*extent
+            let y=start*0.37+u*extent*m
+            let wave=la_101_taper(8.0*u)*(1.0-u)
+            la_brush(mut g,d,v,port_pin(p,x+0.04*extent,y-0.078*extent*m,0.0),
+                port_pin(p,x-0.1*extent,y+0.045*extent*m,0.0),p.up*z,
+                ink,(gain*wave*0.85).to_i32(),false)
+            let plume=start*(0.08+u*0.12)+0.16*u*extent*m
+            la_brush(mut g,d,v,port_pin(p,x,plume,0.0),port_pin(p,x-0.116*extent,plume*0.47,0.0),
+                p.up*z*(1.4+u*1.7),foam,(gain*wave*0.72).to_i32(),false)
         }
     }
 }
@@ -176,7 +204,10 @@ priv fn port_ship(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ship:PortShip,ms:i64
     if gain<0.002 {return false}
     let p=port_deck(v,h,gain)
     let palette=[0x263949u32,0x345978,0x802f2c,0x3e6656,0x5a6c6d,0xae5944]
-    let hull=if ship.kind==3 {0xe2e3dcu32} else if ship.kind==5 {0xf08039}
+    let hull=if ship.kind==3 {0xe2e3dcu32} else if ship.kind==5 {
+        if ship.paint==0 {0x202730u32} else if ship.paint==1 {0xe2b637} else {0x495159}
+    } else if ship.kind==4 {if ship.paint%2==1 {0x24645bu32} else {0x914339}}
+        else if ship.kind==2 {if ship.paint%2==1 {0x945549u32} else {0x50746e}}
         else {palette[(ship.paint%6).to_u64()]}
     let deck=std.f64.min(if ship.kind==1 {9.5f64} else {7.0},h.width*0.27)
     let body=sun_pixel(hull,twilight(hull,0x101526,51),l.sky)
@@ -185,15 +216,21 @@ priv fn port_ship(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ship:PortShip,ms:i64
     port_wake(mut g,d,v,l,p,ship,ms)
     if l.strength>0 {
         let cast=deck+(if ship.kind==1 {12.0f64} else {2.0})
-        let dx=cast*v.zoom*l.shift.x
-        let dy=cast*v.zoom*l.shift.y
         let a=port_pin(p,h.length*0.36,0.0,0.0)
         let b=port_pin(p, -h.length*0.4,0.0,0.0)
-        la_brush(mut g,d,v,MapPin{x:a.x+dx,y:a.y+dy},MapPin{x:b.x+dx,y:b.y+dy},
-            h.width*p.up,0x10171f,l.strength*p.alpha/245,false)
+        for i in 1i32..5 {
+            let depth=cast*v.zoom*i.to_f64()*0.25
+            let dx=depth*l.shift.x
+            let dy=depth*l.shift.y
+            la_brush(mut g,d,v,MapPin{x:a.x+dx,y:a.y+dy},MapPin{x:b.x+dx,y:b.y+dy},
+                h.width*p.up,0x10171f,l.strength*p.alpha/535,false)
+        }
     }
-    la_brush(mut g,d,v,stern,bow,h.width*p.up,body,p.alpha,false)
-    port_bow(mut g,d,p,deck,body)
+    // Subpixel centerlines fade out as the tapered hull takes over.
+    if p.detail<p.alpha {
+        la_brush(mut g,d,v,stern,bow,h.width*p.up*0.62,body,p.alpha-p.detail,false)
+    }
+    port_bow(mut g,d,p,ship.kind,deck,body)
     if p.detail>0 {
         if ship.kind==1 {port_containers(mut g,d,p,l,ship.paint,deck)}
         if ship.kind==2 {
@@ -208,29 +245,10 @@ priv fn port_ship(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ship:PortShip,ms:i64
             la_brush(mut g,d,v,port_pin(p, -h.length*0.31,0.0,deck+1.2),
                 port_pin(p,h.length*0.35,0.0,deck+1.2),p.up*2.6,pipe,p.detail,false)
         }
+        port_fittings(mut g,d,v,l,p,ship.kind,deck)
         port_bridge(mut g,d,v,l,p,ship.kind,deck)
     }
-    let dark=(65536-l.level)*p.alpha/65536
-    if dark>0 {
-        let height=deck+std.f64.min(h.width*0.55,26.0)
-        if ship.state==0 {
-            port_light(mut g,d,p,0.32*h.length, -0.46*h.width,deck+2.0,0xff453a,dark)
-            port_light(mut g,d,p,0.32*h.length,0.46*h.width,deck+2.0,0x31ef94,dark)
-            port_light(mut g,d,p,0.38*h.length,0.0,deck+4.0,0xfff4da,dark)
-            if h.length>=50.0 {port_light(mut g,d,p, -0.31*h.length,0.0,height+6.0,0xfff5db,dark)}
-        }
-        if ship.state==2 {
-            port_light(mut g,d,p,0.41*h.length,0.0,deck+7.0,0xfff9df,dark)
-            port_light(mut g,d,p, -0.42*h.length,0.0,deck+4.0,0xfff9df,dark)
-        }
-        if h.length>75.0 {
-            let side=if p.star.y>0.0 {1.0f64} else { -1.0}
-            for j in 0i32..5 {
-                let x=(0.17*j.to_f64()-0.34)*h.length
-                port_light(mut g,d,p,x,h.width*side*0.46,deck+1.0,0xffde9f,dark*2/3)
-            }
-        }
-    }
+    if l.level<65536 {port_lamps(mut g,d,v,l,p,ship,deck)}
     true
 }
 
@@ -243,10 +261,27 @@ fn port_traffic_sample(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,data:[u8
 }
 
 priv fn port_draw(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,ships:[PortShip])->i32 {
+    if ships.len()>128 {return 0}
     let seen=0i32
     port_signals(mut g,d,v,l,ms)
+    // A far-side pilot or assisting tug can be hidden by container
+    // stacks. Sort by waterline rather than the incoming report order.
+    let order=[0u64;128]
+    let depth=[0.0f64;128]
     for i in 0u64..ships.len() {
-        if port_ship(mut g,d,v,l,ships[i],ms) {seen+=1}
+        let hull=ships[i].body
+        let y=la_xy(v,hull.e,hull.n,0.0).y
+        let j=i
+        while j>0 && depth[j-1]>y {
+            order[j]=order[j-1]
+            depth[j]=depth[j-1]
+            j-=1
+        }
+        order[j]=i
+        depth[j]=y
+    }
+    for i in 0u64..ships.len() {
+        if port_ship(mut g,d,v,l,ships[order[i]],ms) {seen+=1}
     }
     seen
 }
