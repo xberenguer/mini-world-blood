@@ -6,6 +6,20 @@
 
 ## 29 December 2026
 
+### Mojave · Measured terrain outside the highway corridor
+
+The [geographic desktop](docs/world/ATLASTERRAIN.md) can use the full
+384 × 320 km base with independent 50 m relief and ground color. The
+[Black Mountains comparison](docs/world/MOJAVERELIEF.md#black-mountains-at-25-m)
+adds one optional 16 × 16 km USGS page to the offline regional viewer.
+
+All 31 geographic desktop samples matched on Linux and macOS. The regional
+page passed 52 road and 63 material, weather and terrain comparisons with
+the native renderer. Offline Chrome verified zoom focus, clock, pointer
+input, resize, retry and restart. The new pack rebuilt byte for byte.
+Next compare distant exposure at 104 km, measure the cost of broad views
+and extend verified fine coverage without inventing detail.
+
 ### Los Angeles · Shoreline and harbor movements
 
 [Follow the pilots and unload a ship at Berth 404](docs/la/HARBOR.md).

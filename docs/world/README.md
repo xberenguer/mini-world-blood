@@ -34,9 +34,9 @@ replaces `earth.ppm` after verifying every glyph. In the examples the camera
 stays over Los Angeles from daylight into the night. Try either pole or the
 date line. A ray that misses the planet leaves the camera where it was.
 
-[Explore the Mojave offline](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-regional-20261229/Regional.html). Open the downloaded file, select Charleston Peak or Telescope Peak and change the hour. The [50 m surface](MOJAVERELIEF.md) covers 122,880 km², including terrain far from the freeway. Compare [seven connected paths](MOJAVENETWORK.md) or select your own stops. The separate drive simulates one car.
+[Explore the Mojave offline](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-fine-20261230/Regional.html). Open the downloaded file, select Charleston Peak or Telescope Peak and change the hour. The [50 m surface](MOJAVERELIEF.md) covers 122,880 km², including terrain far from the freeway. Compare [seven connected paths](MOJAVENETWORK.md) or select your own stops. The separate drive simulates one car.
 
-New builds with **Layers & info** can also show [50 m ground colour and historical weather](MOJAVEMATERIAL.md#compare-the-same-place-offline). Compare the salt bed at Bristol Dry Lake or two February afternoons in Los Angeles. The December 29 download above uses the original three files.
+New builds with **Layers & info** can also show [50 m ground colour and historical weather](MOJAVEMATERIAL.md#compare-the-same-place-offline). Compare the salt bed at Bristol Dry Lake or two February afternoons in Los Angeles. The viewer includes the base map, 50 m relief and seven routes. Load the [25 m Black Mountains survey](MOJAVERELIEF.md#black-mountains-at-25-m) for the closest regional views. The [desktop globe](ATLASTERRAIN.md) can also use 50 m survey files between cities.
 
 With [all three survey files](https://github.com/xberenguer/mini-world-blood/releases/tag/mojave-regional-20261229) in the current directory, use these examples for the surrounding roads, the long route through Kelso and a position 176,124 m from its start.
 
