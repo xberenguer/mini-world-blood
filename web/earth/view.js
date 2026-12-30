@@ -276,7 +276,39 @@ function addComparisons() {
   }
 }
 
+let detailStatus;
+function showDetail(state) {
+  if (state===detailStatus) return;
+  detailStatus=state;
+  $('detailPick').hidden = state!=='local' && state!=='missing';
+  $('detailNote').textContent = state==='ready' ? 'The 200 m detail survey is ready.' :
+    state==='pending' ? 'The 200 m survey loads when approaching the region.' :
+    state==='loading' ? 'Loading the 200 m survey…' :
+    state==='missing' ? 'Using 800 m terrain. Choose a verified 200 m survey to retry.' : '';
+}
+$('detailFile').onchange = async e => {
+  const input=e.target, item=input.files[0];
+  if (!item) return;
+  input.disabled=true;
+  try {
+    if (item.size!==12288068) throw new Error();
+    const bytes=await item.arrayBuffer();
+    worker.postMessage({kind:'attach',bytes},[bytes]);
+  } catch {
+    input.disabled=false;
+    showDetail('missing');
+  } finally {
+    input.value='';
+  }
+};
+
 function receive({data:f}) {
+  if (f.detail) showDetail(f.detail);
+  if (f.kind==='detail') {
+    $('detailFile').disabled=false;
+    if (f.detail==='ready') request(false);
+    return;
+  }
   if (f.kind === 'error') return fail(f.message);
   if (f.kind === 'ready') {
     ready = true;
@@ -454,8 +486,13 @@ function openViewer() {
     try { records=JSON.parse(t.dataset.records); } catch { records=[]; }
     return {hour,records,...file(t)};
   });
-  const transfer = [...files,...history].filter(f => f.bytes).map(f => f.bytes);
-  const message = {kind:'start',files,history};
+  let detail;
+  const supplement = document.querySelector('script[data-detail]');
+  if (supplement) {
+    try { detail=file(supplement); } catch { supplement.remove(); }
+  }
+  const transfer = [...files,...history,detail].filter(f => f?.bytes).map(f => f.bytes);
+  const message = {kind:'start',files,history,detail};
   if (!replaying && canvas.transferControlToOffscreen && typeof OffscreenCanvas !== 'undefined') {
     message.canvas = canvas.transferControlToOffscreen();
     transfer.push(message.canvas);

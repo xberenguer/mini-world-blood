@@ -1,12 +1,13 @@
 'use strict';
 // The worker moves only clocks, gestures and complete frames across the
 // boundary. Blood owns geography, surface sampling, light and every glyph.
-const sizes = [0,58321092,8306464,492064,7865376,3264068];
+const sizes = [0,58321092,8306464,492064,7865376,3264068,12288068];
+const detailDigest = "39c8dd6d2d246b55f56c6714d7cf7bc1399efc3a3efc33c362477a99d0c07968";
 let wasm, stack, layers, current, display, started, stopped = false;
 const env = {
   earth_web_read(part, pointer, length) {
     if (part===8 && length===0) return current?.period?.length || 0;
-    if (part===7 && length===0) return layers[7] ? 1 : 0;
+    if ((part===7 || part===9) && length===0) return layers[part] ? 1 : 0;
     const field = part===4 ? 'model' : part===5 ? 'fine' : part===6 ? 'west' : part===8 ? 'period' : null;
     const bytes = field ? current?.[field] : layers[part];
     if (!bytes || length !== bytes.length) return 0;
@@ -34,7 +35,8 @@ const env = {
     if (length !== 2560*1664) throw new Error('Invalid Earth projection.');
     const rgba = new Uint8ClampedArray(wasm.memory.buffer,pointer,4*length);
     const {ms,draft} = current;
-    const info = {kind:'frame',ms,draft,lat,lon,alt,east,north,vegasX,vegasY,weather,goes};
+    previousPose = [lat,lon,alt];
+    const info = {kind:'frame',ms,draft,detail:detailState,lat,lon,alt,east,north,vegasX,vegasY,weather,goes};
     if (display) display.putImageData(new ImageData(rgba,2560,1664),0,0);
     else info.bytes = rgba.slice();
     info.elapsed = performance.now()-started;
@@ -111,6 +113,10 @@ async function decode({size,digest,href,bytes},index,signal) {
   }
   if (pos !== size) throw new Error('Incomplete grid.');
   const raw = index === 1 ? unpackEarth(out) : out;
+  return checked(raw,digest);
+}
+
+async function checked(raw,digest) {
   const sha = await crypto.subtle.digest('SHA-256',raw);
   const hex = Array.from(new Uint8Array(sha),v => v.toString(16).padStart(2,'0')).join('');
   if (digest !== hex) throw new Error('Grid verification failed.');
@@ -186,6 +192,50 @@ async function selectHour(data) {
   }
 }
 
+// Only estimate whether a transfer is useful. Blood still computes the
+// actual camera, footprint, colour and altitude blend. Do not start the
+// extra survey on a global visit or make a gesture wait on a download.
+let previousPose = [0,0,15600000], detailFile, detailFlight, detailState = 'none';
+async function selectDetail(data) {
+  if (!detailFile || detailState==='ready') return;
+  let [lat,lon,alt] = previousPose;
+  for (const c of data.commands) {
+    if (c[0]===1) [,lat,lon,alt] = c;
+    else if (c[0]===2) alt = c[5];
+  }
+  if (alt>=500000 || lat<29000000 || lat>41000000 || lon< -125000000 || lon> -109000000) return;
+  if (!detailFlight) {
+    const controller = new AbortController();
+    const timer = setTimeout(()=>controller.abort(),8000);
+    detailState = 'loading';
+    detailFlight = decode(detailFile,6,controller.signal).then(raw=>{
+      layers[9] = raw;
+      detailState = 'ready';
+    }).catch(()=>{
+      detailState = 'missing';
+    }).finally(()=>{
+      clearTimeout(timer);
+      detailFile = null;
+      detailFlight = null;
+    });
+  }
+  if (!data.draft && alt<320000) await detailFlight;
+}
+
+// A manually selected supplement stays in this worker for this tab only.
+// On failure the verified survey still renders and another file can be tried.
+async function attachDetail(bytes) {
+  if (detailState!=='missing' && detailState!=='local') return;
+  try {
+    if (!(bytes instanceof ArrayBuffer) || bytes.byteLength!==sizes[6]) throw new Error();
+    layers[9] = await checked(new Uint8Array(bytes),detailDigest);
+    detailState = 'ready';
+  } catch {
+    detailState = 'missing';
+  }
+  postMessage({kind:'detail',detail:detailState});
+}
+
 self.onmessage = async ({data}) => {
   if (stopped) return;
   try {
@@ -203,6 +253,10 @@ self.onmessage = async ({data}) => {
       const [module,earth,clouds,mojave] = await Promise.all([jobs[0],jobs[1],optional,land]);
       layers = [earth,...clouds];
       layers[7] = mojave;
+      if (mojave) {
+        if (data.detail?.size===sizes[6] && data.detail.digest===detailDigest) detailFile=data.detail;
+        detailState=detailFile ? 'pending' : 'local';
+      }
       const init = await WebAssembly.instantiate(module,{env});
       wasm = init.instance.exports;
       wasm.__wasm_call_ctors?.();
@@ -220,9 +274,11 @@ self.onmessage = async ({data}) => {
         return {ms:1000*b.getUint32(32,true),observed:b.getUint32(36,true),arrival:b.getUint32(48,true),
           valid:g.getUint32(36,true),cycle:g.getUint32(44,true),posted:g.getUint32(48,true)};
       }) : historyIndex(data.history);
-      postMessage({kind:'ready',weather:pinned.length > 0,pinned,mojave:!!mojave});
+      postMessage({kind:'ready',weather:pinned.length > 0,pinned,mojave:!!mojave,detail:detailState});
+    } else if (data.kind === 'attach' && wasm) {
+      await attachDetail(data.bytes);
     } else if (data.kind === 'view' && wasm) {
-      if (data.weather && historyHours.size) await selectHour(data);
+      await Promise.all([selectDetail(data),data.weather && historyHours.size ? selectHour(data) : null]);
       current = data;
       started = performance.now();
       wasm.asyncify_start_rewind(stack);
