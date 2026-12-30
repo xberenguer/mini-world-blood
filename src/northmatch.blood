@@ -1,0 +1,172 @@
+namespace projector
+
+// Only these three (VFO1 key, slot) pairs meet VFI1 on the same
+// directional centreline at y=-1664. The other NB slot misses by 3.65 m.
+// No new reservations. This is a modeled association of existing ones.
+const NORTH_SOUTH_KEY:i64=573115781
+const NORTH_NORTH_KEY:i64=1903053110
+const NORTH_PAIR_MS:i64=1050
+
+@derive(Copy)
+struct NorthMatch {
+    token:i64=0,cut:i64=0,id:i32=0,paint:i32=0
+}
+
+struct NorthBook {
+    enabled:bool=false
+    rows:Vec<NorthMatch>=Vec.with_capacity<NorthMatch>(0)
+}
+
+// The loaders checked the actual CRCs once. No scan, fallback pairing,
+// or retiming on a city-only installation or a different edition.
+fn north_match_ready(map:South,vfo:[u8])->bool {
+    if map.survey_time!=CITY_TRAFFIC_STAMP || vfo.len()!=RIM_SIZE ||
+            std.bytes.load_u32_le(vfo,32)!=56831826 {return false}
+    let .Some(n)=map.north else {return false}
+    let .Some(raw)=n.freeway else {return false}
+    let .Some(cover)=n.cover else {return false}
+    if cover.len()!=NORTH_BAND || raw.len()!=NEON_BYTES ||
+            std.bytes.load_u32_le(raw,16)!=987102922 {return false}
+    north_outer_ready(vfo)
+}
+
+fn north_outer_ready(vfo:[u8])->bool {
+    if vfo.len()!=RIM_SIZE || std.bytes.load_u32_le(vfo,32)!=56831826 {return false}
+    for (id,key,anchor) in [(14512u64,NORTH_SOUTH_KEY,600482i64),(22609,NORTH_NORTH_KEY,694618)] {
+        let r=rim_route(vfo,id)
+        if r.key!=key || r.anchor!=anchor || r.rank!=7 || r.count!=2 || r.stops!=0 ||
+                r.exact || r.pending || r.leg!=0 || vfo[RIM_ROUTES+32*id+28]!=4 {return false}
+    }
+    true
+}
+
+@inline
+fn north_pair_lane(key:i64,slot:i32)->i32 {
+    if key==NORTH_SOUTH_KEY {if slot==0 {4} else if slot==1 {2} else {0}}
+    else if key==NORTH_NORTH_KEY && slot==0 {7} else {0}
+}
+
+// Milliseconds along the actual offset curve, then relative to the
+// illustrated start. Storage of the two southbound VFI1 lanes is reversed.
+@inline
+fn north_outer_tick(lane:i32)->i64 {
+    if lane==4 {1272093} else if lane==2 {1272048} else {10103}
+}
+
+@inline
+fn north_city_tick(lane:i32)->i64 {
+    if lane==4 { -247989} else if lane==2 { -285279} else {354760}
+}
+
+// A gap on a shorter booking roster is not a verified interchange.
+// Leave enough time after the previous northbound endpoint for the
+// opposite exterior journey (1284793 ms), plus a modeled 30 s reserve.
+// NB 7 has at least 8 h to the next start by construction.
+fn north_reachable(lane:i32,car:CarTrip,outer_start:i64)->bool {
+    if lane==7 {return true}
+    let ticket=freeway_ticket(car.start,lane)
+    let plan=car_plan(ticket,lane)
+    if plan.id!=car.id {return false}
+    let prior=if plan.home {plan.first} else {plan.first-plan.rotation+plan.visit}
+    let finish=freeway_trip_start(prior,lane^1)+neon_contact(lane^1)+
+        (if lane==2 {286764i64} else {249306})
+    finish+1315000<=outer_start-365
+}
+
+// The nearest two reservations may straddle an absolute hour (including
+// the repeated Pacific hour). Zero-volume neighbours require no guard.
+fn north_space(data:[u8],r:RimRoute,h:RimHour,slot:i32,n:i64,
+        trip:RimPass,delta:i64)->bool {
+    if delta==0 {return true}
+    let sign=if delta>0 {1i64} else { -1i64}
+    let j=trip.ticket-rim_pass_key(h,r,slot)+sign
+    let other=h
+    let size=n
+    if j<0 || j>=n {
+        other=rim_hour(h.key+sign)
+        size=rim_count(data,r,other,slot)
+        if size==0 {return true}
+        j=if sign>0 {0i64} else {size-1}
+    }
+    let peer=rim_pass(other,r,slot,size,j)
+    sign*(peer.stamp-trip.stamp)>=1230+std.i64.abs(delta)
+}
+
+// Symmetric predicate. The city window is strictly shorter than 2102 ms.
+// At most one outer stamp can bind the same crossing. Two approaching
+// it would each have to leave 1230 ms to the other original stamp in
+// a window only 2100 ms wide. A rejected peer remains independent.
+fn north_accept(data:[u8],r:RimRoute,h:RimHour,slot:i32,n:i64,trip:RimPass,
+        lane:i32,car:CarTrip)->bool {
+    if car.id==0 || lane==0 || lane!=north_pair_lane(r.key,slot) {return false}
+    let nominal=trip.stamp-r.anchor+north_outer_tick(lane)
+    let delta=car.start+north_city_tick(lane)-nominal
+    let m=nominal%3600000
+    if std.i64.abs(delta)>NORTH_PAIR_MS || m<1416 || m>=3600000-1416 {return false}
+    north_space(data,r,h,slot,n,trip,delta) && north_reachable(lane,car,trip.stamp-r.anchor)
+}
+
+fn north_candidate(lane:i32,nominal:i64)->CarTrip {
+    let a=nominal-north_city_tick(lane)-NORTH_PAIR_MS
+    let b=a+2*NORTH_PAIR_MS
+    if lane==7 {
+        for i in a/3600000..=b/3600000 {
+            let batch=i15_middle_hour(i,1,a,b,-1)
+            if batch.next<batch.end {return i15_middle_trip(mut batch)}
+        }
+        return CarTrip{}
+    }
+    let ticket=freeway_ticket(b,lane)
+    if freeway_trip_start(ticket,lane)<a {return CarTrip{}}
+    let hours=[DispatchHour{};41]
+    driver_trip(ticket,lane,FirstLight{},FirstLight{},-1,mut hours)
+}
+
+// Only on a cache miss. Cache hits compare the entire VFO1 token.
+// The 3 x 1024 slots hold positive and negative results, never poses.
+fn north_find(mut book:NorthBook,data:[u8],r:RimRoute,h:RimHour,slot:i32,
+        n:i64,trip:RimPass,lane:i32)->NorthMatch {
+    if !book.enabled || lane==0 {return NorthMatch{}}
+    if book.rows.len()==0 {book.rows=Vec.filled(3072,NorthMatch{})}
+    let group=if lane==4 {0u64} else if lane==2 {1u64} else {2u64}
+    let i=group*1024+((trip.ticket+37*h.key)%1024).to_u64()
+    let hit=book.rows[i]
+    if hit.token==trip.ticket {return hit}
+    let nominal=trip.stamp-r.anchor+north_outer_tick(lane)
+    let car=north_candidate(lane,nominal)
+    let item=if north_accept(data,r,h,slot,n,trip,lane,car) {
+        NorthMatch{token:trip.ticket,cut:car.start+north_city_tick(lane),id:car.id,paint:car.paint}
+    } else {NorthMatch{token:trip.ticket}}
+    book.rows[i]=item
+    item
+}
+
+// Inverse lookup only in the small terminal interval of VFI1. It uses
+// the exact booking already admitted by north_freeway, never a new car.
+fn north_peer(data:[u8],lane:i32,car:CarTrip)->bool {
+    if data.len()!=RIM_SIZE || (lane!=2 && lane!=4 && lane!=7) {return false}
+    let r=rim_route(data,if lane==7 {22609u64} else {14512})
+    let slot=if lane==2 {1i32} else {0}
+    north_reverse(data,r,slot,lane,car)
+}
+
+fn north_reverse(data:[u8],r:RimRoute,slot:i32,lane:i32,car:CarTrip)->bool {
+    north_reservation(data,r,slot,lane,car).1>0
+}
+
+fn north_reservation(data:[u8],r:RimRoute,slot:i32,lane:i32,car:CarTrip)->(RimPass,i64) {
+    let target=car.start+north_city_tick(lane)+r.anchor-north_outer_tick(lane)
+    let a=target-NORTH_PAIR_MS
+    let b=target+NORTH_PAIR_MS
+    for hour in a/3600000..=b/3600000 {
+        let h=rim_hour(hour)
+        let line=rim_head(data,r,h,slot,a,b)
+        if line.n==0 {continue}
+        for j in line.j..line.hi {
+            let trip=rim_pass(h,r,slot,line.n,j)
+            if trip.stamp>b {break}
+            if trip.stamp>=a && north_accept(data,r,h,slot,line.n,trip,lane,car) {return (trip,line.n)}
+        }
+    }
+    (RimPass{},0)
+}

@@ -1,0 +1,147 @@
+namespace projector
+
+// Fixed VNH1 order, shared by both frame histories and the stock lookup.
+// The driver slice of a route is contiguous. A 15-minute cell holds five
+// possible plans for one profile, not a booking or a density target.
+// A modeled spacing preference, never an observed signal or lane rule.
+const HOME_CLEAR_MS:i64=2000
+const HOME_NEAR_MS:i64=HOME_CLEAR_MS*2
+const HOME_BIN_MS:i64=900000
+const HOME_BIN_COUNT:u64=96
+
+struct HomeSpacing {
+    first:Vec<u32>=Vec.filled(0,0u32)
+    plans:Vec<HomePlan>=Vec.filled(0,HomePlan{})
+    masks:Vec<u8>=Vec.filled(0,0u8)
+}
+
+fn home_spacing_new()->HomeSpacing {
+    HomeSpacing{plans:Vec.with_capacity<HomePlan>(HOME_PROFILES.to_u64()*5),
+        masks:Vec.filled(2*HOME_BIN_COUNT*HOME_PROFILES.to_u64(),0u8)}
+}
+
+// Mark every possible raw start within four seconds of a query. The
+// largest wave plus driver displacement is six minutes, so two endpoints
+// suffice even for events straddling midnight. Work has a smaller spread.
+fn home_spacing_plan(mut index:HomeSpacing,profile:i32,j:u64,p:HomePlan) {
+    index.plans.push(p)
+    if p.week==0 {return}
+    let margin=(if p.kind==HOME_DUTY {198000i64} else {HOME_JITTER})+HOME_NEAR_MS
+    let bit=(1u64<<j).to_u8()
+    for back in [false,true] {
+        let offset=if back {HOME_BIN_COUNT} else {0u64}
+        let seconds=if back {p.depart+p.span} else {p.depart}
+        let base=86400000i64+seconds.to_i64()*1000
+        for t in [base-margin,base+margin] {
+            let bin=offset+(t/HOME_BIN_MS).to_u64()%HOME_BIN_COUNT
+            let at=bin*HOME_PROFILES.to_u64()+profile.to_u64()
+            index.masks[at]=index.masks[at]|bit
+        }
+    }
+}
+
+@derive(Copy)
+struct HomeNeighbors {
+    before:i64=HOME_NEAR_MS,after:i64=HOME_NEAR_MS
+}
+
+@inline
+fn home_neighbor(mut g:HomeNeighbors,delta:i64,lower:bool) {
+    if delta<0 || (delta==0 && lower) {
+        g.before=std.num.min(g.before, -delta)
+    } else {
+        g.after=std.num.min(g.after,delta)
+    }
+}
+
+// Only the later car can yield. Both lists use original UTC bookings,
+// breaking a simultaneous start by permanent key. A predecessor cannot
+// move into a close pair. A successor can only move farther away.
+fn home_spacing_wait(g:HomeNeighbors,jitter:i64,leave:i64,exit:i64,out:i64,back:i64)->i64 {
+    if leave<=0 || out<=0 || back<=0 || exit<leave+out || jitter< -90000 {return 0}
+    let delay=HOME_CLEAR_MS-g.before
+    if delay<=0 || g.after<HOME_CLEAR_MS+delay || jitter+delay>=90000 {return 0}
+    let a=leave%3600000
+    let b=exit%3600000
+    if a==0 || b==0 || a+out+delay>=3600000 || b+back+delay>=3600000 {return 0}
+    delay
+}
+
+// A raw candidate can be on the preceding or following nominal date.
+// Relative to the query day's midnight, the other UTC offset is needed
+// only on a transition Sunday or an adjacent date.
+priv fn home_other_offset(d:HomeDay)->i64 {
+    if d.change!=0 {return d.change.to_i64()*3600000}
+    if d.week==2 {return 0i64-home_date(d.id-1).change.to_i64()*3600000}
+    if d.week==64 {return home_date(d.id+1).change.to_i64()*3600000}
+    0
+}
+
+@inline
+priv fn home_spacing_bin(t:i64,back:bool)->u64 {
+    let k=((t+86400000)/HOME_BIN_MS).to_u64()%HOME_BIN_COUNT
+    (if back {k+HOME_BIN_COUNT} else {k})*HOME_PROFILES.to_u64()
+}
+
+// One plan's nominal starts repeat at least 23 hours apart. The only
+// possible date is the nearest one, selected separately for each leg.
+// Resolve that date with the ordinary clock including DST, off days,
+// Sunday odds and both jitter terms. Never recursively shift a neighbor.
+priv fn home_scan_leg(mut g:HomeNeighbors,index:HomeSpacing,peer:HomeDriver,profile:u64,
+        mask:u8,d:HomeDay,at:i64,back:bool,lower:bool) {
+    let bits=mask.to_u64()
+    while bits!=0 {
+        let k=std.u64.trailing_zeros(bits)
+        bits=bits&(bits-1)
+        let p=index.plans[profile*5+k]
+        let sec=if back {p.depart+p.span} else {p.depart}
+        let diff=at-d.midnight-sec.to_i64()*1000
+        let day=if diff< -43200000 {home_date(d.id-1)}
+            else if diff>43200000 {home_date(d.id+1)} else {d}
+        let wave=home_wave(HomeEvent{profile:profile.to_i32(),p:p,back:back},day)
+        let band=90000i64+HOME_NEAR_MS
+        if wave<0 || wave-at<= -band || wave-at>=band {continue}
+        let ms=home_booking(peer,day,p,wave)
+        if ms>=0 {home_neighbor(mut g,ms-at,lower)}
+    }
+}
+
+// The same function answers either end of an admitted round trip.
+// No clock state, camera region or previous frame participates.
+fn home_release(index:HomeSpacing,cars:[HomeDriver],raw:[u8],driver:HomeDriver,
+        d:HomeDay,p:HomePlan,wave:i64,ms:i64,back:bool)->i64 {
+    let r=driver.route.to_u64()
+    if ms<0 || r+1>=index.first.len() || index.masks.len()==0 {return ms}
+    let first=index.first[r].to_u64()
+    let end=index.first[r+1].to_u64()
+    if end<=first+1 || end>cars.len() {return ms}
+    let span=p.span.to_i64()*1000
+    let leave=if back {ms-span} else {ms}
+    let exit=leave+span
+    let a=leave-d.midnight
+    let b=exit-d.midnight
+    let extra=home_other_offset(d)
+    let out0=home_spacing_bin(a,false)
+    let in0=home_spacing_bin(b,true)
+    let out1=home_spacing_bin(a+extra,false)
+    let in1=home_spacing_bin(b+extra,true)
+    let g=HomeNeighbors{}
+    for j in first..end {
+        let peer=cars[j]
+        if peer.car==driver.car {continue}
+        let profile=(auto_seed(peer.car.to_i64(),732)%HOME_PROFILES).to_u64()
+        let going=index.masks[out0+profile]
+        let home=index.masks[in0+profile]
+        if extra!=0 {
+            going=going|index.masks[out1+profile]
+            home=home|index.masks[in1+profile]
+        }
+        if going!=0 {home_scan_leg(mut g,index,peer,profile,going,d,leave,false,peer.car<driver.car)}
+        if home!=0 {home_scan_leg(mut g,index,peer,profile,home,d,exit,true,peer.car<driver.car)}
+        if g.after<=HOME_CLEAR_MS {return ms}
+    }
+    if g.before>=HOME_CLEAR_MS {return ms}
+    let out=home_mark_time(raw,home_leg(raw,r,false).last)
+    let ret=home_mark_time(raw,home_leg(raw,r,true).last)
+    ms+home_spacing_wait(g,ms-wave,leave,exit,out,ret)
+}

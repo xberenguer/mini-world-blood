@@ -66,9 +66,25 @@ async function next(page,op){
     await next(tab,()=>tab.setInputFiles('#ground-file',{name:'bad.zip',mimeType:'application/zip',buffer:Buffer.alloc(22)}));
     assert.equal(await digest(tab),fine[end]);
     assert.match(await tab.textContent('#ground-info'),/unchanged/);
+    // Compare identical held frames at the material cutoff and in the 128 m view. Return
+    // to the original pose to catch stale page or frame reuse after a zoom.
+    const [,held,ex,ny,nearZoom]=views.at(-1);
+    const atZoom=async(z,material)=>{
+      await next(tab,()=>tab.evaluate(v=>jump('personal',v),[+ex,+ny,z]));
+      const s=await state(tab);
+      assert.deepEqual([s.ms,s.east,s.north,s.zoom,s.material],[held,ex,ny,String(z),material]);
+      return digest(tab);
+    };
+    const wide=new Map();
+    for(const z of [210,38]) wide.set(z,await atZoom(z,'1'));
+    assert.equal(await atZoom(+nearZoom,'1'),fine[end],end+' zoom return');
     await next(tab,()=>tab.evaluate(()=>document.querySelector('#ground-clear').click()));
     assert.equal((await state(tab)).material,'0');
     assert.equal(await digest(tab),plain[end]);
+    for(const [z,pixels] of wide) {
+      assert.equal(await atZoom(z,'0'),pixels,'wide terrain changed at '+z);
+    }
+    assert.equal(await atZoom(+nearZoom,'0'),plain[end],end+' regional return');
     assert.deepEqual(errors,[]);
     console.log('Invalid file retained the active pack. Removal restored the original. No network requests.');
   } finally {await browser.close();}

@@ -1,0 +1,92 @@
+namespace projector
+
+// Draw a *schedule*, never a new position for an on-screen vehicle.
+// Resolve one upstream merge at a time. UTC owns the booked hour, the
+// demand tables own its count and the drivers own their sequence. All
+// projections use these same timestamps, even after a seek or restart.
+const I15_FOLLOW_MS:i64=2450
+const I15_THROUGH_MS:i64=2102
+
+// Divide spare time between two successive groups of drivers. Adjacent
+// lanes share some long waves. At short scales a group can follow closely
+// while the next one arrives after a lull. Neither the camera nor a wall
+// clock participates. This models unresolved ramp and signal arrivals.
+// No distribution of observed headways is available for these counts.
+@inline
+priv fn freeway_spare(hour:i64,lane:i32,level:i32,node:i32,width:i64)->i64 {
+    let side=lane%2
+    let base=31007+node*17+level*701
+    let regular=auto_seed(hour%24,base+side)%2001-1000
+    let wave=auto_seed(hour,base+side+30301)%2001-1000
+    let group=auto_seed(hour,base+lane+71009)%2001-1000
+    if width>96 {
+        // Keep the hour broadly distributed. Without this limit the
+        // early wave can exhaust an entire half hour's clearance.
+        return ((regular+2*wave+group)/15).to_i64()
+    }
+    if width>16 {return ((wave*2+group*3)/8).to_i64()}
+    // Short queues, catch-up and open gaps are lane-specific. Larger
+    // groups can use most of the available headroom on one side.
+    ((group*9+wave)/11).to_i64()
+}
+
+fn freeway_release(hour:i64,lane:i32,count:i64,head:i64,j:i64)->i64 {
+    // Each driver consumes head milliseconds of clearance. The front
+    // and back halves straddle the hour boundary, even across a DST
+    // change. Share only the remainder among count+1 waiting intervals.
+    if count<=0 || j<0 || j>=count || head<=0 || count>3600000/head {return -1}
+    let when=hour*3600000+j*head+head/2
+    let spare=3600000-count*head
+    let width=count+1
+    let gaps=j+1
+    let node=1i32
+    let level=0i32
+    while gaps>0 && gaps<width && spare>0 {
+        let left=width/2
+        let share=left*spare/width
+        let roll=freeway_spare(hour,lane,level,node,width)
+        let first=share+std.num.min(share,spare-share)*roll/1000
+        if gaps==left {return when+first}
+        if gaps<left {
+            spare=first
+            width=left
+            node*=2
+        } else {
+            when+=first
+            spare-=first
+            width-=left
+            gaps-=left
+            node=2*node+1
+        }
+        level+=1
+    }
+    if gaps==width {when+spare} else {when}
+}
+
+// First start at or after a timestamp. A wide rendering query and a
+// narrow one must agree even in the middle of a tightly grouped wave.
+fn freeway_first(hour:i64,lane:i32,count:i64,head:i64,ms:i64)->i64 {
+    if ms<=hour*3600000 || count<=0 {return 0}
+    if ms>=(hour+1)*3600000 {return count}
+    let lo=0i64
+    let hi=count
+    while lo<hi {
+        let j=(lo+hi)/2
+        if freeway_release(hour,lane,count,head,j)<ms {lo=j+1} else {hi=j}
+    }
+    lo
+}
+
+fn freeway_main(lane:i32)->bool {lane>=2 && lane<=5}
+
+fn freeway_ticket(ms:i64,lane:i32)->i64 {
+    if !freeway_main(lane) {return driver_ticket(ms,lane)}
+    let n=lane_slots(lane).to_i64()
+    let hour=ms/3600000
+    (hour+24)*n+freeway_first(hour,lane,n,I15_FOLLOW_MS,ms+1)-1
+}
+
+fn freeway_trip_start(ticket:i64,lane:i32)->i64 {
+    let n=lane_slots(lane).to_i64()
+    freeway_release(ticket/n-24,lane,n,I15_FOLLOW_MS,ticket%n)
+}

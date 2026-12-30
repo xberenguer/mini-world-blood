@@ -1,0 +1,153 @@
+namespace projector
+
+// Optional dated requests for synthetic workers. No fleet allocation,
+// dispatch, passenger, body change, place or road authority follows.
+@derive(Copy,Eq)
+enum CountyService { Off, PassengerDelivery, RideHail, WorkVan }
+
+@derive(Copy,Eq)
+struct CountyOffer {
+    car:i32=0,person:i32=0,role:CountyService=CountyService.Off
+    // HomeDay.id in Vegas, local departure seconds and elapsed seconds.
+    // WorkVan uses the existing template's duty only (-1,0).
+    day:i32= -1,depart:i32= -1,span:i32=0
+}
+
+@derive(Copy,Eq)
+struct CountyShift {
+    vehicle:CountyVehicle=CountyVehicle{},role:CountyService=CountyService.Off
+    begin:i64=0,end:i64=0
+}
+
+struct CountyServiceBook {
+    first:i32= -1
+    rows:Vec<CountyShift>=Vec.with_capacity<CountyShift>(0)
+}
+
+@derive(Copy,Eq)
+struct CountyServiceState {
+    position:CountyPosition=CountyPosition{},role:CountyService=CountyService.Off
+}
+
+// Only the residual primary mixed-use slot can use its latent work
+// template. county_day_claim deliberately holds all Commercial stock.
+// v comes from county_by_key. Check the complete family's I-15 claims.
+priv fn county_service_van(r:CountyRegister,v:CountyVehicle,first:i32)->CountyDriver {
+    if (first!=496147+64 && first!=COUNTY_ROAD_START) || v.work!=.Commercial ||
+            v.category!=.TruckVanBus || v.duty<0 || v.road!=0 || v.holder<HOUSEHOLD_BASE ||
+            v.key>=COUNTY_SEPARATE {return CountyDriver{}}
+    let i=(v.holder-HOUSEHOLD_BASE)/16
+    if i<first || i>=COUNTY_ROAD_END {return CountyDriver{}}
+    let h=household(i)
+    let k=county_slot(h,v.key)
+    if v.holder!=h.id || v.home!=h.home || !household_can_drive(h,k) ||
+            county_car_key(h,k)!=v.key || household_person(h,k)!=v.person {return CountyDriver{}}
+    let n=county_car_count(h)
+    let start=v.number-k
+    if start<1 || start>COUNTY_ACCESS-n+1 {return CountyDriver{}}
+    if i>=COUNTY_ROAD_START && (start<=r.lower || (start+n-1-r.lower).to_u64()>r.routes.len()) {
+        return CountyDriver{}
+    }
+    for j in 0i32..n {
+        if county_road_for(r,start+j)!=0 {return CountyDriver{}}
+    }
+    CountyDriver{claim:.Primary,car:v.key,person:v.person,home:v.home,
+        profile:auto_seed(v.key.to_i64(),732)%HOME_PROFILES}
+}
+
+priv fn county_service_clear(d:CountyDiary,begin:i64,end:i64)->bool {
+    for q in d.slots {
+        if q.slot>=0 && begin<q.back && q.leave<end {return false}
+    }
+    true
+}
+
+// Check at admission, never just at the displayed instant. A conflict at
+// either end rejects the whole window, even across a Vegas clock change.
+priv fn county_service_plan(r:CountyRegister,first:i32,v:CountyVehicle,o:CountyOffer)->CountyShift {
+    if v.key<=0 || v.key!=o.car || v.person<=0 || v.person!=o.person {return CountyShift{}}
+    let a=CountyDriver{}
+    if o.role==.WorkVan {
+        if o.depart!= -1 || o.span!=0 {return CountyShift{}}
+        a=county_service_van(r,v,first)
+    } else {
+        if (o.role!=.PassengerDelivery && o.role!=.RideHail) || v.category!=.AutoRV ||
+                o.depart<0 || o.depart>=86400 || o.span<=0 || o.span>23*3600 {return CountyShift{}}
+        a=county_day_claim(r,v,first)
+    }
+    if a.claim!=.Primary || home_job(a.profile.to_i64()).week==0 {return CountyShift{}}
+    // Bound the date before passing it to home_date. Match county_instant.
+    let utc=o.day.to_i64()*86400000
+    if utc<1577836800000-86400000 || utc>4102444800000 {return CountyShift{}}
+    let d=home_date(o.day)
+    let dates=county_dates(d.midnight)
+    let diary=county_diary(a,dates,.Regular)
+    let q=CountyShift{vehicle:v,role:o.role}
+    if o.role==.WorkVan {
+        let job=county_day_slot(diary,false,HOME_DUTY)
+        if job.kind!=.Work || job.car!=v.key || job.person!=v.person {return CountyShift{}}
+        q.begin=job.leave
+        q.end=job.back
+    } else {
+        q.begin=home_leave(d,HomePlan{depart:o.depart,week:d.week})
+        if q.begin<d.midnight || q.begin>=dates.until_ms {return CountyShift{}}
+        q.end=q.begin+o.span.to_i64()*1000
+        if !county_service_clear(diary,q.begin,q.end) {return CountyShift{}}
+        // At most the next civil day is touched, even on a 23-hour day.
+        if q.end>dates.until_ms &&
+                !county_service_clear(county_diary(a,county_dates(dates.until_ms),.Regular),q.begin,q.end) {
+            return CountyShift{}
+        }
+    }
+    if q.begin<1577836800000 || q.end>4102444800000 || q.end<=q.begin {return CountyShift{}}
+    q
+}
+
+// Feed one combined stream ordered by (car, local day, departure).
+// Primary car slots map injectively to people, so an interval check on
+// the preceding accepted car also excludes duplicate driver bookings.
+priv fn county_service_append(mut b:CountyServiceBook,first:i32,q:CountyShift)->bool {
+    if first<0 || q.role==.Off || (b.first>=0 && b.first!=first) {return false}
+    let n=b.rows.len()
+    if n>0 {
+        let last=b.rows[n-1]
+        if q.vehicle.key<last.vehicle.key || (q.vehicle.key==last.vehicle.key &&
+                (q.begin<last.end || q.vehicle!=last.vehicle)) {return false}
+    }
+    b.first=first
+    b.rows.push(q)
+    true
+}
+
+fn county_service_add(mut b:CountyServiceBook,f:HomeFleet,o:CountyOffer)->bool {
+    let first=county_day_first(f)
+    if first<0 || o.car<HOUSEHOLD_BASE || o.car>=COUNTY_SEPARATE {return false}
+    let v=county_by_key(f.reg,o.car)
+    county_service_append(mut b,first,county_service_plan(f.reg,first,v,o))
+}
+
+// Replace one parked state. Never append another vehicle to a census.
+fn county_service_position(f:HomeFleet,time:CountyInstant,v:CountyVehicle,b:CountyServiceBook)->CountyServiceState {
+    let result=CountyServiceState{position:county_position(f,time,v)}
+    if b.first!=time.first || result.position.state!=.Home || v.road!=0 || b.rows.len()==0 {return result}
+    let lo=0u64
+    let hi=b.rows.len()
+    if v.key<b.rows[0].vehicle.key || v.key>b.rows[hi-1].vehicle.key {return result}
+    while lo<hi {
+        let m=lo+(hi-lo)/2
+        let q=b.rows[m]
+        if q.vehicle.key<v.key || (q.vehicle.key==v.key && q.begin<=time.ms) {lo=m+1}
+        else {hi=m}
+    }
+    if lo==0 {return result}
+    let q=b.rows[lo-1]
+    if q.vehicle!=v || time.ms>=q.end {return result}
+    // A sibling can hold the family while this particular car is home.
+    // Recheck only a hit, to fail closed on a stale register.
+    let owner=if q.role==.WorkVan {county_service_van(f.reg,v,time.first)}
+        else {county_day_claim(f.reg,v,time.first)}
+    if owner.claim!=.Primary || owner.person!=v.person {return result}
+    result.role=q.role
+    result.position=CountyPosition{state:.Calendar,purpose:0,person:v.person,begin:q.begin,end:q.end}
+    result
+}

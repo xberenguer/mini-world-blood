@@ -28,7 +28,7 @@ const APPLE_LIFT:u64=6*5
 const APPLE_TUNNEL:u64=160*5
 
 @derive(Copy,Eq)
-struct AppleRun {age:i32= -1,party:i32=0,power:i32=0}
+struct AppleRun {age:i32= -1,party:i32=0,power:i32=0,train:i32= -1}
 
 priv fn apple_spacing(t:VegasTime)->i32 {
     let date=t.year*512+t.month*32+t.day
@@ -39,18 +39,22 @@ priv fn apple_spacing(t:VegasTime)->i32 {
 // MGM's daily 11 to midnight window applies to the ride. The Tuesday
 // and Wednesday closure is for the box office. Dispatches are modeled.
 // A train must be back inside by midnight, including its covered return.
-priv fn apple_run(t:VegasTime,clock:DistrictClock)->AppleRun {
-    if t.hour<11 {return AppleRun{}}
+priv fn apple_trains(t:VegasTime,clock:DistrictClock)->[AppleRun;2] {
+    let runs=[AppleRun{};2]
+    if t.hour<11 {return runs}
     let power=valley_dry(clock.sky)
-    if power==0 {return AppleRun{}}
-    let elapsed=minute_ms(t,clock.now).to_i32()-39600000
-    let first=25302i32
-    if elapsed<first {return AppleRun{}}
-    let spacing=apple_spacing(t)
-    let trip=(elapsed-first)/spacing
-    let age=elapsed-trip*spacing
-    if trip*spacing>46800000-160000 || age>=140000 {return AppleRun{}}
-    AppleRun{age:age,power:power,party:grain(t.day+32*t.month,trip)}
+    if power==0 {return runs}
+    let elapsed=minute_ms(t,clock.now).to_i32()-APPLE_OPEN_MS
+    let cutoff=elapsed-APPLE_EXPOSED_MS
+    for i in 0u64..2 {
+        let slot=apple_dispatch(t,cutoff)
+        let age=elapsed-slot.departure
+        if slot.trip<0 || age>=140000 {break}
+        runs[i]=AppleRun{age:age,power:power,party:grain(t.day+32*t.month,slot.trip),train:slot.trip%2}
+        if slot.trip==0 || age>=44000 {break}
+        cutoff=slot.departure-1
+    }
+    runs
 }
 
 // Bracket either elapsed time or distance along the same route.
@@ -67,10 +71,14 @@ priv fn apple_span(a:[i32],col:u64,v:f64)->u64 {
 // Cubic Hermite interpolation in track distance keeps the couplers
 // together while the leading car is already accelerating into a drop.
 priv fn apple_distance(a:[i32],age:i32)->f64 {
-    let i=apple_span(a,4,age.to_f64())
+    apple_travel(a,age.to_f64())
+}
+
+priv fn apple_travel(a:[i32],time:f64)->f64 {
+    let i=apple_span(a,4,time)
     let ds=(a[i+5]-a[i]).to_f64()
     let dt=(a[i+9]-a[i+4]).to_f64()
-    let f=std.num.clamp((age-a[i+4]).to_f64()/dt,0.0,1.0)
+    let f=std.num.clamp((time-a[i+4].to_f64())/dt,0.0,1.0)
     let before=if i==0 {i} else {i-5}
     let after=std.num.min(a.len()-5,i+10)
     let v0=dt*(a[i+5]-a[before]).to_f64()/(a[i+9]-a[before+4]).to_f64()
@@ -163,7 +171,7 @@ priv fn apple_steel(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,a:[i32],sky
     }
 }
 
-priv fn apple_paint(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,sky:SkyBands,run:AppleRun) {
+priv fn apple_pair_paint(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,sky:SkyBands,runs:[AppleRun]) {
     let a=apple_route()
     let layers=apple_layers()
     apple_steel(mut pix,mut keys,mut tiles,p,a,sky)
@@ -171,13 +179,15 @@ priv fn apple_paint(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,sky:SkyBand
     // Painted steel. Keep the running rail below the brightness of the
     // train and the surrounding signs, including the doubled lift line.
     let red=sun_pixel(0xbf3935,0xa2342e,sky)
-    let nose=if run.age<0 { -1000.0f64} else {apple_distance(a,run.age)}
-    let car=[a.len();3]
-    if run.power>0 {
+    let car=[a.len();6]
+    let nose=[0.0f64;2]
+    for n in 0u64..runs.len() {
+        if runs[n].power==0 || runs[n].age<0 {continue}
+        nose[n]=apple_train_distance(a,runs[n].age)
         for j in 0u64..3 {
-            let d=nose-22.0-50.0*j.to_f64()
+            let d=nose[n]-22.0-50.0*j.to_f64()
             if d+22.0>=a[APPLE_LIFT].to_f64() && d-22.0<=a[APPLE_TUNNEL].to_f64() {
-                car[j]=std.num.clamp(apple_span(a,0,d),APPLE_LIFT,APPLE_TUNNEL-5)
+                car[3*n+j]=std.num.clamp(apple_span(a,0,d),APPLE_LIFT,APPLE_TUNNEL-5)
             }
         }
     }
@@ -196,9 +206,11 @@ priv fn apple_paint(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,sky:SkyBand
             rail_line(mut pix,p,u,v,red,171)
         }
         rail_line(mut pix,p,start,end,red,if k<=48 {251i32} else {210})
-        for j in 0u64..3 {
-            if car[j]==i {
-                apple_car(mut pix,mut keys,mut tiles,p,a,nose-22.0-50.0*j.to_f64(),j.to_i32(),run,sky)
+        for index in 0u64..3*runs.len() {
+            if car[index]==i {
+                let j=index%3
+                let n=index/3
+                apple_car(mut pix,mut keys,mut tiles,p,a,nose[n]-22.0-50.0*j.to_f64(),j.to_i32(),runs[n],sky)
             }
         }
     }
@@ -208,5 +220,5 @@ fn apple_coaster(mut pix:[u32],mut keys:[u64],mut tiles:u64,day:[u32],dark:[u32]
     if p.x>=2382 || p.x+2560<=2204 || p.y>=1702 || p.y+1664<=1518 ||
         t.year*10000+t.month*100+t.day<20220801 ||
         pix.len()!=2560*1664 || keys.len()<512*238 || !apple_registered(day,dark) {return}
-    apple_paint(mut pix,mut keys,mut tiles,p,sky_bands(conditions_light(t,clock.sky)),apple_run(t,clock))
+    apple_pair_paint(mut pix,mut keys,mut tiles,p,sky_bands(conditions_light(t,clock.sky)),apple_trains(t,clock))
 }

@@ -1,0 +1,168 @@
+namespace projector
+
+// Road bookings are many-to-one. A through pass, a repaint at another
+// zoom and the journey home all reference one registration. Other road
+// providers must opt in explicitly. Do not treat their draw tokens as
+// registration numbers or silently replace a missing owner.
+const COUNTY_OUTER:i32=23040+17280
+const COUNTY_MAINLINE:i32=COUNTY_OUTER+24*I15_THROUGH_CAP
+const COUNTY_ROAD_START:i32=COUNTY_ENROLLED+64
+const COUNTY_ROAD_END:i32=HOUSEHOLD_COUNT-49152
+
+fn county_road_index(id:i32)->i32 {
+    if id>=130000 && id<153040 {return id-130000}
+    if id>=160000 && id<177280 {return id-160000+23040}
+    if !i15_middle_driver(id) {return -1}
+    let k=(id-I15_MIDDLE_BASE)/8
+    let j=k%2048
+    if j>=I15_THROUGH_CAP || k/4096>=24 || k/2048%2!=j%2 {return -1}
+    COUNTY_OUTER+k/4096*I15_THROUGH_CAP+j
+}
+
+fn county_road_id(k:i32)->i32 {
+    if k<0 || k>=COUNTY_MAINLINE {return 0}
+    if k>=COUNTY_OUTER {
+        let j=(k-COUNTY_OUTER)%I15_THROUGH_CAP
+        return i15_regular_id(((k-COUNTY_OUTER)/I15_THROUGH_CAP).to_i64(),j%2,j.to_i64())
+    }
+    let first=if k<23040 {k} else {k-23040}
+    let lane=(if k<23040 {2i32} else {4})+first%2
+    car_plan(first.to_i64(),lane).id
+}
+
+fn county_road_for(r:CountyRegister,number:i32)->i32 {
+    if number<=r.lower || (number-r.lower).to_u64()>r.routes.len() {return 0}
+    r.routes[(number-r.lower-1).to_u64()]
+}
+
+fn county_numbered_other(r:CountyRegister,n:i32)->CountyVehicle {
+    let v=county_other(n)
+    v.road=county_road_for(r,n+1)
+    v
+}
+
+fn county_on_road(r:CountyRegister,id:i32)->CountyVehicle {
+    let k=county_road_index(id)
+    if k<0 || k.to_u64()>=r.roads.len() {return CountyVehicle{}}
+    county_by_number(r,r.roads[k.to_u64()])
+}
+
+priv fn county_chassis(id:i32)->i32 {
+    let paint=auto_seed(5401,id)/100
+    let shape=fleet_chassis(id,paint).kind
+    if shape==.Bike {return 3}
+    if shape==.Box || shape==.Rig {
+        let trim=fleet_trim(id,paint,shape)
+        if trim==.Motorcoach {return 6}
+        if trim==.Motorhome {return 0}
+        if shape==.Box {return 4}
+        return 5
+    }
+    if shape==.Pickup {return 1}
+    if shape==.Panel {return 2}
+    0
+}
+
+priv fn county_link_owner(mut r:CountyRegister,mut heads:[i32],group:i32,number:i32) {
+    let top=heads[group.to_u64()]
+    if top==0 {return}
+    let k=(top-1).to_u64()
+    heads[group.to_u64()]=r.roads[k]
+    r.roads[k]=number
+    r.routes[(number-1-r.lower).to_u64()]=county_road_id(k.to_i32())
+}
+
+fn county_link_freeway(mut r:CountyRegister)->bool {
+    let heads=[0i32;7]
+    r.roads=Vec.filled(COUNTY_MAINLINE.to_u64(),0i32)
+    r.lower=r.first[COUNTY_ROAD_START.to_u64()]
+    r.routes=Vec.filled((COUNTY_ROAD+COUNTY_MOTORCYCLE-r.lower).to_u64(),0i32)
+    // Reuse the direct index as seven small linked waiting lists.
+    // Keep motorcycles, large trucks, coaches and vans in their classes.
+    for k in 0i32..COUNTY_MAINLINE {
+        let id=county_road_id(k)
+        if id==0 {continue}
+        let g=county_chassis(id).to_u64()
+        r.roads[k.to_u64()]=heads[g]
+        heads[g]=k+1
+    }
+    // Stay clear of every existing neighborhood, Meadows and Sphere
+    // reservation. Scatter the households instead of exhausting one
+    // area first. At most one vehicle from each household is requested.
+    for k in 0i32..(COUNTY_ROAD_END-COUNTY_ROAD_START) {
+        if heads[0]==0 && heads[1]==0 && heads[2]==0 {break}
+        let index=COUNTY_ROAD_START+((k.to_i64()*65537+4127)%(COUNTY_ROAD_END-COUNTY_ROAD_START).to_i64()).to_i32()
+        let j=r.first[index.to_u64()]
+        if r.first[index.to_u64()+1]==j {continue}
+        let v=county_personal(r,index,0)
+        let g=if v.work==.Commercial {2i32} else if v.category==.TruckVanBus {1} else {0}
+        county_link_owner(mut r,mut heads,g,j+1)
+    }
+    for n in COUNTY_ACCESS+COUNTY_TAXIS..COUNTY_ROAD+COUNTY_MOTORCYCLE {
+        let v=county_other(n)
+        if v.category==.Motorcycle {
+            if heads[3]==0 {break}
+            let index=(v.holder-HOUSEHOLD_BASE)/16
+            // Only a member without a car booking of their own can
+            // take the motorcycle. Their siblings retain their cars.
+            if index>=COUNTY_ROAD_START && index<COUNTY_ROAD_END &&
+                v.person-v.holder>r.first[index.to_u64()+1]-r.first[index.to_u64()] {
+                county_link_owner(mut r,mut heads,3,n+1)
+            }
+        } else if v.work==.Freight {county_link_owner(mut r,mut heads,4,n+1)}
+        else if v.work==.Tractor {county_link_owner(mut r,mut heads,5,n+1)}
+        else if v.work==.Charter {county_link_owner(mut r,mut heads,6,n+1)}
+    }
+    for head in heads {if head!=0 {return false}}
+    true
+}
+
+test "County assignments preserve I-15 owners, occupations and body classes without duplicate IDs" {
+    let r=county_register()
+    assert county_enrolled(r)
+    let total=0i32
+    for i in 0i32..COUNTY_MAINLINE {
+        let id=county_road_id(i)
+        if id==0 {assert r.roads[i.to_u64()]==0;continue}
+        assert county_road_index(id)==i
+        let v=county_on_road(r,id)
+        assert v.key!=0 && v.road==id && v==county_by_key(r,v.key)
+        if v.holder!=0 {
+            let index=(v.holder-HOUSEHOLD_BASE)/16
+            assert index>=COUNTY_ROAD_START && index<COUNTY_ROAD_END
+        }
+        let group=county_chassis(id)
+        if group==0 {assert v.category==.AutoRV}
+        if group==1 || group==2 {assert v.category==.TruckVanBus}
+        if group==3 {assert v.category==.Motorcycle}
+        if group==4 {assert v.work==.Freight}
+        if group==5 {assert v.work==.Tractor}
+        if group==6 {assert v.work==.Charter}
+        total+=1
+    }
+    assert total==COUNTY_MAINLINE && total==73200
+    // Verify the reservation through the actual register, including
+    // distinct drivers in a household with an I-15 motorcycle.
+    assert county_on_road(r,7780942).key==0
+    assert county_on_road(r,20780942).key==10915336
+    assert county_on_road(r,148995).key==9032728
+    assert county_on_road(r,160679).key==9032968
+    assert county_on_road(r,146502).key==9039304
+    assert county_on_road(r,144279).key==9060552
+    let sibling=county_by_key(r,9032969)
+    assert sibling.road==0 && county_day_claim(r,sibling,COUNTY_ROAD_START).claim==.Held
+    let rider=county_on_road(r,149407)
+    let other=county_by_key(r,9037640)
+    assert rider.category==.Motorcycle && rider.person==9037639
+    assert rider.holder==other.holder && rider.person!=other.person
+    assert county_day_claim(r,other,COUNTY_ROAD_START).claim==.Primary
+    for h in 0i64..168 {
+        for j in [0i64,1,138,785,1369] {
+            let side=(j%2).to_i32()
+            let id=i15_regular_id(h,side,j)
+            assert id==i15_regular_id(h+9,1-side,j) && id==i15_regular_id(h+24,side,j)
+            assert county_on_road(r,id).key!=0
+        }
+    }
+    assert county_on_road(r,0).key==0 && county_on_road(r,153040).key==0
+}

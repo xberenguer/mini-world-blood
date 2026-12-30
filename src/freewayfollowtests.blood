@@ -1,0 +1,110 @@
+namespace projector
+
+test "I-15 followers use actual leaders, open gaps and both sides of a crossing" {
+    let bunched=0i32
+    let quicker=0i32
+    let gap=2102i64
+    let clock=1798592400000i64
+    for reverse in [false,true] {
+        let side=if reverse {1i32} else {0i32}
+        let dir=if reverse {-1i32} else {1i32}
+        for step in 0i32..48 {
+            let lead=FreewayAhead{}
+            let prev=0i32
+            for i in 0i32..180 {
+                let car=CarTrip{id:i15_regular_id(clock/3600000,side,i.to_i64()),start:clock+i.to_i64()*gap}
+                let at=25000+step*321-(i%9)*1100
+                let solo=freeway_progress(at,car.id,[0i32,0,0,1,1,0],[0i32,52000])
+                let alone=FreewayAhead{}
+                let open=freeway_follow(mut alone,car,at,solo,0,52000,reverse)
+                let result=freeway_follow(mut lead,car,at,solo,0,52000,reverse)
+                let delta=dir*(result-at)
+                assert delta>= -870 && delta<=1650
+                if i>0 {
+                    assert gap.to_i32()+prev-delta>=1320
+                    if dir*(open-result)>300 {bunched+=1}
+                }
+                if delta>800 {quicker+=1}
+                prev=delta
+                // After a gap a leader outside the horizon cannot affect us.
+                let clear=FreewayAhead{stamp:car.start-4300,delta: -870}
+                assert freeway_follow(mut clear,car,at,solo,0,52000,reverse)==open
+            }
+        }
+    }
+    assert bunched>30 && quicker>30
+}
+
+test "I-15 moving platoons keep their order and seek exactly through short windows" {
+    // Dense traffic across a merge. Skip occasional releases to leave
+    // real gaps and catch any dependence on unoccupied reservations.
+    let catches=0i32
+    for side in 0i32..2 {
+        let flip=side==1
+        let sign=if flip {-1i32} else {1}
+        let epoch=1798592400000i64
+        for step in 0i32..280 {
+            let lead=FreewayAhead{}
+            let zoom=FreewayAhead{}
+            let later=FreewayAhead{}
+            let prev=0i32
+            let firstVisible=epoch+17*2102
+            for n in 0i32..36 {
+                if n%13==7 {continue}
+                let c=CarTrip{id:i15_regular_id(epoch/3600000,side,n.to_i64()),start:epoch+(2102*n).to_i64()}
+                let age=74000+sign*(step*177-2102*n)
+                let t=freeway_south_follow(mut lead,c,age,I15_MIDDLE_PACE,flip)
+                let q=freeway_south_follow(mut later,c,age+sign*17,I15_MIDDLE_PACE,flip)
+                assert sign*(q-t)>=12 && sign*(q-t)<=22
+                if n>0 {assert sign*(prev-t)>=1320}
+                if sign*(prev-t)<1850 && n>0 {catches+=1}
+                prev=t
+                if c.start>=firstVisible-I15_LEAD_MS {
+                    let p=freeway_south_follow(mut zoom,c,age,I15_MIDDLE_PACE,flip)
+                    if c.start>=firstVisible {assert p==t}
+                }
+            }
+        }
+    }
+    assert catches>20
+}
+
+test "I-15 following rejoins at both detector clocks, deck edges and city boundaries" {
+    let path=[12i32,21,0,60,80,-1,116,180,0,175,189,0]
+    let times=[0i32,60000,65000,134500]
+    for id in 130000i32..130096 {
+        let car=CarTrip{id:id,start:1798592400000}
+        let lead=FreewayAhead{}
+        for side in 0i32..2 {
+            for age in [0i32,1100,58900,60800,63111,65700,134000] {
+                assert freeway_plate_follow(mut lead,car,age,path,times,side==1)==age
+            }
+            for cut in [0i32,i15_middle_cut(side),i15_middle_second(side),i15_middle_join(side)] {
+                for offset in [-500i32,0,500] {
+                    assert freeway_middle_follow(mut lead,car,cut+offset,side)==cut+offset
+                }
+            }
+        }
+    }
+}
+
+test "I-15 daily duties cannot reuse one car for successive pickups every two hours" {
+    for lane in 2i32..6 {
+        let n=lane_slots(lane).to_i64()
+        let day=24*n
+        let start=driver_ticket(1798592400000,lane)
+        for ticket in start..start+day {
+            let trip=car_plan(ticket,lane)
+            if trip.home {continue}
+            assert trip.rotation==day
+            assert trip.visit>=n && trip.visit<=10*n
+            let back=car_plan(ticket+trip.visit,lane^1)
+            assert back.id==trip.id && back.first==trip.first && back.home
+            assert car_plan(ticket+day,lane).id==trip.id
+            assert car_plan(ticket+2*n,lane).id!=trip.id
+            let end=freeway_trip_start(ticket+trip.visit,lane^1)+county_road_times(lane^1).1
+            let next=freeway_trip_start(ticket+day,lane)+county_road_times(lane).0
+            assert next-end>12*3600000
+        }
+    }
+}

@@ -116,6 +116,13 @@ See [the Vegas to LA drive](world/REGISTERED-DRIVE.md) for the route, camera sto
 
 **Partial · verify every new coverage area.** Compare the [whole-network audit](ROADNETWORK.md) and [Vegas through routes](CITYTRAFFIC.md) with [LA district streets](../tools/terrain/LA_ROADS.md), [regional geometry](../tools/terrain/LA_REGIONAL_ROADS.md) and [freeway movement](../tools/terrain/LA_REGIONAL_TRAFFIC.md). Preserve the number and direction of people and vehicles across all levels of detail. Report any sampled subset.
 
+Use the [registration and crossing checks](VEHICLES.md) for each
+city. Clark County controls and synthetic IDs stop at that county's
+model. LA still needs a separate stock reconciliation and verified
+owner handoffs at its own boundaries. Compare a single vehicle's
+two-way history and a held and moving view before claiming parity.
+Neither a visible road nor several counter hits prove a second car.
+
 ### What actually has a route
 
 | Layer | Inspection at the reference revision | Next check |

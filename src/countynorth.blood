@@ -1,0 +1,68 @@
+namespace projector
+
+// Register the same three north joins in offline queries. Borrow only
+// checked geometry. No extra map or history is held by the wallpaper.
+// If the city or the outer roads are absent, retain the city-only clock.
+priv fn county_south_ready()->bool needs {std.sys.Fs} {
+    let b=try {std.sys.Fs.read_regular_bounded_nofollow("south.bin",SOUTH_FILE)?}
+        catch {std.sys.IoError{..}=>return false}
+    let raw=b.view_of()
+    south_valid(raw) && std.bytes.load_u64_le(raw,16)==CITY_TRAFFIC_STAMP
+}
+
+priv fn county_north_ready()->bool needs {std.sys.Fs} {
+    let b=try {std.sys.Fs.read_regular_bounded_nofollow("north.bin",NORTH_FILE)?}
+        catch {std.sys.IoError{..}=>return false}
+    let raw=b.view_of()
+    north_valid(raw) && north_mask_size(raw)==NORTH_BAND
+}
+
+fn county_north()->Vec<u8> needs {std.sys.Fs,std.sys.Stdio} {
+    if !county_south_ready() || !county_north_ready() {return Vec.filled(0,0u8)}
+    let .Some(freeway)=neon_load() else {return Vec.filled(0,0u8)}
+    let vfo=ridge_traffic()
+    if freeway.len()!=NEON_BYTES || !north_outer_ready(vfo) {return Vec.filled(0,0u8)}
+    move vfo
+}
+
+// This is the booking clock, before any subsequent car-following hold.
+// No signal or stop on these two approved approaches. Find the first
+// reserved millisecond on the far side using their own pace variation.
+priv fn county_outer_limit(r:RimRoute,p:RimPass,n:i64,clock:i64)->i64 {
+    let nominal=p.stamp-r.anchor+clock
+    let lo=nominal-365
+    let hi=nominal+365
+    while lo<hi {
+        let t=(lo+hi)/2
+        if t+rim_advance(t-p.stamp,p.ticket,n)<nominal {lo=t+1} else {hi=t}
+    }
+    lo
+}
+
+fn county_road_extent(vfo:[u8],id:i32,lane:i32,stamp:i64)->(i64,i64) {
+    let times=county_road_times(lane)
+    if vfo.len()!=RIM_SIZE || stamp<=0 || (lane!=2 && lane!=4 && lane!=7) {return times}
+    let r=rim_route(vfo,if lane==7 {22609u64} else {14512})
+    let slot=if lane==2 {1i32} else {0}
+    let car=CarTrip{id:id,start:stamp}
+    let (p,n)=north_reservation(vfo,r,slot,lane,car)
+    if n<=0 {return times}
+    if lane==7 {return (times.0,county_outer_limit(r,p,n,r.length)-stamp)}
+    (county_outer_limit(r,p,n,0)-stamp,times.1)
+}
+
+test "County freeway clocks agree with the north cut for each admissible handoff" {
+    for lane in [2i32,4,7] {
+        let span=county_road_times(lane)
+        assert (if lane==7 {span.1} else {span.0})==north_city_tick(lane)
+        assert county_road_extent([],1,lane,1797173347268)==span
+        let r=RimRoute{anchor:600482}
+        let p=RimPass{stamp:1797173347268,ticket:174494791958678}
+        for end in [0i64,1284793] {
+            let start=county_outer_limit(r,p,184,end)
+            let tick=p.stamp-r.anchor+end
+            assert start+rim_advance(start-p.stamp,p.ticket,184)>=tick
+            assert start-1+rim_advance(start-1-p.stamp,p.ticket,184)<tick
+        }
+    }
+}

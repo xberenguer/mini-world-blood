@@ -38,6 +38,19 @@ fn car_plan(ticket:i64,lane:i32)->TripPlan {
     let rate=lane_slots(lane).to_i64()
     let visit=visits[slot]*rate/2
     let rotation=repeat[slot]*rate
+    if freeway_main(lane) {
+        // On I-15 the same 2-hour duty used to send the same owner past
+        // the Strip up to twelve times a day. Give each time of day its
+        // own driver. Each can book one round trip per 24-hour roster.
+        // Arrival waves still move the actual departure each day. Pick
+        // time away from the half-hour subslot shared by both legs, so
+        // we can invert it without depending on a future booking.
+        rotation=24*rate
+        let choice=auto_seed(ticket%(rate/2),8375+lane/2).to_i64()
+        let halves=if role==0 {2+choice%2} else if role==1 {2+choice%4}
+            else if role==2 {4+choice%6} else {12+choice%9}
+        visit=halves*(rate/2)
+    }
     let first=if home {ticket-visit} else {ticket}
     let id=100000+30000*(lane/2)+(first%rotation).to_i32()
     TripPlan{id:id,shift:(first/rotation%turns[slot]).to_i32(),role:role,
@@ -75,6 +88,7 @@ struct CarTrip {
 // Select an entry within the first 47% of the reserved slot. A driver
 // delayed at a red starts earlier next time, never inside a neighbour's gap.
 fn driver_start(ticket:i64,lane:i32,id:i32,wait:i32)->i64 {
+    if freeway_main(lane) {return freeway_trip_start(ticket,lane)}
     let shake=auto_seed(ticket,id)%348
     let offset=122+shake-std.num.min(wait/210,121)
     ticket_time(ticket,lane)+(3600000/lane_slots(lane)*offset/1000).to_i64()
@@ -106,6 +120,7 @@ fn gated_trip(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:i3
 fn bounded_trip(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:i32,
         mut hours:[DispatchHour],delta:i64,mut span:AccessRange)->CarTrip {
     let plan=car_plan(ticket,lane)
+    let forward=if plan.home {lane^1} else {lane}
     let profile=auto_seed(5401,plan.id)
     let out=if plan.home {opposite} else {local}
     let back=if plan.home {local} else {opposite}
@@ -117,9 +132,9 @@ fn bounded_trip(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:
     // The previous return affects both willingness and the next departure.
     for turn in 0i32..=plan.shift {
         let first=plan.first-(plan.shift-turn).to_i64()*plan.rotation
-        let start=driver_start(first,lane,plan.id,car.wait)
+        let start=driver_start(first,forward,plan.id,car.wait)
         let wait=driver_red(start,out)
-        let home=driver_start(first+plan.visit,lane,plan.id,wait)
+        let home=driver_start(first+plan.visit,forward^1,plan.id,wait)
         let d=dispatch_clock(mut hours,start)
         let h=if forced>=0 {forced} else {d.hour}
         let hotel=near && room_phase(start,hotels[(profile%10).to_u64()],profile%21)<82000
@@ -132,7 +147,7 @@ fn bounded_trip(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:
         let interest=demand+profile%13-6+request-break_time
         let take=auto_seed(first,plan.id+13)%100<interest
         // A leg must not be booked on the Strip while it is diverted.
-        if lane<2 || lane>=12 {
+        if lane<2 {
             // Test both ends of the same booking on the selected calendar.
             // Keep demand, dispatch, return spacing and all lights on motion.
             // Retain completed rotations. They determine the same driver
@@ -248,7 +263,7 @@ fn gated_booking(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced
         if rows[k].gate_delta==delta {return rows[k].trip}
         // Reuse only the trip. A different ticket can still change its
         // queue, so the lane's exact projection check stays in force.
-        if (lane<2 || lane>=12) && delta>=rows[k].access_range.lower && delta<rows[k].access_range.upper {
+        if lane<2 && delta>=rows[k].access_range.lower && delta<rows[k].access_range.upper {
             rows[k].gate_delta=delta
             return rows[k].trip
         }
