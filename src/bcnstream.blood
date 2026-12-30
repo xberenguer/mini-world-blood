@@ -75,12 +75,25 @@ fn bcn_page(mut layers:BcnAtlas,data:BcnAtlas,chart:[u8],job:LaOrder)->LaSheet {
     ink
 }
 
+// A smaller footprint on zoom-out would paste a rectangular crop on
+// the regional preview. Prefer the wider guard page or current rays.
+// Beyond the local sheet even a full page has scale-dependent shading.
+fn bcn_page_fit(src:f64,dst:f64)->bool {
+    if src<=0.0 || dst<=0.0 || src>dst*1.055 {return false}
+    src>=PLANET_NEAR/BCR_HALF || src>=dst*0.945
+}
+
 fn bcn_rect(job:LaOrder,v:LaView,data:BcnAtlas,z:f64)->LaRect {
-    if !job.catalan || job.ms<0 {return LaRect{}}
+    if !job.catalan || job.ms<0 || !bcn_page_fit(job.pose.zoom,v.zoom) {return LaRect{}}
+    bcn_ground_rect(job,v,data,z)
+}
+
+fn bcn_ground_rect(job:LaOrder,v:LaView,data:BcnAtlas,z:f64)->LaRect {
     let h=bcn_datum(data.raw[bcn_ground_start(data.raw)..bcn_bus_start(data.raw)],data.area,job.pose.east,job.pose.north)
     // The eye follows the ground height. At each scale project that
     // difference along the same vertical as roofs and streets.
-    la_plane_rect(job,v,z-h)
+    // The source page has already attenuated its terrain displacement.
+    la_plane_rect(job,v,(z-h)*bcr_relief(PLANET_NEAR/job.pose.zoom))
 }
 
 fn bcn_same(q:LaOrder,v:LaView,ms:i64,exact:bool)->bool {
@@ -101,13 +114,13 @@ fn bcn_request(mut s:LaStream,orders:std.sync.Channel<LaOrder>,edges:std.sync.Ch
     let dt=wall-s.tick
     if changed || s.still<0 {s.still=wall}
     let moving=wall-s.still<50
-    let next=if changed {la_ahead(v,s.prev,dt,false)} else {v}
+    let next=if changed && v.zoom>=PLANET_NEAR/BCR_HALF {la_ahead(v,s.prev,dt,false)} else {v}
     let target=LaOrder{catalan:true,pose:next,ms:ms}
     if !bcn_same(s.detail.job,next,ms,!moving) &&
             (!bcn_same(s.pending,next,ms,!moving) || wall-s.last>=750) {
         if la_post(orders,target) {s.pending=target;s.last=wall}
     }
-    if parallel && v.zoom>0.04 {
+    if parallel && v.zoom*0.625>=PLANET_NEAR/BCR_HALF {
         let edge=if changed {la_ahead(v,s.prev,dt,true)} else {v}
         edge.zoom=if v.zoom>=0.18 {std.f64.max(0.125,v.zoom*0.625)} else {v.zoom*0.625}
         if !bcn_same(s.margin.job,edge,ms,false) &&
@@ -127,22 +140,22 @@ fn bcn_request(mut s:LaStream,orders:std.sync.Channel<LaOrder>,edges:std.sync.Ch
 fn bcn_preview_line(mut line:[u32],base:[u32],data:BcnAtlas,colors:[u32],q:EarthView,v:LaView,
         lens:EarthLens,axes:PlanetAxes,scale:BcrScale,y:i32,z:f64) {
     let warp=roof_curve((q.alt-PLANET_LEVEL)/150000.0)
-    let field=roof_curve((600000.0-q.alt)/355000.0)
-    let relief=roof_curve((152000.0-q.alt)/65000.0)
+    let feather=bcr_feather(q.alt)
+    let relief=bcr_relief(q.alt)
     let delta=la_ground_axes(LaView{},0.0,-0.2725)
     let prev=0u32
     let row=1280*std.num.min(y,831)
     for k in 0i32..321 {
         let x=k*4
         let p=bcr_ray(lens,axes,v,warp,x,y)
-        let h=relief*(bcr_z(data.area,p.x,p.y)-z)
+        let h=if bcr_edge(p.x,p.y)> -2000.0 {bcr_ray_z(data.area,p.x,p.y,z,relief,delta)} else {0.0}
         let e=p.x+h*delta.x
         let n=p.y+h*delta.y
         let edge=bcr_edge(e,n)
         let c=base[(row+std.num.min(x,1279)).to_u64()]
         if edge>0.0 {
             let ink=bcr_sample(colors,scale,e,n)
-            c=if edge>=13000.0 && field==1.0 {ink} else {earth_tint(c,ink,field*roof_curve(edge/13000.0))}
+            c=if edge>=feather.width && feather.gain==1.0 {ink} else {earth_tint(c,ink,bcr_weight(feather,e,n))}
         }
         if k>0 {
             let i=(x-4).to_u64()
@@ -248,6 +261,29 @@ fn bcn_air_transfer(mut d:[u16],p:LaSheet,r:LaRect) {
     }
 }
 
+// Only relax the display tolerance over a complete city margin. The
+// normal request thresholds still ask the worker for exact geometry.
+fn bcn_backed_detail(job:LaOrder,margin:LaOrder,lo:LaRect,v:LaView,ms:i64,bytes:u64)->bool {
+    if !la_complete(lo) || job.wide || !margin.wide || job.pose.zoom<=v.zoom ||
+            bcn_page_fit(job.pose.zoom,v.zoom) ||
+            !bcn_contains(v,bytes) || !bcn_contains(job.pose,bytes) || !bcn_contains(margin.pose,bytes) ||
+            !la_page_scale_current(job,v) || !la_page_scale_current(margin,v) {return false}
+    // Scale is checked above. Keep the normal centre and lamp cue checks.
+    let pin=LaView{east:v.east,north:v.north,zoom:job.pose.zoom}
+    bcn_same(job,pin,ms,false) && bcn_same(margin,margin.pose,ms,true)
+}
+
+// Leave the full 32-sample la_interior feather even when a small pan
+// exposes only a sliver of the backing page. Never move the sampling ray.
+fn bcn_soft_crop(r:LaRect)->LaRect {
+    let a=r
+    a.left=std.num.max(16,r.left)
+    a.right=std.num.min(1280-16,r.right)
+    a.top=std.num.max(16,r.top)
+    a.bottom=std.num.min(832-16,r.bottom)
+    a
+}
+
 fn bcn_layers(mut f:LaScene,mut layers:BcnAtlas,data:BcnAtlas,chart:[u8],s:LaStream,
         q:EarthView,v:LaView,z:f64) needs {std.tasks.Tasks} {
     let air=bcn_air_active(data,v)
@@ -270,6 +306,9 @@ fn bcn_layers(mut f:LaScene,mut layers:BcnAtlas,data:BcnAtlas,chart:[u8],s:LaStr
     if !la_complete(hi) {
         let lo=if bcn_static_page(s.margin.job,q) {bcn_rect(s.margin.job,v,data,z)} else {LaRect{}}
         if !la_complete(lo) {bcn_preview(mut f,mut layers,data,chart,q,v,z)}
+        else if bcn_backed_detail(s.detail.job,s.margin.job,lo,v,q.ms,data.raw.len()) {
+            hi=bcn_soft_crop(bcn_ground_rect(s.detail.job,v,data,z))
+        }
         la_transfer(mut f,s.margin,lo,la_interior(hi),v,!la_complete(lo))
         if air && s.margin.airdepth.len()>0 {
             bcn_air_transfer(mut layers.airdepth,s.margin,lo)
@@ -439,4 +478,48 @@ test "A Barcelona reverse seek can use a pending road page without borrowing ano
     job.catalan=false
     job.pose=v
     assert !bcn_static_page(job,EarthView{ms:job.ms-1})
+}
+
+test "Barcelona skips a shrinking crop and keeps the covering margin and pan" {
+    let target=LaView{zoom:0.7071067811865476}
+    let job=LaOrder{catalan:true,ms:1798711200000,pose:LaView{}}
+    let old=la_plane_rect(job,target,0.0)
+    assert old.left>0 && old.right<1280 && old.top>0 && old.bottom<832
+    assert !bcn_page_fit(job.pose.zoom,target.zoom)
+    job.pose.zoom=0.625
+    assert bcn_page_fit(job.pose.zoom,target.zoom) && la_complete(la_plane_rect(job,target,0.0))
+    assert bcn_page_fit(0.5,0.5) && bcn_page_fit(0.51,0.5)
+    assert !bcn_page_fit(0.25,0.125) && !bcn_page_fit(0.008,0.016)
+    assert bcn_page_fit(0.008,0.008)
+}
+
+test "Barcelona small zoom reversal keeps nearby detail only over a complete city margin" {
+    let ms=1798711200000i64
+    let hi=LaOrder{pose:LaView{zoom:0.5},ms:ms,catalan:true}
+    let guard=LaOrder{pose:LaView{zoom:0.3125},ms:ms,wide:true,catalan:true}
+    let v=LaView{zoom:0.47}
+    let lo=la_plane_rect(guard,v,0.0)
+    assert !bcn_page_fit(hi.pose.zoom,v.zoom) && !bcn_same(hi,v,ms,false)
+    assert bcn_backed_detail(hi,guard,lo,v,ms,BCN3_BYTES)
+    assert !bcn_backed_detail(hi,guard,lo,v,ms,BCN_BYTES)
+    assert !bcn_backed_detail(hi,guard,lo,v,ms+10000,BCN3_BYTES)
+    assert !bcn_backed_detail(hi,guard,lo,LaView{zoom:0.46},ms,BCN3_BYTES)
+    lo.right-=1
+    assert !bcn_backed_detail(hi,guard,lo,v,ms,BCN3_BYTES)
+    assert bcn_pinned(hi,LaView{zoom:0.5},ms)
+    let r=la_plane_rect(hi,v,0.0)
+    assert r.left==38 && r.right==1242 && r.top==25 && r.bottom==807
+    let centre=la_ground(v,640.0,437.0)
+    v.east=centre.x
+    v.north=centre.y
+    lo=la_plane_rect(guard,v,0.0)
+    assert bcn_backed_detail(hi,guard,lo,v,ms,BCN3_BYTES)
+    r=la_plane_rect(hi,v,0.0)
+    assert r.top==4
+    let a=bcn_soft_crop(r)
+    let m=la_interior(a)
+    assert a.x==r.x && a.y==r.y && a.scale==r.scale
+    assert m.top-a.top==32 && la_edge(a.top,a.bottom,m.top,m.bottom,a.top)==0
+    assert la_edge(a.top,a.bottom,m.top,m.bottom,a.top+16)==128
+    assert la_edge(a.top,a.bottom,m.top,m.bottom,m.top)==256
 }

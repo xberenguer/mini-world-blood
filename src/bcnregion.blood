@@ -38,8 +38,28 @@ fn bcn_extent(e:f64,n:f64,metro:bool)->f64 {
     std.f64.min(26624.0-std.f64.abs(e-6144.0),23040.0-std.f64.abs(n-7680.0))
 }
 
+const BCR_HALF:f64=65536.0
+
 @inline
-fn bcr_edge(e:f64,n:f64)->f64 {65536.0-std.f64.max(std.f64.abs(e),std.f64.abs(n))}
+fn bcr_edge(e:f64,n:f64)->f64 {BCR_HALF-std.f64.max(std.f64.abs(e),std.f64.abs(n))}
+
+// A fixed 13 km feather shrinks to a bright outline from orbit. As the
+// field grows, blend towards the Earth sample on the same ray. Ease the
+// two axes separately to avoid tracing the corners of the survey.
+@derive(Copy)
+struct BcrFeather {width:f64,gain:f64}
+
+fn bcr_feather(alt:f64)->BcrFeather {
+    let far=roof_curve((alt-BCR_HALF)/(2.0*BCR_HALF))
+    BcrFeather{width:13000.0+far*(BCR_HALF-13000.0),
+        gain:roof_curve((600000.0-alt)/(600000.0-BCR_HALF))}
+}
+
+@inline
+fn bcr_weight(f:BcrFeather,e:f64,n:f64)->f64 {
+    f.gain*roof_curve((BCR_HALF-std.f64.abs(e))/f.width)*
+        roof_curve((BCR_HALF-std.f64.abs(n))/f.width)
+}
 
 fn bcr_near(q:EarthView)->bool {
     if q.alt<=0.0 || q.alt>=600000.0 {return false}
@@ -55,19 +75,48 @@ fn bcr_z(data:[u8],e:f64,n:f64)->f64 {
     let x=512.0+e/128.0
     let y=512.0-n/128.0
     if data.len()!=BCR_BYTES || x<0.0 || x>=1024.0 || y<0.0 || y>=1024.0 {return 0.0}
-    let i=x.to_u64()+1025*y.to_u64()
-    let u=x-x.to_u64().to_f64()
-    let v=y-y.to_u64().to_f64()
+    bcr_cell_z(data,x,y,x.to_u64(),y.to_u64())
+}
+
+@inline
+priv fn bcr_cell_z(data:[u8],x:f64,y:f64,col:u64,row:u64)->f64 {
+    let i=col+1025*row
+    let u=x-col.to_f64()
+    let v=y-row.to_f64()
     let a=bcr_point(data,i)*(1.0-u)+bcr_point(data,i+1)*u
     let b=bcr_point(data,i+1025)*(1.0-u)+bcr_point(data,i+1026)*u
     a*(1.0-v)+b*v
+}
+
+// Only the projection reference continues across the map edge. Keep
+// every surveyed height, including the last row and column. Outside,
+// ease the nearest boundary reference back to the Earth plane over
+// the same distance as the colour feather. Never extend land coverage.
+fn bcr_focus_z(data:[u8],e:f64,n:f64)->f64 {
+    let edge=bcr_edge(e,n)
+    if data.len()!=BCR_BYTES || edge<= -13000.0 {return 0.0}
+    let x=std.f64.clamp(512.0+e/128.0,0.0,1024.0)
+    let y=std.f64.clamp(512.0-n/128.0,0.0,1024.0)
+    let z=bcr_cell_z(data,x,y,std.num.min(x.to_u64(),1023u64),std.num.min(y.to_u64(),1023u64))
+    if edge>=0.0 {z} else {z*roof_curve(1.0+edge/13000.0)}
+}
+
+@inline
+fn bcr_relief(alt:f64)->f64 {roof_curve((152000.0-alt)/65000.0)}
+
+// Use the same two height samples for the sparse preview and final rays.
+@inline
+fn bcr_ray_z(data:[u8],e:f64,n:f64,ref_z:f64,relief:f64,delta:MapPin)->f64 {
+    if relief<=0.0 {return 0.0}
+    let h=relief*(bcr_z(data,e,n)-ref_z)
+    relief*(bcr_z(data,e+h*delta.x,n+h*delta.y)-ref_z)
 }
 
 @inline
 fn bcn_datum(land:[u8],area:[u8],e:f64,n:f64)->f64 {
     let edge=bcn_extent(e,n,land.len()==BCN_METRO_SURFACE)
     if land.len()>0 && edge>=1400.0 {return bcn_height(land,e,n)}
-    let z=bcr_z(area,e,n)
+    let z=bcr_focus_z(area,e,n)
     if edge<=0.0 || land.len()==0 {return z}
     z+(bcn_height(land,e,n)-z)*roof_curve(edge/1400.0)
 }
@@ -163,4 +212,44 @@ fn bcr_sample(colors:[u32],s:BcrScale,e:f64,n:f64)->u32 {
     if s.mix==0 {return a}
     let b=bcn_filter(colors,s.start+s.side*s.side,s.side/2+1,x*0.5,y*0.5)
     twilight(b,a,s.mix)
+}
+
+test "Barcelona projection keeps measured boundary heights without extending the survey" {
+    let d=Vec.filled(BCR_BYTES,0u8)
+    // Constant 875.375 m across the north sample and its inside neighbour.
+    for i in [512u64,1537,1024,1050624] {
+        d[64+6*i]=91
+        d[65+6*i]=27
+    }
+    let z=bcn_datum([],d,0.0,65535.0)
+    assert z==875.375 && bcn_datum([],d,0.0,65536.0)==z
+    assert bcr_focus_z(d,65536.0,65536.0)==z && bcr_focus_z(d,65536.0, -65536.0)==z
+    let outside=bcn_datum([],d,0.0,65537.0)
+    assert std.f64.abs(outside-z)*0.2725*PLANET_NEAR/18000.0<0.001
+    assert bcr_z(d,0.0,65537.0)==0.0 && bcr_edge(0.0,65537.0)<0.0
+    assert bcr_focus_z(d,0.0,72036.0)==0.5*z && bcr_focus_z(d,0.0,78536.0)==0.0
+    assert bcr_focus_z([],0.0,65536.0)==0.0
+}
+
+test "Barcelona preview samples the same relief twice and orbital pages carry no vertical offset" {
+    let d=Vec.filled(BCR_BYTES,0u8)
+    let i=64+6*(512u64+512*1025)
+    d[i+1]=2
+    d[i+7]=4
+    let q=MapPin{x:1.0,y:0.0}
+    assert bcr_ray_z(d,0.0,0.0,0.0,bcr_relief(18000.0),q)==96.0
+    assert bcr_ray_z(d,0.0,0.0,0.0,bcr_relief(152000.0),q)==0.0
+}
+
+test "Barcelona regional blend keeps the city and softens both orbital axes" {
+    let close=bcr_feather(48000.0)
+    let high=bcr_feather(192478.56)
+    let c=BCR_HALF-13000.0
+    assert close.width==13000.0 && bcr_weight(close,c,0.0)==1.0
+    assert bcr_weight(high,0.0,0.0)>0.8
+    let side=bcr_weight(high,c,0.0)
+    assert side>0.0 && side<0.1 && bcr_weight(high,c,c)<side
+    assert bcr_weight(high,0.0, -c)==side
+    assert bcr_weight(high,BCR_HALF,0.0)==0.0
+    assert bcr_weight(bcr_feather(600000.0),0.0,0.0)==0.0
 }

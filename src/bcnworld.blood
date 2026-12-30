@@ -39,7 +39,7 @@ fn bcn_contains(v:LaView,bytes:u64)->bool {
 
 fn bcn_sheet(q:EarthView)->bool {
     let v=bcn_local_view(q)
-    q.alt<=245000.0 && bcr_edge(v.east,v.north)>2350.0/v.zoom+15300.0
+    q.alt<=BCR_HALF && bcr_edge(v.east,v.north)>2350.0/v.zoom+15300.0
 }
 
 fn bcn_survey()->LaView {LaView{east: -2432.0,north:640.0,zoom:0.116}}
@@ -84,6 +84,15 @@ fn bcr_ray(lens:EarthLens,axes:PlanetAxes,v:LaView,warp:f64,x:i32,y:i32)->MapPin
     corridor_mix(p,world,warp)
 }
 
+// On the original sheet the coarse chip and detail share the same
+// spatial fade. The foreground already contributes edge*detail. Keep
+// the total city contribution at edge, including the last chip frame.
+@inline
+fn bcn_chip_weight(edge:f64,detail:f64)->f64 {
+    if detail<=0.0 || edge>=1.0 {return edge}
+    edge*(1.0-detail)/(1.0-edge*detail)
+}
+
 // Regional and city material footprints meet on the same projected ray.
 // Both have a soft overlap in metres. Light, height and time are evaluated
 // before blending, with a second overlap for the optical footprint.
@@ -99,14 +108,15 @@ fn bcn_region_from(mut base:[u32],b:BcnAtlas,data:BcnAtlas,q:EarthView,axes:Plan
     let lens=earth_lens(q)
     let warp=roof_curve((q.alt-PLANET_LEVEL)/150000.0)
     let scale=bcr_scale(q)
-    let field=roof_curve((600000.0-q.alt)/355000.0)
+    let feather=bcr_feather(q.alt)
     let fade=roof_curve((94000.0-q.alt)/72000.0)
+    let detail=if data.raw.len()==BCN3_BYTES {0.0} else {roof_curve((v.zoom-0.122)/0.058)}
     let sheet=bcn_survey()
     let delta=la_ground_axes(LaView{},0.0,-0.2725)
     let land=if bcn_size(data.raw.len()) {data.raw[bcn_ground_start(data.raw)..bcn_bus_start(data.raw)]} else {data.raw[..0]}
     let ref_z=bcn_datum(land,data.area,v.east,v.north)
     let height=bcn_height(land,sheet.east,sheet.north)-ref_z
-    let relief=roof_curve((152000.0-q.alt)/65000.0)
+    let relief=bcr_relief(q.alt)
     for y in 0i32..832 {
         let a=bcr_ray(lens,axes,v,warp,0,y)
         for span in 0i32..80 {
@@ -119,18 +129,14 @@ fn bcn_region_from(mut base:[u32],b:BcnAtlas,data:BcnAtlas,q:EarthView,axes:Plan
                 let e=a.x+dx*j.to_f64()
                 let n=a.y+dy*j.to_f64()
                 if area && bcr_edge(e,n)> -2000.0 {
-                    let h=0.0f64
-                    if relief>0.0 {
-                        h=relief*(bcr_z(data.area,e,n)-ref_z)
-                        h=relief*(bcr_z(data.area,e+h*delta.x,n+h*delta.y)-ref_z)
-                    }
+                    let h=bcr_ray_z(data.area,e,n,ref_z,relief,delta)
                     let east=e+delta.x*h
                     let north=n+delta.y*h
                     let edge=bcr_edge(east,north)
                     if edge>0.00001 {
                         let ink=bcr_sample(b.inks,scale,east,north)
-                        if edge>=13000.0 && field==1.0 {base[i]=ink}
-                        else {base[i]=earth_tint(base[i],ink,field*roof_curve(edge/13000.0))}
+                        if edge>=feather.width && feather.gain==1.0 {base[i]=ink}
+                        else {base[i]=earth_tint(base[i],ink,bcr_weight(feather,east,north))}
                     }
                 }
                 if !city {continue}
@@ -139,7 +145,7 @@ fn bcn_region_from(mut base:[u32],b:BcnAtlas,data:BcnAtlas,q:EarthView,axes:Plan
                 let pt=la_xy(sheet,e,n, -height)
                 if pt.x>=0.0 && pt.x<1279.0 && pt.y>=0.0 && pt.y<831.0 {
                     let ink=bcn_filter(b.chip,0,1280,pt.x,pt.y)
-                    base[i]=earth_tint(base[i],ink,fade*roof_curve(inside/1400.0))
+                    base[i]=earth_tint(base[i],ink,fade*bcn_chip_weight(roof_curve(inside/1400.0),detail))
                 }
             }
             a=z
@@ -227,4 +233,16 @@ fn bcn_hold(b:BcnAtlas,q:EarthView,x:f64,y:f64,tx:f64,ty:f64,alt:f64)->EarthView
     let held=bcn_sphere(next,q.ms)
     held.alt=alt
     held
+}
+
+test "Barcelona original sheet edge keeps its weight across the final chip frame" {
+    for edge in [0.0f64,0.15,0.5,0.95,1.0] {
+        for zoom in [0.122f64,0.155,PLANET_NEAR/16709.0,PLANET_NEAR/16708.0,0.18] {
+            let t=roof_curve((zoom-0.122)/0.058)
+            let chip=if zoom<0.18 {bcn_chip_weight(edge,t)} else {0.0}
+            let combined=chip*(1.0-edge*t)+edge*t
+            assert std.f64.abs(combined-edge)<0.0000001
+        }
+        assert bcn_chip_weight(edge,0.0)==edge
+    }
 }
