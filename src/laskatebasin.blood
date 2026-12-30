@@ -1,0 +1,149 @@
+namespace projector
+
+// Both axes are in metres through Venice Skatepark, aligned with
+// la_xy. A vertical section then projects onto one screen column.
+// Keep heights in metres so skaters, rails and the concrete share
+// the same cross section at every zoom.
+@inline
+priv fn skate_index(e:f64,n:f64)->MapPin {
+    MapPin{x:43.0+(0.277079*e-0.267761*n)/0.30832,
+        y:33.0+(0.186376*e+0.195327*n)/0.216}
+}
+
+@inline
+priv fn skate_xy(v:LaView,e:f64,n:f64,h:f64)->MapPin {
+    la_xy(v, -21571.0+e, -7109.0+n,h)
+}
+
+@inline
+priv fn skate_sample(i:i32,j:i32,edge:f64)->f64 {
+    if i<0 || i>=79 {return edge}
+    let (cursor,lo,hi)=SKATE_RUNS[i.to_u64()]
+    if j<lo.to_i32() || j>hi.to_i32() {return edge}
+    let count=SKATE_RISE[cursor.to_u64()+(j-lo.to_i32()).to_u64()]
+    if count==120 {edge} else {count.to_f64()*0.025}
+}
+
+priv fn skate_surface(e:f64,n:f64)->f64 {
+    let q=skate_index(e,n)
+    if q.x<0.0 || q.x>78.0 || q.y<0.0 || q.y>67.0 {return 0.0}
+    let i=q.x.to_i32()
+    let j=q.y.to_i32()
+    let u=q.x-i.to_f64()
+    let t=q.y-j.to_f64()
+    let a=skate_sample(i,j,0.0)
+    let b=skate_sample(i+1,j,a)
+    let c=skate_sample(i,j+1,a)
+    let d=skate_sample(i+1,j+1,b)
+    (a+t*(c-a))*(1.0-u)+(b+t*(d-b))*u
+}
+
+@derive(Copy)
+struct SkateSun {
+    u:f64,v:f64,up:f64,step_u:f64,step_v:f64,rise:f64
+    direct:f64,low:u32,high:u32
+}
+
+priv fn skate_light(l:BasinLight,wet:LaWetness)->SkateSun {
+    let u= -l.shift.x/0.3854
+    let v=l.shift.y/0.27
+    let up=1.0/std.f64.sqrt(1.0+u*u+v*v)
+    let rate=1.0/std.f64.max(0.01,std.f64.max(std.f64.abs(u),std.f64.abs(v)))
+    let damp=(std.f64.clamp(wet.surface,0.0,1.0)*71.0).to_u32()
+    SkateSun{u:u*up,v:v*up,up:up,step_u:u*rate,step_v:v*rate,rise:0.8*rate,
+        direct:std.num.clamp(l.strength,0,100).to_f64()*0.01,
+        low:sun_pixel(twilight(0x29303a,0x646373,damp),0x07080e,l.sky),
+        high:sun_pixel(twilight(0x666878,0xede5d8,damp),0x14151e,l.sky)}
+}
+
+// Sample the concrete on the sunward side of a low point. Stop at
+// the highest observed edge. Clouds soften both form and cast shade.
+priv fn skate_shade(i:i32,j:i32,h:f64,s:SkateSun)->u32 {
+    let u=(skate_sample(i+1,j,h)-skate_sample(i-1,j,h))*0.625
+    let v=(skate_sample(i,j+1,h)-skate_sample(i,j-1,h))*0.625
+    let cos=(s.up-u*s.u-v*s.v)/std.f64.sqrt(1.0+u*u+v*v)
+    let occlusion=0.0f64
+    if s.direct>0.0 && cos>0.0 && h<0.51 {
+        for step in 1i32..10 {
+            let k=step.to_f64()
+            let limit=h+s.rise*k
+            if limit>0.73 {break}
+            let a=i+std.f64.round(k*s.step_u).to_i32()
+            let b=j+std.f64.round(k*s.step_v).to_i32()
+            occlusion=std.f64.max(occlusion,skate_sample(a,b,0.0)-limit)
+            if occlusion>=0.32 {break}
+        }
+    }
+    let diffuse=std.f64.max(cos,0.0)*(1.0-roof_curve(occlusion/0.32))
+    let contact=roof_curve((0.51-h)/2.60)
+    let bias=166.0-48.0*contact-16.0*std.f64.min(1.0,u*u+v*v)
+    let tone=bias+s.direct*142.0*(diffuse-s.up)
+    twilight(s.high,s.low,std.f64.clamp(tone,0.0,256.0).to_u32())
+}
+
+@derive(Copy)
+struct SkateFace {y:f64=0.0,tint:u32=0}
+
+priv fn skate_section(mut strip:[SkateFace],i:i32,s:SkateSun) {
+    let (_,lo,hi)=SKATE_RUNS[i.to_u64()]
+    let k=(i%2*68).to_u64()
+    for j in lo.to_i32()..=hi.to_i32() {
+        let h=skate_sample(i,j,3.0)
+        strip[k+j.to_u64()]=if h>2.0 {SkateFace{}} else {
+            SkateFace{y:0.216*(j-33).to_f64()+0.2725*h,tint:skate_shade(i,j,h,s)}
+        }
+    }
+}
+
+// Walk each visible section from near to far. A lip can hide a lower
+// part of the bowl in this projection. The running limit prevents
+// painting the hidden floor back over the front face.
+priv fn skate_concrete(mut g:[u32],d:[u16],v:LaView,p:MapPin,s:SkateSun,alpha:u32) {
+    let step=0.30832*v.zoom
+    let left=std.num.max(0,std.f64.ceil(p.x-43.0*step).to_i32())
+    let end=std.num.min(1280,std.f64.ceil(p.x+35.0*step).to_i32())
+    let strip=[SkateFace{};136]
+    let last= -2i32
+    for x in left..end {
+        let u=std.f64.clamp(43.0+(x.to_f64()-p.x)/step,0.0,78.0)
+        let i=std.num.min(u.to_i32(),77)
+        let k=(i%2*68).to_u64()
+        if i!=last {
+            if i!=last+1 {skate_section(mut strip,i,s)}
+            skate_section(mut strip,i+1,s)
+            last=i
+        }
+        let a=SKATE_RUNS[i.to_u64()]
+        let b=SKATE_RUNS[(i+1).to_u64()]
+        let lo=std.num.max(a.1.to_i32(),b.1.to_i32())
+        let hi=std.num.min(a.2.to_i32(),b.2.to_i32())
+        let f=u-i.to_f64()
+        let mix=(256.0*f+0.5).to_u32()
+        let limit=832i32
+        let prev=SkateFace{}
+        for j in lo.to_u64()..=hi.to_u64() {
+            let l=strip[k+j]
+            let r=strip[68-k+j]
+            if l.tint==0 || r.tint==0 {prev.tint=0; continue}
+            let y=p.y-v.zoom*(l.y+f*(r.y-l.y))
+            let ink=twilight(r.tint,l.tint,mix)
+            if prev.tint!=0 && y<prev.y {
+                let first=std.num.max(0,std.f64.ceil(y).to_i32())
+                let stop=std.num.min(limit,std.f64.ceil(prev.y).to_i32())
+                if first<stop {
+                    let scale=256.0/(prev.y-y)
+                    for row in first..stop {
+                        let index=(1280*row+x).to_u64()
+                        if d[index]>0 {continue}
+                        let weight=((row.to_f64()-y)*scale+0.5).to_u32()
+                        let c=twilight(prev.tint,ink,weight)
+                        g[index]=if alpha==256 {c} else {twilight(c,g[index],alpha)}
+                    }
+                    limit=first
+                    if limit<=0 {break}
+                }
+            }
+            prev=SkateFace{y:y,tint:ink}
+        }
+    }
+}
