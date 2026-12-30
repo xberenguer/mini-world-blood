@@ -171,7 +171,7 @@ tools/gallery.sh render --barcelona "$SURVEY" "$NEW_OUTPUT"
 tools/gallery.sh check --barcelona
 ```
 
-The release passed 203 guarded tests on each of macOS and Linux. The two
+The first metro release passed 203 guarded tests on each of macOS and Linux. The two
 native builds, staged browser viewers and standalone HTML downloads agreed
 on 49 Barcelona frames and 50 Earth frames. Chromium also exercised motion,
 resizing, time changes and reopening. The [C-58](BARCELONA-ARTERIALS.md)
@@ -181,6 +181,14 @@ After adding the cable cars and the market, the same 15 cameras reproduced
 all 17 previous files byte for byte. The two new four-second loops each
 have 40 distinct frames. The two posters and two matched stills bring the
 total to 23 files. The gallery check verified 1,087,440 printable cells.
+
+The cable car and market build passed 289 guarded tests on each of
+macOS and Linux. All 55 city and 56 Earth frames agreed across native
+builds and the offline viewers. We checked the Earth link at 22 locations
+and scales, including the limits. In Chromium with the network disabled,
+the link opened the paired file at 182 m over both Port Vell and El Rengle
+and kept the exact replay time. Both viewers also passed pan, zoom,
+animation, clock, resize and restart checks.
 
 Remaining work includes measuring redraw time on slower hardware, improving
 sparse tree and lamp coverage with new records and checking more approaches
