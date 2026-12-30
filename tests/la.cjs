@@ -95,7 +95,7 @@ async function frame(ms,east,north,zoom,reports) {
     [[1798582744750,-19060000,-8734000,13000],'1c1ad6ff45d2e960b24fae7cc1816d04df643f3426e76fc2efb30a796e1e11b5'],
     [[1798581666500,3611000,-32477000,12500],'19aa27983222893d49d0915a3670af277c8f936d3ffb7194f2e27fe857f73430'],
     // Includes the measured breakwater tips at the Ballona mouth.
-    [[1798582662000,-19732000,-10096000,7000],'0a31abffd5396e81154fe69b5c24d01d60cc4e756f7725e4e9eee21b3d3dc7f6'],
+    [[1798582662000,-19732000,-10096000,7000],'f9439c8de07c4224f0dcf1e9871f45c26f4df83dbea755555d39afee65afc384'],
   ]) {
     assert.equal(await frame(...args),expected);
     assert.notEqual(await frame(args[0]+3000,...args.slice(1)),expected);
@@ -155,6 +155,34 @@ async function frame(ms,east,north,zoom,reports) {
   assert.equal(midnight,await frame(1798790400000,62000,43000,6500));
   assert.equal(original,await frame(...hall));
   if (files.length===24) {
+    // 24L. Both narrow-bodies lift 42 s into their own departure.
+    // Follow the ground coordinate, not the projected body. At +15 s
+    // the day shadow and airborne silhouette must both remain in frame.
+    // These full-frame hashes belong only to the 24-file public edition.
+    const climb = [
+      [-3000,-16261175,-11453427,
+        'c4d0d9b79b39d94e3643f66c699883b04958e15762fbc7678a02f9a266463251',
+        '5e5d7d02fa1e327135130c4ac39cfc7b7fe7e48ebf5d671519677500d92a53f1'],
+      [0,-16485492,-11477848,
+        '1eb7b3400daee5fdd6b9da3ea1a69712dec1cfe3d88764f8abd9fa83ef861d57',
+        '1aa15b738b5d38af881115f8813a417124fec288e70614511ecde9d9b65de5fe'],
+      [3000,-16718118,-11503174,
+        'bc0317eadc4636ae15e1630de7d1adc7504d56103532a4bdce08feb7faec6c67',
+        '7648e0c8ea9184166dbb89dc18ce063e5593bf5e11aa76b95607408096dd1184'],
+      [8000,-17105827,-11545383,
+        '0bac2e4df7ac068ce6d2eecb0542065b5730d2ac614dc8bd6097f9d6945ee15d',
+        'd6058115bd23b3fa705defbe1fbdb1d0af2f9b07c543751787f5ad33258c2998'],
+      [15000,-17648620,-11604477,
+        'f97e845bb7aa2bf4a4d404d1c0e8bed0ae71c539e2b13f76909663f38672e352',
+        'ed51c7577a3d8a9c18ba6b08372c6f7decc11fa6e19e7cb4368534d62c62d5bf']
+    ];
+    for (const [lift,slot] of [[1798567272044,3],[1798547399086,4]]) {
+      for (const row of [...climb,climb[1]]) {
+        const [offset,e,n] = row;
+        assert.equal(await frame(lift+offset,e,n,4300),row[slot],
+          `24L lift ${lift} offset ${offset} ms`);
+      }
+    }
     // Weather fixtures include the continuous seasonal ground field and
     // time-dependent freeway arrivals. Rewind the complete render.
     const beach=[-4163000,-38256000,7000];
