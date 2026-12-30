@@ -1,0 +1,134 @@
+namespace projector
+
+// The only inputs to the independent host reader are the selected UTC
+// instant, wall time, mode, a generation number and a wave refresh hint.
+// There is no caller-provided URL, host, key, file, camera or location.
+@derive(Copy)
+struct PortMetRequest {
+    serial:u64=0,real:i64=0,ms:i64=0,live:bool=false,waves:bool=true
+}
+@derive(Copy)
+struct PortMetReply {
+    request:PortMetRequest=PortMetRequest{},data:PortMet=PortMet{}
+    calls:u64=0,bytes:u64=0,elapsed:u64=0
+}
+
+priv fn portmet_valid(r:PortMetRequest)->bool {
+    r.serial>0 && r.real>=DIAL_FIRST && r.real<=DIAL_LAST && r.ms>=DIAL_FIRST &&
+        r.ms<=r.real && (!r.live || r.ms==r.real)
+}
+
+priv fn portmet_date(ms:i64)->str {
+    let t=std.time.utc(std.time.Timestamp{ns:ms*1000000})
+    let year=t.date.year
+    let month=noaa_digits(t.date.month.to_i64())
+    let day=noaa_digits(t.date.day.to_i64())
+    let hour=noaa_digits(t.time.hour.to_i64())
+    let minute=noaa_digits(t.time.minute.to_i64())
+    "${year}${month}${day}%20${hour}:${minute}"
+}
+
+// Recent replay reads the timestamped rolling series, never the
+// consolidated latest row. Closed years use annual standard MET data.
+// The current year's monthly archives can lag the rolling series.
+priv fn portmet_rolling(r:PortMetRequest)->bool {r.real-r.ms<45*86400000i64}
+
+priv fn portmet_address(r:PortMetRequest,slot:u64,previous:bool)->str {
+    if !portmet_valid(r) || slot>=10 {return ""}
+    if slot<6 {
+        if previous {return ""}
+        let when=if r.live {"date=latest"} else {
+            let a=portmet_date(r.ms-1080000)
+            let b=portmet_date(r.ms)
+            "begin_date=${a}&end_date=${b}"
+        }
+        let id=if slot<3 {PORTMET_GAUGES[slot]} else {PORTMET_WINDS[slot-3]}
+        let product=if slot<3 {"water_level&datum=MLLW"} else {"wind"}
+        return "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?${when}&station=${id}&product=${product}&time_zone=gmt&units=metric&format=json&application=MiniWorld"
+    }
+    if !r.waves {return ""}
+    if r.live {
+        if previous || slot!=6 {return ""}
+        return "https://www.ndbc.noaa.gov/data/latest_obs/latest_obs.txt"
+    }
+    let id=PORTMET_BUOYS[slot-6]
+    if portmet_rolling(r) {
+        if previous {return ""}
+        return "https://www.ndbc.noaa.gov/data/realtime2/${id}.txt"
+    }
+    let now=std.time.utc(std.time.Timestamp{ns:r.real*1000000})
+    let at=if previous {r.ms-2700000} else {r.ms}
+    let t=std.time.utc(std.time.Timestamp{ns:at*1000000})
+    let year=t.date.year
+    let k=t.date.month.to_u64()-1
+    if previous {
+        let q=std.time.utc(std.time.Timestamp{ns:r.ms*1000000})
+        if q.date.month==t.date.month || (q.date.year==year && year<now.date.year) {return ""}
+    }
+    if year<now.date.year {
+        return "https://www.ndbc.noaa.gov/data/historical/stdmet/${id}h${year}.txt.gz"
+    }
+    let dir=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
+    let code=["1","2","3","4","5","6","7","8","9","a","b","c"]
+    let month=dir[k]
+    let symbol=code[k]
+    "https://www.ndbc.noaa.gov/data/stdmet/${month}/${id}${symbol}${year}.txt.gz"
+}
+
+priv fn portmet_limit(slot:u64)->u64 {if slot<6 {16384} else {393216}}
+
+priv fn portmet_command(r:PortMetRequest,slot:u64,previous:bool)->Option<std.sys.Command> {
+    let url=portmet_address(r,slot,previous)
+    if url.len()==0 {return .None}
+    let cap=portmet_limit(slot)
+    let cmd=std.sys.command("/usr/bin/curl")
+    cmd.env=.Some(Vec.with_capacity<str>(0))
+    cmd.timeout_ns=3800000000
+    for arg in ["-q","--silent","--fail","--globoff","--proto","=https","--http1.1",
+            "--connect-timeout","2","--max-time","3","--max-filesize","${cap}",
+            "--header","Accept-Encoding: identity","--include","--url"] {cmd.args.push(arg.clone())}
+    cmd.args.push(url)
+    .Some(move cmd)
+}
+
+priv fn portmet_fetch(mut reply:PortMetReply,slot:u64,previous:bool,
+        signal:std.sync.Atomic<u64>,begin:u64)->bool needs {std.sys.Process,std.sys.Clock} {
+    let r=reply.request
+    if signal.load(.Acquire)!=r.serial || reply.calls>=14 || reply.bytes>=3145728 ||
+            std.sys.Clock.now()-begin>=24000000000 {return false}
+    let .Some(cmd)=portmet_command(r,slot,previous) else {return false}
+    let cap=portmet_limit(slot)
+    reply.calls+=1
+    let out=try {std.sys.run_bytes(cmd,cap+NOAA_HEADER_LIMIT)?}
+        catch {std.sys.IoError{..}=>return false}
+    if out.truncated || out.timed_out || out.spawn is .Some(_) ||
+            out.status!=(std.sys.Exit.Code{code:0}) || signal.load(.Acquire)!=r.serial {return false}
+    let start=noaa_body(NoaaFetch{length:cap},out.stdout)
+    if start==0 {return false}
+    let body=out.stdout[start..]
+    if body.len()>3145728-reply.bytes {return false}
+    reply.bytes+=body.len()
+    if slot<6 {return portmet_coops(body,slot%3,slot>=3,mut reply.data)}
+    if r.live {return portmet_ndbc(body,4,mut reply.data)}
+    if portmet_rolling(r) {return portmet_ndbc(body,slot-6,mut reply.data)}
+    portmet_gzip(body,slot-6,mut reply.data)
+}
+
+fn portmet_read(r:PortMetRequest,signal:std.sync.Atomic<u64>)->PortMetReply needs {std.sys.Process,std.sys.Clock} {
+    let reply=PortMetReply{request:r}
+    if !portmet_valid(r) || signal.load(.Acquire)!=r.serial {return reply}
+    let begin=std.sys.Clock.now()
+    reply.data=PortMet{selected:r.ms,live:r.live}
+    // Early results span all three coastal regions. Old reports age
+    // independently if an endpoint fails part way through this cycle.
+    let order=[6u64,0,1,2,3,4,5,7,8,9]
+    for slot in order {
+        if signal.load(.Acquire)!=r.serial {break}
+        if !portmet_fetch(mut reply,slot,false,signal,begin) && slot>=6 && !r.live &&
+                r.ms%86400000<2700000 {
+            let _=portmet_fetch(mut reply,slot,true,signal,begin)
+        }
+    }
+    reply.elapsed=(std.sys.Clock.now()-begin)/1000000
+    reply
+}
