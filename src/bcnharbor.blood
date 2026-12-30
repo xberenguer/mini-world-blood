@@ -1,0 +1,189 @@
+namespace projector
+
+// PMB1 is validated once by the BCN1 loader. All ground and ship
+// dimensions are metres here. The table stores signed decimetres.
+const BH_SIZE:u64=11616
+const BH_FINGERS:u64=9168
+const BH_WALLS:u64=9872
+
+fn bcn_harbor_valid(table:[u8])->bool {
+    table.len()==BH_SIZE && std.bytes.load_u32_le(table,0)==0x31424d50 &&
+        std.bytes.load_u16_le(table,4)==572 && std.bytes.load_u16_le(table,6)==476 &&
+        std.bytes.load_u16_le(table,8)==88 && std.bytes.load_u16_le(table,10)==218 &&
+        std.bytes.load_u32_le(table,12).to_u64()==BH_SIZE && std.hash.crc32c(table)==0xaeff7c8e
+}
+
+@inline
+priv fn bh_signed(raw:[u8],at:u64)->f64 {
+    let k=std.bytes.load_u16_le(raw,at).to_i32()
+    (if k>=32768 {k-65536} else {k}).to_f64()
+}
+
+@derive(Copy)
+struct BhLight {
+    v:LaView,ref:f64,k:u32,shade:i32,se:f64,sn:f64
+    water:u32,stone:u32,wall:u32,wood:u32,rope:u32
+}
+
+priv fn bh_light(v:LaView,l:BasinLight,ref:f64,t:VegasTime)->BhLight {
+    let slope=1.0/std.num.max(215000,t.sun_up).to_f64()
+    BhLight{v:v,ref:ref,k:((l.level+128)/256).to_u32(),shade:l.strength,
+        se:slope*t.cast_east.to_f64(),sn:slope*t.cast_north.to_f64(),
+        water:bcn_dye(0x2d7380,0x05111c,l),stone:bcn_dye(0xbcad9b,0x353238,l),
+        wall:bcn_dye(0x6a6861,0x14171c,l),wood:bcn_dye(0xb09378,0x40312c,l),rope:bcn_dye(0x524d49,0x151b22,l)}
+}
+
+@derive(Copy)
+struct BhHull {
+    e:f64,n:f64,he:f64,hn:f64,len:f64,beam:f64
+}
+
+// u runs from stern to bow. Positive r is starboard.
+@inline
+priv fn bh_at(q:BhLight,h:BhHull,u:f64,r:f64,z:f64)->MapPin {
+    la_xy(q.v,h.e+h.he*u*h.len+h.hn*r*h.beam,h.n+h.hn*u*h.len-h.he*r*h.beam,z-q.ref)
+}
+
+@inline
+priv fn bh_slot(table:[u8],at:u64)->BhHull {
+    BhHull{e:0.1*bh_signed(table,at),n:0.1*bh_signed(table,at+2),
+        he:bh_signed(table,at+4)/32767.0,hn:bh_signed(table,at+6)/32767.0,
+        len:0.1*std.bytes.load_u16_le(table,at+8).to_f64(),beam:0.1*table[at+10].to_f64()}
+}
+
+@inline
+priv fn bh_pin(q:BhLight,h:BhHull,r:f64,z:f64)->MapPin {
+    bh_at(q,h,0.0,r,z)
+}
+
+@inline
+priv fn bh_strip(mut g:[u32],d:[u16],q:BhLight,h:BhHull,
+        r:f64,a:f64,s:f64,b:f64,ink:u32,power:i32) {
+    la_plane(mut g,d,bh_pin(q,h,r,a),bh_at(q,h,1.0,r,a),bh_at(q,h,1.0,s,b),bh_pin(q,h,s,b),ink,power)
+}
+
+// On a directed hard bank, sea is on the right. Re-establish the wall
+// inside the terrain grid's half-diagonal. Preserve the inland surface
+// beyond the coping and never paint through the building depth plane.
+priv fn bh_bank(mut g:[u32],d:[u16],land:[u8],q:BhLight,h:BhHull) {
+    let mid=bh_pin(q,h,1.1,0.0)
+    let far=bh_at(q,h,1.0,1.1,0.0)
+    if !bcn_coast_visible(mid,far,3.2*q.v.zoom+2.0) {return}
+    let se=h.e+h.he*h.len*0.5+5.0*h.hn
+    let sn=h.n+h.hn*h.len*0.5-5.0*h.he
+    let width=if bcn_surf_site(land,se,sn)==6 {5.75f64} else {2.2}
+    bh_strip(mut g,d,q,h,0.0,0.0,width,0.0,q.water,233)
+    bh_strip(mut g,d,q,h,0.0,0.0,1.6,0.0,0x001622,82)
+    let lift=1.36f64
+    bh_strip(mut g,d,q,h,0.0,0.0,0.0,lift,q.wall,256)
+    let back=bcn_surf_site(land,se-10.0*h.hn,sn+10.0*h.he)
+    if back!=6 && back!=5 {
+        bh_strip(mut g,d,q,h, -5.5,lift, -2.5,lift,q.stone,174)
+    }
+    bh_strip(mut g,d,q,h, -2.6,lift,0.0,lift,q.stone,248)
+    let cap=twilight(0xddd2c0,0x51483b,q.k)
+    la_brush(mut g,d,q.v,bh_pin(q,h,0.0,lift),bh_at(q,h,1.0,0.0,lift),0.11*q.v.zoom,cap,216,false)
+    // Bitts and rubber fenders are representative quay furniture. Keep
+    // their spacing stable in metres even while zooming over a long wall.
+    let count=(h.len/11.0).to_i32()
+    for i in 0..count {
+        let u=(i.to_f64()+0.5)/count.to_f64()
+        let a=bh_at(q,h,u,0.15,0.1)
+        if !bcn_in(a,1.0*q.v.zoom+2.0) {continue}
+        la_brush(mut g,d,q.v,a,bh_at(q,h,u,0.1,lift),0.21*q.v.zoom,0x151c21,215,false)
+        la_brush(mut g,d,q.v,bh_at(q,h,u, -0.85,lift),bh_at(q,h,u, -0.85,lift+0.45),
+            0.14*q.v.zoom,q.rope,187,false)
+    }
+}
+
+priv fn bh_pier(mut g:[u32],d:[u16],q:BhLight,e:f64,n:f64,x:f64,y:f64,width:f64) {
+    let a=la_xy(q.v,e,n,0.64-q.ref)
+    let b=la_xy(q.v,x,y,0.64-q.ref)
+    if !bcn_coast_visible(a,b,1.6*q.v.zoom+2.0) {return}
+    let weight=width*q.v.zoom*0.335
+    let base=0.03-q.ref
+    la_brush(mut g,d,q.v,la_xy(q.v,e,n,base),la_xy(q.v,x,y,base),1.25*weight,0x091621,174,false)
+    la_brush(mut g,d,q.v,a,b,weight,q.wood,230,false)
+    if width>0.7 {
+        // Small power pedestals on long piers, subdued when the sun is up.
+        let count=(std.f64.sqrt((e-x)*(e-x)+(n-y)*(n-y))/27.0).to_i32()
+        for i in 0..count {
+            let t=(i.to_f64()+0.5)/count.to_f64()
+            let p=la_xy(q.v,e+t*(x-e),n+t*(y-n),1.04-q.ref)
+            let r=MapPin{x:p.x,y:p.y+0.27*q.v.zoom}
+            la_brush(mut g,d,q.v,p,r,0.24*q.v.zoom,twilight(0xddd8ce,0xf2bd7b,q.k),205,false)
+            let fall=256-q.k.to_i32()
+            if fall>0 {
+                marina_lamp(mut g,d,p,q.v.zoom,0xffcc90,fall*3/4)
+                let base=MapPin{x:p.x,y:p.y+0.53*q.v.zoom}
+                la_oval(mut g,d,base,0.47*q.v.zoom,0.20*q.v.zoom,0xdd964f,fall/6)
+            }
+        }
+    }
+}
+
+// Ten short fingers intersect a hull from an independent observation.
+// Hide those conflicting centre lines to keep the decks free of piers.
+priv fn bh_clear(i:u64)->bool {
+    i!=6 && i!=12 && i!=18 && i!=19 && i!=25 && i!=34 &&
+        i!=65 && i!=66 && i!=74 && i!=82
+}
+
+priv fn bh_tables(mut g:[u32],d:[u16],land:[u8],q:BhLight,table:[u8]) {
+    for i in 0u64..218 {
+        let at=BH_WALLS+i*8
+        let e=bh_signed(table,at)*0.1
+        let n=bh_signed(table,at+2)*0.1
+        let de=bh_signed(table,at+4)*0.1-e
+        let dn=bh_signed(table,at+6)*0.1-n
+        let span=std.f64.sqrt(de*de+dn*dn)
+        if span<0.01 {continue}
+        bh_bank(mut g,d,land,q,BhHull{e:e,n:n,he:de/span,hn:dn/span,len:span,beam:1.0})
+    }
+    bh_pontoons(mut g,d,q)
+    for i in 0u64..88 {
+        if !bh_clear(i) {continue}
+        let at=BH_FINGERS+i*8
+        bh_pier(mut g,d,q,0.1*bh_signed(table,at),0.1*bh_signed(table,at+2),
+            0.1*bh_signed(table,at+4),0.1*bh_signed(table,at+6),0.44)
+    }
+}
+
+fn bcn_harbor(mut g:[u32],d:[u16],land:[u8],v:LaView,l:BasinLight,ref_z:f64,t:VegasTime,table:[u8]) {
+    if table.len()!=BH_SIZE || !bcn_in(la_xy(v,1065.0, -1668.0, -ref_z),480.0*v.zoom+3.0) {return}
+    let q=bh_light(v,l,ref_z,t)
+    bh_tables(mut g,d,land,q,table)
+    let paint=marina_ink(v,l,LaWetness{})
+    // Distant first. Empty sockets keep their finger, without guessing a
+    // craft from the capacity or treating the survey as live occupancy.
+    for i in 0u64..572 {
+        let at=16+i*16
+        let kind=table[at+11]&7
+        if kind==0 {continue}
+        let h=bh_slot(table,at)
+        if !bcn_in(bh_pin(q,h,0.0,0.0),2.0+0.61*v.zoom*h.len) {continue}
+        let tie=la_xy(v,bh_signed(table,at+12)*0.1,bh_signed(table,at+14)*0.1,0.60-ref_z)
+        bh_moor(mut g,d,q,paint,h,kind,i.to_u32(),tie)
+    }
+}
+
+test "Barcelona harbor refuses missing, truncated and corrupted tables" {
+    let data=Vec.filled(BH_SIZE,0u8)
+    assert !bcn_harbor_valid(data[..0]) && !bcn_harbor_valid(data[..BH_SIZE-1])
+    assert !bcn_harbor_valid(data)
+    assert BH_FINGERS==16+572*16 && BH_WALLS==BH_FINGERS+88*8 && BH_SIZE==BH_WALLS+218*8
+    let clear=0i32
+    for i in 0u64..88 {if bh_clear(i) {clear=clear+1}}
+    assert clear==78
+}
+
+test "Barcelona harbor decodes signed north and port to starboard at the true bearing" {
+    let h=bh_slot([10u8,0,236,255,255,127,0,0,128,0,40,1,0,0,0,0],0)
+    assert h.e==1.0 && h.n== -2.0 && h.len==12.8 && h.beam==4.0
+    let q=bh_light(LaView{},BasinLight{},0.0,VegasTime{})
+    let bow=bh_at(q,h,0.5,0.0,0.0)
+    let starboard=bh_pin(q,h,0.5,0.0)
+    let a=la_xy(q.v,7.4, -2.0,0.0)
+    let b=la_xy(q.v,1.0, -4.0,0.0)
+    assert std.f64.abs(bow.x-a.x)<0.000001 && std.f64.abs(starboard.y-b.y)<0.000001
+}

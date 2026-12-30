@@ -1,0 +1,135 @@
+namespace projector
+
+// Drassanes to Llevant. (c) OpenStreetMap contributors, ODbL,
+// way 1299470037, 2026-12-30. East, north, cumulative distance, all
+// decimetres. Keep vessel centres alongside the landing faces and
+// exclude the walk down the pier at the western end of the line.
+const BH_TRANSIT:[i16;54]=[
+    7332,-13507,0,7470,-13590,161,10980,-15755,4285,11457,-16111,4880,
+    11748,-16492,5360,11873,-16932,5817,11728,-20512,9400,11783,-20701,9597,
+    11913,-20933,9863,12090,-21112,10115,12287,-21229,10344,12564,-21300,10630,
+    13016,-21366,11086,13224,-21386,11295,13431,-21373,11503,13615,-21320,11694,
+    13809,-21193,11926,14070,-20992,12256
+]
+
+@derive(Copy)
+struct BhRide {
+    active:bool=false,reverse:bool=false
+    progress:f64=0.0,rate:f64=0.0
+}
+
+// Operator times with modeled dispatch phase, turnaround and seasonal
+// switch. A single representative crossing only. The 75 s ramps keep
+// cruise below the reported five knots, without a wake during dwell.
+priv fn bh_service(t:VegasTime,ms:i64)->BhRide {
+    let opening=if t.offset==120 {9i32} else {8}
+    let age=3600*(t.hour-opening)+60*t.minute+t.second-1800
+    if age<0 || age>=43200 || t.year<2024 || (t.year==2024 && (t.month<7 ||
+            (t.month==7 && t.day<4))) {return BhRide{}}
+    let tick=age%2100
+    let s=(tick%1050).to_f64()+(ms%1000).to_f64()*0.001
+    let back=tick>=1050
+    let phase=std.f64.min(s,600.0)
+    let r=std.f64.min(phase,600.0-phase)
+    let a=if r<75.0 {r*r/150.0} else {r-37.5}
+    let travelled=if phase<300.0 {a/525.0} else {1.0-a/525.0}
+    BhRide{active:true,reverse:back,progress:if back {1.0-travelled} else {travelled},
+        rate:std.f64.min(1.0,r/75.0)}
+}
+
+priv fn bh_track(points:[i16],s:f64)->MapPin {
+    let k=0u64
+    while k+6<points.len() && points[k+5].to_f64()<s {k=k+3}
+    let u=(s-points[k+2].to_f64())/(points[k+5].to_f64()-points[k+2].to_f64())
+    MapPin{x:0.1*((1.0-u)*points[k].to_f64()+u*points[k+3].to_f64()),
+        y:0.1*((1.0-u)*points[k+1].to_f64()+u*points[k+4].to_f64())}
+}
+
+// Smooth over the hull's footprint. Continue the bearing past the
+// terminal only for this tangent estimate. No map yaw or camera drift.
+priv fn bh_follow(points:[i16],s:f64,span:f64,reverse:bool,len:f64,beam:f64)->BhHull {
+    let a=bh_track(points,s-span)
+    let b=bh_track(points,s)
+    let c=bh_track(points,s+span)
+    let e=c.x-a.x
+    let n=c.y-a.y
+    let sign=if reverse { -1.0f64} else {1.0}
+    let inv=sign/std.f64.max(0.01,std.f64.sqrt(e*e+n*n))
+    BhHull{e:0.25*(a.x+2.0*b.x+c.x),n:0.25*(a.y+2.0*b.y+c.y),
+        he:e*inv,hn:n*inv,len:len,beam:beam}
+}
+
+priv fn bh_bus(mut g:[u32],d:[u16],land:[u8],q:BhLight,paint:MarinaInk,t:VegasTime,ms:i64) {
+    let run=bh_service(t,ms)
+    if !run.active {return}
+    let h=bh_follow(BH_TRANSIT,12256.0*run.progress,100.0,run.reverse,14.7,6.10)
+    let mid=bh_pin(q,h,0.0,0.0)
+    if !bcn_in(mid,8.0*q.v.zoom+3.0) || bcn_surf_site(land,h.e,h.n)!=6 {return}
+    let ink=bh_finish(q,paint,h.beam)
+    let power=ink.gain
+    if power<=0 {return}
+    let b=bh_boat(q,h,3,0)
+    let detail=power*ink.detail/256
+    if run.rate>0.0 {
+        marina_wake(mut g,d,q.v,b,ink,(power.to_f64()*run.rate*0.85).to_i32())
+    }
+    // A low electric twin hull. A symmetric solar roof keeps the shape
+    // fixed while the representative service changes direction at rest.
+    let glass=twilight(0x27495d,0xad7641,q.k)
+    let panel=twilight(0x344e69,0x1c222a,q.k)
+    for r in [ -0.37f64,0.37] {
+        let u=bh_at(q,h, -0.5,r,0.68)
+        let w=bh_at(q,h,0.5,r,0.68)
+        la_brush(mut g,d,q.v,u,w,0.43*q.v.zoom,ink.deck,power,false)
+    }
+    bh_deck(mut g,d,q,h, -0.43,0.43,0.44,0.75,3.2,ink.deck,glass,power)
+    for i in 0..5 {
+        let a=0.155*(i.to_f64()-2.0)
+        bh_deck(mut g,d,q,h,a-0.069,a+0.069,0.375,3.2,3.27,panel,ink.keel,detail)
+    }
+    if run.rate>0.0 {marina_lights(mut g,d,q.v,b,ink,ms,power)}
+}
+
+fn bcn_boats(mut g:[u32],d:[u16],land:[u8],v:LaView,l:BasinLight,ref_z:f64,t:VegasTime,ms:i64) {
+    if !bcn_in(la_xy(v,1070.0, -1670.0, -ref_z),300.0*v.zoom+3.0) {return}
+    let q=bh_light(v,l,ref_z,t)
+    let ink=marina_ink(v,l,LaWetness{})
+    bh_bus(mut g,d,land,q,ink,t,ms)
+}
+
+test "Barcelona harbor water bus runs after launch and follows civil time, headway and dwell" {
+    let t=VegasTime{year:2024,month:7,day:3,hour:9,minute:30,offset:120}
+    assert !bh_service(t,0).active
+    t.day=4
+    assert bh_service(t,0).active && bh_service(t,0).progress==0.0
+    t.minute=35
+    let half=bh_service(t,0)
+    assert half.rate==1.0 && half.progress==0.5 && !half.reverse
+    assert bh_service(t,123).progress>half.progress
+    t.minute=46
+    assert bh_service(t,0).rate==0.0 && bh_service(t,0).progress==1.0
+    t.minute=52
+    t.second=30
+    assert bh_service(t,0).reverse && bh_service(t,0).progress==0.5
+    t.hour=8
+    assert !bh_service(t,0).active
+    t.offset=60
+    assert bh_service(t,0).active
+    t.hour=20
+    assert !bh_service(t,0).active
+}
+
+test "Barcelona harbor water bus follows a continuous axis and stops short of the walls" {
+    let a=bh_follow(BH_TRANSIT,0.0,100.0,false,14.7,6.1)
+    let b=bh_follow(BH_TRANSIT,12256.0,100.0,true,14.7,6.1)
+    assert std.f64.abs(a.e-733.2)<0.001 && std.f64.abs(b.n+2099.2)<0.001
+    let old=a
+    for i in 1..=600 {
+        let h=bh_follow(BH_TRANSIT,12256.0*i.to_f64()/600.0,100.0,false,14.7,6.1)
+        let x=h.e-old.e
+        let y=h.n-old.n
+        assert x*x+y*y<4.25 && std.f64.abs(1.0-h.he*h.he-h.hn*h.hn)<0.0001
+        assert h.he*old.he+h.hn*old.hn>0.98
+        old=h
+    }
+}

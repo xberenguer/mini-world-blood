@@ -82,8 +82,11 @@ class Port(unittest.TestCase):
             span = math.hypot(x-e, y-n)
             self.assertGreater(span, 0)
             self.assertTrue(shape.contains_xy(sea, 0.05*(e+x)+(y-n)/span, 0.05*(n+y)-(x-e)/span))
-        outline = [(-.495, -.31), (-.37, -.42), (.23, -.42), (.40, -.25), (.50, 0),
-                   (.40, .25), (.23, .42), (-.37, .42), (-.495, .31)]
+        # The shared Marina del Rey renderer uses these seven stations
+        # on the inset waterline. Test its actual shape after projection.
+        outline = [(.985*u, .84*v) for u, v in
+                   [(-.5, .41), (-.18, .5), (.22, .44), (.5, 0),
+                    (.22, -.44), (-.18, -.5), (-.5, -.41)]]
         hulls = []
         for e, n, a, b, length, beam, k, _, _ in self.slots:
             if k & 7:
@@ -95,7 +98,7 @@ class Port(unittest.TestCase):
         fingers = [shape.LineString([(e/10, n/10), (x/10, y/10)])
                    for e, n, x, y in struct.iter_unpack("<4h", self.raw[9168:9872])]
         self.assertEqual(sorted(set(shape.STRtree(fingers).query(hulls, predicate="intersects")[1])),
-                         [6, 12, 18, 19, 25, 34, 38, 44, 65, 66, 74, 82])
+                         [6, 12, 18, 19, 25, 34, 65, 66, 74, 82])
 
 
 if __name__ == "__main__":
