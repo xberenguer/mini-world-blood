@@ -1,0 +1,112 @@
+namespace projector
+
+// Fanfare Fountains at Gateway Plaza, San Pedro. See docs/la/FANFARE.md.
+// The Port publishes show starts. The three-minute run, direction
+// changes and bursts below are a silent visual model, not a recording.
+@derive(Copy)
+struct FanfareShow {age:i32= -1,variant:i32=0,open:bool=false}
+
+priv fn fanfare_show(ms:i64)->FanfareShow {
+    if ms<1754614800000 || ms>4102444800000 {return FanfareShow{}}
+    let t=la_location_date(ms,33.747940, -118.279622)
+    let summer=t.month>=5 && t.month<=11
+    let close=if summer {22i32} else {21}
+    if t.hour<10 || t.hour>=close {return FanfareShow{}}
+    let rush=t.hour==12 || t.hour==close-2
+    let step=if rush {600000i32} else {1800000}
+    let elapsed=(ms%3600000).to_i32()
+    let age=elapsed%step
+    let variant=(t.hour+elapsed/step+t.day)%4
+    FanfareShow{open:true,variant:variant,age:if age<180000 {age} else { -1}}
+}
+
+@derive(Copy)
+struct FanfarePaint {
+    fade:i32,detail:i32,night:i32,spray:u32,amber:u32,shade:u32,shadow:i32
+}
+
+priv fn fanfare_paint(v:LaView,l:BasinLight)->FanfarePaint {
+    let fade=(la_101_taper((v.zoom-0.15)/0.72)*256.0+0.5).to_i32()
+    let detail=(la_101_taper((v.zoom-0.91)/2.7)*256.0+0.5).to_i32()
+    let dark=256-std.num.clamp(l.level/256,0,256)
+    FanfarePaint{fade:fade,detail:detail,night:dark*fade/256,
+        spray:sun_pixel(0xe8f8fb,0xfff4db,l.sky),amber:sun_pixel(0xa2c3cd,0xffba65,l.sky),
+        shade:sun_pixel(0x273330,0x060911,l.sky),shadow:fade*std.num.clamp(l.strength,0,128)/256}
+}
+
+@inline
+priv fn fanfare_pin(v:LaView,e:f64,n:f64,h:f64)->MapPin {
+    la_xy(v, -3810.0+e, -33870.0+n,h)
+}
+
+@inline
+priv fn fanfare_shift(v:LaView,foot:MapPin,h:f64)->MapPin {
+    MapPin{x:foot.x,y:foot.y-0.2725*h*v.zoom}
+}
+
+// Approximate stations along two parallel rows in the main basin.
+// The steering row spans 17 intervals of about 3.04 m. The shooter
+// rail is visible beside it, but individual shooters are unresolved.
+priv fn fanfare_mount(i:i32,steer:bool)->MapPin {
+    let u=i.to_f64()/(if steer {17.0} else {39.0})
+    if steer {MapPin{x: -4.68+10.51*u,y:25.46-50.81*u}}
+    else {MapPin{x: -1.69+11.38*u,y:27.54-55.15*u}}
+}
+
+@derive(Copy)
+struct FanfareBurst {top:f64=0.0,bottom:f64=0.0,weight:f64=0.0}
+
+// Short pressure pulses detach and fall. The leading and trailing drops
+// share a ballistic path, with a finite interval feeding each pulse.
+priv fn fanfare_burst(show:FanfareShow,i:i32)->FanfareBurst {
+    if show.age<0 || show.age>=180000 {return FanfareBurst{}}
+    let step=show.age/9000
+    let pattern=(step+show.variant)%4
+    let offset=if pattern==0 {i*72} else if pattern==1 {(39-i)*72}
+        else if pattern==2 {std.i32.abs(39-2*i)*66} else {std.i32.abs(39-2*i)*19+(i%3)*59}
+    let age=(show.age%9000-offset).to_f64()*0.001
+    if age<=0.0 || age>=6.10 {return FanfareBurst{}}
+    let distance=std.f64.abs(2.0*i.to_f64()/39.0-1.0)
+    let ridge=if pattern==0 {1.0-distance}
+        else if pattern==1 {distance} else if pattern==2 {if i%4<2 {0.77} else {0.33}} else {1.0-0.27*distance}
+    let head=30.48*(0.34+0.66*ridge)
+    let apex=std.f64.sqrt(2.0*head/9.80665)
+    let release=0.64+0.37*ridge
+    let first=std.f64.min(2.0*apex,age)
+    let last=std.f64.max(0.0,age-release)
+    if last>=first {return FanfareBurst{}}
+    let high=std.f64.clamp(apex,last,first)
+    let top=head-4.903325*(high-apex)*(high-apex)
+    let low=std.f64.max(std.f64.abs(last-apex),std.f64.abs(first-apex))
+    let bottom=std.f64.max(0.0,head-4.903325*low*low)
+    FanfareBurst{top:top,bottom:bottom,weight:la_101_taper((first-last)*3.2)}
+}
+
+// Sample a parcel by its *release* time. A turning nozzle affects new
+// water only. Earlier drops continue along their original trajectories.
+priv fn fanfare_drop(i:i32,show:FanfareShow,flight:f64)->(f64,f64) {
+    let emitted=show.age.to_f64()*0.001-flight
+    if emitted<=0.0 || emitted>=175.6 {return (0.0, -1.0)}
+    let envelope=la_101_taper(emitted*0.48)*la_101_taper((175.6-emitted)*0.57)
+    let phase=0.82*emitted+0.34*i.to_f64()+show.variant.to_f64()*1.57
+    let pressure=(0.78+0.16*std.f64.sin(phase)+0.06*std.f64.sin(phase*0.31))*envelope
+    // The two banks tilt towards each other, then form overlapping fans.
+    let sign=if i<9 {1.0f64} else { -1.0}
+    let side=(0.99*std.f64.sin(phase*0.59)+0.19*sign)*flight
+    let height=(20.45*pressure-4.903325*flight)*flight
+    (side,height)
+}
+
+fn la_fanfare(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64) {
+    if !(v.zoom>0.15 && v.zoom<=48.0) || g.len()!=1280*832 || d.len()!=g.len() ||
+            ms<1577836800000 || ms>4102444800000 {return}
+    let origin=fanfare_pin(v,0.0,0.0,0.0)
+    let cast=if l.strength>0 {std.f64.max(std.f64.abs(l.shift.x),std.f64.abs(l.shift.y))*10.0} else {0.0}
+    if !grand_in(origin,3.0+v.zoom*(60.0+cast)) {return}
+    let ink=fanfare_paint(v,l)
+    if ink.fade==0 {return}
+    let show=fanfare_show(ms)
+    fanfare_plaza(mut g,d,v,l,ink,show.open)
+    if show.age<0 || !grand_in(origin,3.0+v.zoom*25.0) {return}
+    fanfare_spray(mut g,d,v,ink,show)
+}
