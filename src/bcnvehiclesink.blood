@@ -1,0 +1,153 @@
+namespace projector
+
+// The low zoom source distributes its coverage between four samples.
+// Reducing projected size dims the result without snapping a point to
+// a different street. All ink and light respect the same depth mask.
+priv fn bcn_car_source(mut g:[u32],d:[u16],p:MapPin,ink:u32,a:f64) {
+    if a<=0.001 || p.x< -1.0 || p.y< -1.0 || p.x>=1280.0 || p.y>=832.0 {return}
+    let ix=std.f64.floor(p.x).to_i32()
+    let iy=std.f64.floor(p.y).to_i32()
+    let u=p.x-ix.to_f64()
+    let v=p.y-iy.to_f64()
+    for j in 0i32..2 {
+        let y=iy+j
+        if y<0 || y>=832 {continue}
+        let k=a*(if j==0 {1.0-v} else {v})
+        for i in 0i32..2 {
+            let x=ix+i
+            if x<0 || x>=1280 {continue}
+            let at=(1280*y+x).to_u64()
+            if d[at]==0 {g[at]=la_101_ink(g[at],ink,k*(if i==0 {1.0-u} else {u}))}
+        }
+    }
+}
+
+priv fn bcn_vehicle(q:BcnDrive,day:i32,dy:f64)->LaMotor {
+    let taxi=q.kind==1
+    let moto=q.kind==2
+    let light=day.to_u32()
+    let paint=car_roof(q.paint,day)
+    let roof=if taxi {twilight(0x23242c,0x151624,light)} else {paint}
+    let shell=if taxi {twilight(0xf4bb21,0x8a6423,light)} else {twilight(0x171b27,paint,89)}
+    let power=car_lamps(std.f64.round(10.0*dy).to_i32(),day,q.brake)
+    let length=if moto {1.04f64} else if taxi {2.18} else {1.83+0.08*(q.paint/20%6).to_f64()}
+    let width=if moto {0.38f64} else {0.84+0.02*(q.paint/120%5).to_f64()}
+    let top=if moto {1.64f64} else if q.paint/41%5<2 {1.61} else {1.45}
+    LaMotor{length:length,side:width,top:top,roof:roof,body:shell,glass:twilight(0x33404a,0x111425,light),
+        head:if q.paint%3==0 {0xf4f8ffu32} else {0xffefce},tail:rear_glass(q.brake,day),
+        shine:0.19+power.0.to_f64()/179.0,brake:0.17+power.1.to_f64()/159.0+q.brake.to_f64()/393.0,
+        night:(256-day).to_f64()/256.0}
+}
+
+priv fn bcn_moped(back:u32,m:LaMotor,u:f64,w:f64,du:f64,dw:f64,gain:f64,cap:u32)->u32 {
+    let color=back
+    if m.night>0.0 && u>1.0 && u<4.0 && std.f64.abs(w)<0.2+u*0.16 {
+        color=la_101_ink(color,m.head,0.19*m.night*m.shine*(4.0-u)/3.0)
+    }
+    let x=u+du*0.58
+    let y=w+dw*0.58
+    let tires=la_101_box(u,w,1.04,0.16,gain)
+    color=la_101_ink(color,0x131421,tires)
+    color=la_101_ink(color,m.roof,la_101_box(x,y,0.83,0.3,gain))
+    color=la_101_ink(color,m.body,la_101_box(x-0.52,y,0.085,0.39,gain))
+    let rider=la_101_box(u+du*1.09,w+dw*1.09,0.28,0.32,gain)
+    color=la_101_ink(color,m.glass,rider)
+    let a=u+du*1.52-0.07
+    let b=w+dw*1.52
+    if std.f64.abs(a)<0.5 && std.f64.abs(b)<0.5 {
+        color=la_101_ink(color,cap,0.50+(0.18-std.f64.sqrt(a*a+b*b))*gain)
+    }
+    let lamp=la_101_box(std.f64.abs(x)-0.88,y,0.15,0.18,gain)
+    if x>0.0 {la_101_ink(color,m.head,m.shine*lamp)}
+    else {la_101_ink(color,m.tail,m.brake*lamp)}
+}
+
+priv fn bcn_cab(back:u32,m:LaMotor,u:f64,w:f64,du:f64,dw:f64,gain:f64)->u32 {
+    // Barcelona taxis have a black body with yellow doors and tailgate.
+    let x=u+du*0.70
+    let y=w+dw*0.70
+    let color=back
+    if std.f64.abs(y)>m.side-0.35 && std.f64.abs(y)<m.side+0.02 {
+        let doors=la_101_box(x+0.25,y,m.length*0.56,m.side,gain)
+        color=la_101_ink(color,m.body,doors)
+    }
+    let hatch=la_101_box(x+m.length-0.36,y,0.28,m.side-0.32,gain)
+    color=la_101_ink(color,m.body,hatch)
+    let sign=la_101_box(u+du*(m.top+0.09)-0.18,w+dw*(m.top+0.09),0.18,0.42,gain)
+    la_101_ink(color,0xffeeb1,sign*0.94)
+}
+
+priv fn bcn_car_draw(mut g:[u32],d:[u16],v:LaView,l:BasinLight,p:MapPin,q:BcnDrive,day:i32) {
+    if q.fade<=0.0 {return}
+    let z=v.zoom
+    let fx=z*(0.277079*q.de-0.267761*q.dn)
+    let fy= -z*(0.186376*q.de+0.195327*q.dn)
+    let sx= -z*(0.277079*q.dn+0.267761*q.de)
+    let sy=z*(0.186376*q.dn-0.195327*q.de)
+    let dy=fy/std.f64.sqrt(fx*fx+fy*fy)
+    let m=bcn_vehicle(q,day,dy)
+    let fine=la_101_taper((z-0.81)/1.54)
+    if fine<1.0 {
+        let fade=q.fade*(1.0-fine)
+        let weight=if q.kind==2 {0.45f64} else {1.0}
+        let roof=if q.kind==1 {twilight(m.body,m.roof,128)} else {m.roof}
+        bcn_car_source(mut g,d,p,roof,fade*weight*std.f64.min(1.0,z*z*0.77))
+        let energy=fade*std.f64.min(1.0,z*0.76)*(0.59+weight*0.41)
+        let top= -0.16*z
+        let nose=portyard_shift(p,m.length*fx,top+m.length*fy)
+        let rear=portyard_shift(p, -m.length*fx,top-m.length*fy)
+        bcn_car_source(mut g,d,nose,m.head,energy*m.shine*(0.36+0.64*m.night))
+        bcn_car_source(mut g,d,rear,m.tail,energy*m.brake*(0.23+0.57*m.night+0.20*q.brake.to_f64()/256.0))
+    }
+    if fine<=0.0 {return}
+    let strength=q.fade*fine
+    // The body and cabin heights project a connected cast shadow.
+    let shadow=(strength*l.strength.to_f64()*0.24).to_i32()
+    if shadow>0 {
+        for part in [0.18f64,0.42,0.65,0.85] {
+            let a=portyard_shift(p,l.shift.x*z*m.top*part,l.shift.y*z*m.top*part)
+            let extent=m.length*(0.88-0.33*part)
+            let b=portyard_shift(a,fx*extent,fy*extent)
+            let c=portyard_shift(a, -fx*extent, -fy*extent)
+            la_brush(mut g,d,v,b,c,z*m.side*0.53,0x131729,shadow,false)
+        }
+    }
+    let inv=1.0/(fx*sy-fy*sx)
+    let du= -sx*inv*0.2725*z
+    let dw=fx*inv*0.2725*z
+    let gain=0.32*z
+    let glass=if q.paint%2==0 {0xe0ddd0u32} else {0x23262d}
+    let cap=twilight(glass,0x373442,day.to_u32())
+    let pool=if m.night>0.0 {3.8f64} else {0.0}
+    let r=(m.length+pool+m.side+0.6)*z*0.39+0.2725*z*m.top+1.5
+    let x0=std.f64.max(0.0,p.x-r).to_i32()
+    let y0=std.f64.max(0.0,p.y-r).to_i32()
+    let x1=std.f64.min(1280.0,p.x+r+1.0).to_i32()
+    let y1=std.f64.min(832.0,p.y+r+1.0).to_i32()
+    for y in y0..y1 {
+        let b=y.to_f64()-p.y
+        for x in x0..x1 {
+            let i=(1280*y+x).to_u64()
+            if d[i]>0 {continue}
+            let a=x.to_f64()-p.x
+            let u=(a*sy-b*sx)*inv
+            let w=(b*fx-a*fy)*inv
+            if u< -m.length-m.top-0.6/gain || u>m.length+pool+m.top+0.6/gain ||
+                    std.f64.abs(w)>m.side+0.9+m.top+0.6/gain {continue}
+            let back=g[i]
+            let color=if q.kind==2 {bcn_moped(back,m,u,w,du,dw,gain,cap)}
+                else {la_101_finish(back,m,u,w,du,dw,gain)}
+            if q.kind==1 {color=bcn_cab(color,m,u,w,du,dw,gain)}
+            g[i]=la_101_ink(back,color,strength)
+        }
+    }
+    if q.kind==2 {
+        let front=portyard_shift(p,0.93*fx,0.93*fy-0.20*z)
+        let rear=portyard_shift(p, -0.93*fx, -0.93*fy-0.17*z)
+        let radius=0.72+0.051*z
+        let light=strength*m.night
+        portyard_lamp(mut g,d,front,radius,m.head,(139.0*light*m.shine).to_i32())
+        portyard_lamp(mut g,d,rear,radius,m.tail,
+            (111.0*light+0.37*strength*q.brake.to_f64()).to_i32())
+    }
+}
