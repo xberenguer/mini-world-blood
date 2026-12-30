@@ -12,7 +12,10 @@ BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE.parent))
 from region_transport import REGION_CONNECT, regional_view, regional_worker
 from observations import DRIVE_WEATHER
-from terrain_transport import hosted
+if __package__:
+    from .terrain_transport import hosted
+else:
+    from terrain_transport import hosted
 PINS = (
     ("i15-route.bin",44224,"5d928252207f7e5a27746472d64eab631b180f9f068a5c2bd1bb03dfb12c75c6"),
     ("i15-land.bin",19198144,"55423c63a2a5460b969c1a73b426a80feed603bcebf47778253532d4c7cfd227"),
