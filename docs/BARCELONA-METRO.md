@@ -1,5 +1,45 @@
 # Barcelona beyond the municipal boundary
 
+Open [Barcelona.html](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-metro-20261230/Barcelona.html)
+for a place menu or [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-metro-20261230/Earth.html)
+for a continuous zoom into the city. Each download works on its own in
+a desktop browser. Drag to move and scroll to zoom. Try the B-23 beyond
+Camp Nou, then follow the coast northeast to Mataró.
+
+<a href="BARCELONA-METRO.md#bcn-diagonal"><img src="gallery/bcn-diagonal.webp" alt="Ramps next to housing and a wooded hillside at the western end of Diagonal"></a>
+
+The [metropolitan survey](#metropolitan-rectangle) spans 53.248 × 46.080 km.
+Its rectangle reaches parts of 99 municipalities. It includes 1,434,127
+building parts, 169,782 street records and 603,860 tree and lamp positions.
+The wider [Catalonia survey](BARCELONA-REGION.md) carries the hills and
+coastline beyond the urban grid.
+
+## In the viewer
+
+Each row is a camera. Append its fragment to the local Barcelona.html
+address, reload and press Play. The pictures use the same printable
+characters as the viewer, cropped on whole cells.
+
+| Place | Camera |
+| --- | --- |
+| <a name="bcn-diagonal"></a>West Diagonal | `#view=1782036000000,-6030000,-270000,1500` |
+| <a name="bcn-esplugues"></a>[Esplugues](BARCELONA-WEST.md) | `#view=1782036000000,-7000000,-430000,1950` |
+| <a name="bcn-mataro"></a>[Mataró](BARCELONA-BUILDINGS.md) | `#view=1782053700000,22671000,17202000,2200` |
+| <a name="bcn-range"></a>[Collserola foothills](BARCELONA-REGION.md) | `#view=1782036000000,-3500000,6050000,250` |
+| <a name="bcn-motorway"></a>[C-58 traffic](BARCELONA-ARTERIALS.md) | `#view=1798716316639,-5929000,14306000,9600` |
+| <a name="bcn-traffic"></a>[Barceloneta after dark](BARCELONA-TRAFFIC.md) | `#view=1798653474150,1515200,-1003500,17000` |
+| <a name="bcn-transit"></a>[TMB 24](BARCELONA-TRANSIT.md) | `#view=1798628516000,-96280,60720,32000` |
+| <a name="bcn-el-prat"></a>[El Prat T1](BARCELONA-AIRPORT.md) | `#view=1782036000000,-7180000,-10600000,1520` |
+| <a name="bcn-sagrada"></a>[Sagrada Família](BARCELONA-SAGRADA.md) | `#view=1798740000000,411300,1891600,3050` |
+| <a name="bcn-placa"></a>[Plaça de Catalunya](BARCELONA-PLACA.md) | `#view=1798740000000,3000,0,5500` |
+| <a name="bcn-bogatell"></a>[Bogatell beach](BARCELONA-COAST.md) | `#view=1783771200000,3118000,749000,12000` |
+| <a name="bcn-rambla"></a>[Rambla de Mar](BARCELONA-HARBOR.md) | `#view=1783771217500,921000,-1327000,10000` |
+| <a name="bcn-moll"></a>[Moll Sud](BARCELONA-PORT.md) | `#view=1782036000000,-163356,-4204181,9600` |
+| <a name="bcn-adossat"></a>[Moll Adossat](BARCELONA-PORT.md) | `#view=1782036000000,348000,-3855000,1450` |
+| <a name="bcn-copa"></a>[Copa Nadal](BARCELONA-COPA.md) | `#view=1798196578000,838000,-1343000,32000` |
+
+## Earlier editions
+
 The [western blocks](BARCELONA-WEST.md), [Port Vell](BARCELONA-HARBOR.md)
 and [street traffic](BARCELONA-TRAFFIC.md) share the original metre grid.
 At the western end of Diagonal, E −6,030 and N −270, the first release
@@ -75,10 +115,24 @@ individual trees or lights. A tall building can include several records.
 Unknown surfaces, measured floor counts converted to heights, atmospheric
 light and vehicle assignments should be treated as estimates.
 
-## Handoff
+## Verification and next steps
 
-The first expanded native build passed 57 guarded checks and rendered 15
-printable cameras including Mataró, Sabadell, Terrassa, Granollers, El Prat,
-Camp Nou, the former western boundary and Moll Adossat. Verify the same
-frames in the Linux and browser builds with moving traffic and sun changes.
-Keep the geographic downloads and attribution separate from the source.
+The [December 30 package](https://github.com/xberenguer/mini-world-blood/releases/tag/barcelona-metro-20261230)
+ships the BCN3 survey and its credits separately for native use. Extract
+`barcelona-survey.zip` into a clean directory outside the repository.
+To reproduce the stills and animations, run these from the checkout.
+
+```sh
+tools/gallery.sh render --barcelona "$SURVEY" "$NEW_OUTPUT"
+tools/gallery.sh check --barcelona
+```
+
+The release passed 203 guarded tests on each of macOS and Linux. The two
+native builds, staged browser viewers and standalone HTML downloads agreed
+on 49 Barcelona frames and 50 Earth frames. Chromium also exercised motion,
+resizing, time changes and reopening. The [C-58](BARCELONA-ARTERIALS.md)
+and [holiday swim](BARCELONA-COPA.md) use simulated movements.
+
+Remaining work includes measuring redraw time on slower hardware, improving
+sparse tree and lamp coverage with new records and checking more approaches
+to the outer boundary. Keep release data and credit notices together.

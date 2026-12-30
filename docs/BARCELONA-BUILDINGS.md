@@ -1,5 +1,7 @@
 # Barcelona to Sabadell, Terrassa and Mataró
 
+<a href="BARCELONA-METRO.md#bcn-mataro"><img src="gallery/bcn-mataro.webp" alt="Closely spaced roofs and streets in central Mataró"></a>
+
 The metropolitan layer carries whole building parts across the edges of the
 [original and western surveys](BARCELONA-WEST.md). It uses 256 m ownership
 tiles on the same geographic grid. The outer rectangle is 53.248 × 46.080 km

@@ -1,5 +1,7 @@
 # TMB 24 through central Barcelona
 
+<a href="BARCELONA-METRO.md#bcn-transit"><img src="gallery/bcn-transit.webp" alt="A red and white bus at the Plaça de Catalunya platform"></a>
+
 Font: TMB, dades actualitzades el 23/11/2026
 
 Look for the red and white bus leaving Plaça Catalunya towards El Carmel. The

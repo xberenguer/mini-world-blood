@@ -1,5 +1,7 @@
 # Moll Sud • Barcelona
 
+<a href="BARCELONA-METRO.md#bcn-moll"><img src="gallery/bcn-moll.webp" alt="A yellow gantry reaches from the quay over a ship at Moll Sud"></a>
+
 Watch the gold gantry south of Port Vell at **E −163.356, N −4204.181,
 6–10×**, with the clock at **2026-06-21 10:00 UTC**. The trolley lifts
 a box, crosses the ship's rail and leaves it on the apron. A straddle
@@ -124,6 +126,8 @@ streets and draw `bcn_port` after the moving water, passing Barcelona
 civil time before the UTC timestamp. Ship meshes stay in the cached base.
 
 ## Moll Adossat and the passenger ships
+
+<a href="BARCELONA-METRO.md#bcn-adossat"><img src="gallery/bcn-adossat.webp" alt="Passenger ships alongside Moll Adossat"></a>
 
 Set the clock to June 21, 2026 at 10:00 UTC (Barcelona noon). Try the
 following metric cameras. At 21:00 UTC the carts have returned to their

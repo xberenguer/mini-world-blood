@@ -1,5 +1,7 @@
 # Barcelona street traffic
 
+<a href="BARCELONA-METRO.md#bcn-traffic"><img src="gallery/bcn-traffic.webp" alt="Traffic in the light at the junction on Passeig de Joan de Borbó"></a>
+
 Watch the right-hand lanes of Passeig de Joan de Borbó in Barceloneta. A
 motorcycle and a car meet near Carrer de Pepe Rubianes at midday. By night,
 look for a black-and-yellow taxi with a pale roof sign and two headlamps.

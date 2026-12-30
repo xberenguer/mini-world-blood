@@ -1,5 +1,7 @@
 # Barcelona coast and terrain
 
+<a href="BARCELONA-METRO.md#bcn-bogatell"><img src="gallery/bcn-bogatell.webp" alt="A line of white surf meets the shore at Bogatell beach"></a>
+
 Nine beaches share seven stretches of open shore. At Bogatell, watch a wave
 thin over wet sand, then move east to the stone and concrete arms at Mar Bella.
 Inland ponds and port basins stay outside this surf pass. The guard shelters
