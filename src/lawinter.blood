@@ -1,0 +1,129 @@
+namespace projector
+
+// Santa Monica's first Swiss Winter Village. The license also spans
+// setup and removal days. Only the published public dates appear here.
+const WINTER_PIER_START:i64=1794988800000
+const WINTER_PIER_END:i64=1799049600000
+
+@derive(Copy)
+struct WinterShift {
+    day:i32=0,clock:i32=0,doors:i32=0,people:i32=0,skating:i32=0
+    lamps:i32=0,night:i32=0,wet:i32=0
+}
+
+priv fn winter_hours(day:i32,weekday:i32)->(i32,i32) {
+    if day==20261118 {return (17,23)}
+    if day==20261224 {return (11,18)}
+    if day==20261231 || day==20270101 {return (15,22)}
+    if weekday==0 || weekday==6 {return (11,22)}
+    (15,21)
+}
+
+priv fn winter_shift(ms:i64,l:BasinLight,a:RegionAir,m:PortMetSample)->WinterShift {
+    if ms<WINTER_PIER_START || ms>=WINTER_PIER_END {return WinterShift{}}
+    let t=la_location_date(ms,34.009385, -118.496421)
+    let day=t.year*10000+t.month*100+t.day
+    let clock=minute_ms(t,ms).to_i32()
+    let (start,end)=winter_hours(day,t.weekday)
+    let active=std.num.min(clock-start*3600000,end*3600000-clock)
+    // Illuminate the counters before the first visitor arrives and
+    // while the last group leaves. Use observed rain and wind when
+    // available. The model estimates crowd size and rink activity.
+    let night=grand_night(l)
+    let gate=lamp_fade(active,250000)
+    let broad=lamp_fade(active+720000,680000)
+    let wind=if m.wind.at>0 {std.f64.max(m.wind.speed,m.wind.gust*0.73)}
+        else {std.f64.sqrt(a.east*a.east+a.north*a.north)}
+    let weather=if a.sky.storm {0.0f64} else {roof_curve((16.0-wind)/6.0)}
+    let rain=a.sky.rain || a.sky.wet>0
+    let spill=if rain {0.42f64} else {1.0}
+    let warm=if t.weekday==0 || t.weekday==6 || day>=20261219 {1.0f64} else {0.76}
+    let visitors=(gate.to_f64()*weather*spill*warm).to_i32()
+    WinterShift{day:day,clock:clock,doors:gate,people:visitors,
+        skating:if rain {0} else {visitors},lamps:broad*(51+night*205/256)/256,
+        night:night,wet:std.num.clamp(a.surface,0,256)}
+}
+
+// u follows the deck inland. w points toward the southeast rail.
+// The 62 stall roofs and larger chalet fit inside a 3.56 m inset
+// of the mapped parking surface. Details in WINTER-VILLAGE.md.
+priv fn winter_site(v:LaView)->PortDeck {
+    let p=port_deck(v,PortBerth{e: -23470.0,n: -4608.0,de:0.73374046,dn:0.67942986,
+        length:169.67,width:42.59},roof_curve((v.zoom-0.095)/0.36))
+    p.detail=(p.alpha.to_f64()*roof_curve((v.zoom-0.39)/1.22)).to_i32()
+    p
+}
+
+@derive(Copy)
+struct WinterStall {
+    u:f64,w:f64,side:f64,seed:i32,food:bool
+}
+
+priv fn winter_stall(i:i32)->WinterStall {
+    let u= -6.15f64
+    let w= -6.78f64
+    if i>0 && i<15 {
+        let k=i-1
+        u=0.75+k.to_f64()*3.99+(k/5).to_f64()*1.28
+    } else if i>=15 && i<20 {
+        u=57.5+(i-15).to_f64()*4.14
+        w= -14.13
+    } else if i>=20 && i<26 {
+        u=11.2+(i-20).to_f64()*4.15
+        w=14.65
+    } else if i>=26 && i<32 {
+        u=38.2+(i-26).to_f64()*4.2
+        w=9.47
+    } else if i>=32 && i<46 {
+        let k=i-32
+        u= -67.4+k.to_f64()*3.96+(k/5).to_f64()*1.5
+        w= -14.41
+    } else if i>=46 && i<56 {
+        let k=i-46
+        u= -67.0+k.to_f64()*4.15+(k/4).to_f64()*1.44
+        w=14.6
+    } else if i>=56 && i<58 {
+        u=0.85+(i-56).to_f64()*4.3
+        w=14.65
+    } else if i>=58 {
+        u= -78.8
+        w= -3.7+(i-58).to_f64()*4.15
+    }
+    WinterStall{u:u,w:w,side:if w<0.0 {1.0f64} else { -1.0},seed:grain(i,671),food:i*17%62<29}
+}
+
+// The LA retained surface refreshes on a ten-second boundary, a
+// weather update or a camera change. Pin the booth glow to that same
+// boundary so seeks and a forced redraw at mid-fade agree.
+fn la_winter_deck(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,wet:LaWetness) {
+    if ms<WINTER_PIER_START || ms>=WINTER_PIER_END ||
+            !(v.zoom>0.095 && v.zoom<=48.0) || g.len()!=1280*832 || d.len()!=g.len() {return}
+    let p=winter_site(v)
+    let reach=std.f64.max(std.f64.abs(l.shift.x),std.f64.abs(l.shift.y))
+    if p.alpha<=0 || !grand_in(p.origin,(26.1+4.81*reach)*v.zoom+4.0) {return}
+    let w=la_wetness(wet.surface,wet.falling)
+    let s=winter_shift(ms-ms%10000,l,RegionAir{surface:(w.surface*256.0).to_i32()},PortMetSample{})
+    winter_market(mut g,d,v,p,l,s)
+}
+
+// People and cooking steam use the exact selected instant.
+fn la_winter_village(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,air:RegionAir,met:PortMet) {
+    if ms<WINTER_PIER_START || ms>=WINTER_PIER_END ||
+            !(v.zoom>1.5 && v.zoom<=48.0) || g.len()!=1280*832 || d.len()!=g.len() {return}
+    let p=winter_site(v)
+    if p.detail<=0 || !grand_in(p.origin,26.1*v.zoom+4.0) {return}
+    let s=winter_shift(ms,l,air,portmet_sample(met,ms, -23470.0, -4608.0))
+    if s.people<=0 {return}
+    let c=winter_wood(v,p,l,s)
+    if c.crowd<=0 {return}
+    winter_skaters(mut g,d,v,p,l,s,c)
+    winter_tables(mut g,d,v,p,s,c,true)
+    winter_walk(mut g,d,v,p,l,s,c)
+    for i in 0i32..62 {
+        let b=winter_stall(i)
+        if !grand_in(port_pin(p,b.u,b.w,1.3),2.7*v.zoom+4.0) {continue}
+        if i<58 {winter_buyer(mut g,d,v,p,l,s,c,b)}
+        if b.food && b.seed%3==1 && c.small>0 {winter_steam(mut g,d,v,p,s,c,b)}
+    }
+    winter_stilts(mut g,d,v,p,s,c)
+}

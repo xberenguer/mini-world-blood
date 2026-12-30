@@ -5,6 +5,9 @@ or click a scene below and press **Play**. Each picture is a crop of the
 original 5 × 7 characters. The public scenes simulate ship movements.
 The date identifies a repeatable view of the model.
 
+For shorter crossings, follow the [AquaBus at Shoreline Village](AQUABUS.md)
+and watch the [two boats leave Queen Mary together](AQUALINK.md).
+
 ## Leave Catalina Landing
 
 <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798581666500,3611000,-32477000,12500"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-catalina.webp"><img src="../gallery/la-catalina.gif" alt="A twin-hull passenger ferry passes the landing at Long Beach, trailing two wakes."></picture></a>

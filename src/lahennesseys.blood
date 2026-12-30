@@ -1,0 +1,177 @@
+namespace projector
+
+// 8 Pier Avenue. The tavern shares an outline with a lower neighbor.
+// See docs/la/HENNESSEY.md for the December 2023 returns, permit and
+// limits of the furnished areas. The taller cap is drawn independently.
+@inline
+priv fn henn_base(bytes:u64,at:u64,e:f64,n:f64,h:u64)->bool {
+    at==4241662 && h==78 && bytes==LA_BASIN_BUILDING_BYTES &&
+        e== -14937.5 && n== -21111.5
+}
+
+priv fn henn_shift(t:VegasTime,air:RegionAir)->CafeShift {
+    // Sunday service continues into Monday. Friday morning is closed.
+    let now=t.hour*3600+t.minute*60+t.second
+    let prior=t.weekday==6 || t.weekday==0 || t.weekday==1
+    let extra=prior && now<7200
+    if !extra && now<28800 {return CafeShift{}}
+    let late=t.weekday==5 || t.weekday==6 || t.weekday==0
+    let age=if extra {now+57600} else {now-28800}
+    let left=if extra {7200-now} else if late {93600-now} else {86400-now}
+    let edge=std.num.min(age,left)
+    let shift=CafeShift{inside:lamp_fade(edge,360),kitchen:true}
+    if air.sky.storm || air.sky.rain {return shift}
+    let speed=std.f64.sqrt(air.east*air.east+air.north*air.north)
+    let dry=1.0-0.88*roof_curve(air.surface.to_f64()/256.0)
+    let outside=roof_curve((13.0-speed)/6.0)*dry
+    shift.patio=(lamp_fade(edge,600).to_f64()*outside).to_i32()
+    shift.shade=(roof_curve((9.0-speed)/4.0)*shift.patio.to_f64()*
+        roof_curve((t.sun_up.to_f64()-46000.0)/278000.0)).to_i32()
+
+    // Smooth arrivals around daily breakfast, lunch, sunset service
+    // and the posted weekday 16:00 to 19:00 happy hour.
+    let hour=if extra {24.0} else {0.0}
+    hour+=now.to_f64()/3600.0
+    let breakfast=roof_curve(1.0-std.f64.abs(hour-9.65)/1.35)
+    let lunch=roof_curve(1.0-std.f64.abs(hour-13.1)/2.88)
+    let happy=if t.weekday>0 && t.weekday<6 {
+        roof_curve((hour-15.8)/0.82)*roof_curve((19.4-hour)/1.07)
+    } else {0.0}
+    let dinner=roof_curve(1.0-std.f64.abs(hour-19.65)/3.65)
+    let day=if extra {(t.weekday+6)%7} else {t.weekday}
+    let weekday=if day==0 || day==6 {1.0} else {0.82}
+    let draw=std.f64.max(std.f64.max(0.83*breakfast,lunch),std.f64.max(happy,dinner))
+    shift.activity=(0.38+0.62*draw)*weekday*(0.74+0.26*beach_season(t))*outside
+    shift
+}
+
+// Local x points along Pier Plaza toward Hermosa Avenue. Positive y
+// is toward the middle of the plaza. Only the patio uses that space.
+priv fn henn_axis()->CafeFacade {
+    let line=PortAxis{e: -14937.5,n: -21098.0,de:0.97936664,dn:0.20209153,
+        length:16.2,width:13.9,ident:0,start:0,tag:0}
+    CafeFacade{edge:line,id:18,top:5.6,patio:6.75,below:57,first:0,count:0,cap:0}
+}
+
+priv fn henn_paint(v:LaView,l:BasinLight,q:CafeShift)->CafePaint {
+    let w=grand_night(l)*q.inside/256
+    let glass=sun_pixel(0x3c5559,0x151825,l.sky)
+    CafePaint{sky:l.sky,body:(256.0*roof_curve((v.zoom-0.34)/1.04)).to_i32(),
+        trim:(256.0*roof_curve((v.zoom-1.04)/2.5)).to_i32(),
+        fine:(256.0*roof_curve((v.zoom-2.8)/4.2)).to_i32(),lamps:w,
+        roof:sun_pixel(0xc0baaa,0x23232c,l.sky),
+        wall:sun_pixel(0xc7b594,0x242229,l.sky),
+        metal:sun_pixel(0x283938,0x151520,l.sky),
+        glass:twilight(0xce8f51,glass,w.to_u32()),
+        rim:twilight(0xf5d698,sun_pixel(0xede2bd,0x31303a,l.sky),(w*3/4).to_u32()),
+        cloth:twilight(0x376448,sun_pixel(0x32634e,0x182425,l.sky),(w/3).to_u32()),
+        timber:twilight(0x935338,sun_pixel(0x976848,0x30232a,l.sky),(w/2).to_u32())}
+}
+
+// Use one facade basis for the lower patio and a rotated one for the
+// upper gallery, where diners look across the Strand to the ocean.
+priv fn henn_seats(mut g:[u32],d:[u16],v:LaView,l:BasinLight,c:CafeFacade,
+        p:CafePaint,q:CafeShift,ms:i64,up:bool) {
+    let f=c
+    let a=CafeDeck{half:3.6,depth:6.79,floor:0.08,table:5.42,aisle:3.58,places:3}
+    if up {
+        // 6.4 by 8.96 m under the western cap, 57.34 square metres.
+        f.edge.e+=2.80*c.edge.de+3.82*c.edge.dn
+        f.edge.n+=2.80*c.edge.dn-3.82*c.edge.de
+        f.edge.de= -c.edge.dn
+        f.edge.dn=c.edge.de
+        f.id=19
+        a=CafeDeck{half:3.15,depth:8.96,floor:4.00,table:1.65,aisle:0.18,places:2}
+    } else {
+        f.edge.e+=4.22*c.edge.de
+        f.edge.n+=4.22*c.edge.dn
+        f.below=0
+    }
+    if p.trim==0 {return}
+    let glow=p.lamps*p.trim/256
+    if !up {
+        // A low enclosed deck and the wash from the open lower facade.
+        // Retain the underlying plaza light and shadows on the floor.
+        let left=cafe_xy(v,f, -3.70,0.05,0.06)
+        let front=cafe_xy(v,f, -3.70,6.72,0.06)
+        let right=cafe_xy(v,f,3.64,6.72,0.06)
+        let back=cafe_xy(v,f,3.64,0.05,0.06)
+        la_plane(mut g,d,left,front,right,back,p.timber,p.trim/2)
+        for i in 0..3 {
+            let at=cafe_xy(v,f,(i.to_f64()-1.0)*2.4,2.2,0.0)
+            grand_halo(mut g,d,at,1.12*v.zoom,0xffbe7a,glow/2)
+        }
+    }
+    let (server,step)=cafe_runner(ms,f,a)
+    let staff=q.patio*p.fine/256
+    if staff>0 {
+        let tray=cafe_xy(v,f,server-0.15,a.aisle+0.26,a.floor+1.17)
+        let rim=cafe_xy(v,f,server+0.33,a.aisle+0.26,a.floor+1.17)
+        cafe_guest(mut g,d,v,f,p,a,server,4,step,staff,true)
+        cafe_stroke(mut g,d,v,f,tray,rim,0.093,p.rim,staff)
+    }
+    let span=2.0*a.half/a.places.to_f64()
+    let rows=if up {1i32} else {2}
+    for row in 0..rows {
+        if row==1 {a.table=1.74}
+        for i in 0..a.places {
+            let x=(i.to_f64()+0.5)*span-a.half
+            let key=if up {i+73} else {i+67+row*3}
+            let leg=cafe_xy(v,f,x,a.table,a.floor)
+            let top=pacific_raise(leg,v.zoom,0.75)
+            if !up && row==0 && i!=1 && q.shade>0 {
+                let center=pacific_cast(pacific_raise(leg,v.zoom,2.2),2.2,v,l)
+                la_oval(mut g,d,center,v.zoom*0.34,v.zoom*0.22,0x292834,
+                    p.trim*q.shade/256*l.strength/256)
+            }
+            cafe_stroke(mut g,d,v,f,leg,top,0.055,p.metal,p.trim)
+            cafe_stroke(mut g,d,v,f,cafe_xy(v,f,x-0.33,a.table,a.floor+0.75),
+                cafe_xy(v,f,x+0.33,a.table,a.floor+0.75),0.21,p.timber,p.trim)
+            if glow>0 {
+                cafe_stroke(mut g,d,v,f,top,pacific_raise(top,v.zoom,0.16),
+                    0.106,0xffdda1,glow)
+            }
+            if p.fine>0 {
+                let occ=cafe_seated(q,ms,key)*p.fine/256
+                let hand=std.f64.sin((ms%6100).to_f64()*std.f64.TAU/6100.0+key.to_f64())
+                cafe_guest(mut g,d,v,f,p,a,x+0.71,key,hand,occ,false)
+                cafe_guest(mut g,d,v,f,p,a,x-0.71,key+3, -hand,occ,false)
+            }
+            if !up && row==0 && i!=1 {cafe_sunshade(mut g,d,v,l,f,p,a,x,q)}
+        }
+    }
+    // Keep the visible opening beside the enclosure clear.
+    if up {return}
+    for i in 0..2 {
+        let left=cafe_xy(v,f, -3.70,6.72,0.0)
+        let other=if i==0 {cafe_xy(v,f,3.64,6.72,0.0)} else {cafe_xy(v,f, -3.70,0.14,0.0)}
+        let rail=pacific_raise(left,v.zoom,1.04)
+        let end=pacific_raise(other,v.zoom,1.04)
+        la_plane(mut g,d,left,other,end,rail,p.cloth,p.trim*3/4)
+        cafe_stroke(mut g,d,v,f,rail,end,0.084,p.timber,p.trim)
+        for j in 0..5 {
+            let base=pacific_mix(left,other,j.to_f64()/4.0)
+            let tip=pacific_raise(base,v.zoom,1.1)
+            cafe_stroke(mut g,d,v,f,base,tip,0.09,p.metal,p.fine)
+            if j>0 && glow>0 {
+                cafe_stroke(mut g,d,v,f,tip,pacific_raise(tip,v.zoom,0.14),0.115,0xffdc9b,glow)
+                grand_halo(mut g,d,tip,v.zoom*0.42,0xffb86b,glow/3)
+            }
+        }
+    }
+}
+
+fn la_hennesseys(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,air:RegionAir,county:bool) {
+    if !(v.zoom>0.34 && v.zoom<=48.0) || ms<1577836800000 || ms>4102444800000 ||
+            g.len()!=1280*832 || d.len()!=g.len() {return}
+    let c=henn_axis()
+    let margin=4.0+v.zoom*(17.0+8.0*std.f64.max(std.f64.abs(l.shift.x),std.f64.abs(l.shift.y)))
+    if !grand_in(cafe_xy(v,c,10.0, -4.0,0.0),margin) {return}
+    let q=henn_shift(la_location_date(ms,33.86178, -118.40153),air)
+    let p=henn_paint(v,l,q)
+    if p.body==0 {return}
+    henn_shadows(mut g,d,v,l,c,p,county)
+    henn_seats(mut g,d,v,l,c,p,q,ms,false)
+    if !county {henn_block(mut g,d,v,c,p)}
+    henn_top(mut g,d,v,l,c,p,q,ms,air)
+}

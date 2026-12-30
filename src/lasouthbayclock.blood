@@ -1,0 +1,159 @@
+namespace projector
+
+@derive(Copy)
+struct BayPlan {
+    mb:bool,key:i32,main:i32,opposite:i32,up:i32,down:i32,first:i32,last:i32,exit:bool
+}
+
+@inline
+priv fn bay_period(mb:bool)->i64 {if mb {100000i64} else {84000}}
+
+@inline
+priv fn bay_origin(mb:bool,ms:i64)->i64 {
+    let offset=if mb {29000i64} else {11000}
+    ms-(ms-offset)%bay_period(mb)
+}
+
+// No controller logs. These are independent representative cycles,
+// not current indications. The Manhattan scramble has an exclusive
+// interval after both pairs of approaches have shown red.
+priv fn bay_signal(mb:bool,side:bool,t:f64)->i32 {
+    let open=if side {if mb {35.0f64} else {53.0}} else {0.0}
+    let shut=if side {if mb {59.0f64} else {79.0}} else if mb {29.0} else {47.0}
+    if t<open || t>=shut+3.5 {return 0}
+    if t>=shut {1i32} else {2}
+}
+
+@inline
+priv fn bay_demand(key:i32,lane:i32,expected:f64,cap:i32)->i32 {
+    std.num.clamp((expected+(grain(key,lane)%1000).to_f64()*0.001).to_i32(),0,cap)
+}
+
+// Sample the old peak direction at Hermosa/11th, with lighter evenings
+// and a weekend beach peak. No inferred route goes down Pier Plaza.
+// Seed the whole movement by its green in UTC so successive frames,
+// clock jumps and DST cannot redraw a waiting driver or pedestrian.
+priv fn bay_plan(mb:bool,start:i64)->BayPlan {
+    let key=grain((start/bay_period(mb)).to_i32(),if mb {293i32} else {547})
+    let t=la_date(start)
+    let h=t.hour
+    let weekend=t.weekday==6 || t.weekday==0
+    let peak=if weekend {
+        if h>=11 && h<=17 {1.0f64} else if h>=9 && h<=20 {0.72} else {0.31}
+    } else if h>=16 && h<=18 {0.94} else if h>=7 && h<=15 {0.82} else {0.47}
+    if h<5 {peak=0.046} else if h==5 || h>=23 {peak=0.17} else if h>=21 {peak=0.29}
+    let up=0.92f64
+    let down=1.0f64
+    if !weekend && h>=7 && h<=9 {up=1.00;down=0.33}
+    if !weekend && h>=16 && h<=18 {up=0.67;down=1.0}
+    let beach=(0.66+0.34*beach_season(t))*if weekend {1.0f64} else {0.67}
+    let calls=peak*(0.86+0.28*beach)
+    let walk=peak*beach*if h<7 || h>=21 {0.24f64} else {1.0}
+    BayPlan{mb:mb,key:key,
+        main:bay_demand(key,51,calls*if mb {9.0f64} else {14.0*up},if mb {10i32} else {16}),
+        opposite:bay_demand(key,52,calls*if mb {8.3f64} else {14.0*down},if mb {10i32} else {16}),
+        up:bay_demand(key,53,calls*6.7,8),down:bay_demand(key,54,calls*6.5,8),
+        first:bay_demand(key,57,walk*2.65,3),last:bay_demand(key,58,walk*1.89,2),
+        exit:!mb && h>=6 && h<23 && grain(key,56)%1000<(walk*745.0).to_i32()}
+}
+
+@derive(Copy)
+struct BayActor {
+    pose:PortRailLoad,id:i32,kind:i32,alpha:f64=0.0,stride:f64=0.0,
+    brake:bool=false,turn:bool=false
+}
+
+@inline
+priv fn bay_run(t:f64,v:f64,rise:f64)->f64 {
+    if t<=0.0 {return 0.0}
+    if t>=rise {return v*(t-0.5*rise)}
+    v*t*t/(2.0*rise)
+}
+
+@inline
+priv fn bay_stop(mb:bool,lane:i32)->f64 {
+    if mb {return 17.2}
+    if lane==0 {12.8f64} else {14.1}
+}
+
+// A line of queued cars absorbs the red. Front bumpers stay back
+// from the marked stop points. Each following driver releases later.
+// Free arrivals use the tail driver's eventual crossing time.
+priv fn bay_drive(mb:bool,lane:i32,rank:i32,n:i32,pace:f64,t:f64)->(f64,bool) {
+    let queued=std.num.min(4,(n+2)/3)
+    let j=std.num.min(rank,queued-1)
+    let stop=bay_stop(mb,lane)+7.4*j.to_f64()
+    let start=0.67+1.12*j.to_f64()
+    let now=t-if lane>=2 {35.0f64} else {0.0}
+    if rank>=queued {
+        return (pace*(now-start-1.80-2.83*(rank-j).to_f64())-stop,false)
+    }
+    let rest= -13.0+3.10*j.to_f64()
+    let s=bay_run(now-start,pace,3.6)-stop-bay_run(rest-now,pace,3.6)
+    (s,now>=rest-3.6 && now<start)
+}
+
+// The right turn traverses the zebra only after the separate walking
+// group has cleared it. Keep the indicator on through the turn.
+priv fn bay_lot(t:f64)->BayActor {
+    let s=BAY_STOP+bay_run(t-54.37,3.60,2.85)-bay_run(47.70-t,3.60,2.85)
+    // Accelerate only after the rear of the car has left the arc.
+    s+=bay_run(t-61.40,3.30,3.15)
+    let active=roof_curve(std.f64.min(s,160.5-s)/9.0)
+    BayActor{pose:bay_exit(s),id:0,kind:0,alpha:active,
+        brake:t>=44.85 && t<54.37,turn:s>=77.0 && s<111.0}
+}
+
+// Start the second diagonal after the first group has cleared its
+// path through the centre. Hold the line at the kerb until release.
+// A small speed ramp is integrated at the first and last steps.
+priv fn bay_guest(p:BayPlan,line:i32,rank:i32,t:f64)->BayActor {
+    let a=bay_walkline(p.mb,line,grain(p.key,932+line)%2==1)
+    let release=if p.mb {if line==0 {65.85f64} else {73.22}} else if line==0 {54.08} else {8.45}
+    let pace=1.34+(grain(p.key,946+line)%10).to_f64()*0.01
+    let u=t-release-1.27*rank.to_f64()
+    let len=a.1+1.26
+    let duration=len/pace+0.88
+    let stride=std.f64.clamp(std.f64.min(u,duration-u)/0.88,0.0,1.0)
+    let pos=if u<duration*0.5 {bay_run(u,pace,0.88)} else {len-bay_run(duration-u,pace,0.88)}
+    let head=a.0
+    let side=0.76*(rank.to_f64()-0.80)
+    let active=roof_curve((u+5.70)/1.80)*roof_curve((duration+1.55-u)/1.55)
+    head.x+=head.u*(pos-0.63)-side*head.w
+    head.y+=head.w*(pos-0.63)+side*head.u
+    BayActor{pose:head,id:grain(p.key,978+line*4+rank),kind:3,
+        alpha:active,stride:stride*std.f64.sin(pos*4.65)}
+}
+
+priv fn bay_collect(mut a:[BayActor],first:u64,p:BayPlan,t:f64)->u64 {
+    let count=first
+    if t< -24.0 || t>100.0 {return count}
+    for lane in 0i32..(if p.mb {4i32} else {2}) {
+        let n=if lane==0 {p.main} else if lane==1 {p.opposite} else if lane==2 {p.up} else {p.down}
+        let pace=(if p.mb {6.7f64} else {7.6})+(grain(p.key,623+lane)%60).to_f64()*0.01
+        for i in 0i32..n {
+            let run=bay_drive(p.mb,lane,i,n,pace,t)
+            let limit=if p.mb {if lane<2 {48.0f64} else {55.0}} else {60.0}
+            let strength=roof_curve((limit-std.f64.abs(run.0))/10.5)
+            if strength<=0.0 || count>=a.len() {continue}
+            let id=grain(p.key,636+lane*20+i)
+            let kind=if id%13==0 {2i32} else if id%6==1 {1} else {0}
+            a[count]=BayActor{pose:bay_through(p.mb,lane,run.0),id:id,kind:kind,
+                brake:run.1,alpha:strength}
+            count+=1
+        }
+    }
+    if p.exit && count<a.len() {
+        let car=bay_lot(t)
+        if car.alpha>0.0 {car.id=grain(p.key,934);a[count]=car;count+=1}
+    }
+    for line in 0i32..2 {
+        for i in 0i32..(if line==0 {p.first} else {p.last}) {
+            let guest=bay_guest(p,line,i,t)
+            if guest.alpha<=0.0 || count>=a.len() {continue}
+            a[count]=guest
+            count+=1
+        }
+    }
+    count
+}

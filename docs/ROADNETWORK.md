@@ -101,6 +101,15 @@ separate, check both directions at the fork and inspect the rail bridge
 at night. Lane counts on 24 records, all posted speeds, signal timings,
 streetlight operation and local traffic counts need stronger evidence.
 
+## Walking to the South Bay beaches
+
+[Follow a car and a crossing group](la/SOUTHBAY.md) on the public
+survey. Check the [two intersection models and 48 access exclusions](ROADCHECKS.md#south-bay-beach-crossings)
+when changing regional roads, local trips or the pedestrian map.
+Keep through traffic off [the Hermosa walkway and Pier Plaza](la/HERMOSA.md)
+while retaining signed access. Repeat the test with the optional
+trip graph before reporting coverage for that edition.
+
 ## Measured coverage and outstanding work
 
 The [road verification record](ROADCHECKS.md) follows each active renderer,
