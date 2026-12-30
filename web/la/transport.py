@@ -2,6 +2,7 @@
 import gzip
 import hashlib
 import struct
+import subprocess
 
 
 def lanes(data, width):
@@ -173,7 +174,25 @@ def links(data):
     return data[:18500] + lanes(tail, 6)
 
 
-def hosted(folder, name, data):
+def layer_gzip(packed, *, compact):
+    wire = gzip.compress(packed, compresslevel=6, mtime=0)
+    if not compact or len(wire) < 256 * 1024:
+        return wire
+    # Work after the reversible survey transform and before deriving the
+    # archive key shared with the Vegas and I-15 weather controls.
+    candidate = subprocess.run(
+        ["libdeflate-gzip", "-12", "-c"], input=packed,
+        stdout=subprocess.PIPE, check=True, timeout=180,
+    ).stdout
+    if len(candidate) >= len(wire):
+        return wire
+    if gzip.decompress(candidate) != packed:
+        raise ValueError("Changed LA layer after compression")
+    print(f"LA layer saved {len(wire) - len(candidate):,} bytes", flush=True)
+    return candidate
+
+
+def hosted(folder, name, data, *, compact=False):
     mode, packed = "raw", data
     if data[:4] == b"LAH1":
         mode, packed = "edges", buildings(data, edges=True)
@@ -184,7 +203,7 @@ def hosted(folder, name, data):
     if len(packed) != len(data):
         raise ValueError("Changed layer size")
     raw = hashlib.sha256(data).hexdigest()
-    wire = gzip.compress(packed, compresslevel=6, mtime=0)
+    wire = layer_gzip(packed, compact=compact)
     archive = hashlib.sha256(wire).hexdigest()
     file = folder / (archive + ".gz")
     with file.open("xb") as stream:
