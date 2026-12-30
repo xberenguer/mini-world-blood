@@ -1,0 +1,85 @@
+namespace projector
+
+// Pitch zero preserves the normal close-view glyph damage path. For a
+// registered crop keep straight colour and coverage, in drawing order.
+// Opaque bars must occlude earlier strokes. A translucent overlapping
+// lamp must still transmit the panel beneath it.
+priv fn wide_stroke(mut pix:[u32],mut keys:[u64],mut tiles:u64,
+        x:i32,y:i32,c:u32,alpha:u32,pitch:i32) {
+    if pitch==0 {hotel_dot(mut pix,mut keys,mut tiles,x,y,c,alpha);return}
+    if alpha==0 || x<0 || x>=pitch || y<0 {return}
+    let i=(y*pitch+x).to_u64()
+    if i>=pix.len() {return}
+    let old=pix[i]
+    let a=std.num.min(alpha,256u32)
+    let base=((old>>24)*(256-a)+128)/256
+    let total=a+base
+    let rgb=if base==0 {c&0xffffff} else {twilight(c,old,(256*a+total/2)/total)}
+    pix[i]=(std.num.min(total,255u32)<<24)|rgb
+}
+
+// Both signs are already in ordinary survey samples. Keep the original
+// staircase, aperture and occlusion, including the stadium roof cut.
+priv fn wide_pylons(mut dst:[u32],left:i32,top:i32,n:i32,t:VegasTime) {
+    for face in marquee_faces() {
+        if face.site!=.Freeway && face.site!=.Stadium {continue}
+        let box=MapBox{left:face.x-3,top:face.y-7,right:face.x+5,bottom:face.y+13}
+        if !wide_event_visible(box,left,top,n) {continue}
+        let tile=marquee_grid(face,std.num.clamp(t.daylight,0,256).to_u32())
+        for i in 0u64..tile.len() {
+            if tile[i]!=0 {tile[i]=tile[i]|0x1000000}
+        }
+        wide_event_composite(mut dst,tile,9,box,left,top,n,true)
+    }
+}
+
+// Paint on the fresh wide survey only, before the native travel blend.
+// Inputs are the same site registrations, masks and clocks as farview.
+// No fixed ground light, cast, actors or event content is stored here.
+fn wide_structures(mut dst:[u32],mut cache:OrleansOverview,map:South,left:i32,top:i32,n:i32,
+        t:VegasTime,clock:DistrictClock,join:MotionJoin,sun:WideSun) {
+    if dst.len()!=1280*832 {return}
+    if map.survey_time>0 && map.current.len()==CROP_SIZE {wide_pylons(mut dst,left,top,n,t)}
+    let empty=[0u64]
+    let bits=0u64
+    let point=MapBox{left:3704,top:2830,right:3713,bottom:2851}
+    if wide_event_visible(point,left,top,n) && map.valley is .Some(v) && v.point is .Some(site) &&
+            site.mask.len()==(POINT_W*POINT_H).to_u64() {
+        wide_ink_begin(mut cache,point)
+        let pitch=2*(point.right-point.left)
+        let size=(2*pitch*(point.bottom-point.top)).to_u64()
+        let p=Pan{x:2*point.left,y:2*point.top,extended:true,valley:true}
+        point_display_strokes(mut cache.plate[..size],mut empty[..0],mut bits,site,p,conditions_light(t,clock.sky),pitch)
+        wide_ink_finish(mut dst,mut cache,point,left,top,n)
+    }
+    let .Some(north)=map.north else {return}
+    let hotels=wide_fremont_box()
+    if north.hotels!=0 && north.light.len()>=NORTH_BAND && north.dark.len()>=NORTH_BAND &&
+            wide_event_visible(hotels,left,top,n) {
+        let k=((hotels.top-NORTH_TOP)*NORTH_COLS+hotels.left-NORTH_LEFT).to_u64()
+        wide_fremont_trim(mut dst,mut cache,north.hotels,north.light[k..],north.dark[k..],NORTH_COLS,
+            sun,left,top,n,t,travel_exposure(conditions_light(t,clock.sky)))
+    }
+    let gate=MapBox{left:285,top: -500,right:306,bottom: -483}
+    if wide_event_visible(gate,left,top,n) && north.gateway is .Some(dots) {
+        wide_ink_begin(mut cache,gate)
+        let pitch=2*(gate.right-gate.left)
+        let size=(2*pitch*(gate.bottom-gate.top)).to_u64()
+        let p=Pan{x:2*gate.left,y:2*gate.top,extended:true,north:true}
+        gateway_strokes(mut cache.plate[..size],mut empty[..0],mut bits,dots,p,t.daylight,clock.phase,join,pitch)
+        wide_ink_finish(mut dst,mut cache,gate,left,top,n)
+    }
+    let yard=MapBox{left: -96,top: -1483,right: -81,bottom: -1459}
+    if wide_event_visible(yard,left,top,n) && north.boneyard && north.cover is .Some(mask) &&
+            mask.len()==NORTH_BAND {
+        wide_ink_begin(mut cache,yard)
+        let pitch=2*(yard.right-yard.left)
+        let size=(2*pitch*(yard.bottom-yard.top)).to_u64()
+        let p=Pan{x:2*yard.left,y:2*yard.top,extended:true,north:true}
+        let visit=boneyard_time(t,clock)
+        for q in boneyard_anchors() {
+            boneyard_cabinet(mut cache.plate[..size],mut empty[..0],mut bits,p,mask,q,t,visit.flood,pitch)
+        }
+        wide_ink_finish(mut dst,mut cache,yard,left,top,n)
+    }
+}
