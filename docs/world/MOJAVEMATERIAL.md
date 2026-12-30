@@ -27,7 +27,10 @@ viewer predates this control. Extract `mojave-material.zip`, then use
 Dry Lake** in the landmark list. Turn **Ground colour** off and on
 without moving the camera or changing the clock. Try the same comparison
 at **Charleston Peak**. The signal is strongest at widths of 32 and
-44.8 km, fades at 64 and 96 km, and disappears at 128 km and above.
+44.8 km in this release. The original viewer fades the effect at 64
+and 96 km, then removes it at 128 km. Current source builds also
+[show groups of four sites](../../docs/world/MOJAVEMIDDLE.md) at
+128 and 192 km.
 
 For weather, extract the existing [observations archive](https://github.com/xberenguer/mini-world-blood/releases/download/weather-foothills-20261229/observations.zip)
 and keep its notices. Select `regional-replay.csv` and `regional-skies.bin`
@@ -69,9 +72,10 @@ Use a separate directory so a local `regional-weather.csv` cannot
 override the archive.
 
 The number following the northing is metres per working sample. At 25 m, the 50 m
-measurements are interpolated. The layer has full weight through 35 m,
-fades smoothly up to 100 m and contributes nothing beyond that. Roads,
-weather and the ASCII conversion follow the material pass.
+measurements are interpolated. Their full response lasts through 35 m.
+Current builds blend toward 100 m groups, then reduce that contribution
+to zero by 200 m. Roads, weather and the ASCII conversion follow the
+material pass.
 
 ## Evidence and limits
 
@@ -164,8 +168,9 @@ Omit `--download` and choose a new output path to repeat the build
 offline. The packer checks the final digest before creating the file.
 On December 30, 2026, two builds from the pinned inputs matched byte
 for byte. A 2 km east and 1.75 km north pan at Charleston Peak matched
-every interior pixel over the shared 2,400 × 1,510 crop. The night and
-100 m views matched the original survey. Recheck those cameras and
+every interior pixel over the shared 2,400 × 1,510 crop. The original
+viewer matched the base survey at night and at 100 m. Recheck the
+night and 200 m controls in current builds and
 refresh the land and optical layers together before using a new edition.
 
 To reproduce the four public crops, point each directory at the respective

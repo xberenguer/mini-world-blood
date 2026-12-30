@@ -16,16 +16,20 @@ linked recipes for source dates, hashes and redistribution notices.
 | [mojave.bin](MOJAVEPACK.md) | MJV1 at 200 m. Monthly vegetation and snow estimates from 2020–25, measured reflectance, terrain, cover and 2025 night radiance. |
 | [mojave-relief.bin](MOJAVERELIEF.md) | MJR2 at 50 m. Slope and short terrain shadows from the full Copernicus survey. |
 | [mojave-material.bin](MOJAVEMATERIAL.md) | MJM1 at 50 m. Local colour variation from 2021 WorldCover and Sentinel-2. |
+| [mojave-25m.bin](MOJAVE25.md) | MJF2 at 25 m. USGS elevations for fine slopes and local shadows. |
+| [mojave-cover.bin](MOJAVECOVER.md) | MJL1 at 25 m. Local colour differences within the 50 m surface. |
 
-The two finer layers each work with MJV1 and can be omitted independently.
+The two 50 m files each work with MJV1 and can be omitted independently.
+Each 25 m file needs its corresponding 50 m parent.
 The desktop checks the bounded regular files without following symbolic
 links. A bad pack leaves the remaining compatible layers available.
 It never writes a map back to disk. With MJV1 installed, the desktop
 can reconstruct the exact five-byte records of a missing
 [compact survey](DESKTOP.md) in memory. MJC1 alone keeps its original
 rendering. Without either base survey the Earth layer remains available.
-No network access is needed. With all three files, allow about 257 MiB
-more than the compact setup, including the fixed colour and shadow caches.
+No network access is needed. With the first three files, allow about
+262 MiB more than the compact setup, including the colour and shadow
+caches. Both 25 m layers together add about 263 MiB.
 
 ## Compare a ridge and a dry lake
 
@@ -56,13 +60,17 @@ starts 25 m from that corner, so each compact coordinate `p` maps to
 `4*p+1.5`. The camera interpolates measurements across 1.6 km tiles,
 including a real neighbour on each side of the local shadow. It blends
 colour gains after slope lighting and protects snow, ice and water.
-The larger axis of a four-pixel terrain step controls the 35–100 m
-fade. The 200 m skyline fades at four times that footprint. This keeps
+The larger axis of a four-pixel terrain step controls the blend from
+50 m detail to [groups of four measurements](MOJAVEMIDDLE.md). Between
+35 and 100 m the grouped response replaces the fine one, then fades out
+by 200 m. Its centres map to `2*p+0.5`. The optional 25 m response
+fades out by 50 m. The 200 m skyline fades out by 400 m. This keeps
 the same ground detail during a drag, a hold and a zoom reversal.
 The geographic edge and night exposure still apply after terrain.
 
-Only visible demand loads a fine tile. A fixed pool of 1,024 slots
-checks ownership on every reuse. The shared UTC clock invalidates
+Only visible demand loads a fine tile. Fixed pools hold up to 256,
+1,024 and 4,096 tiles at 25, 50 and 100 m respectively. They check
+ownership on every reuse. The shared UTC clock invalidates
 lighting in 30-second intervals. The standalone replay sweeps all
 3,072,000 sites for its horizon. The desktop instead traces the local
 sun over measured heights, spacing samples farther apart toward the

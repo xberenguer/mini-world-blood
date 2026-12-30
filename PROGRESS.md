@@ -4,6 +4,23 @@
 
 [See the growing year](https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-2880,3984) · [More scene guides](docs/DETAILS.md)
 
+## 30 December 2026
+
+### Mojave · Ridges and dry lake beds at intermediate zoom
+
+[Compare Telescope Peak and Bristol Dry Lake](docs/world/MOJAVEMIDDLE.md)
+at 128 km across. The desktop camera and regional viewer reuse groups
+of four 50 m measurements, so slopes and surface colour remain visible
+between the close views and the 200 m survey. Existing data files work
+offline. Older HTML downloads keep their bundled renderer.
+
+All 48 targeted guards passed on Mac and Linux. The offline worker
+matched 257 native comparisons including camera reversals and weather.
+The gallery passed 333 file checks. Warm regional pans at 100 and
+150 m took 13.58 and 15.84 ms on one Mac. First views took 43–48 ms
+after loading the base terrain. Next, measure browser presentation
+during a cold pan and verify the light transition at the city edges.
+
 ## 29 December 2026
 
 ### Earth · Solar eclipses at the local clock
