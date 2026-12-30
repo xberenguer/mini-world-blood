@@ -4,6 +4,7 @@ import hashlib
 import math
 import os
 from pathlib import Path
+import re
 import struct
 from tempfile import TemporaryDirectory
 import unittest
@@ -83,7 +84,7 @@ class Port(unittest.TestCase):
             self.assertGreater(span, 0)
             self.assertTrue(shape.contains_xy(sea, 0.05*(e+x)+(y-n)/span, 0.05*(n+y)-(x-e)/span))
         # The shared Marina del Rey renderer uses these seven stations
-        # on the inset waterline. Test its actual shape after projection.
+        # on the inset waterline. Test its actual shape after rounding.
         outline = [(.985*u, .84*v) for u, v in
                    [(-.5, .41), (-.18, .5), (.22, .44), (.5, 0),
                     (.22, -.44), (-.18, -.5), (-.5, -.41)]]
@@ -99,6 +100,40 @@ class Port(unittest.TestCase):
                    for e, n, x, y in struct.iter_unpack("<4h", self.raw[9168:9872])]
         self.assertEqual(sorted(set(shape.STRtree(fingers).query(hulls, predicate="intersects")[1])),
                          [6, 12, 18, 19, 25, 34, 65, 66, 74, 82])
+
+        # Verify the actual numeric courses at half-metre intervals, both
+        # approach ramps, all bends and both terminal dwell positions.
+        import numpy as np
+        root = Path(__file__).resolve().parents[1] / "src"
+
+        def swept(name, length, beam):
+            text = (root / f"bcnharbor{name}.blood").read_text()
+            triples = re.search(r"const BH_[A-Z]+:\[i16;\d+\]=\[([^\]]+)\]", text).group(1)
+            points = np.array([int(v) for v in triples.split(",")]).reshape(-1, 3) * 0.1
+            self.assertTrue((np.diff(points[:, 2]) > 0).all())
+            s = np.linspace(0, points[-1, 2], 1 + math.ceil(points[-1, 2]*2))
+
+            def locate(offset):
+                k = np.clip(np.searchsorted(points[:, 2], s + offset) - 1, 0, len(points)-2)
+                a, b = points[k], points[k+1]
+                u = ((s + offset - a[:, 2]) / (b[:, 2]-a[:, 2]))[:, None]
+                return a[:, :2]*(1-u) + u*b[:, :2]
+
+            a, b, c = locate(-10), locate(0), locate(10)
+            centers = (a+2*b+c)*.25
+            fore = (c-a) / np.linalg.norm(c-a, axis=1)[:, None]
+            beam_axis = fore[:, ::-1]*[1, -1]
+            corners = [centers + u*length*fore + v*beam*beam_axis
+                       for u, v in [(-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5)]]
+            footprints = shape.polygons(np.stack(corners, axis=1))
+            self.assertTrue(shape.contains(sea, footprints).all())
+            obstacles = shape.STRtree(hulls + fingers)
+            self.assertEqual(obstacles.query(footprints, predicate="intersects").size, 0)
+            return footprints
+
+        bus = swept("bus", 14.7, 6.5)
+        tender = swept("tender", 7.2, 2.35)
+        self.assertEqual(shape.STRtree(bus).query(tender, predicate="intersects").size, 0)
 
 
 if __name__ == "__main__":
