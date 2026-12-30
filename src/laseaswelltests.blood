@@ -1,0 +1,142 @@
+namespace projector
+
+test "LA swell dominant crest follows the reported period and travels away from the FROM bearing" {
+    let t=1797884760000i64
+    let v=LaView{east: -26200.0,north: -15100.0,zoom:32.0}
+    let l=BasinLight{strength:100}
+    // True bearing corresponding to grid west. Test a quarter period
+    // and a quarter wavelength east, with the same crest at the centre.
+    let sea=PortMetSample{wave:PortMetWave{at:t,station:46221,height:2.0,period:10.0,direction:269.08552}}
+    let start=bay_swell(v,l,t,sea)
+    let quarter=bay_swell(v,l,t+2500,sea)
+    let again=bay_swell(v,l,t+10000,sea)
+    assert start.count==6 && start.wind==6
+    let a=start.band[0].bearing
+    let b=again.band[0].bearing
+    assert quarter.band[0].bearing.base-a.base==16777216
+    assert b.base==a.base && b.x==a.x && b.y==a.y
+    let moved=v
+    moved.east+=39.0
+    let target=bay_swell(moved,l,t+2500,sea)
+    let diff=target.band[0].bearing.base-a.base
+    assert diff>= -1 && diff<=1
+    assert bay_swell(v,l,t-1,sea).count==0
+    assert bay_swell(v,BasinLight{level:0},t,sea).count==0
+    moved.zoom=0.19
+    assert bay_swell(moved,l,t,sea).count==0
+    moved.zoom=0.4
+    let far=bay_swell(moved,l,t,sea)
+    assert far.count>0 && far.count<start.count
+    moved.zoom=32.0
+    moved.east= -10300.0
+    assert bay_swell(moved,l,t,sea).count==0
+    moved.east= -56000.0
+    assert bay_swell(moved,l,t,sea).count==0
+    moved.east= -26200.0
+    moved.north=3800.0
+    assert bay_swell(moved,l,t,sea).count==0
+    sea.wave.station=46222
+    assert bay_swell(v,l,t,sea).count==0
+    sea.wave.station=46221
+    sea.wave.period=0.0
+    assert bay_swell(v,l,t,sea).count==0
+}
+
+test "LA swell keeps the dry shoreline, all moorings, King Harbor and protected channel still" {
+    for (xy,form) in MARINA_HULLS {
+        let e= -20100.0+((xy>>14)&16383).to_f64()*0.125
+        let n= -9400.0+(xy&16383).to_f64()*0.125
+        assert bay_harbor(e,n)<=0.0 && bay_open(e,n,100.0)==0.0
+    }
+    for (e,n) in [( -14092.0f64, -23621.0f64),( -19850.0, -9910.0),
+            ( -20365.0, -9833.0),( -20224.0, -10090.0)] {
+        assert bay_open(e,n,100.0)==0.0
+    }
+    assert bay_open( -22125.0, -10416.0,42.0)==0.0
+    assert bay_open( -22125.0, -10416.0,71.0)==0.5
+    assert bay_open( -22125.0, -10416.0,100.0)==1.0
+    assert bay_range(0.0,36500.0,36500.0)==0.0 && bay_range(0.0,31000.0,36500.0)>0.99
+}
+
+test "LA swell animates an observed offshore camera, respects depth, and rewinds in ASCII" {
+    let t=1797884760000i64
+    let v=LaView{east: -22125.0,north: -10416.0,zoom:5.0}
+    let l=la_camera_sun(t,v)
+    let m=PortMet{selected:t}
+    m.waves[0]=PortMetWave{at:t,station:46221,height:3.0,period:7.0,direction:274.0}
+    m.winds[0]=PortMetWind{at:t-120000,station:9410840,speed:10.2,gust:12.8,direction:286.0}
+    let sea=portmet_sample(m,t,v.east,v.north)
+    let mask=CoastMask{}
+    coast_mask(mut mask,v)
+    assert mask.surf.len()==0 && mask.part.len()==1280*832
+    let base=0x244863u32
+    let a=Vec.filled(mask.part.len(),base)
+    let b=Vec.filled(mask.part.len(),base)
+    let d=Vec.filled(mask.part.len(),0u16)
+    for i in 0u64..a.len() {
+        if i%23==0 {d[i]=117}
+        if i%31==0 {mask.part[i]=7}
+    }
+    coast_breakers_at(mut a,d,mut mask,v,l,t,RegionAir{},sea)
+    let count=0i32
+    for i in 0u64..a.len() {
+        if a[i]==base {continue}
+        assert d[i]==0 && mask.part[i]==1
+        let diff=(a[i]&255).to_i32()-99
+        assert diff>= -15 && diff<=26 && a[i]==tint(base,diff)
+        count+=1
+    }
+    assert count>100000
+    let keys=Vec.filled(patch_cells(),0u64)
+    let pixels=Vec.filled(2560*1664,0u32)
+    assert convert(mut pixels,a,mut keys)>0 && ascii_frame(pixels)
+    coast_breakers_at(mut b,d,mut mask,v,l,t+600,RegionAir{},sea)
+    assert convert(mut pixels,b,mut keys)>2000 && ascii_frame(pixels)
+    for i in 0u64..b.len() {b[i]=base}
+    coast_breakers_at(mut b,d,mut mask,v,l,t,RegionAir{},sea)
+    for i in 0u64..b.len() {assert a[i]==b[i];b[i]=base}
+    let none=portmet_sample(m,t+2700000,v.east,v.north)
+    coast_breakers_at(mut b,d,mut mask,v,l,t+2700000,RegionAir{},none)
+    for i in 0u64..b.len() {assert b[i]==base}
+    let wind=sea
+    wind.wave=PortMetWave{}
+    coast_breakers_at(mut b,d,mut mask,v,l,t,RegionAir{},wind)
+    let chop=0i32
+    for i in 0u64..b.len() {if b[i]!=base && b[i]!=a[i] {chop+=1}}
+    assert chop>10000
+}
+
+test "LA swell stays registered over four sample pans and releases on stale wind" {
+    let t=1797884760000i64
+    let v=LaView{east: -37086.9,north: -20969.4,zoom:11.0}
+    let l=la_camera_sun(t,v)
+    let m=PortMet{selected:t}
+    m.waves[0]=PortMetWave{at:t,station:46221,height:1.1,period:13.33,direction:262.0}
+    m.winds[0]=PortMetWind{at:t,station:9410840,speed:8.0,gust:10.0,direction:260.0}
+    let sea=portmet_sample(m,t,v.east,v.north)
+    let later=portmet_sample(m,t+1080000,v.east,v.north)
+    assert later.wind.at==0 && later.wave.at==t
+    let wind=bay_swell(v,l,t,sea)
+    let calm=bay_swell(v,l,t+1080000,later)
+    assert wind.wind==calm.wind && wind.count>calm.count
+    let p=la_ground(v,644.0,416.0)
+    let shift=LaView{east:p.x,north:p.y,zoom:v.zoom}
+    let mask=CoastMask{}
+    let a=Vec.filled(1280*832,0x254764u32)
+    let b=Vec.filled(a.len(),0x254764u32)
+    let d=Vec.filled(a.len(),0u16)
+    coast_breakers_at(mut a,d,mut mask,v,l,t,RegionAir{},sea)
+    coast_breakers_at(mut b,d,mut mask,shift,l,t,RegionAir{},sea)
+    let off=0u64
+    for y in 0u64..832 {
+        for x in 0u64..1276 {
+            let j=y*1280+x
+            if a[j+4]!=b[j] {
+                let delta=(a[j+4]&255).to_i32()-(b[j]&255).to_i32()
+                assert delta>= -1 && delta<=1
+                off+=1
+            }
+        }
+    }
+    assert off<150
+}

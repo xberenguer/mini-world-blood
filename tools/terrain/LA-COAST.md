@@ -14,7 +14,7 @@ Follow [a ship into San Pedro Bay](PORTTRAFFIC.md) and [a box from a vessel to a
 
 The [dated query](la_coast.osmql) samples the coast west of the harbor survey. Source geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/), 30 December 2026 at 01:50:36 UTC. The 112.99 km figure includes inlets, structures and islands. The renderer projects this geography in UTM zone 11N, retaining openings in pier decks and actual water in the Marina del Rey basin. It identifies sandy, rocky, sheltered and artificial edges independently. A data boundary cannot generate breaking waves.
 
-Beach colours, wave periods, runup, deck finishes and widths for structures drawn as lines are illustrative. Projected geometry uses eighths of a metre for storage. Survey accuracy is lower and varies by feature.
+Beach colours, offline wave periods, runup, deck finishes and widths for structures drawn as lines are illustrative. A matching [native marine report](../../docs/PORTMET.md#santa-monica-bay-beyond-the-breakers) can drive swell and wind chop beyond the breakers in Santa Monica Bay. Projected geometry uses eighths of a metre for storage. Survey accuracy is lower and varies by feature.
 
 ### Breaking surf
 

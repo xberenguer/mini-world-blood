@@ -108,6 +108,32 @@ Local wind and gusts affect smaller, crossing ripples. Each missing
 component falls back separately. The harbor's sheltered channels retain
 their own appearance. Wind or waves do not establish a vessel position.
 
+### Santa Monica Bay beyond the breakers
+
+With a matching [NDBC 46221 report](https://dods.ndbc.noaa.gov/thredds/dodsC/data/stdmet/46221/46221h9999.nc.html),
+look offshore from Playa del Rey or Santa Monica Pier. Long swells cross
+the bay. Shorter ripples become visible as you zoom in. The wind sensor
+at [Santa Monica 9410840](https://tidesandcurrents.noaa.gov/stationhome.html?id=9410840)
+can supply a second direction even when the buoy has no report.
+
+The [Blood surface model](../src/laseaswell.blood) uses the measured
+dominant period T in seconds and a [deep-water spacing](https://www.soest.hawaii.edu/oceanography/courses_html/OCN201/littlepages/waves.html)
+of about 1.56 T² metres. Crests travel away from the reported bearing.
+Convert true north to the local UTM grid by adding 0.91448° at the buoy
+and 0.83910° at the pier. Significant height scales contrast. The secondary
+periods, angular spread, crest positions and reflections are illustrative.
+The approximation cannot reconstruct individual wave trains, currents
+or [refraction in shallow water](https://www.noaa.gov/jetstream/ocean/waves/jetstream-max-anatomy-of-wave).
+
+The existing beach model handles the waterline. Open-water variation
+eases in from 42 to 100 m off the mapped shore, fades near observation
+limits and only touches water with a clear depth buffer. The shelter
+around Ballona Creek and Marina del Rey uses the [Ballona survey axes](la/BALLONA.md)
+and encloses all 2,382 modeled moorings. King Harbor has a separate
+shelter. The field adds no lamps. It fades with daylight, leaving the
+original water intact at full night. Without a valid local swell or wind
+report the previous coastal rendering remains unchanged.
+
 ## Host integration
 
 On the Linux geographic desktop the worker starts only with online
@@ -168,7 +194,8 @@ diagnostic logs and all response bodies outside Git.
 The guarded tests use local fixtures and closed local queues.
 
 ```sh
-blood test --release --guard -k "Port met" -k "LA Beach" -k "Port traffic" -k "Cabrillo" \
+blood test --release --guard -k "LA swell" -k "LA coast" -k "Port met" -k "LA Beach" \
+    -k "LA Marina" -k "LA Ballona" -k "Port traffic" -k "Cabrillo" \
     -k "NOAA desktop" -k "NOAA HTTPS" -k "NOAA MRMS"
 ```
 
@@ -191,6 +218,9 @@ station IDs used for each field, with 0 indicating model fallback.
 ./projector --la-sea 1790798400000 -16020000 -18646000 15500
 ./projector --la-sea now -16020000 -18646000 15500
 ./projector --la-sea 1722716760000 -19618984 -10222519 32000
+./projector --la-sea 1797884760000 -19780000 -10440000 1000
+./projector --la-sea 1797884760000 -23573000 -4705000 4000
+./projector --la-sea 1797884760000 -22125000 -10416000 32000
 ```
 
 For `--portmet-check`, exit codes are 0 for ten usable reports, 1 for
@@ -205,3 +235,42 @@ Santa Monica wind and Long Beach water level. Coverage can change as
 providers revise their records. At Manhattan Beach the September frame,
 rewind and January frame agreed byte for byte between Mac and Linux.
 An offline Linux check matched the unobserved frame at the same clock.
+
+### Offshore checks on December 30, 2026
+
+For the last three cameras the rolling buoy series at December 21,
+20:26 UTC reported 3.0 m at 7 s from 274°. The [20:24 wind report](https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?begin_date=20261221%2020:08&end_date=20261221%2020:26&station=9410840&product=wind&time_zone=gmt&units=metric&format=json&application=MiniWorld)
+gave 10.2 m/s from 286° and a 12.8 m/s gust. The controlled comparison
+used just these two inputs with the 18 public LA survey files. The
+foreground command can also bring in the local tide. As the rolling
+files expire, the archived edition may differ or be absent.
+
+The native comparison covered four coastal cameras from 0.3× to 32×
+at 20:26, 23:26, 00:26 and 04:26 UTC on December 21–22. All 112 visits
+returned to the same printable cells on rewind. Full night and protected
+close views inside Marina del Rey stayed identical to the prior version.
+Across 80 distinct views the maximum change in mean brightness and its
+standard deviation each stayed under 2 on a 0–255 scale. The count of
+pixels with a channel at 255 stayed unchanged.
+
+At 0.3× the 7 s waves fell below the display resolution. The
+[February 20, 2024 archive](https://www.ndbc.noaa.gov/data/historical/stdmet/46221h2024.txt.gz)
+at 20:26 UTC had a 13.33 s dominant period, 3.02 m significant height and
+262° direction. That longer swell still moved at 0.3× over the buoy.
+These tests exercise an illustrative surface. They cannot establish
+water safety or predict navigation conditions.
+
+Two native macOS runs sampled 70 frames at 100 ms steps per camera.
+The final run's 2,560 × 1,664 render times exclude validation, encoding
+and display scheduling. The first frame includes rebuilding local ground.
+
+| Camera | First frame | Median warm | 95th percentile warm |
+|---|---:|---:|---:|
+| Playa 1× | 173.5 ms | 5.8 ms | 8.0 ms |
+| Santa Monica Pier 4× | 88.2 ms | 8.2 ms | 8.7 ms |
+| Offshore 32× | 56.0 ms | 7.3 ms | 8.1 ms |
+
+The earlier pier run reached 20.5 ms at the 95th percentile. These
+single-host timings vary with load. Each centered 640 × 476 crop
+contained 128 × 68 whole cells. All 210 decoded frames matched their
+native captures byte for byte.
