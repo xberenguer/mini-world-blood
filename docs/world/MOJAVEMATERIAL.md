@@ -127,6 +127,29 @@ could be closer. Greenness ranges refer to the 200 m cell at the centre.
 | Canyon | 635075, 3998075 | 4,540 m | 0.170–0.255 |
 | Southern woodland | 498375, 3783425 | 3,694 m | 0.530–0.595 |
 
+### Look beyond the nearest road
+
+These four crops come from the same instant. Each view shows 128 × 74
+characters at their original size. The 8 m setting controls the spacing
+between samples in the view. The vegetation measurements are 50 m apart.
+
+**Eastern ridge** · The nearest mapped segment in this survey is over 14 km away.
+
+![Groups of shrubs on both sides of a sunlit, rocky ridge](../gallery/mojave-ridge-wide1.webp)
+
+**Canyon** · Follow the dark band where the ravine turns.
+
+![The shadowed channel between two slopes with patches of green](../gallery/mojave-canyon-wide1.webp)
+
+<details>
+<summary>Compare the northern slope and southern woodland</summary>
+
+![A patchy northern slope, 12 km from the closest mapped road](../gallery/mojave-north-wide1.webp)
+
+![A wooded slope in the southern part of the survey](../gallery/mojave-woods-wide1.webp)
+
+</details>
+
 The [100 m view](MOJAVEMIDDLE.md) averages four gains. The [25 m
 layer](MOJAVECOVER.md) retains its finer variation. Snow and darkness
 still attenuate the signal and it disappears by 200 m. The geographic
