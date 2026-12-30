@@ -1,0 +1,130 @@
+namespace projector
+
+// Station s increases westward from the OSM pier footway crossing.
+// q is positive toward Manhattan Beach. 0.00 m elevation on the water
+// is mean sea level. See docs/la/HERMOSA.md for the survey fit.
+const HB_ABUT:f64=28.0
+const HB_END:f64=375.472
+const HB_HEAD:f64=354.7456
+const HB_SHAFT:f64=3.048
+const HB_WING:f64=7.62
+
+@inline
+priv fn hb_axis(s:f64,q:f64)->PortAxis {
+    // B23 centres between the two rails, offset from way 553179456.
+    let delta=q-2.52+0.00357*s
+    PortAxis{e: -14945.626902-0.97817646*s-0.20777589*delta,
+        n: -21082.793704-0.20777589*s+0.97817646*delta,
+        de: -0.97817646,dn: -0.20777589,length:0.0,ident:0,width:0.0,start:0,tag:0}
+}
+
+@inline
+priv fn hb_at(v:LaView,s:f64,q:f64,h:f64)->MapPin {
+    let r=hb_axis(s,q)
+    la_xy(v,r.e,r.n,h)
+}
+
+// The surface renderer flattens the beach. Subtract its sloping local
+// datum until the astronomical tide is the exposed base of the piles.
+// Moving water must not change the height of railings or the deck.
+@inline
+priv fn hb_height(s:f64)->f64 {
+    let deck=if s<=28.0 {4.58+0.0358*s} else {std.f64.min(8.35,5.58+0.029*(s-28.0))}
+    let beach=if s<28.0 {4.58} else if s<65.0 {4.58-(s-28.0)*0.024}
+        else if s<121.0 {3.692-(s-65.0)*0.014} else {std.f64.max(0.75,2.908-(s-121.0)*0.0674375)}
+    std.f64.max(0.0,deck-beach)
+}
+
+@inline
+priv fn hb_pin(v:LaView,s:f64,q:f64,h:f64)->MapPin {
+    hb_at(v,s,q,hb_height(s)+h)
+}
+
+// Construction sheets S-3 and S-4. A 25 ft approach, 33 bays at
+// 32 ft, two 25 ft bays across the head and a 9 ft overhang.
+priv fn hb_station(row:i32)->f64 {
+    if row<=0 {return HB_ABUT}
+    if row>36 {return HB_END}
+    HB_ABUT+0.3048*(25+32*std.num.min(33,row-1)+25*std.num.max(0,row-34)).to_f64()
+}
+
+@inline
+priv fn hb_count(row:i32)->i32 {
+    if row<1 || row>36 {return 0}
+    if row<=18 {3} else if row<=33 {4} else {7}
+}
+
+priv fn hb_pile(row:i32,col:i32)->(f64,f64) {
+    // S-6. Only the original battered pairs lean. The added four
+    // columns at the head stand plumb on the same cap.
+    let y=if row<=18 {(col-1).to_f64()*1.4224}
+        else if row<=33 {(col.to_f64()-1.5)*1.4224} else {(col-3).to_f64()*2.1336}
+    let lean=if row<=18 {col!=1} else if row<=33 {col==0 || col==3} else {col==2 || col==4}
+    let slope=if !lean {0.0f64} else if y<0.0 { -0.08333} else {0.08333}
+    (y,slope)
+}
+
+@inline
+priv fn hb_wet(s:f64,tide:f64)->f64 {
+    std.f64.clamp(tide, -1.8,1.8)*roof_curve((s-127.0)/26.0)
+}
+
+priv fn hb_bent(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ink:BelmontPaint,row:i32,tide:f64) {
+    let s=hb_station(row)
+    let h=hb_height(s)
+    let base=hb_wet(s,tide)
+    if !grand_in(hb_pin(v,s,0.0,0.0),5.6*v.zoom+3.0) {return}
+    let count=hb_count(row)
+    let width=if row<=18 {0.4064f64} else {0.4572}
+    let cap=if row<=33 {2.794f64} else {7.09}
+    let concrete=sun_pixel(0x948a7d,0x14141c,l.sky)
+    let shaded=sun_pixel(0x655d59,0x0b1017,l.sky)
+    let under=std.f64.max(0.44,h-0.92)
+    let wet=sun_pixel(0x404440,0x0a0e14,l.sky)
+    let alpha=(ink.deck.to_f64()*roof_curve((v.zoom-0.28)/1.62)).to_i32()
+    if alpha<=0 {return}
+    for i in 0i32..count {
+        let (q,lean)=hb_pile(row,count-1-i)
+        let foot=q+(under-base)*lean
+        let a=hb_at(v,s,foot,base)
+        let b=hb_at(v,s,q,under)
+        la_brush(mut g,d,v,a,b,width*0.366*v.zoom,shaded,alpha,false)
+        la_brush(mut g,d,v,hb_at(v,s,foot+0.05,base),hb_at(v,s,q+0.05,under),
+            width*0.164*v.zoom,concrete,ink.fine*3/4,false)
+        if s>139.0 {
+            let wetline=std.f64.max(base+0.13,1.02)
+            let line=hb_at(v,s,q+(under-wetline)*lean,wetline)
+            la_brush(mut g,d,v,a,line,width*0.36*v.zoom,wet,alpha*3/4,false)
+        }
+    }
+    la_plane(mut g,d,hb_at(v,s, -cap,under),hb_at(v,s,cap,under),hb_pin(v,s,cap, -0.29),
+        hb_pin(v,s, -cap, -0.29),shaded,alpha)
+}
+
+priv fn hb_span(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ink:BelmontPaint,
+        a:f64,b:f64,w:f64,cast:bool) {
+    let u=hb_pin(v,a, -w,0.0)
+    let t=hb_pin(v,b, -w,0.0)
+    let r=hb_pin(v,b,w,0.0)
+    let p=hb_pin(v,a,w,0.0)
+    if cast {
+        if ink.shadow>0 {
+            la_plane(mut g,d,pacific_cast(u,hb_height(a),v,l),pacific_cast(t,hb_height(b),v,l),
+                pacific_cast(r,hb_height(b),v,l),pacific_cast(p,hb_height(a),v,l),0x222431,ink.shadow)
+        }
+        return
+    }
+    if !grand_in(t,(0.44*(b-a)+6.5)*v.zoom+2.0) {return}
+    let lip=sun_pixel(0x857c76,0x10111a,l.sky)
+    let deck=tint(ink.concrete,grain(a.to_i32(),31)%7-9)
+    la_plane(mut g,d,u,t,pacific_raise(t,v.zoom, -0.39),pacific_raise(u,v.zoom, -0.39),lip,ink.deck)
+    if b==HB_END {
+        la_plane(mut g,d,t,r,pacific_raise(r,v.zoom, -0.43),pacific_raise(t,v.zoom, -0.43),lip,ink.deck)
+    }
+    la_plane(mut g,d,u,t,r,p,deck,ink.deck)
+    if ink.fine>0 {
+        la_brush(mut g,d,v,t,r,0.022*v.zoom,ink.steel,ink.fine*2/5,false)
+        la_brush(mut g,d,v,u,t,0.05*v.zoom,ink.edge,ink.fine,false)
+        la_brush(mut g,d,v,p,r,0.05*v.zoom,ink.edge,ink.fine,false)
+    }
+}

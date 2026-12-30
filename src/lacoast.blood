@@ -16,7 +16,7 @@ struct CoastMask {
 @inline
 priv fn coast_built(part:[u8],p:MapPin)->bool {
     if p.x<0.0 || p.x>=1280.0 || p.y<0.0 || p.y>=832.0 {return false}
-    let kind=part[p.y.to_u64()*1280+p.x.to_u64()]
+    let kind=part[p.y.to_u64()*1280+p.x.to_u64()]&15
     kind==1 || kind==4 || kind==5 || kind==6 || kind==7 || kind==8
 }
 
@@ -75,7 +75,22 @@ priv fn coast_limit(mut distance:[f64],mut edge:[u8],face:u8,v:LaView,a:MapPin,b
     }
 }
 
-priv fn coast_mark(mut mask:CoastMask,mut scan:LabScan,kind:u8) {
+// Low nibble keeps the footprint for built-land queries. A raised
+// pier leaves the original tidal surface in the spare high bits.
+// Keep water and surf continuous below the columns without another
+// full-screen buffer. Only the exact registered footprint opts in.
+@inline
+priv fn coast_under(kind:u8)->u8 {
+    if kind&128==0 {return kind}
+    (kind>>4)&7
+}
+
+@inline
+priv fn coast_raised(id:u32,east:u32,north:u32,span:u32)->bool {
+    id==0x0700000d && east==0x7e56f && north==0x4bd80 && span==0x0aad0293
+}
+
+priv fn coast_mark(mut mask:CoastMask,mut scan:LabScan,kind:u8,raised:bool) {
     let count=0u64
     for y in scan.left..scan.right {
         count=lab_crossings(mut scan,y,count)
@@ -91,7 +106,7 @@ priv fn coast_mark(mut mask:CoastMask,mut scan:LabScan,kind:u8) {
             let head=(y*1280).to_u64()
             for x in left.to_u64()..right.to_u64() {
                 let k=head+x
-                mask.part[k]=kind
+                mask.part[k]=if raised {128|((mask.part[k]&7)<<4)|kind} else {kind}
             }
         }
     }
@@ -104,6 +119,7 @@ priv fn coast_shape(mut mask:CoastMask,mut scan:LabScan,v:LaView,data:[u32]) {
     let i=0u64
     while i<data.len() {
         let kind=(data[i]>>24).to_u8()
+        let raised=kind==7 && coast_raised(data[i],data[i+1],data[i+2],data[i+3])
         let after=i+(data[i]&0xffffff).to_u64()
         let x=data[i+1].to_f64()*0.125-80000.0
         let y=data[i+2].to_f64()*0.125-60000.0
@@ -132,7 +148,7 @@ priv fn coast_shape(mut mask:CoastMask,mut scan:LabScan,v:LaView,data:[u32]) {
             i=last
             if kind==1 {i+=(n+15)>>4}
         }
-        coast_mark(mut mask,mut scan,kind)
+        coast_mark(mut mask,mut scan,kind,raised)
     }
 }
 
@@ -211,7 +227,7 @@ priv fn coast_ground_at(mut g:[u32],mut mask:CoastMask,v:LaView,l:BasinLight,ms:
         let n=pos.y
         for x in mask.left..mask.right {
             let k=(y*1280+x).to_u64()
-            let kind=mask.part[k]
+            let kind=coast_under(mask.part[k])
             let east=e
             let north=n
             e+=de
