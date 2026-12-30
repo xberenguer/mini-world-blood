@@ -6,7 +6,18 @@ namespace projector
 @derive(Copy)
 struct MotorLens {
     n:i32,level:i32,day:i32,area:f64,clip:WideClip
-    shade_x:i32=0,shade_y:i32=0,strength:i32=0
+    shade_x:i32=0,shade_y:i32=0,strength:i32=0,contrast:f64=1.0
+}
+
+// Daytime paint is averaged twice, first onto the survey grid, then
+// into a 5 by 7 character. Ease the loss once a roof is smaller than a
+// sample. Keep its footprint and the integrated lamp energy unchanged.
+// For z = n/208 the envelope (1 + 2*(z-1)^2/z)/z^2 always decreases.
+fn motor_contrast(n:i32,day:i32)->f64 {
+    if n<=208 || day<=88 {return 1.0}
+    let z=n.to_f64()/208.0
+    let gain=std.num.min(5.0,2.0*(z-1.0)*(z-1.0)/z)
+    1.0+gain*wide_fraction(day,88,220).to_f64()/256.0
 }
 
 fn motor_lens(n:i32,level:i32,t:VegasTime,clip:WideClip)->MotorLens {
@@ -14,7 +25,7 @@ fn motor_lens(n:i32,level:i32,t:VegasTime,clip:WideClip)->MotorLens {
     let shade=durango_shade(t,std.f64.round(100.0*sun.power).to_i32())
     let scale=32768.0/n.to_f64()
     MotorLens{n:n,level:level,day:t.daylight,area:16384.0/(n*n).to_f64(),clip:clip,
-        shade_x:std.f64.round(shade.delta.x*scale).to_i32(),
+        contrast:motor_contrast(n,t.daylight),shade_x:std.f64.round(shade.delta.x*scale).to_i32(),
         shade_y:std.f64.round(shade.delta.y*scale).to_i32(),strength:shade.power}
 }
 
@@ -38,14 +49,15 @@ fn motor_mark(mut taps:Vec<WideTap>,v:MotorLens,u:i32,w:i32,p:RoadPoint,car:Sout
     if weight<=0 || u< -1024 || w< -1024 || u>1284*256 || w>836*256 {return}
     let dy=std.f64.round(p.dy*16.0).to_i32()
     let area=v.area*weight.to_f64()/256.0
+    let paint=area*v.contrast
     if v.strength>0 {
-        let a=std.f64.round(v.strength.to_f64()*area).to_i32()
+        let a=std.f64.round(v.strength.to_f64()*paint).to_i32()
         if a>0 {wide_split(mut taps,v.clip,u+v.shade_x,w+v.shade_y,WideFlux{a:a,r:0,g:0,b:0})}
     }
     // Once the axle spacing is smaller than half a source pixel, use
     // the integral for the whole vehicle. No fractional time buckets.
     if v.n>=576 {
-        wide_split(mut taps,v.clip,u,w,wide_flux(car.paint,dy,v.level,v.day,car.brake,area))
+        wide_split(mut taps,v.clip,u,w,wide_body_flux(car.paint,dy,v.level,v.day,car.brake,area,paint))
         return
     }
     let shape=surface_profile(car)
@@ -57,7 +69,7 @@ fn motor_mark(mut taps:Vec<WideTap>,v:MotorLens,u:i32,w:i32,p:RoadPoint,car:Sout
     let color=car_roof(car.paint,v.level)
     let base=car.paint/20%5
     let length=if base==0 {479i32} else if base<=2 {551} else {618}
-    let mass=std.f64.round(length.to_f64()*area).to_i32()
+    let mass=std.f64.round(length.to_f64()*paint).to_i32()
     let material=WideFlux{a:mass,r:((color>>16).to_i32()*mass+128)/256,
         g:(((color>>8)&255).to_i32()*mass+128)/256,b:((color&255).to_i32()*mass+128)/256}
     let wing=(256-wide_fraction(v.n,136,304)).to_i32()

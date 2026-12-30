@@ -1,0 +1,131 @@
+namespace projector
+
+// ULJ1 holds the surveyed part of the four overlaps formerly held out
+// of ULN1. Each row identifies a native sample and its two night RGBs.
+// Registration runs against the old material, including at the corners.
+const URBAN_JOIN_COUNT:u64=90725
+const URBAN_JOIN_FILE:u64=36+12*URBAN_JOIN_COUNT
+const URBAN_JOIN_CRC:u32=0x976aab8b
+const URBAN_CUTS:u64=2*832+2*1479
+
+priv fn join_entry(x:i32,y:i32)->bool {
+    x>=0 && x<1479 && y>=0 && y<832 && (x<74 || x>=1405 || y<17 || y>=801)
+}
+
+priv fn urban_join_rows(raw:[u8],dark:[u32])->bool {
+    if dark.len()!=SOUTH_SIZE || raw.len()%12!=0 {return false}
+    let last=0u64
+    for i in 0u64..raw.len()/12 {
+        let d=12*i
+        let k=std.bytes.load_u32_le(raw,d).to_u64()
+        let a=std.bytes.load_u32_le(raw,d+4)
+        let b=std.bytes.load_u32_le(raw,d+8)
+        if k>=SOUTH_SIZE || k<last || (a|b)>0xffffff || a==b || a!=dark[k] ||
+                !join_entry((k%3456).to_i32(),(k/3456).to_i32()) {return false}
+        last=k+1
+    }
+    true
+}
+
+fn urban_join_valid(raw:[u8],dark:[u32])->bool {
+    if raw.len()!=URBAN_JOIN_FILE {return false}
+    let info=[0x314a4c55u32,1798320081,URBAN_NIGHT_CRC,3456,1479,832,URBAN_JOIN_COUNT.to_u32(),12]
+    for i in 0u64..info.len() {
+        if std.bytes.load_u32_le(raw,4*i)!=info[i] {return false}
+    }
+    let end=raw.len()-4
+    std.bytes.load_u32_le(raw,end)==URBAN_JOIN_CRC &&
+        std.hash.crc32c(raw[..end])==URBAN_JOIN_CRC && urban_join_rows(raw[32..end],dark)
+}
+
+// Called only after the full neutral street correction succeeded. Keep
+// the deck mask and original drawing unchanged. Release bytes at join.
+fn urban_join_load(mut map:South) needs {std.sys.Fs,std.sys.Stdio} {
+    let file=try {std.sys.Fs.read_regular_bounded_nofollow("urban-join.bin",URBAN_JOIN_FILE)?}
+        catch {std.sys.IoError{..}=>return}
+    if !urban_join_valid(file.view_of(),map.dark) {
+        std.sys.Stdio.eprintln("Ignoring damaged or mismatched urban-join.bin")
+        return
+    }
+    map.solar.join_light=std.bytes.Bytes.into_vec(move file)
+    std.sys.Stdio.eprintln("Urban night · four registered survey edges")
+}
+
+// Same positions, tapers and footer constraint as join_band. At a corner
+// the drawing has passed through two mixes. Its surviving share is their
+// product. The surveyed share is the complement, applied exactly once.
+priv fn urban_join_gain(x:i32,y:i32,cuts:[u8])->i32 {
+    let a=if x<74 {lamp_fade(x-cuts[y.to_u64()].to_i32()+10,20)} else if x>=1405 {
+        lamp_fade(1478-x-cuts[(832+y).to_u64()].to_i32()+10,20)
+    } else {256}
+    let b=if y<17 {lamp_fade(y-cuts[(1664+x).to_u64()].to_i32()+4,8)} else if y>=801 {
+        lamp_fade(831-y-cuts[(3143+x).to_u64()].to_i32()+5,10)
+    } else {256}
+    65536-a*b
+}
+
+priv fn urban_join_mix(c:u32,a:u32,b:u32,gain:i32)->u32 {
+    if gain==0 {return c}
+    if gain==65536 {return (c&0xff000000)|b}
+    let color=c&0xff000000
+    for shift in [0u32,8,16] {
+        let old=((c>>shift)&255).to_i32()
+        let delta=(((b>>shift)&255).to_i32()-((a>>shift)&255).to_i32())*gain
+        let change=if delta>=0 {(delta+32768)/65536} else {-((-delta+32768)/65536)}
+        color|=std.num.clamp(old+change,0,255).to_u32()<<shift
+    }
+    color
+}
+
+// Cell sources only. Nothing is run for a frame, gesture or moving light.
+fn urban_join_apply(mut night:[u32],mut wings:[u32],cuts:[u8],bytes:[u8]) {
+    if cuts.len()!=URBAN_CUTS || bytes.len()!=URBAN_JOIN_FILE ||
+            night.len()!=1280*832 || wings.len()!=night.len() {return}
+    for i in 0u64..URBAN_JOIN_COUNT {
+        let d=32+12*i
+        let k=std.bytes.load_u32_le(bytes,d)
+        let x=(k%3456).to_i32()
+        let y=(k/3456).to_i32()
+        if !join_entry(x,y) {continue}
+        let gain=urban_join_gain(x,y,cuts)
+        if gain==0 {continue}
+        let a=std.bytes.load_u32_le(bytes,d+4)
+        let b=std.bytes.load_u32_le(bytes,d+8)
+        let j=join_address(x+MAP_LEFT,y).0
+        if x<99 || x>=1379 {wings[j]=urban_join_mix(wings[j],a,b,gain)}
+        else {night[j]=urban_join_mix(night[j],a,b,gain)}
+    }
+}
+
+test "Strip boundaries apply measured street exposure through both corners once" {
+    let cuts=Vec.filled(URBAN_CUTS,12u8)
+    for xy in [(0i32,577i32),(1478,448),(423,0),(879,831),(1478,831),(0,0)] {
+        assert urban_join_gain(xy.0,xy.1,cuts)==65536
+    }
+    assert urban_join_gain(12,123,cuts)==32768
+    assert urban_join_gain(12,12,cuts)==49152
+    assert urban_join_gain(80,24,cuts)==0
+    assert urban_join_gain(525,522,cuts)==0
+    assert urban_join_mix(0xffafa0a1,0xa0a0a0,0x40c0e0,32768)==0xff7fb0c1
+    assert urban_join_mix(0x600000,0x600000,0x000041,65536)==0x000041
+    assert urban_join_mix(0xf0901f,0xaaaabb,0x110011,0)==0xf0901f
+}
+
+test "Strip join never accepts an interior, mismatched or repeated night delta" {
+    let base=Vec.filled(SOUTH_SIZE,0x332211u32)
+    let entries=Vec.with_capacity<u8>(24)
+    for x in [0u32,1] {
+        entries.push_u32_le(3456*200+x)
+        entries.push_u32_le(0x332211)
+        entries.push_u32_le(0x102030)
+    }
+    assert urban_join_rows(entries,base)
+    assert !urban_join_valid(entries,base)
+    entries[12]=entries[0]
+    assert !urban_join_rows(entries,base)
+    entries[12]=100
+    assert !urban_join_rows(entries,base)
+    entries[12]=1
+    base[3456*200]=0
+    assert !urban_join_rows(entries,base)
+}

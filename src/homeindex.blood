@@ -1,0 +1,138 @@
+namespace projector
+
+// One day's template parameters are shared, but not its bookings or
+// its car identities. Keep separate indices for short local paths and
+// uncommon long paths. A seek needs only the relevant minute windows.
+@derive(Copy)
+struct HomeDriver {
+    car:i32=0,route:u32=0,weight:i32=0,next:i32= -1
+}
+
+@derive(Copy)
+struct HomeEvent {
+    p:HomePlan=HomePlan{},profile:i32=0,back:bool=false,next:i32= -1
+}
+
+@derive(Copy,Eq)
+struct HomeTrip {
+    first:u64=0,last:u64=0,begin:i64=0,car:i32=0,route:i32=0
+    back:bool=false,kind:i32=0,next:i32= -1
+}
+
+struct HomeFrame {
+    from_ms:i64= -1,until_ms:i64= -1
+    tiles:Vec<i32>=Vec.filled(0,0i32)
+    active:Vec<HomeTrip>=Vec.with_capacity<HomeTrip>(0)
+}
+
+struct HomeFleet {
+    visible:Vec<HomeVehicle>=Vec.with_capacity<HomeVehicle>(0)
+    ink:UrbanPass=UrbanPass{}
+    raw:Vec<u8>=Vec.filled(0,0u8)
+    cars:Vec<HomeDriver>=Vec.with_capacity<HomeDriver>(0)
+    drivers:Vec<i32>=Vec.filled(0,0i32)
+    events:Vec<HomeEvent>=Vec.with_capacity<HomeEvent>(0)
+    slots:Vec<i32>=Vec.filled(0,0i32)
+    now:HomeFrame=HomeFrame{},old:HomeFrame=HomeFrame{}
+}
+
+const HOME_MINUTES:i32=2160
+const HOME_WINDOW:i64=6000
+const HOME_JITTER:i64=360000
+
+fn home_length_class(length:i64)->i32 {
+    if length<=60000 {0} else if length<=150000 {1} else {2}
+}
+
+fn home_radius(group:i32)->i64 {
+    if group==0 {60000} else if group==1 {150000} else {HOME_MAX_MS}
+}
+
+priv fn home_index_plan(mut f:HomeFleet,profile:i32,p:HomePlan) {
+    if p.week==0 {return}
+    for group in 0i32..3 {
+        let key=profile+group*HOME_PROFILES
+        if f.drivers[key.to_u64()]<0 {continue}
+        for back in [false,true] {
+            let sec=if back {p.depart+p.span} else {p.depart}
+            let bucket=(group*HOME_MINUTES+sec/60).to_u64()
+            let item=f.events.len().to_i32()
+            f.events.push(HomeEvent{p:p,profile:key,back:back,next:f.slots[bucket]})
+            f.slots[bucket]=item
+        }
+    }
+}
+
+// Meadows has 64 recurring households. Sphere has the last 49,152.
+// Leave both ranges untouched even if the road inventory grows.
+fn home_family(i:i32)->Household {
+    let rank=if i<190000 {i} else {i+64}
+    if rank<0 || rank>=HOUSEHOLD_COUNT-49152 {return Household{}}
+    household(rank)
+}
+
+// Fractional Census frontage is a weight, never an address. Share it
+// across representative households (including car-free households).
+// Use the published 2026 valley occupancy estimate as a model input.
+fn home_drivers(mut f:HomeFleet) {
+    f.cars=Vec.with_capacity<HomeDriver>(740000)
+    f.drivers=Vec.filled((HOME_PROFILES*3).to_u64(), -1i32)
+    let first=0i32
+    for i in 0u64..HOME_PAIRS {
+        let units=std.bytes.load_u32_le(f.raw,32+40*i+28).to_i64()
+        let milli=std.num.max(1i64,(units*9424+5000)/10000)
+        let count=std.num.max(4i32,((milli+999)/1000).to_i32())
+        let out=home_leg(f.raw,i,false)
+        let back=home_leg(f.raw,i,true)
+        let time=std.num.max(home_mark_time(f.raw,out.last),home_mark_time(f.raw,back.last))
+        let group=home_length_class(time)
+        // If the sample has no car-bearing households, expand the
+        // sample without increasing its housing weight. Keep the
+        // car-free share. There is no forced trip or minimum flow.
+        let before=f.cars.len()
+        while f.cars.len()==before {
+            for j in 0i32..count {
+                let h=home_family(first+j)
+                if h.id==0 {return}
+                let a=milli*(j+1).to_i64()/count.to_i64()
+                let b=milli*j.to_i64()/count.to_i64()
+                if a<=b {continue}
+                for passenger in 0i32..std.num.min(h.cars,h.drivers) {
+                    let car=household_car(h,passenger)
+                    let key=(group*HOME_PROFILES+auto_seed(car.to_i64(),732)%HOME_PROFILES).to_u64()
+                    let at=f.cars.len().to_i32()
+                    f.cars.push(HomeDriver{car:car,route:i.to_u32(),weight:(a-b).to_i32(),next:f.drivers[key]})
+                    f.drivers[key]=at
+                }
+            }
+            if f.cars.len()==before {count+=1}
+        }
+        first+=count
+    }
+}
+
+fn home_index(mut f:HomeFleet) {
+    f.slots=Vec.filled((HOME_MINUTES*3).to_u64(), -1i32)
+    f.events=Vec.with_capacity<HomeEvent>(300000)
+    for i in 0i32..HOME_PROFILES {
+        for p in home_plans(i) {home_index_plan(mut f,i,p)}
+    }
+}
+
+fn home_read()->HomeFleet needs {std.sys.Fs,std.sys.Stdio} {
+    let data=try {std.sys.Fs.read_regular_bounded_nofollow("neighborhood-trips.bin",HOME_FILE)?}
+        catch {std.sys.IoError{..}=>return HomeFleet{}}
+    if !home_valid(data.view_of()) {
+        std.sys.Stdio.eprintln("Skipping incompatible neighborhood-trips.bin")
+        return HomeFleet{}
+    }
+    let f=HomeFleet{raw:std.bytes.Bytes.into_vec(move data)}
+    home_drivers(mut f)
+    if f.cars.len()==0 || f.cars[f.cars.len()-1].route.to_u64()+1!=HOME_PAIRS {
+        std.sys.Stdio.eprintln("Neighborhood driver sample exceeds unclaimed households")
+        return HomeFleet{}
+    }
+    home_index(mut f)
+    std.sys.Stdio.eprintln("Las Vegas residential round trips · modeled from Census and RTC · © OpenStreetMap contributors")
+    f
+}

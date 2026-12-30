@@ -1,0 +1,102 @@
+namespace projector
+
+// Independently walk the illustrated approach up to the common clock.
+// A booking must cross at y=0 without changing lanes or travel direction.
+fn neon_approach(lane:i32)->RoadPoint {
+    let path=freeway_path()
+    let side=lane%2
+    let contact=neon_contact(lane).to_i32()
+    if lane>=6 {
+        let times=i15_middle_times(path)
+        return i15_middle_point(path,times,i15_middle_cut(side)+if side==0 {contact} else {-contact},side)
+    }
+    let total=0i32
+    let times=[0i32;37]
+    for j in 1u64..37 {
+        let dx=(path[j*3]-path[j*3-3]).to_f64()
+        let dy=(path[j*3+1]-path[j*3-2]).to_f64()
+        let step=std.f64.round(std.f64.sqrt(dx*dx+dy*dy)*1000000.0/lane_pace(lane).to_f64()).to_i32()
+        times[j]=total+step
+        total+=step
+    }
+    let a=if side==0 {contact} else {total-contact}
+    let j=if a<=times[1] {0u64} else {1u64}
+    let f=(a-times[j]).to_f64()/(times[j+1]-times[j]).to_f64()
+    lane_point(path,3*j,f,if side==0 {1.0} else {-1.0},freeway_offset(lane),1.4)
+}
+
+fn neon_contact_valid(data:[u8],r:RimRoute)->bool {
+    let lane=r.key.to_i32()
+    let approach=neon_approach(lane)
+    let (p,deck)=neon_pose(data,r,0,1704)
+    std.f64.abs(approach.y)<0.02 && std.f64.abs(p.x-approach.x)<0.02 &&
+        p.dx*approach.dx+p.dy*approach.dy>0.9999 && p.y==0.0 && deck==0
+}
+
+fn neon_check_present()->bool needs {std.sys.Fs,std.sys.Stdio} {
+    try {
+        if !std.sys.Fs.exists("i15-north.bin")? {return true}
+    } catch {std.sys.IoError{..}=>return false}
+    let .Some(raw)=neon_load() else {return false}
+    let cursor=384u64
+    let masks=0i32
+    for lane in 2i32..8 {
+        let r=city_traffic_route(raw,96+48*(lane-2).to_u64())
+        if r.key!=lane.to_i64() || r.first!=cursor || r.points<2 ||
+                r.signals!=cursor+16*r.points || r.signals>163168 ||
+                r.length<240000 || r.length>300000 || !neon_contact_valid(raw,r) {return false}
+        let prev= -1i64
+        let below=0i32
+        for i in 0u64..r.points {
+            let x=rim_word(raw,cursor)
+            let y=rim_word(raw,cursor+4)
+            let tick=std.bytes.load_u32_le(raw,cursor+8).to_i64()
+            if x< -920*64 || x>80*64 || y< -1664*64 || y>0 ||
+                    tick<=prev || tick-prev>300 || (i==0 && tick!=0) {return false}
+            if i+1==r.points && (y!= -1664*64 || tick!=r.length) {return false}
+            let group=basin_pair(raw,cursor+14)/4
+            if group>0 && i+1<r.points {
+                let p=city_traffic_point(raw,cursor,tick)
+                let near=[RimDeck{};64]
+                let n=rim_deck_near(mut near,raw,group,p,RoadShade{})
+                if rim_deck_visibility(near[..n],p.x,p.y)==0 {below+=1}
+            }
+            cursor+=16
+            prev=tick
+        }
+        if below==0 || below>r.points.to_i32()/10 {return false}
+        masks+=below
+    }
+    std.sys.Stdio.eprintln("Downtown I-15 | six continued lanes | covered samples ${masks}")
+    cursor==163168
+}
+
+test "I-15 bookings keep one sign and the same clock across the Strip" {
+    for lane in 2i32..8 {
+        let t=1798603704330i64
+        let cut=t+neon_contact(lane)
+        let sign=if lane%2==0 { -1i64} else {1i64}
+        assert neon_age(lane,cut,t)==0
+        assert neon_age(lane,cut+sign,t)==1
+        assert neon_age(lane,cut-sign,t)== -1
+        let p=neon_approach(lane)
+        assert std.f64.abs(p.y)<0.02 && p.dy*sign.to_f64()<0.0
+    }
+    assert !neon_valid([])
+}
+
+test "I-15 northern clocks vary smoothly and keep their appointments" {
+    let changed=0i32
+    for id in 1i32..36 {
+        let length=249306i32
+        let prev=0i32
+        assert neon_progress(0,id,length)==0 && neon_progress(length,id,length)==length
+        for i in 1i32..12466 {
+            let q=neon_progress(20*i,id,length)
+            assert q-prev>=18 && q-prev<=22 && std.i32.abs(q-20*i)<=450
+            if q-prev!=20 {changed+=1}
+            prev=q
+        }
+    }
+    assert changed>1000
+}
