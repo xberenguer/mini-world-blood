@@ -41,7 +41,7 @@ const views = [
   [456287, 3796833, 50, false, 1798473600000, // Cajon morning
     '9dd0570dcbb7036923dec515973f8814c6d4a32655b25a53d61c273273e2ab13',
     '1a3b6c241ad047563e73a16cc38dd7bd6f4e7fdb56fb5e7b03de094927be1065',
-    'c7acc54683a507d21ced42ae9d03c32bfc56901168e56cf770dd852374418077'],
+    '1ed18f2fc022c913451b824881e042aeccfbd20ac8f0c83dbf13171219e6142e'],
   [456287, 3796833, 25, false, 1798498800000, // Cajon afternoon
     'bc29d7f61b0e7cf675d9808354b8167deb47668fee4fdf2146b52c2869eea29c',
     '072dec101f78b16993d019fec870ab37a8855882a19066d04beb128f088550d3',
@@ -57,7 +57,7 @@ const views = [
   [456287, 3796833, 50, false, 1798488000000, // Cajon
     '30fa979595d86ee8b73669315d6c3f1642162b10db4ac8b57a0b6649333a7373',
     '4bfab73701cc7a6890a04226c3874c114d1eca57eb9201aba7e0fe457be5b73c',
-    '046039f83398e8fe954b9fb1d40c2c05928f1c8d7d1c228e1ca1d2672fc4cbd9'],
+    'ac3838a6e177f8cbd373bca48532bbfa809ce334ecab96be1b9d94e4bdbf3403'],
   [609743, 3918392, 25, false, 1798488000000, // Halloran
     '87c9ea46f99716de9d6ed009349ef6266378689e969d21817f748d6b07e4ad05',
     'ad7f86ead99764dcea7a5c5680f9f4cd58644b0d2396f4643d89468d3ab8d506',
@@ -65,7 +65,9 @@ const views = [
   [512000, 3872000, 300, true, 1798488000000, // Overview
     '93d0320ef4e7418c93179f5e8e06e99714a116dde4cf622e67b334d0386ce9ec'],
   [456287, 3796833, 100, false, 1798488000000, // Cajon
-    '23fc76098d0a0bc052bc5b07d8c895dd45e42b82e21b12335ef6428bfe16f6c0'],
+    '23fc76098d0a0bc052bc5b07d8c895dd45e42b82e21b12335ef6428bfe16f6c0',
+    '23fc76098d0a0bc052bc5b07d8c895dd45e42b82e21b12335ef6428bfe16f6c0',
+    'fc1bc2ccbd774a75525590003662f59104ce40b343406730398eae78301eec56'],
   [456287, 3796833, 25, true, 1798488000000, // Route
     'd15a629477db41f2fad8cabf14f7a2134b2b6d94d4a865856e1b2b680e09e358',
     '70d0b1af5c7c16717dcc77967a1a729871a381fb970de5d457e5728ee1ca2b1f',
@@ -75,7 +77,7 @@ const views = [
   [704000, 4032000, 95, false, 1798488000000, // Northeast corner
     '0b7a85b451312fd151889df04616426e37fb9486a1932cf3f726dbf1a88e87e7',
     '972075025f350388513ca7d7c2bc24a56604a31204ab52655bd98726d5311efb',
-    '8ec50412c21ef8cd60993a895d459285b65b13ff4b05ba6c4945b305b17a0f8b'],
+    '11ce6476faebf86d2637b5df659e324412ca249126e5f5ec71f710b519e946c2'],
 ];
 
 // --roads without a highlighted path. The overview and night ignore relief.
@@ -167,6 +169,21 @@ async function main() {
     await check({east, north, scale, route, ms, ...options}, wide ? broad : hasRelief ? fine : base);
   }
   for (const view of [...views, views[0], views[0]]) await legacy(view);
+  if (wide) {
+    // Collect native MJR2 frames away from the route. Cross both fades,
+    // then revisit the same sun and location after the 200 m overview.
+    const middle = [
+      [35, '48b2aa8b8f980055bda77133baee23b8b1adc84f6364dfff3edfd8a1b0ac852b'],
+      [75, '22c67abedb627c62446255087c58aa8641d18853ec2e00fa8d0ac79f416cad64'],
+      [100, '47f5c513c86e92d170e4f6c499d8a2e85223a22c8cb6dc8c5f36b3b7ce979054'],
+      [150, '9de33399b59eeb90c61fb062e482adeb40232ce7172f1087b6f0b029aef8b903'],
+      [199, '22c273df322ecca1058d2c2b08b2de9d287909508e47b3c1aa77cb3bf250b250'],
+      [200, '435594d63398bf3e162d0e8b2e35ade6006c73061c524e9a8d15014c818bdc53'],
+    ];
+    for (const [scale, digest] of [...middle, middle[2]]) {
+      await check({east:540000, north:3910300, scale, ms:1798480800000}, digest);
+    }
+  }
   if (hasNetwork) {
     for (const [east, north, scale, ms, digest] of wide ? roadsOnly : roadsOnly.slice(0,2)) {
       await check({east, north, scale, ms, roads:true, choice:0}, digest);

@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 from tempfile import NamedTemporaryFile
 
-from observations import FIELD, REPORTS, find_layer
+import observations
 from region_transport import noaa_worker
 
 WASH = ("flamingo-wash.bin", 2540, "ce22b7322c867c010ddec11bfe869d11dd478b90a847b8f2302ccbc79e0ec390")
@@ -21,20 +21,17 @@ def grid_module():
 
 def stage(site, gauge=None):
     root = Path(__file__).resolve().parents[1]
-    la = site / "la"
-    source = la / "index.html"
     target = site / "index.html"
-    if (site.resolve().is_relative_to(root) or site.is_symlink() or la.is_symlink()
-            or any(p.is_symlink() or not p.is_file() or p.stat().st_size > 4*1024*1024
-                   for p in (source, target))):
-        raise ValueError("Use a fresh external site with the two hosted pages")
+    if (site.resolve().is_relative_to(root) or site.is_symlink() or target.is_symlink()
+            or not target.is_file() or target.stat().st_size > 4*1024*1024):
+        raise ValueError("Use a fresh external site with the hosted Vegas page")
     city = target.read_text(encoding="utf-8")
-    sky = source.read_text(encoding="utf-8")
     tag = '<html lang="en"'
     if (city.count(tag) != 1 or 'data-observations=' in city or 'data-noaa=' in city or
             city.count('id="weather-views"') != 1 or city.count('id="grid-option"') > 1):
         raise ValueError("The Vegas weather menu is missing or already linked")
-    pair = ":".join(find_layer(la, sky, pin) for pin in (REPORTS, FIELD))
+    keys = observations.shared_keys(site)
+    pair = ":".join(keys[pin[0]] for pin in (observations.REPORTS, observations.FIELD))
     attributes = f'data-observations="{pair}"'
     grid = None
     if 'id="grid-option"' in city:

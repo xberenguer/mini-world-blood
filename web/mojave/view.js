@@ -201,7 +201,7 @@ function display(data) {
     fullRelief = data.wide;
     $('paths').hidden = $('pathNote').hidden = !data.network;
     $('detailNote').textContent = data.wide
-      ? 'At close range in daylight, 50 m measurements shade ridges and gullies throughout the survey.'
+      ? 'In daylight, ridges and gullies use 50 m measurements, averaged in pairs along each axis as you zoom out.'
       : data.relief ? 'The 50 m relief file adds detail near I-15 in close daylight views.' : '';
     view.roads = data.network;
     ready = true;
