@@ -100,7 +100,7 @@ async function checkAir() {
   const cold={kind:'render',id:23,start:1707503670000,origin:88800000,position:0,zoom:3500};
   const air=await ask({...cold,reports:'archive'},'frame');
   assert.deepEqual(air.temperature,[32,414,14505,2070]);
-  matchPixels(air,'585c1da0c04b766c0aade8de8a40acaf2b581c1cc38a07bc1a2dfa27ed4d0288');
+  matchPixels(air,'ada45339111bcd87959e47dd6e685330a61dfb2b1238960fe585365cf6a07b82');
   for (const req of [{reports:null},{reports:'archive',grid:'pending'},
       {reports:'archive',grid:null,start:1708108470000}]) {
     const f=await ask({...cold,...req},'frame');
@@ -139,8 +139,8 @@ async function checkSections() {
 
   // Native --drive-section at the same instant, two metres apart.
   for (const [origin,rate,total,speed,sha] of [
-    [wet,720,12571011,27122,'7a1b12decbaed6eaad38dd0ee8ca3790c85006b98606b3633d02b2786b5a5a92'],
-    [dry,0,12570937,27240,'bec871d867fe3a77954d1fc1a13c65b73518c55572c7b35c934578c0c9b64e47']
+    [wet,720,12571011,27122,'8786381ec35c920fb0dd6b8861767ae7a44383e4b40120b9eba9a3085f6589d5'],
+    [dry,0,12570937,27240,'cb56812084aded184ace48933f460c5da7d3aaadecf159419c83626635c2613b']
   ]) {
     const f=await section(origin,0,false,3500,'archive');
     assert.deepEqual([f.elapsed,f.total,f.metres,f.speed,f.incident],[0,total,origin,speed,0]);
@@ -162,26 +162,26 @@ async function checkJean() {
   // through cars divert, although the observed northbound flow differs.
   const early=1693701103391;
   for (const [start,t,total,metres,radar,cloud,sha] of [
-    [early,1696609,41113301,39553504,0,66,'4876dcf880399978bcfb8869874b19636571142c33fab4e01b5277c4beefd848'],
-    [1693703111867,1628133,39104825,39553498,20,206,'6889bc42c1fcffb1be7f3ef0819f0a642857e39caf5f29af3901bdeb48248377']
+    [early,1696609,41113301,39553504,0,66,'3d4b364acaab9978fcf32b2c97612616bb568688a9b540e63f337e016a93d897'],
+    [1693703111867,1628133,39104825,39553498,20,206,'3af00d78c6a970eee0b6ae11606d24477f1e9122c757c22b16d237dc4059b903']
   ]) {
     const f=await frame(39553500,7000,sha,start,'archive');
     assert.deepEqual([f.origin,f.elapsed,f.total,f.metres,f.speed,f.incident],[0,t,total,metres,29804,7]);
     assert.deepEqual([...f.weather.slice(10,12),...f.weather.slice(13)],[0,100,radar,cloud]);
   }
-  const arrival=await frame(42300000,7000,'c15d489d6197229dc0811121d628d9e07ca2e47187f85dd7757cfb37ea835eb4',early);
+  const arrival=await frame(42300000,7000,'712cbb67e7bf3da4dba1d64d2a5f297f4e40bb960f7aaef43a7375f868032fbe',early);
   assert.deepEqual([arrival.elapsed,arrival.incident,arrival.speed],[1913392,7,0]);
   // The pull-off holds this one car while through traffic keeps moving.
   for (const [position,code,metres,speed,rate,sha] of [
-    [3636609,7,42300000,0,0,'659276c5ec7f363f249a8a44cd051fd62bfcfdd8a2ecbb91b3960290087f80fd'],
-    [26895609,7,42300000,0,-1,'c32c8c070f35060f2f6e3fef3438209cf9f5d62f9ee8ad3534e276f36041197b'],
-    [26899809,8,42301252,786,-1,'417c9aa31ba2172ff396a22ddf6aa34bf360e5316534f41f9bfab51d36166b13']
+    [3636609,7,42300000,0,0,'66d0a85af30bd1c6ace83b4935f5a7a4ba4a2c5a5ce4568a8678518e08a9a587'],
+    [26895609,7,42300000,0,-1,'8301ef589566a8608664cf089b814b6171543644a2ffc22d262471f21cd8540c'],
+    [26899809,8,42301252,786,-1,'28769449c02ce7c607b1bac506996f6e302f91419fae41892c937222cba76759']
   ]) {
     const f=await ask({kind:'render',id:4,start:early,zoom:14000,seek:false,position},'frame');
     assert.deepEqual([f.elapsed,f.incident,f.metres,f.speed,f.weather[10]],[position,code,metres,speed,rate]);
     matchPixels(f,sha);
   }
-  const off=await frame(42300000,7000,'638e728ce7e218e434fad9ed984eefb3263df0b9fc0ca5d9ed3fc4f50a94549c',early,null);
+  const off=await frame(42300000,7000,'925b38fafc8b8324f15e789c7f6efb47e7b5c5da65cee31346b1647b616c21bc',early,null);
   assert.deepEqual([off.incident,off.speed,off.total],[0,29921,15906364]);
 }
 
@@ -198,17 +198,17 @@ async function checkIncidents() {
   }
   // 14x native --drive-view captures with the released weather archive.
   const cases=[
-    [town,8520000,3,242036258,25053,200,100,90,96,'970bef6625b8d6ff87d532ef6de098a00fc7f4b170eb64c811a82343904730f5'],
-    [pass,4530000,1,111810000,0,0,0,270,395,'0aeeb58db6384449fb7b9139a058bdf509842b9aaec2b6c9833f38a8e3bd11c0'],
-    [pass,13379000,1,111810000,0,0,100,239,244,'418c8d970bd0290944c6d299e5e10eb941d384f90b41df888d46c5dec923a72b'],
-    [pass,13389000,2,111874800,14400,0,100,249,254,'91f8a2c9c6c71d7a1d5f06f49c43764b42025bf2677c532fcf5f70ea3d17a1f5']
+    [town,8520000,3,242036258,25053,200,100,90,96,'e0857ae9d9df33b7220888a6518776d9e927a9b74c766ca84b33344f45729f8e'],
+    [pass,4530000,1,111810000,0,0,0,270,395,'6b1e8e18e49adc1bd4da76474862886e490f25287042f0ecbb76d31a7b591d68'],
+    [pass,13379000,1,111810000,0,0,100,239,244,'a6830f5cf2d271328aec012f88fcbd3e92ca4fb74a136fb77d0fc2248af2d210'],
+    [pass,13389000,2,111874800,14400,0,100,249,254,'b019e29d88b5c61c3c8b61325d2b73f6deec478ffc7017254ba5ef3e48e352a4']
   ];
   const primm=1677054173073;
   cases.push(
-    [primm,2226927,4,61010003,5100,0,100,0,66,'6e676e7df077593a71b6b84a5fff0e6b27ff2da82483428a0ccd531f8807341a'],
-    [primm,2264927,4,61203431,4133,0,100,38,104,'fe862e21db1dcb9ed4b589dedf78b06c81741af7fd889c95c5600456433b0fd8'],
-    [primm,2271927,4,61210000,0,0,100,45,111,'925cb7bdb81f8866882d1cece977d09bb53cf5a01999e86ddd1a67ccb77c926d'],
-    [primm,16681927,5,61249200,11200,0,100,55,121,'52bbc1cad957ee10493d2b076d6e6e06464410aaf2f7938818b6bd039e41415e']
+    [primm,2226927,4,61010003,5100,0,100,0,66,'47be0fa1f7b6096cffe84ae331acf7970fe653a9d137704f1b156006758bdcf2'],
+    [primm,2264927,4,61203431,4133,0,100,38,104,'775b796f3cb56ed7f64723955e9453ea05b1ede6172cb0306b8cf5cdabdcaf62'],
+    [primm,2271927,4,61210000,0,0,100,45,111,'900f46bc91c9ed1ae5454237944cc5c9ed3e53d10eb50012d1f4085b8ea72528'],
+    [primm,16681927,5,61249200,11200,0,100,55,121,'cff9f55589cbdce87f9b1911bb544267d22a3430e9ca256a3d08fbeb8a5d5e60']
   );
   for (const [start,t,code,metres,speed,rate,cover,radar,cloud,sha] of cases) {
     const f=await at(start,t,start===town?'archive':undefined);
@@ -219,9 +219,9 @@ async function checkIncidents() {
   }
   const again=await at(1677073200000,2340000);
   assert.deepEqual([again.incident,again.metres,again.speed],[6,61450000,0]);
-  matchPixels(again,'3b8c534392b13d9f0ceefb272a7a587794e43f234c7221c4371f00e869e09f20');
+  matchPixels(again,'29a722aa1bcd37e1f717d4e236b024949c8f82414a01ea8653644a98c625932f');
   assert.equal((await at(primm,2271927,null)).incident,0);
-  matchPixels(await at(primm,2271927,'archive'),'925cb7bdb81f8866882d1cece977d09bb53cf5a01999e86ddd1a67ccb77c926d');
+  matchPixels(await at(primm,2271927,'archive'),'900f46bc91c9ed1ae5454237944cc5c9ed3e53d10eb50012d1f4085b8ea72528');
   // Halloran uses the one-minute fallback. At Barstow the regional
   // radar still covers the car after the lane restriction ends.
   for (const [start,t,code] of [[pass,13404000,0],[pass,13349999,1],
@@ -230,7 +230,7 @@ async function checkIncidents() {
     assert.equal(f.incident,code);
     if (start===town && t===8550000) {
       assert.deepEqual(f.weather.slice(10),[160,100,7700,120,126]);
-      matchPixels(f,'b36550ddb97261753bf057d3015f01af28d91a4c4d5d7adf9028c370d25ace06');
+      matchPixels(f,'9c1b23c42b8b01302870514852111eb511979f16e2d7954f093f7be44676161e');
     } else assert.deepEqual(f.weather.slice(10),missing);
   }
   matchPixels(await at(town,8520000),cases[0].at(-1));
@@ -241,8 +241,8 @@ async function checkIncidents() {
   // Hold the Barstow camera on the divider at both edges of the minute.
   // Two lanes remain when the merge is absent, including on later trips.
   for (const [start,t,sha] of [
-    [1707245580000,8519999,'9c5412722fe9f88344b9b08e5723609f15dfec108c861d5c5c586795135448a6'],
-    [1707245640000,8520000,'26b3684d6e2b0e262a76dd0d6ab7e265a189bedc074ebc56121ef842b40912c8']
+    [1707245580000,8519999,'e1be86ad4a7480b0d45295616dca5a5b8d98de72ac95c43c8282bf043f2d45e7'],
+    [1707245640000,8520000,'dc205ec1c983c358702e1f40aad18c950d5223387406003350b2928dd7fc27ef']
   ]) {
     const ordinary=await at(start,t,'archive');
     assert.equal(ordinary.incident,0);
@@ -253,8 +253,8 @@ async function checkIncidents() {
   // At 07:53 PST the road has reopened, the sky has no fresh sample
   // and ground tint follows archive selection even at the same position.
   for (const [mode,sha] of [
-    ['archive','8cee0dcdb4cfa4e5329c2db81618af7ce228bcf7efb66925f673b413a2276909'],
-    [null,'de3a16e7bcf443c8b588d9734188ce0a83c42628e47ea4ba18160314d0e1397a']
+    ['archive','0af5cd2704825ba237d8e8d8507333113459d55b76b3e1f04a6d5f3db2946f24'],
+    [null,'8565325ebdd8c4a96d89e3d3b76679d2936b5dd602c453cecb6b45061d3777b4']
   ]) {
     const f=await at(1707403500000,4123955,mode);
     assert.deepEqual([f.incident,f.metres,f.speed,f.total],[0,111809990,29278,15850476]);
@@ -265,7 +265,7 @@ async function checkIncidents() {
 (async()=>{
   await ask({kind:'load',files},'ready');
   assert.equal(requests.size,0);
-  const start=await frame(0,2400,'9f5cf670d8b4b0cb0fd3c36fd56ffae140e0837443971d2ed03487d49a3fa16e');
+  const start=await frame(0,2400,'433d70d3ceb9d5d08b8078610fcc7d81c08634e02c24872d77bc7f93503a4e29');
   assert.equal(start.total,15883682);
   const jean='d5885fe17648211fbe8f53f4a30cfea79eb3be60118a72aae254f40bc16e10a5';
   const old=await frame(43824730,5200,jean);
@@ -309,7 +309,7 @@ async function checkIncidents() {
     // The river gauge and the sky are independent. With observations
     // enabled a zero rain rate here is a real return under overcast skies.
     for (const [mode,sha] of [
-      ['archive','95d5faf72eb289520241026673252d56eae686fcda78a5e54c509038ee88335b'],
+      ['archive','e54bc5553943d696f781485d9356b9b0b102623824262bc0cbef3b1ee495ad3f'],
       [null,'10c143af2262c8180ce1c5f1752417bb0a9782ed31fffe1ec0395e88cc7c9c61']
     ]) {
       const crossing=await frame(291364000,14000,sha,1707228445987,mode);
@@ -317,29 +317,29 @@ async function checkIncidents() {
       assert.deepEqual([crossing.incident,crossing.speed,crossing.total],[0,27758,15908137]);
       assert.deepEqual(crossing.weather.slice(10),mode?[0,100,5900,0,66]:[-1,-1,-1,-1,-1]);
     }
-    await frame(291364000,7000,'94b7b11e687414d94e92b95934115825e85d3b20189c5c40485dab78ebaa29b8',1707228445987,'archive');
-    await frame(291364000,14000,'40d98d7b018b681ab726d2c96bad00b1a38a186d8946fac9bb2e028dfc3635ff',1707055645987,'archive');
-    const wash=[337770120,5200,'f7b5e95c886a792e0d61bc7a2ac384f8c4a58964a2b6b3cf71eb06c73437d9b2',1707150697747];
+    await frame(291364000,7000,'2474cde4a1a304d775aa9ac1a22621ececa74562ff5a1363d47773977bb06f60',1707228445987,'archive');
+    await frame(291364000,14000,'536b499b3a2c67cd117f06db50d905d8feabb42456f31fc6e506faec22977b3d',1707055645987,'archive');
+    const wash=[337770120,5200,'5b5bed73fc2d5f8cf9c4cdfd4f5a31b4e1a0c060d7d5017b661143da79405e65',1707150697747];
     const wet=await frame(...wash,'archive');
     assert.equal(wet.start+wet.elapsed,1707162960000);
     assert.deepEqual(wet.weather.slice(10,12),[400,100]);
     const dry=await frame(337770120,5200,'3eafaa8a3931944009ff42d9f5e615630998546a8763d1d2cddab452a795965e',1707755497747);
     assert.deepEqual(dry.weather.slice(10,12),[0,0]);
-    const flood=await frame(332499700,1500,'410c98a0fd20b69acc194d690e53ee603bf1e8824218e6fd521d2c21660ef3c7',1707109961109);
+    const flood=await frame(332499700,1500,'08a68e5b99f6c9a5fdaa603c3521fee9bca42853c250f8138b0227ca74b06edf',1707109961109);
     assert.deepEqual(flood.weather.slice(10,12),[490,100]);
-    const desert=await frame(135999900,2220,'a56ccb662504970e06650d616b74e5e380c76aab880c3a386455b3e6f529ac7f',1707150697747);
+    const desert=await frame(135999900,2220,'81bfece0efa5c612957322fcf9b7fb7a4e9a31615fd2bff175db315f3e6f56ce',1707150697747);
     assert.equal(desert.weather[2],-1);
     assert.deepEqual(desert.weather.slice(10,12),[80,100]);
-    const snowy=await frame(88400000,7000,'65d4e58297bc76770772aa61c1c409b17c7bff940fdc361583209d8e7c20d2bd',1707500414516);
+    const snowy=await frame(88400000,7000,'9d0d26d8320654fbc3d516d1c70b664071bce9182136efe05ab59e2f523cd52d',1707500414516);
     assert.equal(snowy.start+snowy.elapsed,1707503668000);
     assert.deepEqual(snowy.weather.slice(10,12),[0,100]);
-    await frame(88800000,3500,'ec558b5c7da906dbbfe63ee17433b5c35b4a043067a32236f25284f6ee74bb5d',1707500399968);
-    await frame(88800000,3500,'c5f80f2e6d7408b3cc501a8509b4bbea6548ddca91c0043ceba2f477bfa19992',1707759599968);
+    await frame(88800000,3500,'dfb56d4f23c766491c0d713669b575f04fe7f9ec72ae8b7e404e02155b58e12a',1707500399968);
+    await frame(88800000,3500,'b1885e1de7ee7290ccd3d6899f97dd2b9109d1e66c6124b006fdfd8137d09790',1707759599968);
     assert.deepEqual((await frame(...wash)).weather,wet.weather);
     assert.equal((await frame(43824730,5200,jean,1798389000000,null)).weather[0],0);
     for (const [date,rate,cover,sha] of [
       [1693090466798,0,0,'e46ca495c69d0d27daf4a90d2fb41ff99bb8c555edefb7f1a1aa057f0df32ee1'],
-      [1693695266798,1300,100,'7c5c4c1ec020e2f3fb6fa4806908b4532aa51ff9aaa55a8d426ba228444abc2b'],
+      [1693695266798,1300,100,'e276a52f56066524917bfd76427c9ea357024deaadabc34bd93c9310f5b3f935'],
       [1694300066798,0,0,'9c4043b7efde486dae3e93205446b3e073c79ff8da2305546767ba1eddb07eb8']
     ]) {
       const nearJean=await frame(39553500,14000,sha,date,'archive');
@@ -347,7 +347,7 @@ async function checkIncidents() {
       assert.deepEqual(nearJean.weather.slice(10,12),[rate,cover]);
     }
     for (const [start,ms,rain,cloud,sha] of [
-      [1707155352111,1707170160000,180,100,'f1a39e1347be8483242a84efd2ddcd48945822c9ffbc4c11f902d02d05250522'],
+      [1707155352111,1707170160000,180,100,'87a59d23ffe400b5259ee68ad610b6dc82bc9722926f4241fc64073d88a4ae8e'],
       [1707760152111,1707774960000,0,0,'69f34f4cea8998be130c58fefd9fd8c5773088c68998b06be87d643638a5d8f4']
     ]) {
       const car=await frame(407991200,7000,sha,start,'archive');
@@ -355,8 +355,8 @@ async function checkIncidents() {
       assert.deepEqual(car.weather.slice(10,12),[rain,cloud]);
     }
     for (const [start,sha] of [
-      [1677054566262,'5f0632226c5ee85628d7a448d7d3794e65b0d5f848473834705e1103a20912a4'],
-      [1677054757152,'7e99779aa7cfcbce91e7f58e3eebd297f52de0b980f671e78253f51b40388292']
+      [1677054566262,'ead1aaca9e0ddf9a5ec0a69393fe756ec646521bfc8cb53ad61c93a61c000b2b'],
+      [1677054757152,'ce9aadc9b3f19e32d2a8517cace5563e52b3a49c3d214eb423e7abb2ebb402d2']
     ]) {
       const car=await frame(49763392,7000,sha,start,'archive');
       assert.equal(car.elapsed,1833738);
