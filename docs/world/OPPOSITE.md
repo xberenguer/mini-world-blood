@@ -6,7 +6,8 @@ return alignment. Neither view uses live vehicle locations.
 
 ## Geometry
 
-OPP1 (98,712 bytes, CRC32C 00524ffc) registers 5,063 pieces from the
+Both OPP1 (CRC32C `00524ffc`) and the [reproducible OPP2 edition](#rebuild-oppositebin)
+(CRC32C `a240f008`) occupy 98,712 bytes. Each registers 5,063 pieces from the
 [2026 Census TIGER/Line](https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html)
 road survey to their original 4,027 vertices. The geometry uses UTM zone 11N.
 Northbound I-15 and eastbound I-10 have increasing distances along their
@@ -20,9 +21,10 @@ ODbL 1.0, supply lane tags using the
 and [Nevada](https://download.geofabrik.de/north-america/us/nevada.html)
 extracts from December 28 and 26, 2026. Tags can include auxiliary lanes.
 The opposing survey uses 5 m sampling and nominal 3.66 m lane spacing.
-The short northbound gap from 22,125 to 22,995 m retains the base pavement
-and has no attributed lanes or cars. The eastbound uncertainty at 34,410
-to 36,120 m falls inside LA, outside this layer.
+At [Devore](DEVORE.md), the northbound interval from 22,125 to 22,995 m
+uses separate surveyed passenger and truck routes with I15N installed.
+Without that survey it retains only the base pavement. The eastbound
+uncertainty at 34,410 to 36,120 m falls inside LA, outside this layer.
 
 ## Volumes
 
@@ -105,3 +107,86 @@ and the restored traffic mask must agree, including inside the Vegas
 transition mesh. The [rig probe](../../tools/check_atlas_rig.sh) tests
 a northbound Barstow bend at 121 positions forward and in reverse.
 It checks the trailer, cab, hitch, replay and clearance from the divider.
+
+## Obtain the numerical release
+
+Use the [optional public road pair](PUBLIC-ROADS.md) to stage and verify
+OPP2 with VUC1. A working OPP1 file remains supported. Keep it intact when
+trying the new edition in a separate directory.
+
+## Rebuild opposite.bin
+
+OPP2 comes from four US Census Bureau [2026 TIGER/Line All Roads](https://www2.census.gov/geo/tiger/TIGER2026/ROADS/)
+features. The join to the published [drive survey](DRIVE-SURVEY.md)
+uses exact TRS1 tile and road records. No OPP1 file, vehicle observation,
+map image or live service is needed. Keep the generated file outside Git.
+
+| Stream | County | LINEARID | First → last source vertex, inclusive |
+| --- | --- | ---: | ---: |
+| I-15 north | San Bernardino | 1104747998929 | 49 → 2825 |
+| I-15 north | Clark | 1104257608089 | 2078 → 1599 |
+| I-10 east | Los Angeles | 11015922199899 | 45 → 629 |
+| I-10 east | San Bernardino | 11015922199900 | 0 → 186 |
+
+Start at the repository root with Python 3.11+, NumPy, SciPy, pyproj,
+PyShp, curl and unzip. The [builder](../../tools/terrain/opposite.py)
+checks the three Census ZIPs and both consumed drive files by SHA-256.
+Use an empty directory outside the source tree.
+
+```sh
+set -eu
+out=$(mktemp -d)
+url=https://github.com/xberenguer/mini-world-blood/releases/download/mojave-drive-20261229
+curl -fLsS "$url/drive-survey.zip" -o "$out/drive-survey.zip"
+(cd "$out" && echo '37b92241e871fd46ef832b8112bc74f96609254967ff12473cf5be994d9ce2e0  drive-survey.zip' | shasum -a 256 -c -)
+unzip -jq "$out/drive-survey.zip" '*i15-route.bin' '*i15-streets.bin' '*i15-return.bin' -d "$out"
+for county in 32003 06071 06037; do
+    zip="tl_2026_${county}_roads.zip"
+    curl -fLsS "https://www2.census.gov/geo/tiger/TIGER2026/ROADS/$zip" -o "$out/$zip"
+done
+python3 -B tools/terrain/opposite.py "$out" "$out" "$out/opposite.bin"
+echo "$out/opposite.bin"
+```
+
+The builder refuses to overwrite an existing file. The expected SHA-256 is
+`51816881557f0e04d6271df279627398b8ee37e7cd1438959a87ff83e12472d9`.
+For a numerical release, distribute that file beside the matching drive
+layers with these source credits. Older viewers accept only OPP1. Keep
+their working copy separate. The viewer checks both the full revision
+header and the matching whole-file CRC before making either edition visible.
+
+Run the [combined proof](../../tools/check_opposite.sh) with Blood and
+the current outer-valley VFO1 traffic survey. VFO1 belongs to the valley
+release, separate from the eight-layer drive.
+
+```sh
+tools/check_opposite.sh "$out" "$out/opposite.bin" "$valley/mountain-traffic.bin"
+```
+
+The proof checks every class-4 link along the two axes, corruption and
+truncation, the release crossing at Jean, the Barstow rig and all 822
+bridge checks. It supplements the full desktop `--road-check`.
+
+### Survey precision and provenance
+
+Each county pair meets at the identical geographic endpoint. Stationing
+sums the original projected chords before rounding to millimetres. The
+axes span 357,860.331 m north and 62,363.203 m east. The renderer keeps
+its narrower traffic limits and both lane evidence gaps. The links span
+1,042 tiles. Of 4,025 chords, 871 split across tiles and 388 stored pieces
+run opposite travel order. The maximum endpoint discrepancy measured
+against the source axes is 0.090 m rounded up. This measures TRS1 rounding.
+TIGER represents the 2026 road edition. It does not verify lane-level
+position, lane changes, construction or historical road closures on the
+simulation date. The traffic model continues to use the dated count
+sources above. A replay changes the modeled clock on this fixed survey.
+
+OPP2 retains the existing renderer offsets for its two 64-byte axis
+descriptors, 4,027 vertex records and 5,063 signed links. Its source
+audit data are distinct. Bytes 96–127 hold four little-endian 64-bit
+LINEARIDs in the order above. Vertex word four stores the source row
+(zero-based) in its upper 16 bits and the original vertex index below.
+Byte 84,940 begins one 16-bit TRS1 tile ID per link. At byte 95,068,
+five SHA-256 digests identify I15B, TRS1 and the Census archives in
+Clark, San Bernardino and Los Angeles order. The remaining bytes are
+reserved zeros so both revisions fit the same bounded reader.

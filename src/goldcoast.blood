@@ -27,8 +27,14 @@ priv fn coast_pier(day:[u32],top:u64)->i32 {
     total/5
 }
 
-// Keep the source's sunlit terracotta edge. Open up the contrast between
-// the white piers and dark glazing without changing roof silhouettes.
+// The stepped trace is only six or seven samples deep. At two samples
+// per column an on/off glazing threshold will alias with every pan.
+// Use the painted rhythm continuously and let stucco colour the glass.
+// Keep the terracotta coping, recessed plant room and end walls intact.
+priv fn coast_stucco(sample:i32)->u32 {
+    std.num.clamp((sample-156)*3,0,256).to_u32()
+}
+
 priv fn coast_day_wall(mut day:[u32]) {
     let lip=coast_lip()
     for j in 0u64..lip.len() {
@@ -39,9 +45,8 @@ priv fn coast_day_wall(mut day:[u32]) {
             let i=top+1280*h.to_u64()
             let col=day[i]
             let pane=(2*pier+luma(col))/3
-            let target=if pane<199 {0x574f4du32} else {0xfff8ec}
-            let weight=if pane<199 {std.num.clamp((206-pane)*3,20,102)} else {38i32}
-            day[i]=(col&0xff000000)|twilight(target,col,weight.to_u32())
+            let wall=twilight(0xd9ccba,0x807b7c,coast_stucco(pane))
+            day[i]=(col&0xff000000)|twilight(wall,col,214)
         }
     }
 }
@@ -60,13 +65,12 @@ priv fn coast_night_wall(day:[u32],mut night:[u32]) {
         let top=(1280*y+x).to_u64()
         let pier=coast_pier(day,top)
         night[top]=twilight(0xa46252,night[top],194)
-        night[top+1280]=twilight(0xf1ded4,night[top+1280],227)
+        night[top+1280]=twilight(0xcaafa0,night[top+1280],203)
         for h in 2i32..=coast_depth(x) {
             let i=top+1280*h.to_u64()
             let window=luma(day[i])
             let sample=(2*pier+window)/3
-            let strength=std.num.clamp((sample-180)*8,6,256)
-            let wall=twilight(0xfffbfa,0x342f42,strength.to_u32())
+            let wall=twilight(0xbeb4ad,0x484152,coast_stucco(sample))
             let fall=if h==2 {222i32} else if h==7 {240} else {254}
             night[i]=twilight(wall,night[i],fall.to_u32())
         }
@@ -133,7 +137,7 @@ priv fn coast_lighting(day:[u32],mut night:[u32]) {
     // from the paler tower and cut through the wash with its glazing.
     let lip=coast_lip()
     for j in 0u64..lip.len() {
-        if j%3==0 {light_spot(mut night,228+j.to_i32(),lip[j]+5,8,0xf1e6ff,43)}
+        if j%3==0 {light_spot(mut night,228+j.to_i32(),lip[j]+5,8,0xd8cecb,34)}
     }
     for xy in [233823i32,238820,241818,246816,252813,258809,262807,267803,271801,277797,284793,288789,292787] {
         light_spot(mut night,xy/1000,xy%1000,7,0xffd594,94)
@@ -148,6 +152,74 @@ priv fn coast_lighting(day:[u32],mut night:[u32]) {
 fn gold_coast_night(day:[u32],mut night:[u32]) {
     if night.len()==day.len() && gold_coast_plate(day) {coast_lighting(day,mut night)}
 }
+
+// Resolve the traced columns before the final ASCII fit, just like the
+// other hotel facades. The ordinary terrain palette adds a second high
+// contrast stroke to every bright cell. Its phase used to win over the
+// actual painted pier. Take colour from this frame's lit surface so
+// solar shade and the warm arcade remain on the normal city clock.
+fn coast_front(mut pix:[u32],mut keys:[u64],mut tiles:u64,day:[u32],frame:[u32],
+        surface:[u32],sky:[u32],p:Pan) {
+    if !south_overlap(p,228,760,277,800) || pix.len()!=2560*1664 ||
+            keys.len()<512*238 || frame.len()!=1280*832 {return}
+    // Unaltered roof just above the west lip, outside all join strips.
+    if lot_stamp(day,MapBox{left:228,top:765,right:246,bottom:776})!=0x4d01243f054f3647 {return}
+    coast_resolve(mut pix,mut keys,mut tiles,frame,surface,sky,p)
+}
+
+// A half-sample pan mixes horizontal neighbours before vertical ones.
+// Leave the final road and air layers alone wherever that tap changed.
+// This comparison is restricted to the visible facade.
+priv fn coast_clear(frame:[u32],surface:[u32],x:i32,y:i32,p:Pan)->bool {
+    if surface.len()==0 {return true}
+    if surface.len()!=1280*832 {return false}
+    let a=((p.y+2*(y/2))/2*1280+(p.x+2*(x/2))/2).to_u64()
+    let c=frame[a]
+    if (p.x&1)!=0 {c=camera_half(c,frame[a+1])}
+    if (p.y&1)!=0 {
+        let below=if (p.x&1)!=0 {camera_half(frame[a+1280],frame[a+1281])} else {frame[a+1280]}
+        c=camera_half(c,below)
+    }
+    ((surface[(1280*(y/2)+x/2).to_u64()]^c)&0xffffff)==0
+}
+
+priv fn coast_resolve(mut pix:[u32],mut keys:[u64],mut tiles:u64,frame:[u32],surface:[u32],
+        sky:[u32],p:Pan) {
+    let lip=coast_lip()
+    for j in 0u64..lip.len() {
+        let x=228+j.to_i32()
+        let sx=2*x-p.x
+        if sx< -1 || sx>=2560 {continue}
+        for h in 0i32..=coast_depth(x) {
+            let y=lip[j]+h
+            let sy=2*y-p.y
+            if sy< -1 || sy>=1664 {continue}
+            let c=frame[(1280*y+x).to_u64()]
+            for dx in 0i32..2 {
+                // Resolve the two half-samples along the sloping wall.
+                // Never mix a recessed wall with a roof or the joint.
+                let near=x+2*dx-1
+                let ink=c
+                if h>=2 && near>=228 && near<=276 && h<=coast_depth(near) {
+                    let top=lip[(near-228).to_u64()]
+                    if std.i32.abs(top-lip[j])<=1 {
+                        let neighbor=frame[((top+h)*1280+near).to_u64()]
+                        ink=twilight(neighbor,c,62)
+                    }
+                }
+                for dy in 0i32..2 {
+                    let u=sx+dx
+                    let v=sy+dy
+                    if u<0 || v<0 || u>=2560 || v>=1664 || !coast_clear(frame,surface,u,v,p) {continue}
+                    let veil=if sky.len()==512*238 {sky[(512*((v+1)/7)+u/5).to_u64()]} else {0u32}
+                    let shade=if veil==0 {ink} else {twilight(veil,ink,veil>>24)}
+                    hotel_dot(mut pix,mut keys,mut tiles,u,v,shade,256)
+                }
+            }
+        }
+    }
+}
+
 
 test "Gold Coast rejects changed or missing plates without treating a bright wall as a screen" {
     let day=Vec.filled(1280*832,0xaaece3d9u32)
@@ -167,14 +239,19 @@ test "Gold Coast piers follow the lip while the plant deck and sign stay clear" 
     let lip=coast_lip()
     for h in 2i32..8 {day[((lip[8]+h)*1280+236).to_u64()]=0xaaa69891}
     coast_lighting(day,mut night)
-    assert luma(night[((lip[8]+4)*1280+236).to_u64()])<75
-    assert luma(night[((lip[9]+4)*1280+237).to_u64()])>222
+    let pane=luma(night[((lip[8]+4)*1280+236).to_u64()])
+    let stucco=luma(night[((lip[9]+4)*1280+237).to_u64()])
+    assert pane>50 && pane<85 && stucco>155 && stucco<190
+    assert stucco-pane>70 && stucco-pane<120
     assert luma(night[802*1280+268])>198
     assert night[802*1280+268]>>16>(night[802*1280+268]&255)
     assert luma(night[775*1280+285])>luma(night[777*1280+305])
     assert night[786*1280+268]==0x211b24 && night[730*1280+276]==0x211b24
     for x in 320u64..327 {for y in 778u64..791 {assert night[y*1280+x]==0x211b24}}
     coast_day_wall(mut day)
+    let cool=luma(day[((lip[8]+4)*1280+236).to_u64()])
+    let warm=luma(day[((lip[9]+4)*1280+237).to_u64()])
+    assert warm-cool>45 && warm-cool<90
     for j in 0u64..lip.len() {
         let top=(1280*lip[j]+228+j.to_i32()).to_u64()
         assert day[top]==0xaaeeeae4 && day[top+1280]==0xaaeeeae4
@@ -184,4 +261,47 @@ test "Gold Coast piers follow the lip while the plant deck and sign stay clear" 
     // Neither exposure modifies a second resort or the road by the pylon.
     assert night[725*1280+356]==0x211b24 && day[725*1280+356]==0xaaeeeae4
     assert night[774*1280+335]==0x211b24 && night[790*1280+348]==0x211b24
+}
+
+test "Gold Coast keeps the same glass through odd pans, weather and crossing jets" {
+    let frame=Vec.filled(1280*832,0x786554u32)
+    let view=Vec.filled(1280*832,0x786554u32)
+    let sky=Vec.filled(512*238,0u32)
+    let keys=Vec.filled(512*238,1u64)
+    let pix=Vec.filled(2560*1664,0x030507u32)
+    let tiles=0u64
+    let lip=coast_lip()
+    for i in 0u64..49 {
+        for h in 0u64..7 {
+            frame[(lip[i].to_u64()+h)*1280+228+i]=if i%2==0 {0x937e64u32} else {0x786554u32}
+        }
+    }
+    let x=2*236
+    let y=2*(lip[8]+4)
+    let logged=0u32
+    for dx in 0i32..2 {
+        for dy in 0i32..2 {
+            let p=Pan{x: -489+dx,y:1253+dy,extended:true,north:true}
+            let u=x-p.x
+            let v=y-p.y
+            let index=(v*2560+u).to_u64()
+            let k=(512*((v+1)/7)+u/5).to_u64()
+            let i=(1280*(v/2)+u/2).to_u64()
+            view[i]=if dx==0 {camera_half(0x786554,0x937e64)} else {0x937e64}
+            pix[index]=0
+            coast_resolve(mut pix,mut keys,mut tiles,frame,view,sky,p)
+            if logged==0 {logged=pix[index]}
+            assert (logged&0xffffff)!=0 && pix[index]==logged && keys[k]==0 && tiles!=0
+            sky[k]=0x80ccddee
+            coast_resolve(mut pix,mut keys,mut tiles,frame,view,sky,p)
+            assert pix[index]==twilight(0xccddee,logged,128)
+            sky[k]=0
+            view[i]=0xefefef
+            pix[index]=0xff94bc
+            coast_resolve(mut pix,mut keys,mut tiles,frame,view,sky,p)
+            assert pix[index]==0xff94bc
+            coast_front(mut pix,mut keys,mut tiles,frame,frame,[],sky,p)
+            assert pix[index]==0xff94bc
+        }
+    }
 }

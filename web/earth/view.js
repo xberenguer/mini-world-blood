@@ -8,6 +8,18 @@ const places = {
   home:[35000000,-117000000,11700000],mojave:[35100000,-117000000,560000],
   la:[34053762,-118242921,450000],vegas:[36114200,-115172800,450000],
   pacific:[51000000,-180000000,2800000],andes:[-16000000,-66000000,9700000],
+  barcelona:[41387000,2170000,9000],catalonia:[41387000,2170000,125000],
+  placa:[41387000,2170000,580],sagrada:[41404032,2174917,985],
+  portvell:[41377276,2181956,2200],tibidabo:[41422512,2119020,2600],
+  diagonal:[41384569,2097906,1769],
+  adossat:[41352289,2174161,2148],
+  prat:[41291197,2084276,2148],
+  mataro:[41541888,2441051,3342],
+  sabadell:[41548686,2104996,3418],
+  terrassa:[41564020,2015100,3234],
+  granollers:[41606843,2287873,2506],
+  badalona:[41449992,2247295,2734],
+  santcugat:[41472989,2081527,2506],
   europe:[51000000,9000000,4500000],africa:[4000000,19000000,9300000],
   asia:[35000000,100000000,8700000],australia:[-26000000,134000000,5900000],
   north:[90000000,0,9200000],south:[-90000000,0,9200000]
@@ -176,7 +188,39 @@ function controls() {
   $('in').disabled = altitude<=50;
   $('out').disabled = altitude>=15600000;
 }
+// Keep a saved view still on open. The optional clock advances without
+// moving the camera. One in-flight frame at a time, including on resume.
+let playing=false, timer=0, playStamp=0, playStart=0;
+const clockTime=()=>Math.min(last,playStamp+Math.round(performance.now()-playStart));
+function stopClock() {
+  clearTimeout(timer);
+  playing=false;
+  $('play').textContent='Play';
+  $('play').setAttribute('aria-pressed','false');
+}
+function tick() {
+  clearTimeout(timer);
+  if (!playing || document.hidden || busy || dirty || !ready) return;
+  stamp=clockTime();
+  if (stamp===last) stopClock();
+  if (document.activeElement!==$('clock') && document.activeElement!==$('date')) controls();
+  request(false);
+}
+$('play').onclick=()=>{
+  if (playing) {
+    stopClock();
+    return setTime(clockTime());
+  }
+  if (stamp===last) return;
+  playStamp=stamp;
+  playStart=performance.now();
+  playing=true;
+  $('play').textContent='Pause';
+  $('play').setAttribute('aria-pressed','true');
+  tick();
+};
 function setTime(ms,asOf=false) {
+  stopClock();
   if (downloader) stopDownload();
   latest = asOf;
   if (Number.isFinite(ms)) stamp = clamp(ms,first,last);
@@ -320,6 +364,14 @@ function showBands({state,mask,changed}) {
 }
 
 function receive({data:f}) {
+  if (f.kind==='barcelona') {
+    const panel=$('bcnNote');
+    panel.dataset['part'+f.slot]=f.state;
+    const state=slot=>({ready:'ready',missing:'unavailable'})[panel.dataset['part'+slot]] || 'on approach';
+    panel.textContent='Regional terrain '+state(11)+' · City streets '+state(12)+'.';
+    if (f.state==='ready') request(false);
+    return;
+  }
   if (f.kind==='bands') return showBands(f);
   if (f.detail) showDetail(f.detail);
   if (f.kind==='detail') {
@@ -330,6 +382,9 @@ function receive({data:f}) {
   if (f.kind === 'error') return fail(f.message);
   if (f.kind === 'ready') {
     ready = true;
+    $('reliefInfo').textContent = f.relief ?
+      'Global terrain and Natural Earth shorelines at 2 arc minutes (3.7 km at the equator).' :
+      'Using the original global terrain at 8 arc minutes (14.8 km at the equator).';
     observed = f.weather;
     replays = f.pinned;
     addComparisons();
@@ -353,10 +408,15 @@ function receive({data:f}) {
   sourceNote(f);
   links(f);
   const fragment = '#view='+[f.ms,f.lat,f.lon,f.alt,+weather].join(',');
-  if (location.hash !== fragment) history.replaceState(null,'',fragment);
+  if (playing) {
+    clearTimeout(timer);
+    timer=setTimeout(tick,f.lat>41230000 && f.lat<41680000 && f.lon>1900000 &&
+        f.lon<2580000 && f.alt<25000 ? 16 : 950);
+  } else if (location.hash !== fragment) history.replaceState(null,'',fragment);
 }
 document.onvisibilitychange = () => {
   if (document.hidden && downloader) stopDownload();
+  if (!document.hidden && playing) tick();
   pump();
 };
 window.onhashchange = replay;
@@ -509,8 +569,19 @@ function openViewer() {
   if (supplement) {
     try { detail=file(supplement); } catch { supplement.remove(); }
   }
-  const transfer = [...files,...history,detail].filter(f => f?.bytes).map(f => f.bytes);
-  const message = {kind:'start',files,history,detail};
+  const terrain=document.querySelector('script[data-relief]');
+  let relief;
+  if (terrain) {
+    try { relief=file(terrain); } catch { terrain.remove(); }
+  }
+  const barcelona=[];
+  for (const t of document.querySelectorAll('script[data-barcelona]')) {
+    const slot=Number(t.dataset.barcelona);
+    try { barcelona.push({slot,...file(t)}); } catch { t.remove(); }
+  }
+  $('bcnInfo').hidden=$('bcnPlaces').hidden=!barcelona.length;
+  const transfer = [...files,...history,detail,relief,...barcelona].filter(f => f?.bytes).map(f => f.bytes);
+  const message = {kind:'start',files,history,detail,relief,barcelona};
   if (!replaying && canvas.transferControlToOffscreen && typeof OffscreenCanvas !== 'undefined') {
     message.canvas = canvas.transferControlToOffscreen();
     transfer.push(message.canvas);

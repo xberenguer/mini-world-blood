@@ -1,0 +1,177 @@
+namespace projector
+
+@derive(Copy)
+struct BcnTile {
+    e:f64=0.0,n:f64=0.0,buildings:u64=0,streets:u64=0,trees:u64=0,end:u64=0
+}
+
+@inline
+priv fn bcn_dm(raw:[u8],at:u64)->f64 {
+    std.bytes.load_u32_le(raw,at).to_i32().to_f64()*0.1
+}
+
+@inline
+priv fn bcn_local(raw:[u8],at:u64,base:f64)->f64 {
+    base+(std.bytes.load_u16_le(raw,at).to_f64()-32768.0)*0.1
+}
+
+priv fn bcn_tile(raw:[u8],index:u64,v:LaView,ref_z:f64,margin:f64)->BcnTile {
+    let a=64+40*index
+    let x0=bcn_dm(raw,a+8)
+    let y0=bcn_dm(raw,a+12)
+    let x1=bcn_dm(raw,a+16)
+    let y1=bcn_dm(raw,a+20)
+    // Whole footprint bounds include every vertex straddling the tile.
+    // Keep the entire elevation range as well as any visible shadow.
+    if la_xy(v,x0,y1,0.0).x>1280.0+margin || la_xy(v,x1,y0,0.0).x< -margin ||
+            la_xy(v,x1,y1,1350.0-ref_z).y>832.0+margin ||
+            la_xy(v,x0,y0,-ref_z).y< -margin {return BcnTile{}}
+    BcnTile{e:bcn_dm(raw,a),n:bcn_dm(raw,a+4),
+        buildings:std.bytes.load_u32_le(raw,a+24).to_u64(),
+        streets:std.bytes.load_u32_le(raw,a+28).to_u64(),
+        trees:std.bytes.load_u32_le(raw,a+32).to_u64(),
+        end:std.bytes.load_u32_le(raw,a+36).to_u64()}
+}
+
+@inline
+priv fn bcn_pin(raw:[u8],land:[u8],at:u64,t:BcnTile,v:LaView,ref_z:f64)->MapPin {
+    let e=bcn_local(raw,at,t.e)
+    let n=bcn_local(raw,at+2,t.n)
+    la_xy(v,e,n,bcn_height(land,e,n)-ref_z)
+}
+
+@inline
+priv fn bcn_in(p:MapPin,r:f64)->bool {
+    p.x>= -r && p.x<1280.0+r && p.y>= -r && p.y<832.0+r
+}
+
+priv fn bcn_streets(mut g:[u32],d:[u16],raw:[u8],land:[u8],v:LaView,l:BasinLight,ref_z:f64) {
+    // First the pavement, then the carriageways and lastly the bridges.
+    // A tunnel has a recorded path but leaves the surface intact.
+    let kerb=bcn_dye(0xdbcbb1,0x483629,l)
+    let gravel=bcn_dye(0xbda782,0x221e1d,l)
+    let stone=bcn_dye(0xbcb2a7,0x48352c,l)
+    let asphalt=bcn_dye(0x706c6a,0x302929,l)
+    let avenue=bcn_dye(0x605d5e,0x46352a,l)
+    let stripe=bcn_dye(0xe5dcca,0x816852,l)
+    let marking=std.f64.clamp((v.zoom-2.0)*60.0,0.0,150.0).to_i32()
+    for pass in 0..3 {
+        for k in 0u64..bcn_tiles(raw) {
+            let tile=bcn_tile(raw,k,v,ref_z,8.0*v.zoom)
+            let at=tile.streets
+            while at<tile.trees {
+                let width=std.bytes.load_u16_le(raw,at).to_f64()*0.1
+                let rank=raw[at+2]%16
+                let layer=raw[at+2]/16
+                let count=raw[at+3].to_u64()
+                let start=at+4
+                at=start+count*4
+                if layer<8 || (layer>8)!=(pass==2) {continue}
+                if pass==0 && (rank==11 || v.zoom<0.5) {continue}
+                let col=if pass==0 {kerb} else if rank==11 {gravel} else if rank==6 || rank==8 {stone}
+                    else if rank<4 {avenue} else {asphalt}
+                let old=bcn_pin(raw,land,start,tile,v,ref_z)
+                for j in 1u64..count {
+                    let p=old
+                    old=bcn_pin(raw,land,start+4*j,tile,v,ref_z)
+                    let dx=std.f64.abs(old.x-p.x)
+                    let dy=std.f64.abs(old.y-p.y)
+                    // Correct the narrow-axis stroke for the projected angle.
+                    let span=std.f64.max(0.00001,std.f64.max(dx,dy))
+                    let ratio=std.f64.sqrt(dx*dx+dy*dy)/span
+                    let road=(width+if pass==0 {1.6f64} else {0.0})*0.324*v.zoom*ratio
+                    la_brush(mut g,d,v,p,old,road,col,248,false)
+                    if pass==1 && rank<5 && width>=6.0 && marking>0 {
+                        la_brush(mut g,d,v,p,old,0.045*v.zoom*ratio,stripe,marking,false)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A single continuous footprint per luminaire. Integrate the falloff
+// into the paving rather than drawing a stack of hard-edged circles.
+// The ellipse follows the same ground foreshortening as a road marking.
+priv fn bcn_pool(mut g:[u32],d:[u16],p:MapPin,r:f64,ink:u32,power:i32) {
+    if power<=0 || r<0.5 || !bcn_in(p,r) {return}
+    let lo=std.num.max(0,std.f64.ceil(p.x-r).to_i32())
+    let hi=std.num.min(1280,std.f64.ceil(p.x+r).to_i32())
+    let top=std.num.max(0,std.f64.ceil(p.y-r*0.704).to_i32())
+    let bottom=std.num.min(832,std.f64.ceil(p.y+r*0.704).to_i32())
+    let inv=1.0/(r*r)
+    for y in top..bottom {
+        let dy=(y.to_f64()-p.y)/0.704
+        let row=dy*dy*inv
+        for x in lo..hi {
+            let dx=x.to_f64()-p.x
+            let q=row+dx*dx*inv
+            let at=(1280*y+x).to_u64()
+            if q>=1.0 || d[at]!=0 {continue}
+            let weight=(power.to_f64()*(1.0-q)*(1.0-q)/(1.0+5.0*q)+0.5).to_u32()
+            g[at]=twilight(ink,g[at],weight)
+        }
+    }
+}
+
+priv fn bcn_points(mut g:[u32],d:[u16],raw:[u8],land:[u8],v:LaView,l:BasinLight,ref_z:f64) {
+    let night=256-(l.level+128)/256
+    let iron=bcn_dye(0x63564a,0x201c1c,l)
+    let lamp=bcn_dye(0xbeb5a3,0xffedbf,l)
+    let bark=bcn_dye(0x63513c,0x15141a,l)
+    let reach=(256.0-102.0*roof_curve((0.45-v.zoom)/0.35)).to_i32()
+    let glow=std.num.min(256,night*2)*reach/256
+    let palette=[0x60733au32,0x627342,0x52663b,0x717c40,0x899052,0x6f8449,0x828449,0x556944]
+    for k in 0u64..bcn_tiles(raw) {
+        let tile=bcn_tile(raw,k,v,ref_z,v.zoom*9.0)
+        let i=tile.trees
+        while i<tile.end {
+            let pos=i
+            i=i+6
+            let kind=raw[pos+4]
+            let p=bcn_pin(raw,land,pos,tile,v,ref_z)
+            if !bcn_in(p,6.0*v.zoom+2.0) {continue}
+            let key=raw[pos+5].to_u64()
+            if kind==0 {
+                let n=ridge_hash(std.bytes.load_u16_le(raw,pos).to_i32(),std.bytes.load_u16_le(raw,pos+2).to_i32())
+                let h=4.4+0.34*(n%19).to_f64()
+                let top=MapPin{x:p.x,y:p.y-h*0.2725*v.zoom}
+                let radius=std.f64.max(0.50,(0.54+0.065*((n>>8)%12).to_f64())*v.zoom)
+                let leaf=bcn_dye(palette[key%8],0x10171b,l)
+                if v.zoom>=1.25 {
+                    la_brush(mut g,d,v,p,top,v.zoom*0.134,bark,210,false)
+                }
+                la_oval(mut g,d,top,radius,radius*0.93,brighten(leaf,190),247)
+                let high=MapPin{x:top.x-l.shift.x*radius*0.27,y:top.y-0.31*radius}
+                la_oval(mut g,d,high,radius*0.80,radius*0.63,leaf,222)
+                if v.zoom>=3.0 {
+                    let q=MapPin{x:high.x+0.35*radius,y:high.y-0.2*radius}
+                    la_oval(mut g,d,q,radius*0.38,radius*0.41,brighten(leaf,295),204)
+                }
+            } else if kind==1 {
+                let top=MapPin{x:p.x,y:p.y-1.94*v.zoom}
+                if v.zoom>1.2 {la_brush(mut g,d,v,p,top,0.061*v.zoom,iron,231,false)}
+                if glow>0 {
+                    let sodium=(key%5)<3
+                    let bulb=if sodium {0xffc17eu32} else {0xffe1b4}
+                    bcn_pool(mut g,d,p,std.f64.max(1.3,v.zoom*3.36),bulb,glow*95/256)
+                    bcn_pool(mut g,d,top,std.f64.max(1.3,v.zoom*0.67),0xffdda0,glow*121/256)
+                }
+                if v.zoom>1.5 || glow>0 {
+                    let r=std.f64.max(0.68,v.zoom*0.123)
+                    la_oval(mut g,d,top,r,r,lamp,247*reach/256)
+                }
+            } else if kind==6 && v.zoom>=5.0 {
+                let a=key.to_f64()*std.f64.PI/128.0
+                let q=la_xy(LaView{},0.94*std.f64.cos(a), -0.94*std.f64.sin(a),0.0)
+                let x=(q.x-640.0)*v.zoom
+                let y=(q.y-416.0)*v.zoom
+                la_brush(mut g,d,v,MapPin{x:p.x-x,y:p.y-y},MapPin{x:p.x+x,y:p.y+y},
+                    0.20*v.zoom,bark,236,false)
+            } else if kind==8 && v.zoom>=2.0 {
+                let top=MapPin{x:p.x,y:p.y-0.91*v.zoom}
+                la_brush(mut g,d,v,p,top,0.067*v.zoom,iron,242,false)
+            }
+        }
+    }
+}

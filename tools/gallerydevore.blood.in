@@ -1,0 +1,65 @@
+namespace projector
+
+// The guided drive follows its own alignment. Use the same free-camera
+// floor, depth ordering and traffic as planetpaint at the Devore split.
+priv fn gallery_devore(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio,std.tasks.Tasks} {
+    if args.len()!=11 || args[2]!="462132" || args[3]!="3787335" || args[10]!="1000" {return 2}
+    let before=args[0]=="--devore-before"
+    let .Some(ms)=view_integer(args[1],TRIP_FIRST,TRIP_LAST) else {return 2}
+    let .Some(col)=view_integer(args[4],0,511) else {return 2}
+    let .Some(row)=view_integer(args[5],1,236) else {return 2}
+    let .Some(cols)=view_integer(args[6],32,512-col) else {return 2}
+    let .Some(rows)=view_integer(args[7],1,237-row) else {return 2}
+    let .Some(count)=view_integer(args[8],2,120) else {return 2}
+    let .Some(step)=view_integer(args[9],1,1000) else {return 2}
+    if count*cols*rows>1600000 {return 2}
+    let map=trip_files()
+    map.opposite=la_read("opposite.bin",OPP_BYTES)
+    if !trip_map_valid(map) || map.buildings.len()!=TRIP_BUILDING_BYTES ||
+        !i15_return_valid(map.north) || !opposite_valid(map.opposite) ||
+        map.wash.len()!=TRIP_WASH_BYTES || map.heights.len()!=TRIP_HEIGHT_BYTES ||
+        map.plants.len()!=TRIP_PLANT_BYTES || map.snow.len()!=0 {return 3}
+    let clip=MapBox{left:col.to_i32()*5,right:(col+cols).to_i32()*5,
+        top:row.to_i32()*7-1,bottom:(row+rows).to_i32()*7-1}
+    let q=planet_degrees(462132.0,3787335.0,PLANET_NEAR)
+    let plan=atlas_traffic_plan(map.route,map.opposite,q)
+    let .Some(p)=atlas_deck_plan(plan,map.north,true) else {return 3}
+    if !p.lens.north_decks || devore_view(p.lens)==before {return 3}
+    let state=AtlasDriveScene{}
+    let pool=AtlasRoadPool{}
+    let screen=Vec.filled(1280*832,0u32)
+    let moving=Vec.filled(1280*832,0u32)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(512*238,0u64)
+    let credit=" (c) OpenStreetMap contributors "
+    let right=(clip.bottom*2560+clip.right).to_u64()-2560*7-5*credit.len()
+    for i in 0i64..count {
+        let now=ms+step*i
+        if !atlas_drive_sheet(mut screen,mut state,map,q,now,now,[],0,Conditions{}) {return 4}
+        if !atlas_traffic_paint(mut moving,screen,map.route,map.opposite,mut pool,[],.Some(p),now,now) {return 5}
+        // Require projected northbound traffic in the crop inside the old
+        // station gap in every new frame, absent in the historical control.
+        let crossing=false
+        for j in 0u64..pool.n {
+            let item=pool.items[j]
+            let pass=item.pass
+            if item.back!=2 || pass.at<22125.0 || pass.at>=22995.0 || pass.alpha<=0 {continue}
+            let a=la_xy(item.eye,pass.ground.x,pass.ground.y,0.0)
+            let x=2.0*a.x
+            let y=2.0*a.y
+            if x>=clip.left.to_f64() && x<clip.right.to_f64() &&
+               y>=clip.top.to_f64() && y<clip.bottom.to_f64()-7.0 {
+                if !item.devore {return 5}
+                crossing=true
+            }
+        }
+        if crossing==before {return 5}
+        atlas_drive_occlude(mut moving,screen,state)
+        if convert(mut pixels,moving,mut keys)<0 || !ascii_frame(pixels) {return 6}
+        for j in 0u64..credit.len() {
+            ink_cell(mut pixels,right+5*j,7,glyph(credit.byte(j).to_i32()),0xd7d8d8,0x131521)
+        }
+        if !ascii_frame(pixels) || ppm_region("frame-${i}.ppm",pixels,clip)!=0 {return 7}
+    }
+    0
+}

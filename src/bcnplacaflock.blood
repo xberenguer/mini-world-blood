@@ -1,0 +1,146 @@
+namespace projector
+
+// Small, bounded encounters on the open oval. The 2026 Plaça de Nadal
+// festival occupies this area, so withhold the ordinary crossing there.
+priv fn placa_clear(t:VegasTime)->bool {
+    let day=placa_date(t)
+    day<20261219 || day>20261230
+}
+
+priv fn placa_crossing(ms:i64)->i32 {
+    (((ms-1798721300000+36500)%93000+93000)%93000).to_i32()
+}
+
+@derive(Copy)
+struct PlacaBird {
+    e:f64,n:f64,h:f64,de:f64,dn:f64,wing:f64,bob:f64
+}
+
+priv fn placa_bird(ms:i64,id:i32)->PlacaBird {
+    let mark=grain(id,39)
+    let b=grain(id,91)
+    let a=2.39996323*id.to_f64()
+    let radius=std.f64.sqrt(id.to_f64()+0.5)*0.56
+    let side=if id%2==0 {1.0f64} else { -1.0}
+    let age=placa_crossing(ms)
+    let lift=age-37400-mark%1640
+    let land=age-55700-b%3690
+    let duration=2030+mark%650
+    let out=std.f64.clamp(lift.to_f64()/duration.to_f64(),0.0,1.0)
+    let back=std.f64.clamp(land.to_f64()/duration.to_f64(),0.0,1.0)
+    let f=roof_curve(out)-roof_curve(back)
+    let hop=4.0*(out*(1.0-out)+back*(1.0-back))
+    let cruise=strip_wave_phase(ms,0.53+(mark%31).to_f64()*0.009)+a
+    let peck=std.f64.sin(strip_wave_phase(ms,3.23+(b%27).to_f64()*0.04)+a*2.0)
+    let beat=std.f64.sin(strip_wave_phase(ms,39.0+(b%41).to_f64()*0.23)+a)
+    let span=side*11.4
+    let s=5.2f64
+    let de=(span-0.085*s+0.28*radius*std.f64.cos(a))*f
+    let dn=(s+0.14*span+0.28*radius*std.f64.sin(a))*f
+    let dx=std.f64.cos(cruise)
+    let dy=std.f64.sin(cruise)
+    let face=if land<0 {side} else { -side}
+    PlacaBird{e:8.32+radius*std.f64.cos(a)+de+0.18*dx,
+        n: -20.70+radius*std.f64.sin(a)+dn+0.17*dy,
+        h:hop*(1.35+(b%125).to_f64()*0.01),
+        de:if hop>0.04 {0.92*face} else { -dy},
+        dn:if hop>0.04 {if land<0 {0.39f64} else { -0.39}} else {dx},wing:beat*hop,
+        bob:(1.0-hop)*(0.5+0.5*peck)}
+}
+
+priv fn placa_bird_ink(mut g:[u32],d:[u16],p:PlacaView,land:[u8],l:BasinLight,b:PlacaBird,id:i32,power:i32) {
+    let z=p.v.zoom
+    let h=bcn_height(land,b.e,b.n)-p.ref_z
+    let base=la_xy(p.v,b.e,b.n,h)
+    if !bcn_in(base,1.1*z+1.0) {return}
+    let day=[0x4b5261u32,0x8a929d,0x717688,0x68697a,0x343843,0xc7c3bb,0x434c57]
+    let ink=bcn_dye(day[(id%7).to_u64()],0x11111b,l)
+    let bar=bcn_dye(0x302c39,0x11121a,l)
+    let pale=bcn_dye(0xb3b8c3,0x383139,l)
+    let top=la_xy(p.v,b.e,b.n,h+b.h+0.14)
+    if l.strength>0 {
+        let shade=pacific_cast(top,b.h+0.14,p.v,l)
+        la_oval(mut g,d,shade,z*0.065,z*0.039,0x302836,power*l.strength/145)
+    }
+    // 32–34 cm bill to tail, 62 cm fully extended wings. Below
+    // street detail a moving cluster survives longer than any one bird.
+    let tail=la_xy(p.v,b.e-0.175*b.de,b.n-0.175*b.dn,h+b.h+0.13)
+    let head=la_xy(p.v,b.e+0.15*b.de,b.n+0.15*b.dn,h+b.h+0.24-0.174*b.bob)
+    la_brush(mut g,d,p.v,tail,head,z*0.047,ink,power,false)
+    if b.h>0.06 {
+        let r=0.31*std.f64.sqrt(1.0-0.82*b.wing*b.wing)
+        for sign in [ -1.0f64,1.0] {
+            let edge=la_xy(p.v,b.e-sign*r*b.dn,b.n+sign*r*b.de,h+b.h+0.14+b.wing*0.275)
+            la_brush(mut g,d,p.v,top,edge,z*0.043,pale,power,false)
+            la_brush(mut g,d,p.v,top,edge,z*0.019,bar,power*3/4,false)
+        }
+    }
+    if z>=14.0 {
+        la_oval(mut g,d,top,z*0.036,z*0.027,ink,power)
+        la_oval(mut g,d,head,z*0.019,z*0.019,bar,power)
+    }
+}
+
+priv fn placa_cross(mut g:[u32],d:[u16],p:PlacaView,land:[u8],l:BasinLight,
+        a:MapPin,b:MapPin,age:i32,id:i32,power:i32) {
+    if age<0 || power<=0 {return}
+    let x=b.x-a.x
+    let y=b.y-a.y
+    let span=std.f64.sqrt(x*x+y*y)
+    let along=(1.17+0.009*(id%19).to_f64())*age.to_f64()*0.001
+    if along>=span {return}
+    let dx=x/span
+    let dy=y/span
+    let e=a.x+along*dx
+    let n=a.y+along*dy
+    let site=bcn_lift(p.v,bcn_height(land,e,n)-p.ref_z)
+    if !bcn_in(la_xy(site,e,n,0.0),p.v.zoom+2.0) {return}
+    let shift=std.f64.min(along,span-along)
+    let weight=std.f64.min(1.0,shift/3.3)
+    let q=PortAxis{e:e,n:n,de:dx,dn:dy,length:span,ident:id,width:0.0,start:0,tag:0}
+    braude_walk(mut g,d,site,l,q,id,std.f64.sin(4.45*along),(weight*power.to_f64()).to_i32())
+}
+
+priv fn placa_visitors(mut g:[u32],d:[u16],p:PlacaView,land:[u8],l:BasinLight,t:VegasTime,ms:i64) {
+    let z=p.v.zoom
+    if z<1.6 || (t.hour>=2 && t.hour<6) {return}
+    let power=std.f64.min(246.0,70.0*(z-1.6)).to_i32()
+    let weekend=t.weekday==0 || t.weekday==6
+    let n=if t.hour<7 || t.hour>=23 {6i32} else if weekend {24} else {18}
+    let rim=[( -87.0f64,43.0f64, -59.0f64,58.0f64),( -59.0,58.0, -11.0,85.0),(23.0,66.0,81.0,3.0),
+        (64.0, -32.0,30.0, -79.0),( -39.0, -43.0, -17.0, -78.0),( -87.0,43.0, -59.0,3.0)]
+    for id in 0i32..n {
+        let (ax,ay,bx,by)=rim[(id%6).to_u64()]
+        let u=MapPin{x:ax,y:ay}
+        let v=MapPin{x:bx,y:by}
+        let cycle=(12000.0+830.0*std.f64.sqrt((ax-bx)*(ax-bx)+(ay-by)*(ay-by))).to_i64()+171*id.to_i64()
+        let age=(((ms+grain(id,5721).to_i64())%cycle+cycle)%cycle).to_i32()
+        let forward=id%12<6
+        placa_cross(mut g,d,p,land,l,if forward {u} else {v},if forward {v} else {u},age,id+7,power)
+    }
+    if !placa_clear(t) {return}
+    let centre=placa_pin(p,land,3.16,1.1)
+    if !bcn_in(centre,19.8*z+2.0) {return}
+    let colony=placa_pin(p,land,8.32, -20.70)
+    if z>4.0 && bcn_in(colony,7.9*z+2.0) {
+        let birds=lamp_fade(t.sun_up+30000,95000)*std.f64.min(256.0,(z-4.0)*32.0).to_i32()/256
+        if birds>0 {
+            for i in 0i32..40 {
+                placa_bird_ink(mut g,d,p,land,l,placa_bird(ms,i),i,birds)
+            }
+        }
+    }
+    // Way 1170417189 runs in from the south toward the centre.
+    // A pair crosses the birds' resting area just as the flock splits.
+    let trigger=placa_crossing(ms)-33400
+    placa_cross(mut g,d,p,land,l,MapPin{x:12.0,y: -31.0},MapPin{x:3.0,y:1.0},trigger,9,power)
+    placa_cross(mut g,d,p,land,l,MapPin{x:11.20,y: -31.20},MapPin{x:2.2,y:0.8},trigger-730,8,power)
+    let a=MapPin{x: -38.36,y: -29.82}
+    let b=MapPin{x:41.64,y:31.18}
+    let age=(placa_crossing(ms)+25400)%93000
+    placa_cross(mut g,d,p,land,l,a,b,age,3,power)
+    if weekend || (t.hour>=10 && t.hour<=20) {
+        placa_cross(mut g,d,p,land,l,MapPin{x:a.x+0.44,y:a.y-0.56},
+            MapPin{x:b.x+0.44,y:b.y-0.56},age-765,2,power)
+    }
+}

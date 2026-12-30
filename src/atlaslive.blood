@@ -37,6 +37,7 @@ const PLACE_I15_BAKER:i64=132
 const PLACE_I15_BARSTOW:i64=133
 const PLACE_I15_VICTORVILLE:i64=134
 const PLACE_I15_CAJON:i64=135
+const PLACE_BARCELONA:i64=136
 
 // Metres along the signed I15B path. Look up the actual position using
 // the same survey as the drive. Zoom is still the ordinary city lens.
@@ -54,7 +55,7 @@ fn atlas_empty_drive()->TripMap {
         streets:Vec.filled(0,0u8),buildings:Vec.filled(0,0u8)}
 }
 
-fn atlas_code(code:i64)->bool {code>=PLACE_EARTH && code<=PLACE_I15_CAJON}
+fn atlas_code(code:i64)->bool {code>=PLACE_EARTH && code<=PLACE_BARCELONA}
 
 @derive(Copy)
 struct AtlasLook {
@@ -72,7 +73,7 @@ struct AtlasSession {
     road_pool:AtlasRoadPool=AtlasRoadPool{}
     road_scene:AtlasDriveScene=AtlasDriveScene{},road_sheet:bool=false,hidden:i32=0
     road_plan:Option<AtlasTraffic>=.None,road_tick:i64= -1
-    orbit:LaOrbit=LaOrbit{}
+    orbit:LaOrbit=LaOrbit{},bcn:BcnAtlas=BcnAtlas{}
     input:AtlasInput=AtlasInput{},chart:Vec<u8>,map:LaSurvey,scene:LaScene
     surveyed:bool=false,land:LaStream=LaStream{},last:i64= -1,refresh:i64= -1,base:Vec<u32>=Vec.filled(0,0u32)
     // Only a complete flat LA frame leaves matching surface pixels and keys.
@@ -129,7 +130,8 @@ fn atlas_camera(code:i64)->AtlasInput {
     else if code==PLACE_LA_ICE {p.pose.town=LaView{east: -2136.0,north: -1032.0,zoom:1.0}}
     else if code==PLACE_LA_BOWL {p.pose.town=LaView{east: -4207.0,north: -4353.0,zoom:1.0}}
     else if code==PLACE_LA_WILCOX {p.pose.town=LaView{east:10750.973,north: -2052.009}}
-    if code!=PLACE_EARTH {p.pose.globe=planet_town(p.pose.town)}
+    if code==PLACE_BARCELONA {p.pose.globe=bcn_sphere(LaView{},p.pose.globe.ms)}
+    else if code!=PLACE_EARTH {p.pose.globe=planet_town(p.pose.town)}
     p
 }
 
@@ -137,7 +139,11 @@ fn atlas_load(mut a:AtlasSession)->bool needs {std.sys.Fs,std.sys.Stdio} {
     if a.chart.len()==0 {
         let chart=la_read("earth.bin",EARTH_FILE)
         if !earth_valid(chart) {std.sys.Stdio.eprintln("Atlas · unavailable Earth survey");return false}
-        a.chart=move chart
+        a.chart=earth_with_relief(move chart,la_read("earth-relief.bin",EARTH_RELIEF_FILE))
+        bcn_load(mut a.bcn)
+        if a.bcn.area.len()>0 || a.bcn.raw.len()>0 {
+            std.sys.Stdio.eprintln("Atlas · Barcelona · regional ${a.bcn.area.len()>0} · city ${a.bcn.raw.len()>0}")
+        }
         let southwest=la_read("pacific.bin",PACIFIC_SIZE)
         if pacific_valid(southwest) {
             a.regional=move southwest
@@ -187,13 +193,16 @@ fn atlas_load(mut a:AtlasSession)->bool needs {std.sys.Fs,std.sys.Stdio} {
 }
 fn atlas_open(mut a:AtlasSession,code:i64)->bool needs {std.sys.Fs,std.sys.Stdio} {
     if !atlas_code(code) || code==PLACE_VEGAS || !atlas_load(mut a) {return false}
-    if code!=PLACE_EARTH && !a.surveyed {return false}
-    if code>=PLACE_I15_JEAN && !a.drive_ready {return false}
+    if code==PLACE_BARCELONA {
+        if !bcn_size(a.bcn.raw.len()) {return false}
+    } else if code!=PLACE_EARTH && !a.surveyed {return false}
+    let highway=code>=PLACE_I15_JEAN && code<=PLACE_I15_CAJON
+    if highway && !a.drive_ready {return false}
     a.began= -1
     a.flight=PlanetFlight{}
     a.was_map=false
     a.input=atlas_camera(code)
-    if code>=PLACE_I15_JEAN {a.input.pose.globe=atlas_road_destination(code,a.drive.route)}
+    if highway {a.input.pose.globe=atlas_road_destination(code,a.drive.route)}
     a.last= -1
     a.refresh= -1
     a.scene.stamp= -1

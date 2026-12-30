@@ -20,6 +20,9 @@ Times follow Las Vegas. The [illustrated Strip and street survey](BROWSER.md) sh
 - [Rio](GALLERY.md#the-strip) — Look west across I-15 after dark for violet and blue light climbing both curved towers.
 - [Bellagio lake](STRIP-LIGHTS.md#quiet-water-and-working-fountains) — Try 9 p.m. for sweeping white jets and reflections. The [show times](../DATA.md#local-simulation) follow Bellagio’s schedule.
 - [Paris Eiffel Tower](parisiron.md) — From sunset through midnight, watch five minutes of color and white flashes on the hour and half hour. The midnight start is modeled.
+- [Red Rock Resort](REDROCK.md) in Summerlin follows the bend above the pool. Compare morning and afternoon at the new west valley stop.
+- [Circa](FREMONT-HOTELS.md) on West Fremont keeps its blue facade, the Plaza dome and Golden Nugget lettering through the regional zoom.
+- [Strip roof lights](../src/stripred.blood) use two red records in the [FAA daily obstruction file](https://www.faa.gov/air_traffic/flight_info/aeronav/digital_products/dailydof/) reviewed December 30, 2026. Look near the Trump roof (32-020050) and Luxor apex (32-000190) at night. Each mark approximates the combined light at the top. Exact lamp counts, timing, brightness and operating status are unknown, so both marks are steady.
 - [Luxor](LANDMARKS.md#shape-and-light) — From sunset, the white beam shines for about eight hours. Blue pyramid edges last until dawn.
 - [Mandalay Bay and W](desertpanels.md) — At night, watch light travel along the gold tower strips in an estimated 18-second cycle.
 - [Welcome sign](WELCOME.md) — After dark on the south Strip, warm bulbs chase around the white diamond every 4.8 seconds.
@@ -142,7 +145,7 @@ Times are local to Las Vegas. **Scheduled** marks published dates or hours, **Re
 
 - [Fremont Street Experience](../src/northwalktime.blood) · **Scheduled** — Hourly shows from 18:00 through 02:00 draw modeled arrivals and departures along the mall.
 - [Container Park shops](NORTHWALK.md) · **Scheduled** — Foot traffic follows retail hours of 11:30–20:00 Mon–Thu, 11:00–21:00 Fri–Sat and 11:00–20:00 Sun.
-- [Downtown Container Park](NORTHWALK.md) · **Scheduled** — The Mantis draws a modeled sunset gathering Wed–Sun. Dec 27, 2026 has a special 16:30–23:00 window.
+- [Downtown Container Park](NORTHWALK.md) · **Scheduled** — The Mantis draws a modeled sunset gathering Wed–Sun. Dec 27 and 30, 2026 have a special 16:30–23:00 window.
 - [East Fremont photographers](NORTHWALK.md) · **Model** — Walkers pause opposite the Mantis for 7–16 seconds before rejoining the sidewalk.
 - [Jackpot at the Llama Lot](FESTIVAL.md) · **Scheduled** — Dec 26–27, 2026, early entry at 16:30 and eight outdoor sets each night from 17:00 to 01:00.
 - [Llama Lot changeovers](../src/festival.blood) · **Scheduled** — On Dec 27, 2026 the 17:22 handoff runs straight through, then the stage pauses from 23:35 to 23:45 before the final set.

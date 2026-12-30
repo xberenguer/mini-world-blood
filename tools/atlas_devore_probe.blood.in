@@ -1,0 +1,136 @@
+namespace projector
+
+// Public-data check for the I-15 / I-215 split. No survey files, real
+// vehicles or screenshots are stored by this probe.
+priv fn devore_gap(a:MapPin,b:MapPin)->f64 {
+    let x=a.x-b.x
+    let y=a.y-b.y
+    std.f64.sqrt(x*x+y*y)
+}
+
+priv fn devore_continuity(opp:[u8],north:[u8])->bool {
+    for i in 0u64..34 {
+        let p=i15_return_point(north,944+i)
+        let k=DEVORE_MAIN[2+i]
+        if std.f64.abs(p.east-k.1)>0.006 || std.f64.abs(p.north-k.2)>0.006 {return false}
+    }
+    for i in [0u64,36] {
+        let k=DEVORE_MAIN[i]
+        let o=fleet_pin(opp,k.0,2)
+        let p=devore_main(opp,k.0)
+        if std.f64.abs(o.east-p.east)>0.001 || std.f64.abs(o.north-p.north)>0.001 ||
+            std.f64.abs(o.de-p.de)>0.000001 || std.f64.abs(o.dn-p.dn)>0.000001 {return false}
+    }
+    // Walk the split, the two lanes and the merge at 25 cm. Verify the
+    // three through centres and both trailer paths including their axles.
+    for seed in [0i32,1] {
+        let prev=devore_heavy(opp,21624.75,seed)
+        let old=devore_main(opp,21624.75)
+        for i in 0i32..=13480 {
+            let q=21625.0+0.25*i.to_f64()
+            let a=devore_main(opp,q)
+            let x=MapPin{x:a.east,y:a.north}
+            let p=devore_heavy(opp,q,seed)
+            let d=devore_gap(prev,p)
+            if d<0.215 || d>0.285 || devore_gap(x,p)<3.62 {return false}
+            for lane in -1i32..=1 {
+                let side=3.66*lane.to_f64()
+                let last=MapPin{x:old.east+old.dn*side,y:old.north-old.de*side}
+                let next=MapPin{x:a.east+a.dn*side,y:a.north-a.de*side}
+                let step=devore_gap(last,next)
+                if step<0.21 || step>0.29 {return false}
+            }
+            if q>=22125.0 && q<22995.0 {
+                if opposite_lanes(q,2)!=0 || devore_gap(x,p)<20.0 {return false}
+                let truck=AtlasTicket{leg:3,lane:1,truck:true,h2:108}
+                if fleet_placement(truck,q).y!=0.0 || devore_placement(truck,q).y!=1.0 {return false}
+            }
+            if q>21666.0 && q<24953.0 {
+                let pose=devore_rig(opp,TripPass{at:q,seed:seed,truck:true})
+                if std.f64.abs(devore_gap(pose.rear,pose.hitch)-15.4)>0.00001 ||
+                    std.f64.abs(devore_gap(pose.hitch,pose.nose)-4.6)>0.00001 {return false}
+            }
+            prev=p
+            old=a
+        }
+    }
+    true
+}
+
+pub fn main()->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let route=la_read("i15-route.bin",I15_BYTES)
+    let north=la_read("i15-return.bin",I15_RETURN_BYTES)
+    let streets=la_read("i15-streets.bin",TRIP_STREET_BYTES)
+    let opp=la_read("opposite.bin",OPP_BYTES)
+    if !atlas_drive_valid(route,streets) || !i15_return_valid(north) || !opposite_valid(opp) {return 1}
+    if !devore_continuity(opp,north) {return 2}
+    let links=atlas_width_index(opp)
+    let replaced=0i32
+    for id in 0u64..212074 {
+        if !devore_replaces(id) {continue}
+        let kind=basin_pair(streets,581108+id*8)>>13
+        if kind!=2 && kind!=4 {return 3}
+        replaced+=1
+    }
+    if replaced!=104 || devore_replaces(111612) || devore_replaces(111679) {return 4}
+    for r in 321u64..389 {if !devore_replaces(width_record(opp,r)&262143) {return 5}}
+    let base=Vec.filled(1280*832,0u32)
+    let moving=Vec.filled(1280*832,0u32)
+    let save=Vec.filled(1280*832,0u32)
+    let keys=Vec.filled(512*238,0u64)
+    let pix=Vec.filled(2560*1664,0u32)
+    let pool=AtlasRoadPool{}
+    let cars=0u64
+    let trucks=0u64
+    for z in [0.45f64,0.70,1.0] {
+        let q=planet_degrees(462132.0,3787335.0,PLANET_NEAR/z)
+        let plan=atlas_traffic_plan(route,opp,q)
+        let .Some(p)=atlas_deck_plan(plan,north,true) else {return 6}
+        let .Some(old)=atlas_deck_plan(plan,[],true) else {return 7}
+        let .Some(unpaired)=atlas_deck_plan(plan,north,false) else {return 8}
+        if !devore_view(p.lens) || devore_view(old.lens) || devore_view(unpaired.lens) {return 9}
+        let rows=[0u64;896]
+        pool.n=0
+        fleet_assemble(mut pool,mut rows,opp,[],old,1798567200000,3,22126.0,22994.0,133.494,315069.035)
+        if pool.n!=0 {return 10}
+        for ms in [1798567200000i64,1798542000000] {
+            for c in mut base {c=0}
+            let (light,_)=trip_light(ms,p.lens.v)
+            let span=atlas_drive_lower(mut base,route,streets,p.lens,ms,ms,[],light,256,opp,links,[])
+            atlas_drive_upper(mut base,route,p.lens,[],span,light,256,[],[],0)
+            let replay=false
+            for tick in [0i64,1000,29000,55000,81000,107000,0] {
+                if !atlas_traffic_paint(mut moving,base,route,opp,mut pool,[],.Some(p),ms,ms+tick) {return 11}
+                let changed=0u64
+                for j in 0u64..pool.n {
+                    let item=pool.items[j]
+                    let pass=item.pass
+                    if item.back!=2 || pass.at<22125.0 || pass.at>=22995.0 {continue}
+                    if !item.devore || pass.alpha<=0 {return 12}
+                    let pos=la_xy(p.lens.v,pass.ground.x,pass.ground.y,0.0)
+                    let k=std.f64.round(pos.y).to_u64()*1280+std.f64.round(pos.x).to_u64()
+                    if k>=base.len() || base[k]==0 {return 13}
+                    if pass.truck {trucks+=1} else {cars+=1}
+                    if moving[k]!=base[k] {changed+=1}
+                }
+                if changed==0 {return 14}
+                if tick==0 {
+                    if convert(mut pix,moving,mut keys)<0 || !ascii_frame(pix) {return 15}
+                    if replay {
+                        for k in 0u64..moving.len() {if moving[k]!=save[k] {return 16}}
+                    } else {
+                        copy_pixels(mut save,0,moving,0,moving.len())
+                        replay=true
+                    }
+                } else if tick==1000 {
+                    let difference=0i32
+                    for k in 0u64..moving.len() {if moving[k]!=save[k] {difference+=1}}
+                    if difference<3 {return 17}
+                }
+            }
+        }
+    }
+    if trucks==0 || cars==0 {return 18}
+    std.sys.Stdio.eprintln("Devore PASS | 104 pieces | 2 branches | ${cars} passenger and ${trucks} heavy samples | day and night, printable rewind")
+    0
+}

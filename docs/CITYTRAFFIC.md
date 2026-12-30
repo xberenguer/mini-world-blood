@@ -50,6 +50,12 @@ retained parts of a network. Many other streets remain empty.
   the existing four ground openings, finite overpass masks, vehicle
   lamps and solar car shadows. No streetlights or fixed casts are added.
 
+## Use the published numerical layer
+
+The [optional public road pair](world/PUBLIC-ROADS.md) provides the approved
+VUC1 file and OPP2 for another desktop. Use the offline verifier to check
+both hashes. The original extracts and signed-way audit remain local.
+
 ## Build and integrate
 
 Run with Python 3.11+ and private paths. Outputs must be new files.
@@ -59,7 +65,7 @@ python3 -BS tools/terrain/city_traffic.py "$LEDGER" "$NDOT" "$DEMAND" "$OUT/city
 python3 -BS tools/terrain/test_city_traffic.py "$OUT/city-traffic.bin" "$OUT/city-traffic.tsv"
 ```
 
-The private little-endian file has a 96-byte header, 48-byte route
+The little-endian VUC1 file has a 96-byte header, 48-byte route
 records, Q64 points with millisecond clocks, controls, 168 hourly u16
 bookings per route and a deck trailer. Require 395348 bytes, CRC32C
 3967389971 of the payload and SHA-256

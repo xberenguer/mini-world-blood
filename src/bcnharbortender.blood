@@ -1,0 +1,77 @@
+namespace projector
+
+// A representative small service launch, from an unobserved club slip
+// to the Drassanes landing. The endpoints follow measured berthing
+// lines, the course is fitted to clear the piers, bridge and ferry.
+// No AIS track or trip is asserted. Decimetre coordinates as BH_TRANSIT.
+const BH_TENDER:[i16;42]=[
+    9140,-12695,0,9094,-12773,91,9078,-12855,174,9201,-12926,316,9237,-13093,487,
+    9234,-13285,679,9152,-13445,859,9169,-13614,1029,9121,-13720,1145,
+    8935,-13714,1331,8126,-13581,2151,7778,-13513,2506,7519,-13362,2805,7421,-13305,2919
+]
+
+priv fn bh_tender_run(t:VegasTime,ms:i64)->BhRide {
+    let tick=60*t.minute+t.second
+    // The inbound leg leaves before the next opening. Reference the
+    // upcoming hour early enough to include the whole approach.
+    let next=tick>=3420
+    let h=(t.hour+(if next {1i32} else {0}))%24
+    if h<9 || h>20 {return BhRide{}}
+    let time=tick.to_f64()+(ms%1000).to_f64()*0.001-(if next {3600.0} else {0.0})
+    let reverse=h%2==0
+    let s=67.9+(time-75.0)*(if reverse { -1.45f64} else {1.45})
+    let gap=std.f64.min(s,291.9-s)
+    let ease=std.f64.max(0.0,gap+12.0)
+    let smooth=if gap>=12.0 {gap} else {ease*ease/48.0}
+    let range=if s<145.95 {smooth} else {291.9-smooth}
+    BhRide{active:true,reverse:reverse,progress:range/291.9,rate:std.f64.min(1.0,ease/24.0)}
+}
+
+priv fn bh_tender(mut g:[u32],d:[u16],land:[u8],q:BhLight,ink:MarinaInk,t:VegasTime,ms:i64) {
+    if !bcn_in(bh_span_xy(q, -61.0,0.0,0.0),59.0*q.v.zoom+2.0) {return}
+    let ride=bh_tender_run(t,ms)
+    let h=bh_follow(BH_TENDER,2919.0*ride.progress,100.0,ride.reverse,7.2,2.35)
+    let rise=bh_float(ms,699,7.2)
+    let water=q
+    water.ref=q.ref-rise.heave
+    let mid=bh_pin(water,h,0.0,0.0)
+    if !bcn_in(mid,4.0*q.v.zoom+3.0) || bcn_surf_site(land,h.e,h.n)!=6 {return}
+    let paint=bh_finish(q,ink,h.beam)
+    let b=bh_boat(water,h,1,699)
+    let power=paint.gain
+    let size=0.68*q.v.zoom
+    if ride.rate>0.0 {marina_wake(mut g,d,q.v,b,paint,(power.to_f64()*ride.rate).to_i32())}
+    // Symmetric fender and low wheelhouse, with the same silhouette
+    // during dwell and at the instant of a change in running direction.
+    let a=bh_at(water,h, -0.45,0.0,0.58)
+    let z=bh_at(water,h,0.45,0.0,0.58)
+    let rim=twilight(0xe58d3a,0x553e2e,q.k)
+    la_brush(mut g,d,q.v,a,z,size,rim,power,false)
+    bh_deck(mut g,d,water,h, -0.40,0.40,0.32,0.11,0.78,rim,paint.keel,power)
+    bh_deck(mut g,d,water,h, -0.19,0.19,0.27,0.78,2.35,paint.deck,paint.glass,power)
+    if ride.rate>0.0 {marina_lights(mut g,d,q.v,b,paint,ms,power)}
+}
+
+test "Barcelona harbor launch passes only between fully open leaves in either direction" {
+    let t=VegasTime{}
+    for hour in [9i32,10,14,20] {
+        let previous=0.0f64
+        let checks=0i32
+        for i in 0i32..=480 {
+            let when=3600*hour-180+i
+            t.hour=when/3600
+            t.minute=(when/60)%60
+            t.second=when%60
+            let run=bh_tender_run(t,0)
+            let s=291.9*run.progress
+            if std.f64.abs(s-67.9)<19.0 {
+                checks=checks+1
+                assert bh_gate(t,0).angle==1.0
+            }
+            assert s>=0.0 && s<=291.91 && run.rate>=0.0 && run.rate<=1.0
+            if i!=0 {assert std.f64.abs(s-previous)<1.451}
+            previous=s
+        }
+        assert checks>24 && previous==(if hour%2==0 {0.0} else {291.9})
+    }
+}

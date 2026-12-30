@@ -11,12 +11,13 @@ const region = ['20261228b','20261228c'].includes(regionVersion) && typeof dialo
 const destinations = [
   [13, 'City tour', 3], [10, 'Central Strip', 1], [11, 'South Strip', 1],
   [14, 'The STRAT', 2], [22, 'Fontainebleau', 2], [15, 'Fremont Street', 2],
+  [34, 'Circa - West Fremont', 2],
   [12, 'Harry Reid Airport', 1], [25, 'Allegiant Stadium', 3], [24, 'UNLV', 2],
   [16, 'Town Square', 3], [17, 'Sunset Park', 3], [18, 'Silverton', 3],
   [19, 'South Point', 3], [33, 'Silverado Ranch Park', 3], [23, 'Cactus Garden', 3],
   [31, 'St John the Baptist', 3], [32, 'Spanish Trail', 4],
   [26, 'North Las Vegas Airport', 4], [27, 'Springs Preserve', 4], [28, 'Lake Sahara', 4],
-  [29, 'Las Vegas Ballpark', 5], [30, 'Desert Shores', 5]
+  [29, 'Las Vegas Ballpark', 5], [35, 'Red Rock Resort Spa - Summerlin', 5], [30, 'Desert Shores', 5]
 ];
 for (const [code, name] of destinations) place.add(new Option(name, code));
 
