@@ -1,0 +1,95 @@
+namespace projector
+
+// Recreation doubles. Elapsed ms, along/across/above sand in
+// centimetres, and the player making contact (4 means sand). A rally
+// starts behind the service line. The final return rolls under the net.
+const BEACH_CONTACT:[(i32,i16,i16,i16,i16);18]=[
+    (    0,-788,-137,120,0), (  950,-790,-146,146,0),
+    ( 1730,-810,-145,225,0), ( 3010, 483,-128, 89,2),
+    ( 4090, 201, 128,204,3), ( 5250,  82,-140,272,2),
+    ( 6040,-480,-190, 77,0), ( 7220,-180, 160,208,1),
+    ( 8410, -87,-131,274,0), ( 9210, 649, 178, 11,4),
+    ( 9580, 715, 210, 11,4), ( 9730, 728, 216, 11,4),
+    (11500, 728, 216, 11,3), (12200, 688, 203, 73,3),
+    (14200, 299, 115, 11,3), (16450,-530,-144, 11,4),
+    (17200,-563,-152, 11,0), (17850,-616,-139,112,0)]
+
+// Foot anchors at the same instants for the two teams.
+// Each side covers its own half, including while retrieving the ball.
+const BEACH_RALLY_FEET:[(i16,i16,i16,i16,i16,i16,i16,i16);18]=[
+    (-840,-137,-296, 151, 565,-182, 526, 173),
+    (-840,-146,-296, 148, 558,-181, 526, 176),
+    (-835,-145,-283, 144, 551,-180, 523, 172),
+    (-645,-165,-248, 148, 535,-128, 387, 145),
+    (-550,-185,-265, 149, 335,-169, 230, 128),
+    (-585,-202,-294, 185, 104,-140, 212, 114),
+    (-535,-190,-246, 184, 217,-126, 272, 123),
+    (-321,-192,-200, 160, 358,-167, 359, 161),
+    (-110,-131,-213, 131, 399,-165, 417,  40),
+    (-190,-147,-280, 158, 434,-160, 521, 128),
+    (-249,-152,-275, 157, 416,-148, 552, 147),
+    (-273,-158,-288, 150, 420,-150, 570, 155),
+    (-410,-120,-318, 155, 489,-162, 765, 216),
+    (-446,-130,-336, 140, 504,-173, 739, 203),
+    (-536,-132,-202, 183, 520,-193, 350, 115),
+    (-618,-146,-226, 163, 536,-176, 465, 162),
+    (-614,-152,-254, 156, 557,-179, 511, 177),
+    (-672,-139,-266, 145, 564,-182, 525, 175)]
+
+@derive(Copy)
+struct VolleyRally {
+    ax:f64=0.0,ay:f64=0.0,z:f64=0.0
+    i:u64=0,j:u64=0,f:f64=0.0,mirror:f64=1.0
+    last:i32=0,next:i32=0,elapsed:i32=0,remaining:i32=0
+}
+
+priv fn volley_rally(t:i32,mirror:f64)->VolleyRally {
+    let i=0u64
+    while i+1<BEACH_CONTACT.len() {
+        let (then,_,_,_,_)=BEACH_CONTACT[i+1]
+        if t<then {break}
+        i+=1
+    }
+    let j=(i+1)%BEACH_CONTACT.len()
+    let (a,x,y,z,m)=BEACH_CONTACT[i]
+    let (b,u,w,h,k)=BEACH_CONTACT[j]
+    let dt=t-a
+    let rest=(if j==0 {19900i32} else {b})-t
+    let f=dt.to_f64()/(dt+rest).to_f64()
+    let flight=i>=1 && i<=10
+    let across=if i==14 {f*(1.61-0.61*f)} else if flight {f} else {roof_curve(f)}
+    let height=if flight {0.000004905*dt.to_f64()*rest.to_f64()} else {0.0f64}
+    VolleyRally{ax:0.01*(x.to_f64()+across*(u-x).to_f64()),
+        ay:0.01*mirror*(y.to_f64()+across*(w-y).to_f64()),
+        z:0.01*(z.to_f64()+across*(h-z).to_f64())+height,
+        i:i,j:j,f:roof_curve(f),mirror:mirror,last:m.to_i32(),next:k.to_i32(),elapsed:dt,remaining:rest}
+}
+
+priv fn volley_feet(i:u64,player:i32)->(f64,f64) {
+    let (a,b,c,d,e,f,g,h)=BEACH_RALLY_FEET[i]
+    if player==0 {return (a.to_f64()*0.01,b.to_f64()*0.01)}
+    if player==1 {return (c.to_f64()*0.01,d.to_f64()*0.01)}
+    if player==2 {return (e.to_f64()*0.01,f.to_f64()*0.01)}
+    (g.to_f64()*0.01,h.to_f64()*0.01)
+}
+
+@derive(Copy)
+struct VolleyStance {
+    x:f64=0.0,y:f64=0.0,arm:f64=0.0,stride:f64=0.0,bend:f64=0.0,jump:f64=0.0
+}
+
+priv fn volley_stance(r:VolleyRally,player:i32)->VolleyStance {
+    let (x,y)=volley_feet(r.i,player)
+    let (u,w)=volley_feet(r.j,player)
+    let a=if r.last==player {r.elapsed} else {20000i32}
+    let b=if r.next==player {r.remaining} else {20000i32}
+    let reach=if a+b<20000 && (r.i==0 || r.i>10) {1.0f64}
+        else {roof_curve(1.0-std.num.min(a,b).to_f64()/410.0)}
+    let strike=if r.i==5 || r.i==8 {a} else if r.j==5 || r.j==8 {b} else {20000i32}
+    let jump=std.f64.max(0.0,0.48-0.000004905*strike.to_f64()*strike.to_f64())
+    let bend=reach*roof_curve((1.17-r.z)/1.06)
+    let dist=std.f64.sqrt((u-x)*(u-x)+(w-y)*(w-y))
+    let stride=std.f64.sin(r.f*dist*4.9)*std.f64.sin(r.f*3.141592654)
+    VolleyStance{x:x+r.f*(u-x),y:(y+r.f*(w-y))*r.mirror,jump:jump,
+        arm:reach,stride:stride,bend:bend}
+}
