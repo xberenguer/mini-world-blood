@@ -1,0 +1,87 @@
+namespace projector
+
+// Check both callers of lane_point at the existing ticket-relative clocks.
+// An outer or inner count is referenced to an end, a middle one to its cut.
+test "I-15 north splice keeps six ticket contacts and both first-chord headings" {
+    let road=freeway_path()
+    let contacts=[880i64,141504,810,121241,-87406,87500]
+    let xs=[535i32,1389,715,1210,625,1300]
+    let runs=[14i32,14,15,14,15,15]
+    let middle=i15_middle_times(road)
+    for lane in 2i32..8 {
+        let i=(lane-2).to_u64()
+        let side=lane%2
+        let dir=if side==0 {1.0} else { -1.0}
+        let p=RoadPoint{x:0.0,y:0.0,dx:0.0,dy:0.0}
+        if lane>=6 {
+            let stamp=1798600000000i64
+            let clock=i15_middle_clock(side,stamp+contacts[i],stamp)
+            assert clock==if side==0 {1240} else {1456}
+            p=i15_middle_point(road,middle,clock,side)
+        } else {
+            let times=[0i32;37]
+            for j in 1u64..37 {
+                let seconds=path_len(road,3*j-3)*1000.0/lane_pace(lane).to_f64()
+                times[j]=times[j-1]+std.f64.round(seconds*1000.0).to_i32()
+            }
+            let at=if side==0 {contacts[i].to_i32()} else {times[36]-contacts[i].to_i32()}
+            let j=if at<=times[1] {0u64} else {1u64}
+            let f=(at-times[j]).to_f64()/(times[j+1]-times[j]).to_f64()
+            p=lane_point(road,3*j,f,dir,freeway_offset(lane),1.4)
+            assert j==1 || vehicle_margin(road,3*j,f)>=8.0
+        }
+        assert std.f64.abs(p.y)<0.006 && std.f64.abs(p.x-xs[i].to_f64()/64.0)<0.002
+        assert p.dy*dir>0.97 && std.f64.abs(p.dx/p.dy-runs[i].to_f64()/68.0)<0.0001
+    }
+}
+
+// Lateral offsets move y on a diagonal. Compare lane x at equal road
+// rows, crossing the first chord boundary at a different time per lane.
+priv fn splice_row_x(path:[i32],dir:f64,off:f64,y:f64)->f64 {
+    let k=if lane_point(path,0,1.0,dir,off,1.4).y>=y {0u64} else {3u64}
+    let lo=0.0f64
+    let hi=1.0f64
+    for _ in 0..24 {
+        let mid=(lo+hi)*0.5
+        if lane_point(path,k,mid,dir,off,1.4).y<y {lo=mid} else {hi=mid}
+    }
+    lane_point(path,k,hi,dir,off,1.4).x
+}
+
+test "I-15 splice retains lane order and unchanged illustration past the first approach" {
+    let path=freeway_path()
+    for side in 0i32..2 {
+        let dir=if side==0 {1.0} else { -1.0}
+        for row in 0i32..=360 {
+            let y=row.to_f64()/8.0
+            let a=splice_row_x(path,dir,5.1,y)
+            let b=splice_row_x(path,dir,3.45,y)
+            let c=splice_row_x(path,dir,1.8,y)
+            assert dir*(b-a)>1.28 && dir*(c-b)>1.28
+        }
+        for k in [0u64,3,6] {
+            for j in 0i32..=256 {
+                let f=j.to_f64()/256.0
+                let a=lane_point(path,k,f,dir,5.1,1.4)
+                let b=lane_point(path,k,f,dir,3.45,1.4)
+                let c=lane_point(path,k,f,dir,1.8,1.4)
+                assert dir*(b.x-a.x)>0.0 && dir*(c.x-b.x)>0.0
+                for off in [5.1f64,3.45,1.8] {
+                    let old=lane_point(path,k,f,dir,off,0.0)
+                    let p=lane_point(path,k,f,dir,off,1.4)
+                    assert p.y==old.y && dir*p.dy>0.9
+                    assert std.f64.abs(p.dx*p.dx+p.dy*p.dy-1.0)<0.000001
+                    if p.y>=45.0 {
+                        assert p.x==old.x && p.dx==old.dx && p.dy==old.dy
+                    } else if p.y>=0.0 {
+                        let d=dir*(17.0+10.0*p.y/47.0-p.x)
+                        assert d>1.78 && d<8.70
+                    }
+                }
+            }
+        }
+    }
+    let other=lane_point(path,0,1.0,1.0,3.0,1.4)
+    let old=lane_point(path,0,1.0,1.0,3.0,0.0)
+    assert other.x==old.x && other.y==old.y
+}

@@ -75,3 +75,22 @@ Reference totals are 273,468 retained ways, 1,594,510 nodes, 2,023,017 ordered r
 - Rank 1 covers residential, service, unclassified and living streets. Rank 2–7 follows valley_roads. Rank 0 retains separate context, including tracks, paths and inactive highway classes. Direction bits 1 and 2 mean increasing and decreasing source order for the reported access scope. Zero means held. Check access and the original tags even if directions are nonzero. An ordinary class default does not prove public access.
 - The original access column preserves the mode-specific classification of this survey. **Check `rules.resident_evidence(tags)` separately on both nodes and ways.** The subtag `private=residents` can appear even without `access=private`. It describes intended use. It cannot override a motor ban, locked gate, time restriction or other constraint. Neither private status nor a keypad establishes actual passage. Always inspect `passage` and raw tags at intermediate nodes.
 - `turns.members` is ordered JSON of `[role,type,id]` triples. Retain via-way chains, exceptions and conditional restrictions. Validate that each via belongs to the actual path before applying it. Hold ambiguous or detached references. The census preserves source inconsistencies and supplies no travel demand, timing, route or authorization.
+
+## Downtown I-15
+
+With the pinned offline Q64 road census, run from the repository root
+
+```sh
+python3 -m tools.neighborhood.north_freeway valley.sqlite i15-north.bin
+python3 -m unittest tools.neighborhood.test_north_freeway
+```
+
+The optional desktop VFI1 companion has six lanes, 10,174 knots and
+171,132 bytes. Check SHA-256
+`1465bd9aac0ab655d2488fdd69c6e16c95875becee72e4233747bde853e05284`
+before staging it beside the matched survey. The compiler records
+deck groups along the paths. Each new split is interpolated on the
+existing chord to avoid a sudden heading change at a bridge.
+Coordinates derive from © OpenStreetMap contributors under ODbL 1.0.
+The private build inputs and binary are excluded from source control.
+See [the replay and coverage limits](../../docs/ROADCHECKS.md#downtown-i-15).

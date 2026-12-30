@@ -155,3 +155,33 @@ On I-710 near Willow, check SB links 3332–3336 and NB links 3441–3447 agains
 **Holiday replays.** Civil time selects an order. Motion time advances the vehicle. Test one millisecond before, at and after a boundary both by continuous replay and seeking with a different motion phase. A reopening can admit new vehicles but cannot put a previously barred car halfway along a street. Keep eligible upstream vehicles, confirmed detours and unaffected crossing roads intact. Verify the south Strip, Aria, downtown and the Deuce separately. For the downtown Fremont routes, test both whole and half-step pans near (−1540, −3212) and UTC ms 1798804800000. Vehicles committed to a diversion before the release must not jump to the straight road when the barriers fade. Repeat while holding the dial and walking backward through the turn. At Russell keep the eligible approach cars visible through the eight-second fade. The Vegas reopening times are assumptions for replay until actual road clearance is confirmed. Do not claim live dispatch, speed observations or a controller feed.
 
 For the 2026–27 [Music Center orders](https://www.musiccenter.org/visit-explore/visit-explore/parking-directions/) and [Grand Park exceptions](https://grandparkla.org/nyela), use Pacific time and exclude the end instant. Spring from Temple to First uses Dec 28 at 6 AM to the expected Jan 1 at 10 PM. The additional order runs Dec 30 at 5 PM through Jan 1 at 6 AM. It covers Broadway and Hill from Temple to 2nd, First from Grand to Main, and Spring and Olive from First to 2nd. Narrow Conrad access does not permit ordinary traffic on those links. Preserve the open arms and distinguish the street order from the party hours. Check 10 Spring edges, 136 additional local edges and 30 Broadway edges. At First/Broadway compare the same movement tick in all states, then rewind. Verify actual release times, detour counts and authorized access before extending the schedule.
+
+## Downtown I-15
+
+Run `projector --road-check` with the local VFI1 survey available and look
+for **Downtown I-15 | six continued lanes**. A missing file leaves the
+ordinary map usable. A failed attachment cannot supply a passing continuity
+review. See [the offline build](../tools/neighborhood/README.md#downtown-i-15).
+
+Previously the outer routes stopped at the old city boundary, while the
+interior street survey left motorways to the illustrated Strip. That kept
+the freeway dark through Charleston and the Spaghetti Bowl. The six through
+lanes now carry the Strip ticket, vehicle paint and clock across row 0.
+The first bend keeps the original elapsed times and lines up the pavement,
+the car centers and the lamp headings. At a diagonal compare the lanes at
+the same road row. At grade separations sample the upper deck footprint
+before drawing the lower car or its lights.
+
+For a repeatable check, use `--zoom-views 1798603704330 -1562 -2467 128
+1798603709330 -1562 -2467 128`. Compare both directions on both sides
+of the crossing after ASCII conversion. Repeat by day and at wider views.
+The extension adds neither a fixed pool of light nor a cast shadow.
+
+The original departure rates remain modeled. Two useful independent
+checks are NDOT [0030092](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0030092.pdf)
+between Charleston and downtown (a partial week in 2023) and
+[0031210](https://gis.dot.nv.gov/TrafficInformation/ATR/ANN%20HOURLY%20TRINA/2023/0031210.pdf)
+north of Sahara (annual 2025). They cover different cuts and years.
+A vehicle counted at both should count once in a fleet. Ramp movements,
+through bookings beyond the north survey limit and exact lane volumes
+remain unresolved. The northern end still fades at row −1664.
