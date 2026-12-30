@@ -20,6 +20,66 @@ Ship dimensions, occupancy, loading, tide swing, launch routes, turns and schedu
 
 See [the shared water palette](PORTSEA.md) for depth-band attribution, dates, overlap and rendering checks.
 
+## Passenger routes and channel calibration
+
+[San Pedro Berth 95](https://portoflosangeles.org/business/terminals/passenger/catalina)
+and [Long Beach Catalina Landing](https://catalinaexpress.com/long-beach-port/)
+are the starting points. The approach curves follow OpenStreetMap ways
+[160300230](https://www.openstreetmap.org/way/160300230),
+[160300231](https://www.openstreetmap.org/way/160300231) and
+[46737576](https://www.openstreetmap.org/way/46737576), consulted at the
+same UTC survey time. The model adjusts the tip of each route to leave
+room to turn clear of the pier. Only the part inside the harbor survey
+is rendered. Offshore traffic fades at the mapped water edge.
+
+The pinned geometry also supplies seven water polygons adjoining the mouths
+of the LA River, Dominguez Channel and local marinas. The coastline alone
+closed off 1.56 km of the Long Beach route. The generator now joins
+those polygons before subtracting the surveyed islands and pier footprints.
+The 2026-12-30 check found 64 water rings and at most 34 scanline cuts.
+The fixed array allows 40. The same water mask constrains the local AIS
+packer and the shared ferry model.
+
+The [operator timetable](https://catalinaexpress.com/schedule-fares/)
+published for October 20, 2026 through March 31, 2027 supplies the
+Pacific departure windows. It includes a Friday evening change, a
+Thanksgiving exception, and separate San Pedro legs via Two Harbors.
+Return times use approximate published passage lengths. Outside those
+dates the pattern is illustrative. There is no live reservation, delay
+or cancellation feed. The larger crossing uses a twin hull and separated
+jet wash informed by the [operator fleet](https://catalinaexpress.com/about-us/fleet/).
+Hulls, deck layouts, paint, lighting, pier turn times and offshore
+approaches are representative. An observed passenger vessel with an
+unknown hull form keeps the generic passenger silhouette.
+
+The table below counts center crossings in the **filtered 2026-09-30 UTC
+archive**. Each west-to-east line joins opposing mapped breakwater tips.
+Moving a center onto the line and continuing across counts once. Speed is
+the median speed over ground at the start of the crossing segment. An
+individual vessel can contribute repeatedly. The count represents transits. The passenger class includes more
+services than the two model ferries. The table describes a single day,
+subject to reception gaps and geometry rejection.
+
+| Gate | Class | In | Out | Median length × beam, m | Median m/s |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Angels | Cargo | 5 | 3 | 317.5 × 44.5 | 4.45 |
+| Angels | Tanker | 1 | 2 | 186 × 23 | 4.10 |
+| Angels | Passenger | 13 | 10 | 32 × 7 | 7.90 |
+| Angels | Tow and tug | 9 | 7 | 30 × 11 | 3.40 |
+| Angels | Pilot | 10 | 9 | 17 × 5 | 11.20 |
+| Queens | Cargo | 2 | 5 | 272 × 35 | 4.00 |
+| Queens | Tanker | 2 | 1 | 244 × 42 | 2.90 |
+| Queens | Passenger | 7 | 7 | 44 × 12 | 9.20 |
+| Queens | Tow and tug | 2 | 3 | 32 × 12 | 2.60 |
+| Queens | Pilot | 2 | 1 | 21 × 6 | 9.10 |
+
+Each pilot launch, assist tug and passenger hull uses its gate's median
+dimensions. The pilot speed follows its carrier during a transfer.
+The negative-time cargo legs continue through the offshore activity
+bands to the southern edge. These are modeled connectors beyond the
+charted fairways. The reported speeds only describe this sample and
+are distinct from [published port speed rules](https://portoflosangeles.org/kmedia/getmedia/032862cd-8f0b-4167-8c50-9aa149c34e1f/2026-pola-mariners-guide#page=45).
+
 ## Reproduce the coast
 
 Use Python 3.12 with Shapely and pyproj in a local environment. Run from the repository root. A normal check compares the generated source to Git. Add `--write` only to refresh a reviewed survey.
@@ -44,7 +104,13 @@ python3 tools/terrain/port_observations.py archive "$work/harbor.json" \
   "${RUNTIME:?}/port-traffic.bin" --input "$work/day.csv.zst" --utc 2026-09-30T00:00:00Z
 ```
 
-A local 2026-09-30 check produced 111,229 segments from 119 supported tracks. Seeking all 86,400 seconds found at least one supported vessel in 86,398 seconds and a peak of 74 at once. These counts describe coverage of the filtered file. They do not measure total vessel activity. AIS can locate the antenna away from the center. Stable moored reports use a median with a bounded cross-deck adjustment. Unsupported hull positions and large report gaps are discarded. The maximum gaps are 120 seconds under way and 390 seconds stopped. Hull identity, paint, decks, crew activity and cargo type remain illustrative.
+Generate a count-only aggregate comparison from the private daily pack.
+
+```sh
+python3 tools/terrain/port_profile.py "${RUNTIME:?}/port-traffic.bin"
+```
+
+A local 2026-09-30 check produced 111,511 segments from 119 supported tracks. Seeking all 86,400 seconds found at least one supported vessel in 86,398 seconds and a peak of 74 at once. These counts describe coverage of the filtered file. They do not measure total vessel activity. AIS can locate the antenna away from the center. Stable moored reports use a median with a bounded cross-deck adjustment. Unsupported hull positions and large report gaps are discarded. The maximum gaps are 120 seconds under way and 390 seconds stopped. Hull identity, paint, decks, crew activity and cargo type remain illustrative.
 
 ## Optional private current reports
 
@@ -71,9 +137,29 @@ python3 tools/terrain/port_receiver.py "$work/harbor.json" "${RUNTIME:?}" --live
 
 ```sh
 blood test --release --guard -k "Port traffic" -k "Cabrillo"
-python3 -m unittest discover -s tools/terrain -p 'test_port_observations.py'
+python3 -m unittest discover -s tools/terrain -p 'test_port_*.py'
 ```
 
 Fixed native views use `--la-view UTC_ms east_mm north_mm zoom_milli`. Exercise the daytime quays with `1798478546000 -1435000 -35780000 1950`, a night entrance with `1798514508000 -949000 -38165000 2700`, and LB 24 with `1798514508000 2230000 -32902000 3200`. Advance the night entrance by 30,000 ms, then return to the first instant for an identical frame. For an outbound launch alongside a cargo vessel, try LA at `1798569698000 -47000 -40520000 6600` and LB at `1798563838000 5457000 -42235000 6600`. For the pipework of the moored tanker at LA 159 try `1798478546000 -2657000 -32380000 6600`.
+
+For the first turn at Catalina Landing use
+`1798668069000 3611000 -32477000 6700` or
+`1798681869000 3611000 -32477000 6700` at night. For the twin bows
+at Queens Gate use `1798668896000 5040000 -36721000 6700`. The
+San Pedro vessel is visible at `1798649200000 -3140000 -33762000 6700`.
+The route checks sample all four hull corners and the center in the
+quantized water rings every seven seconds, both ways. They also cover the
+ninety-second landing swing, clock changes, carrier phases at Queens Gate,
+terminal holds, two seasonal exceptions, wakes and printable ASCII.
+
+The 2026-12-30 native check against the integrated yard renderer preserved
+both Berth 404 frames and Pier E. The pilot reference frames changed with
+the measured boat size. Review those at the original and +20 s times.
+At Catalina Landing the new water replaces a previously closed basin.
+At zoom 6.7, daylight mean luma rose from 91 to 106, dusk from 36 to 50,
+and night from 15 to 19. The fraction at luma 220 or higher changed by
+less than 0.06 percentage points. At zoom 0.95 the mean change was at
+most 3.0 luma units. These are whole-frame comparisons from the local
+before and integrated after builds. Other yard layers also differ.
 
 The native receiver has been exercised with constructed offline data. Actual reception, transmitter accuracy and availability depend on the operator. Future work should compare observed berth handling with licensed terminal records and improve vessel equipment from aggregate class information without publishing raw tracks.

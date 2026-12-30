@@ -69,7 +69,18 @@ def water(rows):
     # collision checks without inventing any width for linear piers.
     piers = [line(r) for r in tagged(rows, "man_made", "pier") if r["type"] == "way"]
     masks = [sh.Polygon(p.coords) for p in piers if p.is_ring]
-    shore = sh.intersection(ocean, sh.box(*EXTENT))
+    # The coastline crosses the mouths of the LA River, Dominguez
+    # Channel and some marinas. Follow the adjoining water polygons to
+    # the ferry terminal and the inner docks. Preserve every pier cutout.
+    mouths = {30824975, 156701907, 159447092, 428829748, 428829750, 428829751, 1198145465}
+    waterlines = {r["id"]: line(r) for r in tagged(rows, "natural", "water")
+                  if r["type"] == "way" and r["id"] in mouths}
+    if set(waterlines) != mouths or not all(p.is_ring for p in waterlines.values()):
+        raise ValueError("Check the inner basin inventory")
+    surface = sh.union_all([ocean, *(sh.Polygon(p.coords) for p in waterlines.values())])
+    if surface.geom_type != "Polygon" or not surface.is_valid:
+        raise ValueError("Check contiguity at river and marina mouths")
+    shore = sh.intersection(surface, sh.box(*EXTENT))
     return sh.difference(shore, sh.union_all(islands + masks + [breakwaters(rows)]))
 
 
@@ -104,7 +115,7 @@ def rings(surface, tolerance):
     for k in sorted(ranks):
         count += ranks[k]
         maximum = max(maximum, count)
-    if maximum > 32 or count != 0:
+    if maximum > 40 or count != 0:
         raise ValueError("Review scanline budget")
     print(f"{len(rings)} rings, {len(out) - len(rings)} points, up to {maximum} cuts per row")
     return out
