@@ -1,0 +1,106 @@
+namespace projector
+
+test "Barcelona Copa only swims in the five CET heats on Christmas 2026" {
+    let t=bcn_clock(COPA_START,LaView{})
+    assert t.year==2026 && t.month==12 && t.day==25
+    assert t.hour==11 && t.minute==0 && t.offset==60
+    let finish=bcn_clock(COPA_END,LaView{})
+    assert finish.hour==12 && finish.minute==15
+    for ms in [COPA_START-31536000000,COPA_START-86400000,COPA_START-1,
+            COPA_END,COPA_END+86400000,COPA_START+31536000000] {
+        assert copa_heat(ms).size==0
+    }
+    let total=0i32
+    for i in 0u64..5 {
+        let ms=COPA_START+i.to_i64()*900000
+        let heat=copa_heat(ms)
+        assert heat.index==i && heat.age==0 && heat.size>0
+        assert copa_heat(ms+899999).index==i
+        let last=[0i64;10]
+        let finish=[0i64;10]
+        for j in 0i32..heat.size {
+            let a=copa_start(heat.index,j)
+            let k=a.band.to_u64()
+            assert k<10 && a.launch>=0 && a.launch<169000
+            assert a.span>=137000 && a.launch+a.span<550000
+            if j>=10 {
+                assert a.launch-last[k]>2050
+                assert a.launch+a.span>finish[k]+2050
+            }
+            last[k]=a.launch
+            finish[k]=a.launch+a.span
+            total+=1
+        }
+    }
+    assert total==414 && copa_heat(COPA_START+3600000).size==277
+    assert copa_start(3,0).span==137000
+}
+
+// Test the whole published vessel centre line, regardless of when the
+// boat reaches it. This is stricter than spot-checking a single frame.
+priv fn copa_clear_course(p:CopaStroke,track:[i16],margin:f64)->bool {
+    let k=0u64
+    while k+5<track.len() {
+        let x=p.e-track[k].to_f64()*0.1
+        let y=p.n-track[k+1].to_f64()*0.1
+        let dx=(track[k+3].to_i32()-track[k].to_i32()).to_f64()*0.1
+        let dy=(track[k+4].to_i32()-track[k+1].to_i32()).to_f64()*0.1
+        let t=std.f64.clamp((x*dx+y*dy)/(dx*dx+dy*dy),0.0,1.0)
+        let de=x-t*dx
+        let dn=y-t*dy
+        if de*de+dn*dn<margin*margin {return false}
+        k+=3
+    }
+    true
+}
+
+test "Barcelona Copa stays clear of the turn marker, Rambla, launch and ferry" {
+    let buoy=copa_world(103.5,15.2)
+    assert std.f64.abs(buoy.x-842.188)<0.01 && std.f64.abs(buoy.y+1343.268)<0.01
+    for k in 0i32..10 {
+        let start=copa_route(k,0.0)
+        let finish=copa_route(k,1.0)
+        assert start.de>0.85 && finish.de< -0.85
+        assert finish.n>start.n+2.0
+        let prev=start
+        for j in 0i32..3001 {
+            let p=copa_route(k,j.to_f64()/3000.0)
+            let de=p.e-buoy.x
+            let dn=p.n-buoy.y
+            assert de*de+dn*dn>1.51*1.51
+            assert std.f64.abs(p.de*p.de+p.dn*p.dn-1.0)<0.00001
+            assert std.f64.abs(p.e-prev.e)<0.08 && std.f64.abs(p.n-prev.n)<0.08
+            assert p.de*prev.de+p.dn*prev.dn>0.99
+            assert copa_clear_course(p,BH_TENDER,9.0)
+            assert copa_clear_course(p,BH_TRANSIT,30.0)
+            // Nearest moving part of the bridge is still beyond the turn.
+            assert p.e<860.0
+            prev=p
+        }
+    }
+}
+
+test "Barcelona Copa moving strokes respect foreground depth and repeat after a seek" {
+    let entry=copa_start(3,0)
+    let p=copa_route(entry.band,0.5)
+    let q=CopaView{v:LaView{east:p.e,north:p.n,zoom:32.0},ref:0.0,k:256,alpha:256}
+    let g=Vec.filled(1280*832,0x124468u32)
+    let d=Vec.filled(1280*832,65535u16)
+    let a=Vec.filled(g.len(),0x124468u32)
+    let b=Vec.filled(g.len(),0x124468u32)
+    let t=COPA_START+2700000+68500
+    copa_marker(mut g,d,q,t)
+    copa_swim(mut g,d,q,p,entry,68500,256)
+    for i in 0u64..g.len() {assert g[i]==0x124468;d[i]=0}
+    copa_swim(mut a,d,q,p,entry,68500,256)
+    copa_swim(mut b,d,q,p,entry,68800,256)
+    copa_swim(mut g,d,q,p,entry,68500,256)
+    let ink=0i32
+    let changes=0i32
+    for i in 0u64..g.len() {
+        assert g[i]==a[i]
+        if g[i]!=0x124468 {ink+=1}
+        if g[i]!=b[i] {changes+=1}
+    }
+    assert ink>=40 && changes>=10
+}
