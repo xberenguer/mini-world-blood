@@ -1,0 +1,138 @@
+namespace projector
+
+test "LA Claremont current and historical weeks, lunch, weekends and rain" {
+    let t=la_location_date(1784147700000,33.75306, -118.13416)
+    let a=RegionAir{}
+    let m=PortMetSample{}
+    let s=clar_clock(t,a,m)
+    assert s.day==20260715 && s.station==1.0 && s.rinse>0.6 && s.lessons==1.0
+    assert s.wind==0.0 && s.flags.x==0.0 && s.flags.y==0.0
+    t.hour=12
+    let lunch=clar_clock(t,a,m)
+    assert lunch.station==0.0 && lunch.rinse>0.6 && lunch.lessons==1.0
+    t.hour=9
+    t.minute=0
+    assert clar_clock(t,a,m).station==0.0
+    t.minute=3
+    assert clar_clock(t,a,m).station==1.0 && clar_clock(t,a,m).lessons==0.0
+    t.hour=16
+    assert clar_clock(t,a,m).station==0.0 && clar_clock(t,a,m).lessons==0.0
+    t.hour=14
+    let gust=PortMetSample{wind:PortMetWind{at:1,direction:270.0,speed:6.6,gust:7.1}}
+    let breeze=clar_clock(t,RegionAir{north: -15.0},gust)
+    assert breeze.wind==1.0 && breeze.flags.x>0.27 && breeze.flags.y< -0.18
+    assert breeze.station==1.0 && breeze.lessons==1.0
+    for bad in [RegionAir{sky:Conditions{rain:true}},RegionAir{sky:Conditions{storm:true}},
+            RegionAir{sky:Conditions{wet:5}},RegionAir{east:13.5}] {
+        let off=clar_clock(t,bad,m)
+        assert off.station==0.0 && off.rinse==0.0 && off.lessons==0.0
+    }
+    gust.wind.gust=18.0
+    assert clar_clock(t,a,gust).station==0.0
+    t.weekday=0
+    assert !clar_term(t)
+    t.weekday=6
+    assert !clar_term(t)
+    t.weekday=3
+    t.day=4
+    assert !clar_term(t)
+    for term in [(2023i32,626i32,804i32),(2024,624,802),(2025,623,801),(2026,622,731),(2027,621,730)] {
+        t.year=term.0
+        t.weekday=1
+        t.day=term.1%100
+        t.month=6
+        assert clar_term(t)
+        t.day-=1
+        t.weekday=0
+        assert !clar_term(t)
+        t.weekday=5
+        t.month=term.2/100
+        t.day=term.2%100
+        assert clar_term(t)
+        t.weekday=1
+        t.month=8
+        t.day=7
+        assert !clar_term(t)
+    }
+}
+
+test "LA Claremont clear of ramp, restroom and station through each trip" {
+    let prev=clar_wash(0)
+    for i in 0i32..=7600 {
+        let age=i*10
+        let r=clar_wash(age)
+        assert r.u>= -7.5 && r.u<= -0.45 && r.w>= -16.10 && r.w<= -1.10
+        let du=r.u-prev.u
+        let dw=r.w-prev.w
+        assert du*du+dw*dw<0.00016
+        if r.flow>0.0 {
+            assert r.w> -1.12 && r.u> -0.47 && r.arrival==1.0
+        }
+        if age>52000 {assert r.arrival==0.0}
+        if age>=63000 {assert r.water==0.0}
+        prev=r
+    }
+    let prev_trip=clar_transfer(175990)
+    for j in 0i32..17600 {
+        let age=j*10
+        let q=clar_transfer(age)
+        assert q.board-1.46> -54.32 && q.board+1.46< -39.58 && q.high>=0.13 && q.high<=0.79
+        assert std.f64.abs(q.board-prev_trip.board)<0.013 && std.f64.abs(q.high-prev_trip.high)<0.008
+        let du=q.u-prev_trip.u
+        let dw=q.w-prev_trip.w
+        assert du*du+dw*dw<0.0002
+        if q.u> -38.55 {assert q.w<= -0.8}
+        if q.w> -1.0 && q.w<1.7 && q.u< -38.55 {assert q.u> -39.0}
+        if q.board< -41.06 {assert q.power==1.0 && q.high>0.77 && std.f64.abs(q.u-q.board)<0.001}
+        if age>=51100 && age<=162600 {assert q.power==0.0 && q.board== -41.05 && q.high==0.13}
+        prev_trip=q
+    }
+    let wash=clar_wash(23750)
+    let leaving=clar_wash(36000)
+    assert wash.flow==1.0 && leaving.water>0.5 && leaving.flow==0.0
+    let p=clar_site(LaView{east:9657.0,north: -33491.0,zoom:32.0})
+    let eye=port_pin(p, -36.66,0.32,3.4)
+    for shadow in [( -70.0f64,0.32f64),( -12.0,0.32),( -36.66,20.0),( -36.66, -20.0)] {
+        let tip=port_pin(p,shadow.0,shadow.1,3.4)
+        let q=clar_deck_cast(p, -36.66,0.32,eye,tip)
+        let stop=port_pin(p,std.f64.clamp(shadow.0, -37.72, -33.84),std.f64.clamp(shadow.1, -0.97,6.88),3.4)
+        assert std.f64.abs(q.x-stop.x)<0.001 && std.f64.abs(q.y-stop.y)<0.001
+    }
+}
+
+test "LA Claremont masked foreground, clock replay and final ASCII" {
+    let ms=1784147690000i64
+    let v=LaView{east:9656.0,north: -33480.0,zoom:32.0}
+    let l=la_camera_sun(ms,v)
+    let a=Vec.filled(1280*832,0xbbac89u32)
+    let b=Vec.filled(a.len(),0xbbac89u32)
+    let c=Vec.filled(a.len(),0xbbac89u32)
+    let d=Vec.filled(a.len(),0u16)
+    let air=RegionAir{}
+    let met=PortMet{}
+    la_claremont(mut a,d,v,l,ms,RegionAir{sky:Conditions{storm:true}},met)
+    la_claremont(mut a,d,v,l,1784178780000,air,met)
+    la_claremont(mut a,d,v,l,0,air,met)
+    la_claremont(mut a,d,LaView{east:v.east,north:v.north,zoom:0.85},l,ms,air,met)
+    la_claremont(mut a,d,LaView{zoom:32.0},l,ms,air,met)
+    la_claremont(mut a,d[..20],v,l,ms,air,met)
+    for i in 0u64..a.len() {
+        assert a[i]==0xbbac89
+        if i%19==0 {d[i]=200}
+    }
+    la_claremont(mut a,d,v,l,ms,air,met)
+    la_claremont(mut b,d,v,l,ms+2100,air,met)
+    la_claremont(mut c,d,v,l,ms,air,met)
+    let delta=0i32
+    for i in 0u64..a.len() {
+        assert a[i]==c[i]
+        if d[i]!=0 {assert a[i]==0xbbac89 && b[i]==0xbbac89}
+        if a[i]!=b[i] {delta+=1}
+    }
+    assert delta>160 && delta<3200
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    assert project(mut pixels,a,mut keys,mut tiles)>0 && ascii_frame(pixels)
+    assert project(mut pixels,b,mut keys,mut tiles)>0 && ascii_frame(pixels)
+}

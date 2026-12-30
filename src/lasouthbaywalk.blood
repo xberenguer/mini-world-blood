@@ -1,0 +1,108 @@
+namespace projector
+
+// Final visibility only. LST1 tickets, spacing, controls and clocks
+// still belong to the original path. Test the unshifted graph pin
+// before blending the right-hand driving offsets at a junction.
+priv fn bay_walk_alpha(p:LaVehiclePin,a:MapPin,b:MapPin,half:f64)->f64 {
+    let x=b.x-a.x
+    let y=b.y-a.y
+    let len=std.f64.sqrt(x*x+y*y)
+    if len<0.10 || std.f64.abs(p.de*x+p.dn*y)<0.90*len {return 1.0}
+    let de=p.east-a.x
+    let dn=p.north-a.y
+    let along=(de*x+dn*y)/len
+    let side=std.f64.abs(de*y-dn*x)/len
+    // A legal continuation fades back in only after the car's rear
+    // has cleared the walk. A perpendicular crossing stays open.
+    let outside=std.f64.max( -along,along-len)
+    std.f64.max(roof_curve((outside-2.85)/6.0),roof_curve((side-half)/1.50))
+}
+
+priv fn bay_strand_span(north:f64)->(MapPin,MapPin) {
+    let lo=0u64
+    let hi=HERMOSA_PATH.len()-1
+    let y=(north+21000.0)*100.0
+    while lo+1<hi {
+        let k=(lo+hi)/2
+        if HERMOSA_PATH[k].2.to_f64()<=y {lo=k} else {hi=k}
+    }
+    let p=HERMOSA_PATH[lo]
+    let q=HERMOSA_PATH[hi]
+    (hermosa_local(p.1,p.2),hermosa_local(q.1,q.2))
+}
+
+// The survey can snap an OSM leg to the older regional centreline.
+// Project just the reviewed interval onto that line, leaving the
+// inland remainder of a shared record open.
+priv fn bay_walk_match(p:LaVehiclePin,a:MapPin,b:MapPin,half:f64,r:LaVehiclePin)->f64 {
+    let direct=bay_walk_alpha(p,a,b,half)
+    if direct<=0.0 {return 0.0}
+    let left=r.de*(a.x-r.east)+r.dn*(a.y-r.north)
+    let right=r.de*(b.x-r.east)+r.dn*(b.y-r.north)
+    let c=MapPin{x:r.east+left*r.de,y:r.north+left*r.dn}
+    let e=MapPin{x:r.east+right*r.de,y:r.north+right*r.dn}
+    std.f64.min(direct,bay_walk_alpha(p,c,e,3.85))
+}
+
+priv fn bay_street_alpha(roads:[u8],key:u64,tier:u64,p:LaVehiclePin)->f64 {
+    if roads.len()!=LA_REGIONAL_ROAD_BYTES ||
+            (key<212811 || key>213373) && (key<248476 || key>249119) ||
+            tier!=(if key==212811 {4u64} else {5}) {return 1.0}
+    let at=LA_REGIONAL_START+6*key
+    let low=std.bytes.load_u32_le(roads,at)
+    let high=roads[at+4].to_u32()+256*roads[at+5].to_u32()
+    let tile=if key<220000 {268u64} else {300}
+    let packed=key.to_u32()|(tile.to_u32()<<20)
+    // Way 34547387 turns inland at the north end of Hermosa's
+    // promenade. The final few metres meet the steps (46582863).
+    // A snap can put the turn on either side of the LRS1 joint.
+    if key==248872 && low==0xde163368 && high==0x598 ||
+            key==248794 && low==0xe4563368 && high==0x4be && p.north>= -19392.30 {
+        let path=la_highway_pin(roads,packed,0.0)
+        let turn=MapPin{x: -15546.73,y: -19392.29}
+        let steps=MapPin{x: -15533.70,y: -19391.81}
+        if key==248794 {return bay_walk_alpha(p,turn,steps,2.0)}
+        return bay_walk_match(p,turn,steps,2.0,path)
+    }
+    let strand=hermosa_gap(key,tile,tier,low,high)
+    let plaza=key==213338 && low==0x3a7a1472 && high==0xeb5
+    let north=(key==249015 && low==0xc122f2d4 && high==0x7e6) ||
+        (key==249064 && low==0xb52532b6 && high==0x8bc) ||
+        (key==249088 && low==0xadae7a30 && high==0x94c)
+    let eleven=key==249057 && low==0xc4e1c2e6 && high==0x894
+    let thirteen=key==249119 && low==0xdaa532b6 && high==0x9dc
+    if !strand && !plaza && !north && !eleven && !thirteen {
+        for rec in HERMOSA_STREETS {
+            if rec.0>key {break}
+            if rec.0!=key || rec.1!=low || rec.2!=high || rec.9&1!=0 {continue}
+            let start=hermosa_local(rec.3,rec.4)
+            let end=hermosa_local(rec.5,rec.6)
+            let ref=la_highway_pin(roads,packed,0.0)
+            return bay_walk_match(p,start,end,rec.7.to_f64()*0.005+0.35,ref)
+        }
+        return 1.0
+    }
+    let ref=la_highway_pin(roads,packed,0.0)
+    let tail=la_highway_pin(roads,packed,1.0)
+    let a=MapPin{x:ref.east,y:ref.north}
+    let b=MapPin{x:tail.east,y:tail.north}
+    if strand {
+        let coarse=bay_walk_alpha(p,a,b,3.85)
+        if coarse<=0.0 || p.north<a.y-8.0 && p.north<b.y-8.0 ||
+                p.north>a.y+8.0 && p.north>b.y+8.0 {return coarse}
+        let walk=bay_strand_span(p.north)
+        return std.f64.min(coarse,bay_walk_alpha(p,walk.0,walk.1,4.0))
+    }
+    if plaza {
+        let edge=hb_axis( -151.6, -0.25)
+        return bay_walk_match(p,a,MapPin{x:edge.e,y:edge.n},5.0,ref)
+    }
+    // Dedicated Manhattan Beach promenade records. Do not close
+    // 249063, the short vehicular approach to the pier parking.
+    if north {return bay_walk_alpha(p,a,b,3.85)}
+    // Only the beach ends of 11th and 13th are covered here.
+    if eleven {
+        return bay_walk_match(p,hermosa_local( -80610,234726),hermosa_local( -77183,236006),2.8,ref)
+    }
+    bay_walk_match(p,hermosa_local( -90315,256449),hermosa_local( -87328,257657),2.8,ref)
+}
