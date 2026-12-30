@@ -1,0 +1,166 @@
+namespace projector
+
+// Independent full-directory check. This path never runs in animation.
+// Projected positions are not traffic counts. Keep the schedule,
+// currently traveling legs and final ASCII comparisons separate.
+fn home_check_knots(raw:[u8])->bool {
+    for i in 0u64..HOME_PAIRS {
+        for back in [false,true] {
+            let leg=home_leg(raw,i,back)
+            let at=leg.first
+            while at<=leg.last {
+                let x=rim_word(raw,at)
+                let y=rim_word(raw,at+4)
+                if x<VALLEY_TILE_LEFT*64 || x>=VALLEY_TILE_RIGHT*64 ||
+                        y<VALLEY_TILE_TOP*64 || y>=VALLEY_TILE_BOTTOM*64 {return false}
+                if at>leg.first {
+                    let time=home_mark_time(raw,at)-home_mark_time(raw,at-12)
+                    if time<=0 {return false}
+                    let dx=std.i32.abs(x-rim_word(raw,at-12)).to_i64()
+                    let dy=std.i32.abs(y-rim_word(raw,at-8)).to_i64()
+                    // At most 11 m/s at 0.39 samples/m plus rounding.
+                    if dx>1+(time*275)/1000 || dy>1+(time*275)/1000 {return false}
+                    if dx+dy==0 && raw[at-1]<128 {return false}
+                }
+                at+=12
+            }
+            if home_point(raw,leg,home_mark_time(raw,leg.last)/2).fade<=0 {return false}
+        }
+    }
+    true
+}
+
+fn home_check_at(mut f:HomeFleet,ms:i64,box:MapBox)->bool needs {std.sys.Stdio} {
+    home_visible(mut f,box,ms,false)
+    let leaving=0i32
+    let work=0i32
+    let errand=0i32
+    let returning=0i32
+    let checksum=0i64
+    for trip in f.now.active {
+        let age=ms-trip.begin
+        let leg=HomeLeg{first:trip.first,last:trip.last}
+        let p=home_point(f.raw,leg,age)
+        if p.fade==0 || !rim_in_box(p.p,box) {continue}
+        checksum+=trip.car.to_i64()
+        if trip.back {returning+=1} else {leaving+=1}
+        if trip.kind==HOME_DUTY {work+=1}
+        if trip.kind==HOME_ERRAND {errand+=1}
+    }
+    let n=f.visible.len().to_i32()
+    if leaving+returning!=n {return false}
+    for v in f.visible {checksum-=v.car.ticket}
+    if checksum!=0 {return false}
+    std.sys.Stdio.eprintln("Residential sample | ${ms} | out ${leaving} | returning ${returning} | work ${work} | errands ${errand} | outings ${n-work-errand} | total ${n}")
+    true
+}
+
+fn home_district()->MapBox {
+    let n=777i32
+    let x=region_origin(350,RIDGE_LEFT,RIDGE_RIGHT,1280,n)
+    let y=region_origin(2449,RIDGE_TOP,RIDGE_BOTTOM,832,n)
+    MapBox{left:VALLEY_TILE_LEFT+(x+30*n)/128,top:VALLEY_TILE_TOP+(y+41*n)/128,
+        right:VALLEY_TILE_LEFT+(x+1208*n)/128,bottom:VALLEY_TILE_TOP+(y+760*n)/128}
+}
+
+fn home_check_short(mut f:HomeFleet)->bool needs {std.sys.Stdio} {
+    if f.raw.len()!=HOME_FILE || f.events.len()==0 || f.cars.len()==0 {return false}
+    let box=home_district()
+    for ms in [1798595987928i64,1798558200000,1798539300000,1798625880000,1798595987928] {
+        if !home_check_at(mut f,ms,box) {return false}
+    }
+    true
+}
+
+// Older data installations remain valid. Once supplied, a missing
+// decoder, wrong version or corrupt payload must fail promotion.
+fn home_check_present()->bool needs {std.sys.Fs,std.sys.Stdio} {
+    try {
+        if !std.sys.Fs.exists("neighborhood-trips.bin")? {return true}
+    } catch {std.sys.IoError{..}=>return false}
+    let f=home_read()
+    home_check_short(mut f)
+}
+
+// Count complete bookings by their original local departure day. The
+// returning leg can occur the next day. Never count it as a new tour.
+fn home_week(f:HomeFleet,days:i32)->bool needs {std.sys.Stdio} {
+    let eligible=Vec.filled(HOME_PAIRS,0u32)
+    let total=0i64
+    let pairs=0i64
+    let jobs=0i64
+    let each=Vec.filled(HOME_PAIRS,0i32)
+    let dawn=0i32
+    let slots=0i32
+    for car in f.cars {
+        slots+=1
+        eligible[car.route.to_u64()]=1
+    }
+    let units=std.bytes.load_u32_le(f.raw,20).to_i64()*9424/10000000
+    for i in 0..days {
+        let d=home_date(vegas_january(2026)+361+i)
+        for n in mut each {n=0}
+        let outbound=0i32
+        let duty=0i32
+        let after=0i32
+        let late=0i32
+        for e in f.events {
+            if e.back {continue}
+            let wave=home_wave(e,d)
+            if wave<0 {continue}
+            let index=f.drivers[e.profile.to_u64()]
+            while index>=0 {
+                let c=f.cars[index.to_u64()]
+                index=c.next
+                let ms=home_booking(c,d,e.p,wave)
+                if ms<0 {continue}
+                let j=c.route.to_u64()
+                if each[j]==0 {eligible[j]+=1}
+                each[j]+=1
+                outbound+=1
+                if e.p.kind==HOME_DUTY {duty+=1}
+                if e.p.kind==HOME_OUTING {late+=1}
+                if ms+e.p.span.to_i64()*1000>=d.midnight+86400000 {after+=1}
+            }
+        }
+        let reach=0i32
+        for n in each {if n>0 {reach+=1}}
+        std.sys.Stdio.eprintln("Modeled departures | day ${d.id} | ${reach} routes | ${outbound} starts, ${duty} jobs, ${late} outings, ${after} reentries after midnight")
+        total+=outbound.to_i64()
+        if d.week==1 || d.week==64 {continue}
+        pairs+=outbound.to_i64()
+        jobs+=duty.to_i64()
+        dawn+=1
+    }
+    let have=0i32
+    let seen=0i32
+    for n in eligible {
+        if n>0 {have+=1}
+        if n>1 {seen+=1}
+    }
+    let den=units*dawn.to_i64()
+    if den==0 {return false}
+    let quiet=home_first_year(f,eligible)
+    std.sys.Stdio.eprintln("Residential reach | ${seen} active in sample | ${quiet} more in calendar year | ${have-seen-quiet} still quiet")
+    std.sys.Stdio.eprintln("Residential week | ${days} days | ${units} occupied estimate | ${slots} driver samples | ${have}/${HOME_PAIRS} plausible | ${seen} active | ${total} round trips | ${pairs*1000/den} tours and ${jobs*1000/den} work tours per 1000 occupied weekday")
+    total>0 && seen>0 && have==HOME_PAIRS.to_i32()
+}
+
+fn home_check()->u8 needs {std.sys.Fs,std.sys.Clock,std.sys.Stdio} {
+    let start=std.sys.Clock.now()
+    let f=home_read()
+    std.sys.Stdio.eprintln("Residential index us ${(std.sys.Clock.now()-start)/1000}")
+    if !home_check_short(mut f) {return 2}
+    if !home_check_knots(f.raw) {return 3}
+    if !home_week(f,7) {return 4}
+    if !home_intervals(mut f) {return 5}
+    let ms=1798595987928i64
+    let before=std.sys.Clock.now()
+    let count=0u64
+    for i in 0i64..240 {
+        home_clock(mut f,ms+HOME_WINDOW*i,false)
+        count+=f.now.active.len()
+    }
+    std.sys.Stdio.eprintln("Residential replay | 240 windows | ${count} candidates | ${(std.sys.Clock.now()-before)/240000} us per refresh")
+    0
+}
