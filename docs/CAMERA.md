@@ -38,6 +38,11 @@ back to your parked camera and the previous clock. If a survey is missing
 the app keeps the last view. The [replay and installation guide](world/DESKTOP.md#watch-a-takeoff)
 shows the matching Omarchy action and actual desktop frames.
 
+For the [mountain views](world/ATLASTERRAIN.md#mountain-detail-at-desktop-zoom),
+open the same menu and choose **Coyote Creek · Sierra Nevada**,
+**Panamint Range** or **Little Maria Mountains**. Each opens at 1×
+using your clock. Try daylight to see the folds in the slopes.
+
 ### Resuming a desktop view on macOS
 
 Both desktop launch modes start on the central Strip and wait for your input. The tour is opt-in. A launcher replacing a running app can pass the previous position with `./projector --desktop-live --at 6072 365`. Those coordinates open Sunset Park on a prepared valley map. The offline `--desktop` accepts the same option.
@@ -75,6 +80,12 @@ restore your prior clock and the regular 0.435× airport view, or choose
 **Last Vegas view** to return to your previous position. A manual clock
 change takes precedence. The normal 1× limit returns when you leave the
 replay unless you enabled city inspection for this session.
+
+For the [mountain views](world/ATLASTERRAIN.md#use-the-survey-offline),
+type `terrain` in Vegas Places or choose a single view with
+`python3 tools/vegas_places.py --go Panamint`. The other search terms
+are `Sierra` and `"Little Maria"`. These stops need `earth.bin` and
+`mojave.bin` alongside your regional Vegas maps. They work offline.
 
 If a destination is unavailable, the wallpaper keeps the current view and clock. The picker stays open with guidance after the request expires. The command line exits with an error. Release any held gesture, check the maps in the wallpaper’s working directory and restart it after adding files. Update both the projector and picker together. The same request format still works with older releases, but an older projector can acknowledge a request before checking coverage.
 

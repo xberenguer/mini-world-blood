@@ -1,5 +1,33 @@
 namespace projector
 
+// Independent UTM 11N coordinates of the public comparison frames.
+// When a matching section is mounted, prove the centre received its
+// measured daylight sample at the ordinary desktop's projected pitch.
+priv fn mac_mountain_check(a:AtlasSession,code:i64,now:i64)->bool {
+    let q=a.input.pose.globe
+    if !atlas_mountain(code) || a.input.mode!=code || q.alt!=PLANET_NEAR || a.inspection {return false}
+    let target=match code {
+        PLACE_SIERRA=>MapPin{x:367400.0,y:4023552.0},
+        PLACE_PANAMINT=>MapPin{x:500220.0,y:4026200.0},
+        _=>MapPin{x:691140.0,y:3752784.0}
+    }
+    let p=planet_utm(q)
+    if std.f64.abs(p.x-target.x)>3.0 || std.f64.abs(p.y-target.y)>3.0 ||
+            mojave_sun(mojave_sky(now),p.x.to_i32(),p.y.to_i32()).up<=0.0 {return false}
+    let x=(p.x-320000.0).to_i32()
+    let y=(4032000.0-p.y).to_i32()
+    let power=a.ground.terrain.ten.power
+    if power==0 {
+        return a.ground.terrain.fine.heights.len()!=MJF2_BYTES ||
+            a.ground.terrain.ten.absent[(y/16000*12+x/32000).to_u64()]
+    }
+    if power!=corridor_ten_weight(q.alt) || a.ground.terrain.ten.field.sources.len()!=1920 ||
+            a.ground.terrain.ten.field.codes.len()!=MJT_SLOTS*25600 {return false}
+    let (gain,w)=mjt_sample(a.ground.terrain.ten.field.codes,a.ground.terrain.ten.field.sources,
+        (2.0*(p.x-320000.0)+0.5).to_i32(),(2.0*(4032000.0-p.y)+0.5).to_i32(),power)
+    gain>0 && w==power
+}
+
 // A hidden diagnostic drives the real menus, desktop compositor and
 // presenter. No clock changes, place requests or test files leave the app.
 fn mac_atlas_proof(app:MacObject,layer:MacObject,rgb:u64,mut state:MacUploads,
@@ -23,7 +51,8 @@ fn mac_atlas_proof(app:MacObject,layer:MacObject,rgb:u64,mut state:MacUploads,
     let wall=1798715100000i64
     let count=0u64
     // Model a slow initial open, then follow the ordinary motion clock.
-    for when in [0i64,6000,14000,21000,24000,25000,26000,27000,28000] {
+    for when in [0i64,6000,14000,21000,24000,25000,26000,27000,28000,29000,30000,31000] {
+        if when>=29000 && a.ground.terrain.survey.len()!=MOJAVE_FILE {continue}
         let tag=match when {
             0=>LAX_REPLAY_PLACE,
             24000=>MAC_ATLAS_MENU+PLACE_LA_LAX,
@@ -31,30 +60,42 @@ fn mac_atlas_proof(app:MacObject,layer:MacObject,rgb:u64,mut state:MacUploads,
             26000=>MAC_ATLAS_MENU+PLACE_LA,
             27000=>MAC_ATLAS_MENU+PLACE_BARCELONA,
             28000=>MAC_ATLAS_MENU+PLACE_EARTH,
+            29000=>MAC_ATLAS_MENU+PLACE_SIERRA,
+            30000=>MAC_ATLAS_MENU+PLACE_PANAMINT,
+            31000=>MAC_ATLAS_MENU+PLACE_LITTLE_MARIA,
             _=>0i64
         }
         let elapsed=if when>0 {when+9000} else {0i64}
+        // Only this hidden harness supplies the gallery's sunlit clock.
+        let real=if when>=29000 {1798480800000i64} else {wall+elapsed}
         if tag!=0 {
             let at=Cocoa.index(world,tag)
             if at<0 {return false}
             Cocoa.choose(world,at)
-            mac_commands(mut nav,mut city,m,elapsed,wall+elapsed)
+            mac_commands(mut nav,mut city,m,elapsed,real)
         }
-        mac_atlas_select(mut a,mut survey,mut nav,mut city,wall+elapsed,elapsed)
+        mac_atlas_select(mut a,mut survey,mut nav,mut city,real,elapsed)
         if nav.world.missing || nav.world.place==0 || (tag!=0 && tag!=nav.world.place) {return false}
         let (other,ready)=mac_atlas_frame(mut a,survey,mut city,day,night,md,mn,rtc,
-            orders,edges,results,streets,wall+elapsed,elapsed)
+            orders,edges,results,streets,real,elapsed)
         if !other || !ready || !ascii_frame(a.scene.pixels) {return false}
         if when<24000 {
             if city.now!=LAX_REPLAY_START+when {return false}
             if when!=0 && !mac_check_rgb(mut first,a.scene.pixels,false) {return false}
             if when==0 {let _=mac_check_rgb(mut first,a.scene.pixels,true)}
         } else if !current_clock(city.dial) {return false}
+        if when>=29000 {
+            let code=tag-MAC_ATLAS_MENU
+            if city.now!=real || !mac_mountain_check(a,code,city.now) {return false}
+            let fine=a.ground.terrain.ten.power>0
+            std.sys.Stdio.eprintln("Atlas mountain check · ${code} · 1× · daylight · 10 m ${fine}")
+        }
         if !mac_present(mut state,layer,rgb,a.scene.pixels,a.scene.keys,1.0,.Check,mut timing) {return false}
         if when==0 {mac_atlas_started(mut nav,mut city.dial,wall+9000,9000)}
         std.sys.Stdio.eprintln("Atlas menu check · ${nav.world.place} · UTC ms ${city.now}")
         count+=1
     }
+    let mountains=a.ground.terrain.survey.len()==MOJAVE_FILE
     let back=Cocoa.index(world,MAC_ATLAS_MENU+PLACE_VEGAS)
     if back<0 {return false}
     Cocoa.choose(world,back)
@@ -62,8 +103,14 @@ fn mac_atlas_proof(app:MacObject,layer:MacObject,rgb:u64,mut state:MacUploads,
     mac_atlas_select(mut a,mut survey,mut nav,mut city,wall+40000,40000)
     stage_picture(mut state.rows,[])
     if nav.world.place!=0 || a.chart.len()!=0 || !current_clock(city.dial) || a.scene.pixels.len()!=0 {return false}
-    if city.pan.x!=x || city.pan.y!=y || count!=9 {return false}
-    std.sys.Stdio.eprintln("Atlas menu check · nine printable frames · LAX roll, lift, climb, five places, clock and camera return passed")
+    if city.pan.x!=x || city.pan.y!=y {return false}
+    if mountains {
+        if count!=12 {return false}
+        std.sys.Stdio.eprintln("Atlas menu check · twelve printable frames · LAX roll, lift, climb, eight places, clock and camera return passed")
+    } else {
+        if count!=9 {return false}
+        std.sys.Stdio.eprintln("Atlas menu check · nine printable frames · LAX roll, lift, climb, five places, clock and camera return passed")
+    }
     true
 }
 

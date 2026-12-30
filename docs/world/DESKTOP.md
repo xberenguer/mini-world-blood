@@ -15,8 +15,10 @@ Start with the regional Vegas files, `earth.bin` and the [LA basin](../la/BASIN.
 including the matching `la-basin.bin` and `la-regional-roads.bin`. The
 simulation works offline. The named replay uses clear air on both
 desktops. Normal LAX visits use available local weather.
-The [departure model](../../src/laxaircraft.blood) uses a historical traffic
-pattern. It does not identify a real flight on that date.
+Both Linux modes, `--city` and `--city-weather`, use the same
+[simulated LAX departures](../../src/laxclock.blood). They follow a
+historical hourly traffic pattern. The live Las Vegas aircraft feed
+covers a different airport.
 
 * On macOS choose **LV → Explore the world → Replay LAX takeoff · 24L**.
   Choose **Last Las Vegas view** to restore the previous camera and clock.
@@ -27,7 +29,11 @@ pattern. It does not identify a real flight on that date.
 The first presented frame starts the last six seconds of the roll. The
 A321neo lifts at 10:01:12.044 Pacific on December 29, 2026. It climbs about
 44 m in eight seconds. At the normal airport view that much rise is only
-about one and a half character rows. The replay holds a 1.60× camera.
+about one and a half character rows. At 1× with the camera still centered
+on the airport, the aircraft center leaves the frame about seven seconds
+after liftoff. To watch at your own time, pan west along the northern
+inner runway before zooming in. The replay holds a 1.60× camera farther
+west so you can see the separation from the shadow.
 The jet flies out of view and time keeps running. Repeat the command
 to rewind. There is no automatic loop or camera tour.
 
@@ -45,8 +51,13 @@ Use `tools/gallery.sh render --atlas "$SURVEY" "$NEW_OUTPUT"` and
 `tools/gallery.sh check --atlas` to repeat the crops. On macOS,
 `./mini-world --atlas-menu-check` uses a hidden window to exercise the
 actual menus, first presentation, takeoff and return. Include the
-[Barcelona metro survey](../BARCELONA-METRO.md) to test all destinations.
-The command leaves the running wallpaper and its menu alone.
+[Barcelona metro survey](../BARCELONA-METRO.md) for the Barcelona check.
+With the [Mojave survey](ATLASTERRAIN.md#use-the-survey-offline) installed,
+the command also visits three mountain locations at 1× in daylight.
+It checks twelve printable frames in total and reports whether the 10 m
+layer contributed at each stop. A compact installation without `mojave.bin`
+checks the original nine frames. The command leaves the running wallpaper
+and its menu alone.
 
 ## Inspecting Los Angeles and Barcelona
 
