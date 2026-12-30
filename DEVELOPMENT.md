@@ -66,7 +66,7 @@ The script checks the pinned layers for the ordinary or district survey, renders
 
 The Spanish Trail year uses 122 samples at three-day intervals on the public district survey. Keep the generated `index.html` beside its survey layers so the renderer selects the matching district checksums. The capture uses no illustrated plates or private sources. The earlier five-layer map still supports the archive. The Pages clips that reach Summerlin require both matching v2 surveys.
 
-Both commands decode the media to RGBA. Blood checks the size, frame count, opacity, two-colour limit and all glyph masks in every frame. It also rejects blank frames and motionless animations. Review the results at native size, copy just the approved files into `docs/gallery`, then rerun the check. Add any new shot to the list so no file escapes verification.
+Both commands decode the media to RGBA. Large clips stream through a single temporary file in batches of at most 120 MiB of pixels plus PAM headers. A truncated batch or extra frame fails the check. Blood checks the size, frame count, opacity, two-colour limit and all glyph masks in every frame. It also rejects blank frames and motionless animations. Review the results at native size, copy just the approved files into `docs/gallery`, then rerun the check. Add any new shot to the list so no file escapes verification.
 
 ### Illustrated previews
 

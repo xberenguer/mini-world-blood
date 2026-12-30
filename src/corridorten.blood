@@ -1,0 +1,198 @@
+namespace projector
+
+// Optional MJZ1 sections in the native geographic camera. The same
+// measured sections, cell centres, daylight solver and void handling as
+// the regional viewer. No material, weather or road data live here.
+struct CorridorTen {
+    field:MojaveTen=MojaveTen{},power:i32=0
+    owner:[u32;4]=[0u32;4],absent:[bool;240]=[false;240]
+    section:u32=0,planes:Vec<u8>=Vec.filled(0,0u8)
+}
+
+// Terrain samples are four working pixels apart on this oblique lens.
+// Use the larger projected pitch continuously, including fractional zoom.
+fn corridor_ten_weight(alt:f64)->i32 {
+    if !(alt>0.0 && alt<2.0*PLANET_NEAR) {return 0}
+    std.f64.round(256.0*roof_curve((20.0-corridor_pitch(alt))/10.0)).to_i32()
+}
+
+// Metres from the NW corner of the registered rectangle. Do not move an
+// off-survey camera onto the nearest edge. At the 20 m fade limit a 2340 m
+// reach at 1x expands to 3159 m. Adding the 256 m neighbour fade, one
+// interpolation tap and rounding still fits within two 8 km pages per axis.
+@derive(Copy)
+struct CorridorTenBounds {x0:i32=0,x1:i32= -1,y0:i32=0,y1:i32= -1}
+
+fn corridor_ten_bounds(p:MapPin,alt:f64)->CorridorTenBounds {
+    if corridor_ten_weight(alt)==0 {return CorridorTenBounds{}}
+    let r=(2340.0*alt/PLANET_NEAR+267.0).to_i32()
+    let x=(p.x-320000.0).to_i32()
+    let y=(4032000.0-p.y).to_i32()
+    if r>=4000 || x+r<0 || y+r<0 || x-r>=384000 || y-r>=320000 {return CorridorTenBounds{}}
+    CorridorTenBounds{x0:std.num.max(0,x-r),x1:std.num.min(383999,x+r),
+        y0:std.num.max(0,y-r),y1:std.num.min(319999,y+r)}
+}
+
+// Each height page owns 5 by 5 lighting blocks. Only invalidate tags
+// for that exact page. Other visible pages may share the modulo grid.
+fn corridor_ten_untag(mut c:MojaveTen,key:u32) {
+    if key==0 || c.tags.len()!=MJT_SLOTS {return}
+    let x=5*((key-1)%48).to_i32()
+    let y=5*((key-1)/48).to_i32()
+    for j in y..y+5 {
+        for i in x..x+5 {
+            let at=mjt_slot(i,j)
+            if c.tags[at]==(j*240+i+1).to_u32() {c.tags[at]=0}
+        }
+    }
+}
+
+// Keep a single decoded section for adjacent page requests. A failed
+// lookup is remembered until the next atlas session. Never poll for files
+// while holding still or retry an unregistered section with a new clock.
+fn corridor_ten_section(mut t:CorridorTen,id:u32,raw:[u8])->bool {
+    if id>=240 {return false}
+    let .Some(z)=mjz_planes(raw,id) else {
+        t.absent[id.to_u64()]=true
+        // Reopening a previously mounted section for a different page
+        // can fail. Retire all of its owners before sampling this frame.
+        for slot in 0u64..4 {
+            let key=t.owner[slot]
+            if key==0 || ((key-1)/96)*12+((key-1)%48)/4!=id {continue}
+            corridor_ten_untag(mut t.field,key)
+            t.field.sources[key.to_u64()-1]=0
+            t.owner[slot]=0
+        }
+        if t.section==id+1 {t.section=0}
+        return false
+    }
+    mjz_restore(mut z,3296)
+    t.planes=move z
+    t.section=id+1
+    if t.field.raw.len()==0 {
+        t.field.raw=Vec.filled(4*MJZ_PAGE,0u16)
+        mjt_register(mut t.field)
+    }
+    true
+}
+
+// Every possible simultaneous 2 by 2 window has four distinct parity
+// slots. The owner is one-based so page (0,0) can never alias an empty slot.
+fn corridor_ten_page(mut t:CorridorTen,x:i32,y:i32) {
+    let slot=((x&1)+2*(y&1)).to_u64()
+    let key=(y*48+x+1).to_u32()
+    let before=t.owner[slot]
+    if before==key {return}
+    let at=slot*MJZ_PAGE
+    mjz_copy(mut t.field.raw[at..at+MJZ_PAGE],t.planes,x%4,y%2)
+    if before!=0 {
+        corridor_ten_untag(mut t.field,before)
+        t.field.sources[before.to_u64()-1]=0
+    }
+    corridor_ten_untag(mut t.field,key)
+    t.field.sources[key.to_u64()-1]=(MJZ_START+at).to_u32()
+    t.owner[slot]=key
+}
+
+fn corridor_ten_pages(mut t:CorridorTen,b:CorridorTenBounds)->bool needs {std.sys.Fs} {
+    if b.x1<b.x0 || b.y1<b.y0 {return false}
+    // Group by section before opening files. An intersected page may be
+    // warm even after the transfer buffer has moved on to the next file.
+    for j in (b.y0/16000)..=(b.y1/16000) {
+        for i in (b.x0/32000)..=(b.x1/32000) {
+            let id=(12*j+i).to_u32()
+            if t.absent[id.to_u64()] {continue}
+            for y in std.num.max(2*j,b.y0/8000)..=std.num.min(2*j+1,b.y1/8000) {
+                for x in std.num.max(4*i,b.x0/8000)..=std.num.min(4*i+3,b.x1/8000) {
+                    if t.field.sources.len()!=0 && mjt_page(t.field.sources,x,y)!=0 {continue}
+                    if t.absent[id.to_u64()] {continue}
+                    if t.section!=id+1 {
+                        let (n,_,_)=MJZ_PINS[id.to_u64()]
+                        let raw=la_read(mojave_section_path(id),n.to_u64()+1)
+                        if !corridor_ten_section(mut t,id,raw) {continue}
+                    }
+                    corridor_ten_page(mut t,x,y)
+                }
+            }
+        }
+    }
+    if t.field.sources.len()==0 {return false}
+    for y in (b.y0/8000)..=(b.y1/8000) {
+        for x in (b.x0/8000)..=(b.x1/8000) {
+            if mjt_page(t.field.sources,x,y)!=0 {return true}
+        }
+    }
+    false
+}
+
+// A mesh cell projects to an oblique quadrilateral. Its four corners
+// bound every interpolated position, including the last row and column.
+// Mark only intersected lighting blocks plus one 10 m interpolation tap.
+// Keep the larger page halo for coverage fades and all terrain ray halos.
+priv fn corridor_ten_visible(mesh:[MapPin],mut visible:[bool]) {
+    for j in 0u64..26 {
+        for i in 0u64..40 {
+            let k=j*41+i
+            let a=mesh[k]
+            let b=mesh[k+1]
+            let c=mesh[k+41]
+            let d=mesh[k+42]
+            if !corridor_cell(a,b,c,d) {continue}
+            let left=std.f64.min(std.f64.min(a.x,b.x),std.f64.min(c.x,d.x))
+            let right=std.f64.max(std.f64.max(a.x,b.x),std.f64.max(c.x,d.x))
+            let top=std.f64.min(std.f64.min(a.y,b.y),std.f64.min(c.y,d.y))
+            let bottom=std.f64.max(std.f64.max(a.y,b.y),std.f64.max(c.y,d.y))
+            if right<0.0 || bottom<0.0 || left>1919.0 || top>1599.0 {continue}
+            // Survey site (0,0) lies 100 m from the northwest corner.
+            let x0=std.num.max(0,(left*200.0+90.0).to_i32()/1600)
+            let y0=std.num.max(0,(top*200.0+90.0).to_i32()/1600)
+            let x1=std.num.min(239,(right*200.0+110.0).to_i32()/1600)
+            let y1=std.num.min(199,(bottom*200.0+110.0).to_i32()/1600)
+            for y in y0..=y1 {
+                for x in x0..=x1 {visible[mjt_slot(x,y)]=true}
+            }
+        }
+    }
+}
+
+// Called once before a dirty geographic backdrop. Complete all file reads,
+// validation, decompression and incident-light work before rasterization.
+fn corridor_ten_prepare(mut c:Corridor,q:EarthView) needs {std.sys.Fs} {
+    c.terrain.ten.power=0
+    if c.terrain.fine.heights.len()!=MJF2_BYTES || c.terrain.relief.len()!=MJR_WIDE_BYTES ||
+            c.terrain.survey.len()!=MOJAVE_FILE || q.lat<33.0 || q.lat>37.0 ||
+            q.lon< -120.0 || q.lon> -114.0 {return}
+    let weight=corridor_ten_weight(q.alt)
+    if weight==0 {return}
+    let p=planet_utm(q)
+    let b=corridor_ten_bounds(p,q.alt)
+    if b.x1<b.x0 || mojave_sun(mojave_sky(q.ms),p.x.to_i32(),p.y.to_i32()).up<= -0.03 {return}
+    if !corridor_ten_pages(mut c.terrain.ten,b) {return}
+    // Prepare the exact same 30 s solar slot and measured skyline as
+    // the 50 m and 25 m passes, including the extra ring of 200 m cells.
+    corridor_prepare(mut c,q)
+    if c.terrain.fine.power==0 {return}
+    mjt_clock(mut c.terrain.ten.field,c.slot)
+    corridor_mesh(mut c,q)
+    let visible=[false;216]
+    corridor_ten_visible(c.mesh,mut visible)
+    for j in (b.y0/1600)..=(b.y1/1600) {
+        for i in (b.x0/1600)..=(b.x1/1600) {
+            if !visible[mjt_slot(i,j)] {continue}
+            if c.terrain.ten.field.tags[mjt_slot(i,j)]==(j*240+i+1).to_u32() {continue}
+            if mjt_page(c.terrain.ten.field.sources,i/5,j/5)!=0 {corridor_reference(mut c,i,j)}
+            mjt_block(mut c.terrain.ten.field,c.terrain.survey,c.terrain.mask,c.terrain.sky,i,j)
+        }
+    }
+    c.terrain.ten.power=weight
+}
+
+// p is measured in 200 m cells from the first 200 m centre. mjt_sample
+// accepts half metres from the NW edge and removes its own 5 m offset.
+// Interpolate gains before the single call to brighten in corridor_finer.
+@inline
+fn corridor_ten_gain(t:CorridorTen,p:MapPin,prior:i32)->i32 {
+    let (ten,w)=mjt_sample(t.field.codes,t.field.sources,(400.0*p.x+200.5).to_i32(),
+        (400.0*p.y+200.5).to_i32(),t.power)
+    prior+(((ten-prior)*w+128)>>8)
+}

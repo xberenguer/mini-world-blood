@@ -122,7 +122,11 @@ if [[ $mode == render && $# == 4 && ( $2 == --vegas-primary || $2 == --vegas-pri
     if [[ $2 == --vegas-primary-compare ]]; then primary_compare=1; fi
     set -- render "$3" "$4"
 fi
-if [[ $mode == render && $# == 4 && $2 == --atlas ]]; then
+if [[ $mode == render && $# == 5 && $2 == --atlas-ten ]]; then
+    atlas_only=1
+    ten_sections=$(cd -- "$4" && pwd -P)
+    set -- render "$3" "$5"
+elif [[ $mode == render && $# == 4 && $2 == --atlas ]]; then
     atlas_only=1
     set -- render "$3" "$4"
 elif [[ $mode == check && $# == 2 && $2 == --atlas ]]; then
@@ -152,7 +156,7 @@ elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check [--atlas|--mojave|--eclipse|--earth-detail|--barcelona|--devore] | tools/gallery.sh render --barcelona MAPS NEW_DIRECTORY | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-middle BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-ground|--atlas|--vegas-primary|--vegas-primary-compare|--eclipse|--earth-detail|--drive|--devore|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check [--atlas|--mojave|--eclipse|--earth-detail|--barcelona|--devore] | tools/gallery.sh render --atlas-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --barcelona MAPS NEW_DIRECTORY | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-middle BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-ground|--atlas|--vegas-primary|--vegas-primary-compare|--eclipse|--earth-detail|--drive|--devore|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -247,8 +251,11 @@ if source.is_symlink() or not source.is_file() or source.stat().st_size != SIZE:
 with source.open("rb") as src, Path("barcelona.bin").open("xb") as out:
     copy_checked(src, SIZE, DIGEST, out)
 PYBCN
-elif (( mojave_only )) && [[ $mode == render ]]; then
-    # Only pinned public packs and the inputs for this comparison.
+elif [[ $mode == render && ( $mojave_only == 1 || ( $atlas_only == 1 && -n $ten_sections ) ) ]]; then
+    # Both renderers use the same pinned height and colour packs.
+    if (( atlas_only )); then
+        corridor=$maps; extent=$maps; wide_maps=$maps; mojave_ground=ten
+    fi
     python3 -BS - "$maps" "$corridor" "$extent" "$root/tools/terrain" "$network" "$mojave_ground" "$fine_maps" "$wide_maps" "$ten_sections" <<'PYMJR'
 from pathlib import Path
 import os
@@ -310,6 +317,23 @@ else:
     take(sys.argv[3], new / "mojave-relief.bin", 47893416,
          "9538332808efaac5a9177ad51c7fc33c94d049a04f8454ccc0eb0191ef181511")
 PYMJR
+    if (( atlas_only )); then
+        python3 -BS - "$root/web" "$maps" <<'PYATLASTEN'
+from pathlib import Path
+import os, sys
+sys.path.insert(0,sys.argv[1])
+from drive.assemble import read
+from earth.assemble import EARTH, RELIEF
+from la.assemble import PINS as LA
+# The two northern views also sample the globe in the regional edge fade.
+for pin in (EARTH, RELIEF, *LA):
+    path = Path("ten0") / pin[0]
+    with path.open("xb") as out:
+        out.write(read(Path(sys.argv[2]), pin))
+    os.link(path, Path("ten1") / pin[0])
+PYATLASTEN
+        capture=--atlas
+    fi
 elif (( earth_detail )) && [[ $mode == render ]]; then
     # Only EMD1 enters the second run. The third also admits the
     # two pinned 50 m regional layers. Each run uses the same camera.
@@ -597,21 +621,9 @@ verify() {
     # Decode each frame once, then validate in bounded batches. The full
     # day in RGBA is over a GiB. Keep the verifier's 128 MiB ceiling.
     if (( width * height * 4 * frames > 120 * 1024 * 1024 )); then
-        local images batch first n
-        mkdir decoded
         "$ff" -nostdin -loglevel error -xerror -i "$file" -map 0:v:0 -fps_mode passthrough \
-            -pix_fmt rgba -c:v pam -f image2 decoded/%05d.pam
-        images=(decoded/*.pam)
-        (( ${#images[@]} == frames ))
-        batch=$(( 120 * 1024 * 1024 / (width * height * 4) ))
-        for ((first=0; first<frames; first+=batch)); do
-            n=$batch
-            if (( n > frames-first )); then n=$((frames-first)); fi
-            cat "${images[@]:first:n}" > decoded.pam
-            "$gallery" --verify "$width" "$height" "$n"
-            rm decoded.pam "${images[@]:first:n}"
-        done
-        rmdir decoded
+            -pix_fmt rgba -c:v pam -f image2pipe pipe:1 | \
+            python3 -IB "$root/tools/gallery_stream.py" "$gallery" "$width" "$height" "$frames"
         return
     fi
     "$ff" -nostdin -loglevel error -xerror -y -i "$file" -map 0:v:0 -fps_mode passthrough \
@@ -666,7 +678,13 @@ elif (( primary_only )); then
     if (( primary_compare )); then cp "$root/tools/primary-shots.txt" shots
     else grep '^primary-after ' "$root/tools/primary-shots.txt" > shots; fi
 elif (( atlas_only )); then
-    cp "$root/tools/atlas-shots.txt" shots
+    if [[ $mode == check ]]; then
+        cp "$root/tools/atlas-shots.txt" shots
+    elif [[ -n $ten_sections ]]; then
+        grep '^atlas-terrain-' "$root/tools/atlas-shots.txt" > shots
+    else
+        grep -v '^atlas-terrain-' "$root/tools/atlas-shots.txt" > shots
+    fi
 elif (( gauge )); then
     cp "$root/tools/vegas-gauge-shots.txt" shots
 elif (( valley_weather )); then
@@ -764,6 +782,7 @@ fi
 # and Pages manifests remain independent.
 if [[ $mode == check && $mojave_only == 0 && $eclipse_only == 0 && $earth_detail == 0 && $bcn_only == 0 && $devore_only == 0 && $atlas_only == 0 ]]; then cat "$root/tools/bcn-shots.txt" "$root/tools/la-shots.txt" "$root/tools/la-ground-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/devore-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" "$root/tools/vegas-gauge-shots.txt" "$root/tools/vegas-valley-shots.txt" "$root/tools/mojave-shots.txt" "$root/tools/atlas-shots.txt" "$root/tools/primary-shots.txt" "$root/tools/eclipse-shots.txt" "$root/tools/earth-detail-shots.txt" >> shots; fi
 devore_camera=
+mountain_camera=
 while read -r name ms x y col row cols rows frames step fps poster zoom; do
     if [[ $name == bcn-* ]]; then
         [[ $mode == check || $bcn_only == 1 ]]
@@ -798,6 +817,19 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
         else [[ $camera == "$devore_camera" ]]; fi
         capture=--$name
     elif [[ $name == atlas-* ]]; then
+        # Adjacent terrain rows must differ only by the available survey.
+        if [[ $name == atlas-terrain-* ]]; then
+            [[ $name =~ -ten[01]$ && $frames == 1 && $step == 0 ]]
+            camera="${name%?} $ms $x $y $col $row $cols $rows $zoom"
+            if [[ $name == *-ten0 && -z $mountain_camera ]]; then
+                mountain_camera=$camera
+            elif [[ $name == *-ten1 && $mountain_camera == "$camera" ]]; then
+                mountain_camera=
+            else
+                echo "Mismatched terrain cameras at $name" >&2
+                exit 1
+            fi
+        fi
         # Replay time at a fixed LAX camera. Other atlas rows vary altitude.
         if [[ $name == atlas-lax-* ]]; then capture=--atlas-time
         else capture=--atlas; fi
@@ -910,7 +942,12 @@ PYORBIT
             (( fps * step == 1000 ))
             args+=(--day-hold)
         fi
-        if [[ $name == primary-before ]]; then
+        if [[ $name == atlas-terrain-* ]]; then
+            [[ -n $ten_sections ]]
+            edition=ten${name: -1}
+            (cd "$edition" && "$gallery" "${args[@]}")
+            mv "$edition/frame-0.ppm" .
+        elif [[ $name == primary-before ]]; then
             (( primary_compare ))
             "$work/previous" "${args[@]}"
         elif [[ $name == devore-before ]]; then
@@ -925,7 +962,15 @@ PYORBIT
         verify "$out/$name.webp" "$width" "$height" 1
         if (( frames > 1 )); then verify "$out/$name.gif" "$width" "$height" "$frames"; fi
     fi
+    if [[ $name == atlas-terrain-*-ten1 ]]; then
+        before="$out/${name%1}0.webp"
+        if [[ ! -f $before ]] || cmp -s "$before" "$out/$name.webp"; then
+            echo "Missing or identical mountain pair for $name" >&2
+            exit 1
+        fi
+    fi
 done < shots
+[[ -z $mountain_camera ]] || { echo 'Missing second mountain view' >&2; exit 1; }
 if [[ -n $devore_camera ]]; then
     for ext in webp gif; do
         if cmp -s "$out/devore-before.$ext" "$out/devore-after.$ext"; then
