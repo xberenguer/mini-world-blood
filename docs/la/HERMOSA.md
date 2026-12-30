@@ -25,6 +25,10 @@ are estimates. A station report never identifies an individual.
 Summer weekends draw more visitors. Errand peaks add morning and
 early evening walks. Rain, wind and local closures quiet the path.
 
+South of the pier, [the lifeguard crew checks a rescue board](HERMOSA-HQ.md)
+beside a red pickup. To walk a dog through the foam on a lead, visit
+[Huntington Dog Beach](HUNTINGTON.md).
+
 ## From the palms to the rail
 
 <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784406300000,-14862868,-21068128,15000"><img src="../gallery/la-hermosa-plaza.webp" alt="People pass the two palm rows between Pier Avenue and the Strand."></a>

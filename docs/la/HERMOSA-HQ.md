@@ -10,6 +10,15 @@ board to the parked pickup, rolls it flat, kneels to check the grips
 and walks back. Another guard crosses the upper balcony and stops to
 look out to sea. The [10th Street tower](TENTH.md) is a separate stop.
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784393355940,-14993306,-21108598,24500"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-hq-board.webp"><img src="../gallery/la-hq-board.gif" alt="A lifeguard brings a yellow rescue board out to the red pickup at the Hermosa yard."></picture></a>
+
+Select a picture and press **Play**. Watch the guard roll the board
+flat beside the truck. The lower view shows the same yard after dark.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784393364800,-14989894,-21115036,32000"><img src="../gallery/la-hq-flip.webp" alt="The yellow rescue board turns flat next to the pickup."></a>
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784437800000,-14995679,-21107050,20100"><img src="../gallery/la-hq-night.webp" alt="Only the dim office bay and nearby pier approach lights remain after dark."></a>
+
 ## What the crew does
 
 The [city directory](https://www.hermosabeach.gov/Home/Components/FacilityDirectory/FacilityDirectory/135/)

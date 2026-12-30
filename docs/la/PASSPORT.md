@@ -5,6 +5,13 @@ Passport bus pull over, open its curbside door and leave. Come back on
 Saturday and it stays on the road. One Friday passenger approaches along
 the striped crossing before joining the queue.
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1797624620000,4205083,-33406644,32000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-passport.webp"><img src="../gallery/la-passport.gif" alt="A passenger approaches the crossing and the red Passport shuttle stops at the curb on Friday."></picture></a>
+
+Select the loop and press **Play** to see the approach in the viewer.
+The door and brake lights are easiest to follow on the 9:10 pm trip.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1797657034000,4205083,-33406644,32000"><img src="../gallery/la-passport-night.webp" alt="At the same stop after dark, warm light spills through the open passenger door."></a>
+
 ## Replay with the public map
 
 Center the LA camera at east 4205.083, north −33406.644. The whole
@@ -22,9 +29,10 @@ selected clock, so a backward seek returns to the same passengers.
 | Sat 19 | 12:10:34 | 1797711034000 | Through service |
 | Fri 25 | 12:10:34 | 1798229434000 | No scheduled Passport service |
 
-A reproducible full-cell capture uses the public LA gallery helper in a
-verified survey directory. The example spans 25 seconds. The ordinary
-`--la` path works without the 2 m material tiles.
+The guide loop shows 130 × 72 cells over 25 seconds with the public
+`--la` map. For a wider 172 × 84 view of that same trip, use the LA
+gallery helper with the optional 2 m material tiles in a verified
+survey directory.
 
 ```sh
 "$gallery" --la-ground 1797624620000 4205083 -33406644 170 83 172 84 100 250 32000

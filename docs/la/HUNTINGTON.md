@@ -12,6 +12,13 @@ water recedes, then two sets of tracks. At this beach the dogs stay on
 leads, even where the foam reaches their paws. For a game of fetch,
 visit [Rosie’s](ROSIE.md) in Long Beach.
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784406243240,19479812,-42295020,32000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-hunt-foam.webp"><img src="../gallery/la-hunt-foam.gif" alt="A leashed dog meets a wash of foam while the handler walks on wet sand at Huntington Dog Beach."></picture></a>
+
+Select either loop, then press **Play**. One dog keeps pace with
+the wash. Farther along, another lowers its nose and waits.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784406321950,19547758,-42355286,32000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-hunt-pause.webp"><img src="../gallery/la-hunt-pause.gif" alt="The dog stops to sniff at the wash line, waits with its walker and starts off again."></picture></a>
+
 ## Where the walk fits
 
 [Huntington Beach Municipal Code §13.08.070(A)](https://ecode360.com/44892822)
@@ -45,6 +52,20 @@ shoreline section ends below the path and fence.
 
 ## Sand and water
 
+The upper picture shows the morning high water on November 8, 2026.
+At the same camera 6 hours 24 minutes later, a longer stretch of wet
+sand separates the dry berm from the foam.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1794153600000,19592300,-42395300,9000"><img src="../gallery/la-hunt-high.webp" alt="The higher tide reaches up the darker face of the beach."></a>
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1794176640000,19592300,-42395300,9000"><img src="../gallery/la-hunt-low.webp" alt="Six hours and 24 minutes later the water has retreated at the same camera."></a>
+
+At the water's edge, look for broken crests traveling toward shore.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784406247240,19576800,-42410900,17400"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-hunt-break.webp"><img src="../gallery/la-hunt-break.gif" alt="Two uneven lines of white water peel toward the sand and dissolve."></picture></a>
+
+### Survey
+
 * [USGS California Gaps B23, work unit 2](https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/metadata/CA_CaliforniaGaps_B23/USGS_CA_CaliforniaGaps_B23_Project_Report.pdf#page=3)
   covers [tile 11SMT404726](https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/CA_CaliforniaGaps_B23/CA_CaliforniaGaps_2_B23/LAZ/USGS_LPC_CA_CaliforniaGaps_B23_11SMT404726.laz).
   The selected returns date to November 10, 2023, 19:06–19:25 UTC.
@@ -65,9 +86,15 @@ shoreline section ends below the path and fence.
   and −11.72 m. The local slope changes toward the berm. Beyond the
   mean sea contour the extrapolated low-water excursion is limited to
   12 m. The simulation does not infer offshore soundings from dry lidar.
-* The animated surface uses the regional tide model. Fresh accepted
-  wave, wind and water samples take precedence where the marine sampler
-  covers the view. Otherwise, wave conditions follow the
+* Along the wet face, use the five bin centers from −24 to 0 m. At
+  each of the 21 sections, divide the median intensity by the median
+  across sections at the same cross-shore distance. Round 32 times
+  the natural log of that ratio and limit the result to ±10. These
+  105 values vary the sand tone. Optional [8 m and 2 m terrain](GROUND.md)
+  adds contrast higher up. Broken lines of washed-up debris follow
+  the mean high water contour and disappear under the incoming water.
+* The two moving lines of surf use fresh accepted wave and wind data
+  when available. Otherwise, wave conditions follow the
   [2025 Long Beach Channel buoy archive](https://www.ndbc.noaa.gov/data/historical/stdmet/46256h2025.txt.gz).
   Of 17,401 reports, 17,376 had significant height in 0–35 m, dominant
   period in 1–40 seconds and direction in 0–360 degrees. For each UTC
@@ -75,27 +102,72 @@ shoreline section ends below the path and fence.
   directions rounded to a degree. Interpolate between mid-months. Offshore
   observations cannot give the timing or height of a specific breaker.
 
+### What moves the water
+
+For offline tide height, the scene uses [NOAA predictions for station 9410660](https://tidesandcurrents.noaa.gov/noaatidepredictions.html?id=9410660)
+in Los Angeles Outer Harbor. [Huntington Beach's coastal study](https://cms3.revize.com/revize/huntingtonbeachca/Documents/Departments/Community%20Development/Planning%20Zonning/General%20Plan/Draft%20EIR/Volume-IIII-Appendix-P-SeaLevelRiseVulnerabilityAssessment.pdf#page=105)
+uses the same reference station. This is a proxy for the open beach.
+The local survey defines the slope and the datum contours. The harbor
+prediction supplies the change relative to mean sea level.
+
+The model fits 23 NOAA constituent frequencies with amplitude and phase
+per calendar year from 2020 through 2028. It blends the two annual fits
+over 12 hours on either side of January 1 UTC. Beyond those nine years
+it fades to mean level over 48 hours. Every fourth UTC hour was left
+out of the fit. On those 19,728 hours the mean absolute difference from
+NOAA's **predictions** was 0.26 mm and the largest was 13.57 mm.
+This checks the numerical approximation. Local wave setup, storms,
+erosion and the distance to the gauge can cause much larger departures.
+
+The native [marine sampler](../PORTMET.md) can supply fresh, quality-checked
+observations to this stretch. It prefers gauge 9410678, then 9410660.
+On September 18, 2025 at 16:00 UTC the nearer report was missing.
+[Outer Harbor](https://tidesandcurrents.noaa.gov/stationhome.html?id=9410660)
+gave 1.518 m above mean lower low water, or +0.657 m above local mean
+sea level. The offline prediction was +0.572 m. Use
+`./projector --la-sea 1758211200000 19479812 -42295020 32000`
+with the matching marine archive. The ordinary `--la-view` path and
+the public browser use the offline model.
+
+<details>
+<summary>Rebuild the coefficients from NOAA predictions</summary>
+
+Run in the repository root with NumPy installed. Keep the inputs in a
+fresh temporary directory. The generator checks station values, source
+digests, UTC order and leap years before writing any output.
+
+```sh
+work=$(mktemp -d)
+base=https://api.tidesandcurrents.noaa.gov
+curl -fsS "$base/mdapi/prod/webapi/stations/9410660/harcon.json?units=metric" -o "$work/station.raw"
+for y in 2020 2021 2022 2023 2024 2025 2026 2027 2028
+do
+    curl -fsS "$base/api/prod/datagetter?product=predictions&application=MiniWorld&begin_date=${y}0101&end_date=${y}1231&datum=MSL&station=9410660&time_zone=gmt&units=metric&interval=h&format=json" -o "$work/tides$y.json"
+done
+python3 tools/terrain/la_harbor_tide.py "$work" "$work/outer.blood"
+cmp "$work/outer.blood" src/laouterdata.blood
+```
+
+</details>
+
 ## Replay checks
 
 Regional [seasonal attendance](BEACH-VISITORS.md) changes the likelihood
 of a walk. Actual individuals and routes are simulated. Wind, rain, high
 water and heavy surf suppress visits. Offline replays use the same UTC
-time on each platform. The five `LA Huntington` guards cover the profile,
-seasonal and reported waves, weather closures, the lengths of both
+time on each platform. The nine `LA Huntington` guards cover the profile,
+annual tides, wave timing and direction, weather closures, the lengths of both
 segments of each sagging lead, dry handlers, pauses, depth, rewind,
 printable output and ambient light across zoom levels.
 
-On December 30, 2026 the release checks rendered 48 printable zoom,
-reversal and hold frames per build in the same day, dusk and night
-sequence. At the first camera 53,241 samples changed in a 120 by 60
-character crop over 1.237 seconds. Rewind restored the frame exactly.
-The 32× crop now shows wet sand where the coarse mesh showed water.
-Mean brightness rose from 104 to 140 on a 0–255 scale. At 1× it moved
-from 122.6 to 122.8. At a dark 32× shoreline camera that measure was
-6.4 before and 7.2 after. The static layer fades out by 0.25×.
-The moving layer took a median 64 microseconds at 1× and 514 at 32×
-in the isolated daytime Mac run, excluding the cached surface, character
-fit and presentation.
+The December 30, 2026 integration check compared the Strand build with
+this one at the first camera. The central 120 × 60 characters now show
+wet sand where the coarse mesh showed water. At 32×, mean daylight
+luma on a 0–255 scale rose from 102.0 to 137.7. Nearby sand and water
+averaged 139.3. Standard deviation rose from 36.5 to 49.2 as the shoreline
+came into view. At dusk the mean changed from 23.7 to 30.3 and at night
+from 6.5 to 7.0. At 1×, the daytime change was 122.0 to 122.3. The
+survey layer fades out by 0.25×.
 
 For the next survey, compare the bluff toe and shoreline against a later
 winter or post-storm profile before extending this reach toward the towers.

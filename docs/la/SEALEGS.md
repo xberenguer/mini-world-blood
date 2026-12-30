@@ -11,6 +11,13 @@ SeaLegs. They stop for an order and carry it back past the shaded
 seats. On the other side of the stage, a small group faces the band.
 The stage quiets between sets while the bar stays open.
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784413500000,16349377,-38424529,32000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-bolsa-band.webp"><img src="../gallery/la-bolsa-band.gif" alt="A summer crowd faces a four-piece band playing under the blue and white awning at SeaLegs."></picture></a>
+
+Select a picture and press **Play**. At the counter, look for the
+yellow shirt passing the shaded seats.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784413492000,16368004,-38439958,32000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-bolsa-order.webp"><img src="../gallery/la-bolsa-order.gif" alt="A guest in yellow approaches the bar from the beach side of the patio and pauses for service."></picture></a>
+
 ## When to visit
 
 [SeaLegs](https://www.sealegsatthebeach.com/faq) posts Friday from
@@ -37,6 +44,12 @@ illustrations. Rain, storms or wind at 13 m/s quiet the activity in
 the model. The fire circles glow only near sunset in light wind.
 These thresholds are visual choices. No actual crowd or event feed
 is required.
+
+Compare the same seats at 15× on a summer Saturday and a winter Saturday.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784413500000,16350834,-38423159,15000"><img src="../gallery/la-bolsa-open.webp" alt="The canopy, tables, counters and Saturday audience seen together at Bolsa Chica in July."></a>
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1770486796000,16350834,-38423159,15000"><img src="../gallery/la-bolsa-winter.webp" alt="The same patio on a February afternoon with the stage and seating empty."></a>
 
 ## Measured site
 
