@@ -1,0 +1,147 @@
+namespace projector
+
+// Hermosa Beach. Distance s increases north, positive y is to the
+// walker's left (the sea). The same section steers the feet and wall.
+const HERMOSA_START:f64=10.0
+const HERMOSA_END:f64=2890.0
+
+@derive(Copy)
+struct HermosaStrip {
+    line:PortAxis,sea:f64,city:f64,wall:f64,tone:i32
+}
+
+// The four pedestrian ways correspond to a single sequence of local
+// road records. Never suppress an intersecting street or an unverified
+// replacement after a future regional pack refresh.
+priv fn hermosa_gap(j:u64,tile:u64,tier:u64,low:u32,high:u32)->bool {
+    if tier!=5 {return false}
+    if tile==268 {
+        return (j==213128 && low==0x4fac851c && high==0xa6b) ||
+            (j==213160 && low==0x472dc50d && high==0xb21) ||
+            (j==213173 && low==0x436f0501 && high==0xb71) ||
+            (j==213187 && low==0x407164e4 && high==0xbc1) ||
+            (j==213215 && low==0x393404ce && high==0xc59) ||
+            (j==213257 && low==0x33b544c2 && high==0xd01) ||
+            (j==213271 && low==0x30b664b7 && high==0xd51) ||
+            (j==213287 && low==0x2df8f4a1 && high==0xd99) ||
+            (j==213315 && low==0x287e846e && high==0xe3d)
+    }
+    if tile==300 {
+        return (j==248476 && low==0x1b80dc66 && high==0x1) ||
+            (j==248499 && low==0x19821c5c && high==0x37) ||
+            (j==248513 && low==0x17035450 && high==0x87) ||
+            (j==248529 && low==0x14048446 && high==0xd5) ||
+            (j==248551 && low==0x1185d43a && high==0x121) ||
+            (j==248581 && low==0xe87142b && high==0x175) ||
+            (j==248603 && low==0xaca3408 && high==0x1c5) ||
+            (j==248660 && low==0x20ab402 && high==0x28d) ||
+            (j==248671 && low==0x8d13e2 && high==0x2ad) ||
+            (j==248711 && low==0xf892fb91 && high==0x344) ||
+            (j==248794 && low==0xe4563368 && high==0x4be)
+    }
+    false
+}
+
+@inline
+priv fn hermosa_here(g:[u32],d:[u16],v:LaView)->bool {
+    if !(v.zoom>0.18 && v.zoom<=48.0) || g.len()!=1280*832 || d.len()!=g.len() {return false}
+    let reach=2400.0/v.zoom+20.0
+    v.east>= -15560.0-reach && v.east< -14600.0+reach &&
+        v.north>= -22160.0-reach && v.north< -19380.0+reach
+}
+
+priv fn hermosa_strip(s:f64)->HermosaStrip {
+    let at=std.f64.clamp(s,HERMOSA_START,HERMOSA_END)
+    let i=0u64
+    let j=HERMOSA_PATH.len()-1
+    while j-i>1 {
+        let k=(i+j)/2
+        if HERMOSA_PATH[k].0.to_f64()<=at*100.0 {i=k} else {j=k}
+    }
+    let (s0,x0,y0)=HERMOSA_PATH[i]
+    let (s1,x1,y1)=HERMOSA_PATH[j]
+    let f=(at*100.0-s0.to_f64())/(s1-s0).to_f64()
+    let dx=(x1-x0).to_f64()
+    let dy=(y1-y0).to_f64()
+    let norm=std.f64.sqrt(dx*dx+dy*dy)
+    let line=PortAxis{e: -15000.0+(x0.to_f64()+f*dx)*0.01,
+        n: -21000.0+(y0.to_f64()+f*dy)*0.01,de:dx/norm,dn:dy/norm,
+        length:0.0,ident:0,width:0.0,start:0,tag:0}
+    let section=(at-HERMOSA_START)*0.05
+    let k=std.num.min(section.to_i32(),143).to_u64()
+    let a=HERMOSA_SECTIONS[k]
+    let b=HERMOSA_SECTIONS[k+1]
+    let t=section-k.to_f64()
+    let u=1.0-t
+    HermosaStrip{line:line,sea:0.01*(u*a.0.to_f64()+t*b.0.to_f64()),
+        city:0.01*(u*a.1.to_f64()+t*b.1.to_f64()),
+        wall:0.01*(u*a.2.to_f64()+t*b.2.to_f64()),
+        tone:(u*a.3.to_f64()+t*b.3.to_f64()).to_i32()}
+}
+
+// Side paths, split at the pier plaza and low-confidence stretches
+// of the beach edge. Leave an opening rather than infer a barrier.
+priv fn hermosa_open(s:f64)->bool {
+    (s>=273.0 && s<=288.0) || (s>=1028.0 && s<=1036.0) ||
+        (s>=1072.0 && s<=1139.0) || (s>=1272.0 && s<=1284.0) ||
+        (s>=1288.0 && s<=1303.0) || (s>=1323.0 && s<=1332.0) ||
+        (s>=1424.0 && s<=1438.0) || (s>=1508.0 && s<=1518.0) ||
+        (s>=1562.0 && s<=1582.0) || (s>=1604.0 && s<=1628.0) ||
+        (s>=1642.0 && s<=1662.0) || (s>=1936.0 && s<=1954.0) ||
+        (s>=1977.0 && s<=1987.0) || (s>=2448.0 && s<=2456.0)
+}
+
+priv fn hermosa_lip(mut g:[u32],d:[u16],v:LaView,l:BasinLight,a:HermosaStrip,b:HermosaStrip,
+        power:i32,wet:u32) {
+    let x=portyard_xy(v,a.line,0.0,a.sea,0.0)
+    let y=portyard_xy(v,b.line,0.0,b.sea,0.0)
+    let top=portyard_xy(v,a.line,0.0,a.sea,a.wall)
+    let end=portyard_xy(v,b.line,0.0,b.sea,b.wall)
+    let side=sun_pixel(twilight(0x625d57,0x847f76,wet),0x11121a,l.sky)
+    let cap=sun_pixel(twilight(0x868075,0xd5cdb9,wet),0x1c1c21,l.sky)
+    if l.strength>0 {
+        la_plane(mut g,d,x,y,pacific_cast(end,b.wall,v,l),pacific_cast(top,a.wall,v,l),
+            0x372e38,power*l.strength/256)
+    }
+    la_plane(mut g,d,x,y,end,top,side,power)
+    la_plane(mut g,d,top,end,portyard_xy(v,b.line,0.0,b.sea+0.31,b.wall),
+        portyard_xy(v,a.line,0.0,a.sea+0.31,a.wall),cap,power)
+}
+
+fn la_hermosa_ground(mut g:[u32],d:[u16],v:LaView,l:BasinLight,wet:LaWetness) {
+    if !hermosa_here(g,d,v) {return}
+    let opacity=roof_curve((v.zoom-0.18)/0.81)
+    let joints=roof_curve((v.zoom-1.22)/3.2)
+    let rain=(72.0*la_wetness(wet.surface,wet.falling).surface).to_u32()
+    let walk=sun_pixel(twilight(0x55545a,0xb5b1ac,rain),0x14151c,l.sky)
+    let seam=sun_pixel(0x706c67,0x101119,l.sky)
+    let shade=std.f64.max(std.f64.abs(l.shift.x),std.f64.abs(l.shift.y))
+    let pad=(4.0+0.8*shade)*v.zoom+4.0
+    // Cull each 20 m run before projecting its five joint panels.
+    for i in 0i32..144 {
+        let start=HERMOSA_START+i.to_f64()*20.0
+        let a=hermosa_strip(start)
+        if !grand_in(portyard_xy(v,a.line,0.0,0.0,0.0),pad+8.0*v.zoom) {continue}
+        for j in 1i32..=5 {
+            let at=start+j.to_f64()*4.0
+            let b=hermosa_strip(at)
+            let edge=roof_curve(std.f64.min(at-2.0-HERMOSA_START,HERMOSA_END-at+2.0)/16.0)
+            let power=(228.0*opacity*edge).to_i32()
+            if power>0 && grand_in(portyard_xy(v,b.line,0.0,0.0,0.0),pad) {
+                let a0=portyard_xy(v,a.line,0.0, -a.city,0.0)
+                let a1=portyard_xy(v,a.line,0.0,a.sea,0.0)
+                let b0=portyard_xy(v,b.line,0.0, -b.city,0.0)
+                let b1=portyard_xy(v,b.line,0.0,b.sea,0.0)
+                let tone=b.tone/2+grain(i,j)%5-2
+                la_plane(mut g,d,a0,b0,b1,a1,tint(walk,tone),power)
+                if joints>0.0 {
+                    la_brush(mut g,d,v,b0,b1,v.zoom*0.021,seam,(146.0*joints*edge).to_i32(),false)
+                }
+                if !hermosa_open(at-2.0) {
+                    hermosa_lip(mut g,d,v,l,a,b,power,rain)
+                }
+            }
+            a=b
+        }
+    }
+}
