@@ -281,8 +281,8 @@ fn wide_emit(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,r:RimRoute,lane:i
 
 fn wide_emit_at(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,r:RimRoute,lane:i32,
         trip:RimPass,step:RimMove,weight:i32,mut sink:RimLinkBatch,mate:NorthMatch) {
-    let north=mate.id!=0 && std.i64.abs(v.phase-mate.cut)<=6200
-    if north && !north_exterior(north_pair_lane(r.key,lane),v.phase-mate.cut) {return}
+    let handoff=mate.id!=0 && std.i64.abs(v.phase-mate.cut)<=6200
+    if handoff && !transfer_outer(r.key,lane,v.phase-mate.cut) {return}
     let data=atlas.traffic[..]
     let time=step.clock
     if time<0 || time>=r.length || !rim_visible_trip(trip,time) {return}
@@ -295,7 +295,7 @@ fn wide_emit_at(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,r:RimRoute,lan
     if u<= -256 || w<= -256 || u>=1280*256 || w>=832*256 {return}
     let x=std.f64.round(p.x).to_i32()
     let y=std.f64.round(p.y).to_i32()
-    if (!north && !sink.collect && !rim_open(x,y)) || x<VALLEY_TILE_LEFT || x>=VALLEY_TILE_RIGHT ||
+    if (!handoff && !sink.collect && !rim_open(x,y)) || x<VALLEY_TILE_LEFT || x>=VALLEY_TILE_RIGHT ||
             y<VALLEY_TILE_TOP || y>=VALLEY_TILE_BOTTOM {return}
     let edge=rim_fleet_edge(trip,time,r.length)
     let span=std.num.min(1520i64,r.length/4)
@@ -311,7 +311,7 @@ fn wide_emit_at(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,r:RimRoute,lan
         return
     }
     let lens=v.motor
-    if north {lens.clip.a=0;lens.clip.b=0}
+    if handoff {lens.clip.a=0;lens.clip.b=0}
     motor_mark(mut taps,lens,u,w,p,car,(fade*weight+128)/256)
 }
 
@@ -485,8 +485,10 @@ fn wide_lane_to(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan,mut
         else if ordered {56000*r.stops.to_i64()+26000*r.count.to_i64()+9000} else {600i64}
     if puebla>=0 {pad+=70000}
     let handoff=sink.north.enabled && (r.key==NORTH_SOUTH_KEY || r.key==NORTH_NORTH_KEY)
+    let sloan=sink.sloan.enabled && sloan_side(r.key)>=0
+    if sloan {pad=2400}
     let first=v.phase+r.anchor-s.b.to_i64()-pad
-    let last=v.phase+r.anchor-s.a.to_i64()+(if handoff {2400i64} else {600})
+    let last=v.phase+r.anchor-s.a.to_i64()+(if handoff || sloan {2400i64} else {600})
     let front=[RimMove{clock:r.length+7200000};8]
     for hour in v.hours {
         let epoch=hour.key*3600000
@@ -496,12 +498,20 @@ fn wide_lane_to(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan,mut
                 let count=rim_count(data,r,hour,lane)
                 if count==0 {continue}
                 let cursor=wide_cursor(v,r,count,first-epoch,last-epoch,precise)
+                if sloan && lane==1 && v.n>320 {
+                    cursor.north_n=v.n
+                    cursor.north_target=v.phase+r.anchor-sloan_tick(sloan_side(r.key))-epoch
+                }
                 while cursor.next<cursor.hi {
                     wide_advance(data,mut cursor,r,hour,lane,first,last)
                     if cursor.weight==0 {break}
                     let step=rim_travel(data,r,cursor.ticket,count,v.phase,[])
+                    let mate=NorthMatch{}
+                    if sloan && lane==1 {
+                        mate=sloan_apply(mut sink.sloan,data,r,hour,lane,count,v.phase,cursor.ticket,mut step)
+                    }
                     if step.clock>=s.a.to_i64() && step.clock<=s.b.to_i64() {
-                        wide_emit(mut taps,atlas,v,r,lane,cursor.ticket,step,cursor.weight,mut sink)
+                        wide_emit_at(mut taps,atlas,v,r,lane,cursor.ticket,step,cursor.weight,mut sink,mate)
                     }
                 }
             }

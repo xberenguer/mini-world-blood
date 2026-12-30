@@ -12,6 +12,7 @@ struct CountyWeek {
     entries:i32=0,entry_detours:i32=0
     south_cuts:i32=0,north_cuts:i32=0
     links:i32=0, gap:i64=864000000
+    south:i32=0,both:i32=0,sloan_sb:i32=0,sloan_nb:i32=0
 }
 
 priv fn county_week_contains(week:i64,at:i64)->bool {at>=week && at<week+604800000}
@@ -36,8 +37,11 @@ priv fn county_week_trip(mut log:CountyWeek,r:CountyRegister,car:CarTrip,lane:i3
     if i<0 || i>=COUNTY_MAINLINE {return false}
     let v=county_on_road(r,car.id)
     if v.road!=car.id || v.key==0 || car.paint!=auto_seed(5401,car.id)/100 {return false}
-    let t=county_road_extent(r.outside,car.id,lane,car.start)
-    let cut=county_week_cut(lane,car.start,t)
+    let core=if r.cuts.north {county_road_extent(r.outside,car.id,lane,car.start)} else {county_road_times(lane)}
+    // Validate the north end independently. A single NB booking can
+    // own both endpoints and cross them in different calendar weeks.
+    let cut=county_week_cut(lane,car.start,core)
+    let t=county_extend(r.outside,r.cuts,car.id,lane,car.start,core)
     if cut<0 {return false}
     let enter=car.start+t.0
     let leave=car.start+t.1
@@ -52,10 +56,11 @@ priv fn county_week_trip(mut log:CountyWeek,r:CountyRegister,car:CarTrip,lane:i3
     let booked=county_week_contains(week,car.start)
     let entering=county_week_contains(week,enter)
     let crossing=cut>0 && county_week_contains(week,cut)
+    let sloan=t.2>0 && county_week_contains(week,t.2)
     // The independent lookup by vehicle key must lead to the very
     // same traversal at both ends, including through a day change.
-    let a=county_road_at(r.outside,v.road,enter)
-    let b=county_road_at(r.outside,v.road,leave-1)
+    let a=county_locate(r.outside,r.cuts,v.road,enter)
+    let b=county_locate(r.outside,r.cuts,v.road,leave-1)
     if a!=b || a.lane!=lane || a.stamp!=car.start || a.begin!=enter || a.end!=leave {return false}
     let phase=if car.home {CountyJourney.Returning} else {CountyJourney.Outbound}
     if a.phase==.Diverted {
@@ -66,9 +71,17 @@ priv fn county_week_trip(mut log:CountyWeek,r:CountyRegister,car:CarTrip,lane:i3
         if a.phase!=phase {return false}
         if entering {log.entries+=1}
     }
-    if cut>0 && county_road_at(r.outside,v.road,cut)!=a {return false}
+    if cut>0 && county_locate(r.outside,r.cuts,v.road,cut)!=a {return false}
     if crossing {
         if lane==7 {log.north_cuts+=1} else {log.south_cuts+=1}
+    }
+    if t.2>0 && (t.2<=enter || t.2>=leave || county_locate(r.outside,r.cuts,v.road,t.2)!=a) {return false}
+    if sloan {
+        if lane==6 {log.sloan_sb+=1} else if lane==7 {log.sloan_nb+=1} else {return false}
+    }
+    if booked && t.2>0 {
+        log.south+=1
+        if cut>0 {log.both+=1}
     }
     if !booked {return true}
     if cut>0 {log.links+=1}
@@ -84,7 +97,7 @@ fn county_week(s:str)->u8 needs {std.sys.Fs,std.sys.Stdio} {
     if ms%3600000!=0 {return 1}
     let start=ms/3600000
     let r=county_register()
-    r.outside=county_north()
+    county_connect(mut r)
     if !county_enrolled(r) {return 2}
     let log=CountyWeek{ends:Vec.filled(COUNTY_MAINLINE.to_u64(),0i64),
         trips:Vec.filled(COUNTY_MAINLINE.to_u64(),0i32)}
@@ -114,11 +127,14 @@ fn county_week(s:str)->u8 needs {std.sys.Fs,std.sys.Stdio} {
     }
     std.sys.Stdio.eprintln("I-15 · 168 hours from ${ms} · ${log.passes} bookings · ${log.links} booked north matches · ${log.diverted} diverted · ${log.active} of ${COUNTY_MAINLINE} IDs used · maximum ${log.highest} passes · shortest interval off corridor ${log.gap} ms")
     std.sys.Stdio.eprintln("I-15 · ${log.entries} through entries · ${log.entry_detours} diverted entries")
-    if r.outside.len()==0 {
+    if !r.cuts.north && r.cuts.sloan {std.sys.Stdio.eprintln("I-15 - north handoffs unavailable")} else if r.outside.len()==0 {
         std.sys.Stdio.eprintln("I-15 · city only · north handoffs unavailable")
     } else {
         let cuts=log.south_cuts+log.north_cuts
         std.sys.Stdio.eprintln("I-15 · ${cuts} north cut handoffs · ${log.south_cuts} SB · ${log.north_cuts} NB")
+    }
+    if r.cuts.sloan {
+        std.sys.Stdio.eprintln("I-15 - ${log.south} booked Sloan matches, ${log.both} on both sides, Sloan cut ${log.sloan_sb} SB and ${log.sloan_nb} NB")
     }
     if log.passes==0 || log.gap<=0 || log.highest>14 {return 5}
     0

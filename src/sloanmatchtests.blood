@@ -1,0 +1,137 @@
+namespace projector
+
+// Dec 13-19, 2026. Only the middle lane's exact count is installed in
+// each detached VFO fixture. City bookings use the production releases.
+fn sloan_probe(side:i32,hour:i64,count:i32,j:i64,stamp:i64,start:i64,id:i32,paint:i32,cut:i64) {
+    let data=[0u8;1008]
+    let h=rim_hour(hour)
+    data[336+2*h.index]=(count%256).to_u8()
+    data[337+2*h.index]=(count/256).to_u8()
+    let r=RimRoute{count:3,exact:true,rank:7,key:if side==0 {SLOAN_TO_JEAN} else {SLOAN_TO_TOWN},
+        anchor:if side==0 {370909i64} else {722797}}
+    let n=rim_count(data,r,h,1)
+    assert n==count.to_i64()
+    let t=rim_pass(h,r,1,n,j)
+    assert t.stamp==stamp
+    let book=SloanBook{}
+    let dummy=RimMove{clock:8224}
+    assert sloan_apply(mut book,data,r,h,1,n,stamp,t,mut dummy).id==0
+    book.enabled=true
+    for slot in [0i32,2] {assert sloan_apply(mut book,data,r,h,slot,n,stamp,t,mut dummy).id==0}
+    assert book.rows.len()==0 && dummy.clock==8224
+    let hit=sloan_apply(mut book,data,r,h,1,n,stamp,t,mut dummy)
+    assert hit.id==id && hit.cut==cut && hit.paint==paint && hit.token==t.ticket
+    if id==0 {
+        assert dummy.clock==8224 && north_body(hit,t,dummy).body==.Generic
+        return
+    }
+    let car=sloan_city(side,t.stamp-r.anchor+sloan_tick(side))
+    assert car.start==start && car.id==id && car.paint==paint
+    let jean=stamp-r.anchor+(if side==0 {998544i64} else {93392})
+    let county=county_drive(id,jean)
+    assert county.phase==.Away
+    for ms in [cut,jean,cut-18000,stamp,cut+1,cut+18000,cut-1,cut] {
+        let step=rim_travel(data,r,t,n,ms,[])
+        let old=step.clock
+        let a=sloan_apply(mut book,data,r,h,1,n,ms,t,mut step)
+        let body=north_body(a,t,step)
+        assert a.cut==cut && a.token==t.ticket && body.ticket==id.to_i64() && body.paint==paint
+        assert body.body==.Through && surface_profile(body)==fleet_model(id,paint)
+        if std.i64.abs(ms-cut)>=18000 {assert old==step.clock}
+        if ms==stamp {assert step.clock==r.anchor}
+        if ms==cut {assert step.clock==sloan_tick(side)}
+        if std.i64.abs(ms-cut)<=1 {
+            let lag=(ms-start-sloan_offset(side)).to_i32()
+            let forward=lag+sloan_shift(side,car,lag)
+            let outer=if side==0 {forward>=0} else {forward<0}
+            assert transfer_outer(r.key,1,ms-cut)==outer
+            assert (if side==0 {step.clock>=28948} else {step.clock<1063967})==outer
+        }
+    }
+}
+
+test "Sloan has one middle vehicle on both sides, at its station and at Jean" {
+    sloan_probe(0,499208,145,13,1797149150024,1797148256244,20234118,5207,1797148809070)
+    sloan_probe(0,499210,104,4,1797156169099,1797155274558,20298246,6423,1797155827487)
+    sloan_probe(1,499207,290,278,1797148658965,1797149553583,20754934,312,1797148999441)
+    sloan_probe(1,499216,318,233,1797180248284,1797181144065,20235414,8387,1797180589893)
+    assert sloan_offset(0)==552831 && sloan_offset(1)== -554081
+    assert sloan_side(NORTH_NORTH_KEY)<0 && !sloan_match_ready(no_extension(),[])
+    for t in [ -1i64,0,1] {
+        assert transfer_outer(NORTH_NORTH_KEY,0,t)==north_exterior(7,t)
+        assert transfer_outer(NORTH_SOUTH_KEY,1,t)==north_exterior(2,t)
+    }
+}
+
+test "Sloan holds the parked roster, late county clock, close neighbour and unstable rounding" {
+    sloan_probe(0,499208,145,18,1797149272432,0,0,0,0)
+    sloan_probe(1,499218,569,20,1797184930243,0,0,0,0)
+    sloan_probe(0,499212,229,189,1797166197985,0,0,0,0)
+    sloan_probe(1,499207,290,275,1797148616671,0,0,0,0)
+    sloan_probe(0,499235,176,130,1797248682962,0,0,0,0)
+    sloan_probe(0,499216,856,81,1797177941656,0,0,0,0)
+}
+
+test "Sloan transfer limits preserve travel order and both raw approaches" {
+    for side in 0i32..2 {
+        let e=sloan_tick(side)
+        for v in [365i32,400,436] {
+            for lag in [ -1415i64,1415] {
+                let prior=e-18000+lag
+                for k in 1i64..=2250 {
+                    let dt=k*16-18000
+                    let m=sloan_clock(side,dt,e+dt+lag,v)
+                    assert m-prior>=11 && m-prior<=20
+                    if dt==0 {assert m==e}
+                    prior=m
+                }
+                assert prior==e+18000+lag
+            }
+        }
+    }
+}
+
+test "Sloan plate ownership uses the registered final slope and the rounded row" {
+    let line=Vec.filled(I15_JOIN_ROWS,0u32)
+    for side in 0i32..2 {
+        let slope=if side==0 {0x7c7u32} else {0x8c4}
+        for i in 0u64..10 {line[I15_JOIN_ROWS-1-i]=0xffff0000u32|(slope+i.to_u32())}
+        let sign=if side==0 {1i32} else { -1}
+        for dt in [ -1i32,0,1] {
+            let p=i15_middle_pose(line,side,sloan_age(side)+sign*dt)
+            let y=std.f64.round(p.y).to_i32()
+            let x=std.f64.round(p.x).to_i32()
+            let outer=sloan_exterior(side,dt.to_i64())
+            assert rim_open(x,y)==outer
+            assert (i15_cover_power(line,Pan{},x,y)>0)!=outer
+        }
+    }
+}
+
+test "Sloan restores only the missing native half and only for the right phase and mask" {
+    let route=Vec.filled(2*I15_JOIN_ROWS,0u32)
+    let grid=Vec.filled(1280*832,0x112233u32)
+    let marks=[0u64;832]
+    let pan=Pan{x:6967,y:5567,valley:true,extended:true}
+    let point=RoadPoint{x:4123.72,y:3199.50,dx:0.79,dy:0.61}
+    let car=SouthCar{ticket:20234118,paint:5207,body:.Through}
+    let book=SloanBook{enabled:true}
+    for k in 0i32..2 {sloan_note(mut book,1000,0,point,car)}
+    assert book.size==1
+    for j in 0u64..6 {route[I15_JOIN_ROWS-1-j]=0x0fe007c7u32+j.to_u32()}
+    let y=416u64
+    let i=1280*y+640
+    assert !i15_visible(route[..I15_JOIN_ROWS],pan,640,416)
+    sloan_half(mut grid,mut marks,pan,route,book,1001,0)
+    assert grid[i]==0x112233 && marks[y]==0
+    route[I15_JOIN_ROWS-1]=0x000007c7
+    sloan_half(mut grid,mut marks,pan,route,book,1000,0)
+    assert grid[i]==0x112233 && marks[y]==0
+    route[I15_JOIN_ROWS-1]=0x0fe007c7
+    sloan_half(mut grid,mut marks,pan,route,book,1000,0)
+    assert grid[i]!=0x112233 && marks[y]!=0 && marks[y-1]==0 && marks[y+1]==0
+    grid[i]=0x112233
+    pan.y-=1
+    sloan_half(mut grid,mut marks,pan,route,book,1000,0)
+    assert grid[i]==0x112233
+}

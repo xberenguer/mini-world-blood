@@ -9,6 +9,39 @@ two crossings. A single car can also cross several counters.
 Neither road coverage nor a scheduled departure guarantees a readable
 pair of lights at a particular zoom.
 
+## Las Vegas I-15 at the survey boundaries
+
+Compare the [four mainline cuts](I15FLOW.md#what-a-traffic-counter-sees)
+with the [county registration replay](VEHICLES.md). Use the Dec 26, 2026
+mapped roads, registered VFI1 and VFO1 directions and common Pacific
+clock. All assignments between two time series are modeled. NDOT
+observations are aggregate counts. They never identify a vehicle.
+
+* At the northern contact y = −1664, match southbound slots 0 and 1 of
+  regional route 14512 to city streams 4 and 2, and northbound slot 0
+  of 22609 to city stream 7. Those three position errors are under
+  2 cm. Leave slot 1 of 22609 independent. Its center misses by 3.65 m.
+  For Dec 13–19 Pacific, 74,764 matched crossings represent 39,517
+  recurring IDs, 42,120 southbound and 32,644 northbound passages.
+  There are 255,503 regional and 655,654 city candidates at this cut.
+  Unmatched schedules, including the misaligned lane, remain separate.
+  Test the center of driver 176255 at 1797148832823 and pan −2629,−4160,
+  then repeat one pixel away and across the 128 to 129 zoom transition.
+* At Sloan use the rounded city boundary y = 3199.5, slot 1 on regional
+  routes 30939 and 28775 and only the compatible middle streams. OSM ways
+  610426295 and 619101590 are the local axes. The center errors are under
+  11 cm. Hold the other four alignments with errors over 2 m. The same
+  week gives 18,341 southbound and 17,874 northbound crossings in 70,032
+  and 72,302 regional candidates respectively. Replay 1797148809070
+  at pan 6967,5567 and 1797149776776 at 6983,5567. Compare held,
+  moving, half-pixel and wide views.
+* Require a single active owner and body through each admitted match.
+  Preserve the agency totals at their own reference points, the actual
+  predecessor and the original masks. These contacts are open mainline.
+  Introduce no turn, signal, change to right of way or fixed lamp at a
+  boundary. Check both with no matching car. Road lighting is unchanged.
+  Do not extend the claim to Jean, the state line or a complete commute.
+
 ## Las Vegas neighborhood round trips
 
 The optional desktop VNH1 layer owns the local portion of a round trip. It
@@ -23,7 +56,8 @@ to assign a car count to a particular driveway.
   graph coverage. A car may start or stop partway along a block.
 * The 9,142 blocks without a path include 4,539 with no frontage estimate,
   3,413 lacking paired access, 1,061 held for signal review, 90 on the
-  dedicated central map, 24 short links 14 pending circulation review and one at an unresolved public handoff.
+  dedicated central map, 24 short links, 14 pending circulation review and
+  one at an unresolved public handoff.
   Keep the signal holds in the separate city layer independent.
 * Run `--road-check` with the pinned pack. At 17:59:47.928 Pacific on
   December 29 the sample inside the wide camera at (350, 2449), field 777,

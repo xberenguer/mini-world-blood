@@ -78,6 +78,38 @@ stations. Never add all those crossings to the fleet. Extending the
 register to a new road requires a continuous route, an unclaimed key or
 an explicit handoff, and a check of its departures and returns.
 
+## Work, errands and driving for hire
+
+A booking belongs to the vehicle and its usual synthetic driver.
+Neighborhood work uses the 2025 Clark solo-driver time bins. Within the
+03:00 to 05:00 interval the [dawn clock](../src/homedawn.blood) uses
+the 2024 ACS PUMS departure weights. The [spacing check](../src/homespacing.blood)
+can delay a close departure by at most two seconds. Reserve the same
+change on its return, preserve dwell time and hour, and skip the delay
+if it would crowd the next booking. This covers releases on the same
+route. Cars arriving along different streets still need junction checks.
+
+A vehicle can serve different roles without creating a second record.
+The offline [service check](../src/countyservice.blood) accepts explicit
+synthetic ride-hail, household delivery or work-van duty windows after
+the query times. It checks the assigned driver and every overlapping
+commitment. Rejected windows invalidate the request. These scenarios
+exercise the ledger. No local for-hire roster has been loaded and no
+geographic pickup or company is inferred from a body style. Count cab
+duty separately. Do not infer passenger occupancy from ordinary traffic.
+
+The following example changes the activity of one synthetic vehicle
+for two hours on Dec 29, 2026, with local seconds from midnight. Day
+20816 counts calendar days from Jan 1, 1970 in Las Vegas. The first
+shift ends just as the second begins. The vehicle is back home by the
+fourth query. Removing the supplied offers must recover the ordinary day.
+
+```sh
+./projector --vehicle-at 9032744 1798559999999 1798560000000 1798563600000 1798567200000 \
+  --service hail 9032744 9032737 20816 28800 3600 \
+  --service delivery 9032744 9032737 20816 32400 3600
+```
+
 ## Repeat the checks
 
 Run from the prepared desktop data directory. Times are UTC milliseconds.

@@ -50,10 +50,13 @@ fn home_unbucketed(mut f:HomeFleet,ms:i64)->bool {
             while index>=0 {
                 let c=f.cars[index.to_u64()]
                 index=c.next
-                let begin=home_booking(c,d,e.p,wave)
-                if begin<0 || begin>=last {continue}
+                let initial=home_booking(c,d,e.p,wave)
+                if initial<0 || initial>=last {continue}
                 let leg=home_leg(f.raw,c.route.to_u64(),e.back)
-                if begin+home_mark_time(f.raw,leg.last)<=first {continue}
+                let duration=home_mark_time(f.raw,leg.last)
+                if initial+duration+HOME_CLEAR_MS<=first {continue}
+                let begin=home_release(f.spacing,f.cars,f.raw,c,d,e.p,wave,initial,e.back)
+                if begin>=last || begin+duration<=first {continue}
                 let matched=false
                 for i in 0u64..n {
                     let trip=f.now.active[i]
@@ -73,8 +76,53 @@ fn home_unbucketed(mut f:HomeFleet,ms:i64)->bool {
     count==n && count>0
 }
 
+// Both accepted inventories share this pair. Only the return is tied.
+// The higher key's outbound leg now extends into the next cache window.
+// Test that tail, the tied return, a held clock and both seek histories.
+priv fn home_spacing_replay(mut f:HomeFleet)->bool {
+    let key=2432202i32
+    let leave=1798751494116i64
+    let exit=1798758488116i64
+    let arrive=leave+39289
+    let end=exit+39160
+    let a=home_stock_at(f,key,leave-1)
+    let q=home_stock_at(f,key,leave)
+    let b=home_stock_at(f,key,exit)
+    if !home_stock_parked(a) || a.until_ms!=leave || q.phase!=.Outbound || q.until_ms!=arrive ||
+            b.phase!=.Returning || b.until_ms!=end || b.trip!=q.trip || b.trip.request.exit!=exit ||
+            home_stock_at(f,key,arrive).phase!=.AtDestination ||
+            home_stock_at(f,key,exit-1).until_ms!=exit || !home_stock_parked(home_stock_at(f,key,end)) ||
+            home_stock_at(f,2431704,exit-2000).phase!=.Returning {return false}
+    let tail=1798751532000i64
+    let mid=1798758505696i64
+    let near=home_bounds(Pan{x:4153,y: -1291})
+    let wide=home_district()
+    for prior in [false,true] {
+        for ms in [mid,tail,tail,mid] {
+            let back=ms==mid
+            let leg=home_leg(f.raw,7479,back)
+            let begin=if back {exit} else {leave}
+            let p=home_point(f.raw,leg,ms-begin)
+            for box in [near,wide] {
+                home_visible(mut f,box,ms,prior)
+                if prior && ms==tail && (f.old.from_ms!=tail ||
+                        f.now.from_ms!=mid/HOME_WINDOW*HOME_WINDOW) {return false}
+                let seen=false
+                for v in f.visible {
+                    if v.car.ticket!=key.to_i64() {continue}
+                    if seen || v.pose.p.x!=p.p.x || v.pose.p.y!=p.p.y || v.pose.fade!=p.fade {return false}
+                    seen=true
+                }
+                if !seen {return false}
+            }
+        }
+    }
+    true
+}
+
 fn home_intervals(mut f:HomeFleet)->bool needs {std.sys.Stdio} {
-    for ms in [1798595987928i64,1798558200000,1798539300000,1798625880000,
+    if !home_spacing_replay(mut f) {return false}
+    for ms in [1798751532000i64,1798595987928,1798558200000,1798539300000,1798625880000,
             1772963999999,1772964000000,1793523599999,1793523600000,
             1798617599999,1798617600000,1798595987928] {
         if !home_unbucketed(mut f,ms) {

@@ -113,6 +113,13 @@ retains its own old tracks.
 
 ## What a traffic counter sees
 
+Run `python3 /path/to/tools/check_i15_counts.py ./projector` in the
+prepared desktop map directory to repeat both comparisons. For raw
+10-second rows use `--i15-flow --windows 1798592400000 1798538400000`.
+The collector checks contiguity and unique timestamps, looks for
+short arrival groups at the peak and quiet windows overnight, and
+reports each direction without rescaling it to the observed total.
+
 Run `./projector --i15-lines 1760979600000 166` from prepared data and
 capture standard error. This is an independent offline count of the
 six scheduled streams on an unobstructed freeway. Each ticket contributes
