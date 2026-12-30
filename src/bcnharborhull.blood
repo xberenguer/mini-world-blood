@@ -1,0 +1,146 @@
+namespace projector
+
+// Use the same coverage, rigging, shadows and taper as Marina del Rey.
+// Resolve a large yacht earlier than a tender, on apparent beam. Uniform
+// city-wide switches would make a whole marina blink when zooming.
+priv fn bh_finish(q:BhLight,ink:MarinaInk,beam:f64)->MarinaInk {
+    let width=q.v.zoom*beam
+    let p=ink
+    p.gain=(248.0*la_101_taper((width-0.46)/3.0)).to_i32()
+    p.detail=(256.0*la_101_taper((width-2.7)/5.9)).to_i32()
+    p.fine=(256.0*la_101_taper((width-7.7)/10.5)).to_i32()
+    p.cast=MapPin{x:q.v.zoom*(0.277079*q.se-0.267761*q.sn),y: -q.v.zoom*(0.186376*q.se+0.195327*q.sn)}
+    p
+}
+
+// Only observed overall dimensions are known. Scale the actual waterline
+// inside that envelope and infer the mast from the class and hull length.
+priv fn bh_boat(q:BhLight,h:BhHull,kind:u8,seed:u32)->MarinaBoat {
+    let mast=if kind==2 {std.f64.min(52.0,h.len*1.19+0.35)} else {0.0}
+    let tone=(ridge_hash(seed.to_i32(),31)%16).to_i32()
+    marina_boat(bh_pin(q,h,0.0,0.0),h.he,h.hn,h.len*0.985,h.beam*0.84,mast,tone,seed.to_i32(),q.v.zoom)
+}
+
+// Raised wheelhouse with a dark window ribbon. Draw the two visible
+// walls below the roof so reversing the berth bearing also reverses
+// the view through the pilothouse.
+priv fn bh_deck(mut g:[u32],d:[u16],q:BhLight,h:BhHull,u:f64,w:f64,r:f64,floor:f64,roof:f64,
+        cap:u32,glass:u32,power:i32) {
+    let a=bh_at(q,h,u, -r,roof)
+    let b=bh_at(q,h,w, -r,roof)
+    let c=bh_at(q,h,w,r,roof)
+    let e=bh_at(q,h,u,r,roof)
+    let ring=[a,b,c,e,a]
+    let drop=(roof-floor)*0.2725*q.v.zoom
+    let wall=tint(cap, -32*q.k.to_i32()/256)
+    for i in 0u64..4 {
+        let p=ring[i]
+        let t=ring[i+1]
+        if p.x<t.x {continue}
+        let lo=MapPin{x:p.x,y:p.y+drop}
+        let hi=MapPin{x:t.x,y:t.y+drop}
+        la_plane(mut g,d,p,t,hi,lo,wall,power)
+        la_brush(mut g,d,q.v,MapPin{x:p.x,y:p.y+0.44*drop},MapPin{x:t.x,y:t.y+0.44*drop},
+            drop*0.48,glass,power,false)
+    }
+    la_plane(mut g,d,a,b,c,e,cap,power)
+}
+
+priv fn bh_trim(mut g:[u32],d:[u16],q:BhLight,h:BhHull,kind:u8,seed:u32,ink:MarinaInk) {
+    let amount=ink.gain*ink.detail/256
+    if amount<=0 || kind==2 || kind==5 {return}
+    let lit=seed%3==0 || h.len>42.0
+    let top=0.32+0.13*0.84*h.beam
+    let z=top+std.f64.clamp(h.beam*0.39,1.5,2.4)
+    let glass=if lit {twilight(ink.glass,0x996b43,q.k)} else {ink.glass}
+    if kind==4 {
+        // Stern working deck, forward wheelhouse and aft net davits.
+        bh_deck(mut g,d,q,h, -0.37, -0.08,0.31,top,top+0.19,q.wood,ink.keel,amount)
+        bh_deck(mut g,d,q,h, -0.055,0.205,0.275,top,z,ink.deck,glass,amount)
+        for r in [ -0.31f64,0.31] {
+            let end=bh_at(q,h, -0.37,r,z+0.75)
+            la_brush(mut g,d,q.v,bh_at(q,h, -0.21,r,top),end,q.v.zoom*0.09,ink.rig,amount,false)
+            la_brush(mut g,d,q.v,end,bh_at(q,h, -0.38,r,top),q.v.zoom*0.043,ink.keel,amount/2,false)
+        }
+    } else if kind==3 {
+        // Twin bow stems with a recessed centre and raised bridge deck.
+        la_brush(mut g,d,q.v,bh_at(q,h,0.23,0.0,top),bh_at(q,h,0.48,0.0,top),
+            0.073*h.beam*q.v.zoom,q.water,amount,false)
+        for r in [ -0.29f64,0.29] {
+            la_brush(mut g,d,q.v,bh_at(q,h,0.21,r,top),bh_at(q,h,0.43,r*0.60,top),
+                0.05*h.beam*q.v.zoom,ink.deck,amount,false)
+        }
+        bh_deck(mut g,d,q,h, -0.29,0.19,0.30,top,z,ink.deck,glass,amount)
+    } else if h.len>=19.0 {
+        // Terraced yacht. The deck setbacks and antennae are estimates.
+        let tone=tint(ink.deck,(seed%13).to_i32()-6)
+        bh_deck(mut g,d,q,h, -0.32,0.22,0.32,top,z,tone,glass,amount)
+        let peak=z
+        if h.len>=25.0 {
+            peak=z+2.18
+            bh_deck(mut g,d,q,h, -0.235,0.14,0.27,z,peak,ink.deck,glass,amount)
+        }
+        if h.len>=48.0 {
+            bh_deck(mut g,d,q,h, -0.145,0.115,0.23,peak,peak+2.35,tone,ink.glass,amount)
+            peak=peak+2.35
+        }
+        let base=bh_at(q,h, -0.07,0.0,peak)
+        let radar=bh_at(q,h, -0.09,0.0,peak+0.073*h.len)
+        la_brush(mut g,d,q.v,base,radar,q.v.zoom*0.114,ink.rig,amount,false)
+        la_oval(mut g,d,radar,0.19*q.v.zoom,0.135*q.v.zoom,ink.deck,amount)
+        if lit {marina_lamp(mut g,d,bh_at(q,h, -0.31,0.0,z),q.v.zoom,0xffda9d,amount*ink.dark/364)}
+    }
+}
+
+priv fn bh_moor(mut g:[u32],d:[u16],q:BhLight,paint:MarinaInk,h:BhHull,kind:u8,seed:u32,tie:MapPin,drift:BhFloat) {
+    let ink=bh_finish(q,paint,h.beam)
+    if ink.gain<=0 {return}
+    let b=bh_boat(q,h,kind,seed)
+    b.fore.y=b.fore.y-drift.trim*b.scale
+    b.port.y=b.port.y-drift.roll*b.scale
+    if ink.fine>0 {
+        let s=if (tie.x-b.p.x)*b.fore.x+(tie.y-b.p.y)*b.fore.y>0.0 {0.4f64} else { -0.43}
+        la_brush(mut g,d,q.v,tie,marina_pin(b,s,0.0,0.64),0.027*q.v.zoom,q.rope,ink.fine/2,false)
+    }
+    if kind==4 {
+        ink.keel=twilight(0x7f3826,0x230f12,q.k)
+        ink.deck=twilight(0xc29665,0x38302a,q.k)
+    } else if kind==5 {
+        ink.deck=twilight(0x868881,0x1d242e,q.k)
+    }
+    if q.shade>0 && ink.detail>0 {
+        // Short occlusion beside the hull. Follow the solar direction
+        // for the cabin shadow. Keep the sun term out of the night pass.
+        let rise=std.f64.min(3.6,0.42*h.beam)
+        let center=MapPin{x:b.p.x+rise*ink.cast.x,y:b.p.y+rise*ink.cast.y}
+        let a=MapPin{x:center.x-0.32*b.fore.x,y:center.y-0.32*b.fore.y}
+        let z=MapPin{x:center.x+0.21*b.fore.x,y:center.y+0.21*b.fore.y}
+        la_brush(mut g,d,q.v,a,z,0.29*h.beam*q.v.zoom,0x002132,ink.detail*q.shade/298,false)
+    }
+    marina_draw(mut g,d,q.v,b,ink,ink.gain)
+    bh_trim(mut g,d,q,h,kind,seed,ink)
+    // A few boats are occupied after dark. Cabin lights only, with a
+    // narrow reflection under the sill and no underway running lights.
+    if ink.dark>0 && kind!=5 && h.len>=8.0 && ridge_hash(seed.to_i32(),11)%7==0 {
+        let side=if b.port.y>0.0 {1.0f64} else { -1.0}
+        let amount=ink.dark*ink.gain/310
+        let window=marina_pin(b, -0.16,0.24*side,1.15+0.12*h.beam)
+        marina_lamp(mut g,d,window,0.83*q.v.zoom,0xffd58e,amount)
+        let reflected=marina_pin(b, -0.16,0.62*side,0.0)
+        la_oval(mut g,d,reflected,0.34*q.v.zoom,0.14*q.v.zoom,0xdfad67,amount/5)
+    }
+}
+
+test "Barcelona harbor scales waterline and rig continuously by apparent beam" {
+    let v=LaView{zoom:2.0}
+    let l=BasinLight{}
+    let q=bh_light(v,l,0.0,VegasTime{})
+    let ink=marina_ink(v,l,LaWetness{})
+    assert bh_finish(q,ink,1.5).detail<bh_finish(q,ink,4.0).detail
+    let h=BhHull{e:0.0,n:0.0,he:0.0,hn:1.0,len:10.0,beam:3.0}
+    let b=bh_boat(q,h,2,0)
+    assert b.mast>10.0 && bh_boat(q,h,1,0).mast==0.0
+    assert b.fore.x<0.0 && b.fore.y<0.0
+    let p=marina_pin(b,0.5,0.0,0.0)
+    assert std.f64.abs(p.y-la_xy(v,0.0,4.925,0.0).y)<0.00001
+}

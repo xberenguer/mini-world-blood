@@ -35,7 +35,7 @@ def comparison(data):
     return out
 
 
-def stage(archive, wasm, site, offline=False, *, mojave=None, history=None, detail=None):
+def stage(archive, wasm, site, offline=False, *, mojave=None, history=None, detail=None, barcelona=None, relief=None):
     target = site / ("Earth.html" if offline else "earth")
     if (site.is_symlink() or not site.is_dir() or target.is_symlink() or target.exists()
             or site.resolve().is_relative_to(Path(__file__).resolve().parents[2])):
@@ -47,11 +47,11 @@ def stage(archive, wasm, site, offline=False, *, mojave=None, history=None, deta
         if history is None:
             sky.write_bytes(comparison(sky.read_bytes()))
         if offline:
-            assemble(wasm, folder, target, weather=True, mojave=mojave, history=history, detail=detail)
+            assemble(wasm, folder, target, weather=True, mojave=mojave, history=history, detail=detail, barcelona=barcelona, relief=relief)
         else:
             page = folder / "earth"
             page.mkdir(mode=0o755)
-            assemble(wasm, folder, page / "index.html", online=True, weather=True, mojave=mojave, history=history, detail=detail)
+            assemble(wasm, folder, page / "index.html", online=True, weather=True, mojave=mojave, history=history, detail=detail, barcelona=barcelona, relief=relief)
             page.rename(target)
 
 
@@ -62,7 +62,9 @@ if __name__ == "__main__":
     cli.add_argument("site", type=Path)
     cli.add_argument("--offline", action="store_true")
     cli.add_argument("--mojave", type=Path, help="Optional path to earth-mojave.bin")
+    cli.add_argument("--relief", type=Path, help="Optional global two-minute relief and shores")
+    cli.add_argument("--barcelona", type=Path, help="Directory with the city and regional Barcelona surveys")
     cli.add_argument("--detail", type=Path, help="Optional 200 m supplement for --mojave")
     cli.add_argument("--history", type=Path, help="Add all 96 comparisons from the history supplement")
     args = cli.parse_args()
-    stage(args.archive, args.wasm, args.site, args.offline, mojave=args.mojave, history=args.history, detail=args.detail)
+    stage(args.archive, args.wasm, args.site, args.offline, mojave=args.mojave, history=args.history, detail=args.detail, barcelona=args.barcelona, relief=args.relief)

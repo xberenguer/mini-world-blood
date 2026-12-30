@@ -1,0 +1,176 @@
+namespace projector
+
+// TMB 24 to El Carmel, from Plaça Catalunya to Passeig de Gràcia
+// and Diagonal. Font: TMB, dades actualitzades el 23/11/2026.
+// See tools/bcn_transit.py for the trip and source checks.
+fn bcn_transit_valid(table:[u8])->bool {
+    table.len()==950 && std.bytes.load_u32_le(table,0)==0x34324342 &&
+        std.hash.crc32c(table)==0x66c11eb7
+}
+
+// The table has exactly 240 civil dates spanning two non-leap years.
+// The local clock already includes CET/CEST. Never project an earlier
+// weekday forward into a missing date or one of the four diversions.
+priv fn bcn24_day(t:VegasTime)->i32 {
+    if (t.year!=2026 && t.year!=2027) || t.month<1 || t.month>12 {return -1}
+    let starts=[0i32,31,59,90,120,151,181,212,243,273,304,334,365]
+    let m=t.month.to_u64()
+    if t.day<1 || t.day>starts[m]-starts[m-1] {return -1}
+    (t.year-2026)*365+starts[m-1]+t.day-327
+}
+
+@derive(Copy)
+struct Bcn24Range {start:u64=0,end:u64=0}
+
+priv fn bcn24_runs(table:[u8],t:VegasTime,ms:i64)->Bcn24Range {
+    let day=bcn24_day(t)
+    if day<0 || day>=240 || table.len()!=950 {return Bcn24Range{}}
+    let service=table[32+day.to_u64()].to_u64()
+    if service<1 || service>3 {return Bcn24Range{}}
+    let offsets=[272u64,540,752,950]
+    let begin=offsets[service-1]
+    let end=offsets[service]
+    // One search, then only departures whose 15-minute maximum and
+    // short fade-out could still reach this view. Trips may overlap.
+    let a=begin
+    let b=end
+    while a<b {
+        let mid=a+((b-a)/4)*2
+        let leave=(basin_pair(table,mid)&2047).to_i64()*60000
+        if leave+910000<ms {a=mid+2} else {b=mid}
+    }
+    b=a
+    while b<end && (basin_pair(table,b)&2047).to_i64()*60000<=ms+28000 {b+=2}
+    Bcn24Range{start:a,end:b}
+}
+
+// Swept path in local east/north metres. Columns are TMB chainage,
+// east, north, and the smoothing distance on each side of a bend.
+// The route shape runs over the curb on Rambla Catalunya. Fit the
+// coach inside the surveyed carriageway and keep its width through
+// both turns. The points beyond Gran Via follow the right-hand lane.
+const BCN24_AXIS:[(f64,f64,f64,f64);21]=[
+    (0.0, -96.28,60.72,0.0),(30.0, -123.96,45.68,9.10),
+    (54.0, -145.10,60.53,6.72),(181.0, -236.40,154.12,15.60),
+    (343.0, -119.50,269.40,9.60),(353.0, -121.50,281.20,6.40),
+    (363.0, -131.50,288.45,5.80),(386.0, -153.50,291.90,9.10),
+    (409.0, -169.90,308.15,6.00),(434.0, -185.80,327.43,11.00),
+    (462.0, -204.79,348.02,9.00),(558.0, -269.85,418.65,29.00),
+    (715.0, -377.03,533.43,14.00),(770.0, -414.59,573.63,14.00),
+    (916.0, -513.35,681.23,25.00),(976.0, -554.19,725.20,17.00),
+    (1180.0, -693.54,874.27,48.00),(1285.0, -765.46,950.82,14.00),
+    (1304.46, -779.00,964.80,7.00),(1374.0, -826.96,1015.09,13.00),
+    (1419.52, -859.00,1047.50,0.00)]
+
+priv fn bcn24_pin(s:f64)->MapPin {
+    let k=0u64
+    while k+2<BCN24_AXIS.len() && s>BCN24_AXIS[k+1].0 {k+=1}
+    let a=BCN24_AXIS[k]
+    let b=BCN24_AXIS[k+1]
+    let t=(s-a.0)/(b.0-a.0)
+    let p=MapPin{x:a.1+t*(b.1-a.1),y:a.2+t*(b.2-a.2)}
+    // Round a join without disturbing either adjoining straight. In the
+    // short Gran Via S-bend both neighboring corrections are active.
+    for i in k..=k+1 {
+        let m=BCN24_AXIS[i]
+        let span=m.3-std.f64.abs(s-m.0)
+        if span<=0.0 {continue}
+        let start=BCN24_AXIS[i-1]
+        let end=BCN24_AXIS[i+1]
+        let f=span*span/(4.0*m.3)
+        p.x+=f*((end.1-m.1)/(end.0-m.0)-(m.1-start.1)/(m.0-start.0))
+        p.y+=f*((end.2-m.2)/(end.0-m.0)-(m.2-start.2)/(m.0-start.0))
+    }
+    p
+}
+
+priv fn bcn24_axis(s:f64)->PortAxis {
+    let p=bcn24_pin(s)
+    let a=portgate_unit(bcn24_pin(s-3.5),bcn24_pin(s+3.5))
+    PortAxis{e:p.x,n:p.y,de:a.x,dn:a.y,length:12.0,width:2.55,ident:24,start:0,tag:0}
+}
+
+@derive(Copy)
+struct Bcn24Coach {
+    s:f64=0.0,opacity:f64=0.0,door:f64=0.0,brake:bool=false
+}
+
+// Knots in seconds, metres and metres per second. The first 462 m
+// include three bends before the boulevard. Leave enough time for the
+// slower turns, braking and two signal approaches. Times between the
+// two measured stops are illustrative, never real-time predictions.
+priv fn bcn24_first(sec:f64,span:f64)->f64 {
+    let stretch=1.0+0.52*(span-99.0)/99.0
+    let hold=0.24*(span-99.0)
+    let now=sec
+    for pause in [36.0f64,65.0] {
+        now-=std.f64.clamp(now-pause*stretch,0.0,hold)
+    }
+    now/=stretch
+    let knots=[(0.0f64,0.0f64,0.0f64),(10.0,30.0,3.5),(16.0,54.0,5.0),
+        (24.0,112.0,8.5),(36.0,171.0,0.0),(41.0,181.0,3.5),(47.0,207.0,6.2),
+        (54.0,264.0,8.8),(65.0,321.0,0.0),(72.0,343.0,3.3),(79.0,365.0,3.2),
+        (85.0,387.0,4.4),(89.0,409.0,5.5),(99.0,462.0,0.0)]
+    for i in 1u64..knots.len() {
+        let b=knots[i]
+        if now>b.0 {continue}
+        let a=knots[i-1]
+        let dt=b.0-a.0
+        let u=std.f64.clamp((now-a.0)/dt,0.0,1.0)
+        return a.1+(b.1-a.1)*la_101_taper(u)+dt*u*(1.0-u)*((1.0-u)*a.2-u*b.2)
+    }
+    462.0
+}
+
+priv fn bcn24_move(sec:f64,duration:f64)->f64 {
+    let t=std.f64.clamp(sec,0.0,duration)
+    let a=std.f64.min(duration*0.36,7.8)
+    let end=duration-t
+    if t<a {0.5*t*t/(a*(duration-a))}
+    else if end<a {1.0-0.5*end*end/(a*(duration-a))}
+    else {(t-0.5*a)/(duration-a)}
+}
+
+priv fn bcn24_leg(sec:f64,duration:f64,x:f64,y:f64,signal:f64)->f64 {
+    let len=y-x
+    if duration<0.235*len {return x+len*bcn24_move(sec,duration)}
+    let wait=std.f64.min(43.0,(duration-0.20*len)*0.47)
+    let run=duration-wait
+    let split=run*(signal-x)/len
+    if sec<split {x+(signal-x)*bcn24_move(sec,split)}
+    else {signal+(y-signal)*bcn24_move(sec-split-wait,run-split)}
+}
+
+priv fn bcn24_station(age:f64,span:f64)->f64 {
+    if age<=0.0 {return 0.0}
+    if age>=span {
+        let t=std.f64.min(10.0,age-span)
+        return 1374.0+0.46*t*t
+    }
+    // Untimed stops are interpolated by shape distance, with a small
+    // allowance for the turns near the origin. Nine seconds per dwell.
+    let a=span*462.0/1374.0+8.0
+    let b=span*715.0/1374.0+4.0
+    let c=span*976.0/1374.0
+    if age<a {return bcn24_first(age,a-9.0)}
+    if age<b {return bcn24_leg(age-a,b-a-9.0,462.0,715.0,621.0)}
+    if age<c {return bcn24_leg(age-b,c-b-9.0,715.0,976.0,892.0)}
+    bcn24_leg(age-c,span-c-9.0,976.0,1374.0,1160.0)
+}
+
+priv fn bcn24_coach(age:f64,span:f64)->Bcn24Coach {
+    if age<= -28.0 || age>=span+9.5 {return Bcn24Coach{}}
+    let s=bcn24_station(age,span)
+    let alpha=la_101_taper((age+28.0)/5.0)*la_101_taper((span+9.5-age)/4.0)
+    let door=0.0f64
+    for departure in [0.0f64,span*462.0/1374.0+8.0,span*715.0/1374.0+4.0,
+            span*976.0/1374.0,span] {
+        let left=departure-age
+        let hold=if departure==0.0 {26.0f64} else {9.0}
+        if left<=0.0 || left>=hold {continue}
+        door=la_101_taper((std.f64.min(left,hold-left)-0.60)/0.77)
+    }
+    let ahead=bcn24_station(age+0.25,span)-s
+    let prior=s-bcn24_station(age-0.25,span)
+    Bcn24Coach{s:s,opacity:alpha,door:door,brake:ahead<0.002 || ahead<prior-0.008}
+}

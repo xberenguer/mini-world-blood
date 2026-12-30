@@ -8,6 +8,12 @@ Reviewed 30 December 2026. Select **Red Rock Resort Spa – Summerlin** in
 the Vegas place list. The stop is at the hotel and pool on West Charleston.
 Calico Hills and the downtown Fremont hotels have separate destinations.
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798498800000,-10040,3768"><img src="gallery/red-rock-afternoon.webp" alt="The curved Red Rock hotel tower rises just to the right of the pool court in Summerlin."></a>
+
+[Open the same view](https://xberenguer.github.io/mini-world-blood/#view=1798498800000,-10040,3768)
+at 3 pm on 28 December 2026. Follow the bend of the pale roof above the
+pool. This capture uses the public survey without the optional illustration.
+
 ## What the viewer sees
 
 In the older western survey the podium and pool were visible, with very

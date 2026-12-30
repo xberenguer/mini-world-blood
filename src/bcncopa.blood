@@ -1,0 +1,133 @@
+namespace projector
+
+// Copa Nadal 117, 25 December 2026. UTC ms. A single historical
+// programme, not a recurring holiday rule. See docs/BARCELONA-COPA.md.
+const COPA_START:i64=1798192800000
+const COPA_END:i64=1798197300000
+const COPA_FIELD:[i32;5]=[23,42,38,34,277]
+
+@derive(Copy)
+struct CopaView {v:LaView,ref:f64,k:u32,alpha:i32}
+
+@derive(Copy)
+struct CopaHeat {index:u64=0,size:i32=0,age:i64=0}
+
+priv fn copa_heat(ms:i64)->CopaHeat {
+    if ms<COPA_START || ms>=COPA_END {return CopaHeat{}}
+    let tick=ms-COPA_START
+    let i=(tick/900000).to_u64()
+    CopaHeat{index:i,size:COPA_FIELD[i],age:tick%900000}
+}
+
+// u points out across the water. r increases toward Rambla de Mar.
+// Origin at the midpoint of the 37.13 m straight reach on Drassanes.
+@inline
+priv fn copa_world(u:f64,r:f64)->MapPin {
+    MapPin{x:745.44+0.85976605*u+0.51068810*r,
+           y: -1303.48-0.51068810*u+0.85976605*r}
+}
+
+@inline
+priv fn copa_xyz(q:CopaView,u:f64,r:f64,h:f64)->MapPin {
+    let p=copa_world(u,r)
+    la_xy(q.v,p.x,p.y,h-q.ref)
+}
+
+// Rows allow room for the preceding dive to clear the pontoon. The
+// open heat's front swimmer uses the reported 137 s. Splits, seeded
+// positions, stroke patterns and all other times are illustrative.
+@derive(Copy)
+struct CopaStart {launch:i64,span:i64,band:i32,seed:u32}
+
+priv fn copa_start(heat:u64,i:i32)->CopaStart {
+    let a=ridge_hash(i,601+heat.to_i32())
+    let band=i%10
+    let row=i/10
+    let lead=[183000i64,153000,157000,137000,194000]
+    let gate=ridge_hash(band,227+heat.to_i32())
+    let pace=ridge_hash(band,380+heat.to_i32())
+    // Independent clocks keep separate parts of the float from filing
+    // into the water in formation. Within each band launches stay ordered.
+    let popular=heat==4
+    let gap=if popular {4400i64+(gate%1660).to_i64()} else {2730i64+(gate%940).to_i64()}
+    let offset=if i==0 {0i64} else {(gate%2070).to_i64()+(a%540).to_i64()}
+    let launch=row.to_i64()*gap+offset
+    let first=if band==0 {0i64} else if popular {(pace%94600).to_i64()}
+        else if heat==3 {(pace%24700).to_i64()} else {(pace%43100).to_i64()}
+    let gap_time=if popular {3330i64+((pace>>15)%2860).to_i64()}
+        else {9380i64+((pace>>15)%12340).to_i64()}
+    let scatter=if i==0 {0i64} else {((a>>6)%(if popular {2040u32} else {7280})).to_i64()}
+    let span=lead[heat]+first+row.to_i64()*gap_time+scatter
+    CopaStart{launch:launch,span:span,band:band,seed:a}
+}
+
+@derive(Copy)
+struct CopaStroke {e:f64,n:f64,de:f64,dn:f64}
+
+// The pool of swimmers fans in from the blue float, leaves the turn
+// buoy on the left and climbs out on a separate section of the quay.
+// Radius varies continuously across the group. The tracks do not pass
+// through the marker or collapse to a single point at the turn.
+priv fn copa_route(band:i32,progress:f64)->CopaStroke {
+    let rank=band.to_f64()
+    let radius=1.52+0.94*rank
+    let arc=std.f64.PI*radius
+    let s=std.f64.clamp(progress,0.0,1.0)*(196.2+arc)
+    let u=0.0
+    let r=0.0
+    let du=0.0
+    let dr=0.0
+    if s>=98.1 && s<=98.1+arc {
+        let angle=(s-98.1)/radius
+        du=std.f64.cos(angle)
+        dr=std.f64.sin(angle)
+        u=103.5+radius*dr
+        r=15.2-radius*du
+    } else {
+        let inbound=s>98.1
+        let a=if inbound {3.75+1.01*rank} else {0.8-1.41*rank}
+        let b=if inbound {15.2+radius} else {15.2-radius}
+        let t=(if inbound {196.2+arc-s} else {s})/98.1
+        u=5.4+t*98.1
+        r=a+(b-a)*la_101_taper(t)
+        let slope=6.0*t*(1.0-t)*(b-a)/98.1
+        du=(if inbound { -1.0} else {1.0})/std.f64.sqrt(1.0+slope*slope)
+        dr=du*slope
+    }
+    let p=copa_world(u,r)
+    CopaStroke{e:p.x,n:p.y,de:0.85976605*du+0.51068810*dr,dn: -0.51068810*du+0.85976605*dr}
+}
+
+fn bcn_copa_nadal(mut g:[u32],d:[u16],land:[u8],v:LaView,l:BasinLight,ref_z:f64,ms:i64) {
+    if ms<COPA_START || ms>=COPA_END || v.zoom<=0.8 {return}
+    if !bcn_in(la_xy(v,793.0, -1323.0, -ref_z),30.0*v.zoom+3.0) ||
+            g.len()!=1280*832 || d.len()!=g.len() {return}
+    let buoy=copa_world(103.5,15.2)
+    if bcn_surf_site(land,buoy.x,buoy.y)!=6 {return}
+    let heat=copa_heat(ms)
+    let fade=la_101_taper((COPA_END-ms).to_f64()/60000.0)
+    let q=CopaView{v:v,ref:ref_z,k:((l.level+128)/256).to_u32(),
+        alpha:(fade*portyard_power(v.zoom,0.8,2.4).to_f64()).to_i32()}
+    if q.alpha<=0 {return}
+    copa_quay(mut g,d,q,l,heat,ms)
+    copa_marker(mut g,d,q,ms)
+    // Skip all starts between heats after the last possible finish.
+    if heat.age>550000 || v.zoom<=1.55 {return}
+    let ink=(q.alpha.to_f64()*la_101_taper((v.zoom-1.55)/3.6)).to_i32()
+    if ink<=0 {return}
+    for i in 0i32..heat.size {
+        let entry=copa_start(heat.index,i)
+        let age=heat.age-entry.launch
+        if age<0 || age>=entry.span {continue}
+        let progress=age.to_f64()/entry.span.to_f64()
+        let p=copa_route(entry.band,progress)
+        // A few decimetres of sighting drift. Keep the actual dive,
+        // the tight turn and the ladders fixed.
+        let side=0.14*std.f64.sin(progress*29.0+(entry.seed%37).to_f64())*
+            la_101_taper(std.f64.min(progress,1.0-progress)*14.0)
+        p.e-=p.dn*side
+        p.n+=p.de*side
+        if bcn_surf_site(land,p.e,p.n)!=6 {continue}
+        copa_swim(mut g,d,q,p,entry,age,ink)
+    }
+}

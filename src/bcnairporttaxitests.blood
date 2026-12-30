@@ -1,0 +1,134 @@
+namespace projector
+
+priv fn prat_fixture_256(ms:i64,id:i64)->LaxFlight {
+    let b=prat_turns(ms,bcn_clock(ms,LaView{}))
+    let s=prat_transfer(b,ms)
+    let gate=prat_gate(id)
+    let visit=prat_visit(b,id,gate,ms)
+    if s.jet.weight>0.0 {
+        assert visit.power==0
+        return s.jet
+    }
+    if visit.power>0 {return lax_parked(gate,visit)}
+    let depart=ms>prat_event(b,id+PRAT_DWELL,true)-1000
+    prat_move(b,if depart {id+PRAT_DWELL} else {id},depart,ms)
+}
+
+test "Barcelona airport follows both stand 256 types from R6 to the takeoff roll at 50 ms" {
+    let ms=1798716316639i64
+    let b=prat_turns(ms,bcn_clock(ms,LaView{}))
+    assert b.ticket==8743690 && b.ticket%PRAT_COUNT==PRAT_256_SLOT
+    for id in [8743690i64,8743772] {
+        let gate=prat_gate(id)
+        assert gate.key==256
+        let paint=prat_plane(gate,id)
+        let touch=prat_event(b,id,false)
+        let roll=prat_event(b,id+PRAT_DWELL,true)
+        let t=prat_tarmac(id,gate.key,touch,roll)
+        assert t.linked_in && t.linked_out && t.end>t.start+4000000
+        assert paint.0.length==if id==8743690 {4451} else {3757}
+        let mid=prat_fixture_256((t.start+t.end)/2,id)
+        assert mid.ticket==id && mid.phase==.Gate && mid.weight==1.0
+        for (from,to) in [(touch+PRAT_256_ENTRY-500,t.start+19000),(t.end-19000,roll+500)] {
+            let prev=prat_fixture_256(from,id)
+            let at=from+50
+            while at<=to {
+                let p=prat_fixture_256(at,id)
+                assert p.ticket==id && p.weight==1.0 && p.paint==paint.1 && p.model==paint.0
+                let x=p.e-prev.e
+                let y=p.n-prev.n
+                assert x*x+y*y<0.44
+                // AIP axes carry the map scale. Test angle, not their length.
+                assert p.de*prev.de+p.dn*prev.dn>0.997
+                assert std.f64.abs(p.de*prev.dn-p.dn*prev.de)<0.014
+                assert p.z==0.0
+                prev=p
+                at+=50
+            }
+        }
+        for at in [touch+PRAT_256_ENTRY,t.start,t.end,t.end+PRAT_256_TUG,
+                t.end+PRAT_256_TUG+PRAT_256_RELEASE,roll] {
+            let a=prat_fixture_256(at-1,id)
+            let c=prat_fixture_256(at+1,id)
+            let middle=prat_fixture_256(at,id)
+            assert middle.weight==1.0 && a.weight==1.0 && c.weight==1.0
+            assert a.de*middle.de+a.dn*middle.dn>0.997 && middle.de*c.de+middle.dn*c.dn>0.997
+            assert std.f64.abs(a.de*c.dn-a.dn*c.de)<0.002
+            assert std.f64.abs(a.e-c.e)<0.065 && std.f64.abs(a.n-c.n)<0.065
+        }
+        assert prat_fixture_256(roll,id).phase==.Takeoff
+    }
+}
+
+test "Barcelona airport stand 256 holds at N10, the pushback line, K7 and G2 with runway-only strobes" {
+    let ms=1798716316639i64
+    let b=prat_turns(ms,bcn_clock(ms,LaView{}))
+    let id=b.ticket
+    let roll=prat_event(b,id+PRAT_DWELL,true)
+    let t=prat_tarmac(id,256,ms,roll)
+    let clear=t.end+PRAT_256_RELEASE
+    for (at,hold) in [(ms+PRAT_256_ENTRY+PRAT_256_R6,8000i64),
+            (t.end+PRAT_256_TUG,PRAT_256_RELEASE),(clear+PRAT_256_K7,PRAT_256_CLEAR),
+            (clear+PRAT_256_CLEAR+PRAT_256_G2,8000)] {
+        let p=prat_transfer(b,at)
+        let q=prat_transfer(b,at+hold)
+        assert p.jet.weight==1.0 && p.jet.e==q.jet.e && p.jet.n==q.jet.n
+        assert p.jet.de==q.jet.de && p.jet.dn==q.jet.dn && p.jet.ticket==id
+        assert p.surface.knots==0.0 && p.surface.axis<0
+        let lamps=lax_surface_lights(p.jet,at,p.surface)
+        assert lamps.position && lamps.taxi==0 && lamps.landing==0 && lamps.strobe==0
+    }
+    for (at,e,n) in [(clear+PRAT_256_K7, -7271.82f64, -11086.85f64),
+            (clear+PRAT_256_CLEAR+PRAT_256_G2, -5685.70, -10449.60)] {
+        let p=prat_transfer(b,at).jet
+        let x=e-p.e
+        let y=n-p.n
+        let gap=x*p.de+y*p.dn-0.005*p.model.length.to_f64()
+        assert gap>1.45 && gap<1.98
+    }
+    let crossed=false
+    let cleared=false
+    let lined=false
+    for i in 0i64..8500 {
+        let at=t.end+i*50
+        let r=prat_transfer(b,at)
+        let p=r.jet
+        let x=p.e+7123.89
+        let y=p.n+11021.879
+        let lamps=lax_surface_lights(p,at,r.surface)
+        if x*x+y*y<45.0*45.0 {
+            assert r.surface.axis==1 && lamps.landing==256
+            if lamps.strobe==256 {crossed=true}
+        }
+        if r.surface.axis==0 {
+            assert lamps.landing==0
+            if lamps.strobe==256 {lined=true}
+        } else if r.surface.axis<0 {
+            assert lamps.strobe==0 && lamps.landing==0
+            if crossed && lamps.taxi>0 {cleared=true}
+        }
+    }
+    assert crossed && cleared && lined
+}
+
+test "Barcelona airport taxi legs retain the existing gate fade outside west flow" {
+    for day in [20540i64,20750,20778,20817] {
+        let ms=prat_open(day)
+        let b=prat_turns(ms,bcn_clock(ms,LaView{}))
+        let count=0i64
+        for id in b.base..b.limit {
+            let touch=prat_event(b,id,false)
+            let roll=prat_event(b,id+PRAT_DWELL,true)
+            let gate=prat_gate(id)
+            let t=prat_tarmac(id,gate.key,touch,roll)
+            if gate.key!=256 || day==20778 {
+                assert !t.linked_in && !t.linked_out
+            }
+            if t.linked_in {assert prat_west(touch) && prat_west(t.start);count+=1}
+            else {assert t.start==touch+295000+auto_seed(id,7881).to_i64()%128000}
+            if t.linked_out {assert prat_west(roll) && prat_west(t.end)}
+            else {assert t.end==roll-410000-auto_seed(id,8224).to_i64()%115000}
+        }
+        assert if day==20778 {count==0} else {count>=3}
+    }
+}

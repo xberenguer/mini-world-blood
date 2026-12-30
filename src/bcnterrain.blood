@@ -1,0 +1,200 @@
+namespace projector
+
+// Elevations are in 1/64 m on the local 8 m ICGC survey. Keep the
+// north-west to south-east triangle split used by the source surface.
+@inline
+priv fn bcn_z(land:[u8],at:u64)->f64 {std.bytes.load_u16_le(land,at).to_f64()}
+
+// BCN3's exterior uses the same 8 m lattice and diagonal. Storage is
+// 1/32 m with one combined cover/material byte. BCN1 owns the full
+// inner rectangle, including its last row and column.
+@inline
+priv fn bcn_metro_height(land:[u8],e:f64,n:f64)->f64 {
+    let x=(e+20480.0)*0.125
+    let y=(30720.0-n)*0.125
+    if land.len()!=BCN_METRO_SURFACE || x<0.0 || y<0.0 || x>6656.0 || y>5760.0 {return 0.0}
+    let u=std.num.min(x.to_u64(),6655u64)
+    let v=std.num.min(y.to_u64(),5759u64)
+    let i=BCN_CORE_SURFACE+(6657*v+u)*3
+    let dx=x-u.to_f64()
+    let dy=y-v.to_f64()
+    let a=bcn_z(land,i)
+    let b=bcn_z(land,i+19974)
+    if dx>dy {return ((1.0-dx)*a+(dx-dy)*bcn_z(land,i+3)+dy*b)/32.0}
+    ((1.0-dy)*a+(dy-dx)*bcn_z(land,i+19971)+dx*b)/32.0
+}
+
+@inline
+priv fn bcn_gradient(land:[u8],i:u64,a:u64,b:u64)->f64 {
+    let left=land[a+2]&15
+    let right=land[b+2]&15
+    let dry0=a!=i && left!=6 && left!=7
+    let dry1=b!=i && right!=6 && right!=7
+    if !dry0 && !dry1 {return 0.0}
+    let rise=bcn_z(land,if dry1 {b} else {i})-bcn_z(land,if dry0 {a} else {i})
+    std.f64.clamp(rise*(if dry0 && dry1 {0.1875} else {0.375}),-127.0,127.0)
+}
+
+@inline
+fn bcn_height(land:[u8],e:f64,n:f64)->f64 {
+    let x=(e+10240.0)*0.125
+    let y=(9472.0-n)*0.125
+    if land.len()==0 {return 0.0}
+    if x<0.0 || y<0.0 || x>1952.0 || y>2208.0 {return bcn_metro_height(land,e,n)}
+    let u=std.num.min(x.to_u64(),1951u64)
+    let v=std.num.min(y.to_u64(),2207u64)
+    let i=(1953*v+u)*6
+    let dx=x-u.to_f64()
+    let dy=y-v.to_f64()
+    let a=bcn_z(land,i)
+    let b=bcn_z(land,i+11724)
+    if dx>dy {return ((1.0-dx)*a+(dx-dy)*bcn_z(land,i+6)+dy*b)/64.0}
+    ((1.0-dy)*a+(dy-dx)*bcn_z(land,i+11718)+dx*b)/64.0
+}
+
+@inline
+priv fn bcn_dye(day:u32,night:u32,l:BasinLight)->u32 {
+    twilight(day,night,((l.level+128)/256).to_u32())
+}
+
+@inline
+priv fn bcn_signed(a:u8)->f64 {
+    let q=a.to_i32()
+    (if q>127 {q-256} else {q}).to_f64()
+}
+
+// Intersect a camera ray with the height field. Moving an intersection
+// up a metre on screen moves its foot along the inverse projected y axis.
+@inline
+priv fn bcn_ground(land:[u8],p:MapPin,delta:MapPin,ref_z:f64)->MapPin {
+    let q=p
+    for i in 0..6 {
+        let dz=bcn_height(land,q.x,q.y)-ref_z
+        let next=MapPin{x:p.x+dz*delta.x,y:p.y+dz*delta.y}
+        if std.f64.abs(next.x-q.x)<0.04 {return next}
+        q=next
+    }
+    q
+}
+
+@inline
+priv fn bcn_grit(e:f64,n:f64,k:f64)->u32 {
+    ridge_hash(std.f64.floor(e*k).to_i32(),std.f64.floor(n*k).to_i32())
+}
+
+// Measure local lamp coverage from the real point directory. A lack of
+// mapped fixtures beyond the municipality cannot erase satellite light.
+// Weight neighbouring tiles continuously so borders cannot print squares.
+fn bcn_lamps(raw:[u8])->Vec<u32> {
+    let mask=Vec.filled(66*74,0u32)
+    for k in 0u64..bcn_tiles(raw) {
+        let at=64+40*k
+        let x=std.bytes.load_u32_le(raw,at).to_i32()/2560+42
+        let y=std.bytes.load_u32_le(raw,at+4).to_i32()/2560+34
+        if x<1 || y<1 || x>=65 || y>=73 {continue}
+        let i=std.bytes.load_u32_le(raw,at+32).to_u64()
+        let end=std.bytes.load_u32_le(raw,at+36).to_u64()
+        let count=0u32
+        while i<end {
+            if raw[i+4]==1 {count+=1}
+            i+=6
+        }
+        let c=(66*y+x).to_u64()
+        count=std.num.min(count,28u32)
+        mask[c]+=4*count
+        mask[c-1]+=count;mask[c+1]+=count
+        mask[c-66]+=count;mask[c+66]+=count
+    }
+    mask
+}
+
+@inline
+fn bcn_lamp_gap(mask:[u32],e:f64,n:f64)->f64 {
+    if mask.len()==0 {return 0.0}
+    let x=e/256.0+41.5
+    let y=n/256.0+33.5
+    if x<0.0 || x>=65.0 || y<0.0 || y>=73.0 {return 1.0}
+    let k=bcn_filter(mask,0,66,x,y)
+    1.0-0.77*roof_curve(k.to_f64()/118.0)
+}
+
+priv fn bcn_terrain(mut g:[u32],land:[u8],v:LaView,t:VegasTime,l:BasinLight,ref_z:f64,
+        area:[u32],lamps:[u32]) {
+    let ambience=if area.len()==BCR_WORDS {
+        roof_curve((0.95-v.zoom)/0.72)*(1.0-l.level.to_f64()/65536.0)
+    } else {0.0}
+    let day=[0x322f32u32,0xb4a088,0xbfae98,0x94a561,0x637442,0xe3cc9e,BCN_OFFSHORE_DAY,0x497671,
+        0xb8a289,0x867d74,0xb4afa4]
+    let night=[0x06080cu32,0x15151a,0x241f22,0x101516,0x0c1112,0x212024,BCN_OFFSHORE_NIGHT,0x08171c,
+        0x141417,0x181619,0x24262c]
+    let inks=[0u32;11]
+    for i in 0u64..11 {inks[i]=bcn_dye(day[i],night[i],l)}
+    let delta=la_ground_axes(LaView{},0.0,-0.2725)
+    let east=t.cast_east.to_f64()/96000000.0
+    let north=t.cast_north.to_f64()/96000000.0
+    let sun=l.strength.to_f64()*1.14
+    let summer=if t.month>=6 && t.month<=9 {14i32} else {0}
+    let scale=std.f64.clamp(v.zoom*0.125,0.05,1.0)
+    for y in 0..832 {
+        let b=(416.0-y.to_f64())/v.zoom
+        for x in 0..1280 {
+            let i=1280*y+x
+            let p=la_ground_axes(v,(x.to_f64()-640.0)/v.zoom,b)
+            let q=bcn_ground(land,p,delta,ref_z)
+            let u=(q.x+10244.0)*0.125
+            let w=(9476.0-q.y)*0.125
+            let outer=u<0.0 || u>=1953.0 || w<0.0 || w>=2209.0
+            if outer && (land.len()!=BCN_METRO_SURFACE || u< -1280.0 || u>=5377.0 ||
+                    w< -2656.0 || w>=3105.0) {g[i]=inks[0];continue}
+            let col=(u+1280.0).to_u64()
+            let row=(w+2656.0).to_u64()
+            let at=if outer {BCN_CORE_SURFACE+3*(6657*row+col)} else {6*(1953*w.to_u64()+u.to_u64())}
+            let kind=(land[at+2]&15).to_u64()
+            let c=inks[kind]
+            let hash=bcn_grit(q.x,q.y,scale)
+            let speck=(hash&15).to_i32()-7
+            let grain=(bcn_grit(q.x,q.y,0.047)&15).to_i32()-7
+            let bias=grain/2+speck/2
+            if kind==6 || kind==7 {
+                let wave=bcn_grit(q.x+q.y*0.23,q.y-q.x*0.17,0.13)
+                bias=bias+(wave&7).to_i32()-3
+            } else {
+                let pitch=if !outer {east*bcn_signed(land[at+4])+north*bcn_signed(land[at+5])}
+                    else if sun==0.0 {0.0}
+                    else {
+                        let dx=bcn_gradient(land,at,if col==0 {at} else {at-3},if col==6656 {at} else {at+3})
+                        let dy=bcn_gradient(land,at,if row==5760 {at} else {at+19971},if row==0 {at} else {at-19971})
+                        east*dx+north*dy
+                    }
+                bias=bias+std.f64.clamp(pitch*sun,-65.0,47.0).to_i32()
+                if kind==3 || kind==4 {
+                    bias=bias+speck+grain
+                    let density=if outer {(land[at+2]>>4).to_u32()*17} else {land[at+3].to_u32()}
+                    let canopy=twilight(0x425132,0x0a1210,((l.level+128)/256).to_u32())
+                    c=twilight(canopy,c,density/2)
+                    if summer>0 {c=twilight(inks[1],c,if kind==3 {48u32} else {14})}
+                }
+            }
+            if ambience>0.0 && kind!=6 && kind!=7 {
+                let gap=bcn_lamp_gap(lamps,q.x,q.y)
+                if gap>0.0 {
+                    let glow=bcr_sample(area,BcrScale{},q.x,q.y)
+                    c=earth_tint(c,glow,ambience*gap)
+                }
+            }
+            g[i]=tint(c,bias*(8192+7*l.level/8)/65536)
+        }
+    }
+}
+
+test "Barcelona terrain triangles preserve the survey diagonal and outside boundary" {
+    let land=Vec.filled(11726,0u8)
+    land[0]=64
+    land[6]=128
+    land[11718]=192
+    land[11725]=1
+    assert bcn_height(land,-10236.0,9468.0)==2.5
+    assert bcn_height(land,-10234.0,9470.0)==2.25
+    assert bcn_height(land,-10238.0,9466.0)==2.75
+    assert bcn_height(land,-10241.0,9472.0)==0.0
+}

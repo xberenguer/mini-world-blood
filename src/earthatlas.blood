@@ -89,6 +89,15 @@ fn earth_survey_light(data:[u8],southwest:[u8],p:EarthHit,phase:MojavePhase,air:
     let blue=(rgb&255).to_f64()
     let pale=roof_curve((81.0-r)/50.0)
     let water=roof_curve((blue-r+3.0)/15.0)*pale
+    let extra=data.len()==EARTH_JOINED
+    let shore=if extra {earth_relief_at(data,p,air)} else {EarthShore{}}
+    // Keep sea ice and seasonal snow from the month observed by NASA.
+    // Coastal cities may have a crisper regional survey of their own.
+    let ice=roof_curve((r-115.0)/84.0)*roof_curve((blue-127.0)/72.0)
+    let gain=if extra {1.0-0.64*air} else {0.0}
+    let coast=gain*(1.0-ice)
+    let source_water=water
+    if extra {water=ridge_lerp(water,shore.water,coast)}
     let up=p.sun.up
     let rim=(1.0-p.limb)*(1.0-p.limb)*air
     let dark=0u32
@@ -105,14 +114,35 @@ fn earth_survey_light(data:[u8],southwest:[u8],p:EarthHit,phase:MojavePhase,air:
             signal=local+(lamps-local)*roof_curve(air)
             if !atlas {signal=ridge_lerp(lamps,signal,earth_night_reach(p)*near.to_f64()/256.0)}
         }
+        if extra {signal*=1.0-0.85*coast*shore.water}
         let shade=earth_tint(night,earth_tint(0xf6963b,0xffefc5,lamps),signal)
         dark=earth_tint(shade,0x124573,rim*0.63)
         if up<= -0.14 {return dark}
     }
     let hue=rgb&0xffffff
+    if extra && water<0.999 && r<78.0 {
+        // Use a land-only seasonal estimate where a coastline used to
+        // disappear inside the coarse blue measurement.
+        let weight=roof_curve((78.0-r)/67.0)*(1.0-water)*coast
+        if weight>0.01 && (source_water>0.0 || data[i+15]>0) {
+            hue=earth_tint(hue,earth_coast_ink(data,x,y,u,v,phase,mix,hue),weight)
+        }
+    }
     let direct=std.f64.max(0.0,up)
     if water>0.0 {
-        let ocean=earth_tint(0x17567a,0x062652,-height.to_f64()/4500.0)
+        let depth=height.to_f64()
+        if extra {
+            // The signed depth is stored in EAR1, even under the new
+            // shoreline. Filter across all four soundings for wide seas.
+            let west=u-x.to_f64()
+            let south=v-y.to_f64()
+            let top=ridge_lerp(earth_height(data,earth_address(x,y)).to_f64(),
+                earth_height(data,earth_address(x+1,y)).to_f64(),west)
+            let bottom=ridge_lerp(earth_height(data,earth_address(x,y+1)).to_f64(),
+                earth_height(data,earth_address(x+1,y+1)).to_f64(),west)
+            depth=ridge_lerp(top,bottom,south)
+        }
+        let ocean=earth_tint(0x17567a,0x062652,-depth/4500.0)
         hue=earth_tint(hue,ocean,0.83*water)
     }
     if water<1.0 && up>0.0 {
@@ -120,6 +150,10 @@ fn earth_survey_light(data:[u8],southwest:[u8],p:EarthHit,phase:MojavePhase,air:
         let dx=earth_height(data,earth_address(xi+1,yi))-earth_height(data,earth_address(xi-1,yi))
         let dy=earth_height(data,earth_address(xi,yi-1))-earth_height(data,earth_address(xi,yi+1))
         let sloped=mojave_incidence(p.sun,dx.to_f64()/(4942.0*std.f64.max(0.1,p.cos_lat)),dy.to_f64()/4942.0)
+        if extra {
+            let fine=mojave_incidence(p.sun,shore.east,shore.north)
+            sloped=ridge_lerp(sloped,fine,gain)
+        }
         direct=std.f64.max(0.0,up+0.75*(1.0-water)*(sloped-up))
     }
     let strength=0.38+1.07*std.f64.sqrt(direct)
