@@ -1,5 +1,15 @@
 # Road verification record
 
+## Choose the installed LA edition
+
+When all four local LST1 files are absent, the release check identifies
+and verifies the [public LA edition](la/PUBLIC-ROADS.md). Its 21 required
+surveys and historical freeway, downtown and waterfront replays are all
+checked. It makes no claim about the private local paths. Any LST1 file
+requires the complete four-file set and the original neighborhood tests.
+A broken file, partial copy or failed test is a release failure. Both
+editions run the same Nevada and corridor checks.
+
 ## Inventory and movement
 
 Start with the [county register](VEHICLES.md). Count by key at one time.
