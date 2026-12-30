@@ -1,5 +1,7 @@
 # Fetch at Rosie’s Dog Beach
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784406259650,9020000,-33195000,32000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-rosies-fetch.webp"><img src="../gallery/la-rosies-fetch.gif" alt="A dog chases a bouncing ball on the sand east of Belmont Pier"></picture></a>
+
 [Watch a throw at 1:24 PM on July 18, 2026](https://xberenguer.github.io/mini-world-blood/la/#view=1784406259650,9020000,-33195000,32000).
 Start the clock at that spot. A dog runs down a small ball, waits for
 its last bounce, turns and brings it back. Other dogs pause to sniff or

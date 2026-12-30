@@ -1,5 +1,7 @@
 # Doubles at Playa del Rey
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784406298572,-19440000,-10269000,32000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-volleyball.webp"><img src="../gallery/la-volleyball.gif" alt="Two pairs play out a point on the public sand courts at Playa del Rey."></picture></a>
+
 [See the serve](https://xberenguer.github.io/mini-world-blood/la/#view=1784406298572,-19440000,-10269000,32000) ·
 [See the set](https://xberenguer.github.io/mini-world-blood/la/#view=1784406302662,-19440000,-10269000,32000) ·
 [See the full bank of courts](https://xberenguer.github.io/mini-world-blood/la/#view=1784406301012,-19427000,-10307000,11200)

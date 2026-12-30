@@ -1,5 +1,7 @@
 # Long Beach empty-container depot
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1790708778000,1906000,-30143000,32000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-depot-service.webp"><img src="../gallery/la-depot-service.gif" alt="The container service area at the depot in Long Beach."></picture></a>
+
 [Whole yard](https://xberenguer.github.io/mini-world-blood/la/#view=1790708778000,1920000,-30152000,9000) · [Dry doors](https://xberenguer.github.io/mini-world-blood/la/#view=1790708778000,1906000,-30143000,32000) · [Refrigeration check](https://xberenguer.github.io/mini-world-blood/la/#view=1790708977000,1983000,-30161000,32000) · [After hours](https://xberenguer.github.io/mini-world-blood/la/#view=1790737811200,1920000,-30152000,9000)
 
 Look between West Anaheim and West 9th in Long Beach. At 9×, rows of

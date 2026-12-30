@@ -1,5 +1,7 @@
 # The lifeguard towers
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784406300000,-19573000,-10193000,32000"><img src="../gallery/la-lookout-41.webp" alt="Tower 41, guard, ramp, rescue board and flags in July"></a>
+
 [Dockweiler 41 in July](https://xberenguer.github.io/mini-world-blood/la/#view=1784406300000,-19573000,-10193000,32000) ·
 [January shutters](https://xberenguer.github.io/mini-world-blood/la/#view=1768685100000,-19573000,-10193000,32000) ·
 [Venice](https://xberenguer.github.io/mini-world-blood/la/#view=1784406300000,-21478000,-7330000,32000) ·

@@ -1,5 +1,7 @@
 # Belmont Veterans Memorial Pier
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1790709011200,8312000,-33181000,13800"><img src="../gallery/la-belmont-wings.webp" alt="The broad wings at the end of Belmont Veterans Memorial Pier."></a>
+
 [Daytime wings](https://xberenguer.github.io/mini-world-blood/la/#view=1790709011200,8312000,-33181000,13800) · [Dusk approach](https://xberenguer.github.io/mini-world-blood/la/#view=1798592382000,8380000,-32890000,7700) · [Evening lamps](https://xberenguer.github.io/mini-world-blood/la/#view=1790737811200,8340000,-33070000,3550) · [Closed at midnight](https://xberenguer.github.io/mini-world-blood/la/#view=1790665200000,8312000,-33181000,13800)
 
 On September 29, 2026 at 12:10 p.m. Pacific, follow the long concrete

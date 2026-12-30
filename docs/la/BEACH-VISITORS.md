@@ -1,5 +1,7 @@
 # Summer at Playa del Rey
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784404494000,-19620000,-10163000,32000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-playa-arrival.webp"><img src="../gallery/la-playa-arrival.gif" alt="Two visitors arrive on the sand at Playa del Rey"></picture></a>
+
 [Watch two visitors arrive](https://xberenguer.github.io/mini-world-blood/la/#view=1784404494000,-19620000,-10163000,32000).
 At 12:54:54 PM Pacific on July 18, 2026, a pair comes down from
 the back of the beach. Advance 8 seconds to see the towel go down

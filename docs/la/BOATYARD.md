@@ -1,5 +1,7 @@
 # Al Larson Boat Shop
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1701806415000,-2788000,-35443000,32000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-larson-wash.webp"><img src="../gallery/la-larson-wash.gif" alt="Service activity at the Al Larson yard in Fish Harbor."></picture></a>
+
 [Fish Harbor](https://xberenguer.github.io/mini-world-blood/la/#view=1701806400000,-2773000,-35455000,9850) · [January shaft work](https://xberenguer.github.io/mini-world-blood/la/#view=1672862400000,-2788000,-35443000,32000) · [December hull wash](https://xberenguer.github.io/mini-world-blood/la/#view=1701806415000,-2788000,-35443000,32000) · [Floating drydock](https://xberenguer.github.io/mini-world-blood/la/#view=1790708778000,-2728000,-35521000,32000)
 
 At the mouth of Fish Harbor, five timber piers flank four marine

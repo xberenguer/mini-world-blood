@@ -1,5 +1,9 @@
 # Two beach patrols
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784404461300,-19564835,-10188692,32000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-lifeguard-pickup.webp"><img src="../gallery/la-lifeguard-pickup.gif" alt="Red lifeguard pickup braking on dry sand beside Tower 41"></picture></a>
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1784402056800,-21938126,-6610694,32000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-venice-atv.webp"><img src="../gallery/la-venice-atv.gif" alt="An ATV crossing the sand at Thornton Avenue in Venice"></picture></a>
+
 [Follow a lifeguard pickup braking behind Tower 41](https://xberenguer.github.io/mini-world-blood/la/#view=1784404463000,-19564835,-10188692,32000).
 Let the clock run for four seconds. The red Tacoma stops, holds for
 34 seconds and then pulls away. The tires leave two shallow impressions

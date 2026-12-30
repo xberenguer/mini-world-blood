@@ -1,5 +1,7 @@
 # Fanfare Fountains at Gateway Plaza
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1790737811200,-3810000,-33870000,12200"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-fanfare.webp"><img src="../gallery/la-fanfare.gif" alt="Evening fountain jets light up at the Fanfare promenade."></picture></a>
+
 [Daytime show](https://xberenguer.github.io/mini-world-blood/la/#view=1790709011200,-3810000,-33870000,11200) · [Evening spray](https://xberenguer.github.io/mini-world-blood/la/#view=1790737811200,-3810000,-33870000,12200) · [Between shows](https://xberenguer.github.io/mini-world-blood/la/#view=1790738100000,-3810000,-33870000,11200) · [December evening](https://xberenguer.github.io/mini-world-blood/la/#view=1798254611200,-3810000,-33870000,11200)
 
 At 8:10 p.m. Pacific on September 29, 2026, watch the water rise at the
