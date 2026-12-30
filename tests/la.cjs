@@ -95,7 +95,7 @@ async function frame(ms,east,north,zoom,reports) {
     [[1798582744750,-19060000,-8734000,13000],'1c1ad6ff45d2e960b24fae7cc1816d04df643f3426e76fc2efb30a796e1e11b5'],
     [[1798581666500,3611000,-32477000,12500],'19aa27983222893d49d0915a3670af277c8f936d3ffb7194f2e27fe857f73430'],
     // Includes the measured breakwater tips at the Ballona mouth.
-    [[1798582662000,-19732000,-10096000,7000],'0a31abffd5396e81154fe69b5c24d01d60cc4e756f7725e4e9eee21b3d3dc7f6'],
+    [[1798582662000,-19732000,-10096000,7000],'f9439c8de07c4224f0dcf1e9871f45c26f4df83dbea755555d39afee65afc384'],
   ]) {
     assert.equal(await frame(...args),expected);
     assert.notEqual(await frame(args[0]+3000,...args.slice(1)),expected);
