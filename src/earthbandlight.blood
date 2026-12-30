@@ -1,0 +1,196 @@
+namespace projector
+
+// EMD1 has exactly the source MJV1 elevations and primary classes.
+// Its seasons are interpolated from EMJ1. Keep the existing globe's
+// illumination and replace only the locally resolved normal.
+@inline(always)
+priv fn earth_band_id(f:EarthBandFiles,x:i32,y:i32)->u64 {
+    if x<0 || x>=240 || y<f.first || y>=f.past {return 0}
+    let id=basin_pair(f.index,64+2*(240*y+x).to_u64())
+    if id>f.begin && id<=f.end {id} else {0}
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn earth_band_delta(f:EarthBandFiles,id:u64,k:u64)->i32 {
+    let code=f.heights[1024*(id-f.begin-1)+k].to_i32()
+    if code==128 {
+        let key=(id-1)*1024+k
+        for j in 0u64..MJR_WIDE_EXCEPTIONS {
+            let at=8*j
+            if std.bytes.load_u32_le(f.wide,at).to_u64()==key {
+                return mjr_wide_value(f.wide,at+4)
+            }
+        }
+    }
+    if code>=128 {code-256} else {code}
+}
+
+// A 100 m receiver contains exactly four adjacent 50 m residuals.
+// Retain signed quarter metres and wide exceptions through averaging.
+@inline(always)
+priv fn earth_band_height(f:EarthBandFiles,id:u64,x:i32,y:i32,middle:bool)->f64 {
+    if !middle {return earth_band_delta(f,id,((y&31)*32+(x&31)).to_u64()).to_f64()}
+    let k=((y&15)*64+(x&15)*2).to_u64()
+    let sum=earth_band_delta(f,id,k)+earth_band_delta(f,id,k+1)+
+        earth_band_delta(f,id,k+32)+earth_band_delta(f,id,k+33)
+    sum.to_f64()*0.25
+}
+
+@inline
+priv fn earth_band_snow(data:[u8],x:i32,y:i32,phase:MojavePhase)->f64 {
+    let u=2*x-3
+    let v=2*y-3
+    let left=std.num.clamp(u>>3,0,479).to_u64()
+    let right=std.num.clamp((u>>3)+1,0,479).to_u64()
+    let top=std.num.clamp(v>>3,0,399).to_u64()*480
+    let bottom=std.num.clamp((v>>3)+1,0,399).to_u64()*480
+    let fx=(u&7).to_f64()*0.125
+    let fy=(v&7).to_f64()*0.125
+    let a=earth_detail_season(data,top+left,phase)
+    let b=earth_detail_season(data,top+right,phase)
+    let c=earth_detail_season(data,bottom+left,phase)
+    let d=earth_detail_season(data,bottom+right,phase)
+    ridge_lerp(ridge_lerp(a.snow,b.snow,fx),ridge_lerp(c.snow,d.snow,fx),fy)
+}
+
+// Build the 10 by 10 reference and its normal halo from the same
+// centres as earth_detail_tile. Exclude the regional disputed sites
+// and keep an unsupported neighbour out of the finer derivative.
+@overflow(wrap)
+priv fn earth_band_shade(mut shade:[u8],f:EarthBandFiles,emd:[u8],sun:MojaveSun,
+        tx:i32,ty:i32,middle:bool) {
+    if sun.up<=0.0 || earth_band_id(f,tx,ty)==0 {return}
+    let h=[0.0f64;144]
+    let land=[false;144]
+    for j in 0i32..12 {
+        for i in 0i32..12 {
+            let x=std.num.clamp(tx*8+i-2,0,1919)
+            let y=std.num.clamp(ty*8+j-2,0,1599)
+            let p=(y*1920+x).to_u64()
+            let k=(12*j+i).to_u64()
+            h[k]=earth_detail_height(emd,p).to_f64()
+            let cls=emd[64+3*EARTH_DETAIL_CELLS+p]&15
+            land[k]=cls!=4 && cls!=6 && cls!=7
+        }
+    }
+    mjr_exclude(mut land,tx*8-2,ty*8-2)
+    let parent=[0.0f64;100]
+    let ref=[0.0f64;100]
+    for j in 0i32..10 {
+        for i in 0i32..10 {
+            let k=(12*j+i+13).to_u64()
+            let p=(10*j+i).to_u64()
+            parent[p]=h[k]
+            let east=(h[k+1]-h[k-1])*0.0025
+            let north=(h[k-12]-h[k+12])*0.0025
+            ref[p]=std.f64.max(0.0,mojave_incidence(sun,east,north))
+        }
+    }
+    let bits=if middle {4i32} else {5}
+    let size=1<<bits
+    let z=[0.0f64;1156]
+    let valid=[false;1156]
+    let changed=[false;1156]
+    for j in -1i32..=size {
+        let y=ty+(j>>bits)
+        let id=0u64
+        for i in -1i32..=size {
+            if i<=0 || i==size {id=earth_band_id(f,tx+(i>>bits),y)}
+            let g=(12*((j>>(bits-3))+2)+(i>>(bits-3))+2).to_u64()
+            if id==0 || !land[g] {continue}
+            let p=(34*j+i+35).to_u64()
+            let base=if middle {mj100_lattice(parent,i,j)} else {mjr_blend(parent,i,j)}
+            let offset=earth_band_height(f,id,i,j,middle)
+            changed[p]=offset!=0.0
+            z[p]=base+offset
+            valid[p]=true
+        }
+    }
+    let factor=if middle {0.005} else {0.01}
+    let ambient=(0.37+0.10*desert_fraction(sun.up*2.0))/0.73
+    let sunlight=128.0*roof_curve(sun.up/0.16)
+    for j in 0i32..size {
+        for i in 0i32..size {
+            let p=(34*j+i+35).to_u64()
+            if !valid[p] || !valid[p-1] || !valid[p+1] || !valid[p-34] || !valid[p+34] ||
+                !(changed[p-1] || changed[p+1] || changed[p-34] || changed[p+34]) {continue}
+            let e=(z[p+1]-z[p-1])*factor
+            let n=(z[p-34]-z[p+34])*factor
+            let hit=std.f64.max(0.0,mojave_incidence(sun,e,n))
+            let broad=if middle {mj100_lattice(ref,i,j)} else {mjr_blend(ref,i,j)}
+            let delta=std.f64.round(sunlight*(hit-broad)/(ambient+broad)).to_i32()
+            shade[(j*size+i).to_u64()]=std.num.clamp(128+delta,48,224).to_u8()
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn earth_band_tile(mut cells:[u32],f:EarthBandFiles,emd:[u8],data:[u8],
+        sky:MojaveSky,phase:MojavePhase,tx:i32,ty:i32,middle:bool) {
+    let sun=mojave_sun(sky,320800+1600*tx,4031200-1600*ty)
+    let shade=[128u8;1024]
+    if f.edition&1!=0 {earth_band_shade(mut shade,f,emd,sun,tx,ty,middle)}
+    let cover=[0u32;64]
+    for j in 0i32..8 {
+        for i in 0i32..8 {
+            let x=tx*8+i
+            let y=ty*8+j
+            let kind=(emd[64+3*EARTH_DETAIL_CELLS+(1920*y+x).to_u64()]&15).to_i32()
+            let snow=if f.edition&2!=0 {earth_band_snow(data,x,y,phase)} else {0.0}
+            cover[(8*j+i).to_u64()]=mjm_strength(sun.up,MojaveSample{primary:kind,snow:snow},256)
+        }
+    }
+    let shift=if middle {1i32} else {2}
+    let size=8<<shift
+    for j in 0i32..size {
+        let y=(ty-f.first)*size+j
+        let row=(((ty*size+j)&1023)*1024+((tx*size)&1023)).to_u64()
+        for i in 0i32..size {
+            let power=cover[((j>>shift)*8+(i>>shift)).to_u64()]
+            let at=row+i.to_u64()
+            if power==0 {cells[at]=0;continue}
+            let hue=MJM_NEUTRAL
+            if f.edition&2!=0 {
+                let x=tx*size+i
+                hue=if middle {mj100_material(f.paint,x,y,f.palette)} else {mjm_at(f.paint,x,y)}
+                if power<256 {hue=twilight(hue,MJM_NEUTRAL,power)}
+            }
+            cells[at]=(shade[(j*size+i).to_u64()].to_u32()<<24)|hue
+        }
+    }
+}
+
+// Both grids wrap at 1024 samples. The footprint check in earth_band_view
+// ensures that two visible pages cannot share a slot in either level.
+priv fn earth_band_level(mut level:EarthBandLevel,f:EarthBandFiles,emd:[u8],data:[u8],
+        v:EarthBandView,q:EarthView,middle:bool) {
+    let width=if middle {64i32} else {32}
+    if level.tags.len()==0 {
+        level.tags=Vec.filled((width*width).to_u64(),0u32)
+        level.cells=Vec.filled(1024*1024,0u32)
+    } else if level.stamp!=q.ms {
+        for tag in mut level.tags {tag=0}
+    }
+    level.stamp=q.ms
+    let sky=mojave_sky(q.ms)
+    let phase=mojave_phase(q.ms)
+    for ty in v.top..v.bottom {
+        for tx in v.left..v.right {
+            let slot=((ty%width)*width+(tx%width)).to_u64()
+            let owner=(ty*240+tx+1).to_u32()
+            if level.tags[slot]==owner {continue}
+            earth_band_tile(mut level.cells,f,emd,data,sky,phase,tx,ty,middle)
+            level.tags[slot]=owner
+        }
+    }
+}
+
+fn earth_band_prepare(mut bands:EarthBands,emd:[u8],data:[u8],q:EarthView,v:EarthBandView) {
+    bands.view=EarthBandView{}
+    if emd.len()!=EARTH_DETAIL_BYTES || data.len()!=EARTH_MOJAVE_BYTES ||
+            !earth_band_resident(bands.files,v) || q.ms<=0 {return}
+    if v.near!=0 {earth_band_level(mut bands.near,bands.files,emd,data,v,q,false)}
+    if v.middle!=0 {earth_band_level(mut bands.middle,bands.files,emd,data,v,q,true)}
+    bands.view=v
+}

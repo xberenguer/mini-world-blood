@@ -1,0 +1,61 @@
+namespace projector
+
+// RGB material gains in the low three bytes and an independent
+// incidence multiplier in the high byte, all neutral at 128.
+@inline(always)
+@overflow(wrap)
+priv fn earth_band_mix(a:u32,b:u32,k:u32)->u32 {
+    let u=256-k
+    let rb=(((a&0xff00ff)*k+(b&0xff00ff)*u+0x800080)>>8)&0xff00ff
+    let ag=(((a>>8)&0xff00ff)*k+((b>>8)&0xff00ff)*u+0x800080)&0xff00ff00
+    rb|ag
+}
+
+// The 800 m global grid and these two registered grids have the same
+// edges. Interpolate gains at site centres. A zero record marks an
+// excluded receiver. Taper the adjacent dry taps before that boundary.
+@inline(always)
+@overflow(wrap)
+priv fn earth_band_sample(cells:[u32],u:f64,v:f64,middle:bool)->u32 {
+    let units=if middle {8.0} else {16.0}
+    let x=std.f64.clamp(u*units-0.5,0.0,480.0*units-1.0)
+    let y=std.f64.clamp(v*units-0.5,0.0,400.0*units-1.0)
+    let i=x.to_u64()
+    let j=y.to_u64()
+    let a=i&1023
+    let b=std.num.min(i+1,if middle {3839u64} else {7679})&1023
+    let c=(j&1023)*1024
+    let d=(std.num.min(j+1,if middle {3199u64} else {6399})&1023)*1024
+    let fx=((x-i.to_f64())*256.0+0.5).to_u32()
+    let fy=((y-j.to_f64())*256.0+0.5).to_u32()
+    let nw=cells[c+a]
+    let ne=cells[c+b]
+    let sw=cells[d+a]
+    let se=cells[d+b]
+    let amount=256u32
+    if nw==0 || ne==0 || sw==0 || se==0 {
+        let reach=256u32
+        if nw==0 {reach=std.num.min(reach,std.num.max(fx,fy));nw=EARTH_BAND_ZERO}
+        if ne==0 {reach=std.num.min(reach,std.num.max(256-fx,fy));ne=EARTH_BAND_ZERO}
+        if sw==0 {reach=std.num.min(reach,std.num.max(fx,256-fy));sw=EARTH_BAND_ZERO}
+        if se==0 {reach=std.num.min(reach,std.num.max(256-fx,256-fy));se=EARTH_BAND_ZERO}
+        if reach<=128 {return EARTH_BAND_ZERO}
+        amount=2*(reach-128)
+    }
+    let gain=earth_band_mix(earth_band_mix(se,sw,fx),earth_band_mix(ne,nw,fx),fy)
+    if amount==256 {gain} else {earth_band_mix(gain,EARTH_BAND_ZERO,amount)}
+}
+
+@inline
+priv fn earth_band_color(fine:[u32],u:f64,v:f64,bands:EarthBands)->u32 {
+    let raw=earth_detail_color(fine,u,v)
+    let near=bands.view.near
+    let middle=bands.view.middle
+    if near+middle==0 {return raw}
+    let gain=if near>0 {earth_band_sample(bands.near.cells,u,v,false)} else {EARTH_BAND_ZERO}
+    if middle>0 {gain=earth_band_mix(earth_band_sample(bands.middle.cells,u,v,true),gain,middle)}
+    if gain==EARTH_BAND_ZERO {return raw}
+    let slope=gain>>24
+    let lit=if slope==128 {raw} else {brighten(raw,2*slope)}
+    mjm_apply(lit,gain&0xffffff,256)
+}

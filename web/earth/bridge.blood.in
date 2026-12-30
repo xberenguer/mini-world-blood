@@ -130,6 +130,52 @@ fn earth_web_preset(models:[u8],ms:i64,download:bool)->u64 {
     match_index
 }
 
+// Optional local files use the existing range-free read import. A high
+// nibble selects the verified file, the low 28 bits are absolute offsets.
+// The host never needs to know the camera footprint or render any layer.
+fn earth_web_ranges(mut f:EarthBandFiles,v:EarthBandView)->bool needs {EarthHost} {
+    if !f.ready {
+        if f.edition&1!=0 {
+            if EarthHost.read(0x10000000,mut f.index)!=1 ||
+                EarthHost.read(0x10000000+(MJR_BASE+1024*MJR_WIDE_TILES).to_i32(),mut f.wide)!=1 {
+                return false
+            }
+        }
+        if f.edition&2!=0 && EarthHost.read(0x20000000,mut f.paint[..64])!=1 {return false}
+        if !earth_band_validate(mut f) {return false}
+    }
+    if earth_band_resident(f,v) {return true}
+    if !earth_band_window(mut f,v) {return false}
+    if f.edition&1!=0 {
+        let start=earth_band_z_start(f).to_i32()
+        let count=earth_band_z_size(f)
+        if count>0 && EarthHost.read(0x10000000+start,mut f.heights[..count])!=1 {return false}
+    }
+    if f.edition&2!=0 {
+        let start=earth_band_paint_start(f).to_i32()
+        let count=earth_band_paint_size(f)
+        if EarthHost.read(0x20000000+start,mut f.paint[64..64+count])!=1 {return false}
+    }
+    true
+}
+
+fn earth_web_bands(mut b:EarthBands,emd:[u8],data:[u8],q:EarthView) needs {EarthHost} {
+    b.view=EarthBandView{}
+    if emd.len()!=EARTH_DETAIL_BYTES || data.len()!=EARTH_MOJAVE_BYTES {return}
+    let probe=Vec.filled(0,0u8)
+    let edition=EarthHost.read(10,mut probe)
+    if edition!=b.files.edition {earth_band_clear(mut b)}
+    if edition<=0 || edition&3==0 {return}
+    let v=earth_band_view(q)
+    if v.near+v.middle==0 {return}
+    earth_band_select(mut b,edition)
+    if !earth_web_ranges(mut b.files,v) {
+        earth_band_clear(mut b)
+        return
+    }
+    earth_band_prepare(mut b,emd,data,q,v)
+}
+
 @export("earth_web_run")
 pub fn earth_browser()->i32 needs {EarthHost} {
     let data=Vec.filled(EARTH_FILE,0u8)
@@ -246,14 +292,15 @@ pub fn earth_browser()->i32 needs {EarthHost} {
             }
             earth_detail_prepare(mut detail,terrain,q)
         }
+        earth_web_bands(mut detail.bands,detail.raw,terrain,q)
         let frame=EarthCloudFrame{}
         let preview=cmd[3]!=0
         if weather>=2 {
             frame=earth_paired_frame(q,west,local)
-            if !earth_detail_surface(mut surface,data,q,live,west,local,frame,plane,detail.colors,preview) {return 4}
+            if !earth_band_surface(mut surface,data,q,live,west,local,frame,plane,detail.colors,preview,detail.bands) {return 4}
         } else if weather==1 && archive {
             frame=earth_paired_frame(q,swath,nearby)
-            if !earth_detail_surface(mut surface,data,q,past,swath,nearby,frame,plane,detail.colors,preview) {return 4}
+            if !earth_band_surface(mut surface,data,q,past,swath,nearby,frame,plane,detail.colors,preview,detail.bands) {return 4}
         } else if weather==1 {
             frame=earth_cloud_frame(q,[],[],[])
             frame.model=preset*EARTH_MODEL_BYTES+64
@@ -265,8 +312,8 @@ pub fn earth_browser()->i32 needs {EarthHost} {
                 frame.mask=preset*EARTH_MASK_BYTES+64
                 if frame.local>0.0 {frame.scan=active}
             }
-            if !earth_detail_surface(mut surface,data,q,models,masks,scans,frame,plane,detail.colors,preview) {return 4}
-        } else if !earth_detail_surface(mut surface,data,q,[],[],[],frame,plane,detail.colors,preview) {return 4}
+            if !earth_band_surface(mut surface,data,q,models,masks,scans,frame,plane,detail.colors,preview,detail.bands) {return 4}
+        } else if !earth_band_surface(mut surface,data,q,[],[],[],frame,plane,detail.colors,preview,detail.bands) {return 4}
         let changed=convert(mut pixels,surface,mut keys)
         if changed<0 {return 4}
         if changed>0 {
