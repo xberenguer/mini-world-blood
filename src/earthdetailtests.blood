@@ -1,0 +1,81 @@
+namespace projector
+
+test "Earth EMD1 rows restart, preserve negative heights and reject invalid records" {
+    let raw=Vec.filled(64+4*6,0u8)
+    // Offset 512. Row levels 512, 510, 511 then 112, 5512, 112.
+    let codes=[1024u32,3,2,224,10800,10799]
+    for i in 0u64..6 {
+        raw[64+i]=(codes[i]&255).to_u8()
+        raw[70+i]=(codes[i]>>8).to_u8()
+    }
+    assert !earth_detail_unpack(mut raw)
+    assert earth_detail_rows(mut raw,3,2)
+    let expected=[512u32,510,511,112,5512,112]
+    for i in 0u64..6 {
+        assert raw[64+i].to_u32()+256*raw[70+i].to_u32()==expected[i]
+    }
+    let tiny=Vec.filled(68,0u8)
+    tiny[64]=222
+    assert !earth_detail_rows(mut tiny,1,1)
+    tiny[64]=224
+    tiny[67]=11
+    assert !earth_detail_rows(mut tiny,1,1)
+    let wrong=Vec.filled(EARTH_DETAIL_BYTES,0u8)
+    let header=[0x31444d45u32,1,64,32611,320000,4032000,1920,1600,200,4,
+                0xa52ceee4,0x8087b49a,2021,2025,0,0]
+    for i in 0u64..16 {std.bytes.store_u32_le_slice(mut wrong,4*i,header[i])}
+    assert !earth_detail_unpack(mut wrong)
+    std.bytes.store_u32_le_slice(mut wrong,EARTH_DETAIL_BYTES-4,EARTH_DETAIL_CRC)
+    assert !earth_detail_unpack(mut wrong)
+}
+
+test "Earth EMD1 has a smooth altitude handoff, exact cell centres and no edge wrap" {
+    assert earth_detail_mix(320000.0)==0.0
+    assert earth_detail_mix(319999.0)<0.000001
+    assert earth_detail_mix(212000.0)==0.5
+    assert earth_detail_mix(104001.0)>0.999999
+    assert earth_detail_mix(104000.0)==1.0
+    assert earth_detail_mix(50.0)==1.0
+    let colors=Vec.filled(EARTH_DETAIL_CELLS,0u32)
+    colors[0]=0x123456
+    colors[1]=0x223344
+    colors[1920]=0x654321
+    colors[EARTH_DETAIL_CELLS-1]=0x123abc
+    assert earth_detail_color(colors,0.0,0.0)==0x123456
+    assert earth_detail_color(colors,0.125,0.125)==0x123456
+    assert earth_detail_color(colors,0.375,0.125)==0x223344
+    assert earth_detail_color(colors,0.125,0.375)==0x654321
+    assert earth_detail_color(colors,0.25,0.125)==twilight(0x223344,0x123456,128)
+    assert earth_detail_color(colors,480.0,400.0)==0x123abc
+}
+
+test "Earth EMD1 prepares only the nearby pages, keeps a frozen sun and clears on time change" {
+    let q=EarthView{ms:1780344000000,lat:35.0,lon: -117.0,alt:500.0}
+    let d=EarthDetail{}
+    let data=Vec.filled(EARTH_MOJAVE_BYTES,0u8)
+    assert !earth_detail_prepare(mut d,data,q)
+    d.raw=Vec.filled(EARTH_DETAIL_BYTES,0u8)
+    assert !earth_detail_prepare(mut d,[],q)
+    assert !earth_detail_prepare(mut d,data,EarthView{alt:320000.0})
+    assert !earth_detail_prepare(mut d,data,EarthView{lat:65.0,alt:500.0})
+    assert d.colors.len()==0
+    assert earth_detail_prepare(mut d,data,q)
+    let first=3000u64
+    let count=0u64
+    for i in 0u64..3000 {
+        if d.ready[i]!=0 {first=i;count+=1}
+    }
+    assert count>=1 && count<=4
+    let at=32*(1920*(first/60)+first%60)
+    let day=d.colors[at]
+    assert day!=0
+    q.lon= -116.0
+    assert earth_detail_prepare(mut d,data,q)
+    assert d.ready[first]==1 && d.colors[at]==day
+    q.ms+=43200000
+    assert earth_detail_prepare(mut d,data,q)
+    assert d.ready[first]==0
+    q.lon= -117.0
+    assert earth_detail_prepare(mut d,data,q)
+    assert d.ready[first]==1 && d.colors[at]!=day
+}

@@ -1,0 +1,74 @@
+namespace projector
+
+test "Earth night follows the lens smoothly in both directions and respects the survey limits" {
+    assert earth_night_mix(15600000.0)==0
+    assert earth_night_mix(560000.0)==0
+    assert earth_night_mix(559999.0)==0
+    assert earth_night_mix(104001.0)==256
+    assert earth_night_mix(104000.0)==256
+    assert earth_night_mix(50.0)==256
+    let previous=0u32
+    for i in 0i32..200 {
+        let alt=600000.0*std.f64.exp(-0.01*i.to_f64())
+        let amount=earth_night_mix(alt)
+        assert amount>=previous && amount-previous<=3
+        previous=amount
+    }
+    assert earth_night_reach(EarthHit{lat:36.12,lon: -115.17})==1.0
+    assert earth_night_reach(EarthHit{lat:34.05,lon: -118.24})==1.0
+    assert earth_night_reach(EarthHit{lat:35.0,lon: -122.0})==0.0
+    assert earth_night_reach(EarthHit{lat:39.0,lon: -116.0})==0.0
+    let edge=earth_night_reach(EarthHit{lat:32.9,lon: -116.0})
+    assert edge>0.49 && edge<0.51
+}
+
+test "Earth night retains the brightest sources, distinguishes suburbs and leaves daylight alone" {
+    let sun=MojaveSun{up: -0.22}
+    let point=MojaveSample{primary:4,weight:255,night:0}
+    let low=earth_near_light(point,sun,0.0,0.0,0)
+    assert low==mojave_night(point)
+    point.night=135
+    let street=earth_near_light(point,sun,0.0,0.0,0)
+    assert street==corridor_night(point)
+    assert luma(street)>luma(low) && luma(street)*2<luma(mojave_night(point))
+    point.night=205
+    let bright=earth_near_light(point,sun,0.0,0.0,0)
+    assert luma(bright)>2*luma(street)
+    point.primary=7
+    let water=earth_near_light(point,sun,0.0,0.0,0)
+    assert luma(water)<luma(street)
+    point.primary=4
+    let last=bright
+    for i in 0i32..260 {
+        sun.up= -0.14+0.001*i.to_f64()
+        let day=mojave_ground(point,sun,0.0,0.0,1.0)
+        let value=earth_near_light(point,sun,0.0,0.0,day)
+        assert std.f64.abs(luma(value).to_f64()-luma(last).to_f64())<=4.0
+        if sun.up>=0.08 {assert value==day}
+        last=value
+    }
+}
+
+test "Earth night interpolation stays bounded through both coarse and fine handoffs" {
+    let plane=Vec.filled(EARTH_MOJAVE_WORDS,0u32)
+    let fine=Vec.filled(EARTH_DETAIL_CELLS,0x51321bu32)
+    let n=EARTH_MOJAVE_CELLS
+    for i in 0u64..n {
+        plane[i]=0xd08855
+        plane[4*n+i]=0x643520
+    }
+    let p=EarthHit{lat:35.0,lon: -117.0,sun:MojaveSun{up: -0.4}}
+    let last=plane[0]
+    for i in 0i32..200 {
+        let alt=600000.0*std.f64.exp(-0.01*i.to_f64())
+        let mix=earth_detail_mix(alt)
+        let near=earth_night_mix(alt)
+        let sample=earth_mojave_detail(plane,p,0,1.0,0.0,fine,mix,near)
+        assert std.f64.abs(luma(last).to_f64()-luma(sample).to_f64())<=3.0
+        if alt>=560000.0 {assert sample==plane[0]}
+        if alt<=104000.0 {assert sample==fine[0]}
+        last=sample
+    }
+    assert earth_mojave_detail(plane,p,0,1.0,0.0,[],1.0,256)==plane[4*n]
+    assert earth_mojave_detail([],p,0x13579b,1.0,0.0,fine,1.0,256)==0x13579b
+}
