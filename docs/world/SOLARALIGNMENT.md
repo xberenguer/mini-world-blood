@@ -103,3 +103,21 @@ and brightness. The calculation provides no observing or timing guidance.
 ```sh
 blood test --release --guard -k "Solar alignment" -k "Solar eclipse"
 ```
+
+## Globe and geographic camera
+
+The eclipse pass runs on the composed ground before the final ASCII
+conversion. The regional terrain, cities and clouds share one moving
+shadow. A UTC day lookup skips the solver on all ordinary dates. During
+an event a conservative angular bound rejects views outside the daylight
+shadow. In an affected view the camera projects the same surface
+normal as the Earth ray. It samples a four-pixel grid aloft and a
+sixteen-pixel grid below 350 km. At steep changes and across the
+limb it resolves individual rays. Below about four degrees of solar
+elevation the effect fades away with the daylight.
+
+The globe and oblique camera tests cover both sides of the grid change.
+At 24 sample views, a separate comparison against every full-resolution
+ray on a white surface found a maximum channel difference of two levels
+out of 255. The test includes both lenses over Dallas, LA, Las Vegas,
+Reykjavík, the night hemisphere and an ordinary day in Honolulu.
