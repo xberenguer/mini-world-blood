@@ -31,8 +31,24 @@ priv fn portyard_phase(ms:i64,key:u64)->i64 {
 }
 
 @derive(Copy)
+struct PortTransfer {
+    incoming:f64,outgoing:f64,straddle:bool
+}
+
+// Along the ship-side exchange lane. Keep the entire vehicle in
+// its own half of the gap to the next crane, even with both moving.
+priv fn portyard_transfer(q:PortAxis,slots:[u16],k:u64)->PortTransfer {
+    let center=slots[k].to_f64()
+    let left=if k==q.start {3.5f64} else {0.5*(center+slots[k-1].to_f64())}
+    let right=if k+1==q.start+q.tag.to_u64() {q.length-3.5} else {0.5*(center+slots[k+1].to_f64())}
+    PortTransfer{incoming:std.f64.min(37.0,center-left-9.5),outgoing:std.f64.min(37.0,right-center-9.5),
+        straddle:portyard_straddle(q)}
+}
+
+@derive(Copy)
 struct PortLift {
-    y:f64,height:f64,attached:bool,truck:f64,opacity:f64,cargo:i32
+    y:f64,height:f64,attached:bool,truck:f64,opacity:f64,cargo:i32,
+    pickup:bool,waiting:bool,load:f64,spreader:f64
 }
 
 @inline
@@ -40,20 +56,33 @@ priv fn portyard_motion(t:f64,start:f64,seconds:f64)->f64 {
     la_101_taper((t-start)/seconds)
 }
 
-// Illustrative 126 second cycle. Ship stack top is 22 m in the common
-// vessel model. Lift clear before traveling. Hand off to a chassis at
-// 1.4 m. The box stays with that tractor until it leaves this bay.
-priv fn portyard_lift(ms:i64,key:u64,ship:f64)->PortLift {
+// Illustrative 126 second cycle. Land at 66 s, dwell for twistlock
+// release and lift the empty spreader at 69 s. A chassis or guided
+// platform receives the box directly. A straddle carrier has to wait
+// for the overhead spreader to clear before approaching the grounded box.
+priv fn portyard_lift(ms:i64,key:u64,ship:f64,bay:PortTransfer)->PortLift {
     let at=portyard_phase(ms,key)
     let t=(at%126000).to_f64()*0.001
     let travel=portyard_motion(t,16.0,24.0)-portyard_motion(t,95.0,20.0)
+    let drop=if bay.straddle {38.0f64} else {36.6}
     let hook=22.0+16.0*portyard_motion(t,0.0,16.0)
-        - 36.6*portyard_motion(t,40.0,28.0)+36.6*portyard_motion(t,68.0,27.0)
+        - drop*portyard_motion(t,40.0,26.0)+drop*portyard_motion(t,69.0,26.0)
         - 16.0*portyard_motion(t,115.0,11.0)
-    let truck=7.0*(portyard_motion(t,74.0,25.0)-portyard_motion(46.0-t,0.0,26.0))
-    let gain=portyard_motion(t,16.0,8.0)-portyard_motion(t,97.0,8.0)
-    PortLift{y:ship+(18.0-ship)*travel,height:hook,attached:t<68.0,truck:truck,
-        opacity:gain,cargo:auto_seed(at/126000,key.to_i32())}
+    let leg=PortLift{y:ship+(18.0-ship)*travel,height:hook,attached:t<68.0,
+        truck:bay.outgoing*portyard_motion(t,78.0,35.0)-bay.incoming*portyard_motion(46.0-t,0.0,38.0),
+        opacity:portyard_motion(t,0.0,12.0)-portyard_motion(t,105.0,20.0),
+        cargo:auto_seed(at/126000,key.to_i32()),pickup:t>=68.0,waiting:t>=46.0 && t<=78.0,
+        load:1.4,spreader:0.0}
+    if bay.straddle {
+        leg.truck= -bay.incoming+(bay.incoming-13.0)*portyard_motion(t,39.0,27.0)
+            +13.0*portyard_motion(t,80.0,12.0)+bay.outgoing*portyard_motion(t,99.0,25.0)
+        leg.opacity=portyard_motion(t,34.0,14.0)-portyard_motion(t,117.0,9.0)
+        leg.waiting=(t>=66.0 && t<=80.0) || (t>=92.0 && t<=99.0)
+        leg.pickup=t>=95.0
+        leg.load=1.3*portyard_motion(t,95.0,4.0)
+        leg.spreader=5.90-3.31*portyard_motion(t,91.5,3.5)+leg.load
+    }
+    leg
 }
 
 // A rectangular projected vehicle or intermodal box with lit top and
@@ -85,33 +114,10 @@ priv fn portyard_box(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,x:f64,
     la_plane(mut g,d,ta,tb,tc,te,ink,power)
 }
 
-priv fn portyard_tractor(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,ink:PortInk,
-        x:f64,y:f64,dir:f64,cargo:i32,loaded:bool,power:i32,wait:bool) {
-    if power==0 || !grand_in(portyard_xy(v,q,x,y,0.0),4.8*v.zoom+4.0) {return}
-    let cab=if q.ident==10 {0xc1a853u32} else if cargo%3==0 {0xb8a766} else {0xbabbbd}
-    let roof=twilight(cab,0x777069,ink.day)
-    portyard_box(mut g,d,v,q,l,x,y,0.2,13.8,2.5,1.2,ink.steel,power)
-    portyard_box(mut g,d,v,q,l,x+dir*7.15,y,0.35,2.45,2.48,2.92,roof,power)
-    if loaded {
-        let hue=ink.tints[(cargo%12).to_u64()]
-        portyard_box(mut g,d,v,q,l,x,y,1.4,12.19,2.44,2.59,hue,power)
-    }
-    let lights=power*(256-ink.day.to_i32())/256
-    if lights>0 || wait {
-        let r=1.05+0.12*v.zoom
-        for side in [ -0.88f64,0.88] {
-            let head=portyard_xy(v,q,x+dir*8.45,y+side,0.95)
-            let tail=portyard_xy(v,q,x-dir*6.96,y+side,0.88)
-            portyard_lamp(mut g,d,head,r,0xffefbf,lights*3/5)
-            portyard_lamp(mut g,d,tail,r,0xff3b1d,if wait {power*3/4} else {lights/3})
-        }
-    }
-}
-
 priv fn portyard_handle(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,ink:PortInk,
-        c:PortCrane,key:u64,ms:i64,side:f64) {
+        c:PortCrane,key:u64,ms:i64,side:f64,bay:PortTransfer) {
     let x=c.center
-    let lift=portyard_lift(ms,key,side)
+    let lift=portyard_lift(ms,key,side,bay)
     let wash=(256-ink.day.to_i32())*c.power/256
     if wash>0 {
         let deck=portyard_xy(v,q,x,side,22.0)
@@ -122,11 +128,17 @@ priv fn portyard_handle(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,ink
     let hook=portyard_xy(v,q,x,lift.y,lift.height+2.59)
     let power=portyard_power(v.zoom,0.32,1.47)
     let aim=ink.tints[(lift.cargo%12).to_u64()]
-    portyard_tractor(mut g,d,v,q,l,ink,x+lift.truck,18.0,1.0,lift.cargo,!lift.attached,
-        (power.to_f64()*lift.opacity).to_i32(),lift.truck==0.0)
+    if !lift.attached && !lift.pickup {
+        portyard_box(mut g,d,v,q,l,x,18.0,0.0,12.19,2.44,2.59,aim,power)
+    }
+    let carrier=PortCarrier{x:x+lift.truck,y:18.0,dir:1.0,cargo:lift.cargo,loaded:lift.pickup,
+        power:(power.to_f64()*lift.opacity).to_i32(),wait:lift.waiting,
+        load:lift.load,spreader:lift.spreader}
+    portyard_vehicle(mut g,d,v,q,l,ink,carrier,ms)
     if lift.attached {
         portyard_box(mut g,d,v,q,l,x,lift.y,lift.height,12.19,2.44,2.59,aim,power)
     }
+    portyard_box(mut g,d,v,q,l,x,lift.y,lift.height+2.59,12.05,2.16,0.41,ink.stripe,power)
     for step in [ -1.0f64,1.0] {
         let a=portyard_xy(v,q,x+step*2.2,lift.y,c.rail)
         let b=portyard_xy(v,q,x+step*4.8,lift.y,lift.height+2.62)
@@ -138,14 +150,27 @@ priv fn portyard_handle(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,ink
     portyard_lamp(mut g,d,bottom,1.0+0.25*v.zoom,0xffebbd,c.power*(256-ink.day.to_i32())/448)
 }
 
-// Local circulation along the identified apron, never invented public
-// road movements. Fade at the ends where gate routing is unknown.
+// Stay off the end corners where adjacent aprons meet. The two LA
+// TiL faces also need clearance for three surveyed shore buildings.
+// Do not draw an unverified connection through those obstructions.
+priv fn portyard_run(q:PortAxis,part:i32)->(f64,f64) {
+    if q.ident==2 && q.start==12 {
+        if part==0 {return (59.0,661.0)}
+        return (750.0,q.length-45.0)
+    }
+    if part!=0 {return (0.0,0.0)}
+    if q.ident==2 && q.start==10 {return (45.0,235.0)}
+    (45.0,q.length-45.0)
+}
+
+// Local circulation along the identified apron. Fade at the ends
+// where gate routing is unknown. There is no assumed through trip.
 priv fn portyard_haul(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,
-        ink:PortInk,ms:i64,index:i32) {
+        ink:PortInk,ms:i64,index:i32,span:(f64,f64)) {
+    let length=span.1-span.0
     let power=portyard_power(v.zoom,0.34,1.47)
-    if power<=0 {return}
-    let count=std.num.max(1,(q.length/225.0).to_i32())
-    let length=q.length-28.0
+    if power<=0 || length<=0.0 {return}
+    let count=std.num.max(1,(length/225.0).to_i32())
     for lane in 0i32..2 {
         let speed=if lane==0 {4.5f64} else {5.3}
         let dir=if lane==0 {1.0f64} else { -1.0}
@@ -155,11 +180,15 @@ priv fn portyard_haul(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,
         for i in 0i32..count {
             let time=start+duration*i.to_i64()/count.to_i64()
             let u=(time%duration).to_f64()*length/duration.to_f64()
-            let x=if lane==0 {14.0+u} else {q.length-14.0-u}
+            let x=if lane==0 {span.0+u} else {span.1-u}
             let ramp=la_101_taper(std.f64.min(u,length-u)/30.0)
             let roll=auto_seed(time/duration,index*128+lane*32+i)
-            portyard_tractor(mut g,d,v,q,l,ink,x,y,dir,roll,roll%5>0,
-                (power.to_f64()*ramp).to_i32(),false)
+            // A loaded run out and an empty return are common. Allow
+            // occasional backhauls without assuming measured demand.
+            let load=(lane==0)!=(roll%4==0)
+            let carrier=PortCarrier{x:x,y:y,dir:dir,cargo:roll,loaded:load,wait:false,
+                power:(power.to_f64()*ramp).to_i32(),load:1.4,spreader:if load {3.99} else {5.90}}
+            portyard_vehicle(mut g,d,v,q,l,ink,carrier,ms)
         }
     }
 }
@@ -178,7 +207,10 @@ fn portyard_service(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,wet:LaWetne
         let q=portyard_axis(rails,3*i)
         let x=portyard_xy(v,q,q.length*0.5,0.0,0.0)
         if !grand_in(x,(0.20*q.length+60.0)*v.zoom+4.0) {continue}
-        portyard_haul(mut g,d,v,q,l,ink,ms,i.to_i32())
+        for part in 0i32..2 {
+            let span=portyard_run(q,part)
+            if span.1>span.0 {portyard_haul(mut g,d,v,q,l,ink,ms,i.to_i32()+32*part,span)}
+        }
         let start=q.start
         for k in start..start+q.tag.to_u64() {
             let s=stations[k].to_f64()
@@ -191,7 +223,7 @@ fn portyard_service(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,wet:LaWetne
             let start_ms=ms-portyard_phase(ms,k)%126000
             let match_at=if c.raised {0.0} else {portyard_match(q,s,ships,start_ms)}
             if match_at<0.0 {
-                portyard_handle(mut g,d,v,q,l,ink,c,k,ms,match_at)
+                portyard_handle(mut g,d,v,q,l,ink,c,k,ms,match_at,portyard_transfer(q,stations,k))
                 count+=1
             }
             let night=256-ink.day.to_i32()
