@@ -326,6 +326,26 @@ The isolated extension took a median 54 microseconds at dusk and 6 microseconds 
 
 </details>
 
+## Crossing the sides of the Strip
+
+West Desert Inn and Spring Mountain/Sands continue past the west
+edge of the original plate. Flamingo and Paradise cross its east
+edge. These sections already have trips in both directions. At a
+wider field, the [same reservations](../src/wingtraffic.blood) now
+supply their positions after the background has been drawn. A held
+image must contain no moving cars. Reusing positions requires the same
+time, traffic clock and side coverage. Every pan and zoom projects the
+positions again. This change adds no cars or streets to the counts.
+
+Use `blood test --release --guard -k 'Live Strip wings'` to replay
+driver 190464 on west Desert Inn at pan `-1280 -4`. The eastbound trip
+crosses at `1798506021517` UTC milliseconds and the westbound trip at
+`1798507903589`. Step three seconds either way. At pan `1280 -432`,
+check both directions of Paradise at `1798506074082` and `1798506079958`.
+Check fields 128, 129, 170, 224, 255, 256, 257 and 320. The center
+owns its original pixels, even if a pair of lamps straddles the join.
+Repeat with just one side visible and return to the same frame.
+
 ## What the lights measure
 
 The [regional night pass](../src/valleyroadnight.blood) reconstructs
