@@ -96,6 +96,38 @@ priv fn port_observed(mut out:[PortShip],ms:i64,data:[u8])->i32 {
     if count==0 { -1} else {count.to_i32()}
 }
 
+// Never bridge an unsupported interval with a reported position. Ease
+// only the offline fleet near a dated coverage edge. A two-second gap
+// gets no phantom traffic. This touches at most two one-minute buckets,
+// including either side of midnight, with no dependence on render order.
+priv fn port_fallback_gain(data:[u8],ms:i64)->f64 {
+    if !port_header(data) || data[16]!=1 {return 1.0}
+    let age=ms-std.bytes.load_u32_le(data,8).to_i64()*1000
+    if age<= -20000 || age>=86420000 {return 1.0}
+    let first=if age<=20000 {0i64} else {(age-20000)/60000}
+    let last=if age>=86380000 {1439i64} else {(age+20000)/60000}
+    let gap=20000i64
+    for minute in first..=last {
+        let at=20u64+4*minute.to_u64()
+        let i=std.bytes.load_u32_le(data,at).to_u64()
+        let end=std.bytes.load_u32_le(data,at+4).to_u64()
+        if i<5784 || i>end || end>data.len()-4 || end-i>768*24 || (end-i)%24!=0 {return 1.0}
+        let tick=age-minute*60000
+        while i<end {
+            let a=data[i].to_i64()*1000
+            let b=data[i+1].to_i64()*1000
+            let delta=if tick<a {a-tick} else {tick-b}
+            if delta<gap {
+                if !port_record(data,i) {return 1.0}
+                if delta<0 {return 0.0}
+                gap=delta
+            }
+            i+=24
+        }
+    }
+    la_101_taper((gap-2000).to_f64()/18000.0)
+}
+
 // Only the host opts into the local file. Browser and desktop can use
 // the same deterministic fallback without credentials or a network.
 fn port_pack_load()->Vec<u8> needs {std.sys.Fs} {

@@ -16,7 +16,7 @@ The pilot boat is the small craft below the carrier. [Replay both ports](../../d
 
 Aerial lights fade through the visible sectors of [Rule 21](https://www.law.cornell.edu/cfr/text/33/83.21). A pilot on duty shows white over red under [Rule 29](https://www.law.cornell.edu/cfr/text/33/83.29). [Rule 30](https://www.law.cornell.edu/cfr/text/33/83.30) informs the white anchor pair and working illumination of large anchored vessels. The wake follows a simplified [Kelvin envelope](https://science.nasa.gov/earth/earth-observatory/waves-in-the-sky-behind-the-auckland-islands-91435/) with a narrower animated propeller wash. Real wakes depend on speed, depth, weather and hull design.
 
-Ship dimensions, occupancy, loading, tide swing, launch routes, turns and schedules in the fallback are illustrative. Container, tanker, passenger, tug and pilot silhouettes have different equipment. The same sample selects the hulls alongside the quay for cranes. A missing observation switches to the model only when the whole instant lacks usable reports. Partial observations leave gaps instead of drawing duplicate ships.
+Ship dimensions, occupancy, loading, tide swing, launch routes, turns and schedules in the fallback are illustrative. Container, tanker, passenger, tug and pilot silhouettes have different equipment. The same sample selects the hulls alongside the quay for cranes. When a dated archive has no usable reports at an instant, the offline model eases in after a short gap. Partial observations leave gaps to avoid duplicate ships.
 
 See [the shared water palette](PORTSEA.md) for depth-band attribution, dates, overlap and rendering checks.
 
@@ -152,6 +152,19 @@ python3 tools/terrain/port_profile.py "${RUNTIME:?}/port-traffic.bin"
 ```
 
 A local 2026-09-30 check produced 111,511 segments from 119 supported tracks. Seeking all 86,400 seconds found at least one supported vessel in 86,398 seconds and a peak of 74 at once. These counts describe coverage of the filtered file. They do not measure total vessel activity. AIS can locate the antenna away from the center. Stable moored reports use a median with a bounded cross-deck adjustment. Unsupported hull positions and large report gaps are discarded. The maximum gaps are 120 seconds under way and 390 seconds stopped. Hull identity, paint, decks, crew activity and cargo type remain illustrative.
+
+A dated replay interpolates only within verified intervals. No position
+is extended beyond either endpoint. When no ships are supported, the
+model stays hidden for two seconds from the nearest report boundary,
+then eases to full strength over the next 18 seconds. Quay cranes cannot
+claim those ships until the fade completes. This also works in reverse
+and across either UTC midnight. At most two minute buckets are examined.
+Receiver expiry still follows its own freshness limit.
+
+The last interval in that sample ended at 23:59:58 UTC. Those two
+seconds stay clear of synthetic traffic before a gradual return to the
+model. Synthetic tests exercise both midnight edges, a gap across a
+minute boundary, a longer outage, reverse playback and loading eligibility.
 
 ## Optional private current reports
 
