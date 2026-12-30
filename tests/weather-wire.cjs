@@ -34,9 +34,9 @@ memory.grow(1);
 assert.deepEqual(put({reports,grid}),[-2,-2]); // detached inputs
 
 for (const city of ['la','drive']) {
-  // Each Blood bridge has one control after both weather slots.
-  // LA uses it for the local terrain pack. Drive uses it for Baker.
-  const la = city === 'la', host = la ? 'env' : 'imports', len = la ? 14 : 8;
+  // Both bridges place controls after the two weather fields.
+  // LA has independent terrain and overpass controls. Drive has Baker.
+  const la = city === 'la', host = la ? 'env' : 'imports', len = la ? 15 : 8;
   const weather = la ? 11 : 5;
   const ctx = {self:{},Uint8Array,Int32Array};
   runInNewContext(wire+'\n'+read(city+'/worker.js')+
@@ -60,7 +60,7 @@ for (const city of ['la','drive']) {
   }
   assert.equal(ctx.self.step(memory,frame,len),1,city);
   assert.deepEqual([...msg.slice(weather,weather+2)],[3,size]);
-  assert.equal(msg[len-1],0,city);
+  assert.deepEqual([...msg.slice(weather+2)],la ? [0,0] : [0],city);
   if (la) assert.deepEqual([...msg.slice(2,11)],[...frame.camera,frame.art]);
   assert.equal(msg[0]*86400000+msg[1],time);
   assert.deepEqual([...new Uint8Array(memory.buffer,station,3)],[1,2,3]);
@@ -71,13 +71,18 @@ for (const city of ['la','drive']) {
   else frame.baker = true;
   assert.equal(ctx.self.step(memory,frame,len),1);
   assert.deepEqual([...msg.slice(weather,weather+2)],[-3,0]);
-  assert.equal(msg[len-1],1,city);
+  assert.deepEqual([...msg.slice(weather+2)],la ? [1,0] : [1],city);
   if (la) {
-    // Unloading terrain and the next ordinary frame keep both inputs.
-    for (const action of [-1,undefined]) {
-      frame.groundAction = action;
-      assert.equal(ctx.self.step(memory,frame,len),1);
-      assert.deepEqual([...msg.slice(11)],[-3,0,action ?? 0]);
+    // A layer can be loaded, cleared or unchanged without moving the
+    // other layer or clobbering either weather field. No asset is read here.
+    for (const action of [1,-1,undefined]) {
+      for (const [grades,flag] of [[new Uint8Array([1]),1],[null,-1],[undefined,0]]) {
+        frame.groundAction = action;
+        frame.grades = grades;
+        msg.fill(-99);
+        assert.equal(ctx.self.step(memory,frame,len),1);
+        assert.deepEqual([...msg.slice(11)],[-3,0,action ?? 0,flag]);
+      }
     }
   }
 }
