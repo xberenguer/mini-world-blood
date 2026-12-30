@@ -1,0 +1,86 @@
+namespace projector
+
+// Local axes match the patrol at Thornton Avenue. The wider cross
+// sections preserve the berm and the trough near the storm drain.
+priv fn venice_facets(mut bias:[f64],sun:MojaveSun,strength:f64) {
+    let across=0.825335615*sun.east+0.564642473*sun.north
+    let along=0.564642473*sun.east-0.825335615*sun.north
+    for i in 0u64..35 {
+        let north=if i==0 {i} else {i-1}
+        let south=if i==34 {i} else {i+1}
+        for j in 0u64..25 {
+            let sea=if j==0 {j} else {j-1}
+            let back=if j==24 {j} else {j+1}
+            let slope=(VENICE_RISE[i*25+back]-VENICE_RISE[i*25+sea]).to_f64()/(600.0*(back-sea).to_f64())
+            let grade=(VENICE_RISE[south*25+j]-VENICE_RISE[north*25+j]).to_f64()/(800.0*(south-north).to_f64())
+            let cosine=(sun.up-across*slope-along*grade)/std.f64.sqrt(1.0+slope*slope+grade*grade)
+            let height=VENICE_RISE[i*25+j].to_f64()
+            let drift=(height-435.0)*0.076
+            // The dark low pocket has a dry, closed seaward end in
+            // the May survey. Preserve the hollow without cutting the
+            // sand or presuming flow all the way to the Pacific.
+            let hollow=roof_curve((359.0-height)/73.0)
+            bias[i*25+j]=drift+strength*91.0*(cosine-sun.up)-hollow*9.0
+        }
+    }
+}
+
+// Central alongshore position and half-width of the dark lens in the
+// May 2024 survey, in decimetres. Columns are 4 m apart across shore.
+const VENICE_TROUGH:[(i16,i16);13]=[
+    (894,54),(892,58),(885,55),(872,52),(854,55),(837,57),(821,58),
+    (807,54),(794,49),(785,47),(779,42),(774,38),(770,28)]
+
+priv fn venice_hollow(s:f64,u:f64)->f64 {
+    if s<=71.0 || s>=98.0 || u<= -60.0 || u>= -6.0 {return 0.0}
+    let x=std.f64.clamp((u+58.0)*0.25,0.0,12.0)
+    let j=std.f64.min(11.0,x).to_u64()
+    let (a,b)=VENICE_TROUGH[j]
+    let (c,d)=VENICE_TROUGH[j+1]
+    let f=x-j.to_f64()
+    let offset=0.1*(a.to_f64()+f*(c-a).to_f64())
+    let half=0.1*(b.to_f64()+f*(d-b).to_f64())
+    let along=roof_curve((u+60.0)/8.0)*roof_curve(( -6.0-u)/6.5)
+    along*roof_curve((half+1.2-std.f64.abs(s-offset))/2.8)
+}
+
+// A residual survives on both halves of the 2023 survey, filtered
+// across 0.7–4 m scales. Blend the section centres without adding
+// random grain or making claims about individual tire tracks.
+@inline
+priv fn venice_flutes(s:f64,u:f64)->f64 {
+    if s<= -120.0 || s>=120.0 || u<=0.0 || u>=48.0 {return 0.0}
+    let y=(s+120.0)*0.125
+    let x=u/1.5
+    let i=std.f64.min(y,29.0).to_u64()
+    let j=std.f64.min(x,31.0).to_u64()
+    let k=i*33+j
+    let fx=roof_curve(x-j.to_f64())
+    let fy=roof_curve(y-i.to_f64())
+    let a=VENICE_BANDS[k].to_f64()+fx*(VENICE_BANDS[k+1]-VENICE_BANDS[k]).to_f64()
+    let b=VENICE_BANDS[k+33].to_f64()+fx*(VENICE_BANDS[k+34]-VENICE_BANDS[k+33]).to_f64()
+    let edge=roof_curve(std.f64.min(u,48.0-u)*0.20)*roof_curve((120.0-std.f64.abs(s))/16.0)
+    edge*std.f64.clamp((a+(b-a)*fy)*4.75, -21.0,15.0)
+}
+
+@inline
+priv fn venice_tone(bias:[f64],s:f64,u:f64,level:f64,damp:f64,detail:f64)->f64 {
+    if s<= -136.0 || s>=136.0 || u<= -76.0 || u>=68.0 {return 0.0}
+    let line=u+82.0+(0.579-level)*12.0
+    if line<=0.0 {return 0.0}
+    let edge=roof_curve((136.0-std.f64.abs(s))/22.0)*
+        roof_curve((u+76.0)*0.14)*roof_curve((68.0-u)/18.0)*roof_curve(line/6.0)
+    let y=(s+136.0)*0.125
+    let x=(u+76.0)/6.0
+    let i=std.f64.min(33.0,y).to_u64()
+    let j=std.f64.min(23.0,x).to_u64()
+    let k=i*25+j
+    let f=x-j.to_f64()
+    let a=bias[k]+f*(bias[k+1]-bias[k])
+    let b=bias[k+25]+f*(bias[k+26]-bias[k+25])
+    let relief=a+(b-a)*(y-i.to_f64())
+    let mark=venice_hollow(s,u)*(17.0+damp*31.0)
+    let churn=detail*venice_flutes(s,u)*(1.0-0.77*damp)
+    let wash=roof_curve((19.0-line)/10.0)*7.5
+    edge*(relief+churn-mark-wash)
+}

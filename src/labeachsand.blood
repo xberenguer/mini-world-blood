@@ -76,28 +76,86 @@ priv fn beach_tone(bias:[f64],s:f64,u:f64,level:f64,damp:f64)->f64 {
         wrack*std.f64.max(0.0,5.5+0.6*shell))
 }
 
+// Carry-free increment on the common unsaturated sand channels.
+// The two guard bits stay set only if red and blue both remain in
+// range. Preserve the regular clamped path for dark or clipped ink.
+@inline(always)
+@overflow(wrap)
+priv fn beach_tint(c:u32,n:i32)->u32 {
+    let rb=(c&0xff00ff)+0x1000100+(n*65537).to_u32()
+    let g=((c>>8)&255)+256+n.to_u32()
+    if rb&0x1000100==0x1000100 && g&256!=0 {
+        return (rb&0xff00ff)|((g&255)<<8)
+    }
+    tint(c,n)
+}
+
+@inline(always)
+priv fn beach_channel(rgb:simd<u32,4>,offset:simd<u32,4>)->simd<u32,4> {
+    let base=std.simd.u32x4.splat(256)
+    let x=(rgb&std.simd.u32x4.splat(255))+offset
+    std.simd.u32x4.min(std.simd.u32x4.max(x,base),std.simd.u32x4.splat(511))-base
+}
+
+@inline(always)
+priv fn beach_quad(mut g:[u32],i:u64,a:i32,b:i32) {
+    let step=std.simd.u32x4.from_array([
+        ((a>>14)+256).to_u32(),(((a+b)>>14)+256).to_u32(),
+        (((a+b*2)>>14)+256).to_u32(),(((a+b*3)>>14)+256).to_u32()])
+    let v=std.simd.u32x4.load_slice(g,i)
+    let green=std.simd.u32x4.splat(8)
+    let red=std.simd.u32x4.splat(16)
+    let result=beach_channel(v,step)|(beach_channel(v>>green,step)<<green)|(beach_channel(v>>red,step)<<red)
+    std.simd.u32x4.store_slice(result,mut g,i)
+}
+
 fn la_beach_sand(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,wet:LaWetness,h:PortMetLevel) {
-    if !(v.zoom>0.65 && v.zoom<=48.0) || g.len()!=1280*832 || d.len()!=g.len() ||
-            !grand_in(bol_pin(v,73.0, -350.0,0.0),59.0*v.zoom+3.0) {return}
+    if !(v.zoom>0.65 && v.zoom<=48.0) || g.len()!=1280*832 || d.len()!=g.len() {return}
+    let playa=grand_in(bol_pin(v,73.0, -350.0,0.0),59.0*v.zoom+3.0)
+    let venice=grand_in(la_xy(v, -21965.0, -6600.0,0.0),61.0*v.zoom+3.0)
+    if !playa && !venice {return}
     let intensity=roof_curve((v.zoom-0.65)/2.35)*l.level.to_f64()/65536.0
     if intensity<0.014 {return}
+    if playa {beach_sheet(mut g,d,v,l,ms,wet,h,intensity,false)}
+    if venice {
+        beach_sheet(mut g,d,v,l,ms,wet,h,intensity,true)
+        venice_passages(mut g,d,v,l,ms,wet,intensity)
+    }
+}
+
+priv fn beach_sheet(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,
+        wet:LaWetness,h:PortMetLevel,intensity:f64,venice:bool) {
     let stamp=ms/10000*10000
-    let level=if h.at>0 && h.station==9410840 {std.f64.clamp(h.height-0.057,0.1,2.0)}
+    let level=if venice {coast_sea_level(stamp,h)}
+        else if h.at>0 && h.station==9410840 {std.f64.clamp(h.height-0.057,0.1,2.0)}
         else {playa_level(stamp)}
-    let bias=[0.0f64;168]
-    beach_facets(mut bias,mojave_sun(mojave_sky(stamp),365675,3758640),l.strength.to_f64()*0.01)
+    let bias=[0.0f64;875]
+    if venice {
+        venice_facets(mut bias,mojave_sun(mojave_sky(stamp),363323,3762214),l.strength.to_f64()*0.01)
+    } else {
+        beach_facets(mut bias,mojave_sun(mojave_sky(stamp),365675,3758640),l.strength.to_f64()*0.01)
+    }
     let step=la_ground_axes(LaView{},1.0/v.zoom,0.0)
-    let ds=0.48480962*step.x-0.87461971*step.y
-    let du=0.87461971*step.x+0.48480962*step.y
+    let east=if venice {0.825335615f64} else {0.87461971}
+    let north=if venice {0.564642473f64} else {0.48480962}
+    let e0=if venice {21965.0f64} else {19850.0}
+    let n0=if venice {6600.0f64} else {9910.0}
+    let low=if venice { -136.0f64} else {240.0}
+    let high=if venice {136.0f64} else {460.0}
+    let front=if venice { -76.0f64} else {17.0}
+    let back=if venice {68.0f64} else {129.0}
+    let ds=north*step.x-east*step.y
+    let du=east*step.x+north*step.y
     // A fine world-anchored grid changes only with the sun or tide.
     // Interpolate between consecutive rows instead of recomputing a
     // ground normal and two material fields at every working pixel.
-    let span=std.f64.max(1.0,0.20*v.zoom)
+    let span=std.f64.max(1.0,(if venice {0.38f64} else {0.20})*v.zoom)
     let inv=1.0/span
-    let pin=bol_pin(v,73.0, -350.0,0.0)
+    let pin=if venice {la_xy(v, -e0, -n0,0.0)} else {bol_pin(v,73.0, -350.0,0.0)}
     let origin=pin.x-std.f64.ceil(pin.x*inv)*span
     let y0=pin.y-std.f64.ceil(pin.y*inv)*span
-    let dust=0.42*roof_curve((v.zoom-3.2)/5.6)
+    let detail=roof_curve((v.zoom-3.2)/5.6)
+    let dust=0.42*detail
     let rain=la_wetness(wet.surface,wet.falling).surface
     let row=[0.0f64;2568]
     let previous=1284u64
@@ -107,16 +165,20 @@ fn la_beach_sand(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,wet:LaWetness,
     while y<832 {
         let current=1284-previous
         let p=la_ground(v,origin,y0)
-        let a=0.48480962*(p.x+19850.0)-0.87461971*(p.y+9910.0)
-        let b=0.87461971*(p.x+19850.0)+0.48480962*(p.y+9910.0)
-        let left=std.f64.max((240.0-a)/ds,(17.0-b)/du)
-        let right=std.f64.min((460.0-a)/ds,(129.0-b)/du)
+        let a=north*(p.x+e0)-east*(p.y+n0)
+        let b=east*(p.x+e0)+north*(p.y+n0)
+        let left=std.f64.max((low-a)/ds,(front-b)/du)
+        let right=std.f64.min((high-a)/ds,(back-b)/du)
         let first=std.num.clamp(std.f64.floor(left*inv).to_i32(),0,1282)
         let last=std.num.clamp(std.f64.ceil(std.f64.min(right,1280.0-origin)*inv).to_i32(),0,1282)
         for i in first..=last {
             let jump=i.to_f64()*span
             let s=a+ds*jump
             let u=b+du*jump
+            if venice {
+                row[current+i.to_u64()]=venice_tone(bias,s,u,level,rain,detail)*intensity
+                continue
+            }
             let value=beach_tone(bias,s,u,level,rain)
             let noise=coast_grain(std.f64.floor(2.7*s+1.1*u).to_i32(),std.f64.floor(2.7*u-1.1*s).to_i32())
             let fine=noise.to_f64()*dust*std.f64.min(1.0,std.f64.abs(value)*0.62)
@@ -143,9 +205,21 @@ fn la_beach_sand(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,wet:LaWetness,
                         let slope=(value-prior)*inv
                         let delta=std.f64.round(slope*16384.0).to_i32()
                         let gain=std.f64.round((value+(x.to_f64()-edge)*slope)*16384.0).to_i32()+8192
-                        for j in x..end {
-                            let idx=(k*1280+j).to_u64()
-                            if d[idx]==0 {g[idx]=tint(g[idx],gain>>14)}
+                        let idx=(k*1280+x).to_u64()
+                        let stop=(k*1280+end).to_u64()
+                        while idx+4<=stop {
+                            if (d[idx]|d[idx+1]|d[idx+2]|d[idx+3])==0 {
+                                beach_quad(mut g,idx,gain,delta)
+                                idx+=4
+                                gain+=delta*4
+                            } else {
+                                if d[idx]==0 {g[idx]=beach_tint(g[idx],gain>>14)}
+                                idx+=1
+                                gain+=delta
+                            }
+                        }
+                        for j in idx..stop {
+                            if d[j]==0 {g[j]=beach_tint(g[j],gain>>14)}
                             gain+=delta
                         }
                     }
