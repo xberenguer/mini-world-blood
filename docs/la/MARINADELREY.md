@@ -2,7 +2,7 @@
 
 [Two passing sailboats](https://xberenguer.github.io/mini-world-blood/la/#view=1798582744750,-19060000,-8734000,13000) · [Slips and masts](https://xberenguer.github.io/mini-world-blood/la/#view=1798582662000,-19760000,-7920000,32000) · [Breakwater approaches](https://xberenguer.github.io/mini-world-blood/la/#view=1798582662000,-20150000,-9885000,4500) · [Holiday parade](https://xberenguer.github.io/mini-world-blood/la/#view=1797130800000,-19085000,-8230000,3550)
 
-![Two sailboats pass in the central channel](../gallery/la-marina.gif)
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798582744750,-19060000,-8734000,13000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-marina.webp"><img src="../gallery/la-marina.gif" alt="Two sailboats pass in opposing directions between moored vessels at Marina del Rey"></picture></a>
 
 At the [1× Earth camera scale](https://xberenguer.github.io/mini-world-blood/la/#view=1798582662000,-19370000,-8275000,1000)
 look for the combs of pale hulls and dark gaps beside the docks. At 13×

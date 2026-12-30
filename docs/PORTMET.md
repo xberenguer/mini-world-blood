@@ -1,5 +1,11 @@
 # Observed waves, wind and water on the LA coast
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798582662000,-19732000,-10096000,7000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/la-playa-surf.webp"><img src="gallery/la-playa-surf.gif" alt="Modeled waves break onto the measured slope of Playa del Rey in the offline replay."></picture></a>
+
+Click to visit Playa del Rey in the public viewer. This loop uses the
+offline tide and wave model. To compare it with observations on a native
+build, use the camera commands below.
+
 The optional native worker provides a small time-stamped snapshot to
 shared Blood code. The host decides when to run it. The snapshot contains
 ten independent measurements. An absent reading has `at == 0`. A calm
@@ -46,7 +52,9 @@ The source station and acquisition time remain available in each field.
 ## Time and quality
 
 * The live clock asks for the latest CO-OPS observations and NDBC station
-  summary. Replays request a dated CO-OPS interval in UTC. The wave reader
+  summary. If a buoy row is missing or lacks direction, only the missing
+  stations are retried using their individual NDBC files. The same age
+  and quality limits apply. Replays request a dated CO-OPS interval in UTC. The wave reader
   selects only rows at or before that instant from the 45-day rolling
   series, monthly files for the current year or annual files for earlier
   years. The first 45 minutes of a new archive can also need its predecessor.
@@ -69,7 +77,33 @@ The source station and acquisition time remain available in each field.
   that key alone. When a field expires, use the existing local model or
   leave it unknown. Never report that fallback as observed.
 
+## How the shore responds
+
+Each station reports levels above local mean lower low water. For the
+shore model, subtract the local difference to mean sea level in metres.
+The NOAA 1983–2001 epoch gives 0.849 at [Santa Monica](https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/9410840/datums.json?units=metric),
+0.861 at [Los Angeles](https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/9410660/datums.json?units=metric)
+and 0.863 at [Long Beach](https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/9410678/datums.json?units=metric).
+Playa del Rey's measured profiles instead use NAVD88, 0.057 m above
+Santa Monica MLLW. The measured portion of the profiles limits the
+usable range. The animation retains the tide over each terrain interval.
+
+The swell period drives the advancing crests. Wave height drives runup
+and foam, while direction shifts the phase across the mapped beach.
+Local wind and gusts affect smaller, crossing ripples. Each missing
+component falls back separately. The harbor's sheltered channels retain
+their own appearance. Wind or waves do not establish a vessel position.
+
 ## Host integration
+
+On the Linux geographic desktop the worker starts only with online
+weather and at least seven task lanes. It requests reports while a
+coastal or port camera is close enough. A dial change cancels the old
+set, and a corrected or expired report invalidates queued landscape
+frames. The worker uses `/usr/bin/curl`. A missing executable or
+unavailable network leaves the model usable. Mac and Linux share the
+opt-in capture command. The Mac's Vegas desktop and the browser do not
+poll the marine stations.
 
 Use this only with explicit online weather enabled in an interactive
 native host with a spare worker beyond the existing regional worker.
@@ -124,8 +158,7 @@ blood test --release --guard -k "Port met" -k "Port traffic" -k "Cabrillo" \
     -k "NOAA desktop" -k "NOAA HTTPS" -k "NOAA MRMS"
 ```
 
-For a host that registers `portmet_check(args)`, the following explicit
-foreground checks contact NOAA. The diagnostic prints original station
+The following explicit foreground checks contact NOAA. The diagnostic prints original station
 times, coverage and quality flags to standard error.
 
 ```sh
@@ -134,11 +167,23 @@ times, coverage and quality flags to standard error.
 ./projector --portmet-check 1735693200000
 ```
 
-Exit codes are 0 for ten usable reports, 1 for invalid input, 2 for no
+From a directory with the LA survey files, each of these commands
+writes a printable `la.ppm`. Save each frame separately before the
+next command. Only `--la-sea` requests marine data. It prints the
+station IDs used for each field, with 0 indicating model fallback.
+
+```sh
+./projector --la-view 1790798400000 -16020000 -18646000 15500
+./projector --la-sea 1790798400000 -16020000 -18646000 15500
+./projector --la-sea now -16020000 -18646000 15500
+```
+
+For `--portmet-check`, exit codes are 0 for ten usable reports, 1 for invalid input, 2 for no
 coverage and 3 for partial coverage. The 2026-12-30 native check returned
 ten reports at 03:20 UTC, ten from the rolling replay one hour earlier,
 ten from the 2026-09-30 20:00 UTC monthly replay and eight from the
 2025-01-01 01:00 UTC annual replay. The missing annual readings were
 Santa Monica wind and Long Beach water level. Coverage can change as
-providers revise their records. A host must test the actual water and
-ship cameras separately before claiming visual parity.
+providers revise their records. At Manhattan Beach the September frame,
+rewind and January frame agreed byte for byte between Mac and Linux.
+An offline Linux check matched the unobserved frame at the same clock.

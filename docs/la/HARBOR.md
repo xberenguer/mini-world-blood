@@ -5,6 +5,16 @@ or click a scene below and press **Play**. Each picture is a crop of the
 original 5 × 7 characters. The public scenes simulate ship movements.
 The date identifies a repeatable view of the model.
 
+## Leave Catalina Landing
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798581666500,3611000,-32477000,12500"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-catalina.webp"><img src="../gallery/la-catalina.gif" alt="A twin-hull passenger ferry passes the landing at Long Beach, trailing two wakes."></picture></a>
+
+Watch the gap between the two hulls as the boat clears the landing.
+The model follows public departure windows and separate approaches at
+Long Beach and San Pedro. [Channel observations and the route guide](../../tools/terrain/PORTTRAFFIC.md#passenger-routes-and-channel-calibration)
+explain the timing assumptions and where the measured area ends.
+For smaller craft, [cross the Marina del Rey channel](MARINADELREY.md).
+
 ## Meet the pilot
 
 <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798569694500,-47000,-40520000,1720"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-pilot.webp"><img src="../gallery/la-pilot.gif" alt="A pilot boat runs beside the starboard side of a loaded container ship leaving Los Angeles."></picture></a>

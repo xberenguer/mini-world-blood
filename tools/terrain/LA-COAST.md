@@ -38,7 +38,7 @@ A daylight colour check used [USDA NAIP](https://apps.geo.fpac.usda.gov/geo-imag
 
 A short archived [Playa del Rey gauge fit](../../docs/la/BALLONA.md) covers 3–6 February 2024. In 2026 and 2027 the scene uses a compact approximation of [NOAA Santa Monica 9410840 predictions](https://tidesandcurrents.noaa.gov/harcon.html?id=9410840) about local mean sea level. The model uses the major constituents with at least 1 mm amplitude. It withholds every fourth hourly prediction. The resulting 4,380 checks have a mean absolute difference of 0.0072 m and a maximum of 0.0280 m. This compares two predictions. Weather, setup and the actual beach slope still affect the real edge.
 
-The mapped line is treated as approximate mean high water. The station difference between mean high water and mean sea level is 0.579 m. The first pass uses 12 m of horizontal travel per metre of rise except for the measured sections at Playa del Rey. Outside the supported intervals the scene returns to mean water. The surf is a model driven by the same UTC clock and available wind. It does not claim observed waves.
+The mapped line is treated as approximate mean high water. The station difference between mean high water and mean sea level is 0.579 m. The first pass uses 12 m of horizontal travel per metre of rise except for the measured sections at Playa del Rey. Outside the supported intervals the scene returns to mean water. When available the [native marine sampler](../../docs/PORTMET.md) supplies observed wave height, direction and period, local wind and water levels. Individual breakers are modeled. The browser and gallery use the offline predictions.
 
 ## Rebuild and check
 
