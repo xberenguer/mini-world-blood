@@ -76,6 +76,7 @@ STOPS = (
     (15, "Downtown & Fremont Street", "Las Vegas"),
     (34, "Circa", "West Fremont"),
     (38, "Four Queens", "Fremont Street"),
+    (40, "Golden Nugget", "Carson Tower"),
     (39, "El Cortez", "Fremont East"),
     (36, "Gold Coast", "Flamingo"),
     (37, "The Orleans", "Tropicana"),
