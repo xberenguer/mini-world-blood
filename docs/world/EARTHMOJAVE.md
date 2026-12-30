@@ -1,5 +1,7 @@
 # The Mojave from Earth
 
+[Open Earth](https://xberenguer.github.io/mini-world-blood/earth/) · [Download the 200 m globe with 96 skies](https://github.com/xberenguer/mini-world-blood/releases/download/earth-mojave-200-20261230/Earth.html) · [Get the native supplement](https://github.com/xberenguer/mini-world-blood/releases/download/earth-mojave-200-20261230/earth-mojave-200.bin)
+
 | February 5 · storm | February 12 · break in the clouds |
 | --- | --- |
 | <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707170160000,35100000,-117000000,560000,1"><img src="../gallery/weather-earth-mojave-storm.webp" alt="A connected cloud deck over the mountain passes and the basin" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707774960000,35100000,-117000000,560000,1"><img src="../gallery/weather-earth-mojave.webp" alt="Los Angeles, Las Vegas and the desert between them emerge under scattered cloud" width="100%"></a> |
@@ -23,6 +25,175 @@ the survey.** Water and built-up areas reflect dominant land cover in 2021.
 Shorelines can change. Vegetation and snow are seasonal estimates for
 2020–25. Night lights summarize five months in 2025. None of these
 surveys supplies observations of the selected day.
+
+## Follow the ridges at 200 m
+
+At 86 km altitude, look for the smaller spurs descending from the pale
+summit. These are native 128 × 74 cell crops of the same
+[San Gabriel Mountains camera](https://xberenguer.github.io/mini-world-blood/earth/#view=1798480800000,34289000,-117646000,86000,0)
+at 18:00 UTC on 28 December 2026. The clock, sun and camera stay fixed.
+Clouds are off to expose the slope shading.
+
+**800 m regional terrain**
+
+![Broad shaded slopes around Mount Baldy at 800 m spacing](../gallery/earth-detail-baldy-800.webp)
+
+**200 m regional terrain**
+
+![Smaller ridges and ravines around Mount Baldy at 200 m spacing](../gallery/earth-detail-baldy-200.webp)
+
+The optional `EMD1` survey adds measured heights, dominant cover, a red
+reflectance code and typical night radiance across the same rectangle,
+including sites far from roads. The transition begins below 320 km
+altitude and reaches full strength at 104 km. Zooming further magnifies
+these samples. The [regional viewer](MOJAVE25.md) has separate, finer
+relief layers. The weather pictures above use the 800 m edition.
+
+Open **Explore Earth** to see which survey is available. A page built
+with the 200 m layer can fetch it from its own site while approaching
+the region below 500 km. An offline build can carry the same compressed
+bytes. With the 800 m survey alone, or after a failed transfer, choose
+the verified earth-mojave-200.bin in that panel to add it for this tab.
+The browser reads this file locally and keeps the current camera and
+clock. The 800 m terrain remains usable on a missing or damaged file.
+
+## Watch the Strip on approach
+
+[Open the 98 km night camera](https://xberenguer.github.io/mini-world-blood/earth/#view=1798513200000,36114200,-115172800,98000,0)
+at 03:00 UTC on 29 December 2026. The cloud layer is off for this
+comparison. Look for the north–south chain of bright commercial lights,
+the darker airport and the gaps between neighbourhoods.
+
+**Former orbital exposure at 98 km**
+
+![The former globe exposure spreads amber light across Las Vegas](../gallery/earth-detail-vegas-orbit.webp)
+
+**Same 800 m survey and clock with the closer exposure**
+
+![The bright Strip and east–west roads emerge from darker surroundings](../gallery/earth-detail-vegas-800.webp)
+
+**Same exposure with the optional 200 m supplement**
+
+![Closer-spaced survey sites resolve additional gaps around the Strip](../gallery/earth-detail-vegas-200.webp)
+
+The previous globe display saturated many built-up cells at the same
+brightness. The camera now eases from the orbital response at 560 km
+to the geographic desktop's lamp curve at 104 km. It follows the
+logarithm of altitude so in and out gestures cover the same sequence.
+The distant 15 km light halo also recedes near the survey boundary.
+Below 104 km this viewer keeps the last measured lamp response.
+The detailed desktop can bring in finer local street lights separately.
+
+The three crops share column 192, row 82 and a 128 × 74 character
+window. On the 800 m survey, the fraction of displayed pixels above
+or equal to 125 on an 8-bit weighted RGB scale fell from 40.16% to
+1.15%. The optional 200 m survey gives 1.31%. These figures describe
+the display using 0.2126 R + 0.7152 G + 0.0722 B. The mapping is a
+visual approximation of median satellite radiance. It cannot locate
+individual lamps or report which businesses are open.
+
+The same gallery command below regenerates all three views. It checks
+the old full frame against the original public PPM before cropping.
+The near lamp responses for land, buildings and water add 2.2 MiB of
+memory to the 800 m layer and use the existing survey bytes. A camera
+change reuses them while the UTC instant stays fixed. Full daylight
+and the 560 km weather comparisons retain their earlier output.
+
+### Night replay and timing checks
+
+The 98 km Vegas frame matched on macOS, Linux and in the WebAssembly
+worker, with and without the supplement. A headless Chrome run also
+checked the reverse zoom. With clouds on, the layer selected for
+22 February 2023 at 05:46 UTC gave the same RGB bytes from the eight
+comparison records and the full hourly archive on macOS.
+
+| Camera condition | 800 m | 200 m |
+| --- | ---: | ---: |
+| Native cold frame with local reads | 318 ms | 313 ms |
+| Native warm gesture | 18.5 ms | 16.9 ms |
+| Native warm settled pan | 268 ms | 245 ms |
+| Worker cold frame after startup | 311 ms | 431 ms |
+| Worker warm gesture | 22.3 ms | 22.3 ms |
+| Worker warm settled pan | 259 ms | 277 ms |
+
+These are local measurements of the 98 km cloud-free night camera
+before further performance work. Cold values are medians of three
+processes. Warm values cover 21 frames per mode, panning east in
+0.004° steps at fixed UTC. Gesture previews sample every fourth ray
+in each dimension. The settled view samples every ray. Both produce
+the normal printable grid. Native timings include conversion and omit
+PPM output. The Node worker used local compressed inputs with the
+extra layer fetched on approach. Its first frame includes the extra
+decode and verification where applicable. Network time, browser
+compositing and the initial viewer load are outside the worker
+measurements. A settled frame can take a quarter second on this setup.
+
+## Rebuild and verify the supplement
+
+Use the same MJV1 as the 800 m conversion below. Keep the [source
+credits](#source-credits) and [regional notices](REGIONAL-TERRAIN.md)
+with the numeric derivative. All output paths must be outside the
+checkout. The following commands expect earth-mojave.bin in the output
+directory and earth.bin in the maps directory.
+
+    python3 -B tools/pack_earth_detail.py "$maps/mojave.bin" "$out/earth-mojave-200.bin"
+    python3 -B tests/earth-detail.py --compare "$maps/mojave.bin" "$out/earth-mojave-200.bin"
+    python3 -B web/earth/assemble.py "$out/earth.wasm" "$maps" "$out/Earth200.html" \
+      --mojave "$out/earth-mojave.bin" --detail "$out/earth-mojave-200.bin"
+    node tests/earth-detail.cjs "$out/Earth200.html"
+
+The stage command below accepts the same optional `--detail` argument.
+For native views put both regional files beside earth.bin. Run
+the projector from that directory. To reproduce the public pair,
+set `maps` to that same directory.
+
+    "$projector" --earth-view 1798480800000 34289000 -117646000 86000
+    bash tools/gallery.sh render --earth-detail "$maps" "$out/earth-controls"
+    bash tools/gallery.sh check --earth-detail
+
+The 12,288,068-byte EMD1 output has SHA-256
+`39c8dd6d2d246b55f56c6714d7cf7bc1399efc3a3efc33c362477a99d0c07968`.
+The test build transferred 3,800,609 bytes at gzip level 6. The decoded
+survey and lighting cache together need about 23.4 MiB before temporary
+transfer buffers. The worker lights only nearby 32 × 32 tiles, reuses
+them while panning and invalidates them when UTC changes.
+
+The 29 Earth guards passed on macOS and Linux. Including the five
+web camera tests, the Mac camera check passed all 34. The two full
+2560 × 1664 PPM images matched byte for byte on those systems and
+after reconstructing RGB from the WebAssembly worker. The headless
+browser test covered the close camera, a denied transfer, recovery
+with a local file and the original camera and weather controls.
+The recorded grid sizes and platform checks apply to this edition.
+
+| Baldy camera | Full PPM SHA-256 |
+| --- | --- |
+| 800 m | `5575aee76091c435eaff3b5cdd40609205d630c5140c328780b583ccbda81d92` |
+| 200 m | `c799d1b24caccf74bbcf17ee7a1730d1ad5ddc5c7ca9c63daa60fe847cde2f59` |
+
+### What the 200 m layer preserves
+
+The independent comparison reads each original 64 × 64 source tile.
+All 3,072,000 sites match the four retained MJV1 fields exactly.
+Heights range from −86 to 3,720 m. The source's second cover class and
+mixture fraction are omitted. Vegetation and snow still interpolate
+from the four seasonal vegetation anchors and twelve monthly snow
+fields in the 800 m layer. The 200 m shading uses the measured grade
+between adjacent sites, the same solar clock and a level water surface.
+The 200 m grid spacing does not increase the optical or radiance
+resolution of the [source instruments](MOJAVEPACK.md#source-measurements-and-limits).
+
+The header contains sixteen little-endian 32-bit words. They encode
+EMD1, version 1, header length 64, EPSG 32611, northwest corner
+320000 and 4032000, width 1920, height 1600, 200 m spacing, four
+planes, the MJV1 and EMJ1 checksums, the cover and radiance years
+2021 and 2025, and two zero words. Each byte plane runs west to east,
+then north to south. Decode the first two as the low and high bytes
+of a ZigZag-encoded height difference. Accumulate from zero at the
+start of each row and subtract 512 m from the cumulative level.
+Plane three stores night light. Plane four stores the high nibble
+of the source reflectance byte and the low nibble of the dominant
+cover byte. The trailing little-endian CRC32C is 0xe1b1060d.
 
 ## Rebuild from the public numerical survey
 

@@ -172,6 +172,18 @@ async function frame(commands,ms=storm,weather=true,draft=false) {
       assert.equal((await frame([],early)).sha,skyViews.get(early));
     }
     const night = '4e4108b226e1d809f3556bddddb38912aea3e4de1f95c57443c2b4655c9e20aa';
+    // This worker starts from EMJ1 alone. Check orbital, mixed and
+    // close Vegas twice to catch a stale plane after reversing the zoom.
+    const cityNight=1798513200000;
+    const lights=[
+      [560000,'da96629bf173a1ce38ebd6619e901f90b5afecef09a7231a298b554a5abab327'],
+      [212000,'782e16132a91e77a45443fe790ca5865f7201dff2805166bd406598d2b646433'],
+      [98000,'81da85548c8ccbd508058e64b33fa411c48be64285eb7640084bbc24c9368579'],
+    ];
+    for (const [height,sha] of [...lights,...lights.slice().reverse()]) {
+      const c=[1,36114200,-115172800,height,0,0];
+      assert.equal((await frame([c],cityNight,false)).sha,sha);
+    }
     assert.equal((await frame([desert],1707807360000,false)).sha,night);
     await frame([[2,720000,310000,650000,320000,76000]],clear,true,true);
     if (clouds) {

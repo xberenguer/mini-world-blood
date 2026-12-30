@@ -6,6 +6,28 @@
 
 ## 30 December 2026
 
+### Earth · Las Vegas on approach and the Mojave at 200 m
+
+[Compare the same night camera and the Mount Baldy ridges](docs/world/EARTHMOJAVE.md).
+A gradual change from 560 km to 104 km keeps the Strip visible while
+the glow over the rest of the valley falls away. A second blend, from
+320 km to 104 km, brings in 3,072,000 measured cells across the entire
+384 × 320 km region. Both use altitude and run the same way in reverse.
+
+The [offline Earth viewer](https://github.com/xberenguer/mini-world-blood/releases/download/earth-mojave-200-20261230/Earth.html)
+includes the new layer and 96 sky observations. Pages fetches the
+verified supplement when needed. The 800 m survey still works on its own.
+The [regional viewer](docs/world/MOJAVEMIDDLE.md) supports a separate
+25 m relief download. The globe does not resolve individual buildings or
+lamp locations at these altitudes.
+
+Mac and Linux passed 29 Earth guards each. The native and browser
+frames matched at night and over the mountains, with both survey
+choices. The offline and hosted builds exercised historical weather
+and reverse zoom. Full frames remain slower than gesture previews.
+Next, skip samples hidden under finer surveys and check the pixels at
+the boundaries, in twilight and under cloud.
+
 ### Los Angeles · Walk from Pier Plaza to the water
 
 [Walk a dog along The Strand](docs/la/HERMOSA.md), watch over the beach
