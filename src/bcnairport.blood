@@ -1,0 +1,204 @@
+namespace projector
+
+// Josep Tarradellas Barcelona–El Prat (LEBL). The surveyed airport
+// lies south of the detailed BCN1 cells. Use a dedicated depth buffer
+// over BCR1 to avoid overwriting cached city masks on mixed views.
+// Coordinates use the Barcelona survey origin and metre grid.
+const PRAT_E:f64= -7667.092
+const PRAT_N:f64= -10001.660
+
+@inline
+priv fn prat_point(word:u32)->MapPin {
+    MapPin{x:0.25*(word&32767).to_f64()-10240.0,y:0.25*(word>>15).to_f64()-13000.0}
+}
+
+@inline
+priv fn prat_pin(v:LaView,word:u32)->MapPin {
+    let c=prat_point(word)
+    la_xy(v,c.x,c.y,0.0)
+}
+
+priv fn prat_frame(v:LaView,range:f64)->bool {
+    v.zoom>=0.018 && v.zoom<=60.2 && bcn_in(la_xy(v, -7350.0, -10100.0,0.0),range*v.zoom+4.0)
+}
+
+priv fn prat_work(t:VegasTime)->bool {
+    // Dated eleven-day single-strip stage during the new rapid exit works.
+    t.year==2026 && t.month==11 && t.day>=16 && t.day<=26
+}
+
+priv fn prat_north(t:VegasTime)->bool {
+    (t.hour<7 || t.hour>=23) && !prat_work(t)
+}
+
+priv fn prat_grass(t:VegasTime,l:BasinLight)->u32 {
+    let parched=[25u32,12,4,9,42,112,182,191,111,57,31,29]
+    let fade=parched[std.num.clamp(t.month-1,0,11).to_u64()]
+    bcn_dye(twilight(0xb59f77,0x989564,fade),0x131719,l)
+}
+
+priv fn prat_ground_fill(mut scan:LabScan,mut g:[u32],v:LaView,color:u32,fade:u32,solid:bool,l:BasinLight) {
+    let count=0u64
+    let strength=(la_101_taper((v.zoom-0.65)/1.8)*(96.0+l.level.to_f64()/412.0)).to_i32()
+    let slope=std.f64.min(2400.0,40.0*v.zoom).to_i32()
+    let delta=la_ground_axes(LaView{},1.0/v.zoom,0.0)
+    let du=std.f64.round((0.9103*delta.x+0.4139*delta.y)*174762.67).to_i32()
+    let dw=std.f64.round((0.9103*delta.y-0.4139*delta.x)*174762.67).to_i32()
+    for y in scan.left..scan.right {
+        count=lab_crossings(mut scan,y,count)
+        if y>=832 {continue}
+        for i in 0u64..count/2 {
+            let a=std.f64.ceil(std.f64.clamp(scan.hits[2*i].y,0.0,1280.0)).to_i32()
+            let b=std.f64.ceil(std.f64.clamp(scan.hits[2*i+1].y,0.0,1280.0)).to_i32()
+            if a>=b {continue}
+            let at=(y*1280+a).to_u64()
+            if !solid || strength==0 {
+                for j in at..at+(b-a).to_u64() {g[j]=twilight(color,g[j],fade)}
+                continue
+            }
+            let q=la_ground(v,a.to_f64(),y.to_f64())
+            let e=q.x-PRAT_E
+            let n=q.y-PRAT_N
+            let u=((0.9103*e+0.4139*n)*174762.67).to_i32()
+            let w=((0.9103*n-0.4139*e)*174762.67).to_i32()
+            for j in at..at+(b-a).to_u64() {
+                let ink=lax_apron_concrete(u,w,slope,strength,color)
+                g[j]=twilight(ink,g[j],fade)
+                u+=du
+                w+=dw
+            }
+        }
+    }
+    scan.count=0
+    scan.left=1280
+    scan.right=0
+}
+
+priv fn prat_ground(mut scan:LabScan,mut g:[u32],v:LaView,l:BasinLight,t:VegasTime,fade:f64) {
+    let data=prat_lands()
+    let grass=prat_grass(t,l)
+    let service=bcn_dye(0x96928e,0x21242d,l)
+    let apron=bcn_dye(0xb0aaa2,0x2a2b36,l)
+    let at=0u64
+    while at<data.len() {
+        let n=(data[at]&65535).to_u64()
+        let mat=data[at]>>16
+        let a=prat_point(data[at+1])
+        let b=prat_point(data[at+2])
+        at+=3
+        if lah_visible(v,a.x,a.y,b.x,b.y,MapPin{},0.0) {
+            let prev=prat_pin(v,data[at+n-1])
+            for k in at..at+n {
+                let pt=prat_pin(v,data[k])
+                lab_edge(mut scan,MapPin{x:prev.y,y:prev.x},MapPin{x:pt.y,y:pt.x},v.zoom)
+                prev=pt
+            }
+            if scan.count!=0 {
+                let ink=if mat==0 || mat==4 {grass} else if mat==3 {service} else {apron}
+                let weight=(fade*if mat==0 {181.0f64} else {253.0}).to_u32()
+                prat_ground_fill(mut scan,mut g,v,ink,weight,mat==1 || mat==2,l)
+            }
+        }
+        at+=n
+    }
+}
+
+priv fn prat_way(mut g:[u32],v:LaView,l:BasinLight,data:[u32],pass:i32,fade:f64) {
+    let night=std.num.clamp(256-(l.level+128)/256,0,256)
+    let asphalt=bcn_dye(0x777577,0x1e222d,l)
+    let concrete=bcn_dye(0xa49f97,0x282b34,l)
+    let stripe=bcn_dye(0xeaba44,0x675438,l)
+    let road=bcn_dye(0x796f67,0x3b302c,l)
+    let power=(fade*249.0).to_i32()
+    let line=(fade*la_101_taper((v.zoom-0.48)/1.3)*206.0).to_i32()
+    let green=(fade*night.to_f64()*la_101_taper((v.zoom-0.13)/0.4)).to_i32()
+    if pass==1 && line==0 && green==0 {return}
+    let at=0u64
+    while at<data.len() {
+        let count=(data[at]&65535).to_u64()
+        let kind=data[at]>>16
+        let width=(kind&63).to_f64()
+        let a=prat_point(data[at+1])
+        let b=prat_point(data[at+2])
+        at+=3
+        if lah_visible(v,a.x,a.y,b.x,b.y,MapPin{},width*v.zoom*0.33+2.0) {
+            let ink=if pass<0 {road} else if kind>=64 {concrete} else {asphalt}
+            let prev=prat_pin(v,data[at])
+            let start=prat_point(data[at])
+            let next=0.0f64
+            for j in at+1..at+count {
+                let site=prat_point(data[j])
+                let q=la_xy(v,site.x,site.y,0.0)
+                let dx=site.x-start.x
+                let dy=site.y-start.y
+                let span=std.f64.sqrt(dx*dx+dy*dy)
+                if pass<=0 {
+                    // Project the true width normal to each surveyed segment.
+                    let scale=0.10403*v.zoom*v.zoom*span/std.f64.max(0.0001,
+                        std.f64.max(std.f64.abs(prev.x-q.x),std.f64.abs(prev.y-q.y)))
+                    let edge=width*scale
+                    la_brush(mut g,[],v,prev,q,edge,ink,power,false)
+                    if j+1<at+count {
+                        la_oval(mut g,[],q,width*v.zoom*0.1925,width*v.zoom*0.135,ink,power)
+                    }
+                } else {
+                    if line>0 {la_brush(mut g,[],v,prev,q,0.062*v.zoom,stripe,line,false)}
+                    if green>0 && span>0.0 {
+                        while next<span {
+                            let p=MapPin{x:prev.x+(q.x-prev.x)*next/span,y:prev.y+(q.y-prev.y)*next/span}
+                            let r=std.f64.max(0.79,0.19*v.zoom)
+                            la_oval(mut g,[],p,r,r,0x60e6a5,green*5/7)
+                            next+=30.0
+                        }
+                        next-=span
+                    }
+                }
+                start=site
+                prev=q
+            }
+        }
+        at+=count
+    }
+}
+
+fn bcn_airport(mut g:[u32],mut d:[u16],v:LaView,l:BasinLight,ref_z:f64,t:VegasTime,ms:i64) {
+    if g.len()!=1280*832 || d.len()!=g.len() {return}
+    let local=bcn_lift(v,4.0-ref_z)
+    if !prat_frame(local,1930.0) {return}
+    let fade=la_101_taper((v.zoom-0.018)/0.094)
+    if fade<=0.001 {return}
+    for i in 0u64..d.len() {d[i]=0}
+    let scan=lab_scan()
+    prat_ground(mut scan,mut g,local,l,t,fade)
+    prat_way(mut g,local,l,prat_road_lines(), -1,fade)
+    let roads=fade*la_101_taper((v.zoom-0.19)/0.69)
+    if roads>0.0 {prat_way(mut g,local,l,prat_service_lines(), -1,roads)}
+    let links=prat_links()
+    prat_way(mut g,local,l,links,0,fade)
+    prat_way(mut g,local,l,links,1,fade)
+    prat_strips(mut g,local,l,t,fade)
+    if fade>=1.0 {
+        prat_structures(mut scan,mut g,mut d,local,l,fade)
+        return
+    }
+    // Preserve BCR1 radiance under the last four or five distant
+    // camera steps. Elevation passes otherwise appear at full strength
+    // above the nearly invisible pavement when approaching from orbit.
+    let center=la_xy(local, -7350.0, -10100.0,0.0)
+    let r=1930.0*v.zoom+4.0
+    let x0=std.f64.clamp(center.x-r,0.0,1280.0).to_u64()
+    let y0=std.f64.clamp(center.y-r,0.0,832.0).to_u64()
+    let x1=std.f64.clamp(center.x+r+1.0,0.0,1280.0).to_u64()
+    let y1=std.f64.clamp(center.y+r+1.0,0.0,832.0).to_u64()
+    let bg=Vec.filled((y1-y0)*(x1-x0),0u32)
+    for y in y0..y1 {
+        for x in x0..x1 {bg[(y-y0)*(x1-x0)+x-x0]=g[y*1280+x]}
+    }
+    prat_structures(mut scan,mut g,mut d,local,l,1.0)
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i=y*1280+x
+            g[i]=twilight(g[i],bg[(y-y0)*(x1-x0)+x-x0],(256.0*fade).to_u32())
+        }
+    }
+}
