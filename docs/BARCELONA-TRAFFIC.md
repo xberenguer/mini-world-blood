@@ -70,7 +70,11 @@ including a synthetic stop, a turn, reverse seeking, truncated input,
 occlusion, lamps and ASCII projection from 0.25× to 32×. Run
 `blood test --release --guard -k "Barcelona vehicles"` to repeat those
 checks without external data. Additional offline checks used the packed
-survey and an independent spatial index.
+survey and an independent spatial index. To check all scheduled vehicle
+poses on a local city pack, run
+`python3 tools/bcn_traffic_check.py /path/to/barcelona.bin --step-ms 50`.
+It uses NumPy, takes a few seconds and reads only the header and traffic
+section. An extracted BCT1 section works as well.
 
 * The final center paths cleared the mapped building polygons at vehicle
   height by at least 1.91 m, curb lines by 1.54 m and the bus axis by
