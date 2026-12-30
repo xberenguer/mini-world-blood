@@ -63,17 +63,18 @@ priv fn planet_sky_line(mut row:[u32],chart:[u8],regional:[u8],p:PlanetPose,
     }
 }
 
-priv fn planet_sky_pass(mut dst:[u32],chart:[u8],regional:[u8],p:PlanetPose,g:PlanetGrid) {
+priv fn planet_sky_pass(mut dst:[u32],chart:[u8],regional:[u8],p:PlanetPose,g:PlanetGrid,first:i32) {
     let top=[0u32;1280]
     let middle=[0u32;1280]
     let bottom=[0u32;1280]
-    planet_sky_line(mut top,chart,regional,p,0,g.x,g.across)
-    let y=0i32
-    while y<832 {
+    let end=first+(dst.len()/1280).to_i32()
+    planet_sky_line(mut top,chart,regional,p,first,g.x,g.across)
+    let y=first
+    while y<end {
         planet_sky_line(mut bottom,chart,regional,p,y+g.y,g.x,g.across)
         if g.down!=0 {planet_sky_line(mut middle,chart,regional,p,y+2,g.x,g.across)}
-        for j in y..std.num.min(832,y+g.y) {
-            let start=j.to_u64()*1280
+        for j in y..std.num.min(end,y+g.y) {
+            let start=(j-first).to_u64()*1280
             let f=((j-y)*256/g.y).to_u32()
             for k in 0u64..320 {
                 let i=k*4
@@ -96,9 +97,27 @@ priv fn planet_sky_pass(mut dst:[u32],chart:[u8],regional:[u8],p:PlanetPose,g:Pl
 
 // The first two grids have different spacing. Interpolate their
 // colours at the same projected pixel, keeping only three scanlines.
-fn planet_sky(mut dst:[u32],chart:[u8],regional:[u8],q:EarthView) {
+priv fn planet_sky_rows(mut dst:[u32],chart:[u8],regional:[u8],p:PlanetPose,g:PlanetGrid,first:i32) {
+    if g.coverage<256 {planet_sky_pass(mut dst,chart,regional,p,PlanetGrid{},first)}
+    planet_sky_pass(mut dst,chart,regional,p,g,first)
+}
+
+// Reserve four lanes for the existing weather, city and traffic
+// workers. Use up to four disjoint bands for the orbital view and
+// six at the finest pitch on ten-lane hosts. All band starts
+// are divisible by 10, 4 and 2 so boundary rays agree exactly.
+fn planet_sky_height(width:u64,g:PlanetGrid)->u64 {
+    if width<6 || g.x==10 {return 832}
+    if width>=10 && (g.x==2 || g.across>0) {return 140}
+    if width>=8 {220} else if width==7 {280} else {420}
+}
+
+fn planet_sky(mut dst:[u32],chart:[u8],regional:[u8],q:EarthView) needs {std.tasks.Tasks} {
     let p=PlanetPose{lens:earth_lens(q),axes:planet_axes(q.alt),phase:mojave_phase(q.ms),air:roof_curve(q.alt/2200000.0)}
     let g=planet_grid(q.alt)
-    if g.coverage<256 {planet_sky_pass(mut dst,chart,regional,p,PlanetGrid{})}
-    planet_sky_pass(mut dst,chart,regional,p,g)
+    let rows=planet_sky_height(std.tasks.Tasks.width(),g)
+    if rows>=832 {planet_sky_rows(mut dst[..1280*832],chart,regional,p,g,0);return}
+    std.tasks.par_for_chunks_mut(mut dst[..1280*832],rows*1280) { i,mut band =>
+        planet_sky_rows(mut band,chart,regional,p,g,(i*rows).to_i32())
+    }
 }

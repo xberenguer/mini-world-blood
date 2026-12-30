@@ -86,3 +86,42 @@ longer than either alone. The finest orbit still has substantial CPU
 cost. Concurrent work affects these times. They exclude display and
 file output. The reference checks sampling fidelity only. Its terrain
 and night observations have the same limitations as the running camera.
+
+## Bounded CPU work
+
+Once the camera needs the finer orbital grid, the native renderer
+can divide the 832 rows into independent bands. Each band sees the
+same camera and UTC instant and writes directly into its own rows of
+the existing surface. It holds three 1280-sample scanlines, about
+15 KiB. The task group joins before weather, foreground or ASCII
+composition. The new code creates no additional full-screen texture.
+
+A band starts on a multiple of 20 rows. The 10, 4 and 2 pixel grids
+therefore agree at every edge, including a short final band. A task
+pool of five lanes or fewer uses the serial path. Six, seven and
+eight lanes allow two, three and four bands. Ten or more lanes allow
+six bands for the finest pitch. The renderer leaves at least four
+lanes for the existing city, traffic and weather work whenever it
+runs in parallel. The coarse grid through 450 km stays serial.
+
+On December 30, 2026 UTC a local Mac probe alternated which renderer
+went first for the same view. It checked all 1,064,960 RGB samples
+before character conversion in each of 48 paired frames. Six used
+the serial 415 km path. The other 42 covered 600, 900, 1,800, 2,640,
+5,400, 8,100 and 15,600 km over the Strip in daylight and at night.
+
+| Pure Earth underlay on a ten-lane Mac | Serial | Banded |
+| --- | ---: | ---: |
+| Median elapsed time, 42 views | 35.10 ms | 10.10 ms |
+| 95th percentile elapsed time | 68.70 ms | 18.39 ms |
+| Cumulative process CPU time | 1,461 ms | 1,561 ms |
+| Median elapsed time during a concurrent build | 81.74 ms | 21.74 ms |
+
+The first run used about 7% more CPU time overall. A separate
+end-to-end replay matched all 180 serial ASCII frames, including
+repeated poses, reverse zooms, polar views and both sides of the date
+line. All used EAR1 and the desktop Mojave files. The optional PAC2
+pack was absent. The timing table excludes city drawing, text
+conversion, window output and file operations. The desktop proof
+uses synchronous LA drawing and can take longer than the live stream.
+Whole-frame replay during other builds still saw long pauses.
