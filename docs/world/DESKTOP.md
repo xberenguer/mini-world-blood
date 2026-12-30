@@ -45,8 +45,13 @@ Use `tools/gallery.sh render --atlas "$SURVEY" "$NEW_OUTPUT"` and
 `tools/gallery.sh check --atlas` to repeat the crops. On macOS,
 `./mini-world --atlas-menu-check` uses a hidden window to exercise the
 actual menus, first presentation, takeoff and return. Include the
-[Barcelona metro survey](../BARCELONA-METRO.md) to test all destinations.
-The command leaves the running wallpaper and its menu alone.
+[Barcelona metro survey](../BARCELONA-METRO.md) for the Barcelona check.
+With the [Mojave survey](ATLASTERRAIN.md#use-the-survey-offline) installed,
+the command also visits three mountain locations at 1× in daylight.
+It checks twelve printable frames in total and reports whether the 10 m
+layer contributed at each stop. A compact installation without `mojave.bin`
+checks the original nine frames. The command leaves the running wallpaper
+and its menu alone.
 
 ## Inspecting Los Angeles and Barcelona
 

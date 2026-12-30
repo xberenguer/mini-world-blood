@@ -6,6 +6,17 @@
 
 ## 30 December 2026
 
+### Three places to inspect the relief
+
+The [desktop menus](docs/CAMERA.md#beyond-las-vegas-on-macos) now open
+Coyote Creek in the Sierra Nevada, the Panamint Range and the Little Maria
+Mountains at 1×. The [three daylight comparisons](docs/world/ATLASTERRAIN.md#mountain-detail-at-desktop-zoom)
+use the same positions. Update the projector and Linux picker together.
+Check the local clock after leaving the LAX replay, try a stop without
+10 m sections, then return to the previous Vegas view. The separate
+LA bridge layer remains optional. Verify its extra clearances once the
+matching `la-grades.bin` is available in a public download.
+
 ### From the Strip to the mountains
 
 The Mac and Linux [desktop camera](docs/world/ATLASTERRAIN.md#mountain-detail-at-desktop-zoom)

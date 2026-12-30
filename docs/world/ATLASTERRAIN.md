@@ -77,8 +77,13 @@ The source sheets meet at 117° W inside this view.
    wallpaper's working directory. On macOS stage them in `Contents/Resources`
    **before signing**. Modifying an installed bundle breaks its signature.
    Restart the desktop to pick up previously missing sections.
-3. Zoom in over the survey in daylight. The local terrain uses the same
-   surface camera and clock as the rest of Earth. The [offline browser](MOJAVE10.md#open-the-regional-viewer)
+3. On Mac, open **LV → Explore the world**. On Omarchy, search for
+   `terrain` in **Vegas Places**. Pick **Coyote Creek · Sierra Nevada**,
+   **Panamint Range** or **Little Maria Mountains**. Each opens at 1×
+   without changing your clock. For the lighting in these crops, use
+   10 am Pacific on December 28, 2026. The stops also work with the
+   base survey alone. Extra layers add detail wherever installed.
+4. The [offline browser](MOJAVE10.md#open-the-regional-viewer)
    also reads the download. The hosted Earth page and I-15 viewer keep
    their existing resolutions.
 
