@@ -5,28 +5,29 @@ contains OSM identities. The runtime VNH1 file has only aggregate weights,
 geometry and relative time. Only Blood generates drivers, trips and light.
 """
 
-from argparse import ArgumentParser
-from collections import Counter
 import hashlib
 import json
 import os
-from pathlib import Path
 import struct
+from argparse import ArgumentParser
+from collections import Counter
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..valley_roads import crc32c
 from . import owner_checks
 from .home_detours import SignalDetours
 from .home_graph import AREA, inside, load, ownership
-from .home_paths import Unresolved, BRAKE
+from .home_paths import BRAKE, Unresolved
+from .home_reach import releases
 from .housing_join import attach
 
 HEADER = struct.Struct("<4s7I")
 RECORD = struct.Struct("<IIIiiiiIII")
 KNOT = struct.Struct("<iiI")
 CENTRAL = (-100, 0, 1380, 832)
-FRONTAGE = "9e9cbe9370d8142d05be0fe44397c080fb2f093a65b0a30bd6e097a69627a732"
-REVIEWED_PACK = "5414215d25f568756913bcd562824005440f06c0689d6b00dc04dd4d638176ad"
+FRONTAGE = "3bd2ebe6efc121da8887a5b17661aa4f8338b6fd484e62398f273027ae9e47ad"
+REVIEWED_PACK = "389d3f33240b063f522b33c71f8a56965f5150b59414eff66dca34c8b719680e"
 
 
 def verify_file(path, expected):
@@ -43,8 +44,10 @@ def network(database, owners, housing):
         # The survey itself is opened mode=ro. The graph groups the
         # source nodes in a TEMP table in memory on this connection.
         db.execute("PRAGMA query_only=OFF")
-        net = load(db, ownership(owners), True)
-    attach(net.blocks[1:], housing)
+        net = load(db, ownership(owners), True, reach=True)
+    # Supplemental blocks keep stable routing IDs at the tail. Join frontage
+    # in source order, retaining the original Block identities and indices.
+    attach(sorted(net.blocks[1:], key=lambda b: (b.way, b.seq)), housing)
     return net
 
 
@@ -84,7 +87,9 @@ def encode(net, audit):
     used = Counter()
     candidates = set()
     print("block\troute\treason\tways_out\tways_in", file=audit)
-    for i, a, b in net.tours():
+    for graph, i, a, b in releases(net):
+        if router.net is not graph:
+            router = SignalDetours(graph)
         candidates.add(i)
         home = net.blocks[i]
         subtotal = round(home.units * 1000)
@@ -94,7 +99,7 @@ def encode(net, audit):
             if not 0 < subtotal <= 2000000:
                 raise ValueError("unexpected household allocation")
             a, b, out, ret = router.pair(a, b, hazard)
-            route_check(net, i, a, b)
+            route_check(graph, i, a, b)
         except Unresolved as failure:
             status[str(failure)] += 1
             print(i, "-", str(failure), "-", "-", sep="\t", file=audit)

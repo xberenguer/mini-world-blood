@@ -14,6 +14,18 @@ from .home_paths import (
 )
 
 
+def open_detour(net, path):
+    for k in path:
+        b = net.blocks[abs(k)]
+        if b.way in net.restricted:
+            return False
+        if b.gated and not (net.access_checked and b.gate):
+            return False
+        if any(n in net.barrier for n in b.nodes[1:-1]):
+            return False
+    return not any(net.end(k) in net.barrier for k in path[:-1])
+
+
 class SignalDetours:
     def __init__(self, net):
         self.net = net
@@ -55,6 +67,8 @@ class SignalDetours:
             path = chain(links, signed)
             if not outward:
                 path = path[::-1]
+            if not open_detour(self.net, path):
+                continue
             # The ordinary endpoint cuts remove the two outermost nodes.
             # A repeated interior junction would force a circulation loop.
             if len({self.net.end(x) for x in path[:-1]}) != len(path) - 1:
@@ -86,7 +100,8 @@ class SignalDetours:
             choices = [(a, b, out, ret)]
         except SignalReview:
             choices = sorted(
-                self.candidates(a, b, station), key=lambda t: (t[2][-1][2] + t[3][-1][2], t[0], t[1])
+                self.candidates(a, b, station),
+                key=lambda t: (t[2][-1][2] + t[3][-1][2], t[0], t[1]),
             )
             if not choices:
                 raise

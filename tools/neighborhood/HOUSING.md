@@ -185,3 +185,52 @@ changed chord counts and SHA-256 digests. It covers the full valley
 even when the reviewed evidence covers only part of it. A byte-for-byte
 baseline reconstruction and a full ordered-key comparison must pass
 before publishing any local output files. Keep all generated files private.
+
+### Reproduce either November review offline
+
+Use the archived Census responses described above, outside the repository.
+The optional source step takes only the original ZIP, November text file
+and raw GeoJSON. It needs no earlier weights, prepared CSV or network.
+Use new paths for REVIEW and BOUNDARIES for each edition.
+
+    python -m unittest tools.neighborhood.test_housing_sources
+    python -m tools.neighborhood.housing_sources --edition initial \
+        --archive "$ARCHIVE" --blocks "$BLOCKS" --november-counts "$NOVEMBER" \
+        --review "$REVIEW" --boundaries "$BOUNDARIES"
+
+Run the November housing command above with those two files. Repeat with
+--edition expanded and fresh destinations, always using the same 2020
+baseline. The expanded set rechecks the entire union for offsetting changes.
+An earlier replacement can return to baseline when its counterpart appears.
+
+The archive contains the original layer 13 and layer 2 responses in
+longitude, latitude order with seven decimal places. Preserve bytes and
+filenames. Keep request URLs and receipts with the private archive.
+
+- Both editions use seed/growth-crossing.geojson and its
+  growth-crossing-tiger20.geojson counterpart, plus growth-south.geojson
+  and growth-tiger20.geojson in the same directory. These are the crossing
+  intersection sample and the southern gain sample (HU_DIF >= 10).
+  Only exact duplicates across these two samples may overlap.
+- Expanded also uses receipts/GROUP-NN-july.geojson paired with
+  GROUP-NN-original.geojson for the pending blocks from the initial
+  unverified_geography decision. GROUP is south, screen or valley. NN
+  starts at 00 in each group. Each pair covers up to 64 exact block keys.
+  Priority identifies the retrieval batch only.
+
+[Source pins](housing_sources.py) cover the ZIP, both response sets and
+both generated CSV and GeoJSON pairs. The [November importer](housing_november.py)
+pins the state listing. Each response set pin hashes the ASCII manifest in
+filename order, one line per .geojson file with lowercase SHA-256, two
+spaces, basename and LF. The initial review preserves its original
+two-decimal boundary distances. Expanded retains full precision.
+
+Compare SHA-256 of the resulting road TSV with the corresponding digest.
+
+    356b162d3ea0df34bad5279dcddfe2790af6cddb4f65e3d8788d4478e463a5e8  baseline
+    9e9cbe9370d8142d05be0fe44397c080fb2f093a65b0a30bd6e097a69627a732  initial
+    3bd2ebe6efc121da8887a5b17661aa4f8338b6fd484e62398f273027ae9e47ad  expanded
+
+A report also contains the input database file digest, which can differ
+with SQLite page layout. This offline comparison leaves the route compiler's
+separate reviewed input check in place.

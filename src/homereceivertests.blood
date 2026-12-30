@@ -1,0 +1,181 @@
+namespace projector
+
+// A single sorted directory entry. No mounted map or schedules needed.
+priv fn receiver_span(x:i32,y:i32,w:u8,h:u8)->Vec<u8> {
+    let u=x-VALLEY_TILE_LEFT
+    let v=y-VALLEY_TILE_TOP
+    let tile=(v/256*128+u/256).to_u64()
+    let raw=Vec.filled(LOT_START+8,0u8)
+    for k in tile+1..10753 {std.bytes.store_u32_le_slice(mut raw,32+4*k,1)}
+    raw[LOT_START]=(u%256).to_u8()
+    raw[LOT_START+1]=(v%256).to_u8()
+    raw[LOT_START+2]=w
+    raw[LOT_START+4]=h
+    raw[LOT_START+7]=1
+    raw
+}
+
+test "Residential BSN1 lookup agrees with depth 255, including the last packet and optional block" {
+    for extra in [0u64,16384] {
+        let at=8u64
+        let start=at+BASIN_BLOCK+extra
+        let data=Vec.filled(start+384,0u8)
+        if extra!=0 {data[at]=1}
+        data[at+8]=1
+        data[at+8+2*1023]=2
+        data[start+2]=0x2f
+        data[start+5]=0x14
+        data[start+8]=0x4f
+        data[start+383]=0x30
+        let mask=Vec.filled(65536,0u8)
+        lot_reserve(mut mask,data,at)
+        for i in [0i32,1,2,8,255,65534,65535] {
+            assert home_reserved(data,at,i%256,i/256)==(mask[i.to_u64()]==255)
+        }
+        assert mask[0]==255 && mask[65535]==255 && mask[1]==0 && mask[2]==0
+        assert !home_reserved(data[..start+383],at,255,255) && !home_reserved(data,0,0,0)
+    }
+}
+
+test "Residential lift crosses section corners and keeps native city and regional depth rules distinct" {
+    let p=RoadPoint{x: -5120.0,y: -1030.0,dx:0.0,dy:1.0}
+    let m=home_receiver(p,false)
+    let raw=receiver_span(-5319,-1024,200,40)
+    home_spans(mut m,raw,40,256)
+    assert !home_open(m,[],-10240,-2074) && home_open(m,[],-10240,-2076)
+    assert !home_open(m,[],-10239,-2073) && home_open(m,[],-10238,-2074)
+    assert !home_open(m,[],-10240,-2048) && home_open(m,[],-10240,-2046)
+    let q=RoadPoint{x:8789.0,y: -95.0,dx:0.0,dy:1.0}
+    let out=home_receiver(q,true)
+    let lot=receiver_span(8789,-93,2,6)
+    home_spans(mut out,lot,40,256)
+    assert !home_open(out,[],17578,-190) && !home_open(out,[],17580,-190)
+    assert home_open(out,[],17578,-188) && home_open(out,[],17578,-186)
+    assert home_open(out,[],17582,-190) && home_open(out,[],17578,-192)
+}
+
+test "Residential native half pans clip one real VIB1 lamp receiver, both headings, and leave adjacent pixels alone" {
+    // Same world tap as (-12335,-497) at (640,417). Crop to (8,6).
+    let pan=Pan{x: -11071,y:325}
+    let raw=receiver_span(-5532,171,5,6)
+    let car=SouthCar{ticket:710,paint:13}
+    for dir in [1.0f64,-1.0] {
+        let p=RoadPoint{x: -353768.2725/64.0,y:10671.8093/64.0,dx:dir*13.0/16.0,dy:dir*9.0/16.0}
+        let m=home_receiver(p,false)
+        home_spans(mut m,raw,40,128)
+        assert !home_open(m,[],-11055,337) && home_open(m,[],-11055,335)
+        assert home_open(m,[],-11054,337) && home_open(HomeReceiver{},[],-11055,337)
+        let ref=Vec.filled(1280*12,0u32)
+        let test_view=Vec.filled(1280*12,0u32)
+        assert road_fleet_clipped(mut ref,pan,p,car,0,256,[],[],false,[])
+        assert road_fleet_receiver(mut test_view,pan,p,car,0,256,[],[],false,[],m,[])
+        let hit=6u64*1280+8
+        assert ref[hit]==(if dir>0.0 {0x5e574au32} else {0x4e1519u32})
+        assert test_view[hit]==0 && ref[hit-2560]!=0 && test_view[hit-2560]==ref[hit-2560]
+    }
+}
+
+test "Residential native open ground preserves the vehicle, a wall clips the day body and night lamps" {
+    let p=RoadPoint{x: -5528.0,y:169.0,dx:0.0,dy:1.0}
+    let pan=Pan{x: -11072,y:326}
+    let car=SouthCar{ticket:10,paint:13,brake:256}
+    let m=home_receiver(p,false)
+    let wall=receiver_span(-5532,171,5,6)
+    home_spans(mut m,wall,40,128)
+    for day in [0i32,256] {
+        let plain=Vec.filled(1280*12,0u32)
+        let masked=Vec.filled(1280*12,0u32)
+        let a=road_fleet_clipped(mut plain,pan,p,car,day,256,[],[],false,[])
+        let b=road_fleet_receiver(mut masked,pan,p,car,day,256,[],[],false,[],m,[])
+        assert a && b && plain[7688]!=0 && masked[7688]==0
+        assert plain[6408]==masked[6408] && plain[7689]==masked[7689]
+    }
+}
+
+test "Residential native and wide projections agree across signed half pans and city edges" {
+    for u in [ -12487i32,-12486,-11055,-1,0,1,9784,9785,9786] {
+        let left=(u-2*VALLEY_TILE_LEFT-2*8)*64
+        assert home_axis(VALLEY_TILE_LEFT,left,128,8)==u
+        assert home_axis(VALLEY_TILE_LEFT,left-8,129,8)==u
+        let city=home_receiver(RoadPoint{x:0.0,y:0.0,dx:1.0,dy:0.0},false)
+        assert home_open(city,[],u,0)==(u>=2*SUMMERLIN_LEFT && u<=2*(VALLEY_RIGHT-1))
+    }
+    let south=home_receiver(RoadPoint{x:0.0,y:3200.0,dx:1.0,dy:0.0},true)
+    assert home_open(south,[],0,6400) && !home_open(south,[],0,6399)
+}
+
+test "Residential wide lamps clip by receiver, preserving ordered earlier ink even on a shared pixel" {
+    let raw=receiver_span(-5532,171,5,6)
+    for dir in [1.0f64,-1.0] {
+        let p=RoadPoint{x: -5528.0,y:167.0,dx:0.0,dy:dir}
+        let f=UrbanPass{n:256,left:(-5528-VALLEY_TILE_LEFT-16)*128-64,top:(167-VALLEY_TILE_TOP-16)*128-64}
+        f.lens=MotorLens{n:256,day:0,level:64,area:0.25,clip:WideClip{}}
+        f.receiver=home_receiver(p,false)
+        home_spans(mut f.receiver,raw,40,256)
+        let hit=9u32*1280+8
+        f.taps.push(WideTap{at:hit,keep:197,add:0x381145})
+        assert urban_mark(mut f,p,SouthCar{ticket:710,paint:13},256,[],[])
+        let seen=false
+        for k in 1u64..f.taps.len() {
+            let t=f.taps[k]
+            if t.at==hit && t.keep==256 && t.add!=0 {seen=true}
+        }
+        assert seen && home_keep(mut f,1,p,[],[])
+        assert f.taps[0].at==hit && f.taps[0].keep==197 && f.taps[0].add==0x381145
+        for k in 1u64..f.taps.len() {assert f.taps[k].at!=hit}
+    }
+}
+
+test "Residential merged wide energy checks the actual source beyond the axle transition" {
+    let raw=receiver_span(-5532,171,5,6)
+    let p=RoadPoint{x: -5527.5,y:168.5,dx:0.0,dy:1.0}
+    for n in [576i32,777,3309] {
+        let f=UrbanPass{n:n,receiver:home_receiver(p,false)}
+        home_spans(mut f.receiver,raw,40,n)
+        f.taps.push(WideTap{at:0,keep:255,add:2})
+        f.taps.push(WideTap{at:1,keep:255,add:1})
+        assert !home_keep(mut f,1,p,[],[]) && f.taps.len()==1
+        let clear=RoadPoint{x: -5527.0,y:168.5,dx:0.0,dy:1.0}
+        assert home_keep(mut f,0,clear,[],[]) && f.taps.len()==1
+    }
+}
+
+test "Residential native cache distinguishes known empty, stale, shadow and an opaque black roof" {
+    let p=RoadPoint{x: -5527.5,y:168.5,dx:0.0,dy:1.0}
+    let m=home_receiver(p,false)
+    let e=EastHouses{minute:0,bytes:city_span_size()}
+    let u= -5528-VALLEY_TILE_LEFT
+    let v=169-VALLEY_TILE_TOP
+    let slot=east_slot(u/256,v/256)
+    let id=1+v/256*128+u/256
+    e.ids[slot]= -id
+    assert home_east(mut m,e,city_span_size()) && home_open(m,[],-11055,337)
+    e.ids[slot]=id+6
+    assert !home_east(mut m,e,city_span_size())
+    e.ids[slot]=id
+    e.ink=Vec.filled(EAST_WORDS,0u32)
+    let at=slot*65536+((v%256)*256+u%256).to_u64()
+    e.ink[at]=127
+    assert home_east(mut m,e,city_span_size()) && home_open(m,[],-11055,337)
+    e.ink[at]=EAST_SURFACE
+    assert !home_east(mut m,e,city_first_size())
+    assert home_east(mut m,e,city_span_size()) && !home_open(m,[],-11055,337)
+    assert home_open(m,[],-11054,337) && home_open(m,[],-11055,335)
+}
+
+test "Residential raised outer centre is independent of wide tile residency" {
+    let p=RoadPoint{x:8789.0,y: -95.0,dx:0.0,dy:1.0}
+    let f=UrbanPass{n:256,receiver:home_receiver(p,true),
+        left:(8789-VALLEY_TILE_LEFT-16)*128-64,top:(-95-VALLEY_TILE_TOP-16)*128-64}
+    let raw=receiver_span(8789,-93,2,6)
+    home_spans(mut f.receiver,raw,40,256)
+    // This tap itself is on the open side. The existing VLT1 centre
+    // veto applies to this car even when no raster slot has been loaded.
+    let open=WideTap{at:8*1280+7,keep:200,add:10}
+    f.taps.push(open)
+    assert !home_keep(mut f,0,p,[],[]) && f.taps.len()==0
+    let q=RoadPoint{x:8788.0,y: -95.0,dx:0.0,dy:1.0}
+    f.taps.push(open)
+    f.taps.push(WideTap{at:8*1280+8,keep:256,add:0x281711})
+    assert home_keep(mut f,0,q,[],[]) && f.taps.len()==1 && f.taps[0].at==open.at
+}

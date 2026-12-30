@@ -1,0 +1,164 @@
+namespace projector
+
+// Only grade-zero residential visits opt in. A span can start 199
+// samples west or lift 13 north. Read only the sorted rows reaching
+// this car, including the next row of sections and the preceding column.
+// The frame and the terrain caches never acquire another full mask.
+@derive(Copy)
+struct HomeReceiver {
+    active:bool=false,outer:bool=false,left:i32=0,top:i32=0
+    rows:[u16;16]=[0u16;16]
+}
+
+fn home_receiver(p:RoadPoint,outer:bool)->HomeReceiver {
+    HomeReceiver{active:true,outer:outer,left:std.f64.floor(p.x).to_i32()-7,
+        top:std.f64.floor(p.y).to_i32()-7}
+}
+
+// At native scale reuse the same exposed marks as east_row. The signed
+// section ID distinguishes a known empty section from a recycled slot.
+// A cold or different crop falls back to the mounted span directory.
+fn home_east(mut m:HomeReceiver,e:EastHouses,size:u64)->bool {
+    if e.minute<0 || (if size==0 {!infill_size(e.bytes)} else {e.bytes!=size}) {return false}
+    let u=m.left-VALLEY_TILE_LEFT
+    let v=m.top-VALLEY_TILE_TOP
+    for row in (v+3)/256..(v+12)/256+1 {
+        for col in (u+3)/256..(u+12)/256+1 {
+            let slot=east_slot(col,row)
+            let id=1+row*128+col
+            if e.ids[slot]== -id {continue}
+            if e.ids[slot]!=id || e.ink.len()!=EAST_WORDS {return false}
+            let dx=col*256-u
+            let dy=row*256-v
+            for j in std.num.max(3,dy)..std.num.min(13,dy+256) {
+                let off=slot*65536+((j-dy)*256).to_u64()
+                for i in std.num.max(3,dx)..std.num.min(13,dx+256) {
+                    if e.ink[off+(i-dx).to_u64()]>=EAST_SURFACE {m.rows[j.to_u64()]|=1u16<<i.to_u16()}
+                }
+            }
+        }
+    }
+    true
+}
+
+// east_section marks every surface from depth 128. lot_finish keeps
+// the first two depths open for vehicle height. Exclude shadows in both.
+fn home_spans(mut m:HomeReceiver,data:[u8],limit:i32,n:i32) {
+    if data.len()<=LOT_START {return}
+    let count=(data.len()-LOT_START)/8
+    let u=m.left-VALLEY_TILE_LEFT
+    let v=m.top-VALLEY_TILE_TOP
+    let skip=if m.outer {2i32} else {0}
+    // Native support fits floor(p)-4 through floor(p)+5. Merged
+    // wide flux needs at most the four cells of the source stencil.
+    let lo=if n>=576 {7i32} else if n<=128 {3} else {0}
+    let hi=16-lo
+    let last=v+hi-1+lot_lift(limit)
+    for row in std.num.max(0,(v+lo+skip)/256)..std.num.min(84,last/256+1) {
+        let dy=row*256-v
+        for col in std.num.max(0,(u+lo-199)/256)..std.num.min(128,(u+hi-1)/256+1) {
+            let tile=(row*128+col).to_u64()
+            let start=lot_index(data,tile)
+            let end=lot_index(data,tile+1)
+            if start>=end || end>count {continue}
+            let first=lot_first_row(data,start,end,lo+skip-dy)
+            for j in first..end {
+                let k=LOT_START+8*j
+                let y=dy+data[k+1].to_i32()
+                if y>=hi+lot_lift(limit) {break}
+                let x=col*256-u+data[k].to_i32()
+                let a=std.num.max(lo,x)
+                let b=std.num.min(hi,x+data[k+2].to_i32())
+                if a>=b || !lot_height_ok(data[k+4],limit) {continue}
+                let top=std.num.max(lo,y-lot_lift(data[k+4].to_i32()))
+                let stop=std.num.min(hi,y+1-skip)
+                if top>=stop {continue}
+                let bits=((1u32<<b.to_u32())-(1u32<<a.to_u32())).to_u16()
+                for r in top..stop {m.rows[r.to_u64()]|=bits}
+            }
+        }
+    }
+}
+
+// Same sparse packet address and kinds as lot_reserve and basin_lot.
+// A zero entry, another material or an absent edition is not a veto.
+@inline
+fn home_reserved(raw:[u8],at:u64,u:i32,v:i32)->bool {
+    if at==0 || at+BASIN_BLOCK>raw.len() {return false}
+    let group=basin_pair(raw,at+8+2*((v/8)*32+u/8).to_u64())
+    if group==0 {return false}
+    let first=at+BASIN_BLOCK+(if basin_pair(raw,at)>0 {16384u64} else {0})
+    let packet=first+192*(group-1)
+    if packet+192>raw.len() {return false}
+    let kind=raw[packet+3*((v%8)*8+u%8).to_u64()+2]>>4
+    kind==2 || kind==3
+}
+
+@inline
+fn home_raised(m:HomeReceiver,x:i32,y:i32)->bool {
+    let i=x-m.left
+    let j=y-m.top
+    i>=0 && i<16 && j>=0 && j<16 && (m.rows[j.to_u64()]&(1u16<<i.to_u16()))!=0
+}
+
+@inline
+fn home_cell(m:HomeReceiver,basin:[u8],x:i32,y:i32)->bool {
+    if rim_open(x,y)!=m.outer || home_raised(m,x,y) {return false}
+    if !m.outer || basin.len()!=BASIN_SIZE {return true}
+    let u=x-VALLEY_TILE_LEFT
+    let v=y-VALLEY_TILE_TOP
+    if u<0 || v<0 || u>=128*256 || v>=84*256 {return false}
+    !home_reserved(basin,basin_tile(basin,u/256,v/256),u%256,v%256)
+}
+
+// Signed half-sample coordinates, including the two diagonal cases on
+// negative pans. At the crop boundary the other owner supplies its ground.
+@inline
+fn home_open(m:HomeReceiver,basin:[u8],u:i32,v:i32)->bool {
+    if !m.active {return true}
+    let a=if u<0 {(u-1)/2} else {u/2}
+    let b=if v<0 {(v-1)/2} else {v/2}
+    if !home_cell(m,basin,a,b) || (2*a!=u && !home_cell(m,basin,a+1,b)) {return false}
+    2*b==v || (home_cell(m,basin,a,b+1) && (2*a==u || home_cell(m,basin,a+1,b+1)))
+}
+
+// Invert wide_axis at the receiving pixel centre. Quantize once to the
+// native half lattice, ties away from zero even on the west/north edges.
+@inline
+fn home_axis(low:i32,start:i32,n:i32,i:i32)->i32 {
+    let q=256*low+2*start+(2*i+1)*n-128
+    if q<0 {(q-64)/128} else {(q+64)/128}
+}
+
+// Only the new suffix belongs to this vehicle. Keep relative flux order
+// and do not redistribute clipped brightness. At 576 motor_mark has
+// collapsed both lamps and the body to one source. Check that source,
+// not unrelated houses several world samples from the merged light.
+fn home_keep(mut f:UrbanPass,first:u64,p:RoadPoint,basin:[u8],cover:[u8])->bool {
+    let end=f.taps.len()
+    if first>=end {return false}
+    if f.n>=576 {
+        if home_open(f.receiver,basin,std.f64.round(2.0*p.x).to_i32(),
+                std.f64.round(2.0*p.y).to_i32()) {return true}
+        f.taps.truncate(first)
+        return false
+    }
+    // Keep the old outer VLT1 centre veto even on a cold tile. The
+    // projected rows include raised lots only, never BSN1 or shadows.
+    if f.receiver.outer && home_raised(f.receiver,std.f64.round(p.x).to_i32(),
+            std.f64.round(p.y).to_i32()) {
+        f.taps.truncate(first)
+        return false
+    }
+    let write=first
+    for k in first..end {
+        let t=f.taps[k]
+        let u=home_axis(VALLEY_TILE_LEFT,f.left,f.n,t.at.to_i32()%1280)
+        let v=home_axis(VALLEY_TILE_TOP,f.top,f.n,t.at.to_i32()/1280)
+        if !home_open(f.receiver,basin,u,v) || (cover.len()!=0 && !road_ground_open(cover,u,v)) {continue}
+        if write!=k {f.taps[write]=t}
+        write+=1
+    }
+    f.taps.truncate(write)
+    write>first
+}

@@ -54,9 +54,14 @@ fn home_city(mut view:[u32],mut marks:[u64],mut f:HomeFleet,map:South,pan:Pan,t:
     home_visible(mut f,home_bounds(pan),phase,prior)
     let shade=durango_shade(t,std.f64.round(100.0*air_sun(t,level).power).to_i32())
     let ink=UrbanPass{}
+    let size=if city_housing_ready(map) {city_span_length(map.houses.len())} else {0u64}
     let count=0i32
     for v in f.visible {
         if home_outer(v.pose.p) {continue}
+        ink.receiver=home_receiver(v.pose.p,false)
+        if !home_east(mut ink.receiver,map.east,size) && size!=0 {
+            home_spans(mut ink.receiver,map.houses[..size],40,128)
+        }
         if city_traffic_mark(mut view,mut marks,map,pan,v.pose.p,v.car,t.daylight,shade,
                 v.pose.fade,[],mut ink) {count+=1}
     }
@@ -64,15 +69,16 @@ fn home_city(mut view:[u32],mut marks:[u64],mut f:HomeFleet,map:South,pan:Pan,t:
 }
 
 fn home_edge(mut view:[u32],mut f:HomeFleet,w:ValleyTiles,day:i32,shade:RoadShade,
-        bits:[u8],phase:i64,prior:bool)->i32 {
+        bits:[u8],basin:[u8],phase:i64,prior:bool)->i32 {
     if f.raw.len()==0 {return 0}
     let pan=Pan{x:w.source.left*2,y:w.source.top*2}
     home_visible(mut f,home_bounds(pan),phase,prior)
     let count=0i32
     for v in f.visible {
         if !home_outer(v.pose.p) {continue}
-        rim_shadow_cover(mut view,pan,v.pose.p,shade,v.pose.fade,[],bits)
-        if road_fleet_pixels(mut view,pan,v.pose.p,v.car,day,v.pose.fade,[],bits,false) {count+=1}
+        let receiver=home_receiver(v.pose.p,true)
+        rim_shadow_receiver(mut view,pan,v.pose.p,shade,v.pose.fade,[],bits,receiver,basin)
+        if road_fleet_receiver(mut view,pan,v.pose.p,v.car,day,v.pose.fade,[],bits,false,[],receiver,basin) {count+=1}
     }
     count
 }
@@ -84,6 +90,9 @@ fn home_wide(mut field:[u32],mut f:HomeFleet,map:South,atlas:RidgeAtlas,x:i32,y:
     let box=MapBox{left:VALLEY_TILE_LEFT+x/128-pad,top:VALLEY_TILE_TOP+y/128-pad,
         right:VALLEY_TILE_LEFT+(x+1280*n)/128+pad,bottom:VALLEY_TILE_TOP+(y+832*n)/128+pad}
     let lens=motor_lens(n,level,t,WideClip{})
+    let size=if city_housing_ready(map) {city_span_length(map.houses.len())} else {0u64}
+    let lots=atlas.basin.len()==BASIN_SIZE && lot_known_size(atlas.lots.len())
+    let extra=lots && atlas.lots.len()==lot_next_size() && infill_size(atlas.infill.len())
     f.ink.left=x
     f.ink.top=y
     f.ink.n=n
@@ -100,11 +109,21 @@ fn home_wide(mut field:[u32],mut f:HomeFleet,map:South,atlas:RidgeAtlas,x:i32,y:
         for v in f.visible {
             let p=v.pose.p
             let fade=(v.pose.fade*weight+128)/256
-            if home_outer(p) {
-                if wide_blocked(atlas,std.f64.round(p.x).to_i32(),std.f64.round(p.y).to_i32()) {continue}
-                if urban_mark(mut f.ink,p,v.car,fade,[],[]) {count+=1}
-            } else if city_traffic_mark(mut dummy,mut marks,map,Pan{},p,v.car,t.daylight,
-                    RoadShade{},fade,[],mut f.ink) {count+=1}
+            if fade<=0 {continue}
+            f.ink.receiver=home_receiver(p,home_outer(p))
+            if f.ink.receiver.outer {
+                let first=f.ink.taps.len()
+                if !urban_mark(mut f.ink,p,v.car,fade,[],[]) {continue}
+                // The wide view can see beyond the resident lot slots.
+                if lots {home_spans(mut f.ink.receiver,atlas.lots,lot_render_limit(atlas.lots.len()),n)}
+                if extra {home_spans(mut f.ink.receiver,atlas.infill,40,n)}
+                if home_keep(mut f.ink,first,p,atlas.basin,[]) {count+=1}
+            } else {
+                if size!=0 {home_spans(mut f.ink.receiver,map.houses[..size],40,n)}
+                else if extra {home_spans(mut f.ink.receiver,atlas.infill,40,n)}
+                if city_traffic_mark(mut dummy,mut marks,map,Pan{},p,v.car,t.daylight,
+                        RoadShade{},fade,[],mut f.ink) {count+=1}
+            }
         }
     }
     urban_paint(mut field,f.ink.taps)

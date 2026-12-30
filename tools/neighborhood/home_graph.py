@@ -208,7 +208,8 @@ def usable(way, access, dirs, t, held):
     if t.get("highway") == "unclassified" and not t.get("name") and access == "destination":
         return "unsigned destination"
     if any(
-        "conditional" in k and k.split(":")[0] in {"maxspeed", "access", "vehicle", "turn", "oneway"}
+        "conditional" in k
+        and k.split(":")[0] in {"maxspeed", "access", "vehicle", "turn", "oneway"}
         for k in t
     ):
         return "conditional"
@@ -226,6 +227,10 @@ class Network:
         self.tags = {}
         self.controls = ({}, {}, set())
         self.port_ends = set()
+        self.windows = {}
+        self.arterials = set()
+        self.restricted = set()
+        self.access_checked = False
         self.barrier = {}
         self.port = defaultdict(list)
         self.incoming = defaultdict(list)
@@ -378,12 +383,16 @@ def ownership(path):
     return users
 
 
-def load(db, owners, include_outer=False):
+def load(db, owners, include_outer=False, *, reach=False):
     net = Network()
     meta = dict(db.execute("select key,value from meta"))
     if meta.get("sha256") != SHA or meta.get("verified") != "1":
         raise ValueError("Require the validated Dec 26 valley inventory")
     net.controls = controls(db, net.port_ends)
+    if reach and owners:
+        from .home_reach import windows
+
+        net.windows = windows(db, owners)
     # Endpoint affiliation comes from common original nodes only. Never
     # attach the nearest street in a two-dimensional image.
     db.execute("""CREATE TEMP TABLE link AS SELECT id,highway,dirs FROM ways
@@ -420,7 +429,8 @@ def load(db, owners, include_outer=False):
         last,
         dirs,
         t,
-    ) in db.execute("""SELECT w.id,v.node_id,v.seq,w.node_count-1,w.dirs,w.tags
+        access,
+    ) in db.execute("""SELECT w.id,v.node_id,v.seq,w.node_count-1,w.dirs,w.tags,w.access
             FROM ways w JOIN way_nodes v ON w.id=v.way_id
             WHERE w.dirs>0 AND w.valley_m>0 AND w.highway IN ('primary','secondary','tertiary','trunk')
              AND w.access IN ('open','permissive','destination')"""):
@@ -431,10 +441,13 @@ def load(db, owners, include_outer=False):
             continue
         if tags.get("layer", "0") != "0":
             continue
+        if net.windows and access == "open" and not tags.get("private"):
+            net.arterials.add(way)
         note_port(net, way, node, seq, last, dirs)
         junction.add(node)
     rows = []
     destinations = []
+    deferred = []
     scoped = set()
     for way, access, dirs, t in db.execute("""SELECT w.id,w.access,w.dirs,w.tags
             FROM ways w JOIN link l ON w.id=l.id ORDER BY w.id"""):
@@ -445,7 +458,7 @@ def load(db, owners, include_outer=False):
                 "SELECT node_id FROM way_nodes WHERE way_id=? ORDER BY seq", (way,)
             )
         )
-        reason = usable(way, access, dirs, tags, net.controls[2])
+        reason = usable(way, access, dirs, tags, () if way in net.windows else net.controls[2])
         width_dm = width(tags, 1)[0]
         speed = (velocity(tags, 1), velocity(tags, -1))
         offset = 0.0 if dirs != 3 else min(1.51, max(0.45, width_dm / 40 - 0.19))
@@ -455,17 +468,25 @@ def load(db, owners, include_outer=False):
         )
         if gate:
             scoped.add(way)
+        if access != "open" or tags.get("private"):
+            net.restricted.add(way)
         lengths = []
         for i, (u, v) in enumerate(zip(nodes, nodes[1:])):
             d = abs(net.xy[u] - net.xy[v])
             own, held = owners.get((way, i), (0, 0))
             excluded = reason
+            if way in net.windows and i == net.windows[way][0]:
+                excluded = "restriction review"
             if not excluded:
                 if not inside(points[u], AREA) or not inside(points[v], AREA):
                     excluded = "map cut"
-                elif not include_outer and not (inside(points[u], CITY) and inside(points[v], CITY)):
+                elif not include_outer and not (
+                    inside(points[u], CITY) and inside(points[v], CITY)
+                ):
                     excluded = "outer inventory pending"
-                elif blocked(net, u, access, i == 0) or blocked(net, v, access, i + 2 == len(nodes)):
+                elif blocked(net, u, access, i == 0) or blocked(
+                    net, v, access, i + 2 == len(nodes)
+                ):
                     excluded = "barrier"
                 elif own or held:
                     excluded = "existing service" if own else "ownership unresolved"
@@ -512,7 +533,9 @@ def load(db, owners, include_outer=False):
                     name,
                     width_dm,
                 )
-                if not net.add(entry):
+                if way in net.windows and entry.length > 0.30:
+                    deferred.append(entry)
+                elif not net.add(entry):
                     for k in range(begin, i + 1):
                         net.hold(way, k, "degenerate", lengths[k])
                 begin = i + 1
@@ -526,6 +549,10 @@ def load(db, owners, include_outer=False):
         adjacent.update(abs(i) for i in net.outgoing.get(n, ()))
         if len(adjacent) == 1 and net.blocks[next(iter(adjacent))].way in scoped:
             note_port(net, way, n, side, 1, dirs)
+    # Preserve all primary indices. Keep the crossing chord out of both searches.
+    for entry in deferred:
+        net.add(entry)
+    net.access_checked = True
     return net
 
 
