@@ -1,0 +1,96 @@
+namespace projector
+
+// FAA Daily DOF, 2026-12-30, Nevada O/R. Render a faint, time-averaged
+// red contribution at two registered structure tops. No fixture count,
+// flash timing, intermediate levels or operating schedule is known.
+priv fn strip_red_source(map:South)->bool {
+    if map.survey_time!=1798320081 {return false}
+    let .Some(sun)=map.solar.data else {return false}
+    solar_grid_matches(sun,map.survey_time) && std.bytes.load_u32_le(sun,8)==0x2135795e
+}
+
+priv fn strip_red_gain(day:i32,n:i32)->i32 {
+    if day>=256 || n<128 || n>=512 {return 0}
+    let area=n*n
+    let soft=if n<=256 {256i32} else {lamp_fade(512-n,256)}
+    let weight=(soft*lamp_fade(256-day,256)+128)/256
+    (36*64*weight+area/2)/area
+}
+
+// 32-020050. At (376.3,122.4) the nearest sample accepted by both
+// painted roof edges in tower_roof is (377,123), u=170, v=12.
+// The live central page also owns this sample through wide_centre.
+fn strip_red_roof(mut frame:[u32],day:[u32],clip:PlateClip,map:South,light:i32) {
+    if light>=256 || clip.left>377 || clip.right<=377 || clip.top>123 || clip.bottom<=123 ||
+            map.solar.survey_center || !strip_red_source(map) || !sun_artwork(day) {return}
+    let .Some(sun)=map.solar.data else {return}
+    if sun[32+2*(919*SOLAR_W+621).to_u64()]!=104 {return}
+    let k=123u64*1280+377
+    if frame.len()!=day.len() || join_cost(day[k]&0xffffff,0xd6ccc3)>5 ||
+            join_cost(day[k+1]&0xffffff,0xeee3d9)>5 {return}
+    frame[k]=plus_light(frame[k],0xff241a,strip_red_gain(light,128))
+}
+
+// 32-000190. Share the two halves of the Luxor apex at (1312.5,941).
+// Reproject each sample separately so an odd native pan cannot double
+// the peak. The sky beam can wash out this small additive contribution.
+priv fn strip_red_tap(mut dst:[u32],x:i32,y:i32,first:i32,power:i32) {
+    if x<= -256 || y<= -256 || x>=1280*256 || y>=832*256 {return}
+    let a=(x+256)/256-1
+    let b=(y+256)/256-1
+    for v in b..b+2 {
+        if v<first || v<0 || v>=832 {continue}
+        for u in a..a+2 {
+            if u<0 || u>=1280 {continue}
+            let h=256-std.i32.abs(x-256*u)
+            let w=256-std.i32.abs(y-256*v)
+            let q=(power*h*w+32768)/65536
+            if q>1 {
+                let k=(v*1280+u).to_u64()
+                dst[k]=plus_light(dst[k],0xff241a,q)
+            }
+        }
+    }
+}
+
+fn strip_red_apex(mut dst:[u32],map:South,left:i32,top:i32,n:i32,first:i32,light:i32) {
+    let gain=strip_red_gain(light,n)
+    if gain<3 || dst.len()!=1280*832 {return}
+    let y=wide_axis(941.0,VALLEY_TILE_TOP,top,n)
+    if y<= -256 || y>=832*256 {return}
+    let x=wide_axis(1312.0,VALLEY_TILE_LEFT,left,n)
+    if x<= -512 || x>=1280*256 || !strip_red_source(map) {return}
+    strip_red_tap(mut dst,x,y,first,(gain+1)/2)
+    strip_red_tap(mut dst,wide_axis(1313.0,VALLEY_TILE_LEFT,left,n),y,first,gain/2)
+}
+
+test "Registered red light has no clock, falls with area and disappears by day" {
+    assert !strip_red_source(no_extension())
+    assert strip_red_gain(0,128)==36 && strip_red_gain(128,128)==18
+    assert strip_red_gain(256,128)==0 && strip_red_gain(0,256)==9
+    assert strip_red_gain(0,512)==0
+    let last=36i32
+    for n in 128i32..=512 {
+        let a=strip_red_gain(0,n)
+        assert a<=last && last-a<=1
+        last=a
+    }
+}
+
+test "Registered red apex is clipped in source space and has no odd pan spike" {
+    let row=[0u32;2560]
+    let x=wide_axis(1312.0,VALLEY_TILE_LEFT,(2624-RIDGE_LEFT)*64,128)
+    let y=wide_axis(941.0,VALLEY_TILE_TOP,(1882-RIDGE_TOP)*64,128)
+    assert x==0 && y==0
+    strip_red_tap(mut row,x,y,0,18)
+    strip_red_tap(mut row,x+256,y,0,18)
+    assert row[0]==0x110201 && row[1]==row[0] && row[2]==0
+    let half=[0u32;2560]
+    strip_red_tap(mut half, -128,0,0,18)
+    strip_red_tap(mut half,128,0,0,18)
+    assert half[0]==0x100200 && half[1]==0x080100 && half[1279]==0
+    strip_red_tap(mut half,0,0,1,18)
+    assert half[0]==0x100200
+    strip_red_tap(mut half,0,256,1,18)
+    assert half[1280]==0x110201
+}

@@ -1,0 +1,64 @@
+namespace projector
+
+// Arrivals are timed at the line on each approach. When entry is
+// blocked, people approach the tail of the queue. At release they walk
+// away at normal speed, keeping the spacing acquired in the queue.
+priv fn bh_pedestrian(now:f64,arrival:f64)->f64 {
+    let free=1.26*(now-arrival)-15.0
+    let slot=std.f64.floor((arrival+32.0)/3600.0)
+    let hour=(slot.to_i32()+24)%24
+    let age=arrival-slot*3600.0
+    if hour>=2 && hour<9 || age>248.0 {return free}
+    let wait= -15.0-0.191*(age+32.0)
+    let elapsed=std.f64.max(0.0,now-slot*3600.0-154.0)
+    std.f64.min(free,wait+elapsed*1.26)
+}
+
+priv fn bh_walk_rail(u:f64)->f64 {
+    11.8*(1.0-la_101_taper((u+108.0)/30.0))-2.1*la_101_taper((u-73.0)/29.0)+
+        4.1*la_101_taper((u-118.0)/18.0)
+}
+
+priv fn bh_walkers(mut g:[u32],d:[u16],q:BhLight,l:BasinLight,t:VegasTime,ms:i64) {
+    let gain=la_101_taper((q.v.zoom-0.7)*0.52)
+    if gain<=0.0 {return}
+    let now=(t.hour*3600+t.minute*60+t.second).to_f64()+(ms%1000).to_f64()*0.001
+    let start=std.f64.floor(now/8.0).to_i32()
+    let light=l
+    light.shift=MapPin{x:0.277079*q.se-0.267761*q.sn,y: -0.186376*q.se-0.195327*q.sn}
+    for j in -43i32..17 {
+        for i in 0i32..2 {
+            let k=(start+j+10800)%10800
+            let id=2*k+i
+            let seed=ridge_hash(id,92)
+            let at=8.0*(start+j).to_f64()+(seed%3401).to_f64()*0.001+3.9*i.to_f64()
+            let a=(at.to_i32()+86400)%86400
+            if (a>=7168 && a<27904) || ((a>=82800 || a<32400) && seed%3!=0) {continue}
+            let dist=bh_pedestrian(now,at)
+            let s=if i==0 {dist} else { -dist}
+            if s< -154.0 || s>138.0 {continue}
+            let edge=std.f64.min(s+154.0,138.0-s)
+            let side=(0.44+(seed>>24).to_f64()*0.00145)*(if i==0 { -1.0f64} else {1.0})
+            let pos=bh_span_xy(q,s,bh_walk_rail(s)+side,1.45)
+            if !bcn_in(pos,1.1*q.v.zoom+3.0) {continue}
+            let step=if dist==bh_pedestrian(now-0.05,at) {0.0f64} else {std.f64.sin(4.8*dist)}
+            let power=(234.0*gain*la_101_taper(edge/8.0)).to_i32()
+            grand_person(mut g,d,q.v,light,pos,id,power,step)
+        }
+    }
+}
+
+test "Barcelona harbor pedestrians stop before the bridge swings and leave in arrival order" {
+    for s in -35i32..=252 {
+        let now=(43200+s).to_f64()
+        let last=500.0f64
+        for a in -75i32..240 {
+            let pos=bh_pedestrian(now,(43200+a).to_f64())
+            if s>=0 && s<=150 {assert std.f64.abs(pos)>=14.0}
+            assert pos<last
+            last=pos
+        }
+    }
+    assert bh_pedestrian(43245.0,43203.0)==bh_pedestrian(43282.0,43203.0)
+    assert bh_pedestrian(43400.0,43203.0)>14.0
+}

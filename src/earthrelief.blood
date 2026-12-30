@@ -1,0 +1,138 @@
+namespace projector
+
+// EGR1 complements the original monthly survey. Longitude wraps at the
+// date line. The latitude edges stop on the two rows nearest the poles.
+const EARTH_RELIEF_FILE:u64=64+10800*5400+4
+const EARTH_JOINED:u64=EARTH_FILE+EARTH_RELIEF_FILE
+
+fn earth_relief_valid(data:[u8])->bool {
+    if data.len()!=EARTH_RELIEF_FILE {return false}
+    let words=[0x31524745u32,1,64,10800,5400,2,16,32,30,6,0,0,0,0,0,0]
+    for i in 0u64..words.len() {
+        if std.bytes.load_u32_le(data,i*4)!=words[i] {return false}
+    }
+    let end=EARTH_RELIEF_FILE-4
+    std.bytes.load_u32_le(data,end)==0x7c9505fe && std.hash.crc32c(data[..end])==0x7c9505fe
+}
+
+@inline
+fn earth_chart_size(n:u64)->bool {n==EARTH_FILE || n==EARTH_JOINED}
+
+// Validate each file just once, independently. No new dependency for
+// older installations with the public eight-minute EAR1 alone.
+fn earth_with_relief(move raw:Vec<u8>,extra:[u8])->Vec<u8> {
+    if raw.len()!=EARTH_FILE || !earth_relief_valid(extra) {return move raw}
+    let full=Vec.filled(EARTH_JOINED,0u8)
+    let _=std.slice.copy_from(mut full[..EARTH_FILE],raw)
+    let _=std.slice.copy_from(mut full[EARTH_FILE..],extra)
+    move full
+}
+
+@inline
+fn earth_relief_column(x:i32)->u64 {
+    ((x%10800+10800)%10800).to_u64()
+}
+
+@inline
+fn earth_relief_row(y:i32)->u64 {
+    EARTH_FILE+64+10800*std.num.clamp(y,0,5399).to_u64()
+}
+
+@inline
+fn earth_z(code:u8)->f64 {
+    if code<16 {return 0.0}
+    let q=code.to_f64()-32.0
+    if q<0.0 {30.0*q} else {q*q/6.0}
+}
+
+@inline
+fn earth_land(code:u8)->f64 {
+    if code>=16 {1.0} else {code.to_f64()/16.0}
+}
+
+@derive(Copy)
+struct EarthShore {
+    water:f64=0.0
+    east:f64=0.0
+    north:f64=0.0
+}
+
+fn earth_relief_at(data:[u8],p:EarthHit,air:f64)->EarthShore {
+    let u=(p.lon+180.0)*30.0-0.5
+    let v=(90.0-p.lat)*30.0-0.5
+    let x=std.f64.floor(u).to_i32()
+    let y=std.f64.floor(v).to_i32()
+    let a=u-x.to_f64()
+    let b=v-y.to_f64()
+    let left=earth_relief_column(x)
+    let right=earth_relief_column(x+1)
+    let top=earth_relief_row(y)
+    let bottom=earth_relief_row(y+1)
+    let nw=data[top+left]
+    let ne=data[top+right]
+    let sw=data[bottom+left]
+    let se=data[bottom+right]
+    let cover=ridge_lerp(ridge_lerp(earth_land(nw),earth_land(ne),a),
+        ridge_lerp(earth_land(sw),earth_land(se),a),b)
+    // Subcell coast fractions soften on the way out. Restrict the
+    // narrower transition to places where a cell spans several glyphs.
+    let water=1.0-ridge_lerp(roof_curve((cover-0.12)/0.76),cover,air)
+    if water>=1.0 || p.sun.up<=0.0 {return EarthShore{water:water}}
+    // Interpolate four centred slopes, rather than switching the light
+    // direction when the ray crosses a survey cell. Delta is in metres.
+    let west=earth_relief_column(x-1)
+    let east=earth_relief_column(x+2)
+    let north=earth_relief_row(y-1)
+    let south=earth_relief_row(y+2)
+    let h0=earth_z(nw)
+    let h1=earth_z(ne)
+    let h2=earth_z(sw)
+    let h3=earth_z(se)
+    let dx=ridge_lerp(
+        ridge_lerp(h1-earth_z(data[top+west]),earth_z(data[top+east])-h0,a),
+        ridge_lerp(h3-earth_z(data[bottom+west]),earth_z(data[bottom+east])-h2,a),b)
+    let dy=ridge_lerp(
+        ridge_lerp(earth_z(data[north+left])-h2,earth_z(data[north+right])-h3,a),
+        ridge_lerp(h0-earth_z(data[south+left]),h1-earth_z(data[south+right]),a),b)
+    // Same 6x relief convention as EAR1, over a quarter of the distance.
+    EarthShore{water:water,east:dx/(1235.5*std.f64.max(0.10,p.cos_lat)),north:dy/1235.5}
+}
+
+// A narrow island can be a minority in all four EAR1 pixels. Recover
+// the seasonal land colour with a continuous distance weight. The six by
+// six kernel is confined to mixed coast samples and vanishes at the edge.
+fn earth_coast_ink(data:[u8],x:i32,y:i32,u:f64,v:f64,phase:MojavePhase,mix:u32,base:u32)->u32 {
+    let r=0.0f64
+    let g=0.0f64
+    let b=0.0f64
+    let n=0.0f64
+    for j in y-2..=y+3 {
+        let dy=j.to_f64()-v
+        for i in x-2..=x+3 {
+            let dx=i.to_f64()-u
+            let d=dx*dx+dy*dy
+            if d>=9.0 || data[earth_address(i,j)+15]>=10 {continue}
+            let c=earth_observation(data,i,j,phase.first,phase.second,mix)
+            let red=((c>>16)&255).to_f64()
+            let blue=(c&255).to_f64()
+            if blue>red+4.0 || red<20.0 {continue}
+            let w=(9.0-d)/(0.4+d)
+            n+=w
+            r+=w*red
+            g+=w*((c>>8)&255).to_f64()
+            b+=w*blue
+        }
+    }
+    if n<=0.0 {return base}
+    earth_tint(base,earth_color(r/n,g/n,b/n),roof_curve(n/0.32))
+}
+
+test "Earth relief wraps longitude, keeps poles independent and preserves low dry land" {
+    assert earth_relief_column(-1)==10799 && earth_relief_column(10800)==0
+    assert earth_relief_row(-2)==EARTH_FILE+64 && earth_relief_row(5400)+10799==EARTH_JOINED-5
+    assert earth_z(16)== -480.0 && earth_z(32)==0.0 && earth_z(92)==600.0
+    assert earth_land(0)==0.0 && earth_land(8)==0.5 && earth_land(16)==1.0
+    assert earth_chart_size(EARTH_FILE) && earth_chart_size(EARTH_JOINED)
+    assert !earth_chart_size(EARTH_JOINED-4) && !earth_relief_valid([])
+    for i in 17u32..256 {assert earth_z(i.to_u8())>earth_z((i-1).to_u8())}
+}

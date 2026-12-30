@@ -1,0 +1,196 @@
+namespace projector
+
+// The prepared night already includes the maximum of 106 beams, only
+// 57 of which also have a parked-aircraft record. Work on the composite
+// after registration. Never replay the 57 or treat a return as a mast.
+priv fn klas_open(raw:[u8],x:i32,y:i32)->bool {
+    let u=x-NORTH_LEFT
+    let v=y-NORTH_TOP
+    let k=33u64+2*((v/2)*SOLAR_W+u/2).to_u64()
+    k<raw.len() && (raw[k]&(1u8<<(u%2+2*(v%2)).to_u8()))!=0
+}
+
+priv fn klas_slab(x:i32,y:i32)->u32 {
+    let u=2*(x-MAP_LEFT)
+    let v=2*y
+    day_grade(avg(avg(gate_tile(u,v),gate_tile(u,v+1)),
+        avg(gate_tile(u+1,v),gate_tile(u+1,v+1))))
+}
+
+// Recover only a positive, warm apron_lighting residual on exposed
+// concrete. Allow a few levels for rounding and pre-existing bloom.
+// Distinct edge lamps, markings, dark holes and uncertain hues stay out.
+priv fn klas_power(base:u32,c:u32)->u8 {
+    let r=(c>>16).to_i32()-(base>>16).to_i32()
+    let g=((c>>8)&255).to_i32()-((base>>8)&255).to_i32()
+    let b=(c&255).to_i32()-(base&255).to_i32()
+    if r<9 || r>92 || std.i32.abs(g-r*239/256)>4 || std.i32.abs(b-r*177/256)>5 {return 0}
+    std.num.min(85,r+1).to_u8()
+}
+
+priv fn klas_tap(p:[u8],i:u64,edge:i32)->i32 {
+    if p[i]==0 {edge} else {p[i].to_i32()}
+}
+
+// Mix irradiance only along connected lit ground. Native steps are
+// 2.6 m across and 3.7 m down, hence the 2:1 inverse-square weights.
+// A blocked edge absorbs a quarter of its contribution, never taking
+// energy from behind the obstruction. Six steps give ~4.5 m sigma.
+priv fn klas_step(mut dst:[u8],p:[u8],sites:[u32],w:u64) {
+    for key in sites {
+        let i=key.to_u64()
+        let a=p[i].to_i32()
+        let edge=(3*a+2)/4
+        let h=klas_tap(p,i-1,edge)+klas_tap(p,i+1,edge)
+        let v=klas_tap(p,i-w,edge)+klas_tap(p,i+w,edge)
+        dst[i]=((2*a+2*h+v+4)/8).to_u8()
+    }
+}
+
+priv fn klas_bounce(c:u32,p:i32,soft:i32)->u32 {
+    // Keep the original texture. Ease the middle of the reflection
+    // through night_exposure without raising the original power cap.
+    let q=(3*p+5*soft+4)/8
+    let target=q+q*(85-q)/180
+    let delta=target-p
+    let rgb=plus_light(0,0xffefb1,std.i32.abs(delta))
+    if delta<0 {c-rgb} else {c+rgb}
+}
+
+priv fn klas_apron(mut dark:[u32],day:[u32],sun:[u8]) {
+    let w=APRON_WIDTH.to_u64()
+    let a=Vec.filled(w*APRON_ROWS.to_u64(),0u8)
+    let sites=Vec.with_capacity<u32>(16384)
+    let grid=world_radiance()
+    // One empty guard ring on both arrays for the four-point step.
+    for y in APRON_TOP+1..APRON_TOP+APRON_ROWS-1 {
+        for x in APRON_LEFT+1..APRON_LEFT+APRON_WIDTH-1 {
+            let k=(y*MAP_W+x-MAP_LEFT).to_u64()
+            let c=day[k]
+            if c<0x9a0000 || c>=0xd90000 || !klas_open(sun,x,y) || c!=klas_slab(x,y) {continue}
+            let p=klas_power(dusk_sample(c,255,255,x,y,world_zone(grid,x,y)),dark[k])
+            if p==0 {continue}
+            let i=((y-APRON_TOP)*APRON_WIDTH+x-APRON_LEFT).to_u64()
+            a[i]=p
+            sites.push(i.to_u32())
+        }
+    }
+    let b=Vec.filled(a.len(),0u8)
+    let s=Vec.filled(a.len(),0u8)
+    klas_step(mut b,a,sites,w)
+    for j in 0i32..3 {
+        klas_step(mut s,b,sites,w)
+        if j<2 {klas_step(mut b,s,sites,w)}
+    }
+    for key in sites {
+        let i=key.to_u64()
+        if (a[i-1]|a[i+1]|a[i-w]|a[i+w])==0 {continue}
+        let k=(APRON_TOP.to_u64()+i/w)*MAP_W.to_u64()+(APRON_LEFT-MAP_LEFT).to_u64()+i%w
+        dark[k]=klas_bounce(dark[k],a[i].to_i32(),s[i].to_i32())
+    }
+}
+
+fn klas_prepared(mut dark:[u32],day:[u32],solar:SolarGrid,stamp:u64,crc:u32,fitted:bool) {
+    if !fitted || crc!=0x2135795e || stamp!=1798320081 ||
+            day.len()!=SOUTH_SIZE || dark.len()!=SOUTH_SIZE {return}
+    let .Some(sun)=solar.data else {return}
+    if !solar_grid_matches(sun,stamp) || std.bytes.load_u32_le(sun,8)!=crc {return}
+    klas_apron(mut dark,day,sun)
+    klas_edges(mut dark,sun)
+}
+
+test "KLAS prepared ground requires its own open bit and concrete response" {
+    let sun=[0u8;34]
+    sun[33]=5
+    assert klas_open(sun,NORTH_LEFT,NORTH_TOP)
+    assert klas_open(sun,NORTH_LEFT,NORTH_TOP+1)
+    assert !klas_open(sun,NORTH_LEFT+1,NORTH_TOP)
+    assert !klas_open(sun,NORTH_LEFT+2,NORTH_TOP)
+    assert klas_slab(2675,704)==0xa3928c
+    let base=0x211f32u32
+    assert klas_power(base,0x585358)==56
+    assert klas_power(base,base)==0
+    for hue in [0x398cffu32,0x39f594,0xffbb34,0xfff8e9] {
+        assert klas_power(base,plus_light(base,hue,78))==0
+    }
+}
+
+test "KLAS prepared overlap shares light locally with no jump over a masked cell" {
+    let a=[0u8;25]
+    let b=[0u8;25]
+    let c=[0u8;25]
+    a[11]=80
+    a[12]=20
+    a[13]=80
+    klas_step(mut b,a,[11u32,12,13],5)
+    assert b[12]==49 && b[11]<80 && b[11]==b[13]
+    a[12]=0
+    a[13]=20
+    klas_step(mut c,a,[11u32,13],5)
+    assert c[12]==0 && c[13]==16
+    a[11]=10
+    klas_step(mut c,a,[11u32,13],5)
+    assert c[12]==0 && c[13]==16
+    assert klas_bounce(0x585358,56,34)==0x555056
+    assert klas_bounce(0x585358,56,72)>0x585358
+    assert klas_bounce(0x756f6c,85,85)==0x756f6c
+}
+
+namespace projector
+
+// Four already lit neighbours, no increase in radius and no new lens.
+// Refuse dim inset lights, coloured returns and clipped shoulders.
+priv fn klas_white(c:u32,low:i32,high:i32)->bool {
+    let r=(c>>16).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    let peak=std.num.max(r,std.num.max(g,b))
+    peak<=high && luma(c)>=low && peak-std.num.min(r,std.num.min(g,b))<=22
+}
+
+priv fn klas_shoulder(mut dark:[u32],sun:[u8],r:RwyAxis,p:MapPin) {
+    let x=p.x.to_i32()/2+MAP_LEFT
+    let y=p.y.to_i32()/2
+    let k=(y*MAP_W+x-MAP_LEFT).to_u64()
+    let power=rwy_intensity(r.id)
+    if !klas_open(sun,x,y) || !klas_white(dark[k],power*7/5,255) {return}
+    for (dx,dy) in [( -1i32,0i32),(1,0),(0, -1),(0,1)] {
+        let i=((y+dy)*MAP_W+x+dx-MAP_LEFT).to_u64()
+        if !klas_white(dark[i],power*2/3,206) || !klas_open(sun,x+dx,y+dy) {continue}
+        let q=field_pin(MapPin{x:(x+dx).to_f64(),y:(y+dy).to_f64()})
+        if !rwy_cross(15,r.id,q) {dark[i]=plus_light(dark[i],0xfff8e9,power/8)}
+    }
+}
+
+priv fn klas_edges(mut dark:[u32],sun:[u8]) {
+    // Same four axes, station rounding, crossing and colour logic as
+    // rwy_illuminate. Never alter approach or threshold banks.
+    for i in 0i32..4 {
+        let r=rwy_axis(i)
+        let count=(r.feet.to_i32()+199)/200
+        for j in 1i32..count {
+            let s=j.to_f64()*r.feet/count.to_f64()
+            if std.f64.abs(s-r.near)<65.0 || rwy_edge(r,s)!=0xfff8e9 {continue}
+            for side in [ -80.0f64,80.0] {
+                let p=rwy_pin(r,s,side)
+                if !rwy_cross(15,r.id,p) {klas_shoulder(mut dark,sun,r,p)}
+            }
+        }
+    }
+}
+
+test "KLAS prepared runway shoulders leave warning colours and dim insets alone" {
+    let r=rwy_axis(0)
+    let s=30.0*r.feet/75.0
+    let p=rwy_pin(r,s,80.0)
+    assert p.x.to_i32()/2+MAP_LEFT==2500 && p.y.to_i32()/2==976
+    assert !rwy_cross(15,0,p) && rwy_edge(r,s)==0xfff8e9
+    assert rwy_edge(r,200.0)!=0xfff8e9 && rwy_edge(r,r.feet-700.0)!=0xfff8e9
+    assert klas_white(0xf6f3f9,154*7/5,255)
+    assert !klas_white(0x918e9b,154*7/5,255)
+    assert klas_white(0x898896,154*2/3,206)
+    assert plus_light(0x898896,0xfff8e9,154/8)==0x9b9aa7
+    for c in [0x398cffu32,0x39f594,0xffbb34,0xff3c24,0x38f898,0xffc34a,0x515661] {
+        assert !klas_white(c,154*2/3,206)
+    }
+}

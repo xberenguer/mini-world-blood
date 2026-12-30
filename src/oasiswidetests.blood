@@ -1,0 +1,64 @@
+namespace projector
+
+test "Wide Oasis keeps both pads through the skating cutoff, midnight and party close" {
+    let .Some(deck)=oasis_model(0x4a44b2035c4c9a48u64) else {assert false;return}
+    let dst=Vec.filled(1280*832,0u32)
+    let crop=Vec.filled(0,0u32)
+    let stop=NEWYEAR_2027-1800000
+    let end=NEWYEAR_2027+3600000
+    let times=[stop-1,stop,NEWYEAR_2027+2000,end-1,end,OASIS_END-1,OASIS_END,stop-1]
+    let left=(OASIS_X/2-VALLEY_TILE_LEFT)*128
+    let top=(OASIS_Y/2-VALLEY_TILE_TOP)*128
+    // At field 256 each output covers four by four half-samples.
+    // Both centres are ice in winter and uncovered stone out of season.
+    for k in [7u64*1280+6,10u64*1280+8] {
+        let samples=[0u32;8]
+        for i in 0u64..times.len() {
+            dst[k]=0
+            let clock=DistrictClock{now:times[i],phase:stop}
+            wide_oasis(mut dst,mut crop,deck,left,top,256,clock,0,MotionJoin{})
+            assert dst[0]==0 && dst[k]!=0
+            samples[i]=dst[k]
+        }
+        assert samples[0]!=samples[1] && samples[0]==samples[7]
+        assert samples[1]==samples[2] && samples[2]==samples[3]
+        assert samples[3]!=samples[4] && samples[4]==samples[5]
+        assert samples[5]!=samples[6]
+    }
+}
+
+test "Wide Oasis culls offscreen, follows motion joins and keeps weather on the selected date" {
+    let .Some(deck)=oasis_model(0x4a44b2035c4c9a48u64) else {assert false;return}
+    let dst=Vec.filled(1280*832,0u32)
+    let crop=Vec.filled(0,0u32)
+    let at=NEWYEAR_2027-7200000
+    let clock=DistrictClock{now:at,phase:at}
+    wide_oasis(mut dst,mut crop,deck,0,0,360,clock,0,MotionJoin{})
+    assert crop.len()==0
+    let seen=Vec.filled((OASIS_W*OASIS_H/4).to_u64(),0u32)
+    for n in [170i32,232,256,360,REGION_FIT] {
+        let left=region_origin(-368,RIDGE_LEFT,RIDGE_RIGHT,1280,n)
+        let top=region_origin(-1243,RIDGE_TOP,RIDGE_BOTTOM,832,n)
+        let x=((OASIS_X/2+13-VALLEY_TILE_LEFT)*128-left)/n
+        let y=((OASIS_Y/2+15-VALLEY_TILE_TOP)*128-top)/n
+        let k=(y*1280+x).to_u64()
+        dst[k]=0
+        wide_oasis(mut dst,mut crop,deck,left,top,n,clock,0,MotionJoin{})
+        assert dst[k]!=0 && crop.len()==4*seen.len()
+    }
+    for k in 0u64..seen.len() {seen[k]=crop[k]}
+    let left=region_origin(-368,RIDGE_LEFT,RIDGE_RIGHT,1280,232)
+    let top=region_origin(-1243,RIDGE_TOP,RIDGE_BOTTOM,832,232)
+    for i in 0i32..4 {
+        let join=if i==1 {MotionJoin{outgoing:at,weight:256}} else {MotionJoin{}}
+        clock.phase=if i<2 {at+5511} else {at}
+        clock.sky=if i==2 {Conditions{interpolated:true,wet:256}} else {Conditions{}}
+        wide_oasis(mut dst,mut crop,deck,left,top,232,clock,0,join)
+        let changed=0i32
+        for k in 0u64..seen.len() {
+            assert (seen[k]>>24)==(crop[k]>>24)
+            if seen[k]!=crop[k] {changed+=1}
+        }
+        assert (changed>0)==(i==0 || i==2)
+    }
+}

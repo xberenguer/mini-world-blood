@@ -1,0 +1,89 @@
+namespace projector
+
+// Red Rock Casino Resort Spa, main pool only. OSM way 555779600,
+// contributors under ODbL. The Nov 9, 2025 aerial identifies a lit
+// court. Brightness is an estimate, with no separate lamp positions.
+// Use the existing water material and leave the other pools untouched.
+priv fn redrock_gain(level:i32)->u32 {
+    (24*lamp_fade(32768-level,32768).to_u32()+128)/256
+}
+
+priv fn redrock_water(day:u32,gain:u32)->u32 {
+    let r=((day>>16)&255).to_i32()
+    let g=((day>>8)&255).to_i32()
+    let b=(day&255).to_i32()
+    if g-r<96 || b<190 || std.i32.abs(g-b)>6 {return 0}
+    ink_tone(day,gain)
+}
+
+// Both exposures must match. A different site, changed night correction
+// or a future illuminated survey invalidates the entire adjustment.
+@overflow(wrap)
+priv fn redrock_lamps(mut lamps:[u32],raw:[u8],gain:u32)->bool {
+    if raw.len()!=WEST_CAST+4 || lamps.len()!=140 || gain==0 {return false}
+    let hash=14695981039346656037u64
+    for y in 0i32..10 {
+        let first=((2310+y-NORTH_TOP)*WEST_WIDTH-4412-SUMMERLIN_LEFT).to_u64()
+        for x in 0u64..14 {
+            let at=32+3*(first+x)
+            let day=std.bytes.load_u32_le(raw,at)&0xffffff
+            let night=std.bytes.load_u32_le(raw,at+3*WEST_AREA)&0xffffff
+            hash=(hash^day.to_u64())*1099511628211
+            hash=(hash^night.to_u64())*1099511628211
+            lamps[y.to_u64()*14+x]=redrock_water(day,gain)
+        }
+    }
+    hash==0x08077d4a2f920fc3u64
+}
+
+// Identical area integral in the ordinary crop and beneath fading
+// overview panels. Never store the lift in either baked exposure.
+priv fn redrock_pool(mut dst:[u32],mut marks:[u64],map:South,left:i32,top:i32,n:i32,level:i32) {
+    let box=MapBox{left: -4412,top:2310,right: -4398,bottom:2320}
+    if level>=32768 || !wide_event_visible(box,left,top,n) {return}
+    let .Some(raw)=map.summerlin else {return}
+    let lamps=[0u32;140]
+    if !redrock_lamps(mut lamps,raw,redrock_gain(level)) {return}
+    redrock_blit(mut dst,mut marks,lamps,box,left,top,n)
+}
+
+priv fn redrock_blit(mut dst:[u32],mut marks:[u64],lamps:[u32],box:MapBox,left:i32,top:i32,n:i32) {
+    wide_event_patch(mut dst,lamps,14,box,left,top,n)
+    if n==128 && marks.len()==832 {
+        region_mark(mut marks,((box.left+7-VALLEY_TILE_LEFT)*128-left)/128,
+            ((box.top+5-VALLEY_TILE_TOP)*128-top)/128,8)
+    }
+}
+
+test "Red Rock pool keeps the daylight survey and lifts only registered water at night" {
+    let lamps=[0u32;140]
+    assert !redrock_lamps(mut lamps,[0u8],24)
+    assert redrock_gain(65536)==0 && redrock_gain(32768)==0
+    assert redrock_gain(16384)==12 && redrock_gain(0)==24
+    assert redrock_water(0xbaa699,24)==0 && redrock_water(0xe3d8c7,24)==0
+    let c=redrock_water(0x7fe5e6,redrock_gain(0))
+    assert c==0x0b1515 && add_rgb(0x081521,c)==0x132a36
+    assert redrock_water(0x7fe5e6,redrock_gain(65536))==0
+}
+
+test "Red Rock pool conserves a tap across half steps and marks both dirty groups" {
+    let box=MapBox{left: -4412,top:2310,right: -4398,bottom:2320}
+    let lamps=[0u32;140]
+    lamps[5*14+7]=0x0c1414
+    let left=(box.left+7-VALLEY_TILE_LEFT)*128-20*128
+    let top=(box.top+5-VALLEY_TILE_TOP)*128-20*128
+    let marks=[0u64;832]
+    let dst=Vec.filled(1280*832,0u32)
+    redrock_blit(mut dst,mut marks,lamps,box,left+64,top+64,128)
+    assert marks[19]==3 && marks[20]==3
+    for y in 19u64..21 {
+        for x in 19u64..21 {
+            let i=y*1280+x
+            assert dst[i]==0x030505
+            dst[i]=0
+        }
+    }
+    redrock_blit(mut dst,mut marks,lamps,box,left,top,256)
+    assert dst[10*1280+10]==0x030505 && marks[10]==0
+    assert dst[10*1280+11]==0 && dst[11*1280+10]==0
+}

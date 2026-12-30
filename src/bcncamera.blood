@@ -1,0 +1,179 @@
+namespace projector
+
+// Keep the survey in its native linear metre grid. Only the importer
+// changes the sign of Volta's south axis. LA and Barcelona then pass
+// exactly the same east, north and up values through la_xy.
+const BCN_BYTES:u64=37332649
+const BCN_TILES:u64=1752
+const BCN_LAND:u64=11446637
+const BCN_BUS:u64=37331699
+
+fn bcn_clock(ms:i64,v:LaView)->VegasTime {
+    let stamp=std.num.clamp(ms,0i64,253402300799999i64)
+    let d=(stamp/86400000).to_i32()
+    let sec=((stamp%86400000)/1000).to_i32()
+    let jan=vegas_january(vegas_year(d))
+    let leap=vegas_january(vegas_year(d)+1)-jan-365
+    // CET/CEST. Both transitions happen at 01:00 UTC on the last Sunday.
+    let spring=vegas_sunday(jan+83+leap)
+    let autumn=vegas_sunday(jan+297+leap)
+    let summer=(d>spring || (d==spring && sec>=3600)) && (d<autumn || (d==autumn && sec<3600))
+    let lat=41.387+v.north/111061.0
+    let lon=2.170+v.east/83641.0
+    civil_date(stamp,lat,4.0*( -lon-115.1728),d,sec,if summer {120i32} else {60},spring,autumn,60)
+}
+
+// Raise a whole local-detail pass. A vertical movement changes only screen y.
+fn bcn_lift(v:LaView,height:f64)->LaView {
+    let o=la_ground(v,640.0,416.0-0.2725*v.zoom*height)
+    LaView{east:2.0*v.east-o.x,north:2.0*v.north-o.y,zoom:v.zoom}
+}
+
+fn bcn_camera(v:LaView)->bool {
+    v.zoom>=0.25 && v.zoom<=32.0 && v.east>= -10240.0 && v.east<=5376.0 &&
+        v.north>= -8192.0 && v.north<=9472.0
+}
+
+// The original release remains usable on machines that have not yet
+// installed the extended sheet. Offsets are fixed per verified edition.
+const BCN2_BYTES:u64=52085669
+const BCN2_LAND:u64=25807677
+const BCN2_BUS:u64=51692739
+const BCN2_HARBOR:u64=52074053
+
+const BCN3_BYTES:u64=231654881
+const BCN3_ARTERIALS:u64=231596235
+const BCN3_LAND:u64=90265312
+const BCN3_BUS:u64=231203305
+const BCN3_HARBOR:u64=231584619
+const BCN_CORE_SURFACE:u64=BCN_BUS-BCN_LAND
+const BCN_METRO_SURFACE:u64=BCN3_BUS-BCN3_LAND
+
+@inline
+fn bcn_material(size:u64)->bool {size==BCN_CORE_SURFACE || size==BCN_METRO_SURFACE}
+
+@inline
+fn bcn_domain(v:LaView,size:u64)->bool {
+    if size!=BCN3_BYTES {return bcn_camera(v)}
+    v.zoom>=0.25 && v.zoom<=32.0 && v.east>= -20480.0 && v.east<=32768.0 &&
+        v.north>= -15360.0 && v.north<=30720.0
+}
+
+@inline
+fn bcn_size(n:u64)->bool {n==BCN_BYTES || n==BCN2_BYTES || n==BCN3_BYTES}
+
+@inline
+fn bcn_tiles(data:[u8])->u64 {
+    if data.len()==BCN3_BYTES {20854u64} else if data.len()==BCN2_BYTES {3439u64} else {BCN_TILES}
+}
+
+@inline
+fn bcn_ground_start(data:[u8])->u64 {
+    if data.len()==BCN3_BYTES {BCN3_LAND} else if data.len()==BCN2_BYTES {BCN2_LAND} else {BCN_LAND}
+}
+
+@inline
+fn bcn_bus_start(data:[u8])->u64 {
+    if data.len()==BCN3_BYTES {BCN3_BUS} else if data.len()==BCN2_BYTES {BCN2_BUS} else {BCN_BUS}
+}
+
+fn bcn_valid(data:[u8])->bool {
+    if data.len()==BCN3_BYTES {
+        let head=[0x334e4342u32,231654881,20854,90265312,231203305,593,1434127,1497258,
+            11512860,169782,603860,231204255,231584619,231596235,231654881,0]
+        for i in 0u64..head.len() {
+            if std.bytes.load_u32_le(data,i*4)!=head[i] {return false}
+        }
+        return bcn_transit_valid(data[BCN3_BUS..BCN3_BUS+950]) &&
+            bcn_traffic_valid(data[BCN3_BUS+950..BCN3_HARBOR]) &&
+            bcn_harbor_valid(data[BCN3_HARBOR..BCN3_ARTERIALS]) &&
+            bcn3_arterials_valid(data[BCN3_ARTERIALS..]) && std.hash.crc32c(data)==0xc3afb051
+    }
+    if data.len()==BCN2_BYTES {
+        let head=[0x324e4342u32,52085669,3439,25807677,51692739,593,350765,389343,
+            3207273,55865,520896,51693689,52074053,52085669,0,0]
+        for i in 0u64..head.len() {
+            if std.bytes.load_u32_le(data,i*4)!=head[i] {return false}
+        }
+        return bcn_transit_valid(data[BCN2_BUS..BCN2_BUS+950]) &&
+            bcn_traffic_valid(data[BCN2_BUS+950..BCN2_HARBOR]) &&
+            bcn_harbor_valid(data[BCN2_HARBOR..]) && std.hash.crc32c(data)==0xf285d19e
+    }
+    data.len()==BCN_BYTES && std.bytes.load_u32_le(data,0)==0x314e4342 &&
+        std.bytes.load_u32_le(data,4).to_u64()==BCN_BYTES &&
+        std.bytes.load_u32_le(data,8).to_u64()==BCN_TILES &&
+        std.bytes.load_u32_le(data,12).to_u64()==BCN_LAND &&
+        std.bytes.load_u32_le(data,16).to_u64()==BCN_BUS &&
+        bcn_transit_valid(data[BCN_BUS..]) && std.hash.crc32c(data)==0x441e05b8
+}
+
+test "Barcelona LA and Las Vegas agree on cardinal offsets and metre scale" {
+    let origin=strip_xy(36.1142,-115.1728)
+    for k in [0.25f64,0.5,1.0,4.0,8.0,16.0,32.0] {
+        let b=LaView{east:363.8,north:1842.44,zoom:k}
+        let a=LaView{zoom:k}
+        for pt in [MapPin{x:100.0},MapPin{y:100.0},MapPin{x: -68.0,y:132.0}] {
+            let vegas=strip_xy(36.1142+pt.y/111000.0, -115.1728+pt.x/90000.0)
+            let la=la_xy(a,pt.x,pt.y,0.0)
+            let bcn=la_xy(b,b.east+pt.x,b.north+pt.y,0.0)
+            assert std.f64.abs(bcn.x-la.x)<0.000001 && std.f64.abs(bcn.y-la.y)<0.000001
+            assert std.f64.abs(bcn.x-640.0-k*(vegas.x-origin.x))<0.000001
+            assert std.f64.abs(bcn.y-416.0-k*(vegas.y-origin.y))<0.000001
+        }
+        let crown=la_xy(bcn_lift(b,43.0),b.east,b.north,100.0)
+        let same=la_xy(a,0.0,0.0,143.0)
+        assert std.f64.abs(crown.x-same.x)<0.000001 && std.f64.abs(crown.y-same.y)<0.000001
+    }
+}
+
+test "Barcelona moves through both EU clock changes with a continuous solar vector" {
+    let v=LaView{}
+    for ms in [1774746000000i64,1792890000000] {
+        let a=bcn_clock(ms-1,v)
+        let b=bcn_clock(ms,v)
+        assert a.minute==59 && b.minute==0
+        assert std.f64.abs((b.sun_up-a.sun_up).to_f64())<=1.0
+        if b.month==3 {assert a.hour==1 && b.hour==3 && b.offset==120}
+        else {assert a.hour==2 && b.hour==2 && b.offset==60}
+    }
+    let year=bcn_clock(1798758060000,v)
+    assert year.year==2027 && year.month==1 && year.day==1 && year.hour==0
+    let june=bcn_clock(1782043200000,v)
+    assert june.dawn>360 && june.dawn<405 && june.sunset>1260 && june.sunset<1310
+}
+
+// Keep the actual terrain under the pointer during drag and wheel zoom.
+// The height at the new optical centre changes as the camera climbs.
+fn bcn_move(land:[u8],v:LaView,x:f64,y:f64,dx:f64,dy:f64,zoom:f64)->LaView {
+    let z=std.f64.clamp(zoom,0.25,32.0)
+    let ref_z=bcn_height(land,v.east,v.north)
+    let ray=la_ground_axes(LaView{},0.0,-0.2725)
+    let anchor=bcn_ground(land,la_ground(v,x,y),ray,ref_z)
+    let h=bcn_height(land,anchor.x,anchor.y)
+    let flat=la_ground(LaView{zoom:z},x+dx,y+dy)
+    let metro=land.len()==BCN_METRO_SURFACE
+    let view=v
+    for i in 0..10 {
+        let diff=h-bcn_height(land,view.east,view.north)
+        let e=std.f64.clamp(anchor.x-flat.x-ray.x*diff,
+            if metro { -20480.0} else { -10240.0},if metro {32768.0} else {5376.0})
+        let n=std.f64.clamp(anchor.y-flat.y-ray.y*diff,
+            if metro { -15360.0} else { -8192.0},if metro {30720.0} else {9472.0})
+        let stable=std.f64.abs(view.east-e)+std.f64.abs(view.north-n)<0.0001
+        view=LaView{east:e,north:n,zoom:z}
+        if stable {break}
+    }
+    view
+}
+
+test "Barcelona pointer, reverse zoom and survey limits follow the shared metre camera" {
+    let v=LaView{east: -1563.0,north:902.5,zoom:1.7}
+    let empty=Vec.filled(0,0u8)
+    let q=bcn_move(empty,v,360.0,670.0,74.0, -125.0,9.3)
+    let s=la_move(v,360.0,670.0,74.0, -125.0,9.3)
+    assert q.east==s.east && q.north==s.north && q.zoom==s.zoom
+    let p=bcn_move(empty,q,434.0,545.0,-74.0,125.0,v.zoom)
+    assert std.f64.abs(p.east-v.east)<0.0001 && std.f64.abs(p.north-v.north)<0.0001
+    assert bcn_camera(bcn_move(empty,v,500.0,299.0,120000.0,-91000.0,0.01))
+    assert !bcn_camera(LaView{zoom:32.001}) && !bcn_camera(LaView{east:5376.001})
+}

@@ -1,0 +1,153 @@
+namespace projector
+
+// Two synthetic, separately owned paths with a slight bend at their
+// join. No imported geometry, source IDs or car observations in Git.
+priv fn bca_fixture(mut raw:[u8],mut routes:[u8]) {
+    std.bytes.store_u32_le_slice(mut raw,0,0x334e4342)
+    for k in 0u64..2 {
+        let a=64+40*k
+        let base=if k==0 { -2560i32} else {0}
+        std.bytes.store_u32_le_slice(mut raw,a,base.to_u32())
+        std.bytes.store_u32_le_slice(mut raw,a+8,base.to_u32())
+        std.bytes.store_u32_le_slice(mut raw,a+16,(base+2560).to_u32())
+        std.bytes.store_u32_le_slice(mut raw,a+20,2560)
+        let at=176+16*k
+        std.bytes.store_u32_le_slice(mut raw,a+28,at.to_u32())
+        std.bytes.store_u32_le_slice(mut raw,a+32,at.to_u32()+16)
+        std.bytes.store_u16_le_slice(mut raw,at,90)
+        raw[at+2]=128
+        raw[at+3]=3
+        for j in 0u64..3 {
+            let x= -960+(2*k+j).to_i32()*480
+            let y=if k==0 {0i32} else {j.to_i32()*80}
+            std.bytes.store_u16_le_slice(mut raw,at+4+4*j,(32768+x-base).to_u16())
+            std.bytes.store_u16_le_slice(mut raw,at+6+4*j,(32768+y).to_u16())
+        }
+        let off=BCA_PATH+14*k
+        std.bytes.store_u32_le_slice(mut routes,off,at.to_u32())
+        std.bytes.store_u16_le_slice(mut routes,off+4,k.to_u16())
+        std.bytes.store_u16_le_slice(mut routes,off+6,k.to_u16())
+        std.bytes.store_u32_le_slice(mut routes,off+8,if k==0 {5647u32} else {12135})
+        routes[off+12]=(144-16*k).to_u8()
+        routes[off+13]=(128-16*k).to_u8()
+    }
+    let head=[0x31414342u32,460,3699,557,32,4632,56418,58646]
+    for i in 0u64..head.len() {std.bytes.store_u32_le_slice(mut routes,4*i,head[i])}
+    std.bytes.store_u16_le_slice(mut routes,34,2)
+    std.bytes.store_u32_le_slice(mut routes,36,12135)
+    routes[41]=2
+    std.bytes.store_u16_le_slice(mut routes,BCA_PATH+34,1)
+    std.bytes.store_u16_le_slice(mut routes,BCA_SCREEN,450)
+    std.bytes.store_u16_le_slice(mut routes,BCA_SCREEN+2,520)
+}
+
+test "Barcelona arterials carry the same heading, offset and speed through owner boundaries" {
+    let raw=[0u8;208]
+    let routes=Vec.filled(BCA_SIZE,0u8)
+    bca_fixture(mut raw,mut routes)
+    assert bca_header(routes) && !bcn3_arterials_valid(routes)
+    let v=LaView{zoom:6.0}
+    let a=bca_span(routes,0,176,3,bcn_tile(raw,0,v,0.0,42.0),0)
+    let b=bca_span(routes,1,192,3,bcn_tile(raw,1,v,0.0,42.0),a.end)
+    let r=bca_drive(routes,0)
+    assert a.vb==b.va && a.vb==16.0 && a.end==5647 && b.end==r.duration
+    let la=[0.0f64;3]
+    let lb=[0.0f64;3]
+    bca_lengths(mut la,raw,a)
+    bca_lengths(mut lb,raw,b)
+    assert la[2]==96.0 && lb[2]>97.0
+    for side in [ -1.66f64,0.0,1.66] {
+        let p=bca_pose(raw,routes,r,a,la,a.end,side)
+        let q=bca_pose(raw,routes,r,b,lb,b.begin,side)
+        assert std.f64.abs(p.e-q.e)<0.00001 && std.f64.abs(p.n-q.n)<0.00001
+        assert p.de*q.de+p.dn*q.dn>0.99999 && p.de>0.99 && p.dn>0.08
+        assert p.fade==1.0 && q.fade==1.0 && p.brake>0 && q.brake>0
+        assert std.f64.abs(p.e*p.e+p.n*p.n-side*side)<0.00001
+        let left=bca_pose(raw,routes,r,a,la,a.end-10,side)
+        let right=bca_pose(raw,routes,r,b,lb,b.begin+10,side)
+        assert right.e-left.e>0.29 && right.e-left.e<0.35
+        assert left.de*right.de+left.dn*right.dn>0.999
+    }
+    assert bca_under(routes,0,37.0)==1.0 && bca_under(routes,0,45.0)==0.0
+    assert bca_under(routes,0,40.0)>0.0 && bca_under(routes,0,40.0)<1.0
+    assert bca_under(routes,0,51.0)==0.0 && bca_under(routes,0,60.0)==1.0
+    assert bca_under(routes,1,51.0)==1.0
+    // Move the deck up to the join. A vehicle 2.62 m past the
+    // boundary must not light up on top of it in the next owner.
+    std.bytes.store_u16_le_slice(mut routes,BCA_SCREEN,906)
+    std.bytes.store_u16_le_slice(mut routes,BCA_SCREEN+2,960)
+    assert bca_deck(raw,routes,r,0,96.0,0.0)==0.0
+    assert bca_deck(raw,routes,r,1,2.62,94.0)==0.0
+    assert bca_deck(raw,routes,r,1,7.0,90.0)==1.0
+    // Now the cover begins on the far side of the join.
+    std.bytes.store_u16_le_slice(mut routes,BCA_PATH+20,0)
+    std.bytes.store_u16_le_slice(mut routes,BCA_SCREEN,0)
+    std.bytes.store_u16_le_slice(mut routes,BCA_SCREEN+2,54)
+    assert bca_deck(raw,routes,r,0,93.38,2.62)==0.0
+    assert bca_deck(raw,routes,r,0,89.0,7.0)==1.0
+}
+
+test "Barcelona arterials bound departure spacing, mask invalid roads and retain off-camera pixels" {
+    for kind in 0i32..3 {
+        for lane in 0i32..2 {
+            let period=bca_headway(kind,lane)
+            let last=bca_launch(0,period,auto_seed(0,kind*2+lane))
+            for i in 1i64..4096 {
+                let next=bca_launch(i,period,auto_seed(i,kind*2+lane))
+                assert next-last>period/2 && next-last<period*3/2
+                last=next
+            }
+        }
+    }
+    let raw=[0u8;208]
+    let routes=Vec.filled(BCA_SIZE,0u8)
+    bca_fixture(mut raw,mut routes)
+    let g=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(g.len(),0u16)
+    let l=BasinLight{level:65536}
+    let v=LaView{zoom:8.0}
+    let t=VegasTime{hour:8}
+    let ms=1798700800000i64
+    assert bca_run(mut g,d,raw,routes,[],LaView{east:12000.0,zoom:8.0},l,0.0,t,ms)==0
+    assert bca_run(mut g,d,raw,routes[..120],[],v,l,0.0,t,ms)==0
+    assert bca_run(mut g,d,raw[..202], [0u8],[],v,l,0.0,t,ms)==0
+    assert bca_run(mut g,d,raw,routes, [0u8],v,l,0.0,t,ms)==0
+    std.bytes.store_u32_le_slice(mut routes,BCA_PATH,0xfffffff0)
+    raw[194]=136 // pedestrian
+    assert bca_run(mut g,d,raw,routes,[],v,l,0.0,t,ms)==0
+    for pixel in g {assert pixel==0}
+}
+
+test "Barcelona arterials turn on lamps, stay printable under zoom and reverse without a state cache" {
+    let raw=[0u8;208]
+    let routes=Vec.filled(BCA_SIZE,0u8)
+    bca_fixture(mut raw,mut routes)
+    let g=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(g.len(),0u16)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let t=VegasTime{hour:8}
+    let ms=1798700800000i64
+    let prev=0u64
+    for level in [65536i32,0] {
+        let l=BasinLight{level:level}
+        for zoom in [0.25f64,0.82,1.68,2.6,8.0,32.0] {
+            let v=LaView{zoom:zoom}
+            let old=0u64
+            for dt in [0i64,390,0] {
+                for i in 0u64..g.len() {g[i]=0}
+                let drawn=bca_run(mut g,d,raw,routes,[],v,l,0.0,t,ms+dt)
+                assert drawn>0
+                let code=0u64
+                for i in 0u64..g.len() {code+=(i%991+1)*g[i].to_u64()}
+                assert code>0
+                if dt==0 {assert old==0 || code==old;old=code} else {assert code!=old}
+            }
+            assert convert(mut pixels,g,mut keys)>=0 && ascii_frame(pixels)
+            if zoom==8.0 {assert old!=prev;prev=old}
+        }
+    }
+    for i in 0u64..g.len() {g[i]=0;d[i]=11}
+    assert bca_run(mut g,d,raw,routes,[],LaView{zoom:8.0},BasinLight{},0.0,t,ms)>0
+    for pixel in g {assert pixel==0}
+}

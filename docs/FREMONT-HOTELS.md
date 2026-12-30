@@ -48,3 +48,32 @@ On Blood 0.0.22, run `blood test --release`, `python3 tools/vegas_check.py` and 
 A release macOS comparison used two ordinary offscreen `WindowCity` instances, one with the hotel hooks active and one with the undecorated exposures. Neither allocated the offline terrain capture. Alternating the order over 1,536 pairs at each time, the median paired cost at `(-1541,-3213)` was +16.5 µs around noon and +23.4 µs during the show. Preparing all three sites took a median 0.72 ms over 24 warm repetitions. These are local measurements of the shared renderer, excluding display upload. Different machine load and camera positions change them.
 
 The next useful check is a new elevation survey or a changed OSM building part. At that point inspect the roof levels, occlusion and pool layout again before updating the site registration.
+
+## Wider views on December 30, 2026
+
+Choose **Circa - West Fremont** or use pan `-1690 -3272`. The hotel,
+Plaza and Golden Nugget were present in the close survey. Their special
+materials were missing from the wide composite. In a wide view the
+[registered trim pass](../src/registeredtrim.blood) resolves the uppermost
+sample from each of the three verified facades, then applies the very same
+[sign, dome and pool strokes](../src/fremonthotellights.blood) as the close
+pass. Filter the three together by area. Resolve each outline before
+the panorama blends in and leave all other roofs, streets, canopy supports
+and the back of the pool screen to their existing owners. Small strokes
+can blend into a glyph's background. Do not force a distant sign to retain
+a whole bright character.
+
+Compare the block at `-1664 -3232` at fields 128, 232, 256 and 448 on
+both sides of the detail transition. At `1798632771630` (04:12 Pacific)
+the 400 by 240 centre crop at field 256 changed from 39.93 to 40.08 mean
+luma on the 8-bit scale. The field 128 crop matched exactly. At
+`1798677660000` (16:41 Pacific) the same wide crop changed from 67.22
+to 67.35. Check the six highlights just inside opening and closing
+time as well. These times and estimates carry no live pool or sign data.
+
+The California Hotel has an [outline](https://www.openstreetmap.org/way/544016661)
+and separate [west](https://www.openstreetmap.org/way/1459535526) and
+[east](https://www.openstreetmap.org/way/1459535525) building parts.
+Circa masks much of the east wing in this projection. Verify actual
+visible surfaces before treating an obscured part as missing. For the
+separate west valley stop see [Red Rock Resort](REDROCK.md).

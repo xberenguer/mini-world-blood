@@ -1,0 +1,125 @@
+namespace projector
+
+test "Barcelona Plaça twins keep the holiday session on its original local night" {
+    let v=LaView{}
+    // 31 December 2026 in CET. Midnight should not cut off the jets.
+    for ms in [1798714799000i64,1798765200000,1796689800000,1798072200000,1795647900000,
+            1795737600000,1799280900000,1777551300000] {
+        let f=placa_flow(bcn_clock(ms,v),ms)
+        assert f.water==0 && f.light==0
+    }
+    for ms in [1798734610000i64,1798740000000,1798762200000,1795737540000,1795825980000,1799277000000] {
+        let f=placa_flow(bcn_clock(ms,v),ms)
+        assert f.water==256 && f.light==256
+    }
+    for ms in [1798714807000i64,1798721300000,1790451000000,1793478720000,1783080900000] {
+        let f=placa_flow(bcn_clock(ms,v),ms)
+        assert f.water==256 && f.light==0
+    }
+    let one=placa_flow(bcn_clock(1798714801000,v),1798714801000)
+    let four=placa_flow(bcn_clock(1798714804000,v),1798714804000)
+    assert one.water>0 && four.water>one.water && four.water<256
+    let lit=placa_flow(bcn_clock(1798734602500,v),1798734602500)
+    assert lit.light==128 && lit.water==256
+    let end=placa_flow(bcn_clock(1798765199000,v),1798765199000)
+    assert end.light>0 && end.light==one.water
+}
+
+test "Barcelona Plaça keeps dewatered and event days distinct" {
+    let t=VegasTime{year:2024,month:8,day:27,hour:13}
+    assert placa_dry(t) && placa_flow(t,0).water==0
+    t.year=2025;t.month=4;t.day=8
+    assert placa_dry(t)
+    t.day=9
+    assert !placa_dry(t)
+    t.year=2026;t.month=6;t.day=29
+    assert placa_dry(t)
+    t.month=7;t.day=3
+    assert !placa_dry(t)
+    t.month=12;t.day=19
+    assert !placa_clear(t) && placa_flow(t,0).water==256
+    t.day=30
+    assert !placa_clear(t)
+    t.day=31
+    assert placa_clear(t)
+}
+
+test "Barcelona Plaça flock clears the crossing and returns within the paved ellipse" {
+    let start=1798721300000i64
+    let air=0i32
+    for id in 0i32..40 {
+        let a=placa_bird(start,id)
+        let b=placa_bird(start+2600,id)
+        let c=placa_bird(start+5900,id)
+        let f=placa_bird(start+30000,id)
+        assert a.h==0.0 && c.h==0.0 && f.h==0.0
+        if b.h>0.2 {air+=1}
+        assert std.f64.abs(c.e-a.e)>9.1 && std.f64.abs(f.e-a.e)<0.37
+        for step in 0i64..300 {
+            let q=placa_bird(start+step*100,id)
+            let x=(0.6025*(q.e-3.17)-0.7981*(q.n-0.74))/30.57
+            let y=(0.7981*(q.e-3.17)+0.6025*(q.n-0.74))/24.24
+            assert x*x+y*y<0.89 && q.h>=0.0 && q.h<2.6
+            // Neither of the foreground crossing visitors walks
+            // through a grounded bird before the two wings take off.
+            if step<60 && q.h<0.1 {
+                let along=(3.1+step.to_f64()*0.1)*1.251
+                let dx=q.e-(12.0-0.27075*along)
+                let dy=q.n-( -31.0+0.96265*along)
+                assert dx*dx+dy*dy>1.0
+            }
+        }
+    }
+    assert air>=30
+}
+
+test "Barcelona Plaça clips to occupied ground and repeats at every supported scale" {
+    let z=Vec.filled(1280*832,0u16)
+    let g=Vec.filled(1280*832,0x101111u32)
+    let v=LaView{east: -46.52,north:31.69,zoom:32.0}
+    let ms=1798740000000i64
+    let t=bcn_clock(ms,v)
+    let l=basin_light(t,Conditions{})
+    let mid=416*1280+640
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    for zoom in [0.13f64,0.25,1.0,5.5,14.0,32.0] {
+        v.zoom=zoom
+        z[mid]=55
+        bcn_placa_ground(mut g,z,[],v,l,0.0,t)
+        bcn_placa_activity(mut g,z,[],v,l,0.0,t,ms)
+        assert z[mid]==55 && g[mid]==0x101111
+        z[mid]=0
+        bcn_placa_ground(mut g,z,[],v,l,0.0,t)
+        bcn_placa_activity(mut g,z,[],v,l,0.0,t,ms)
+        assert g[mid]!=0x101111
+        if zoom==32.0 {assert convert(mut pixels,g,mut keys)>=0 && ascii_frame(pixels)}
+        g[mid]=0x101111
+    }
+    let tiny=[5u32;1]
+    let short=[0u16;1]
+    bcn_placa_ground(mut tiny,short,[],v,l,0.0,t)
+    bcn_placa_activity(mut tiny,short,[],v,l,0.0,t,ms)
+    assert tiny[0]==5
+    assert !placa_visible(PlacaView{v:LaView{east:430.0,north:1900.0,zoom:5.0},ref_z:0.0},[])
+}
+
+test "Barcelona Plaça replays the same moving water when stepping back" {
+    let g=Vec.filled(1280*832,0x131521u32)
+    let d=Vec.filled(1280*832,0u16)
+    let v=LaView{east: -14.42,north:56.86,zoom:27.0}
+    let ms=1798740000000i64
+    let t=bcn_clock(ms,v)
+    let l=basin_light(t,Conditions{})
+    let first=Vec.filled(1280*832,0x131521u32)
+    bcn_placa_activity(mut first,d,[],v,l,0.0,t,ms)
+    bcn_placa_activity(mut g,d,[],v,l,0.0,bcn_clock(ms+1200,v),ms+1200)
+    let changed=0i32
+    for k in 0u64..g.len() {
+        if first[k]!=g[k] {changed+=1}
+        g[k]=0x131521
+    }
+    assert changed>700
+    bcn_placa_activity(mut g,d,[],v,l,0.0,t,ms)
+    for k in 0u64..g.len() {assert first[k]==g[k]}
+}

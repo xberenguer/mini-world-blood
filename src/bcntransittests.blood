@@ -1,0 +1,105 @@
+namespace projector
+
+test "Barcelona route 24 rejects dates, diversions and clocks outside the survey" {
+    assert bcn24_day(VegasTime{year:2026,month:11,day:23})==0
+    assert bcn24_day(VegasTime{year:2026,month:12,day:30})==37
+    assert bcn24_day(VegasTime{year:2027,month:1,day:1})==39
+    assert bcn24_day(VegasTime{year:2027,month:2,day:29})<0
+    assert bcn24_day(VegasTime{year:2027,month:7,day:20})==239
+    assert bcn24_day(VegasTime{year:2027,month:7,day:21})==240
+    let t=VegasTime{year:2026,month:12,day:30}
+    let table=[0u8;950]
+    assert !bcn_transit_valid(table) && !bcn_transit_valid([])
+    assert bcn24_runs(table,t,19200000).end==0
+    table[69]=1
+    // A synthetic two-trip overlap at the start of the day.
+    for j in 0u64..134 {
+        std.bytes.store_u16_le_slice(mut table,272+j*2,(320+7*j+10*2048).to_u16())
+    }
+    let at=bcn24_runs(table,t,19620000)
+    assert at.start==272 && at.end==276
+    let before=bcn24_runs(table,t,19171999)
+    assert before.start==before.end
+    assert bcn24_runs(table[..949],t,19620000).end==0
+}
+
+test "Barcelona route 24 passes all five stops in order without teleporting or opening in motion" {
+    for duration in [300.0f64,360.0,420.0,480.0,540.0,600.0,720.0,780.0,900.0] {
+        let old=0.0f64
+        for i in -280i32..(duration.to_i32()*10+95) {
+            let age=i.to_f64()*0.1
+            let c=bcn24_coach(age,duration)
+            assert c.s>=old-0.000001 && c.s-old<1.2
+            if c.door>0.0 {assert c.brake && std.f64.abs(c.s-old)<0.0001}
+            old=c.s
+        }
+        let calls=[(0.0f64,0.0f64),(duration*462.0/1374.0+8.0,462.0),
+            (duration*715.0/1374.0+4.0,715.0),(duration*976.0/1374.0,976.0),
+            (duration,1374.0)]
+        for (leave,s) in calls {
+            let c=bcn24_coach(leave-4.5,duration)
+            assert std.f64.abs(c.s-s)<0.0001 && c.door==1.0 && c.brake
+            assert bcn24_coach(leave,duration).door==0.0
+            assert bcn24_coach(leave+0.8,duration).s>s
+        }
+        assert bcn24_coach( -28.0,duration).opacity==0.0
+        assert bcn24_coach(duration+9.5,duration).opacity==0.0
+    }
+}
+
+test "Barcelona route 24 follows the lane and lines up with the five TMB platforms" {
+    let old=bcn24_axis(0.0)
+    for i in 1i32..=14160 {
+        let p=bcn24_axis(i.to_f64()*0.1)
+        let e=p.e-old.e
+        let n=p.n-old.n
+        assert e*e+n*n<0.015 && e*e+n*n>0.004
+        assert p.de*old.de+p.dn*old.dn>0.9998
+        assert std.f64.abs(p.de*p.de+p.dn*p.dn-1.0)<0.000001
+        old=p
+    }
+    for (s,e,n) in [(0.0f64, -97.8f64,63.9f64),(462.0, -204.1,348.5),
+            (715.0, -376.1,533.1),(976.0, -555.1,724.3),(1374.0, -826.0,1015.1)] {
+        let q=bcn24_axis(s)
+        assert (q.e-e)*(q.e-e)+(q.n-n)*(q.n-n)<13.0
+    }
+}
+
+test "Barcelona route 24 respects depth and returns identical day and night ASCII after a reverse seek" {
+    let q=bcn24_axis(0.0)
+    let t=VegasTime{year:2026,month:12,day:30,hour:12,minute:2}
+    let v=LaView{east:q.e,north:q.n,zoom:32.0}
+    let g=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(g.len(),65535u16)
+    let coach=bcn24_coach( -4.0,600.0)
+    let night=BasinLight{level:0}
+    bcn_transit(mut g,d,v,night,1798628516000,t,[],[],0.0)
+    bcn24_paint(mut g,d,v,q,night,coach,3)
+    for i in 0u64..g.len() {assert g[i]==0;d[i]=0}
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let previous=0u64
+    let sunset=0u64
+    for k in [0i32,1,2,1,0] {
+        let bus=if k==2 {bcn24_coach(3.5,600.0)} else {coach}
+        let light=if k==1 {night} else {BasinLight{}}
+        for i in 0u64..g.len() {g[i]=0}
+        bcn24_paint(mut g,d,v,bcn24_axis(bus.s),light,bus,3)
+        assert project(mut pixels,g,mut keys,mut tiles)>0 && ascii_frame(pixels)
+        let code=0u64
+        for i in 0u64..pixels.len() {code+=(1+i%997)*pixels[i].to_u64()}
+        assert code!=0
+        if k==0 {assert previous==0 || previous==code;previous=code}
+        else if k==1 {assert previous!=code && (sunset==0 || sunset==code);sunset=code}
+        else {assert previous!=code && sunset!=code}
+    }
+    for zoom in [0.13f64,0.5,2.0,8.0,16.0] {
+        for i in 0u64..g.len() {g[i]=0}
+        let wide=LaView{east:q.e,north:q.n,zoom:zoom}
+        bcn24_paint(mut g,d,wide,q,night,coach,3)
+        let count=0u64
+        for pixel in g {if pixel!=0 {count+=1}}
+        assert (count>0)==(zoom>0.13)
+    }
+}

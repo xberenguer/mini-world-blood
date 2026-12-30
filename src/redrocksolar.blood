@@ -1,0 +1,93 @@
+namespace projector
+
+// Red Rock P7 supported upper returns only. Native ground samples, before projecting the tower face.
+// Pad both outer rows and the last column for complete 2 x 2 SUN1 tiles.
+const RR_SUN_X:i32= -4391
+const RR_SUN_Y:i32=2292
+const RR_TILE_X:i32=(RR_SUN_X-SUMMERLIN_LEFT)/2
+const RR_TILE_Y:i32=(RR_SUN_Y-NORTH_TOP)/2
+const RR_SUN_SIZE:u64=30*48
+
+priv fn redrock_solar_cells()->Vec<u8> {
+    let cells=Vec.filled(RR_SUN_SIZE,0u8)
+    for j in 0i32..48 {
+        for i in 0i32..30 {
+            let z=redrock_rise(RR_SUN_X+i,RR_SUN_Y+j)
+            if z!=0 && (z<33 || z>36) {return Vec.filled(0,0u8)}
+            cells[(30*j+i).to_u64()]=z.to_u8()
+        }
+    }
+    // Binds all 363 core/mixed rises and holes, including their positions.
+    if std.hash.crc32c(cells)!=0x94cf9086 {return Vec.filled(0,0u8)}
+    cells
+}
+
+// summerlin_decode already verified the complete MWLW packet. Bind the
+// decoded taps too. Keep the shared terrain, traffic and receiver mask
+// immutable, including the low roofs visible outside the new silhouette.
+fn redrock_solar_register(tiles:[u8],edition:u32,stamp:u64)->Vec<u8> {
+    if edition!=0x8b6271aa || stamp!=1798320081 || tiles.len()!=WEST_SUN_BYTES ||
+            RR_SUN_X-SUMMERLIN_LEFT!=1852 || RR_SUN_Y-NORTH_TOP!=3956 || WEST_SUN_W!=1344 {
+        return Vec.filled(0,0u8)
+    }
+    let taps=[0u8;720]
+    for j in 0i32..24 {
+        let src=(2*((RR_TILE_Y+j)*WEST_SUN_W+RR_TILE_X)).to_u64()
+        for i in 0u64..30 {taps[j.to_u64()*30+i]=tiles[src+i]}
+    }
+    if std.hash.crc32c(taps[..720])!=0x52b0332e {return Vec.filled(0,0u8)}
+    redrock_solar_cells()
+}
+
+// The main sweep has just sampled this line's incoming light. Extend
+// the same rays before advancing one line. One-to-one ray indices on
+// each line make this equivalent to max(old height, tower) in SUN1.
+// Caller clips line to the occupied columns or rows before entry.
+priv fn redrock_solar_line(mut horizon:[i32],cells:[u8],across:bool,
+        line:i32,lo:i32,hi:i32,offset:i32,distance:i32,reach:i32) {
+    let x=RR_TILE_X-2*WEST_SUN_W
+    let y=RR_TILE_Y
+    let row=if across {line-x} else {line-y}
+    let start=if across {y} else {x}
+    let width=if across {24i32} else {15}
+    let first=std.num.max(lo,start)
+    let last=std.num.min(hi,start+width)
+    if first>=last {return}
+    for j in first..last {
+        let col=j-start
+        let at=if across {60*col+2*row} else {60*row+2*col}
+        let i=at.to_u64()
+        let z=std.num.max(std.num.max(cells[i],cells[i+1]),std.num.max(cells[i+30],cells[i+31]))
+        if z==0 {continue}
+        let ray=(offset+j).to_u64()
+        horizon[ray]=std.num.max(horizon[ray],distance+z.to_i32()*reach)
+    }
+}
+
+// Match ws_sheet's peak and equivalent transverse width. Use actual
+// occupied samples for volume, never a solid bounding box. ws_project
+// merges sources by maximum, so the old podium cannot double the shade.
+priv fn redrock_wide_sun(mut w:WideSun,cells:[u8]) {
+    if cells.len()!=RR_SUN_SIZE {return}
+    let x=RR_SUN_X-SUMMERLIN_LEFT
+    let y=RR_SUN_Y-NORTH_TOP
+    for v in y/8..=(y+46)/8 {
+        for u in x/8..=(x+28)/8 {
+            let high=0u32
+            let volume=0u32
+            for j in std.num.max(0,v*8-y)..std.num.min(47,v*8+8-y) {
+                for i in std.num.max(0,u*8-x)..std.num.min(29,u*8+8-x) {
+                    let z=cells[(j*30+i).to_u64()].to_u32()
+                    high=std.num.max(high,z)
+                    volume+=z
+                }
+            }
+            if high==0 {continue}
+            let area=(volume+high/2)/high
+            let span=std.f64.round(std.f64.sqrt(area.to_f64())).to_u32()
+            let pos=(WS_ZERO+v*WS_PITCH+u).to_u32()
+            w.towers.push(pos|(high<<24)|((span-1)<<21))
+            w.peak=std.num.max(w.peak,high.to_i32())
+        }
+    }
+}

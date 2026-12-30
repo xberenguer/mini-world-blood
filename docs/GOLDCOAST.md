@@ -43,3 +43,26 @@ The browser retains the restoration records for maps that may load later.
 Both paths check the header, survey date and record layout, then use the
 same ground mask to hide parts of the coach behind foreground objects.
 A short or malformed mask cannot draw a bus.
+
+## Window alignment during camera movement
+
+The December 30 revision measures the original column and each local
+sample together. The weight changes continuously across the stucco and
+glazing. Two samples follow the lip at each column, so a one-pixel pan
+keeps the pier attached to its section of wall. The roof, recessed
+plant room and walks retain their own materials. The filter takes
+colour from the currently lit frame. A sample covered by moving traffic
+or an aircraft keeps the foreground. Cloud cover follows the same
+screen cell as the rest of the block.
+
+For a repeatable camera check, start at `-488 1252`, field 128,
+`1798586740000` UTC milliseconds. Pan ten pixels right, then from the
+origin pan seven pixels down. Register each physical pixel back to the
+world before comparing adjacent frames. In the 882-pixel strip at
+offsets 4 through 12 below `coast_lip`, mean absolute luma change fell
+from 33.81 to 10.85 on a 0–255 scale in the initial replay. The share
+of steps above 40 fell from 38.73% to 4.42%. These are measurements
+of the printable replay against the prior renderer at `4e77f96e`.
+They measure camera stability, not the light output of the building.
+Compare `1798632771630` for the night exposure and check at fields
+129, 170, 232, 256, 360 and 512 as well.

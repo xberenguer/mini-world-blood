@@ -1,0 +1,254 @@
+namespace projector
+
+// A wave phase is an animation clock, not a tide prediction. No local buoy
+// or port observation is implied. Positions and widths here are in metres.
+@derive(Copy)
+struct BcnSurf {
+    v:LaView,ref:f64,level:i32
+    moving:bool=false,travel:f64=0.0,phase:f64=0.0
+    dry:u32=0,wet:u32=0,shoal:u32=0,deep:u32=0,foam:u32=0
+}
+
+@derive(Copy)
+struct BcnLip {
+    e:f64,n:f64,se:f64,sn:f64,s:f64
+}
+
+@inline
+priv fn bcn_surf_site(land:[u8],e:f64,n:f64)->u8 {
+    let x=(e+10244.0)*0.125
+    let y=(9476.0-n)*0.125
+    if x<0.0 || x>=1953.0 || y<0.0 || y>=2209.0 {return 0}
+    let at=6*(1953*y.to_u64()+x.to_u64())
+    if at+2>=land.len() || std.bytes.load_u16_le(land,at)>96 {return 0}
+    land[at+2]
+}
+
+@inline
+priv fn bcn_sea_xy(q:BcnSurf,a:BcnLip,off:f64,z:f64)->MapPin {
+    la_xy(q.v,a.e+a.se*off,a.n+a.sn*off,z-q.ref)
+}
+
+@inline
+priv fn bcn_face_band(mut g:[u32],d:[u16],q:BcnSurf,a:BcnLip,b:BcnLip,
+        begin:f64,end:f64,col:u32,alpha:i32) {
+    la_plane(mut g,d,bcn_sea_xy(q,a,begin,0.0),bcn_sea_xy(q,b,begin,0.0),
+        bcn_sea_xy(q,b,end,0.0),bcn_sea_xy(q,a,end,0.0),col,alpha)
+}
+
+// The grid gives support, the measured edge gives the actual waterline.
+// Correct the nearest-node shore over its half-diagonal, then taper to the
+// ordinary deep-water material. A changing wet margin follows over this.
+priv fn bcn_profile(mut g:[u32],d:[u16],q:BcnSurf,a:BcnLip,b:BcnLip) {
+    let h=ridge_hash(std.f64.floor(a.s*0.5).to_i32(),std.f64.floor(a.e*0.1).to_i32())
+    let tone=((h&7).to_i32()-3)*q.level/65536
+    let wet=tint(q.wet,tone)
+    let shoal=tint(q.shoal,tone)
+    let line= -2.5+0.55*std.f64.sin(a.s*0.083)
+    bcn_face_band(mut g,d,q,a,b, -6.3,line-1.5,tint(q.dry,tone),224)
+    bcn_face_band(mut g,d,q,a,b,line-1.5,line,twilight(wet,q.dry,82),242)
+    bcn_face_band(mut g,d,q,a,b,line, -0.8,twilight(wet,q.dry,183),247)
+    bcn_face_band(mut g,d,q,a,b, -0.8,0.0,wet,251)
+    bcn_face_band(mut g,d,q,a,b,0.0,1.4,twilight(wet,shoal,103),252)
+    bcn_face_band(mut g,d,q,a,b,1.4,3.8,shoal,249)
+    bcn_face_band(mut g,d,q,a,b,3.8,6.4,twilight(shoal,q.deep,194),245)
+    bcn_face_band(mut g,d,q,a,b,6.4,9.2,shoal,124)
+    bcn_face_band(mut g,d,q,a,b,9.2,13.5,shoal,65)
+    bcn_face_band(mut g,d,q,a,b,13.5,18.0,shoal,25)
+}
+
+@inline
+priv fn bcn_rolling(q:BcnSurf,s:f64)->f64 {
+    1.23*std.f64.sin(0.052*s+q.phase*7.0)+0.44*std.f64.sin(0.187*s-q.phase*11.0)
+}
+
+@inline
+priv fn bcn_active(land:[u8],a:BcnLip,distance:f64)->bool {
+    let k=bcn_surf_site(land,a.e+a.se*distance,a.n+a.sn*distance)
+    k==6 || (k==5 && distance<=5.7)
+}
+
+// The incoming train is anchored to arc length, including hidden segments.
+// Carry crests from 25 m out to a shallow swash. Their width, whiteness and
+// lift decay separately. The darkest hours leave a faint edge, never a glow.
+priv fn bcn_rollers(mut g:[u32],d:[u16],land:[u8],q:BcnSurf,a:BcnLip,b:BcnLip) {
+    let wa=bcn_rolling(q,a.s)
+    let wb=bcn_rolling(q,b.s)
+    let spread=0.48+0.31*std.f64.sin((a.s+b.s)*0.051+q.phase*5.0)+
+        0.21*std.f64.sin(a.s*0.617-q.phase*17.0)
+    let width=q.v.zoom*(0.19+0.18*spread)
+    for i in 0..4 {
+        let reach=i.to_f64()*13.0-q.travel
+        let x=reach+wa
+        let y=reach+wb
+        let mid=(x+y)*0.5
+        if mid< -1.1 || mid>25.0 || !bcn_active(land,a,x) || !bcn_active(land,b,y) {continue}
+        let fade=std.f64.clamp((mid+1.1)*0.69,0.0,1.0)*std.f64.clamp((25.0-mid)*0.093,0.0,1.0)
+        let broken=std.f64.clamp((14.0-mid)*0.12,0.0,1.0)
+        let height=fade*(0.10+0.23*spread)*(1.0-0.74*broken)
+        let near=bcn_sea_xy(q,a,x,height)
+        let far=bcn_sea_xy(q,b,y,height)
+        let size=1.10+0.94*spread+0.58*broken
+        let retreat_a=bcn_sea_xy(q,a,x+size,0.0)
+        let retreat_b=bcn_sea_xy(q,b,y+size,0.0)
+        let gain=fade*(0.33+0.67*spread)
+        la_plane(mut g,d,near,far,retreat_b,retreat_a,q.foam,(gain*(27.0+86.0*broken)).to_i32())
+        la_brush(mut g,d,q.v,near,far,width,q.foam,(gain*(89.0+152.0*broken)).to_i32(),false)
+    }
+    // Airy remnants of the preceding wave recede up the same measured edge.
+    let x=std.f64.sin(q.phase*12.0+a.s*0.034)*0.62
+    let y=std.f64.sin(q.phase*12.0+b.s*0.034)*0.62
+    let a0=bcn_sea_xy(q,a,x-0.7,0.0)
+    let b0=bcn_sea_xy(q,b,y-0.7,0.0)
+    la_plane(mut g,d,a0,b0,bcn_sea_xy(q,b,y+1.3,0.0),bcn_sea_xy(q,a,x+1.3,0.0),
+        q.shoal,(84.0+47.0*spread).to_i32())
+    la_brush(mut g,d,q.v,a0,b0,width*0.55,q.foam,(33.0+52.0*spread).to_i32(),false)
+}
+
+@inline
+priv fn bcn_normal(points:[i16],at:u64)->MapPin {
+    let e=points[at+2].to_f64()-points[at].to_f64()
+    let n=points[at+3].to_f64()-points[at+1].to_f64()
+    let r=std.f64.max(0.001,std.f64.sqrt(e*e+n*n))
+    MapPin{x:n/r,y: -e/r}
+}
+
+@inline
+priv fn bcn_join(a:MapPin,b:MapPin)->MapPin {
+    let scale=std.f64.max(1.5,1.0+a.x*b.x+a.y*b.y)
+    MapPin{x:(a.x+b.x)/scale,y:(a.y+b.y)/scale}
+}
+
+@inline
+priv fn bcn_coast_visible(a:MapPin,b:MapPin,margin:f64)->bool {
+    std.f64.min(a.x,b.x)<1280.0+margin && std.f64.max(a.x,b.x)>= -margin &&
+        std.f64.min(a.y,b.y)<832.0+margin && std.f64.max(a.y,b.y)>= -margin
+}
+
+// Farther out, reflect small broken crests only along lines facing open
+// water. Each line stops at its first dry site. No port-wide water noise.
+priv fn bcn_swell(mut g:[u32],d:[u16],land:[u8],q:BcnSurf,a:BcnLip,idx:i32) {
+    if a.se-a.sn<0.91 || q.level<2800 {return}
+    let seed=ridge_hash(idx,std.f64.floor(a.e).to_i32())
+    for k in 0..9 {
+        let h=ridge_hash(idx+1209*k.to_i32(),(seed&65535).to_i32())
+        let reach=16.0+14.0*k.to_f64()+(h%113).to_f64()*0.11
+        if !bcn_active(land,a,reach) {return}
+        let phase=(3+h%7).to_f64()*q.phase+((h>>8)%699).to_f64()*0.01
+        let drift=std.f64.sin(phase)
+        let crest=bcn_sea_xy(q,a,reach-1.17*drift,0.03)
+        if !bcn_in(crest,1.6*q.v.zoom+1.0) {continue}
+        let strength=std.f64.clamp((146.0-reach)/49.0,0.0,1.0)*(0.5+0.5*std.f64.cos(phase))
+        let power=(strength*(37+(h>>21)%85).to_f64()*q.level.to_f64()/65536.0).to_i32()
+        if power<1 {continue}
+        let span=(2.0+((h>>16)%13).to_f64()*0.23)*(0.63+0.37*strength)
+        let edge=la_xy(q.v,a.e+a.se*(reach-1.17*drift)-a.sn*span,
+            a.n+a.sn*(reach-1.17*drift)+a.se*span,0.07-q.ref)
+        let shadow=bcn_sea_xy(q,a,reach-1.17*drift+0.7,0.0)
+        let trough=MapPin{x:edge.x+shadow.x-crest.x,y:edge.y+shadow.y-crest.y}
+        la_brush(mut g,d,q.v,shadow,trough,q.v.zoom*0.29,0x123943,power/2,false)
+        la_brush(mut g,d,q.v,crest,edge,q.v.zoom*0.148,q.foam,power,false)
+    }
+}
+
+priv fn bcn_span(mut g:[u32],d:[u16],land:[u8],q:BcnSurf,points:[i16]) {
+    let station=0.0f64
+    let at=0u64
+    while at+3<points.len() {
+        let j=at
+        at=at+2
+        let e=points[j].to_f64()
+        let n=points[j+1].to_f64()
+        let dx=points[at].to_f64()-e
+        let dy=points[at+1].to_f64()-n
+        let dist=std.f64.sqrt(dx*dx+dy*dy)
+        let start=station
+        station=station+dist
+        let a=la_xy(q.v,e,n, -q.ref)
+        let b=la_xy(q.v,e+dx,n+dy, -q.ref)
+        if !bcn_coast_visible(a,b,60.0*q.v.zoom+2.0) {continue}
+        let normal=bcn_normal(points,j)
+        // Sharp returns face the sides of a groyne. Do not propagate a
+        // second, perpendicular wave front back into the same cove.
+        if normal.x-normal.y<0.22 {continue}
+        let na=if j==0 {normal} else {bcn_join(bcn_normal(points,j-2),normal)}
+        let nb=if at+3>=points.len() {normal} else {bcn_join(normal,bcn_normal(points,at))}
+        let steps=std.num.max(1,std.f64.ceil(dist/2.5).to_i32())
+        let prev=BcnLip{e:e,n:n,se:na.x,sn:na.y,s:start}
+        for k in 1..=steps {
+            let f=k.to_f64()/steps.to_f64()
+            let here=BcnLip{e:e+dx*f,n:n+dy*f,se:na.x+(nb.x-na.x)*f,sn:na.y+(nb.y-na.y)*f,s:start+dist*f}
+            let old=prev
+            prev=here
+            let foot=bcn_sea_xy(q,here,0.0,0.0)
+            if !bcn_in(foot,60.0*q.v.zoom+2.0) {continue}
+            if !bcn_active(land,old,0.0) || !bcn_active(land,here,0.0) {continue}
+            if !bcn_active(land,here,6.8) {continue}
+            if q.moving && k%2==0 {bcn_swell(mut g,d,land,q,here,here.s.to_i32())}
+            if !bcn_in(foot,13.0*q.v.zoom+2.0) {continue}
+            if q.moving {bcn_rollers(mut g,d,land,q,old,here)}
+            else {bcn_profile(mut g,d,q,old,here)}
+        }
+    }
+}
+
+priv fn bcn_coast_frame(v:LaView,l:BasinLight,ref_z:f64,t:VegasTime,ms:i64,moving:bool)->BcnSurf {
+    let tick=((ms%72000)+72000)%72000
+    let midday=std.num.clamp(t.sun_up,0,1000000)
+    let sea=tint(bcn_dye(0x52928b,0x081620,l),midday/166667)
+    BcnSurf{v:v,ref:ref_z,level:l.level,moving:moving,
+        travel:(tick%6000).to_f64()*(13.0/6000.0),phase:tick.to_f64()*(6.283185307179586/72000.0),
+        dry:bcn_dye(0xe3cc9e,0x212024,l),wet:bcn_dye(0xaa936e,0x14161b,l),shoal:sea,
+        deep:bcn_dye(BCN_OFFSHORE_DAY,BCN_OFFSHORE_NIGHT,l),foam:bcn_dye(0xd9e8dc,0x1c2930,l)}
+}
+
+fn bcn_beach(mut g:[u32],d:[u16],land:[u8],v:LaView,l:BasinLight,ref_z:f64,t:VegasTime) {
+    let q=bcn_coast_frame(v,l,ref_z,t,0,false)
+    bcn_seafront(mut g,d,land,q)
+    bcn_defences(mut g,d,land,q)
+    bcn_lookouts(mut g,d,land,v,l,ref_z,t)
+}
+
+fn bcn_water(mut g:[u32],d:[u16],land:[u8],v:LaView,l:BasinLight,ref_z:f64,t:VegasTime,ms:i64) {
+    let q=bcn_coast_frame(v,l,ref_z,t,ms,true)
+    bcn_seafront(mut g,d,land,q)
+}
+
+test "Barcelona coast confines swash to surveyed low shore and rejects piers and inland water" {
+    let strip=[0u8,0,6,0,0,0, 0,0,7,0,0,0, 0,0,10,0,0,0, 97,0,5,0,0,0, 0,0,5,0,0,0]
+    assert bcn_surf_site(strip, -10240.0,9472.0)==6
+    assert bcn_surf_site(strip, -10245.0,9472.0)==0
+    assert bcn_surf_site(strip, -10216.0,9472.0)==0
+    assert bcn_surf_site(strip, -10200.0,9472.0)==0
+    let lip=BcnLip{e: -10240.0,n:9472.0,se:1.0,sn:0.0,s:0.0}
+    assert bcn_active(strip,lip,0.0)
+    assert !bcn_active(strip,lip,8.0)
+    assert !bcn_active(strip,lip,16.0)
+    assert !bcn_active(strip,lip,24.0)
+    assert !bcn_active(strip,lip,32.0)
+}
+
+test "Barcelona coast uses replay time and the same outward normal at any zoom" {
+    let v=LaView{east:3118.0,north:749.0,zoom:12.0}
+    let a=bcn_coast_frame(v,BasinLight{},0.0,VegasTime{},1783771200000,true)
+    let b=bcn_coast_frame(LaView{zoom:32.0},BasinLight{},0.0,VegasTime{},1783771200000,true)
+    let c=bcn_coast_frame(v,BasinLight{},0.0,VegasTime{},1783771200500,true)
+    assert a.travel==b.travel && bcn_rolling(a,33.0)==bcn_rolling(b,33.0)
+    assert std.f64.abs(c.travel-a.travel)>1.0
+    let s=bcn_normal([3107i16,753,3155,819],0)
+    assert s.x>0.0 && s.y<0.0
+    assert std.f64.abs(s.x*s.x+s.y*s.y-1.0)<0.00001
+}
+
+test "Barcelona coast keeps foreground faces over the breaking edge" {
+    let v=LaView{east:3118.0,north:749.0,zoom:12.0}
+    let q=bcn_coast_frame(v,BasinLight{},0.0,VegasTime{},0,true)
+    let a=BcnLip{e:3117.0,n:748.0,se:0.8,sn: -0.6,s:0.0}
+    let b=BcnLip{e:3119.0,n:750.0,se:0.8,sn: -0.6,s:2.83}
+    let g=Vec.filled(1280*832,0x3a261bu32)
+    let d=Vec.filled(1280*832,0u16)
+    let centre=416*1280+640
+    d[centre]=71
+    bcn_face_band(mut g,d,q,a,b, -1.1,1.1,q.foam,256)
+    assert g[centre]==0x3a261b && g[centre-1]==q.foam && g[centre+1]==q.foam
+}

@@ -1,0 +1,173 @@
+namespace projector
+
+@derive(Copy)
+struct PlacaFlow {water:i32=0,light:i32=0}
+
+@inline
+priv fn placa_date(t:VegasTime)->i32 {t.year*10000+t.month*100+t.day}
+
+priv fn placa_dry(t:VegasTime)->bool {
+    let date=placa_date(t)
+    (date>=20221101 && date<20250409) || (date>=20260430 && date<20260703)
+}
+
+// Current city timetable plus the dated 2026–27 holiday extension.
+// A session still running after midnight belongs to the *previous* day.
+priv fn placa_flow(t:VegasTime,ms:i64)->PlacaFlow {
+    if placa_dry(t) {return PlacaFlow{}}
+    let date=placa_date(t)
+    let early=t.hour<12
+    let holiday=if early {date>=20261127 && date<=20270107} else {date>=20261126 && date<=20270106}
+    if early && !holiday {return PlacaFlow{}}
+    let now=((t.hour*60+t.minute)*60+t.second)*1000+((ms%1000+1000)%1000).to_i32()
+    let open=if early { -43200000i32} else {43200000}
+    let close=if t.month>=4 && t.month<=10 {79200000i32} else {75600000}
+    let lighting= -1i32
+    if holiday {
+        let late=t.weekday==0 || t.weekday==6 || date==20261225 || date==20261226 ||
+            date==20270101 || date==20270106
+        close=if !early {90000000i32} else if late {7200000} else {3600000}
+        lighting=if early {256i32} else {lamp_fade(now-63000000,5000)}
+    }
+    let power=lamp_fade(std.num.min(now-open,close-now),6500)
+    PlacaFlow{water:power,light:if lighting<0 {0} else {lighting*power/256}}
+}
+
+priv fn placa_twin(k:i32)->MapPin {
+    if k==0 {MapPin{x: -46.52,y:31.69}} else {MapPin{x: -14.42,y:56.86}}
+}
+
+// Half-metre retaining wall around the two measured near-circular pools.
+// A calm basin holds water out of hours, a drained one shows the lining.
+priv fn placa_pools(mut g:[u32],d:[u16],p:PlacaView,land:[u8],l:BasinLight,t:VegasTime) {
+    let water=bcn_dye(0x43777a,0x102229,l)
+    let low=bcn_dye(0x6a6359,0x221b1a,l)
+    let face=bcn_dye(0xb7ab94,0x473632,l)
+    let high=bcn_dye(0xe0d4bf,0x645446,l)
+    let dry=placa_dry(t)
+    let pool=if dry {bcn_dye(0x948c7d,0x231d1e,l)} else {water}
+    let z=p.v.zoom
+    for j in 0i32..2 {
+        let c=placa_twin(j)
+        let foot=placa_pin(p,land,c.x,c.y)
+        if !bcn_in(foot,4.1*z+2.0) {continue}
+        let lip=MapPin{x:foot.x,y:foot.y-0.13625*z}
+        let r=if j==0 {8.97f64} else {8.83}
+        let level=MapPin{x:lip.x,y:lip.y+0.04*z}
+        la_oval(mut g,d,foot,3.84*z,2.69*z,low,256)
+        la_oval(mut g,d,lip,3.81*z,2.66*z,high,256)
+        la_oval(mut g,d,lip,(r+0.27)*0.385*z,(r+0.27)*0.27*z,low,249)
+        la_oval(mut g,d,level,r*0.385*z,r*0.27*z,pool,256)
+        if z>=1.7 {
+            for j in 0..32 {
+                let a=j.to_f64()*std.f64.TAU/32.0
+                let ax=std.f64.cos(a)*z*0.385
+                let ay=std.f64.sin(a)*z*0.27
+                la_brush(mut g,d,p.v,MapPin{x:lip.x+ax*9.21,y:lip.y+ay*9.21},
+                    MapPin{x:lip.x+ax*9.82,y:lip.y+ay*9.82},z*0.045,low,125,false)
+            }
+        }
+    }
+    // Macià's reflecting pool is independent of the ornamental jets.
+    placa_bed(mut g,d,p,land,[8, -66, 3, -60, 14, -60, 12, -74, 5, -74],water,high,0)
+    // The three terraced surfaces of the Font dels Sis Putti and the
+    // rear apron. Do not assume the twin fountains' hours here.
+    placa_bed(mut g,d,p,land,[61,0, 59,3, 62,3, 63,0, 62, -4, 60, -4],pool,high,0)
+    placa_bed(mut g,d,p,land,[58,0, 59,3, 60,1, 60, -4, 57, -3, 56, -1, 56,2],face,high,0)
+    placa_bed(mut g,d,p,land,[67,0, 70,5, 72,1, 70, -4, 62, -4, 63,0, 62,3],pool,high,0)
+    placa_bed(mut g,d,p,land,[74,0, 70,5, 74,5, 77,3, 77,0, 75, -3, 70, -4, 72,1],pool,high,0)
+    for k in [60.3f64,62.6,71.3] {
+        let half=if k<63.0 {3.3f64} else {3.8}
+        let offset=if k<63.0 {0.19f64} else {0.11}
+        let a=placa_pin(p,land,k,half)
+        let b=placa_pin(p,land,k, -half)
+        la_brush(mut g,d,p.v,a,b,z*0.22,low,245,false)
+        la_brush(mut g,d,p.v,MapPin{x:a.x,y:a.y-z*offset},MapPin{x:b.x,y:b.y-z*offset},
+            z*0.15,high,248,false)
+    }
+}
+
+// The four central geysers rise independently. A forty-nozzle ring
+// oscillates toward the centre. The ballistic arcs and colours are a
+// deterministic interpretation of the plant, not recorded cue data.
+priv fn placa_jets(mut g:[u32],d:[u16],v:LaView,l:BasinLight,c:MapPin,flow:PlacaFlow,ms:i64) {
+    let t=strip_wave_phase(ms,0.72)
+    let swing=0.5+0.5*std.f64.sin(t)
+    let wave=strip_wave_phase(ms,1.10)
+    let pump=flow.water.to_f64()/256.0
+    let shine=flow.light
+    let z=v.zoom
+    let day=bcn_dye(0xdcf3ef,0x626674,l)
+    let air=bcn_dye(0xf3ffff,0x898e98,l)
+    let hue=twilight(0x7550f9,0x4582ee,(128.0+123.0*std.f64.sin(strip_wave_phase(ms,0.16))).to_u32())
+    let rim=twilight(hue,day,shine.to_u32())
+    let frost=twilight(0xd2dafb,air,shine.to_u32())
+    let foot=la_xy(v,c.x,c.y,0.35)
+    if shine>0 {grand_halo(mut g,d,foot,4.5*z,hue,shine)}
+    let detail=std.f64.clamp((z-0.55)*0.52,0.0,1.0)
+    let mist=flow.water*(198-(104.0*detail).to_i32())/256
+    la_oval(mut g,d,MapPin{x:foot.x,y:foot.y-z*(0.26+0.22*swing)*pump},z*(1.92-0.48*swing),z*(1.34-0.29*swing),rim,mist)
+    if z>0.55 {
+        let segments=8i32
+        for j in 0..40 {
+            let a=j.to_f64()*std.f64.TAU/40.0
+            let x=std.f64.cos(a)
+            let y=std.f64.sin(a)
+            let osc=std.f64.sin(t+a*2.0)
+            let span=(3.40+2.42*osc)*pump
+            let crest=(2.83+0.59*std.f64.sin(wave+a*4.0)-0.62*osc)*pump
+            let point=la_xy(v,c.x+5.95*x,c.y+5.95*y,0.35)
+            let prev=point
+            let power=(detail*flow.water.to_f64()*(0.54+0.14*std.f64.sin(wave+3.0*a))).to_i32()
+            for k in 1..=segments {
+                let f=k.to_f64()/segments.to_f64()
+                let r=5.95-f*span
+                let h=0.35+4.0*f*(1.0-f)*crest
+                let q=la_xy(v,c.x+r*x,c.y+r*y,h)
+                let ink=if k*4<=segments {rim} else {twilight(frost,rim,136)}
+                la_brush(mut g,d,v,prev,q,0.052*z,ink,power,false)
+                prev=q
+            }
+            if z>2.0 {
+                let fine=std.f64.min(1.0,(z-2.0)*0.25)
+                la_oval(mut g,d,prev,z*0.16,z*0.098,frost,(power.to_f64()*fine).to_i32())
+                if shine>0 {la_oval(mut g,d,point,z*0.079,z*0.064,0xe1cbfa,shine*4/5)}
+            }
+        }
+    }
+    for j in 0..4 {
+        let a=j.to_f64()*std.f64.TAU/4.0
+        let e=c.x+0.88*std.f64.cos(a)
+        let n=c.y+0.88*std.f64.sin(a)
+        let base=la_xy(v,e,n,0.35)
+        let h=(5.65+2.16*swing+0.56*std.f64.sin(a+wave))*pump
+        let crown=la_xy(v,e,n,h+0.35)
+        let spray=la_xy(v,e,n,h*0.76+0.35)
+        la_brush(mut g,d,v,base,spray,0.20*z,rim,flow.water*3/4,false)
+        la_brush(mut g,d,v,spray,crown,0.34*z,frost,flow.water*5/8,false)
+        la_brush(mut g,d,v,base,crown,0.077*z,frost,flow.water*7/8,false)
+        if z>2.0 {
+            let a2=wave*2.0+a
+            let r=(0.37+0.058*std.f64.sin(a2))*z
+            la_oval(mut g,d,crown,r*0.81,r*0.73,frost,flow.water/3)
+            la_oval(mut g,d,base,r,r*0.64,rim,flow.water/2)
+        }
+    }
+}
+
+fn bcn_placa_activity(mut g:[u32],d:[u16],land:[u8],v:LaView,l:BasinLight,ref_z:f64,t:VegasTime,ms:i64) {
+    if g.len()!=1280*832 || d.len()!=g.len() || (land.len()!=0 && !bcn_material(land.len())) ||
+            !(v.zoom>=0.13 && v.zoom<=32.0) {return}
+    let p=PlacaView{v:v,ref_z:ref_z}
+    if !placa_visible(p,land) {return}
+    placa_visitors(mut g,d,p,land,l,t,ms)
+    let flow=placa_flow(t,ms)
+    if flow.water>0 {
+        for j in 0i32..2 {
+            let c=placa_twin(j)
+            if !bcn_in(placa_pin(p,land,c.x,c.y),5.5*v.zoom+2.0) {continue}
+            let site=bcn_lift(v,bcn_height(land,c.x,c.y)-ref_z)
+            placa_jets(mut g,d,site,l,c,flow,ms)
+        }
+    }
+}
