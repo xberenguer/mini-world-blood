@@ -17,7 +17,9 @@ The simulation applies that schedule from August 1, 2022, the end of the terrain
 
 [McCarthy](https://www.mccarthy.com/projects/topgolf-las-vegas) describes four levels and a 215-yard outfield. The [Las Vegas Sun](https://lasvegassun.com/news/2016/may/24/with-topgolf-las-vegas-open-for-business-how-to-pl/) counts eleven targets. The [published sport rules, page 4](https://www.sone.org/file_download/7df5ddee-11e7-4c2c-bb4f-4098d9c215a8#page=4) give the colors and far trench. [BizBash](https://www.bizbash.com/meetings/breaking-convention-extraordinary-meeting-venues-within-mgm-resorts-in-las-vegas) mentions the collection cart.
 
-The [model](../src/golfrange.blood) samples 17 central positions across the venue's 120 bays. Each shot starts behind the canopy, follows a gravity arc and bends slightly with the wind. Misses can roll on the turf. The cart takes two passes through the western gap every five minutes while its shadow follows the sun. The tee positions, weekend cadence, cart route, [brief ring flashes and enlarged traces](../src/golfrangeink.blood) are estimates. There is no live attendance or scoring feed.
+The [model](../src/golfrange.blood) samples 17 central positions across the venue's 120 bays. Each shot starts behind the canopy, follows a gravity arc and bends slightly with the wind. The cart takes two passes through the western gap every five minutes while its shadow follows the sun. The tee positions, weekend cadence, cart route, [brief ring flashes and shot paths](../src/golfrangeink.blood) are estimates. There is no live attendance or scoring feed.
+
+At the closest standard view a [42.67 mm ball](https://www.usga.org/equipment-standards/equipment-rules-2019/equipment-rules/part-4-rule-4.html) spans roughly 0.03 screen pixels. A single faint glint follows the ball, shared among at most four display pixels. It fades during the last 180 milliseconds. Only the target registers the hit. The cart and rings have their own lighting.
 
 The ten rings keep their different colors. Their strongest strokes
 blend with the underlying grass at up to 133/256 after dark and

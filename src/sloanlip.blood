@@ -1,0 +1,54 @@
+namespace projector
+
+// At an odd native pan the last interpolated row has half a regional
+// source sample. The other half is missing because i15_visible requires
+// BOTH survey words, and row 3200 is already off its plate. Carry only
+// the current pass across that one row. No extra trip or clock query.
+@derive(Copy)
+struct SloanLip {
+    phase:i64=0,side:i32=0,car:SouthCar=SouthCar{}
+    p:RoadPoint=RoadPoint{x:0.0,y:0.0,dx:0.0,dy:0.0}
+}
+
+fn sloan_note(mut book:SloanBook,phase:i64,side:i32,p:RoadPoint,car:SouthCar) {
+    if std.f64.abs(p.y-3199.5)>3.5 || book.size>=4 {return}
+    // At most one matched car per direction per dial phase here.
+    for k in 0u64..book.size {
+        if book.lips[k].phase==phase && book.lips[k].car.ticket==car.ticket {return}
+    }
+    book.lips[book.size]=SloanLip{phase:phase,side:side,p:p,car:car}
+    book.size+=1
+}
+
+fn sloan_half(mut out:[u32],mut marks:[u64],pan:Pan,route:[u32],book:SloanBook,phase:i64,day:i32) {
+    if pan.y%2==0 || pan.road_backdrop || !pan.valley || !book.enabled || book.size==0 ||
+            out.len()!=1280*832 || route.len()!=2*I15_JOIN_ROWS {return}
+    let y=3199-pan.y/2
+    if y<0 || y>=832 {return}
+    let row=pan
+    row.y-=1
+    for i in 0u64..book.size {
+        let lip=book.lips[i]
+        if lip.phase!=phase {continue}
+        let p=lip.p
+        let start=lip.side.to_u64()*I15_JOIN_ROWS
+        let line=route[start..start+I15_JOIN_ROWS]
+        let dx=std.f64.round(p.dx*16.0).to_i32()
+        let dy=std.f64.round(p.dy*16.0).to_i32()
+        let cx=std.f64.round(p.x*16.0).to_i32()-pan.x*8
+        let v=3199*16-std.f64.round(p.y*16.0).to_i32()
+        let ink=road_ink(lip.car,dy,day,true)
+        for x in std.num.max(0,(cx-54)/16)..std.num.min(1280,(cx+54)/16+1) {
+            let power=i15_cover_power(line,row,x,y)/2
+            if power<=0 {continue}
+            let u=16*x-cx
+            let a=(u*dx+v*dy)/16
+            let b=(v*dx-u*dy)/16
+            let (nose,back)=road_ends(a,b,ink.nose_at)
+            if nose>=1480 && back>=1320 {continue}
+            let k=(1280*y+x).to_u64()
+            out[k]=road_sample(out[k],ink,a,b,b*b,nose,back,day,power)
+            if marks.len()==832 {marks[y.to_u64()]=marks[y.to_u64()]|(1u64<<(x.to_u64()/20))}
+        }
+    }
+}

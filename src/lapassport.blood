@@ -1,0 +1,156 @@
+namespace projector
+
+// North-west along the one-way Queens Highway. +y is to the driver's
+// left, origin is LBT stop 2514. See docs/la/PASSPORT.md for the feed,
+// closure exceptions, surveyed extent and modeled passenger movements.
+priv fn passport_axis()->PortAxis {
+    PortAxis{e:4205.082614,n: -33406.643595,de: -0.91300871,dn:0.40794006,
+        length:0.0,ident:0,width:0.0,start:0,tag:0}
+}
+
+// Only the accepted LRS1 edition has this unassigned link. The loader
+// checks the full digest. Check the local address too, never rescan the
+// public map with every frame. A second traffic graph owns its own cars.
+priv fn passport_visible(v:LaView,roads:[u8],public:bool)->bool {
+    if !public || !std.f64.is_finite(v.zoom) || v.zoom<=0.23 || v.zoom>48.0 {return false}
+    let q=passport_axis()
+    if !grand_in(la_xy(v,q.e,q.n,0.0),68.0*v.zoom+6.0) {return false}
+    let i=LA_REGIONAL_START+123277*6
+    la_regional_road_header(roads) && std.bytes.load_u32_le(roads,i)==0xddb5d2ba &&
+        basin_pair(roads,i+4)==0x0ccc
+}
+
+@derive(Copy)
+struct PassportCall {
+    service:i32=0,trip:i32=0,elapsed:i64=0,id:i32=0
+}
+
+// Service exceptions on top of static GTFS. Do not silently repeat
+// this edition after the last service date. 1 stops, 2/3 pass through.
+priv fn passport_service(t:VegasTime)->i32 {
+    let date=t.year*10000+t.month*100+t.day
+    if date<20260823 || date>20270206 || date==20261225 || date==20270101 ||
+            date==20261120 || date==20261121 || (date==20261011 && t.hour<16) {return 0}
+    if t.weekday==5 {1}
+    else if t.weekday==6 || date==20270118 {2}
+    else if t.weekday==0 {3}
+    else {0}
+}
+
+// Departures from 4099, in Pacific minutes. Through service skips the
+// intermediate stop, interpolate along the operator's shape distances.
+priv fn passport_depart(i:i32)->i32 {
+    if i==0 {405} else if i==1 {464} else if i==31 {1390} else {430+30*i}
+}
+
+priv fn passport_seconds(service:i32,i:i32)->i32 {
+    if service==1 {
+        if i<6 {31} else if i<13 || i>=26 {34} else {38}
+    } else if service==2 {
+        if i<6 || i==31 {59} else if i<8 || i>=26 {66}
+        else if i<12 || i>=21 {72} else {79}
+    } else {
+        if i<2 {52} else if i<8 || i>=28 {59} else if i<12 || i>=24 {66}
+        else if i<21 {79} else {72}
+    }
+}
+
+priv fn passport_offset(service:i32,i:i32)->i64 {
+    let millis=passport_seconds(service,i).to_i64()*1000
+    if service==1 {millis} else {(millis*170+163)/326}
+}
+
+priv fn passport_call(ms:i64)->PassportCall {
+    if ms<1787468400000 || ms>=1801987200000 {return PassportCall{}}
+    let t=la_date(ms)
+    let service=passport_service(t)
+    if service==0 {return PassportCall{}}
+    let minute=t.hour*60+t.minute
+    let slot=if minute<440 {0i32} else if minute<480 {1}
+        else if minute>1360 {31} else {(minute-415)/30}
+    let since=((minute-passport_depart(slot))*60+t.second).to_i64()*1000+ms%1000
+    let dt=since-passport_offset(service,slot)
+    if dt< -60000 || dt>34000 {return PassportCall{}}
+    PassportCall{service:service,trip:slot,elapsed:dt,id:(t.month*31+t.day)*32+slot}
+}
+
+// Integral of a smooth speed ramp. Distance, speed and acceleration
+// agree on both joins. GTFS assigns a single interpolated time to 2514.
+// Center a short local hold on that instant, preserve the outer times.
+priv fn passport_distance(seconds:f64,ramp:f64,speed:f64)->f64 {
+    let u=std.f64.clamp(seconds/ramp,0.0,1.0)
+    speed*(ramp*u*u*u*(1.0-0.5*u)+std.f64.max(0.0,seconds-ramp))
+}
+
+priv fn passport_chain(c:PassportCall)->f64 {
+    let t=c.elapsed.to_f64()*0.001
+    let duration=passport_seconds(c.service,c.trip).to_f64()
+    if c.service!=1 {return t*524.646144/duration}
+    if t<=0.0 {return -5.10-passport_distance( -t-3.5,9.0,273.58848/(duration-8.0))}
+    let onward=if c.trip<6 {28.0f64} else if c.trip<13 || c.trip>=26 {32.0} else {34.0}
+    -5.10+passport_distance(t-3.5,10.0,251.057664/(onward-8.5))
+}
+
+// The GTFS shape lies near the center of the paved width. Track to its
+// right within the measured clear swath past the centerline returns and
+// the toll approach. Friday pulls farther right alongside the curb.
+priv fn passport_side(x:f64,stop:bool)->f64 {
+    let through=3.74+0.36*la_101_taper((x+149.0)/51.0)-
+        1.74*la_101_taper((x+98.0)/67.0)-0.18*la_101_taper((x+10.0)/81.0)
+    if !stop {return through}
+    let edge=la_101_taper((x+60.0)/54.9)*(1.0-la_101_taper((x+5.10)/70.0))
+    through-(through+0.82)*edge
+}
+
+priv fn passport_pose(c:PassportCall)->PortRailLoad {
+    let x=passport_chain(c)
+    let stop=c.service==1
+    let slope=(passport_side(x+0.5,stop)-passport_side(x-0.5,stop))
+    let u=1.0/std.f64.sqrt(1.0+slope*slope)
+    PortRailLoad{x:x,y:passport_side(x,stop),z:0.0,u:u,w:slope*u}
+}
+
+// Keep either end clear of the toll plaza and the unsurveyed lot turn.
+priv fn passport_edge(x:f64)->f64 {
+    la_101_taper((x+138.0)/32.0)*la_101_taper((94.0-x)/26.0)
+}
+
+priv fn passport_door(c:PassportCall)->f64 {
+    if c.service!=1 {return 0.0}
+    let time=std.f64.abs(c.elapsed.to_f64())
+    la_101_taper((3420.0-time)/510.0)
+}
+
+@derive(Copy)
+struct PassportRider {
+    x:f64=0.0,y:f64=0.0,u:f64=1.0,w:f64=0.0,stride:f64=0.0,fade:f64=0.0
+}
+
+// One member of the small Friday queue uses the marked crossing. Clear
+// the near edge of the street before the door opens. All the actors are
+// evaluated directly from the dated call, including on reverse scrubs.
+priv fn passport_rider(c:PassportCall,j:i32)->PassportRider {
+    let count=2+c.id%2
+    if c.service!=1 || j<0 || j>=count {return PassportRider{}}
+    let t=c.elapsed.to_f64()*0.001
+    let x0=0.40+j.to_f64()*0.94
+    let last=j==count-1
+    let loading=std.f64.max(0.0,t+2.82)*1.12
+    let waiting=if last {la_101_taper((t+24.5)/2.7)} else {la_101_taper((t+58.0-j.to_f64()*9.0)/5.0)}
+    if last && t< -7.25 {
+        let across=std.f64.clamp((t+22.0)/14.75,0.0,1.0)
+        let turn=std.f64.clamp((t+7.80)/0.55,0.0,1.0)
+        let angle=1.5707963268*turn
+        return PassportRider{x:4.45,y:14.74-18.88*across,u: -std.f64.sin(angle),
+            w: -std.f64.cos(angle),stride:std.f64.sin(across*77.0)*0.76,fade:waiting}
+    }
+    let walk=if last {std.f64.max(0.0,4.45-x0-(t+7.25)*1.12)} else {0.0f64}
+    let side=x0+0.15
+    let next=std.f64.max(0.0,loading-side)
+    let angle=1.5707963268*la_101_taper((loading-side+0.30)/0.60)
+    let gait=if walk>0.0 || loading>0.0 {0.75f64} else {0.0}
+    let fade=waiting*la_101_taper((2.12-next)/0.53)
+    PassportRider{x: -0.15+std.f64.max(0.0,side-loading)+walk,y: -4.14+next,
+        u: -std.f64.cos(angle),w:std.f64.sin(angle),
+        stride:gait*std.f64.sin((loading-walk)*4.18),fade:fade}
+}

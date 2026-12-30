@@ -3,19 +3,35 @@ namespace projector
 // Verified VNH1 geometry. The paired local legs stop at the boundary
 // with a separately owned service. Neither the road name, source IDs,
 // people nor a table of timed departures is stored in this file.
-const HOME_FILE:u64=46854660
-const HOME_POINTS:u64=1997712
-const HOME_PAIRS:u64=49942
+const HOME_FILE:u64=47032504
+const HOME_POINTS:u64=2008672
+const HOME_PAIRS:u64=50216
 const HOME_MAX_MS:i64=601901
-const HOME_PACK_CRC:u32=0xb0ae8d96
+const HOME_PACK_CRC:u32=0x9e27dc99
+const HOME_PARENT_FILE:u64=46854660
+const HOME_PARENT_CRC:u32=0xb0ae8d96
+const HOME_PARENT_PAIRS:u64=49942
+
+// Use only the two curated editions. Never address the point table
+// from an untrusted offset, even before the content check succeeds.
+@inline
+fn home_pairs(data:[u8])->u64 {
+    if data.len()==HOME_PARENT_FILE {HOME_PARENT_PAIRS} else {HOME_PAIRS}
+}
+
+@inline
+fn home_point_base(data:[u8])->u64 {32+40*home_pairs(data)}
+
+fn home_sized(data:[u8])->bool {data.len()==HOME_FILE || data.len()==HOME_PARENT_FILE}
 
 @derive(Copy,Eq)
 struct HomeLeg {first:u64=0,last:u64=0}
 
 fn home_leg(data:[u8],r:u64,back:bool)->HomeLeg {
     let at=32+40*r+(if back {4u64} else {0})
-    HomeLeg{first:HOME_POINTS+12*std.bytes.load_u32_le(data,at).to_u64(),
-        last:HOME_POINTS+12*std.bytes.load_u32_le(data,at+4).to_u64()-12}
+    let base=home_point_base(data)
+    HomeLeg{first:base+12*std.bytes.load_u32_le(data,at).to_u64(),
+        last:base+12*std.bytes.load_u32_le(data,at+4).to_u64()-12}
 }
 
 @inline
@@ -24,28 +40,32 @@ fn home_mark_time(data:[u8],at:u64)->i64 {
 }
 
 fn home_valid(data:[u8])->bool {
-    if data.len()!=HOME_FILE || data[0]!=86 || data[1]!=78 || data[2]!=72 || data[3]!=49 ||
-        std.bytes.load_u32_le(data,4).to_u64()!=HOME_PAIRS ||
-        std.bytes.load_u32_le(data,8).to_u64()*12+HOME_POINTS!=HOME_FILE ||
-        std.bytes.load_u32_le(data,12).to_u64()!=HOME_POINTS ||
+    let parent=data.len()==HOME_PARENT_FILE
+    let count=home_pairs(data)
+    let base=home_point_base(data)
+    let check=if parent {HOME_PARENT_CRC} else {HOME_PACK_CRC}
+    if !home_sized(data) || data[0]!=86 || data[1]!=78 || data[2]!=72 || data[3]!=49 ||
+        std.bytes.load_u32_le(data,4).to_u64()!=count ||
+        std.bytes.load_u32_le(data,8).to_u64()*12+base!=data.len() ||
+        std.bytes.load_u32_le(data,12).to_u64()!=base ||
         std.bytes.load_u32_le(data,16).to_i64()!=HOME_MAX_MS ||
         std.bytes.load_u32_le(data,24)!=40 || std.bytes.load_u32_le(data,28)!=12 {return false}
-    if std.hash.crc32c(data)!=HOME_PACK_CRC {return false}
-    let off=HOME_POINTS
+    if std.hash.crc32c(data)!=check {return false}
+    let off=base
     let total=0u64
-    for i in 0u64..HOME_PAIRS {
+    for i in 0u64..count {
         let record=32+40*i
         let mass=std.bytes.load_u32_le(data,record+28).to_u64()
         if mass==0 || mass>2000000 || std.bytes.load_u32_le(data,record+36)>7 {return false}
         total+=mass
         for back in [false,true] {
             let a=home_leg(data,i,back)
-            if a.first!=off || a.last<=off || a.last>HOME_FILE-12 ||
+            if a.first!=off || a.last<=off || a.last>data.len()-12 ||
                 home_mark_time(data,a.first)!=0 || home_mark_time(data,a.last)>HOME_MAX_MS {return false}
             off=a.last+12
         }
     }
-    off==HOME_FILE && total==std.bytes.load_u32_le(data,20).to_u64()
+    off==data.len() && total==std.bytes.load_u32_le(data,20).to_u64()
 }
 
 @derive(Copy)

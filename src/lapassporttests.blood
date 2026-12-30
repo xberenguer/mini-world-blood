@@ -1,0 +1,148 @@
+namespace projector
+
+test "LA Passport follows the full local calendar, Friday pickup and detours" {
+    let through=0i32
+    let stops=0i32
+    // Start each civil date from 20:00 UTC (local noon or 13:00).
+    for d in 0i64..168 {
+        let noon=1787515200000i64+d*86400000
+        let t=la_date(noon)
+        let midnight=noon-t.hour.to_i64()*3600000
+        for i in 0i32..32 {
+            let start=midnight+passport_depart(i).to_i64()*60000
+            let c=passport_call(start+34000)
+            if c.service==0 {continue}
+            let pick=start+passport_offset(c.service,i)
+            let exact=passport_call(pick)
+            assert exact.service==c.service && exact.trip==i && exact.elapsed==0
+            assert passport_call(pick-60000).elapsed== -60000
+            assert passport_call(pick+34000).elapsed==34000
+            if c.service==1 {stops+=1} else {through+=1}
+        }
+    }
+    assert stops==672 && through==1518
+    for absent in [1787425834000i64,1791745834000,1795205434000,1795291834000,
+            1798229434000,1798834234000,1802031034000,1797625834000] {
+        assert passport_call(absent).service==0
+    }
+    assert passport_call(1787512234000).service==3
+    assert passport_call(1791760238000).service==3
+    assert passport_call(1793563834000).service==3
+    assert passport_call(1797624634000).elapsed==0 && passport_call(1797624634000).service==1
+    assert passport_call(1797639038000).elapsed==0 && passport_call(1797639038000).service==1
+    assert passport_call(1797711034000).service==2
+    assert passport_call(1800303034000).service==2 && passport_call(1801944634000).service==2
+}
+
+test "LA Passport has one-way progress and a bounded clear curb through every speed band" {
+    for service in 1i32..=3 {
+        for trip in [0i32,7,10,13,23,27,31] {
+            let c=PassportCall{service:service,trip:trip,elapsed: -32000}
+            let prev=passport_pose(c)
+            for i in -639i64..=640 {
+                c.elapsed=i*50
+                let a=passport_pose(c)
+                let dx=a.x-prev.x
+                let dy=a.y-prev.y
+                assert dx>=0.0 && dx*dx+dy*dy<0.44
+                assert a.u*prev.u+a.w*prev.w>0.99975
+                if passport_edge(a.x)>0.0 {
+                    let radius=6.13*std.f64.abs(a.w)+1.30*a.u
+                    assert a.y-radius> -2.94 && a.y+radius<13.0
+                    if a.x> -17.10 {assert a.y+radius<4.11}
+                    if service>1 {assert dx>0.31 && a.y>2.16 && passport_door(c)==0.0}
+                }
+                if passport_door(c)>0.0 {
+                    assert dx==0.0 && dy==0.0 && a.x+6.13<2.75
+                }
+                prev=a
+            }
+            assert passport_edge( -138.0)==0.0 && passport_edge(94.0)==0.0
+            assert passport_edge(prev.x)==0.0
+        }
+    }
+}
+
+test "LA Passport queues clear the marked crossing before boarding at the stationary bus" {
+    for id in [42i32,43] {
+        let c=PassportCall{service:1,trip:10,id:id}
+        for i in -1200i64..=120 {
+            c.elapsed=i*50
+            let a=passport_pose(c)
+            for j in 0i32..3 {
+                let b=passport_rider(c,j)
+                if b.fade<=0.0 {continue}
+                if b.y>= -3.2 && b.y<=13.45 {
+                    if b.x>3.0 {assert b.x==4.45 && a.x+6.4<2.75}
+                    else {assert passport_door(c)>0.99 && b.x== -0.15 && b.y< -2.0}
+                }
+                let older=c
+                older.elapsed-=50
+                let old=passport_rider(older,j)
+                let dx=b.x-old.x
+                let dy=b.y-old.y
+                if old.fade>0.0 {assert dx*dx+dy*dy<0.0042}
+                for k in 0i32..j {
+                    let r=passport_rider(c,k)
+                    let u=b.x-r.x
+                    let w=b.y-r.y
+                    if r.fade>0.0 {assert u*u+w*w>0.41}
+                }
+            }
+        }
+        c.service=2
+        c.elapsed=0
+        assert passport_rider(c,0).fade==0.0 && passport_door(c)==0.0
+    }
+}
+
+test "LA Passport needs its public link, obeys depth and reproduces a reverse seek in ASCII" {
+    let roads=Vec.filled(LA_REGIONAL_ROAD_BYTES,0u8)
+    let q=passport_axis()
+    let v=LaView{east:q.e,north:q.n,zoom:32.0}
+    let time=1797624634000i64
+    let sun=la_camera_sun(time,v)
+    let wet=LaWetness{}
+    let g=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(g.len(),0u16)
+    assert !passport_visible(v,roads,true)
+    let header=[0x3153524cu32,32611,2026,320000,3712000,448000,3808000,
+        4000,32,24,6,6,2,883534,18500,20240703]
+    for i in 0u64..header.len() {std.bytes.store_u32_le_slice(mut roads,i*4,header[i])}
+    let at=LA_REGIONAL_START+123277*6
+    std.bytes.store_u32_le_slice(mut roads,at,0xddb5d2ba)
+    assert !passport_visible(v,roads,true)
+    std.bytes.store_u32_le_slice(mut roads,at+4,0x0ccc)
+    assert passport_visible(v,roads,true) && !passport_visible(v,roads[..at],true)
+    assert !passport_visible(LaView{zoom:32.0},roads,true)
+    assert !passport_visible(LaView{east:q.e,north:q.n,zoom:0.22},roads,true)
+    la_passport_ground(mut g,d,v,sun,wet,roads,false)
+    assert la_passport(mut g,d,v,sun,time,wet,roads,false)==0
+    assert la_passport(mut g,d,v,sun,1798229434000,wet,roads,true)==0
+    assert la_passport(mut g,d[..20],v,sun,time,wet,roads,true)==0
+    for i in 0u64..d.len() {assert g[i]==0;d[i]=65535}
+    la_passport_ground(mut g,d,v,sun,wet,roads,true)
+    assert la_passport(mut g,d,v,sun,time,wet,roads,true)>0
+    for i in 0u64..d.len() {assert g[i]==0;d[i]=0}
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let old=0u64
+    for t in [time,time-13800,time+7200,1797657034000,1797711034000,time] {
+        for i in 0u64..g.len() {g[i]=0}
+        let l=la_camera_sun(t,v)
+        let rain=if t==1797657034000 {la_wetness(1.0,0.8)} else {wet}
+        la_passport_ground(mut g,d,v,l,rain,roads,true)
+        let actors=la_passport(mut g,d,v,l,t,rain,roads,true)
+        if t==time-13800 {assert actors>=2}
+        else if t==1797711034000 {assert actors==1}
+        else {assert actors>0}
+        assert project(mut pixels,g,mut keys,mut tiles)>0 && ascii_frame(pixels)
+        let code=0u64
+        for i in 0u64..g.len() {code+=(1+i%997)*g[i].to_u64()}
+        if t==time {
+            if old>0 {assert old==code}
+            old=code
+        } else {assert code!=old}
+    }
+}

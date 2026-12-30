@@ -1,0 +1,173 @@
+namespace projector
+
+// Synthetic stock, Clark County. No names, plates, owner records or
+// observed journeys. DMV controls the size of the register. ACS vehicle
+// availability assigns access within it, never a second fleet. See
+// docs/VEHICLES.md for the reference dates and allocation assumptions.
+const COUNTY_AUTO:i32=1307826
+const COUNTY_TRUCK:i32=303651
+const COUNTY_TRAILER:i32=62934
+const COUNTY_MOTORCYCLE:i32=37773
+const COUNTY_MOPED:i32=6826
+const COUNTY_OFFROAD:i32=14021
+const COUNTY_CAMPER:i32=15310
+const COUNTY_ROAD:i32=COUNTY_AUTO+COUNTY_TRUCK
+const COUNTY_POWERED:i32=COUNTY_ROAD+COUNTY_MOTORCYCLE+COUNTY_MOPED
+const COUNTY_TOTAL:i32=COUNTY_POWERED+COUNTY_TRAILER+COUNTY_OFFROAD+COUNTY_CAMPER
+const COUNTY_ACCESS:i32=1577300
+const COUNTY_TAXIS:i32=TAXI_SERVICES
+const COUNTY_WORK:i32=COUNTY_ROAD-COUNTY_ACCESS-COUNTY_TAXIS
+const COUNTY_PICKUPS:i32=COUNTY_TRUCK-COUNTY_WORK
+const COUNTY_SEPARATE:i32=536870912
+
+@derive(Copy,Eq)
+enum CountyClass { Missing, AutoRV, TruckVanBus, Motorcycle, Moped, UtilityTrailer, OffRoad, TravelTrailer }
+
+@derive(Copy,Eq)
+enum CountyUse { Unassigned, Household, Commercial, Taxi, LocalBus, SchoolBus, Charter,
+    Refuse, Freight, Tractor, PersonalTravel, Towable, Recreation }
+
+@derive(Copy,Eq)
+struct CountyVehicle {
+    // Key is the persistent, sparse vehicle ID used in road bookings.
+    // Number is a one-based dense inventory index for this edition.
+    key:i32=0,number:i32=0,home:i32=0,holder:i32=0,person:i32=0
+    category:CountyClass=CountyClass.Missing,work:CountyUse=CountyUse.Unassigned
+    duty:i32= -1,road:i32=0
+}
+
+struct CountyRegister {
+    // One prefix per synthetic home. Parked vehicles need no per-frame
+    // update. This index includes the reserved Meadows and Sphere homes.
+    first:Vec<i32>=Vec.filled(0,0i32)
+    areas:Vec<u8>=Vec.filled(0,0u8)
+    // Only offline registration queries open a second copy.
+    outside:Vec<u8>=Vec.filled(0,0u8)
+    cuts:CountyCuts=CountyCuts{}
+    // One reversible map for the six shared through lanes.
+    roads:Vec<i32>=Vec.filled(0,0i32)
+    routes:Vec<i32>=Vec.filled(0,0i32)
+    lower:i32=0
+}
+
+// B08201 groups four or more vehicles into one slot. Identify those
+// households by their original rank without reassigning anyone else's
+// car. B25044 counts 19,377 with five or more. Put the excess above
+// five into a sixth slot to preserve the B25046 aggregate. The split
+// among these households is synthetic. 37121 is coprime to 59861.
+fn county_car_count(h:Household)->i32 {
+    if h.id<HOUSEHOLD_BASE || h.id>=HOUSEHOLD_BASE+HOUSEHOLD_COUNT*16 {return 0}
+    if h.cars!=4 {return h.cars}
+    let p=household_rank((h.id-HOUSEHOLD_BASE)/16)
+    let rank=if p<254362 {p-252556}
+        else if p<556795 {p-549337+1806}
+        else if p<689221 {p-680677+9264}
+        else {p-851325+17808}
+    let n=(rank.to_i64()*37121+989)%59861
+    if n<6308 {6} else if n<19377 {5} else {4}
+}
+
+// Offset 12 remains the home. Additional cars take two previously
+// unassigned offsets. They do not displace existing local reservations.
+fn county_car_key(h:Household,slot:i32)->i32 {
+    if slot<0 || slot>=county_car_count(h) {return 0}
+    if slot<4 {h.id+8+slot} else {h.id+9+slot}
+}
+
+fn county_slot(h:Household,key:i32)->i32 {
+    let k=key-h.id
+    if k>=8 && k<12 {k-8} else if k==13 || k==14 {k-9} else { -1}
+}
+
+fn county_register()->CountyRegister {
+    let r=CountyRegister{first:Vec.filled(HOUSEHOLD_COUNT.to_u64()+1,0i32)}
+    let n=0i32
+    for i in 0i32..HOUSEHOLD_COUNT {
+        n+=county_car_count(household(i))
+        r.first[i.to_u64()+1]=n
+    }
+    if n!=COUNTY_ACCESS || !county_link_freeway(mut r) {return CountyRegister{}}
+    r
+}
+
+fn county_enrolled(r:CountyRegister)->bool {
+    r.first.len()==HOUSEHOLD_COUNT.to_u64()+1 && r.first[0]==0 && r.first[HOUSEHOLD_COUNT.to_u64()]==COUNTY_ACCESS
+}
+
+priv fn county_personal(r:CountyRegister,index:i32,slot:i32)->CountyVehicle {
+    let h=household(index)
+    let key=county_car_key(h,slot)
+    if key==0 {return CountyVehicle{}}
+    let j=r.first[index.to_u64()]+slot
+    // A permutation preserves the exact class margins independently of
+    // household size and neighborhood. 712871 and 1577300 are coprime.
+    let k=((j.to_i64()*712871+114407)%COUNTY_ACCESS.to_i64()).to_i32()
+    let truck=k<COUNTY_PICKUPS
+    let driver=if slot<h.drivers {slot} else {slot%h.drivers}
+    let v=CountyVehicle{key:key,number:j+1,home:h.home,holder:h.id,person:household_person(h,driver),
+        category:if truck {CountyClass.TruckVanBus} else {CountyClass.AutoRV},work:.Household}
+    // The HA 212 projection is a mix proxy, not a second registration
+    // count. Mixed-use vans retain their home and their usual driver.
+    if k<67797 {v.work=.Commercial;v.duty=k}
+    v.road=county_road_for(r,v.number)
+    v
+}
+
+priv fn county_other(n:i32)->CountyVehicle {
+    if n<COUNTY_ACCESS || n>=COUNTY_TOTAL {return CountyVehicle{}}
+    let j=n-COUNTY_ACCESS
+    let key=COUNTY_SEPARATE+j
+    let v=CountyVehicle{number:n+1,key:key,category:.AutoRV,work:.Taxi,duty:j}
+    if j<COUNTY_TAXIS {return v}
+    if n<COUNTY_ROAD {
+        v.category=.TruckVanBus
+        let k=j-COUNTY_TAXIS
+        if k<856 {v.work=.LocalBus;v.duty=k}
+        else if k<3081 {v.work=.SchoolBus;v.duty=k-856}
+        else if k<3506 {v.work=.Charter;v.duty=k-3081}
+        else if k<4218 {v.work=.Refuse;v.duty=k-3506}
+        else if k<17465 {v.work=.Tractor;v.duty=k-4218}
+        else {v.work=.Freight;v.duty=k-17465}
+        return v
+    }
+    // Powered two-wheelers, off-road equipment and trailers have
+    // distinct identities. A trailer never starts a trip on its own.
+    let k=n-COUNTY_ROAD
+    let h=household(((k.to_i64()*712871+33713)%HOUSEHOLD_COUNT.to_i64()).to_i32())
+    v.home=h.home
+    v.holder=h.id
+    v.person=household_person(h,0)
+    v.duty=k
+    v.work=.PersonalTravel
+    if k<COUNTY_MOTORCYCLE {v.category=.Motorcycle;v.person=household_person(h,h.drivers-1)}
+    else if n<COUNTY_POWERED {v.category=.Moped}
+    else if n<COUNTY_POWERED+COUNTY_TRAILER {v.category=.UtilityTrailer;v.work=.Towable}
+    else if n<COUNTY_TOTAL-COUNTY_CAMPER {v.category=.OffRoad;v.work=.Recreation}
+    else {v.category=.TravelTrailer;v.work=.Towable}
+    v
+}
+
+fn county_by_number(r:CountyRegister,number:i32)->CountyVehicle {
+    if number<1 || number>COUNTY_TOTAL || !county_enrolled(r) {return CountyVehicle{}}
+    let n=number-1
+    if n>=COUNTY_ACCESS {return county_numbered_other(r,n)}
+    let lo=0i32
+    let hi=HOUSEHOLD_COUNT
+    while hi-lo>1 {
+        let m=(lo+hi)/2
+        if r.first[m.to_u64()]<=n {lo=m} else {hi=m}
+    }
+    county_personal(r,lo,n-r.first[lo.to_u64()])
+}
+
+fn county_by_key(r:CountyRegister,key:i32)->CountyVehicle {
+    if key<HOUSEHOLD_BASE || !county_enrolled(r) {return CountyVehicle{}}
+    if key>=COUNTY_SEPARATE {
+        if key>=COUNTY_SEPARATE+(COUNTY_TOTAL-COUNTY_ACCESS) {return CountyVehicle{}}
+        return county_numbered_other(r,COUNTY_ACCESS+(key-COUNTY_SEPARATE))
+    }
+    let i=(key-HOUSEHOLD_BASE)/16
+    if i>=HOUSEHOLD_COUNT {return CountyVehicle{}}
+    let h=household(i)
+    county_personal(r,i,county_slot(h,key))
+}

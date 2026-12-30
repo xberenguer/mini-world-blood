@@ -1,0 +1,86 @@
+namespace projector
+
+// Outside centres already contribute every tap except wide_clip's hole.
+// An inside centre was entirely rejected by wide_emit. Its single pass
+// may therefore reach both maps, subject to the two ground receivers.
+fn rim_link_clip(c:WideClip,outside:bool)->WideClip {
+    if !outside {return WideClip{x0:c.x0,x1:c.x1,y0:c.y0,y1:c.y1}}
+    WideClip{x0:std.num.max(c.x0,c.a),x1:std.num.min(c.x1,c.b),
+        y0:std.num.max(c.y0,c.c),y1:std.num.min(c.y1,c.d)}
+}
+
+// Called immediately after wide_cars. Share the idle intervals and the
+// sparse distant admissions. Never advance the native phase cache here.
+fn rim_link_wide(mut field:[u32],mut work:WideCars,mut links:RimLinks,map:South,atlas:RidgeAtlas,
+        x:i32,y:i32,n:i32,phase:i64,t:VegasTime,level:i32) {
+    if phase<7200000 || n<=128 || n>REGION_FIT || level<0 || level>256 ||
+            field.len()!=1280*832 || work.gaps.len()!=(RIM_KNOTS-RIM_ROUTES)/32 {return}
+    let pad=8+n/32
+    let box=MapBox{left:VALLEY_TILE_LEFT+x/128-pad,top:VALLEY_TILE_TOP+y/128-pad,
+        right:VALLEY_TILE_LEFT+(x+1280*n)/128+pad,bottom:VALLEY_TILE_TOP+(y+832*n)/128+pad}
+    if !rim_links_ready(mut links,atlas.traffic,box) {return}
+    let v=wide_view(x,y,n,phase,t,level,wide_masks(atlas)!=0)
+    rim_link_start(mut work.incoming,Pan{},phase,RoadShade{})
+    work.bridge.taps.truncate(0)
+    for row in links.ranges {
+        if !rim_link_hit(row.box,box) {continue}
+        if wide_asleep(mut work.gaps,atlas.traffic,v,row.span.id.to_u64()) {continue}
+        wide_lane_to(mut work.bridge.taps,atlas,v,row.span,mut work.incoming)
+    }
+    let size=if city_housing_ready(map) {city_span_length(map.houses.len())} else {0u64}
+    let lots=atlas.basin.len()==BASIN_SIZE && lot_known_size(atlas.lots.len())
+    let extra=lots && atlas.lots.len()==lot_next_size() && infill_size(atlas.infill.len())
+    work.bridge.left=x
+    work.bridge.top=y
+    work.bridge.n=n
+    work.bridge.lens=v.motor
+    for item in work.incoming.cars {
+        let p=item.p
+        let outside=rim_open(std.f64.round(p.x).to_i32(),std.f64.round(p.y).to_i32())
+        let clip=rim_link_clip(v.clip,outside)
+        if clip.x0>=clip.x1 || clip.y0>=clip.y1 {continue}
+        work.bridge.lens.clip=clip
+        let city=home_receiver(p,false)
+        let edge=home_receiver(p,true)
+        if !item.raised {
+            if size!=0 {home_spans(mut city,map.houses[..size],40,n)}
+            else if extra {home_spans(mut city,atlas.infill,40,n)}
+            if outside || home_border(city,n) {
+                if lots {home_spans(mut edge,atlas.lots,lot_render_limit(atlas.lots.len()),n)}
+                if extra {home_spans(mut edge,atlas.infill,40,n)}
+            }
+        }
+        let _=home_join_mark(mut work.bridge,map,city,edge,atlas.basin,p,item.car,item.fade)
+    }
+    urban_paint(mut field,work.bridge.taps)
+}
+
+test "Wide VFO1 exterior and continuation partition every border tap exactly once" {
+    let outer=WideClip{x0:1,x1:1200,y0:2,y1:800,a:500,b:800,c:200,d:450}
+    let all=rim_link_clip(outer,false)
+    let inside=rim_link_clip(outer,true)
+    let one=Vec.with_capacity<WideTap>(4)
+    let pair=Vec.with_capacity<WideTap>(4)
+    let flux=WideFlux{a:139,r:251,g:107,b:63}
+    for i in 0i32..4 {
+        let x=if i==0 {499i32} else if i==1 {799} else {620}
+        let y=if i==2 {199i32} else if i==3 {449} else {311}
+        one.truncate(0)
+        pair.truncate(0)
+        wide_split(mut one,all,256*x+106,256*y+172,flux)
+        wide_split(mut pair,outer,256*x+106,256*y+172,flux)
+        assert pair.len()==2
+        wide_split(mut pair,inside,256*x+106,256*y+172,flux)
+        assert one.len()==4 && pair.len()==4
+        for tap in one {
+            let count=0i32
+            for t in pair {
+                if t.at==tap.at && t.keep==tap.keep && t.add==tap.add {count+=1}
+            }
+            assert count==1
+        }
+    }
+    wide_tap(mut pair,all,0,799,flux)
+    wide_tap(mut pair,inside,1200,799,flux)
+    assert pair.len()==4
+}

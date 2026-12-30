@@ -1,0 +1,87 @@
+namespace projector
+
+// The command accepts only explicit, dated household offers. No road
+// alias, taxi ID, company name or inferred van shift is an input.
+test "County stock accepts a dated window and rejects implicit service or aliased IDs" {
+    let q=county_offer_arg(["--service","hail","9032744","9032737","20816","28800","3600"])
+    assert q==CountyOffer{car:9032744,person:9032737,day:20816,depart:28800,span:3600,role:.RideHail}
+    let v=county_offer_arg(["--service","van","9032936","9032929","20816"])
+    assert v.role==.WorkVan && v.depart== -1 && v.span==0
+    assert county_offer_arg(["--service","van","9032936","9032929","20816","0","1"]).role==.Off
+    assert county_offer_arg(["--service","hail","20264678","9032737","20816","0","1"]).role==.Off
+    assert county_offer_arg(["--service","hail","9032744","9032737","20816","86400","1"]).role==.Off
+    assert county_offer_arg(["--service","taxi","9032744","9032737","20816","0","60"]).role==.Off
+    assert county_offer_arg(["--service","delivery"]).role==.Off
+}
+
+test "County stock counts one overnight service inside work and one carry across midnight" {
+    let f=HomeFleet{reg:CountyRegister{lower:882650,routes:Vec.filled(5,0i32)}}
+    let v=CountyVehicle{key:9047517,number:882655,home:9047516,holder:9047504,
+        person:9047509,work:.Household,category:.AutoRV}
+    let r=county_offer_arg(["--service","delivery","9047517","9047509","20816","82800","43200"])
+    let q=county_service_plan(f.reg,COUNTY_ROAD_START,v,r)
+    let b=CountyServiceBook{}
+    assert county_service_append(mut b,COUNTY_ROAD_START,q)
+    assert q.begin==1798614000000 && q.end==1798657200000
+    let midnight=1798617600000i64
+    for ms in [q.begin,midnight-1,midnight,q.end-1,q.end,midnight] {
+        let t=CountyInstant{ms:ms,first:COUNTY_ROAD_START,dates:county_dates(ms)}
+        let day=county_commitments(b,t,0)
+        assert day==county_commitments(b,t,v.key)
+        assert county_commitments(b,t,v.key-1)==CountyCommitments{}
+        assert day.starts+day.carry==1 && (day.starts==1)==(ms<midnight)
+        let s=county_service_position(f,t,v,b)
+        let n=CountyCounts{}
+        county_booked(mut n,v,s)
+        assert n.calendar+n.home==1 && n.jobs==day.active && n.delivery==day.active
+        if ms==q.end {
+            assert s.role==.Off && s.position.state==.Home && day.active==0
+        } else {
+            let p=s.position
+            assert s.role==.PassengerDelivery && day.active==1 && p.person==v.person
+            assert p.state==.Calendar && p.place==0 && p.pass==0 && p.route==0
+        }
+    }
+}
+
+test "County stock keeps both lone I-15 visits off the missing leg" {
+    let f=HomeFleet{}
+    let b=CountyServiceBook{}
+    for back in [false,true] {
+        let i=if back {840826i32} else {684577}
+        let h=household(i)
+        let v=CountyVehicle{key:h.id+8,number:if back {1484515i32} else {1208640},
+            holder:h.id,home:h.home,person:h.id+1,work:.Household,category:.AutoRV,
+            road:if back {20264678i32} else {20468950}}
+        let a=if back {1798531896000i64} else {1798556951304}
+        let z=if back {1798564096132i64} else {1798589153333}
+        for ms in [a,z-1,a-1,z,a] {
+            let t=CountyInstant{first:COUNTY_ROAD_START,ms:ms}
+            let s=county_service_position(f,t,v,b)
+            let p=s.position
+            assert s.role==.Off
+            if ms>=a && ms<z {
+                assert p.state==.Outside && p.journey==.Away && p.begin==a && p.end==z
+                assert p.person==v.person && p.place==0 && p.route==0 && p.pass==0
+            } else if (ms==z)==back {
+                assert p.state==.Freeway && p.pass!=0
+                assert p.journey==(if back {CountyJourney.Returning} else {CountyJourney.Outbound})
+            } else {assert p.state==.Home && p.person==0}
+        }
+    }
+}
+
+test "County stock preserves the taxi boarding, ride, drop, empty and idle boundaries" {
+    let v=CountyVehicle{key:COUNTY_SEPARATE+2,number:COUNTY_ACCESS+3,work:.Taxi,duty:2,category:.AutoRV}
+    let times=[1798790259374i64,1798790259375,1798790335375,1798791518375,1798791558375,1798792008375]
+    let phases=[CountyState.TaxiWait,CountyState.TaxiBoard,CountyState.TaxiPassenger,
+        CountyState.TaxiDrop,CountyState.TaxiEmpty,CountyState.TaxiIdle]
+    for j in 0u64..6 {
+        let ms=times[j]
+        let t=CountyInstant{first:COUNTY_ROAD_START,ms:ms,taxi:taxi_clock(ms)}
+        let s=county_service_position(HomeFleet{},t,v,CountyServiceBook{})
+        let p=s.position
+        assert s.role==.Off && p.state==phases[j] && p.begin<=ms && ms<p.end
+        assert p.place==0 && p.route==0 && (p.person==0)==(j==5)
+    }
+}

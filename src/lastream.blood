@@ -6,7 +6,7 @@ namespace projector
 @derive(Copy)
 struct LaOrder {
     pose:LaView=LaView{},ms:i64= -1,wide:bool=false,air:RegionAir=RegionAir{},edition:u64=0
-    met:PortMet=PortMet{}
+    met:PortMet=PortMet{},gain:LaNightGain=LaNightGain{}
 }
 struct LaSheet {
     job:LaOrder=LaOrder{}
@@ -28,35 +28,44 @@ fn la_worker(map:LaSurvey,orders:std.sync.Channel<LaOrder>,results:std.sync.Chan
         f.met=q.met
         if map.material.len()==LA_MATERIAL_BYTES {la_detail_load(mut cache,q.pose)}
         f.texture=move cache
-        la_backdrop_weather(mut f,map,q.pose,q.ms,q.air)
+        la_backdrop_weather(mut f,map,q.pose,q.ms,q.air,q.gain)
         cache=move f.texture
         let page=LaSheet{job:q,rgb:move f.base,z:move f.depth}
         let _=results.try_send(move page)
     }
 }
 
+priv fn la_page_zoom(z:f64,wide:bool)->f64 {
+    if wide {std.f64.max(0.012,z*0.625)} else {z}
+}
+
+priv fn la_page_scale_current(job:LaOrder,v:LaView)->bool {
+    let want=la_page_zoom(v.zoom,job.wide)
+    std.f64.abs(job.pose.zoom/want-1.0)<=(if job.wide {0.125f64} else {0.065})
+}
+
 // A horizontal movement in this projection translates roof and ground
 // together. Anchor texels in the common survey grid, so a refresh never
 // moves windows or recasts a shadow from a new screen-space origin.
-fn la_order(v:LaView,ms:i64,wide:bool)->LaOrder {
-    let z=if wide {std.f64.max(0.012,v.zoom*0.625)} else {v.zoom}
+fn la_order(v:LaView,ms:i64,wide:bool,gain:LaNightGain)->LaOrder {
+    let z=la_page_zoom(v.zoom,wide)
     let q=LaView{east:v.east,north:v.north,zoom:z}
     let origin=la_xy(q,0.0,0.0,0.0)
     let p=la_ground(q,640.0+origin.x-std.f64.round(origin.x),
         416.0+origin.y-std.f64.round(origin.y))
-    LaOrder{pose:LaView{east:p.x,north:p.y,zoom:z},ms:ms,wide:wide}
+    LaOrder{pose:LaView{east:p.x,north:p.y,zoom:z},ms:ms,wide:wide,gain:gain}
 }
 
-fn la_current(job:LaOrder,v:LaView,ms:i64,wide:bool)->bool {
+fn la_current(job:LaOrder,v:LaView,ms:i64,wide:bool,required:LaNightGain)->bool {
+    if required.distant!=0 && job.gain!=required {return false}
     if job.ms<0 || job.wide!=wide || ms/10000!=job.ms/10000 {return false}
-    let want=if wide {std.f64.max(0.012,v.zoom*0.625)} else {v.zoom}
-    if std.f64.abs(job.pose.zoom/want-1.0)>(if wide {0.125f64} else {0.065}) {return false}
+    if !la_page_scale_current(job,v) {return false}
     let center=la_xy(job.pose,v.east,v.north,0.0)
     std.f64.abs(center.x-640.0)<108.0 && std.f64.abs(center.y-416.0)<72.0
 }
 
-fn la_ready(job:LaOrder,target:LaView,ms:i64,settled:bool)->bool {
-    if !la_current(job,target,ms,false) {return false}
+fn la_ready(job:LaOrder,target:LaView,ms:i64,settled:bool,required:LaNightGain)->bool {
+    if !la_current(job,target,ms,false,required) {return false}
     if !settled {return true}
     let c=la_xy(job.pose,target.east,target.north,0.0)
     std.f64.abs(job.pose.zoom-target.zoom)<0.0000001 &&
@@ -93,21 +102,27 @@ fn la_schedule(mut s:LaStream,orders:std.sync.Channel<LaOrder>,edges:std.sync.Ch
     // Repeated animation ticks must never keep re-requesting that page.
     if s.still<0 || v.east!=s.prev.east || v.north!=s.prev.north || v.zoom!=s.prev.zoom {s.still=wall}
     let settled=wall-s.still>80
+    // Both predictions and the 5/8 margin represent the same display.
+    // During a pinch retain the existing geometric reuse tolerances. As
+    // soon as scale holds, including while panning, retire a stale gain
+    // on either page. Full daylight never samples the night transfer.
+    let gain=la_night_gain(v.zoom,map.material.len())
+    let required=if frame.light.level<65536 && v.zoom==s.prev.zoom {gain} else {LaNightGain{}}
     s.tick=wall
     s.prev=v
-    let first= !la_ready(s.detail.job,target,ms,settled)
-    let need=first && (!la_ready(s.pending,target,ms,settled) || wall-s.last>=400)
-    let guard= !la_current(s.margin.job,outer,ms,true) &&
-        (!la_current(s.guard,outer,ms,true) || wall-s.queued>=400)
+    let first= !la_ready(s.detail.job,target,ms,settled,required)
+    let need=first && (!la_ready(s.pending,target,ms,settled,required) || wall-s.last>=400)
+    let guard= !la_current(s.margin.job,outer,ms,true,required) &&
+        (!la_current(s.guard,outer,ms,true,required) || wall-s.queued>=400)
     if need {
-        let q=la_order(target,ms,false)
+        let q=la_order(target,ms,false,gain)
         q.met=frame.met
         q.air=la_view_air(frame,map,q.pose)
         q.edition=s.edition
         if la_post(orders,q) {s.pending=q;s.last=wall}
     }
     if guard && (parallel || !first) {
-        let q=la_order(outer,ms,true)
+        let q=la_order(outer,ms,true,gain)
         q.met=frame.met
         q.air=la_view_air(frame,map,q.pose)
         q.edition=s.edition
@@ -315,13 +330,29 @@ fn la_transfer(mut f:LaScene,p:LaSheet,r:LaRect,skip:LaRect,vw:LaView,soft:bool)
     }
 }
 
+// The outer page meets the sparse preview without a blend. If a pinch
+// leaves a partial margin on screen while its replacement is in flight,
+// match that page at the join. A hidden, out-of-scale or earlier-clock
+// page cannot set exposure for the newly revealed ground.
+priv fn la_preview_gain(job:LaOrder,lo:LaRect,skip:LaRect,v:LaView,ms:i64,size:u64)->LaNightGain {
+    let exposed=lo.left<skip.left || lo.right>skip.right || lo.top<skip.top || lo.bottom>skip.bottom
+    if exposed && lo.left<lo.right && lo.top<lo.bottom && job.wide && job.ms>=0 &&
+            job.ms/10000==ms/10000 && job.gain.distant!=0 && la_page_scale_current(job,v) &&
+            (job.gain.material==0 || size==LA_MATERIAL_BYTES) {
+        return job.gain
+    }
+    la_night_gain(v.zoom,size)
+}
+
 priv fn la_render_sheets(mut f:LaScene,s:LaStream,map:LaSurvey,hi:LaRect,lo:LaRect,v:LaView,ms:i64) {
     if !la_complete(hi) {
+        let skip=la_interior(hi)
         if !la_complete(lo) {
-            la_land_preview(mut f.base,map.basin,v,f.light,ms)
+            let gain=la_preview_gain(s.margin.job,lo,skip,v,ms,map.material.len())
+            la_land_preview(mut f.base,map.basin,map.yards,map.material,v,f.light,ms,gain)
             for i in 0u64..f.depth.len() {f.depth[i]=0}
         }
-        la_transfer(mut f,s.margin,lo,la_interior(hi),v,false)
+        la_transfer(mut f,s.margin,lo,skip,v,false)
     }
     la_transfer(mut f,s.detail,hi,LaRect{},v,!la_complete(hi))
 }

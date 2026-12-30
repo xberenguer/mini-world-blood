@@ -1,0 +1,211 @@
+namespace projector
+
+// Southern Section headquarters. Use the pier's survey axes in metres.
+// The county footprint still casts its 9.6 m shadow. Replace only the
+// matching surface, leaving the service building and its depth intact.
+@inline
+priv fn hb_hq_base(bytes:u64,at:u64,e:f64,n:f64,h:u64)->bool {
+    at==4242700 && h==96 && bytes==LA_BASIN_BUILDING_BYTES &&
+        e== -15005.5 && n== -21114.0
+}
+
+@derive(Copy)
+struct HqSkin {
+    body:i32,glass:i32,detail:i32
+    post:u32,beam:u32,rim:u32,shade:u32,rail:u32,pane:u32
+}
+
+priv fn hq_skin(v:LaView,l:BasinLight)->HqSkin {
+    HqSkin{
+        body:(256.0*roof_curve((v.zoom-0.045)/0.32)).to_i32(),
+        glass:(256.0*roof_curve((v.zoom-0.60)/2.60)).to_i32(),
+        detail:(256.0*roof_curve((v.zoom-3.5)/6.0)).to_i32(),
+        post:sun_pixel(0xa9afa7,0x24212a,l.sky),beam:sun_pixel(0x858e90,0x161724,l.sky),
+        rim:sun_pixel(0xe0d8c4,0x31313a,l.sky),shade:sun_pixel(0x53585a,0x0c101c,l.sky),
+        rail:sun_pixel(0x677679,0x111626,l.sky),pane:sun_pixel(0x416579,0x101821,l.sky)}
+}
+
+// Extruded slab with the two faces seen from the southwest.
+priv fn hq_box(mut g:[u32],d:[u16],v:LaView,s0:f64,s1:f64,q0:f64,q1:f64,
+        z0:f64,z1:f64,front:u32,side:u32,top:u32,power:i32) {
+    if power<=0 {return}
+    let a=hb_at(v,s0,q0,z1)
+    let b=hb_at(v,s1,q0,z1)
+    let c=hb_at(v,s1,q1,z1)
+    if z1>z0 {
+        let foot=hb_at(v,s1,q0,z0)
+        la_plane(mut g,d,hb_at(v,s0,q0,z0),foot,b,a,side,power)
+        la_plane(mut g,d,foot,hb_at(v,s1,q1,z0),c,b,front,power)
+    }
+    // Stacked walls have another solid slab directly over them.
+    if top!=0 {la_plane(mut g,d,a,b,c,hb_at(v,s0,q1,z1),top,power)}
+}
+
+@inline
+priv fn hq_edge(v:LaView,s:f64,q:f64,front:bool,w:f64,z:f64)->MapPin {
+    if front {hb_at(v,s,q+w,z)} else {hb_at(v,s+w,q,z)}
+}
+
+priv fn hq_rail(mut g:[u32],d:[u16],v:LaView,p:HqSkin,s:f64,q:f64,h:f64,
+        front:bool,length:f64,posts:i32) {
+    if p.glass<=0 {return}
+    for i in 0..=posts {
+        let w=length*i.to_f64()/posts.to_f64()
+        la_brush(mut g,d,v,hq_edge(v,s,q,front,w,h),hq_edge(v,s,q,front,w,h+1.04),
+            0.037*v.zoom,p.rail,p.detail,false)
+    }
+    for i in 0i32..3 {
+        let z=h+0.36+i.to_f64()*0.34
+        la_brush(mut g,d,v,hq_edge(v,s,q,front,0.0,z),hq_edge(v,s,q,front,length,z),
+            (if i==2 {0.043f64} else {0.021})*v.zoom,if i==2 {p.rim} else {p.rail},
+            if i==2 {p.glass} else {p.detail},false)
+    }
+}
+
+// Pane count, finishes and the lit office are estimates. Keep the
+// lights inside a single bay and fade it with the sky.
+priv fn hq_glass(mut g:[u32],d:[u16],v:LaView,l:BasinLight,p:HqSkin,
+        s:f64,q:f64,h:f64,front:bool,length:f64,count:i32,watch:bool) {
+    if p.glass<=0 {return}
+    let bottom=h+(if watch {0.64f64} else {0.96})
+    let top=h+2.45
+    let width=length/count.to_f64()
+    for i in 0..count {
+        let left=i.to_f64()*width+0.125
+        let right=left+width-0.22
+        let a=hq_edge(v,s,q,front,left,bottom)
+        let b=hq_edge(v,s,q,front,right,bottom)
+        let c=hq_edge(v,s,q,front,right,top)
+        let e=hq_edge(v,s,q,front,left,top)
+        let ink=if !front && !watch && i==1 {sun_pixel(0x405d6b,0x73503a,l.sky)}
+            else {brighten(p.pane,((if front {235i32} else {209})+(17*i)%38).to_u32())}
+        la_plane(mut g,d,a,b,c,e,ink,p.glass)
+        let f=pacific_mix(e,a,0.22)
+        let j=pacific_mix(c,b,0.22)
+        la_plane(mut g,d,e,c,j,f,p.shade,p.detail*5/8)
+        la_brush(mut g,d,v,pacific_mix(a,b,0.49),pacific_mix(e,c,0.49),0.024*v.zoom,p.beam,p.detail,false)
+        la_brush(mut g,d,v,a,b,0.038*v.zoom,p.rim,p.detail,false)
+    }
+}
+
+// The December 2023 returns resolve a shallow hipped rim, a recessed
+// center and two higher clusters. Use the survey's neutral gray LAH1
+// sample as the roof base. No assumption about antenna count or type.
+priv fn hq_cap(mut g:[u32],d:[u16],v:LaView,l:BasinLight,p:HqSkin) {
+    let gray=sun_pixel(lah_rgb(33840),0x151722,l.sky)
+    let a=hb_at(v,46.7, -15.78,9.08)
+    let b=hb_at(v,62.32, -15.78,9.08)
+    let c=hb_at(v,62.32, -4.87,9.08)
+    let e=hb_at(v,46.7, -4.87,9.08)
+    let f=hb_at(v,48.76, -13.55,9.78)
+    let j=hb_at(v,60.06, -13.55,9.78)
+    let k=hb_at(v,60.06, -6.92,9.78)
+    let r=hb_at(v,48.76, -6.92,9.78)
+    hq_box(mut g,d,v,46.7,62.32, -15.78, -4.87,8.86,9.08,p.beam,p.rim,gray,p.body)
+    if p.glass<=0 {return}
+    la_plane(mut g,d,a,e,r,f,brighten(gray,221),p.glass)
+    la_plane(mut g,d,e,c,k,r,brighten(gray,193),p.glass)
+    la_plane(mut g,d,b,c,k,j,gray,p.glass)
+    la_plane(mut g,d,a,b,j,f,brighten(gray,289),p.glass)
+    la_plane(mut g,d,f,j,k,r,brighten(gray,205),p.glass)
+    for (head,tail) in [(f,j),(j,k),(k,r),(r,f)] {
+        la_brush(mut g,d,v,head,tail,0.063*v.zoom,p.rim,p.detail,false)
+    }
+    for (s,q,w,t) in [(51.0f64, -10.05f64,3.55f64,1.85f64),(56.0, -10.85,2.21,1.68)] {
+        let shade=p.glass*l.strength/315
+        let u=hb_at(v,s,q,11.18)
+        let tail=hb_at(v,s+w,q+t,11.18)
+        la_brush(mut g,d,v,pacific_cast(u,1.4,v,l),pacific_cast(tail,1.4,v,l),
+            0.54*v.zoom,p.shade,shade,false)
+        hq_box(mut g,d,v,s,s+w,q,q+t,9.52,11.18,p.shade,p.beam,p.post,p.glass)
+        for i in 1i32..4 {
+            let y=q+t*i.to_f64()*0.25
+            la_brush(mut g,d,v,hb_at(v,s,y,11.18),hb_at(v,s+w,y,11.18),0.049*v.zoom,p.rail,p.detail,false)
+        }
+    }
+}
+
+priv fn hq_house(mut g:[u32],d:[u16],v:LaView,l:BasinLight,p:HqSkin,ms:i64,watch:i32) {
+    hq_box(mut g,d,v,48.28,60.52, -16.38, -4.20,0.0,3.02,p.shade,p.beam,0,p.body)
+    if p.glass>0 {
+        for i in 0i32..3 {
+            let q= -15.94+3.92*i.to_f64()
+            la_plane(mut g,d,hb_at(v,60.52,q,0.04),hb_at(v,60.52,q+3.36,0.04),
+                hb_at(v,60.52,q+3.36,2.67),hb_at(v,60.52,q,2.67),p.rail,p.glass)
+            for j in 1i32..5 {
+                let z=j.to_f64()*0.53
+                la_brush(mut g,d,v,hb_at(v,60.52,q,z),hb_at(v,60.52,q+3.36,z),
+                    0.022*v.zoom,p.shade,p.detail,false)
+            }
+        }
+        for s in [48.5f64,51.44,54.43,57.38,60.32] {
+            la_brush(mut g,d,v,hb_at(v,s, -16.38,0.0),hb_at(v,s, -16.38,2.97),0.107*v.zoom,p.post,p.glass,false)
+        }
+    }
+    hq_box(mut g,d,v,48.2,62.41, -17.4, -3.79,2.94,3.16,p.beam,p.rim,p.post,p.body)
+    hq_box(mut g,d,v,48.35,61.75, -14.64, -5.52,3.16,6.04,p.beam,p.post,0,p.body)
+    hq_glass(mut g,d,v,l,p,61.75, -14.64,3.16,true,9.12,4,false)
+    hq_glass(mut g,d,v,l,p,48.35, -14.64,3.16,false,13.4,5,false)
+    hq_rail(mut g,d,v,p,62.30, -17.24,3.16,true,13.28,10)
+    hq_rail(mut g,d,v,p,48.33, -17.24,3.16,false,13.97,11)
+    hq_box(mut g,d,v,48.14,62.54, -15.20, -5.15,6.04,6.24,p.post,p.rim,p.beam,p.body)
+    hq_box(mut g,d,v,48.55,60.38, -14.18, -6.21,6.24,8.90,p.beam,p.post,0,p.body)
+    hq_glass(mut g,d,v,l,p,60.38, -14.18,6.24,true,7.97,5,true)
+    hq_glass(mut g,d,v,l,p,48.55, -14.18,6.24,false,11.83,6,true)
+    if watch>0 {hq_watch(mut g,d,v,l,ms,watch)}
+    hq_rail(mut g,d,v,p,62.32, -15.10,6.24,true,9.82,7)
+    hq_rail(mut g,d,v,p,60.40, -15.10,6.24,false,1.92,2)
+    hq_cap(mut g,d,v,l,p)
+}
+
+// Flat lower-intensity returns east of the sand. Use their order,
+// not raw near-infrared reflectance, for modest paving differences.
+// The county and station building shadows follow in la_area_blocks.
+priv fn hq_yard(mut g:[u32],d:[u16],v:LaView,l:BasinLight,p:HqSkin,wet:LaWetness) {
+    let water=(105.0*la_wetness(wet.surface,wet.falling).surface).to_u32()
+    let slab=sun_pixel(twilight(0x68676a,0x9a9994,water),0x171820,l.sky)
+    let wash=p.glass*3/4
+    if wash==0 {return}
+    let x=[24.0f64,33.21,37.4,41.92,46.47,50.92,55.23]
+    let y=[ -32.67f64, -26.68, -21.15, -17.60, -4.8]
+    // Median lidar intensity by panel in hundreds of return units.
+    // Zero marks sand, the service building or the headquarters itself.
+    let panels=[[0i32,445,452,434,438,458],[424,408,403,406,432,437],
+        [431,409,408,412,422,438],[0,0,419,431,0,0]]
+    for r in 0u64..4 {
+        for k in 0u64..6 {
+            let tone=panels[r][k]
+            if tone==0 {continue}
+            let a=hb_at(v,x[k],y[r],0.0)
+            let b=hb_at(v,x[k+1],y[r],0.0)
+            let e=hb_at(v,x[k],y[r+1],0.0)
+            let c=hb_at(v,x[k+1],y[r+1],0.0)
+            la_plane(mut g,d,a,b,c,e,brighten(slab,(256+(tone-425)/2).to_u32()),wash)
+            if p.detail>0 {
+                la_brush(mut g,d,v,a,b,0.043*v.zoom,p.shade,p.detail/3,false)
+                la_brush(mut g,d,v,a,e,0.043*v.zoom,p.shade,p.detail/3,false)
+            }
+        }
+    }
+}
+
+// Break the low return line at the measured southern opening. It is
+// 4.29 m across. Do not close it with an interpolated fence span.
+priv fn hq_boundary(mut g:[u32],d:[u16],v:LaView,p:HqSkin) {
+    if p.detail<=0 {return}
+    hq_rail(mut g,d,v,p,55.23, -32.67,0.0,true,15.42,7)
+    hq_rail(mut g,d,v,p,45.19, -32.67,0.0,false,10.04,5)
+    hq_rail(mut g,d,v,p,30.37, -32.67,0.0,false,10.53,5)
+}
+
+// Keep paving and the parked vehicle in the held landscape. The
+// watch, board, rail occlusion and windows move with the live clock.
+fn la_hermosa_apron(mut g:[u32],d:[u16],v:LaView,l:BasinLight,wet:LaWetness) {
+    if !(v.zoom>0.60 && v.zoom<=48.0) || g.len()!=1280*832 || d.len()!=g.len() {return}
+    if !grand_in(hb_at(v,41.5, -18.0,0.0),11.8*v.zoom+3.0) {return}
+    let p=hq_skin(v,l)
+    if p.glass<=0 {return}
+    hq_yard(mut g,d,v,l,p,wet)
+    patrol_vehicle(mut g,d,v,l,hb_axis(51.50, -19.25),SandPatrol{},p.glass)
+    hq_boundary(mut g,d,v,p)
+}

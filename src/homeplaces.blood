@@ -1,0 +1,134 @@
+namespace projector
+
+// A positive token is a group, never a building position or a stall.
+// VNH1 route tokens are one-based. VHP1 survey cells use a separate range.
+// The unique synthetic home and its enrollment are independent of this attachment.
+@derive(Copy,Eq)
+struct HomePlace {
+    home:i32=0,route:u32=0,token:u32=0
+}
+
+const HOME_PLACE_AREA:u32=33554432
+const HOME_PLACE_FILE:u64=58472
+const HOME_PLACE_CRC:u32=0x7a81366e
+
+priv fn home_place_area_valid(token:u32)->bool {
+    if token<HOME_PLACE_AREA || token>=50331648 {return false}
+    let size=2048u32>>((token>>22)&3)
+    (token&2047)<size && ((token>>11)&2047)<size
+}
+
+fn home_place_surveyed(p:HomePlace)->bool {
+    p.home!=0 && home_place_area_valid(p.token)
+}
+
+// Half-open nominal ground bounds for area totals only. No point or
+// inferred driveway. Route-only and unresolved results have zero extent.
+@derive(Copy,Eq)
+struct HomePlaceCell {west:i32=0,south:i32=0,metres:i32=0}
+
+fn home_place_cell(p:HomePlace)->HomePlaceCell {
+    if !home_place_surveyed(p) {return HomePlaceCell{}}
+    let metres=128i32<<((p.token>>22)&3).to_i32()
+    HomePlaceCell{west:(p.token&2047).to_i32()*metres-131072,
+        south:((p.token>>11)&2047).to_i32()*metres-131072,metres:metres}
+}
+
+// Sorted by (route * 64 + word, area). A set bit denotes one enrolled
+// slot within that word. Check the actual prefix and milli-weights once.
+fn home_place_rows(f:HomeFleet,data:[u8])->bool {
+    if data.len()<44 || (data.len()-32)%12!=0 ||
+        std.bytes.load_u32_le(data,16).to_u64()!=(data.len()-32)/12 {return false}
+    let prior=0u32
+    let area=0u32
+    let taken=0u32
+    let samples=0u64
+    let mass=0u64
+    let at=32u64
+    while at<data.len() {
+        let key=std.bytes.load_u32_le(data,at)
+        let mask=std.bytes.load_u32_le(data,at+4)
+        let token=std.bytes.load_u32_le(data,at+8)
+        let route=(key/64).to_u64()
+        if route>=HOME_PARENT_PAIRS || mask==0 || key<prior || !home_place_area_valid(token) {return false}
+        if key!=prior {taken=0} else if token<=area {return false}
+        if (taken&mask)!=0 {return false}
+        taken=taken|mask
+        prior=key
+        area=token
+        for k in 0i32..32 {
+            if (mask&(1u32<<k.to_u32()))==0 {continue}
+            let j=((key%64)*32).to_i32()+k
+            let s=home_stock_sample(f,route,j)
+            if s.h.id==0 || s.weight<=0 || s.weight>1000 {return false}
+            samples+=1
+            mass+=s.weight.to_u64()
+        }
+        at+=12
+    }
+    samples==std.bytes.load_u32_le(data,20).to_u64() &&
+        mass==std.bytes.load_u32_le(data,24).to_u64()
+}
+
+// The initial links refer to the unchanged directory and leg prefix.
+// Pin the exact append-only parent and verify the enrollment boundary.
+// No later pair can inherit a link through a coincident sample number.
+fn home_places_valid(f:HomeFleet,data:[u8])->bool {
+    if data.len()!=HOME_PLACE_FILE || !home_sized(f.raw) || HOME_PACK_CRC!=0x9e27dc99 || HOME_PARENT_CRC!=0xb0ae8d96 ||
+        f.first_home.len()!=home_pairs(f.raw)+1 || f.first_home[HOME_PARENT_PAIRS]!=496147 {return false}
+    let header=[0x31504856u32,0xb0ae8d96,49942,496147,4870,7219,6641253,1]
+    for i in 0u64..header.len() {
+        if std.bytes.load_u32_le(data,4*i)!=header[i] {return false}
+    }
+    std.hash.crc32c(data)==HOME_PLACE_CRC && home_place_rows(f,data)
+}
+
+fn home_places_read(f:HomeFleet)->Vec<u8> needs {std.sys.Fs,std.sys.Stdio} {
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("neighborhood-places.bin",HOME_PLACE_FILE)?}
+        catch {std.sys.IoError{..}=>return Vec.filled(0,0u8)}
+    if !home_places_valid(f,bytes.view_of()) {
+        std.sys.Stdio.eprintln("Skipping incompatible neighborhood-places.bin")
+        return Vec.filled(0,0u8)
+    }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+fn home_place_token(data:[u8],route:u32,j:i32)->u32 {
+    let fallback=route+1
+    if data.len()<44 || j<0 || j>=2048 {return fallback}
+    let key=route*64+j.to_u32()/32
+    let bit=1u32<<(j%32).to_u32()
+    let lo=0u64
+    let hi=(data.len()-32)/12
+    while lo<hi {
+        let mid=(lo+hi)/2
+        if std.bytes.load_u32_le(data,32+12*mid)<key {lo=mid+1} else {hi=mid}
+    }
+    let at=32+12*lo
+    while at+12<=data.len() && std.bytes.load_u32_le(data,at)==key {
+        if (std.bytes.load_u32_le(data,at+4)&bit)!=0 {return std.bytes.load_u32_le(data,at+8)}
+        at+=12
+    }
+    fallback
+}
+
+priv fn home_place_enrolled(f:HomeFleet,s:HomeStock)->HomePlace {
+    if s.h.id==0 {return HomePlace{}}
+    let rank=(s.h.id-HOUSEHOLD_BASE)/16
+    let i=if rank<190000 {rank} else {rank-64}
+    let j=i-f.first_home[s.route.to_u64()]
+    HomePlace{home:s.h.home,route:s.route,token:home_place_token(f.places,s.route,j)}
+}
+
+// This is the usual home even while away. Pass any ID accepted by home_stock.
+fn home_place(f:HomeFleet,id:i32)->HomePlace {
+    home_place_enrolled(f,home_stock(f,id))
+}
+
+// Query a car's presence through the same booking intervals as the roster.
+// A valid result carries no permission to draw a visible parked vehicle.
+fn home_parked_place(f:HomeFleet,car:i32,ms:i64)->HomePlace {
+    let q=home_stock_at(f,car,ms)
+    if !home_stock_parked(q) {return HomePlace{}}
+    home_place_enrolled(f,q.stock)
+}

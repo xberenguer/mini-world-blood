@@ -116,6 +116,13 @@ See [the Vegas to LA drive](world/REGISTERED-DRIVE.md) for the route, camera sto
 
 **Partial · verify every new coverage area.** Compare the [whole-network audit](ROADNETWORK.md) and [Vegas through routes](CITYTRAFFIC.md) with [LA district streets](../tools/terrain/LA_ROADS.md), [regional geometry](../tools/terrain/LA_REGIONAL_ROADS.md) and [freeway movement](../tools/terrain/LA_REGIONAL_TRAFFIC.md). Preserve the number and direction of people and vehicles across all levels of detail. Report any sampled subset.
 
+Use the [registration and crossing checks](VEHICLES.md) for each
+city. Clark County controls and synthetic IDs stop at that county's
+model. LA still needs a separate stock reconciliation and verified
+owner handoffs at its own boundaries. Compare a single vehicle's
+two-way history and a held and moving view before claiming parity.
+Neither a visible road nor several counter hits prove a second car.
+
 ### What actually has a route
 
 | Layer | Inspection at the reference revision | Next check |
@@ -178,6 +185,8 @@ These comparisons remain **partial** until the normal host shows the intended ac
 
 | Site and linked checks | Replay and visible test |
 |---|---|
+| [Huntington Dog Beach](la/HUNTINGTON.md) · [SeaLegs](la/SEALEGS.md) | At `1784406247240`, (19479.812,−42295.020), 32×, watch a dog enter the wash on a lead. Compare the two November tides, wet tracks and dry route. At (16349.377,−38424.529) compare the July set with the winter shutdown. Recheck access, local tide reference and opening dates for any new beach. |
+| [Hermosa headquarters](la/HERMOSA-HQ.md) · [Passport](la/PASSPORT.md) | At `1784393355940` watch the board turn beside the pickup. At (4205.083,−33406.644), 32×, compare the December 18 Friday dwell, Saturday through trip and December 25 exception. These short approaches cannot establish regional passenger totals or an entire route. |
 | [Patrols](la/BEACH-PATROL.md) · [lookouts](la/BEACH-LOOKOUTS.md) · [Venice](la/VENICE-STATIONS.md) | Venice ATV (−21938.126,−6610.694) at `1784402056800`, 32×. Check the wheels, paired tracks, guards at the cabin and no road-style headlamp at night. The 29 beach sites have local operating assumptions. The tower design, shifts and sand routes do not transfer to Lake Mead. |
 | [Hermosa](la/HERMOSA.md) · [10th Street](la/TENTH.md) · [Pier Plaza](la/HENNESSEY.md) · [13th Street](la/CYCLERY.md) | (−14961.001,−21027.692) at `1784406315370` and (−14992,−21281) at `1784418423500`, 32×. The pair pauses on the path. The driver stops at the cones and walks to the ramp. Check the quiet winter visit as well. |
 | [South Bay crossings](la/SOUTHBAY.md) · [Claremont](la/CLAREMONT.md) · [Santa Monica](la/WINTER-VILLAGE.md) | (−15748.153,−18542.284) at `1784405807500`, 32×. Watch the two groups cross in the diagonal phase. Check the summer rescue boards and the winter rink on their separate calendars. |

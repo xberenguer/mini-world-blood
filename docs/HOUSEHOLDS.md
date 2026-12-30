@@ -48,6 +48,11 @@ Supply absolute milliseconds in departure order, with a stable input order for t
 
 ## County estimates and modeling choices
 
+The four-slot sample remains the input to local bookings. Use the
+[vehicle register](VEHICLES.md) to include the additional fifth and sixth
+slots, and to distinguish household access from commercial assignments.
+
+
 The [2025 ACS one-year summary files](https://www.census.gov/programs-surveys/acs/data/summary-file.2025.html) contain a row for [Clark County, Nevada](https://www2.census.gov/programs-surveys/acs/summary_file/2025/table-based-SF/documentation/Geos20251YR.txt) with `GEO_ID` equal to `0500000US32003`. The following are estimates from [B08201](https://api.census.gov/data/2025/acs/acs1/groups/B08201.html), columns E008–E012, E014–E018, E020–E024 and E026–E030 in the [data file](https://www2.census.gov/programs-surveys/acs/summary_file/2025/table-based-SF/data/1YRData/acsdt1y2025-b08201.dat). Availability can include vehicles the household uses without owning. The simulation uses the point estimates, without drawing from their margins of error.
 
 | Members | No vehicle | One | Two | Three | Four or more |
