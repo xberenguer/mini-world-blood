@@ -1,11 +1,36 @@
 # Noon shadows and solar eclipses
 
+<a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1712598152900,32776700,-96797000,15600000,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/eclipse-dallas-wide.webp"><img src="../gallery/eclipse-dallas-wide.gif" alt="The Moon’s shadow crosses Mexico and Texas toward the Great Lakes in the ASCII Earth view"></picture></a>
+
+**April 8, 2024.** The camera stays over Dallas at 15,600 km.
+Each frame advances the clock two minutes from 17:42:32.9 to
+19:42:32.9 UTC. The dark centre is the region of totality. A much
+larger area sees a partial eclipse. Click the animation to open the
+starting view. The browser holds the selected instant.
+
+## Compare the same local clock
+
+<a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1712515352900,32776700,-96797000,15600000,0"><img src="../gallery/eclipse-dallas-before.webp" alt="The same wide camera over Dallas the previous day at 18:42:32.9 UTC"></a>
+
+April 7 at 18:42:32.9 UTC. This is the same camera as the animation
+at its midpoint. For a closer look, compare the same UTC time one day
+apart from 7,000 km above Dallas.
+
+| April 7 · ordinary daylight | April 8 · totality |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1712515352900,32776700,-96797000,7000000,0"><img src="../gallery/eclipse-dallas-near-before.webp" alt="Texas and the Gulf Coast in daylight before the eclipse"></a> | <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1712601752900,32776700,-96797000,7000000,0"><img src="../gallery/eclipse-dallas-near.webp" alt="Totality across north Texas with partial shade beside the Gulf Coast"></a> |
+
+The [playback links](EARTHVIEW.md) require an Earth build that
+includes this eclipse table. Earlier releases accept the coordinates
+but show ordinary daylight. These are clear-sky simulations. The
+underlying land survey is historical and weather layers are off.
+
+## Check the Sun against the clock
+
 At summer solar noon, a one-metre pole on level ground casts roughly
 19 cm of shadow at LA City Hall and 22.5 cm on the Las Vegas Strip.
 Neither city reaches the tropical overhead Sun. In Honolulu, an upright
 object can appear to lose its shadow twice a year.
-
-## Check the Sun against the clock
 
 The [Bishop Museum calendar](https://www.bishopmuseum.org/planetarium/astronomy-resources/lahaina-noon/)
 lists Honolulu's 2026 Lāhainā Noon on May 26 at 12:28 pm and July 15
@@ -156,3 +181,30 @@ days. Each pair below places the eclipse on the second day.
 | Dallas | 32.7767 | −96.797 | 1200000 | 1712515352900 | 1712601752900 |
 | Las Vegas Strip | 36.1142 | −115.1728 | 3007 | 1697214395300 | 1697300795300 |
 | LA City Hall | 34.053762 | −118.242921 | 3007 | 1712513533200 | 1712599933200 |
+
+
+## Rebuild the comparison
+
+Use [the pinned EAR1 survey](README.md#rebuild-the-coarse-global-survey)
+in a directory outside the checkout. Its base colours come from NASA
+Blue Marble Next Generation, the night survey from NASA Black Marble,
+and the elevation from GMT Earth Relief and [SRTM15+](https://doi.org/10.1029/2019EA000658).
+The [NASA eclipse tables](#local-eclipse-checks) supply the shadow.
+These are rendered ASCII frames, with no recordings or added graphics.
+
+With Blood and FFmpeg available, run from the checkout root.
+
+```sh
+tools/gallery.sh render --eclipse ../earth-data ../eclipse-review
+tools/gallery.sh check --eclipse
+```
+
+The first command checks the SHA-256 digest of `earth.bin`, builds
+one headless renderer and writes a new review directory. It uses the
+same [ground pass](../../src/earthatlas.blood) and [printable font](../../src/font.blood)
+as the Earth page. The [camera list](../../tools/eclipse-shots.txt)
+selects 128 × 74 whole characters starting at column 192 and row 82.
+The animation runs at ten frames per second. Its WebP poster uses frame
+30, counting from zero. The second command checks the committed crops.
+Both commands decode every output frame and reject non-ASCII cells.
+Run `tools/gallery.sh check` for the entire archive.
