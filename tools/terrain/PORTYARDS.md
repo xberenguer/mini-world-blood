@@ -8,6 +8,10 @@ booms, two directions of tractor traffic and shadows that follow the
 same sun as the buildings. A carrier has to be alongside for a lift.
 An observed vessel pack can change which berths are active.
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798478546000,-1599000,-35920000,6000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../docs/gallery/la-quay-lift.webp"><img src="../../docs/gallery/la-quay-lift.gif" alt="Crane trolleys lift containers clear of the ship, roll over the quay and lower them onto waiting chassis."></picture></a>
+
+This replay covers a complete lift cycle at 20× speed. [See the whole berth and Pier E at night](../../docs/la/HARBOR.md).
+
 ## What the survey establishes
 
 * The 21 quay faces follow the [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)

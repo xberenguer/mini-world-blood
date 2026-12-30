@@ -76,6 +76,13 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](docs/la/SOURCES.md)
 
+### At the port
+
+[Follow a pilot boat, unload a ship at Berth 404 and visit Long Beach by night](docs/la/HARBOR.md).
+The public replay simulates traffic. Click to open the same camera and press **Play**.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798569694500,-47000,-40520000,1720"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/la-pilot.webp"><img src="docs/gallery/la-pilot.gif" alt="A pilot boat runs beside the starboard side of a loaded container ship leaving Los Angeles."></picture></a>
+
 ## On the Strip
 
 [Play the fountains](https://xberenguer.github.io/mini-world-blood/#view=1798437795200,0,0) · [Find the Rio](https://xberenguer.github.io/mini-world-blood/#view=1798437930000,0,0) · [Ride the High Roller](https://xberenguer.github.io/mini-world-blood/#view=1798437724000,0,0) · [Catch the fireworks](https://xberenguer.github.io/mini-world-blood/#view=1798790456600,-1540,-3212)

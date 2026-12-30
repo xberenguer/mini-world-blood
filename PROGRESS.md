@@ -8,13 +8,21 @@
 
 ### Los Angeles · Shoreline and harbor movements
 
-[Watch Berth 404](tools/terrain/PORTYARDS.md) and [follow the pilots](tools/terrain/PORTTRAFFIC.md).
-Ships, tugs, cranes and tractors share a UTC sample. The public simulation
-requires no receiver. Live observations and dated replays are local options.
-[Seven piers and moving surf](tools/terrain/LA-COAST.md) use the same
-geography and printable cells. The first combined build passed 24 focused
-tests. Next check combined day and night motion, improve pier structures
-and verify the public browser, Linux and macOS before release.
+[Follow the pilots and unload a ship at Berth 404](docs/la/HARBOR.md).
+The LA viewer has seven coastal replays, including the night approach at
+Angels Gate and [Pacific Park](docs/la/PACIFICPARK.md). The public
+simulation needs no receiver. The native geographic desktop also accepts
+a [local AIS replay or receiver](tools/terrain/PORTTRAFFIC.md). Keep those
+inputs private. The observed test day covered 119 supported vessel tracks.
+
+All 101 public LA camera samples matched between Linux and macOS, as did
+52 additional checks covering motion, replay and dated weather. The hosted
+worker matched the public berth, pilot, night and surf captures. The
+32 dated weather views passed in Chrome. Each moving example uses a native
+cell crop with a still. The gallery verified 258 images and animations.
+Next, extend [the shoreline](tools/terrain/LA-COAST.md) with measured pier
+heights, Marina del Rey moorings and time-matched coastal observations.
+Recheck the public site and the desktop separately after publication.
 
 ### Earth · Measured surfaces and city lights
 

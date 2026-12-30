@@ -2,6 +2,10 @@
 
 Los Angeles and Long Beach share one shoreline, UTC clock, ship renderer and set of berth positions. The Blood scene uses **modeled movements by default** on every platform. A local operator can supply a dated archive or a fresh receiver snapshot. No account, network connection, feed, radio or personal file is required to run the scene.
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798569694500,-47000,-40520000,1720"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../docs/gallery/la-pilot.webp"><img src="../../docs/gallery/la-pilot.gif" alt="A pilot boat runs beside the starboard side of a loaded container ship leaving Los Angeles."></picture></a>
+
+The pilot boat is the small craft below the carrier. [Replay both ports](../../docs/la/HARBOR.md).
+
 ## What is measured
 
 - The [OpenStreetMap survey](harbor.osmql) dated 2026-12-30 02:14:05 UTC contains coastlines, 12 islands, pier footprints, breakwaters and navigation marks. Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0. The [shared reader](harbor_osm.py) verifies the pinned extract. The generator checks the projection, scanline capacity and all 29 model hulls against water, shoreline distance and one another. Preserve these attributions and the ODbL terms with the generated geography.

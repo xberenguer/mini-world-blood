@@ -273,6 +273,12 @@ alt text and use a still for reduced motion. Pin the media to a pushed
 revision, check that the links load and refresh the examples if the result
 changes before merge.
 
+For inline views in chat, guides and reviews, keep the characters readable
+at their native 5 × 7 size. Choose the zoom in the game and crop on whole
+cell boundaries. A crop about 120 columns wide fits most reviews. Link
+wider context separately when needed. Avoid scaling down the full display
+to make a thumbnail.
+
 Keep test results with the pictures. Skip pictures when there is no useful
 public capture or no visible change. Never publish a private desktop,
 work-in-progress capture, source artwork or local survey.

@@ -1,5 +1,7 @@
 # Pacific Park on Santa Monica Pier
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798604033000,-23573000,-4705000,11200"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-pacific-park.webp"><img src="../gallery/la-pacific-park.gif" alt="Colored spokes on the Pacific Wheel rotate beside the amber track of the West Coaster."></picture></a>
+
 [The pier in daylight](https://xberenguer.github.io/mini-world-blood/la/#view=1798582662000,-23566000,-4700000,3550) · [Watch the coaster pass the wheel](https://xberenguer.github.io/mini-world-blood/la/#view=1798604033000,-23601000,-4731000,32000) · [After the rides close](https://xberenguer.github.io/mini-world-blood/la/#view=1798614612000,-23601000,-4731000,32000) · [After midnight](https://xberenguer.github.io/mini-world-blood/la/#view=1798618212000,-23601000,-4731000,32000)
 
 On December 29, 2026 at 8:13:53 p.m. Pacific, look for four gold cars
