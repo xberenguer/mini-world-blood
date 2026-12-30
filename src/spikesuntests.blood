@@ -1,0 +1,123 @@
+namespace projector
+
+test "Gold Spike ground and lifted receivers preserve gaps and use only complete tiles" {
+    let s=spike_inset()
+    let mask=north_inset_tiles(s,SPIKE_CAST_RUNS)
+    assert mask==0xc7800u64 && SPIKE_RISE-SPIKE_OLD==8
+    let count=[0i32;32]
+    let ground=0i32
+    let roofs=0i32
+    for y in -1267i32..= -1256 {
+        for x in -61i32..= -46 {
+            if spike_rise(x,y)!=0 {
+                let k=((y-NORTH_TOP)/2-201)*8+(x-NORTH_LEFT)/2-403
+                count[k.to_u64()]+=1
+                ground+=1
+            }
+            if spike_roof(x,y) {
+                assert spike_rise(x,y+5)==11 && spike_rise(x,y+6)==11
+                assert !spike_ground(x,y)
+                roofs+=1
+            }
+        }
+    }
+    for k in 0u64..32 {assert (count[k]==4)==((mask&(1u64<<k))!=0)}
+    assert ground==51 && roofs==29
+    assert !spike_ground(-59,-1258) && !spike_ground(-47,-1260)
+    assert !spike_roof(-57,-1262) && !spike_roof(-49,-1263)
+    assert spike_roof(-58,-1262) && spike_roof(-48,-1264)
+}
+
+test "Gold Spike raw witness, site veto and native cache are independent of other Fremont sites" {
+    let n=North{light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32),golden_gate:true}
+    let all=NorthTowers{golden_gate:true,fq_south:true,cortez:true,gold_spike:true}
+    let off=north_towers_visible(all,n)
+    assert !off.gold_spike && off.golden_gate && off.fq_south && off.cortez
+    n.gold_spike=true
+    let stale=north_towers_visible(off,n)
+    assert !stale.gold_spike
+    let raw=north_towers(n,0xd8ab8858,[])
+    assert !raw.gold_spike
+    let g=SolarGrid{golden_gate:true,fq_south:true,cortez:true,epoch:3,shade:.Some(Vec.filled(1,0u8))}
+    north_towers_install(mut g,north_towers_visible(all,n))
+    assert g.gold_spike && g.golden_gate && g.cortez && g.epoch== -1
+    assert g.shade is .None
+    g.epoch=4
+    north_towers_install(mut g,all)
+    assert g.epoch==4
+    north_towers_install(mut g,off)
+    assert !g.gold_spike && g.golden_gate && g.cortez && g.epoch== -1
+}
+
+test "Gold Spike maximum replaces the low horizon on both axes even with the source out of view" {
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    let old=32u64+2*(202*2880+409)
+    raw[old]=3
+    let shade=Vec.filled(SUN_TILES,0u8)
+    let none=[0i32]
+    let towers=NorthTowers{gold_spike:true}
+    let east=MapPin{x:1.1}
+    let row=202u64*768
+    solar_horizon_registered(mut shade,mut none[..0],raw,[],[],0,0,east,[],NorthTowers{})
+    assert shade[row+412]==128 && shade[row+413]==0
+    for c in mut shade {c=0}
+    solar_horizon_registered(mut shade,mut none[..0],raw,[],[],0,0,east,[],towers)
+    assert shade[row+406]==0 && shade[row+419]==255 && shade[row+420]==128 && shade[row+421]==0
+    assert shade[row-768+420]==0 && shade[row+768+417]==128 && shade[row+768+418]==0
+    assert raw[old]==3 && raw[old+1]==0
+    for c in mut shade {c=0}
+    solar_horizon_registered(mut shade,mut none[..0],raw,[],[],414,0,east,[],towers)
+    assert shade[row+5]==255 && shade[row+6]==128 && shade[row+7]==0
+    for c in mut shade {c=0}
+    solar_horizon_registered(mut shade,mut none[..0],raw,[],[],0,0,MapPin{y: -1.1},[],towers)
+    assert shade[191*768+405]==0 && shade[192*768+405]==128
+    assert shade[191*768+406]==128 && shade[190*768+406]==0
+    assert shade[191*768+409]==128 && shade[191*768+410]==0
+}
+
+test "Gold Spike restores both half rows before shading and keeps the optional receiver path equivalent" {
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    raw[32+2*(201u64*2880+406)]=13
+    raw[32+2*(202u64*2880+403)]=12
+    let limits=Vec.filled(SUN_TILES,0i32)
+    let shade=Vec.filled(SUN_TILES,0u8)
+    let east=MapPin{x:1.1}
+    solar_horizon_registered(mut shade,mut limits,raw,[],[],0,0,east,[],NorthTowers{gold_spike:true})
+    let g=SolarGrid{gold_spike:true,strength:100,bands:2,data:.Some(move raw)}
+    let full=spike_roof_light(g,east,limits)
+    let direct=spike_roof_light(g,east,[])
+    for i in 0u64..24 {assert full[i]==direct[i]}
+    assert full[3]==255 && full[4]==128 && full[6]==128 && full[9]==0
+    g.spike_light=full
+    let w=WideSun{gold_spike:true,bands:2,strength:100,spike_light:direct}
+    let ink=0xbe9a8664u32
+    assert spike_shade(g,ink,-53,-1266)==(0xbe000000|solar_tone(ink,50))
+    assert spike_shade(g,ink,-58,-1264)==(0xbe000000|solar_tone(ink,25))
+    assert spike_shade(g,ink,-58,-1263)==ink && spike_shade(g,ink,-53,-1263)==ink
+    for y in -1266i32..= -1262 {
+        for x in -58i32..= -48 {
+            if spike_roof(x,y) {assert spike_shade(g,ink,x,y)==wide_shade(w,ink,x,y,2)}
+        }
+    }
+    g.strength=0
+    assert spike_shade(g,ink,-53,-1266)==ink
+    let night=1798520412000i64
+    assert wide_sun(mut w,g,vegas_date(night),Conditions{},night)
+    assert w.strength==0 && wide_shade(w,ink,-53,-1266,2)==ink
+}
+
+test "Gold Spike wide casts use two fractional sources with a single maximum and no rectangle" {
+    let w=WideSun{field:Vec.filled(WS_BYTES,0u8)}
+    north_inset_wide(mut w,spike_inset(),SPIKE_CAST_RUNS)
+    let p=(WS_ZERO+50*WS_PITCH+773).to_u32()
+    assert w.peak==11 && w.towers.len()==2
+    assert w.towers[0]==(p|(11u32<<24)|(3u32<<21))
+    assert w.towers[1]==((p+1)|(11u32<<24)|(2u32<<21))
+    let k=p.to_u64()
+    ws_project(mut w.field,[],w.towers,w.peak,MapPin{x:1.1})
+    assert w.field[k]==0 && w.field[k+1]==128 && w.field[k+2]==128
+    assert w.field[k+3]==96 && w.field[k+4]==72 && w.field[k+5]==0
+    ws_project(mut w.field,[],w.towers,w.peak,MapPin{y: -1.1})
+    assert w.field[k+1]==0 && w.field[k-2048]==128 && w.field[k-2048+1]==96
+    assert w.field[k-3*2048]==96 && w.field[k-4*2048]==0
+}

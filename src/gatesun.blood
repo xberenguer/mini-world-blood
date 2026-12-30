@@ -1,0 +1,144 @@
+namespace projector
+
+// Golden Gate south addition. B22 P26, 19.60-19.86 m above grade.
+// These are the 14 unprojected repeat witnesses. They do not license
+// a new base, road cover or an extension to the whole hotel outline.
+const GATE_SUN_RISE:i32=11
+const GATE_GRADE_RUNS:[(i32,i32,i32);8]=[
+    (-203,-1160,-1160),(-201,-1162,-1160),(-200,-1162,-1161),
+    (-199,-1162,-1161),(-198,-1162,-1161),(-197,-1162,-1161),
+    (-196,-1162,-1162),(-195,-1162,-1162)
+]
+
+// The witness also includes the projected face at the east edge.
+priv fn gate_sun_inset()->NorthInset {
+    NorthInset{x: -203-NORTH_LEFT,y: -1162-NORTH_TOP,cols:11,rows:3,
+        rise:GATE_SUN_RISE,plate:0x873f17db,taps:0x14f4f3cb}
+}
+
+const GATE_U:i32=( -201-NORTH_LEFT)/2
+const GATE_V:i32=( -1162-NORTH_TOP)/2
+
+// Only two adjacent SUN1 tiles have all four grade samples and a
+// verified upper surface. Project those two short rays with the same
+// world-anchored shear as solar_horizon_registered. Leave the old
+// horizon and roof limits intact. Only wholly open ground beyond the
+// inset, its mixed edge and the covered drive can receive this cast.
+priv fn gate_ground_sun(mut shade:[u8],raw:[u8],ox:i32,oy:i32,
+        across:bool,slope:f64,sign:i32,reach:i32) {
+    let distance=(GATE_SUN_RISE*reach+127)/256
+    if distance<=0 || ox>GATE_U+1+distance || ox+SUN_W<=GATE_U-distance ||
+            oy>GATE_V+distance || oy+SUN_H<=GATE_V-distance {return}
+    for u in GATE_U..GATE_U+2 {
+        let line=if across {u} else {GATE_V}
+        let ray=(if across {GATE_V} else {u})-std.f64.round(slope*line.to_f64()).to_i32()
+        for d in 1i32..=distance {
+            let a=line+sign*d
+            let b=ray+std.f64.round(slope*a.to_f64()).to_i32()
+            let i=if across {a} else {b}
+            let j=if across {b} else {a}
+            if i<ox || i>=ox+SUN_W || j<oy || j>=oy+SUN_H ||
+                    i<0 || i>=SOLAR_W || j<0 || j>=SOLAR_H {continue}
+            // Native (-203,-1168)..(-192,-1159) and the tiles covering
+            // OSM 1249454934. Keep both rectangles at stock exposure.
+            if (i>=332 && i<=337 && j>=248 && j<=252) ||
+                    (i>=330 && i<=338 && j>=252 && j<=254) {continue}
+            let at=32+2*(j*SOLAR_W+i).to_u64()
+            if raw[at]!=0 || (raw[at+1]&15)!=15 {continue}
+            let k=((j-oy)*SUN_W+i-ox).to_u64()
+            let v=std.num.min(255,128+GATE_SUN_RISE*reach-256*d).to_u8()
+            shade[k]=std.num.max(shade[k],v)
+        }
+    }
+}
+
+// The 24 roof quarter taps restore to only four SUN1 cells. Native
+// roof views already have their incoming heights. Other views use
+// the same four rays directly instead of allocating a full roof plane.
+priv fn gate_inset_high(s:NorthInset,mask:u64,x:i32,y:i32)->i32 {
+    if mask==0 || x<s.x/2 || x>=(s.x+s.cols+1)/2 ||
+            y<s.y/2 || y>=(s.y+s.rows+1)/2 {return 0}
+    let k=(y-s.y/2)*((s.x+s.cols+1)/2-s.x/2)+x-s.x/2
+    if (mask&(1u64<<k.to_u64()))==0 {0i32} else {s.rise}
+}
+
+priv fn gate_roof_light(g:SolarGrid,sun:MapPin,limits:[i32])->[u8;4] {
+    let out=[0u8;4]
+    if g.golden_gate && g.bands>=2 {
+        north_roof_light(mut out,g,sun,limits,GATE_U,GATE_V,3,GATE_SUN_RISE)
+    }
+    out
+}
+
+// Both registered caps have rise 11. Neither can shade the other.
+// Use the same incoming limits or trace upstream from grade when the
+// optional roof plane is absent, cropped or on the wide path.
+priv fn north_roof_light(mut out:[u8],g:SolarGrid,sun:MapPin,limits:[i32],
+        x:i32,y:i32,cols:i32,rise:i32) {
+    let across=std.f64.abs(sun.x)>std.f64.abs(sun.y)
+    let a=if across {sun.x} else {sun.y}
+    let b=if across {sun.y} else {sun.x}
+    let reach=std.f64.round(std.f64.abs(a)*256.0/1.1).to_i32()
+    if reach==0 {return}
+    let floor=rise*reach
+    let count=out.len().to_i32()
+    let rows=(count+cols-1)/cols
+    if limits.len()==SUN_TILES && g.x<=x && g.x+SUN_W>=x+cols &&
+            g.y<=y && g.y+SUN_H>=y+rows {
+        let p=(y-g.y)*SUN_W+x-g.x
+        for i in 0i32..count {
+            let k=(p+(i/cols)*SUN_W+i%cols).to_u64()
+            out[i.to_u64()]=std.num.clamp(limits[k]-floor,0,255).to_u8()
+        }
+        return
+    }
+    let .Some(raw)=g.data else {return}
+    if raw.len()<SOLAR_BASE {return}
+    let slope=b/a
+    let sign=if a>0.0 {1i32} else { -1}
+    let fq=fq_south_inset()
+    let ec=cortez_inset()
+    let gn=carson_sun_inset()
+    let qm=if g.fq_south {north_inset_tiles(fq,FQ_SOUTH_RUNS)} else {0u64}
+    let em=if g.cortez {north_inset_tiles(ec,CORTEZ_RUNS)} else {0u64}
+    let nm=if g.carson {north_inset_tiles(gn,CARSON_SUN_RUNS)} else {0u64}
+    let span=((255-rise)*reach+127)/256
+    for k in 0i32..count {
+        let u=x+k%cols
+        let v=y+k/cols
+        let line=if across {u} else {v}
+        let ray=(if across {v} else {u})-std.f64.round(slope*line.to_f64()).to_i32()
+        let high=0i32
+        for d in 1i32..=span {
+            let l=line-sign*d
+            let r=ray+std.f64.round(slope*l.to_f64()).to_i32()
+            let i=if across {l} else {r}
+            let j=if across {r} else {l}
+            if i>=SOLAR_W || j<0 || j>=SOLAR_H {break}
+            let z=0i32
+            if i<0 {
+                if g.bands<3 || i< -WEST_SUN_W {break}
+                let .Some(west)=g.west else {break}
+                if west.len()!=WEST_SUN_BYTES {break}
+                z=west[2*((j+1)*WEST_SUN_W+i).to_u64()].to_i32()
+            } else {
+                z=raw[32+2*(j*SOLAR_W+i).to_u64()].to_i32()
+                if i>=371 && i<=454 && j>=200 && j<=272 {
+                    z=std.num.max(z,gate_inset_high(fq,qm,i,j))
+                    z=std.num.max(z,gate_inset_high(ec,em,i,j))
+                    z=std.num.max(z,gate_inset_high(gn,nm,i,j))
+                }
+            }
+            high=std.num.max(high,128+(z-rise)*reach-256*d)
+            if high>=255 {break}
+        }
+        out[k.to_u64()]=std.num.min(255,high).to_u8()
+    }
+}
+
+// Only called for registered upper-surface samples. At rise 11 the
+// second row straddles two ground tiles. Each contributes two taps.
+priv fn gate_roof_weight(light:[u8],x:i32,y:i32)->i32 {
+    if y== -1166 {return (light[0].to_i32()+light[3].to_i32()+1)/2}
+    light[((x+201)/2).to_u64()].to_i32()
+}

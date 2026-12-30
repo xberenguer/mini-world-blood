@@ -172,7 +172,13 @@ class Destinations(unittest.TestCase):
             self.assertEqual(ids[ids.index(previous) + 1], code)
             self.assertEqual(mac.count(f'c"{label}",{code})'), 1)
             self.assertEqual(js.count(f"[{code}, '{label}', {layer}]"), 1)
-        self.assertEqual([r[0] for r in places.matches("red rock")], [41, 42, 43, 44, 35])
+        self.assertEqual([r[0] for r in places.matches("red rock")], [35, 41, 42, 43, 44])
+
+    def test_small_fremont_landmarks_find_the_nearest_existing_view(self):
+        for name, key in (("California Hotel", 34), ("Gold Spike", 15), ("GoldSpike", 15)):
+            self.assertEqual(places.matches(name)[0][0], key)
+        self.assertEqual(places.matches("gold coast")[0][0], 36)
+        self.assertEqual(places.matches("golden gate")[0][0], 34)
 
     def test_resort_shortcuts(self):
         for query, key in (("Circa downtown", 34), ("RedRock", 35), ("red rock casino", 35),
@@ -180,6 +186,15 @@ class Destinations(unittest.TestCase):
                            ("fourqueens", 38), ("ElCortez", 39), ("goldennugget", 40)):
             self.assertEqual([row[0] for row in places.matches(query)], [key])
         self.assertEqual([row[0] for row in places.matches("downtown casino")], [34, 38, 40, 39])
+
+    def test_short_resort_names_keep_longer_destinations(self):
+        for query, key in (("downtown", 15), ("Fremont", 15), ("Fremont Street", 15),
+                           ("Red   ROCK", 35), ("Downtown Los Angeles", 102)):
+            results = places.matches(query)
+            self.assertEqual(results[0][0], key)
+            self.assertEqual([r[0] for r in results if places.exact_match(r, query)], [key])
+        for query, key in (("plaza", 34), ("golden gate", 34), ("ice box", 44)):
+            self.assertEqual([r[0] for r in places.matches(query)], [key])
 
     def test_silverado_ranch_park(self):
         park = (33, "Silverado Ranch Park", "South valley")

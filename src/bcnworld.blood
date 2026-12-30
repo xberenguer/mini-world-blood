@@ -39,7 +39,7 @@ fn bcn_contains(v:LaView,bytes:u64)->bool {
 
 fn bcn_sheet(q:EarthView)->bool {
     let v=bcn_local_view(q)
-    q.alt<=245000.0 && bcr_edge(v.east,v.north)>2350.0/v.zoom+15300.0
+    q.alt<=BCR_HALF && bcr_edge(v.east,v.north)>2350.0/v.zoom+15300.0
 }
 
 fn bcn_survey()->LaView {LaView{east: -2432.0,north:640.0,zoom:0.116}}
@@ -51,11 +51,21 @@ fn bcn_workspace(mut frame:BcnScene) {
     frame.depth=Vec.filled(1280*832,0u16)
 }
 
+// Only bcn_terrain ambience uses regional colours under a full city.
+// Match the exact solar sample and light level of bcn_still. A skipped
+// bin stays unclaimed for a later pan to the edge at the same time.
+fn bcn_needs_colors(v:LaView,stamp:i64,full:bool)->bool {
+    if !full {return true}
+    v.zoom<0.95 && conditions_light(bcn_clock(stamp*10000,v),Conditions{})<65536
+}
+
 fn bcn_prepare(mut b:BcnAtlas,q:EarthView) {
     let v=bcn_local_view(q)
     let stamp=q.ms/10000
-    if bcn_size(b.raw.len()) && bcn_contains(v,b.raw.len()) && v.zoom>=0.95 {return}
+    let full=bcn_size(b.raw.len()) && bcn_contains(v,b.raw.len())
+    if full && v.zoom>=0.95 {return}
     if b.area.len()==BCR_BYTES && stamp!=b.stamp {
+        if !bcn_needs_colors(v,stamp,full) {return}
         if b.inks.len()==0 {b.inks=Vec.filled(BCR_WORDS,0u32)}
         bcr_colors(mut b.inks,b.area,stamp*10000)
         b.stamp=stamp
@@ -84,25 +94,39 @@ fn bcr_ray(lens:EarthLens,axes:PlanetAxes,v:LaView,warp:f64,x:i32,y:i32)->MapPin
     corridor_mix(p,world,warp)
 }
 
+// On the original sheet the coarse chip and detail share the same
+// spatial fade. The foreground already contributes edge*detail. Keep
+// the total city contribution at edge, including the last chip frame.
+@inline
+fn bcn_chip_weight(edge:f64,detail:f64)->f64 {
+    if detail<=0.0 || edge>=1.0 {return edge}
+    edge*(1.0-detail)/(1.0-edge*detail)
+}
+
 // Regional and city material footprints meet on the same projected ray.
 // Both have a soft overlap in metres. Light, height and time are evaluated
 // before blending, with a second overlap for the optical footprint.
 fn bcn_backdrop(mut base:[u32],b:BcnAtlas,q:EarthView,axes:PlanetAxes) {
+    bcn_region_from(mut base,b,b,q,axes)
+}
+
+fn bcn_region_from(mut base:[u32],b:BcnAtlas,data:BcnAtlas,q:EarthView,axes:PlanetAxes) {
     let v=bcn_local_view(q)
-    let area=b.area.len()==BCR_BYTES && b.inks.len()==BCR_WORDS
-    let city=bcn_size(b.raw.len()) && v.zoom<0.18 && q.alt<94000.0 && b.baked==q.ms/10000
+    let area=data.area.len()==BCR_BYTES && b.inks.len()==BCR_WORDS
+    let city=bcn_size(data.raw.len()) && v.zoom<0.18 && q.alt<94000.0 && b.baked==q.ms/10000
     if !area && !city {return}
     let lens=earth_lens(q)
     let warp=roof_curve((q.alt-PLANET_LEVEL)/150000.0)
     let scale=bcr_scale(q)
-    let field=roof_curve((600000.0-q.alt)/355000.0)
+    let feather=bcr_feather(q.alt)
     let fade=roof_curve((94000.0-q.alt)/72000.0)
+    let detail=if data.raw.len()==BCN3_BYTES {0.0} else {roof_curve((v.zoom-0.122)/0.058)}
     let sheet=bcn_survey()
     let delta=la_ground_axes(LaView{},0.0,-0.2725)
-    let land=if bcn_size(b.raw.len()) {b.raw[bcn_ground_start(b.raw)..bcn_bus_start(b.raw)]} else {b.raw[..0]}
-    let ref_z=bcn_datum(land,b.area,v.east,v.north)
+    let land=if bcn_size(data.raw.len()) {data.raw[bcn_ground_start(data.raw)..bcn_bus_start(data.raw)]} else {data.raw[..0]}
+    let ref_z=bcn_datum(land,data.area,v.east,v.north)
     let height=bcn_height(land,sheet.east,sheet.north)-ref_z
-    let relief=roof_curve((152000.0-q.alt)/65000.0)
+    let relief=bcr_relief(q.alt)
     for y in 0i32..832 {
         let a=bcr_ray(lens,axes,v,warp,0,y)
         for span in 0i32..80 {
@@ -115,18 +139,14 @@ fn bcn_backdrop(mut base:[u32],b:BcnAtlas,q:EarthView,axes:PlanetAxes) {
                 let e=a.x+dx*j.to_f64()
                 let n=a.y+dy*j.to_f64()
                 if area && bcr_edge(e,n)> -2000.0 {
-                    let h=0.0f64
-                    if relief>0.0 {
-                        h=relief*(bcr_z(b.area,e,n)-ref_z)
-                        h=relief*(bcr_z(b.area,e+h*delta.x,n+h*delta.y)-ref_z)
-                    }
+                    let h=bcr_ray_z(data.area,e,n,ref_z,relief,delta)
                     let east=e+delta.x*h
                     let north=n+delta.y*h
                     let edge=bcr_edge(east,north)
                     if edge>0.00001 {
                         let ink=bcr_sample(b.inks,scale,east,north)
-                        if edge>=13000.0 && field==1.0 {base[i]=ink}
-                        else {base[i]=earth_tint(base[i],ink,field*roof_curve(edge/13000.0))}
+                        if edge>=feather.width && feather.gain==1.0 {base[i]=ink}
+                        else {base[i]=earth_tint(base[i],ink,bcr_weight(feather,east,north))}
                     }
                 }
                 if !city {continue}
@@ -135,7 +155,7 @@ fn bcn_backdrop(mut base:[u32],b:BcnAtlas,q:EarthView,axes:PlanetAxes) {
                 let pt=la_xy(sheet,e,n, -height)
                 if pt.x>=0.0 && pt.x<1279.0 && pt.y>=0.0 && pt.y<831.0 {
                     let ink=bcn_filter(b.chip,0,1280,pt.x,pt.y)
-                    base[i]=earth_tint(base[i],ink,fade*roof_curve(inside/1400.0))
+                    base[i]=earth_tint(base[i],ink,fade*bcn_chip_weight(roof_curve(inside/1400.0),detail))
                 }
             }
             a=z
@@ -154,8 +174,12 @@ fn bcn_present(mut out:[u32],back:[u32],mut b:BcnAtlas,q:EarthView) {
     let ref_z=bcn_datum(b.raw[bcn_ground_start(b.raw)..bcn_bus_start(b.raw)],b.area,v.east,v.north)
     bcn_workspace(mut b.frame)
     bcn_paint(mut b.frame,b.raw,v,q.ms,ref_z,b.inks,b.lamps)
-    if bcn_contains(v,b.raw.len()) {
-        copy_pixels(mut out,0,b.frame.surface,0,1280*832)
+    bcn_combine(mut out,back,b.frame.surface,v,b.raw.len())
+}
+
+fn bcn_combine(mut out:[u32],back:[u32],paint:[u32],v:LaView,bytes:u64) {
+    if bcn_contains(v,bytes) {
+        copy_pixels(mut out,0,paint,0,1280*832)
         return
     }
     let fade=roof_curve((v.zoom-0.122)/0.058)
@@ -164,12 +188,26 @@ fn bcn_present(mut out:[u32],back:[u32],mut b:BcnAtlas,q:EarthView) {
         let p=la_ground(v,0.0,y.to_f64())
         for x in 0i32..1280 {
             let i=(y*1280+x).to_u64()
-            let edge=bcn_extent(p.x+step.x*x.to_f64(),p.y+step.y*x.to_f64(),b.raw.len()==BCN3_BYTES)
+            let edge=bcn_extent(p.x+step.x*x.to_f64(),p.y+step.y*x.to_f64(),bytes==BCN3_BYTES)
             if edge<=0.0 {out[i]=back[i]}
-            else if fade==1.0 && edge>=1400.0 {out[i]=b.frame.surface[i]}
-            else {out[i]=earth_tint(back[i],b.frame.surface[i],fade*roof_curve(edge/1400.0))}
+            else if fade==1.0 && edge>=1400.0 {out[i]=paint[i]}
+            else {out[i]=earth_tint(back[i],paint[i],fade*roof_curve(edge/1400.0))}
         }
     }
+}
+
+test "Barcelona regional colours stay available at dusk and on a daylight pan to the edge" {
+    let v=LaView{east:846.071,north: -1657.330,zoom:0.625}
+    let noon=178204350i64
+    let night=noon+4320
+    assert bcn_contains(v,BCN3_BYTES)
+    assert basin_light(bcn_clock(noon*10000,v),Conditions{}).level==65536
+    assert !bcn_needs_colors(v,noon,true) && bcn_needs_colors(v,night,true)
+    assert bcn_needs_colors(v,noon-2400,true) && bcn_needs_colors(v,noon+2400,true)
+    v.east=32760.0
+    assert !bcn_contains(v,BCN3_BYTES) && bcn_needs_colors(v,noon,false)
+    v.zoom=1.0
+    assert bcn_needs_colors(v,night,false)
 }
 
 test "Barcelona uses the same Earth focus through both surveys in either direction" {
@@ -219,4 +257,16 @@ fn bcn_hold(b:BcnAtlas,q:EarthView,x:f64,y:f64,tx:f64,ty:f64,alt:f64)->EarthView
     let held=bcn_sphere(next,q.ms)
     held.alt=alt
     held
+}
+
+test "Barcelona original sheet edge keeps its weight across the final chip frame" {
+    for edge in [0.0f64,0.15,0.5,0.95,1.0] {
+        for zoom in [0.122f64,0.155,PLANET_NEAR/16709.0,PLANET_NEAR/16708.0,0.18] {
+            let t=roof_curve((zoom-0.122)/0.058)
+            let chip=if zoom<0.18 {bcn_chip_weight(edge,t)} else {0.0}
+            let combined=chip*(1.0-edge*t)+edge*t
+            assert std.f64.abs(combined-edge)<0.0000001
+        }
+        assert bcn_chip_weight(edge,0.0)==edge
+    }
 }
