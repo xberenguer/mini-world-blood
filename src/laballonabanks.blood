@@ -125,17 +125,39 @@ priv fn bol_bridge(mut g:[u32],d:[u16],v:LaView,l:BasinLight) {
     }
 }
 
-// B23 places the tip of the shorter arm at station -173. The seaward
-// chart stops across the entrance there, while the upstream channel
-// comes from the basin. Blend both inside the surveyed banks, before
-// painting the rocks and the bridge. These are optical weights only.
-// No live turbidity, outflow or sounding is implied.
+// Interpolate the same water-side stations as bol_bank. Only the thin
+// margins need this lookup. The short arm ends before the long one.
+priv fn bol_water_edge(pts:[(i16,i16,i16)],u:f64)->f64 {
+    let i=1u64
+    while i+1<pts.len() && u>pts[i].0.to_f64() {i+=1}
+    let a=pts[i-1]
+    let b=pts[i]
+    let k=std.f64.clamp((u-a.0.to_f64())/(b.0-a.0).to_f64(),0.0,1.0)
+    a.1.to_f64()+k*(b.1-a.1).to_f64()
+}
+
+// B23 places the short tip at u=-173. Most of the change to shelf
+// colour happens inside the channel, before the seaward chart starts.
+// Optical weights only. No live turbidity, flow or sounding is implied.
 @inline
-priv fn bol_mouth_tint(c:u32,sea:u32,creek:u32,u:f64,w:f64,gain:f64)->u32 {
+priv fn bol_mouth_tint(c:u32,sea:u32,creek:u32,u:f64,w:f64,gain:f64,detail:f64)->u32 {
     if u<= -373.0 || u>=415.0 || w<= -83.0 || w>=23.0 {return c}
-    let shore=la_101_taper((w+83.0)/13.0)*la_101_taper((23.0-w)/10.0)
     let up=u+173.0
-    let mixed=la_101_ink(sea,creek,la_101_taper((up+205.0)/432.0))
+    let shore=1.0f64
+    if w< -66.0 {
+        let open=la_101_taper(-up/95.0)
+        shore=la_101_taper((w-bol_water_edge(BOL_SOUTH,u)+10.0*open)/(4.0+9.0*open))
+    } else if w>4.0 {
+        shore=la_101_taper((bol_water_edge(BOL_NORTH,u)-w)/4.0)
+    }
+    if shore<=0.0 {return c}
+    let mixed=la_101_ink(sea,creek,la_101_taper((up+125.0)/480.0))
+    if detail>0.0 {
+        // A smooth rotated 10 m grid breaks up long runs at a glyph
+        // threshold. Offset all three channels equally by at most two.
+        let wave=strand_noise(0.08*u-0.06*w,0.06*u+0.08*w)
+        mixed=tint(mixed,std.f64.round(wave*detail*0.125).to_i32())
+    }
     let feather=if up<0.0 {la_101_taper((up+200.0)/166.0)} else {la_101_taper((588.0-up)/398.0)}
     la_101_ink(c,mixed,gain*shore*feather)
 }
@@ -156,26 +178,67 @@ priv fn bol_mouth(mut g:[u32],v:LaView,l:BasinLight) {
     let sea=twilight(sun_pixel(0x607f79,0x0b1016,l.sky),shelf,91)
     let creek=sun_pixel(0x325c68,0x070b15,l.sky)
     let gain=la_101_taper((v.zoom-0.019)/0.13)
+    let detail=la_101_taper((v.zoom-0.45)/0.75)*l.level.to_f64()/65536.0
     for y in top..bottom {
         for x in left..right {
             let i=(y*1280+x).to_u64()
             let a=la_ground(v,x.to_f64(),y.to_f64())
             let u=0.87461971*(a.x+19850.0)+0.48480962*(a.y+9910.0)
             let w=0.87461971*(a.y+9910.0)-0.48480962*(a.x+19850.0)
-            g[i]=bol_mouth_tint(g[i],sea,creek,u,w,gain)
+            g[i]=bol_mouth_tint(g[i],sea,creek,u,w,gain,detail)
         }
     }
 }
 
 test "LA Ballona mouth preserves the surveyed arms and feathers the water join in metres" {
     for (a,b) in [(0x52736cu32,0x285461u32),(0x090f15u32,0x070b15u32)] {
-        let outer=bol_mouth_tint(a,a,b, -173.5, -32.0,1.0)
-        let inner=bol_mouth_tint(b,a,b, -172.5, -32.0,1.0)
+        let outer=bol_mouth_tint(a,a,b, -173.5, -32.0,1.0,0.0)
+        let inner=bol_mouth_tint(b,a,b, -172.5, -32.0,1.0,0.0)
         assert std.i32.abs(luma(outer)-luma(inner))<=1
-        assert bol_mouth_tint(a,a,b, -373.0, -31.0,1.0)==a
-        assert bol_mouth_tint(b,a,b,415.0, -31.0,1.0)==b
-        assert bol_mouth_tint(a,a,b, -176.0, -88.0,1.0)==a
-        assert bol_mouth_tint(a,a,b, -176.0,26.0,1.0)==a
-        assert bol_mouth_tint(a,a,b, -173.0, -31.0,0.0)==a
+        assert bol_mouth_tint(a,a,b, -373.0, -31.0,1.0,0.0)==a
+        assert bol_mouth_tint(b,a,b,415.0, -31.0,1.0,0.0)==b
+        assert bol_mouth_tint(a,a,b, -176.0, -88.0,1.0,0.0)==a
+        assert bol_mouth_tint(a,a,b, -176.0,26.0,1.0,0.0)==a
+        assert bol_mouth_tint(a,a,b, -173.0, -31.0,0.0,1.0)==a
     }
+}
+
+test "Ballona daylight reaches the shelf glyph across the chart join before the short tip" {
+    let sea=0x567571u32
+    let creek=0x325c68u32
+    let shelf=density(luma(0x51706c))
+    for w in [ -65.0f64, -45.0, -25.0,0.0] {
+        // One metre stations across the oblique chart edge. A one-level
+        // luma step used to change the glyph on the entire cross-section.
+        let row=[0u32;20]
+        for i in 0u64..20 {
+            let u=i.to_f64()-189.0
+            row[i]=bol_mouth_tint(if u< -173.0 {sea} else {creek},sea,creek,u,w,1.0,1.0)
+        }
+        let cells=grouped_ink(row,row,row,row,1,2,35)
+        for cell in cells {assert (cell>>24).to_i32()==shelf}
+        let blue=bol_mouth_tint(creek,sea,creek,100.0,w,1.0,1.0)
+        assert (blue&255)>((blue>>8)&255) && luma(blue)+12<luma(row[16])
+    }
+}
+
+test "Ballona variation stays within two levels and stops at both water edges" {
+    let rock=0x9f8974u32
+    let sea=0x567571u32
+    let creek=0x325c68u32
+    for (u,w) in [( -173.0f64, -73.0f64),( -131.0, -71.0),( -67.0, -75.0),
+            ( -172.5,17.0),(65.0,14.0),(293.0,8.0)] {
+        assert bol_mouth_tint(rock,sea,creek,u,w,1.0,1.0)==rock
+    }
+    let base=bol_mouth_tint(creek,sea,creek, -70.0,0.0,1.0,0.0)
+    let low=false
+    let high=false
+    for w in -65i32..5 {
+        let c=bol_mouth_tint(creek,sea,creek, -70.0,w.to_f64(),1.0,1.0)
+        let bias=luma(c)-luma(base)
+        assert std.i32.abs(bias)<=2 && c==tint(base,bias)
+        if bias<0 {low=true}
+        if bias>0 {high=true}
+    }
+    assert low && high
 }

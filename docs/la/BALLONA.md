@@ -116,3 +116,12 @@ and boats. The `bol_mouth_tint` weights are illustrative. They do not
 measure discharge, turbidity or depth. Compare a daytime replay at
 `--la-view 1798582860000 -19681146 -9965710 1000` against a night
 view at `1798625760000` with the same camera.
+
+The December 30 pass follows each bank separately. At the centre of
+the opening the creek contributes about 17% of the mixed colour at
+the short jetty tip. A 480 m transition runs from 125 m seaward to
+355 m inland of the tip. A small world-space variation keeps long
+ASCII rows from changing at once as the camera moves. At
+`--la-view 1798582662000 -19732000 -10096000 7000`, the entire
+printable result must agree between the staged worker and the native
+public replay. Check both stone arms and the beach outside the water.
