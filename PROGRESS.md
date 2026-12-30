@@ -6,6 +6,24 @@
 
 ## 29 December 2026
 
+### Earth · Solar eclipses at the local clock
+
+[Follow the shadow over Dallas](docs/world/SOLARALIGNMENT.md) and
+[compare Los Angeles and Baker](docs/world/SOLARALIGNMENT.md#city-hall-and-baker-boulevard)
+during the partial eclipse. The shared model evaluates 32 NASA
+predictions from 2017 through 2030. In Las Vegas, LA and the drive,
+shadows lose contrast without moving the Sun or changing the lamp schedule.
+
+The Mac passed 3,268 guarded tests with three Linux-only skips. Linux
+passed all 121 targeted checks. The Earth browser worker with full
+history and the LA and drive workers passed their public survey replays,
+including native frame comparisons at the new cameras. The full gallery
+check verified 329 ASCII files. All 16 ordinary controls agreed with
+`faada82c`. The nine eclipse views varied with place and universal time.
+
+Next, verify the released browser links and the desktop handoff on both
+Macs. Extend the dated element table for events after 2030.
+
 ### Earth · Continuous zoom from 104 km to orbit
 
 [Follow the Mojave ridges through the transition](docs/world/ATLASTERRAIN.md#zooming-out-across-the-mojave).

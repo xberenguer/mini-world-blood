@@ -184,6 +184,16 @@ async function frame(commands,ms=storm,weather=true,draft=false) {
     }
     assert.equal((await frame([desert],1707807360000,false)).sha,night);
   }
+  // Dallas at totality and 24 hours earlier. A held camera should follow
+  // the UTC shadow and restore the original full frame after a zoom.
+  const dallas=[1,32776700,-96797000,15600000,0,0], totality=1712601752900;
+  const prior=await frame([dallas],totality-86400000,false);
+  assert.equal(prior.sha,'e9cb908f9ca9d4321dd24388e4b1137005934a0b344e97374d99c9224e8f2437');
+  assert.equal((await frame([],totality,false)).sha,
+    'bca6b9a00c94392ab075ecb4822db2bdfc7cd70a27a5216fb2346571d4d27bb4');
+  assert.equal((await frame([[1,dallas[1],dallas[2],7000000,0,0]],totality,false)).sha,
+    'a1ca9bcb798c44f20fd0b5f0335e920cc680028bc46f101c0ce9eda5b2e8906f');
+  assert.equal((await frame([dallas],prior.ms,false)).sha,prior.sha);
   const other = await frame([orbit],storm+60000);
   const without=(await frame([],storm+60000,false)).sha;
   if (!clouds) assert.equal(other.sha,without);

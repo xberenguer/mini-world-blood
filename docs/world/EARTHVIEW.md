@@ -56,6 +56,10 @@ The [Mojave observations](MOJAVEWEATHER.md) provide finer samples on approach.
 Texture and lighting are illustrative. Neither edition asks the browser
 for the device location.
 
+[Follow the 2024 eclipse across North America](SOLARALIGNMENT.md)
+or compare the same place one day earlier. The shadow follows the UTC
+clock even with clouds switched off.
+
 ## One NOAA cloud snapshot
 
 On the hosted page, select a UTC date and time, then **NOAA clouds**.

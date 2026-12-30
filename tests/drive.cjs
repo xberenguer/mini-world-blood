@@ -282,6 +282,26 @@ async function checkIncidents() {
   const end=await frame(427323740,3100,'049525fbf85df2a94467c3e691c0af063787bddd70ec7d41c358c26418111855');
   assert.deepEqual([end.elapsed,end.stage,end.speed],[start.total,7,0]);
   assert.equal((await frame(43824730,5200,jean)).elapsed,old.elapsed);
+  // The 18:10 UTC partial eclipse at Baker falls 5,059,173 ms into
+  // this trip. Both the distance seek and a fresh local clock must
+  // use the camera on the boulevard and the elapsed UTC at the car.
+  const station=142004660, peak=1712599800000, zoom=7000;
+  for (const [start,sha] of [
+    [peak-5059173-86400000,'dce4d7e9f5a37c2e65fb5ef2e279e68b662722d49a556f041dccf41064e31472'],
+    [peak-5059173,'48e1fe554f8fa75ec64c0307262e999868d9e55349e34815c52d5179b2bde7b1']
+  ]) {
+    const f=await ask({kind:'render',id:4,start,zoom,seek:true,position:station,baker:true,reports:null},'frame');
+    assert.deepEqual([f.town,f.elapsed,f.metres],[true,5059173,station-1]);
+    matchPixels(f,sha);
+  }
+  const local=['9c5dbfee32617fb8fa0be34dc95e52b6ae3478eb2b685fdf7c4c549cc6ba2803',
+               '057dd80db9e5a3772bf072b0231c3b2635b9a7d7857e83702eb235e4f1696864'];
+  for (const i of [0,1,0]) {
+    const f=await ask({kind:'render',id:5,start:peak,origin:station,zoom,seek:false,
+      position:i*600,baker:true,reports:null},'frame');
+    assert.deepEqual([f.town,f.origin,f.elapsed],[true,station,i*600]);
+    matchPixels(f,local[i]);
+  }
   if (files.length===12) {
     await checkAir();
     await checkSections();

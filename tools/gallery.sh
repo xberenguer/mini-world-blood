@@ -10,6 +10,7 @@ regional_only=0
 la_only=0
 la_ground=0
 atlas_only=0
+eclipse_only=0
 drive_only=0
 weather_only=0
 vegas_weather=0
@@ -75,6 +76,13 @@ if [[ $mode == render && $# == 4 && $2 == --drive ]]; then
     drive_only=1
     set -- render "$3" "$4"
 fi
+if [[ $mode == render && $# == 4 && $2 == --eclipse ]]; then
+    eclipse_only=1
+    set -- render "$3" "$4"
+elif [[ $mode == check && $# == 2 && $2 == --eclipse ]]; then
+    eclipse_only=1
+    set -- check
+fi
 if [[ $mode == render && $# == 4 && $2 == --atlas ]]; then
     atlas_only=1
     set -- render "$3" "$4"
@@ -102,7 +110,7 @@ elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check [--mojave] | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-ground|--atlas|--drive|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check [--mojave|--eclipse] | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-ground|--atlas|--eclipse|--drive|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -118,6 +126,9 @@ if (( mojave_only )) && [[ $mode == render ]]; then
     sed '/if args\[0\]=="--verify"/i\
         if args[0]=="--mojave-view" {return mojave_proof(args)}
 ' "$root/tools/gallery.blood.in" > "$work/src/gallery.blood"
+elif (( eclipse_only )); then
+    sed '/^pub fn main(/,$d' "$root/tools/gallery.blood.in" > "$work/src/gallery.blood"
+    cp "$root/tools/galleryeclipse.blood.in" "$work/src/galleryeclipse.blood"
 elif (( atlas_only )); then
     cp "$root/tools/galleryatlas.blood.in" "$work/src/galleryatlas.blood"
     sed '/if args\[0\]=="--verify"/i\
@@ -183,6 +194,18 @@ else:
     take(sys.argv[3], new / "mojave-relief.bin", 47893416,
          "9538332808efaac5a9177ad51c7fc33c94d049a04f8454ccc0eb0191ef181511")
 PYMJR
+elif (( eclipse_only )) && [[ $mode == render ]]; then
+    # No city layers, weather files or local media enter this comparison.
+    python3 -BS - "$root/web/earth" "$maps" <<'PYECLIPSE'
+from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1])
+from assemble import EARTH, survey
+data = survey(Path(sys.argv[2]), EARTH)
+with open(EARTH[0], "xb") as out:
+    out.write(data)
+PYECLIPSE
+    capture=--eclipse
 elif (( atlas_only )); then
     # No private plates, local weather, device input or cached city tiles.
     python3 -BS - "$root/web" "$maps" <<'PYATLAS'
@@ -469,6 +492,8 @@ if (( mojave_only )); then
     else
         grep -E '^mojave-.*-mjr[12] ' "$root/tools/mojave-shots.txt" > shots
     fi
+elif (( eclipse_only )); then
+    cp "$root/tools/eclipse-shots.txt" shots
 elif (( atlas_only )); then
     cp "$root/tools/atlas-shots.txt" shots
 elif (( gauge )); then
@@ -561,7 +586,7 @@ fi
 # A final field identifies LA and drive zoom in thousandths or the
 # Mojave sampling pitch in metres. The regular Vegas archive command
 # and Pages manifests remain independent.
-if [[ $mode == check && $mojave_only == 0 ]]; then cat "$root/tools/la-shots.txt" "$root/tools/la-ground-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" "$root/tools/vegas-gauge-shots.txt" "$root/tools/vegas-valley-shots.txt" "$root/tools/mojave-shots.txt" "$root/tools/atlas-shots.txt" >> shots; fi
+if [[ $mode == check && $mojave_only == 0 && $eclipse_only == 0 ]]; then cat "$root/tools/la-shots.txt" "$root/tools/la-ground-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" "$root/tools/vegas-gauge-shots.txt" "$root/tools/vegas-valley-shots.txt" "$root/tools/mojave-shots.txt" "$root/tools/atlas-shots.txt" "$root/tools/eclipse-shots.txt" >> shots; fi
 while read -r name ms x y col row cols rows frames step fps poster zoom; do
     if [[ $name == mojave-* ]]; then
         [[ $frames == 1 && $col =~ ^[0-9]+$ && $row =~ ^[0-9]+$ ]]
@@ -572,6 +597,9 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
         else
             [[ $name =~ -(mjr[12]|ground[01]|fine[01])$ && $zoom == 25 ]]
         fi
+    elif [[ $name == eclipse-* ]]; then
+        # Fixed altitude in metres and elapsed milliseconds per frame.
+        [[ $zoom =~ ^[0-9]+$ && $step =~ ^[1-9][0-9]*$ && ( $mode == check || $eclipse_only == 1 ) ]]
     elif [[ $name == atlas-* ]]; then
         # Altitude and round-trip excursion in metres, with UTC held fixed.
         [[ $zoom =~ ^[0-9]+$ && $step =~ ^[0-9]+$ && ( $mode == check || $atlas_only == 1 ) ]]
@@ -634,7 +662,7 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
         fi
         # Bash 3.2 treats an empty array as unset with nounset enabled.
         args=("$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step")
-        if (( la_only || drive_only || weather_only || atlas_only )); then args+=("$zoom"); fi
+        if (( la_only || drive_only || weather_only || atlas_only || eclipse_only )); then args+=("$zoom"); fi
         if (( gauge )); then args+=(--weather-gauge)
         elif (( valley_weather )); then args+=(--weather-valley)
         elif (( vegas_weather )) && [[ $zoom != 0 ]]; then args+=(--weather); fi
@@ -658,6 +686,7 @@ done < shots
 shopt -s dotglob nullglob
 files=("$out"/*)
 if [[ $mode == check && $mojave_only == 1 ]]; then files=("$out"/mojave-*); fi
+if [[ $mode == check && $eclipse_only == 1 ]]; then files=("$out"/eclipse-*); fi
 (( ${#files[@]} > 0 ))
 for file in "${files[@]}"; do [[ -f "$file" && ! -L "$file" ]]; done
 printf '%s\n' "${files[@]##*/}" | sort > actual
