@@ -6,6 +6,25 @@
 
 ## 30 December 2026
 
+### Las Vegas · Car lights at 6 km
+
+[Compare the same primary road at night](docs/PRIMARYLIGHTS.md). A
+busy group of four cars hands light to one car across 42 scale steps.
+Previously, the last pair changed in a single step. Noon, dusk and
+night zooms passed 576 printable frames and repeated exactly in reverse.
+The LA road simulation already spaces its pair changes apart.
+
+The integrated build passed 3,336 Mac guards, 54 focused Linux guards,
+367 gallery files and a 671-frame valley check. Two Mac window runs
+showed motion at four sizes after restart. The worst submission gaps
+on a busy host were 78.6 and 31.0 ms. The separate installed-data
+checks still stop at the residential index and the Jean I-15 link on
+this machine. Do not promote that pack. Repeat both diagnostics on a
+complete installation before switching the running desktop.
+
+Next, check the receiving car's glyph against the full orbital and
+local exposures and measure the camera path on the other system.
+
 ### Earth · Las Vegas on approach and the Mojave at 200 m
 
 [Compare the same night camera and the Mount Baldy ridges](docs/world/EARTHMOJAVE.md).

@@ -110,8 +110,9 @@ the saturated count differed by at most eight pixels in 93,380.
 
 These timings isolate the traffic layer on one machine. They exclude
 display pacing, the rest of the city and the final character conversion.
-The wider transition between amber orbital light and the cooler city
-survey needs a separate exposure check. [LA traffic](../src/laregionaltraffic.blood)
+The [Earth camera](world/EARTHMOJAVE.md) handles the wider transition
+from orbital light to the regional survey. Check the combined exposure
+at the desktop crossover. [LA traffic](../src/laregionaltraffic.blood)
 already selects nested pairs at distinct scales. Keep its separate schedule
 and recheck [the existing LA zoom tests](../src/laregionalflowtests.blood)
 when adding another road survey.
