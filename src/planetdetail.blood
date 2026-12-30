@@ -1,0 +1,129 @@
+namespace projector
+
+// PLANET_NEAR is the 1x reference for all the projections. Only a validated
+// local survey can go closer. Store its extent with the input so that a
+// drag, a pinch and a direct camera handoff all see the same limits even
+// after the read-only LA survey has moved to the scenery workers.
+const PLANET_CITY_ZOOM:f64=32.0
+const PLANET_CLOSE:f64=PLANET_NEAR/PLANET_CITY_ZOOM
+@derive(Copy)
+struct PlanetDetail {la:bool=false,wide:bool=false,bcn:u64=0}
+
+fn planet_inspection_requested(value:str)->bool {value=="1"}
+
+fn planet_detail(a:AtlasSession)->PlanetDetail {
+    if !a.inspection {return PlanetDetail{}}
+    let region=if a.stream_bcn {a.stream_size} else {a.bcn.raw.len()}
+    PlanetDetail{la:a.surveyed,wide:a.orbit.sites.len()!=0,bcn:region}
+}
+
+// Opting in only changes which scales the next gesture may reach. When
+// leaving inspection, cancel any outstanding close gesture or flight so
+// a late release cannot bring the smaller field back on the next tick.
+fn planet_inspect(mut a:AtlasSession,enabled:bool) {
+    if a.inspection==enabled {return}
+    a.inspection=enabled
+    a.input.detail=planet_detail(a)
+    if enabled || a.input.mode==0 {return}
+    a.flight=PlanetFlight{}
+    a.began= -1
+    a.input.pinch=false
+    a.input.drag=false
+    if a.input.pose.globe.alt<PLANET_NEAR {
+        a.input.pose.globe.alt=PLANET_NEAR
+        a.input.pose.town.zoom=1.0
+        a.input.dirty=true
+    }
+}
+
+// Return to 1x continuously before crossing a survey boundary. The maximum
+// gradient in units of a 1x field is 1.5*(31/32)/3800 per metre. Even a
+// corner grab moves less than 2350 m per field, leaving one limiting scale.
+fn planet_floor(d:PlanetDetail,q:EarthView)->f64 {
+    let edge=0.0f64
+    if d.la && q.lat>33.0 && q.lat<35.0 && q.lon> -120.0 && q.lon< -117.0 {
+        let v=planet_la(q)
+        // The smaller LA renderer checks the centre against +/- 5 km.
+        edge=if d.wide {planet_inset(v.east,v.north,true)}
+            else {5000.0-std.f64.max(std.f64.abs(v.east),std.f64.abs(v.north))}
+    } else if bcn_size(d.bcn) {
+        let v=bcn_local_view(q)
+        edge=bcn_extent(v.east,v.north,d.bcn==BCN3_BYTES)
+    }
+    if edge<=0.0 {return PLANET_NEAR}
+    if edge>=3800.0 {return PLANET_CLOSE}
+    PLANET_NEAR-(PLANET_NEAR-PLANET_CLOSE)*roof_curve(edge/3800.0)
+}
+
+// Numeric requests are checked for plausible coordinates before any files
+// are read. The second check uses precisely the edition that actually loaded.
+fn planet_possible(q:EarthView,tolerance:f64)->bool {
+    if q.alt>=PLANET_NEAR {return true}
+    let limit=planet_floor(PlanetDetail{la:true,wide:true,bcn:BCN3_BYTES},q)
+    limit<PLANET_NEAR && q.alt+tolerance>=limit
+}
+
+fn planet_resume(mut a:AtlasSession,q:EarthView) {
+    let d=planet_detail(a)
+    let here=q
+    here.alt=std.f64.clamp(q.alt,planet_floor(d,q),PLANET_FAR)
+    a.flight=PlanetFlight{}
+    a.began= -1
+    a.input=AtlasInput{mode:PLACE_EARTH,detail:d}
+    a.input.pose.globe=here
+}
+
+// The Barcelona grid is affine in geographical degrees. An ordinary Earth
+// ray has a slightly different centre derivative, enough to slip a building
+// when zoomed in. Invert the same local basis as bcn_present, phasing back
+// to the spherical grab before either end reaches the regional lens.
+priv fn planet_gripped(d:PlanetDetail,q:EarthView,x:f64,y:f64,dx:f64,dy:f64,h:f64)->EarthView {
+    if dx==0.0 && dy==0.0 && (h==q.alt || (x==640.0 && y==416.0)) {
+        let still=q
+        still.alt=h
+        return still
+    }
+    if bcn_size(d.bcn) && q.alt<PLANET_LEVEL && h<PLANET_LEVEL {
+        let v=bcn_local_view(q)
+        let w=roof_curve(bcr_edge(v.east,v.north)/12000.0)*
+            roof_curve((PLANET_LEVEL-std.f64.max(q.alt,h))/(PLANET_LEVEL-2.0*PLANET_NEAR))
+        if w>0.0 {
+            let held=la_ground(v,x,y)
+            let shift=la_ground(LaView{zoom:PLANET_NEAR/h},x+dx,y+dy)
+            let dest=bcn_sphere(LaView{east:held.x-shift.x,north:held.y-shift.y},q.ms)
+            dest.alt=h
+            if w==1.0 {return dest}
+            let globe=planet_at_height(q,x,y,dx,dy,h)
+            dest.lat=globe.lat+(dest.lat-globe.lat)*w
+            dest.lon=earth_wrap(globe.lon+earth_wrap(dest.lon-globe.lon)*w)
+            return dest
+        }
+    }
+    planet_at_height(q,x,y,dx,dy,h)
+}
+
+fn planet_detail_anchor(d:PlanetDetail,q:EarthView,x:f64,y:f64,dx:f64,dy:f64,ratio:f64)->EarthView {
+    if !d.la && !bcn_size(d.bcn) {return planet_anchor(q,x,y,dx,dy,ratio)}
+    let h=std.f64.clamp(q.alt/ratio,PLANET_CLOSE,PLANET_FAR)
+    if dx==0.0 && dy==0.0 && x==640.0 && y==416.0 {
+        let still=q
+        still.alt=if h>=PLANET_NEAR {h} else {std.f64.max(h,planet_floor(d,q))}
+        return still
+    }
+    let wanted=planet_gripped(d,q,x,y,dx,dy,h)
+    if h>=PLANET_NEAR {return wanted}
+    let limit=planet_floor(d,wanted)
+    if h>=limit {return wanted}
+    // The anchor itself moves the centre as altitude changes. Find the
+    // closest allowed view keeping that point under the pointer, instead
+    // of clipping altitude after translating and losing the grip.
+    let high=planet_gripped(d,q,x,y,dx,dy,PLANET_NEAR)
+    if limit==PLANET_NEAR && planet_floor(d,high)==PLANET_NEAR {return high}
+    let low=h
+    for _ in 0i32..28 {
+        let mid=(low+high.alt)*0.5
+        let p=planet_gripped(d,q,x,y,dx,dy,mid)
+        if mid<planet_floor(d,p) {low=mid} else {high=p}
+    }
+    high
+}

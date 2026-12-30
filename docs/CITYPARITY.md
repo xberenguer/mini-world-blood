@@ -29,7 +29,7 @@ Use the [project rules](../AGENTS.md), [Vegas guide](../README.md), [development
 | Feature and evidence | LA status and check |
 |---|---|
 | [Shared frame](../src/planetpaint.blood) · [LA compositor](../src/lacity.blood) · [ASCII audit](../src/asciicheck.blood) | **Shared.** Compose terrain, depth, moving lights, people, reflections, shadows and credits in Blood before the final fit. At 2560 × 1664 check 512 × 238 cells, one printable ASCII glyph 32–126 per 5 × 7, at most ink and paper, space for a flat cell, only first and last rows clipped. Check dirty cells, retained frames and edges. Reject any overlay after the fit. |
-| [Desktop Earth](world/DESKTOP.md) · [lens and tests](../src/planetlens.blood) · [zone 11](../src/laprojection.blood) | **Shared.** Fixed Vegas viewing angle and a common 1× nearest scale. Preserve the point under the fingers across the affine and globe blend, including fractional input. Check 397 road controls, round horizon, date line, poles and off-limb grabs. A successful round trip only proves registration. |
+| [Desktop Earth](world/DESKTOP.md) · [lens and tests](../src/planetlens.blood) · [zone 11](../src/laprojection.blood) | **Shared.** Fixed Vegas viewing angle and a common 1× standard limit. Verify optional [city inspection](world/DESKTOP.md#inspecting-los-angeles-and-barcelona) at 4.3×, 10× and 32× in LA and Barcelona. Check reset to 1× and the approach to each survey edge. Preserve the point under the fingers across the affine and globe blend, including fractional input. Check 397 road controls, round horizon, date line, poles and off-limb grabs. A successful round trip only proves registration. |
 | [Controls](CAMERA.md) · [GTK input](../src/controls.blood) · [atlas handling](../src/atlaslive.blood) | **Shared** direct drag and two-finger pinch. **Partial** for Vegas edge holds and saved view. Start on exposed wallpaper, test a click, tap and hold each 200 px border quadrant, drag takeover, slow spread, fast reverse, end and cancel. In a private headless layer-shell QA client, distinguish pinch begin, cumulative scale updates, end and cancel. Compare with real input separately. Check no focus theft, stale deltas, snap or phantom movement. Recheck the same sequence at each zoom bound. |
 | [Places](../tools/vegas_places.py) · [zoom](../tools/vegas_zoom.py) · [home flight](../src/planethome.blood) | **Shared.** Search and select a named stop, try −, 1× and +. Command+F3 or Central Strip flies home. Repress, interrupt by drag, pinch, zoom or another selection, then finish at the exact Strip center. Compare with direct Last Vegas view. Check LA presets 102–104 and 106–127, Earth 101 and Vegas return 105. |
 | [Frame reuse](HELD.md) · [resume packets](../src/places.blood) · [history](../src/history.blood) | **Partial.** Check exact background restoration after a transient foreground change. Test a settled Vegas view after about 2 s, an ordinary restart and a deliberate update separately. Verify a fresh one-shot Earth position, reject stale inode, time and range, preserve the previous good view. Check the exact field and preview offset. Do not infer persistent LA history from a handoff. |
@@ -83,6 +83,15 @@ their own local surfaces. Apply the [apron visibility check](APRON-LIGHTS.md)
 at LAX and El Prat. The KLAS ground mask, Strip roof identifiers and
 Vegas solar fixes are specific to their checked surveys. Require evidence
 for each location before adding any extra lamps or changing a footprint.
+
+At [Four Queens South](FREMONT-HOTELS.md#four-queens-south-tower) and
+[El Cortez](FREMONT-HOTELS.md#el-cortez-on-fremont-east), check a
+taller roof above the original lower floors. Test foreground coverage and sun
+direction on both sides of the detailed view. Keep the correction keyed
+to its Vegas survey. In LA and Barcelona, verify foreground occlusion
+and a reversible clock seek using registered local buildings before
+adding any height correction. Recheck scheduled lighting after leaving
+a view, crossing a show boundary and coming back.
 
 Use [map registration](../MAP.md), [the terrain recipe](TERRAIN-BUILD.md), [regional plan](VALLEYPLAN.md), [map editions](VALLEYWORK.md), [site registration](VALLEYSITES.md) and [LA validation](../src/lacity.blood). Retain the original source date, precision, bounds, confidence, checksum and license for each layer. Prefer measurements and fitted classes. Never paste imagery into a modeled surface.
 
@@ -327,6 +336,7 @@ Keep the original test and a local LA comparison for each fix. Vegas **pan**, **
 
 | Build and host | Feature, place and edition | Source date and coverage | Camera, time and input | Motion and quiet evidence | Frame cost and memory | Decision, gap and next review |
 |---|---|---|---|---|---|---|
+| Dec 30, 2026 · macOS and headless Linux | [LAX runway 24L](world/DESKTOP.md#watch-a-takeoff), regional edition | LAWA Q4 2025 profile, synthetic departure, no live source required | 33.94795, −118.4228, 1,879 m, UTC ms 1798567266044. Mac menu and Places 24L | Both clocks start at the final six seconds of roll. The shadow separates in daylight. A predawn departure has no direct sun shadow. LAX and Last Vegas view restore the prior time. | The Linux software compositor acknowledged the replay and delivered five checked views. No hardware frame-rate claim. | Survey coverage matters. Recheck the clock after a cold page load, an explicit clock change and a return to the wide airport. Keep private LST1 neighborhood traffic outside this result. |
 | To record | LA performance | Baseline and candidate | Same two-way route | Pending | Pending | Verify next build |
 | To record | LA 1× traffic | SR 60 and district evidence | Same weekday, weekend and night | Pending | Pending | Verify next build |
 | To record | Vegas reviewed LED fix | Program, mesh and exposure rate | Independent loops and zoom | Pending | Pending | Verify next build |

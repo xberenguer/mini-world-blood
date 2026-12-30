@@ -1,0 +1,133 @@
+namespace projector
+
+test "Travel windows replace Plaza at 64 seconds while the Strip and canopy stay active" {
+    let before=NEWYEAR_2027+62501
+    let end=NEWYEAR_2027+PLAZA_SHOW_MS.to_i64()
+    assert end-before==1499 && newyear_age(end)>=0 && canopy_age(end,vegas_date(end))>=0
+    for n in [170i32,232] {
+        let a=TravelAtlas{}
+        travel_begin(mut a)
+        let cols=[TravelCut{};26]
+        let rows=[TravelCut{};26]
+        let x=region_origin(-1540,RIDGE_LEFT,RIDGE_RIGHT,1280,n)
+        let y=region_origin(-3212,RIDGE_TOP,RIDGE_BOTTOM,832,n)
+        for j in 0i32..26 {
+            cols[j.to_u64()]=travel_cut(x,n,1280,j)
+            rows[j.to_u64()]=travel_cut(y,n,832,j)
+        }
+        travel_windows(mut a,cols,rows,before,vegas_date(before),Conditions{})
+        for k in 0u64..676 {
+            if cols[k%26].a>=cols[k%26].b || rows[k/26].a>=rows[k/26].b {continue}
+            a.pages[k].scale=1
+            a.pages[k].first=1
+            travel_captured(mut a,k,0)
+        }
+        a.serial=32
+        travel_captured(mut a,300,0)
+        travel_begin(mut a)
+        assert travel_covered(a,cols,rows,n,0)==(n==170)
+        assert travel_visible(mut a,cols,rows,n,0)==TRAVEL_NORTH
+        travel_windows(mut a,cols,rows,end,vegas_date(end),Conditions{})
+        assert !travel_covered(a,cols,rows,n,0)
+        assert travel_visible(mut a,cols,rows,n,0)==300
+        assert a.pages[327].requested==a.pages[327].captured
+        travel_captured(mut a,300,0)
+        assert a.pages[300].first==1 && travel_covered(a,cols,rows,n,0)==(n==170)
+        assert travel_visible(mut a,cols,rows,n,0)==TRAVEL_NORTH
+        travel_windows(mut a,cols,rows,before,vegas_date(before),Conditions{})
+        assert travel_visible(mut a,cols,rows,n,0)==300
+    }
+}
+
+test "Travel windows reject stale light after an offscreen seek or failed refresh" {
+    let a=TravelAtlas{}
+    travel_begin(mut a)
+    let cols=[TravelCut{};26]
+    let rows=[TravelCut{};26]
+    let heads=Vec.with_capacity<TravelSignal>(0)
+    let dst=[0u32]
+    let at=NEWYEAR_2027+62501
+    cols[14]=TravelCut{b:1}
+    rows[11]=TravelCut{b:1}
+    a.pages[300].cells=Vec.filled(1282,0xffa540u32)
+    a.pages[300].scale=1
+    a.pages[300].first=1
+    a.serial=20
+    travel_windows(mut a,cols,rows,at,vegas_date(at),Conditions{})
+    travel_captured(mut a,300,0)
+    assert travel_visible(mut a,cols,rows,232,0)==300
+    travel_details(mut dst,mut a,cols,rows,232,0,mut heads,0)
+    assert dst[0]!=0
+    cols[14]=TravelCut{}
+    let end=at+1499
+    travel_begin(mut a)
+    travel_windows(mut a,cols,rows,end,vegas_date(end),Conditions{})
+    assert travel_visible(mut a,cols,rows,232,0)== -1
+    cols[14]=TravelCut{b:1}
+    for n in [232i32,170] {
+        travel_begin(mut a)
+        travel_windows(mut a,cols,rows,end,vegas_date(end),Conditions{})
+        assert travel_visible(mut a,cols,rows,n,0)==300
+        // No successful capture. Publication must not restore the previous pixels.
+        travel_publish(mut a,n)
+        dst[0]=0x123456
+        travel_details(mut dst,mut a,cols,rows,n,0,mut heads,0)
+        assert dst[0]==0x123456 && a.pages[300].changed==20
+    }
+}
+
+test "Travel windows share one refresh between the dated Mantis close and hourly Fremont start" {
+    let a=TravelAtlas{}
+    travel_begin(mut a)
+    let cols=[TravelCut{};26]
+    let rows=[TravelCut{};26]
+    cols[14]=TravelCut{b:1}
+    cols[15]=TravelCut{a:1,b:2}
+    rows[11]=TravelCut{b:1}
+    let peak=1798698604200i64
+    let end=1798700400000i64
+    let t=vegas_date(peak)
+    travel_windows(mut a,cols,rows,peak,t,Conditions{rain:true})
+    assert a.pages[301].requested==0
+    travel_windows(mut a,cols,rows,peak,t,Conditions{})
+    assert a.pages[301].requested!=0
+    for k in [301u64,300] {
+        a.pages[k].scale=1
+        a.pages[k].first=1
+        travel_captured(mut a,k,0)
+        travel_begin(mut a)
+    }
+    travel_windows(mut a,cols,rows,end,vegas_date(end),Conditions{})
+    assert a.pages[301].requested==0 && a.pages[300].requested!=a.pages[300].captured
+    assert travel_visible(mut a,cols,rows,170,0)==301
+    travel_captured(mut a,301,0)
+    travel_begin(mut a)
+    assert travel_visible(mut a,cols,rows,170,0)==300
+    let next=peak+86400000
+    travel_windows(mut a,cols,rows,next,vegas_date(next),Conditions{})
+    assert a.pages[301].requested==0
+}
+
+test "Travel windows distinguish the north finale, rink and pool from ordinary motion" {
+    let a=TravelAtlas{}
+    travel_begin(mut a)
+    let cols=[TravelCut{};26]
+    let rows=[TravelCut{};26]
+    cols[14]=TravelCut{b:1}
+    cols[15]=TravelCut{a:1,b:2}
+    rows[11]=TravelCut{b:1}
+    rows[12]=TravelCut{a:1,b:2}
+    for shift in [ -1800000i64,0,480000,3600000] {
+        let edge=NEWYEAR_2027+shift
+        travel_windows(mut a,cols,rows,edge-1,vegas_date(edge-1),Conditions{})
+        travel_captured(mut a,327,0)
+        travel_windows(mut a,cols,rows,edge,vegas_date(edge),Conditions{})
+        assert a.pages[327].requested!=a.pages[327].captured
+    }
+    // The canopy is between shows at all three instants.
+    for at in [1798772100000i64,1798772110000,1798773000000] {
+        travel_windows(mut a,cols,rows,at,vegas_date(at),Conditions{})
+        if at==1798772100000 {travel_captured(mut a,300,0)}
+        assert (a.pages[300].requested==a.pages[300].captured)==(at<1798772400000)
+    }
+}

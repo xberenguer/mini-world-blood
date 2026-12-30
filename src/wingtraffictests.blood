@@ -1,0 +1,123 @@
+namespace projector
+
+priv fn wing_fixture_pass(n:i32,x:i32)->UrbanPass {
+    let left=(x-VALLEY_TILE_LEFT)*128-640*n
+    let top=(416-VALLEY_TILE_TOP)*128-416*n
+    let col=travel_cut(left,n,1280,15)
+    let row=travel_cut(top,n,832,13)
+    let clip=WideClip{a:col.a,b:col.b,c:row.a,d:row.b}
+    UrbanPass{n:n,left:left,top:top,lens:motor_lens(n,0,vegas_date(1798506211849),clip)}
+}
+
+// The two tickets 231818576 and 231818808 share one driver. The other
+// four IDs are actual supplemental seats from the existing cold batches.
+// A sample's centre is integral. Adjacent columns split at -0.5/1279.5.
+test "Live Strip wings keep the same booked car over both seams on seek and rewind" {
+    let cache=CrossCache{}
+    let rows=Vec.filled(14*192,Reservation{})
+    for (lane,id,cut,paint,y) in [
+            (6i32,190464i64,1798506021517i64,4247i32,414.928111f64),
+            (7,190464,1798507903589,4247,412.738758),
+            (6,14227097,1798506094200,943,417.928667),
+            (7,14225388,1798506095887,2224,409.739291),
+            (10,14228098,1798506074082,8012,191.129834),
+            (11,14228359,1798506079958,358,186.203252)] {
+        let west=lane<8
+        let side=if west {1i32} else {2}
+        let line=if west { -0.5f64} else {1279.5f64}
+        for delta in [0i64,-1,3000,-3000,0] {
+            let ms=cut+delta
+            let f=wing_fixture_pass(129,if west {0i32} else {1280})
+            wing_traffic_arm(mut cache.wing,ms,ms,side)
+            wing_traffic_emit(mut cache,mut rows,mut f,ms,ms,0,256)
+            let in_wing=(delta>=0)==(lane==7 || lane==10)
+            let visible=std.i64.abs(delta)<=1 || in_wing
+            let seen=0i32
+            for ride in cache.wing.rides {
+                if ride.car.ticket!=id {continue}
+                seen+=1
+                assert ride.car.paint==paint && ride.car.brake==0 && ride.fade==256
+                assert (ride.p.x<line)==((delta<0)==(lane%2==0))
+                if std.i64.abs(delta)<=1 {
+                    assert std.f64.abs(ride.p.x-line)<0.006 && std.f64.abs(ride.p.y-y)<0.01
+                } else {
+                    assert std.f64.abs(ride.p.x-line)>10.0
+                    for n in [129i32,170,224,255,256,257,320,512] {
+                        let z=wing_fixture_pass(n,if west {0i32} else {1280})
+                        let solo=[ride]
+                        wing_traffic_project(mut z,solo,256)
+                        let c=wing_traffic_clip(z.lens.clip,z.left,n)
+                        assert z.taps.len()>0
+                        for tap in z.taps {
+                            let i=tap.at.to_i32()%1280
+                            let j=tap.at.to_i32()/1280
+                            assert i>=c.x0 && i<c.x1 && j>=c.c && j<c.d
+                            assert (west && i<c.a) || (!west && i>=c.b)
+                        }
+                    }
+                }
+            }
+            assert seen==(if visible {1i32} else {0})
+            if id==190464 {
+                let ticket=if lane==6 {231818576i64} else {231818808}
+                let r=rows[lane.to_u64()*192+(ticket%192).to_u64()]
+                assert r.ticket==ticket && r.trip.id==190464 && r.trip.home==(lane==7)
+            }
+        }
+    }
+}
+
+test "Live Strip wings reuse world poses only on matching clocks and sides" {
+    let ms=1798506211849i64
+    let cache=CrossCache{}
+    let rows=Vec.filled(14*192,Reservation{})
+    let f=wing_fixture_pass(256,640)
+    let out=Vec.filled(1280*832,0u32)
+    let side=[0u32]
+    let log=TrafficHistory{}
+    wing_traffic_arm(mut cache.wing,ms,ms,3)
+    sands_roster(mut out,ms,0,-1,mut log,mut rows,mut side[..0],PlateClip{},ms,mut cache)
+    crossing_roster(mut out,ms,0,-1,mut log,mut rows,mut side[..0],PlateClip{},ms,mut cache)
+    assert cache.wing.have==3 && cache.wing.request==0 && !cache.wing.only
+    wing_traffic_emit(mut cache,mut rows,mut f,ms,ms,0,256)
+    let count=f.taps.len()
+    assert count>0
+    wing_traffic_arm(mut cache.wing,ms,ms,1)
+    assert cache.wing.request==0
+    wing_traffic_arm(mut cache.wing,ms+1,ms,1)
+    assert cache.wing.request==1 && cache.wing.rides.len()==0
+    wing_traffic_arm(mut cache.wing,ms,ms,3)
+    wing_traffic_emit(mut cache,mut rows,mut f,ms,ms,0,256)
+    assert f.taps.len()==count*2
+    for i in 0u64..count {
+        let a=f.taps[i]
+        let b=f.taps[count+i]
+        assert a.at==b.at && a.add==b.add && a.keep==b.keep
+    }
+    wing_traffic_arm(mut cache.wing,ms,ms-1,1)
+    wing_traffic_emit(mut cache,mut rows,mut f,ms,ms-1,0,256)
+    assert cache.wing.have==1 && cache.wing.phase==ms-1
+    wing_traffic_arm(mut cache.wing,ms,ms-1,2)
+    assert cache.wing.request==2 && cache.wing.rides.len()==0
+}
+
+test "Live Strip wings leave the held page clear without suppressing native side cars" {
+    let ms=1798506211849i64
+    let out=Vec.filled(1280*832,0u32)
+    let rows=Vec.filled(14*192,Reservation{})
+    let sides=Vec.filled(199*832,0u32)
+    let cache=BoulevardCache{}
+    let empty=[Coach{};1]
+    for held in [true,false] {
+        let log=TrafficHistory{}
+        dated_routes(mut out,ms,0,-1,empty,0,false,mut log,mut rows,mut sides,
+            PlateClip{road_backdrop:held},false,mut cache,ms)
+        let west=false
+        let east=false
+        for i in 0u64..sides.len() {
+            if sides[i]==0 {continue}
+            if i%199<99 {west=true} else {east=true}
+        }
+        assert west==(!held) && east==(!held)
+    }
+}

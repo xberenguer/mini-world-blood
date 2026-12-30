@@ -1,0 +1,200 @@
+namespace projector
+
+// Tags stay outside both the existing menu and the atlas's destination
+// numbers. In particular, Right and Earth both have the raw value 101.
+const MAC_ATLAS_MENU:i64=1000
+const MAC_ATLAS_CLOSER:i64=1001
+const MAC_ATLAS_WIDER:i64=1002
+const MAC_ATLAS_DETAIL:i64=1003
+
+@derive(Copy)
+struct MacAtlasCommands {
+    place:i64=0,request:i64=0,dx:i32=0,dy:i32=0
+    steps:ZoomKeys=ZoomKeys{},inspect:bool=false,missing:bool=false
+}
+
+fn mac_atlas_menu(menu:MacObject,q:MacObject) needs {Cocoa} {
+    let item=Cocoa.add(menu,mac_text(c"Explore the world"),0,mac_text(c""))
+    let world=Cocoa.new(Cocoa.menu_type())
+    defer Cocoa.release(world)
+    mac_action(world,q,c"Earth",MAC_ATLAS_MENU+PLACE_EARTH)
+    mac_action(world,q,c"Los Angeles",MAC_ATLAS_MENU+PLACE_LA)
+    mac_action(world,q,c"Los Angeles Airport · LAX",MAC_ATLAS_MENU+PLACE_LA_LAX)
+    mac_action(world,q,c"Los Angeles Harbor",MAC_ATLAS_MENU+PLACE_LA_PORT)
+    mac_action(world,q,c"Barcelona",MAC_ATLAS_MENU+PLACE_BARCELONA)
+    mac_separator(world)
+    mac_action(world,q,c"Replay LAX takeoff · 24L",LAX_REPLAY_PLACE)
+    mac_separator(world)
+    mac_action(world,q,c"Zoom in",MAC_ATLAS_CLOSER)
+    mac_action(world,q,c"Zoom out",MAC_ATLAS_WIDER)
+    mac_action(world,q,c"Inspect closer · LA or Barcelona",MAC_ATLAS_DETAIL)
+    mac_separator(world)
+    mac_action(world,q,c"Last Las Vegas view",MAC_ATLAS_MENU+PLACE_VEGAS)
+    Cocoa.tag(item,MAC_ATLAS_MENU)
+    Cocoa.submenu(item,world)
+}
+
+fn mac_atlas_command(mut c:MacAtlasCommands,code:i64)->bool {
+    if atlas_code(code-MAC_ATLAS_MENU) || code==LAX_REPLAY_PLACE {
+        c=MacAtlasCommands{place:c.place,request:code}
+        return true
+    }
+    if code==MAC_ATLAS_CLOSER || code==MAC_ATLAS_WIDER || code==MAC_ATLAS_DETAIL {
+        if c.place!=0 || c.request!=0 {
+            c.inspect=c.inspect || code==MAC_ATLAS_DETAIL
+            let _=zoom_press(mut c.steps,if code==MAC_ATLAS_WIDER {ZOOM_OUT} else {ZOOM_IN})
+        }
+        return true
+    }
+    if (c.place!=0 || c.request!=0) && code>=MAC_LEFT && code<=MAC_MANUAL {
+        if code==MAC_LEFT {c.dx+=240}
+        if code==MAC_RIGHT {c.dx-=240}
+        if code==MAC_UP {c.dy+=156}
+        if code==MAC_DOWN {c.dy-=156}
+        return true
+    }
+    false
+}
+
+fn mac_atlas_label(nav:MacNavigation)->i64 {
+    if nav.world.missing {MAC_ATLAS_MENU}
+    else if nav.world.place!=0 {nav.world.place}
+    else {nav.choice}
+}
+
+fn mac_atlas_title(choice:i64)->str {
+    let place=choice-MAC_ATLAS_MENU
+    if choice==MAC_ATLAS_MENU {"Missing map data · view unchanged"}
+    else if choice==LAX_REPLAY_PLACE {"LAX · runway 24L"}
+    else if place==PLACE_LA_LAX {"Los Angeles Airport"}
+    else if place==PLACE_LA_PORT {"Los Angeles Harbor"}
+    else if place==PLACE_LA {"Los Angeles"}
+    else if place==PLACE_BARCELONA {"Barcelona"}
+    else {"Earth"}
+}
+
+fn mac_atlas_return(mut nav:MacNavigation,mut city:WindowCity) {
+    if nav.restore {city.dial=nav.prior;city.bus.last=0}
+    nav.restore=false;nav.armed=false
+    nav.world=MacAtlasCommands{}
+}
+
+// Load lazily, and only acknowledge a destination after the registered
+// survey can serve it. A missing airport must leave even the clock intact.
+fn mac_atlas_select(mut a:AtlasSession,mut survey:LaSurvey,mut nav:MacNavigation,
+        mut city:WindowCity,real:i64,ms:i64) needs {std.sys.Fs,std.sys.Stdio} {
+    let target=nav.world.request
+    nav.world.request=0
+    if target==MAC_ATLAS_MENU+PLACE_VEGAS {mac_atlas_return(mut nav,mut city)}
+    else if target!=0 {
+        let replay=target==LAX_REPLAY_PLACE
+        let code=if replay {PLACE_LA_LAX} else {target-MAC_ATLAS_MENU}
+        if a.chart.len()==0 && atlas_load(mut a) {
+            survey=move a.map
+            a.map=la_empty_survey()
+            a.road_pool.sloan.enabled=sloan_match_ready(city.cache.south,city.ridges.traffic)
+        }
+        let leaving=nav.world.place==0
+        if atlas_open(mut a,code,survey,city.pan,city.lens) {
+            if leaving {
+                // Park the frame the user actually saw, including a glide
+                // or a zoom still in progress when they opened the menu.
+                let x=city.pan.x
+                let y=city.pan.y
+                let n=city.lens.width
+                planet_position(mut city.pan,mut city.lens,x,y,n)
+                city.dial.home=false
+            }
+            nav.armed=replay
+            if replay {
+                // Fixed geographic framing. Let the plane fly through it.
+                lax_replay_camera(mut a)
+                if !nav.restore {nav.prior=city.dial;nav.restore=true}
+                lax_replay_clock(mut city.dial,real,ms)
+                city.bus.last=0
+            } else {planet_inspect(mut a,false)}
+            if !replay && nav.restore {city.dial=nav.prior;nav.restore=false;city.bus.last=0}
+            nav.world.place=target
+            nav.world.missing=false
+            if nav.choice==13 {nav.choice=MAC_MANUAL}
+            std.sys.Stdio.eprintln("Atlas · selected ${code}")
+        } else {
+            nav.world=MacAtlasCommands{place:nav.world.place,missing:true}
+            std.sys.Stdio.eprintln("Atlas · map unavailable for ${code} · kept the last view")
+        }
+    }
+    if nav.world.place==0 {
+        if a.input.mode!=0 || a.chart.len()!=0 {
+            // The Vegas camera has stayed parked. Also release any large
+            // surveys acquired by this visit, leaving the held city intact.
+            a=atlas_idle()
+            survey=la_empty_survey()
+        }
+        return
+    }
+    if nav.world.inspect {planet_inspect(mut a,true)}
+    if nav.world.dx!=0 || nav.world.dy!=0 {
+        a.began= -1
+        let p=a.input.pose.globe
+        a.input.pose.globe=planet_detail_anchor(a.input.detail,p,640.0,416.0,
+            nav.world.dx.to_f64(),nav.world.dy.to_f64(),1.0)
+        a.input.dirty=true
+        if nav.world.place!=MAC_ATLAS_MENU+PLACE_BARCELONA {nav.world.place=MAC_ATLAS_MENU+PLACE_EARTH}
+    }
+    city.zoom_keys=nav.world.steps
+    nav.world=MacAtlasCommands{place:nav.world.place,missing:nav.world.missing}
+    planet_keys(mut a,mut city,ms)
+}
+
+// A cold survey load or a deferred first frame must not eat the roll.
+// Set the replay origin once, when the first airport image has been sent.
+fn mac_atlas_started(mut nav:MacNavigation,mut dial:CityDial,real:i64,ms:i64) {
+    if nav.armed {
+        nav.armed=false
+        lax_replay_clock(mut dial,real,ms)
+    }
+}
+
+// Render using the same projection, local clock, glyph raster, and city
+// compositor as the desktop atlas. A clean frame may stay on the layer.
+fn mac_atlas_frame(mut a:AtlasSession,survey:LaSurvey,mut city:WindowCity,day:[u32],night:[u32],
+        md:[u32],mn:[u32],rtc:Timetable,orders:std.sync.Channel<LaOrder>,
+        edges:std.sync.Channel<LaOrder>,results:std.sync.Channel<LaSheet>,streets:LaStreetPool,
+        real:i64,ms:i64)->(bool,bool) needs {std.tasks.Tasks,std.sys.Fs,std.sys.Stdio} {
+    city.now=selected_time(real,city.dial)
+    city.phase=motion_time(real,city.dial,ms)
+    let view=a.input.pose.globe
+    let box=planet_window(view)
+    let saved_x=city.pan.x
+    let saved_y=city.pan.y
+    let width=city.lens.width
+    if ((box.near && box.n>128) || valley_lamp_visible(view)) && city.pan.mountains && !region_ready(city.lens.overview) {
+        city.lens.overview=overview_load(city.ridges,city.cache.south.solar)
+    }
+    if box.near && (!city.pan.mountains || (box.n>128 && !region_ready(city.lens.overview))) {
+        box=PlanetWindow{}
+    }
+    if box.near {
+        planet_position(mut city.pan,mut city.lens,box.x,box.y,box.n)
+        window_layers(mut city,day,night,md,mn,rtc,real,Conditions{},Observations{},
+            box.inside,valley_first_row(box))
+        planet_position(mut city.pan,mut city.lens,saved_x,saved_y,width)
+    }
+    if a.was_map!=box.inside {a.input.dirty=true}
+    a.was_map=box.inside
+    if box.inside {return (false,true)}
+    let painted=atlas_frame(mut a,survey,orders,edges,results,streets,false,false,city.now,city.phase,
+        ms,box,city.lens.field,city.lens.overview.lamps,city.ridges.traffic,Conditions{})
+    (true,painted)
+}
+
+test "Mac atlas destinations, arrows and zoom remain distinct from Vegas actions" {
+    let c=MacAtlasCommands{}
+    for code in [MAC_LEFT,MAC_RIGHT,MAC_DOWN,MAC_UP,10,13,20,2,3] {assert !mac_atlas_command(mut c,code)}
+    assert mac_atlas_command(mut c,MAC_ATLAS_MENU+PLACE_LA_LAX)
+    assert mac_atlas_command(mut c,MAC_LEFT) && c.dx>0
+    assert mac_atlas_command(mut c,MAC_RIGHT) && c.dx==0
+    assert mac_atlas_command(mut c,MAC_ATLAS_DETAIL) && c.inspect && zoom_step(c.steps,0)==1
+    assert mac_atlas_command(mut c,MAC_ATLAS_WIDER) && zoom_step(c.steps,1)== -1
+    assert mac_atlas_command(mut c,MAC_ATLAS_MENU+PLACE_VEGAS) && c.steps.count==0
+}

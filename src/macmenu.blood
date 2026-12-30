@@ -171,6 +171,7 @@ fn mac_items(app:MacObject,menu:MacObject,ready:bool,expanded:bool,north:bool,va
     if ready {
         mac_action(menu,q,c"Central Strip",10)
         mac_move_menu(menu,q,expanded)
+        if mountains {mac_atlas_menu(menu,q)}
         if !expanded {mac_separator(menu)}
     }
     if expanded {
@@ -183,8 +184,13 @@ fn mac_items(app:MacObject,menu:MacObject,ready:bool,expanded:bool,north:bool,va
             mac_action(menu,q,c"North Strip & The STRAT",14)
             mac_action(menu,q,c"Downtown & Fremont Street",15)
             mac_action(menu,q,c"Circa - West Fremont",34)
+            mac_action(menu,q,c"Four Queens - Fremont Street",38)
+            mac_action(menu,q,c"Golden Nugget - Carson Tower",40)
+            mac_action(menu,q,c"El Cortez - Fremont East",39)
+            mac_action(menu,q,c"Gold Coast - Flamingo",36)
             mac_action(menu,q,c"Fontainebleau & Oasis",22)
             if valley {
+                mac_action(menu,q,c"The Orleans - Tropicana",37)
                 mac_action(menu,q,c"Town Square",16)
                 mac_action(menu,q,c"Sunset Park",17)
                 mac_action(menu,q,c"Silverton",18)
@@ -227,13 +233,14 @@ fn mac_label(item:MacObject,message:str) needs {Cocoa} {
 
 fn mac_clock_label(menu:MacMenu,t:VegasTime,offset:i64,choice:i64) needs {Cocoa} {
     let pad=if t.minute<10 {"0"} else {""}
-    let zone=if t.offset== -420 {"PDT"} else {"PST"}
+    let zone=if t.offset==60 {"CET"} else if t.offset==120 {"CEST"} else if t.offset== -420 {"PDT"} else {"PST"}
     if offset<= -86400000 || offset>=86400000 {
         mac_label(menu.label,"Replay · ${t.month}/${t.day}/${t.year} · ${t.hour}:${pad}${t.minute} ${zone}")
     } else {
         let kind=if offset==0 {"Current time"} else {"Preview"}
         mac_label(menu.label,"${kind} · ${t.month}/${t.day} · ${t.hour}:${pad}${t.minute} ${zone}")
     }
+    if choice>=MAC_ATLAS_MENU {mac_label(menu.view,mac_atlas_title(choice));return}
     let name=if choice==MAC_MANUAL {"Manual view"} else {match choice {
         11=>"Viewing the south Strip",12=>"Viewing Harry Reid Airport",
         13=>"Touring Las Vegas",14=>"Viewing the north Strip",
@@ -246,6 +253,10 @@ fn mac_clock_label(menu:MacMenu,t:VegasTime,offset:i64,choice:i64) needs {Cocoa}
         31=>"Viewing St John the Baptist",32=>"Viewing Spanish Trail",
         33=>"Viewing Silverado Ranch Park",
         34=>"Viewing Circa - West Fremont",35=>"Viewing Red Rock Resort Spa - Summerlin",
+        36=>"Viewing Gold Coast - Flamingo",37=>"Viewing The Orleans - Tropicana",
+        38=>"Viewing Four Queens - Fremont Street",
+        39=>"Viewing El Cortez - Fremont East",
+        40=>"Viewing Golden Nugget - Carson Tower",
         41=>"Viewing Calico Hills",42=>"Viewing Sandstone Quarry",43=>"Viewing High Point",
         44=>"Viewing Ice Box Canyon",45=>"Viewing Charleston Peak",46=>"Viewing Potosi Mountain",
         47=>"Viewing Las Vegas Bay",48=>"Viewing Callville Bay",49=>"Viewing Boulder Beach",
@@ -306,8 +317,8 @@ fn mac_camera(choice:i64,elapsed:i64,north:bool)->Pan {
 fn mac_destination(code:i64,north:bool,valley:bool)->bool {
     if (code>=10 && code<=13) || code==24 || code==25 {return true}
     if !north {return false}
-    if code==14 || code==15 || code==22 || code==34 {return true}
-    valley && ((code>=16 && code<=19) || code==23 || code==31 || code==33)
+    if code==14 || code==15 || code==22 || code==34 || code==36 || (code>=38 && code<RIDGE_FIRST_PLACE) {return true}
+    valley && ((code>=16 && code<=19) || code==23 || code==31 || code==33 || code==37)
 }
 
 // Pass Sunset Park on the return from Henderson, and Silverton
@@ -322,7 +333,9 @@ fn mac_map_camera(choice:i64,elapsed:i64,north:bool,valley:bool)->Pan {
 }
 
 @derive(Copy)
-struct MacNavigation {choice:i64=10,start_ms:i64=0,online:bool=false,replays:bool=false,comparisons:u32=0}
+struct MacNavigation {
+    world:MacAtlasCommands=MacAtlasCommands{},prior:CityDial=CityDial{},restore:bool=false,armed:bool=false
+    choice:i64=10,start_ms:i64=0,online:bool=false,replays:bool=false,comparisons:u32=0}
 
 // Stop the tour at the last frame the user actually saw. A menu can
 // stay open for long enough that a wall-clock tour has crossed the city.
@@ -352,10 +365,11 @@ fn mac_navigate(mut nav:MacNavigation,mut city:WindowCity,code:i64,ms:i64) {
         city.pan.west=loaded
         city.pan.summerlin=wider
     } else {return}
+    mac_atlas_return(mut nav,mut city)
     city.pan.mountains=mountains
-    // As on Linux, open these two detail views at the ordinary field.
+    // As on Linux, open the resort views at the ordinary field.
     // At wider fields the map edge can displace the selected centre.
-    if code==34 || code==35 {
+    if code>=34 && code<RIDGE_FIRST_PLACE {
         planet_position(mut city.pan,mut city.lens,city.pan.x,city.pan.y,128)
     }
     nav.choice=if code>=MAC_LEFT && code<=MAC_DOWN {MAC_MANUAL} else {code}
@@ -367,15 +381,19 @@ fn mac_commands(mut nav:MacNavigation,mut city:WindowCity,menu:MacMenu,ms:i64,wa
     while Cocoa.count(q)>0 {
         let code=Cocoa.number(Cocoa.object(q,0))
         Cocoa.remove(q,0)
+        if mac_atlas_command(mut nav.world,code) {continue}
         if code==20 {
             nav.online=!nav.online
-            if !nav.online && city.dial.replay!=0 {
+            if !nav.online && nav.restore && nav.prior.replay!=0 {dial_key(mut nav.prior,3,ms)}
+            if !nav.online && !nav.restore && city.dial.replay!=0 {
                 dial_key(mut city.dial,3,ms)
                 city.bus.last=0
             }
         }
         if vegas_marker(code).at!=0 {
             if nav.online && nav.replays && vegas_offered(code,nav.comparisons) && vegas_replay(mut city,code,wall,ms) {
+                nav.restore=false;nav.armed=false
+                nav.world=MacAtlasCommands{}
                 nav.choice=MAC_MANUAL
                 nav.start_ms=ms
             }
@@ -387,6 +405,7 @@ fn mac_commands(mut nav:MacNavigation,mut city:WindowCity,menu:MacMenu,ms:i64,wa
             }
         }
         if code>=1 && code<=3 {
+            nav.restore=false;nav.armed=false
             mac_hour(mut city.dial,code,ms)
             city.bus.last=0
         }
@@ -404,7 +423,10 @@ fn mac_label_change(mut last:MacLabels,now:i64,value:i64,choice:i64)->bool {
     true
 }
 fn mac_labels(menu:MacMenu,mut last:MacLabels,now:i64,value:i64,choice:i64) needs {Cocoa} {
-    if mac_label_change(mut last,now,value,choice) {mac_clock_label(menu,vegas_date(now),value,choice)}
+    if mac_label_change(mut last,now,value,choice) {
+        let t=if choice==MAC_ATLAS_MENU+PLACE_BARCELONA {bcn_clock(now,LaView{})} else {vegas_date(now)}
+        mac_clock_label(menu,t,value,choice)
+    }
 }
 
 test "The LV menu updates on preview, clock and camera changes even between paints" {
@@ -463,7 +485,7 @@ fn mac_menu_check(app:MacObject)->bool needs {Cocoa,MacFeedNet,std.sys.Stdio} {
     Cocoa.choose(menu,3)
     mac_commands(mut nav,mut city,m,25,1798438000000)
     if city.dial.value!=0 {return false}
-    let choices=[10i64,11,25,24,12,13,14,15,34,22,16,17,18,19,33,31,23]
+    let choices=[10i64,11,25,24,12,13,14,15,34,38,40,39,36,22,37,16,17,18,19,33,31,23]
     for index in 0u64..choices.len() {
         let code=choices[index]
         let at=Cocoa.index(menu,code)
@@ -576,6 +598,24 @@ fn mac_menu_check(app:MacObject)->bool needs {Cocoa,MacFeedNet,std.sys.Stdio} {
     Cocoa.choose(menu,Cocoa.index(menu,20))
     mac_commands(mut nav,mut city,m,72000,wall)
     if nav.online || !current_clock(city.dial) {return false}
+    let .Some(group)=Cocoa.tagged(menu,MAC_ATLAS_MENU) else {return false}
+    let .Some(world)=Cocoa.children(group) else {return false}
+    for code in [PLACE_EARTH,PLACE_LA,PLACE_LA_LAX,PLACE_LA_PORT,PLACE_BARCELONA,PLACE_VEGAS] {
+        let tag=MAC_ATLAS_MENU+code
+        let at=Cocoa.index(world,tag)
+        if at<0 {return false}
+        Cocoa.choose(world,at)
+        mac_commands(mut nav,mut city,m,73000,wall)
+        if nav.world.request!=tag || nav.world.place!=0 || !current_clock(city.dial) {return false}
+    }
+    for code in [LAX_REPLAY_PLACE,MAC_ATLAS_DETAIL,MAC_ATLAS_WIDER] {
+        let at=Cocoa.index(world,code)
+        if at<0 {return false}
+        Cocoa.choose(world,at)
+    }
+    mac_commands(mut nav,mut city,m,74000,wall)
+    if nav.world.request!=LAX_REPLAY_PLACE || !nav.world.inspect || nav.world.steps.count!=2 {return false}
+    std.sys.Stdio.eprintln("Atlas menu · five destinations, return, LAX replay and close inspection passed")
     mac_clock_label(m,vegas_date(1798401600000),0,13)
     std.sys.Stdio.eprintln("LV menu · earlier, later, live, forty-seven camera choices, hold, four directions, center and feed toggle passed")
     std.sys.Stdio.eprintln("LV menu · archive availability, 16 weather replays, hour steps, live reset and opt-out passed")
@@ -687,6 +727,29 @@ test "Circa and Red Rock Resort require their own sheets and centre the same sit
             assert p.north && p.summerlin==(full || code==35)
         }
         nav=MacNavigation{choice:13,start_ms:10}
+    }
+}
+
+test "Off-Strip and downtown hotel stops respect their required surveys" {
+    let city=window_city()
+    city.dial.value= -3600000
+    for item in [(36i64,-723i32,747i32),(37,-391,1641),(38,-1470,-3214),(39,-1205,-3328),(40,-1578,-3120)] {
+        let code=item.0
+        let nav=MacNavigation{choice:13,start_ms:10}
+        city.pan=if code==37 {north_pan(320,224)} else {south_pan(320,224)}
+        city.lens.width=224
+        city.lens.target=256
+        mac_navigate(mut nav,mut city,code,20)
+        assert nav.start_ms==10 && city.pan.x==320 && city.pan.y==224 && city.lens.target==256
+        for full in [false,true] {
+            city.pan=if full {ridge_pan(0,0)} else if code==37 {valley_pan(0,0)} else {north_pan(0,0)}
+            mac_navigate(mut nav,mut city,code,30)
+            let p=city.pan
+            assert nav.choice==code && nav.start_ms==30 && p.mountains==full
+            assert p.x==item.1 && p.y==item.2 && p.tx==p.x && p.ty==p.y
+            assert city.lens.width==128 && city.lens.target==128 && city.dial.value== -3600000
+            assert p.north && p.valley==(full || code==37) && p.summerlin==full
+        }
     }
 }
 

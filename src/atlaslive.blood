@@ -63,11 +63,15 @@ struct AtlasLook {
     town:LaView=LaView{}
 }
 struct AtlasInput {
+    detail:PlanetDetail=PlanetDetail{}
     mode:i64=0,pose:AtlasLook=AtlasLook{},start:AtlasLook=AtlasLook{}
     from_native:bool=false,x:f64=640.0,y:f64=416.0,drag:bool=false,pinch:bool=false,dirty:bool=true
 }
 struct AtlasSession {
     stream_bcn:bool=false,catalan:LaStream=LaStream{},over_bcn:bool=false
+    // Retain just the admitted dimensions when the workers take ownership.
+    stream_size:u64=0
+    inspection:bool=false
     clouds:CloudLayer=CloudLayer{}
     drive:TripMap=atlas_empty_drive(),drive_ready:bool=false,drive_pulse:i32= -1
     report_second:i64= -1,road_air:RegionAir=RegionAir{}
@@ -188,22 +192,34 @@ fn atlas_load(mut a:AtlasSession)->bool needs {std.sys.Fs,std.sys.Stdio} {
     }
     true
 }
-fn atlas_open(mut a:AtlasSession,code:i64)->bool needs {std.sys.Fs,std.sys.Stdio} {
-    if !atlas_code(code) || code==PLACE_VEGAS || !atlas_load(mut a) {return false}
+// run_city moved the admitted survey out of a.map for the render workers.
+// a.basin is a reusable pixel buffer, not evidence of regional coverage.
+fn atlas_available(a:AtlasSession,code:i64,survey:LaSurvey)->bool {
+    let earth=if a.stream_bcn {survey.world.len()} else {a.chart.len()}
+    if !atlas_code(code) || code==PLACE_VEGAS || earth==0 {return false}
+    if code==PLACE_EARTH {return true}
     if code==PLACE_BARCELONA {
-        if !a.stream_bcn && !bcn_size(a.bcn.raw.len()) {return false}
-    } else if code!=PLACE_EARTH && !a.surveyed {return false}
+        if a.stream_bcn {return bcn_size(a.stream_size) && survey.catalonia.raw.len()==a.stream_size}
+        return bcn_size(a.bcn.raw.len())
+    }
+    if !a.surveyed || survey.relief.len()!=LA_GROUND_BYTES {return false}
+    if code>=PLACE_I15_JEAN && code<=PLACE_I15_CAJON {return a.drive_ready}
+    la_camera_covered(atlas_camera(code).pose.town,survey.basin.len())
+}
+
+fn atlas_open(mut a:AtlasSession,code:i64,survey:LaSurvey,p:Pan,l:CityLens)->bool {
+    if !atlas_available(a,code,survey) {return false}
+    atlas_save(mut a,p,l)
     let highway=code>=PLACE_I15_JEAN && code<=PLACE_I15_CAJON
-    if highway && !a.drive_ready {return false}
     a.began= -1
     a.flight=PlanetFlight{}
     a.was_map=false
     a.input=atlas_camera(code)
+    a.input.detail=planet_detail(a)
     if highway {a.input.pose.globe=atlas_road_destination(code,a.drive.route)}
     a.last= -1
     a.refresh= -1
     a.scene.stamp= -1
-    std.sys.Stdio.eprintln("Atlas · selected ${code} · drag and pinch · Command F3 returns to Las Vegas")
     true
 }
 
@@ -211,7 +227,7 @@ fn atlas_open(mut a:AtlasSession,code:i64)->bool needs {std.sys.Fs,std.sys.Stdio
 // stationary through changes of altitude avoids screen-space drift.
 fn atlas_anchor(q:EarthView,x:f64,y:f64,dx:f64,dy:f64,ratio:f64)->EarthView {
     let dest=q
-    dest.alt=std.f64.clamp(q.alt/ratio,PLANET_NEAR,PLANET_FAR)
+    dest.alt=std.f64.clamp(q.alt/ratio,PLANET_CLOSE,PLANET_FAR)
     let ground=earth_ray(earth_lens(q),x,y)
     if ground.limb<0.0 {return dest}
     // The equatorial tangent has a finite limit. Beyond the disk keep
@@ -247,13 +263,14 @@ fn atlas_move(mut p:AtlasInput,dx:f64,dy:f64,ratio:f64) {
 
 fn atlas_survey_move(mut p:AtlasInput,dx:f64,dy:f64,ratio:f64,b:BcnAtlas) {
     let start=p.start.globe
-    let dest=planet_anchor(start,p.x,p.y,dx,dy,ratio)
+    let dest=planet_detail_anchor(p.detail,start,p.x,p.y,dx,dy,ratio)
     let high=std.f64.max(start.alt,dest.alt)
     // Keep the same ground point under a grab in the native metre grid.
     // Use the web globe's curvature crossover. Never quantise the anchor
     // or use the size or position of the most recent worker page.
     let fixed=dx==0.0 && dy==0.0 && (start.alt==dest.alt || (p.x==640.0 && p.y==416.0))
-    if !fixed && high<150000.0 && (bcn_visible(b,start) || bcn_visible(b,dest)) {
+    // Inspection already holds the native point and enforces the local altitude limit.
+    if !bcn_size(p.detail.bcn) && !fixed && high<150000.0 && (bcn_visible(b,start) || bcn_visible(b,dest)) {
         let local=bcn_hold(b,start,p.x,p.y,p.x+dx,p.y+dy,dest.alt)
         let k=roof_curve((150000.0-high)/65000.0)
         dest.lat+=k*(local.lat-dest.lat)
@@ -449,7 +466,7 @@ test "Atlas destinations use fresh requests separate from Nevada coordinates" {
     }
 }
 
-test "All desktop landmarks have the Vegas metric basis and its 1x maximum" {
+test "Without detailed surveys desktop landmarks retain the Vegas metric basis and 1x maximum" {
     for stop in PLACE_LA..=PLACE_LA_BOWL {
         if stop==PLACE_VEGAS {continue}
         let p=atlas_camera(stop)

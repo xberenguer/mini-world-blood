@@ -1,0 +1,109 @@
+namespace projector
+
+priv fn cortez_test_face()->Vec<u8> {
+    let taps=Vec.filled(340,0u8)
+    let limits=[0i32;10]
+    front_faces(mut taps,limits,cortez_front(),CORTEZ_RUNS)
+    taps
+}
+
+test "El Cortez grades project once with a stepped front and no spill onto low rooms" {
+    let taps=cortez_test_face()
+    let s=cortez_front()
+    let cover=[0u8;187]
+    front_cover(mut cover,11,taps,s)
+    let roof=0i32
+    let wall=0i32
+    for y in 0i32..17 {
+        assert cover[(11*y+10).to_u64()]==0
+        for x in 0i32..10 {
+            let top=if x<6 {1i32} else {0}
+            let bottom=if x<5 {16i32} else {15}
+            let m=cover[(11*y+x).to_u64()]
+            let want=if y<top || y>bottom {0u8} else if y==top {12} else {15}
+            assert m==want
+            for v in 0i32..2 {
+                let b=taps[((2*y+v)*10+x).to_u64()]
+                if b==0 {continue}
+                let z=(b>>2).to_i32()
+                let g=2*y+v+z
+                assert (b&3)==3 && z>=10 && z<=29
+                assert cortez_rise(33+x, -1279+g/2)==29
+                if z==29 {roof+=2} else {
+                    wall+=2
+                    assert g==2*(bottom+5)+1
+                }
+            }
+        }
+    }
+    assert roof==236 && wall==380
+    let limits=[0i32;10]
+    limits[6]= -2555
+    let clipped=[0u8;340]
+    front_faces(mut clipped,limits,s,CORTEZ_RUNS)
+    assert clipped[26]!=0 && clipped[36]==0 && clipped[37]!=0
+    let prior=[1u8;170]
+    front_cover(mut prior,10,clipped,s)
+    assert prior[6]==13 && prior[16]==3 && prior[26]==1
+}
+
+test "El Cortez front bays follow daylight with quieter returns and no changing night program" {
+    let dusk=sky_bands(0)
+    let light=sky_bands(65536)
+    let hi=0i32
+    let lo=255i32
+    for z in 11i32..29 {
+        let a=cortez_finish(2,20,z,0,dusk)
+        assert a==cortez_finish(2,20,z,210,dusk)
+        assert cortez_finish(0,20,z,0,dusk)==cortez_finish(18,20,z,0,dusk)
+        assert luma(cortez_finish(2,20,z,210,light))>luma(cortez_finish(2,20,z,0,light))
+        hi=std.num.max(hi,luma(a))
+        lo=std.num.min(lo,luma(a))
+    }
+    assert hi>lo+14 && hi<95
+}
+
+test "Fremont fronts register independently and share the native and regional compositor" {
+    let map=no_extension()
+    let pixels=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    let left=(FQ_LEFT-VALLEY_TILE_LEFT)*128
+    let top=( -1279-VALLEY_TILE_TOP)*128
+    let t=vegas_date(1798520400000)
+    let q=77u64*1280+12
+    let c=142u64
+    map.north=.Some(North{light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32),
+        fq_face:fq_test_face(),cortez_face:cortez_test_face()})
+    map.solar.fq_south=true
+    fremont_towers(mut pixels,mut marks,map,left,top,128,t,0)
+    assert pixels[q]!=0 && pixels[c]==0
+    let queens=pixels[q]
+    pixels[q]=0
+    map.solar.fq_south=false
+    map.solar.cortez=true
+    fremont_towers(mut pixels,mut marks,map,left,top,128,t,0)
+    assert pixels[q]==0 && pixels[c]!=0 && pixels[c-1]==0 && pixels[c+4]==0
+    assert marks[0]&(1u64<<7)!=0
+    let cap=pixels[c]
+    pixels[c]=0
+    map.solar.fq_south=true
+    let scratch=WideEvents{}
+    wide_events(mut pixels,mut scratch,map,left,top,128,1798520400000,0,t,Conditions{},0)
+    assert pixels[q]==queens && pixels[c]==cap
+    map.solar.fq_south=false
+    for n in [128i32,129,170,232,253,254,255,256,360,640,REGION_FIT] {
+        for y in 0u64..20 {
+            for x in 0u64..13 {pixels[1280*y+x]=0}
+        }
+        wide_events(mut pixels,mut scratch,map,left+136*128-n-64,top-n-64,n,1798520400000,0,t,Conditions{},0)
+        let sum=0u32
+        for y in 0u64..20 {
+            for x in 0u64..13 {
+                let p=pixels[1280*y+x]
+                if x==0 || y==0 || x==12 || y==19 {assert p==0}
+                sum+=p&255
+            }
+        }
+        assert sum>0
+    }
+}

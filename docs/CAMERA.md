@@ -15,7 +15,7 @@ The desktop layer passes clicks through to Finder. Open **LV** in the menu bar t
 | Move left or right | Move map → Left or Right | Tap or hold A or D |
 | Move up or down | Move map → Up or Down | Tap or hold W or S |
 | Center on the Strip | Central Strip | H or Home |
-| Zoom out, restore 1× or zoom in | — | Command with minus, 0 or plus |
+| Zoom out, restore 1× or zoom in | Explore the world → Zoom out or Zoom in while exploring | Command with minus, 0 or plus |
 | Stop the tour here | Move map → Hold this view | The window starts in manual mode |
 | Restart the tour | Tour the map | Available in desktop mode |
 | Return to live time | Return to current time | L |
@@ -23,6 +23,20 @@ The desktop layer passes clicks through to Finder. Open **LV** in the menu bar t
 Menu and keyboard commands move along one axis. On the extended map a step moves 320 display pixels across or 224 vertically, with a stop at the center when crossing either axis. A direction at the map limit stays there. The opposite direction always moves back. Choose a named district to jump farther. Without the southern map, only the side margins are available. Without registered margins, the view stays centered.
 
 The focused map uses the physical W, A, S, D and H positions on a US keyboard. For plus, press Command + Shift + equals. Each zoom press sends one request. Holding a key does not repeat it. The arrow keys control time. Switching windows cancels a held key. No global shortcut, accessibility permission or wallpaper setting is required.
+
+### Beyond Las Vegas on macOS
+
+From **LV → Explore the world**, choose Earth, Los Angeles, Los Angeles
+Airport, Los Angeles Harbor or Barcelona. Use **Move map** for direction.
+**Inspect closer · LA or Barcelona** takes a zoom step and enables closer
+inspection for that visit. The normal limit is 1×. Survey interiors can
+reach 32×. This changes no global shortcut or saved setting.
+
+For a daylight example, choose **Replay LAX takeoff · 24L**. Watch the
+aircraft pull away from its shadow. **Last Las Vegas view** takes you
+back to your parked camera and the previous clock. If a survey is missing
+the app keeps the last view. The [replay and installation guide](world/DESKTOP.md#watch-a-takeoff)
+shows the matching Omarchy action and actual desktop frames.
 
 ### Resuming a desktop view on macOS
 
@@ -47,6 +61,23 @@ python3 tools/vegas_places.py --go "Callville Bay"
 
 The Linux picker needs the complete Summerlin map. That covers Silverado Ranch Park. For regional stops such as Hemenway Harbor, add the [regional files](VALLEYWORK.md). Requests expire after three seconds. The picker sends named locations and zoom requests through separate private files in `XDG_RUNTIME_DIR`. It leaves desktop display scale, shortcuts and the clock queue alone.
 
+For **LAX**, type `LAX` and press Enter or run `python3 tools/vegas_places.py --go LAX`. Start the updated wallpaper with the regional Vegas maps, `earth.bin` and the [Los Angeles survey](la/BASIN.md). The airport needs the matching `la-basin.bin` and `la-regional-roads.bin` pair. Downtown can open with just the central LA survey.
+
+For a simulated departure, choose **Replay LAX takeoff · 24L** or run
+`python3 tools/vegas_places.py --go 24L`. The camera stays fixed at 1.60×.
+An A321neo rolls for six seconds before lifting off at 10:01:12.044 AM
+Pacific on December 29, 2026. Watch the shadow separate to the left.
+The aircraft leaves the frame about 22 seconds after liftoff. The clock
+keeps running and the camera stays put until you move it.
+
+This replay works offline with the same LAX maps. Select **LAX** to
+restore your prior clock and the regular 0.435× airport view, or choose
+**Last Vegas view** to return to your previous position. A manual clock
+change takes precedence. The normal 1× limit returns when you leave the
+replay unless you enabled city inspection for this session.
+
+If a destination is unavailable, the wallpaper keeps the current view and clock. The picker stays open with guidance after the request expires. The command line exits with an error. Release any held gesture, check the maps in the wallpaper’s working directory and restart it after adding files. Update both the projector and picker together. The same request format still works with older releases, but an older projector can acknowledge a request before checking coverage.
+
 Keep [vegas_zoom.py](../tools/vegas_zoom.py) beside [vegas_places.py](../tools/vegas_places.py). A launcher can send a single tap with `/usr/bin/python3 -ISB tools/vegas_zoom.py +`, substituting `-` or `0` for zoom out or reset. Neither file installs a shortcut. The active wallpaper reads zoom requests by default. To disable the reader, start the projector with `MINI_WORLD_ZOOM_KEYS=0`.
 
 ## Returning to a saved view on Linux
@@ -57,7 +88,9 @@ With fewer map layers the camera opens at the nearest available edge. A routine 
 
 ## Moving around
 
-On the Linux wallpaper, click and drag from any exposed point. A click in the center stays still until you drag. Spreading two fingers on the trackpad zooms toward the pointer. The original **1×** view is the closest scale for all interactive controls. Pinching zooms out, up to the whole map when the regional survey is installed. At the boundaries the camera stops where the imagery runs out. Only gestures over the wallpaper are handled. Windows in front keep their normal input and no keyboard focus is requested.
+On the Linux wallpaper, click and drag from any exposed point. A click in the center stays still until you drag. Spreading two fingers on the trackpad zooms toward the pointer. The original **1×** view is the closest standard wallpaper scale. Pinching zooms out, up to the whole map when the regional survey is installed. At the boundaries the camera stops where the imagery runs out. Only gestures over the wallpaper are handled. Windows in front keep their normal input and no keyboard focus is requested.
+
+To inspect a runway or a building in a surveyed part of Los Angeles or Barcelona, start the Linux wallpaper with `MINI_WORLD_CITY_INSPECTION=1`. [City inspection](world/DESKTOP.md#inspecting-los-angeles-and-barcelona) lets you zoom in manually up to 32×. Reset still returns to 1×.
 
 Each half of the 200-pixel border still points to its nearest corner. Press there to step diagonally or hold to keep traveling. A drag takes over in any direction. The focused macOS window retains its own edge controls.
 
