@@ -1,5 +1,17 @@
 # Zooming from the regional map to Earth
 
+![The Sierra and snow cover above Southern California in daylight](../gallery/atlas-sun.webp)
+
+The light on the Sierra and the dark offshore water use the same UTC
+sun as the close map. The center is 36.1142° N, 115.1728° W at 5,400 km
+on December 28, 2026 at 20:00 UTC.
+
+![LA lights meet the dark Pacific after sunset](../gallery/atlas-lamps.webp)
+
+The second frame centers on LA at 34.0500° N, 118.2500° W at 1,800 km.
+The clock reads December 29, 2026 at 03:21:48 UTC. Both frames are
+120 × 70 characters. They use the [public maps and capture recipe](ATLASTERRAIN.md#zooming-out-across-the-mojave).
+
 The native geographic camera keeps its original projection, survey
 coordinates and UTC sun. Once the view spans the entire Mojave, each
 displayed character covers many terrain records. Sampling the light at

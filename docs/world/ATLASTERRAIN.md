@@ -99,6 +99,19 @@ from the rectangular replay.
 
 ## Zooming out across the Mojave
 
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/atlas-mojave.webp"><img src="../gallery/atlas-mojave.gif" alt="The same ridges and dry lake stay centered through a round trip from 72 to 136 km over the Mojave."></picture>
+
+The camera holds 35.0014° N, 115.7225° W at 20:00 UTC on December 28,
+2026. Follow the sunlit slopes across 104 km in both directions. The still
+is a 120 × 70 character crop at that altitude. The gallery renders each
+frame in Blood and checks the printable cells before publication.
+
+Run `tools/gallery.sh render --atlas MAPS NEW_DIRECTORY` with the public
+`earth.bin`, `mojave.bin` and the LA viewer's pinned survey files. The
+gallery reads only these numerical inputs. The last field in `tools/atlas-shots.txt` is
+starting altitude in metres. The step field gives the additional metres
+at the far end of the zoom. The scene clock stays fixed.
+
 With MJV1 installed, the desktop keeps the four-pixel land sampling
 grid on both sides of the 104 km camera change. At about 53 km it
 begins blending the monthly 200 m layer into a hierarchy of area
