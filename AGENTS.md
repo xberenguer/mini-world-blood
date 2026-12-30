@@ -264,10 +264,15 @@ the same departure, approach and transfer in motion and after a seek.
 
 ## Show the change in visual pull requests
 
-Use the most useful verified public captures from testing in the pull request
-description. A single picture can show a new place. Pair the same camera and
-clock for a visual fix, or show a short loop for motion. Link to the replay,
-give the image meaningful alt text and use a still for reduced motion.
+Put a verified public capture near the top of the pull request description
+as soon as it is available, even in a draft. If the draft precedes the
+capture, add it when the gallery check passes. A single picture can show a
+new place. Pair the same camera and clock for a visual fix, or show a short
+loop for motion. Include the replay coordinates, give the image meaningful
+alt text and use a still for reduced motion. Pin the media to a pushed
+revision, check that the links load and refresh the examples if the result
+changes before merge.
+
 Keep test results with the pictures. Skip pictures when there is no useful
 public capture or no visible change. Never publish a private desktop,
 work-in-progress capture, source artwork or local survey.
