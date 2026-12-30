@@ -16,7 +16,7 @@ An observed vessel pack can change which berths are active.
   The yard and vessel generators share the same local coordinates and
   water test. [NOAA harbor berth labels](https://gis.charttools.noaa.gov/arcgis/rest/services/encdirect/enc_harbour/MapServer/49)
   helped identify the individual wharves.
-* I measured the axes and widths of 63 container storage blocks on four
+* The 63 container storage blocks follow axes and widths measured on four
   local 3 m samples of [USDA's 2024 NAIP imagery](https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer).
   They cover 2,817,083 m². The generator rejects blocks that cross water,
   other blocks, quay aprons or the 1 m clearance around surveyed buildings.
@@ -60,6 +60,9 @@ The vessel pass supplies moored cargo hulls for the same timestamp. An
 operating crane must line up with the middle half of a nearby hull, with
 at most 13 m of quay clearance. The 126 s cycle moves a 12.19 m box from
 a modeled 22 m stack top to 38 m and then down to the 1.4 m chassis.
+When secured and departure times are available, Blood reserves five
+simulated minutes on either side of the call and starts only complete
+cycles. A missing timestamp leaves that end of the window open.
 Tractors circulate on terminal lanes. Even with observations, the boxes,
 truck movements, work assignments and loading times are simulated. This
 pass covers selected container yards. Rail transfers, gate queues, bulk
@@ -87,7 +90,7 @@ the observation directory without `--download` for an offline run. Use
 building editions are pinned. Keep source rasters, raw queries, vessel
 records and test output local.
 
-Five guarded tests cover the inventory and measured gaps, hull alignment,
+Six guarded tests cover the inventory and measured gaps, hull alignment,
 hoist continuity and handoff, frozen-time replay, building occlusion,
 inland lights and matching shadows for raised and lowered booms.
 The combined LA renderer was checked at six cameras at day, dusk and
