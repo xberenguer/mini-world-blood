@@ -65,7 +65,7 @@ priv fn bcn_port_job(ms:i64,key:u64)->BcnTurnaround {
 }
 
 priv fn bcn_port_driver(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,ink:PortInk,
-        job:BcnTurnaround,power:i32,ms:i64) {
+        job:BcnTurnaround,power:i32,ms:i64,parked:bool) {
     let pose=job.driver
     let carrier=bcn_port_offset(q,pose.x,pose.y,pose.co,pose.si)
     let p=PortCarrier{x:0.0,y:0.0,dir:1.0,cargo:job.token,loaded:job.carrying,power:power,
@@ -73,7 +73,7 @@ priv fn bcn_port_driver(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,ink
     // A reversible straddle carrier keeps its cab at the same end.
     portyard_frame(mut g,d,v,carrier,l,ink,p,twilight(0xd5a047,0x54422a,ink.day))
     let wash=power*(256-ink.day.to_i32())/256
-    if wash<=0 {return}
+    if wash<=0 || parked {return}
     let r=0.8+0.106*v.zoom
     let dir=if job.reverse { -1.0f64} else {1.0}
     for side in [ -2.12f64,2.12] {
@@ -85,15 +85,16 @@ priv fn bcn_port_driver(mut g:[u32],d:[u16],v:LaView,q:PortAxis,l:BasinLight,ink
 }
 
 priv fn bcn_load(mut g:[u32],d:[u16],v:LaView,quay:PortAxis,l:BasinLight,ink:PortInk,
-        key:u64,ms:i64) {
+        key:u64,ms:i64,parked:bool) {
     let c=bcn_gantry(v,key,ink)
     let power=portyard_power(v.zoom,0.32,1.47)
     if power<=0 || !grand_in(portyard_xy(v,quay,c.center,0.0,0.0),v.zoom*38.0+3.0) {return}
     let q=bcn_port_offset(quay,c.center,0.0,1.0,0.0)
-    let job=bcn_port_job(ms,key)
+    let rest=if key==1 {540000i64} else {403000}
+    let job=bcn_port_job(if parked {rest} else {ms},key)
     let hook=job.trolley
     let tint=ink.tints[port_cargo(job.token)]
-    let wash=(256-ink.day.to_i32())*power/256
+    let wash=if parked {0i32} else {(256-ink.day.to_i32())*power/256}
     portyard_lamp(mut g,d,portyard_xy(v,q,0.0, -25.5,22.0),3.0*v.zoom,0xffdfab,wash/4)
     portyard_box(mut g,d,v,q,l,job.other,60.0,0.0,12.19,2.44,2.59,ink.tints[port_cargo(job.waiting)],power)
     if hook.attached {
@@ -103,7 +104,7 @@ priv fn bcn_load(mut g:[u32],d:[u16],v:LaView,quay:PortAxis,l:BasinLight,ink:Por
     } else if !job.carrying {
         portyard_box(mut g,d,v,q,l,job.slot,60.0,0.0,12.19,2.44,2.59,tint,power)
     }
-    bcn_port_driver(mut g,d,v,q,l,ink,job,power,ms)
+    bcn_port_driver(mut g,d,v,q,l,ink,job,power,ms,parked)
     let z=hook.height+2.59
     portyard_box(mut g,d,v,q,l,0.0,hook.y,z,12.05,2.16,0.41,ink.stripe,power)
     for sign in [ -1.0f64,1.0] {
@@ -118,14 +119,15 @@ priv fn bcn_load(mut g:[u32],d:[u16],v:LaView,quay:PortAxis,l:BasinLight,ink:Por
 }
 
 // Called after the animated water and before the public street layer.
-fn bcn_port(mut g:[u32],d:[u16],land:[u8],v:LaView,l:BasinLight,ref_z:f64,ms:i64) {
+fn bcn_port(mut g:[u32],d:[u16],land:[u8],v:LaView,l:BasinLight,ref_z:f64,t:VegasTime,ms:i64) {
     if !bcn_port_view(v) || g.len()!=1280*832 || d.len()!=g.len() ||
             ms<0 || ms>253402300799999 {return}
     let q=bcn_quay(false)
     let cam=bcn_lift(v,bcn_height(land,q.e,q.n)-ref_z)
     let ink=portyard_ink(cam,l,LaWetness{})
+    bcn_gate_traffic(mut g,d,cam,q,l,ink,t,ms)
     for key in [6u64,1] {
-        bcn_load(mut g,d,cam,q,l,ink,key,ms)
+        bcn_load(mut g,d,cam,q,l,ink,key,ms,bcn_port_pause(t,key))
     }
     bcn_quay_frames(mut g,d,cam,l,ink,false)
 }

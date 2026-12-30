@@ -102,7 +102,7 @@ test "Barcelona port leaves other cities and occupied depth alone and outputs on
     let ms=1782075629000i64
     assert !bcn_port_view(LaView{east:0.0,north:0.0,zoom:3.0})
     bcn_port_ground(mut g,d,[],v,l,0.0)
-    bcn_port(mut g,d,[],v,l,0.0,ms)
+    bcn_port(mut g,d,[],v,l,0.0,bcn_clock(ms,v),ms)
     for i in 0u64..d.len() {assert g[i]==0;d[i]=0}
     let pixels=Vec.filled(2560*1664,0u32)
     let keys=Vec.filled(patch_cells(),0u64)
@@ -111,15 +111,119 @@ test "Barcelona port leaves other cities and occupied depth alone and outputs on
         v.zoom=zoom
         for i in 0u64..g.len() {g[i]=0}
         bcn_port_ground(mut g,d,[],v,l,0.0)
-        bcn_port(mut g,d,[],v,l,0.0,ms)
+        bcn_port(mut g,d,[],v,l,0.0,bcn_clock(ms,v),ms)
         assert project(mut pixels,g,mut keys,mut tiles)>0 && ascii_frame(pixels)
         if zoom>=2.0 {
             let after=Vec.filled(g.len(),0u32)
             bcn_port_ground(mut after,d,[],v,l,0.0)
-            bcn_port(mut after,d,[],v,l,0.0,ms+33100)
+            bcn_port(mut after,d,[],v,l,0.0,bcn_clock(ms+33100,v),ms+33100)
             let changed=0u64
             for i in 0u64..g.len() {if g[i]!=after[i] {changed+=1}}
             assert changed>0
         }
     }
+}
+
+test "Barcelona port parks empty on maritime holidays and observes local gate windows" {
+    let v=LaView{east: -163.356,north: -4204.181,zoom:8.0}
+    for midnight in [1767222000000i64,1777586400000,1798153200000] {
+        for k in [1u64,6] {
+            let shift=if k==1 {0i64} else {137000}
+            let begin=midnight-180000-shift
+            let end=midnight+86400000+540000-shift
+            assert !bcn_port_pause(bcn_clock(begin-1,v),k)
+            assert bcn_port_pause(bcn_clock(begin,v),k)
+            assert bcn_port_pause(bcn_clock(end-1,v),k)
+            assert !bcn_port_pause(bcn_clock(end,v),k)
+            let arrive=bcn_port_job(begin,k)
+            let leave=bcn_port_job(end,k)
+            assert !arrive.carrying && !arrive.trolley.attached && arrive.trolley.height==38.0
+            assert !leave.carrying && !leave.trolley.attached && leave.trolley.height==38.0
+            assert arrive.token==leave.token && arrive.waiting==leave.waiting
+            assert arrive.driver.x==leave.driver.x && arrive.driver.y==leave.driver.y
+        }
+        assert bcn_gate_window(bcn_clock(midnight+43000000,v)).1==0
+    }
+    for monday in [1774843200000i64,1792990800000] {
+        let t=bcn_clock(monday,v)
+        assert t.hour==6 && t.weekday==1 && bcn_gate_window(t).0==21600
+        assert !bcn_gate_time(t,monday,0,false).active
+        assert bcn_gate_time(bcn_clock(monday+180000,v),monday+180000,2,false).active
+    }
+    let saturday=1782547200000i64
+    assert bcn_gate_time(bcn_clock(saturday,v),saturday,0,false).active
+    assert !bcn_gate_time(bcn_clock(saturday,v),saturday,0,true).active
+    assert !bcn_gate_time(bcn_clock(saturday+14400000,v),saturday+14400000,0,false).active
+    let sunday=saturday+86400000
+    assert !bcn_gate_time(bcn_clock(sunday,v),sunday,0,false).active
+    assert !bcn_port_pause(bcn_clock(sunday,v),1)
+}
+
+test "Barcelona port entrance queues and articulated rigs clear all eight measured portals" {
+    let data=bcn_gate_ways()
+    let cuts=bcn_gate_offsets()
+    let stops=bcn_gate_roof()
+    let tail=data[cuts[8]..cuts[9]]
+    let noon=1782122400000i64
+    let eye=LaView{east: -691.464,north: -4067.444,zoom:8.0}
+    for lane in 0u64..8 {
+        let way=data[cuts[lane]..cuts[lane+1]]
+        let length=bcn_gate_length(way)
+        let mid=stops[lane].to_f64()*0.001
+        let start=portgate_at(way,length)
+        let join=portgate_at(tail,0.0)
+        assert std.f64.abs(start.x-join.x)+std.f64.abs(start.y-join.y)<0.001
+        let roof=portgate_at(way,mid)
+        assert roof.x>108.0 && roof.x<152.0 && roof.y>521.0 && roof.y<573.0
+        let span=length+bcn_gate_length(tail)
+        let previous=0.0f64
+        for i in -1320i64..1501 {
+            let u=i.to_f64()*0.1
+            let s=bcn_gate_distance(mid,span,u)
+            assert s>=previous-0.0001 && s-previous<0.51
+            if (u>= -46.0 && u< -29.0) || (u>= -17.0 && u<0.0) {assert bcn_gate_brake(u)}
+            previous=s
+        }
+    }
+    let queue=false
+    let empty=false
+    let loaded=false
+    let portal=false
+    let bodies=[PortDrayTestBody{};16]
+    for tick in 0i64..14400 {
+        let ms=noon+50*tick
+        let t=bcn_clock(ms,eye)
+        let used=0u64
+        for lane in 0u64..8 {
+            let line=data[cuts[lane]..cuts[lane+1]]
+            let roof=stops[lane].to_f64()*0.001
+            let end=bcn_gate_length(line)+bcn_gate_length(tail)
+            let waiting=0i32
+            for second in [false,true] {
+                let slot=bcn_gate_time(t,ms,lane,second)
+                if !slot.active {continue}
+                let s=bcn_gate_distance(roof,end,slot.seconds)
+                if s<=9.0 || s>=end-13.0 {continue}
+                let truck=bcn_gate_rig(line,tail,s,bcn_gate_brake(slot.seconds))
+                if truck.brake {waiting+=1}
+                if std.f64.abs(s-roof)<2.0 {
+                    assert truck.body.z+2.59<4.1
+                    portal=true
+                }
+                if slot.laden {loaded=true} else {empty=true}
+                let u=truck.body
+                let a=PortDrayTestBody{x:u.x,y:u.y,u:u.u,w:u.w,half:6.35}
+                let b=PortDrayTestBody{x:u.x+5.2*u.u+1.7*truck.cu,y:u.y+5.2*u.w+1.7*truck.cw,
+                    u:truck.cu,w:truck.cw,half:2.9}
+                for other in 0u64..used {
+                    assert portdray_clear(a,bodies[other]) && portdray_clear(b,bodies[other])
+                }
+                bodies[used]=a
+                bodies[used+1]=b
+                used+=2
+            }
+            if waiting==2 {queue=true}
+        }
+    }
+    assert queue && loaded && empty && portal
 }

@@ -33,9 +33,9 @@ runs 137 seconds out of phase. Try 21:00 UTC for work lights and
 * Two anonymous, stationary 300 m and 280 m hulls, the two short cargo
   cycles, stack heights, colors and occupancy are illustrative. There
   is no ship tracking, operator manifest or inferred cargo volume.
-  The first pass covers ten seaward banks and the ship-to-yard exchange.
-  Inland trucks, intermodal handling and other terminals remain separate
-  work. The southern end of BEST extends beyond the current city survey.
+  This pass covers ten seaward banks, two ship-to-yard exchanges and
+  the truck entrance. Intermodal handling and other terminals remain
+  separate work. The southern end of BEST extends beyond the city survey.
 * The [dated OpenStreetMap survey](https://www.openstreetmap.org/way/618624031)
   fixes the terminal boundary and six crane rails. The long portal uses
   the same 30 m frame as LA with bogies centered on the mapped rails
@@ -52,6 +52,35 @@ runs 137 seconds out of phase. Try 21:00 UTC for work lights and
   in this survey. Positions can be off by several metres due to elevation
   and parallax. The renderer uses numerical measurements only.
 
+## The eight inbound lanes
+
+At **E −696, N −4068**, 8–10×, use **2026-06-22 09:59:54 UTC**.
+Look for a blue load and a second tractor braking behind it. The approach
+continues under the existing elevated roof and through the one-way merge
+to the roundabout. Each short cab steers around a kingpin. Some skeletal
+trailers arrive empty.
+
+The [operator's hours](https://akamai.apmterminals.com/es/barcelona/practical-information/operating-hours)
+give ship operations around the clock on 362 days. The
+[Port de Barcelona](https://sac.portdebarcelona.cat/es/faqs/cuales-son-los-horarios-de-las-terminales-de-contenedores/)
+identifies January 1, May 1 and December 25 as exceptions. Each gang
+finishes at an empty-spreader rest immediately before closure, leaves
+both boxes grounded and resumes at the same point after local midnight.
+Obstruction lights remain on. Truck access runs from Monday 06:00 until
+Saturday 02:00 in Barcelona local time, with sparse simulated bookings
+in the optional Saturday 08:00–14:00 window. Opening times other than
+this routine, including exceptional closures and individual requests,
+are unavailable.
+
+[OSM 1021642206](https://www.openstreetmap.org/way/1021642206)
+through 1021642213 are the eight mapped one-way approaches. All cross
+the roof of BCN1 feature 131518, 4.1 m above the road. A 3.99 m loaded
+trailer passes below. The nearest packed through-traffic line is 79 m
+away. Truck timing, loads, island details and lane paint are illustrative.
+The model follows the one-way signs through the merge and shared exit.
+It tapers at the limits of the measured section and does not assign
+trucks to specific ships or extrapolate an off-site driveway.
+
 ## Verification
 
 Run these commands from the repository with an external scratch directory.
@@ -67,6 +96,11 @@ curl -fsSL -A 'mini-world-blood/1 (+https://github.com/xberenguer/mini-world-blo
   --data-urlencode "data@$lab/port.osmql" https://overpass-api.de/api/interpreter \
   -o "$lab/port.json"
 python3 -B tools/bcn_port_survey.py "$lab/port.json"
+python3 -B tools/bcn_port_gate.py > "$lab/gate.osmql"
+curl -fsSL -A 'mini-world-blood/1 (+https://github.com/xberenguer/mini-world-blood)' \
+  --data-urlencode "data@$lab/gate.osmql" https://overpass-api.de/api/interpreter \
+  -o "$lab/gate.json"
+python3 -B tools/bcn_port_gate.py "$lab/gate.json" --check
 blood test --release --guard -k 'Barcelona port'
 ```
 
@@ -76,6 +110,9 @@ and reprojects fourteen numerical picks from the fixed WMS extent. Pass
 The Blood tests check deck and rail alignment, minimum clearance, occupancy,
 continuous load positions every 25 ms, reversible time, depth clipping,
 animated frames and printable ASCII at eight zoom levels from 0.25× to 32×.
-The terminal footprint shares the BCN1 sea-level datum. Cache
-`bcn_port_ground` directly after the streets and draw `bcn_port` after
-the moving water. The ship meshes remain in the cached base.
+The gate tool checks all eight lane directions and the shared exit against
+the original numerical survey. Blood tests also sweep the heaviest gate
+cycle every 50 ms for cab and trailer clearance. The terminal shares
+the BCN1 sea-level datum. Cache `bcn_port_ground` directly after the
+streets and draw `bcn_port` after the moving water, passing Barcelona
+civil time before the UTC timestamp. Ship meshes stay in the cached base.

@@ -1,0 +1,60 @@
+namespace projector
+
+// Port authority exceptions shared by ship and gate operations. Local
+// dates and UTC offsets come from the same CET/CEST clock as the scene.
+priv fn bcn_port_holiday(day:i32)->bool {
+    day==101 || day==501 || day==1225
+}
+
+// Both boxes rest on land and the empty trolley parks over the apron.
+// The 12-minute exchange clock divides an hour exactly, so the same
+// physical state can hold across midnight without a suspended load.
+priv fn bcn_port_pause(t:VegasTime,key:u64)->bool {
+    let day=100*t.month+t.day
+    if bcn_port_holiday(day) {return true}
+    let s=3600*t.hour+60*t.minute+t.second
+    let shift=if key==1 {0i32} else {137}
+    ((day==1231 || day==430 || day==1224) && s>=86400-180-shift) ||
+        (bcn_port_holiday(day-1) && s<540-shift)
+}
+
+// Scheduled land operation: Mon 06:00 to Sat 02:00, and the optional
+// Saturday 08:00-14:00 window. No out-of-hours requests are assumed.
+// Return seconds either side of local midnight. Shifts spanning ordinary
+// midnights keep vehicles admitted on the preceding day.
+priv fn bcn_gate_window(t:VegasTime)->(i32,i32) {
+    let day=100*t.month+t.day
+    if bcn_port_holiday(day) || t.weekday==0 {return (0,0)}
+    if t.weekday==6 && t.hour>=2 {return (28800,50400)}
+    let begin=if t.weekday==1 {21600i32} else if bcn_port_holiday(day-1) {0} else { -86400}
+    let finish=if t.weekday==6 {7200i32} else if day==1231 || day==430 || day==1224 {86400}
+        else if t.weekday==5 {93600} else {172800}
+    (begin,finish)
+}
+
+@derive(Copy)
+struct BcnGateTime {active:bool=false,seconds:f64=0.0,id:i32=0,laden:bool=false}
+
+// Each appointment is admitted for its complete approach and departure.
+// Pair spacing permits queue creep behind the preceding tractor. Fewer
+// arrivals in the small hours and on Saturday are illustrative.
+priv fn bcn_gate_time(t:VegasTime,ms:i64,lane:u64,second:bool)->BcnGateTime {
+    let slot=[0i64,4,2,6,1,5,3,7]
+    let offset=90000*slot[lane]+(if second {34000i64} else {0})
+    let age=(ms+900000-offset)%720000-180000
+    if age< -132000 || age>=150000 {return BcnGateTime{}}
+    let gate=bcn_gate_window(t)
+    let local=3600*t.hour+60*t.minute+t.second-((age-ms%1000)/1000).to_i32()
+    if local<gate.0+132 || local>=gate.1-150 {return BcnGateTime{}}
+    let hour=((local+86400)%86400)/3600
+    let stamp=ms-age
+    let seed=auto_seed(stamp/1000,lane.to_i32()+7321)
+    if second && (hour<6 || hour>=20 || (t.weekday==6 && hour>=8) || seed%7==0) {
+        return BcnGateTime{}
+    }
+    // Use the short cab model of the shared port tractor. Empty skeletal
+    // trailers keep their rails and axle lighting visible through the gate.
+    let id=seed
+    while auto_seed(id.to_i64(),10611)%5!=0 && id<seed+64 {id+=1}
+    BcnGateTime{active:true,seconds:age.to_f64()*0.001,id:id,laden:seed%4!=0}
+}
