@@ -373,6 +373,9 @@ function receive({data:f}) {
   if (f.kind === 'error') return fail(f.message);
   if (f.kind === 'ready') {
     ready = true;
+    $('reliefInfo').textContent = f.relief ?
+      'Global terrain and Natural Earth shorelines at 2 arc minutes (3.7 km at the equator).' :
+      'Using the original global terrain at 8 arc minutes (14.8 km at the equator).';
     observed = f.weather;
     replays = f.pinned;
     addComparisons();
@@ -557,14 +560,19 @@ function openViewer() {
   if (supplement) {
     try { detail=file(supplement); } catch { supplement.remove(); }
   }
+  const terrain=document.querySelector('script[data-relief]');
+  let relief;
+  if (terrain) {
+    try { relief=file(terrain); } catch { terrain.remove(); }
+  }
   const barcelona=[];
   for (const t of document.querySelectorAll('script[data-barcelona]')) {
     const slot=Number(t.dataset.barcelona);
     try { barcelona.push({slot,...file(t)}); } catch { t.remove(); }
   }
   $('bcnInfo').hidden=$('bcnPlaces').hidden=!barcelona.length;
-  const transfer = [...files,...history,detail,...barcelona].filter(f => f?.bytes).map(f => f.bytes);
-  const message = {kind:'start',files,history,detail,barcelona};
+  const transfer = [...files,...history,detail,relief,...barcelona].filter(f => f?.bytes).map(f => f.bytes);
+  const message = {kind:'start',files,history,detail,relief,barcelona};
   if (!replaying && canvas.transferControlToOffscreen && typeof OffscreenCanvas !== 'undefined') {
     message.canvas = canvas.transferControlToOffscreen();
     transfer.push(message.canvas);
