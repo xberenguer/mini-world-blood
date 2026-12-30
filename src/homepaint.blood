@@ -1,0 +1,139 @@
+namespace projector
+
+@derive(Copy)
+struct HomeVehicle {pose:HomePose=HomePose{},car:SouthCar=SouthCar{}}
+
+// Tile the short admission window at its first occupied point. The
+// 48-sample halo covers 6 s at the compilation speed ceiling, subcell
+// filter taps, camera parity and the oncoming end of a turn.
+fn home_cull(mut out:Vec<HomeVehicle>,data:[u8],frame:HomeFrame,box:MapBox,phase:i64) {
+    out.truncate(0)
+    if frame.tiles.len()==0 || phase<frame.from_ms || phase>=frame.until_ms {return}
+    let x0=std.num.clamp((box.left-48-VALLEY_TILE_LEFT)/256,0,VALLEY_TILE_COLS)
+    let x1=std.num.clamp((box.right+48-VALLEY_TILE_LEFT)/256+1,0,VALLEY_TILE_COLS)
+    let y0=std.num.clamp((box.top-48-VALLEY_TILE_TOP)/256,0,VALLEY_TILE_ROWS)
+    let y1=std.num.clamp((box.bottom+48-VALLEY_TILE_TOP)/256+1,0,VALLEY_TILE_ROWS)
+    for row in y0..y1 {
+        for col in x0..x1 {
+            let k=frame.tiles[(row*VALLEY_TILE_COLS+col).to_u64()]
+            while k>=0 {
+                let trip=frame.active[k.to_u64()]
+                k=trip.next
+                let leg=HomeLeg{first:trip.first,last:trip.last}
+                let pose=home_point(data,leg,phase-trip.begin)
+                if pose.fade<=0 || !rim_in_box(pose.p,box) {continue}
+                let ticket=trip.car.to_i64()
+                let car=SouthCar{ticket:ticket,paint:auto_seed(ticket,7449)/100,brake:pose.brake}
+                out.push(HomeVehicle{pose:pose,car:car})
+            }
+        }
+    }
+}
+
+fn home_visible(mut f:HomeFleet,box:MapBox,phase:i64,prior:bool) {
+    home_clock(mut f,phase,prior)
+    if prior {home_cull(mut f.visible,f.raw,f.old,box,phase)}
+    else {home_cull(mut f.visible,f.raw,f.now,box,phase)}
+}
+
+fn home_bounds(pan:Pan)->MapBox {
+    let x=pan.x/2
+    let y=pan.y/2
+    MapBox{left:x-7,top:y-7,right:x+1288,bottom:y+840}
+}
+
+fn home_outer(p:RoadPoint)->bool {
+    rim_open(std.f64.floor(p.x).to_i32(),std.f64.floor(p.y).to_i32())
+}
+
+// The inner and outer owners sample the same booking at the same time.
+// Each checks its own ground or building coverage before emitting light.
+fn home_city(mut view:[u32],mut marks:[u64],mut f:HomeFleet,map:South,pan:Pan,t:VegasTime,
+        level:i32,phase:i64,prior:bool)->i32 {
+    if f.raw.len()==0 || pan.road_backdrop {return 0}
+    home_visible(mut f,home_bounds(pan),phase,prior)
+    let shade=durango_shade(t,std.f64.round(100.0*air_sun(t,level).power).to_i32())
+    let ink=UrbanPass{}
+    let size=if city_housing_ready(map) {city_span_length(map.houses.len())} else {0u64}
+    let count=0i32
+    for v in f.visible {
+        if home_outer(v.pose.p) {continue}
+        ink.receiver=home_receiver(v.pose.p,false)
+        if !home_east(mut ink.receiver,map.east,size) && size!=0 {
+            home_spans(mut ink.receiver,map.houses[..size],40,128)
+        }
+        if city_traffic_mark(mut view,mut marks,map,pan,v.pose.p,v.car,t.daylight,shade,
+                v.pose.fade,[],mut ink) {count+=1}
+    }
+    count
+}
+
+fn home_edge(mut view:[u32],mut f:HomeFleet,w:ValleyTiles,day:i32,shade:RoadShade,
+        bits:[u8],basin:[u8],phase:i64,prior:bool)->i32 {
+    if f.raw.len()==0 {return 0}
+    let pan=Pan{x:w.source.left*2,y:w.source.top*2}
+    home_visible(mut f,home_bounds(pan),phase,prior)
+    let count=0i32
+    for v in f.visible {
+        if !home_outer(v.pose.p) {continue}
+        let receiver=home_receiver(v.pose.p,true)
+        rim_shadow_receiver(mut view,pan,v.pose.p,shade,v.pose.fade,[],bits,receiver,basin)
+        if road_fleet_receiver(mut view,pan,v.pose.p,v.car,day,v.pose.fade,[],bits,false,[],receiver,basin) {count+=1}
+    }
+    count
+}
+
+fn home_wide(mut field:[u32],mut f:HomeFleet,map:South,atlas:RidgeAtlas,x:i32,y:i32,n:i32,
+        t:VegasTime,level:i32,phase:i64,join:MotionJoin)->i32 {
+    if f.raw.len()==0 || n<=128 || n>REGION_FIT {return 0}
+    let pad=8+n/32
+    let box=MapBox{left:VALLEY_TILE_LEFT+x/128-pad,top:VALLEY_TILE_TOP+y/128-pad,
+        right:VALLEY_TILE_LEFT+(x+1280*n)/128+pad,bottom:VALLEY_TILE_TOP+(y+832*n)/128+pad}
+    let lens=motor_lens(n,level,t,WideClip{})
+    let size=if city_housing_ready(map) {city_span_length(map.houses.len())} else {0u64}
+    let lots=atlas.basin.len()==BASIN_SIZE && lot_known_size(atlas.lots.len())
+    let extra=lots && atlas.lots.len()==lot_next_size() && infill_size(atlas.infill.len())
+    f.ink.left=x
+    f.ink.top=y
+    f.ink.n=n
+    f.ink.lens=lens
+    f.ink.taps.truncate(0)
+    let dummy=[0u32]
+    let marks=[0u64]
+    let prior=if join.weight>0 && join.weight<=256 && join.outgoing!=phase {join.weight.to_i32()} else {0}
+    let count=0i32
+    for old in [true,false] {
+        let weight=if old {prior} else {256-prior}
+        if weight<=0 {continue}
+        home_visible(mut f,box,if old {join.outgoing} else {phase},old)
+        for v in f.visible {
+            let p=v.pose.p
+            let fade=(v.pose.fade*weight+128)/256
+            if fade<=0 {continue}
+            f.ink.receiver=home_receiver(p,home_outer(p))
+            if home_border(f.ink.receiver,n) {
+                let city=home_receiver(p,false)
+                let edge=home_receiver(p,true)
+                if size!=0 {home_spans(mut city,map.houses[..size],40,n)}
+                else if extra {home_spans(mut city,atlas.infill,40,n)}
+                if lots {home_spans(mut edge,atlas.lots,lot_render_limit(atlas.lots.len()),n)}
+                if extra {home_spans(mut edge,atlas.infill,40,n)}
+                if home_join_mark(mut f.ink,map,city,edge,atlas.basin,p,v.car,fade) {count+=1}
+            } else if f.ink.receiver.outer {
+                let first=f.ink.taps.len()
+                if !urban_mark(mut f.ink,p,v.car,fade,[],[]) {continue}
+                // The wide view can see beyond the resident lot slots.
+                if lots {home_spans(mut f.ink.receiver,atlas.lots,lot_render_limit(atlas.lots.len()),n)}
+                if extra {home_spans(mut f.ink.receiver,atlas.infill,40,n)}
+                if home_keep(mut f.ink,first,p,atlas.basin,[]) {count+=1}
+            } else {
+                if size!=0 {home_spans(mut f.ink.receiver,map.houses[..size],40,n)}
+                else if extra {home_spans(mut f.ink.receiver,atlas.infill,40,n)}
+                if city_traffic_mark(mut dummy,mut marks,map,Pan{},p,v.car,t.daylight,
+                        RoadShade{},fade,[],mut f.ink) {count+=1}
+            }
+        }
+    }
+    urban_paint(mut field,f.ink.taps)
+    count
+}

@@ -1,5 +1,5 @@
 'use strict';
-// node tests/mojave-material.cjs CHOOSE.html NATIVE_PROJECTOR SURVEY_FOLDER [--fine]
+// node tests/mojave-material.cjs CHOOSE.html NATIVE_PROJECTOR SURVEY_FOLDER [--fine|--wide [--coverage]] [--cover]
 // Use only published inputs. Run the native projector in a private temporary
 // directory so an unrelated live weather file cannot change the reference.
 const assert = require('node:assert/strict');
@@ -9,8 +9,13 @@ const os = require('node:os');
 const { createHash } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const printable = require('./printable.cjs');
-const [page, executable, folder, option] = process.argv.slice(2);
-assert(!option || option === '--fine');
+const [page, executable, folder, ...flags] = process.argv.slice(2);
+const cover = flags.includes('--cover');
+const option = flags.find(f => f === '--fine' || f === '--wide');
+const wide = option === '--wide';
+const coverage = flags.includes('--coverage');
+assert.equal(flags.length, +cover + !!option + coverage);
+assert(!coverage || wide);
 const html = fs.readFileSync(page, 'utf8');
 const input = name => path.join(folder, name);
 const read = name => fs.readFileSync(input(name));
@@ -34,14 +39,21 @@ const samples = [
   'mojave.bin', 'mojave-relief.bin', 'mojave-network.bin',
   'mojave-material.bin', 'regional-replay.csv', 'regional-skies.bin'
 ];
-if (option) samples.push('mojave-fine.bin');
-const bits = [0, 0, 0, 1, 2, 2, 4];
+const bits = [0, 0, 0, 1, 2, 2];
+if (option) {
+  samples.push(wide ? 'mojave-25m.bin' : 'mojave-fine.bin');
+  bits.push(4);
+}
+if (cover) {
+  samples.push('mojave-cover.bin');
+  bits.push(8);
+}
 const seen = new Map();
 function native(cwd, v) {
   const args = [v.enabled & 2 ? '--mojave-weather' : '--mojave-view',
     v.ms, v.east, v.north, v.scale].map(String);
   if (v.roads) args.push('--roads');
-  const key = args.join(' ') + ':' + (v.enabled & 5);
+  const key = args.join(' ') + ':' + (v.enabled & 13);
   if (!seen.has(key)) {
     for (const [i, file] of samples.entries()) {
       const dest = path.join(cwd, file);
@@ -90,10 +102,12 @@ async function run(cwd) {
     return actual;
   }
   const original = await check(peak, 0);
+  const cover25 = cover && read('mojave-cover.bin');
+  if (cover) assert.equal(await check(peak, 8, {cover25}), original, 'no 25 m effect without material');
   const material = read(samples[3]);
   assert.equal(await check(peak, 1, {material:material.subarray(1)}), original);
   material[1000] ^= 1;
-  assert.equal(await check(peak, 1, {material}), original);
+  assert.equal(await check(peak, 9, {material, cover25}), original);
   material[1000] ^= 1;
   expected = 1;
   const added = await check(peak, 1, {material});
@@ -148,16 +162,17 @@ async function run(cwd) {
     const fineDay = frame.bytes;
     const words = a => new Uint32Array(a.buffer, a.byteOffset, 2560 * 1664);
     const old = words(original), next = words(fineDay);
-    let changed = 0;
+    let changed = 0, outside = 0;
     for (let y = 0; y < 1664; y++) {
       for (let x = 0; x < 2560; x++) {
         const p = y * 2560 + x;
         if (old[p] === next[p]) continue;
-        if (x < 635 || x >= 1925 || y < 121 || y >= 1415) throw Error('MJF1 spill');
+        if (x < 635 || x >= 1925 || y < 121 || y >= 1415) outside++;
         changed++;
       }
     }
     assert(changed > 0);
+    assert.equal(outside > 0, wide, '25 m correction outside the Black Mountains');
     await check({ ...tract, east:518800, north:4019850 }, 5);
     const pan = words(frame.bytes);
     for (let y = 7; y < 1517; y++) {
@@ -166,16 +181,75 @@ async function run(cwd) {
     }
     for (const scale of [35, 45, 49, 50, 75]) {
       const q = { ...tract, scale };
-      assert.equal((await check(q, 5)) === (await check(q, 1)), scale >= 49, 'fine scale ' + scale);
+      const fineHash = await check(q, 5);
+      const near = frame.bytes;
+      const baseHash = await check(q, 1);
+      if (scale === 49 && wide) {
+        // Smoothstep rounds to 1/256 here. A few changed glyphs are
+        // legitimate. The regional correction must be nearly invisible.
+        let diff = 0;
+        for (let i = 0; i < near.length; i++) diff += Math.abs(near[i] - frame.bytes[i]);
+        const error = diff / (2560 * 1664 * 3);
+        assert(error < 0.1, '49 m mean RGB error ' + error);
+        console.log('49 m fade, mean RGB error', error.toFixed(5));
+      } else assert.equal(fineHash === baseHash, scale >= 49, 'fine scale ' + scale);
     }
     const night = { ...tract, ms:1798514508000 };
     assert.equal(await check(night, 5), await check(night, 1));
-    assert.equal(await check(lake, 5), await check(lake, 1));
+    assert.equal((await check(lake, 5)) !== (await check(lake, 1)), wide);
+    if (wide) {
+      for (const [east,north] of [[320000,4032000], [704000,4032000],
+              [704000,3712000], [320000,3712000], [650337,3763362],
+              [440000,3856000], [568000,3888000], [656000,4000000]]) {
+        await check({ ...tract, east, north }, 5);
+      }
+      for (const scale of [20, 15, 10, 8]) {
+        await check({ ...tract, east:633307, north:3788310, scale }, 5);
+      }
+      await check({ ...storm, scale:8 }, 7);
+      assert.equal(await check(tract, 5), after, 'ring and time changes restore the same frame');
+    }
     await check({ ...tract, ms:storm.ms }, 7);
     await check(tract, 4);
     assert.equal(await check(tract, 5), after);
   }
-  console.log(serial, 'native and browser frames match,', seen.size, 'references, all 9 scales');
+  if (cover) {
+    const baseline = option ? 5 : 1;
+    const both = baseline | 8;
+    const without = await check(lake, baseline);
+    assert.equal(await check(lake, both, {cover25:cover25.subarray(1)}), without);
+    cover25[1000] ^= 1;
+    assert.equal(await check(lake, both, {cover25}), without);
+    cover25[1000] ^= 1;
+    expected |= 8;
+    const withCover = await check(lake, both, {cover25});
+    assert.notEqual(withCover, without);
+    assert.equal(await check(peak, 8), original, 'parent colour disabled');
+    for (const scale of [8, 10, 15, 20, 25, 35, 49, 50, 75]) {
+      const view = { ...lake, scale, roads:true };
+      const first = await check(view, both);
+      assert.equal(first === await check(view, baseline), scale >= 49, '25 m colour at ' + scale);
+    }
+    for (const ms of [1798470000000, 1798503720000, 1798514508000]) {
+      const view = { ...peak, ms };
+      const lit = await check(view, both);
+      if (ms === 1798514508000) assert.equal(lit, await check(view, baseline), 'unchanged night');
+    }
+    await check({ ...storm, scale:8 }, both | 2);
+    await check({ ...lake, east:572800, north:4003200, scale:10 }, both);
+    assert.equal(await check(lake, both), withCover, 'pan and time reversal');
+    assert.equal(await check(lake, baseline), without, 'disable returns 50 m colour');
+  }
+  if (coverage) {
+    for (let j = 0; j < 20; j++) {
+      for (let k = 0; k < 24; k++) {
+        const i = j % 2 ? 23 - k : k;
+        await check({ ...peak, east:328000 + 16000*i, north:4024000 - 16000*j }, cover ? 13 : 5);
+      }
+      console.log((j+1)*24, 'of 480 regional frames matched');
+    }
+  }
+  console.log(serial, 'native and browser frames match,', seen.size, 'references');
 }
 
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'mojave-parity-'));

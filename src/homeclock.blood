@@ -1,0 +1,99 @@
+namespace projector
+
+// Resolve each booking twice from the same date and identity. A night
+// worker's inbound car belongs to the departure date across midnight.
+// Calendar offsets only convert the start. Duration uses elapsed UTC.
+fn home_wave(event:HomeEvent,d:HomeDay)->i64 {
+    let base=home_leave(d,event.p)
+    if base<0 {return -1}
+    let spread=if event.p.kind==HOME_DUTY {108000i64} else {270000}
+    let profile=event.profile%HOME_PROFILES
+    let shift=auto_seed(d.id.to_i64(),7521+profile+event.p.kind*HOME_PROFILES).to_i64()
+    let time=base+(shift-500000)*spread/500000
+    if event.back {time+event.p.span.to_i64()*1000} else {time}
+}
+
+fn home_booking(driver:HomeDriver,d:HomeDay,p:HomePlan,wave:i64)->i64 {
+    let seed=d.id.to_i64()*4+p.kind.to_i64()
+    let rate=if d.week==1 && p.kind!=HOME_DUTY {p.odds*73/100} else {p.odds}
+    if wave<0 || auto_seed(seed,driver.car)>=driver.weight*rate {return -1}
+    let shift=auto_seed(seed,driver.car+7459012).to_i64()
+    wave+(shift-500000)*90000/500000
+}
+
+fn home_append(mut frame:HomeFrame,data:[u8],driver:HomeDriver,begin:i64,back:bool,kind:i32) {
+    let leg=home_leg(data,driver.route.to_u64(),back)
+    let age=frame.from_ms-begin
+    if age>=home_mark_time(data,leg.last) || begin>=frame.until_ms {return}
+    let p=home_point(data,leg,std.num.max(0i64,age)).p
+    let col=(std.f64.floor(p.x).to_i32()-VALLEY_TILE_LEFT)/256
+    let row=(std.f64.floor(p.y).to_i32()-VALLEY_TILE_TOP)/256
+    if col<0 || col>=VALLEY_TILE_COLS || row<0 || row>=VALLEY_TILE_ROWS {return}
+    let tile=(row*VALLEY_TILE_COLS+col).to_u64()
+    let head=frame.tiles[tile]
+    frame.tiles[tile]=frame.active.len().to_i32()
+    frame.active.push(HomeTrip{first:leg.first,last:leg.last,begin:begin,car:driver.car,
+        route:driver.route.to_i32(),back:back,kind:kind,next:head})
+}
+
+priv fn home_day_window(mut f:HomeFrame,data:[u8],drivers:[i32],cars:[HomeDriver],
+        slots:[i32],events:[HomeEvent],d:HomeDay) {
+    let skip=if d.change==0 {0i64} else {3600000}
+    let last=(f.until_ms-d.midnight+skip+HOME_JITTER)/60000
+    if last<0 {return}
+    for group in 0i32..3 {
+        let peak=home_radius(group)
+        let first=(f.from_ms-d.midnight-skip-HOME_JITTER-peak)/60000
+        if first>=HOME_MINUTES.to_i64() {continue}
+        let lo=std.num.max(0i64,first).to_i32()
+        let hi=std.num.min(last,HOME_MINUTES.to_i64()-1).to_i32()
+        for m in lo..=hi {
+            let id=slots[(group*HOME_MINUTES+m).to_u64()]
+            while id>=0 {
+                let e=events[id.to_u64()]
+                id=e.next
+                let wave=home_wave(e,d)
+                if wave<0 || wave+90000+peak<=f.from_ms || wave-90000>=f.until_ms {continue}
+                let index=drivers[e.profile.to_u64()]
+                while index>=0 {
+                    let c=cars[index.to_u64()]
+                    index=c.next
+                    let ms=home_booking(c,d,e.p,wave)
+                    if ms>=0 && ms<f.until_ms && ms+peak>f.from_ms {
+                        home_append(mut f,data,c,ms,e.back,e.p.kind)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Position is always evaluated at the exact frame timestamp. Only the
+// short list of vehicles that can occupy an interval is retained.
+fn home_refresh(mut frame:HomeFrame,raw:[u8],drivers:[i32],cars:[HomeDriver],
+        slots:[i32],events:[HomeEvent],phase:i64) {
+    if raw.len()!=HOME_FILE || (phase>=frame.from_ms && phase<frame.until_ms) {return}
+    if frame.tiles.len()==0 {
+        frame.tiles=Vec.filled((VALLEY_TILE_COLS*VALLEY_TILE_ROWS).to_u64(), -1i32)
+        frame.active=Vec.with_capacity<HomeTrip>(4096)
+    } else {
+        for i in mut frame.tiles {i= -1}
+        frame.active.truncate(0)
+    }
+    frame.from_ms=phase/HOME_WINDOW*HOME_WINDOW
+    frame.until_ms=frame.from_ms+HOME_WINDOW
+    if phase<86400000 || phase>253402214399999 {return}
+    let offset=vegas_date(frame.from_ms).offset
+    let day=((frame.from_ms+offset.to_i64()*60000)/86400000).to_i32()
+    for delta in -1i32..=1 {
+        home_day_window(mut frame,raw,drivers,cars,slots,events,home_date(day+delta))
+    }
+}
+
+fn home_clock(mut f:HomeFleet,phase:i64,old:bool) {
+    if old {
+        home_refresh(mut f.old,f.raw,f.drivers,f.cars,f.slots,f.events,phase)
+    } else {
+        home_refresh(mut f.now,f.raw,f.drivers,f.cars,f.slots,f.events,phase)
+    }
+}

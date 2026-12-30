@@ -1,0 +1,78 @@
+namespace projector
+
+// A half step can straddle any two owners. The original maps remain
+// separate. Only the handful of vehicles along a join consult both.
+fn home_border(m:HomeReceiver,n:i32)->bool {
+    let pad=if n>=576 {0i32} else {7}
+    let x=m.left+7
+    let y=m.top+7
+    let l=x-pad
+    let r=x+pad+1
+    let a=y-pad
+    let b=y+pad+1
+    if r<SUMMERLIN_LEFT || l>=VALLEY_RIGHT || b<NORTH_TOP || a>=VALLEY_BASE {return false}
+    if l<SUMMERLIN_LEFT || r>=VALLEY_RIGHT || a<NORTH_TOP || b>=VALLEY_BASE {return true}
+    if (l<WEST_LEFT && r>=WEST_LEFT) || (l<NORTH_LEFT && r>=NORTH_LEFT) {return true}
+    // The north strip switches to the wider solar mask near the
+    // original map edge. This is the same cut as city_traffic_mark.
+    r>=NORTH_LEFT && l<MAP_RIGHT-6 && a< -6 && (b>= -6 || r>=MAP_RIGHT-6)
+}
+
+fn home_paving(map:South,x:i32,y:i32)->bool {
+    if x<WEST_LEFT {
+        if map.solar.summerlin is .Some(s) && s.len()==WEST_SUN_BYTES {
+            return city_traffic_open(s[1..],2*x,2*y)
+        }
+        return false
+    }
+    if x<NORTH_LEFT {
+        if map.solar.west is .Some(s) {return west_ground_open(s,2*x,2*y)}
+        return false
+    }
+    if y< -6 && x<MAP_RIGHT-6 && map.north is .Some(n) &&
+            n.cover is .Some(c) && c.len()==NORTH_BAND {
+        return north_ground_open(c,2*x,2*y)
+    }
+    if map.solar.data is .Some(s) && s.len()==SOLAR_BASE {
+        return city_traffic_open(s[33..],2*x,2*y)
+    }
+    false
+}
+
+fn home_join_cell(map:South,city:HomeReceiver,edge:HomeReceiver,basin:[u8],x:i32,y:i32)->bool {
+    if rim_open(x,y) {return home_cell(edge,basin,x,y)}
+    home_cell(city,[],x,y) && home_paving(map,x,y)
+}
+
+fn home_join_open(map:South,city:HomeReceiver,edge:HomeReceiver,basin:[u8],u:i32,v:i32)->bool {
+    let a=if u<0 {(u-1)/2} else {u/2}
+    let b=if v<0 {(v-1)/2} else {v/2}
+    for y in b..b+1+(v-2*b) {
+        for x in a..a+1+(u-2*a) {
+            if !home_join_cell(map,city,edge,basin,x,y) {return false}
+        }
+    }
+    true
+}
+
+// Never submit a second copy. A merged mark samples the actual vehicle
+// position. Resolved axles, light and shade also test each destination.
+fn home_join_mark(mut f:UrbanPass,map:South,city:HomeReceiver,edge:HomeReceiver,basin:[u8],
+        p:RoadPoint,car:SouthCar,fade:i32)->bool {
+    if !home_join_open(map,city,edge,basin,std.f64.round(2.0*p.x).to_i32(),
+            std.f64.round(2.0*p.y).to_i32()) {return false}
+    let first=f.taps.len()
+    if !urban_mark(mut f,p,car,fade,[],[]) {return false}
+    if f.n>=576 {return true}
+    let write=first
+    for k in first..f.taps.len() {
+        let t=f.taps[k]
+        let u=home_axis(VALLEY_TILE_LEFT,f.left,f.n,t.at.to_i32()%1280)
+        let v=home_axis(VALLEY_TILE_TOP,f.top,f.n,t.at.to_i32()/1280)
+        if !home_join_open(map,city,edge,basin,u,v) {continue}
+        if write!=k {f.taps[write]=t}
+        write+=1
+    }
+    f.taps.truncate(write)
+    write>first
+}

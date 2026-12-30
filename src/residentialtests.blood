@@ -1,0 +1,104 @@
+namespace projector
+
+test "Neighborhood roster preserves the separate Meadows and Sphere households" {
+    assert home_family(189999)==household(189999)
+    assert home_family(190000)==household(190064)
+    assert home_family(HOUSEHOLD_COUNT-49152-64).id==0
+    assert home_family(HOUSEHOLD_COUNT-49152-65)==household(HOUSEHOLD_COUNT-49153)
+}
+
+test "Neighborhood commute cells preserve the county count and night work" {
+    assert home_commute(-1)==0 && home_commute(830112)==86399
+    let cuts=[0i32,180,300,330,360,390,420,450,480,510,540,600,660,720,960,1200,1440]
+    let n=0i32
+    let i=0u64
+    for count in [15187i32,45039,42570,36432,76532,71757,100884,66306,84354,
+            37899,58870,29934,16397,75509,51634,20808] {
+        assert home_commute(n)==cuts[i]*60
+        n+=count
+        i+=1
+        assert home_commute(n-1)<cuts[i]*60
+    }
+    assert n==830112
+}
+
+test "Neighborhood work plans leave room for day and overnight shifts" {
+    let late=HomePlan{week:64,depart:22*3600,span:8*3600}
+    assert home_free(late,21*3600,3*3600)&64==0
+    assert home_free(late,3*3600,2*3600)&1==0
+    assert home_free(late,11*3600,2*3600)&1==1
+    let dawn=HomePlan{week:1,depart:3*3600,span:6*3600}
+    assert home_free(dawn,23*3600,4*3600)&64==0
+    assert home_free(dawn,23*3600,4*3600)&2==2
+    assert home_free(HomePlan{},22*3600,3600)==127
+}
+
+test "Neighborhood local time skips missing spring starts and repeats no fall departures" {
+    let jan=vegas_january(2026)
+    let spring=home_date(jan+66)
+    let fall=home_date(jan+304)
+    assert spring.change==1 && spring.week==1 && fall.change== -1 && fall.week==1
+    assert home_date(spring.id+1).midnight==spring.midnight+82800000
+    assert home_date(fall.id+1).midnight==fall.midnight+90000000
+    let p=HomePlan{week:1,depart:5400}
+    assert home_leave(fall,p)==fall.midnight+5400000
+    p.depart=7200
+    assert home_leave(spring,p)== -1
+    assert home_leave(fall,p)==fall.midnight+10800000
+    p.depart=10800
+    assert home_leave(spring,p)==spring.midnight+7200000
+    assert home_leave(home_date(spring.id+1),p)== -1
+}
+
+test "Neighborhood homebound car keeps the same identity across midnight and a clock change" {
+    let p=HomePlan{depart:81000,span:32400,week:127,odds:1000}
+    let event=HomeEvent{p:p,profile:123}
+    let d=HomeDriver{car:household_car(household(10),0),route:3,weight:1000}
+    assert d.car>0
+    for i in [65i32,303,361] {
+        let day=home_date(vegas_january(2026)+i)
+        event.back=false
+        let wave=home_wave(event,day)
+        let begin=home_booking(d,day,p,wave)
+        assert begin>=day.midnight && begin<home_date(day.id+1).midnight
+        event.back=true
+        let back=home_booking(d,day,p,home_wave(event,day))
+        assert back-begin==32400000 && back>home_date(day.id+1).midnight
+        assert home_booking(d,day,p,wave)==begin
+        let quiet=d
+        quiet.weight=0
+        assert home_booking(quiet,day,p,wave)== -1
+    }
+}
+
+test "Neighborhood duration buckets admit every real leg without leaking another interval" {
+    for n in [750i64,59999,60000,60001,150000,150001,HOME_MAX_MS] {
+        let group=home_length_class(n)
+        assert home_radius(group)>=n
+        if group>0 {assert home_radius(group-1)<n}
+    }
+    assert home_leave(HomeDay{},HomePlan{})<0
+    assert !home_valid([86u8,78,72,49])
+}
+
+test "Neighborhood brake hold keeps heading and resumes on a different road" {
+    let data=[0u8;48]
+    for i in 0u64..4 {
+        std.bytes.store_u32_le_slice(mut data,12*i,if i==0 {0u32} else {256})
+        std.bytes.store_u32_le_slice(mut data,12*i+4,if i==3 {256u32} else {0})
+        std.bytes.store_u32_le_slice(mut data,12*i+8,[0u32,0x800003e8,3000,4000][i])
+    }
+    let leg=HomeLeg{first:0,last:36}
+    assert home_point(data,leg, -1).fade==0
+    let p=home_point(data,leg,500)
+    assert p.p.x==2.0 && p.p.y==0.0 && p.p.dx==1.0 && p.brake==0
+    for t in [1000i64,1500,2999] {
+        let s=home_point(data,leg,t)
+        assert s.p.x==4.0 && s.p.y==0.0 && s.p.dx==1.0 && s.p.dy==0.0
+        assert s.fade>0 && s.brake>0
+    }
+    let r=home_point(data,leg,3500)
+    assert r.p.x==4.0 && r.p.y==2.0 && r.p.dx==0.0 && r.p.dy==1.0 && r.brake==0
+    assert home_point(data,leg,4000).fade==0
+    assert home_point(data,HomeLeg{first:0,last:48},3500).fade==0
+}

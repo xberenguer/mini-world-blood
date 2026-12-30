@@ -1,0 +1,123 @@
+namespace projector
+
+// Usual home departure times of solo drivers (Clark County, ACS 2025
+// B08132 cells 017-030). The broad overnight cells use the conditional
+// shape of the 2024 public sample. These are weights, not driveway counts.
+fn home_commute(draw:i32)->i32 {
+    let cut=[0i32,180,300,330,360,390,420,450,480,510,540,600,660,720,960,1200,1440]
+    let count=[15187i32,45039,42570,36432,76532,71757,100884,66306,84354,
+        37899,58870,29934,16397,75509,51634,20808]
+    let n=std.num.clamp(draw,0,830111)
+    for i in 0u64..16 {
+        if n<count[i] {
+            return cut[i]*60+(n.to_i64()*60*(cut[i+1]-cut[i]).to_i64()/count[i].to_i64()).to_i32()
+        }
+        n-=count[i]
+    }
+    86399
+}
+
+@derive(Copy,Eq)
+struct HomePlan {
+    depart:i32=0,span:i32=0,week:i32=0,odds:i32=0,kind:i32=0
+}
+
+const HOME_PROFILES:i32=16384
+const HOME_DUTY:i32=0
+const HOME_ERRAND:i32=1
+const HOME_OUTING:i32=2
+
+// A routine belongs to a driver, not a road. Shift starts, shift length,
+// days off and the purpose of discretionary trips are estimates. Keep at
+// least one day between the start of successive off-duty intervals.
+fn home_job(seed:i64)->HomePlan {
+    if auto_seed(seed,7312)>=639000 {return HomePlan{}}
+    let start=home_commute((auto_seed(seed,7313).to_i64()*830112/1000000).to_i32())
+    let rotating=auto_seed(seed,7314)<(if start>=14*3600 || start<5*3600 {610000} else {275000})
+    let first=if rotating {auto_seed(seed,7315)%7} else {6}
+    let week=127-(1i32<<first)-(1i32<<((first+1)%7))
+    let span=if auto_seed(seed,7316)<158000 {4*3600+auto_seed(seed,7317)%8400}
+        else {27480+auto_seed(seed,7317)%9180}
+    HomePlan{depart:start,span:span,week:week,odds:953,kind:HOME_DUTY}
+}
+
+// The working day can start before midnight on either side of this
+// trip. Reserve both local legs plus the maximum clock jitter. Spring
+// and fall use elapsed trip durations, even while the civil hour jumps.
+fn home_free(duty:HomePlan,leave:i32,span:i32)->i32 {
+    if duty.week==0 {return 127}
+    let mask=127i32
+    for d in -1i32..=1 {
+        let a=d*86400+duty.depart
+        let b=a+duty.span
+        // Up to 1,200 s on the inbound link, 720 s of combined
+        // jitter and a buffer. A Sunday clock transition can remove
+        // a further hour on an overnight overlap.
+        let gap=if d==0 && a>=10800 && leave>=10800 {2250i32} else {5850}
+        if leave+span+gap<=a || leave>=b+gap {continue}
+        let w=if d<0 {((duty.week<<1)&127)|(duty.week>>6)}
+            else if d>0 {(duty.week>>1)|((duty.week&1)<<6)} else {duty.week}
+        mask=mask&(~w)
+    }
+    mask
+}
+
+fn home_other(seed:i64,duty:HomePlan,late:bool,weekend:bool)->HomePlan {
+    let salt=if late {7330i32} else {7320}
+    let base=if weekend {salt+4} else {salt}
+    let choice=auto_seed(seed,base)
+    let offset=auto_seed(seed,base+1)
+    let start=if late {
+        if choice<(if weekend {255000} else {187000}) {
+            19*3600+offset%17280
+        } else {14*3600+offset%18000}
+    } else if !weekend && choice<170000 {
+        5*3600+offset%12600
+    } else if choice>=991000 {
+        offset%18000
+    } else {7*3600+offset%30120}
+    let span=if late {2760+auto_seed(seed,base+2)%11400}
+        else {2100+auto_seed(seed,base+2)%6750}
+    let mask=home_free(duty,start,span)&(if weekend {65i32} else {62})
+    let odds=if late {if weekend {406i32} else {369}} else {if weekend {466} else {452}}
+    HomePlan{depart:start,span:span,week:mask,odds:odds,kind:if late {HOME_OUTING} else {HOME_ERRAND}}
+}
+
+// Convert a nominal local leave time to a unique instant. Skip the
+// missing spring hour. Choose the first copy of a repeated fall hour.
+@derive(Copy,Eq)
+struct HomeDay {
+    id:i32=0,week:i32=0,midnight:i64=0,change:i32=0
+}
+
+fn home_date(d:i32)->HomeDay {
+    let y=vegas_year(d)
+    let jan=vegas_january(y)
+    let leap=vegas_january(y+1)-jan-365
+    let a=vegas_sunday(jan+59+leap)+7
+    let b=vegas_sunday(jan+304+leap)
+    let zone=if d>a && d<=b {7i64} else {8}
+    HomeDay{id:d,week:1i32<<((d+4)%7),midnight:d.to_i64()*86400000+zone*3600000,
+        change:if d==a {1} else if d==b { -1} else {0}}
+}
+
+fn home_leave(d:HomeDay,p:HomePlan)->i64 {
+    if (d.week&p.week)==0 || (d.change==1 && p.depart>=7200 && p.depart<10800) {return -1}
+    let hour=if p.depart>=7200 {d.change} else {0i32}
+    d.midnight+(p.depart-hour*3600).to_i64()*1000
+}
+
+// Early and late bookings use the same household across the week.
+// Check the adjoining dates as well as the current work shift.
+fn home_plans(profile:i32)->[HomePlan;5] {
+    let seed=profile.to_i64()
+    let job=home_job(seed)
+    let early=home_other(seed,job,false,false)
+    let rest=home_other(seed,job,false,true)
+    let plans=[job,early,rest,home_other(seed,job,true,false),home_other(seed,job,true,true)]
+    for k in 3u64..5 {
+        let p=plans[k]
+        plans[k].week=p.week&home_free(early,p.depart,p.span)&home_free(rest,p.depart,p.span)
+    }
+    plans
+}

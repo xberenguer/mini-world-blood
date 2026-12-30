@@ -1,5 +1,14 @@
 # Roads across the whole map
 
+The [neighborhood audit](ROADCHECKS.md#las-vegas-neighborhood-round-trips)
+separates scheduled residents, connected local streets and cars visible on
+the character grid. Keep a per-block list of missing origins, passages and
+returns. Reconcile permanent homes, household vehicles, hotel guests and
+commercial fleets before comparing valley-wide driving and parking totals.
+Draw a parked vehicle only where it can be seen. Indoor and covered spaces
+still need a vehicle record. Use a single identity across a change of road
+owner and distinguish parked time, moving time and time spent in a queue.
+
 The standing goal is to trace every road from the survey to the pavement on screen and then to the people and vehicles that can use it. Start with the [traffic guide](REGIONALTRAFFIC.md) for observations and simulation limits. The cameras below replay the December 28 checks in Las Vegas time.
 
 Apply the [cross-city checklist](CITYPARITY.md) to both Vegas and LA.

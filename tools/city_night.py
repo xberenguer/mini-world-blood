@@ -51,10 +51,11 @@ def hold_pins(mask, source, count):
     mask[xy[1::2]-TOP, xy[::2]-LEFT] = True
 
 
-def reserve(mask, north):
+def reserve(mask, north, *, keep_plate=True):
     """Night owners and registrations in e96db55, before and after attachment."""
+    if keep_plate:
+        mask[-TOP:832-TOP, -99-LEFT:1380-LEFT] = True
     for x, y, w, h in [
-            (-99, 0, 1479, 832),  # Illustrated center, wings, leaves and joins.
             (1760, 202, 122, 80), (1700, 278, 67, 60), (1842, 278, 67, 60),  # Mack
             (491, 1268, 14, 20), (390, 1176, 109, 122),  # Orleans
             (1777, 1198, 69, 58), (329, 1359, 20, 17), (415, 1308, 20, 35),  # welcome, Decatur, pub

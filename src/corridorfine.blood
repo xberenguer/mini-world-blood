@@ -1,0 +1,111 @@
+namespace projector
+
+// The 25 m companion data are optional and independent. Each requires
+// its registered 50 m parent. A direct-mapped ring holds at most 1 MiB
+// of decoded daylight, regardless of the survey dimensions.
+const CORRIDOR_FINE_PAGES:u64=16*16
+
+struct CorridorFine {
+    heights:Vec<u8>=Vec.filled(0,0u8),color:Vec<u8>=Vec.filled(0,0u8)
+    pages:Vec<u8>=Vec.filled(0,0u8),owners:Vec<u32>=Vec.filled(0,0u32)
+    slot:i64= -1,power:u32=0
+}
+
+fn corridor_fine_layers(mut c:Corridor) needs {std.sys.Fs,std.sys.Stdio} {
+    if c.terrain.relief.len()==MJR_WIDE_BYTES {
+        let raw=la_read("mojave-25m.bin",MJF2_BYTES)
+        if mojave_wide_valid(raw) {
+            c.terrain.fine.heights=move raw
+            std.sys.Stdio.eprintln("Atlas · Mojave · 25 m regional slopes and terrain shade")
+        } else if raw.len()!=0 {std.sys.Stdio.eprintln("Atlas · ignored mismatched 25 m relief")}
+    }
+    if c.terrain.material.len()==MJM_BYTES {
+        let raw=la_read("mojave-cover.bin",MJL_BYTES)
+        if mojave_cover_valid(raw) {
+            c.terrain.fine.color=move raw
+            std.sys.Stdio.eprintln("Atlas · Mojave · 25 m WorldCover and Sentinel-2 contrast")
+        } else if raw.len()!=0 {std.sys.Stdio.eprintln("Atlas · ignored mismatched 25 m colour")}
+    }
+}
+
+// Lighting and zoom eligibility are independent. A 50 m page can
+// already be resident when this view first needs 25 m slopes. Keep
+// those original slots and their solar masks untouched across a zoom.
+fn corridor_fine_prepare(mut fine:CorridorFine,slot:i64,amount:u32,alt:f64) {
+    let power=if amount==0 || (fine.heights.len()!=MJF2_BYTES && fine.color.len()!=MJL_BYTES) {0u32}
+        else {mojave_cover_weight(corridor_pitch(alt))}
+    if fine.slot!=slot || (fine.power==0 && power!=0) {
+        for tag in mut fine.owners {tag=0}
+        fine.slot=slot
+    }
+    fine.power=power
+}
+
+// 200 m site zero is 100 m from the north and west edges. The first
+// 25 m centre is 12.5 m from them, hence an offset of 3.5, not 4.
+@derive(Copy)
+struct CorridorTaps {x:i32=0,y:i32=0,fx:i32=0,fy:i32=0}
+
+@inline(always)
+fn corridor_fine_taps(p:MapPin)->CorridorTaps {
+    let u=8.0*p.x+3.5
+    let v=8.0*p.y+3.5
+    let x=u.to_i32()
+    let y=v.to_i32()
+    CorridorTaps{x:x,y:y,fx:((u-x.to_f64())*256.0+0.5).to_i32(),
+        fy:((v-y.to_f64())*256.0+0.5).to_i32()}
+}
+
+@overflow(wrap)
+priv fn corridor_fine_load(mut c:Corridor,u:i32,v:i32,at:u64,tag:u32) {
+    // The parent normally prepared this mask first. A hole in MJR2
+    // need not imply a hole in the independent 3DEP measurements.
+    if mjr_tile(c.terrain.relief,u,v)==0 {corridor_reference(mut c,u,v)}
+    let start=4096*at
+    for k in start..start+4096 {c.terrain.fine.pages[k]=0}
+    mjf_light(mut c.terrain.fine.pages,c.terrain.survey,c.terrain.fine.heights,
+        c.terrain.mask,c.terrain.sky,u,v,start,64)
+    c.terrain.fine.owners[at]=tag
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn corridor_fine_address(mut c:Corridor,x:i32,y:i32)->u64 {
+    let u=x>>6
+    let v=y>>6
+    let slot=((u&15)+16*(v&15)).to_u64()
+    let tag=(u+240*v+1).to_u32()
+    if c.terrain.fine.owners[slot]!=tag {corridor_fine_load(mut c,u,v,slot,tag)}
+    slot*4096+((y&63)*64+(x&63)).to_u64()
+}
+
+// Both resolutions estimate the same change relative to the broad
+// skyline. Blend the two gains before the single brightness operation.
+@inline
+@overflow(wrap)
+fn corridor_fine_gain(mut c:Corridor,t:CorridorTaps,prior:i32)->i32 {
+    if c.terrain.fine.owners.len()==0 {
+        c.terrain.fine.owners=Vec.filled(CORRIDOR_FINE_PAGES,0u32)
+        c.terrain.fine.pages=Vec.filled(4096*CORRIDOR_FINE_PAGES,0u8)
+    }
+    let x=t.x
+    let y=t.y
+    let a=corridor_fine_address(mut c,x,y)
+    let b=if (x&63)==63 {corridor_fine_address(mut c,x+1,y)} else {a+1}
+    let d=if (y&63)==63 {corridor_fine_address(mut c,x,y+1)} else {a+64}
+    let e=if (y&63)==63 {if (x&63)==63 {corridor_fine_address(mut c,x+1,y+1)} else {d+1}} else {b+64}
+    mjf2_gain(c.terrain.fine.pages[a],c.terrain.fine.pages[b],c.terrain.fine.pages[d],
+        c.terrain.fine.pages[e],t.fx,t.fy,prior,c.terrain.fine.power.to_i32())
+}
+
+// Seasonal phase occupies spare high bits of the existing 200 m mask.
+// The fine response has its own smooth zoom weight, independent of the
+// absolute 50 m surface. An exactly neutral 50 m gain can still contain
+// a pair of opposite observations in its child squares.
+@inline
+@overflow(wrap)
+fn corridor_fine_color(data:[u8],t:CorridorTaps,factor:u32,power:u32,raw:u32)->u32 {
+    let alpha=((factor&511)*power+128)>>8
+    if alpha==0 {return raw}
+    mjl_taps(data,t.x,t.y,t.fx.to_u32(),t.fy.to_u32(),(factor>>9).to_i32(),raw,alpha)
+}
