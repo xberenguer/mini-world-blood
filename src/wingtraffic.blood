@@ -1,0 +1,121 @@
+namespace projector
+
+// One position per original booking. Save neither a camera nor any
+// painted pixels. Reproject even when only the gesture has advanced.
+@derive(Copy)
+struct WingRide {p:RoadPoint,car:SouthCar,fade:i32}
+
+struct WingTraffic {
+    phase:i64= -1,selected:i64= -1,have:i32=0,request:i32=0,only:bool=false
+    rides:Vec<WingRide>=Vec.with_capacity<WingRide>(0)
+}
+
+priv fn sands_roster(mut buf:[u32],ms:i64,day:i32,forced:i32,mut log:TrafficHistory,
+        mut rows:[Reservation],mut sides:[u32],clip:PlateClip,selected:i64,mut cache:CrossCache) {
+    let cross=sands_path()
+    for lane in 12i32..14 {
+        placed_batch(mut buf,ms,day,forced,cross,lane,2.0,mut log,mut rows,mut sides,false,clip,false,selected,
+            red_review(.FashionSouthToDrive),false,mut cache.wing)
+    }
+}
+
+priv fn crossing_roster(mut buf:[u32],ms:i64,day:i32,forced:i32,mut log:TrafficHistory,
+        mut rows:[Reservation],mut sides:[u32],clip:PlateClip,selected:i64,mut cache:CrossCache) {
+    if !cache.wing.only || (cache.wing.request&1)!=0 {
+        cross_pair_lanes(mut buf,selected,ms,day,forced,north_path(),6,2.0,mut log,mut rows,mut sides,clip,mut cache)
+    }
+    if !cache.wing.only || (cache.wing.request&2)!=0 {
+        cross_pair_lanes(mut buf,selected,ms,day,forced,flamingo_path(),8,2.0,mut log,mut rows,mut sides,clip,mut cache)
+        cross_pair_lanes(mut buf,selected,ms,day,forced,east_path(),10,1.8,mut log,mut rows,mut sides,clip,mut cache)
+    }
+    if cache.wing.request!=0 {
+        cache.wing.phase=ms
+        cache.wing.selected=selected
+        cache.wing.have=if cache.wing.only {cache.wing.request} else {3i32}
+        cache.wing.request=0
+        cache.wing.only=false
+    }
+}
+
+// The city and both side strips share travel_cut's exact centre rule
+// (ceil division with a floor half-step). No clipped kernel can leak
+// into either the centre page or the rest of the regional survey.
+fn wing_traffic_clip(c:WideClip,left:i32,n:i32)->WideClip {
+    let a=((-99-VALLEY_TILE_LEFT)*128-left+n-1-n/2)/n
+    let b=((1380-VALLEY_TILE_LEFT)*128-left+n-1-n/2)/n
+    WideClip{x0:std.num.max(c.x0,a),x1:std.num.min(c.x1,b),
+        y0:std.num.max(c.y0,c.c),y1:std.num.min(c.y1,c.d),a:c.a,b:c.b,c:c.c,d:c.d}
+}
+
+priv fn wing_traffic_arm(mut w:WingTraffic,selected:i64,phase:i64,mask:i32) {
+    w.request=0
+    w.only=false
+    if mask==0 || (w.phase==phase && w.selected==selected && (w.have&mask)==mask) {return}
+    w.rides.truncate(0)
+    w.have=0
+    w.request=mask
+}
+
+// Arm only the live centre capture, after the static neighbours. Keep
+// partial release clocks independent, and never draw equal phases twice.
+fn wing_traffic_begin(mut p:ProjectionCache,f:UrbanPass,x:i32,y:i32,n:i32,selected:i64,phase:i64)->i32 {
+    if n<=128 || n>REGION_FIT || phase<=0 || f.n!=n || f.left!=x || f.top!=y ||
+            p.south.current.len()!=CROP_SIZE || p.join.weight>256 {return -1}
+    let c=wing_traffic_clip(f.lens.clip,x,n)
+    if c.x0>=c.x1 || c.y0>=c.y1 {return -1}
+    let mask=0i32
+    if c.x0<c.a && urban_inside(f,-99,396,0,639) {mask=1}
+    if c.x1>c.b && urban_inside(f,1279,100,1379,250) {mask+=2}
+    if mask==0 {return -1}
+    let prior=if p.join.outgoing!=phase {p.join.weight.to_i32()} else {0i32}
+    if prior<256 {wing_traffic_arm(mut p.boulevard.cross.wing,selected,phase,mask)}
+    if prior>0 {wing_traffic_arm(mut p.prior_boulevard.cross.wing,selected,p.join.outgoing,mask)}
+    prior
+}
+
+fn wing_traffic_mark(mut w:WingTraffic,p:RoadPoint,id:i32,paint:i32,brake:i32,fade:i32) {
+    if w.request==0 || fade<=0 || p.x< -107.0 || p.x>=1388.0 || (p.x>=8.0 && p.x<1272.0) {return}
+    // On Sands, 'under' selects the lower level at the freeway in the
+    // central image. No registered deck or portal reaches these edges.
+    if vehicle_cover(std.f64.round(p.x).to_i32(),std.f64.round(p.y).to_i32(),p.under) {return}
+    let car=SouthCar{ticket:id.to_i64(),paint:paint,brake:brake,body:.Through}
+    w.rides.push(WingRide{p:p,car:car,fade:fade})
+}
+
+priv fn wing_traffic_project(mut f:UrbanPass,rides:[WingRide],power:i32) {
+    let lens=f.lens
+    lens.clip=wing_traffic_clip(lens.clip,f.left,f.n)
+    for ride in rides {
+        let u=wide_axis(ride.p.x,VALLEY_TILE_LEFT,f.left,f.n)
+        let v=wide_axis(ride.p.y,VALLEY_TILE_TOP,f.top,f.n)
+        motor_mark(mut f.taps,lens,u,v,ride.p,ride.car,(power*ride.fade+128)/256)
+    }
+}
+
+priv fn wing_traffic_emit(mut cache:CrossCache,mut rows:[Reservation],mut f:UrbanPass,
+        selected:i64,phase:i64,day:i32,power:i32) {
+    if cache.wing.request!=0 {
+        // Side-only crop or a held centre. Reuse exactly the same
+        // reservations, skipping the invisible side and probe counters.
+        let a=[0u32]
+        let b=[0u32]
+        let log=TrafficHistory{}
+        cache.wing.only=true
+        if (cache.wing.request&1)!=0 {
+            sands_roster(mut a[..0],phase,day,-1,mut log,mut rows,mut b[..0],PlateClip{},selected,mut cache)
+        }
+        crossing_roster(mut a[..0],phase,day,-1,mut log,mut rows,mut b[..0],PlateClip{},selected,mut cache)
+    }
+    if cache.wing.phase==phase && cache.wing.selected==selected {
+        wing_traffic_project(mut f,cache.wing.rides,power)
+    }
+}
+
+fn wing_traffic_end(mut p:ProjectionCache,mut f:UrbanPass,selected:i64,phase:i64,t:VegasTime,prior:i32) {
+    let day=std.num.clamp(t.daylight,0,256)
+    if prior>0 {
+        if p.prior_rows.len()==0 {p.prior_rows=Vec.filled(14*192,Reservation{})}
+        wing_traffic_emit(mut p.prior_boulevard.cross,mut p.prior_rows,mut f,selected,p.join.outgoing,day,prior)
+    }
+    if prior<256 {wing_traffic_emit(mut p.boulevard.cross,mut p.bookings,mut f,selected,phase,day,256-prior)}
+}
