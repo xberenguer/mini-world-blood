@@ -48,6 +48,9 @@ STOPS = (
     (133, "Barstow", "I-15"),
     (134, "Victorville", "I-15"),
     (135, "Cajon Pass", "I-15"),
+    (137, "Coyote Creek · Sierra Nevada", "Terrain"),
+    (138, "Panamint Range", "Terrain"),
+    (139, "Little Maria Mountains", "Terrain"),
     (105, "Last Vegas view", "Las Vegas"),
     (50, "Hemenway Harbor", "Lake Mead"),
     (48, "Callville Bay", "Lake Mead"),
@@ -142,6 +145,9 @@ SEARCH_ALIASES = {
     63: "i15 interstate 15",
     64: "i15 interstate 15 las vegas blvd",
     65: "i15 interstate 15 us93 us-93 apex garnet",
+    137: "coyote pass",
+    138: "death valley",
+    139: "palen pass",
     **{k: "i15 interstate 15" for k, _, region in STOPS if region == "I-15"},
 }
 
@@ -212,6 +218,9 @@ def confirmed(request, code):
                      "check la-basin.bin and la-regional-roads.bin")
         elif region == "I-15":
             files = "earth.bin, the LA survey, corridor.bin and the matching I-15 maps"
+        elif region == "Terrain":
+            raise TimeoutError(f"{name} was not confirmed. Check earth.bin and mojave.bin. "
+                               "Restart the updated wallpaper and retry. Finer terrain layers are optional.") from None
         elif code == 136:
             files = "earth.bin and barcelona.bin"
         elif code == 101:
@@ -639,7 +648,7 @@ def picker():
         window.set_child(body)
         toolbar = Gtk.Box(spacing=7)
         body.append(toolbar)
-        search = Gtk.SearchEntry(placeholder_text="Search the Strip, Lake Mead, Red Rock, replays…",
+        search = Gtk.SearchEntry(placeholder_text="Search the Strip, Lake Mead, terrain, replays…",
                                  hexpand=True)
         search.add_css_class("query")
         toolbar.append(search)
@@ -753,7 +762,10 @@ def picker():
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog='Try --go Sierra, --go Panamint or --go "Little Maria". '
+               'Terrain views use earth.bin and mojave.bin and keep your current clock.')
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--list", action="store_true", help="print available destination names")
     action.add_argument("--go", metavar="NAME", help="visit a named place without opening the picker")

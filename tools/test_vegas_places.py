@@ -41,10 +41,48 @@ class Destinations(unittest.TestCase):
 
     def test_atlas_destinations(self):
         registered = atlas_ids()
-        self.assertTrue(set(range(101, 136)) <= registered)
+        self.assertTrue(set(range(101, 140)) <= registered)
         self.assertEqual({row[0] for row in places.STOPS if row[0] >= 101}, registered)
         for query, code in (("LA Basin", 113), ("LAX", 115), ("Mount Wilson", 122)):
             self.assertEqual([r[0] for r in places.matches(query) if r[1] == query], [code])
+
+    def test_terrain_stops_are_camera_only(self):
+        src = Path(places.__file__).resolve().parents[1] / "src"
+        atlas = (src / "atlaslive.blood").read_text()
+        menu = (src / "macatlas.blood").read_text()
+        terrain = [(137, "Coyote Creek · Sierra Nevada", "Terrain"),
+                   (138, "Panamint Range", "Terrain"),
+                   (139, "Little Maria Mountains", "Terrain")]
+        self.assertEqual(places.matches("terrain"), terrain)
+        ids = [row[0] for row in places.STOPS]
+        self.assertEqual(ids[ids.index(135):ids.index(105) + 1], [135, 137, 138, 139, 105])
+        clock = self.root / "vegas-ascii.clock"
+        clock.write_bytes(b"clock")
+
+        def consume(request):
+            packet = json.loads(request[0].read_bytes())
+            self.assertEqual(set(packet), {"place", "monotonic_ms"})
+            self.assertEqual(packet["place"], code)
+            request[0].unlink()
+            return True
+
+        aliases = (("Sierra", "Coyote Creek", "Coyote Pass"),
+                   ("Panamint", "Death Valley"), ("Little Maria", "Palen Pass"))
+        for row, names in zip(terrain, aliases):
+            code, label, _ = row
+            symbols = re.findall(rf"^const (PLACE_\w+):i64={code}$", atlas, re.M)
+            self.assertEqual(len(symbols), 1)
+            self.assertIn(f'c"{label}",MAC_ATLAS_MENU+{symbols[0]})', menu)
+            for query in (label, *names):
+                with self.subTest(query=query), patch.object(sys, "argv", ["picker", "--go", query]), \
+                        patch.object(places, "accepted", side_effect=consume) as reader, \
+                        patch.object(sys, "stdout", new_callable=io.StringIO) as output:
+                    self.assertEqual(places.matches(query), [row])
+                    self.assertEqual(places.main(), 0)
+                    reader.assert_called_once()
+                    self.assertEqual(output.getvalue().strip(), label)
+                    self.assertEqual(list(self.root.iterdir()), [clock])
+                    self.assertEqual(clock.read_bytes(), b"clock")
 
     def test_explicit_replays_share_mac_ids_without_overwriting_clock(self):
         menu = (Path(places.__file__).resolve().parents[1] / "src" / "macmenu.blood").read_text()
@@ -278,6 +316,9 @@ class Destinations(unittest.TestCase):
     def test_unconfirmed_cli_jump_never_prints_success(self):
         for query, hint in (("LAX", "la-basin.bin"), ("24L", "la-regional-roads.bin"),
                             ("Earth", "earth.bin"),
+                            ("Sierra", "earth.bin and mojave.bin"),
+                            ("Panamint", "earth.bin and mojave.bin"),
+                            ("Palen Pass", "earth.bin and mojave.bin"),
                             ("Barcelona", "barcelona.bin"), ("Cajon Pass", "corridor.bin"),
                             ("Replay Airport dust", "weather archive")):
             with self.subTest(query=query), patch.object(sys, "argv", ["picker", "--go", query]), \
