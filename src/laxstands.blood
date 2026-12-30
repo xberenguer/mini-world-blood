@@ -1,0 +1,176 @@
+namespace projector
+
+// The line starts at its terminal-facing endpoint. The second word
+// following the packed header records direction 10 m back along the
+// paint, rather than the chord of a turn from the access lane.
+@inline
+priv fn lax_mark(word:u32)->MapPin {
+    MapPin{x:(word>>16).to_f64()/8.0-18000.0,y:(word&65535).to_f64()/8.0-13000.0}
+}
+
+@derive(Copy)
+struct LaxLead {
+    key:i32=0,fit:i32= -1,slot:i64=0,at:MapPin=MapPin{},de:f64=0.0,dn:f64=0.0
+}
+
+priv fn lax_lead(data:[u32],i:u64)->LaxLead {
+    let at=lax_mark(data[i+3])
+    let back=lax_mark(data[i+2])
+    let x=at.x-back.x
+    let y=at.y-back.y
+    let length=std.f64.sqrt(x*x+y*y)
+    LaxLead{key:(data[i]>>16).to_i32(),fit:((data[i]>>8)&255).to_i32()-1,
+        slot:data[i+1].to_i64(),at:at,de:x/length,dn:y/length}
+}
+
+priv fn lax_parked(g:LaxLead,visit:GateVisit)->LaxFlight {
+    let offset=visit.model.length.to_f64()/200.0+visit.back
+    let phase=if visit.back>0.0 && visit.age>visit.span-visit.age {TurnPhase.Pushback} else {TurnPhase.Gate}
+    LaxFlight{e:g.at.x-offset*g.de,n:g.at.y-offset*g.dn,de:g.de,dn:g.dn,
+        model:visit.model,phase:phase,ticket:visit.code.to_i64(),
+        weight:visit.power.to_f64()/256.0,paint:visit.paint}
+}
+
+// Brush width is in projected metres. Reduce opacity below the
+// resolving power of the shared printable grid, retaining vacant lines.
+priv fn lax_lead_paint(mut out:[u32],depth:[u16],v:LaView,data:[u32],
+        g:LaxLead,day:u32,amount:i32) {
+    let yellow=twilight(0xecba44,0x998254,day)
+    let width=0.105*v.zoom
+    let a=la_xy(v,g.at.x,g.at.y,0.0)
+    for i in 1u64..data.len() {
+        let p=lax_mark(data[i])
+        let b=la_xy(v,p.x,p.y,0.0)
+        la_brush(mut out,depth,v,a,b,width,yellow,amount,false)
+        a=b
+    }
+    let left=la_xy(v,g.at.x-g.dn*1.9,g.at.y+g.de*1.9,0.0)
+    let right=la_xy(v,g.at.x+g.dn*1.9,g.at.y-g.de*1.9,0.0)
+    la_brush(mut out,depth,v,left,right,width*1.2,yellow,amount,false)
+}
+
+// The surveyed jetways stay retracted clear of all wing sweeps.
+// Cabin height, roof width and finishes are modeled.
+// Keep every post and passage behind the terminal's wall depth.
+priv fn lax_bridge_paint(mut out:[u32],depth:[u16],v:LaView,day:u32,shift:MapPin,cast:u32) {
+    let power=(la_101_taper((v.zoom-0.28)/0.96)*256.0).to_i32()
+    if power==0 {return}
+    let data=lax_jetways()
+    let dim=power*cast.to_i32()/580
+    let side=twilight(0x707989,0x333646,day)
+    let roof=twilight(0xc9c9c7,0x666773,day)
+    let cap=twilight(0x848999,0x4e4b53,day)
+    let width=0.91*v.zoom
+    let i=0u64
+    while i<data.len() {
+        let end=i+1+data[i].to_u64()
+        let p=lax_mark(data[i+1])
+        if grand_in(la_xy(v,p.x,p.y,0.0),48.0*v.zoom+3.0) {
+            let a=la_xy(v,p.x,p.y,4.9)
+            let r=la_xy(v,p.x+4.9*shift.x,p.y+4.9*shift.y,0.0)
+            for j in i+2..end {
+                let q=lax_mark(data[j])
+                let b=la_xy(v,q.x,q.y,4.9)
+                let s=la_xy(v,q.x+4.9*shift.x,q.y+4.9*shift.y,0.0)
+                if dim>0 {la_brush(mut out,depth,v,r,s,width,0x1c2131,dim,false)}
+                let dy=v.zoom*0.50
+                la_brush(mut out,depth,v,MapPin{x:a.x,y:a.y+dy},MapPin{x:b.x,y:b.y+dy},
+                    width,side,power,false)
+                la_brush(mut out,depth,v,a,b,width,roof,power,false)
+                la_brush(mut out,depth,v,b,MapPin{x:b.x,y:b.y+dy},width*1.12,
+                    cap,power*4/5,false)
+                a=b
+                r=s
+            }
+        }
+        i=end
+    }
+}
+
+// Cargo-door service travels 9.6 to 4.5 m on the right, plus 1.9 m
+// for widebodies. Use the same visit clock
+// as the LAS carts, in the local airframe's forward and right directions.
+priv fn lax_cart(mut out:[u32],depth:[u16],v:LaView,p:LaxFlight,visit:GateVisit,day:u32) {
+    if v.zoom<=0.65 {return}
+    let cart=gate_cart(visit)
+    if cart.1==0 {return}
+    let side=4.5+0.6*(cart.0-4.5)+(if p.model.length>=5200 {1.9} else {0.0})
+    let f=p.model.length.to_f64()*0.0030
+    let e=p.e+p.de*f+p.dn*side
+    let n=p.n+p.dn*f-p.de*side
+    let a=la_xy(v,e-p.de*1.4,n-p.dn*1.4,1.1)
+    let b=la_xy(v,e+p.de*1.4,n+p.dn*1.4,1.1)
+    let power=(la_101_taper((v.zoom-0.65)/1.85)*cart.1.to_f64()*p.weight).to_i32()
+    let shade=0.39*v.zoom
+    la_brush(mut out,depth,v,MapPin{x:a.x,y:a.y+shade},MapPin{x:b.x,y:b.y+shade},
+        0.61*v.zoom,0x252a39,power,false)
+    la_brush(mut out,depth,v,a,b,0.55*v.zoom,twilight(0xe3dee0,0x96877a,day),power,false)
+    let tip=la_xy(v,e+0.4*p.de,n+0.4*p.dn,1.45)
+    la_brush(mut out,depth,v,tip,b,0.32*v.zoom,0xffb145,power,false)
+}
+
+// Reject empty corners of the projected box before evaluating all five
+// signed distances. This bound is specific to the twin-engine profiles
+// fitted here. The tip of the swept wing determines the aft limit.
+@inline(always)
+priv fn lax_stand_clear(a:f64,b:f64,m:f64)->bool {
+    if b>=14.0+m || a>=16.2+m || a<= -16.2-1.28*m {return true}
+    if b<1.8+m || (b<5.0+m && a<= -10.4+m) {return false}
+    a>=4.8+m || a<= -0.8-0.285*b-m || (b>=6.02+m && a>=4.8-0.555*b+m)
+}
+
+// Spill from the white apron lights is strongest by the gate.
+// Moving aircraft away from the terminals keep their original coat.
+priv fn lax_gate_coat(c:AirCoat,wash:i32)->AirCoat {
+    if wash<=0 {return c}
+    AirCoat{nose:plus_light(c.nose,0xfff3d4,wash),
+        center:plus_light(c.center,0xfff3d4,wash*4/5),
+        aft:plus_light(c.aft,0xfff3d4,wash/2),
+        side:plus_light(c.side,0xfff3d4,wash/3),
+        engine:plus_light(c.engine,0xfff3d4,wash/4)}
+}
+
+@derive(Copy)
+struct LaxAtGate {jet:LaxFlight=LaxFlight{},age:i64=0,span:i64=0}
+
+// All shadows go down before the first fuselage. At overview size the
+// parked fleet keeps nominal scale, so nearby wing tips stay separate.
+// Only runway movements count toward the public flight counter.
+fn lax_docks(mut view:[u32],depth:[u16],v:LaView,ms:i64,day:u32,
+        shift:MapPin,wet:LaWetness)->i32 {
+    if v.zoom<=0.10 || !grand_in(la_xy(v, -15750.0, -12000.0,0.0),960.0*v.zoom+5.0) {return 0}
+    let now=lax_gate_time(ms)
+    let head=lax_booking_head(now)
+    let leads=lax_leads()
+    let active=[LaxAtGate{};120]
+    let used=0u64
+    let width=(la_101_taper((v.zoom-0.75)/2.85)*218.0).to_i32()
+    let cast=(day.to_f64()*(1.0-0.86*wet.falling)).to_u32()
+    let i=0u64
+    while i<leads.len() {
+        let end=i+3+(leads[i]&255).to_u64()
+        let g=lax_lead(leads,i)
+        let pin=la_xy(v,g.at.x,g.at.y,0.0)
+        if grand_in(pin,62.0*v.zoom+5.0) {
+            if width>0 {lax_lead_paint(mut view,depth,v,leads[i+3..end],g,day,width)}
+            let visit=lax_visit(now,head,g.key,g.fit,g.slot)
+            if visit.power>0 {
+                let p=lax_parked(g,visit)
+                active[used]=LaxAtGate{jet:p,age:visit.age,span:visit.span}
+                used+=1
+            }
+        }
+        i=end
+    }
+    if cast>0 {
+        for q in active[..used] {let _=lax_jet(mut view,depth,v,q.jet,ms,cast,shift,true)}
+    }
+    lax_bridge_paint(mut view,depth,v,day,shift,cast)
+    let count=0i32
+    for q in active[..used] {
+        if lax_jet(mut view,depth,v,q.jet,ms,day,shift,false) {count+=1}
+        let visit=GateVisit{code:q.jet.ticket.to_i32(),age:q.age,span:q.span}
+        lax_cart(mut view,depth,v,q.jet,visit,day)
+    }
+    count
+}

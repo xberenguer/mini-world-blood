@@ -1,0 +1,262 @@
+namespace projector
+
+// LAX local UTM offsets in quarter metres. The three high bits signal
+// the material or kind of lamp. See tools/terrain/LAXTAXI.md.
+@inline
+priv fn lax_taxi_point(w:u32)->MapPin {
+    MapPin{x:(w&32767).to_f64()*0.25-18000.0,y:((w>>15)&16383).to_f64()*0.25-13400.0}
+}
+
+priv fn lax_taxi_visible(v:LaView)->bool {
+    let reach=2310.0/v.zoom
+    std.f64.abs(v.east+15380.0)<=2650.0+reach &&
+        std.f64.abs(v.north+12200.0)<=1200.0+reach
+}
+
+@inline
+priv fn lax_line_visible(a:MapPin,b:MapPin,pad:f64)->bool {
+    std.f64.max(a.x,b.x)>= -pad && std.f64.min(a.x,b.x)<1280.0+pad &&
+        std.f64.max(a.y,b.y)>= -pad && std.f64.min(a.y,b.y)<832.0+pad
+}
+
+// Airport guides and paved ribbons use one flat colour. Walk the
+// longer axis in the same orientation as la_regional_line. Compute
+// the fully covered part once per span, then blend only its fringes
+// and the round end caps. Junctions retain the same edge coverage.
+priv fn lax_stroke(mut view:[u32],a:MapPin,b:MapPin,r:f64,c:u32,weight:f64,hide:f64) {
+    let flip=std.f64.abs(b.y-a.y)>std.f64.abs(b.x-a.x)
+    let x=if flip {a.y} else {a.x}
+    let y=if flip {a.x} else {a.y}
+    let u=if flip {b.y} else {b.x}
+    let w=if flip {b.x} else {b.y}
+    if x==u {return}
+    let slope=(w-y)/(u-x)
+    let norm=std.f64.sqrt(1.0+slope*slope)
+    let half=r+0.5
+    let low=std.f64.min(x,u)
+    let high=std.f64.max(x,u)
+    let xmax=if flip {832.0} else {1280.0}
+    let ymax=if flip {1280.0} else {832.0}
+    let step=if flip {1i32} else {1280}
+    let stride=if flip {1280i32} else {1}
+    let i0=std.f64.max(0.0,low-half).to_i32()
+    let i1=std.f64.min(xmax,high+half+1.0).to_i32()
+    for i in i0..i1 {
+        let f=i.to_f64()
+        let t=std.f64.clamp(f,low,high)
+        let center=y+(t-x)*slope
+        let d2=(t-f)*(t-f)
+        let edge=if t==f {half*norm}
+            else {std.f64.sqrt(std.f64.max(0.0,half*half-d2))}
+        let core=if r<0.5 { -1.0} else if t==f {(r-0.5)*norm}
+            else if d2>(r-0.5)*(r-0.5) { -1.0}
+            else {std.f64.sqrt((r-0.5)*(r-0.5)-d2)}
+        // Skip shoulder pixels the opaque pavement will cover.
+        let covered=if hide<=0.0 { -1.0} else if t==f {hide*norm}
+            else if d2>hide*hide { -1.0} else {std.f64.sqrt(hide*hide-d2)}
+        let j0=std.f64.max(0.0,center-edge).to_i32()
+        let j1=std.f64.min(ymax,center+edge+1.0).to_i32()
+        for j in j0..j1 {
+            let d=std.f64.abs(j.to_f64()-center)
+            if d<=covered {continue}
+            let at=(stride*i+step*j).to_u64()
+            if d<=core {
+                if weight>=1.0 {view[at]=c} else {la_mix(mut view,at,c,weight)}
+            } else {
+                let k=if t==f {d/norm} else {std.f64.sqrt(d2+d*d)}
+                if k<half {la_mix(mut view,at,c,weight*(half-k))}
+            }
+        }
+    }
+}
+
+@inline
+priv fn lax_line(mut view:[u32],a:MapPin,b:MapPin,r:f64,c:u32,weight:f64) {
+    lax_stroke(mut view,a,b,r,c,weight,0.0)
+}
+
+// The physical width is measured perpendicular to the axis, never
+// horizontally on screen. Lay all routes down before painting yellow
+// guides so a crossing cannot erase the earlier route. Apron lanes
+// retain the concrete, asphalt and pool lighting underneath them.
+priv fn lax_pavement(mut view:[u32],v:LaView,day:u32,fade:f64) {
+    let surface=twilight(0x95918b,0x292935,day)
+    let guide=twilight(0xffcc57,0xb68b42,day)
+    let shoulder=twilight(0x746e6a,0x21232e,day)
+    let shade=twilight(0x372f29,0x151518,day)
+    let fine=la_101_taper((v.zoom-0.18)/1.6)
+    let backing=la_101_taper((v.zoom-1.6)/3.4)
+    let points=lax_tarmac_data()
+    for pass in 0i32..4 {
+        if (pass==0 && fine==0.0) || (pass==2 && backing==0.0) {continue}
+        let p=MapPin{}
+        let a=MapPin{}
+        for word in points {
+            let q=lax_taxi_point(word)
+            let b=la_xy(v,q.x,q.y,0.0)
+            let tag=word>>29
+            if tag!=0 && (pass>=2 || tag==1) && lax_line_visible(a,b,6.2*v.zoom+2.0) {
+                let scale=la_street_scale(v,a,b,p,q)
+                if pass==0 {
+                    let hide=if fade==1.0 {11.43*scale-0.5} else {0.0}
+                    lax_stroke(mut view,a,b,15.0*scale,shoulder,0.72*fine*fade,hide)
+                }
+                else if pass==1 {lax_line(mut view,a,b,11.43*scale,surface,fade)}
+                else if pass==2 {
+                    lax_line(mut view,a,b,0.24*scale+0.26,shade,0.89*backing)
+                } else {
+                    // Retain a little coverage at the overview. Increase
+                    // contrast as the two sides of a line become distinct.
+                    let opacity=(0.12+0.86*fine)*fade*(if tag==3 {0.81} else {1.0})
+                    lax_line(mut view,a,b,std.f64.max(0.24,0.095*scale),guide,opacity)
+                }
+            }
+            p=q
+            a=b
+        }
+    }
+}
+
+// Mapped holding position marks. Positive offset faces the runway.
+// Two solid and two broken rows form the runway hold, the ILS mark
+// uses parallel bars with cross ties and intermediate holds are dashed.
+priv fn lax_hold_paint(mut view:[u32],v:LaView,day:u32,fade:f64) {
+    let marks=lax_holding_data()
+    let paint=twilight(0xffcb48,0xd79a35,day)
+    let fine=la_101_taper((v.zoom-0.6)/3.4)
+    for i in 0u64..marks.len()/2 {
+        let kind=marks[2*i]>>29
+        let p=lax_taxi_point(marks[2*i])
+        let q=lax_taxi_point(marks[2*i+1])
+        let a=la_xy(v,p.x,p.y,0.0)
+        let b=la_xy(v,q.x,q.y,0.0)
+        if !lax_line_visible(a,b,v.zoom+2.0) {continue}
+        let scale=la_street_scale(v,a,b,p,q)
+        let width=if kind==1 {1.06} else if kind==2 {0.81} else {0.19}
+        let base=std.f64.max(0.24,width*scale)
+        let low=if kind==1 {0.64} else {0.26}
+        lax_line(mut view,a,b,base+0.29*scale,0x19171a,fade*fine*0.85)
+        if fine<1.0 {lax_line(mut view,a,b,base,paint,fade*(1.0-fine)*low)}
+        if fine==0.0 {continue}
+        let dx=q.x-p.x
+        let dy=q.y-p.y
+        let length=std.f64.sqrt(dx*dx+dy*dy)
+        let x=v.zoom*(-0.277079*dy-0.267761*dx)/length
+        let y=v.zoom*(0.186376*dy-0.195327*dx)/length
+        let radius=std.f64.max(0.17,scale*0.15)
+        if kind!=3 {
+            for offset in [ -0.92f64, -0.31] {
+                let t=if kind==1 {offset} else if offset< -0.6 { -0.66} else {0.66}
+                lax_line(mut view,MapPin{x:a.x+t*x,y:a.y+t*y},
+                    MapPin{x:b.x+t*x,y:b.y+t*y},radius,paint,fine)
+            }
+        }
+        let gap=if kind==1 {1.84} else {3.66}
+        let n=std.f64.max(1.0,std.f64.round(length/gap)).to_i32()
+        for k in 0i32..n {
+            let u=(k.to_f64()+0.5)/n.to_f64()
+            let cx=a.x+u*(b.x-a.x)
+            let cy=a.y+u*(b.y-a.y)
+            if kind==2 {
+                lax_line(mut view,MapPin{x:cx-0.66*x,y:cy-0.66*y},
+                    MapPin{x:cx+0.66*x,y:cy+0.66*y},radius,paint,fine)
+            } else {
+                let sx=0.25*(b.x-a.x)/n.to_f64()
+                let sy=0.25*(b.y-a.y)/n.to_f64()
+                for offset in [0.31f64,0.92] {
+                    if kind==3 && offset>0.5 {continue}
+                    let t=if kind==3 {0.0} else {offset}
+                    lax_line(mut view,MapPin{x:cx+t*x-sx,y:cy+t*y-sy},
+                        MapPin{x:cx+t*x+sx,y:cy+t*y+sy},radius,paint,fine)
+                }
+            }
+        }
+    }
+}
+
+// Fixed lamps are baked below buildings and aircraft. Alternating
+// guards run against the clock in the moving pass and honor depth.
+priv fn lax_lamp(mut view:[u32],depth:[u16],at:MapPin,r:f64,color:u32,power:f64) {
+    let pad=2.35*r
+    if at.x< -pad || at.x>=1280.0+pad || at.y< -pad || at.y>=832.0+pad {return}
+    let x0=std.f64.max(0.0,at.x-pad).to_i32()
+    let y0=std.f64.max(0.0,at.y-pad).to_i32()
+    let x1=std.f64.min(1280.0,at.x+pad+1.0).to_i32()
+    let y1=std.f64.min(832.0,at.y+pad+1.0).to_i32()
+    let inv=1.0/(r*r)
+    for row in y0..y1 {
+        let dy=row.to_f64()-at.y
+        for col in x0..x1 {
+            let index=(1280*row+col).to_u64()
+            if depth.len()!=0 && depth[index]!=0 {continue}
+            let dx=col.to_f64()-at.x
+            let d=(dx*dx+dy*dy)*inv
+            let halo=std.f64.max(0.0,1.0-0.182*d)
+            let core=std.f64.max(0.0,1.0-0.94*d)
+            la_mix(mut view,index,color,power*(core+0.21*halo*halo))
+        }
+    }
+}
+
+priv fn lax_taxiways(mut view:[u32],v:LaView,day:u32) {
+    if !lax_taxi_visible(v) {return}
+    let fade=la_101_taper((v.zoom-0.065)/0.125)
+    lax_pavement(mut view,v,day,fade)
+    lax_hold_paint(mut view,v,day,fade)
+    if day==256 {return}
+    let light=fade*(256-day).to_f64()/256.0
+    let radius=0.92+0.064*v.zoom
+    let resolve=la_101_taper((v.zoom-0.09)/0.66)
+    let fixtures=lax_fixtures_data()
+    for word in fixtures {
+        let p=lax_taxi_point(word)
+        let tag=word>>29
+        let at=la_xy(v,p.x,p.y,if tag==3 {0.36} else {0.0})
+        let color=if tag==3 {0x428dffu32} else if tag==2 {0xffc446} else {0x2bed90}
+        let strength=if tag==3 {0.70+0.33*resolve} else {0.40+0.64*resolve}
+        lax_lamp(mut view,[],at,radius,color,light*strength)
+    }
+}
+
+// A sustained alternating pair and a staggered row at each surveyed
+// runway hold. Use the actual position mark, never an extrapolation
+// along an adjacent taxiway. No clearance bars at LAX.
+priv fn lax_taxi_guards(mut view:[u32],depth:[u16],v:LaView,ms:i64,day:u32) {
+    if !lax_taxi_visible(v) {return}
+    let marks=lax_holding_data()
+    let fade=la_101_taper((v.zoom-0.10)/0.36)
+    if fade==0.0 {return}
+    let gain=fade*(1.0-0.64*day.to_f64()/256.0)
+    let radius=0.72+0.024*v.zoom
+    let strength=0.20+0.80*la_101_taper((v.zoom-0.3)/1.6)
+    for i in 0u64..marks.len()/2 {
+        if marks[2*i]>>29!=1 {continue}
+        let p=lax_taxi_point(marks[2*i])
+        let q=lax_taxi_point(marks[2*i+1])
+        let a=la_xy(v,p.x,p.y,0.0)
+        let b=la_xy(v,q.x,q.y,0.0)
+        if !lax_line_visible(a,b,1.9*v.zoom+3.0) {continue}
+        let dx=q.x-p.x
+        let dy=q.y-p.y
+        let distance=std.f64.sqrt(dx*dx+dy*dy)
+        let n=std.f64.max(1.0,std.f64.round(distance/3.0)).to_i32()
+        let phase=((ms+i.to_i64()*431)%1250)/625
+        let ends=marks[2*i+1]>>29
+        for end in 0u32..2 {
+            if (ends&(1u32<<end))==0 {continue}
+            // The elevated pair alternates even in daylight. A distant
+            // camera sees their combined light rather than a whole post
+            // switching abruptly on and off.
+            let lateral=3.9+(if phase==0 { -0.31} else {0.31})
+            let t=if end==0 { -lateral/distance} else {1.0+lateral/distance}
+            let lamp=la_xy(v,p.x+t*dx,p.y+t*dy,0.65)
+            lax_lamp(mut view,depth,lamp,1.21*radius,0xffc037,gain)
+        }
+        for k in 0i32..n {
+            if k.to_i64()%2!=phase {continue}
+            let f=(k.to_f64()+0.5)/n.to_f64()
+            let dot=MapPin{x:a.x+f*(b.x-a.x),y:a.y+f*(b.y-a.y)}
+            lax_lamp(mut view,depth,dot,radius,0xffb929,gain*strength)
+        }
+    }
+}

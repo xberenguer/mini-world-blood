@@ -1,0 +1,114 @@
+namespace projector
+
+// Cumulative domestic arrivals and departures for 28 days including
+// the 2,655 overnight intervals. A place in this flow is a simulated
+// booking, never an aircraft ID. See tools/terrain/LAX-STANDS.md.
+const LAX_TURNS:i64=13859
+const LAX_STAND_DAYS:i64=4144
+
+priv fn lax_inbound()->[i64;25] {
+    [0i64,290,371,389,406,487,585,696,1284,2347,3462,4194,4989,5675,6355,
+        6970,7787,8411,9348,10153,11013,11922,12759,13367,13859]
+}
+priv fn lax_outbound()->[i64;25] {
+    [ -2655i64, -2462, -2416, -2408, -2407, -2377, -1966, -1324, -566,546,1662,2688,3523,
+        4264,5100,5680,6281,7116,7719,8509,9160,9709,10213,10743,11204]
+}
+
+// Use the shared Pacific bank. Stretch the 01:00 to 04:00 interval
+// on spring and autumn Sundays to avoid rerolling a stay or skipping
+// a departure. All other hours follow the local clock exactly.
+priv fn lax_gate_time(ms:i64)->i64 {
+    let b=gate_bank(ms)
+    let t=ms-b.start+11*3600000
+    let delta=b.span-86400000
+    if delta!=0 && t>25*3600000 {
+        let u=t-25*3600000
+        let span=3*3600000+delta
+        if u>=span {t-=delta}
+        else {t=25*3600000+u*10800000/span}
+    }
+    b.start/86400000*86400000+t
+}
+
+// Invert the flow at a ticket number in constant space. Every hourly
+// occupancy is less than the pool of stand-days, so a new reservation
+// at the same gate can only start after the previous aircraft leaves.
+priv fn lax_stamp_at(curve:[i64],ticket:i64)->i64 {
+    let day=(ticket-curve[0])/LAX_TURNS
+    let mark=ticket-day*LAX_TURNS
+    for i in 0u64..24 {
+        if mark<curve[i+1] {
+            let dt=(mark-curve[i])*3600000
+            let count=curve[i+1]-curve[i]
+            return day*86400000+i.to_i64()*3600000+(dt+count-1)/count
+        }
+    }
+    0
+}
+
+priv fn lax_booking_head(now:i64)->i64 {
+    let curve=lax_inbound()
+    let i=(now%86400000/3600000).to_u64()
+    let part=(now%3600000)*(curve[i+1]-curve[i])/3600000
+    now/86400000*LAX_TURNS+curve[i]+part
+}
+
+// Preferential carriers by terminal, filtered through the common type
+// catalogue. Unknown operators and commuter jets keep neutral colors.
+priv fn lax_fit_model(num:i32,fit:i32,roll:i32)->(Airframe,u8) {
+    let code="A320"
+    let carrier=0u8
+    let kind=roll%100
+    if fit==0 {code="E75L"}
+    else if fit==1 {
+        if num>=20 && num<40 {carrier=DAL_NAVY}
+    } else if num<20 {
+        if roll%1000<768 {
+            code=if kind<48 {"B738"} else {"B38M"}
+            carrier=SWA_HEART
+        } else {
+            code=if kind<50 {"A320"} else {"A321"}
+            carrier=JBU_BLUE
+        }
+    } else if num<40 {
+        code=if kind<28 {"B738"} else if kind<60 {"A21N"} else {"A321"}
+        carrier=DAL_NAVY
+    } else if num<50 {
+        code=if kind<44 {"B738"} else if kind<60 {"A320"} else {"A321"}
+        carrier=AAL_SILVER
+    } else if num<70 {
+        if kind<16 {carrier=ACA_BLACK}
+        else {code=if kind<68 {"B738"} else {"B39M"};carrier=ASA_GLACIER}
+    } else if num<90 {
+        code=if fit>=3 && kind<30 {"B789"} else if kind<46 {"B738"}
+            else if kind<67 {"A320"} else if kind<84 {"B739"} else {"A21N"}
+        carrier=UAL_BLUE
+    } else if fit>=3 && (kind>=18 || num>=400) {
+        code=if fit==4 && kind>=55 {"B77W"} else {"B789"}
+        if num<400 && roll/100%16==0 {carrier=BAW_UNION}
+    } else {
+        code=if kind%2==0 {"A320"} else {"A321"}
+        if num<400 && roll/100%4==0 {carrier=VOI_MAGENTA}
+    }
+    (airframe(code,""),air_select_paint(carrier,0,code))
+}
+
+// Only the final 7.5 m of the lead-in and initial push are modeled.
+// Keep the aircraft, shadows and cart on one identity for the stay.
+priv fn lax_visit(now:i64,head:i64,key:i32,fit:i32,slot:i64)->GateVisit {
+    if fit<0 {return GateVisit{}}
+    let ticket=head-(head-slot)%LAX_STAND_DAYS
+    let end=lax_stamp_at(lax_outbound(),ticket)
+    if now>=end {return GateVisit{}}
+    let start=lax_stamp_at(lax_inbound(),ticket)
+    let age=now-start
+    let edge=std.num.min(age,end-now)
+    if edge<=0 {return GateVisit{}}
+    let roll=auto_seed(ticket,key)
+    let (model,paint)=lax_fit_model(key/32,fit,roll)
+    let length=if age<end-now {24000+roll%3500} else {31000+roll%5500}
+    let remaining=1.0-std.f64.min(1.0,edge.to_f64()/length.to_f64())
+    GateVisit{age:age,span:end-start,back:7.5*remaining*remaining,model:model,paint:paint,
+        code:roll,power:lamp_fade(edge.to_i32(),7000)}
+}

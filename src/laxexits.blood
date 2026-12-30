@@ -1,0 +1,75 @@
+namespace projector
+
+// Local departure from the centre of the landing runway. Stay on the
+// published approach heading until a measured way leaves the strip.
+// Curve assignment is a simulation. The February reports identify a
+// type and runway, never a particular turn or crossing clearance.
+fn lax_exit_id(r:LaxStrip,heavy:bool)->u64 {
+    if r.de>0.0 {
+        // 06L closed. 06R to L, 07L to B5, 07R to H1.
+        if r.index==1 {4} else if r.index==2 {5} else {6}
+    } else if r.index==0 {
+        // 24R to V or Y.
+        if heavy {1} else {0}
+    } else {
+        // 25L to H7 or H9.
+        if heavy {3} else {2}
+    }
+}
+
+@derive(Copy)
+struct LaxArc {s:f64,cross:f64,slope:f64,remaining:f64}
+
+@inline
+fn lax_exit_start(id:u64)->f64 {
+    let samples=lax_turns_data()
+    (samples[id*18+1]&65535).to_f64()/10.0
+}
+
+// The spacing in each record is arc length, not distance down the
+// strip. Interpolate the two coordinates independently with a monotone
+// cubic. Shared derivatives at the knots keep the nose tangent through
+// a fast turn and stop a one-frame change of direction when seeking.
+@inline
+priv fn lax_rate(a:f64,b:f64)->f64 {
+    if a<=0.0 || b<=0.0 {0.0} else {2.0*a*b/(a+b)}
+}
+
+@inline
+priv fn lax_cubic(a:f64,b:f64,da:f64,db:f64,t:f64)->(f64,f64) {
+    let k=3.0*(b-a)-2.0*da-db
+    let l=da+db-2.0*(b-a)
+    (a+t*(da+t*(k+t*l)),da+t*(2.0*k+3.0*t*l))
+}
+
+@inline
+priv fn lax_knot(w:u32)->MapPin {
+    MapPin{x:(w&65535).to_f64()/10.0,y:(w>>16).to_f64()/10.0}
+}
+
+fn lax_exit_at(id:u64,distance:f64)->LaxArc {
+    let samples=lax_turns_data()
+    let first=id*18
+    let step=samples[first].to_f64()*0.001
+    let scaled=std.f64.clamp(distance/step,0.0,16.0)
+    let i=std.num.min(15u64,scaled.to_u64())
+    let t=scaled-i.to_f64()
+    let k=first+i+1
+    let a=lax_knot(samples[k])
+    let b=lax_knot(samples[k+1])
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    let da=MapPin{x:step,y:0.0}
+    let db=MapPin{x:dx,y:dy}
+    if i>0 {
+        let p=lax_knot(samples[k-1])
+        da=MapPin{x:lax_rate(a.x-p.x,dx),y:lax_rate(a.y-p.y,dy)}
+    }
+    if i<15 {
+        let q=lax_knot(samples[k+2])
+        db=MapPin{x:lax_rate(dx,q.x-b.x),y:lax_rate(dy,q.y-b.y)}
+    }
+    let ax=lax_cubic(a.x,b.x,da.x,db.x,t)
+    let ay=lax_cubic(a.y,b.y,da.y,db.y,t)
+    LaxArc{s:ax.0,cross:ay.0,slope:ay.1/ax.1,remaining:(16.0-scaled)*step}
+}

@@ -1,0 +1,168 @@
+namespace projector
+
+test "LA LAX surveyed stands keep the commuter pier distinct from closed Terminal 5" {
+    let data=lax_leads()
+    let slot=[false;4144]
+    let counts=[0i32;6]
+    let i=0u64
+    let previous=0i32
+    while i<data.len() {
+        let g=lax_lead(data,i)
+        let end=i+3+(data[i]&255).to_u64()
+        let num=g.key/32
+        assert g.key>previous && (num<50 || num==52 || num>=60)
+        previous=g.key
+        assert end>=i+5 && end<=data.len()
+        assert std.f64.abs(g.de*g.de+g.dn*g.dn-1.0)<0.000001
+        assert g.fit>= -1 && g.fit<=4
+        counts[(g.fit+1).to_u64()]+=1
+        if g.fit<0 {
+            assert g.key==30*32+1 || g.key==34*32+1 || g.key==52*32+2
+            assert lax_visit(1798635600000,10000,g.key,g.fit,0).power==0
+        } else {
+            let rank=g.slot.to_u64()
+            assert rank<slot.len() && !slot[rank]
+            slot[rank]=true
+            assert (g.fit==0)==(num==52)
+        }
+        for j in i+3..end {
+            let p=lax_mark(data[j])
+            for k in 0u64..4 {
+                let r=lax_strip(k)
+                assert std.f64.abs((p.y-r.n)*r.de-(p.x-r.e)*r.dn)>198.0
+            }
+        }
+        i=end
+    }
+    let expected=[3i32,8,1,74,8,29]
+    for q in 0u64..6 {assert counts[q]==expected[q]}
+    let bridges=lax_jetways()
+    let n=0i32
+    i=0
+    while i<bridges.len() {
+        let nodes=bridges[i].to_u64()
+        assert nodes>=2 && i+1+nodes<=bridges.len()
+        i+=1+nodes
+        n+=1
+    }
+    assert n==116
+}
+
+test "LA LAX gate identities respect their size limit and local carrier palettes" {
+    let data=lax_leads()
+    let lengths=[3168i32,3757,4451,6280,7390]
+    let spans=[2865i32,3580,3590,6010,6480]
+    let used=[false;16]
+    let i=0u64
+    while i<data.len() {
+        let g=lax_lead(data,i)
+        i+=3+(data[i]&255).to_u64()
+        if g.fit<0 {continue}
+        let k=g.fit.to_u64()
+        for roll in 0i32..1600 {
+            let num=g.key/32
+            let (m,paint)=lax_fit_model(num,g.fit,roll)
+            assert m.quality==2 && m.length<=lengths[k] && m.span<=spans[k]
+            if num==52 || num>=400 {assert paint==0}
+            if num<20 {assert paint==SWA_HEART || paint==JBU_BLUE}
+            if num>=20 && num<40 {assert paint==DAL_NAVY}
+            if num>=70 && num<90 {assert paint==UAL_BLUE}
+            used[paint.to_u64()]=true
+        }
+    }
+    for paint in [0u8,SWA_HEART,JBU_BLUE,AAL_SILVER,ASA_GLACIER,ACA_BLACK,VOI_MAGENTA,BAW_UNION] {
+        assert used[paint.to_u64()]
+    }
+}
+
+test "LA LAX paired turns are invertible and never overlap the next booking" {
+    let inbound=lax_inbound()
+    let outbound=lax_outbound()
+    assert inbound[24]==LAX_TURNS && outbound[0]== -2655 && outbound[24]+2655==LAX_TURNS
+    for i in 0u64..25 {
+        let occupied=inbound[i]-outbound[i]
+        assert occupied>=1255 && occupied<=2864
+    }
+    let day=20000*LAX_TURNS
+    for ticket in day..day+LAX_TURNS {
+        let a=lax_stamp_at(inbound,ticket)
+        let b=lax_stamp_at(outbound,ticket)
+        assert lax_booking_head(a)==ticket && lax_booking_head(a-1)==ticket-1
+        assert b>a+600000 && b+300000<lax_stamp_at(inbound,ticket+LAX_STAND_DAYS)
+    }
+    for ms in [1772964000000i64,1793523600000] {
+        let t=lax_gate_time(ms-7200000)
+        for i in -7199i64..43201 {
+            let next=lax_gate_time(ms+i*1000)
+            assert next-t>=750 && next-t<=1500
+            t=next
+        }
+    }
+}
+
+test "LA LAX turn keeps one body through dock, cart, push and reverse seek" {
+    let g=lax_lead(lax_leads(),0)
+    let ticket=40000*LAX_STAND_DAYS+g.slot
+    let a=lax_stamp_at(lax_inbound(),ticket)
+    let b=lax_stamp_at(lax_outbound(),ticket)
+    let entry=lax_visit(a+8000,lax_booking_head(a+8000),g.key,g.fit,g.slot)
+    let stay=lax_visit(a+160000,lax_booking_head(a+160000),g.key,g.fit,g.slot)
+    let exit=lax_visit(b-8000,lax_booking_head(b-8000),g.key,g.fit,g.slot)
+    assert entry.back>0.0 && entry.back<7.5 && stay.back==0.0 && exit.back>0.0 && exit.back<7.5
+    assert entry.code==stay.code && stay.code==exit.code
+    assert entry.paint==stay.paint && stay.paint==exit.paint
+    assert entry.model==stay.model && stay.model==exit.model
+    assert gate_cart(stay).1==256 && gate_cart(exit).1==0
+    let jet=lax_parked(g,stay)
+    let half=jet.model.length.to_f64()/200.0
+    assert std.f64.abs(jet.e+g.de*half-g.at.x)<0.000001
+    assert std.f64.abs(jet.n+g.dn*half-g.at.y)<0.000001
+    assert lax_lights(jet,a+160000)==JetLights{}
+    let lights=lax_lights(lax_parked(g,exit),b-8000)
+    assert lights.position && lights.taxi==0 && lights.landing==0 && lights.strobe==0
+    assert lax_visit(b,lax_booking_head(b),g.key,g.fit,g.slot).power==0
+    assert lax_visit(a+8000,lax_booking_head(a+8000),g.key,g.fit,g.slot).back==entry.back
+}
+
+test "LA LAX overview counts only visible parked aircraft and restores the same frame" {
+    let v=LaView{east: -15417.0,north: -12240.0,zoom:0.435}
+    let pic=Vec.filled(1280*832,0x2c3138u32)
+    let saved=Vec.filled(1280*832,0u32)
+    let depth=Vec.filled(1280*832,0u16)
+    let morning=1798635600000i64
+    let afternoon=1798668000000i64
+    assert lax_docks(mut pic,depth,LaView{},morning,0,MapPin{},LaWetness{})==0
+    for k in 0i32..4 {
+        let ms=if k==1 {afternoon} else {morning}
+        for i in 0u64..pic.len() {
+            pic[i]=0x2c3138
+            depth[i]=if k==3 {65535u16} else {0}
+        }
+        let n=lax_docks(mut pic,depth,v,ms,if k==1 {256} else {0},lax_shadow(ms),LaWetness{})
+        let expected=if k==3 {0} else if k==1 {36} else {83}
+        assert n==expected
+        let changed=0i32
+        for i in 0u64..pic.len() {
+            if k==0 {saved[i]=pic[i]}
+            if k==2 {assert saved[i]==pic[i]}
+            if pic[i]!=0x2c3138 {changed+=1}
+        }
+        if k==3 {assert changed==0} else {assert changed>500}
+    }
+}
+
+test "LA LAX empty corner rejection keeps every silhouette, shadow and outline" {
+    for plan in [JetPlan{},jet_plan(airframe("B738",""))] {
+        for margin in [0.02f64,0.12,0.32,0.7,1.1,1.8,2.5,3.6,5.2,8.4,13.2,18.1] {
+            for x in -320i32..321 {
+                let a=x.to_f64()/8.0
+                for y in 0i32..270 {
+                    let b=y.to_f64()/8.0
+                    if lax_stand_clear(a,b,margin+0.00001) {
+                        assert jet_outline(plan,a,b).edge<= -margin
+                    }
+                }
+            }
+        }
+    }
+}

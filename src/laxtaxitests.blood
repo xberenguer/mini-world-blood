@@ -1,0 +1,176 @@
+namespace projector
+
+test "LA LAX taxi geometry keeps every path separate and lamps clear of all runway bands" {
+    let data=lax_tarmac_data()
+    let moves=0i32
+    let metres=0.0
+    let prev=MapPin{}
+    for i in 0u64..data.len() {
+        let p=lax_taxi_point(data[i])
+        assert p.x>= -17942.25 && p.x<= -12819.5 && p.y>= -13309.0 && p.y<= -11083.5
+        let code=data[i]>>29
+        if code==0 {moves+=1} else {
+            assert i>0 && code<=3
+            let de=p.x-prev.x
+            let dn=p.y-prev.y
+            assert de!=0.0 || dn!=0.0
+            metres+=std.f64.sqrt(de*de+dn*dn)
+        }
+        prev=p
+    }
+    assert moves==388 && metres>70000.0 && metres<70150.0
+    let lamps=lax_fixtures_data()
+    let kinds=[0i32;4]
+    for w in lamps {
+        let p=lax_taxi_point(w)
+        let code=w>>29
+        assert code>=1 && code<=3
+        kinds[code.to_u64()]+=1
+        for i in 0u64..4 {
+            let r=lax_strip(i)
+            let de=p.x-r.e
+            let dn=p.y-r.n
+            let s=r.de*de+r.dn*dn
+            if s>0.0 && s<r.length {
+                assert std.f64.abs(r.de*dn-r.dn*de)>r.half+5.80
+            }
+        }
+    }
+    assert kinds[1]==1151 && kinds[2]==65 && kinds[3]==745
+}
+
+test "LA LAX runway stripes take priority over the intersecting taxi pavement on both headings" {
+    let g=Vec.filled(1280*832,0x181520u32)
+    for i in 0u64..4 {
+        // V crosses 24L. L crosses 25R and 25L. Y leaves 24R.
+        let stations=[1972.0f64,2198.0,3065.0,2761.0]
+        let r=lax_strip(i)
+        let pin=lax_xy(r,stations[i],0.0)
+        let v=LaView{east:pin.x,north:pin.y,zoom:2.0}
+        let center=416u64*1280+640
+        for day in [0u32,256] {
+            for ms in [1798514508000i64,LAX_EAST_FROM] {
+                let east=lax_east_window(ms)
+                let path=if east {lax_east(i)} else {r}
+                assert lax_band(mut g,path,v,day,east && i==0)
+                let reference=g[center]
+                assert la_lax_runways_at(mut g,v,day.to_i32(),ms)>0
+                assert g[center]==reference
+            }
+        }
+    }
+}
+
+test "LA LAX runway guards alternate under the aircraft with no elevated bleed through walls" {
+    let marks=lax_holding_data()
+    let count=0i32
+    let raised=0i32
+    for i in 0u64..marks.len()/2 {
+        if marks[2*i]>>29!=1 {continue}
+        count+=1
+        let mask=marks[2*i+1]>>29
+        if mask&1!=0 {raised+=1}
+        if mask&2!=0 {raised+=1}
+    }
+    assert count==77 && raised==136
+    let v=LaView{east: -15814.0,north: -13124.0,zoom:14.0}
+    let g=Vec.filled(1280*832,0u32)
+    let prev=Vec.filled(g.len(),0u32)
+    let depth=Vec.filled(g.len(),0u16)
+    for t in [0i64,625,1250,1875] {
+        let bright=0i32
+        let delta=0i32
+        lax_taxi_guards(mut g,depth,v,1798514508000+t,0)
+        for i in 0u64..g.len() {
+            if g[i]!=prev[i] {delta+=1}
+            if (g[i]>>16)>125 {bright+=1}
+            if t==0 {prev[i]=g[i]}
+            if t==1250 {depth[i]=0xffff}
+            g[i]=0
+        }
+        if t==1875 {assert bright==0}
+        else {
+            assert bright>5
+            if t==1250 {assert delta==0} else {assert delta>24}
+        }
+    }
+}
+
+test "LA LAX measured exit splines match public anchors and keep the adjacent runway free" {
+    // Halfway by travelled distance on V, Y, H7, H9, L, B5, H1.
+    let east=[ -16623.2f64, -16959.5, -15050.9, -15564.4, -16120.4, -14551.5, -14025.0]
+    let north=[ -11308.3f64, -11335.4, -12936.7, -12990.2, -11468.6, -12636.8, -12824.4]
+    let axis=[0u64,0,3,3,1,2,3]
+    for id in 0u64..7 {
+        let r=if id<4 {lax_strip(axis[id])} else {lax_east(axis[id])}
+        let heavy=id==1 || id==3
+        assert id==lax_exit_id(r,heavy)
+        let start=lax_exit_at(id,0.0)
+        assert start.s==lax_exit_start(id) && start.cross==0.0 && start.slope==0.0
+        let half=lax_exit_at(id,start.remaining*0.5)
+        let point=lax_xy(r,half.s,r.side*half.cross)
+        assert std.f64.abs(point.x-east[id])<0.2 && std.f64.abs(point.y-north[id])<0.2
+        let last=start
+        for step in 1i32..=320 {
+            let dist=start.remaining*step.to_f64()/320.0
+            let arc=lax_exit_at(id,dist)
+            let x=arc.s-last.s
+            let y=arc.cross-last.cross
+            let speed=12.0*320.0*std.f64.sqrt(x*x+y*y)/start.remaining
+            assert x>0.0 && y>= -0.000001 && arc.slope>=0.0
+            assert speed>11.7 && speed<12.3
+            let pos=lax_xy(r,arc.s,r.side*arc.cross)
+            let other=lax_strip(axis[id]^1)
+            let gap=std.f64.abs((pos.x-other.e)*other.dn-(pos.y-other.n)*other.de)
+            // Allow 52 metres for the maximal swept half-diagonal,
+            // including the long-body model, before the neighbor's edge.
+            assert gap>other.half+52.0
+            last=arc
+        }
+        assert last.remaining<0.000001 && std.f64.abs(last.cross-92.0)<0.001
+        let jet=if heavy {airframe("B77W","")} else {airframe("B738","")}
+        let touch=r.near+(if heavy {346.0} else {310.0})
+        let roll=2.0*(start.s-touch)/(if heavy {85.0} else {81.0})
+        let at=lax_flight_model(r,3051,roll,jet)
+        let next=lax_flight_model(r,3051,roll+0.001,jet)
+        assert at.phase==.Landing && next.phase==.Landing
+        assert std.f64.abs(next.de-at.de)+std.f64.abs(next.dn-at.dn)<0.002
+        let clear=lax_flight_model(r,3051,roll+start.remaining/12.0-1.0,jet)
+        assert clear.phase==.TaxiIn && clear.weight>0.0
+        assert lax_flight_model(r,3051,roll+start.remaining/12.0+0.001,jet).weight==0.0
+    }
+}
+
+test "LA LAX ground lights stay registered, scale into view and wash out in daylight" {
+    let g=Vec.filled(1280*832,0u32)
+    let center=416u64*1280+640
+    // Isolated green centreline, amber lead-off and blue edge sample.
+    let east=[ -17439.25f64, -17174.5, -17934.0]
+    let north=[ -12836.75f64, -11493.25, -11964.25]
+    let color=[0x2bed90u32,0xffc446,0x428dff]
+    for i in 0u64..3 {
+        let v=LaView{east:east[i],north:north[i],zoom:2.0}
+        lax_taxiways(mut g,v,0)
+        assert g[center]==color[i]
+        g[center]=0
+        lax_taxiways(mut g,v,256)
+        assert g[center]!=color[i]
+    }
+    // A few close pairs on both sides of each fade boundary. Keep
+    // the same metre coordinate under the cursor, even on reversal.
+    let last=0i32
+    let mid=0u32
+    for z in [0.065f64,0.066,0.119,0.120,0.189,0.190,0.191,0.435,0.749,0.750,0.751,0.435] {
+        g[center]=0
+        lax_taxiways(mut g,LaView{east:east[0],north:north[0],zoom:z},0)
+        let green=((g[center]>>8)&255).to_i32()
+        if z==0.065 {assert green==0}
+        if z==0.12 || z==0.19 || z==0.75 {assert green>=last-5 && green<=last+5}
+        if z==0.435 {
+            assert green>120 && green<230
+            if mid==0 {mid=g[center]} else {assert g[center]==mid}
+        }
+        if z==0.751 {assert green==237}
+        last=green
+    }
+}
