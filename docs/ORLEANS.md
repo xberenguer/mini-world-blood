@@ -120,3 +120,19 @@ The two ASCII checks each covered 306 frames. On this Mac the full lit
 front and sign took about 107 microseconds per foreground draw.
 The estimate excludes the surrounding district and glyph fitting.
 The next location is the late-night pickup lane at Decatur and Tropicana.
+
+## Keeping the hotel in the valley view
+
+The registered hotel at Tropicana and Arville lies outside the central
+plate. The older regional survey has no equivalent lit facade. The
+[overview](../src/orleanswide.blood) samples the same walls and roof
+before the close-up tiles arrive. It integrates their covered area for
+each screen pixel. The moving sign and its solar shadow use the current
+clock and stay separate from the reusable building material.
+
+For a cold-start comparison use pan (-391, 1641) at 1798427048000 UTC
+milliseconds. Check fields 128, 129, 170, 232, 255, 256, 257, 360 and
+512, then reverse. Check daylight too. The roof and lit wings should
+shrink in place across the regional transition. The surrounding car park
+must stay transparent. Gold Coast on Flamingo is a separate central
+plate check.

@@ -1,0 +1,103 @@
+namespace projector
+
+// The regional survey predates the hotel. Project the registered
+// facade on its own footprint, independently of the detailed tile queue.
+// The material cache contains no pan, motion or cast light.
+struct OrleansOverview {
+    front:Vec<u32>=Vec.filled(0,0u32),level:i32= -1
+    plate:Vec<u32>=Vec.filled(0,0u32),ink:Vec<u32>=Vec.filled(0,0u32)
+}
+
+// A full-resolution pixel occupies a quarter of a survey sample. Resolve
+// colour over covered pixels only, retaining coverage separately so that
+// the courtyard, parking lot and the outside of the roof stay transparent.
+fn wide_quarter(a:u32,b:u32,c:u32,d:u32)->u32 {
+    let alpha=0u32
+    let red=0u32
+    let green=0u32
+    let blue=0u32
+    for p in [a,b,c,d] {
+        let k=p>>24
+        alpha+=k
+        red+=k*((p>>16)&255)
+        green+=k*((p>>8)&255)
+        blue+=k*(p&255)
+    }
+    if alpha==0 {return 0}
+    let half=alpha/2
+    (((alpha+2)/4)<<24)|(((red+half)/alpha)<<16)|(((green+half)/alpha)<<8)|((blue+half)/alpha)
+}
+
+priv fn orleans_window(c:SiteTone,sky:SkyBands)->u32 {
+    if c.day==0 {return 0}
+    0xff000000|sun_pixel(c.day,c.night,sky)
+}
+
+// A zero pitch sends a dot to the ordinary close-up renderer. The wide
+// pass records the identical projected sign or moving shadow in a crop.
+fn orleans_dot(mut pix:[u32],mut keys:[u64],mut tiles:u64,x:i32,y:i32,c:u32,alpha:u32,pitch:i32) {
+    if pitch==0 {hotel_dot(mut pix,mut keys,mut tiles,x,y,c,alpha);return}
+    if x<0 || x>=pitch || y<0 || (y*pitch+x).to_u64()>=pix.len() {return}
+    pix[(y*pitch+x).to_u64()]=(std.num.min(255u32,alpha)<<24)|(c&0xffffff)
+}
+
+priv fn orleans_apron(mut dst:[u32],mut cache:OrleansOverview,left:i32,top:i32,n:i32,
+        sky:SkyBands,sun:AircraftSun,phase:i64,join:MotionJoin,shadow:bool) {
+    let box=if shadow {MapBox{left:458,top:1240,right:540,bottom:1324}}
+        else {MapBox{left:491,top:1268,right:504,bottom:1288}}
+    if !wide_event_visible(box,left,top,n) {return}
+    let w=box.right-box.left
+    let h=box.bottom-box.top
+    let count=(w*h).to_u64()
+    if cache.ink.len()<count {
+        cache.plate=Vec.filled(4*count,0u32)
+        cache.ink=Vec.filled(count,0u32)
+    } else {
+        for i in 0u64..4*count {cache.plate[i]=0}
+    }
+    let p=Pan{x:2*box.left,y:2*box.top,extended:true}
+    let empty=[0u64]
+    let bits=0u64
+    if shadow {orleans_shadow(mut cache.plate,mut empty[..0],mut bits,p,sun,2*w)}
+    else {orleans_billboard(mut cache.plate,mut empty[..0],mut bits,p,sky,phase,join,2*w)}
+    let stride=(w*2).to_u64()
+    for y in 0u64..h.to_u64() {
+        for x in 0u64..w.to_u64() {
+            let i=y*stride*2+x*2
+            cache.ink[y*w.to_u64()+x]=wide_quarter(cache.plate[i],cache.plate[i+1],
+                cache.plate[i+stride],cache.plate[i+stride+1])
+        }
+    }
+    wide_event_filter(mut dst,cache.ink,w,box,left,top,n,true,true)
+}
+
+fn wide_orleans(mut dst:[u32],mut cache:OrleansOverview,site:OrleansSite,
+        left:i32,top:i32,n:i32,level:i32,t:VegasTime,phase:i64,join:MotionJoin) {
+    if !wide_event_visible(MapBox{left:390,top:1176,right:540,bottom:1324},left,top,n) {return}
+    let sky=sky_bands(level)
+    let sun=air_sun(t,level)
+    if site.sign && sun.power>0.0 {
+        orleans_apron(mut dst,mut cache,left,top,n,sky,sun,phase,join,true)
+    }
+    let w=ORLEANS_WIDTH/2
+    let h=ORLEANS_ROWS/2
+    let box=MapBox{left:ORLEANS_LEFT/2,top:ORLEANS_TOP/2,
+        right:ORLEANS_LEFT/2+w,bottom:ORLEANS_TOP/2+h}
+    if site.tones.len()==(4*w*h).to_u64() && wide_event_visible(box,left,top,n) {
+        if cache.front.len()==0 {cache.front=Vec.filled((w*h).to_u64(),0u32)}
+        if cache.level!=level {
+            let stride=ORLEANS_WIDTH.to_u64()
+            for y in 0u64..h.to_u64() {
+                for x in 0u64..w.to_u64() {
+                    let i=y*stride*2+x*2
+                    cache.front[y*w.to_u64()+x]=wide_quarter(
+                        orleans_window(site.tones[i],sky),orleans_window(site.tones[i+1],sky),
+                        orleans_window(site.tones[i+stride],sky),orleans_window(site.tones[i+stride+1],sky))
+                }
+            }
+            cache.level=level
+        }
+        wide_event_filter(mut dst,cache.front,w,box,left,top,n,true,true)
+    }
+    if site.sign {orleans_apron(mut dst,mut cache,left,top,n,sky,sun,phase,join,false)}
+}
