@@ -1,0 +1,125 @@
+namespace projector
+
+// Narrow slips and low zoom need a coverage-weighted stroke. As the hull
+// resolves, transfer that coverage to the measured, tapered deck polygon.
+priv fn marina_draw(mut g:[u32],d:[u16],v:LaView,b:MarinaBoat,ink:MarinaInk,amount:i32) {
+    let power=amount*ink.detail/256
+    let fine=amount*ink.fine/256
+    let width=b.beam*v.zoom
+    let h=0.32+b.beam*0.13
+    let start=marina_pin(b, -0.38,0.0,h)
+    let bow=marina_pin(b,0.46,0.0,h)
+    if amount>power {
+        la_brush(mut g,d,v,start,bow,width*0.31,tint(ink.hull,b.tone-9),amount-power,false)
+    }
+    if power>0 {
+        let deck=tint(ink.deck,(b.tone-9)*(320-ink.dark)/128)
+        let a=marina_pin(b, -0.5,0.41,h)
+        let c=marina_pin(b, -0.5, -0.41,h)
+        let e=marina_pin(b, -0.18,0.5,h)
+        let f=marina_pin(b, -0.18, -0.5,h)
+        let u=marina_pin(b,0.22,0.44,h)
+        let w=marina_pin(b,0.22, -0.44,h)
+        let tip=marina_pin(b,0.5,0.0,h)
+        // Waterline, transom and visible outer wall beneath the deck.
+        let y=h*b.scale
+        let strake=tint(ink.keel,b.tone-7)
+        let ring=[a,e,u,tip,w,f,c,a]
+        for i in 0u64..7 {
+            let x0=ring[i]
+            let x1=ring[i+1]
+            if x0.x<x1.x {continue}
+            let low=MapPin{x:x0.x,y:x0.y+y}
+            let high=MapPin{x:x1.x,y:x1.y+y}
+            la_plane(mut g,d,x0,x1,high,low,strake,power)
+            la_brush(mut g,d,v,low,high,0.085*v.zoom,ink.glass,power*3/5,false)
+        }
+        la_plane(mut g,d,a,e,f,c,deck,power)
+        la_plane(mut g,d,e,u,w,f,deck,power)
+        la_plane(mut g,d,u,tip,tip,w,deck,power)
+        let rigged=b.mast>0.0
+        let roof=if rigged {h+0.57} else {h+0.95+0.14*b.beam}
+        let left=marina_pin(b, -0.27,0.0,h+0.05)
+        let right=marina_pin(b,0.16,0.0,h+0.05)
+        la_brush(mut g,d,v,left,right,width*0.20,ink.glass,power*4/5,false)
+        let a0=marina_pin(b, -0.19,0.0,roof)
+        let a1=marina_pin(b,0.14,0.0,roof)
+        la_brush(mut g,d,v,a0,a1,width*0.19,ink.cabin,power,false)
+        if fine>0 {
+            // The lower middle-deck reflectance separates dark canvas,
+            // cool and warm covers from more exposed white gelcoat.
+            let canvas=if b.canvas==1 {twilight(0x264873,ink.glass,(256-ink.dark).to_u32()*3/4)}
+                else if b.canvas==2 {twilight(0x966855,ink.cabin,(256-ink.dark).to_u32()*3/4)}
+                else if b.canvas==3 {ink.keel} else {deck}
+            let panel=if b.canvas>0 {canvas} else {ink.glass}
+            let aft=marina_pin(b, -0.405,0.0,h+0.09)
+            let bench=marina_pin(b, -0.28,0.0,h+0.09)
+            la_brush(mut g,d,v,aft,bench,width*0.17,panel,fine*4/5,false)
+            let screen=marina_pin(b,0.13,0.0,roof-0.08)
+            let cowl=marina_pin(b,0.18,0.0,h+0.19)
+            la_brush(mut g,d,v,screen,cowl,width*0.17,ink.glass,fine,false)
+            la_brush(mut g,d,v,a0,a1,width*0.135,canvas,fine,false)
+            if b.beam>3.8 {
+                // Long cabins have a separate pilothouse and a sunken
+                // forward panel. The edge lines follow the actual beam.
+                let bridge=marina_pin(b, -0.07,0.0,roof+0.49)
+                let helm=marina_pin(b,0.07,0.0,roof+0.49)
+                la_brush(mut g,d,v,bridge,helm,width*0.135,ink.glass,fine,false)
+                let cap=marina_pin(b, -0.07,0.0,roof+0.84)
+                let visor=marina_pin(b,0.045,0.0,roof+0.84)
+                la_brush(mut g,d,v,cap,visor,width*0.115,deck,fine,false)
+                la_brush(mut g,d,v,marina_pin(b,0.24,0.0,h+0.07),
+                    marina_pin(b,0.32,0.0,h+0.07),width*0.10,ink.cabin,fine,false)
+            }
+            if b.canvas>0 || b.seed%3==0 {
+                la_brush(mut g,d,v,marina_pin(b, -0.36,0.0,roof+0.12),a0,
+                    width*0.17,canvas,fine,false)
+            }
+        }
+    }
+    if b.mast>0.0 {marina_rig(mut g,d,v,b,ink,amount,power,fine)}
+}
+
+priv fn marina_rig(mut g:[u32],d:[u16],v:LaView,b:MarinaBoat,ink:MarinaInk,amount:i32,power:i32,fine:i32) {
+    let foot=marina_pin(b,0.045,0.0,0.72)
+    let peak=marina_pin(b,0.045,0.0,b.mast)
+    let tack=marina_pin(b,0.045,0.0,2.1)
+    let clew=marina_pin(b, -0.34,if b.sail {0.39} else {0.0},2.32)
+    let head=marina_pin(b,0.42,0.0,1.2)
+    if ink.shade>0 && power>0 {
+        // Small mast shadows lose definition on moving water. Limit
+        // projected reach and attenuate the outer part before culling.
+        let dx=ink.cast.x*b.mast
+        let dy=ink.cast.y*b.mast
+        let extent=std.f64.max(std.f64.abs(dx),std.f64.abs(dy))
+        let k=if extent>7.0*v.zoom {7.0*v.zoom/extent} else {1.0}
+        let water=marina_pin(b,0.045,0.0,0.0)
+        let mid=MapPin{x:water.x+0.48*dx*k,y:water.y+0.48*dy*k}
+        let end=MapPin{x:water.x+dx*k,y:water.y+dy*k}
+        if b.sail {la_plane(mut g,d,water,mid,end,marina_pin(b, -0.34,0.39,0.0),
+            0x042132,power*ink.shade/455)}
+        la_brush(mut g,d,v,water,mid,0.055*v.zoom,0x041623,power*ink.shade/565,false)
+        la_brush(mut g,d,v,mid,end,0.035*v.zoom,0x041623,power*ink.shade/1350,false)
+    }
+    if b.sail {
+        let pennant=marina_pin(b,0.045,0.0,b.mast*0.81)
+        let cloth=tint(ink.deck,b.tone-8)
+        la_plane(mut g,d,peak,tack,clew,clew,cloth,amount)
+        la_plane(mut g,d,pennant,head,tack,tack,ink.cabin,amount)
+        if fine>0 {
+            let seam=marina_pin(b, -0.15,0.2,b.mast*0.47)
+            let luff=marina_pin(b,0.045,0.0,b.mast*0.47)
+            la_brush(mut g,d,v,seam,luff,0.11*v.zoom,ink.rig,fine,false)
+        }
+    }
+    if fine>0 {
+        la_brush(mut g,d,v,peak,head,0.013*v.zoom,ink.rig,fine/2,false)
+        la_brush(mut g,d,v,peak,marina_pin(b, -0.47,0.0,1.2),0.013*v.zoom,ink.rig,fine/2,false)
+        let cross=marina_pin(b,0.045,0.37,b.mast*0.59)
+        let cross2=marina_pin(b,0.045, -0.37,b.mast*0.59)
+        la_brush(mut g,d,v,cross,cross2,0.045*v.zoom,ink.cabin,fine,false)
+    }
+    if power>0 {la_brush(mut g,d,v,tack,clew,0.075*v.zoom,ink.glass,power,false)}
+    let gain=amount*(118+ink.detail/2)/256
+    la_brush(mut g,d,v,peak,foot,0.056*v.zoom,ink.rig,gain,false)
+}

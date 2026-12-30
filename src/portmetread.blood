@@ -1,0 +1,194 @@
+namespace projector
+
+// All inputs are bounded before parsing. Never infer a calm, direction,
+// missing year, station or measurement from an error page or sentinel.
+priv fn portmet_number(raw:str,lo:f64,hi:f64)->Option<f64> {
+    if raw.len()==0 || raw.len()>9 {return .None}
+    let negative=raw.byte(0)==45
+    let first=if negative {1u64} else {0}
+    let point=raw.len()
+    let value=0i64
+    for i in first..raw.len() {
+        let c=raw.byte(i)
+        if c==46 && i>first && point==raw.len() {point=i;continue}
+        if c<48 || c>57 {return .None}
+        value=value*10+c.to_i64()-48
+    }
+    if first==raw.len() || point==raw.len()-1 || point+4<raw.len() {return .None}
+    let scale=if point==raw.len() {1.0f64} else if point+2==raw.len() {10.0}
+        else if point+3==raw.len() {100.0} else {1000.0}
+    let n=(if negative { -value} else {value}).to_f64()/scale
+    if n<lo || n>hi {.None} else {.Some(n)}
+}
+
+priv fn portmet_count(flags:str,preliminary:bool)->i32 {
+    // CO-OPS uses the first field for two different things. Preliminary
+    // reports count outlier seconds. A verified "1" means inferred.
+    if flags.len()<7 || flags.len()>9 {return -1}
+    let bytes=std.bytes.of_str(flags)
+    let n=flags.len()-6
+    if !goes_text(bytes,n,",0,0,0") {return -1}
+    let value=rt_digits(bytes[..n])
+    if value<0 || value>360 || (!preliminary && value!=0) {return -1}
+    value
+}
+
+priv fn portmet_coops(raw:[u8],slot:u64,wind:bool,mut m:PortMet)->bool {
+    if raw.len()<20 || raw.len()>16384 || slot>=3 {return false}
+    let options=std.json.ParseOptions{max_depth:6,surrogates:.Reject}
+    let doc=try {std.json.Doc.parse_bytes_with(raw,options)?} catch {std.json.Bad{..}=>return false}
+    let root=doc.root()
+    if !nws_fields(root,4) || root.get("error") is .Some(_) {return false}
+    let .Some(meta)=root.get("metadata") else {return false}
+    let id=if wind {PORTMET_WINDS[slot]} else {PORTMET_GAUGES[slot]}
+    if !nws_fields(meta,8) || report_text(meta,"id")!="${id}" {return false}
+    let .Some(rows)=root.get("data") else {return false}
+    if !rows.is_array() || rows.len()==0 || rows.len()>12 {return false}
+    let prior=0i64
+    let water=PortMetLevel{}
+    let air=PortMetWind{}
+    for i in 0u64..rows.len() {
+        let .Some(row)=rows.at(i) else {return false}
+        if !nws_fields(row,10) {return false}
+        let at=region_stamp(report_text(row,"t"))
+        if at<=prior {return false}
+        prior=at
+        if !portmet_age(at,m.selected,false,m.live) {continue}
+        let flags=report_text(row,"f")
+        if wind {
+            if flags!="0,0" {continue}
+            let .Some(s)=portmet_number(report_text(row,"s"),0.0,80.0) else {continue}
+            let .Some(g)=portmet_number(report_text(row,"g"),0.0,99.0) else {continue}
+            let .Some(d)=portmet_number(report_text(row,"d"),0.0,360.0) else {continue}
+            if g<s {continue}
+            air=PortMetWind{at:at,station:id,speed:s,gust:g,direction:d}
+        } else {
+            let q=report_text(row,"q")
+            if q!="p" && q!="v" {continue}
+            let excluded=portmet_count(flags,q=="p")
+            if excluded<0 {continue}
+            let .Some(h)=portmet_number(report_text(row,"v"), -4.0,6.0) else {continue}
+            water=PortMetLevel{at:at,station:id,height:h,excluded:excluded,preliminary:q=="p"}
+        }
+    }
+    if wind && air.at>0 {m.winds[slot]=air;return true}
+    if !wind && water.at>0 {m.water[slot]=water;return true}
+    false
+}
+
+priv fn portmet_columns(row:[u8],mut cols:[str])->u64 {
+    let n=0u64
+    let i=0u64
+    while i<row.len() {
+        while i<row.len() && (row[i]==32 || row[i]==9) {i+=1}
+        if i==row.len() {break}
+        let p=i
+        while i<row.len() && row[i]!=32 && row[i]!=9 {
+            if row[i]<33 || row[i]>126 {return 0}
+            i+=1
+        }
+        if n>=cols.len() || i-p>20 {return 0}
+        cols[n]=std.text.from_utf8_slice(row[p..i]) ?? ""
+        n+=1
+    }
+    n
+}
+
+priv fn portmet_buoy(code:str)->u64 {
+    match code {
+        "46221"=>0u64,"46222"=>1,"46253"=>2,"46256"=>3,_=>4
+    }
+}
+
+priv fn portmet_wave(fields:[str],offset:u64,ms:i64,live:bool,id:u32)->PortMetWave {
+    let none=PortMetWave{}
+    let f=fields[offset..]
+    let year=f[0]
+    let month=f[1]
+    let day=f[2]
+    let h=f[3]
+    let minute=f[4]
+    let at=region_stamp("${year}-${month}-${day} ${h}:${minute}")
+    if !portmet_age(at,ms,true,live) {return none}
+    let .Some(height)=portmet_number(f[8],0.0,35.0) else {return none}
+    let .Some(period)=portmet_number(f[9],1.0,40.0) else {return none}
+    let .Some(direction)=portmet_number(f[11],0.0,360.0) else {return none}
+    PortMetWave{at:at,station:id,height:height,period:period,direction:direction}
+}
+
+priv fn portmet_day(ms:i64)->str {
+    let t=std.time.utc(std.time.Timestamp{ns:ms*1000000})
+    let year=t.date.year
+    let month=noaa_digits(t.date.month.to_i64())
+    let day=noaa_digits(t.date.day.to_i64())
+    "${year} ${month} ${day}"
+}
+
+// Latest is the consolidated station list. Replay uses a single station's
+// timestamped data file. Never pick the first row as a fallback for a seek.
+priv fn portmet_ndbc(raw:[u8],slot:u64,mut m:PortMet)->bool {
+    if raw.len()<100 || raw.len()>2400000 || m.selected<1577836800000 ||
+            m.selected>DIAL_LAST || slot>4 || (!m.live && slot==4) {return false}
+    let summary=slot==4
+    let today=portmet_day(m.selected)
+    let before=portmet_day(m.selected-if m.live {4500000i64} else {2700000})
+    let offset=if summary {3u64} else {0}
+    let fields=["","","","","","","","","","","","","","","","","","","","","",""]
+    let staged=[PortMetWave{};4]
+    let lines=0u64
+    let count=0u64
+    let start=0u64
+    for p in 0u64..raw.len()+1 {
+        if p<raw.len() && raw[p]!=10 {continue}
+        let end=if p>start && raw[p-1]==13 {p-1} else {p}
+        let row=raw[start..end]
+        start=p+1
+        if row.len()==0 {continue}
+        if row.len()>256 || lines>20000 {return false}
+        lines+=1
+        if lines>2 {
+            if summary {
+                if row.len()<6 || !goes_text(row,0,"462") {continue}
+            } else if !goes_text(row,0,today) && !goes_text(row,0,before) {continue}
+        }
+        let n=portmet_columns(row,mut fields)
+        if lines==1 {
+            if (summary && (n!=22 || fields[0]!="#STN")) ||
+                    (!summary && ((n!=18 && n!=19) || fields[0]!="#YY")) ||
+                    fields[offset+8]!="WVHT" || fields[offset+9]!="DPD" || fields[offset+11]!="MWD" {
+                return false
+            }
+            continue
+        }
+        if lines==2 {
+            if n<offset+12 || fields[offset+8]!="m" || fields[offset+9]!="sec" ||
+                    (fields[offset+11]!="degT" && fields[offset+11]!="deg") {return false}
+            continue
+        }
+        if n!=offset+19 && n!=offset+18 {continue}
+        let i=if summary {portmet_buoy(fields[0])} else {slot}
+        if i>=4 {continue}
+        let q=portmet_wave(fields,offset,m.selected,m.live,PORTMET_BUOYS[i])
+        if q.at==0 {continue}
+        if q.at==staged[i].at {return false}
+        if q.at>staged[i].at {staged[i]=q;count+=1}
+    }
+    if count==0 {return false}
+    for i in 0u64..4 {
+        if staged[i].at>m.waves[i].at {m.waves[i]=staged[i]}
+    }
+    true
+}
+
+priv fn portmet_gzip(raw:[u8],slot:u64,mut m:PortMet)->bool {
+    if m.live || raw.len()<18 || raw.len()>393216 {return false}
+    let n=std.bytes.load_u32_le(raw,raw.len()-4).to_u64()
+    if n<100 || n>2400000 {return false}
+    let frame=try {std.compress.gzip.decompress(raw,n)?}
+        catch {
+            std.compress.gzip.Error.BadMagic | std.compress.gzip.Error.Corrupt |
+            std.compress.gzip.Error.Truncated | std.compress.gzip.Error.ChecksumMismatch |
+            std.compress.gzip.Error.OutputTooLarge=>return false
+        }
+    frame.len()==n && portmet_ndbc(frame,slot,mut m)
+}

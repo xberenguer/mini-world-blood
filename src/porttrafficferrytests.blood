@@ -1,0 +1,157 @@
+namespace projector
+
+// Even-odd containment in the actual quantized water and pier rings.
+// This is deliberately a test-only walk, never run inside a paint.
+priv fn port_in_water(data:[u32],e:f64,n:f64)->bool {
+    let i=0u64
+    let wet=false
+    while i<data.len() {
+        let end=i+1+data[i].to_u64()
+        let p=port_position(data[end-1])
+        i+=1
+        while i<end {
+            let q=port_position(data[i])
+            if (p.y>n)!=(q.y>n) && e<p.x+(q.x-p.x)*(n-p.y)/(q.y-p.y) {wet= !wet}
+            p=q
+            i+=1
+        }
+    }
+    wet
+}
+
+priv fn port_wet_hull(shore:[u32],q:PortBerth) {
+    assert port_in_water(shore,q.e,q.n)
+    for s in [ -0.5f64,0.5] {
+        for t in [ -0.5f64,0.5] {
+            let e=q.e+s*q.length*q.de+t*q.width*q.dn
+            let n=q.n+s*q.length*q.dn-t*q.width*q.de
+            assert port_in_water(shore,e,n)
+        }
+    }
+}
+
+priv fn port_ferry_test_at(route:i32,t:f64,inbound:bool)->PortShip {
+    if route==2 {port_ferry_run(PORT_CATALINA_LANDING,true,t,inbound)}
+    else {port_san_pedro(t,inbound,route==1)}
+}
+
+test "Port traffic ferry bodies clear both breakwaters, inland approaches and pier turns" {
+    let shore=port_bay_data()
+    assert port_in_water(shore,3645.0, -32338.0)
+    assert port_in_water(shore,4305.0, -32893.0)
+    assert !port_in_water(shore,3645.0, -32280.0)
+    for route in 0i32..3 {
+        let end=if route==0 {2295} else if route==1 {2140} else {1760}
+        for inbound in [false,true] {
+            let prev=port_ferry_test_at(route,0.0,inbound)
+            assert prev.ferry && prev.speed==0.0 && prev.kind==3
+            let span=end+if inbound {90i32} else {0}
+            for tick in 1i32..span {
+                let p=port_ferry_test_at(route,tick.to_f64(),inbound)
+                assert p.alpha>0.0 && p.speed>=0.0 && p.speed<16.0
+                let h=p.body
+                let q=prev.body
+                let e=h.e-q.e
+                let n=h.n-q.n
+                assert e*e+n*n<256.0 && h.de*q.de+h.dn*q.dn>0.997
+                if tick%7==0 {port_wet_hull(shore,h)}
+                prev=p
+            }
+            assert prev.alpha<0.001 && port_ferry_test_at(route,span.to_f64(),inbound).alpha==0.0
+        }
+    }
+}
+
+test "Port traffic ferry services honor the dated Pacific departures and terminal holds" {
+    let t=1798668000000i64
+    let d=la_date(t)
+    assert d.weekday==3 && d.hour==14
+    let w=port_ferry(t-1,la_date(t-1),true)
+    let v=port_ferry(t,d,true)
+    assert w.state==1 && v.state==0 && v.body.e==w.body.e && v.speed==0.0
+    assert port_ferry(t,d,false).state==1
+    let gate=t+896000
+    let boat=port_ferry(gate,la_date(gate),true)
+    assert boat.speed>8.5 && boat.speed<10.5 && boat.body.width==12.0
+    assert boat.body.e>4800.0 && boat.body.e<5300.0 && std.f64.abs(boat.body.n+36716.0)<20.0
+    let landing=t+175*60000
+    let arriving=port_ferry(landing-1,la_date(landing-1),true)
+    let waiting=port_ferry(landing,la_date(landing),true)
+    assert arriving.state==0 && waiting.state==1 && arriving.speed==0.0
+    assert arriving.body.e==waiting.body.e && std.f64.abs(arriving.body.de-waiting.body.de)<0.00001
+    let clock=VegasTime{year:2026,month:12,day:25,hour:18,minute:2,weekday:5}
+    assert port_ferry(t,clock,true).state==1
+    clock.weekday=6
+    clock.day=26
+    assert port_ferry(t,clock,true).state==0
+    clock=VegasTime{year:2026,month:11,day:26,hour:8,minute:50,weekday:4}
+    assert port_ferry(t,clock,false).state==0
+    clock.day=19
+    assert port_ferry(t,clock,false).state==1
+    clock.day=18
+    clock.weekday=3
+    assert port_ferry(t,clock,false).state==0
+    clock.hour=15
+    assert port_ferry(t,clock,false).state==1
+}
+
+test "Port traffic cargo eases into the mapped water edge without dropping at the old limit" {
+    let shore=port_bay_data()
+    let slots=port_slots()
+    for lb in [false,true] {
+        let berth=if lb {slots[20]} else {slots[14]}
+        let first=if lb { -1170i32} else { -900}
+        let prev=PortShip{}
+        for tick in first..3 {
+            let s=tick.to_f64()
+            let ship=if lb {port_call(PORT_LB,berth,2700.0,s,46500.0)}
+                else {port_call(PORT_LA,berth,1820.0,s,53900.0)}
+            if tick==first {assert ship.alpha==0.0}
+            else {
+                let e=ship.body.e-prev.body.e
+                let n=ship.body.n-prev.body.n
+                assert e*e+n*n<40.0 && ship.alpha>=prev.alpha && ship.alpha-prev.alpha<0.01
+                if tick%10==0 && ship.alpha>0.025 {port_wet_hull(shore,ship.body)}
+            }
+            prev=ship
+        }
+        assert prev.alpha==1.0
+    }
+}
+
+test "Port traffic ferry windows keep Queens Gate clear over all carrier phases" {
+    // An 18 hour carrier cycle repeats against a 24 hour service day in
+    // three days. Exercise every phase at both Pacific offsets, including
+    // the Friday sailing. Check the full width of the shared crossing.
+    for offset in [420i64,480] {
+        for day in 0i64..3 {
+            let origin=1798502400000i64+day*86400000+offset*60000
+            for minutes in [360i64,590,840,1070,1110,530,770,1015,1245,1290] {
+                let back=minutes==530 || minutes==770 || minutes==1015 || minutes==1245 || minutes==1290
+                for seconds in 830i64..970 {
+                    let t=origin+minutes*60000+if back { -(seconds+90)*1000} else {seconds*1000}
+                    let phase=(t-1798513208000+64800000)%64800000
+                    let inbound=std.num.max(1300000-phase,phase-1300000)
+                    let outbound=std.num.max(49450000-phase,phase-49450000)
+                    assert inbound>300000 && outbound>300000
+                }
+            }
+        }
+    }
+}
+
+test "Port traffic ferry decks and separated wakes animate in printable cells" {
+    let ms=1798681869000i64
+    let v=LaView{east:3611.0,north: -32477.0,zoom:6.7}
+    let g=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(g.len(),0u16)
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    for t in [ms,ms+6000,ms] {
+        for i in 0u64..g.len() {g[i]=0}
+        let ship=port_ferry(t,la_date(t),true)
+        assert port_ship(mut g,d,v,la_sunlight(t),ship,t)
+        assert project(mut out,g,mut keys,mut tiles)>5 && ascii_frame(out)
+    }
+}

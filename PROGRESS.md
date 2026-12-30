@@ -30,6 +30,24 @@ input, resize, retry and restart. The new pack rebuilt byte for byte.
 Next compare distant exposure at 104 km, measure the cost of broad views
 and extend verified fine coverage without inventing detail.
 
+### Los Angeles · Marina traffic, passenger ferries and the waterline
+
+At [Marina del Rey](docs/la/MARINADELREY.md), inspect individual hulls
+and follow the two sailboats passing in the channel. At [Catalina
+Landing](docs/la/HARBOR.md#leave-catalina-landing), the ferry follows a
+dated service window. Public vessels and the motion of each breaker are
+simulated. The [opt-in native marine sampler](docs/PORTMET.md) can use
+ten independent wind, water and wave observations. The portable browser
+uses the offline sea model.
+
+All 104 public cameras matched on macOS, Linux and Chrome. The two native
+hosts agreed on seven additional views with marine observations and
+replay, including missing inputs. The native suite passed 3,084 guards
+on macOS with three Linux-only skips. Linux passed the 56 focused checks.
+The browser passed all 32 dated replays. Next connect individual loads to
+vessel slots, cranes, yard stacks and the terminal railway. Continue the
+survey of harbor buildings and pier structures.
+
 ### Los Angeles · Shoreline and harbor movements
 
 [Follow the pilots and unload a ship at Berth 404](docs/la/HARBOR.md).

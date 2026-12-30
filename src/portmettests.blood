@@ -1,0 +1,294 @@
+namespace projector
+
+// Synthetic observations only. No test starts a process, needs a network
+// connection, reads from disk or knows this host's location.
+priv fn portmet_test_data(t:i64,live:bool)->PortMet {
+    let m=PortMet{selected:t,live:live}
+    for i in 0u64..4 {
+        m.waves[i]=PortMetWave{at:t-5000,station:PORTMET_BUOYS[i],height:1.25,period:13.0,direction:250.0}
+    }
+    for i in 0u64..3 {
+        m.winds[i]=PortMetWind{at:t-1000,station:PORTMET_WINDS[i],speed:4.5,gust:7.0,direction:248.0}
+        m.water[i]=PortMetLevel{at:t-2000,station:PORTMET_GAUGES[i],height:1.152,preliminary:true}
+    }
+    m
+}
+
+test "Port met matches the bay, both harbors and southern approach independently" {
+    let t=1790798400000i64
+    let m=portmet_test_data(t,true)
+    let pier=portmet_sample(m,t, -23802.2, -4723.5)
+    assert pier.wave.station==46221 && pier.wind.station==9410840 && pier.water.station==9410840
+    let la=portmet_sample(m,t, -3142.2, -36976.9)
+    assert la.wave.station==46222 && la.wind.station==9410647 && la.water.station==9410660
+    let lb=portmet_sample(m,t,4100.0, -34800.0)
+    assert lb.wave.station==46256 && lb.wind.station==9410665 && lb.water.station==9410678
+    assert portmet_sample(m,t,5000.0, -53000.0).wave.station==46253
+    assert portmet_sample(m,t, -56200.0, -7500.0).wave.at==0
+    assert portmet_sample(m,t,100000.0,200000.0).water.at==0
+    m.waves[0]=PortMetWave{}
+    m.water[0]=PortMetLevel{}
+    let bay=portmet_sample(m,t, -20000.0, -22500.0)
+    assert bay.wave.at==0 && bay.water.at==0 && bay.wind.station==9410840
+}
+
+test "Port met keeps observation timestamps, flags and source in the backdrop key" {
+    let t=1790798400000i64
+    let m=portmet_test_data(t,true)
+    let a=portmet_key(m,t)
+    assert a!=0 && portmet_key(m,t-1)==0
+    m.selected=t+60000
+    assert portmet_key(m,t+60000)==a
+    m.water[2].height+=0.001
+    let b=portmet_key(m,t+60000)
+    assert a!=b
+    m.water[2].preliminary=false
+    assert b!=portmet_key(m,t+60000)
+    assert portmet_fresh(m,t+1077999).water[0].at>0
+    assert portmet_fresh(m,t+1078000).water[0].at==0
+    assert portmet_fresh(m,t+1079000).winds[0].at==0
+    let live=portmet_key(m,t+2694999)
+    assert live!=0 && portmet_key(m,t+4494999)==live && portmet_key(m,t+4495000)==0
+    m.live=false
+    assert portmet_key(m,t+2694999)!=live && portmet_key(m,t+2695000)==0
+    m.water[0].station=9410678
+    m.winds[0].at=m.selected+1
+    m.waves[0].direction=361.0
+    let malformed=portmet_fresh(m,t+60002)
+    assert malformed.water[0].at==0 && malformed.winds[0].at==0 && malformed.waves[0].at==0
+}
+
+test "Port met verifies CO-OPS sensor, QC conventions and latest eligible minute" {
+    let m=PortMet{selected:1790798400000}
+    let water=b"{\"metadata\":{\"id\":\"9410840\"},\"data\":[{\"t\":\"2026-09-30 19:48\",\"v\":\"-0.2\",\"f\":\"0,0,0,0\",\"q\":\"v\"},{\"t\":\"2026-09-30 19:54\",\"v\":\"1.275\",\"f\":\"13,0,0,0\",\"q\":\"p\"},{\"t\":\"2026-09-30 20:00\",\"v\":\"1.4\",\"f\":\"1,0,0,0\",\"q\":\"v\"},{\"t\":\"2026-09-30 20:06\",\"v\":\"1.8\",\"f\":\"0,0,0,0\",\"q\":\"v\"}]}"
+    assert !portmet_coops(water,1,false,mut m) && !portmet_coops(water,0,true,mut m)
+    assert portmet_coops(water,0,false,mut m)
+    let h=m.water[0]
+    assert h.at==m.selected-360000 && h.preliminary && h.excluded==13 && h.height==1.275
+    for bad in ["1,0,0,0","0,1,0,0","0,0,1,0","0,0,0,1","1,0,0","0,0,0,0,0","R,0,0,0"] {
+        assert portmet_count(bad,false)<0
+    }
+    assert portmet_count("360,0,0,0",true)==360 && portmet_count("361,0,0,0",true)<0
+    assert portmet_number("-.005", -1.0,1.0) is .None
+    assert portmet_number("0.1250", -1.0,1.0) is .None
+    assert portmet_number("0.001", -1.0,1.0) is .Some(_)
+    let wind=b"{\"metadata\":{\"id\":\"9410647\"},\"data\":[{\"t\":\"2026-09-30 19:54\",\"s\":\"4.4\",\"d\":\"219.0\",\"g\":\"5.5\",\"f\":\"0,0\"},{\"t\":\"2026-09-30 20:00\",\"s\":\"8.1\",\"d\":\"252.0\",\"g\":\"2.0\",\"f\":\"0,0\"}]}"
+    assert portmet_coops(wind,1,true,mut m)
+    assert m.winds[1].at==h.at && m.winds[1].direction==219.0 && m.winds[1].gust==5.5
+    let duplicate=b"{\"metadata\":{\"id\":\"9410840\",\"id\":\"9410840\"},\"data\":[{\"t\":\"2026-09-30 19:54\",\"v\":\"1.0\",\"f\":\"0,0,0,0\",\"q\":\"v\"}]}"
+    let reverse=b"{\"metadata\":{\"id\":\"9410840\"},\"data\":[{\"t\":\"2026-09-30 19:54\",\"v\":\"1.0\",\"f\":\"0,0,0,0\",\"q\":\"v\"},{\"t\":\"2026-09-30 19:48\"}]}"
+    assert !portmet_coops(duplicate,0,false,mut m) && !portmet_coops(reverse,0,false,mut m)
+    assert !portmet_coops(b"{\"error\":\"offline\"}",1,true,mut m) && m.water[0].height==1.275
+}
+
+test "Port met reads only named latest buoys and matching timestamped series" {
+    let t=1790798400000i64
+    let m=PortMet{selected:t,live:true}
+    let latest=b"#STN LAT LON YYYY MM DD hh mm WDIR WSPD GST WVHT DPD APD MWD PRES PTDY ATMP WTMP DEWP VIS TIDE\n#text deg deg yr mo day hr mn degT m/s m/s m sec sec degT hPa hPa degC degC degC nmi ft\n46221 33.860 -118.641 2026 09 30 19 56 MM MM MM 1.7 12 8.4 260 MM MM MM MM MM MM MM\n46222 33.618 -118.317 2026 09 30 19 56 MM MM MM 2.3 MM 8.3 260 MM MM MM MM MM MM MM\n"
+    let archive=b"#YY MM DD hh mm WDIR WSPD GST WVHT DPD APD MWD PRES ATMP WTMP DEWP VIS TIDE\n#yr mo dy hr mn degT m/s m/s m sec sec deg hPa degC degC degC mi ft\n2026 09 30 20 26 MM MM MM 1.9 12 8.4 221 MM MM MM MM MM MM\n2026 09 30 19 56 MM MM MM 1.2 12 8.4 242 MM MM MM MM MM MM\n2026 09 30 19 26 MM MM MM 1.1 12 8.4 239 MM MM MM MM MM MM\n"
+    assert portmet_ndbc(latest,4,mut m) && m.waves[0].station==46221
+    assert m.waves[0].height==1.7 && m.waves[1].at==0
+    assert !portmet_ndbc(archive,4,mut m) && !portmet_ndbc(latest,1,mut m)
+    assert portmet_ndbc(archive,1,mut m) && m.waves[1].direction==242.0
+    assert m.waves[0].direction==260.0 && m.waves[1].at==t-240000
+    // Current station files may lag by an hour. Keep the existing live
+    // limit, even though a replay rejects such a delay.
+    m=PortMet{selected:t+5700000,live:true}
+    assert portmet_ndbc(archive,0,mut m) && m.waves[0].at==t+1560000
+    m.selected=t+6060000
+    assert !portmet_ndbc(archive,0,mut m)
+    m=PortMet{selected:t}
+    assert !portmet_ndbc(latest,4,mut m) && !portmet_ndbc(latest,1,mut m)
+    assert portmet_ndbc(archive,1,mut m) && m.waves[1].station==46222
+    assert m.waves[1].at==t-240000 && m.waves[1].height==1.2 && m.waves[1].direction==242.0
+    m.selected=t+7200000
+    assert !portmet_ndbc(archive,1,mut m)
+}
+
+test "Port met validates a compressed midnight replay across month boundaries" {
+    let raw=b"#YY MM DD hh mm WDIR WSPD GST WVHT DPD APD MWD PRES ATMP WTMP DEWP VIS TIDE\n#yr mo dy hr mn degT m/s m/s m sec sec deg hPa degC degC degC mi ft\n2026 09 30 23 56 MM MM MM 1.81 13 8.4 232 MM MM MM MM MM MM\n"
+    // Assemble a single uncompressed DEFLATE block in a gzip member.
+    let n=raw.len()
+    let gz=Vec.filled(n+23,0u8)
+    gz[0]=31
+    gz[1]=139
+    gz[2]=8
+    gz[10]=1
+    std.bytes.store_u16_le_slice(mut gz,11,n.to_u16())
+    std.bytes.store_u16_le_slice(mut gz,13,(65535-n).to_u16())
+    for i in 0u64..n {gz[15+i]=raw[i]}
+    std.bytes.store_u32_le_slice(mut gz,15+n,std.hash.crc32(raw))
+    std.bytes.store_u32_le_slice(mut gz,19+n,n.to_u32())
+    let m=PortMet{selected:region_stamp("2026-10-01 00:04")}
+    assert portmet_gzip(gz,2,mut m)
+    assert m.waves[2].at==m.selected-480000 && m.waves[2].height==1.81
+    gz[15+n]^=1
+    assert !portmet_gzip(gz,2,mut m)
+    std.bytes.store_u32_le_slice(mut gz,19+n,2400001)
+    assert !portmet_gzip(gz,2,mut m) && !portmet_gzip(gz[..15],2,mut m)
+}
+
+test "Port met confines retrieval to direct HTTPS and separates live and dated source selection" {
+    let t=region_stamp("2026-12-30 03:00")
+    let r=PortMetRequest{serial:1,ms:t,real:t,live:true}
+    let .Some(cmd)=portmet_command(r,0,false) else {assert false;return}
+    assert cmd.program=="/usr/bin/curl" && cmd.args[0]=="-q" && cmd.timeout_ns==3800000000
+    assert cmd.env is .Some(_) && cmd.args[cmd.args.len()-1]==portmet_address(r,0,false)
+    assert portmet_address(r,0,false).contains("date=latest&station=9410840&product=water_level&datum=MLLW")
+    assert portmet_address(r,5,false).contains("date=latest&station=9410665&product=wind")
+    assert portmet_address(r,6,false)=="https://www.ndbc.noaa.gov/data/latest_obs/latest_obs.txt"
+    assert portmet_address(r,7,false)=="" && portmet_address(r,6,true).contains("/realtime2/46221.txt")
+    assert portmet_address(r,9,true).contains("/realtime2/46256.txt")
+    r.ms-=3600000
+    assert portmet_command(r,0,false) is .None
+    r.live=false
+    assert portmet_address(r,6,false).contains("/realtime2/46221.txt")
+    r.ms=region_stamp("2026-10-01 00:04")
+    assert portmet_address(r,1,false).contains("begin_date=20260930%2023:46&end_date=20261001%2000:04")
+    assert portmet_address(r,7,false).contains("/Oct/46222a2026.txt.gz")
+    assert portmet_address(r,7,true).contains("/Sep/4622292026.txt.gz")
+    r.ms=region_stamp("2026-01-01 00:04")
+    assert portmet_address(r,8,true).contains("/historical/stdmet/46253h2025.txt.gz")
+    r.ms=region_stamp("2025-09-01 00:04")
+    assert portmet_address(r,9,false).contains("/historical/stdmet/46256h2025.txt.gz")
+    assert portmet_address(r,9,true)==""
+    r.waves=false
+    assert portmet_address(r,6,false)=="" && !portmet_address(r,2,false).contains("latest")
+    r.ms=r.real+1
+    assert portmet_address(r,3,false)==""
+}
+
+test "Port met admission handles same-time corrections, expiry and backward measurements" {
+    let t=1790798400000i64
+    let cache=PortMetCache{active:true,live:true,serial:4,last:t,pending:t,data:portmet_test_data(t-5000,true)}
+    let r=PortMetRequest{serial:4,ms:t,real:t,live:true}
+    let data=portmet_test_data(t-5000,true)
+    data.selected=t
+    data.water[0].height+=0.025
+    data.water[0].preliminary=false
+    data.winds[1].speed=3.5
+    data.winds[1].at-=6000
+    data.waves[2].period=15.0
+    let reply=PortMetReply{request:r,data:data,calls:7,bytes:100000,elapsed:1500}
+    reply.request.real=t+1
+    portmet_accept(mut cache,reply,t+1700)
+    reply.request=r
+    reply.calls=15
+    portmet_accept(mut cache,reply,t+1700)
+    reply.calls=7
+    reply.data.live=false
+    portmet_accept(mut cache,reply,t+1700)
+    reply.data.live=true
+    portmet_accept(mut cache,reply,t+30000)
+    assert cache.pending==t && cache.data.water[0].preliminary
+    portmet_accept(mut cache,reply,t+1700)
+    assert cache.pending==0 && !cache.data.water[0].preliminary && cache.data.water[0].height>1.17
+    assert cache.data.winds[1].speed==4.5 && cache.data.waves[2].period==15.0
+    cache.pending=t
+    reply.data.water[0].preliminary=true
+    reply.data.water[0].height=0.259
+    portmet_accept(mut cache,reply,t+1900)
+    assert !cache.data.water[0].preliminary && cache.data.water[0].height>1.17
+    cache.pending=t
+    reply.data=PortMet{selected:t,live:true}
+    portmet_accept(mut cache,reply,t+2300)
+    assert portmet_now(cache,t+2300).waves[2].period==15.0
+    assert portmet_key(portmet_now(cache,t+4500000),t+4500000)==0
+    assert !portmet_now(cache,t+4500000).live
+}
+
+test "Port met drops seeks, disabled generations and replies that cross a live boundary" {
+    let input=std.sync.Channel.new<PortMetRequest>(1)
+    let output=std.sync.Channel.new<PortMetReply>(1)
+    let serial=std.sync.Atomic.new(0u64)
+    defer std.sync.Channel.release(move input)
+    defer std.sync.Channel.release(move output)
+    let cache=PortMetCache{}
+    let t=1790798400000i64
+    let d=CityDial{}
+    portmet_update(mut cache,input,output,serial,t,t,d,false)
+    assert !cache.active && input.try_recv() is .Err(_)
+    portmet_update(mut cache,input,output,serial,t,t,d,true)
+    portmet_update(mut cache,input,output,serial,t+799,t+799,d,true)
+    assert cache.pending==0 && input.try_recv() is .Err(_)
+    portmet_update(mut cache,input,output,serial,t+800,t+800,d,true)
+    let .Ok(live)=input.try_recv() else {assert false;return}
+    assert live.live && live.waves && serial.load(.Acquire)==live.serial
+    d.value= -3600000
+    let p=t+d.value
+    portmet_update(mut cache,input,output,serial,t+1100,p+1100,d,true)
+    assert !cache.live && cache.pending==0 && serial.load(.Acquire)==0
+    let late=PortMetReply{request:live,data:portmet_test_data(live.ms,true),calls:7,bytes:1000}
+    assert output.try_send(late) is .Ok(_)
+    portmet_update(mut cache,input,output,serial,t+2899,p+2899,d,true)
+    assert cache.pending==0 && input.try_recv() is .Err(_)
+    portmet_update(mut cache,input,output,serial,t+2900,p+2900,d,true)
+    let .Ok(replay)=input.try_recv() else {assert false;return}
+    assert !replay.live && replay.waves && replay.serial!=live.serial
+    assert portmet_now(cache,p+2900).selected==0
+    let data=portmet_test_data(replay.ms,false)
+    assert output.try_send(PortMetReply{request:replay,data:data,calls:10,bytes:11111}) is .Ok(_)
+    portmet_update(mut cache,input,output,serial,t+3900,p+3900,d,true)
+    assert cache.pending==0 && !cache.data.live && portmet_now(cache,p+3900).selected==replay.ms
+    portmet_update(mut cache,input,output,serial,t+303900,p+303900,d,true)
+    let .Ok(again)=input.try_recv() else {assert false;return}
+    assert !again.waves && !again.live && again.serial>replay.serial
+    portmet_update(mut cache,input,output,serial,t+303950,p+303950,d,false)
+    assert !cache.active && serial.load(.Acquire)==0 && portmet_now(cache,p+303950).selected==0
+    assert output.try_send(PortMetReply{request:again,data:portmet_test_data(again.ms,false)}) is .Ok(_)
+    d.value=0
+    portmet_update(mut cache,input,output,serial,t+304000,t+304000,d,true)
+    portmet_update(mut cache,input,output,serial,t+304800,t+304800,d,true)
+    let .Ok(fresh)=input.try_recv() else {assert false;return}
+    assert fresh.live && fresh.waves && fresh.serial>again.serial && cache.data.selected==0
+    d.running=true
+    portmet_update(mut cache,input,output,serial,t+304850,t+304850,d,true)
+    assert !cache.active && serial.load(.Acquire)==0
+    portmet_stop(input,output,serial)
+}
+
+test "Port met backs off during a stall and discards ageouts without blocking the renderer" {
+    let input=std.sync.Channel.new<PortMetRequest>(1)
+    let output=std.sync.Channel.new<PortMetReply>(1)
+    let serial=std.sync.Atomic.new(0u64)
+    defer std.sync.Channel.release(move input)
+    defer std.sync.Channel.release(move output)
+    let cache=PortMetCache{}
+    let t=1790798400000i64
+    let d=CityDial{}
+    portmet_update(mut cache,input,output,serial,t,t+1,d,true)
+    portmet_update(mut cache,input,output,serial,t,t-1,d,true)
+    assert !cache.active
+    portmet_update(mut cache,input,output,serial,t,t,d,true)
+    portmet_update(mut cache,input,output,serial,t+800,t+800,d,true)
+    assert cache.pending==t+800
+    portmet_update(mut cache,input,output,serial,t+30800,t+30800,d,true)
+    assert cache.pending==0 && cache.due==t+210800 && serial.load(.Acquire)==0
+    assert input.try_recv() is .Err(_)
+    assert input.try_send(PortMetRequest{}) is .Ok(_)
+    portmet_update(mut cache,input,output,serial,t+210800,t+210800,d,true)
+    assert cache.pending==0 && cache.due==t+390800 && serial.load(.Acquire)==0
+    portmet_update(mut cache,input,output,serial,t+910800,t+910800,d,true)
+    assert cache.pending==0 && cache.due==t+911600 && input.try_recv() is .Err(_)
+    portmet_stop(input,output,serial)
+}
+
+test "Port met host worker ignores revoked generations and exits cleanly offline" {
+    provide {std.sys.Host,std.tasks.PoolTasks} {
+        let input=std.sync.Channel.new<PortMetRequest>(1)
+        let output=std.sync.Channel.new<PortMetReply>(1)
+        let serial=std.sync.Atomic.new(0u64)
+        let started=std.sync.Latch.new(1)
+        scope {
+            let worker=fork {portmet_worker(input,output,serial,started)}
+            started.count_down()
+            let t=1790798400000i64
+            let _=input.try_send(PortMetRequest{serial:14,real:t,ms:t,live:true})
+            portmet_stop(input,output,serial)
+            std.tasks.Task.join_ok(move worker)
+        }
+        assert output.try_recv() is .Err(_)
+        std.sync.Channel.release(move input)
+        std.sync.Channel.release(move output)
+    }
+}

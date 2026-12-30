@@ -1,0 +1,65 @@
+namespace projector
+
+test "Port met carries a measured shoreline change into the worker edition and clears on seek" {
+    let t=1790798400042i64
+    let a=atlas_idle()
+    let book=region_book()
+    let v=LaView{east: -16020.0,north: -18646.0,zoom:15.5}
+    a.input.pose.globe=planet_town(v)
+    let coast=portmet_near(a.input.pose.globe)
+    assert coast && !portmet_near(EarthView{lat:36.1,lon: -115.2,alt:500.0})
+    assert !portmet_near(EarthView{lat:34.0,lon: -118.4,alt:1500000.0})
+    let sea=PortMet{selected:t}
+    sea.water[0]=PortMetLevel{at:t,station:9410840,height:1.849}
+    a.scene.met=sea
+    atlas_observe(mut a,book,[],t,true)
+    let gen=a.land.edition
+    assert gen>0 && a.scene.met_key!=0
+    atlas_observe(mut a,book,[],t+2,true)
+    assert a.land.edition==gen
+    a.land.detail.job.ms=t
+    a.land.guard.ms=t
+    a.scene.met.water[0].height=1.949
+    atlas_observe(mut a,book,[],t+4,true)
+    assert a.land.edition==gen+1 && a.land.detail.job.ms== -1 && a.land.guard.ms== -1
+    let sea1=portmet_sample(a.scene.met,t+4,v.east,v.north)
+    assert std.f64.abs(coast_sea_level(t,sea1.water)-1.1)<0.00001
+    atlas_observe(mut a,book,[],t-2,true)
+    assert a.land.edition==gen+2 && a.scene.met_key==0
+    for (id,h) in [(9410840u32,0.849f64),(9410660,0.861),(9410678,0.863)] {
+        assert coast_sea_level(t,PortMetLevel{at:t,height:h,station:id})==0.0
+    }
+}
+
+test "Port met moves the swash independently with wind, wave height, period, direction and tide" {
+    let t=1790798400123i64
+    let v=LaView{east: -16020.0,north: -18646.0,zoom:15.5}
+    let l=la_camera_sun(t,v)
+    let mask=CoastMask{}
+    let data=PortMetSample{wave:PortMetWave{at:t,station:46221,height:1.7,period:12.2,direction:230.0},
+        wind:PortMetWind{at:t,station:9410840,speed:6.1,gust:7.8,direction:249.0},
+        water:PortMetLevel{at:t,station:9410840,height:1.442}}
+    let base=Vec.filled(1280*832,0x536a88u32)
+    let d=Vec.filled(base.len(),0u16)
+    let a=Vec.filled(base.len(),0u32)
+    let b=Vec.filled(base.len(),0u32)
+    coast_ground_at(mut base,mut mask,v,l,t,LaWetness{},data)
+    copy_pixels(mut a,0,base,0,base.len())
+    coast_breakers_at(mut a,d,mut mask,v,l,t,RegionAir{},data)
+    for variant in 0i32..7 {
+        let q=data
+        if variant==0 {q.wave.height=0.4}
+        if variant==1 {q.wave.period=9.1}
+        if variant==2 {q.wave.direction=268.0}
+        if variant==3 {q.wind.direction=300.0}
+        if variant==4 {q.wind.speed=0.0;q.wind.gust=0.0}
+        if variant==5 {q.water.height=0.51}
+        copy_pixels(mut b,0,base,0,base.len())
+        coast_breakers_at(mut b,d,mut mask,v,l,t,RegionAir{},q)
+        let change=0u64
+        for k in 0u64..a.len() {
+            if a[k]!=b[k] {assert mask.part[k]==1 || mask.part[k]==2;change+=1}
+        }
+        if variant==6 {assert change==0} else {assert change>100}
+    }
+}

@@ -1,0 +1,93 @@
+namespace projector
+
+// Approach geometry from OpenStreetMap contributors (ODbL 1.0), ways
+// 160300230, 160300231 and 46737576. Rounded in LA metres and adjusted
+// off the pier tips for hull clearance. See tools/terrain/PORTTRAFFIC.md.
+// Seconds are representative, informed by the September channel sample.
+const PORT_SAN_PEDRO:[(f64,f64,f64);14]=[
+    (0.0, -3264.0, -33705.0),(81.0, -3143.0, -33729.0),(129.0, -3147.0, -33788.0),
+    (384.0, -3492.0, -34539.0),(495.0, -3552.0, -34903.0),(610.0, -3494.0, -35293.0),
+    (790.0, -3239.0, -35844.0),(1110.0, -2899.0, -36960.0),(1265.0, -2229.0, -37506.0),
+    (1440.0, -1092.0, -38138.0),(1480.0, -994.0, -38398.0),(1520.0, -1011.0, -38736.0),
+    (1950.0, -2041.0, -44340.0),(2295.0, -2840.0, -48700.0)]
+
+const PORT_CATALINA_LANDING:[(f64,f64,f64);13]=[
+    (0.0,3645.0, -32338.0),(69.0,3611.0, -32477.0),(99.0,3626.0, -32550.0),
+    (146.0,3731.0, -32638.0),(355.0,4761.0, -33178.0),(475.0,5367.0, -33727.0),
+    (592.0,5831.0, -34310.0),(664.0,5966.0, -34823.0),(738.0,5809.0, -35403.0),
+    (813.0,5330.0, -36021.0),(953.0,4815.0, -37322.0),
+    (1358.0,2973.0, -43142.0),(1760.0,1207.0, -48720.0)]
+
+priv fn port_ferry_run(path:[(f64,f64,f64)],lb:bool,seconds:f64,inbound:bool)->PortShip {
+    // Allow ninety seconds to swing clear of the landing after slowing
+    // to a stop. The same heading is held until the next boarding.
+    let left=seconds-if inbound {90.0f64} else {0.0}
+    let (at,rate)=port_slow(left)
+    let end=path[path.len()-1].0
+    if at>=end {return PortShip{alpha:0.0}}
+    let vessel=port_path(path,at,PortBerth{})
+    let h=vessel.body
+    if inbound {
+        let spin=std.f64.PI*la_101_taper(seconds/90.0)
+        vessel.body.de=h.de*std.f64.cos(spin)+h.dn*std.f64.sin(spin)
+        vessel.body.dn=h.dn*std.f64.cos(spin)-h.de*std.f64.sin(spin)
+    }
+    vessel.kind=3
+    vessel.ferry=true
+    vessel.body.length=if lb {44.0} else {32.0}
+    vessel.body.width=if lb {12.0} else {7.0}
+    vessel.paint=if lb {1} else {0}
+    vessel.speed*=rate
+    vessel.alpha=port_edge(h.e,h.n)*la_101_taper((end-at)/55.0)
+    vessel
+}
+
+priv fn port_san_pedro(seconds:f64,inbound:bool,two_harbors:bool)->PortShip {
+    let path=PORT_SAN_PEDRO
+    if two_harbors {
+        path[10]=(1480.0, -1015.0, -38401.0)
+        path[11]=(1520.0, -1122.0, -38734.0)
+        path[12]=(1920.0, -4397.0, -42700.0)
+        path[13]=(2140.0, -6110.0, -44775.0)
+    }
+    port_ferry_run(path,false,seconds,inbound)
+}
+
+// Scheduled departures use Pacific civil time. Return windows add the
+// operator's approximate passage time. Outside the published season,
+// use the same cadence as an illustrative pattern without holiday rules.
+priv fn port_ferry(ms:i64,d:VegasTime,lb:bool)->PortShip {
+    let stamp=10000*d.year+100*d.month+d.day
+    let published=stamp>=20261020 && stamp<=20270331
+    let friday=d.weekday==5
+    let clock=(d.hour*3600+d.minute*60+d.second).to_f64()+(ms%1000).to_f64()*0.001
+    if lb {
+        let windows=[(360i32,530i32),(590,770),(840,1015),(1070,1245)]
+        if friday {windows[3]=(1110,1290)}
+        for (a,b) in windows {
+            let since=clock-(60*a).to_f64()
+            let until=(60*b).to_f64()-clock
+            if since>=0.0 && until>0.0 {
+                return port_ferry_run(PORT_CATALINA_LANDING,true,std.f64.min(since,until),until<since)
+            }
+        }
+    } else {
+        let extra=published && stamp==20261126
+        let morning= !published || extra || (d.weekday!=2 && d.weekday!=4)
+        let afternoon= !published || d.weekday==0 || d.weekday==1 || d.weekday>=5
+        for second in [false,true] {
+            if (second && !afternoon) || (!second && !morning) {continue}
+            let since=clock-if second {53700.0f64} else {31500.0}
+            let until=(if second {69300.0f64} else {46800.0})-clock
+            if since>=0.0 && until>0.0 {
+                let incoming=until<since
+                return port_san_pedro(std.f64.min(since,until),incoming,incoming!=second)
+            }
+        }
+    }
+    // Hold at the terminal between passages, including the overnight gap.
+    let waiting=if lb {port_ferry_run(PORT_CATALINA_LANDING,true,0.0,false)}
+        else {port_san_pedro(0.0,false,false)}
+    waiting.state=1
+    waiting
+}

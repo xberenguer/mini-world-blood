@@ -17,6 +17,7 @@ struct LaSurvey {
 
 struct LaScene {
     port:PortReceiver=PortReceiver{}
+    met:PortMet=PortMet{},met_key:u64=0
     coast:CoastMask=CoastMask{}
     street:LaStreetBook=LaStreetBook{}
     base:Vec<u32>,surface:Vec<u32>,depth:Vec<u16>,pixels:Vec<u32>,keys:Vec<u64>
@@ -227,12 +228,14 @@ fn la_backdrop(mut frame:LaScene,map:LaSurvey,v:LaView,selected:i64) {
 
 fn la_backdrop_weather(mut frame:LaScene,map:LaSurvey,v:LaView,selected:i64,air:RegionAir) {
     let ms=la_ground_time(selected)
+    frame.met_key=portmet_key(frame.met,selected)
     let p=la_geography(v)
     frame.air=air
     let wet=region_wet(frame.air)
     let light=la_camera_light(ms,v,frame.air.sky)
     let day=(light.level+128)/256
     let wide_map=map.basin.len()==LA_BASIN_BYTES
+    let marine=portmet_sample(frame.met,selected,v.east,v.north)
     if wide_map {
         // The interactive frame already owns a surface. Background workers
         // return only color and depth, so give them just the scratch needed.
@@ -240,8 +243,9 @@ fn la_backdrop_weather(mut frame:LaScene,map:LaSurvey,v:LaView,selected:i64,air:
         let scratch=if plants {TRIP_STEP*TRIP_STEP} else if light.level<65536 {65536u64} else {0}
         if frame.surface.len()<scratch {frame.surface=Vec.filled(scratch,0u32)}
         la_area_ground(mut frame.base,mut frame.surface,map.basin,map.yards,v,light,ms)
-        coast_ground(mut frame.base,mut frame.coast,v,light,ms,wet)
+        coast_ground_at(mut frame.base,mut frame.coast,v,light,ms,wet,marine)
         port_water(mut frame.base,v,light,ms)
+        la_strands(mut frame.base,frame.coast,v,light,wet,coast_sea_level(ms,marine.water))
         la_freeway_plants(mut frame.base,mut frame.surface,map.plants,map.basin,p,light,day.to_u32(),ms)
         rio_hondo(mut frame.base,[],p,day.to_u32(),ms,.Bed)
     } else {la_background(mut frame.base,map.relief,v,light,ms)}
@@ -257,7 +261,7 @@ fn la_backdrop_weather(mut frame:LaScene,map:LaSurvey,v:LaView,selected:i64,air:
         monte_paving(mut frame.base,p,day.to_u32(),frame.air.surface)
         la_lax_aprons(mut frame.base,v,light,wet)
         let strips=la_lax_runways_at(mut frame.base,v,day,ms)
-        la_ballona_banks(mut frame.base,frame.depth,v,light,ms)
+        la_ballona_banks_at(mut frame.base,frame.depth,v,light,ms,marine.water)
         // A tower can remain readable long after individual lanes and
         // lights disappear. Both elevations share the same light sweep.
         if v.zoom>=0.085 {
@@ -265,6 +269,7 @@ fn la_backdrop_weather(mut frame:LaScene,map:LaSurvey,v:LaView,selected:i64,air:
                 map.roofs,map.blocks,map.ring,map.orange,map.repairs,v,light)
         }
         la_lax_heads(mut frame.base,frame.depth,v,light)
+        la_marina_slips(mut frame.base,frame.depth,v,light,wet)
         la_wiseburn_ground(mut frame.base,frame.depth,v,light,ms,wet)
         la_buena_ground(mut frame.base,frame.depth,v,light,ms,wet)
         la_griffith_ground(mut frame.base,frame.depth,v,light,ms,wet)
@@ -289,14 +294,17 @@ fn la_backdrop_weather(mut frame:LaScene,map:LaSurvey,v:LaView,selected:i64,air:
         let count=la_regional_roads_wet(mut frame.base,map.regional,v,light,mask,ms,wet)
         la_lax_aprons(mut frame.base,v,light,wet)
         let strips=la_lax_runways_at(mut frame.base,v,day,ms)
-        la_ballona_banks(mut frame.base,frame.depth,v,light,ms)
+        la_ballona_banks_at(mut frame.base,frame.depth,v,light,ms,marine.water)
     }
     let streets=la_wet_roads_lit(mut frame.base,map.roads,v,day,mut frame.depth,light,wet)
     let more=la_wet_echo_roads_lit(mut frame.base,map.echo,v,day,mut frame.depth,light,wet)
     let south=la_wet_south_roads_lit(mut frame.base,map.southroads,v,day,mut frame.depth,light,wet)
     la_area_blocks(mut frame.base,mut frame.depth,map.buildings,map.park,map.southblocks,
         map.roofs,map.blocks,map.ring,map.orange,map.repairs,v,light)
-    if wide_map {la_lax_heads(mut frame.base,frame.depth,v,light)}
+    if wide_map {
+        la_lax_heads(mut frame.base,frame.depth,v,light)
+        la_marina_slips(mut frame.base,frame.depth,v,light,wet)
+    }
     if map.southblocks.len()==LA_SOUTH_BUILDING_BYTES {
         la_coliseum(mut frame.base,mut frame.depth,v,light,ms)
     }
@@ -335,7 +343,8 @@ fn la_paint(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64,phase:i64)->bool {
         frame.stamp= -1
     }
     let ground=la_ground_time(ms)
-    if frame.stamp!=ground || v.zoom!=frame.pose.zoom ||
+    if frame.stamp!=ground || (frame.met_key!=0 || frame.met.selected!=0) &&
+            frame.met_key!=portmet_key(frame.met,ms) || v.zoom!=frame.pose.zoom ||
             v.east!=frame.pose.east || v.north!=frame.pose.north {
         la_backdrop(mut frame,map,v,ms)
     }
@@ -368,8 +377,12 @@ priv fn la_paint_activity(mut frame:LaScene,map:LaSurvey,v:LaView,ms:i64,phase:i
         la_griffith_run(mut frame.surface,frame.depth,v,frame.light,ms)
         la_stough_trail(mut frame.surface,frame.depth,v,frame.light,ms)
         la_ballona(mut frame.surface,frame.depth,v,frame.light,ms)
-        coast_breakers(mut frame.surface,frame.depth,mut frame.coast,v,frame.light,ms,frame.air)
+        if coast_visible(v) {
+            let marine=portmet_sample(frame.met,ms,v.east,v.north)
+            coast_breakers_at(mut frame.surface,frame.depth,mut frame.coast,v,frame.light,ms,frame.air,marine)
+        }
         la_pacific_pier(mut frame.surface,frame.depth,v,frame.light,phase,wet)
+        la_marina(mut frame.surface,frame.depth,v,frame.light,phase,wet)
         if port_visible(v) || portyard_visible(v) {
             // A crane and the ship below it must see the same instant, also
             // when the dial is held or a historical observation is selected.

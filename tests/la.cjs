@@ -69,8 +69,8 @@ async function frame(ms,east,north,zoom,reports) {
       '5e9a2e9bb682e249662cf2f9c911555965d7c49d18a1d2c0f45f5a567cc704fc',
       '68449ba7ec44bb6e3efe44d468baf4048d3424de95e5f41df756d36b7ad36f46'],
     [1798569698000,-47000,-40520000,6600,
-      '5a155b2f7e51bf95a730c8c52dc1345310cf7543bdd1744493da997c5b6d8e68',
-      'fd0685cefd85a55f9abbabcf88746d32d5bd7e79319fbcfd0b1e1366f8004975']
+      '9260ec2235853cf8b9599f5ca01c47505d7606369b8897574cc8055224428fec',
+      'bf7b5c9f658e53c20321ce58f5f4b509aacbc161ad355ad24fba1a9211c2b0a4']
   ]) {
     assert.equal(await frame(ms,e,n,z),first);
     assert.equal(await frame(ms+20000,e,n,z),later);
@@ -78,6 +78,16 @@ async function frame(ms,east,north,zoom,reports) {
   }
   assert.equal(await frame(1798514508000,2290000,-32900000,4500),
     'a67856994bd2028cedad45a209414e54b40e8faf6c6eb1d6f731c6cf344e7435');
+  // Daytime ferry, channel sailboats and measured profiles at Playa del Rey.
+  for (const [args,expected] of [
+    [[1798582744750,-19060000,-8734000,13000],'1c1ad6ff45d2e960b24fae7cc1816d04df643f3426e76fc2efb30a796e1e11b5'],
+    [[1798581666500,3611000,-32477000,12500],'952099a411201efc0f17335bfa25c034b3435354e546633503c629452053dbe1'],
+    [[1798582662000,-19732000,-10096000,7000],'da85b7b821188c00060686c6312ee674d68948662cfda797d0962b4542ae3a0c'],
+  ]) {
+    assert.equal(await frame(...args),expected);
+    assert.notEqual(await frame(args[0]+3000,...args.slice(1)),expected);
+    assert.equal(await frame(...args),expected);
+  }
   const roll=[1798514508000,-15021000,-12709000,5000];
   const atSpeed=await frame(...roll);
   assert.equal(atSpeed,'a13767d4f16502acc6218fe7d29eb90946afcc56f6cd3acc29c777fb8b431af9');
@@ -135,8 +145,8 @@ async function frame(ms,east,north,zoom,reports) {
     const beach=[-4163000,-38256000,7000];
     const t=1773698400000;
     const fresh=await frame(t,...beach,'archive');
-    assert.equal(fresh,'23f526239d9fa72aafd2c742c00e35e6eadf6433b2b5eefda5d8315771cfc6e9');
-    assert.equal(await frame(1707242400000,...beach),'467931d93a0dcf1a76547cc660901984566387c4637e954488e1533095f70846');
+    assert.equal(fresh,'e0be226af3c7edfa71461be0b886cfbe4001826fe8da7cb0c69c0ead348da904');
+    assert.equal(await frame(1707242400000,...beach),'b313e1074b9fe1c3d6fa30d7e1d2156a16b1d0ed8f6dad814a3622c6dee85021');
     // Draw a fresh backdrop 3.5 seconds into a bucket, then rewind to
     // the same sunlight after a weather change. Compare the entire frame.
     await frame(t,...beach,null);
@@ -161,7 +171,7 @@ async function frame(ms,east,north,zoom,reports) {
     assert.equal(await frame(1707012960000,...bowl),race);
     assert.equal(await frame(1707099360000,...bowl,null),'d5701a63b58ded816c523e6bf9e473105b39f152d6194c40b8abb2360aae2741');
     const wide=[1707099657000,-15417000,-12240000,435];
-    assert.equal(await frame(...wide,'archive'),'1f82a4eee936c24df80fb4f170845818d648b6dfb4dcb47af2365e960fa8b7d1');
+    assert.equal(await frame(...wide,'archive'),'3189650c5556b50c2d663047377a0a5b62fdfc9c47bf9465d973a397567c3741');
     const approach=[1707099661000,-16030000,-13060000,6800];
     const wheels=await frame(...approach,'archive');
     assert.equal(wheels,'7fc8e853c85061f74b23091488384a079f3230d0fc9969b42eb87d3abdce5bdf');

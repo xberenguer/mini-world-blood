@@ -1,0 +1,131 @@
+namespace projector
+
+// There is a single worker, a one-item inbox and a one-item outbox.
+// The caller starts the worker only when a host thread is available.
+fn portmet_stop(inq:std.sync.Channel<PortMetRequest>,outq:std.sync.Channel<PortMetReply>,
+        serial:std.sync.Atomic<u64>) {
+    serial.store(0,.Release)
+    std.sync.Channel.close(inq)
+    std.sync.Channel.close(outq)
+}
+
+fn portmet_worker(inq:std.sync.Channel<PortMetRequest>,outq:std.sync.Channel<PortMetReply>,
+        serial:std.sync.Atomic<u64>,started:std.sync.Latch) needs {std.sys.Clock,std.sys.Process} {
+    // A pool can execute a fork inline. In that case the start signal
+    // never arrives, so do not block on the inbox or enter the network.
+    if !started.wait_timeout(std.time.Duration{ns:25000000}) {
+        std.sync.Channel.close(inq)
+        return
+    }
+    loop {
+        let q=try {inq.recv()?} catch {std.sync.ChannelClosed{..}=>return}
+        if serial.load(.Acquire)!=q.serial || !portmet_valid(q) {continue}
+        let reply=portmet_read(q,serial)
+        if serial.load(.Acquire)==q.serial {let _=outq.try_send(reply)}
+    }
+}
+
+struct PortMetCache {
+    active:bool=false,live:bool=false,serial:u64=0,offset:i64=0
+    last:i64=0,due:i64=0,pending:i64=0,waves:bool=true
+    data:PortMet=PortMet{}
+}
+
+priv fn portmet_clear(mut cache:PortMetCache,inq:std.sync.Channel<PortMetRequest>,
+        outq:std.sync.Channel<PortMetReply>,serial:std.sync.Atomic<u64>) {
+    serial.store(0,.Release)
+    let _=inq.try_recv()
+    let _=outq.try_recv()
+    cache=PortMetCache{serial:cache.serial}
+}
+
+// A failed endpoint does not invalidate the other nine measurements.
+// Preserve an existing valid reading when its replacement goes backward.
+// A new verified gauge can supersede a preliminary value at the same
+// timestamp. The reverse is not allowed.
+priv fn portmet_merge(prior:PortMet,r:PortMetRequest,incoming:PortMet,ms:i64)->PortMet {
+    let data=portmet_fresh(prior,ms)
+    if data.live!=r.live {data=PortMet{}}
+    let next=portmet_fresh(incoming,ms)
+    data.live=r.live
+    data.selected=r.ms
+    if r.waves {
+        for i in 0u64..4 {
+            if next.waves[i].at>=data.waves[i].at {data.waves[i]=next.waves[i]}
+        }
+    }
+    for i in 0u64..3 {
+        if next.winds[i].at>=data.winds[i].at {data.winds[i]=next.winds[i]}
+        let h=next.water[i]
+        let old=data.water[i]
+        if h.at>old.at || (h.at==old.at && (old.preliminary || !h.preliminary)) {data.water[i]=h}
+    }
+    portmet_fresh(data,ms)
+}
+
+priv fn portmet_accept(mut cache:PortMetCache,reply:PortMetReply,ms:i64) {
+    let r=reply.request
+    if !cache.active || !portmet_valid(r) || cache.serial!=r.serial || cache.live!=r.live ||
+            r.ms!=cache.pending || r.waves!=cache.waves || r.ms-r.real!=cache.offset ||
+            ms<r.ms || ms-r.ms>=30000 || reply.data.live!=r.live || reply.data.selected!=r.ms ||
+            reply.calls>14 || reply.bytes>3145728 || reply.elapsed>=30000 {return}
+    cache.pending=0
+    cache.data=portmet_merge(cache.data,r,reply.data,ms)
+    cache.due=ms+if cache.data.selected==0 {180000i64} else {300000i64}
+}
+
+fn portmet_now(cache:PortMetCache,ms:i64)->PortMet {
+    if !cache.active || cache.data.live!=cache.live || ms<cache.last {return PortMet{}}
+    portmet_fresh(cache.data,ms)
+}
+
+// CO-OPS updates more often than the wave buoys. Avoid requesting four
+// complete archive files again before the next half-hour report is due.
+priv fn portmet_need_waves(m:PortMet,ms:i64)->bool {
+    for q in m.waves {if q.at==0 || ms-q.at>=1500000 {return true}}
+    false
+}
+
+// Pure UI-side admission and polling, with no time, file or process effects.
+// Every seek cancels the pending generation and clears the old source.
+fn portmet_update(mut cache:PortMetCache,inq:std.sync.Channel<PortMetRequest>,
+        outq:std.sync.Channel<PortMetReply>,serial:std.sync.Atomic<u64>,
+        real:i64,ms:i64,dial:CityDial,enabled:bool) {
+    if !enabled || dial.running || real<DIAL_FIRST || real>DIAL_LAST ||
+            ms<DIAL_FIRST || ms>real || ms!=selected_time(real,dial) {
+        if cache.active {portmet_clear(mut cache,inq,outq,serial)}
+        return
+    }
+    let live=current_clock(dial)
+    let offset=ms-real
+    if cache.active && (cache.offset!=offset || cache.live!=live || ms<cache.last ||
+            ms-cache.last>600000) {portmet_clear(mut cache,inq,outq,serial)}
+    if !cache.active {
+        cache.active=true
+        cache.live=live
+        cache.offset=offset
+        cache.due=ms+if live {800i64} else {1800i64}
+    }
+    cache.last=ms
+    if cache.pending==0 && ms<cache.due {return}
+    if outq.try_recv() is .Ok(reply) {portmet_accept(mut cache,reply,ms)}
+    if cache.pending!=0 {
+        if ms-cache.pending>=30000 {
+            serial.store(0,.Release)
+            let _=inq.try_recv()
+            cache.pending=0
+            cache.due=ms+180000
+        }
+        return
+    }
+    if ms<cache.due {return}
+    cache.serial+=1
+    cache.waves=portmet_need_waves(portmet_now(cache,ms),ms)
+    let r=PortMetRequest{serial:cache.serial,real:real,ms:ms,live:live,waves:cache.waves}
+    serial.store(cache.serial,.Release)
+    if inq.try_send(r) is .Ok(_) {cache.pending=ms}
+    else {
+        serial.store(0,.Release)
+        cache.due=ms+180000
+    }
+}

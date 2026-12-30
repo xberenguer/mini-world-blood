@@ -1,0 +1,95 @@
+namespace projector
+
+// Foreground diagnostic only, never called from the renderer. This is an
+// explicit network request. Print station provenance and gaps to stderr.
+fn portmet_check(args:[str])->u8 needs {std.sys.Clock,std.sys.Process,std.sys.Stdio} {
+    if args.len()!=2 {
+        std.sys.Stdio.eprintln("Use --portmet-check now or --portmet-check UTC_MS")
+        return 1
+    }
+    let wall=std.sys.Clock.wall().ns/1000000
+    let live=args[1]=="now"
+    let when=wall
+    if !live {
+        let .Some(ms)=view_integer(args[1],DIAL_FIRST,std.num.min(DIAL_LAST,wall)) else {return 1}
+        when=ms
+    }
+    portmet_report(portmet_snapshot(wall,when,live))
+}
+
+priv fn portmet_snapshot(wall:i64,when:i64,live:bool)->PortMetReply needs {std.sys.Clock,std.sys.Process} {
+    let serial=std.sync.Atomic.new(1u64)
+    let reply=portmet_read(PortMetRequest{serial:1,real:wall,ms:when,live:live},serial)
+    let _=std.sync.Atomic.into_inner(move serial)
+    reply
+}
+
+// This opt-in camera uses exactly the standard scene, projection and
+// printable output. Neither ordinary proof frames nor galleries go online.
+fn portmet_view(args:[str])->u8 needs {std.sys.Clock,std.sys.Process,std.sys.Fs,std.sys.Stdio} {
+    if args.len()!=5 {
+        std.sys.Stdio.eprintln("Use --la-sea now|UTC_MS EAST_MM NORTH_MM ZOOM_PER_MILLE")
+        return 1
+    }
+    let wall=std.sys.Clock.wall().ns/1000000
+    let live=args[1]=="now"
+    let time=if live {"${wall}"} else {args[1].clone()}
+    let .Some(q)=la_capture(["--la-view",time,args[2].clone(),args[3].clone(),args[4].clone()]) else {return 1}
+    if q.ms>wall || !portmet_near(planet_town(q.view)) {return 1}
+    let map=la_local_map(Vec.filled(0,0u32),Vec.filled(0,0u32))
+    if map.basin.len()!=LA_BASIN_BYTES || !la_valid(map) {
+        std.sys.Stdio.eprintln("Place the matching LA basin surveys in the working directory")
+        return 3
+    }
+    let reply=portmet_snapshot(wall,q.ms,live)
+    let _=portmet_report(reply)
+    let sea=portmet_sample(reply.data,q.ms,q.view.east,q.view.north)
+    std.sys.Stdio.eprintln("At this camera · wave ${sea.wave.station} · wind ${sea.wind.station} · gauge ${sea.water.station} · 0 means fallback")
+    la_proof_sea(q,move map,reply.data)
+}
+
+priv fn portmet_report(reply:PortMetReply)->u8 needs {std.sys.Stdio} {
+    let when=reply.request.ms
+    let live=reply.request.live
+    let m=portmet_fresh(reply.data,when)
+    let count=0u64
+    let calls=reply.calls
+    let bytes=reply.bytes
+    let took=reply.elapsed
+    std.sys.Stdio.eprintln("NOAA marine UTC ms ${when}, latest request ${live}, ${calls} requests, ${bytes} bytes in ${took} ms")
+    for i in 0u64..4 {
+        let q=m.waves[i]
+        let id=PORTMET_BUOYS[i]
+        if q.at==0 {std.sys.Stdio.eprintln("wave ${id} unavailable");continue}
+        let at=q.at
+        let h=q.height
+        let p=q.period
+        let d=q.direction
+        std.sys.Stdio.eprintln("wave ${id} at ${at}, ${h} m, ${p} s, from ${d} deg")
+        count+=1
+    }
+    for i in 0u64..3 {
+        let q=m.winds[i]
+        let id=PORTMET_WINDS[i]
+        if q.at==0 {std.sys.Stdio.eprintln("wind ${id} unavailable");continue}
+        let at=q.at
+        let s=q.speed
+        let g=q.gust
+        let d=q.direction
+        std.sys.Stdio.eprintln("wind ${id} at ${at}, ${s} m/s, gust ${g} m/s, from ${d} deg")
+        count+=1
+    }
+    for i in 0u64..3 {
+        let q=m.water[i]
+        let id=PORTMET_GAUGES[i]
+        if q.at==0 {std.sys.Stdio.eprintln("water ${id} unavailable");continue}
+        let at=q.at
+        let h=q.height
+        let status=if q.preliminary {"preliminary"} else {"verified"}
+        let n=q.excluded
+        std.sys.Stdio.eprintln("water ${id} at ${at}, ${h} m MLLW, ${status}, ${n} outlier seconds")
+        count+=1
+    }
+    std.sys.Stdio.eprintln("${count}/10 independent reports")
+    if count==0 {2} else if count<10 {3} else {0}
+}

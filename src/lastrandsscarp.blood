@@ -1,0 +1,103 @@
+namespace projector
+
+@derive(Copy)
+struct StrandProfile {top:MapPin,toe:MapPin,u:f64,v:f64,fall:f64,station:u16}
+
+priv fn strand_profile(v:LaView,i:u64)->StrandProfile {
+    let (e,n,h,a,b,t,s)=STRAND_SCARP[i]
+    let x=e.to_f64()*0.1-8000.0
+    let y=n.to_f64()*0.1-39000.0
+    let q=a.to_f64()*0.1-8000.0
+    let r=b.to_f64()*0.1-39000.0
+    let height=(h.to_f64()-t.to_f64())*0.1
+    StrandProfile{top:la_xy(v,x,y,height),toe:la_xy(v,q,r,0.0),
+        u:q-x,v:r-y,fall:height,station:s}
+}
+
+priv fn strand_light(p:StrandProfile,sun:MapPin,length:f64,light:f64)->f64 {
+    let run=std.f64.sqrt(p.u*p.u+p.v*p.v)
+    let grade=std.f64.sqrt(run*run+p.fall*p.fall)
+    let incidence=(run+(p.u*sun.x+p.v*sun.y)*p.fall/run)/(grade*length)
+    (std.f64.clamp(incidence,0.0,1.0)-0.43)*light*0.67
+}
+
+// Interpolate the two measured slope normals across the projected
+// face. Station and depth below the rim stay fixed while zooming.
+// Small ledges and roughness are visual approximations below 10 m.
+priv fn strand_wall(mut g:[u32],p:StrandProfile,q:StrandProfile,a:f64,b:f64,
+        ink:u32,alpha:u32,fine:f64,day:f64) {
+    let ring=[p.top,q.top,q.toe,p.toe,p.top]
+    let s=[p.station.to_f64(),q.station.to_f64(),q.station.to_f64(),p.station.to_f64(),p.station.to_f64()]
+    let d=[0.0f64,0.0,q.fall,p.fall,0.0]
+    let top=std.num.max(0,std.f64.ceil(std.f64.min(p.top.y,q.top.y)).to_i32())
+    let bottom=std.num.min(832,std.f64.ceil(std.f64.max(p.toe.y,q.toe.y)).to_i32())
+    if bottom<=top {return}
+    let inv=1.0/(s[1]-s[0])
+    for y in top..bottom {
+        let x0=100000.0f64
+        let x1= -100000.0f64
+        let s0=0.0f64
+        let s1=0.0f64
+        let d0=0.0f64
+        let d1=0.0f64
+        for j in 0u64..4 {
+            let u=ring[j]
+            let v=ring[j+1]
+            if (u.y<=y.to_f64())==(v.y<=y.to_f64()) {continue}
+            let f=(y.to_f64()-u.y)/(v.y-u.y)
+            let x=u.x+(v.x-u.x)*f
+            let station=s[j]+(s[j+1]-s[j])*f
+            let depth=d[j]+(d[j+1]-d[j])*f
+            if x<x0 {x0=x;s0=station;d0=depth}
+            if x>x1 {x1=x;s1=station;d1=depth}
+        }
+        let left=std.num.max(0,std.f64.ceil(x0).to_i32())
+        let right=std.num.min(1280,std.f64.ceil(x1).to_i32())
+        if right<=left {continue}
+        let ds=(s1-s0)/(x1-x0)
+        let dd=(d1-d0)/(x1-x0)
+        for x in left..right {
+            let r=x.to_f64()-x0
+            let station=s0+ds*r
+            let depth=d0+dd*r
+            let t=std.f64.clamp((station-s[0])*inv,0.0,1.0)
+            let fall=p.fall+(q.fall-p.fall)*t
+            let rim=depth/fall
+            let detail=0.0f64
+            if fine>0.0 {
+                let crease=strand_noise(station*0.082,depth*0.101)
+                let ledge=strand_noise(station*0.16,depth*0.54+crease*0.09)
+                let grit=strand_noise(station*0.58+depth*0.089,depth*0.87)
+                detail=(0.79*crease+0.85*ledge+0.82*grit)*fine
+            }
+            let tone=(a+(b-a)*t+(16.0-28.0*rim+detail)*day).to_i32()
+            let k=(y*1280+x).to_u64()
+            g[k]=twilight(tint(ink,tone),g[k],alpha)
+        }
+    }
+}
+
+priv fn strand_scarp(mut g:[u32],v:LaView,l:BasinLight) {
+    if v.zoom<=0.1 || !lah_visible(v, -7670.0, -38700.0, -4375.0, -37200.0,MapPin{},20.0*v.zoom) {return}
+    let alpha=(la_101_taper((v.zoom-0.1)/0.9)*236.0).to_u32()
+    if alpha==0 {return}
+    let rock=sun_pixel(0x807366,0x0d1016,l.sky)
+    let fine=la_101_taper((v.zoom-0.74)/2.0)
+    let sun=la_ground_axes(LaView{}, -l.shift.x,l.shift.y)
+    let length=std.f64.sqrt(1.0+sun.x*sun.x+sun.y*sun.y)
+    let day=std.num.clamp(l.level,0,65536).to_f64()/65536.0
+    let prev=strand_profile(v,0)
+    for i in 1u64..STRAND_SCARP.len() {
+        let a=prev
+        let b=strand_profile(v,i)
+        prev=b
+        if b.station-a.station>20 || !grand_in(a.top,v.zoom*48.0+3.0) ||
+                a.toe.y<=a.top.y || b.toe.y<=b.top.y {continue}
+        let dx=b.toe.x-a.toe.x
+        let dy=b.toe.y-a.toe.y
+        if dx*dx+dy*dy>v.zoom*v.zoom*380.0 {continue}
+        let u=strand_light(a,sun,length,l.strength.to_f64())
+        let w=strand_light(b,sun,length,l.strength.to_f64())
+        strand_wall(mut g,a,b,u,w,rock,alpha,fine,day)
+    }
+}
