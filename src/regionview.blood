@@ -11,9 +11,11 @@ const REGION_DATA:u64=REGION_FINE+2048*1344*3
 const REGION_FILE:u64=REGION_DATA+12
 
 struct RegionView {
+    printed:RegionalPrint=RegionalPrint{}
     roof:WideYardRoof=WideYardRoof{}
     oasis:Vec<u32>=Vec.filled(0,0u32)
     wide:WideMap=WideMap{},sun:WideSun=WideSun{},relief:WideRelief=WideRelief{}
+    facets:Vec<u64>=Vec.filled(0,0u64)
     lamps:Vec<u32>=Vec.filled(0,0u32)
     urban:UrbanTraffic=UrbanTraffic{}
     events:WideEvents=WideEvents{},cars:WideCars=WideCars{}
@@ -159,7 +161,7 @@ fn region_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
     let start=if present {0i32} else {first}
     if !covered && (!old.painted || changed || reset || terrain || solar || start<old.first_row) {
         wide_field(mut old.surface,old.day,old.night,old.wide,old.sun,x,y,n,level,old.relief,old.sky_at,old.sky_light,start)
-        wide_relight_from(mut old.surface,old.relief,x,y,n,start)
+        wide_relight_field(mut old.surface,old.relief,x,y,n,start,city.ridges.base,mut old.facets)
         old.first_row=start
     }
     old.painted= !covered
@@ -242,6 +244,80 @@ fn region_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
         x,y,n,t,level,city.phase,city.cache.join)
     city.lens.overview=move old
     rain_light(mut city.lens.field,sky,city.now)
-    if present {let _=cloud_project(mut city.pixels,city.lens.field,mut city.keys,mut city.damage, city.cache.clouds.ink)}
+    if present {
+        let _=regional_print(mut city.lens.overview.printed,!changed && !reset,
+            mut city.pixels,city.lens.field,mut city.keys,mut city.damage,city.cache.clouds.ink)
+    } else {city.lens.overview.printed.valid=false}
     true
+}
+
+// Keep one unlettered, fully composited regional image. Comparing the
+// actual samples preserves traffic, tiny lights and moving shadows even
+// when the camera has been still for hours. Do not copy during a pan.
+struct RegionalPrint {
+    valid:bool=false
+    samples:Vec<u32>=Vec.filled(0,0u32)
+    sky:Vec<u32>=Vec.filled(0,0u32)
+}
+@overflow(wrap)
+priv fn print_sky_equal(a:[u32],b:[u32])->bool {
+    if a.len()!=b.len() {return false}
+    let change=0u32
+    for i in 0u64..a.len() {change=change|(a[i]^b[i])}
+    change==0
+}
+fn regional_print(mut p:RegionalPrint,stable:bool,mut pix:[u32],src:[u32],
+        mut keys:[u64],mut damage:u64,sky:[u32])->i32 {
+    if !stable || src.len()!=1280*832 || keys.len()!=patch_cells() {
+        p.valid=false
+        return cloud_project(mut pix,src,mut keys,mut damage,sky)
+    }
+    // A cold cut, a different veil or a return from the atlas needs a
+    // complete comparison. Keep the existing dense path for that frame.
+    if !p.valid || keys[0]==0 || !print_sky_equal(p.sky,sky) {
+        if p.samples.len()!=src.len() {p.samples=Vec.filled(src.len(),0u32)}
+        if p.sky.len()!=sky.len() {p.sky=Vec.filled(sky.len(),0u32)}
+        let _=std.slice.copy_from(mut p.samples[..],src)
+        if sky.len()>0 {let _=std.slice.copy_from(mut p.sky[..],sky)}
+        p.valid=true
+        return cloud_project(mut pix,src,mut keys,mut damage,sky)
+    }
+    let rows=projection_changes(mut p.samples,src,true)
+    foreground_rows(mut rows,keys)
+    cloud_groups(mut pix,src,mut keys,mut damage,rows,sky)
+}
+
+test "Wallpaper regional projection agrees on all pixels, cell keys, damage and cloud changes" {
+    let cache=RegionalPrint{}
+    let raw=Vec.filled(1280*832,0x456789u32)
+    let veil=Vec.filled(512*238,0u32)
+    let a=Vec.filled(2560*1664,0u32)
+    let b=Vec.filled(2560*1664,0u32)
+    let ka=Vec.filled(patch_cells(),0u64)
+    let kb=Vec.filled(patch_cells(),0u64)
+    let da=0u64
+    let db=0u64
+    for i in 0u64..18 {
+        if i!=4 && i!=8 && i!=17 {
+            for y in 0u64..832 {
+                let x=if i==3 {1279u64} else if i==5 {0u64} else {(i*29+y*41)%1280}
+                raw[y*1280+x]=raw[y*1280+x]^0x9832fa
+            }
+        }
+        if i==5 || i==8 {veil[512*192+337]=veil[512*192+337]^0x75641234}
+        let n=if i>=5 && i<13 {veil.len()} else {0u64}
+        if i==10 {
+            mark_foreground(mut ka,69,57)
+            mark_foreground(mut kb,69,57)
+        }
+        if i==12 {
+            for k in mut ka {k=0}
+            for k in mut kb {k=0}
+        }
+        let c=regional_print(mut cache,i!=0 && i!=14,mut a,raw,mut ka,mut da,veil[..n])
+        let d=cloud_project(mut b,raw,mut kb,mut db,veil[..n])
+        assert da==db && c==d
+        for j in 0u64..ka.len() {assert ka[j]==kb[j]}
+        for j in 0u64..a.len() {assert a[j]==b[j]}
+    }
 }

@@ -16,6 +16,8 @@ struct WideRelief {
     soil:Vec<u64>=Vec.filled(0,0u64)
     light:Vec<u64>=Vec.filled(0,0u64)
     next:Vec<u64>=Vec.filled(0,0u64)
+    beam:Vec<u64>=Vec.filled(0,0u64),pending:Vec<u64>=Vec.filled(0,0u64)
+    sky:MojaveSky=MojaveSky{},revision:u64=0
     edge:Vec<f64>=Vec.filled(0,0.0f64)
     rows:i32=0,line:i32=0,target:i64=0,target_level:i32=0,amount:u32=0
 }
@@ -232,6 +234,8 @@ fn wide_prepare(mut w:WideRelief,r:RidgeAtlas,rows:i32)->bool {
 priv fn wide_buffers(mut w:WideRelief) {
     w.light=Vec.filled(WIDE_SITES,0u64)
     w.next=Vec.filled(WIDE_SITES,0u64)
+    w.beam=Vec.filled(WIDE_SITES,0u64)
+    w.pending=Vec.filled(WIDE_SITES,0u64)
     w.edge=Vec.filled(514,0.0f64)
     // Flag boundary cells once. An entirely preserved cell costs one
     // read. A fully natural cell uses no per-corner mask decisions.
@@ -361,6 +365,7 @@ priv fn wide_stage(mut w:WideRelief,climate:[u8],ms:i64,t:VegasTime,phase:Mojave
             w.edge[at]=std.f64.max(z,h)
             if (site&WIDE_HOLD)!=0 {continue}
             let local=ridge_weather(climate,phase,i,j)
+            w.pending[k]=wide_beam(site,sun,z-h)
             let color=wide_radiance(site,local,sun,z-h,i,j,cloud,ref,detail)
             // Zero marks a preserved corner. Retain extrapolated black
             // with a tag outside the three numeric lanes.
@@ -369,6 +374,11 @@ priv fn wide_stage(mut w:WideRelief,climate:[u8],ms:i64,t:VegasTime,phase:Mojave
         }
     }
     if stop<count {w.line=stop;return false}
+    let prior=move w.beam
+    w.beam=move w.pending
+    w.pending=move prior
+    w.sky=sky
+    w.revision+=1
     let previous=move w.light
     w.light=move w.next
     w.next=move previous
@@ -471,12 +481,151 @@ fn wide_line_ground(w:WideRelief,row:[u64],base:u32,x:i32)->u32 {
     wide_result((a<<6)+(b-a)*(x&63).to_u64(),base,w.amount)
 }
 
+// Keep the horizon from the published 64-sample sweep. Two independent
+// lanes give the direct-light multiplier and the part already in the
+// coarse colour, relative to total light. Replacing the incidence with
+// a finer measurement must not cast a second shadow.
+priv fn wide_beam(site:u64,sun:MojaveSun,gap:f64)->u64 {
+    if sun.up<=0.0 || gap<= -16.0 {return 0}
+    let face=wide_face(site,sun)
+    let beam=0.78*desert_fraction(0.5+gap/32.0)
+    let scale=4096.0*roof_curve(sun.up/0.08)*beam/(0.32+0.11*desert_fraction(2.0*sun.up)+beam*face)
+    (scale+0.5).to_u64()|((scale*face+0.5).to_u64()<<32)
+}
+
+@inline
+priv fn wide_face(site:u64,sun:MojaveSun)->f64 {
+    let e=((site>>32)&255).to_f64()-128.0
+    let n=((site>>40)&255).to_f64()-128.0
+    let u=((site>>48)&255).to_f64()-128.0
+    desert_fraction((e*sun.east+n*sun.north+u*sun.up)/127.0)
+}
+
+// A mixed cell can contain a road, structure or water. Force a zero
+// correction on both sides of every shared boundary touching one.
+// The one-knot taper also keeps the native/atlas outer edge unchanged.
+@inline
+priv fn wide_clear(field:[u64],x:i32,y:i32,k:u64)->bool {
+    let mask=field[k]
+    if (x&63)==0 {mask|=field[k-1]}
+    if (y&63)==0 {
+        mask|=field[k-513]
+        if (x&63)==0 {mask|=field[k-514]}
+    }
+    (mask&(WIDE_HOLD|WIDE_MIXED))==0
+}
+
+// A completely guarded city crop does not allocate or touch the fine grid.
+priv fn wide_facet_visible(field:[u64],a:i32,b:i32,top:i32,bottom:i32)->bool {
+    for j in (top>>6)..=(bottom>>6) {
+        for i in (a>>6)..=(b>>6) {
+            if (field[(j*513+i).to_u64()]&(WIDE_HOLD|WIDE_MIXED))==0 {return true}
+        }
+    }
+    false
+}
+
+priv fn wide_facet(w:WideRelief,raw:[u8],x:i32,y:i32,pitch:i32,sun:MojaveSun)->i32 {
+    if x<=0 || y<=0 || x>=32768 || y>=21504 || sun.up<=0.0 {return 0}
+    let k=((y>>6)*513+(x>>6)).to_u64()
+    if !wide_clear(w.terrain,x,y,k) {return 0}
+    let u=(x&63).to_u64()
+    let v=(y&63).to_u64()
+    let a=w.beam[k]*(64-u)+w.beam[k+1]*u
+    let b=w.beam[k+513]*(64-u)+w.beam[k+514]*u
+    let pair=a*(64-v)+b*v
+    if pair==0 {return 0}
+    // ridge.bin stores decimetres on a 4 x 2 sample grid. Symmetric
+    // taps span one pitch. Convert gradients through the Vegas basis.
+    let p=ridge_offset(x/4,y/2)
+    let dx=(pitch/8).to_u64()*4
+    let dy=(pitch/4).to_u64()*4*RIDGE_WIDTH
+    let scale=0.1/pitch.to_f64()
+    let h=(ridge_dm(raw,p+dx)-ridge_dm(raw,p-dx)).to_f64()*scale
+    let j=(ridge_dm(raw,p+dy)-ridge_dm(raw,p-dy)).to_f64()*scale
+    let face=desert_fraction(mojave_incidence(sun,0.277079*h-0.186376*j, -0.267761*h-0.195327*j))
+    // Retain half of the broad response. Limit the change to a quarter
+    // of the existing colour on very steep, strongly lit slopes.
+    let delta=((pair&0xffffffff).to_f64()*face-(pair>>32).to_f64())/131072.0
+    std.f64.round(std.f64.clamp(delta, -64.0,64.0)).to_i32()
+}
+
+// Two sliding grids. Absolute knot and published sky identify a hit,
+// including after reverse drags and interrupted daylight sweeps.
+// At most 480 x 312 intervals per grid, independent of map extent.
+priv fn wide_facet_row(mut line:[i32],mut cache:[u64],w:WideRelief,raw:[u8],
+        first:i32,last:i32,y:i32,pitch:i32,left:MojaveSun,right:MojaveSun) {
+    let bank=if pitch==16 {512u64*320} else {0u64}
+    let at=bank+((y/pitch)%320).to_u64()*512
+    // Column low bits are in slot. Pitch and absolute row guard ring reuse.
+    let tag=(w.revision<<32)|(pitch.to_u64()<<25)|((y/pitch).to_u64()<<13)
+    for i in first..=last {
+        let x=i*pitch
+        let key=tag|((i>>9).to_u64()<<8)
+        let slot=at+(i&511).to_u64()
+        let word=cache[slot]
+        if (word>>8)!=(key>>8) {
+            let sun=mojave_sun_mix(left,right,x.to_f64()/32768.0)
+            word=key|(128+wide_facet(w,raw,x,y,pitch,sun)).to_u64()
+            cache[slot]=word
+        }
+        line[(i-first).to_u64()]=(word&255).to_i32()-128
+    }
+}
+
+struct WideBand {
+    rows:[i32;1028]=[0i32;1028],top:i32= -2,first:i32=0,pitch:i32=8
+    offset:u64=0,v:i32=0,bits:i32=3
+}
+
+priv fn wide_facet_scan(mut band:WideBand,mut cache:[u64],w:WideRelief,raw:[u8],
+        a:i32,b:i32,y:i32,sky:MojaveSky) {
+    let pitch=band.pitch
+    let row=y/pitch
+    if row!=band.top {
+        let origin=a/pitch
+        band.first=origin
+        let first=if row==band.top+1 {row+1} else {row}
+        for j in first..=(row+1) {
+            let at=(j&1).to_u64()*514
+            let gy=VALLEY_TILE_TOP+j*pitch
+            wide_facet_row(mut band.rows[at..at+514],mut cache,w,raw,origin,b/pitch+1,j*pitch,pitch,
+                ridge_sun(sky,VALLEY_TILE_LEFT,gy),ridge_sun(sky,VALLEY_TILE_RIGHT,gy))
+        }
+        band.top=row
+        band.offset=(row&1).to_u64()*514
+    }
+    band.v=(y-row*pitch)*(32/pitch)
+}
+
+@inline(always)
+priv fn wide_facet_value(band:WideBand,x:i32)->i32 {
+    let col=x>>band.bits
+    let i=(col-band.first).to_u64()
+    let u=(x&(band.pitch-1))<<(5-band.bits)
+    let a=band.offset+i
+    let b=514-band.offset+i
+    let hi=band.rows[a]*(32-u)+band.rows[a+1]*u
+    let lo=band.rows[b]*(32-u)+band.rows[b+1]*u
+    hi*(32-band.v)+lo*band.v
+}
+
+// Same ground phase on both sides of every level. The published
+// surface itself is the last (64-sample) level.
+priv fn wide_facet_scale(n:i32)->(i32,i32,i32) {
+    if n<=128 || n>=1536 {return (8,0,0)}
+    let pitch=if n<384 {8i32} else if n<768 {16i32} else {32i32}
+    let mix=wide_fraction(n,32*pitch,48*pitch).to_i32()
+    (pitch,256-mix,if pitch<32 {mix} else {0})
+}
+
 // Optional single pass for the 640 x 416 wide_field reconstruction.
 // Use the same x, y and n in 1/128-sample ticks, once on a fresh field
 // after scale blending and before weather and projection. Skip partially
 // covered pairs at the map edge so their outside weight stays exact.
 @overflow(wrap)
-fn wide_relight_from(mut dst:[u32],w:WideRelief,x:i32,y:i32,n:i32,first_row:i32) {
+fn wide_relight_field(mut dst:[u32],w:WideRelief,x:i32,y:i32,n:i32,first_row:i32,
+        raw:[u8],mut cache:Vec<u64>) {
     if w.amount==0 || dst.len()<1280*832 || n<=0 || n>REGION_FIT {return}
     let step=n*2
     let first=std.num.max(0,(-x+step-1)/step)
@@ -484,22 +633,46 @@ fn wide_relight_from(mut dst:[u32],w:WideRelief,x:i32,y:i32,n:i32,first_row:i32)
     let start=std.num.max(first_row/2,(-y+step-1)/step)
     let stop=std.num.min(416,(REGION_Y-y)/step)
     if first>=last || start>=stop {return}
-    let light=[0u64;513]
     let a=(x+first*step+n)>>7
     let b=(x+last*step-n)>>7
+    let (pitch,near_weight,far_weight)=wide_facet_scale(n)
+    let refine=(near_weight+far_weight)>0 && raw.len()==RIDGE_GRID && w.terrain.len()==WIDE_SITES &&
+        w.beam.len()==WIDE_SITES && w.revision!=0 &&
+        wide_facet_visible(w.terrain,a,b,(y+start*step+n)>>7,(y+stop*step-n)>>7)
+    if refine && cache.len()!=327680 {cache=Vec.filled(327680,0u64)}
+    let shift=if pitch==8 {3i32} else if pitch==16 {4i32} else {5i32}
+    let fine=WideBand{pitch:pitch,bits:shift}
+    let coarse=WideBand{pitch:pitch*2,bits:shift+1}
+    let light=[0u64;513]
     for j in start..stop {
         let gy=(y+j*step+n)>>7
         if !wide_line(w,mut light,a,b,gy) {continue}
+        if refine {
+            if near_weight>0 {wide_facet_scan(mut fine,mut cache,w,raw,a,b,gy,w.sky)}
+            if far_weight>0 {wide_facet_scan(mut coarse,mut cache,w,raw,a,b,gy,w.sky)}
+        }
         for i in first..last {
             let at=(j*2560+2*i).to_u64()
             let gx=(x+i*step+n)>>7
             let c=wide_line_ground(w,light,dst[at],gx)
+            if refine {
+                let delta=0i32
+                if near_weight>0 {delta=near_weight*wide_facet_value(fine,gx)}
+                if far_weight>0 {delta+=far_weight*wide_facet_value(coarse,gx)}
+                let gain=256+((delta+131072)>>18)
+                if gain!=256 {c=brighten(c,gain.to_u32())}
+            }
             dst[at]=c
             dst[at+1]=c
             dst[at+1280]=c
             dst[at+1281]=c
         }
     }
+}
+
+fn wide_relight_from(mut dst:[u32],w:WideRelief,x:i32,y:i32,n:i32,first_row:i32) {
+    let cache=Vec.filled(0,0u64)
+    wide_relight_field(mut dst,w,x,y,n,first_row,[],mut cache)
 }
 
 fn wide_relight(mut dst:[u32],w:WideRelief,x:i32,y:i32,n:i32) {

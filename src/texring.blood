@@ -85,14 +85,103 @@ fn ring_init(mut g:Ring)->bool needs {Back} {
     Back.status()==0
 }
 
+// A row bit covers 8 ASCII characters (40 pixels). Each PBO and texture
+// are a permanent pair. Plan their union of damage BEFORE copy_picture
+// clears it. A partial upload may include intact pixels but never omits an
+// erasure. Limit the number of GL commands and use one transfer for pans.
+@derive(Copy)
+struct RingBox {x:u64=0,y:u64=0,w:u64=0,h:u64=0}
+struct RingPlan {area:u64=0,n:u64=0,box:[RingBox;64]=[RingBox{};64]}
+fn ring_plan(rows:[u64])->RingPlan {
+    let plan=RingPlan{}
+    let full=2560u64*1664
+    let count=0u64
+    for m in rows {count+=std.u64.popcount(m)}
+    if count==0 || count>7600 {return plan}
+    for band in 0u64..8 {
+        let a=band*238/8
+        let b=(band+1)*238/8
+        for side in 0u64..8 {
+            let mask=0xffu64<<(side*8)
+            let bits=0u64
+            let lo=b
+            let hi=a
+            for j in a..b {
+                let row=rows[j]&mask
+                if row==0 {continue}
+                bits=bits|row
+                lo=std.num.min(lo,j)
+                hi=j+1
+            }
+            if bits==0 {continue}
+            let left=std.u64.trailing_zeros(bits)
+            let end=(side+1)*8
+            while (bits>>(end-1))==0 {end-=1}
+            let start=band_start(lo)
+            let box=RingBox{x:left*40,y:start,w:(end-left)*40,h:band_start(hi)-start}
+            plan.area+=box.w*box.h
+            plan.box[plan.n]=box
+            plan.n+=1
+        }
+    }
+    // Keep a single DMA for broad changes rather than fragmenting it.
+    if plan.area*10>full*6 {plan.n=0}
+    plan
+}
+test "Wallpaper uploads cover every dirty band even across clipped corners and dense changes" {
+    let bits=[0u64;238]
+    for phase in 0u64..32 {
+        for i in 0u64..238 {
+            bits[i]=0
+            if (phase+i)%13==0 {bits[i]=1u64<<((i*17+phase)%64)}
+        }
+        bits[0]=bits[0]|1;bits[237]=bits[237]|(1u64<<63)
+        let p=ring_plan(bits)
+        assert p.n>0 && p.n<=64 && p.area<2560*1664
+        let total=0u64
+        for i in 0u64..p.n {
+            let r=p.box[i]
+            assert r.w>0 && r.h>0 && r.x+r.w<=2560 && r.y+r.h<=1664
+            total+=r.w*r.h
+        }
+        assert total==p.area
+        for y in 0u64..238 {
+            let row=bits[y]
+            while row!=0 {
+                let x=std.u64.trailing_zeros(row)*40
+                let seen=false
+                for i in 0u64..p.n {
+                    let r=p.box[i]
+                    if x>=r.x && x+40<=r.x+r.w && band_start(y)>=r.y && band_start(y+1)<=r.y+r.h {seen=true}
+                }
+                assert seen
+                row=row&(row-1)
+            }
+        }
+    }
+    for b in mut bits {b=0xffffffffffffffff}
+    assert ring_plan(bits).n==0
+}
+
 fn update_ring_pixels(pix:[u32],mut marks:[u64],buffer:u32)->u64 needs {Back} {
     Back.unpack(0x88ec,buffer)
     defer Back.unpack(0x88ec,0)
     let addr=Back.map_region(0x88ec,0,2560*1664*4,2)
     if addr==0 {return 0}
+    let plan=ring_plan(marks)
     let len=copy_picture(addr,pix,mut marks)
     if Back.unmap(0x88ec)==0 {return 0}
-    Back.upload(0x0de1,0,0,0,2560,1664,0x80e1,0x1401,0)
+    if plan.n==0 {
+        Back.upload(0x0de1,0,0,0,2560,1664,0x80e1,0x1401,0)
+    } else {
+        // GL_UNPACK_ROW_LENGTH is already 2560. The byte offset belongs
+        // to the bound PBO, with no CPU readback or scratch allocation.
+        for i in 0u64..plan.n {
+            let q=plan.box[i]
+            Back.upload(0x0de1,0,q.x.to_i32(),q.y.to_i32(),q.w.to_i32(),q.h.to_i32(),
+                0x80e1,0x1401,(q.y*2560+q.x)*4)
+        }
+    }
     len
 }
 

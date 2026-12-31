@@ -1,6 +1,46 @@
 namespace projector
 
+// At full darkness there is no solar sweep or seasonal daylight ink.
+// Nearby views have no regional ambience. For wider views require
+// the same darkness at the regional map's own clock. The pinned survey,
+// local date (including dry pools) and occupied windows determine the
+// buildings and road plate. The worker transfers its finished depth to
+// the display thread, so keep an independent copy before timed overlays.
+struct BcnNight {
+    pose:LaView=LaView{},datum:f64=0.0,edition:u64=0,date:i32=0,windows:i32= -1,cue:i32= -1
+    ground:Vec<u32>=Vec.filled(0,0u32),depth:Vec<u16>=Vec.filled(0,0u16)
+}
+
+priv fn bcn_night_view(v:LaView,l:BasinLight,stamp:i64,colors:u64,lamps:u64)->bool {
+    if l.level!=0 || l.strength!=0 || l.shift.x!=0.0 || l.shift.y!=0.0 {return false}
+    if v.zoom>=0.95 {return true}
+    // bcr_colors uses the regional centre. When its light is zero
+    // only the fixed night palette and surveyed lamps survive the
+    // blend. Never infer the regional exposure from the local one.
+    if colors!=BCR_WORDS || lamps!=66*74 || v.zoom<0.116 {return false}
+    conditions_light(bcn_clock(stamp*10000,LaView{}),Conditions{})==0
+}
+
+priv fn bcn_night_match(c:BcnNight,v:LaView,z:f64,edition:u64,date:i32,windows:i32)->bool {
+    c.edition==edition && c.date==date && c.windows==windows && c.datum==z &&
+        c.pose.east==v.east && c.pose.north==v.north && c.pose.zoom==v.zoom &&
+        c.ground.len()==1280*832 && c.depth.len()==1280*832
+}
+
+// A cue can vary inside the ten-second solar interval. In that case
+// retain only the plate below the monument. Otherwise include the
+// monument and the lamps/trees in their original drawing order.
+priv fn bcn_night_cue(v:LaView,stamp:i64,clock:i32)->i32 {
+    if !bcn_cue_columns(v) {return 0}
+    let start=stamp*10000
+    let end=start+9999
+    if bcn_sagrada_lights(bcn_clock(start,v),start)!=clock ||
+            bcn_sagrada_lights(bcn_clock(end,v),end)!=clock {return -1}
+    clock
+}
+
 struct BcnScene {
+    night:[BcnNight;2]=[BcnNight{},BcnNight{}]
     base:Vec<u32>=Vec.filled(0,0u32),surface:Vec<u32>=Vec.filled(0,0u32),depth:Vec<u16>=Vec.filled(0,0u16)
     solid:Vec<u16>=Vec.filled(0,0u16)
     airdepth:Vec<u16>=Vec.filled(0,0u16)
@@ -66,28 +106,64 @@ fn bcn_still(mut frame:BcnScene,raw:[u8],v:LaView,ms:i64,ref_z:f64,area:[u32],la
         // shadows after a rewind to the same UTC instant.
         let sun=bcn_clock(stamp*10000,v)
         let l=basin_light(sun,Conditions{})
-        // Opaque walls and roofs replace every covered sample. Draw them
-        // into the free surface first to skip rays hidden by those columns.
-        // A separate depth plane keeps streets and cast shadows unchanged.
-        if frame.solid.len()==0 {frame.solid=Vec.filled(1280*832,0u16)}
-        bcn_buildings(mut frame.surface,mut frame.solid,raw,land,v,l,ref_z,false)
-        bcn_terrain(mut frame.base,frame.solid,land,v,sun,l,ref_z,area,lamps)
-        for k in 0u64..frame.depth.len() {frame.depth[k]=0}
-        bcn_streets(mut frame.base,frame.depth,raw,land,v,l,ref_z)
-        bcn_port_ground(mut frame.base,frame.depth,land,v,l,ref_z)
-        bcn_placa_ground(mut frame.base,frame.depth,land,v,l,ref_z,sun)
-        bcn_rengle_ground(mut frame.base,mut frame.depth,land,v,l,ref_z,sun)
-        bcn_buildings(mut frame.base,mut frame.depth,raw,land,v,l,ref_z,true)
-        bcn_sagrada_shadow(mut frame.depth,site,l,sun)
-        bcn_tram_shadow(mut frame.depth,v,l,ref_z)
-        la_building_light(mut frame.base,mut frame.depth,l)
-        bcn_place_bodies(mut frame)
+        // The fade between district and region requests both the
+        // fixed survey camera and a local camera in one frame. Give
+        // them separate storage so neither evicts the other.
+        let slot=if v.zoom==bcn_survey().zoom {1u64} else {0u64}
+        let night=bcn_night_view(v,l,stamp,area.len(),lamps.len())
+        if (!night || v.zoom>=0.18) && frame.night[1].ground.len()!=0 {frame.night[1]=BcnNight{}}
+        let date=sun.year*10000+sun.month*100+sun.day
+        let cue=if night {bcn_night_cue(v,stamp,clock)} else { -1i32}
+        let reuse=night && frame.night[slot].cue==cue && bcn_night_match(frame.night[slot],v,ref_z,raw.len(),date,l.windows)
+        if reuse {
+            let _=std.slice.copy_from(mut frame.base[..],frame.night[slot].ground)
+            let _=std.slice.copy_from(mut frame.depth[..],frame.night[slot].depth)
+        } else {
+            // Opaque walls and roofs replace every covered sample. Draw them
+            // into the free surface first to skip rays hidden by those columns.
+            // A separate depth plane keeps streets and cast shadows unchanged.
+            if frame.solid.len()==0 {frame.solid=Vec.filled(1280*832,0u16)}
+            bcn_buildings(mut frame.surface,mut frame.solid,raw,land,v,l,ref_z,false)
+            bcn_terrain(mut frame.base,frame.solid,land,v,sun,l,ref_z,area,lamps)
+            for k in 0u64..frame.depth.len() {frame.depth[k]=0}
+            bcn_streets(mut frame.base,frame.depth,raw,land,v,l,ref_z)
+            bcn_port_ground(mut frame.base,frame.depth,land,v,l,ref_z)
+            bcn_placa_ground(mut frame.base,frame.depth,land,v,l,ref_z,sun)
+            bcn_rengle_ground(mut frame.base,mut frame.depth,land,v,l,ref_z,sun)
+            bcn_buildings(mut frame.base,mut frame.depth,raw,land,v,l,ref_z,true)
+            bcn_sagrada_shadow(mut frame.depth,site,l,sun)
+            bcn_tram_shadow(mut frame.depth,v,l,ref_z)
+            la_building_light(mut frame.base,mut frame.depth,l)
+            bcn_place_bodies(mut frame)
+        }
         // Scheduled lamps keep their exact second and millisecond. Their
         // intensity already participates in the cache key above.
         let monument=sun
         monument.second=t.second
-        bcn_sagrada(mut frame.base,mut frame.depth,site,l,ms,monument)
-        bcn_points(mut frame.base,frame.depth,raw,land,v,l,ref_z)
+        if !reuse && cue>=0 {
+            bcn_sagrada(mut frame.base,mut frame.depth,site,l,ms,monument)
+            bcn_points(mut frame.base,frame.depth,raw,land,v,l,ref_z)
+        }
+        if !reuse {
+            if night {
+                if frame.night[slot].ground.len()==0 {
+                    frame.night[slot].ground=Vec.filled(1280*832,0u32)
+                    frame.night[slot].depth=Vec.filled(1280*832,0u16)
+                }
+                frame.night[slot].cue=cue
+                frame.night[slot].pose=v
+                frame.night[slot].datum=ref_z
+                frame.night[slot].edition=raw.len()
+                frame.night[slot].date=date
+                frame.night[slot].windows=l.windows
+                let _=std.slice.copy_from(mut frame.night[slot].ground[..],frame.base)
+                let _=std.slice.copy_from(mut frame.night[slot].depth[..],frame.depth)
+            } else if frame.night[slot].ground.len()!=0 {frame.night[slot]=BcnNight{}}
+        }
+        if cue<0 {
+            bcn_sagrada(mut frame.base,mut frame.depth,site,l,ms,monument)
+            bcn_points(mut frame.base,frame.depth,raw,land,v,l,ref_z)
+        }
         bcn_beach(mut frame.base,frame.depth,land,v,l,ref_z,sun)
         if raw.len()>=BCN2_BYTES {
             bcn_harbor(mut frame.base,frame.depth,land,v,l,ref_z,sun,harbor)
@@ -131,4 +207,47 @@ fn bcn_motion(mut out:[u32],depth:[u16],airdepth:[u16],raw:[u8],v:LaView,ms:i64,
     let bus=bcn_bus_start(raw)
     bcn_transit(mut out,depth,v,l,ms,t,raw[bus..bus+950],land,ref_z)
     bcn_tram(mut out,depth,v,l,ref_z,t,ms)
+}
+
+test "Barcelona night plate separates date, window lights, survey and exact camera from timed overlays" {
+    let v=LaView{east:37.5,north:815.0,zoom:1.0}
+    let black=BasinLight{level:0}
+    assert bcn_night_view(v,black,0,0,0)
+    assert !bcn_night_view(LaView{zoom:0.94999},black,0,0,0)
+    assert !bcn_night_view(v,BasinLight{level:1},0,0,0)
+    assert !bcn_night_view(v,BasinLight{level:0,strength:1},0,0,0)
+    assert !bcn_night_view(v,BasinLight{level:0,shift:MapPin{x:0.01}},0,0,0)
+    let c=BcnNight{pose:v,datum:9.5,edition:BCN3_BYTES,date:20261229,windows:47,
+        ground:Vec.filled(1280*832,0u32),depth:Vec.filled(1280*832,0u16)}
+    assert bcn_night_match(c,v,9.5,BCN3_BYTES,20261229,47)
+    assert !bcn_night_match(c,v,9.5,BCN3_BYTES,20261230,47)
+    assert !bcn_night_match(c,v,9.5,BCN3_BYTES,20261229,48)
+    assert !bcn_night_match(c,v,9.5,BCN2_BYTES,20261229,47)
+    assert !bcn_night_match(c,v,9.4999,BCN3_BYTES,20261229,47)
+    let moved=v
+    moved.east+=0.0001
+    assert !bcn_night_match(c,moved,9.5,BCN3_BYTES,20261229,47)
+}
+
+test "Barcelona stores the layer below the basilica throughout a timed lamp fade" {
+    let v=LaView{east:SAG_E,north:SAG_N,zoom:1.0}
+    let start=1798491590000i64
+    for delta in [0i64,5020,7500,9860,9999] {
+        let ms=start+delta
+        let clock=bcn_sagrada_lights(bcn_clock(ms,v),ms)
+        assert bcn_night_cue(v,ms/10000,clock)== -1
+    }
+    assert bcn_night_cue(v,start/10000+1,0)==0
+}
+
+test "Barcelona regional ambience is reusable only with the full lamp map and separate night exposure" {
+    let v=LaView{east:150.0,north:790.0,zoom:0.285}
+    let off=BasinLight{level:0}
+    let midnight=179849880i64
+    let noon=midnight-4320
+    assert bcn_night_view(v,off,midnight,BCR_WORDS,66*74)
+    assert !bcn_night_view(v,off,noon,BCR_WORDS,66*74)
+    assert !bcn_night_view(v,off,midnight,0,66*74)
+    assert !bcn_night_view(v,off,midnight,BCR_WORDS,0)
+    assert !bcn_night_view(v,BasinLight{level:1},midnight,BCR_WORDS,66*74)
 }

@@ -10,6 +10,7 @@ const TRAVEL_NORTH:i32=12*26+15
 const TRAVEL_FREMONT:i32=11*26+14
 const TRAVEL_MANTIS:i32=11*26+15
 struct TravelPage {
+    filter:TravelFilter=TravelFilter{}
     shadow:TravelLight=TravelLight{}
     cells:Vec<u32>=Vec.filled(0,0u32),scale:i32=0
     touched:i64=0,changed:i64=0,first:i64=0,light:i32= -1
@@ -192,6 +193,12 @@ priv fn travel_pair(raw:[u32],k:u64,x:RegionTap)->u64 {
 
 @overflow(wrap)
 fn travel_blit(mut dst:[u32],raw:[u32],s:i32,u:TravelCut,v:TravelCut,n:i32,amount:u32) {
+    travel_resample(mut dst,raw,s,u,v,n,amount,1280,0)
+}
+
+@overflow(wrap)
+priv fn travel_resample(mut dst:[u32],raw:[u32],s:i32,u:TravelCut,v:TravelCut,n:i32,amount:u32,
+        pitch:i32,offset:i32) {
     let cols=1280/s
     let rows=832/s
     let step=s*128
@@ -199,12 +206,12 @@ fn travel_blit(mut dst:[u32],raw:[u32],s:i32,u:TravelCut,v:TravelCut,n:i32,amoun
     for i in u.a..u.b {table[i.to_u64()]=region_tap(u.at+(i-u.a)*n,n,step,cols,1)}
     for j in v.a..v.b {
         let y=region_tap(v.at+(j-v.a)*n,n,step,rows,cols)
-        let at=(1280*j).to_u64()
+        let at=(pitch*j+u.a-offset).to_u64()
         for i in u.a.to_u64()..u.b.to_u64() {
             let x=table[i]
             let c=region_mix(travel_pair(raw,y.a,x),travel_pair(raw,y.b,x),y.k)
-            let final=if amount>=256 {c} else {region_mix(zoom_pack(dst[at+i]),c,amount.to_u64())}
-            dst[at+i]=region_rgb(final)
+            let final=if amount>=256 {c} else {region_mix(zoom_pack(dst[at+(i-u.a.to_u64())]),c,amount.to_u64())}
+            dst[at+(i-u.a.to_u64())]=region_rgb(final)
         }
     }
 }
@@ -290,7 +297,14 @@ fn travel_capture(mut city:WindowCity,mut a:TravelAtlas,id:i32,u:TravelCut,v:Tra
     // ordinary page stays private until its neighbours are ready too.
     if a.pages[k].scale==0 {a.pages[k].first=if owner==1 { -12i64} else {0}}
     travel_size(mut a,id,s)
+    if owner==1 && s==1 && city.cache.plain {
+        travel_strip(mut a.pages[k],city.view,u,v,city.lens.width,a.serial)
+        travel_captured(mut a,k,level)
+        return true
+    }
+    if owner==1 {a.pages[k].filter.serial= -1;a.pages[k].filter.n=0}
     if city.cache.plain {travel_reduce(mut a.pages[k].cells,city.view,s)}
+    else if s==1 {travel_detail(mut a.pages[k].cells,city.view,city.lens.rgb,city.lens.marks)}
     else {travel_reduce(mut a.pages[k].cells,city.lens.rgb,s)}
     travel_captured(mut a,k,level)
     true
@@ -422,8 +436,8 @@ fn travel_details(mut dst:[u32],mut a:TravelAtlas,cols:[TravelCut],rows:[TravelC
         let light=std.i32.abs(level-page.light)
         let weight=(detail*wide_fraction(age,0,12)*(256-wide_fraction(light,0,5))+32768)>>16
         if weight==0 {continue}
-        if page.scale==1 && heads.len()!=0 {
-            travel_signal_blit(mut dst,mut a.pages[k].cells,cols[k%26],rows[k/26],n,weight,mut heads,join)
+        if page.scale==1 {
+            travel_filtered_page(mut dst,mut a.pages[k],cols[k%26],rows[k/26],n,weight,mut heads,join)
         } else {travel_blit(mut dst,page.cells,page.scale,cols[k%26],rows[k/26],n,weight)}
     }
 }
@@ -442,4 +456,157 @@ test "Near camera presents new neighbours on one frame while protecting the live
     a.pages[54].scale=1
     travel_publish(mut a,224)
     assert a.pages[54].first==2 && a.pages[55].first==2
+}
+
+// At scale one lens_rgb replicates one base colour into each 2x2 square.
+// Only foreground writes can change that average. Visit the union of both
+// scanlines' marked groups, including the first and last clipped bands.
+@overflow(wrap)
+fn travel_detail(mut dst:[u32],base:[u32],raw:[u32],marks:[u64]) {
+    if base.len()!=1280*832 || raw.len()!=2560*1664 || marks.len()!=patch_cells() || dst.len()!=1280*832 {
+        travel_reduce(mut dst,raw,1)
+        return
+    }
+    lens_copy(mut dst,0,base,0,1280*832)
+    let first=patch_rows()
+    for j in 0u64..832 {
+        let bits=marks[first+(2*j+1)/7]|marks[first+(2*j+2)/7]
+        while bits!=0 {
+            let group=std.u64.trailing_zeros(bits)
+            bits=bits&(bits-1)
+            let left=group*20
+            for i in left..left+20 {
+                let k=j*5120+2*i
+                let q=(zoom_pack(raw[k])+zoom_pack(raw[k+1])+zoom_pack(raw[k+2560])+
+                       zoom_pack(raw[k+2561])+0x200020002u64)>>2
+                dst[j*1280+i]=region_rgb(q)
+            }
+        }
+    }
+}
+
+// Keep one filtered copy of the live Strip at the last fixed camera.
+// The raw page remains authoritative. A moving camera only needs that
+// page and uses the regular resampler, without building a second copy.
+fn travel_strip(mut page:TravelPage,src:[u32],u:TravelCut,v:TravelCut,n:i32,serial:i64) {
+    let stable=page.filter.n==n && travel_same_cut(page.filter.x,u) && travel_same_cut(page.filter.y,v)
+    if !stable {
+        page.filter.n=n;page.filter.x=u;page.filter.y=v
+        page.filter.serial= -1
+        let _=std.slice.copy_from(mut page.cells[..],src)
+        return
+    }
+    let w=u.b-u.a
+    let size=(w*(v.b-v.a)).to_u64()
+    if page.filter.serial<0 || page.filter.pixels.len()<size {
+        let _=std.slice.copy_from(mut page.cells[..],src)
+        if page.filter.pixels.len()<size {page.filter.pixels=Vec.filled(size,0u32)}
+        travel_resample(mut page.filter.pixels,src,1,u,v,n,256,w,w*v.a+u.a)
+    } else {
+        strip_changes(mut page.filter.pixels,mut page.cells,src,u,v,n)
+    }
+    page.filter.serial=serial
+}
+
+// The two horizontal taps can lie in different groups, and a single
+// source row can feed two output rows. Account for both, including taps
+// clamped against the final column. Preserve both rounds of interpolation.
+@overflow(wrap)
+priv fn strip_changes(mut filtered:[u32],mut prior:[u32],src:[u32],u:TravelCut,v:TravelCut,n:i32) {
+    let rows=[0u64;832]
+    let any=0u64
+    for j in 0u64..832 {
+        let bits=0u64
+        for g in 0u64..64 {
+            let i=j*1280+g*20
+            if changed_group(prior,i,src,i) {
+                let _=std.slice.copy_from(mut prior[i..i+20],src[i..i+20])
+                bits=bits|(1u64<<g)
+            }
+        }
+        rows[j]=bits
+        any=any|bits
+    }
+    if any==0 {return}
+    let w=u.b-u.a
+    let table=[RegionTap{};1280]
+    let left=[1280u64;64]
+    let right=[0u64;64]
+    let visible=0u64
+    for i in 0..w {
+        let x=region_tap(u.at+i*n,n,128,1280,1)
+        let k=i.to_u64()
+        table[k]=x
+        let a=x.a/20
+        let b=x.b/20
+        visible=visible|(1u64<<a)|(1u64<<b)
+        left[a]=std.num.min(left[a],k)
+        left[b]=std.num.min(left[b],k)
+        right[a]=k+1
+        right[b]=k+1
+    }
+    for j in 0..v.b-v.a {
+        let y=region_tap(v.at+j*n,n,128,832,1280)
+        let bits=(rows[y.a/1280]|rows[y.b/1280])&visible
+        let out=(w*j).to_u64()
+        while bits!=0 {
+            let g=std.u64.trailing_zeros(bits)
+            bits=bits&(bits-1)
+            for i in left[g]..right[g] {
+                let x=table[i]
+                filtered[out+i]=region_rgb(region_mix(travel_pair(src,y.a,x),travel_pair(src,y.b,x),y.k))
+            }
+        }
+    }
+}
+
+fn strip_blit(mut dst:[u32],page:TravelPage,u:TravelCut,v:TravelCut,n:i32) {
+    let f=page.filter
+    if page.scale!=1 || f.serial<0 || f.serial!=page.changed || f.n!=n ||
+            !travel_same_cut(f.x,u) || !travel_same_cut(f.y,v) {
+        travel_blit(mut dst,page.cells,page.scale,u,v,n,256)
+        return
+    }
+    let width=(u.b-u.a).to_u64()
+    for j in v.a..v.b {
+        let src=(j-v.a).to_u64()*width
+        let at=(1280*j+u.a).to_u64()
+        let _=std.slice.copy_from(mut dst[at..at+width],f.pixels[src..src+width])
+    }
+}
+
+test "Filtered Strip matches full draws through clipped taps, recapture, motion and reversals" {
+    let p=TravelPage{cells:Vec.filled(1280*832,0u32),scale:1}
+    let raw=Vec.filled(1280*832,0xf023506bu32)
+    let ref=Vec.filled(1280*832,0u32)
+    let actual=Vec.filled(1280*832,0u32)
+    let tick=0i64
+    for n in [129i32,160,172,192,250,172] {
+        let u=TravelCut{a:9,b:9+1280*128/n,at: -40}
+        let v=TravelCut{a:5,b:5+832*128/n,at: -53}
+        for i in 0u64..11 {
+            tick+=1
+            if i==5 {u.at+=174;v.at+=163}
+            if i==7 {u.at-=174;v.at-=163}
+            if i==9 {p.filter.serial= -1}
+            if i==3 {
+                for k in 0u64..raw.len() {raw[k]=raw[k]^(k*313).to_u32()}
+            } else if i!=4 {
+                for y in 0u64..832 {
+                    for x in [0u64,19,20,21,(y*309+i*167)%1280,1278,1279] {
+                        let k=1280*y+x
+                        raw[k]=raw[k]^((k*31+tick.to_u64())&0xffffff).to_u32()
+                    }
+                }
+            }
+            travel_strip(mut p,raw,u,v,n,tick)
+            p.changed=tick
+            strip_blit(mut actual,p,u,v,n)
+            travel_blit(mut ref,raw,1,u,v,n,256)
+            for k in 0u64..raw.len() {
+                assert p.cells[k]==raw[k]
+                assert actual[k]==ref[k]
+            }
+        }
+    }
 }

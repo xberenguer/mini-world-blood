@@ -14,7 +14,8 @@ extern service Monitor {
 }
 struct Pacing {
     read:i64=0, first:i64=0, last:i64=0, shown:i32=0, drops:i32=0,
-    gaps:i32=0, worst:i64=0, count:i32=0, logged:bool=false, accessor:u64=0
+    gaps:i32=0, worst:i64=0, count:i32=0, logged:bool=false, accessor:u64=0,
+    next_sample:i64=0, warm:bool=false
 }
 priv fn record_presentation(mut stats:Pacing,result:i32,now:i64) {
     if stats.accessor!=0 {
@@ -31,8 +32,19 @@ priv fn record_presentation(mut stats:Pacing,result:i32,now:i64) {
     stats.shown=stats.shown+1
     stats.last=now
 }
+// Repeat the startup measurement once, after 1,800 display ticks.
+// A launch delay or a quiet hour between windows is not a dropped
+// frame. Begin the second sample with a clean presentation history.
+// Standalone samples such as the first fountain show remain one-shot.
+priv fn presentation_window(mut stats:Pacing,counter:i64)->bool {
+    if !stats.logged {return true}
+    if stats.next_sample<=0 || counter<stats.next_sample {return false}
+    stats=Pacing{warm:true}
+    true
+}
+
 fn record_frame(mut stats:Pacing,clock:u64,counter:i64) needs {Monitor,std.sys.Stdio} {
-    if stats.logged {return}
+    if !presentation_window(mut stats,counter) {return}
     if stats.count==0 {
         stats.read=counter
         stats.accessor=Monitor.lookup(0,c"gdk_frame_timings_get_result")
@@ -49,6 +61,7 @@ fn record_frame(mut stats:Pacing,clock:u64,counter:i64) needs {Monitor,std.sys.S
     }
     if stats.count>=360 {
         stats.logged=true
+        if stats.warm {std.sys.Stdio.eprintln("GDK second sample after startup")}
         let duration=stats.last-stats.first
         if duration>0 {
             let fps=(stats.shown-1).to_i64()*100000000/duration
@@ -76,4 +89,24 @@ test "GDK result excludes unpresented frames and counts only confirmed discards"
     assert s.drops==1 && s.shown==0
     record_presentation(mut s,6,500)
     assert s.drops==1 && s.shown==1 && s.first==500 && s.last==500
+}
+
+test "GDK reports startup and a single independent warm sample" {
+    let s=Pacing{next_sample:2000}
+    assert presentation_window(mut s,200)
+    record_presentation(mut s,0,11)
+    record_presentation(mut s,0,40011)
+    assert s.shown==2 && s.gaps==1
+    s.count=360
+    s.logged=true
+    assert !presentation_window(mut s,1999)
+    assert s.shown==2 && !s.warm
+    assert presentation_window(mut s,2003)
+    assert s.warm && s.count==0 && s.read==0 && s.worst==0
+    record_presentation(mut s,0,9000000)
+    assert s.shown==1 && s.gaps==0 && s.first==9000000
+    s.logged=true
+    assert !presentation_window(mut s,999999)
+    let show=Pacing{logged:true}
+    assert !presentation_window(mut show,999999)
 }

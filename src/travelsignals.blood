@@ -92,6 +92,32 @@ priv fn travel_aspect(base:u32,s:TravelSignal,weight:u32)->u32 {
 // so even overlapping halos leave the retained background byte-exact.
 fn travel_signal_blit(mut dst:[u32],mut raw:[u32],u:TravelCut,v:TravelCut,n:i32,
         amount:u32,mut heads:[TravelSignal],weight:u32) {
+    let direct=TravelFilter{}
+    travel_lit_page(mut dst,mut raw,u,v,n,amount,mut heads,weight,mut direct,-1)
+}
+
+struct TravelFilter {
+    x:TravelCut=TravelCut{},y:TravelCut=TravelCut{},n:i32=0,serial:i64= -1
+    ink:Vec<u64>=Vec.with_capacity<u64>(0),pixels:Vec<u32>=Vec.with_capacity<u32>(0)
+}
+
+priv fn travel_same_cut(u:TravelCut,v:TravelCut)->bool {
+    u.a==v.a && u.b==v.b && u.at==v.at && u.pan==v.pan
+}
+priv fn travel_filtered_page(mut dst:[u32],mut p:TravelPage,u:TravelCut,v:TravelCut,n:i32,
+        amount:u32,mut heads:[TravelSignal],weight:u32) {
+    if u.a>=u.b || v.a>=v.b {return}
+    travel_lit_page(mut dst,mut p.cells,u,v,n,amount,mut heads,weight,mut p.filter,p.changed)
+}
+
+// Keep the filtered RGB only for retained native pages. A pan never fills
+// a cache. A new capture invalidates every tap. Record the ordered, exact
+// signal writes including overlaps, so no traffic phase can stick.
+priv fn travel_lit_page(mut dst:[u32],mut raw:[u32],u:TravelCut,v:TravelCut,n:i32,
+        amount:u32,mut heads:[TravelSignal],weight:u32,mut f:TravelFilter,serial:i64) {
+    let stable=serial>=0 && f.n==n && travel_same_cut(f.x,u) && travel_same_cut(f.y,v)
+    let hit=stable && f.serial==serial
+    let used=0u64
     let x0=VALLEY_TILE_LEFT+u.pan/2
     let y0=VALLEY_TILE_TOP+v.pan/2
     for i in 0u64..heads.len() {
@@ -102,12 +128,81 @@ fn travel_signal_blit(mut dst:[u32],mut raw:[u32],u:TravelCut,v:TravelCut,n:i32,
         let k=(1280*y+x).to_u64()
         heads[i].saved=raw[k]
         raw[k]=travel_aspect(raw[k],s,weight)
+        if stable {
+            let entry=(k<<32)|raw[k].to_u64()
+            if used==f.ink.len() {hit=false;f.ink.push(entry)}
+            else if f.ink[used]!=entry {hit=false;f.ink[used]=entry}
+            used+=1
+        }
     }
-    travel_blit(mut dst,raw,1,u,v,n,amount)
+    if !stable {
+        f.serial= -1
+        f.x=u;f.y=v;f.n=n
+        travel_blit(mut dst,raw,1,u,v,n,amount)
+    } else {
+        if used<f.ink.len() {hit=false;f.ink.truncate(used)}
+        let width=u.b-u.a
+        let size=(width*(v.b-v.a)).to_u64()
+        if !hit {
+            if f.pixels.len()<size {f.pixels=Vec.filled(size,0u32)}
+            travel_resample(mut f.pixels,raw,1,u,v,n,256,width,width*v.a+u.a)
+            f.serial=serial
+        }
+        // The ground and exposure may have changed independently. Always
+        // blend against this frame, using the same packed-channel rounding.
+        for j in v.a..v.b {
+            let a=(1280*j+u.a).to_u64()
+            let b=(width*(j-v.a)).to_u64()
+            if amount>=256 {copy_pixels(mut dst,a,f.pixels,b,width.to_u64())}
+            else {
+                // Each lane uses the same 8-bit weight and half-up
+                // rounding as region_mix. Leave the short tail scalar.
+                let groups=width.to_u64()/4
+                let weight4=std.simd.u32x4.splat(amount)
+                for j4 in 0u64..groups {
+                    let i=4*j4
+                    let source=std.simd.u32x4.load_slice(f.pixels,b+i)
+                    let below=std.simd.u32x4.load_slice(dst,a+i)
+                    std.simd.u32x4.store_slice(twilight_four(source,below,weight4),mut dst,a+i)
+                }
+                for i in groups*4..width.to_u64() {
+                    dst[a+i]=region_rgb(region_mix(zoom_pack(dst[a+i]),zoom_pack(f.pixels[b+i]),amount.to_u64()))
+                }
+            }
+        }
+    }
     for i in 0u64..heads.len() {
         let s=heads[heads.len()-1-i]
         let x=s.x-x0
         let y=s.y-y0
         if x>=0 && x<1280 && y>=0 && y<832 {raw[(1280*y+x).to_u64()]=s.saved}
+    }
+}
+
+test "Wallpaper tiles match full filtering across lights, overlap, fade, recapture and reversal" {
+    let p=TravelPage{cells:Vec.filled(1280*832,0x7890abu32),scale:1,changed:1}
+    let live=Vec.filled(1280*832,0u32)
+    let ref=Vec.filled(1280*832,0u32)
+    let u=TravelCut{a:18,b:174,at:370}
+    let v=TravelCut{a:24,b:281,at:552}
+    let s=TravelSignal{x:VALLEY_TILE_LEFT+17,y:VALLEY_TILE_TOP+39,hue:0xff1111,prior:0x339944,power:180,face:true}
+    let heads=[s,s]
+    for i in 0u64..19 {
+        let n=if i>15 {151i32} else {172i32}
+        if i==4 {heads[1].hue=0x44ffaa}
+        if i==8 {p.changed=2;p.cells[1280*35+48]=0xffffff}
+        if i==12 {u.at+=460}
+        if i==14 {u.at-=460}
+        let count=if i==6 || i==7 {0u64} else if i==10 {1u64} else {2u64}
+        let weight=if i>=9 {112u32} else {0u32}
+        let alpha=if i%2==0 {256u32} else {215u32}
+        for k in 0u64..live.len() {
+            live[k]=(i*13+k).to_u32()
+            ref[k]=live[k]
+        }
+        travel_filtered_page(mut live,mut p,u,v,n,alpha,mut heads[..count],weight)
+        travel_signal_blit(mut ref,mut p.cells,u,v,n,alpha,mut heads[..count],weight)
+        assert p.cells[1280*39+17]==0x7890ab
+        for k in 0u64..live.len() {assert live[k]==ref[k]}
     }
 }

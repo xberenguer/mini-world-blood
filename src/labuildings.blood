@@ -172,8 +172,8 @@ priv fn lab_material(d:[u8],roofs:[u8],at:u64,v:LaView,l:BasinLight)->LabBody {
 // The union is marked once even for adjacent wings and nested terraces.
 @inline
 priv fn lab_cast_span(mut depth:[u16],x:i32,a:f64,b:f64) {
-    let start=std.f64.ceil(std.f64.clamp(std.f64.min(a,b),0.0,832.0)).to_i32()
-    let end=std.f64.ceil(std.f64.clamp(std.f64.max(a,b),0.0,832.0)).to_i32()
+    let start=std.f64.ceil(std.f64.clamp(if a<b {a} else {b},0.0,832.0)).to_i32()
+    let end=std.f64.ceil(std.f64.clamp(if a<b {b} else {a},0.0,832.0)).to_i32()
     for y in start..end {depth[(y*1280+x).to_u64()]=65535}
 }
 
@@ -181,11 +181,13 @@ priv fn lab_cast(mut depth:[u16],a:MapPin,b:MapPin,shift:MapPin) {
     let dx=b.x-a.x
     let dy=b.y-a.y
     if dx*shift.y>=dy*shift.x {return}
-    let left=std.f64.min(a.x,b.x)+std.f64.min(0.0,shift.x)
-    let right=std.f64.max(a.x,b.x)+std.f64.max(0.0,shift.x)
+    let min_x=if a.x<b.x {a.x} else {b.x}
+    let max_x=if a.x<b.x {b.x} else {a.x}
+    let left=min_x+(if shift.x<0.0 {shift.x} else {0.0})
+    let right=max_x+(if shift.x>0.0 {shift.x} else {0.0})
     if left>=1280.0 || right<=0.0 {return}
-    let x0=std.f64.ceil(std.f64.max(left,0.0)).to_i32()
-    let x1=std.f64.ceil(std.f64.min(right,1280.0)).to_i32()
+    let x0=std.f64.ceil(if left>0.0 {left} else {0.0}).to_i32()
+    let x1=std.f64.ceil(if right<1280.0 {right} else {1280.0}).to_i32()
     if std.f64.abs(dx)<0.0000001 {
         if std.f64.abs(shift.x)<0.0000001 {return}
         for x in x0..x1 {
@@ -196,17 +198,26 @@ priv fn lab_cast(mut depth:[u16],a:MapPin,b:MapPin,shift:MapPin) {
     }
     let slope=dy/dx
     let rise=shift.y-slope*shift.x
-    for x in x0..x1 {
-        let y=a.y+(x.to_f64()-a.x)*slope
-        if std.f64.abs(shift.x)<0.0000001 {
+    if std.f64.abs(shift.x)<0.0000001 {
+        for x in x0..x1 {
+            let y=a.y+(x.to_f64()-a.x)*slope
             lab_cast_span(mut depth,x,y,y+rise)
-        } else {
-            let u=(x.to_f64()-a.x)/shift.x
-            let w=(x.to_f64()-b.x)/shift.x
-            let lo=std.f64.max(0.0,std.f64.min(u,w))
-            let hi=std.f64.min(1.0,std.f64.max(u,w))
-            if lo<hi {lab_cast_span(mut depth,x,y+rise*lo,y+rise*hi)}
         }
+        return
+    }
+    // The two sweep parameters share a denominator. Its sign fixes
+    // their order for the whole edge. Keep the divisions and the
+    // original evaluation order at integer column and row boundaries.
+    let enter=if shift.x>0.0 {max_x} else {min_x}
+    let leave=if shift.x>0.0 {min_x} else {max_x}
+    for x in x0..x1 {
+        let col=x.to_f64()
+        let y=a.y+(col-a.x)*slope
+        let u=(col-enter)/shift.x
+        let w=(col-leave)/shift.x
+        let lo=if u>0.0 {u} else {0.0}
+        let hi=if w<1.0 {w} else {1.0}
+        if lo<hi {lab_cast_span(mut depth,x,y+rise*lo,y+rise*hi)}
     }
 }
 
@@ -858,4 +869,25 @@ test "LA civic projection observes foreground depth, cornices and the lower terr
     assert scene[at]!=0x383736 && depth[at]==74
     assert scene[at+1]==0x383736 && scene[at+2]==0x383736 && scene[at+3]==0x383736
     assert scene[at+1280*19]==0x383736
+}
+
+test "Swept columns retain winding, half-open bounds and subpixel edges in both directions" {
+    let grid=Vec.filled(1280*832,0u16)
+    let a=MapPin{x:10.0,y:10.0}
+    let b=MapPin{x:14.0,y:14.0}
+    // x=10 has zero overlap. At x=12 the high end is exactly 12.
+    lab_cast(mut grid,a,b,MapPin{x:2.0,y: -2.0})
+    for y in 0u64..18 {
+        for x in 0u64..18 {
+            let lo=if x<12 {20-x} else {x-4}
+            let hi=if x<14 {x} else {28-x}
+            assert (grid[y*1280+x]==65535)==(x>10 && x<16 && y>=lo && y<hi)
+        }
+    }
+    let other=Vec.filled(1280*832,0u16)
+    lab_cast(mut other,MapPin{x:16.0,y:12.0},MapPin{x:12.0,y:8.0},MapPin{x: -2.0,y:2.0})
+    for i in 0u64..grid.len() {assert grid[i]==other[i]}
+    lab_cast(mut grid,MapPin{x: -0.25,y:24.5},MapPin{x:3.25,y:24.5},MapPin{x:0.0,y: -1.5})
+    assert grid[23*1280]==65535 && grid[24*1280+3]==65535
+    assert grid[24*1280+4]==0 && grid[25*1280]==0 && grid[22*1280]==0
 }

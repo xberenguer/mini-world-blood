@@ -257,8 +257,11 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     let before=settled(sky)
     let changed=0i64
     let effective=before
-    let stats=Pacing{}
     let tick=Back.frame(clock)
+    let pace=WallpaperPace{enabled:(std.sys.Env.var("MINI_WORLD_PACING") ?? "full")=="adaptive"}
+    let burst=wallpaper_cores(pace.enabled)
+    defer {if burst.active {let _=Edge.schedule(0,128,burst.home)}}
+    let stats=Pacing{next_sample:tick+1800}
     let logged=false
     let overflight=false
     let next_sample=wall+2000
@@ -295,12 +298,25 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     while Back.visible(window)!=0 && Back.valid(monitor)!=0 {
         let _=Back.pump(0,1)
         let counter=Back.frame(clock)
-        if counter==tick {continue}
-        tick=counter
-        record_frame(mut stats,clock,counter)
+        // Wake between frames on the first queued gesture after a rest.
+        // Process subsequent updates once per display tick, coalescing
+        // high-frequency pointer packets without rendering a backlog.
+        let wake=pace.enabled && (Edge.pending(queue)!=0 || Edge.pending(time_queue)!=0)
+        if counter==tick {
+            if !wake || pace.rate>=60 {continue}
+        } else {
+            tick=counter
+            record_frame(mut stats,clock,counter)
+        }
+        if wake {wallpaper_burst(mut burst,Back.now()/1000,true)}
         // Sample both camera actions at the display's animation time,
         // independent of how late this turn of the input loop ran.
         let camera_ms=Back.frame_time(clock)/1000
+        let old_mode=atlas.input.mode
+        let old_x=city.pan.x
+        let old_y=city.pan.y
+        let old_width=city.lens.width
+        let destination=false
         planet_handle(mut atlas,mut city.pan,mut city.lens,mut pad,queue,camera_ms,survey.catalonia)
         let resume=atlas.restore
         atlas.restore=false
@@ -324,6 +340,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         }
         if city.pan.summerlin && !city.pan.held && !city.dial.home {
             let code=take_place(runtime,mut places,monotonic,city,archive.public_replay,comparisons,real,atlas,survey)
+            destination=code!=0
             if departure.active && code!=0 && code!=LAX_REPLAY_PLACE {
                 if code==10 {city.dial.home=true}
                 lax_replay_leave(mut departure,mut atlas,mut city.dial,real,true)
@@ -385,6 +402,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
             std.sys.Stdio.eprintln("Camera home to 0,0")
         }
         city.zoom_keys=zoom_requests(mut zoom,monotonic.to_u64())
+        let zoomed=city.zoom_keys.count>0
         if city.zoom_keys.count>0 {pad.active=false}
         planet_keys(mut atlas,mut city,monotonic)
         release_motion(mut city.cache.join,city.dial,real,monotonic)
@@ -422,6 +440,28 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
             atlas.scene.met=portmet_now(sea,city.now)
         }
         if atlas.stream_bcn || atlas.chart.len()!=0 {port_receive(mut atlas.scene.port,real,live_time)}
+        // Keep gesture dispatch, the clock and asynchronous feeds above
+        // this gate. Skip both scene construction and texture submission.
+        if pace.enabled {
+            if monotonic>=pace.poll {
+                pace.hz=wallpaper_hint(runtime)
+                pace.poll=monotonic+250
+            }
+            let moving=wallpaper_camera(city.pan,pad.active,city.lens.width,city.lens.target) ||
+                old_x!=city.pan.x || old_y!=city.pan.y || old_width!=city.lens.width ||
+                (atlas.input.mode!=0 && (atlas.input.drag || atlas.input.pinch || atlas.began>=0 ||
+                    atlas.input.dirty || atlas.flight.span!=0))
+            let immediate=moving || old_mode!=atlas.input.mode || resume || destination || zoomed ||
+                departure.armed || city.dial.running || city.dial.notify || city.dial.contact!=contact ||
+                city.cache.join.weight!=0
+            wallpaper_burst(mut burst,monotonic,wake || immediate)
+            if !wallpaper_due(mut pace,camera_ms,wake || immediate) {continue}
+            if !pace.reported && pace.rate<60 && camera_ms-pace.started>=6000 {
+                let elapsed=camera_ms-pace.started
+                std.sys.Stdio.eprintln("Wallpaper pacing · target ${pace.rate} Hz · ${pace.draws} render ticks in ${elapsed} ms")
+                pace.reported=true
+            }
+        }
         // Borrow one validated MWX1 record for this host tick. Source and
         // scan offsets stay together across the native / atlas branch.
         let weather_grid=linux_weather_grid(archive.scans,grid,real,city.now,city.dial,online,regional)
@@ -682,7 +722,7 @@ fn vfc_draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32]
             snapshot.plain=true
             return seen
         }
-        lens_rgb(mut pix,view,mut prev,mut tiles)
+        lens_expand(mut pix,view,mut prev,mut tiles,mut snapshot.zoom_delta)
     } else if snapshot.dense || rain.wet>0 || rain.light>0 {
         // A wet margin needs the complete viewport, including its wing.
         // Keep sparse projection here unless the exposure changed sharply.
