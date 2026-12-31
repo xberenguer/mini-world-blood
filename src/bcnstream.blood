@@ -357,16 +357,60 @@ priv fn bcn_take_detail(mut s:LaStream,job:LaOrder,v:LaView,ms:i64)->bool {
     false
 }
 
+// Hold one additional static scene, never the ASCII frame or moving
+// vehicles. The same pose, ten-second lighting bin and Sagrada cue must
+// match the foreground worker. A pan or scrub always takes priority.
+struct BcnClockPage {
+    page:LaSheet=LaSheet{},target:LaOrder=LaOrder{},queued:i64= -1,other:i64= -1
+}
+
+fn bcn_clock_other(real:i64,now:i64)->i64 {
+    if real==now {real-43200000} else if real-now==43200000 {real} else { -1}
+}
+
+fn bcn_clock_swap(mut c:BcnClockPage,mut s:LaStream,v:LaView,ms:i64)->bool {
+    if c.other<0 || bcn_same(s.detail.job,v,ms,true) {return false}
+    if bcn_same(c.page.job,v,ms,true) {
+        let outgoing=move s.detail
+        s.detail=move c.page
+        c.page=move outgoing
+        return true
+    }
+    // Even a cold first switch can preserve the page for a quick return.
+    if bcn_same(s.detail.job,v,c.other,true) {
+        c.page=move s.detail
+        s.detail=LaSheet{}
+    }
+    false
+}
+
+fn bcn_clock_warm(mut c:BcnClockPage,s:LaStream,edges:std.sync.Channel<LaOrder>,v:LaView,ms:i64,wall:i64) {
+    if c.other<0 || wall-s.still<220 || !bcn_same(s.detail.job,v,ms,true) ||
+            bcn_same(c.page.job,v,c.other,true) || !bcn_sheet(bcn_sphere(v,ms)) ||
+            (wall-c.queued<1300 && bcn_same(c.target,v,c.other,true)) {return}
+    // Never replace a queued margin request. No more than one speculative
+    // render per stationary solar interval when both workers are free.
+    let job=LaOrder{catalan:true,pose:v,ms:c.other}
+    if edges.try_send(job) is .Ok(_) {c.queued=wall;c.target=job}
+}
+
 fn bcn_stream(mut a:AtlasSession,data:BcnAtlas,chart:[u8],orders:std.sync.Channel<LaOrder>,
         edges:std.sync.Channel<LaOrder>,results:std.sync.Channel<LaSheet>,parallel:bool,
         q:EarthView,wall:i64,dirty:bool,weather:bool)->bool needs {std.tasks.Tasks} {
     let v=bcn_local_view(q)
-    let refresh=dirty
+    let swapped=bcn_clock_swap(mut a.bcn_clock_page,mut a.catalan,v,q.ms)
+    let refresh=dirty || swapped
     // Poll even on an unchanged globe. The last exact page often arrives
     // several display ticks after the pointer has stopped moving.
     for _ in 0i32..4 {
         let .Ok(page)=results.try_recv() else {break}
-        if !bcn_static_page(page.job,q) {continue}
+        if !bcn_static_page(page.job,q) {
+            if !page.job.wide && a.bcn_clock_page.other>=0 &&
+                    bcn_same(page.job,v,a.bcn_clock_page.other,true) {
+                a.bcn_clock_page.page=move page
+            }
+            continue
+        }
         if page.job.wide {
             a.catalan.margin=move page
             if !bcn_same(a.catalan.detail.job,v,q.ms,true) {refresh=true}
@@ -376,6 +420,9 @@ fn bcn_stream(mut a:AtlasSession,data:BcnAtlas,chart:[u8],orders:std.sync.Channe
         }
     }
     bcn_request(mut a.catalan,orders,edges,parallel,v,q.ms,wall)
+    if parallel {
+        bcn_clock_warm(mut a.bcn_clock_page,a.catalan,edges,v,q.ms,wall)
+    }
     let city=bcn_intersects(v,data.raw.len())
     let air=bcn_air_active(data,v)
     if !refresh && !weather && (!(city || air) || (wall-a.refresh<32 && q.ms/1000==a.last/1000)) {
@@ -596,4 +643,25 @@ test "Barcelona worker handoff keeps the picker and inspection scale bound to th
     assert a.input.pose.globe.alt==PLANET_NEAR && a.input.detail.bcn==0
     a.stream_size=BCN3_BYTES
     assert !atlas_available(a,PLACE_BARCELONA,map)
+}
+
+test "Barcelona clock toggle swaps only stationary registered scenery" {
+    let v=LaView{east: -8095.0,north: -2640.0,zoom:0.395}
+    let now=1798632544100i64
+    let other=bcn_clock_other(now,now)
+    assert other==now-43200000 && bcn_clock_other(now,other)==now && bcn_clock_other(now,now-60000)<0
+    let s=LaStream{}
+    let c=BcnClockPage{other:now}
+    s.detail.job=LaOrder{catalan:true,pose:v,ms:now}
+    c.page.job=LaOrder{catalan:true,pose:v,ms:other}
+    assert bcn_clock_swap(mut c,mut s,v,other+50)
+    assert s.detail.job.ms==other && c.page.job.ms==now
+    c.other=other+115
+    assert bcn_clock_swap(mut c,mut s,v,now+115)
+    assert s.detail.job.ms==now && c.page.job.ms==other
+    assert !bcn_clock_swap(mut c,mut s,LaView{zoom:v.zoom},other+120)
+    c.other=now+11000
+    assert !bcn_clock_swap(mut c,mut s,v,other+11000)
+    c.page.job.catalan=false
+    assert !bcn_clock_swap(mut c,mut s,v,other)
 }
