@@ -6,7 +6,7 @@
 
 ## Build a local map
 
-The [City 1 wallpaper](https://themini.world/wallpapers/#las_vegas) covers the original 1479 × 832 area. Keep the original source image and its two prepared PNGs local. The surrounding area uses [OpenStreetMap data](https://www.openstreetmap.org/copyright) © OpenStreetMap contributors, available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The [Geofabrik Nevada download](https://download.geofabrik.de/north-america/us/nevada.html) supplies geometry. The Blood program draws its own roads, structures and lighting. It does not fetch map tiles or copy other wallpapers.
+The [illustrated browser map](docs/BROWSER.md) and desktop share [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira, map data © Google. It covers the original 1479 × 832 area. Keep the original source image and its two prepared PNGs local. The surrounding area uses [OpenStreetMap data](https://www.openstreetmap.org/copyright) © OpenStreetMap contributors, available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The [Geofabrik Nevada download](https://download.geofabrik.de/north-america/us/nevada.html) supplies geometry. The Blood program draws its own roads, structures and lighting. It does not fetch map tiles or copy other wallpapers.
 
 Prepare the original Strip as described in [the README](README.md), then run these commands in the same directory.
 

@@ -1,13 +1,19 @@
 'use strict';
-// node tests/vegas-observations.cjs /external/staged/site [--outer [--frames [--survey]]]
+// node tests/vegas-observations.cjs /external/staged/site [--outer [--frames]]
 // Only serve the public page, the core viewer and its nearby map assets.
 const assert=require('node:assert/strict');
 const {createHash}=require('node:crypto');
 const {createServer}=require('node:http');
 const {createReadStream,readFileSync}=require('node:fs');
 const {join}=require('node:path');
+const [root,outerFlag,frameFlag,...extra]=process.argv.slice(2);
+assert(root && !root.startsWith('--') && !extra.length &&
+  (outerFlag===undefined || outerFlag==='--outer') &&
+  (frameFlag===undefined || frameFlag==='--frames'),
+  'Usage: node tests/vegas-observations.cjs SITE [--outer [--frames]]');
+const outer=outerFlag==='--outer';
+const comparePixels=frameFlag==='--frames';
 const {chromium}=require('playwright');
-const root=process.argv[2];
 const index=readFileSync(join(root,'index.html'),'utf8');
 const pins=/data-observations="([0-9a-f]{64}):([0-9a-f]{64})"/.exec(index);
 assert(pins,'Need a staged Vegas viewer with archived weather');
@@ -16,25 +22,16 @@ const gauge=/data-wash="([0-9a-f]{64})"/.exec(index);
 const reader=/data-noaa="([0-9a-f]{64})"/.exec(index);
 const readerName=reader && 'weather-'+reader[1]+'.js';
 if (reader) assert.equal(createHash('sha256').update(readFileSync(join(root,readerName))).digest('hex'),reader[1]);
-const outer=process.argv[3]==='--outer';
-const comparePixels=process.argv.includes('--frames');
-assert(!comparePixels || outer,'Use --outer to load the survey before comparing frames.');
-const illustrated=comparePixels && index.includes('data-edition="city1"') && !process.argv.includes('--survey');
-// Only the two stadium cameras straddle the edge of the central artwork.
-// Keep both editions pinned, including the blocks north of the field.
-const streetFrames=new Map([
-  ['stadium-pass','995bad286ddf8f80e65043badcdd8d46af9ed81ee9c3bd7971d3402ffcaba7fc'],
-  ['stadium-field','fd4813851488e7de8b0bdbd93f341a69e9a2055da390edabeeb45305c526458f']
-]);
 const fileGauge=gauge && 'wash-'+gauge[1]+'.bin';
 let corrupt=false, countGauge=0, countModule=0;
 const seen=[],errors=[];
 const server=createServer((request,response)=>{
   const file=new URL(request.url,'http://localhost/').pathname.slice(1)||'index.html';
+  const preview=file==='gallery/sun-blocks-view.webp' || file==='gallery/vegas.webp';
   const allowed=outer && (file===fileGauge ||
     /^(?:ridge-d[23]|basin-b1|lots|mountain-(?:roads|streets|(?:traffic|lamps)-[a-f0-9]{64}))\.bin\.gz$/.test(file) ||
     /^lots-[a-f0-9]{64}\/lots\.bin\.gz$/.test(file));
-  if (request.method!=='GET' || (!allowed && file!==readerName && !tables.includes(file) &&
+  if (request.method!=='GET' || (!preview && !allowed && file!==readerName && !tables.includes(file) &&
       !/^(?:index\.html|view\.(?:js|css)|worker\.js|vegas\.wasm|deuce\.json|bepis\.txt\.gz|(?:strip|sun|south|north|northcast|west|summerlin|valley|season)\.bin\.gz|(?:city|mountain)-[a-z]+-[0-9a-f]{64}\/[a-z-]+(?:\.bin)?\.gz)$/.test(file))) {
     errors.push('Unexpected file '+file);
     response.writeHead(404).end();
@@ -51,7 +48,7 @@ const server=createServer((request,response)=>{
     if (file===tables[0]) response.setHeader('Content-Encoding','gzip');
   }
   const mime={html:'text/html; charset=utf-8',js:'text/javascript',json:'application/json',
-    bin:'application/octet-stream',css:'text/css',wasm:'application/wasm',gz:'application/gzip'};
+    webp:'image/webp',bin:'application/octet-stream',css:'text/css',wasm:'application/wasm',gz:'application/gzip'};
   response.setHeader('Content-Type',mime[file.split('.').at(-1)]);
   const stream=createReadStream(join(root,file));
   stream.on('error',()=>response.writeHead(404).end());
@@ -64,13 +61,17 @@ const state=p=>p.evaluate(()=>[document.querySelector('#status').textContent,
 // Read the first exact replay millisecond. The regular test uses the offscreen
 // canvas. Here we select the supported transferable byte path, which also
 // allows the test to compare the Blood buffer before the clock advances.
-function watchReplays() {
-  Object.defineProperty(HTMLCanvasElement.prototype,'transferControlToOffscreen',{value:undefined});
+function watchFrames(comparePixels) {
+  if (comparePixels) Object.defineProperty(HTMLCanvasElement.prototype,'transferControlToOffscreen',{value:undefined});
   window.Worker=class extends Worker {
     constructor(url,options) {
       super(url,options);
       this.addEventListener('message',async ({data:f})=>{
-        if (!window.targetFrame || !f || f.type!=='frame' || !f.pixels || !(f.history>0)) return;
+        if (f?.type!=='frame') return;
+        if (f.art!==1 || f.imageSource!=='city1') {
+          throw new Error('Unregistered Vegas frame at '+f.now+' ('+f.art+', '+f.imageSource+')');
+        }
+        if (!window.targetFrame || !f.pixels || !(f.history>0)) return;
         const key=[f.now,f.x,f.y].join(',');
         if (key!==window.targetFrame) return;
         window.targetFrame=null;
@@ -110,10 +111,14 @@ async function run(browser,url) {
   });
   ctx.on('page',p=>p.on('pageerror',e=>errors.push(e.message)));
   const p=await ctx.newPage();
-  if (comparePixels) await p.addInitScript(watchReplays);
+  await p.addInitScript(watchFrames,comparePixels);
   try {
-    await p.goto(illustrated ? url : url+'?map=survey');
+    await p.goto(url);
     await wait(p,()=>document.querySelector('#status').textContent==='Live');
+    const opening=(await state(p))[3];
+    assert.deepEqual([opening.art,opening.source],['1','city1'],'Illustrated opening frame');
+    assert.equal(await p.locator('#art, #switch-map').count(),0,'No alternate Strip input');
+    assert.equal(await p.evaluate(()=>document.querySelector('#artist').hidden),false,'City 1 credit');
     assert.deepEqual(seen,[]);
     for (const [id,date] of [['rain','2024-02-05T21:56'],['clear','2024-02-12T21:56'],
         ['wind','2022-01-01T04:00'],['rain','2024-02-05T21:56']]) {
@@ -198,12 +203,11 @@ async function run(browser,url) {
         assert.deepEqual([+v.x,+v.y],[x,y],id);
         assert.match(note,/K(LAS|VGT|HND|LSV|BVU)/);
         assert.doesNotMatch(note,/USGS/);
+        assert.deepEqual([v.art,v.source],['1','city1'],id);
         if (comparePixels) {
           await wait(p,k=>window.capturedFrame?.key===k,key);
-          assert.equal(await p.evaluate(()=>!document.querySelector('#artist').hidden),illustrated,id);
-          const expected=illustrated ? sha : (streetFrames.get(id) ?? sha);
-          assert.equal(await p.evaluate(()=>window.capturedFrame.sha),expected,id);
-          console.log('Matched native frame',id,illustrated ? 'illustrated' : 'survey');
+          assert.equal(await p.evaluate(()=>window.capturedFrame.sha),sha,id);
+          console.log('Matched native illustrated frame',id);
         }
         console.log(id,stamp,note);
       }

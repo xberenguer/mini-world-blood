@@ -7,7 +7,7 @@ Another pair approaches from the picnic tables to the south.
 
 | March 12 · dry | March 16 · special opening |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1773352800000,-5498,1168,wx"><img src="gallery/weather-vegas-rainbow-closed.webp" alt="The dry pad between the Rainbow Family Park fields" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1773698400000,-5498,1168,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-rainbow.webp"><img src="gallery/weather-vegas-rainbow.gif" alt="Spray from the dolphin fixtures as a pair walks down from the benches" width="100%"></picture></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1773352800000,-5498,1168,wx"><img src="gallery/weather-vegas-rainbow-closed.webp" alt="The dry pad between the Rainbow Family Park fields" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1773698400000,-5498,1168,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-rainbow.webp"><img src="gallery/weather-vegas-rainbow.gif" alt="Spray from the dolphin fixtures as a pair walks down from the benches" width="100%"></picture></a> |
 
 ## Three afternoons at the same spot
 
@@ -16,9 +16,9 @@ Use the public West survey at `(-5498, 1168)`. Each link starts at
 
 | Day | What to look for | North Las Vegas Airport at 2:53 PM |
 | --- | --- | --- |
-| [Thursday, March 12](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1773352800000,-5498,1168,wx) | Dry pad before the special opening | 81°F, clear |
-| [Monday, March 16](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1773698400000,-5498,1168,wx) | Visitors meet at the spray | 79°F, clear |
-| [Friday, March 20](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1774044000000,-5498,1168,wx) | The early opening continues | 94°F, clear |
+| [Thursday, March 12](https://xberenguer.github.io/mini-world-blood/#view=1773352800000,-5498,1168,wx) | Dry pad before the special opening | 81°F, clear |
+| [Monday, March 16](https://xberenguer.github.io/mini-world-blood/#view=1773698400000,-5498,1168,wx) | Visitors meet at the spray | 79°F, clear |
+| [Friday, March 20](https://xberenguer.github.io/mini-world-blood/#view=1774044000000,-5498,1168,wx) | The early opening continues | 94°F, clear |
 
 The [airport reports](https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=VGT&data=tmpf&data=skyc1&data=sknt&data=drct&data=p01i&year1=2026&month1=03&day1=12&hour1=21&minute1=45&year2=2026&month2=03&day2=20&hour2=22&minute2=01&tz=UTC&format=onlycomma&report_type=3&report_type=4)
 are from VGT, roughly 8.4 km away. The cooler Monday is the interesting

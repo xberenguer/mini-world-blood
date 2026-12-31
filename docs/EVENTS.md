@@ -418,7 +418,7 @@ before treating either version as verified.
 
 ## Version differences
 
-The [illustrated edition](https://xberenguer.github.io/mini-world-blood/) uses the same central artwork as the desktop. The [survey option](https://xberenguer.github.io/mini-world-blood/?map=survey) shows the underlying street and building data. The site includes the district layers for Echo Trail and Paul Meyer. The [Summerlin map](SUMMERLIN.md) loads on demand. The ballpark, Park Centre Drive parade and Desert Shores need it and a matching second-generation west survey. On the desktop, prepare both in the same data directory. Optional recordings stay on your device.
+The [browser](https://xberenguer.github.io/mini-world-blood/) and desktop share the illustrated Strip. [Replay links](BROWSER.md#replay-a-moment) keep the selected place and time while the city loads. The site includes the district layers for Echo Trail and Paul Meyer. The [Summerlin map](SUMMERLIN.md) loads on demand. The ballpark, Park Centre Drive parade and Desert Shores need it and a matching second-generation west survey. On the desktop, prepare both in the same data directory. Optional recordings stay on your device.
 
 The browser loads the last published release. An older build can open the right place and time without showing a newer activity. For example, the first illustrated gallery release showed [Desert Breeze](BREEZE.md) before the skaters arrived.
 

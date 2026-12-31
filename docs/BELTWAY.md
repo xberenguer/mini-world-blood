@@ -8,13 +8,13 @@ Look just right of center in the full view. Follow the red lights toward the upp
 
 At Town Square, follow the Bruce Woodbury Beltway under [I-15](VALLEYROADS.md). An eastbound driver can signal right and take Exit 10 toward Harry Reid International Airport. A returning driver signals left and accelerates into a gap in westbound traffic. The [RED LINE](TERMINAL.md) keeps its own service times and lane.
 
-[Follow eastbound cars slowing before the airport exit](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707149458300,3772,2140,wx)
+[Follow eastbound cars slowing before the airport exit](https://xberenguer.github.io/mini-world-blood/#view=1707149458300,3772,2140,wx)
 at 08:10 PST on February 5, 2024. Watch the brake lights as traffic
-moves toward the upper right. [Compare the next Monday](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707754258300,3772,2140,wx).
+moves toward the upper right. [Compare the next Monday](https://xberenguer.github.io/mini-world-blood/#view=1707754258300,3772,2140,wx).
 
-[Watch westbound cars bunch up as they leave the Gilespie Street underpass](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707153494900,3757,2132,wx)
+[Watch westbound cars bunch up as they leave the Gilespie Street underpass](https://xberenguer.github.io/mini-world-blood/#view=1707153494900,3757,2132,wx)
 at 09:18 PST on February 5, 2024. Follow the cars moving toward the lower
-left. [Compare the same minute one week later](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707758294900,3757,2132,wx).
+left. [Compare the same minute one week later](https://xberenguer.github.io/mini-world-blood/#view=1707758294900,3757,2132,wx).
 
 ## Where the cars run
 
@@ -46,7 +46,7 @@ The [movement model](../src/beltmotion.blood) assigns an entire trip to one slot
 
 | February 5, 2024 · 9:18 a.m. | February 12 · same clock |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707153494900,3757,2132,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-highway.webp"><img src="gallery/weather-vegas-highway.gif" alt="The westbound stream bunches on the diagonal freeway toward the bottom left" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707758294900,3757,2132,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-highway-dry.webp"><img src="gallery/weather-vegas-highway-dry.gif" alt="More room between westbound cars one week later" width="100%"></picture></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1707153494900,3757,2132,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-highway.webp"><img src="gallery/weather-vegas-highway.gif" alt="The westbound stream bunches on the diagonal freeway toward the bottom left" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1707758294900,3757,2132,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-highway-dry.webp"><img src="gallery/weather-vegas-highway-dry.gif" alt="More room between westbound cars one week later" width="100%"></picture></a> |
 
 [Storm still](gallery/weather-vegas-highway.webp) · [Dry still](gallery/weather-vegas-highway-dry.webp) · Follow the westbound cars down and left. The detector measured aggregate flow. Individual cars and the exact timing within the quarter are simulated.
 
@@ -97,7 +97,7 @@ also match the detector's absolute speeds and passing counts.
 
 | Feb 5 · 8:10 a.m. | Feb 12 · 8:10 a.m. |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707149458300,3772,2140,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-east.webp"><img src="gallery/weather-vegas-east.gif" alt="Cars approach the airport exit on the eastbound Beltway in the storm replay" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707754258300,3772,2140,wx"><img src="gallery/weather-vegas-east-clear.webp" alt="The following Monday at the same eastbound detector" width="100%"></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1707149458300,3772,2140,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-east.webp"><img src="gallery/weather-vegas-east.gif" alt="Cars approach the airport exit on the eastbound Beltway in the storm replay" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1707754258300,3772,2140,wx"><img src="gallery/weather-vegas-east-clear.webp" alt="The following Monday at the same eastbound detector" width="100%"></a> |
 
 The [eastbound detector](https://bugatti.nvfast.org/Detectors.aspx)
 has a fuller record. At 08:00 on February 5, fewer vehicles passed
@@ -159,13 +159,13 @@ To repeat the wet view, use `./projector --weather-proof 1707149458300 3772 2140
 
 ## Airport traffic before the northbound merge
 
-<a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707149566900,4474,1456,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-connector.webp"><img src="gallery/weather-vegas-connector.gif" alt="Brake lights on the airport connector as cars close the gap ahead of the merge"></picture></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1707149566900,4474,1456,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-connector.webp"><img src="gallery/weather-vegas-connector.gif" alt="Brake lights on the airport connector as cars close the gap ahead of the merge"></picture></a>
 
-[Watch five cars approach the merge](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707149569500,4474,1456,wx)
+[Watch five cars approach the merge](https://xberenguer.github.io/mini-world-blood/#view=1707149569500,4474,1456,wx)
 at 08:12:49 PST on February 5, 2024. Follow the diagonal toward the upper
 left between the airport flyover and Pilot Road. Compare [08:22:30 as speeds
-recover](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707150150000,4474,1456,wx)
-and [the same spot a week later](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707754369500,4474,1456,wx).
+recover](https://xberenguer.github.io/mini-world-blood/#view=1707150150000,4474,1456,wx)
+and [the same spot a week later](https://xberenguer.github.io/mini-world-blood/#view=1707754369500,4474,1456,wx).
 
 Use the same [RTC FAST table](https://bugatti.nvfast.org/Detectors.aspx),
 07:00 start, polling checks and quarter-hour convention as above. Choose
@@ -187,7 +187,7 @@ downstream at `500_1_265` averaged 53.4 mph. Only the two-lane approach
 receives this adjustment.
 
 [The storm archive](VEGASWEATHER.md) puts the detector in column 346,
-row 39. At [08:10:58](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707149458300,4474,1456,wx)
+row 39. At [08:10:58](https://xberenguer.github.io/mini-world-blood/#view=1707149458300,4474,1456,wx)
 and 08:22:30 the [earlier](https://noaa-mrms-pds.s3.amazonaws.com/CONUS/PrecipRate_00.00/20240205/MRMS_PrecipRate_00.00_20240205-161000.grib2.gz)
 and [later](https://noaa-mrms-pds.s3.amazonaws.com/CONUS/PrecipRate_00.00/20240205/MRMS_PrecipRate_00.00_20240205-162200.grib2.gz)
 NOAA radar readings gave 1.2 and 2.7 mm/h. Both GOES-West masks gave

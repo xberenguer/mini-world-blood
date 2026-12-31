@@ -2,7 +2,7 @@
 
 | Feb 5 · 8:22 a.m. | Feb 12 · 8:22 a.m. |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707150150000,1830,1790,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-rush.webp"><img src="gallery/weather-vegas-rush.gif" alt="Northbound cars slow on the diagonal approaching the bridge" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707754950000,1830,1790,wx"><img src="gallery/weather-vegas-rush-clear.webp" alt="The same stretch of freeway the following Monday" width="100%"></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1707150150000,1830,1790,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-rush.webp"><img src="gallery/weather-vegas-rush.gif" alt="Northbound cars slow on the diagonal approaching the bridge" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1707754950000,1830,1790,wx"><img src="gallery/weather-vegas-rush-clear.webp" alt="The same stretch of freeway the following Monday" width="100%"></a> |
 
 [Still · Feb 5 · 8:22 a.m.](gallery/weather-vegas-rush.webp) · [Still · Feb 12 · 8:22 a.m.](gallery/weather-vegas-rush-clear.webp)
 

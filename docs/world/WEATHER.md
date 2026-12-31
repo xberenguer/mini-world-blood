@@ -76,7 +76,7 @@ does not identify the cause of the gap.
 
 | September 1, 2023 · 5:50 p.m. | September 8 · 5:50 p.m. |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1693615800000,-1304,-2454,wx"><img src="../gallery/weather-vegas-garden-quiet.webp" alt="The bare plaza and parking lot on September 1"></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1694220600000,-1304,-2454,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-vegas-garden.webp"><img src="../gallery/weather-vegas-garden.gif" alt="Visitors cross between the market and the food trucks"></picture></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1693615800000,-1304,-2454,wx"><img src="../gallery/weather-vegas-garden-quiet.webp" alt="The bare plaza and parking lot on September 1"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1694220600000,-1304,-2454,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-vegas-garden.webp"><img src="../gallery/weather-vegas-garden.gif" alt="Visitors cross between the market and the food trucks"></picture></a> |
 
 It can be dry at a venue and still be too late to open. At [Art Square](../ARTSQUARE.md)
 the food trucks arrive a week later. In [Summerlin](../AVIATORS.md#the-september-2023-rainout),
@@ -92,7 +92,7 @@ continued after the damage from Hilary in August.
 
 | September 2 · Alexander at Puebla | September 7 · Kyle Canyon firehouse |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1693696258500,-1604,-8354,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-vegas-puebla.webp"><img src="../gallery/weather-vegas-puebla.gif" alt="Orange marks at Alexander and Puebla hold back cars during the closure replay" width="250"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1694111672000,-31829,9715,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-vegas-kyle.webp"><img src="../gallery/weather-vegas-kyle.gif" alt="A red pickup turns toward a blue water truck beside the firehouse" width="250"></picture></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1693696258500,-1604,-8354,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-vegas-puebla.webp"><img src="../gallery/weather-vegas-puebla.gif" alt="Orange marks at Alexander and Puebla hold back cars during the closure replay" width="250"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1694111672000,-31829,9715,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-vegas-kyle.webp"><img src="../gallery/weather-vegas-kyle.gif" alt="A red pickup turns toward a blue water truck beside the firehouse" width="250"></picture></a> |
 
 ## Other dates to try
 

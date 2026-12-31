@@ -1,13 +1,13 @@
 # A reported flood closure at Alexander and Puebla
 
-[Watch the southbound approach at 4:10:58 p.m.](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1693696258500,-1604,-8354,wx)
+[Watch the southbound approach at 4:10:58 p.m.](https://xberenguer.github.io/mini-world-blood/#view=1693696258500,-1604,-8354,wx)
 on Saturday, September 2, 2023. Look for the orange marks near the center
 of the three-way junction. Cars hold back on Puebla Street and at the end
-of East Alexander Road. [Compare the same minute a week later](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1694301058500,-1604,-8354,wx).
+of East Alexander Road. [Compare the same minute a week later](https://xberenguer.github.io/mini-world-blood/#view=1694301058500,-1604,-8354,wx).
 
 | 4:10 p.m. · Reported closure | 4:16 p.m. · Ordinary traffic model |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1693696258500,-1604,-8354,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-puebla.webp"><img src="gallery/weather-vegas-puebla.gif" alt="Orange marks at Alexander and Puebla hold back cars during the closure replay" width="250"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1693696560000,-1604,-8354,wx"><img src="gallery/weather-vegas-puebla-later.webp" alt="Same camera at 4:16 p.m. after the modeled hold" width="250"></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1693696258500,-1604,-8354,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-puebla.webp"><img src="gallery/weather-vegas-puebla.gif" alt="Orange marks at Alexander and Puebla hold back cars during the closure replay" width="250"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1693696560000,-1604,-8354,wx"><img src="gallery/weather-vegas-puebla-later.webp" alt="Same camera at 4:16 p.m. after the modeled hold" width="250"></a> |
 
 The second view is a control. The actual reopening time is unknown.
 

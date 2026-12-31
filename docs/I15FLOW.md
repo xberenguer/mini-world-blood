@@ -88,19 +88,11 @@ still carry only part of the freeway flow.
 
 ## One camera at two times of day
 
-Watch the two directions at the southern edge of the illustrated map.
-A car can go under the bridge at the upper left. Its booking continues
-under the deck and across the center of the frame. The local survey
-shows the same 600 × 350 window on Tuesday, December 29, 2026. Each
-replay advances 125 ms per frame for 20 seconds. Travel is modeled.
+Open the same crossing at two times on Tuesday, December 29, 2026.
+Watch each direction for 20 seconds. A car passing under the bridge
+keeps its booking until it emerges on the other side. Traffic is modeled.
 
-[**5:32:40 p.m. Pacific**](https://xberenguer.github.io/mini-world-blood/#view=1798594360000,504,832)
-
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1798594360000,504,832"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/i15-rush.webp"><img src="gallery/i15-rush.gif" alt="Groups of cars pass each other on I-15 at the evening peak." width="600"></picture></a>
-
-[**2:44:08 a.m. Pacific**](https://xberenguer.github.io/mini-world-blood/#view=1798541048000,504,832)
-
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1798541048000,504,832"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/i15-late.webp"><img src="gallery/i15-late.gif" alt="A small group of vehicles clears the same I-15 crossing followed by a lull." width="600"></picture></a>
+[**5:32:40 p.m. Pacific**](https://xberenguer.github.io/mini-world-blood/#view=1798594360000,504,832) · [**2:44:08 a.m. Pacific**](https://xberenguer.github.io/mini-world-blood/#view=1798541048000,504,832)
 
 The [arrival check](../tools/check_i15_counts.py) compares the same
 bookings under two dispatch rules. Here are southbound results at

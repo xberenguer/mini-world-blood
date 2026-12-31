@@ -8,11 +8,17 @@ The [bake](../src/roofbake.blood) keeps four depth-tested surface heights per vi
 
 Check the low white roofs around Mandalay Bay at pan (1560, 1200) in the morning, at noon and in the afternoon. Replaying the same instant with the time key held and released must preserve the same valid weather observation. Check again at night. A cloud can soften sunlight, and a stale radar request cannot light the scene after a seek.
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798387200000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/sun-blocks.webp?v=two-expressions-1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sun-blocks.gif?v=two-expressions-1" alt="Moving shadows around the red roofs east of Las Vegas Boulevard" width="545"></picture></a>
+
+Shadows east of the Strip on December 27, 2026. The clip starts at 8 a.m. PST and advances one hour per second.
+
+Compare archived weather at the same [illustrated Strip](BROWSER.md) camera a week apart.
+
 | Feb 5, 2024 · 1:56 p.m. PST | Feb 12 · the same hour |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707170160000,384,302,wx"><img src="gallery/weather-vegas-rain.webp" alt="Rain in the Las Vegas street survey near Bellagio" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707774960000,384,302,wx"><img src="gallery/weather-vegas-clear.webp" alt="The same stretch of the Strip a week later" width="100%"></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1707170160000,384,302,wx">Replay the rain near Bellagio</a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1707774960000,384,302,wx">Compare the clear afternoon</a> |
 
-Click a picture to open the public street survey with archived observations. [Weather guide](world/WEATHER.md) · [Wind hold](BELLAGIOWIND.md)
+[Weather guide](world/WEATHER.md) · [Wind hold](BELLAGIOWIND.md)
 
 On Linux start `--city-weather`. On macOS use `--desktop-live` or
 `--city-weather`. With the live feed enabled, a worker reads NOAA

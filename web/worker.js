@@ -9,7 +9,7 @@ const layers = [
 ];
 let wasm, stack, screen, running = false, hidden = false, timer, failed = false;
 let level = 0, requested = 1, incoming = 0, loading = false;
-let artwork, artworkChanged = false, imageSource = 'survey';
+let artwork, imageSource, localTimetable = false;
 const maps = new Map(), events = [];
 const streamed = new Set();
 let transferring = 0, sliced = false, prepared = false;
@@ -314,7 +314,7 @@ async function readLayer(index, signal, activity, file = layers[index]) {
   if (part === 11 && !partial) throw new Error('No matching western survey.');
   const companion = part === 12;
   const response = await fetch('./' + name + '.bin.gz', companion
-    ? { signal, mode: 'same-origin', redirect: 'error' } : { signal });
+    ? { signal, mode: 'same-origin', redirect: 'error' } : { signal, priority: part === 1 ? 'high' : 'auto' });
   if (!response.ok) throw new Error('Could not load ' + name + ' map.');
   // Some HTTP hosts decode gzip themselves. Use the decoded bytes in that case.
   let stream = response.body;
@@ -1161,7 +1161,7 @@ const env = {
     words[2] = Math.floor(performance.now());
     words[3] = Math.min(64, events.length);
     words[4] = incoming;
-    words[5] = +artworkChanged;
+    // Slot 5 stays zero. The registered Strip cannot be replaced by messages.
     words[6] = maps.get(6)?.length ?? 0;
     words[7] = maps.get(5)?.length ?? 0;
     if (length >= 266) {
@@ -1186,11 +1186,13 @@ const env = {
       if (length >= 273 && replay[3] === 1) words[272] = 1;
     }
     incoming = 0;
-    artworkChanged = false;
     for (let i = 0; i < words[3]; i++) words.set(events.shift(), 8 + 4 * i);
     return 1;
   },
   vegas_web_present(pointer, length, now, x, y, shift, place, layer, art, leds, trips, walls = 0, request, observed, viewState = 0, history = 0, site, lat, lon, grid, zoomPercent) {
+    // Blood can re-register the plates when North arrives. Check every
+    // frame before touching either the transferred canvas or fallback pixels.
+    if (art !== 1 || imageSource !== 'city1') throw new Error('Illustrated Strip registration failed.');
     if (length !== 2560 * 1664) throw new Error('Unexpected frame size.');
     // A WebAssembly allocation can replace its memory buffer between frames.
     const view = new Uint8ClampedArray(wasm.memory.buffer, pointer, length * 4);
@@ -1270,10 +1272,11 @@ function draw() {
 }
 
 // Published files are same-origin, have fixed decoded sizes and match
-// the checked desktop release. Never use partial image pairs or expose a
-// chosen file to the network. A failed download leaves the survey usable.
+// the checked desktop release. Never install partial or unchecked bytes.
 async function editionBytes(file, length, expected, signal) {
-  const response = await fetch('./' + file, { signal, mode: 'same-origin', redirect: 'error' });
+  const response = await fetch('./' + file, {
+    signal, mode: 'same-origin', redirect: 'error', priority: file === 'strip.bin.gz' ? 'high' : 'auto'
+  });
   if (!response.ok || !response.body) throw new Error('Missing city layer');
   return decodeEdition(response, file, length, expected, signal);
 }
@@ -1336,20 +1339,22 @@ async function loadBepis() {
   }
 }
 
-async function loadEdition(illustrated, signal) {
-  const bus = editionBytes('deuce.json', 60097,
-    '27a9dff9511b168e3b19b031b7e1e7ff27112c11e3e7cb48b1ebc0e3d891e40a', signal)
-    .then(bytes => { if (!maps.has(6)) maps.set(6, bytes); });
-  const strip = illustrated && editionBytes('strip.bin.gz', 8519680,
-    '7da84bb022b871ec34c122495a11ea7492b2ff4504a0c0ddf4a54fb297486ca3', signal)
-    .then(bytes => {
-      if (artwork) return;
-      const plane = 1280 * 832;
-      const pixels = new Uint32Array(bytes.buffer);
-      artwork = [pixels.subarray(0, plane), pixels.subarray(plane)];
-      imageSource = 'city1';
-    });
-  await Promise.allSettled([bus, strip]);
+async function loadStrip(signal) {
+  const bytes = await editionBytes('strip.bin.gz', 8519680,
+    '7da84bb022b871ec34c122495a11ea7492b2ff4504a0c0ddf4a54fb297486ca3', signal);
+  const plane = 1280 * 832;
+  const pixels = new Uint32Array(bytes.buffer);
+  artwork = [pixels.subarray(0, plane), pixels.subarray(plane)];
+  imageSource = 'city1';
+}
+
+async function loadTimetable(signal) {
+  try {
+    const bytes = await editionBytes('deuce.json', 60097,
+      '27a9dff9511b168e3b19b031b7e1e7ff27112c11e3e7cb48b1ebc0e3d891e40a', signal);
+    // Blood may already have consumed the user's own timetable.
+    if (!signal.aborted && !failed && !localTimetable) maps.set(6, bytes);
+  } catch { /* An unavailable timetable must not block the city. */ }
 }
 
 function loadCityHomes(signal) {
@@ -1376,8 +1381,9 @@ async function loadCityLayer(name, pin, part, signal) {
   } catch { /* The original city stays usable offline or after a failed validation. */ }
 }
 
-async function start(canvas, edition, illustrated) {
+async function start(canvas, edition, linked) {
   screen = canvas?.getContext('2d', { alpha: false });
+  if (canvas && !screen) throw new Error('City canvas unavailable.');
   const code = priorStreets ? './vegas.wasm?v=20261228f&bridge=68'
     : groundAdvertised() || pavementAdvertised() ? './vegas.wasm?v=20261229v'
     : cityAdvertised() || colorsAdvertised() ? './vegas.wasm?v=20261229i'
@@ -1386,29 +1392,35 @@ async function start(canvas, edition, illustrated) {
     : detailAdvertised() ? './vegas.wasm?v=20261228e'
     : offerRim && offeredHomes === 'lots-' + nextLots.sha256 ? './vegas.wasm?v=20261228d'
     : offerRim ? './vegas.wasm?v=20261228c' : './vegas.wasm';
-  const loadCode = fetch(releasePath(code, buildRevision)).then(async response => {
+  // Start all mandatory transfers before optional surveys and playback.
+  const core = new AbortController();
+  const loadCode = fetch(releasePath(code, buildRevision), { signal: core.signal, priority: 'high' }).then(async response => {
     if (!response.ok) throw new Error('Unable to load Blood.');
+    if (WebAssembly.instantiateStreaming && response.headers?.get('Content-Type') === 'application/wasm') {
+      return WebAssembly.instantiateStreaming(response, { env });
+    }
     return WebAssembly.instantiate(await response.arrayBuffer(), { env });
   });
-  // Give published options the South download plus a single startup grace.
-  // A linked view can use a verified show immediately on the first frame.
+  const required = Promise.all([loadCode, loadStrip(core.signal), readLayer(1, core.signal)]);
   const optional = new AbortController();
   const sunlight = readLayer(0, optional.signal).catch(() => {});
   const streets = Promise.all([loadCityHomes(optional.signal), loadCityPavement(optional.signal), loadCityGround(optional.signal)]);
-  const plates = edition === 'city1' ? loadEdition(illustrated, optional.signal) : null;
-  const required = Promise.all([loadCode, readLayer(1)]);
+  const bus = edition === 'city1' ? loadTimetable(optional.signal) : Promise.resolve();
   const show = edition === 'city1' || edition === 'bepis' ? loadBepis() : null;
   const [{ instance }] = await required.catch(error => {
+    core.abort();
     optional.abort();
     throw error;
   });
-  // Only the show can continue beyond this deadline, on its own signal.
+  // Solar and city materials are read once. Only a linked scene needs
+  // the timetable and ASCII show on its first tick. Both can arrive late.
   let grace;
   const deadline = new Promise(resolve => {
     grace = setTimeout(() => { optional.abort(); resolve(); }, 2500);
   });
-  await Promise.all([sunlight, plates, Promise.race([show, deadline]), Promise.race([streets, deadline])]);
-  clearTimeout(grace);
+  await Promise.all([sunlight, Promise.race([streets, deadline]),
+    linked && Promise.race([Promise.all([show, bus]), deadline])]);
+  bus.then(() => clearTimeout(grace));
   wasm = instance.exports;
   wasm.__wasm_call_ctors?.();
   const bytes = 512 * 1024;
@@ -1448,9 +1460,9 @@ self.onmessage = ({ data }) => {
         historyFiles = data.observations.split(':');
         gaugeOffered = data.wash === gaugeDigest;
       }
-      beginView(data.view);
       hidden = data.hidden;
-      start(data.canvas, data.edition, data.illustrated).catch(stop);
+      start(data.canvas, data.edition, !!data.view).catch(stop);
+      beginView(data.view);
       break;
     case 'visibility':
       hidden = data.hidden;
@@ -1502,6 +1514,7 @@ self.onmessage = ({ data }) => {
       extend();
       break;
     case 'timetable':
+      localTimetable = true;
       maps.set(6, data.bytes);
       break;
     case 'leds':
@@ -1510,11 +1523,6 @@ self.onmessage = ({ data }) => {
     case 'wall':
       if ((data.part === 7 || data.part === 8) && data.bytes.length >= 20 &&
           data.bytes.length <= 32 * 1024 * 1024) maps.set(data.part, data.bytes);
-      break;
-    case 'art':
-      imageSource = 'local';
-      artwork = data.art;
-      artworkChanged = true;
       break;
   }
 };

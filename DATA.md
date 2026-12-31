@@ -19,7 +19,7 @@ This is a stylized view of Las Vegas. The time, geometry and schedules come from
 | What you see | Basis | Limit |
 | --- | --- | --- |
 | Local time and daylight | Pacific calendar, solar calculation and [weather observations](docs/world/WEATHER.md) | Colors, shadows and effects are visual approximations |
-| City blocks and pavement | Original artwork and a [dated OpenStreetMap survey](MAP.md) | The artwork and current construction can differ |
+| City blocks and pavement | [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira, map data © Google, and a [dated OpenStreetMap survey](MAP.md) | The artwork and current construction can differ |
 | Air traffic | [adsb.fi](https://adsb.fi/) in live mode | 18-second delay, subject to coverage. [Amber aircraft](docs/AIRPORT.md) follow simulated gate turns and runway assignments |
 | Deuce buses | RTC schedule and optional trip predictions | Interpolated positions between stops |
 | Venetian gondolas | [Outdoor ride hours, lagoon and footbridge](docs/GONDOLAS.md) | The route, departures, passengers and weather response are simulated |
