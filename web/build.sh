@@ -50,9 +50,12 @@ sed -e 's/entry: "projector.main"/entry: "projector.browser"/' \
 (
     cd -- "$work"
     blood build projector.browser --target wasm32-unknown-unknown --emit cdylib --release -o vegas.raw.wasm
+    # Asyncify adds temporary locals. Reuse slots with disjoint lifetimes
+    # so the first frame fits a small browser worker call stack.
     wasm-opt vegas.raw.wasm --detect-features --enable-simd --enable-bulk-memory \
         --enable-mutable-globals --enable-sign-ext --enable-nontrapping-float-to-int \
         --asyncify --pass-arg=asyncify-imports@env.vegas_web_next \
+        --coalesce-locals \
         --strip-debug --strip-producers --print-boundary -o site/vegas.wasm > boundary.json
     # The linker accepts unresolved references for browser callbacks.
     # Check the resulting interface before anything reaches the site.
