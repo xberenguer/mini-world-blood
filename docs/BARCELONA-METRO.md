@@ -1,7 +1,7 @@
 # Barcelona beyond the municipal boundary
 
-Open [Barcelona.html](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-harbor-20261230/Barcelona.html)
-for a place menu or [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-harbor-20261230/Earth.html)
+Open [Barcelona.html](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-daylight-20261231/Barcelona.html)
+for a place menu or [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-daylight-20261231/Earth.html)
 for a continuous zoom into the city. Each download works on its own in
 a desktop browser. Drag to move and scroll to zoom. Try the B-23 beyond
 Camp Nou, then follow the coast northeast to Mataró.
@@ -181,6 +181,13 @@ this comparison. It changes the underlying Earth pixels. Test that
 version separately at the same cameras.
 
 ## Verification and next steps
+
+The [daylight update](https://github.com/xberenguer/mini-world-blood/releases/tag/barcelona-daylight-20261231)
+adjusts daytime foliage and reuses shadows at a stationary camera. The
+paired offline viewers include the same Barcelona survey. The updated
+renderer matched 55 city views and 56 Earth views in the Linux and web
+checks. The Earth download also includes worldwide relief, the 200 m
+Mojave survey and 96 archived weather observations.
 
 The [December 30 package](https://github.com/xberenguer/mini-world-blood/releases/tag/barcelona-harbor-20261230)
 ships the BCN3 survey and its credits separately for native use. Extract

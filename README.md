@@ -240,7 +240,7 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 
 ## Barcelona and the coast
 
-[Download Barcelona](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-harbor-20261230/Barcelona.html) · [Zoom in from Earth](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-harbor-20261230/Earth.html) · [Metro guide and replay positions](docs/BARCELONA-METRO.md#in-the-viewer)
+[Download Barcelona](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-daylight-20261231/Barcelona.html) · [Zoom in from Earth](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-daylight-20261231/Earth.html) · [Metro guide and replay positions](docs/BARCELONA-METRO.md#in-the-viewer)
 
 Open either download in a desktop browser. Select a picture for its place in the camera list. Copy the code beginning with **#view=** to the end of the local Barcelona.html address, reload and press **Play**. Older viewers can show the same streets without the cable cars or market activity.
 
@@ -296,7 +296,7 @@ The gauge readings behind the [Nellis Boulevard comparison](docs/FLAMINGOWASH.md
 
 ## From the Mojave to orbit
 
-[Open Earth](https://xberenguer.github.io/mini-world-blood/earth/) · [Download the offline globe](https://github.com/xberenguer/mini-world-blood/releases/download/earth-bands-20261230/Earth.html) · [World guide](docs/world/README.md) · [Desktop navigation](docs/world/DESKTOP.md)
+[Open Earth](https://xberenguer.github.io/mini-world-blood/earth/) · [Download the offline globe](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-daylight-20261231/Earth.html) · [World guide](docs/world/README.md) · [Desktop navigation](docs/world/DESKTOP.md)
 
 Compare the same mountains at different survey spacings. On the [regional map](docs/world/MOJAVE10.md), follow the smaller side channels down the slopes above Death Valley. The 10 m layer measures elevation across the 384 × 320 km region. Ground color stays at 25 m. The [Earth viewer](docs/world/EARTHBANDS.md) has its own terrain download for the LA–Vegas region.
 

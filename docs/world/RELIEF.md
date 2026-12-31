@@ -1,6 +1,6 @@
 # Earth from two arc minutes
 
-[Download the standalone viewer](https://github.com/xberenguer/mini-world-blood/releases/download/earth-relief-20261230/Earth.html) · [Numeric release and checksums](https://github.com/xberenguer/mini-world-blood/releases/tag/earth-relief-20261230) · [Coast measurements](SHORE.md) · [Barcelona region](../BARCELONA-REGION.md)
+[Download the standalone viewer](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-daylight-20261231/Earth.html) · [Numeric release and checksums](https://github.com/xberenguer/mini-world-blood/releases/tag/earth-relief-20261230) · [Coast measurements](SHORE.md) · [Barcelona region](../BARCELONA-REGION.md)
 
 Open the downloaded Earth.html in a desktop browser. Zoom or drag to any
 location. The included files work offline. The original monthly surface

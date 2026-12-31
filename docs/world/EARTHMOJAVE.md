@@ -1,6 +1,6 @@
 # The Mojave from Earth
 
-[Open Earth](https://xberenguer.github.io/mini-world-blood/earth/) · [Download the 200 m globe with 96 skies](https://github.com/xberenguer/mini-world-blood/releases/download/earth-mojave-200-20261230/Earth.html) · [Get the native supplement](https://github.com/xberenguer/mini-world-blood/releases/download/earth-mojave-200-20261230/earth-mojave-200.bin)
+[Open Earth](https://xberenguer.github.io/mini-world-blood/earth/) · [Download the 200 m globe with 96 skies](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-daylight-20261231/Earth.html) · [Get the native supplement](https://github.com/xberenguer/mini-world-blood/releases/download/earth-mojave-200-20261230/earth-mojave-200.bin)
 
 | February 5 · storm | February 12 · break in the clouds |
 | --- | --- |
