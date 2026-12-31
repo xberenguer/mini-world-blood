@@ -367,3 +367,14 @@ Keep the original test and a local LA comparison for each fix. Vegas **pan**, **
 | To record | LA performance | Baseline and candidate | Same two-way route | Pending | Pending | Verify next build |
 | To record | LA 1× traffic | SR 60 and district evidence | Same weekday, weekend and night | Pending | Pending | Verify next build |
 | To record | Vegas reviewed LED fix | Program, mesh and exposure rate | Independent loops and zoom | Pending | Pending | Verify next build |
+
+### Open athletic grounds and turf · 31 December 2026
+
+[UNLV](UNLV.md) registers each playing surface independently of the
+stands and roofs. The importer treats stadium perimeters as boundaries
+unless a building is tagged. Apply the same rule on future imports.
+[Las Vegas turf](TURF.md) uses registered daylight brushes across its
+five sheets. Keep Los Angeles materials and phenology local. Use Grand
+Park, the Coliseum and Griffith Park to check for unintended changes
+in shared rendering. Other venues still need their own measured plans
+and dated evidence for any [replay](UNLVGAMES.md).

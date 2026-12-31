@@ -1,0 +1,229 @@
+namespace projector
+
+// Registered retrofit for the paired MWLV / SUN1 survey. Every native
+// sample owns four independent rays. Project changes before the regular
+// sun sweep, motion, optics, zoom and final printable-character pass.
+const UNLV_LEFT:i32=1341
+const UNLV_COLS:i32=448
+const UNLV_ROWS:i32=320
+const UNLV_COUNT:u64=448*320
+
+const UNLV_TAPS:u64=4*UNLV_COUNT
+const UNLV_TILES:u64=UNLV_COUNT/4
+struct UnlvSurface {
+    image:Vec<u32>=Vec.filled(UNLV_TAPS,0u32)
+    caster:Vec<u8>=Vec.filled(UNLV_TILES,0u8)
+    cover:Vec<u8>=Vec.filled(UNLV_TILES,0u8)
+}
+
+@inline
+priv fn unlv_place(p:UnlvPlan,x:i32,y:i32)->u32 {
+    let a=x.to_f64()-2659.08955292
+    let b=y.to_f64()-292.32748726
+    let u=std.f64.floor(0.936680455*a-1.28403393*b).to_i32()
+    let v=std.f64.floor(0.89329817*a+1.32803668*b).to_i32()
+    if u<0 || u>=UNLV_W || v<0 || v>=UNLV_H {return 0}
+    p.ink[(v*UNLV_W+u).to_u64()]
+}
+
+// The high byte describes a receiver. Zero is at grade, 255 is a wall.
+// Recesses preserve material contrast without painting a cast shadow.
+priv fn unlv_project(p:UnlvPlan)->UnlvSurface {
+    let surface=UnlvSurface{}
+    for x in 0i32..2*UNLV_COLS {
+        let front=2*UNLV_ROWS
+        for step in 0i32..2*UNLV_ROWS {
+            let y=2*UNLV_ROWS-1-step
+            let cell=unlv_place(p,x+2*UNLV_LEFT,y)
+            if cell==0 {front=std.num.min(front,y);continue}
+            let h=(cell>>24).to_i32()
+            let t=((y/4)*(UNLV_COLS/2)+x/4).to_u64()
+            surface.caster[t]=std.num.max(surface.caster[t],h.to_u8())
+            surface.cover[t]+=1
+            let top=y-h
+            if top>=front {continue}
+            let grainy=grain(x/2,y/2)%9-4
+            let colour=tint(cell&0xffffff,grainy)
+            if top>=0 {
+                let at=(top*2*UNLV_COLS+x).to_u64()
+                surface.image[at]=colour|(cell&0xff000000)
+            }
+            for v in std.num.max(0,top+1)..front {
+                let inset=(v-top)%2==0 && x%6!=0 && h>=4
+                let side=if inset {twilight(0x404c52,colour,181)}
+                    else {twilight(0x6e6054,colour,143)}
+                surface.image[(v*2*UNLV_COLS+x).to_u64()]=0xff000000|side
+            }
+            front=top
+        }
+    }
+    surface
+}
+
+// Replace the whole 2x2 caster only where every ray is owned. An old
+// 19 half-sample stadium prism must also be cleared along its perimeter.
+priv fn unlv_sun(mut sun:[u8],s:UnlvSurface) {
+    for y in 0i32..UNLV_ROWS/2 {
+        for x in 0i32..UNLV_COLS/2 {
+            let n=(y*(UNLV_COLS/2)+x).to_u64()
+            if s.cover[n]==0 {continue}
+            let at=32+2*(((y-NORTH_TOP/2)*SOLAR_W)+(UNLV_LEFT-NORTH_LEFT)/2+x).to_u64()
+            let stadium=sun[at]==19 && ((x>=78 && x<=122 && y>=60 && y<=90) ||
+                (x>=101 && x<=131 && y>=110 && y<=133))
+            sun[at]=if s.cover[n]==16 || stadium {s.caster[n]} else {std.num.max(sun[at],s.caster[n])}
+        }
+    }
+}
+
+priv fn unlv_expose(mut day:[u32],mut night:[u32],mut sun:[u8],s:UnlvSurface)->Vec<u32> {
+    let receivers=Vec.filled(UNLV_COUNT,0xfefefefeu32)
+    for y in 0i32..UNLV_ROWS {
+        for x in 0i32..UNLV_COLS {
+            let src=((y*2)*UNLV_COLS*2+2*x).to_u64()
+            let dst=(y*MAP_W+x+UNLV_LEFT-MAP_LEFT).to_u64()
+            let count=0i32
+            let roof=0u32
+            let light=[0u32;4]
+            let dark=[0u32;4]
+            for j in 0u64..4 {
+                let cell=s.image[src+(j/2)*896+j%2]
+                if cell==0 {
+                    roof|=254u32<<(8*j).to_u32()
+                    light[j]=day[dst]
+                    dark[j]=night[dst]
+                    continue
+                }
+                count+=1
+                light[j]=cell&0xffffff
+                dark[j]=roof_night(light[j])
+                roof|=(cell>>24)<<(8*j).to_u32()
+            }
+            if count==0 {continue}
+            day[dst]=avg(avg(light[0],light[1]),avg(light[2],light[3]))
+            night[dst]=avg(avg(dark[0],dark[1]),avg(dark[2],dark[3]))
+            let at=33+2*(((y-NORTH_TOP)/2)*SOLAR_W+(x+UNLV_LEFT-NORTH_LEFT)/2).to_u64()
+            let bit=1u8<<((x%2)+2*(y%2)).to_u8()
+            let ground=sun[at]&bit!=0
+            let floor=true
+            for j in 0u32..4 {
+                let h=(roof>>(8*j))&255
+                if h!=0 && !(h==254 && ground) {floor=false}
+            }
+            if floor {sun[at]|=bit} else {sun[at]&=255u8^bit}
+            receivers[(y*UNLV_COLS+x).to_u64()]=roof
+        }
+    }
+    receivers
+}
+
+// Update the original sorted receiver rows once. Partial boundary pixels
+// retain each of their untouched quarter samples, including other roofs.
+priv fn unlv_receivers(mut r:RoofReceivers,mut heights:[u32]) {
+    if r.rows.len()!=VALLEY_H.to_u64()+1 {return}
+    let out=Vec.with_capacity<u64>(r.faces.len()+16384)
+    let left=(UNLV_LEFT-NORTH_LEFT).to_u64()
+    for row in 0u64..VALLEY_H.to_u64() {
+        let start=r.rows[row].to_u64()
+        let end=r.rows[row+1].to_u64()
+        r.rows[row]=out.len().to_u32()
+        let y=row.to_i32()+NORTH_TOP
+        let local=y>=0 && y<UNLV_ROWS
+        for i in start..end {
+            let f=r.faces[i]
+            let x=f&0xffffffff
+            if local && x>=left && x<left+448 {
+                let n=(y*UNLV_COLS).to_u64()+x-left
+                if heights[n]!=0xfefefefe {
+                    let h=heights[n]
+                    for j in 0u32..4 {
+                        let k=8*j
+                        if (h>>k)&255==254 {
+                            h=(h&(0xffffffff^(255u32<<k)))|((f>>32).to_u32()&(255u32<<k))
+                        }
+                    }
+                    if h!=0 && h!=0xffffffff {out.push((h.to_u64()<<32)|x)}
+                    heights[n]=0xfefefefe
+                    continue
+                }
+            }
+            out.push(f)
+        }
+        if !local {continue}
+        for x in 0u64..448 {
+            let h=heights[(y*UNLV_COLS).to_u64()+x]
+            if h==0 || h==0xfefefefe {continue}
+            for j in 0u32..4 {
+                let k=8*j
+                if (h>>k)&255==254 {h=h&(0xffffffff^(255u32<<k))}
+            }
+            if h!=0 && h!=0xffffffff {out.push((h.to_u64()<<32)|(x+left))}
+        }
+    }
+    r.rows[VALLEY_H.to_u64()]=out.len().to_u32()
+    r.faces=move out
+}
+
+// The plant register predates the surveyed replacement. Erase only the
+// type byte under a changed sample so winter grass cannot tint a tennis
+// court, an open dirt infield or a roof. Row indices remain valid.
+priv fn unlv_retire_plants(mut rows:[u32],faces:[u32]) {
+    if rows.len()<GROW_ROWS || faces.len()!=UNLV_COUNT {return}
+    for y in 0i32..UNLV_ROWS {
+        let row=(y-NORTH_TOP).to_u64()
+        for i in rows[row].to_u64()..rows[row+1].to_u64() {
+            let x=(rows[i]>>8).to_i32()+SUMMERLIN_LEFT-UNLV_LEFT
+            if x>=0 && x<UNLV_COLS && faces[(y*UNLV_COLS+x).to_u64()]!=0xfefefefe {
+                rows[i]&=0xffffff00
+            }
+        }
+    }
+}
+
+fn unlv_install(mut map:South)->bool {
+    if map.unlv || map.survey_time!=1798320081 || map.light.len()!=SOUTH_SIZE ||
+            map.dark.len()!=SOUTH_SIZE {return false}
+    let .Some(sun)=move map.solar.data else {map.solar.data=.None;return false}
+    if !solar_grid_matches(sun,map.survey_time) || std.bytes.load_u32_le(sun,8)!=0x2135795e {
+        map.solar.data=.Some(move sun)
+        return false
+    }
+    let plan=UnlvPlan{}
+    unlv_grounds(mut plan)
+    unlv_buildings(mut plan)
+    let surface=unlv_project(plan)
+    unlv_sun(mut sun,surface)
+    let faces=unlv_expose(mut map.light,mut map.dark,mut sun,surface)
+    let south=move map.solar.plants.south
+    map.solar.plants.south=.None
+    if move south is .Some(plants) {
+        let rows=move plants
+        unlv_retire_plants(mut rows,faces)
+        map.solar.plants.south=.Some(move rows)
+    }
+    unlv_receivers(mut map.solar.roofs,mut faces)
+    map.solar.data=.Some(move sun)
+    map.unlv=true
+    true
+}
+
+test "UNLV registration keeps two open fields, grandstands, one track and twelve courts" {
+    let plan=UnlvPlan{}
+    unlv_grounds(mut plan)
+    unlv_buildings(mut plan)
+    for loc in [(404i32,359i32),(220,674),(422,251),(372,569),(421,611),(218,444),(220,842)] {
+        let c=plan.ink[(loc.1*UNLV_W+loc.0).to_u64()]
+        assert c>0 && c>>24==0
+        let q=unlv_point(loc.0.to_f64(),loc.1.to_f64(),0.0)
+        let v=unlv_place(plan,q.x.to_i32(),q.y.to_i32())
+        assert v!=0 && v>>24==0
+    }
+    for row in 0i32..2 {
+        for col in 0i32..6 {
+            let c=plan.ink[((683+row*36-col)*UNLV_W+348+18*col+2*row).to_u64()]
+            assert (c&255)>((c>>8)&255) && c>>24==0
+        }
+    }
+    assert plan.ink[429*808+323]>>24>0 && plan.ink[736*808+180]>>24>0
+    let empty=no_extension()
+    assert !unlv_install(mut empty)
+}
