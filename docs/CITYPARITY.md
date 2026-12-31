@@ -109,6 +109,30 @@ Use [map registration](../MAP.md), [the terrain recipe](TERRAIN-BUILD.md), [regi
 
 ## Light, water and displays
 
+**Linux weather after a time jump.** At ground level the downloaded
+two-dimensional satellite mask no longer changes station exposure or
+paints a haze over the city. The measured cover, wind and precipitation
+remain available independently. A new station exposure eases toward its
+target over about 95 seconds for a 95% change at normal frame rates. A
+clock selection takes effect immediately. A long sleep cannot accelerate
+a fade.
+
+At altitude the new regional mask eases in and out over 90 seconds in
+world coordinates. Check both sides of the 12.5 to 60 km transition in
+Las Vegas, on the corridor and at Los Angeles. An explicit seek also
+retires LA scenery replies for the previous clock, even on a quick
+round trip. The ordinary ten-second refresh still allows overlapping
+pages. These checks cover the Linux wallpaper. Separate macOS and browser
+host behavior needs independent verification.
+
+Run the guarded `Wallpaper` and `LA clock` tests. At UTC ms
+`1798654224150` compare dry frames with six eighths station cover before,
+during and after a late full-cover cloud packet. Require identical
+finished ASCII pixels at native fields 64 and 128. Then repeat with
+clear and overcast reports. Check the independent feed readout, a
+reversed fade, changing altitude, a delayed worker and a cold return
+to the same time.
+
 | Mechanism and evidence | LA decision and failure to catch |
 |---|---|
 | [Local eclipses](world/SOLARALIGNMENT.md) · [city checks](../src/solareclipsecitytests.blood) | **Shared.** Compare April 8, 2024 at 18:12 UTC in LA and 18:20 UTC on the Strip. The solar direction and lamp schedule should stay steady while shadow contrast falls. At Reykjavík totality on August 12, 2026, both US cities should remain bright. Check local clips, a held clock, rewinding and the city boundary on each host. Follow the [Baker camera](world/SOLARALIGNMENT.md#city-hall-and-baker-boulevard) at 18:10 UTC, including a seek to the same place from a new section origin. |

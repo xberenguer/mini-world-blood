@@ -1,0 +1,220 @@
+namespace projector
+
+// Ground light and a cloud-top picture are different observations.
+// A delayed NOAA mask has horizontal cover but no measured cloud height.
+// Keep the same station exposure used on the first frame, including its
+// shadows. Radar, wind, rain and the original feed status stay independent.
+fn wallpaper_sky(selected:VegasSky,g:LinuxWeatherGrid,archive:RegionBook,recent:RegionBook,
+        pan:Pan,real:i64,now:i64,dial:CityDial,fallback:Conditions)->VegasSky {
+    if !g.downloaded || !selected.source.clouds {return selected}
+    let ground=vegas_sources(archive,[],recent,pan,real,now,dial,true,fallback).sky
+    let shown=selected
+    shown.sky.cover=if ground.interpolated {ground.cover} else {ground.clouds*256}
+    shown
+}
+
+// Keep the original registered replay intact when the independent, delayed
+// mask arrives. The new optical field is applied above it at altitude only.
+fn wallpaper_clouds(mut r:CloudReplay,c:CloudChoice,g:LinuxWeatherGrid,packet:[u8],
+        real:i64,now:i64,d:CityDial,ms:i64)->CloudChoice {
+    wallpaper_cloud_mask(mut r.optical,ms,now-real,d.calendar,g,c,packet)
+    if !g.downloaded || c.paired || c.scan.mask&4==0 || c.scan!=g.scan {return c}
+    cloud_choice(r,now,!current_clock(d),LinuxWeatherGrid{},[])
+}
+
+test "Wallpaper F6 keeps first light and shadows when a delayed satellite packet arrives" {
+    let t=1798654224150i64
+    let real=t+43200000
+    let d=CityDial{}
+    dial_packet(mut d,[1u8,3],0,false)
+    assert selected_time(real,d)==t
+    dial_packet(mut d,[2u8,3],50,false)
+    assert current_clock(d)
+    dial_packet(mut d,[4u8,1,5],100,false)
+    dial_packet(mut d,[6u8,2,5],200,false)
+    dial_packet(mut d,[8u8,1,5],250,false)
+    assert selected_time(real,d)==real-60000
+    dial_packet(mut d,[9u8,3],300,false)
+    assert current_clock(d)
+    dial_packet(mut d,[10u8,3],400,false)
+    assert selected_time(real,d)==t
+    let empty=region_book()
+    let obs=NoaaObject{at:t-60000,posted:t/1000-25}
+    let req=NoaaRequest{ms:t,serial:1,live:false}
+    let rain=Vec.filled(122880,380u16)
+    let r=CloudReplay{}
+    for state in [3u8,0] {
+        let layer=CloudLayer{}
+        let mask=Vec.filled(122880,state)
+        let cover=Vec.filled(122880,if state==3 {100u8} else {0})
+        let raw=noaa_encode(req,real,obs,obs,rain,cover,mask)
+        let g=linux_weather_record(raw,region_scan_at(raw,t),t,true,false)
+        assert g.scan.mask==5
+        let c=cloud_choice(r,t,true,g,raw)
+        r.optical=WallpaperMask{}
+        let view=wallpaper_clouds(mut r,c,g,raw,real,t,d,0)
+        assert view==CloudChoice{} && r.optical.cloud==g.scan.cloud_at
+        for clouds in [0i32,4,6,8] {
+            let recent=region_book()
+            assert region_add(mut recent,28,RegionReport{at:t-900000,cloud:clouds})
+            let pan=Pan{}
+            let first=vegas_sources(empty,[],recent,pan,real,t,d,true,Conditions{})
+            let next=vegas_sources(empty,raw,recent,pan,real,t,d,true,Conditions{})
+            let shown=wallpaper_sky(next,g,empty,recent,pan,real,t,d,Conditions{})
+            assert next.source.radar && next.source.clouds
+            assert shown.sky.wet==next.sky.wet && shown.sky.wet>0
+            assert shown.sky.cover==first.sky.cover && shown.sky.cover==clouds*256
+            assert conditions_light(vegas_date(t),shown.sky)==conditions_light(vegas_date(t),first.sky)
+            assert basin_light(vegas_date(t),shown.sky).strength==basin_light(vegas_date(t),first.sky).strength
+            let local=g
+            local.downloaded=false
+            assert wallpaper_sky(next,local,empty,recent,pan,real,t,d,Conditions{})==next
+            let own=CloudReplay{}
+            assert wallpaper_clouds(mut own,c,local,raw,real,t,d,0)==c
+        }
+        for i in 1i64..=450 {wallpaper_cloud_mask(mut r.optical,i*200,-43200000,false,g,c,raw)}
+        for n in [32i32,64,128,129,256,512,532,128] {
+            let q=planet_vegas(0,0,n)
+            q.ms=t
+            cloud_prepare(mut layer,q,view,r,raw)
+            assert layer.ink.len()==0 && !layer.pending
+            let status=VfsStatus{replay:true}
+            vfs_cloud(mut status,q,c,r,raw)
+            assert status.sky.code==4 && status.cover==cover[0].to_i32()
+        }
+        // LA and the connecting corridor use the same optical layer.
+        for point in [(385288i32,3768814i32),(584292,3902661)] {
+            let q=planet_degrees(point.0.to_f64(),point.1.to_f64(),PLANET_NEAR)
+            q.ms=t
+            cloud_prepare(mut layer,q,view,r,raw)
+            for px in layer.ink {assert px==0}
+        }
+        let high=planet_vegas(0,0,3000)
+        high.ms=t
+        cloud_prepare(mut layer,high,view,r,raw)
+        let mid=119u64*512+256
+        let colour=layer.ink[mid]
+        assert (colour!=0)==(state==3)
+        let peer=CloudReplay{}
+        cloud_prepare(mut layer,high,c,peer,raw)
+        assert layer.ink[mid]==colour
+    }
+}
+
+// Filter only the visual contribution of weather. A clock seek must
+// immediately draw the selected sun and its own weather, with no residue
+// from live time. The display clock, not the simulated clock, measures
+// how quickly a newly arrived report can change that exposure.
+struct WallpaperExposure {
+    at:i64= -1,offset:i64=0,calendar:bool=false
+    first:f64=0.0,second:f64=0.0,painted:i32=0,stamp:i64=0
+}
+
+fn wallpaper_amount(s:Conditions)->i32 {
+    std.num.clamp(if s.interpolated {s.cover} else {s.clouds*256},0,2048)
+}
+
+fn wallpaper_exposure(mut f:WallpaperExposure,sky:Conditions,offset:i64,calendar:bool,ms:i64)->i32 {
+    let goal=wallpaper_amount(sky)
+    let target=goal.to_f64()
+    if f.at<0 || f.offset!=offset || f.calendar!=calendar {
+        f=WallpaperExposure{at:ms,offset:offset,calendar:calendar,first:target,
+            second:target,painted:goal,stamp:ms}
+        return goal
+    }
+    // Two 20 s low-pass stages, integrated exactly for a constant target.
+    // A reversal continues from the displayed value without a restart.
+    // Never make up a long sleep or a missing series of presentation ticks.
+    let dt=std.num.clamp(ms-f.at,0i64,200i64)
+    f.at=ms
+    if ms<f.stamp {f.stamp=ms}
+    if dt==0 || (f.first==target && f.second==target && f.painted==goal) {return f.painted}
+    let u=dt.to_f64()/20000.0
+    let k=std.f64.exp(-u)
+    let d=f.first-target
+    f.second=target+(f.second-target+u*d)*k
+    f.first=target+d*k
+    if std.f64.abs(f.second-target)<0.45 && std.f64.abs(f.first-target)<0.45 {
+        f.first=target
+        f.second=target
+    }
+    // Do not recalculate every solar receiver for an invisible fraction
+    // of a shade. Eight cover units are at most 0.056% of incident light.
+    if ms-f.stamp>=150 {
+        let next=std.f64.round(f.second).to_i32()
+        if next!=f.painted {
+            f.painted=std.num.clamp(next,f.painted-8,f.painted+8)
+            f.stamp=ms
+        }
+    }
+    f.painted
+}
+
+// Apply after the live/replay observation gate. Expiry can fade the last
+// light without extending the lifetime of a report, wind or precipitation.
+fn wallpaper_appearance(s:Conditions,cover:i32)->Conditions {
+    if cover<0 || cover==wallpaper_amount(s) {return s}
+    let sky=s
+    if !sky.interpolated {
+        let v=settled(s)
+        sky.east=v.east;sky.south=v.south
+        sky.wet=v.wet;sky.storm_light=v.storm_light
+        sky.interpolated=true
+    }
+    sky.cover=cover
+    sky
+}
+
+test "Wallpaper exposure eases late reports without frame-rate jumps, reversal steps or a sleep catch-up" {
+    let clear=Conditions{}
+    let dark=Conditions{at:1234,clouds:8,direction:225,speed:15,rain:true,storm:true}
+    let at=1798654224150i64
+    let time=vegas_date(at)
+    for hz in [2i64,12,15,30,60,120] {
+        let f=WallpaperExposure{}
+        let old=wallpaper_exposure(mut f,clear,-43200000,false,0)
+        assert old==0
+        for i in 1i64..=hz*40 {
+            let value=wallpaper_exposure(mut f,dark,-43200000,false,i*1000/hz)
+            assert value>=old && value-old<=8
+            let a=wallpaper_appearance(dark,value)
+            assert a.at==dark.at && a.rain && a.storm && breeze(a)==breeze(dark)
+            assert rain_at(a,at).wet==256
+            let b=wallpaper_appearance(dark,old)
+            let delta=conditions_light(time,b)-conditions_light(time,a)
+            assert delta>=0 && delta<=37
+            old=value
+        }
+        if hz>=12 {assert old>=1200 && old<=1220}
+        let after=wallpaper_exposure(mut f,clear,-43200000,false,40001)
+        assert after==old
+        let wake=wallpaper_exposure(mut f,clear,-43200000,false,86441000)
+        assert wake>=old-8 && wake<=old+8
+        let rollback=wallpaper_exposure(mut f,clear,-43200000,false,1000)
+        assert rollback==wake
+        let expired=wallpaper_appearance(clear,wake)
+        assert expired.at==0 && !expired.rain && !expired.storm && expired.wet==0
+        // A real time selection starts at its correct light on frame one.
+        assert wallpaper_exposure(mut f,dark,0,false,1016)==2048
+        assert wallpaper_exposure(mut f,clear,-43200000,false,1032)==0
+        assert wallpaper_exposure(mut f,dark,-43200000,true,1048)==2048
+        assert wallpaper_appearance(dark,-1)==dark
+    }
+}
+
+test "Wallpaper exposure eases to the exact new value and keeps all sources independent" {
+    let f=WallpaperExposure{}
+    let cloud=Conditions{interpolated:true,at:111,cover:1970,east:12,south:48,wet:45,storm_light:10}
+    let clear=Conditions{}
+    assert wallpaper_exposure(mut f,cloud,0,false,0)==1970
+    let old=1970i32
+    for i in 1i64..=1500 {
+        let value=wallpaper_exposure(mut f,clear,0,false,200*i)
+        assert value<=old && old-value<=8
+        let shown=wallpaper_appearance(cloud,value)
+        assert shown.east==12 && shown.south==48 && shown.wet==45 && shown.storm_light==10
+        assert shown.at==111 && shown.cover==value
+        old=value
+    }
+    assert old==0 && f.first==0.0 && f.second==0.0
+}
