@@ -385,7 +385,7 @@ The native Linux renderer maps immutable survey files read-only so the kernel ca
 
 For the complete survey pack, optionally run `python3 tools/prepare_survey_cache.py /path/to/inactive-edition` before launch. It needs Python 3.11+, GNU cp, Blood and the matching `ridge.bin`, `mead.bin`, `earth.bin` and `earth-relief.bin`. It writes two disposable files totaling up to 448 MiB. The renderer validates them and falls back to normal decoding when either is missing or invalid. Keep all maps and generated caches out of Git.
 
-To try the existing optional frame pacing, run `MINI_WORLD_PACING=adaptive ./projector --city`. With no desktop visibility helper the idle target is 15 Hz. Camera input requests every display tick immediately and for 1.2 seconds afterwards. The default remains full rate.
+On Hyprland, run `python3 tools/omarchy/pacing.py --city` for [visibility-aware frame pacing](tools/omarchy/README.md). The wallpaper targets 30 Hz when exposed, 12 Hz behind some windows and 2 Hz when hidden. Input requests every display tick immediately and for 1.2 seconds afterwards. Other Wayland desktops can use `MINI_WORLD_PACING=adaptive ./projector --city` for a 15 Hz idle target. Running `./projector --city` directly still defaults to full rate.
 
 Once the clock is ready, it accepts `SIGUSR1` for one minute earlier, `SIGUSR2` for one minute later and `SIGWINCH` for live time. No global shortcuts are installed.
 
