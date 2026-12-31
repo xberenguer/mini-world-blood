@@ -130,6 +130,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     let file="../../State/city.json"
     let backup="../../State/previous.json"
     let city=window_city()
+    defer city_release(move city)
     city.cache.south=move map
     if fd>=0 {city.memory=load_ledger(file,backup)}
     let queue=Edge.queue()
@@ -173,6 +174,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     defer Edge.remove(touch,pinch)
     let pad=MapPinch{}
     let atlas=atlas_idle()
+    defer atlas_release(move atlas)
     let departure=LaxReplay{}
     let inspection=std.sys.Env.var("MINI_WORLD_CITY_INSPECTION") ?? ""
     planet_inspect(mut atlas,planet_inspection_requested(inspection))
@@ -184,9 +186,9 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         city.pan=available_camera(city.memory,city.cache.south.current.len()==CROP_SIZE,north_ready(city.cache.south),
             valley_ready(city.cache.south),west_ready(city.cache.south),summerlin_ready(city.cache.south))
         if city.pan.summerlin {
-            city.ridges=ridge_load()
+            ridge_release(std.mem.replace(mut city.ridges,ridge_load()))
             if city.ridges.traffic.len()==RIM_SIZE {city.cache.resident=home_read()}
-            if ridge_ready(city.ridges) {city.lens.overview=overview_load(city.ridges,city.cache.south.solar)}
+            if ridge_ready(city.ridges) {overview_release(std.mem.replace(mut city.lens.overview,overview_load(city.ridges,city.cache.south.solar)))}
             city.pan=regional_camera(city.memory,city.pan,ridge_ready(city.ridges))
         }
         Back.input(Back.surface(window),rim)
@@ -207,6 +209,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         std.sys.Stdio.eprintln("City history · restored ${resumed} · ${city.memory.samples.len()} samples · camera ${city.pan.x},${city.pan.y}")
     }
     let archive=vegas_archive(online)
+    defer archive_release(move archive)
     let grid=NoaaCache{}
     let replay_clouds=CloudReplay{}
     let comparisons=vegas_comparisons(archive.book)
@@ -221,11 +224,11 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     city.now=selected_time(wall,city.dial)
     city.phase=city.now
     let sky=if online {remembered_sky(city.memory,wall)} else {Conditions{}}
-    let first=vegas_select(archive.book,archive.scans,city.pan,wall,city.now,city.dial,online,sky)
+    let first=vegas_select(archive.book,archive.scans.view_of(),city.pan,wall,city.now,city.dial,online,sky)
     city.level=conditions_light(vegas_date(city.now),first.sky)
     mirror_build(mut city.cache.optics,city.cache.south,day,night)
-    let initial_grid=linux_weather_grid(archive.scans,grid,wall,city.now,city.dial,online,false)
-    let initial_bytes=archive.scans[initial_grid.begin..initial_grid.end]
+    let initial_grid=linux_weather_grid(archive.scans.view_of(),grid,wall,city.now,city.dial,online,false)
+    let initial_bytes=archive.scans.view_of()[initial_grid.begin..initial_grid.end]
     let initial_clouds=cloud_at(mut replay_clouds,wall,city.now,city.dial,initial_grid,initial_bytes)
     cloud_window(mut city,day,night,margin_day,margin_night,rtc,wall,first,live,
         initial_clouds,replay_clouds,initial_bytes)
@@ -270,16 +273,14 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     if ready && city.pan.mountains && region_ready(city.lens.overview) {let _=atlas_load(mut atlas)}
     atlas.road_pool.sloan.enabled=sloan_match_ready(city.cache.south,city.ridges.traffic)
     // The immutable survey is shared, never copied across the render boundary.
-    let survey=move atlas.map
-    atlas.map=la_empty_survey()
+    let survey=std.mem.replace(mut atlas.map,la_empty_survey())
+    defer la_release(move survey)
     let parallel=std.tasks.Tasks.width()>2
     let threaded=std.tasks.Tasks.width()>1 && survey.basin.len()==LA_BASIN_BYTES
     if threaded && atlas.bcn.area.len()==BCR_BYTES && bcn_size(atlas.bcn.raw.len()) {
-        survey.world=move atlas.chart
-        atlas.chart=Vec.filled(0,0u8)
+        std.mem.swap(mut survey.world,mut atlas.chart)
         atlas.stream_size=atlas.bcn.raw.len()
-        survey.catalonia=move atlas.bcn
-        atlas.bcn=BcnAtlas{}
+        std.mem.swap(mut survey.catalonia,mut atlas.bcn)
         atlas.stream_bcn=true
     }
     let orders=std.sync.Channel<LaOrder>.new(1)
@@ -292,9 +293,10 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         replies:std.sync.Channel<LaStreetBook>.new(1)}
     let status=0i32
     scope {
-        let vehicles=fork {if streets.enabled {la_street_worker(streets,survey)}}
-        let job=fork {if threaded {la_worker(survey,orders,results)}}
-        let guard=fork {if parallel && threaded {la_worker(survey,edges,results)}}
+        let sheets=la_sheets(survey)
+        let vehicles=fork {if streets.enabled {la_street_worker(streets,sheets)}}
+        let job=fork {if threaded {la_worker(sheets,orders,results)}}
+        let guard=fork {if parallel && threaded {la_worker(sheets,edges,results)}}
     while Back.visible(window)!=0 && Back.valid(monitor)!=0 {
         let _=Back.pump(0,1)
         let counter=Back.frame(clock)
@@ -432,7 +434,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         }
         if report!=sky.at {before=effective;changed=real}
         effective=soften(before,sky,real-changed)
-        noaa_update(mut grid,inq,outq,serial,archive.scans,real,city.now,city.dial,regional)
+        noaa_update(mut grid,inq,outq,serial,archive.scans.view_of(),real,city.now,city.dial,regional)
         if marine {
             let enabled=atlas.input.mode!=0 && survey.basin.len()==LA_BASIN_BYTES &&
                 portmet_near(atlas.input.pose.globe)
@@ -464,8 +466,8 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         }
         // Borrow one validated MWX1 record for this host tick. Source and
         // scan offsets stay together across the native / atlas branch.
-        let weather_grid=linux_weather_grid(archive.scans,grid,real,city.now,city.dial,online,regional)
-        let weather_source=if weather_grid.downloaded {grid.data[..]} else {archive.scans[..]}
+        let weather_grid=linux_weather_grid(archive.scans.view_of(),grid,real,city.now,city.dial,online,regional)
+        let weather_source=if weather_grid.downloaded {grid.data[..]} else {archive.scans.view_of()[..]}
         let weather_packet=weather_source[weather_grid.begin..weather_grid.end]
         let selected=vegas_sources(archive.book,weather_packet,live.recent,city.pan,real,city.now,
             city.dial,online,effective)
@@ -474,9 +476,9 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         let offline= !online && !live_time && !departure.active
         let (optics,retained)=desktop_cloud_grid(weather_grid,grid,real,city.now,city.dial,online && regional)
         let cloud_grid=if offline {
-            linux_weather_record(survey.scans,region_scan_at(survey.scans,city.now),city.now,false,false)
+            linux_weather_record(survey.scans.view_of(),region_scan_at(survey.scans.view_of(),city.now),city.now,false,false)
         } else {optics}
-        let cloud_bytes=if offline {survey.scans[cloud_grid.begin..cloud_grid.end]}
+        let cloud_bytes=if offline {survey.scans.view_of()[cloud_grid.begin..cloud_grid.end]}
             else if retained {grid.held_cloud[..]} else {weather_packet}
         // Only the named 24L demonstration uses clear air. Ordinary LAX
         // visits retain both current and historical observations.
@@ -509,7 +511,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
                 }
                 let weather=selected.sky
                 let observe=online && !departure.active
-                atlas_observe(mut atlas,archive.book,survey.scans,city.now,observe)
+                atlas_observe(mut atlas,archive.book,survey.scans.view_of(),city.now,observe)
                 let eye=atlas.input.pose.globe
                 eye.ms=city.now
                 cloud_prepare(mut atlas.clouds,eye,clouds,replay_clouds,cloud_bytes)
@@ -625,8 +627,9 @@ fn vegas_archive(enabled:bool)->VegasArchive needs {std.sys.Fs} {
     let raw=la_read("regional-weather.csv",REGION_LIMIT)
     if raw.len()==0 {raw=la_read("regional-replay.csv",REGION_REPLAY_BYTES)}
     if raw.len()>0 && region_load(mut archive.book,raw) {archive.public_replay=region_public_replay(raw)}
-    let scans=la_read("regional-skies.bin",REGION_MAX_SCANS*REGION_SCAN_BYTES)
-    if region_scans_valid(scans) {archive.scans=move scans}
+    let scans=survey_map("regional-skies.bin",REGION_MAX_SCANS*REGION_SCAN_BYTES)
+    defer survey_close(move scans)
+    if region_scans_valid(scans.view_of()) {std.mem.swap(mut archive.scans,mut scans)}
     archive
 }
 

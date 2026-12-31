@@ -1,0 +1,221 @@
+namespace projector
+
+// Only versioned, immutable survey inputs use this path. The same no-follow
+// descriptor supplies metadata and bytes. Live feeds and state are never mapped.
+// Keep validation in each layer so a damaged optional layer remains optional.
+fn survey_close(move data:std.ReadMap) {
+    std.ReadMap.close(move data) catch {std.os.Errno{..}=>return}
+}
+
+fn survey_bytes(path:str,maximum:u64)->std.ReadMap needs {std.sys.Fs} {
+    let data=try {std.sys.Fs.read_regular_bounded_nofollow(path,maximum)?}
+        catch {std.sys.IoError{..}=>return std.ReadMap.empty()}
+    std.ReadMap.from_bytes(move data)
+}
+
+fn survey_map(path:str,maximum:u64)->std.ReadMap needs {std.sys.Fs} {
+    if !(std.os.target() is .Linux) {return survey_bytes(path,maximum)}
+    let fd=try {std.sys.Fs.open(path,std.sys.OpenHow.ReadNonBlockNoFollow)?}
+        catch {std.sys.IoError{..}=>return std.ReadMap.empty()}
+    let data=survey_descriptor(fd,path,maximum)
+    std.sys.Fs.close(move fd) catch {std.sys.IoError{..}=>{
+        survey_close(move data)
+        return std.ReadMap.empty()
+    }}
+    data
+}
+
+priv fn survey_descriptor(fd:std.os.Fd,path:str,maximum:u64)->std.ReadMap needs {std.sys.Fs} {
+    let st=try {std.sys.Fs.stat_fd(fd)?}
+        catch {std.sys.IoError{..}=>return std.ReadMap.empty()}
+    if !(st.kind is .File) || st.len>maximum || st.len==0 {return std.ReadMap.empty()}
+    let data=try {std.sys.Fs.mmap_ro_fd(fd)?}
+        catch {std.sys.IoError{..}=>return survey_bytes(path,maximum)}
+    if data.len()!=st.len {
+        survey_close(move data)
+        return std.ReadMap.empty()
+    }
+    data
+}
+
+fn survey_replace(mut current:std.ReadMap,move next:std.ReadMap) {
+    survey_close(std.mem.replace(mut current,move next))
+}
+
+fn ridge_release(move ridges:RidgeAtlas) {
+    match ridges {RidgeAtlas{base,basin,..}=>{
+        survey_close(move base)
+        survey_close(move basin)
+    }}
+}
+
+fn city_release(move city:WindowCity) {
+    match city {WindowCity{ridges,lens,..}=>{
+        ridge_release(move ridges)
+        lens_release(move lens)
+    }}
+}
+
+test "Survey owners replace and close empty and byte-backed layers" {
+    let data=std.ReadMap.empty()
+    survey_replace(mut data,std.ReadMap.from_vec([9u8,8,7]))
+    assert data.len()==3 && data.view_of()[2]==7u8
+    survey_replace(mut data,std.ReadMap.empty())
+    assert data.len()==0
+    survey_close(move data)
+}
+
+fn corridor_release(move land:Corridor) {
+    match land {Corridor{terrain,..}=>match terrain {
+        CorridorTerrain{survey,relief,material,fine,..}=>{
+            survey_close(move survey)
+            survey_close(move relief)
+            survey_close(move material)
+            match fine {CorridorFine{heights,color,..}=>{
+                survey_close(move heights)
+                survey_close(move color)
+            }}
+        }
+    }}
+}
+
+fn atlas_release(move atlas:AtlasSession) {
+    match atlas {AtlasSession{ground,regional,bcn,map,chart,..}=>{
+        survey_close(move chart)
+        corridor_release(move ground)
+        survey_close(move regional)
+        bcn_release(move bcn)
+        la_release(move map)
+    }}
+}
+
+fn lens_release(move lens:CityLens) {
+    match lens {CityLens{overview,..}=>overview_release(move overview)}
+}
+
+fn overview_release(move view:RegionView) {
+    match view {RegionView{day,night,..}=>{
+        survey_close(move day)
+        survey_close(move night)
+    }}
+}
+
+fn bcn_release(move b:BcnAtlas) {
+    match b {BcnAtlas{raw,..}=>survey_close(move raw)}
+}
+
+fn la_release(move la:LaSurvey) {
+    match la {LaSurvey{catalonia,basin,blocks,ring,orange,yards,material,scans,world,..}=>{
+        survey_close(move world)
+        bcn_release(move catalonia)
+        survey_close(move basin)
+        survey_close(move blocks)
+        survey_close(move ring)
+        survey_close(move orange)
+        survey_close(move yards)
+        survey_close(move material)
+        survey_close(move scans)
+    }}
+}
+
+// The render host owns the mappings. Scoped workers get only borrowed
+// slices and finish before any mapping is closed. No copies or locks.
+struct BcnSheets {raw:[u8],area:[u8]}
+
+fn bcn_sheets(b:BcnAtlas)->BcnSheets from {b} {
+    BcnSheets{raw:b.raw.view_of(),area:b.area[..]}
+}
+
+struct LaSheets {
+    catalonia:BcnSheets,world:[u8],street:view LaStreetData
+    hall:[u32],lake:[u32]
+    basin:[u8],yards:[u8],soil:[u8],material:[u8],plants:[u8],relief:[u8]
+    sepground:[u8],river:[u8],regional:[u8],grades:[u8],buildings:[u8],park:[u8]
+    southblocks:[u8],roofs:[u8],blocks:[u8],ring:[u8],orange:[u8],repairs:[u8]
+    cover:[u8],southcover:[u8],nearby:[u8],roads:[u8],echo:[u8],southroads:[u8]
+}
+
+fn la_sheets(m:LaSurvey)->LaSheets from {m} {
+    LaSheets{catalonia:bcn_sheets(m.catalonia),world:m.world.view_of(),street:m.street,
+        hall:m.hall[..],lake:m.lake[..],
+        basin:m.basin.view_of(),yards:m.yards.view_of(),soil:m.soil[..],
+        material:m.material.view_of(),plants:m.plants[..],relief:m.relief[..],
+        sepground:m.sepground[..],river:m.river[..],regional:m.regional[..],
+        grades:m.grades[..],buildings:m.buildings[..],park:m.park[..],
+        southblocks:m.southblocks[..],roofs:m.roofs[..],blocks:m.blocks.view_of(),
+        ring:m.ring.view_of(),orange:m.orange.view_of(),repairs:m.repairs[..],
+        cover:m.cover[..],southcover:m.southcover[..],nearby:m.nearby[..],
+        roads:m.roads[..],echo:m.echo[..],southroads:m.southroads[..]}
+}
+
+fn archive_release(move archive:VegasArchive) {
+    match archive {VegasArchive{scans,..}=>survey_close(move scans)}
+}
+
+// These optional caches are produced once in the release build, never
+// written by the desktop. The registered inputs remain authoritative.
+// If a cache is absent, stale or corrupt, use the original decode path.
+fn ridge_banks(mut data:std.ReadMap)->bool needs {std.sys.Fs,std.sys.Stdio} {
+    if std.os.target() is .Linux && RIDGE_GRID_CRC==0xc44aa639 && MEAD_CRC==0x6cc13521 {
+        let patch=survey_map("mead.bin",MEAD_SIZE)
+        defer survey_close(move patch)
+        if patch.len()==MEAD_SIZE && std.hash.crc32c(patch.view_of())==MEAD_CRC {
+            let fixed=survey_map("ridge-mead-v1.bin",RIDGE_GRID)
+            defer survey_close(move fixed)
+            if fixed.len()==RIDGE_GRID && std.hash.crc32c(fixed.view_of())==0x0c4658d5 {
+                std.mem.swap(mut data,mut fixed)
+                std.sys.Stdio.eprintln("Lake Mead · measured banks · modified Copernicus Sentinel data · Dec 10–25, 2026")
+                return true
+            }
+        }
+    }
+    let ground=std.Vec.zeroed_u8(data.len())
+    if !data.read_into(0,mut ground) {return false}
+    let measured=mead_load(mut ground)
+    if measured {survey_replace(mut data,std.ReadMap.from_bytes(std.bytes.Bytes.from_vec(move ground)))}
+    measured
+}
+
+fn chart_load()->std.ReadMap needs {std.sys.Fs} {
+    let raw=survey_map("earth.bin",EARTH_FILE)
+    if !earth_valid(raw.view_of()) {
+        survey_close(move raw)
+        return std.ReadMap.empty()
+    }
+    let extra=survey_map("earth-relief.bin",EARTH_RELIEF_FILE)
+    defer survey_close(move extra)
+    if !earth_relief_valid(extra.view_of()) {return raw}
+    defer survey_close(move raw)
+    if std.os.target() is .Linux {
+        let joined=survey_map("earth-joined-v1.bin",EARTH_JOINED)
+        if joined.len()==EARTH_JOINED && std.bytes.eq(joined.view_of()[..EARTH_FILE],raw.view_of()) &&
+                std.bytes.eq(joined.view_of()[EARTH_FILE..],extra.view_of()) {return joined}
+        survey_close(move joined)
+    }
+    let combined=std.Vec.zeroed_u8(EARTH_JOINED)
+    let _=std.slice.copy_from(mut combined[..EARTH_FILE],raw.view_of())
+    let _=std.slice.copy_from(mut combined[EARTH_FILE..],extra.view_of())
+    std.ReadMap.from_bytes(std.bytes.Bytes.from_vec(move combined))
+}
+
+test "Survey owners reject absent files and directories at the descriptor boundary" {
+    provide {std.sys.Host} {
+        let empty=survey_map("",8192)
+        let dir=survey_map(".",1048576)
+        assert empty.len()==0 && dir.len()==0
+        survey_close(move empty)
+        survey_close(move dir)
+    }
+}
+
+test "Borrowed worker sheets agree on LA, Barcelona and the Earth before release" {
+    let map=la_empty_survey()
+    defer la_release(move map)
+    survey_replace(mut map.catalonia.raw,std.ReadMap.from_vec([1u8,3]))
+    survey_replace(mut map.basin,std.ReadMap.from_vec([2u8,4]))
+    survey_replace(mut map.world,std.ReadMap.from_vec([5u8,7]))
+    survey_replace(mut map.material,std.ReadMap.from_vec([6u8,8]))
+    let pages=la_sheets(map)
+    assert pages.catalonia.raw[0]==1 && pages.basin[1]==4
+    assert pages.world[0]==5 && pages.material[1]==8 && pages.street.paths.len()==0
+}

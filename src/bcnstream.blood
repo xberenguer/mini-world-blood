@@ -3,7 +3,7 @@ namespace projector
 // Barcelona shares the two scenery lanes with LA. Jobs carry only a
 // view and time. Both workers read the same pinned surveys. Keep the
 // moving layers, aircraft and the one ASCII conversion on the display clock.
-fn bcn_page(mut layers:BcnAtlas,data:BcnAtlas,chart:[u8],job:LaOrder)->LaSheet {
+fn bcn_page(mut layers:BcnAtlas,data:BcnSheets,chart:[u8],job:LaOrder)->LaSheet {
     let v=job.pose
     let q=bcn_sphere(v,job.ms)
     let stamp=q.ms/10000
@@ -87,7 +87,7 @@ fn bcn_rect(job:LaOrder,v:LaView,data:BcnAtlas,z:f64)->LaRect {
 }
 
 fn bcn_ground_rect(job:LaOrder,v:LaView,data:BcnAtlas,z:f64)->LaRect {
-    let h=bcn_datum(data.raw[bcn_ground_start(data.raw)..bcn_bus_start(data.raw)],data.area,job.pose.east,job.pose.north)
+    let h=bcn_datum(data.raw.view_of()[bcn_ground_start(data.raw.view_of())..bcn_bus_start(data.raw.view_of())],data.area,job.pose.east,job.pose.north)
     // The eye follows the ground height. At each scale project that
     // difference along the same vertical as roofs and streets.
     // The source page has already attenuated its terrain displacement.
@@ -328,7 +328,7 @@ fn bcn_movers(mut f:LaScene,data:BcnAtlas,v:LaView,z:f64,ms:i64,page:LaSheet,air
     copy_pixels(mut f.surface,0,land,0,1280*832)
     if !bcn_intersects(v,data.raw.len()) {return}
     let l=basin_light(bcn_clock(ms/10000*10000,v),Conditions{})
-    bcn_motion(mut f.surface,f.depth,airdepth,data.raw,v,ms,l,z,true)
+    bcn_motion(mut f.surface,f.depth,airdepth,data.raw.view_of(),v,ms,l,z,true)
     if bcn_contains(v,data.raw.len()) {return}
     let fade=roof_curve((v.zoom-0.122)/0.058)
     let step=la_ground_axes(LaView{},1.0/v.zoom,0.0)
@@ -428,7 +428,7 @@ fn bcn_stream(mut a:AtlasSession,data:BcnAtlas,chart:[u8],orders:std.sync.Channe
     if !refresh && !weather && (!(city || air) || (wall-a.refresh<32 && q.ms/1000==a.last/1000)) {
         return false
     }
-    let z=bcn_datum(data.raw[bcn_ground_start(data.raw)..bcn_bus_start(data.raw)],data.area,v.east,v.north)
+    let z=bcn_datum(data.raw.view_of()[bcn_ground_start(data.raw.view_of())..bcn_bus_start(data.raw.view_of())],data.area,v.east,v.north)
     if refresh {
         bcn_layers(mut a.scene,mut a.bcn,data,chart,a.catalan,q,v,z)
     }
@@ -482,6 +482,7 @@ test "Barcelona scenery stays registered through relief and rejects pages from L
 
 test "A Barcelona drag and pinch hold the chosen ground under the pointer on the native grid" {
     let map=BcnAtlas{area:Vec.filled(BCR_BYTES,0u8)}
+    defer bcn_release(move map)
     let p=atlas_camera(PLACE_BARCELONA)
     let start=LaView{east:350.0,north:1040.0,zoom:0.3}
     p.pose.globe=bcn_sphere(start,1798628511000)
@@ -622,18 +623,22 @@ test "Barcelona small zoom reversal keeps nearby detail only over a complete cit
 
 test "Barcelona worker handoff keeps the picker and inspection scale bound to the admitted survey" {
     let a=atlas_idle()
+    defer atlas_release(move a)
     let map=la_empty_survey()
+    defer la_release(move map)
     a.stream_bcn=true
     a.stream_size=BCN_BYTES
     assert !atlas_available(a,PLACE_EARTH,map)
-    map.world=Vec.filled(1,0u8)
+    survey_replace(mut map.world,std.ReadMap.from_vec([0u8]))
     assert atlas_available(a,PLACE_EARTH,map)
     assert !atlas_available(a,PLACE_BARCELONA,map) && !atlas_available(a,PLACE_LA_LAX,map)
     assert planet_detail(a).bcn==0
     a.inspection=true
     assert planet_detail(a).bcn==BCN_BYTES
-    map.catalonia.raw=Vec.filled(BCN_BYTES,0u8)
-    assert atlas_open(mut a,PLACE_BARCELONA,map,ridge_pan(6072,365),CityLens{width:317})
+    survey_replace(mut map.catalonia.raw,std.ReadMap.from_vec(Vec.filled(BCN_BYTES,0u8)))
+    let lens=CityLens{width:317}
+    defer lens_release(move lens)
+    assert atlas_open(mut a,PLACE_BARCELONA,map,ridge_pan(6072,365),lens)
     assert a.input.detail.bcn==BCN_BYTES
     a.input.start=a.input.pose
     a.input.x=640.0;a.input.y=416.0

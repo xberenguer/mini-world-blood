@@ -26,8 +26,8 @@ struct RidgeAtlas {
     mead_colour:Vec<u8>=Vec.filled(0,0u8)
     mead_h:Vec<u8>=Vec.filled(0,0u8),mead_c:Vec<u8>=Vec.filled(0,0u8)
     traffic:Vec<u8>=Vec.filled(0,0u8),outgoing:Vec<u32>=Vec.filled(0,0u32)
-    base:Vec<u8>,climate:Vec<u8>,roads:Vec<u8>,ink:Vec<u32>
-    basin:Vec<u8>=Vec.filled(0,0u8),air:Conditions=Conditions{}
+    base:std.ReadMap,climate:Vec<u8>,roads:Vec<u8>,ink:Vec<u32>
+    basin:std.ReadMap=std.ReadMap.empty(),air:Conditions=Conditions{}
     flamingo:Vec<u8>=Vec.filled(0,0u8),flamingo_active:bool=false,flamingo_drawn:bool=false
     lots:Vec<u8>=Vec.filled(0,0u8)
     colors:Vec<u8>=Vec.filled(0,0u8),color_bytes:u64=0,city_cast_bytes:u64=0
@@ -59,7 +59,7 @@ priv fn ridge_clear_ink(mut r:RidgeAtlas) {
     for key in mut r.extra_keys {key=0}
 }
 
-fn ridge_atlas(move raw:Vec<u8>,move season:Vec<u8>,move roads:Vec<u8>)->RidgeAtlas {
+fn ridge_atlas(move raw:std.ReadMap,move season:Vec<u8>,move roads:Vec<u8>)->RidgeAtlas {
     RidgeAtlas{base:move raw,climate:move season,roads:move roads,ink:Vec.filled(RIDGE_WORDS,0u32),
         grid:Vec.filled(CROP_SIZE,0u32)}
 }
@@ -200,8 +200,8 @@ priv fn ridge_tile_detail(mut out:[u32],raw:[u8],climate:[u8],roads:[u8],streets
 // before the existing lamp pools, harbor detail and elevated surfaces.
 priv fn ridge_ground(mut r:RidgeAtlas,a:ValleyTile,off:u64,length:u64,details:u64,
         sky:RidgeSky,light:BasinLight,mut lots:[u8])->bool {
-    if !ridge_tile_detail(mut r.ink[off..off+65536],r.base,r.climate,r.roads,r.streets,
-            r.basin[..length],a.x,a.y,sky,light,r.details[..details],r.mead_colour,r.mead_h,r.mead_c,r.landward,mut lots) {return false}
+    if !ridge_tile_detail(mut r.ink[off..off+65536],r.base.view_of(),r.climate,r.roads,r.streets,
+            r.basin.view_of()[..length],a.x,a.y,sky,light,r.details[..details],r.mead_colour,r.mead_h,r.mead_c,r.landward,mut lots) {return false}
     let col=(a.x-VALLEY_TILE_LEFT)/256
     let row=(a.y-VALLEY_TILE_TOP)/256
     rim_pole_tile(mut r.ink[off..off+65536],r.poles,col,row,light.level)
@@ -222,12 +222,12 @@ priv fn ridge_lot_tile(mut r:RidgeAtlas,a:ValleyTile,off:u64,details:u64,
     // In daylight the long shadow search also bounds the surface search.
     // In darkness only the surfaces are needed.
     let near=light.strength==0 || light.level==0 ||
-        lot_group(mut r.ink[off..off+65536],mut mask,r.lots,r.infill,r.colors,houses,r.basin,col,row,light,r.climate,limit,.Shadows)
+        lot_group(mut r.ink[off..off+65536],mut mask,r.lots,r.infill,r.colors,houses,r.basin.view_of(),col,row,light,r.climate,limit,.Shadows)
     let size=if near {65536u64} else {0}
     if !ridge_ground(mut r,a,off,BASIN_SIZE,details,sky,light,mut mask[..size]) {return false}
     for i in lo..hi {r.lot_bits[i]=0}
     if !near {return true}
-    let drawn=lot_group(mut r.ink[off..off+65536],mut mask,r.lots,r.infill,r.colors,[],r.basin,col,row,light,r.climate,limit,.Surfaces)
+    let drawn=lot_group(mut r.ink[off..off+65536],mut mask,r.lots,r.infill,r.colors,[],r.basin.view_of(),col,row,light,r.climate,limit,.Surfaces)
     if drawn && hi>lo {lot_finish(mut r.ink[off..off+65536],mask,false,mut r.lot_bits[lo..hi])}
     true
 }
@@ -301,7 +301,7 @@ priv fn ridge_paint(mut r:RidgeAtlas,a:ValleyTile,col:i32,row:i32,slot:u64,
     let previous=if slot<n {r.stored[slot]} else {r.extra_keys[slot-n]}
     let border=casts && house_edge(col,row) && lot_neighbors(houses,col,row)
     let receiver=if (previous&16383)==a.id {(previous&16384)!=0}
-        else {basin_receiver(r.basin,col,row,exposure) || lots_near(r.lots,col,row) ||
+        else {basin_receiver(r.basin.view_of(),col,row,exposure) || lots_near(r.lots,col,row) ||
               lot_neighbors(r.infill,col,row) || border ||
               (r.poles.len()==RIM_POLES && col>=38 && col<=83 && row>=27 && row<=48) ||
               (details && rim_detail_near(r.details,col,row))}
@@ -401,7 +401,7 @@ fn ridge_fill_budget(mut r:RidgeAtlas,w:ValleyTiles,ms:i64,force:bool,city:bool,
         }
         if a.x>=11520 && (a.y== -4608 || a.y== -7936) && now>=0 &&
             now<=253402300799999 && now/60000*60000==ms {
-            mead_glint(mut r.grid,w.source,r.base,r.ink[off..off+65536],a,l.sky,now)
+            mead_glint(mut r.grid,w.source,r.base.view_of(),r.ink[off..off+65536],a,l.sky,now)
         }
     }
     // A moving window typically needs a full row or column at once.
@@ -449,6 +449,7 @@ test "Regional traffic stencils distinguish optional layers and empty fallbacks"
 
 test "Wide ridge holds all four guarded panes and switches only at a layout change" {
     let r=ridge_empty()
+    defer ridge_release(move r)
     ridge_wide(mut r,true)
     assert r.ink.len()==0 && r.lot_bits.len()==0
     assert ridge_slots(r)==0

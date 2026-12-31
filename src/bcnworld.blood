@@ -4,7 +4,7 @@ namespace projector
 // The atlas retains the regional colors and a small whole-city projection
 // for distant views. Neither depends on the frame rate or input state.
 struct BcnAtlas {
-    raw:Vec<u8>=Vec.filled(0,0u8),area:Vec<u8>=Vec.filled(0,0u8)
+    raw:std.ReadMap=std.ReadMap.empty(),area:Vec<u8>=Vec.filled(0,0u8)
     inks:Vec<u32>=Vec.filled(0,0u32),chip:Vec<u32>=Vec.filled(0,0u32)
     scratch:Vec<u32>=Vec.filled(0,0u32),lamps:Vec<u32>=Vec.filled(0,0u32)
     airdepth:Vec<u16>=Vec.filled(0,0u16)
@@ -14,8 +14,9 @@ struct BcnAtlas {
 fn bcn_load(mut b:BcnAtlas) needs {std.sys.Fs} {
     let area=la_read("barcelona-region.bin",BCR_BYTES)
     if bcr_valid(area) {b.area=move area}
-    let streets=la_read("barcelona.bin",BCN3_BYTES)
-    if bcn_valid(streets) {b.raw=move streets}
+    let streets=survey_map("barcelona.bin",BCN3_BYTES)
+    defer survey_close(move streets)
+    if bcn_valid(streets.view_of()) {std.mem.swap(mut b.raw,mut streets)}
 }
 
 fn bcn_visible(b:BcnAtlas,q:EarthView)->bool {
@@ -70,13 +71,13 @@ fn bcn_prepare(mut b:BcnAtlas,q:EarthView) {
         bcr_colors(mut b.inks,b.area,stamp*10000)
         b.stamp=stamp
     }
-    if bcn_size(b.raw.len()) && b.lamps.len()==0 {b.lamps=bcn_lamps(b.raw)}
+    if bcn_size(b.raw.len()) && b.lamps.len()==0 {b.lamps=bcn_lamps(b.raw.view_of())}
     if !bcn_size(b.raw.len()) || q.alt>=94000.0 || v.zoom>=0.18 ||
             bcn_edge(v.east,v.north)<= -(2350.0/v.zoom+900.0) || stamp==b.baked {return}
     let city=bcn_survey()
-    let z=bcn_height(b.raw[bcn_ground_start(b.raw)..bcn_bus_start(b.raw)],city.east,city.north)
+    let z=bcn_height(b.raw.view_of()[bcn_ground_start(b.raw.view_of())..bcn_bus_start(b.raw.view_of())],city.east,city.north)
     bcn_workspace(mut b.frame)
-    bcn_paint(mut b.frame,b.raw,city,stamp*10000,z,b.inks,b.lamps)
+    bcn_paint(mut b.frame,b.raw.view_of(),city,stamp*10000,z,b.inks,b.lamps)
     if b.chip.len()==0 {b.chip=Vec.filled(1280*832,0u32)}
     copy_pixels(mut b.chip,0,b.frame.base,0,1280*832)
     b.baked=stamp
@@ -107,10 +108,10 @@ fn bcn_chip_weight(edge:f64,detail:f64)->f64 {
 // Both have a soft overlap in metres. Light, height and time are evaluated
 // before blending, with a second overlap for the optical footprint.
 fn bcn_backdrop(mut base:[u32],b:BcnAtlas,q:EarthView,axes:PlanetAxes) {
-    bcn_region_from(mut base,b,b,q,axes)
+    bcn_region_from(mut base,b,bcn_sheets(b),q,axes)
 }
 
-fn bcn_region_from(mut base:[u32],b:BcnAtlas,data:BcnAtlas,q:EarthView,axes:PlanetAxes) {
+fn bcn_region_from(mut base:[u32],b:BcnAtlas,data:BcnSheets,q:EarthView,axes:PlanetAxes) {
     let v=bcn_local_view(q)
     let area=data.area.len()==BCR_BYTES && b.inks.len()==BCR_WORDS
     let city=bcn_size(data.raw.len()) && v.zoom<0.18 && q.alt<94000.0 && b.baked==q.ms/10000
@@ -171,9 +172,9 @@ fn bcn_present(mut out:[u32],back:[u32],mut b:BcnAtlas,q:EarthView) {
         copy_pixels(mut out,0,back,0,1280*832)
         return
     }
-    let ref_z=bcn_datum(b.raw[bcn_ground_start(b.raw)..bcn_bus_start(b.raw)],b.area,v.east,v.north)
+    let ref_z=bcn_datum(b.raw.view_of()[bcn_ground_start(b.raw.view_of())..bcn_bus_start(b.raw.view_of())],b.area,v.east,v.north)
     bcn_workspace(mut b.frame)
-    bcn_paint(mut b.frame,b.raw,v,q.ms,ref_z,b.inks,b.lamps)
+    bcn_paint(mut b.frame,b.raw.view_of(),v,q.ms,ref_z,b.inks,b.lamps)
     bcn_combine(mut out,back,b.frame.surface,v,b.raw.len())
 }
 
@@ -239,7 +240,7 @@ fn bcn_hold(b:BcnAtlas,q:EarthView,x:f64,y:f64,tx:f64,ty:f64,alt:f64)->EarthView
     let ratio=PLANET_NEAR/alt
     let basis=la_ground_axes(LaView{},0.0,-0.2725)
     let flat=la_ground(v,x,y)
-    let land=if bcn_size(b.raw.len()) {b.raw[bcn_ground_start(b.raw)..bcn_bus_start(b.raw)]} else {b.raw[..0]}
+    let land=if bcn_size(b.raw.len()) {b.raw.view_of()[bcn_ground_start(b.raw.view_of())..bcn_bus_start(b.raw.view_of())]} else {b.raw.view_of()[..0]}
     let from=bcn_datum(land,b.area,v.east,v.north)
     let anchor=flat
     for j in 0..8 {

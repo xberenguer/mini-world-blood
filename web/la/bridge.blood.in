@@ -9,16 +9,25 @@ extern service LaHost {
     fn show(pixels:[u32],east:i32,north:i32,zoom:i32,day:i32,lat:i32,lon:i32,weather:[i32],temperature:[i32],material:i32,gradeChange:i32)="la_web_show"
 }
 
+// WebAssembly owns bytes supplied by the host. Transfer each finished
+// buffer directly to the same read-only interface as the native surveys.
+fn la_web_layer(mut layer:std.ReadMap,part:i32,size:u64)->bool needs {LaHost} {
+    let data=Vec.filled(size,0u8)
+    if LaHost.read(part,mut data)!=1 {return false}
+    survey_replace(mut layer,std.ReadMap.from_bytes(std.bytes.Bytes.from_vec(move data)))
+    true
+}
+
 @export("la_web_run")
 pub fn los_angeles()->i32 needs {LaHost} {
-    let map=LaSurvey{basin:Vec.filled(LA_BASIN_BYTES,0u8),
-        blocks:Vec.filled(LA_BASIN_BUILDING_BYTES,0u8),ring:Vec.filled(LA_BASIN_RING_BYTES,0u8),
+    let map=LaSurvey{basin:std.ReadMap.empty(),
+        blocks:std.ReadMap.empty(),ring:std.ReadMap.empty(),
         freeway:Vec.filled(LA_REGIONAL_TRAFFIC_BYTES,0u8),
-        orange:Vec.filled(LA_ORANGE_BUILDING_BYTES,0u8),
+        orange:std.ReadMap.empty(),
         repairs:Vec.filled(LA_BASIN_REPAIR_BYTES,0u8),
-        yards:Vec.filled(LA_YARD_BYTES,0u8),
+        yards:std.ReadMap.empty(),
         sepground:Vec.filled(LA_SEPULVEDA_GROUND_BYTES,0u8),
-        river:Vec.filled(LA_SEPULVEDA_BYTES,0u8),scans:Vec.filled(REGION_MAX_SCANS*REGION_SCAN_BYTES,0u8),
+        river:Vec.filled(LA_SEPULVEDA_BYTES,0u8),scans:std.ReadMap.empty(),
         regional:Vec.filled(LA_REGIONAL_ROAD_BYTES,0u8),
         cover:Vec.filled(LA_COVER_BYTES,0u8),
         relief:Vec.filled(LA_GROUND_BYTES,0u8),roads:Vec.filled(LA_ROAD_BYTES,0u8),
@@ -26,32 +35,34 @@ pub fn los_angeles()->i32 needs {LaHost} {
         southroads:Vec.filled(LA_SOUTH_ROAD_BYTES,0u8),southcover:Vec.filled(LA_SOUTH_COVER_BYTES,0u8),
         southblocks:Vec.filled(LA_SOUTH_BUILDING_BYTES,0u8),roofs:Vec.filled(LA_ROOF_BYTES,0u8),
         park:Vec.filled(LA_PARK_BUILDING_BYTES,0u8),hall:Vec.filled(0,0u32),lake:Vec.filled(0,0u32)}
+    defer la_release(move map)
     if LaHost.read(0,mut map.relief)!=1 || LaHost.read(1,mut map.roads)!=1 ||
             LaHost.read(2,mut map.echo)!=1 || LaHost.read(3,mut map.buildings)!=1 ||
             LaHost.read(4,mut map.park)!=1 ||
             LaHost.read(5,mut map.cover)!=1 || LaHost.read(6,mut map.southroads)!=1 ||
             LaHost.read(7,mut map.southcover)!=1 || LaHost.read(8,mut map.southblocks)!=1 ||
-            LaHost.read(9,mut map.roofs)!=1 || LaHost.read(10,mut map.basin)!=1 ||
-            LaHost.read(11,mut map.regional)!=1 || LaHost.read(12,mut map.blocks)!=1 ||
-            LaHost.read(13,mut map.ring)!=1 || LaHost.read(14,mut map.freeway)!=1 ||
-            LaHost.read(15,mut map.orange)!=1 ||
+            LaHost.read(9,mut map.roofs)!=1 || !la_web_layer(mut map.basin,10,LA_BASIN_BYTES) ||
+            LaHost.read(11,mut map.regional)!=1 || !la_web_layer(mut map.blocks,12,LA_BASIN_BUILDING_BYTES) ||
+            !la_web_layer(mut map.ring,13,LA_BASIN_RING_BYTES) || LaHost.read(14,mut map.freeway)!=1 ||
+            !la_web_layer(mut map.orange,15,LA_ORANGE_BUILDING_BYTES) ||
             LaHost.read(16,mut map.repairs)!=1 ||
-            LaHost.read(17,mut map.yards)!=1 {return 1}
+            !la_web_layer(mut map.yards,17,LA_YARD_BYTES) {return 1}
     let reports=region_input()
     let replay=Vec.filled(REGION_REPLAY_BYTES,0u8)
     if LaHost.read(18,mut map.river)==1 {
-        if LaHost.read(19,mut map.scans)!=1 || LaHost.read(20,mut replay)!=1 ||
+        if !la_web_layer(mut map.scans,19,REGION_MAX_SCANS*REGION_SCAN_BYTES) || LaHost.read(20,mut replay)!=1 ||
                 LaHost.read(21,mut map.sepground)!=1 || !region_load(mut reports.archive,replay) {return 1}
         map.plants=Vec.filled(LA_FREEWAY_PLANT_BYTES,0u8)
         if LaHost.read(22,mut map.plants)!=1 {return 1}
     } else {
         map.sepground=Vec.filled(0,0u8)
         map.river=Vec.filled(0,0u8)
-        map.scans=Vec.filled(0,0u8)
     }
     if !la_valid(map) {return 1}
     let frame=la_new_scene()
     let remote=region_web_input()
+    let live=std.ReadMap.empty()
+    defer survey_close(move live)
     let cmd=[0i32;15]
     let tile=Vec.filled(0,0u8)
     let material=0i32
@@ -93,14 +104,14 @@ pub fn los_angeles()->i32 needs {LaHost} {
             frame.texture=LaDetail{}
             frame.stamp= -1
             material=0
+            survey_replace(mut map.material,std.ReadMap.empty())
             if cmd[13]==1 {
-                if map.material.len()!=LA_MATERIAL_BYTES {map.material=Vec.filled(LA_MATERIAL_BYTES,0u8)}
-                if LaHost.read(23,mut map.material)==1 && la_material_valid(map.material) {
+                if la_web_layer(mut map.material,23,LA_MATERIAL_BYTES) && la_material_valid(map.material.view_of()) {
                     material=1
                 } else {material= -1}
             }
             if material!=1 {
-                map.material=Vec.filled(0,0u8)
+                survey_replace(mut map.material,std.ReadMap.empty())
                 tile=Vec.filled(0,0u8)
             }
         }
@@ -121,15 +132,21 @@ pub fn los_angeles()->i32 needs {LaHost} {
         }
         region_input_tick(mut reports,cmd[11],ms)
         region_web_tick(mut remote,cmd[12],ms)
-        if cmd[12]!= -1 {frame.stamp= -1}
-        region_web_exchange(mut remote,mut map.scans)
+        // Keep the bundled series intact. Snapshot one validated update
+        // only on arrival. Pending and expired observations use an empty view.
+        if cmd[12]!= -1 {
+            frame.stamp= -1
+            if remote.ready {survey_replace(mut live,std.ReadMap.from_vec(remote.wire))}
+        }
+        if !remote.ready && live.len()!=0 {survey_replace(mut live,std.ReadMap.empty())}
+        if remote.online {std.mem.swap(mut live,mut map.scans)}
         if reports.status==2 {
-            la_observe(mut frame,reports.archive,reports.latest,map.scans,view,ms,true)
+            la_observe(mut frame,reports.archive,reports.latest,map.scans.view_of(),view,ms,true)
         } else {
-            la_observe(mut frame,reports.book,reports.latest,map.scans,view,ms,reports.status==1 || remote.ready)
+            la_observe(mut frame,reports.book,reports.latest,map.scans.view_of(),view,ms,reports.status==1 || remote.ready)
         }
         if !la_render(mut frame,map,view,ms) {return 2}
-        region_web_exchange(mut remote,mut map.scans)
+        if remote.online {std.mem.swap(mut live,mut map.scans)}
         for i in 0u64..rgba.len() {
             let c=frame.pixels[i]
             rgba[i]=0xff000000u32|((c&255)<<16)|(c&65280)|((c>>16)&255)

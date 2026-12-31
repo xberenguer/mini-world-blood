@@ -14,8 +14,8 @@ struct CorridorTerrain {
     cast:Vec<u32>=Vec.filled(0,0u32),shadow:u32=0
     limits:Vec<CorridorCeiling>=Vec.filled(0,CorridorCeiling{})
     cover:Vec<u16>=Vec.filled(0,0u16)
-    survey:Vec<u8>=Vec.filled(0,0u8),relief:Vec<u8>=Vec.filled(0,0u8)
-    material:Vec<u8>=Vec.filled(0,0u8),mask:Vec<u8>=Vec.filled(0,0u8)
+    survey:std.ReadMap=std.ReadMap.empty(),relief:std.ReadMap=std.ReadMap.empty()
+    material:std.ReadMap=std.ReadMap.empty(),mask:Vec<u8>=Vec.filled(0,0u8)
     pages:Vec<u32>=Vec.filled(0,0u32),owners:Vec<u32>=Vec.filled(0,0u32)
     phase:MojavePhase=MojavePhase{},sky:MojaveSky=MojaveSky{},amount:u32=0
 }
@@ -46,33 +46,36 @@ fn corridor_compact(full:[u8])->Vec<u8> {
 
 fn corridor_survey(mut c:Corridor) needs {std.sys.Fs,std.sys.Stdio} {
     let land=la_read("corridor.bin",CORRIDOR_LENGTH)
-    let full=la_read("mojave.bin",MOJAVE_FILE)
-    let seasonal=full.len()==MOJAVE_FILE && std.bytes.load_u32_le(full,MOJAVE_FILE-4)==0xa52ceee4 &&
-        mojave_valid(full)
+    let full=survey_map("mojave.bin",MOJAVE_FILE)
+    defer survey_close(move full)
+    let seasonal=full.len()==MOJAVE_FILE && std.bytes.load_u32_le(full.view_of(),MOJAVE_FILE-4)==0xa52ceee4 &&
+        mojave_valid(full.view_of())
     if !seasonal && full.len()!=0 {std.sys.Stdio.eprintln("Atlas · ignored mismatched Mojave seasonal survey")}
     if !corridor_valid(land) {
         if !seasonal {return}
-        land=corridor_compact(full)
+        land=corridor_compact(full.view_of())
         if !corridor_valid(land) {return}
     }
     c.data=move land
     c.colors=Vec.filled(1920*1600,0u32)
     std.sys.Stdio.eprintln("Atlas · Mojave · 200 m elevation, land cover and 2025 radiance")
     if !seasonal {return}
-    c.terrain.survey=move full
+    std.mem.swap(mut c.terrain.survey,mut full)
     c.terrain.limits=corridor_ceilings(c.data)
-    c.terrain.range=corridor_pyramid(c.terrain.survey,c.data)
+    c.terrain.range=corridor_pyramid(c.terrain.survey.view_of(),c.data)
     c.terrain.cast=Vec.filled(1920*1600,0u32)
     std.sys.Stdio.eprintln("Atlas · Mojave · seasonal vegetation, snow and reflectance")
-    let relief=la_read("mojave-relief.bin",MJR_WIDE_BYTES)
-    if relief.len()==MJR_WIDE_BYTES && mojave_relief_valid(relief,c.terrain.survey) {
-        c.terrain.relief=move relief
+    let relief=survey_map("mojave-relief.bin",MJR_WIDE_BYTES)
+    defer survey_close(move relief)
+    if relief.len()==MJR_WIDE_BYTES && mojave_relief_valid(relief.view_of(),c.terrain.survey.view_of()) {
+        std.mem.swap(mut c.terrain.relief,mut relief)
         c.terrain.mask=Vec.filled(1920*1600,255u8)
         std.sys.Stdio.eprintln("Atlas · Mojave · 50 m regional slopes and terrain shade")
     } else if relief.len()!=0 {std.sys.Stdio.eprintln("Atlas · ignored unsupported Mojave relief")}
-    let material=la_read("mojave-material.bin",MJM_BYTES)
-    if mojave_material_valid(material) {
-        c.terrain.material=move material
+    let material=survey_map("mojave-material.bin",MJM_BYTES)
+    defer survey_close(move material)
+    if mojave_material_valid(material.view_of()) {
+        std.mem.swap(mut c.terrain.material,mut material)
         c.terrain.cover=Vec.filled(CORRIDOR_PAGES*64,0u16)
         std.sys.Stdio.eprintln("Atlas · Mojave · 50 m WorldCover and Sentinel-2 material")
     } else if material.len()!=0 {std.sys.Stdio.eprintln("Atlas · ignored mismatched Mojave material")}
@@ -207,9 +210,9 @@ fn corridor_reference(mut c:Corridor,x:i32,y:i32) {
 @overflow(wrap)
 priv fn corridor_load_page(mut c:Corridor,x:i32,y:i32,slot:u64,tag:u32) {
     let shade=[128u8;1024]
-    if c.terrain.relief.len()==MJR_WIDE_BYTES && mjr_tile(c.terrain.relief,x,y)>0 {
+    if c.terrain.relief.len()==MJR_WIDE_BYTES && mjr_tile(c.terrain.relief.view_of(),x,y)>0 {
         corridor_reference(mut c,x,y)
-        mjr_light(mut shade,c.terrain.survey,c.terrain.relief,c.terrain.mask,c.terrain.sky,x,y,1)
+        mjr_light(mut shade,c.terrain.survey.view_of(),c.terrain.relief.view_of(),c.terrain.mask,c.terrain.sky,x,y,1)
     }
     let start=slot*1024
     if c.terrain.material.len()==MJM_BYTES {
@@ -220,7 +223,7 @@ priv fn corridor_load_page(mut c:Corridor,x:i32,y:i32,slot:u64,tag:u32) {
             let row=((y*8+j)&255)*256
             for i in 0i32..8 {
                 let at=mojave_cell(x*8+i,y*8+j)
-                let point=mojave_sample(c.terrain.survey,at,c.terrain.phase)
+                let point=mojave_sample(c.terrain.survey.view_of(),at,c.terrain.phase)
                 let phase=if c.terrain.fine.color.len()!=0 {mjl_phase(point).to_u32()<<9} else {0u32}
                 c.terrain.cover[(row+((x*8+i)&255)).to_u64()]=(phase|mjm_strength(up,point,256)).to_u16()
             }
@@ -228,7 +231,7 @@ priv fn corridor_load_page(mut c:Corridor,x:i32,y:i32,slot:u64,tag:u32) {
         for j in 0i32..32 {
             for i in 0i32..32 {
                 let k=(j*32+i).to_u64()
-                let gain=mjm_at(c.terrain.material,x*32+i,y*32+j)
+                let gain=mjm_at(c.terrain.material.view_of(),x*32+i,y*32+j)
                 c.terrain.pages[start+k]=(shade[k].to_u32()<<24)|gain
             }
         }
@@ -296,5 +299,5 @@ priv fn corridor_finer(mut c:Corridor,p:MapPin,raw:u32)->u32 {
     let j=(p.y+0.5).to_i32()
     let factor=c.terrain.cover[((j&255)*256+(i&255)).to_u64()].to_u32()
     let color=mjm_apply(lit,gain,((factor&511)*(c.terrain.amount+mid)+128)>>8)
-    if fine {corridor_fine_color(c.terrain.fine.color,taps,factor,power,color)} else {color}
+    if fine {corridor_fine_color(c.terrain.fine.color.view_of(),taps,factor,power,color)} else {color}
 }

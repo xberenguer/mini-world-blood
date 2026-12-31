@@ -26,6 +26,10 @@ struct WebRidges {
     atlas:RidgeAtlas=ridge_empty()
 }
 
+fn web_ridge_release(move s:WebRidges) {
+    match s {WebRidges{atlas,..}=>ridge_release(move atlas)}
+}
+
 fn web_ridge_size(part:i32)->u64 {
     match part {
         16=>RIDGE_CLIMATE,17=>RIDGE_ROAD_SIZE,18=>VALLEY_STREET_BASE,42=>VALLEY_STREET_MAX,
@@ -80,8 +84,8 @@ fn web_ridge_advance(mut s:WebRidges,start:u64)->WebRead {
     if s.part==16 {s.atlas.climate=move s.raw}
     else if s.part==17 {s.atlas.roads=move s.raw}
     else if s.part==18 || s.part==42 || s.part==67 {s.atlas.streets=move s.raw}
-    else if s.part==19 {s.atlas.base=move s.raw}
-    else if s.part==20 {s.atlas.basin=move s.raw}
+    else if s.part==19 {survey_replace(mut s.atlas.base,std.ReadMap.from_bytes(std.bytes.Bytes.from_vec(move s.raw)))}
+    else if s.part==20 {survey_replace(mut s.atlas.basin,std.ReadMap.from_bytes(std.bytes.Bytes.from_vec(move s.raw)))}
     else {s.atlas.lots=move s.raw}
     s.raw=Vec.filled(0,0u8)
     s.crc=0
@@ -184,6 +188,7 @@ test "Supplemental files cannot replace the six surveys or bypass the EOF check"
     assert RIM_SIZE+RIM_POLES+4*CROP_SIZE+LOT_SLOTS+RIM_DETAILS<=16*1048576
     for mask in [-1i32,0,1,2,3,4] {
         let s=WebRidges{part:25}
+        defer web_ridge_release(move s)
         s.lamps.raw=Vec.filled(RIM_POLES,0u8)
         assert !rim_poles_checked(s.lamps.raw)
         s.traffic.raw=Vec.filled(9,0u8)
@@ -203,6 +208,7 @@ test "Regional detail bytes have an independent validation and commit bit" {
     assert !web_rim_accept(37,1,n.to_i32()) && !web_rim_accept(37,0xffffffffffffffff,1)
     for mask in -1i32..33 {
         let s=WebRidges{part:25}
+        defer web_ridge_release(move s)
         s.details.raw=Vec.filled(n,0u8)
         assert !rim_details_checked(s.details.raw)
         // Isolate the EOF gate with a synthetic successful validator result.
@@ -216,10 +222,12 @@ test "Regional detail bytes have an independent validation and commit bit" {
         assert s.details.raw.len()==0 && !s.details.ready
     }
     let bad=WebRidges{part:25}
+    defer web_ridge_release(move bad)
     bad.details.raw=Vec.filled(n,0u8)
     web_rim_commit(mut bad,4)
     assert bad.atlas.details.len()==0 && bad.details.raw.len()==0
     let early=WebRidges{part:24}
+    defer web_ridge_release(move early)
     early.details.raw=Vec.filled(n,0u8)
     early.details.ready=true
     web_rim_commit(mut early,4)
@@ -236,6 +244,7 @@ test "Web eastern roofs need exact input, both compatible surveys and independen
     assert !web_rim_accept(52,0,ROOF_COLORS.to_i32()-1) && !web_rim_accept(52,0,ROOF_COLORS.to_i32()+1)
     for mask in [-1i32,0,7,8,15,16,24,31,32,56] {
         let s=WebRidges{part:25}
+        defer web_ridge_release(move s)
         s.infill.raw=Vec.filled(n,0u8)
         assert !valley_infill_valid(s.infill.raw)
         s.infill.ready=true
@@ -251,6 +260,7 @@ test "Web eastern roofs need exact input, both compatible surveys and independen
         assert s.infill.raw.len()==0 && !s.infill.ready
     }
     let older=WebRidges{part:25}
+    defer web_ridge_release(move older)
     older.infill.raw=Vec.filled(n,0u8)
     older.infill.ready=true
     older.atlas.streets=Vec.filled(VALLEY_STREET_BASE,0u8)
@@ -262,13 +272,14 @@ test "Web eastern roofs need exact input, both compatible surveys and independen
 }
 
 fn web_ridge_publish(mut city:WindowCity,move s:WebRidges)->bool {
+    defer web_ridge_release(move s)
     if s.part!=25 || s.raw.len()!=0 || !summerlin_ready(city.cache.south) ||
         s.atlas.climate.len()!=RIDGE_CLIMATE || s.atlas.roads.len()!=RIDGE_ROAD_SIZE ||
         !valley_street_size(s.atlas.streets.len()) || s.atlas.base.len()!=RIDGE_GRID ||
         s.atlas.basin.len()!=BASIN_SIZE || !lot_known_size(s.atlas.lots.len()) {return false}
     s.atlas.ink=Vec.filled(RIDGE_WORDS,0u32)
     s.atlas.grid=Vec.filled(CROP_SIZE,0u32)
-    city.ridges=move s.atlas
+    std.mem.swap(mut city.ridges,mut s.atlas)
     city.pan.mountains=true
     true
 }
@@ -281,7 +292,9 @@ test "Web infill retains both earlier lengths and cannot spill into the original
     assert web_ridge_accept(66,0,1048576) && web_ridge_accept(66,n-1,1)
     assert !web_ridge_accept(66,0,1048577) && !web_ridge_accept(66,n-1,2)
     assert !web_ridge_accept(66,n,1) && !web_ridge_accept(32,n-1,1)
-    assert !web_ridge_check(WebRidges{part:66})
+    let incomplete=WebRidges{part:66}
+    defer web_ridge_release(move incomplete)
+    assert !web_ridge_check(incomplete)
 }
 
 test "Web mountain budgets reject empty, oversized, extra and reversed chunks before allocation" {
@@ -311,6 +324,7 @@ test "Web mountain budgets reject empty, oversized, extra and reversed chunks be
     assert prior==2534420 && total-web_ridge_size(18)+prior==771178352
     assert web_ridge_accept(67,prior-1,1) && !web_ridge_accept(67,prior-1,2)
     let s=WebRidges{}
+    defer web_ridge_release(move s)
     s.raw=Vec.filled(32,0u8)
     assert web_ridge_advance(mut s,32)==.Rejected && web_ridge_advance(mut s,33)==.Rejected
     assert !web_ridge_check(s)
@@ -329,10 +343,12 @@ test "Web mountain CRC covers every partial chunk and no rejected part can publi
     s.raw.resize_u8(p,0)
     assert web_ridge_advance(mut s,9)==.Rejected && s.part==16 && s.atlas.climate.len()==0
     let city=window_city()
+    defer city_release(move city)
     city.pan=summerlin_pan(-10080,-700)
     assert !web_ridge_publish(mut city,move s)
     assert city.pan.x== -10080 && city.pan.y== -700 && !city.pan.mountains && !ridge_ready(city.ridges)
     let retry=WebRidges{}
+    defer web_ridge_release(move retry)
     assert retry.part==16 && retry.crc==0 && retry.raw.len()==0
     assert !web_ridge_publish(mut city,WebRidges{part:21})
     let lots=WebRidges{part:24}
@@ -347,6 +363,7 @@ test "Web mountain CRC covers every partial chunk and no rejected part can publi
 
 test "Web mountain replay waits for a capable host and all files before moving or changing time" {
     let city=window_city()
+    defer city_release(move city)
     let nav=MacNavigation{}
     let input=mac_input()
     let at=1797364800123i64
@@ -389,6 +406,7 @@ test "Web mountain replay waits for a capable host and all files before moving o
 // supplies an instant separately, even when it names the same camera.
 test "Road stops keep live time, the replay day and free travel independent" {
     let city=window_city()
+    defer city_release(move city)
     let real=1798661760000i64 // Dec 30, 2026 at 12:16 PST
     let at=1798479000000i64   // Dec 28, 2026 at 09:30 PST
     for row in [(63i32,11244i32,11580i32),(64,11837,14084),(65, -1283, -21156)] {

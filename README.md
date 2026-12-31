@@ -381,6 +381,12 @@ With the north map, choose **LV → North Strip & The STRAT**, **Downtown & Frem
 
 Run `./projector --city` offline or `./projector --city-weather` for [optional live data](DATA.md). The wallpaper needs Wayland layer shell and defaults to `eDP-1` at 2560 × 1664. Set `MINI_WORLD_OUTPUT` to another connector name if needed. Drag anywhere on the exposed wallpaper. Spread two fingers over the map to zoom in around the pointer or pinch to zoom out. A click in the middle leaves the map still. Within 200 pixels of an edge, tap for a diagonal step or hold to travel toward the nearest corner. See [the four click areas](docs/CAMERA.md#moving-around).
 
+The native Linux renderer maps immutable survey files read-only so the kernel can reclaim clean pages. Keep each running edition intact. Stage a fresh directory and switch versions instead of truncating or rewriting mapped files. Saved state and live feeds stay separate. Other platforms use in-memory buffers.
+
+For the complete survey pack, optionally run `python3 tools/prepare_survey_cache.py /path/to/inactive-edition` before launch. It needs Python 3.11+, GNU cp, Blood and the matching `ridge.bin`, `mead.bin`, `earth.bin` and `earth-relief.bin`. It writes two disposable files totaling up to 448 MiB. The renderer validates them and falls back to normal decoding when either is missing or invalid. Keep all maps and generated caches out of Git.
+
+To try the existing optional frame pacing, run `MINI_WORLD_PACING=adaptive ./projector --city`. With no desktop visibility helper the idle target is 15 Hz. Camera input requests every display tick immediately and for 1.2 seconds afterwards. The default remains full rate.
+
 Once the clock is ready, it accepts `SIGUSR1` for one minute earlier, `SIGUSR2` for one minute later and `SIGWINCH` for live time. No global shortcuts are installed.
 
 [Optional clock and camera shortcuts](docs/CAMERA.md#omarchy) · Tap **Command + F11 / F12** to step two weeks earlier or later. Hold to keep stepping. **Command + F6** returns from preview to live time. · On an Apple keyboard, press **Command + F3** when configured.

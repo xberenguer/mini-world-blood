@@ -558,7 +558,7 @@ fn web_archive(mut archive:VegasArchive)->bool needs {Browser} {
     let grid=Vec.filled(REGION_MAX_SCANS*REGION_SCAN_BYTES,0u8)
     if Browser.data(61,mut grid)!=1 || !region_scans_valid(grid) {return false}
     archive.book=move book
-    archive.scans=move grid
+    survey_replace(mut archive.scans,std.ReadMap.from_bytes(std.bytes.Bytes.from_vec(move grid)))
     true
 }
 
@@ -567,7 +567,7 @@ fn web_archive(mut archive:VegasArchive)->bool needs {Browser} {
 // machine clock only as a guard against future records.
 fn web_observed(archive:VegasArchive,pan:Pan,dial:CityDial,real:i64,ms:i64)->VegasSky {
     if dial.running || ms>real {return VegasSky{}}
-    vegas_select(archive.book,archive.scans,pan,ms,ms,CityDial{},true,Conditions{})
+    vegas_select(archive.book,archive.scans.view_of(),pan,ms,ms,CityDial{},true,Conditions{})
 }
 
 fn web_history_code(s:VegasSkySource,requested:bool,state:i32)->i32 {
@@ -797,6 +797,7 @@ test "Web local fleet refuses missing survey and incomplete companions without e
 @export("vegas_web_run")
 pub fn browser()->i32 needs {Browser} {
     let city=window_city()
+    defer city_release(move city)
     city.cache.south=web_south()
     city.cache.south.planets=planet_prepare()
     growing_register(mut city.cache.south,1)
@@ -817,6 +818,7 @@ pub fn browser()->i32 needs {Browser} {
     // Word 274 accepts a single optional, separately clocked NOAA grid.
     let events=[0i32;275]
     let archive=VegasArchive{}
+    defer archive_release(move archive)
     let grid=RegionWebInput{wire:Vec.filled(0,0u8),empty:Vec.filled(0,0u8)}
     let history_state=0i32
     let weather=NwsBrowser{}
@@ -870,6 +872,7 @@ pub fn browser()->i32 needs {Browser} {
         Browser.data(55,mut signal[..0])==(ROOF_CRC>>16).to_i32() &&
         Browser.data(56,mut signal[..0])==1
     let incoming=WebRidges{}
+    defer web_ridge_release(move incoming)
     // Older workers may use 12 itself for preparation. Never arm that
     // protocol by probing for an optional file before negotiating 13.
     if sliced && city.cache.south.solar.data is .Some(sun) &&
@@ -890,7 +893,7 @@ pub fn browser()->i32 needs {Browser} {
         // A transfer resumes the suspended city without advancing the
         // clock, consuming queued input or rendering an extra frame.
         if action==15 {
-            incoming=WebRidges{}
+            web_ridge_release(std.mem.replace(mut incoming,WebRidges{}))
             continue
         }
         if action==26 || action==31 || action==37 || action==47 || action==52 {
@@ -924,7 +927,7 @@ pub fn browser()->i32 needs {Browser} {
             } else {WebRead.Rejected}
             if status==.Checked {let _=Browser.data(21,mut signal[..0])}
             if status==.Rejected {
-                incoming=WebRidges{}
+                web_ridge_release(std.mem.replace(mut incoming,WebRidges{}))
                 let _=Browser.data(22,mut signal[..0])
             }
             continue
@@ -946,8 +949,10 @@ pub fn browser()->i32 needs {Browser} {
         if events[4]==6 && layer==5 {
             let eof=if extras {Browser.data(28,mut signal[..0])} else {0}
             web_rim_commit(mut incoming,eof)
-            if regional && web_ridge_publish(mut city,move incoming) {layer=6}
-            incoming=WebRidges{}
+            let staged=std.mem.replace(mut incoming,WebRidges{})
+            if regional {
+                if web_ridge_publish(mut city,move staged) {layer=6}
+            } else {web_ridge_release(move staged)}
         } else if layer<5 && events[4]==layer+1 {
             // An earlier worker cannot yield, but follows the same checks.
             if !sliced {
@@ -1266,6 +1271,7 @@ priv fn web_test_link(at:i64,x:i32,y:i32)->[i32;272] {
 
 test "Web replay validates Pacific years and both camera limits before asking for maps" {
     let city=window_city()
+    defer city_release(move city)
     city.pan=south_pan(27,65)
     let nav=MacNavigation{}
     let input=mac_input()
@@ -1308,6 +1314,7 @@ test "Web tour preserves checked western sheets without adding a tour stop" {
         let has_west=initial.west
         let has_summerlin=initial.summerlin
         let city=window_city()
+        defer city_release(move city)
         city.pan=initial
         let nav=MacNavigation{}
         mac_navigate(mut nav,mut city,13,0)
@@ -1332,6 +1339,7 @@ test "Web tour preserves checked western sheets without adding a tour stop" {
 
 test "Web replay runs from the requested millisecond and keeps the camera on Now" {
     let city=window_city()
+    defer city_release(move city)
     city.pan=north_pan(0,0)
     let nav=MacNavigation{choice:13}
     let input=mac_input()
@@ -1357,6 +1365,7 @@ test "Web replay runs from the requested millisecond and keeps the camera on Now
 
 test "Web replay picker keeps leap day and handles both Pacific clock changes" {
     let city=window_city()
+    defer city_release(move city)
     city.pan=south_pan(0,0)
     let nav=MacNavigation{}
     let input=mac_input()
@@ -1380,6 +1389,7 @@ test "Web replay picker keeps leap day and handles both Pacific clock changes" {
 
 test "Web replay holds cross whole days without changing the plain clock's rolling range" {
     let city=window_city()
+    defer city_release(move city)
     let real=1798428600000i64
     for sign in [-1i64,1] {
         let clock=WebClock{shift:sign*(5*86400000-60000),replay:true}
@@ -1399,6 +1409,7 @@ test "Web replay holds cross whole days without changing the plain clock's rolli
 
 test "Web zoom steps and reset leave the replay, camera, tour and clock input alone" {
     let city=window_city()
+    defer city_release(move city)
     city.pan=valley_pan(320,224)
     let nav=MacNavigation{choice:13,start_ms:500}
     let input=mac_input()

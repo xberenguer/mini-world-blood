@@ -346,6 +346,7 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
     let state=mac_uploads()
     defer mac_release_slots(mut state)
     let city=window_city()
+    defer city_release(move city)
     if ready {
         city.cache.south=map
         city.pan.extended=city.cache.south.current.len()==CROP_SIZE
@@ -354,7 +355,7 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
         city.pan.west=west_ready(city.cache.south)
         city.pan.summerlin=summerlin_ready(city.cache.south)
         if city.pan.summerlin && !steady {
-            city.ridges=ridge_load()
+            ridge_release(std.mem.replace(mut city.ridges,ridge_load()))
             if city.ridges.traffic.len()==RIM_SIZE {city.cache.resident=home_read()}
             city.pan.mountains=ridge_ready(city.ridges)
         }
@@ -367,7 +368,9 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
     let nav=mac_initial_navigation(kind,city.pan.extended,(MacImage.clock(4)/1000000).to_i64())
     mac_restore(setup.anchor,mut city.pan,ready,mut nav)
     let atlas=atlas_idle()
+    defer atlas_release(move atlas)
     let survey=la_empty_survey()
+    defer la_release(move survey)
     let atlas_front=false
     let orders=std.sync.Channel<LaOrder>.new(1)
     let edges=std.sync.Channel<LaOrder>.new(1)
@@ -386,6 +389,7 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
     if last_view.active {mac_report_view(last_view)}
     let regional=kind==.LiveDesktop || kind==.Weather
     let archive=vegas_archive(regional && nav.online)
+    defer archive_release(move archive)
     let grid=NoaaCache{}
     let replay_clouds=CloudReplay{}
     vegas_wash(mut city.ridges,city.pan.mountains && archive.public_replay)
@@ -451,7 +455,7 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
                 let was_online=nav.online
                 mac_commands(mut nav,mut city,m,(MacImage.clock(4)/1000000).to_i64(),(MacImage.clock(0)/1000000).to_i64())
                 if was_online!=nav.online {
-                    archive=vegas_archive(regional && nav.online)
+                    archive_release(std.mem.replace(mut archive,vegas_archive(regional && nav.online)))
                     vegas_wash(mut city.ridges,city.pan.mountains && archive.public_replay)
                     mac_replays(m,mut nav,archive.public_replay,city.ridges.flamingo_active,vegas_comparisons(archive.book))
                     if !nav.online {noaa_clear(mut grid,inq,outq,serial);mac_disconnect(mut data)}
@@ -516,17 +520,17 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
             let now=selected_time(real,city.dial)
             let enabled=nav.online && !nav.restore
             let fetch=enabled && worker
-            noaa_update(mut grid,inq,outq,serial,archive.scans,real,now,city.dial,fetch)
-            let g=linux_weather_grid(archive.scans,grid,real,now,city.dial,enabled,fetch)
+            noaa_update(mut grid,inq,outq,serial,archive.scans.view_of(),real,now,city.dial,fetch)
+            let g=linux_weather_grid(archive.scans.view_of(),grid,real,now,city.dial,enabled,fetch)
             let (optics,retained)=desktop_cloud_grid(g,grid,real,now,city.dial,fetch)
             let local= !nav.online && !nav.restore && !current_clock(city.dial)
-            let weather=if local {linux_weather_grid(survey.scans,grid,real,now,city.dial,true,false)}
+            let weather=if local {linux_weather_grid(survey.scans.view_of(),grid,real,now,city.dial,true,false)}
                 else {optics}
-            let source=if local {survey.scans[..]} else if retained {grid.held_cloud[..]}
-                else if g.downloaded {grid.data[..]} else {archive.scans[..]}
+            let source=if local {survey.scans.view_of()[..]} else if retained {grid.held_cloud[..]}
+                else if g.downloaded {grid.data[..]} else {archive.scans.view_of()[..]}
             let packet=source[weather.begin..weather.end]
             let choice=if nav.restore {CloudChoice{}} else {cloud_at(mut replay_clouds,real,now,city.dial,weather,packet)}
-            atlas_observe(mut atlas,archive.book,survey.scans,now,enabled)
+            atlas_observe(mut atlas,archive.book,survey.scans.view_of(),now,enabled)
             let eye=atlas.input.pose.globe
             eye.ms=now
             cloud_prepare(mut atlas.clouds,eye,choice,replay_clouds,packet)
@@ -539,9 +543,9 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
         } else if nav.online {
             if !window_start(mut city,day,night,margins,dark,real,ms,keys,pointer) {return 3}
             mac_observe(mut data,real,rtc,current_clock(city.dial))
-            noaa_update(mut grid,inq,outq,serial,archive.scans,real,city.now,city.dial,worker)
-            let g=linux_weather_grid(archive.scans,grid,real,city.now,city.dial,true,worker)
-            let source=if g.downloaded {grid.data[..]} else {archive.scans[..]}
+            noaa_update(mut grid,inq,outq,serial,archive.scans.view_of(),real,city.now,city.dial,worker)
+            let g=linux_weather_grid(archive.scans.view_of(),grid,real,city.now,city.dial,true,worker)
+            let source=if g.downloaded {grid.data[..]} else {archive.scans.view_of()[..]}
             let weather=source[g.begin..g.end]
             let selected=vegas_sources(archive.book,weather,data.live.recent,city.pan,real,city.now,city.dial,true,data.effective)
             if data.local!=selected.source {data.local=selected.source;data.last_second= -1}

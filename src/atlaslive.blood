@@ -85,11 +85,11 @@ struct AtlasSession {
     road_scene:AtlasDriveScene=AtlasDriveScene{},road_sheet:bool=false,hidden:i32=0
     road_plan:Option<AtlasTraffic>=.None,road_tick:i64= -1
     orbit:LaOrbit=LaOrbit{},bcn:BcnAtlas=BcnAtlas{}
-    input:AtlasInput=AtlasInput{},chart:Vec<u8>,map:LaSurvey,scene:LaScene
+    input:AtlasInput=AtlasInput{},chart:std.ReadMap,map:LaSurvey,scene:LaScene
     surveyed:bool=false,land:LaStream=LaStream{},last:i64= -1,refresh:i64= -1,base:Vec<u32>=Vec.filled(0,0u32)
     // Only a complete flat LA frame leaves matching surface pixels and keys.
     local_surface:bool=false
-    basin:Vec<u32>=Vec.filled(0,0u32),regional:Vec<u8>=Vec.filled(0,0u8)
+    basin:Vec<u32>=Vec.filled(0,0u32),regional:std.ReadMap=std.ReadMap.empty()
     ground:Corridor=Corridor{},was_map:bool=false,restore:bool=false
     field:i32=128,back_x:i32=0,back_y:i32=0
     flight:PlanetFlight=PlanetFlight{}
@@ -97,9 +97,9 @@ struct AtlasSession {
 }
 
 fn la_empty_survey()->LaSurvey {
-    LaSurvey{orange:Vec.filled(0,0u8),yards:Vec.filled(0,0u8),repairs:Vec.filled(0,0u8),
-            basin:Vec.filled(0,0u8),regional:Vec.filled(0,0u8),freeway:Vec.filled(0,0u8),
-            blocks:Vec.filled(0,0u8),ring:Vec.filled(0,0u8),relief:Vec.filled(0,0u8),cover:Vec.filled(0,0u8),
+    LaSurvey{orange:std.ReadMap.empty(),yards:std.ReadMap.empty(),repairs:Vec.filled(0,0u8),
+            basin:std.ReadMap.empty(),regional:Vec.filled(0,0u8),freeway:Vec.filled(0,0u8),
+            blocks:std.ReadMap.empty(),ring:std.ReadMap.empty(),relief:Vec.filled(0,0u8),cover:Vec.filled(0,0u8),
             roads:Vec.filled(0,0u8),echo:Vec.filled(0,0u8),buildings:Vec.filled(0,0u8),
             southroads:Vec.filled(0,0u8),southcover:Vec.filled(0,0u8),
             nearby:Vec.filled(0,0u8),southblocks:Vec.filled(0,0u8),roofs:Vec.filled(0,0u8),
@@ -107,7 +107,7 @@ fn la_empty_survey()->LaSurvey {
 }
 
 fn atlas_idle()->AtlasSession {
-    AtlasSession{chart:Vec.filled(0,0u8),
+    AtlasSession{chart:std.ReadMap.empty(),
         map:la_empty_survey(),
         scene:LaScene{base:Vec.filled(0,0u32),surface:Vec.filled(0,0u32),depth:Vec.filled(0,0u16),
             keys:Vec.filled(0,0u64),pixels:Vec.filled(0,0u32)}}
@@ -152,16 +152,16 @@ fn atlas_camera(code:i64)->AtlasInput {
 
 fn atlas_load(mut a:AtlasSession)->bool needs {std.sys.Fs,std.sys.Stdio} {
     if !a.stream_bcn && a.chart.len()==0 {
-        let chart=la_read("earth.bin",EARTH_FILE)
-        if !earth_valid(chart) {std.sys.Stdio.eprintln("Atlas · unavailable Earth survey");return false}
-        a.chart=earth_with_relief(move chart,la_read("earth-relief.bin",EARTH_RELIEF_FILE))
+        survey_replace(mut a.chart,chart_load())
+        if a.chart.len()==0 {std.sys.Stdio.eprintln("Atlas · unavailable Earth survey");return false}
         bcn_load(mut a.bcn)
         if a.bcn.area.len()>0 || a.bcn.raw.len()>0 {
             std.sys.Stdio.eprintln("Atlas · Barcelona · regional ${a.bcn.area.len()>0} · city ${a.bcn.raw.len()>0}")
         }
-        let southwest=la_read("pacific.bin",PACIFIC_SIZE)
-        if pacific_valid(southwest) {
-            a.regional=move southwest
+        let southwest=survey_map("pacific.bin",PACIFIC_SIZE)
+        defer survey_close(move southwest)
+        if pacific_valid(southwest.view_of()) {
+            std.mem.swap(mut a.regional,mut southwest)
             std.sys.Stdio.eprintln("Atlas · Southwest · four seasonal NASA grids and 2025 VIIRS at one arcminute")
         }
         corridor_survey(mut a.ground)
@@ -187,6 +187,7 @@ fn atlas_load(mut a:AtlasSession)->bool needs {std.sys.Fs,std.sys.Stdio} {
             }
         }
         let map=la_local_map(Vec.filled(0,0u32),Vec.filled(0,0u32))
+        defer la_release(move map)
         if la_valid(map) {
             if map.street.paths.len()>0 {std.sys.Stdio.eprintln("Atlas · Los Angeles street schedules loaded")}
             if map.regional.len()>0 {
@@ -195,11 +196,11 @@ fn atlas_load(mut a:AtlasSession)->bool needs {std.sys.Fs,std.sys.Stdio} {
             }
             if map.basin.len()==LA_BASIN_BYTES {
                 a.basin=Vec.filled(1280*832,0u32)
-                a.orbit=la_orbit_load(map.basin)
+                a.orbit=la_orbit_load(map.basin.view_of())
                 std.sys.Stdio.eprintln("Atlas · Greater Los Angeles · 128 × 96 km · regional terrain and roads")
             }
             a.surveyed=true
-            a.map=move map
+            std.mem.swap(mut a.map,mut map)
         } else {std.sys.Stdio.eprintln("Atlas · rejected Los Angeles survey")}
         a.scene=la_new_scene()
         a.base=Vec.filled(1280*832,0u32)
@@ -275,7 +276,9 @@ fn atlas_anchor(q:EarthView,x:f64,y:f64,dx:f64,dy:f64,ratio:f64)->EarthView {
 }
 
 fn atlas_move(mut p:AtlasInput,dx:f64,dy:f64,ratio:f64) {
-    atlas_survey_move(mut p,dx,dy,ratio,BcnAtlas{})
+    let blank=BcnAtlas{}
+    defer bcn_release(move blank)
+    atlas_survey_move(mut p,dx,dy,ratio,blank)
 }
 
 fn atlas_survey_move(mut p:AtlasInput,dx:f64,dy:f64,ratio:f64,b:BcnAtlas) {
@@ -305,7 +308,9 @@ fn atlas_event(mut p:AtlasInput,event:u64) {
 }
 
 fn atlas_packet(mut p:AtlasInput,event:u64,fine:MapPin) {
-    atlas_survey_packet(mut p,event,fine,BcnAtlas{})
+    let blank=BcnAtlas{}
+    defer bcn_release(move blank)
+    atlas_survey_packet(mut p,event,fine,blank)
 }
 
 fn atlas_survey_packet(mut p:AtlasInput,event:u64,fine:MapPin,b:BcnAtlas) {
