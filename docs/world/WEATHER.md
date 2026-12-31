@@ -264,7 +264,7 @@ network request. The packaged replays run without contacting those providers.
 
 ## Offline and native use
 
-Download [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/earth-mojave-200-20261230/Earth.html), [Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/la-dog-beach-20261230/Los-Angeles.html)
+Download [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-daylight-20261231/Earth.html), [Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/la-dog-beach-20261230/Los-Angeles.html)
 or [I-15.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/I-15.html) and open that file in a desktop browser.
 For native checks, extract [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/weather-foothills-20261229/observations.zip) into
 a separate local data directory. Keep its source notice. The LA and drive

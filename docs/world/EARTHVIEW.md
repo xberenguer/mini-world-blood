@@ -32,7 +32,7 @@ on the hosted page or the standalone HTML file.
 
 ## Cloud comparison
 
-[Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/earth-mojave-200-20261230/Earth.html) includes [96 recorded instants](EARTHCLOUDS.md#all-96-comparisons). The eight named comparisons appear first in the Cloud archive menu. On the hosted site, check the menu for the additional dates before using a link for a newer replay.
+[Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-daylight-20261231/Earth.html) includes [96 recorded instants](EARTHCLOUDS.md#all-96-comparisons). The eight named comparisons appear first in the Cloud archive menu. On the hosted site, check the menu for the additional dates before using a link for a newer replay.
 Compare 5 and 12 February 2024 at 21:56 UTC, or three Saturdays in
 2023 at 23:22 UTC. **Clouds** toggles the layer at the same camera
 and time. Try moving the February 6 comparison ahead from 18:00 to

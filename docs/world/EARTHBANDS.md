@@ -1,6 +1,6 @@
 # Follow a ridge down from Earth
 
-Open [the offline globe](https://github.com/xberenguer/mini-world-blood/releases/download/earth-bands-20261230/Earth.html) with the
+Open [the offline globe](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-daylight-20261231/Earth.html) with the
 [200 m Mojave layer](EARTHMOJAVE.md). Under **Los Angeles to Las Vegas**,
 expand **Closer terrain · 50 m** and select either file or both.
 Choose **Use 200 m only** to compare at the same position. The 50 m
