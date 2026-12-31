@@ -1,7 +1,5 @@
 # Mini World Blood
 
-<a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1798401600000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/home-noon.webp"><img src="docs/gallery/home-noon.gif" alt="Three seconds of midday traffic on the Las Vegas Strip in the Command + F3 home view" width="100%"></picture></a>
-
 **[Open Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · **[Drive to LA](https://xberenguer.github.io/mini-world-blood/drive/)** · **[Explore Los Angeles](https://xberenguer.github.io/mini-world-blood/la/)** · **[Barcelona](#barcelona-and-the-coast)** · **[Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · **[Build and install](#build)**
 
 Follow a pair of headlights under a bridge, watch a plane climb away from its shadow or pull back until you can see the curve of Earth. [Blood](https://blood-lang.org/) draws the whole scene in printable ASCII. On the [connected desktop](docs/world/DESKTOP.md), **Command + F3** returns to the Strip.
