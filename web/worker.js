@@ -1012,6 +1012,7 @@ async function extend() {
 
 const env = {
   vegas_web_data(part, pointer, length) {
+    if (part >= 69 && part <= 77) return householdData(part, pointer, length);
     // A wider view also needs three temporary city surfaces. Reserve
     // each tier once, even if the regional map was already requested.
     if ((part === 64 || part === 65) && length === 0) {
@@ -1237,6 +1238,7 @@ function suspend() {
 }
 
 function stop(error) {
+  householdBatch = undefined;
   cancelHistory();
   cancelWeather();
   bepisFetch?.abort();
@@ -1311,11 +1313,99 @@ async function decodeEdition(response, file, length, expected, signal) {
   } finally {
     reader.releaseLock();
   }
+  return checkedBytes(bytes, expected);
+}
+
+async function checkedBytes(bytes, expected) {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   if (digest.length !== 32 || digest.some((n, i) => n !== parseInt(expected.slice(2 * i, 2 * i + 2), 16))) {
     throw new Error('Mismatched city layer');
   }
   return bytes;
+}
+
+// Local File objects only. Parts 69–75 are one matched edition, in order.
+// Never put a selected name, byte or diagnostic into a request or UI message.
+const householdFiles = [
+  ['neighborhood-trips.bin', 47619388, 'd8f90904f804b0bcc31dd05a28275d9d83919b0ca60dbb239d9588130dda7907'],
+  ['neighborhood-places.bin', 58472, '75b15e937ad92031b733631999bb4bb8ce852cf955e65b5cceef61d5ec7a6d56'],
+  ['county-home.bin', 64304, '37d370ef5282dd6e2a39909aed073691ef6e1ed605c5895decf3e95b4604aa85'],
+  ['county-errands.bin', 3712, '7d76f8d88b262311a3a93a66b0b2561a6a879d18a473be275787a8ae3fc0f236'],
+  ['district-visits.bin', 26936, '0f850b0c84811803e1ff60a54513bccb95f35656242642d4e797cb51b61bdc4b'],
+  ['resident-homes.bin', 768, 'b2cf1a689cf4fd955d4ff9d095162750bdb67c9d4e0ac47691ccb5c8eb869c36'],
+  ['resident-passage.bin', 6032, 'ba22af5820708d7dedf656b1509aa5c2eb65bfce177f2eac0555bf836fae588d'],
+];
+let householdState, householdBatch, householdReserved = false;
+
+function householdStatus(state) {
+  householdState = state;
+  postMessage({ type: 'households', state });
+}
+
+async function importHouseholds(files) {
+  // One edition per worker. Never start a second large read or replace
+  // an in-flight registration. A rejected batch may be retried.
+  if (householdState === 'ready' || householdState === 'checking') {
+    householdStatus(householdState);
+    return;
+  }
+  householdStatus('checking');
+  try {
+    if (!Array.isArray(files) || files.length !== householdFiles.length) throw new Error();
+    const selected = new Map(files.map(file => [file.name, file]));
+    for (const [name, size] of householdFiles) {
+      const file = selected.get(name);
+      if (!(file instanceof File) || file.size !== size) throw new Error();
+    }
+    const batch = new Map();
+    // Check the small companions first, one at a time. Publish atomically
+    // only after the last digest, including the large route file, matches.
+    for (let i = householdFiles.length - 1; i >= 0; i--) {
+      const [name, size, hash] = householdFiles[i];
+      const bytes = new Uint8Array(await selected.get(name).arrayBuffer());
+      if (bytes.length !== size) throw new Error();
+      batch.set(69 + i, await checkedBytes(bytes, hash));
+      if (failed) return;
+    }
+    householdBatch = batch;
+  } catch {
+    if (!failed) householdStatus('error');
+  }
+}
+
+// Blood polls 69 on ordinary ticks. Zero-length reads report sizes without
+// consuming bytes. Only the bridge can acknowledge a registered fleet.
+function householdData(part, pointer, length) {
+  if (!householdBatch || transferring) return 0;
+  if (part === 76 || part === 77) {
+    if (length !== 0) return 0;
+    const ready = part === 76 && householdBatch.size === 0;
+    householdBatch = undefined;
+    householdStatus(ready ? 'ready' : 'error');
+    return +(ready || part === 77);
+  }
+  const bytes = householdBatch.get(part);
+  if (!bytes) return 0;
+  // A premature selection gets a size probe and a rejection from Blood,
+  // without growing memory. Also handle a read on the publication tick
+  // before the first level 6 frame has reached vegas_web_present.
+  if (length === 0 && level < 6) return bytes.length;
+  // Reserve once for routes, driver and calendar indexes, county register
+  // and frame history. No other travel or zoom reservations are changed.
+  if (!householdReserved) {
+    const extra = 128 * MiB;
+    if (!reserveBytes(wasm.memory.buffer.byteLength + extra)) {
+      householdBatch = undefined;
+      householdStatus('error');
+      return 0;
+    }
+    householdReserved = true;
+  }
+  if (length === 0) return bytes.length;
+  if (length !== bytes.length || (pointer >>> 0) > wasm.memory.buffer.byteLength - length) return 0;
+  new Uint8Array(wasm.memory.buffer, pointer >>> 0, length).set(bytes);
+  householdBatch.delete(part);
+  return 1;
 }
 
 // Public ASCII show only. Blood probes file 14 on startup and on regular
@@ -1512,6 +1602,9 @@ self.onmessage = ({ data }) => {
         requested = Math.max(requested, data.count);
       } else break;
       extend();
+      break;
+    case 'households':
+      importHouseholds(data.files);
       break;
     case 'timetable':
       localTimetable = true;

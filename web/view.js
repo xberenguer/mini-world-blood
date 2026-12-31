@@ -100,6 +100,7 @@ const workerURL = new URL(workerScript, import.meta.url);
 workerURL.searchParams.set('strip', 'city1');
 const worker = new Worker(workerURL);
 const tell = data => worker.postMessage(data);
+const households = byId('households');
 const weather = byId('weather'), weatherTip = byId('weather-tip');
 const weatherOff = weatherTip.textContent;
 const archiveNote = byId('history-note');
@@ -268,6 +269,7 @@ function notice(message, fatal = false) {
     stopGrid();
     if (noaa) noaa.disabled = true;
     worker.terminate();
+    if (households) households.disabled = true;
     weather.disabled = true;
     enable(false);
     status.textContent = 'Stopped';
@@ -424,6 +426,11 @@ function present(data) {
     maxLayer = data.maxLayer ?? 4;
     if (region && maxLayer >= 6) addRegionStops();
     enable(true);
+    if (households) {
+      households.disabled = true;
+      byId('household-status').textContent = region && maxLayer >= 6 ?
+        'Load Full map first to enable the file picker.' : 'This version needs the regional map to load trips.';
+    }
     weather.disabled = data.observed === undefined;
     loading.hidden = true;
     city.dataset.source = data.imageSource;
@@ -435,6 +442,10 @@ function present(data) {
     if (!lastZoom) zoom.hidden = byId('zoom-help').hidden = false;
     lastZoom = data.zoomPercent;
     zoom.setAttribute('aria-label', `Map zoom, ${lastZoom}%`);
+  }
+  if (households && layer < 6 && data.layer === 6) {
+    households.disabled = false;
+    byId('household-status').textContent = '';
   }
   layer = data.layer;
   if (offerOnArrival) {
@@ -543,6 +554,7 @@ function present(data) {
 }
 
 worker.onmessage = ({ data }) => {
+  if (data.type === 'households') return householdState(data.state);
   if (data.type === 'observations') {
     loadingArchive = !!data.loading;
     if (loadingArchive) notice('Loading weather replay…');
@@ -846,5 +858,28 @@ byId('timetable').onchange = async e => {
     help.open = false;
   } catch {
     notice('Could not read the timetable.');
+  }
+};
+
+function householdState(state) {
+  if (!households) return;
+  households.disabled = state === 'checking' || state === 'ready';
+  byId('household-status').textContent = state === 'checking' ? 'Checking all seven files…' :
+    state === 'ready' ? 'Trips loaded. Reload the page to clear them.' :
+    'Trips need the regional traffic and lighting data plus seven matching files. Reload Full map and try again.';
+}
+
+if (households) households.onchange = () => {
+  if (households.disabled) return;
+  const files = Array.from(households.files);
+  households.value = '';
+  if (!files.length) return;
+  if (files.length !== 7) return householdState('error');
+  householdState('checking');
+  try {
+    // Pass File objects directly. Only the worker reads and verifies the set.
+    tell({ type: 'households', files });
+  } catch {
+    householdState('error');
   }
 };

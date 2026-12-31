@@ -1,0 +1,202 @@
+namespace projector
+
+// Pilot VHP1, indexed by the signed estate suffix. The table only
+// describes Q64 geometry. No dates, departures, control grants or drivers.
+const PASSAGE_SIZE:u64=6032
+const PASSAGE_CRC:u32=0xa2fcd514
+const PASSAGE_TICK:i64=250
+const PASSAGE_LIMIT:i64=7750
+
+fn passage_valid(raw:[u8])->bool {
+    if raw.len()!=PASSAGE_SIZE || std.hash.crc32c(raw)!=PASSAGE_CRC {return false}
+    let head=[0x31504856u32,PASSAGE_SIZE.to_u32(),ESTATE_PACK_CRC,estate_edition(46).crc,
+              46,24,387,242]
+    for j in 0u64..8 {
+        if std.bytes.load_u32_le(raw,j*4)!=head[j] {return false}
+    }
+    let offset=32u64+387*8
+    for k in 0u64..387 {
+        let p=32+8*k
+        let count=basin_pair(raw,p+4)
+        let tier=basin_pair(raw,p+6)
+        if std.bytes.load_u32_le(raw,p).to_u64()!=offset || (tier!=0 && tier!=2) ||
+                ((tier==0)!=(count==0)) || offset+12*count>raw.len() {return false}
+        for j in 0u64..count {
+            let a=offset+12*j
+            let lo=rim_word(raw,a)
+            let hi=rim_word(raw,a+4)
+            if lo< -601910 || hi>601910 || hi<lo || hi-lo>800000 ||
+                    basin_pair(raw,a+8)>=387 || basin_pair(raw,a+10)>3 {return false}
+        }
+        offset+=12*count
+    }
+    offset==raw.len()
+}
+
+@derive(Copy)
+struct PassageTour {
+    route:u64=0,car:i32=0,day:HomeDay=HomeDay{}
+    leave:i64=0,span:i64=0,jitter:i64=0
+}
+
+@derive(Copy)
+struct PassagePeer {
+    tour:PassageTour=PassageTour{},lo:i64=0,hi:i64=0
+}
+
+struct PassageRoom {
+    free:u64=0x7fffffffffffffffu64,yielding:bool=false
+    peers:Vec<PassagePeer>=Vec.with_capacity<PassagePeer>(0)
+}
+
+// Bits 0..62 represent -31..31 quarter-seconds. Convert a closed
+// exclusion interval to the exact subset of these relative starts.
+fn passage_clear(mask:u64,lo:i64,hi:i64)->u64 {
+    if hi< -PASSAGE_LIMIT || lo>PASSAGE_LIMIT || lo>hi {return mask}
+    let a=((std.num.max(0i64,lo+PASSAGE_LIMIT)+PASSAGE_TICK-1)/PASSAGE_TICK).to_u64()
+    let b=(std.num.min(2*PASSAGE_LIMIT,hi+PASSAGE_LIMIT)/PASSAGE_TICK).to_u64()+1
+    mask&(~((1u64<<b)-(1u64<<a)))
+}
+
+// Both legs move together, never outside the original wave or across
+// an hour boundary at any of the four instants. Prefer a delay on ties.
+fn passage_delay(t:PassageTour,out:i64,back:i64,free:u64)->i64 {
+    if free==0 || (free&(1u64<<31))!=0 {return 0}
+    let lo= -90000i64-t.jitter
+    let hi=89999i64-t.jitter
+    for at in [t.leave,t.leave+out,t.leave+t.span,t.leave+t.span+back] {
+        lo=std.num.max(lo,0i64-at%3600000)
+        hi=std.num.min(hi,3599999i64-at%3600000)
+    }
+    for j in 1i64..=31 {
+        for sign in [1i64, -1] {
+            let tick=sign*j
+            let wait=tick*PASSAGE_TICK
+            if wait>=lo && wait<=hi && (free&(1u64<<(31+tick).to_u64()))!=0 {return wait}
+        }
+    }
+    0
+}
+
+@inline
+fn passage_pad(index:HomeSpacing,driver:HomeDriver)->i64 {
+    let r=driver.route.to_u64()
+    if r<HOME_PAIRS || r>=ESTATE_PAIRS || index.passage.len()!=PASSAGE_SIZE {return 0}
+    if basin_pair(index.passage,32+8*(r-HOME_PAIRS)+6)>=2 {PASSAGE_LIMIT} else {0}
+}
+
+// Compare unmodified local releases. Resolve the peer's own civil date,
+// including a previous-night departure, before evaluating either leg.
+priv fn passage_scan(mut room:PassageRoom,index:HomeSpacing,cars:[HomeDriver],raw:[u8],
+        t:PassageTour,peer:HomeDriver,profile:u64,bits:u64,back:bool,
+        earliest:i64,latest:i64,priority:bool,track:bool,same:bool) {
+    let mask=bits
+    while mask!=0 {
+        let k=std.u64.trailing_zeros(mask)
+        mask=mask&(mask-1)
+        let p=index.plans[profile*5+k]
+        let sec=if back {p.depart+p.span} else {p.depart}
+        let diff=(earliest+latest)/2-t.day.midnight-sec.to_i64()*1000
+        let day=if diff< -43200000 {home_date(t.day.id-1)}
+            else if diff>43200000 {home_date(t.day.id+1)} else {t.day}
+        let wave=home_wave(HomeEvent{profile:profile.to_i32(),p:p,back:back},day)
+        if wave<0 || wave+90000+2*PASSAGE_LIMIT+HOME_CLEAR_MS<earliest ||
+                wave-90000-2*PASSAGE_LIMIT>latest {continue}
+        let ms=home_booking(peer,day,p,wave)
+        if ms<0 || ms+HOME_CLEAR_MS+2*PASSAGE_LIMIT<earliest || ms-2*PASSAGE_LIMIT>latest {continue}
+        let at=home_local_release(index,cars,raw,peer,day,p,wave,ms,back)
+        let lo=at-latest
+        let hi=at-earliest
+        if hi< -2*PASSAGE_LIMIT || lo>2*PASSAGE_LIMIT {continue}
+        if same {
+            // Same leg: protect both the existing order and the two-second headway.
+            let own=(earliest+latest)/2
+            if at<own || (at==own && peer.car<t.car) {lo= -2*PASSAGE_LIMIT}
+            else {hi=2*PASSAGE_LIMIT}
+        }
+        room.free=passage_clear(room.free,lo,hi)
+        if priority && lo<=0 && hi>=0 {room.yielding=true}
+        if priority && track {
+            // Cap second-pass work. Never truncate conflicts and admit a move.
+            if room.peers.len()>=16 {room.free=0;return}
+            let span=p.span.to_i64()*1000
+            let start=if back {at-span} else {at}
+            let other=PassageTour{route:peer.route.to_u64(),car:peer.car,day:day,
+                leave:start,span:span,jitter:at-wave}
+            room.peers.push(PassagePeer{tour:other,lo:lo,hi:hi})
+        }
+    }
+}
+
+// One bounded row slice per added origin. Most bins contain no possible
+// plan. The peer's nominal interval is shorter than one 15-minute bin.
+priv fn passage_offer(mut room:PassageRoom,index:HomeSpacing,cars:[HomeDriver],raw:[u8],
+        t:PassageTour,track:bool)->i64 {
+    let p=32+8*(t.route-HOME_PAIRS)
+    let level=basin_pair(index.passage,p+6)
+    let start=std.bytes.load_u32_le(index.passage,p).to_u64()
+    let extra=home_other_offset(t.day)
+    for j in 0u64..basin_pair(index.passage,p+4) {
+        let a=start+12*j
+        let r=HOME_PAIRS+basin_pair(index.passage,a+8)
+        let first=index.first[r].to_u64()
+        let end=index.first[r+1].to_u64()
+        if first==end {continue}
+        let other=basin_pair(index.passage,32+8*(r-HOME_PAIRS)+6)
+        let flags=index.passage[a+10]
+        let back=(flags&2)!=0
+        let at=if (flags&1)!=0 {t.leave+t.span} else {t.leave}
+        let lo=at-rim_word(index.passage,a+4).to_i64()
+        let hi=at-rim_word(index.passage,a).to_i64()
+        let same=r==t.route && (flags==0 || flags==3)
+        if same {
+            lo=std.num.min(lo,at-HOME_CLEAR_MS+1)
+            hi=std.num.max(hi,at+HOME_CLEAR_MS-1)
+        }
+        let x=lo-t.day.midnight-2*PASSAGE_LIMIT-HOME_CLEAR_MS
+        let y=hi-t.day.midnight+2*PASSAGE_LIMIT
+        let left=home_spacing_bin(x,back)
+        let right=home_spacing_bin(y,back)
+        let left2=home_spacing_bin(x+extra,back)
+        let right2=home_spacing_bin(y+extra,back)
+        for i in first..end {
+            let peer=cars[i]
+            if peer.car==t.car {continue}
+            let profile=(auto_seed(peer.car.to_i64(),732)%HOME_PROFILES).to_u64()
+            let bits=index.masks[left+profile]|index.masks[right+profile]
+            if extra!=0 {bits=bits|index.masks[left2+profile]|index.masks[right2+profile]}
+            if bits==0 {continue}
+            let higher=other<level || (other==level && peer.car<t.car)
+            passage_scan(mut room,index,cars,raw,t,peer,profile,bits.to_u64(),back,
+                lo,hi,higher,track && other>=2,same)
+            if room.free==0 {return 0}
+        }
+    }
+    if !room.yielding {return 0}
+    let out=home_mark_time(raw,home_leg(raw,t.route,false).last)
+    let ret=home_mark_time(raw,home_leg(raw,t.route,true).last)
+    passage_delay(t,out,ret,room.free)
+}
+
+// A proposal must avoid every original peer time. A second, nonrecursive
+// check vetoes any clash between two proposals. A veto returns the whole
+// unchanged booking, which is already protected by every other proposal.
+fn home_release(index:HomeSpacing,cars:[HomeDriver],raw:[u8],driver:HomeDriver,
+        d:HomeDay,p:HomePlan,wave:i64,ms:i64,back:bool)->i64 {
+    let at=home_local_release(index,cars,raw,driver,d,p,wave,ms,back)
+    let r=driver.route.to_u64()
+    if at<0 || passage_pad(index,driver)==0 {return at}
+    let span=p.span.to_i64()*1000
+    let start=if back {at-span} else {at}
+    let t=PassageTour{route:r,car:driver.car,day:d,leave:start,span:span,jitter:at-wave}
+    let room=PassageRoom{}
+    let wait=passage_offer(mut room,index,cars,raw,t,true)
+    if wait==0 {return at}
+    for peer in room.peers {
+        if wait+PASSAGE_LIMIT<peer.lo || wait-PASSAGE_LIMIT>peer.hi {continue}
+        let check=PassageRoom{}
+        let diff=wait-passage_offer(mut check,index,cars,raw,peer.tour,false)
+        if diff>=peer.lo && diff<=peer.hi {return at}
+    }
+    at+wait
+}

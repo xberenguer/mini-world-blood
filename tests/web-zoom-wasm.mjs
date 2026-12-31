@@ -68,15 +68,16 @@ test('staged South map zoom, replay, pause and memory', { skip: !site && 'pass a
   tick(34, 100, 0);
   const normal = worker.size();
 
+  // The shared camera stops at native detail. Pressing zoom-in
+  // while already there must not allocate a second set of surfaces.
   tap(1);
-  tick(34, 100, 37);
-  tick(95, 114, 37);
-  tick(95, 133, 37);
-  const close = worker.size();
-  assert.ok(close >= normal + 37);
+  tick(34, 100, 0);
+  tick(95, 100, 0);
+  tick(95, 100, 0);
+  assert.equal(worker.size(), normal);
   tap(0);
-  tick(34, 133, 37);
-  tick(190, 100, 37);
+  tick(34, 100, 0);
+  tick(190, 100, 0);
 
   send({ type: 'visibility', hidden: true });
   tap(-1);
@@ -91,10 +92,10 @@ test('staged South map zoom, replay, pause and memory', { skip: !site && 'pass a
   tap(-1);
   tick(34, 80, 66);
   tick(190, 57, 66);
-  assert.ok(worker.size() >= close + 29);
+  assert.ok(worker.size() >= normal + 66);
   tap(0);
   tick(34, 57, 66);
   tick(190, 100, 66);
   assert.equal(paints, 14);
-  t.diagnostic(`Wasm linear memory in MiB, default ${normal}, close ${close}, after wide and reset ${worker.size()}`);
+  t.diagnostic(`Wasm linear memory in MiB, default ${normal}, after wide and reset ${worker.size()}`);
 });

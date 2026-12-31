@@ -544,6 +544,147 @@ test('an unacknowledged preparation is bounded and releases unread North inputs'
   assert.equal(f.env.vegas_web_data(2, 0, 0), 0);
 });
 
+// Only synthetic bytes. Exercise the production digest checks and message
+// handler without opening files, allocating a real fleet or contacting a host.
+function householdFixture() {
+  const posts = [], reads = [];
+  const buffer = new ArrayBuffer(1024);
+  const memory = {
+    buffer, denied: false, grows: 0,
+    grow(pages) {
+      if (this.denied) throw new RangeError();
+      this.grows++;
+      Object.defineProperty(buffer, 'byteLength', { value: buffer.byteLength + pages * 65536, configurable: true });
+    },
+  };
+  class File {
+    constructor(name, bytes) { this.name = name; this.size = bytes.length; this.bytes = bytes; }
+    async arrayBuffer() {
+      reads.push(this.name);
+      if (this.wait) await this.wait;
+      return this.bytes.slice().buffer;
+    }
+  }
+  const host = {
+    self: {}, File, memory, postMessage: data => posts.push(data),
+    crypto: { subtle: { digest: (algorithm, data) => {
+      assert.equal(algorithm, 'SHA-256');
+      return createHash('sha256').update(data).digest();
+    } } },
+  };
+  const { pins, data, transfer, layer } = vm.runInNewContext(source + `
+    wasm = { memory };
+    level = 6;
+    ({ pins: householdFiles, data: env.vegas_web_data, transfer: part => { transferring = part; },
+       layer: n => { level = n; } })
+  `, host);
+  assert.deepEqual(Array.from(pins, ([name, size]) => [name, size]), [
+    ['neighborhood-trips.bin', 47619388], ['neighborhood-places.bin', 58472],
+    ['county-home.bin', 64304], ['county-errands.bin', 3712], ['district-visits.bin', 26936],
+    ['resident-homes.bin', 768], ['resident-passage.bin', 6032],
+  ]);
+  const files = Array.from(pins, (pin, i) => {
+    assert.match(pin[2], /^[0-9a-f]{64}$/);
+    const bytes = Uint8Array.of(69 + i, 7, 1, 0);
+    pin[1] = bytes.length;
+    pin[2] = createHash('sha256').update(bytes).digest('hex');
+    return new File(pin[0], bytes);
+  });
+  const send = data => host.self.onmessage({ data });
+  const load = (selection = files) => send({ type: 'households', files: selection });
+  const states = () => posts.map(p => {
+    assert.deepEqual(Object.keys(p).sort(), ['state', 'type']);
+    assert.equal(p.type, 'households');
+    return p.state;
+  });
+  return { files, load, states, reads, memory, data, send, transfer, layer };
+}
+
+test('local household files publish together, then await Blood registration on a regular frame', async () => {
+  const f = householdFixture();
+  let release;
+  f.files[0].wait = new Promise(resolve => { release = resolve; });
+  f.load([...f.files].reverse());
+  await turn();
+  assert.equal(f.reads.length, 7);
+  for (let p = 69; p <= 77; p++) assert.equal(f.data(p, 0, 0), 0);
+  assert.equal(f.memory.grows, 0);
+  assert.deepEqual(f.states(), ['checking']);
+  release();
+  await turn();
+  f.transfer(26);
+  assert.equal(f.data(69, 0, 0), 0);
+  f.transfer(0);
+  for (let p = 69; p <= 75; p++) {
+    assert.equal(f.data(p, 0, 0), 4);
+    assert.equal(f.data(p, 0, 0), 4);
+    assert.equal(f.data(p, 100, 3), 0);
+    assert.equal(f.data(p, -1, 4), 0);
+    assert.equal(f.data(p, 100, 4), 1);
+    assert.deepEqual(new Uint8Array(f.memory.buffer, 100, 4), f.files[p - 69].bytes);
+    assert.equal(f.data(p, 100, 4), 0);
+  }
+  assert.equal(f.memory.grows, 1);
+  assert.deepEqual(f.states(), ['checking']);
+  assert.equal(f.data(76, 0, 0), 1);
+  assert.equal(f.data(77, 0, 0), 0);
+  assert.deepEqual(f.states(), ['checking', 'ready']);
+  f.load();
+  assert.equal(f.reads.length, 7);
+  assert.equal(f.data(69, 0, 0), 0);
+});
+
+test('local household names, lengths and digests reject a whole batch before any file is exposed', async () => {
+  for (const fault of ['missing', 'duplicate', 'unknown', 'size', 'object', 'short', 'hash', 'read']) {
+    const f = householdFixture();
+    const files = f.files;
+    if (fault === 'missing') files.pop();
+    if (fault === 'duplicate') files[1] = files[0];
+    if (fault === 'unknown') files[0].name = 'elsewhere.bin';
+    if (fault === 'size') files[0].size++;
+    if (fault === 'object') files[0] = { ...files[0] };
+    if (fault === 'short') files[0].bytes = new Uint8Array(3);
+    if (fault === 'hash') files[0].bytes[0] ^= 1;
+    if (fault === 'read') files[0].arrayBuffer = async () => { throw new Error('local read'); };
+    f.load();
+    await turn();
+    if (['missing', 'duplicate', 'unknown', 'size', 'object'].includes(fault)) assert.equal(f.reads.length, 0);
+    assert.deepEqual(f.states(), ['checking', 'error'], fault);
+    for (let p = 69; p <= 77; p++) assert.equal(f.data(p, 0, 0), 0);
+    assert.equal(f.memory.grows, 0);
+  }
+});
+
+test('household memory denial, early success and explicit rejection allow retry without clearing other inputs', async () => {
+  const f = householdFixture();
+  f.send({ type: 'leds', bytes: Uint8Array.of(37) });
+  f.layer(1);
+  f.load();
+  await turn();
+  assert.equal(f.data(69, 0, 0), 4);
+  assert.equal(f.data(77, 0, 0), 1);
+  assert.equal(f.memory.grows, 0);
+  f.layer(6);
+  f.memory.denied = true;
+  f.load();
+  await turn();
+  assert.equal(f.data(69, 0, 0), 0);
+  assert.equal(f.states().at(-1), 'error');
+  f.memory.denied = false;
+  for (const ack of [76, 77]) {
+    f.load();
+    await turn();
+    assert.equal(f.data(69, 0, 0), 4);
+    assert.equal(f.data(69, 100, 4), 1);
+    assert.equal(f.data(ack, 0, 0), Number(ack === 77));
+    assert.equal(f.states().at(-1), 'error');
+    assert.equal(f.data(75, 0, 0), 0);
+  }
+  assert.equal(f.memory.grows, 1);
+  assert.equal(f.data(5, 0, 1), 1);
+  assert.equal(new Uint8Array(f.memory.buffer)[0], 37);
+});
+
 // One worker per case with tiny pinned files and one pixel per input plane.
 // No city assets, real fetches, WASM or wall timers.
 function publicFixture(edition, illustrated, broken = false, options = {}) {
@@ -2134,6 +2275,7 @@ function cameraFixture(region, href = 'https://local.invalid/') {
       terminate() { this.stopped = true; }
       postMessage(data) {
         if (data.type === 'start') this.start = data;
+        if (data.type === "households") this.households = data.files;
         if (data.type === 'input') sent.push([...data.event].slice(0, 3));
         if (data.type === 'layers') layers.push(data.count);
       }
@@ -2148,6 +2290,30 @@ function cameraFixture(region, href = 'https://local.invalid/') {
   };
   return { nodes, handlers, buttons, worker, frame, sent, layers, options, choose, location };
 }
+
+test('neighborhood trips wait for the full map, allow retries and stay registered across frames', () => {
+  const f = cameraFixture('20261228c');
+  const picker = f.nodes.households;
+  f.frame(100);
+  assert.equal(picker.disabled, true);
+  f.frame(100, 5);
+  assert.equal(picker.disabled, true);
+  f.frame(100, 6);
+  assert.equal(picker.disabled, false);
+  picker.files = Array.from({length: 7}, (_, i) => ({name: String(i)}));
+  picker.onchange();
+  assert.equal(f.worker.households.length, 7);
+  assert.equal(picker.disabled, true);
+  f.frame(100, 6);
+  assert.equal(picker.disabled, true);
+  f.worker.onmessage({data: {type: 'households', state: 'error'}});
+  assert.equal(picker.disabled, false);
+  picker.onchange();
+  f.worker.onmessage({data: {type: 'households', state: 'ready'}});
+  f.frame(100, 6);
+  assert.equal(picker.disabled, true);
+  assert.match(f.nodes['household-status'].textContent, /loaded/);
+});
 
 test('old survey links retain their instant and camera, never their map override', () => {
   const f = cameraFixture(undefined, 'https://local.invalid/?map=survey#view=1798502400123,-210,56');

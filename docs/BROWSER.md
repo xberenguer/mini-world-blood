@@ -18,6 +18,12 @@ stops. Check your connection and reload the same link to retry. Keep the
 `#view=` fragment to reopen a replay at the same place and time. Optional
 lighting and map downloads can fail without replacing the illustrated Strip.
 
+## Neighborhood trips
+
+Select **Full map** and wait for the valley to load. Under **Help → Neighborhood trips**, choose all seven files from a matching local household simulation together. The browser checks each file and the surrounding roads before using them. If registration fails, the existing traffic continues. Reloading clears the selection. The website does not upload these files or supply the private trip data.
+
+The trips are estimates. Regional traffic and lighting data must both load. Additional district visits also require compatible city and district routes.
+
 ## Controls
 
 | To | Use |
