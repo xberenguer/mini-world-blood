@@ -4,9 +4,23 @@
 
 <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798645151000,-14578000,-12378000,15000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../docs/gallery/la-pushback.webp"><img src="../../docs/gallery/la-pushback.gif" alt="An aircraft powers up and backs away from the bridge at gate 76A on the yellow lead-in."></picture></a>
 
-Watch the beacon before pushback. The animation covers 56 seconds of simulated operations. An aircraft can leave the gate or follow a rapid exit, but it cannot yet taxi all the way between them.
+Watch the beacon before pushback. The animation covers 56 seconds of simulated operations. On the updated desktop, west-flow landings also continue across the inner runway to a stand.
 
 [![LAX aircraft stands and apron lighting](../../docs/gallery/la-terminal.webp)](https://xberenguer.github.io/mini-world-blood/la/#view=1798514508000,-15300000,-12000000,1600)
+
+## After landing
+
+Two morning arrivals on December 30, 2026 illustrate the [west-flow routes](LAXTAXI.md#west-flow-arrivals-and-runway-crossings). The aircraft and clearance times are simulated. The clips advance 1.2 seconds per frame at 10 frames per second.
+
+**North side, 8:42:31 a.m. Pacific** · Follow the aircraft off 24R onto taxiway V. It stops before 24L while another aircraft departs, then crosses.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798648951824,-16752000,-11507000,1600"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../docs/gallery/la-arrival-v.webp"><img src="../../docs/gallery/la-arrival-v.gif" alt="A jet clears runway 24R, waits on taxiway V and crosses 24L behind a departing aircraft"></picture></a>
+
+**South side, 8:52:21 a.m. Pacific** · Look near the top right for the arrival on 25L. It turns onto H7, crosses 25R and heads for the apron.
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798649541630,-15511000,-12762000,1290"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../docs/gallery/la-arrival-h7.webp"><img src="../../docs/gallery/la-arrival-h7.gif" alt="A jet rolls off 25L, curves toward the terminal on H7 and crosses runway 25R"></picture></a>
+
+Rebuild these crops from the public Los Angeles survey with `tools/gallery.sh render --la-arrivals MAPS NEW_DIRECTORY`.
 
 ## Runway banks
 
@@ -32,7 +46,10 @@ blood test --release --guard -k 'LA LAX'
 
 Watch the plane move relative to the pavement centerline at 4.3×. The
 camera follows its ground position. On the morning run the nose pitches
-up three seconds before lift. The body starts climbing gradually while
+up four seconds before lift. The A321neo reaches a modeled 10° at lift,
+then eases toward 15° as it climbs. The predawn 737 follows a separate
+three-second rotation. The [Airbus rotation guide](https://safetyfirst.airbus.com/a-focus-on-the-takeoff-rotation/)
+informs the A320 family curve. Both aircraft gain height gradually while
 the shadow moves away across the ground. Before sunrise the landing and
 position lights remain visible with no solar shadow.
 
@@ -136,7 +153,7 @@ The [FAA data for LAX effective 24 December 2026](https://www.airnav.com/airport
 | 25R | −12801.88, −12466.88 | −16716.83, −12893.23 | 3938.10 | 150 |
 | 25L | −13076.99, −12742.09 | −16438.16, −13108.09 | 3381.04 | 200 |
 
-The [FAA airport diagram for cycle 2613](https://aeronav.faa.gov/d-tpp/2613/00237AD.PDF) shows rapid exits from the outer runways toward the inner pair. [Mapped taxiways and holding lights](LAXTAXI.md) place the first seven simulated exit paths on surveyed centerlines. Aircraft fade short of the parallel runway. Through taxi routes, crossing clearances and gate assignments remain outside this traffic model. The [FAA lighting](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap2_section_1.html) and [marking](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap2_section_3.html) references guide the aiming marks, threshold bars, 50 ft centerline lights, end colors and approach cues. The painting simplifies individual lights and paint at small scales.
+The [FAA airport diagram for cycle 2613](https://aeronav.faa.gov/d-tpp/2613/00237AD.PDF) shows rapid exits from the outer runways toward the inner pair. [Mapped taxiways and holding lights](LAXTAXI.md) place the first seven simulated exit paths on surveyed centerlines. On the updated desktop, west-flow arrivals follow the surveyed guides to the terminal. Crossings, timing and stand assignments are simulated. The historical east-flow exits are shorter. The [FAA lighting](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap2_section_1.html) and [marking](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap2_section_3.html) references guide the aiming marks, threshold bars, 50 ft centerline lights, end colors and approach cues. The painting simplifies individual lights and paint at small scales.
 
 ## Traffic assumptions
 

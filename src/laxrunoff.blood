@@ -1,0 +1,64 @@
+namespace projector
+
+// West-flow exits only. Continue on the same surveyed taxiway ribbon,
+// never across a move command. The stand movement takes over at rest.
+// OSM attribution and geometry source in tools/terrain/LAXTAXI.md.
+@derive(Copy)
+struct LaxRunoff {arc:LaxArc,weight:f64,knots:f64}
+
+priv fn lax_runoff(r:LaxStrip,path:u64,d:f64)->LaxRunoff {
+    let a=lax_exit_at(path,d)
+    if path>=4 || a.remaining>60.0 {
+        return LaxRunoff{arc:a,weight:la_101_taper(a.remaining/42.0),knots:23.33}
+    }
+    let base=lax_exit_at(path,0.0).remaining
+    let last=lax_exit_at(path,base)
+    let first=[3215u64,10,1447,317]
+    let count=[2u64,1,5,6]
+    let n=count[path]
+    let raw=lax_tarmac_data()
+    let p=[MapPin{};7]
+    let dist=[0.0f64;7]
+    p[0]=MapPin{x:last.s,y:last.cross}
+    for j in 0u64..n {
+        let i=if path==3 {first[path]-j} else {first[path]+j}
+        let w=lax_taxi_point(raw[i])
+        let x=w.x-r.e
+        let y=w.y-r.n
+        let q=MapPin{x:x*r.de+y*r.dn,y:r.side*(y*r.de-x*r.dn)}
+        let dx=q.x-p[j].x
+        let dy=q.y-p[j].y
+        let length=std.f64.sqrt(dx*dx+dy*dy)
+        // Keep the long-body centre between the two surveyed bars on Y.
+        let trim=if path==1 {2.5f64} else {0.0}
+        p[j+1]=MapPin{x:q.x-trim*dx/length,y:q.y-trim*dy/length}
+        dist[j+1]=dist[j]+length-trim
+    }
+    // Estimated motion only. Brake from 12 m/s at 1.2 m/s² over the
+    // final 60 m. Do not extinguish the aircraft at the hold.
+    let age=(d-base-dist[n]-60.0)/12.0
+    let t=std.f64.clamp(age+10.0,0.0,10.0)
+    let s=if age>=0.0 {dist[n]} else {d-base-0.6*t*t}
+    let power=1.0f64
+    let knots=23.33*(1.0-t/10.0)
+    if s<=0.0 {return LaxRunoff{arc:lax_exit_at(path,base+s),weight:power,knots:knots}}
+    // Shared tangents at the join and the interior knots.
+    let tangent=[MapPin{};7]
+    let k=0u64
+    let u=1.0/std.f64.sqrt(1.0+last.slope*last.slope)
+    tangent[0]=MapPin{x:u,y:u*last.slope}
+    for j in 1u64..=n {
+        if j<n && s>dist[j] {k=j}
+        let next=std.num.min(j+1,n)
+        let x=p[next].x-p[j-1].x
+        let y=p[next].y-p[j-1].y
+        let norm=1.0/std.f64.sqrt(x*x+y*y)
+        tangent[j]=MapPin{x:x*norm,y:y*norm}
+    }
+    let h=dist[k+1]-dist[k]
+    let f=std.f64.clamp((s-dist[k])/h,0.0,1.0)
+    let x=lax_cubic(p[k].x,p[k+1].x,h*tangent[k].x,h*tangent[k+1].x,f)
+    let y=lax_cubic(p[k].y,p[k+1].y,h*tangent[k].y,h*tangent[k+1].y,f)
+    LaxRunoff{arc:LaxArc{s:x.0,cross:y.0,slope:y.1/x.1,remaining:dist[n]-s},
+        weight:power,knots:knots}
+}

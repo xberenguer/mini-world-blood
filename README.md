@@ -182,6 +182,14 @@ Compare the short incline on [Bunker Hill](docs/la/ANGELSFLIGHT.md) with the dep
 
 Keep an eye on the shadow below the A321neo as it clears runway 24L. This [desktop replay](docs/world/DESKTOP.md#watch-a-takeoff) uses clear air and simulated departures. Try the [browser takeoff](docs/la/README.md#flight-and-street-level) or compare the [rainy approach](#one-storm-across-two-states).
 
+### After landing
+
+| North side · taxiway V | South side · taxiway H7 |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798648951824,-16752000,-11507000,1600"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/la-arrival-v.webp"><img src="docs/gallery/la-arrival-v.gif" alt="A jet clears runway 24R, waits on taxiway V and crosses 24L behind a departing aircraft"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798649541630,-15511000,-12762000,1290"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/la-arrival-h7.webp"><img src="docs/gallery/la-arrival-h7.gif" alt="A jet rolls off 25L, curves toward the terminal on H7 and crosses runway 25R"></picture></a> |
+
+On the left, watch the arriving jet wait for a departure to pass. On the right, follow the turn off 25L. Both [simulated arrivals](tools/terrain/LAX.md#after-landing) play at 12× speed.
+
 ### Along the beach
 
 | Santa Monica · the Pacific Wheel | Venice · a run through the deep end |

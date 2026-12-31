@@ -86,6 +86,60 @@ fn ridge_wide(mut r:RidgeAtlas,wide:bool) {
     r.ink=Vec.filled(words,0u32)
 }
 
+// Reconstruct the measured 4 by 2 grid before pavement or buildings.
+// Preserve knots and all midpoints. Low-contrast ground keeps its linear
+// ramp. At strong edges (banks and sunlit rock) the outer samples move
+// towards their own knot, at most to smoothstep's 5/32 and 27/32.
+// Only this pair contributes, including at shared tile boundaries.
+@inline(always)
+priv fn ridge_quarters(mut out:[u32],p:u64,left:u32,right:u32) {
+    let mid=camera_half(left,right)
+    out[p]=left
+    out[p+2]=mid
+    let contrast=std.i32.abs(luma(left)-luma(right))
+    if contrast<=6 {
+        out[p+1]=camera_half(left,mid)
+        out[p+3]=camera_half(mid,right)
+    } else {
+        let weight=128u32-std.num.min(48,2*(contrast-6)).to_u32()
+        out[p+1]=twilight(mid,left,weight)
+        out[p+3]=twilight(mid,right,weight)
+    }
+}
+
+fn ridge_expand(mut out:[u32],dots:[u32]) {
+    for j in 0u64..256 {
+        let row=j/2*65
+        for col in 0u64..64 {
+            let at=row+col
+            let left=dots[at]
+            let right=dots[at+1]
+            if j%2==1 {
+                left=camera_half(left,dots[at+65])
+                right=camera_half(right,dots[at+66])
+            }
+            ridge_quarters(mut out,j*256+4*col,left,right)
+        }
+    }
+}
+
+test "Ridge quarters retain flat ground, measured knots and bounded bank and rock edges" {
+    let line=[0u32;4]
+    for pair in [(0x232425u32,0x232425u32),(0x333333,0x393939),(0x1c3944,0xd2b68c),(0xcab899,0x706045)] {
+        let a=pair.0
+        let b=pair.1
+        let m=camera_half(a,b)
+        ridge_quarters(mut line,0,a,b)
+        assert line[0]==a && line[2]==m
+        if std.i32.abs(luma(a)-luma(b))<=6 {
+            assert line[1]==camera_half(a,m) && line[3]==camera_half(m,b)
+        } else {
+            assert line[1]==twilight(m,a,80) && line[3]==twilight(m,b,80)
+            assert std.i32.abs(luma(line[1])-luma(line[3]))>std.i32.abs(luma(camera_half(a,m))-luma(camera_half(m,b)))
+        }
+    }
+}
+
 // The 25 climate samples overlap the neighbouring sections at their
 // edges. The direct light and gradient depend only on the global knot.
 fn ridge_tile(mut out:[u32],raw:[u8],climate:[u8],roads:[u8],streets:[u8],basin:[u8],x:i32,y:i32,l:RidgeSky,local:BasinLight)->bool {
@@ -132,24 +186,7 @@ priv fn ridge_tile_detail(mut out:[u32],raw:[u8],climate:[u8],roads:[u8],streets
             lamps[v*65+u]=(local.light+0.5).to_u8()
         }
     }
-    for j in 0u64..256 {
-        let row=j/2*65
-        for col in 0u64..64 {
-            let at=row+col
-            let left=dots[at]
-            let right=dots[at+1]
-            if j%2==1 {
-                left=camera_half(left,dots[at+65])
-                right=camera_half(right,dots[at+66])
-            }
-            let mid=camera_half(left,right)
-            let p=j*256+4*col
-            out[p]=left
-            out[p+1]=camera_half(left,mid)
-            out[p+2]=mid
-            out[p+3]=camera_half(mid,right)
-        }
-    }
+    ridge_expand(mut out,dots)
     let sun=ridge_sun(l.sky,x+128,y+128)
     let first=if details.len()==RIM_DETAILS {RIM_JOINS} else {0u64}
     let last=if details.len()==RIM_DETAILS {RIM_JOINS+402} else {0u64}

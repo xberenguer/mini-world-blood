@@ -15,7 +15,7 @@ priv fn lax_lift_id(lift:i64)->i64 {
     id
 }
 
-test "LA LAX 24L rotation starts three seconds before the 42 or 53 second lift" {
+test "LA LAX 24L rotation respects the family and the 42 or 53 second lift" {
     let r=lax_strip(1)
     assert !r.arrival && r.de<0.0 && r.dn<0.0
     for lift in [LAX_LIFT_DAY,LAX_LIFT_NIGHT,1798567442402i64] {
@@ -24,14 +24,29 @@ test "LA LAX 24L rotation starts three seconds before the 42 or 53 second lift" 
         assert lax_code(id)==if heavy {"B77W"} else if lift==LAX_LIFT_DAY {"A21N"} else {"B738"}
         let t=if heavy {53.0f64} else {42.0}
         let speed=if heavy {85.0f64} else {78.0}
-        let tilt=lax_flight(r,id,t-1.5)
-        assert tilt.phase==.Takeoff && tilt.z==0.0 && std.f64.abs(tilt.tilt-0.06)<0.000001
+        let airbus=lift==LAX_LIFT_DAY
+        let start=if airbus {4.0f64} else {3.0}
+        assert lax_flight(r,id,t-start).tilt==0.0
+        let moving=lax_flight(r,id,t-start+0.1)
+        assert moving.phase==.Takeoff && moving.z==0.0 && moving.tilt>0.0
         let up=lax_flight(r,id,t)
-        assert up.phase==.Climb && up.z==0.0 && up.tilt==0.12 && up.weight==1.0
+        assert up.phase==.Climb && up.z==0.0 && up.weight==1.0
         let before=lax_flight(r,id,t-0.001)
         let after=lax_flight(r,id,t+0.001)
-        assert before.phase==.Takeoff && before.z==0.0 && before.tilt>0.11999
+        assert before.phase==.Takeoff && before.z==0.0 && before.tilt<up.tilt
         assert after.phase==.Climb && after.z>0.0 && after.z<0.000001
+        assert after.tilt>up.tilt && after.tilt-before.tilt<0.00012
+        if airbus {
+            let angle=std.f64.atan2(up.tilt,1.0)*180.0/std.f64.PI
+            let omega=(std.f64.atan2(after.tilt,1.0)-std.f64.atan2(before.tilt,1.0))*90000.0/std.f64.PI
+            assert std.f64.abs(angle-10.0)<0.00001 && std.f64.abs(omega-3.0)<0.00001
+            let peak=lax_flight(r,id,t+7.0/3.0)
+            assert std.f64.abs(std.f64.atan2(peak.tilt,1.0)*180.0/std.f64.PI-15.0)<0.00001
+        } else {
+            assert up.tilt==0.12 && lax_flight(r,id,t+3.0).tilt==0.24
+            assert std.f64.abs((after.tilt-before.tilt)*500.0-0.050526316)<0.000001
+        }
+        assert lax_flight(r,id,t+20.0).tilt<0.19
         let rate=((after.e-before.e)*r.de+(after.n-before.n)*r.dn)*500.0
         assert std.f64.abs(rate-speed)<0.001
         let a=(up.e-r.e)*r.de+(up.n-r.n)*r.dn
@@ -76,6 +91,21 @@ test "LA LAX 24L follow cameras stay on the pavement datum as the body climbs" {
             if offset==15.0 {assert std.f64.abs(center.y-299.528)<0.002}
         }
     }
+}
+
+test "LA LAX arrival flares into main gear contact before the nose settles" {
+    let r=lax_strip(0)
+    let id=lax_lift_id(LAX_LIFT_DAY)
+    let last=lax_flight(r,id, -4.0)
+    assert last.z>0.0 && last.tilt==0.04
+    for sample in -39i64..=40 {
+        let p=lax_flight(r,id,sample.to_f64()*0.1)
+        assert p.z<=last.z && std.f64.abs(p.tilt-last.tilt)<0.005
+        if sample<=0 {assert p.tilt>=last.tilt} else {assert p.tilt<=last.tilt}
+        if sample==0 {assert p.z==0.0 && p.tilt==0.095}
+        last=p
+    }
+    assert last.z==0.0 && last.tilt==0.0
 }
 
 // Centroids over a uniform plate isolate this aircraft from runway

@@ -1,0 +1,83 @@
+namespace projector
+
+test "LA LAX four exits retain the same jet through every surveyed crossing and stand" {
+    let routes=lax_receivers()
+    let points=lax_arrival_points()
+    let route=0u64
+    for path in 0u64..4 {
+        let axis=if path<2 {0u64} else {3}
+        let strip=lax_strip(axis)
+        let ticket=255807503i64
+        while lax_exit_id(strip,lax_type(ticket).length>5200)!=path {ticket+=1}
+        let time=1798648907423i64
+        let begin=time+lax_stop_ms(path)
+        let before=lax_flight(strip,ticket,(begin-time-1).to_f64()/1000.0)
+        for j in 0u64..lax_route_counts()[path].to_u64() {
+            let job=LaxTransfer{path:path,ticket:ticket,time:time,route:route,end:time+2700000}
+            let first=lax_ground_pose(job,begin,routes,points)
+            assert std.f64.abs(first.jet.e-before.e)<0.06 && std.f64.abs(first.jet.n-before.n)<0.06
+            assert first.jet.de*before.de+first.jet.dn*before.dn>0.9999
+            let crossing=false
+            let last=before
+            let parked=false
+            for tick in 0i64..550 {
+                let now=begin+1000*tick
+                let q=lax_ground_pose(job,now,routes,points)
+                let p=q.jet
+                assert p.ticket==ticket && p.weight==1.0 && p.paint==before.paint && p.model==before.model
+                assert p.z==0.0 && p.tilt==0.0
+                let x=p.e-last.e
+                let y=p.n-last.n
+                assert x*x+y*y<110.0
+                assert std.f64.abs(p.de*p.de+p.dn*p.dn-1.0)<0.000001
+                if q.surface.axis>0 {
+                    crossing=true
+                    assert q.surface.axis==(axis^1).to_i32()
+                    assert lax_surface_lights(p,now,q.surface).landing==256
+                }
+                if p.phase==.Gate {
+                    parked=true
+                    assert p.exit_knots==0.0
+                    break
+                }
+                last=p
+            }
+            assert parked && crossing
+            let again=lax_ground_pose(job,begin,routes,points)
+            assert again.jet.e==first.jet.e && again.jet.n==first.jet.n && again.jet.ticket==first.jet.ticket
+            route+=1
+        }
+    }
+    assert route*5==routes.len()
+}
+
+test "LA LAX crossing waits for the scheduled roll even across an hour boundary" {
+    for i in 1u64..3 {
+        for key in 499612i64..499636 {
+            let n=lax_hour(i,rim_hour(key).index%24)
+            for j in 0i64..n {
+                let (roll,_)=lax_stamp(i,key,j,n)
+                let go=lax_crossing(roll-43000,i,41000)
+                assert go>=roll+62000 && go<=roll+65000
+            }
+        }
+    }
+}
+
+test "LA LAX cold seek retains the 24R plane after its former cutoff and at the stand" {
+    let routes=lax_receivers()
+    let points=lax_arrival_points()
+    let jobs=[LaxTransfer{};64]
+    for now in [1798649022000i64,1798648982000,1798649425000,1798648982000] {
+        let n=lax_book_surface(mut jobs,now)
+        let found=0i32
+        for job in jobs[..n] {
+            if job.ticket!=255807503 {continue}
+            let p=lax_ground_pose(job,now,routes,points).jet
+            assert p.ticket==job.ticket && p.weight==1.0
+            if now==1798649425000 {assert p.phase==.Gate}
+            found+=1
+        }
+        assert found==1
+    }
+}
