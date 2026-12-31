@@ -163,7 +163,7 @@ priv fn zoom_settled(mut dst:[u32],src:[u32],x:ZoomBand,y:ZoomBand,pitch:u64,uni
 struct ZoomWide {rb:u64=0,g:u64=0}
 
 @overflow(wrap)
-priv fn zoom_fraction(mut dst:[u32],src:[u32],x:ZoomBand,y:ZoomBand,pitch:u64,unit:u64) {
+priv fn zoom_fraction(mut dst:[u32],src:[u32],x:ZoomBand,y:ZoomBand,pitch:u64,unit:u64,lines:[u64]) {
     let n=x.step.to_u64()
     let d=n*n
     let ratio=((1u64<<40)+d-1)/d
@@ -181,36 +181,59 @@ priv fn zoom_fraction(mut dst:[u32],src:[u32],x:ZoomBand,y:ZoomBand,pitch:u64,un
         let a=t.first.to_u64()*pitch
         let b=t.last.to_u64()*pitch
         let gap=b-a
-        for i in left..right {
-            let pair=zoom_pack(src[a+i])*t.head.to_u64()
-            if gap>0 {pair+=zoom_pack(src[b+i])*t.tail.to_u64()}
-            if gap>pitch {
-                let middle=zoom_pack(src[a+pitch+i])
-                if gap>2*pitch {middle+=zoom_pack(src[a+2*pitch+i])}
-                if gap>3*pitch {middle+=zoom_pack(src[a+3*pitch+i])}
-                pair+=middle*unit
+        // Each output row touches at most two base rows for n < 128.
+        // Extend each changed interval to the entire overlapping output
+        // pixels, then compute all taps needed by their box filters.
+        let partial=lines.len()==832 && pitch==2560 && unit==64 && n<128
+        let bits=if partial {lines[t.first.to_u64()/2]|lines[t.last.to_u64()/2]} else {1u64}
+        while bits!=0 {
+            let lo=0u64
+            let hi=width
+            let begin=left
+            let end=right
+            if partial {
+                let g=std.u64.trailing_zeros(bits)
+                let span=std.u64.trailing_zeros((bits>>g)^0xffffffffffffffff)
+                if g+span>=64 {bits=0} else {bits=bits&(0xffffffffffffffffu64<<(g+span))}
+                let from=std.num.max(origin,g*40*unit)
+                let through=std.num.min(origin+width*n,(g+span)*40*unit)
+                if through<=from {continue}
+                lo=(from-origin)/n
+                hi=(through-origin+n-1)/n
+                begin=columns[lo].first.to_u64()
+                end=columns[hi-1].last.to_u64()+1
+            } else {bits=0}
+            for i in begin..end {
+                let pair=zoom_pack(src[a+i])*t.head.to_u64()
+                if gap>0 {pair+=zoom_pack(src[b+i])*t.tail.to_u64()}
+                if gap>pitch {
+                    let middle=zoom_pack(src[a+pitch+i])
+                    if gap>2*pitch {middle+=zoom_pack(src[a+2*pitch+i])}
+                    if gap>3*pitch {middle+=zoom_pack(src[a+3*pitch+i])}
+                    pair+=middle*unit
+                }
+                row[i]=ZoomWide{rb:(pair&65535)|((pair&0xffff0000)<<16),g:pair>>32}
             }
-            row[i]=ZoomWide{rb:(pair&65535)|((pair&0xffff0000)<<16),g:pair>>32}
-        }
-        let out=(1280*j+x.first).to_u64()
-        for i in 0u64..width {
-            let p=columns[i]
-            let a=p.first.to_u64()
-            let b=p.last.to_u64()
-            let h=p.head.to_u64()
-            let t=p.tail.to_u64()
-            let rb=row[a].rb*h+row[b].rb*t
-            let g=row[a].g*h+row[b].g*t
-            if k>0 {
-                let w=rest-h-t
-                rb+=row[a+k].rb*w
-                g+=row[a+k].g*w
+            let out=(1280*j+x.first).to_u64()
+            for i in lo..hi {
+                let p=columns[i]
+                let a=p.first.to_u64()
+                let b=p.last.to_u64()
+                let h=p.head.to_u64()
+                let t=p.tail.to_u64()
+                let rb=row[a].rb*h+row[b].rb*t
+                let g=row[a].g*h+row[b].g*t
+                if k>0 {
+                    let w=rest-h-t
+                    rb+=row[a+k].rb*w
+                    g+=row[a+k].g*w
+                }
+                if k>1 {rb+=row[a+1].rb*unit;g+=row[a+1].g*unit}
+                if k>2 {rb+=row[a+2].rb*unit;g+=row[a+2].g*unit}
+                let red=(((rb>>32)+d/2)*ratio)>>40
+                let blue=(((rb&0xffffffff)+d/2)*ratio)>>40
+                dst[out+i]=((red<<16)|((((g+d/2)*ratio)>>40)<<8)|blue).to_u32()
             }
-            if k>1 {rb+=row[a+1].rb*unit;g+=row[a+1].g*unit}
-            if k>2 {rb+=row[a+2].rb*unit;g+=row[a+2].g*unit}
-            let red=(((rb>>32)+d/2)*ratio)>>40
-            let blue=(((rb&0xffffffff)+d/2)*ratio)>>40
-            dst[out+i]=((red<<16)|((((g+d/2)*ratio)>>40)<<8)|blue).to_u32()
         }
     }
 }
@@ -223,11 +246,12 @@ fn zoom_take(mut dst:[u32],src:[u32],x:ZoomBand,y:ZoomBand)->bool {
     let detail=src.len()==2560*1664
     let pitch=if detail {2560i32} else {1280i32}
     let unit=if detail {64i32} else {128i32}
+    if lens_crop(mut dst,src,x,y,pitch.to_u64(),unit.to_u64()) {return true}
     if x.step%16==0 && x.local%16==0 && y.local%16==0 {
         zoom_settled(mut dst,src,x,y,pitch.to_u64(),unit.to_u64()/16)
         return true
     }
-    zoom_fraction(mut dst,src,x,y,pitch.to_u64(),unit.to_u64())
+    zoom_fraction(mut dst,src,x,y,pitch.to_u64(),unit.to_u64(),[])
     true
 }
 
@@ -314,4 +338,44 @@ test "Zoom settled panes match the scalar box at both pitches and every edge pha
             }
         }
     }
+}
+
+// When the lens lands on exact native pixel boundaries, box filtering
+// degenerates to a crop (or an integer replication). Preserve the 24-bit
+// colour contract, even for sources with nonzero flags in the high byte.
+@overflow(wrap)
+fn lens_crop(mut dst:[u32],src:[u32],x:ZoomBand,y:ZoomBand,pitch:u64,unit:u64)->bool {
+    let step=x.step.to_u64()
+    if (step!=unit && step*2!=unit) || x.local.to_u64()%unit!=0 || y.local.to_u64()%unit!=0 {return false}
+    let twice=step!=unit
+    let width=(x.stop-x.first).to_u64()
+    if twice && width%2!=0 {return false}
+    let first=x.local.to_u64()/unit
+    let top=y.local.to_u64()/unit
+    let repeat=if twice {2u64} else {1}
+    for j in 0u64..(y.stop-y.first).to_u64() {
+        let at=(top+j/repeat)*pitch+first
+        let out=(y.first.to_u64()+j)*1280+x.first.to_u64()
+        if !twice {
+            lens_copy(mut dst,out,src,at,width)
+        } else {
+            for k in 0u64..width/2 {
+                let c=src[at+k]&0xffffff
+                dst[out+k*2]=c
+                dst[out+k*2+1]=c
+            }
+        }
+    }
+    true
+}
+
+@inline
+@overflow(wrap)
+fn lens_copy(mut dst:[u32],out:u64,src:[u32],at:u64,width:u64) {
+    let mask=std.simd.u32x8.splat(0xffffff)
+    for i in 0u64..width/8 {
+        let value=std.simd.u32x8.load_slice(src,at+8*i)
+        std.simd.u32x8.store_slice(value&mask,mut dst,out+8*i)
+    }
+    for i in width/8*8..width {dst[out+i]=src[at+i]&0xffffff}
 }

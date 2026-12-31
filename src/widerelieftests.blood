@@ -127,11 +127,14 @@ test "Wide relief publishes only complete horizons, reverses shadows and discard
     let early=vegas_date(am)
     let late=vegas_date(pm)
     assert wide_stage(mut w,climate,am,early,mojave_phase(am),256,513,256)
+    let original=w.beam[a]
+    let stamp=w.revision
     let west=w.light[a]
     let east=w.light[b]
     assert (west&255)<(east&255)
     assert !wide_stage(mut w,climate,pm,late,mojave_phase(pm),256,32,256)
     assert w.light[a]==west && w.light[b]==east && w.line==32
+    assert w.beam[a]==original && w.revision==stamp
     assert !wide_stage(mut w,climate,am,early,mojave_phase(am),256,17,256) && w.line==17
     assert wide_stage(mut w,climate,am,early,mojave_phase(am),256,513,256)
     assert w.light[a]==west && w.light[b]==east
@@ -164,4 +167,67 @@ test "Wide relief applies once to reconstructed pairs and preserves the partial 
     w.amount=0
     wide_relight(mut paper,w,0,0,256)
     assert paper[bottom]==base && paper[0]==fill
+}
+
+test "Fine wide slopes retain the broad shadow and protect all sides of water or buildings" {
+    let flat=0xff808000051388u64
+    let sun=MojaveSun{east:0.8,up:0.6}
+    let back=MojaveSun{east: -0.8,up:0.6}
+    let beam=wide_beam(flat,sun,32.0)
+    assert beam!=0 && wide_beam(flat,sun, -16.0)==0 && wide_beam(flat,MojaveSun{},32.0)==0
+    let w=WideRelief{terrain:Vec.filled(1026,flat),beam:Vec.filled(1026,beam),revision:1}
+    // Only the five measured taps around a real grid node are needed.
+    let raw=Vec.filled(24*RIDGE_WIDTH*4,0u8)
+    let p=ridge_offset(8,16)
+    for d in [4u64,8,16,8*RIDGE_WIDTH,16*RIDGE_WIDTH] {
+        std.bytes.store_u32_le_slice(mut raw,p-d,5000)
+        std.bytes.store_u32_le_slice(mut raw,p+d,5000)
+    }
+    assert wide_facet(w,raw,32,32,8,sun)==0
+    std.bytes.store_u32_le_slice(mut raw,p+4,5050)
+    let dark=wide_facet(w,raw,32,32,8,sun)
+    assert dark<0 && dark>= -64 && wide_facet(w,raw,32,32,8,back)>0
+    assert wide_facet(w,raw,32,32,16,sun)==0
+    assert wide_facet(w,raw,32,32,8,MojaveSun{})==0
+    w.terrain[0]|=WIDE_MIXED
+    assert wide_facet(w,raw,32,32,8,sun)==0
+    assert !wide_clear(w.terrain,64,64,514)
+    w.terrain[0]=WIDE_HOLD
+    assert !wide_clear(w.terrain,64,32,1) && !wide_clear(w.terrain,32,64,513)
+    assert wide_facet(w,raw,0,32,8,sun)==0
+}
+
+test "Wide slope grids keep phase across zoom, row swaps and reverse pans" {
+    let (p0,a0,b0)=wide_facet_scale(128)
+    let (p1,a1,b1)=wide_facet_scale(320)
+    let (p2,a2,b2)=wide_facet_scale(384)
+    let (p3,a3,b3)=wide_facet_scale(768)
+    let (p4,a4,b4)=wide_facet_scale(1536)
+    assert p0==8 && a0+b0==0 && p1==8 && a1==128 && b1==128
+    assert p2==16 && a2==256 && b2==0 && p3==32 && a3==256 && b3==0
+    assert p4==8 && a4+b4==0
+    let band=WideBand{pitch:8,first:3,v:8}
+    band.rows[0]= -32
+    band.rows[1]=32
+    band.rows[514]=16
+    band.rows[515]=16
+    assert wide_facet_value(band,28)==4096
+    band.offset=514
+    band.v=24
+    assert wide_facet_value(band,28)==4096
+    // Two world columns mapping to the same slot must never alias.
+    let w=WideRelief{terrain:Vec.filled(1026,WIDE_HOLD),revision:1}
+    let row=[0i32;2]
+    let cache=Vec.filled(1024,0u64)
+    let sun=MojaveSun{up:1.0}
+    wide_facet_row(mut row,mut cache,w,[],1,1,8,8,sun,sun)
+    let key=cache[513]
+    assert key!=0 && row[0]==0
+    wide_facet_row(mut row,mut cache,w,[],513,513,8,8,sun,sun)
+    assert cache[513]!=key
+    wide_facet_row(mut row,mut cache,w,[],1,1,8,8,sun,sun)
+    assert cache[513]==key
+    w.revision+=1
+    wide_facet_row(mut row,mut cache,w,[],1,1,8,8,sun,sun)
+    assert cache[513]!=key
 }

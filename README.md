@@ -1,5 +1,7 @@
 # Mini World Blood
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798410000000,0,0"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sun-blocks-view.webp?v=city1" alt="Afternoon on the illustrated Las Vegas Strip at the Command + F3 home camera" width="100%"></a>
+
 **[Open Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · **[Drive to LA](https://xberenguer.github.io/mini-world-blood/drive/)** · **[Explore Los Angeles](https://xberenguer.github.io/mini-world-blood/la/)** · **[Barcelona](#barcelona-and-the-coast)** · **[Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · **[Build and install](#build)**
 
 Follow a pair of headlights under a bridge, watch a plane climb away from its shadow or pull back until you can see the curve of Earth. [Blood](https://blood-lang.org/) draws the whole scene in printable ASCII. On the [connected desktop](docs/world/DESKTOP.md), **Command + F3** returns to the Strip.
@@ -20,15 +22,15 @@ Drag the map to move. Tap a time arrow for one minute, hold it to move faster or
 
 | Bellagio · follow the row of jets | Las Vegas Boulevard · brake lights by the lake |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798437795200,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/bellagio.webp"><img src="docs/gallery/bellagio.gif" alt="Banks of white jets arc across the blue lake, then fall away in sequence" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798435882000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/boulevard.webp"><img src="docs/gallery/boulevard.gif" alt="Headlights approach a queue near the Bellagio lake as brake lights brighten" width="100%"></picture></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798437795200,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/bellagio.webp?v=two-expressions-1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bellagio.gif?v=two-expressions-1" alt="Banks of white jets arc across the blue lake, then fall away in sequence" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798435882000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/boulevard.webp?v=two-expressions-1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/boulevard.gif?v=two-expressions-1" alt="Headlights approach a queue near the Bellagio lake as brake lights brighten" width="100%"></picture></a> |
 
 | Rio · light climbs the two towers | High Roller · follow one cabin |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798437930000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/rio.webp"><img src="docs/gallery/rio.gif" alt="Violet and blue light travels up the two curved Rio towers" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798437724000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/high-roller.webp"><img src="docs/gallery/high-roller.gif" alt="Colored cabin lights rotate around the High Roller observation wheel" width="100%"></picture></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798437930000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rio.webp?v=two-expressions-1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rio.gif?v=two-expressions-1" alt="Violet and blue light travels up the two curved Rio towers" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798437724000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/high-roller.webp?v=two-expressions-1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/high-roller.gif?v=two-expressions-1" alt="Colored cabin lights rotate around the High Roller observation wheel" width="100%"></picture></a> |
 
 The pictures above open their starting times. On the Sphere, follow [the blush](https://xberenguer.github.io/mini-world-blood/#view=1798437512000,0,0) into [tears](https://xberenguer.github.io/mini-world-blood/#view=1798437558000,0,0) and [a rising waterline](docs/WATCH.md#the-waterline). Browse [56 simulated Sphere shows](docs/SPHERE-SHOWS.md) or [start nine seconds before midnight](https://xberenguer.github.io/mini-world-blood/#view=1798790391000,0,0).
 
-<a href="docs/gallery/south-strip.webp"><img src="docs/gallery/south-strip.webp" alt="Las Vegas Boulevard at night, from Bellagio to the beam on Luxor" width="100%"></a>
+<a href="https://xberenguer.github.io/mini-world-blood/gallery/south-strip.webp?v=two-expressions-1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/south-strip.webp?v=two-expressions-1" alt="Las Vegas Boulevard at night, from Bellagio to the beam on Luxor" width="100%"></a>
 
 Look south from Bellagio toward the [Luxor beam](docs/GALLERY.md#luxor). Along the way, find the [Big Apple Coaster](docs/COASTER.md), the [Mandalay Bay tram](docs/TRAM.md), the [lazy river at MGM Grand](docs/LAZYRIVER.md) and the [construction site at Tropicana](docs/BALLPARK.md).
 
@@ -60,7 +62,7 @@ Trace [Red Rock’s pale roof](docs/REDROCK.md) around the pool. At Spanish Trai
 
 | Las Vegas Ballpark · September 1, 2023 | September 2 · changing sides |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1693620300000,-9728,3780,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-vegas-aviators-cleared.webp"><img src="docs/gallery/weather-vegas-aviators-cleared.gif" alt="An empty diamond under the September 1 storm" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1693697275740,-9728,3780,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-vegas-aviators-sides.webp"><img src="docs/gallery/weather-vegas-aviators-sides.gif" alt="Players crossing the diamond between half innings" width="100%"></picture></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1693620300000,-9728,3780,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-vegas-aviators-cleared.webp"><img src="docs/gallery/weather-vegas-aviators-cleared.gif" alt="An empty diamond under the September 1 storm" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1693697275740,-9728,3780,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-vegas-aviators-sides.webp"><img src="docs/gallery/weather-vegas-aviators-sides.gif" alt="Players crossing the diamond between half innings" width="100%"></picture></a> |
 
 [Friday’s rainout](docs/AVIATORS.md#the-september-2023-rainout) left the diamond empty. On Saturday the players cross the field between innings. Across town, the [Fontainebleau deck](docs/OASIS.md) changes with the season.
 
@@ -84,13 +86,13 @@ Follow the aircraft from [final approach to the gate](docs/AIRPORT.md), then loo
 
 | I-15 · 5:32 PM | Same crossing · 2:44 AM |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798594360000,504,832"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/i15-rush.webp"><img src="docs/gallery/i15-rush.gif" alt="Groups of cars pass each other on I-15 at the evening peak." width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798541048000,504,832"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/i15-late.webp"><img src="docs/gallery/i15-late.gif" alt="A small group of vehicles clears the same I-15 crossing followed by a lull." width="100%"></picture></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798594360000,504,832">Watch the evening traffic</a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798541048000,504,832">Watch the overnight traffic</a> |
 
 Follow one vehicle as it passes under the bridge at upper left. Both views replay Tuesday, December 29, 2026. [Hourly traffic counts](docs/I15FLOW.md#one-camera-at-two-times-of-day) inform the simulation. The gaps between individual cars are modeled. The [road checks](docs/ROADCHECKS.md) separate scheduled trips from visible crossings.
 
 | Westbound I-215 · February 5, 2024 | Same road · the following Monday |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707153494900,3757,2132,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-vegas-highway.webp"><img src="docs/gallery/weather-vegas-highway.gif" alt="The westbound stream bunches on the diagonal freeway toward the bottom left" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707758294900,3757,2132,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-vegas-highway-dry.webp"><img src="docs/gallery/weather-vegas-highway-dry.gif" alt="More room between westbound cars one week later" width="100%"></picture></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1707153494900,3757,2132,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-vegas-highway.webp"><img src="docs/gallery/weather-vegas-highway.gif" alt="The westbound stream bunches on the diagonal freeway toward the bottom left" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1707758294900,3757,2132,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-vegas-highway-dry.webp"><img src="docs/gallery/weather-vegas-highway-dry.gif" alt="More room between westbound cars one week later" width="100%"></picture></a> |
 
 Compare the space between cars on the [Beltway near the airport](docs/BELTWAY.md). The weather replay sets the conditions. The traffic model determines how the queue forms.
 
@@ -103,11 +105,11 @@ Compare the space between cars on the [Beltway near the airport](docs/BELTWAY.md
 | Summerlin and the northwest | [Neighborhood shadows](docs/INNERBLOCKS.md), [Rainbow Family Park](docs/RAINBOWPARK.md) and a [paddle boat on Desert Shores](https://xberenguer.github.io/mini-world-blood/#view=1784395854000,-10080,-700). |
 | Henderson and Lake Mead | [Ethel M Cactus Garden](docs/GARDEN.md), [I-11 past College Drive](docs/OUTERHOMES.md#past-college-drive) and [the floating docks at Hemenway Harbor](docs/HARBORS.md). |
 
-[Explore the street survey](https://xberenguer.github.io/mini-world-blood/?map=survey) · [Valley coverage](docs/VALLEYPLAN.md) · [Building outlines](docs/INNERDEPTH.md) · [Road colors](docs/PAVEMENT.md) · [Roof colors](docs/ROOFCOLORS.md) · [Open ground](docs/GROUND.md) · [Outer neighborhoods](docs/RIMBLOCKS.md)
+[Explore Las Vegas](https://xberenguer.github.io/mini-world-blood/) · [Valley coverage](docs/VALLEYPLAN.md) · [Building outlines](docs/INNERDEPTH.md) · [Road colors](docs/PAVEMENT.md) · [Roof colors](docs/ROOFCOLORS.md) · [Open ground](docs/GROUND.md) · [Outer neighborhoods](docs/RIMBLOCKS.md)
 
 | Rainbow Family Park · spring break spray | Kyle Canyon · water pickup by the firehouse |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1773698400000,-5498,1168,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-vegas-rainbow.webp"><img src="docs/gallery/weather-vegas-rainbow.gif" alt="Spray from the dolphin fixtures as a pair walks down from the benches" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1694111672000,-31829,9715,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-vegas-kyle.webp"><img src="docs/gallery/weather-vegas-kyle.gif" alt="A red pickup turns toward a blue water truck beside the firehouse" width="100%"></picture></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1773698400000,-5498,1168,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-vegas-rainbow.webp"><img src="docs/gallery/weather-vegas-rainbow.gif" alt="Spray from the dolphin fixtures as a pair walks down from the benches" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1694111672000,-31829,9715,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-vegas-kyle.webp"><img src="docs/gallery/weather-vegas-kyle.gif" alt="A red pickup turns toward a blue water truck beside the firehouse" width="100%"></picture></a> |
 
 Look for the [dolphin sprays](docs/RAINBOWPARK.md) between the ballfields. In [Kyle Canyon](docs/KYLEWATER.md), watch the red pickup turn in beside the water truck.
 
@@ -179,6 +181,14 @@ Compare the short incline on [Bunker Hill](docs/la/ANGELSFLIGHT.md) with the dep
 <a href="docs/world/DESKTOP.md#watch-a-takeoff"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/atlas-lax-lift.webp"><img src="docs/gallery/atlas-lax-lift.gif" alt="An A321neo lifts off runway 24L at LAX and climbs away from its moving shadow" width="100%"></picture></a>
 
 Keep an eye on the shadow below the A321neo as it clears runway 24L. This [desktop replay](docs/world/DESKTOP.md#watch-a-takeoff) uses clear air and simulated departures. Try the [browser takeoff](docs/la/README.md#flight-and-street-level) or compare the [rainy approach](#one-storm-across-two-states).
+
+### After landing
+
+| North side · taxiway V | South side · taxiway H7 |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798648951824,-16752000,-11507000,1600"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/la-arrival-v.webp"><img src="docs/gallery/la-arrival-v.gif" alt="A jet clears runway 24R, waits on taxiway V and crosses 24L behind a departing aircraft"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798649541630,-15511000,-12762000,1290"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/la-arrival-h7.webp"><img src="docs/gallery/la-arrival-h7.gif" alt="A jet rolls off 25L, curves toward the terminal on H7 and crosses runway 25R"></picture></a> |
+
+On the left, watch the arriving jet wait for a departure to pass. On the right, follow the turn off 25L. Both [simulated arrivals](tools/terrain/LAX.md#after-landing) play at 12× speed.
 
 ### Along the beach
 
@@ -272,13 +282,13 @@ Watch the runway lights emerge through the rain at LAX. Inland, [Knott’s Berry
 
 | Flamingo Wash · February 3 | At Nellis Boulevard · February 5 |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1706996700000,4069,-4620,wx"><img src="docs/gallery/weather-vegas-wash-low.webp" alt="A narrow stream runs under the two sides of Nellis Boulevard" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707159329000,4069,-4620,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-vegas-wash-peak.webp"><img src="docs/gallery/weather-vegas-wash-peak.gif" alt="High flow widens across the concrete just before the drop" width="100%"></picture></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1706996700000,4069,-4620,wx"><img src="docs/gallery/weather-vegas-wash-low.webp" alt="A narrow stream runs under the two sides of Nellis Boulevard" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1707159329000,4069,-4620,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-vegas-wash-peak.webp"><img src="docs/gallery/weather-vegas-wash-peak.gif" alt="High flow widens across the concrete just before the drop" width="100%"></picture></a> |
 
 The gauge readings behind the [Nellis Boulevard comparison](docs/FLAMINGOWASH.md) rise from 3.72 to 643 cubic feet per second. Look for the stream widening below the road.
 
 | Downtown Las Vegas · umbrellas on Fremont | Back across the footbridge to practice |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707156061200,-1540,-3212,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-vegas-fremont-rain.webp"><img src="docs/gallery/weather-vegas-fremont-rain.gif" alt="Small colored umbrellas travel past the Fremont Street storefronts" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707249318000,512,-1514,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-vegas-practice.webp"><img src="docs/gallery/weather-vegas-practice.gif" alt="A cart stops and a red umbrella crosses the footbridge toward the green" width="100%"></picture></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1707156061200,-1540,-3212,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-vegas-fremont-rain.webp"><img src="docs/gallery/weather-vegas-fremont-rain.gif" alt="Small colored umbrellas travel past the Fremont Street storefronts" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1707249318000,512,-1514,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-vegas-practice.webp"><img src="docs/gallery/weather-vegas-practice.gif" alt="A cart stops and a red umbrella crosses the footbridge toward the green" width="100%"></picture></a> |
 
 [Two Sundays at Griffith Park](docs/la/GRIFFITHRUN.md) · [The race moved forward](docs/la/COLISEUM.md#a-saturday-race-before-the-february-2024-storm) · [Sandbags in Long Beach](docs/la/VETERANS.md) · [Ballona Creek](docs/la/BALLONA.md) · [Game week at Allegiant](docs/STADIUMFEBRUARY.md) · [Practice resumes](docs/CLUBRAIN.md)
 

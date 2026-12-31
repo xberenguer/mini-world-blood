@@ -701,6 +701,99 @@ fn web_bepis(mut city:WindowCity)->bool needs {Browser} {
     true
 }
 
+// The local chooser publishes one complete edition. Never use a host
+// length for allocation. Older workers and an empty chooser return zero.
+fn web_home_visits(map:South,v:[u8])->bool {
+    let .Some(n)=map.north else {return false}
+    if n.visits is .Some(_) || !district_visit_packet(v) || std.hash.crc32c(v)!=0x2570d804 {
+        return false
+    }
+    // The seven files do not supply the district through roads. Keep
+    // this exact companion inert without VUD1, just as errand_read does.
+    // If donors exist, check every visit against the registered routes.
+    if n.secondary is .Some(d) {
+        let .Some(a)=n.arterial else {return false}
+        return city_traffic_valid(a) && district_visit_valid(d,v)
+    }
+    true
+}
+
+// The staged browser needs SUN1 repairs until North and Valley are
+// installed. Once regional traffic is registered, retain the same mask
+// as south_load. Both city_traffic_mark and home_paving require this
+// exact span. Truncating the owned vector needs no second grid.
+fn web_home_commit(mut map:South,move visits:Vec<u8>)->bool {
+    let .Some(n)=move map.north else {map.north=.None;return false}
+    let .Some(sun)=move map.solar.data else {
+        map.solar.data=.None
+        map.north=.Some(move n)
+        return false
+    }
+    sun.truncate(SOLAR_BASE)
+    map.solar.data=.Some(move sun)
+    n.visits=.Some(move visits)
+    map.north=.Some(move n)
+    true
+}
+
+fn web_home_survey(map:South)->bool {
+    let .Some(sun)=map.solar.data else {return false}
+    let .Some(n)=map.north else {return false}
+    map.survey_time==CITY_TRAFFIC_STAMP && n.survey_time==map.survey_time &&
+        solar_grid_matches(sun,map.survey_time)
+}
+
+fn web_home_install(mut city:WindowCity,size:i32)->bool needs {Browser} {
+    if size!=ESTATE_FILE.to_i32() || city.cache.resident.raw.len()!=0 ||
+            city.ridges.traffic.len()!=RIM_SIZE || !north_ready(city.cache.south) ||
+            !web_home_survey(city.cache.south) {return false}
+    let f=HomeFleet{raw:Vec.filled(ESTATE_FILE,0u8)}
+    if Browser.data(69,mut f.raw)!=1 || !home_valid(f.raw) {return false}
+    let places=Vec.filled(HOME_PLACE_FILE,0u8)
+    let areas=Vec.filled(COUNTY_HOME_BYTES,0u8)
+    let errands=Vec.filled(ERRAND_FILE,0u8)
+    let visits=Vec.filled(DISTRICT_VISIT_SIZE,0u8)
+    let rows=Vec.filled(ESTATE_BYTES,0u8)
+    let bands=Vec.filled(PASSAGE_SIZE,0u8)
+    if Browser.data(70,mut places)!=1 || Browser.data(71,mut areas)!=1 ||
+            Browser.data(72,mut errands)!=1 || Browser.data(73,mut visits)!=1 ||
+            Browser.data(74,mut rows)!=1 || Browser.data(75,mut bands)!=1 ||
+            !web_home_visits(city.cache.south,visits) {return false}
+
+    // Mirror home_read in a detached fleet. Unlike the desktop loader,
+    // a bad attachment must reject the whole user-selected set.
+    home_drivers(mut f)
+    if f.cars.len()==0 || f.cars[f.cars.len()-1].route.to_u64()+1!=HOME_PAIRS ||
+            !county_home_valid(f,areas) {return false}
+    f.reg=county_register()
+    if county_day_first(f)!=COUNTY_ROAD_START {return false}
+    f.reg.areas=move areas
+    if !errand_valid(f,errands) {return false}
+    f.errands=move errands
+    f.errand_days=Vec.filled(2,CountyDiary{})
+    if estate_attach(mut f,rows,bands)<=0 || !home_places_valid(f,places) {return false}
+    f.places=move places
+    home_index(mut f)
+    f.spacing.passage=move bands
+
+    if !web_home_commit(mut city.cache.south,move visits) {return false}
+    city.cache.resident=move f
+    city.cache.valid=false
+    city.lens.holds=LensHolds{}
+    true
+}
+
+test "Web local fleet refuses missing survey and incomplete companions without enrollment" {
+    let map=no_extension()
+    assert !web_home_survey(map)
+    assert !web_home_commit(mut map,Vec.filled(0,0u8))
+    assert map.north is .None && map.solar.data is .None
+    let f=HomeFleet{}
+    assert !district_visit_packet(b"VDV1")
+    assert estate_attach(mut f,b"VHR1",b"VHP1")<0
+    assert f.reg.estate.rank.len()==0 && f.cars.len()==0
+}
+
 @export("vegas_web_run")
 pub fn browser()->i32 needs {Browser} {
     let city=window_city()
@@ -894,6 +987,15 @@ pub fn browser()->i32 needs {Browser} {
         }
         if art== -2 {return 4}
         if !bepis_done {bepis_done=web_bepis(mut city)}
+        // Poll only on ordinary frames. Reject a premature selection
+        // rather than downloading the region or leaving the chooser busy.
+        if city.cache.resident.raw.len()==0 {
+            let size=Browser.data(69,mut signal[..0])
+            if size>0 {
+                let ack=if web_home_install(mut city,size) {76i32} else {77}
+                let _=Browser.data(ack,mut signal[..0])
+            }
+        }
         if events[6]>0 && events[6]<=100000 {
             let json=Vec.filled(events[6].to_u64(),0u8)
             if Browser.data(6,mut json)==1 {

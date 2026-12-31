@@ -2,9 +2,11 @@
 
 | Dec 31, 2021 · 8 p.m. PST | 8:15 p.m. · simulated return |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1641009613500,384,302,wx"><img src="gallery/weather-vegas-hold.webp" alt="Bellagio Lake during the cancelled 8 p.m. show" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1641010513500,384,302,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-fountains.webp"><img src="gallery/weather-vegas-fountains.gif" alt="Simulated curtain of jets on the next quarter hour" width="100%"></picture></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1641009613500,384,302,wx">Replay the wind hold</a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1641010513500,384,302,wx">Watch the modeled restart</a> |
 
-[Still frame](gallery/weather-vegas-fountains.webp) · [Other weather replays](world/WEATHER.md)
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437795200,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/bellagio.webp?v=two-expressions-1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bellagio.gif?v=two-expressions-1" alt="White jets sweep across Bellagio Lake during a modeled show" width="340"></picture></a>
+
+For comparison, the illustrated fountains above are running on December 27, 2026, at 10:03 p.m. PST. [Other weather replays](world/WEATHER.md)
 
 The [resort schedule](https://bellagio.mgmresorts.com/en/entertainment/fountains-of-bellagio.html)
 allows weather cancellations. The [Las Vegas Review-Journal](https://neon.reviewjournal.com/new-years-eve-in-vegas/winds-threaten-but-dont-stop-las-vegas-new-years-eve-fireworks-2505476/)

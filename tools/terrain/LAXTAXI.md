@@ -51,9 +51,38 @@ identify approaches. This replay uses the newer ground survey.
 Each turn joins the runway tangent on the intersection pavement. Blood
 interpolates 17 samples spaced by travel distance, following the tangent
 at about 12 m/s. The aircraft switches to taxi lighting when its tail
-clears the runway pavement. It fades over the last 42 m of the sampled
-route and disappears 92 m to the side of its original runway axis. No
-crossing clearance, taxi to a gate or live ATC instruction is implied.
+clears the runway pavement. West-flow arrivals stay visible through
+the crossing and roll to an assigned stand.
+
+## West-flow arrivals and runway crossings
+
+A plane arriving on 24R follows V or Y across 24L. An arrival on 25L
+uses H7 or H9 and crosses 25R. The model brakes, waits at the hold and
+checks the inner runway schedule before moving. It reserves the whole
+runway for each departing aircraft, starting 11 seconds before the roll
+and ending 62 seconds after it starts. Crossing traffic must clear that
+window with the tail. The assignment and the margins are estimates.
+They have no operational use.
+
+The [23 surveyed guide chains](lax_arrivals.py) use the same December
+30 OpenStreetMap geometry and licence as the taxiway and stand tables.
+Run `python3 -IB tools/terrain/lax_arrivals.py` to regenerate the knot
+table. Taxiway intersections are rounded. Short joins from pavement
+centre to parking lead are estimated, particularly on the south apron
+where painted lines end up to 17.02 m from the taxiway centre.
+Eight, four, six and five leads serve V, Y, H7 and H9 respectively.
+The assigned jet keeps its booking, paint and model. A cold seek
+reconstructs the same movement from UTC, including stops across the hour.
+
+Try the 24R arrival on December 30, 2026 at 08:42:44 Pacific or the
+25L arrival at 08:52:45. Follow the taxiway beyond the second runway.
+A parked arrival stays on the stand for the rest of its modeled visit,
+up to 45 minutes from touchdown. A later reservation can shorten that
+stay. The model retires the visit gradually over its last 26 seconds
+while parked. These inbound visits do not yet link to departing flights.
+The three east-flow routes in the February 2024 replay retain their
+shorter surveyed exits. The first reported approach now enters before
+the first report, so playback does not cut directly to a plane in flight.
 
 ## What the lights represent
 

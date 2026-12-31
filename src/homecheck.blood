@@ -46,6 +46,7 @@ fn home_check_at(mut f:HomeFleet,ms:i64,box:MapBox,out:i32,back:i32,ids:i64)->bo
         let p=home_point(f.raw,leg,age)
         if p.fade==0 || !rim_in_box(p.p,box) {continue}
         // Preserve every original ticket across append-only route editions.
+        if trip.route>=HOME_PAIRS.to_i32() {return false}
         if trip.route>=49942 {
             extra_ids+=trip.car.to_i64()
             if trip.back {extra_back+=1} else {extra_out+=1}
@@ -93,7 +94,8 @@ fn home_check_short(mut f:HomeFleet)->bool needs {std.sys.Stdio} {
 fn home_check_present()->bool needs {std.sys.Fs,std.sys.Stdio} {
     try {
         if !std.sys.Fs.exists("neighborhood-trips.bin")? {
-            if std.sys.Fs.exists("county-errands.bin")? {return false}
+            if std.sys.Fs.exists("county-errands.bin")? || std.sys.Fs.exists("resident-homes.bin")? ||
+                    std.sys.Fs.exists("resident-passage.bin")? {return false}
             return true
         }
     } catch {std.sys.IoError{..}=>return false}
@@ -101,7 +103,7 @@ fn home_check_present()->bool needs {std.sys.Fs,std.sys.Stdio} {
     try {
         if std.sys.Fs.exists("neighborhood-places.bin")? && f.places.len()!=HOME_PLACE_FILE {return false}
     } catch {std.sys.IoError{..}=>return false}
-    errand_check(mut f) && home_check_short(mut f)
+    estate_check(f) && errand_check(mut f) && home_check_short(mut f)
 }
 
 // A local date labels the whole tour. For actual road occupancy, intersect
@@ -131,7 +133,7 @@ priv fn home_week_edges(f:HomeFleet,mut legs:[u8],first:i32,days:i32) {
                 if (p.week&d.week)==0 {continue}
                 let wave=home_wave(HomeEvent{profile:profile,p:p},d)
                 let raw=home_booking(c,d,p,wave)
-                if raw<0 || raw>=hi {continue}
+                if raw<0 || raw>=hi+passage_pad(f.spacing,c) {continue}
                 let leave=home_release(f.spacing,f.cars,f.raw,c,d,p,wave,raw,false)
                 let exit=leave+p.span.to_i64()*1000
                 legs[j]|=home_week_mask(lo,hi,leave,exit,out,back)
@@ -160,6 +162,13 @@ fn home_week(f:HomeFleet,days:i32)->bool needs {std.sys.Stdio} {
     let lo=home_date(first).midnight
     let hi=home_date(first+days).midnight
     let total=0i64
+    let spec=estate_edition(f.reg.estate.rank.len())
+    let estate_starts=0i32
+    // Four possible car slots per enrolled sample. Each local date has
+    // at most one duty, one errand and one outing per driver.
+    let tickets=Vec.filled(spec.rows*4,0u32)
+    let active_keys=0i32
+    let active_homes=0u64
     let pairs=0i64
     let jobs=0i64
     let each=Vec.filled(routes,0i32)
@@ -170,6 +179,11 @@ fn home_week(f:HomeFleet,days:i32)->bool needs {std.sys.Stdio} {
         eligible[car.route.to_u64()]=1
     }
     let units=std.bytes.load_u32_le(f.raw,20).to_i64()*9424/10000000
+    if f.raw.len()==ESTATE_FILE {
+        let covered=0i64
+        for i in 0u64..routes {covered+=estate_mass(f.raw,i,home_stock_count(f,i))}
+        units=covered/1000
+    }
     for i in 0..days {
         let d=home_date(first+i)
         for n in mut each {n=0}
@@ -188,10 +202,38 @@ fn home_week(f:HomeFleet,days:i32)->bool needs {std.sys.Stdio} {
                 let ms=home_booking(c,d,e.p,wave)
                 if ms<0 {continue}
                 let j=c.route.to_u64()
-                // Spacing only delays a start. This bound covers either leg.
-                if ms>=lo && ms+e.p.span.to_i64()*1000+HOME_CLEAR_MS+HOME_MAX_MS<=hi {legs[j]=3}
+                // Include both sides of the optional approach adjustment.
+                let pad=passage_pad(f.spacing,c)
+                if ms>=lo+pad && ms+e.p.span.to_i64()*1000+HOME_CLEAR_MS+HOME_MAX_MS+pad<=hi {legs[j]=3}
                 if each[j]==0 {eligible[j]+=1}
                 each[j]+=1
+                if j>=HOME_PAIRS {
+                    estate_starts+=1
+                    if days==7 {
+                        let rank=(c.car-HOUSEHOLD_BASE)/16
+                        let h=estate_slot(f.reg.estate,rank)
+                        let slot=(c.car-HOUSEHOLD_BASE)%16-8
+                        if h<0 || h.to_u64()>=spec.rows || slot<0 || slot>=4 ||
+                                e.p.kind<0 || e.p.kind>2 {return false}
+                        let base=h.to_u64()*4
+                        let key=base+slot.to_u64()
+                        let bit=1u32<<(3*i+e.p.kind).to_u32()
+                        if (tickets[key]&bit)!=0 {return false}
+                        if tickets[key]==0 {
+                            if (tickets[base]|tickets[base+1]|tickets[base+2]|tickets[base+3])==0 {active_homes+=1}
+                            active_keys+=1
+                        }
+                        tickets[key]|=bit
+                        // Compare both clock directions to the exact owner booking.
+                        let leave=home_release(f.spacing,f.cars,f.raw,c,d,e.p,wave,ms,false)
+                        let span=e.p.span.to_i64()*1000
+                        let back=home_release(f.spacing,f.cars,f.raw,c,d,e.p,wave+span,ms+span,true)
+                        let q=home_stock_at(f,c.car,leave)
+                        if back!=leave+span || q.car!=c.car || q.day!=d.id || q.kind!=e.p.kind ||
+                                q.phase!=.Outbound || q.stock.route!=c.route ||
+                                q.trip.request.leave!=leave || q.trip.request.exit!=back {return false}
+                    }
+                }
                 outbound+=1
                 if e.p.kind==HOME_DUTY {duty+=1}
                 if e.p.kind==HOME_OUTING {late+=1}
@@ -223,19 +265,38 @@ fn home_week(f:HomeFleet,days:i32)->bool needs {std.sys.Stdio} {
         if mask==3 {both+=1} else if mask==1 {leaving+=1} else if mask==2 {returning+=1}
     }
     std.sys.Stdio.eprintln("Residential interval | ${both} routes both ways | ${leaving} outbound only | ${returning} return only | ${have-both-leaving-returning} idle")
-    if days==7 && f.raw.len()==HOME_FILE && (both!=50099 || leaving!=2 || returning!=1 ||
-            legs[96]!=2 || legs[44856]!=1 || legs[45275]!=1) {return false}
+    if days==7 && home_expanded(f.raw) {
+        let old_both=0i32
+        let old_out=0i32
+        let old_back=0i32
+        for j in 0u64..HOME_PAIRS {
+            if legs[j]==3 {old_both+=1} else if legs[j]==1 {old_out+=1} else if legs[j]==2 {old_back+=1}
+        }
+        if routes==ESTATE_PAIRS {
+            if active_homes!=spec.rows || active_keys!=71 {return false}
+            std.sys.Stdio.eprintln("Residential pilot week | ${active_homes} modeled households | ${active_keys} distinct scheduled keys")
+            if total-estate_starts.to_i64()!=4483434 || estate_starts!=spec.starts ||
+                    both!=old_both+spec.active.to_i32() ||
+                    leaving!=old_out || returning!=old_back {return false}
+        }
+        if old_both!=50099 || old_out!=2 || old_back!=1 ||
+                legs[96]!=2 || legs[44856]!=1 || legs[45275]!=1 {return false}
+    }
+    if routes==ESTATE_PAIRS {
+        std.sys.Stdio.eprintln("Residential pilot | ${spec.active} assigned routes | ${estate_starts} scheduled tours | remaining suffix held")
+    }
     let quiet=home_first_year(f,eligible)
     std.sys.Stdio.eprintln("Residential reach | ${seen} active in sample | ${quiet} more in calendar year | ${have-seen-quiet} still quiet")
     std.sys.Stdio.eprintln("Residential week | ${days} days | ${units} occupied estimate | ${slots} driver samples | ${have}/${routes} plausible | ${seen} active | ${total} round trips | ${pairs*1000/den} tours and ${jobs*1000/den} work tours per 1000 occupied weekday")
-    total>0 && seen>0 && have==routes.to_i32()
+    let expected=if routes==ESTATE_PAIRS {HOME_PAIRS+spec.active} else {routes}
+    total>0 && seen>0 && have==expected.to_i32()
 }
 
 fn home_check()->u8 needs {std.sys.Fs,std.sys.Clock,std.sys.Stdio} {
     let start=std.sys.Clock.now()
     let f=home_read()
     std.sys.Stdio.eprintln("Residential index us ${(std.sys.Clock.now()-start)/1000}")
-    if !errand_check(mut f) || !home_check_short(mut f) {return 2}
+    if !estate_check(f) || !errand_check(mut f) || !home_check_short(mut f) {return 2}
     if !home_check_knots(f.raw) {return 3}
     if !home_check_stock(mut f) {return 6}
     if !home_check_lens(mut f) {return 7}

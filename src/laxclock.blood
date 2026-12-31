@@ -57,7 +57,7 @@ fn lax_stamp(i:u64,key:i64,j:i64,n:i64)->(i64,i64) {
 
 @derive(Copy)
 struct LaxFlight {
-    e:f64=0.0,n:f64=0.0,de:f64=0.0,dn:f64=0.0,z:f64=0.0,tilt:f64=0.0,
+    e:f64=0.0,n:f64=0.0,de:f64=0.0,dn:f64=0.0,z:f64=0.0,tilt:f64=0.0,exit_knots:f64=23.33,
     weight:f64=0.0,ticket:i64=0,model:Airframe=Airframe{},phase:TurnPhase=TurnPhase.Away,paint:u8=0
 }
 
@@ -84,6 +84,45 @@ fn lax_booking(slot:u32,code:str)->u8 {
     0
 }
 
+// Dimensionless rise along the fuselage, independent of the flight path.
+// Ramp the pitch rate over the first and last 1.25 s, through liftoff at
+// close to 3 degrees/s. Ease back as the initial climb settles.
+fn jet_departure_tilt(t:f64)->f64 {
+    if t>=3.0 {return 0.24-0.055*la_101_taper((t-3.0)/17.0)}
+    let u=std.f64.max(0.0,3.0-std.f64.abs(t))
+    let ramp=if u<1.25 {u*u/2.5} else {u-0.625}
+    let rise=0.12*(ramp/2.375)
+    if t<=0.0 {rise} else {0.24-rise}
+}
+
+// Airbus Safety First, A Focus on the Takeoff Rotation. Use the
+// A320 family baseline only for that family in the modeled catalog.
+// Ramp up over 4/3 s, reach 10 degrees at lift, ease out at 15 degrees.
+// Both arguments are in SI time and the returned pitch is a slope.
+fn departure_attitude(t:f64,model:Airframe)->f64 {
+    if model.span!=3580 || (model.length!=3384 && model.length!=3757 && model.length!=4451) {
+        return jet_departure_tilt(t)
+    }
+    if t<= -4.0 {return 0.0}
+    if t>=20.0 {return 0.185}
+    let end=7.0/3.0
+    if t>=end {
+        return 0.2679491924311227-0.0829491924311227*la_101_taper((t-end)/(20.0-end))
+    }
+    let degrees=if t< -8.0/3.0 {1.125*(t+4.0)*(t+4.0)}
+        else if t<1.0 {10.0+3.0*t}
+        else {15.0-1.125*(end-t)*(end-t)}
+    let theta=degrees*std.f64.PI/180.0
+    std.f64.sin(theta)/std.f64.cos(theta)
+}
+
+// The main wheels touch before the nose settles. The flare starts in
+// the last few seconds above the threshold, without reversing descent.
+fn jet_arrival_tilt(t:f64)->f64 {
+    if t<0.0 {0.04+0.055*la_101_taper(1.0+t/3.5)}
+    else {0.095*(1.0-la_101_taper(t/3.5))}
+}
+
 // Modelled final approach, braking and the beginning of a rapid exit.
 // On the inner pair, line-up leads into a constant-acceleration roll
 // then a smooth climb. The same ground distance holds at both joins.
@@ -102,6 +141,7 @@ fn lax_flight_model(r:LaxStrip,ticket:i64,t:f64,model:Airframe)->LaxFlight {
     let height=0.0
     let tilt=0.0
     let opacity=1.0
+    let knots=23.33f64
     let phase=TurnPhase.Landing
     if r.arrival {
         let speed=if heavy {73.0} else {69.0}
@@ -114,13 +154,15 @@ fn lax_flight_model(r:LaxStrip,ticket:i64,t:f64,model:Airframe)->LaxFlight {
             s=touch+t*speed
             let gap= -t*speed
             height=0.052408*(if gap<90.0 {gap*gap/180.0} else {gap-45.0})
-            tilt=0.04+0.04*la_101_taper(1.0+t/4.0)
+            tilt=jet_arrival_tilt(t)
             opacity=la_101_taper((t+(if r.de>0.0 {155.0} else {115.0}))/12.0)
         } else if t<=duration {
             s=touch+speed*t-0.5*(speed-12.0)*t*t/duration
-            tilt=0.08*(1.0-la_101_taper(t/3.5))
+            tilt=jet_arrival_tilt(t)
         } else {
-            let arc=lax_exit_at(path,(t-duration)*12.0)
+            let guide=lax_runoff(r,path,(t-duration)*12.0)
+            let arc=guide.arc
+            knots=guide.knots
             s=arc.s
             turn=r.side*arc.slope
             across=r.side*arc.cross
@@ -128,7 +170,7 @@ fn lax_flight_model(r:LaxStrip,ticket:i64,t:f64,model:Airframe)->LaxFlight {
             // the pavement edge, including on the opposite heading.
             let tail=0.005*model.length.to_f64()*std.f64.abs(turn)/std.f64.sqrt(1.0+turn*turn)
             if std.f64.abs(across)>r.half+tail {phase=.TaxiIn}
-            opacity=la_101_taper(arc.remaining/42.0)
+            opacity=guide.weight
         }
     } else {
         let v=if heavy {85.0} else {78.0}
@@ -137,18 +179,17 @@ fn lax_flight_model(r:LaxStrip,ticket:i64,t:f64,model:Airframe)->LaxFlight {
         let u=std.f64.max(0.0,t)
         opacity=la_101_taper((t+10.0)/7.0)*(1.0-la_101_taper((t-116.0)/12.0))
         phase=if t<0.0 {.TaxiOut} else if u<roll {.Takeoff} else {.Climb}
+        tilt=departure_attitude(u-roll,model)
         if u<roll {
             s=start+0.5*v*u*u/roll
-            tilt=0.12*la_101_taper((u-roll+3.0)/3.0)
         } else {
             let climb=u-roll
             s=start+0.5*v*roll+v*climb
             height=7.4*(if climb<4.0 {climb*climb/8.0} else {climb-2.0})
-            tilt=0.12
         }
     }
     let p=lax_xy(r,s,across)
     let norm=1.0/std.f64.sqrt(1.0+turn*turn)
     LaxFlight{e:p.x,n:p.y,de:(r.de-turn*r.dn)*norm,dn:(r.dn+turn*r.de)*norm,
-        z:height,tilt:tilt,weight:opacity,ticket:ticket,model:model,phase:phase}
+        z:height,tilt:tilt,exit_knots:knots,weight:opacity,ticket:ticket,model:model,phase:phase}
 }

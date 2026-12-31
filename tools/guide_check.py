@@ -134,7 +134,7 @@ def replay_shots():
                     require(-37888 <= x <= 25088 and -21504 <= y <= 19840, name)
                 else:
                     require(-12486 <= x <= 7226 and -3328 <= y <= 4736, name)
-                url = f"?map=survey#view={ms},{x},{y}" + ("" if scale == [0] else ",wx")
+                url = f"#view={ms},{x},{y}" + ("" if scale == [0] else ",wx")
             elif name.startswith("weather-la-"):
                 zoom, = scale
                 require(-65288000 <= x <= 62712000 and -56814000 <= y <= 39186000 and 16 <= zoom <= 32000, name)
@@ -159,6 +159,17 @@ def canonical(value):
     return value.split("?", 1)[0]
 
 
+# These four archived weather crops show the bare street layer. Keep
+# the exact weather links in order and check their source files, but
+# require a separately registered illustrated capture in each guide.
+STRIP_REPLAYS = {
+    "VEGASWEATHER.md": ("weather-vegas-rain", "weather-vegas-clear"),
+    "BELLAGIOWIND.md": ("weather-vegas-hold", "weather-vegas-fountains"),
+}
+SURVEY_CROPS = {"bellagio", "boulevard", "rio", "high-roller", "south-strip",
+                "i15-rush", "i15-late"}.union(*STRIP_REPLAYS.values())
+
+
 class Guide(HTMLParser):
     def __init__(self, path, shots, district=None):
         super().__init__()
@@ -167,6 +178,7 @@ class Guide(HTMLParser):
         self.local_used = set()
         self.archive = Path(os.path.relpath(ROOT / "docs" / "gallery", path.parent)).as_posix() + "/"
         self.page = path.name
+        self.replays = []
         self.shots = shots
         self.link = ""
         self.poster = ""
@@ -183,6 +195,18 @@ class Guide(HTMLParser):
             self.poster = args.get("srcset", "")
         elif tag == "img":
             self.check(args)
+
+    def handle_data(self, data):
+        if not self.link or not data.strip():
+            return
+        for key in STRIP_REPLAYS.get(self.page, ()):
+            replay, count = self.local[key]
+            if self.link != replay:
+                continue
+            for ext in ((".webp", ".gif") if count > 1 else (".webp",)):
+                require((ROOT / "docs/gallery" / (key + ext)).is_file(), f"Missing archive {key}{ext}")
+            self.replays.append(key)
+            self.local_used.add(key)
 
     def handle_endtag(self, tag):
         if tag == "a":
@@ -203,8 +227,9 @@ class Guide(HTMLParser):
                 path = ROOT / "docs" / "gallery" / url[len(archive):]
                 require(path.is_file() and path.parent == ROOT / "docs" / "gallery",
                         f"{at} missing archive file")
+                require(path.stem not in SURVEY_CROPS, f"{at} use the illustrated Strip or its replay link")
                 require(args.get("alt", "").strip(), f"{at} missing alt text")
-                if path.stem.startswith(("la-", "drive-", "weather-", "eclipse-", "bcn-", "devore-", "home-noon")):
+                if path.stem.startswith(("la-", "drive-", "weather-", "eclipse-", "bcn-", "devore-")):
                     require(path.stem in self.local, f"{at} unknown local capture")
                     replay, count = self.local[path.stem]
                     # A local camera row may be linked from README or docs/.
@@ -278,7 +303,6 @@ def main():
         name = row[0]
         require(name in ("devore-before", "devore-after") and name not in district, name)
         district[name] = (f"../gallery/{name}.gif", int(row[8]))
-    district["home-noon"] = (SITE + "?map=survey#view=1798401600000,0,0", 30)
     district_used = set()
     guides = sorted((ROOT / "docs").glob("*.md"))
     guides += sorted(p for p in (ROOT / "docs/la").glob("*.md") if p.name != "SOURCES.md")
@@ -299,6 +323,9 @@ def main():
         page.close()
         if args.coverage:
             require(page.count, f"{path.name} has no registered footage")
+            if path.name in STRIP_REPLAYS:
+                require(page.used and tuple(page.replays) == STRIP_REPLAYS[path.name],
+                        f"{path.name} needs illustrated footage and both dated weather links in order")
         used.update(page.used)
         district_used.update(page.local_used)
         images += page.count

@@ -544,14 +544,164 @@ test('an unacknowledged preparation is bounded and releases unread North inputs'
   assert.equal(f.env.vegas_web_data(2, 0, 0), 0);
 });
 
-// A fresh worker per case. Only the size and digest of the public show
-// change in this VM. No city assets, real fetches, WASM or wall timers.
-function publicFixture(edition, illustrated, broken = false) {
+// Only synthetic bytes. Exercise the production digest checks and message
+// handler without opening files, allocating a real fleet or contacting a host.
+function householdFixture() {
+  const posts = [], reads = [];
+  const buffer = new ArrayBuffer(1024);
+  const memory = {
+    buffer, denied: false, grows: 0,
+    grow(pages) {
+      if (this.denied) throw new RangeError();
+      this.grows++;
+      Object.defineProperty(buffer, 'byteLength', { value: buffer.byteLength + pages * 65536, configurable: true });
+    },
+  };
+  class File {
+    constructor(name, bytes) { this.name = name; this.size = bytes.length; this.bytes = bytes; }
+    async arrayBuffer() {
+      reads.push(this.name);
+      if (this.wait) await this.wait;
+      return this.bytes.slice().buffer;
+    }
+  }
+  const host = {
+    self: {}, File, memory, postMessage: data => posts.push(data),
+    crypto: { subtle: { digest: (algorithm, data) => {
+      assert.equal(algorithm, 'SHA-256');
+      return createHash('sha256').update(data).digest();
+    } } },
+  };
+  const { pins, data, transfer, layer } = vm.runInNewContext(source + `
+    wasm = { memory };
+    level = 6;
+    ({ pins: householdFiles, data: env.vegas_web_data, transfer: part => { transferring = part; },
+       layer: n => { level = n; } })
+  `, host);
+  assert.deepEqual(Array.from(pins, ([name, size]) => [name, size]), [
+    ['neighborhood-trips.bin', 47619388], ['neighborhood-places.bin', 58472],
+    ['county-home.bin', 64304], ['county-errands.bin', 3712], ['district-visits.bin', 26936],
+    ['resident-homes.bin', 768], ['resident-passage.bin', 6032],
+  ]);
+  const files = Array.from(pins, (pin, i) => {
+    assert.match(pin[2], /^[0-9a-f]{64}$/);
+    const bytes = Uint8Array.of(69 + i, 7, 1, 0);
+    pin[1] = bytes.length;
+    pin[2] = createHash('sha256').update(bytes).digest('hex');
+    return new File(pin[0], bytes);
+  });
+  const send = data => host.self.onmessage({ data });
+  const load = (selection = files) => send({ type: 'households', files: selection });
+  const states = () => posts.map(p => {
+    assert.deepEqual(Object.keys(p).sort(), ['state', 'type']);
+    assert.equal(p.type, 'households');
+    return p.state;
+  });
+  return { files, load, states, reads, memory, data, send, transfer, layer };
+}
+
+test('local household files publish together, then await Blood registration on a regular frame', async () => {
+  const f = householdFixture();
+  let release;
+  f.files[0].wait = new Promise(resolve => { release = resolve; });
+  f.load([...f.files].reverse());
+  await turn();
+  assert.equal(f.reads.length, 7);
+  for (let p = 69; p <= 77; p++) assert.equal(f.data(p, 0, 0), 0);
+  assert.equal(f.memory.grows, 0);
+  assert.deepEqual(f.states(), ['checking']);
+  release();
+  await turn();
+  f.transfer(26);
+  assert.equal(f.data(69, 0, 0), 0);
+  f.transfer(0);
+  for (let p = 69; p <= 75; p++) {
+    assert.equal(f.data(p, 0, 0), 4);
+    assert.equal(f.data(p, 0, 0), 4);
+    assert.equal(f.data(p, 100, 3), 0);
+    assert.equal(f.data(p, -1, 4), 0);
+    assert.equal(f.data(p, 100, 4), 1);
+    assert.deepEqual(new Uint8Array(f.memory.buffer, 100, 4), f.files[p - 69].bytes);
+    assert.equal(f.data(p, 100, 4), 0);
+  }
+  assert.equal(f.memory.grows, 1);
+  assert.deepEqual(f.states(), ['checking']);
+  assert.equal(f.data(76, 0, 0), 1);
+  assert.equal(f.data(77, 0, 0), 0);
+  assert.deepEqual(f.states(), ['checking', 'ready']);
+  f.load();
+  assert.equal(f.reads.length, 7);
+  assert.equal(f.data(69, 0, 0), 0);
+});
+
+test('local household names, lengths and digests reject a whole batch before any file is exposed', async () => {
+  for (const fault of ['missing', 'duplicate', 'unknown', 'size', 'object', 'short', 'hash', 'read']) {
+    const f = householdFixture();
+    const files = f.files;
+    if (fault === 'missing') files.pop();
+    if (fault === 'duplicate') files[1] = files[0];
+    if (fault === 'unknown') files[0].name = 'elsewhere.bin';
+    if (fault === 'size') files[0].size++;
+    if (fault === 'object') files[0] = { ...files[0] };
+    if (fault === 'short') files[0].bytes = new Uint8Array(3);
+    if (fault === 'hash') files[0].bytes[0] ^= 1;
+    if (fault === 'read') files[0].arrayBuffer = async () => { throw new Error('local read'); };
+    f.load();
+    await turn();
+    if (['missing', 'duplicate', 'unknown', 'size', 'object'].includes(fault)) assert.equal(f.reads.length, 0);
+    assert.deepEqual(f.states(), ['checking', 'error'], fault);
+    for (let p = 69; p <= 77; p++) assert.equal(f.data(p, 0, 0), 0);
+    assert.equal(f.memory.grows, 0);
+  }
+});
+
+test('household memory denial, early success and explicit rejection allow retry without clearing other inputs', async () => {
+  const f = householdFixture();
+  f.send({ type: 'leds', bytes: Uint8Array.of(37) });
+  f.layer(1);
+  f.load();
+  await turn();
+  assert.equal(f.data(69, 0, 0), 4);
+  assert.equal(f.data(77, 0, 0), 1);
+  assert.equal(f.memory.grows, 0);
+  f.layer(6);
+  f.memory.denied = true;
+  f.load();
+  await turn();
+  assert.equal(f.data(69, 0, 0), 0);
+  assert.equal(f.states().at(-1), 'error');
+  f.memory.denied = false;
+  for (const ack of [76, 77]) {
+    f.load();
+    await turn();
+    assert.equal(f.data(69, 0, 0), 4);
+    assert.equal(f.data(69, 100, 4), 1);
+    assert.equal(f.data(ack, 0, 0), Number(ack === 77));
+    assert.equal(f.states().at(-1), 'error');
+    assert.equal(f.data(75, 0, 0), 0);
+  }
+  assert.equal(f.memory.grows, 1);
+  assert.equal(f.data(5, 0, 1), 1);
+  assert.equal(new Uint8Array(f.memory.buffer)[0], 37);
+});
+
+// One worker per case with tiny pinned files and one pixel per input plane.
+// No city assets, real fetches, WASM or wall timers.
+function publicFixture(edition, illustrated, broken = false, options = {}) {
+  const strip = Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8);
+  const paints = [];
+  const canvas = options.offscreen ? { getContext: () => ({ putImageData: image => paints.push(image) }) } : undefined;
   const bytes = Uint8Array.of(65, 66, 67, 68);
   const hash = data => createHash('sha256').update(data).digest();
-  const tiny = source.replace(/editionBytes\('bepis\.txt\.gz',\s*10205966,\s*'[a-f0-9]{64}'/,
+  const showSource = source.replace(/editionBytes\('bepis\.txt\.gz',\s*10205966,\s*'[a-f0-9]{64}'/,
     "editionBytes('bepis.txt.gz', 4, '" + hash(bytes).toString('hex') + "'");
-  assert.ok(tiny !== source, 'public show descriptor missing');
+  assert.notEqual(showSource, source, 'public show descriptor missing');
+  const tiny = showSource.replace(/editionBytes\('strip\.bin\.gz',\s*8519680,\s*'7da84bb022b871ec34c122495a11ea7492b2ff4504a0c0ddf4a54fb297486ca3'/,
+    "editionBytes('strip.bin.gz', 8, '" + hash(strip).toString('hex') + "'")
+    .replace(/editionBytes\('deuce\.json',\s*60097,\s*'[a-f0-9]{64}'/,
+      "editionBytes('deuce.json', 4, '" + hash(bytes).toString('hex') + "'")
+    .replace('const plane = 1280 * 832;', 'const plane = 1;');
+  assert.ok(tiny.includes("editionBytes('strip.bin.gz', 8,"), 'public Strip descriptor missing');
   const jobs = [], timers = new Set(), posts = [], frames = [];
   const memory = { buffer: new ArrayBuffer(2048) };
   let state = 0;
@@ -565,27 +715,36 @@ function publicFixture(edition, illustrated, broken = false) {
     vegas_web_run() {
       if (env.vegas_web_next(0, 272) === 0) return;
       const words = new Int32Array(memory.buffer, 0, 272);
+      if (options.present) env.vegas_web_present(0, 2560 * 1664, 0, 0, 0, 0, 0, 1, options.art, 0, 0);
       frames.push({ size: env.vegas_web_data(14, 0, 0), leds: words[7], link: [...words.slice(268)] });
       env.vegas_web_next(0, 272);
     },
   };
   const host = {
+    Uint8ClampedArray: class { slice() { return new Uint8Array(0); } }, ImageData: class {},
     self: {}, AbortController, DecompressionStream, performance: { now: () => 0 },
     postMessage: data => posts.push(data),
     setTimeout(fn, ms) { const timer = { fn, ms }; timers.add(timer); return timer; },
     clearTimeout(timer) { timers.delete(timer); },
     crypto: { subtle: { digest: (algorithm, data) => algorithm === 'SHA-256' ? hash(data) : null } },
-    WebAssembly: { instantiate: () => ({ instance: { exports: wasm } }) },
+    WebAssembly: {
+      instantiate: () => ({ instance: { exports: wasm } }),
+      instantiateStreaming: () => { options.streamed = true; return { instance: { exports: wasm } }; },
+    },
     fetch: (url, options) => new Promise(resolve => jobs.push({ url, options, resolve })),
   };
   const env = vm.runInNewContext(tiny + '\nlayers[1][1] = 4; env;', host);
   const send = data => host.self.onmessage({ data });
-  send({ type: 'start', edition, illustrated, hidden: false, view: [1798502400123, -210, 56] });
+  send({ type: 'start', canvas, edition, illustrated, hidden: false, view: options.home ? null : [1798502400123, -210, 56] });
   const find = url => jobs.find(job => job.url === './' + url);
   const show = find('bepis.txt.gz');
   for (const job of jobs) {
-    if (job === show) continue;
-    if (job === find('vegas.wasm')) job.resolve({ ok: !broken, arrayBuffer: () => new ArrayBuffer(0) });
+    if (job === show || (options.pendingBus && job === find('deuce.json'))) continue;
+    if (job === find('strip.bin.gz')) {
+      if (!options.hold) reply(job, strip);
+      continue;
+    }
+    if (job === find('vegas.wasm')) job.resolve({ ok: !broken, headers: { get: () => options.mime }, arrayBuffer: () => new ArrayBuffer(0) });
     else if (job === find('south.bin.gz')) reply(job, northBytes);
     else job.resolve({ ok: false });
   }
@@ -596,13 +755,15 @@ function publicFixture(edition, illustrated, broken = false) {
     timer.fn();
   };
   const read = n => env.vegas_web_data(14, 1100, n);
-  return { show, find, send, bytes, frames, fire, read, memory, posts, timers };
+  return { show, find, send, bytes, frames, fire, read, memory, posts, timers, strip, paints, env,
+    urls: jobs.map(job => job.url) };
 }
 
-test('city1 survey and illustration deliver one verified public file alongside the original link', async () => {
+test('city1 always verifies the Strip and retains the linked show even with illustrated false', async () => {
   for (const illustrated of [false, true]) {
     const f = publicFixture('city1', illustrated);
-    assert.equal(!!f.find('strip.bin.gz'), illustrated);
+    assert.ok(f.find('strip.bin.gz'));
+    assert.notEqual(f.find('strip.bin.gz').options.signal, f.find('sun.bin.gz').options.signal);
     assert.ok(f.find('deuce.json'));
     assert.equal(f.show.options.mode, 'same-origin');
     assert.equal(f.show.options.redirect, 'error');
@@ -624,9 +785,9 @@ test('city1 survey and illustration deliver one verified public file alongside t
   }
 });
 
-test('standalone public survey can play the show without an illustrated layer or RTC', async () => {
+test('legacy bepis pages require the Strip and keep the show without RTC', async () => {
   const f = publicFixture('bepis', false);
-  assert.equal(f.find('strip.bin.gz'), undefined);
+  assert.ok(f.find('strip.bin.gz'));
   assert.equal(f.find('deuce.json'), undefined);
   reply(f.show, f.bytes, false);
   await turn();
@@ -635,12 +796,91 @@ test('standalone public survey can play the show without an illustrated layer or
 });
 
 test('no edition, no public show request or message-based installation', async () => {
-  const f = publicFixture(undefined, true);
+  const f = publicFixture(undefined, false);
+  assert.ok(f.find('strip.bin.gz'));
   assert.equal(f.show, undefined);
   f.send({ type: 'wall', part: 14, bytes: new Uint8Array(32) });
   f.send({ type: 'bepis', bytes: f.bytes });
   await turn();
   assert.equal(f.frames[0].size, 0);
+});
+
+test('home starts core first, streams Wasm and draws without waiting for playback or RTC', async () => {
+  const options = { home: true, pendingBus: true, mime: 'application/wasm', present: true, art: 1 };
+  const f = publicFixture('city1', false, false, options);
+  assert.deepEqual(f.urls.slice(0, 3), ['./vegas.wasm', './strip.bin.gz', './south.bin.gz']);
+  for (const name of ['vegas.wasm', 'strip.bin.gz', 'south.bin.gz']) {
+    assert.equal(f.find(name).options.priority, 'high');
+  }
+  await turn();
+  assert.equal(options.streamed, true);
+  assert.equal(f.frames.length, 1);
+  assert.equal(f.posts.find(p => p.type === 'frame').imageSource, 'city1');
+  assert.equal(f.show.options.signal.aborted, false);
+  f.fire(2500);
+  assert.ok(f.find('deuce.json').options.signal.aborted);
+  assert.ok(!f.find('strip.bin.gz').options.signal.aborted);
+  reply(f.show, f.bytes);
+  await turn();
+  f.fire(1000 / 30);
+  assert.equal(f.frames[1].size, 4);
+});
+
+test('a late public timetable never replaces a consumed local schedule', async () => {
+  for (const local of [false, true]) {
+    const f = publicFixture('city1', true, false, { home: true, pendingBus: true });
+    await turn();
+    if (local) {
+      f.send({ type: 'timetable', bytes: Uint8Array.of(9) });
+      assert.equal(f.env.vegas_web_data(6, 1100, 1), 1);
+    }
+    reply(f.find('deuce.json'), f.bytes);
+    await turn();
+    assert.equal(f.env.vegas_web_data(6, 1100, 4), local ? 0 : 1);
+  }
+});
+
+test('a positive art flag without the verified worker source cannot present', () => {
+  const present = vm.runInNewContext(source + '\nenv.vegas_web_present', { self: {} });
+  assert.throws(() => present(0, 2560 * 1664, 0, 0, 0, 0, 0, 1, 1), /Strip registration/);
+});
+
+test('missing, short, long or wrong Strip fails before a frame even without edition metadata', async () => {
+  for (const n of [null, 7, 9, 8]) {
+    const f = publicFixture(undefined, false, false, { hold: true, present: true, art: 1 });
+    const job = f.find('strip.bin.gz');
+    await turn();
+    assert.equal(f.frames.length, 0);
+    if (n === null) job.resolve({ ok: false });
+    else reply(job, new Uint8Array(n));
+    await turn();
+    assert.deepEqual(f.posts.filter(p => p.type !== 'progress').map(p => p.type), ['error']);
+    assert.equal(f.frames.length, 0);
+  }
+});
+
+test('an unregistered first or later frame never reaches either canvas path', async () => {
+  for (const offscreen of [true, false]) for (const validFirst of [true, false]) {
+    const options = { offscreen, present: true, art: validFirst ? 1 : 0 };
+    const f = publicFixture(undefined, false, false, options);
+    const replace = () => f.send({ type: 'art', art: [new Uint32Array(1), new Uint32Array(1)] });
+    replace();
+    await turn();
+    if (validFirst) {
+      replace();
+      f.fire(1000 / 30);
+      assert.equal(f.env.vegas_web_plates(1104, 1, 1108, 1), 1);
+      assert.deepEqual(new Uint8Array(f.memory.buffer, 1104, 8), f.strip);
+      options.art = -1;
+      f.fire(1000 / 30);
+    }
+    const frames = f.posts.filter(p => p.type === 'frame');
+    assert.equal(frames.length, validFirst ? 2 : 0);
+    assert.equal(f.paints.length, offscreen ? frames.length : 0);
+    assert.ok(frames.every(p => p.art === 1 && p.imageSource === 'city1' && !!p.pixels !== offscreen));
+    assert.equal(f.posts.at(-1).type, 'error');
+    assert.equal(f.timers.size, 0);
+  }
 });
 
 test('show survives startup grace and becomes available without restoring a canceled link', async () => {
@@ -1314,10 +1554,10 @@ test('page offer and deployed worker pins agree without fetching or exposing arb
     ['mountain-details-' + (pins.sha256[0] === 'a' ? 'b' : 'a').repeat(64),'20261228c',true,false],
   ]) {
     const host = {document:{documentElement:{dataset:{region:version,details:tag}},hidden:true},
-      self:{}, dialog:open ? {showModal(){}} : {},canvas:null,edition:'',illustrated:false,entry:null};
+      self:{}, dialog:open ? {showModal(){}} : {},canvas:null,entry:null};
     const offered = vm.runInNewContext(
       view.slice(view.indexOf('const regionVersion ='),view.indexOf('const destinations =')) +
-      view.slice(view.indexOf('const lotEdition ='),view.indexOf('const worker = new Worker')) +
+      view.slice(view.indexOf('const lotEdition ='),view.indexOf('const workerURL =')) +
       'let message; const worker = {postMessage: m => message=m};' +
       view.slice(view.indexOf("worker.postMessage({ type: 'start'"),view.indexOf('function cancelPointer')) +
       '({message,workerPath})',host);
@@ -1328,14 +1568,14 @@ test('page offer and deployed worker pins agree without fetching or exposing arb
         querySelector: selector => selector === 'script[src="./view.js?v=20261228f"]' } };
       const flat = vm.runInNewContext(
         view.slice(view.indexOf('const regionVersion ='),view.indexOf('const destinations =')) +
-        view.slice(view.indexOf('const lotEdition ='),view.indexOf('const worker = new Worker')) +
+        view.slice(view.indexOf('const lotEdition ='),view.indexOf('const workerURL =')) +
         'let message; const worker = {postMessage: m => message=m};' +
         view.slice(view.indexOf("worker.postMessage({ type: 'start'"),view.indexOf('function cancelPointer')) +
         '({message,workerPath})',legacy);
       assert.equal(flat.workerPath,'./worker.js?v=' + build + '&bridge=68');
       assert.equal(flat.message.priorStreets,true);
       const urls = [];
-      const startup = { self: {}, AbortController,
+      const startup = { self: {}, AbortController, setTimeout() {}, clearTimeout() {},
         fetch(url) { urls.push(url); return new Promise(() => {}); } };
       vm.runInNewContext(source, startup);
       startup.self.onmessage({data:flat.message});
@@ -1659,7 +1899,7 @@ test('a code-only release refreshes both the worker and Wasm without changing ma
       dialog: {showModal(){}} };
     const choice = vm.runInNewContext(
       view.slice(view.indexOf('const regionVersion ='),view.indexOf('const destinations =')) +
-      view.slice(view.indexOf('const lotEdition ='),view.indexOf('const worker = new Worker')) +
+      view.slice(view.indexOf('const lotEdition ='),view.indexOf('const workerURL =')) +
       '({workerScript,revision,pavementEdition})', host);
     assert.equal(choice.pavementEdition, pavement);
     assert.equal(choice.workerScript, './worker.js?v=20261229v' + expected);
@@ -1893,10 +2133,11 @@ test('cached zoom-only frames cannot claim weather observations', () => {
   const frames = [];
   const render = vm.runInNewContext(source + `
     wasm = { memory: { buffer: new ArrayBuffer(0) } };
+    imageSource = 'city1';
     ({ present: env.vegas_web_present, historic: () => historyInstalled })
   `, { self: {}, postMessage: frame => frames.push(frame),
     Uint8ClampedArray: class { slice() { return new Uint8Array(0); } } });
-  const base = [0,2560*1664,0,0,0,0,10,1,0,0,0,0,0,0,0];
+  const base = [0,2560*1664,0,0,0,0,10,1,1,0,0,0,0,0,0];
   render.present(...base,133);
   assert.equal(frames[0].history,undefined);
   assert.equal(render.historic(),false);
@@ -2000,7 +2241,9 @@ test('a zoom tap separates drag samples without losing it or the pointer release
   assert.deepEqual([...words.slice(8, 28)], events.filter((_, i) => i !== 1).flat());
 });
 
-function cameraFixture(region) {
+function cameraFixture(region, href = 'https://local.invalid/') {
+  const location = new URL(href);
+  const history = { replaceState(state, title, url) { location.href = url; } };
   const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
   const view = readFileSync(new URL('../web/view.js', import.meta.url), 'utf8');
   const nodes = {}, handlers = {}, sent = [], layers = [], options = [];
@@ -2023,27 +2266,83 @@ function cameraFixture(region) {
     document: { documentElement: { dataset: { region } }, getElementById: id => nodes[id],
       createElement: () => ({ options: [], append(option) { this.options.push(option); } }),
       querySelectorAll: () => buttons, addEventListener: (name, fn) => { handlers[name] = fn; } },
-    window: { addEventListener() {} }, navigator: { connection: { saveData: true } },
-    location: { href: 'https://local.invalid/', hash: '' }, URL, performance,
+    window: { addEventListener() {} }, navigator: { connection: { saveData: false } },
+    location, history, URL, performance,
     Option: class { constructor(label, code) { this.label = label; this.value = String(code); } },
     clearTimeout() {}, setTimeout() {},
     Worker: class {
-      constructor() { worker = this; }
+      constructor(url) { worker = this; this.url = url; }
+      terminate() { this.stopped = true; }
       postMessage(data) {
+        if (data.type === 'start') this.start = data;
+        if (data.type === "households") this.households = data.files;
         if (data.type === 'input') sent.push([...data.event].slice(0, 3));
         if (data.type === 'layers') layers.push(data.count);
       }
     },
   });
   const frame = (zoomPercent, layer = 1) => worker.onmessage({ data: { type: 'frame', layer,
-    maxLayer: region ? 6 : 4, art: 0, x: 0, y: 0, now: 1798502400123, shift: 0, zoomPercent } });
+    maxLayer: region ? 6 : 4, art: 1, imageSource: 'city1', x: 0, y: 0, now: 1798502400123, shift: 0, zoomPercent } });
   const choose = value => {
     nodes.place.value = value;
     nodes.place.onchange();
     assert.equal(nodes.place.value, '');
   };
-  return { nodes, handlers, buttons, worker, frame, sent, layers, options, choose };
+  return { nodes, handlers, buttons, worker, frame, sent, layers, options, choose, location };
 }
+
+test('neighborhood trips wait for the full map, allow retries and stay registered across frames', () => {
+  const f = cameraFixture('20261228c');
+  const picker = f.nodes.households;
+  f.frame(100);
+  assert.equal(picker.disabled, true);
+  f.frame(100, 5);
+  assert.equal(picker.disabled, true);
+  f.frame(100, 6);
+  assert.equal(picker.disabled, false);
+  picker.files = Array.from({length: 7}, (_, i) => ({name: String(i)}));
+  picker.onchange();
+  assert.equal(f.worker.households.length, 7);
+  assert.equal(picker.disabled, true);
+  f.frame(100, 6);
+  assert.equal(picker.disabled, true);
+  f.worker.onmessage({data: {type: 'households', state: 'error'}});
+  assert.equal(picker.disabled, false);
+  picker.onchange();
+  f.worker.onmessage({data: {type: 'households', state: 'ready'}});
+  f.frame(100, 6);
+  assert.equal(picker.disabled, true);
+  assert.match(f.nodes['household-status'].textContent, /loaded/);
+});
+
+test('old survey links retain their instant and camera, never their map override', () => {
+  const f = cameraFixture(undefined, 'https://local.invalid/?map=survey#view=1798502400123,-210,56');
+  assert.equal(f.location.href, 'https://local.invalid/#view=1798502400123,-210,56');
+  assert.deepEqual([...f.worker.start.view], [1798502400123, -210, 56]);
+  assert.equal(f.worker.start.edition, 'city1');
+  assert.equal(f.worker.start.illustrated, true);
+  assert.equal(f.worker.url.searchParams.get('strip'), 'city1');
+  const preview = f.nodes['strip-preview'];
+  preview.onload();
+  assert.equal(preview.hidden, false);
+  f.frame(100);
+  preview.onload();
+  assert.equal(preview.hidden, true);
+  assert.equal(f.nodes.city.dataset.art, '1');
+  assert.equal(f.nodes.city.dataset.source, 'city1');
+  assert.deepEqual(f.layers, []);
+});
+
+test('a stale worker cannot put survey pixels on the main canvas', () => {
+  for (const [art, imageSource] of [[0, 'city1'], [1, 'local'], [1, undefined]]) {
+    const { nodes, worker } = cameraFixture();
+    nodes.city.getContext = () => assert.fail('attempted to draw an unverified frame');
+    worker.onmessage({ data: { type: 'frame', art, imageSource, pixels: new Uint8Array(1) } });
+    assert.equal(worker.stopped, true);
+    assert.equal(nodes.retry.hidden, false);
+    assert.equal(nodes.city.dataset.art, undefined);
+  }
+});
 
 test('Silverado Ranch Park waits for the valley and jumps once on an explicit retry', () => {
   for (const region of [undefined, '20261228b', '20261228c']) {

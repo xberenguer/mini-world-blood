@@ -1,7 +1,7 @@
 // Browser chrome and device events only. The worker sends completed Blood frames.
 const byId = id => document.getElementById(id);
 const city = byId('city'), status = byId('status'), clock = byId('clock');
-const place = byId('place'), help = byId('help'), art = byId('art');
+const place = byId('place'), help = byId('help');
 const zoom = byId('zoom');
 let lastZoom;
 const loading = byId('loading'), error = byId('error');
@@ -62,8 +62,12 @@ const enable = on => controls.forEach(el => { el.disabled = !on; });
 enable(false);
 let requested = 1, layer = 0, waiting = 0, frames = 0, pointer, deferred, fallback, lastMinute, errorTimer;
 let maxLayer = 4;
-const edition = document.documentElement.dataset.edition;
-const illustrated = new URL(location.href).searchParams.get('map') !== 'survey';
+// Preserve legacy cameras and replay times without changing the artwork.
+const startupURL = new URL(location.href);
+if (startupURL.searchParams.has('map')) {
+  startupURL.searchParams.delete('map');
+  history.replaceState(history.state, '', startupURL);
+}
 const lotEdition = region && regionVersion === '20261228c' ? document.documentElement.dataset.lots : undefined;
 const observations = document.documentElement.dataset.observations;
 const wash = region && observations ? document.documentElement.dataset.wash : undefined;
@@ -92,8 +96,11 @@ const workerPath = priorStreets ? './worker.js?v=20261228f&bridge=68' : groundEd
   regionVersion === '20261228c' ? './worker.js?v=20261228c' : './worker.js';
 // A code-only update can leave every map hash unchanged.
 const workerScript = revision ? workerPath + (workerPath.includes('?') ? '&' : '?') + 'build=' + revision : workerPath;
-const worker = new Worker(new URL(workerScript, import.meta.url));
+const workerURL = new URL(workerScript, import.meta.url);
+workerURL.searchParams.set('strip', 'city1');
+const worker = new Worker(workerURL);
 const tell = data => worker.postMessage(data);
+const households = byId('households');
 const weather = byId('weather'), weatherTip = byId('weather-tip');
 const weatherOff = weatherTip.textContent;
 const archiveNote = byId('history-note');
@@ -257,10 +264,12 @@ function notice(message, fatal = false) {
   error.hidden = false;
   loading.hidden = true;
   if (fatal) {
+    byId('retry').hidden = false;
     if (dialog?.open) dialog.close();
     stopGrid();
     if (noaa) noaa.disabled = true;
     worker.terminate();
+    if (households) households.disabled = true;
     weather.disabled = true;
     enable(false);
     status.textContent = 'Stopped';
@@ -292,6 +301,17 @@ function linkedView() {
 }
 
 let entry = linkedView(), edgeLoad = false;
+// Choose the local hour before assigning src. Load only one Home capture.
+const stripPreview = byId('strip-preview');
+const vegasHour = Number(new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Los_Angeles', hour: 'numeric', hourCycle: 'h23'
+}).format(entry?.[0] ?? Date.now()));
+stripPreview.onload = () => {
+  if (!layer) stripPreview.hidden = false;
+};
+stripPreview.src = vegasHour >= 7 && vegasHour < 17
+  ? './gallery/sun-blocks-view.webp' : './gallery/vegas.webp';
+byId('retry').onclick = () => location.reload();
 let activeLink = !!entry;
 // The README can open the same one-time prompt as the toolbar. A link
 // still cannot download the region. A replay has its own map request.
@@ -393,6 +413,11 @@ function navigate(code, required = 1) {
 }
 
 function present(data) {
+  // Protect the main-thread canvas even if a cached worker predates the gate.
+  if (data.art !== 1 || data.imageSource !== 'city1') {
+    notice('The illustrated Strip could not be verified.', true);
+    return;
+  }
   if (data.pixels) {
     fallback ??= city.getContext('2d', { alpha: false });
     fallback.putImageData(new ImageData(data.pixels, city.width, city.height), 0, 0);
@@ -401,15 +426,26 @@ function present(data) {
     maxLayer = data.maxLayer ?? 4;
     if (region && maxLayer >= 6) addRegionStops();
     enable(true);
+    if (households) {
+      households.disabled = true;
+      byId('household-status').textContent = region && maxLayer >= 6 ?
+        'Load Full map first to enable the file picker.' : 'This version needs the regional map to load trips.';
+    }
     weather.disabled = data.observed === undefined;
     loading.hidden = true;
-    if (!navigator.connection?.saveData && data.view !== 6) explore(2);
+    city.dataset.source = data.imageSource;
+    city.dataset.art = '1';
+    stripPreview.hidden = true;
   }
   // A cached worker or renderer may predate the zoom controls.
   if (zoom && data.zoomPercent > 0 && lastZoom !== data.zoomPercent) {
     if (!lastZoom) zoom.hidden = byId('zoom-help').hidden = false;
     lastZoom = data.zoomPercent;
     zoom.setAttribute('aria-label', `Map zoom, ${lastZoom}%`);
+  }
+  if (households && layer < 6 && data.layer === 6) {
+    households.disabled = false;
+    byId('household-status').textContent = '';
   }
   layer = data.layer;
   if (offerOnArrival) {
@@ -492,20 +528,6 @@ function present(data) {
     status.textContent = mode;
     byId('live').hidden = !preview;
   }
-  const source = data.art === 1 ? data.imageSource : 'survey';
-  if (city.dataset.art !== String(data.art) || city.dataset.source !== source) {
-    city.dataset.source = source;
-    city.dataset.art = data.art;
-    if (data.art === -1) notice('The two images do not match. Showing the public map.');
-    byId('art-tip').textContent = source === 'city1'
-      ? 'Showing Las Vegas City 1. You can also choose your own strip.png and margins.png.'
-      : source === 'local' ? 'Using your local Strip. Reload to restore the starting map.'
-      : 'Optionally select strip.png and margins.png together. Both files stay on this device.';
-    byId('artist').hidden = byId('city-credit').hidden = source !== 'city1';
-    byId('switch-map').hidden = edition !== 'city1';
-    byId('switch-map').href = illustrated ? '?map=survey' : './';
-    byId('switch-map').textContent = illustrated ? 'Open the street survey' : 'Open the illustrated Strip';
-  }
   if (city.dataset.leds !== String(data.leds)) {
     city.dataset.leds = data.leds;
     if (data.leds === 1) byId('led-tip').textContent = 'Added your local recordings to Sphere playback.';
@@ -532,6 +554,7 @@ function present(data) {
 }
 
 worker.onmessage = ({ data }) => {
+  if (data.type === 'households') return householdState(data.state);
   if (data.type === 'observations') {
     loadingArchive = !!data.loading;
     if (loadingArchive) notice('Loading weather replay…');
@@ -574,11 +597,11 @@ worker.onmessage = ({ data }) => {
       : data.missingSurvey ? 'The west valley needs matching maps and sunlight data. Reload to try again.'
       : 'Map extension unavailable. ' + retry);
   }
-  if (data.type === 'error') notice('Couldn’t start the city. Reload to retry. ' + data.message, true);
+  if (data.type === 'error') notice('Couldn’t start the city. ' + data.message, true);
 };
 worker.onerror = () => notice('The city worker stopped. Reload in a current browser to retry.', true);
 const canvas = city.transferControlToOffscreen?.();
-worker.postMessage({ type: 'start', canvas, edition, illustrated, region: region && '20261228b',
+worker.postMessage({ type: 'start', canvas, edition: 'city1', illustrated: true, region: region && '20261228b',
   lots: lotEdition, details: detailEdition, streets: streetEdition, priorStreets, infill: infillEdition,
   relief: region && regionVersion === '20261228c' ? document.documentElement.dataset.relief : undefined,
   roofs: colorEdition, cityHomes: cityEdition, cityPavement: pavementEdition, cityGround: groundEdition, build: revision,
@@ -787,38 +810,6 @@ document.addEventListener('keydown', e => {
   e.preventDefault();
 });
 
-// Decode two explicitly chosen files locally. Reject other names, dimensions
-// and oversized files before handing anything to the image decoder.
-async function localPixels(file) {
-  if (!file || file.size > 12 * 1024 * 1024) throw new Error();
-  const head = new DataView(await file.slice(0, 24).arrayBuffer());
-  if (head.getUint32(0) !== 0x89504e47 || head.getUint32(16) !== 1280 ||
-      head.getUint32(20) !== 832) throw new Error();
-  const bitmap = await createImageBitmap(file, { colorSpaceConversion: 'none' });
-  const surface = document.createElement('canvas');
-  surface.width = 1280;
-  surface.height = 832;
-  const ctx = surface.getContext('2d');
-  ctx.drawImage(bitmap, 0, 0);
-  bitmap.close();
-  const src = ctx.getImageData(0, 0, 1280, 832).data;
-  return new Uint32Array(src.buffer, src.byteOffset, src.length / 4);
-}
-art.onchange = async () => {
-  const files = Array.from(art.files);
-  art.value = '';
-  if (!files.length) return;
-  try {
-    if (files.length !== 2) throw new Error();
-    const pair = await Promise.all(['strip.png', 'margins.png'].map(name =>
-      localPixels(files.find(f => f.name.toLowerCase() === name))));
-    worker.postMessage({ type: 'art', art: pair }, pair.map(p => p.buffer));
-    help.open = false;
-  } catch {
-    notice('Choose both 1280 × 832 PNG files, strip.png and margins.png.');
-  }
-};
-
 byId('leds').onchange = async e => {
   const [file] = e.target.files;
   e.target.value = '';
@@ -867,5 +858,28 @@ byId('timetable').onchange = async e => {
     help.open = false;
   } catch {
     notice('Could not read the timetable.');
+  }
+};
+
+function householdState(state) {
+  if (!households) return;
+  households.disabled = state === 'checking' || state === 'ready';
+  byId('household-status').textContent = state === 'checking' ? 'Checking all seven files…' :
+    state === 'ready' ? 'Trips loaded. Reload the page to clear them.' :
+    'Trips need the regional traffic and lighting data plus seven matching files. Reload Full map and try again.';
+}
+
+if (households) households.onchange = () => {
+  if (households.disabled) return;
+  const files = Array.from(households.files);
+  households.value = '';
+  if (!files.length) return;
+  if (files.length !== 7) return householdState('error');
+  householdState('checking');
+  try {
+    // Pass File objects directly. Only the worker reads and verifies the set.
+    tell({ type: 'households', files });
+  } catch {
+    householdState('error');
   }
 };

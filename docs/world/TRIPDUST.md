@@ -51,7 +51,7 @@ The car reaches the crossing 300.759 seconds later.
 
 | Airport · February 21 | Airport · February 22 |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1677044760000,3365,1715,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-vegas-dust.webp"><img src="../gallery/weather-vegas-dust.gif" alt="Dust moves across open ground near the lit airport runways" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1677056400000,3365,1715,wx"><img src="../gallery/weather-vegas-dust-later.webp" alt="The same runway lights with no local dust streaks" width="100%"></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1677044760000,3365,1715,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-vegas-dust.webp"><img src="../gallery/weather-vegas-dust.gif" alt="Dust moves across open ground near the lit airport runways" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1677056400000,3365,1715,wx"><img src="../gallery/weather-vegas-dust-later.webp" alt="The same runway lights with no local dust streaks" width="100%"></a> |
 
 With the public valley survey and the same archive, compare the I-15
 crossing and the airport at 05:46 UTC, then the airport at 09:00 UTC.

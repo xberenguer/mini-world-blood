@@ -67,12 +67,17 @@ fn lens_rgb(mut raw:[u32],base:[u32],mut marks:[u64],mut tiles:u64) {
     for y in 0u64..832 {
         let at=y*5120
         let row=base[y*1280..y*1280+1280]
-        for x in 0u64..1280 {
-            let c=row[x]
-            raw[at+2*x]=c
-            raw[at+2*x+1]=c
-            raw[at+2560+2*x]=c
-            raw[at+2560+2*x+1]=c
+        // Duplicate four native colours into two rows with the same
+        // pair of vector stores per row. Retain all four bytes.
+        for group in 0u64..320 {
+            let p=std.simd.u32x4.to_array(std.simd.u32x4.load_slice(row,4*group))
+            let left=std.simd.u32x4.from_array([p[0],p[0],p[1],p[1]])
+            let right=std.simd.u32x4.from_array([p[2],p[2],p[3],p[3]])
+            let k=at+group*8
+            std.simd.u32x4.store_slice(left,mut raw,k)
+            std.simd.u32x4.store_slice(right,mut raw,k+4)
+            std.simd.u32x4.store_slice(left,mut raw,k+2560)
+            std.simd.u32x4.store_slice(right,mut raw,k+2564)
         }
     }
 }
@@ -87,6 +92,7 @@ priv fn lens_cut(mut p:ProjectionCache) {
 }
 
 fn lens_end(mut city:WindowCity) {
+    city.cache.zoom_delta.n=0;city.cache.zoom_delta.valid=false
     city.lens.holds=LensHolds{}
     city.lens.overview.n=0
     ridge_wide(mut city.ridges,false)
@@ -167,6 +173,8 @@ fn zoom_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
     // One set of observations, one coach update, no extra control reads.
     // A half-frame is never submitted if the terrain was unavailable.
     view_coaches(mut city.bus,city.now,city.phase,t,rtc,reports)
+    let rain=rain_at(sky,city.now)
+    lens_arm(mut city.cache.zoom_delta,original.x,original.y,n,rain.wet==0 && rain.light==0)
     if overview {
         if city.lens.overview.n==0 {
             city.lens.holds=LensHolds{}
@@ -190,11 +198,16 @@ fn zoom_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
             let ok=zoom_draw(mut city,day,night,md,mn,rtc,t,sky,reports)
             lens_pane(mut city,2*j+i)
             city.pan=original.clone()
-            if !ok {return false}
+            lens_collect(mut city.cache.zoom_delta,city.lens.marks,city.cache.plain)
+            if !ok {city.cache.zoom_delta.valid=false;return false}
             misses+=city.ridges.misses
             if city.reported>0 {any_seen=true}
             if city.cache.plain {
                 if !zoom_take(mut city.lens.field,city.view,u,v) {return false}
+            } else if city.cache.zoom_delta.partial {
+                if !lens_crop(mut city.lens.field,city.lens.rgb,u,v,2560,64) {
+                    zoom_fraction(mut city.lens.field,city.lens.rgb,u,v,2560,64,city.cache.zoom_delta.lines)
+                }
             } else if !zoom_take(mut city.lens.field,city.lens.rgb,u,v) {return false}
         }
     }
@@ -203,7 +216,8 @@ fn zoom_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
     // more than one camera. No host uses this value as a traffic counter.
     city.reported=if any_seen {1i32} else {0}
     rain_light(mut city.lens.field,sky,city.now)
-    let _=cloud_project(mut city.pixels,city.lens.field,mut city.keys,mut city.damage, city.cache.clouds.ink)
+    let _=regional_print(mut city.lens.overview.printed,city.cache.zoom_delta.partial,
+        mut city.pixels,city.lens.field,mut city.keys,mut city.damage,city.cache.clouds.ink)
     true
 }
 
@@ -260,4 +274,157 @@ test "Camera zoom reaches both outer edges while the interior center stays fixed
             assert lens_anchor(-95,lo,hi,size,n)==size-95
         }
     }
+}
+
+// Only active for a single close camera. Keep the previous unexpanded
+// scene, not the 4x larger composited texture. A set bit covers exactly
+// twenty base samples and their 40 x 2 replicated pixels.
+struct LensDelta {
+    x:i32=0,y:i32=0,n:i32=0,tracking:bool=false,valid:bool=false
+    used:bool=false,partial:bool=false
+    prior:Vec<u32>=Vec.filled(0,0u32)
+    lines:Vec<u64>=Vec.filled(0,0u64)
+}
+fn lens_arm(mut f:LensDelta,x:i32,y:i32,n:i32,clear:bool) {
+    f.tracking=n<128 && clear && f.n==n && f.x==x && f.y==y
+    f.x=x;f.y=y;f.n=n
+    if !f.tracking {f.valid=false}
+    f.used=false
+    f.partial=false
+}
+
+@inline
+priv fn lens_marks(keys:[u64],line:u64)->u64 {
+    let a=patch_rows()+(2*line+1)/7
+    let b=patch_rows()+(2*line+2)/7
+    keys[a]|keys[b]
+}
+
+// Restore the old foreground before composing new walkers and lights.
+// The two raw rows may belong to different 7-pixel character bands.
+@overflow(wrap)
+fn lens_expand(mut raw:[u32],src:[u32],mut marks:[u64],mut tiles:u64,mut f:LensDelta) {
+    if !f.tracking || marks.len()!=patch_cells() || src.len()!=1280*832 || raw.len()!=2560*1664 {
+        f.valid=false
+        lens_rgb(mut raw,src,mut marks,mut tiles)
+        return
+    }
+    f.used=true
+    if !f.valid {
+        if f.prior.len()!=src.len() {
+            f.prior=Vec.filled(src.len(),0u32)
+            f.lines=Vec.filled(832,0u64)
+        }
+        let _=std.slice.copy_from(mut f.prior[..],src)
+        lens_rgb(mut raw,src,mut marks,mut tiles)
+        return
+    }
+    for j in 0u64..832 {
+        let bits=lens_marks(marks,j)
+        for g in 0u64..64 {
+            let k=j*1280+20*g
+            if changed_group(f.prior,k,src,k) {
+                bits=bits|(1u64<<g)
+                let _=std.slice.copy_from(mut f.prior[k..k+20],src[k..k+20])
+            }
+        }
+        f.lines[j]=bits
+        while bits!=0 {
+            let left=20*std.u64.trailing_zeros(bits)
+            bits=bits&(bits-1)
+            for x in left..left+20 {
+                let c=src[j*1280+x]
+                let at=j*5120+x*2
+                raw[at]=c;raw[at+1]=c
+                raw[at+2560]=c;raw[at+2561]=c
+            }
+        }
+    }
+    clear_damage(mut marks)
+    tiles=0
+    f.partial=true
+}
+
+fn lens_collect(mut f:LensDelta,keys:[u64],plain:bool) {
+    f.tracking=false
+    f.valid=f.used && !plain && keys.len()==patch_cells()
+    if !f.valid {f.partial=false}
+    if f.partial {
+        for j in 0u64..832 {f.lines[j]=f.lines[j]|lens_marks(keys,j)}
+    }
+}
+
+test "Lens retention matches clean expansion, 2x2 reduction, flicker, erasure and clipped edges" {
+    let delta=LensDelta{}
+    let base=Vec.filled(1280*832,0xf05289aau32)
+    let raw=Vec.filled(2560*1664,0u32)
+    let ref=Vec.filled(2560*1664,0u32)
+    let marks=Vec.filled(patch_cells(),0u64)
+    let plain=Vec.filled(patch_cells(),0u64)
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(1280*832,0u32)
+    let flags=0u64
+    for i in 0u64..12 {
+        lens_arm(mut delta,if i==9 {1i32} else {0},0,97,i!=7)
+        for y in 0u64..832 {
+            let x=if i==4 {1279u64} else if i==5 {0u64} else {(i*13+y*97)%1280}
+            base[y*1280+x]=base[y*1280+x]^0xfdb513
+        }
+        lens_rgb(mut ref,base,mut plain,mut flags)
+        lens_expand(mut raw,base,mut marks,mut flags,mut delta)
+        for p in 0u64..raw.len() {assert raw[p]==ref[p]}
+        if i!=5 {
+            for y in 0u64..1664 {
+                let x=if i==3 {2559u64} else if i==4 {0u64} else {(y*23+i*163)%2560}
+                let at=y*2560+x
+                raw[at]=raw[at]^0x00f5ff
+                mark_foreground(mut marks,(x/5).to_i32(),((y+1)/7).to_i32())
+            }
+        }
+        lens_collect(mut delta,marks,false)
+        travel_detail(mut a,base,raw,marks)
+        travel_reduce(mut b,raw,1)
+        for p in 0u64..a.len() {assert a[p]==b[p]}
+        if i==3 || i==5 {assert delta.partial}
+        if i==7 || i==8 || i==9 {assert !delta.partial}
+    }
+}
+
+test "Lens sparse boxes match full boxes at fractional offsets, odd widths, boundaries and reversals" {
+    let src=Vec.filled(2560*1664,0xffd35492u32)
+    let out=Vec.filled(1280*832,0u32)
+    let ref=Vec.filled(1280*832,0u32)
+    for n in [32i32,33,48,63,64,65,90,96,113,127] {
+        let edge=n%2==1
+        let x=ZoomBand{step:n,local:if edge {1280*(128-n)} else {0},stop:1280}
+        let y=ZoomBand{step:n,local:if edge {832*(128-n)} else {0},stop:832}
+        let bits=[0u64;832]
+        assert zoom_take(mut out,src,x,y)
+        for j in 0u64..1664 {
+            for i in [0u64,39,40,41,1239,1240,1281,2559,(j*23)%2560] {
+                let k=j*2560+i
+                src[k]=src[k]^((j*717137+i*20)&0xffffff).to_u32()
+                bits[j/2]=bits[j/2]|(1u64<<(i/40))
+            }
+        }
+        bits[9]=0xffffffffffffffff
+        zoom_fraction(mut out,src,x,y,2560,64,bits)
+        zoom_fraction(mut ref,src,x,y,2560,64,[])
+        for i in 0u64..ref.len() {assert out[i]==ref[i]}
+        if n==32 || n==64 {
+            assert lens_crop(mut out,src,x,y,2560,64)
+            for i in 0u64..ref.len() {assert out[i]==ref[i]}
+        }
+    }
+}
+
+test "Lens expansion preserves all four bytes in both rows of every pair" {
+    let base=Vec.filled(1280*832,0u32)
+    let raw=Vec.filled(2560*1664,0u32)
+    let marks=Vec.filled(patch_cells(),0u64)
+    let flags=1u64
+    for i in 0u64..base.len() {base[i]=((i*7255147+2922014441)&0xffffffff).to_u32()}
+    lens_rgb(mut raw,base,mut marks,mut flags)
+    assert flags==0
+    for k in 0u64..raw.len() {assert raw[k]==base[k/5120*1280+(k%2560)/2]}
 }

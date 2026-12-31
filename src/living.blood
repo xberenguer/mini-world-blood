@@ -84,6 +84,30 @@ fn linux_checkpoint(p:Pan)->Pan {
         summerlin:p.summerlin,mountains:p.mountains}
 }
 
+// Ordinary launches open on the original Strip at the native field.
+// A validated replacement handoff may resume the previous camera.
+// Preserve the loaded survey capabilities in either case.
+fn linux_strip_start(mut p:Pan,handoff:bool)->bool {
+    if handoff || (p.x==0 && p.y==0) {return false}
+    p=Pan{extended:p.extended,north:p.north,valley:p.valley,west:p.west,
+        summerlin:p.summerlin,mountains:p.mountains}
+    true
+}
+
+test "Linux cold launch centers the Strip and a replacement keeps the held view" {
+    let p=ridge_pan(-7111,3200)
+    let old=linux_checkpoint(p)
+    assert !linux_strip_start(mut p,true)
+    assert p.x==old.x && p.y==old.y
+    assert linux_strip_start(mut p,false)
+    assert p.x==0 && p.y==0 && p.tx==0 && p.ty==0 && p.sx==0 && p.sy==0
+    assert p.extended && p.north && p.valley && p.west && p.summerlin && p.mountains
+    assert !linux_strip_start(mut p,false)
+    let narrow=Pan{x:20,tx:20,sx:20}
+    assert linux_strip_start(mut narrow,false)
+    assert narrow.x==0 && !narrow.extended && !narrow.mountains
+}
+
 // Advance the same service even when no Strip streets are visible.
 // glide_coaches stores every drawable vehicle and its count in coachview.
 fn view_coaches(mut coachview:CoachView,now:i64,phase:i64,t:VegasTime,rtc:Timetable,live:Observations) {
@@ -176,6 +200,8 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         city.pan=Pan{}
         std.sys.Stdio.eprintln("Camera unavailable · using the click-through center view")
     }
+    let saved_camera=linux_checkpoint(city.pan)
+    let keep_camera=linux_strip_start(mut city.pan,selection!=(0,0,false))
     let resumed=city.memory.epoch>0
     if fd>=0 {
         std.sys.Stdio.eprintln("City history · restored ${resumed} · ${city.memory.samples.len()} samples · camera ${city.pan.x},${city.pan.y}")
@@ -231,8 +257,11 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     let before=settled(sky)
     let changed=0i64
     let effective=before
-    let stats=Pacing{}
     let tick=Back.frame(clock)
+    let pace=WallpaperPace{enabled:(std.sys.Env.var("MINI_WORLD_PACING") ?? "full")=="adaptive"}
+    let burst=wallpaper_cores(pace.enabled)
+    defer {if burst.active {let _=Edge.schedule(0,128,burst.home)}}
+    let stats=Pacing{next_sample:tick+1800}
     let logged=false
     let overflight=false
     let next_sample=wall+2000
@@ -269,12 +298,25 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     while Back.visible(window)!=0 && Back.valid(monitor)!=0 {
         let _=Back.pump(0,1)
         let counter=Back.frame(clock)
-        if counter==tick {continue}
-        tick=counter
-        record_frame(mut stats,clock,counter)
+        // Wake between frames on the first queued gesture after a rest.
+        // Process subsequent updates once per display tick, coalescing
+        // high-frequency pointer packets without rendering a backlog.
+        let wake=pace.enabled && (Edge.pending(queue)!=0 || Edge.pending(time_queue)!=0)
+        if counter==tick {
+            if !wake || pace.rate>=60 {continue}
+        } else {
+            tick=counter
+            record_frame(mut stats,clock,counter)
+        }
+        if wake {wallpaper_burst(mut burst,Back.now()/1000,true)}
         // Sample both camera actions at the display's animation time,
         // independent of how late this turn of the input loop ran.
         let camera_ms=Back.frame_time(clock)/1000
+        let old_mode=atlas.input.mode
+        let old_x=city.pan.x
+        let old_y=city.pan.y
+        let old_width=city.lens.width
+        let destination=false
         planet_handle(mut atlas,mut city.pan,mut city.lens,mut pad,queue,camera_ms,survey.catalonia)
         let resume=atlas.restore
         atlas.restore=false
@@ -298,6 +340,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         }
         if city.pan.summerlin && !city.pan.held && !city.dial.home {
             let code=take_place(runtime,mut places,monotonic,city,archive.public_replay,comparisons,real,atlas,survey)
+            destination=code!=0
             if departure.active && code!=0 && code!=LAX_REPLAY_PLACE {
                 if code==10 {city.dial.home=true}
                 lax_replay_leave(mut departure,mut atlas,mut city.dial,real,true)
@@ -359,6 +402,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
             std.sys.Stdio.eprintln("Camera home to 0,0")
         }
         city.zoom_keys=zoom_requests(mut zoom,monotonic.to_u64())
+        let zoomed=city.zoom_keys.count>0
         if city.zoom_keys.count>0 {pad.active=false}
         planet_keys(mut atlas,mut city,monotonic)
         release_motion(mut city.cache.join,city.dial,real,monotonic)
@@ -375,6 +419,11 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         // The dial is sampled on every frame. Its origin belongs only
         // to the acceleration curve, never to the city or its schedules.
         city.now=selected_time(real,city.dial)
+        // Command F6 alternates live time and twelve hours earlier.
+        // Replays, arbitrary seeks and held keys never spin up extra work.
+        atlas.bcn_clock_page.other=if !city.dial.running && city.dial.replay==0 && !city.dial.calendar {
+            bcn_clock_other(real,city.now)
+        } else { -1i64}
         city.phase=motion_time(real,city.dial,monotonic)
         let report=sky.at
         if online && city.dial.replay==0 {
@@ -391,6 +440,28 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
             atlas.scene.met=portmet_now(sea,city.now)
         }
         if atlas.stream_bcn || atlas.chart.len()!=0 {port_receive(mut atlas.scene.port,real,live_time)}
+        // Keep gesture dispatch, the clock and asynchronous feeds above
+        // this gate. Skip both scene construction and texture submission.
+        if pace.enabled {
+            if monotonic>=pace.poll {
+                pace.hz=wallpaper_hint(runtime)
+                pace.poll=monotonic+250
+            }
+            let moving=wallpaper_camera(city.pan,pad.active,city.lens.width,city.lens.target) ||
+                old_x!=city.pan.x || old_y!=city.pan.y || old_width!=city.lens.width ||
+                (atlas.input.mode!=0 && (atlas.input.drag || atlas.input.pinch || atlas.began>=0 ||
+                    atlas.input.dirty || atlas.flight.span!=0))
+            let immediate=moving || old_mode!=atlas.input.mode || resume || destination || zoomed ||
+                departure.armed || city.dial.running || city.dial.notify || city.dial.contact!=contact ||
+                city.cache.join.weight!=0
+            wallpaper_burst(mut burst,monotonic,wake || immediate)
+            if !wallpaper_due(mut pace,camera_ms,wake || immediate) {continue}
+            if !pace.reported && pace.rate<60 && camera_ms-pace.started>=6000 {
+                let elapsed=camera_ms-pace.started
+                std.sys.Stdio.eprintln("Wallpaper pacing · target ${pace.rate} Hz · ${pace.draws} render ticks in ${elapsed} ms")
+                pace.reported=true
+            }
+        }
         // Borrow one validated MWX1 record for this host tick. Source and
         // scan offsets stay together across the native / atlas branch.
         let weather_grid=linux_weather_grid(archive.scans,grid,real,city.now,city.dial,online,regional)
@@ -494,7 +565,10 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         // Update at most once per two-minute slot or after a finished
         // gesture. Keep FS work out of the interaction and first refresh.
         if saving && city.dial.replay==0 && atlas.flight.span==0 && !city.pan.held && city.pan.glide.total==0 && city.pan.x==city.pan.tx && city.pan.y==city.pan.ty && Back.now()/1000-city.pan.when>=1300 {
-            let checkpoint=linux_checkpoint(city.pan)
+            // A fresh opening is not a user move. Leave the saved camera
+            // intact during periodic samples until the first navigation.
+            if keep_camera && (city.pan.x!=0 || city.pan.y!=0 || city.pan.when!=0) {keep_camera=false}
+            let checkpoint=if keep_camera {linux_checkpoint(saved_camera)} else {linux_checkpoint(city.pan)}
             let moved=camera_moved(city.memory,checkpoint)
             if (moved || (live_time && real>=next_sample)) && real>=city.memory.epoch && (live_time || city.memory.epoch>0) {
                 if live_time {
@@ -648,7 +722,7 @@ fn vfc_draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32]
             snapshot.plain=true
             return seen
         }
-        lens_rgb(mut pix,view,mut prev,mut tiles)
+        lens_expand(mut pix,view,mut prev,mut tiles,mut snapshot.zoom_delta)
     } else if snapshot.dense || rain.wet>0 || rain.light>0 {
         // A wet margin needs the complete viewport, including its wing.
         // Keep sparse projection here unless the exposure changed sharply.

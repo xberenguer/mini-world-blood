@@ -1,0 +1,140 @@
+namespace projector
+
+// Native Linux wallpaper only. The host still dispatches every display tick.
+// Camera, dial and network clocks are never divided by the render cadence.
+struct WallpaperPace {
+    enabled:bool=false, hz:i64=15, poll:i64=0, active_until:i64=0
+    last:i64= -1, rate:i64=0, started:i64=0, draws:i64=0, reported:bool=false
+}
+
+// Optional private tmpfs hint from the compositor listener. Only metadata
+// matters. Regular files of one, two or three bytes denote D, BG or OFF.
+// A missing listener leaves a live 15 Hz scene, never a frozen one.
+fn wallpaper_hint(dir:i32)->i64 needs {Gst} {
+    if dir<0 {return 15}
+    let info=[0u64;32]
+    if Gst.stat(dir,c"vegas-ascii-pacing/view",0x100,0x201,mut info)!=0 ||
+        (info[0]&0x201)!=0x201 || ((info[3]>>32)&0xf000)!=0x8000 {return 15}
+    let size=info[5]
+    if size==3 {return 2}
+    if Gst.stat(dir,c"vegas-ascii-pacing/smooth",0x100,0x201,mut info)==0 {return 60}
+    if size==1 {return 30}
+    if size==2 {return 12}
+    15
+}
+
+fn wallpaper_camera(p:Pan,pinch:bool,width:i32,target:i32)->bool {
+    pinch || p.held || p.home_distance!=0 || p.glide.total!=0 ||
+        p.x!=p.tx || p.y!=p.ty || width!=target
+}
+
+fn wallpaper_due(mut pace:WallpaperPace,ms:i64,active:bool)->bool {
+    if !pace.enabled {return true}
+    // Input wins on this very tick. Never submit catch-up frames after a
+    // delayed callback, cover change, suspend or frame clock reset.
+    if active || pace.last<0 || ms<pace.last {pace.active_until=ms+1200}
+    let hz=if ms<pace.active_until {60i64} else {pace.hz}
+    if hz!=pace.rate || ms<pace.last {
+        pace.rate=hz;pace.started=ms;pace.draws=0
+    } else if hz<60 {
+        // Stay on the original clock across callback jitter. Snap to the
+        // nearest 60 Hz display tick. Late frames consume one slot only.
+        let before=(pace.last-pace.started+8)*hz/1000
+        let now=(ms-pace.started+8)*hz/1000
+        if now==before {return false}
+    }
+    pace.draws+=1
+    pace.last=ms
+    true
+}
+
+test "Wallpaper pacing keeps full input response and follows the display clock" {
+    for hz in [2i64,12,15,30] {
+        let pace=WallpaperPace{enabled:true,hz:hz}
+        let draws=0i64
+        for frame in 0i64..720 {
+            let due=wallpaper_due(mut pace,frame*1000/60,false)
+            if frame<72 {assert due}
+            if frame>=120 && due {draws+=1}
+        }
+        assert draws==hz*10
+        assert wallpaper_due(mut pace,12000,true)
+        assert wallpaper_due(mut pace,12016,false)
+        assert pace.rate==60
+        assert wallpaper_due(mut pace,13200,false)
+        assert pace.rate==hz
+        assert !wallpaper_due(mut pace,13216,false)
+        assert wallpaper_due(mut pace,13232,true)
+        assert wallpaper_due(mut pace,17,false)
+        assert pace.rate==60
+    }
+}
+test "Wallpaper pacing leaves full mode alone and wakes on every camera path" {
+    let pace=WallpaperPace{}
+    for i in 0i64..120 {assert wallpaper_due(mut pace,17*i,false)}
+    assert !wallpaper_camera(Pan{},false,657,657)
+    assert wallpaper_camera(Pan{tx:1},false,128,128)
+    assert wallpaper_camera(Pan{ty:1},false,128,128)
+    assert wallpaper_camera(Pan{held:true},false,657,657)
+    assert wallpaper_camera(Pan{home_distance:1},false,128,128)
+    assert wallpaper_camera(Pan{},true,128,128)
+    assert wallpaper_camera(Pan{},false,657,640)
+}
+
+test "Wallpaper follows a jittery frame clock and skips missed slots" {
+    for hz in [2i64,12,15,30] {
+        let pace=WallpaperPace{enabled:true,hz:hz}
+        let draws=0i64
+        for frame in 0i64..720 {
+            let ms=frame*1000/60+if frame%3==0 {4i64} else {0}
+            if wallpaper_due(mut pace,ms,false) && frame>=120 {draws+=1}
+        }
+        assert draws==hz*10
+        assert wallpaper_due(mut pace,30000,false)
+        assert !wallpaper_due(mut pace,30016,false)
+        assert wallpaper_due(mut pace,30017,true)
+        assert wallpaper_due(mut pace,30018,false)
+    }
+}
+
+// The render thread alone may use a host-selected subset while moving.
+// Leave scheduling unchanged unless the host explicitly opted in. Never
+// request a CPU outside the thread's existing mask. Restore on release.
+struct WallpaperBurst {
+    home:[u64;16]=[0u64;16],fast:[u64;16]=[0u64;16]
+    active:bool=false,until:i64=0
+}
+priv fn wallpaper_mask(s:str)->u64 {
+    if s.len()==0 || s.len()>18 {return 0}
+    let mask=0u64
+    for i in 0u64..s.len() {
+        let ch=s.byte(i)
+        if ch<48 || ch>57 {return 0}
+        mask=10*mask+(ch-48).to_u64()
+    }
+    mask
+}
+fn wallpaper_cores(on:bool)->WallpaperBurst needs {std.sys.Env,Edge} {
+    let b=WallpaperBurst{}
+    if !on {return b}
+    let mask=wallpaper_mask(std.sys.Env.var("MINI_WORLD_INTERACTION_MASK") ?? "")
+    if mask!=0 && Edge.allowed(0,128,mut b.home)==0 {b.fast[0]=mask&b.home[0]}
+    b
+}
+fn wallpaper_burst(mut b:WallpaperBurst,ms:i64,input:bool) needs {Edge} {
+    if b.fast[0]==0 {return}
+    if input {b.until=ms+400}
+    if input && !b.active {
+        if Edge.schedule(0,128,b.fast)==0 {b.active=true}
+        else {b.fast[0]=0}
+    } else if b.active && ms>=b.until && Edge.schedule(0,128,b.home)==0 {
+        b.active=false
+    }
+}
+
+test "Wallpaper interaction CPU selection is explicit and fails open" {
+    assert wallpaper_mask("")==0 && wallpaper_mask("0")==0
+    assert wallpaper_mask("897")==0x381
+    assert wallpaper_mask("9-4")==0 && wallpaper_mask("-1")==0
+    assert wallpaper_mask("9999999999999999999")==0
+}

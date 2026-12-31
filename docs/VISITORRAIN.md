@@ -9,13 +9,13 @@ also brought umbrella sales and people sharing cover at the sign.
 
 | Rain at the Welcome sign | Dry comparison |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707156052600,2350,1408,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-sign-rain.webp"><img src="gallery/weather-vegas-sign-rain.gif" alt="Bright umbrellas move through the photo line at the Welcome sign" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707760864600,2350,1408,wx"><img src="gallery/weather-vegas-sign-dry.webp" alt="Queue on the same island a week later" width="100%"></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1707156052600,2350,1408,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-sign-rain.webp"><img src="gallery/weather-vegas-sign-rain.gif" alt="Bright umbrellas move through the photo line at the Welcome sign" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1707760864600,2350,1408,wx"><img src="gallery/weather-vegas-sign-dry.webp" alt="Queue on the same island a week later" width="100%"></a> |
 
 [Still of the Welcome sign](gallery/weather-vegas-sign-rain.webp)
 
 | Rain on Fremont Street | Dry comparison |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707156061200,-1540,-3212,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-fremont-rain.webp"><img src="gallery/weather-vegas-fremont-rain.gif" alt="Small colored umbrellas travel past the Fremont Street storefronts" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707760864600,-1540,-3212,wx"><img src="gallery/weather-vegas-fremont-dry.webp" alt="Same Fremont storefronts in dry conditions" width="100%"></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1707156061200,-1540,-3212,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-fremont-rain.webp"><img src="gallery/weather-vegas-fremont-rain.gif" alt="Small colored umbrellas travel past the Fremont Street storefronts" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1707760864600,-1540,-3212,wx"><img src="gallery/weather-vegas-fremont-dry.webp" alt="Same Fremont storefronts in dry conditions" width="100%"></a> |
 
 [Still of Fremont Street](gallery/weather-vegas-fremont-rain.webp)
 
@@ -24,8 +24,8 @@ comparisons use the same local clock one week later.
 
 | Camera | Monday, February 5 | Monday, February 12 |
 | --- | --- | --- |
-| [Photo island](WELCOME.md) · 2350, 1408 | [Join the line](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707156052600,2350,1408,wx) · [Watch the flash](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707156064600,2350,1408,wx) | [Dry morning](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707760864600,2350,1408,wx) |
-| [Fremont](NORTHWALK.md) · −1540, −3212 | [Follow the bright T shapes](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707156064600,-1540,-3212,wx) | [Dry morning](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707760864600,-1540,-3212,wx) |
+| [Photo island](WELCOME.md) · 2350, 1408 | [Join the line](https://xberenguer.github.io/mini-world-blood/#view=1707156052600,2350,1408,wx) · [Watch the flash](https://xberenguer.github.io/mini-world-blood/#view=1707156064600,2350,1408,wx) | [Dry morning](https://xberenguer.github.io/mini-world-blood/#view=1707760864600,2350,1408,wx) |
+| [Fremont](NORTHWALK.md) · −1540, −3212 | [Follow the bright T shapes](https://xberenguer.github.io/mini-world-blood/#view=1707156064600,-1540,-3212,wx) | [Dry morning](https://xberenguer.github.io/mini-world-blood/#view=1707760864600,-1540,-3212,wx) |
 
 The [Iowa Environmental Mesonet archive](https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=LAS&station=VGT&data=wxcodes&data=vsby&data=p01i&year1=2024&month1=02&day1=05&hour1=17&minute1=00&year2=2024&month2=02&day2=05&hour2=19&minute2=00&tz=UTC&format=onlycomma&report_type=3&report_type=4)
 records rain, mist and three miles of visibility at VGT at 9:53 a.m.

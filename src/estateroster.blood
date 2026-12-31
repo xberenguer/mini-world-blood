@@ -1,0 +1,289 @@
+namespace projector
+
+// A VHR1 row links an existing residual household to an additional
+// residential route. Slots are local to this edition. Vehicle, home,
+// person and registration keys never depend on this ordering.
+// One companion at a time. Reuse the enrolled household and its single booking.
+const ESTATE_BYTES:u64=768
+
+@derive(Copy,Eq)
+struct EstateEdition {
+    rows:u64=0,active:u64=0,drivers:u64=0,cars:i32=0,mass:i64=0,starts:i32=0,crc:u32=0
+}
+
+fn estate_edition(n:u64)->EstateEdition {
+    if n==46 {
+        return EstateEdition{rows:n,active:24,drivers:72,cars:83,mass:45635,starts:499,crc:0xf057a91e}
+    }
+    EstateEdition{}
+}
+
+priv fn estate_wire(size:u64)->EstateEdition {
+    if size==ESTATE_BYTES {estate_edition(46)} else {EstateEdition{}}
+}
+
+test "Gate pilot requires exactly one complete 46-home edition" {
+    let spec=estate_wire(768)
+    assert spec.rows==46 && spec.active==24 && spec.drivers==72 && spec.cars==83
+    assert spec.mass==45635 && spec.starts==499 && spec.crc==0xf057a91e
+    for size in [0u64,32,368,752,767,769,784,12352,12784,18128,20416] {
+        assert estate_wire(size)==EstateEdition{}
+    }
+}
+
+struct EstateRoster {
+    rank:Vec<i32>=Vec.filled(0,0i32)
+    slot:Vec<u16>=Vec.filled(0,0u16)
+    first:Vec<i32>=Vec.filled(0,0i32)
+}
+
+// Open addressing. No deletion. Compare the full rank on every hit.
+// Zero-length tables keep the parent path to a single fast return.
+@inline
+fn estate_slot(e:EstateRoster,rank:i32)->i32 {
+    let n=e.slot.len()
+    if n==0 || rank<COUNTY_ROAD_START || rank>=COUNTY_ROAD_END {return -1}
+    let at=(rank-COUNTY_ROAD_START).to_u64()%n
+    for j in 0u64..n {
+        let slot=e.slot[at].to_i32()-1
+        if slot<0 || slot.to_u64()>=e.rank.len() {return -1}
+        if e.rank[slot.to_u64()]==rank {return slot}
+        at=(at+1)%n
+    }
+    -1
+}
+
+fn estate_index(e:EstateRoster,rank:i32)->i32 {
+    if rank<190000 {return rank}
+    if rank<190064 {return -1}
+    if rank<COUNTY_ROAD_START {return rank-64}
+    let slot=estate_slot(e,rank)
+    if slot<0 { -1} else {COUNTY_ENROLLED+slot}
+}
+
+fn estate_household(e:EstateRoster,index:i32)->Household {
+    if index<COUNTY_ENROLLED {return home_family(index)}
+    let slot=(index-COUNTY_ENROLLED).to_u64()
+    if slot>=e.rank.len() {return Household{}}
+    household(e.rank[slot])
+}
+
+// A matched household may account for no more than one household's
+// demand. Retain fractional frontage without magnifying sparse samples.
+fn estate_mass(data:[u8],route:u64,count:i32)->i64 {
+    let raw=home_stock_milli(data,route)
+    if route<HOME_PAIRS {raw} else {std.num.min(raw,count.to_i64()*1000)}
+}
+
+fn estate_insert(mut e:EstateRoster,rank:i32)->bool {
+    let n=e.slot.len()
+    if n==0 || rank<COUNTY_ROAD_START || rank>=COUNTY_ROAD_END || e.rank.len()>=65535 {return false}
+    let at=(rank-COUNTY_ROAD_START).to_u64()%n
+    for j in 0u64..n {
+        let id=e.slot[at].to_u64()
+        if id==0 {
+            e.rank.push(rank)
+            e.slot[at]=e.rank.len().to_u16()
+            return true
+        }
+        if id>e.rank.len() || e.rank[id-1]==rank {return false}
+        at=(at+1)%n
+    }
+    false
+}
+
+test "Gate pilot preserves distinct owners on a wrapped collision and holds a full index" {
+    let e=EstateRoster{slot:Vec.filled(2,0u16)}
+    let k=COUNTY_ROAD_START+1
+    assert estate_insert(mut e,k) && estate_insert(mut e,k+2)
+    assert estate_slot(e,k)==0 && estate_slot(e,k+2)==1 && estate_slot(e,k+4)== -1
+    assert !estate_insert(mut e,k+2) && !estate_insert(mut e,k+4)
+    assert e.rank.len()==2
+}
+
+priv fn estate_owner(f:HomeFleet,rank:i32,group:i32,token:u32)->bool {
+    if rank<COUNTY_ROAD_START || rank>=COUNTY_ROAD_END || token==0 {return false}
+    let a=county_area(f.reg.areas,rank)
+    if a.token!=token || a.group!=group || (a.flags&3)!=1 {return false}
+    // VHE1 always has first claim. Test every personal car, including
+    // spares, before this home changes from the county to the local clock.
+    if f.errands.len()==ERRAND_FILE &&
+            (rank==rim_word(f.errands,40) || rank==rim_word(f.errands,104)) {return false}
+    let h=household(rank)
+    let n=county_car_count(h)
+    if h.drivers<1 || n<1 || n!=h.cars {return false}
+    for j in 0i32..n {
+        let key=county_car_key(h,j)
+        let c=county_day_driver(f,key)
+        if c.car!=key || c.home!=h.home {return false}
+        if j<h.drivers {
+            if c.claim!=.Primary || c.person!=household_person(h,j) {return false}
+        } else if c.claim!=.Spare {return false}
+    }
+    true
+}
+
+priv fn estate_decode(f:HomeFleet,d:[u8])->EstateRoster {
+    let spec=estate_wire(d.len())
+    if f.raw.len()!=ESTATE_FILE || spec.rows==0 || f.errands.len()!=ERRAND_FILE ||
+            county_day_first(f)!=COUNTY_ROAD_START || !county_home_valid(f,f.reg.areas) ||
+            f.reg.estate.rank.len()!=0 || std.hash.crc32c(d)!=spec.crc {return EstateRoster{}}
+    let header=[0x31524856u32,d.len().to_u32(),HOME_PACK_CRC,ESTATE_PACK_CRC,COUNTY_HOME_HASH,
+                spec.rows.to_u32(),16,(ESTATE_PAIRS-HOME_PAIRS).to_u32()]
+    for j in 0u64..8 {
+        if std.bytes.load_u32_le(d,4*j)!=header[j] {return EstateRoster{}}
+    }
+    let e=EstateRoster{first:Vec.filled(ESTATE_PAIRS-HOME_PAIRS+1,0i32),
+        slot:Vec.filled(128,0u16),
+        rank:Vec.with_capacity<i32>(spec.rows)}
+    let next=0u64
+    let active=0u64
+    let drivers=0u64
+    let cars=0i32
+    for route in HOME_PAIRS..ESTATE_PAIRS {
+        let prior=0i32
+        while next<spec.rows {
+            let off=32+next*16
+            if std.bytes.load_u32_le(d,off).to_u64()!=route {break}
+            let rank=rim_word(d,off+4)
+            let group=rim_word(d,off+8)
+            let token=std.bytes.load_u32_le(d,off+12)
+            if rank<=prior || !estate_owner(f,rank,group,token) ||
+                    !estate_insert(mut e,rank) {return EstateRoster{}}
+            let h=household(rank)
+            let n=county_car_count(h)
+            cars+=n
+            drivers+=std.num.min(n,h.drivers).to_u64()
+            prior=rank
+            next+=1
+        }
+        let j=route-HOME_PAIRS
+        e.first[j+1]=next.to_i32()
+        let count=e.first[j+1]-e.first[j]
+        if count>0 {active+=1}
+        if estate_mass(f.raw,route,count)<count.to_i64() {return EstateRoster{}}
+    }
+    if next!=spec.rows || active!=spec.active || drivers!=spec.drivers ||
+            cars!=spec.cars {return EstateRoster{}}
+    e
+}
+
+// Claim no household until the roster, clearance geometry, county
+// register, residual stock and existing priority errands all validate.
+fn estate_enrol(mut f:HomeFleet)->Vec<u8> needs {std.sys.Fs,std.sys.Stdio} {
+    let empty=Vec.filled(0,0u8)
+    if f.raw.len()!=ESTATE_FILE {return empty}
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("resident-homes.bin",ESTATE_BYTES)?}
+        catch {std.sys.IoError{..}=>return empty}
+    let bands=try {std.sys.Fs.read_regular_bounded_nofollow("resident-passage.bin",PASSAGE_SIZE)?}
+        catch {std.sys.IoError{..}=>return empty}
+    let old=f.cars.len()
+    let active=estate_attach(mut f,bytes.view_of(),bands.view_of())
+    if active<0 {std.sys.Stdio.eprintln("Skipping incompatible residential pilot")}
+    if active<=0 {return empty}
+    std.sys.Stdio.eprintln("Resident access | ${active} additional paths | ${f.reg.estate.rank.len()} existing households | ${f.cars.len()-old} driver schedules")
+    std.bytes.Bytes.into_vec(move bands)
+}
+
+// Shared by desktop and the local browser import. Verify both companions
+// and their common route slots before enrolling the first driver.
+fn estate_attach(mut f:HomeFleet,rows:[u8],bands:[u8])->i32 {
+    let e=estate_decode(f,rows)
+    if e.rank.len()!=46 || !passage_valid(bands) {return -1}
+    for i in 0u64..ESTATE_PAIRS-HOME_PAIRS {
+        if (e.first[i]<e.first[i+1])!=(basin_pair(bands,32+8*i+6)==2) {return 0}
+    }
+    let active=0i32
+    for i in HOME_PAIRS..ESTATE_PAIRS {
+        let first=e.first[i-HOME_PAIRS]
+        let last=e.first[i-HOME_PAIRS+1]
+        f.first_home[i+1]=COUNTY_ENROLLED+last
+        if first==last {continue}
+        active+=1
+        let count=last-first
+        let mass=estate_mass(f.raw,i,count)
+        let out=home_leg(f.raw,i,false)
+        let back=home_leg(f.raw,i,true)
+        let time=std.num.max(home_mark_time(f.raw,out.last),home_mark_time(f.raw,back.last))
+        let group=home_length_class(time)
+        for j in 0i32..count {
+            let h=household(e.rank[(first+j).to_u64()])
+            home_enrol_people(mut f,h,i,group,home_stock_weight(mass,j,count))
+        }
+    }
+    f.reg.estate=move e
+    active
+}
+
+test "Additional residential paths retain the original household IDs and reject duplicate enrolment" {
+    let e=EstateRoster{slot:Vec.filled(128,0u16)}
+    assert estate_index(e,189999)==189999 && estate_index(e,190000)== -1
+    assert estate_index(e,190063)== -1 && estate_index(e,190064)==190000
+    assert estate_index(e,COUNTY_ROAD_START-1)==COUNTY_ENROLLED-1
+    assert estate_index(e,COUNTY_ROAD_START)== -1
+    assert !estate_insert(mut e,190064) && !estate_insert(mut e,COUNTY_ROAD_END)
+    assert estate_insert(mut e,COUNTY_ROAD_START+11)
+    assert estate_insert(mut e,COUNTY_ROAD_START+2)
+    assert !estate_insert(mut e,COUNTY_ROAD_START+11)
+    assert estate_index(e,COUNTY_ROAD_START+11)==COUNTY_ENROLLED
+    assert estate_index(e,COUNTY_ROAD_START+2)==COUNTY_ENROLLED+1
+    assert estate_household(e,COUNTY_ENROLLED).id==household(COUNTY_ROAD_START+11).id
+    assert estate_household(e,COUNTY_ENROLLED+1).home==household(COUNTY_ROAD_START+2).home
+    assert estate_household(e,COUNTY_ENROLLED+2).id==0
+}
+
+// Guard both indexes, the unique registration and the driver's single
+// calendar. A route without an eligible household stays measurable.
+fn estate_check(f:HomeFleet)->bool needs {std.sys.Stdio,std.sys.Fs} {
+    try {
+        if std.sys.Fs.exists("resident-passage.bin")? != (f.raw.len()==ESTATE_FILE) {return false}
+        if std.sys.Fs.exists("resident-homes.bin")? != (f.raw.len()==ESTATE_FILE) {return false}
+    } catch {std.sys.IoError{..}=>return false}
+    if f.raw.len()!=ESTATE_FILE {return f.reg.estate.rank.len()==0}
+    let spec=estate_edition(f.reg.estate.rank.len())
+    if spec.rows==0 || !passage_valid(f.spacing.passage) || f.first_home.len()!=ESTATE_PAIRS+1 ||
+            f.cars.len()<spec.drivers || f.spacing.first.len()!=ESTATE_PAIRS+1 ||
+            county_day_first(f)!=COUNTY_ROAD_START {return false}
+    // Walk each expected driver exactly once, including across zero-length
+    // slices. A repeated ID cannot stand in for a missing vehicle.
+    let at=f.cars.len()-spec.drivers
+    let mass=0i64
+    let homes=0i32
+    let drivers=0i32
+    let available=0u64
+    let cars=0i32
+    for route in HOME_PAIRS..ESTATE_PAIRS {
+        let count=home_stock_count(f,route)
+        if count<0 || f.spacing.first[route].to_u64()!=at {return false}
+        if count>0 {available+=1}
+        for j in 0i32..count {
+            let s=home_stock_sample(f,route,j)
+            let h=s.h
+            let rank=(h.id-HOUSEHOLD_BASE)/16
+            if h.id==0 || s.weight<1 || s.weight>1000 ||
+                    estate_index(f.reg.estate,rank)!=f.first_home[route]+j ||
+                    home_stock(f,h.home)!=s || county_area(f.reg.areas,rank).token==0 {return false}
+            homes+=1
+            mass+=s.weight.to_i64()
+            for k in 0i32..county_car_count(h) {
+                let key=county_car_key(h,k)
+                let v=county_by_key(f.reg,key)
+                if v.key!=key || v.home!=h.home || v.holder!=h.id || v.road!=0 ||
+                        county_day_driver(f,key).claim!=.Held {return false}
+                cars+=1
+                if v.work!=.Household || v.duty>=0 || home_stock(f,key)!=s {return false}
+                if k<h.drivers {
+                    if at>=f.cars.len() || v.person!=household_person(h,k) {return false}
+                    let c=f.cars[at]
+                    if c.car!=key || c.route!=s.route || c.weight!=s.weight {return false}
+                    at+=1
+                    drivers+=1
+                }
+            }
+        }
+    }
+    if f.spacing.first[ESTATE_PAIRS].to_u64()!=at || at!=f.cars.len() || mass!=spec.mass {return false}
+    std.sys.Stdio.eprintln("Residential access review | ${available} of ${ESTATE_PAIRS-HOME_PAIRS} additional pairs assigned | ${homes} modeled households | ${cars} existing registrations | ${drivers} eligible drivers")
+    homes.to_u64()==spec.rows && drivers.to_u64()==spec.drivers &&
+        cars==spec.cars && available==spec.active
+}

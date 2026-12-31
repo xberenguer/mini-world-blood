@@ -4,7 +4,27 @@
 
 [Open the starting view](https://xberenguer.github.io/mini-world-blood/#view=1798437700000,560,350) · Press **H** or **Home** to make this move yourself. The clip slows the return down.
 
-[Open the city](https://xberenguer.github.io/mini-world-blood/). It starts on the central Strip at Las Vegas local time, even if your device is in another time zone.
+[Open the city](https://xberenguer.github.io/mini-world-blood/). It opens on the same illustrated Strip as the desktop, at Las Vegas local time. A [replay link](#replay-a-moment) can take you to a different place and time.
+
+## While the city loads
+
+A prerendered still of the illustrated Strip appears while the city loads.
+Traffic starts moving once the browser has verified the artwork and loaded
+the renderer and base map. On a warm start the browser can reuse cached
+files. It still checks the Strip before showing the first interactive frame.
+
+If the Strip download fails or the artwork fails verification, startup
+stops. Check your connection and reload the same link to retry. Keep the
+`#view=` fragment to reopen a replay at the same place and time. Optional
+lighting and map downloads can fail without replacing the illustrated Strip.
+
+## Neighborhood trips
+
+Select **Full map** and wait for the valley to load. Under **Help → Neighborhood trips**, choose all seven files from a matching local household simulation together. The browser checks each file and the surrounding roads before using them. If registration fails, the existing traffic continues. Reloading clears the selection. The website does not upload these files or supply the private trip data.
+
+The trips are estimates. Regional traffic and lighting data must both load. Additional district visits also require compatible city and district routes.
+
+## Controls
 
 | To | Use |
 | --- | --- |
@@ -27,7 +47,7 @@ Choose **Full map** on the toolbar and confirm with **Load map**. The [full map 
 
 To start somewhere else, open **Destinations → Mountains & Lake Mead** and choose a stop. Try [Calico Hills in the morning](https://xberenguer.github.io/mini-world-blood/#view=1798393056000,-14394,7460) or [Hemenway Harbor at noon](https://xberenguer.github.io/mini-world-blood/#view=1797364800000,25032,-9710). The city stays available while the map loads. The camera moves to the destination once all six files are ready. **Home** takes you back to the central Strip.
 
-The [original neighborhoods](INNERBLOCKS.md), [second survey](INNERGAPS.md) and [6,543 additional roofs](INNERDEPTH.md) share one 1.59 MB startup file. The [road survey](PAVEMENT.md) adds 0.56 MB and [open ground](GROUND.md) adds 1.60 MB. These downloads work in either map. Visit [Living Rose Street](https://xberenguer.github.io/mini-world-blood/#view=1798412115000,7122,3160) without requesting the regional atlas.
+The [original neighborhoods](INNERBLOCKS.md), [second survey](INNERGAPS.md) and [6,543 additional roofs](INNERDEPTH.md) share one 1.59 MB startup file. The [road survey](PAVEMENT.md) adds 0.56 MB and [open ground](GROUND.md) adds 1.60 MB. These layers add detail around the illustrated Strip. Visit [Living Rose Street](https://xberenguer.github.io/mini-world-blood/#view=1798412115000,7122,3160) without requesting the regional atlas.
 
 With [traffic and streetlights](REGIONALTRAFFIC.md), [outer buildings](RIMBLOCKS.md) and [roof colors](ROOFCOLORS.md), the region adds **293 MB** to the city download. The browser reserves about **1,435 MiB** of WebAssembly memory in total. If there is only room for the original building file, the viewer can still load traffic and streetlights. If memory is tighter, it can use just the six original layers. Browser overhead and textures use more. A slow connection, limited memory or an older browser can prevent loading. Normal startup and panning within the city do not request these files. An outer replay link also waits for your approval. You can cancel with Escape, the Cancel button or Home. The browser can keep the memory reservation until you refresh. Retrying reuses it.
 
@@ -91,7 +111,7 @@ Use [Earth, LA and I-15](world/WEATHER.md) to follow the same storm across scale
 
 [Open Fontainebleau on December 27, 2026 at 7:30 p.m.](https://xberenguer.github.io/mini-world-blood/#view=1798428600000,-368,-1243) The link sets the camera and starts the Las Vegas clock at that instant once the required map is ready. The clock then runs at normal speed. **Preview** shows the local date and year. You can move freely, step across midnight or set a time on the displayed date.
 
-Reload to replay the original moment. **Now** or **0** returns to live time at the same camera and removes the replay fragment. Moving around never rewrites the link. During a download, move the camera or use a clock control to cancel the pending replay. A failed map leaves the previous view usable.
+Reload to replay the original moment. **Now** or **0** returns to live time at the same camera and removes the replay fragment. Moving around never rewrites the link. During a download, move the camera or use a clock control to cancel the pending replay. If a map extension fails, you can keep exploring the loaded city.
 
 The fragment stores `#view=UTC_MILLISECONDS,PAN_X,PAN_Y`. Use decimal integers and a Las Vegas date in 2020–2099. The city spans −12486 to 7226 horizontally and −3328 to 4736 vertically. With the optional region those limits extend to −37888 through 25088 and −21504 through 19840. A link at −7110 can still use the earlier west map. Farther west, the viewer waits for a matching pair of western maps before moving the camera or starting the replay clock. Invalid links leave the normal startup unchanged. The browser sends no fragment to the server and saves no view preferences. Replays use simulated weather and the installed city model, so they cannot establish what happened on a particular date.
 
@@ -101,17 +121,17 @@ To see [Las Vegas Ballpark](AVIATORS.md) at the 2026 opener, use `#view=17746638
 
 The renderer, city, camera and clock are written in Blood. A worker runs the compiled WebAssembly. JavaScript delivers browser events, reads files you choose and presents the finished 2560 × 1664 frames. The desktop and browser can show the same frame given the same version, time, map, observations and simulation state.
 
-The illustrated edition loads [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira, map data © Google. The two desktop crops add about 3.7 MB. The [RTC timetable](../DATA.md#transit) adds 60 KB and supplies scheduled bus positions on covered dates. A fresh visit needs no file selections. For an unillustrated view, choose **? → Open the street survey** or [open it directly](https://xberenguer.github.io/mini-world-blood/?map=survey).
+Every [Las Vegas link](https://xberenguer.github.io/mini-world-blood/) uses [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira, map data © Google. The two required desktop crops total about 3.7 MB. No file selection is needed. The [RTC timetable](../DATA.md#transit) adds 60 KB and supplies scheduled bus positions on covered dates.
 
-Under **Sphere playback**, choose [Flushed](https://xberenguer.github.io/mini-world-blood/#view=1798437512000,0,0), [Crying](https://xberenguer.github.io/mini-world-blood/#view=1798437558000,0,0) or [BEPIS](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,0,0) to start a show. Choose the same title again to restart it. The two faces work offline with a prepared local build. The illustrated release loads the [ASCII edition](SPHERE.md#bepis) automatically, including in the street survey view. A verified local recording joins the cycle. Pick a [simulated design](SPHERE-SHOWS.md) for one visit. Venue hours and estimated crowds continue independently.
+Under **Sphere playback**, choose [Flushed](https://xberenguer.github.io/mini-world-blood/#view=1798437512000,0,0), [Crying](https://xberenguer.github.io/mini-world-blood/#view=1798437558000,0,0) or [BEPIS](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,0,0) to start a show. Choose the same title again to restart it. The two faces work offline with a prepared local build. The site loads the [ASCII edition](SPHERE.md#bepis) automatically. A verified local recording joins the cycle. Pick a [simulated design](SPHERE-SHOWS.md) for one visit. Venue hours and estimated crowds continue independently.
 
 The viewer simulates traffic on your device. [Live desktop reports](../DATA.md#live-inputs) can change the aircraft, bus positions and weather. Neither your saved camera nor your optional recordings are published. Open **?** to select your own matching `strip.png` and `margins.png` from [desktop preparation](../README.md#las-vegas). File selections last until reload. Use artwork you have permission to use.
 
-The Strip opens with about 23 MB of compressed map data, a 6 MB shadow layer and the program. Downtown adds about 39 MB. Exploring the outer valley adds about 53 MB. The optional [west valley](WEST.md) adds another 53 MB when you pan past the old Downtown boundary or choose North Las Vegas Airport, Springs Preserve, Lake Sahara or Spanish Trail.
+Alongside the Strip artwork, startup needs the program and about 23 MB of compressed map data. The optional sunlight download adds about 6 MB. Downtown adds about 39 MB. Exploring the outer valley adds about 53 MB. The optional [west valley](WEST.md) adds another 53 MB when you pan past the old Downtown boundary or choose North Las Vegas Airport, Springs Preserve, Lake Sahara or Spanish Trail.
 
 To continue into [Summerlin](SUMMERLIN.md), move left to the end of the west map, wait for the next 50 MB and keep going. You can also choose **Las Vegas Ballpark** or **Desert Shores** under **Destinations**. Neither western download is needed for the initial Strip view or the city tour. A current browser with WebAssembly SIMD and gzip decompression is required.
 
-The public survey casts shadows across the central Strip and outlying districts. The direction follows Las Vegas solar time. Direct sunlight fades toward sunset and stays off overnight. The illustrated edition applies the same [solar horizon](SHADOWS.md#what-moves-at-home) where the survey and artwork agree on open ground. The browser checks the shadow layer against each map as it arrives. A missing, slow, corrupt or outdated layer leaves the affected area on its original exposure.
+The [solar horizon](SHADOWS.md#what-moves-at-home) moves shadows across the outlying districts and the open ground where the survey and Strip artwork agree. Direct sunlight fades toward sunset and stays off overnight. The browser checks the lighting data against each map. If the light layer is unavailable, the city keeps its original exposure. [Travel farther west](#reaching-the-west-valley) requires matching sunlight data.
 
 ### Optional airport weather
 
@@ -127,28 +147,29 @@ Under **?**, the Sphere accepts a [local motion pack](SPHERE.md) up to 64 MiB. T
 
 The [first release](https://github.com/xberenguer/mini-world-blood/tree/da77ae6dca1bef66610c811ec9ecf9e1fe441442/web) includes the browser bridge, controls and Linux build instructions in source form. Development continues on [the browser branch](https://github.com/xberenguer/mini-world-blood/tree/codex/browser-city/web). Each release selects a full tested commit so a newer desktop branch does not change what visitors see until it has been checked.
 
-With Blood 0.0.22, Clang, LLD and Binaryen 133 on Linux, check out the desired browser revision and run these commands at the repository root.
+For an authorized local preview, see the [illustration requirements](#illustrated-edition) first. With Blood 0.0.22, Clang, LLD and Binaryen 133 on Linux, run these commands at the repository root. Keep both temporary directories outside Git.
 
 ```sh
-site=$(mktemp -d)
-web/build.sh "$site"
-web/maps.sh "$site"
+site=$(mktemp -d) &&
+plates=$(mktemp -d) &&
+web/build.sh "$site" &&
+web/maps.sh "$site" &&
+web/illustration.sh "$plates" &&
+web/edition.sh "$site" "$plates/strip.bin.gz" &&
 python3 -m http.server 8080 --bind 127.0.0.1 --directory "$site"
 ```
 
-Test a stationary scene, travel in both directions, the clock, map extensions, a narrow screen and a reload. For the [manual Pages release](https://github.com/xberenguer/mini-world-blood/actions/workflows/vegas-pages.yml), select main and provide the tested source revision in full.
+Test a stationary scene, travel in both directions, the clock, map extensions, a narrow screen and a reload. For the [manual Pages release](https://github.com/xberenguer/mini-world-blood/actions/workflows/vegas-pages.yml), select main, provide the tested source revision in full and require the approved City 1 layer. Check the first frame, replay links and gallery against that same illustrated release before publishing.
 
 ### Optional district roofs
 
-For 4,258 more building outlines around El Camino Road and Spanish Trail, choose this map step when building a fresh site. It requires Python 3 with its standard library, TLS certificates and the ordinary Linux build tools. No desktop image libraries are required.
+For 4,258 more building outlines around El Camino Road and Spanish Trail, prefix the `web/maps.sh` command above with `DISTRICT=1`. Keep the trailing `&&` so a failed step stops the preview. This map step needs Python 3 with its standard library, TLS certificates and the ordinary Linux build tools. Continue with the same Strip preparation.
 
 ```sh
-site=$(mktemp -d)
-web/build.sh "$site"
 DISTRICT=1 web/maps.sh "$site"
 ```
 
-For a Pages release, run the **Las Vegas browser release** workflow on main. Supply the tested full revision and enable **Include the verified El Camino and Spanish Trail district survey**. The district option works with either the illustrated or survey center. Older revisions without the district build fail that option before publication. Leave it off for the original survey. Matching layers enable [Echo Trail and Paul Meyer](SPRINGPARKS.md).
+For a Pages release, run the **Las Vegas browser release** workflow on main. Supply the tested full revision and enable **Include the verified El Camino and Spanish Trail district survey**. This changes the district outlines and keeps the illustrated Strip. Older revisions without the district build fail that option before publication. Matching layers enable [Echo Trail and Paul Meyer](SPRINGPARKS.md).
 
 Only this opt-in step retrieves the extra [Microsoft outlines and USDA NAIP exports](NEVADAROOFS.md#optional-aerial-comparison). It checks all lengths and SHA-256 digests, including the dated Nevada extract and the one ZIP member. [Shared Blood code](../web/build/district.blood.in) prepares the district and bakes the same layers used on desktop. Both the [ordinary](../web/build/survey.sha256) and [district](../web/build/district.sha256) manifests cover all six maps, including the paired v2 west and Summerlin layers. The district manifest also covers the intermediate geometry. An unexpected source or bake stops packaging. Generate a complete set in a fresh directory for each release.
 
@@ -217,7 +238,7 @@ To test early cancellation, delay `north.bin.gz` and open [Desert Shores](https:
 
 ### Illustrated edition
 
-The normal commands above build the survey alone. The optional **illustrated** release is for the authorized project site. Rights to the original illustration remain with its creator. Get permission before distributing a separate copy. Keep the original, cropped images, generated layers, local schedules, observations and recordings out of Git.
+The authorized project site requires the illustrated Strip. The street and building survey supplies the surrounding map. Never publish the intermediate survey build or use it for public Strip previews. Rights to the original illustration remain with its creator. Get permission before distributing a separate copy. Keep the original, cropped images, generated layers, local schedules, observations and recordings out of Git.
 
 The [headless Blood builder](../web/build/illustration.blood.in) uses the same Linux image reader that produced the reference desktop plates. For a local check, on Linux ARM64 with Blood 0.0.22, GDK Pixbuf 2.44.8, GTK 4.24.1 and Glycin 2.2.6, run the following after preparing the survey. The source JPEG and RTC archive have fixed digests. To work offline, set `CITY_SOURCE` and `RTC_ARCHIVE` to absolute paths to the matching files.
 
@@ -229,7 +250,7 @@ web/edition.sh "$site" "$plates/strip.bin.gz"
 
 The builder fits a 1479 × 832 panorama, reads its centre and packs the 99 west and 100 east columns with the overlap required by the desktop. The release ships only the two 1280 × 832 RGBA planes together and a timetable regenerated from the official RTC feed. If the source changes, review the new geometry, service dates and credits before updating digests. A failed build leaves the previous deployment live.
 
-The browser checks sizes and digests independently. A missing, late or changed illustration leaves the street survey available. A rejected timetable leaves the ordinary bus model available. Check the illustrated launch and the survey link, then apply a local pair and reload. Compare the first stationary view and an airport jump with live reports disabled on the same revision, map, Las Vegas clock and camera.
+Check a fresh visit, a cached reload and a [weather replay](https://xberenguer.github.io/mini-world-blood/#view=1707170160000,384,302,wx). Delay `strip.bin.gz` beyond the optional downloads and confirm the preview stays in place. Block the file or change one byte. The viewer must report the failure and stop before the first interactive frame. Restore the file and retry the same URL. Verify the illustrated Strip at Home and compare the airport with the desktop at the same clock and camera. A rejected timetable should leave the ordinary bus model available.
 
 ## Map and lighting credits
 
@@ -306,7 +327,7 @@ The browser and native renderer agreed on all 195,952,640 output pixels across 4
 
 The public map reached the outer valley and accepted a clock step in seven additional browser runs. Those runs covered an absent, truncated, corrupt or stalled shadow file and a valid file with an outdated checksum for each of the three map layers. Browser checks also covered both pan directions, an explicit tour and manual stop, dragging, time holds, the Las Vegas clock, reload and phone layouts.
 
-Future checks should compare the public map on either side of the centre crop at the same instant, then measure drawing costs on low-memory devices. Keep the optional original artwork, observations and local playback files out of the public release.
+Future checks should compare the public map on either side of the centre crop at the same instant, then measure drawing costs on low-memory devices. Keep the original source image, personal observations and local playback files out of the public release.
 
 ### Panning through daylight
 
