@@ -1,0 +1,67 @@
+namespace projector
+
+// Pacific civil dates only. The clock, sunset and UTC offset cannot move
+// a booking once the day has begun. Month 13 denotes next January.
+priv fn pool_month_day(year:i32,month:i32)->i32 {
+    let first=[0i32,31,59,90,120,151,181,212,243,273,304,334,365]
+    let jan=vegas_january(year)
+    let leap=if month>2 {vegas_january(year+1)-jan-365} else {0}
+    jan+first[(month-1).to_u64()]+leap
+}
+
+priv fn pool_visit_date(t:VegasTime)->i32 {
+    pool_month_day(t.year,t.month)+t.day-1
+}
+
+// Estimated weekday rounds. Slot zero is Monday. Skip the project's
+// holiday dates without moving a missed round onto someone else's day.
+// Route habit plus 0-12 minutes of daily variation, earlier in summer.
+fn pool_work_start(route:i32,t:VegasTime)->i32 {
+    if route<0 || t.weekday!=route%5+1 || holiday(t) {return -1}
+    let lag=match t.month {6|7|8|9=>0i32,11|12|1|2=>20,_=>10}
+    420+lag+grain(route,7249)%49+grain(route,pool_visit_date(t))%13
+}
+
+// Supply is an optional first stop only when the caller has a mapped,
+// open trade counter. NPT Las Vegas business hours 06:30-15:00 weekdays.
+// https://www.nptpool.com/showrooms/stores/npt-las-vegas/
+// Dwell estimates only. Keep positive house keys stable when a different
+// stop is skipped. A duration alone never authorizes a trip or a pickup.
+fn pool_stop_minutes(route:i32,stop:i32,t:VegasTime)->i32 {
+    let usual=grain(route,stop)
+    let today=grain(usual,pool_visit_date(t))
+    if stop==0 {return 12+usual%5+today%5}
+    12+usual%16+today%9
+}
+
+// The caller supplies a professional account key with the route weekday
+// in id%5 (e.g. 5*customer + route%5). A negative key has no assignment.
+// 0 ordinary, 1 visit this Monday-Sunday week, 2 visit today, all day.
+// Weekly service through winter is documented locally.
+// https://thelasvegaspoolservice.com/services/weekly-pool-cleaning/
+// The Nov-Feb fortnightly share (estimated 20%) has two opposite phases.
+// Neither coverage nor individual appointments are observed customer data.
+fn pool_maintenance(id:i32,t:VegasTime)->i32 {
+    if id<0 {return 0}
+    let first=pool_month_day(t.year,t.month)
+    let monday=first+t.day-1-(t.weekday+6)%7
+    let due=monday+id%5
+    // Use the assigned date even when this week crosses a month or year.
+    let y=t.year
+    let m=t.month
+    if due<first {
+        m-=1
+        if m==0 {y-=1;m=12}
+    } else if due>=pool_month_day(y,m+1) {
+        m+=1
+        if m==13 {y+=1;m=1}
+    }
+    let job=VegasTime{year:y,month:m,day:due-pool_month_day(y,m)+1,weekday:id%5+1}
+    if holiday(job) {return 0}
+    if m>=11 || m<=2 {
+        let phase=grain(id,7253)%10
+        // 1970-01-05 was Monday. Never restart parity in January.
+        if phase<2 && ((monday+10)/7)%2!=phase {return 0}
+    }
+    if t.weekday==job.weekday {2} else {1}
+}

@@ -1,0 +1,131 @@
+namespace projector
+
+priv fn earl_fixture(site:i32,now:i64)->i32 {earl_load(site,now,vegas_date(now))}
+
+test "Earl calendar covers one CCSD elementary year with five non-pupil workdays" {
+    // 19 UTC is 11 or 12 Pacific, avoiding DST and local date boundaries.
+    let days=[0i32;12]
+    let staff=0i32
+    for j in 0i64..365 {
+        let now=1785610800000i64+86400000*j
+        let t=vegas_date(now)
+        let load=earl_load(1,now,t)
+        let date=t.year*10000+100*t.month+t.day
+        if t.weekday==0 || t.weekday==6 {assert load==0}
+        if date==20260921 || date==20261012 || date==20261103 || date==20270104 || date==20270329 {
+            assert load>0 && load<100
+            staff+=1
+        } else if load>0 {
+            assert load>=140 && date>=20260810 && date<=20270520
+            days[(t.month-1).to_u64()]+=1
+        }
+    }
+    let regular=[18i32,19,16,22,14,0,0,16,20,20,16,14]
+    for i in 0u64..12 {assert days[i]==regular[i]}
+    assert staff==5
+    for date in [20260807i32,20260907,20261030,20261111,20261125,20261126,20261127,
+            20261221,20261231,20270101,20270118,20270215,20270315,20270319,20270326,20270521,20280105] {
+        assert earl_session(date,3)==0
+    }
+    assert earl_session(20260810,1)==2 && earl_session(20270520,4)==2
+}
+
+test "Earl winter break and staff Monday precede the Tuesday bell and pickup" {
+    let first=1799136000000i64 // Jan 5 2027, midnight PST
+    let prior=first-86400000
+    let noon=earl_fixture(1,first+720*60000)
+    assert noon>=140 && earl_fixture(1,first+405*60000)==0
+    assert earl_fixture(1,1799169000000)>noon // 09:10
+    assert earl_fixture(1,1799191560000)>noon // 15:26
+    assert earl_fixture(1,first+1020*60000)==0
+    let training=earl_fixture(1,prior+720*60000)
+    assert training>0 && training<noon
+    assert earl_fixture(1,prior+550*60000)==training
+    assert earl_fixture(1,prior+926*60000)==training
+    for d in [ -5i64,-4,-3,-2,13] {assert earl_fixture(1,first+d*86400000+550*60000)==0}
+    assert earl_fixture(1,first+6*86400000+720*60000)>=140
+}
+
+test "Earl parish separates the dated Solemnity from normal services and office use" {
+    let jan=1798790400000i64 // Jan 1 2027, midnight PST
+    assert earl_fixture(2,1798821000000)>90
+    assert earl_fixture(2,jan+720*60000)==0
+    // The evening Mass is already Jan 2 in UTC. No repeat the next Friday.
+    let eve=1798857000000i64
+    let special=earl_fixture(2,eve)
+    assert special>120 && earl_fixture(2,eve+7*86400000)==0
+    assert earl_fixture(2,eve+100*60000)==0
+    let sat=jan+86400000
+    assert earl_fixture(2,sat+510*60000)>30
+    assert earl_fixture(2,sat+960*60000)>110
+    let mon=jan+3*86400000
+    let office=earl_fixture(2,mon+800*60000)
+    assert office>0 && office<20 && earl_fixture(2,mon+630*60000)>office
+    assert earl_fixture(2,mon+3*86400000+800*60000)==0
+    assert earl_fixture(2,eve)==special
+}
+
+test "Earl parish has five distinct Sunday waves in Pacific standard and daylight time" {
+    for second in [1793554200000i64,1798997400000,1805041800000] {
+        let t=vegas_date(second)
+        assert t.weekday==0 && t.hour==9 && t.minute==30
+        for i in 0i64..5 {
+            let bell=second+(i-1)*7200000
+            let high=earl_fixture(2,bell)
+            assert high>=145 && high<200
+            assert earl_fixture(2,bell-900000)<high
+            assert earl_fixture(2,bell+5400000)<25
+        }
+        assert earl_fixture(2,second+30000000)==0
+    }
+}
+
+test "Earl independent home loads stay continuous through local midnight and DST" {
+    let jan=1798790400000i64
+    for s in 3i32..6 {
+        let home=earl_fixture(s,jan)
+        assert earl_fixture(s,jan-1)==home
+        assert earl_fixture(s,1793521800000)==earl_fixture(s,1793525400000)
+        assert earl_fixture(s,1805018399999)==earl_fixture(s,1805018400000)
+        let work=earl_fixture(s,jan+4*86400000+720*60000)
+        assert work<earl_fixture(s,jan+720*60000)
+        assert work<earl_fixture(s,jan+2*86400000+720*60000)
+        assert work<home && earl_fixture(s,jan)==home
+    }
+    assert earl_fixture(3,jan)!=earl_fixture(4,jan) && earl_fixture(4,jan)!=earl_fixture(5,jan)
+    assert earl_fixture(0,jan)==0 && earl_fixture(7,jan)==0
+}
+
+test "Earl loads stay bounded and gradual through a holiday, Sunday, training and classes" {
+    for midnight in [1798790400000i64,1798963200000,1799049600000,1799136000000] {
+        let t=vegas_date(midnight)
+        let prior=[0i32;7]
+        for minute in 0i32..1440 {
+            t.hour=minute/60
+            t.minute=minute%60
+            let now=midnight+minute.to_i64()*60000
+            for site in 1i32..7 {
+                let load=earl_load(site,now,t)
+                assert load>=0 && load<=256
+                if site==6 {assert load==0}
+                let k=site.to_u64()
+                if minute>0 {assert std.i32.abs(load-prior[k])<=15}
+                prior[k]=load
+            }
+        }
+    }
+}
+
+test "Earl weekday offsets survive a seek and vary without a shared turnover minute" {
+    let start=1799136000000i64 // Jan 5 and 6 have the same weekly programming.
+    for site in 1i32..6 {
+        let varied=false
+        for m in [510i64,540,720,980,1100] {
+            let sample=start+m*60000+37819
+            let before=earl_fixture(site,sample)
+            if earl_fixture(site,sample+86400000)!=before {varied=true}
+            assert earl_fixture(site,sample)==before
+        }
+        assert varied
+    }
+}

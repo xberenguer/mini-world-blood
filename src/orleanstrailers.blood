@@ -1,0 +1,99 @@
+namespace projector
+
+// East apron of Orleans Arena, inside OSM way 27504105 (OpenStreetMap
+// contributors, ODbL). Metres east/north from orleans_origin, body
+// length in decimetres, finish. Approximate the observed parked pattern.
+// No dated booking, operator, tractor movement or extra event inventory.
+const ORLEANS_TRAILERS:[(i32,i32,i32,i32);28]=[
+    // Inner diagonal, then outer diagonal. Keep the wide gaps.
+    (178,736,157,0),(180,715,159,1),(176,687,118,4),(179,684,157,3),
+    (177,677,150,2),(175,670,150,4),(176,664,154,3),(175,657,159,3),
+    (177,651,145,4),(180,639,139,2),(176,611,125,4),
+    (210,731,142,1),(211,718,162,1),(212,708,159,2),(208,692,131,0),
+    (212,675,161,2),(211,661,163,3),(214,625,142,1),(212,602,154,1),
+    // Two short north-facing ranks above W Tompkins.
+    (175,572,129,4),(180,572,128,4),(193,571,107,2),(201,570,83,3),
+    (164,553,117,3),(174,554,75,0),(183,553,90,4),(188,552,98,4),(203,553,118,2)
+]
+
+// The north row is outside the hotel and sign bounds. A separate
+// registration prevents either of those patches authorizing a new lot.
+fn orleans_trailer_visible(p:Pan)->bool {
+    p.extended && south_overlap(p,376,1126,436,1175)
+}
+
+@overflow(wrap)
+fn orleans_trailer_stamp(night:[u32])->u64 {
+    if night.len()!=SOUTH_SIZE {return 0}
+    let h=14695981039346656037u64
+    for a in [(376i32,1133i32),(386,1128),(397,1148),(422,1171)] {
+        for y in a.1..a.1+4 {
+            for x in a.0..a.0+4 {
+                h=(h^(night[(y*MAP_W+x-MAP_LEFT).to_u64()]&0xffffff).to_u64())*1099511628211
+            }
+        }
+    }
+    h
+}
+
+// Only four finishes turn over per Vegas date. The geometry, open
+// aisle and count stay fixed. Dull enamel has no emissive component.
+priv fn orleans_trailer_finish(i:i32,day:i32,sky:SkyBands)->u32 {
+    let b=ORLEANS_TRAILERS[i.to_u64()]
+    let paint=match b.3 {
+        0=>0x525860u32,1=>0x747b81,2=>0xa6a6a2,3=>0xc2c1b8,_=>0xd5d4c9
+    }
+    let shift=(day+3*i)/7
+    let hue=if (shift&1)==0 {paint} else {twilight(0x8b8881,paint,55)}
+    sun_pixel(hue,twilight(hue,0x10131b,28),sky)
+}
+
+// Intersect a world half-sample with the top and visible walls of a
+// raised box. Increasing height moves the inverse ray southwest. For
+// the diagonal set, use the sum and difference axes rotated by 45 deg.
+// Dimensions in metres are estimates. Zero misses, one is the skirt.
+priv fn orleans_trailer_face(pin:MapPin,x:i32,y:i32,half:f64,diagonal:bool)->i32 {
+    let q=site_base(pin,x,y)
+    if diagonal {
+        let along=(q.x+q.y)*0.70710678
+        let across=(q.x-q.y)*0.70710678
+        let h=std.f64.min(3.75,std.f64.min((along+half)/1.01848,(1.26-across)/0.01742))
+        if h<0.42 || along-1.01848*h>half || across+0.01742*h< -1.26 {return 0}
+        if h<3.75 {return if h<1.15 {1} else {2}}
+        return if along-1.01848*h>half-0.85 {3} else {4}
+    }
+    let h=std.f64.min(3.35,std.f64.min((q.y+half)/0.732483,(q.x+1.23)/0.70785))
+    if h<0.42 || q.y-0.732483*h>half || q.x-0.70785*h>1.23 {return 0}
+    if h<3.35 {return if h<1.15 {1} else {2}}
+    if q.y-0.732483*h>half-0.85 {3} else {4}
+}
+
+priv fn orleans_trailer_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,day:i32,level:i32) {
+    if !orleans_trailer_visible(p) || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let origin=orleans_origin()
+    let sky=sky_bands(level)
+    for i in 0i32..28 {
+        let b=ORLEANS_TRAILERS[i.to_u64()]
+        let pin=site_point(origin,b.0.to_f64(),b.1.to_f64(),0.0)
+        let cx=pin.x.to_i32()
+        let cy=pin.y.to_i32()
+        let r=if i<19 {2i32} else {5}
+        if cx+r<p.x || cx-r>=p.x+2560 || cy+6<p.y || cy-8>=p.y+1664 {continue}
+        let roof=orleans_trailer_finish(i,day,sky)
+        let face=[0u32,ink_tone(roof,106),ink_tone(roof,171),ink_tone(roof,220),roof]
+        let half=b.2.to_f64()*0.05
+        for y in cy-8..=cy+6 {
+            for x in cx-r..=cx+r {
+                let k=orleans_trailer_face(pin,x,y,half,i<19)
+                if k>0 {hotel_dot(mut pix,mut keys,mut tiles,x-p.x,y-p.y,face[k.to_u64()],256)}
+            }
+        }
+    }
+}
+
+fn orleans_trailers(mut pix:[u32],mut keys:[u64],mut tiles:u64,registered:bool,
+        p:Pan,now:i64,t:VegasTime,level:i32) {
+    if !orleans_trailer_visible(p) || !registered {return}
+    let day=life_day(now,t)
+    orleans_trailer_draw(mut pix,mut keys,mut tiles,p,day,level)
+}

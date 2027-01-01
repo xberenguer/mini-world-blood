@@ -1,0 +1,110 @@
+namespace projector
+
+// Tropicana and Reno. Sample once per site at the selected Vegas time.
+// All loads, arrival spreads, dwell times and departures are estimates.
+// Keep the four local minute anchors fixed while sampling in milliseconds.
+priv fn earl_span(ms:i32,start:i32,full:i32,leave:i32,end:i32)->i32 {
+    if ms<=start*60000 || ms>=end*60000 {return 0}
+    if ms<full*60000 {return lamp_fade(ms-start*60000,(full-start)*60000)}
+    if ms>leave*60000 {return lamp_fade(end*60000-ms,(end-leave)*60000)}
+    256
+}
+
+// CCSD 2026-27 elementary calendar, including the Oct 12 conferences.
+// https://resources.finalsite.net/images/v1767641305/ccsdnet/ano6uzxheee9tby6g8ta/2026-2027-school-calendar-students-updated-final.pdf
+// https://www.ccsd.net/article/3670051  (Dec 17, 2026)
+// Zero outside this term. Contingency days remain unused. Development
+// and conferences have a staff estimate only, with no normal pupil peaks.
+priv fn earl_session(date:i32,weekday:i32)->i32 {
+    if weekday<1 || weekday>5 || date<20260810 || date>20270520 ||
+        (date>=20261221 && date<=20270101) || (date>=20270315 && date<=20270319) {return 0}
+    match date {
+        20260907|20261030|20261111|20261125|20261126|20261127|20270118|20270215|20270326=>0,
+        20260921|20261012|20261103|20270104|20270329=>1,
+        _=>2,
+    }
+}
+
+// https://marionearl.com/  (Jan 1, 2027)
+// Office 08:00–16:15, campus 08:50, bell 09:10, classes 09:15–15:26.
+// Model overlapping staff stays around office hours. Short visits need
+// only a fraction of the lot. No assumption of parking in the drop zones.
+priv fn earl_school(ms:i32,kind:i32,seed:i32)->i32 {
+    if kind==0 {return 0}
+    let early=seed%13
+    let late=seed/13%17
+    let staff=earl_span(ms,451+early,488+early,946+late,991+late)
+    let shift=earl_span(ms,482+late,526+late,926+early,965+early)
+    if kind==1 {return (staff*(48+seed%12)+shift*35+128)/256}
+    let drop=earl_span(ms,530,546+seed%5,555,567)
+    let pickup=earl_span(ms,903+seed%6,924,930,951+seed%7)
+    (staff*(73+seed%13)+shift*71+drop*25+pickup*41+128)/256
+}
+
+// Each service has a separate approach and return. The published time
+// is a start only. Stagger the first arrivals and the clearing tail.
+priv fn earl_mass(ms:i32,bell:i32,level:i32,seed:i32)->i32 {
+    let age=ms-bell*60000
+    if age<= -1800000 || age>=5760000 {return 0}
+    let v=grain(seed,bell)
+    let usual=earl_span(age, -30+v%7,0,44+v%8,79+v%9)
+    let later=earl_span(age, -14,4,57+v%6,89+v%8)
+    ((3*usual+later)*(level+v%11)+512)/1024
+}
+
+// https://www.ctklv.org/  (Jan 1, 2027, current weekly Mass and office hours)
+// https://www.ctklv.org/outreach-ministry  (conservative shared pantry window)
+// The 18:30 bilingual Solemnity is dated. Neither the office closure nor
+// the normal Friday morning Mass creates a second morning arrival.
+priv fn earl_parish(ms:i32,date:i32,day:i32,seed:i32)->i32 {
+    if date==20270101 {
+        return earl_mass(ms,510,99,seed)+earl_mass(ms,1110,131,seed)
+    }
+    let load=0i32
+    if day!=4 && day!=5 {
+        load=(earl_span(ms,480,504,931,960)*(9+seed%5)+128)/256
+        if day>=1 && day<=3 {load+=(earl_span(ms,600,615,675,690)*10+128)/256}
+    }
+    if day==0 {
+        for start in [450i32,570,690,810,930] {
+            load+=earl_mass(ms,start,157,seed)
+        }
+    } else {
+        load+=earl_mass(ms,510,35,seed)
+        if day==6 {load+=earl_mass(ms,960,123,seed)}
+    }
+    load
+}
+
+// The private aisles are independent of school or parish spillover.
+// Departures, shorter errands and returns vary by site and local date.
+// A fixed overnight level per site avoids reseeding at midnight or
+// either Pacific clock change. Holiday is the game's residential proxy.
+priv fn earl_homes(site:i32,ms:i32,t:VegasTime,seed:i32)->i32 {
+    let night=match site {3=>198i32,4=>190, _=>183}
+    if ms<=300*60000 || ms>=1390*60000 {return night}
+    let rest=t.weekday==0 || t.weekday==6 || holiday(t)
+    let a=seed%31
+    let b=seed/31%41
+    let work=if rest {earl_span(ms,461+a,641+b,870+a,1150+b)}
+        else {earl_span(ms,306+a,535+b,901+a,1174+b)}
+    let errands=earl_span(ms,542+b,695+a,742+b,906+a)
+    let evening=earl_span(ms,1020+a,1126+b,1195+a,1347+b)
+    let scale=(if rest {24i32} else {65})+seed%13
+    night-(work*scale+errands*(if rest {22i32} else {13})+evening*(12+seed%9)+128)/256
+}
+
+// 1 Earl, 2 Christ the King, 3 Casa Mesa, 4 Tower, 5 residential edge.
+// Site 6 is reserved. No separate school overflow authorization verified.
+fn earl_load(site:i32,now:i64,t:VegasTime)->i32 {
+    if site<1 || site>5 {return 0}
+    let ms=minute_ms(t,now).to_i32()
+    let date=t.year*10000+t.month*100+t.day
+    let seed=grain(date,1550+site)
+    let value=match site {
+        1=>earl_school(ms,earl_session(date,t.weekday),seed),
+        2=>earl_parish(ms,date,t.weekday,seed),
+        _=>earl_homes(site,ms,t,seed),
+    }
+    std.num.clamp(value,0,256)
+}

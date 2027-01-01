@@ -1,0 +1,95 @@
+namespace projector
+
+// Site IDs 1–6 identify the school, Catholic parish, Casa Mesa, Tower,
+// west private aisle and St John. Bay identity is independent of time.
+// Negative counts in the runs reserve spaces under a carport.
+@derive(Copy,Eq)
+struct Stall {
+    x:i32,y:i32,axis:i32,number:i32,site:i32,seed:i32
+    covered:bool,near:bool,far:bool
+}
+
+fn stall_tap(a:i32,b:i32,j:i32,n:i32)->i32 {
+    let d=std.num.max(1,n-1)
+    (a*(d-j)+b*j+128*d)/(256*d)
+}
+
+fn stall_at(site:i32,r:u64,j:i32)->Stall {
+    let base=r*9
+    let count=STALL_RUNS[base+5]
+    let n=if count<0 { -count} else {count}
+    let number=STALL_RUNS[base+6]+j
+    let mask=1i32<<j
+    Stall{x:stall_tap(STALL_RUNS[base],STALL_RUNS[base+2],j,n)-1024,
+        y:stall_tap(STALL_RUNS[base+1],STALL_RUNS[base+3],j,n),
+        axis:STALL_RUNS[base+4],number:number,site:site,
+        seed:grain(8091+site,number+73),covered:count<0,
+        near:(STALL_RUNS[base+7]&mask)!=0,far:(STALL_RUNS[base+8]&mask)!=0}
+}
+
+// Co-prime stride across the measured capacity. Resolve the preference
+// once per bay. Capacity includes the covered bays even in a night view.
+fn stall_rank(site:i32,number:i32)->i32 {
+    // The user's weekday reference clusters parked cars by Panos Hall
+    // and the north entrance. Interleave those open runs before using
+    // distant aisles. Both strides are coprime to their group sizes.
+    if site==6 {
+        if number>=137 && number<176 {return (number-137)*17%46}
+        if number>=39 && number<46 {return (number*17)%46}
+        let closed=if number>=176 {46i32} else if number>=46 {7} else {0}
+        return 46+(number-closed)*97%219
+    }
+    (number*97+site*31+3)%STALL_COUNT[(site-1).to_u64()]
+}
+fn stall_fill(b:Stall,load:i32)->i32 {
+    let total=STALL_COUNT[(b.site-1).to_u64()]
+    let rank=stall_rank(b.site,b.number)
+    std.num.clamp(load*total-256*rank,0,256)
+}
+fn stall_capacity(site:i32,load:i32)->i32 {
+    if site<1 || site>6 {return 0}
+    (std.num.clamp(load,0,256)*STALL_COUNT[(site-1).to_u64()]+127)/256
+}
+
+priv fn stall_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,sky:SkyBands,
+        b:Stall,alpha:i32) {
+    let x=b.x-p.x
+    let y=b.y-p.y
+    if b.covered || alpha<=0 || x< -1 || y< -1 || x>2560 || y>1664 {return}
+    let tone=car_roof(b.seed%10000,256)
+    let body=sun_pixel(tone,twilight(tone,0x10131a,25),sky)
+    let side=if b.seed%2==1 {1i32} else { -1}
+    hotel_dot(mut pix,mut keys,mut tiles,x,y,body,(alpha*7/8).to_u32())
+    for d in [ -1i32,1] {
+        if (d<0 && !b.near) || (d>0 && !b.far) {continue}
+        let u=if b.axis==2 {0i32} else {d}
+        let v=if b.axis==2 {d} else {d*b.axis}
+        let enamel=if d==side {ink_tone(body,88)} else {ink_tone(body,194)}
+        hotel_dot(mut pix,mut keys,mut tiles,x+u,y+v,enamel,(alpha*3/4).to_u32())
+    }
+}
+
+fn earl_visible(p:Pan)->bool {
+    p.valley && p.x>= -3350 && p.x<= -294 && p.y>=2010 && p.y<=4060
+}
+fn earl_parking(mut pix:[u32],mut keys:[u64],mut tiles:u64,
+        p:Pan,t:VegasTime,now:i64,level:i32) {
+    if !earl_visible(p) || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let sky=sky_bands(level)
+    for site in 1i32..=5 {
+        let load=earl_load(site,now,t)
+        if load<=0 {continue}
+        let id=site.to_u64()
+        let first=STALL_HEAD[id-1].to_u64()
+        let last=STALL_HEAD[id].to_u64()
+        for r in first..last {
+            let count=STALL_RUNS[r*9+5]
+            // Do not draw on top of the actual carport.
+            if count<0 {continue}
+            for j in 0i32..count {
+                let b=stall_at(site,r,j)
+                stall_draw(mut pix,mut keys,mut tiles,p,sky,b,stall_fill(b,load))
+            }
+        }
+    }
+}

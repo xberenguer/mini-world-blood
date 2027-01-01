@@ -1,0 +1,85 @@
+namespace projector
+
+// Observer-reported sharing, modeled only at the September 2026 festival.
+// The parish publishes hours, not a traffic plan. Keep the recurring
+// service, Winterfest and the departure tail out of this estimate.
+fn greek_control(now:i64,t:VegasTime)->i32 {
+    if now<1790373600000 || now>=1790571600000 || t.year!=2026 ||
+            t.month!=9 || t.day<25 || t.day>27 {return 0}
+    let a=greek_activity(now,t)
+    if !a.festival_open || a.shuttle==0 {return 0}
+    // The meal peaks in greek_activity drive the busy windows.
+    lamp_fade(a.festival-144,80)
+}
+
+@derive(Copy,Eq)
+struct GreekLane {
+    side:i32=0,entry:i64=0,span:i64=0,pad:i64=0
+    selected:i64=0,phase:i64=0
+}
+
+@derive(Copy,Eq)
+struct GreekPass {
+    skip:bool=false,age:i64=0,brake:i32=0,shift:i32=0
+}
+
+// VLF1. Two sections of the same ticket on each side of a tile cut.
+// entry is the signed free-running time from THIS section's start
+// to Castle Vista westbound or El Camino eastbound. Carry the same
+// admission and any lost time over the seam. No other road participates.
+fn greek_lane(data:[u8],at:u64,lane:i64,t:FlowTime)->GreekLane {
+    if (lane!=1827 && lane!=1828) || t.selected<1790373600000 ||
+            t.selected>=1790571600000 || !roadgap_edition(data) {return GreekLane{}}
+    let west=lane==1827
+    let first=if west {1284824u64} else {1284904}
+    if (at!=first && at!=first+40) || flow_word(data,at+28).to_i64()!=lane ||
+            data[at+23]!=1 {return GreekLane{}}
+    let j=(at-1284824)/40
+    let origins=[9042i32,85366,99603,185300]
+    let knots=[15934u64,15942,15950,15959]
+    let lengths=[76324i64,52169,85697,59163]
+    if rim_word(data,at+32)!=origins[j] || flow_word(data,at+16)!=knots[j] {return GreekLane{}}
+    let cross=if west {16743i64} else {214062}
+    GreekLane{side:if west {1i32} else { -1},entry:cross-origins[j].to_i64(),
+        span:lengths[j],pad:3000,selected:t.selected,phase:t.phase}
+}
+
+// A 32 s admission window per modeled minute leaves 28 s for clearance.
+// The longer crossing needs 21.701 s plus a 3 s yield. Decide on the
+// scheduled entry, never the instantaneous direction under a moving car.
+fn greek_pass(g:GreekLane,raw:i64,total:i64)->GreekPass {
+    let ordinary=GreekPass{age:raw}
+    if g.side==0 {return ordinary}
+    if raw<0 || raw>=total+g.pad {return GreekPass{skip:true}}
+    ordinary.skip=raw>=total
+    if total!=g.span {return ordinary}
+    let entry=g.selected-raw+g.entry
+    if greek_control(entry,vegas_date(entry))==0 {return ordinary}
+    let cycle=g.phase-raw+g.entry
+    let phase=((cycle%120000)+120000)%120000
+    let start=if g.side>0 {0i64} else {60000}
+    if phase<start || phase>=start+32000 {return GreekPass{skip:true}}
+    // The east approach has not reached the block. The west exit
+    // inherits the hold and must not emit early on the far section.
+    if g.entry>=total {return ordinary}
+    if g.entry<0 {
+        return GreekPass{skip:raw<g.pad,age:raw-g.pad}
+    }
+    let pause=g.entry+2700
+    let motion=flow_motion(raw,total,total+g.pad,total-pause)
+    let age=motion.0
+    let end=if g.side>0 {26938i64} else {50463}
+    let merge=lamp_fade((age-pause).to_i32(),3500)
+    let split=lamp_fade((end-age).to_i32(),3500)
+    GreekPass{age:age,brake:motion.1,shift:g.side*std.num.min(merge,split)}
+}
+
+// Opposing survey knots differ by about (52,37) in 1/64 samples.
+// Ease off the lane by half that separation only inside the block.
+// Retain the road heading, deck key, original ticket and body.
+fn greek_center(mut pose:HomePose,passage:GreekPass) {
+    if passage.shift==0 {return}
+    let gain=passage.shift.to_f64()/16384.0
+    pose.p.x+=26.0*gain
+    pose.p.y+=18.5*gain
+}

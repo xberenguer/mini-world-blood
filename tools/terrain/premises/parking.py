@@ -1,0 +1,171 @@
+"""Compile reviewed parking runs into original ASCII receiver geometry.
+
+CSV inputs and the output GIS inventory remain local. Each row names a run
+of centers, including the first and last. Do not fill gaps between runs.
+"""
+
+import argparse
+import csv
+import json
+from collections import Counter
+from math import gcd, hypot
+from pathlib import Path
+
+from tools.terrain.south_district.grid import GEO, world
+
+SITES = ("earl", "church", "casa", "tower", "edge", "john")
+ORIGIN = (658524, 3996486)
+PARISH = (659310, 3995718)
+ACCESS = ("school", "destination", "private", "private", "private", "private")
+PITCH = 256
+FIELDS = 9
+
+
+def projected(a, b):
+    x, y = world(a, b)
+    # One world sample spans two native taps. The roof is ~1.35 m above grade.
+    return round((2 * x + 0.5 + 1024) * PITCH), round(
+        (2 * y + 0.5 - 0.55 * 1.35) * PITCH
+    )
+
+
+def sample(a, b, i, n):
+    z = max(1, n - 1)
+    return (a * (z - i) + b * i + 128 * z) // (256 * z)
+
+
+def compile_runs(rows):
+    output, features, slots = [], [], []
+    head = [0]
+    counts = []
+    claim = {}
+    source = set()
+    if any(x["site"] not in SITES for x in rows):
+        raise ValueError("Unknown site")
+    for site, name in enumerate(SITES, 1):
+        e0, n0 = PARISH if name == "john" else ORIGIN
+        index = 0
+        for r in rows:
+            if r["site"] != name:
+                continue
+            x1, y1, x2, y2 = [float(r[k]) for k in ("x1", "y1", "x2", "y2")]
+            n = int(r["n"])
+            if (
+                not 1 <= n <= 30
+                or r["id"] in source
+                or r["confidence"] not in ("estimated", "marked")
+                or r["kind"] not in ("covered", "surface")
+            ):
+                raise ValueError(r["id"])
+            if n > 1 and not 1.85 <= 0.6 * hypot(x2 - x1, y2 - y1) / (n - 1) <= 4.5:
+                raise ValueError("Inconsistent pitch " + r["id"])
+            source.add(r["id"])
+            covered = r["kind"] == "covered"
+            x0, y0 = projected(e0 + 0.6 * x1, n0 - 0.6 * y1)
+            xz, yz = projected(e0 + 0.6 * x2, n0 - 0.6 * y2)
+            side = 1 if abs(x2 - x1) >= abs(y2 - y1) else -1
+            if r["id"].startswith("earl-east-"):
+                side = 2
+            record = [x0, y0, xz, yz, side, -n if covered else n, index, 0, 0]
+            for i in range(n):
+                idx = 10000 * site + index + i
+                px = sample(x0, xz, i, n) - 1024
+                py = sample(y0, yz, i, n)
+                if not -900 < px < 500 or not 3500 < py < 4200 or (px, py) in claim:
+                    raise ValueError(f"Conflicting center {idx} {px} {py}")
+                claim[px, py] = idx
+                slots.append((px, py, record, i))
+                f = i / max(1, n - 1)
+                u = x1 + f * (x2 - x1)
+                v = y1 + f * (y2 - y1)
+                lon, lat = GEO(e0 + u * 0.6, n0 - v * 0.6)
+                inf = {
+                    "site": name,
+                    "run": r["id"],
+                    "order": i,
+                    "category": r["kind"],
+                    "access": ACCESS[site - 1],
+                    "confidence": r["confidence"],
+                    "survey": [round(u, 2), round(v, 2)],
+                    "pixels": [px, py],
+                    "notes": r["notes"],
+                }
+                features.append(
+                    {
+                        "type": "Feature",
+                        "id": idx,
+                        "properties": inf,
+                        "geometry": {
+                            "type": "Point",
+                            "coordinates": [round(lon, 7), round(lat, 7)],
+                        },
+                    }
+                )
+            output.append(record)
+            index += n
+        if index and gcd(97, index) != 1:
+            raise ValueError("Choose a coprime fill stride")
+        head.append(len(output))
+        counts.append(index)
+    # Each lit tap belongs to exactly one space, even if the next aisle is full.
+    # Covered spaces still consume capacity and reserve their footprint.
+    for dx in [1, -1]:
+        for px, py, record, i in slots:
+            side = record[4]
+            dest = (px + (0 if side == 2 else dx), py + dx * (1 if side == 2 else side))
+            if dest in claim:
+                continue
+            claim[dest] = claim[px, py]
+            if record[5] > 0:
+                record[7 + (dx > 0)] |= 1 << i
+    return output, head, counts, features
+
+
+def numbers(a):
+    return ",".join(map(str, a))
+
+
+def emit(folder, dest, inventory):
+    rows = []
+    for key in ("school", "church", "residential", "john"):
+        with (folder / (key + ".csv")).open() as f:
+            rows.extend(csv.DictReader(f))
+    runs, head, counts, features = compile_runs(rows)
+    with dest.open("w") as f:
+        print("namespace projector\n", file=f)
+        print(
+            "// Generated by tools/terrain/premises/parking.py. May 2024 aerial, 0.6 m.",
+            file=f,
+        )
+        print(
+            "// Each run preserves gaps for trees, driveways, connectors and hatch marks.",
+            file=f,
+        )
+        print(
+            "// x/y endpoints, roof direction, signed stall count, local offset and two edge masks.",
+            file=f,
+        )
+        print(f"const STALL_HEAD:[i32;{len(head)}]=[{numbers(head)}]", file=f)
+        print(f"const STALL_COUNT:[i32;{len(counts)}]=[{numbers(counts)}]", file=f)
+        print(f"const STALL_RUNS:[i32;{len(runs) * FIELDS}]=[", file=f)
+        for i, r in enumerate(runs):
+            if i in head:
+                print("    // " + SITES[head.index(i)], file=f)
+            print("    " + numbers(r) + ",", file=f)
+        print("]", file=f)
+    inventory.write_text(
+        json.dumps(
+            {"type": "FeatureCollection", "features": features}, separators=(",", ":")
+        )
+    )
+    print(
+        counts, len(features), Counter(f["properties"]["confidence"] for f in features)
+    )
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    for name in ("folder", "source", "inventory"):
+        p.add_argument(name, type=Path)
+    a = p.parse_args()
+    emit(a.folder, a.source, a.inventory)

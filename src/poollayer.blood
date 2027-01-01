@@ -1,0 +1,103 @@
+namespace projector
+
+// VPS1. Same tile boundaries as the material plates. Eight bytes per
+// eligible tap. Stable site ID, observed opacity and no address list.
+const POOL_BYTES:u64=12*1024*1024
+fn pool_index_valid(b:[u8],a:u32,r:u32)->bool {
+    if b.len()<PREMISE_FIRST+4 || b.len()>POOL_BYTES ||
+        std.bytes.load_u32_le(b,0)!=0x31535056 || flow_word(b,4)!=1798320081 ||
+        std.bytes.load_u32_le(b,8)!=a || std.bytes.load_u32_le(b,12)!=r ||
+        flow_word(b,16)!=PREMISE_TILES || flow_word(b,20)*8+PREMISE_FIRST+4!=b.len() ||
+        flow_word(b,24)!=8 || flow_word(b,28)!=0 || flow_word(b,32)!=0 ||
+        std.hash.crc32c(b[..b.len()-4])!=std.bytes.load_u32_le(b,b.len()-4) {return false}
+    let previous=0u64
+    for i in 0u64..PREMISE_TILES {
+        let stop=flow_word(b,36+4*i)
+        if stop<previous || stop>flow_word(b,20) || stop-previous>65536 {return false}
+        for j in previous..stop {
+            let row=PREMISE_FIRST+j*8
+            if b[row+2]==0 || flow_word(b,row+4)>=32768*21504 {return false}
+        }
+        previous=stop
+    }
+    previous==flow_word(b,20)
+}
+
+fn pool_load(mut map:South,inner:[u8],outer:[u8]) needs {std.sys.Fs,std.sys.Stdio} {
+    if inner.len()<4 || outer.len()<4 {return}
+    let raw=try {std.sys.Fs.read_regular_bounded_nofollow("pool-life.bin",POOL_BYTES)?}
+        catch {std.sys.IoError{..}=>return}
+    if !pool_index_valid(raw,std.bytes.load_u32_le(inner,inner.len()-4),
+            std.bytes.load_u32_le(outer,outer.len()-4)) {
+        std.sys.Stdio.eprintln("Pools · skipped mismatched seasonal index")
+        return
+    }
+    let count=flow_word(raw,20)
+    map.pool_taps=std.bytes.Bytes.into_vec(move raw)
+    std.sys.Stdio.eprintln("Pools · ${count} registered seasonal samples")
+}
+
+fn pool_window(data:[u8],pan:Pan)->bool {
+    if data.len()<PREMISE_FIRST+4 {return false}
+    let left=std.num.max(0,(pan.x-VALLEY_TILE_LEFT*2)/512)
+    let right=std.num.min(127,(pan.x+2559-VALLEY_TILE_LEFT*2)/512)
+    if left>right {return false}
+    let top=std.num.max(0,(pan.y-VALLEY_TILE_TOP*2)/512)
+    let bottom=std.num.min(83,(pan.y+1663-VALLEY_TILE_TOP*2)/512)
+    for ty in top..=bottom {
+        if flow_word(data,32+4*(ty*128+left).to_u64())!=flow_word(data,36+4*(ty*128+right).to_u64()) {return true}
+    }
+    false
+}
+
+fn pool_overlay(mut pix:[u32],mut keys:[u64],mut tiles:u64,data:[u8],
+        pan:Pan,t:VegasTime,weather:Conditions,level:i32) {
+    if data.len()<PREMISE_FIRST+4 || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let left=std.num.max(0,(pan.x-VALLEY_TILE_LEFT*2)/512)
+    let right=std.num.min(127,(pan.x+2559-VALLEY_TILE_LEFT*2)/512)
+    let top=std.num.max(0,(pan.y-VALLEY_TILE_TOP*2)/512)
+    let bottom=std.num.min(83,(pan.y+1663-VALLEY_TILE_TOP*2)/512)
+    let clock=pool_clock(t,weather)
+    if level<16 && (clock.minute<clock.sunset-12 || clock.wet || clock.minute>=1436) {return}
+    let sky=sky_bands(level)
+    for ty in top..=bottom {
+        for tx in left..=right {
+            let at=32u64+4*(ty*128+tx).to_u64()
+            let first=flow_word(data,at)
+            let last=flow_word(data,at+4)
+            let last_id= -1i32
+            let amount=0i32
+            let color=0u32
+            let base_x=(VALLEY_TILE_LEFT+tx*256)*2-pan.x
+            let base_y=(VALLEY_TILE_TOP+ty*256)*2-pan.y
+            for i in first..last {
+                let row=PREMISE_FIRST+8*i
+                let id=flow_word(data,row+4).to_i32()
+                if id!=last_id {
+                    last_id=id
+                    let state=pool_state(id,clock)
+                    amount=0
+                    if state.drained>0 {
+                        color=sun_pixel(0xb2ab97,0x0e1114,sky)
+                        amount=state.drained*15/16
+                    } else if state.cover>0 {
+                        color=sun_pixel(if id%3==0 {0x526665u32} else {0x415962},0x0b1116,sky)
+                        amount=state.cover*7/8
+                    } else if state.lamp>0 {
+                        color=pool_tint(id,clock,state.cycle)
+                        amount=state.lamp*7/16
+                    }
+                }
+                if amount<=0 {continue}
+                let x=base_x+data[row].to_i32()*2
+                let y=base_y+data[row+1].to_i32()*2
+                let alpha=(amount*data[row+2].to_i32()/256).to_u32()
+                for dy in 0i32..2 {
+                    for dx in 0i32..2 {
+                        hotel_dot(mut pix,mut keys,mut tiles,x+dx,y+dy,color,alpha)
+                    }
+                }
+            }
+        }
+    }
+}

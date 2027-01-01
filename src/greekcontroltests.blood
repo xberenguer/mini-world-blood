@@ -1,0 +1,80 @@
+namespace projector
+
+priv fn greek_gate_at(ms:i64)->i32 {greek_control(ms,vegas_date(ms))}
+
+test "Greek control uses the three dated meal peaks only" {
+    let periods=[1790373600000i64,1790449200000,1790535600000]
+    let hours=[8i64,11,10]
+    for j in 0u64..3 {
+        let start=periods[j]
+        let end=start+hours[j]*3600000
+        assert greek_gate_at(start-1)==0 && greek_gate_at(start)==0
+        assert greek_gate_at(end)==0 && greek_gate_at(end+1800000)==0
+        let evening=start+if j==0 {12600000i64} else {23400000}
+        assert greek_gate_at(evening)==256
+        assert greek_gate_at(evening+31536000000)==0
+        assert greek_gate_at(evening-31536000000)==0
+        if j>0 {assert greek_gate_at(start+5400000)==256}
+    }
+    for ms in [1768078800000i64,1790363600000,1790463600000,1790528400000,1799524800000] {
+        assert greek_gate_at(ms)==0
+    }
+}
+
+priv fn greek_fixture(j:u64,entry:i64,age:i64)->GreekLane {
+    let delta=[7701i64, -68623,114459,28762]
+    let length=[76324i64,52169,85697,59163]
+    let ms=entry-delta[j]+age
+    GreekLane{entry:delta[j],side:if j<2 {1i32} else { -1},span:length[j],pad:3000,phase:ms,selected:ms}
+}
+
+test "Greek control filters whole tickets with clearance in both directions" {
+    let peak=1790472600000i64
+    let t=FlowTime{selected:peak,phase:peak,offset: -25200000}
+    assert greek_lane([],1284824,1827,t)==GreekLane{}
+    assert greek_lane([],1284984,1829,t)==GreekLane{}
+    assert greek_pass(GreekLane{},2400,12345)==GreekPass{age:2400}
+    for sec in 0i64..120 {
+        let entry=peak+sec*1000
+        for j in 0u64..4 {
+            let g=greek_fixture(j,entry,5000)
+            let allow=if j<2 {sec<32} else {sec>=60 && sec<92}
+            assert greek_pass(g,5000,g.span).skip!=allow
+        }
+    }
+    let quiet=greek_fixture(0,peak+86400000*7,15000)
+    assert greek_pass(quiet,15000,quiet.span)==GreekPass{age:15000}
+}
+
+test "Greek control keeps continuous poses at release and at the VLF seam" {
+    for j in [0u64,3] {
+        let enter=if j==0 {1790471416743i64} else {1790473263636}
+        let prev=0i64
+        let held=false
+        let shared=false
+        let span=greek_fixture(j,enter,0).span
+        let steps=(span+2999)/100
+        for k in 0i64..=steps {
+            let raw=k*100
+            let g=greek_fixture(j,enter,raw)
+            let step=greek_pass(g,raw,span)
+            assert !step.skip && step.age>=prev && step.age-prev<=100
+            if step.brake>0 && step.age==prev {held=true}
+            if step.shift==256*g.side {shared=true}
+            if step.age<=g.entry || step.age>=g.entry+21701 {assert step.shift==0}
+            prev=step.age
+        }
+        assert held && shared
+        let tail=greek_fixture(j,enter,span+2999)
+        assert greek_pass(tail,span+2999,span).age==span-1
+        assert greek_pass(greek_fixture(j,enter,span+3000),span+3000,span).skip
+    }
+    let w=1790471416743i64
+    assert greek_pass(greek_fixture(1,w,2999),2999,52169).skip
+    assert greek_pass(greek_fixture(1,w,3000),3000,52169)==GreekPass{}
+    let a=HomePose{}
+    greek_center(mut a,GreekPass{shift:256})
+    assert a.p.x==26.0/64.0 && a.p.y==18.5/64.0
+    greek_center(mut a,GreekPass{shift: -256})
+    assert a.p.x==0.0 && a.p.y==0.0
+}

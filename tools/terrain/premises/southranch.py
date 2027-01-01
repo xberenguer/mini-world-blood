@@ -24,7 +24,19 @@ from . import districtsurvey as ds
 from . import grade
 from .blocksun import ENTRY, NX, NY, X0, Y0, Footprints
 from .districts import grain
-from .layers import HEIGHT, NC, RECORD, STAMP, WIDTH, Layer, cells, paint, project, tile
+from .layers import (
+    HEIGHT,
+    MAX_PLATE,
+    NC,
+    RECORD,
+    STAMP,
+    WIDTH,
+    Layer,
+    cells,
+    paint,
+    project,
+    tile,
+)
 from .siteplate import Plate
 
 ORIGIN = (650000, 3990000)
@@ -601,7 +613,7 @@ def _ranch_plate(path, expected):
     """Verify the registered day words without unpacking a whole city."""
     size = path.stat().st_size
     start = 32 + 4 * (NC + 1)
-    if not start + 4 <= size <= 96 * 1024**2:
+    if not start + 4 <= size <= MAX_PLATE:
         raise ValueError("Bad Silverado city plate length")
     with path.open("rb") as f:
         stamp = f.read(32)

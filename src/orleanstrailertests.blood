@@ -1,0 +1,116 @@
+namespace projector
+
+test "Orleans trailers keep the central aisle and existing arena stalls clear" {
+    let origin=orleans_origin()
+    let used=Vec.filled(120*100,false)
+    let total=0i32
+    for i in 0i32..28 {
+        let b=ORLEANS_TRAILERS[i.to_u64()]
+        let pin=site_point(origin,b.0.to_f64(),b.1.to_f64(),0.0)
+        let n=0i32
+        // Scan wider than the painter. Check every projected half-sample
+        // including side walls and the gaps between staggered bodies.
+        for y in pin.y.to_i32()-10..=pin.y.to_i32()+10 {
+            for x in pin.x.to_i32()-8..=pin.x.to_i32()+8 {
+                if orleans_trailer_face(pin,x,y,b.2.to_f64()*0.05,i<19)==0 {continue}
+                assert x>=752 && x<872 && y>=2252 && y<2352
+                let k=((y-2252)*120+x-752).to_u64()
+                assert !used[k]
+                used[k]=true
+                let q=site_base(origin,x,y)
+                assert q.x>156.0 && q.x<226.0 && q.y>540.0 && q.y<750.0
+                if i<19 {assert q.x<191.0 || q.x>201.0}
+                else {assert q.y<585.0}
+                n+=1
+            }
+        }
+        assert n>=14 && n<=32
+        total+=n
+    }
+    assert total==567
+    let rows=resort_rows()
+    for i in 34u64..50 {
+        let r=rows[i]
+        for j in 0i32..r.count {
+            let a=resort_pin(r,j)
+            let q=site_metres(origin,2.0*a.x+0.5,2.0*a.y+0.5)
+            assert q.x<150.0
+        }
+    }
+}
+
+test "Orleans trailers change four finishes per local date including Pacific clock changes" {
+    let noon=1798833600000i64
+    let day=life_day(noon,vegas_date(noon))
+    assert day==20819
+    for ms in [noon-43200000,noon+43199999] {
+        assert life_day(ms,vegas_date(ms))==day
+    }
+    assert life_day(noon+43200000,vegas_date(noon+43200000))==day+1
+    let summer=1784142000000i64
+    let end=summer+43199999
+    assert life_day(summer,vegas_date(summer))==life_day(end,vegas_date(end))
+    assert life_day(end+1,vegas_date(end+1))==life_day(end,vegas_date(end))+1
+    let sky=sky_bands(65536)
+    for d in day..day+7 {
+        let changed=0i32
+        for i in 0i32..28 {
+            let a=orleans_trailer_finish(i,d,sky)
+            if a!=orleans_trailer_finish(i,d+1,sky) {changed+=1}
+            assert a==orleans_trailer_finish(i,d,sky)
+            assert luma(orleans_trailer_finish(i,d,sky_bands(0)))<45
+        }
+        assert changed==4
+    }
+}
+
+test "Orleans trailers clip identically on all edges and survive the shared ASCII finish" {
+    let bg=0x83756bu32
+    let pix=Vec.filled(2560*1664,bg)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let sample=Vec.filled(120*100,bg)
+    let tiles=0u64
+    let home=valley_pan( -468,1468)
+    assert !orleans_trailer_visible(Pan{}) && !orleans_trailer_visible(valley_pan(900,1468))
+    orleans_trailers(mut pix,mut keys,mut tiles,false,home,1798833600000,vegas_date(1798833600000),65536)
+    assert tiles==0
+    for i in 0i32..7 {
+        let p=match i {
+            1=>valley_pan( -469,1469),2=>valley_pan(808,1468),3=>west_pan( -1752,1468),
+            4=>valley_pan( -468,2300),5=>valley_pan( -468,636),_=>valley_pan( -468,1468)
+        }
+        if i==5 {assert !orleans_visible(p) && orleans_trailer_visible(p)}
+        for key in mut keys {key=1}
+        clear_damage(mut keys)
+        tiles=0
+        orleans_trailer_draw(mut pix,mut keys,mut tiles,p,20819,65536)
+        let count=0i32
+        for j in 0u64..sample.len() {
+            let x=752+(j%120).to_i32()-p.x
+            let y=2252+(j/120).to_i32()-p.y
+            if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+            let k=(y*2560+x).to_u64()
+            if i==0 {sample[j]=pix[k]}
+            assert pix[k]==sample[j]
+            if pix[k]==bg {continue}
+            count+=1
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(512*row+col).to_u64()]==0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            if i!=6 {pix[k]=bg}
+        }
+        let counts=[567i32,567,285,282,296,271,567]
+        assert count==counts[i.to_u64()]
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+    let visible=0i32
+    for y in 783i32..885 {
+        for x in 1220i32..1340 {
+            if pix[(y*2560+x).to_u64()]!=bg {visible+=1}
+        }
+    }
+    assert visible>100
+}

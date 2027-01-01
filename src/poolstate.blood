@@ -1,0 +1,87 @@
+namespace projector
+
+// The observations locate pools, never people. The EPA survey describes
+// cover ownership, not nightly use in Vegas. Each visible state below is
+// a model. Coverage and water level are independent.
+@derive(Copy,Eq)
+struct BathState {
+    cover:i32=0,drained:i32=0,lamp:i32=0,cycle:bool=false
+}
+
+@derive(Copy)
+struct PoolClock {
+    date:i32,year:i32,doy:i32,minute:i32,second:i32,sunset:i32
+    summer:i32,weekend:bool,wet:bool
+}
+
+fn pool_clock(t:VegasTime,weather:Conditions)->PoolClock {
+    let date=pool_visit_date(t)
+    let doy=date-vegas_january(t.year)
+    let warm=std.num.min(lamp_fade(doy-60,95),lamp_fade(321-doy,77))
+    PoolClock{date:date,year:t.year,doy:doy,minute:t.hour*60+t.minute,
+        second:t.second,sunset:t.sunset,summer:warm,weekend:t.weekday==0 || t.weekday==6,
+        wet:weather.rain || weather.storm}
+}
+
+fn pool_solid(id:i32)->bool {grain(id,6149)<19726}
+
+// Stagger a short partial or full exchange across three to five years.
+// The service window and the split between the two are estimates. A
+// winter cover does not remove water. A drain always overrides a lamp.
+fn pool_exchange(id:i32,c:PoolClock)->i32 {
+    let start=grain(id,3091)
+    let period=3+start%3
+    if (c.year+start/3)%period!=0 {return 0}
+    let k=grain(id,c.year+745)
+    let date=if k%3==0 {25+k/3%285} else {63+k/3%121}
+    if c.doy!=date {return 0}
+    let elapsed=c.minute-353-start/17%99
+    let peak=if k%5<2 {256i32} else {112}
+    let end=532+k%258
+    std.num.min(lamp_fade(elapsed,130),lamp_fade(end-elapsed,301))*peak/256
+}
+
+fn pool_shutter(id:i32,c:PoolClock)->i32 {
+    if !pool_solid(id) {return 0}
+    let season=grain(id,6743)
+    let day=grain(id,c.date+4977)
+    let on=246+season/31%81
+    let off=57+season/113%95
+    let closed=c.doy>=on || c.doy<off
+    if season%100>=49 {return if closed {256i32} else {0}}
+    // Regularly handled blankets may stay on during the cooler months.
+    if closed && season%7!=0 {return 256}
+    let opened=478+day%163
+    let finish=std.num.min(1390,c.sunset+21+day/71%130)
+    let idle=(if c.weekend {10i32} else {28})+(256-c.summer)/8
+    if day/37%100<idle {return 256}
+    256-std.num.min(lamp_fade(c.minute-opened,10),lamp_fade(finish-c.minute,12))
+}
+
+fn pool_state(id:i32,c:PoolClock)->BathState {
+    let exchange=pool_exchange(id,c)
+    if exchange>0 {return BathState{drained:exchange}}
+    let cover=pool_shutter(id,c)
+    if cover>0 || c.wet || c.minute<c.sunset-12 || c.minute>=1436 {
+        return BathState{cover:cover}
+    }
+    // Small minority on at once. Per-fixture type, separate daily switch,
+    // local sunset and quiet hours. This is not a live lighting inventory.
+    let fixture=grain(id,6673)
+    if fixture%100>=48 {return BathState{}}
+    let choice=grain(id,c.date+6881)
+    if choice%100>=4+c.summer/14+(if c.weekend {6i32} else {0}) {return BathState{}}
+    let start=c.sunset-12+fixture/101%77
+    let stop=std.num.min(1435,start+52+choice/97%132)
+    let lamp=std.num.min(lamp_fade(c.minute-start,7),lamp_fade(stop-c.minute,11))
+    BathState{lamp:lamp,cycle:fixture/100%5==0}
+}
+
+fn pool_tint(id:i32,c:PoolClock,cycle:bool)->u32 {
+    let fade=grain(id,7871)
+    if !cycle {return if fade%3==0 {0x658897u32} else {0x2a8491}}
+    let sec=(c.minute*60+c.second+fade)%240
+    let hues=[0x2b7799u32,0x2b887d,0x537da4,0x54769b,0x2b7799]
+    let index=(sec/60).to_u64()
+    twilight(hues[index+1],hues[index],lamp_fade(sec%60,60).to_u32())
+}

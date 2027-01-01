@@ -216,6 +216,9 @@ fn flow_lane(mut cars:Vec<HomeVehicle>,data:[u8],ix:FlowRoads,at:u64,box:MapBox,
     let flags=flow_word(data,at+36)
     let t=storm_lane_time(data,lane,base_time)
     let rain=storm_flow(data,at,lane,t.selected)
+    // Account for the held tail on the one observed block. Storm controls
+    // keep priority. Admission is decided at the planned entry for both legs.
+    let greek=if (lane==1827 || lane==1828) && rain.delay==0 {greek_lane(data,at,lane,t)} else {GreekLane{}}
     let pocket=lane==130981 && commerce_pocket(data,at)
     let local=t.phase-rim_word(data,at+32).to_i64()
     let cycle=local/FLOW_PERIOD
@@ -240,11 +243,12 @@ fn flow_lane(mut cars:Vec<HomeVehicle>,data:[u8],ix:FlowRoads,at:u64,box:MapBox,
         let pos=slots+12*j
         let raw=until-flow_word(data,pos).to_i64()
         let total=flow_word(data,pos+4).to_i64()
-        if raw>=total+rain.delay {break}
-        let age=if rain.delay==0 {raw} else {storm_age(data,rain,turn,j,raw)}
+        if raw>=total+rain.delay+greek.pad {break}
+        let passage=if greek.side==0 {GreekPass{age:raw}} else {greek_pass(greek,raw,total)}
+        let age=if rain.delay==0 {passage.age} else {storm_age(data,rain,turn,j,raw)}
         let token=turn*count.to_i64()+j.to_i64()
         let choice=auto_seed(token,lane.to_i32())
-        if (rain.delay==0 || (age>=0 && age<total)) &&
+        if !passage.skip && (rain.delay==0 || (age>=0 && age<total)) &&
                 demand_attends(t,turn,token,lane,rank,choice) && !flow_closed(flags,t,age,total,choice) {
             // Only touch the point packet once a booking survives admission.
             // Every validated run has at least two points, so last is nonzero.
@@ -283,6 +287,10 @@ fn flow_lane(mut cars:Vec<HomeVehicle>,data:[u8],ix:FlowRoads,at:u64,box:MapBox,
             let (step,stop)=motion
             if rain.brake!=0 {stop=storm_brake(rain,age,raw,stop)}
             let pose=home_point(data,leg,step)
+            if greek.side!=0 {
+                stop=std.num.max(stop,passage.brake)
+                greek_center(mut pose,passage)
+            }
             let pulse=0i32
             if pocket && commerce_turn_age(at,t.phase,age,role) is .Some(elapsed) {
                 // Ground-level curve. Do not carry a deck key from the

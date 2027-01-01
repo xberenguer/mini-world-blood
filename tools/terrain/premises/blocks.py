@@ -14,7 +14,19 @@ import google_crc32c
 import numpy as np
 
 from .blocksun import Footprints
-from .layers import HEIGHT, LEFT, NC, RECORD, STAMP, TOP, WIDTH, Layer, Survey, city
+from .layers import (
+    HEIGHT,
+    LEFT,
+    MAX_PLATE,
+    NC,
+    RECORD,
+    STAMP,
+    TOP,
+    WIDTH,
+    Layer,
+    Survey,
+    city,
+)
 
 SHEETS = ("city", "rim")
 SECTIONS = (
@@ -76,14 +88,18 @@ SECTIONS = (
     "solarparks",
     "earl",
     "yardlinks",
+    "gridyards",
+    "interchanges",
 )
 
 
 def unpack(path, sheet):
     """Recover the original Layer records including the additive material bit."""
-    buf = path.read_bytes()
     start = 32 + (NC + 1) * 4
-    if not start + 4 <= len(buf) <= 96 * 1024**2:
+    if path.stat().st_size > MAX_PLATE:
+        raise ValueError("Invalid material plate length")
+    buf = path.read_bytes()
+    if not start + 4 <= len(buf) <= MAX_PLATE:
         raise ValueError("Invalid material plate length")
     count = struct.unpack_from("<I", buf, 16)[0]
     if (
@@ -99,24 +115,32 @@ def unpack(path, sheet):
     if edges[0] or edges[-1] != count or np.any((spans < 0) | (spans > 65536)):
         raise ValueError("Inconsistent tile directory")
     table = np.frombuffer(buf, RECORD, count, start).copy()
+    del buf, edges
     index = np.repeat(np.arange(NC, dtype="<u4"), spans)
-    coord = table["key"] & 65535
-    alpha = (table["key"] >> 16) & 255
-    rise = table["key"] >> 24
-    x = LEFT + ((index % 128) * 256 + coord % 256).astype("i4")
-    y = TOP + ((index // 128) * 256 + coord // 256).astype("i4")
-    table["key"] = (index << 16) | coord
-    if (
-        np.any(table["key"][1:] <= table["key"][:-1])
-        or np.any(city(x, y) != (sheet == 0))
-        or np.any(alpha == 0)
-        or np.any((rise & 127) > 40)
-        or np.any((rise >= 128) & (table["night"] != 0))
-        or np.any((table["day"] | table["night"]) > 0xFFFFFF)
-    ):
-        raise ValueError("Invalid address, height or color in material plate")
-    table["day"] |= alpha << 24
-    table["night"] |= rise << 24
+    previous = -1
+    for start in range(0, count, 262144):
+        part = table[start : start + 262144]
+        tiles = index[start : start + 262144]
+        coord = part["key"] & 65535
+        alpha = (part["key"] >> 16) & 255
+        rise = part["key"] >> 24
+        x = LEFT + ((tiles % 128) * 256 + coord % 256).astype("i4")
+        y = TOP + ((tiles // 128) * 256 + coord // 256).astype("i4")
+        part["key"] = (tiles << 16) | coord
+        if (
+            np.any(part["key"][1:] <= part["key"][:-1])
+            or np.any(city(x, y) != (sheet == 0))
+            or np.any(alpha == 0)
+            or np.any((rise & 127) > 40)
+            or np.any((rise >= 128) & (part["night"] != 0))
+            or np.any((part["day"] | part["night"]) > 0xFFFFFF)
+        ):
+            raise ValueError("Invalid address, height or color in material plate")
+        part["day"] |= alpha << 24
+        part["night"] |= rise << 24
+        if int(part["key"][0]) <= previous:
+            raise ValueError("Non-increasing material plate addresses")
+        previous = int(part["key"][-1])
     return table
 
 

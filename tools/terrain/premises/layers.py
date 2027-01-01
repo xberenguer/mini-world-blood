@@ -12,6 +12,8 @@ from tools.terrain.south_district.grid import world
 LEFT, TOP, WIDTH, HEIGHT = -18944, -10752, 32768, 21504
 NC = WIDTH // 256 * (HEIGHT // 256)
 STAMP = 1798320081
+# Keep in sync with src/premises.blood. Only present records occupy memory.
+MAX_PLATE = 384 * 1024**2
 RECORD = np.dtype([("key", "<u4"), ("day", "<u4"), ("night", "<u4")])
 
 
@@ -68,17 +70,26 @@ def write_section(path, records):
     counts = np.bincount(records["key"] >> 16, minlength=NC)
     assert len(counts) == NC
     buf += np.r_[0, counts.cumsum()].astype("<u4").tobytes()
-    p = records.copy()
-    p["key"] = (
-        (p["key"] & 65535) | ((p["day"] >> 24) << 16) | ((p["night"] >> 24) << 24)
-    )
-    p["day"] &= 0xFFFFFF
-    p["night"] &= 0xFFFFFF
-    buf += p.tobytes()
-    buf += struct.pack("<I", google_crc32c.value(bytes(buf)))
-    assert len(buf) <= 96 * 1024 * 1024
+    if len(buf) + len(records) * RECORD.itemsize + 4 > MAX_PLATE:
+        raise ValueError("Material plate exceeds the native reader ceiling")
     tmp = path.with_suffix(".pending")
-    tmp.write_bytes(buf)
+    with tmp.open("wb") as out:
+        out.write(buf)
+        crc = google_crc32c.value(bytes(buf))
+        # Bound transient copies independently of the survey area.
+        for i in range(0, len(records), 262144):
+            p = records[i : i + 262144].copy()
+            p["key"] = (
+                (p["key"] & 65535)
+                | ((p["day"] >> 24) << 16)
+                | ((p["night"] >> 24) << 24)
+            )
+            p["day"] &= 0xFFFFFF
+            p["night"] &= 0xFFFFFF
+            payload = p.tobytes()
+            out.write(payload)
+            crc = google_crc32c.extend(crc, payload)
+        out.write(struct.pack("<I", crc))
     tmp.replace(path)
     return len(records)
 
@@ -113,9 +124,15 @@ class Layer:
         for name, parts in zip(("city", "rim"), self.parts):
             p = np.concatenate(parts) if parts else np.empty(0, dtype=RECORD)
             # The last contributor has priority, including on shared property.
-            _, idx = np.unique(p["key"][::-1], return_index=True)
-            records = p[::-1][idx]
+            order = np.argsort(p["key"], kind="stable")
+            keys = p["key"][order]
+            if len(keys) and np.any(keys[1:] == keys[:-1]):
+                order = order[np.r_[keys[1:] != keys[:-1], True]]
+            del keys
+            records = p[order]
+            del p, order
             result[name] = write_section(root / ("premises-" + name + ".bin"), records)
+            del records
         return result
 
     def read(self, path, opacity):

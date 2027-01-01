@@ -1,36 +1,48 @@
 namespace projector
 
-// Short perpendicular aisles from the public survey. One representative
-// vehicle per pair of spaces at this resolution leaves the white lines
-// and through lanes visible. No parked vehicle covers a tree or doorway.
+// All surveyed spaces count toward demand. Visible vehicle roofs must
+// additionally fit the original church model and its trees and gates.
 @derive(Copy)
-struct JohnBay {x:i32,y:i32,side:i32,seed:i32}
-
-priv fn john_row(mut sites:Vec<JohnBay>,origin:MapPin,id:i32,e:f64,n:f64,count:i32,west:bool) {
-    for i in 0i32..count {
-        let a=e+if west {0.0} else {i.to_f64()*5.7}
-        let b=n+if west {i.to_f64()*5.7} else {0.0}
-        if b>66.0 && (std.f64.abs(a+61.7)<4.0 || std.f64.abs(a-58.2)<4.0 ||
-                std.f64.abs(a-26.0)<4.1 || std.f64.abs(a-79.5)<3.6) {continue}
-        if john_floor(a,b,0).part!=.Lot {continue}
-        let q=site_point(origin,a,b,1.35)
-        sites.push(JohnBay{x:std.f64.round(q.x).to_i32(),y:std.f64.round(q.y).to_i32(),
-            side:if west { -1} else {1},seed:grain(id+5300,i+918)})
-    }
-}
+struct JohnBay {x:i32,y:i32,side:i32,seed:i32,rank:i32,near:bool,far:bool,wide:i32=0}
 
 fn john_bays(origin:MapPin)->Vec<JohnBay> {
-    let bays=Vec.with_capacity<JohnBay>(130)
-    john_row(mut bays,origin,0,-73.8,-41.0,12,true)
-    john_row(mut bays,origin,1,-92.7,-80.9,5,true)
-    john_row(mut bays,origin,2,-78.4,-66.1,14,false)
-    john_row(mut bays,origin,3,-78.4,-72.3,14,false)
-    john_row(mut bays,origin,4,-55.6,-84.0,10,false)
-    john_row(mut bays,origin,5,-55.6,83.0,26,false)
-    john_row(mut bays,origin,6,-55.6,69.7,26,false)
-    for i in 0u64..4 {
-        let north=[26.5f64,32.0,45.4,50.8]
-        john_row(mut bays,origin,7+i.to_i32(),38.5,north[i],7,false)
+    let bays=Vec.with_capacity<JohnBay>(STALL_COUNT[5].to_u64())
+    for r in STALL_HEAD[5].to_u64()..STALL_HEAD[6].to_u64() {
+        for j in 0i32..STALL_RUNS[r*9+5] {
+            let b=stall_at(6,r,j)
+            let pin=site_base(origin,b.x,b.y)
+            if b.x<JOHN_X || b.x>=JOHN_X+JOHN_W || b.y<JOHN_Y || b.y>=JOHN_Y+JOHN_H ||
+                    (pin.y>=73.0 && pin.y<=80.0) || (pin.x>=4.0 && pin.y<=0.0) ||
+                    (pin.y>=74.0 && (std.f64.abs(pin.x-58.2)<=2.8 || std.f64.abs(pin.x+61.7)<=2.8)) ||
+                    john_floor(pin.x,pin.y,0).part!=.Lot {continue}
+            bays.push(JohnBay{x:b.x,y:b.y,side:b.axis,seed:b.seed,
+                rank:stall_rank(6,b.number),near:b.near,far:b.far})
+        }
+    }
+    // Desktop coverage of a diagonal body is wider than its centerline.
+    // Resolve each fractional corner once, keeping an exclusive owner.
+    let used=Vec.filled((JOHN_W*JOHN_H).to_u64(),false)
+    for b in bays[..] {
+        for j in -1i32..=1 {
+            if (j<0 && !b.near) || (j>0 && !b.far) {continue}
+            let at=((b.y+b.side*j-JOHN_Y)*JOHN_W+b.x+j-JOHN_X).to_u64()
+            if at<used.len() {used[at]=true}
+        }
+    }
+    for i in 0u64..bays.len() {
+        let b=bays[i]
+        let width=0i32
+        for j in 0i32..4 {
+            let d=if (j&1)==0 {1i32} else { -1}
+            let x=b.x+if j<2 {d} else {0}
+            let y=b.y+if j>=2 {d} else {0}
+            if x<JOHN_X || x>=JOHN_X+JOHN_W || y<JOHN_Y || y>=JOHN_Y+JOHN_H {continue}
+            let at=((y-JOHN_Y)*JOHN_W+x-JOHN_X).to_u64()
+            if used[at] {continue}
+            used[at]=true
+            width=width|(1i32<<j)
+        }
+        bays[i].wide=width
     }
     bays
 }
@@ -38,12 +50,12 @@ fn john_bays(origin:MapPin)->Vec<JohnBay> {
 fn john_load(a:GreekActivity,t:VegasTime)->i32 {
     let sec=t.hour*3600+t.minute*60+t.second
     let staff=std.num.min(lamp_fade(sec-27000,3600),lamp_fade(63900-sec,3600))
-    // A few parked cars in the day. Greater demand builds well before
-    // the main service and ebbs independently of the outdoor festival.
-    std.num.min(241,a.parking+staff/19+3)
+    // Aerial and local observation, not a counter. Roughly 29 daytime
+    // spaces with the hall open, rising to 238/265 for Sunday worship.
+    std.num.min(230,a.parking+staff/10+3)
 }
 fn john_fill(b:JohnBay,load:i32)->i32 {
-    lamp_fade(load-b.seed%233,12)
+    std.num.clamp(load*STALL_COUNT[5]-b.rank*256,0,256)
 }
 
 priv fn john_parked(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:JohnSite,
@@ -56,9 +68,18 @@ priv fn john_parked(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:JohnSite,
             site_shade_day(enamel,shade[((b.y-JOHN_Y)*JOHN_W+b.x-JOHN_X).to_u64()])
         }
         let body=sun_pixel(gloss,twilight(enamel,0x11131c,30),sky)
-        let glass=ink_tone(body,86)
+        let glass=ink_tone(body,105)
+        for i in 0i32..4 {
+            if (b.wide&(1i32<<i))==0 {continue}
+            let d=if (i&1)==0 {1i32} else { -1}
+            let u=b.x+if i<2 {d} else {0}
+            let v=b.y+if i>=2 {d} else {0}
+            if john_screen(site,u,v)!=.Lot {continue}
+            hotel_dot(mut pix,mut keys,mut tiles,u-p.x,v-p.y,body,(alpha*5/8).to_u32())
+        }
         let dir=if b.seed%2==0 {1i32} else { -1}
         for j in -1i32..=1 {
+            if (j<0 && !b.near) || (j>0 && !b.far) {continue}
             let u=b.x+j
             let v=b.y+b.side*j
             if john_screen(site,u,v)!=.Lot {continue}
