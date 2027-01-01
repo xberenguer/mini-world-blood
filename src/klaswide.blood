@@ -1,0 +1,111 @@
+namespace projector
+
+// Keep KLAS jets off the intermittently refreshed survey pages. The
+// airport lies east of the live Strip panel. Other airports and the
+// unrelated traffic outside this area keep their existing rendering.
+fn klas_wide_jet(p:Plane,x:f64,y:f64)->bool {
+    p.model.form==.Swept && !p.model.rotor && x>=1450.0 && x<3900.0 &&
+        y>=100.0 && y<2000.0 && p.feet<6000.0
+}
+
+// Reuse one small crop at the native strides. Draw the existing lamps,
+// shadow, outline and livery before area filtering into the final field.
+// Only changed samples can replace terrain, even at sub-cell scales.
+struct KlasCrop {
+    base:Vec<u32>=Vec.filled(0,0u32),fine:Vec<u32>=Vec.filled(0,0u32)
+    marks:Vec<u64>=Vec.filled(0,0u64)
+}
+
+priv fn klas_crop_floor(x:i32,y:i32,n:i32,field:[u32])->u32 {
+    let a=std.num.clamp(x/n,0,1279)
+    let b=std.num.clamp(y/n,0,831)
+    field[(a+1280*b).to_u64()]&0xffffff
+}
+
+priv fn klas_crop_jet(mut field:[u32],mut crop:KlasCrop,left:i32,top:i32,n:i32,p:Plane,
+        style:PlanePaint,phase:TurnPhase,departure:i32,flash:i64,sun:AircraftSun,ms:i64,light:i32)->bool {
+    if !air_visible(p) {return false}
+    let pos=apron_world(p)
+    if !klas_wide_jet(p,pos.0,pos.1) {return false}
+    let x=pos.0.to_i32()-24
+    let y=pos.1.to_i32()-24
+    let box=MapBox{left:x,top:y,right:x+48,bottom:y+48}
+    if !wide_event_visible(box,left,top,n) {return false}
+    let jets=[RampJet{};1]
+    let size=0u64
+    camera_flight(mut jets,mut size,p,Pan{x:x*2,y:y*2,valley:true},style,flash,sun,ms,phase,departure)
+    if size==0 {return false}
+    let jet=jets[0]
+    if crop.base.len()==0 {
+        crop.base=Vec.filled(1280*64,0u32)
+        crop.fine=Vec.filled(2560*128,0u32)
+        crop.marks=Vec.filled(512*238,0u64)
+    }
+    let dx=(x-VALLEY_TILE_LEFT)*128-left+64
+    let dy=(y-VALLEY_TILE_TOP)*128-top+64
+    for j in 0i32..48 {
+        for i in 0i32..48 {
+            crop.base[(1280*j+i).to_u64()]=klas_crop_floor(dx+128*i,dy+128*j,n,field)
+        }
+    }
+    paint_ramp(mut crop.base,jet,ms,light)
+    for j in 0u64..48 {
+        for i in 0u64..48 {
+            let k=5120*j+2*i
+            let c=crop.base[1280*j+i]
+            crop.fine[k]=c
+            crop.fine[k+1]=c
+            crop.fine[k+2560]=c
+            crop.fine[k+2561]=c
+        }
+    }
+    let tiles=0u64
+    air_shadow_rows(mut crop.fine,mut crop.marks,mut tiles,p,jet.shade,128)
+    airframe_detail(mut crop.fine,mut crop.marks,mut tiles,jet,light)
+    for j in 0i32..48 {
+        for i in 0i32..48 {
+            let k=(5120*j+2*i).to_u64()
+            let red=2u32
+            let green=2u32
+            let blue=2u32
+            for off in [0u64,1,2560,2561] {
+                let c=crop.fine[k+off]
+                red+=(c>>16)&255
+                green+=(c>>8)&255
+                blue+=c&255
+            }
+            let c=((red>>2)<<16)|((green>>2)<<8)|(blue>>2)
+            let old=klas_crop_floor(dx+128*i,dy+128*j,n,field)
+            crop.base[(1280*j+i).to_u64()]=if old==c {0u32} else {c|0x1000000}
+        }
+    }
+    wide_event_composite(mut field,crop.base,1280,box,left,top,n,true)
+    style==.Reported && p.opacity>=32
+}
+
+fn klas_wide(mut field:[u32],mut crop:KlasCrop,left:i32,top:i32,n:i32,pool:FlightPool,
+        now:i64,phase:i64,t:VegasTime,level:i32)->i32 {
+    if field.len()!=1280*832 || !wide_event_visible(MapBox{left:1426,top:76,right:3924,bottom:2024},left,top,n) {return 0}
+    let sun=air_sun(t,level)
+    let mode=airport_mode(pool,now)
+    if mode==.Model {
+        for slot in 0i32..4 {
+            let turn=mapped_turn(slot,phase,valley_pan(3483,784))
+            if turn.phase==.Away {continue}
+            let style=if turn.phase==.Gate {PlanePaint.Stand} else {PlanePaint.Model}
+            let _=klas_crop_jet(mut field,mut crop,left,top,n,turn.plane,style,turn.phase,
+                turn.departure,317*slot.to_i64(),sun,phase,t.daylight)
+        }
+        return 0
+    }
+    if mode!=.Reports {return 0}
+    let fixes=[Plane{};48]
+    let scene=[Plane{};48]
+    let count=flight_points(mut fixes,pool,now)
+    let total=klas_traffic(mut scene,fixes,count,pool,now)
+    let seen=0i32
+    for p in scene[..total.to_u64()] {
+        if klas_crop_jet(mut field,mut crop,left,top,n,p,klas_style(p),p.klas_phase,-1,0,sun,phase,t.daylight) {seen+=1}
+    }
+    seen
+}
