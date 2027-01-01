@@ -1,5 +1,14 @@
 # Roads across the whole map
 
+The [daily-trip replays](DAYLIFE.md) cover two different cases. A Rio
+driver has a reserved but untraced commute. A Silverado driver follows
+1.241 km to the park and 1.323 km home. The approach uses way 639812359
+through node 13593872727 and the exit uses 428980042 through 13593872726.
+Leave crossing 1482335416 unmarked. Paths 355755719 and 355755709 lead
+to the center, with 355755721 and 355755711 serving the park. The
+December 2026 [OpenStreetMap](https://www.openstreetmap.org/copyright)
+geometry supplies the route. Trip frequency and yielding are simulated.
+
 The [neighborhood audit](ROADCHECKS.md#las-vegas-neighborhood-round-trips)
 separates scheduled residents, connected local streets and cars visible on
 the character grid. Keep a per-block list of missing origins, passages and
