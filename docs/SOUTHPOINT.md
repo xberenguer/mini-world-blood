@@ -378,3 +378,5 @@ Next steps include verifying later showroom listings, checking subsequent
 pool reopening notices and extending the bus route along the boulevard.
 
 </details>
+
+[Parking, worker shifts and overnight café trips](RESORTPARKING.md) include replay times and the limits of the published counts.

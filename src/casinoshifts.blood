@@ -1,0 +1,131 @@
+namespace projector
+
+// Historical populations, not actual employees. See docs/RESORTPARKING.md.
+// Independent fictional households. Reference staffing varies by source.
+const RIO_SHIFT:i32=51
+const POINT_WORKERS:i32=3160
+const RIO_WORKERS:i32=1451
+
+@derive(Copy,Eq)
+enum WorkRide {Own,Pool,Bus,Foot,Hired,Other}
+
+@derive(Copy,Eq)
+struct CasinoShift {
+    trip:HouseholdTrip=HouseholdTrip{},ride:WorkRide=WorkRide.Own
+}
+
+// Pairs of nearby parking positions share a staggered handover time.
+// Three crews per pair. Two regular days off per person. Overnight
+// relief keeps local civil time through both Pacific clock changes.
+priv fn crew_start(site:i32,pair:i32)->i32 {
+    let base=if site==EMPLOYEE_SHIFT {18000i32} else {19800}
+    base+300*(grain(pair,site+102)%22)
+}
+
+// 2025 Clark County B08126. Allocate commute modes among workers who
+// travel. The hired share of "other" is an estimate. A passenger never
+// parks their household car. Neither a bus route nor a live fare is implied.
+fn crew_ride(site:i32,index:i32)->WorkRide {
+    let n=if site==EMPLOYEE_SHIFT {POINT_WORKERS} else {RIO_WORKERS}
+    let rank=(index*347)%n
+    let p=(rank.to_i64()*263292+131646)/n.to_i64()
+    if p<198332 {.Own} else if p<238129 {.Pool} else if p<248075 {.Bus}
+    else if p<253422 {.Foot} else if rank%2==0 {.Hired} else {.Other}
+}
+
+priv fn casino_worker(site:i32,index:i32)->Household {
+    if index==0 && site==EMPLOYEE_SHIFT {return household(EMPLOYEE_HOME)}
+    let base=if site==EMPLOYEE_SHIFT {3200000i32} else {3300000}
+    let first=base+index*16
+    let h=household(first)
+    if h.cars>0 || crew_ride(site,index)!=.Own {return h}
+    // Disjoint candidate ranges. Do not invent a vehicle in a carless home.
+    for k in 1i32..16 {
+        let q=household(first+k)
+        if q.cars>0 {return q}
+    }
+    h
+}
+
+// South Point worker zero uses a full road and lot appointment in
+// StripDiary. Never book the same employee in a second place here.
+fn casino_shift(site:i32,index:i32,d:HomeDay)->CasinoShift {
+    let first=if site==EMPLOYEE_SHIFT {1i32} else {0}
+    let limit=if site==EMPLOYEE_SHIFT {POINT_WORKERS} else {RIO_WORKERS}
+    if (site!=EMPLOYEE_SHIFT && site!=RIO_SHIFT) || index<first || index>=limit {return CasinoShift{}}
+    let rank=index-first
+    let band=rank%3
+    let key=(site*10000+index).to_i64()
+    let rest=auto_seed(key,8290)%7
+    if (d.id+rest)%7>=5 || auto_seed(key*15013+d.id.to_i64(),8291)%38==0 {return CasinoShift{}}
+    let h=casino_worker(site,index)
+    let s=crew_start(site,rank/6)+28800*band
+    let regular=auto_seed(h.id.to_i64(),8292)
+    let roll=auto_seed(h.id.to_i64()+d.id.to_i64(),8293)
+    let ride=crew_ride(site,index)
+    if (ride==.Own && h.cars==0) || roll%191==0 {ride=.Hired}
+    let duration=if ride==.Bus {1850i32} else {570}
+    let commute=duration+regular%1420
+    let at=life_origin(d)+s.to_i64()*1000
+    let end=if band==2 {life_origin(home_date(d.id+1))+(s-57600).to_i64()*1000}
+        else {at+28800000}
+    let arrive=at+(140+regular%520+roll%210).to_i64()*1000
+    let exit=end-(135+regular%390+roll/210%230).to_i64()*1000
+    let plan=household_plan(h)
+    let trip=household_book(mut plan,HouseholdRequest{place:site,drive:ride==.Own,
+        leave:arrive-(commute+roll%160).to_i64()*1000,arrive:arrive,exit:exit,
+        back:exit+(commute+roll%310).to_i64()*1000})
+    CasinoShift{trip:trip,ride:ride}
+}
+
+// Only resolve the current pair on camera. A regular occasionally
+// parks one space over. Both workers agree on the same permutation.
+fn crew_bay(site:i32,pair:i32,side:i32,now:i64)->CasinoCar {
+    let local=((now-28800000)/86400000).to_i32()
+    let d=home_date(local)
+    let origin=life_origin(d)+crew_start(site,pair).to_i64()*1000
+    let band=2i32
+    if now<origin {d=home_date(local-1)}
+    else if now<origin+57600000 {band=((now-origin)/28800000).to_i32()}
+    let first=if site==EMPLOYEE_SHIFT {1i32} else {0}
+    let i=first+6*pair+band
+    let swap=grain(pair+site,d.id)%9==0
+    let slot=if swap {1-side} else {side}
+    let trip=casino_shift(site,i+3*slot,d).trip
+    let r=trip.request
+    if trip.car==0 || now<r.arrive || now>=r.exit {return CasinoCar{}}
+    let fade=std.num.min(now-r.arrive,r.exit-now)
+    CasinoCar{paint:life_paint(trip.car),alpha:std.num.min(256i64,fade/24).to_i32()}
+}
+
+// The optional receipt inspects the whole cohort. The renderer never
+// scans this roster. Include yesterday's late shift in current activity.
+fn crew_receipt(b:StripDiary,site:i32,now:i64) needs {std.sys.Stdio} {
+    let size=if site==EMPLOYEE_SHIFT {POINT_WORKERS} else {RIO_WORKERS}
+    let own=0i32
+    let pool=0i32
+    let hired=0i32
+    let bus=0i32
+    let foot=0i32
+    let other=0i32
+    let at=0i32
+    let road=0i32
+    for day in b.day-1..b.day+1 {
+        let d=home_date(day)
+        for i in 0i32..size {
+            let shift=if site==EMPLOYEE_SHIFT && i==0 {
+                CasinoShift{trip:if day==b.day {employee_shift(b)} else {HouseholdTrip{}}}
+            } else {casino_shift(site,i,d)}
+            if shift.trip.person==0 {continue}
+            if day==b.day {
+                if shift.ride==.Own {own+=1} else if shift.ride==.Pool {pool+=1}
+                else if shift.ride==.Hired {hired+=1} else if shift.ride==.Bus {bus+=1}
+                else if shift.ride==.Foot {foot+=1} else {other+=1}
+            }
+            let phase=household_phase(shift.trip,now)
+            if phase==.AtDestination {at+=1} else if phase!=.Home {road+=1}
+        }
+    }
+    let name=if site==EMPLOYEE_SHIFT {"south_point"} else {"rio"}
+    std.sys.Stdio.eprintln("work ${name} people=${size} scheduled=${own+pool+hired+bus+foot+other} own=${own} shared=${pool} transit=${bus} hired=${hired} walk=${foot} other=${other} at_work=${at} commuting=${road} simulated before visibility")
+}

@@ -1,0 +1,131 @@
+namespace projector
+
+// Model an existing 202 passenger walking to work, not another booking.
+// The coffee counter hours are from bellagio.mgmresorts.com/en/restaurants/starbucks.html.
+// The job, walking pace, lift waits and choice of entrance are estimates.
+// Times are absolute so reversing the clock never loses the passenger.
+@derive(Copy,Eq)
+struct BellagioPass {
+    start:i64=0,up:i64=0,deck:i64=0,door:i64=0
+    leave:i64=0,down:i64=0,land:i64=0,stop:i64=0,board:i64=0
+}
+
+// Reserve only spare time on the two existing bridge walks. The last
+// companion may still be crossing after the leader reaches the end.
+// Search forward from the first lift and back from the return bus.
+// If the bridge stays full, leave the job unassigned, never shift a bus.
+priv fn bellagio_gap(lane:i32,at:i64,span:i64)->i64 {
+    let w=footpath(lane)
+    let slot=walk_slot(w)
+    let cursor=if lane==6 {at} else {at-1}
+    let edge=at
+    for _ in 0i32..6 {
+        let o=outing(lane,w,cursor)
+        let begin=cursor-o.age
+        let clear=if o.size==0 {begin} else {begin+o.trip+2*o.dwell+companion_delay(o,o.size-1)}
+        if lane==6 {
+            if o.size>0 {edge=std.num.max(edge,clear)}
+            cursor=begin+slot
+            if cursor-edge>=span {return edge}
+        } else {
+            if edge-clear>=span {return edge-span}
+            if o.size>0 {edge=begin}
+            cursor=begin-1
+        }
+    }
+    0
+}
+
+fn bellagio_pass(b:StripDiary,slot:i32,a:FlamingoRide,z:FlamingoRide)->BellagioPass {
+    if slot>=2 || a.template==0 || z.template==0 {return BellagioPass{}}
+    let close=if (home_date(b.day).week&15)!=0 {20i64} else {14}
+    if a.alight<b.origin+6*3600000 || z.board>b.origin+close*3600000 {return BellagioPass{}}
+    let seed=auto_seed(b.day.to_i64(),7831+slot)
+    let pace=(720+seed%101).to_i64() // milliseconds per metre
+    let start=a.alight+5000
+    let up=start+153051*pace/1000
+    // The 9.23 m raised link at the first lift is clear of the shared
+    // span. Reserve the rest to the door, including both approaches.
+    let link=9230*pace/1000
+    let across=67743*pace/1000
+    let gate=bellagio_gap(6,up+18000+(seed%12001).to_i64()+link,across)
+    let board=z.board-9000
+    let walk=22987*pace/1000
+    let lift=17000+(seed%15001).to_i64()
+    let back=53586*pace/1000
+    let leave=bellagio_gap(7,board-22000-walk-lift,back)
+    if gate==0 || leave==0 || leave<gate+across+60000 {return BellagioPass{}}
+    let land=leave+back+lift
+    BellagioPass{start:start,up:up,deck:gate-link,door:gate+across,leave:leave,
+        down:leave+back,land:land,stop:land+walk,board:board}
+}
+
+fn curb_walk_metres(m:f64,path:[(f64,f64,f64)])->(f64,f64) {
+    for i in 1u64..path.len() {
+        let b=path[i]
+        if m>b.0 {continue}
+        let a=path[i-1]
+        let f=(m-a.0)/(b.0-a.0)
+        return (a.1+(b.1-a.1)*f,a.2+(b.2-a.2)*f)
+    }
+    let p=path[path.len()-1]
+    (p.1,p.2)
+}
+
+// © OpenStreetMap contributors, ODbL. Cumulative ground metres from
+// stop 957 to door 1305055638 via lift 9984447186, then from door
+// 1298631227 to stop 958 via lift 9984447181. Across streets use the
+// same registered bridge spans as guests. Never draw the indoor corridor.
+fn bellagio_point(back:bool,m:f64)->(f64,f64) {
+    let stop=curb202_stop(back,true).shelter
+    if back {
+        if m<10.0 {return curb_walk_metres(m,[(0.0f64,799.66,524.68),(2.786,798.91,524.13),(10.0,796.88,522.20)])}
+        if m<=48.0 {return walk_point(footpath(7),(48.0-m)/38.0)}
+        return curb_walk_metres(m,[(48.0f64,785.88,514.20),(53.586,784.77,516.63),
+            (58.109,783.09,516.29),(62.696,782.66,517.49),(75.057,779.23,519.79),(76.573,stop.x,stop.y)])
+    }
+    if m<174.0 {
+        return curb_walk_metres(m,[(0.0f64,stop.x,stop.y),(2.501,845.71,492.27),(22.001,840.70,496.17),
+            (29.107,839.34,497.83),(51.545,832.66,501.64),(62.891,836.85,502.53),
+            (67.292,838.08,501.72),(91.613,844.64,506.45),(115.585,840.98,512.37),
+            (122.179,839.56,513.84),(126.828,837.82,514.13),(148.318,832.08,509.93),
+            (153.051,832.27,508.66),(158.753,834.03,509.59),(162.281,833.05,510.24),(174.0,829.0,511.0)])
+    }
+    if m<=221.0 {return walk_point(footpath(6),(221.0-m)/47.0)}
+    curb_walk_metres(m,[(221.0f64,816.0,520.0),(230.024,814.22,522.82)])
+}
+
+fn bellagio_walk(v:BellagioPass,tag:i32,phase:i64)->Walker {
+    if phase<v.start || phase>=v.board || (phase>=v.door && phase<v.leave) ||
+            (phase>=v.up && phase<v.deck) || (phase>=v.down && phase<v.land) {return Walker{}}
+    let start=v.start
+    let end=v.up
+    let base=0.0f64
+    let length=153.051f64
+    if phase>=v.land {start=v.land;end=v.stop;base=53.586;length=22.987}
+    else if phase>=v.leave {start=v.leave;end=v.down;length=53.586}
+    else if phase>=v.deck {start=v.deck;end=v.door;base=153.051;length=76.973}
+    let step=std.num.min(phase,end)-start
+    let metres=base+length*step.to_f64()/(end-start).to_f64()
+    let edge=std.num.min(phase-start,(if start==v.land {v.board} else {end})-phase)
+    Walker{tag:tag,step:step,shade:lamp_fade(edge.to_i32(),650),still:phase>=end,progress:metres}
+}
+
+fn bellagio_connection(mut pix:[u32],mut keys:[u64],mut tiles:u64,day:[u32],
+        p:Pan,phase:i64,light:i32,mut b:StripDiary,q:StripLens) {
+    if q.n>128 && !wide_event_visible(MapBox{left:777,top:489,right:849,bottom:526},q.x,q.y,q.n) {return}
+    if phase<b.origin || phase>=b.origin+86400000 {strip_plan(mut b,life_day(phase,vegas_date(phase)))}
+    for r in b.riders {
+        let v=r.via
+        let guest=bellagio_walk(v,r.trip.person,phase)
+        if guest.shade==0 {continue}
+        let east=curb202_stop(false,true)
+        let west=curb202_stop(true,true)
+        let a=lot_stamp(day,east.pavement)
+        let z=lot_stamp(day,west.pavement)
+        if !(a==east.art && z==west.art || a==east.survey && z==west.survey) {return}
+        let loc=bellagio_point(phase>=v.leave,guest.progress)
+        if q.n>128 {strip_silhouette(mut pix,q,loc.0,loc.1,guest_jacket(guest.tag,light),light,guest.shade)}
+        else {draw_person(mut pix,mut keys,mut tiles,phase,VegasTime{daylight:light},p.x,p.y,loc,guest)}
+    }
+}

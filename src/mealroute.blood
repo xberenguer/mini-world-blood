@@ -1,0 +1,202 @@
+namespace projector
+
+// South Point meal household. © OpenStreetMap contributors, Nevada
+// 2026-12-26, ODbL 1.0. Same tenths, origin, curb and Hermite fitter
+// as ranch_route. Lane offsets, speeds, light phases and yields are
+// estimates, including the two Le Baron signals and the median turns.
+// Spelter to Pyle 14323625, north on 1079492807 through 1046836907.
+// Enter via 775419050, 574572529 and 775419052. Go north on 574572527
+// to 574572546 and the existing aisle 775419073.
+priv fn meal_outward()->[(i32,i32,i32,i32,i32);34] {
+    [(362,-1913,-5568,0,0),(402,-1913,-5642,0,-37),(435,-1993,-5722,-39,0),
+     (483,-2357,-5726,-114,-1),(724,-5105,-5756,-114,0),(848,-6515,-5756,-114,0),
+     (901,-6813,-5756,0,0),(923,-6813,-5756,0,0),(966,-6907,-5756,-44,0),
+     (1000,-7001,-5662,0,44),(1084,-6996,-4784,1,165),(1148,-6988,-3732,2,165),
+     (1213,-6977,-2659,2,165),(1300,-6969,-1944,0,0),(1380,-6969,-1944,0,0),
+     (1486,-6966,-1202,0,140),(1528,-6969,-614,-6,140),(1541,-6978,-434,-6,140),
+     (1619,-6989,113,0,0),(1639,-6989,113,0,0),(1679,-6989,193,0,40),
+     (1712,-7073,277,-40,0),(1747,-7206,288,-34,0),(1808,-7500,277,-55,-2),
+     (1876,-7810,264,-36,0),(1905,-7872,326,0,32),(1949,-7880,520,-2,57),
+     (2014,-7898,892,-5,57),(2092,-7912,1118,0,0),(2112,-7912,1118,0,0),
+     (2136,-7912,1152,0,28),(2167,-7974,1214,-34,0),(2193,-8062,1209,-34,-1),
+     (2223,-8129,1142,0,-35)]
+}
+
+// The opposite carriageway is not a reversed copy. Leave east on
+// 574572546, turn right onto 775419048, use the left pocket 1047089359
+// for Pyle 1394017976 and join the same Spelter return and home loop.
+priv fn meal_homeward()->[(i32,i32,i32,i32,i32);26] {
+    [(7,-8128,1116,0,33),(37,-8063,1181,34,1),
+     (73,-7900,1187,57,2),(152,-7440,1203,57,2),(213,-7266,1208,0,0),
+     (233,-7266,1208,0,0),(271,-7194,1210,37,2),(300,-7125,1141,0,-39),
+     (368,-7132,520,-2,-144),(472,-7133,-981,0,-144),(550,-7129,-1536,0,0),
+     (630,-7129,-1536,0,0),(720,-7135,-2283,-1,-166),(808,-7154,-3737,-2,-166),
+     (870,-7169,-4764,-2,-166),(890,-7159,-5076,11,-145),(969,-7139,-5645,0,0),
+     (996,-7139,-5645,0,0),(1023,-7139,-5690,0,-33),(1065,-7035,-5793,46,0),
+     (1120,-6594,-5795,114,0),(1250,-5105,-5794,114,0),(1485,-2423,-5763,114,1),
+     (1533,-2021,-5760,53,0),(1576,-1880,-5620,0,53),(1628,-1880,-5347,0,53)]
+}
+
+@derive(Copy,Eq)
+struct MealWait {median:i32=0,lot:i32=0,gate:i32=0,signal:i32=0}
+
+// Where a published 117 call and the fitted car would use the same
+// pavement, clear the crossing before the coach or yield until it passes.
+// Inbound is anchored to the existing aisle slot. Outbound starts with
+// its booked departure. Never pause a vehicle in the middle of a turn.
+priv fn meal_wait(arrive:i64,exit:i64)->MealWait {
+    let w=MealWait{}
+    let first=rtc117_call(arrive-60000).due
+    if first!=0 {
+        let d=(arrive-first).to_i32()
+        if d> -14000 && d<15000 {w.lot=d+14000}
+        if d>102000 && d<140000 {w.median=d-102000}
+    }
+    let leaving=exit+35000
+    let last=rtc117_call(leaving+60000).due
+    if last!=0 {
+        let d=(last-leaving).to_i32()
+        if d>74000 && d<112000 {w.gate=d-74000}
+        if d>12000 && d<45000 {w.signal=d-12000}
+    }
+    w
+}
+
+fn meal_duration(w:MealWait,back:bool)->i32 {
+    if back {218500+w.gate+w.signal} else {223700+w.median+w.lot}
+}
+
+fn meal_roll(m:PointMeal)->i64 {
+    m.trip.request.arrive-meal_duration(m.wait,false).to_i64()
+}
+
+priv fn meal_motion_age(w:MealWait,back:bool,ms:i32)->i32 {
+    if back {
+        let at=ms-std.num.clamp(ms-21300,0,w.gate)
+        at-std.num.clamp(at-55000,0,w.signal)
+    } else {
+        let at=ms-std.num.clamp(ms-161900,0,w.median)
+        at-std.num.clamp(at-209200,0,w.lot)
+    }
+}
+
+// The last 1.4 s entering the existing aisle and the first 0.7 s out
+// meet point_park exactly. Keep a tenth of a millimetre in this short
+// spline so rounding a surveyed knot to a decimetre cannot create a
+// visible velocity spike in a short step over the handoff.
+priv fn meal_aisle(back:bool,age:i32)->RanchRoute {
+    let k=if back {meal_homeward()[0]} else {meal_outward()[33]}
+    let scale=if back { -1i32} else {1}
+    let span=if back {0.7f64} else {1.4}
+    let f=((age-k.0*100)*scale).to_f64()/(span*1000.0)
+    let gate=point_pin(225.1,if back {97.1} else {97.0},0.0)
+    let p=site_metres(harmony_origin(),gate.x,gate.y)
+    let v=if back { -3.6f64} else { -113.0/30.0}
+    let e=ranch_axis(k.1*1000,std.f64.round(p.x*10000.0).to_i32(),
+        k.3*1000*scale,std.f64.round(-375.0*v).to_i32(),span,f)
+    let n=ranch_axis(k.2*1000,std.f64.round(p.y*10000.0).to_i32(),
+        k.4*1000*scale,std.f64.round(9992.96628*v).to_i32(),span,f)
+    RanchRoute{p:ranch_direction(e.0*0.001,n.0*0.001,e.1*scale.to_f64(),n.1*scale.to_f64())}
+}
+
+priv fn meal_road_pose(w:MealWait,back:bool,ms:i32)->RanchRoute {
+    let end=meal_duration(w,back)
+    if ms<0 || ms>end {return RanchRoute{}}
+    let age=meal_motion_age(w,back,ms)
+    let pose=if (back && age<700) || (!back && age>222300) {meal_aisle(back,age)}
+    else if back {
+        if age>=162800 {ranch_route(true,age-162800+171000,0)} else {ranch_drive(meal_homeward(),age)}
+    } else if age<=36200 {ranch_route(false,age,0)} else {ranch_drive(meal_outward(),age)}
+    pose.fade=lamp_fade(if back {end-ms} else {ms},2200)
+    pose
+}
+
+priv fn meal_road_moving(back:bool,a:i32)->bool {
+    if back {
+        !((a>=21300 && a<=23300) || (a>=55000 && a<=63000) || (a>=96900 && a<=99600) ||
+          (a>=166800 && a<=168100) || a>=218500)
+    } else {
+        a>0 && !((a>=34400 && a<=36200) || (a>=90100 && a<=92300) || (a>=130000 && a<=138000) ||
+          (a>=161900 && a<=163900) || (a>=209200 && a<=211200))
+    }
+}
+
+// Keep one body and the same eight paints through both ends of the
+// aisle. Convert the shared ground position and unit tangent back to
+// South Point metres just once before either renderer samples the body.
+priv fn meal_point_car(p:RanchRoute)->PointCar {
+    if p.fade==0 {return PointCar{}}
+    let x=p.p.x*2.0+0.5
+    let y=p.p.y*2.0+0.5
+    let a=site_metres(point_origin(),x,y)
+    let b=site_metres(point_origin(),x+p.p.dx,y+p.p.dy)
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    let len=std.f64.sqrt(dx*dx+dy*dy)
+    PointCar{u:0.999296628*a.x+0.0375*a.y,v:0.999296628*a.y-0.0375*a.x,
+        x:(0.999296628*dx+0.0375*dy)/len,y:(0.999296628*dy-0.0375*dx)/len,amount:p.fade}
+}
+
+priv fn meal_road_window(m:PointMeal,now:i64)->bool {
+    let r=m.trip.request
+    m.trip.car!=0 && ((now>=meal_roll(m) && now<r.arrive+2300) || (now>=r.exit+32900 && now<r.back))
+}
+
+priv fn meal_road_sample(m:PointMeal,now:i64)->PointMealState {
+    if !meal_road_window(m,now) {return PointMealState{}}
+    let r=m.trip.request
+    let back=now>=r.exit
+    if now>=r.arrive && now<r.exit+35000 {
+        // Remove only the old boundary fade, not the aisle maneuver.
+        let car=point_park(POINT_MEAL_BAY,m.visit,m.visit.arrive*1000+(now-r.arrive).to_i32())
+        car.amount=256
+        return PointMealState{car:car,road:true,moving:true,lamps:true}
+    }
+    let ms=(now-(if back {r.exit+35000} else {meal_roll(m)})).to_i32()
+    let p=meal_road_pose(m.wait,back,ms)
+    PointMealState{car:meal_point_car(p),road:true,brake:p.brake,
+        moving:meal_road_moving(back,meal_motion_age(m.wait,back,ms)),lamps:p.fade>0,
+        travel:lamp_fade(if back {ms} else {meal_duration(m.wait,false)-ms},2000)}
+}
+
+// Both visits use the same public end of Antimony and Spelter. Check
+// both drives at booking resolution, including the return of a household
+// whose car may be parked out of sight at the instant we render.
+priv fn meal_road_clear(b:StripDiary,m:PointMeal)->bool {
+    let roll=meal_roll(m)
+    let end=m.trip.request.back
+    for visit in b.ranch {
+        let r=visit.trip.request
+        for a in [roll,end-72000] {
+            let z=if a==roll {a+49000} else {end}
+            if (a<r.leave+53000 && r.leave<z+4000) || (a<r.back+4000 && r.back-76000<z) {return false}
+        }
+    }
+    true
+}
+
+// Twenty-two independent ground cuts between the registered sites.
+// Other editions keep the original meal, including its two local fades.
+priv fn meal_road_stamp(bytes:[u8])->bool {
+    site_stamp(bytes,[4177i32,2743,4178,2747,4093,2806,4046,2838,4038,2840,3987,2802,
+        3939,2766,3884,2727,3877,2725,3865,2733,3857,2739,3838,2728,3827,2723,
+        3826,2729,3847,2710,3853,2709,3924,2761,3982,2805,4034,2842,4041,2843,
+        4094,2807,4179,2743],5,3)==0xe15932a7f3d39025
+}
+
+priv fn meal_road_owned(mut b:StripDiary,map:South,local:bool,m:PointMeal,now:i64,t:VegasTime)->bool {
+    if !meal_road_window(m,now) || !ranch_registered(map,local) {return false}
+    let .Some(v)=map.valley else {return false}
+    let .Some(site)=v.point else {return false}
+    let .Some(sun)=map.solar.data else {return false}
+    if !site.rtc117 || site.mask.len()!=(POINT_W*POINT_H).to_u64() ||
+            sun.len()!=SOLAR_BASE || !v.meal_road {return false}
+    strip_plan(mut b,life_day(now,t))
+    meal_road_clear(b,m)
+}
+
+fn meal_road_state(mut b:StripDiary,map:South,local:bool,m:PointMeal,now:i64,t:VegasTime,
+        registered:bool)->PointMealState {
+    if registered && meal_road_owned(mut b,map,local,m,now,t) {return meal_road_sample(m,now)}
+    point_meal_state(m,now,registered)
+}
