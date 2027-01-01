@@ -1,0 +1,157 @@
+namespace projector
+
+test "Ramp service stops, raises, extends and clears in reverse before the wing visit" {
+    let push=3242257i64
+    let start=1909994i64
+    let end=2182257i64
+    let v=GateVisit{code:52263,span:3268520,model:turn_model(2),power:256}
+    for age in [0i64,6000,start,end,push-35000,push,v.span] {
+        v.age=age
+        assert ramp_lift(v,push).power==0
+    }
+    for dt in [2600i64,6000,12000,15000,21500,28000,31000,33000,60000] {
+        v.age=start+dt
+        let a=ramp_lift(v,push)
+        v.age=end-dt
+        let b=ramp_lift(v,push)
+        assert a.power>0 && a.power==b.power && a.front==b.front
+        assert a.deck==b.deck && a.lip==b.lip
+        if dt==2600 {assert a.power==128}
+        if dt==6000 {assert std.f64.abs(a.front-5.12)<0.00001}
+        if dt>=12000 {assert a.front==2.72}
+        if dt<=15000 {assert a.deck==RAMP_DECK}
+        if dt==21500 {assert std.f64.abs(a.deck-2.4485)<0.00001}
+        if dt<=28000 {assert a.lip==0.0}
+        if dt>=28000 {assert std.f64.abs(a.deck-RAMP_SILL)<0.00001}
+        if dt==31000 {assert std.f64.abs(a.lip-0.20)<0.00001}
+        assert a.front+RAMP_REAR<=16.06 && a.front-a.lip>=2.31
+    }
+    for sec in 0i64..=3268 {
+        v.age=sec*1000
+        if ramp_lift(v,push).power==0 {continue}
+        let other=turn_work(v,push,7)
+        for u in other.units[..other.n] {
+            assert u.kind!=.Hydrant && u.kind!=.Tug && u.a.x>0.0 && u.b.x>0.0
+        }
+    }
+    v.age=start+60000
+    v.power=93
+    assert ramp_lift(v,push).power==93
+    v.power=0
+    assert ramp_lift(v,push).power==0
+    v.power=256
+    v.model=turn_model(7)
+    assert ramp_lift(v,push).power==0
+    v.model=turn_model(2)
+    v.code=743452
+    assert ramp_lift(v,push).power==0
+}
+
+test "Ramp service follows the fitted D25 turn and marks the displaced solar ink" {
+    let ms=1798319540114i64
+    let bank=gate_bank(ms)
+    let g=GateStand{key:183283063,east: -0.0423992674,north: -0.9991147741}
+    let v=gate_visit(g.key,ms,bank,gate_bank(bank.start-1))
+    assert v.code==52263 && v.span==3268520 && v.age==1949994
+    gate_dock(mut v,6,g.key,ms)
+    let push=v.span-(26000+v.code%13000).to_i64()
+    assert ramp_las_fit(6,g,v) && !ramp_las_fit(7,g,v) && !ramp_las_fit(57,g,v)
+    let lift=ramp_lift(v,push)
+    assert lift.power==256 && lift.lip==0.40
+    let sun=AircraftSun{x:0.60,y: -0.29,reach:2.0,power:1.0}
+    assert ramp_shadow(256,AircraftSun{},5.73)==0
+    assert ramp_shadow(256,sun,5.73)>0
+    assert ramp_shadow(256,AircraftSun{reach:3.0,power:1.0},5.73)==0
+    let out=Vec.filled(1280*832,0x98897au32)
+    let marks=[0u64;832]
+    let at=MapPin{x:640.0,y:416.0}
+    ramp_las_service(mut out,mut marks,6,g,at,v,push,256,sun)
+    let touched=0i32
+    for y in 396u64..437 {
+        for x in 620u64..661 {
+            if out[1280*y+x]==0x98897a {continue}
+            assert marks[y]&(1u64<<(x/20))!=0
+            touched+=1
+        }
+    }
+    assert touched>2 && touched<48
+    v.back+=0.05
+    assert !ramp_las_fit(6,g,v)
+    v.back-=0.05
+    v.span=5640000
+    assert !ramp_las_fit(6,g,v)
+}
+
+test "Ramp service leaves the D17 box visible but lets the D25 stabilizer cover its centre" {
+    for (i,key,ms,de,dn) in [(9u64,183283069i32,1798314333760i64, -0.76401099f64,0.64520757f64),
+            (6,183283063,1798319540114, -0.04239927, -0.99911477)] {
+        let b=gate_bank(ms)
+        let v=gate_visit(key,ms,b,gate_bank(b.start-1))
+        assert v.power>0
+        gate_dock(mut v,i,key,ms)
+        let g=GateStand{key:key,east:de,north:dn}
+        assert ramp_las_fit(i,g,v)
+        let lift=ramp_lift(v,v.span-(26000+v.code%13000).to_i64())
+        assert lift.power==256 && lift.lip==0.40
+        let s=lift.front+0.5*(RAMP_BOX+RAMP_REAR)
+        let p=turn_gate_project(MapPin{},g,MapPin{x:RAMP_4R,y:s})
+        p.y-=0.275*(lift.deck+RAMP_TOP)
+        let en=gate_metres(p,MapPin{})
+        let a=(en.x*de+en.y*dn)*32.0/37.57
+        let t=std.f64.abs(en.x*dn-en.y*de)*28.0/35.80
+        let shape=air_outline(a,t)
+        if i==9 {assert shape.edge< -1.55}
+        else {assert shape.fin>0.0}
+    }
+}
+
+test "Ramp service at LAX is limited to twelve stopped leads outside the arrival pool" {
+    let data=lax_leads()
+    let reserved=lax_receivers()
+    let seen=0i32
+    let i=0u64
+    while i<data.len() {
+        let g=lax_lead(data,i)
+        let end=i+3+(data[i]&255).to_u64()
+        i=end
+        let p=lax_parked(g,GateVisit{model:turn_model(2),power:256})
+        if !ramp_lax_fit(g.key,p) {continue}
+        assert g.fit>=1
+        for j in 0u64..reserved.len()/5 {assert reserved[5*j+1].to_i32()!=g.key}
+        seen+=1
+        p.phase=.Pushback
+        assert !ramp_lax_fit(g.key,p)
+        p.phase=.Gate
+        p.e+=0.2
+        assert !ramp_lax_fit(g.key,p)
+    }
+    assert seen==12
+}
+
+test "Ramp service uses the LAX gate 85 booking and preserves every blocked sample" {
+    let now=lax_gate_time(1798323182238)
+    let b=lax_visit(now,lax_booking_head(now),2720,2,1398)
+    assert b.code==330450 && b.age==5620721 && b.span==6942621
+    let g=lax_lead([0u32,0,0x6f0f1519,0x6f5f1521],0)
+    let p=lax_parked(g,b)
+    let q=LaxAtGate{key:2720,jet:p,age:b.age,span:b.span}
+    let push=b.span-(31000+b.code%5500).to_i64()
+    assert ramp_lax_fit(q.key,p) && ramp_lift(b,push).power==256
+    let out=Vec.filled(1280*832,0xb8ab99u32)
+    let depth=Vec.filled(1280*832,1u16)
+    let camera=LaView{east:p.e,north:p.n}
+    let shift=MapPin{x:0.27,y:1.4}
+    ramp_lax_service(mut out,depth,camera,q,b,push,256,shift,256)
+    camera.zoom=0.48
+    ramp_lax_service(mut out,[],camera,q,b,push,256,shift,256)
+    for y in 396u64..437 {
+        for x in 620u64..661 {assert out[1280*y+x]==0xb8ab99}
+    }
+    camera.zoom=1.0
+    ramp_lax_service(mut out,[],camera,q,b,push,256,shift,256)
+    let changed=0i32
+    for y in 396u64..437 {
+        for x in 620u64..661 {if out[1280*y+x]!=0xb8ab99 {changed+=1}}
+    }
+    assert changed>2 && changed<48
+}

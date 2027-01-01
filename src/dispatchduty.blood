@@ -1,0 +1,71 @@
+namespace projector
+
+// A ticket identifies a vehicle, not a call. Use the unwrapped booking
+// number shared by every section of this journey, never a frame, section
+// index, zoom, or current wall time. Ticket ids exceed signed 32-bit range.
+// See SERVICE-COUNTS.md for the provisional exposure budget and its limits.
+const PATROL_DUTY_PPM:i32=5750
+const RESCUE_DUTY_PPM:i32=19000
+
+@inline
+fn flow_dispatch(ticket:i64,token:i64,role:i32)->i32 {
+    // A passing roadside truck is dark. The work zone owns its own
+    // stopped vehicle and warning lights for the duration of a scene.
+    if !response_active(role) {return 0}
+    let chance=if role==1 {PATROL_DUTY_PPM} else {RESCUE_DUTY_PPM}
+    if auto_seed(token,(ticket%1000000000).to_i32()+9511)<chance {role} else {0}
+}
+
+test "Priority follows one journey across sections, not every use of that vehicle" {
+    let token=52179056i64
+    let car=flow_ticket(66753,token)
+    assert car==4273420400 && flow_service(car)==1
+    assert flow_dispatch(car,token,1)==1
+    assert flow_ticket(66753,token+4096)==car
+    assert flow_dispatch(car,token+4096,1)==0
+    assert flow_dispatch(car,token,1)==1
+    for role in [0i32,1,2,3] {
+        let n=0i32
+        for i in 0i64..100000 {
+            let job=flow_dispatch(car,i*4096+token,role)
+            assert job==0 || job==role
+            if job!=0 {n+=1}
+        }
+        if response_active(role) {
+            let target=if role==1 {PATROL_DUTY_PPM} else {RESCUE_DUTY_PPM}
+            assert n*10>target*3/4 && n*10<target*5/4
+        } else {assert n==0}
+    }
+}
+
+// A linked booking has an outward and a return leg. Keep the trained
+// driver's personal pace, but grant active priority only on an assigned
+// departure. A real shoulder stop within this world can override this
+// separately. The class shares here are scenarios, not dispatch logs.
+fn service_departure(trip:CarTrip)->i32 {
+    if trip.home || trip.id<100000 || trip.id>=310000 {return 0}
+    let role=service_vehicle(trip.id)
+    if role==0 {return 0}
+    let rate=if role==1 {100000i32} else {750000}
+    if auto_seed(trip.start/60000,trip.id+9527)<rate {role} else {0}
+}
+
+fn service_hue(role:i32,ms:i64,id:i32)->u32 {
+    let second=if role==1 {0x1655ffu32} else {0xffeace}
+    twilight(second,0xff2332,service_tone(ms,id).to_u32())
+}
+
+test "Linked trips keep the same service vehicle but never light a routine return" {
+    for id in [191405i32,197830,149302,131830] {
+        let on=0i32
+        for j in 0i64..600 {
+            let t=1798358400000+j*3525000
+            let role=service_departure(CarTrip{id:id,start:t})
+            assert service_departure(CarTrip{id:id,start:t,home:true})==0
+            if role>0 {assert role==service_vehicle(id);on+=1}
+        }
+        if service_vehicle(id)==1 {assert on>22 && on<100}
+        else {assert on>400 && on<510}
+    }
+    for id in [0i32,400000,7000001] {assert service_departure(CarTrip{id:id})==0}
+}

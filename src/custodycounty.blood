@@ -1,0 +1,264 @@
+namespace projector
+
+// One vehicle's existing route, calendar and approved service windows.
+// No path generation or change of authority follows from a key exchange.
+priv fn custody_clock(f:HomeFleet,b:CustodyBook,v:CountyVehicle)->MotorHistory {
+    let source=motor_history_source(f,v,b.first)
+    let q=MotorHistory{vehicle:v,source:source}
+    if source==.Diary {q.driver=county_day_claim(f.reg,v,b.first)}
+    q
+}
+
+priv fn custody_clear(f:HomeFleet,b:CustodyBook,v:CountyVehicle,begin:i64,end:i64)->bool {
+    let q=custody_clock(f,b,v)
+    if q.source==.External || q.source==.Unknown {return false}
+    let ms=begin
+    while ms<end {
+        let c=motor_history_clock(f,q,b.services.rows,ms)
+        if c.position.state!=.Home || c.position.place!=v.home || c.until_ms<=ms {return false}
+        ms=c.until_ms
+    }
+    true
+}
+
+// Never take an apparently idle car out of a protected dispatch domain.
+// This includes a family linked by a sibling or a two-wheeler.
+priv fn custody_family_clear(r:CountyRegister,id:i32)->bool {
+    if id<HOUSEHOLD_BASE || id>=HOUSEHOLD_BASE+COUNTY_ROAD_END*16 {return false}
+    let i=(id-HOUSEHOLD_BASE)/16
+    if i>=190000 && i<190064 {return false}
+    let h=household(i)
+    if h.id!=id || custody_extra(r,h).road!=0 {return false}
+    let n=county_car_count(h)
+    for k in 0i32..n {
+        let v=county_by_key(r,county_car_key(h,k))
+        if v.holder!=id || v.road!=0 {return false}
+    }
+    true
+}
+
+// Every one of this driver's regular or secondary assignments must
+// be free for the whole interval, including overnight and paid duty.
+priv fn custody_driver_clear(f:HomeFleet,b:CustodyBook,p:CustodyPerson,begin:i64,end:i64)->bool {
+    if !p.eligible || !custody_family_clear(f.reg,p.household) {return false}
+    let h=household_owner(p.person)
+    let n=county_car_count(h)
+    for k in 0i32..n {
+        let v=county_by_key(f.reg,county_car_key(h,k))
+        if v.person==p.person && !custody_clear(f,b,v,begin,end) {return false}
+    }
+    true
+}
+
+// A proposed relief driver can take an existing discretionary home
+// tour exactly as booked. Its two legs, entire dwell and vehicle are
+// indivisible. Neither a work shift nor an unmapped diary qualifies.
+fn custody_county_trip(f:HomeFleet,b:CustodyBook,key:i32,person:i32,ms:i64)->CustodyRequest {
+    if !custody_county_ready(f,b) || ms<MOTOR_HISTORY_FIRST || ms>MOTOR_HISTORY_LAST {return CustodyRequest{}}
+    let v=county_by_key(f.reg,key)
+    let p=custody_county_person(f.reg,person)
+    if v.key==0 || v.work!=.Household || v.road!=0 || v.person==person || !p.eligible ||
+            !custody_family_clear(f.reg,v.holder) {return CustodyRequest{}}
+    let u=custody_county_unit(v)
+    let family=p.household==v.holder
+    if !family && u.friend!=person {return CustodyRequest{}}
+    let route=custody_clock(f,b,v)
+    let begin=0i64
+    if route.source==.Neighborhood {
+        let at=home_stock_at(f,key,ms)
+        if at.car!=key || at.trip.mode!=.Drive || at.trip.person!=v.person {return CustodyRequest{}}
+        begin=at.trip.request.leave
+    } else if route.source==.Diary {
+        let slot=county_day_at(f,key,ms)
+        if slot.kind!=.Errand || slot.car!=key {return CustodyRequest{}}
+        begin=slot.leave
+    }
+    if begin<MOTOR_HISTORY_FIRST || begin>ms {return CustodyRequest{}}
+    let a=motor_history_clock(f,route,b.services.rows,begin).position
+    if a.state!=.Leaving || a.person!=v.person || a.begin!=begin || a.end<=begin ||
+            (a.purpose!=HOME_ERRAND && a.purpose!=HOME_OUTING) ||
+            (a.route<=0 && a.errand<=0) || a.end>MOTOR_HISTORY_LAST {return CustodyRequest{}}
+    let wait=motor_history_clock(f,route,b.services.rows,a.end).position
+    if wait.state!=(if a.errand>0 {CountyState.ErrandParked} else {CountyState.Outside}) ||
+            wait.begin!=a.end || wait.end<=a.end || wait.end>MOTOR_HISTORY_LAST ||
+            wait.person!=v.person || wait.route!=a.route || wait.errand!=a.errand {return CustodyRequest{}}
+    let z=motor_history_clock(f,route,b.services.rows,wait.end).position
+    if z.state!=.Returning || z.person!=v.person || z.route!=a.route || z.errand!=a.errand ||
+            z.begin!=wait.end || z.end<=wait.end || z.end<=ms || z.end>MOTOR_HISTORY_LAST {return CustodyRequest{}}
+    CustodyRequest{city:b.city,key:key,holder:v.holder,person:person,
+        access:if family {CustodyTag.Family} else {CustodyTag.Friend},
+        reason:if family {CustodyReason.Sharing} else {CustodyReason.Favor},
+        begin:begin,arrive:a.end,leave:wait.end,end:z.end,origin:u.base,
+        stop:CustodyDock{kind:.Destination,id:a.errand}}
+}
+
+fn custody_county_lend(mut b:CustodyBook,f:HomeFleet,q:CustodyRequest)->CustodyResult {
+    if !custody_county_ready(f,b) || q.begin<MOTOR_HISTORY_FIRST || q.end>MOTOR_HISTORY_LAST ||
+            q.end<=q.begin {return .Invalid}
+    let v=county_by_key(f.reg,q.key)
+    if v.key<=0 || q.key!=v.key || q.holder!=v.holder {return .Identity}
+    if v.work!=.Household || v.road!=0 || !custody_family_clear(f.reg,v.holder) {return .Protected}
+    if q.access!=.Family && q.access!=.Friend {return .NoAccess}
+    let u=custody_county_unit(v)
+    let p=custody_county_person(f.reg,q.person)
+    let check=custody_window(u,p,q)
+    if check!=.Accepted {return check}
+    if q.arrive==0 {
+        if !custody_clear(f,b,v,q.begin,q.end) {return .CarBusy}
+    } else if custody_county_trip(f,b,v.key,p.person,q.begin)!=q {return .Protected}
+    if !custody_driver_clear(f,b,p,q.begin,q.end) {return .PersonBusy}
+    custody_commit(mut b,u,p,q)
+}
+
+priv fn custody_county_reason(v:CountyVehicle,c:CountyServiceState)->CustodyReason {
+    if c.role==.PassengerDelivery {return .Delivery}
+    if c.role==.RideHail {return .RideHail}
+    if c.role==.WorkVan {return .WorkVan}
+    if v.work==.Taxi {return .Taxi}
+    if v.road!=0 {return .Through}
+    match c.position.purpose {
+        0=>.Commute,1=>.Shopping,2=>.Outing,3=>.Escort,_=>.Personal,
+    }
+}
+
+priv fn custody_county_dock(u:CustodyUnit,p:CountyPosition)->CustodyDock {
+    let k=p.state
+    if k==.Home || k==.Storage || k==.TaxiIdle {return u.base}
+    if k==.Leaving || k==.Returning || k==.Freeway || k==.TaxiPassenger || k==.TaxiEmpty {
+        return CustodyDock{kind:.Moving}
+    }
+    if k==.ErrandParked {return CustodyDock{kind:.Destination,id:p.errand}}
+    if k==.Sphere || k==.TaxiWait || k==.TaxiBoard || k==.TaxiDrop {
+        return CustodyDock{kind:.Destination,id:p.place}
+    }
+    // Only an actual gap between mapped work legs supports a synthetic
+    // office parking estimate. A duty-only calendar has no known stall.
+    if k==.Outside && p.route>0 && p.purpose==HOME_DUTY && p.person>0 {
+        return CustodyDock{kind:.Office,id:2*p.person}
+    }
+    CustodyDock{kind:.Away,id:p.place}
+}
+
+priv fn custody_county_state(r:CountyRegister,v:CountyVehicle,c:CountyServiceState,ms:i64)->CustodyState {
+    let u=custody_county_unit(v)
+    let p=c.position
+    if u.key<=0 || p.state==.Unknown {return CustodyState{}}
+    let s=custody_base(u,ms)
+    s.position=p
+    s.service=c.role
+    if p.state==.Home || p.state==.Storage || p.state==.TaxiIdle {return s}
+    if p.begin>ms || p.end<=ms {return CustodyState{}}
+    s.dock=custody_county_dock(u,p)
+    let habit=u.habit_key
+    let tag=u.term
+    if c.role!=.Off || p.purpose==HOME_DUTY {tag=.Work}
+    if v.work==.Taxi {
+        if custody_taxi_key(p.person)!=v.key {return CustodyState{}}
+        habit=p.person
+        tag=.Work
+    } else if p.person!=u.regular {
+        let guest=custody_county_person(r,p.person)
+        if !guest.eligible || guest.household!=v.holder {return CustodyState{}}
+        habit=guest.habit_key
+        tag=.Family
+    }
+    custody_assignment(mut s,p.person,habit,tag,custody_county_reason(v,c),p.begin,p.end)
+    s
+}
+
+// Preserve the original booking and purpose alongside any approved
+// substitute. The borrowed car is still counted and metered only once.
+priv fn custody_overlay(b:CustodyBook,s:CustodyState,i:u64)->CustodyState {
+    if !s.valid || i==0 {return s}
+    let row=b.rows[i-1]
+    let q=row.grant
+    if s.at_ms>=q.end {return s}
+    if s.service!=.Off || row.unit!=s.unit || s.at_ms<q.begin {return CustodyState{}}
+    if q.arrive==0 {
+        if s.position.state!=.Home {return CustodyState{}}
+    } else {
+        let active=if s.at_ms<q.arrive {CountyState.Leaving} else if s.at_ms>=q.leave {CountyState.Returning}
+            else if q.stop.id!=0 {CountyState.ErrandParked} else {CountyState.Outside}
+        let begin=if s.at_ms<q.arrive {q.begin} else if s.at_ms<q.leave {q.arrive} else {q.leave}
+        let end=custody_edge(q,s.at_ms)
+        if s.position.state!=active || s.position.person!=s.unit.regular || s.position.errand!=q.stop.id ||
+                s.position.begin!=begin || !custody_phase_end(s.position,end,s.at_ms) ||
+                (s.position.purpose!=HOME_ERRAND && s.position.purpose!=HOME_OUTING) {return CustodyState{}}
+    }
+    // Preserve the source's precision. An unmapped gap in the local
+    // clock is still Away when a family member has the keys.
+    let active=s
+    custody_assignment(mut active,q.person,row.actor.habit_key,q.access,q.reason,q.begin,q.end)
+    active
+}
+
+priv fn custody_phase_end(p:CountyPosition,end:i64,ms:i64)->bool {
+    p.end==end || (p.route>0 && p.end<end && p.end==county_dates(ms).until_ms)
+}
+
+priv fn custody_read(f:HomeFleet,b:CustodyBook,key:i32,frame:CountyInstant)->CustodyState {
+    let v=county_by_key(f.reg,key)
+    if key<=0 || v.key!=key {return CustodyState{}}
+    let c=county_service_position(f,frame,v,b.services)
+    custody_overlay(b,custody_county_state(f.reg,v,c,frame.ms),custody_find(b,key,frame.ms,false))
+}
+
+fn custody_county_at(f:HomeFleet,b:CustodyBook,key:i32,ms:i64)->CustodyState {
+    if !custody_county_ready(f,b) || ms<MOTOR_HISTORY_FIRST || ms>MOTOR_HISTORY_LAST {return CustodyState{}}
+    custody_read(f,b,key,county_instant(f,ms))
+}
+
+// Reverse the one accepted borrower link plus at most seven household
+// keys. A conflicting second commitment fails closed. An ordinary car
+// parked without a booking has a regular driver but no active keeper.
+fn custody_county_driver(f:HomeFleet,b:CustodyBook,person:i32,ms:i64)->CustodyState {
+    if !custody_county_ready(f,b) || ms<MOTOR_HISTORY_FIRST || ms>MOTOR_HISTORY_LAST {return CustodyState{}}
+    let p=custody_county_person(f.reg,person)
+    if !p.eligible {return CustodyState{}}
+    let keys=[0i32;8]
+    let n=0i32
+    if person<=TAXI_DRIVERS {keys[0]=custody_taxi_key(person);n=1}
+    else {n=custody_county_keys(f.reg,p.household,mut keys)}
+    if n<0 || n>7 {return CustodyState{}}
+    let i=custody_find(b,person,ms,true)
+    if i!=0 && ms<b.rows[i-1].grant.end {keys[n.to_u64()]=b.rows[i-1].unit.key;n+=1}
+    let one=CustodyState{}
+    let frame=county_instant(f,ms)
+    for k in 0i32..n {
+        let key=keys[k.to_u64()]
+        if one.valid && key==one.unit.key {continue}
+        let s=custody_read(f,b,key,frame)
+        if !s.valid {return CustodyState{}}
+        if s.keeper==person {
+            if one.valid {return CustodyState{}}
+            one=s
+        }
+    }
+    one
+}
+
+// Energy owns the stop. A later scheduled return or shift cannot free
+// a stranded car. Keep the keeper at the affordable prefix and leave the
+// supplied ledger, its equipment, odometer and service book untouched.
+fn custody_motor(f:HomeFleet,b:CustodyBook,q:MotorHistory)->CustodyState {
+    if !custody_county_ready(f,b) || q.vehicle.key<=0 || q.edition!=b.edition ||
+            q.at_ms>MOTOR_HISTORY_LAST || q.service!=(b.services.rows.len()!=0) ||
+            county_by_key(f.reg,q.vehicle.key)!=q.vehicle ||
+            driving_motor_history(q).vehicle_key!=q.vehicle.key ||
+            q.source!=motor_history_source(f,q.vehicle,b.first) {return CustodyState{}}
+    let s=custody_county_at(f,b,q.vehicle.key,q.ledger.at_ms)
+    let p=s.position
+    let a=q.position
+    if !s.valid || s.service!=q.role || p.state!=a.state || p.person!=a.person || p.place!=a.place ||
+            p.begin!=a.begin || p.purpose!=a.purpose || p.route!=a.route || p.errand!=a.errand ||
+            !custody_phase_end(p,a.end,q.ledger.at_ms) {return CustodyState{}}
+    if !q.blocked {return s}
+    if motor_range_mm(q.spec,q.ledger)!=0 || q.leg_mm>=q.leg_total_mm || s.dock.kind!=.Moving {
+        return CustodyState{}
+    }
+    s.at_ms=q.at_ms
+    s.driver=0
+    s.dock=CustodyDock{kind:.Stopped}
+    s.end=0
+    s
+}

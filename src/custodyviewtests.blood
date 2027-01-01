@@ -1,0 +1,97 @@
+namespace projector
+
+test "Custody view accepts equal, repeated and reversed readings from one real epoch" {
+    let q=custody_view_args(["--household-at","1048600","1800086400000","1800086400000",
+        "1800229048461","1800222477716","1800222477716"])
+    assert q.key==1048600 && q.epoch==1800086400000 && q.latest==1800229048461
+    assert custody_view_args([]).key==0
+    assert custody_view_args(["--household-at","1048600","1800086400000"]).key==0
+    assert custody_view_args(["--vehicle-at","1048600","1800086400000","1800086400000"]).key==0
+    assert custody_view_args(["--household-at","2147483648","1800086400000","1800086400000"]).key==0
+    assert custody_view_args(["--household-at","1048600","1800086400000","1800086399999"]).key==0
+    assert custody_view_args(["--household-at","1048600","1800086400000","1800086400000","x"]).key==0
+    assert custody_view_args(["--household-at","1048600","1577836800000","4102444800001"]).key==0
+    assert custody_view_args(["--household-at","1048600","4102444800000","4102444800000"]).key==1048600
+}
+
+test "Custody view attributes the mapped 1048600 handoff without duplicating a millimetre" {
+    // First registered VNH1 pair. The outing before midnight belongs
+    // to the regular driver. The following errand belongs to the guest.
+    let h=household(1)
+    let lead=household_person(h,0)
+    let peer=household_person(h,1)
+    assert county_car_key(h,0)==1048600 && lead==1048593 && peer==1048594
+    let loan=CustodyViewLoan{person:peer,begin:1800222477716,end:1800229048461,
+        from_mm:269288,to_mm:538576}
+    let first=custody_view_shares(h,lead,[loan],1800172800000,0,134679)
+    assert first.valid && first.starts==0 && first.distance[0]==134679 && first.distance[1]==0
+    let start=custody_view_shares(h,lead,[loan],loan.begin,0,269288)
+    assert start.valid && start.starts==1 && start.returns==0 && start.borrowed_mm==0
+    let part=custody_view_shares(h,lead,[loan],1800222486332,0,333971)
+    assert part.valid && part.distance[0]==269288 && part.distance[1]==64683
+    let stay=custody_view_shares(h,lead,[loan],1800222494948,0,403967)
+    assert stay.valid && stay.borrowed_mm==134679 && stay.returns==0
+    assert custody_view_shares(h,lead,[loan],1800229031716,0,403967)==stay
+    let done=custody_view_shares(h,lead,[loan],loan.end,0,538576)
+    assert done.valid && done.starts==1 && done.returns==1 && done.distance[0]==269288
+    assert done.distance[1]==269288 && done.distance[0]+done.distance[1]==538576
+    assert custody_view_shares(h,lead,[loan],loan.begin,0,269288)==start
+    assert !custody_view_shares(h,lead,[loan,loan],loan.end,0,538576).valid
+    assert !custody_view_shares(h,lead,[loan],loan.end,0,538575).valid
+    assert !custody_view_shares(h,peer,[loan],loan.begin,0,269288).valid
+}
+
+test "Custody view clips only the departure search and retains a full return check" {
+    let f=motor_history_fixture()
+    let v=motor_history_car()
+    let b=CustodyBook{city:CUSTODY_CLARK,first:COUNTY_ROAD_START}
+    let route=custody_clock(f,b,v)
+    let begin=1800222477716i64
+    let edge=CountyDates{today:HomeDay{midnight:begin-1},until_ms:begin}
+    let items=Vec.with_capacity<CustodyDeparture>(2)
+    assert custody_departures(mut items,f,b,route,edge) && items.len()==0
+    edge.today.midnight=begin
+    edge.until_ms=begin+1
+    assert custody_departures(mut items,f,b,route,edge) && items.len()==1
+    assert items[0].key==1048600 && items[0].begin==begin
+    edge.today.midnight=begin+1
+    edge.until_ms=1800229048462
+    assert custody_departures(mut items,f,b,route,edge) && items.len()==1
+    let from=motor_history_clock(f,route,[],begin)
+    assert from.position.state==.Leaving && from.until_ms==1800222494948
+    let dwell=motor_history_clock(f,route,[],from.until_ms)
+    assert dwell.position.state==.Outside && dwell.until_ms==1800229031716
+    let back=motor_history_clock(f,route,[],dwell.until_ms)
+    assert back.position.state==.Returning && back.until_ms==1800229048461
+}
+
+test "Custody view preserves one plugged home session at Pacific midnight" {
+    let f=HomeFleet{}
+    let v=CountyVehicle{key:1048680,number:9,holder:1048672,person:1048673,home:1048684,
+        category:.AutoRV,work:.Household}
+    let s=motor_spec(1048680,false,true)
+    let start=motor_start(s,1800171900000)
+    assert s.kind==.Electric && s.home_watts==9600 && start.energy==20810*MOTOR_UNIT
+    let mid=motor_history_sample(f,v,s,start,.Parked,1800172800000)
+    let end=motor_history_advance(f,mid,[],1800173700000)
+    assert mid.valid && mid.ledger.energy==23210*MOTOR_UNIT && mid.balance.home_charges==1
+    assert end.valid && end.ledger.energy==25610*MOTOR_UNIT && end.balance.home_charges==1
+    assert end.balance.mm==0 && end.balance.charges==0 && end.balance.added==4800*MOTOR_UNIT
+    assert end==motor_history_sample(f,v,s,start,.Parked,1800173700000)
+}
+
+test "Custody view isolates a stranded operator and prints the repeated local hour distinctly" {
+    let w=CustodyView{count:1}
+    w.cars[0]=MotorHistory{vehicle:CountyVehicle{person:1072641},blocked:true,
+        ledger:MotorLedger{at_ms:1800893136891}}
+    assert custody_view_cut(w,1072641,1800925694643)==1800893136891
+    assert custody_view_cut(w,1072641,1800893136890)==1800893136890
+    assert custody_view_cut(w,1048594,1800925694643)==1800925694643
+    let s=CustodyState{dock:CustodyDock{kind:.Stopped},position:CountyPosition{state:.Returning}}
+    assert custody_view_phase(s)=="range stop"
+    assert custody_view_time(1793520000000)=="2026-11-01 01:00:00.000 PDT"
+    assert custody_view_time(1793523600000)=="2026-11-01 01:00:00.000 PST"
+    assert custody_view_time(1800222477716)=="2027-01-17 13:47:57.716 PST"
+    assert custody_view_amount(269288,1000)=="269.288"
+    assert custody_view_amount(930659328,MOTOR_UNIT)=="25.851"
+}

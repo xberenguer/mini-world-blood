@@ -1,0 +1,295 @@
+namespace projector
+
+// One append per accepted title or interval. Heads and links are
+// one-based. No table scales with the population or the number of days
+// simulated. The owner list contains only title changes.
+@derive(Copy,Eq)
+struct CustodyEvent {
+    unit:CustodyUnit=CustodyUnit{},actor:CustodyPerson=CustodyPerson{}
+    grant:CustodyRequest=CustodyRequest{}
+    title:u64=0,car_prev:u64=0,car_next:u64=0,person_prev:u64=0
+    holder_prev:u64=0,regular_prev:u64=0,contract_prev:u64=0
+}
+
+struct CustodyBook {
+    city:i32=0
+    cars:std.Map<i64,u64>=std.Map.with_capacity<i64,u64>(8)
+    people:std.Map<i64,u64>=std.Map.with_capacity<i64,u64>(8)
+    holders:std.Map<i64,u64>=std.Map.with_capacity<i64,u64>(8)
+    regulars:std.Map<i64,u64>=std.Map.with_capacity<i64,u64>(8)
+    contracts:std.Map<i64,u64>=std.Map.with_capacity<i64,u64>(8)
+    rows:Vec<CustodyEvent>=Vec.with_capacity<CustodyEvent>(0)
+    // Clark uses its existing registry as the only title authority.
+    first:i32= -1,edition:MotorEdition=MotorEdition{},services:CountyServiceBook=CountyServiceBook{}
+}
+
+fn custody_open(city:i32)->CustodyBook {
+    if city<=0 || city==CUSTODY_CLARK {return CustodyBook{}}
+    CustodyBook{city:city}
+}
+
+priv fn custody_head(index:std.Map<i64,u64>,id:i64)->u64 {
+    if id<=0 {return 0}
+    let .Some(k)=index.lookup(id) else {return 0}
+    k
+}
+
+priv fn custody_find(b:CustodyBook,key:i32,ms:i64,person:bool)->u64 {
+    if b.city<=0 || key<=0 || ms<0 || ms>MOTOR_MAX_MS {return 0}
+    let i=if person {custody_head(b.people,key.to_i64())} else {custody_head(b.cars,key.to_i64())}
+    while i>0 && i<=b.rows.len() {
+        let row=b.rows[i-1]
+        if row.grant.begin<=ms {return i}
+        let prev=if person {row.person_prev} else {row.car_prev}
+        if prev>=i {return 0}
+        i=prev
+    }
+    0
+}
+
+priv fn custody_personal(t:CustodyTag)->bool {
+    t==.Owned || t==.Financed || t==.Lease
+}
+
+priv fn custody_regular_match(u:CustodyUnit,p:CustodyPerson)->bool {
+    if u.regular!=p.person || u.habit_key!=p.habit_key {return false}
+    if custody_personal(u.term) {return u.holder==p.household && u.base.id==p.home}
+    u.term!=.Business || u.holder==p.employer
+}
+
+priv fn custody_unit_valid(u:CustodyUnit)->bool {
+    if u.city<=0 || u.key<=0 || u.holder<=0 || u.regular<0 || u.habit_key<0 ||
+            u.friend<0 || u.base.id<=0 || u.role==.Towable || u.role==.Recreation ||
+            u.role==.Taxi || u.role==.LocalBus || u.role==.SchoolBus || u.role==.Charter ||
+            u.role==.Refuse || u.role==.Freight || u.role==.Tractor {return false}
+    if custody_personal(u.term) {
+        return u.regular>0 && u.habit_key>0 && u.base.kind==.Home && u.friend!=u.regular
+    }
+    (u.term==.Business || u.term==.Loaner || u.term==.Rental) &&
+        (u.base.kind==.Office || u.base.kind==.Depot) && (u.regular==0)==(u.habit_key==0)
+}
+
+// An old holder can yield a parked vehicle at the same dock. The new
+// registration starts at exactly that instant. Preserve the entire prior
+// timeline and the original energy key. No implicit or backdated sale.
+priv fn custody_title(mut b:CustodyBook,u:CustodyUnit,old:i32,ms:i64)->CustodyResult {
+    if b.city<=0 || b.city==CUSTODY_CLARK {return .Protected}
+    if ms<0 || ms>MOTOR_MAX_MS || b.city!=u.city || !custody_unit_valid(u) {return .Invalid}
+    let prior=custody_head(b.cars,u.key.to_i64())
+    if prior==0 {
+        if old!=0 {return .Identity}
+    } else {
+        let a=b.rows[prior-1]
+        if a.unit.holder!=old || u.holder==old || u.role!=a.unit.role {return .Identity}
+        if ms<=a.grant.begin {return .OutOfOrder}
+        if ms<a.grant.end {return .CarBusy}
+        if a.unit.base!=u.base {return .WrongPlace}
+    }
+    let n=b.rows.len()+1
+    let link=custody_head(b.holders,u.holder.to_i64())
+    let regular=custody_head(b.regulars,u.regular.to_i64())
+    let p=custody_head(b.people,u.regular.to_i64())
+    if (regular!=0 && b.rows[regular-1].unit.habit_key!=u.habit_key) ||
+            (p!=0 && !custody_regular_match(u,b.rows[p-1].actor)) {return .Identity}
+    b.rows.push(CustodyEvent{unit:u,title:n,car_prev:prior,holder_prev:link,regular_prev:regular,
+        grant:CustodyRequest{city:u.city,key:u.key,holder:u.holder,begin:ms,end:ms}})
+    if prior!=0 {b.rows[prior-1].car_next=n}
+    b.cars.insert(u.key.to_i64(),n)
+    b.holders.insert(u.holder.to_i64(),n)
+    if u.regular!=0 {b.regulars.insert(u.regular.to_i64(),n)}
+    .Accepted
+}
+
+fn custody_register(mut b:CustodyBook,u:CustodyUnit,ms:i64)->CustodyResult {
+    custody_title(mut b,u,0,ms)
+}
+
+fn custody_retitle(mut b:CustodyBook,old:i32,u:CustodyUnit,ms:i64)->CustodyResult {
+    if old<=0 {return .Identity}
+    custody_title(mut b,u,old,ms)
+}
+
+// Return the full count even if the caller only requests a prefix.
+// The title link prevents duplicate results after transfer and resale.
+priv fn custody_title_keys(b:CustodyBook,id:i32,ms:i64,regular:bool,mut out:[i32])->i32 {
+    if b.city<=0 || b.city==CUSTODY_CLARK || id<=0 || ms<0 || ms>MOTOR_MAX_MS {return -1}
+    let i=if regular {custody_head(b.regulars,id.to_i64())} else {custody_head(b.holders,id.to_i64())}
+    let count=0i32
+    while i!=0 {
+        let row=b.rows[i-1]
+        let at=custody_find(b,row.unit.key,ms,false)
+        if at!=0 && b.rows[at-1].title==i {
+            if count.to_u64()<out.len() {out[count.to_u64()]=row.unit.key}
+            count+=1
+        }
+        i=if regular {row.regular_prev} else {row.holder_prev}
+    }
+    count
+}
+
+fn custody_holder_keys(b:CustodyBook,holder:i32,ms:i64,mut out:[i32])->i32 {
+    custody_title_keys(b,holder,ms,false,mut out)
+}
+
+fn custody_regular_keys(b:CustodyBook,person:i32,ms:i64,mut out:[i32])->i32 {
+    custody_title_keys(b,person,ms,true,mut out)
+}
+
+priv fn custody_permitted(u:CustodyUnit,p:CustodyPerson,q:CustodyRequest)->bool {
+    let why=q.reason
+    let t=q.access
+    if t==.Loaner || t==.Rental {
+        return t==u.term && q.contract>0 && ((t==.Loaner && why==.Repair) || (t==.Rental && why==.Hire))
+    }
+    if q.contract!=0 {return false}
+    if t==.Business || t==.Work {
+        return u.term==.Business && u.holder==p.employer &&
+            ((t==.Business && why==.Client) || (t==.Work && (why==.Shift || why==.Commute)))
+    }
+    if !custody_personal(u.term) {return false}
+    if t==.Friend {
+        return p.person!=u.regular && p.household!=u.holder && u.friend==p.person && why==.Favor
+    }
+    if u.holder!=p.household || u.base.id!=p.home {return false}
+    if t==.Family {
+        return p.person!=u.regular && (why==.Sharing || why==.Commute || why==.Shopping ||
+            why==.Outing || why==.Escort)
+    }
+    p.person==u.regular && t==u.term && (why==.Personal || why==.Commute ||
+        why==.Shopping || why==.Outing || why==.Escort)
+}
+
+priv fn custody_window(u:CustodyUnit,p:CustodyPerson,q:CustodyRequest)->CustodyResult {
+    if !custody_unit_valid(u) || p.city!=u.city || q.city!=u.city || p.person<=0 ||
+            q.person!=p.person || q.holder!=u.holder || q.key!=u.key {return .Identity}
+    if p.home<0 || p.household<0 || p.office<0 || p.employer<0 || p.friend<0 {return .Identity}
+    if !p.eligible || p.habit_key<=0 {return .Ineligible}
+    if p.person==u.regular && p.habit_key!=u.habit_key {return .Identity}
+    if q.begin<0 || q.end<=q.begin || q.end>MOTOR_MAX_MS {return .Invalid}
+    if q.origin!=u.base {return .WrongPlace}
+    if !custody_permitted(u,p,q) {return .NoAccess}
+    if q.arrive==0 && q.leave==0 {
+        if q.stop.kind!=.Unknown || q.stop.id!=0 {return .WrongPlace}
+    } else {
+        if q.arrive<=q.begin || q.leave<q.arrive || q.leave>=q.end {return .Invalid}
+        let d=q.stop
+        if d==q.origin || d.id<0 || (d.kind!=.Destination &&
+                !(d.kind==.Office && d.id>0 && d.id==p.office) &&
+                !(d.kind==.Home && d.id>0 && d.id==p.home)) {return .WrongPlace}
+    }
+    .Accepted
+}
+
+// Input order breaks ties. Validate the entire interval before changing
+// any index. An accepted driver is reserved even during a parked stop.
+priv fn custody_check(b:CustodyBook,u:CustodyUnit,p:CustodyPerson,q:CustodyRequest)->CustodyResult {
+    let check=custody_window(u,p,q)
+    if check!=.Accepted {return check}
+    if b.city!=u.city {return .Identity}
+    let car=custody_head(b.cars,u.key.to_i64())
+    let who=custody_head(b.people,p.person.to_i64())
+    let regular=custody_head(b.regulars,p.person.to_i64())
+    if regular!=0 && !custody_regular_match(b.rows[regular-1].unit,p) {return .Identity}
+    if car!=0 {
+        let a=b.rows[car-1]
+        if a.unit!=u {return .Identity}
+        if q.begin<a.grant.begin {return .OutOfOrder}
+        if q.begin<a.grant.end {return .CarBusy}
+    } else if b.city!=CUSTODY_CLARK {return .Identity}
+    if who!=0 {
+        let a=b.rows[who-1]
+        if p!=a.actor {return .Identity}
+        if q.begin<a.grant.begin {return .OutOfOrder}
+        if q.begin<a.grant.end {return .PersonBusy}
+        if q.begin==a.grant.end && q.origin!=a.grant.origin {return .WrongPlace}
+    }
+    let contract=custody_identity(q.holder,q.contract)
+    let prior=custody_head(b.contracts,contract)
+    if prior!=0 && q.begin<b.rows[prior-1].grant.end {return .ContractBusy}
+    .Accepted
+}
+
+priv fn custody_commit(mut b:CustodyBook,u:CustodyUnit,p:CustodyPerson,q:CustodyRequest)->CustodyResult {
+    let check=custody_check(b,u,p,q)
+    if check!=.Accepted {return check}
+    let car=custody_head(b.cars,u.key.to_i64())
+    let who=custody_head(b.people,p.person.to_i64())
+    let title=if car==0 {0u64} else {b.rows[car-1].title}
+    let contract=custody_identity(q.holder,q.contract)
+    let n=b.rows.len()+1
+    let last=custody_head(b.contracts,contract)
+    b.rows.push(CustodyEvent{unit:u,actor:p,grant:q,title:title,car_prev:car,person_prev:who,contract_prev:last})
+    if car!=0 {b.rows[car-1].car_next=n}
+    b.cars.insert(u.key.to_i64(),n)
+    b.people.insert(p.person.to_i64(),n)
+    if contract>0 {b.contracts.insert(contract,n)}
+    .Accepted
+}
+
+fn custody_transfer(mut b:CustodyBook,p:CustodyPerson,q:CustodyRequest)->CustodyResult {
+    if b.city==CUSTODY_CLARK {return .Protected}
+    let row=custody_head(b.cars,q.key.to_i64())
+    if row==0 {return .Identity}
+    let u=b.rows[row-1].unit
+    custody_commit(mut b,u,p,q)
+}
+
+// Scheduled return is automatic. An explicit earlier release is legal
+// only for a still parked key handoff, by its current keeper at origin.
+fn custody_return(mut b:CustodyBook,key:i32,person:i32,at:i64,dock:CustodyDock)->CustodyResult {
+    let i=custody_head(b.cars,key.to_i64())
+    if i==0 || person<=0 {return .Identity}
+    let q=b.rows[i-1].grant
+    if q.person!=person || custody_head(b.people,person.to_i64())!=i {return .Identity}
+    if dock!=q.origin {return .WrongPlace}
+    if at<=q.begin || at>q.end {return .Invalid}
+    if at==q.end {return .Accepted}
+    if q.arrive!=0 {return .CarBusy}
+    b.rows[i-1].grant.end=at
+    .Accepted
+}
+
+priv fn custody_apply(s:CustodyState,row:CustodyEvent)->CustodyState {
+    let q=row.grant
+    if s.at_ms<q.begin || s.at_ms>=q.end {return s}
+    if row.unit!=s.unit {return CustodyState{}}
+    let active=s
+    active.contract=q.contract
+    if q.arrive!=0 {
+        active.dock=if s.at_ms<q.arrive || s.at_ms>=q.leave {CustodyDock{kind:.Moving}} else {q.stop}
+    }
+    custody_assignment(mut active,q.person,row.actor.habit_key,q.access,q.reason,q.begin,q.end)
+    active
+}
+
+fn custody_at(b:CustodyBook,key:i32,ms:i64)->CustodyState {
+    if b.city==CUSTODY_CLARK {return CustodyState{}}
+    let i=custody_find(b,key,ms,false)
+    if i==0 {return CustodyState{}}
+    let row=b.rows[i-1]
+    custody_apply(custody_base(row.unit,ms),row)
+}
+
+fn custody_driver_at(b:CustodyBook,person:i32,ms:i64)->CustodyState {
+    let i=custody_find(b,person,ms,true)
+    if i==0 || ms>=b.rows[i-1].grant.end {return CustodyState{}}
+    let s=custody_at(b,b.rows[i-1].unit.key,ms)
+    if s.keeper!=person {return CustodyState{}}
+    s
+}
+
+fn custody_contract_at(b:CustodyBook,holder:i32,contract:i32,ms:i64)->CustodyState {
+    if b.city<=0 || b.city==CUSTODY_CLARK || ms<0 || ms>MOTOR_MAX_MS {return CustodyState{}}
+    let i=custody_head(b.contracts,custody_identity(holder,contract))
+    while i!=0 {
+        let row=b.rows[i-1]
+        if row.grant.begin<=ms {
+            if ms>=row.grant.end {return CustodyState{}}
+            let s=custody_at(b,row.unit.key,ms)
+            if s.unit.holder!=holder || s.contract!=contract {return CustodyState{}}
+            return s
+        }
+        i=row.contract_prev
+    }
+    CustodyState{}
+}

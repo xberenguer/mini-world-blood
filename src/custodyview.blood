@@ -1,0 +1,63 @@
+namespace projector
+
+// Offline desktop query. Validate the complete command before opening
+// the maps. Inputs may repeat and need not be in chronological order.
+@derive(Copy,Eq)
+struct CustodyViewQuery {key:i32=0,epoch:i64=0,latest:i64=0}
+
+priv fn custody_view_args(args:[str])->CustodyViewQuery {
+    if args.len()<4 || args[0]!="--household-at" {return CustodyViewQuery{}}
+    let .Some(key)=view_integer(args[1],1,2147483647) else {return CustodyViewQuery{}}
+    let .Some(epoch)=view_integer(args[2],MOTOR_HISTORY_FIRST,MOTOR_HISTORY_LAST) else {
+        return CustodyViewQuery{}
+    }
+    let latest=epoch
+    for i in 3u64..args.len() {
+        let .Some(ms)=view_integer(args[i],epoch,MOTOR_HISTORY_LAST) else {return CustodyViewQuery{}}
+        latest=std.num.max(latest,ms)
+    }
+    CustodyViewQuery{key:key.to_i32(),epoch:epoch,latest:latest}
+}
+
+fn custody_view_cli(args:[str])->u8 needs {std.sys.Stdio,std.sys.Fs} {
+    let input=custody_view_args(args)
+    if input.key==0 {
+        std.sys.Stdio.eprintln("Use --household-at KEY EPOCH_MS MS [MS ...]")
+        std.sys.Stdio.eprintln("Give a household vehicle key and UTC milliseconds from ${MOTOR_HISTORY_FIRST} to ${MOTOR_HISTORY_LAST}. Each reading must be at or after the opening.")
+        return 1
+    }
+    let f=home_read()
+    let b=custody_county(f,CountyServiceBook{})
+    if b.city!=CUSTODY_CLARK {
+        std.sys.Stdio.eprintln("Household replay requires the registered neighborhood map and county fleet.")
+        return 2
+    }
+    let v=county_by_key(f.reg,input.key)
+    if v.key==0 {
+        std.sys.Stdio.eprintln("Unknown synthetic vehicle key ${input.key}. Use the vehicle key, not the registration number or household ID.")
+        return 3
+    }
+    if v.number>COUNTY_ACCESS || !custody_family_clear(f.reg,v.holder) {
+        std.sys.Stdio.eprintln("Vehicle ${v.key} is outside the home-car schedule or belongs to a household with protected bookings.")
+        return 4
+    }
+    let w=CustodyView{}
+    if !custody_view_open(mut w,f,b,v,input.epoch,input.latest) ||
+            !custody_view_plan(mut w,mut b,f) {
+        std.sys.Stdio.eprintln("Could not reconcile the household schedule and opening energy for vehicle ${v.key}.")
+        return 5
+    }
+    custody_view_intro(w,f)
+    let cursor=w.cars[w.index]
+    for i in 3u64..args.len() {
+        let .Some(ms)=view_integer(args[i],w.epoch,w.latest) else {return 1}
+        if ms==w.latest {cursor=w.cars[w.index]}
+        else {cursor=motor_history_seek(f,cursor,ms)}
+        if !custody_view_show(w,b,f,cursor) {
+            std.sys.Stdio.eprintln("Inconsistent custody, travel or energy for vehicle ${v.key} at ${ms}.")
+            return 6
+        }
+    }
+    custody_view_summary(w,b)
+    0
+}

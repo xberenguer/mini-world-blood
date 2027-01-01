@@ -1,0 +1,86 @@
+namespace projector
+
+// Scenario preferences only. A willingness score never grants permission,
+// changes legal eligibility or creates a booking. Keep a four-week memory
+// of actual handbacks. A later reservation cannot affect an earlier day.
+@derive(Copy,Eq)
+struct CustodySocial {
+    tie:CustodyTag=CustodyTag.Unknown,repeat:bool=false,busy:bool=false
+    score:i32=0,draw:i32=0,willing:bool=false
+}
+
+fn custody_social(b:CustodyBook,regular:CustodyPerson,guest:CustodyPerson,
+        day:i32,begin:i64)->CustodySocial {
+    if b.city<=0 || b.city!=regular.city || guest.city!=b.city || !regular.eligible ||
+            !guest.eligible || regular.person<=0 || guest.person<=0 || guest.person==regular.person ||
+            day<0 || begin<=0 || begin>MOTOR_MAX_MS {return CustodySocial{}}
+    let family=regular.household>0 && guest.household==regular.household
+    let friend=regular.friend==guest.person
+    let work=regular.employer>0 && regular.employer==guest.employer
+    if !family && !friend && !work {return CustodySocial{}}
+    let a=custody_traits(regular)
+    let p=custody_traits(guest)
+    let recent=custody_memory(b,p.person,std.num.max(0i64,begin-28*86400000i64),begin)
+    let holder=if !family && !friend {regular.employer} else {regular.household}
+    let again=holder>0 && recent.last_holder==holder && recent.active==0 && recent.returns>0
+    let bond=if family {a.sharing} else if friend {a.social} else {a.planning}
+    let score=(a.sharing+bond+p.care+p.planning)/4
+    if again {score+=100}
+    let pair=custody_identity(a.person,p.person)
+    let seed=(pair^((pair>>32)*13007))&4294967295
+    let draw=auto_seed(seed+day.to_i64()*9973,8141)%1000
+    CustodySocial{tie:if family {CustodyTag.Family} else if friend {CustodyTag.Friend} else {CustodyTag.Work},
+        repeat:again,busy:recent.active!=0,score:std.num.min(1000,score),draw:draw,
+        willing:recent.active==0 && draw<score}
+}
+
+// Optional, on demand at dispatch. Only co-residents need no additional
+// pickup evidence. An outside friend needs an explicit agreed handoff.
+// Process actual tours in departure/key order, never in camera order.
+fn custody_county_suggest(f:HomeFleet,b:CustodyBook,key:i32,ms:i64)->CustodyRequest {
+    if !custody_county_ready(f,b) || ms<MOTOR_HISTORY_FIRST || ms>MOTOR_HISTORY_LAST {return CustodyRequest{}}
+    let v=county_by_key(f.reg,key)
+    if v.key==0 || v.work!=.Household || v.road!=0 {return CustodyRequest{}}
+    let h=household_owner(v.holder)
+    if h.drivers<2 {return CustodyRequest{}}
+    // All siblings compete for the same admitted legs. Resolve the
+    // passage and its three phases only once, then rank eligible people.
+    let guest=household_person(h,if v.person==h.id+1 {1} else {0})
+    let trip=custody_county_trip(f,b,key,guest,ms)
+    if trip.key==0 || trip.access!=.Family {return CustodyRequest{}}
+    let day=county_dates(trip.begin).today.id
+    let u=custody_county_unit(v)
+    let regular=custody_county_person(f.reg,v.person)
+    let best=CustodyRequest{}
+    let high= -1i32
+    for j in 0i32..h.drivers {
+        let person=household_person(h,j)
+        if person==v.person {continue}
+        let q=trip
+        q.person=person
+        let p=custody_county_person(f.reg,person)
+        let choice=custody_social(b,regular,p,day,q.begin)
+        if !choice.willing || choice.score-choice.draw<=high {continue}
+        if custody_check(b,u,p,q)!=.Accepted || !custody_driver_clear(f,b,p,q.begin,q.end) {continue}
+        best=q
+        high=choice.score-choice.draw
+    }
+    best
+}
+
+// For an energy-backed scenario, verify the complete commitment against
+// the same opening ledger and service windows. Read-only projection. A
+// depleted leg may neither transfer its keys nor promise a later return.
+priv fn custody_opening(f:HomeFleet,b:CustodyBook,q:MotorHistory,by:i64)->bool {
+    !q.blocked && q.at_ms<=by && custody_motor(f,b,q).valid &&
+        motor_history_service(f,q.spec,q.initial,q.at_ms,b.services)==q
+}
+
+fn custody_funded(mut b:CustodyBook,f:HomeFleet,q:CustodyRequest,opening:MotorHistory)->CustodyResult {
+    if !custody_county_ready(f,b) || q.key<=0 || opening.vehicle.key!=q.key ||
+            q.end<=q.begin || q.end>MOTOR_HISTORY_LAST || !custody_opening(f,b,opening,q.begin) {return .Protected}
+    let close=motor_history_advance(f,opening,b.services.rows,q.end)
+    if !close.valid || close.blocked || close.vehicle!=opening.vehicle ||
+            close.ledger.at_ms!=q.end || close.ledger.odometer_mm<opening.ledger.odometer_mm {return .Protected}
+    custody_county_lend(mut b,f,q)
+}

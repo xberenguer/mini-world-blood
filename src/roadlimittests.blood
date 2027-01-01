@@ -1,0 +1,162 @@
+namespace projector
+
+// Reproduce the original unmodified knot clock in placed_batch.
+priv fn roadlimit_fixture(path:[i32],lane:i32)->[i32;64] {
+    let t=[0i32;64]
+    for j in 1u64..32 {
+        let s=path_len(path,3*(j-1))*1000.0/lane_pace(lane).to_f64()
+        t[j]=t[j-1]+std.f64.round(s*1000.0).to_i32()
+    }
+    t
+}
+
+priv fn roadlimit_position(path:[i32],times:[i32],lane:i32,clock:i32,off:f64)->RoadPoint {
+    let at=if lane==6 {clock} else {times[31]-clock}
+    let j=1u64
+    while j<31 && times[j]<at {j+=1}
+    let f=(at-times[j-1]).to_f64()/(times[j]-times[j-1]).to_f64()
+    lane_point(path,3*(j-1),f,if lane==6 {1.0} else {-1.0},off,0.0)
+}
+
+priv fn roadlimit_speed(a:RoadPoint,b:RoadPoint)->f64 {
+    let x=b.x-a.x
+    let y=b.y-a.y
+    std.f64.sqrt(valley_road_dot(x,y,x,y))/0.44704
+}
+
+test "Road limit accepts only the linked Desert Inn clock and never mutates a near match" {
+    let path=north_path()
+    let raw=roadlimit_fixture(path,6)
+    let t=raw
+    assert !roadlimit_desert_inn(path,6,2.0,mut t[..31])
+    assert !roadlimit_desert_inn(path[..93],6,2.0,mut t)
+    assert !roadlimit_desert_inn(path,6,1.8,mut t)
+    assert !roadlimit_desert_inn(path,7,2.0,mut t)
+    assert !roadlimit_desert_inn(path,8,2.0,mut t)
+    assert !roadlimit_desert_inn(freeway_path(),6,2.0,mut t)
+    let shifted=path
+    shifted[93]+=1
+    assert !roadlimit_desert_inn(shifted,6,2.0,mut t)
+    shifted[93]-=1
+    shifted[92]=1
+    assert !roadlimit_desert_inn(shifted,6,2.0,mut t)
+    t[30]+=1
+    assert !roadlimit_desert_inn(path,6,2.0,mut t)
+    t[30]-=1
+    for j in 0u64..64 {assert t[j]==raw[j]}
+    let parallel=cross_road(path,6)
+    assert parallel.lights==0 && parallel.duration==123050
+    assert !roadlimit_desert_inn(path,6,2.0,mut parallel.at)
+    assert parallel.at[31]==parallel.duration
+}
+
+test "Road limit retains both contacts, the Procyon count, edge fade and replay clock" {
+    let path=north_path()
+    for lane in [6i32,7] {
+        let old=roadlimit_fixture(path,lane)
+        let t=old
+        t[32]=477
+        assert roadlimit_desert_inn(path,lane,2.0,mut t)
+        assert t[32]==477 && t[31]==(if lane==6 {117751i32} else {123598})
+        let fresh=old
+        assert roadlimit_desert_inn(path,lane,2.0,mut fresh)
+        assert !roadlimit_desert_inn(path,lane,2.0,mut t)
+        for j in 0u64..32 {
+            if j>0 {assert t[j]>t[j-1]}
+            if j<=4 || j>=29 {assert old[j]==t[j]}
+            assert t[j]==fresh[j]
+        }
+        let cut=if lane==6 {22181i32} else {100317}
+        for dt in [0i32,1,-1,3600,-3600,0] {
+            let a=roadlimit_position(path,old,lane,cut+dt,0.95)
+            let b=roadlimit_position(path,t,lane,cut+dt,0.95)
+            assert a.x==b.x && a.y==b.y && a.dx==b.dx && a.dy==b.dy
+        }
+        assert first_light(path,lane).signal==0
+    }
+}
+
+test "Road limit keeps the booked wing crossing to the millisecond on seek and return" {
+    let path=north_path()
+    let hours=[DispatchHour{};41]
+    for (lane,ticket,cut,y) in [
+            (6i32,231818576i64,1798506021651i64,414.928111f64),
+            (7,231818808,1798507903830,412.738758)] {
+        let trip=driver_trip(ticket,lane,first_light(path,lane),first_light(path,lane^1),-1,mut hours)
+        assert trip.id==190464 && trip.home==(lane==7)
+        let old=roadlimit_fixture(path,lane)
+        let t=old
+        assert roadlimit_desert_inn(path,lane,2.0,mut t)
+        let run=StreetRun{start:9000,finish:t[31]-9000}
+        for delta in [0i32, -1,3000, -3000,0] {
+            let age=(cut-trip.start).to_i32()+delta
+            let at=street_cruise(age,200000,age,trip.id,run,StreetFree{})
+            let a=roadlimit_position(path,old,lane,at,boulevard_inner(256))
+            let b=roadlimit_position(path,t,lane,at,boulevard_inner(256))
+            assert a.x==b.x && a.y==b.y && (b.x< -0.5)==((delta<0)==(lane==6))
+            if delta==0 {assert std.f64.abs(b.y-y)<0.00001}
+        }
+    }
+}
+
+test "Road limit reduces the bend peak in both directions without spending following space" {
+    let path=north_path()
+    for lane in [6i32,7] {
+        let base=roadlimit_fixture(path,lane)
+        let t=base
+        assert roadlimit_desert_inn(path,lane,2.0,mut t)
+        // The tightest possible dispatch difference exceeds 5 s.
+        // Reserve 600 ms for opposite choices on the open run. The
+        // remaining 4400 ms must clear the 6.1-sample side-road floor.
+        let headway=3600000/lane_slots(lane)
+        assert headway-headway*469/1000+headway*122/1000>=5000
+        for off in [0.95f64,2.0] {
+            let prior=0.0f64
+            let peak=0.0f64
+            let i=0i32
+            while i+1000<=t[31] {
+                let a=roadlimit_position(path,t,lane,i,off)
+                let b=roadlimit_position(path,t,lane,i+1000,off)
+                let c=roadlimit_position(path,base,lane,i,off)
+                let d=roadlimit_position(path,base,lane,i+1000,off)
+                peak=std.f64.max(peak,roadlimit_speed(a,b))
+                prior=std.f64.max(prior,roadlimit_speed(c,d))
+                if i+4400<=t[31] {
+                    let front=roadlimit_position(path,t,lane,i+4400,off)
+                    let x=front.x-a.x
+                    let y=front.y-a.y
+                    assert x*x+y*y>22.0*22.0
+                }
+                i+=50
+            }
+            assert prior>49.0 && peak<45.0 && peak>42.0 && prior-peak>6.0
+        }
+    }
+}
+
+test "Road limit keeps personal speed variation, protected travel and a full return" {
+    let path=north_path()
+    for lane in [6i32,7] {
+        let t=roadlimit_fixture(path,lane)
+        assert roadlimit_desert_inn(path,lane,2.0,mut t)
+        let run=StreetRun{start:9000,finish:t[31]-9000}
+        for id in [193519i32,191917,191325] {
+            let peak=0.0f64
+            let i=0i32
+            while i+1000<=t[31] {
+                let a=street_cruise(i,200000,i,id,run,StreetFree{})
+                let b=street_cruise(i+1000,200000,i+1000,id,run,StreetFree{})
+                assert a>=i && a<=i+589 && b>a
+                let u=roadlimit_position(path,t,lane,a,0.95)
+                let v=roadlimit_position(path,t,lane,b,0.95)
+                peak=std.f64.max(peak,roadlimit_speed(u,v))
+                i+=50
+            }
+            assert street_cruise(48000,48280,48000,id,run,StreetFree{})==48000
+            assert street_cruise(t[31],200000,t[31],id,run,StreetFree{})==t[31]
+            if id==193519 {assert peak<45.0 && peak>44.0}
+            else if id==191917 {assert driving_habit(id).risk==999 && peak>45.0 && peak<48.0}
+            else {assert service_street(id)==1 && peak>45.0 && peak<49.0}
+        }
+    }
+}

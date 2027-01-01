@@ -1,0 +1,153 @@
+namespace projector
+
+// One registration domain per book. Keep the local key in the original
+// energy ledger. Combine city and key only for a cross-city lookup.
+const CUSTODY_CLARK:i32=1
+const CUSTODY_LA:i32=2
+
+@derive(Copy,Eq)
+enum CustodyTag {Unknown,Owned,Financed,Lease,Family,Friend,Work,Business,Loaner,Rental}
+@derive(Copy,Eq)
+enum CustodyReason {
+    None,Personal,Commute,Shopping,Outing,Escort,Sharing,Favor,Shift,Client,
+    Repair,Hire,RideHail,Delivery,WorkVan,Taxi,Through
+}
+@derive(Copy,Eq)
+enum CustodyPlace {Unknown,Home,Office,Depot,Destination,Storage,Moving,Away,Stopped}
+@derive(Copy,Eq)
+enum CustodyResult {Invalid,Accepted,Identity,Ineligible,NoAccess,WrongPlace,CarBusy,PersonBusy,
+    OutOfOrder,Protected,ContractBusy}
+
+@derive(Copy,Eq)
+struct CustodyDock {kind:CustodyPlace=CustodyPlace.Unknown,id:i32=0}
+
+// Anonymous, stable local IDs. Zero means no such assignment.
+@derive(Copy,Eq)
+struct CustodyPerson {
+    city:i32=0,person:i32=0,household:i32=0,home:i32=0,office:i32=0,employer:i32=0
+    friend:i32=0,habit_key:i32=0,eligible:bool=false
+}
+
+@derive(Copy,Eq)
+struct CustodyTraits {
+    person:i32=0,care:i32=0,planning:i32=0,social:i32=0,sharing:i32=0
+    driving:DrivingHabit=DrivingHabit{}
+}
+
+// A lease or financing tag never creates a second registered owner.
+@derive(Copy,Eq)
+struct CustodyUnit {
+    city:i32=0,key:i32=0,holder:i32=0,regular:i32=0,habit_key:i32=0,friend:i32=0
+    term:CustodyTag=CustodyTag.Unknown,base:CustodyDock=CustodyDock{}
+    role:CountyUse=CountyUse.Unassigned
+}
+
+// An explicit handoff at origin. Without leg times only keys move.
+// Otherwise the car returns to origin at end. A stop does not release
+// either participant. Times are half-open UTC milliseconds.
+@derive(Copy,Eq)
+struct CustodyRequest {
+    city:i32=0,key:i32=0,holder:i32=0,person:i32=0,contract:i32=0
+    access:CustodyTag=CustodyTag.Unknown,reason:CustodyReason=CustodyReason.None
+    origin:CustodyDock=CustodyDock{},stop:CustodyDock=CustodyDock{}
+    begin:i64=0,arrive:i64=0,leave:i64=0,end:i64=0
+}
+
+@derive(Copy,Eq)
+struct CustodyState {
+    valid:bool=false,at_ms:i64=0,unit:CustodyUnit=CustodyUnit{}
+    keeper:i32=0,driver:i32=0,borrower:i32=0,habit_key:i32=0,contract:i32=0
+    access:CustodyTag=CustodyTag.Unknown,reason:CustodyReason=CustodyReason.None
+    dock:CustodyDock=CustodyDock{},parked:bool=false,begin:i64=0,end:i64=0
+    // Keep the original authority even on an explicitly shared tour.
+    position:CountyPosition=CountyPosition{},service:CountyService=CountyService.Off
+}
+
+fn custody_identity(city:i32,key:i32)->i64 {
+    if city<=0 || key<=0 {return 0}
+    (city.to_i64()<<32)|key.to_i64()
+}
+
+fn custody_traits(p:CustodyPerson)->CustodyTraits {
+    let id=custody_identity(p.city,p.person)
+    if id==0 {return CustodyTraits{}}
+    let seed=id^((id>>32)*104729)
+    CustodyTraits{person:p.person,care:auto_seed(seed,8121)%1000,
+        planning:auto_seed(seed,8122)%1000,social:auto_seed(seed,8123)%1000,
+        sharing:auto_seed(seed,8124)%1000,
+        driving:driving_habit(if p.eligible {p.habit_key} else {0})}
+}
+
+// Only the operator changes preferences. A borrowed car retains its
+// original paint, role, equipment, energy and odometer.
+fn custody_habit(s:CustodyState)->DrivingHabit {
+    if !s.valid || s.dock.kind!=.Moving || s.driver!=s.keeper {return DrivingHabit{}}
+    driving_habit(s.habit_key)
+}
+
+fn custody_prefs(s:CustodyState)->MotorPrefs {
+    if !s.valid || s.keeper<=0 {return MotorPrefs{}}
+    motor_preferences(s.keeper.to_i64())
+}
+
+priv fn custody_parked(d:CustodyDock)->bool {
+    d.kind==.Home || d.kind==.Office || d.kind==.Depot || d.kind==.Storage || d.kind==.Destination
+}
+
+priv fn custody_base(u:CustodyUnit,ms:i64)->CustodyState {
+    CustodyState{valid:true,at_ms:ms,unit:u,dock:u.base,parked:custody_parked(u.base)}
+}
+
+priv fn custody_borrowed(u:CustodyUnit,p:i32,access:CustodyTag)->bool {
+    p>0 && (access==.Loaner || access==.Rental || (u.regular!=0 && p!=u.regular))
+}
+
+priv fn custody_assignment(mut s:CustodyState,p:i32,habit:i32,access:CustodyTag,
+        reason:CustodyReason,begin:i64,end:i64) {
+    s.keeper=p
+    s.borrower=if custody_borrowed(s.unit,p,access) {p} else {0}
+    s.driver=if s.dock.kind==.Moving {p} else {0}
+    s.habit_key=habit
+    s.access=access
+    s.reason=reason
+    s.parked=custody_parked(s.dock)
+    s.begin=begin
+    s.end=end
+}
+
+fn custody_tag_name(t:CustodyTag)->str {
+    match t {
+        .Owned=>"owned",.Financed=>"financed",.Lease=>"lease",.Family=>"family",
+        .Friend=>"friend",.Work=>"work",.Business=>"business",.Loaner=>"loaner",
+        .Rental=>"rental",.Unknown=>"none",
+    }
+}
+
+fn custody_reason_name(r:CustodyReason)->str {
+    match r {
+        .Personal=>"usual driver",.Commute=>"commute",.Shopping=>"errand",.Outing=>"outing",
+        .Escort=>"escort",.Sharing=>"family sharing",.Favor=>"friend helping",.Shift=>"shift",
+        .Client=>"business visit",.Repair=>"replacement during repair",.Hire=>"rental contract",
+        .RideHail=>"ride hail",.Delivery=>"delivery",.WorkVan=>"work van",.Taxi=>"taxi",
+        .Through=>"through booking",.None=>"unassigned",
+    }
+}
+
+fn custody_place_name(d:CustodyDock)->str {
+    match d.kind {
+        .Home=>"home",.Office=>"work parking estimate",.Depot=>"depot",.Destination=>"destination",
+        .Storage=>"storage",.Moving=>"travel",.Away=>"away",.Stopped=>"range stop",.Unknown=>"unresolved",
+    }
+}
+
+fn custody_print(s:CustodyState)->bool needs {std.sys.Stdio} {
+    if !s.valid {return false}
+    let u=s.unit
+    let term=custody_tag_name(u.term)
+    let tag=custody_tag_name(s.access)
+    let why=custody_reason_name(s.reason)
+    let site=custody_place_name(s.dock)
+    std.sys.Stdio.eprintln("Synthetic custody | ${s.at_ms} | city ${u.city} | vehicle ${u.key} | ${term} | holder ${u.holder} | regular ${u.regular}")
+    std.sys.Stdio.eprintln("Keys ${s.keeper} | driving ${s.driver} | borrower ${s.borrower} | ${tag} | contract ${s.contract} | ${why} | ${site} ${s.dock.id} | [${s.begin}, ${s.end})")
+    true
+}

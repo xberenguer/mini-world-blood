@@ -1,0 +1,191 @@
+namespace projector
+
+// One local scenario for one selected registration. A loan changes who
+// owns a measured interval, never the car, route, odometer or equipment.
+@derive(Copy,Eq)
+struct CustodyViewLoan {
+    person:i32,begin:i64,end:i64,from_mm:i64,to_mm:i64
+}
+
+struct CustodyView {
+    holder:i32=0,key:i32=0,index:u64=0,count:u64=0,epoch:i64=0,latest:i64=0
+    cars:[MotorHistory;6]=[MotorHistory{};6]
+    loans:Vec<CustodyViewLoan>=Vec.with_capacity<CustodyViewLoan>(4)
+    tours:i32=0,unfunded:i32=0
+}
+
+// Each registered sibling has a fixed opening at exactly the caller's
+// epoch. A spare may be plugged in, but acquires no mileage or duty.
+priv fn custody_view_open(mut w:CustodyView,f:HomeFleet,b:CustodyBook,v:CountyVehicle,
+        epoch:i64,latest:i64)->bool {
+    if !custody_county_ready(f,b) || b.rows.len()!=0 || b.services.rows.len()!=0 ||
+            epoch<MOTOR_HISTORY_FIRST || latest<epoch || latest>MOTOR_HISTORY_LAST ||
+            v.key<=0 || v.number>COUNTY_ACCESS || county_by_key(f.reg,v.key)!=v ||
+            !custody_family_clear(f.reg,v.holder) {return false}
+    let h=household_owner(v.holder)
+    let n=county_car_count(h)
+    let slot=county_slot(h,v.key)
+    if slot<0 || slot>=n || n>6 || !household_can_drive(h,v.person-h.id-1) {return false}
+    w.holder=h.id
+    w.key=v.key
+    w.epoch=epoch
+    w.latest=latest
+    w.count=n.to_u64()
+    w.index=slot.to_u64()
+    for i in 0i32..n {
+        let key=county_car_key(h,i)
+        let q=motor_history(f,key,epoch,epoch,true)
+        if !q.valid || q.vehicle.holder!=h.id || q.vehicle.key!=key ||
+                !custody_motor(f,b,q).valid {return false}
+        w.cars[i.to_u64()]=q
+    }
+    w.cars[w.index].vehicle==v
+}
+
+// Only the selected car needs an attribution journal. Take readings
+// from the existing path integrator on both sides of the same tour.
+priv fn custody_view_loan(mut w:CustodyView,f:HomeFleet,q:CustodyRequest)->bool {
+    let a=motor_history_seek(f,w.cars[w.index],q.begin)
+    if !a.valid || a.blocked || a.position.state!=.Leaving || a.vehicle.key!=q.key {return false}
+    let z=motor_history_seek(f,a,q.end)
+    if !z.valid || z.blocked || z.ledger.at_ms!=q.end ||
+            z.ledger.odometer_mm<a.ledger.odometer_mm {return false}
+    w.loans.push(CustodyViewLoan{person:q.person,begin:q.begin,end:q.end,
+        from_mm:a.ledger.odometer_mm,to_mm:z.ledger.odometer_mm})
+    true
+}
+
+// Same eligibility, consent, energy and conflict checks as the day API.
+// Clip the *departure search* to [epoch, latest] including partial days.
+// The sampled trip itself must be affordable all the way back, even if
+// the last requested reading is its first millisecond.
+priv fn custody_view_window(mut w:CustodyView,mut b:CustodyBook,f:HomeFleet,
+        start:i64,until:i64)->bool {
+    if start>=until || until>w.latest+1 {return false}
+    let items=Vec.with_capacity<CustodyDeparture>(6)
+    let window=CountyDates{today:HomeDay{midnight:start},until_ms:until}
+    for k in 0u64..w.count {
+        let a=w.cars[k]
+        if !a.valid || a.at_ms!=start {return false}
+        if a.blocked || a.source==.Parked || a.vehicle.work!=.Household {continue}
+        if !custody_departures(mut items,f,b,a,window) {return false}
+    }
+    for item in items {
+        w.tours+=1
+        let q=custody_county_suggest(f,b,item.key,item.begin)
+        if q.key==0 {continue}
+        if q.begin!=item.begin || q.key!=item.key || q.holder!=w.holder {return false}
+        let stopped=false
+        for k in 0u64..w.count {
+            let a=w.cars[k]
+            if a.blocked && (a.vehicle.person==q.person || a.vehicle.key==q.key) {stopped=true}
+        }
+        if stopped || !custody_day_range(f,b,q,w.cars[..w.count]) {w.unfunded+=1;continue}
+        if custody_county_lend(mut b,f,q)!=.Accepted {return false}
+        if q.key==w.key && !custody_view_loan(mut w,f,q) {return false}
+    }
+    let cut=std.num.min(until,w.latest)
+    custody_view_advance(mut w,f,cut)
+}
+
+priv fn custody_view_advance(mut w:CustodyView,f:HomeFleet,cut:i64)->bool {
+    for k in 0u64..w.count {
+        let a=motor_history_seek(f,w.cars[k],cut)
+        if !a.valid || a.at_ms!=cut {return false}
+        w.cars[k]=a
+    }
+    true
+}
+
+priv fn custody_view_plan(mut w:CustodyView,mut b:CustodyBook,f:HomeFleet)->bool {
+    if w.count==0 || w.count>6 || w.index>=w.count || w.cars[w.index].vehicle.key!=w.key {
+        return false
+    }
+    let last=w.latest
+    if household_owner(w.holder).drivers<2 {return custody_view_advance(mut w,f,last)}
+    let at=w.epoch
+    while at<=w.latest {
+        let available=false
+        for k in 0u64..w.count {
+            let a=w.cars[k]
+            if !a.blocked && a.source!=.Parked && a.vehicle.work==.Household {available=true;break}
+        }
+        if !available {return custody_view_advance(mut w,f,last)}
+        let edge=std.num.min(county_dates(at).until_ms,w.latest+1)
+        if !custody_view_window(mut w,mut b,f,at,edge) {return false}
+        at=edge
+    }
+    true
+}
+
+// The regular driver gets the remainder exactly, including a carried-in
+// trip. A partial loan uses only the affordable prefix at this reading.
+// Never expose the projected return distance on an earlier query.
+@derive(Copy,Eq)
+struct CustodyViewShares {
+    valid:bool=false,starts:i32=0,returns:i32=0,borrowed_mm:i64=0
+    distance:[i64;7]=[0i64;7],loans:[i32;7]=[0i32;7]
+}
+
+priv fn custody_view_shares(h:Household,regular:i32,entries:[CustodyViewLoan],
+        at:i64,initial:i64,reading:i64)->CustodyViewShares {
+    if h.id<=0 || h.drivers<1 || h.drivers>7 || regular<=h.id || regular>h.id+h.drivers ||
+            at<0 || initial<0 || reading<initial {return CustodyViewShares{}}
+    let s=CustodyViewShares{}
+    let last=0i64
+    let prior=initial
+    for x in entries {
+        if x.begin>at {break}
+        if x.begin<last || x.end<=x.begin || x.from_mm<prior || x.from_mm>reading ||
+                x.to_mm<x.from_mm || x.person<=h.id || x.person>h.id+h.drivers ||
+                x.person==regular {return CustodyViewShares{}}
+        let k=(x.person-h.id-1).to_u64()
+        let end=if x.end<=at {x.to_mm} else {reading}
+        if end>reading || end>x.to_mm {return CustodyViewShares{}}
+        s.distance[k]+=end-x.from_mm
+        s.borrowed_mm+=end-x.from_mm
+        s.loans[k]+=1
+        s.starts+=1
+        if x.end<=at {s.returns+=1}
+        last=x.end
+        prior=x.to_mm
+    }
+    if s.borrowed_mm>reading-initial {return CustodyViewShares{}}
+    s.distance[(regular-h.id-1).to_u64()]=reading-initial-s.borrowed_mm
+    s.valid=true
+    s
+}
+
+@derive(Copy,Eq)
+struct CustodyViewReading {
+    state:CustodyState=CustodyState{},history:CustodyHistory=CustodyHistory{}
+    shares:CustodyViewShares=CustodyViewShares{}
+}
+
+priv fn custody_view_read(w:CustodyView,b:CustodyBook,f:HomeFleet,a:MotorHistory)->CustodyViewReading {
+    if w.index>=w.count || w.count>6 || a.at_ms<w.epoch || a.at_ms>w.latest || a.initial.at_ms!=w.epoch ||
+            a.vehicle.key!=w.key || a.initial!=w.cars[w.index].initial ||
+            !motor_history_agrees(f,a,b.services) {return CustodyViewReading{}}
+    let state=custody_motor(f,b,a)
+    if !state.valid || state.unit.holder!=w.holder {return CustodyViewReading{}}
+    let end=a.ledger.at_ms
+    let h=CustodyHistory{valid:true,city:b.city,key:w.key,begin:w.epoch,end:end}
+    if end>w.epoch {h=custody_county_history(f,b,w.key,w.epoch,end)}
+    let share=custody_view_shares(household_owner(w.holder),state.unit.regular,w.loans,end,
+        a.initial.odometer_mm,a.ledger.odometer_mm)
+    if !h.valid || !share.valid || h.home_ms!=a.home_ms ||
+            h.other_park_ms!=a.aisle_ms || h.away_ms+h.office_ms!=a.gap_ms ||
+            h.moving_ms+a.home_ms+a.aisle_ms+a.gap_ms!=end-w.epoch {return CustodyViewReading{}}
+    CustodyViewReading{state:state,history:h,shares:share}
+}
+
+// Loan approvals already check the guest's own vehicle. When reporting
+// their history, stop at that vehicle's first unserved movement too.
+priv fn custody_view_cut(w:CustodyView,person:i32,ms:i64)->i64 {
+    let end=ms
+    for k in 0u64..w.count {
+        let a=w.cars[k]
+        if a.blocked && a.vehicle.person==person {end=std.num.min(end,a.ledger.at_ms)}
+    }
+    end
+}

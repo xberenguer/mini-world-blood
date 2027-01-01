@@ -91,3 +91,11 @@ Run `blood test --release --guard -k 'KLAS operator'`. The [tests](../src/operat
 A second replay used the updated solar clock for UTC 2026. All 34,369 booked turns kept the same size through approach, docking and climb. For the 25,789 modeled Delta turns and 8,580 American turns, monthly shares stayed within 1.06 and 1.33 percentage points of their respective supported mixes. The four routes still run on an accelerated clock. A new run of the 52 camera positions on the ASCII map matched clean redraws on all 2,808 frames.
 
 The next useful refinement is to measure how often a specific operator actually uses each shared gate and check additional aircraft outlines against the bridges. The current model applies each supported hint to every simulated visit there.
+
+## Aft galley service
+
+A small [catering high loader](../src/rampservice.blood) approaches an eligible stopped aircraft on the right, raises the box, extends the plate, then retracts, lowers and backs away. The model covers the last metres at the rear door. The existing flight and gate booking set the clock. Fixed clearance lists cover nine LAS and twelve LAX leads. Fuel work, pushback and incompatible geometry suppress the visit. The box uses the local sun and depth tests. It adds no lamp.
+
+Aircraft layout follows the [Airbus A320 planning document](https://www.aircraft.airbus.com/sites/g/files/jlcbta126/files/2025-07/AC_A320_20250715.pdf) sections 2 and 5 and [high loader dimensions](https://www.doll-airport.com/en/catering-highloader.html). Inflight catering appears in [Clark County's support provider list](https://assets.ctfassets.net/2pnrhs9eukyp/1ubMgQboy39E2Myyv6z4LD/61ae1edb04b2baa90b656cce8828a86e/DOA_-_List_of_Approved_Aviation_Support_Providers_-_Domestic_-_08.28.2026.pdf#page=4) and [LAWA's ground service list](https://www.lawa.org/sites/lawa/files/documents/CSPP%20Regulated%20Services.pdf#page=1). Eligibility, timing, truck finish, movement and assignment are estimates. No flight-specific service claim is made.
+
+Test LAS D17 at pan 4135,344 from UTC ms 1798314293760 through 1798314560322. Check the rear door shadow and retraction. Test LAX 85 near 33.940946, −118.397682 at 3007 m from 1798323142238 through 1798323412689, then the skipped visit at 49B at 1798321686665. Keep the effect small enough to fade in the wide view.

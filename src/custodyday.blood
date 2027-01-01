@@ -1,0 +1,104 @@
+namespace projector
+
+// A caller can replay just one family, one Pacific departure day at a
+// time. A repeated day finds existing grants instead of making copies.
+// Rewind by rebuilding the scenario from its original opening evidence.
+@derive(Copy,Eq)
+struct CustodyDay {
+    valid:bool=false,holder:i32=0,day:i32= -1
+    tours:i32=0,existing:i32=0,accepted:i32=0,unfunded:i32=0
+}
+
+@derive(Copy,Eq)
+struct CustodyDeparture {key:i32,begin:i64}
+
+priv fn custody_insert(mut items:Vec<CustodyDeparture>,entry:CustodyDeparture) {
+    let i=items.len()
+    items.push(entry)
+    while i!=0 {
+        let a=items[i-1]
+        if a.begin<entry.begin || (a.begin==entry.begin && a.key<=entry.key) {break}
+        items[i]=a
+        i-=1
+    }
+    items[i]=entry
+}
+
+// Only existing legs count. Previous-night returns, diary-only plans,
+// taxi shifts, work, school escorts and service duty cannot be converted.
+priv fn custody_departures(mut items:Vec<CustodyDeparture>,f:HomeFleet,b:CustodyBook,
+        route:MotorHistory,dates:CountyDates)->bool {
+    let at=dates.today.midnight
+    while at<dates.until_ms {
+        let c=motor_history_clock(f,route,b.services.rows,at)
+        let p=c.position
+        if p.state==.Unknown || c.until_ms<=at {return false}
+        if c.role==.Off && p.state==.Leaving && p.begin==at && (p.route>0 || p.errand>0) &&
+                (p.purpose==HOME_ERRAND || p.purpose==HOME_OUTING) {
+            custody_insert(mut items,CustodyDeparture{key:route.vehicle.key,begin:at})
+        }
+        at=c.until_ms
+    }
+    true
+}
+
+// Test both the existing tour's range and the guest's ability to be
+// home for the exchange. A stranded sibling cannot take a second car.
+priv fn custody_day_range(f:HomeFleet,b:CustodyBook,q:CustodyRequest,opening:[MotorHistory])->bool {
+    let covered=false
+    for prior in opening {
+        let v=prior.vehicle
+        let target=v.key==q.key
+        if !target && v.person!=q.person {continue}
+        let at=if target {q.end} else {q.begin}
+        let a=motor_history_advance(f,prior,b.services.rows,at)
+        if !a.valid || a.blocked || a.ledger.at_ms!=at || a.vehicle!=v ||
+                a.ledger.odometer_mm<prior.ledger.odometer_mm {return false}
+        if target {covered=true}
+        else if a.position.state!=.Home || a.position.place!=v.home {return false}
+    }
+    covered
+}
+
+// Supply one bound MotorHistory per car with a route or diary. Validate
+// the inputs and collect departures before writing any grants. Driver
+// availability still checks every sibling and the complete service book.
+fn custody_family_day(mut b:CustodyBook,f:HomeFleet,holder:i32,ms:i64,opening:[MotorHistory])->CustodyDay {
+    if ms<MOTOR_HISTORY_FIRST || ms>MOTOR_HISTORY_LAST || !custody_county_ready(f,b) ||
+            !custody_family_clear(f.reg,holder) {return CustodyDay{}}
+    let dates=county_dates(ms)
+    let h=household_owner(holder)
+    let count=county_car_count(h)
+    if opening.len()>count.to_u64() || dates.today.midnight<MOTOR_HISTORY_FIRST ||
+            dates.until_ms>MOTOR_HISTORY_LAST {return CustodyDay{}}
+    for k in 0u64..opening.len() {
+        let q=opening[k]
+        if q.vehicle.holder!=holder || !custody_opening(f,b,q,dates.today.midnight) {return CustodyDay{}}
+        for j in 0u64..k {
+            if q.vehicle.key==opening[j].vehicle.key {return CustodyDay{}}
+        }
+    }
+    let items=Vec.with_capacity<CustodyDeparture>(6)
+    for k in 0i32..count {
+        let v=county_by_key(f.reg,county_car_key(h,k))
+        let route=custody_clock(f,b,v)
+        if route.source==.Parked {continue}
+        if route.source!=.Diary && route.source!=.Neighborhood {return CustodyDay{}}
+        let found=false
+        for a in opening {if a.vehicle==v {found=true;break}}
+        if !found {return CustodyDay{}}
+        if h.drivers>=2 && v.work==.Household && !custody_departures(mut items,f,b,route,dates) {
+            return CustodyDay{}
+        }
+    }
+    let day=CustodyDay{valid:true,holder:holder,day:dates.today.id,tours:items.len().to_i32()}
+    for item in items {
+        let i=custody_find(b,item.key,item.begin,false)
+        if i!=0 && b.rows[i-1].grant.end>item.begin {day.existing+=1;continue}
+        let q=custody_county_suggest(f,b,item.key,item.begin)
+        if q.key==0 {continue}
+        if !custody_day_range(f,b,q,opening) {day.unfunded+=1;continue}
+        if custody_county_lend(mut b,f,q)==.Accepted {day.accepted+=1}
+    }
+    day
+}

@@ -1,0 +1,169 @@
+namespace projector
+
+// Only allocate the prefix array needed for these sparse household
+// lookups. No county enrollment, road generation or external assets.
+priv fn custody_test_register()->CountyRegister {
+    let r=CountyRegister{lower:881012,first:Vec.filled(HOUSEHOLD_COUNT.to_u64()+1,0i32)}
+    r.first[1]=1
+    r.first[2]=2
+    r.first[112]=188
+    r.first[2120]=3732
+    r.first[HOUSEHOLD_COUNT.to_u64()]=COUNTY_ACCESS
+    r
+}
+
+test "Custody inverts household, regular, extra and fleet keys without inventing drivers" {
+    let r=custody_test_register()
+    let h=household(112)
+    let keys=[0i32;7]
+    assert h.drivers==1 && county_car_count(h)==6
+    assert custody_county_keys(r,h.id,mut keys)==6
+    assert keys[4]==h.id+13 && keys[5]==h.id+14
+    assert custody_county_regular(r,h.id+1,mut keys)==6
+    assert custody_county_regular(r,h.id+2,mut keys)==0
+    assert custody_county_keys(r,h.home,mut keys)==0
+    let full=household(2120)
+    assert custody_county_keys(r,full.id,mut keys)==7 && keys[6]==536997888
+    let trailer=custody_county_unit(county_by_key(r,keys[6]))
+    assert trailer.role==.Towable && trailer.holder==full.id && trailer.habit_key==0
+    let prefix=[0i32;2]
+    assert custody_county_keys(r,full.id,mut prefix)==7
+    assert prefix[0]==full.id+8 && prefix[1]==full.id+9
+    assert custody_county_keys(r,COUNTY_SEPARATE,mut keys)==1 && keys[0]==COUNTY_SEPARATE
+    for k in [COUNTY_ROAD,COUNTY_POWERED-1,COUNTY_POWERED,COUNTY_TOTAL-1] {
+        let v=county_other(k)
+        assert custody_extra(r,household_owner(v.holder))==v
+        let n=custody_county_keys(r,v.holder,mut keys)
+        assert n>0 && n<=7 && keys[(n-1).to_u64()]==v.key
+        assert custody_county_keys(r,v.key,mut keys)==0
+    }
+    let lead=custody_county_person(r,1048593)
+    let second=custody_county_person(r,1048594)
+    assert lead.eligible && lead.habit_key==1048600 && lead.friend==1048577
+    assert second.eligible && second.habit_key==second.person && lead.home==second.home
+    assert !custody_county_person(r,1048610).eligible
+    assert !custody_county_person(r,1048600).eligible
+    let traits=custody_traits(lead)
+    assert traits.driving==driving_habit(1048600) && traits.sharing==413 && traits.care==689
+    let b=CustodyBook{city:CUSTODY_CLARK,first:COUNTY_ROAD_START}
+    let pick=custody_social(b,lead,second,20835,1800222477716)
+    assert pick.willing && pick.score==465 && pick.draw==123 && pick.tie==.Family
+    assert !custody_social(b,lead,second,20821,1799013077278).willing
+}
+
+test "Custody preserves the active taxi driver and a through vehicle's preference alias" {
+    for j in 0i32..6 {
+        let roster=taxi_roster(j)
+        for k in 0i32..roster.size {
+            let key=custody_taxi_key(roster.base+k+1)
+            assert key>=COUNTY_SEPARATE && key<COUNTY_SEPARATE+TAXI_SERVICES
+            assert (key-COUNTY_SEPARATE)*1009%TAXI_SERVICES==roster.first+k
+        }
+    }
+    assert custody_taxi_key(0)==0 && custody_taxi_key(TAXI_DRIVERS+1)==0
+    let v=county_other(COUNTY_ACCESS)
+    let c=CountyServiceState{position:CountyPosition{person:1,state:.TaxiPassenger,begin:10,end:30}}
+    let s=custody_county_state(CountyRegister{},v,c,20)
+    assert s.valid && s.unit.key==COUNTY_SEPARATE && s.unit.holder==v.key
+    assert s.unit.role==.Taxi && s.driver==1 && s.access==.Work && s.borrower==0
+    c.position.person=2
+    assert !custody_county_state(CountyRegister{},v,c,20).valid
+    c.position.state=.TaxiIdle
+    assert custody_county_state(CountyRegister{},v,c,20).keeper==0
+    let car=motor_history_car()
+    car.road=130007
+    c.position=CountyPosition{person:car.person,state:.Freeway,begin:10,end:30}
+    let a=custody_county_state(CountyRegister{},car,c,20)
+    assert a.unit.key==1048600 && a.reason==.Through && custody_habit(a)==driving_habit(130007)
+    c.position.state=.Outside
+    let away=custody_county_state(CountyRegister{},car,c,20)
+    assert away.keeper==car.person && !away.parked && away.driver==0
+}
+
+test "Custody shares the two exact mapped legs and leaves the unknown gap unresolved" {
+    let f=motor_history_fixture()
+    let v=motor_history_car()
+    let u=custody_county_unit(v)
+    let b=CustodyBook{city:CUSTODY_CLARK,first:COUNTY_ROAD_START}
+    let p=CustodyPerson{city:b.city,person:1048594,household:v.holder,home:v.home,
+        habit_key:1048594,eligible:true}
+    let q=CustodyRequest{city:b.city,key:v.key,holder:v.holder,person:p.person,access:.Family,
+        reason:.Sharing,origin:u.base,stop:CustodyDock{kind:.Destination},
+        begin:1800222477716,arrive:1800222494948,leave:1800229031716,end:1800229048461}
+    assert custody_transfer(mut b,p,q)==.Protected
+    assert custody_commit(mut b,u,p,q)==.Accepted
+    let route=custody_clock(f,b,v)
+    assert route.source==.Neighborhood && !custody_clear(f,b,v,q.begin-1,q.end)
+    let h=CustodyHistory{key:v.key,begin:q.begin,end:q.end}
+    for at in [q.begin,q.arrive,q.leave] {
+        let c=motor_history_clock(f,route,[],at)
+        let base=custody_county_state(f.reg,v,CountyServiceState{position:c.position},at)
+        assert base.valid && base.keeper==v.person && base.reason==.Shopping
+        let s=custody_overlay(b,base,1)
+        assert s.valid && s.unit==u && s.position==base.position && s.keeper==p.person
+        assert s.borrower==p.person && s.dock==base.dock
+        if at==q.arrive {assert s.dock.kind==.Away && !s.parked && s.driver==0}
+        else {assert s.driver==p.person && custody_habit(s)==driving_habit(p.person)}
+        assert custody_account(mut h,s,at,c.until_ms,true)
+    }
+    assert custody_close(h).valid && h.loans==1 && h.starts==1 && h.returns==1
+    assert h.moving_ms==33977 && h.away_ms==q.leave-q.arrive && h.last_return==q.end
+    assert custody_clear(f,b,v,q.end,q.end+1)
+    let duty=motor_history_clock(f,route,[],1798481651352)
+    let office=custody_county_state(f.reg,v,CountyServiceState{position:duty.position},1798481651352)
+    assert office.dock.kind==.Office && office.parked && office.keeper==v.person
+    assert office.access==.Work && office.driver==0 && office.reason==.Commute
+    assert !custody_county_ready(f,b) && !custody_county_at(f,b,v.key,q.begin).valid
+}
+
+test "Custody honors a paid shift's complete interval and Pacific short and long days" {
+    let v=service_fixture(499010,0,881017)
+    let f=HomeFleet{reg:service_slice(881017)}
+    let b=CustodyBook{city:CUSTODY_CLARK,first:COUNTY_ROAD_START}
+    let shift=county_service_plan(f.reg,b.first,v,service_probe(v,20816,28800,3600))
+    assert shift.role==.RideHail && shift.begin==1798560000000
+    assert county_service_append(mut b.services,b.first,shift)
+    assert !custody_clear(f,b,v,shift.begin-1,shift.begin+1)
+    assert !custody_clear(f,b,v,shift.end-1,shift.end+1)
+    let c=motor_history_clock(f,custody_clock(f,b,v),b.services.rows,shift.begin)
+    let s=custody_county_state(f.reg,v,CountyServiceState{position:c.position,role:c.role},shift.begin)
+    assert s.valid && s.service==.RideHail && s.unit.role==.Household && s.keeper==v.person
+    assert s.driver==0 && s.dock.kind==.Away && !s.parked && s.reason==.RideHail
+    let short=county_dates(1772964000000)
+    let long=county_dates(1793523600000)
+    assert short.until_ms-short.today.midnight==23*3600000
+    assert long.until_ms-long.today.midnight==25*3600000
+    let phase=CountyPosition{state:.Outside,route:1,end:long.until_ms}
+    assert custody_phase_end(phase,long.until_ms+1000,long.until_ms-100)
+    phase.end-=1
+    assert !custody_phase_end(phase,long.until_ms+1000,long.until_ms-100)
+}
+
+test "Custody family replay admits no second charge or unfunded return" {
+    let f=motor_history_fixture()
+    let b=CustodyBook{city:CUSTODY_CLARK,first:COUNTY_ROAD_START}
+    let v=motor_history_car()
+    let route=custody_clock(f,b,v)
+    let start=1800172800000i64
+    let items=Vec.with_capacity<CustodyDeparture>(0)
+    assert custody_departures(mut items,f,b,route,county_dates(start))
+    assert items.len()==1 && items[0].begin==1800222477716 && items[0].key==v.key
+    // Previous-day carry and Monday's work start are not new loans.
+    assert custody_departures(mut items,f,b,route,county_dates(start+86400000)) && items.len()==1
+    custody_insert(mut items,CustodyDeparture{key:1,begin:1800222477716})
+    custody_insert(mut items,CustodyDeparture{key:2,begin:start})
+    assert items[0].key==2 && items[1].key==1 && items[2].key==v.key
+    let q=CustodyRequest{key:v.key,person:1048594,begin:items[2].begin,end:1800229048461}
+    let s=MotorSpec{key:1048600,capacity:50000,per_km:85}
+    let l=motor_ledger(s,50000,41000,0,q.begin-1)
+    let a=motor_history_sample(f,v,s,l,.Neighborhood,l.at_ms)
+    assert a.valid && custody_day_range(f,b,q,[a])
+    let low=l
+    low.energy=15000*36i64*85
+    let short=motor_history_sample(f,v,s,low,.Neighborhood,l.at_ms)
+    assert short.valid && !custody_day_range(f,b,q,[short]) && !custody_day_range(f,b,q,[])
+    let stop=motor_history_advance(f,short,[],q.end)
+    assert stop.valid && stop.blocked && stop.position.state==.Returning && stop.balance.mm==15000
+    assert a.ledger==l && b.rows.len()==0
+    assert !custody_family_day(mut b,f,v.holder,start,[a]).valid
+}

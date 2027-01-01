@@ -1,0 +1,111 @@
+namespace projector
+
+// Nominal compact US high-lift proportions from the DOLL X-Cat S
+// 16 ft specification. The cab and scissor strokes are illustrative.
+// Longitudinal stations start at the front of the truck, facing 4R.
+const RAMP_REAR:f64=8.5344
+const RAMP_BOX:f64=3.5306
+const RAMP_TOP:f64=2.2352
+
+@derive(Copy)
+struct RampFace {
+    foot:MapPin=MapPin{},axis:MapPin=MapPin{},up:MapPin=MapPin{}
+}
+
+@inline
+priv fn ramp_point(f:RampFace,s:f64,z:f64)->MapPin {
+    MapPin{x:f.foot.x+s*f.axis.x+z*f.up.x,y:f.foot.y+s*f.axis.y+z*f.up.y}
+}
+
+// la_brush adds a sample at the caps and holds a 0.60 sample minimum
+// width. Account for both so the lift arms fade at normal scale.
+priv fn ramp_band(mut out:[u32],depth:[u16],v:LaView,f:RampFace,
+        s:f64,h:f64,t:f64,z:f64,width:f64,ink:u32,power:i32) {
+    if power<=0 {return}
+    let a=ramp_point(f,s,h)
+    let b=ramp_point(f,t,z)
+    let x=b.x-a.x
+    let y=b.y-a.y
+    let span=std.f64.max(std.f64.abs(x),std.f64.abs(y))
+    if span<=0.0001 {return}
+    let inset=std.f64.min(0.499,0.5/span)
+    let left=MapPin{x:a.x+inset*x,y:a.y+inset*y}
+    let right=MapPin{x:b.x-inset*x,y:b.y-inset*y}
+    let across=std.f64.min(1.0,width/0.60)
+    let strength=(power.to_f64()*across*std.f64.min(span,1.0)+0.5).to_i32()
+    la_brush(mut out,depth,v,left,right,width,ink,strength,false)
+}
+
+// Fade low-angle casts as they leave the checked apron. Preserve both
+// the sun direction and the full displacement throughout the fade.
+priv fn ramp_shadow(power:i32,sun:AircraftSun,roof:f64)->i32 {
+    if sun.power<=0.0 || power<=0 {return 0}
+    let confidence=1.0-roof_curve((sun.reach*roof-10.0)/5.0)
+    (0.30*power.to_f64()*sun.power*confidence).to_i32()
+}
+
+priv fn ramp_vehicle(mut out:[u32],depth:[u16],v:LaView,f:RampFace,
+        lift:RampLift,day:u32,sun:AircraftSun) {
+    let power=lift.power*(160+day.to_i32()*3/8)/256
+    let along=std.f64.max(std.f64.abs(f.axis.x),std.f64.abs(f.axis.y))
+    if power<=0 || along<0.0001 {return}
+    // Area of the horizontal projection per square metre divided by
+    // the long-axis sample rate. The box stays 100 inches across.
+    let w=2.54*0.104025234*v.zoom*v.zoom/along
+    let h=lift.deck
+    let roof=h+RAMP_TOP
+    let platform=std.f64.max(2.48,h)
+    if day>0 && sun.power>0.0 {
+        let ground=RampFace{foot:f.foot,axis:f.axis,up:MapPin{x:sun.x,y:sun.y}}
+        ramp_band(mut out,depth,v,ground,0.0,platform,RAMP_BOX,platform,w*0.86,
+            0x202331,ramp_shadow(power,sun,platform))
+        ramp_band(mut out,depth,v,ground,RAMP_BOX,roof,RAMP_REAR,roof,w,
+            0x202331,ramp_shadow(power,sun,roof))
+    }
+    // Only moving vehicle surfaces below. No baked contact shade,
+    // second pass over the aircraft, navigation light or luminous trim.
+    let frame=twilight(0x464950,0x292b35,day)
+    let side=twilight(0x8d9393,0x373c49,day)
+    let lid=twilight(0xdadad1,0x555b66,day)
+    ramp_band(mut out,depth,v,f,0.30,0.62,8.26,0.62,w*0.78,frame,power)
+    if h>RAMP_DECK {
+        let arm=(power.to_f64()*0.67*(h-RAMP_DECK)/(RAMP_SILL-RAMP_DECK)).to_i32()
+        ramp_band(mut out,depth,v,f,4.23,0.94,7.84,h,w*0.17,frame,arm)
+        ramp_band(mut out,depth,v,f,7.84,0.94,4.23,h,w*0.17,frame,arm)
+    }
+    ramp_band(mut out,depth,v,f,0.26,1.82,2.68,1.82,w*0.88,twilight(0x606f78,0x303541,day),power)
+    ramp_band(mut out,depth,v,f, -lift.lip,platform,RAMP_BOX,platform,w*0.81,
+        twilight(0xbebcac,0x50515a,day),power)
+    ramp_band(mut out,depth,v,f,RAMP_BOX,h+0.42,RAMP_REAR,h+0.42,w,side,power)
+    ramp_band(mut out,depth,v,f,RAMP_BOX,roof,RAMP_REAR,roof,w,lid,power)
+}
+
+priv fn ramp_las_service(mut out:[u32],mut marks:[u64],i:u64,g:GateStand,
+        at:MapPin,v:GateVisit,push:i64,day:i32,sun:AircraftSun) {
+    let lift=ramp_lift(v,push)
+    if lift.power<=0 || !ramp_las_fit(i,g,v) {return}
+    let foot=turn_gate_project(at,g,MapPin{x:RAMP_4R,y:lift.front})
+    let f=RampFace{foot:foot,axis:gate_pixels(g.north,-g.east),up:MapPin{y: -0.275}}
+    // Half a truck each way plus at most 15 m of direct cast, with
+    // a sample of brush support. Mark old and new work via the host.
+    let mid=ramp_point(f,0.5*RAMP_REAR,0.0)
+    region_mark(mut marks,mid.x.to_i32(),mid.y.to_i32(),9)
+    ramp_vehicle(mut out,[],LaView{},f,lift,std.num.clamp(day,0,256).to_u32(),sun)
+}
+
+priv fn ramp_lax_service(mut out:[u32],depth:[u16],v:LaView,q:LaxAtGate,
+        visit:GateVisit,push:i64,day:u32,shift:MapPin,cast:i32) {
+    if v.zoom<=0.48 {return}
+    let lift=ramp_lift(visit,push)
+    let p=q.jet
+    if lift.power<=0 || !ramp_lax_fit(q.key,p) {return}
+    lift.power=(lift.power.to_f64()*la_101_taper((v.zoom-0.48)/0.7)).to_i32()
+    let en=turn_axis(MapPin{x:RAMP_4R,y:lift.front},p.de,p.dn)
+    let foot=la_xy(v,p.e+en.x,p.n+en.y,0.0)
+    let axis=gate_pixels(p.dn*v.zoom,-p.de*v.zoom)
+    let f=RampFace{foot:foot,axis:axis,up:MapPin{y: -0.2725*v.zoom}}
+    let shade=gate_pixels(shift.x*v.zoom,shift.y*v.zoom)
+    let sun=AircraftSun{x:shade.x,y:shade.y,reach:std.f64.sqrt(gate_sq(shift)),
+        power:cast.to_f64()/256.0}
+    ramp_vehicle(mut out,depth,v,f,lift,day,sun)
+}

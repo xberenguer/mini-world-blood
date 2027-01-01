@@ -96,3 +96,11 @@ I-15 following, street style, survey bookings, responder releases and
 motor history. Recheck the projected chord tests after any change to the
 path, projection or lane clocks. Compare the same bookings in cold and
 warm frames, after a rewind and on both sides of a zoom transition.
+
+## The bend on Desert Inn
+
+The [linked road clock](../src/roadlimit.blood) redistributes travel time over the original 32 knots. The isometric map represents more ground per vertical sample than per horizontal sample. Using equal drawing speed on the bend made ordinary drivers briefly accelerate. The fit preserves endpoints, controlled spans, queue reservations and the whole journey time. It rejects edited source knots and unfamiliar offsets.
+
+On the two clear runs a one-second sliding speed test sampled every 20 ms across 4,408 recurring identities. Peak ordinary eastbound speed went from 51.84 to 44.91 mph and westbound from 49.36 to 44.81 mph. Upper-band drivers can still exceed the 45 mph reference. Peaks in that group were 47.78 and 45.93 mph. These are modeled ground distances at the linked approach offset, with no queues. No inference about the posted limit on another link follows from this test.
+
+A person's [custody record](CUSTODY.md) carries their own preferences. [Dispatch selection](SERVICE-COUNTS.md) distinguishes an active response from a return in the same vehicle.

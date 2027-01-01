@@ -177,9 +177,10 @@ daylight level 160. The body, queue, heading and brake response remain
 independent. Other rosters keep their lamp settings.
 
 The simulated population includes occasional red and blue patrol bars,
-red and warm-white ambulance bars and amber and warm-white roadside
-assistance bars. These are ticket-based illustrations, not an incident
-feed, agency identification or a claim of actual emergency activity.
+and red and warm-white fire or ambulance bars. The [duty model](SERVICE-COUNTS.md)
+selects an urgent journey separately from the vehicle's identity.
+Moving assistance trucks stay dark. Shoulder activity owns its own amber
+warning lights. These assignments are simulated.
 They do not alter a route or add a vehicle. A single pulse rises and falls,
 then goes dark before the other color. Native and wide views use the same
 time and role. The wider view integrates the light into the vehicle.

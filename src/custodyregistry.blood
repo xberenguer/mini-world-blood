@@ -1,0 +1,163 @@
+namespace projector
+
+// Reverse county_other's one-to-one permutation of the remaining stock.
+// 30537 * 712871 == 1 mod 893378. A household has at most one such
+// additional record, including the motorcycle of a car-less driver.
+priv fn custody_extra(r:CountyRegister,h:Household)->CountyVehicle {
+    if h.id<HOUSEHOLD_BASE || h.id>=HOUSEHOLD_BASE+16*HOUSEHOLD_COUNT {return CountyVehicle{}}
+    let i=(h.id-HOUSEHOLD_BASE)/16
+    let k=((i+HOUSEHOLD_COUNT-33713).to_i64()*30537%HOUSEHOLD_COUNT.to_i64()).to_i32()
+    if k>=COUNTY_TOTAL-COUNTY_ROAD {return CountyVehicle{}}
+    let v=county_by_number(r,COUNTY_ROAD+k+1)
+    if v.holder!=h.id {return CountyVehicle{}}
+    v
+}
+
+// No company roster is implied by a fleet chassis. Where registration
+// lacks a household use that asset's own storage token as the holder.
+fn custody_county_keys(r:CountyRegister,holder:i32,mut out:[i32])->i32 {
+    if !county_enrolled(r) {return -1}
+    if holder>=COUNTY_SEPARATE {
+        let v=county_by_key(r,holder)
+        if v.key!=holder || v.holder!=0 {return 0}
+        if out.len()>0 {out[0]=holder}
+        return 1
+    }
+    if holder<HOUSEHOLD_BASE || holder>=HOUSEHOLD_BASE+16*HOUSEHOLD_COUNT {return 0}
+    let h=household_owner(holder)
+    if h.id!=holder {return 0}
+    let n=county_car_count(h)
+    for j in 0i32..n {
+        let v=county_by_key(r,county_car_key(h,j))
+        if v.holder!=holder {return -1}
+        if j.to_u64()<out.len() {out[j.to_u64()]=v.key}
+    }
+    let extra=custody_extra(r,h)
+    if extra.key==0 {return n}
+    if n.to_u64()<out.len() {out[n.to_u64()]=extra.key}
+    n+1
+}
+
+// A stable social link between two modeled families, independent of a
+// vehicle and never a claim about their geography or actual contacts.
+priv fn custody_friend(h:Household,person:i32)->i32 {
+    let slot=person-h.id-1
+    if !household_can_drive(h,slot) {return 0}
+    let peer=household(((h.id-HOUSEHOLD_BASE)/16)^1)
+    household_person(peer,slot%peer.drivers)
+}
+
+// Static regular assignments survive a temporary handoff. Taxi seats
+// are verified separately against their actual shift at the query time.
+fn custody_county_regular(r:CountyRegister,person:i32,mut out:[i32])->i32 {
+    if !county_enrolled(r) {return -1}
+    let p=custody_county_person(r,person)
+    if !p.eligible || p.household==0 {return 0}
+    let keys=[0i32;7]
+    let n=custody_county_keys(r,p.household,mut keys)
+    if n<0 || n>7 {return -1}
+    let count=0i32
+    for i in 0i32..n {
+        let v=county_by_key(r,keys[i.to_u64()])
+        if v.person!=person {continue}
+        if count.to_u64()<out.len() {out[count.to_u64()]=v.key}
+        count+=1
+    }
+    count
+}
+
+// Invert the six shift groups instead of scanning the taxi fleet.
+// The taxi clock reports a one-based seat at the county boundary.
+priv fn custody_taxi_key(person:i32)->i32 {
+    if person<1 || person>TAXI_DRIVERS {return 0}
+    for j in 0i32..6 {
+        let r=taxi_roster(j)
+        let offset=person-1-r.base
+        if offset<0 || offset>=r.size {continue}
+        let cab=r.first+offset
+        let service=cab*548%TAXI_SERVICES
+        if service*1009%TAXI_SERVICES==cab {return COUNTY_SEPARATE+service}
+    }
+    0
+}
+
+fn custody_county_person(r:CountyRegister,person:i32)->CustodyPerson {
+    if !county_enrolled(r) {return CustodyPerson{}}
+    if person>0 && person<=TAXI_DRIVERS {
+        let car=custody_taxi_key(person)
+        if car==0 {return CustodyPerson{}}
+        return CustodyPerson{city:CUSTODY_CLARK,person:person,employer:car,eligible:true,habit_key:person}
+    }
+    if person<HOUSEHOLD_BASE || person>=HOUSEHOLD_BASE+16*HOUSEHOLD_COUNT {return CustodyPerson{}}
+    let h=household_owner(person)
+    let k=person-h.id-1
+    if h.id==0 || k<0 || k>=h.members {return CustodyPerson{}}
+    let p=CustodyPerson{city:CUSTODY_CLARK,person:person,household:h.id,home:h.home,
+        friend:custody_friend(h,person),eligible:household_can_drive(h,k)}
+    if !p.eligible {return p}
+    // Follow the regular booking key even when driving somebody else's
+    // vehicle. A driver with no regular car has their own stable ID.
+    p.habit_key=person
+    let v=county_by_key(r,county_car_key(h,k))
+    if v.key!=0 && v.person==person {
+        p.habit_key=driving_vehicle_key(v)
+        let profile=auto_seed(v.key.to_i64(),732)%HOME_PROFILES
+        if home_job(profile.to_i64()).week!=0 {p.office=2*person}
+    } else {
+        let bike=custody_extra(r,h)
+        if bike.person==person && bike.road!=0 {p.habit_key=driving_vehicle_key(bike)}
+    }
+    p
+}
+
+priv fn custody_county_unit(v:CountyVehicle)->CustodyUnit {
+    if v.key<=0 || v.number<1 || v.number>COUNTY_TOTAL {return CustodyUnit{}}
+    let u=CustodyUnit{city:CUSTODY_CLARK,key:v.key,holder:v.holder,regular:v.person,
+        habit_key:driving_vehicle_key(v),role:v.work}
+    if v.holder==0 {
+        u.holder=v.key
+        u.term=.Business
+        u.base=CustodyDock{kind:.Storage,id:v.key}
+        return u
+    }
+    let h=household_owner(v.holder)
+    if h.id!=v.holder || h.home!=v.home {return CustodyUnit{}}
+    u.base=CustodyDock{kind:.Home,id:v.home}
+    u.friend=custody_friend(h,v.person)
+    // Three synthetic contract labels only. They carry no claim about
+    // the prevalence of financing, a lender's identity or an account.
+    let choice=auto_seed(v.key.to_i64(),8131)%3
+    u.term=if choice==0 {CustodyTag.Owned} else if choice==1 {CustodyTag.Financed} else {CustodyTag.Lease}
+    if v.work==.Towable || v.work==.Recreation {u.habit_key=0;u.term=.Owned}
+    u
+}
+
+// Bind to the loaded edition and freeze the admitted service stream
+// once. Later mutation of a caller's book cannot displace a borrower.
+fn custody_county(f:HomeFleet,services:CountyServiceBook)->CustodyBook {
+    let first=county_day_first(f)
+    if first<0 || (services.rows.len()!=0 && services.first!=first) {return CustodyBook{}}
+    let b=CustodyBook{city:CUSTODY_CLARK,first:first,edition:motor_history_edition(f)}
+    for q in services.rows {
+        if q.vehicle!=county_by_key(f.reg,q.vehicle.key) || q.begin<MOTOR_HISTORY_FIRST ||
+                q.end<=q.begin || q.end>MOTOR_HISTORY_LAST {return CustodyBook{}}
+        // Recheck source eligibility and dates, including a stale estate
+        // assignment or a forged role on an otherwise identical car.
+        let d=county_dates(q.begin)
+        let offer=CountyOffer{car:q.vehicle.key,person:q.vehicle.person,role:q.role,day:d.today.id}
+        if q.role!=.WorkVan {
+            if q.end-q.begin>23*3600000 || (q.end-q.begin)%1000!=0 {return CustodyBook{}}
+            let t=vegas_date(q.begin)
+            offer.depart=t.hour*3600+t.minute*60+t.second
+            offer.span=((q.end-q.begin)/1000).to_i32()
+        }
+        if county_service_plan(f.reg,first,q.vehicle,offer)!=q ||
+                !county_service_append(mut b.services,first,q) {return CustodyBook{}}
+    }
+    b
+}
+
+priv fn custody_county_ready(f:HomeFleet,b:CustodyBook)->bool {
+    b.city==CUSTODY_CLARK && b.first>=0 && b.first==county_day_first(f) &&
+        b.edition==motor_history_edition(f)
+}

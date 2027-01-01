@@ -1,0 +1,242 @@
+namespace projector
+
+// Generic fixtures have no pack, database, clock or road dependencies.
+priv fn custody_test_unit()->CustodyUnit {
+    CustodyUnit{city:CUSTODY_LA,key:7,holder:10,regular:11,habit_key:7,friend:21,
+        term:.Financed,base:CustodyDock{kind:.Home,id:20},role:.Household}
+}
+
+priv fn custody_test_person()->CustodyPerson {
+    CustodyPerson{city:CUSTODY_LA,person:12,household:10,home:20,office:50,employer:80,habit_key:99,eligible:true}
+}
+
+priv fn custody_test_trip()->CustodyRequest {
+    CustodyRequest{city:CUSTODY_LA,key:7,holder:10,person:12,access:.Family,reason:.Commute,
+        origin:CustodyDock{kind:.Home,id:20},stop:CustodyDock{kind:.Office,id:50},
+        begin:100,arrive:200,leave:400,end:500}
+}
+
+test "Custody keeps the sole holder while a family member drives and parks at work" {
+    let b=custody_open(CUSTODY_LA)
+    let u=custody_test_unit()
+    let p=custody_test_person()
+    let q=custody_test_trip()
+    assert custody_register(mut b,u,0)==.Accepted
+    assert custody_register(mut b,u,1)==.Identity
+    assert custody_transfer(mut b,p,q)==.Accepted
+    let before=custody_at(b,7,99)
+    assert before.valid && before.parked && before.keeper==0 && before.dock==u.base
+    let a=custody_at(b,7,100)
+    assert a.valid && a.unit==u && a.driver==12 && a.borrower==12 && a.access==.Family
+    assert a==custody_driver_at(b,12,100) && !custody_driver_at(b,11,100).valid
+    assert custody_habit(a)==driving_habit(99) && custody_prefs(a)==motor_preferences(12)
+    let stay=custody_driver_at(b,12,200)
+    assert stay.parked && stay.dock==q.stop && stay.driver==0 && stay.keeper==12
+    assert custody_habit(stay)==DrivingHabit{} && custody_at(b,7,399).borrower==12
+    assert custody_return(mut b,7,12,300,q.stop)==.WrongPlace
+    assert custody_return(mut b,7,12,300,u.base)==.CarBusy
+    assert custody_at(b,7,400).driver==12 && custody_at(b,7,499).driver==12
+    assert !custody_driver_at(b,12,500).valid && custody_at(b,7,500).dock==u.base
+    assert custody_at(b,7,500).unit.regular==11 && b.rows.len()==2
+    let h=custody_history(b,7,0,600)
+    assert h.valid && h.starts==1 && h.returns==1 && h.loans==1 && h.last_return==500
+    assert !h.open && !h.carry && h.assigned_ms==400 && h.work_ms==400 && h.borrowed_ms==400
+    assert h.home_ms==200 && h.moving_ms==200 && h.office_ms==200
+    let partial=custody_history(b,7,250,350)
+    assert partial.valid && partial.carry && partial.open && partial.starts==0 && partial.returns==0
+    assert partial.office_ms==100 && partial.moving_ms==0 && partial.last_return==0
+    let m=custody_memory(b,12,150,450)
+    assert m.valid && m.active==7 && m.assigned_ms==300 && m.moving_ms==100 && m.returns==0
+    assert m.office_ms==200 && m.home_ms==0 && m.last_until==450
+}
+
+test "Custody refuses overlapping vehicles, people, forged claims and backdated titles" {
+    let b=custody_open(CUSTODY_LA)
+    let u=custody_test_unit()
+    let p=custody_test_person()
+    let q=custody_test_trip()
+    assert custody_register(mut b,u,10)==.Accepted
+    let next=u
+    next.key=8
+    next.term=.Lease
+    assert custody_register(mut b,next,10)==.Accepted
+    assert !custody_at(b,7,9).valid && !custody_at(b,7,-1).valid
+    let denied=p
+    denied.eligible=false
+    assert custody_transfer(mut b,denied,q)==.Ineligible
+    denied=p
+    denied.household=77
+    assert custody_transfer(mut b,denied,q)==.NoAccess
+    denied=p
+    denied.office=999
+    assert custody_transfer(mut b,denied,q)==.WrongPlace
+    let other=q
+    other.end=q.leave
+    assert custody_transfer(mut b,p,other)==.Invalid
+    assert custody_transfer(mut b,p,q)==.Accepted
+    assert custody_transfer(mut b,p,q)==.CarBusy
+    other=q
+    other.key=8
+    assert custody_transfer(mut b,p,other)==.PersonBusy
+    next=u
+    next.holder=22
+    next.regular=23
+    next.term=.Owned
+    assert custody_retitle(mut b,10,next,90)==.OutOfOrder
+    assert custody_retitle(mut b,10,next,450)==.CarBusy
+    assert custody_retitle(mut b,33,next,500)==.Identity
+    assert b.rows.len()==3 && custody_retitle(mut b,10,next,500)==.Accepted
+    assert custody_at(b,7,499).unit==u && custody_at(b,7,500).unit==next
+    assert custody_transfer(mut b,p,q)==.Identity
+    let keys=[0i32;1]
+    assert custody_holder_keys(b,10,499,mut keys)==2 && keys[0]==8
+    assert custody_holder_keys(b,10,500,mut keys)==1 && keys[0]==8
+    assert custody_holder_keys(b,22,500,mut keys)==1 && keys[0]==7
+    assert custody_regular_keys(b,11,499,mut keys)==2
+    assert custody_regular_keys(b,11,500,mut keys)==1 && keys[0]==8
+    assert custody_regular_keys(b,23,500,mut keys)==1 && keys[0]==7
+    assert custody_retitle(mut b,22,u,600)==.Accepted
+    assert custody_holder_keys(b,10,600,mut keys)==2 && keys[0]==7
+    assert custody_holder_keys(b,22,600,mut keys)==0
+    assert custody_history(b,7,10,610).home_ms==200
+}
+
+test "Custody remembers actual returns across days without borrowing future information" {
+    let b=custody_open(CUSTODY_LA)
+    let u=custody_test_unit()
+    let owner=CustodyPerson{city:u.city,person:11,household:10,home:20,friend:21,habit_key:7,eligible:true}
+    let p=CustodyPerson{city:u.city,person:21,household:30,home:31,habit_key:21,eligible:true}
+    let day=86400000i64
+    let q=CustodyRequest{city:u.city,key:7,holder:10,person:21,access:.Friend,reason:.Favor,
+        origin:u.base,begin:day-100,end:day+200}
+    assert custody_register(mut b,u,0)==.Accepted
+    let before=custody_social(b,owner,p,0,day-100)
+    assert before.tie==.Friend && !before.repeat && !before.busy
+    let bad=p
+    bad.person=22
+    let wrong=q
+    wrong.person=22
+    assert custody_transfer(mut b,bad,wrong)==.NoAccess
+    assert custody_transfer(mut b,p,q)==.Accepted
+    assert custody_social(b,owner,p,0,day-100)==before
+    let mid=custody_social(b,owner,p,1,day)
+    assert mid.busy && !mid.willing && !mid.repeat
+    assert custody_return(mut b,7,11,day+100,q.origin)==.Identity
+    assert custody_return(mut b,7,21,day+100,q.origin)==.Accepted
+    assert custody_return(mut b,7,21,day+100,q.origin)==.Accepted
+    let after=custody_social(b,owner,p,1,day+100)
+    assert after.repeat && !after.busy && after.score>=before.score
+    assert !custody_social(b,owner,p,30,day*30).repeat
+    let m=custody_memory(b,21,0,2*day)
+    assert m.valid && m.starts==1 && m.returns==1 && m.assigned_ms==200 && m.moving_ms==0
+    assert m.last_key==7 && m.last_return==day+100 && m.borrowed_ms==200 && m.home_ms==200
+    let first=custody_history(b,7,0,day)
+    let second=custody_history(b,7,day,day*2)
+    assert first.valid && first.open && first.loans==1 && !first.carry && first.returns==0
+    assert second.valid && !second.open && second.carry && second.loans==0 && second.returns==1
+    assert first.home_ms==day && second.home_ms==day && second.assigned_ms==100
+}
+
+test "Custody contracts are scoped to the company and distinct from employee access" {
+    let b=custody_open(CUSTODY_LA)
+    let desk=CustodyDock{kind:.Depot,id:70}
+    let u=CustodyUnit{city:b.city,key:40,holder:80,base:desk,term:.Rental}
+    let p=custody_test_person()
+    let q=CustodyRequest{city:b.city,key:40,holder:80,person:12,access:.Rental,reason:.Hire,
+        origin:desk,begin:100,end:200}
+    assert custody_register(mut b,u,0)==.Accepted
+    assert custody_transfer(mut b,p,q)==.NoAccess
+    q.contract=9
+    assert custody_transfer(mut b,p,q)==.Accepted
+    assert custody_at(b,40,150).borrower==12
+    u.key=41
+    u.term=.Loaner
+    assert custody_register(mut b,u,0)==.Accepted
+    p.person=13
+    p.habit_key=98
+    q.key=41
+    q.person=13
+    q.access=.Loaner
+    assert custody_transfer(mut b,p,q)==.NoAccess
+    q.reason=.Repair
+    assert custody_transfer(mut b,p,q)==.ContractBusy
+    q.begin=200
+    q.end=300
+    assert custody_transfer(mut b,p,q)==.Accepted
+    assert custody_contract_at(b,80,9,199).unit.key==40 && custody_contract_at(b,80,9,200).unit.key==41
+    assert !custody_contract_at(b,81,9,200).valid && !custody_contract_at(b,80,9,300).valid
+    u.key=42
+    u.term=.Business
+    assert custody_register(mut b,u,0)==.Accepted
+    q.key=42
+    q.begin=300
+    q.end=400
+    q.access=.Work
+    q.reason=.Shift
+    assert custody_transfer(mut b,p,q)==.NoAccess
+    q.contract=0
+    p.employer=81
+    assert custody_transfer(mut b,p,q)==.NoAccess
+    p.employer=80
+    assert custody_transfer(mut b,p,q)==.Accepted
+    q.begin=400
+    q.end=500
+    q.access=.Business
+    q.reason=.Client
+    assert custody_transfer(mut b,p,q)==.Accepted
+    let m=custody_memory(b,13,0,500)
+    assert m.valid && m.last_key==42 && m.starts==3 && m.returns==3 && m.work_ms==200
+    assert m.borrowed_ms==100 && m.loans==1 && m.assigned_ms==300
+}
+
+test "Custody scopes local IDs by city and refuses anonymous registration of reserved fleets" {
+    let a=custody_open(CUSTODY_LA)
+    let b=custody_open(3)
+    let u=custody_test_unit()
+    assert custody_register(mut a,u,0)==.Accepted && custody_register(mut b,u,0)==.Invalid
+    u.city=b.city
+    u.holder=35
+    assert custody_register(mut b,u,0)==.Accepted && custody_at(a,u.key,1).unit.holder==10
+    assert custody_identity(a.city,u.key)!=custody_identity(b.city,u.key)
+    assert custody_identity(0,7)==0 && custody_identity(3,-1)==0
+    u.key=8
+    u.role=.Taxi
+    assert custody_register(mut b,u,0)==.Invalid
+    let c=custody_open(CUSTODY_CLARK)
+    assert c.city==0 && custody_register(mut c,u,0)==.Protected
+    assert !custody_history(a,7,2,2).valid && !custody_at(a,7,MOTOR_MAX_MS+1).valid
+}
+
+test "Custody repeats a dated history from consent order and never changes operator identity" {
+    let a=custody_open(CUSTODY_LA)
+    let b=custody_open(CUSTODY_LA)
+    let u=custody_test_unit()
+    let p=custody_test_person()
+    let q=custody_test_trip()
+    assert custody_register(mut a,u,0)==.Accepted
+    assert custody_register(mut b,u,0)==.Accepted
+    for i in 0i64..35 {
+        q.begin=i*86400000+100
+        q.arrive=q.begin+100
+        q.leave=q.begin+300
+        q.end=q.begin+400
+        assert custody_transfer(mut a,p,q)==.Accepted
+        assert custody_transfer(mut b,p,q)==.Accepted
+        assert custody_transfer(mut a,p,q)==.CarBusy
+    }
+    assert a.rows.len()==36 && b.rows.len()==36
+    assert custody_at(a,7,100)==custody_at(b,7,100)
+    assert custody_at(a,7,q.leave)==custody_at(b,7,q.leave)
+    let h=custody_history(a,7,0,q.end)
+    assert h.valid && h==custody_history(b,7,0,q.end) && h.loans==35 && h.returns==35
+    assert custody_memory(a,12,0,q.end).moving_ms==7000
+    u.regular=12
+    u.holder=22
+    assert custody_retitle(mut a,10,u,q.end)==.Identity
+    u.habit_key=p.habit_key
+    assert custody_retitle(mut a,10,u,q.end)==.Identity
+    u.key=9
+    u.holder=10
+    assert custody_register(mut a,u,q.end)==.Accepted
+    assert custody_at(a,9,q.end).unit.regular==p.person
+}

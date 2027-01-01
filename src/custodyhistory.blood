@@ -1,0 +1,215 @@
+namespace projector
+
+// Elapsed time in [begin,end). Starts are in [begin,end), completed
+// returns in (begin,end]. Carry and open describe the two cut edges.
+// Work and loan time are subsets, never additional parking or travel.
+@derive(Copy,Eq)
+struct CustodyHistory {
+    valid:bool=false,city:i32=0,key:i32=0,begin:i64=0,end:i64=0
+    starts:i32=0,returns:i32=0,loans:i32=0,carry:bool=false,open:bool=false
+    home_ms:i64=0,office_ms:i64=0,other_park_ms:i64=0,moving_ms:i64=0,away_ms:i64=0
+    work_ms:i64=0,assigned_ms:i64=0,borrowed_ms:i64=0
+    last_keeper:i32=0,last_borrower:i32=0,last_return:i64=0
+}
+
+priv fn custody_account(mut h:CustodyHistory,s:CustodyState,at:i64,until:i64,grant:bool)->bool {
+    if !s.valid || s.unit.key!=h.key || until<=at || at<h.begin || until>h.end {return false}
+    let dt=until-at
+    if s.dock.kind==.Home {h.home_ms+=dt}
+    else if s.dock.kind==.Office {h.office_ms+=dt}
+    else if s.dock.kind==.Moving {h.moving_ms+=dt}
+    else if s.parked {h.other_park_ms+=dt}
+    else {h.away_ms+=dt}
+    if s.keeper==0 {return !h.open}
+    if s.begin>at || s.end<until {return false}
+    if h.open && h.last_keeper!=s.keeper {return false}
+    h.assigned_ms+=dt
+    if s.access==.Work || s.access==.Business || s.reason==.Commute {h.work_ms+=dt}
+    h.last_keeper=s.keeper
+    if s.borrower!=0 {h.last_borrower=s.borrower;h.borrowed_ms+=dt}
+    // A route's three phases form a single tour. A grant covering the
+    // same three phases replaces its operator, never its vehicle count.
+    let single=grant || s.position.state==.Calendar
+    let start=(single || s.position.state==.Leaving) && at==s.begin
+    let back=(single || s.position.state==.Returning) && until==s.end
+    if at==h.begin && !start {h.carry=true;h.open=true}
+    if start {
+        if h.open {return false}
+        h.starts+=1
+        if s.borrower!=0 {h.loans+=1}
+        h.open=true
+    }
+    if !h.open {return false}
+    if back {h.open=false;h.returns+=1;h.last_return=until}
+    true
+}
+
+priv fn custody_close(h:CustodyHistory)->CustodyHistory {
+    let a=h
+    let brought=if h.carry {1i32} else {0}
+    let kept=if h.open {1i32} else {0}
+    a.valid=h.starts+brought==h.returns+kept && h.borrowed_ms<=h.assigned_ms &&
+        h.assigned_ms<=h.end-h.begin &&
+        h.home_ms+h.office_ms+h.other_park_ms+h.moving_ms+h.away_ms==h.end-h.begin
+    a
+}
+
+priv fn custody_edge(q:CustodyRequest,at:i64)->i64 {
+    if at<q.arrive {return q.arrive}
+    if at<q.leave {return q.leave}
+    q.end
+}
+
+fn custody_history(b:CustodyBook,key:i32,begin:i64,end:i64)->CustodyHistory {
+    if b.city==CUSTODY_CLARK || end<=begin || end>MOTOR_MAX_MS {return CustodyHistory{}}
+    let row=custody_find(b,key,begin,false)
+    if row==0 {return CustodyHistory{}}
+    let h=CustodyHistory{city:b.city,key:key,begin:begin,end:end}
+    let at=begin
+    while at<end {
+        let item=b.rows[row-1]
+        let next=item.car_next
+        let until=end
+        if next!=0 {
+            let cut=b.rows[next-1].grant.begin
+            if cut<=at {row=next;continue}
+            until=std.num.min(until,cut)
+        }
+        let s=custody_apply(custody_base(item.unit,at),item)
+        if at<item.grant.end {until=std.num.min(until,custody_edge(item.grant,at))}
+        if !custody_account(mut h,s,at,until,true) {return CustodyHistory{}}
+        at=until
+    }
+    custody_close(h)
+}
+
+// Step by whole clock phases and accepted handoffs. When asked about a
+// person, merge their original bookings only where nobody took over.
+// Explicit handoffs already have a direct person index.
+priv fn custody_timeline(f:HomeFleet,b:CustodyBook,key:i32,begin:i64,end:i64,
+        mut m:CustodyMemory)->CustodyHistory {
+    if !custody_county_ready(f,b) || begin<MOTOR_HISTORY_FIRST || end<=begin ||
+            end>MOTOR_HISTORY_LAST {return CustodyHistory{}}
+    let v=county_by_key(f.reg,key)
+    let route=custody_clock(f,b,v)
+    if route.source==.External || route.source==.Unknown {return CustodyHistory{}}
+    let h=CustodyHistory{city:b.city,key:key,begin:begin,end:end}
+    let i=custody_head(b.cars,key.to_i64())
+    let next=0u64
+    while i!=0 && b.rows[i-1].grant.begin>begin {
+        next=i
+        i=b.rows[i-1].car_prev
+    }
+    let at=begin
+    while at<end {
+        if next!=0 && b.rows[next-1].grant.begin<=at {i=next;next=b.rows[i-1].car_next}
+        let clock=motor_history_clock(f,route,b.services.rows,at)
+        let sample=CountyServiceState{position:clock.position,role:clock.role}
+        let s=custody_overlay(b,custody_county_state(f.reg,v,sample,at),i)
+        let until=std.num.min(end,clock.until_ms)
+        if next!=0 {until=std.num.min(until,b.rows[next-1].grant.begin)}
+        let grant=i!=0 && b.rows[i-1].grant.end>at
+        if grant {until=std.num.min(until,custody_edge(b.rows[i-1].grant,at))}
+        if !custody_account(mut h,s,at,until,grant) {return CustodyHistory{}}
+        if m.person>0 && !grant && s.keeper==m.person {
+            let dt=until-at
+            if until>m.last_until {
+                m.last_until=until
+                m.last_key=key
+                m.last_holder=s.unit.holder
+            }
+            if at==s.begin && (s.position.state==.Leaving || s.position.state==.Calendar) {m.starts+=1}
+            if !h.open {
+                m.returns+=1
+                m.last_return=std.num.max(m.last_return,until)
+            } else if until==end {
+                if m.active!=0 {return CustodyHistory{}}
+                m.active=key
+            }
+            m.assigned_ms+=dt
+            if s.dock.kind==.Moving {m.moving_ms+=dt}
+            if s.dock.kind==.Office {m.office_ms+=dt}
+            if s.access==.Work || s.reason==.Commute {m.work_ms+=dt}
+        }
+        at=until
+    }
+    custody_close(h)
+}
+
+fn custody_county_history(f:HomeFleet,b:CustodyBook,key:i32,begin:i64,end:i64)->CustodyHistory {
+    let none=CustodyMemory{}
+    custody_timeline(f,b,key,begin,end,mut none)
+}
+
+fn custody_county_day(f:HomeFleet,b:CustodyBook,key:i32,ms:i64)->CustodyHistory {
+    if ms<MOTOR_HISTORY_FIRST || ms>MOTOR_HISTORY_LAST {return CustodyHistory{}}
+    let dates=county_dates(ms)
+    custody_county_history(f,b,key,dates.today.midnight,dates.until_ms)
+}
+
+// Personal history of explicit handoffs, including across vehicles.
+// A future return must not influence a decision today. The same key and
+// interval give the same answer after a rewind or restart.
+@derive(Copy,Eq)
+struct CustodyMemory {
+    valid:bool=false,person:i32=0,starts:i32=0,returns:i32=0,loans:i32=0
+    last_key:i32=0,last_holder:i32=0,last_until:i64=0,last_return:i64=0,active:i32=0
+    assigned_ms:i64=0,moving_ms:i64=0,work_ms:i64=0,borrowed_ms:i64=0
+    home_ms:i64=0,office_ms:i64=0
+}
+
+fn custody_memory(b:CustodyBook,person:i32,begin:i64,end:i64)->CustodyMemory {
+    if b.city<=0 || person<=0 || begin<0 || end<=begin || end>MOTOR_MAX_MS {return CustodyMemory{}}
+    let m=CustodyMemory{valid:true,person:person}
+    let i=custody_find(b,person,end-1,true)
+    while i!=0 {
+        let row=b.rows[i-1]
+        let q=row.grant
+        if q.end<=begin {break}
+        let a=std.num.max(q.begin,begin)
+        let z=std.num.min(q.end,end)
+        if m.last_key==0 {m.last_key=q.key;m.last_holder=q.holder;m.last_until=z}
+        if q.begin>=begin {m.starts+=1}
+        if q.end<=end {m.returns+=1;m.last_return=std.num.max(m.last_return,q.end)}
+        else {m.active=q.key}
+        m.assigned_ms+=z-a
+        let stop=q.origin
+        let dwell=z-a
+        if q.arrive!=0 {
+            m.moving_ms+=std.num.max(0i64,std.num.min(z,q.arrive)-a)
+            m.moving_ms+=std.num.max(0i64,z-std.num.max(a,q.leave))
+            stop=q.stop
+            dwell=std.num.max(0i64,std.num.min(z,q.leave)-std.num.max(a,q.arrive))
+        }
+        if stop.kind==.Home {m.home_ms+=dwell}
+        if stop.kind==.Office {m.office_ms+=dwell}
+        if q.access==.Work || q.access==.Business || q.reason==.Commute {m.work_ms+=z-a}
+        if custody_borrowed(row.unit,q.person,q.access) {
+            if q.begin>=begin {m.loans+=1}
+            m.borrowed_ms+=z-a
+        }
+        i=row.person_prev
+    }
+    m
+}
+
+// A person's regular home tours and paid windows plus any handoffs, even
+// on a friend's car. Do not impute a person's presence from an idle car.
+fn custody_county_memory(f:HomeFleet,b:CustodyBook,person:i32,begin:i64,end:i64)->CustodyMemory {
+    if !custody_county_ready(f,b) || begin<MOTOR_HISTORY_FIRST || end<=begin ||
+            end>MOTOR_HISTORY_LAST {return CustodyMemory{}}
+    let p=custody_county_person(f.reg,person)
+    if !p.eligible || !custody_family_clear(f.reg,p.household) {return CustodyMemory{}}
+    let m=custody_memory(b,person,begin,end)
+    let h=household_owner(person)
+    for k in 0i32..county_car_count(h) {
+        let v=county_by_key(f.reg,county_car_key(h,k))
+        if v.person!=person {continue}
+        let a=custody_timeline(f,b,v.key,begin,end,mut m)
+        if !a.valid {return CustodyMemory{}}
+    }
+    if m.assigned_ms>end-begin || m.moving_ms+m.home_ms+m.office_ms>m.assigned_ms {
+        return CustodyMemory{}
+    }
+    m
+}

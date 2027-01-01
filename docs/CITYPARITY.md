@@ -401,3 +401,12 @@ and dated evidence for any [replay](UNLVGAMES.md).
 ### Resort shifts and parking
 
 The [Vegas casino shift and parking pass](RESORTPARKING.md) uses local headcounts, commuting weights, surveyed rows and a Pacific clock. LA can reuse the household, paint and appointment logic after a local survey. No Vegas lot geometry or staffing totals are assigned to LA or Barcelona.
+
+### Household keys, duty lights and galley service
+
+| Feature | Las Vegas | Los Angeles and future cities |
+| --- | --- | --- |
+| [Journey duty](SERVICE-COUNTS.md) | Compare separate supplemental, paired and shoulder ledgers. Keep routine trips dark and verify cue at the shoulder. | Reuse the role and assignment split only with a local schedule. Do not transfer a Nevada call share to LA. |
+| [Vehicle keys](CUSTODY.md) | Synthetic Clark household, registered equipment, grants and per-driver distances. Verify outward, parked, return and handback, including reverse seek. | Shared transactions have city keys. A local registry, vehicle authority, transport calendar and measured paths are still needed. |
+| [Aft loader](GATE-TURNS.md) | D17 approach, work, withdrawal, E2 dark view | Gate 85 and 69B. Check parked and skipped visits, apron shadows and clearance from other traffic. Repeat the geometry checks per airport. |
+| [Clear-road speed](DRIVERHABITS.md) | Desert Inn retimed inside the existing linked crossing clock | Independently measure ground velocities through bends and retain established release times. No Vegas knot table applies. |

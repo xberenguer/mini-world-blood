@@ -57,3 +57,26 @@ Keep `E30/E39`, `R215/R39` and `R66/R30` intact as the source prints them. Exclu
 ## Applying the counts
 
 Compare like-for-like totals across the complete service area and period. [Valley Flow](VALLEY-FLOW.md) selects passing vehicles by ticket. The [I-15 sample](INCIDENTS.md) covers a narrow set of two-car stops. Neither measures the regional pool of calls. No source here converts a call to a passing-car probability, emergency-light duration or extra trip. Keep those choices explicitly simulated. Los Angeles needs independent local data.
+
+## When a warning bar lights
+
+[Dispatch duty](../src/dispatchduty.blood) separates a vehicle's equipment from an assignment. Each supplemental journey has one unwrapped booking number across all its sections. A service vehicle can work an urgent trip and travel quietly the next time it appears. Both the moving light and the limited queue response use the same decision, even after a seek. Passing assistance pickups use ordinary lamps. A stopped [shoulder visit](../src/assistance.blood) or [I-15 incident](INCIDENTS.md) owns its warning lamps for the scene. Keep the distinction between a disabled vehicle, a pickup working at the scene and a pickup simply driving by.
+
+The initial four-day duty estimate uses moving unit time. Its purpose is to avoid filling the valley with flashing lights. It does not predict a dispatch or identify a car in a particular department.
+
+* Metro reported 718,714 combined city and county calls for 2025. A provisional one unit on 10% of calls for 331 seconds would average 0.75 responding units. The priority share is assumed. The time is borrowed from county fire until police travel times are available.
+* [County fire](https://www.clarkcountynv.gov/adobe/assets/urn%3Aaaid%3Aaem%3A8bd041f0-8d57-46cf-b43f-2d3f570b9845/original/as/One-Page-CC-Fire-Dept-2025-Summary---FINAL.pdf) reported 149,819 initial unit responses and 331 seconds mean emergency first arrival travel. For the city, model one initial unit per [129,413 calls](https://files.lasvegasnevada.gov/finance/2026_Fiscal_Year/CLV_Budget-in-Brief_FY-2025-2026.pdf#page=7). The [older city study](https://dam.clarionengage.com/content/dam/ffn/migrated/downloads/icmafirestudy.pdf#page=152) supplies 252 seconds and the approximate 75% emergency share. Applying that share to both terms gives 1.95 units in motion. Calls, first vehicles and agency responses have different denominators. Mutual aid, other cities, private ambulance trips and transport to hospital remain unresolved. The red/white class stands in for this combined activity.
+* Divide those estimates by occupied service vehicles in the supplemental schedule to choose the two per-journey probabilities. Repeat the audit when the schedule changes. A section is short and a single real unit may cross many sections. Never report the number of bookings as an agency call count.
+* Linked central routes form a separate sample. Only assigned outbound bookings use their lights. Rates of 10% and 75% are scenarios for those departures. A local stop can explicitly light a returning patrol car. The trained driver's open-road pace persists on the return.
+
+Run `./projector --service-audit 1799136000000 1799395200000 1799481600000 1799568000000` beside the admitted surveys. Each argument is an ordinary Pacific midnight in UTC milliseconds. The reference dates are January 5, 8, 9 and 10, 2027. The tool rejects clock transitions and the historic flood replays.
+
+| Output | What to count |
+| --- | --- |
+| dense | Divide wall, duty and lit milliseconds by 86,400,000 per day for mean simultaneous vehicles, assignments and positive pulses. Wall time includes queues. Lit time includes endpoint fades, before map cover, camera, weather and ASCII reduction. |
+| sample | A full pass through actual movement at 2 AM, 8 AM and 5 PM, before visibility tests |
+| bar | A lit scheduled vehicle at a sample instant with an approximate close-view camera centre |
+| paired | Separate 14-stream central roster at dispatch, before local diversions and roadside overrides. The return can be on another date. |
+| regional | Raw outer allocations. This roster has no corresponding warning-bar assignment. |
+
+During the first test, average positive pulses changed from 112.79 to 0.68 patrol, 88.02 to 1.67 red/white and 122.89 to zero routine assistance vehicles across the supplemental roster. The shoulder scenes stay separate. On linked streets, 37 of 353 outbound patrol journeys and 242 of 334 outbound rescue journeys requested priority. None of the 684 routine returns requested it. These are game measurements, with no claim that the fractions match a live fleet.

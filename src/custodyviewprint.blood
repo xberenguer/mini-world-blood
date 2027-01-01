@@ -1,0 +1,172 @@
+namespace projector
+
+priv fn custody_view_two(n:i32)->str {if n<10 {"0${n}"} else {"${n}"}}
+
+priv fn custody_view_three(n:i64)->str {
+    if n<10 {"00${n}"} else if n<100 {"0${n}"} else {"${n}"}
+}
+
+priv fn custody_view_time(ms:i64)->str {
+    let d=vegas_date(ms)
+    let month=custody_view_two(d.month)
+    let day=custody_view_two(d.day)
+    let hour=custody_view_two(d.hour)
+    let minute=custody_view_two(d.minute)
+    let sec=custody_view_two(d.second)
+    let frac=custody_view_three(ms%1000)
+    let zone=if d.offset== -420 {"PDT"} else {"PST"}
+    "${d.year}-${month}-${day} ${hour}:${minute}:${sec}.${frac} ${zone}"
+}
+
+// Display precision only. Quantities entering the ledger stay integral.
+priv fn custody_view_amount(ticks:i64,unit:i64)->str {
+    if ticks<0 || unit<1000 || unit%1000!=0 {return "unknown"}
+    let scaled=ticks/(unit/1000)
+    let whole=scaled/1000
+    let dec=custody_view_three(scaled%1000)
+    "${whole}.${dec}"
+}
+
+priv fn custody_view_phase(s:CustodyState)->str {
+    if s.dock.kind==.Stopped {return "range stop"}
+    let p=s.position
+    if p.state==.Leaving {return "outbound"}
+    if p.state==.Returning {return "returning"}
+    if p.state==.ErrandParked {return "dwell at mapped errand aisle"}
+    if p.state==.Outside && s.dock.kind==.Office {return "dwell at estimated work parking"}
+    if p.state==.Outside {return "dwell beyond mapped legs, location unknown"}
+    if p.state==.Calendar {return "scheduled away, travel unknown"}
+    if p.state==.Home {return "parked at home"}
+    custody_place_name(s.dock)
+}
+
+priv fn custody_view_intro(w:CustodyView,f:HomeFleet) needs {std.sys.Stdio} {
+    let a=w.cars[w.index]
+    let u=custody_county_unit(a.vehicle)
+    let h=household_owner(w.holder)
+    let term=custody_tag_name(u.term)
+    let role=if u.role==.Commercial {"mixed use"} else {"household"}
+    let source=motor_history_label(a.source)
+    let stamp=custody_view_time(w.epoch)
+    let kind=motor_history_fuel(a.spec.kind)
+    let units=if a.spec.kind==.Electric {"Wh"} else {"mL"}
+    let initial=custody_view_amount(a.initial.energy,MOTOR_UNIT)
+    std.sys.Stdio.eprintln("Synthetic Clark household ${w.holder} | home=${h.home} | members=${h.members} | drivers=${h.drivers} | cars=${w.count}")
+    std.sys.Stdio.eprintln("Vehicle key=${u.key} | registration=${a.vehicle.number} | ${term} | ${role} | regular=${u.regular} | schedule=${source}")
+    std.sys.Stdio.eprintln("Opening ${stamp} | epoch_ms=${w.epoch} | ${kind} ${initial} / ${a.spec.capacity} ${units} | ${a.spec.per_km} ${units}/km")
+    if a.spec.kind==.Electric {
+        let outlet=MotorOffer{plugs:a.spec.plugs&(MOTOR_J1772|MOTOR_NACS_AC),watts:a.spec.home_watts}
+        let ac=motor_power(a.spec,outlet)
+        std.sys.Stdio.eprintln("Modeled home charging | power_w=${ac} | target_per_thousand=${a.spec.home_target}")
+    }
+    std.sys.Stdio.eprintln("Anonymous members | trait scores 0-999 | ID 0 means no assignment | distances cover mapped legs only")
+    for k in 0i32..h.drivers {
+        let p=custody_county_person(f.reg,household_person(h,k))
+        let t=custody_traits(p)
+        let d=t.driving
+        let prefs=motor_preferences(p.person.to_i64())
+        let reserve=prefs.reserve_mm/1000000
+        let who=if p.person==u.regular {"regular"} else {"eligible"}
+        std.sys.Stdio.eprintln("  ${who} ${p.person} | care=${t.care} planning=${t.planning} social=${t.social} sharing=${t.sharing} | habit=${d.key} risk=${d.risk} reaction_ms=${d.reaction} reserve_km=${reserve}")
+    }
+}
+
+priv fn custody_view_energy(a:MotorHistory) needs {std.sys.Stdio} {
+    let l=a.ledger
+    let b=a.balance
+    let spec=a.spec
+    let name=motor_history_fuel(spec.kind)
+    let units=if spec.kind==.Electric {"Wh"} else {"mL"}
+    let remaining=custody_view_amount(l.energy,MOTOR_UNIT)
+    let used=custody_view_amount(b.used,MOTOR_UNIT)
+    let metres=custody_view_amount(l.odometer_mm,1000)
+    let range=custody_view_amount(motor_range_mm(spec,l),1000)
+    std.sys.Stdio.eprintln("  Odometer ${metres} m | measured_mm=${b.mm} | available range ${range} m | legs=${a.legs}")
+    std.sys.Stdio.eprintln("  ${name} ${remaining} ${units} | used ${used} ${units} | fills=${b.fills} public_charges=${b.charges}")
+    if spec.kind==.Electric {
+        let added=custody_view_amount(b.added,MOTOR_UNIT)
+        std.sys.Stdio.eprintln("  Home energy +${added} Wh | home_charges=${b.home_charges} | home_ms=${a.home_ms}")
+    }
+    if spec.def_capacity>0 {
+        let fluid=custody_view_amount(l.def_energy,MOTOR_UNIT)
+        let spent=custody_view_amount(b.def_used,MOTOR_UNIT)
+        std.sys.Stdio.eprintln("  DEF ${fluid} mL | used ${spent} mL | refills=${b.def_fills}")
+    }
+}
+
+priv fn custody_view_member(w:CustodyView,b:CustodyBook,f:HomeFleet,r:CustodyViewReading,
+        slot:i32,person:i32)->bool needs {std.sys.Stdio} {
+    let s=r.state
+    let k=slot.to_u64()
+    let regular=person==s.unit.regular
+    if !regular && r.shares.loans[k]==0 {return true}
+    let until=custody_view_cut(w,person,s.at_ms)
+    let m=CustodyMemory{valid:true,person:person}
+    if until>w.epoch {m=custody_county_memory(f,b,person,w.epoch,until)}
+    if !m.valid {return false}
+    let who=if regular {"regular"} else if person==s.borrower {"borrower"} else {"prior borrower"}
+    let mm=r.shares.distance[k]
+    let loans=r.shares.loans[k]
+    std.sys.Stdio.eprintln("  ${who} ${person} | this_car_mm=${mm} this_car_loans=${loans} | all cars starts=${m.starts} returns=${m.returns} last_return_ms=${m.last_return}")
+    std.sys.Stdio.eprintln("    assigned_ms=${m.assigned_ms} moving_ms=${m.moving_ms} work_ms=${m.work_ms} borrowed_ms=${m.borrowed_ms}")
+    if until<s.at_ms {std.sys.Stdio.eprintln("    Member history clipped at range stop ${until}")}
+    true
+}
+
+priv fn custody_view_show(w:CustodyView,b:CustodyBook,f:HomeFleet,a:MotorHistory)->bool needs {std.sys.Stdio} {
+    let r=custody_view_read(w,b,f,a)
+    let s=r.state
+    if !s.valid {return false}
+    let stamp=custody_view_time(s.at_ms)
+    let phase=custody_view_phase(s)
+    let access=custody_tag_name(s.access)
+    let reason=custody_reason_name(s.reason)
+    let p=a.position
+    std.sys.Stdio.eprintln("${stamp} | utc_ms=${s.at_ms} | ${phase}")
+    std.sys.Stdio.eprintln("  holder=${s.unit.holder} regular=${s.unit.regular} keeper=${s.keeper} driver=${s.driver} borrower=${s.borrower} | ${access} | ${reason}")
+    if a.blocked {
+        let left=a.leg_total_mm-a.leg_mm
+        let held=s.at_ms-a.ledger.at_ms
+        std.sys.Stdio.eprintln("  Stopped at ${a.ledger.at_ms} | leg_mm=${a.leg_mm} remaining_leg_mm=${left} held_ms=${held} | no scheduled handback")
+    } else if p.state!=.Home {
+        let purpose=custody_reason_name(custody_county_reason(a.vehicle,CountyServiceState{position:p}))
+        if a.leg_total_mm>0 {
+            std.sys.Stdio.eprintln("  ${purpose} | phase_ms=[${p.begin},${p.end}) | pair=${p.route} aisle=${p.errand} | leg_mm=${a.leg_mm}/${a.leg_total_mm}")
+        } else {
+            std.sys.Stdio.eprintln("  ${purpose} | phase_ms=[${p.begin},${p.end}) | pair=${p.route} aisle=${p.errand}")
+        }
+        if s.borrower!=0 {
+            std.sys.Stdio.eprintln("  Temporary custody | pickup_ms=${s.begin} return_ms=${s.end} | operator_habit=${s.habit_key}")
+        }
+    } else if r.history.last_return!=0 {
+        std.sys.Stdio.eprintln("  Last return ${r.history.last_return} | last_keeper=${r.history.last_keeper}")
+    }
+    custody_view_energy(a)
+    let h=r.history
+    std.sys.Stdio.eprintln("  Vehicle history | home_ms=${h.home_ms} office_ms=${h.office_ms} aisle_ms=${h.other_park_ms} away_ms=${h.away_ms} moving_ms=${h.moving_ms}")
+    let family=household_owner(w.holder)
+    for k in 0i32..family.drivers {
+        if !custody_view_member(w,b,f,r,k,household_person(family,k)) {return false}
+    }
+    true
+}
+
+priv fn custody_view_summary(w:CustodyView,b:CustodyBook) needs {std.sys.Stdio} {
+    let a=w.cars[w.index]
+    let stopped=0i32
+    for k in 0u64..w.count {if w.cars[k].blocked {stopped+=1}}
+    let stamp=custody_view_time(w.latest)
+    let share=custody_view_shares(household_owner(w.holder),a.vehicle.person,w.loans,
+        a.ledger.at_ms,a.initial.odometer_mm,a.ledger.odometer_mm)
+    let regular=a.balance.mm-share.borrowed_mm
+    let units=if a.spec.kind==.Electric {"Wh"} else {"mL"}
+    let used=custody_view_amount(a.balance.used,MOTOR_UNIT)
+    let left=custody_view_amount(a.ledger.energy,MOTOR_UNIT)
+    std.sys.Stdio.eprintln("Summary through ${stamp} | discretionary tours reviewed=${w.tours} household loans=${b.rows.len()} unfunded=${w.unfunded} range_stops=${stopped}")
+    std.sys.Stdio.eprintln("  Vehicle ${w.key} | handoffs=${share.starts} handbacks=${share.returns} | regular_mm=${regular} borrowed_mm=${share.borrowed_mm} total_mm=${a.balance.mm}")
+    std.sys.Stdio.eprintln("  Used ${used} ${units} | remaining ${left} ${units}")
+    if a.spec.kind==.Electric {
+        let home=custody_view_amount(a.balance.added,MOTOR_UNIT)
+        std.sys.Stdio.eprintln("  Added at home ${home} Wh | home_charges=${a.balance.home_charges}")
+    }
+}
