@@ -112,6 +112,33 @@ fn region_transfer(mut dst:[u32],raw:[u32],x:RegionSpan,y:RegionSpan,n:i32) {
     }
 }
 
+// wide_sun has checked the registered SUN1 headers on this daylight frame.
+// The ten-second epoch also pins the minute used by infill. Match the
+// unrounded exposure and cloud cover as well as the displayed light.
+priv fn region_ground_key(map:South,sun:WideSun,t:VegasTime,sky:Conditions,now:i64,dial:CityDial)->TravelGroundKey {
+    if !current_clock(dial) || now<=0 || sun.strength<=0 || sun.epoch!=now/10000 ||
+            sun.bands!=3 || map.solar.survey_center || map.survey_time==0 ||
+            (sun.edition&0xffffffff)!=map.survey_time || map.solar.roofs.rows.len()!=VALLEY_H.to_u64()+1 {
+        return TravelGroundKey{}
+    }
+    let light=conditions_light(t,sky)
+    TravelGroundKey{edition:sun.edition,upper:sun.upper,epoch:sun.epoch,strength:sun.strength,
+        light:light,cover:wallpaper_amount(sky),season:growing_key(t,light),district:map.solar.south_district}
+}
+
+priv fn region_warm_return(old:RegionView,key:TravelGroundKey,now:i64,level:i32)->bool {
+    old.n==0 && old.seen>0 && now>old.seen && old.seen/10000==now/10000 &&
+        key.edition!=0 && key==old.atlas.ground && old.level==level
+}
+
+priv fn region_terrain_complete(old:RegionView,now:i64,level:i32)->bool {
+    old.sky_goal<0 && old.sky_at==now/30000*30000 && old.sky_light==level &&
+        old.relief.target==old.sky_at && old.relief.target_level==level &&
+        old.relief.line==0 && old.relief.revision!=0 && old.relief.amount!=0 &&
+        old.relief.rows==337 && old.relief.light.len()==WIDE_SITES && old.relief.beam.len()==WIDE_SITES &&
+        old.relief.terrain.len()==WIDE_SITES && old.relief.soil.len()==WIDE_SITES
+}
+
 fn region_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
         rtc:Timetable,t:VegasTime,sky:Conditions,reports:Observations,present:bool,first:i32)->bool {
     let n=city.lens.width
@@ -121,14 +148,22 @@ fn region_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
     let old=std.mem.replace(mut city.lens.overview,RegionView{n:n})
     let changed=old.n!=n || old.x!=x || old.y!=y || old.level!=level
     let reset=old.seen!=0 && (city.now<old.seen || city.now-old.seen>1500)
+    if old.wide.day.len()!=WIDE_MID || old.wide.night.len()!=WIDE_MID {
+        overview_release(std.mem.replace(mut city.lens.overview,move old))
+        return false
+    }
+    let solar=wide_sun(mut old.sun,city.cache.south.solar,t,sky,city.now)
+    let key=if n<256 {region_ground_key(city.cache.south,old.sun,t,sky,city.now,city.dial)} else {TravelGroundKey{}}
+    let warm=reset && !solar && region_warm_return(old,key,city.now,level)
     old.seen=city.now
     city.reported=0
     if old.surface.len()==0 {old.surface=Vec.filled(1280*832,0u32)}
     if reset && !city.dial.running {
-        old.atlas=TravelAtlas{}
+        if warm {travel_retire(mut old.atlas,true,false)} else {old.atlas=TravelAtlas{}}
         old.strip_at= -1
         old.north_at= -1
     }
+    old.atlas.ground=key
     travel_begin(mut old.atlas)
     let cols=[TravelCut{};26]
     let rows=[TravelCut{};26]
@@ -136,14 +171,9 @@ fn region_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
         cols[j.to_u64()]=travel_cut(x,n,1280,j)
         rows[j.to_u64()]=travel_cut(y,n,832,j)
     }
-    // The solar and terrain buffers are shared by every scale. Nothing
-    // drawn with a temporary camera can land on the reusable backdrop.
-    if old.wide.day.len()!=WIDE_MID || old.wide.night.len()!=WIDE_MID {
-        overview_release(std.mem.replace(mut city.lens.overview,move old))
-        return false
-    }
-    let solar=wide_sun(mut old.sun,city.cache.south.solar,t,sky,city.now)
-    let terrain=wide_terrain(mut old,city.ridges,city.now,level,reset)
+    // Keep reset for every presentation path, including events and ASCII.
+    let reuse_sky=warm && region_terrain_complete(old,city.now,level)
+    let terrain=wide_terrain(mut old,city.ridges,city.now,level,reset && !reuse_sky)
     // An opaque, settled set of native panels covers the survey exactly.
     // Never shade the entire city just to overwrite it behind the panels.
     if n<256 {

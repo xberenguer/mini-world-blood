@@ -9,6 +9,14 @@ const TRAVEL_MGM_EDGE:i32=TRAVEL_CORE+1
 const TRAVEL_NORTH:i32=12*26+15
 const TRAVEL_FREMONT:i32=11*26+14
 const TRAVEL_MANTIS:i32=11*26+15
+
+// Only for carrying exterior ground through a presentation reset. The
+// immutable WindowCity owns the plates. SUN1 identifies its three sheets.
+@derive(Copy,Eq)
+struct TravelGroundKey {
+    edition:u64=0,upper:u64=0,epoch:i64= -1,strength:i32=0
+    light:i32= -1,cover:i32= -1,season:i32=0,district:bool=false
+}
 struct TravelPage {
     filter:TravelFilter=TravelFilter{}
     shadow:TravelLight=TravelLight{}
@@ -18,10 +26,12 @@ struct TravelPage {
     // The ground is immutable between exposures. Only the moving layer
     // needs to revisit it, even when several cameras share the timeline.
     crop:Vec<u32>=Vec.with_capacity<u32>(0),origin:u64=0,level:i32= -1,season:i32= -1
+    ground:TravelGroundKey=TravelGroundKey{}
 }
 struct TravelAtlas {
     pages:Vec<TravelPage>=Vec.with_capacity<TravelPage>(0)
     serial:i64=0,waiting:i32= -1
+    ground:TravelGroundKey=TravelGroundKey{}
 }
 
 fn travel_begin(mut a:TravelAtlas) {
@@ -225,6 +235,7 @@ struct TravelLight {
     // Only the projected weights depend on this horizon. The receiver
     // rows, faces and glazing belong to the shared survey.
     roof_shade:Vec<u8>=Vec.with_capacity<u8>(0)
+    district_light:[i32;33]=[0i32;33]
 }
 
 fn travel_light(mut cache:TravelLight,mut grid:SolarGrid) {
@@ -232,6 +243,8 @@ fn travel_light(mut cache:TravelLight,mut grid:SolarGrid) {
     grid.shade=move cache.shade
     cache.shade=move ink
     std.mem.swap(mut grid.roofs.shade,mut cache.roof_shade)
+    // A hit in solar_update can expose new walls without tracing the sun.
+    std.mem.swap(mut grid.district_light,mut cache.district_light)
     canopy_swap(mut cache.canopy_cache,mut grid.canopy_cache)
     i15_deck_swap(mut cache.i15_cache,mut grid.i15_cache)
     let x=grid.x
@@ -245,6 +258,55 @@ fn travel_light(mut cache:TravelLight,mut grid:SolarGrid) {
 }
 
 fn travel_exposure(light:i32)->i32 {((light+128)/256)*256}
+
+// A parked page has no playable image. It can only enter zoom_draw at its
+// fixed atlas origin, through the normal infill, solar and crop checks.
+priv fn travel_ground_valid(p:TravelPage,key:TravelGroundKey)->bool {
+    if key.edition==0 || p.ground!=key || p.crop.len()!=CROP_SIZE ||
+            p.season!=key.season || p.level!=travel_exposure(key.light) ||
+            p.shadow.epoch!=key.epoch || p.shadow.strength!=key.strength ||
+            p.shadow.roof_shade.len()!=4*SUN_TILES {return false}
+    let .Some(shade)=p.shadow.shade else {return false}
+    solar_plane_size(shade.len())
+}
+
+priv fn travel_park(mut p:TravelPage) {
+    // Invalidate both RGB buffers and all event, publication and fade state.
+    let clean=TravelPage{ground:p.ground,origin:p.origin,level:p.level,season:p.season,touched:p.touched}
+    std.mem.swap(mut p.shadow,mut clean.shadow)
+    std.mem.swap(mut p.crop,mut clean.crop)
+    p=move clean
+}
+
+// On return keep only the last visible set. Under pressure leave visible
+// pages alone and reserve at most one free slot for a quick reversal.
+priv fn travel_retire(mut a:TravelAtlas,returning:bool,spare:bool) {
+    if returning {a.waiting= -1}
+    let recent=a.pages.len()
+    for i in 0u64..a.pages.len() {
+        let visible=a.pages[i].touched==a.serial
+        if visible && !returning {continue}
+        if !returning && a.pages[i].scale==0 && a.pages[i].crop.len()==0 {continue}
+        if (if returning {visible} else {spare}) && travel_ground_valid(a.pages[i],a.ground) {
+            if returning {travel_park(mut a.pages[i]);continue}
+            if recent==a.pages.len() || a.pages[i].touched>a.pages[recent].touched {
+                if recent<a.pages.len() {a.pages[recent]=TravelPage{}}
+                recent=i
+                continue
+            }
+        }
+        a.pages[i]=TravelPage{}
+    }
+    if recent<a.pages.len() {travel_park(mut a.pages[recent])}
+}
+
+priv fn travel_recheck(mut p:TravelPage,key:TravelGroundKey) {
+    if p.scale==0 && p.crop.len()!=0 && !travel_ground_valid(p,key) {
+        let request=p.requested
+        let serial=p.touched
+        p=TravelPage{touched:serial,requested:request}
+    }
+}
 
 fn travel_ground(mut page:TravelPage,mut map:South) {
     travel_light(mut page.shadow,mut map.solar)
@@ -286,16 +348,24 @@ fn travel_capture(mut city:WindowCity,mut a:TravelAtlas,id:i32,u:TravelCut,v:Tra
     city.pan=camera
     city.pan.road_backdrop=owner!=1
     lens_pane(mut city,owner)
-    if owner==0 && reuse {travel_ground(mut a.pages[id.to_u64()],mut city.cache.south)}
+    let k=id.to_u64()
+    if owner==0 && reuse {
+        // A page can wait several frames for its capture. Recheck at use.
+        travel_recheck(mut a.pages[k],a.ground)
+        travel_ground(mut a.pages[k],mut city.cache.south)
+    }
     city.cache.compact=owner==1 && city.lens.width>128
     let ok=zoom_draw(mut city,day,night,md,mn,rtc,t,sky,reports)
     city.cache.compact=false
-    if owner==0 && reuse {travel_ground(mut a.pages[id.to_u64()],mut city.cache.south)}
+    if owner==0 && reuse {
+        travel_ground(mut a.pages[k],mut city.cache.south)
+        // The original Strip and wings can write motion into the crop.
+        a.pages[k].ground=if ok && far_available(city.pan,city.cache.south) {a.ground} else {TravelGroundKey{}}
+    }
     lens_pane(mut city,owner)
     city.pan=keep
     city.reported=std.num.max(seen,city.reported)
     if !ok {return false}
-    let k=id.to_u64()
     let s=travel_step(city.lens.width)
     // The Strip is live. The northern film is also drawn independently. A fresh
     // ordinary page stays private until its neighbours are ready too.
@@ -331,7 +401,8 @@ fn travel_visible(mut a:TravelAtlas,cols:[TravelCut],rows:[TravelCut],n:i32,leve
         let k=i.to_u64()
         let u=cols[k%26]
         let v=rows[k/26]
-        let count=a.pages[k].cells.len()
+        // A parked crop and its horizon still occupy one full page slot.
+        let count=if a.pages[k].crop.len()!=0 {1280u64*832} else {a.pages[k].cells.len()}
         words+=count
         if u.a==u.b || v.a==v.b {continue}
         shield+=count
@@ -357,11 +428,7 @@ fn travel_visible(mut a:TravelAtlas,cols:[TravelCut],rows:[TravelCut],n:i32,leve
     }
     // Bounded history for reversals. Do not evict anything on screen.
     if words>1280*832*10 && shield<words {
-        for i in 0u64..676 {
-            if a.pages[i].touched!=a.serial && a.pages[i].scale!=0 {
-                a.pages[i]=TravelPage{}
-            }
-        }
+        travel_retire(mut a,false,shield<=1280*832*9)
     }
     if expired>=0 {expired} else {best}
 }

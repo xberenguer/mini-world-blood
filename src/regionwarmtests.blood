@@ -1,0 +1,145 @@
+namespace projector
+
+test "A native gap can retain only the same live daylight survey and a complete terrain solution" {
+    let ms=1782068400000i64
+    let map=no_extension()
+    map.survey_time=23
+    map.solar.roofs.rows=Vec.filled(VALLEY_H.to_u64()+1,0u32)
+    let sun=WideSun{bands:3,edition:0x1100000017u64,upper:72,epoch:ms/10000,strength:100}
+    let key=region_ground_key(map,sun,vegas_date(ms),Conditions{},ms,CityDial{})
+    assert key.edition==sun.edition && key.light==65536 && key.season!=0
+    let v=RegionView{seen:ms+1,level:256,sky_at:ms,sky_light:256}
+    defer overview_release(move v)
+    v.atlas.ground=key
+    let now=ms+2100
+    let t=vegas_date(now)
+    let next=region_ground_key(map,sun,t,Conditions{},now,CityDial{})
+    assert region_warm_return(v,next,now,256)
+    assert !region_warm_return(v,next,ms,256)
+    assert !region_warm_return(v,next,ms+10000,256)
+    assert !region_warm_return(v,next,now,255)
+    v.n=160
+    assert !region_warm_return(v,next,now,256)
+    v.n=0
+    for dial in [CityDial{running:true},CityDial{calendar:true},CityDial{value: -60000}] {
+        assert region_ground_key(map,sun,t,Conditions{},now,dial).edition==0
+    }
+    assert region_ground_key(map,sun,t,Conditions{},ms+10000,CityDial{}).edition==0
+    let cloudy=Conditions{interpolated:true,cover:1}
+    let dim=region_ground_key(map,sun,t,cloudy,now,CityDial{})
+    assert travel_exposure(dim.light)==65536 && !region_warm_return(v,dim,now,256)
+    sun.strength=99
+    assert !region_warm_return(v,region_ground_key(map,sun,t,Conditions{},now,CityDial{}),now,256)
+    sun.strength=0
+    assert region_ground_key(map,sun,t,Conditions{},now,CityDial{}).edition==0
+    sun.strength=100
+    sun.upper+=1
+    assert !region_warm_return(v,region_ground_key(map,sun,t,Conditions{},now,CityDial{}),now,256)
+    map.survey_time+=1
+    assert region_ground_key(map,sun,t,Conditions{},now,CityDial{}).edition==0
+
+    assert !region_terrain_complete(v,now,256)
+    v.relief=WideRelief{target:ms,target_level:256,revision:7,amount:256,rows:337,
+        light:Vec.filled(WIDE_SITES,0u64),beam:Vec.filled(WIDE_SITES,0u64),
+        terrain:Vec.filled(WIDE_SITES,0u64),soil:Vec.filled(WIDE_SITES,0u64)}
+    assert region_terrain_complete(v,now,256)
+    let empty=ridge_empty()
+    defer ridge_release(move empty)
+    let reuse=region_terrain_complete(v,now,256)
+    assert !wide_terrain(mut v,empty,now,256,!reuse)
+    assert v.relief.revision==7 && v.sky_goal== -1
+    assert !region_terrain_complete(v,now,255) && !region_terrain_complete(v,ms+30000,256)
+    v.relief.line=24
+    assert !region_terrain_complete(v,now,256)
+    v.relief.line=0
+    v.sky_goal=ms
+    assert !region_terrain_complete(v,now,256)
+}
+
+priv fn warm_test_page(key:TravelGroundKey,serial:i64)->TravelPage {
+    let p=TravelPage{ground:key,touched:serial,scale:1,first:1,changed:serial,light:256,
+        captured:3,requested:3,cells:Vec.filled(1,0xabcdefu32),
+        level:travel_exposure(key.light),season:key.season,origin:19,crop:Vec.filled(CROP_SIZE,0x123456u32)}
+    p.shadow=TravelLight{epoch:key.epoch,strength:key.strength,shade:.Some(Vec.filled(SUN_TILES,0u8)),
+        roof_shade:Vec.filled(4*SUN_TILES,47u8)}
+    p.shadow.district_light[17]=9
+    p.filter=TravelFilter{serial:serial,n:160,pixels:Vec.filled(1,0xabcdefu32),ink:Vec.filled(1,7u64)}
+    p
+}
+
+test "Returning pages keep only ground and its horizon until a fresh capture" {
+    let key=TravelGroundKey{edition:23,epoch:101,strength:100,season:42,light:65536}
+    let a=TravelAtlas{ground:key,serial:20,waiting:355}
+    travel_begin(mut a)
+    a.pages[355]=warm_test_page(key,a.serial)
+    a.pages[354]=TravelPage{touched:a.serial,scale:1,first:1,cells:Vec.filled(1,7u32)}
+    let cols=[TravelCut{};26]
+    let rows=[TravelCut{};26]
+    cols[17]=TravelCut{b:1280}
+    rows[13]=TravelCut{b:832}
+    assert travel_covered(a,cols,rows,160,256)
+    travel_retire(mut a,true,false)
+    assert a.waiting== -1 && a.pages[354].cells.len()==0
+    assert a.pages[355].scale==0 && a.pages[355].first==0 && a.pages[355].changed==0
+    assert a.pages[355].requested==0 && a.pages[355].captured==0 && a.pages[355].cells.len()==0
+    assert a.pages[355].filter.serial== -1 && a.pages[355].filter.pixels.len()==0 && a.pages[355].filter.ink.len()==0
+    travel_begin(mut a)
+    assert travel_visible(mut a,cols,rows,160,256)==355
+    travel_publish(mut a,160)
+    assert !travel_covered(a,cols,rows,160,256) && a.pages[355].first==0
+    // A skipped capture must leave the newly rendered wide field intact.
+    cols[17]=TravelCut{b:1}
+    rows[13]=TravelCut{b:1}
+    let dst=[0x234567u32]
+    let heads=Vec.with_capacity<TravelSignal>(0)
+    travel_details(mut dst,mut a,cols,rows,160,256,mut heads,0)
+    assert dst[0]==0x234567
+    let map=no_extension()
+    map.current=Vec.filled(CROP_SIZE,0u32)
+    map.solar.plants.date=key.season
+    travel_recheck(mut a.pages[355],key)
+    travel_ground(mut a.pages[355],mut map)
+    assert map.current[0]==0x123456 && map.origin==19 && map.level==65536
+    assert map.solar.epoch==101 && map.solar.roofs.shade[0]==47 && map.solar.district_light[17]==9
+    travel_ground(mut a.pages[355],mut map)
+    assert travel_ground_valid(a.pages[355],key)
+    // A queued page crossed the solar boundary before its turn.
+    let later=key
+    later.epoch+=1
+    a.pages[355].requested=8
+    travel_recheck(mut a.pages[355],later)
+    assert a.pages[355].crop.len()==0 && a.pages[355].shadow.epoch== -1
+    assert a.pages[355].requested==8 && a.pages[355].touched==a.serial
+    a.pages[355].cells=Vec.filled(1282,0x998877u32)
+    a.pages[355].scale=1
+    travel_captured(mut a,355,256)
+    travel_publish(mut a,160)
+    assert a.pages[355].first==a.serial && a.pages[355].captured==8
+    a.serial+=11
+    a.pages[355].touched=a.serial
+    travel_details(mut dst,mut a,cols,rows,160,256,mut heads,0)
+    assert dst[0]==0x998877
+}
+
+test "Pressure protects active motion and keeps only one matching hidden ground for reversal" {
+    let key=TravelGroundKey{edition:23,epoch:101,strength:100,season:42,light:65536}
+    let a=TravelAtlas{ground:key,serial:20}
+    travel_begin(mut a)
+    a.pages[355]=TravelPage{scale:1,first:1,cells:Vec.filled(1,0xabcdefu32)}
+    a.pages[380]=warm_test_page(key,17)
+    a.pages[381]=warm_test_page(key,20)
+    // A crop occupies a slot even when its RGB has been retired.
+    for i in 0u64..9 {a.pages[i].crop=Vec.filled(1,0u32)}
+    let cols=[TravelCut{};26]
+    let rows=[TravelCut{};26]
+    cols[17]=TravelCut{b:1}
+    rows[13]=TravelCut{b:1}
+    assert travel_visible(mut a,cols,rows,160,256)==355
+    assert a.pages[355].first==1 && a.pages[355].cells[0]==0xabcdef
+    assert a.pages[380].crop.len()==0 && a.pages[381].cells.len()==0
+    assert travel_ground_valid(a.pages[381],key)
+    a.pages[381].shadow.roof_shade.truncate(1)
+    assert !travel_ground_valid(a.pages[381],key)
+    travel_retire(mut a,false,false)
+    assert a.pages[381].crop.len()==0 && a.pages[355].first==1
+}
