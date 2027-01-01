@@ -92,6 +92,25 @@ class Plans(unittest.TestCase):
 
 
 class Batch(unittest.TestCase):
+    def test_stage_visible_materials_but_not_private_survey_inputs(self):
+        materials = {"strip-ground.bin", "strip-roofs.bin", "north-lots.bin", "roof-sun.bin"}
+        excluded = {"strip-roofs.csv", "naip.png", "regional-weather.csv", "checkpoint.json"}
+        with TemporaryDirectory() as tmp:
+            source, work = Path(tmp) / "survey", Path(tmp) / "capture"
+            source.mkdir()
+            work.mkdir()
+            for name in materials | excluded:
+                (source / name).write_bytes(name.encode())
+            with patch.object(replay.shutil, "disk_usage") as usage:
+                usage.return_value.free = 9 << 30
+                manifest = replay.stage(source, work)
+            self.assertCountEqual(manifest["layers"], materials)
+            self.assertEqual({p.name for p in work.iterdir()}, materials)
+            for name in materials:
+                self.assertEqual((work / name).read_bytes(), name.encode())
+                self.assertFalse((work / name).stat().st_mode & 0o222)
+                self.assertFalse((work / name).samefile(source / name))
+
     def test_retained_sequence_is_uniform_and_never_restarts(self):
         for offsets in ([0], [1, 0], [0, 0], [0, 4, 6], [1, 1502], list(range(241))):
             with self.assertRaisesRegex(ValueError, "retained"):

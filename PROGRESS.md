@@ -4,6 +4,23 @@
 
 [See the growing year](https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-2880,3984) · [More scene guides](docs/DETAILS.md)
 
+## 1 January 2027
+
+### Ordinary trips from the Strip to Silverado Ranch
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/life-aria-in.webp"><img src="docs/gallery/life-aria-in.gif" alt="A van slows at a signal on Frank Sinatra Drive and turns into the ARIA delivery entrance."></picture>
+
+[Follow the van back out and see all 15 clips](docs/DAYLIFE.md).
+The Strip now has scheduled deliveries, shopping pairs, taxi pickups
+and riders who come home on a later bus. A Rio driver can return for a
+parcel or take the same car to the park after work. Two diners walk away
+from a parked car at South Point and return after breakfast.
+
+These are inferred visits. The [verification record](docs/ROADCHECKS.md#daily-trips-on-the-final-grid)
+separates bookings from visible motion and quiet blocks. Next, connect
+the work walks and the drive to breakfast. Keep the central Strip as the
+reference view and check the wider camera before extending the sample.
+
 ## 30 December 2026
 
 ### Fremont on the public survey
