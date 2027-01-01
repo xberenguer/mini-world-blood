@@ -92,6 +92,23 @@ On January 1, 2027 the following sites were checked at field 128 and 224 in the 
 
 For an incremental build from the previous matched release, pass the district panel root for southfront, collegelot, redridge, jamespark, boulderhomes, boulevard, riosteps, steele and winterwood. Use the KLAS survey root for kelch and apronstudy. Preserve the South Ranch input for the companion table. The two extra Strip profiles have their own checksums. Older material packs retain the original two profiles. Recheck the two aircraft service tips at 3622, 1090 and 3558, 246 in all three lighting conditions. A fractional highlight must repaint every touched character, including across the one-pixel offset at row boundaries.
 
+## Harmon to Wilbur
+
+Use the desktop field of 128, then 224. Pan east along Tropicana. The original Strip illustration ends at column 1379. The first group crosses that boundary.
+
+| Place | Pan | What to check |
+| --- | --- | --- |
+| International Villas and Monterey Grand Manor | 1490, 182 | Compare the warm edges of the Villas with the smaller, paler Manor rows. Follow them across the join. All 105 roofs reuse the existing heights and night lighting. |
+| Bluegreen Club 36 | 1940, 162 | Follow seven sections of the stepped hotel around the inner corner. Eight rows of parking marks stop at the drive aisles. |
+| Thomas & Mack Center | 2347, −250 | The curved Gray Lot, the longer runs in Scarlet and the perpendicular bays in Lot M have different orientations. Check that event vehicles and shuttles still move independently. |
+| [Echo 1055](https://www.echo1055.com/faq/) | 2812, −286 | The residential perimeter rises above two lower courts. The small pool sits in the west court. Inspect the different shadow lengths in winter light and their disappearance at night. |
+
+### Measurements and estimates
+
+December 2026 Overture Buildings and © OpenStreetMap contributors supply the outlines. The 16 May 2024 USDA NAIP panel 126219 gives the broad roof finishes, courtyard shapes and changes in parking angle. The [Clark County elevation survey](https://s3-us-west-2.amazonaws.com/usgs-lidar-public/NV_ClarkCo_2_B22/ept.json) places the Echo roof about 18.8 metres above grade and its decks about 5 metres up. The [architect](https://aptusgroup.com/projects/echo-1055-student-housing/) and [builder](https://www.randoco.com/project/echo-1055-student-apartments/) document the podium. The game rounds those heights to its sampling grid. Material colours and the shapes of small rooftop fittings are estimates. Paint indicates the layout of a lot. Its occupancy varies separately.
+
+For the incremental step after Kelch, build `club36 monterey unlvcourts echo1055` in order. Supply the checked KLAS survey for Club 36, the Harmon extracts for the other three, and the matching h0 colour, near-infrared and height panels for Monterey. Keep the South Ranch companion input. The new daytime records must be clear of existing addresses. The east wing reads only the measured Harmon spans when the lighting cache changes. The other roofs use the regional pass. Retain the accompanying city relief and ranch checksums.
+
 ## Rebuilding a private survey
 
 Use a previously verified city and rim pair, the matching original terrain and an independent output directory. The [builder](../tools/terrain/premises/blocks.py) lists the survey stages in paint order. Each stage reads its named directory under the local input root. The district, valley, plaza, Prologis, Losee, southwest and Jones stages share the registered district archive. The two Centennial stages share their plan folder. The [input digests](../tools/terrain/premises/districts.txt) identify the precise observations without distributing the inputs.

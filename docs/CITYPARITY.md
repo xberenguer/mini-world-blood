@@ -359,6 +359,10 @@ The ranges below assign every numbered entry in the [184-scene guide](EVENTS.md)
 
 </details>
 
+### [East Tropicana and UNLV](DISTRICTS.md#harmon-to-wilbur)
+
+Las Vegas joins 105 measured residential roofs across the east illustration boundary. The Club 36 steps and three arena lots retain their separate vehicle paths and night exposure. Echo 1055 has a two-level solar footprint. Repeat the join, coverage and shadow checks at fields 128 and 224 through day, dusk and night. Watch arrivals as well as empty paving. Los Angeles and future cities need their own building outlines, vertical measurements and lot surveys. Keep those sites open until verified against local evidence. The east illustration span belongs only to the Vegas plate.
+
 ## Release record
 
 ### Reported views to retain

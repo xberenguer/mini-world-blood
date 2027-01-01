@@ -53,6 +53,10 @@ SECTIONS = (
     "steele",
     "winterwood",
     "kelch",
+    "club36",
+    "monterey",
+    "unlvcourts",
+    "echo1055",
     "apronstudy",
 )
 
@@ -133,6 +137,7 @@ def bake(source, inputs, output, selected):
                 "boulevard",
                 "steele",
                 "riosteps",
+                "echo1055",
             }
             else None
         )
