@@ -63,6 +63,13 @@ SECTIONS = (
     "ballfields",
     "parkingrows",
     "terminalgates",
+    "churchcourts",
+    "westhomes",
+    "parishlots",
+    "spanishhomes",
+    "westblocks",
+    "backyards",
+    "mesapools",
 )
 
 
@@ -143,12 +150,13 @@ def bake(source, inputs, output, selected):
                 "steele",
                 "riosteps",
                 "echo1055",
+                "churchcourts",
             }
             else None
         )
         if name == "collegelot":
             layer.relief = west
-        if name == "citygaps":
+        if name in ("citygaps", "westhomes"):
             # West-grid schools and SUN1 medical/parking sites choose
             # their caster grid from their geographic location.
             layer.relief = (west, relief)

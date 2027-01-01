@@ -276,36 +276,46 @@ def add(layer, survey, root, names=REGIONS):
     for name in names:
         geo = Geometry(name, specs[name])
         geo.layout(root)
-        band = geo.spectrum(root)
-        blocked = preserve(geo)
-        h = survey.rise(geo.x, geo.y)
-        result = ground(layer, geo, keys, soil_table, survey, band, blocked, h)
-        result.update(roofs(layer, geo, keys, survey, band, blocked, h))
-        # The acquisition supports a cooler pavement finish. Shift only
-        # neutral road material, preserving markings and all nighttime lamps.
-        _r, g, _b, _f, live, aqua, neutral, _, _clear = band
-        x, y = geo.x, geo.y
-        road = (
-            geo.road[geo.take]
-            & geo.visible
-            & (h == 0)
-            & (neutral >= 7)
-            & (g > 59)
-            & (g < 139)
-            & (aqua < 2)
-            & (live < 2)
-        )
-        road &= ~taken(keys, x, y) & ~survey.faces(x, y).any(axis=1)
-        road &= ~geo.reserved[geo.take] & ~geo.building[geo.take]
-        road &= city(x, y) | (survey.kind(x, y) == 1)
-        result["pavement"] = layer.add(
-            x[road],
-            y[road],
-            0x6E7B89,
-            0,
-            np.rint(181 * np.minimum(1, (geo.edge[road] - 3) / 90.0)),
-            128,
-        )
-        audit[name] = result
-        del geo, band, h, blocked
+        audit[name] = surface(layer, survey, root, geo, keys, soil_table)
     return audit
+
+
+def surface(layer, survey, root, geo, keys, soil_table, *, yards=False):
+    """One checked sheet. Never inherit a neighboring survey's roof height."""
+    band = geo.spectrum(root)
+    blocked = preserve(geo)
+    h = survey.rise(geo.x, geo.y)
+    result = {}
+    if yards:
+        from .parishlots import gaps
+
+        # The established clump and roof finishes win over finer fragments.
+        result.update(gaps(layer, geo, keys, survey, band, blocked, h))
+    result.update(ground(layer, geo, keys, soil_table, survey, band, blocked, h))
+    result.update(roofs(layer, geo, keys, survey, band, blocked, h))
+    # The acquisition supports a cooler pavement finish. Shift only
+    # neutral road material, preserving markings and all nighttime lamps.
+    _r, g, _b, _f, live, aqua, neutral, _, _clear = band
+    x, y = geo.x, geo.y
+    road = (
+        geo.road[geo.take]
+        & geo.visible
+        & (h == 0)
+        & (neutral >= 7)
+        & (g > 59)
+        & (g < 139)
+        & (aqua < 2)
+        & (live < 2)
+    )
+    road &= ~taken(keys, x, y) & ~survey.faces(x, y).any(axis=1)
+    road &= ~geo.reserved[geo.take] & ~geo.building[geo.take]
+    road &= city(x, y) | (survey.kind(x, y) == 1)
+    result["pavement"] = layer.add(
+        x[road],
+        y[road],
+        0x6E7B89,
+        0,
+        np.rint(181 * np.minimum(1, (geo.edge[road] - 3) / 90.0)),
+        128,
+    )
+    return result

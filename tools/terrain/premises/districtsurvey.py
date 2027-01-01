@@ -42,8 +42,16 @@ def panels(root):
     }
 
 
-def read(root, name):
-    with gzip.open(checked(root / (name + ".jsonl.gz")), "rt") as fp:
+def read(root, name, payload=None):
+    path = root / (name + ".jsonl.gz")
+    if payload is None:
+        checked(path)
+    else:
+        # New sheets pin the uncompressed stream, independent of gzip timestamps.
+        with gzip.open(path, "rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != payload:
+                raise ValueError(f"Wrong district geometry for {name}")
+    with gzip.open(path, "rt") as fp:
         for line in fp:
             yield json.loads(line)
 
@@ -133,7 +141,7 @@ class Geometry:
 
     def layout(self, root):
         roads, aisles, lots, protected, outlines = [], [], [], [], []
-        for _, _, tags, points in read(root, self.name + "-osm"):
+        for _, _, tags, points in read(root, self.name + "-osm", self.spec.get("osm")):
             line = tags.get("highway")
             if line or "railway" in tags:
                 g = project(sh.LineString(points))
@@ -168,7 +176,9 @@ class Geometry:
         roof = []
         sizes = [0]
         heights = [0]
-        for _, _, meta, wkb in read(root, self.name + "-overture"):
+        for _, _, meta, wkb in read(
+            root, self.name + "-overture", self.spec.get("overture")
+        ):
             p = sh.from_wkb(wkb)
             if not p.is_valid:
                 p = sh.make_valid(p)
