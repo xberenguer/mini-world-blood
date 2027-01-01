@@ -139,6 +139,13 @@ vehicle beacons on distinct lighting paths.
 
 ## Roads and trips
 
+[Follow a day of visits](DAYLIFE.md) for the Vegas reference. Reuse the
+household reservation, measured approach, stop, walk, dwell and return
+sequence for LA and Barcelona with each city's own paths and local hours.
+Keep a service date with a transit trip. A parked car must stay parked
+while its occupants walk. Track both the booked count and the number of
+journeys visible after the final character pass at each camera width.
+
 See [the Vegas to LA drive](world/REGISTERED-DRIVE.md) for the route, camera stops, coverage and limits. Check [both directions](world/OPPOSITE.md) for missing lanes and verify deck masks over vehicles and lights at each zoom level.
 
 **Partial · verify every new coverage area.** Compare the [whole-network audit](ROADNETWORK.md) and [Vegas through routes](CITYTRAFFIC.md) with [LA district streets](../tools/terrain/LA_ROADS.md), [regional geometry](../tools/terrain/LA_REGIONAL_ROADS.md) and [freeway movement](../tools/terrain/LA_REGIONAL_TRAFFIC.md). Preserve the number and direction of people and vehicles across all levels of detail. Report any sampled subset.
@@ -343,3 +350,5 @@ Keep the original test and a local LA comparison for each fix. Vegas **pan**, **
 | To record | LA performance | Baseline and candidate | Same two-way route | Pending | Pending | Verify next build |
 | To record | LA 1× traffic | SR 60 and district evidence | Same weekday, weekend and night | Pending | Pending | Verify next build |
 | To record | Vegas reviewed LED fix | Program, mesh and exposure rate | Independent loops and zoom | Pending | Pending | Verify next build |
+
+The [Vegas casino shift and parking pass](RESORTPARKING.md) uses local headcounts, commuting weights, surveyed rows and a Pacific clock. LA can reuse the household, paint and appointment logic after a local survey. No Vegas lot geometry or staffing totals are assigned to LA or Barcelona.

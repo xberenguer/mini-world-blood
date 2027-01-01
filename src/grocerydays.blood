@@ -1,0 +1,95 @@
+namespace projector
+
+// The grocery is a later booking of an existing recurring household.
+// Only one candidate per day uses this public curb and customer bay.
+// A missed trip leaves the space empty. Never create a replacement car.
+const GROCERY_STORE:i32=47
+
+@derive(Copy,Eq)
+struct GroceryVisit {
+    trip:HouseholdTrip=HouseholdTrip{},prior:HouseholdTrip=HouseholdTrip{}
+    people:i32=0,walk_in:i64=0,walk_out:i64=0
+    inbound:i32=0,outbound:i32=0,crossing:i32=0
+}
+
+// Store 5269, 490 E Silverado Ranch Blvd. The operator lists 06–23
+// daily, superseding the older 24/7 map tag. Thanksgiving, Christmas
+// and Christmas Eve follow the published US holiday schedule for
+// 2026. The same seasonal pattern for later years is an estimate.
+// https://www.walmart.com/store/5269-las-vegas-nv
+// https://corporate.walmart.com/askwalmart/what-are-walmarts-holiday-2026-store-hours
+fn grocery_close(t:VegasTime)->i32 {
+    if (t.month==12 && t.day==25) || (t.month==11 && t.weekday==4 && t.day>=22 && t.day<=28) {return 0}
+    if t.month==12 && t.day==24 {18} else {23}
+}
+
+fn grocery_plan(b:StripDiary,t:VegasTime)->GroceryVisit {
+    let day=b.day.to_i64()
+    let close=grocery_close(t)
+    let seed=auto_seed(day,7840)
+    if close==0 || seed%100>=46 {return GroceryVisit{}}
+    // Slots 1 to 5 work shifts. Slot 0 drives to the park and slots
+    // 6 to 8 have counter and collection errands of their own.
+    let home=strip_family(1+seed/100%5)
+    if home.cars==0 {return GroceryVisit{}}
+    let plan=household_plan(home)
+    let prior=HouseholdTrip{}
+    for v in b.visits {
+        if v.trip.home!=home.home {continue}
+        let trip=household_book(mut plan,v.trip.request)
+        if trip!=v.trip || v.reason!=.Shift {return GroceryVisit{}}
+        prior=trip
+    }
+    let shift=auto_seed(day,7841)
+    let leave=if prior.car!=0 {prior.request.back+(27+shift%173).to_i64()*60000}
+        else {b.origin+(375+shift%873).to_i64()*60000}
+    leave+=(auto_seed(day,7845)%60000).to_i64()
+    let inbound=grocery_signal(leave,false,0)
+    let arrive=leave+grocery_duration(false,inbound,0).to_i64()
+    let span=auto_seed(day,7842)
+    let walk=arrive+12000+(span%17200).to_i64()
+    // The 42.55 m walk is slower with bags on the return. Allow both
+    // walkers to board before moving even after the longest crossing.
+    let out=walk+40000+(12+span/100%37).to_i64()*60000
+    let exit=out+64000+(span%26000).to_i64()
+    let ped=auto_seed(day,7843)
+    let crossing=if ped%4==0 {7100+ped/4%4900} else {0i32}
+    let outbound=grocery_signal(exit,true,crossing)
+    let back=exit+grocery_duration(true,outbound,crossing).to_i64()
+    if leave<b.origin+6*3600000 || back>b.origin+close.to_i64()*3600000 {return GroceryVisit{}}
+    let people=if home.members>1 && seed/1000%4==0 {2i32} else {1}
+    let trip=household_book(mut plan,HouseholdRequest{place:GROCERY_STORE,companions:if people==2 {2} else {0},
+        leave:leave,arrive:arrive,exit:exit,back:back})
+    if trip.mode!=.Drive || (prior.car!=0 && trip.car!=prior.car) {return GroceryVisit{}}
+    GroceryVisit{trip:trip,prior:prior,people:people,walk_in:walk,walk_out:out,
+        inbound:inbound,outbound:outbound,crossing:crossing}
+}
+
+fn grocery_active(v:GroceryVisit,now:i64)->bool {
+    v.trip.car!=0 && now>=v.trip.request.leave && now<v.trip.request.back
+}
+
+fn grocery_pose(v:GroceryVisit,now:i64)->RanchRoute {
+    if !grocery_active(v,now) {return RanchRoute{}}
+    let r=v.trip.request
+    if now<r.arrive {return grocery_route(false,(now-r.leave).to_i32(),v.inbound,0)}
+    if now>=r.exit {return grocery_route(true,(now-r.exit).to_i32(),v.outbound,v.crossing)}
+    RanchRoute{p:grocery_bay(),parked:true,fade:256}
+}
+
+fn grocery_foot(v:GroceryVisit,now:i64,i:i32)->RanchFoot {
+    if i<0 || i>=v.people || !grocery_active(v,now) {return RanchFoot{}}
+    let r=v.trip.request
+    if now>=r.exit {
+        if i!=0 || v.crossing==0 {return RanchFoot{}}
+        let age=(now-r.exit).to_i32()-43200-v.crossing+11000
+        return grocery_cross(age,auto_seed(r.exit/86400000,7844))
+    }
+    if now<v.walk_in {return RanchFoot{}}
+    let home=now>=v.walk_out
+    let age=now-(if home {v.walk_out} else {v.walk_in})
+    let w=companion(Outing{tag:v.trip.person,size:v.people,age:age,home:home,
+        trip:if home {38000} else {33500},dwell:1400,toward_show:true,spacing:2350},i)
+    if w.shade==0 {return RanchFoot{}}
+    RanchFoot{at:grocery_walk(w.progress),tag:w.tag,age:w.step.to_i32(),power:w.shade}
+}

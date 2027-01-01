@@ -1,0 +1,172 @@
+namespace projector
+
+// Read-only receipts for the public sample. No map input, device state,
+// observation or saved game is needed. A scheduled interval is not
+// evidence that a pixel survived clipping or the final ASCII projection.
+priv fn life_reason(p:StripPurpose)->str {
+    if p==.Shift {"shift"} else if p==.Counter {"counter"} else if p==.Collect {"collect"}
+    else if p==.Meal {"meal"} else {"shop"}
+}
+
+priv fn life_receipt(site:str,purpose:str,trip:HouseholdTrip,now:i64) needs {std.sys.Stdio} {
+    let r=trip.request
+    let phase=household_phase(trip,now)
+    let state=if now<r.leave {"before"} else if now>=r.back {"after"} else if phase==.Outbound {"outbound"}
+        else if phase==.AtDestination {"stay"} else {"return"}
+    std.sys.Stdio.eprintln("trip ${site} ${purpose} person=${trip.person} home=${trip.home} car=${trip.car} leave=${r.leave} arrive=${r.arrive} exit=${r.exit} back=${r.back} at=${state}")
+}
+
+// Count the actual local day. Counting 288 fixed slots would shift a
+// pickup across midnight on the two Pacific clock change dates.
+fn life_taxis(now:i64)->(i32,i32,StripCurbTaxi) {
+    if now<DIAL_FIRST || now>DIAL_LAST {return (0,0,StripCurbTaxi{})}
+    let cache=StripCurbTaxiCache{clock:taxi_clock(now)}
+    let at=cache.clock.bands[18].at
+    let end=cache.clock.bands[24].at
+    let total=0i32
+    let slots=0i32
+    let current=StripCurbTaxi{}
+    while at<end && at<=DIAL_LAST {
+        let cab=strip_curb_taxi_at(mut cache,at)
+        if cab.car!=0 {
+            total+=1
+            if now>=cab.enter && now<cab.release {current=cab}
+        }
+        slots+=1
+        at+=300000
+    }
+    (total,slots,current)
+}
+
+fn life_check(args:[str])->u8 needs {std.sys.Stdio} {
+    if args.len()!=2 {
+        std.sys.Stdio.eprintln("Use --life-day UTC_MS")
+        return 1
+    }
+    let .Some(now)=view_integer(args[1],1577836800000,4102444800000) else {
+        std.sys.Stdio.eprintln("Expected UTC milliseconds in 2020–2100")
+        return 1
+    }
+    let t=vegas_date(now)
+    let b=StripDiary{}
+    strip_plan(mut b,life_day(now,t))
+    std.sys.Stdio.eprintln("Vegas ${t.year}-${t.month}-${t.day} utc_ms=${now} simulated households, scheduled times only, no live patrons")
+    crew_receipt(b,EMPLOYEE_SHIFT,now)
+    crew_receipt(b,RIO_SHIFT,now)
+    let employee=employee_shift(b)
+    if employee.car!=0 {life_receipt("south_point","employee",employee,now)}
+    for i in 0i32..2 {
+        let late=point_east_cafe(b.day,i)
+        if late.car!=0 {life_receipt("south_point","overnight_cafe",late,now)}
+    }
+    life_parking(t,now)
+    resort_inventory(t,now)
+    let east=point_east_visit(now)
+    if east.car!=0 {
+        let start=now-east.age.to_i64()
+        let exit=now-east.out.to_i64()
+        std.sys.Stdio.eprintln("south_point east_car=${east.car} paint=${east.paint} enter=${start} reverse=${exit} simulated on property")
+    }
+    let moving=0i32
+    let parked=0i32
+    let people=0i32
+    let age=(now-b.origin).to_i32()
+    for v in b.visits {
+        let p=v.party
+        life_receipt("rio",life_reason(v.reason),v.trip,now)
+        std.sys.Stdio.eprintln("aisle bay=${p.bay} count=${p.people} entry=${b.origin+p.arrive.to_i64()} walk_in=${b.origin+p.walk_in.to_i64()} walk_out=${b.origin+p.walk_out.to_i64()} release=${b.origin+p.release.to_i64()} hold=${v.hold}")
+        let car=strip_motor_phase(v,age)
+        if car.stage==.Parked || car.stage==.Waiting {parked+=1}
+        else if car.visible>0 {moving+=1}
+        let o=strip_foot_phase(p,age)
+        for k in 0i32..p.people {if companion(o,k).shade>0 {people+=1}}
+    }
+    std.sys.Stdio.eprintln("rio requests=${b.requests} booked=${b.visits.len()} closed=${b.closed} conflicts=${b.blocked} in_motion_phase=${moving} held=${parked} walkers=${people}")
+    let shops=0i32
+    for k in 0i32..12 {
+        let v=strip_curb_visit(now,t,k)
+        if v.trip.person==0 {continue}
+        life_receipt("miracle","shop",v.trip,now)
+        shops+=1
+    }
+    for leg in b.riders {
+        let a=leg.outward
+        let z=leg.inward
+        life_receipt("flamingo","bus",leg.trip,now)
+        std.sys.Stdio.eprintln("rtc202 east=${a.template} stop996=${a.board} stop957=${a.alight} west=${z.template} stop958=${z.board} stop950=${z.alight}")
+        let w=leg.via
+        if w.start!=0 {
+            std.sys.Stdio.eprintln("via_bellagio person=${leg.trip.person} from_stop=${w.start} enter=${w.door} leave=${w.leave} to_stop=${w.stop}")
+        }
+    }
+    for v in b.ranch {
+        life_receipt("ranch",if v.center {"center"} else {"park"},v.trip,now)
+        std.sys.Stdio.eprintln("park count=${v.people} walk_in=${v.walk_in} walk_out=${v.walk_out} wait_in=${v.wait_in} wait_out=${v.wait_out}")
+    }
+    let meal=point_meal(t)
+    if meal.trip.car!=0 {
+        life_receipt("southpoint",if meal.brunch {"brunch"} else {"breakfast"},meal.trip,now)
+        let w=meal.wait
+        let road=meal_road_clear(b,meal)
+        let curb=meal_roll(meal)
+        let merge=meal.trip.request.exit+35000
+        std.sys.Stdio.eprintln("meal_road eligible=${road} curb=${curb} exit_aisle=${merge} median_ms=${w.median} lot_ms=${w.lot} gate_ms=${w.gate} signal_ms=${w.signal}")
+    }
+    let lunch=b.hughes
+    if lunch.trip.car!=0 {
+        life_receipt("hughes","pickup",lunch.trip,now)
+        std.sys.Stdio.eprintln("lunch enter=${lunch.enter} walk=${lunch.walk} merge=${lunch.merge} finish=${lunch.finish}")
+    }
+    let pickup=b.paris
+    if pickup.trip.car!=0 {
+        life_receipt("paris","checkout",pickup.trip,now)
+        let walk=if pickup.passer==0 {0i64} else {pickup.walk}
+        let park=pickup.next.request.arrive
+        std.sys.Stdio.eprintln("paris_drive crossing=${walk} clear=${pickup.clear} pickup=${pickup.pickup} load_end=${pickup.load} line=${pickup.line} release=${pickup.release} finish=${pickup.finish} rio_park=${park}")
+    }
+    let groceries=b.grocery
+    if groceries.trip.car!=0 {
+        life_receipt("grocery","shop",groceries.trip,now)
+        std.sys.Stdio.eprintln("market people=${groceries.people} walk_in=${groceries.walk_in} walk_out=${groceries.walk_out}")
+    }
+    // In this replay the detail clock runs at the selected time.
+    // A held desktop dial can let signals advance independently.
+    let drops=0i32
+    for hour in 8i64..18 {
+        let when=b.origin+hour*3600000
+        let j=aria_delivery_job(when,when)
+        if j.car==0 {continue}
+        drops+=1
+        let part=if now<j.start || now>=j.finish {"away"} else if now<j.inside {"inbound"}
+            else if now<j.returning {"covered"} else {"outbound"}
+        std.sys.Stdio.eprintln("aria car=${j.car} start=${j.start} turn=${j.turn} inside=${j.inside} returning=${j.returning} merge=${j.merge} finish=${j.finish} at=${part}")
+    }
+    std.sys.Stdio.eprintln("aria appointments=${drops}")
+    let (count,slots,cab)=life_taxis(now)
+    std.sys.Stdio.eprintln("park_mgm pickups=${count} quiet_slots=${slots-count} five_minute_slots=${slots}")
+    if cab.car!=0 {
+        let f=cab.fare
+        let activity=if now<f.pickup {"approach"} else if now<f.depart {"boarding"} else {"depart"}
+        std.sys.Stdio.eprintln("taxi car=${cab.car} entry=${cab.enter} pickup=${f.pickup} depart=${f.depart} release=${cab.release} at=${activity}")
+    }
+    let book=BellagioBook{}
+    let appointment=bellagio_stop(mut book,now)
+    if appointment.place==BELLAGIO_ARRIVAL {
+        let c=appointment.cab
+        let f=c.fare
+        let visible=now>=appointment.enter && now<appointment.exit
+        std.sys.Stdio.eprintln("bellagio car=${c.car} park_mgm=${f.pickup} depart=${f.depart} enter=${appointment.enter} drop=${f.drop} empty=${f.empty} exit=${appointment.exit} bag=${appointment.bag} in_window=${visible}")
+    }
+    std.sys.Stdio.eprintln("other miracle=${shops} rtc202=${b.riders.len()} ranch=${b.ranch.len()} southpoint=${meal.trip.car!=0}")
+    0
+}
+
+// Report the dry schedule separately from occlusion and final-frame
+// comparisons. These represent only the cars placed in open air.
+priv fn life_parking(t:VegasTime,now:i64) needs {std.sys.Stdio} {
+    let zone=["le_baron","south_door","north_door","silverado","roof"]
+    let (bays,cars)=point_inventory(t,now)
+    for i in 0u64..5 {
+        std.sys.Stdio.eprintln("south_point parking=${zone[i]} sampled=${bays[i]} occupied=${cars[i]} dry estimate before occlusion")
+    }
+}

@@ -19,16 +19,23 @@ fn point_walk(arm:i32,metres:f64)->MapPin {
     MapPin{x:if arm==2 {216.1f64} else {236.7-std.f64.min(1.8,n*0.185)},y:22.2+n}
 }
 
+priv fn point_walk_color(id:i32)->u32 {
+    let colors=[0xffca68u32,0x8cdfff,0xf8f6e3,0xd1ff85,0xea6845,0xa9a3ff,0xffa67d,0xf989c2]
+    colors[(id&7).to_u64()]
+}
+
+priv fn point_walk_place(arm:i32,d:f64,side:f64)->MapPin {
+    let q=point_walk(arm,d)
+    let ahead=point_walk(arm,d+0.8)
+    MapPin{x:q.x+side*(ahead.y-q.y),y:q.y-side*(ahead.x-q.x)}
+}
+
 priv fn point_person(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,
         p:Pan,arm:i32,d:f64,side:f64,id:i32,power:i32) {
     if d>53.6 || power<=0 {return}
-    let colors=[0xffca68u32,0x8cdfff,0xf8f6e3,0xd1ff85,0xea6845,0xa9a3ff,0xffa67d,0xf989c2]
-    let q=point_walk(arm,d)
-    let ahead=point_walk(arm,d+0.8)
-    let u=q.x+side*(ahead.y-q.y)
-    let v=q.y-side*(ahead.x-q.x)
-    point_tap(mut pix,mut keys,mut tiles,site,p,point_pin(u,v,0.0),0x121128,power)
-    point_tap(mut pix,mut keys,mut tiles,site,p,point_pin(u,v,1.64),colors[(id%8).to_u64()],power)
+    let q=point_walk_place(arm,d,side)
+    point_tap(mut pix,mut keys,mut tiles,site,p,point_pin(q.x,q.y,0.0),0x121128,power)
+    point_tap(mut pix,mut keys,mut tiles,site,p,point_pin(q.x,q.y,1.64),point_walk_color(id),power)
 }
 
 // Cross the one-way lane 41.6 m from the kerb, with separate windows
@@ -103,24 +110,43 @@ priv fn point_party_age(visit:PointVisit,now:i64,age:i32,exit:bool,length:f64)->
     visit.wait_at+(after*after-before*before)/2000
 }
 
+// One walk clock for visitors, including the diagnostic that follows
+// the same pair back. The elapsed time runs backwards on the return.
+priv fn point_pair_clock(visit:PointVisit,length:f64,ms:i32,now:i64,registered:bool)->(i32,bool) {
+    let start=ms-visit.arrive*1000-36600-point_pause(visit,length,false)
+    let end=visit.leave*1000-ms-10200-point_pause(visit,length,true)
+    let age=std.num.min(start,end)
+    if age<0 || age>=115000 {return (-1,end<start)}
+    if registered {age=point_party_age(visit,now,age,end<start,length)}
+    (age,end<start)
+}
+
+priv fn point_pair_distance(age:i32,i:i32,length:f64)->f64 {
+    (age.to_f64()-i.to_f64()*1450.0)*0.00131-length
+}
+
+priv fn point_pair_step(age:i32,i:i32,length:f64)->(f64,f64,i32) {
+    let d=point_pair_distance(age,i,length)
+    let edge=std.f64.min(d+length,53.6-d)
+    let power=if edge>0.0 {lamp_fade((edge*1000.0).to_i32(),2400)} else {0i32}
+    (d,if i==0 { -0.52f64} else {0.52},power)
+}
+
+priv fn point_pair_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,
+        p:Pan,age:i32,arm:i32,length:f64,clothes:[i32;2]) {
+    if age<0 {return}
+    for i in 0i32..2 {
+        let (d,side,power)=point_pair_step(age,i,length)
+        point_person(mut pix,mut keys,mut tiles,site,p,arm,d,side,clothes[i.to_u64()],power)
+    }
+}
+
 // A representative pair leaves the parked car and later retraces
 // its approach. These particular arrivals stay on the selected clock.
 priv fn point_party(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,
         p:Pan,visit:PointVisit,bay:i32,ms:i32,now:i64) {
     let arm=if bay==1 {3i32} else {2}
     let length=if bay==1 {71.0f64} else if bay==2 {58.2} else {50.4}
-    let start=ms-visit.arrive*1000-36600-point_pause(visit,length,false)
-    let end=visit.leave*1000-ms-10200-point_pause(visit,length,true)
-    let age=std.num.min(start,end)
-    if age<0 || age>=115000 {return}
-    if site.rtc117 {age=point_party_age(visit,now,age,end<start,length)}
-    for i in 0i32..2 {
-        let d=(age.to_f64()-i.to_f64()*1450.0)*0.00131-length
-        let edge=std.f64.min(d+length,53.6-d)
-        if edge>0.0 {
-            let a=lamp_fade((edge*1000.0).to_i32(),2400)
-            point_person(mut pix,mut keys,mut tiles,site,p,arm,d,
-                if i==0 { -0.52f64} else {0.52},bay+i,a)
-        }
-    }
+    let (age,_)=point_pair_clock(visit,length,ms,now,site.rtc117)
+    point_pair_draw(mut pix,mut keys,mut tiles,site,p,age,arm,length,[bay,bay+1])
 }

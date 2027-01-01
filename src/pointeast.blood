@@ -1,0 +1,169 @@
+namespace projector
+
+// East apron 1274236394, South Point. OSM 2026-12-26, two-way
+// perimeter 775419067 and aisle 775419075. Lane offsets, radii,
+// household assignment and visiting hours are simulated. The trip
+// starts and ends inside the perimeter, never in Las Vegas Blvd.
+const EAST_IN:i32=43000
+const EAST_OUT:i32=57500
+const EAST_BLEND:i32=1200
+
+@derive(Copy,Eq)
+struct PointEast {
+    car:i32=0,paint:i32=0,age:i32=0,out:i32=0
+}
+
+// https://southpointcasino.com/dining/coronado-cafe/ lists 24-hour
+// dining. Only the hours are observed. Two weekly pools of regulars
+// sometimes stop here on their usual weekday, with modest time jitter.
+// Times span only the mapped apron, including both manoeuvres. No
+// guessed home route, walk to the café or live guest records.
+fn point_east_cafe(day:i32,slot:i32)->HouseholdTrip {
+    if slot<0 || slot>1 || day<vegas_january(2020) || day>=vegas_january(2100) {return HouseholdTrip{}}
+    let local=home_date(day)
+    // Leave both clock-change nights and New Year's spillover clear.
+    if local.change!=0 || day==vegas_january(vegas_year(day)) {return HouseholdTrip{}}
+    let d=day.to_i64()
+    let chance=if slot==0 {53i32} else {31}
+    if auto_seed(d,7931+slot)%100>=chance {return HouseholdTrip{}}
+    let index=3003100+50*slot+day%7+7*(auto_seed(d,7933+slot)%7)
+    let h=household(index)
+    if h.cars==0 {return HouseholdTrip{}}
+    let regular=auto_seed(h.id.to_i64(),7935)
+    let preferred=if slot==0 {660+regular%361} else {7800+regular%1201}
+    let jitter=auto_seed(d,7936+slot)%91
+    let span=auto_seed(d,7938+slot)
+    let stay=if slot==0 {1560+span%601} else {2460+span%1621}
+    let enter=local.midnight+(preferred+jitter).to_i64()*1000
+    let arrive=enter+EAST_IN.to_i64()
+    let reverse=arrive+stay.to_i64()*1000
+    let plan=household_plan(h)
+    household_book(mut plan,HouseholdRequest{place:HOUSEHOLD_SOUTH_POINT,leave:enter,
+        arrive:arrive,exit:reverse,back:reverse+EAST_OUT.to_i64()})
+}
+
+// One reserved position. Separate the early and afternoon cohorts
+// by at least an hour, including their manoeuvres. Allow absent days.
+priv fn point_east_visit(now:i64)->PointEast {
+    if now<DIAL_FIRST || now>DIAL_LAST {return PointEast{}}
+    // Midnight to 00:59 PDT belongs to yesterday on the fixed PST
+    // clock below. Use local midnight for both calls. Even the latest
+    // departure clears by 03:42, before the 04:50 shift can arrive.
+    let utc=now%86400000
+    let clear=222*60000i64
+    if utc>=7*3600000 && utc<8*3600000+clear {
+        let day=(now/86400000).to_i32()
+        let ms=now-home_date(day).midnight
+        if ms<660000 || (ms>=3600000 && ms<7800000) || ms>=clear {return PointEast{}}
+        let trip=point_east_cafe(day,if ms<3600000 {0i32} else {1})
+        let r=trip.request
+        if trip.car==0 || now<r.leave || now>=r.back {return PointEast{}}
+        return PointEast{car:trip.car,paint:life_paint(trip.car),
+            age:(now-r.leave).to_i32(),out:(now-r.exit).to_i32()}
+    }
+    let d=(now-28800000)/86400000
+    let clock=(now-life_origin(home_date(d.to_i32()))).to_i32()
+    if clock<17400000 || clock>66400000 {return PointEast{}}
+    let later=if clock>=50400000 {1i32} else {0}
+    if auto_seed(d,7925+later)%7==0 {return PointEast{}}
+    let start=if later==0 {17400+auto_seed(d,7921)%1201} else {52800+auto_seed(d,7922)%2401}
+    let stay=if later==0 {26100+auto_seed(d,7923)%3601} else {4800+auto_seed(d,7924)%6001}
+    let age=clock-1000*start
+    let out=age-1000*stay
+    if age<0 || out>=EAST_OUT {return PointEast{}}
+    let h=household(3003000+later*8+(d%8).to_i32())
+    let id=household_car(h,0)
+    if id==0 {return PointEast{}}
+    PointEast{car:id,paint:life_paint(id),age:age,out:out}
+}
+
+priv fn point_east_held(q:PointEast)->i32 {
+    std.num.min(lamp_fade(q.age-EAST_IN,EAST_BLEND),lamp_fade(0-q.out,EAST_BLEND))
+}
+
+// Keep parked intensity complementary to the moving renderer only
+// while stationary at the exact same position. No second occupant.
+fn point_east_stall(now:i64)->CasinoCar {
+    let q=point_east_visit(now)
+    CasinoCar{paint:q.paint,alpha:point_east_held(q)}
+}
+
+// Tangent arcs link the right sides of the two roads and an east-facing
+// bay. Distances are metres along the vehicle centre. The departure backs
+// into the opposite half of the aisle before selecting drive.
+priv fn point_east_arc(u:f64,v:f64,r:f64,a:f64,sign:f64)->PointCar {
+    let c=std.f64.cos(a)
+    let s=std.f64.sin(a)
+    PointCar{u:u+r*c,v:v+r*s,x: -s*sign,y:c*sign}
+}
+
+priv fn point_east_in(ms:i32)->PointCar {
+    // Ease down from the perimeter speed before the first corner.
+    let s=std.f64.min(43.0,ms.to_f64()*0.001)
+    let a=std.f64.clamp(s-11.0,0.0,4.0)
+    let b=std.f64.max(0.0,s-39.0)
+    let d=(2.2*(s-b*b/8.0)+1.8*(std.f64.min(s,11.0)+a-a*a/8.0))*115.439/113.6
+    let q=std.f64.PI/2.0
+    if d<55.423 {return PointCar{u:302.4-0.62*d/55.423,v:89.0-55.42*d/55.423,x: -0.011187,y: -0.999937}}
+    if d<64.063 {return point_east_arc(296.28,33.58,5.5,(55.423-d)/5.5,-1.0)}
+    if d<70.493 {return PointCar{u:296.28-(d-64.063),v:28.08,x: -1.0}}
+    if d<78.975 {return point_east_arc(289.85,33.48,5.4,(70.493-d)/5.4-q,-1.0)}
+    if d<106.835 {return PointCar{u:284.45,v:33.48+(d-78.975),y:1.0}}
+    if d<114.689 {return point_east_arc(289.45,61.34,5.0,2.0*q+(106.835-d)/5.0,-1.0)}
+    PointCar{u:290.2+(d-115.439),v:66.34,x:1.0}
+}
+
+priv fn point_east_out(ms:i32)->PointCar {
+    let q=std.f64.PI/2.0
+    if ms<11500 {
+        let t=std.f64.clamp(ms.to_f64()*0.001,0.0,10.0)
+        let edge=std.f64.min(t,10.0-t)
+        let run=if edge<2.0 {edge*edge/4.0} else {edge-1.0}
+        let d=11.004*(if t<5.0 {run/8.0} else {1.0-run/8.0})
+        if d<3.15 {return PointCar{u:290.2-d,v:66.34,x:1.0}}
+        return point_east_arc(287.05,71.34,5.0,(3.15-d)/5.0-q,1.0)
+    }
+    // After a 1.5 s gear change, accelerate and round the south edge.
+    let t=(ms-11500).to_f64()*0.001
+    let a=std.f64.min(t,3.0)
+    let b=std.f64.clamp(t-32.0,0.0,4.0)
+    let d=(2.2*(t-a+a*a/6.0)+1.8*(b*b/8.0+std.f64.max(0.0,t-36.0)))*126.285/119.5
+    if d<40.21 {return PointCar{u:282.05,v:71.34-d,y: -1.0}}
+    if d<49.006 {return point_east_arc(287.65,31.13,5.6,2.0*q+(d-40.21)/5.6,1.0)}
+    if d<58.986 {return PointCar{u:287.65+(d-49.006),v:25.53,x:1.0}}
+    if d<69.511 {return point_east_arc(297.63,32.23,6.7,(d-58.986)/6.7-q,1.0)}
+    let f=(d-69.511)/56.774
+    PointCar{u:304.33+0.67*f,v:32.23+56.77*f,x:0.011802,y:0.99993}
+}
+
+priv fn point_east_state(q:PointEast)->PointMealState {
+    if q.car==0 {return PointMealState{}}
+    let held=point_east_held(q)
+    if held==256 {return PointMealState{}}
+    let leaving=q.out>= -EAST_BLEND
+    let ms=if leaving {q.out} else {q.age}
+    let car=if leaving {point_east_out(ms)} else {point_east_in(ms)}
+    car.amount=std.num.min(256-held,lamp_fade(if leaving {EAST_OUT-ms} else {ms},2200))
+    let stop=if leaving {ms<=0 || (ms>=8000 && ms<11500)}
+        else {(ms>=11000 && ms<15000) || ms>=39000}
+    let moving=if leaving {ms>0 && (ms<10000 || ms>11500)} else {ms<EAST_IN}
+    PointMealState{car:car,moving:moving,exiting:leaving,lamps:true,road:true,
+        brake:if stop {256i32} else {0},travel:256}
+}
+
+fn point_east_near(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,p:Pan,now:i64,sky:SkyBands) {
+    if p.road_backdrop || p.x>7745 || p.x<7680-2560 || p.y>5475 || p.y<5428-1664 {return}
+    let q=point_east_visit(now)
+    if q.car==0 {return}
+    point_meal_paint(mut pix,mut keys,mut tiles,site,p,PointMeal{paint:q.paint},
+        point_east_state(q),sky,HomeReceiver{},[])
+}
+
+fn point_east_wide(mut field:[u32],mut ink:UrbanPass,map:South,x:i32,y:i32,n:i32,
+        now:i64,t:VegasTime,level:i32) {
+    if n<=128 || !wide_event_visible(MapBox{left:3835,right:3880,top:2708,bottom:2745},x,y,n) {return}
+    let q=point_east_visit(now)
+    if q.car==0 {return}
+    let meal=PointMeal{paint:q.paint,trip:HouseholdTrip{car:q.car}}
+    let _=ranch_wide_meal(mut field,mut ink,map,x,y,n,t,level,meal,point_east_state(q),256)
+}

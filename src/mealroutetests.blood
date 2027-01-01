@@ -1,0 +1,265 @@
+namespace projector
+
+test "Meal route joins one Antimony curb and both sides of the existing aisle on the meal clock" {
+    let m=point_meal(vegas_date(1798470694000))
+    let r=m.trip.request
+    assert m.wait==MealWait{} && meal_roll(m)==1798470470300 && r.back==1798473983500
+    assert meal_roll(m)==r.leave+315000 && r.exit+35000+218500==r.back
+    assert meal_road_sample(m,r.leave).car.amount==0
+    let a=meal_road_pose(m.wait,false,0)
+    let b=meal_road_pose(m.wait,true,218500)
+    ranch_same(a,b)
+    assert a.fade==0 && a.parked
+    for now in [r.arrive,r.exit+35000] {
+        let x=meal_road_sample(m,now-1)
+        let y=meal_road_sample(m,now)
+        let z=meal_road_sample(m,now+1)
+        for p in [x,y,z] {
+            assert p.road && p.lamps && p.moving && !p.walking && p.car.amount==256
+            assert std.f64.abs(x.car.u-p.car.u)<0.0002 && std.f64.abs(x.car.v-p.car.v)<0.008
+            assert x.car.x*p.car.x+x.car.y*p.car.y>0.99999
+        }
+    }
+    for now in [r.arrive+2300,r.exit+32899,r.back,meal_roll(m)-1] {
+        assert !meal_road_window(m,now)
+    }
+    for now in [r.arrive-1,r.arrive+2200,r.exit+32900,r.exit+34999,meal_roll(m)+9000] {
+        let p=meal_road_sample(m,now)
+        assert p.road && p.car.amount==256
+    }
+    assert point_meal(vegas_date(1798470694000+86400000))==PointMeal{}
+}
+
+test "Meal route follows the two carriageways and stays still throughout each queue and yield" {
+    for w in [MealWait{},MealWait{median:37000,lot:28000,gate:37000,signal:32000}] {
+        for back in [false,true] {
+            let end=meal_duration(w,back)
+            assert meal_road_pose(w,back,-1).fade==0 && meal_road_pose(w,back,end+1).fade==0
+            let prev=meal_road_pose(w,back,0)
+            let q=ranch_xy(prev.p)
+            let old_e=0.0
+            let old_n=0.0
+            let distance=0.0
+            let stopped=0i32
+            let ms=20i32
+            while ms<=end {
+                let curr=meal_road_pose(w,back,ms)
+                let age=meal_motion_age(w,back,ms)
+                let p=ranch_xy(curr.p)
+                let e=p.x-q.x
+                let n=p.y-q.y
+                let d=std.f64.sqrt(e*e+n*n)
+                assert d<0.334
+                let u=e-old_e
+                let v=n-old_n
+                if ms>20 {assert u*u+v*v<0.0012*0.0012}
+                assert std.f64.abs(curr.p.dx*curr.p.dx+curr.p.dy*curr.p.dy-1.0)<0.000001
+                assert curr.p.dx*prev.p.dx+curr.p.dy*prev.p.dy>0.998
+                if !meal_road_moving(back,age) && ms<end {
+                    assert curr.brake==256
+                    if !meal_road_moving(back,meal_motion_age(w,back,ms-20)) {
+                        assert curr.p.x==prev.p.x && curr.p.y==prev.p.y
+                        assert curr.p.dx*prev.p.dx+curr.p.dy*prev.p.dy>0.999999
+                    }
+                    stopped+=20
+                }
+                if p.y> -478.0 && p.y< -220.0 && p.x< -600.0 {
+                    if back {assert p.x< -710.0 && n<0.0}
+                    else {assert p.x> -704.0 && n>0.0}
+                }
+                if p.x> -640.0 && p.x< -260.0 && p.y< -530.0 {
+                    if back {assert p.y< -575.0 && e>0.0}
+                    else {assert p.y> -576.0 && e<0.0}
+                }
+                old_e=e
+                old_n=n
+                distance+=d
+                prev=curr
+                q=p
+                ms+=20
+            }
+            assert distance>1450.0 && distance<1660.0 && stopped>13000
+            if w.lot>0 {assert stopped>75000}
+        }
+    }
+}
+
+test "Meal route protects both shared streets around every scheduled Route 117 coach" {
+    let checked=0i32
+    let waited=0i32
+    let book=StripDiary{}
+    let clear=0i32
+    for day in vegas_january(2026)+357..vegas_january(2027)+233 {
+        let m=point_meal(vegas_date(home_date(day).midnight))
+        if m.trip.car==0 {continue}
+        let r=m.trip.request
+        strip_plan(mut book,day)
+        if !meal_road_clear(book,m) {continue}
+        clear+=1
+        if (m.wait!=MealWait{}) {waited+=1}
+        for back in [false,true] {
+            let start=if back {r.exit+35000} else {meal_roll(m)}
+            let call=rtc117_call(if back {start+60000} else {r.arrive-60000})
+            if call.due==0 {continue}
+            let bus=rtc117_run(call)
+            checked+=1
+            let ms=0i32
+            while ms<meal_duration(m.wait,back) {
+                let now=start+ms.to_i64()
+                let pos=terminal_position(bus,now)
+                if pos.power>0 {
+                    let car=meal_road_sample(m,now).car
+                    let coach=rtc117_bus(pos.at)
+                    for j in -2i32..=2 {
+                        let x=car.u+car.x*POINT_CAR_STEP*j.to_f64()-coach.u
+                        let y=car.v+car.y*POINT_CAR_STEP*j.to_f64()-coach.v
+                        let l=std.f64.clamp(x*coach.x+y*coach.y,-6.0,6.0)
+                        let u=x-l*coach.x
+                        let v=y-l*coach.y
+                        assert u*u+v*v>2.5*2.5
+                    }
+                }
+                ms+=100
+            }
+        }
+    }
+    assert checked>25 && waited>0 && clear>100
+}
+
+// Synthetic receiver. Exercise each gate separately, without serializing
+// any part of a survey, household list or observed vehicle register.
+priv fn meal_test_map(registered:bool,matched:bool)->South {
+    let map=no_extension()
+    let .Some(site)=point_model(0x176f9b437a4162c8u64) else {assert false;return map}
+    site.rtc117=registered
+    let pad=site_palette([],0,0,0,0)
+    map.valley=.Some(Valley{bytes:Vec.filled(0,0u8),ranch:.Some(move pad),point:.Some(move site),
+        meal_road:matched})
+    map.solar.data=.Some(Vec.filled(SOLAR_BASE,15u8))
+    map
+}
+
+test "Meal route yields the whole public street to another owner or a conflicting return at home" {
+    let b=StripDiary{}
+    let t=vegas_date(1798470694000)
+    let m=point_meal(t)
+    let now=m.trip.request.arrive-54000
+    let aisle=m.trip.request.arrive+1000
+    let old=point_meal_state(m,aisle,true)
+    assert old.car.amount>0 && old.car.amount<256 && !old.road
+    assert !meal_road_stamp([])
+    for i in 0i32..6 {
+        let map=meal_test_map(i!=0,i!=1)
+        if i==2 {map.solar.data=.None}
+        if i==3 {map.solar.data=.Some(Vec.filled(32,15u8))}
+        if i==4 {map.valley=.None}
+        assert !meal_road_owned(mut b,map,i==5,m,now,t)
+        let a=meal_road_state(mut b,map,i==5,m,aisle,t,true)
+        assert !a.road && a.car.amount==old.car.amount
+    }
+    let map=meal_test_map(true,true)
+    assert meal_road_owned(mut b,map,false,m,now,t)
+    assert meal_road_state(mut b,map,false,m,aisle,t,true).car.amount==256
+    assert !meal_road_state(mut b,map,false,m,aisle,t,false).road
+    let trip=m.trip
+    // No park household occupies the shared street at this time.
+    assert meal_road_clear(b,m)
+    for at in [meal_roll(m)+10000,m.trip.request.back-34000] {
+        let n=b.ranch.len()
+        trip.request.leave=at
+        trip.request.back=at+3200000
+        b.ranch.push(RanchVisit{trip:trip})
+        assert !meal_road_clear(b,m)
+        assert !meal_road_owned(mut b,map,false,m,now,t)
+        assert !meal_road_owned(mut b,map,false,m,m.trip.request.exit+43000,t)
+        assert meal_road_state(mut b,map,false,m,aisle,t,true).car.amount==old.car.amount
+        b.ranch.truncate(n)
+    }
+    let stop=meal_road_sample(m,meal_roll(m)+132000)
+    let running=stop
+    running.brake=0
+    assert stop.road && !stop.moving && stop.brake==256 && stop.travel==256
+    for level in [0i32,35000,65536] {
+        let sky=sky_bands(level)
+        let a=meal_lamp_scale(stop,m.paint,sky)
+        let z=meal_lamp_scale(running,m.paint,sky)
+        assert a.0==z.0 && a.1>z.1
+    }
+}
+
+test "Meal route has a single printable owner under narrow, odd and retained native pans" {
+    let map=meal_test_map(true,true)
+    let .Some(v)=map.valley else {assert false;return}
+    let .Some(site)=v.point else {assert false;return}
+    let b=StripDiary{}
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let fits=Vec.filled(4096,0u64)
+    let field=Vec.filled(1280*832,0x807870u32)
+    let flow=PointFlow{lot:0,deck:0,enter:0,leave:0,valet:0}
+    let m=point_meal(vegas_date(1798470694000))
+    let r=m.trip.request
+    let shifts=[(meal_roll(m)+48000,7901i32),(r.arrive-1,6900),
+        (r.arrive+1000,6429),(r.exit+34000,6428),(r.exit+35000,6429),
+        (r.exit+98000,6901),(r.back-6000,7901),(r.arrive+1000,6429)]
+    let first=0i32
+    for k in 0u64..shifts.len() {
+        let (now,x)=shifts[k]
+        let t=vegas_date(now)
+        let p=Pan{x:x,y:4735,valley:true,north:true,extended:true}
+        if x==7901 {assert !point_visible(p)}
+        let tiles=0u64
+        let _=convert(mut pix,field,mut keys)
+        let own=meal_road_near(mut pix,mut keys,mut tiles,mut b,map,p,false,now,t,t.sunlight)
+        assert own && tiles>0
+        let before=tiles
+        point_rows_owned(mut pix,mut keys,mut tiles,site,p,t,flow,sky_bands(t.sunlight),now,own)
+        assert tiles==before
+        ascii_repaint(mut pix,keys,mut fits)
+        assert ascii_frame(pix)
+        let peak=ranch_peak(pix,keys)
+        assert peak>0
+        if k==2 {first=peak}
+        if k==7 {assert peak==first}
+        p.road_backdrop=true
+        assert !meal_road_near(mut pix,mut keys,mut tiles,mut b,map,p,false,now,t,t.sunlight)
+    }
+    let p=valley_pan(6900,4400)
+    for now in [r.leave,r.arrive+29000,r.exit+20000,r.back,r.arrive+86400000] {
+        let t=vegas_date(now)
+        let tiles=0u64
+        assert !meal_road_near(mut pix,mut keys,mut tiles,mut b,map,p,false,now,t,t.sunlight)
+        assert tiles==0
+    }
+    // A closed SUN1 layer hides the body and owns its boundary fade too.
+    let closed=meal_test_map(true,true)
+    closed.solar.data=.Some(Vec.filled(SOLAR_BASE,0u8))
+    let tiles=0u64
+    let t=vegas_date(r.arrive+1000)
+    assert meal_road_near(mut pix,mut keys,mut tiles,mut b,closed,p,false,r.arrive+1000,t,t.sunlight)
+    assert tiles==0
+}
+
+test "Meal route keeps one moving household on the regional field and respects the opt-in fleet" {
+    let map=meal_test_map(true,true)
+    let m=point_meal(vegas_date(1798470694000))
+    let b=StripDiary{}
+    let pan=valley_pan(6900,4400)
+    let field=Vec.filled(1280*832,0x807870u32)
+    let fleet=HomeFleet{}
+    let off=HomeFleet{raw:Vec.filled(1,0u8)}
+    for n in [129i32,192,256,384,REGION_FIT] {
+        let x=region_origin(pan.x,RIDGE_LEFT,RIDGE_RIGHT,1280,n)
+        let y=region_origin(pan.y,RIDGE_TOP,RIDGE_BOTTOM,832,n)
+        for now in [meal_roll(m)+52000,m.trip.request.exit+125000] {
+            let t=vegas_date(now)
+            for c in mut field {c=0x807870}
+            life_wide(mut field,mut b,mut off,map,x,y,n,now,t,t.daylight)
+            for c in field {assert c==0x807870}
+            life_wide(mut field,mut b,mut fleet,map,x,y,n,now,t,t.daylight)
+            let changed=false
+            for c in field {if c!=0x807870 {changed=true;break}}
+            assert changed
+        }
+    }
+}

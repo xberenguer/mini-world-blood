@@ -1,0 +1,170 @@
+namespace projector
+
+// A small, synthetic roster of parcel vans. ARIA accepts shipments and
+// publishes desk hours, not dispatches, truck counts or dock shifts.
+// https://aria.mgmresorts.com/en/meetings-groups/business-service-center.html
+// The CES guide, p. 13, specifies the northbound turn at Deliveries Only Way.
+// https://www.ces.tech/media/oqmjy0yl/revised-ces-2027-aria-hosp-suites-exhibitor-guide.pdf#page=13
+// RTC describes a short approach with limited room to wait off the street.
+// https://www.rtcsnv.com/projects-initiatives/wp-content/uploads/sites/4/2020/10/Appendix-S-Southern-Nevada-Regional-Goods-Movement-Master-Plan.pdf#page=123
+@derive(Copy,Eq)
+struct AriaDelivery {
+    car:i32=0,paint:i32=0
+    start:i64=0,turn:i64=0,inside:i64=0,returning:i64=0,merge:i64=0,finish:i64=0
+}
+
+// Model the next northbound green 28 seconds beyond the existing
+// 93-second Sinatra offset, with the cross street half a cycle later.
+// Keep at least twelve seconds of green for the van to clear the turn.
+priv fn aria_delivery_gate(ready:i64,back:bool)->i64 {
+    let p=south_phase(ready,SouthGate{start:if back {49000} else {121000}})
+    if p<SOUTH_GREEN-12000 {ready} else {ready+(SOUTH_CYCLE-p+900).to_i64()}
+}
+
+// The appointment fits in one Pacific office hour, including the
+// estimated 15–32 minutes out of sight. No queue replay after a seek.
+fn aria_delivery_job(now:i64,phase:i64)->AriaDelivery {
+    if phase<DIAL_FIRST || phase>DIAL_LAST || now<DIAL_FIRST || now>DIAL_LAST {return AriaDelivery{}}
+    let slot=phase/3600000
+    let d=vegas_date(phase)
+    let weekend=d.weekday==0 || d.weekday==6
+    if d.hour<8 || d.hour>=18 || (weekend && (d.hour<9 || d.hour>=16)) ||
+            auto_seed(slot,7371)%100>=(if weekend {42i32} else {66}) {return AriaDelivery{}}
+    // Local fleet draw IDs only. Do not borrow a through ticket, a
+    // registered truck or a cab from the separate ARIA Place queue.
+    let k=((slot+auto_seed(slot/24,7372).to_i64())%8).to_u64()
+    let car=[851013i32,851029,851058,851060,851092,851102,851142,851161][k]
+    let paint=[60i32,66,70,72,76,64,62,73][k]
+    let start=slot*3600000+60000+(auto_seed(slot,7373)%810000).to_i64()
+    let turn=aria_delivery_gate(start+15000,false)
+    let inside=turn+12000+(if turn>start+15000 {2000i64} else {0})
+    let returning=inside+900000+auto_seed(slot,7374).to_i64()
+    let merge=aria_delivery_gate(returning+7000,true)
+    let finish=merge+21000+(if merge>returning+7000 {2000i64} else {0})
+    // The moving detail clock owns the signals. Keep calendar closures
+    // on the selected time, including a held dial during Sinatra works.
+    for at in [now+(start-phase),now+(finish-phase)] {
+        let date=vegas_date(at)
+        let work=tropicana_work(at,date)
+        if strip_diversion(date,car) || (tropicana_route(SOUTH_SINATRA_NB,work.site) &&
+                work.shift.elapsed>=0 && work.shift.elapsed<work.shift.finish) {return AriaDelivery{}}
+    }
+    AriaDelivery{car:car,paint:paint,start:start,turn:turn,inside:inside,
+        returning:returning,merge:merge,finish:finish}
+}
+
+// © OpenStreetMap contributors, Nevada 2026-12-26, ODbL. Northbound
+// 1031086498 has a signed right lane next to road 9's two through
+// tracks. 1031086499 reaches underground 670815685. Leave the same
+// portal for northbound 1031086500. A 3.5 m lane pitch, 7.5 m turn
+// radii and van stop centres at the signals are estimates. Knots hold
+// metres, strip_xy coordinates and projected derivatives per metre.
+fn aria_delivery_point(back:bool,m:f64)->RoadPoint {
+    if back {
+        return turn_point([
+            0.000f64,890.5184,793.5278, -0.277079,0.186376,
+            16.000,886.0851,796.5098, -0.277079,0.186376,
+            18.500,885.3925,796.9758, -0.277079,0.186376,
+            24.573,883.7098,798.1076, -0.277079,0.186376,
+            30.463,881.6521,798.6670, -0.385260, -0.006329,
+            36.354,879.6235,798.0405, -0.267761, -0.195327,
+            123.281,856.9876,780.6422, -0.260496, -0.200214],m)
+    }
+    turn_point([
+        0.000f64,916.5389,824.2187, -0.268382, -0.194909,
+        104.384,888.5241,803.8733, -0.268382, -0.194909,
+        117.366,885.0181,801.3581, -0.267761, -0.195327,
+        123.256,884.2068,799.9128,0.006589, -0.269905,
+        129.147,885.0880,798.4953,0.277079, -0.186376,
+        136.130,887.0223,797.1935,0.277079, -0.186376,
+        152.130,891.4556,794.2115,0.277079, -0.186376],m)
+}
+
+@derive(Copy)
+struct AriaDeliveryPose {
+    back:bool=false,metres:f64=0.0,brake:i32=0,fade:i32=0
+}
+
+fn aria_delivery_pose(job:AriaDelivery,phase:i64)->AriaDeliveryPose {
+    if phase<job.start || phase>=job.finish || (phase>=job.inside && phase<job.returning) {
+        return AriaDeliveryPose{}
+    }
+    let back=phase>=job.returning
+    let start=if back {job.returning} else {job.start}
+    let move_at=if back {job.merge} else {job.turn}
+    let approach=if back {7000i64} else {15000}
+    let stop=if back {18.5f64} else {104.384}
+    let wait=move_at>start+approach
+    let age=phase-start
+    let brake=0i32
+    let m=stop
+    if phase<move_at {
+        let u=std.f64.min(1.0,age.to_f64()/approach.to_f64())
+        // Coast through a green at turning speed or decelerate to rest.
+        let v=if wait {0.0f64} else if back {3.0} else {47.746/12.0}
+        m=u*(stop+(1.0-u)*(stop-v*approach.to_f64()/1000.0))
+        if wait {brake=lamp_fade((age-approach+5000).to_i32(),500)}
+    } else {
+        let elapsed=phase-move_at
+        let t=elapsed.to_f64()/1000.0
+        if wait {
+            t=if t<4.0 {t*t/8.0} else {t-2.0}
+            brake=256-lamp_fade(elapsed.to_i32(),350)
+        }
+        if back {
+            let straight=std.f64.max(0.0,t-8.0)/13.0
+            m+=3.0*t+41.781*straight*straight
+        } else {m+=47.746*t/12.0}
+    }
+    let edge=if back {123.281-m} else {m}
+    AriaDeliveryPose{back:back,metres:m,brake:brake,fade:lamp_fade((edge*100.0).to_i32(),1600)}
+}
+
+fn aria_delivery_registered(day:[u32])->bool {
+    // Keep both patches north of the dynamic southern join (y >= 803)
+    // and outside the optional sunlight corrections on the survey.
+    let a=lot_stamp(day,MapBox{left:887,top:794,right:891,bottom:798})
+    let b=lot_stamp(day,MapBox{left:863,top:789,right:867,bottom:793})
+    (a==14281538308505794627 && b==4224683178706374678) ||
+        (a==7683036253520610179 && b==7673452976467706396)
+}
+
+// Inverse strip_xy east coordinate at the west lip of the tunnel.
+fn aria_delivery_cover(x:i32,y:i32)->bool {195327*x-267761*y>= -40197919}
+
+priv fn aria_delivery_ink(mut out:[u32],job:AriaDelivery,s:AriaDeliveryPose,light:i32,q:StripLens) {
+    let p=aria_delivery_point(s.back,s.metres)
+    let open=if s.back {s.metres-16.0} else {136.130-s.metres}
+    if q.n>128 {
+        let fade=s.fade*lamp_fade((open*100.0).to_i32(),350)/256
+        strip_daylight_detail(mut out,q,p,job.paint,light,fade)
+        return
+    }
+    let cx=std.f64.round(16.0*p.x).to_i32()
+    let cy=std.f64.round(16.0*p.y).to_i32()
+    let x=cx/16-5
+    let y=cy/16-5
+    let origin=(1280*y+x).to_u64()
+    let saved=[0u32;121]
+    if open<25.0 {
+        for j in 0u64..11 {
+            for i in 0u64..11 {saved[11*j+i]=out[origin+1280*j+i]}
+        }
+    }
+    fleet_body(mut out,cx,cy,std.f64.round(16.0*p.dx).to_i32(),std.f64.round(16.0*p.dy).to_i32(),
+        job.paint,light,s.brake,s.fade,false,job.car)
+    if open<25.0 {
+        for j in 0u64..11 {
+            for i in 0u64..11 {
+                if aria_delivery_cover(x+i.to_i32(),y+j.to_i32()) {out[origin+1280*j+i]=saved[11*j+i]}
+            }
+        }
+    }
+}
+
+fn aria_delivery(mut out:[u32],day:[u32],pan:Pan,now:i64,phase:i64,t:VegasTime,q:StripLens) {
+    if pan.road_backdrop || out.len()!=1280*832 || (q.n<=128 && !south_overlap(pan,851,775,923,831)) {return}
+    let job=aria_delivery_job(now,phase)
+    let s=aria_delivery_pose(job,phase)
+    if s.fade>0 && aria_delivery_registered(day) {aria_delivery_ink(mut out,job,s,t.daylight,q)}
+}

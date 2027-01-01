@@ -1,0 +1,204 @@
+namespace projector
+
+test "Bellagio hotel taxi keeps the Park fare across a quiet trip, clock changes and closure" {
+    let b=BellagioBook{}
+    let park=StripCurbTaxiCache{}
+    let total=0i32
+    let quiet=0i32
+    let bags=0i32
+    let after=0i32
+    let prior=0i64
+    for day in [1798761600000i64,1798790400000,1805011200000,1825570800000] {
+        let clock=taxi_clock(day)
+        let at=clock.bands[18].at
+        while at<clock.bands[24].at {
+            let v=bellagio_stop(mut b,at)
+            assert bellagio_stop(mut b,at+599999)==v
+            at+=600000
+            if v.cab.car==0 {quiet+=1;continue}
+            let q=v.cab
+            let f=q.fare
+            assert v.place==BELLAGIO_ARRIVAL && q==strip_curb_taxi_at(mut park,q.enter)
+            assert q.release+180000<=v.enter && v.exit<=f.release && v.enter>=at-600000 && v.exit<=at
+            assert q.car==COUNTY_SEPARATE+f.service && v.enter>=prior
+            assert v.enter<f.drop && f.drop<f.empty && f.empty<v.exit
+            if f.next_pickup>0 {assert v.exit<=f.next_pickup-60000}
+            for now in [v.enter,f.drop-1,f.drop,f.empty-1,f.empty,v.exit-1] {
+                assert !strip_diversion(vegas_date(now),q.car)
+                let a=taxi_activity(now,f.service)
+                assert a.service==f.service && a.trip==f.trip && a.driver==f.driver && a.shift==f.shift
+                assert a.phase==(if now<f.drop {TaxiPhase.Carrying} else if now<f.empty {TaxiPhase.Dropoff}
+                    else {TaxiPhase.Reposition})
+            }
+            total+=1
+            if v.bag {bags+=1;assert f.empty-f.drop>=50000}
+            if vegas_date(f.drop).daylight==0 {after+=1}
+            prior=v.exit
+        }
+    }
+    assert total>10 && quiet>400 && bags>0 && bags<total && after>0 && after<total
+    assert bellagio_stop(mut b,1798780000000)==BellagioStop{}
+    assert bellagio_stop(mut b,DIAL_FIRST-1)==BellagioStop{} && bellagio_stop(mut b,DIAL_LAST+1)==BellagioStop{}
+    let a=bellagio_stop(mut b,1798827394906)
+    assert a.cab.car!=0 && a.bag
+    let _=bellagio_stop(mut b,1798780000000)
+    assert a==bellagio_stop(mut b,1798827394906)
+}
+
+
+test "Bellagio hotel taxi follows the one-way drive and preserves both curb and signal boundaries" {
+    let book=BellagioBook{}
+    let v=bellagio_stop(mut book,1798827394906)
+    let f=v.cab.fare
+    assert v.enter==1798827346906 && f.pickup==1798826828906 && f.empty==1798827450906
+    assert bellagio_cab(v,v.enter-1).phase==.Invalid && bellagio_cab(v,v.exit).phase==.Invalid
+    let last=bellagio_drive(0.0)
+    let m=0.0
+    let roof=0i32
+    let ms=v.enter
+    while ms<v.exit {
+        let s=bellagio_cab(v,ms)
+        let p=bellagio_drive(s.metres)
+        assert p.x>829.0 && p.x<898.0 && p.y>588.0 && p.y<608.0
+        assert s.metres>=m && s.metres-m<0.22
+        assert s.fade>=0 && s.fade<=256 && s.brake>=0 && s.brake<=256
+        assert p.dx*last.dx+p.dy*last.dy>0.999
+        if ms<f.drop {assert s.phase==.Carrying}
+        else if ms>=f.empty {assert s.phase==.Reposition}
+        else {
+            assert s.phase==.Dropoff && s.metres==196.0 && s.brake==256
+            assert std.f64.abs(p.x-829.82)<0.01 && std.f64.abs(p.y-594.78)<0.01
+        }
+        if s.metres>=218.1 && s.metres<=240.5 {
+            assert bellagio_cover(std.f64.round(p.x).to_i32(),std.f64.round(p.y).to_i32())
+            roof+=1
+        }
+        m=s.metres
+        last=p
+        ms+=50
+    }
+    assert roof>100 && m>357.0 && last.dx>0.95
+    assert bellagio_cab(v,f.drop-1).brake==256 && bellagio_cab(v,f.empty+400).brake==0
+}
+
+test "Bellagio hotel taxi unloads one guest and an optional bag before the cab pulls away" {
+    let book=BellagioBook{}
+    let v=bellagio_stop(mut book,1798827394906)
+    let f=v.cab.fare
+    assert v.bag
+    let early=bellagio_guest(v,f.drop-11000,true)
+    let porter=bellagio_guest(v,f.drop+7500,true)
+    let guest=bellagio_guest(v,f.drop+7500,false)
+    assert early.tag==porter.tag && porter.tag!=guest.tag && early.progress>0.3
+    assert !early.still && porter.still && !guest.still && guest.progress>0.0
+    assert bellagio_bag(v,f.drop+5400,porter)==0 && bellagio_bag(v,f.drop+7500,porter)==256
+    let last=0.0
+    let count=0i32
+    let now=f.drop-23000
+    while now<f.empty+1000 {
+        for carrying in [false,true] {
+            let w=bellagio_guest(v,now,carrying)
+            if w.shade==0 {continue}
+            let p=bellagio_apron(carrying,w.progress)
+            assert p.0>824.0 && p.0<828.7 && p.1>594.0 && p.1<599.8
+            assert !bellagio_cover(std.f64.round(p.0).to_i32(),std.f64.round(p.1).to_i32())
+            if !carrying || bellagio_bag(v,now,w)>0 {assert bellagio_cab(v,now).phase==.Dropoff}
+            if carrying && now>=f.drop+11500 {
+                assert w.progress>=last && w.tag==porter.tag
+                last=w.progress
+                count+=1
+            }
+        }
+        now+=50
+    }
+    assert last==1.0 && count>500
+    let bare=v
+    bare.bag=false
+    assert bellagio_guest(bare,f.drop+7500,true).shade==0 && bellagio_bag(bare,f.drop+7500,porter)==0
+    assert bellagio_guest(bare,f.drop+7500,false).tag==guest.tag
+}
+
+test "Bellagio hotel taxi light and paint cannot overwrite the canopy, even at night" {
+    let book=BellagioBook{}
+    let v=bellagio_stop(mut book,1798863751133)
+    assert v.cab.car>0
+    let field=Vec.filled(1280*832,0x242230u32)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    assert !bellagio_registered(field) && !bellagio_registered([])
+    for light in [0i32,256] {
+        let s=bellagio_cab(v,v.cab.fare.drop)
+        for m in [196.0f64,208.0,220.0,235.0,241.0,270.0,319.0] {
+            curb_taxi_body(mut field,v.cab,s,light,bellagio_drive(m),true)
+        }
+        let changes=0i32
+        for y in 580i32..616 {
+            for x in 818i32..908 {
+                if field[(y*1280+x).to_u64()]==0x242230 {continue}
+                assert !bellagio_cover(x,y)
+                changes+=1
+            }
+        }
+        assert changes>10 && changes<350
+        let _=project(mut pix,field,mut keys,mut tiles)
+        assert ascii_frame(pix) && ranch_peak(pix,keys)>5
+        for p in mut field {p=0x242230}
+    }
+}
+
+test "Bellagio hotel taxi guest boards once on the building side and leaves the same cab" {
+    let b=BellagioBook{}
+    let line=StripCurbTaxiCache{}
+    let v=bellagio_stop(mut b,1798827394906)
+    let f=v.cab.fare
+    let guest=bellagio_guest(v,f.drop+12000,false)
+    let ms=f.pickup-16000
+    let last=0.0
+    let steps=0i32
+    let waits=0i32
+    while ms<f.pickup+11000 {
+        let cab=strip_curb_taxi_at(mut line,ms)
+        let w=bellagio_board(mut line.connection,cab,ms)
+        assert cab==v.cab && b.visit==v
+        if w.shade>0 {
+            assert w.tag==guest.tag && w.progress>=last
+            assert ms>f.pickup-14500 && ms<f.pickup+8900
+            let p=bellagio_board_point(w.progress)
+            assert !park_taxi_cover(std.f64.round(p.0).to_i32(),std.f64.round(p.1).to_i32())
+            if w.still {waits+=1} else {steps+=1}
+            last=w.progress
+        }
+        ms+=50
+    }
+    assert last==1.0 && waits>190 && steps>110
+    let wrong=v.cab
+    wrong.car+=1
+    assert bellagio_board(mut line.connection,wrong,f.pickup).shade==0
+    assert bellagio_board(mut line.connection,v.cab,f.pickup).tag==guest.tag
+    assert bellagio_board(mut line.connection,v.cab,f.depart).shade==0
+}
+
+test "Bellagio hotel taxi retains the fleet roof across both hotel overview lenses" {
+    let b=BellagioBook{}
+    let c=bellagio_stop(mut b,1798827394906).cab
+    let m=fleet_model(c.car,c.paint)
+    assert m.trim==.Taxi
+    let cab=Vec.filled(1280*832,0x222332u32)
+    let ref=Vec.filled(1280*832,0x222332u32)
+    let p=bellagio_drive(196.0)
+    let q=StripLens{x:(0-VALLEY_TILE_LEFT)*128,y:(0-VALLEY_TILE_TOP)*128,n:256}
+    let different=false
+    for light in [0i32,128,256] {
+        let roof=car_roof(c.paint,light)
+        let metal=fleet_metal(m,roof,-2,0,light)
+        assert metal!=roof
+        strip_cab_detail(mut cab,q,p,c,light,256)
+        strip_roof_detail(mut ref,q,p,metal,light,256)
+        for i in 0u64..cab.len() {
+            assert cab[i]==ref[i]
+            if cab[i]!=0x222332 {different=true}
+        }
+    }
+    assert different
+}

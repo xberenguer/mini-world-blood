@@ -1,0 +1,120 @@
+namespace projector
+
+// OSM, 2026-12-26. Four frontage polygons from Le Baron to Silverado
+// Ranch and the exposed roof of 747285323. Pitch and aisle setbacks
+// are estimates. A candidate is not a count of licensed spaces.
+@derive(Copy)
+struct PointRow {
+    fixed:f64,first:f64,pitch:f64,count:i32,zone:i32,preference:i32
+}
+
+fn point_row(index:i32)->PointRow {
+    if index<27 {
+        // Aisles 775419073–79. The approaches along 225.1 and 246.8
+        // stay open. Do not carry cars across the pedestrian median.
+        let cols=[212.6f64,218.7,231.5,239.4,252.9,259.5,271.8,277.7,290.2]
+        let zone=index/9
+        let row=index%9
+        let first=if zone==0 { -164.5f64} else if zone==1 { -78.4} else {32.9}
+        let density=if zone==0 {6i32} else {23}
+        PointRow{fixed:cols[row.to_u64()],first:first,pitch:3.04,
+            count:if zone==0 {23i32} else if zone==1 {21} else {22},
+            zone:zone,preference:density+18-row*5}
+    } else if index<45 {
+        // 1274236395. The eastern end is furthest from a door.
+        let north=[123.6f64,136.2,141.7,154.5,161.2,174.0,181.3,194.8,200.7,
+            213.0,219.7,232.0,241.0,253.0,260.1,272.9,278.2,290.0]
+        PointRow{fixed:north[(index-27).to_u64()],first:116.1,pitch:3.0,
+            count:20,zone:3,preference:6-(index-27)*5}
+    } else {
+        // Park across the deck stripes, never down the central aisle.
+        // Same pitch, band origin and entrance tower as point_parking.
+        let j=index-45
+        let v=64.8+(j/2).to_f64()*18.8+(j%2).to_f64()*13.3
+        PointRow{fixed:v,first: -99.15,pitch:3.1,count:51,
+            zone:4,preference:18-j*2}
+    }
+}
+
+fn point_available(row:PointRow,slot:i32)->bool {
+    let along=row.first+slot.to_f64()*row.pitch
+    if row.zone==4 {
+        if along< -54.0 && row.fixed>138.0 {return false}
+        if along>48.0 && row.fixed<69.0 {return false}
+        // Leave a transverse gap at the ramp and both return lanes.
+        return along< -41.0 || along> -34.0
+    }
+    if row.zone==2 {
+        // The event and breakfast drivers turn in from 775419073.
+        // Allow the parked vehicle's width and a clear reversing path.
+        if row.fixed==218.7 && along<47.0 {return false}
+        if row.fixed==231.5 && along<40.0 {return false}
+    }
+    true
+}
+
+fn point_bay_pin(row:PointRow,slot:i32)->MapPin {
+    let along=row.first+slot.to_f64()*row.pitch
+    if row.zone==4 {point_pin(along,row.fixed,24.6)}
+    else {point_pin(row.fixed,along,1.25)}
+}
+
+fn point_bay_car(row:PointRow,index:i32,slot:i32,flow:PointFlow,now:i64)->CasinoCar {
+    let load=if row.zone==4 {flow.deck} else {flow.lot}
+    if load==0 || !point_available(row,slot) {return CasinoCar{}}
+    if index==20 && slot==12 {return CasinoCar{}}
+    if index==26 && slot==11 {return point_east_stall(now)}
+    if index<45 && (slot==6 || slot==7 || slot==15 || slot==16) {
+        let first=if slot<10 {6i32} else {15}
+        return crew_bay(EMPLOYEE_SHIFT,index*2+first/10,slot-first,now)
+    }
+    let seed=grain(index+431,slot+289)
+    casino_car(seed,load+row.preference,now/1000)
+}
+
+fn point_inventory(t:VegasTime,now:i64)->([i32;5],[i32;5]) {
+    let flow=point_flow(t,Conditions{})
+    let bays=[0i32;5]
+    let cars=[0i32;5]
+    for i in 0i32..55 {
+        let row=point_row(i)
+        let zone=row.zone.to_u64()
+        for j in 0i32..row.count {
+            if !point_available(row,j) {continue}
+            bays[zone]+=1
+            if point_bay_car(row,i,j,flow,now).alpha>=128 {cars[zone]+=1}
+        }
+    }
+    (bays,cars)
+}
+
+// Use one energy-weighted footprint at wider lenses. Reject the entire
+// property before computing a single stay. The open and deck masks are
+// evaluated at the same world coordinates as the native hotel pass.
+fn point_overview_parking(mut field:[u32],map:South,q:StripLens,
+        now:i64,t:VegasTime,weather:Conditions,level:i32) {
+    if q.n<=128 || q.n>896 || !wide_event_visible(
+            MapBox{left:3680,top:2685,right:3960,bottom:2900},q.x,q.y,q.n) {return}
+    let .Some(valley)=map.valley else {return}
+    let .Some(site)=valley.point else {return}
+    if site.mask.len()!=(POINT_W*POINT_H).to_u64() {return}
+    let sky=sky_bands(level*256)
+    let flow=point_flow(t,if weather.interpolated {weather} else {settled(weather)})
+    let scale=128.0/q.n.to_f64()
+    let weight=std.f64.round(238.0*scale*scale).to_i32()*(256-wide_fraction(q.n,640,896).to_i32())/256
+    if weight==0 {return}
+    for i in 0i32..55 {
+        let row=point_row(i)
+        let layer=if row.zone==4 {PointPart.Deck} else {PointPart.Open}
+        for j in 0i32..row.count {
+            let car=point_bay_car(row,i,j,flow,now)
+            if car.alpha==0 {continue}
+            let p=point_bay_pin(row,j)
+            if point_mask(site,std.f64.round(p.x).to_i32(),std.f64.round(p.y).to_i32())!=layer {continue}
+            let ground=ranch_ground(p)
+            let at=strip_screen(q,ground.x,ground.y)
+            let paint=twilight(point_paint(car.paint,sky),0x171926,188)
+            strip_sample(mut field,at.x,at.y,paint,car.alpha*weight/256)
+        }
+    }
+}

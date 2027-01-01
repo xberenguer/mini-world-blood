@@ -1,0 +1,176 @@
+namespace projector
+
+// Park MGM offers 24-hour taxi service on its north drive.
+// https://parkmgm.mgmresorts.com/en/amenities/transportation.html
+// Show a sample of existing county fares. The choice of hotel, precise
+// stop and route timing are inferred. No new pickup or road crossing.
+@derive(Copy,Eq)
+struct StripCurbTaxi {
+    fare:TaxiActivity=TaxiActivity{},car:i32=0,paint:i32=0
+    enter:i64=0,release:i64=0
+}
+
+struct StripCurbTaxiCache {
+    bellagio:BellagioBook=BellagioBook{},connection:BellagioBook=BellagioBook{}
+    slot:i64= -1,clock:TaxiClock=TaxiClock{},visit:StripCurbTaxi=StripCurbTaxi{}
+}
+
+// One clear curb. Reserve a complete arrival, existing pickup and exit
+// inside the same five-minute window. This bounds lookup after a seek.
+// Skip an incompatible reservation rather than speeding it up to fit.
+priv fn park_taxi_select(bands:[TaxiBand],slot:i64)->StripCurbTaxi {
+    let start=slot*300000
+    let first=auto_seed(slot,7261)%TAXI_SERVICES
+    for i in 0i32..384 {
+        let service=(first+127*i)%TAXI_SERVICES
+        let key=COUNTY_SEPARATE+service
+        let paint=20+auto_seed(key.to_i64(),7262)%40
+        let m=fleet_model(key,paint)
+        if m.trim!=.Taxi || m.kind!=.Sedan {continue}
+        let fare=taxi_activity_in(bands,start+50000,service)
+        if fare.phase!=.Waiting {continue}
+        let enter=fare.pickup-50000
+        let release=fare.depart+40000
+        if enter<start || enter<fare.begin || release>start+300000 || release>fare.drop {continue}
+        if strip_diversion(vegas_date(enter),key) || strip_diversion(vegas_date(release-1),key) {continue}
+        return StripCurbTaxi{fare:fare,car:key,paint:paint,enter:enter,release:release}
+    }
+    StripCurbTaxi{}
+}
+
+fn strip_curb_taxi_at(mut cache:StripCurbTaxiCache,now:i64)->StripCurbTaxi {
+    if now<DIAL_FIRST || now>DIAL_LAST {return StripCurbTaxi{}}
+    let slot=now/300000
+    if cache.slot!=slot {
+        if now<cache.clock.bands[18].at || now>=cache.clock.bands[24].at {
+            cache.clock=taxi_clock(now)
+        }
+        cache.visit=park_taxi_select(cache.clock.bands,slot)
+        cache.slot=slot
+    }
+    cache.visit
+}
+
+// © OpenStreetMap contributors, ODbL. Nevada 2026-12-26. Leave the
+// covered drive on 960103363, turn from 567194698 onto the 48.37 m
+// taxi-only 790532057 and depart on 615506996. Distances in metres,
+// strip_xy positions and tangent per metre for the shared turn spline.
+fn park_taxi_point(m:f64)->RoadPoint {
+    turn_point([
+        0.000f64,1021.198,791.597, -0.283598, 0.181503,
+        9.003,1018.645,793.231, -0.333607, 0.102562,
+        20.398,1014.274,793.500, -0.331223, 0.104356,
+        25.398,1012.880,794.426, -0.278828, 0.185092,
+        39.028,1009.079,796.949, -0.278778, 0.185129,
+        53.784,1004.966,799.681, -0.278729, 0.185165,
+        58.784,1003.573,800.607, -0.274457, -0.004259,
+        69.029,1000.804,798.622, -0.046054, -0.216151,
+        77.796,1002.366,796.530, 0.100780, -0.253994,
+        84.387,1002.520,794.755, -0.120627, -0.233352,
+        89.387,1001.197,793.768, -0.264739, -0.197338,
+        114.247,994.615,788.862, -0.263052, -0.198435,
+        117.401,993.791,788.233, 0.006602, -0.193861,
+        122.401,995.164,787.292, 0.274568, -0.188191,
+        137.377,999.276,784.474, 0.274568, -0.188191,
+        142.377,1000.649,783.533, 0.109252, -0.227770,
+        150.792,1000.177,781.283, -0.212945, -0.172385,
+        155.792,998.328,780.896, -0.369827, -0.077420,
+        200.414,981.825,777.441, -0.369827, -0.077420],m)
+}
+
+@derive(Copy)
+struct StripCurbTaxiPose {
+    phase:TaxiPhase=TaxiPhase.Invalid,metres:f64=0.0,brake:i32=0,fade:i32=0
+}
+
+// Ease to rest just beyond the footbridge. The exact same taxi and
+// driver wait at the curb throughout the county clock's boarding time.
+fn strip_curb_taxi_pose(v:StripCurbTaxi,now:i64)->StripCurbTaxiPose {
+    if now<v.enter || now>=v.release {return StripCurbTaxiPose{}}
+    let before=v.fare.pickup-now
+    let after=now-v.fare.depart
+    if before<=0 && after<0 {
+        return StripCurbTaxiPose{phase:.Pickup,metres:110.0,brake:256,fade:256}
+    }
+    let t=std.num.max(before,after).to_f64()/1000.0
+    if before>0 {
+        // © OpenStreetMap contributors, Nevada 2026-12-26. All-way
+        // stop 2316070002 joins 960103363 to 567194698 at 58.784 m.
+        // Estimate a stop at 51.5 m for the car centre, clear of the
+        // zebra at 39.028 m and short of the three-lane cross street.
+        // Keep the existing 50 s reservation. Coast, brake for 1.5 s,
+        // hold for 1.5 s, pull away for 1.5 s, brake 2 s at pickup.
+        let age=50000-before.to_i32()
+        let metres=51.5
+        if age<22300 {
+            let left=(22300-age).to_f64()/1000.0
+            let d=if left<1.5 {left*left/3.0} else {left-0.75}
+            metres=51.5*(1.0-d/21.55)
+        } else if age>23800 {
+            let go=(age-23800).to_f64()/1000.0
+            if go<1.5 {metres+=58.5*(go*go/3.0)/24.45}
+            else {
+                let left=if t<2.0 {t*t/4.0} else {t-1.0}
+                metres=110.0-58.5*left/24.45
+            }
+        }
+        let stop=std.num.min(lamp_fade(age-20500,350),lamp_fade(24100-age,300))
+        return StripCurbTaxiPose{phase:.Waiting,metres:metres,
+            brake:std.num.max(stop,lamp_fade(2300-before.to_i32(),350)),fade:lamp_fade(age,2500)}
+    }
+    let run=if t<3.0 {t*t/6.0} else {t-1.5}
+    StripCurbTaxiPose{phase:.Carrying,metres:110.0+90.414*run/38.5,
+        brake:256-lamp_fade(after.to_i32(),320),fade:lamp_fade((v.release-now).to_i32(),2500)}
+}
+
+// The garage footbridge 543422872 crosses at 31.216 m along the
+// taxi lane. Preserve its deck pixel by pixel, including over lamps.
+fn park_taxi_cover(x:i32,y:i32)->bool {
+    if x>=988 && x<=1002 && std.i32.abs(1000*y-791840+665*(x-998))<1400 {return true}
+    if x>=1022 {return true}
+    x>=1007 && y<793-std.num.max(0,(x-1012)*12/17)
+}
+
+priv fn park_taxi_ink(mut out:[u32],v:StripCurbTaxi,s:StripCurbTaxiPose,light:i32) {
+    curb_taxi_body(mut out,v,s,light,park_taxi_point(s.metres),false)
+}
+
+// The registered curb at each hotel uses the same reserved sedan,
+// plate, brake and lamps. Restore its own overhead cover tap by tap.
+priv fn curb_taxi_body(mut out:[u32],v:StripCurbTaxi,s:StripCurbTaxiPose,light:i32,p:RoadPoint,hotel:bool) {
+    let cx=std.f64.round(16.0*p.x).to_i32()
+    let cy=std.f64.round(16.0*p.y).to_i32()
+    let x=cx/16-5
+    let y=cy/16-5
+    let origin=(1280*y+x).to_u64()
+    let saved=[0u32;121]
+    for j in 0u64..11 {
+        for i in 0u64..11 {saved[11*j+i]=out[origin+1280*j+i]}
+    }
+    fleet_body(mut out,cx,cy,std.f64.round(16.0*p.dx).to_i32(),
+        std.f64.round(16.0*p.dy).to_i32(),v.paint,light,s.brake,s.fade,false,v.car)
+    for j in 0u64..11 {
+        for i in 0u64..11 {
+            let a=x+i.to_i32()
+            let b=y+j.to_i32()
+            if (if hotel {bellagio_cover(a,b)} else {park_taxi_cover(a,b)}) {out[origin+1280*j+i]=saved[11*j+i]}
+        }
+    }
+}
+
+fn park_taxi_registered(day:[u32])->bool {
+    // The optional SUN1 repair pass leaves these exact patches intact.
+    let turn=lot_stamp(day,MapBox{left:998,top:797,right:1002,bottom:801})
+    let exit=lot_stamp(day,MapBox{left:987,top:782,right:991,bottom:786})
+    (turn==5549602288094796362 && exit==13908173468700900398) ||
+        (turn==2588231519454688796 && exit==4188179758004911223)
+}
+
+fn strip_curb_taxi(mut out:[u32],mut cache:StripCurbTaxiCache,day:[u32],now:i64,t:VegasTime,pan:Pan) {
+    if pan.road_backdrop || out.len()!=1280*832 {return}
+    bellagio_plate(mut out,mut cache.bellagio,day,now,t,pan)
+    if !south_overlap(pan,976,772,1027,806) {return}
+    let v=strip_curb_taxi_at(mut cache,now)
+    let s=strip_curb_taxi_pose(v,now)
+    if s.fade>0 && park_taxi_registered(day) {park_taxi_ink(mut out,v,s,t.daylight)}
+}

@@ -1,5 +1,12 @@
 # South Point
 
+[Watch the breakfast arrival and departure](DAYLIFE.md#breakfast-at-south-point)
+at camera `6429 4735`. At UTC ms `1798470694000` the car enters the
+north aisle. Its driver and companion share bay 2, walk to the doors and
+leave the vehicle in the stall until they return. The departure clip
+starts at `1798473630000`. The visit is simulated using the restaurant's
+published hours.
+
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798425312360,6400,4736"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/showroom.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/showroom.gif?v=75324cd" alt="A car turns off the driveway into a parking space by the illuminated South Point showroom." width="680"></picture></a>
 
 [Watch a car park](https://xberenguer.github.io/mini-world-blood/#view=1798425312360,6400,4736) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/showroom-view.webp?v=75324cd) · Dec 27, 2026 · 6:35 PM
@@ -371,3 +378,5 @@ Next steps include verifying later showroom listings, checking subsequent
 pool reopening notices and extending the bus route along the boulevard.
 
 </details>
+
+[Parking, worker shifts and overnight café trips](RESORTPARKING.md) include replay times and the limits of the published counts.

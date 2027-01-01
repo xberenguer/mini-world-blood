@@ -1,0 +1,212 @@
+namespace projector
+
+// The clock is the cache key, never the camera or the order of draws.
+// A small roster uses its own household range outside the local road
+// register. The same lookup drives the work visit and the later outing.
+const RANCH_FAMILY:i32=3001001
+const RIO_ROUTINE:i32=41
+
+@derive(Copy,Eq)
+enum StripPurpose {Shift,Counter,Collect,Meal,Shop}
+
+@derive(Copy,Eq)
+struct StripVisit {
+    trip:HouseholdTrip,party:RioParty,reason:StripPurpose,hold:i32
+}
+
+struct StripDiary {
+    day:i32= -1,origin:i64=0,cut:i32=0
+    requests:i32=0,closed:i32=0,blocked:i32=0
+    riders:Vec<StripCommute>=Vec.with_capacity<StripCommute>(0)
+    ranch:Vec<RanchVisit>=Vec.with_capacity<RanchVisit>(0)
+    employee:PointEmployee=PointEmployee{}
+    grocery:GroceryVisit=GroceryVisit{}
+    hughes:HughesVisit=HughesVisit{}
+    paris:ParisVisit=ParisVisit{}
+    visits:Vec<StripVisit>=Vec.with_capacity<StripVisit>(0)
+}
+
+fn life_day(now:i64,t:VegasTime)->i32 {
+    ((now+t.offset.to_i64()*60000)/86400000).to_i32()
+}
+
+// Resolve noon, where the Pacific UTC offset is unambiguous, then
+// measure the daytime calls relative to it. The first 03:00 of a DST
+// day and all later hours remain on the same elapsed-time axis.
+fn life_origin(day:HomeDay)->i64 {
+    home_leave(day,HomePlan{week:127,depart:43200})-43200000
+}
+
+fn strip_family(slot:i32)->Household {
+    for i in 0i32..12 {
+        let h=household(RANCH_FAMILY+slot*12+i)
+        if h.cars>0 {return h}
+    }
+    Household{}
+}
+
+fn strip_walk_span(bay:i32)->i32 {if bay<6 {61700} else {147000}}
+
+fn strip_on_foot(p:RioParty)->i32 {
+    strip_walk_span(p.bay)+3400+(p.people-1)*walk_gap().to_i32()
+}
+
+priv fn strip_overlap(a:i32,b:i32,c:i32,d:i32)->bool {a<d && c<b}
+
+// The private aisle is narrow. Reserve both movements, the space
+// between them and both walks. Yield to an earlier booking instead
+// of advancing through it or reassigning a car in mid-manoeuvre.
+fn strip_conflict(a:RioParty,b:RioParty)->bool {
+    if a.release+31000<=b.arrive || b.release+31000<=a.arrive {return false}
+    if a.bay==b.bay {return true}
+    for x in [(a.arrive,a.park+4000),(a.leave,a.release+31000)] {
+        if strip_overlap(x.0,x.1,b.arrive,b.park+4000) ||
+                strip_overlap(x.0,x.1,b.leave,b.release+31000) {return true}
+    }
+    if (a.bay<6)!=(b.bay<6) {return false}
+    let sa=strip_on_foot(a)+5000
+    let sb=strip_on_foot(b)+5000
+    for x in [a.walk_in,a.walk_out] {
+        for y in [b.walk_in,b.walk_out] {
+            if strip_overlap(x,x+sa,y,y+sb) {return true}
+        }
+    }
+    false
+}
+
+priv fn strip_seat(seed:i32,bay:i32,entry:i32,stay:i32,party:i32)->RioParty {
+    let station=rio_station(bay)
+    let park=entry+(37+station-4)*620+8000
+    let walk=park+18000+seed%23000
+    let p=RioParty{bay:bay,people:party,arrive:entry,park:park,walk_in:walk}
+    let span=strip_on_foot(p)
+    p.walk_out=walk+span+stay
+    p.leave=p.walk_out+span+18000+seed/5%32000
+    // Engine on, reverse, settle at the exit and wait for a gap.
+    p.release=p.leave+9000+station*620+1800+2700+seed/17%9800
+    p
+}
+
+priv fn strip_book(mut b:StripDiary,mut plan:HouseholdPlan,reason:StripPurpose,
+        want:i32,stay:i32,size:i32,seed:i32)->bool {
+    b.requests+=1
+    let h=plan.h
+    let commute=(if h.id==HOUSEHOLD_BASE+RANCH_FAMILY*16 {23i32} else {9+auto_seed(h.home.to_i64(),802)%20})*60000
+    let count=std.num.min(size,h.members)
+    // Waiting happens before the visible approach. All later clocks
+    // move with the driver. Never shorten the visit to force an exit.
+    let within=false
+    for turn in 0i32..12 {
+        let bay=(seed+turn%4*7)%20
+        let hold=(turn/4)*91500
+        let p=strip_seat(seed,bay,want+hold,stay,count)
+        let end=p.release+31000
+        if end>b.cut || (reason==.Meal && p.walk_out>14*3600000) ||
+                ((reason==.Counter || reason==.Collect) && p.walk_out>17*3600000) {
+            continue
+        }
+        within=true
+        let busy=false
+        for old in b.visits {
+            if strip_conflict(p,old.party) {busy=true;break}
+        }
+        if busy {continue}
+        let r=HouseholdRequest{place:RIO_ROUTINE,companions:(1i32<<count)-2,
+            leave:b.origin+(want-commute).to_i64(),arrive:b.origin+p.park.to_i64(),
+            exit:b.origin+p.leave.to_i64(),back:b.origin+(end+commute).to_i64()}
+        let booking=household_book(mut plan,r)
+        if booking.mode!=.Drive {break}
+        p.tag=booking.person
+        p.paint=life_paint(booking.car)
+        b.visits.push(StripVisit{trip:booking,party:p,reason:reason,hold:hold})
+        return true
+    }
+    if within {b.blocked+=1} else {b.closed+=1}
+    false
+}
+
+// These are estimates, not employee records, traffic counts, reservations
+// or a claim that a particular business allocates these bays. Special
+// events continue to own the same surface during their dated windows.
+fn strip_plan(mut b:StripDiary,id:i32) {
+    if b.day==id {return}
+    b.visits.truncate(0)
+    b.ranch.truncate(0)
+    b.riders.truncate(0)
+    b.day=id
+    b.requests=0
+    b.closed=0
+    b.blocked=0
+    b.employee=PointEmployee{}
+    b.grocery=GroceryVisit{}
+    b.hughes=HughesVisit{}
+    b.paris=ParisVisit{}
+    let civil=home_date(id)
+    b.origin=life_origin(civil)
+    let date=vegas_date(b.origin+43200000)
+    let seed=id.to_i64()
+    let bill=b.origin+20*3600000
+    let show=rio_event(bill,vegas_date(bill))
+    b.cut=if show.duration>0 {(show.start-b.origin).to_i32()-91*60000} else {22*3600000}
+    if id<vegas_january(2026)+359 {return}
+    let weekend=(civil.week&65)!=0
+    let off=weekend || holiday(date)
+    // Opening and daytime shifts. The first driver lives in the
+    // Silverado sample. Other households have their own days off.
+    for i in 0i32..6 {
+        let h=strip_family(i)
+        let week=[62i32,103,115,121,61,79]
+        if h.cars==0 || (civil.week&week[i.to_u64()])==0 || auto_seed(seed,7010+i)%24==0 {continue}
+        let plan=household_plan(h)
+        let v=auto_seed(seed,7030+i)
+        let arrival=(352+i*39+v%22)*60000+v%60000
+        let hours=if i==0 {430i32} else {372+auto_seed(h.id.to_i64(),7039)%87}
+        let _=strip_book(mut b,mut plan,.Shift,arrival,(hours+auto_seed(seed,7040+i)%49)*60000,1,v)
+    }
+    // Weekday parcel and print errands at the business centre. Only
+    // an accepted drop-off can lead to a collection by the same driver.
+    if !off {
+        for i in 6i32..9 {
+            let h=strip_family(i)
+            if h.cars==0 || auto_seed(seed,7050+i)%5==0 {continue}
+            let plan=household_plan(h)
+            let v=auto_seed(seed,7060+i)
+            let arrival=(541+(i-6)*51)*60000+v*2
+            if !strip_book(mut b,mut plan,.Counter,arrival,(8+v%18)*60000,1,v) {continue}
+            if v%4==0 {continue}
+            let prior=b.visits[b.visits.len()-1]
+            let left=(prior.trip.request.back-b.origin).to_i32()
+            let next=left+(121+auto_seed(seed,7070+i)%104)*60000
+            let _=strip_book(mut b,mut plan,.Collect,next,(6+v%14)*60000,1,auto_seed(seed,7080+i))
+        }
+    }
+    // Give different households morning, lunch and later shopping
+    // windows. The roster is stable. Visit dates, times, companions
+    // and length vary independently. Quiet slots stay empty.
+    for i in 9i32..77 {
+        let meal=i<33
+        let odds=if meal {if off {52i32} else {38}} else if off {39} else {31}
+        if auto_seed(seed,7100+i)%100>=odds {continue}
+        let h=strip_family(i)
+        if h.cars==0 {continue}
+        let plan=household_plan(h)
+        let row=auto_seed(seed,7200+i)
+        let start=if meal {420+14*(i-9)} else {472+17*(i-33)}
+        let arrival=start*60000+auto_seed(seed,7300+i)
+        let dwell=if meal {32+row%44} else {8+row%31}
+        let size=if row/100%10<4 {1i32} else {2+row/1000%2}
+        let _=strip_book(mut b,mut plan,if meal {.Meal} else {.Shop},arrival,dwell*60000,size,row)
+    }
+    b.grocery=grocery_plan(b,date)
+    b.hughes=hughes_lunch(b)
+    b.paris=paris_checkout(b)
+    ranch_plan(mut b,off)
+    b.employee=employee_day(b)
+    strip_commutes(mut b,off)
+}
+
+fn strip_active_day(mut b:StripDiary,now:i64,t:VegasTime)->bool {
+    if t.hour<5 || t.hour>=22 || t.year<2026 {return false}
+    strip_plan(mut b,life_day(now,t))
+    now<b.origin+b.cut.to_i64()
+}

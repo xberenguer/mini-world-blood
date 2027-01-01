@@ -1,0 +1,214 @@
+namespace projector
+
+test "South Point breakfast keeps the pair and car through a delay, meal, return and second trip" {
+    let mon=1798470694000i64
+    let wed=1798643270000i64
+    let m=point_meal(vegas_date(mon))
+    let w=point_meal(vegas_date(wed))
+    assert m.trip.mode==.Drive && m.trip.request.place==HOUSEHOLD_SOUTH_POINT
+    assert m.trip.car==49049080 && m.trip.car==w.trip.car && m.paint==w.paint
+    assert m.trip.person==w.trip.person && m.trip.home==w.trip.home
+    assert m.companion==w.companion && m.companion==household_person(household_owner(m.trip.car),1)
+    assert !m.brunch && !w.brunch && m.trip.request.companions==2
+    let r=m.trip.request
+    assert r.arrive==mon && r.exit==1798473730000
+    assert w.trip.request.arrive==wed && w.trip.request.exit==1798645766000
+    let h=household_owner(m.trip.car)
+    assert h==household(3000031) && h.home==m.trip.home && h.members>=2
+    let trips=[m.trip,w.trip]
+    for instant in [r.exit,r.back,r.arrive,r.leave-1,r.leave,r.back-1,wed,mon] {
+        let here=instant==r.back || instant==r.leave-1
+        let at=household_at(h,trips,instant)
+        assert ((at.people&3)==3)==here && household_car_home(h,trips,0,instant)==here
+    }
+    // Same departure. Seven extra inbound slots push the reverse
+    // and return home later without shortening the time at breakfast.
+    let t=vegas_date(mon)
+    let before=point_meal_plan(t,home_date(vegas_january(2026)+361),0)
+    let a=before.trip.request
+    assert before.trip.car==m.trip.car && a.leave==r.leave
+    assert r.arrive-a.arrive==315000 && r.exit-a.exit==315000 && r.back-a.back==315000
+    assert point_meal(vegas_date(mon+86400000))==PointMeal{}
+    assert point_meal(vegas_date(mon))==m
+}
+
+test "South Point Garden Buffet days use Pacific hours, quiet gaps and independent event parking" {
+    let days=0i32
+    let paints=0i32
+    let transitions=0i32
+    for d in vegas_january(2026)+357..vegas_january(2029) {
+        let day=home_date(d)
+        let t=vegas_date(day.midnight)
+        let meal=point_meal(t)
+        assert point_meal(vegas_date(day.midnight+20*3600000))==meal
+        if meal.trip.car==0 {continue}
+        days+=1
+        assert meal.paint==life_paint(meal.trip.car)
+        paints=paints|(1i32<<(meal.paint%20))
+        if day.change!=0 {transitions+=1}
+        let r=meal.trip.request
+        let arrive=vegas_date(r.arrive)
+        let leave=vegas_date(r.exit)
+        let visit=meal.visit
+        assert point_meal(arrive)==meal && point_meal(leave)==meal
+        assert arrive.hour*3600+arrive.minute*60+arrive.second==visit.arrive
+        assert leave.hour*3600+leave.minute*60+leave.second==visit.leave
+        assert arrive.hour>=(if meal.brunch {8i32} else {7})
+        assert leave.hour<(if meal.brunch {12i32} else {10})
+        assert visit.leave-visit.arrive>30*60 && visit.leave-visit.arrive<82*60
+        let shifted=day.change!=0 && t.offset!=arrive.offset
+        assert shifted==(day.change!=0)
+        let at=visit.arrive
+        while at<=visit.leave+40 {
+            t.hour=at/3600
+            t.minute=at/60%60
+            t.second=at%60
+            assert point_park(2,point_visit(t,2),at*1000).amount==0
+            at+=60
+        }
+    }
+    // Only a subset of the hundred households has a car and suitable
+    // breakfast hours. Test their actual assignments above. The full
+    // road palette is covered separately by the ambient parking test.
+    let families=0i32
+    for i in 0i32..20 {families+=(paints>>i)&1}
+    assert days>400 && days<630 && families>=18 && transitions>=2
+    assert point_meal(vegas_date(1798099199999))==PointMeal{}
+    for now in [1798129236000i64,1798391043000,1798736059000,1798823811000] {
+        let meal=point_meal(vegas_date(now))
+        assert meal.brunch && meal.trip.request.arrive==now
+    }
+    // The matinee and first game don't appear in these early queries.
+    let eve=vegas_date(1798704000000)
+    let mon=vegas_date(1798444800000)
+    assert point_visit(eve,2)==PointVisit{} && point_visit(mon,0)==PointVisit{}
+    assert !point_meal_clear(eve,PointVisit{arrive:44100,leave:47700})
+    assert !point_meal_clear(mon,PointVisit{arrive:38700,leave:41750})
+    assert point_meal_clear(mon,PointVisit{arrive:38700,leave:41100})
+    // The edge of the *next* game can fall inside a later aisle slot.
+    assert !point_meal_clear(mon,PointVisit{arrive:53000,leave:56100})
+    assert point_visit_during(eve,2,45289,45289)==PointVisit{}
+    assert point_visit_during(eve,2,45289,45290).arrive==45290
+    assert point_visit_during(eve,2,52729,52750).leave==52690
+    assert point_visit_during(eve,2,52730,52750)==PointVisit{}
+}
+
+test "South Point meal visit shares both marked crossings and yields to the scheduled coach" {
+    let problem=point_meal(vegas_date(1803139941000))
+    let wait=problem.trip.request.arrive+68600
+    let held=point_meal_state(problem,wait,true)
+    assert problem.trip.request.arrive==1803139941000 && rtc117_call(wait).due==1803140040000
+    assert held.walking && held.age==27500 && !held.exiting
+    assert point_meal_state(problem,wait+1000,true).age==held.age
+    assert point_meal_state(problem,wait,false).age==32000
+    let conflicts=0i32
+    let closest=999.0
+    for d in vegas_january(2026)+357..vegas_january(2027)+233 {
+        let meal=point_meal(vegas_date(home_date(d).midnight))
+        if meal.trip.car==0 {continue}
+        let r=meal.trip.request
+        for exit in [false,true] {
+            let start=if exit {r.exit-10200} else {r.arrive+36600}
+            let sign=if exit { -1i64} else {1}
+            let call=rtc117_call(start+sign*40000)
+            let bus=rtc117_run(call)
+            let delayed=rtc117_wait(start,0,exit,POINT_MEAL_WALK)>0
+            if delayed {conflicts+=1}
+            // Sample all crossing alignments, whether a coach is due or not.
+            for j in 0i64..=960 {
+                let now=start+sign*j*100
+                let a=point_meal_state(meal,now,call.due!=0)
+                if !a.walking {continue}
+                assert !a.moving && a.exiting==exit
+                let car=point_valet((now%45000).to_i32())
+                let pos=terminal_position(bus,now)
+                for member in 0i32..2 {
+                    let m=point_pair_distance(a.age,member,POINT_MEAL_WALK)
+                    if m<= -POINT_MEAL_WALK || m>=53.6 {continue}
+                    let q=point_walk(2,m)
+                    let ahead=point_walk(2,m+0.8)
+                    let side=if member==0 { -0.52f64} else {0.52}
+                    let u=q.x+side*(ahead.y-q.y)
+                    let v=q.y-side*(ahead.x-q.x)
+                    if std.f64.abs(car.v-v)<4.5 {assert std.f64.abs(car.u-u)>4.0}
+                    if pos.power>0 {
+                        let coach=rtc117_bus(pos.at)
+                        let x=u-coach.u
+                        let y=v-coach.v
+                        let l=std.f64.clamp(x*coach.x+y*coach.y,-6.0,6.0)
+                        let dx=x-l*coach.x
+                        let dy=y-l*coach.y
+                        closest=std.f64.min(closest,dx*dx+dy*dy)
+                    }
+                }
+            }
+        }
+    }
+    assert conflicts>0 && closest>2.9*2.9 && closest<8.0*8.0
+}
+
+test "South Point breakfast keeps parking and both walks in the final ASCII through pan and rewind" {
+    let .Some(site)=point_model(0x176f9b437a4162c8u64) else {assert false;return}
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let fits=Vec.filled(4096,0u64)
+    let saved=Vec.filled(90*98,0u32)
+    // Hold daylight constant and silence the ambient stalls. Leave
+    // the real parking pass, its roof mask and the final cell fit on.
+    let sky=sky_bands(65536)
+    let flow=PointFlow{lot:0,deck:0,enter:0,leave:0,valet:0}
+    let a=1798470694000i64
+    let z=1798473730000i64
+    let shots=[(a+300000,6400i32,4736i32),(a+23000,6400,4736),(a+90000,6400,4736),
+        (a+90000,6401,4735),(z-64000,6400,4736),(z+9000,6400,4736),
+        (z+15500,6401,4736),(z+26000,6400,4735),(z+40000,6400,4736),
+        (a-1,6400,4736),(a+300000,5124,4736),(a+86400000,6400,4736),
+        (1798643570000,6400,4736),(a+300000,6400,4736)]
+    for i in 0u64..shots.len() {
+        let (now,x,y)=shots[i]
+        site.rtc117=i!=2
+        let p=valley_pan(x,y)
+        let t=vegas_date(now)
+        let active=(now>=a && now<z+40000) || now==1798643570000
+        let walking=now==a+90000 || now==z-64000
+        let moving=now==a+23000 || now==z+9000 || now==z+26000
+        let state=point_meal_state(point_meal(t),now,site.rtc117)
+        assert state.moving==moving && state.walking==walking
+        assert (state.car.amount>0)==active
+        if walking {assert state.exiting==(now==z-64000)}
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        point_parking_rows(mut pix,mut keys,mut tiles,site,p,t,flow,sky,now)
+        assert (tiles!=0)==active
+        for j in 0u64..saved.len() {
+            let u=7630+j.to_i32()%90-p.x
+            let v=5442+j.to_i32()/90-p.y
+            if u>=2560 || pix[(v*2560+u).to_u64()]==0 {continue}
+            assert point_mask(site,p.x+u,p.y+v)==.Open
+            let col=u/5
+            let row=(v+1)/7
+            assert keys[(row*512+col).to_u64()]==0 && damaged(keys,(row/17*16+col/32).to_u64())
+        }
+        if i==0 {ascii_finish(mut pix,keys)} else {ascii_repaint(mut pix,keys,mut fits)}
+        assert ascii_frame(pix)
+        let car=false
+        let pair=false
+        let changed=false
+        for j in 0u64..saved.len() {
+            let u=7630+j.to_i32()%90-p.x
+            let v=5442+j.to_i32()/90-p.y
+            if u>=2560 {continue}
+            let k=(v*2560+u).to_u64()
+            if i==0 {saved[j]=pix[k]}
+            if v+p.y<5500 {
+                if saved[j]!=pix[k] {changed=true}
+                if pix[k]!=0 {car=true}
+            } else if pix[k]!=0 {pair=true}
+            pix[k]=0
+        }
+        assert car==active && pair==walking
+        if x==6400 && y==4736 {assert changed==(!active || moving)}
+    }
+    for c in pix {assert c==0}
+}

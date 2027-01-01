@@ -1,0 +1,231 @@
+namespace projector
+
+// Garden Buffet, South Point. The operator publishes meal hours, not
+// diners or traffic. The optional Antimony connection uses this same
+// ledger, vehicle and pair. See docs/SOUTHPOINT.md.
+const HOUSEHOLD_SOUTH_POINT:i32=3
+const POINT_MEAL_BAY:i32=2
+const POINT_MEAL_WALK:f64=58.2
+
+@derive(Copy,Eq)
+struct PointMeal {
+    trip:HouseholdTrip=HouseholdTrip{},visit:PointVisit=PointVisit{}
+    paint:i32=0,companion:i32=0,brunch:bool=false,wait:MealWait=MealWait{}
+}
+
+// A game or holiday visit may be absent at the instant of a query.
+// Protect the whole stay, including both maneuvers, then check the
+// three-minute gap around each movement on the shared aisle and zebra.
+priv fn point_meal_clear(t:VegasTime,visit:PointVisit)->bool {
+    let reserved=point_visit_during(t,POINT_MEAL_BAY,visit.arrive,visit.leave+39)
+    if reserved.arrive!=0 && reserved.arrive<visit.leave+40 && reserved.leave+40>visit.arrive {return false}
+    for at in [visit.arrive,visit.leave] {
+        for bay in 0i32..3 {
+            let other=point_visit_during(t,bay,at-180,at+180)
+            if other.arrive==0 {continue}
+            if std.i32.abs(other.arrive-at)<=180 || std.i32.abs(other.leave-at)<=180 {return false}
+        }
+    }
+    true
+}
+
+// Reserve one recurring pair from an independent synthetic cohort.
+// A missing passenger or car leaves the space quiet. The regular
+// breakfast / brunch pattern after the dated menus is an estimate.
+priv fn point_meal_plan(t:VegasTime,day:HomeDay,late:i32)->PointMeal {
+    let d=day.id.to_i64()
+    let h=household(3000000+auto_seed(d,6111)%100)
+    if h.members<2 || h.cars==0 {return PointMeal{}}
+    let date=t.year*10000+t.month*100+t.day
+    let special=date==20261224 || date==20261225 || date==20261231 || date==20270101
+    let brunch=special || (day.week&65)!=0
+    let open=if brunch {8*3600i32} else {7*3600}
+    let choice=auto_seed(d,6112)
+    // Align both walks with a gap in the 45 s valet cycle, including
+    // a possible nine-second wait for a Route 117 coach. A late inbound
+    // leg moves the entire visit and the return, preserving the meal.
+    let slot=choice%(if brunch {130i32} else {92})
+    let first=open+slot*45+18+choice/1000%4
+    let stay=auto_seed(d,6114)
+    let span=(if brunch {60+stay%48} else {43+stay%34})*45+21
+    let start=first+late*45
+    let visit=PointVisit{arrive:start,leave:start+span,wait_at:27500}
+    if !point_meal_clear(t,visit) {return PointMeal{}}
+    let arrive=home_leave(day,HomePlan{week:127,depart:start})
+    let exit=arrive+span.to_i64()*1000
+    let wait=meal_wait(arrive,exit)
+    let drive=meal_duration(wait,false).to_i64()
+    let plan=household_plan(h)
+    let trip=household_book(mut plan,HouseholdRequest{companions:2,place:HOUSEHOLD_SOUTH_POINT,
+        leave:arrive-drive-late.to_i64()*45000,arrive:arrive,exit:exit,
+        back:exit+35000+meal_duration(wait,true).to_i64()})
+    if trip.mode!=.Drive {return PointMeal{}}
+    // The household car keeps its street finish through the stay.
+    PointMeal{trip:trip,visit:visit,paint:life_paint(trip.car),
+        companion:household_person(h,1),brunch:brunch,wait:wait}
+}
+
+fn point_meal(t:VegasTime)->PointMeal {
+    if t.year<2026 || t.month<1 || t.month>12 || t.day<1 || t.year*10000+t.month*100+t.day<20261224 {
+        return PointMeal{}
+    }
+    let jan=vegas_january(t.year)
+    let feb=vegas_january(t.year+1)-jan-337
+    let lengths=[31i32,feb,31,30,31,30,31,31,30,31,30,31]
+    let m=(t.month-1).to_u64()
+    if t.day>lengths[m] {return PointMeal{}}
+    let d=jan+t.day-1
+    for n in lengths[..m] {d+=n}
+    point_meal_plan(t,home_date(d),auto_seed(d.to_i64(),6113)%9)
+}
+
+@derive(Copy)
+struct PointMealState {
+    car:PointCar=PointCar{},moving:bool=false,walking:bool=false,exiting:bool=false
+    age:i32= -1,d:f64=0.0,lamps:bool=false,road:bool=false,brake:i32=0,travel:i32=0
+}
+
+// The vehicle remains parked during both walks and the unseen meal.
+// Keep the brief standstill between reversing and pulling away. Walking
+// indicates the outdoor path, before building masks and ASCII fitting.
+fn point_meal_state(meal:PointMeal,now:i64,registered:bool)->PointMealState {
+    let r=meal.trip.request
+    if meal.trip.car==0 || now<r.arrive || now>=r.exit+40000 {return PointMealState{}}
+    let ms=meal.visit.arrive*1000+(now-r.arrive).to_i32()
+    let car=point_park(POINT_MEAL_BAY,meal.visit,ms)
+    let out=now-r.exit
+    let moving=now<r.arrive+29000 || (out>0 && out<15000) || out>16000
+    let (age,exit)=point_pair_clock(meal.visit,POINT_MEAL_WALK,ms,now,registered)
+    let d=point_pair_distance(age,0,POINT_MEAL_WALK)
+    let walk=age>0 && point_pair_distance(age,1,POINT_MEAL_WALK)<53.6
+    PointMealState{car:car,moving:moving && car.amount>0,exiting:exit,walking:walk,age:age,d:d,
+        lamps:now<r.arrive+29000 || out>=0}
+}
+
+priv fn point_meal_clothes(meal:PointMeal)->[i32;2] {
+    let driver=auto_seed(meal.trip.person.to_i64(),6117)%8
+    let guest=auto_seed(meal.companion.to_i64(),6117)%8
+    if guest==driver {guest=(guest+1)%8}
+    [driver,guest]
+}
+
+// Project both shoulders within a 1.8 m width. The old centerline-only
+// car put black contact patches over its own roof as it turned. Draw the
+// contacts first, then the paint and glazing, then just the two lamps.
+@derive(Copy)
+struct PointMealTap {p:MapPin=MapPin{},color:u32=0,power:i32=0}
+
+priv fn point_meal_taps(state:PointMealState,paint:i32,sky:SkyBands)->[PointMealTap;22] {
+    let q=state.car
+    let finish=point_paint(paint,sky)
+    // Use a cool sky reflection on medium and light paint. At grazing
+    // angles the broad strip of glass must not become the same warm
+    // brown as the pavement underneath the car.
+    let bright=lamp_fade(luma(finish)-42,33)
+    let glass=twilight(0xd2ebff,0x0b1020,bright.to_u32())
+    let taps=[PointMealTap{};22]
+    let lamps=meal_lamp_scale(state,paint,sky)
+    for j in -2i32..=2 {
+        let u=q.u+q.x*POINT_CAR_STEP*j.to_f64()
+        let v=q.v+q.y*POINT_CAR_STEP*j.to_f64()
+        let k=(j+2).to_u64()
+        let end=std.i32.abs(j)==2
+        taps[k]=PointMealTap{p:point_pin(u,v,0.0),color:0x111322,power:q.amount*(512-bright)/768}
+        for side in [ -1i32,0,1] {
+            let d=0.68*side.to_f64()
+            let h=if end {1.04f64} else if side==0 {1.45} else {1.23}
+            // Both front and rear glass reflect the sky. The centre
+            // roof, bonnet and boot retain the vehicle's enamel.
+            let color=if std.i32.abs(j)==1 {glass} else {finish}
+            taps[5+3*k+(side+1).to_u64()]=PointMealTap{
+                p:point_pin(u-q.y*d,v+q.x*d,h),color:color,power:q.amount}
+        }
+        if state.lamps && end {
+            taps[20+k/4]=PointMealTap{p:point_pin(u,v,0.75),color:if j==2 {0xffedb5u32} else {0xfd4027},
+                power:(q.amount*(if j==2 {lamps.0} else {lamps.1})+128)/256}
+        }
+    }
+    taps
+}
+
+// At 1x most of a car fits inside a single five-by-seven character.
+// Fitting isolated pixels twice used to erase it at the joins. Keep
+// a quarter of each sample at its projected location for the silhouette
+// and integrate the rest over the printable cell it actually struck.
+// The car and the close pair each span at most three columns and two rows.
+@derive(Copy)
+struct PointMealCell {x:i32=0,y:i32=0,a:i32=0,r:i32=0,g:i32=0,b:i32=0}
+
+priv fn point_meal_sample(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,p:Pan,
+        receiver:HomeReceiver,bits:[u8],mut cells:[PointMealCell],mut count:u64,q:MapPin,color:u32,power:i32) {
+    if power<=0 {return}
+    let x=std.f64.floor(q.x).to_i32()
+    let y=std.f64.floor(q.y).to_i32()
+    let u=std.f64.round((q.x-x.to_f64())*256.0).to_i32()
+    let v=std.f64.round((q.y-y.to_f64())*256.0).to_i32()
+    for j in 0i32..2 {
+        for i in 0i32..2 {
+            let sx=x+i-p.x
+            let sy=y+j-p.y
+            if sx<0 || sx>=2560 || sy<0 || sy>=1664 || !meal_open(site,receiver,bits,x+i,y+j) {continue}
+            let w=(if i==0 {256-u} else {u})*(if j==0 {256-v} else {v})
+            let a=(w*power+32768)/65536
+            if a==0 {continue}
+            let col=sx/5
+            let row=(sy+1)/7
+            let k=0u64
+            while k<count && (cells[k].x!=col || cells[k].y!=row) {k+=1}
+            if k>=cells.len() {continue}
+            if k==count {cells[k]=PointMealCell{x:col,y:row};count+=1}
+            cells[k].a+=a
+            cells[k].r+=a*(color>>16).to_i32()
+            cells[k].g+=a*((color>>8)&255).to_i32()
+            cells[k].b+=a*(color&255).to_i32()
+            if a>=4 {hotel_dot(mut pix,mut keys,mut tiles,sx,sy,color,std.num.min(96,a/4).to_u32())}
+        }
+    }
+}
+
+priv fn point_meal_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,p:Pan,
+        t:VegasTime,sky:SkyBands,now:i64) {
+    if p.road_backdrop || t.hour<7 || t.hour>=12 {return}
+    let meal=point_meal(t)
+    let state=point_meal_state(meal,now,site.rtc117)
+    point_meal_paint(mut pix,mut keys,mut tiles,site,p,meal,state,sky,HomeReceiver{},[])
+}
+
+priv fn point_meal_paint(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,p:Pan,
+        meal:PointMeal,state:PointMealState,sky:SkyBands,receiver:HomeReceiver,bits:[u8]) {
+    if state.car.amount==0 {return}
+    let cells=[PointMealCell{};16]
+    let count=0u64
+    for tap in point_meal_taps(state,meal.paint,sky) {
+        point_meal_sample(mut pix,mut keys,mut tiles,site,p,receiver,bits,mut cells,mut count,
+            tap.p,tap.color,tap.power)
+    }
+    if state.walking {
+        let clothes=point_meal_clothes(meal)
+        for i in 0i32..2 {
+            let (d,side,power)=point_pair_step(state.age,i,POINT_MEAL_WALK)
+            if power<=0 {continue}
+            let q=point_walk_place(2,d,side)
+            point_meal_sample(mut pix,mut keys,mut tiles,site,p,receiver,bits,mut cells,mut count,
+                point_pin(q.x,q.y,0.0),0x121128,power/3)
+            // Match the ink area of a small printable pedestrian.
+            point_meal_sample(mut pix,mut keys,mut tiles,site,p,receiver,bits,mut cells,mut count,
+                point_pin(q.x,q.y,1.64),point_walk_color(clothes[i.to_u64()]),power*6)
+        }
+    }
+    for cell in cells[..count] {
+        let alpha=std.num.min(144,(cell.a*3+70)/140).to_u32()
+        if alpha==0 {continue}
+        let color=((cell.r/cell.a)<<16|(cell.g/cell.a)<<8|(cell.b/cell.a)).to_u32()
+        for y in std.num.max(0,cell.y*7-1)..std.num.min(1664,cell.y*7+6) {
+            for x in cell.x*5..cell.x*5+5 {
+                if meal_open(site,receiver,bits,x+p.x,y+p.y) {
+                    hotel_dot(mut pix,mut keys,mut tiles,x,y,color,alpha)
+                }
+            }
+        }
+    }
+}
