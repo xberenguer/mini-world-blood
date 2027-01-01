@@ -1,0 +1,113 @@
+namespace projector
+
+test "Park MGM taxi holds its actual county reservation across boarding and a rewind" {
+    let cache=StripCurbTaxiCache{}
+    let noon=1798833740625i64
+    let first=strip_curb_taxi_at(mut cache,noon)
+    assert first.fare.service==561 && first.fare.pickup==noon && first.fare.depart==1798833811625
+    let late=1798862451227i64
+    let second=strip_curb_taxi_at(mut cache,late)
+    assert second.fare.service==2824 && second.fare.pickup==late && second.fare.depart==1798862563227
+    for v in [second,first] {
+        let f=v.fare
+        let inventory=county_other(COUNTY_ACCESS+f.service)
+        assert inventory.work==.Taxi && inventory.key==v.car
+        let model=fleet_model(v.car,v.paint)
+        assert model.trim==.Taxi && model.kind==.Sedan
+        for at in [v.release-1,f.depart,f.depart-1,f.pickup,f.pickup-1,v.enter] {
+            assert strip_curb_taxi_at(mut cache,at)==v
+            let s=strip_curb_taxi_pose(v,at)
+            let a=taxi_activity(at,f.service)
+            assert a.driver==f.driver && a.shift==f.shift && a.trip==f.trip && a.phase==s.phase
+            if s.phase==.Pickup {assert s.metres==110.0 && s.brake==256 && s.fade==256}
+        }
+        assert strip_curb_taxi_pose(v,v.release).phase==.Invalid
+        assert strip_curb_taxi_pose(v,v.enter-1).phase==.Invalid
+    }
+    assert strip_curb_taxi_at(mut cache,1798780000000).car==0
+    assert strip_curb_taxi_at(mut cache,noon)==first
+}
+
+test "Park MGM taxi keeps one complete pickup or a quiet five minutes across both clock changes" {
+    let cache=StripCurbTaxiCache{}
+    for day in [1805011200000i64,1825570800000] {
+        let count=0i32
+        let until=taxi_clock(day).bands[24].at
+        assert until-day==if day==1805011200000 {82800000i64} else {90000000i64}
+        let at=day
+        let last=0i64
+        while at<until {
+            let v=strip_curb_taxi_at(mut cache,at)
+            assert strip_curb_taxi_at(mut cache,at+299999)==v
+            if v.car>0 {
+                assert v.enter>=at && v.enter>=last && v.release<=at+300000
+                assert v.enter>=v.fare.begin && v.release<=v.fare.drop
+                assert v.fare.depart-v.fare.pickup>=60000 && v.fare.depart-v.fare.pickup<=120000
+                last=v.release
+                count+=1
+            }
+            at+=300000
+        }
+        assert count>0 && count<200
+    }
+}
+
+test "Park MGM taxi clears the footbridge before braking to board" {
+    let cache=StripCurbTaxiCache{}
+    let v=strip_curb_taxi_at(mut cache,1798833740625)
+    let crossing=park_taxi_point(100.245)
+    assert std.f64.abs(crossing.x-998.322)<0.01 && std.f64.abs(crossing.y-791.626)<0.01
+    assert park_taxi_cover(998,792) && !park_taxi_cover(996,790)
+    let last=0.0f64
+    let deck=0i32
+    for j in 0i64..900 {
+        let at=if j<500 {v.enter+j*100} else {v.fare.depart+(j-500)*100}
+        let s=strip_curb_taxi_pose(v,at)
+        assert s.metres>=last && s.metres-last<0.24
+        let p=park_taxi_point(s.metres)
+        assert std.f64.abs(p.dx*p.dx+p.dy*p.dy-1.0)<0.000001
+        assert p.x>981.0 && p.x<1022.0 && p.y>777.0 && p.y<801.0
+        if std.f64.abs(s.metres-100.245)<1.0 {
+            assert park_taxi_cover(std.f64.round(p.x).to_i32(),std.f64.round(p.y).to_i32())
+            deck+=1
+        }
+        last=s.metres
+    }
+    assert deck>=8 && last>200.1
+}
+
+test "Park MGM taxi keeps lamps off the deck and survives the final ASCII projection" {
+    let cache=StripCurbTaxiCache{}
+    let v=strip_curb_taxi_at(mut cache,1798833740625)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    for light in [0i32,256] {
+        let ground=if light==0 {0x12121cu32} else {0x423e51u32}
+        let src=Vec.filled(1280*832,ground)
+        let _=project(mut pix,src,mut keys,mut tiles)
+        let clean=[0i32;140]
+        // Store four 5 × 7 cells around the stop before any paint.
+        let top=(225u64*7-1)*2560+398*5
+        for j in 0u64..140 {clean[j]=luma(pix[top+j/10*2560+j%10])}
+        let p=strip_curb_taxi_pose(v,v.fare.pickup-5801)
+        park_taxi_ink(mut src,v,p,light)
+        for y in 786u64..798 {
+            for x in 992u64..1005 {
+                if park_taxi_cover(x.to_i32(),y.to_i32()) {assert src[1280*y+x]==ground}
+                src[1280*y+x]=ground
+            }
+        }
+        park_taxi_ink(mut src,v,strip_curb_taxi_pose(v,v.fare.pickup),light)
+        let changed=project(mut pix,src,mut keys,mut tiles)
+        assert changed>=2 && changed<=20 && ascii_frame(pix)
+        // A changed key alone could mean an imperceptible single pixel.
+        let contrast=[0i32;4]
+        for j in 0u64..140 {
+            contrast[j/70*2+j%10/5]+=std.i32.abs(luma(pix[top+j/10*2560+j%10])-clean[j])
+        }
+        let visible=0i32
+        for c in contrast {if c>=6*35 {visible+=1}}
+        assert visible>=2
+    }
+}

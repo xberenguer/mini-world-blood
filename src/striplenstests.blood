@@ -1,0 +1,68 @@
+namespace projector
+
+test "Strip lens bilinear edges lose only the part outside the frame" {
+    let pix=Vec.filled(1280*832,0u32)
+    strip_sample(mut pix,-1.0,15.0,0xffffff,256)
+    strip_sample(mut pix,785.5,832.0,0xffffff,256)
+    strip_sample(mut pix,1279.0,831.0,0xffffff,0)
+    for c in pix {assert c==0}
+    strip_sample(mut pix,-0.5,-0.5,0xffffff,256)
+    strip_sample(mut pix,1279.75,831.0,0xffffff,256)
+    assert pix[0]==0x404040 && pix[pix.len()-1]==0x404040
+    for i in 1u64..pix.len()-1 {assert pix[i]==0}
+    // A half-coverage point moving through a sample boundary transfers,
+    // rather than duplicating, its opacity on the two sides.
+    for i in 0i32..=32 {
+        let at=(1280*(10+i)+300).to_u64()
+        strip_sample(mut pix,300.0+i.to_f64()/32.0,10.0+i.to_f64(),0xffffff,128)
+        let total=(pix[at]&255)+(pix[at+1]&255)
+        assert total>=127 && total<=129
+    }
+}
+
+test "Strip lens keeps a fixed world position through every regular zoom including valley fit" {
+    for n in [128i32,160,192,224,256,320,384,512,640,768,1024,1280,1536,2048,2560,3072,REGION_FIT] {
+        let x=region_origin(39,RIDGE_LEFT,RIDGE_RIGHT,1280,n)
+        let y=region_origin(25,RIDGE_TOP,RIDGE_BOTTOM,832,n)
+        let q=StripLens{x:x,y:y,n:n}
+        let at=strip_screen(q,843.61,490.71)
+        let a=(at.x+0.5)*n.to_f64()+x.to_f64()
+        let b=(at.y+0.5)*n.to_f64()+y.to_f64()
+        assert std.f64.abs(a/128.0+VALLEY_TILE_LEFT.to_f64()-0.5-843.61)<0.051
+        assert std.f64.abs(b/128.0+VALLEY_TILE_TOP.to_f64()-0.5-490.71)<0.051
+        let west=strip_screen(StripLens{x:x+n,y:y,n:n},843.61,490.71)
+        assert west.x==at.x-1.0 && west.y==at.y
+    }
+}
+
+test "Strip lens scheduled passenger leaves a printable stroke and never stains the next frame" {
+    let city=Vec.filled(1280*832,0x8f9187u32)
+    let pix=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let _=project(mut pix,city,mut prev,mut tiles)
+    clear_damage(mut prev)
+    tiles=0
+    let stop=curb202_stop(false,true)
+    let rider=strip_alight(2200,Pan{},stop,49082129)
+    rider.shade=guest_jacket(49082129,256)
+    let x=(rider.x/256/5).to_u64()
+    let y=(rider.y/256/7).to_u64()
+    let top=(y*7-1)*2560+x*5
+    let base=[0u32;35]
+    for i in 0u64..35 {base[i]=pix[top+2560*(i/5)+i%5]}
+    strip_passenger(mut pix,mut prev,mut tiles,rider,2200,256)
+    ascii_finish(mut pix,prev)
+    assert tiles!=0 && ascii_frame(pix)
+    let mask=0u64
+    for i in 0u64..35 {
+        if pix[top+2560*(i/5)+i%5]!=pix[top] {mask=mask|(1u64<<i)}
+    }
+    assert mask==glyph(105)
+    assert project(mut pix,city,mut prev,mut tiles)==1
+    for i in 0u64..35 {assert pix[top+2560*(i/5)+i%5]==base[i]}
+    clear_damage(mut prev)
+    tiles=0
+    strip_passenger(mut pix,mut prev,mut tiles,strip_alight(5000,Pan{},stop,49082129),5000,256)
+    assert tiles==0
+}

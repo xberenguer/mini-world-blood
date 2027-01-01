@@ -1,0 +1,201 @@
+namespace projector
+
+// Silverado Ranch, OSM Nevada 2026-12-26, © OpenStreetMap contributors,
+// ODbL 1.0. The selected branch, right-hand lane fits, curb, parking
+// space, speeds and waits are estimates. No private street or signal.
+// Coordinates follow harmony_origin(). A RoadPoint is on the ground
+// grid. A walking MapPin includes the half-sample centre offset.
+@derive(Copy)
+struct RanchRoute {
+    p:RoadPoint=RoadPoint{x:0.0,y:0.0,dx:1.0,dy:0.0}
+    brake:i32=0,fade:i32=0,reverse:bool=false,parked:bool=false
+}
+
+fn ranch_duration(back:bool,delay:i32)->i32 {
+    let run=if back {226700i32} else {196200}
+    run+std.num.clamp(delay,0,12000)
+}
+
+priv fn ranch_yield(back:bool)->i32 {if back {54800} else {148500}}
+
+priv fn ranch_direction(e:f64,n:f64,u:f64,v:f64)->RoadPoint {
+    let q=site_point(harmony_origin(),e,n,0.0)
+    let x=0.277079*u-0.267761*v
+    let y= -0.186376*u-0.195327*v
+    let inv=1.0/std.f64.sqrt(x*x+y*y)
+    RoadPoint{x:(q.x-0.5)*0.5,y:(q.y-0.5)*0.5,dx:x*inv,dy:y*inv}
+}
+
+fn ranch_parked()->RoadPoint {ranch_direction(20.0,75.0,-1.0,0.0)}
+
+// Tenths of a second, east and north in dm, then tangents in dm/s.
+// A repeated position with zero tangents books a wait on that approach.
+// Antimony 1083812171, Spelter 1083812169, Pyle 14323625, Gilespie
+// 226130107 and 1374790236. Leave the two gates on Wellspring alone.
+priv fn ranch_to_park()->[(i32,i32,i32,i32,i32);37] {
+    [(0,-2250,-4154,0,0), (20,-2220,-4154,30,0),
+        (50,-2090,-4140,50,0), (76,-1980,-4140,30,0),
+        (111,-1916,-4204,0,-30), (157,-1915,-4450,0,-75),
+        (235,-1913,-5035,0,-73), (273,-1913,-5274,0,-55),
+        (310,-1913,-5480,0,-55), (344,-1913,-5568,0,0),
+        (362,-1913,-5568,0,0), (404,-1913,-5655,0,-40),
+        (448,-1808,-5759,40,0), (504,-1379,-5756,116,1),
+        (664,450,-5742,114,6), (726,785,-5728,0,0),
+        (745,785,-5728,0,0), (788,865,-5722,38,4),
+        (825,956,-5632,1,41), (874,963,-5219,2,113),
+        (999,984,-3800,2,110), (1054,990,-3210,2,105),
+        (1184,1011,-1820,2,109), (1272,1030,-880,2,106),
+        (1368,1044,144,2,100), (1426,1051,556,0,35),
+        // One-way entry 639812359. Yield short of crossing 13593872727.
+        (1469,969,638,-20,0), (1485,953,638,0,0),
+        (1495,953,638,0,0), (1540,843,638,-41,0),
+        // North around aisle 639812357 to the west row in lot 428980007.
+        (1560,765,640,-37,0), (1590,713,695,0,29),
+        (1650,716,890,0,34), (1723,567,1041,-34,0),
+        (1779,370,1041,-34,0), (1848,249,884,0,-30),
+        (1902,249,799,0,0)]
+}
+
+// Continue south around the same aisle. Use 428980036 to reach the
+// one-way exit 428980042. Its crossing is node 13593872726. After
+// Gilespie and Pyle, return to the identical side of Antimony via
+// Spelter, Peltre 1083812173 and Bismuth 1083812172.
+priv fn ranch_to_home()->[(i32,i32,i32,i32,i32);39] {
+    [(72,249,799,0,0), (122,249,699,0,-40),
+        (222,248,303,0,-34), (292,375,166,33,0),
+        (362,620,162,31,0), (407,706,235,0,30),
+        (471,711,450,0,30), (512,790,525,30,0),
+        (548,847,525,0,0), (563,847,525,0,0),
+        (605,938,525,36,0), (639,1011,447,0,-34),
+        (691,1005,73,-1,-109), (821,983,-1330,-2,-105),
+        (960,965,-2800,-2,-108), (1050,948,-3780,-2,-109),
+        (1190,928,-5320,-4,-108), (1245,921,-5610,0,0),
+        (1260,921,-5610,0,0), (1281,921,-5633,0,-22),
+        (1325,869,-5680,-25,-1), (1389,414,-5706,-110,-2),
+        (1561,-1422,-5720,-105,0), (1615,-1812,-5724,-34,0),
+        (1645,-1879,-5657,0,33), (1710,-1880,-5347,0,53),
+        (1750,-1880,-5240,0,0), (1763,-1880,-5240,0,0),
+        (1778,-1880,-5230,0,13), (1837,-1930,-5183,-23,0),
+        (1940,-2558,-5178,-34,0), (1972,-2618,-5117,0,31),
+        (2020,-2611,-4865,2,72), (2090,-2597,-4387,2,62),
+        (2140,-2591,-4203,0,28), (2176,-2527,-4139,30,0),
+        (2216,-2365,-4140,46,0), (2247,-2268,-4154,19,0),
+        (2267,-2250,-4154,0,0)]
+}
+
+// Cubic Hermite in physical units. Return position, speed and
+// acceleration along one axis. Both sides share the same velocity.
+priv fn ranch_axis(a:i32,b:i32,u:i32,v:i32,s:f64,f:f64)->(f64,f64,f64) {
+    let d=(b-a).to_f64()
+    let m=s*u.to_f64()
+    let c=3.0*d-2.0*m-s*v.to_f64()
+    let k=m+s*v.to_f64()-2.0*d
+    ((a.to_f64()+f*(m+f*(c+f*k)))*0.1,
+        (m+f*(2.0*c+3.0*f*k))*0.1/s,(2.0*c+6.0*f*k)*0.1/(s*s))
+}
+
+priv fn ranch_drive(q:[(i32,i32,i32,i32,i32)],age:i32)->RanchRoute {
+    let i=0u64
+    let j=q.len()-1
+    while j>i+1 {
+        let k=(i+j)/2
+        if age<q[k].0*100 {j=k} else {i=k}
+    }
+    let a=q[i]
+    let b=q[j]
+    let ms=(b.0-a.0)*100
+    let f=(age-a.0*100).to_f64()/ms.to_f64()
+    let s=ms.to_f64()*0.001
+    let e=ranch_axis(a.1,b.1,a.3,b.3,s,f)
+    let n=ranch_axis(a.2,b.2,a.4,b.4,s,f)
+    let speed=std.f64.sqrt(e.1*e.1+n.1*n.1)
+    let u=e.1
+    let v=n.1
+    let brake=0i32
+    if speed<0.00001 {
+        // A stopped car retains its approach heading. All six holds
+        // are on cardinal tangents. Neither zero length nor a later
+        // turn can make the car pivot while waiting.
+        let prev=if a.1==b.1 && a.2==b.2 {q[i-1]} else {a}
+        let x=b.1-prev.1
+        let y=b.2-prev.2
+        u=if std.i32.abs(x)>std.i32.abs(y) {x.to_f64()} else {0.0}
+        v=if u==0.0 {y.to_f64()} else {0.0}
+        brake=256
+    } else {
+        let decel= -(e.1*e.2+n.1*n.2)/speed
+        brake=lamp_fade(((decel-0.25)*1000.0).to_i32(),650)
+    }
+    RanchRoute{p:ranch_direction(e.0,n.0,u,v),brake:brake,fade:256}
+}
+
+// Use one eased 4.9 m arc, including the same facing in reverse. Hold
+// on the brake for a gear change before continuing south. Only the
+// public curb is modeled at home. The parked car has no running lights.
+fn ranch_route(back:bool,age:i32,delay:i32)->RanchRoute {
+    let span=ranch_duration(back,delay)
+    if age<0 || age>span {return RanchRoute{}}
+    if age==0 || age==span {
+        let p=if back==(age==0) {ranch_parked()} else {ranch_direction(-225.0,-415.4,1.0,0.0)}
+        return RanchRoute{p:p,fade:256,parked:true}
+    }
+    let wait=ranch_yield(back)
+    let t=age-std.num.clamp(age-wait,0,std.num.clamp(delay,0,12000))
+    if (back && t<7200) || (!back && t>=190200) {
+        let elapsed=if back {std.num.min(6000,t)} else {t-190200}
+        let f=(if back {6000-elapsed} else {elapsed}).to_f64()/6000.0
+        let angle=std.f64.TAU*0.25*f*f*(3.0-2.0*f)
+        let x=std.f64.cos(angle)
+        let y=std.f64.sin(angle)
+        let p=ranch_direction(20.0+4.9*x,79.9-4.9*y,-y,-x)
+        return RanchRoute{p:p,fade:256,reverse:back && t<6000,brake:lamp_fade(elapsed-3000,1800)}
+    }
+    if back {ranch_drive(ranch_to_home(),t)} else {ranch_drive(ranch_to_park(),t)}
+}
+
+// Walking times are estimates at 1.27 m/s. The lot-side footway
+// 355755719 reaches 355755709 and the registered community forecourt
+// to the north, or 355755721 and 355755711 by the park to the south.
+fn ranch_walk_ms(center:bool)->i32 {if center {93000} else {74000}}
+
+fn ranch_walk(center:bool,f:f64)->MapPin {
+    let a=std.f64.clamp(f,0.0,1.0)
+    let split=63.075/118.086
+    let xy=if !center {
+        traced_walk([20.0f64,75.0, 15.8,75.0, 14.72,37.68, 14.72,23.65,
+            5.94,22.53, -3.18,20.05, -2.77,6.7, -2.6,0.31],a)
+    } else if a<split {
+        traced_walk([20.0f64,75.0, 15.8,75.0, 16.33,93.44, 20.3,104.45, 29.84,110.27,
+            29.63,113.27, 23.84,115.25, 20.06,120.78, 19.42,122.38],a/split)
+    } else {
+        traced_walk([19.42f64,122.38, 20.84,126.34, 18.29,133.2, 12.27,136.78,
+            7.53,142.99, 3.56,147.09, -2.4,148.8, -8.5,147.8, -17.0,141.5],(a-split)/(1.0-split))
+    }
+    site_point(harmony_origin(),xy.0,xy.1,0.0)
+}
+
+// Unmarked crossing 1482335416 between sidewalks 1482335415 and
+// 1364301489. These are other park users, never the party in the car.
+// Only a booking with extra wait has a walker. At 1.23 m/s the walker
+// reaches the lane after 32.238 s northbound or 19.175 s southbound.
+// Wait through the crossing and the driver's normal reaction time.
+priv fn ranch_cross_ms(back:bool,age:i32,delay:i32)->i32 {
+    if delay<=0 || age<0 || age>ranch_duration(back,delay) {return -1}
+    let passage=ranch_yield(back)+std.num.min(delay,12000)-2000
+    age-passage+(if back {19175i32} else {32238})
+}
+
+fn ranch_cross_power(back:bool,age:i32,delay:i32)->i32 {
+    let ms=ranch_cross_ms(back,age,delay)
+    lamp_fade(std.num.min(ms,42000-ms),4000)
+}
+
+fn ranch_crossing(back:bool,age:i32,delay:i32)->Option<MapPin> {
+    let ms=ranch_cross_ms(back,age,delay)
+    if ms<0 || ms>=42000 {return .None}
+    let elapsed=if back {42000-ms} else {ms}
+    let xy=traced_walk([91.24f64,24.77, 91.49,44.2, 90.23,46.4, 91.12,48.4,
+        91.21,52.28, 91.46,63.84, 91.54,67.27, 90.14,69.6, 92.08,75.11],
+        elapsed.to_f64()/42000.0)
+    .Some(site_point(harmony_origin(),xy.0,xy.1,0.0))
+}

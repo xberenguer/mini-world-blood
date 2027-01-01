@@ -1,0 +1,125 @@
+namespace projector
+
+// RTC's dated 202 owns the buses. A few of the existing boarding
+// samples now have a destination, a stay and a return. Keep the service
+// day as well as the trip, since a GTFS template can recur. Never replay
+// the Dec 27 – Jan 7 call sheet on a different date.
+const STRIP_RIDE:i32=45
+
+@derive(Copy,Eq)
+struct FlamingoRide {
+    template:i32=0,service:i64=0,board:i64=0,alight:i64=0
+}
+@derive(Copy,Eq)
+struct StripCommute {
+    trip:HouseholdTrip=HouseholdTrip{},outward:FlamingoRide=FlamingoRide{},inward:FlamingoRide=FlamingoRide{}
+}
+
+fn strip_boarder(depart:i64,west:bool)->bool {
+    auto_seed(depart/1000,curb202_stop(west,west).seed)%3!=0
+}
+
+priv fn strip_connection(b:StripDiary,start:i64,west:bool)->FlamingoRide {
+    // Strip timepoints are whole minutes. Search only at plan creation,
+    // using the same trip filters as the live curb, including NYE.
+    let first=(start/60000)*60000
+    for i in 0i64..61 {
+        let clock=first+i*60000
+        let at=strip202_departure(clock,west)
+        if at==0 || at!=clock {continue}
+        let run=rtc202_strip_leg(at,west)
+        let side=if west {run.begin} else {run.end}
+        if run.trip==0 || rtc202_leg(side,west)!=run || curb202_age(side,west)!=0 {continue}
+        let board=if west {at} else {side}
+        let alight=if west {side} else {at}
+        if board<start || alight>=b.origin+22*3600000 || !strip_boarder(board,west) {continue}
+        let used=false
+        for other in b.riders {
+            if board==other.outward.board || board==other.inward.board {used=true;break}
+        }
+        if !used {return FlamingoRide{template:run.trip,service:run.service_start,board:board,alight:alight}}
+    }
+    FlamingoRide{}
+}
+
+fn strip_commutes(mut b:StripDiary,off:bool) {
+    if b.origin<1798358400000 || b.origin>=1799395200000 {return}
+    let id=b.day.to_i64()
+    // Two different shift starts, three errands and a later meal.
+    // Missing or suppressed legs leave the whole pair unscheduled.
+    for slot in 0i32..6 {
+        let v=auto_seed(id,7610+slot)
+        if v%10<(if slot<2 && off {6i32} else {2}) {continue}
+        let h=household(3002100+slot)
+        let start=b.origin+(345+slot*137+v%41).to_i64()*60000
+        let a=strip_connection(b,start,false)
+        if a.template==0 {continue}
+        let stay=(if slot<2 {380i32} else {45})+auto_seed(id,7620+slot)%90
+        let z=strip_connection(b,a.alight+stay.to_i64()*60000,true)
+        if z.template==0 {continue}
+        let plan=household_plan(h)
+        let trip=household_book(mut plan,HouseholdRequest{drive:false,place:STRIP_RIDE,
+            leave:a.board-9000,arrive:a.alight,exit:z.board-9000,back:z.alight+5000})
+        if trip.mode==.Other {b.riders.push(StripCommute{trip:trip,outward:a,inward:z})}
+    }
+}
+
+// Reuse an existing boarding sample at 996 or 958. At 957 and 950
+// this is instead a passenger leaving through the back door. The other
+// person at the front of that coach is still free to board.
+fn strip_fare(b:StripDiary,depart:i64,west:bool,strip:bool)->i32 {
+    for guest in b.riders {
+        let ride=if west {guest.inward} else {guest.outward}
+        let when=if west==strip {ride.board} else {ride.alight}
+        if depart==when {return guest.trip.person}
+    }
+    0
+}
+
+fn strip_alight(age:i32,pan:Pan,stop:Curb202,tag:i32)->TerminalRider {
+    if tag==0 || age<= -5000 || age>=5000 {return TerminalRider{}}
+    // Dot 8 is the rear door, 5 m behind the front boarding sample.
+    // Step clear on the curb side and angle back towards the shelter.
+    let door=curb202_point(-4.75,stop)
+    let gate=curb202_point(0.25,stop)
+    let u=stop.shelter.x-gate.x
+    let v=stop.shelter.y-gate.y
+    let distance=std.f64.sqrt(25.0+stop.walk*stop.walk)
+    let f=std.f64.min(1.0,(age+5000).to_f64()*0.00122/distance)
+    let side=1.4/stop.walk*(1.0-f)
+    let target=MapPin{x:stop.shelter.x-door.x,y:stop.shelter.y-door.y}
+    let power=std.num.min(lamp_fade(age+5000,650),lamp_fade(5000-age,950))
+    let scene=TerminalScene{}
+    terminal_person(mut scene,pan,MapPin{x:door.x+u*side,y:door.y+v*side},target,f,tag,power)
+    scene.people[0]
+}
+
+// Gate wider strokes on the same call, pavement, door and power as
+// the full-size coach. No always-on icons, signs or enlarged vehicles.
+fn strip_coach_small(mut out:[u32],q:StripLens,pos:TerminalPosition,stop:Curb202,light:i32) {
+    let roof=twilight(0xe3e1d9,0x413d49,light.to_u32())
+    let edge=twilight(0xb66a35,0x251727,light.to_u32())
+    let f=128.0/q.n.to_f64()
+    let power=std.f64.round(pos.power.to_f64()*std.f64.sqrt(f)).to_i32()
+    for j in -6i32..=6 {
+        let p=curb202_point(pos.at+j.to_f64(),stop)
+        let at=strip_screen(q,p.x,p.y)
+        strip_sample(mut out,at.x,at.y+0.32*f,edge,power/2)
+        strip_sample(mut out,at.x,at.y-0.69*f,roof,power*3/4)
+    }
+}
+
+fn strip_passenger_small(mut out:[u32],q:StripLens,r:TerminalRider,light:i32) {
+    if r.power==0 {return}
+    strip_silhouette(mut out,q,(r.x.to_f64()-128.0)/512.0,(r.y.to_f64()-128.0)/512.0,r.shade,light,r.power)
+}
+
+// The aggregate platform dots are lost in a pale coach at a one-cell
+// stop. Use the same single-character walk as other Strip visitors for
+// the connected rider only. Coordinates already include the exact pan.
+fn strip_passenger(mut pix:[u32],mut keys:[u64],mut tiles:u64,r:TerminalRider,age:i32,light:i32) {
+    if r.power<=0 {return}
+    let step=if (age+9000)/515%2==0 {1i32} else {-1}
+    person_glyph(mut pix,mut keys,mut tiles,r.x.to_f64()/256.0-1.0,r.y.to_f64()/256.0-3.0,
+        step,r.shade,r.power*248/256,light)
+}

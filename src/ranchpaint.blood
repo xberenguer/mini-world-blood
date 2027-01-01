@@ -1,0 +1,295 @@
+namespace projector
+
+// The two sites have registered structures painted over the city survey.
+// Fold only their nearby occupied samples into the usual 16x16 receiver.
+// A half-step pan still checks both neighbors of a wall.
+priv fn ranch_structures(mut m:HomeReceiver,map:South,t:VegasTime) {
+    let .Some(v)=map.valley else {return}
+    let x=2*m.left
+    let y=2*m.top
+    if x<POINT_X+POINT_W && x+32>POINT_X && y<POINT_Y+POINT_H && y+32>POINT_Y &&
+            v.point is .Some(hotel) && hotel.mask.len()==(POINT_W*POINT_H).to_u64() {
+        for j in 0i32..16 {
+            for i in 0i32..16 {
+                let u=x+2*i
+                let w=y+2*j
+                if point_mask(hotel,u,w)!=.Open || point_mask(hotel,u+1,w)!=.Open ||
+                        point_mask(hotel,u,w+1)!=.Open || point_mask(hotel,u+1,w+1)!=.Open {
+                    m.rows[j.to_u64()]|=1u16<<i.to_u16()
+                }
+            }
+        }
+    }
+    if x>=8080 || x+32<=8006 || y>=5194 || y+32<=5136 || !ranch_dedicated(t) {return}
+    let .Some(center)=v.center else {return}
+    // The resolved surfaces are sorted by world row.
+    let a=0u64
+    let b=center.finish.len()
+    while a<b {
+        let i=(a+b)/2
+        if center.finish[i].y<y {a=i+1} else {b=i}
+    }
+    for i in a..center.finish.len() {
+        let wall=center.finish[i]
+        if wall.y>=y+32 {break}
+        if wall.x>=x && wall.x<x+32 {
+            m.rows[((wall.y-y)/2).to_u64()]|=1u16<<((wall.x-x)/2).to_u16()
+        }
+    }
+}
+
+priv fn ranch_receiver(map:South,p:RoadPoint,t:VegasTime,n:i32)->HomeReceiver {
+    let m=home_receiver(p,false)
+    let size=if city_housing_ready(map) {city_span_length(map.houses.len())} else {0u64}
+    if (n!=128 || !home_east(mut m,map.east,size)) && size!=0 {
+        // Even at a merged lamp distance, the upper surfaces and feet
+        // each retain their own source point within these 16 samples.
+        home_spans(mut m,map.houses[..size],40,std.num.min(575,n))
+    }
+    ranch_structures(mut m,map,t)
+    m
+}
+
+priv fn ranch_vehicle(q:RanchRoute,ticket:i32,paint:i32)->SouthCar {
+    SouthCar{ticket:ticket.to_i64(),paint:paint,body:.Personal,
+        parked:q.parked,reverse:q.reverse,brake:std.num.clamp(q.brake,0,256)}
+}
+
+// Match home_city's daylight paint, shadow and damage. A true result is
+// a receipt from the ground pass, before weather, aircraft and ASCII.
+fn ranch_car(mut view:[u32],mut marks:[u64],map:South,pan:Pan,t:VegasTime,level:i32,
+        p:RanchRoute,ticket:i32,paint:i32)->bool {
+    if view.len()!=1280*832 || pan.road_backdrop || p.fade<=0 || paint<0 ||
+            !rim_in_box(p.p,home_bounds(pan)) || home_outer(p.p) {return false}
+    let layer=UrbanPass{receiver:ranch_receiver(map,p.p,t,128)}
+    let shade=durango_shade(t,std.f64.round(100.0*air_sun(t,level).power).to_i32())
+    let seen=city_traffic_mark(mut view,mut marks,map,pan,p.p,ranch_vehicle(p,ticket,paint),t.daylight,
+        shade,std.num.min(256,p.fade),[],mut layer)
+    if seen {
+        layer.left=(pan.x-RIDGE_LEFT)*64
+        layer.top=(pan.y-RIDGE_TOP)*64
+        layer.n=128
+        layer.lens=motor_lens(128,(level+128)/256,t,WideClip{})
+        ranch_enamel(mut view,layer,map,p,paint)
+    }
+    seen
+}
+
+priv fn ranch_setup(mut ink:UrbanPass,map:South,x:i32,y:i32,n:i32,t:VegasTime,level:i32,p:RoadPoint)->bool {
+    if n<128 || n>REGION_FIT || p.under || home_outer(p) {return false}
+    let u=wide_axis(p.x,VALLEY_TILE_LEFT,x,n)
+    let v=wide_axis(p.y,VALLEY_TILE_TOP,y,n)
+    if u< -1536 || u>1286*256 || v< -1536 || v>838*256 {return false}
+    ink.left=x
+    ink.top=y
+    ink.n=n
+    ink.lens=motor_lens(n,level,t,WideClip{})
+    ink.receiver=ranch_receiver(map,p,t,n)
+    true
+}
+
+// Reuse the caller's home_wide storage. Draw only the suffix added for
+// this vehicle and retain capacity across visits and clock handoffs.
+fn ranch_wide_car(mut field:[u32],mut ink:UrbanPass,map:South,x:i32,y:i32,n:i32,t:VegasTime,level:i32,
+        p:RanchRoute,ticket:i32,paint:i32)->bool {
+    if field.len()!=1280*832 || n<=128 || p.fade<=0 || paint<0 ||
+            !ranch_setup(mut ink,map,x,y,n,t,level,p.p) {return false}
+    let first=ink.taps.len()
+    let dummy=[0u32]
+    let marks=[0u64]
+    let seen=city_traffic_mark(mut dummy,mut marks,map,Pan{},p.p,ranch_vehicle(p,ticket,paint),
+        t.daylight,RoadShade{},std.num.min(256,p.fade),[],mut ink)
+    urban_paint(mut field,ink.taps[first..])
+    ink.taps.truncate(first)
+    if seen {ranch_enamel(mut field,ink,map,p,paint)}
+    seen
+}
+
+// Walking pins use display coordinates with a half-sample center. Both
+// camera paths split each small patch across the same four terrain taps.
+priv fn ranch_ground(p:MapPin)->RoadPoint {
+    RoadPoint{x:(p.x-0.5)*0.5,y:(p.y-0.5)*0.5,dx:1.0,dy:0.0}
+}
+
+// Once several pieces of a car land on the same sample, rounding each
+// shoulder and window to an 8-bit pixel separately makes the whole roof
+// disappear at some pan phases. Composite in order with 12-bit coverage
+// and ten fractional colour bits, resolving once per receiving sample.
+// The largest product is 255*1024*4096, safely below the i32 limit.
+@derive(Copy)
+struct RanchTone {at:u64=0,r:i32=0,g:i32=0,b:i32=0}
+
+// Beyond 320 a car or pair of shoulders spans at most 3x3 samples.
+// Allow a separate 2x2 footprint for the projected shadow.
+struct RanchBlend {tones:[RanchTone;16]=[RanchTone{};16],used:u64=0}
+
+priv fn ranch_layer(mut blend:RanchBlend,field:[u32],k:u64,color:u32,alpha:i32)->bool {
+    if alpha<=0 {return false}
+    let i=0u64
+    while i<blend.used && blend.tones[i].at!=k {i+=1}
+    if i==blend.tones.len() {return false}
+    if i==blend.used {
+        let old=field[k]
+        blend.tones[i]=RanchTone{at:k,r:((old>>16)&255).to_i32()*1024,
+            g:((old>>8)&255).to_i32()*1024,b:(old&255).to_i32()*1024}
+        blend.used+=1
+    }
+    let a=std.num.min(4096,alpha)
+    let s=blend.tones[i]
+    blend.tones[i]=RanchTone{at:k,
+        r:(s.r*(4096-a)+((color>>16)&255).to_i32()*1024*a+2048)/4096,
+        g:(s.g*(4096-a)+((color>>8)&255).to_i32()*1024*a+2048)/4096,
+        b:(s.b*(4096-a)+(color&255).to_i32()*1024*a+2048)/4096}
+    true
+}
+
+priv fn ranch_resolve(mut field:[u32],blend:RanchBlend,body:bool)->bool {
+    if blend.used==0 {return body}
+    let changed=false
+    for s in blend.tones[..blend.used] {
+        let c=(((s.r+512)/1024)<<16|((s.g+512)/1024)<<8|((s.b+512)/1024)).to_u32()
+        if c!=(field[s.at]&0xffffff) {field[s.at]=c;changed=true}
+    }
+    body && changed
+}
+
+// Preserve the native arithmetic through the 320 camera stop.
+priv fn ranch_precision(n:i32)->f64 {if n>320 {16.0} else {1.0}}
+
+priv fn ranch_clear(ink:UrbanPass,bits:[u8],x:i32,y:i32)->bool {
+    city_traffic_open(bits,x,y) && home_open(ink.receiver,[],x,y)
+}
+
+priv fn ranch_dot(mut field:[u32],mut blend:RanchBlend,ink:UrbanPass,bits:[u8],x:f64,y:f64,
+        color:u32,power:i32)->bool {
+    if power<=0 {return false}
+    let u=wide_axis(x,VALLEY_TILE_LEFT,ink.left,ink.n)
+    let v=wide_axis(y,VALLEY_TILE_TOP,ink.top,ink.n)
+    if u<= -256 || v<= -256 || u>=1280*256 || v>=832*256 {return false}
+    let a=(u+256)/256-1
+    let b=(v+256)/256-1
+    let painted=false
+    // A distant sample may contain several properties. Ease from the
+    // tap receiver to the actual emitter as the axles merge at 576.
+    let far=wide_fraction(ink.n,320,576).to_i32()
+    let source=if far!=0 && ranch_clear(ink,bits,std.f64.round(2.0*x).to_i32(),
+        std.f64.round(2.0*y).to_i32()) {far} else {0i32}
+    for j in std.num.max(0,b)..std.num.min(832,b+2) {
+        let row=power*(256-std.i32.abs(v-256*j))
+        for i in std.num.max(0,a)..std.num.min(1280,a+2) {
+            let alpha=(row*(256-std.i32.abs(u-256*i))+32768)/65536
+            if alpha<=0 {continue}
+            let visible=source
+            if far<256 && ranch_clear(ink,bits,home_axis(VALLEY_TILE_LEFT,ink.left,ink.n,i),
+                    home_axis(VALLEY_TILE_TOP,ink.top,ink.n,j)) {visible+=256-far}
+            if visible==0 {continue}
+            let k=(1280*j+i).to_u64()
+            if ink.n>320 {
+                if ranch_layer(mut blend,field,k,color,(alpha*visible+128)/256) {painted=true}
+                continue
+            }
+            let c=twilight(color,field[k],alpha.to_u32())
+            if c!=(field[k]&0xffffff) {field[k]=c;painted=true}
+        }
+    }
+    painted
+}
+
+// A distant body is averaged twice, first into the survey pixels and
+// then into 5x7 cells. Ease the second loss of contrast on materials
+// only. For z = n/128 this is 1/(1 + 0.16*(z*z-1)), continuous at 1x
+// and strictly decreasing to less than one percent at full-city scale.
+priv fn ranch_material(lens:MotorLens)->f64 {
+    lens.area/(0.16+0.84*lens.area)
+}
+
+// Beyond the ordinary stops, recover a little of the contrast lost
+// when one survey sample is fitted into a larger character. The added
+// term follows projected length, falls to zero with distance and never
+// widens the footprint. The two lamp ends retain their true area law.
+priv fn ranch_pigment(lens:MotorLens)->f64 {
+    let m=ranch_material(lens)
+    if lens.n<=320 {return m}
+    let u=std.f64.min(1.0,(lens.n-320).to_f64()/960.0)
+    std.f64.sqrt(m*m+2.25*lens.area*u*u*(3.0-2.0*u))
+}
+
+// A sunlit roof sits about half a ground sample above the chassis.
+// Preserve the original paint, lamp ends and daylight shadow. The
+// projected roof and shaded sill stay within the original lane width.
+priv fn ranch_enamel(mut field:[u32],ink:UrbanPass,map:South,q:RanchRoute,paint:i32) {
+    let .Some(sun)=map.solar.data else {return}
+    if sun.len()!=SOLAR_BASE {return}
+    let sunlit=lamp_fade(ink.lens.day-48,160)
+    let gain=std.f64.round((sunlit*std.num.clamp(q.fade,0,256)).to_f64()*
+        ranch_pigment(ink.lens)*ranch_precision(ink.n)/256.0).to_i32()
+    if gain<=0 {return}
+    let p=q.p
+    let body=car_roof(paint,ink.lens.level)
+    let bright=lamp_fade(luma(body)-76,95)
+    let glass=twilight(0xe3eff7,0x14182b,bright.to_u32())
+    let enamel=twilight(glass,body,96)
+    let blend=RanchBlend{}
+    for i in -1i32..=1 {
+        let a=0.54*i.to_f64()
+        let x=p.x+a*p.dx
+        let y=p.y+a*p.dy
+        let _=ranch_dot(mut field,mut blend,ink,sun[33..],x,y+0.24,body,gain/3)
+        let _=ranch_dot(mut field,mut blend,ink,sun[33..],x,y-0.48,if i==1 {glass} else {enamel},gain)
+    }
+    let _=ranch_resolve(mut field,blend,true)
+}
+
+// No glowing sprites. The same daylight clothes, walking cadence and
+// short cast shadow get progressively less coverage with distance.
+priv fn ranch_steps(mut field:[u32],ink:UrbanPass,bits:[u8],p:RoadPoint,tag:i32,age:i32,power:i32)->bool {
+    let gain=std.f64.round(std.num.clamp(power,0,256).to_f64()*
+        ranch_pigment(ink.lens)*ranch_precision(ink.n)).to_i32()
+    if gain<=0 {return false}
+    let light=(32+ink.lens.level*7/8).to_u32()
+    let coat=twilight(point_walk_color(tag),0x1d1f32,light)
+    let face=twilight(0xecc89b,0x251929,light)
+    let step=std.f64.sin(std.f64.TAU*(age%1060).to_f64()/1060.0)
+    // site_point lifts a metre by 0.55 display pixels. Keep the coat at
+    // 1.28 m and the head at South Point's 1.64 m, including in the city.
+    let shoulder=p.y-0.275*(1.28+0.06*step*step)
+    let shade=ink.lens.strength*gain/384
+    let blend=RanchBlend{}
+    if shade>0 {
+        let s=ink.n.to_f64()/32768.0
+        let _=ranch_dot(mut field,mut blend,ink,bits,p.x+ink.lens.shade_x.to_f64()*s,
+            p.y+ink.lens.shade_y.to_f64()*s,0x172032,shade)
+    }
+    let painted=false
+    for side in [ -1.0f64,1.0] {
+        let dx=side*0.10
+        if ranch_dot(mut field,mut blend,ink,bits,p.x+dx*(1.0+0.75*step),p.y,0x192236,gain/3) {painted=true}
+        if ranch_dot(mut field,mut blend,ink,bits,p.x+dx,shoulder+0.54*dx*step,coat,gain) {painted=true}
+    }
+    if ranch_dot(mut field,mut blend,ink,bits,p.x,shoulder-0.275*0.36,face,gain*5/8) {painted=true}
+    ranch_resolve(mut field,blend,painted)
+}
+
+fn ranch_person(mut view:[u32],mut marks:[u64],map:South,pan:Pan,t:VegasTime,level:i32,
+        p:MapPin,tag:i32,age:i32,power:i32)->bool {
+    if view.len()!=1280*832 || pan.road_backdrop || power<=0 {return false}
+    let .Some(sun)=map.solar.data else {return false}
+    if sun.len()!=SOLAR_BASE {return false}
+    let q=ranch_ground(p)
+    let ink=UrbanPass{}
+    if !ranch_setup(mut ink,map,(pan.x-RIDGE_LEFT)*64,(pan.y-RIDGE_TOP)*64,
+            128,t,(level+128)/256,q) {return false}
+    // Include any exposed shadow even when the body is behind a wall.
+    region_mark(mut marks,std.f64.round(q.x-pan.x.to_f64()*0.5).to_i32(),
+        std.f64.round(q.y-pan.y.to_f64()*0.5).to_i32(),6)
+    ranch_steps(mut view,ink,sun[33..],q,tag,age,power)
+}
+
+fn ranch_wide_person(mut field:[u32],mut ink:UrbanPass,map:South,x:i32,y:i32,n:i32,t:VegasTime,level:i32,
+        p:MapPin,tag:i32,age:i32,power:i32)->bool {
+    if field.len()!=1280*832 || n<=128 || power<=0 {return false}
+    let .Some(sun)=map.solar.data else {return false}
+    let q=ranch_ground(p)
+    if sun.len()!=SOLAR_BASE || !ranch_setup(mut ink,map,x,y,n,t,level,q) {return false}
+    ranch_steps(mut field,ink,sun[33..],q,tag,age,power)
+}
