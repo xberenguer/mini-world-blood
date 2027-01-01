@@ -1,0 +1,72 @@
+namespace projector
+
+// Independent channel arithmetic. Round the horizontal pairs before
+// mixing rows, then round again when blending with the existing image.
+priv fn resample_test_mix(a:u32,b:u32,k:u32)->u32 {
+    let out=0u32
+    for shift in [0u32,8,16] {
+        let x=(a>>shift)&255
+        let y=(b>>shift)&255
+        out|=((x*(256-k)+y*k+128)/256)<<shift
+    }
+    out
+}
+
+priv fn resample_test_cut(src:[u32],n:i32,u:TravelCut,v:TravelCut,amount:u32,compact:bool) {
+    let s=travel_step(n)
+    let cols=1280/s
+    let rows=832/s
+    let pitch=if compact {u.b-u.a} else {1280i32}
+    let offset=if compact {pitch*v.a+u.a} else {0i32}
+    let size=(pitch*(if compact {v.b-v.a} else {v.b})).to_u64()
+    let actual=Vec.filled(size+2,0xc34903b7u32)
+    let expected=Vec.filled(size+2,0xc34903b7u32)
+    for j in v.a..v.b {
+        let y=region_tap(v.at+(j-v.a)*n,n,128*s,rows,cols)
+        for i in u.a..u.b {
+            let x=region_tap(u.at+(i-u.a)*n,n,128*s,cols,1)
+            let upper=resample_test_mix(src[y.a+x.a],src[y.a+x.b],x.k.to_u32())
+            let lower=resample_test_mix(src[y.b+x.a],src[y.b+x.b],x.k.to_u32())
+            let c=resample_test_mix(upper,lower,y.k.to_u32())
+            let at=1+(j*pitch+i-offset).to_u64()
+            expected[at]=if amount>=256 {c} else {resample_test_mix(expected[at],c,amount)}
+        }
+    }
+    travel_resample(mut actual[1..size+1],src[..(cols*rows).to_u64()],s,u,v,n,amount,pitch,offset)
+    for i in 0u64..size+2 {assert actual[i]==expected[i]}
+}
+
+test "Travel resample matches every near phase, reused row, cropped edge and fade" {
+    let src=Vec.filled(1280*832,0u32)
+    for i in 0u64..src.len() {
+        src[i]=if i%17==0 {0xffffffffu32} else if i%13==0 {0} else {((i*2654435761)&0xffffffff).to_u32()}
+    }
+    let weights=[0u32,1,127,128,193,255,256,257]
+    for n in [144i32,160,192,224] {
+        for p in 0i32..128 {
+            let u=TravelCut{a:5,b:28+p%8,at:1280+p}
+            let v=TravelCut{a:3,b:12,at:256+(p*37)%128}
+            resample_test_cut(src,n,u,v,weights[p.to_u64()%8],true)
+        }
+        for w in [1i32,2,3,4,5,7,8,9,17,33,1280*128/n] {
+            let u=TravelCut{a:1280-w,b:1280,at: -n/2}
+            let v=TravelCut{a:2,b:9,at: -n/2}
+            resample_test_cut(src,n,u,v,256,false)
+            u.at=1280*128-w*n+n/2-1
+            v.at=832*128-7*n+n/2-1
+            resample_test_cut(src,n,u,v,127,false)
+            resample_test_cut(src,n,u,v,256,true)
+        }
+    }
+}
+
+test "Travel resample leaves intervening zoom levels and reduced pages exact" {
+    let src=Vec.filled(1280*832,0u32)
+    for i in 0u64..src.len() {src[i]=((i*16777619)&0xffffffff).to_u32()}
+    for n in [129i32,143,145,159,161,191,193,223,225,255,256,320,511,512,1024,2048,REGION_FIT] {
+        let u=TravelCut{a:19,b:53,at:1280*128-34*n+43}
+        let v=TravelCut{a:4,b:11,at:832*128-7*n+57}
+        resample_test_cut(src,n,u,v,213,false)
+        resample_test_cut(src,n,u,v,256,true)
+    }
+}

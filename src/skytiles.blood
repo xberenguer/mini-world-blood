@@ -209,22 +209,92 @@ fn travel_blit(mut dst:[u32],raw:[u32],s:i32,u:TravelCut,v:TravelCut,n:i32,amoun
     travel_resample(mut dst,raw,s,u,v,n,amount,1280,0)
 }
 
+// Four adjacent outputs after phase alignment. Load exactly the 5, 6 or
+// 8 input pixels covered by the four pairs, including at the page edge.
+@inline(always)
+@overflow(wrap)
+priv fn travel_horizontal(raw:[u32],i:u64,n:i32,k:simd<u32,4>)->simd<u32,4> {
+    let start=std.simd.u32x4.load_slice(raw,i)
+    if n<=160 {return twilight_four(std.simd.u32x4.load_slice(raw,i+1),start,k)}
+    let a=std.simd.u32x4.to_array(start)
+    if n==192 {
+        let b=std.simd.u32x4.to_array(std.simd.u32x4.load_slice(raw,i+2))
+        return twilight_four(std.simd.u32x4.from_array([a[1],a[2],b[2],b[3]]),
+            std.simd.u32x4.from_array([a[0],a[1],b[1],b[2]]),k)
+    }
+    let b=std.simd.u32x4.to_array(std.simd.u32x4.load_slice(raw,i+4))
+    twilight_four(std.simd.u32x4.from_array([a[1],a[3],b[1],b[3]]),
+        std.simd.u32x4.from_array([a[0],a[2],b[0],b[2]]),k)
+}
+
 @overflow(wrap)
 priv fn travel_resample(mut dst:[u32],raw:[u32],s:i32,u:TravelCut,v:TravelCut,n:i32,amount:u32,
         pitch:i32,offset:i32) {
+    if u.a>=u.b || v.a>=v.b {return}
     let cols=1280/s
     let rows=832/s
     let step=s*128
     let table=[RegionTap{};1280]
     for i in u.a..u.b {table[i.to_u64()]=region_tap(u.at+(i-u.a)*n,n,step,cols,1)}
+    let left=u.a.to_u64()
+    let right=u.b.to_u64()
+    let first=left
+    let stop=left
+    // Interior pairs repeat every 8, 4, 2 or 4 outputs respectively.
+    // Align their left taps to 0123, 0123, 0134 or 0246. Leave clamped
+    // taps, short tails and all other fields on the scalar path.
+    if s==1 && (n==144 || n==160 || n==192 || n==224) {
+        while first<right {
+            let x=table[first]
+            let aligned=if n==224 {x.k>=192} else {x.k<((n-128)*2).to_u64()}
+            if x.a!=0 && aligned {break}
+            first+=1
+        }
+        stop=right
+        while stop>first && table[stop-1].a==table[stop-1].b {stop-=1}
+        stop=first+(stop-first)/4*4
+    }
+    let phase=std.simd.u32x4.splat(0)
+    let origin=0u64
+    if stop>first {
+        origin=table[first].a
+        phase=std.simd.u32x4.from_array([table[first].k.to_u32(),table[first+1].k.to_u32(),
+            table[first+2].k.to_u32(),table[first+3].k.to_u32()])
+    }
+    // At 144 four outputs advance by 4.5 samples, toggling bit 7 of
+    // each weight. The other fields advance by whole samples.
+    let flip=std.simd.u32x4.splat(if n==144 {128u32} else {0})
+    let previous=[0u32;1280]
+    let saved=raw.len()
     for j in v.a..v.b {
         let y=region_tap(v.at+(j-v.a)*n,n,step,rows,cols)
         let at=(pitch*j+u.a-offset).to_u64()
-        for i in u.a.to_u64()..u.b.to_u64() {
-            let x=table[i]
-            let c=region_mix(travel_pair(raw,y.a,x),travel_pair(raw,y.b,x),y.k)
-            let final=if amount>=256 {c} else {region_mix(zoom_pack(dst[at+(i-u.a.to_u64())]),c,amount.to_u64())}
-            dst[at+(i-u.a.to_u64())]=region_rgb(final)
+        let k=phase
+        for g in 0u64..(stop-first)/4 {
+            let i=4*g
+            let x=origin+(g*n.to_u64())/32
+            let out=at+(first-left)+i
+            // Reuse only a fully rounded horizontal result from this call.
+            let top=if saved==y.a {std.simd.u32x4.load_slice(previous,i)}
+                else {travel_horizontal(raw,y.a+x,n,k)}
+            let bottom=travel_horizontal(raw,y.b+x,n,k)
+            std.simd.u32x4.store_slice(bottom,mut previous,i)
+            let rgb=la_four(bottom,top,y.k.to_u32())
+            if amount<256 {rgb=la_four(rgb,std.simd.u32x4.load_slice(dst,out),amount)}
+            std.simd.u32x4.store_slice(rgb,mut dst,out)
+            k=k^flip
+        }
+        saved=y.b
+        for side in 0u64..2 {
+            let a=if side==0 {left} else {stop}
+            let b=if side==0 {first} else {right}
+            for i in a..b {
+                let x=table[i]
+                let c=region_mix(travel_pair(raw,y.a,x),travel_pair(raw,y.b,x),y.k)
+                let out=at+(i-left)
+                let final=if amount>=256 {c} else {region_mix(zoom_pack(dst[out]),c,amount.to_u64())}
+                dst[out]=region_rgb(final)
+            }
         }
     }
 }

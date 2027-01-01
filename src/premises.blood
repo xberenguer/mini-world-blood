@@ -210,6 +210,33 @@ priv fn premises_axis(mut axis:[i32],origin:i32,n:i32,first:i32,last:i32,pitch:i
 // falls away, project each sample with decreasing area and an additional
 // fade as it becomes smaller than a single character. Run exclusively
 // on the clean overview surface at repaint, before activity and lamps.
+// A sunny tile outside the four depth surveys has a single endpoint.
+// Keep the exact sequential blend when several records share a pixel.
+// Skip clipped receivers before reading either material endpoint.
+@overflow(wrap)
+priv fn premises_sunny(mut dst:[u32],b:[u8],begin:u64,end:u64,columns:[i32],rows:[i32],strength:u32) {
+    for i in begin..end {
+        let at=PREMISE_FIRST+12*i
+        let address=std.bytes.load_u32_le(b,at)
+        let x=columns[(address&255).to_u64()]
+        let y=rows[((address>>8)&255).to_u64()]
+        if (x|y)<0 {continue}
+        let a=(((address>>16)&255)*strength+128)>>8
+        if a==0 {continue}
+        let j=(x+y).to_u64()
+        let old=dst[j]
+        let tint=std.bytes.load_u32_le(b,at+4)
+        if address>=0x80000000u32 {
+            // All three channel differences are in [-128,127].
+            if a==1 {continue}
+            let r=premises_channel(old>>16,tint>>16)
+            let g=premises_channel(old>>8,tint>>8)
+            tint=(r<<16)|(g<<8)|premises_channel(old,tint)
+        }
+        dst[j]=premises_mix(old,tint,a)
+    }
+}
+
 fn premises_wide(mut dst:[u32],b:[u8],x:i32,y:i32,n:i32,level:i32,first:i32) {
     premises_wide_lit(mut dst,b,x,y,n,level,first,BasinLight{},[])
 }
@@ -252,6 +279,10 @@ priv fn premises_wide_lit(mut dst:[u32],b:[u8],x:i32,y:i32,n:i32,level:i32,first
             let court=power.len()>=COURT_ORIGINAL && level>0 &&
                 ((ty==44 && (tx==74 || tx==75 || tx==78)) || ((ty==43 || ty==45) && tx==76))
             let field=if rim {durango_shade_field(tx,ty,l,OUTER_MIN_RISE)} else {DurangoField{}}
+            if level==256 && !court && field.depth.len()==0 {
+                premises_sunny(mut dst,b,begin,end,columns[base..base+256],rows,strength.to_u32())
+                continue
+            }
             for i in begin..end {
                 let p=PREMISE_FIRST+12*i
                 if level==0 && std.bytes.load_u32_le(b,p+8)==0 {continue}

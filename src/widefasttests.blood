@@ -1,0 +1,260 @@
+namespace projector
+
+// Original wide_pass, deliberately keeping the scalar region_filter,
+// two independent shadow evaluations and all per-sample source tests.
+@overflow(wrap)
+priv fn wide_slow_pass(mut dst:[u32],w:WideMap,day:[u8],night:[u8],base:u64,next_day:[u8],next_night:[u8],
+        next:u64,unit:i32,x:i32,y:i32,n:i32,level:i32,mix:u64,sun:WideSun,terrain:[u64],cover:[u64],up:f64,cloud:f64,first:i32) {
+    let nx=REGION_X/unit
+    let ny=REGION_Y/unit
+    let stride=nx*3
+    let lamps=wide_fraction(n,212,1620)
+    let bands=sky_bands(level*256)
+    let shade=level>0 && terrain.len()==WIDE_SITES && cover.len()==WIDE_SITES
+    let lut=[0u32;256]
+    if shade {wide_soil_sky(mut lut,up)}
+    let direct=(256.0*cloud*roof_curve((up+0.12)*5.0)+0.5).to_u32()
+    let cols=[RegionTap{};640]
+    let beside=[RegionTap{};640]
+    let world=[0i32;640]
+    let step=2*n
+    let width=if n>2048 {32i32} else {unit/128}
+    for i in 0i32..640 {
+        world[i.to_u64()]=VALLEY_TILE_LEFT+(x+i*step+n)/128
+        cols[i.to_u64()]=region_tap(x+i*step,step,unit,nx,3)
+        if mix>0 {beside[i.to_u64()]=region_tap(x+i*step,step,unit*2,nx/2,3)}
+    }
+    let active=w.course.len()==COURSE_SIZE && course_visible(x,y,n)
+    for j in (first/2)..416 {
+        let v=region_tap(y+j*step,step,unit,ny,stride)
+        let low=if mix==0 {v} else {region_tap(y+j*step,step,unit*2,ny/2,stride/2)}
+        let row=j.to_u64()*2560
+        let wy=VALLEY_TILE_TOP+(y+j*step+n)/128
+        let row_live=active && wy>=COURSE_TOP+16 && wy<COURSE_TOP+COURSE_HEIGHT-16
+        let golf=level>0 && national_wide_row(w.national,wy,world[0],world[639])
+        let box=if wy<MAP_H {w.bay.area} else {w.silver.area}
+        let band=district_wide_row(box,world[0],world[639],y+j*step,step,unit,mix)
+        let wash=district_wide_row(w.frias.area,world[0],world[639],y+j*step,step,unit,mix)
+        for i in 0u64..640 {
+            let u=cols[i]
+            let raw=if world[i]<band.right && world[i]>=band.left {
+                if wy<MAP_H {district_wide_sample(w.bay,band,u,beside[i],mix,level)}
+                else {district_wide_sample(w.silver,band,u,beside[i],mix,level)}
+            } else if world[i]>=wash.left && world[i]<wash.right {
+                district_wide_sample(w.frias,wash,u,beside[i],mix,level)
+            } else {
+                let light=if level==0 {0u32} else if row_live && world[i]>=COURSE_LEFT+16 && world[i]<COURSE_LEFT+COURSE_WIDTH-16 {
+                    course_sample(w.course,x+i.to_i32()*step-COURSE_X,y+j*step-COURSE_Y,step,unit,mix)
+                } else {wide_sample(day,next_day,u,v,beside[i],low,base,next,mix)}
+                let unlit=if level<256 {wide_sample(night,next_night,u,v,beside[i],low,base,next,mix)} else {0u32}
+                (light,unlit)
+            }
+            let material=if golf && world[i]>=NATIONAL_LEFT+16 && world[i]<NATIONAL_LEFT+NATIONAL_W-16 {
+                national_wide_sample(w.national,x+i.to_i32()*step,y+j*step,step,unit,mix)
+            } else {raw.0}
+            let exposed=if level>0 {wide_shade_mix(sun,material,world[i],wy,width,mix.to_u32())} else {0u32}
+            let c=exposed
+            let dark=0u32
+            if level<256 {
+                dark=wide_lamps(raw.1,lamps)
+                c=if level==0 {dark} else {sun_pixel(c,dark,bands)}
+            }
+            if shade {
+                let k=wide_open(terrain,cover,world[i]-VALLEY_TILE_LEFT,wy-VALLEY_TILE_TOP)
+                if k>0 {
+                    let soil=wide_soil_color(exposed,lut)
+                    let lit=if direct==256 {soil} else {twilight(soil,dark,direct)}
+                    c=if k==256 {lit} else {twilight(lit,c,k)}
+                }
+            }
+            if u.cover<256 || v.cover<256 {c=twilight(c,0,((u.cover*v.cover+128)/256).to_u32())}
+            let at=row+2*i
+            dst[at]=c
+            dst[at+1]=c
+            dst[at+1280]=c
+            dst[at+1281]=c
+        }
+    }
+}
+
+priv fn wide_fast_bytes(n:u64,seed:u64)->Vec<u8> {
+    let data=Vec.filled(n,0u8)
+    for i in 0u64..n {data[i]=((i*149+37*(i/17)+seed)&255).to_u8()}
+    data
+}
+
+priv fn wide_fast_octave(n:i32)->(i32,u64) {
+    let a=wide_fraction(n,456,660)
+    let b=wide_fraction(n,912,1320)
+    if a<256 {return (512,a.to_u64())}
+    if b<256 {return (1024,b.to_u64())}
+    (2048,0u64)
+}
+
+test "Wide daylight packed triples match the scalar lanes at every weight and unpadded tail" {
+    let raw=[0u8,255,127,255,0,128,18,37,254,1,145,238,0,255,0]
+    for k in 0u64..=256 {
+        for i in 0u64..10 {
+            let first=overview_pixel(raw,i)
+            let next=overview_pixel(raw,i+3)
+            let reference=region_mix(first,next,k)
+            assert wide_day_mix(first,next,k)==reference
+            assert wide_day_pair(raw,i,k)==reference
+            assert wide_day_pair(raw[..i+6],i,k)==reference
+        }
+    }
+    assert wide_day_pair(raw,12,0)==overview_pixel(raw,12)
+}
+
+test "Wide fallback matches both scalar octaves, clipped gutters, odd first rows and full daylight" {
+    let old=Vec.filled(1280*832,0x9a987654u32)
+    let fast=Vec.filled(1280*832,0x9a987654u32)
+    let w=WideMap{}
+    let sun=WideSun{}
+    let terrain=Vec.filled(WIDE_SITES,0u64)
+    let soil=Vec.filled(WIDE_SITES,0x55aa007eff00ffffu64)
+    for i in 0u64..WIDE_SITES {terrain[i]=((i*13)%17)<<56}
+    // Keep the real row strides. Only the last few screen rows need
+    // backing for the boundary cases. Include one complete 640 x 416 walk.
+    for n in [129i32,192,320,461,462,512,655,660,923,924,1024,1310,1311,2048,2049,REGION_FIT] {
+        let pair=wide_fast_octave(n)
+        let unit=pair.0
+        let mix=pair.1
+        let first=if n==192 {0i32} else {821}
+        let x=if n==192 { -269i32} else if n==REGION_FIT {(REGION_X-1280*n)/2} else {REGION_X-1280*n+13}
+        let y=(if n==512 { -381i32} else {73})-first/2*2*n
+        let last=region_tap(y+830*n,2*n,unit,REGION_Y/unit,3*(REGION_X/unit))
+        let low=region_tap(y+830*n,2*n,unit*2,REGION_Y/(unit*2),3*(REGION_X/(unit*2)))
+        let day=wide_fast_bytes(7+last.b+3*(REGION_X/unit).to_u64(),13)
+        let size=if mix==0 {0u64} else {11+low.b+3*(REGION_X/(unit*2)).to_u64()}
+        let next=wide_fast_bytes(size,115)
+        let blend=n==320 || n==512
+        let night=wide_fast_bytes(if blend {day.len()} else {0u64},78)
+        let lower=wide_fast_bytes(if blend {size} else {0u64},201)
+        let begin=(first/2*2560).to_u64()
+        if begin>0 {
+            old[begin-1]=0x89abcdef
+            fast[begin-1]=0x89abcdef
+        }
+        for level in [256i32,141,0] {
+            if level!=256 && !blend {continue}
+            let limit=if n==320 {0u64} else {WIDE_SITES}
+            wide_slow_pass(mut old,w,day,night,7,next,lower,11,unit,x,y,n,level,mix,
+                sun,terrain[..limit],soil[..limit],0.61,0.73,first)
+            wide_pass(mut fast,w,day,night,7,next,lower,11,unit,x,y,n,level,mix,
+                sun,terrain[..limit],soil[..limit],0.61,0.73,first)
+            if begin>0 {assert fast[begin-1]==0x89abcdef}
+            for i in begin..fast.len() {assert fast[i]==old[i]}
+        }
+    }
+}
+
+test "Wide daylight shared shadow filter keeps both aperture roundings and all quadrant phases" {
+    let w=WideSun{bands:3,left:SUMMERLIN_LEFT,strength:100,
+        ground:Vec.filled(4*WS_COLS.to_u64(),0u64),aperture:Vec.filled(4*WS_COLS.to_u64(),0u8),
+        field:Vec.filled(WS_BYTES,0u8)}
+    for y in 0u64..4 {
+        for x in 0u64..4 {
+            let cell=y*WS_COLS.to_u64()+x
+            w.ground[cell]=if x==0 {0u64} else {0x0000ffff25ac0301u64>>(x+y)}
+            w.aperture[cell]=std.u64.popcount(w.ground[cell]).to_u8()
+        }
+    }
+    for j in 0u64..6 {
+        for i in 0u64..6 {
+            let at=(WS_ZERO-WS_PITCH-1).to_u64()+j*WS_PITCH.to_u64()+i
+            w.field[at]=if j<2 && i<2 {0u8} else {((j*87+i*61)&255).to_u8()}
+        }
+    }
+    let ink=0xb7ea9362u32
+    for strength in [1i32,67,100] {
+        w.strength=strength
+        for mix in [0u32,1,63,128,213,255,256] {
+            for y in 0u32..32 {
+                for x in 0u32..32 {
+                    let expected=wide_shade_mix(w,ink,SUMMERLIN_LEFT+x.to_i32(),NORTH_TOP+y.to_i32(),4,mix)
+                    assert wide_day_quadrant(w,ink,x,y,mix)==expected
+                }
+            }
+        }
+    }
+}
+
+// Use two local rows of ordinary background. Keep the real coordinates
+// and original sampling functions for all five geographic sources.
+priv fn wide_fast_district(x:i32,y:i32,seed:u64)->DistrictWide {
+    let area=MapBox{left:x,right:x+192,top:y,bottom:y+128}
+    DistrictWide{area:area,day:wide_fast_bytes(3*48*32*21/16,seed)}
+}
+
+priv fn wide_fast_sources(w:WideMap,sun:WideSun,day:[u8],second:[u8],start:i32,wy:i32,n:i32) {
+    let pair=wide_fast_octave(n)
+    let unit=pair.0
+    let mix=pair.1
+    let x=(start-VALLEY_TILE_LEFT)*128-n+51
+    let y=(wy-VALLEY_TILE_TOP)*128-n+103
+    let step=2*n
+    let cols=[RegionTap{};640]
+    let beside=[RegionTap{};640]
+    let world=[0i32;640]
+    let out=[0u32;2560]
+    for i in 0u64..640 {
+        let at=x+i.to_i32()*step
+        world[i]=VALLEY_TILE_LEFT+(at+n)/128
+        cols[i]=region_tap(at,step,unit,REGION_X/unit,3)
+        if mix>0 {beside[i]=region_tap(at,step,2*unit,REGION_X/(2*unit),3)}
+    }
+    let plain=DistrictWideRow{v:RegionTap{b:24576,k:87,cover:256},low:RegionTap{b:12288,k:161,cover:256}}
+    let box=if wy<MAP_H {w.bay.area} else {w.silver.area}
+    let band=district_wide_row(box,world[0],world[639],y,step,unit,mix)
+    let wash=district_wide_row(w.frias.area,world[0],world[639],y,step,unit,mix)
+    let course=wy>=COURSE_TOP+16 && wy<COURSE_TOP+COURSE_HEIGHT-16
+    let golf=national_wide_row(w.national,wy,world[0],world[639])
+    let width=if n>2048 {32i32} else {unit/128}
+    wide_day_row(mut out,w,day,second,cols,beside,world,plain,band,wash,course,golf,
+        y,wy,step,unit,width,mix,sun,[],[],false,[],256)
+    for i in 0u64..640 {
+        let wx=world[i]
+        let u=cols[i]
+        let at=x+i.to_i32()*step
+        let raw=if wx<band.right && wx>=band.left {
+            if wy<MAP_H {district_wide_sample(w.bay,band,u,beside[i],mix,256).0}
+            else {district_wide_sample(w.silver,band,u,beside[i],mix,256).0}
+        } else if wx>=wash.left && wx<wash.right {
+            district_wide_sample(w.frias,wash,u,beside[i],mix,256).0
+        } else if course && wx>=COURSE_LEFT+16 && wx<COURSE_LEFT+COURSE_WIDTH-16 {
+            course_sample(w.course,at-COURSE_X,y-COURSE_Y,step,unit,mix)
+        } else {wide_sample(day,second,u,plain.v,beside[i],plain.low,0,0,mix)}
+        let material=if golf && wx>=NATIONAL_LEFT+16 && wx<NATIONAL_LEFT+NATIONAL_W-16 {
+            national_wide_sample(w.national,at,y,step,unit,mix)
+        } else {raw}
+        let expected=wide_shade_mix(sun,material,wx,wy,width,mix.to_u32())
+        if u.cover<256 {expected=twilight(expected,0,u.cover.to_u32())}
+        assert out[2*i]==expected && out[2*i+1]==expected
+        assert out[1280+2*i]==expected && out[1281+2*i]==expected
+    }
+}
+
+test "Wide daylight runs keep district priority, grass phase, solar boundaries and both repeated rows" {
+    let w=WideMap{course:wide_fast_bytes(COURSE_SIZE,33),
+        national:NationalWide{day:wide_fast_bytes(NATIONAL_BYTES,55)},
+        bay:wide_fast_district(704, -48,77),silver:wide_fast_district(752,1488,99),
+        frias:wide_fast_district(800, -48,123)}
+    let sun=WideSun{left:SUMMERLIN_LEFT,bands:3,strength:93,ground:Vec.filled(WS_AREA,0x8000ffff00000301u64),
+        aperture:Vec.filled(WS_AREA+WS_FAR,20u8),field:Vec.filled(WS_BYTES+WS_FAR,151u8)}
+    let day=wide_fast_bytes(2*24576,9)
+    let low=wide_fast_bytes(2*12288,205)
+    for n in [129i32,192,320,512,654,660,1024,1310,1311,2049] {
+        wide_fast_sources(w,sun,day,low,571,0,n)
+        wide_fast_sources(w,sun,day,low,590,MAP_H,n)
+        wide_fast_sources(w,sun,day,low,1280, -601,n)
+    }
+    w.bay=wide_fast_district(1520, -656,141)
+    for bands in [1i32,2,3] {
+        sun.bands=bands
+        wide_fast_sources(w,sun,day,low,1400, -601,512)
+        wide_fast_sources(w,sun,day,low,MAP_LEFT-239,0,320)
+        wide_fast_sources(w,sun,day,low,MAP_RIGHT-83,MAP_H-1,512)
+        wide_fast_sources(w,sun,day,low,SUMMERLIN_LEFT-53,NORTH_TOP,192)
+    }
+}

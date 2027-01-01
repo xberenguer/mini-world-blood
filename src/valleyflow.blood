@@ -157,6 +157,57 @@ fn flow_weight(s:FlowScale,key:i32)->i32 {
     (s.gain*(2*(s.edge+s.band-key)-1)+2*s.band)/(4*s.band)
 }
 
+// A clear bit rules out the entire page. A set bit still needs the exact
+// edition, address and signature checks. One bit per 64 runs in
+// RESPONSE_INTERVALS and per 512 slots in ROADGAP_SLOTS. The equivalence
+// tests reconstruct both masks from the tables, independent of the clock.
+const FLOW_RESPONSE_PAGES:[u64;53]=[
+    0xe002080400000c96,0x1800008000000040,0x0100000000201000,0x0080002041000400,
+    0x0000000080000000,0x000e000000000100,0x0040200008000000,0x0000408000400000,
+    0x0100040400180000,0x004580c100040010,0x0100000000800000,0x0000000000000000,
+    0x0f0200066004c800,0x001c1700efc00040,0x4040000000000004,0x00c0800049000020,
+    0x0380c000000001fe,0x00008c0004278200,0x602ed000f8030000,0x000000ac5800580c,
+    0x0008000000001c40,0x0000000000000000,0x0000000000000000,0x0000000000000000,
+    0x0000000000000000,0x0000000000000000,0x0000000000000000,0x0000000000000000,
+    0x0000000000000000,0x0000000000000000,0x0000000000000000,0x0000000000000000,
+    0x3ff60df0c2000000,0x00070000000019f7,0xbea1313072400020,0x32070622641ccdf2,
+    0x0000080800182700,0x0000001801000000,0x0020604604007800,0x4001000840700000,
+    0x022000031c00c000,0x1c0000b03726cf4e,0x0001140987106dc2,0x0480200f03038008,
+    0x01e0800000080000,0x0c20000802808700,0x0003c0c000000893,0x017f9759823306f9,
+    0x0847023eb0c2e739,0x8048b180c03f7800,0x1b0002010fe03743,0x0000000021c23808,
+    0x0000000000000000,
+]
+const FLOW_GAP_PAGES:[u64;53]=[
+    0x0000020000000000,0x0000018000000000,0x0000000000100000,0x0000002000000000,
+    0x0000000000000000,0x0000000000000000,0x0000000210000000,0x0000000000000000,
+    0x0000000000000000,0x0000000000000000,0x0000000000000000,0x0080000000000000,
+    0x0000103000000000,0x0000000000000000,0x0000000000000000,0x000180c42e400000,
+    0x06d4000000000000,0x0010000040308416,0x0000000000000280,0xf000000000000001,
+    0x000e800001c00003,0x0000000000000000,0x2b30000002032000,0x1380010100004400,
+    0x0000000000240ca0,0x0000000000020018,0x0000000000000000,0x0000000000000000,
+    0x0000000000000000,0x4070002100000000,0x0032000601483943,0x0000060000000000,
+    0x0105420080640000,0x00001c0000000040,0x0000000000006000,0xa00004b400000022,
+    0x0006800001600001,0xa0011c0000400300,0x1128000600000000,0x1410001181061000,
+    0x4050c00a02008080,0x8001000080000800,0x0000200000500000,0x0004000300000000,
+    0x235c000380000401,0x580005b300010005,0x1000010008e05100,0x0300b88004010000,
+    0x00123e4000500b0c,0x04060c008c0406c0,0x800800b000000d81,0x2000000383000065,
+    0x0000000002000000,
+]
+
+@inline
+fn flow_response_page(at:u64)->bool {
+    if at<ROADGAP_RUNS || at>=ROADGAP_POINTS {return false}
+    let page=(at-ROADGAP_RUNS)/(40u64*64)
+    (FLOW_RESPONSE_PAGES[page/64]&(1u64<<(page%64)))!=0
+}
+
+@inline
+fn flow_gap_page(pos:u64)->bool {
+    if pos<ROADGAP_SCHEDULE || pos>=FLOW_BYTES {return false}
+    let page=(pos-ROADGAP_SCHEDULE)/(12u64*512)
+    (FLOW_GAP_PAGES[page/64]&(1u64<<(page%64)))!=0
+}
+
 fn flow_lane(mut cars:Vec<HomeVehicle>,data:[u8],ix:FlowRoads,at:u64,box:MapBox,base_time:FlowTime,weight:i32) {
     let count=data[at+22].to_u64()
     let rank=data[at+23].to_i32()
@@ -177,13 +228,9 @@ fn flow_lane(mut cars:Vec<HomeVehicle>,data:[u8],ix:FlowRoads,at:u64,box:MapBox,
         let j=(lo+hi)/2
         if flow_word(data,slots+12*j).to_i64()<=head {lo=j} else {hi=j}
     }
-    let first=ix.points+12*flow_word(data,at+16)
-    let last=first+12*(std.bytes.load_u16_le(data,at+20).to_u64()-1)
-    let leg=HomeLeg{first:first,last:last}
-    let span=home_mark_time(data,last)
-    let room=if rank>=2 && rank<=5 && flags<4 && span>=6000 && count>=2 && roadgap_edition(data) {
-        response_window(at,lane,count,rank,span)
-    } else {ResponseWindow{}}
+    let leg=HomeLeg{}
+    let span=0i64
+    let room=ResponseWindow{}
     let j=lo
     let until=head
     let turn=cycle
@@ -196,11 +243,26 @@ fn flow_lane(mut cars:Vec<HomeVehicle>,data:[u8],ix:FlowRoads,at:u64,box:MapBox,
         if raw>=total+rain.delay {break}
         let age=if rain.delay==0 {raw} else {storm_age(data,rain,turn,j,raw)}
         let token=turn*count.to_i64()+j.to_i64()
-        let ticket=flow_ticket(lane,token)
         let choice=auto_seed(token,lane.to_i32())
         if (rain.delay==0 || (age>=0 && age<total)) &&
                 demand_attends(t,turn,token,lane,rank,choice) && !flow_closed(flags,t,age,total,choice) {
-            let back=roadgap_back(data,pos,span,total,flow_word(data,pos+8).to_i64())
+            // Only touch the point packet once a booking survives admission.
+            // Every validated run has at least two points, so last is nonzero.
+            if leg.last==0 {
+                let first=ix.points+12*flow_word(data,at+16)
+                let last=first+12*(std.bytes.load_u16_le(data,at+20).to_u64()-1)
+                leg=HomeLeg{first:first,last:last}
+                span=home_mark_time(data,last)
+                if rank>=2 && rank<=5 && flags<4 && span>=6000 && count>=2 &&
+                        flow_response_page(at) && roadgap_edition(data) {
+                    room=response_window(at,lane,count,rank,span)
+                }
+            }
+            let ticket=flow_ticket(lane,token)
+            let back=flow_word(data,pos+8).to_i64()
+            if total>span && back>0 && flow_gap_page(pos) {
+                back=roadgap_back(data,pos,span,total,back)
+            }
             let motion=flow_motion(age,span,total,back)
             let role=flow_service(ticket)
             let job=dispatch_booking(ticket,token,role,t,turn)

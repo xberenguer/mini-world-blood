@@ -99,6 +99,163 @@ fn wide_lamps(raw:u32,strength:u32)->u32 {
     twilight((red<<16)|(green<<8)|blue,raw,strength)
 }
 
+// region_mix with one variable multiply instead of two. Subtraction
+// and multiplication are modulo 2^64. The complete weighted sum is
+// nonnegative and each lane fits 16 bits including the rounding bias.
+@inline(always)
+@overflow(wrap)
+priv fn wide_day_mix(a:u64,b:u64,k:u64)->u64 {
+    (((a<<8)+(b-a)*k+0x8000800080u64)>>8)&0xff00ff00ffu64
+}
+
+// Adjacent BGR triples share a checked little-endian load. The first
+// green moves to bit 32, the second green is already there. A clamped
+// final column has zero weight, and the last row may have no padding.
+@inline(always)
+@overflow(wrap)
+priv fn wide_day_pair(raw:[u8],at:u64,k:u64)->u64 {
+    if k==0 {return overview_pixel(raw,at)}
+    if at+8>raw.len() {
+        return region_mix(overview_pixel(raw,at),overview_pixel(raw,at+3),k)
+    }
+    let p=std.bytes.load_u64_le(raw,at)
+    let a=(p&0xff00ff)|((p&0xff00)<<24)
+    let b=((p>>24)&0xff00ff)|(p&0xff00000000u64)
+    wide_day_mix(a,b,k)
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn wide_day_filter(raw:[u8],start:u64,u:RegionTap,v:RegionTap,skip:u64)->u64 {
+    let at=start+(u.a-skip)
+    let top=wide_day_pair(raw,at+v.a,u.k)
+    if v.k==0 {return top}
+    wide_day_mix(top,wide_day_pair(raw,at+v.b,u.k),v.k)
+}
+
+@inline(always)
+priv fn wide_packed_sample(source:[u8],lower:[u8],line:DistrictWideRow,u:RegionTap,beside:RegionTap,mix:u64)->u32 {
+    let color=wide_day_filter(source,line.base,u,line.v,line.skip)
+    if mix==0 {return region_rgb(color)}
+    let second=wide_day_filter(lower,line.next,beside,line.low,line.skip/2)
+    region_rgb(wide_day_mix(color,second,mix))
+}
+
+// ws_power at widths 4 and 8 uses the same bilinear field. Only the
+// aperture differs. Round both powers independently before mixing.
+@inline(always)
+@overflow(wrap)
+priv fn wide_day_quadrant(w:WideSun,c:u32,x:u32,y:u32,mix:u32)->u32 {
+    let a=x+4
+    let b=y+4
+    let pitch=WS_PITCH.to_u64()
+    let at=(WS_ZERO-WS_PITCH-1).to_u64()+(b>>3).to_u64()*pitch+(a>>3).to_u64()
+    let top=std.bytes.load_u16_le(w.field,at).to_u32()
+    let low=std.bytes.load_u16_le(w.field,at+pitch).to_u32()
+    if (top|low)==0 {return c}
+    let i=a&7
+    let j=b&7
+    let north=(top&255)*(8-i)+(top>>8)*i
+    let south=(low&255)*(8-i)+(low>>8)*i
+    let scale=(north*(8-j)+south*j)*w.strength.to_u32()
+    let cell=((y>>3)*WS_COLS.to_u32()+(x>>3)).to_u64()
+    let q=((y&4)*8+(x&4)*4).to_u64()
+    let air=std.u64.popcount((w.ground[cell]>>q)&65535).to_u32()*4
+    let power=(scale*air+524288)>>20
+    if mix>0 {
+        let broad=(scale*w.aperture[cell].to_u32()+524288)>>20
+        power=(power*(256-mix)+broad*mix+128)>>8
+    }
+    if power==0 {return c}
+    (c&0xff000000)|solar_tone(c,power.to_i32())
+}
+
+// Columns are monotone, including the gutters at the fitted view.
+// Finish a run at the next change of source, in original screen order.
+@inline(always)
+priv fn wide_day_edge(x:i32,stop:i32,left:i32,right:i32)->i32 {
+    if left>=right || x>=right {return stop}
+    std.num.min(stop,if x<left {left} else {right})
+}
+
+@overflow(wrap)
+priv fn wide_day_row(mut dst:[u32],w:WideMap,day:[u8],next_day:[u8],cols:[RegionTap],beside:[RegionTap],
+        world:[i32],plain:DistrictWideRow,band:DistrictWideRow,wash:DistrictWideRow,course:bool,golf:bool,
+        raw_y:i32,wy:i32,step:i32,unit:i32,width:i32,mix:u64,sun:WideSun,terrain:[u64],cover:[u64],
+        shade:bool,lut:[u32],direct:u32) {
+    let left=sun.left
+    let right=VALLEY_RIGHT
+    if sun.bands<3 {
+        right=MAP_RIGHT
+        if sun.bands==1 {left=std.num.max(left,MAP_LEFT)}
+    }
+    if sun.strength<=0 || wy<NORTH_TOP || wy>=VALLEY_BASE ||
+            (sun.bands<3 && (wy>=MAP_H || (sun.bands==1 && wy<0))) {right=left}
+    let quadrant=width==4 && sun.field.len()>=WS_BYTES
+    let full=plain.v.cover==256 && cols[0].cover==256 && cols[639].cover==256
+    let first=0u64
+    while first<640 {
+        let x=world[first]
+        let stop=wide_day_edge(x,world[639]+1,band.left,band.right)
+        stop=wide_day_edge(x,stop,wash.left,wash.right)
+        if course {stop=wide_day_edge(x,stop,COURSE_LEFT+16,COURSE_LEFT+COURSE_WIDTH-16)}
+        if golf {stop=wide_day_edge(x,stop,NATIONAL_LEFT+16,NATIONAL_LEFT+NATIONAL_W-16)}
+        let end=640u64
+        if stop<=world[639] {
+            let lo=first+1
+            while lo<end {
+                let mid=(lo+end)/2
+                if world[mid]<stop {lo=mid+1} else {end=mid}
+            }
+        }
+        // National overrides the day material. Districts precede Frias
+        // and the course. Both grass plates are aligned to 16 samples,
+        // so the padded interior shares the global horizontal phases.
+        let club=golf && x>=NATIONAL_LEFT+16 && x<NATIONAL_LEFT+NATIONAL_W-16
+        let district=x>=band.left && x<band.right
+        let creek=x>=wash.left && x<wash.right
+        let lawn=course && x>=COURSE_LEFT+16 && x<COURSE_LEFT+COURSE_WIDTH-16
+        let source=if club {w.national.day[..]} else if district {
+            if wy<MAP_H {w.bay.day[..]} else {w.silver.day[..]}
+        } else if creek {w.frias.day[..]} else if lawn {w.course[..]} else {day}
+        let lower=if club || district || creek || lawn {source} else {next_day}
+        let line=if club {
+            district_wide_row(MapBox{left:NATIONAL_LEFT,right:NATIONAL_LEFT+NATIONAL_W,
+                top:NATIONAL_TOP,bottom:NATIONAL_TOP+NATIONAL_H},x,world[end-1],raw_y,step,unit,mix)
+        } else if district {band} else if creek {wash} else if lawn {
+            district_wide_row(MapBox{left:COURSE_LEFT,right:COURSE_LEFT+COURSE_WIDTH,
+                top:COURSE_TOP,bottom:COURSE_TOP+COURSE_HEIGHT},x,world[end-1],raw_y,step,unit,mix)
+        } else {plain}
+        for i in first..end {
+            let u=cols[i]
+            let wx=world[i]
+            let c=wide_packed_sample(source,lower,line,u,beside[i],mix)
+            if wx>=left && wx<right {
+                c=if quadrant {
+                    wide_day_quadrant(sun,c,(wx-SUMMERLIN_LEFT).to_u32(),(wy-NORTH_TOP).to_u32(),mix.to_u32())
+                } else {wide_shade_mix(sun,c,wx,wy,width,mix.to_u32())}
+            }
+            if shade {
+                let k=wide_open(terrain,cover,wx-VALLEY_TILE_LEFT,wy-VALLEY_TILE_TOP)
+                if k>0 {
+                    let soil=wide_soil_color(c,lut)
+                    let lit=if direct==256 {soil} else {twilight(soil,0,direct)}
+                    c=if k==256 {lit} else {twilight(lit,c,k)}
+                }
+            }
+            if !full && (u.cover<256 || plain.v.cover<256) {
+                c=twilight(c,0,((u.cover*plain.v.cover+128)/256).to_u32())
+            }
+            let at=2*i
+            dst[at]=c
+            dst[at+1]=c
+            dst[at+1280]=c
+            dst[at+1281]=c
+        }
+        first=end
+    }
+}
+
 // Reconstruct both mip levels in the same walk. Transfer shadows and
 // daylight once, after the raw colour interpolation. In particular, no
 // second frame-sized pass or intermediate lighting can reach the display.
@@ -135,6 +292,12 @@ priv fn wide_pass(mut dst:[u32],w:WideMap,day:[u8],night:[u8],base:u64,next_day:
         let box=if wy<MAP_H {w.bay.area} else {w.silver.area}
         let band=district_wide_row(box,world[0],world[639],y+j*step,step,unit,mix)
         let wash=district_wide_row(w.frias.area,world[0],world[639],y+j*step,step,unit,mix)
+        let plain=DistrictWideRow{base:base,next:next,v:v,low:low}
+        if level==256 {
+            wide_day_row(mut dst[row..row+2560],w,day,next_day,cols,beside,world,plain,band,wash,row_live,golf,
+                y+j*step,wy,step,unit,width,mix,sun,terrain,cover,shade,lut,direct)
+            continue
+        }
         for i in 0u64..640 {
             let u=cols[i]
             let raw=if world[i]<band.right && world[i]>=band.left {
@@ -145,8 +308,8 @@ priv fn wide_pass(mut dst:[u32],w:WideMap,day:[u8],night:[u8],base:u64,next_day:
             } else {
                 let light=if level==0 {0u32} else if row_live && world[i]>=COURSE_LEFT+16 && world[i]<COURSE_LEFT+COURSE_WIDTH-16 {
                     course_sample(w.course,x+i.to_i32()*step-COURSE_X,y+j*step-COURSE_Y,step,unit,mix)
-                } else {wide_sample(day,next_day,u,v,beside[i],low,base,next,mix)}
-                let unlit=if level<256 {wide_sample(night,next_night,u,v,beside[i],low,base,next,mix)} else {0u32}
+                } else {wide_packed_sample(day,next_day,plain,u,beside[i],mix)}
+                let unlit=if level<256 {wide_packed_sample(night,next_night,plain,u,beside[i],mix)} else {0u32}
                 (light,unlit)
             }
             let material=if golf && world[i]>=NATIONAL_LEFT+16 && world[i]<NATIONAL_LEFT+NATIONAL_W-16 {

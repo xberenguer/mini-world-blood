@@ -48,14 +48,88 @@ fn valley_infill_valid(data:[u8])->bool {
 const EAST_WORDS:u64=30*65536
 const EAST_SURFACE:u32=0x1000000
 
+// Neighbouring zoom pages share the live six by five mask. Keep evicted
+// sections as exact nonzero runs on moves of at least one tile. A sixteen by
+// eleven directory covers three by three ordinary cameras with lookahead.
+// Limit each entry to 32 KiB of runs. Dense sections use east_section.
+const EAST_RUN_LIMIT:u64=4096
+struct EastSaved {
+    id:i32=0,runs:Vec<u64>=Vec.with_capacity<u64>(0)
+}
+
 struct EastHouses {
     ink:Vec<u32>=Vec.filled(0,0u32)
     ids:[i32;30]=[0i32;30],bytes:u64=0,color_bytes:u64=0,adjacent_bytes:u64=0
     minute:i64= -1,clouds:i32= -1,left:i32=0,top:i32=0
+    // A negative public id hides the old pixels without overwriting them.
+    resident:[i32;30]=[0i32;30],saved:Vec<EastSaved>=Vec.with_capacity<EastSaved>(0)
+    climate_bytes:u64=0
 }
 
 @inline
 fn east_slot(col:i32,row:i32)->u64 {((row%5)*6+col%6).to_u64()}
+
+@inline
+priv fn east_saved_slot(id:i32)->u64 {
+    (((id-1)/128%11)*16+(id-1)%16).to_u64()
+}
+
+priv fn east_save(mut tile:EastSaved,id:i32,ink:[u32]) {
+    tile.runs.truncate(0)
+    let i=0u64
+    while i<65536 {
+        let value=ink[i]
+        let first=i
+        i+=1
+        if value==0 {continue}
+        if tile.runs.len()==EAST_RUN_LIMIT {
+            // Remember the overflow too, to avoid rescanning a dense tile.
+            tile.id= -id
+            tile.runs.truncate(0)
+            return
+        }
+        while i<65536 && ink[i]==value {i+=1}
+        // Inclusive endpoints fit even for a run ending at sample 65535.
+        tile.runs.push((value.to_u64()<<32)|((i-1)<<16)|first)
+    }
+    tile.id=id
+}
+
+@inline
+priv fn east_replay(mut ink:[u32],runs:[u64],erase:bool) {
+    for run in runs {
+        let first=run&65535
+        let end=((run>>16)&65535)+1
+        let value=if erase {0u32} else {(run>>32).to_u32()}
+        for k in first..end {ink[k]=value}
+    }
+}
+
+// Called only before replacing a real, still resident tile. Both masks
+// belong to the same light and mounted surveys. A miss leaves ink intact.
+priv fn east_exchange(mut ink:[u32],mut saved:Vec<EastSaved>,old:i32,id:i32,keep:bool)->bool {
+    if saved.len()==0 {
+        if !keep {return false}
+        saved=Vec.with_capacity<EastSaved>(176)
+        for i in 0u64..176 {saved.push(EastSaved{})}
+    }
+    let a=east_saved_slot(old)
+    let b=east_saved_slot(id)
+    if keep && saved[a].id!=old && saved[a].id!= -old && (a!=b || saved[b].id!=id) {
+        east_save(mut saved[a],old,ink)
+    }
+    if saved[b].id!=id {return false}
+    // Erase the outgoing marks first, including casts and opaque black.
+    // With no complete old record, clear the entire destination.
+    if saved[a].id==old {
+        east_replay(mut ink,saved[a].runs,true)
+    } else {
+        let zero=std.simd.u32x8.splat(0)
+        for k in 0u64..8192 {std.simd.u32x8.store_slice(zero,mut ink,k*8)}
+    }
+    east_replay(mut ink,saved[b].runs,false)
+    true
+}
 
 // The regional file can also cast into the old survey. Only consider
 // border sections. Its inner outlines are already in the city file.
@@ -102,6 +176,14 @@ fn east_painted(mut east:EastHouses,data:[u8],colors:[u8],climate:[u8],adjacent:
     let change=east.minute!=minute || east.clouds!=clouds.cover || east.bytes!=data.len() || east.color_bytes!=count ||
         east.adjacent_bytes!=adjacent.len()
     if !change && east.left==left && east.top==top {return false}
+    // Mounted sources are immutable. Same-size repairs reset east.minute.
+    // A change in night lattice availability also disqualifies displaced
+    // ink, without changing the original crop return value or live ids.
+    if change || east.climate_bytes!=climate.len() {
+        for i in 0u64..30 {east.resident[i]=0}
+        for i in 0u64..east.saved.len() {east.saved[i].id=0}
+        east.climate_bytes=climate.len()
+    }
     if change {
         for i in 0u64..30 {east.ids[i]=0}
         east.color_bytes=count
@@ -110,6 +192,9 @@ fn east_painted(mut east:EastHouses,data:[u8],colors:[u8],climate:[u8],adjacent:
         east.minute=minute
         east.clouds=clouds.cover
     }
+    // Avoid packing evictions during an ordinary incremental pan. It can
+    // still use a saved section on the way back from a wider zoom.
+    let keep=left>=east.left+256 || left<=east.left-256 || top>=east.top+256 || top<=east.top-256
     east.left=left
     east.top=top
     let x=std.num.max(west,left)-VALLEY_TILE_LEFT
@@ -123,8 +208,20 @@ fn east_painted(mut east:EastHouses,data:[u8],colors:[u8],climate:[u8],adjacent:
             let slot=east_slot(col,row)
             let id=1+row*128+col
             if east.ids[slot]==id || east.ids[slot]== -id {continue}
-            if !lot_neighbors(data,col,row) && !(adjacent.len()>0 && house_edge(col,row) && lot_neighbors(adjacent,col,row)) {
+            let old=east.resident[slot]
+            if old==id {east.ids[slot]=id;continue}
+            // A complete saved section already passed both directory
+            // checks under this key, even when its final ink was empty.
+            let cached=old>0 && east.saved.len()!=0 && east.saved[east_saved_slot(id)].id==id
+            if !cached && !lot_neighbors(data,col,row) &&
+                    !(adjacent.len()>0 && house_edge(col,row) && lot_neighbors(adjacent,col,row)) {
                 east.ids[slot]= -id
+                continue
+            }
+            let at=slot*65536
+            if old>0 && east_exchange(mut east.ink[at..at+65536],mut east.saved,old,id,keep) {
+                east.resident[slot]=id
+                east.ids[slot]=id
                 continue
             }
             if !prepared {
@@ -132,8 +229,8 @@ fn east_painted(mut east:EastHouses,data:[u8],colors:[u8],climate:[u8],adjacent:
                 prepared=true
                 if east.ink.len()!=EAST_WORDS {east.ink=Vec.filled(EAST_WORDS,0u32)}
             }
-            let at=slot*65536
             east_section(mut east.ink[at..at+65536],data,colors[..count],climate,adjacent,col,row,light)
+            east.resident[slot]=id
             east.ids[slot]=id
         }
     }

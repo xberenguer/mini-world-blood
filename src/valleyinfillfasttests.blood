@@ -1,0 +1,207 @@
+namespace projector
+
+test "East section exchange retains every bit and rejects aliases and incomplete runs" {
+    let saved=Vec.with_capacity<EastSaved>(0)
+    let ink=Vec.filled(65536,0u32)
+    let a=1i32+42*128+79
+    let b=a+6
+    let c=a+12
+    ink[0]=1
+    ink[1]=127
+    for i in 254u64..259 {ink[i]=EAST_SURFACE}
+    ink[65535]=EAST_SURFACE|0xffffff
+    assert !east_exchange(mut ink,mut saved,a,b,false) && saved.len()==0
+    assert !east_exchange(mut ink,mut saved,a,b,true)
+    assert saved[east_saved_slot(a)].runs.len()==4
+    for i in 0u64..65536 {ink[i]=EAST_SURFACE}
+    assert east_exchange(mut ink,mut saved,b,a,true)
+    for i in 0u64..65536 {
+        let value=if i==0 {1u32} else if i==1 {127} else if i>=254 && i<259 {EAST_SURFACE}
+            else if i==65535 {EAST_SURFACE|0xffffff} else {0}
+        assert ink[i]==value
+    }
+    assert east_saved_slot(a+16)==east_saved_slot(a)
+    assert !east_exchange(mut ink,mut saved,a,a+16,true)
+    assert east_exchange(mut ink,mut saved,a,b,false)
+    for i in 0u64..65536 {assert ink[i]==EAST_SURFACE}
+    // A dense outgoing section has no sparse erase list. Its entire
+    // contents must disappear, including the very last sample.
+    for i in 0u64..65536 {ink[i]=1+(i%2).to_u32()}
+    assert east_exchange(mut ink,mut saved,c,a,true)
+    assert saved[east_saved_slot(c)].id== -c && saved[east_saved_slot(c)].runs.len()==0
+    assert ink[0]==1 && ink[1]==127 && ink[2]==0 && ink[65534]==0 && ink[65535]==0x1ffffff
+    assert !east_exchange(mut ink,mut saved,a,c,true)
+}
+
+// Four sorted VIB1 spans. The first crosses x=1536 and lifts above
+// y=256. The others force horizontal and vertical slot replacements.
+priv fn east_fast_fixture(size:u64)->Vec<u8> {
+    let data=Vec.filled(size,0u8)
+    std.bytes.store_u32_le_slice(mut data,0,0x31424956)
+    let first=43u64*128+79
+    for i in first+1..10753 {
+        let n=if i<=first+6 {1u32} else if i<=first+7 {2} else if i<=first+640 {3} else {4}
+        std.bytes.store_u32_le_slice(mut data,32+4*i,n)
+    }
+    let records=[254u8,0,8,42,6,0xe1,0,1,
+                 240,55,9,74,12,0x72,0,1,
+                 254,0,8,97,8,0x23,0,1,
+                 250,0,6,68,9,0x41,0,1]
+    for i in 0u64..32 {data[LOT_START+i]=records[i]}
+    data
+}
+
+// Repaint every requested section directly from spans, independently
+// of either cache. Include the one-sample lookahead and transparent ink.
+priv fn east_fast_check(e:EastHouses,data:[u8],climate:[u8],adjacent:[u8],now:i64,sky:Conditions) {
+    let l=basin_light(vegas_date(now/60000*60000),ridge_clouds(sky))
+    let expected=Vec.filled(65536,0u32)
+    let right=std.num.min(e.left+1280,VALLEY_RIGHT-1)
+    let bottom=std.num.min(e.top+832,VALLEY_BASE-1)
+    for row in (e.top-VALLEY_TILE_TOP)/256..(bottom-VALLEY_TILE_TOP)/256+1 {
+        for col in (e.left-VALLEY_TILE_LEFT)/256..(right-VALLEY_TILE_LEFT)/256+1 {
+            let id=1+128*row+col
+            let slot=east_slot(col,row)
+            if !lot_neighbors(data,col,row) && !(house_edge(col,row) && lot_neighbors(adjacent,col,row)) {
+                assert e.ids[slot]== -id
+                continue
+            }
+            assert e.ids[slot]==id && e.resident[slot]==id
+            east_section(mut expected,data,[],climate,adjacent,col,row,l)
+            let diff=0u32
+            let start=65536*slot
+            for i in 0u64..65536 {diff=diff|(expected[i]^e.ink[start+i])}
+            assert diff==0
+        }
+    }
+}
+
+test "East zoom page reversals match cold sections and preserve native receiver ownership" {
+    let data=east_fast_fixture(city_span_size())
+    let night=Vec.filled(CITY_NIGHT,84u8)
+    let e=EastHouses{}
+    let t=1798488000000i64
+    let sky=Conditions{}
+    let id=1i32+42*128+79
+    let slot=east_slot(79,42)
+    assert east_prepare(mut e,data,night,1280,0,t,sky)
+    assert e.saved.len()==0 && survey_house(e,1534,254)>=EAST_SURFACE
+    let line=[0xc4b280u32;12]
+    east_row(mut line,1532,254,e,SolarGrid{})
+    assert !east_prepare(mut e,data,night, -1280,0,t+1,sky)
+    assert e.ids[slot]== -(id-6) && e.resident[slot]==id && survey_house(e,1534,254)==0
+    let m=HomeReceiver{active:true,left:1527,top:247}
+    assert !home_east(mut m,e,data.len())
+    assert !east_prepare(mut e,data,night,1280,0,t+2,sky)
+    assert e.saved.len()==0 && e.ids[slot]==id
+    for p in [(2560i32,0i32),(1280,0),(1280,832),(1280,0),(1279, -1),(1280,0),(2560,0),(1280,0)] {
+        assert !east_prepare(mut e,data,night,p.0,p.1,t+100,sky)
+        assert e.left==p.0 && e.top==p.1 && e.saved[east_saved_slot(id)].id==id
+        east_fast_check(e,data,night,[],t,sky)
+    }
+    let after=[0xc4b280u32;12]
+    east_row(mut after,1532,254,e,SolarGrid{})
+    for i in 0u64..12 {assert after[i]==line[i]}
+    assert home_east(mut m,e,data.len()) && (m.rows[7]&128)!=0
+}
+
+test "East saved masks follow the minute, cloud step, seek and same-size survey repair" {
+    let e=EastHouses{}
+    let data=east_fast_fixture(city_span_size())
+    let climate=Vec.filled(CITY_NIGHT,112u8)
+    let t=1798488000000i64
+    let id=1i32+42*128+79
+    let index=east_saved_slot(id)
+    let clear=Conditions{}
+    let over=Conditions{interpolated:true,cover:64}
+    assert east_prepare(mut e,data,climate,1280,0,t,clear)
+    assert !east_prepare(mut e,data,climate,2560,0,t+100,Conditions{interpolated:true,cover:63})
+    assert e.saved[index].id==id
+    assert east_prepare(mut e,data,climate,1280,0,t+200,over)
+    assert e.saved[index].id==0 && e.clouds==128
+    east_fast_check(e,data,climate,[],t,over)
+    for now in [t+60000,1798520400000i64,t] {
+        let last=e.minute*60000+59999
+        assert !east_prepare(mut e,data,climate,2560,0,last,over)
+        assert e.saved[index].id==id
+        assert east_prepare(mut e,data,climate,1280,0,now,over)
+        assert e.saved[index].id==0 && e.minute==now/60000
+        east_fast_check(e,data,climate,[],now,over)
+    }
+    assert !east_prepare(mut e,data,climate,2560,0,t,over)
+    assert e.saved[index].id==id
+    // pecos_house_retire clears height in place and invalidates minute.
+    data[LOT_START+4]=0
+    e.minute= -1
+    assert east_prepare(mut e,data,climate,1280,0,t,over)
+    assert e.saved[index].id==0 && survey_house(e,1534,254)==0
+    east_fast_check(e,data,climate,[],t,over)
+    assert !east_prepare(mut e,data,climate,2560,0,t,over)
+    let older=east_fast_fixture(city_first_size())
+    assert east_prepare(mut e,older,climate,1280,0,t,over)
+    assert e.saved[index].id==0 && survey_house(e,1534,254)>=EAST_SURFACE
+    assert !east_prepare(mut e,older,climate,2560,0,t,over)
+    assert east_prepare(mut e,older,climate,VALLEY_RIGHT,0,t,over)
+    assert e.minute<0 && survey_house(e,1534,254)==0
+    assert east_prepare(mut e,older,climate,1280,0,t,over)
+    assert e.saved[index].id==0
+    let dark=1798520400000i64
+    assert east_prepare(mut e,older,climate,1280,0,dark,clear)
+    assert !east_prepare(mut e,older,climate,2560,0,dark,clear)
+    assert e.saved[index].id==id
+    assert !east_prepare(mut e,older,[],1280,0,dark,clear)
+    assert e.saved[index].id==0
+    east_fast_check(e,older,[],[],dark,clear)
+}
+
+test "East cached border receives only the mounted exterior shadow survey" {
+    let e=EastHouses{}
+    let data=east_fast_fixture(city_span_size())
+    let border=test_infill_span(LOT_START+8,VALLEY_RIGHT,256)
+    std.bytes.store_u32_le_slice(mut border,0,0x31435356)
+    let t=1798488000000i64
+    let sky=Conditions{}
+    let right=VALLEY_RIGHT-1280
+    let col=(VALLEY_RIGHT-1-VALLEY_TILE_LEFT)/256
+    let id=1+42*128+col
+    let slot=east_slot(col,42)
+    assert east_painted(mut e,data,[],[],border,right,0,t,sky)
+    assert e.ids[slot]==id
+    assert !east_painted(mut e,data,[],[],border,2560,0,t,sky)
+    assert e.saved[east_saved_slot(id)].id==id
+    assert !east_painted(mut e,data,[],[],border,right,0,t,sky)
+    east_fast_check(e,data,[],border,t,sky)
+    assert !east_painted(mut e,data,[],[],border,2560,0,t,sky)
+    assert east_prepare(mut e,data,[],right,0,t,sky)
+    assert e.ids[slot]== -id && e.saved[east_saved_slot(id)].id==0
+    east_fast_check(e,data,[],[],t,sky)
+}
+
+test "East legacy palette changes invalidate saved lookahead paint" {
+    let e=EastHouses{}
+    let raw=test_infill_span(infill_limit(),4606,256)
+    let col=(4606-VALLEY_TILE_LEFT)/256
+    let second=(47*128+col).to_u64()
+    for i in second+1..10753 {std.bytes.store_u32_le_slice(mut raw,32+4*i,2)}
+    let span=[230u8,40,8,79,6,1,0,1]
+    for i in 0u64..8 {raw[LOT_START+8+i]=span[i]}
+    let colors=Vec.filled(ROOF_COLORS,0u8)
+    colors[ROOF_EXTRA]=0x7f
+    let t=1798488000000i64
+    let sky=Conditions{}
+    let id=1+42*128+col
+    assert east_painted(mut e,raw,colors,[],[],3328,0,t,sky)
+    let painted=survey_house(e,4606,254)
+    assert painted>=EAST_SURFACE
+    assert !east_painted(mut e,raw,colors,[],[],3328,750,t,sky)
+    assert e.saved[east_saved_slot(id)].id==id
+    assert !east_painted(mut e,raw,colors,[],[],3328,0,t,sky)
+    assert survey_house(e,4606,254)==painted
+    assert !east_painted(mut e,raw,colors,[],[],3328,750,t,sky)
+    assert east_prepare(mut e,raw,[],3328,0,t,sky)
+    assert e.saved[east_saved_slot(id)].id==0
+    let plain=EastHouses{}
+    assert east_prepare(mut plain,raw,[],3328,0,t,sky)
+    assert survey_house(e,4606,254)==survey_house(plain,4606,254)
+    assert survey_house(e,4606,254)!=painted
+}

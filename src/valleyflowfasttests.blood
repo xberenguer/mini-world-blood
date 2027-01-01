@@ -1,0 +1,101 @@
+namespace projector
+
+test "Valley lane search masks admit every response and queue correction" {
+    // Rebuild from the authoritative sorted rows. Every possible hit must
+    // reach the original exact lookup, including the ends of both tables.
+    let runs=[0u64;53]
+    let gaps=[0u64;53]
+    for i in 0u64..RESPONSE_INTERVALS.len() {
+        let id=RESPONSE_INTERVALS[i]>>46
+        let page=id/64
+        runs[page/64]|=1u64<<(page%64)
+        assert flow_response_page(ROADGAP_RUNS+40*id)
+    }
+    for i in 0u64..ROADGAP_SLOTS.len() {
+        let id=ROADGAP_SLOTS[i]>>40
+        let page=id/512
+        gaps[page/64]|=1u64<<(page%64)
+        assert flow_gap_page(ROADGAP_SCHEDULE+12*id)
+    }
+    for i in 0u64..runs.len() {
+        assert runs[i]==FLOW_RESPONSE_PAGES[i] && gaps[i]==FLOW_GAP_PAGES[i]
+    }
+    assert !flow_response_page(ROADGAP_RUNS-1) && !flow_response_page(ROADGAP_POINTS)
+    assert !flow_gap_page(ROADGAP_SCHEDULE-1) && !flow_gap_page(FLOW_BYTES)
+    assert !flow_response_page(ROADGAP_POINTS-40) && !flow_gap_page(FLOW_BYTES-12)
+}
+
+test "Valley lane lazy geometry matches a direct timetable across holds and seeks" {
+    // Three entries on a bent leg. The previous cycle's last car can
+    // still be on the road after both newer entries have been rejected.
+    let data=[0u8;112]
+    data[20]=3
+    data[22]=3
+    data[23]=5
+    std.bytes.store_u32_le_slice(mut data,28,66753)
+    std.bytes.store_u32_le_slice(mut data,52,1280)
+    std.bytes.store_u32_le_slice(mut data,60,9000)
+    std.bytes.store_u32_le_slice(mut data,64,1280)
+    std.bytes.store_u32_le_slice(mut data,68,1280)
+    std.bytes.store_u32_le_slice(mut data,72,18000)
+    for (pos,start,back) in [(76u64,0u32,1800u32),(88,1950,3000),(100,118050,4200)] {
+        std.bytes.store_u32_le_slice(mut data,pos,start)
+        std.bytes.store_u32_le_slice(mut data,pos+4,30000)
+        std.bytes.store_u32_le_slice(mut data,pos+8,back)
+    }
+    let ix=FlowRoads{points:40,slots:76}
+    let leg=HomeLeg{first:40,last:64}
+    let box=MapBox{left: -1,top: -1,right:21,bottom:21}
+    let cars=Vec.with_capacity<HomeVehicle>(4)
+    let lit=false
+    let full=false
+    for (cycle,keep) in [(17393019i64,180000i32),(14988667,1000000),(14989920,0),(17393019,1000000)] {
+        for (flags,selected) in [(0u32,0i64),(32,PLAZA_SWEEP),(32,PLAZA_RESUME+6000),(8,NYE_WEST_START)] {
+            std.bytes.store_u32_le_slice(mut data,36,flags)
+            for dt in [ -1951i64, -1950, -1,0,1949,1950,5000,18000,28049,28050,29999,30000,
+                    31950,118049,118050,119999,5000] {
+                let phase=cycle*FLOW_PERIOD+dt
+                let t=FlowTime{phase:phase,selected:if flags==0 {phase} else {selected},
+                    offset: -28800000,keep_ppm:keep}
+                cars.truncate(0)
+                flow_lane(mut cars,data,ix,0,box,t,256)
+                // Enumerate all possible occupants newest first, without
+                // searching the header, binary-seeking or taking a FIFO exit.
+                let seen=0u64
+                for j in 0u64..4 {
+                    let age=dt-[118050i64,1950,0, -1950][j]
+                    if age<0 || age>=30000 {continue}
+                    let turn=if j==3 {cycle-1} else {cycle}
+                    let token=cycle*3+2-j.to_i64()
+                    let choice=auto_seed(token,66753)
+                    if !demand_attends(t,turn,token,66753,5,choice) ||
+                            flow_closed(flags.to_u64(),t,age,30000,choice) {continue}
+                    let ticket=flow_ticket(66753,token)
+                    let (step,stop)=flow_motion(age,18000,30000,[4200i64,3000,1800,4200][j])
+                    let p=home_point(data,leg,step)
+                    let brake=stop*(92+auto_seed(ticket,7421)%44)/256
+                    let job=dispatch_booking(ticket,token,flow_service(ticket),t,turn)
+                    assert seen<cars.len()
+                    let v=cars[seen]
+                    assert v.car.ticket==ticket && v.car.paint==auto_seed(ticket,7449)/100
+                    assert v.pose.p.x==p.p.x && v.pose.p.y==p.p.y && v.pose.deck_at==p.deck_at
+                    assert v.pose.p.dx==p.p.dx && v.pose.p.dy==p.p.dy && v.pose.fade==256
+                    assert v.pose.brake==brake && v.car.brake==brake
+                    assert v.car.beacon==flow_role_beacon(ticket,phase,job)
+                    if v.car.beacon!=0 {lit=true}
+                    seen+=1
+                }
+                assert cars.len()==seen
+                if dt==5000 && flags==0 && keep==180000 {
+                    assert seen==1 && cars[0].car.ticket==4273420400
+                }
+                if dt==5000 && cycle==14988667 && selected==PLAZA_RESUME+6000 {
+                    // Only the older entry overlaps the preceding hold.
+                    assert seen==2
+                }
+                if seen==3 {full=true}
+            }
+        }
+    }
+    assert lit && full
+}
