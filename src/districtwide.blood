@@ -1,0 +1,224 @@
+namespace projector
+
+// Local replacements for the immutable regional survey. Each exposure
+// keeps the same BGR triples as RGN2, at 4, 8 and 16 native samples.
+struct DistrictWide {
+    area:MapBox=MapBox{},tried:bool=false
+    day:Vec<u8>=Vec.filled(0,0u8),night:Vec<u8>=Vec.filled(0,0u8)
+    faces:Vec<u64>=Vec.with_capacity<u64>(0),gain:[i32;33]=[0i32;33]
+    epoch:i64= -1,strength:i32=0
+}
+
+// region_read has checked the complete CRCs. Match the registered pair
+// here without hashing 268 MiB again or patching a later bake twice.
+priv fn district_wide_pair(stamp:u64,day:[u8],night:[u8])->bool {
+    stamp==1798320081 && day.len()==REGION_FILE && night.len()==REGION_FILE &&
+        std.bytes.load_u32_le(day,REGION_DATA)==0x32444752 &&
+        std.bytes.load_u32_le(night,REGION_DATA)==0x324e4752 &&
+        std.bytes.load_u32_le(day,REGION_DATA+4)==20261228 &&
+        std.bytes.load_u32_le(night,REGION_DATA+4)==20261228 &&
+        std.bytes.load_u32_le(day,REGION_DATA+8)==0x6add5dce &&
+        std.bytes.load_u32_le(night,REGION_DATA+8)==0x26c0bb97
+}
+
+// Align outwards even when the material starts between regional texels.
+// One untouched coarse texel on each side supplies every bilinear tap.
+priv fn district_wide_box(b:DistrictBlock)->MapBox {
+    if b.w<=0 || b.h<=0 || (b.w|b.h)&15!=0 || b.x<MAP_LEFT || b.y<0 ||
+            b.x>VALLEY_RIGHT-b.w || b.y>VALLEY_BASE-b.h ||
+            b.day.len()!=(b.w*b.h).to_u64() || b.night.len()!=b.day.len() ||
+            (b.face.len()!=0 && b.face.len()!=b.day.len()) {return MapBox{}}
+    MapBox{left:(b.x& -16)-16,top:(b.y& -16)-16,
+        right:((b.x+b.w+15)& -16)+16,bottom:((b.y+b.h+15)& -16)+16}
+}
+
+// A 4x4 footprint contains 64 quarters. Average only the changed
+// quarters against the registered background. In particular the old
+// night field is already exposed, while each incoming night mean is raw.
+// Reject the whole block on a broken day/night mask, even at the last tap.
+// The largest biased sum in any 16-bit lane is 255*64+32.
+@inline(always)
+@overflow(wrap)
+priv fn district_wide_texel(b:DistrictBlock,x:i32,y:i32,light:u64,dark:u64,gain:[i32])->(u32,u32,u32) {
+    let unpainted=64u64
+    let sun=0x2000200020u64
+    let moon=sun
+    let faces=0u32
+    let first=std.num.max(0,x-b.x)
+    let stop=std.num.min(b.w,x-b.x+4)
+    for j in std.num.max(0,y-b.y)..std.num.min(b.h,y-b.y+4) {
+        let row=j*b.w
+        for i in first..stop {
+            let k=(row+i).to_u64()
+            let a=b.day[k]
+            let d=b.night[k]
+            if (a|d)==0 {continue}
+            let weight=(a>>24).to_u64()
+            if weight<1 || weight>4 || weight!=(d>>24).to_u64() {return (0xffffffff,0,0)}
+            let face=if b.face.len()==0 {0u8} else {b.face[k]}
+            if face>32 {return (0xffffffff,0,0)}
+            if face!=0 {faces|=1u32<<(face.to_u32()-1)}
+            unpainted-=weight
+            let day=if face==0 {a} else {tint(a,gain[face.to_u64()])}
+            sun+=zoom_pack(day)*weight
+            moon+=zoom_pack(night_exposure(d&0xffffff))*weight
+        }
+    }
+    (region_rgb(((sun+light*unpainted)>>6)&0xff00ff00ffu64),
+        region_rgb(((moon+dark*unpainted)>>6)&0xff00ff00ffu64),faces)
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn district_wide_store(mut buf:[u8],p:u64,c:u32) {
+    buf[p]=c.to_u8()
+    buf[p+1]=(c>>8).to_u8()
+    buf[p+2]=(c>>16).to_u8()
+}
+
+// Both reductions start at 4x, as in wide_half and prepare_region.
+// Cascading the rounded 8x data would brighten undisturbed ground.
+@overflow(wrap)
+priv fn district_wide_reduce(mut buf:[u8],w:u64,h:u64) {
+    let out=3*w*h
+    for span in [2u64,4] {
+        let shift=if span==2 {2u64} else {4}
+        let bias=(span*span/2)*0x100010001u64
+        for j in 0u64..(h/span) {
+            for i in 0u64..(w/span) {
+                let sum=bias
+                for v in 0u64..span {
+                    let row=3*((j*span+v)*w+i*span)
+                    for u in 0u64..span {sum+=overview_pixel(buf,row+3*u)}
+                }
+                district_wide_store(mut buf,out,region_rgb((sum>>shift)&0xff00ff00ffu64))
+                out+=3
+            }
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn district_wide_build(b:DistrictBlock,box:MapBox,day:[u8],night:[u8],gain:[i32])->DistrictWide {
+    let w=(box.right-box.left)/4
+    let h=(box.bottom-box.top)/4
+    let bytes=(3*w*h).to_u64()*21/16
+    let light=Vec.filled(bytes,0u8)
+    let dark=Vec.filled(bytes,0u8)
+    let faces=Vec.with_capacity<u64>(0)
+    let changed=false
+    for j in 0i32..h {
+        let row=3*(((box.top-VALLEY_TILE_TOP)/4+j)*8192+(box.left-VALLEY_TILE_LEFT)/4).to_u64()
+        for i in 0i32..w {
+            let at=row+3*i.to_u64()
+            let a=overview_pixel(day,at)
+            let d=overview_pixel(night,at)
+            let pair=district_wide_texel(b,box.left+4*i,box.top+4*j,a,d,gain)
+            if pair.0==0xffffffff {return DistrictWide{tried:true}}
+            if pair.0!=region_rgb(a) || pair.1!=region_rgb(d) {changed=true}
+            let p=3*(j*w+i).to_u64()
+            if pair.2!=0 {faces.push((pair.2.to_u64()<<32)|p)}
+            district_wide_store(mut light,p,pair.0)
+            district_wide_store(mut dark,p,pair.1)
+        }
+    }
+    if !changed && faces.len()==0 {return DistrictWide{tried:true}}
+    district_wide_reduce(mut light,w.to_u64(),h.to_u64())
+    district_wide_reduce(mut dark,w.to_u64(),h.to_u64())
+    DistrictWide{area:box,tried:true,day:move light,night:move dark,faces:move faces}
+}
+
+// Each entry holds a direction mask and a local BGR byte offset. Only
+// rebuild texels whose wall gain changed. Re-read the original daylight
+// at every update so reversals never accumulate tint or rounding errors.
+priv fn district_wide_relight(mut cache:DistrictWide,b:DistrictBlock,day:[u8],gain:[i32])->bool {
+    let changed=0u32
+    for i in 1u64..33 {
+        if gain[i]!=cache.gain[i] {changed|=1u32<<(i-1).to_u32()}
+    }
+    if changed==0 {return true}
+    let box=cache.area
+    let w=((box.right-box.left)/4).to_u64()
+    let dirty=false
+    for entry in cache.faces {
+        if (entry>>32).to_u32()&changed==0 {continue}
+        let p=entry&0xffffffff
+        let x=box.left+4*(p/3%w).to_i32()
+        let y=box.top+4*(p/3/w).to_i32()
+        let at=3*(((y-VALLEY_TILE_TOP)/4)*8192+(x-VALLEY_TILE_LEFT)/4).to_u64()
+        let c=district_wide_texel(b,x,y,overview_pixel(day,at),0,gain).0
+        if c==0xffffffff {return false}
+        if c==region_rgb(overview_pixel(cache.day,p)) {continue}
+        district_wide_store(mut cache.day,p,c)
+        dirty=true
+    }
+    if dirty {district_wide_reduce(mut cache.day,w,((box.bottom-box.top)/4).to_u64())}
+    true
+}
+
+priv fn district_wide_open(mut cache:DistrictWide,b:DistrictBlock,day:[u8],night:[u8],
+        x:i32,y:i32,n:i32,sun:WideSun) {
+    let box=district_wide_box(b)
+    if box.left==box.right {
+        if cache.tried {cache=DistrictWide{}}
+        return
+    }
+    if cache.tried && (cache.faces.len()==0 || (cache.epoch==sun.epoch && cache.strength==sun.strength)) {return}
+    if !wide_event_visible(box,x,y,n) {return}
+    let gain=[0i32;33]
+    if sun.strength>0 && sun.epoch>=0 {
+        gain=district_light(vegas_date(sun.epoch*10000+5000))
+        for i in 1u64..33 {gain[i]=gain[i]*sun.strength/100}
+    }
+    if !cache.tried {cache=district_wide_build(b,box,day,night,gain)}
+    else if !district_wide_relight(mut cache,b,day,gain) {cache=DistrictWide{tried:true};return}
+    cache.gain=gain
+    cache.epoch=sun.epoch
+    cache.strength=sun.strength
+}
+
+fn district_wide_prepare(mut wide:WideMap,map:South,day:[u8],night:[u8],x:i32,y:i32,n:i32,sun:WideSun) {
+    if !map.solar.south_district || !district_wide_pair(map.survey_time,day,night) {
+        if wide.bay.tried {wide.bay=DistrictWide{}}
+        if wide.silver.tried {wide.silver=DistrictWide{}}
+        return
+    }
+    district_wide_open(mut wide.bay,map.bay_block,day,night,x,y,n,sun)
+    district_wide_open(mut wide.silver,map.silver_block,day,night,x,y,n,sun)
+}
+
+// Keep the global horizontal tap weights, including the sub-sample
+// camera origin. Only the byte addresses differ. Vertical taps use the
+// same kernel once per visible row with the local row stride.
+@derive(Copy)
+struct DistrictWideRow {
+    left:i32=0,right:i32=0,skip:u64=0,base:u64=0,next:u64=0
+    v:RegionTap=RegionTap{},low:RegionTap=RegionTap{}
+}
+
+priv fn district_wide_row(box:MapBox,first:i32,last:i32,y:i32,step:i32,unit:i32,mix:u64)->DistrictWideRow {
+    let wy=VALLEY_TILE_TOP+(y+step/2)/128
+    if wy<box.top+8 || wy>=box.bottom-8 || first>=box.right-8 || last<box.left+8 {return DistrictWideRow{}}
+    let width=box.right-box.left
+    let height=box.bottom-box.top
+    let w=width*128/unit
+    let h=height*128/unit
+    let fine=(3*width*height/16).to_u64()
+    let base=if unit==512 {0u64} else if unit==1024 {fine} else {fine+fine/4}
+    let start=y-(box.top-VALLEY_TILE_TOP)*128
+    let v=region_tap(start,step,unit,h,3*w)
+    let low=if mix==0 {v} else {region_tap(start,step,unit*2,h/2,3*w/2)}
+    DistrictWideRow{left:box.left+8,right:box.right-8,skip:((box.left-VALLEY_TILE_LEFT)*128/unit*3).to_u64(),
+        base:base,next:base+(3*w*h).to_u64(),v:v,low:low}
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn district_wide_sample(s:DistrictWide,row:DistrictWideRow,u:RegionTap,beside:RegionTap,
+        mix:u64,level:i32)->(u32,u32) {
+    let a=RegionTap{a:u.a-row.skip,b:u.b-row.skip,k:u.k}
+    let b=if mix==0 {a} else {RegionTap{a:beside.a-row.skip/2,b:beside.b-row.skip/2,k:beside.k}}
+    let day=if level>0 {wide_sample(s.day,s.day,a,row.v,b,row.low,row.base,row.next,mix)} else {0u32}
+    let night=if level<256 {wide_sample(s.night,s.night,a,row.v,b,row.low,row.base,row.next,mix)} else {0u32}
+    (day,night)
+}

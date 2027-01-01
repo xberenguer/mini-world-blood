@@ -1,0 +1,78 @@
+namespace projector
+
+test "South relief rejects short data before installation and an unmatched base stays untouched" {
+    assert !district_pack_valid([])
+    let bytes=[0u8;64]
+    std.bytes.store_u32_le_slice(mut bytes,0,0x31544453)
+    assert !district_pack_valid(bytes)
+    let map=no_extension()
+    south_district_load(mut map)
+    assert !map.solar.south_district && map.bay_block.day.len()==0 && map.silver_block.day.len()==0
+}
+
+test "South relief keeps all four receiver positions and the odd SUN1 column" {
+    let b=DistrictBlock{x:1024,y:336,w:2,h:1,day:Vec.filled(2,0u32),
+        night:Vec.filled(2,0u32),face:Vec.filled(2,0u8)}
+    let offset=district_sun_index(b.x,b.y)
+    assert district_sun_index(1025,b.y)==offset+2
+    assert district_sun_bit(1024,336)==2 && district_sun_bit(1025,337)==4
+    let sun=Vec.filled(offset+4,15u8)
+    let taps=[DistrictTap{},DistrictTap{day:0x123456,night:0xff204060},
+              DistrictTap{day:0x09123456,night:0x07204060},DistrictTap{}]
+    assert district_pixel(mut b,mut sun,0,0,taps)==0xfeff07fe
+    assert sun[offset+1]==13 && sun[offset+3]==15
+    assert b.face[0]==9 && b.day[0]==0x02123456 && b.night[0]==0x02204060
+    let empty=[DistrictTap{};4]
+    assert district_pixel(mut b,mut sun,1,0,empty)==0xfefefefe
+    assert b.day[1]==0 && b.night[1]==0 && b.face[1]==0
+}
+
+test "South relief casts from grade, replaces a covered cell and preserves neighboring peaks" {
+    let b=DistrictBlock{x:1024,y:336,w:6,h:2}
+    let plan=[0u8;192]
+    let offset=district_sun_index(1025,336)
+    let sun=Vec.filled(offset+5,25u8)
+    for y in 0u64..4 {
+        for x in 2u64..7 {
+            let p=(y*12+x)*4
+            plan[p]=21
+            plan[p+1]=if x==4 {9u8} else {8}
+        }
+    }
+    district_casters(b,plan,mut sun)
+    assert sun[offset-2]==25 && sun[offset]==9 && sun[offset+2]==25
+    plan[24+1]=81
+    district_casters(b,plan,mut sun)
+    assert sun[offset+2]==81
+}
+
+test "South glazing follows the solar bearing and fades at night" {
+    let east=district_light(VegasTime{sun_up:300000,cast_east: -950000})
+    let west=district_light(VegasTime{sun_up:300000,cast_east:950000})
+    assert east[17]>east[1] && west[17]==0 && west[25]==east[17] && east[25]==0
+    let none=district_light(VegasTime{sun_up: -100,cast_east:950000})
+    for sample in none {assert sample==0}
+    let b=DistrictBlock{x:1500,y:900,w:4,h:1,day:Vec.filled(4,0x042f3050u32),
+        night:Vec.filled(4,0x04475960u32),face:Vec.filled(4,17u8)}
+    let g=SolarGrid{strength:100,district_light:east}
+    b.day[2]=0
+    b.night[2]=0
+    let sky=sky_bands(65536)
+    let copy=[0x121212u32;6]
+    district_row(mut copy,1499,900,b,g,sky)
+    assert copy[0]==0x121212 && copy[5]==0x121212 && copy[3]==0x121212
+    assert copy[1]==tint(0x2f3050,east[17]) && copy[4]==copy[1]
+    district_row(mut copy,1499,900,b,g,sky_bands(0))
+    assert copy[1]==night_exposure(0x475960) && copy[0]==0x121212
+}
+
+test "Two PV banks and the lodge green metal remain distinct at source scale" {
+    let blue=district_roof(19,7,5,64,3200,2300)
+    let grey=district_roof(19,16,4,64,3100,2250)
+    let roof=district_roof(19,16,0,64,3100,2250)
+    assert luma(blue.day)<luma(grey.day) && luma(grey.day)<luma(roof.day)
+    let pitch=district_roof(24,8,8,80,5556,4530)
+    let white=district_roof(24,6,0,80,5556,4530)
+    assert luma(pitch.day)<luma(white.day)
+    assert (pitch.day>>16)<((pitch.day>>8)&255)
+}

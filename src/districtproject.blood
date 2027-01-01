@@ -1,0 +1,157 @@
+namespace projector
+
+// Only two columns of supersampled colour are live at a time. The high
+// byte of day is a lighting direction. The high byte of night is an RFS1
+// receiver, 0 at grade or 255 for the vertical face.
+@derive(Copy)
+struct DistrictTap {day:u32=0,night:u32=0}
+
+@inline
+priv fn district_sun_index(x:i32,y:i32)->u64 {
+    32+2*(((y-NORTH_TOP)/2)*SOLAR_W+(x-NORTH_LEFT)/2).to_u64()
+}
+
+@inline
+priv fn district_sun_bit(x:i32,y:i32)->u8 {
+     1u8<<((x-NORTH_LEFT)%2+2*((y-NORTH_TOP)%2)).to_u8()
+}
+
+// SUN1 starts at an odd world column. Measure its 4x4 half-sample cells
+// before the projection so a roof never casts from its displaced screen y.
+priv fn district_casters(b:DistrictBlock,plan:[u8],mut sun:[u8]) {
+    for y in 0i32..b.h/2 {
+        for x in 0i32..b.w/2-1 {
+            let start=(4*(4*y*2*b.w+4*x+2)).to_u64()
+            let high=0u8
+            let count=0i32
+            for j in 0u64..4 {
+                let line=start+8*j*b.w.to_u64()
+                for i in 0u64..4 {
+                    let p=line+4*i
+                    if plan[p]==0 {continue}
+                    high=std.num.max(high,plan[p+1])
+                    count+=1
+                }
+            }
+            if high==0 {continue}
+            let at=district_sun_index(b.x+2*x+1,b.y+2*y)
+            sun[at]=if count==16 {high} else {std.num.max(high,sun[at])}
+        }
+    }
+}
+
+priv fn district_old_night(x:i32,y:i32,dark:[u32],valley:[u8])->u32 {
+    if y<MAP_H {return dark[(y*MAP_W+x-MAP_LEFT).to_u64()]&0xffffff}
+    let pos=VALLEY_BAND+((y-MAP_H)*VALLEY_W+x-NORTH_LEFT).to_u64()
+    std.bytes.load_u32_le(valley,32+3*(pos+VALLEY_SIZE))&0xffffff
+}
+
+priv fn district_column(mut strip:[DistrictTap],plan:[u8],b:DistrictBlock,u:i32,sun:[u8],
+        dark:[u32],valley:[u8]) {
+    let front=2*b.h
+    let x=b.x+u/2
+    for i in 0i32..2*b.h {
+        let v=2*b.h-1-i
+        let n=(4*(2*b.w*v+u)).to_u64()
+        let kind=plan[n].to_i32()
+        if kind==0 {front=std.num.min(v,front);continue}
+        let h=plan[n+1].to_i32()
+        let top=v-h
+        if top>=front {continue}
+        let y=b.y+v/2
+        let s=plan[n+2].to_i32()
+        let detail=plan[n+3].to_i32()
+        let a=2*b.x+u
+        let c=2*b.y+v
+        if h==0 {
+            if (sun[district_sun_index(x,y)+1]&district_sun_bit(x,y))!=0 {
+                let old=district_old_night(x,y,dark,valley)
+                strip[v.to_u64()]=district_ground(kind,s,detail,a,c,old)
+            }
+        } else {
+            if top>=0 {
+                let roof=district_roof(kind,h,s,detail,a,c)
+                strip[top.to_u64()]=DistrictTap{day:roof.day,night:roof.night|(h.to_u32()<<24)}
+            }
+            for r in std.num.max(0,top+1)..std.num.min(v+1,front) {
+                let wall=district_wall(kind,h,s,detail,a,c,v-r)
+                if wall.day!=0 {
+                    strip[r.to_u64()]=DistrictTap{day:wall.day,night:wall.night|0xff000000}
+                }
+            }
+        }
+        front=top
+    }
+}
+
+@inline
+priv fn district_mean(r:u32,g:u32,b:u32,n:u32)->u32 {
+    (n<<24)|(((r+n/2)/n)<<16)|(((g+n/2)/n)<<8)|((b+n/2)/n)
+}
+
+priv fn district_pixel(mut b:DistrictBlock,mut sun:[u8],x:i32,y:i32,taps:[DistrictTap])->u32 {
+    let heights=0u32
+    let count=0u32
+    let red=0u32
+    let green=0u32
+    let blue=0u32
+    let nr=0u32
+    let ng=0u32
+    let nb=0u32
+    let direction=0u8
+    let ground=true
+    for j in 0u64..4 {
+        let t=taps[(j%2)*(2*b.h).to_u64()+2*y.to_u64()+j/2]
+        if t.day==0 {
+            heights|=254u32<<(j*8).to_u32()
+            continue
+        }
+        let receive=t.night>>24
+        if receive!=0 {ground=false}
+        heights|=receive<<(j*8).to_u32()
+        red+=(t.day>>16)&255
+        green+=(t.day>>8)&255
+        blue+=t.day&255
+        nr+=(t.night>>16)&255
+        ng+=(t.night>>8)&255
+        nb+=t.night&255
+        if t.day>>24!=0 {direction=(t.day>>24).to_u8()}
+        count+=1
+    }
+    if count==0 {return 0xfefefefe}
+    let idx=(y*b.w+x).to_u64()
+    b.day[idx]=district_mean(red,green,blue,count)
+    b.night[idx]=district_mean(nr,ng,nb,count)
+    b.face[idx]=direction
+    let at=district_sun_index(x+b.x,y+b.y)+1
+    let bit=district_sun_bit(x+b.x,y+b.y)
+    if !ground {sun[at]&=255u8^bit}
+    else if count==4 {sun[at]|=bit}
+    heights
+}
+
+fn district_project(mut b:DistrictBlock,plan:[u8],mut sun:[u8],mut roofs:RoofReceivers,
+        dark:[u32],valley:[u8])->i32 {
+    let size=(b.w*b.h).to_u64()
+    b.day=Vec.filled(size,0u32)
+    b.night=Vec.filled(size,0u32)
+    b.face=Vec.filled(size,0u8)
+    district_casters(b,plan,mut sun)
+    let heights=Vec.filled(size,0xfefefefeu32)
+    let len=(2*b.h).to_u64()
+    let scratch=Vec.filled(2*len,DistrictTap{})
+    let count=0i32
+    for x in 0i32..b.w {
+        for tap in mut scratch {tap=DistrictTap{}}
+        for i in 0u64..2 {
+            district_column(mut scratch[len*i..len*(i+1)],plan,b,2*x+i.to_i32(),sun,dark,valley)
+        }
+        for y in 0i32..b.h {
+            let value=district_pixel(mut b,mut sun,x,y,scratch)
+            heights[(y*b.w+x).to_u64()]=value
+            if value!=0xfefefefe {count+=1}
+        }
+    }
+    replace_roof_window(mut roofs,mut heights,b.x,b.y,b.w,b.h)
+    count
+}

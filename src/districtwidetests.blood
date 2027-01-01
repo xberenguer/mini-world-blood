@@ -1,0 +1,122 @@
+namespace projector
+
+test "District overview counts changed quarters, exposes night once and preserves opaque black" {
+    let b=DistrictBlock{x:1024,y:368,w:16,h:16,day:Vec.filled(256,0u32),night:Vec.filled(256,0u32)}
+    let light=zoom_pack(0x90c153)
+    let dark=zoom_pack(0x162f39)
+    let gain=[0i32;33]
+    for count in 0u32..=4 {
+        for j in 0u64..4 {
+            for i in 0u64..4 {
+                b.day[16*j+i]=if count==0 {0u32} else {(count<<24)|0x4f2780}
+                b.night[16*j+i]=if count==0 {0u32} else {(count<<24)|0x232834}
+            }
+        }
+        let pair=district_wide_texel(b,1024,368,light,dark,gain)
+        assert pair.0==twilight(0x4f2780,0x90c153,64*count)
+        assert pair.1==twilight(night_exposure(0x232834),0x162f39,64*count)
+    }
+    for i in 0u64..256 {b.day[i]=0x04000000;b.night[i]=0x04000000}
+    let black=district_wide_texel(b,1024,368,light,dark,gain)
+    assert black.0==0 && black.1==0
+    // One changed quarter at the edge of the block. The other 63
+    // quarters are the old texel, including its exposed night light.
+    b.day[255]=0x01ffffff
+    b.night[255]=0x01ffba5d
+    let tip=district_wide_texel(b,1039,383,light,dark,gain)
+    assert tip.0==twilight(0xffffff,0x90c153,4)
+    assert tip.1==twilight(0xffba5d,0x162f39,4)
+    for mask in [0u32,0x00000027,0x02000000,0x05000000] {
+        b.night[255]=mask
+        assert district_wide_texel(b,1036,380,light,dark,gain).0==0xffffffff
+    }
+    b.day[255]=0x05000000
+    assert district_wide_texel(b,1036,380,light,dark,gain).0==0xffffffff
+}
+
+test "District overview rejects incomplete blocks and keeps its apron aligned to regional texels" {
+    let b=DistrictBlock{x:2659,y:2223,w:32,h:16,day:Vec.filled(512,0u32),night:Vec.filled(512,0u32)}
+    let box=district_wide_box(b)
+    assert box.left==2640 && box.top==2192 && box.right==2720 && box.bottom==2256
+    assert !district_wide_pair(1798320081,[],[])
+    b.face=Vec.filled(511,0u8)
+    assert district_wide_box(b).right==0
+    b.face=Vec.filled(512,0u8)
+    b.x=VALLEY_RIGHT-31
+    assert district_wide_box(b).right==0
+    b.x=1024
+    b.h=15
+    assert district_wide_box(b).right==0
+    b.h=16
+    b.day.truncate(511)
+    assert district_wide_box(b).right==0
+}
+
+test "District overview tracks both wall directions in a mixed texel and leaves night unchanged" {
+    let b=DistrictBlock{w:16,h:16,day:Vec.filled(256,0x04f08e37u32),night:Vec.filled(256,0x04372c29u32),
+        face:Vec.filled(256,1u8)}
+    for j in 0u64..4 {
+        b.face[16*j+2]=32
+        b.face[16*j+3]=32
+    }
+    let gain=[0i32;33]
+    for light in [23i32,7,0,23] {
+        gain[1]=light
+        gain[32]=light/4
+        let pair=district_wide_texel(b,0,0,0,0,gain)
+        assert pair.2==0x80000001
+        // Clamp each face before averaging, including a saturated red.
+        assert pair.0==twilight(tint(0xf08e37,light),tint(0xf08e37,light/4),128)
+        assert pair.1==night_exposure(0x372c29)
+    }
+    b.face[51]=33
+    assert district_wide_texel(b,0,0,0,0,gain).0==0xffffffff
+}
+
+test "District overview reduces both lower levels directly and retains fractional camera weights" {
+    let box=MapBox{left:1008,top:352,right:1072,bottom:400}
+    let bytes=3u64*16*12*21/16
+    let s=DistrictWide{area:box,tried:true,day:Vec.filled(bytes,0u8),night:Vec.filled(bytes,0u8)}
+    for j in 0u64..12 {
+        for i in 0u64..16 {
+            let p=3*(16*j+i)
+            // Four separate 1/4 green contributions round down at 8x.
+            // Two 2/4 blue contributions round up there and down at 16x.
+            let blue=if j%4<2 && i%2==0 {1u32} else {0}
+            let green=if i%2==0 && j%2==0 {256u32} else {0}
+            district_wide_store(mut s.day,p,((16*j+i).to_u32()<<16)|green|blue)
+            district_wide_store(mut s.night,p,((13*i+5*j).to_u32()<<8)|0xa00003)
+        }
+    }
+    district_wide_reduce(mut s.day,16,12)
+    district_wide_reduce(mut s.night,16,12)
+    assert region_rgb(overview_pixel(s.day,576))==0x090001
+    assert region_rgb(overview_pixel(s.day,720))==0x1a0000
+    for n in [129i32,224,255,256,455,456,512,641,659,660,912,1007,1319,1320,2048,REGION_FIT] {
+        let mid=wide_fraction(n,456,660)
+        let slow=wide_fraction(n,912,1320)
+        let unit=if mid<256 {512i32} else if slow<256 {1024} else {2048}
+        let mix=if mid<256 {mid.to_u64()} else if slow<256 {slow.to_u64()} else {0u64}
+        let start=if unit==512 {0u64} else if unit==1024 {576} else {720}
+        let w=64*128/unit
+        let h=48*128/unit
+        for dx in [1024i32,1025,3451,7167] {
+            for dy in [1024i32,1479,5119] {
+                let x=(box.left-VALLEY_TILE_LEFT)*128+dx-n
+                let y=(box.top-VALLEY_TILE_TOP)*128+dy-n
+                let r=district_wide_row(box,1016,1063,y,2*n,unit,mix)
+                assert r.left==1016 && r.right==1064
+                let col=region_tap(x,2*n,unit,REGION_X/unit,3)
+                let beside=region_tap(x,2*n,2*unit,REGION_X/(2*unit),3)
+                let pair=district_wide_sample(s,r,col,beside,mix,128)
+                let a=region_tap(dx-n,2*n,unit,w,3)
+                let b=region_tap(dy-n,2*n,unit,h,3*w)
+                let c=region_tap(dx-n,2*n,unit*2,w/2,3)
+                let d=region_tap(dy-n,2*n,unit*2,h/2,3*w/2)
+                let next=start+(3*w*h).to_u64()
+                assert pair.0==wide_sample(s.day,s.day,a,b,c,d,start,next,mix)
+                assert pair.1==wide_sample(s.night,s.night,a,b,c,d,start,next,mix)
+            }
+        }
+    }
+}

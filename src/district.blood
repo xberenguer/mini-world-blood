@@ -1,0 +1,94 @@
+namespace projector
+
+// SDT1 contains only per-half-sample land use, rise, roof class and
+// orientation. The immutable city plates remain available to every
+// registered light, motion, bridge and waterline check.
+const DISTRICT_BYTES:u64=28450880
+const DISTRICT_BAY_BYTES:u64=16*1312*1072
+const DISTRICT_CRC:u32=0xe1874110
+
+struct DistrictBlock {
+    x:i32=0,y:i32=0,w:i32=0,h:i32=0
+    // Coverage 1..4 in both high bytes. Zero leaves the original intact.
+    day:Vec<u32>=Vec.filled(0,0u32)
+    night:Vec<u32>=Vec.filled(0,0u32)
+    face:Vec<u8>=Vec.filled(0,0u8)
+}
+
+priv fn district_pack_valid(raw:[u8])->bool {
+    if raw.len()!=DISTRICT_BYTES {return false}
+    let expected=[0x31544453u32,1798320081,0xa3a10ea4,DISTRICT_CRC,
+        1024,336,1312,1072,2384,2000,704,528,28450816,0x2135795e,0xd8ab8858,0x74a4f5fb]
+    for i in 0u64..16 {
+        if std.bytes.load_u32_le(raw,4*i)!=expected[i] {return false}
+    }
+    std.hash.crc32c(raw[64..])==DISTRICT_CRC
+}
+
+fn south_district_load(mut map:South) needs {std.sys.Fs,std.sys.Stdio} {
+    if map.solar.south_district || !strip_matched(map) ||
+            map.solar.roofs.rows.len()!=VALLEY_H.to_u64()+1 || map.light.len()!=SOUTH_SIZE ||
+            map.dark.len()!=SOUTH_SIZE || !valley_ready(map) {return}
+    let pack=try {std.sys.Fs.read_regular_bounded_nofollow("south-district.bin",DISTRICT_BYTES)?}
+        catch {std.sys.IoError{..}=>return}
+    let raw=pack.view_of()
+    if !district_pack_valid(raw) {
+        std.sys.Stdio.eprintln("Ignoring incomplete or mismatched south-district.bin")
+        return
+    }
+    let .Some(sun)=move map.solar.data else {map.solar.data=.None;return}
+    let .Some(v)=map.valley else {map.solar.data=.Some(move sun);return}
+    let bay=DistrictBlock{x:1024,y:336,w:1312,h:1072}
+    let silver=DistrictBlock{x:2384,y:2000,w:704,h:528}
+    let a=district_project(mut bay,raw[64..64+DISTRICT_BAY_BYTES],mut sun,mut map.solar.roofs,map.dark,[])
+    let b=district_project(mut silver,raw[64+DISTRICT_BAY_BYTES..],mut sun,mut map.solar.roofs,[],v.bytes)
+    map.solar.data=.Some(move sun)
+    map.bay_block=move bay
+    map.silver_block=move silver
+    map.solar.south_district=true
+    std.sys.Stdio.eprintln("South relief · Mandalay Bay to LAS ${a} · Silverton and Bass Pro Shops ${b} samples")
+}
+
+// Quantize once per solar sweep, not on every stationary frame. The clock
+// supplies the shadow vector. The vector toward the sun has opposite sign.
+fn district_light(t:VegasTime)->[i32;33] {
+    let light=[0i32;33]
+    if t.sun_up<=0 {return light}
+    let nx=[1000i32,924,707,383,0,-383,-707,-924,-1000,-924,-707,-383,0,383,707,924]
+    for i in 0u64..16 {
+        let dot= -(nx[i]*(t.cast_east/1000)+nx[(i+12)%16]*(t.cast_north/1000))
+        let incidence=std.num.max(0,dot)
+        light[i+1]=incidence/48000
+        light[i+17]=incidence/32000
+    }
+    light
+}
+
+@inline
+fn district_tone(base:u32,b:DistrictBlock,at:u64,grid:SolarGrid,k:SkyBands)->u32 {
+    let a=b.day[at]
+    if a==0 {return base}
+    let day=a&0xffffff
+    let face=b.face[at]
+    if face!=0 && grid.strength!=0 {
+        let gain=grid.district_light[face.to_u64()]*grid.strength/100
+        day=tint(day,gain)
+    }
+    let ink=sun_pixel(day,night_exposure(b.night[at]&0xffffff),k)
+    let weight=a>>24
+    if weight==4 {ink} else {twilight(ink,base,weight*64)}
+}
+
+fn district_row(mut line:[u32],x:i32,y:i32,b:DistrictBlock,grid:SolarGrid,k:SkyBands) {
+    if y<b.y || y>=b.y+b.h || x>=b.x+b.w || x+line.len().to_i32()<=b.x {return}
+    let start=std.num.max(0,b.x-x)
+    let end=std.num.min(line.len().to_i32(),b.x+b.w-x)
+    let base=((y-b.y)*b.w+x+start-b.x).to_u64()
+    for j in 0u64..(end-start).to_u64() {
+        let at=base+j
+        if b.day[at]!=0 {
+            let dst=start.to_u64()+j
+            line[dst]=district_tone(line[dst],b,at,grid,k)
+        }
+    }
+}
