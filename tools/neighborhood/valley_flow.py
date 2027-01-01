@@ -516,7 +516,7 @@ class Packet:
                          index, ids, self.runs, self.points, self.slots))
 
 
-def build(db):
+def build(db, *, partial=None):
     stats = Counter()
     withheld = {}
     pieces = network(db, stats, withheld)
@@ -534,6 +534,20 @@ def build(db):
     lost = open_ways - packet.cover.keys()
     if lost:
         raise ValueError(f'Lost {len(lost)} drivable ways')
+    if partial is not None:
+        # Original links, lane IDs and schedules have already been assigned.
+        # Only previously admitted roads can witness an arrival or departure.
+        # Preserve every full-way decision, including partially served ways.
+        from .public_approach import runs
+        del pieces
+        api = SimpleNamespace(trace=trace, activity=activity, approach_flags=approach_flags)
+        for group in runs(db, open_ways, withheld, stats, api):
+            packet.lane([row[0] for row in group], 0)
+            stats['isolated service lanes'] += 1
+            for edge, i, j, metres, enter, leave in group:
+                partial.append((edge.way, i, j, edge.d, edge.entry, edge.exit, packet.lanes,
+                                round(metres, 3), json.dumps(enter), json.dumps(leave),
+                                withheld[edge.way]))
     return packet, stats, withheld
 
 
@@ -550,10 +564,13 @@ def main():
     args.add_argument('census', type=Path)
     args.add_argument('out', type=Path)
     args.add_argument('--compare', action='store_true')
+    args.add_argument('--public-fragments', action='store_true',
+                      help='append independently checked, gate-free service sections')
     o = args.parse_args()
+    partial = [] if o.public_fragments else None
     dburl = o.census.resolve(strict=True).as_uri() + '?mode=ro&immutable=1'
     with closing(sqlite3.connect(dburl, uri=True)) as db:
-        p, stats, held = build(db)
+        p, stats, held = build(db, partial=partial)
     data = p.bytes()
     print(stats, p.counts)
     print('withheld', Counter(held.values()))
@@ -570,7 +587,14 @@ def main():
         writer = csv.writer(f)
         writer.writerow(('way', 'sections', 'decision'))
         for way in sorted(set(held) | p.cover.keys()):
-            writer.writerow((way, p.cover[way], held.get(way,'passage')))
+            # This ledger describes whole ways only, as before.
+            writer.writerow((way, 0 if way in held else p.cover[way], held.get(way,'passage')))
+    if partial is not None:
+        with (o.out/'public-fragments.csv').open('x', newline='') as f:
+            writer = csv.writer(f)
+            writer.writerow(('way','first_seq','last_seq','direction','entry_node','exit_node',
+                             'lane_id','metres','arrival_edges','departure_edges','original_decision'))
+            writer.writerows(partial)
     with path.open('xb') as f:
         f.write(data)
 
