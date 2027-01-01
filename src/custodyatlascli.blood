@@ -1,0 +1,87 @@
+namespace projector
+
+// No default sink. The last argument must name a new private file.
+// Numeric arguments use HomeDay.id and zero-based VNH1 route numbers.
+priv fn custody_atlas_args(args:[str])->CustodyAtlasScope {
+    if args.len()!=7 || args[0]!="--household-atlas" || !custody_atlas_path(args[6]) {
+        return CustodyAtlasScope{}
+    }
+    let .Some(epoch)=view_integer(args[1],MOTOR_HISTORY_FIRST,MOTOR_HISTORY_LAST) else {
+        return CustodyAtlasScope{}
+    }
+    let .Some(day)=view_integer(args[2],18262,47481) else {return CustodyAtlasScope{}}
+    let .Some(days)=view_integer(args[3],1,CUSTODY_ATLAS_DAYS.to_i64()) else {return CustodyAtlasScope{}}
+    let .Some(route)=view_integer(args[4],0,ESTATE_PAIRS.to_i64()-1) else {return CustodyAtlasScope{}}
+    let .Some(routes)=view_integer(args[5],1,ESTATE_PAIRS.to_i64()) else {return CustodyAtlasScope{}}
+    let s=CustodyAtlasScope{epoch:epoch,day:day.to_i32(),days:days.to_i32(),
+        route:route.to_i32(),routes:routes.to_i32()}
+    if custody_atlas_scope(s) {s} else {CustodyAtlasScope{}}
+}
+
+priv fn custody_atlas_send(fd:std.os.Fd,bytes:[u8])->bool needs {std.sys.Fs} {
+    try {
+        std.sys.Fs.write_all(fd,bytes)?
+        std.sys.Fs.sync(fd,std.os.SyncMode.Ordered)?
+    } catch {std.sys.IoError{..}=>return false}
+    true
+}
+
+// Exclusive creation with mode 0400. Keep the same descriptor through
+// sync and close. A failure never removes, renames or replaces any path.
+priv fn custody_atlas_create(path:str,a:CustodyAtlas)->bool needs {std.sys.Fs} {
+    if !custody_atlas_path(path) || !custody_atlas_ready(a) {return false}
+    let name=std.path.OsPath.from_str(path)
+    let fd=try {std.sys.Fs.open_mode_os(name,std.sys.OpenHow.CreateNew,0x100u32)?}
+        catch {std.sys.IoError{..}=>return false}
+    let ok=custody_atlas_send(fd,a.bytes)
+    std.sys.Fs.close(move fd) catch {std.sys.IoError{..}=>return false}
+    ok
+}
+
+fn custody_atlas_cli(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio,std.sys.Clock} {
+    let s=custody_atlas_args(args)
+    if s.days==0 {
+        std.sys.Stdio.eprintln("Use --household-atlas EPOCH_MS FIRST_DAY DAYS FIRST_ROUTE ROUTES NEW_OUTPUT")
+        std.sys.Stdio.eprintln("Give 1 to 9 nominal Pacific days and whole zero-based VNH1 pairs. Open at or before the first midnight, within 366 days.")
+        return 1
+    }
+    let path=args[6]
+    let exists=try {std.sys.Fs.exists(path)?} catch {std.sys.IoError{..}=>return 2}
+    if exists {
+        std.sys.Stdio.eprintln("Choose a new household atlas filename. The existing path was left alone.")
+        return 2
+    }
+    let start=std.sys.Clock.now()
+    let f=home_read()
+    let loaded=std.sys.Clock.now()
+    let stats=CustodyAtlasStats{}
+    let a=custody_atlas_generate(mut stats,f,s)
+    let built=std.sys.Clock.now()
+    if !custody_atlas_ready(a) {
+        std.sys.Stdio.eprintln("Household atlas could not verify the roster, scenario or full tour. Driver ordinal ${stats.at}.")
+        return 3
+    }
+    let example=s.epoch==1800086400000 && s.route==0 && s.day<=20835 && s.day+s.days>20835
+    if example && !custody_atlas_example(a,f) {
+        std.sys.Stdio.eprintln("The registered 1048600 loan did not match the household scenario.")
+        return 4
+    }
+    if !custody_atlas_create(path,a) {
+        std.sys.Stdio.eprintln("Could not create and finish the new private file. Disregard any incomplete output.")
+        return 5
+    }
+    let before=std.sys.Clock.now()
+    let verify=custody_atlas_read(f,path,s,a.pin)
+    let end=std.sys.Clock.now()
+    if !custody_atlas_ready(verify) || verify.meta!=a.meta || verify.grants!=a.grants ||
+            (example && !custody_atlas_example(verify,f)) {
+        std.sys.Stdio.eprintln("Household atlas readback failed. Disregard that output.")
+        return 6
+    }
+    if example {std.sys.Stdio.eprintln("Verified 1048600 with borrower 1048594 through both legs and handback.")}
+    std.sys.Stdio.eprintln("Synthetic Clark households · epoch ${s.epoch} · nominal days [${s.day},${s.day+s.days}) · routes [${s.route},${s.route+s.routes})")
+    std.sys.Stdio.eprintln("Roster start ${a.meta.start} · columns ${a.meta.width} · enrolled homes ${stats.homes} · planned homes ${stats.planned} · replay range vetoes ${stats.unfunded}")
+    std.sys.Stdio.eprintln("Microseconds · fleet ${(loaded-start)/1000} · planning and validation ${(built-loaded)/1000} · verified load ${(end-before)/1000}")
+    std.sys.Stdio.eprintln("VCA1 · ${a.grants} granted tours · ${a.bytes.len()} bytes · CRC32C pin ${a.pin}")
+    0
+}

@@ -1,0 +1,173 @@
+namespace projector
+
+// Read only the roster interval for this set of whole VNH1 pairs.
+// home_read has already verified the map and its companions. The
+// scenario binds those accepted editions, including explicit absences.
+priv fn custody_atlas_meta(f:HomeFleet,s:CustodyAtlasScope)->CustodyAtlasMeta {
+    if !custody_atlas_scope(s) || !home_sized(f.raw) || f.cars.len()==0 ||
+            f.cars.len()>CUSTODY_ATLAS_LIMIT.to_u64() {return CustodyAtlasMeta{}}
+    let pairs=home_pairs(f.raw)
+    let first=county_day_first(f)
+    let lo=s.route.to_u64()
+    let hi=lo+s.routes.to_u64()
+    if first<0 || hi>pairs || f.spacing.first.len()!=pairs+1 || f.spacing.first[0]!=0 ||
+            f.spacing.first[pairs].to_u64()!=f.cars.len() ||
+            f.spacing.plans.len()!=5*HOME_PROFILES.to_u64() ||
+            f.spacing.masks.len()!=2*HOME_BIN_COUNT*HOME_PROFILES.to_u64() ||
+            std.bytes.load_u32_le(f.raw,0)!=0x31484e56 || std.bytes.load_u32_le(f.raw,4).to_u64()!=pairs {
+        return CustodyAtlasMeta{}
+    }
+    let begin=f.spacing.first[lo].to_u64()
+    let end=f.spacing.first[hi].to_u64()
+    if begin>=end || end>f.cars.len() {return CustodyAtlasMeta{}}
+    let m=CustodyAtlasMeta{scope:s,start:begin.to_i32(),width:(end-begin).to_i32(),
+        total:f.cars.len().to_i32(),pairs:pairs.to_i32(),first:first,
+        map:if pairs==HOME_PARENT_PAIRS {HOME_PARENT_CRC} else if pairs==ESTATE_PAIRS {
+            ESTATE_PACK_CRC} else {HOME_PACK_CRC}}
+    if f.reg.areas.len()!=0 {
+        if f.reg.areas.len()!=COUNTY_HOME_BYTES {return CustodyAtlasMeta{}}
+        m.areas=COUNTY_HOME_HASH
+    }
+    if f.errands.len()!=0 {
+        if f.errands.len()!=ERRAND_FILE || m.areas==0 {return CustodyAtlasMeta{}}
+        m.errands=std.hash.crc32c(f.errands)
+        if m.errands!=0x9aa552a2 {return CustodyAtlasMeta{}}
+    }
+    if f.reg.estate.rank.len()!=0 || f.spacing.passage.len()!=0 {
+        let e=estate_edition(f.reg.estate.rank.len())
+        if pairs!=ESTATE_PAIRS || e.rows==0 || m.errands==0 ||
+                f.reg.estate.first.len()!=ESTATE_PAIRS-HOME_PAIRS+1 ||
+                !passage_valid(f.spacing.passage) {return CustodyAtlasMeta{}}
+        m.estate=e.crc
+        m.passage=PASSAGE_CRC
+    }
+    if !custody_atlas_columns(mut m,f.cars,f.spacing.first) {return CustodyAtlasMeta{}}
+    m
+}
+
+priv fn custody_atlas_columns(mut m:CustodyAtlasMeta,cars:[HomeDriver],first:[u32])->bool {
+    if custody_atlas_size(m)==0 || !custody_atlas_scope(m.scope) ||
+            m.total.to_u64()!=cars.len() {return false}
+    let lo=m.scope.route.to_u64()
+    let hi=lo+m.scope.routes.to_u64()
+    let begin=m.start.to_u64()
+    let end=begin+m.width.to_u64()
+    if hi>=first.len() || first[lo].to_u64()!=begin || first[hi].to_u64()!=end ||
+            (begin>0 && cars[begin-1].route.to_u64()>=lo) ||
+            (end<cars.len() && cars[end].route.to_u64()<hi) {return false}
+    m.roster=0
+    let line=[0u8;12]
+    for r in lo..hi {
+        let a=first[r].to_u64()
+        let z=first[r+1].to_u64()
+        if a<begin || z<a || z>end {return false}
+        let prior=0i32
+        for j in a..z {
+            let c=cars[j]
+            if c.route.to_u64()!=r || c.car<=prior || c.car<HOUSEHOLD_BASE+8 ||
+                    c.car>=HOUSEHOLD_BASE+16*HOUSEHOLD_COUNT || c.car%16<8 || c.car%16>11 ||
+                    c.weight<1 || c.weight>1000 {return false}
+            std.bytes.store_u32_le_slice(mut line,0,c.car.to_u32())
+            std.bytes.store_u32_le_slice(mut line,4,c.route)
+            std.bytes.store_u32_le_slice(mut line,8,c.weight.to_u32())
+            m.roster=std.hash.crc32c_from(m.roster,line)
+            prior=c.car
+        }
+    }
+    true
+}
+
+// Little-endian words. Increase the policy revision for any change
+// affecting calendar, release, personal eligibility, energy, or consent.
+// Revision 1 means Clark, home plugs enabled, no service or public fills.
+priv fn custody_atlas_header(m:CustodyAtlasMeta,grants:i32)->[u32;24] {
+    let s=m.scope
+    [0x31414356u32,1,CUSTODY_ATLAS_HEAD.to_u32(),custody_atlas_size(m).to_u32(),
+        (s.epoch%4294967296i64).to_u32(),(s.epoch/4294967296i64).to_u32(),
+        s.day.to_u32(),s.days.to_u32(),s.route.to_u32(),s.routes.to_u32(),
+        m.start.to_u32(),m.width.to_u32(),m.total.to_u32(),m.pairs.to_u32(),
+        m.map,m.areas,m.errands,m.estate,m.passage,m.roster,m.first.to_u32(),
+        CUSTODY_CLARK.to_u32(),1,grants.to_u32()]
+}
+
+priv fn custody_atlas_seal(mut bytes:[u8],m:CustodyAtlasMeta,grants:i32)->u32 {
+    let size=custody_atlas_size(m)
+    if size==0 || size!=bytes.len() || grants<0 || grants>2*m.width*m.scope.days {return 0}
+    let head=custody_atlas_header(m,grants)
+    for i in 0u64..head.len() {std.bytes.store_u32_le_slice(mut bytes,i*4,head[i])}
+    let crc=std.hash.crc32c(bytes[..size-4])
+    std.bytes.store_u32_le_slice(mut bytes,size-4,crc)
+    crc
+}
+
+priv fn custody_atlas_member(h:Household,v:CountyVehicle,code:i32)->bool {
+    code>=1 && code<=7 && household_can_drive(h,code-1) && h.id+code!=v.person &&
+        v.holder==h.id && v.home==h.home && v.road==0 && v.work==.Household
+}
+
+// No allocation or loop bound is taken from the supplied file. The
+// caller pins the CRC of the reviewed header + payload independently of
+// the trailer. CRC32C detects mistakes and is not an authenticity proof.
+priv fn custody_atlas_valid(f:HomeFleet,m:CustodyAtlasMeta,bytes:[u8],pin:u32)->bool {
+    let size=custody_atlas_size(m)
+    if pin==0 || size==0 || bytes.len()!=size || f.cars.len()!=m.total.to_u64() ||
+            !custody_atlas_scope(m.scope) || std.bytes.load_u32_le(bytes,size-4)!=pin ||
+            std.hash.crc32c(bytes[..size-4])!=pin {return false}
+    let n=std.bytes.load_u32_le(bytes,CUSTODY_ATLAS_HEAD-4)
+    if n.to_u64()>2*m.width.to_u64()*m.scope.days.to_u64() {return false}
+    let words=custody_atlas_header(m,n.to_i32())
+    for i in 0u64..words.len() {
+        if std.bytes.load_u32_le(bytes,i*4)!=words[i] {return false}
+    }
+    let count=0u32
+    for j in 0u64..m.width.to_u64() {
+        let car=f.cars[m.start.to_u64()+j]
+        let checked=false
+        let v=CountyVehicle{}
+        let h=Household{}
+        for day in 0u64..m.scope.days.to_u64() {
+            let cell=bytes[CUSTODY_ATLAS_HEAD+day*m.width.to_u64()+j]
+            if cell==0 {continue}
+            if (cell&0x88)!=0 {return false}
+            if !checked {
+                v=county_by_key(f.reg,car.car)
+                h=household_owner(v.holder)
+                if v.key!=car.car || v.key==0 || v.person!=v.key-7 ||
+                        !custody_family_clear(f.reg,v.holder) {return false}
+                checked=true
+            }
+            for code in [(cell&15).to_i32(),(cell>>4).to_i32()] {
+                if code==0 {continue}
+                if !custody_atlas_member(h,v,code) {return false}
+                count+=1
+            }
+        }
+    }
+    n==count
+}
+
+priv fn custody_atlas_bind(f:HomeFleet,m:CustodyAtlasMeta,move bytes:Vec<u8>,pin:u32)->CustodyAtlas {
+    if !custody_atlas_valid(f,m,bytes,pin) {return CustodyAtlas{}}
+    let count=std.bytes.load_u32_le(bytes,CUSTODY_ATLAS_HEAD-4).to_i32()
+    let a=CustodyAtlas{meta:m,pin:pin,grants:count,bytes:move bytes}
+    for i in 0i32..=m.scope.days {a.midnight[i.to_u64()]=home_date(m.scope.day+i).midnight}
+    a
+}
+
+priv fn custody_atlas_path(path:str)->bool {
+    if path.len()==0 || path.len()>4095 || path=="-" || path.ends_with("/") {return false}
+    for i in 0u64..path.len() {
+        if path.byte(i)<32 || path.byte(i)==127 {return false}
+    }
+    true
+}
+
+fn custody_atlas_read(f:HomeFleet,path:str,scope:CustodyAtlasScope,pin:u32)->CustodyAtlas needs {std.sys.Fs} {
+    if pin==0 || !custody_atlas_path(path) {return CustodyAtlas{}}
+    let m=custody_atlas_meta(f,scope)
+    let size=custody_atlas_size(m)
+    if size==0 {return CustodyAtlas{}}
+    let file=try {std.sys.Fs.read_regular_bounded_nofollow(path,size)?}
+        catch {std.sys.IoError{..}=>return CustodyAtlas{}}
+    custody_atlas_bind(f,m,std.bytes.Bytes.into_vec(move file),pin)
+}

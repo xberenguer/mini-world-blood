@@ -1,0 +1,160 @@
+namespace projector
+
+// The old 704-row survey alone cannot establish clearance beyond its
+// edge. Pin the joined NB axis, lane spacing and every deck bit together.
+priv fn aidstop_signature(line:[u32])->u32 {
+    if line.len()!=I15_JOIN_ROWS || i15_axis(line,677)!=29136 || i15_axis(line,680)!=29202 {return 0}
+    let bytes=[0u8;356]
+    for j in 633u64..=721 {
+        if (line[j]&0x7ffc0000)!=0x7ffc0000 {return 0}
+        std.bytes.store_u32_le_slice(mut bytes,4*(j-633),line[j])
+    }
+    std.hash.crc32c(bytes)
+}
+
+priv fn aidstop_registered(line:[u32])->bool {aidstop_signature(line)==0x3f425322}
+
+// This is a horizontal offset at a fixed survey row. A normal offset
+// like call_station would move the vehicle to a different cross section.
+priv fn aidstop_pose(line:[u32],pickup:bool)->RoadPoint {
+    let row=if pickup {680u64} else {677}
+    let slope=(i15_axis(line,row+2)-i15_axis(line,row-2)).to_f64()/64.0
+    let dy= -1.0/std.f64.sqrt(1.0+slope*slope)
+    RoadPoint{x:i15_axis(line,row).to_f64()/16.0+6.625,y:832.0+row.to_f64(),dx:dy*slope,dy:dy}
+}
+
+priv fn aidstop_side(line:[u32],x:f64,y:f64)->f64 {
+    let row=y-832.0
+    let i=row.to_u64()
+    let axis=i15_axis(line,i)
+    let center=(axis.to_f64()+(row-i.to_f64())*(i15_axis(line,i+1)-axis).to_f64())/16.0
+    (x-center-6.625)*0.591
+}
+
+// Composite only covered metal. The alpha byte contains the full
+// coverage, vehicle fade and portal attenuation. No free-standing glow.
+priv fn aidstop_sample(line:[u32],p:RoadPoint,car:AidStopCar,x:f64,y:f64,day:i32,cover:i32)->u32 {
+    if cover<=0 || car.fade<=0 || std.f64.abs(aidstop_side(line,x,y))>0.68 {return 0}
+    let u=x-p.x
+    let v=y-p.y
+    let a=std.f64.round(22.0*(u*p.dx+v*p.dy)).to_i32()
+    let b=std.f64.round(34.0*(v*p.dx-u*p.dy)).to_i32()
+    let pickup=car.id==AIDSTOP_UNIT
+    let model=if pickup {FleetModel{kind:.Pickup,trim:.Toolbox,length_factor:4,width_factor:12}}
+        else {FleetModel{}}
+    let body=fleet_coverage(model,a,b)
+    let alpha=(body*car.fade*cover+32768)/65536
+    if alpha==0 {return 0}
+    let roof=if pickup {trim_color(0xf6ebd3,day.to_u32())} else {car_roof(car.paint,day)}
+    let metal=fleet_metal(model,roof,a,b,day)
+    let edge=std.i32.abs(a)-23
+    let side=std.i32.abs(b)-10
+    let q=if pickup {(a-4)*(a-4)+b*b} else {2*(edge*edge+side*side)}
+    let hue=if pickup {0xff9f27u32} else {0xff9224}
+    // A narrow cab beacon can fall between all the near-grid samples.
+    // Integrate its amber return on the covered metal at night. Keep
+    // the daytime profile, outer mask and opposing lane unchanged.
+    let dusk=std.num.clamp(192-day,0,192)
+    let effective=if pickup {q*(256-dusk)/256} else {q}
+    let power=car.amber*(352-day/2)/528+(if pickup {dusk/10} else {0})
+    (alpha.to_u32()<<24)|shoulder_glow(metal,hue,effective,power)
+}
+
+// Two independent 8 by 8 half-sample footprints. Keep them outside the
+// crash deck so a busy scene cannot drop another driver's roof or lights.
+@derive(Copy)
+struct AidStopStamp {left:i32=0,top:i32=0,mask:u64=0,dots:[u32;64]=[0u32;64]}
+struct AidStopInk {stamps:[AidStopStamp;2]=[AidStopStamp{};2]}
+
+priv fn aidstop_mark(mut marks:[u64],x:i32,y:i32) {
+    let row=y.to_u64()
+    if row<marks.len() {marks[row]=marks[row]|(1u64<<(x/20).to_u64())}
+}
+
+priv fn aidstop_body(mut out:[u32],mut marks:[u64],mut stamp:AidStopStamp,
+        line:[u32],pan:Pan,p:RoadPoint,car:AidStopCar,day:i32) {
+    stamp.mask=0
+    if car.fade==0 {return}
+    let left=pan.x.to_f64()*0.5
+    let top=pan.y.to_f64()*0.5
+    let cx=std.f64.floor(p.x-left).to_i32()
+    let cy=std.f64.floor(p.y-top).to_i32()
+    for y in std.num.max(0,cy-2)..std.num.min(832,cy+3) {
+        for x in std.num.max(0,cx-2)..std.num.min(1280,cx+3) {
+            let cover=i15_cover_power(line,pan,x,y)
+            let dot=aidstop_sample(line,p,car,x.to_f64()+left,y.to_f64()+top,day,cover)
+            if dot==0 {continue}
+            let k=(y*1280+x).to_u64()
+            out[k]=twilight(dot&0xffffff,out[k],dot>>24)
+            aidstop_mark(mut marks,x,y)
+        }
+    }
+    // The detail origin is 2*point + 0.5. Sample the same oblique strip
+    // at quarter offsets. Both halves of a terrain sample share its mask.
+    stamp.left=std.f64.floor(2.0*p.x+0.5).to_i32()-3-pan.x
+    stamp.top=std.f64.floor(2.0*p.y+0.5).to_i32()-3-pan.y
+    for k in 0u64..64 {
+        let x=stamp.left+(k%8).to_i32()
+        let y=stamp.top+(k/8).to_i32()
+        if x<0 || x>=2560 || y<0 || y>=1664 {continue}
+        let a=x+pan.x
+        let b=y+pan.y
+        // The nearest possible parent in the 2x2 expansion is a
+        // quarter sample left and down. Reserve it on every pan, so
+        // no half-sample roof can land on an expanded passing rig.
+        if aidstop_side(line,(a.to_f64()-1.0)*0.5,b.to_f64()*0.5)< -0.68 {continue}
+        let cover=i15_cover_power(line,Pan{},a/2,b/2)
+        let dot=aidstop_sample(line,p,car,(a.to_f64()-0.5)*0.5,(b.to_f64()-0.5)*0.5,day,cover)
+        if dot==0 {continue}
+        stamp.dots[k]=dot
+        stamp.mask=stamp.mask|(1u64<<k)
+        aidstop_mark(mut marks,x/2,y/2)
+    }
+}
+
+// Called once per district clock, including the outgoing sample. Always
+// invalidate both masks, even in a reused batch or on a missing survey.
+fn aidstop_native(mut out:[u32],mut marks:[u64],mut ink:AidStopInk,route:[u32],
+        pan:Pan,ms:i64,day:i32,preview:bool) {
+    ink.stamps[0].mask=0
+    ink.stamps[1].mask=0
+    if pan.road_backdrop || !pan.extended || pan.x<1090 || pan.x>3670 ||
+            pan.y<1348 || pan.y>3030 || out.len()!=1280*832 || i15_route_rows(route)!=I15_JOIN_ROWS {return}
+    let e=aidstop_at(ms)
+    if e.job==0 {return}
+    let line=route[I15_JOIN_ROWS..]
+    if !aidstop_registered(line) {return}
+    for k in 0u64..2 {
+        let car=aidstop_car(e,ms,k==1,preview)
+        aidstop_body(mut out,mut marks,mut ink.stamps[k],line,pan,aidstop_pose(line,k==1),
+            car,std.num.clamp(day,0,256))
+    }
+}
+
+// Blend the two poses against the same pixel before applying the result
+// once. A release between different hazard phases cannot thin the body.
+fn aidstop_roofs(mut pix:[u32],mut keys:[u64],mut tiles:u64,old:AidStopInk,current:AidStopInk,weight:u32) {
+    if pix.len()!=2560*1664 || keys.len()<512*238 || weight>256 {return}
+    for j in 0u64..2 {
+        let before=if weight>0 {old.stamps[j].mask} else {0u64}
+        let now=if weight<256 {current.stamps[j].mask} else {0u64}
+        if (before|now)==0 {continue}
+        let left=if now!=0 {current.stamps[j].left} else {old.stamps[j].left}
+        let top=if now!=0 {current.stamps[j].top} else {old.stamps[j].top}
+        let bits=before|now
+        while bits!=0 {
+            let k=std.u64.trailing_zeros(bits)
+            bits=bits&(bits-1)
+            let x=left+(k%8).to_i32()
+            let y=top+(k/8).to_i32()
+            if x<0 || x>=2560 || y<0 || y>=1664 {continue}
+            let base=pix[(y*2560+x).to_u64()]
+            let a=if (before&(1u64<<k))!=0 {old.stamps[j].dots[k]} else {0u32}
+            let b=if (now&(1u64<<k))!=0 {current.stamps[j].dots[k]} else {0u32}
+            let first=twilight(a&0xffffff,base,a>>24)
+            let last=twilight(b&0xffffff,base,b>>24)
+            let c=twilight(first,last,weight)
+            if c!=base {hotel_dot(mut pix,mut keys,mut tiles,x,y,c,256)}
+        }
+    }
+}

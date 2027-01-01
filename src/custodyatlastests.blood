@@ -1,0 +1,266 @@
+namespace projector
+
+priv fn custody_atlas_test_scope()->CustodyAtlasScope {
+    CustodyAtlasScope{epoch:1800086400000,day:20834,days:2,route:0,routes:1}
+}
+
+test "Custody atlas takes bounded nominal dates and one explicit private output" {
+    let s=custody_atlas_test_scope()
+    assert custody_atlas_args(["--household-atlas","1800086400000","20834","2","0","1","pair.vca"])==s
+    let pilot=custody_atlas_args(["--household-atlas","1800086400000","20834","2","0","174","/a/pilot.vca"])
+    assert pilot.routes==174 && pilot.day==20834 && pilot.epoch==s.epoch
+    assert custody_atlas_args([]).days==0
+    assert custody_atlas_args(["--household-atlas","1800086400000","20834","2","0","1"]).days==0
+    assert custody_atlas_args(["--household-atlas","1800086400000","20834","2","0","1","a","b"]).days==0
+    assert custody_atlas_args(["--household-at","1800086400000","20834","2","0","1","a"]).days==0
+    assert custody_atlas_args(["--household-atlas","1800086400001","20834","2","0","1","a"]).days==0
+    assert custody_atlas_args(["--household-atlas","1800086400000","20834","10","0","1","a"]).days==0
+    assert custody_atlas_args(["--household-atlas","1800086400000","20834","2","-1","1","a"]).days==0
+    assert custody_atlas_args(["--household-atlas","1800086400000","20834","2","50602","2","a"]).days==0
+    for path in ["","-","/","a/","x\0y","a\nb"] {assert !custody_atlas_path(path)}
+    let bad=s
+    bad.day=2147483647
+    assert !custody_atlas_scope(bad)
+    bad=s
+    bad.routes=2147483647
+    assert !custody_atlas_scope(bad)
+    bad=s
+    bad.epoch-=367*86400000i64
+    assert !custody_atlas_scope(bad)
+    for d in [20891i32,21129] {
+        let date=home_date(d)
+        let scope=CustodyAtlasScope{epoch:date.midnight,day:d,days:1,route:1,routes:1}
+        assert custody_atlas_scope(scope)
+        assert home_date(d+1).midnight-date.midnight==(if d==20891 {23i64} else {25})*3600000
+    }
+    let stats=CustodyAtlasStats{}
+    assert !custody_atlas_ready(custody_atlas_generate(mut stats,HomeFleet{},s))
+}
+
+// Only the first pair's six driver slots. The motor history fixture has
+// the real clock boundaries with synthetic test knots. No pack I/O.
+priv fn custody_atlas_test_fleet()->HomeFleet {
+    let f=motor_history_fixture()
+    f.reg=custody_test_register()
+    f.reg.first[3]=3
+    f.reg.first[4]=7
+    f.spacing.first=Vec.filled(2,0u32)
+    f.spacing.first[1]=6
+    for key in [1048584i32,1048600,1048616,1048632,1048633,1048634] {
+        f.cars.push(HomeDriver{car:key,weight:if key<1048632 {455} else {456}})
+    }
+    f
+}
+
+priv fn custody_atlas_test_meta()->CustodyAtlasMeta {
+    CustodyAtlasMeta{scope:custody_atlas_test_scope(),start:0,width:6,total:6,pairs:50603,
+        first:499006,map:0xb39b5dc6,areas:0x8650a66c,errands:0x9aa552a2,estate:0xf057a91e,
+        passage:0xa2fcd514,roster:0x5ae2877d}
+}
+
+priv fn custody_atlas_test_payload()->Vec<u8> {
+    let m=custody_atlas_test_meta()
+    let data=Vec.filled(custody_atlas_size(m),0u8)
+    assert custody_atlas_put(mut data,m,3,20834,HOME_ERRAND,3)
+    assert custody_atlas_put(mut data,m,1,20835,HOME_ERRAND,2)
+    assert custody_atlas_put(mut data,m,3,20835,HOME_OUTING,3)
+    assert custody_atlas_put(mut data,m,5,20835,HOME_OUTING,2)
+    assert custody_atlas_seal(mut data,m,4)==0xff4c15c1
+    data
+}
+
+test "Custody atlas binds only complete ordered roster columns including their weights" {
+    let f=custody_atlas_test_fleet()
+    let m=custody_atlas_test_meta()
+    let original=m.roster
+    m.roster=0
+    assert custody_atlas_columns(mut m,f.cars,f.spacing.first) && m.roster==original
+    assert !custody_atlas_columns(mut m,f.cars,[0u32,5])
+    assert !custody_atlas_columns(mut m,f.cars,[])
+    f.cars[0].weight+=1
+    assert custody_atlas_columns(mut m,f.cars,f.spacing.first) && m.roster!=original
+    f.cars[0].weight-=1
+    f.cars[4].car=f.cars[3].car
+    assert !custody_atlas_columns(mut m,f.cars,f.spacing.first)
+    f.cars[4].car=1048633
+    for j in 3u64..6 {f.cars[j].route=1}
+    assert !custody_atlas_columns(mut m,f.cars,f.spacing.first)
+    m.scope.route=1
+    m.start=3
+    m.width=3
+    assert custody_atlas_columns(mut m,f.cars,[0u32,3,6])
+    m.start=4
+    m.width=2
+    assert !custody_atlas_columns(mut m,f.cars,[0u32,4,6])
+}
+
+test "Custody atlas checks the first registered loan and retains its ticket in both directions" {
+    let f=custody_atlas_test_fleet()
+    let m=custody_atlas_test_meta()
+    let a=custody_atlas_bind(f,m,custody_atlas_test_payload(),0xff4c15c1)
+    assert custody_atlas_ready(a) && a.grants==4 && a.bytes.len()==112
+    assert custody_atlas_ordinal(f,0,1048600)==1 && custody_atlas_ordinal(f,0,1048634)==5
+    assert custody_atlas_ordinal(f,0,1048594)== -1 && custody_atlas_ordinal(f,1,1048600)== -1
+    let q=CustodyRequest{city:CUSTODY_CLARK,key:1048600,holder:1048592,person:1048594,
+        origin:CustodyDock{kind:.Home,id:1048604},access:.Family,reason:.Sharing,
+        begin:1800222477716,arrive:1800222494948,
+        leave:1800229031716,end:1800229048461,stop:CustodyDock{kind:.Destination}}
+    let loc=home_stock_at(f,q.key,q.begin)
+    assert loc.day==20835 && custody_atlas_matches(f,f.cars[1],loc,q)
+    let changed=q
+    changed.leave+=1
+    assert !custody_atlas_matches(f,f.cars[1],loc,changed)
+    for back in [true,false,true,false] {
+        let leg=home_leg(f.raw,0,back)
+        let t=HomeTrip{car:q.key,route:0,first:leg.first,last:leg.last,kind:HOME_ERRAND,
+            begin:if back {q.leave} else {q.begin},back:back}
+        assert custody_atlas_guest(a,f.cars,1,loc.day,t)==q.person
+        assert custody_atlas_guest(a,f.cars,1,20834,t)==0
+        assert custody_atlas_guest(a,f.cars,1,20836,t)==0
+        assert custody_atlas_guest(a,f.cars, -1,loc.day,t)==0
+        assert custody_atlas_guest(a,f.cars,6,loc.day,t)==0
+        assert custody_atlas_guest(a,f.cars,0,loc.day,t)==0
+        assert custody_atlas_guest(a,f.cars[..5],1,loc.day,t)==0
+        assert custody_atlas_guest(CustodyAtlas{},f.cars,1,loc.day,t)==0
+        t.kind=HOME_DUTY
+        assert custody_atlas_guest(a,f.cars,1,loc.day,t)==0
+        t.kind=HOME_OUTING
+        assert custody_atlas_guest(a,f.cars,1,loc.day,t)==0
+        t.kind=HOME_ERRAND
+        t.car=q.person
+        assert custody_atlas_guest(a,f.cars,1,loc.day,t)==0
+        t.car=q.key
+        t.route=1
+        assert custody_atlas_guest(a,f.cars,1,loc.day,t)==0
+        t.route=0
+        t.begin=1800086400000
+        assert custody_atlas_guest(a,f.cars,1,loc.day,t)==0
+    }
+    assert f.cars[1].car==1048600 && f.cars[1].weight==455
+}
+
+test "Custody atlas exports every sibling exactly once and leaves the losing claimant unassigned" {
+    let f=custody_atlas_test_fleet()
+    let m=custody_atlas_test_meta()
+    let b=CustodyBook{city:CUSTODY_CLARK}
+    for (key,person,at) in [(1048632i32,1048627i32,1800126071184i64),
+            (1048634,1048626,1800235906321),(1048632,1048627,1800253537863)] {
+        let u=custody_county_unit(county_by_key(f.reg,key))
+        let p=custody_county_person(f.reg,person)
+        let loc=home_stock_at(f,key,at)
+        let t=loc.trip.request
+        assert loc.phase==.Outbound && t.leave==at && loc.stock.h.id==1048624
+        let q=CustodyRequest{city:b.city,key:key,holder:u.holder,person:person,
+            origin:u.base,stop:CustodyDock{kind:.Destination},access:.Family,reason:.Sharing,
+            begin:t.leave,arrive:t.arrive,leave:t.exit,end:t.back}
+        assert custody_commit(mut b,u,p,q)==.Accepted
+        if at==1800126071184 {
+            let other=custody_county_unit(county_by_key(f.reg,1048633))
+            q.key=other.key
+            assert custody_commit(mut b,other,p,q)==.PersonBusy && b.rows.len()==1
+        }
+    }
+    let data=Vec.filled(custody_atlas_size(m),0u8)
+    let stats=CustodyAtlasStats{}
+    assert custody_atlas_export(mut data,mut stats,f,m,3,3,b.rows)
+    assert stats.grants==3 && data[CUSTODY_ATLAS_HEAD+3]==3 && data[CUSTODY_ATLAS_HEAD+4]==0
+    assert data[CUSTODY_ATLAS_HEAD+9]==0x30 && data[CUSTODY_ATLAS_HEAD+11]==0x20
+    assert !custody_atlas_export(mut data,mut stats,f,m,3,3,b.rows)
+    assert stats.grants==3
+    // Same opening, second nominal day only. The last loan returns
+    // after midnight. Neither half is clipped or charged twice.
+    m.scope.day+=1
+    m.scope.days=1
+    let last=Vec.filled(custody_atlas_size(m),0u8)
+    stats=CustodyAtlasStats{}
+    assert custody_atlas_export(mut last,mut stats,f,m,3,3,b.rows)
+    assert stats.grants==2
+    for j in 0u64..6 {assert last[CUSTODY_ATLAS_HEAD+j]==data[CUSTODY_ATLAS_HEAD+6+j]}
+}
+
+test "Custody atlas keeps two purposes separate, guards nominal dates and refuses duplicate writes" {
+    let m=custody_atlas_test_meta()
+    m.scope.route=1
+    m.start=3
+    m.width=3
+    let f=custody_atlas_test_fleet()
+    for j in 3u64..6 {f.cars[j].route=1}
+    assert custody_atlas_columns(mut m,f.cars,[0u32,3,6])
+    let data=Vec.filled(custody_atlas_size(m),0u8)
+    assert custody_atlas_put(mut data,m,3,20835,HOME_ERRAND,2)
+    assert custody_atlas_put(mut data,m,3,20835,HOME_OUTING,3)
+    assert !custody_atlas_put(mut data,m,3,20835,HOME_OUTING,2)
+    assert !custody_atlas_put(mut data,m,2,20835,HOME_OUTING,3)
+    assert !custody_atlas_put(mut data,m,6,20835,HOME_OUTING,3)
+    assert !custody_atlas_put(mut data,m,3,20833,HOME_OUTING,3)
+    assert !custody_atlas_put(mut data,m,3,20836,HOME_OUTING,3)
+    assert !custody_atlas_put(mut data,m,3,20834,HOME_DUTY,3)
+    assert !custody_atlas_put(mut data,m,3,20834,HOME_ERRAND,8)
+    assert !custody_atlas_put(mut data,m,3,20834,HOME_ERRAND,0)
+    assert data[CUSTODY_ATLAS_HEAD+3]==0x32 && data[CUSTODY_ATLAS_HEAD]==0
+    let pin=custody_atlas_seal(mut data,m,2)
+    let a=custody_atlas_bind(f,m,move data,pin)
+    let t=HomeTrip{car:1048632,route:1,first:100,last:112,begin:1800172800000-22000,kind:HOME_ERRAND}
+    assert custody_atlas_guest(a,f.cars,3,20835,t)==1048626
+    assert custody_atlas_guest(a,f.cars,3,20834,t)==0
+    t.kind=HOME_OUTING
+    t.back=true
+    t.begin=1800259200000+3600000
+    assert custody_atlas_guest(a,f.cars,3,20835,t)==1048627
+    assert custody_atlas_guest(a,f.cars,3,20836,t)==0
+}
+
+test "Custody atlas rejects truncation, the wrong external pin, stale metadata and invalid people" {
+    let f=custody_atlas_test_fleet()
+    let m=custody_atlas_test_meta()
+    let data=custody_atlas_test_payload()
+    let pin=0xff4c15c1u32
+    for n in [0u64,1,95,96,97,108,111] {assert !custody_atlas_valid(f,m,data[..n],pin)}
+    assert !custody_atlas_valid(f,m,data,0) && !custody_atlas_valid(f,m,data,pin-1)
+    let other=m
+    other.roster+=1
+    assert !custody_atlas_valid(f,other,data,pin)
+    other=m
+    other.scope.epoch-=1
+    assert !custody_atlas_valid(f,other,data,pin)
+    other=m
+    other.passage=0
+    assert !custody_atlas_valid(f,other,data,pin)
+    data[111]=data[111]^1
+    assert !custody_atlas_valid(f,m,data,pin)
+    data[111]=data[111]^1
+    assert custody_atlas_valid(f,m,data,pin)
+    for bad in [0u8,1,3,8,16,128,255] {
+        data[CUSTODY_ATLAS_HEAD+7]=bad
+        let altered=custody_atlas_seal(mut data,m,4)
+        assert !custody_atlas_valid(f,m,data,pin)
+        assert !custody_atlas_valid(f,m,data,altered)
+    }
+    data[CUSTODY_ATLAS_HEAD+7]=2
+    let wrong=custody_atlas_seal(mut data,m,3)
+    assert !custody_atlas_valid(f,m,data,wrong)
+    data.push(0)
+    assert !custody_atlas_valid(f,m,data,wrong)
+    other.width=2147483647
+    assert custody_atlas_size(other)==0
+    other=m
+    other.start= -1
+    assert custody_atlas_size(other)==0
+}
+
+test "Custody atlas output is exclusive and never replaces a previous file" {
+    provide {std.sys.MemFs} {
+        let f=custody_atlas_test_fleet()
+        let m=custody_atlas_test_meta()
+        let a=custody_atlas_bind(f,m,custody_atlas_test_payload(),0xff4c15c1)
+        assert custody_atlas_create("/pair.vca",a)
+        assert !custody_atlas_create("/pair.vca",a)
+        assert !custody_atlas_create("/invalid.vca",CustodyAtlas{})
+        try {
+            let original=std.sys.Fs.read_regular_bounded_nofollow("/pair.vca",112)?
+            assert custody_atlas_valid(f,m,original.view_of(),a.pin)
+            let created=std.sys.Fs.exists("/invalid.vca")?
+            assert !created
+        } catch {std.sys.IoError{..}=>assert false}
+    }
+}

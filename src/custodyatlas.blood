@@ -1,0 +1,133 @@
+namespace projector
+
+// VCA1 holds a projection of accepted family loans, never a second
+// trip calendar. Each byte has two independent member IDs (1..7):
+// low nibble for a nominal day's errand, high nibble for its outing.
+// Both directions use the same nominal HomeDay and HomeDriver ordinal.
+const CUSTODY_ATLAS_HEAD:u64=96
+const CUSTODY_ATLAS_LIMIT:i32=800000
+const CUSTODY_ATLAS_DAYS:i32=9
+const CUSTODY_ATLAS_PAD:i64=HOME_JITTER+HOME_CLEAR_MS+PASSAGE_LIMIT
+
+@derive(Copy,Eq)
+struct CustodyAtlasScope {
+    epoch:i64=0,day:i32=0,days:i32=0,route:i32=0,routes:i32=0
+}
+
+@derive(Copy,Eq)
+struct CustodyAtlasMeta {
+    scope:CustodyAtlasScope=CustodyAtlasScope{}
+    start:i32=0,width:i32=0,total:i32=0,pairs:i32=0,first:i32=0
+    map:u32=0,areas:u32=0,errands:u32=0,estate:u32=0,passage:u32=0,roster:u32=0
+}
+
+struct CustodyAtlas {
+    meta:CustodyAtlasMeta=CustodyAtlasMeta{}
+    pin:u32=0,grants:i32=0,bytes:Vec<u8>=Vec.filled(0,0u8)
+    midnight:[i64;10]=[0i64;10]
+}
+
+// Keep conversion inside the supported civil calendar. A row includes
+// actual starts displaced across either civil edge. Never synthesize a
+// fresh opening at a shard boundary to reduce the cost of a long replay.
+priv fn custody_atlas_scope(s:CustodyAtlasScope)->bool {
+    if s.day<18262 || s.day>=47482 || s.days<1 || s.days>CUSTODY_ATLAS_DAYS ||
+            s.route<0 || s.routes<1 || s.routes>ESTATE_PAIRS.to_i32() ||
+            s.route>ESTATE_PAIRS.to_i32()-s.routes ||
+            s.epoch<MOTOR_HISTORY_FIRST || s.epoch>MOTOR_HISTORY_LAST {return false}
+    let start=home_date(s.day).midnight
+    s.epoch<=start && start-s.epoch<=366*86400000i64 &&
+        home_date(s.day+s.days).midnight+CUSTODY_ATLAS_PAD<=MOTOR_HISTORY_LAST
+}
+
+priv fn custody_atlas_size(m:CustodyAtlasMeta)->u64 {
+    if m.total<1 || m.total>CUSTODY_ATLAS_LIMIT || m.start<0 ||
+            m.width<=0 || m.width>m.total || m.start>m.total-m.width ||
+            m.scope.days<1 || m.scope.days>CUSTODY_ATLAS_DAYS {return 0}
+    CUSTODY_ATLAS_HEAD+m.width.to_u64()*m.scope.days.to_u64()+4
+}
+
+fn custody_atlas_ready(a:CustodyAtlas)->bool {
+    a.pin!=0 && a.bytes.len()>CUSTODY_ATLAS_HEAD+4 &&
+        a.bytes.len()==custody_atlas_size(a.meta)
+}
+
+// Call after home_append actually accepted a leg. The caller already
+// resolved spacing, passage, duration and tiles. Only sample a verified
+// table attached to that same fleet. Zero means keep the booked driver.
+@inline
+fn custody_atlas_guest(a:CustodyAtlas,cars:[HomeDriver],ordinal:i32,day:i32,trip:HomeTrip)->i32 {
+    if a.pin==0 || (trip.kind!=HOME_ERRAND && trip.kind!=HOME_OUTING) {return 0}
+    let m=a.meta
+    let s=m.scope
+    if !custody_atlas_ready(a) || cars.len()!=m.total.to_u64() ||
+            ordinal<m.start || ordinal>=m.start+m.width ||
+            day<s.day || day.to_i64()>=s.day.to_i64()+s.days.to_i64() ||
+            trip.route<s.route || trip.route.to_i64()>=s.route.to_i64()+s.routes.to_i64() {return 0}
+    let row=(day-s.day).to_u64()
+    let pos=CUSTODY_ATLAS_HEAD+row*m.width.to_u64()+(ordinal-m.start).to_u64()
+    let cell=a.bytes[pos]
+    let code=if trip.kind==HOME_ERRAND {cell&15} else {cell>>4}
+    if code==0 || (cell&0x88)!=0 {return 0}
+    let c=cars[ordinal.to_u64()]
+    let start=a.midnight[row]
+    let next=a.midnight[row+1]
+    // The longest home_other outing spans under four elapsed hours.
+    // A return after midnight still indexes the original nominal row.
+    let tail=if trip.back {4*3600000i64} else {0i64}
+    if trip.car!=c.car || c.car<HOUSEHOLD_BASE+8 || c.car>=HOUSEHOLD_BASE+16*HOUSEHOLD_COUNT ||
+            trip.route<0 || c.route!=trip.route.to_u32() || trip.first>=trip.last ||
+            (trip.last-trip.first)%12!=0 || start<MOTOR_HISTORY_FIRST || next>MOTOR_HISTORY_LAST ||
+            next<=start || trip.begin<s.epoch || trip.begin<start-CUSTODY_ATLAS_PAD ||
+            trip.begin>=next+CUSTODY_ATLAS_PAD+tail {return 0}
+    let slot=c.car%16
+    if slot<8 || slot>11 || code.to_i32()==slot-7 {return 0}
+    c.car-slot+code.to_i32()
+}
+
+// Find one enrolled car inside its own ordered pair. Never search the
+// whole county or use a driver's schedule profile as vehicle identity.
+priv fn custody_atlas_ordinal(f:HomeFleet,route:u32,key:i32)->i32 {
+    let r=route.to_u64()
+    if r+1>=f.spacing.first.len() || key<=0 {return -1}
+    let lo=f.spacing.first[r].to_u64()
+    let hi=f.spacing.first[r+1].to_u64()
+    if lo>=hi || hi>f.cars.len() || hi>CUSTODY_ATLAS_LIMIT.to_u64() {return -1}
+    let end=hi
+    while lo<hi {
+        let j=lo+(hi-lo)/2
+        if f.cars[j].car<key {lo=j+1} else {hi=j}
+    }
+    if lo==end || f.cars[lo].car!=key || f.cars[lo].route!=route {return -1}
+    lo.to_i32()
+}
+
+// Single-key inspection only. Check the complete original tour and
+// co-resident identity again. The pinned table owns consent, conflicts
+// and range. This temporary book never makes another social decision.
+fn custody_atlas_grant(a:CustodyAtlas,f:HomeFleet,key:i32,ms:i64)->CustodyState {
+    if !custody_atlas_ready(a) || ms<a.meta.scope.epoch || ms>MOTOR_HISTORY_LAST ||
+            key<HOUSEHOLD_BASE+8 || key>=HOUSEHOLD_BASE+16*HOUSEHOLD_COUNT ||
+            county_day_first(f)!=a.meta.first || f.cars.len()!=a.meta.total.to_u64() ||
+            home_pairs(f.raw)!=a.meta.pairs.to_u64() {return CustodyState{}}
+    let loc=home_stock_at(f,key,ms)
+    if loc.car!=key || loc.trip.car!=key || loc.trip.mode!=.Drive ||
+            loc.phase==.Home || loc.stock.route.to_u64()>=home_pairs(f.raw) {return CustodyState{}}
+    let ordinal=custody_atlas_ordinal(f,loc.stock.route,key)
+    let back=loc.phase==.Returning
+    let leg=home_leg(f.raw,loc.stock.route.to_u64(),back)
+    let req=loc.trip.request
+    let trip=HomeTrip{car:key,kind:loc.kind,route:loc.stock.route.to_i32(),back:back,
+        begin:if back {req.exit} else {req.leave},first:leg.first,last:leg.last}
+    let guest=custody_atlas_guest(a,f.cars,ordinal,loc.day,trip)
+    if guest==0 || req.leave<a.meta.scope.epoch {return CustodyState{}}
+    let b=custody_county(f,CountyServiceBook{})
+    let q=custody_county_trip(f,b,key,guest,ms)
+    if q.key!=key || q.access!=.Family || q.begin!=req.leave || q.arrive!=req.arrive ||
+            q.leave!=req.exit || q.end!=req.back || custody_county_lend(mut b,f,q)!=.Accepted {
+        return CustodyState{}
+    }
+    let state=custody_county_at(f,b,key,ms)
+    if !state.valid || state.borrower!=guest || state.keeper!=guest {return CustodyState{}}
+    state
+}

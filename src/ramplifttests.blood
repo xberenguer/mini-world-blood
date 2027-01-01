@@ -1,0 +1,153 @@
+namespace projector
+
+// Native projection at the two registered proof cameras. Include moves
+// of one display pixel across both sets of working-sample boundaries.
+priv fn ramp_test_stand()->GateStand {
+    GateStand{key:183283069,east: -25029.0/32760.0,north:21137.0/32760.0,
+        at:MapPin{x:2707.015625-2067.5,y:588.2109375-172.0}}
+}
+
+priv fn ramp_test_face(las:bool)->RampFace {
+    if las {
+        let g=ramp_test_stand()
+        let at=gate_at(g,gate_shift(turn_model(2)))
+        let foot=turn_gate_project(at,g,MapPin{x:RAMP_4R,y:2.72})
+        return RampFace{foot:foot,axis:gate_pixels(g.north,-g.east),
+            across:gate_pixels(g.east,g.north),up:MapPin{y: -0.275}}
+    }
+    let g=lax_lead([0u32,0,0x6f0f1519,0x6f5f1521],0)
+    let jet=lax_parked(g,GateVisit{model:turn_model(2),power:256})
+    let en=turn_axis(MapPin{x:RAMP_4R,y:2.72},g.de,g.dn)
+    let foot=la_xy(LaView{east: -14455.0,north: -12326.0},jet.e+en.x,jet.n+en.y,0.0)
+    RampFace{foot:foot,axis:gate_pixels(g.dn,-g.de),across:gate_pixels(g.de,g.dn),up:MapPin{y: -0.2725}}
+}
+
+test "Ramp lift conserves the moving lid and wall and resolves each quarter rise at both cameras" {
+    for las in [true,false] {
+        for (dx,dy) in [(0.0f64,0.0f64),(0.5,0.0),(0.0,0.5),( -0.5,0.0),(0.0, -0.5)] {
+            let f=ramp_test_face(las)
+            f.foot.x+=dx
+            f.foot.y+=dy
+            let length=RAMP_REAR-RAMP_BOX
+            let drop= -f.up.y*RAMP_TOP
+            let area=length*RAMP_WIDTH*std.f64.abs(f.axis.x*f.across.y-f.axis.y*f.across.x)
+            let wall=drop*(length*std.f64.abs(f.axis.x)+RAMP_WIDTH*std.f64.abs(f.across.x))
+            let prior=0.0f64
+            let east=0.0f64
+            for i in 0i32..5 {
+                let h=RAMP_DECK+(RAMP_SILL-RAMP_DECK)*i.to_f64()*0.25
+                let ring=ramp_lid(f,h+RAMP_TOP)
+                let lid=0.0f64
+                let panel=0.0f64
+                let mx=0.0f64
+                let my=0.0f64
+                for y in 409i32..423 {
+                    for x in 636i32..649 {
+                        let (a,b,c)=ramp_areas(ring,drop,x.to_f64(),y.to_f64())
+                        assert a+b+c<=1.000001
+                        lid+=a
+                        panel+=b+c
+                        mx+=a*x.to_f64()
+                        my+=a*y.to_f64()
+                    }
+                }
+                assert std.f64.abs(lid-area)<0.000001 && std.f64.abs(panel-wall)<0.000001
+                if i==0 {east=mx/lid} else {
+                    assert std.f64.abs(mx/lid-east)<0.000001
+                    assert prior-my/lid>0.09 && prior-my/lid<0.25
+                }
+                prior=my/lid
+            }
+        }
+    }
+}
+
+test "Ramp lift transfers only accepted D17 roof samples and keeps their true vertical travel" {
+    let f=ramp_test_face(true)
+    let g=ramp_test_stand()
+    let at=gate_at(g,gate_shift(turn_model(2)))
+    let lift=RampLift{deck:RAMP_DECK,power:256,front:2.72}
+    let a=TurnTips{}
+    let b=TurnTips{}
+    let low=ramp_las_lid(mut a,f,g,at,lift,256)
+    lift.deck=RAMP_SILL
+    let high=ramp_las_lid(mut b,f,g,at,lift,256)
+    assert a.used==2 && b.used==2 && low==high && low>0.67 && low<0.72
+    for i in 0u64..2 {
+        let p=a.tip[i]
+        let q=b.tip[i]
+        assert p.x==q.x && p.color==q.color && p.amount==q.amount
+        let travel=(p.y-q.y).to_f64()/256.0
+        assert std.f64.abs(travel-2.0*0.275*(RAMP_SILL-RAMP_DECK))<0.005
+    }
+    let full=TurnTips{used:128}
+    assert ramp_las_lid(mut full,f,g,at,lift,256)==1.0 && full.used==128
+    let dark=AircraftSun{power:0.0}
+    assert ramp_panel(f,LaView{},dark,0)==0x373c49
+    assert ramp_panel(f,LaView{},dark,256)==0x8d9393
+}
+
+// Exercise both real bookings on a neutral slab with the same sun for
+// the entire comparison. Only the moving assembly can explain a change.
+test "Ramp lift survives printable fitting at 1x and restores every pose on withdrawal" {
+    let base=0xa4a4a4u32
+    let out=Vec.filled(1280*832,base)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let rows=[0u64;238]
+    for y in 115u64..123 {rows[y]=3u64<<31}
+    for las in [true,false] {
+        let g=ramp_test_stand()
+        let ms=if las {1798314333760i64} else {1798323182238}
+        let bank=gate_bank(ms)
+        let v=gate_visit(g.key,ms,bank,gate_bank(bank.start-1))
+        let push=v.span-(26000+v.code%13000).to_i64()
+        if las {
+            gate_dock(mut v,9,g.key,ms)
+        } else {
+            let now=lax_gate_time(ms)
+            v=lax_visit(now,lax_booking_head(now),2720,2,1398)
+            push=v.span-(31000+v.code%5500).to_i64()
+        }
+        let start=v.age-40000
+        let end=push-std.num.min(push/3,630000i64)-430000
+        let saved=[[0u32;1024];4]
+        let offsets=[0i64,15000,21500,28000,28000,21500,15000,0]
+        for i in 0u64..offsets.len() {
+            for y in 400u64..432 {
+                for x in 620u64..660 {out[1280*y+x]=base}
+            }
+            let tips=TurnTips{}
+            v.age=if i<4 {start+offsets[i]} else {end-offsets[i]}
+            let lift=ramp_lift(v,push)
+            assert (lift.power>0)==(offsets[i]>0)
+            if las {
+                let t=vegas_date(ms)
+                let marks=[0u64;832]
+                ramp_las_service(mut out,mut marks,mut tips,9,g,gate_at(g,v.back),v,push,256,
+                    air_sun(t,t.sunlight))
+                assert (tips.used==2)==(lift.power>0)
+            } else {
+                let lead=lax_lead([0u32,0,0x6f0f1519,0x6f5f1521],0)
+                let q=LaxAtGate{key:2720,jet:lax_parked(lead,v),age:v.age,span:v.span}
+                let camera=LaView{east: -14455.0,north: -12326.0}
+                let sun=lax_sun(ms,256,LaWetness{})
+                ramp_lax_service(mut out,[],camera,q,v,push,256,sun.shift,sun.cast.to_i32())
+            }
+            let tiles=0u64
+            let _=project_rows(mut pix,out,mut keys,mut tiles,rows)
+            turn_details(mut pix,mut keys,mut tiles,[],tips.tip[..tips.used],0)
+            ascii_finish(mut pix,keys)
+            if i==3 {assert ascii_frame(pix)}
+            let changed=0i32
+            for k in 0u64..1024 {
+                let c=pix[(815+k/32)*2560+1268+k%32]
+                if i<4 {
+                    saved[i][k]=c
+                    if i>0 && c!=saved[i-1][k] {changed+=1}
+                } else {assert c==saved[7-i][k]}
+            }
+            if i>0 && i<4 {assert changed>0}
+        }
+    }
+}

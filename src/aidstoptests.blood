@@ -1,0 +1,83 @@
+namespace projector
+
+test "Aid stop keeps two stable identities and one continuous clock" {
+    let e=aidstop_at(1840147240723)
+    assert e.start==1840146890000 && e.help==1840147220723
+    assert e.go==1840147689643 && e.clear==1840147714643
+    assert e.job== -53677000042594 && e.sedan==e.job-1 && e.unit==AIDSTOP_UNIT
+    assert aidstop_at(e.start-1)==AidStop{} && aidstop_at(e.start)==e
+    assert aidstop_at(e.clear-1)==e && aidstop_at(e.clear)==AidStop{}
+    let night=aidstop_at(1892173519037)
+    assert night.job!=0 && night.job!=e.job && night.sedan!=e.sedan && night.unit==e.unit
+    assert aidstop_at(e.help+5)==e
+    assert aidstop_car(e,e.start,false,false).fade==0
+    assert aidstop_car(e,e.help-1,true,false)==AidStopCar{}
+    assert aidstop_car(e,e.help,true,false).fade==0
+    assert aidstop_car(e,e.go+5000,false,false).fade==128
+    assert aidstop_car(e,e.go+10000,false,false)==AidStopCar{}
+    assert aidstop_car(e,e.go+13000,true,false).fade==256
+    assert aidstop_car(e,e.go+19000,true,false).fade==128
+    assert aidstop_car(e,e.clear,true,false)==AidStopCar{}
+    for pickup in [false,true] {
+        let car=aidstop_car(e,e.help+20000,pickup,false)
+        let half=if pickup {970i64} else {815}
+        assert car.id==(if pickup {e.unit} else {e.sedan}) && car.fade==256
+        assert aidstop_car(e,e.help+20000+half*2,pickup,false)==car
+        let mean=aidstop_car(e,e.help+20000,pickup,true)
+        assert mean.amber==103 && mean==aidstop_car(e,e.help+21000,pickup,true)
+    }
+    // A passing role-3 alias in the adjacent VLF1 stream stays routine.
+    for token in [344839859i64,344880819] {
+        let ticket=flow_ticket(166839,token)
+        assert ticket==4683374259 && flow_service(ticket)==3
+        assert flow_dispatch(ticket,token,3,6)==0 && ticket!=e.unit && ticket!=e.sedan
+    }
+}
+
+test "Aid stop vetoes the full interval and never retries a blocked day" {
+    for ms in [ -1i64,0,1767254399999,1798084195000,1798496298000,1798511400000,
+            1792189572000,1800287509000,253402300799999] {
+        assert aidstop_at(ms)==AidStop{}
+    }
+    // This New Year's Eve passes the random draw.
+    assert auto_seed(26297,53677)<5684 && aidstop_candidate(26297)==AidStop{}
+    let spring=aidstop_candidate(21123)
+    assert spring.start==1825095188000 && spring.start-1825095139773==48227
+    let crash=aidstop_candidate(29893)
+    assert crash.start==2582845746000 && freeway_call(crash.start,true).clear==2582850546000
+    for e in [spring,crash] {
+        for at in [e.start,e.help,e.go,e.clear-1] {assert aidstop_at(at)==AidStop{}}
+    }
+    let work=overnight_work(1802673900000)
+    assert work.begin==1802673900000 && work.end==1802681100000
+    let stop=AidStop{start:work.begin-600000,clear:work.begin-36890}
+    assert aidstop_free(stop,20863)
+    stop.clear+=1
+    assert !aidstop_free(stop,20863)
+    for gap in [60000i64,900000] {
+        assert !aidstop_overlap(spring,spring.start-gap-1,spring.start-gap,gap)
+        assert aidstop_overlap(spring,spring.start-gap-1,spring.start-gap+1,gap)
+        assert !aidstop_overlap(spring,spring.clear+gap,spring.clear+gap+1,gap)
+        assert aidstop_overlap(spring,spring.clear+gap-1,spring.clear+gap+1,gap)
+    }
+}
+
+test "Aid stop stays in the estimated exposure budget over thirty Pacific years" {
+    let proposed=0i32
+    let accepted=0i32
+    let previous=0i64
+    for day in 20454i64..vegas_january(2056).to_i64() {
+        let e=aidstop_candidate(day)
+        if e.job==0 {continue}
+        proposed+=1
+        assert e.start>previous && e.clear-e.start<900000
+        assert e.help-e.start>=210000 && e.help-e.start<=390000
+        assert e.go-e.help>=390000 && e.go-e.help<=480000
+        assert vegas_date(e.start).hour>=6 && vegas_date(e.clear).hour<21
+        previous=e.clear
+        if !aidstop_free(e,day) {continue}
+        accepted+=1
+        assert aidstop_at(e.help)==e && aidstop_at(e.clear-1)==e
+    }
+    assert proposed==57 && accepted==50
+}

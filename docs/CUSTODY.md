@@ -2,7 +2,7 @@
 
 [Custody](../src/custody.blood) answers four separate questions about a synthetic vehicle. Who holds its registration? Who usually drives it? Who has the keys now? Who is driving at this instant? A household member can borrow a car, park it and return it without creating a second car or changing its mileage.
 
-This is a scenario model. It has no personal records, live ownership, lender data, observed borrowers or contract statistics. The caller supplies a scenario, a city and an instant in UTC milliseconds. Nothing runs in the frame loop. The model neither writes a save file nor books a new road journey.
+This is a scenario model. It has no personal records, live ownership, lender data, observed borrowers or contract statistics. The caller supplies a scenario, a city and an instant in UTC milliseconds. The desktop reads a prepared list of approved loans for moving cars. No new journeys are booked, and no save file is needed.
 
 ## Follow a household from the desktop
 
@@ -115,6 +115,14 @@ Key lists return the full count even for a short output buffer. The [history](..
 An office is an estimated token only between mapped work legs. Unlocated work and the unknown gap between local errand legs remain away. An admitted mapped errand may resolve a destination aisle. None of these establishes a precise stall. Civil days use successive Pacific midnights, including 23 and 25 hour days. Unsupported continuous histories, including taxi and I-15 calendars, return invalid. Their point queries still use the original clock.
 
 Replay the same input sequence from a fixed epoch after a restart. Keep a book outside camera updates. Lookups use sparse event links, the queried person's small family or a single taxi seat. Time histories walk clock transitions for the requested keys. No full-population ledger or global per-frame scan is added.
+
+## What appears on the road
+
+The private Vegas build includes three consecutive nine-day [loan schedules](../src/custodylive.blood), from December 31, 2026 through January 26, 2027 in Pacific time. The schedules cover 728,158 vehicles on 50,603 routes. They record 571,687, 631,877 and 599,595 approved outings respectively. These are simulated outings, including repeats by the same car. Other regions and dates have no such schedule. Missing or invalid sections fall back to the regular assignment without repeating an old week.
+
+An eligible relative must have a reason for the trip, access to the keys and enough range for the return. The original departure owns the assignment through the park and return, including after midnight. The regular service booking keeps priority. Borrowing changes whose driving habits are used on a braking approach. It preserves the departure, vehicle, energy history, route, stop time and lane occupancy.
+
+The offline compiler starts all three sections from the same energy opening. The desktop checks each file against its expected dates and checksum. Run `--vehicle-at 8309321 1798824110910 1798824110911 1798827006000` in the prepared directory to compare the driver immediately before departure, during the outing and on the return. Use `--household-at 8309321 1798704000000` with the same three times to inspect the underlying calendar.
 
 ## Checks
 

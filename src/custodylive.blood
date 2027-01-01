@@ -1,0 +1,107 @@
+namespace projector
+
+// Short, contiguous private editions. All rows use one energy opening,
+// including the approval history before each later slice. Outside those
+// dates use the existing regular booking. Never wrap the calendar.
+const CUSTODY_OPEN:i64=1798704000000
+const CUSTODY_FIRST:i32=20818
+const CUSTODY_FILES:[str;3]=["household-01.vca","household-02.vca","household-03.vca"]
+const CUSTODY_PINS:[u32;3]=[3191334135,4106238905,68418858]
+
+fn custody_install(mut f:HomeFleet) needs {std.sys.Fs,std.sys.Stdio} {
+    if f.raw.len()!=ESTATE_FILE || f.spacing.keys.len()!=0 {return}
+    for j in 0u64..CUSTODY_FILES.len() {
+        let path=CUSTODY_FILES[j]
+        if CUSTODY_PINS[j]==0 {break}
+        let present=try {std.sys.Fs.exists(path)?} catch {std.sys.IoError{..}=>false}
+        if !present {break}
+        let day=CUSTODY_FIRST+j.to_i32()*CUSTODY_ATLAS_DAYS
+        let s=CustodyAtlasScope{epoch:CUSTODY_OPEN,day:day,days:CUSTODY_ATLAS_DAYS,
+            route:0,routes:ESTATE_PAIRS.to_i32()}
+        let a=custody_atlas_read(f,path,s,CUSTODY_PINS[j])
+        if !custody_atlas_ready(a) {
+            std.sys.Stdio.eprintln("Household exchange · rejected edition ${path} · regular bookings retained")
+            break
+        }
+        std.sys.Stdio.eprintln("Household exchange · ${a.meta.width} cars · ${a.grants} simulated tours · days [${day},${day+s.days})")
+        f.spacing.keys.push(move a)
+    }
+}
+
+@inline
+fn custody_booking(keys:[CustodyAtlas],cars:[HomeDriver],ordinal:i32,day:i32,trip:HomeTrip)->i32 {
+    if day<CUSTODY_FIRST || (trip.kind!=HOME_ERRAND && trip.kind!=HOME_OUTING) {return 0}
+    let j=((day-CUSTODY_FIRST)/CUSTODY_ATLAS_DAYS).to_u64()
+    if j>=keys.len() {return 0}
+    custody_atlas_guest(keys[j],cars,ordinal,day,trip)
+}
+
+// Inspection can fall on the adjacent day while the car is parked away
+// from home or returning. The original nominal departure still owns it.
+fn custody_installed_at(f:HomeFleet,key:i32,ms:i64)->CustodyState {
+    if ms<CUSTODY_OPEN || ms>MOTOR_HISTORY_LAST || f.spacing.keys.len()==0 {return CustodyState{}}
+    let day=county_dates(ms).today.id
+    for a in f.spacing.keys {
+        let s=a.meta.scope
+        if day<s.day-1 || day>s.day+s.days {continue}
+        let q=custody_atlas_grant(a,f,key,ms)
+        if q.valid {return q}
+    }
+    CustodyState{}
+}
+
+// Smooth the onset of braking only on a moving approach directly
+// followed by a marked brake segment. The release, occupancy and dwell
+// clocks must not move when a different member holds the keys.
+fn home_prepare_brake(data:[u8],trip:HomeTrip,pose:HomePose,ms:i64)->i32 {
+    let p=pose.deck_at.to_u64()
+    if pose.brake>0 || p<trip.first || p+12>=trip.last ||
+            p+24>data.len() || data[p+23]<128 {return 0}
+    let remaining=home_mark_time(data,p+12)-(ms-trip.begin)
+    if remaining<=0 || remaining>600 {return 0}
+    remaining.to_i32()
+}
+
+fn home_brake_ramp(h:DrivingHabit,left:i32)->i32 {
+    if h.key<=0 || left<1 || left>600 {return 0}
+    let span=std.num.clamp(290+h.coast*30-h.reaction/2,110,600)
+    if left>=span {return 0}
+    (span-left)*192/span
+}
+
+fn home_operator(mut x:HomeVehicle,r:CountyRegister) {
+    let v=county_by_key(r,x.car.ticket.to_i32())
+    x.car.body=home_body(v)
+    let person=x.person
+    x.person=v.person
+    x.habit=driving_vehicle_key(v)
+    if person>0 && v.holder>0 && v.work==.Household && v.road==0 {
+        let guest=custody_county_person(r,person)
+        if guest.eligible && guest.household==v.holder && guest.habit_key>0 {
+            x.person=guest.person
+            x.habit=guest.habit_key
+        }
+    }
+    if x.approach>0 && x.car.brake==0 {
+        x.car.brake=home_brake_ramp(driving_habit(x.habit),x.approach)
+    }
+}
+
+test "A driver's approach eases into the existing brake without extending the stop" {
+    let raw=Vec.filled(36,0u8)
+    let pose=HomePose{}
+    let trip=HomeTrip{first:0,last:24,begin:100}
+    std.bytes.store_u32_le_slice(mut raw,20,1000)
+    assert home_prepare_brake(raw,trip,pose,950)==0
+    raw[23]=128
+    assert home_prepare_brake(raw,trip,pose,950)==150
+    assert home_prepare_brake(raw,trip,pose,499)==0
+    assert home_prepare_brake(raw,trip,pose,1100)==0
+    let before=DrivingHabit{key:9,coast:9,reaction:0}
+    let later=DrivingHabit{key:10,coast:1,reaction:300}
+    assert home_brake_ramp(before,300)>home_brake_ramp(later,300)
+    assert home_brake_ramp(before,1)>home_brake_ramp(before,300)
+    assert home_brake_ramp(before,0)==0 && home_brake_ramp(DrivingHabit{},1)==0
+    assert home_prepare_brake(raw,trip,HomePose{brake:256},950)==0
+    assert home_prepare_brake(raw,trip,HomePose{deck_at:12},950)==0
+}

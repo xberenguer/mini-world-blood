@@ -1,0 +1,93 @@
+namespace projector
+
+// One simulated short assist, on the northbound shoulder south of Russell.
+// These negative keys belong only to this scene. No dispatch, freeway
+// ticket, household, passing service vehicle or lane reservation changes.
+const AIDSTOP_UNIT:i64= -53677000000000
+@derive(Copy,Eq)
+struct AidStop {
+    job:i64=0,sedan:i64=0,unit:i64=0
+    start:i64=0,help:i64=0,go:i64=0,clear:i64=0
+}
+
+priv fn aidstop_draw(day:i64,key:i32,count:i64)->i64 {
+    auto_seed(day,key).to_i64()*count/1000000
+}
+
+priv fn aidstop_candidate(day:i64)->AidStop {
+    if day<20454 || day>=vegas_january(10000).to_i64() || auto_seed(day,53677)>=5684 {return AidStop{}}
+    let second=21600+aidstop_draw(day,53678,50400).to_i32()
+    let start=call_wall(day,second/3600,second%3600)
+    let t=vegas_date(start)
+    if t.month==12 && t.day==31 {return AidStop{}}
+    let help=start+210000+aidstop_draw(day,53679,180001)
+    let go=help+390000+aidstop_draw(day,53680,90001)
+    let key=AIDSTOP_UNIT-day*2
+    AidStop{job:key,sedan:key-1,unit:AIDSTOP_UNIT,start:start,help:help,go:go,clear:go+25000}
+}
+
+priv fn aidstop_overlap(e:AidStop,begin:i64,end:i64,gap:i64)->bool {
+    begin<end && e.start<end+gap && e.clear>begin-gap
+}
+
+// Preflight the entire visit. Even the longest call from yesterday
+// ends hours before 06:00. Reserve the existing two-car scenes first,
+// including shoulder-only calls and either direction's service pickup.
+priv fn aidstop_free(e:AidStop,day:i64)->bool {
+    if e.start==0 || e.clear<=e.start {return false}
+    for north in [true,false] {
+        let c=call_plan(day,north)
+        if aidstop_overlap(e,c.start,c.clear,60000) {return false}
+    }
+    // All three Spring Mountain windows are after the Pacific clock
+    // change. Resolve their civil starts and include the departure tail.
+    let t=vegas_date(e.start)
+    for hour in [4i32,10,16] {
+        t.hour=hour
+        let v=shoulder_visit(t)
+        if v.minute==0 {continue}
+        let at=call_wall(day,v.minute/60,(v.minute%60)*60)
+        if aidstop_overlap(e,at,at+v.leave.to_i64()+25000,900000) {return false}
+    }
+    if aidstop_overlap(e,RUSSELL_FAST_START,RUSSELL_FAST_END,0) {return false}
+    // Check both shift dates across the overnight lookup's noon cut.
+    // Every nearby scheduled shift exceeds the whole short visit.
+    for ms in [e.start,e.clear-1] {
+        let w=overnight_work(ms)
+        if w.origin!=0 && aidstop_overlap(e,w.begin-36890,w.end,0) {return false}
+        let clock=vegas_date(ms)
+        if diverted(clock) || workzone_shift(ms,clock).finish!=0 ||
+                tropicana_work(ms,clock).site!=0 {return false}
+    }
+    true
+}
+
+fn aidstop_at(ms:i64)->AidStop {
+    if ms<1767254400000 || ms>253402127999999 {return AidStop{}}
+    // 06:00 to at most 20:15 Pacific. Subtracting eight hours selects
+    // the same civil date throughout every possible visit, even in PDT.
+    let day=(ms-28800000)/86400000
+    let e=aidstop_candidate(day)
+    if ms<e.start || ms>=e.clear || !aidstop_free(e,day) {return AidStop{}}
+    e
+}
+
+@derive(Copy,Eq)
+struct AidStopCar {id:i64=0,paint:i32=0,fade:i32=0,amber:i32=0}
+
+priv fn aidstop_car(e:AidStop,ms:i64,pickup:bool,preview:bool)->AidStopCar {
+    let start=if pickup {e.help} else {e.start}
+    let clear=if pickup {e.clear} else {e.go+10000}
+    if e.job==0 || ms<start || ms>=clear {return AidStopCar{}}
+    let age=(ms-start).to_i32()
+    let left=(clear-ms).to_i32()
+    let fade=std.num.min(lamp_fade(age,1700),lamp_fade(left,if pickup {12000i32} else {10000}))
+    let id=if pickup {e.unit} else {e.sedan}
+    let paint=if pickup {0i32} else {20+auto_seed(-id,53681)%20}
+    // Retain shoulder_stop's gentle hazard cycles and scrubbing mean.
+    // Neither parked vehicle has a moving headlamp or an emergency bar.
+    let half=if pickup {970i32} else {815}
+    let phase=(age+auto_seed(-id,53682))%(2*half)
+    let pulse=if preview {128i32} else {lamp_fade(std.num.min(phase,2*half-phase),half)}
+    AidStopCar{id:id,paint:paint,fade:fade,amber:48+pulse*110/256}
+}

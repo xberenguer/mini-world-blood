@@ -1,0 +1,146 @@
+namespace projector
+
+// Offline only. Work on one entire family at a time. A partial route or
+// a partial family would lose scheduling conflicts and consent history.
+@derive(Copy,Eq)
+struct CustodyAtlasStats {
+    homes:i32=0,planned:i32=0,grants:i32=0,unfunded:i32=0,at:i32= -1
+}
+
+priv fn custody_atlas_put(mut bytes:[u8],m:CustodyAtlasMeta,ordinal:i32,day:i32,
+        kind:i32,member:i32)->bool {
+    let s=m.scope
+    if bytes.len()==0 || bytes.len()!=custody_atlas_size(m) ||
+            ordinal<m.start || ordinal>=m.start+m.width || day<s.day ||
+            day.to_i64()>=s.day.to_i64()+s.days.to_i64() ||
+            (kind!=HOME_ERRAND && kind!=HOME_OUTING) || member<1 || member>7 {return false}
+    let offset=CUSTODY_ATLAS_HEAD+(day-s.day).to_u64()*m.width.to_u64()+(ordinal-m.start).to_u64()
+    let shift=if kind==HOME_ERRAND {0u32} else {4}
+    if ((bytes[offset].to_u32()>>shift)&15)!=0 {return false}
+    bytes[offset]=bytes[offset]|(member.to_u32()<<shift).to_u8()
+    true
+}
+
+// The approval covers the away interval as well as both legs. Assert
+// exact released UTC boundaries before discarding them in favor of the
+// compact (nominal day, ordinal, purpose) address.
+priv fn custody_atlas_matches(f:HomeFleet,c:HomeDriver,a:HomeLocation,q:CustodyRequest)->bool {
+    let t=a.trip.request
+    if q.city!=CUSTODY_CLARK || q.access!=.Family || q.reason!=.Sharing || q.contract!=0 ||
+            q.origin.kind!=.Home || q.origin.id!=a.stock.h.home || q.stop.kind!=.Destination ||
+            q.stop.id!=0 || q.key!=c.car || q.holder!=a.stock.h.id || a.stock.route!=c.route ||
+            q.holder<HOUSEHOLD_BASE || q.holder>=HOUSEHOLD_BASE+16*HOUSEHOLD_COUNT ||
+            q.person<=q.holder || q.person>q.holder+7 || f.raw.len()<home_point_base(f.raw)+48 ||
+            a.stock.weight!=c.weight || c.route.to_u64()>=home_pairs(f.raw) ||
+            a.car!=q.key || a.phase!=.Outbound || a.trip.car!=q.key || a.trip.mode!=.Drive ||
+            a.trip.person!=q.key-7 || a.trip.person==q.person ||
+            (a.kind!=HOME_ERRAND && a.kind!=HOME_OUTING) || !household_can_drive(a.stock.h,q.person-q.holder-1) ||
+            q.begin!=t.leave || q.arrive!=t.arrive || q.leave!=t.exit || q.end!=t.back ||
+            q.begin>=q.arrive || q.arrive>=q.leave || q.leave>=q.end {return false}
+    let out=home_leg(f.raw,c.route.to_u64(),false)
+    let back=home_leg(f.raw,c.route.to_u64(),true)
+    out.first<out.last && back.first<back.last && out.last<=f.raw.len()-12 &&
+        back.last<=f.raw.len()-12 && q.arrive-q.begin==home_mark_time(f.raw,out.last) &&
+        q.end-q.leave==home_mark_time(f.raw,back.last)
+}
+
+priv fn custody_atlas_family(mut bytes:[u8],mut stats:CustodyAtlasStats,f:HomeFleet,
+        m:CustodyAtlasMeta,v:CountyVehicle,start:i32,count:i32)->bool {
+    let s=m.scope
+    let b=custody_county(f,CountyServiceBook{})
+    let w=CustodyView{}
+    let latest=home_date(s.day+s.days).midnight+CUSTODY_ATLAS_PAD
+    // The reference planner includes earlier history and both partial
+    // days. Energy is checked to the actual return even past 'latest'.
+    if !custody_view_open(mut w,f,b,v,s.epoch,latest) || !custody_view_plan(mut w,mut b,f) {return false}
+    stats.planned+=1
+    stats.unfunded+=w.unfunded
+    custody_atlas_export(mut bytes,mut stats,f,m,start,count,b.rows)
+}
+
+// w.loans only describes the selected car. Export all sibling approvals
+// from the common book, including the ones whose return lies past the cut.
+priv fn custody_atlas_export(mut bytes:[u8],mut stats:CustodyAtlasStats,f:HomeFleet,
+        m:CustodyAtlasMeta,start:i32,count:i32,rows:[CustodyEvent])->bool {
+    if count<1 || count>4 || start<0 || start.to_u64()+count.to_u64()>f.cars.len() ||
+            m.total.to_u64()!=f.cars.len() || !custody_atlas_scope(m.scope) {return false}
+    let holder=f.cars[start.to_u64()].car-8
+    let s=m.scope
+    let earliest=home_date(s.day).midnight-CUSTODY_ATLAS_PAD
+    let latest=home_date(s.day+s.days).midnight+CUSTODY_ATLAS_PAD
+    for event in rows {
+        let q=event.grant
+        if q.begin<earliest {continue}
+        if q.holder!=holder || q.begin<s.epoch || q.begin>latest ||
+                q.key<holder+8 || q.key>=holder+8+count || q.person!=event.actor.person ||
+                q.key!=event.unit.key || event.unit.regular!=q.key-7 {return false}
+        let ordinal=start+(q.key-holder-8)
+        let c=f.cars[ordinal.to_u64()]
+        if q.key!=c.car {return false}
+        let loc=home_stock_at(f,q.key,q.begin)
+        if !custody_atlas_matches(f,c,loc,q) {return false}
+        // A displaced start can lie on the neighboring civil day.
+        if loc.day<s.day || loc.day>=s.day+s.days {continue}
+        if !custody_atlas_put(mut bytes,m,ordinal,loc.day,loc.kind,q.person-q.holder) {return false}
+        stats.grants+=1
+    }
+    true
+}
+
+fn custody_atlas_generate(mut stats:CustodyAtlasStats,f:HomeFleet,scope:CustodyAtlasScope)->CustodyAtlas {
+    stats=CustodyAtlasStats{}
+    let m=custody_atlas_meta(f,scope)
+    let size=custody_atlas_size(m)
+    if size==0 {return CustodyAtlas{}}
+    let bytes=Vec.filled(size,0u8)
+    let at=m.start
+    let end=m.start+m.width
+    while at<end {
+        stats.at=at
+        let lead=f.cars[at.to_u64()]
+        let v=county_by_key(f.reg,lead.car)
+        let h=household_owner(v.holder)
+        let count=std.num.min(h.cars,h.drivers)
+        if h.id<=0 || h.id!=v.holder || count<=0 || count>4 || end-at<count ||
+                v.key!=lead.car || v.key!=h.id+8 || v.person!=h.id+1 {return CustodyAtlas{}}
+        for slot in 0i32..count {
+            let c=f.cars[(at+slot).to_u64()]
+            if c.car!=household_car(h,slot) || c.route!=lead.route || c.weight!=lead.weight {
+                return CustodyAtlas{}
+            }
+        }
+        stats.homes+=1
+        if h.drivers>=2 && custody_family_clear(f.reg,h.id) &&
+                !custody_atlas_family(mut bytes,mut stats,f,m,v,at,count) {return CustodyAtlas{}}
+        at+=count
+    }
+    stats.at= -1
+    let pin=custody_atlas_seal(mut bytes,m,stats.grants)
+    custody_atlas_bind(f,m,move bytes,pin)
+}
+
+// A known positive and a known negative from the same registered car.
+// This check is only for the Jan 16 opening, never a selection rule.
+fn custody_atlas_example(a:CustodyAtlas,f:HomeFleet)->bool {
+    let s=a.meta.scope
+    if !custody_atlas_ready(a) || s.epoch!=1800086400000 || s.route!=0 ||
+            s.day>20835 || s.day+s.days<=20835 {return false}
+    let key=1048600i32
+    let guest=1048594i32
+    let start=1800222477716i64
+    let arrive=1800222494948i64
+    let leave=1800229031716i64
+    let end=1800229048461i64
+    for ms in [1800170339131i64,1800172800000,1800180606515,start-1,end] {
+        if custody_atlas_grant(a,f,key,ms).valid {return false}
+    }
+    for ms in [start,1800222486332,arrive-1,arrive,leave-1,leave,1800229039716,end-1,start] {
+        let c=custody_atlas_grant(a,f,key,ms)
+        let moving=ms<arrive || ms>=leave
+        if !c.valid || c.unit.key!=key || c.unit.holder!=1048592 || c.unit.regular!=1048593 ||
+                c.position.person!=1048593 || c.position.route!=1 || c.position.purpose!=HOME_ERRAND ||
+                c.begin!=start || c.end!=end || c.keeper!=guest || c.habit_key!=guest ||
+                c.borrower!=guest || c.driver!=(if moving {guest} else {0}) {return false}
+    }
+    true
+}

@@ -1,15 +1,33 @@
 namespace projector
 
+// Twilight still colours the aircraft. Only direct sunlight projects a
+// silhouette. Share the service vehicles' horizon fade with the fleet.
+@derive(Copy)
+struct ApronSun {shift:MapPin=MapPin{},cast:u32=0}
+
+priv fn apron_sun(shift:MapPin,up:f64,level:u32)->ApronSun {
+    if up<=0.0 || level==0 {return ApronSun{}}
+    ApronSun{shift:shift,cast:(level.to_f64()*la_101_taper(up/0.14)).to_u32()}
+}
+
 // Local east and north in the shared Mojave sky. The sine/cosine
 // constants are for the airport camera in EPSG:32611 at 369871,3756574.
-priv fn lax_shadow(ms:i64)->MapPin {
+priv fn lax_sun(ms:i64,day:u32,wet:LaWetness)->ApronSun {
     let sky=mojave_sky(ms)
     let m=0.999698025*sky.meridian-0.024573532*sky.east
     let e=0.999698025*sky.east+0.024573532*sky.meridian
     let n=0.829607081*sky.pole-0.558347644*m
-    let up=std.f64.max(0.14,0.558347644*sky.pole+0.829607081*m)
-    MapPin{x: -(0.999905829*e+0.013723452*n)/up,
+    let height=0.558347644*sky.pole+0.829607081*m
+    let up=std.f64.max(0.14,height)
+    let shift=MapPin{x: -(0.999905829*e+0.013723452*n)/up,
         y: -(0.999905829*n-0.013723452*e)/up}
+    let level=(day.to_f64()*(1.0-0.86*wet.falling)).to_u32()
+    apron_sun(shift,height,level)
+}
+
+priv fn lax_shadow(ms:i64)->MapPin {
+    let sun=lax_sun(ms,256,LaWetness{})
+    sun.shift
 }
 
 // A moving jet can approach the true scale of an adjacent stand
@@ -157,7 +175,6 @@ fn la_lax_aircraft_wet(mut view:[u32],depth:[u16],v:LaView,ms:i64,day:i32,wet:La
             ms<1577836800000 || ms>4102444800000 {return 0}
     let level=std.num.clamp(day,0,256).to_u32()
     lax_taxi_guards(mut view,depth,v,ms,level)
-    let shift=lax_shadow(ms)
     let count=0i32
     let routes=lax_receivers()
     let lines=lax_arrival_points()
@@ -169,23 +186,22 @@ fn la_lax_aircraft_wet(mut view:[u32],depth:[u16],v:LaView,ms:i64,day:i32,wet:La
     let booked=routes.len()/5
     for j in 0u64..booked {reserved[j]=routes[j*5+1]}
     let moisture=la_wetness(wet.surface,wet.falling)
-    let _=lax_booked_docks(mut view,depth,v,ms,level,shift,moisture,reserved[..booked])
-    let turn_cast_light=if v.zoom>0.48 && used>0 {
-        turn_lax_sun(ms,(level.to_f64()*(1.0-0.86*moisture.falling)).to_u32())
-    } else {0i32}
+    let sun=lax_sun(ms,level,moisture)
+    let shift=sun.shift
+    let _=lax_booked_docks(mut view,depth,v,ms,level,sun,reserved[..booked])
     for job in jobs[..used] {
         if job.end<=ms {continue}
         let q=lax_ground_pose(job,ms,routes,lines)
-        if level>0 {
-            let _=lax_jet_surface(mut view,depth,v,q.jet,ms,level,shift,true,q.surface)
+        if sun.cast>0 {
+            let _=lax_jet_surface(mut view,depth,v,q.jet,ms,sun.cast,shift,true,q.surface)
         }
-        turn_lax_arrival(mut view,depth,v,q.jet,job,ms,routes,lines,level,shift,turn_cast_light)
+        turn_lax_arrival(mut view,depth,v,q.jet,job,ms,routes,lines,level,shift,sun.cast.to_i32())
         let _=lax_jet_surface(mut view,depth,v,q.jet,ms,level,shift,false,q.surface)
     }
     // The archived 06R approach starts before the first report. Paint
     // its lead-in instead of switching the entire fleet on the report.
     if ms>=LAX_EAST_FROM-155000 && ms<LAX_EAST_UNTIL+128000 {
-        count+=lax_storm(mut view,depth,v,ms,level,shift,moisture)
+        count+=lax_storm(mut view,depth,v,ms,level,sun,moisture)
     }
     for key in ms/3600000-1..ms/3600000+2 {
         let h=rim_hour(key).index%24
@@ -199,8 +215,8 @@ fn la_lax_aircraft_wet(mut view:[u32],depth:[u16],v:LaView,ms:i64,day:i32,wet:La
                         age>=lax_stop_ms(lax_exit_id(lax_strip(i),lax_type(id).length>5200)) {continue}
                 let p=lax_flight(lax_strip(i),id,age.to_f64()/1000.0)
                 if p.weight<=0.0 {continue}
-                if level>0 && p.z<320.0 {
-                    let _=lax_jet(mut view,depth,v,p,ms,level,shift,true)
+                if sun.cast>0 && p.z<320.0 {
+                    let _=lax_jet(mut view,depth,v,p,ms,sun.cast,shift,true)
                 }
                 if lax_jet(mut view,depth,v,p,ms,level,shift,false) {count+=1}
             }

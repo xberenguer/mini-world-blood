@@ -1,0 +1,180 @@
+namespace projector
+
+// A synthetic chord with two local slope changes and an alternating
+// outside edge. It exercises the footprints without a packaged map.
+// It must never satisfy the actual survey signature.
+priv fn aidstop_fixture()->[u32;2368] {
+    let line=[0u32;2368]
+    for j in 633u64..=721 {
+        let x=29136+(j.to_i32()-677)*22
+        if j<676 {x+=1}
+        if j>682 {x-=1}
+        let open=if j==677 || j==678 || j==680 {0xfffc0000u32} else {0x7ffc0000}
+        line[j]=open|0x5000|(x-valley_reference_x(j)).to_u32()
+    }
+    line
+}
+
+test "Aid stop requires both reviewed knots and the whole joined exposure" {
+    let line=aidstop_fixture()
+    assert aidstop_signature(line)==0xb2a3cc85 && !aidstop_registered(line)
+    assert aidstop_signature(line[..0])==0 && aidstop_signature(line[..704])==0
+    for j in [633u64,677,680,703,704,721] {
+        let word=line[j]
+        line[j]=word^0x80000000
+        assert aidstop_signature(line)!=0xb2a3cc85 && !aidstop_registered(line)
+        line[j]=word&0xfffbffff
+        assert aidstop_signature(line)==0
+        line[j]=word
+    }
+    line[677]+=1
+    assert aidstop_signature(line)==0
+    let ink=AidStopInk{}
+    ink.stamps[0].mask=7
+    ink.stamps[1].mask=5
+    let out=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    aidstop_native(mut out,mut marks,mut ink,[],valley_pan(2380,2188),1840147240723,256,false)
+    assert ink.stamps[0].mask==0 && ink.stamps[1].mask==0
+    for bits in marks {assert bits==0}
+}
+
+// Sweep lane 3, the closest NB through trace. Match the 1/16 rounding
+// and signed projection in fleet_body. A rig spans +/-67 along, the
+// widest ordinary ellipse can still touch a lateral distance of 22.
+priv fn aidstop_clearance(line:[u32],pan:Pan,p:RoadPoint,x:i32,y:i32) {
+    let wx=16*x+8*pan.x
+    let wy=16*y+8*pan.y
+    for step in -2048i32..=2048 {
+        let row=p.y-832.0+step.to_f64()/256.0
+        let slope=(i15_trace(line,3,row+2.0)-i15_trace(line,3,row-2.0))/4.0
+        let dy= -1.0/std.f64.sqrt(1.0+slope*slope)
+        let a=std.f64.round(16.0*slope*dy).to_i32()
+        let b=std.f64.round(16.0*dy).to_i32()
+        let u=wx-std.f64.round(16.0*i15_trace(line,3,row)).to_i32()
+        let v=wy-std.f64.round(16.0*(832.0+row)).to_i32()
+        assert std.i32.abs((u*a+v*b)/16)>67 || std.i32.abs((v*a-u*b)/16)>=23
+    }
+}
+
+test "Aid stop bodies and every expanded roof parent clear passing trucks on all pans" {
+    let line=aidstop_fixture()
+    let out=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    let ms=1840147240723i64
+    let e=aidstop_at(ms)
+    let sedan=aidstop_pose(line,false)
+    let pickup=aidstop_pose(line,true)
+    assert sedan.x==1827.625 && sedan.y==1509.0 && sedan.dx<0.0 && sedan.dy<0.0
+    assert pickup.x==1831.75 && pickup.y==1512.0 && pickup.dx<0.0 && pickup.dy<0.0
+    let n=[2i32,2,1,1,3,2,1,1]
+    for j in 0u64..8 {
+        let pan=valley_pan(2380+(j%2).to_i32(),2188+(j/2%2).to_i32())
+        let p=if j<4 {sedan} else {pickup}
+        let car=aidstop_car(e,ms,j>=4,false)
+        let stamp=AidStopStamp{}
+        aidstop_body(mut out,mut marks,mut stamp,line,pan,p,car,256)
+        let expected=if j<4 {0x60303c000000u64} else {0x30181c000000}
+        assert stamp.mask==expected
+        let count=0i32
+        for y in 411i32..423 {
+            for x in 633i32..647 {
+                let k=(1280*y+x).to_u64()
+                if out[k]==0 {continue}
+                assert i15_visible(line,pan,x,y)
+                assert (marks[y.to_u64()]&(1u64<<(x/20).to_u64()))!=0
+                aidstop_clearance(line,pan,p,x,y)
+                out[k]=0
+                count+=1
+            }
+        }
+        assert count==n[j]
+        for k in 0u64..64 {
+            if (stamp.mask&(1u64<<k))==0 {continue}
+            let x=stamp.left+(k%8).to_i32()
+            let y=stamp.top+(k/8).to_i32()
+            assert i15_visible(line,Pan{},(x+pan.x)/2,(y+pan.y)/2)
+            aidstop_clearance(line,pan,p,x/2,y/2)
+        }
+    }
+    for c in out {assert c==0}
+}
+
+test "Aid stop release weights share one silhouette and restore its foreground group" {
+    let pix=Vec.filled(2560*1664,0x303438u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    let old=AidStopInk{}
+    let now=AidStopInk{}
+    let first=0x80544420u32
+    let last=0x80a2773bu32
+    // A half-clipped stamp on the top and left edges.
+    old.stamps[0]=AidStopStamp{left: -1,top: -1,mask:513}
+    now.stamps[0]=old.stamps[0]
+    old.stamps[0].dots[9]=first
+    now.stamps[0].dots[9]=last
+    let a=twilight(first&0xffffff,0x303438,128)
+    let b=twilight(last&0xffffff,0x303438,128)
+    for weight in [0u32,128,256] {
+        clear_damage(mut keys)
+        aidstop_roofs(mut pix,mut keys,mut tiles,old,now,weight)
+        assert pix[0]==twilight(a,b,weight) && pix[1]==0x303438
+        assert keys[0]==0 && damaged(keys,0) && tiles==1
+        pix[0]=0x303438
+    }
+    now.stamps[0].mask=0
+    aidstop_roofs(mut pix,mut keys,mut tiles,old,now,128)
+    assert pix[0]==twilight(a,0x303438,128)
+}
+
+test "Aid stop amber stays on metal and both scales agree on exposed energy" {
+    let line=aidstop_fixture()
+    let out=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    let pan=valley_pan(2380,2188)
+    let taps=Vec.with_capacity<WideTap>(32)
+    for ms in [1840147240723i64,1892173519037] {
+        let e=aidstop_at(ms)
+        let v=w15_view(1190,1094,128,ms)
+        for pickup in [false,true] {
+            let p=aidstop_pose(line,pickup)
+            let car=aidstop_car(e,ms,pickup,false)
+            let stamp=AidStopStamp{}
+            aidstop_body(mut out,mut marks,mut stamp,line,pan,p,car,v.day)
+            assert aidstop_sample(line,p,car,p.x,p.y,v.day,0)==0
+            assert aidstop_sample(line,p,car,p.x-1.2,p.y,v.day,256)==0
+            let a=car
+            // The sedan flashes at its ends, the pickup on the cab.
+            let x=if pickup {p.x} else {p.x+0.375}
+            let y=if pickup {p.y} else {p.y+0.5}
+            a.amber=48
+            let low=aidstop_sample(line,p,a,x,y,0,256)
+            a.amber=158
+            let high=aidstop_sample(line,p,a,x,y,0,256)
+            assert (low>>24)==250 && (high>>24)==250 && (high&0xffffff)>(low&0xffffff)
+            assert ((high>>16)&255)-((low>>16)&255)<=74
+        }
+        taps.truncate(0)
+        aidstop_wide_pair(mut taps,v,line,e,false)
+        assert taps.len()==5
+        for tap in taps {
+            let k=tap.at.to_u64()
+            assert out[k]==tap.add && tap.keep<256
+            out[k]=0
+        }
+        for n in [129i32,256,576,REGION_FIT] {
+            let w=w15_view(1190,1094,n,ms)
+            taps.truncate(0)
+            aidstop_wide_pair(mut taps,w,line,e,false)
+            assert taps.len()>0 && taps.len()<=20
+            taps.truncate(0)
+            w.motor.clip=WideClip{b:1280,d:832}
+            aidstop_wide_pair(mut taps,w,line,e,false)
+            assert taps.len()==0
+        }
+        v.phase=e.clear
+        aidstop_wide_pair(mut taps,v,line,e,false)
+        assert taps.len()==0
+    }
+    for c in out {assert c==0}
+}

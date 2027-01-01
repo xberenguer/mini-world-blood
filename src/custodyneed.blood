@@ -1,0 +1,71 @@
+namespace projector
+
+// An invitation alone does not create demand. A driver with no regular
+// household car participates in the ordinary shared-car choice. A driver
+// with a car uses it by default. Occasional swaps depend on the two
+// vehicles and this specific departure. These are scenario assumptions,
+// never measured ownership, cargo or survey percentages.
+@derive(Copy,Eq)
+enum CustodyNeed {None,Pool,Capacity,Preference}
+
+priv fn custody_request_need(v:CountyVehicle,usual:CountyVehicle,p:CustodyPerson,
+        t:CustodyTraits,begin:i64)->CustodyNeed {
+    if !p.eligible || p.person<=0 || p.person==v.person || v.key<=0 ||
+            v.work!=.Household || v.road!=0 || v.holder<=0 || p.household!=v.holder ||
+            p.city!=CUSTODY_CLARK || t.person!=p.person ||
+            begin<MOTOR_HISTORY_FIRST || begin>MOTOR_HISTORY_LAST {return .None}
+    if usual.key==0 {return .Pool}
+    if usual.key==v.key || usual.person!=p.person || usual.holder!=v.holder ||
+            usual.road!=0 || usual.work!=.Household {return .None}
+    // One draw per departure. Store the choice across both travel legs
+    // and the parking spell. A vehicle's paint never affects the choice.
+    let seed=(begin/1000)^(v.key.to_i64()*1709)^(p.person.to_i64()*3989)
+    let draw=auto_seed(seed,8179)%1000
+    if v.category==.TruckVanBus && usual.category==.AutoRV && draw<70+t.planning/14 {
+        return .Capacity
+    }
+    if draw<8+(t.sharing+t.social)/64 {return .Preference}
+    .None
+}
+
+priv fn custody_need(r:CountyRegister,v:CountyVehicle,p:CustodyPerson,begin:i64)->CustodyNeed {
+    let h=household_owner(p.person)
+    let slot=p.person-h.id-1
+    if !county_enrolled(r) || h.id!=v.holder || !household_can_drive(h,slot) {return .None}
+    let car=county_car_key(h,slot)
+    let usual=if car>0 {county_by_key(r,car)} else {CountyVehicle{}}
+    if car>0 && usual.key==0 {return .None}
+    custody_request_need(v,usual,p,custody_traits(p),begin)
+}
+
+fn custody_need_name(n:CustodyNeed)->str {
+    if n==.Pool {"shared household vehicle"}
+    else if n==.Capacity {"different vehicle capacity"}
+    else if n==.Preference {"occasional vehicle preference"}
+    else {"no automatic request"}
+}
+
+test "Permission and a reason to borrow are separate and stable over a departure" {
+    let car=CountyVehicle{key:12,person:21,holder:9,work:.Household,category:.TruckVanBus}
+    let own=CountyVehicle{key:13,person:22,holder:9,work:.Household,category:.AutoRV}
+    let p=CustodyPerson{city:CUSTODY_CLARK,person:22,household:9,eligible:true}
+    let t=custody_traits(p)
+    let start=1800086400000i64
+    assert custody_request_need(car,CountyVehicle{},p,t,start)==.Pool
+    let swaps=0i32
+    for j in 0i64..200 {
+        let ms=start+86400000*j
+        let a=custody_request_need(car,own,p,t,ms)
+        assert a==custody_request_need(car,own,p,t,ms)
+        if a==.Capacity {swaps+=1}
+        else {assert a==.None}
+        assert custody_request_need(own,car,p,t,ms)==.None
+    }
+    assert swaps>0 && swaps<60
+    let other=p
+    other.household=7
+    assert custody_request_need(car,CountyVehicle{},other,t,start)==.None
+    other=p
+    other.eligible=false
+    assert custody_request_need(car,CountyVehicle{},other,t,start)==.None
+}

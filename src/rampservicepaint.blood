@@ -6,10 +6,11 @@ namespace projector
 const RAMP_REAR:f64=8.5344
 const RAMP_BOX:f64=3.5306
 const RAMP_TOP:f64=2.2352
+const RAMP_WIDTH:f64=2.54
 
 @derive(Copy)
 struct RampFace {
-    foot:MapPin=MapPin{},axis:MapPin=MapPin{},up:MapPin=MapPin{}
+    foot:MapPin=MapPin{},axis:MapPin=MapPin{},across:MapPin=MapPin{},up:MapPin=MapPin{}
 }
 
 @inline
@@ -44,14 +45,128 @@ priv fn ramp_shadow(power:i32,sun:AircraftSun,roof:f64)->i32 {
     (0.30*power.to_f64()*sun.power*confidence).to_i32()
 }
 
+// Integral of clamp(t,0,1). The difference at the ends of a sloping
+// edge gives the exact covered fraction, even inside one source sample.
+@inline
+priv fn ramp_integral(t:f64)->f64 {
+    if t<=0.0 {0.0f64} else if t>=1.0 {t-0.5} else {0.5*t*t}
+}
+
+priv fn ramp_under(a:MapPin,b:MapPin,x:f64,bottom:f64)->f64 {
+    let lo=std.f64.max(x-0.5,a.x)
+    let hi=std.f64.min(x+0.5,b.x)
+    if hi<=lo {return 0.0}
+    let slope=(b.y-a.y)/(b.x-a.x)
+    let u=bottom-a.y-(lo-a.x)*slope
+    let v=bottom-a.y-(hi-a.x)*slope
+    if u<=0.0 && v<=0.0 {return 0.0}
+    if u>=1.0 && v>=1.0 {return hi-lo}
+    if std.f64.abs(v-u)<0.000001 {return (hi-lo)*std.f64.clamp(0.5*(u+v),0.0,1.0)}
+    (hi-lo)*(ramp_integral(v)-ramp_integral(u))/(v-u)
+}
+
+// Clockwise on the screen. The edges going right trace the far lip,
+// the edges going left trace the near lip and its vertical side below.
+priv fn ramp_lid(f:RampFace,roof:f64)->[MapPin;5] {
+    let a=ramp_point(f,RAMP_BOX,roof)
+    let b=ramp_point(f,RAMP_REAR,roof)
+    let x=f.across.x*RAMP_WIDTH*0.5
+    let y=f.across.y*RAMP_WIDTH*0.5
+    let p=MapPin{x:a.x-x,y:a.y-y}
+    [p,MapPin{x:a.x+x,y:a.y+y},MapPin{x:b.x+x,y:b.y+y},MapPin{x:b.x-x,y:b.y-y},p]
+}
+
+// Areas of roof, upright panel and moving lower rail. Integrate the
+// side only down from the visible lip. Never stack two opaque stripes
+// over the same fraction of pavement as the box rises.
+priv fn ramp_areas(ring:[MapPin],drop:f64,x:f64,y:f64)->(f64,f64,f64) {
+    let far=0.0f64
+    let near=0.0f64
+    let rail=0.0f64
+    let deck=0.0f64
+    for i in 0u64..4 {
+        let a=ring[i]
+        let b=ring[i+1]
+        if b.x>a.x {
+            far+=ramp_under(a,b,x,y+0.5)
+        } else if b.x<a.x {
+            near+=ramp_under(b,a,x,y+0.5)
+            rail+=ramp_under(b,a,x,y+0.5-drop*0.86)
+            deck+=ramp_under(b,a,x,y+0.5-drop)
+        }
+    }
+    (std.f64.max(0.0,far-near),std.f64.max(0.0,near-rail),std.f64.max(0.0,rail-deck))
+}
+
+priv fn ramp_box_paint(mut out:[u32],depth:[u16],f:RampFace,roof:f64,power:i32,
+        lid:u32,side:u32,frame:u32,retain:f64) {
+    let ring=ramp_lid(f,roof)
+    let drop= -f.up.y*RAMP_TOP
+    let left=ring[0].x
+    let right=left
+    let top=ring[0].y
+    let bottom=top
+    for p in ring[1..4] {
+        left=std.f64.min(left,p.x)
+        right=std.f64.max(right,p.x)
+        top=std.f64.min(top,p.y)
+        bottom=std.f64.max(bottom,p.y)
+    }
+    let x0=std.num.max(0,std.f64.floor(left+0.5).to_i32())
+    let x1=std.num.min(1280,std.f64.ceil(right+0.5).to_i32())
+    let y0=std.num.max(0,std.f64.floor(top+0.5).to_i32())
+    let y1=std.num.min(832,std.f64.ceil(bottom+drop+0.5).to_i32())
+    if x0>=x1 || y0>=y1 {return}
+    let p=power.to_f64()
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let k=(1280*y+x).to_u64()
+            if depth.len()>0 && depth[k]!=0 {continue}
+            let (a,b,c)=ramp_areas(ring,drop,x.to_f64(),y.to_f64())
+            let body=std.f64.min(1.0,b+c)
+            let all=(p*std.f64.min(1.0,body+retain*a)+0.5).to_u64()
+            if all==0 {continue}
+            let wall=(p*body+0.5).to_u64()
+            let rail=(p*std.f64.min(body,c)+0.5).to_u64()
+            let sum=wide(out[k])*(256-all)+wide(lid)*(all-wall)+wide(side)*(wall-rail)+wide(frame)*rail
+            out[k]=packed_tone(sum+0x8000800080u64,1)
+        }
+    }
+}
+
+priv fn ramp_power(lift:RampLift,day:u32)->i32 {lift.power*(160+day.to_i32()*3/8)/256}
+
+priv fn ramp_roof_colour(day:u32)->u32 {twilight(0xdadad1,0x555b66,day)}
+
+// The visible end and side face the camera. Weight their diffuse light
+// by projected width and never go brighter than the existing lid paint.
+priv fn ramp_face_light(edge:MapPin,cast:MapPin)->f64 {
+    let normal=gate_metres(edge,MapPin{})
+    let dot=normal.x*cast.x+normal.y*cast.y
+    std.f64.max(0.0,if edge.y>0.0 { -dot} else {dot})
+}
+
+priv fn ramp_panel(f:RampFace,v:LaView,sun:AircraftSun,day:u32)->u32 {
+    let shade=twilight(0x8d9393,0x373c49,day)
+    if sun.power<=0.0 || day==0 {return shade}
+    let cast=gate_metres(MapPin{x:sun.x,y:sun.y},MapPin{})
+    let end=RAMP_WIDTH*std.f64.abs(f.across.x)
+    let side=(RAMP_REAR-RAMP_BOX)*std.f64.abs(f.axis.x)
+    let norm=(end+side)*v.zoom*v.zoom*std.f64.sqrt(1.0+sun.reach*sun.reach)
+    if norm<=0.000001 {return shade}
+    let dot=end*ramp_face_light(f.axis,cast)+side*ramp_face_light(f.across,cast)
+    let light=std.f64.clamp(sun.power*dot/norm,0.0,1.0)
+    twilight(ramp_roof_colour(day),shade,(light*256.0+0.5).to_u32())
+}
+
 priv fn ramp_vehicle(mut out:[u32],depth:[u16],v:LaView,f:RampFace,
-        lift:RampLift,day:u32,sun:AircraftSun) {
-    let power=lift.power*(160+day.to_i32()*3/8)/256
+        lift:RampLift,day:u32,sun:AircraftSun,retain:f64) {
+    let power=ramp_power(lift,day)
     let along=std.f64.max(std.f64.abs(f.axis.x),std.f64.abs(f.axis.y))
     if power<=0 || along<0.0001 {return}
     // Area of the horizontal projection per square metre divided by
     // the long-axis sample rate. The box stays 100 inches across.
-    let w=2.54*0.104025234*v.zoom*v.zoom/along
+    let w=RAMP_WIDTH*0.104025234*v.zoom*v.zoom/along
     let h=lift.deck
     let roof=h+RAMP_TOP
     let platform=std.f64.max(2.48,h)
@@ -65,8 +180,8 @@ priv fn ramp_vehicle(mut out:[u32],depth:[u16],v:LaView,f:RampFace,
     // Only moving vehicle surfaces below. No baked contact shade,
     // second pass over the aircraft, navigation light or luminous trim.
     let frame=twilight(0x464950,0x292b35,day)
-    let side=twilight(0x8d9393,0x373c49,day)
-    let lid=twilight(0xdadad1,0x555b66,day)
+    let side=ramp_panel(f,v,sun,day)
+    let lid=ramp_roof_colour(day)
     ramp_band(mut out,depth,v,f,0.30,0.62,8.26,0.62,w*0.78,frame,power)
     if h>RAMP_DECK {
         let arm=(power.to_f64()*0.67*(h-RAMP_DECK)/(RAMP_SILL-RAMP_DECK)).to_i32()
@@ -76,21 +191,49 @@ priv fn ramp_vehicle(mut out:[u32],depth:[u16],v:LaView,f:RampFace,
     ramp_band(mut out,depth,v,f,0.26,1.82,2.68,1.82,w*0.88,twilight(0x606f78,0x303541,day),power)
     ramp_band(mut out,depth,v,f, -lift.lip,platform,RAMP_BOX,platform,w*0.81,
         twilight(0xbebcac,0x50515a,day),power)
-    ramp_band(mut out,depth,v,f,RAMP_BOX,h+0.42,RAMP_REAR,h+0.42,w,side,power)
-    ramp_band(mut out,depth,v,f,RAMP_BOX,roof,RAMP_REAR,roof,w,lid,power)
+    ramp_box_paint(mut out,depth,f,roof,power,lid,side,frame,retain)
 }
 
-priv fn ramp_las_service(mut out:[u32],mut marks:[u64],i:u64,g:GateStand,
+// LAS can carry two fractional roof samples through the existing held
+// frame and final glyph fit. Return the remaining coarse roof fraction.
+// The fitted A320 shadow and body still go down after service details.
+priv fn ramp_las_lid(mut tips:TurnTips,f:RampFace,g:GateStand,at:MapPin,
+        lift:RampLift,day:u32)->f64 {
+    let power=ramp_power(lift,day)
+    if power<=1 || tips.used+2>tips.tip.len() {return 1.0}
+    let area=4.0*(RAMP_REAR-RAMP_BOX)*RAMP_WIDTH*
+        std.f64.abs(f.axis.x*f.across.y-f.axis.y*f.across.x)
+    if area<2.0 {return 1.0}
+    let moved=0i32
+    for u in [0.25f64,0.75] {
+        let p=ramp_point(f,RAMP_BOX+u*(RAMP_REAR-RAMP_BOX),lift.deck+RAMP_TOP)
+        let en=gate_metres(p,at)
+        let a=(en.x*g.east+en.y*g.north)*32.0/37.57
+        let t=std.f64.abs(en.x*g.north-en.y*g.east)*28.0/35.80
+        let shape=air_outline(a,t)
+        let clear=roof_curve((-shape.edge-0.65)/0.90)
+        let ink=(power.to_f64()*0.80*clear+0.5).to_i32()
+        let prior=tips.used
+        turn_tip(mut tips,p.x,p.y,ramp_roof_colour(day),ink)
+        if tips.used>prior {moved+=ink}
+    }
+    1.0-moved.to_f64()/(power.to_f64()*area)
+}
+
+priv fn ramp_las_service(mut out:[u32],mut marks:[u64],mut tips:TurnTips,i:u64,g:GateStand,
         at:MapPin,v:GateVisit,push:i64,day:i32,sun:AircraftSun) {
     let lift=ramp_lift(v,push)
     if lift.power<=0 || !ramp_las_fit(i,g,v) {return}
     let foot=turn_gate_project(at,g,MapPin{x:RAMP_4R,y:lift.front})
-    let f=RampFace{foot:foot,axis:gate_pixels(g.north,-g.east),up:MapPin{y: -0.275}}
+    let f=RampFace{foot:foot,axis:gate_pixels(g.north,-g.east),
+        across:gate_pixels(g.east,g.north),up:MapPin{y: -0.275}}
     // Half a truck each way plus at most 15 m of direct cast, with
     // a sample of brush support. Mark old and new work via the host.
     let mid=ramp_point(f,0.5*RAMP_REAR,0.0)
     region_mark(mut marks,mid.x.to_i32(),mid.y.to_i32(),9)
-    ramp_vehicle(mut out,[],LaView{},f,lift,std.num.clamp(day,0,256).to_u32(),sun)
+    let light=std.num.clamp(day,0,256).to_u32()
+    let retain=ramp_las_lid(mut tips,f,g,at,lift,light)
+    ramp_vehicle(mut out,[],LaView{},f,lift,light,sun,retain)
 }
 
 priv fn ramp_lax_service(mut out:[u32],depth:[u16],v:LaView,q:LaxAtGate,
@@ -103,9 +246,10 @@ priv fn ramp_lax_service(mut out:[u32],depth:[u16],v:LaView,q:LaxAtGate,
     let en=turn_axis(MapPin{x:RAMP_4R,y:lift.front},p.de,p.dn)
     let foot=la_xy(v,p.e+en.x,p.n+en.y,0.0)
     let axis=gate_pixels(p.dn*v.zoom,-p.de*v.zoom)
-    let f=RampFace{foot:foot,axis:axis,up:MapPin{y: -0.2725*v.zoom}}
+    let f=RampFace{foot:foot,axis:axis,across:gate_pixels(p.de*v.zoom,p.dn*v.zoom),
+        up:MapPin{y: -0.2725*v.zoom}}
     let shade=gate_pixels(shift.x*v.zoom,shift.y*v.zoom)
     let sun=AircraftSun{x:shade.x,y:shade.y,reach:std.f64.sqrt(gate_sq(shift)),
         power:cast.to_f64()/256.0}
-    ramp_vehicle(mut out,depth,v,f,lift,day,sun)
+    ramp_vehicle(mut out,depth,v,f,lift,day,sun,1.0)
 }
