@@ -282,3 +282,49 @@ class ParkingTests(unittest.TestCase):
         self.assertEqual(near.tolist(), [5.0, 0.0, 5.0])
         self.assertEqual(bay.tolist(), [True, False, True])
         self.assertEqual(stripe.tolist(), [True, False, True])
+
+
+class TerminalTests(unittest.TestCase):
+    def test_keep_gate_bridges_and_round_end_edges(self):
+        import shapely as sh
+
+        from .terminalgates import ORIGIN, _surface
+
+        east, north = ORIGIN
+        surface = _surface(
+            sh.box(east, north, east + 8, north + 8), 42, (248, 247, 240)
+        )
+        _, owner, values, signed = surface(
+            np.array([2, 2, 2, 2, 2, 2, 10]),
+            np.full(7, 2),
+            np.array([42, 42, 42, 42, 42, 43, 42]),
+            np.full(7, 9),
+            np.array([0, 0, 11, 2, 3, 0, 0]),
+            np.array([65, 15, 65, 65, 65, 65, 65]),
+        )
+        self.assertTrue(signed)
+        self.assertEqual(owner.tolist(), [1, 1, 2, 3, 0, 0, 0])
+        self.assertTrue((values[0] > values[1]).all())
+        self.assertEqual(values[2].tolist(), [133, 134, 133])
+        self.assertEqual(values[3].tolist(), [130, 132, 134])
+
+    def test_terminal_three_uses_its_own_high_deck(self):
+        import shapely as sh
+
+        from .terminalgates import ORIGIN, _surface
+
+        east, north = ORIGIN
+        surface = _surface(
+            sh.box(east, north, east + 8, north + 8), 44, (246, 245, 235)
+        )
+        _, owner, values, _ = surface(
+            np.full(4, 2),
+            np.full(4, 2),
+            np.full(4, 44),
+            np.array([11, 12, 12, 12]),
+            np.array([0, 0, 11, 14]),
+            np.full(4, 64),
+        )
+        self.assertEqual(owner.tolist(), [1, 1, 2, 0])
+        self.assertTrue((values[0] > values[1]).all())
+        self.assertEqual(values[2].tolist(), [134, 134, 130])

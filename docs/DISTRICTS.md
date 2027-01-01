@@ -139,6 +139,22 @@ priority. Short links and aisle ends remain open. Stall spacing, paint and
 pavement tones are display estimates. This layer adds no parked vehicles,
 lamps or fixed shadows. The construction pad south of Town Square is excluded.
 
+## Gates A through C and both terminal buildings
+
+At A (3072, 753), B (3276, 808) and C (3566, 727), follow each pale gate
+roof to its round end. At Terminal 1 (3230, 701) watch the junction with
+the two garage roofs. At Terminal 3 (3854, 188) look along the white and
+blue strips. Recheck D (4080, 404) for spill across its six curved sections.
+
+Pass the same registered south district survey as for airfront under
+terminalgates. OpenStreetMap outlines and roof families restrict each
+finish to its own footprint. RGB medians use the May 16, 2024 USDA NAIP
+126219 panels at 60 cm, two metres inside the outlines. Retain the native
+steps and roof grain, ease the colour in at parapets and preserve all
+existing overrides. Edge strength and the fraction of the colour adjustment
+are display estimates. The survey brightness is not a lighting measurement.
+No extra heights, baked shadows or night lights are added.
+
 ## Rebuilding a private survey
 
 Use a previously verified city and rim pair, the matching original terrain and an independent output directory. The [builder](../tools/terrain/premises/blocks.py) lists the survey stages in paint order. Each stage reads its named directory under the local input root. The district, valley, plaza, Prologis, Losee, southwest and Jones stages share the registered district archive. The two Centennial stages share their plan folder. The [input digests](../tools/terrain/premises/districts.txt) identify the precise observations without distributing the inputs.

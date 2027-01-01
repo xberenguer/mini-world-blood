@@ -374,6 +374,14 @@ Review at fields 128 and 224 in daylight, dusk and darkness. Compare LA
 frames with the previous build to catch spillover. LA still needs its own
 lot boundaries, covered parking checks and planting survey before adoption.
 
+### Harry Reid terminal roofs
+
+Check six airport cameras at fields 128 and 224, with identical daylight,
+dusk and night clocks. Inspect the round gate ends, walkways, service
+bridges and marked metal sections. Night frames must match the prior build.
+Recheck the nine LA views. LAX has different building footprints and roof
+finishes and needs local registration before applying any similar change.
+
 ## Release record
 
 ### Reported views to retain

@@ -62,6 +62,7 @@ SECTIONS = (
     "westparks",
     "ballfields",
     "parkingrows",
+    "terminalgates",
 )
 
 
