@@ -4,6 +4,8 @@
 
 Compare the Strip at night with the [Los Angeles skyline](la/README.md).
 
+**North Strip and central view · 31 December 2026** — [Skyline, lots and supported roof colors](NORTHSKY.md), [habitat movement](HABITAT.md) and [LED masks](STRIP-LIGHTS.md). These are Las Vegas sites. Keep the depth, shade, material confidence, motion and final 5 × 7 readability checks for LA and later regions. LA needs its own roof registration and sign inventory. No Vegas plates, animals or branded programs are assigned to LA.
+
 **Review snapshot · 29 December 2026 · Ohio `38ab911`**
 
 The reference target is the **Linux wallpaper at 1×**. The baseline covers source and pinned survey data. The checks below still need a release build, real playback and timings. Record macOS and browser results separately.

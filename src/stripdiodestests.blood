@@ -1,0 +1,111 @@
+namespace projector
+
+// Independent inclusive row runs for the seven existing backlit openings.
+// In particular (948,586) and (949,586) are a gap, not part of the bend.
+test "Strip diodes match the traced faces exactly and keep the Horseshoe cap steady" {
+    let runs=[
+        491i32,835,835, 492,832,835, 493,830,835, 494,830,835, 495,830,835,
+        496,830,835, 497,830,835, 498,830,835, 499,830,835, 500,830,834, 501,830,831,
+        583,943,949, 584,943,951, 585,943,952, 586,943,947, 586,950,952, 587,952,952,
+        588,953,953, 589,953,954, 590,953,957, 591,953,960, 592,954,961, 593,955,962,
+        594,958,962, 595,961,963, 596,962,963, 597,963,963, 598,963,963,
+        591,968,968, 592,966,968, 593,965,968, 594,965,968, 595,965,968,
+        596,965,968, 597,965,967, 598,965,965,
+        604,973,980, 605,973,982, 606,973,982, 607,973,982, 608,981,982,
+        613,994,994, 614,994,995, 615,994,998, 616,994,1021, 617,995,1021,
+        618,996,1021, 619,999,1021, 620,1002,1021,
+        627,986,986, 628,985,986, 629,983,986, 630,982,986, 631,982,986,
+        632,982,986, 633,982,986, 634,982,986, 635,982,986, 636,982,986,
+        637,982,986, 638,982,986, 639,982,986, 640,982,985, 641,982,984, 642,982,982,
+        616,958,958, 617,956,958, 618,956,958, 619,956,958, 620,956,958, 621,956,957]
+    let mask=Vec.filled(1280*832,0u8)
+    let count=0i32
+    for j in 0u64..runs.len()/3 {
+        let y=runs[j*3]
+        for x in runs[j*3+1]..=runs[j*3+2] {
+            if x<=835 {assert road_cover(x,y)}
+            assert !show_water(x,y)
+            let i=(1280*y+x).to_u64()
+            assert mask[i]==0
+            mask[i]=1
+            count+=1
+        }
+    }
+    assert count==409
+    let out=Vec.filled(1280*832,0u32)
+    strip_diodes(mut out[..1280*832-1],0,VegasTime{})
+    for c in out {assert c==0}
+    let crown=[493i32,493,492,492,492,491]
+    for light in [0i32,128,256] {
+        for phase in [-1i64,0,17452,1798790400000] {
+            strip_diodes(mut out,phase,VegasTime{daylight:light})
+            for j in 0u64..6 {
+                let at=(1280*crown[j]+830).to_u64()+j
+                assert out[at]==twilight(0xbeb5a8,0xd9cdb8,light.to_u32())
+            }
+            for i in 0u64..out.len() {
+                assert (out[i]!=0)==(mask[i]!=0)
+                out[i]=0
+            }
+        }
+    }
+}
+
+priv fn diode_test_frame(mut out:[u32],box:MapBox,phase:i64) {
+    for y in box.top..box.bottom {for x in box.left..box.right {
+        out[(1280*y+x).to_u64()]=0x1a1b21
+    }}
+    strip_diodes(mut out,phase,VegasTime{daylight:0})
+}
+
+test "Strip diodes move within each spot, change brands, rewind and dissolve without a cut" {
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(a.len(),0u32)
+    // Left, top, right exclusive, bottom exclusive, spot ms, offset ms, moving samples.
+    for r in [[830i32,491,836,502,15000,1900,48],[943,583,964,599,13200,16300,79],
+            [965,591,969,599,11600,2800,24],[973,604,983,609,12500,29000,40],
+            [994,613,1022,621,14800,6200,132],[982,627,987,643,14500,20100,65],
+            [956,616,959,622,10800,24100,15]] {
+        let box=MapBox{left:r[0],top:r[1],right:r[2],bottom:r[3]}
+        let span=r[4].to_i64()
+        for spot in 0i64..3 {
+            let start=spot*span-r[5].to_i64()
+            let sample=start+span/5
+            diode_test_frame(mut a,box,sample)
+            for other in [sample+span/5,sample+span,sample-3*span] {
+                diode_test_frame(mut b,box,other)
+                let changed=0i32
+                for y in box.top..box.bottom {for x in box.left..box.right {
+                    let i=(1280*y+x).to_u64()
+                    if a[i]!=b[i] {changed+=1}
+                }}
+                if other<sample {assert changed==0} else {assert changed*3>=2*r[6]}
+            }
+            for edge in [start,start+1400] {
+                diode_test_frame(mut a,box,edge-17)
+                diode_test_frame(mut b,box,edge)
+                for y in box.top..box.bottom {for x in box.left..box.right {
+                    let i=(1280*y+x).to_u64()
+                    for s in [0u32,8,16] {
+                        let d=((a[i]>>s)&255).to_i32()-((b[i]>>s)&255).to_i32()
+                        assert std.i32.abs(d)<=12
+                    }
+                }}
+            }
+        }
+    }
+}
+
+test "Strip diodes survive the printable grid and a held frame is clean" {
+    let a=Vec.filled(1280*832,0x1a1b21u32)
+    let b=Vec.filled(a.len(),0x1a1b21u32)
+    let prev=Vec.filled(512*238,0u64)
+    let pixels=Vec.filled(2560*1664,0u32)
+    strip_diodes(mut a,0,VegasTime{daylight:128})
+    strip_diodes(mut b,12000,VegasTime{daylight:128})
+    let _=convert(mut pixels,a,mut prev)
+    let changed=convert(mut pixels,b,mut prev)
+    assert changed>=65 && changed<=91
+    assert convert(mut pixels,b,mut prev)==0
+    assert convert(mut pixels,a,mut prev)==changed
+}
