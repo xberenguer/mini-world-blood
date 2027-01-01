@@ -1,7 +1,8 @@
 """Stage a verified public edition and numerical layers for a full-screen capture.
 
 Accept only the registered public Strip release and matching public map files.
-Never copy a directory, desktop state, observation or local media pack. The renderer runs in an empty temporary folder and checks registration
+Never copy a directory, desktop state, observation or local media pack. The renderer runs in an empty temporary
+folder and checks registration
 again. The neutral map pins match canopy.py. Include the matching neutral canopy survey.
 """
 
@@ -41,8 +42,30 @@ LAYERS = {
 }
 
 
-def stage(source):
-    for name, (size, checksum) in LAYERS.items():
+REGIONAL = {
+    "C-ridge.bin": (1481766, "470784f57261b9a29a24323c8ac4d66104911ed0e129d53a224b8bb83a91d2b4"),
+    "H-ridge.bin": (3943206, "ea4cc8ea29d6eb822965f19fdad04ba01369b486a36a8fd4d8710db337a6fb19"),
+    "basin.bin": (401313492, "a29d891b7703517cfb97a8b04c539471fc9b982d91368861aca02df17a2c26b1"),
+    "boulder.bin": (60348, "ddfa9d11745012039580b98f6b60a299246e7176597a32b2ab193a79b40a0563"),
+    "lots.bin": (9160756, "77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef"),
+    "mead-colour.bin": (16592384, "7d936194bb94e1a249a7debfdd9ed1216a6d0dedbfc72bf155b021c6ae750ff6"),
+    "mead.bin": (461204, "393fac41fc05cbfced596f9bd535c022be172f9650e788ef68366fa284f0b9de"),
+    "mountain-details.bin": (23180, "f87797b44e6cfedf0f73fb472ea114b23e31ba94f157a3e767196ffdf370db20"),
+    "mountain-infill.bin": (536028, "b60b37a0d99c10368983c01e4e17bf82f52b7ced43c56bb47927dbc52aa1bb2e"),
+    "mountain-lamps.bin": (31704, "19cbe4cf43e3401464c3e74d974788fd2943f73dfecbba51c102d974b6d00b88"),
+    "mountain-roads.bin": (2149888, "3cdbf2b86f988a9e30b528a4347b888cd71f42b2cfd50ff228a46a1288ab0a13"),
+    "mountain-roofs.bin": (600733, "5b6dca9cb5c23d0ff99592dd7fdc901d65bc0a861ad191d6e121e21660b3ee65"),
+    "mountain-streets.bin": (2567228, "c2b1a870b511854a6db22d2f5992c605574e41a2e5a7f30263f375bd64fe8b1f"),
+    "mountain-traffic.bin": (10646156, "bad85f46c30b1cdb1744694df1aff9b9a09f38477a6394017e10e279f3c9c004"),
+    "ridge.bin": (352548900, "c6b17916630d5b31a7addf90ad0c2bd529ff23842efa2ee7bb0019f29c8712f2"),
+    "season.bin": (4149144, "0a6172df74983a69ff90f17c754d03903e6d4cb19c19f2f4e1f0433745dce321"),
+    "valley-flow.bin": (45908608, "ffe62eccc8fc619d46d635f2805c8d318a47ce81301da8e1f1bcb35f6151cacf"),
+}
+
+
+def stage(source, regional=False):
+    layers = LAYERS | REGIONAL if regional else LAYERS
+    for name, (size, checksum) in layers.items():
         path = source / name
         if not stat.S_ISREG(path.lstat().st_mode):
             raise ValueError(f"Expected a regular file for {name}")
@@ -51,12 +74,18 @@ def stage(source):
             attrs = os.fstat(reader.fileno())
             if not stat.S_ISREG(attrs.st_mode) or attrs.st_size != size:
                 raise ValueError(f"Incorrect size or type for {name}")
-            raw = reader.read(size + 1)
-        if len(raw) != size or hashlib.sha256(raw).hexdigest() != checksum:
-            raise ValueError(f"Unrecognized {name}")
-        with open(name, "xb") as target:
-            target.write(raw)
+            digest = hashlib.sha256()
+            copied = 0
+            with open(name, "xb") as target:
+                while chunk := reader.read(1 << 20):
+                    copied += len(chunk)
+                    if copied > size:
+                        raise ValueError(f"Excess data in {name}")
+                    target.write(chunk)
+                    digest.update(chunk)
+            if copied != size or digest.hexdigest() != checksum:
+                raise ValueError(f"Unrecognized {name}")
 
 
 if __name__ == "__main__":
-    stage(Path(sys.argv[1]))
+    stage(Path(sys.argv[1]), sys.argv[2:] == ['--regional'])
