@@ -17,3 +17,20 @@ showed no visible change there. Distant lighting, the detailed hotel profile and
 a recent facade survey remain open. The unconfirmed commercial outline east
 of Iris is still open ground. No new building or surface was inferred from a
 land-use tag. Keep each city's enrollment tied to local evidence.
+
+## Silverton and Green Valley Ranch
+
+The Berkley beside Silverton (way 1036290086) has 17 well-supported upper
+samples between 47.71 and 47.83 m. The existing solar grid represented that
+section as about 18 m tall. Eight complete solar tiles now cast from the
+higher edge, with two weighted distant sources. The main Silverton building
+keeps its own geometry. Check pan (4154, 3770) at fields 128 and 224 on
+January 1, 2027 at 3 PM Pacific and again after dark.
+
+At Green Valley Ranch (way 341326766), the east hotel has four small
+unambiguous groups on upper roof patches 53 and 61. All 16 samples fall
+between 30.18 and 31.99 m. Use the lower common height code in the
+existing sun sweep. The remaining mixed edges stay as supplied. Check
+pan (9960, 1390) on December 21, 2026 at 2 PM and 3 PM Pacific.
+The near afternoon effect lasts only a few glyphs. The 10 AM, night
+and field 224 controls showed no change. No artificial light is added.

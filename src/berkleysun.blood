@@ -1,0 +1,64 @@
+namespace projector
+
+// The Berkley, OSM w1036290086, independent of the Silverton hotel.
+// Clark B22 patch 52. Seventeen clean centres, 47.71 to 47.83 m above
+// grade. Keep only this roof section. SUN1 uses a maximum per tile,
+// while the wide projection counts only the supported native samples.
+const BERKLEY_RUNS:[(i32,i32,i32);8]=[
+    (2715,2317,2318),(2716,2316,2317),(2717,2316,2317),(2718,2314,2315),
+    (2719,2314,2316),(2720,2314,2315),(2721,2313,2315),(2722,2314,2314)
+]
+
+priv fn berkley_inset()->NorthInset {
+    NorthInset{x:2715-NORTH_LEFT,y:2313-NORTH_TOP,cols:8,rows:6,rise:26,
+        plate:0x74a4f5fb,taps:0x312b03bf}
+}
+
+// Called on the validated grid, with or without its sparse repair tail.
+// Bind the valley edition and all 16 local pairs including the gaps.
+priv fn berkley_registered(raw:[u8])->bool {
+    let s=berkley_inset()
+    if SOLAR_W!=2880 || s.x!=3582 || s.y!=3977 || !solar_grid_matches(raw,1798320081) ||
+            std.bytes.load_u32_le(raw,16)!=s.plate {return false}
+    let taps=[0u8;32]
+    for j in 0u64..4 {
+        let at=32+2*((1988+j)*2880+1791)
+        for i in 0u64..8 {taps[8*j+i]=raw[at+i]}
+    }
+    std.hash.crc32c(taps[..32])==s.taps
+}
+
+test "Berkley rejects changed valley or receiver and preserves roof gaps" {
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    std.bytes.store_u32_le_slice(mut raw,0,0x314e5553)
+    std.bytes.store_u32_le_slice(mut raw,4,1798320081)
+    std.bytes.store_u32_le_slice(mut raw,16,0x74a4f5fb)
+    let base=32u64+2*(1988*2880+1791)
+    for j in 0u64..4 {
+        for i in 0u64..4 {raw[base+5760*j+2*i]=10}
+    }
+    let last=base+3*5760+6
+    raw[last-1]=12
+    raw[last]=0
+    raw[last+1]=15
+    assert berkley_registered(raw) && !berkley_registered(raw[..32])
+    raw[16]^=1
+    assert !berkley_registered(raw)
+    raw[16]^=1
+    raw[base+7]=1
+    assert !berkley_registered(raw)
+    let s=berkley_inset()
+    let mask=north_inset_tiles(s,BERKLEY_RUNS)
+    assert mask==0x17e8
+    let rays=[0i32;4]
+    rays[2]=8000
+    north_inset_line(mut rays,s,mask,false,1989,1791,1795,-1791,256,256)
+    assert rays[0]==0 && rays[1]==6912 && rays[2]==8000 && rays[3]==6912
+    let row=[0i32;4]
+    north_inset_line(mut row,s,mask,true,1794,1988,1992,-1988,256,256)
+    assert row[0]==6912 && row[1]==6912 && row[2]==0 && row[3]==0
+    let w=WideSun{}
+    north_inset_wide(mut w,s,BERKLEY_RUNS)
+    assert w.peak==26 && w.towers.len()==2
+    assert ((w.towers[0]>>21)&7)==1 && ((w.towers[1]>>21)&7)==3
+}
