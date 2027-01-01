@@ -12,7 +12,7 @@ import shapely as sh
 from scipy import ndimage as nd
 from shapely.affinity import rotate
 
-from . import davis, grounds, recent, roofs
+from . import boulevard, davis, grounds, recent, roofs
 from .grid import APPROACH, BAY, SILVER, Grid, window, world
 
 PANELS = (BAY, SILVER)
@@ -22,7 +22,7 @@ REMOVED = 1001239355
 
 
 def assign(ways, stats):
-    used = {r["key"] for r in stats}
+    used = {r["key"] for r in stats} | boulevard.EXCLUDE
     decisions = {n: {} for n in APPROACH}
     regions = {n: window(spec).buffer(-2.4) for n, spec in APPROACH.items()}
     for k, (tags, p) in ways.items():
@@ -120,7 +120,11 @@ def clear(grid, out, roads):
     exposed = was.copy()
     for offset in range(1, 6):
         exposed[:-offset] |= was[offset:]
+    # Tag the former footprint separately from its projected face. A
+    # coarse SUN1 cell can also touch a drive or the smaller roof south
+    # of the bend. Only this footprint retires the old five-tap peak.
     out[exposed & ~roads] = [grounds.SLAB, 0, 2, 255]
+    out[was & ~roads] = [grounds.SLAB, 0, 2, 254]
 
 
 def ground(grid, out, field, roads, parking, aisles, buildings):
@@ -178,6 +182,7 @@ def extend(root: Path, ways, bay, silver, stats, observations):
         ground(grid, out, field, roads | airport, parking, aisles, buildings)
         mask = roof[..., 1] != 0
         out[mask] = roof[mask]
+        boulevard.extend(grid, out, field, roads | airport)
         for region, tile in zip(PANELS, (bay, silver)):
             emit(grid, out, region, tile)
         print(name, np.count_nonzero(out[..., 0]), "approach samples", flush=True)

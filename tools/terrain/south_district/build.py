@@ -94,10 +94,13 @@ def survey(root, destination):
     silver = panel(root, SILVER, ("silver",), ways, stats)
     approach.extend(root, ways, bay, silver, stats, observations)
     data = encode([bay, silver])
-    counts = np.bincount(bay[..., 0].ravel(), minlength=64) + np.bincount(
-        silver[..., 0].ravel(), minlength=64
+    counts = np.bincount(bay[..., 0].ravel(), minlength=256) + np.bincount(
+        silver[..., 0].ravel(), minlength=256
     )
-    print("buildings", len({v["key"] for v in stats}), "kinds", counts)
+    distinct = len({v["key"] for v in stats})
+    print("buildings", distinct, "kinds", counts[:67])
+    if distinct < 2000 or sum(v["sheet"] == "las" for v in stats) < 680:
+        raise ValueError("Incomplete building fit")
     for c, m in [
         (roofs.STORE, 8),
         (roofs.CONVENTION, 4),
@@ -111,8 +114,31 @@ def survey(root, destination):
         print("material", c, m, count)
         if count < 50:
             raise ValueError("Missing landmark material")
-    if min(counts[k] for k in (14, 15, 16, 17, 24, 25, 28)) < 8:
-        raise ValueError("Incomplete relief")
+    # The Element basin introduces kind 6 in this edition. Tallies are
+    # validation floors, never substitutes for the individual plan masks.
+    missing = [k for k in range(1, 67) if counts[k] < 8]
+    if missing or np.any(counts[67:]):
+        raise ValueError(f"Incorrect district materials, missing {missing}")
+    for k, minimum in {
+        41: 20000,
+        42: 16000,
+        43: 17900,
+        44: 23000,
+        47: 130,
+        54: 420,
+        57: 160,
+        58: 20000,
+        59: 7000,
+        60: 9400,
+        61: 23000,
+        62: 800,
+        63: 470,
+        64: 950,
+        65: 2200,
+        66: 5400,
+    }.items():
+        if counts[k] < minimum:
+            raise ValueError(f"District family {k} truncated to {counts[k]}")
     print(
         "SDT1",
         len(data),
