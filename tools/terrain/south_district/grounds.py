@@ -3,6 +3,8 @@
 import numpy as np
 from scipy import ndimage as nd
 
+from .grid import AIRFIELD
+
 # Ground kinds 1..13. The two upright families below 16 are distinct from
 # roofs and use their own caster and open-sided wall handling in Blood.
 LOT, SLAB, PROMENADE, SAND, PLANT, POOL, APRON, SERVICE, EARTH, WORK, PAVED, ISLAND, RETAIN = range(
@@ -110,6 +112,11 @@ def classify(grid, field, buildings):
     h = field.height
     blocked, row, aisle, brown, airport, apron, taxi = controls(grid)
     out = np.zeros(grid.shape + (4,), "u1")
+    if grid.name in AIRFIELD:
+        from .airfield import pavement
+
+        pavement(grid, out, field, blocked, buildings, airport, apron, taxi, row, aisle)
+        return out
     kind, _rise, plan, facet = np.moveaxis(out, -1, 0)
     if grid.name == "silver":
         precinct = ((e < -128) & (e > -935) & (n > -390) & (n < 222)) | (
@@ -190,7 +197,7 @@ def classify(grid, field, buildings):
         # Fade into the older surface across the outer margins, never at
         # the two internal tile joins. Four ordered coverage taps stay
         # fixed in world coordinates as the camera moves.
-        margin = np.minimum(np.minimum(2414 - e, n + 378), 1660 - n)
+        margin = 1660 - n
         soften = airport & (margin < 96) & np.isin(kind, (ISLAND, SLAB, APRON))
         if soften.any():
             v, u = np.nonzero(soften)
@@ -199,6 +206,27 @@ def classify(grid, field, buildings):
             weight = np.clip(margin[soften] / 96, 0, 1)
             discard = rank + 0.5 > 4 * weight * weight * (3 - 2 * weight)
             out[v[discard], u[discard]] = 0
+        # Use the same joined classification on both sides of the old
+        # apron boundary, including A and B gates and the landside split.
+        if grid.name in ("corridor", "hangar"):
+            from .airfield import pavement
+
+            fresh = np.zeros_like(out)
+            active = controls(grid)
+            pavement(
+                grid,
+                fresh,
+                field,
+                active[0],
+                buildings,
+                active[4],
+                active[5],
+                active[6],
+                row,
+                aisle,
+            )
+            use = (e >= 1900) & (n < 1660) & (fresh[..., 0] != 0)
+            out[use] = fresh[use]
     # Near-IR breaks the ambiguity between warm pavement and foliage.
     vegetation = (
         (ir > r * 1.33) & (ir >= r + 27) & (g > b + 5) & (r < 160) & (h < 15) & (g >= r - 14)

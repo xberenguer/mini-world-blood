@@ -11,8 +11,8 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage as nd
 
-from . import dewey, grounds, roofs
-from .grid import BAY, SILVER, STAMP, Grid, read_ways, verified
+from . import airfield, dewey, grounds, roofs
+from .grid import AIRFIELD, BAY, SILVER, STAMP, Grid, read_ways, verified
 
 
 def observations(root, grid):
@@ -34,10 +34,21 @@ def observations(root, grid):
 
 def panel(root, block, names, ways, stats):
     data = np.zeros((2 * block[3], 2 * block[2], 4), dtype="u1")
+    campus = airfield.Campus(ways) if block == BAY else None
     for name in names:
         grid = Grid(name, block, data, ways)
         field = observations(root, grid)
-        raised, footprints = roofs.buildings(grid, field, stats)
+        if campus is not None:
+            campus.take(grid, field)
+        if name in AIRFIELD:
+            footprints = grid.mask(
+                p.buffer(1.3)
+                for key, (t, p) in grid.ways.items()
+                if "building" in t or key in roofs.FAMILY
+            )
+            raised = np.zeros((*grid.shape, 4), "u1")
+        else:
+            raised, footprints = roofs.buildings(grid, field, stats, campus.ways if campus else {})
         base = grounds.classify(grid, field, footprints)
         take = raised[..., 0] != 0
         base[take] = raised[take]
@@ -45,6 +56,8 @@ def panel(root, block, names, ways, stats):
         grid.data[grid.inside] = base[grid.inside]
         print(name, np.count_nonzero(grid.inside & (base[..., 0] > 0)), "samples", flush=True)
         del grid, field, raised, footprints, base, take
+    if campus is not None:
+        campus.finish(data, stats)
     return data
 
 
@@ -72,11 +85,11 @@ def survey(root, destination):
         raise ValueError("Keep local materials and measured geometry outside the checkout")
     ways = read_ways(root)
     stats = []
-    bay = panel(root, BAY, ("bay", "corridor", "north", "hangar"), ways, stats)
+    bay = panel(root, BAY, ("bay", "corridor", "north", "hangar", *AIRFIELD), ways, stats)
     silver = panel(root, SILVER, ("silver",), ways, stats)
     data = encode([bay, silver])
-    counts = np.bincount(bay[..., 0].ravel(), minlength=41) + np.bincount(
-        silver[..., 0].ravel(), minlength=41
+    counts = np.bincount(bay[..., 0].ravel(), minlength=64) + np.bincount(
+        silver[..., 0].ravel(), minlength=64
     )
     print("buildings", len({v["key"] for v in stats}), "kinds", counts)
     for c, m in [

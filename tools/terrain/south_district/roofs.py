@@ -13,7 +13,30 @@ BAY, W, PODIUM, CONVENTION, ARENA, GARAGE, SEASONS, PORCH = range(16, 24)
 STORE, BERKLEY, SILVER_DECK, HYATT, HANGAR, TERMINAL, HOTEL, SHED = range(24, 32)
 RETAIL, TANK, RESIDENTIAL, CANOPY, LODGE, SERVICE, CLUB, BRIDGE = range(32, 40)
 VACANT = 40
+T1, ABC, DELTA, T3, GARAGE1, GARAGE3, TOWER, FREIGHT, DOME = range(41, 50)
+OASIS = 51
 FAMILY = {
+    543168097: T1,
+    18544876: ABC,
+    543168103: ABC,
+    18545080: ABC,
+    143887543: DELTA,
+    372750541: DOME,
+    143878600: T3,
+    372750765: GARAGE1,
+    111394030: GARAGE1,
+    111339177: GARAGE1,
+    142900604: GARAGE3,
+    340018195: TOWER,
+    340018196: FREIGHT,
+    340018197: FREIGHT,
+    172577656: FREIGHT,
+    172577665: FREIGHT,
+    18543937: FREIGHT,
+    172577642: FREIGHT,
+    172577652: FREIGHT,
+    263951420: FREIGHT,
+    370207420: OASIS,
     457939120: VACANT,
     457939128: VACANT,
     27858550: BAY,
@@ -64,6 +87,7 @@ FAMILY = {
 # Both recent work sites and separate registered surfaces. Never restore
 # an older building or impose geometry from a redevelopment drawing.
 EXCLUDE = {
+    1266403165,
     691478555,
     1249542290,
     1246172350,
@@ -90,6 +114,16 @@ EXCLUDE = {
 # Metres above the fitted terrain. Restrict neighbouring tower returns,
 # atria, parked vehicles and road-level returns crossing outline edges.
 RANGE = {
+    T1: (4.5, 38.5),
+    ABC: (5.5, 17),
+    DELTA: (6, 24),
+    DOME: (12, 24),
+    T3: (8, 25),
+    GARAGE1: (10, 42),
+    GARAGE3: (18, 31),
+    TOWER: (99, 110),
+    FREIGHT: (3, 26),
+    OASIS: (4.4, 9),
     BAY: (129, 146),
     W: (145, 151),
     PODIUM: (10, 36),
@@ -141,6 +175,8 @@ def family(key, tags):
 
 def protected_zone(grid, key, p):
     e, n = p.centroid.x - 664000, p.centroid.y - 3995000
+    if grid.name == "las" or key == 370207420:
+        return False
     if grid.name == "silver":
         # Exclude the changing development parcel and I-15 interchanges.
         return (e > -80 and n < -4720) or (-720 < e < -337 and -5380 < n < -5200)
@@ -200,6 +236,18 @@ def materials(kind, heights, c, edge, e, n):
         m[west] = 4
         m[se & (b > r + 12) & (b > 75) & (r < 144)] = 5
         m[(m == 0) & (r > 126) & (r < 177) & (r > g + 4)] = 2
+    elif kind in (T1, ABC, DELTA, DOME, T3, GARAGE1, GARAGE3, FREIGHT, TOWER):
+        # Light membranes, grey equipment, the metal-framed blue canopies
+        # and the paired salmon deck coverings are material classes. Avoid
+        # copying the deep shade cast by the tower and edge returns.
+        m[(r >= 140) & (r <= 209) & (np.abs(r - g) < 14)] = 2
+        m[(g >= r + 6) & (b >= r + 3) & (b > 122)] = 11
+        if kind in (GARAGE1, T1):
+            m[(r > 124) & (r - g >= 22) & (r - b >= 18)] = 14
+        if kind == DOME:
+            m[:] = 11
+        if kind == TOWER:
+            m[:] = 0
     elif kind in (GARAGE, SILVER_DECK):
         m[:] = 9
     elif kind in (BAY, W):
@@ -233,7 +281,7 @@ def materials(kind, heights, c, edge, e, n):
     return m
 
 
-def buildings(grid, field, stats):
+def buildings(grid, field, stats, reserved=()):
     candidates = []
     blocked = []
     for key, (tags, p) in grid.ways.items():
@@ -242,6 +290,7 @@ def buildings(grid, field, stats):
         blocked.append(p.buffer(1.3))
         if (
             key in EXCLUDE
+            or key in reserved
             or tags.get("building") in ("no", "construction", "ruins")
             or "construction" in tags
             or protected_zone(grid, key, p)
@@ -251,7 +300,18 @@ def buildings(grid, field, stats):
         # lies on the opposite side of the overlap. Grid.inside resolves it.
         if p.area < 43 or not grid.bounds.intersects(p):
             continue
-        candidates.append((key, p, family(key, tags)))
+        kind = family(key, tags)
+        if (
+            grid.name == "las"
+            and kind == RETAIL
+            and tags.get("building") == "yes"
+            and p.area < 510
+            and (p.centroid.y > 3995450 or (p.centroid.x > 668402 and p.centroid.y > 3995170))
+        ):
+            # Homes north of the airport access road. Generic outlines in
+            # this district have no evidence for retail bay illumination.
+            kind = RESIDENTIAL
+        candidates.append((key, p, kind))
     # Physical priority, not OSM file order. Resolve overlapping podiums
     # and garage polygons before exposing their higher occluding towers.
     candidates.sort(key=lambda item: (-item[1].area, item[0]))
@@ -290,7 +350,7 @@ def buildings(grid, field, stats):
         if kind in (BAY, W, BERKLEY, HYATT):
             h = nd.grey_closing(h, size=(3, 3))
         c = (field.red[box], field.green[box], field.blue[box])
-        surf = materials(kind, h, c, edge, grid.e[box], grid.n[box])
+        surf = materials(kind, h, c, edge, *grid.coords(box))
         # Reserve upper nibble for coarse distance to the outer parapet.
         face = axis | (np.minimum(15, np.rint(edge)).astype("i") << 4)
         rise = np.rint(h * 0.55).clip(1, 96).astype("u1")

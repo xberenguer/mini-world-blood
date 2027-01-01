@@ -22,12 +22,26 @@ AREAS = {
     "north": (126219, 663480, 3996120, 2320, 1620),
     "silver": (126221, 663036, 3989430, 2100, 2100),
 }
+# Adjacent windows overlap by at least 30 m. The joined airport plan
+# is solved only after all the tiles have supplied their full measurements.
+AIRFIELD = {
+    "laswest": (126219, 664440, 3993420, 2500, 2050),
+    "cross": (126219, 665910, 3993420, 2500, 2050),
+    "middle": (126219, 667380, 3993420, 2400, 2050),
+    "threshold": (126216, 668790, 3993420, 1140, 2050),
+    "terminal": (126219, 666378, 3994602, 2070, 2040),
+    "delta": (126219, 667590, 3994602, 2050, 2040),
+    "cargo": (126216, 668790, 3994602, 1140, 2040),
+    "forecourt": (126219, 666378, 3995790, 2070, 1590),
+    "eastdeck": (126219, 667590, 3995790, 2050, 1140),
+}
+AREAS.update(AIRFIELD)
 # The finer level 11 EPT subsets are only used for roof edges at these sites.
 DETAIL = {
     "tower": (126219, 663825, 3995190, 1050, 1150),
     "store": (126221, 663340, 3989640, 1100, 1080),
 }
-BAY = (1024, 336, 1312, 1072)
+BAY = (1024, 112, 2432, 1328)
 SILVER = (2384, 2000, 704, 528)
 STAMP = 1798320081
 PBF = "9c3bddcb5d2fcbc0c648e59301325a34def8986118c1943c26db9afa77ee3c25"
@@ -67,8 +81,33 @@ def utm(x, y):
     )
 
 
-class Grid:
+class Lattice:
+    """A world-aligned half-sample raster with an absolute local origin."""
+
+    def extent(self, left, top, width, height):
+        self.left, self.top, self.width, self.height = left, top, width, height
+        self.shape = (2 * height, 2 * width)
+        self.transform = Affine(0.5, 0, left - 0.5, 0, 0.5, top - 0.5)
+
+    def draw(self, shapes, dtype="uint8"):
+        valid = [
+            (shapely.ops.transform(world, geom), int(value))
+            for geom, value in shapes
+            if not geom.is_empty
+        ]
+        if not valid:
+            return np.zeros(self.shape, dtype)
+        return rasterize(valid, out_shape=self.shape, transform=self.transform, dtype=dtype)
+
+    def mask(self, shapes):
+        return self.draw((geom, 1) for geom in shapes).astype(bool)
+
+
+class Grid(Lattice):
     """One rectangular view on a world-indexed buffer, cropped to each input."""
+
+    def coords(self, box):
+        return self.e[box], self.n[box]
 
     def __init__(self, area, block, data, ways):
         self.name = area
@@ -81,8 +120,7 @@ class Grid:
         self.top = max(by, int(y.min()) - 2)
         self.width = min(bx + bw, int(x.max()) + 3) - self.left
         self.height = min(by + bh, int(y.max()) + 3) - self.top
-        self.shape = (2 * self.height, 2 * self.width)
-        self.transform = Affine(0.5, 0, self.left - 0.5, 0, 0.5, self.top - 0.5)
+        self.extent(self.left, self.top, self.width, self.height)
         x0, y0 = 2 * (self.left - bx), 2 * (self.top - by)
         self.data = data[y0 : y0 + self.shape[0], x0 : x0 + self.shape[1]]
         v, u = np.indices(self.shape, dtype=np.int32)
@@ -111,19 +149,24 @@ class Grid:
             self.inside &= n < 3996138
         if area in ("north", "hangar"):
             self.inside &= n >= 3996138
-
-    def draw(self, shapes, dtype="uint8"):
-        valid = [
-            (shapely.ops.transform(world, geom), int(value))
-            for geom, value in shapes
-            if not geom.is_empty
-        ]
-        if not valid:
-            return np.zeros(self.shape, dtype)
-        return rasterize(valid, out_shape=self.shape, transform=self.transform, dtype=dtype)
-
-    def mask(self, shapes):
-        return self.draw((geom, 1) for geom in shapes).astype(bool)
+        if area in AIRFIELD:
+            # The same northing is used on both sides of each seam.
+            if area in ("laswest", "cross", "middle", "threshold"):
+                self.inside &= n < 3994620
+            else:
+                self.inside &= (n >= 3994620) & (e >= 666396)
+            if area in ("laswest", "cross", "middle", "threshold"):
+                self.inside &= (e >= max(664440, base_e + 15)) & (e < base_e + cols * SPACING - 15)
+            elif area in ("terminal", "delta", "cargo"):
+                self.inside &= (
+                    (e >= base_e + 15) & (e < base_e + cols * SPACING - 15) & (n < 3995808)
+                )
+            else:
+                self.inside &= (
+                    (e >= base_e + 15) & (e < base_e + cols * SPACING - 15) & (n >= 3995808)
+                )
+        elif area in ("corridor", "hangar"):
+            self.inside &= e < 666396
 
 
 def read_ways(root):
