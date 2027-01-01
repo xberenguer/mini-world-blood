@@ -387,3 +387,7 @@ five sheets. Keep Los Angeles materials and phenology local. Use Grand
 Park, the Coliseum and Griffith Park to check for unintended changes
 in shared rendering. Other venues still need their own measured plans
 and dated evidence for any [replay](UNLVGAMES.md).
+
+### Resort shifts and parking
+
+The [Vegas casino shift and parking pass](RESORTPARKING.md) uses local headcounts, commuting weights, surveyed rows and a Pacific clock. LA can reuse the household, paint and appointment logic after a local survey. No Vegas lot geometry or staffing totals are assigned to LA or Barcelona.

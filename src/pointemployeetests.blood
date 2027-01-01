@@ -1,0 +1,92 @@
+namespace projector
+
+test "South Point employee books a recurring shift, car and household with quiet days" {
+    let b=StripDiary{}
+    let h=household(EMPLOYEE_HOME)
+    assert h.cars==2
+    let visits=0i32
+    let off=0i32
+    let absent=0i32
+    let held=employee_pose(PointEmployee{},0)
+    assert held.parked && held.brake==0 && !held.reverse
+    for d in 20819i32..21184 {
+        strip_plan(mut b,d)
+        let e=b.employee
+        let trip=employee_shift(b)
+        assert e==employee_day(b)
+        if (home_date(d).week&121)==0 {
+            assert trip.car==0
+            off+=1
+        }
+        if trip.car==0 {
+            ranch_same(held,employee_pose(e,b.origin+43200000))
+            absent+=1
+            continue
+        }
+        visits+=1
+        let r=trip.request
+        assert trip.person==household_person(h,0) && trip.car==household_car(h,0) && trip.home==h.home
+        assert r.place==EMPLOYEE_SHIFT && trip.mode==.Drive
+        assert r.arrive-b.origin>=17100000 && r.arrive-b.origin<=17640000
+        assert r.exit-b.origin>=46200000 && r.exit-b.origin<=47720000
+        assert r.leave>r.arrive-340000 && r.back<r.exit+360000
+        assert household_car_home(h,[trip],0,r.leave-1)
+        assert !household_car_home(h,[trip],0,r.leave) && !household_car_home(h,[trip],0,r.back-1)
+        assert household_car_home(h,[trip],0,r.back)
+        ranch_same(held,employee_pose(e,r.leave-1))
+        ranch_same(held,employee_pose(e,r.back))
+        let bay=employee_pose(e,r.arrive)
+        assert bay.parked && bay.brake==0 && !bay.reverse
+        ranch_same(bay,employee_pose(e,r.exit-1))
+        assert employee_pose(e,r.exit+8000).reverse
+        assert !employee_pose(e,r.exit+15500).reverse && employee_pose(e,r.exit+15500).brake==256
+        for visit in b.ranch {
+            let x=visit.trip.request
+            assert x.back+4000<=r.back-80000 || x.back-80000>=r.back+4000
+        }
+        let m=point_meal(vegas_date(r.arrive))
+        if m.trip.car!=0 {assert r.arrive<m.trip.request.leave && r.exit>m.trip.request.back}
+    }
+    assert off==104 && absent>off && visits>225
+}
+
+test "South Point employee uses only the measured lane, holds, and the assigned stall" {
+    let b=StripDiary{}
+    strip_plan(mut b,20820)
+    let e=b.employee
+    let r=e.trip.request
+    assert e.trip.car>0
+    let .Some(site)=point_model(0x176f9b437a4162c8u64) else {assert false;return}
+    let row=point_row(20)
+    let bay=point_bay_pin(row,12)
+    assert row.fixed==231.5 && point_available(row,12)
+    let car=employee_pose(e,r.arrive)
+    assert std.f64.abs(bay.x-2.0*car.p.x-0.5)<0.001 && std.f64.abs(bay.y-2.0*car.p.y-0.5+0.6875)<0.001
+    assert point_mask(site,std.f64.round(bay.x).to_i32(),std.f64.round(bay.y).to_i32())==.Open
+    let flow=point_flow(vegas_date(r.arrive),Conditions{})
+    assert point_bay_car(row,20,12,flow,r.arrive)==CasinoCar{}
+    for back in [false,true] {
+        let ms=if back {r.exit} else {r.leave}
+        let end=if back {r.back} else {r.arrive}
+        let prior=employee_pose(e,ms-1)
+        while ms<=end {
+            let q=employee_pose(e,ms)
+            assert q.fade==256 && !q.p.under && q.p.x>3810.0 && q.p.x<4210.0 && q.p.y>2690.0 && q.p.y<2870.0
+            let a=ranch_xy(prior.p)
+            let p=ranch_xy(q.p)
+            let x=p.x-a.x
+            let y=p.y-a.y
+            assert x*x+y*y<1.2
+            if (!back && ms>=end-EMPLOYEE_IN.to_i64()) || (back && ms<=r.exit+EMPLOYEE_OUT.to_i64()) {
+                let u=std.f64.round(q.p.x*2.0+0.5).to_i32()
+                let v=std.f64.round(q.p.y*2.0+0.5).to_i32()
+                assert point_mask(site,u,v)==.Open
+            }
+            prior=q
+            ms+=50
+        }
+    }
+    strip_plan(mut b,20825)
+    strip_plan(mut b,20820)
+    assert e==b.employee
+}
