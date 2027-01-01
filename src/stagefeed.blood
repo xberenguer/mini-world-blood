@@ -1,0 +1,153 @@
+namespace projector
+
+// CCRFCD WL sensors, county basin OBJECTIDs and exact popup names.
+// Source: tools/terrain/waterlevels.py and /getStageGraphData/default.aspx.
+// Exclude untimed sensors and the undivided two-instrument Tropicana DB.
+// Two channel instruments have no basin. They require explicit visibility
+// and cannot supply an impoundment through the WDR1 join.
+const STAGEFEED_SITES:[(u64,u64,str);60]=[
+    (2673u64,5u64,"Pulsipher Wash DB WL"),
+    (2683,6,"Abbott Wash DB WL"),
+    (2783,2,"Windmill Wash DB WL"),
+    (3228,171,"Coyote Springs DB WL"),
+    (3618,169,"Indian Springs DB WL"),
+    (4008,128,"Floyd Lamb North EEA WL"),
+    (4018,54,"Floyd Lamb South EEA WL"),
+    (4023,49,"Upper Las Vegas Wash DB WL"),
+    (4028,77,"Kyle Canyon DB WL"),
+    (4063,63,"Lower Las Vegas Wash DB WL"),
+    (4083,0,"Las Vegas Wash above Flamingo Wash confluence WL"),
+    (4118,109,"Vandenberg DB WL"),
+    (4153,106,"Confluence DB WL"),
+    (4178,110,"Orchard DB WL"),
+    (4218,56,"Angel Park DB WL"),
+    (4238,118,"Carey/Lake Mead DB WL"),
+    (4248,160,"Oakey DB WL"),
+    (4253,101,"Lower Gowan North DB WL"),
+    (4258,82,"Gowan South DB WL"),
+    (4263,58,"Beltway at Lone Mtn DB WL"),
+    (4268,102,"Lone Mountain DB WL"),
+    (4293,147,"Meadows DB WL"),
+    (4298,119,"Rainbow Curve DB WL"),
+    (4308,161,"Desert Inn DB WL"),
+    (4343,122,"Red Rock DB Basin WL"),
+    (4348,52,"Upper Flamingo DB WL"),
+    (4358,60,"The Lakes DB WL"),
+    (4368,71,"Lower Flamingo DB WL"),
+    (4408,93,"F-2 Debris Basin WL"),
+    (4413,113,"Blue Diamond DB WL"),
+    (4418,47,"F-4 Debris Basin WL"),
+    (4443,125,"R-4 DB WL"),
+    (4458,72,"Lower Blue Diamond DB WL"),
+    (4463,133,"Hualapai at Maule (F-3) DB WL"),
+    (4478,126,"Tropicana North Branch DB WL"),
+    (4483,0,"Tropicana Wash at University Center Drive WL"),
+    (4508,104,"Fort Apache DB WL"),
+    (4518,123,"Rancho DB WL"),
+    (4523,120,"Cheyenne PB WL"),
+    (4548,50,"NE C-1 DB WL"),
+    (4618,94,"Lower Duck Creek DB WL"),
+    (4638,92,"Upper Duck Creek DB WL"),
+    (4648,114,"Duck Creek Railroad DB WL"),
+    (4668,53,"Central Duck Creek DB WL"),
+    (4708,57,"Headworks DB WL"),
+    (4718,43,"Pittman East DB WL"),
+    (4723,65,"Anthem DB WL"),
+    (4728,74,"McCullough Hills DB WL"),
+    (4751,136,"Horizon Ridge DB WL"),
+    (4753,84,"Equestrian DB WL"),
+    (4758,73,"Pittman Park DB WL"),
+    (4763,100,"Mission Hills DB WL"),
+    (4768,59,"Pioneer DB WL"),
+    (4798,97,"East C-1 DB WL"),
+    (4843,17,"Bootleg Canyon DB WL"),
+    (5273,165,"Hiko Springs DB WL"),
+    (5633,44,"Black Mountain DB WL"),
+    (3005707,138,"Speedway #2 DB WL"),
+    (3007207,148,"Park Highlands West DB WL"),
+    (3016907,149,"Pittman North DB WL")
+]
+
+priv fn stagefeed_index(site:u64)->u64 {
+    let lo=0u64
+    let hi=STAGEFEED_SITES.len()
+    while lo<hi {
+        let mid=lo+(hi-lo)/2
+        if STAGEFEED_SITES[mid].0<site {lo=mid+1} else {hi=mid}
+    }
+    if lo<STAGEFEED_SITES.len() && STAGEFEED_SITES[lo].0==site {lo} else {STAGEFEED_SITES.len()}
+}
+
+// Popup time is Pacific M/D/YYYY h:mm:ss AM/PM. Round trip both possible
+// UTC offsets. Neither a missing spring hour nor a repeated fall hour
+// identifies a single instant. The machine's own timezone is irrelevant.
+fn stagefeed_stamp(label:str)->i64 {
+    if label.len()<18 || label.len()>22 {return 0}
+    let raw=std.bytes.of_str(label)
+    let sep=[47u8,47,32,58,58,32]
+    let digits=[2u64,2,4,2,2,2]
+    let fields=[0i32;6]
+    let p=0u64
+    for i in 0u64..6 {
+        let start=p
+        while p<raw.len() && raw[p]!=sep[i] {p+=1}
+        if p>=raw.len() || p==start || p-start>digits[i] ||
+                ((i==2 || i>=4) && p-start!=digits[i]) {return 0}
+        fields[i]=rt_digits(raw[start..p])
+        if fields[i]<0 {return 0}
+        p+=1
+    }
+    if p+2!=raw.len() || (raw[p]!=65 && raw[p]!=80) || raw[p+1]!=77 ||
+            fields[2]<2020 || fields[2]>2099 || fields[0]<1 || fields[0]>12 ||
+            fields[1]<1 || fields[1]>31 || fields[3]<1 || fields[3]>12 ||
+            fields[4]>59 || fields[5]>59 {return 0}
+    let hour=fields[3]%12+if raw[p]==80 {12i32} else {0}
+    let year=fields[2]
+    let month=noaa_digits(fields[0].to_i64())
+    let day=noaa_digits(fields[1].to_i64())
+    let h=noaa_digits(hour.to_i64())
+    let m=noaa_digits(fields[4].to_i64())
+    let s=noaa_digits(fields[5].to_i64())
+    let naive=nws_stamp("${year}-${month}-${day}T${h}:${m}:${s}Z")
+    if naive<=0 {return 0}
+    let found=0i64
+    for offset in [7i64,8] {
+        let candidate=naive+offset*3600000
+        let local=vegas_date(candidate)
+        if local.year==year && local.month==fields[0] && local.day==fields[1] &&
+                local.hour==hour && local.minute==fields[4] && local.second==fields[5] {
+            if found!=0 {return 0}
+            found=candidate
+        }
+    }
+    found
+}
+
+const STAGEFEED_LIMIT:u64=8192
+const STAGEFEED_AGE:i64=3600000
+
+@derive(Copy,Eq)
+struct StageFeedLevel {
+    site:u64=0,at:i64=0,received:i64=0,hundredths:i32=0
+}
+
+// The graph endpoint also includes an enddatevalue for a different
+// instant. Only depth goes with lastreport. Preserve signed feet here.
+fn stagefeed_parse(raw:[u8],site:u64,received:i64)->StageFeedLevel {
+    let none=StageFeedLevel{}
+    let i=stagefeed_index(site)
+    if i>=STAGEFEED_SITES.len() || raw.len()<20 || raw.len()>STAGEFEED_LIMIT ||
+            received<DIAL_FIRST || received>DIAL_LAST {return none}
+    let options=std.json.ParseOptions{max_depth:6,surrogates:.Reject}
+    let doc=try {std.json.Doc.parse_bytes_with(raw,options)?} catch {std.json.Bad{..}=>return none}
+    let row=doc.root()
+    if !nws_fields(row,20) || row.get("error") is .Some(_) ||
+            report_text(row,"stn_id")!="${site}" ||
+            report_text(row,"stn_name")!=STAGEFEED_SITES[i].2 {return none}
+    if row.get("in_service") is .Some(_) && report_int(row,"in_service")!=1 {return none}
+    let at=stagefeed_stamp(report_text(row,"lastreport"))
+    if at<DIAL_FIRST || at>received || received-at>=STAGEFEED_AGE {return none}
+    let .Some(q)=region_number(report_text(row,"depth"), -1000,10000) else {return none}
+    if q==REGION_MISSING {return none}
+    StageFeedLevel{site:site,at:at,received:received,hundredths:q}
+}

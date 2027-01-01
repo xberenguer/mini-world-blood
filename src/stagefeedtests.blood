@@ -1,0 +1,250 @@
+namespace projector
+
+// Synthetic payloads and fixed clocks. No test makes a request.
+test "District clocks round trip with Pacific gaps and folds withheld" {
+    assert stagefeed_stamp("1/1/2027 2:06:38 AM")==1798797998000
+    assert stagefeed_stamp("01/01/2027 12:00:00 AM")==1798790400000
+    assert stagefeed_stamp("1/1/2027 12:00:00 PM")==1798833600000
+    assert stagefeed_stamp("10/11/2026 5:04:00 AM")==1791720240000
+    assert stagefeed_stamp("2/29/2024 7:16:04 AM")==1709219764000
+    assert stagefeed_stamp("3/14/2027 3:00:00 AM")==1805018400000
+    assert stagefeed_stamp("11/7/2027 2:00:00 AM")==1825581600000
+    for bad in ["3/14/2027 2:15:00 AM","11/7/2027 1:30:00 AM","2/29/2027 1:00:00 PM",
+            "3/1/2027 1:60:00 AM","5/1/2027 0:03:04 PM","1/1/2027 1:01:02","1/2/27 1:01:02 PM",
+            "1/1/2027 3:01:02 AM extra",""] {assert stagefeed_stamp(bad)==0}
+}
+
+test "Stage is signed and belongs to lastreport, never to the graph end or a rain host" {
+    let t=1798797998000i64
+    let popup=b"{\"stn_id\":\"4478\",\"stn_name\":\"Tropicana North Branch DB WL\",\"lastreport\":\"1/1/2027 2:06:38 AM\",\"depth\":\"-0.11\",\"enddatevalue\":\"3.64\",\"discharge\":\"34.10\"}"
+    let v=stagefeed_parse(popup,4478,t+9000)
+    assert v.at==t && v.received==t+9000 && v.site==4478 && v.hundredths== -11
+    assert stagefeed_parse(popup,4478,t-1).at==0
+    assert stagefeed_parse(popup,4478,t+3599999).at==t
+    assert stagefeed_parse(popup,4478,t+3600000).at==0
+    assert stagefeed_parse(popup,4479,t).at==0 && stagefeed_parse(popup,4518,t).at==0
+    let dry=b"{\"stn_id\":\"4478\",\"stn_name\":\"Tropicana North Branch DB WL\",\"lastreport\":\"1/1/2027 2:06:38 AM\",\"depth\":\"0.00\",\"enddatevalue\":\"3.64\"}"
+    let zero=stagefeed_parse(dry,4478,t)
+    assert zero.at==t && zero.hundredths==0
+    let dup=b"{\"stn_id\":\"4478\",\"stn_name\":\"Tropicana North Branch DB WL\",\"lastreport\":\"1/1/2027 2:06:38 AM\",\"depth\":\"1.00\",\"depth\":\"2.00\"}"
+    assert stagefeed_parse(dup,4478,t).at==0
+    let offline=b"{\"stn_id\":\"4478\",\"stn_name\":\"Tropicana North Branch DB WL\",\"lastreport\":\"1/1/2027 2:06:38 AM\",\"depth\":\"1.00\",\"in_service\":0}"
+    assert stagefeed_parse(offline,4478,t).at==0
+    let wrong=b"{\"stn_id\":\"4478\",\"stn_name\":\"Tropicana DB North Bay WL\",\"lastreport\":\"1/1/2027 2:06:38 AM\",\"depth\":\"0.00\"}"
+    assert stagefeed_parse(wrong,4478,t).at==0
+    assert stagefeed_parse(b"<html>unavailable</html>",4478,t).at==0
+}
+
+test "Missing or malformed district feet cannot become a measured dry reading" {
+    let t=1798803072000i64
+    for depth in ["M","NaN","inf","-","1.123","1e2","9999","-9999",""] {
+        let raw="{\"stn_id\":\"4768\",\"stn_name\":\"Pioneer DB WL\",\"lastreport\":\"1/1/2027 3:29:00 AM\",\"depth\":\"${depth}\"}"
+        assert stagefeed_parse(std.bytes.of_str(raw),4768,t).at==0
+    }
+}
+
+test "District transport fixes the endpoint, caps the body and skips cancelled work" {
+    let q=StageFeedRequest{serial:7,site:4768,ms:1798803072000,live:true}
+    assert stagefeed_address(q)=="https://gustfront.ccrfcd.org/getStageGraphData/default.aspx?g=4768&e=2027-01-01T11:31:12Z"
+    let .Some(cmd)=stagefeed_command(q) else {assert false;return}
+    assert cmd.program=="/usr/bin/curl" && cmd.args[0]=="-q" && cmd.env is .Some(_)
+    assert cmd.timeout_ns<=4000000000 && cmd.args[cmd.args.len()-1]==stagefeed_address(q)
+    provide {std.sys.Host} {
+        let serial=std.sync.Atomic.new(8u64)
+        assert stagefeed_read(q,serial).level.at==0
+        let _=std.sync.Atomic.into_inner(move serial)
+    }
+    q.live=false
+    assert stagefeed_command(q) is .None
+    q.live=true
+    for id in [0u64,4479,4472,4473,4403,3006307,999999] {
+        q.site=id
+        assert stagefeed_address(q)==""
+    }
+    for i in 0u64..STAGEFEED_SITES.len() {
+        assert stagefeed_index(STAGEFEED_SITES[i].0)==i
+    }
+}
+
+test "Visible jobs rotate without bursts and observation age survives repeated receipts" {
+    let f=StageFeed{}
+    let t=1798803072000i64
+    let d=CityDial{}
+    let s=StageFeedSites{}
+    stagefeed_add(mut s,4479)
+    stagefeed_add(mut s,4768)
+    stagefeed_add(mut s,4768)
+    stagefeed_add(mut s,4478)
+    assert s.count==2
+    stagefeed_tick(mut f,s,t,t,d,false)
+    assert stagefeed_next(mut f,1,t).serial==0
+    stagefeed_tick(mut f,StageFeedSites{},t,t,d,true)
+    assert stagefeed_next(mut f,1,t).serial==0
+    stagefeed_tick(mut f,s,t,t,d,true)
+    let first=stagefeed_next(mut f,1,t)
+    assert first.site==4768 && stagefeed_next(mut f,2,t).serial==0
+    let level=StageFeedLevel{site:4768,at:t-132000,received:t,hundredths:23}
+    stagefeed_accept(mut f,StageFeedReply{request:first,level:level},t)
+    assert stagefeed_level(f,4768,t)==level
+    stagefeed_tick(mut f,s,t+59999,t+59999,d,true)
+    assert stagefeed_next(mut f,2,t+59999).serial==0
+    stagefeed_tick(mut f,s,t+60000,t+60000,d,true)
+    let second=stagefeed_next(mut f,2,t+60000)
+    assert second.site==4478
+    stagefeed_accept(mut f,StageFeedReply{request:first,level:level},t+60000)
+    assert f.pending==second
+    let dry=StageFeedLevel{site:4478,at:t,received:t+60000}
+    stagefeed_accept(mut f,StageFeedReply{request:second,level:dry},t+60000)
+    stagefeed_tick(mut f,s,t+120000,t+120000,d,true)
+    let third=stagefeed_next(mut f,3,t+120000)
+    let repeated=level
+    repeated.received=t+120000
+    stagefeed_accept(mut f,StageFeedReply{request:third,level:repeated},t+120000)
+    assert stagefeed_level(f,4768,t+120000)==level
+    for k in 1i64..6 {
+        let now=t+120000+600000*k
+        stagefeed_tick(mut f,s,now,now,d,true)
+    }
+    let expiry=level.at+3600000
+    stagefeed_tick(mut f,s,expiry-1,expiry-1,d,true)
+    assert stagefeed_level(f,4768,expiry-1)==level
+    stagefeed_tick(mut f,s,expiry,expiry,d,true)
+    assert stagefeed_level(f,4768,expiry).at==0 && stagefeed_level(f,4478,expiry)==dry
+}
+
+test "Disabled, held and replay clocks cannot accept or start a live popup" {
+    let t=1798803072000i64
+    let f=StageFeed{}
+    let s=StageFeedSites{}
+    stagefeed_add(mut s,4768)
+    stagefeed_tick(mut f,s,t,t,CityDial{},true)
+    let job=stagefeed_next(mut f,9,t)
+    let level=StageFeedLevel{site:4768,at:t-132000,received:t,hundredths:23}
+    let reply=StageFeedReply{request:job,level:level}
+    for dial in [CityDial{calendar:true},CityDial{replay: -1000},CityDial{running:true},CityDial{value: -1}] {
+        stagefeed_tick(mut f,s,t,t,dial,true)
+        stagefeed_accept(mut f,reply,t)
+        assert !f.active && stagefeed_level(f,4768,t).at==0 && stagefeed_next(mut f,10,t).serial==0
+    }
+    stagefeed_tick(mut f,s,t,t-1,CityDial{},true)
+    assert !f.active
+    stagefeed_tick(mut f,s,t,t,CityDial{},true)
+    stagefeed_accept(mut f,reply,t)
+    assert stagefeed_level(f,4768,t).at==0 && stagefeed_next(mut f,10,t).serial==0
+    stagefeed_tick(mut f,s,t+60000,t+60000,CityDial{},true)
+    let lost=stagefeed_next(mut f,10,t+60000)
+    stagefeed_accept(mut f,StageFeedReply{request:lost},t+60000)
+    assert f.due==t+240000 && f.pending.serial==0
+    stagefeed_tick(mut f,s,t+240000,t+240000,CityDial{},true)
+    let slow=stagefeed_next(mut f,11,t+240000)
+    assert slow.site==4768
+    stagefeed_tick(mut f,s,t+285000,t+285000,CityDial{},true)
+    assert f.pending.serial==0 && f.backoff==360000
+}
+
+test "Only clipped visible basin cells may request a live stage or replace a prior measurement" {
+    let a=DRAINAGE_FIRST
+    let p=a+32
+    let b=Vec.filled(p+8,0u8)
+    std.bytes.store_u32_le_slice(mut b,0,0x31524457)
+    std.bytes.store_u32_le_slice(mut b,12,1)
+    std.bytes.store_u32_le_slice(mut b,32,p.to_u32())
+    for j in 1u64..10753 {std.bytes.store_u32_le_slice(mut b,64+4*j,1)}
+    std.bytes.store_u32_le_slice(mut b,a+16,4478)
+    std.bytes.store_u16_le_slice(mut b,a+22,5608)
+    std.bytes.store_u32_le_slice(mut b,a+24,2)
+    std.bytes.store_u32_le_slice(mut b,a+28,126)
+    std.bytes.store_u16_le_slice(mut b,p,513)
+    b[p+6]=4
+    b[p+7]=255
+    // A single point at world pixel (1,2). Its center is (192,320).
+    let sites=stagefeed_visible(b,192,320,128,1280,832,0)
+    assert sites.count==1 && sites.ids[0]==4478
+    assert stagefeed_visible(b,193,320,128,1280,832,0).count==0
+    assert stagefeed_visible(b,192,320,128,1280,832,1).count==0
+    assert stagefeed_visible(b,0,0,768,1280,832,0).count==0
+    let t=1798797998000i64
+    let f=StageFeed{}
+    stagefeed_tick(mut f,sites,t,t,CityDial{},true)
+    let job=stagefeed_next(mut f,7,t)
+    let sample=StageFeedLevel{site:4478,at:t,received:t,hundredths:364}
+    stagefeed_accept(mut f,StageFeedReply{request:job,level:sample},t)
+    let prior=PoolState{source:1,fill:4,at:t-1000}
+    let measured=stagefeed_pool(f,b,a,t,prior)
+    assert measured.source==1 && measured.at==t && measured.fill==1109 && measured.wet==256
+    assert stagefeed_pool(f,b,a,t,PoolState{source:1,at:t}).fill==0
+    assert stagefeed_pool(f,b,a,t-1,prior).fill==4
+    std.bytes.store_u32_le_slice(mut b,a+28,127)
+    assert stagefeed_visible(b,192,320,128,1280,832,0).count==0
+    assert stagefeed_pool(f,b,a,t,prior).fill==4
+    std.bytes.store_u32_le_slice(mut b,a+28,126)
+    stagefeed_tick(mut f,StageFeedSites{},t,t,CityDial{},true)
+    assert stagefeed_pool(f,b,a,t,prior).fill==4
+    stagefeed_tick(mut f,sites,t,t,CityDial{},false)
+    assert stagefeed_level(f,4478,t).at==0
+}
+
+test "A pan cancels queued work and failed or older data cannot overwrite a fresh zero" {
+    let t=1798797998000i64
+    let f=StageFeed{}
+    let s=StageFeedSites{}
+    stagefeed_add(mut s,4478)
+    stagefeed_tick(mut f,s,t,t,CityDial{},true)
+    let first=stagefeed_next(mut f,1,t)
+    let dry=StageFeedLevel{site:4478,received:t,at:t}
+    stagefeed_accept(mut f,StageFeedReply{request:first,level:dry},t)
+    assert stagefeed_level(f,4478,t)==dry
+    let now=t+60000
+    stagefeed_tick(mut f,s,now,now,CityDial{},true)
+    let second=stagefeed_next(mut f,2,now)
+    let older=StageFeedLevel{site:4478,received:now,at:t-10000,hundredths:40}
+    stagefeed_accept(mut f,StageFeedReply{request:second,level:older},now)
+    assert stagefeed_level(f,4478,now)==dry && f.backoff==180000
+    now+=180000
+    stagefeed_tick(mut f,s,now,now,CityDial{},true)
+    let third=stagefeed_next(mut f,3,now)
+    assert third.serial==3
+    stagefeed_tick(mut f,StageFeedSites{},now+1000,now+1000,CityDial{},true)
+    stagefeed_tick(mut f,s,now+2000,now+2000,CityDial{},true)
+    let high=StageFeedLevel{site:4478,received:now+1000,at:now,hundredths:60}
+    stagefeed_accept(mut f,StageFeedReply{request:third,level:high},now+2000)
+    assert stagefeed_level(f,4478,now+2000)==dry && f.pending.serial==0
+    stagefeed_tick(mut f,s,now+60000,now+60000,CityDial{},true)
+    assert stagefeed_next(mut f,4,now+60000).serial==0
+    stagefeed_tick(mut f,s,t,t,CityDial{},true)
+    assert stagefeed_level(f,4478,t).at==0
+}
+
+test "Only the selected live weather job may carry a visible basin observation" {
+    let input=std.sync.Channel.new<NoaaRequest>(1)
+    let output=std.sync.Channel.new<NoaaReply>(1)
+    let serial=std.sync.Atomic.new(0u64)
+    defer std.sync.Channel.release(move input)
+    defer std.sync.Channel.release(move output)
+    let cache=NoaaCache{}
+    let feed=StageFeed{}
+    let sites=StageFeedSites{}
+    stagefeed_add(mut sites,4478)
+    let t=1796203800000i64
+    let dial=CityDial{}
+    for now in [t,t+800] {
+        stagefeed_tick(mut feed,sites,now,now,dial,true)
+        noaa_update(mut cache,mut feed,input,output,serial,[],now,now,dial,true)
+    }
+    let .Ok(req)=input.try_recv() else {assert false;return}
+    assert req.stage.site==4478 && req.stage.serial==req.serial
+    let level=StageFeedLevel{site:4478,at:t,received:t+820,hundredths:137}
+    let reply=NoaaReply{request:req,stage:StageFeedReply{request:req.stage,level:level}}
+    assert output.try_send(move reply) is .Ok(_)
+    stagefeed_tick(mut feed,sites,t+850,t+850,dial,true)
+    noaa_update(mut cache,mut feed,input,output,serial,[],t+850,t+850,dial,true)
+    assert stagefeed_level(feed,4478,t+850).hundredths==137
+    assert stagefeed_level(feed,4368,t+850).at==0 && input.try_recv() is .Err(_)
+    dial.value= -600000
+    stagefeed_tick(mut feed,sites,t+860,t+860+dial.value,dial,true)
+    noaa_update(mut cache,mut feed,input,output,serial,[],t+860,t+860+dial.value,dial,true)
+    assert !feed.active && stagefeed_level(feed,4478,t+850).at==0
+    noaa_update(mut cache,mut feed,input,output,serial,[],t+3000,t+3000+dial.value,dial,true)
+    let .Ok(replay)=input.try_recv() else {assert false;return}
+    assert !replay.live && replay.stage==StageFeedRequest{}
+}

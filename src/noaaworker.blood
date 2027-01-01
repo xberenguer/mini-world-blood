@@ -21,6 +21,9 @@ fn noaa_worker(inq:std.sync.Channel<NoaaRequest>,outq:std.sync.Channel<NoaaReply
         let q=try {inq.recv()?} catch {std.sync.ChannelClosed{..}=>return}
         if !noaa_current(q,serial) {continue}
         let reply=noaa_read(q,serial)
+        if q.live && q.stage.serial==q.serial && q.stage.ms==q.ms && noaa_current(q,serial) {
+            reply.stage=stagefeed_read(q.stage,serial)
+        }
         if noaa_current(q,serial) {
             // A pending response after a seek no longer belongs to this
             // clock. Drop it rather than ever waiting for a paint.
@@ -59,11 +62,12 @@ priv fn noaa_due(scan:RegionScan,now:i64)->i64 {
     std.num.max(now+60000,due)
 }
 
-priv fn noaa_accept(mut cache:NoaaCache,move reply:NoaaReply,now:i64) {
+priv fn noaa_accept(mut cache:NoaaCache,mut gauge:StageFeed,move reply:NoaaReply,now:i64) {
     let r=reply.request
     if !cache.active || cache.serial!=r.serial || cache.live!=r.live || r.ms!=cache.pending ||
         r.ms<=0 || now<r.ms {return}
     cache.pending=0
+    if r.live && r.stage==reply.stage.request {stagefeed_accept(mut gauge,reply.stage,now)}
     let scan=region_scan_at(reply.scan,now)
     if scan.mask!=0 {
         let prior=move cache.data
@@ -80,7 +84,7 @@ priv fn noaa_accept(mut cache:NoaaCache,move reply:NoaaReply,now:i64) {
 
 // Only a settled clock can request a grid. A local MWX1 time takes
 // precedence. Panning samples the existing 384 x 320 cells for free.
-fn noaa_update(mut cache:NoaaCache,inq:std.sync.Channel<NoaaRequest>,outq:std.sync.Channel<NoaaReply>,serial:std.sync.Atomic<u64>,local:[u8],real:i64,ms:i64,
+fn noaa_update(mut cache:NoaaCache,mut gauge:StageFeed,inq:std.sync.Channel<NoaaRequest>,outq:std.sync.Channel<NoaaReply>,serial:std.sync.Atomic<u64>,local:[u8],real:i64,ms:i64,
         dial:CityDial,online:bool) {
     if !online || ms<NOAA_MRMS_FIRST || ms>NOAA_LAST || ms>real ||
             ms!=selected_time(real,dial) || region_scan_at(local,ms).mask&5!=0 {
@@ -127,7 +131,7 @@ fn noaa_update(mut cache:NoaaCache,inq:std.sync.Channel<NoaaRequest>,outq:std.sy
         cache.held_cloud=Vec.filled(0,0u8)
     }
     if cache.pending==0 && ms<cache.due {return}
-    if outq.try_recv() is .Ok(result) {noaa_accept(mut cache,move result,ms)}
+    if outq.try_recv() is .Ok(result) {noaa_accept(mut cache,mut gauge,move result,ms)}
     if cache.pending!=0 {
         if ms-cache.pending<45000 {return}
         noaa_clear(mut cache,inq,outq,serial)
@@ -136,6 +140,7 @@ fn noaa_update(mut cache:NoaaCache,inq:std.sync.Channel<NoaaRequest>,outq:std.sy
     if ms<cache.due {return}
     cache.serial+=1
     let r=NoaaRequest{serial:cache.serial,ms:ms,live:live}
+    if live {r.stage=stagefeed_next(mut gauge,r.serial,real)}
     serial.store(cache.serial,.Release)
     if inq.try_send(r) is .Ok(_) {cache.pending=ms}
     else {cache.due=ms+90000}

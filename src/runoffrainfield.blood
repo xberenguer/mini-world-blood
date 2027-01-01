@@ -1,0 +1,105 @@
+namespace projector
+
+// Nominal support only. The same inverse-distance taper is used for
+// each hour with reports, so a gap at LAS need not hide a VGT observation.
+priv fn runoff_rain_weight(d2:f64)->f64 {
+    if d2>=676000000.0 {return 0.0}
+    let taper=1.0-d2/676000000.0
+    taper*taper/std.f64.max(1.0,d2)
+}
+
+priv fn runoff_rain_mix(mut out:RunoffRain,f:RunoffRainField,r:RunoffRainRadar,e:f64,n:f64)->f64 {
+    let weights=[0.0f64;4]
+    let distances=[0.0f64;4]
+    let closest=64000000.0f64
+    for i in 0u64..4 {
+        let dx=e-REGION_SOURCES[27+i].1.to_f64()
+        let dy=n-REGION_SOURCES[27+i].2.to_f64()
+        let d=dx*dx+dy*dy
+        distances[i]=d
+        weights[i]=runoff_rain_weight(d)
+        if f.sites[i].at!=0 && d<closest {
+            closest=d
+            if r.rate<0 {out.intensity=f.sites[i].weather}
+        }
+    }
+    if closest<64000000.0 && r.rate<0 {
+        for i in 0u64..4 {
+            if distances[i]!=closest || f.sites[i].at==0 {continue}
+            out.at=std.num.max(out.at,f.sites[i].at)
+            out.source|=f.sites[i].flags
+            if closest>1.0 {out.source|=RAIN_SPATIAL}
+            break
+        }
+    }
+    let memory=0.0f64
+    let depth=0.0f64
+    let coverage=0.0f64
+    for k in 0u64..24 {
+        let weight=0.0f64
+        let amount=0.0f64
+        let stored=0.0f64
+        let near=676000000.0f64
+        let at=0i64
+        let flags=0u32
+        for i in 0u64..4 {
+            let h=f.sites[i].hours[k]
+            if weights[i]<=0.0 || h.source==0 {continue}
+            let d=distances[i]
+            // A direct station sample owns its hour exactly.
+            if d<=1.0 {
+                flags=h.source
+                at=h.at
+                weight=if flags&RAIN_GAUGE!=0 {1.0f64} else {0.0f64}
+                amount=h.mm
+                stored=h.memory
+                near=d
+                break
+            }
+            if h.source&RAIN_GAUGE==0 {continue}
+            flags|=h.source|RAIN_SPATIAL
+            at=std.num.max(at,h.at)
+            near=std.f64.min(near,d)
+            weight+=weights[i]
+            amount+=h.mm*weights[i]
+            stored+=h.memory*weights[i]
+        }
+        out.at=std.num.max(out.at,at)
+        out.source|=flags
+        let radar=r.hours[k]
+        if weight>0.0 {
+            // Replace the represented fraction, never add two estimates
+            // for a complete hour. Prefer local radar beyond 4 km.
+            let mix=std.f64.clamp((near-250000.0)/15750000.0,0.0,1.0)
+            let represented=std.f64.min(1.0,radar.covered)
+            let reach=std.f64.clamp((676000000.0-near)/276000000.0,0.0,1.0)
+            depth+=amount/weight*(1.0-represented*mix)*reach+radar.mm*mix
+            coverage+=1.0
+            memory+=stored/weight*reach
+        } else {
+            depth+=radar.mm
+            coverage+=radar.covered
+        }
+        if k==0 && coverage>0.0 {out.mm1=depth;out.hours1=coverage}
+        if k==5 && coverage>0.0 {out.mm6=depth;out.hours6=coverage}
+    }
+    if coverage>0.0 {out.mm24=depth;out.hours24=coverage}
+    // The two histories can cover the same storm. Use the stronger
+    // remaining signal without summing both depths into a false peak.
+    std.f64.max(memory,r.memory)
+}
+
+fn runoff_rain_at(field:RunoffRainField,scans:[u8],history:[u8],east:f64,north:f64)->RunoffRain {
+    if field.selected<=0 || field.scan_size!=scans.len() || field.history_size!=history.len() ||
+            !std.f64.is_finite(east) || !std.f64.is_finite(north) ||
+            east<320000.0 || east>=720000.0 || north<3712000.0 || north>=4040000.0 {return RunoffRain{}}
+    let radar=runoff_rain_radar(field,scans,history,east,north)
+    let q=RunoffRain{at:radar.at,source:radar.source}
+    if radar.rate>=0 {
+        q.rate=radar.rate.to_f64()*0.01
+        q.intensity=region_density(radar.rate)
+    }
+    let memory=runoff_rain_mix(mut q,field,radar,east,north)
+    q.response=std.f64.round(256.0*memory/(memory+4.0)).to_i32()
+    q
+}

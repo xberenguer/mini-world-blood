@@ -1,0 +1,152 @@
+namespace projector
+
+// UTC clock and world coordinates only. All volumes refer to precipitation
+// over represented intervals. No channel geometry, water depth or flow here.
+const RAIN_GAUGE:u32=1
+const RAIN_RADAR:u32=2
+const RAIN_WEATHER:u32=4
+const RAIN_TRACE:u32=8
+const RAIN_SPATIAL:u32=16
+const RAIN_BOOK:u32=32
+const RAIN_KLAS:u32=64
+const RAIN_AMBIGUOUS:u32=128
+
+@derive(Copy)
+struct RunoffRain {
+    mm1:f64= -1.0,mm6:f64= -1.0,mm24:f64= -1.0,rate:f64= -1.0
+    hours1:f64=0.0,hours6:f64=0.0,hours24:f64=0.0
+    intensity:i32=0,response:i32=0,at:i64=0,source:u32=0
+}
+
+@derive(Copy)
+struct RunoffRainHour {
+    mm:f64=0.0,memory:f64=0.0,at:i64=0,source:u32=0
+}
+
+@derive(Copy)
+struct RunoffRainSite {
+    hours:[RunoffRainHour;24]=[RunoffRainHour{};24]
+    at:i64=0,weather:i32=0,flags:u32=0
+}
+
+@derive(Copy)
+struct RunoffRainField {
+    selected:i64=0,sites:[RunoffRainSite;4]=[RunoffRainSite{};4]
+    stream:RunoffRainOffsets=RunoffRainOffsets{},supplement:RunoffRainWindow=RunoffRainWindow{}
+    scan_size:u64=0,history_size:u64=0
+}
+
+// A short delay and two draining stores. A 1 h taper at the end of the
+// look-back removes a hard jump. Dimensionless illustrative weights.
+fn runoff_rain_lag(age:i64)->f64 {
+    if age<=0 || age>=RUNOFF_RAIN_DAY {return 0.0}
+    let m=age.to_f64()/60000.0
+    (1.0-std.f64.exp( -m/10.0))*(0.72*std.f64.exp( -m/90.0)+0.28*std.f64.exp( -m/360.0))*
+        std.f64.min(1.0,(1440.0-m)/60.0)
+}
+
+priv fn runoff_rain_add(mut site:RunoffRainSite,ms:i64,at:i64,value:i32,trace:bool,flags:u32) {
+    if at<=0 || at>ms || ms-at>=RUNOFF_RAIN_DAY || value<0 || value>5000 {return}
+    let age=ms-at
+    let k=(age/RUNOFF_RAIN_HOUR).to_u64()
+    let mm=if trace {0.0} else {value.to_f64()*0.254}
+    let source=flags|RAIN_GAUGE|(if trace {RAIN_TRACE} else {0u32})
+    site.hours[k]=RunoffRainHour{mm:mm,memory:mm*runoff_rain_lag(age),at:at,source:source}
+}
+
+priv fn runoff_rain_weather(mut site:RunoffRainSite,ms:i64,at:i64,level:i32,flags:u32) {
+    if at>0 && at<=ms && ms-at<1800000 && at>=site.at {
+        site.at=at
+        site.weather=std.num.clamp(level,0,256)
+        site.flags=flags|RAIN_WEATHER
+    }
+}
+
+// Supplement first. Only the scheduled hourly reset is quantitative.
+// Special reports between resets may repeat part of the same measurement.
+priv fn runoff_rain_station(mut site:RunoffRainSite,b:[u8],p:u64,n:u64,ms:i64) {
+    let i=runoff_rain_upper(b,p,n,RUNOFF_RAIN_ROW,ms)
+    while i>0 {
+        i-=1
+        let pos=p+i*RUNOFF_RAIN_ROW
+        let at=runoff_rain_stamp(b,pos)
+        if ms-at>=RUNOFF_RAIN_DAY {break}
+        if runoff_rain_stamp(b,pos+4)>ms {
+            // A raw RegionBook copy of this same observation cannot
+            // defeat a known later posting time from the supplement.
+            site.hours[((ms-at)/RUNOFF_RAIN_HOUR).to_u64()].at=at
+            continue
+        }
+        let wx=b[pos+10]
+        let rain=match wx {1=>80i32,2=>170,3=>256,_=>0}
+        runoff_rain_weather(mut site,ms,at,rain,RAIN_BOOK)
+        if wx==4 {continue}
+        let q=std.bytes.load_u16_le(b,pos+8).to_i32()
+        runoff_rain_add(mut site,ms,at,if q==65535 {0} else {q},q==65535,RAIN_BOOK)
+    }
+}
+
+priv fn runoff_rain_reports(mut site:RunoffRainSite,book:RegionBook,index:u64,ms:i64,precise:bool) {
+    let key=27+index
+    let base=key*REGION_PER_SITE
+    let i=book.count[key]
+    if i>REGION_PER_SITE || base+i>book.samples.len() {return}
+    while i>0 {
+        i-=1
+        let row=book.samples[base+i]
+        if row.at<=0 || row.at>ms {continue}
+        let age=ms-row.at
+        if age>=RUNOFF_RAIN_DAY {break}
+        if site.hours[(age/RUNOFF_RAIN_HOUR).to_u64()].at==row.at {continue}
+        if row.at>site.at {runoff_rain_weather(mut site,ms,row.at,row.rain,0)}
+        if row.at%RUNOFF_RAIN_HOUR!=RUNOFF_RAIN_MINUTE[index].to_i64()*60000 ||
+                row.snow>0 || row.hundredths<0 {continue}
+        let k=(age/RUNOFF_RAIN_HOUR).to_u64()
+        if site.hours[k].at!=0 {continue}
+        // Old AWC imports round P0000 (0.005 inch) and P0001 to the
+        // same integer. A trusted RNB1 or trace-aware CSV resolves this.
+        if row.hundredths==1 && !row.trace && !precise {
+            site.hours[k]=RunoffRainHour{at:row.at,source:RAIN_AMBIGUOUS}
+            continue
+        }
+        runoff_rain_add(mut site,ms,row.at,row.hundredths,row.trace,0)
+    }
+}
+
+// Set precise only for an IEM RegionBook or a trace-preserving live import.
+// The default also works for unmodified AWC books without inventing depth.
+fn runoff_rain_inputs(book:RegionBook,scans:[u8],history:[u8],klas:Conditions,
+        selected:i64,wall:i64,live:bool,precise:bool)->RunoffRainField {
+    if selected<=0 || selected>wall || selected>253402300799999 {return RunoffRainField{}}
+    let f=RunoffRainField{selected:selected,stream:runoff_rain_offsets(scans,selected),
+        supplement:runoff_rain_history(history,selected),scan_size:scans.len(),history_size:history.len()}
+    let pos=64u64
+    for i in 0u64..4 {
+        if f.supplement.end>0 {
+            let n=std.bytes.load_u32_le(history,16+4*i).to_u64()
+            runoff_rain_station(mut f.sites[i],history,pos,n,selected)
+            pos+=n*RUNOFF_RAIN_ROW
+        }
+        if book.size>0 {runoff_rain_reports(mut f.sites[i],book,i,selected,precise)}
+    }
+    // Only the direct, unblended airport fallback has no replay timeline.
+    // It carries a rain classification, never an amount.
+    if live && selected==wall && !klas.interpolated && klas.at>f.sites[1].at &&
+            klas.at!=f.sites[1].hours[0].at {
+        runoff_rain_weather(mut f.sites[1],selected,klas.at,if klas.rain {80} else {0},RAIN_KLAS)
+    }
+    f
+}
+
+fn runoff_rain_field(book:RegionBook,scans:[u8],history:[u8],klas:Conditions,
+        selected:i64,wall:i64,live:bool)->RunoffRainField {
+    runoff_rain_inputs(book,scans,history,klas,selected,wall,live,false)
+}
+
+// Invert the same projection at a fixed world sample, without reading
+// the viewing pan or adopting its weather. UTM is cheaper for repeated use.
+fn runoff_rain_cell(field:RunoffRainField,scans:[u8],history:[u8],x:i32,y:i32)->RunoffRain {
+    if x< -100000 || x>100000 || y< -100000 || y>100000 {return RunoffRain{}}
+    let q=vegas_weather_point(Pan{x:2*(x-640),y:2*(y-416)})
+    runoff_rain_at(field,scans,history,q.x,q.y)
+}

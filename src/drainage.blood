@@ -1,0 +1,188 @@
+namespace projector
+
+// WDR1. Fixed-cost directory, per-catchment clock and connected floor
+// thresholds. Contains no archived screenshots, addresses or live keys.
+const DRAINAGE_LIMIT:u64=64*1024*1024
+const DRAINAGE_FIRST:u64=64+4*(10752+1)
+struct Drainage {
+    marks:Vec<u8>=Vec.filled(0,0u8),rain:Vec<u8>=Vec.filled(0,0u8)
+    recent:RunoffRainLive=RunoffRainLive{}
+    gauge:StageFeed=StageFeed{},seen:u64=0
+    sx:i32=0,sy:i32=0,lens:i32=0,sites:StageFeedSites=StageFeedSites{}
+    state:Vec<PoolState>=Vec.filled(0,PoolState{})
+    selected:i64= -1,revision:i64=0,active:bool=false,online:bool=false
+}
+
+@derive(Copy)
+struct PoolState {
+    fill:i32=0,wet:i32=0,source:u32=0,at:i64=0,speed:i32=0
+}
+
+@inline
+fn stage_signed(v:u64)->i32 {
+    if v>=32768 {v.to_i32()-65536} else {v.to_i32()}
+}
+
+fn drainage_valid(b:[u8])->bool {
+    if b.len()<=DRAINAGE_FIRST || b.len()>DRAINAGE_LIMIT ||
+        flow_word(b,0)!=0x31524457 || flow_word(b,4)!=1798320081 || flow_word(b,8)!=10752 ||
+        flow_word(b,24)!=DRAINAGE_FIRST || flow_word(b,36)!=8 || flow_word(b,40)!=32 ||
+        flow_word(b,44)!=8 || flow_word(b,64)!=0 {return false}
+    let pools=flow_word(b,12)
+    let readings=flow_word(b,16)
+    let count=flow_word(b,20)
+    let records=flow_word(b,28)
+    let points=flow_word(b,32)
+    if pools==0 || pools>4096 || readings>3000000 || count==0 ||
+       records!=DRAINAGE_FIRST+32*pools || points!=records+8*readings ||
+       b.len()<points+count*8+4 || !drain_sections(b,points+count*8,pools,count) ||
+       std.hash.crc32c(b[..b.len()-4])!=std.bytes.load_u32_le(b,b.len()-4) {return false}
+    let cursor=0u64
+    for i in 0u64..pools {
+        let a=DRAINAGE_FIRST+32*i
+        let k=flow_word(b,a+12)
+        if flow_word(b,a+8)!=cursor || cursor+k>readings || basin_pair(b,a+22)>30000 ||
+           flow_word(b,a+24)>3 || flow_word(b,a)<320000 || flow_word(b,a)>720000 ||
+           flow_word(b,a+4)<3712000 || flow_word(b,a+4)>4040000 {return false}
+        let river=flow_word(b,a+24)==0 && k>0
+        if river && (flow_word(b,48)==0 || flow_word(b,a+16)==0 ||
+                (basin_pair(b,a+20)!=300 && basin_pair(b,a+20)!=900)) {return false}
+        let prior=0i64
+        for j in cursor..cursor+k {
+            let p=records+8*j
+            let m=runoff_rain_stamp(b,p)
+            if m<=prior || (river && flow_word(b,p+4)>57000000) ||
+                    (!river && basin_pair(b,p+6)>3600) {return false}
+            prior=m
+        }
+        cursor+=k
+    }
+    if cursor!=readings {return false}
+    let k=0u64
+    for i in 0u64..10752 {
+        let end=flow_word(b,68+4*i)
+        if end<k || end>count || end-k>65536 {return false}
+        let lo=0u64
+        for j in k..end {
+            let p=points+8*j
+            let key=basin_pair(b,p)
+            if key<lo || basin_pair(b,p+2)>=pools || b[p+6]==0 || b[p+6]>9 || b[p+7]==0 {return false}
+            lo=key+1
+        }
+        k=end
+    }
+    k==count
+}
+
+fn drainage_install(mut dst:Drainage) needs {std.sys.Fs,std.sys.Stdio} {
+    let p=try {std.sys.Fs.read_regular_bounded_nofollow("drainage.bin",DRAINAGE_LIMIT)?}
+        catch {std.sys.IoError{..}=>return}
+    if !drainage_valid(p) {
+        std.sys.Stdio.eprintln("Water · invalid drainage survey, keeping the base map")
+        return
+    }
+    let count=flow_word(p,12)
+    let records=flow_word(p,16)
+    dst.state=Vec.filled(count,PoolState{})
+    dst.marks=std.bytes.Bytes.into_vec(move p)
+    std.sys.Stdio.eprintln("Water · ${count} mapped surfaces · ${records} water level and discharge records")
+    let rain=try {std.sys.Fs.read_regular_bounded_nofollow("rainbook.bin",41943040)?}
+        catch {std.sys.IoError{..}=>return}
+    if runoff_rain_valid(rain) {
+        dst.rain=std.bytes.Bytes.into_vec(move rain)
+        std.sys.Stdio.eprintln("Water · regional gauge and radar history loaded")
+    }
+}
+
+// No time extrapolation. Give a snapshot one hour and never import an
+// hourly reading into a minute interval. A level is not a rainfall total.
+fn pool_stage(b:[u8],a:u64,now:i64)->PoolState {
+    let first=flow_word(b,a+8)
+    let size=flow_word(b,a+12)
+    if size==0 || flow_word(b,a+24)==0 {return PoolState{}}
+    let start=flow_word(b,28)+8*first
+    let last=runoff_rain_upper(b,start,size,8,now)
+    if last==0 {return PoolState{}}
+    let p=start+8*(last-1)
+    let at=runoff_rain_stamp(b,p)
+    let interval=basin_pair(b,p+6).to_i64()
+    let age=now-at
+    if age<0 || age>=(if interval==0 {3600000i64} else {interval*1000}) {return PoolState{}}
+    let value=stage_signed(basin_pair(b,p+4))
+    let datum=stage_signed(basin_pair(b,a+20))
+    let height=std.num.clamp(value-datum,0,basin_pair(b,a+22).to_i32())
+    PoolState{fill:height,wet:std.num.min(256,height*2),source:1,at:at}
+}
+
+fn drain_response(s:PoolState,r:RunoffRain,kind:u64,cap:i32)->PoolState {
+    if s.source==1 {return s}
+    if r.source==0 || r.response<=0 || kind==3 {return PoolState{}}
+    // An uncalibrated catchment gets an intentionally bounded wetting
+    // response, never an observed water level, closure, or spill event.
+    let q=std.num.clamp(r.response,0,256)
+    let max_fill=if kind==0 {cap} else {std.num.min(640,cap)}
+    PoolState{fill:max_fill*q*q/65536,wet:q,source:2,at:r.at}
+}
+
+priv fn drainage_step(mut states:[PoolState],gauge:StageFeed,b:[u8],input:RunoffRainField,
+                      packet:[u8],history:[u8],now:i64) {
+    for i in 0u64..states.len() {
+        let a=DRAINAGE_FIRST+32*i
+        let kind=flow_word(b,a+24)
+        let cap=basin_pair(b,a+22).to_i32()
+        let s=if kind==0 {channel_record(b,a,i,now,cap)}
+            else {stagefeed_pool(gauge,b,a,now,pool_stage(b,a,now))}
+        if s.source!=0 {states[i]=s;continue}
+        let e=flow_word(b,a).to_f64()
+        let n=flow_word(b,a+4).to_f64()
+        let r=runoff_rain_at(input,packet,history,e,n)
+        states[i]=routed_stage(b,i,r,kind,cap,now)
+    }
+}
+
+fn drainage_time(mut d:Drainage,book:RegionBook,packet:[u8],recent:RegionBook,
+                 klas:Conditions,now:i64,wall:i64,enabled:bool,live:bool) {
+    if d.marks.len()==0 {return}
+    if !enabled {
+        if d.active {d.recent=RunoffRainLive{};d.active=false;d.selected= -1}
+        return
+    }
+    if d.seen!=d.gauge.revision {d.seen=d.gauge.revision;d.selected= -1}
+    let fresh=runoff_rain_refresh(mut d.recent,d.rain,packet,wall,enabled,live)
+    let stamp=if packet.len()==REGION_SCAN_BYTES {runoff_rain_stamp(packet,64)} else {0i64}
+    if d.active && !fresh && d.online==live && stamp==d.revision && now>=d.selected &&
+            now/60000==d.selected/60000 {return}
+    let history=if d.recent.history.len()!=0 {d.recent.history[..]} else {d.rain[..]}
+    let field=runoff_rain_field(book,packet,history,klas,now,wall,live)
+    if live {runoff_rain_observations(mut field,book,recent)}
+    drainage_step(mut d.state,d.gauge,d.marks,field,packet,history,now)
+    d.active=true
+    d.online=live
+    d.revision=stamp
+    d.selected=now
+}
+
+test "A measured dry floor takes precedence and the rainfall proxy stays bounded" {
+    let r=RunoffRain{source:1,response:256,at:1000}
+    let s=PoolState{source:1,at:900}
+    assert drain_response(s,r,2,5608).fill==0
+    assert drain_response(PoolState{},r,2,5608).fill==640
+    assert drain_response(PoolState{},RunoffRain{},0,1100).source==0
+    assert stage_signed(65535)== -1 && stage_signed(0)==0 && stage_signed(32767)==32767
+}
+
+// Do the visibility scan once per settled camera. The native weather
+// worker sees only a checked station number and a UTC request time.
+fn drainage_camera(mut d:Drainage,pan:Pan,n:i32,target:i32,wall:i64,ms:i64,dial:CityDial,enabled:bool) {
+    let accept=enabled && d.marks.len()>0 && dial_live(dial) && wall==ms
+    let settled=accept && pan.tx==pan.x && pan.ty==pan.y && target==n && n>=128 && n<768
+    if settled && (d.lens!=n || d.sx!=pan.x || d.sy!=pan.y) {
+        let x=region_origin(pan.x,RIDGE_LEFT,RIDGE_RIGHT,1280,n)
+        let y=region_origin(pan.y,RIDGE_TOP,RIDGE_BOTTOM,832,n)
+        d.sites=stagefeed_visible(d.marks,x,y,n,1280,832,0)
+        d.sx=pan.x
+        d.sy=pan.y
+        d.lens=n
+    }
+    stagefeed_tick(mut d.gauge,if settled {d.sites} else {StageFeedSites{}},wall,ms,dial,accept)
+}

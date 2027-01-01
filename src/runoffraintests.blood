@@ -1,0 +1,125 @@
+namespace projector
+
+// Synthetic values only. The real gauge and radar checks use private files.
+priv fn runoff_rain_test_las(f:RunoffRainField)->RunoffRain {
+    runoff_rain_at(f,[],[],665387.0,3993484.0)
+}
+
+test "Runoff rain separates the selected clock from KLAS and keeps only routine hourly gauge resets" {
+    let t=1707170160000i64
+    let book=region_book()
+    assert region_add(mut book,28,RegionReport{at:t-600000,hundredths:18,rain:80})
+    assert region_add(mut book,28,RegionReport{at:t,hundredths:20})
+    assert region_add(mut book,28,RegionReport{at:t+3600000,hundredths:50})
+    let wall=t+5000000
+    let live=Conditions{at:t+1800000,rain:true}
+    let before=runoff_rain_test_las(runoff_rain_field(book,[],[],live,t-1,wall,false))
+    assert before.mm1<0.0 && before.intensity==80 && before.response==0
+    let then=runoff_rain_test_las(runoff_rain_field(book,[],[],live,t,wall,false))
+    assert std.f64.abs(then.mm1-5.08)<0.00001 && then.response==0
+    let f=runoff_rain_field(book,[],[],live,t+1800000,wall,false)
+    let wet=runoff_rain_test_las(f)
+    assert wet.mm6==then.mm1 && wet.hours6==1.0 && wet.at==t
+    assert wet.response>0 && wet.intensity==0 && wet.rate<0.0 && wet.source&RAIN_KLAS==0
+    let now=runoff_rain_test_las(runoff_rain_field(book,[],[],live,live.at,live.at,true))
+    assert now.intensity==80 && now.source&RAIN_KLAS!=0 && now.mm6==wet.mm6
+    let blended=Conditions{at:live.at,rain:true,interpolated:true}
+    let pan=runoff_rain_test_las(runoff_rain_field(book,[],[],blended,live.at,live.at,true))
+    assert pan.intensity==0 && pan.response==wet.response
+    assert runoff_rain_test_las(runoff_rain_field(book,[],[],live,wall+1,wall,true)).source==0
+    assert runoff_rain_test_las(runoff_rain_field(book,[],[],live,t+1800000,wall,false)).mm6==wet.mm6
+    assert runoff_rain_at(f,[],[],371862.0,3756169.0).source==0
+    let p=vegas_weather_point(Pan{x:0,y:0})
+    let a=runoff_rain_at(f,[],[],p.x,p.y)
+    let b=runoff_rain_cell(f,[],[],640,416)
+    assert a.mm24>0.0 && a.mm24==b.mm24 && a.response==b.response && a.source&RAIN_SPATIAL!=0
+}
+
+test "Runoff rain trace ambiguity, dry intervals, recession and missing days" {
+    let t=1707170160000i64
+    let book=region_book()
+    let row=RegionReport{at:t}
+    runoff_rain_precip(mut row,0.005)
+    assert row.trace && row.hundredths==0 && region_add(mut book,28,row)
+    let trace=runoff_rain_test_las(runoff_rain_field(book,[],[],Conditions{},t,t,true))
+    assert trace.mm1==0.0 && trace.source&RAIN_TRACE!=0 && trace.response==0
+    row.at+=3600000
+    runoff_rain_precip(mut row,0.01)
+    assert !row.trace && row.hundredths==1 && region_add(mut book,28,row)
+    let unknown=runoff_rain_test_las(runoff_rain_field(book,[],[],Conditions{},row.at,row.at,true))
+    assert unknown.mm1<0.0 && unknown.source&RAIN_AMBIGUOUS!=0
+    let amount=runoff_rain_test_las(runoff_rain_inputs(book,[],[],Conditions{},row.at,row.at,true,true))
+    assert std.f64.abs(amount.mm1-0.254)<0.00001
+    let start=row.at+RUNOFF_RAIN_HOUR
+    assert region_add(mut book,28,RegionReport{at:start,hundredths:40})
+    let wall=start+RUNOFF_RAIN_DAY
+    let wet=runoff_rain_test_las(runoff_rain_field(book,[],[],Conditions{},start+1200000,wall,false))
+    let late=runoff_rain_test_las(runoff_rain_field(book,[],[],Conditions{},start+14400000,wall,false))
+    assert wet.response>late.response && late.response>0 && late.mm1<0.0 && late.mm6>10.0
+    assert runoff_rain_test_las(runoff_rain_field(book,[],[],Conditions{},wall,wall,false)).source==0
+}
+
+test "Runoff rainbook rejects corruption and holds both copies for a recorded receipt" {
+    let b=[0u8;80]
+    let words=[0x31424e52u32,80,4,0,0,1,0,0,608000,4032000,96,96,1000,12,18444,0,
+        1707170160,1707170340,5]
+    for i in 0u64..words.len() {std.bytes.store_u32_le_slice(mut b,i*4,words[i])}
+    let crc=std.hash.crc32c(b[..76])
+    std.bytes.store_u32_le_slice(mut b,76,crc)
+    assert runoff_rain_valid(b) && !runoff_rain_valid(b[..79]) && !runoff_rain_valid([])
+    let t=1707170340000i64
+    let book=region_book()
+    assert region_add(mut book,28,RegionReport{at:t-180000,hundredths:5,rain:80})
+    let old=runoff_rain_field(book,[],b,Conditions{},t-1,t,false)
+    assert runoff_rain_at(old,[],b,665387.0,3993484.0).source==0
+    let live=Conditions{at:t-180000,rain:true}
+    let pending=runoff_rain_field(book,[],b,live,t-1,t-1,true)
+    assert runoff_rain_at(pending,[],b,665387.0,3993484.0).source==0
+    let f=runoff_rain_field(book,[],b,Conditions{},t,t,false)
+    let q=runoff_rain_at(f,[],b,665387.0,3993484.0)
+    assert q.source&RAIN_BOOK!=0 && std.f64.abs(q.mm1-1.27)<0.00001
+    assert runoff_rain_at(f,[],[],665387.0,3993484.0).source==0
+    b[72]=4
+    assert !runoff_rain_valid(b)
+}
+
+// One real-size MWX1 layout, two synthetic cells. First is a 6 mm/h
+// return, its eastern neighbour a confirmed zero. Everything else missing.
+priv fn runoff_rain_test_packet()->Vec<u8> {
+    let b=Vec.filled(REGION_SCAN_BYTES,255u8)
+    for i in 0u64..128 {b[i]=0}
+    let words=[0x3158574du32,983172,32611,320000,4032000,384,320,1000,8,
+        1707170280,1,1,600,1200,18,0,1707170160,0,0,0,0,1707170280,0,0,0,0,2]
+    for i in 0u64..words.len() {std.bytes.store_u32_le_slice(mut b,i*4,words[i])}
+    for i in 0u64..122880 {b[135+8*i]=0}
+    let p=128u64+8*(38*384+345)
+    b[p]=88;b[p+1]=2;b[p+7]=1
+    b[p+8]=0;b[p+9]=0;b[p+15]=1
+    let crc=std.hash.crc32c(b[..REGION_SCAN_BYTES-4])
+    std.bytes.store_u32_le_slice(mut b,REGION_SCAN_BYTES-4,crc)
+    b
+}
+
+test "Runoff rain radar integrates bounded time once across the live and historical buffers" {
+    let book=region_book()
+    let packet=runoff_rain_test_packet()
+    let t=1707170160000i64
+    let wall=t+86400000
+    assert region_scan_valid(packet)
+    assert runoff_rain_extend([],packet,t+119999).len()==0
+    let b=runoff_rain_extend([],packet,t+120000)
+    assert runoff_rain_valid(b) && runoff_rain_extend(b,packet,t+180000).len()==0
+    let early=runoff_rain_field(book,packet,b,Conditions{},t+119999,wall,false)
+    assert runoff_rain_at(early,packet,b,665387.0,3993484.0).source==0
+    let f=runoff_rain_field(book,packet,b,Conditions{},t+300000,wall,false)
+    let wet=runoff_rain_at(f,packet,b,665387.0,3993484.0)
+    let dry=runoff_rain_at(f,packet,b,666387.0,3993484.0)
+    assert wet.rate==6.0 && wet.intensity>0 && wet.response>0 && wet.mm1==0.5
+    assert dry.rate==0.0 && dry.mm1==0.0 && dry.source&RAIN_RADAR!=0
+    assert runoff_rain_at(f,packet,b,667387.0,3993484.0).source==0
+    let after=runoff_rain_field(book,[],b,Conditions{},t+3600000,wall,false)
+    let rain=runoff_rain_at(after,[],b,665387.0,3993484.0)
+    assert rain.rate<0.0 && rain.intensity==0 && rain.mm6==1.0 && rain.response>0
+    let again=runoff_rain_field(book,[],b,Conditions{},t+300000,wall,false)
+    assert runoff_rain_at(again,[],b,665387.0,3993484.0).response==wet.response
+}

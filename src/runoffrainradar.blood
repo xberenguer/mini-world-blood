@@ -1,0 +1,103 @@
+namespace projector
+
+// MWX1 is sorted by request, not necessarily by observation. Sort the
+// thin list of rate offsets once, including each timestamp only once.
+@derive(Copy)
+struct RunoffRainOffsets {order:[u64;96]=[0u64;96],count:u64=0}
+
+fn runoff_rain_offsets(b:[u8],ms:i64)->RunoffRainOffsets {
+    let bounds=runoff_rain_scans(b,ms)
+    let slots=RunoffRainOffsets{}
+    let p=bounds.first
+    while p<bounds.end {
+        let at=runoff_rain_stamp(b,p+64)
+        let posted=runoff_rain_stamp(b,p+84)
+        if std.bytes.load_u32_le(b,p+40)&1!=0 && at>0 && at<=ms &&
+                posted>0 && posted<=ms && ms-at<RUNOFF_RAIN_DAY+600000 {
+            let j=slots.count
+            while j>0 && runoff_rain_stamp(b,slots.order[j-1]+64)>at {j-=1}
+            if j>0 && runoff_rain_stamp(b,slots.order[j-1]+64)==at {slots.order[j-1]=p}
+            else {
+                let i=slots.count
+                while i>j {slots.order[i]=slots.order[i-1];i-=1}
+                slots.order[j]=p
+                slots.count+=1
+            }
+        }
+        p+=REGION_SCAN_BYTES
+    }
+    slots
+}
+
+@derive(Copy)
+struct RunoffRainRadarHour {mm:f64=0.0,covered:f64=0.0}
+
+@derive(Copy)
+struct RunoffRainRadar {
+    hours:[RunoffRainRadarHour;24]=[RunoffRainRadarHour{};24]
+    at:i64=0,rate:i32= -1,memory:f64=0.0,source:u32=0
+}
+
+// Hold a rate forward for at most the product's ten-minute TTL.
+// A dry return ends the preceding sample. A missing pixel supplies no
+// replacement. Split at trailing-hour boundaries to retain partial coverage.
+priv fn runoff_rain_interval(mut r:RunoffRainRadar,ms:i64,at:i64,end:i64,raw:i32,kind:u32) {
+    let start=std.num.max(0i64,ms-end)
+    let stop=std.num.min(RUNOFF_RAIN_DAY,ms-at)
+    if start>stop {return}
+    if r.at==0 {
+        r.at=at
+        if ms-at<=600000 {r.rate=raw}
+    }
+    r.source|=RAIN_RADAR|kind
+    let age=start
+    let rate=raw.to_f64()*0.01
+    while age<stop {
+        let k=age/RUNOFF_RAIN_HOUR
+        let to=std.num.min(stop,(k+1)*RUNOFF_RAIN_HOUR)
+        let fraction=(to-age).to_f64()/3600000.0
+        r.hours[k.to_u64()].covered+=fraction
+        r.hours[k.to_u64()].mm+=rate*fraction
+        age=to
+    }
+    if raw>0 {r.memory+=rate*(stop-start).to_f64()/3600000.0*runoff_rain_lag((start+stop)/2)}
+}
+
+// Merge backwards by observation, never arrival. The active grid owns a
+// duplicate, including zero. Both streams use RegionAir.observed.rate units.
+fn runoff_rain_radar(field:RunoffRainField,scans:[u8],history:[u8],e:f64,n:f64)->RunoffRainRadar {
+    let r=RunoffRainRadar{}
+    let s=field.stream.count
+    let h=field.supplement.end
+    let index=0u64
+    if e>=608000.0 && e<704000.0 && n>=3936000.0 && n<4032000.0 {
+        index=((4031999-n.to_i32())/1000*96+(e.to_i32()-608000)/1000).to_u64()
+    } else {h=0}
+    let ms=field.selected
+    let next=ms
+    while s>0 || h>field.supplement.first {
+        let pos=if s>0 {field.stream.order[s-1]} else {0u64}
+        let active=if s>0 {runoff_rain_stamp(scans,pos+64)} else {0i64}
+        let old=if h>field.supplement.first {runoff_rain_stamp(history,h-RUNOFF_RAIN_STRIDE)} else {0i64}
+        let at=std.num.max(active,old)
+        let raw= -1i32
+        let kind=0u32
+        if s>0 && active==at {
+            s-=1
+            let scan=RegionScan{start:pos+128,mask:1,rain_at:at,at:runoff_rain_stamp(scans,pos+36)}
+            raw=region_echo(scans,scan,e,n).rate
+        }
+        if h>field.supplement.first && old==at {
+            h-=RUNOFF_RAIN_STRIDE
+            if raw<0 && runoff_rain_stamp(history,h+4)<=ms {
+                raw=std.bytes.load_u16_le(history,h+12+2*index).to_i32()
+                kind=RAIN_BOOK
+            }
+        }
+        if at<=0 || at>ms || raw<0 || raw>=65535 {continue}
+        let end=std.num.min(next,at+600000)
+        runoff_rain_interval(mut r,ms,at,end,raw,kind)
+        next=at
+    }
+    r
+}

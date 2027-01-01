@@ -1,0 +1,218 @@
+namespace projector
+
+// Optional WDR1 annex after the paint table. Each catchment has a 48-byte
+// section record and each tap a quarter-metre chainage. A clock is never
+// transferred from one sensor type to another.
+fn drain_sections(b:[u8],end:u64,pools:u64,count:u64)->bool {
+    if flow_word(b,48)==0 {
+        return b.len()==end+4 && flow_word(b,52)==0 && flow_word(b,56)==0 && flow_word(b,60)==0
+    }
+    let g=flow_word(b,56)
+    let n=flow_word(b,60)
+    if flow_word(b,48)!=end || flow_word(b,52)!=end+48*pools || g!=end+48*pools+2*count ||
+            n>4096 || g+20*n+4>b.len() {return false}
+    for i in 0u64..pools {
+        let p=end+48*i
+        if flow_word(b,p)>600000 || flow_word(b,p+4)>500000 || flow_word(b,p+8)>1000000 ||
+            basin_pair(b,p+12)>100 || basin_pair(b,p+14)>1200 || basin_pair(b,p+16)>15 ||
+            basin_pair(b,p+18)>5400 || basin_pair(b,p+20)>n || basin_pair(b,p+24)>n {return false}
+        if (basin_pair(b,p+16)&4)!=0 && (flow_word(b,p)==0 || flow_word(b,p+4)==0 ||
+                flow_word(b,p+8)==0 || basin_pair(b,p+12)<10) {return false}
+    }
+    let start=g+20*n
+    let seen=0u64
+    let last=0u64
+    for i in 0u64..n {
+        let p=g+20*i
+        let k=flow_word(b,p+16)
+        if flow_word(b,p)<=last || flow_word(b,p+12)!=seen || k==0 ||
+                start+8*(seen+k)+4>b.len() {return false}
+        last=flow_word(b,p)
+        let at=0u64
+        for j in seen..seen+k {
+            let q=start+8*j
+            if flow_word(b,q)<=at || flow_word(b,q+4)>203200 {return false}
+            at=flow_word(b,q)
+        }
+        seen+=k
+    }
+    start+8*seen+4==b.len()
+}
+
+@derive(Copy)
+struct CatchPulse {value:f64=0.0,at:i64=0,recent:f64=0.0}
+
+// Exact clock evaluation of a normalized unit pulse. Do not mix
+// cumulative depths or treat a dry report as a telemetry gap.
+fn catchment_pulse(b:[u8],index:u64,now:i64,delay:i64,minutes:f64)->CatchPulse {
+    if index==0 || index>flow_word(b,60) {return CatchPulse{}}
+    let g=flow_word(b,56)
+    let pos=g+20*(index-1)
+    let first=g+20*flow_word(b,60)+8*flow_word(b,pos+12)
+    let count=flow_word(b,pos+16)
+    let t=now-delay
+    let h=runoff_rain_upper(b,first,count,8,t)
+    let result=CatchPulse{}
+    if h==0 {return result}
+    let last=runoff_rain_stamp(b,first+8*(h-1))
+    // Keep recession after a window ends. A stale *zero* never masks
+    // a later storm reported by radar.
+    if t-last>21600000 {return result}
+    let i=h
+    while i>0 {
+        i-=1
+        let q=first+8*i
+        let age=t-runoff_rain_stamp(b,q)
+        if age>=21600000 {break}
+        let mm=flow_word(b,q+4).to_f64()/1000.0
+        if mm<=0.0 {continue}
+        let delta=age.to_f64()/60000.0
+        let ratio=delta/minutes
+        result.value+=mm*60.0*ratio*std.f64.exp( -ratio)/minutes
+        result.recent+=mm*std.f64.exp( -delta/90.0)
+    }
+    if t-last<600000 || result.value>0.006 {result.at=last}
+    result
+}
+
+// For a given depth, Manning's equation yields m³/s and m/s. The
+// cross-section uses the recorded bottom width and horizontal side ratio.
+// Only exposed reaches use this solver. No pressure flow or street
+// overtopping is inferred for a buried connection.
+fn channel_capacity(bed:f64,side:f64,depth:f64,k:f64)->(f64,f64) {
+    if depth<=0.0 || bed<=0.0 || k<=0.0 {return (0.0,0.0)}
+    let area=depth*(bed+side*depth)
+    let perimeter=bed+2.0*depth*std.f64.sqrt(1.0+side*side)
+    let velocity=k*std.f64.exp(std.f64.ln(area/perimeter)*(2.0/3.0))
+    (velocity*area,velocity)
+}
+
+fn channel_depth(bed:f64,side:f64,top:f64,slope:f64,rough:f64,q:f64)->(i32,i32) {
+    if q<=0.0 || bed<=0.0 || rough<=0.0 || slope<=0.0 || top<=0.0 {return (0,0)}
+    let k=std.f64.sqrt(slope)/rough
+    let lo=0.0f64
+    let hi=top
+    for i in 0u64..16 {
+        let mid=(lo+hi)*0.5
+        if channel_capacity(bed,side,mid,k).0<q {lo=mid} else {hi=mid}
+    }
+    let v=channel_capacity(bed,side,hi,k).1
+    (std.f64.round(hi*1000.0).to_i32(),std.f64.round(v*1000.0).to_i32())
+}
+
+fn routed_stage(b:[u8],i:u64,r:RunoffRain,kind:u64,cap:i32,now:i64)->PoolState {
+    if kind==3 {return PoolState{}}
+    let ext=flow_word(b,48)
+    if ext==0 {return drain_response(PoolState{},r,kind,cap)}
+    let p=ext+48*i
+    let ha=flow_word(b,p+8).to_f64()
+    let flags=basin_pair(b,p+16)
+    // Smooth a gauge tip rather than dumping its entire interval in
+    // a single frame. Larger contributing areas have longer responses.
+    let minutes=std.f64.min(55.0,9.0+0.48*std.f64.sqrt(ha))
+    let local=catchment_pulse(b,basin_pair(b,p+20),now,0,minutes)
+    let routed=catchment_pulse(b,basin_pair(b,p+24),now,basin_pair(b,p+18).to_i64()*1000,minutes)
+    if local.at==0 && routed.at==0 && r.source==0 {return PoolState{}}
+    let wet=std.f64.max(local.recent,routed.recent)
+    let at=std.num.max(local.at,routed.at)
+    let rate=0.0f64
+    let source=3u32
+    if at!=0 {
+        rate=if local.at==0 {routed.value} else if routed.at==0 {local.value}
+            else {0.42*local.value+0.58*routed.value}
+    } else {
+        // Fall back to measured precipitation planes and bounded memory.
+        // These sources can overlap, so do not add their totals.
+        let m=r.response.to_f64()
+        let prior=4.0*m/std.f64.max(1.0,256.0-m)
+        let hourly=std.f64.max(0.0,r.mm1)
+        let instant=std.f64.max(0.0,r.rate)
+        wet=std.f64.max(hourly,prior)
+        rate=std.f64.max(0.43*prior,0.68*hourly+0.32*instant)
+        source=2
+        at=r.at
+    }
+    let moisture=std.f64.round(256.0*wet/(wet+1.2)).to_i32()
+    if kind!=0 || (flags&4)==0 {
+        let proxy=r
+        proxy.response=moisture
+        proxy.source=source
+        proxy.at=at
+        let level=drain_response(PoolState{},proxy,kind,cap)
+        level.source=source
+        return level
+    }
+    // 1 mm/h on 1 ha is 1/360 m³/s. The runoff fraction is estimated
+    // from surface family and prior wetness, never a measured discharge.
+    let lined=basin_pair(b,p+12)<=17
+    let c=(if lined {0.43} else {0.26})+0.23*moisture.to_f64()/256.0
+    let flow=std.f64.max(0.0,rate-(if lined {0.07} else {0.19}))*ha*c/360.0
+    channel_solution(b,p,flags,cap,flow,source,at,moisture)
+}
+
+// Source 4 is measured local discharge with a *modelled* water line.
+// A zero flow reading is authoritative. Do not add radar water to it.
+// The station cadence caps each sample, including across held records.
+fn channel_record(b:[u8],a:u64,i:u64,now:i64,cap:i32)->PoolState {
+    let n=flow_word(b,a+12)
+    if n==0 || flow_word(b,48)==0 {return PoolState{}}
+    let p=flow_word(b,48)+48*i
+    let flags=basin_pair(b,p+16)
+    if flags&4==0 {return PoolState{}}
+    let first=flow_word(b,28)+8*flow_word(b,a+8)
+    let last=runoff_rain_upper(b,first,n,8,now)
+    if last==0 {return PoolState{}}
+    let q=first+8*(last-1)
+    let t=runoff_rain_stamp(b,q)
+    if now<t || now-t>=basin_pair(b,a+20).to_i64()*1000 {return PoolState{}}
+    let flow=flow_word(b,q+4).to_f64()/1000.0
+    channel_solution(b,p,flags,cap,flow,4,t,if flow>0.0 {256} else {0})
+}
+
+priv fn channel_solution(b:[u8],p:u64,flags:u64,cap:i32,flow:f64,source:u32,at:i64,moisture:i32)->PoolState {
+    let bed=flow_word(b,p).to_f64()/1000.0
+    let side=basin_pair(b,p+14).to_f64()/100.0
+    let grade=flow_word(b,p+4).to_f64()/1000000.0
+    let rough=basin_pair(b,p+12).to_f64()/1000.0
+    let solution=channel_depth(bed,side,cap.to_f64()/1000.0,grade,rough,flow)
+    let speed=if flags&1!=0 {std.num.min(solution.1,9000)} else {0}
+    PoolState{fill:solution.0,wet:moisture,source:source,at:at,speed:speed}
+}
+
+test "Normal flow keeps the same discharge in broad and constrained concrete sections" {
+    let k=std.f64.sqrt(0.0064)/0.015
+    let a=channel_depth(9.144,0.0,3.048,0.0064,0.015,7.12)
+    let b=channel_depth(15.24,4.0,1.8288,0.0064,0.015,7.12)
+    assert a.0>b.0 && b.0>0 && a.1>b.1
+    assert std.f64.abs(channel_capacity(9.144,0.0,a.0.to_f64()/1000.0,k).0-7.12)<0.05
+    assert channel_depth(9.144,0.0,3.048,0.0064,0.015,0.0).0==0
+    assert channel_depth(9.144,0.0,3.048,0.0064,0.015,1000000.0).0==3048
+}
+
+test "Observed stream discharge expires at its own cadence and is never a basin level" {
+    let a=64u64
+    let b=Vec.filled(164,0u8)
+    std.bytes.store_u32_le_slice(mut b,28,96)
+    std.bytes.store_u32_le_slice(mut b,48,112)
+    std.bytes.store_u32_le_slice(mut b,a+12,2)
+    std.bytes.store_u32_le_slice(mut b,a+16,94196781)
+    std.bytes.store_u32_le_slice(mut b,a+20,300)
+    std.bytes.store_u32_le_slice(mut b,96,1000)
+    std.bytes.store_u32_le_slice(mut b,100,0)
+    std.bytes.store_u32_le_slice(mut b,104,2000)
+    std.bytes.store_u32_le_slice(mut b,108,55784)
+    std.bytes.store_u32_le_slice(mut b,112,27432)
+    std.bytes.store_u32_le_slice(mut b,116,4000)
+    std.bytes.store_u32_le_slice(mut b,124,15)
+    std.bytes.store_u32_le_slice(mut b,128,5)
+    assert channel_record(b,a,0,999999,2438).source==0
+    let dry=channel_record(b,a,0,1000000,2438)
+    assert dry.source==4 && dry.fill==0 && dry.speed==0
+    assert channel_record(b,a,0,1300000,2438).source==0
+    let wet=channel_record(b,a,0,2299999,2438)
+    assert wet.source==4 && wet.fill>640 && wet.fill<680 && wet.speed>3000
+    assert pool_stage(b,a,2299999).source==0
+    assert channel_record(b,a,0,2300000,2438).source==0
+    std.bytes.store_u32_le_slice(mut b,128,4)
+    assert channel_record(b,a,0,2299999,2438).speed==0
+}

@@ -66,15 +66,9 @@ priv fn vegas_fields(row:std.json.DocNode,mut s:RegionReport)->bool {
             }
         }
     }
-    // Hourly precipitation (inches) can moisten a road. It cannot
-    // start falling rain, which requires a present-weather code.
-    if row.get("precip") is .Some(q) {
-        if q.as_f64() is .Some(amount) {
-            if std.f64.is_finite(amount) && amount>=0.0 && amount<=50.0 {
-                s.hundredths=std.f64.round(amount*100.0).to_i32()
-            }
-        }
-    }
+    // Preserve the measured period and trace independently of weather.
+    // The 6 and 7 METAR remarks overlap the hourly P group.
+    regional_rain_fields(row,mut s)
     s.knots>=0 || s.cloud>=0 || s.feet_visibility>=0 || wx.len()>0
 }
 
@@ -99,6 +93,15 @@ fn vegas_metars(mut book:RegionBook,mut sky:Conditions,raw:[u8],now:i64)->bool {
         let at=report_int(row,"obsTime")
         if at<=0 || at>now/1000 || at<now/1000-93600 {continue}
         let s=RegionReport{at:at*1000}
+        if row.get("receiptTime") is .Some(post) {
+            if !post.is_null() {
+                let stamp=nws_stamp(post.as_str() ?? "")
+                if stamp<=0 || stamp>now {continue}
+                s.received=std.num.max(s.at,stamp)
+            }
+        }
+        let kind=report_text(row,"metarType")
+        s.special=kind.len()>0 && kind!="METAR"
         if !vegas_fields(row,mut s) {continue}
         if !region_add(mut staged,site,s) {return false}
         if now-s.at>REGION_TTL {continue}
@@ -110,6 +113,9 @@ fn vegas_metars(mut book:RegionBook,mut sky:Conditions,raw:[u8],now:i64)->bool {
         }
     }
     if !recent {return false}
+    staged.exact_rain=true
+    staged.awc=true
+    regional_rain_keep(mut staged,book,now)
     if sample.at>sky.at {sky=sample}
     book=move staged
     true

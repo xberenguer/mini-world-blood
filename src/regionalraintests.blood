@@ -1,0 +1,152 @@
+namespace projector
+
+// Synthetic AWC fixtures use the KLAS :56 reset and UTC clock. One
+// separate October check uses the reported totals identified below.
+priv fn regional_rain_check(local:RegionBook,recent:RegionBook,ms:i64,wall:i64)->RunoffRain {
+    let f=runoff_rain_field(local,[],[],Conditions{},ms,wall,ms==wall)
+    runoff_rain_observations(mut f,local,recent)
+    runoff_rain_at(f,[],[],665387.0,3993484.0)
+}
+
+test "Runoff rain live KLAS trace and one hundredth stay distinct across receipt and refresh" {
+    let t=1707134160000i64
+    let posted=t+180125
+    let local=region_book()
+    let recent=region_book()
+    let sky=Conditions{}
+    let raw=r#"[{"icaoId":"KLAS","obsTime":1707134160,"receiptTime":"2024-02-05T11:59:00.125Z","metarType":"METAR","cover":"BKN","precip":0.01},{"icaoId":"KLAS","obsTime":1707130560,"cover":"BKN","precip":0.005}]"#
+    assert vegas_metars(mut recent,mut sky,std.bytes.of_str(raw),posted)
+    assert recent.exact_rain && recent.awc && recent.size==2
+    let trace=region_latest(recent,28,posted-1)
+    assert trace.trace && trace.hundredths==0 && trace.at==t-3600000
+    assert region_latest(recent,28,posted).received==posted
+    let before=regional_rain_check(local,recent,posted-1,posted)
+    assert before.mm1<0.0 && before.mm6==0.0 && before.source&RAIN_TRACE!=0
+    let q=regional_rain_check(local,recent,posted,posted)
+    assert std.f64.abs(q.mm1-0.254)<0.00001 && q.source&RAIN_AMBIGUOUS==0
+    assert q.at==t && q.rate<0.0 && q.intensity==0
+    let next=r#"[{"icaoId":"KVGT","obsTime":1707137760,"cover":"CLR"}]"#
+    assert vegas_metars(mut recent,mut sky,std.bytes.of_str(next),t+3600000)
+    assert recent.size==3 && sky.at==t
+    let back=regional_rain_check(local,recent,posted,t+3600000)
+    assert back.mm1==q.mm1 && back.response==q.response
+    assert regional_rain_check(local,recent,posted-1,t+3600000).mm1<0.0
+    assert regional_rain_check(local,recent,t+3600001,t+3600000).source==0
+}
+
+test "Runoff rain KLAS overlapping period totals fill only missing resets and never start rain" {
+    let t=1707134160000i64
+    let local=region_book()
+    let recent=region_book()
+    let sky=Conditions{}
+    let raw=r#"[{"icaoId":"KLAS","obsTime":1707134160,"cover":"CLR","precip":0.02,"pcp6hr":0.06,"pcp24hr":0.12},{"icaoId":"KLAS","obsTime":1707130560,"cover":"CLR","precip":0.01},{"icaoId":"KLAS","obsTime":1707133980,"metarType":"SPECI","cover":"OVC","precip":0.06,"pcp6hr":1.0}]"#
+    assert vegas_metars(mut recent,mut sky,std.bytes.of_str(raw),t)
+    let q=regional_rain_check(local,recent,t,t)
+    assert q.hours1==1.0 && q.hours6==6.0 && q.hours24==24.0
+    assert std.f64.abs(q.mm1-0.508)<0.00001 && std.f64.abs(q.mm6-1.524)<0.00001
+    assert std.f64.abs(q.mm24-3.048)<0.00001 && q.rate<0.0 && q.intensity==0
+    assert q.source&RAIN_PERIOD!=0 && q.source&RAIN_DISTRIBUTED!=0
+    let prior=regional_rain_check(local,recent,t-1,t)
+    assert prior.source&RAIN_PERIOD==0 && std.f64.abs(prior.mm24-0.254)<0.00001
+    let later=regional_rain_check(local,recent,t+3600000,t+3600000)
+    assert later.mm1<0.0 && later.hours24==6.0 && std.f64.abs(later.mm24-q.mm6)<0.00001
+    let less=raw.replace("0.06,\"pcp24hr\":0.12","0.01,\"pcp24hr\":null")
+    assert vegas_metars(mut recent,mut sky,std.bytes.of_str(less),t)
+    let conflict=regional_rain_check(local,recent,t,t)
+    assert conflict.hours24==2.0 && std.f64.abs(conflict.mm24-0.762)<0.00001
+    assert conflict.source&RAIN_PERIOD==0
+}
+
+test "Runoff rain exact local KLAS replay wins once and sparse or old input stays missing" {
+    let t=1707134160000i64
+    let local=region_book()
+    let recent=region_book()
+    let raw="\nLAS,2024-02-05 11:56,CLR,M,M,M,M,M,M,M,M,0.00,0.00,M,58.00,10.00,0.01\n"
+    let csv="${REGION_HEADER}${raw}"
+    assert region_load(mut local,std.bytes.of_str(csv))
+    let sky=Conditions{}
+    let duplicate=r#"[{"icaoId":"KLAS","obsTime":1707134160,"cover":"CLR","precip":0.01}]"#
+    assert vegas_metars(mut recent,mut sky,std.bytes.of_str(duplicate),t)
+    let q=regional_rain_check(local,recent,t,t)
+    assert std.f64.abs(q.mm24-0.254)<0.00001 && q.hours24==1.0
+    assert regional_rain_check(local,recent,t+86400000,t+86400000).source==0
+    let dry=r#"[{"icaoId":"KLAS","obsTime":1707137760,"cover":"CLR","pcp6hr":null,"pcp24hr":null}]"#
+    assert vegas_metars(mut recent,mut sky,std.bytes.of_str(dry),t+3600000)
+    let after=regional_rain_check(local,recent,t+3600000,t+3600000)
+    assert after.mm1<0.0 && after.hours24==1.0 && after.mm6==q.mm24
+}
+
+test "Runoff rain retained radar survives a seek and expires independently of the weather opt-in" {
+    let t=1707170160000i64
+    let packet=runoff_rain_test_packet()
+    let hold=RunoffRainLive{}
+    let known=t+121000
+    assert !runoff_rain_refresh(mut hold,[],packet,known,false,true)
+    assert !runoff_rain_refresh(mut hold,[],packet,known,true,false)
+    assert runoff_rain_refresh(mut hold,[],packet,known,true,true)
+    assert hold.stamp==t && runoff_rain_valid(hold.history)
+    assert !runoff_rain_refresh(mut hold,[],packet,known+1000,true,true)
+    assert !runoff_rain_refresh(mut hold,[],[],known+2000,true,false)
+    let book=region_book()
+    let before=runoff_rain_field(book,[],hold.history,Conditions{},known-1,known,false)
+    assert runoff_rain_at(before,[],hold.history,665387.0,3993484.0).source==0
+    let now=runoff_rain_field(book,[],hold.history,Conditions{},known,known,true)
+    assert runoff_rain_at(now,[],hold.history,665387.0,3993484.0).rate==6.0
+    let past=runoff_rain_field(book,[],hold.history,Conditions{},t+601000,t+601000,true)
+    let stale=runoff_rain_at(past,[],hold.history,665387.0,3993484.0)
+    assert stale.rate<0.0 && stale.mm6==1.0 && stale.response>0
+    assert runoff_rain_refresh(mut hold,[],[],t+602000,false,false)
+    assert hold.history.len()==0 && hold.stamp==0
+    assert !runoff_rain_refresh(mut hold,[],packet,t+603000,true,true)
+}
+
+test "Runoff rain live radar can precede a later archive plane without advancing it" {
+    let t=1707170160000i64
+    let packet=runoff_rain_test_packet()
+    let future=runoff_rain_extend([],packet,t+120000)
+    std.bytes.store_u32_le_slice(mut future,64,1707173760)
+    std.bytes.store_u32_le_slice(mut future,68,1707173880)
+    future[72]=0
+    let end=future.len()-4
+    let crc=std.hash.crc32c(future[..end])
+    std.bytes.store_u32_le_slice(mut future,end,crc)
+    assert runoff_rain_valid(future)
+    let b=runoff_rain_extend(future,packet,t+120000)
+    assert runoff_rain_valid(b) && b.len()==future.len()+RUNOFF_RAIN_STRIDE
+    assert runoff_rain_stamp(b,64)==t && runoff_rain_stamp(b,64+RUNOFF_RAIN_STRIDE)==t+3600000
+    let book=region_book()
+    let f=runoff_rain_field(book,[],b,Conditions{},t+300000,t+300000,true)
+    let q=runoff_rain_at(f,[],b,665387.0,3993484.0)
+    assert q.mm1==0.5 && q.rate==6.0
+}
+
+// KLAS, 2026-10-11 11:56 UTC. IEM routine amounts sum to the 6 h
+// and 24 h remarks. This subset keeps only the most recent reset.
+test "Runoff rain KLAS October storm keeps the hourly reset separate from both equal totals" {
+    let t=1791719760000i64
+    let local=region_book()
+    let recent=region_book()
+    let sky=Conditions{}
+    let raw=r#"[{"icaoId":"KLAS","obsTime":1791719760,"wspd":10,"wxString":"-RA","precip":0.09,"pcp6hr":0.53,"pcp24hr":0.53}]"#
+    assert vegas_metars(mut recent,mut sky,std.bytes.of_str(raw),t)
+    let r=regional_rain_check(local,recent,t,t)
+    assert std.f64.abs(r.mm1-2.286)<0.00001 && std.f64.abs(r.mm6-13.462)<0.00001
+    assert std.f64.abs(r.mm24-r.mm6)<0.00001 && r.source&RAIN_DISTRIBUTED!=0
+    assert r.intensity==80 && r.rate<0.0
+    let missing=r#"[{"icaoId":"KLAS","obsTime":1791719760,"wspd":10,"wxString":"-RA","precip":0.09}]"#
+    assert vegas_metars(mut recent,mut sky,std.bytes.of_str(missing),t)
+    let one=regional_rain_check(local,recent,t,t)
+    assert one.mm1==r.mm1 && one.mm6==one.mm1 && one.hours24==1.0
+}
+
+test "Runoff rain trace period and special report never supply measurable hourly depth" {
+    let t=1707134160000i64
+    let local=region_book()
+    let recent=region_book()
+    let sky=Conditions{}
+    let raw=r#"[{"icaoId":"KLAS","obsTime":1707134160,"cover":"SCT","pcp3hr":0.005},{"icaoId":"KLAS","obsTime":1707130560,"metarType":"SPECI","cover":"SCT","precip":0.22,"pcp6hr":0.30}]"#
+    assert vegas_metars(mut recent,mut sky,std.bytes.of_str(raw),t)
+    let q=regional_rain_check(local,recent,t,t)
+    assert q.mm24==0.0 && q.hours24==3.0 && q.source&RAIN_TRACE!=0
+    assert q.response==0 && q.intensity==0
+}

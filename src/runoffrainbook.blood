@@ -1,0 +1,95 @@
+namespace projector
+
+// Four hourly reset series, then cropped MRMS scans on the MWX1 grid.
+// The caller validates once per immutable mapping, never in the cell loop.
+const RUNOFF_RAIN_STRIDE:u64=18444
+const RUNOFF_RAIN_ROW:u64=12
+const RUNOFF_RAIN_DAY:i64=86400000
+const RUNOFF_RAIN_HOUR:i64=3600000
+const RUNOFF_RAIN_MINUTE:[i32;4]=[56i32,56,53,55] // HND LAS VGT LSV
+
+@inline
+fn runoff_rain_stamp(b:[u8],p:u64)->i64 {
+    std.bytes.load_u32_le(b,p).to_i64()*1000
+}
+
+priv fn runoff_rain_layout(b:[u8])->bool {
+    if b.len()<=68 || b.len()>41943040 || std.bytes.load_u32_le(b,0)!=0x31424e52 ||
+            std.bytes.load_u32_le(b,4).to_u64()!=b.len() || std.bytes.load_u32_le(b,8)!=4 {return false}
+    let n=std.bytes.load_u32_le(b,12).to_u64()
+    if n>2048 {return false}
+    let expected=68+n*RUNOFF_RAIN_STRIDE
+    for i in 0u64..4 {
+        let count=std.bytes.load_u32_le(b,16+4*i).to_u64()
+        if count>32768 {return false}
+        expected+=count*RUNOFF_RAIN_ROW
+    }
+    let grid=[608000u32,4032000,96,96,1000,12,18444,0]
+    for i in 0u64..8 {
+        if std.bytes.load_u32_le(b,32+4*i)!=grid[i] {return false}
+    }
+    expected==b.len()
+}
+
+fn runoff_rain_valid(b:[u8])->bool {
+    if !runoff_rain_layout(b) {return false}
+    let end=b.len()-4
+    if std.hash.crc32c(b[..end])!=std.bytes.load_u32_le(b,end) {return false}
+    let p=64u64
+    for i in 0u64..4 {
+        let last=0i64
+        let count=std.bytes.load_u32_le(b,16+4*i).to_u64()
+        for j in 0u64..count {
+            let at=runoff_rain_stamp(b,p)
+            let amount=std.bytes.load_u16_le(b,p+8)
+            if at<=last || at%RUNOFF_RAIN_HOUR!=RUNOFF_RAIN_MINUTE[i].to_i64()*60000 ||
+                    runoff_rain_stamp(b,p+4)<at || (amount>5000 && amount!=65535) ||
+                    b[p+10]>4 || b[p+11]>1 {return false}
+            last=at
+            p+=RUNOFF_RAIN_ROW
+        }
+    }
+    let last=0i64
+    while p<end {
+        let at=runoff_rain_stamp(b,p)
+        if at<=last || runoff_rain_stamp(b,p+4)<at || std.bytes.load_u32_le(b,p+8)>1 {return false}
+        last=at
+        p+=RUNOFF_RAIN_STRIDE
+    }
+    p==end
+}
+
+// First record whose observation (or MWX1 request) is later than ms.
+// Publication is an independent gate. A late scan cannot hide an earlier one.
+fn runoff_rain_upper(b:[u8],p:u64,count:u64,stride:u64,ms:i64)->u64 {
+    let lo=0u64
+    let hi=count
+    while lo<hi {
+        let mid=(lo+hi)/2
+        if runoff_rain_stamp(b,p+mid*stride)<=ms {lo=mid+1} else {hi=mid}
+    }
+    lo
+}
+
+@derive(Copy)
+struct RunoffRainWindow {first:u64=0,end:u64=0}
+
+// MWX1 stores request seconds at byte 36, rain seconds at 64 and
+// publication at 84. Published grids may reference the same scan twice.
+fn runoff_rain_scans(b:[u8],ms:i64)->RunoffRainWindow {
+    if b.len()==0 || b.len()%REGION_SCAN_BYTES!=0 ||
+            b.len()>REGION_MAX_SCANS*REGION_SCAN_BYTES {return RunoffRainWindow{}}
+    let n=b.len()/REGION_SCAN_BYTES
+    let first=runoff_rain_upper(b,36,n,REGION_SCAN_BYTES,ms-RUNOFF_RAIN_DAY-600000)
+    let end=runoff_rain_upper(b,36,n,REGION_SCAN_BYTES,ms)
+    RunoffRainWindow{first:first*REGION_SCAN_BYTES,end:end*REGION_SCAN_BYTES}
+}
+
+fn runoff_rain_history(b:[u8],ms:i64)->RunoffRainWindow {
+    if !runoff_rain_layout(b) {return RunoffRainWindow{}}
+    let n=std.bytes.load_u32_le(b,12).to_u64()
+    let start=b.len()-4-n*RUNOFF_RAIN_STRIDE
+    let first=runoff_rain_upper(b,start,n,RUNOFF_RAIN_STRIDE,ms-RUNOFF_RAIN_DAY-600000)
+    let end=runoff_rain_upper(b,start,n,RUNOFF_RAIN_STRIDE,ms)
+    RunoffRainWindow{first:start+first*RUNOFF_RAIN_STRIDE,end:start+end*RUNOFF_RAIN_STRIDE}
+}

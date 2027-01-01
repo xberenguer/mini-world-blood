@@ -1,0 +1,60 @@
+namespace projector
+
+// One optional job on the existing native weather worker. The only place
+// identifier sent is a reviewed public water-level sensor number.
+@derive(Copy,Eq)
+struct StageFeedRequest {
+    serial:u64=0,site:u64=0,ms:i64=0,live:bool=false
+}
+
+@derive(Copy,Eq)
+struct StageFeedReply {
+    request:StageFeedRequest=StageFeedRequest{},level:StageFeedLevel=StageFeedLevel{}
+}
+
+priv fn stagefeed_address(q:StageFeedRequest)->str {
+    if !q.live || q.serial==0 || q.ms<DIAL_FIRST || q.ms>DIAL_LAST ||
+            stagefeed_index(q.site)>=STAGEFEED_SITES.len() {return ""}
+    let t=std.time.utc(std.time.Timestamp{ns:q.ms*1000000})
+    let y=t.date.year
+    let month=noaa_digits(t.date.month.to_i64())
+    let day=noaa_digits(t.date.day.to_i64())
+    let h=noaa_digits(t.time.hour.to_i64())
+    let m=noaa_digits(t.time.minute.to_i64())
+    let s=noaa_digits(t.time.second.to_i64())
+    let site=q.site
+    "https://gustfront.ccrfcd.org/getStageGraphData/default.aspx?g=${site}&e=${y}-${month}-${day}T${h}:${m}:${s}Z"
+}
+
+priv fn stagefeed_command(q:StageFeedRequest)->Option<std.sys.Command> {
+    let url=stagefeed_address(q)
+    if url.len()==0 {return .None}
+    let cmd=std.sys.command("/usr/bin/curl")
+    cmd.env=.Some(Vec.with_capacity<str>(0))
+    cmd.timeout_ns=3800000000
+    for arg in ["-q","--silent","--fail","--globoff","--proto","=https","--http1.1",
+            "--connect-timeout","2","--max-time","3","--max-filesize","${STAGEFEED_LIMIT}",
+            "--header","Accept-Encoding: identity","--include","--url"] {cmd.args.push(arg.clone())}
+    cmd.args.push(url)
+    .Some(move cmd)
+}
+
+fn stagefeed_read(q:StageFeedRequest,signal:std.sync.Atomic<u64>)->StageFeedReply
+        needs {std.sys.Process,std.sys.Clock} {
+    let reply=StageFeedReply{request:q}
+    if !q.live || q.serial==0 || signal.load(.Acquire)!=q.serial {return reply}
+    let .Some(cmd)=stagefeed_command(q) else {return reply}
+    let start=std.sys.Clock.wall().ns/1000000
+    if start<q.ms || start-q.ms>=40000 {return reply}
+    let out=try {std.sys.run_bytes(cmd,STAGEFEED_LIMIT+NOAA_HEADER_LIMIT)?}
+        catch {std.sys.IoError{..}=>return reply}
+    let received=std.sys.Clock.wall().ns/1000000
+    if received<start || received-q.ms>=45000 || signal.load(.Acquire)!=q.serial ||
+            out.truncated || out.timed_out || out.spawn is .Some(_) ||
+            out.status!=(std.sys.Exit.Code{code:0}) {return reply}
+    // The popup currently serves JSON as text/html. Check framing and
+    // the actual JSON schema instead of relying on the MIME label.
+    let p=noaa_body(NoaaFetch{length:STAGEFEED_LIMIT},out.stdout)
+    if p!=0 {reply.level=stagefeed_parse(out.stdout[p..],q.site,received)}
+    reply
+}

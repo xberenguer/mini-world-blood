@@ -1,0 +1,151 @@
+namespace projector
+
+// Source geometry stays fixed. A real stage, or a separately flagged
+// delayed rainfall estimate, crosses surveyed connected floor contours.
+@inline
+fn drainage_color(old:u32,v:PoolState,z:i32,mat:i32,x:i32,y:i32,level:i32,clock:i64)->u32 {
+    let base=old&0xffffff
+    let seed=grain(x,y)
+    if mat==4 || mat==5 {
+        let gravel=if mat==5 {0x968775u32} else if z<325 {0x998370u32}
+            else if z<750 {0xb29c85u32} else {0xc0ab8fu32}
+        let grade=if z>2550 { -8} else if z>1650 {6} else { -3}
+        let grains=grain(x/4,y/4)%17-8
+        let day=tint(gravel,grade+grains+seed%23-11)
+        base=twilight(day,night_exposure(0x302929),level.to_u32()/256)
+    }
+    let wet=v.fill-z
+    if wet<= -130 || v.fill<=10 {return base}
+    let rim=std.num.clamp((wet+130)*256/180,0,256)
+    let sheet=std.num.clamp(wet+30,0,250)
+    let bend=(x+3*y+(clock/480).to_i32())&31
+    let gleam=if sheet>100 && bend<=3 && seed%5==0 {8} else {0}
+    let silt=tint(0x776852,seed%9-4)
+    let deep=tint(if mat==1 {0x415e5bu32} else {0x395854u32},seed%9-4+gleam)
+    let day=twilight(deep,silt,sheet.to_u32())
+    let night=tint(if mat==1 {0x203037u32} else {0x203b44u32},gleam/2+seed%5-2)
+    let liquid=twilight(day,night_exposure(night),level.to_u32()/256)
+    let mix=if v.source==1 {rim} else {rim*(100+v.wet/2)/256}
+    twilight(liquid,base,mix.to_u32())
+}
+
+// Quarter metres increase downstream. The travelling crests have a
+// sixteen-metre repeat. Each minute meets at the same seam when a new estimate arrives.
+// Only a reach with a resolved orientation can carry directional motion.
+@inline
+fn water_crest(along:i32,speed:i32,clock:i64)->i32 {
+    if speed<=0 {return 0}
+    // Round the number of crests per minute, never the physical speed
+    // shown in a replay report. A phase change cannot make a crest jump.
+    let waves=(speed.to_i64()*60+8000)/16000
+    let distance=(clock%60000)*waves*16000/60000
+    let turn=(((along*250).to_i64()-distance)%16000+16000)%16000
+    let delta=std.num.min(turn,16000-turn).to_i32()
+    std.num.max(0,20-delta/183)
+}
+
+fn drainage_surface(old:u32,v:PoolState,z:i32,mat:i32,x:i32,y:i32,level:i32,clock:i64,along:i32)->u32 {
+    let base=old&0xffffff
+    let seed=grain(x,y)
+    let light=std.num.clamp(level/256,0,256).to_u32()
+    if mat==7 {
+        // The mapped shore of Lake Las Vegas is static. Vary the
+        // reflection on open water without implying a stage reading.
+        let ripple=(x+3*y+(clock/360).to_i32()+grain(x/13,y/8)%7)&31
+        let wave=if ripple<=3 {6} else if ripple>=22 && ripple<27 { -3} else {0}
+        let hue=tint(0x154342,seed%7-3+wave)
+        let dark=tint(night_exposure(0x193238),wave/3)
+        return twilight(twilight(hue,dark,light),base,115)
+    }
+    if mat!=6 && mat!=3 {return drainage_color(base,v,z,mat,x,y,level,clock)}
+    let bed=base
+    if mat==6 {
+        let grainy=seed%13-6+grain(x/4,y/4)%11-5
+        let rim=if z>225 {9} else if z>75 {2} else { -5}
+        let slab=tint(0xaca090,grainy+rim)
+        let dark=tint(night_exposure(0x534d46),grainy/6)
+        bed=twilight(slab,dark,light)
+    }
+    if v.wet>0 && z<160 {
+        bed=twilight(tint(bed, -8-light.to_i32()/20),bed,v.wet.to_u32()/2)
+    }
+    let height=v.fill-z
+    if v.fill<=10 || height<= -32 {return bed}
+    let alpha=std.num.clamp((height+32)*256/68,0,256)
+    let crest=water_crest(along,v.speed,clock)
+    let depth=std.num.clamp(height+25,0,256).to_u32()
+    let day=tint(twilight(0x446260,0x887860,depth),seed%7-3+crest)
+    let night=tint(night_exposure(0x264450),crest*4/5+seed%3-1)
+    twilight(twilight(day,night,light),bed,alpha.to_u32())
+}
+
+// Pixel centers in world units times 128. With a native source grid the
+// one extra guard row and column are included before half-pixel panning.
+fn drainage_paint(mut out:[u32],mut marks:[u64],d:Drainage,x:i32,y:i32,n:i32,pitch:i32,
+                  level:i32,now:i64,first:i32) {
+    if d.marks.len()==0 || n<128 || n>=768 || (pitch!=199 && pitch!=1280 && pitch!=1281) {return}
+    let rows=out.len().to_i32()/pitch
+    let start=std.num.max(0,first)
+    let top=std.num.max(0,(y+start*n)/32768)
+    let bottom=std.num.min(84,(y+rows*n+32767)/32768)
+    let left=std.num.max(0,x/32768)
+    let right=std.num.min(128,(x+pitch*n+32767)/32768)
+    let b=d.marks[..]
+    let begin=flow_word(b,32)
+    let strength=std.num.min(256,768-n)*16384/(n*n)
+    let phase=((now%16000000)+16000000)%16000000
+    let distance=flow_word(b,52)
+    let wing=pitch==199
+    let west=x==(-99-VALLEY_TILE_LEFT)*128
+    for ty in top..bottom {
+        for tx in left..right {
+            let off=64+4*(ty*128+tx).to_u64()
+            let u0=tx*32768+64-x
+            let v0=ty*32768+64-y
+            for j in flow_word(b,off)..flow_word(b,off+4) {
+                let p=begin+8*j
+                let mat=b[p+6].to_i32()
+                let v=if d.active {d.state[basin_pair(b,p+2)]} else {PoolState{}}
+                let z=basin_pair(b,p+4).to_i32()
+                if mat<4 && (v.fill<=10 || z>v.fill+130) && (mat!=3 || z>=160 || v.wet==0) {continue}
+                let k=basin_pair(b,p).to_i32()
+                let u=u0+128*(k%256)
+                let w=v0+128*(k/256)
+                if u<0 || u>=pitch*n || w<start*n || w>=rows*n {continue}
+                if wing && ((u/n<99)!=west) {continue}
+                let i=(w/n*pitch+u/n).to_u64()
+                let along=if distance==0 || v.speed==0 {0} else {basin_pair(b,distance+2*j).to_i32()}
+                let c=drainage_surface(out[i],v,z,mat,VALLEY_TILE_LEFT+tx*256+k%256,
+                        VALLEY_TILE_TOP+ty*256+k/256,level,phase,along)
+                let alpha=(b[p+7].to_i32()*strength+128)/256
+                if alpha==0 || c==(out[i]&0xffffff) {continue}
+                if marks.len()==832 {
+                    let row=(w/n).to_u64()
+                    marks[row]|=1u64<<((u/n)/20).to_u64()
+                }
+                out[i]=(out[i]&0xff000000)|twilight(c,out[i],alpha.to_u32())
+            }
+        }
+    }
+}
+
+test "The Hacienda wedge exposes its floor, rises, and returns on the same clock" {
+    let empty=PoolState{source:1,at:60000}
+    let full=PoolState{source:1,at:120000,fill:1109,wet:256}
+    let base=drainage_color(0x082e2d,empty,540,4,810,1320,65536,60000)
+    let liquid=drainage_color(0x082e2d,full,540,4,810,1320,65536,120000)
+    assert (base>>16)>160 && (liquid>>16)<100
+    assert drainage_color(0x776655,full,2700,2,810,1320,65536,120000)==0x776655
+    assert drainage_color(0x082e2d,empty,540,4,810,1320,65536,60000)==base
+}
+
+
+test "A crest follows the resolved channel at two metres per second" {
+    assert water_crest(0,2000,0)==20 && water_crest(32,2000,3750)==20
+    assert water_crest(0,2000,3750)==0 && water_crest(12,0,1500)==0
+    let even=PoolState{fill:400,wet:240,speed:2000}
+    let a=drainage_surface(0x665544,even,13,6,180,210,65536,0,0)
+    let b=drainage_surface(0x665544,even,13,6,180,210,65536,3750,0)
+    assert a>b && drainage_surface(0x665544,even,13,6,180,210,65536,3750,32)==a
+    assert drainage_surface(0x665544,PoolState{},13,3,180,210,65536,4000,32)==0x665544
+}

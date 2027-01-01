@@ -1,0 +1,42 @@
+namespace projector
+
+// AWC declares these four fields in inches. A trace decodes as 0.005.
+// Keep each window separate, including when the next METAR omits it.
+priv fn regional_rain_amount(row:std.json.DocNode,key:str)->i32 {
+    let .Some(v)=row.get(key) else {return -1}
+    let .Some(q)=v.as_f64() else {return -1}
+    if !std.f64.is_finite(q) || q<0.0 || q>50.0 {return -1}
+    if q>0.0 && q<0.01 {return -2}
+    std.f64.round(q*100.0).to_i32()
+}
+
+fn regional_rain_fields(row:std.json.DocNode,mut s:RegionReport) {
+    if row.get("precip") is .Some(v) {
+        if v.as_f64() is .Some(amount) {runoff_rain_precip(mut s,amount)}
+    }
+    if s.special {return}
+    s.precip3=regional_rain_amount(row,"pcp3hr")
+    s.precip6=regional_rain_amount(row,"pcp6hr")
+    s.precip24=regional_rain_amount(row,"pcp24hr")
+}
+
+// An accepted AWC refresh can lack a station or an older reset entirely.
+// Keep earlier accepted observations within the same 26 h request only.
+// A replacement at the same instant owns the whole observation. Do not
+// repair a correction with fields from the superseded report.
+fn regional_rain_keep(mut staged:RegionBook,old:RegionBook,now:i64) {
+    if !old.awc || old.size==0 {return}
+    for key in 27u64..32 {
+        let base=key*REGION_PER_SITE
+        let n=old.count[key]
+        if n>REGION_PER_SITE || base+n>old.samples.len() {continue}
+        let i=n
+        while i>0 && staged.count[key]<REGION_PER_SITE {
+            i-=1
+            let s=old.samples[base+i]
+            if now-s.at>93600000 {break}
+            if s.at<=0 || s.at>now || s.received>now {continue}
+            let _=region_add(mut staged,key,s)
+        }
+    }
+}

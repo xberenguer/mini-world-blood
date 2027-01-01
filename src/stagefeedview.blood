@@ -1,0 +1,73 @@
+namespace projector
+
+// A validated WDR1 zone carries a WL number at +16 and a county basin
+// OBJECTID at +28. Both must agree. No nearest-gauge substitution.
+priv fn stagefeed_zone(b:[u8],a:u64)->u64 {
+    if a<DRAINAGE_FIRST || a>b.len() || b.len()-a<32 || (a-DRAINAGE_FIRST)%32!=0 {return 0}
+    let site=flow_word(b,a+16)
+    if site==0 || flow_word(b,a+24)==0 {return 0}
+    let i=stagefeed_index(site)
+    if i>=STAGEFEED_SITES.len() || STAGEFEED_SITES[i].1==0 ||
+            STAGEFEED_SITES[i].1!=flow_word(b,a+28) {return 0}
+    site
+}
+
+// Match drainage_paint's exact clipped cell centers, including dry floors.
+// Only visit the directory on a new settled view. Cache the small result
+// between changes. Never rescan the map in the network worker.
+fn stagefeed_visible(b:[u8],x:i32,y:i32,n:i32,pitch:i32,rows:i32,first:i32)->StageFeedSites {
+    let result=StageFeedSites{}
+    if b.len()<=DRAINAGE_FIRST || b.len()>DRAINAGE_LIMIT || flow_word(b,0)!=0x31524457 ||
+            n<128 || n>=768 || pitch<1280 || pitch>1281 || rows<=0 || rows>833 ||
+            first>=rows || x<= -pitch*n || y<= -rows*n || x>=128*32768 || y>=84*32768 {return result}
+    let begin=flow_word(b,32)
+    let pools=flow_word(b,12)
+    if pools==0 || pools>4096 || begin<DRAINAGE_FIRST+32*pools || begin>b.len() {return result}
+    let seen=[0u64;64]
+    let start=std.num.max(0,first)
+    let top=std.num.max(0,(y+start*n)/32768)
+    let bottom=std.num.min(84,(y+rows*n+32767)/32768)
+    let left=std.num.max(0,x/32768)
+    let right=std.num.min(128,(x+pitch*n+32767)/32768)
+    for ty in top..bottom {
+        for tx in left..right {
+            let off=64+4*(ty*128+tx).to_u64()
+            let lo=flow_word(b,off)
+            let hi=flow_word(b,off+4)
+            if hi<lo || hi-lo>65536 || hi>(b.len()-begin)/8 {return StageFeedSites{}}
+            let u0=tx*32768+64-x
+            let v0=ty*32768+64-y
+            for j in lo..hi {
+                let p=begin+8*j
+                let zone=basin_pair(b,p+2)
+                if zone>=pools {return StageFeedSites{}}
+                let bit=1u64<<(zone%64)
+                if seen[zone/64]&bit!=0 {continue}
+                let k=basin_pair(b,p).to_i32()
+                let u=u0+128*(k%256)
+                let v=v0+128*(k/256)
+                if u<0 || u>=pitch*n || v<start*n || v>=rows*n {continue}
+                seen[zone/64]|=bit
+                stagefeed_add(mut result,stagefeed_zone(b,DRAINAGE_FIRST+32*zone))
+                if result.count==6 {return result}
+            }
+        }
+    }
+    result
+}
+
+// The same integer millimetre datum and cap used by pool_stage. Leave
+// the signed instrument value in the cache. Never sum rain and stage.
+fn stagefeed_pool(f:StageFeed,b:[u8],a:u64,ms:i64,prior:PoolState)->PoolState {
+    if !f.active || f.wall!=ms || f.sites.count==0 {return prior}
+    let site=stagefeed_zone(b,a)
+    if site==0 {return prior}
+    let value=stagefeed_level(f,site,ms)
+    if value.at==0 || (prior.source==1 && prior.at>=value.at) {return prior}
+    // 0.01 ft = 381/125 mm. Round to nearest before removing the datum.
+    let num=value.hundredths*381
+    let mm=if num<0 { -(( -num+62)/125)} else {(num+62)/125}
+    let datum=stage_signed(basin_pair(b,a+20))
+    let height=std.num.clamp(mm-datum,0,basin_pair(b,a+22).to_i32())
+    PoolState{fill:height,wet:std.num.min(256,height*2),source:1,at:value.at}
+}

@@ -429,9 +429,11 @@ def chargers(q, target, survey, summary, where="vegas"):
             rec["reason"] = "station point" if not children else "mapped equipment"
 
 
-def run(q, inventory, base, out, output, extras):
+def run(q, inventory, base, out, output, extras, shore=None):
     survey = Survey(base)
     layer = Layer()
+    if shore is not None:
+        print("Lake Las Vegas", layer.read(shore, 255))
     for path in extras:
         print("context", path.name, layer.read(path, 211))
     scans = {}
@@ -466,5 +468,6 @@ if __name__ == "__main__":
     for name in ("evidence", "inventory", "survey", "destination", "audit"):
         p.add_argument(name, type=Path)
     p.add_argument("--context", action="append", type=Path, default=[])
+    p.add_argument("--shore", type=Path, help="Lake Las Vegas terrain.tsv")
     a = p.parse_args()
-    run(a.evidence, a.inventory, a.survey, a.destination, a.audit, a.context)
+    run(a.evidence, a.inventory, a.survey, a.destination, a.audit, a.context, a.shore)

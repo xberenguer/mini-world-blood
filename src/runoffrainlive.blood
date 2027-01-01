@@ -1,0 +1,206 @@
+namespace projector
+
+// AWC represents a P0000 trace as 0.005 inch.
+fn runoff_rain_precip(mut report:RegionReport,amount:f64) {
+    if !std.f64.is_finite(amount) || amount<0.0 || amount>50.0 {return}
+    report.trace=amount>0.0 && amount<0.01
+    report.hundredths=if report.trace {0} else {std.f64.round(amount*100.0).to_i32()}
+}
+
+// Optional, once per accepted native *live* radar reply. Keep only the
+// Vegas rate plane when the worker swaps out its single MWX1 packet.
+// Input history is empty or already validated. An empty result means
+// retain it. No writes to disk and no dependence on display frames.
+// Private snapshots have tag zero. Only tag-one session scans expire.
+fn runoff_rain_extend(history:[u8],packet:[u8],wall:i64)->Vec<u8> {
+    if wall<=0 || wall>4294967295000 || (history.len()>0 && !runoff_rain_layout(history)) ||
+            !region_scan_valid(packet) || std.bytes.load_u32_le(packet,44)!=1 ||
+            std.bytes.load_u32_le(packet,40)&1==0 {return Vec.filled(0,0u8)}
+    let at=runoff_rain_stamp(packet,64)
+    if runoff_rain_stamp(packet,36)>wall || runoff_rain_stamp(packet,84)>wall ||
+            at>wall || wall-at>600000 {return Vec.filled(0,0u8)}
+    let n=0u64
+    let head=64u64
+    if history.len()>0 {
+        n=std.bytes.load_u32_le(history,12).to_u64()
+        head=history.len()-4-n*RUNOFF_RAIN_STRIDE
+    }
+    // A later dated replay in the base cannot suppress a current scan.
+    let insert=runoff_rain_upper(history,head,n,RUNOFF_RAIN_STRIDE,at)
+    if insert>0 && runoff_rain_stamp(history,head+(insert-1)*RUNOFF_RAIN_STRIDE)==at {
+        return Vec.filled(0,0u8)
+    }
+    let keep=1u64
+    for j in 0u64..n {
+        let p=head+j*RUNOFF_RAIN_STRIDE
+        if history[p+8]==0 || wall-runoff_rain_stamp(history,p)<RUNOFF_RAIN_DAY+600000 {keep+=1}
+    }
+    let size=head+keep*RUNOFF_RAIN_STRIDE+4
+    if keep>2048 || size>41943040 {return Vec.filled(0,0u8)}
+    let data=Vec.filled(size,0u8)
+    if history.len()>0 {
+        for i in 0u64..head {data[i]=history[i]}
+    } else {
+        let words=[0x31424e52u32,0,4,0,0,0,0,0,608000,4032000,96,96,1000,12,18444,0]
+        for i in 0u64..16 {std.bytes.store_u32_le_slice(mut data,i*4,words[i])}
+    }
+    std.bytes.store_u32_le_slice(mut data,4,size.to_u32())
+    std.bytes.store_u32_le_slice(mut data,12,keep.to_u32())
+    let dst=head
+    let offset=head
+    for j in 0u64..n {
+        let p=head+j*RUNOFF_RAIN_STRIDE
+        if history[p+8]!=0 && wall-runoff_rain_stamp(history,p)>=RUNOFF_RAIN_DAY+600000 {continue}
+        let target=if j<insert {offset} else {offset+RUNOFF_RAIN_STRIDE}
+        for i in 0u64..RUNOFF_RAIN_STRIDE {data[target+i]=history[p+i]}
+        offset+=RUNOFF_RAIN_STRIDE
+        if j<insert {dst=offset}
+    }
+    std.bytes.store_u32_le_slice(mut data,dst,(at/1000).to_u32())
+    std.bytes.store_u32_le_slice(mut data,dst+4,((wall+999)/1000).to_u32())
+    data[dst+8]=1
+    for y in 0u64..96 {
+        for x in 0u64..96 {
+            let i=128+8*(384*y+288+x)
+            let k=dst+12+2*(96*y+x)
+            data[k]=packet[i]
+            data[k+1]=packet[i+1]
+        }
+    }
+    let crc=std.hash.crc32c(data[..size-4])
+    std.bytes.store_u32_le_slice(mut data,size-4,crc)
+    data
+}
+
+// The host owns one value beside the NOAA worker. Base is the unchanged,
+// validated local RNB1 or []. Retain live arrivals across clock seeks.
+struct RunoffRainLive {
+    history:Vec<u8>=Vec.filled(0,0u8)
+    stamp:i64=0,last:i64=0,base_size:u64=0,base_crc:u32=0
+}
+
+// Constant-time on ordinary frames. A successful refresh invalidates
+// fields built on the previous slice. Never retain archive requests,
+// cloud-only replacements, unverified inputs or anything after opt-out.
+fn runoff_rain_refresh(mut hold:RunoffRainLive,base:[u8],packet:[u8],wall:i64,
+        online:bool,live:bool)->bool {
+    let crc=if base.len()>=4 {std.bytes.load_u32_le(base,base.len()-4)} else {0u32}
+    let changed=false
+    if !online || wall<=0 || wall<hold.last || hold.base_size!=base.len() || hold.base_crc!=crc {
+        changed=hold.history.len()>0
+        if hold.last!=0 || changed {hold=RunoffRainLive{}}
+    }
+    if !online || wall<=0 {return changed}
+    hold.base_size=base.len()
+    hold.base_crc=crc
+    hold.last=wall
+    if !live || packet.len()!=REGION_SCAN_BYTES || std.bytes.load_u32_le(packet,44)!=1 ||
+            std.bytes.load_u32_le(packet,40)&1==0 {return changed}
+    let stamp=runoff_rain_stamp(packet,64)
+    if stamp<=hold.stamp || stamp>wall || wall-stamp>600000 {return changed}
+    if hold.history.len()==0 && base.len()>0 && runoff_rain_layout(base) {
+        let n=std.bytes.load_u32_le(base,12).to_u64()
+        let head=base.len()-4-n*RUNOFF_RAIN_STRIDE
+        let index=runoff_rain_upper(base,head,n,RUNOFF_RAIN_STRIDE,stamp)
+        if index>0 && runoff_rain_stamp(base,head+(index-1)*RUNOFF_RAIN_STRIDE)==stamp {
+            hold.stamp=stamp
+            return changed
+        }
+    }
+    let next=if hold.history.len()>0 {runoff_rain_extend(hold.history,packet,wall)}
+        else {runoff_rain_extend(base,packet,wall)}
+    if next.len()==0 {return changed}
+    hold.history=move next
+    hold.stamp=stamp
+    true
+}
+
+// A measured interval may be longer than an hour. If its hourly resets
+// are incomplete, the unassigned fraction is an estimate at hourly scale.
+// All filled slots carry their real publication's observation timestamp.
+const RAIN_PERIOD:u32=256
+const RAIN_DISTRIBUTED:u32=512
+
+priv fn runoff_rain_period(mut site:RunoffRainSite,ms:i64,at:i64,n:u64,q:i32) {
+    if q== -1 || q< -2 || q>5000 || at<=0 || at>ms || ms-at>=RUNOFF_RAIN_DAY {return}
+    let begin=((ms-at)/RUNOFF_RAIN_HOUR).to_u64()
+    // Never squeeze an older part of a day into the available hours.
+    if begin+n>24 {return}
+    let left=if q== -2 {0.0} else {q.to_f64()*0.254}
+    let missing=0u64
+    for k in begin..begin+n {
+        let h=site.hours[k]
+        if h.source&RAIN_GAUGE!=0 {left-=h.mm}
+        else if h.at!=0 {return}
+        else {missing+=1}
+    }
+    if missing==0 || left< -0.000001 {return}
+    let mm=std.f64.max(0.0,left)/missing.to_f64()
+    let flags=RAIN_GAUGE|RAIN_PERIOD
+    if q== -2 {flags|=RAIN_TRACE}
+    if missing>1 && mm>0.0 {flags|=RAIN_DISTRIBUTED}
+    for k in begin..begin+n {
+        if site.hours[k].at!=0 {continue}
+        let age=ms-at+(k-begin).to_i64()*RUNOFF_RAIN_HOUR
+        site.hours[k]=RunoffRainHour{at:at,source:flags,mm:mm,memory:mm*runoff_rain_lag(age)}
+    }
+}
+
+// Always finish the two hourly series before using any 3/6/24 h group.
+// The pinned supplement and its unpublished markers have first priority.
+// An incomplete or superseded period cannot displace a measured reset.
+priv fn runoff_rain_series(mut site:RunoffRainSite,book:RegionBook,index:u64,ms:i64,n:u64) {
+    if book.size==0 || (n!=1 && !book.awc) {return}
+    let key=27+index
+    let base=key*REGION_PER_SITE
+    let j=book.count[key]
+    if j>REGION_PER_SITE || base+j>book.samples.len() {return}
+    while j>0 {
+        j-=1
+        let r=book.samples[base+j]
+        if r.at<=0 || r.at>ms || r.received>ms {continue}
+        let age=ms-r.at
+        if age>=RUNOFF_RAIN_DAY {break}
+        let k=(age/RUNOFF_RAIN_HOUR).to_u64()
+        let old=site.hours[k]
+        if old.at==r.at && old.source==0 {continue}
+        if n==1 && r.at>site.at {runoff_rain_weather(mut site,ms,r.at,r.rain,0)}
+        if r.special || r.snow>0 || r.at%RUNOFF_RAIN_HOUR!=RUNOFF_RAIN_MINUTE[index].to_i64()*60000 {continue}
+        if n==1 {
+            if old.at!=0 || r.hundredths<0 {continue}
+            if r.hundredths==1 && !r.trace && !book.exact_rain {
+                site.hours[k]=RunoffRainHour{at:r.at,source:RAIN_AMBIGUOUS}
+            } else {
+                runoff_rain_add(mut site,ms,r.at,r.hundredths,r.trace,0)
+            }
+        } else {
+            let q=if n==3 {r.precip3} else if n==6 {r.precip6} else {r.precip24}
+            if q!= -1 {runoff_rain_period(mut site,ms,r.at,n,q)}
+        }
+    }
+}
+
+// Once per field update, never per site. Re-read just the four bounded
+// station timelines to apply known receipt times even on historical seeks.
+// Passing an empty recent book is sufficient for offline CSV replay.
+fn runoff_rain_observations(mut field:RunoffRainField,archive:RegionBook,recent:RegionBook) {
+    if field.selected<=0 {return}
+    let ms=field.selected
+    for i in 0u64..4 {
+        let site=field.sites[i]
+        if site.flags&(RAIN_BOOK|RAIN_KLAS)==0 {
+            site.at=0
+            site.flags=0
+            site.weather=0
+        }
+        for k in 0u64..24 {
+            let h=site.hours[k]
+            if h.source!=0 && h.source&RAIN_BOOK==0 {site.hours[k]=RunoffRainHour{}}
+        }
+        for n in [1u64,3,6,24] {
+            runoff_rain_series(mut site,archive,i,ms,n)
+            runoff_rain_series(mut site,recent,i,ms,n)
+        }
+        field.sites[i]=site
+    }
+}
