@@ -1,5 +1,9 @@
 # Doris French Elementary and the courts west of Pecos
 
+<a href="gallery/readme-russell.webp"><img src="gallery/readme-russell.webp" alt="Doris French Elementary and the courts west of Pecos Road"></a>
+
+Find the school left of center. Compare the pairs of dark basketball courts with the smaller courts below them.
+
 Call `french.finish(grid, data, roads)` after turns, campus and general
 roofs, before generic grade. It returns the number of half-samples written.
 Only valid, empty four-byte records outside the road mask are eligible.

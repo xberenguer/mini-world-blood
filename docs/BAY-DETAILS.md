@@ -1,5 +1,9 @@
 # Mandalay podium and convention roofs
 
+<a href="gallery/readme-bay.webp"><img src="gallery/readme-bay.webp" alt="Mandalay Bay and its convention halls in daylight"></a>
+
+Follow the low podium around the tower to the broad convention roofs.
+
 Checked January 1, 2027 against the [south district survey](SOUTH-DISTRICT.md).
 Metres from (664000, 3995000), UTM 11N. USGS Clark County B22 returns
 and gaps over glass locate the rims. USDA NAIP 126219 (May 16, 2024)

@@ -1,5 +1,9 @@
 # South Strip building survey
 
+<a href="gallery/readme-bay.webp"><img src="gallery/readme-bay.webp" alt="Excalibur and Luxor north of Mandalay Bay"></a>
+
+Find the Luxor pyramid above and left of center. Look beside it for the two dark towers and the pale wings of Excalibur.
+
 Reviewed 2027-01-01. One installation per fresh Las Vegas map, after the
 illustration join, solar repairs, optional SDT1 projection and inner roofs.
 The entry point is

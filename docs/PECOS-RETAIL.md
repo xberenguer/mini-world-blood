@@ -1,5 +1,9 @@
 # Pecos retail
 
+<a href="gallery/readme-russell.webp"><img src="gallery/readme-russell.webp" alt="The large retail roofs and parking fields along Pecos Road"></a>
+
+Compare the angled parking bays at Sam’s Club with the straight aisles at Home Depot.
+
 Run `retail.finish(grid, data, roads)` once after generic roofs and before filling empty ground. It updates the supplied array and returns the number of changed half-samples. Route **11, 12 and 90 through 93** on the Pecos plate to `pecos_retail(kind,h,s,detail,u,v,z,old)`. Use signed world half-sample coordinates, the existing night exposure at grade, and `z == h` on top. Other districts have their own material numbers.
 
 | Kind | Geometry | Visible check |

@@ -1,8 +1,8 @@
-"""Stage a closed list of public numerical layers for a full-screen capture.
+"""Stage a verified public edition and numerical layers for a full-screen capture.
 
-Never copy an input directory, desktop state, artwork, reports or a local media
-pack. The renderer runs in an empty temporary folder and checks registration
-again. The neutral map pins match canopy.py. No canopy atlas is required.
+Accept only the registered public Strip release and matching public map files.
+Never copy a directory, desktop state, observation or local media pack. The renderer runs in an empty temporary folder and checks registration
+again. The neutral map pins match canopy.py. Include the matching neutral canopy survey.
 """
 
 import hashlib
@@ -12,6 +12,18 @@ import sys
 from pathlib import Path
 
 LAYERS = {
+    "canopy.bin": (9443098, "92f98bf6379fccff43d02a7777cbc3d236bea6e3e474549cb6a61933e52987c5"),
+    "city-traffic.bin": (395348, "ef65531bd7ab5f3e82076a0c96ebc55434e39dc20eafebf6581b79c519eef6af"),
+    "deuce.json": (60097, "27a9dff9511b168e3b19b031b7e1e7ff27112c11e3e7cb48b1ebc0e3d891e40a"),
+    "district-traffic.bin": (1333684, "3909626a204ccb634daabd8177196a49866df28e97902e09915ceea244d430f2"),
+    "district-visits.bin": (26936, "0f850b0c84811803e1ff60a54513bccb95f35656242642d4e797cb51b61bdc4b"),
+    "home-roofs.bin": (133172, "7fb47395c431fa6a04a206e68753b3d20af379fc5b0f27411dcf02069949ec3c"),
+    "north-lots.bin": (1798772, "6b0301d29b30442d8977d8bd7bffbfffedf26ff88f061bde29bf21fd0fd87f15"),
+    "strip-ground.bin": (20268, "bf5a5dbf83b3d74a8512017ef0edfb1628b4eb315203df8f9a9cbfc8235a11d4"),
+    "strip-roofs.bin": (353436, "fa75d15e41183681b512c3545939eed70876636e10431b79e848b48d8e2da4c1"),
+    "strip.bin": (8519680, "7da84bb022b871ec34c122495a11ea7492b2ff4504a0c0ddf4a54fb297486ca3"),
+    "urban-join.bin": (1088736, "59b320f6779916378decc20498119dda9c8e385594e140676dc53baa60b4009d"),
+    "urban-night.bin": (40613161, "5b764fd84d93324296b4dafbc02f3480d8562e7c3aa77a45d4416ef94bb47896"),
     "i15sun.bin": (193984, "751a142a0690824baa2aa2050c2022349c903d258d1a7e34fb32d3e800c623f3"),
     "city-ground.bin": (2655920, "3c47e267af70bbd1b9bdd2abf2b1ddd6405daa5bb7e8c36d2f23d232f8b2f2a4"),
     "city-homes.bin": (2422456, "a5b4924677bdf85d35ecfb849933a1d866b7c6607c9be1e86224e9857ee901f3"),

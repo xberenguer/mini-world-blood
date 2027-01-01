@@ -1,5 +1,9 @@
 # UNLV home games in 2026
 
+<a href="gallery/readme-unlv.webp"><img src="gallery/readme-unlv.webp" alt="Wilson and Eller diamonds at UNLV on the evening of April 2, 2026"></a>
+
+This frame locates both diamonds at 6:06 PM Pacific. Use the replay below to follow the pitchers.
+
 At **18:06 PDT on April 2**, both diamonds come into play. Watch for a
 pitcher stepping toward home, then a fielder moving a few metres before
 settling back. At 20:07 Eller goes quiet. Wilson continues until 21:10.

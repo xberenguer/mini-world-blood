@@ -1,5 +1,9 @@
 # Pecos road ends
 
+<a href="gallery/readme-russell.webp"><img src="gallery/readme-russell.webp" alt="The residential streets near Biela and Misty in the Pecos neighborhood"></a>
+
+Find Biela and Misty near the center. Compare their round ends with the continuous bend at Fire Island to the left.
+
 Run the offline survey once in the existing private Pecos input directory. Use one osmium worker and one numeric thread. The plan pass needs no PBF.
 
 ```python

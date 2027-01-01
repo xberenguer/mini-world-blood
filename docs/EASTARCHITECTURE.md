@@ -1,5 +1,9 @@
 # East Strip architectural details
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798410000000,0,0"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sun-blocks-view.webp?v=city1" alt="The eastern edge of the illustrated Strip in afternoon light"></a>
+
+The three Signature towers step down toward the right edge. Use them to line up the facade checks.
+
 The coordinate system is the original 1280 × 832 illustration, measured right and down from its upper left. The survey covered x > 900 from the top to the bottom of the plate. The table gives half-open registration rectangles. Actual edits follow smaller wall profiles inside each rectangle. Street identities were cross-checked against [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The shapes and sample spacing are visual estimates on this projection.
 
 | Site | x and y ranges | Evidence and interpretation |

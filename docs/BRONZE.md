@@ -1,5 +1,9 @@
 # Wynn, Encore and adjoining golf course
 
+<a href="gallery/wynn-course.webp"><img src="gallery/wynn-course.webp" alt="The fairways along the edge of Wynn Golf Club"></a>
+
+The fairways locate the join in the public survey. Check the bronze glass in the illustrated Strip view.
+
 The Strip artwork and the north map meet midway across Encore and the course. Keep a common ground coordinate on either side. Match the source edition and artwork stamps before installing a replacement. The close render, the overview and the moving sun use the same registered scene.
 
 ## Towers

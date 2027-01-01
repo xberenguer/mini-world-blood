@@ -1,5 +1,9 @@
 # North Strip and the central view
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798848097000,0,-1344"><img src="https://xberenguer.github.io/mini-world-blood/gallery/westgate-view.webp?v=two-expressions-1" alt="Westgate and the north Strip skyline near the convention campus"></a>
+
+Start at Westgate and follow the skyline toward the four matching towers of Turnberry Place.
+
 Start with the [daylight skyline](../src/striprisefields.blood) at camera (−107, −1192), field 128. Pan home for the [west side](HOMEARCHITECTURE.md), [east side](EASTARCHITECTURE.md), [freeway islands](STRIPGROUND.md) and [central displays](STRIP-LIGHTS.md). The local artwork uses the registered 26 December 2026 survey. Ground and roof materials are optional local data. They do not travel with the source.
 
 ## What the skyline measures

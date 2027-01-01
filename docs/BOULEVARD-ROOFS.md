@@ -1,5 +1,9 @@
 # South Boulevard additions after Clark B22
 
+<a href="gallery/readme-silverton.webp"><img src="gallery/readme-silverton.webp" alt="South Las Vegas Boulevard between the Brightline site and Silverton"></a>
+
+Find the Brightline site near the top and West Robindale farther left. This view covers the two southern sites.
+
 Reviewed January 1, 2027. The May 16, 2024 USDA NAIP frames and September
 12, 2025 overhead comparison show changes since the height survey. Positions
 below use approach metres from UTM 11N (664000, 3995000). Roof heights

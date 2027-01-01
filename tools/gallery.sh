@@ -520,7 +520,7 @@ PYFINE
     capture=--la
 elif (( readme_only )) && [[ $mode == render ]]; then
     python3 -IB "$root/tools/readme_survey.py" "$maps"
-    capture=--take
+    capture=--illustrated
 elif [[ $mode != check ]]; then
     # The archive also visits Spanish Trail, across the west join.
     # Only site mode can opt into the separately verified Pages inputs.
@@ -974,7 +974,7 @@ PYORBIT
         fi
         # Bash 3.2 treats an empty array as unset with nounset enabled.
         args=("$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step")
-        if (( readme_only )); then args+=(--public-district); fi
+        if (( readme_only )); then args+=(--public-desktop); fi
         if (( la_only || drive_only || devore_only || weather_only || atlas_only || primary_only || eclipse_only )); then args+=("$zoom"); fi
         if (( gauge )); then args+=(--weather-gauge)
         elif (( valley_weather )); then args+=(--weather-valley)

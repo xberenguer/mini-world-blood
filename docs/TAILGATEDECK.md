@@ -1,5 +1,9 @@
 # A noon opening at Tailgate Beach Club
 
+<a href="gallery/readme-bay.webp"><img src="gallery/readme-bay.webp" alt="The pool grounds beside Four Seasons at Mandalay Bay"></a>
+
+This June view locates the small pool by Four Seasons. Use the January replay below for the opening.
+
 On **Monday, January 25, 2027**, look just below and left of the small freeform pool next to Four Seasons at Mandalay Bay. At pan `1666 1366`, follow a faint change from one character to its neighbor around screen position (1369, 807). The second walk goes the other way. The larger [Mandalay Bay Beach wave pool](MANDALAY.md) stays quiet in January.
 
 ## What is scheduled

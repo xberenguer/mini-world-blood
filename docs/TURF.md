@@ -1,5 +1,9 @@
 # Daylight grass and field paint in Las Vegas
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798401600000,6072,365"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sunset-day.webp?v=vegas1" alt="Grass and baseball diamonds at Sunset Park in daylight"></a>
+
+Use the diamonds at Sunset Park to compare the green of the field with the infield dirt.
+
 The five city sheets share a small set of textured brushes. At their central
 shade, the original graded lawn has RGB (95, 127, 38) and a generic pitch
 has (72, 128, 60). Both have a conspicuous green channel. The table shows

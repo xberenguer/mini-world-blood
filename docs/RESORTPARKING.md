@@ -1,5 +1,9 @@
 # Exposed resort parking in Las Vegas
 
+<a href="gallery/life-strip-lots.webp"><img src="gallery/life-strip-lots.webp" alt="Outdoor parking rows at Excalibur during a simulated night shift"></a>
+
+These Excalibur rows show one moment of modeled use. The counts below describe available spaces.
+
 The [Strip survey](../src/resortrows.blood) covers **1,748 possible positions** in 23 groups and 103 runs. Of these, 1,426 are on the ground and 322 on exposed decks. Numbers count places the simulation can use. Several cars can share one 5 × 7 ASCII cell at normal zoom. Actual occupancy, individual markings and current access remain unknown.
 
 ## Where to look

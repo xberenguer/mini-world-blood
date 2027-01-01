@@ -1,5 +1,9 @@
 # Harry Reid runway pavement
 
+<a href="gallery/landing.webp"><img src="gallery/landing.webp" alt="A jet over the runway at Harry Reid International Airport"></a>
+
+Follow the jet onto runway 1L in the replay to check the dark tire marks against the pale concrete.
+
 The clearest clue from the Strip is the dark landing wear inside pale concrete.
 It stays broad through much of 1L/19R. On 1R/19L it almost disappears between
 the two landing zones. The [daylight finish](../src/klaswest.blood) follows those

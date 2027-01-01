@@ -1,5 +1,9 @@
 # West buildings on the illustrated Strip
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798410000000,0,0"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sun-blocks-view.webp?v=city1" alt="The western hotels and towers of the illustrated Strip in daylight"></a>
+
+Find Treasure Island above and left of center, then look for The Martin near the bottom edge.
+
 The Command–F3 view uses the original 1280 × 832 illustration. This pass adds restrained daylight detail to 20 independently registered surfaces in columns 0–900. It keeps the existing silhouettes, glazing colours, night art, lettering, signs, lit windows and planted areas. Balcony bands represent groups of floors at this scale. No new floor counts, tenants, lights, equipment or cast shadows are inferred.
 
 ## Integration and rollback

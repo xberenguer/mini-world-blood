@@ -1,5 +1,9 @@
 # Davis Memorial Park, Las Vegas
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1774713607300,6072,365"><img src="https://xberenguer.github.io/mini-world-blood/gallery/long-drive-view.webp?v=two-expressions-1" alt="Eastern Avenue between Davis Memorial Park and Sunset Park"></a>
+
+For orientation, find the grounds along Eastern Avenue in the upper left. Use the camera below to check the planting.
+
 At the east end of LAS, the [Eastern Avenue grounds](https://s3.amazonaws.com/CFSV2/fileuploads/9571/daviscemeterymaps.pdf)
 have mature trees in the west, more open lawn near the angled drive and a
 separate strip of bare ground to the southeast. [The offline pass](../tools/terrain/south_district/davis.py)

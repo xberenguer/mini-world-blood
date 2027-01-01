@@ -1,5 +1,9 @@
 # Parked paint on exposed South District lots
 
+<a href="gallery/readme-silverton.webp"><img src="gallery/readme-silverton.webp" alt="The parking aisles south of Bass Pro Shops at Silverton"></a>
+
+Use the rows south of the store for orientation. Check the individual parked cars with the desktop canopy layer loaded.
+
 The [district loader](../src/district.blood) runs the parking check
 after registering both survey blocks and before clearing covered marks.
 

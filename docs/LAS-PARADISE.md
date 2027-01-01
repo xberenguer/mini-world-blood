@@ -1,5 +1,9 @@
 # Paradise Road at LAS
 
+<a href="gallery/readme-terminal.webp"><img src="gallery/readme-terminal.webp" alt="Paradise Road and the airport approaches north of Terminal 1"></a>
+
+Airport Center is near the upper left. Use the Paradise Road camera below to distinguish the three offices.
+
 Reviewed 2027-01-01. Add **Airport Center C only**. In the terrain panel
 loop import `paradise` with the other district modules and call this after
 the Reno block, before copying the sheet into the district.

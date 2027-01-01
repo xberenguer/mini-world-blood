@@ -1,5 +1,9 @@
 # Las Vegas Valley roof and sunlight checks
 
+<a href="gallery/readme-silverton.webp"><img src="gallery/readme-silverton.webp" alt="The Berkley hotel beside the Silverton complex in daylight"></a>
+
+This midday view locates The Berkley beside Silverton. Use the January afternoon replay to check the roof shadow.
+
 These are fitted heights from the 2022 USGS Clark County B22 survey
 (NV_ClarkCo_2_B22) matched to the registered local map. The survey predates
 the 26 December 2026 street extract. None of these fits establishes

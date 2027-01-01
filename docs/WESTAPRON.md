@@ -1,5 +1,9 @@
 # Harry Reid west apron
 
+<a href="gallery/readme-bay.webp"><img src="gallery/readme-bay.webp" alt="The west apron at Harry Reid International Airport beyond the south Strip"></a>
+
+Look near the upper edge, right of center, for the Koval Lane apron. Use the July replay for the rotor motion.
+
 At the Koval Lane end of the Atlantic-side apron, one parked helicopter
 runs its rotor down over a painted circle. Look for a small change in the
 ink and the moving shadow. Both skids stay in place. The helicopter and

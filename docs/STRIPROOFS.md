@@ -1,5 +1,9 @@
 # North Strip roof pigments
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798848097000,0,-1344"><img src="https://xberenguer.github.io/mini-world-blood/gallery/westgate-view.webp?v=two-expressions-1" alt="The north Strip and the residential roofs around Las Vegas Country Club"></a>
+
+Use the fairways in the upper right to locate the Country Club roofs for the color comparison.
+
 The [offline preparation tool](../tools/terrain/strip_roofs.py) measured **1,017 of 1,243 eligible roofs**, covering **41,061 existing map samples** in the north view. All coordinates are native source samples within x −53…1221 and y −569…−1. The illustrated central Strip and its wings receive no records.
 
 ## Reproduce

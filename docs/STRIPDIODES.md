@@ -1,5 +1,9 @@
 # Seven illustrated Strip displays
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437601100,0,0"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bepis-view.webp?v=two-expressions-1" alt="The illuminated signs along the illustrated Strip at night"></a>
+
+Use this night view to find the signs between Horseshoe and ARIA. The offsets below show when to watch each design.
+
 Reviewed 31 December 2026 in Las Vegas. These are **original imagined spots** made for a handful of ASCII cells. The signs, businesses and venues have local evidence. The designs, timing, palettes, pairings and placement of the spots are creative choices. No advertiser supplied this rotation. It has no live feed, recorded campaign, performer, character, audio or scheduled event.
 
 ## Review at native scale

@@ -1,5 +1,9 @@
 # UNLV athletics in the aerial view
 
+<a href="gallery/readme-unlv.webp"><img src="gallery/readme-unlv.webp" alt="UNLV athletics grounds with the two diamonds and the blue tennis courts"></a>
+
+Find the blue tennis courts in the upper left. Wilson lies above and to their left, with the smaller Eller diamond below.
+
 The projection registers the northwest campus to the 26 December 2026
 survey. Its control points include the practice grounds, tennis courts
 and outfield fences. Independent ground checks came within about

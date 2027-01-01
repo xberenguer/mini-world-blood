@@ -1,5 +1,9 @@
 # Las Vegas Convention Center east campus
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798848097000,0,-1344"><img src="https://xberenguer.github.io/mini-world-blood/gallery/westgate-view.webp?v=two-expressions-1" alt="The convention campus and Westgate on Paradise Road"></a>
+
+For orientation, follow Paradise Road to the connected halls just right of center.
+
 The [Blood pass](../src/conventionfront.blood) is confined to the connected North, Central and South halls east of Paradise Road. The Grand Lobby turns from the south face of North Hall to the west face of Central. The narrow roof over Desert Inn joins South Hall. West Hall and its activity remain under [the existing implementation](LVCC.md).
 
 ## Integration

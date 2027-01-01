@@ -1,5 +1,9 @@
 # Bass Pro entrance at Silverton
 
+<a href="gallery/readme-silverton.webp"><img src="gallery/readme-silverton.webp" alt="Bass Pro Shops and the paved forecourt at Silverton"></a>
+
+Look just below the peaked canopy for the short footbridge between the two basins.
+
 Reviewed 2027-01-01. All E,N coordinates are metres from 664000, 3990000
 in UTM 11N. This is a small local correction to
 [the mapped store](https://www.openstreetmap.org/way/196508094),

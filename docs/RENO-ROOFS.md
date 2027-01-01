@@ -1,5 +1,9 @@
 # East Tropicana and west LAS roof checks
 
+<a href="gallery/readme-bay.webp"><img src="gallery/readme-bay.webp" alt="The hangar district between East Tropicana and the west side of the airport"></a>
+
+Use the hangars along the upper edge, right of center, to locate the row of street-side canopies.
+
 Reviewed January 1, 2027. Coordinates are metres from UTM 11N
 (664000, 3995000). USGS Clark B22 supplies heights above grade. USDA
 NAIP 126219 (May 16, 2024) and the September 12, 2025 overhead review

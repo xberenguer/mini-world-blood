@@ -1,5 +1,9 @@
 # Ballpark construction at Tropicana
 
+<a href="gallery/tropicana-work.webp"><img src="gallery/tropicana-work.webp" alt="The ballpark under construction at the former Tropicana site"></a>
+
+Find the cranes around the bowl, then compare the earlier work and the night lights.
+
 [Watch the day shift, earlier construction and work lights in ASCII](STRIP-VIEWS.md#the-tropicana-work-site)
 
 Choose **LV → Tropicana & Ballpark** on the Mac desktop or move to

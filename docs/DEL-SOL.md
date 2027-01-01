@@ -1,5 +1,9 @@
 # Del Sol High School
 
+<a href="gallery/readme-russell.webp"><img src="gallery/readme-russell.webp" alt="Del Sol High School and the surrounding streets east of McLeod Drive"></a>
+
+Find the running track around the football field below and to the right of center.
+
 The campus is [OSM 27710183](https://www.openstreetmap.org/way/27710183)
 on the east side of McLeod Drive between Oquendo and Patrick. Coordinates
 below are metres east and north of **671000, 3995000 in UTM 11N**.

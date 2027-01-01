@@ -1,5 +1,9 @@
 # Oasis Las Vegas RV Resort
 
+<a href="gallery/readme-silverton.webp"><img src="gallery/readme-silverton.webp" alt="Oasis Las Vegas RV Resort across I-15 from Silverton"></a>
+
+Follow the loops east of the freeway to the storage court north of Windmill.
+
 The Silver supplement covers [way 196512273](https://www.openstreetmap.org/way/196512273)
 east of I-15 and the adjoining buff storage court north of Windmill.
 The grey western yard lies inside the resort way. Coordinates in

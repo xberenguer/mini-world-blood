@@ -1,5 +1,9 @@
 # Bass Pro Shops south entrance
 
+<a href="gallery/readme-silverton.webp"><img src="gallery/readme-silverton.webp" alt="The sidewalk along the south entrance of Bass Pro Shops"></a>
+
+In the 12:03:27 Pacific replay, watch the approach to the doors near columns 276–277 in row 109.
+
 One modeled shopper follows the store-side sidewalk, pauses on the paved
 forecourt, approaches the entrance and walks back after an indoor interval.
 The person has the same coat and pace on both legs. No vehicle, crossing,

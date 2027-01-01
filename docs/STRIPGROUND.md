@@ -1,5 +1,9 @@
 # Ground texture on the illustrated Strip
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798410000000,0,0"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sun-blocks-view.webp?v=city1" alt="The I-15 interchanges west of the illustrated Strip in daylight"></a>
+
+Follow I-15 from Spring Mountain to Flamingo and look inside the ramps for the patches of bare ground.
+
 The [private preparation tool](../tools/terrain/strip_ground.py) sampled the original home view and produced **2,531 daylight corrections in 34 connected patches**. Most are in the I-15 interchanges at Spring Mountain and Flamingo. The input windows cover all 1,064,960 source centers at grade. Only 0.24% of the illustration passed every check and received a change.
 
 ## Where to look

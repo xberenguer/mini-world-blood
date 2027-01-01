@@ -1,5 +1,9 @@
 # Mandalay Bay, Harry Reid International and Silverton
 
+<a href="gallery/readme-bay.webp"><img src="gallery/readme-bay.webp" alt="Mandalay Bay, the south Strip and the western edge of the airport"></a>
+
+Start at the three arms of Mandalay Bay and look for the separate W tower beside them.
+
 Private survey edition for the December 26, 2026 south and valley pair.
 Reviewed January 1, 2027 UTC. The compact SDT1 input records land use,
 height, roof family and edge orientation. It has no imagery or captured

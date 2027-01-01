@@ -1,5 +1,9 @@
 # LAS east cargo concrete and T3 apron
 
+<a href="gallery/readme-terminal.webp"><img src="gallery/readme-terminal.webp" alt="Terminal 3 and the east cargo apron at Harry Reid International Airport"></a>
+
+Compare the broad concrete beside Terminal 3 with the cargo stands farther east.
+
 Reviewed 2027-01-01. E and N are metres from (664000, 3995000) in UTM 11N,
 EPSG:32611. This is a daylight material correction in
 [`airfield.ramp_detail`](../tools/terrain/south_district/airfield.py).

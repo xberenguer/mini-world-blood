@@ -1,5 +1,9 @@
 # Traffic beyond the main roads
 
+<a href="gallery/readme-plaza.webp"><img src="gallery/readme-plaza.webp" alt="The Plaza and Fremont Street after midnight on New Year’s Day"></a>
+
+Main Street crosses the Plaza end of the illuminated canopy. Use the desktop replay to check the lane restrictions.
+
 The optional desktop layer uses directed approaches in the [Nevada road census](../tools/neighborhood/README.md).
 The road shapes and tagged controls come from the 26 December 2026 Nevada extract.
 Road data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0.
