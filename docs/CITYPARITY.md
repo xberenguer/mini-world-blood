@@ -4,6 +4,8 @@
 
 Compare the Strip at night with the [Los Angeles skyline](la/README.md).
 
+**North Strip and central view · 31 December 2026** — [Skyline, lots and supported roof colors](NORTHSKY.md), [habitat movement](HABITAT.md) and [LED masks](STRIP-LIGHTS.md). These are Las Vegas sites. Keep the depth, shade, material confidence, motion and final 5 × 7 readability checks for LA and later regions. LA needs its own roof registration and sign inventory. No Vegas plates, animals or branded programs are assigned to LA.
+
 **Review snapshot · 29 December 2026 · Ohio `38ab911`**
 
 The reference target is the **Linux wallpaper at 1×**. The baseline covers source and pinned survey data. The checks below still need a release build, real playback and timings. Record macOS and browser results separately.
@@ -367,3 +369,14 @@ Keep the original test and a local LA comparison for each fix. Vegas **pan**, **
 | To record | LA performance | Baseline and candidate | Same two-way route | Pending | Pending | Verify next build |
 | To record | LA 1× traffic | SR 60 and district evidence | Same weekday, weekend and night | Pending | Pending | Verify next build |
 | To record | Vegas reviewed LED fix | Program, mesh and exposure rate | Independent loops and zoom | Pending | Pending | Verify next build |
+
+### Open athletic grounds and turf · 31 December 2026
+
+[UNLV](UNLV.md) registers each playing surface independently of the
+stands and roofs. The importer treats stadium perimeters as boundaries
+unless a building is tagged. Apply the same rule on future imports.
+[Las Vegas turf](TURF.md) uses registered daylight brushes across its
+five sheets. Keep Los Angeles materials and phenology local. Use Grand
+Park, the Coliseum and Griffith Park to check for unintended changes
+in shared rendering. Other venues still need their own measured plans
+and dated evidence for any [replay](UNLVGAMES.md).

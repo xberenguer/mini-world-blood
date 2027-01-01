@@ -1,0 +1,107 @@
+namespace projector
+
+// The hand-painted Strip starts halfway through Wynn Golf Club. Use one
+// grass finish on both sides of that cut, only on this registered course.
+// Source coordinates follow Desert Inn, Paradise, Sands and the resort edge.
+priv fn wynn_lawn(x:i32,y:i32)->bool {
+    if x<650 || x>1017 || y< -109 || y>151 {return false}
+    let ring=[6500i32,50,8140,-1080,8380,-970,10170,320,10030,550,
+        8430,1510,8210,1290,7850,1480,7470,1480,6900,850,6750,510]
+    site_inside(ring,x.to_f64(),y.to_f64())
+}
+
+// A common dark green with a small variation from the source brightness.
+// The survey lawn is brighter than the illustrated turf. Keep darker
+// planting, water, paths, sand, roofs and all night illumination intact.
+priv fn wynn_grass_rgb(c:u32,survey:bool)->u32 {
+    let r=((c>>16)&255).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    if g<46 || g>179 || g<r+2 || g<b+17 || b>102 || r<b-3 {return c}
+    let delta=g-(if survey {127} else {110})
+    let tone=std.num.clamp(delta*2/3,-33,30)
+    (c&0xff000000)|tint(0x30563b,tone)
+}
+
+// Continue the surveyed grain under the illustrated grass. The two
+// treatments overlap here, so blend by their shared ground coordinates.
+// Water, pale paths and sand have no matching grass and keep their ink.
+priv fn wynn_overlap(ink:u32,under:u32,y:i32)->u32 {
+    let c=wynn_grass_rgb(ink,false)
+    let survey=wynn_grass_rgb(under,true)
+    if survey==under {return c}
+    let r=((ink>>16)&255).to_i32()
+    let g=((ink>>8)&255).to_i32()
+    let b=(ink&255).to_i32()
+    let bed=r>g+14 && g>=b+6 && b<112 && r<213 && g<144
+    if c==ink && !bed {return ink}
+    // Muted earth in the planted strips between holes. Avoid an abrupt
+    // end where the textured illustration gives way to the survey.
+    let paint=if bed {twilight(ink,survey,105)} else {c}
+    let amount=if bed {lamp_fade(y-5,47)} else {lamp_fade(y-3,34)*3/4}
+    (ink&0xff000000)|twilight(paint,survey,amount.to_u32())
+}
+
+priv fn wynn_finish(mut day:[u32],south:[u32],mut north:[u32],mut rows:[u32],mut marks:Vec<u32>) {
+    for y in -109i32..152 {
+        for x in 650i32..1018 {
+            if !wynn_lawn(x,y) {continue}
+            if y<0 {
+                let k=((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()
+                north[k]=wynn_grass_rgb(north[k],true)
+            } else {
+                let k=(y*1280+x).to_u64()
+                let base=south[(y*MAP_W+x-MAP_LEFT).to_u64()]
+                day[k]=wynn_overlap(day[k],base,y)
+            }
+        }
+    }
+    // Suppress both previous seasonal lawn dyes on the course. Retain
+    // the sparse column keys and every entry elsewhere in the valley.
+    for y in -109i32..0 {
+        let row=(y-NORTH_TOP).to_u64()
+        for i in rows[row].to_u64()..rows[row+1].to_u64() {
+            let x=(rows[i]>>8).to_i32()+SUMMERLIN_LEFT
+            if wynn_lawn(x,y) {rows[i]&=0xffffff00}
+        }
+    }
+    let count=0u64
+    for i in 0u64..marks.len() {
+        let p=(marks[i]>>8).to_i32()
+        if wynn_lawn(p%1280,p/1280) {continue}
+        marks[count]=marks[i]
+        count+=1
+    }
+    marks.truncate(count)
+}
+
+fn wynn_turf(mut day:[u32],mut map:South) {
+    if map.survey_time!=1798320081 || map.gardens.center.len()==0 || !north_ready(map) ||
+        day.len()!=1280*832 || map.solar.plants.north is .None {return}
+    let n=move map.north
+    map.north=.None
+    if move n is .Some(sheet) {
+        let north=move sheet
+        let r=move map.solar.plants.north
+        map.solar.plants.north=.None
+        if move r is .Some(index) {
+            let rows=move index
+            if rows.len()>=GROW_ROWS && north.survey_time==map.survey_time {
+                wynn_finish(mut day,map.light,mut north.light,mut rows,mut map.gardens.center)
+            }
+            map.solar.plants.north=.Some(move rows)
+        }
+        map.north=.Some(move north)
+    }
+}
+
+test "Wynn turf shares a green across the join and excludes water, sand and neighboring sites" {
+    assert wynn_lawn(804,-45) && wynn_lawn(804,0) && wynn_lawn(804,55)
+    assert !wynn_lawn(615,96) && !wynn_lawn(889,167) && !wynn_lawn(940,-60)
+    assert wynn_grass_rgb(0x5f7f26,true)==wynn_grass_rgb(0x506e30,false)
+    for c in [0x062129u32,0x204843,0xd3c294,0xb8aaa3,0x975447,0x363a3a] {
+        assert wynn_grass_rgb(c,false)==c && wynn_grass_rgb(c,true)==c
+        assert wynn_overlap(c,0x204843,17)==c
+        if c!=0x975447 {assert wynn_overlap(c,0x5f7f26,17)==c}
+    }
+}

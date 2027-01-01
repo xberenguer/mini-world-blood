@@ -1,0 +1,83 @@
+namespace projector
+
+// UNLV northwest campus. Local east / south plan units are approximately
+// one metre. The origin and scale come from a least-squares fit to public
+// survey vertices. Use the same half-sample centre and vertical scale as
+// site_point. No screen coordinates or source imagery enter a release.
+const UNLV_W:i32=808
+const UNLV_H:i32=928
+const UNLV_PLAN_SIZE:u64=808*928
+struct UnlvPlan {ink:Vec<u32>=Vec.filled(UNLV_PLAN_SIZE,0u32)}
+
+fn unlv_point(u:f64,v:f64,h:f64)->MapPin {
+    let origin=MapPin{x:2659.08955292,y:292.32748726}
+    site_point(origin,u*1.00231014, -v*1.00282429,h)
+}
+
+@inline
+priv fn unlv_ink(color:u32,height:i32)->u32 {
+    let z=(std.num.clamp(height,0,100)*55+50)/100
+    (z.to_u32()<<24)|(color&0xffffff)
+}
+
+fn unlv_dot(mut p:UnlvPlan,x:i32,y:i32,color:u32,height:i32) {
+    if x>=0 && x<UNLV_W && y>=0 && y<UNLV_H {
+        p.ink[(y*UNLV_W+x).to_u64()]=unlv_ink(color,height)
+    }
+}
+
+fn unlv_rect(mut p:UnlvPlan,x0:i32,y0:i32,x1:i32,y1:i32,color:u32,height:i32) {
+    let c=unlv_ink(color,height)
+    for y in std.num.max(0,y0)..std.num.min(UNLV_H,y1) {
+        for x in std.num.max(0,x0)..std.num.min(UNLV_W,x1) {
+            p.ink[(y*UNLV_W+x).to_u64()]=c
+        }
+    }
+}
+
+fn unlv_line(mut p:UnlvPlan,x0:i32,y0:i32,x1:i32,y1:i32,width:i32,color:u32,height:i32) {
+    let dx=x1-x0
+    let dy=y1-y0
+    let n=std.num.max(1,std.num.max(std.i32.abs(dx),std.i32.abs(dy)))
+    let bias=width/2
+    for i in 0i32..=n {
+        let u=(x0*(n-i)+x1*i+n/2)/n-bias
+        let v=(y0*(n-i)+y1*i+n/2)/n-bias
+        unlv_rect(mut p,u,v,u+width,v+width,color,height)
+    }
+}
+
+// Pair intersections at cell centres. This also handles the cut-outs in
+// the stadium stands, laboratory wings and non-rectangular parking bays.
+fn unlv_polygon(mut p:UnlvPlan,uv:[i32],color:u32,height:i32) {
+    if uv.len()<6 || uv.len()%2!=0 || uv.len()>256 {return}
+    let y0=UNLV_H
+    let y1=0i32
+    for j in 0u64..uv.len()/2 {
+        y0=std.num.min(y0,uv[2*j+1])
+        y1=std.num.max(y1,uv[2*j+1])
+    }
+    let cuts=[0i32;128]
+    for y in std.num.max(0,y0)..std.num.min(UNLV_H,y1) {
+        let a=uv.len()-2
+        let used=0u64
+        for j in 0u64..uv.len()/2 {
+            let b=2*j
+            let ay=uv[a+1]
+            let by=uv[b+1]
+            if (ay<=y)!=(by<=y) {
+                let x=uv[a].to_f64()+(uv[b]-uv[a]).to_f64()*
+                    ((y-ay).to_f64()+0.5)/(by-ay).to_f64()
+                let k=used
+                let cut=std.f64.ceil(x-0.5).to_i32()
+                while k>0 && cuts[k-1]>cut {cuts[k]=cuts[k-1];k-=1}
+                cuts[k]=cut
+                used+=1
+            }
+            a=b
+        }
+        for j in 0u64..used/2 {
+            unlv_rect(mut p,cuts[2*j],y,cuts[2*j+1],y+1,color,height)
+        }
+    }
+}

@@ -6,6 +6,8 @@
 
 [Issue #4](https://github.com/xberenguer/mini-world-blood/issues/4) covers the two properties on the registered City 1 illustration. The existing cream and rose tower lighting and independently occupied hotel rooms remain in place. [The new Blood layer](../src/facades.blood) picks out the small signs that were still dark or washed in the general building color.
 
+The [current playback pass](STRIP-LIGHTS.md) animates the upper Caesars screen after this red base has been prepared. The registration and historical color comparisons below concern the base and fixed trim.
+
 ## What the references support
 
 * UNLV Special Collections and The Neon Museum recorded [reddish-orange tower lettering at Caesars Palace](https://special.library.unlv.edu/sites/default/files/NEO%20Neon%20Survey/neo000013/neo000013-006.pdf#page=3) on August 11, 2017. The visible west tower mark stays steady. Using the same hue for the entrance pylon title is an estimate.

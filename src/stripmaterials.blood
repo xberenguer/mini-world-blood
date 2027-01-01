@@ -1,0 +1,107 @@
+namespace projector
+
+// Optional local material measurements. Registration and clipping use
+// survey coordinates, never display pixels. A missing input is harmless.
+const STRIP_ROOF_MAGIC:u32=0x31465253
+const STRIP_LOTS_MAGIC:u32=0x31474c4e
+const STRIP_GROUND_MAGIC:u32=0x31444753
+const STRIP_STAMP:u32=1798320081
+const STRIP_NORTH_CRC:u32=0xd8ab8858
+
+fn strip_records(raw:[u8],magic:u32,cover:[u8])->u64 {
+    let home=magic==STRIP_GROUND_MAGIC
+    if !home && magic!=STRIP_ROOF_MAGIC && magic!=STRIP_LOTS_MAGIC {return 0}
+    if raw.len()<28 || raw.len()>20+8*1280*832 || std.bytes.load_u32_le(raw,0)!=magic ||
+        std.bytes.load_u32_le(raw,4)!=STRIP_STAMP || std.bytes.load_u32_le(raw,8)!=STRIP_NORTH_CRC {return 0}
+    let count=std.bytes.load_u32_le(raw,12).to_u64()
+    if 20+8*count!=raw.len() || std.hash.crc32c(raw[..raw.len()-4])!=std.bytes.load_u32_le(raw,raw.len()-4) {return 0}
+    let last=0u64
+    for j in 0u64..count {
+        let i=std.bytes.load_u32_le(raw,16+8*j).to_u64()
+        if (j>0 && last>=i) || raw[23+8*j]!=0 {return 0}
+        last=i
+        if home {
+            if i>=1280*832 {return 0}
+        } else {
+            if i>=NORTH_BAND || cover.len()!=NORTH_BAND {return 0}
+            let x=(i%NORTH_COLS.to_u64()).to_i32()+NORTH_LEFT
+            let y=(i/NORTH_COLS.to_u64()).to_i32()+NORTH_TOP
+            if x< -53 || x>1221 || y< -569 || y>=0 {return 0}
+            if magic==STRIP_ROOF_MAGIC && cover[i]!=15 {return 0}
+            if magic==STRIP_LOTS_MAGIC && cover[i]!=0 {return 0}
+        }
+    }
+    count
+}
+
+fn strip_matched(map:South)->bool {
+    if map.survey_time!=STRIP_STAMP.to_u64() || !north_ready(map) {return false}
+    let .Some(sun)=map.solar.data else {return false}
+    solar_grid_matches(sun,map.survey_time) && std.bytes.load_u32_le(sun,12)==STRIP_NORTH_CRC &&
+        map.solar.canopy_edition.sun==0xa3a10ea4
+}
+
+fn strip_material_file(mut day:[u32],cover:[u8],path:str,magic:u32) needs {std.sys.Fs,std.sys.Stdio} {
+    let home=magic==STRIP_GROUND_MAGIC
+    if day.len()!=(if home {1280u64*832} else {NORTH_SIZE}) {return}
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow(path,20+8*1280*832)?}
+        catch {std.sys.IoError{..}=>return}
+    let raw=bytes.view_of()
+    let count=strip_records(raw,magic,cover)
+    if count==0 {
+        std.sys.Stdio.eprintln("Ignoring damaged or unmatched ${path}")
+        return
+    }
+    let used=0u64
+    for j in 0u64..count {
+        let i=std.bytes.load_u32_le(raw,16+8*j).to_u64()
+        let paint=std.bytes.load_u32_le(raw,20+8*j)
+        let prior=day[i]&0xffffff
+        let next=paint
+        if magic==STRIP_ROOF_MAGIC {
+            // Preserve the surveyed relief around the roof pigment.
+            let tone=std.num.clamp((luma(prior)-189)/4,-16,12)
+            next=twilight(tint(paint,tone),prior,192)
+        } else if !home {
+            let x=(i%NORTH_COLS.to_u64()).to_i32()+NORTH_LEFT
+            let y=(i/NORTH_COLS.to_u64()).to_i32()+NORTH_TOP
+            // West Hall already has its own quarter-sample model here.
+            if x>=534 && x<721 && y>= -238 && y< -102 && lvcc_clear(x,y) {continue}
+            let r=(prior>>16).to_i32()
+            let g=((prior>>8)&255).to_i32()
+            let b=(prior&255).to_i32()
+            // Keep restored fairways, trees, lanes and water. Only the
+            // former lawn paint within the festival lot becomes tarmac.
+            let event=x>=157 && x<=376 && y>= -371 && y<= -204 &&
+                g-r>=12 && g-b>16
+            if !event && (r<130 || r-g<16 || g-b<7) {continue}
+        }
+        day[i]=(day[i]&0xff000000)|next
+        used+=1
+    }
+    std.sys.Stdio.eprintln("Local materials · ${path} · ${used}/${count} samples · USDA NAIP 2024")
+}
+
+fn strip_north_materials(mut map:South) needs {std.sys.Fs,std.sys.Stdio} {
+    if !strip_matched(map) {return}
+    let .Some(n)=move map.north else {map.north=.None;return}
+    if n.survey_time==map.survey_time && !n.skyline {
+        if n.cover is .Some(mask) {
+            strip_material_file(mut n.light,mask,"strip-roofs.bin",STRIP_ROOF_MAGIC)
+            strip_material_file(mut n.light,mask,"north-lots.bin",STRIP_LOTS_MAGIC)
+        }
+    }
+    map.north=.Some(move n)
+}
+
+fn strip_home_materials(mut day:[u32],map:South) needs {std.sys.Fs,std.sys.Stdio} {
+    if !strip_matched(map) || day.len()!=1280*832 {return}
+    // Check the registered painting too. A public redrawn centre can
+    // otherwise use a different original under the same regional grid.
+    let a=lot_stamp(day,MapBox{left:182,top:271,right:188,bottom:277})
+    let b=lot_stamp(day,MapBox{left:745,top:144,right:751,bottom:150})
+    let c=lot_stamp(day,MapBox{left:918,top:592,right:924,bottom:598})
+    if a!=0xe7541a556a7956d6 && b!=0xe974f8d84f3af498 {return}
+    if c!=0xaab65682aa9c6fc0 && (a!=0xe7541a556a7956d6 || b!=0xe974f8d84f3af498) {return}
+    strip_material_file(mut day,[],"strip-ground.bin",STRIP_GROUND_MAGIC)
+}

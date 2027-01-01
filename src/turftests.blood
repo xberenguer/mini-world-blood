@@ -1,0 +1,151 @@
+namespace projector
+
+// Twice the excess keeps half-unit boundaries exact.
+priv fn turf_excess_twice(c:u32)->i32 {
+    2*((c>>8)&255).to_i32()-(c>>16).to_i32()-(c&255).to_i32()
+}
+
+test "Turf matches both exact field brushes on every sheet and requires visible ground" {
+    let pitch=day_grade(0x669255)
+    let ball=day_grade(0x73934d)
+    let pixels=[pitch,ball,pitch,ball,day_grade(0x537f88),day_grade(0x408f98),
+        day_grade(0xf2f0ea),day_grade(0x9f8e83),pitch^1,ball^1,0x507c36,0x638d45]
+    let packed=[0u8;69]
+    for i in 0u64..pixels.len() {
+        std.bytes.store_u32_le_slice(mut packed,32+3*i,pixels[i])
+    }
+    // First two samples are open. The next pair with identical paint
+    // is covered. All the controls are open, including the near matches.
+    let sun=[15u8;44]
+    sun[3]=0
+    sun[35]=0
+    for band in 1i32..=5 {
+        let table=growing_table(band,0)
+        let rows=Vec.filled(0,0u32)
+        let left=if band==5 {SUMMERLIN_LEFT} else if band==4 {WEST_LEFT} else {NORTH_LEFT}
+        if band<=2 {
+            growing_read(mut rows,table,pixels,[],sun,left,NORTH_TOP,0,12,false,0)
+        } else {
+            growing_read(mut rows,table,[],packed,sun,left,NORTH_TOP,0,12,band>=4,0)
+        }
+        assert rows.len()==2
+        assert rows[0]==(growing_column(left)|TURF_PITCH)
+        assert rows[1]==(growing_column(left+1)|TURF_BALL)
+    }
+}
+
+test "Turf reserves seasonal field ink for registered windows and their side of the fence" {
+    let areas=pitch_windows()
+    for i in 0u64..areas.len() {
+        let f=areas[i]
+        let x=(f.left+f.right)/2
+        let y=(f.top+f.bottom)/2
+        let bit=1u32<<i.to_u32()
+        let band=if i<5 {4i32} else {3}
+        let expected=if i<5 {GROW_WEST_BALL} else if i<7 {GROW_SUNSET_BALL} else {GROW_SOCCER}
+        let paint=if i==7 {TURF_PITCH} else {TURF_BALL}
+        let c=day_grade(if i==7 {0x669255u32} else {0x73934d})
+        let table=growing_table(band,bit)
+        let kind=plant_material(table,c,x,y)
+        assert turf_registered(kind,bit,x,y)==expected
+        assert turf_registered(kind,255-bit,x,y)==paint
+        assert turf_registered(kind,bit,f.left-1,y)==paint
+        let plain=growing_table(band,0)
+        assert plant_material(plain,c,x,y)==paint
+    }
+    assert turf_registered(GROW_SUNSET_BALL,255,3608,501)==TURF_BALL
+    assert turf_registered(GROW_SUNSET_BALL,255,3875,804)==TURF_BALL
+    assert turf_registered(GROW_SUNSET_BALL,255,3875,811)==GROW_SUNSET_BALL
+}
+
+test "Turf keeps the graded texture, quiet peaks and separate local growing seasons" {
+    let jan=growing_date(VegasTime{year:2024,month:1,day:15})
+    let jul=growing_date(VegasTime{year:2024,month:7,day:15})
+    let sep=growing_date(VegasTime{year:2024,month:9,day:15})
+    for entry in [(GROW_LAWN,0x799143u32,-37i32,37i32),(GROW_FAIR,0x648c44,-19,28),
+            (GROW_GREEN,0x8ead58,-14,14),(GROW_ROUGH,0x758348,-31,31),
+            (GROW_WEST_BALL,0x73934d,-25,25),(GROW_SUNSET_BALL,0x73934d,-25,25),
+            (GROW_SOCCER,0x669255,-22,22),(TURF_PITCH,0x669255,-22,22),(TURF_BALL,0x73934d,-25,25)] {
+        let kind=entry.0
+        let base=day_grade(entry.1)
+        let peak=0i32
+        for month in 1i32..=12 {
+            let date=growing_date(VegasTime{year:2024,month:month,day:15})
+            let ink=turf_ink(kind,date)
+            if kind>=TURF_PITCH {assert ink==turf_ink(kind,jan)}
+            for j in entry.2..=entry.3 {
+                let c=day_grade(tint(entry.1,j))
+                let shown=growing_shift(c,ink)
+                assert (shown>>16).to_i32()==(c>>16).to_i32()+ink.r
+                assert ((shown>>8)&255).to_i32()==((c>>8)&255).to_i32()+ink.g
+                assert (shown&255).to_i32()==(c&255).to_i32()+ink.b
+                let excess=turf_excess_twice(shown)
+                assert excess<=68
+                if j==0 {peak=std.num.max(peak,excess)}
+            }
+        }
+        assert peak>=50
+        let winter=growing_shift(base,turf_ink(kind,jan))
+        let summer=growing_shift(base,turf_ink(kind,jul))
+        if kind==GROW_LAWN || (kind>=GROW_WEST_BALL && kind<=GROW_SOCCER) {
+            assert winter>>16>((winter>>8)&255)
+            assert turf_excess_twice(summer)>turf_excess_twice(winter)+24
+        }
+    }
+    assert turf_ink(GROW_FAIR,sep).g<turf_ink(GROW_FAIR,jan).g
+    assert turf_ink(GROW_WEST_BALL,jul).g>turf_ink(GROW_WEST_BALL,sep).g
+    assert turf_ink(GROW_SUNSET_BALL,jul).g<turf_ink(GROW_SUNSET_BALL,sep).g
+}
+
+test "Turf reference and calibrated rows agree on protected materials, night and rewind" {
+    let t=VegasTime{year:2026,month:12,day:28}
+    let date=growing_date(t)
+    let x=MAP_LEFT
+    let y=0i32
+    let rows=growing_fixture(y,x,TURF_PITCH)
+    let p=GrowingMap{south:.Some(rows)}
+    let original=day_grade(0x669255)
+    for level in [65536i32,39000,12500,0,65536] {
+        let sky=sky_bands(level)
+        let before=turf_palette(date,sky,false)
+        let after=turf_palette(date,sky,true)
+        assert before[14]==GrowingInk{} && before[15]==GrowingInk{}
+        for i in 5u64..=10 {assert after[i]==before[i]}
+        if level==0 {for ink in after {assert ink==GrowingInk{}}}
+        let _=growing_update(mut p,t,level)
+        let c=sun_pixel(original,0x102132,sky)
+        let line=[c;3]
+        growing_row(mut line,x-1,y,p)
+        assert line[0]==c && line[2]==c && line[1]==growing_shift(c,after[14])
+        if level==65536 {assert line[1]==0x4d674b}
+        if level>0 {
+            assert p.ink[12]==before[12] && p.survey_ink[12]==after[12]
+            assert p.ink[1]==after[1]
+        }
+    }
+}
+
+test "Turf overview comparison invalidates the hot crop without touching the clock or survey" {
+    let city=window_city()
+    defer city_release(move city)
+    city.now=1798488000000
+    let t=vegas_date(city.now)
+    assert t.sunlight==65536
+    city.level=t.sunlight
+    city.cache.south.solar.plants.south=.Some(growing_fixture(0,MAP_LEFT,TURF_BALL))
+    assert growing_update(mut city.cache.south.solar.plants,t,city.level)
+    assert !neutral_turf(mut city,false)
+    city.cache.plain=true
+    city.cache.capturing=true
+    let base=day_grade(0x73934d)
+    for hot in [false,true,false,true] {
+        city.cache.south.level=city.level
+        assert neutral_turf(mut city,hot)
+        assert city.cache.south.level== -1 && city.now==1798488000000 && city.level==65536
+        let pixel=[base]
+        growing_row(mut pixel,MAP_LEFT,0,city.cache.south.solar.plants)
+        assert pixel[0]==(if hot {0x4c6648u32} else {base})
+    }
+    city.now+=86400000
+    assert !neutral_turf(mut city,false)
+}

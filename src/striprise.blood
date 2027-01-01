@@ -1,0 +1,212 @@
+namespace projector
+
+// North of Desert Inn. Work once in survey space, before motion, sunlight,
+// weather and ASCII. Four independent depth tests survive at shared edges.
+// Coordinates in the building plans are tenths of a survey sample. Heights
+// are in vertical half-samples (0.55 per metre), as in SUN1 and RFS1.
+const RISE_LEFT:i32=201
+const RISE_TOP:i32= -552
+const RISE_W:i32=984
+const RISE_STRIDE:u64=984*2
+const RISE_H:i32=552
+const RISE_SIZE:u64=984*552
+const RISE_TAPS:u64=4*RISE_SIZE
+const RISE_TILES:u64=RISE_SIZE/4
+
+@derive(Copy,Eq)
+enum RiseKind {
+    Fontaine,Sky,Place,Twins,Allure,Westgate,Hilton,Paradise,Marra,Alex,Blanca,
+    Circus,Skyrise,Casino,Dome,Strat,Regency,Springhill,Mark,Ahern,Garage,Metropolis,
+    Suites,Office,Residence,Podium,BigTop
+}
+@derive(Copy)
+struct Rise {
+    kind:RiseKind,high:i32,base:i32=0,extension:bool=false
+}
+
+struct RisePlan {
+    day:Vec<u32>=Vec.filled(RISE_TAPS,0u32)
+    night:Vec<u32>=Vec.filled(RISE_TAPS,0u32)
+    depth:Vec<u8>=Vec.filled(RISE_TAPS,0u8)
+    cast:Vec<u8>=Vec.filled(RISE_TILES,0u8)
+}
+
+// Rasterize only the intervals inside a footprint. Project from the far
+// roof edge to the near parapet, then down to its own podium. A nearer
+// return can hide an earlier wall even if it is a different building.
+fn rise_draw(mut p:RisePlan,s:Rise,ring:[i32]) {
+    if ring.len()<6 || ring.len()%2!=0 || ring.len()>240 || s.high<=s.base ||
+        s.base<0 || s.high>224 {return}
+    let left=RISE_W*2
+    let right=0i32
+    for i in 0u64..ring.len()/2 {
+        let x=ring[2*i]/5-2*RISE_LEFT
+        left=std.num.min(left,x)
+        right=std.num.max(right,x)
+    }
+    let hits=[0i32;32]
+    let slope=[0i32;32]
+    for u in std.num.max(left-1,0)..std.num.min(2*RISE_W,right+2) {
+        let col=u+2*RISE_LEFT
+        let x=col*10-5
+        let size=0u64
+        let last=ring.len()-2
+        for j in 0u64..ring.len()/2 {
+            let a=2*ring[last]
+            let b=2*ring[2*j]
+            if (a<=x)!=(b<=x) && size<32 {
+                let dy=2*(ring[2*j+1]-ring[last+1])
+                let yy=2*ring[last+1]+(x-a)*dy/(b-a)-20*RISE_TOP
+                let y=(yy+14)/10
+                let i=size
+                while i>0 && hits[i-1]>y {
+                    hits[i]=hits[i-1]
+                    slope[i]=slope[i-1]
+                    i-=1
+                }
+                hits[i]=y
+                slope[i]=std.num.clamp(64*dy/(b-a),-94,94)
+                size+=1
+            }
+            last=2*j
+        }
+        for k in 0u64..size/2 {
+            let rear=hits[2*k]
+            let front=hits[2*k+1]
+            if rear>=front || rear<0 || front>RISE_H*2 {continue}
+            if s.kind==.BigTop {tent_column(mut p,u,rear,front);continue}
+            let width=std.num.max(1,right+1-left)
+            let along=std.num.clamp((u-left)*256/width,0,255)
+            let face=slope[2*k+1]
+            let high=rise_height(s,along)
+            if s.extension {
+                for row in rear..front {
+                    let a=(row/4*(RISE_W/2)+u/4).to_u64()
+                    p.cast[a]=std.num.max(p.cast[a],high.to_u8())
+                }
+            }
+            let edge=front-high
+            for y in std.num.max(0,rear-high)..front-s.base {
+                let at=(y*RISE_W*2+u).to_u64()
+                let z=std.num.min(high,front-y)
+                if p.depth[at].to_i32()>=z {continue}
+                let roof=y<edge
+                let ink=if roof {rise_roof(s,along,y+high-rear,front-rear,col,y)} else {
+                    rise_wall(s,along,y-edge,high,face,col)
+                }
+                p.depth[at]=z.to_u8()
+                p.day[at]=ink.0|((if roof {high.to_u32()} else {255u32})<<24)
+                p.night[at]=ink.1|(if s.extension {0x1000000u32} else {0})
+            }
+        }
+    }
+}
+
+// Keep projected quarter-sample ownership. 254 leaves a receiver alone,
+// 255 is a wall. No drawing through a vehicle lane at a silhouette edge.
+priv fn rise_apply(mut n:North,mut cover:[u8],mut sun:[u8],p:RisePlan,mut heights:[u32])->i32 {
+    let count=0i32
+    for row in 0i32..RISE_H {
+        let y=row+RISE_TOP
+        for col in 0i32..RISE_W {
+            let x=col+RISE_LEFT
+            let sx=x-NORTH_LEFT
+            let sy=y-NORTH_TOP
+            let i=(sy*NORTH_COLS+sx).to_u64()
+            let dst=(row*RISE_W+col).to_u64()
+            let at=32+2*((sy/2)*SOLAR_W+sx/2).to_u64()
+            if (col%2)==0 && (row%2)==0 {
+                let h=p.cast[(row/2*(RISE_W/2)+col/2).to_u64()]
+                if h>sun[at] {sun[at]=h}
+            }
+            // Retain the original 3 x 3 fireworks registration and the
+            // ice/pool deck at the foot of the Fontainebleau glass.
+            if (x>=465 && x<=467 && y>= -286 && y<= -284) ||
+                (x>=428 && x<486 && y>= -225 && y< -186) {continue}
+            let start=(row*4*RISE_W+2*col).to_u64()
+            if p.day[start]|p.day[start+1]|p.day[start+RISE_STRIDE]|p.day[start+RISE_STRIDE+1]==0 {continue}
+            let old=n.light[i]
+            let dim=n.dark[i]
+            let day=[old;4]
+            let night=[dim;4]
+            let height=0xfefefefeu32
+            for j in 0u64..4 {
+                let loc=start+(j/2)*RISE_STRIDE+j%2
+                let c=p.day[loc]
+                let bit=1u8<<j.to_u8()
+                if c==0 || ((cover[i]&bit)==0 && p.night[loc]>>24==0) {continue}
+                let shift=8*j.to_u32()
+                height=(height&(0xffffffffu32^(255u32<<shift)))|((c>>24)<<shift)
+                cover[i]|=bit
+                day[j]=c&0xffffff
+                night[j]=p.night[loc]&0xffffff
+            }
+            if height==0xfefefefe {continue}
+            heights[dst]=height
+            n.light[i]=avg(avg(day[0],day[1]),avg(day[2],day[3]))
+            n.dark[i]=avg(avg(night[0],night[1]),avg(night[2],night[3]))
+            sun[at+1]&=255u8^(1u8<<((sx%2)+2*(sy%2)).to_u8())
+            count+=1
+        }
+    }
+    count
+}
+
+fn strip_rise_install(mut map:South)->i32 {
+    if map.survey_time!=1798320081 || !north_ready(map) {return 0}
+    let .Some(sun)=move map.solar.data else {map.solar.data=.None;return 0}
+    if !solar_grid_matches(sun,map.survey_time) || std.bytes.load_u32_le(sun,12)!=0xd8ab8858 {
+        map.solar.data=.Some(move sun)
+        return 0
+    }
+    let .Some(n)=move map.north else {map.north=.None;map.solar.data=.Some(move sun);return 0}
+    let count=0i32
+    if !n.skyline && n.survey_time==map.survey_time {
+        let old=move n.cover
+        n.cover=.None
+        if move old is .Some(mask) {
+            let cover=move mask
+            if cover.len()==NORTH_BAND {
+                convention_front(mut n.light,mut n.dark,cover)
+                let p=RisePlan{}
+                rise_sites(mut p)
+                let heights=Vec.filled(RISE_SIZE,0xfefefefeu32)
+                count=rise_apply(mut n,mut cover,mut sun,p,mut heights)
+                if map.solar.plants.north is .Some(_) {
+                    let marks=move map.solar.plants.north
+                    map.solar.plants.north=.None
+                    if move marks is .Some(saved) {
+                        let rows=move saved
+                        if rows.len()>=GROW_ROWS {
+                            for y in RISE_TOP..0 {
+                                let row=(y-NORTH_TOP).to_u64()
+                                for i in rows[row].to_u64()..rows[row+1].to_u64() {
+                                    let x=(rows[i]>>8).to_i32()+SUMMERLIN_LEFT
+                                    let col=x-RISE_LEFT
+                                    // Clear the old lawn season only where the
+                                    // measured festival surface is now pavement.
+                                    if x>=157 && x<=376 && y>= -371 && y<= -204 {
+                                        let c=n.light[row*NORTH_COLS.to_u64()+(x-NORTH_LEFT).to_u64()]
+                                        if (c>>16)>((c>>8)&255) {rows[i]&=0xffffff00}
+                                    }
+                                    if col>=0 && col<RISE_W && heights[((y-RISE_TOP)*RISE_W+col).to_u64()]!=0xfefefefe {
+                                        rows[i]&=0xffffff00
+                                    }
+                                }
+                            }
+                        }
+                        map.solar.plants.north=.Some(move rows)
+                    }
+                }
+                replace_roof_window(mut map.solar.roofs,mut heights,RISE_LEFT,RISE_TOP,RISE_W,RISE_H)
+                n.skyline=count>0
+                map.solar.shade=.None
+                map.solar.epoch= -1
+            }
+            n.cover=.Some(move cover)
+        }
+    }
+    map.north=.Some(move n)
+    map.solar.data=.Some(move sun)
+    count
+}

@@ -31,7 +31,10 @@ flock appears. Recheck the listing when Caesars updates its press kit.
 
 ## What is simulated
 
-Ten pink marks suggest the flock. Their positions, dips, colours and
+Ten faint peach marks suggest the flock. Each bird covers less than one
+display pixel, shared between its nearest samples as it moves. Birds take
+short steps along the bank and rest independently. A dip shifts and dims
+that same mark. Their count, spacing, positions, dips, colours and
 response to the keeper are illustrative. A group of three to six people
 arrives over several minutes and disperses after the talk. Party size
 is repeatable by local date, with a little more Saturday and Sunday

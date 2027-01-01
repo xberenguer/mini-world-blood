@@ -27,10 +27,10 @@ Times follow Las Vegas. The [illustrated Strip and street survey](BROWSER.md) sh
 - [Mandalay Bay and W](desertpanels.md) — At night, watch light travel along the gold tower strips in an estimated 18-second cycle.
 - [Welcome sign](WELCOME.md) — After dark on the south Strip, warm bulbs chase around the white diamond every 4.8 seconds.
 
-### Steady signs
+### Signs and animated screens
 
-- [Wynn](STRIP-LIGHTS.md) — At night, look for a gold signature against a cool white sign on the north Strip.
-- [Caesars Palace and Flamingo](FACADES.md) — At dusk on the illustrated Strip, compare the red driveway sign with pink and gold feathers across the road.
+- [Wynn](STRIP-LIGHTS.md) — A gold signature stays in place while the small screen above it cycles through eight animated spots.
+- [Caesars Palace and Flamingo](FACADES.md) — At dusk on the illustrated Strip, compare the changing driveway sign with pink and gold feathers across the road.
 - [Paris balloon](parisglobe.md) — As daylight fades, the basket turns red beneath the blue and gold canopy.
 - [I-15 marquees](MARQUEES.md) — At twilight, compare Mandalay Bay’s warm sign with the cooler white panel partly hidden by the stadium roof.
 - [South Point](pointdisplay.md) — At night west of the arena, two warm lanterns flank the base of the blue-white freeway sign.

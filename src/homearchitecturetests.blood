@@ -1,0 +1,111 @@
+namespace projector
+
+test "Home architecture authenticates separate interior sites and never enters the southern join" {
+    let sites=home_arch_sites()
+    for i in 0u64..sites.len() {
+        let a=sites[i].area
+        assert sites[i].stamp!=0 && a.left>=0 && a.top>=20 && a.right<=901 && a.bottom<=802
+        assert a.left<a.right && a.top<a.bottom
+        // Leave the full Wynn garden, Strip signs and resort walls out.
+        assert a.right<=513 || (a.left>=754 && a.top>=757)
+        for j in 0u64..i {
+            let b=sites[j].area
+            assert sites[i].stamp!=sites[j].stamp
+            assert a.left>=b.right || a.right<=b.left || a.top>=b.bottom || a.bottom<=b.top
+        }
+    }
+}
+
+test "Home architecture follows the glass and deck lips with synthetic material samples" {
+    let sites=home_arch_sites()
+    // One independent control inside every mask. These are test swatches,
+    // not a capture of the private day plate.
+    let x=[760i32,781,321,470,404,69,272,308,68,96,71,125,147,184,252,190,200,226,347,368]
+    let y=[780i32,798,513,316,273,281,200,284,43,41,58,94,171,168,232,268,249,284,85,531]
+    let bias=[5i32,-6,-3,-8,-7,-6,-2,-4,-2,-2,-2,-2,-2,-2,-2,-7,-7,-7,-6,8]
+    let paint=[0x586780u32,0x586780,0x847b83,0x6b6980,0xd0bdab,0x596882,0xd5ccc7,0xf4ede7,
+        0xf4ede7,0xf4ede7,0xf4ede7,0xf4ede7,0xf4ede7,0xf4ede7,0xf4ede7,0xc6b9b2,
+        0xc6b9b2,0xc6b9b2,0xbfbab4,0x776c74]
+    for i in 0u64..sites.len() {
+        let before=paint[i]|0xa7000000
+        let after=home_arch_sample(sites[i],x[i],y[i],before)
+        assert after==(0xa7000000|tint(before,bias[i]))
+        let lamp=0x31273cu32
+        assert sun_pixel(after,lamp,sky_bands(0))==lamp
+        assert sun_pixel(after,lamp,sky_bands(65536))==(after&0xffffff)
+        for level in [12452i32,39322] {
+            let sky=sky_bands(level)
+            let delta=luma(sun_pixel(after,lamp,sky))-luma(sun_pixel(before,lamp,sky))
+            assert delta*bias[i]>=0 && std.i32.abs(delta)<=std.i32.abs(bias[i])
+        }
+        let a=sites[i].area
+        assert home_arch_sample(sites[i],x[i],a.top-1,before)==before
+        assert home_arch_sample(sites[i],a.right,y[i],before)==before
+        assert home_arch_sample(sites[i],a.left-1,y[i],before)==before
+        assert home_arch_sample(sites[i],x[i],a.bottom,before)==before
+    }
+}
+
+test "Home architecture clears roof equipment, signs, the facing tower, drives and mixed edges" {
+    let sites=home_arch_sites()
+    let blue=0xfa586780u32
+    assert home_arch_sample(sites[0],755,770,blue)==(0xfa000000|tint(blue,-6))
+    assert home_arch_sample(sites[0],761,771,blue)==(0xfa000000|tint(blue,11))
+    assert home_arch_sample(sites[0],766,760,blue)==blue
+    assert home_arch_sample(sites[0],774,760,blue)==blue
+    assert home_arch_sample(sites[0],774,790,blue)==blue
+    assert home_arch_sample(sites[1],779,798,blue)==blue
+    assert home_arch_sample(sites[2],311,511,0x847b83)==0x847b83
+    assert home_arch_sample(sites[3],490,303,0xaea198)==0xaea198
+    assert home_arch_sample(sites[4],381,281,0xd0bdab)==0xd0bdab
+    assert home_arch_sample(sites[5],65,265,0xdd7777)==0xdd7777
+    assert home_arch_sample(sites[5],86,280,blue)==blue
+    assert home_arch_sample(sites[7],305,261,0xf4ede7)==0xf4ede7
+    assert home_arch_sample(sites[10],73,55,0xf4ede7)==0xf4ede7
+    assert home_arch_sample(sites[18],351,71,0xffffff)==0xffffff
+    // Each of these edges would share a home cell with open ground.
+    assert home_arch_sample(sites[2],302,510,0x9d9a9a)==0x9d9a9a
+    assert home_arch_sample(sites[3],482,325,0x6b6980)==0x6b6980
+    assert home_arch_sample(sites[9],97,40,0xf4ede7)==0xf4ede7
+    assert home_arch_sample(sites[15],199,273,0xc6b9b2)==0xc6b9b2
+    assert home_arch_sample(sites[17],224,282,0xc6b9b2)==0xc6b9b2
+    assert home_arch_sample(sites[18],342,104,0xbfbab4)==0xbfbab4
+    assert home_arch_sample(sites[19],371,531,0x776c74)==0x776c74
+    // A two-step shift here would enter the pale roof reference band.
+    assert home_arch_sample(sites[8],68,43,0xefe5e0)==0xefe5e0
+    assert home_arch_sample(sites[8],68,43,0xf4ede7)==0xf2ebe5
+    // A warm surface at the solar classification boundary cannot change.
+    assert home_arch_sample(sites[3],470,303,0xb9aa9c)==0xb9aa9c
+}
+
+test "Home architecture rejects a partial plate and a changed site before making any writes" {
+    let day=Vec.filled(1280*832,0xaa586780u32)
+    let night=Vec.filled(day.len(),0x42655149u32)
+    home_architecture(mut day,mut night)
+    home_architecture(mut day[..3100],mut night)
+    home_architecture(mut day,mut night[..0])
+    for c in day {assert c==0xaa586780}
+    for c in night {assert c==0x42655149}
+
+    let sites=home_arch_sites()
+    let s=sites[0]
+    s.stamp=lot_stamp(day,s.area)
+    let corner=(s.area.left+s.area.top*1280).to_u64()
+    let probe=770u64*1280+755
+    day[corner]=0xaa586781
+    home_arch_apply(mut day,s)
+    assert day[probe]==0xaa586780
+    // The same RGB with a different unused high byte still authenticates.
+    day[corner]=0x11586780
+    home_arch_apply(mut day,s)
+    assert day[corner]==0x11586780 && day[probe]==0xaa52617a
+    for y in 0i32..832 {for x in 0i32..1280 {
+        let k=(1280*y+x).to_u64()
+        if k==corner {continue}
+        assert day[k]==home_arch_sample(s,x,y,0xaa586780)
+    }}
+    let after=lot_stamp(day,s.area)
+    assert after!=s.stamp
+    home_arch_apply(mut day,s)
+    assert lot_stamp(day,s.area)==after
+}
