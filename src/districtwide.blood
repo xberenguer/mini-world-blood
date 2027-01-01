@@ -40,6 +40,15 @@ priv fn district_wide_box(b:DistrictBlock)->MapBox {
 @inline(always)
 @overflow(wrap)
 priv fn district_wide_texel(b:DistrictBlock,x:i32,y:i32,light:u64,dark:u64,gain:[i32])->(u32,u32,u32) {
+    district_wide_layer(b,x,y,light,dark,gain,false)
+}
+
+// The native floor has already been integrated over its uncovered
+// quarters. The ordinary RGN2 input is one unweighted colour per texel.
+@inline(always)
+@overflow(wrap)
+priv fn district_wide_layer(b:DistrictBlock,x:i32,y:i32,light:u64,dark:u64,
+        gain:[i32],weighted:bool)->(u32,u32,u32) {
     let unpainted=64u64
     let sun=0x2000200020u64
     let moon=sun
@@ -64,8 +73,9 @@ priv fn district_wide_texel(b:DistrictBlock,x:i32,y:i32,light:u64,dark:u64,gain:
             moon+=zoom_pack(night_exposure(d&0xffffff))*weight
         }
     }
-    (region_rgb(((sun+light*unpainted)>>6)&0xff00ff00ffu64),
-        region_rgb(((moon+dark*unpainted)>>6)&0xff00ff00ffu64),faces)
+    let scale=if weighted {1u64} else {unpainted}
+    (region_rgb(((sun+light*scale)>>6)&0xff00ff00ffu64),
+        region_rgb(((moon+dark*scale)>>6)&0xff00ff00ffu64),faces)
 }
 
 @inline(always)
@@ -99,13 +109,15 @@ priv fn district_wide_reduce(mut buf:[u8],w:u64,h:u64) {
 }
 
 @overflow(wrap)
-priv fn district_wide_build(b:DistrictBlock,box:MapBox,day:[u8],night:[u8],gain:[i32])->DistrictWide {
+priv fn district_wide_build(b:DistrictBlock,box:MapBox,day:[u8],night:[u8],gain:[i32],
+        map:South,strip:[u32],plates:bool)->DistrictWide {
     let w=(box.right-box.left)/4
     let h=(box.bottom-box.top)/4
     let bytes=(3*w*h).to_u64()*21/16
     let light=Vec.filled(bytes,0u8)
     let dark=Vec.filled(bytes,0u8)
     let faces=Vec.with_capacity<u64>(0)
+    let flags=if plates {district_plate_marks(map,strip,box)} else {Vec.filled(0,0u8)}
     let changed=false
     for j in 0i32..h {
         let row=3*(((box.top-VALLEY_TILE_TOP)/4+j)*8192+(box.left-VALLEY_TILE_LEFT)/4).to_u64()
@@ -113,11 +125,24 @@ priv fn district_wide_build(b:DistrictBlock,box:MapBox,day:[u8],night:[u8],gain:
             let at=row+3*i.to_u64()
             let a=overview_pixel(day,at)
             let d=overview_pixel(night,at)
-            let pair=district_wide_texel(b,box.left+4*i,box.top+4*j,a,d,gain)
+            let index=(j*w+i).to_u64()
+            let mask=if plates {flags[index]} else {0u8}
+            let x=box.left+4*i
+            let y=box.top+4*j
+            let pair=if mask!=0 {
+                let base=district_plate_base(b,x,y,map,strip,d,mask)
+                district_wide_layer(b,x,y,base.0,base.1,gain,true)
+            } else if x+4<=b.x || y+4<=b.y || x>=b.x+b.w || y>=b.y+b.h {
+                // Outside SDT1, copy unmarked texels without a coverage walk.
+                (region_rgb(a),region_rgb(d),0u32)
+            } else {district_wide_texel(b,x,y,a,d,gain)}
             if pair.0==0xffffffff {return DistrictWide{tried:true}}
             if pair.0!=region_rgb(a) || pair.1!=region_rgb(d) {changed=true}
-            let p=3*(j*w+i).to_u64()
-            if pair.2!=0 {faces.push((pair.2.to_u64()<<32)|p)}
+            let p=3*index
+            if pair.2!=0 {
+                let source=if mask!=0 {PLATE_FACE} else {0u64}
+                faces.push((pair.2.to_u64()<<32)|source|p)
+            }
             district_wide_store(mut light,p,pair.0)
             district_wide_store(mut dark,p,pair.1)
         }
@@ -128,10 +153,11 @@ priv fn district_wide_build(b:DistrictBlock,box:MapBox,day:[u8],night:[u8],gain:
     DistrictWide{area:box,tried:true,day:move light,night:move dark,faces:move faces}
 }
 
-// Each entry holds a direction mask and a local BGR byte offset. Only
-// rebuild texels whose wall gain changed. Re-read the original daylight
-// at every update so reversals never accumulate tint or rounding errors.
-priv fn district_wide_relight(mut cache:DistrictWide,b:DistrictBlock,day:[u8],gain:[i32])->bool {
+// Each entry holds a direction mask, one native-source bit and a local
+// BGR offset. Revisit only changed directions. Re-read the same neutral
+// daylight so a reversal never accumulates tint or erases plate detail.
+priv fn district_wide_relight(mut cache:DistrictWide,b:DistrictBlock,day:[u8],gain:[i32],
+        map:South,strip:[u32])->bool {
     let changed=0u32
     for i in 1u64..33 {
         if gain[i]!=cache.gain[i] {changed|=1u32<<(i-1).to_u32()}
@@ -142,11 +168,16 @@ priv fn district_wide_relight(mut cache:DistrictWide,b:DistrictBlock,day:[u8],ga
     let dirty=false
     for entry in cache.faces {
         if (entry>>32).to_u32()&changed==0 {continue}
-        let p=entry&0xffffffff
+        let p=entry&0x7fffffff
         let x=box.left+4*(p/3%w).to_i32()
         let y=box.top+4*(p/3/w).to_i32()
         let at=3*(((y-VALLEY_TILE_TOP)/4)*8192+(x-VALLEY_TILE_LEFT)/4).to_u64()
-        let c=district_wide_texel(b,x,y,overview_pixel(day,at),0,gain).0
+        let c=if entry&PLATE_FACE==0 {
+            district_wide_texel(b,x,y,overview_pixel(day,at),0,gain).0
+        } else {
+            let base=district_plate_base(b,x,y,map,strip,0,PLATE_DAY)
+            district_wide_layer(b,x,y,base.0,0,gain,true).0
+        }
         if c==0xffffffff {return false}
         if c==region_rgb(overview_pixel(cache.day,p)) {continue}
         district_wide_store(mut cache.day,p,c)
@@ -157,34 +188,51 @@ priv fn district_wide_relight(mut cache:DistrictWide,b:DistrictBlock,day:[u8],ga
 }
 
 priv fn district_wide_open(mut cache:DistrictWide,b:DistrictBlock,day:[u8],night:[u8],
-        x:i32,y:i32,n:i32,sun:WideSun) {
+        x:i32,y:i32,n:i32,sun:WideSun,map:South,strip:[u32],plates:bool) {
     let box=district_wide_box(b)
-    if box.left==box.right {
+    if box.left==box.right && !(plates && !map.solar.south_district) {
         if cache.tried {cache=DistrictWide{}}
         return
     }
     if cache.tried && (cache.faces.len()==0 || (cache.epoch==sun.epoch && cache.strength==sun.strength)) {return}
+    if plates {
+        box=if cache.tried {cache.area} else {district_plate_box(box,district_plate_runways(map))}
+    }
     if !wide_event_visible(box,x,y,n) {return}
     let gain=[0i32;33]
     if sun.strength>0 && sun.epoch>=0 {
         gain=district_light(vegas_date(sun.epoch*10000+5000))
         for i in 1u64..33 {gain[i]=gain[i]*sun.strength/100}
     }
-    if !cache.tried {cache=district_wide_build(b,box,day,night,gain)}
-    else if !district_wide_relight(mut cache,b,day,gain) {cache=DistrictWide{tried:true};return}
+    if !cache.tried {cache=district_wide_build(b,box,day,night,gain,map,strip,plates)}
+    else if !district_wide_relight(mut cache,b,day,gain,map,strip) {cache=DistrictWide{tried:true};return}
     cache.gain=gain
     cache.epoch=sun.epoch
     cache.strength=sun.strength
 }
 
-fn district_wide_prepare(mut wide:WideMap,map:South,day:[u8],night:[u8],x:i32,y:i32,n:i32,sun:WideSun) {
-    if !map.solar.south_district || !district_wide_pair(map.survey_time,day,night) {
+fn district_wide_prepare(mut wide:WideMap,map:South,strip:[u32],day:[u8],night:[u8],
+        x:i32,y:i32,n:i32,sun:WideSun) {
+    // Only the building installer requires the illustrated centre and
+    // raw night. The independent KLAS registration uses daylight alone.
+    let plates=map.light.len()==SOUTH_SIZE && map.solar.data is .Some(_)
+    if (!map.solar.south_district && !plates) || !district_wide_pair(map.survey_time,day,night) {
         if wide.bay.tried {wide.bay=DistrictWide{}}
         if wide.silver.tried {wide.silver=DistrictWide{}}
         return
     }
-    district_wide_open(mut wide.bay,map.bay_block,day,night,x,y,n,sun)
-    district_wide_open(mut wide.silver,map.silver_block,day,night,x,y,n,sun)
+    if map.solar.south_district {
+        district_wide_open(mut wide.bay,map.bay_block,day,night,x,y,n,sun,map,strip,plates)
+        district_wide_open(mut wide.silver,map.silver_block,day,night,x,y,n,sun,map,strip,false)
+    } else {
+        // Unloaded SDT1 leaves an empty block. The native survey and
+        // its airport still have registered finishes on their own.
+        if map.bay_block.w==0 && map.bay_block.h==0 && map.bay_block.day.len()==0 &&
+                map.bay_block.night.len()==0 && map.bay_block.face.len()==0 {
+            district_wide_open(mut wide.bay,map.bay_block,day,night,x,y,n,sun,map,strip,true)
+        } else if wide.bay.tried {wide.bay=DistrictWide{}}
+        if wide.silver.tried {wide.silver=DistrictWide{}}
+    }
 }
 
 // Keep the global horizontal tap weights, including the sub-sample

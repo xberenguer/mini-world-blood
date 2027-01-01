@@ -1,0 +1,125 @@
+namespace projector
+
+test "District plate protects the Luxor pyramid edge and limits night to Excalibur" {
+    assert district_plate_material(.Glass,1264,964)==0
+    assert district_plate_material(.Glass,1300,960)==0
+    assert district_plate_material(.Glass,1300,912)==PLATE_DAY
+    assert district_plate_material(.Glass,1248,928)==PLATE_DAY
+    assert district_plate_material(.Castle,1204,860)==(PLATE_DAY|PLATE_NIGHT)
+    assert district_plate_material(.Castle,1240,860)==PLATE_DAY
+    assert district_plate_material(.Bowl,1048,864)==PLATE_DAY
+    assert !district_plate_castle([])
+    assert !district_plate_surface(.Bowl,1048,864,0,false)
+    assert district_plate_surface(.Bowl,1048,864,0x13131313,false)
+    assert district_plate_surface(.Bowl,1048,864,0,true)
+    assert !district_plate_surface(.Glass,1300,912,0,false)
+    assert district_plate_surface(.Castle,1204,860,0x09090909,false)
+    assert !district_plate_surface(.Shrine,1424,844,0,true)
+    assert district_plate_surface(.Shrine,1424,844,0x02020202,false)
+}
+
+test "District plate keeps covered paint out of open quarters and exposes only changed night" {
+    let b=DistrictBlock{w:4,h:4,day:Vec.filled(16,0u32),night:Vec.filled(16,0u32)}
+    let bright=[0x9a8067u32;16]
+    let dark=[0x302e34u32;16]
+    let gain=[0i32;33]
+    let old=zoom_pack(0x382822)
+    for count in 0u32..=4 {
+        for i in 0u64..16 {
+            b.day[i]=if count==0 {0u32} else {(count<<24)|0x556673}
+            b.night[i]=if count==0 {0u32} else {(count<<24)|0x393530}
+        }
+        for mask in [PLATE_DAY,PLATE_DAY|PLATE_NIGHT] {
+            let v=district_plate_floor(b,0,0,bright,dark,0,4,old,mask)
+            let result=district_wide_layer(b,0,0,v.0,v.1,gain,true)
+            let base=if mask==PLATE_DAY {0x382822u32} else {night_exposure(dark[0])}
+            assert result.0==twilight(0x556673,bright[0],count*64)
+            assert result.1==twilight(night_exposure(0x393530),base,count*64)
+        }
+    }
+    // A single opaque quarter group hides the only white pixel.
+    for i in 1u64..16 {b.day[i]=0;b.night[i]=0}
+    bright[0]=0xffffff
+    let v=district_plate_floor(b,0,0,bright,[],0,4,old,PLATE_DAY)
+    let result=district_wide_layer(b,0,0,v.0,v.1,gain,true)
+    assert result.0==twilight(0x556673,bright[1],16)
+    assert result.1==twilight(night_exposure(0x393530),0x382822,16)
+    b.night[0]=0
+    assert district_wide_layer(b,0,0,v.0,v.1,gain,true).0==0xffffffff
+}
+
+test "District plate follows the block and both physical ends of all four runway axes" {
+    let box=district_plate_box(MapBox{},true)
+    assert (box.left|box.right|box.top|box.bottom)&15==0
+    let w=(box.right-box.left)/4
+    let flags=Vec.filled((w*((box.bottom-box.top)/4)).to_u64(),0u8)
+    district_plate_airport(mut flags,box)
+    for id in 0i32..4 {
+        let r=rwy_axis(id)
+        for distance in [100.0f64,r.feet-100.0] {
+            let p=rwy_pin(r,distance,0.0)
+            let x=MAP_LEFT+(p.x*0.5).to_i32()
+            let y=(p.y*0.5).to_i32()
+            assert x>=box.left+16 && x<box.right-16 && y>=box.top+16 && y<box.bottom-16
+            assert flags[((y-box.top)/4*w+(x-box.left)/4).to_u64()]==PLATE_DAY
+        }
+    }
+    assert flags[((860-box.top)/4*w+(1048-box.left)/4).to_u64()]==0
+    let apron=MapBox{left:box.left+32,top:box.top-64,right:box.right+256,bottom:box.bottom+32}
+    let wider=district_plate_box(apron,true)
+    assert wider.left==box.left && wider.right==apron.right
+    assert wider.top==apron.top && wider.bottom==apron.bottom
+    let beyond=MapBox{left:MAP_RIGHT+3,top:0,right:MAP_RIGHT+19,bottom:16}
+    let spare=[0u8;16]
+    district_plate_mark(mut spare,beyond,beyond.left,0,PLATE_DAY)
+    assert spare[0]==0 && !district_plate_runways(no_extension())
+}
+
+test "District plate restores mixed wall daylight on a reversed solar sweep" {
+    let strip=Vec.filled(3*1280+4,0x9c9b99u32)
+    let map=no_extension()
+    let b=DistrictBlock{w:4,h:4,day:Vec.filled(16,0x0256707au32),
+        night:Vec.filled(16,0x02283138u32),face:Vec.filled(16,17u8)}
+    let cache=DistrictWide{area:MapBox{left:0,top:0,right:16,bottom:16},tried:true,
+        day:Vec.filled(63,0u8),night:Vec.filled(63,37u8)}
+    cache.faces.push((1u64<<48)|PLATE_FACE)
+    let first=0u32
+    for stamp in [1782054005000i64,1782082805000,1797919205000,1782054005000] {
+        let gain=district_light(vegas_date(stamp))
+        assert district_wide_relight(mut cache,b,[],gain,map,strip)
+        cache.gain=gain
+        let c=region_rgb(overview_pixel(cache.day,0))
+        assert c==twilight(tint(0x56707a,gain[17]),strip[0],128)
+        assert region_rgb(overview_pixel(cache.night,0))==0x252525
+        if first==0 {first=c}
+        if stamp==1782054005000 {assert c==first && gain[17]>0}
+        else {assert c!=first && gain[17]==0}
+    }
+}
+
+test "District plate daylight receives a single moving wide shadow and clears it at night" {
+    let neutral=0xaca597u32
+    let base=district_plate_floor(DistrictBlock{},0,0,[neutral;16],[],0,4,0,PLATE_DAY)
+    let c=district_wide_layer(DistrictBlock{},0,0,base.0,0,[0i32;33],true).0
+    assert c==neutral
+    let x=SUMMERLIN_LEFT+20
+    let y=NORTH_TOP+20
+    let start=WS_ZERO+2*WS_PITCH+2
+    let tower=start.to_u32()|(16u32<<24)|(7u32<<21)
+    let sun=WideSun{bands:3,left:SUMMERLIN_LEFT,strength:100,
+        ground:Vec.filled((3*WS_COLS).to_u64(),0xffffffffffffffffu64),
+        field:Vec.filled((start+5*WS_PITCH).to_u64(),0u8)}
+    for stamp in [1782054005000i64,1782082805000] {
+        let shift=solar_shift(vegas_date(stamp),1.0)
+        let dx=if stamp==1782054005000 { -8i32} else {8}
+        ws_project(mut sun.field,[],[tower],16,shift)
+        let cast=wide_shade_mix(sun,c,x+dx,y,4,0)
+        assert cast!=neutral && wide_shade_mix(sun,c,x-dx,y,4,0)==neutral
+        assert wide_shade_mix(sun,c,x,y,4,0)==neutral
+        sun.strength=18
+        assert luma(wide_shade_mix(sun,c,x+dx,y,4,0))>luma(cast)
+        sun.strength=100
+    }
+    sun.strength=0
+    assert wide_shade_mix(sun,c,x+8,y,4,0)==neutral
+}

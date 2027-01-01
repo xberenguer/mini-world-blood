@@ -1,6 +1,6 @@
 namespace projector
 
-// Harry Reid west pavement. Feet from the physical ends in klas_axis.
+// Harry Reid pavement. Feet from the physical ends in klas_axis.
 // Only replace an exact four-tap daylight match after the ordinary
 // survey and lighting registrations. See docs/KLASWEST.md.
 priv fn klas_west_registered(sun:[u8],stamp:u64,crc:u32,fitted:bool)->bool {
@@ -19,7 +19,22 @@ priv fn klas_west_label(id:i32,end:bool,d:f64,u:f64)->bool {
     let letter=d<first+80.0
     let h=d-first-(if letter {0.0} else {80.0})
     if h<0.0 || h>=60.0 {return false}
-    rwy_label(id,end,(if letter {306.0} else {205.0})+h*1.2,u*1.5)
+    // The two digits of 26 straddle the axis, about 17 ft either side.
+    let across=if id<2 && end && !letter {u-std.f64.clamp(u, -4.0,4.0)} else {u}
+    rwy_label(id,end,(if letter {306.0} else {205.0})+h*1.2,across*1.5)
+}
+
+priv fn klas_west_26r_arrows(before:f64,side:f64)->bool {
+    if before<95.0 {
+        let off=std.f64.min(std.f64.abs(side-18.75),std.f64.abs(side-56.25))
+        return before>=14.0 && before<50.0 && std.f64.abs(off-(before-14.0)*0.17)<2.0
+    }
+    // Five centre heads resolve in the aerial. The remainder of the
+    // displacement is heavily worn. Do not repeat to the physical cut.
+    let run=before.to_i32()-95
+    if run>=1000 {return false}
+    let h=run%200
+    (h<35 && std.f64.abs(side-h.to_f64()*0.17)<2.0) || (h>=35 && h<110 && side<1.5)
 }
 
 priv fn klas_west_mark(r:RwyAxis,s:f64,u:f64)->bool {
@@ -32,6 +47,7 @@ priv fn klas_west_mark(r:RwyAxis,s:f64,u:f64)->bool {
     let end=b<a
     if d<0.0 {
         let before= -d
+        if r.id==0 && end {return klas_west_26r_arrows(before,side)}
         // The 19L chevrons start farther from the keys. Only three
         // repeated heads resolve there and two on the 1R displacement.
         let first=if r.id==3 && end {105i32} else {85}
@@ -46,15 +62,26 @@ priv fn klas_west_mark(r:RwyAxis,s:f64,u:f64)->bool {
             (h>=40 && h<115 && side<1.5)
     }
     if d<10.0 {return true}
-    if d<170.0 {return side<70.0 && rwy_mark(r,s,u)}
+    // Keep the bar on the FAA threshold. The 26L keys begin 30 ft
+    // inside the end. The following groups have the same extra 10 ft.
+    let inset=if r.id==1 && end {10.0} else {0.0}
+    d-=inset
+    if d<20.0 {return false}
+    if d<170.0 {return side<70.0 && rwy_mark(r,s+inset,u)}
     let moved=r.id==3 && !end
     let start=if moved {830i32} else {390}
     if d<start.to_f64() {return klas_west_label(r.id,end,d,u)}
-    if side<2.0 && (d.to_i32()-start)%200<120 {return true}
+    if side<2.0 {
+        // Two shorter dashes bracket the midpoint between the 8L
+        // and 26R thresholds. Mirroring a full dash joins them.
+        let mid=std.f64.abs(a-b)*0.5
+        if r.id==0 && mid<170.0 {return mid>=32.0 && mid<128.0}
+        return (d.to_i32()-start)%200<120
+    }
     let aim=if moved {1030.0} else {1020.0}
     if d>=aim && d<aim+150.0 && side>=37.0 && side<67.0 {return true}
-    // Of the six ends here only 1L has precision touchdown groups.
-    if r.id!=2 || end || d<520.0 || d>=3095.0 {return false}
+    let precision=if end {r.id<2} else {r.id==2}
+    if !precision || d<520.0 || d>=3095.0 {return false}
     let station=d.to_i32()-20
     let group=station/500
     if group==2 || station%500>=75 {return false}
@@ -62,11 +89,11 @@ priv fn klas_west_mark(r:RwyAxis,s:f64,u:f64)->bool {
     side>=36.0 && side<36.0+12.0*bars.to_f64() && (side.to_i32()-36)%12<6
 }
 
-// USDA NAIP, 16 May 2024. Median concrete luma and the loss in two
+// USDA NAIP, 16 May 2024. Median concrete luma and the loss in the
 // lateral bands. Interpolate each independently so the two wheel paths
 // widen and fade at the observed stations, including between approaches.
 @derive(Copy)
-struct KlasWestTone {slab:f64,inner:f64,outer:f64}
+struct KlasWestTone {slab:f64,inner:f64,outer:f64,fringe:f64=0.0,stripe:f64=1.0}
 
 priv fn klas_west_tone(samples:[(i32,i32,i32)],at:f64)->KlasWestTone {
     let t=std.f64.clamp(at,0.0,(samples.len()-1).to_f64())
@@ -78,22 +105,45 @@ priv fn klas_west_tone(samples:[(i32,i32,i32)],at:f64)->KlasWestTone {
         inner:a.1.to_f64()+(b.1-a.1).to_f64()*f,outer:a.2.to_f64()+(b.2-a.2).to_f64()*f}
 }
 
+// On the eastern sections, measure the 34 to 40 ft band and the
+// centreline contrast separately. Keep a faint trace of every dash.
+priv fn klas_west_roll(mut tone:KlasWestTone,samples:[(i32,i32)],at:f64,full:f64) {
+    let t=std.f64.clamp(at,0.0,(samples.len()-1).to_f64())
+    let i=std.num.min(t.to_u64(),samples.len()-2)
+    let f=t-i.to_f64()
+    let a=samples[i]
+    let b=samples[i+1]
+    tone.fringe=a.0.to_f64()+(b.0-a.0).to_f64()*f
+    let excess=a.1.to_f64()+(b.1-a.1).to_f64()*f
+    tone.stripe=0.25+0.75*std.f64.min(1.0,excess/full)
+}
+
 priv fn klas_west_wear(t:KlasWestTone,side:f64)->f64 {
     if side<=14.0 {return t.inner}
     if side<26.0 {return t.inner+(t.outer-t.inner)*(side-14.0)/12.0}
-    t.outer*std.f64.max(0.0,(36.0-side)/10.0)
+    let tail=t.fringe*std.f64.max(0.0,1.0-std.f64.abs(side-36.0)/10.0)
+    t.outer*std.f64.max(0.0,(36.0-side)/10.0)+tail
 }
 
 priv fn klas_west_concrete(r:RwyAxis,q:MapPin,t:KlasWestTone,x:i32,y:i32)->u32 {
-    let loss=klas_west_wear(t,std.f64.abs(q.y))
+    let side=std.f64.abs(q.y)
+    let loss=klas_west_wear(t,side)
     let fleck=grain(x,y)%11-5
-    if klas_west_mark(r,q.x,q.y) {
-        // Centre dashes are much less distinct in the rubber than the
-        // aiming rectangles. Keep white paint below the old white point.
-        return tint(0xdedbd1,fleck-(loss*0.43).to_i32())
-    }
     let bias=(t.slab-214.0)*0.46-loss*0.30
-    tint(0xa49b94,fleck+std.f64.round(bias).to_i32())
+    let slab=tint(0xa49b94,fleck+std.f64.round(bias).to_i32())
+    if !klas_west_mark(r,q.x,q.y) {return slab}
+    let paint=tint(0xdedbd1,fleck-(loss*0.43).to_i32())
+    // The inner 26R keys and numerals show much less contrast than
+    // their 26L counterparts. Keep the outer keys and edges distinct.
+    let from_threshold=r.feet-r.far-q.x
+    if r.id==0 && from_threshold<390.0 {
+        let amount=64.0+192.0*std.f64.clamp((side-24.0)/22.0,0.0,1.0)
+        return twilight(paint,slab,amount.to_u32())
+    }
+    if side<2.0 && from_threshold>=390.0 && t.stripe<1.0 {
+        return twilight(paint,slab,(256.0*t.stripe).to_u32())
+    }
+    paint
 }
 
 priv fn klas_west_average(taps:[u32])->u32 {
@@ -139,14 +189,13 @@ priv fn klas_west_tile(day:u32,r:RwyAxis,x:i32,y:i32,offset:f64,t:KlasWestTone)-
 }
 
 // Scan just the narrow oblique bands. A nonzero offset describes a
-// straight taxiway parallel to 1L. Feather partial surveys back into
-// the unmodified exposure before either end of the measured section.
+// straight taxiway parallel to 1L. Feather only the partial taxi strips.
 priv fn klas_west_band(mut day:[u32],sun:[u8],r:RwyAxis,offset:f64,samples:[(i32,i32,i32)]) {
     let taxi=offset!=0.0
     let half=if taxi {29.0} else {75.0}
     let lo=if taxi {1000.0} else {0.0}
     let step=if taxi {1000.0} else {500.0}
-    let hi=if !taxi && r.id>=2 {r.feet} else {lo+step*(samples.len()-1).to_f64()}
+    let hi=if taxi {lo+step*(samples.len()-1).to_f64()} else {r.feet}
     let from=rwy_pin(r,lo,offset)
     let to=rwy_pin(r,hi,offset)
     let pad=std.f64.abs(r.sy)*half+2.0
@@ -167,11 +216,23 @@ priv fn klas_west_band(mut day:[u32],sun:[u8],r:RwyAxis,offset:f64,samples:[(i32
             let k=(y*MAP_W+x).to_u64()
             if taxi && !klas_west_clear(day,k) {continue}
             let t=klas_west_tone(samples,(q.x-lo)/step)
+            // Feather the extra width in from zero at the west join.
+            // Pairs are fringe loss and dash excess every 500 ft.
+            if r.id==0 {
+                klas_west_roll(mut t,[(0i32,14i32),(4,17),(4,14),(2,15),(3,17),(3,16),
+                    (0,15),(3,15),(4,14),(4,13),(4,8),(3,6),(2,0),(6,2),(4,1),(6,0),
+                    (5,5),(3,12),(3,10),(5,4),(12,5),(14,0)],(q.x-4000.0)/500.0,14.0)
+            } else if r.id==1 {
+                klas_west_roll(mut t,[(0i32,35i32),(3,32),(3,29),(21,27),(4,24),(5,37),
+                    (10,27),(5,20),(3,9),(10,5),(37,2),(62,2),(63,1),(50,5),(9,17),
+                    (1,25),(1,25)],(q.x-2500.0)/500.0,25.0)
+            }
             let c=klas_west_tile(day[k],r,x,y,offset,t)
             if c==day[k] {continue}
-            let fade=if taxi {std.f64.min(q.x-lo,hi-q.x)/180.0}
-                else if r.id<2 {(hi-q.x)/650.0} else {1.0}
-            day[k]=twilight(c,day[k],(256.0*std.f64.min(1.0,fade)).to_u32())
+            if taxi {
+                let fade=std.f64.min(q.x-lo,hi-q.x)/180.0
+                day[k]=twilight(c,day[k],(256.0*std.f64.min(1.0,fade)).to_u32())
+            } else {day[k]=c}
         }
     }
 }
@@ -180,12 +241,20 @@ fn klas_west_prepared(mut day:[u32],solar:SolarGrid,stamp:u64,crc:u32,fitted:boo
     if day.len()!=SOUTH_SIZE {return}
     let .Some(sun)=solar.data else {return}
     if !klas_west_registered(sun,stamp,crc,fitted) {return}
-    // 8L and 8R west ends only. The last 650 ft blend into the old bake.
+    // Full physical lengths, including the 1,399 ft 26R displacement.
     klas_west_band(mut day,sun,rwy_axis(0),0.0,[
         (210,7,5),(208,5,3),(220,0,0),(217,0,0),(218,0,0),
-        (220,0,1),(220,7,6),(222,15,9),(222,16,9),(221,23,7)])
+        (220,0,1),(220,7,6),(222,15,9),(222,16,9),(221,22,7),
+        (225,23,10),(220,19,8),(216,30,13),(220,26,9),(216,19,4),
+        (216,19,7),(217,16,10),(216,17,11),(217,16,9),(217,20,6),
+        (217,24,8),(216,41,20),(215,104,24),(217,118,39),(217,64,24),
+        (218,26,19),(218,17,18),(216,20,17),(213,24,23),(212,31,23)])
     klas_west_band(mut day,sun,rwy_axis(1),0.0,[
-        (221,0,3),(220,5,0),(220,109,5),(218,159,38),(218,157,46),(215,148,16),(217,130,22)])
+        (221,0,3),(220,5,0),(220,109,5),(218,159,38),(218,157,46),
+        (215,148,16),(217,130,22),(220,97,19),(214,101,37),(215,136,27),
+        (213,129,22),(211,132,50),(210,135,22),(214,148,36),(214,154,85),
+        (215,157,135),(217,148,152),(217,135,152),(217,140,147),(216,115,116),
+        (219,23,5),(223,0,0)])
     let west=rwy_axis(2)
     klas_west_band(mut day,sun,west,0.0,[
         (207,1,1),(206,1,0),(209,19,4),(210,139,27),(209,154,87),

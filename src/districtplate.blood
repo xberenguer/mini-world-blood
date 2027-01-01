@@ -1,0 +1,223 @@
+namespace projector
+
+// The material cache contains the same neutral samples at 4, 8 and 16
+// as the immutable region pair. Flags are temporary, one per 4x4 texel.
+// Only directional SDT1 texels retain a bit to select their source again.
+const PLATE_DAY:u8=1
+const PLATE_NIGHT:u8=2
+const PLATE_FACE:u64=0x80000000
+
+// Distances in feet, from the same physical ends as klas_west_band.
+// Keep the cache bounds and the lookup mask on exactly the same runs.
+@derive(Copy)
+struct DistrictPlateRun {
+    axis:RwyAxis,last:f64,first:f64=0.0,offset:f64=0.0,half:f64=75.0
+}
+
+priv fn district_plate_runs()->[DistrictPlateRun;7] {
+    let a=rwy_axis(0)
+    let b=rwy_axis(1)
+    let west=rwy_axis(2)
+    let east=rwy_axis(3)
+    return [
+        DistrictPlateRun{axis:a,last:a.feet},
+        DistrictPlateRun{axis:b,last:b.feet},
+        DistrictPlateRun{axis:west,last:west.feet},
+        DistrictPlateRun{axis:east,last:east.feet},
+        DistrictPlateRun{axis:west,first:1000.0,last:9000.0,offset: -643.0,half:29.0},
+        DistrictPlateRun{axis:west,first:1000.0,last:9000.0,offset: -402.0,half:29.0},
+        DistrictPlateRun{axis:west,first:1000.0,last:9000.0,offset:397.0,half:29.0}
+    ]
+}
+
+// Union with the actual block, including any part beyond the South
+// sheet. The apron supplies an unchanged 16x texel for bilinear taps.
+fn district_plate_box(b:MapBox,airport:bool)->MapBox {
+    let left=MAP_RIGHT
+    let right=MAP_LEFT
+    let top=MAP_H
+    let bottom=0i32
+    for s in neighbor_cuts() {
+        left=std.num.min(left,s.left)
+        right=std.num.max(right,s.left+s.w)
+        top=std.num.min(top,s.top)
+        bottom=std.num.max(bottom,s.top+s.h)
+    }
+    if airport {
+        for run in district_plate_runs() {
+            for s in [run.first,run.last] {
+                for u in [run.offset-run.half,run.offset+run.half] {
+                    let p=rwy_pin(run.axis,s,u)
+                    let x=MAP_LEFT+(p.x*0.5).to_i32()
+                    let y=(p.y*0.5).to_i32()
+                    left=std.num.min(left,x)
+                    right=std.num.max(right,x+1)
+                    top=std.num.min(top,y)
+                    bottom=std.num.max(bottom,y+1)
+                }
+            }
+        }
+    }
+    let box=MapBox{left:(left& -16)-16,right:((right+15)& -16)+16,
+        top:(top& -16)-16,bottom:((bottom+15)& -16)+16}
+    if b.left>=b.right {return box}
+    MapBox{left:std.num.min(box.left,b.left),top:std.num.min(box.top,b.top),
+        right:std.num.max(box.right,b.right),bottom:std.num.max(box.bottom,b.bottom)}
+}
+
+priv fn district_plate_mark(mut flags:[u8],box:MapBox,x:i32,y:i32,mask:u8) {
+    let a=x& -4
+    let b=y& -4
+    if a<box.left || b<box.top || a>=box.right || b>=box.bottom ||
+            a<MAP_LEFT || a>MAP_RIGHT-4 || b<0 || b>MAP_H-4 {return}
+    let w=(box.right-box.left)/4
+    flags[((b-box.top)/4*w+(a-box.left)/4).to_u64()]|=mask
+}
+
+// All four physical runway axes and the surveyed straight taxi runs.
+// Read the installed plate, including its exclusions and feathered ends.
+// A continuation toward 26R/L needs no second list of survey stations.
+priv fn district_plate_band(mut flags:[u8],box:MapBox,run:DistrictPlateRun) {
+    let r=run.axis
+    let a=rwy_pin(r,run.first,run.offset)
+    let b=rwy_pin(r,run.last,run.offset)
+    let pad=std.f64.abs(r.sy)*run.half+2.0
+    let reach=std.f64.abs(r.det/r.dy)*run.half+2.0
+    let top=((b.y-pad)*0.5).to_i32()
+    let bottom=((a.y+pad)*0.5).to_i32()
+    for y in top..=bottom {
+        let row=2.0*y.to_f64()+0.5
+        let mid=a.x+(row-a.y)*r.dx/r.dy
+        let left=((mid-reach)*0.5).to_i32()
+        let right=((mid+reach)*0.5).to_i32()
+        for i in left..=right {
+            let p=rwy_local(r,MapPin{x:2.0*i.to_f64()+0.5,y:row})
+            if p.x>=run.first && p.x<=run.last && std.f64.abs(p.y-run.offset)<=run.half {
+                district_plate_mark(mut flags,box,i+MAP_LEFT,y,PLATE_DAY)
+            }
+        }
+    }
+}
+
+fn district_plate_airport(mut flags:[u8],box:MapBox) {
+    for run in district_plate_runs() {district_plate_band(mut flags,box,run)}
+}
+
+fn district_plate_runways(map:South)->bool {
+    let .Some(sun)=map.solar.data else {return false}
+    if sun.len()<SOLAR_BASE {return false}
+    klas_west_registered(sun,map.survey_time,std.bytes.load_u32_le(sun,8),map.gates.fitted)
+}
+
+// The castle is the one cut that changes its own RFS1 window. Each
+// installed cap raises its apex in SUN1, so the original receiver stamp
+// is no longer valid here. Other cuts still use the original gate.
+fn district_plate_castle(sun:[u8])->bool {
+    for cap in neighbor_caps() {
+        let p=neighbor_tile((cap.x+5)/10,(cap.y+5)/10)
+        if p>=sun.len() || sun[p]<cap.peak.to_u8() {return false}
+    }
+    true
+}
+
+// Use the entire 4x4 footprint for the diagonal test. A texel partly
+// on the pyramid must keep the registered print. Only the castle caps
+// and deck change ambient night, inside the original lamp exclusion.
+fn district_plate_material(site:NeighborSite,x:i32,y:i32)->u8 {
+    if site==.Glass && x+3>=1264 && 49*(y+3-969)>= -33*(x+3-1264) {return 0}
+    if site==.Castle && x+3>1190 && x<1234 && y+3>=842 && y<=901 {
+        return PLATE_DAY|PLATE_NIGHT
+    }
+    PLATE_DAY
+}
+
+// Look for a contributing roof or closed wall before touching an RGN2
+// texel. In particular, the street and apron between wings can have
+// other registered materials. No roof or colour is synthesized here.
+fn district_plate_surface(site:NeighborSite,x:i32,y:i32,h:u32,wall:bool)->bool {
+    match site {
+        .Bowl=>y<832 || h==0x13131313 || (wall && y>=844),
+        .Glass=>h!=0 || wall,
+        .Castle=>h==0x27272727 || h==0x09090909 || (h!=0 && x>1190 && x<1234) ||
+            (wall && (x<=1204 || x>=1235)),
+        .Shrine=>h==0x02020202,
+        .Sands=>h==0x09090909,
+        .Jets=>h==0x08080808
+    }
+}
+
+priv fn district_plate_occupied(s:NeighborCut,h:[u32],sun:[u8],x:i32,y:i32)->bool {
+    for j in std.num.max(s.top,y)..std.num.min(s.top+s.h,y+4) {
+        for i in std.num.max(s.left,x)..std.num.min(s.left+s.w,x+4) {
+            let z=h[((j-s.top)*s.w+i-s.left).to_u64()]
+            let wall=z==0 && (sun[neighbor_tile(i,j)+1]&neighbor_open(i,j))==0
+            if district_plate_surface(s.site,i,j,z,wall) {return true}
+        }
+    }
+    false
+}
+
+fn district_plate_marks(map:South,strip:[u32],box:MapBox)->Vec<u8> {
+    let flags=Vec.filled(((box.right-box.left)/4*((box.bottom-box.top)/4)).to_u64(),0u8)
+    if district_plate_runways(map) {district_plate_airport(mut flags,box)}
+    if map.solar.survey_center || !strip_matched(map) || !yard_registered(map) ||
+            !sun_artwork(strip) || map.solar.roofs.rows.len()!=VALLEY_H.to_u64()+1 {return flags}
+    let .Some(sun)=map.solar.data else {return flags}
+    if !strip_survey(sun) {return flags}
+    for s in neighbor_cuts() {
+        if !neighbor_eligible(s.site,map.solar.south_district) {continue}
+        let h=Vec.filled((s.w*s.h).to_u64(),0u32)
+        if s.site==.Castle {
+            if !district_plate_castle(sun) || !neighbor_profile(map.solar.roofs,s,mut h) {continue}
+        } else if !neighbor_read(map.solar.roofs,s,mut h) {continue}
+        // Use the installed neutral daylight on both sides of the arena
+        // seam. The centre page draws MGM and New York at full strength.
+        for j in s.top/4..(s.top+s.h+3)/4 {
+            for i in s.left/4..(s.left+s.w+3)/4 {
+                let mask=district_plate_material(s.site,i*4,j*4)
+                if mask!=0 && district_plate_occupied(s,h,sun,i*4,j*4) {
+                    district_plate_mark(mut flags,box,i*4,j*4,mask)
+                }
+            }
+        }
+    }
+    flags
+}
+
+// A native plate replaces the field only in the quarters left open by
+// SDT1. Weight those samples individually before averaging. A covered
+// slab must not leak into an adjacent native wall or runway. Input night
+// here is raw South.dark. The RGN2 night elsewhere is already exposed.
+@overflow(wrap)
+fn district_plate_floor(b:DistrictBlock,x:i32,y:i32,bright:[u32],dark:[u32],start:u64,
+        pitch:u64,old_night:u64,mask:u8)->(u64,u64) {
+    let a=0u64
+    let d=0u64
+    for j in 0i32..4 {
+        let v=y+j-b.y
+        let row=start+j.to_u64()*pitch
+        for i in 0i32..4 {
+            let u=x+i-b.x
+            let weight=4u64
+            if u>=0 && u<b.w && v>=0 && v<b.h {
+                let count=(b.day[(v*b.w+u).to_u64()]>>24).to_u64()
+                if count>=4 {continue}
+                weight-=count
+            }
+            let k=row+i.to_u64()
+            a+=zoom_pack(bright[k])*weight
+            let n=if mask&PLATE_NIGHT!=0 {zoom_pack(night_exposure(dark[k]))} else {old_night}
+            d+=n*weight
+        }
+    }
+    (a,d)
+}
+
+fn district_plate_base(b:DistrictBlock,x:i32,y:i32,map:South,strip:[u32],
+        old_night:u64,mask:u8)->(u64,u64) {
+    if x<1280 && y<832 {
+        return district_plate_floor(b,x,y,strip,[],(y*1280+x).to_u64(),1280,old_night,PLATE_DAY)
+    }
+    district_plate_floor(b,x,y,map.light,map.dark,(y*MAP_W+x-MAP_LEFT).to_u64(),
+        MAP_W.to_u64(),old_night,mask)
+}
