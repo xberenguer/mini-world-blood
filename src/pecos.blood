@@ -1,0 +1,67 @@
+namespace projector
+
+// East Russell and Pecos cross both the north join and the eastern valley
+// edge. All exposures share these signed world coordinates.
+const PECOS_X:i32=2816
+const PECOS_Y:i32= -512
+const PECOS_W:i32=1216
+const PECOS_H:i32=768
+
+// Local UTM axes in metres from 671000 E, 3995000 N. Pixel centres
+// are offset by a quarter native sample in the source geometry.
+fn pecos_metres(u:i32,v:i32)->MapPin {
+    let x=u.to_f64()-7015.028118
+    let y=v.to_f64()+104.295953
+    MapPin{x:0.956816*x-1.261671*y,y: -0.876951*x-1.356156*y}
+}
+
+const PECOS_BYTES:u64=64+16*1216*768
+const PECOS_CRC:u32=0x3b80bd67
+
+priv fn pecos_valid(raw:[u8])->bool {
+    if raw.len()!=PECOS_BYTES {return false}
+    let header=[0x31534350u32,1798320081,0xa3a10ea4,PECOS_CRC,
+        PECOS_X.to_u32(),0xfffffe00,PECOS_W.to_u32(),PECOS_H.to_u32(),
+        DISTRICT_CRC,0x2135795e,0xd8ab8858,0x74a4f5fb,(PECOS_BYTES-64).to_u32(),0,0,0]
+    for j in 0u64..16 {
+        if std.bytes.load_u32_le(raw,4*j)!=header[j] {return false}
+    }
+    std.hash.crc32c(raw[64..])==PECOS_CRC
+}
+
+priv fn pecos_load(mut map:South,south:[u8])->bool needs {std.sys.Fs,std.sys.Stdio} {
+    if !map.solar.south_district || map.pecos_block.w!=0 || !pecos_houses_ready(map) {return false}
+    let file=try {std.sys.Fs.read_regular_bounded_nofollow("pecos.bin",PECOS_BYTES)?}
+        catch {std.sys.IoError{..}=>return false}
+    let raw=file.view_of()
+    if !pecos_valid(raw) {
+        std.sys.Stdio.eprintln("Ignoring incomplete or mismatched pecos.bin")
+        return false
+    }
+    let plan=raw[64..]
+    let .Some(v)=map.valley else {return false}
+    let .Some(n)=map.north else {return false}
+    let .Some(sun)=move map.solar.data else {map.solar.data=.None;return false}
+    let block=DistrictBlock{x:PECOS_X,y:PECOS_Y,w:PECOS_W,h:PECOS_H}
+    let heights=Vec.filled((PECOS_W*PECOS_H).to_u64(),0xfefefefeu32)
+    let count=district_project(mut block,plan,mut sun,mut map.solar.roofs,mut heights,map.dark,v.bytes,n.dark)
+    map.solar.data=.Some(move sun)
+    // Preserve untouched quarters until the last coverage check. Merging
+    // RFS1 consumes the local receiver window.
+    let retired=pecos_houses_install(mut map,plan,heights)
+    if retired<0 {
+        std.sys.Stdio.eprintln("Ignoring Pecos survey with mismatched housing coverage")
+        return false
+    }
+    // Projection reads the exposure flags only. Delay SUN1 changes
+    // until the complete plan and the old housing rows have passed.
+    let .Some(active)=move map.solar.data else {map.solar.data=.None;return false}
+    district_casters(block,plan,[],mut active)
+    map.solar.data=.Some(move active)
+    pecos_campus_plants(mut map.solar.plants,plan,heights)
+    replace_roof_window(mut map.solar.roofs,mut heights,PECOS_X,PECOS_Y,PECOS_W,PECOS_H)
+    map.pecos_block=move block
+    district_parking_and_yards(mut map,south,plan)
+    std.sys.Stdio.eprintln("Pecos and Russell · ${count} projected samples · ${retired} matched housing spans")
+    true
+}

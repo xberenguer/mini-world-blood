@@ -1,0 +1,186 @@
+namespace projector
+
+// The mounted VIB1 was checked by city_housing_load. Only the current
+// edition has the verified footprint partition used below. Do this check
+// before taking SUN1 out of the map or changing any of the surveys.
+fn pecos_houses_ready(map:South)->bool {
+    map.survey_time==1798320081 && map.solar.bands>=3 && city_housing_ready(map) &&
+        map.houses.len()==city_housing_size() && std.bytes.load_u32_le(map.houses,0)==0x31424956 &&
+        std.bytes.load_u32_le(map.houses,16)==CITY_SPANS &&
+        map.solar.data is .Some(sun) && sun.len()==SOLAR_BASE && solar_grid_matches(sun,map.survey_time) &&
+        map.north is .Some(n) && n.survey_time==map.survey_time &&
+        n.cover is .Some(cover) && cover.len()==NORTH_BAND
+}
+
+// Quarter order matches district_pixel and north_screen. Neither unchanged
+// quarters (254) nor the RFS1 exclusion (255) identify a new wall or roof.
+@inline
+priv fn pecos_house_bits(h:u32)->u8 {
+    let bits=0u8
+    for j in 0u32..4 {
+        let z=(h>>(8*j))&255
+        if z>0 && z<254 {bits|=1u8<<j.to_u8()}
+    }
+    bits
+}
+
+// At the north/east join the same trip can use either traffic mask.
+// Only add vetoes. In particular, four ground taps must never unmask a
+// different building, bridge or protected quarter of the old survey.
+priv fn pecos_house_cover(mut north:[u8],mut sun:[u8],heights:[u32],box:MapBox) {
+    let width=box.right-box.left
+    for y in box.top..box.bottom {
+        let row=((y-box.top)*width).to_u64()
+        for x in box.left..box.right {
+            let h=heights[row+(x-box.left).to_u64()]
+            if h==0xfefefefe || h==0 {continue}
+            let bits=pecos_house_bits(h)
+            if bits==0 {continue}
+            let at=district_sun_index(x,y)+1
+            sun[at]&=255u8^district_sun_bit(x,y)
+            if y<0 && x<MAP_RIGHT {
+                north[((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()]|=bits
+            }
+        }
+    }
+}
+
+// Test the original footprint on grade, never a displaced roof bounding
+// box. The old raster samples the centre. Require at least half of its
+// four surrounding taps to have BOTH a raised plan and a visible raised
+// receiver at the foot. Ground paint, an overhanging neighbour and a
+// single corner grazing the cell are insufficient.
+priv fn pecos_house_span(plan:[u8],heights:[u32],width:i32,x:i32,y:i32,w:i32)->bool {
+    if x<0 || x+w>width {return false}
+    for i in x..x+w {
+        let bits=pecos_house_bits(heights[(y*width+i).to_u64()])
+        let first=8*(2*y*width+i).to_u64()
+        let raised=0i32
+        for j in 0u64..4 {
+            if bits&(1u8<<j.to_u8())==0 {continue}
+            let p=first+8*(j/2)*width.to_u64()+4*(j%2)
+            if plan[p]!=0 && plan[p+1]>0 && plan[p+1]<254 {raised+=1}
+        }
+        if raised<2 {return false}
+    }
+    true
+}
+
+@derive(Copy)
+struct PecosHouseRow {at:u64,x:i32,next:i32}
+
+@inline
+priv fn pecos_house_key(data:[u8],k:u64)->u32 {
+    // Seed, physical height, inline roof and total row count. The row
+    // within the building is deliberately excluded from this signature.
+    (std.bytes.load_u32_le(data,k+3)&0xffffff)|(data[k+7].to_u32()<<24)
+}
+
+// Reproduce the geometry check in tools/terrain/check_inner_depth.py.
+// The seed alone is only eight bits. Verify both endpoints and the area
+// after collecting all runs, including split rows and section crossings.
+priv fn pecos_house_seed(x:i32,y:i32,samples:i32)->u8 {
+    let a=x-VALLEY_TILE_LEFT
+    let b=y-VALLEY_TILE_TOP
+    (((a*7381+b*1877+samples*131)^((a*113+b*563)/17))&255).to_u8()
+}
+
+// data is the validated prefix only. Index by the original top row.
+// A one-section horizontal halo includes even a run starting 199 samples
+// to the west and every sibling of the registered Pecos footprints.
+// A footprint leaving the window is retained in full, including its lift.
+priv fn pecos_house_retire(mut data:[u8],plan:[u8],heights:[u32],box:MapBox)->i32 {
+    let width=box.right-box.left
+    let count=(data.len()-LOT_START)/8
+    let heads=Vec.filled((box.bottom-box.top).to_u64(), -1i32)
+    let rows=Vec.with_capacity<PecosHouseRow>(12288)
+    let left=(box.left-VALLEY_TILE_LEFT)/256-1
+    let right=(box.right-1-VALLEY_TILE_LEFT)/256+2
+    for row in (box.top-VALLEY_TILE_TOP)/256..(box.bottom-1-VALLEY_TILE_TOP)/256+1 {
+        for col in left..right {
+            let tile=(row*128+col).to_u64()
+            let start=lot_index(data,tile)
+            let end=lot_index(data,tile+1)
+            if start>end || end>count {return -1}
+            for j in start..end {
+                let k=LOT_START+8*j
+                if data[k+4]==0 {continue}
+                if !lot_height_ok(data[k+4],40) || data[k+2]==0 ||
+                        data[k+6]>=data[k+7] || data[k+7]>160 {return -1}
+                let y=VALLEY_TILE_TOP+row*256+data[k+1].to_i32()
+                let top=y-data[k+6].to_i32()
+                if top-lot_lift(data[k+4].to_i32())<box.top || top+data[k+7].to_i32()>box.bottom {continue}
+                let key=(top-box.top).to_u64()
+                let x=VALLEY_TILE_LEFT+col*256+data[k].to_i32()
+                rows.push(PecosHouseRow{at:k,x:x,next:heads[key]})
+                heads[key]=rows.len().to_i32()-1
+            }
+        }
+    }
+    let members=Vec.with_capacity<u64>(24)
+    let retired=0i32
+    for r in 0u64..heads.len() {
+        let first=heads[r]
+        while first>=0 {
+            let anchor=rows[first.to_u64()]
+            first=anchor.next
+            let k=anchor.at
+            if data[k+6]!=0 || data[k+4]==0 || anchor.x<box.left || anchor.x>=box.right {continue}
+            let key=pecos_house_key(data,k)
+            let x=anchor.x
+            let last=0u8
+            let area=0i32
+            let at=heads[r]
+            members.truncate(0)
+            while at>=0 {
+                let span=rows[at.to_u64()]
+                at=span.next
+                let p=span.at
+                if pecos_house_key(data,p)!=key {continue}
+                let w=data[p+2].to_i32()
+                let v=data[p+6]
+                if !pecos_house_span(plan,heights,width,span.x-box.left,r.to_i32()+v.to_i32(),w) {
+                    members.truncate(0)
+                    break
+                }
+                members.push(p)
+                area+=w
+                x=std.num.min(x,span.x)
+                last=std.num.max(last,v)
+            }
+            if members.len()==0 || last+1!=data[k+7] ||
+                    pecos_house_seed(x,box.top+r.to_i32(),area)!=data[k+3] {continue}
+            // The surface, the dynamic cast and the independent cold
+            // vehicle stencil all reject a zero height. Keep every index.
+            for p in members {data[p+4]=0}
+            retired+=members.len().to_i32()
+        }
+    }
+    retired
+}
+
+// Call once after successful projection, with SUN1 restored, before
+// replace_roof_window consumes heights or any native or wide cache is
+// populated. Pass the headerless plan. Return the retired span count,
+// including zero when only the new traffic masks were needed.
+fn pecos_houses_install(mut map:South,plan:[u8],heights:[u32])->i32 {
+    let cells=(PECOS_W*PECOS_H).to_u64()
+    if plan.len()!=16*cells || heights.len()!=cells || !pecos_houses_ready(map) {return -1}
+    let box=MapBox{left:PECOS_X,top:PECOS_Y,right:PECOS_X+PECOS_W,bottom:PECOS_Y+PECOS_H}
+    let retired=pecos_house_retire(mut map.houses[..city_span_size()],plan,heights,box)
+    if retired<0 {return -1}
+    let .Some(sun)=move map.solar.data else {map.solar.data=.None;return -1}
+    let .Some(n)=move map.north else {map.north=.None;map.solar.data=.Some(move sun);return -1}
+    let old=move n.cover
+    n.cover=.None
+    if move old is .Some(cover) {
+        pecos_house_cover(mut cover,mut sun,heights,box)
+        n.cover=.Some(move cover)
+    }
+    map.north=.Some(move n)
+    map.solar.data=.Some(move sun)
+    // The EastHouses reuse key otherwise sees the same byte length.
+    if retired>0 {map.east.minute= -1}
+    map.level= -1
+    retired
+}

@@ -50,8 +50,10 @@ priv fn district_casters(b:DistrictBlock,plan:[u8],lodge:[SilverSurface],mut sun
                     }
                     if plan[p]==0 {continue}
                     let rise=plan[p+1]
-                    if district_clears(plan[p].to_i32(),plan[p+3].to_i32()) {cleared=true}
-                    if plan[p]==2 && plan[p+3]==254 {retired=true}
+                    if b.x==PECOS_X {
+                        if rise==0 && pecos_cut(plan[p].to_i32(),plan[p+3].to_i32()) {cleared=true}
+                    } else if district_clears(plan[p].to_i32(),plan[p+3].to_i32()) {cleared=true}
+                    if b.x!=PECOS_X && plan[p]==2 && plan[p+3]==254 {retired=true}
                     if plan[p]==24 {
                         let m=district_metres(2*b.x+4*x+2+i.to_i32(),2*b.y+4*y+j.to_i32())
                         rise=district_store_rise(m,rise.to_i32(),plan[p+2].to_i32()).to_u8()
@@ -76,14 +78,17 @@ priv fn district_casters(b:DistrictBlock,plan:[u8],lodge:[SilverSurface],mut sun
 priv fn district_old_night(x:i32,y:i32,dark:[u32],valley:[u8])->u32 {
     // A sliver of the 26 thresholds reaches the eastern survey. Keep
     // its lamps on the original valley row, before the southern band.
-    if y<MAP_H && x<MAP_RIGHT {return dark[(y*MAP_W+x-MAP_LEFT).to_u64()]&0xffffff}
+    if y<MAP_H && x<MAP_RIGHT {
+        let at=if y<0 {(y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT} else {y*MAP_W+x-MAP_LEFT}
+        return dark[at.to_u64()]&0xffffff
+    }
     let pos=site_offset(x,y,1)
     std.bytes.load_u32_le(valley,32+3*(pos+VALLEY_SIZE))&0xffffff
 }
 
 priv fn district_column(mut strip:[DistrictTap],mut openings:Vec<DistrictOpening>,
         plan:[u8],lodge:[SilverSurface],b:DistrictBlock,u:i32,sun:[u8],
-        dark:[u32],valley:[u8]) {
+        dark:[u32],valley:[u8],north:[u32]) {
     let front=2*b.h
     let x=b.x+u/2
     let nearby=b.lodge && 2*b.x+u>=SILVER_X && 2*b.x+u<SILVER_X+SILVER_W
@@ -107,13 +112,22 @@ priv fn district_column(mut strip:[DistrictTap],mut openings:Vec<DistrictOpening
         if h==0 {
             let open=(sun[district_sun_index(x,y)+1]&district_sun_bit(x,y))!=0
             if on_site {strip[v.to_u64()]=district_lodge_roof(local,0)}
-            else if open || district_clears(kind,detail) || (kind==2 && detail==254) {
+            else if b.x==PECOS_X {
+                let cut=pecos_cut(kind,detail)
+                if open || cut {
+                    let old=if !open {0x201e25u32}
+                        else if y<0 {district_old_night(x,y,north,valley)}
+                        else {district_old_night(x,y,dark,valley)}
+                    strip[v.to_u64()]=pecos_material(kind,0,s,detail,a,c,0,old)
+                }
+            } else if open || district_clears(kind,detail) || (kind==2 && detail==254) {
                 let old=district_old_night(x,y,dark,valley)
                 strip[v.to_u64()]=district_ground(kind,s,detail,a,c,if open {old} else {0x22212a})
             }
         } else {
             if top>=0 {
                 let roof=if on_site {district_lodge_roof(local,std.num.min(v+1,front)-top)}
+                    else if b.x==PECOS_X {pecos_material(kind,h,s,detail,a,c,h,0)}
                     else {district_roof(kind,h,s,detail,a,c)}
                 strip[top.to_u64()]=DistrictTap{day:roof.day,night:roof.night|(h.to_u32()<<24)}
             }
@@ -121,7 +135,8 @@ priv fn district_column(mut strip:[DistrictTap],mut openings:Vec<DistrictOpening
                 let wall=if on_site {
                     let side=silver_side(local.kind,a,r-top)
                     DistrictTap{day:side.day,night:side.night}
-                } else {district_wall(kind,h,s,detail,a,c,v-r)}
+                } else if b.x==PECOS_X {pecos_material(kind,h,s,detail,a,c,v-r,0)}
+                else {district_wall(kind,h,s,detail,a,c,v-r)}
                 if wall.day!=0 {
                     // The height shifts the receiver back to the same grade
                     // ray used for its roof. Never paint the noon cast into RGB.
@@ -185,13 +200,14 @@ priv fn district_pixel(mut b:DistrictBlock,mut sun:[u8],x:i32,y:i32,taps:[Distri
 }
 
 fn district_project(mut b:DistrictBlock,plan:[u8],mut sun:[u8],mut roofs:RoofReceivers,
-        mut heights:[u32],dark:[u32],valley:[u8])->i32 {
+        mut heights:[u32],dark:[u32],valley:[u8],north:[u32])->i32 {
     let size=(b.w*b.h).to_u64()
     b.day=Vec.filled(size,0u32)
     b.night=Vec.filled(size,0u32)
     b.face=Vec.filled(size,0u8)
     let lodge=district_lodge_plan(b.lodge)
-    district_casters(b,plan,lodge,mut sun)
+    if b.x==PECOS_X {pecos_prior(mut heights,roofs,b)}
+    else {district_casters(b,plan,lodge,mut sun)}
     let len=(2*b.h).to_u64()
     let scratch=Vec.filled(2*len,DistrictTap{})
     let openings=Vec.with_capacity<DistrictOpening>(1280)
@@ -199,10 +215,20 @@ fn district_project(mut b:DistrictBlock,plan:[u8],mut sun:[u8],mut roofs:RoofRec
     for x in 0i32..b.w {
         for tap in mut scratch {tap=DistrictTap{}}
         for i in 0u64..2 {
-            district_column(mut scratch[len*i..len*(i+1)],mut openings,plan,lodge,b,2*x+i.to_i32(),sun,dark,valley)
+            district_column(mut scratch[len*i..len*(i+1)],mut openings,plan,lodge,b,2*x+i.to_i32(),sun,dark,valley,north)
         }
         for y in 0i32..b.h {
             let world_y=y+b.y
+            if b.x==PECOS_X {
+                // Restore receiver quarters after the old housing has
+                // been checked against the entire projected footprint.
+                let old=heights[(y*b.w+x).to_u64()]
+                let _=pecos_rear(mut scratch,plan,b,x,y,old)
+                let value=district_pixel(mut b,mut sun[..0],x,y,scratch)
+                heights[(y*b.w+x).to_u64()]=value
+                if value!=0xfefefefe {count+=1}
+                continue
+            }
             if (world_y<MAP_H)!=(b.x==DISTRICT_X) {
                 let _=district_pixel(mut b,mut sun[..0],x,y,scratch)
                 continue

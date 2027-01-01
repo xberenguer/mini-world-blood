@@ -1,0 +1,89 @@
+namespace projector
+
+test "Pecos canopy distinguishes lot paint from pavement and preserves SDT1 meanings" {
+    let b=DistrictBlock{x:NORTH_LEFT,y:NORTH_TOP,w:7,h:7,day:Vec.filled(49,0x04847472u32)}
+    let sun=Vec.filled(district_sun_index(b.x+6,b.y+6)+2,15u8)
+    let plan=[0u8;784]
+    for i in 0u64..196 {plan[4*i]=1}
+    let seen=[0u8;49]
+    seen[24]=3
+    // Put the deciding material in each of the four marked quarters.
+    // Even a zero-rise roof code, reserved kind or missing tap must fail.
+    for p in [360u64,364,416,420] {
+        for m in 0u8..100 {
+            plan[p]=m
+            let lot=m==1 || m==11 || m==87
+            let paved=lot || m==2 || m==7 || m==10 || m==12 || m==15 || m==95 || m==98 || m==99
+            assert district_canopy_hidden_on(b,plan,sun,seen,3,3,1,true)==lot
+            assert district_canopy_hidden_on(b,plan,sun,seen,3,3,2,true)==paved
+            assert district_canopy_hidden(b,plan,sun,seen,3,3,1)==(m==1)
+            assert district_canopy_hidden(b,plan,sun,seen,3,3,2)==(m==1 || m==2 || m==3 || m==7 || m==11)
+        }
+        plan[p]=1
+    }
+    for s in 0u8..16 {
+        assert pecos_canopy_paved(87,s,1)==(s<=1)
+        assert pecos_canopy_paved(87,s,2)==(s<=3)
+        assert !pecos_canopy_paved(86,s,1)
+        assert pecos_canopy_paved(86,s,2)==(s>=8 && s<=10)
+        assert pecos_canopy_paved(10,s,2)==(s==0)
+    }
+}
+
+test "Pecos canopy protects nearby planting and requires exposed grade at every marked pixel" {
+    let b=DistrictBlock{x:NORTH_LEFT,y:NORTH_TOP,w:7,h:7,day:Vec.filled(49,0x04847472u32)}
+    let sun=Vec.filled(district_sun_index(b.x+6,b.y+6)+2,15u8)
+    let plan=[0u8;784]
+    for i in 0u64..196 {plan[4*i]=11}
+    let seen=[0u8;49]
+    seen[24]=3
+    plan[363]=16
+    assert district_canopy_hidden_on(b,plan,sun,seen,3,3,1,true)
+    plan[361]=1
+    assert !district_canopy_hidden_on(b,plan,sun,seen,3,3,1,true)
+    assert !district_canopy_hidden_on(b,plan,sun,seen,3,3,2,true)
+    plan[361]=0
+    // Unmarked planting at x=5 is within the crown but beyond the car.
+    plan[378]=1
+    for m in [5u8,10] {
+        plan[376]=m
+        assert !district_canopy_hidden_on(b,plan,sun,seen,3,3,2,true)
+        assert district_canopy_hidden_on(b,plan,sun,seen,3,3,1,true)
+    }
+    plan[378]=0
+    seen[26]=2
+    assert district_canopy_hidden_on(b,plan,sun,seen,3,3,2,true)
+    b.day[26]=0x03847472
+    assert !district_canopy_hidden_on(b,plan,sun,seen,3,3,2,true)
+    b.day[26]=0x04847472
+    let at=district_sun_index(b.x+5,b.y+3)+1
+    sun[at]&=255u8^district_sun_bit(b.x+5,b.y+3)
+    assert !district_canopy_hidden_on(b,plan,sun,seen,3,3,2,true)
+}
+
+test "Pecos canopy keeps a mixed parked brush across lanes and a small crown touching a yard" {
+    let b=DistrictBlock{x:NORTH_LEFT,y:NORTH_TOP,w:16,h:8,day:Vec.filled(128,0x04796e69u32)}
+    let sun=Vec.filled(district_sun_index(b.x+15,b.y+7)+2,15u8)
+    let plan=[0u8;2048]
+    for i in 0u64..512 {plan[4*i]=12}
+    // Car at half (6,6), (7,6), (8,7). A single apron quarter
+    // among the two retail lot pixels keeps all three cast bits.
+    for p in [792u64,796,800,804,920,924,928,932] {plan[p]=11}
+    plan[800]=12
+    // Small crowns at native x=8,10,13. Only x=13 clears at first.
+    plan[848]=3
+    let data=[192u8,96, 17,105, 2,106, 4,107, 4,109, 1,116]
+    let cover=Vec.filled(CANOPY_START+data.len(),0u8)
+    std.bytes.store_u32_le_slice(mut cover,64+4*337,6)
+    for i in 0u64..data.len() {cover[CANOPY_START+i]=data[i]}
+    assert district_canopy_block_on(mut cover,b,plan,sun,true)==1
+    for i in 0u64..data.len() {
+        assert cover[CANOPY_START+i]==(if i==8 {0u8} else {data[i]})
+    }
+    plan[800]=11
+    plan[848]=12
+    assert district_canopy_block_on(mut cover,b,plan,sun,true)==5
+    let want=[0u8,96, 0,105, 2,106, 4,107, 0,109, 0,116]
+    for i in 0u64..want.len() {assert cover[CANOPY_START+i]==want[i]}
+    assert district_canopy_block_on(mut cover,b,plan,sun,true)==0
+}

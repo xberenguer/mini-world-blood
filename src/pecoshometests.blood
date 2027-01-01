@@ -1,0 +1,149 @@
+namespace projector
+
+// A six-sample home straddles x=3072 and y=0 in three different
+// sections. Its first row is split. The taller neighbour in the fourth
+// section shares projected pixels but none of the ground footprint.
+priv fn pecos_home_fixture()->Vec<u8> {
+    let data=Vec.filled(LOT_START+32+8,0u8)
+    let corner=41u64*128+85
+    for i in corner+1..10753 {
+        let n=if i<=corner+1 {1u32} else if i<=corner+128 {2} else if i<=corner+129 {3} else {4}
+        std.bytes.store_u32_le_slice(mut data,32+4*i,n)
+    }
+    let records=[254u8,255,1,123,6,17,0,2,
+                   0,255,2,123,6,17,0,2,
+                 255,  0,3,123,6,17,1,2,
+                   0,  1,4,214,9,17,0,1]
+    for i in 0u64..32 {data[LOT_START+i]=records[i]}
+    std.bytes.store_u32_le_slice(mut data,LOT_START+32,0x86754321)
+    data
+}
+
+priv fn pecos_home_plan()->Vec<u8> {
+    let plan=Vec.filled(16*64,0u8)
+    for k in [26u64,28,29,35,36,37] {
+        let p=4*(2*(k/8)*16+2*(k%8))
+        for q in [p,p+4,p+64,p+68] {
+            plan[q]=13
+            plan[q+1]=4
+        }
+    }
+    plan
+}
+
+test "Pecos houses retire every sibling across section joins and leave overlapping occluders intact" {
+    let box=MapBox{left:3068,top: -4,right:3076,bottom:4}
+    let data=pecos_home_fixture()
+    let old=pecos_home_fixture()
+    let plan=pecos_home_plan()
+    let heights=[0x01010101u32;64]
+    let end=LOT_START+32
+    let ink=Vec.filled(65536,0u32)
+    let sun=BasinLight{strength:90,shift:MapPin{x: -1.0,y:0.0}}
+    for gone in [false,true] {
+        if gone {
+            assert pecos_house_retire(mut data[..end],plan,heights,box)==3
+            for i in 0u64..data.len() {
+                if i==LOT_START+4 || i==LOT_START+12 || i==LOT_START+20 {assert data[i]==0}
+                else {assert data[i]==old[i]}
+            }
+        }
+        // A cached east section used to have both a roof and its cast.
+        east_section(mut ink,data[..end],[],[],[],85,41,sun)
+        assert (ink[253*256+254]>=EAST_SURFACE)==!gone
+        let shadow=ink[255*256+250]
+        assert (shadow>0 && shadow<EAST_SURFACE)==!gone
+        // The neighbour's foreground must still win on the other side.
+        east_section(mut ink,data[..end],[],[],[],86,41,sun)
+        assert ink[255*256]>=EAST_SURFACE
+        for lens in [128i32,160,576] {
+            let m=HomeReceiver{active:true,left:3063,top: -9}
+            home_spans(mut m,data[..end],40,lens)
+            assert home_open(m,[],6140, -4)==gone
+            let other=HomeReceiver{active:true,left:3065,top: -8}
+            home_spans(mut other,data[..end],40,lens)
+            assert !home_open(other,[],6144, -2)
+        }
+    }
+    assert pecos_house_retire(mut data[..end],plan,heights,box)==0
+}
+
+test "Pecos houses preserve the whole home on incomplete coverage or an unverified footprint" {
+    let box=MapBox{left:3068,top: -4,right:3076,bottom:4}
+    let data=pecos_home_fixture()
+    let plan=pecos_home_plan()
+    let heights=[0x01010101u32;64]
+    let end=LOT_START+32
+    for missing in [0xfefefefeu32,0xffffffff,0,0xfefe01fe] {
+        heights[37]=missing
+        assert pecos_house_retire(mut data[..end],plan,heights,box)==0
+    }
+    // At (5,4), keep the top plan taps and only the bottom receivers.
+    // A raised neighbour cannot stand in for a missing foundation.
+    let first=4u64*(8*16+10)
+    heights[37]=0x0101fefe
+    plan[first+65]=0
+    plan[first+69]=0
+    assert pecos_house_retire(mut data[..end],plan,heights,box)==0
+    heights[37]=0xfefe0101
+    data[LOT_START+8+3]=124
+    assert pecos_house_retire(mut data[..end],plan,heights,box)==0
+    data[LOT_START+8+3]=123
+    let original=pecos_home_fixture()
+    for i in 0u64..end {assert data[i]==original[i]}
+    assert pecos_house_retire(mut data[..end],plan,heights,box)==3
+}
+
+test "Pecos houses retain footprints crossing a side or lifting beyond the first row" {
+    let data=pecos_home_fixture()
+    let end=LOT_START+32
+    data[LOT_START+28]=0
+    let plan=Vec.filled(16*64,1u8)
+    let heights=[0x01010101u32;64]
+    let box=MapBox{left:3071,top: -4,right:3079,bottom:4}
+    assert pecos_house_retire(mut data[..end],plan,heights,box)==0
+    box=MapBox{left:3068,top: -2,right:3076,bottom:6}
+    assert pecos_house_retire(mut data[..end],plan,heights,box)==0
+    box=MapBox{left:3068,top: -4,right:3076,bottom:4}
+    // Even a broken final record must fail before the first retirement.
+    data[LOT_START+28]=9
+    data[LOT_START+30]=1
+    assert pecos_house_retire(mut data[..end],plan,heights,box)== -1
+    assert data[LOT_START+4]==6 && data[LOT_START+12]==6 && data[LOT_START+20]==6
+}
+
+test "Pecos houses protect north cover and SUN1 on both sides of each survey join" {
+    let north=Vec.filled(NORTH_BAND,0u8)
+    let sun=Vec.filled(SOLAR_BASE,255u8)
+    let box=MapBox{left:3353,top: -3,right:3359,bottom:1}
+    let heights=[0xfefefefeu32;24]
+    let k=(( -2-NORTH_TOP)*NORTH_COLS+3354-NORTH_LEFT).to_u64()
+    north[k-1]=8
+    north[k]=1
+    let at=district_sun_index(3354, -2)
+    sun[at]=37
+    sun[at+1]=254
+    heights[6]=0
+    heights[7]=0xfe02fe00
+    heights[10]=0xfefe01fe
+    heights[20]=0x01000000
+    for pass in 0i32..2 {
+        pecos_house_cover(mut north,mut sun,heights,box)
+        assert north[k-1]==8 && north[k]==5 && north[k+1]==0 && north[k+3]==0
+        assert sun[at]==37 && sun[at+1]==252
+        assert north_ground_open(north,6710, -4) && !north_ground_open(north,6709, -4)
+        assert city_traffic_open(sun[33..],6710, -4) && !city_traffic_open(sun[33..],6709, -4)
+        assert !city_traffic_open(sun[33..],6714, -4) && city_traffic_open(sun[33..],6716, -4)
+        assert !city_traffic_open(sun[33..],6710, -1) && city_traffic_open(sun[33..],6710, -2)
+    }
+}
+
+test "Pecos houses leave an unregistered installation untouched" {
+    let map=no_extension()
+    map.houses=pecos_home_fixture()
+    map.level=200
+    map.east.minute=10
+    assert !pecos_houses_ready(map)
+    assert pecos_houses_install(mut map,[],[])== -1
+    assert map.level==200 && map.east.minute==10 && map.houses[LOT_START+4]==6
+}

@@ -4,8 +4,12 @@ namespace projector
 // samples. Only the 4x source is ready when the block is installed.
 const DISTRICT_8X:u8=1
 const DISTRICT_16X:u8=2
+// Two source flags fit below the full 32-bit direction mask. Even the
+// entire RGN2 fine plane takes fewer than 30 bits of byte address.
+const PECOS_FACE:u64=0x40000000
 struct DistrictWide {
     area:MapBox=MapBox{},tried:bool=false
+    sources:u8=0
     day:Vec<u8>=Vec.filled(0,0u8),night:Vec<u8>=Vec.filled(0,0u8)
     day_ready:u8=0,night_ready:u8=0
     faces:Vec<u64>=Vec.with_capacity<u64>(0),gain:[i32;33]=[0i32;33]
@@ -27,12 +31,37 @@ priv fn district_wide_pair(stamp:u64,day:[u8],night:[u8])->bool {
 // Align outwards even when the material starts between regional texels.
 // One untouched coarse texel on each side supplies every bilinear tap.
 priv fn district_wide_box(b:DistrictBlock)->MapBox {
-    if b.w<=0 || b.h<=0 || (b.w|b.h)&15!=0 || b.x<MAP_LEFT || b.y<0 ||
+    if b.w<=0 || b.h<=0 || (b.w|b.h)&15!=0 || b.x<MAP_LEFT || b.y<NORTH_TOP ||
             b.x>VALLEY_RIGHT-b.w || b.y>VALLEY_BASE-b.h ||
             b.day.len()!=(b.w*b.h).to_u64() || b.night.len()!=b.day.len() ||
             (b.face.len()!=0 && b.face.len()!=b.day.len()) {return MapBox{}}
     MapBox{left:(b.x& -16)-16,top:(b.y& -16)-16,
         right:((b.x+b.w+15)& -16)+16,bottom:((b.y+b.h+15)& -16)+16}
+}
+
+priv fn district_wide_pecos_box(b:DistrictBlock)->MapBox {
+    if b.x!=PECOS_X || b.y!=PECOS_Y || b.w!=PECOS_W || b.h!=PECOS_H {return MapBox{}}
+    district_wide_box(b)
+}
+
+priv fn district_wide_union(a:MapBox,b:MapBox)->MapBox {
+    MapBox{left:std.num.min(a.left,b.left),top:std.num.min(a.top,b.top),
+        right:std.num.max(a.right,b.right),bottom:std.num.max(a.bottom,b.bottom)}
+}
+
+// Pecos is 16-aligned. Its bounds overlap Bay, but a painted 4x4 texel
+// belongs to just one block. Test both masks so a lone night word cannot
+// silently pass for a hole. This walk is confined to the cold build.
+@inline
+priv fn district_wide_present(b:DistrictBlock,x:i32,y:i32)->bool {
+    let start=((y-b.y)*b.w+x-b.x).to_u64()
+    for j in 0u64..4 {
+        let row=start+j*b.w.to_u64()
+        for i in row..row+4 {
+            if (b.day[i]|b.night[i])!=0 {return true}
+        }
+    }
+    false
 }
 
 // A 4x4 footprint contains 64 quarters. Average only the changed
@@ -139,9 +168,22 @@ priv fn district_wide_ready(mut cache:DistrictWide,n:i32) {
     }
 }
 
-@overflow(wrap)
 priv fn district_wide_build(b:DistrictBlock,box:MapBox,day:[u8],night:[u8],gain:[i32],
         map:South,strip:[u32],plates:bool)->DistrictWide {
+    district_wide_compose(b,box,day,night,gain,map,strip,plates,false)
+}
+
+@inline
+priv fn district_wide_material(b:DistrictBlock,x:i32,y:i32,a:u64,d:u64,gain:[i32],
+        map:South,strip:[u32],mask:u8)->(u32,u32,u32) {
+    if mask==0 {return district_wide_texel(b,x,y,a,d,gain)}
+    let base=district_plate_base(b,x,y,map,strip,d,mask)
+    district_wide_layer(b,x,y,base.0,base.1,gain,true)
+}
+
+@overflow(wrap)
+priv fn district_wide_compose(b:DistrictBlock,box:MapBox,day:[u8],night:[u8],gain:[i32],
+        map:South,strip:[u32],plates:bool,pecos:bool)->DistrictWide {
     let w=(box.right-box.left)/4
     let h=(box.bottom-box.top)/4
     let bytes=(3*w*h).to_u64()*21/16
@@ -150,39 +192,55 @@ priv fn district_wide_build(b:DistrictBlock,box:MapBox,day:[u8],night:[u8],gain:
     let faces=Vec.with_capacity<u64>(0)
     let flags=if plates {district_plate_marks(map,strip,box)} else {Vec.filled(0,0u8)}
     let changed=false
+    let painted=false
     for j in 0i32..h {
         let row=3*(((box.top-VALLEY_TILE_TOP)/4+j)*8192+(box.left-VALLEY_TILE_LEFT)/4).to_u64()
-        for i in 0i32..w {
+        let y=box.top+4*j
+        let east=pecos && y>=map.pecos_block.y && y<map.pecos_block.y+map.pecos_block.h
+        // Copy the empty northwest corner in runs. It is still needed
+        // by the direct reductions and the edge interpolation taps.
+        let first=0i32
+        if pecos && y<0 && y+4<=b.y {
+            first=std.num.clamp((map.pecos_block.x-box.left)/4,0,w)
+            let p=(3*j*w).to_u64()
+            let size=(3*first).to_u64()
+            let _=std.slice.copy_from(mut light[p..p+size],day[row..row+size])
+            let _=std.slice.copy_from(mut dark[p..p+size],night[row..row+size])
+        }
+        for i in first..w {
             let at=row+3*i.to_u64()
             let a=overview_pixel(day,at)
             let d=overview_pixel(night,at)
             let index=(j*w+i).to_u64()
             let mask=if plates {flags[index]} else {0u8}
             let x=box.left+4*i
-            let y=box.top+4*j
-            let pair=if mask!=0 {
-                let base=district_plate_base(b,x,y,map,strip,d,mask)
-                district_wide_layer(b,x,y,base.0,base.1,gain,true)
-            } else if x+4<=b.x || y+4<=b.y || x>=b.x+b.w || y>=b.y+b.h {
+            let local=east && x>=map.pecos_block.x && x<map.pecos_block.x+map.pecos_block.w &&
+                district_wide_present(map.pecos_block,x,y)
+            let pair=if local {
+                painted=true
+                district_wide_material(map.pecos_block,x,y,a,d,gain,map,strip,mask)
+            } else if mask==0 && (x+4<=b.x || y+4<=b.y || x>=b.x+b.w || y>=b.y+b.h) {
                 // Outside SDT1, copy unmarked texels without a coverage walk.
                 (region_rgb(a),region_rgb(d),0u32)
-            } else {district_wide_texel(b,x,y,a,d,gain)}
-            if pair.0==0xffffffff {return DistrictWide{tried:true}}
+            } else {district_wide_material(b,x,y,a,d,gain,map,strip,mask)}
+            if pair.0==0xffffffff {return DistrictWide{tried:!local}}
             if pair.0!=region_rgb(a) || pair.1!=region_rgb(d) {changed=true}
             let p=3*index
             if pair.2!=0 {
                 let source=if mask!=0 {PLATE_FACE} else {0u64}
+                if local {source|=PECOS_FACE}
                 faces.push((pair.2.to_u64()<<32)|source|p)
             }
             district_wide_store(mut light,p,pair.0)
             district_wide_store(mut dark,p,pair.1)
         }
     }
+    if pecos && !painted {return DistrictWide{}}
     if !changed && faces.len()==0 {return DistrictWide{tried:true}}
     DistrictWide{area:box,tried:true,day:move light,night:move dark,faces:move faces}
 }
 
-// Each entry holds a direction mask, one native-source bit and a local
+// Each entry holds a direction mask, two source flags and a local
 // BGR offset. Revisit only changed directions. Re-read the same neutral
 // daylight so a reversal never accumulates tint or erases plate detail.
 priv fn district_wide_relight(mut cache:DistrictWide,b:DistrictBlock,day:[u8],gain:[i32],
@@ -197,15 +255,16 @@ priv fn district_wide_relight(mut cache:DistrictWide,b:DistrictBlock,day:[u8],ga
     let dirty=false
     for entry in cache.faces {
         if (entry>>32).to_u32()&changed==0 {continue}
-        let p=entry&0x7fffffff
+        let p=entry&0x3fffffff
         let x=box.left+4*(p/3%w).to_i32()
         let y=box.top+4*(p/3/w).to_i32()
         let at=3*(((y-VALLEY_TILE_TOP)/4)*8192+(x-VALLEY_TILE_LEFT)/4).to_u64()
-        let c=if entry&PLATE_FACE==0 {
-            district_wide_texel(b,x,y,overview_pixel(day,at),0,gain).0
+        let mask=if entry&PLATE_FACE==0 {0u8} else {PLATE_DAY}
+        let a=if mask==0 {overview_pixel(day,at)} else {0u64}
+        let c=if entry&PECOS_FACE!=0 {
+            district_wide_material(map.pecos_block,x,y,a,0,gain,map,strip,mask).0
         } else {
-            let base=district_plate_base(b,x,y,map,strip,0,PLATE_DAY)
-            district_wide_layer(b,x,y,base.0,0,gain,true).0
+            district_wide_material(b,x,y,a,0,gain,map,strip,mask).0
         }
         if c==0xffffffff {return false}
         if c==region_rgb(overview_pixel(cache.day,p)) {continue}
@@ -219,13 +278,33 @@ priv fn district_wide_relight(mut cache:DistrictWide,b:DistrictBlock,day:[u8],ga
 
 priv fn district_wide_open(mut cache:DistrictWide,b:DistrictBlock,day:[u8],night:[u8],
         x:i32,y:i32,n:i32,sun:WideSun,map:South,strip:[u32],plates:bool) {
-    let box=district_wide_box(b)
-    if box.left==box.right && !(plates && !map.solar.south_district) {
+    district_wide_request(mut cache,b,day,night,x,y,n,sun,map,strip,plates,district_wide_box(b),MapBox{})
+}
+
+// Both boxes include their interpolation aprons. An empty extra box
+// selects the original single-block path, including standalone plates.
+priv fn district_wide_request(mut cache:DistrictWide,b:DistrictBlock,day:[u8],night:[u8],
+        x:i32,y:i32,n:i32,sun:WideSun,map:South,strip:[u32],plates:bool,base:MapBox,extra:MapBox) {
+    if base.left==base.right && !(plates && !map.solar.south_district) {
         if cache.tried {cache=DistrictWide{}}
         return
     }
-    if plates {
-        box=if cache.tried {cache.area} else {district_plate_box(box,district_plate_runways(map))}
+    // Immutable inputs. Drop an obsolete union even offscreen, before a
+    // visibility or lighting hit. Distinguish the standalone plate cache.
+    let pecos=extra.left<extra.right
+    let sources=if b.w==0 {0u8} else {1u8}
+    if plates {sources|=2}
+    if pecos {sources|=4}
+    if cache.tried && cache.sources!=0 && cache.sources!=sources {cache=DistrictWide{}}
+    let legacy=base
+    let box=cache.area
+    if !cache.tried {
+        if plates {legacy=district_plate_box(base,district_plate_runways(map))}
+        box=legacy
+        if pecos {
+            if !wide_event_visible(extra,x,y,n) && !wide_event_visible(legacy,x,y,n) {return}
+            box=district_wide_union(legacy,extra)
+        }
     }
     if !wide_event_visible(box,x,y,n) {return}
     if !cache.tried || (cache.faces.len()!=0 && (cache.epoch!=sun.epoch || cache.strength!=sun.strength)) {
@@ -234,12 +313,20 @@ priv fn district_wide_open(mut cache:DistrictWide,b:DistrictBlock,day:[u8],night
             gain=district_light(vegas_date(sun.epoch*10000+5000))
             for i in 1u64..33 {gain[i]=gain[i]*sun.strength/100}
         }
-        if !cache.tried {cache=district_wide_build(b,box,day,night,gain,map,strip,plates)}
-        else if !district_wide_relight(mut cache,b,day,gain,map,strip) {cache=DistrictWide{tried:true};return}
+        if !cache.tried {
+            if pecos {cache=district_wide_compose(b,box,day,night,gain,map,strip,plates,true)}
+            // A malformed Pecos mask or an empty supplement must not
+            // discard Bay. Remember the attempt until the inputs change.
+            if !cache.tried {cache=district_wide_build(b,legacy,day,night,gain,map,strip,plates)}
+        } else if !district_wide_relight(mut cache,b,day,gain,map,strip) {
+            cache=DistrictWide{tried:true,sources:sources}
+            return
+        }
         cache.gain=gain
         cache.epoch=sun.epoch
         cache.strength=sun.strength
     }
+    cache.sources=sources
     // Scale can change on a lighting hit or on a block with no faces.
     district_wide_ready(mut cache,n)
 }
@@ -255,7 +342,8 @@ fn district_wide_prepare(mut wide:WideMap,map:South,strip:[u32],day:[u8],night:[
         return
     }
     if map.solar.south_district {
-        district_wide_open(mut wide.bay,map.bay_block,day,night,x,y,n,sun,map,strip,plates)
+        district_wide_request(mut wide.bay,map.bay_block,day,night,x,y,n,sun,map,strip,
+            plates,district_wide_box(map.bay_block),district_wide_pecos_box(map.pecos_block))
         district_wide_open(mut wide.silver,map.silver_block,day,night,x,y,n,sun,map,strip,false)
     } else {
         // Unloaded SDT1 leaves an empty block. The native survey and
@@ -279,7 +367,11 @@ struct DistrictWideRow {
 
 priv fn district_wide_row(box:MapBox,first:i32,last:i32,y:i32,step:i32,unit:i32,mix:u64)->DistrictWideRow {
     let wy=VALLEY_TILE_TOP+(y+step/2)/128
-    if wy<box.top+8 || wy>=box.bottom-8 || first>=box.right-8 || last<box.left+8 {return DistrictWideRow{}}
+    // Above Bay's original apron, the union has only Pecos. Leave the
+    // northwest corner to the registered course and ordinary RGN2.
+    let left=if box.top==PECOS_Y-16 && wy<DISTRICT_Y-8 && box.left<=PECOS_X-16 &&
+            box.right>=PECOS_X+PECOS_W+16 {PECOS_X-8} else {box.left+8}
+    if wy<box.top+8 || wy>=box.bottom-8 || first>=box.right-8 || last<left {return DistrictWideRow{}}
     let width=box.right-box.left
     let height=box.bottom-box.top
     let w=width*128/unit
@@ -289,7 +381,7 @@ priv fn district_wide_row(box:MapBox,first:i32,last:i32,y:i32,step:i32,unit:i32,
     let start=y-(box.top-VALLEY_TILE_TOP)*128
     let v=region_tap(start,step,unit,h,3*w)
     let low=if mix==0 {v} else {region_tap(start,step,unit*2,h/2,3*w/2)}
-    DistrictWideRow{left:box.left+8,right:box.right-8,skip:((box.left-VALLEY_TILE_LEFT)*128/unit*3).to_u64(),
+    DistrictWideRow{left:left,right:box.right-8,skip:((box.left-VALLEY_TILE_LEFT)*128/unit*3).to_u64(),
         base:base,next:base+(3*w*h).to_u64(),v:v,low:low}
 }
 

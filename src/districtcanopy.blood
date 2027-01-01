@@ -1,10 +1,28 @@
 namespace projector
 
+// PCS1 reuses SDT1 numbers. Only actual lot paint can cover a parked
+// brush. Del Sol's bus bays and concrete walks share kind 87 with lots.
+@inline
+priv fn pecos_canopy_paved(m:u8,s:u8,kind:u8)->bool {
+    if m==1 || m==11 || (m==87 && s<=1) {return true}
+    if kind!=2 {return false}
+    // Walks, pads, unplanted court, service apron and turning heads.
+    if m==2 || m==7 || (m==10 && s==0) || m==12 || m==15 {return true}
+    // Only the hard courts and their surround within Del Sol sports.
+    // French has separate asphalt, court surround and court materials.
+    (m==86 && s>=8 && s<=10) || (m==87 && s<=3) || m==95 || m==98 || m==99
+}
+
+priv fn district_canopy_hidden(b:DistrictBlock,plan:[u8],sun:[u8],seen:[u8],
+        x:i32,y:i32,kind:u8)->bool {
+    district_canopy_hidden_on(b,plan,sun,seen,x,y,kind,false)
+}
+
 // A car spans at most three half-samples. Two leaves of a radius-two
 // crown can be four half-samples apart. Keep the whole possible brush
 // if any part still shows, even across a CNP1 lane or block boundary.
-priv fn district_canopy_hidden(b:DistrictBlock,plan:[u8],sun:[u8],seen:[u8],
-        x:i32,y:i32,kind:u8)->bool {
+priv fn district_canopy_hidden_on(b:DistrictBlock,plan:[u8],sun:[u8],seen:[u8],
+        x:i32,y:i32,kind:u8,pecos:bool)->bool {
     let r=kind.to_i32()
     if x<r || y<r || x+r>=b.w || y+r>=b.h || b.day[(y*b.w+x).to_u64()]>>24!=4 {return false}
     let stride=8*b.w.to_u64()
@@ -20,20 +38,27 @@ priv fn district_canopy_hidden(b:DistrictBlock,plan:[u8],sun:[u8],seen:[u8],
             for offset in [0u64,4,stride,stride+4] {
                 let p=base+offset
                 let m=plan[p]
-                if m==5 {return false} // Measured planting anywhere within reach.
+                // Measured planting anywhere within reach, including
+                // the planted portion of the open court in PCS1.
+                if m==5 || (pecos && m==10 && plan[p+2]==1) {return false}
                 if !marked {continue}
-                // Cars only yield to lot paint. Small crowns also yield
-                // to concrete, the paved walk, apron and other paving.
-                if plan[p+1]!=0 || (m!=1 && (kind==1 || (m!=2 && m!=3 && m!=7 && m!=11))) {return false}
+                if plan[p+1]!=0 {return false}
+                if pecos {
+                    if !pecos_canopy_paved(m,plan[p+2],kind) {return false}
+                } else if m!=1 && (kind==1 || (m!=2 && m!=3 && m!=7 && m!=11)) {return false}
             }
         }
     }
     true
 }
 
+priv fn district_canopy_block(mut cover:[u8],b:DistrictBlock,plan:[u8],sun:[u8])->i32 {
+    district_canopy_block_on(mut cover,b,plan,sun,false)
+}
+
 // CNP1 starts at (-6243,-1664). Its 8-bit lanes need not line up with
 // the district edge. Snapshot both classes before clearing any bit.
-priv fn district_canopy_block(mut cover:[u8],b:DistrictBlock,plan:[u8],sun:[u8])->i32 {
+priv fn district_canopy_block_on(mut cover:[u8],b:DistrictBlock,plan:[u8],sun:[u8],pecos:bool)->i32 {
     let left=2*(b.x+6243)
     let top=2*(b.y+1664)
     let seen=Vec.filled(b.day.len(),0u8)
@@ -56,7 +81,7 @@ priv fn district_canopy_block(mut cover:[u8],b:DistrictBlock,plan:[u8],sun:[u8])
                         let u=lane+bit
                         if (cover[at]&flag)==0 || u<0 || u>=2*b.w {continue}
                         if pass==0 {seen[(v/2*b.w+u/2).to_u64()]|=kind}
-                        else if district_canopy_hidden(b,plan,sun,seen,u/2,v/2,kind) {
+                        else if district_canopy_hidden_on(b,plan,sun,seen,u/2,v/2,kind,pecos) {
                             cover[at]&=255u8^flag
                             removed+=1
                         }

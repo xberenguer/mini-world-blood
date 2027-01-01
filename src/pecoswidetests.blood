@@ -1,0 +1,141 @@
+namespace projector
+
+test "Pecos overview validates the signed footprint and keeps the golf course outside the new rows" {
+    let cells=(PECOS_W*PECOS_H).to_u64()
+    let p=DistrictBlock{x:PECOS_X,y:PECOS_Y,w:PECOS_W,h:PECOS_H,
+        day:Vec.filled(cells,0u32),night:Vec.filled(cells,0u32)}
+    let extra=district_wide_pecos_box(p)
+    assert extra.left==2800 && extra.top== -528 && extra.right==4048 && extra.bottom==272
+    let base=MapBox{left:1008,top:96,right:3840,bottom:1568}
+    let box=district_wide_union(base,extra)
+    assert box.left==base.left && box.top==extra.top && box.right==extra.right && box.bottom==base.bottom
+    // Signed, odd camera offsets. The first Pecos row must be visible
+    // before any native page has finished loading.
+    for field in [129i32,160,220] {
+        let x=region_origin(5407,RIDGE_LEFT,RIDGE_RIGHT,1280,field)
+        let y=region_origin( -1145,RIDGE_TOP,RIDGE_BOTTOM,832,field)
+        assert wide_event_visible(extra,x,y,field)
+        let row=district_wide_row(box,2904,3983,(PECOS_Y-VALLEY_TILE_TOP)*128-field,2*field,512,0)
+        assert row.left==PECOS_X-8 && row.right==PECOS_X+PECOS_W+8
+        let course=district_wide_row(box,COURSE_LEFT,COURSE_LEFT+COURSE_WIDTH,
+            -VALLEY_TILE_TOP*128-field,2*field,512,0)
+        assert course.left==course.right
+        let join=district_wide_row(box,1008,3000,(DISTRICT_Y-8-VALLEY_TILE_TOP)*128-field,2*field,512,0)
+        assert join.left==base.left+8
+    }
+    p.x+=16
+    assert district_wide_pecos_box(p).right==0
+    p.x=PECOS_X
+    p.y=NORTH_TOP-16
+    assert district_wide_box(p).right==0
+    p.y=PECOS_Y
+    p.face=Vec.filled(1,1u8)
+    assert district_wide_pecos_box(p).right==0
+    p.face=Vec.filled(0,0u8)
+    p.night.truncate(cells-1)
+    assert district_wide_pecos_box(p).right==0
+    assert district_wide_pecos_box(DistrictBlock{}).right==0
+}
+
+// Rebase the two validated boxes to the first rows of RGN2 for a small
+// fixture. The shared 16x16 square has adjacent Bay and Pecos texels.
+test "Pecos overview combines disjoint texels and relights both owners across zoom revisits" {
+    let l=VALLEY_TILE_LEFT
+    let t=VALLEY_TILE_TOP
+    let base=MapBox{left:l,top:t+16,right:l+48,bottom:t+64}
+    let extra=MapBox{left:l,top:t,right:l+64,bottom:t+64}
+    let b=DistrictBlock{x:l+16,y:t+32,w:16,h:16,day:Vec.filled(256,0u32),
+        night:Vec.filled(256,0u32),face:Vec.filled(256,0u8)}
+    let map=no_extension()
+    map.solar.south_district=true
+    map.pecos_block=DistrictBlock{x:l+16,y:t+16,w:32,h:32,day:Vec.filled(1024,0u32),
+        night:Vec.filled(1024,0u32),face:Vec.filled(1024,0u8)}
+    for j in 0u64..4 {
+        for i in 0u64..4 {
+            let k=16*j+i
+            b.day[k]=0x04605040
+            b.night[k]=0x04322623
+            b.face[k]=1
+            let at=32*(16+j)+4+i
+            map.pecos_block.day[at]=0x02526480
+            map.pecos_block.night[at]=0x02263138
+            map.pecos_block.face[at]=17
+            map.pecos_block.day[32*j+i]=0x04000000
+            map.pecos_block.night[32*j+i]=0x04000000
+        }
+    }
+    let day=Vec.filled(3*(15*8192+16),64u8)
+    let night=Vec.filled(day.len(),25u8)
+    let s=DistrictWide{}
+    let sun=WideSun{epoch:178205760,strength:0}
+    district_wide_request(mut s,b,day,night,0,0,160,sun,map,[],false,base,extra)
+    assert s.tried && s.day.len()==1008 && s.night.len()==1008
+    assert s.faces.len()==2 && s.faces[0]==((1u64<<32)|396)
+    assert s.faces[1]==((1u64<<48)|PECOS_FACE|399)
+    assert region_rgb(overview_pixel(s.day,0))==0x404040
+    assert region_rgb(overview_pixel(s.night,0))==0x191919
+    assert region_rgb(overview_pixel(s.day,204))==0
+    assert region_rgb(overview_pixel(s.day,396))==0x605040
+    assert region_rgb(overview_pixel(s.day,399))==twilight(0x526480,0x404040,128)
+    assert region_rgb(overview_pixel(s.night,396))==night_exposure(0x322623)
+    let moon=twilight(night_exposure(0x263138),0x191919,128)
+    assert region_rgb(overview_pixel(s.night,399))==moon
+    let both=DISTRICT_8X|DISTRICT_16X
+    district_wide_request(mut s,b,day,night,0,0,1024,sun,map,[],false,base,extra)
+    assert s.day_ready==both && s.night_ready==both
+    s.night[768]=117
+    sun.strength=100
+    district_wide_request(mut s,b,day,night,0,0,160,sun,map,[],false,base,extra)
+    assert s.gain[1]>0 && s.gain[17]>0 && s.day_ready==0
+    assert region_rgb(overview_pixel(s.day,396))==tint(0x605040,s.gain[1])
+    assert region_rgb(overview_pixel(s.day,399))==twilight(tint(0x526480,s.gain[17]),0x404040,128)
+    let old=s.gain[17]
+    sun.epoch=178206840
+    district_wide_request(mut s,b,day,night,0,0,512,sun,map,[],false,base,extra)
+    assert s.gain[17]!=old && s.day_ready==DISTRICT_8X
+    assert region_rgb(overview_pixel(s.day,399))==twilight(tint(0x526480,s.gain[17]),0x404040,128)
+    sun.strength=0
+    district_wide_request(mut s,b,day,night,0,0,2048,sun,map,[],false,base,extra)
+    assert s.day_ready==DISTRICT_16X && s.night_ready==both && s.night[768]==117
+    assert region_rgb(overview_pixel(s.day,399))==twilight(0x526480,0x404040,128)
+    assert region_rgb(overview_pixel(s.night,399))==moon
+
+    // Loss at a matching epoch must rebuild Bay at the old pitch.
+    map.pecos_block=DistrictBlock{}
+    district_wide_request(mut s,b,day,night,0,0,160,sun,map,[],false,base,MapBox{})
+    assert s.area.top==base.top && s.area.right==base.right && s.day.len()==567
+    assert s.faces.len()==1 && region_rgb(overview_pixel(s.day,156))==0x605040
+    assert region_rgb(overview_pixel(s.day,159))==0x404040
+    assert s.day_ready==0 && s.night_ready==0
+}
+
+test "Pecos overview rejects a late broken mask without losing Bay or reattempting on each pan" {
+    let l=VALLEY_TILE_LEFT
+    let t=VALLEY_TILE_TOP
+    let base=MapBox{left:l,top:t,right:l+16,bottom:t+16}
+    let extra=MapBox{left:l+16,top:t,right:l+32,bottom:t+16}
+    let b=DistrictBlock{x:l,y:t,w:16,h:16,day:Vec.filled(256,0x04543210u32),night:Vec.filled(256,0x04372319u32)}
+    let map=no_extension()
+    map.solar.south_district=true
+    map.pecos_block=DistrictBlock{x:l+16,y:t,w:16,h:16,day:Vec.filled(256,0u32),night:Vec.filled(256,0u32)}
+    map.pecos_block.night[255]=0x01000000
+    let data=Vec.filled(3*(3*8192+8),0u8)
+    let sun=WideSun{}
+    let s=DistrictWide{}
+    district_wide_request(mut s,b,data,data,0,0,160,sun,map,[],false,base,extra)
+    assert s.tried && s.day.len()==63 && s.area.right==base.right
+    assert region_rgb(overview_pixel(s.day,0))==0x543210
+    s.day[0]=17
+    district_wide_request(mut s,b,data,data,1,1,220,sun,map,[],false,base,extra)
+    assert s.day[0]==17
+    district_wide_request(mut s,b,data,data,REGION_X,REGION_Y,220,sun,map,[],false,base,MapBox{})
+    assert !s.tried && s.day.len()==0
+    map.pecos_block.day[255]=0x01ffffff
+    district_wide_request(mut s,b,data,data,0,0,220,sun,map,[],false,base,extra)
+    assert s.area.right==extra.right && s.day.len()==126
+    assert region_rgb(overview_pixel(s.day,93))==0x040404
+    // Switching to standalone plates also drops the union offscreen.
+    map.solar.south_district=false
+    district_wide_open(mut s,DistrictBlock{},[],[],0,0,160,sun,map,[],true)
+    assert !s.tried && s.faces.len()==0 && s.area.right==0
+}
