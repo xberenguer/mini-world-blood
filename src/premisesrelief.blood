@@ -1,6 +1,6 @@
 namespace projector
 
-// VSC1 ties the extra caster tiles to the exact city materials. The
+// VSC1 and VSW1 tie the extra caster tiles to the exact city materials. The
 // loader validates the complete list against the existing elevation and
 // four receiver flags before touching any byte. Each 8-byte entry holds
 // a tile address, the old pair, then the new pair.
@@ -14,9 +14,9 @@ priv fn premises_relief_apply(mut sun:[u8],plate:u32,patch:[u8])->bool {
         std.hash.crc32c(patch[..patch.len()-4])!=std.bytes.load_u32_le(patch,patch.len()-4) ||
         !solar_grid_matches(sun,1798320081) {return false}
     let count=flow_word(patch,20)
-    // Removed roofs must match the complete reviewed Jewel work site.
+    // Removed roofs must match a complete reviewed work site or both.
     // Low aperture bits bypass stale roof receivers where grade is open.
-    let removed=[0u8;1608]
+    let removed=[0u8;10584]
     let used=0u64
     let next=0u64
     for i in 0u64..count {
@@ -34,7 +34,11 @@ priv fn premises_relief_apply(mut sun:[u8],plate:u32,patch:[u8])->bool {
             used+=8
         }
     }
-    if used!=0 && (used!=removed.len() || std.hash.crc32c(removed)!=0xabbd95de) {return false}
+    if used!=0 {
+        let digest=std.hash.crc32c(removed[..used])
+        if !(used==1608 && digest==0xabbd95de) && !(used==8976 && digest==0x92adee28) &&
+                !(used==10584 && digest==0x24cd4177) {return false}
+    }
     for i in 0u64..count {
         let at=24+8*i
         let p=32+2*flow_word(patch,at)
@@ -44,15 +48,64 @@ priv fn premises_relief_apply(mut sun:[u8],plate:u32,patch:[u8])->bool {
     true
 }
 
+// The west sheet has the taxiway bits stripped by west_tiles. Accept
+// only new casters and covered taps here. A VSC1 clearance or the same
+// x offset in Summerlin must never be interpreted on this sheet.
+priv fn premises_west_apply(mut west:[u8],plate:u32,patch:[u8])->bool {
+    if west.len()!=WEST_SUN_BYTES || patch.len()<36 || patch.len()>PREMISE_RELIEF_MAX ||
+            std.bytes.load_u32_le(patch,0)!=0x31575356 || flow_word(patch,4)!=1798320081 ||
+            std.bytes.load_u32_le(patch,8)!=plate || flow_word(patch,12)!=1344 ||
+            flow_word(patch,16)!=2432 || 28+8*flow_word(patch,20)!=patch.len() ||
+            std.hash.crc32c(patch[..patch.len()-4])!=std.bytes.load_u32_le(patch,patch.len()-4) {return false}
+    let count=flow_word(patch,20)
+    let next=0u64
+    for i in 0u64..count {
+        let at=24+8*i
+        let k=flow_word(patch,at)
+        if k<next || k>=west.len()/2 {return false}
+        next=k+1
+        let h=west[2*k]
+        let taps=west[2*k+1]
+        if patch[at+4]!=h || patch[at+5]!=taps || patch[at+6]<h ||
+                (patch[at+6]>40 && patch[at+6]!=h) || (taps&240)!=0 ||
+                (patch[at+7]|taps)!=taps {return false}
+    }
+    for i in 0u64..count {
+        let at=24+8*i
+        let p=2*flow_word(patch,at)
+        west[p]=patch[at+6]
+        west[p+1]=patch[at+7]
+    }
+    true
+}
+
+priv fn premises_west_install(mut grid:SolarGrid,crc:u32) needs {std.sys.Fs,std.sys.Stdio} {
+    let patch=try {std.sys.Fs.read_regular_bounded_nofollow("premises-west.bin",PREMISE_RELIEF_MAX)?}
+        catch {std.sys.IoError{..}=>return}
+    let .Some(tiles)=move grid.west else {grid.west=.None;return}
+    let ok=premises_west_apply(mut tiles,crc,patch)
+    grid.west=.Some(move tiles)
+    if ok {
+        grid.shade=.None
+        grid.epoch= -1
+        let count=flow_word(patch,20)
+        std.sys.Stdio.eprintln("West relief · ${count} checked solar tiles")
+    } else {
+        std.sys.Stdio.eprintln("West relief · unmatched material or terrain, kept existing sun survey")
+    }
+}
+
 fn premises_relief_install(mut grid:SolarGrid,inner:[u8]) needs {std.sys.Fs,std.sys.Stdio} {
     if inner.len()<PREMISE_FIRST+4 {return}
+    let crc=std.bytes.load_u32_le(inner,inner.len()-4)
+    premises_west_install(mut grid,crc)
     let patch=try {std.sys.Fs.read_regular_bounded_nofollow("premises-relief.bin",PREMISE_RELIEF_MAX)?}
         catch {std.sys.IoError{..}=>return}
     let .Some(data)=move grid.data else {grid.data=.None;return}
-    let crc=std.bytes.load_u32_le(inner,inner.len()-4)
     let changed=premises_relief_apply(mut data,crc,patch)
     grid.data=.Some(move data)
     if changed {
+        southranch_install(mut grid,crc,patch)
         grid.shade=.None
         grid.epoch= -1
         let count=flow_word(patch,20)
@@ -90,4 +143,32 @@ test "Block relief rejects stale, reordered, truncated or corrupt edits without 
     assert premises_relief_apply(mut sun,77,patch)
     assert sun[32]==6 && sun[33]==10 && sun[SOLAR_BASE-2]==5 && sun[SOLAR_BASE-1]==16
     assert !premises_relief_apply(mut sun,77,patch)
+}
+
+test "West additions require ordered, matching rises and cannot open receiver taps" {
+    let west=Vec.filled(WEST_SUN_BYTES,0u8)
+    let patch=[0u8;44]
+    let words=[0x31575356u32,1798320081,504,1344,2432,2,0,0x07030f00,1344*2432-1,0x00010000]
+    for i in 0u64..words.len() {std.bytes.store_u32_le_slice(mut patch,i*4,words[i])}
+    west[1]=15
+    for v in [0u32,1344*2432] {
+        std.bytes.store_u32_le_slice(mut patch,32,v)
+        let crc=std.hash.crc32c(patch[..40])
+        std.bytes.store_u32_le_slice(mut patch,40,crc)
+        assert !premises_west_apply(mut west,504,patch) && west[0]==0 && west[1]==15
+    }
+    std.bytes.store_u32_le_slice(mut patch,32,1344*2432-1)
+    for v in [0x00010001u32,0x01010000,0x00290000] {
+        std.bytes.store_u32_le_slice(mut patch,36,v)
+        let crc=std.hash.crc32c(patch[..40])
+        std.bytes.store_u32_le_slice(mut patch,40,crc)
+        assert !premises_west_apply(mut west,504,patch) && west[0]==0
+    }
+    std.bytes.store_u32_le_slice(mut patch,36,0x00010000)
+    let crc=std.hash.crc32c(patch[..40])
+    std.bytes.store_u32_le_slice(mut patch,40,crc)
+    assert !premises_west_apply(mut west,503,patch)
+    assert premises_west_apply(mut west,504,patch)
+    assert west[0]==3 && west[1]==7 && west[WEST_SUN_BYTES-2]==1
+    assert !premises_west_apply(mut west,504,patch)
 }

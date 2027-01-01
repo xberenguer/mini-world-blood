@@ -100,3 +100,57 @@ class DistrictTests(unittest.TestCase):
         self.assertFalse(np.any((y >= 366) & (x >= 820 - ((y - 366) * 3 + 1) // 2)))
         self.assertFalse(np.any(a["night"] & 0xFFFFFF))
         self.assertEqual(len(layer.parts[1]), 0)
+
+    def test_west_sheet_never_projects_into_sun1(self):
+        west = Footprints(west=True)
+        self.assertEqual(west.x0 + 2 * west.nx, X0)
+        west.solid(box(X0 - 2, Y0, X0 + 2, Y0 + 2), 5)
+        self.assertEqual(west.raised, {west.nx - 1: 5})
+        west.receivers(np.array([X0 - 1, X0]), np.array([Y0, Y0]))
+        self.assertEqual(set(west.cover), {west.nx - 1})
+        with self.assertRaises(ValueError):
+            west.table(self.sun())
+
+    def test_open_courts_preserve_ground_holes_and_exposed_podium(self):
+        import shapely as sh
+
+        from .construction import harmon
+        from .southwest import PVC, TILT, campus
+
+        p = campus(8500, 5150, 92, 78)
+        ring = sh.box(8450, 5100, 8550, 5200).difference(sh.box(8475, 5125, 8525, 5175))
+        p.building(ring, 3.5, PVC, TILT)
+        self.assertEqual(len(p.casters), 1)
+        self.assertEqual(len(p.casters[0][0].interiors), 1)
+        layer = Layer()
+        layer.relief = Footprints()
+        p.emit(layer)
+
+        def ground(plate, e, n):
+            x, y = plate._xy([(e, n)])[0]
+            return int((y - Y0) // 2) * NX + int((x - X0) // 2)
+
+        self.assertNotIn(ground(p, 8500, 5150), layer.relief.raised)
+        self.assertEqual(layer.relief.raised[ground(p, 8462, 5150)], 4)
+        q = harmon()
+        q.emit(layer)
+        # The pool is above grade, below the seven-storey perimeter.
+        self.assertEqual(layer.relief.raised[ground(q, 13458, 7533)], 4)
+        self.assertEqual(layer.relief.raised[ground(q, 13437, 7533)], 12)
+
+    def test_aster_preserves_unbuilt_lots_and_no_overlap(self):
+        import shapely as sh
+
+        from .construction import terraces
+        from .southwest import campus
+
+        p = campus(8795, 4940, 151, 121)
+        verified = terraces(p)
+        self.assertEqual(len(verified), 14)
+        self.assertAlmostEqual(
+            sum(q.area for q in verified), sh.union_all(verified).area
+        )
+        self.assertGreater(min(q.bounds[0] for q in verified), 8819)
+        self.assertFalse(
+            sh.intersects(sh.union_all(verified), sh.box(8859, 4990, 8892, 4996))
+        )

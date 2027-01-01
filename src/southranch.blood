@@ -1,0 +1,266 @@
+namespace projector
+
+// VSR1 belongs to a checked city VPR1 and its accepted VSC1. The West
+// VSW1, ground RGB, static night material and survey files stay separate.
+// Payload: 129 (world y, x0, x1) runs then 540 (RFS1 index, before, after)
+// triples. The final CRC includes the two release-specific header words.
+const SOUTHRANCH_FILE:u64=8064
+const SOUTHRANCH_FACES:u64=32+129*12
+
+priv fn southranch_pair(raw:[u8],plate:u32,relief:u32)->bool {
+    if raw.len()!=SOUTHRANCH_FILE || std.bytes.load_u32_le(raw,0)!=0x31525356 ||
+            flow_word(raw,4)!=1798320081 || std.bytes.load_u32_le(raw,8)!=plate ||
+            std.bytes.load_u32_le(raw,12)!=relief || flow_word(raw,16)!=129 ||
+            flow_word(raw,20)!=540 || std.bytes.load_u32_le(raw,24)!=CANOPY_CRC ||
+            std.bytes.load_u32_le(raw,28)!=0xb65f2288 {return false}
+    let end=SOUTHRANCH_FILE-4
+    std.hash.crc32c(raw[32..end])==0xb65f2288 &&
+        std.hash.crc32c(raw[..end])==std.bytes.load_u32_le(raw,end)
+}
+
+// Only run after premises_relief_apply. In addition to the complete
+// solar patch CRC, require exactly the reviewed local rows. Other areas
+// may gain unrelated casters without widening the two masks.
+priv fn southranch_local(patch:[u8],plate:u32,sun:[u8])->bool {
+    if patch.len()<28+1250*8 || patch.len()>PREMISE_RELIEF_MAX ||
+            std.bytes.load_u32_le(patch,0)!=0x31435356 || flow_word(patch,4)!=1798320081 ||
+            std.bytes.load_u32_le(patch,8)!=plate || flow_word(patch,12)!=2880 ||
+            flow_word(patch,16)!=2432 || 28+8*flow_word(patch,20)!=patch.len() ||
+            sun.len()<SOLAR_BASE {return false}
+    let local=Vec.filled(1250*8,0u8)
+    let n=0u64
+    for i in 0u64..flow_word(patch,20) {
+        let at=24+8*i
+        let k=flow_word(patch,at)
+        let x=k%2880
+        let y=k/2880
+        if (x>=2253 && x<=2340 && y>=2068 && y<=2114) ||
+                (x>=2289 && x<=2307 && y>=2253 && y<=2266) {
+            if n>=local.len() || sun[32+2*k]!=patch[at+6] || sun[33+2*k]!=patch[at+7] {return false}
+            for j in 0u64..8 {local[n+j]=patch[at+j]}
+            n+=8
+        }
+    }
+    n==local.len() && std.hash.crc32c(local)==0x3af8e10e
+}
+
+// The RFS1 decoder groups by row but does not promise column order.
+// Check even the absent words on the new, higher edge of the gable.
+priv fn southranch_matches(rows:[u32],faces:[u64],edits:[u8])->bool {
+    if rows.len()!=VALLEY_H.to_u64()+1 || edits.len()==0 || edits.len()%12!=0 {return false}
+    let old=[0u32;1064]
+    for row in 4506u64..4534 {
+        let first=rows[row].to_u64()
+        let end=rows[row+1].to_u64()
+        if end<first || end>faces.len() || end-first>5760 {return false}
+        for i in first..end {
+            let f=faces[i]
+            let col=f&0xffffffff
+            if col<4578 || col>4615 {continue}
+            let slot=(row-4506)*38+(col-4578)
+            if old[slot]!=0 || f>>32==0 {return false}
+            old[slot]=(f>>32).to_u32()
+        }
+    }
+    let next=0u64
+    for i in 0u64..edits.len()/12 {
+        let at=12*i
+        let address=flow_word(edits,at)
+        let col=address%5760
+        let row=address/5760
+        if address<next || col<4578 || col>4615 || row<4506 || row>4533 {return false}
+        next=address+1
+        let slot=(row-4506)*38+(col-4578)
+        if old[slot]!=std.bytes.load_u32_le(edits,at+4) {return false}
+    }
+    true
+}
+
+// Both ordinary and neutral daylight registration use a sparse season
+// list. Retire only the old type byte, as for the National fairways.
+// A zero type has neutral ink. Preserve the original keys and row index.
+priv fn southranch_rows_ok(rows:[u32])->bool {
+    if rows.len()<GROW_ROWS || rows[4128].to_u64()<GROW_ROWS {return false}
+    for row in 4128u64..4254 {
+        if rows[row]>rows[row+1] || rows[row+1].to_u64()>rows.len() {return false}
+    }
+    true
+}
+
+priv fn southranch_retire(mut rows:[u32],spans:[u8])->u64 {
+    if !southranch_rows_ok(rows) || spans.len()%12!=0 {return 0}
+    let removed=0u64
+    for i in 0u64..spans.len()/12 {
+        let at=i*12
+        let y=flow_word(spans,at)
+        if y<2464 || y>2589 {continue}
+        let row=y+1664
+        let a=growing_column(flow_word(spans,at+4).to_i32())
+        let b=growing_column(flow_word(spans,at+8).to_i32())
+        for j in rows[row].to_u64()..rows[row+1].to_u64() {
+            let word=rows[j]
+            if word>=b {break}
+            if word>=a && (word&255)!=0 {
+                rows[j]=word&0xffffff00
+                removed+=1
+            }
+        }
+    }
+    removed
+}
+
+fn southranch_season(mut plants:GrowingMap,raw:[u8]) {
+    if raw.len()!=SOUTHRANCH_FILE {return}
+    let .Some(rows)=move plants.valley else {plants.valley=.None;return}
+    let _=southranch_retire(mut rows,raw[32..SOUTHRANCH_FACES])
+    plants.valley=.Some(move rows)
+}
+
+// CNP1 uses two half-columns per native x, in groups of eight bits.
+// Three rows have two disjoint spans around a retained neighbor.
+priv fn southranch_ranges(spans:[u8])->[u32;252] {
+    let ranges=[0u32;252]
+    for i in 0u64..spans.len()/12 {
+        let at=i*12
+        let y=flow_word(spans,at)
+        let a=flow_word(spans,at+4)
+        let b=flow_word(spans,at+8)
+        if y<2464 || y>2589 || a<3637 || b>3823 || b<=a {continue}
+        let slot=(y-2464)*2
+        if ranges[slot]!=0 {slot+=1}
+        ranges[slot]=a.to_u32()|(b.to_u32()<<16)
+    }
+    ranges
+}
+
+priv fn southranch_bits(ranges:[u32],x:i32,y:i32,bits:u8,kind:i32)->u8 {
+    if kind==0 || y<2464 || y>2589 || x>=3823 || x+4<=3637 {return bits}
+    let row=((y-2464)*2).to_u64()
+    let keep=bits
+    for j in row..row+2 {
+        let span=ranges[j]
+        if span==0 {break}
+        let a=(span&65535).to_i32()
+        let b=(span>>16).to_i32()
+        for k in 0i32..4 {
+            if x+k>=a && x+k<b {keep&=255u8^(3u8<<(2*k).to_u8())}
+        }
+    }
+    keep
+}
+
+@inline
+priv fn southranch_lane(ranges:[u32],col:i32,row:i32,code:i32,bits:u8)->u8 {
+    let x=col*16+4*((code>>2)&3)-6243
+    let y=row*8+(code>>5)-1664
+    southranch_bits(ranges,x,y,bits,code&3)
+}
+
+// The district pass may already have edited other CNP1 blocks. Verify
+// offsets, old masks, classes and replacements in this parcel only.
+// Delay every write until the complete local fingerprint has matched.
+priv fn southranch_plan(mut changes:[u8],cover:[u8],spans:[u8])->bool {
+    if changes.len()!=712*16 || cover.len()!=CANOPY_FILE ||
+            std.bytes.load_u32_le(cover,0)!=0x31504e43 || flow_word(cover,4)!=1798320081 ||
+            std.bytes.load_u32_le(cover,CANOPY_FILE-4)!=CANOPY_CRC {return false}
+    let ranges=southranch_ranges(spans)
+    let n=0u64
+    for row in 516i32..532 {
+        for col in 617i32..630 {
+            let index=64u64+4*(row*CANOPY_COLS+col).to_u64()
+            let a=flow_word(cover,index)
+            let b=flow_word(cover,index+4)
+            if b<a || b>CANOPY_RECORDS || b-a>256 {return false}
+            for j in a..b {
+                let at=CANOPY_START+2*j
+                let code=cover[at+1].to_i32()
+                let old=cover[at]
+                let after=southranch_lane(ranges,col,row,code,old)
+                if old==after {continue}
+                if n>=changes.len() {return false}
+                std.bytes.store_u32_le_slice(mut changes,n,at.to_u32())
+                std.bytes.store_u32_le_slice(mut changes,n+4,old.to_u32())
+                std.bytes.store_u32_le_slice(mut changes,n+8,code.to_u32())
+                std.bytes.store_u32_le_slice(mut changes,n+12,after.to_u32())
+                n+=16
+            }
+        }
+    }
+    n==changes.len() && std.hash.crc32c(changes)==0xbffea637
+}
+
+// None of these checks mutates a live layer. CNP1 is optional. A present
+// incompatible layer rejects this override without a partial installation.
+priv fn southranch_ready(grid:SolarGrid,plate:u32,patch:[u8],raw:[u8],mut changes:[u8])->bool {
+    if grid.bands<3 || grid.roofs.southranch.len()!=0 || patch.len()<36 ||
+            !southranch_pair(raw,plate,std.bytes.load_u32_le(patch,patch.len()-4)) {return false}
+    let .Some(sun)=grid.data else {return false}
+    if !southranch_local(patch,plate,sun) || !southranch_matches(grid.roofs.rows,grid.roofs.faces,
+            raw[SOUTHRANCH_FACES..SOUTHRANCH_FILE-4]) {return false}
+    if grid.plants.valley is .Some(rows) {
+        if !southranch_rows_ok(rows) {return false}
+    }
+    if grid.canopy is .Some(cover) {
+        return southranch_plan(mut changes,cover,raw[32..SOUTHRANCH_FACES])
+    }
+    true
+}
+
+fn southranch_install(mut grid:SolarGrid,plate:u32,patch:[u8]) needs {std.sys.Fs,std.sys.Stdio} {
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("premises-ranch.bin",SOUTHRANCH_FILE)?}
+        catch {std.sys.IoError{..}=>return}
+    let changes=Vec.filled(712*16,0u8)
+    if !southranch_ready(grid,plate,patch,bytes.view_of(),mut changes) {
+        std.sys.Stdio.eprintln("Silverado · unmatched companion, kept registered canopy and receivers")
+        return
+    }
+    let prior=move grid.canopy
+    grid.canopy=.None
+    if move prior is .Some(cover) {
+        for i in 0u64..712 {
+            let at=flow_word(changes,i*16)
+            cover[at]=changes[i*16+12]
+        }
+        grid.canopy=.Some(move cover)
+        grid.canopy_cache=CanopyCache{}
+    }
+    southranch_season(mut grid.plants,bytes.view_of())
+    grid.roofs.southranch=std.bytes.Bytes.into_vec(move bytes)
+    grid.roofs.shade=Vec.filled(0,0u8)
+    grid.shade=.None
+    grid.epoch= -1
+    std.sys.Stdio.eprintln("Silverado · cleared Paradise Spa and registered Farnam gable")
+}
+
+// Same unsaturated solar horizon, vertical units, quarter parity, and
+// edge handling as roof_field_sites. For an open arena, height zero is
+// a receiver at grade, even where a former wall blocked the aperture.
+priv fn southranch_draw(mut result:[u8],edits:[u8],limits:[i32],ox:i32,oy:i32,reach:i32) {
+    if result.len()!=4*SUN_TILES || limits.len()!=SUN_TILES || edits.len()%12!=0 ||
+            2*ox>4615 || 2*(ox+SUN_W)<=4578 || 2*oy>4533 || 2*(oy+SUN_H)<=4506 {return}
+    for i in 0u64..edits.len()/12 {
+        let at=12*i
+        let address=flow_word(edits,at)
+        let y=(address/5760).to_i32()-2*oy
+        if y<0 {continue}
+        if y>=2*SUN_H {break}
+        let x=(address%5760).to_i32()-2*ox
+        if x<0 || x>=2*SUN_W {continue}
+        let weight=0i32
+        for k in 0i32..4 {
+            let h=edits[at+8+k.to_u64()].to_i32()
+            let base=(2*y+k/2+h)/4
+            if base>=SUN_H {continue}
+            let extent=limits[(base*SUN_W+x/2).to_u64()]
+            weight+=std.num.clamp(extent-reach*h,0,255)
+        }
+        result[(y*2*SUN_W+x).to_u64()]=((weight+2)/4).to_u8()
+    }
+}
+
+// Call on a fresh roof field before glazing. No extra frame or pan pass.
+fn southranch_field(mut result:[u8],raw:[u8],limits:[i32],ox:i32,oy:i32,reach:i32) {
+    if raw.len()==SOUTHRANCH_FILE {
+        southranch_draw(mut result,raw[SOUTHRANCH_FACES..SOUTHRANCH_FILE-4],limits,ox,oy,reach)
+    }
+}

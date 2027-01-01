@@ -1,0 +1,100 @@
+namespace projector
+
+test "Outer shops project only their ten city outlines on the correct solar grids" {
+    let cells=[113u64,64,58,45]
+    let taps=[741u64,416,363,304]
+    let covered=[647u64,365,320,265]
+    let checks=[0xca77d8f3u32,0x0d6e5790,0xa6142e99,0x8c156d46]
+    assert OUTERSHOPS_CITY_INDEX[0]==0 && OUTERSHOPS_CITY_INDEX[4]==OUTERSHOPS_CITY.len()
+    assert OUTERSHOPS_CITY_RANGE[0]==0 && OUTERSHOPS_CITY_RANGE[4]==OUTERSHOPS_CITY_SPANS.len()
+    for j in 0u64..4 {
+        let packed=[0u8;800]
+        let lo=OUTERSHOPS_CITY_INDEX[j]
+        let hi=OUTERSHOPS_CITY_INDEX[j+1]
+        let width=if j<2 {WEST_SUN_W} else {SOLAR_W}
+        let left=if j<2 {SUMMERLIN_LEFT} else {NORTH_LEFT}
+        let solid=0u64
+        let flags=0u64
+        let next=0u64
+        assert lo<hi && 4*(hi-lo)<=packed.len()
+        for i in lo..hi {
+            let word=OUTERSHOPS_CITY[i]
+            std.bytes.store_u32_le_slice(mut packed,4*(i-lo),word)
+            let k=(word>>8).to_u64()
+            assert k>=next && k<(width*SOLAR_H).to_u64()
+            next=k+1
+            let x=left+2*(k.to_i32()%width)
+            let y=NORTH_TOP+2*(k.to_i32()/width)
+            let page=(y-VALLEY_TILE_TOP)/256*128+(x-VALLEY_TILE_LEFT)/256
+            assert page.to_u64()==OUTERSHOPS_CITY_PAGE[j]
+            assert (word&255)<=127 && (word&255)!=15
+            if (word&240)!=0 {solid+=1}
+            for bit in 0u32..4 {
+                if (word&(1u32<<bit))==0 {flags+=1}
+            }
+        }
+        assert cells[j]==solid && flags==covered[j]
+        assert std.hash.crc32c(packed[..4*(hi-lo)])==checks[j]
+        let count=0u64
+        let after=0u32
+        for i in OUTERSHOPS_CITY_RANGE[j]..OUTERSHOPS_CITY_RANGE[j+1] {
+            let span=OUTERSHOPS_CITY_SPANS[i]
+            let start=span>>8
+            let n=span&255
+            assert start>=after && start<65536 && n>0 && start%256+n<=256
+            after=start+n
+            count+=n.to_u64()
+        }
+        assert count==taps[j]
+    }
+}
+
+test "City roof registration accepts edits to an adjacent surface but rejects partial or stale walls" {
+    let a=PREMISE_FIRST
+    let p=Vec.filled(a+52,0u8)
+    std.bytes.store_u32_le_slice(mut p,36,4)
+    let samples=[0x05f20003u32,0x05ef0004,0x00ff0009,0x0458000a]
+    for i in 0u64..4 {std.bytes.store_u32_le_slice(mut p,a+12*i,samples[i])}
+    let shape=[0x302u32,0xa01]
+    let bytes=[0u8;36]
+    for i in 0u64..24 {bytes[i]=p[a+i]}
+    for i in 0u64..12 {bytes[24+i]=p[a+36+i]}
+    let crc=std.hash.crc32c(bytes)
+    assert outershops_city_match(p,0,shape,crc)
+    p[a+28]=127
+    assert outershops_city_match(p,0,shape,crc)
+    p[a+44]=1
+    assert !outershops_city_match(p,0,shape,crc)
+    p[a+44]=0
+    assert !outershops_city_match(p,1,shape,crc)
+    assert !outershops_city_match(p[..a+51],0,shape,crc)
+    assert !outershops_city_match(p,0,[0x302u32,0xa02],crc)
+    assert !outershops_city_match([],0,shape,crc)
+}
+
+test "City relief protects prior receivers, changed heights, headers and repair lists atomically" {
+    let bytes=[91u8,92,0,15,0,15,0,15,0,15]
+    let edits=[0x40u32,0x20e]
+    assert !outershops_city_edit(mut bytes,2,8,[0x40u32,0x40])
+    assert !outershops_city_edit(mut bytes,2,8,[0x40u32,0x280])
+    assert !outershops_city_edit(mut bytes,2,8,[0x40u32,0x310])
+    assert !outershops_city_edit(mut bytes,2,7,edits)
+    assert !outershops_city_edit(mut bytes,2,11,edits)
+    bytes[7]=14
+    assert !outershops_city_edit(mut bytes,2,8,edits)
+    bytes[7]=15
+    bytes[6]=3
+    assert !outershops_city_edit(mut bytes,2,8,edits)
+    assert bytes[2]==0 && bytes[3]==15
+    bytes[6]=0
+    assert outershops_city_edit(mut bytes,2,8,edits)
+    assert bytes[0]==91 && bytes[1]==92 && bytes[2]==4 && bytes[3]==0
+    assert bytes[4]==0 && bytes[5]==15 && bytes[6]==0 && bytes[7]==14
+    assert bytes[8]==0 && bytes[9]==15
+    assert !outershops_city_edit(mut bytes,2,8,edits)
+    assert !outershops_city_pair(mut bytes,[],0)
+    assert !outershops_city_pair(mut bytes,[],2)
+    let grid=SolarGrid{epoch:77}
+    outershops_install(mut grid,[])
+    assert grid.epoch==77
+}

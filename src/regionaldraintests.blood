@@ -1,0 +1,79 @@
+namespace projector
+
+test "Regional drainage stays below traffic on both sides of a sampled city seam at every half step" {
+    // Two neighbouring synthetic taps straddle the eastern survey boundary.
+    let xy=[VALLEY_RIGHT-1,-1136,VALLEY_RIGHT,-1136]
+    let d=drain_mixed_fixture(xy,6)
+    let none=[0u64;1]
+    let base=0xcd2143u32
+    let view=Vec.filled(1280*832,base)
+    let now=1693608750000i64
+    for level in [65536i32,0] {
+        d.active=level==0
+        let w=valley_tiles(8000,-3000,false)
+        let grid=Vec.filled(CROP_SIZE,base)
+        drainage_paint(mut grid,mut none[..0],d,(w.source.left-VALLEY_TILE_LEFT)*128,
+            (w.source.top-VALLEY_TILE_TOP)*128,128,1281,level,now,0)
+        let col=xy[0]-w.source.left
+        let row=xy[1]-w.source.top
+        let src=(1281*row+col).to_u64()
+        let dst=(1280*row+col).to_u64()
+        assert grid[src]!=base && grid[src+1]!=base
+        grid[src+1]=0x81d026
+        for dx in 0i32..2 {
+            for dy in 0i32..2 {
+                let pan=Pan{x:w.x+dx,y:w.y+dy,extended:true,north:true,valley:true,west:true,summerlin:true}
+                sample_span(mut view[dst..dst+2],grid[src..src+1284],dx!=0,dy!=0)
+                let city=view[dst]
+                let road=view[dst+1]
+                regional_drainage(mut view,mut none[..0],d,pan,false,level,now,true)
+                assert view[dst]==city && view[dst+1]==road
+                // Same camera with no source pass must still apply both taps.
+                view[dst]=base
+                view[dst+1]=base
+                regional_drainage(mut view,mut none[..0],d,pan,false,level,now,false)
+                assert view[dst]==grid[src] && view[dst+1]!=base
+            }
+        }
+    }
+}
+
+test "Only a sampled overlap suppresses drainage, including the last signed half step on each edge" {
+    let base=0xcd2143u32
+    let view=Vec.filled(1280*832,base)
+    let none=[0u64;1]
+    for q in [(7226i32,0i32,false),(7227,0,true),(9785,0,true),(9786,0,false),
+              (-12486,0,false),(-12487,0,true),(-15045,0,true),(-15046,0,false),
+              (0,-3328,false),(0,-3329,true),(0,-4991,true),(0,-4992,false),
+              (0,4736,false),(0,4737,true),(0,6399,true),(0,6400,false)] {
+        let pan=Pan{x:q.0,y:q.1,extended:true,north:true,valley:true,west:true,summerlin:true}
+        let w=valley_tiles(pan.x,pan.y,false)
+        let xy=[w.source.left,w.source.top]
+        let d=drain_mixed_fixture(xy,6)
+        view[0]=base
+        regional_drainage(mut view,mut none[..0],d,pan,false,65536,0,true)
+        assert (view[0]==base)==q.2
+    }
+}
+
+test "Returning to a held far crop restores drainage and its damage even with a stale source flag" {
+    let xy=[4300i32,80]
+    let d=drain_mixed_fixture(xy,6)
+    let base=0xffcd2143u32
+    let view=Vec.filled(1280*832,base)
+    let marks=[0u64;832]
+    let pan=valley_pan(PAN_FAR_EAST,0)
+    let col=(xy[0]-pan.x/2).to_u64()
+    let at=80u64*1280+col
+    assert far_camera(pan,CROP_SIZE)
+    regional_drainage(mut view,mut marks,d,pan,true,32768,0,true)
+    assert view[at]!=base && marks[80]==(1u64<<(col/20))
+    let first=view[at]
+    let clean=Vec.filled(CROP_SIZE,base)
+    let rows=[0u64;238]
+    clear_district(mut view,clean,marks,mut rows,pan)
+    assert view[at]==base
+    marks[80]=0
+    regional_drainage(mut view,mut marks,d,pan,true,32768,0,false)
+    assert view[at]==first && marks[80]==(1u64<<(col/20))
+}

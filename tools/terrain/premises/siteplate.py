@@ -4,6 +4,8 @@ Only the surveyed material endpoints are stored. The terrain renderer
 supplies moving cast shadows and all unoccupied portions of a receiver.
 """
 
+import itertools
+
 import numpy as np
 import shapely as sh
 
@@ -32,7 +34,7 @@ class Plate:
         e, n = np.asarray(points).T
         return np.column_stack(world(e + self.origin[0], n + self.origin[1]))
 
-    def _fill(self, points, depth, color):
+    def _fill(self, points, depth, color, holes=()):
         LEFT, TOP, WIDTH, HEIGHT = self.window
         S = self.scale
         # Map the cell centred at integer (x,y) onto S by S subsamples.
@@ -42,7 +44,8 @@ class Plate:
         if x0 < 0 or y0 < 0 or x1 > WIDTH * S or y1 > HEIGHT * S:
             raise ValueError("Material fragment exceeds the local plate")
         j, i = np.ogrid[y0:y1, x0:x1]
-        y, x = np.nonzero(sh.contains_xy(sh.Polygon(q), i + 0.5, j + 0.5))
+        spaces = [(ring - [LEFT - 0.5, TOP - 0.5]) * S for ring in holes]
+        y, x = np.nonzero(sh.contains_xy(sh.Polygon(q, spaces), i + 0.5, j + 0.5))
         x += x0
         y += y0
         if isinstance(depth, tuple):
@@ -78,6 +81,25 @@ class Plate:
         for a, b in zip(outline, outline[1:] + outline[:1]):
             self.wall(a, b, lo, h, side)
         self.roof(outline, h, roof)
+
+    def building(self, polygon, h, roof, side, lo=0):
+        """A closed plan including open courtyards at both roof and grade."""
+        if (
+            polygon.geom_type != "Polygon"
+            or not polygon.is_valid
+            or polygon.is_empty
+            or h <= lo
+        ):
+            raise ValueError("Invalid building envelope")
+        rings = []
+        for ring in (polygon.exterior, *polygon.interiors):
+            vertices = list(ring.coords)
+            rings.append(self._xy(vertices))
+            for a, b in itertools.pairwise(vertices):
+                self.wall(a, b, lo, h, side)
+        self.casters.append((sh.Polygon(rings[0], rings[1:]), h))
+        delta = np.array([0, h / 2])
+        self._fill(rings[0] - delta, h, roof, [v - delta for v in rings[1:]])
 
     def band(self, a, b, width, h, color):
         a, b = np.array(a), np.array(b)

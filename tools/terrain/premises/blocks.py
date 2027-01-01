@@ -35,6 +35,14 @@ SECTIONS = (
     "centennialshops",
     "plaza",
     "prologis",
+    "outershops",
+    "southranch",
+    "aviation",
+    "airporteast",
+    "citygaps",
+    "airportindustry",
+    "construction",
+    "stallion",
 )
 
 
@@ -95,8 +103,27 @@ def bake(source, inputs, output, selected):
     result = {}
     relief = Footprints()
     relief.restore(source, survey.sun)
+    west = Footprints(west=True)
+    west.restore(source, survey.west[0])
     for name in selected:
-        layer.relief = relief if name in {"jones", "southwest", "prologis"} else None
+        layer.relief = (
+            relief
+            if name
+            in {
+                "jones",
+                "southwest",
+                "prologis",
+                "southranch",
+                "airportindustry",
+                "construction",
+                "stallion",
+            }
+            else None
+        )
+        if name == "citygaps":
+            # West-grid schools and SUN1 medical/parking sites choose
+            # their caster grid from their geographic location.
+            layer.relief = (west, relief)
         before = [len(parts) for parts in layer.parts]
         report = importlib.import_module("." + name, __package__).add(
             layer, survey, inputs / name
@@ -105,6 +132,10 @@ def bake(source, inputs, output, selected):
             from .prologis import jewel_clearance
 
             relief.cleared(jewel_clearance(survey, inputs / name)["sun"])
+        if name == "southranch":
+            from .southranch import spa_clearance
+
+            relief.cleared(spa_clearance(survey, inputs / name)["sun"])
         bounds = []
         for i, pieces in enumerate(layer.parts):
             new = pieces[before[i] :]
@@ -129,6 +160,12 @@ def bake(source, inputs, output, selected):
     result["total"] = layer.finish(output)
     if relief.raised or relief.removed or relief.cover:
         result["relief"] = relief.write(survey.sun, output)
+    if west.raised or west.cover:
+        result["west"] = west.write(survey.west[0], output)
+    if "southranch" in selected or (source / "premises-ranch.bin").exists():
+        from .southranch import write_ranch
+
+        result["ranch"] = write_ranch(survey, inputs / "southranch", output)
     for i, sheet in enumerate(SHEETS):
         packed = unpack(output / ("premises-" + sheet + ".bin"), i)
         if len(packed) != result["total"][sheet]:

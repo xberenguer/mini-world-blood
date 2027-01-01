@@ -1,0 +1,111 @@
+namespace projector
+
+// Exercise both full native half-sample masks without allocating a South
+// plate or requiring the private surveys. The independent old/new RFS1 and
+// SUN1 checks, including adjoining rows, live in the offline verifier.
+priv fn airporteast_test_cells(s:AirportEastSite,plan:[u8])->Vec<AirportEastCell> {
+    let cells=Vec.filled((s.w*s.h).to_u64(),AirportEastCell{})
+    for y in 0i32..s.h {
+        for x in 0i32..s.w {
+            cells[(y*s.w+x).to_u64()]=airporteast_cell(s,plan,x,y)
+        }
+    }
+    cells
+}
+
+test "Airport east keeps the warehouse notch and moves only the registered grade and receivers" {
+    let s=airporteast_site(false)
+    let plan=airporteast_plan(s,AIR_EAST_STORE)
+    let cells=airporteast_test_cells(s,plan)
+    let old=0i32
+    let next=0i32
+    let retired=0i32
+    let added=0i32
+    for m in plan {
+        if m&1!=0 {old+=1}
+        if m&2!=0 {next+=1}
+        if m&3==1 {retired+=1}
+        if m&3==2 {added+=1}
+    }
+    assert old==1791 && next==1812 && retired==123 && added==144
+    let heights=Vec.filled(cells.len(),0u32)
+    let painted=0i32
+    let clear=0i32
+    for i in 0u64..cells.len() {
+        let c=cells[i]
+        heights[i]=c.roof
+        if c.day==0 {continue}
+        painted+=1
+        if !c.solid {clear+=1}
+    }
+    assert painted==578 && clear==31
+    // At this eastern edge a parked brush is visible on one quarter.
+    assert cells[6*44+22].day>>24==3
+    assert cells[8*44+25].day>>24==2
+    assert neighbor_stamp(heights)==AIR_EAST_STORE_MARKS[2]
+    heights[0]=3
+    assert neighbor_stamp(heights)!=AIR_EAST_STORE_MARKS[2]
+    let west=airporteast_tile(s,plan,cells,2,12,0x8d03)
+    let east=airporteast_tile(s,plan,cells,18,4,0x0200)
+    assert west.live && west.prior==0x8d03 && west.next==0x8f00
+    assert east.live && east.prior==0x0200 && east.next==3
+    assert !airporteast_tile(s,plan,cells,0,0,0x0f07).live
+}
+
+test "McCarran Inn lowers the raised mask while retaining the west canopy and north pool occlusion" {
+    let s=airporteast_site(true)
+    let plan=airporteast_plan(s,AIR_EAST_INN)
+    let cells=airporteast_test_cells(s,plan)
+    let heights=Vec.filled(cells.len(),0u32)
+    let clear=0i32
+    let painted=0i32
+    let water=0i32
+    for i in 0u64..cells.len() {
+        let c=cells[i]
+        heights[i]=c.roof
+        if c.day==0 {continue}
+        painted+=1
+        if !c.solid {clear+=1}
+        for j in 0u64..4 {
+            let at=(i/32*2+j/2)*64+(i%32*2+j%2)
+            if plan[at]&8!=0 && ((c.roof>>(8*j).to_u32())&255)==0 {water+=1}
+        }
+    }
+    assert painted==301 && clear==61 && water==12
+    assert neighbor_stamp(heights)==0x80417489a464bd71u64
+    let pool=cells[13*32+12]
+    let hidden=cells[14*32+13]
+    let join=cells[19*32+7]
+    assert !pool.solid && pool.roof==0 && (pool.day&255)>((pool.day>>16)&255)
+    assert hidden.solid && hidden.roof==0x05050505
+    assert join.day>>24==2 && join.roof==0x05050505
+    assert cells[20*32+7].day==0
+    // Only one tile is shared with 1382413811. Never clear its height.
+    let shared=airporteast_tile(s,plan,cells,8,22,10)
+    let release=airporteast_tile(s,plan,cells,16,4,0x0100)
+    assert shared.live && shared.next==5
+    assert release.live && release.next==0x0f00
+    let road=cells[4*32+18]
+    let deck=cells[12*32+12]
+    assert !road.solid && !deck.solid
+    assert (road.day&0xffffff)==tint(road_brush(MapWay{kind:.Lane}).asphalt,
+        grain(s.left+18,s.top+4)%7-3)
+    assert (deck.day&0xffffff)==tint(0xb8aa92,grain(s.left+12,s.top+12)%7-3)
+}
+
+test "Airport east rejects changed roof words before writing any exposure or solar tile" {
+    let r=RoofReceivers{}
+    r.rows=Vec.filled(VALLEY_H.to_u64()+1,0u32)
+    let bay=DistrictBlock{}
+    let receivers=[0xfefefefeu32]
+    let sun=[15u8,10,15,10]
+    let dark=[0x223344u32]
+    // Deliberately provide empty regional faces. Neither profile should
+    // proceed to the district windows or start modifying the caller.
+    assert !airporteast_apply(airporteast_site(false),AIR_EAST_STORE,AIR_EAST_STORE_MARKS,
+        mut bay,mut receivers,mut sun,r,dark)
+    assert !airporteast_apply(airporteast_site(true),AIR_EAST_INN,AIR_EAST_INN_MARKS,
+        mut bay,mut receivers,mut sun,r,dark)
+    assert bay.day.len()==0 && bay.night.len()==0 && receivers[0]==0xfefefefe
+    assert sun[0]==15 && sun[1]==10 && sun[2]==15 && sun[3]==10
+}

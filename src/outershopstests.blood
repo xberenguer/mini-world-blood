@@ -1,0 +1,78 @@
+namespace projector
+
+test "Outer roofs use distinct registered bits, ground spans and the basin cutoff" {
+    assert outershops_sites([],[])==0
+    assert outershops_peak(1023)==0 && outershops_local(1023,72,55)==0
+    assert outershops_peak(OUTERSHOPS_MASK)==9 && outershops_peak(OUTERSHOPS_MASK)<OUTER_MIN_RISE
+    assert outershops_local(OUTERSHOPS_MASK,73,54)==(OUTERSHOPS_UNCOMMONS|OUTERSHOPS_WEST_STRIP)
+    assert outershops_local(OUTERSHOPS_MASK,72,55)==OUTERSHOPS_UNCOMMONS
+    assert outershops_local(OUTERSHOPS_MASK,68,31)==OUTERSHOPS_CRAIG_CAP
+    assert outershops_local(OUTERSHOPS_MASK,47,37)==OUTERSHOPS_MARLOWE
+    assert outershops_local(OUTERSHOPS_MASK,45,36)==0
+    assert outershops_local(OUTERSHOPS_MASK,-1,-1)==0
+    let counts=[198i32,121,18,16,9]
+    assert OUTERSHOPS_OFFSETS[0]==0 && OUTERSHOPS_OFFSETS[counts.len()]==OUTERSHOPS_RUNS.len()
+    for j in 0u64..counts.len() {
+        let start=OUTERSHOPS_OFFSETS[j]
+        let end=OUTERSHOPS_OFFSETS[j+1]
+        assert start<end && start%4==0 && end%4==0
+        let count=0i32
+        let peak=0i32
+        let flag=OUTERSHOPS_MARLOWE<<j.to_u32()
+        for i in start/4..end/4 {
+            let row=OUTERSHOPS_RUNS[4*i]
+            let a=OUTERSHOPS_RUNS[4*i+1]
+            let b=OUTERSHOPS_RUNS[4*i+2]
+            let h=OUTERSHOPS_RUNS[4*i+3]
+            assert ((row|a|b)&1)==0 && a<b && h>0 && h<=9
+            if 4*i>start {
+                let prev=OUTERSHOPS_RUNS[4*i-4]
+                assert row>prev || (row==prev && a>=OUTERSHOPS_RUNS[4*i-2])
+            }
+            // Test the whole conservative seam envelope, including
+            // projected receivers just north of the underlying tile.
+            let span=2*((51*h+9)/10)
+            for x in [a-span,b-1+span] {
+                for y in [row-span-20,row+1+span] {
+                    assert outershops_local(flag,(x-VALLEY_TILE_LEFT)/256,(y-VALLEY_TILE_TOP)/256)==flag
+                }
+            }
+            count+=(b-a)/2
+            peak=std.num.max(peak,h)
+        }
+        assert count==counts[j] && peak.to_u8()==outershops_peak(flag)
+    }
+}
+
+test "Outer ground and raised receivers share the same solar rows at negative addresses" {
+    // One cell east per rise. First occupied row on each of five pages.
+    let cols=[46i32,72,73,68,67]
+    let rows=[36i32,55,54,30,29]
+    let v=[80i32,14,97,93,59]
+    let first=[93i32,118,47,69,59]
+    let last=[101i32,121,48,77,63]
+    let dx=[0i32;205]
+    let dy=[0i32;205]
+    for k in 1u64..205 {dx[k]=k.to_i32()}
+    let field=DurangoField{strength:82}
+    for k in 1u64..41 {field.rise[k]=(255*k).to_u16()}
+    for j in 0u64..cols.len() {
+        let flag=OUTERSHOPS_MARLOWE<<j.to_u32()
+        let shade=[0u8;16384]
+        let lo=(128*v[j]+first[j]).to_u64()
+        let hi=(128*v[j]+last[j]).to_u64()
+        outershops_trace(mut shade,mut field,cols[j],rows[j],flag,OUTER_MIN_RISE,dx,dy)
+        assert shade[lo]==0 && shade[hi]==0
+        outershops_trace(mut shade,mut field,cols[j],rows[j],flag,1,dx,dy)
+        assert shade[lo-1]==0 && shade[lo]==255 && shade[hi]==255 && shade[hi+1]==0
+        assert field.depth.len()==0
+    }
+    // P2 row 3370 ends at -258 exclusive, so its east sweep crosses
+    // into page 73 for exactly three cells. A one-rise lip clears the tip.
+    let empty=[0u8]
+    outershops_trace(mut empty[..0],mut field,73,55,OUTERSHOPS_UNCOMMONS,1,dx,dy)
+    assert durango_shade_power(field,42*256+4,0)==82
+    assert durango_shade_power(field,42*256+4,1)==0
+    assert durango_shade_power(field,42*256+6,0)==0
+    assert durango_shade_power(field,42*256,4)==0
+}

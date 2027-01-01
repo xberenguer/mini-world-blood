@@ -1,0 +1,114 @@
+namespace projector
+
+// UnCommons, Sunday Jan 3 2027, 10:00–14:00 PST. Only the dated public
+// session. The market calls the street Rosita, the venue spells it Rozita.
+// https://uncommons.com/event/las-vegas-farmers-market/2027-01-03/
+// https://www.lasvegasfarmersmarket.com/_files/ugd/6d8ba1_c5dfce1a9824440fb1e295cf0c8899ea.pdf
+// https://uncommons.com/about/
+priv fn rozita_open(ms:i64)->bool {
+    ms>=1798999200000 && ms<1799013600000
+}
+
+// North parking recess between the first two crossings east of Helen
+// Toland. © OpenStreetMap contributors, way 1170364699, crossings
+// 1170364719 and 1170364722. USDA NAIP 2024 and Sep 12 2025 imagery.
+// Four adjoining 10 ft squares are a modeled fragment. Individual stall
+// assignments, cloth and height are estimates. No closure or crowd layer.
+// Each row has just two receivers outside even the road's 1.5 m feather
+// and short of footway 1170364684. Drop all other coverage, including shade.
+const ROZITA_LEFT:[i32;3]=[ -309, -310, -312]
+
+// Exclude any new premises at these six samples. Work on the immutable
+// mounted VPR1 directory, independent of record offsets on other streets.
+priv fn rozita_clear(plate:[u8],bits:[u8])->bool {
+    if plate.len()<PREMISE_FIRST+4 || !lot_mask_size(bits.len()) {return false}
+    let start=flow_word(plate,32+4*7112)
+    let end=flow_word(plate,36+4*7112)
+    if start>=end || end-start>65536 || PREMISE_FIRST+12*end>plate.len()-4 {return false}
+    for row in 0u64..3 {
+        let x=ROZITA_LEFT[row]
+        let y=3343+row.to_i32()
+        if lot_blocks(bits,x,y) || lot_blocks(bits,x+1,y) {return false}
+        let q=((y-3328)*256+x+512).to_u64()
+        let lo=start
+        let hi=end
+        while lo<hi {
+            let mid=(lo+hi)/2
+            if basin_pair(plate,PREMISE_FIRST+12*mid)<q {lo=mid+1} else {hi=mid}
+        }
+        if lo<end && basin_pair(plate,PREMISE_FIRST+12*lo)<=q+1 {return false}
+    }
+    true
+}
+
+priv fn rozita_registered(data:[u8],streets:[u8],roads:[u8])->bool {
+    if !valley_street_pair(streets,roads) {return false}
+    let local=streets[16..]
+    let sec=valley_roads(local, -512,3328)
+    if sec.first!=173020 || sec.count!=150 {return false}
+    let k=VALLEY_ROAD_DATA+12*(sec.first+51)
+    if std.hash.crc32c(local[k..k+12])!=0x5d39412bu32 {return false}
+    let at=basin_tile(data,72,55)
+    if at==0 || basin_pair(data,at)!=10 {return false}
+    let marks=[0x40229477u32,0x202ec5e5]
+    for j in 0u64..2 {
+        let block=57+32*j
+        if basin_pair(data,at+8+2*block)!=block+1 {return false}
+        let p=at+BASIN_BLOCK+16384+192*block
+        if p+192>data.len() || std.hash.crc32c(data[p..p+192])!=marks[j] {return false}
+    }
+    true
+}
+
+// Inverse of the survey projection along the Q64 segment, measured
+// east from its west crossing and north of its centreline in metres.
+priv fn rozita_coverage(x:f64,y:f64)->i32 {
+    let a=0i32
+    for j in 0i32..8 {
+        let dy=y-3347.59375+(j.to_f64()-3.5)/8.0
+        for i in 0i32..8 {
+            let dx=x+311.453125+(i.to_f64()-3.5)/8.0
+            let along=1.871621082*dx-2.582990234*dy
+            let north= -1.797979687*dx-2.654857990*dy
+            if along>=5.6 && along<17.792 && north>=4.05 && north<7.098 {a+=4}
+        }
+    }
+    a
+}
+
+priv fn rozita_paint(mut grid:[u32],s:MapBox,l:BasinLight)->bool {
+    let cloth=sun_pixel(0xccc6b9,0x26272c,l.sky)
+    let hit=false
+    for row in 0u64..3 {
+        let y=3343+row.to_i32()
+        if y<s.top || y>=s.bottom {continue}
+        for x in ROZITA_LEFT[row]..ROZITA_LEFT[row]+2 {
+            if x<s.left || x>=s.right {continue}
+            let k=((y-s.top)*1281+x-s.left).to_u64()
+            let u=x.to_f64()
+            let v=y.to_f64()
+            // Resolve the sub-sample-height shelters at half their
+            // modeled 2.4 m rise. Cast from the top with the shared sun.
+            let cover=rozita_coverage(u,v+0.4)
+            let shade=rozita_coverage(u-2.4*l.shift.x,v-2.4*l.shift.y)*l.strength/512
+            let old=grid[k]
+            let ground=if shade>0 {solar_tone(old,shade)} else {old}
+            grid[k]=(old&0xff000000)|twilight(cloth,ground,cover.to_u32())
+            hit=true
+        }
+    }
+    hit
+}
+
+// On the fresh native crop before rim_drive. Never touch a retained tile.
+fn rozita_market(mut r:RidgeAtlas,s:MapBox,ms:i64)->bool {
+    if !rozita_open(ms) || s.left>= -307 || s.right<= -312 || s.top>=3346 || s.bottom<=3343 ||
+            s.left<VALLEY_TILE_LEFT || s.top<VALLEY_TILE_TOP || s.right>VALLEY_TILE_RIGHT ||
+            s.bottom>VALLEY_TILE_BOTTOM || s.left>=s.right || s.top>=s.bottom ||
+            s.right-s.left>1281 || s.bottom-s.top>833 || r.grid.len()!=CROP_SIZE {return false}
+    let slot=ridge_slot(72,55,r.lot_bits.len()==LOT_WIDE_SLOTS)
+    if r.lot_ids[slot]!=7113 || !rozita_registered(r.basin.view_of(),r.streets,r.roads) ||
+            !rozita_clear(r.premises,r.lot_bits) {return false}
+    let light=basin_light(vegas_date(ms),r.air)
+    rozita_paint(mut r.grid,s,light)
+}

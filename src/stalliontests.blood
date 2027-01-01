@@ -1,0 +1,175 @@
+namespace projector
+
+priv fn stallion_sample(mut b:[u8],i:u64,address:u16,day:u32) {
+    let p=PREMISE_FIRST+12*i
+    std.bytes.store_u16_le_slice(mut b,p,address)
+    b[p+2]=232
+    b[p+3]=3
+    std.bytes.store_u32_le_slice(mut b,p+4,day)
+    std.bytes.store_u32_le_slice(mut b,p+8,0x1d1c28)
+}
+
+test "Stallion requires both projected plates and the matching city and basin relief" {
+    assert stallion_sites([],[],[],SolarGrid{})==0 && !stallion_relief([])
+    assert !durango_shade_page([],88,35,166856784,0x904a15df)
+    // Directory offsets refer to sorted taps on page 4568. The seam
+    // house has one witness on each sheet with different material.
+    let end=36u64+4*4568
+    let rim=Vec.filled(PREMISE_FIRST+40,0u8)
+    std.bytes.store_u32_le_slice(mut rim,end,3)
+    stallion_sample(mut rim,0,31093,0xbeb09c)
+    stallion_sample(mut rim,1,31373,0xd8b294)
+    stallion_sample(mut rim,2,32392,0xcfb594)
+    let inner=Vec.filled(PREMISE_FIRST+64,0u8)
+    std.bytes.store_u32_le_slice(mut inner,end,5)
+    stallion_sample(mut inner,0,33160,0xcdb392)
+    stallion_sample(mut inner,1,33665,0xccab8d)
+    stallion_sample(mut inner,2,35172,0xdec8ae)
+    stallion_sample(mut inner,3,36191,0xbe9b8c)
+    stallion_sample(mut inner,4,39498,0xccbfa9)
+    assert stallion_rim_marks(rim) && stallion_city_marks(inner)
+    assert !stallion_rim_marks(inner) && !stallion_city_marks(rim)
+    assert !stallion_rim_marks(rim[..rim.len()-1])
+    rim[PREMISE_FIRST+24+2]=231
+    inner[PREMISE_FIRST+8]=0
+    assert !stallion_rim_marks(rim) && !stallion_city_marks(inner)
+}
+
+test "Stallion has 26 exterior ground cells and separate sender halos on the two lattices" {
+    assert STALLION_SITE==(1u32<<25) && STALLION_PEAK<OUTER_MIN_RISE
+    assert stallion_local(0x01ffffff,88,35)==0 && stallion_local(STALLION_SITE,87,35)==0
+    assert stallion_local(0xffffffff,88,35)==STALLION_SITE
+    assert stallion_local(STALLION_SITE,88,34)==0 && stallion_peak(0)==0
+    assert stallion_peak(STALLION_SITE)==3
+    let low=0i32
+    let high=0i32
+    let halo=0i32
+    for k in 0u64..STALLION_RUNS.len()/4 {
+        let p=4*k
+        let y=STALLION_RUNS[p]
+        let a=STALLION_RUNS[p+1]
+        let b=STALLION_RUNS[p+2]
+        let h=STALLION_RUNS[p+3]
+        assert ((a|b|y)&1)==0 && b>a && (h==2 || h==3)
+        if p!=0 {assert y>STALLION_RUNS[p-4] || (y==STALLION_RUNS[p-4] && a>=STALLION_RUNS[p-2])}
+        // Include the longest permitted ray and lifted receiver margin.
+        let reach=2*((51*h+9)/10)
+        assert (a-reach-VALLEY_TILE_LEFT)/256==88 && (b-1+reach-VALLEY_TILE_LEFT)/256==88
+        assert (y-20-reach-VALLEY_TILE_TOP)/256==35 && (y+1+reach-VALLEY_TILE_TOP)/256==35
+        if p<STALLION_RIM_WORDS {
+            assert y<NORTH_TOP
+            if h==2 {low+=(b-a)/2} else {high+=(b-a)/2}
+        } else {
+            assert y>=NORTH_TOP && h==2
+            halo+=(b-a)/2
+        }
+    }
+    assert low==15 && high==11 && halo==47
+    let north=0i32
+    for k in 0u64..STALLION_NORTH.len()/4 {
+        let p=k*4
+        let a=STALLION_NORTH[p+1]
+        let b=STALLION_NORTH[p+2]
+        assert STALLION_NORTH[p]<NORTH_TOP && (a&1)==1 && (b&1)==1 && b>a
+        north+=(b-a)/2
+    }
+    assert north==25
+}
+
+test "Stallion ground and projected eaves share the fractional tip with no wide or adjacent cast" {
+    let dx=[0i32;205]
+    let dy=[0i32;205]
+    for n in 1u64..205 {dx[n]=n.to_i32()}
+    let f=DurangoField{strength:80}
+    f.rise[1]=128
+    f.rise[2]=255
+    f.rise[3]=383
+    let shade=[0u8;16384]
+    stallion_trace(mut shade,mut f,88,35,0,1,dx,dy)
+    stallion_trace(mut shade,mut f,87,35,STALLION_SITE,1,dx,dy)
+    stallion_trace(mut shade,mut f,88,35,STALLION_SITE,OUTER_MIN_RISE,dx,dy)
+    for v in shade {assert v==0}
+    stallion_trace(mut shade,mut f,88,35,STALLION_SITE,1,dx,dy)
+    assert shade[59*128+57]==0 && shade[59*128+58]==255 && shade[59*128+59]==0
+    assert shade[60*128+72]==255 && shade[60*128+73]==128 && shade[60*128+74]==0
+    assert f.depth.len()==0
+    shade[60*128+73]=211
+    stallion_trace(mut shade,mut f,88,35,STALLION_SITE,1,dx,dy)
+    assert shade[60*128+73]==211
+    let empty=[0u8]
+    stallion_trace(mut empty[..0],mut f,88,35,STALLION_SITE,1,dx,dy)
+    assert durango_shade_power(f,120*256+146,0)==40
+    assert durango_shade_power(f,120*256+146,1)==0
+    assert durango_shade_power(f,120*256+144,3)==0
+}
+
+test "Stallion admits city rays into the rim but reserves the first city row for SUN1" {
+    let dx=[0i32;205]
+    let dy=[0i32;205]
+    let f=DurangoField{strength:80}
+    f.rise[2]=510
+    f.rise[3]=765
+    let up=[0u8;16384]
+    let down=[0u8;16384]
+    for n in 1u64..205 {dy[n]= -n.to_i32()}
+    stallion_trace(mut up,mut f,88,35,STALLION_SITE,1,dx,dy)
+    // Only the house at y=-1662 reaches column 62 of the last rim row.
+    assert up[63*128+61]==0 && up[63*128+62]==255 && up[63*128+69]==255
+    for n in 1u64..205 {dy[n]=n.to_i32()}
+    stallion_trace(mut down,mut f,88,35,STALLION_SITE,1,dx,dy)
+    assert down[63*128+67]==255
+    for i in 8192u64..16384 {assert up[i]==0 && down[i]==0}
+    let empty=[0u8]
+    stallion_trace(mut empty[..0],mut f,88,35,STALLION_SITE,1,dx,dy)
+    assert f.depth[63*128+67]==510 && f.depth[64*128+67]==0
+}
+
+test "Stallion north halo extends the city horizon once with world-anchored shear" {
+    let shade=Vec.filled(2*SUN_TILES,0u8)
+    let limits=Vec.filled(SUN_TILES,0i32)
+    let w=SUN_W.to_u64()
+    stallion_city_sun(mut shade,mut limits,2290,0,MapPin{y: -1.1})
+    stallion_city_sun(mut shade,mut limits,2290,16,MapPin{y:1.1})
+    assert shade[6]==0 && limits[6]==0
+    // Short contact only on the three closed cells of 22337.
+    stallion_city_sun(mut shade,mut limits,2290,0,MapPin{y:0.11})
+    assert shade[2]==0 && solar_weight(shade,2,0,0)==24 && solar_weight(shade,2,0,1)==0
+    assert shade[SUN_TILES+4]==48 && shade[SUN_TILES+6]==0
+    shade[2*w+6]=200
+    limits[2*w+6]=405
+    stallion_city_sun(mut shade,mut limits,2290,0,MapPin{y:1.1})
+    assert shade[6]==255 && limits[6]==640 && limits[w+6]==384
+    assert shade[2*w+6]==200 && limits[2*w+6]==405 && shade[3*w+6]==0
+    assert shade[8]==128 && shade[9]==0 && limits[8]==128
+    let tilt=MapPin{x:1.1,y:0.55}
+    stallion_city_sun(mut shade,mut limits,2290,0,tilt)
+    assert limits[7]==640 && shade[w+9]==128
+    let none=[0i32]
+    let moved=Vec.filled(SUN_TILES,0u8)
+    stallion_city_sun(mut moved,mut none[..0],2297,0,tilt)
+    assert moved[0]==255 && moved[w+2]==shade[w+9] && moved[w+3]==0
+}
+
+test "Stallion seam replays share the registered native hooks and retire at night" {
+    // Camera 6008,-4203. SUN1 samples the ten-second midpoint. At
+    // 06:10 PDT June 21 the left gap reaches city ground at 3697,-1664.
+    let city=Vec.filled(SUN_TILES,0u8)
+    let none=[0i32]
+    let morning=solar_shift(vegas_date(1782047405000),1.0)
+    stallion_city_sun(mut city,mut none[..0],2100,0,morning)
+    assert city[182]==255
+    // The ridge cache samples the minute start. At 15:15 PST January 5
+    // the first city row casts back onto 3708,-1666 at the rim.
+    let l=BasinLight{southwest:STALLION_SITE,strength:80,
+        shift:solar_shift(vegas_date(1799190900000),1.0)}
+    assert durango_shade_near(l.southwest,88,35)
+    assert durango_shade_tier(l.southwest,OUTER_MIN_RISE)==0
+    let rim=[0u8;16384]
+    durango_shade_sweep(mut rim,88,35,l,1)
+    assert rim[63*128+62]==255 && rim[64*128+62]==0
+    let f=durango_shade_field(88,35,l,1)
+    assert durango_shade_power(f,126*256+124,0)==80
+    l.level=0
+    let dark=durango_shade_field(88,35,l,1)
+    assert dark.depth.len()==0
+}

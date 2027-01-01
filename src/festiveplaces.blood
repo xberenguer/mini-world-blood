@@ -1,0 +1,84 @@
+namespace projector
+
+// Glittering Lights, Las Vegas Motor Speedway. Use the operator's 5 pm
+// lights-on time even where admission starts at 4:30. End at the posted
+// close. No assumption about the last car or a subsequent season.
+// https://glitteringlightslasvegas.com/glittering-lights-las-vegas-first-timers-guide/
+// https://glitteringlightslasvegas.com/events/month/2026-11/?shortcode=42cf1b8c
+// https://glitteringlightslasvegas.com/events/month/2026-12/?shortcode=42cf1b8c
+// https://glitteringlightslasvegas.com/events/month/2027-01/?shortcode=42cf1b8c
+priv fn festive_speedway_hours(t:VegasTime)->bool {
+    if t.hour<17 || t.hour>=22 {return false}
+    if t.year==2027 {return t.month==1 && t.day>=1 && t.day<=3 && (t.day<=2 || t.hour<21)}
+    if t.year!=2026 || (t.month!=11 && t.month!=12) || (t.month==11 && t.day<6) {return false}
+    let late=if t.month==11 {t.day==26} else {(t.day>=18 && t.day<=27) || t.day==31}
+    t.hour<21 || t.weekday==5 || t.weekday==6 || late
+}
+
+// The exposed apron crosses y = -5632. Check just
+// the 22 BSN1 packets touched by the light and its soft outer taps.
+priv fn festive_speedway_site(raw:[u8])->bool {
+    let north=basin_tile(raw,74,19)
+    let south=basin_tile(raw,74,20)
+    if north==0 || south==0 || basin_pair(raw,north)!=5 || basin_pair(raw,south)!=5 {return false}
+    let block=[709u64,740,771,803,834,866,897,961,993,1,34,66,98]
+    let count=[2u64,2,2,2,2,1,2,1,1,2,1,2,2]
+    let marks=[0x1333e7feu32,0x0596c83c,0x783ae070,0xcfe0acba,0x61385e7d,
+        0xb5bfb9e8,0x9f05ac3e,0x2b447539,0xc8e204c9,0xe227bb21,0xbdd7a260,0x78203921,0x7b8645d2]
+    for j in 0u64..block.len() {
+        let tile=if j<9 {north} else {south}
+        let end=block[j]+count[j]
+        if end>basin_pair(raw,tile+2) {return false}
+        for k in block[j]..end {
+            if basin_pair(raw,tile+8+2*k)!=k+1 {return false}
+        }
+        let at=tile+BASIN_BLOCK+16384
+        if at+192*end>raw.len() || std.hash.crc32c(raw[at+192*block[j]..at+192*end])!=marks[j] {return false}
+    }
+    true
+}
+
+// The operator map places displays 9–14 between two grandstand passages.
+// https://glitteringlightslasvegas.com/wp-content/uploads/2025/09/easy-to-find-GL.webp
+// © OpenStreetMap contributors, ways 1455358945, 1455358941, 1455358951.
+// Model only a distant, steady mix of LED colours on clear parts of the
+// outer apron. Individual fixture positions and intensities are unknown.
+// Leave the tunnels, kiosks, centreline, seats and racing surface alone.
+priv fn festive_speedway_paint(mut grid:[u32],s:MapBox)->bool {
+    // Hundredths of a native sample. About 10 m out from way 1455358941,
+    // 17–34, 41–53, 100–135, 144–175, 186–215, 274–292, 301–314 and
+    // 370–422 m along it. The gap at the middle building is intentional.
+    let x=[4960i32,4222,3177,2396,1778,1353,1330,2022]
+    let y=[ -570735i32,-570203,-568791,-567717,-566594,-564236,-563413,-561610]
+    let u=[4463i32,4009,2557,1920,1638,1266,1460,2544]
+    let v=[ -570437i32,-569916,-567952,-566951,-565817,-563754,-563073,-560251]
+    let spans=[8i32,6,18,16,14,9,6,26]
+    let hue=[0xd96850u32,0xe7b672,0x84bacc,0xdb6850,0xe8bd79,0x62ba98,0xe7b471,0x7eb7ca]
+    let hit=false
+    for j in 0u64..spans.len() {
+        let n=spans[j]
+        let source=twilight(0xffedc6,hue[j],54)
+        for i in 0i32..=n {
+            let f=i.to_f64()/n.to_f64()
+            let a=(x[j].to_f64()+f*(u[j]-x[j]).to_f64())*0.01
+            let b=(y[j].to_f64()+f*(v[j]-y[j]).to_f64())*0.01
+            let edge=std.num.min(3,std.num.min(i,n-i)+1)
+            // Roughly two metres per integration step. A narrow source
+            // above the paving, with weaker spill confined to the apron.
+            if basin_ink(mut grid,s,a-0.42,b-0.24,hue[j],edge*7) {hit=true}
+            if basin_ink(mut grid,s,a+0.52,b+0.15,hue[j],edge*11) {hit=true}
+            if basin_ink(mut grid,s,a,b-0.35,source,edge*27) {hit=true}
+        }
+    }
+    hit
+}
+
+// Transient native grid only. The standard projection makes the glyphs.
+fn festive_places(mut grid:[u32],s:MapBox,raw:[u8],t:VegasTime)->bool {
+    if s.left>=52 || s.right<=12 || s.top>= -5601 || s.bottom<= -5708 ||
+            s.left<VALLEY_TILE_LEFT || s.right>VALLEY_TILE_RIGHT || s.top<VALLEY_TILE_TOP ||
+            s.bottom>VALLEY_TILE_BOTTOM || s.left>=s.right || s.top>=s.bottom ||
+            s.right-s.left>1281 || s.bottom-s.top>833 || grid.len()!=CROP_SIZE ||
+            !festive_speedway_hours(t) || !festive_speedway_site(raw) {return false}
+    festive_speedway_paint(mut grid,s)
+}

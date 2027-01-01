@@ -1,0 +1,229 @@
+namespace projector
+
+// Airport east. Apply inside the already verified SDT1 load, after the
+// two projections and before replace_roof_window. No additional valley
+// pass, receiver allocation or draw call. Ground and screen are distinct.
+@derive(Copy)
+struct AirportEastSite {
+    left:i32,top:i32,w:i32,h:i32,was:i32,rise:i32
+}
+
+fn airporteast_site(inn:bool)->AirportEastSite {
+    if inn {AirportEastSite{left:1843,top:404,w:32,h:28,was:10,rise:5}}
+    else {AirportEastSite{left:2073,top:622,w:44,h:32,was:3,rise:3}}
+}
+
+// Each bit is a measured ground polygon. 1 previous, 2 fitted, 4 existing
+// west entrance, 8 open pool, 16 lighter membrane, 32 and 64 service
+// asphalt and curb, 128 pool deck. The canopy has its own rise even
+// on the one tile it shares with the hotel.
+fn airporteast_plan(s:AirportEastSite,runs:[u32])->Vec<u8> {
+    let plan=Vec.filled((4*s.w*s.h).to_u64(),0u8)
+    for word in runs {
+        let x=(word&255).to_i32()
+        let end=((word>>8)&255).to_i32()
+        let y=((word>>16)&255).to_i32()
+        for u in x..end {
+            plan[(y*2*s.w+u).to_u64()]|=(word>>24).to_u8()
+        }
+    }
+    plan
+}
+
+@derive(Copy)
+struct AirportEastCell {
+    involved:bool=false,solid:bool=false,face:u8=0,day:u32=0,roof:u32=0
+}
+
+// Resolve the four rays separately. Grade remains grade where the old
+// silhouette lifts away. Walls use the RFS1 wall sentinel, never a roof.
+fn airporteast_cell(s:AirportEastSite,plan:[u8],x:i32,y:i32)->AirportEastCell {
+    let a=AirportEastCell{}
+    let landing=false
+    let same=true
+    let red=0u32
+    let green=0u32
+    let blue=0u32
+    let count=0u32
+    let inn=s.rise==5
+    // Rebuild mixed former cells, since their old colour already contains
+    // some roof. At the new east lip leave the remaining quarters to the
+    // original apron and parked brushes.
+    let stale=false
+    for row in 2*y..std.num.min(2*s.h,2*y+s.was+2) {
+        let at=(row*2*s.w+2*x).to_u64()
+        if (plan[at]|plan[at+1])&1!=0 {stale=true;break}
+    }
+    for j in 0i32..4 {
+        let u=2*x+j%2
+        let v=2*y+j/2
+        let base=(2*s.w*v+u).to_u64()
+        let before=0u32
+        let next=0u32
+        let door=0u32
+        let edge=base
+        let water=plan[base]&8!=0
+        // Farther south on this column wins. An entrance top in front
+        // of an older hotel wall must keep its own colour and receiver.
+        for z in 0i32..=s.was {
+            if v+z>=2*s.h {break}
+            let at=base+(z*2*s.w).to_u64()
+            let m=plan[at]
+            if m&1!=0 {before=if z==s.was {s.was.to_u32()} else {255}}
+            if m&2!=0 && z<=s.rise {
+                next=if z==s.rise {s.rise.to_u32()} else {255}
+                edge=at
+            }
+            if m&4!=0 && z<=5 {door=if z==5 {5} else {255}}
+        }
+        a.involved=a.involved || before!=0 || next!=0 || water
+        if door!=0 {
+            landing=true
+            a.solid=true
+            a.roof|=door<<(8*j).to_u32()
+            continue
+        }
+        if before!=next {same=false}
+        if next!=0 {a.solid=true}
+        a.roof|=next<<(8*j).to_u32()
+        if !stale && next==0 && !water {continue}
+        // The membrane colours do not carry the acquisition sun. Only
+        // the wall normal enters the existing directional lighting pass.
+        let c=if next==255 {
+            a.face=if u>0 && plan[edge-1]&2!=0 {13} else {9}
+            if inn {0xb3a18eu32} else {0xaba297}
+        } else if next!=0 {
+            if !inn {0xe0dcd2u32} else if plan[edge]&16!=0 {0xe2ded0} else {0xcec6b7}
+        } else if water {0x589eaa}
+        else if plan[base]&32!=0 {road_brush(MapWay{kind:.Lane}).asphalt}
+        else if plan[base]&64!=0 {road_brush(MapWay{kind:.Lane}).curb}
+        else if plan[base]&128!=0 {0xb8aa92}
+        else if !inn {0xb6ae9e}
+        else {0x706e6b}
+        red+=(c>>16)&255
+        green+=(c>>8)&255
+        blue+=c&255
+        count+=1
+    }
+    if a.roof==0xffffffff {a.roof=0}
+    if !a.involved || count==0 || (landing && same) {return a}
+    let pigment=district_mean(red,green,blue,count)
+    let tone=grain(s.left+x,s.top+y)%7-3
+    a.day=(count<<24)|(tint(pigment&0xffffff,tone)&0xffffff)
+    a
+}
+
+@derive(Copy)
+struct AirportEastTile {
+    live:bool=false,prior:u32=0,next:u32=0
+}
+
+// SUN1 holds a single maximum at grade for 16 quarter samples plus
+// four independent ground openings in projected space. Preserve all
+// aperture bits outside the local correction, including the upper flags.
+fn airporteast_tile(s:AirportEastSite,plan:[u8],cells:[AirportEastCell],
+        x:i32,y:i32,raw:u32)->AirportEastTile {
+    let high=0u32
+    let grade=false
+    for j in 0i32..4 {
+        let at=((2*y+j)*2*s.w+2*x).to_u64()
+        for k in 0u64..4 {
+            let m=plan[at+k]
+            if m&3!=0 {grade=true}
+            if m&2!=0 {high=s.rise.to_u32()}
+            if m&4!=0 {high=std.num.max(high,5u32)}
+        }
+    }
+    let live=grade
+    let word=if grade {(raw&0xff00)|high} else {raw}
+    for j in 0i32..4 {
+        let c=cells[((y+j/2)*s.w+x+j%2).to_u64()]
+        if c.involved {live=true}
+        if c.day==0 {continue}
+        let bit=256u32<<j.to_u32()
+        if c.solid {word&=0xffffffff^bit} else {word|=bit}
+    }
+    if live {AirportEastTile{live:true,prior:raw,next:word}} else {AirportEastTile{}}
+}
+
+// Each site has its own pre/post signatures. Never edit either shared
+// surface until its complete visible profile and tile transition agree.
+priv fn airporteast_apply(s:AirportEastSite,runs:[u32],marks:[u64],
+        mut bay:DistrictBlock,mut receivers:[u32],mut sun:[u8],
+        roofs:RoofReceivers,dark:[u32])->bool {
+    let size=(s.w*s.h).to_u64()
+    let heights=Vec.filled(size,0u32)
+    if !neighbor_window(roofs,s.left,s.top,s.w,s.h,mut heights) ||
+            neighbor_stamp(heights)!=marks[0] {return false}
+    let plan=airporteast_plan(s,runs)
+    let cells=Vec.filled(size,AirportEastCell{})
+    for y in 0i32..s.h {
+        for x in 0i32..s.w {
+            let i=(y*s.w+x).to_u64()
+            let c=airporteast_cell(s,plan,x,y)
+            cells[i]=c
+            if c.day==0 {continue}
+            let k=((s.top+y-DISTRICT_Y)*DISTRICT_W+s.left+x-DISTRICT_X).to_u64()
+            if receivers[k]!=0xfefefefe || bay.day[k]!=0 || bay.night[k]!=0 ||
+                    bay.face[k]!=0 {return false}
+            heights[i]=c.roof
+        }
+    }
+    if neighbor_stamp(heights)!=marks[2] {return false}
+    let prior=Vec.filled(size/4,0u32)
+    let after=Vec.filled(size/4,0u32)
+    for y in 0i32..s.h/2 {
+        for x in 0i32..s.w/2 {
+            let i=(y*(s.w/2)+x).to_u64()
+            let p=neighbor_tile(s.left+2*x,s.top+2*y)
+            let raw=sun[p].to_u32()|(sun[p+1].to_u32()<<8)
+            let tile=airporteast_tile(s,plan,cells,2*x,2*y,raw)
+            prior[i]=tile.prior
+            after[i]=tile.next
+        }
+    }
+    if neighbor_stamp(prior)!=marks[1] || neighbor_stamp(after)!=marks[3] {return false}
+    for y in 0i32..s.h {
+        for x in 0i32..s.w {
+            let i=(y*s.w+x).to_u64()
+            let c=cells[i]
+            if c.day==0 {continue}
+            let k=((s.top+y-DISTRICT_Y)*DISTRICT_W+s.left+x-DISTRICT_X).to_u64()
+            let old=dark[((s.top+y)*MAP_W+s.left+x-MAP_LEFT).to_u64()]
+            bay.day[k]=c.day
+            bay.night[k]=(c.day&0xff000000)|(old&0xffffff)
+            bay.face[k]=c.face
+            receivers[k]=c.roof
+        }
+    }
+    for y in 0i32..s.h/2 {
+        for x in 0i32..s.w/2 {
+            let i=(y*(s.w/2)+x).to_u64()
+            if prior[i]==after[i] {continue}
+            let p=neighbor_tile(s.left+2*x,s.top+2*y)
+            sun[p]=(after[i]&255).to_u8()
+            sun[p+1]=(after[i]>>8).to_u8()
+        }
+    }
+    true
+}
+
+fn airporteast_install(mut bay:DistrictBlock,mut receivers:[u32],mut sun:[u8],
+        roofs:RoofReceivers,dark:[u32]) needs {std.sys.Stdio} {
+    let size=(DISTRICT_W*DISTRICT_H).to_u64()
+    if bay.x!=DISTRICT_X || bay.y!=DISTRICT_Y || bay.w!=DISTRICT_W || bay.h!=DISTRICT_H ||
+            bay.day.len()!=size || bay.night.len()!=size || bay.face.len()!=size ||
+            receivers.len()!=(DISTRICT_W*DISTRICT_ROWS).to_u64() || dark.len()!=SOUTH_SIZE ||
+            !solar_grid_matches(sun,1798320081) ||
+            std.bytes.load_u32_le(sun,8)!=0x2135795e {return}
+    let warehouse=airporteast_apply(airporteast_site(false),AIR_EAST_STORE,AIR_EAST_STORE_MARKS,
+        mut bay,mut receivers,mut sun,roofs,dark)
+    let inn=airporteast_apply(airporteast_site(true),AIR_EAST_INN,AIR_EAST_INN_MARKS,
+        mut bay,mut receivers,mut sun,roofs,dark)
+    if warehouse && inn {
+        std.sys.Stdio.eprintln("LAS east · T1 warehouse and McCarran Inn registered")
+    } else {
+        if !warehouse {std.sys.Stdio.eprintln("LAS east · unmatched T1 warehouse, kept original")}
+        if !inn {std.sys.Stdio.eprintln("LAS east · unmatched McCarran Inn, kept original")}
+    }
+}

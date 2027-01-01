@@ -53,6 +53,14 @@ fn premises_install(mut city:WindowCity) needs {std.sys.Fs,std.sys.Stdio} {
     // Pin only matching sites, never rescan either plate on camera moves.
     let southwest=durango_shade_sites(city.ridges.basin.view_of(),outer)
     premises_relief_install(mut city.cache.south.solar,inner)
+    outershops_install(mut city.cache.south.solar,inner)
+    let stallion=stallion_sites(city.ridges.basin.view_of(),outer,inner,city.cache.south.solar)
+    city.cache.south.solar.stallion=stallion!=0
+    southwest|=stallion
+    city.cache.south.courts=court_load(inner)
+    if city.cache.south.courts.power.len()!=0 {
+        std.sys.Stdio.eprintln("Courtyards · two registered building profiles")
+    }
     city.cache.south.premises=std.bytes.Bytes.into_vec(move inner)
     city.ridges.premises=std.bytes.Bytes.into_vec(move outer)
     city.ridges.southwest=southwest
@@ -106,8 +114,11 @@ priv fn premises_coat(old:u32,b:[u8],p:u64,sky:SkyBands,level:i32,alpha:u32)->u3
 
 // Resolve only the newly exposed interval. Never paint the old part of a
 // pan again. Binary search precedes the short, sequential row walk.
+@derive(Copy,Eq)
+enum PremiseFace { Region, Survey, Building }
+
 fn premises_row(mut dst:[u32],b:[u8],left:i32,y:i32,sky:SkyBands,level:i32) {
-    premises_span(mut dst,b,left,y,sky,level,false)
+    premises_span(mut dst,b,left,y,sky,level,.Region,[])
 }
 
 // Restrict the original illustration to the new daylight observations.
@@ -118,7 +129,15 @@ priv fn premises_day_survey(b:[u8],p:u64)->bool {
         (b[p+3]==128 && std.bytes.load_u32_le(b,p+4)==0x6e7b89))
 }
 
-fn premises_span(mut dst:[u32],b:[u8],left:i32,y:i32,sky:SkyBands,level:i32,illustrated:bool) {
+// Only absolute dual-exposure records belong on an individually
+// registered Strip building. Zero night colour belongs to the original
+// illustration, even when the storey field is non-zero.
+@inline
+fn premises_structure(b:[u8],p:u64)->bool {
+    b[p+3]<128 && (std.bytes.load_u32_le(b,p+8)&0xffffff)!=0
+}
+
+fn premises_span(mut dst:[u32],b:[u8],left:i32,y:i32,sky:SkyBands,level:i32,face:PremiseFace,power:[u8]) {
     if b.len()==0 || dst.len()==0 || y<NORTH_TOP || y>=VALLEY_BASE {return}
     let row=(y-VALLEY_TILE_TOP).to_u64()
     let first=(left-VALLEY_TILE_LEFT).to_u64()
@@ -141,8 +160,16 @@ fn premises_span(mut dst:[u32],b:[u8],left:i32,y:i32,sky:SkyBands,level:i32,illu
             let q=basin_pair(b,p)
             if q>=z {break}
             if level==0 && std.bytes.load_u32_le(b,p+8)==0 {continue}
-            if illustrated && !premises_day_survey(b,p) {continue}
+            if face==.Survey && !premises_day_survey(b,p) {continue}
+            if face==.Building && !premises_structure(b,p) {continue}
             let j=tx*256+(q%256)-first
+            if power.len()==COURT_TAPS && level>0 && face!=.Survey && premises_structure(b,p) {
+                let slot=court_index(left+j.to_i32(),y)
+                if slot<COURT_TAPS && power[slot]>0 {
+                    dst[j]=durango_shade_material(dst[j],b,p,sky,level,b[p+2].to_u32(),power[slot].to_i32())
+                    continue
+                }
+            }
             dst[j]=premises_coat(dst[j],b,p,sky,level,b[p+2].to_u32())
         }
     }
@@ -182,12 +209,12 @@ priv fn premises_axis(mut axis:[i32],origin:i32,n:i32,first:i32,last:i32,pitch:i
 // fade as it becomes smaller than a single character. Run exclusively
 // on the clean overview surface at repaint, before activity and lamps.
 fn premises_wide(mut dst:[u32],b:[u8],x:i32,y:i32,n:i32,level:i32,first:i32) {
-    premises_wide_lit(mut dst,b,x,y,n,level,first,BasinLight{})
+    premises_wide_lit(mut dst,b,x,y,n,level,first,BasinLight{},[])
 }
 
 // The city keeps its own SUN1 pass. Only the rim can receive the BSN1
 // field, with the same ten-second sun and lens fade as the ground.
-priv fn premises_wide_lit(mut dst:[u32],b:[u8],x:i32,y:i32,n:i32,level:i32,first:i32,l:BasinLight) {
+priv fn premises_wide_lit(mut dst:[u32],b:[u8],x:i32,y:i32,n:i32,level:i32,first:i32,l:BasinLight,power:[u8]) {
     if b.len()==0 || n<128 || n>=512 || first>=832 {return}
     let strength=std.num.min(256,512-n)*128*128/(n*n)
     if strength==0 {return}
@@ -220,6 +247,8 @@ priv fn premises_wide_lit(mut dst:[u32],b:[u8],x:i32,y:i32,n:i32,level:i32,first
                 premises_axis(mut rows,ty*32768+64-y,n,first,832,1280)
                 row_ready=true
             }
+            let court=power.len()==COURT_TAPS && level>0 &&
+                ((ty==44 && (tx==74 || tx==75)) || (ty==45 && tx==76))
             let field=if rim {durango_shade_field(tx,ty,l,OUTER_MIN_RISE)} else {DurangoField{}}
             for i in begin..end {
                 let p=PREMISE_FIRST+12*i
@@ -232,6 +261,13 @@ priv fn premises_wide_lit(mut dst:[u32],b:[u8],x:i32,y:i32,n:i32,level:i32,first
                 let v=rows[b[p+1].to_u64()]
                 if u<0 || v<0 {continue}
                 let j=(v+u).to_u64()
+                if court && premises_structure(b,p) {
+                    let slot=court_index(VALLEY_TILE_LEFT+tx*256+b[p].to_i32(),VALLEY_TILE_TOP+ty*256+b[p+1].to_i32())
+                    if slot<COURT_TAPS && power[slot]>0 {
+                        dst[j]=durango_shade_material(dst[j],b,p,sky,level*256,alpha,power[slot].to_i32())
+                        continue
+                    }
+                }
                 dst[j]=durango_shade_coat(dst[j],b,p,sky,level*256,alpha,field)
             }
         }
