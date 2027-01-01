@@ -1,0 +1,131 @@
+namespace projector
+
+// Behind the former Mirage, separate from the guitar's street-side pad.
+// Approval covered the old garden and pools. The September aerial shows
+// both rear sites cleared. Use local midnight on the observation date as
+// a replay boundary. The day of physical removal remains unknown.
+// https://www.reviewjournal.com/?p=2955611
+// https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/9/query?where=OBJECTID%3D634098&outFields=SRC_DATE,SRC_RES,SRC_ACC&returnGeometry=false&f=pjson
+// https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?bbox=663940,3998760,664460,3999250&bboxSR=32611&imageSR=32611&size=520,490&format=jpg&f=image
+const MIRAGE_WORKS_FROM:i64=1757660400000
+
+// Inclusive runs on the immutable 1280 x 832 illustration. Leave the
+// hotel returns, the narrow diagonal gap and the south road uncovered.
+priv fn mirage_run(y:i32,west:bool)->(i32,i32) {
+    if west {
+        if y<450 || y>468 {return (1,0)}
+        let edge=[525i32,529,523,532,522,536,520,539,518,542,516,546,515,550,
+            514,551,513,552,512,552,512,551,512,550,513,550,513,548,
+            514,546,514,545,516,544,519,543,519,524]
+        let j=(2*(y-450)).to_u64()
+        return (edge[j],edge[j+1])
+    }
+    if y<425 || y>457 {return (1,0)}
+    let edge=[550i32,560,547,562,544,564,542,565,540,567,538,569,536,570,
+        534,572,533,574,532,576,530,578,529,579,528,580,527,581,527,581,
+        528,581,529,580,531,579,533,577,535,576,538,574,540,573,542,571,
+        545,570,548,568,549,567,550,565,551,564,552,562,553,561,554,560,
+        555,558,556,557]
+    let j=(2*(y-425)).to_u64()
+    (edge[j],edge[j+1])
+}
+
+// Called only for a successfully painted replay frame. Never change the
+// template, the 3x3 seed registration or the shared night plate.
+fn mirage_works_retired(p:Reflector)->bool {
+    if p.y<425 || p.y>468 || p.x<512 || p.x>581 || p.kind!=.Water {return false}
+    let a=mirage_run(p.y,false)
+    let b=mirage_run(p.y,true)
+    (p.x>=a.0 && p.x<=a.1) || (p.x>=b.0 && p.x<=b.1)
+}
+
+priv fn mirage_registered(day:[u32])->bool {
+    day.len()==1280*832 &&
+        lot_stamp(day,MapBox{left:512,top:425,right:582,bottom:469})==0x694565c9aa69290bu64
+}
+
+// Approximate metres from UTM 11N (664000,3998800). The western cut
+// and broken eastern paving are ground materials. No new walls, static
+// cast shadows, light sources or finished pool outline. The later survey
+// only resolves broad changes in tone. B04 is brighter in the east. Only
+// the western lip of the pale patch near E664170 reaches these runs.
+// Keep the brighter area beyond the garden untouched. Use acquisition time
+// to bound that estimate, never as a claimed construction time.
+// https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2B_11SPV_20261225_0_L2A
+const MIRAGE_WORKS_DEC:i64=1798223669618
+priv fn mirage_material(x:i32,y:i32,recent:bool)->u32 {
+    let dx=x-554
+    let dy=y-450
+    let e=84+(19*dx-25*dy)/10
+    let n=20-(18*dx+27*dy)/10
+    let grain=(x*17+y*41+x*y%53)%17
+    let bed=((e+60)/5*11+(n+60)/4*17+(x/3)*(y/3))%19
+    let c=0xc2aa92u32
+    if e<88 {
+        // Uneven aggregate and a wider sweep of worked earth in the cut.
+        let u=e-52
+        let v=n-30
+        let q=u*u+v*v+9*bed
+        if q<410 {c=0xbaa087}
+        else if q<740 {c=0xa38c77}
+        else if q<1100 {c=0xcbaf94}
+        else if e<18 || n<3 {c=0xb19d89}
+    } else if recent {
+        if e>=160 && n>=0 && n<50 {c=0xcfbca6}
+        else if e>=144 && e<160 {c=0xa39486}
+        else if e>=105 && e<144 && n<55 {c=0xd0bca5}
+        else if bed<5 {c=0xb09f8c}
+    } else {
+        if e>=104 && e<130 && n>=52 {c=0xcbb49e}
+        else if (e>=135 && e<=161 && n>=26 && n<=48) || n<10 {c=0x9f9284}
+        else if e<103 || bed<5 {c=0xb49b84}
+    }
+    ink_tone(c,(232+grain+bed/2).to_u32())
+}
+
+priv fn mirage_ground(mut frame:[u32],clip:PlateClip,k:SkyBands,shadow:[u8],
+        ox:i32,oy:i32,strength:i32,ms:i64) {
+    let recent=ms>=MIRAGE_WORKS_DEC
+    let lit=strength>0 && solar_plane_size(shadow.len())
+    for west in [false,true] {
+        let top=if west {450i32} else {425}
+        let end=if west {469i32} else {458}
+        for y in std.num.max(clip.top,top)..std.num.min(clip.bottom,end) {
+            let run=mirage_run(y,west)
+            let v=y-oy
+            for x in std.num.max(clip.left,run.0)..std.num.min(clip.right,run.1+1) {
+                let u=x-ox
+                let pale=mirage_material(x,y,recent)
+                let dark=twilight(0x121726,ink_tone(pale,35),100)
+                if lit && u>=0 && v>=0 && u<2*SUN_W && v<2*SUN_H {
+                    let i=(v/2*SUN_W+u/2).to_u64()
+                    let w=solar_weight(shadow,i,u,v)
+                    if w>0 {pale=solar_tone(pale,(w*strength+50)/100)}
+                }
+                let at=(1280*y+x).to_u64()
+                frame[at]=(frame[at]&0xff000000)|sun_pixel(pale,dark,k)
+            }
+        }
+    }
+}
+
+// Selected civil instant only. Paint after base restoration, before
+// mirror_center gathers incident colours. An earlier seek reuses the
+// unaltered illustration, including its original reflections.
+priv fn mirage_works_due(ms:i64,clip:PlateClip)->bool {
+    ms>=MIRAGE_WORKS_FROM && clip.right>512 && clip.bottom>425 &&
+        clip.left<582 && clip.top<469 && clip.left<clip.right && clip.top<clip.bottom
+}
+
+fn mirage_works(mut frame:[u32],day:[u32],ms:i64,clip:PlateClip,level:i32,grid:SolarGrid)->bool {
+    if !mirage_works_due(ms,clip) || grid.survey_center ||
+            frame.len()!=1280*832 || !mirage_registered(day) {return false}
+    let sky=sky_bands(level)
+    if grid.shade is .Some(shade) && grid.strength>0 && level>0 {
+        mirage_ground(mut frame,clip,sky,shade,2*grid.x+NORTH_LEFT,2*grid.y+NORTH_TOP,
+            std.num.min(grid.strength,100),ms)
+    } else {
+        mirage_ground(mut frame,clip,sky,[],0,0,0,ms)
+    }
+    true
+}

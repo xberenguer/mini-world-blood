@@ -255,7 +255,7 @@ Times are local to Las Vegas. **Scheduled** marks published dates or hours, **Re
 - [Sunset Park softball](SUNSET.md) · **Scheduled** — The tentative 2026 tournament grids supply 179 starts on fields 11–14 across Sep 17–19, Sep 21–23 and Oct 1–3.
 - [Sunset Park field play](SUNSET.md) · **Model** — Follow one ball from pitch to hit, scoop and throw to first. Ordinary sessions favor weekday afternoons and weekend mornings.
 - [Sunset Park model boats](SUNSET-MODELS.md) · **Replay** — May 3–4, 2025 and Apr 11–12, 2026 recreate 197 logged heats with estimated paths and weather limits.
-- [Ethel M Cactus Garden](GARDEN.md) · **Scheduled** — Ordinary visits run 09:00–22:00. The Nov 5, 2026–Jan 3, 2027 holiday run has early closes Dec 24, Dec 31 and Jan 1 and a Christmas closure.
+- [Ethel M Cactus Garden](GARDEN.md) · **Scheduled** — Ordinary visits run 09:00–22:00. The Nov 5, 2026–Jan 3, 2027 holiday run closes early on Dec 24 and Dec 31. Dec 1, Christmas and the Jan 1 weather closure stay dark.
 - [Garden pavilion choirs](GARDEN.md#pavilion-evenings) · **Scheduled** — Audiences gather for 38 starts over 25 evenings in Nov–Dec 2026. The model omits the disputed Dec 1 program.
 - [Winter Wonderland](GARDEN.md) · **Scheduled** — Dec 29, 2026, snow begins at 17:30 before the 18:00 screening. The half-hour snowfall and audience departure are modeled.
 

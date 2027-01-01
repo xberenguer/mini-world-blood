@@ -43,6 +43,17 @@ SECTIONS = (
     "airportindustry",
     "construction",
     "stallion",
+    "southfront",
+    "collegelot",
+    "redridge",
+    "jamespark",
+    "boulderhomes",
+    "boulevard",
+    "riosteps",
+    "steele",
+    "winterwood",
+    "kelch",
+    "apronstudy",
 )
 
 
@@ -117,9 +128,16 @@ def bake(source, inputs, output, selected):
                 "airportindustry",
                 "construction",
                 "stallion",
+                "southfront",
+                "boulderhomes",
+                "boulevard",
+                "steele",
+                "riosteps",
             }
             else None
         )
+        if name == "collegelot":
+            layer.relief = west
         if name == "citygaps":
             # West-grid schools and SUN1 medical/parking sites choose
             # their caster grid from their geographic location.

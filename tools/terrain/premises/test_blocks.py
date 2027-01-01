@@ -154,3 +154,60 @@ class DistrictTests(unittest.TestCase):
         self.assertFalse(
             sh.intersects(sh.union_all(verified), sh.box(8859, 4990, 8892, 4996))
         )
+
+    def test_strip_courts_match_blood_registration(self):
+        import shapely as sh
+
+        from . import boulevard, layers
+
+        # The native renderer authenticates packed bytes, including
+        # coverage, elevation, and both exposure colours, at load time.
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "premises-city.bin"
+            for build, count, signature in [
+                (boulevard.omnia, 435, 0x180935CA),
+                (boulevard.blvd, 1575, 0xE4E76A80),
+            ]:
+                layer = Layer()
+                layer.relief = Footprints()
+                self.assertEqual(build().emit(layer, 236)["total"], count)
+                words = np.concatenate(layer.parts[0])
+                self.assertTrue(np.all((words["night"] & 0xFFFFFF) != 0))
+                self.assertTrue(layer.relief.raised)
+                layers.write_section(path, np.sort(words, order="key"))
+                payload = path.read_bytes()[32 + 4 * (layers.NC + 1) : -4]
+                self.assertEqual(google_crc32c.value(payload), signature)
+        # The restaurant, west recess, east bar and service projection
+        # belong to one site. Keep the west entrance and walkway open.
+        for point, inside in [
+            ((14503, 7292), True),
+            ((14500, 7260), False),
+            ((14537, 7216), True),
+            ((14570, 7332), True),
+            ((14570, 7310), False),
+        ]:
+            self.assertEqual(boulevard.BLVD.contains(sh.Point(point)), inside)
+        south, north = boulevard.pools()
+        self.assertGreater(north.distance(south), 1.5)
+        self.assertTrue(south.contains(sh.Point(14388.5, 8431)))
+        self.assertTrue(north.contains(sh.Point(14388.5, 8444.5)))
+
+    def test_kelch_surfaces_keep_the_graded_edge_and_stable_texture(self):
+        import shapely as sh
+
+        from .kelch import FAN, _east, _west
+
+        self.assertTrue(FAN.is_valid)
+        self.assertTrue(FAN.contains(sh.Point(16210, 6890)))
+        self.assertFalse(FAN.contains(sh.Point(16420, 6900)))
+        for fn, points in [
+            (_west, [(15421, 6900), (15570, 6910), (15810, 6970), (15645, 6912)]),
+            (_east, [(16218, 6904), (16420, 6900), (16204, 7170), (16367, 7170)]),
+        ]:
+            e, n = np.array(points).T.astype(float)
+            with np.errstate(invalid="raise"):
+                rgb = fn(e, n)
+                self.assertTrue(np.array_equal(fn(e[::-1], n[::-1]), rgb[::-1]))
+            self.assertGreater(rgb[1].mean(), rgb[0].mean())
+            self.assertGreater(rgb[2].mean(), rgb[3].mean())
+            self.assertTrue(((rgb > 60) & (rgb < 235)).all())
