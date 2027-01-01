@@ -23,6 +23,8 @@ For each pair of stops the survey followed connected OSM edges in travel order, 
 | 15087 | RED LINE from 6043 to 1774 | 9,446 m | 7,801 |
 | 15088 | RED LINE from 1775 to 6031 | 8,553 m | 7,132 |
 
+These are stored counts. With the matching South district (SDT1) installed, the [T1 garage check](../src/terminalrelief.blood) hides ten more metre samples on each of 15086–15088 before the coach body, lamps and reflections fade at the edges. All three routes cross the same four projected cells. Recheck those cells when the garage or approach changes. The original route bytes, tunnel masks, passenger walks and Wayne Newton bridge traffic stay unchanged.
+
 ## Compatibility and checks
 
 <details>
@@ -53,6 +55,9 @@ On the offline camera at (3312, 645), use December 28, 2026 in Las Vegas.
 | Unix milliseconds | Local time | What to look for |
 | ---: | --- | --- |
 | 1798482080000 | 10:21:20 | A blue 108 coach at the curb and a red coach waiting west of the covered approach |
+| 1798482167743 | 10:22:47.743 | The rear of the red coach is still outside the garage |
+| 1798482169000 | 10:22:49 | With SDT1 the tail and its glow should be fully behind the roof |
+| 1798482195559 | 10:23:15.559 | The front cabin has emerged by the curb while the rear is still covered |
 | 1798482213000 | 10:23:33 | A southbound RED LINE coach boarding at the same curb |
 | 1798488359000 | 12:05:59 | A northbound articulated coach bent around the stop |
 | 1798524000000 | 22:00:00 | Headlights, brake lights and amber door lighting |

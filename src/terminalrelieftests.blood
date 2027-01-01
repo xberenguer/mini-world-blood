@@ -1,0 +1,90 @@
+namespace projector
+
+test "Terminal relief clips exactly ten garage metres per incoming route" {
+    // Fill even the old gaps. Wrongly widening either edge must fail.
+    let roof=terminal_code(MapPin{x:2248.0,y:704.0})
+    let wall=terminal_code(MapPin{x:2303.0,y:719.0})
+    let roads=Vec.filled(TERMINAL_SAMPLES,roof)
+    let total=0i32
+    for line in 0i32..4 {
+        let stop=terminal_stop(line)
+        let base=terminal_base(line)
+        for i in 0i32..=terminal_length(line) {
+            let at=i-stop
+            let code=if at== -15 || at== -14 {wall} else {roof}
+            roads[base+i.to_u64()]=code
+            let covered=match line {
+                1=>(i>=1219 && i<=1226) || i==1376 || i==1377,
+                2=>(i>=6292 && i<=6300) || i==6450,
+                3=>(i>=3764 && i<=3772) || i==3922,
+                _=>false
+            }
+            assert terminal_relief_sample(roads,line,at,false)==code
+            let value=terminal_relief_sample(roads,line,at,true)
+            if covered {
+                assert value==0
+                total+=1
+            } else {assert value==code}
+            assert roads[base+i.to_u64()]==code
+        }
+    }
+    assert total==30
+}
+
+test "Terminal relief preserves adjacent cells and the original edge fade" {
+    let roads=terminal_paint_rows()
+    let base=terminal_base(3)+terminal_stop(3).to_u64()
+    for pin in [MapPin{x:2246.47,y:704.0},MapPin{x:2250.0,y:704.0},MapPin{x:2248.0,y:705.0}] {
+        roads[base-172]=terminal_code(pin)
+        assert terminal_relief_sample(roads,3,-172,true)==terminal_code(pin)
+    }
+    roads[base-14]=terminal_code(MapPin{x:2304.0,y:719.0})
+    assert terminal_relief_sample(roads,3,-14,true)==roads[base-14]
+    for j in 164u64..=172 {roads[base-j]=terminal_code(MapPin{x:2247.0,y:704.0})}
+    for j in 15u64..=163 {roads[base-j]=0}
+    roads[base-14]=terminal_code(MapPin{x:2303.0,y:719.0})
+    let pan=south_pan(3312,645)
+    let p=TerminalPosition{at: -172.5,power:256}
+    let entry=terminal_coach(roads,pan,3,p,true)
+    assert entry.dots[8].power==256 && entry.dots[9].power==128 && entry.dots[10].power==0
+    assert terminal_coach(roads,pan,3,p,false).dots[9].power==256
+    p.at= -163.0
+    assert !terminal_coach(roads,pan,3,p,true).visible
+    p.at= -13.5
+    let curb=terminal_coach(roads,pan,3,p,true)
+    assert curb.dots[8].power==0 && curb.dots[9].power==128 && curb.dots[10].power==256
+    for at in [-192.0f64,0.0] {
+        p.at=at
+        assert terminal_coach(roads,pan,3,p,true)==terminal_coach(roads,pan,3,p,false)
+    }
+}
+
+test "Terminal relief lets the short 108 nose emerge one sample at a time" {
+    let roads=terminal_paint_rows()
+    let base=terminal_base(1)+terminal_stop(1).to_u64()
+    for j in 16u64..=26 {roads[base-j]=0}
+    for j in 14u64..=15 {roads[base-j]=terminal_code(MapPin{x:2303.0,y:719.0})}
+    let pan=south_pan(3312,645)
+    let p=TerminalPosition{at: -20.0,power:256}
+    assert terminal_coach(roads,pan,1,p,false).dots[15].power==256
+    assert !terminal_coach(roads,pan,1,p,true).visible
+    p.at= -19.5
+    let emerging=terminal_coach(roads,pan,1,p,true)
+    assert emerging.visible && emerging.dots[14].power==0 && emerging.dots[15].power==128
+}
+
+test "Terminal relief hides the last tail lamp and its reflection together" {
+    // Isolate the visible tail of the queued RED LINE on 28 December.
+    let roads=Vec.filled(TERMINAL_SAMPLES,0u32)
+    for i in 3764u64..=3772 {roads[terminal_base(3)+i]=terminal_code(MapPin{x:2249.0,y:704.0})}
+    let pan=south_pan(3312,645)
+    let view=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    let scene=TerminalScene{t1_garage:true}
+    terminal_scene(mut view,pan,1798482169000,0,roads,mut marks,mut scene)
+    assert scene.size==0 && view[382*1280+593]==0 && marks[382]==0
+    scene.t1_garage=false
+    terminal_scene(mut view,pan,1798482169000,0,roads,mut marks,mut scene)
+    assert scene.size==1 && scene.fleet[0].dots[0].power==256
+    assert view[382*1280+593]!=0 && marks[382]!=0
+}
