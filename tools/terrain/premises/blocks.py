@@ -90,7 +90,9 @@ SECTIONS = (
     "yardlinks",
     "gridyards",
     "interchanges",
+    "homejunction",
     "mojave",
+    "mojavecampus",
     "diamondgrass",
 )
 

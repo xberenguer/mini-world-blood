@@ -53,6 +53,120 @@ def city(x, y):
     return (x >= -6243) & (x < 4893) & (y >= -1664) & (y < 3200)
 
 
+# Keep in sync with rwglass_crown() in src/rwglass.blood. The material
+# layer is below the animated wall, whose half-step checks use all four
+# source samples, including the guard just outside the actual silhouette.
+RW_CROWN = (
+    -81,
+    -81,
+    -81,
+    -81,
+    -81,
+    -81,
+    -80,
+    -81,
+    -82,
+    -84,
+    -85,
+    -87,
+    -88,
+    -89,
+    -90,
+    -91,
+    -92,
+    -93,
+    -94,
+    -95,
+    -96,
+    -97,
+    -97,
+    -98,
+    -99,
+    -99,
+    -100,
+    -101,
+    -101,
+    -102,
+    -102,
+    -103,
+    -103,
+    -103,
+    -103,
+    -103,
+    -102,
+    -102,
+    -102,
+    -101,
+    -101,
+    -101,
+    -101,
+    -101,
+    -100,
+    -100,
+    -100,
+    -100,
+    -100,
+    -99,
+    -99,
+    -99,
+    -99,
+    -99,
+    -99,
+    -98,
+    -98,
+    -98,
+    -98,
+    -98,
+    -98,
+    -98,
+    -98,
+    -98,
+    -98,
+    -98,
+    -97,
+    -97,
+    -98,
+    -98,
+    -98,
+    -98,
+    -98,
+    -98,
+    -98,
+    -98,
+    -98,
+    -98,
+    -98,
+    -98,
+    -98,
+    -98,
+    -99,
+    -99,
+    -99,
+    -99,
+    -99,
+    -100,
+)
+
+
+def reserve_resorts_world(records):
+    """Keep the registered LED and glass surfaces clear on every city bake."""
+    if not len(records):
+        return records
+    # All 90 columns plus the single-cell perimeter fit in the same tile.
+    index = tile(343, -81)
+    lo, hi = np.searchsorted(records["key"], [index << 16, (index + 1) << 16])
+    if lo == hi:
+        return records
+    mask = np.zeros((256, 256), dtype=bool)
+    for x, y in enumerate(RW_CROWN, 343):
+        a, b = x % 256, y % 256
+        mask[b - 1 : b + 51, a - 1 : a + 2] = True
+    keep = ~mask.ravel()[records["key"][lo:hi] & 65535]
+    if keep.all():
+        return records
+    return np.concatenate((records[:lo], records[lo:hi][keep], records[hi:]))
+
+
 def write_section(path, records):
     buf = bytearray(
         struct.pack(
@@ -131,6 +245,8 @@ class Layer:
             del keys
             records = p[order]
             del p, order
+            if name == "city":
+                records = reserve_resorts_world(records)
             result[name] = write_section(root / ("premises-" + name + ".bin"), records)
             del records
         return result

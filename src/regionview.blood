@@ -139,6 +139,27 @@ priv fn region_terrain_complete(old:RegionView,now:i64,level:i32)->bool {
         old.relief.terrain.len()==WIDE_SITES && old.relief.soil.len()==WIDE_SITES
 }
 
+// Prime the expensive, viewpoint-independent parts of the first pullback.
+// Do not run a synthetic frame. The first camera still samples the actual
+// time, lanes, page requests and lights, including a change of solar epoch.
+fn region_prime(mut city:WindowCity,day:[u32],sky:Conditions) {
+    if city.lens.width!=128 || !region_ready(city.lens.overview) ||
+            city.lens.overview.surface.len()!=0 || !ridge_ready(city.ridges) {return}
+    lens_reserve(mut city.lens)
+    let old=std.mem.replace(mut city.lens.overview,RegionView{})
+    old.surface=Vec.filled(1280*832,0u32)
+    let t=vegas_date(city.now)
+    let level=(conditions_light(t,sky)+128)/256
+    let _=wide_sun(mut old.sun,city.cache.south.solar,t,sky,city.now)
+    let _=wide_terrain(mut old,city.ridges,city.now,level,false)
+    // The airport and south valley share one registered material atlas.
+    // Build its base once. Higher reductions remain demand driven.
+    let x=region_origin(1600,RIDGE_LEFT,RIDGE_RIGHT,1280,224)
+    let y=region_origin(1450,RIDGE_TOP,RIDGE_BOTTOM,832,224)
+    district_wide_prepare(mut old.wide,city.cache.south,day,old.day.view_of(),old.night.view_of(),x,y,224,old.sun)
+    overview_release(std.mem.replace(mut city.lens.overview,move old))
+}
+
 fn region_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
         rtc:Timetable,t:VegasTime,sky:Conditions,reports:Observations,present:bool,first:i32)->bool {
     let n=city.lens.width
@@ -245,7 +266,10 @@ fn region_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
     }
     if n<256 {
         let next=travel_visible(mut old.atlas,cols,rows,n,level)
-        if next>=0 {
+        // At a cold start no neighbouring page is blended until the set
+        // is ready. Use the existing live survey while easing instead of
+        // capturing a new native pane at each short-lived intermediate stop.
+        if next>=0 && (city.lens.target==n || old.atlas.pages[next.to_u64()].scale!=0) {
             let k=next.to_u64()
             let _=travel_capture(mut city,mut old.atlas,next,cols[k%26],rows[k/26],day,night,md,mn,rtc,t,sky,reports,level)
         }
@@ -262,8 +286,12 @@ fn region_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
         old.cars.tick= -1
     }
     let nr=if paired {city.ridges.traffic.len()} else {0u64}
+    // Both current views use the same city packets and motion clock.
+    // Borrow the four-second ticket windows, never the outgoing book or pixels.
+    std.mem.swap(mut old.urban.arterial,mut city.cache.arterial)
     urban_collect_roads(mut old.urban,city.cache.south,x,y,n,cols[15],rows[13],
         city.now,city.phase,t,level,city.cache.join,city.ridges.traffic[..nr])
+    std.mem.swap(mut old.urban.arterial,mut city.cache.arterial)
     vfc_wide(mut old.urban.ink,city.cache.south,city.ridges,x,y,n,city.phase,t)
     college_wide(mut old.urban.ink.taps,city.ridges.roads,x,y,n,city.phase,t,level)
     if n<256 {

@@ -455,3 +455,7 @@ The [Vegas casino shift and parking pass](RESORTPARKING.md) uses local headcount
 | --- | --- | --- |
 | [Courtyard pools and paving](DISTRICTS.md#southwest-neighborhoods-and-outdoor-pool-surfaces) | Verify registered four-band cohorts against roof, road, canopy, shade and nighttime receivers. Keep ambiguous basins separate. | Map local swimming-pool outlines, acquire a matching dated infrared survey, recalibrate and check actual glyphs. The Vegas plate cannot populate another city. |
 | Moving regional view | Check exact exposure and previous-frame erasure at the native and intermediate zoom steps, including pan reversals. | Check the shared renderer and ground sampling separately from city-specific terrain, sun and live activity. |
+
+### Initial pullback check, 1 January 2027
+
+In paired 2560 × 1664 Linux desktop runs the longest frame gap during the first 350 ms after zoom input fell from 224.6 to 91.3 ms on the Strip by day, 159.9 to 65.8 ms there at night, 208.8 to 80.5 ms at Mandalay and 74.1 to 60.3 ms west of St John. These are individual first-use comparisons. Rapid multi-step input still needs work to sustain 60 fps. Nine Los Angeles control captures matched byte for byte. Keep comparing the first pullback separately from repeat gestures.
