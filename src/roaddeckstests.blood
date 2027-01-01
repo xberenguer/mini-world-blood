@@ -1,0 +1,122 @@
+namespace projector
+
+test "RDK1 validates sparse pages and addresses only the selected lower path" {
+    // Two keys on the first page, an empty page and one final key.
+    let b=[0u8;152]
+    b[1]=32
+    b[4]=3
+    b[8]=3
+    b[12]=104
+    b[92]=36
+    b[98]=2
+    b[100]=2
+    b[102]=3
+    b[106]=1
+    b[108]=12
+    b[110]=1
+    b[112]=8
+    b[114]=1
+    b[116]=2
+    b[128]=1
+    b[141]=1
+    b[148]=120
+    assert !road_decks_valid([]) && !road_decks_valid(b)
+    assert road_deck_section(b) && !road_deck_section(b[..151])
+    assert road_deck_group([],8192)==0 && road_deck_group(b,8191)==0
+    assert road_deck_group(b,8192)==1 && road_deck_group(b,8204)==1
+    assert road_deck_group(b,8193)==0 && road_deck_group(b,16384)==0
+    assert road_deck_group(b,24584)==1 && road_deck_group(b,32768)==0
+    let v=HomeVehicle{pose:HomePose{deck_at:8192,p:RoadPoint{x:2.0,y:0.0,dx:0.0,dy:1.0}}}
+    let near=[RimDeck{};64]
+    assert road_deck_home(mut near,b,v,RoadShade{})==0
+    v.car.valley=true
+    assert road_deck_home(mut near,b,v,RoadShade{})==1
+    assert rim_deck_light(near[..1],2,0)==0
+    v.pose.deck_at=8216
+    assert road_deck_home(mut near,b,v,RoadShade{})==0
+    b[108]=0
+    assert !road_deck_section(b)
+    b[108]=12
+    b[110]=2
+    assert !road_deck_section(b)
+    b[110]=1
+    b[100]=1
+    assert !road_deck_section(b)
+    b[100]=2
+    b[148]=24
+    assert !road_deck_section(b)
+}
+
+test "RDK1 follows a dwell and the next chord without changing their clock" {
+    let path=[0u8;48]
+    path[12]=64
+    path[24]=64
+    path[36]=128
+    for i in 1u64..4 {std.bytes.store_u32_le_slice(mut path,12*i+8,(1000*i).to_u32())}
+    let leg=HomeLeg{first:0,last:36}
+    let held=home_point(path,leg,1500)
+    assert held.deck_at==12 && held.p.x==1.0 && held.p.dx==1.0
+    let next=home_point(path,leg,2000)
+    assert next.deck_at==24 && next.p.x==1.0
+}
+
+test "North Fifth split clips lower beams, beacon and moving shadow on signed samples" {
+    // Registered southbound continuation past the 11.5 m way.
+    let dx=20.109375
+    let dy=16.25
+    let deck=RimDeck{x: -886.453125,y: -2107.84375,dx:dx,dy:dy,
+        inv:1.0/valley_road_dot(dx,dy,dx,dy),half:7.5}
+    assert rim_deck_light([deck],-885,-2106)==0
+    assert rim_deck_light([deck],-884,-2103)==0
+    assert city_deck_light([deck],-1767,-4205)==0
+    assert rim_deck_light([deck],-886,-2097)==256
+    let blank=0x57595bu32
+    let view=Vec.filled(CROP_SIZE,blank)
+    let p=RoadPoint{x: -884.117,y: -2103.939,dx:0.336,dy:0.942}
+    let car=SouthCar{ticket:4137806180,paint:9,brake:250,valley:true,beacon:0xb0ff3300}
+    let pan=Pan{x: -1788,y: -4228}
+    let k=10u64*1281+10
+    let shade=RoadShade{delta:MapPin{x:0.117,y:0.939},power:100}
+    for day in [0i32,256] {
+        rim_shadow(mut view,pan,p,shade,256,[deck])
+        let _=road_fleet_clipped(mut view,pan,p,car,day,256,[],[],false,[deck])
+        assert view[k]==blank && view[k+1281]==blank
+    }
+    rim_shadow(mut view,pan,p,shade,256,[])
+    assert view[k+1281]!=blank
+    assert road_fleet_clipped(mut view,pan,p,car,0,256,[],[],false,[])
+    assert view[k]!=blank
+}
+
+test "Wide road cover clips only this car's light and contact, including invisible centres" {
+    let deck=RimDeck{x: -890.0,y: -2103.0,dx:12.0,dy:0.0,
+        inv:1.0/valley_road_dot(12.0,0.0,12.0,0.0),half:1.25}
+    let p=RoadPoint{x: -884.0,y: -2101.0,dx:0.0,dy:1.0}
+    let lens=MotorLens{n:160,level:0,day:0,area:0.64,clip:WideClip{}}
+    let x=(-884-VALLEY_TILE_LEFT)*128-16
+    let y=(-2103-VALLEY_TILE_TOP)*128-16
+    let taps=Vec.with_capacity<WideTap>(6)
+    taps.push(WideTap{at:0,keep:76,add:0x112233})
+    taps.push(WideTap{at:0,keep:256,add:0xffefec})
+    taps.push(WideTap{at:0,keep:200,add:0})
+    taps.push(WideTap{at:3840,keep:97,add:0x0d0f08})
+    road_deck_wide(mut taps,1,x,y,lens,p,[deck])
+    assert taps.len()==2 && taps[0].keep==76 && taps[0].add==0x112233
+    assert taps[1].at==3840 && taps[1].keep==97 && taps[1].add==0x0d0f08
+    for n in [160i32,224,384,576,768] {
+        lens.n=n
+        p.y= -2103.0
+        taps.push(WideTap{at:3840,keep:256,add:0xffefec})
+        taps.push(WideTap{at:3840,keep:101,add:0})
+        road_deck_wide(mut taps,2,x,y,lens,p,[deck])
+        assert taps.len()==2
+    }
+    p.y= -2101.0
+    lens.n=768
+    lens.strength=100
+    lens.shade_y= -85
+    taps.push(WideTap{at:3840,keep:101,add:0})
+    taps.push(WideTap{at:3840,keep:256,add:0x99aabb})
+    road_deck_wide(mut taps,2,x,y,lens,p,[deck])
+    assert taps.len()==3 && taps[2].add==0x99aabb
+}

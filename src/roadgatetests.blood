@@ -1,0 +1,154 @@
+namespace projector
+
+// Return the absolute opening and length so the assertions exercise the
+// registered mark addresses and the modulo convention used during travel.
+priv fn roadgate_test_window(book:i32,at:u64,route:i64,key:i64,mark:i64)->(i64,i64) {
+    let g=roadgate_slot(book,at,route,key,mark,1)
+    assert g.reserved && g.red>0 && g.red<95000
+    ((mark+g.red+95000-g.offset)%95000,95000-g.red)
+}
+
+priv fn roadgate_test_clear(a:(i64,i64),b:(i64,i64)) {
+    let delta=(b.0+95000-a.0)%95000
+    assert delta>=a.1+7500 && 95000-delta>=b.1+7500
+}
+
+test "Roadgate binds a unique mark and rejects a foreign pack, route, key, lane or time" {
+    let last=0u64
+    for i in 0u64..ROADGATE_TIMES.len() {
+        let row=ROADGATE_TIMES[i]
+        let address=row>>44
+        assert i==0 || address>last
+        last=address
+        let red=((row>>17)&1023)*100
+        assert red>0 && red<90000 && (row&131071)<95000
+    }
+    assert roadgate_book([])==0
+    assert roadgate_slot(2,66124,367244125,1669853455,45770,1).reserved
+    assert !roadgate_slot(3,66124,367244125,1669853455,45770,1).reserved
+    assert !roadgate_slot(2,66125,367244125,1669853455,45770,1).reserved
+    assert !roadgate_slot(2,66124,367244126,1669853455,45770,1).reserved
+    assert !roadgate_slot(2,66124,367244125,1669853456,45770,1).reserved
+    assert !roadgate_slot(2,66124,367244125,1669853455,45771,1).reserved
+    assert !roadgate_slot(2,66124,367244125,1669853455,45770,2).reserved
+}
+
+test "Roadgate holds both axes at Eastern, Fremont, Buffalo and the far Boulder crossing" {
+    let desert=roadgate_test_window(2,66124,367244125,1669853455,45770)
+    let eastern=roadgate_test_window(2,110384,614341975,727781764,470212)
+    roadgate_test_clear(desert,eastern)
+    roadgate_test_clear(desert,roadgate_test_window(2,29264,112047286,905530950,105494))
+    roadgate_test_clear(eastern,roadgate_test_window(2,385068,2089440992,363283843,172479))
+    let maryland=roadgate_test_window(2,324296,1812855021,116922530,36361)
+    roadgate_test_clear(maryland,roadgate_test_window(3,772520,1202205368,1136999749,35585))
+    roadgate_test_clear(maryland,roadgate_test_window(3,810316,1294314348,321023791,14227))
+    let rivera=roadgate_test_window(3,595008,911800108,1753986037,248732)
+    roadgate_test_clear(rivera,roadgate_test_window(3,308712,423361197,559784332,46049))
+    roadgate_test_clear(rivera,roadgate_test_window(3,1064176,1716429346,1402363712,81474))
+    roadgate_test_clear(roadgate_test_window(3,64492,35498890,460660207,25885),
+        roadgate_test_window(3,881572,1431500476,1757946884,31287))
+}
+
+test "Roadgate separates opposing bends at Carey and Pecos and shares compatible through slots" {
+    let east=roadgate_test_window(1,10472124,700048092,1260284954,24317)
+    let west=roadgate_test_window(1,10480044,1253167986,1625527875,226082)
+    roadgate_test_clear(east,west)
+    for side in [roadgate_test_window(1,10474908,38454978,1218747877,81945),
+                 roadgate_test_window(1,10485168,1611870736,1424707047,916525)] {
+        roadgate_test_clear(east,side)
+        roadgate_test_clear(west,side)
+    }
+    let a=roadgate_test_window(3,701940,1078597748,1247653245,51340)
+    let b=roadgate_test_window(3,1253132,2017833365,1247653245,44944)
+    roadgate_test_clear(a,b)
+    let x=roadgate_test_window(3,345560,502737172,1247653245,211572)
+    let y=roadgate_test_window(3,1276480,2055598834,1247653245,292483)
+    assert x.0==y.0 && x.1==y.1
+    roadgate_test_clear(a,x)
+    roadgate_test_clear(b,x)
+}
+
+test "Roadgate reserves a monotone release within the window and rounds its inverse up" {
+    for hold in [30300i64,56000,70800,75900,81700] {
+        let last= -1i64
+        for t in 0i64..95000 {
+            let wait=roadgate_wait(hold,t,t)
+            let out=t+wait
+            assert wait>=0 && wait<=hold && out>=hold && out<95000 && out>=last
+            last=out
+            let bound=roadgate_inverse(hold,t)
+            let rate=roadgate_rate(hold)
+            assert hold+bound*rate/95000>=t
+            if bound>0 {assert hold+(bound-1)*rate/95000<t}
+        }
+        assert roadgate_wait(hold,0,0)==hold
+        assert roadgate_wait(hold,94999,200000)==0
+    }
+}
+
+test "Roadgate keeps the departure ticket during a district hold and a cold seek" {
+    let data=Vec.filled(DISTRICT_SIZE,0u8)
+    let at=701940u64
+    let mark=51340i64
+    let r=RimRoute{key:1078597748,signals:at,stops:1,count:1,rank:4,length:99512}
+    std.bytes.store_u32_le_slice(mut data,0,826561878)
+    std.bytes.store_u32_le_slice(mut data,4,1798320081)
+    std.bytes.store_u32_le_slice(mut data,at,51340)
+    std.bytes.store_u32_le_slice(mut data,at+4,1247653245)
+    data[at+8]=134
+    data[at+10]=1
+    let gates=[RimGate{};2]
+    rim_gates(data,r,mut gates)
+    assert !gates[0].reserved
+    std.bytes.store_u32_le_slice(mut data,16,983262418)
+    rim_gates(data,r,mut gates)
+    assert gates[0].reserved && gates[0].red==70800
+    gates[1]=RimGate{red:77000,reserved:true}
+    assert roadgate_pad(gates,1)==16800
+    let stamp=1798592400000i64/95000*95000-gates[0].offset
+    let trip=RimPass{ticket:4481,stamp:stamp,paint:73}
+    let previous=19i64
+    for dt in [30000i64,81000,30000] {
+        let now=stamp+mark+dt
+        let step=rim_travel_controlled(data,r,trip,228,now,gates,mut previous)
+        let ride=city_ride(data,r,trip,228,now,gates,step)
+        let cold=city_traffic_move(data,r,ride,now+100,gates)
+        let next=rim_travel(data,r,trip,228,now+100,gates)
+        assert cold.clock==next.clock && cold.brake==next.brake
+        assert previous==19 && ride.trip.ticket==4481 && ride.trip.paint==73 && ride.trip.stamp==stamp
+        if dt==30000 {assert step.clock==mark && step.brake==256}
+        else {assert step.clock>mark+9000}
+    }
+}
+
+test "Roadgate clears the west queue bend without delaying the next control again" {
+    let a=roadgate_test_window(3,997976,1642149572,611981512,103928)
+    let b=roadgate_test_window(3,651872,985666373,239672631,95852)
+    roadgate_test_clear(a,b)
+    roadgate_test_clear(roadgate_test_window(2,129568,748816911,674399689,477828),
+        roadgate_test_window(2,293296,1650695134,674399689,58408))
+    let data=Vec.filled(DISTRICT_SIZE,0u8)
+    let at=997976u64
+    std.bytes.store_u32_le_slice(mut data,at,103928)
+    std.bytes.store_u32_le_slice(mut data,at+4,611981512)
+    data[at+8]=101
+    data[at+10]=1
+    let r=RimRoute{signals:at,key:1642149572,count:1,stops:1}
+    let gate=roadgate_slot(3,at,r.key,611981512,103928,1)
+    let gates=[gate]
+    let trip=RimPass{ticket:498523826520126,stamp:1798590000000i64/95000*95000-gate.offset}
+    let ms=trip.stamp+103928
+    let early=rim_travel(data,r,trip,176,ms+20000,gates)
+    let next=rim_travel(data,r,trip,176,ms+58000,gates)
+    let late=rim_travel(data,r,trip,176,ms+80000,gates)
+    assert early.clock==100272 && early.brake==256
+    assert next.clock==103928 && next.brake==256
+    assert late.clock==city_ticket_free(r,trip,176,ms+80000)-70800
+    let last= -1000i64
+    for lead in 1400i64..7600 {
+        let bound=roadgate_bend(lead,lead-774)
+        assert bound>=last && bound<=lead-774
+        last=bound
+    }
+    assert roadgate_bend(4760,3986)==3660
+}

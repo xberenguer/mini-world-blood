@@ -1,0 +1,67 @@
+namespace projector
+
+// Only for rim_deck_near's bounding box. A wide bilinear neighbour can
+// be farther from the chassis than a native pixel. Include the shifted
+// shadow and half-sample stencil. Never change the actual sun or lens.
+fn road_deck_reach(n:i32,shade:RoadShade)->RoadShade {
+    if n<=128 {return shade}
+    RoadShade{delta:MapPin{x:6.5,y:6.5}}
+}
+
+// The wide renderer has already distributed the body, lamp, beacon and
+// moving shadow to this car's private suffix. Attenuate both opacity and
+// premultiplied light before accumulation. No reallocation or relighting.
+fn road_deck_wide(mut taps:Vec<WideTap>,first:u64,left:i32,top:i32,lens:MotorLens,
+        p:RoadPoint,near:[RimDeck]) {
+    if near.len()==0 || first>=taps.len() {return}
+    let source=rim_deck_visibility(near,p.x,p.y)
+    if source==0 {taps.truncate(first);return}
+    let shade=source
+    if lens.strength>0 {
+        let scale=lens.n.to_f64()/32768.0
+        shade=std.num.min(source,rim_deck_visibility(near,p.x+scale*lens.shade_x.to_f64(),
+            p.y+scale*lens.shade_y.to_f64()))
+    }
+    // Use the same collapse as motor_mark. At long range a single car
+    // covers a fraction of a pixel. Test its actual position, not land
+    // many metres away at an arbitrary distant pixel centre.
+    let merge=wide_fraction(lens.n,336,576).to_i32()
+    if merge==256 && source==256 && shade==256 {return}
+    let write=first
+    for k in first..taps.len() {
+        let t=taps[k]
+        let f=if t.add==0 {shade} else {source}
+        if merge<256 {
+            let x=home_axis(VALLEY_TILE_LEFT,left,lens.n,t.at.to_i32()%1280)
+            let y=home_axis(VALLEY_TILE_TOP,top,lens.n,t.at.to_i32()/1280)
+            let light=std.num.min(f,city_deck_light(near,x,y))
+            f=(light*(256-merge)+f*merge+128)/256
+        }
+        if f<=0 {continue}
+        if f<256 {
+            let flux=wide_share(WideFlux{a:256-t.keep.to_i32(),r:(t.add>>16).to_i32(),
+                g:((t.add>>8)&255).to_i32(),b:(t.add&255).to_i32()},f)
+            if (flux.a|flux.r|flux.g|flux.b)==0 {continue}
+            t.keep=(256-flux.a).to_u32()
+            t.add=(65536*flux.r+256*flux.g+flux.b).to_u32()
+        }
+        taps[write]=t
+        write+=1
+    }
+    taps.truncate(write)
+}
+
+fn road_deck_stream(mut stream:UrbanPass,first:u64,p:RoadPoint,near:[RimDeck])->bool {
+    road_deck_wide(mut stream.taps,first,stream.left,stream.top,stream.lens,p,near)
+    stream.taps.len()>first
+}
+
+// Avoid allocating a 64-stroke work array for unmarked regional cars.
+fn road_deck_motor(mut taps:Vec<WideTap>,data:[u8],group:u64,v:WideView,lens:MotorLens,
+        u:i32,w:i32,p:RoadPoint,car:SouthCar,fade:i32) {
+    let near=[RimDeck{};64]
+    let n=rim_deck_near(mut near,data,group,p,road_deck_reach(v.n,RoadShade{}))
+    let first=taps.len()
+    motor_mark(mut taps,lens,u,w,p,car,fade)
+    road_deck_wide(mut taps,first,v.left,v.top,lens,p,near[..n])
+}

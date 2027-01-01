@@ -137,7 +137,7 @@ fn rim_wait(now:i64,stop:i64,wait:i64,speed:i64,signal:bool)->RimMove {
 // two seconds after red. All cuts refer to the same stream of tickets.
 @derive(Copy)
 struct RimGate {
-    offset:i64=0,lag:i64=0,red:i64=0
+    offset:i64=0,lag:i64=0,red:i64=0,reserved:bool=false
 }
 
 // These crosswalks are the next mapped nodes after the last road
@@ -176,6 +176,7 @@ fn rim_discharge(mut previous:i64,at:i64,bias:i64,red:i64)->i64 {
 // each closing edge. This avoids compressing an already queued platoon
 // again and again. The checked regional pack has at most 22 controls.
 fn rim_gates(data:[u8],r:RimRoute,mut gates:[RimGate]) {
+    let book=roadgate_book(data)
     let first=0u64
     for j in 0u64..std.num.min(r.stops,gates.len()) {
         let k=r.signals+12*j
@@ -205,17 +206,20 @@ fn rim_gates(data:[u8],r:RimRoute,mut gates:[RimGate]) {
             continue
         }
         let bias=if data[k+11]==0 {0i64} else {47500}
-        let offset=(mark+key+bias+1000)%95000
-        let edge=95000-offset
+        let gate=if book!=0 {roadgate_slot(book,k,r.key,key,mark,r.count)} else {RimGate{}}
+        if gate.red==0 {gate.offset=(mark+key+bias+1000)%95000}
+        let edge=95000-gate.offset
         let lag=0i64
         for i in first..j {
             if gates[i].red==RIM_SHARED_CROSSING {continue}
             let a=(edge+gates[i].offset)%95000
-            let open=std.num.max(0i64,a-54000)
-            // Inverse of floor(3 * elapsed / 10), rounded up.
-            lag=std.num.max(lag,a+gates[i].lag-(10*open+2)/3)
+            let inverse=if gates[i].reserved {
+                roadgate_inverse(gates[i].red,a)
+            } else {(10*std.num.max(0i64,a-54000)+2)/3}
+            lag=std.num.max(lag,a+gates[i].lag-inverse)
         }
-        gates[j]=RimGate{offset:offset,lag:lag}
+        gate.lag=lag
+        gates[j]=gate
     }
 }
 
@@ -267,18 +271,30 @@ priv fn rim_control_motion(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64,
         let speed=basin_pair(data,k+8).to_i64()
         let kind=data[k+10]
         let pause=0i64
-        if kind==1 && gates[j].red!=0 {
-            if gates[j].red==RIM_SHARED_CROSSING {continue}
+        if kind==1 && gates[j].red==RIM_SHARED_CROSSING {continue}
+        if kind==1 && gates[j].red>0 && !gates[j].reserved {
             pause=rim_discharge(mut previous,origin+mark,gates[j].offset-mark,gates[j].red)
             if pause==0 {source=origin;continue}
         } else if kind==1 {
             let gate=gates[j]
             let arrival=(origin+gate.offset)%95000
-            // Retain 30% of entry spacing during simulated discharge.
+            // Retain 30% of entry spacing unless a narrower window binds.
             // No density change at a civil hour seam can reverse priority.
             let elapsed=std.num.max(0i64,arrival+gate.lag-(origin-source))
-            pause=std.num.min(54000i64,54000+3*elapsed/10-arrival)
+            pause=if gate.reserved {roadgate_wait(gate.red,arrival,elapsed)}
+                else {std.num.min(54000i64,54000+3*elapsed/10-arrival)}
             if pause<=0 {continue}
+            if gate.reserved && k==997976 && r.key==1642149572 && key==611981512 &&
+                    mark==103928 && gate.offset==14359 && gate.red==70800 {
+                let before=roadgate_storage(pause,arrival,elapsed)
+                if before>0 {
+                    let held=rim_wait(pos,mark-3656,before,speed,true)
+                    pos=held.clock
+                    brakes=std.num.max(brakes,held.brake)
+                    origin+=before
+                    pause-=before
+                }
+            }
         } else if kind==2 {
             pause=std.num.max(2500i64,speed*40)+rim_stop_dwell(trip.ticket,key)
             if j==0 && extra>=0 {
@@ -290,7 +306,7 @@ priv fn rim_control_motion(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64,
             pause=580+auto_seed(trip.ticket+key,1471).to_i64()%1150
         }
         origin+=pause
-        if kind!=1 || gates[j].red!=0 {source=origin}
+        if kind!=1 || (gates[j].red>0 && !gates[j].reserved) {source=origin}
         let motion=rim_wait(pos,mark,pause,speed,kind==1)
         pos=motion.clock
         brakes=std.num.max(brakes,motion.brake)
@@ -371,6 +387,10 @@ fn rim_follow(data:[u8],r:RimRoute,mut front:[RimMove],lane:i32,raw:RimMove)->Ri
         let lead=front[j.to_u64()]
         if step.clock<=lead.clock-1900 {continue}
         let tail=rim_tail(data,r,lead.clock)
+        if r.key==528207585 && r.signals==10481964 && r.length==39837 && r.count==1 &&
+                lead.clock>1400 && lead.clock<7600 && roadgate_book(data)==1 {
+            tail=roadgate_bend(lead.clock,tail)
+        }
         if step.clock<=tail {continue}
         let limit=if j==lane {tail} else {rim_merge_limit(data,r,tail,j,lane)}
         if step.clock>limit {

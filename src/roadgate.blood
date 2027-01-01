@@ -1,0 +1,98 @@
+namespace projector
+
+// The loaders verify each full CRC. Check the edition again here so a
+// partial fixture, unrelated roster or replacement survey cannot opt in
+// merely by sharing a marker number. Once per route, outside the ticket loop.
+fn roadgate_book(data:[u8])->i32 {
+    if data.len()!=RIM_SIZE && data.len()!=CITY_TRAFFIC_SIZE && data.len()!=DISTRICT_SIZE {return 0}
+    if std.bytes.load_u32_le(data,4)!=1798320081 {return 0}
+    if data.len()==RIM_SIZE && std.bytes.load_u32_le(data,0)==827278934 &&
+            std.bytes.load_u32_le(data,32)==56831826 {return 1}
+    if data.len()==CITY_TRAFFIC_SIZE && std.bytes.load_u32_le(data,0)==826496342 &&
+            std.bytes.load_u32_le(data,16)==3967389971 {return 2}
+    if data.len()==DISTRICT_SIZE && std.bytes.load_u32_le(data,0)==826561878 &&
+            std.bytes.load_u32_le(data,16)==983262418 {return 3}
+    0
+}
+
+// One compact schedule shared by every view. Top 20 bits are disjoint
+// mark addresses. The next 17 bind the route, signal, hold line and lanes.
+// Low 27 bits carry a red duration in tenths and an absolute phase in ms.
+fn roadgate_slot(book:i32,at:u64,route:i64,key:i64,mark:i64,count:i32)->RimGate {
+    let addr=0u64
+    if book==1 {
+        if at<RIM_MARKS || at>=RIM_LANES || (at-RIM_MARKS)%12!=0 {return RimGate{}}
+        addr=(at-RIM_MARKS)/12
+    } else {
+        if at%4!=0 {return RimGate{}}
+        if book==2 && at<CITY_TRAFFIC_SIZE {addr=131072+at/4}
+        else if book==3 && at<DISTRICT_SIZE {addr=524288+at/4}
+        else {return RimGate{}}
+    }
+    let lo=0u64
+    let hi=ROADGATE_TIMES.len()
+    while lo<hi {
+        let i=(lo+hi)/2
+        let row=ROADGATE_TIMES[i]
+        if row>>44<addr {lo=i+1}
+        else if row>>44>addr {hi=i}
+        else {
+            let check=(route+37*key+191*mark+13*count.to_i64())%131071
+            if ((row>>27)&131071).to_i64()!=check {return RimGate{}}
+            let bias=(row&131071).to_i64()
+            let hold=((row>>17)&1023).to_i64()*100
+            return RimGate{offset:(mark+bias)%95000,red:hold,reserved:true}
+        }
+    }
+    RimGate{}
+}
+
+// Keep red positive so wide traffic includes every predecessor and
+// budgets the full approach. Each reservation has its own opening and
+// closing edge. Spread a platoon over at most its window, using the same
+// fraction for the forward clock and the inverse at later signals.
+@inline
+fn roadgate_rate(hold:i64)->i64 {std.num.min(28500i64,95000-hold)}
+
+@inline
+fn roadgate_inverse(hold:i64,arrival:i64)->i64 {
+    let rate=roadgate_rate(hold)
+    let open=std.num.max(0i64,arrival-hold)
+    (95000*open+rate-1)/rate
+}
+
+@inline
+fn roadgate_wait(hold:i64,arrival:i64,elapsed:i64)->i64 {
+    let queued=std.num.min(94999i64,elapsed)*roadgate_rate(hold)/95000
+    std.num.clamp(hold+queued-arrival,0i64,hold)
+}
+
+// The ordinary agenda budgets 54 s per signal. Split movements can wait
+// longer. Count only active marks since a reused agenda has a fixed tail.
+fn roadgate_pad(gates:[RimGate],stops:u64)->i64 {
+    let extra=0i64
+    for j in 0u64..stops {
+        if gates[j].red>54000 {extra+=gates[j].red-54000}
+    }
+    extra
+}
+
+// D792. The third queued car can sit 2.04 m from D488 at a change of
+// tangent. Stop short of the bend at knot 34 during the conflicting
+// movement, then roll up to the usual line. Reuse part of the existing
+// wait. The opposite green ends 31.7 s after this red starts. Reserve
+// its exit and the 3.656 s approach before filling the bend again.
+@inline
+fn roadgate_storage(wait:i64,arrival:i64,elapsed:i64)->i64 {
+    std.num.clamp(45500+3*std.num.min(elapsed,94999i64)/10-arrival,0i64,wait)
+}
+
+// R35920. At the first protected crossing, the inside slot changes from
+// 3.5 to 1.8 m at a sharp bend. A 6.4 m base pitch can put actual centres
+// 4.46 m apart. Ease into a local minimum time gap and out again. Both
+// branches of the follower bound increase with the leader clock.
+@inline
+fn roadgate_bend(lead:i64,tail:i64)->i64 {
+    let gap=std.num.min(1100i64,std.num.min(lead-1400,7600-lead)/2)
+    std.num.min(tail,lead-gap)
+}

@@ -1,0 +1,42 @@
+namespace projector
+
+// At an interchange the baked road colour may include the pavement below.
+// Recover the thin inside edge only where the final metre-space profile
+// identifies raised pavement. Honour curved strokes and their max-coverage
+// joins. The core, ground roads and the gap between decks stay untouched.
+priv fn raised_kerb(ink:u32,stroke:u8,light:BasinLight)->u32 {
+    if stroke<=159 || stroke>=253 {return ink}
+    let c=stroke.to_i32()-128
+    let w=if c<=83 {2*(c-31)} else {(125-c)*104/42}
+    let floor=luma(ink)
+    // Concrete reflects the local light. Do not put a bright line across
+    // a dark crossing, relight lamp cores or make another cast shadow.
+    if w<=0 || floor>=191 {return ink}
+    let night=std.num.clamp((floor-8)/2,0,15)
+    let dry=std.num.clamp(175-floor,0,74)
+    let value=(dry*light.level+night*(65536-light.level)+32768)/65536
+    tint(ink,(value*w+128)/256)
+}
+
+priv fn raised_edges(mut out:[u32],profile:[u8],light:BasinLight) {
+    if out.len()!=65536 || profile.len()<65536 {return}
+    for p in 0u64..8192 {
+        let k=p*8
+        if std.bytes.load_u64_le(profile,k)&0x8080808080808080==0 {continue}
+        for j in k..k+8 {
+            let a=profile[j]
+            if a>159 && a<253 {out[j]=raised_kerb(out[j],a,light)}
+        }
+    }
+}
+
+test "Raised road edge stays inside the deck and receives existing light" {
+    let base=0x685958u32
+    let sun=BasinLight{}
+    let night=BasinLight{level:0}
+    for z in [0u8,64,127,128,155,255] {assert raised_kerb(base,z,sun)==base}
+    assert luma(raised_kerb(base,211,sun))>luma(base)
+    assert luma(raised_kerb(base,211,sun))>luma(raised_kerb(base,211,night))
+    assert raised_kerb(0x020302,211,night)==0x020302
+    assert raised_kerb(0xdedeee,211,night)==0xdedeee
+}
