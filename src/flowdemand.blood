@@ -1,0 +1,94 @@
+namespace projector
+
+// One little-endian probability per directional path. The original
+// VLF1 bytes stay immutable, including clocks, geometry and deck keys.
+// This companion is derived from the same edition and the schedules
+// already carrying through trips. See docs/VALLEY-DEMAND.md.
+const DEMAND_LANES:u64=171095
+const DEMAND_BYTES:u64=4*DEMAND_LANES
+const DEMAND_CRC:u32=0x3ff7e114
+const DEMAND_SALT:i32=480257
+
+fn demand_access_hold(lane:u64)->bool {
+    (lane>=150575 && lane<=150576) || (lane>=165359 && lane<=165362)
+}
+
+fn demand_valid(table:[u8])->bool {
+    if FLOW_CRC!=0x9c5231ab || table.len()!=DEMAND_BYTES || std.hash.crc32c(table)!=DEMAND_CRC {return false}
+    let quiet=0i32
+    for i in 0u64..DEMAND_LANES {
+        let n=flow_word(table,4*i)
+        if n>1000000 || (n!=0 && demand_access_hold(i+1)) {return false}
+        if n==0 {quiet+=1}
+    }
+    quiet==71
+}
+
+// On an older installation use conservative class estimates. Never
+// stack the entire original schedule because a private pack is absent.
+fn demand_read(data:[u8])->Vec<u8> needs {std.sys.Fs,std.sys.Stdio} {
+    if !roadgap_edition(data) || flow_word(data,52)!=DEMAND_LANES {return Vec.filled(0,0u8)}
+    let file=try {std.sys.Fs.read_regular_bounded_nofollow("valley-demand.bin",DEMAND_BYTES)?}
+        catch {std.sys.IoError{..}=>return demand_fallback(data)}
+    if demand_valid(file.view_of()) {
+        std.sys.Stdio.eprintln("Valley demand · 171095 directional paths · residual estimates after scheduled traffic")
+        return std.bytes.Bytes.into_vec(move file)
+    }
+    demand_fallback(data)
+}
+
+priv fn demand_fallback(data:[u8])->Vec<u8> needs {std.sys.Stdio} {
+    std.sys.Stdio.eprintln("Missing or incompatible valley-demand.bin · falling back to road class estimates")
+    let rates=[0u32,29954,77564,95721,105515,157699,81108,284217]
+    let table=Vec.filled(DEMAND_BYTES,0u8)
+    for i in 0u64..flow_word(data,56) {
+        let at=ROADGAP_RUNS+40*i
+        let lane=flow_word(data,at+28)
+        if !demand_access_hold(lane) {
+            std.bytes.store_u32_le_slice(mut table,(lane-1)*4,rates[data[at+23].to_u64()])
+        }
+    }
+    table
+}
+
+@inline
+fn demand_limit(table:[u8],lane:u64)->i32 {
+    // An empty slice explicitly exercises the original geometric
+    // reservations in the offline witness test. Production calls read
+    // the table above, including the fallback on older packs.
+    if table.len()==0 {return 1000000}
+    if table.len()!=DEMAND_BYTES || lane==0 || lane>DEMAND_LANES {return 0}
+    flow_word(table,(lane-1)*4).to_i32()
+}
+
+@inline
+fn demand_retained(token:i64,lane:i64,ppm:i32)->bool {
+    ppm>0 && (ppm>=1000000 || auto_seed(token,lane.to_i32()+DEMAND_SALT)<ppm)
+}
+
+@inline
+fn demand_attends(t:FlowTime,cycle:i64,token:i64,lane:i64,rank:i32,choice:i32)->bool {
+    demand_retained(token,lane,t.keep_ppm) && choice%1000<flow_attendance(t,cycle,rank)
+}
+
+test "Residual attendance preserves direction, strict cut, original gates and unwrapped booking" {
+    let data=[0u8;8]
+    assert !demand_valid(data) && demand_limit(data,1)==0
+    assert demand_limit(data[..0],1)==1000000
+    let lane=130981i64
+    let t=FlowTime{phase:0,selected:0,offset: -28800000,keep_ppm:164556}
+    let token=1798539192935i64/FLOW_PERIOD*23
+    let count=0i32
+    let different=0i32
+    for k in token..token+6000 {
+        let choice=auto_seed(k,lane.to_i32())
+        let draw=auto_seed(k,lane.to_i32()+DEMAND_SALT)
+        assert !demand_retained(k,lane,draw) && demand_retained(k,lane,draw+1)
+        assert demand_retained(k,lane,1000000) && !demand_retained(k,lane,0)
+        let keep=demand_attends(t,k/23,k,lane,5,choice)
+        assert keep==(draw<164556 && choice%1000<flow_attendance(t,k/23,5))
+        if keep {count+=1}
+        if demand_retained(k,lane,164556)!=demand_retained(k+4096,lane,164556) {different+=1}
+    }
+    assert count>500 && count<1000 && different>1000
+}

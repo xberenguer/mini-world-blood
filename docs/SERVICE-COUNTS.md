@@ -80,3 +80,44 @@ Run `./projector --service-audit 1799136000000 1799395200000 1799481600000 17995
 | regional | Raw outer allocations. This roster has no corresponding warning-bar assignment. |
 
 During the first test, average positive pulses changed from 112.79 to 0.68 patrol, 88.02 to 1.67 red/white and 122.89 to zero routine assistance vehicles across the supplemental roster. The shoulder scenes stay separate. On linked streets, 37 of 353 outbound patrol journeys and 242 of 334 outbound rescue journeys requested priority. None of the 684 routine returns requested it. These are game measurements, with no claim that the fractions match a live fleet.
+
+## Two-hour duty after removing duplicate traffic
+
+[The supplemental schedule](VALLEY-DEMAND.md) changed the available fleet.
+[Recalculate the probabilities](../tools/terrain/response_duty.py) for two-hour
+departure blocks in local time. Read `shift` rows as the part of each day's
+vehicle time contributed by bookings from that block. This includes the tail
+of yesterday's bookings. Each role's twelve rows must sum to its daily
+occupied and assigned times. Daylight saving boundaries use the offset at
+the booking origin in the game. Fit only on ordinary days.
+
+[Metro's calls for service](https://services.arcgis.com/jjSk6t82vIntwDbs/ArcGIS/rest/services/LVMPD_Calls_For_Service_2026/FeatureServer/0)
+give 680,644 published records for January–November 2026 in the reviewed
+snapshot. Group by Hour, count Year where Year = 2026 and Month is 1 through
+11 and sum adjacent pairs from midnight. Use the relative distribution,
+keeping the annual total and provisional 10% share above. Public call data
+cannot tell us which cars used warning lights.
+
+[The Las Vegas fire study, table 50](https://www.jems.com/wp-content/uploads/2012/11/ICMAfirestudy.pdf#page=157)
+reports hourly counts and travel times for a historical sample from July
+2011 to June 2012. Use 64,229 out of 85,226 and weight each pair of hours
+by its rounded mean travel seconds. The estimates are 0.754 patrol and
+1.964 combined fire and ambulance units in motion at once. These are
+scenario targets. Distinct transports, secondary units, mutual aid, city
+boundaries and private assistance all limit the comparison.
+
+```sh
+./projector --service-audit 1799136000000 1799395200000 1799481600000 1799568000000 2> fit.log
+./projector --service-audit 1799049600000 1799222400000 1799308800000 2> other.log
+python3 -B tools/terrain/response_duty.py fit.log
+python3 -B tools/terrain/response_duty.py other.log
+```
+
+Only the first set supplies [the runtime probabilities](../src/dispatchduty.blood).
+The second set tests different dates under the same model. Use its active
+column for comparison. A seven-day replay averaged 0.781 patrol and 1.965
+combined fire and ambulance units on urgent trips, with 0.673 and 1.694
+positive warning pulses respectively. Passing service trucks contributed zero
+warning pulses. The separate shoulder and linked-trip scenes are outside
+those totals. Apparent lights also depend on the camera, fixtures, weather,
+overpasses, occlusion and pulse phase.

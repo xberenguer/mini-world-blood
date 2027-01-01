@@ -4,35 +4,62 @@ namespace projector
 // number shared by every section of this journey, never a frame, section
 // index, zoom, or current wall time. Ticket ids exceed signed 32-bit range.
 // See SERVICE-COUNTS.md for the provisional exposure budget and its limits.
-const PATROL_DUTY_PPM:i32=5750
-const RESCUE_DUTY_PPM:i32=19000
+// Two-hour shares of the eligible residual fleet, from local midnight.
+// Generated with tools/terrain/response_duty.py on four ordinary days.
+const PATROL_DUTY_PPM:[i32;12]=[
+    102039,114669,81653,67625,95383,112538,
+    105490,106324,107926,93952,106162,98421]
+const RESCUE_DUTY_PPM:[i32;12]=[
+    387706,473331,360022,274766,307533,321237,
+    331740,363358,372111,322402,308071,354550]
 
 @inline
-fn flow_dispatch(ticket:i64,token:i64,role:i32)->i32 {
+fn dispatch_block(t:FlowTime,cycle:i64)->u64 {
+    let origin=cycle*FLOW_PERIOD
+    let local=origin+if origin<t.change {t.previous} else {t.offset}
+    (((local%86400000)+86400000)%86400000/7200000).to_u64()
+}
+
+@inline
+fn dispatch_booking(ticket:i64,token:i64,role:i32,t:FlowTime,cycle:i64)->i32 {
+    if !response_active(role) {return 0}
+    flow_dispatch(ticket,token,role,dispatch_block(t,cycle))
+}
+
+test "Duty is fixed at the local origin including yesterday and the clock change" {
+    let t=FlowTime{phase:0,selected:0,offset: -25200000,change:36000000,previous: -28800000}
+    assert dispatch_block(t,239)==11 && dispatch_block(t,240)==0
+    assert dispatch_block(t,299)==0 && dispatch_block(t,300)==1
+    assert dispatch_block(t,720+210)==0
+}
+
+@inline
+fn flow_dispatch(ticket:i64,token:i64,role:i32,block:u64)->i32 {
     // A passing roadside truck is dark. The work zone owns its own
     // stopped vehicle and warning lights for the duration of a scene.
     if !response_active(role) {return 0}
-    let chance=if role==1 {PATROL_DUTY_PPM} else {RESCUE_DUTY_PPM}
+    let chance=if role==1 {PATROL_DUTY_PPM[block]} else {RESCUE_DUTY_PPM[block]}
     if auto_seed(token,(ticket%1000000000).to_i32()+9511)<chance {role} else {0}
 }
 
 test "Priority follows one journey across sections, not every use of that vehicle" {
+    let block=6u64
     let token=52179056i64
     let car=flow_ticket(66753,token)
     assert car==4273420400 && flow_service(car)==1
-    assert flow_dispatch(car,token,1)==1
+    assert flow_dispatch(car,token,1,block)==1
     assert flow_ticket(66753,token+4096)==car
-    assert flow_dispatch(car,token+4096,1)==0
-    assert flow_dispatch(car,token,1)==1
+    assert flow_dispatch(car,token+4096,1,block)==0
+    assert flow_dispatch(car,token,1,block)==1
     for role in [0i32,1,2,3] {
         let n=0i32
         for i in 0i64..100000 {
-            let job=flow_dispatch(car,i*4096+token,role)
+            let job=flow_dispatch(car,i*4096+token,role,block)
             assert job==0 || job==role
             if job!=0 {n+=1}
         }
         if response_active(role) {
-            let target=if role==1 {PATROL_DUTY_PPM} else {RESCUE_DUTY_PPM}
+            let target=if role==1 {PATROL_DUTY_PPM[block]} else {RESCUE_DUTY_PPM[block]}
             assert n*10>target*3/4 && n*10<target*5/4
         } else {assert n==0}
     }

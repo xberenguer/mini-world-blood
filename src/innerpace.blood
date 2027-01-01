@@ -1,0 +1,65 @@
+namespace projector
+
+// The southern extension shares the plate's y=832 clock in both
+// directions. Only the two inner streams have an unmatched south end.
+// Keep their count at 0031021 and the entire Russell slowdown upstream.
+// Rates are thousandths of a projected sample per second.
+const INNER_SB_RATE:i32=10910
+const INNER_NB_RATE:i32=10370
+const INNER_CRUISE:f64=9400.0
+const INNER_BLEND_MS:f64=20000.0
+
+// Registered local ages at row 2367. county_south_geometry checks the
+// inverse against the actual joined survey. Keep the county interval
+// and the final personal pace interval on the same two endpoints.
+const INNER_SB_END:i32=405922
+const INNER_NB_END:i32=409209
+
+@derive(Copy)
+struct InnerPace {rate:f64,begin:f64=0.0}
+
+@inline
+fn inner_pace(rows:u64,lane:i32,pace:i32)->InnerPace {
+    let c=InnerPace{rate:pace.to_f64()}
+    if rows==I15_JOIN_ROWS {
+        if lane==4 && pace==INNER_SB_RATE {c.begin=120000.0}
+        if lane==5 && pace==INNER_NB_RATE {c.begin=160000.0}
+    }
+    c
+}
+
+// Integral of a linear change in speed, then constant cruise. The
+// northbound clock runs backwards along precisely the same projection.
+// Apply after following and any incident delay, before steering.
+@inline
+fn inner_distance(c:InnerPace,age:i32)->f64 {
+    let t=age.to_f64()
+    let u=t-c.begin
+    if c.begin==0.0 || u<=0.0 {return t*c.rate/1000000.0}
+    let loss=if u<INNER_BLEND_MS {u*u/(2.0*INNER_BLEND_MS)} else {u-0.5*INNER_BLEND_MS}
+    (t*c.rate-loss*(c.rate-INNER_CRUISE))/1000000.0
+}
+
+// Invert the same integral before truncating the projected row time.
+// The stable quadratic root is needed only during the 20 s blend.
+// Native and wide bounds, incident centres and the county check all
+// enter here through i15_road_time.
+fn inner_age(c:InnerPace,distance:f64)->f64 {
+    let z=distance*1000000.0/c.rate
+    let v=z-c.begin
+    if c.begin==0.0 || v<=0.0 {return z}
+    let ratio=INNER_CRUISE/c.rate
+    let width=0.5*INNER_BLEND_MS*(1.0+ratio)
+    if v>=width {return c.begin+INNER_BLEND_MS+(v-width)/ratio}
+    c.begin+2.0*v/(1.0+std.f64.sqrt(1.0-2.0*(1.0-ratio)*v/INNER_BLEND_MS))
+}
+
+// The original 4060-sample schedule finishes before the new southern
+// endpoints. Give only the added time one ordinary signed pace curve.
+// It starts and finishes with zero shift, before the same leader guard.
+// The short 704-row survey ends at the first split and never gets here.
+fn inner_finish(age:i32,id:i32,pace:i32,first:i32)->i32 {
+    let end=if pace==INNER_SB_RATE {INNER_SB_END} else if pace==INNER_NB_RATE {INNER_NB_END} else {0i32}
+    if age>=end || age<=first+1100 {return age}
+    first+freeway_progress(age-first,id,[0i32,0,0,1,1,0],[0i32,end-first])
+}

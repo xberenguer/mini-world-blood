@@ -1,0 +1,162 @@
+namespace projector
+
+// Origins during an ordinary Monday through Sunday in Pacific time.
+// There are 720 two-minute cycles per day. The later sections of one
+// journey can cross midnight. Keep them tied to their original booking.
+const DEMAND_MONDAY:i64=1799049600000
+
+@derive(Copy)
+struct DemandWeek {
+    slots:[i64;7]=[0i64;7],days:[i64;7]=[0i64;7]
+    weekday:i64= -1,weekend:i64= -1
+    weekday_last:i64= -1,weekend_last:i64= -1
+}
+
+priv fn demand_count_week(rates:[i32],lane:i64,n:i64,keep:i32)->DemandWeek {
+    let w=DemandWeek{}
+    let start=DEMAND_MONDAY/FLOW_PERIOD
+    for day in 0i64..7 {
+        let i=day.to_u64()
+        for k in day*720..day*720+720 {
+            let limit=rates[k.to_u64()]
+            let base=(start+k)*n
+            for j in 0i64..n {
+                let token=base+j
+                if auto_seed(token,lane.to_i32())%1000>=limit {continue}
+                w.slots[i]+=1
+                if !demand_retained(token,lane,keep) {continue}
+                w.days[i]+=1
+                if day<5 {
+                    if w.weekday<0 {w.weekday=token}
+                    w.weekday_last=token
+                } else {
+                    if w.weekend<0 {w.weekend=token}
+                    w.weekend_last=token
+                }
+            }
+        }
+    }
+    w
+}
+
+// Reconstruct a retained token in each booked section at the same
+// coordinates used in flow_lane. Require one positive pose for the
+// matching identity, including after a seek to the opposite end.
+priv fn demand_pose(mut cars:Vec<HomeVehicle>,data:[u8],ix:FlowRoads,at:u64,lane:i64,
+        token:i64,keep:i32)->bool {
+    let count=data[at+22].to_i64()
+    let cycle=token/count
+    let pos=ix.slots+12*(flow_word(data,at+24)+(token%count).to_u64())
+    let span=home_mark_time(data,ix.points+12*(flow_word(data,at+16)+basin_pair(data,at+20)-1))
+    let total=flow_word(data,pos+4).to_i64()
+    let back=roadgap_back(data,pos,span,total,flow_word(data,pos+8).to_i64())
+    let age=std.num.max(1i64,(span-back)/2)
+    if age>=total {return false}
+    let now=cycle*FLOW_PERIOD+rim_word(data,at+32).to_i64()+flow_word(data,pos).to_i64()+age
+    let t=FlowTime{phase:now,selected:now,offset: -28800000,keep_ppm:keep}
+    let box=MapBox{left:rim_word(data,at)-32,top:rim_word(data,at+4)-32,
+        right:rim_word(data,at+8)+32,bottom:commerce_bottom(at,rim_word(data,at+12))+32}
+    cars.truncate(0)
+    flow_lane(mut cars,data,ix,at,box,t,256)
+    let id=flow_ticket(lane,token)
+    let hits=0i32
+    for v in cars {
+        if v.car.ticket==id && v.pose.fade>0 {hits+=1}
+    }
+    hits==1
+}
+
+fn demand_week(ledger:bool)->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let data=flow_read()
+    if !roadgap_edition(data) {return 81}
+    let table=demand_read(data)
+    if !demand_valid(table) {
+        std.sys.Stdio.eprintln("Weekly density audit needs the verified supplementary table")
+        return 81
+    }
+    let ix=FlowRoads{index:flow_word(data,20),runs:flow_word(data,24),
+        points:flow_word(data,28),slots:flow_word(data,32)}
+    let times=[0i32;35280]
+    let t=FlowTime{phase:DEMAND_MONDAY,selected:DEMAND_MONDAY,offset: -28800000}
+    for rank in 1i32..=7 {
+        for j in 0i64..5040 {
+            let k=(rank-1).to_u64()*5040+j.to_u64()
+            times[k]=flow_attendance(t,DEMAND_MONDAY/FLOW_PERIOD+j,rank)
+        }
+    }
+    if ledger {std.sys.Stdio.eprintln("lane,rank,keep_ppm,baseline,retained,mon,tue,wed,thu,fri,sat,sun")}
+    let cars=Vec.with_capacity<HomeVehicle>(64)
+    let samples=0i64
+    let errors=0i64
+    let before=0i64
+    let after=0i64
+    let retired=0i64
+    let silent=0i64
+    let weekdays=0i64
+    let weekends=0i64
+    let day=[0i64;7]
+    let prev=0u64
+    let w=DemandWeek{}
+    for i in 0u64..flow_word(data,56) {
+        let at=ix.runs+40*i
+        let lane=flow_word(data,at+28)
+        let keep=demand_limit(table,lane)
+        if prev!=lane {
+            if lane!=prev+1 {return 82}
+            prev=lane
+            let rank=data[at+23].to_u64()
+            let base=(rank-1)*5040
+            w=demand_count_week(times[base..base+5040],lane.to_i64(),data[at+22].to_i64(),keep)
+            let a=0i64
+            let b=0i64
+            for j in 0u64..7 {
+                a+=w.slots[j]
+                b+=w.days[j]
+                day[j]+=w.days[j]
+            }
+            if a<b || (keep==0 && b!=0) {return 82}
+            if keep==0 {retired+=1}
+            else if b==0 {silent+=1}
+            if w.weekday>=0 {weekdays+=1}
+            if w.weekend>=0 {weekends+=1}
+            before+=a
+            after+=b
+            if ledger {
+                std.sys.Stdio.eprintln("${lane},${rank},${keep},${a},${b},${w.days[0]},${w.days[1]},${w.days[2]},${w.days[3]},${w.days[4]},${w.days[5]},${w.days[6]}")
+            }
+        }
+        for token in [w.weekend_last,w.weekday,w.weekend,w.weekday_last] {
+            if token<0 {continue}
+            samples+=1
+            if !demand_pose(mut cars,data,ix,at,lane.to_i64(),token,keep) {
+                if errors<10 {std.sys.Stdio.eprintln("Missing retained booking ${lane} / ${i} / ${token}")}
+                errors+=1
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("Origin week · ${prev} paths · ${before} possible · ${after} retained · ${retired} excluded · ${silent} quiet")
+    std.sys.Stdio.eprintln("Coverage · ${weekdays} weekday paths · ${weekends} weekend paths · ${samples} retained section probes · ${errors} missing")
+    for j in 0u64..7 {std.sys.Stdio.eprintln("day,${j},${day[j]}")}
+    if errors!=0 || prev!=DEMAND_LANES || retired!=71 || after==0 || after>=before {return 83}
+    0
+}
+
+test "Week ledger never awards a denied slot or counts the same leg twice" {
+    let rates=[0i32;5040]
+    rates[0]=1000
+    rates[3599]=1000
+    rates[3600]=1000
+    rates[5039]=1000
+    let raw=demand_count_week(rates,37,2,1000000)
+    let zero=demand_count_week(rates,37,2,0)
+    let sample=demand_count_week(rates,37,2,153891)
+    assert raw.weekday==DEMAND_MONDAY/FLOW_PERIOD*2 && raw.weekend==raw.weekday+7200
+    assert raw.weekday_last+1==raw.weekend && raw.weekend_last==raw.weekday+10079
+    assert zero.weekday== -1 && zero.weekend== -1
+    for j in 0u64..7 {
+        let n=if j==0 || j>=4 {2i64} else {0}
+        assert raw.slots[j]==n && raw.days[j]==n
+        assert zero.slots[j]==n && zero.days[j]==0
+        assert sample.slots[j]==n && sample.days[j]<=n
+    }
+}

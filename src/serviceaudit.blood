@@ -10,6 +10,7 @@ const SERVICE_DAY_MS:i64=86400000
 struct ServiceTotal {
     starts:i64=0,keys:i64=0,legs:i64=0,mm:i64=0,booked:i64=0,extra:i64=0,delayed:i64=0
     wall:i64=0,lit:i64=0,power:i64=0,duty:i64=0
+    shifts:[i64;12]=[0i64;12],jobs:[i64;12]=[0i64;12]
     local_starts:i64=0,local_mm:i64=0,local_wall:i64=0,local_lit:i64=0
 }
 
@@ -61,7 +62,7 @@ priv fn service_cycles(day:i64,offset:i64,total:i64)->(i64,i64) {
 }
 
 priv fn service_slot(mut totals:[ServiceTotal],mut seen:[u64],mut optics:ServiceOptics,
-        rates:[i32],day:i64,lane:i64,rank:i32,flags:u64,initial:bool,
+        rates:[i32],day:i64,lane:i64,rank:i32,keep:i32,flags:u64,initial:bool,
         count:i64,j:i64,offset:i64,total:i64,span:i64,mm:i64,corner:i64,inbound:bool)->bool {
     let (lo,hi)=service_cycles(day,offset,total)
     let base=day/FLOW_PERIOD-40
@@ -71,7 +72,7 @@ priv fn service_slot(mut totals:[ServiceTotal],mut seen:[u64],mut optics:Service
     for cycle in lo..hi {
         let token=cycle*count+j
         let choice=auto_seed(token,lane.to_i32())
-        if choice%1000>=rates[(cycle-base).to_u64()] {continue}
+        if choice%1000>=rates[(cycle-base).to_u64()] || !demand_retained(token,lane,keep) {continue}
         let entry=cycle*FLOW_PERIOD+offset
         if flags>=4 {
             let t=FlowTime{phase:entry,selected:entry,offset:0}
@@ -97,8 +98,13 @@ priv fn service_slot(mut totals:[ServiceTotal],mut seen:[u64],mut optics:Service
         totals[k].wall+=b-a
         if rank==1 {totals[k].local_wall+=b-a}
         if role!=0 {
-            let job=flow_dispatch(ticket,token,role)
+            // Group by the origin cycle for calibration. Clipping is
+            // still exact at the civil-day cuts, including crossings.
+            let block=(((cycle-day/FLOW_PERIOD)%720+720)%720/60).to_u64()
+            totals[k].shifts[block]+=b-a
+            let job=flow_dispatch(ticket,token,role,block)
             if job==0 {continue}
+            totals[k].jobs[block]+=b-a
             totals[k].duty+=b-a
             let light=service_exposure(mut optics,ticket,job,entry,flags,total,a,b)
             totals[k].lit+=light.lit
@@ -133,7 +139,7 @@ priv fn service_calendar(day:i64)->bool {
     day+SERVICE_DAY_MS<=STORM_CHEYENNE || day>=PUEBLA_START+661200
 }
 
-priv fn service_scan(mut totals:[ServiceTotal],mut optics:ServiceOptics,data:[u8],day:i64)->bool {
+priv fn service_scan(mut totals:[ServiceTotal],mut optics:ServiceOptics,data:[u8],table:[u8],day:i64)->bool {
     if !service_calendar(day) || !roadgap_edition(data) {return false}
     let rates=[0i32;5376]
     let t=FlowTime{phase:day,selected:day,offset:vegas_date(day).offset.to_i64()*60000}
@@ -173,7 +179,7 @@ priv fn service_scan(mut totals:[ServiceTotal],mut optics:ServiceOptics,data:[u8
             let pos=row+12*j.to_u64()
             let offset=base+flow_word(data,pos).to_i64()
             let total=flow_word(data,pos+4).to_i64()
-            if !service_slot(mut totals,mut seen,mut optics,rates[a..a+768],day,lane,rank,flags,initial,
+            if !service_slot(mut totals,mut seen,mut optics,rates[a..a+768],day,lane,rank,demand_limit(table,lane.to_u64()),flags,initial,
                     n,j,offset,total,span,mm,curve,at==COMMERCE_IN) {return false}
         }
     }
@@ -183,7 +189,7 @@ priv fn service_scan(mut totals:[ServiceTotal],mut optics:ServiceOptics,data:[u8
 // Independent spot check through the actual renderer's scheduler before
 // occlusion. This also exercises queue motion, role-specific approaches,
 // first/last fades and the matching calendar at the same instant.
-priv fn service_snapshot(data:[u8],now:i64) needs {std.sys.Stdio} {
+priv fn service_snapshot(data:[u8],table:[u8],now:i64) needs {std.sys.Stdio} {
     let ix=FlowRoads{index:flow_word(data,20),runs:flow_word(data,24),
         points:flow_word(data,28),slots:flow_word(data,32)}
     let t=FlowTime{phase:now,selected:now,offset:vegas_date(now).offset.to_i64()*60000}
@@ -197,6 +203,7 @@ priv fn service_snapshot(data:[u8],now:i64) needs {std.sys.Stdio} {
         let box=MapBox{left:rim_word(data,at)-1,top:rim_word(data,at+4)-1,
             right:rim_word(data,at+8)+1,bottom:commerce_bottom(at,rim_word(data,at+12))+1}
         cars.truncate(0)
+        t.keep_ppm=demand_limit(table,flow_word(data,at+28))
         flow_lane(mut cars,data,ix,at,box,t,256)
         for v in cars {
             let k=flow_service(v.car.ticket).to_u64()
@@ -249,8 +256,10 @@ fn service_audit(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     }
     let data=flow_read()
     if data.len()!=FLOW_BYTES {return 81}
+    let table=demand_read(data)
     let regional=ridge_traffic()
     let optics=service_optics()
+    std.sys.Stdio.eprintln("shift,day_ms,role,two_hour_origin_block,wall_ms,duty_ms")
     std.sys.Stdio.eprintln("paired,day_ms,role,outbound,return,priority_departures")
     std.sys.Stdio.eprintln("regional,day_ms,VFO1_routes,streams,schedule_slots")
     std.sys.Stdio.eprintln("dense,day_ms,role,path_starts,distinct_keys,leg_starts,leg_mm,booked_ms,extra_ms,delayed_legs,wall_ms,lit_ms,power_ms,rank1_starts,rank1_mm,rank1_wall_ms,rank1_lit_ms,duty_ms")
@@ -261,15 +270,20 @@ fn service_audit(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
         let rows=[ServiceTotal{};4]
         service_regional(regional,day)
         dispatch_audit(day)
-        if !service_scan(mut rows,mut optics,data,day) {
+        if !service_scan(mut rows,mut optics,data,table,day) {
             std.sys.Stdio.eprintln("Incompatible VLF1 clock or assignment")
             return 83
         }
         for k in 0u64..4 {
             let s=rows[k]
+            if k>0 {
+                for block in 0u64..12 {
+                    std.sys.Stdio.eprintln("shift,${day},${k},${block},${s.shifts[block]},${s.jobs[block]}")
+                }
+            }
             std.sys.Stdio.eprintln("dense,${day},${k},${s.starts},${s.keys},${s.legs},${s.mm},${s.booked},${s.extra},${s.delayed},${s.wall},${s.lit},${s.power},${s.local_starts},${s.local_mm},${s.local_wall},${s.local_lit},${s.duty}")
         }
-        for hour in [2i64,8,17] {service_snapshot(data,day+hour*3600000)}
+        for hour in [2i64,8,17] {service_snapshot(data,table,day+hour*3600000)}
     }
     0
 }

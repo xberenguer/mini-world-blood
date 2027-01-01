@@ -186,3 +186,10 @@ then goes dark before the other color. Native and wide views use the same
 time and role. The wider view integrates the light into the vehicle.
 Check the two busy cameras above by day, dusk and night, plus the city edge.
 Keep the beacons subtle and avoid a repeated flash along the whole queue.
+
+## Supplemental trip admission
+
+The [demand check](VALLEY-DEMAND.md) counts the smaller population that
+travels after subtracting existing trips. The weekly geometry test above
+still exercises all reservations. Use `--demand-week` to check the actual
+admission decisions and retained section poses.

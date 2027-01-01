@@ -1,0 +1,245 @@
+namespace projector
+
+test "Inner pace keeps all shorter lines, unrelated lanes and upstream clocks exact" {
+    for lane in 2i32..6 {
+        let pace=lane_pace(lane)
+        let old=inner_pace(704,lane,pace)
+        let joined=inner_pace(I15_JOIN_ROWS,lane,pace)
+        assert old.begin==0.0 && (joined.begin>0.0)==(lane>=4)
+        assert inner_pace(I15_JOIN_ROWS-1,lane,pace).begin==0.0
+        assert inner_pace(I15_JOIN_ROWS,lane,pace+1).begin==0.0
+        for t in [-2000i32,0,1100,95965,100339,112740,118611,120000,148228,160000,300000,410000] {
+            let d=t.to_f64()*pace.to_f64()/1000000.0
+            assert inner_distance(old,t)==d
+            if lane<4 || t<=120000 || (lane==5 && t<=160000) {
+                assert inner_distance(joined,t)==d
+            }
+        }
+    }
+    assert inner_pace(I15_JOIN_ROWS,6,I15_MIDDLE_PACE).begin==0.0
+    assert inner_pace(I15_JOIN_ROWS,7,I15_MIDDLE_PACE).begin==0.0
+}
+
+test "Inner pace forward and inverse agree at both blend edges and the registered county limits" {
+    // Old projections retain the fractional part until after inversion.
+    // Truncating lane 5 first loses one ms at the last row.
+    for (lane,start,old,end) in [(4i32,120000i32,367733.01894f64,405922i32),
+            (5,160000,386833.66212,409209)] {
+        let c=inner_pace(I15_JOIN_ROWS,lane,lane_pace(lane))
+        let d=old*c.rate/1000000.0
+        assert inner_age(c,d).to_i32()==end
+        assert inner_distance(c,end)<=d && inner_distance(c,end+1)>d
+        for edge in [start,start+20000,end] {
+            for dt in [-1100i32, -1,0,1,1100] {
+                let t=edge+dt
+                let x=inner_distance(c,t)
+                let step=(inner_distance(c,t+1)-x)*1000000.0
+                assert step>=9399.999 && step<=c.rate+0.001
+                assert std.f64.abs(inner_age(c,x)-t.to_f64())<0.000001
+            }
+        }
+        let t=0i32
+        while t<=end {
+            assert std.f64.abs(inner_age(c,inner_distance(c,t))-t.to_f64())<0.000001
+            t+=137
+        }
+        let limits=county_road_times(lane)
+        if lane==4 {assert limits.1==520260 && limits.0==neon_contact(lane)-248799}
+        else {assert limits.0== -408164 && limits.1==neon_contact(lane)+249306}
+    }
+}
+
+test "Inner pace keeps the Russell count and the legacy join, then reduces ground speed on both tails" {
+    let core=valley_test_core()
+    let .Some(full)=valley_link(core,valley_test_tail()) else {assert false;return}
+    for lane in [4i32,5] {
+        let side=(lane%2).to_u64()
+        let line=full[side*I15_JOIN_ROWS..(side+1)*I15_JOIN_ROWS]
+        let old=core[side*704..(side+1)*704]
+        let c=inner_pace(line.len(),lane,lane_pace(lane))
+        for j in [0i32,1,481,600,680,702,703] {
+            assert i15_road_time(line,lane,j)==i15_road_time(old,lane,j)
+        }
+        if lane==5 {assert i15_road_time(line,lane,481)+70000<c.begin.to_i64()}
+        let cut=freeway_line(1021)
+        let car=CarTrip{id:160784,start:1798592794777}
+        let guess=car.start+cut.offset[(lane-2).to_u64()].to_i64()
+        let lead=FreewayAhead{}
+        for dt in [-5600i64,5600] {
+            let edge=guess+dt
+            assert freeway_past(mut lead,car,lane,edge,[],[],old,1021,cut)==(dt>0)
+            let age=(edge-car.start-i15_contact(lane).0).to_i32()
+            if lane==5 {age= -age}
+            let tick=freeway_south_follow(mut lead,car,age,lane_pace(lane),lane==5)
+            let p=i15_pose(line,lane,inner_distance(c,tick))
+            let q=(p.x-cut.x)*cut.a+(p.y-cut.y)*cut.b
+            assert (q>0.0)==((dt>0)==(lane==4))
+        }
+        for j in [704i32,799,900,1040,1300,1700,1930,2250,2367] {
+            let age=i15_road_time(line,lane,j).to_i32()
+            let p=i15_pose(line,lane,inner_distance(c,age))
+            assert std.f64.abs(p.y-832.0-j.to_f64())<0.025
+        }
+        for t in [190000i32,230000,295000,350000,395000] {
+            let a=i15_pose(line,lane,inner_distance(c,t))
+            let b=i15_pose(line,lane,inner_distance(c,t+1000))
+            let dx=b.x-a.x
+            let dy=b.y-a.y
+            let mph=std.f64.sqrt(valley_road_dot(dx,dy,dx,dy))/0.44704
+            assert mph>62.0 && mph<65.0 && (b.dy>0.0)==(lane==4)
+        }
+    }
+}
+
+test "Inner pace holds the last incident on its row and clears it before the endpoint" {
+    let .Some(full)=valley_link(valley_test_core(),valley_test_tail()) else {assert false;return}
+    for lane in [4i32,5] {
+        let side=(lane%2).to_u64()
+        let line=full[side*I15_JOIN_ROWS..(side+1)*I15_JOIN_ROWS]
+        let c=inner_pace(line.len(),lane,lane_pace(lane))
+        let dir=if lane==4 {1i32} else { -1}
+        let call=call_traffic(call_fixture(lane==5,1799),330000,line,lane)
+        assert call.event.row==1799 && call.center>280000
+        assert i15_road_time(line,lane,2367)>call.center.to_i64()+73000
+        let fixed=i15_pose(line,lane,inner_distance(c,call.center))
+        assert std.f64.abs(fixed.y-2631.0)<0.025
+        let x= -7000i32
+        while x<=73000 {
+            let at=call.center+dir*x
+            let tick=call_progress(call,at,false).0
+            let rear=call_progress(call,at-dir*1515,false).0
+            let lead=inner_distance(c,tick)
+            let tail=inner_distance(c,rear)
+            assert (lead-tail)*dir.to_f64()>11.0
+            let a=i15_pose(line,lane,lead)
+            let b=i15_pose(line,lane,tail)
+            call_steer(mut a,call,line,lane)
+            call_steer(mut b,call,line,lane)
+            let dx=a.x-b.x
+            let dy=a.y-b.y
+            assert dy*dir.to_f64()>0.0 && dx*dx+dy*dy>7.8*7.8
+            if x== -7000 || x==73000 {assert tick==at}
+            x+=250
+        }
+    }
+}
+
+test "Inner pace extends signed motion once and preserves actual leaders on a cold seek" {
+    for lane in [4i32,5] {
+        let reverse=lane==5
+        let dir=if reverse { -1i32} else {1}
+        let rate=lane_pace(lane)
+        let c=inner_pace(I15_JOIN_ROWS,lane,rate)
+        let first=1230000000/rate+(2830000000i64/rate.to_i64()).to_i32()
+        let end=if reverse {409209i32} else {405922}
+        let varied=0i32
+        for id in 160000i32..160064 {
+            for edge in [first,end] {
+                for dt in [-1100i32, -1,0,1,1100] {assert i15_progress(edge+dt,id,rate)==edge+dt}
+            }
+            let moving=false
+            let age=first
+            while age<end {
+                let p=i15_progress(age,id,rate)
+                let q=i15_progress(age+17,id,rate)
+                assert q-p>=16 && q-p<=19 && std.i32.abs(p-age)<450
+                if p!=age {moving=true}
+                age+=500
+            }
+            if moving {varied+=1}
+        }
+        assert varied>48
+        for t in [130000i32,170000,300000,first+7000,end-2000] {
+            let lead=FreewayAhead{}
+            let seek=FreewayAhead{}
+            let prior=0.0f64
+            for j in 0i32..24 {
+                let delta=(j-12)*2450
+                let car=CarTrip{id:160000+j,start:1798592794777+delta.to_i64()}
+                let age=t-dir*delta
+                let a=freeway_south_follow(mut lead,car,age,rate,reverse)
+                if delta.to_i64()>= -I15_LEAD_MS {
+                    let b=freeway_south_follow(mut seek,car,age,rate,reverse)
+                    if delta>=0 {assert a==b}
+                }
+                let pos=inner_distance(c,a)
+                if j>0 {assert (prior-pos)*dir.to_f64()>14.0}
+                prior=pos
+            }
+        }
+    }
+}
+
+test "Inner pace keeps one admitted county vehicle across both extended ends and its visit" {
+    let hours=[DispatchHour{};41]
+    let out=driver_trip(359735824,4,FirstLight{},FirstLight{},-1,mut hours)
+    let back=driver_trip(359736904,5,FirstLight{},FirstLight{},-1,mut hours)
+    assert out.id==160784 && !out.home && out.start==1798592794777
+    assert back.id==out.id && back.home && back.start==1798598123380
+    let leave=out.start+520260
+    let enter=back.start-408164
+    let away=county_drive(out.id,leave)
+    assert away.phase==.Away && away.begin==leave && away.end==enter
+    assert county_drive(out.id,enter-1)==away
+    for t in [out.start+482071,leave-1,out.start,leave-1] {
+        let q=county_drive(out.id,t)
+        assert q.phase==.Outbound && q.lane==4 && q.stamp==out.start && q.end==leave
+    }
+    for t in [enter,back.start-385789,back.start,enter] {
+        let q=county_drive(out.id,t)
+        assert q.phase==.Returning && q.lane==5 && q.stamp==back.start && q.begin==enter
+    }
+    let work=overnight_work(1798697700000)
+    for stamp in [work.begin-36891,work.begin-36890,work.end-1,work.end] {
+        let a=county_booking(stamp-408164,5,stamp,0)
+        assert (a.phase==.Diverted)==(stamp>=work.begin-36890 && stamp<work.end)
+        assert a==county_booking(stamp,5,stamp,0)
+    }
+}
+
+test "Inner pace admits the same late booking into native and wide views after a seek" {
+    let .Some(full)=valley_link(valley_test_core(),valley_test_tail()) else {assert false;return}
+    let hours=[DispatchHour{};41]
+    for (lane,ticket,ms) in [(4i32,359735824i64,1798593304115i64),(5,359736904,1798597729425)] {
+        let trip=driver_trip(ticket,lane,FirstLight{},FirstLight{},-1,mut hours)
+        assert trip.id==160784 && service_departure(trip)==0
+        let side=(lane%2).to_u64()
+        let line=full[side*I15_JOIN_ROWS..(side+1)*I15_JOIN_ROWS]
+        let pace=lane_pace(lane)
+        let c=inner_pace(line.len(),lane,pace)
+        let age=std.i64.abs(ms-trip.start-i15_contact(lane).0).to_i32()
+        assert age==395000
+        let tick=i15_progress(age,trip.id,pace)
+        let p=i15_pose(line,lane,inner_distance(c,tick))
+        let x=std.f64.round(p.x).to_i32()
+        let y=std.f64.round(p.y).to_i32()
+        let power=i15_cover_power(line,Pan{},x,y)
+        assert power==256 && y>3000 && y<3199
+        let pan=valley_pan(2*x-1280,2*y-832)
+        let bounds=i15_window(line,lane,pan)
+        assert bounds.0<=age.to_i64() && bounds.1>=age.to_i64()
+        let out=Vec.filled(1280*832,0u32)
+        let marks=[0u64;832]
+        southern_flow(mut out,full,pan,ms,256,MotionJoin{},mut marks)
+        let row=y-pan.y/2
+        let col=x-pan.x/2
+        assert out[(row*1280+col).to_u64()]!=0
+        assert (marks[row.to_u64()]&(1u64<<(col.to_u64()/20)))!=0
+
+        // Select the exact rounded centre. A stale time-to-row inverse
+        // misses this ticket by tens of seconds even with the view pad.
+        let box=MapBox{left:x,right:x,top:y,bottom:y}
+        let car=SouthCar{ticket:trip.id.to_i64(),paint:trip.paint,body:.Through}
+        for n in [129i32,224,512,129] {
+            let v=w15_view(x-120,y-80,n,ms)
+            let expect=Vec.with_capacity<WideTap>(128)
+            let seen=Vec.with_capacity<WideTap>(128)
+            wide_i15_mark(mut expect,v,p,car,power)
+            wide_i15_flow(mut seen,v,full,box)
+            assert expect.len()>0 && seen.len()==expect.len()
+            for k in 0u64..seen.len() {
+                assert seen[k].at==expect[k].at && seen[k].add==expect[k].add && seen[k].keep==expect[k].keep
+            }
+        }
+    }
+}

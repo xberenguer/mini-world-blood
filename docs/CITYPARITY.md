@@ -410,3 +410,11 @@ The [Vegas casino shift and parking pass](RESORTPARKING.md) uses local headcount
 | [Vehicle keys](CUSTODY.md) | Synthetic Clark household, registered equipment, grants and per-driver distances. Verify outward, parked, return and handback, including reverse seek. | Shared transactions have city keys. A local registry, vehicle authority, transport calendar and measured paths are still needed. |
 | [Aft loader](GATE-TURNS.md) | D17 approach, work, withdrawal, E2 dark view | Gate 85 and 69B. Check parked and skipped visits, apron shadows and clearance from other traffic. Repeat the geometry checks per airport. |
 | [Clear-road speed](DRIVERHABITS.md) | Desert Inn retimed inside the existing linked crossing clock | Independently measure ground velocities through bends and retain established release times. No Vegas knot table applies. |
+
+### Traffic after existing allocations
+
+| Check | Las Vegas | Los Angeles and future cities |
+| --- | --- | --- |
+| [Supplemental journeys](VALLEY-DEMAND.md) | Count departures by path and verify downstream poses. Keep access holds and full overlap exclusions separate. | Check local schedules, through allocations and turning movements against local counts before applying any reductions. No Vegas rates transfer. |
+| [Urgent trips](SERVICE-COUNTS.md) | Measure active journeys separately from visible light intervals. Test local origin blocks and an independent set of dates. | Obtain local response histories and eligible vehicles. No Vegas substitution. |
+| [I-15 inner lanes](INNERPACE.md) | Verify two-way joins, county bookings, all four counters and visible motion. | Require local speed evidence and preserve boundary transfers. |
