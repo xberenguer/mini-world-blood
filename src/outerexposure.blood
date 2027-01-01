@@ -1,0 +1,108 @@
+namespace projector
+
+// BSN1 outside the SUN1 sheets. Keep a sparse list of affected
+// 2 x 2 display groups, clearing exactly those after each exposure.
+struct OuterExposure {
+    area:Vec<u32>=Vec.filled(0,0u32)
+    used:Vec<u32>=Vec.filled(0,0u32)
+}
+
+// A half-sample covers 256 ticks on each axis, no more than two
+// groups at these scales. Split its energy at both group boundaries.
+// The 4 receiver samples can include roof edges. Only the exposed
+// fraction of the source contributes to the reduced ground sample.
+priv fn outer_spread(mut work:OuterExposure,u:i32,v:i32,step:i32,first:i32,weight:u32) {
+    if u<= -256 || v+256<=first*step || u>=640*step || v>=416*step || weight==0 {return}
+    let x=std.num.max(0,u/step)
+    let y=std.num.max(first,v/step)
+    for j in y..std.num.min(416,(v+255)/step+1) {
+        let h=std.num.min(v+256,(j+1)*step)-std.num.max(v,j*step)
+        for i in x..std.num.min(640,(u+255)/step+1) {
+            let w=std.num.min(u+256,(i+1)*step)-std.num.max(u,i*step)
+            let k=(640*j+i).to_u64()
+            if work.area[k]==0 {work.used.push(k.to_u32())}
+            work.area[k]+=(w*h).to_u32()*weight
+        }
+    }
+}
+
+priv fn outer_apply(mut dst:[u32],mut work:OuterExposure,step:i32,strength:i32) {
+    // sum <= 1024^2 * 255. Widen before scaling by direct light.
+    let full=(step*step*255).to_u64()
+    for i in 0u64..work.used.len() {
+        let k=work.used[i].to_u64()
+        let power=((work.area[k].to_u64()*strength.to_u64()+full/2)/full).to_i32()
+        work.area[k]=0
+        if power==0 {continue}
+        let at=(k/640)*2560+(k%640)*2
+        let tone=(dst[at]&0xff000000)|solar_tone(dst[at],power)
+        dst[at]=tone
+        dst[at+1]=tone
+        dst[at+1280]=tone
+        dst[at+1281]=tone
+    }
+    work.used.truncate(0)
+}
+
+// Same 8 x 8 group addresses and kind-3 roof exclusion as basin_section.
+// A pair never straddles a group. The BSN1 loader validates all offsets.
+priv fn outer_open(data:[u8],at:u64,start:u64,x:i32,y:i32)->u32 {
+    if at==0 {return 4}
+    let g=basin_pair(data,at+8+2*((y/8)*32+x/8).to_u64())
+    if g==0 {return 4}
+    let p=start+(g-1)*192+3*((y%8)*8+x%8).to_u64()+2
+    if p+27>=data.len() {return 0}
+    let count=0u32
+    for off in [0u64,3,24,27] {if data[p+off]>>4!=3 {count+=1}}
+    count
+}
+
+priv fn outer_receiver(data:[u8],ix:i32,iy:i32,l:BasinLight)->bool {
+    // BSN1's largest ordinary height is 19. At the solar floor a
+    // ray travels at most 97 half-samples, so one neighbour suffices.
+    let dx=if l.shift.x>0.0 { -1i32} else {1}
+    let dy=if l.shift.y>0.0 { -1i32} else {1}
+    for j in 0i32..2 {for i in 0i32..2 {
+        let k=basin_tile(data,ix+dx*i,iy+dy*j)
+        if k!=0 && basin_pair(data,k)>=10 {return true}
+    }}
+    false
+}
+
+priv fn outer_sun(mut dst:[u32],mut work:OuterExposure,data:[u8],survey:[u8],
+        x:i32,y:i32,n:i32,first:i32,epoch:i64,strength:i32,level:i32) {
+    if n<=128 || n>=512 || level<=0 || strength<=0 || epoch<0 || dst.len()<1280*832 || !basin_header(data) {return}
+    let step=2*n
+    let power=(strength*(256-wide_fraction(n,320,512).to_i32())+128)/256
+    if power==0 {return}
+    let start=std.num.max(0,first/2)
+    let l=BasinLight{level:level,strength:strength,shift:solar_shift(vegas_date(epoch*10000+5000),1.0)}
+    let sunset=sunset_station_registered(data)
+    for iy in std.num.max(0,(y+start*step)/32768)..std.num.min(84,(y+416*step+32767)/32768) {
+        for ix in std.num.max(0,x/32768)..std.num.min(128,(x+640*step+32767)/32768) {
+            let left=VALLEY_TILE_LEFT+256*ix
+            let top=VALLEY_TILE_TOP+256*iy
+            if !rim_open(left,top) && !rim_open(left+255,top+255) {continue}
+            let station=sunset && sunset_station_near(ix,iy)
+            if !station && !outer_receiver(data,ix,iy,l) {continue}
+            let shade=[0u8;16384]
+            basin_shadow_range(mut shade,data,ix,iy,l,survey,10)
+            if station {sunset_station_sweep(mut shade,ix,iy,l)}
+            let at=basin_tile(data,ix,iy)
+            let base=at+BASIN_BLOCK+(if at!=0 && basin_pair(data,at)>0 {16384u64} else {0})
+            for j in 0i32..128 {
+                let v=iy*32768+j*256-y
+                if v+256<=start*step || v>=416*step {continue}
+                for i in 0i32..128 {
+                    let a=shade[(j*128+i).to_u64()].to_u32()
+                    if a==0 || !rim_open(left+2*i,top+2*j) {continue}
+                    let count=outer_open(data,at,base,2*i,2*j)
+                    if count==0 {continue}
+                    if work.area.len()==0 {work.area=Vec.filled(640*416,0u32)}
+                    outer_spread(mut work,ix*32768+i*256-x,v,step,start,(a*count+2)/4)
+                }
+            }
+        }
+    }
+    outer_apply(mut dst,mut work,step,power)
+}
