@@ -1,0 +1,114 @@
+namespace projector
+
+// Offline inspection uses exactly the same admission, weather and minute
+// clock as --water-views. Keep the two namespaces for county IDs separate.
+// A site can be registered without a usable observation at the chosen time.
+fn water_group(b:[u8],a:u64)->str {
+    if wetland_mask(b,a) {return "wash"}
+    let kind=flow_word(b,a+24)
+    if kind==0 {"channel"} else if kind==3 {"lake"} else {"basin"}
+}
+
+priv fn water_label(source:u32)->str {
+    if source==1 {"stage"} else if source==2 {"regional_estimate"}
+    else if source==3 {"rain_estimate"} else if source==4 {"discharge"} else {"unobserved"}
+}
+
+fn water_proof(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    if args.len()<4 || args.len()>1444 ||
+       (args[1]!="basin" && args[1]!="channel" && args[1]!="wash" && args[1]!="lake") {
+        std.sys.Stdio.eprintln("Use --water-at basin|channel|wash|lake SURFACE_ID UTC_MS ...")
+        return 1
+    }
+    let .Some(id)=view_integer(args[2],1,2147483647) else {return 1}
+    for i in 3u64..args.len() {
+        if view_integer(args[i],DIAL_FIRST,DIAL_LAST) is .None {return 1}
+    }
+    let d=Drainage{}
+    drainage_install(mut d)
+    let selected=Vec.with_capacity<u64>(4)
+    for j in 0u64..d.state.len() {
+        let a=DRAINAGE_FIRST+32*j
+        if flow_word(d.marks,a+28)==id.to_u64() && water_group(d.marks,a)==args[1] {selected.push(j)}
+    }
+    if selected.len()==0 {
+        std.sys.Stdio.eprintln("No matching surface in this survey")
+        return 2
+    }
+    let archive=vegas_archive(true)
+    defer archive_release(move archive)
+    std.sys.Stdio.eprintln("utc_ms,group,id,zone,site,source,source_ms,display_mm,flow_lps,pace_mm_s")
+    for i in 3u64..args.len() {
+        let .Some(ms)=view_integer(args[i],DIAL_FIRST,DIAL_LAST) else {return 1}
+        drainage_time(mut d,archive.book,archive.scans.view_of(),archive.book,Conditions{},ms,ms,true,false)
+        for j in selected {
+            let a=DRAINAGE_FIRST+32*j
+            let site=flow_word(d.marks,a+16)
+            let v=d.state[j]
+            let label=water_label(v.source)
+            let kind=args[1]
+            let level=if v.source==0 || kind=="wash" || kind=="lake" {"NA"} else {"${v.fill}"}
+            let flow=if v.source!=4 || v.discharge<0 {"NA"} else {"${v.discharge}"}
+            let stamp=if v.source==0 {"NA"} else {"${v.at}"}
+            let pace=if v.speed<=0 {"NA"} else {"${v.speed}"}
+            std.sys.Stdio.eprintln("${ms},${kind},${id},${j},${site},${label},${stamp},${level},${flow},${pace}")
+        }
+    }
+    0
+}
+
+// The only network path in this file is an explicit, one-shot option.
+// It exercises the same request, cancellation and freshness checks as a
+// settled native view. Do not log response bodies or persist any result.
+fn water_live_proof(args:[str])->u8 needs {std.sys.Process,std.sys.Clock,std.sys.Fs,std.sys.Stdio} {
+    if args.len()!=2 {return 1}
+    let .Some(raw)=view_integer(args[1],1,99999) else {return 1}
+    let site=raw.to_u64()
+    let sites=StageFeedSites{}
+    stagefeed_add(mut sites,site)
+    if sites.count==0 {return 1}
+    let d=Drainage{}
+    drainage_install(mut d)
+    let a=0u64
+    for j in 0u64..d.state.len() {
+        let p=DRAINAGE_FIRST+32*j
+        if stagefeed_zone(d.marks,p)==site {a=p;break}
+    }
+    if a==0 {return 2}
+    let id=flow_word(d.marks,a+28)
+    let f=StageFeed{}
+    let start=std.sys.Clock.wall().ns/1000000
+    stagefeed_tick(mut f,sites,start,start,CityDial{},true)
+    let q=stagefeed_next(mut f,1,start)
+    if q.site!=site {return 3}
+    let serial=std.sync.Atomic.new(q.serial)
+    let reply=stagefeed_read(q,serial)
+    let _=std.sync.Atomic.into_inner(move serial)
+    let now=std.sys.Clock.wall().ns/1000000
+    stagefeed_tick(mut f,sites,now,now,CityDial{},true)
+    stagefeed_accept(mut f,reply,now)
+    let level=stagefeed_level(f,site,now)
+    let v=stagefeed_pool(f,d.marks,a,now,PoolState{})
+    if level.at==0 || v.at!=level.at || v.source!=1 {
+        std.sys.Stdio.eprintln("District gauge ${site} · no fresh validated report · no live level applied")
+        return 4
+    }
+    let age=(now-level.at)/1000
+    std.sys.Stdio.eprintln("District gauge ${site} · surface ${id} · provisional stage ${level.hundredths} hundredths of a foot · UTC ms ${level.at} · age ${age} s · display ${v.fill} mm")
+    0
+}
+
+test "Stage and channel inspection separate colliding identifiers and unknown levels" {
+    let b=[0u8;32]
+    assert water_group(b,0)=="channel"
+    std.bytes.store_u32_le_slice(mut b,24,1)
+    assert water_group(b,0)=="basin"
+    std.bytes.store_u32_le_slice(mut b,24,2)
+    assert water_group(b,0)=="basin"
+    std.bytes.store_u32_le_slice(mut b,24,3)
+    assert water_group(b,0)=="lake"
+    std.bytes.store_u32_le_slice(mut b,24,0)
+    std.bytes.store_u32_le_slice(mut b,28,WASH_START.to_u32())
+    assert water_group(b,0)=="wash"
+    assert water_label(0)=="unobserved" && water_label(4)=="discharge"
+}

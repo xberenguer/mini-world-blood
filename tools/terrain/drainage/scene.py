@@ -31,6 +31,8 @@ from ..premises.layers import (
 )
 from ..south_district.grid import utm
 from . import conveyance as flow
+from . import flamingo, streamwindows
+from . import wetlands as wet
 from .discharge import Discharge
 from .recorders import tipping
 from .surfaces import INLAND, Cover
@@ -329,22 +331,13 @@ class Map:
                 cuts.append(line.buffer(min(16, max(3, w / 2))))
             elif accepted.get(oid) == "open" and t in OPEN and 0.6 < w < 600:
                 items.append((d, line, w))
-        # Surveyed exposed core at the upstream garage-side opening.
-        # Box 1357 beneath Winnick itself has no painted cells.
-        portal = sh.Polygon(
-            [(664835, 3998635), (664845, 3998646), (664859, 3998632), (664848, 3998622)]
-        )
-        inlet = sh.LineString([(664840, 3998640), (664853.5, 3998627)])
-        for d, g in features(self.w, "Channels"):
-            if d["OBJECTID"] == 1357:
-                items.append(
-                    ({**d, "W_FT": 14.4 / 0.3048, "portal": True}, inlet, 14.4)
-                )
-                self.routes[1357] = (inlet.coords[0], inlet.coords[0], 0, 0, 0)
-                break
+        # Only the documented exposed beds change. Covered paths remain
+        # in the network. Their surfaces and crossing decks stay dry.
+        items, flamingo_beds = flamingo.register(self.w, accepted, items)
         tree = sh.STRtree(cuts)
         for d, multi, width in items:
             oid = int(d["OBJECTID"])
+            patch = flamingo_beds.get(oid)
             manual = d.get("portal", False)
             for line in sh.get_parts(multi):
                 if not line.length:
@@ -361,8 +354,8 @@ class Map:
                 reach = width / 2
                 # The surveyed wall is an upper bound on the visible
                 # section. Preserve a downstream portal clearance.
-                if manual:
-                    g = portal
+                if patch is not None:
+                    g = patch.shape
                 else:
                     g = sh.intersection(
                         line.buffer(min(64, reach), cap_style="flat"), INLAND
@@ -374,7 +367,9 @@ class Map:
                 pg = project(g)
                 if pg.area > 250000:
                     continue
-                x, y, a = cells(pg)
+                x, y, a = (
+                    cells(pg) if patch is None else patch.receivers(pg, self.cover)
+                )
                 if not len(x):
                     continue
                 e, n = utm(x, y)
@@ -385,14 +380,19 @@ class Map:
                     # independent survey. Road and roof masks remain binding.
                     good &= ~self.cover.protected(g, e, n, True)
                 taps = sh.points(e, n)
-                along = sh.line_locate_point(line, taps)
-                cross = sh.distance(taps, line)
-                ratio = np.clip(cross / max(0.3, reach), 0, 1)
+                if patch is None:
+                    along = sh.line_locate_point(line, taps)
+                    cross = sh.distance(taps, line)
+                else:
+                    along, cross, reach = patch.profile(taps)
+                ratio = np.clip(cross / np.maximum(0.3, reach), 0, 1)
                 material = 6 if d["FACTYPE"] == 3 or manual else 3
-                # A channel with vertical walls carries a thin film across
-                # the floor. Sloping sections have a narrower initial line.
-                foot = max(0.16 * reach, reach - side * 0.001 * cap)
-                bank = cap * np.clip((cross - foot) / max(0.25, reach - foot), 0, 1)
+                # Sloping banks confine the initial runoff to the centre.
+                # At the Cambridge flare the radius changes along the axis.
+                foot = np.maximum(0.16 * reach, reach - side * 0.001 * cap)
+                bank = cap * np.clip(
+                    (cross - foot) / np.maximum(0.25, reach - foot), 0, 1
+                )
                 bed = 10 + ratio**2 * (32 if material == 6 else 115)
                 floor = bed + bank
                 if material != 6 and not side:
@@ -403,7 +403,7 @@ class Map:
                     y,
                     i,
                     floor,
-                    material,
+                    9 if d.get("cambridge") else material,
                     np.where(good, a * (52 if material == 6 else 42), 0),
                     along,
                 )
@@ -540,13 +540,29 @@ def run(
     lake=None,
     usgs=None,
     relief=None,
+    wetlands=None,
+    stream_windows=None,
+    published_through=None,
 ):
+    if (stream_windows is None) != (published_through is None) or (
+        stream_windows is not None and (usgs is None or quick)
+    ):
+        raise ValueError("stream windows require a dated, full USGS build")
     scene = Map(source, folder, cover, observed, usgs, relief)
+    if stream_windows is not None:
+        streamwindows.attach(
+            scene.rivers,
+            usgs,
+            stream_windows,
+            as_of_ms=streamwindows.stamp(published_through),
+        )
     if not quick:
         scene.reaches()
     scene.basins(quick)
     if lake:
         scene.reservoir(lake)
+    if wetlands is not None and not quick:
+        print("Wetlands taps", wet.add(scene, wetlands, screen), flush=True)
     scene.write(output)
     with audit.with_name("reaches.csv").open("w") as f:
         w = csv.writer(f)
@@ -587,7 +603,11 @@ if __name__ == "__main__":
     for k in ("source", "folder", "output", "audit"):
         p.add_argument(k, type=Path)
     p.add_argument("--quick", action="store_true")
-    for arg in ("cover", "observed", "lake", "usgs", "relief"):
+    for arg in ("cover", "observed", "lake", "usgs", "relief", "wetlands"):
         p.add_argument("--" + arg, type=Path)
+    p.add_argument("--stream-windows", type=Path)
+    p.add_argument(
+        "--published-through", help="USGS edition cutoff in ISO 8601 with offset"
+    )
     a = p.parse_args()
     run(**vars(a))

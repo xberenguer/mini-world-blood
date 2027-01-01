@@ -193,7 +193,7 @@ def pack(gauges, routes, d, e, n, oid, kind):
     side = round(banks(d) * 100)
     rough = ROUGH.get(d["FACTYPE"], 30)
     # Only estimate flow velocity with a resolved geometry and grade.
-    flags = 1 if oid in routes else 0
+    flags = 1 if oid in routes or d.get("cambridge") else 0
     if oid in WINNICK:
         flags |= 2
     if width and area and slope and depth(d):

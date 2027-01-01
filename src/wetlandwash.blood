@@ -1,0 +1,104 @@
+namespace projector
+
+// These IDs name registered pieces of standing water, separate from both
+// the flood district's channels and the lake inlet overflow. The first
+// two have no discharge instrument. See docs/DRAINAGE.md.
+const WASH_START:u64=0x57000000
+const WASH_SITES:[u64;7]=[0,0,9419698,9419700,9419747,9419749,9419753]
+// Mean flow velocity in the December 2026 field measurements, mm/s.
+// A fixed local visual reference. The continuous record measures volume
+// per unit time, with neither surface velocity nor changing cross section.
+const WASH_PACE:[i32;7]=[0,0,162,311,396,94,125]
+
+@inline
+fn wetland_mask(b:[u8],a:u64)->bool {
+    let id=flow_word(b,a+28)
+    id>=WASH_START && id<WASH_START+WASH_SITES.len() &&
+        flow_word(b,a+24)==0 && basin_pair(b,a+22)==0
+}
+
+fn wetland_valid(b:[u8],a:u64)->bool {
+    let id=flow_word(b,a+28)
+    if id<WASH_START || id>=WASH_START+WASH_SITES.len() {return true}
+    if !wetland_mask(b,a) {return false}
+    let site=flow_word(b,a+16)
+    if flow_word(b,a+12)==0 {return site==0 && basin_pair(b,a+20)==0}
+    site!=0 && site==WASH_SITES[id-WASH_START]
+}
+
+fn wetland_observation(b:[u8],a:u64,t:i64,litres:i32)->PoolState {
+    if !wetland_mask(b,a) || !wetland_valid(b,a) || litres<0 {return PoolState{}}
+    let pace=WASH_PACE[flow_word(b,a+28)-WASH_START]
+    if pace==0 {return PoolState{}}
+    PoolState{source:4,at:t,wet:if litres>0 {256} else {0},discharge:litres,
+        speed:if litres>0 {pace} else {0}}
+}
+
+// Keep the slowest pool moving. Quantizing to whole crests per minute
+// would freeze two sites. The 16,000 s clock wrap is an integral number
+// of repeats at every integer mm/s. along is in quarter metres.
+@inline
+fn wetland_crest(along:i32,speed:i32,clock:i64)->i32 {
+    if speed<=0 {return 0}
+    let d=(clock%16000000)*speed.to_i64()/1000
+    let phase=((along.to_i64()*250-d)%16000+16000)%16000
+    let delta=std.num.min(phase,16000-phase).to_i32()
+    std.num.max(0,12-delta/318)
+}
+
+// On the surveyed open patches use a muted reflection with a fine
+// stationary grain. A reading never expands the surveyed shoreline.
+fn wetland_tone(base:u32,v:PoolState,x:i32,y:i32,light:u32,clock:i64,along:i32)->u32 {
+    let seed=grain(x,y)
+    let local=grain(x/6,y/5)%9-4
+    let ripple=(x+3*y+(clock/500).to_i32()+seed%7)&31
+    let wind=if ripple<=4 {4} else if ripple>=20 && ripple<27 { -3} else {0}
+    let crest=if v.source==4 && v.discharge>0 {wetland_crest(along,v.speed,clock)} else {0}
+    let shade=local+seed%9-4+wind+crest
+    let face=tint(0x224644,shade)
+    let shadow=tint(night_exposure(0x1c3536),shade/5)
+    twilight(twilight(face,shadow,light),base,218)
+}
+
+test "Wash standing water admits local discharge and expires without inferring flood depth" {
+    let a=64u64
+    let b=Vec.filled(164,0u8)
+    std.bytes.store_u32_le_slice(mut b,28,96)
+    std.bytes.store_u32_le_slice(mut b,48,112)
+    std.bytes.store_u32_le_slice(mut b,a+12,2)
+    std.bytes.store_u32_le_slice(mut b,a+20,300)
+    std.bytes.store_u32_le_slice(mut b,96,1000)
+    std.bytes.store_u32_le_slice(mut b,100,0)
+    std.bytes.store_u32_le_slice(mut b,104,2000)
+    std.bytes.store_u32_le_slice(mut b,108,7680)
+    for j in 0u64..WASH_SITES.len() {
+        std.bytes.store_u32_le_slice(mut b,a+28,(WASH_START+j).to_u32())
+        std.bytes.store_u32_le_slice(mut b,a+16,WASH_SITES[j].to_u32())
+        assert wetland_mask(b,a)
+        assert wetland_valid(b,a)==(j>=2)
+        if j<2 {continue}
+        assert channel_record(b,a,0,999999,0).source==0
+        let zero=channel_record(b,a,0,1000000,0)
+        assert zero.source==4 && zero.speed==0 && zero.fill==0 && zero.discharge==0
+        assert channel_record(b,a,0,1300000,0).source==0
+        let running=channel_record(b,a,0,2299999,0)
+        assert running.at==2000000 && running.source==4 && running.fill==0
+        assert running.speed==WASH_PACE[j] && running.discharge==7680
+        assert channel_record(b,a,0,2300000,0).source==0
+        assert pool_stage(b,a,2299999).source==0
+        std.bytes.store_u32_le_slice(mut b,a+16,9419756)
+        assert !wetland_valid(b,a) && channel_record(b,a,0,2000000,0).source==0
+    }
+}
+
+test "Slow Wash crests move downstream without freezing or jumping at the loop" {
+    for speed in WASH_PACE {
+        if speed==0 {assert wetland_crest(0,speed,0)==0;continue}
+        let later=3000000i64/speed.to_i64()
+        assert wetland_crest(0,speed,0)==12
+        assert wetland_crest(12,speed,later)==12
+        assert wetland_crest(0,speed,later)<5
+        assert wetland_crest(12,speed,15999999)==wetland_crest(12,speed,16000000)
+        assert wetland_crest(481,speed,16012500)==wetland_crest(481,speed,12500)
+    }
+}

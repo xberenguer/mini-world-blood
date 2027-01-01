@@ -10,12 +10,12 @@ struct Drainage {
     gauge:StageFeed=StageFeed{},seen:u64=0
     sx:i32=0,sy:i32=0,lens:i32=0,sites:StageFeedSites=StageFeedSites{}
     state:Vec<PoolState>=Vec.filled(0,PoolState{})
-    selected:i64= -1,revision:i64=0,active:bool=false,online:bool=false
+    selected:i64= -1,until_ms:i64=0,revision:i64=0,active:bool=false,online:bool=false
 }
 
 @derive(Copy)
 struct PoolState {
-    fill:i32=0,wet:i32=0,source:u32=0,at:i64=0,speed:i32=0
+    fill:i32=0,wet:i32=0,source:u32=0,at:i64=0,speed:i32=0,discharge:i32= -1
 }
 
 @inline
@@ -44,6 +44,7 @@ fn drainage_valid(b:[u8])->bool {
         if flow_word(b,a+8)!=cursor || cursor+k>readings || basin_pair(b,a+22)>30000 ||
            flow_word(b,a+24)>3 || flow_word(b,a)<320000 || flow_word(b,a)>720000 ||
            flow_word(b,a+4)<3712000 || flow_word(b,a+4)>4040000 {return false}
+        if !wetland_valid(b,a) {return false}
         let river=flow_word(b,a+24)==0 && k>0
         if river && (flow_word(b,48)==0 || flow_word(b,a+16)==0 ||
                 (basin_pair(b,a+20)!=300 && basin_pair(b,a+20)!=900)) {return false}
@@ -124,20 +125,39 @@ fn drain_response(s:PoolState,r:RunoffRain,kind:u64,cap:i32)->PoolState {
     PoolState{fill:max_fill*q*q/65536,wet:q,source:2,at:r.at}
 }
 
+// A small number of USGS reports and their expiries fall between minute
+// boundaries. Shorten the cache to the next change, including across gaps.
+// The live gauge worker separately invalidates the cache on its revision.
+priv fn drainage_boundary(b:[u8],a:u64,now:i64,limit:i64)->i64 {
+    let size=flow_word(b,a+12)
+    if size==0 {return limit}
+    let start=flow_word(b,28)+8*flow_word(b,a+8)
+    let last=runoff_rain_upper(b,start,size,8,now)
+    let next=if last<size {std.num.min(limit,runoff_rain_stamp(b,start+8*last))} else {limit}
+    if last==0 {return next}
+    let p=start+8*(last-1)
+    let seconds=basin_pair(b,if flow_word(b,a+24)==0 {a+20} else {p+6}).to_i64()
+    let expiry=runoff_rain_stamp(b,p)+(if seconds>0 {seconds*1000} else {3600000i64})
+    if expiry>now {std.num.min(next,expiry)} else {next}
+}
+
 priv fn drainage_step(mut states:[PoolState],gauge:StageFeed,b:[u8],input:RunoffRainField,
-                      packet:[u8],history:[u8],now:i64) {
+                      packet:[u8],history:[u8],now:i64)->i64 {
+    let next=(now/60000+1)*60000
     for i in 0u64..states.len() {
         let a=DRAINAGE_FIRST+32*i
         let kind=flow_word(b,a+24)
         let cap=basin_pair(b,a+22).to_i32()
+        next=drainage_boundary(b,a,now,next)
         let s=if kind==0 {channel_record(b,a,i,now,cap)}
             else {stagefeed_pool(gauge,b,a,now,pool_stage(b,a,now))}
-        if s.source!=0 {states[i]=s;continue}
+        if s.source!=0 || wetland_mask(b,a) {states[i]=s;continue}
         let e=flow_word(b,a).to_f64()
         let n=flow_word(b,a+4).to_f64()
         let r=runoff_rain_at(input,packet,history,e,n)
         states[i]=routed_stage(b,i,r,kind,cap,now)
     }
+    next
 }
 
 fn drainage_time(mut d:Drainage,book:RegionBook,packet:[u8],recent:RegionBook,
@@ -151,11 +171,11 @@ fn drainage_time(mut d:Drainage,book:RegionBook,packet:[u8],recent:RegionBook,
     let fresh=runoff_rain_refresh(mut d.recent,d.rain,packet,wall,enabled,live)
     let stamp=if packet.len()==REGION_SCAN_BYTES {runoff_rain_stamp(packet,64)} else {0i64}
     if d.active && !fresh && d.online==live && stamp==d.revision && now>=d.selected &&
-            now/60000==d.selected/60000 {return}
+            now<d.until_ms {return}
     let history=if d.recent.history.len()!=0 {d.recent.history[..]} else {d.rain[..]}
     let field=runoff_rain_field(book,packet,history,klas,now,wall,live)
     if live {runoff_rain_observations(mut field,book,recent)}
-    drainage_step(mut d.state,d.gauge,d.marks,field,packet,history,now)
+    d.until_ms=drainage_step(mut d.state,d.gauge,d.marks,field,packet,history,now)
     d.active=true
     d.online=live
     d.revision=stamp
@@ -185,4 +205,22 @@ fn drainage_camera(mut d:Drainage,pan:Pan,n:i32,target:i32,wall:i64,ms:i64,dial:
         d.lens=n
     }
     stagefeed_tick(mut d.gauge,if settled {d.sites} else {StageFeedSites{}},wall,ms,dial,accept)
+}
+
+test "Clock refreshes at an off-minute report and exactly at its expiry" {
+    let b=Vec.filled(112,0u8)
+    let a=64u64
+    std.bytes.store_u32_le_slice(mut b,28,96)
+    std.bytes.store_u32_le_slice(mut b,a+12,2)
+    std.bytes.store_u32_le_slice(mut b,a+20,300)
+    std.bytes.store_u32_le_slice(mut b,96,1000)
+    std.bytes.store_u32_le_slice(mut b,104,2000)
+    assert drainage_boundary(b,a,999999,1020000)==1000000
+    assert drainage_boundary(b,a,1000000,1020000)==1020000
+    assert drainage_boundary(b,a,1299999,1320000)==1300000
+    assert drainage_boundary(b,a,1300000,1320000)==1320000
+    assert drainage_boundary(b,a,1999999,2040000)==2000000
+    std.bytes.store_u32_le_slice(mut b,a+24,1)
+    std.bytes.store_u32_le_slice(mut b,100,60*65536)
+    assert drainage_boundary(b,a,1059999,1080000)==1060000
 }
