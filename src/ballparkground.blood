@@ -24,45 +24,148 @@ priv fn yard_tone(day:u32,night:u32,bias:i32)->SiteTone {
     SiteTone{day:tint(day,bias),night:yard_ambient(tint(night,bias/3))}
 }
 
+// Approximate centres of the wide sweeps in the overhead reference.
+// Coordinates are east and north metres from yard_origin. The southern
+// return is interrupted by the modeled steel stacks. The separate,
+// narrower delivery path below follows the simulated truck instead.
+const YARD_SWEEP:[i32;48]=[
+    -82,97, -110,81, -138,56, -158,20, -171,-16, -175,-43,
+    -171,-82, -164,-111, -149,-136, -120,-154, -96,-162, -58,-166,
+    -17,-166, 27,-164, 52,-160, 79,-151, 105,-126, 114,-95,
+    115,-60, 121,-21, 116,32, 104,61, 91,79, 65,98]
+const YARD_SPLAY:[i32;12]=[
+    -203,-11, -188,8, -160,23, -128,44, -116,63, -110,81]
+const YARD_TURN:[i32;12]=[
+    -170,-32, -146,-45, -123,-52, -109,-49, -104,-36, -113,-9]
+
+// Distance in metres, saturated beyond the widest shoulder. Project
+// onto finite segments so both ends and joins keep a rounded edge.
+priv fn yard_distance(e:f64,n:f64,line:[i32])->f64 {
+    let best=400.0
+    for i in 1u64..line.len()/2 {
+        let k=i*2
+        let x=line[k-2].to_f64()
+        let y=line[k-1].to_f64()
+        let dx=line[k].to_f64()-x
+        let dy=line[k+1].to_f64()-y
+        let u=e-x
+        let v=n-y
+        if std.f64.abs(u)>20.0+std.f64.abs(dx) || std.f64.abs(v)>20.0+std.f64.abs(dy) {continue}
+        let t=std.f64.min(1.0,std.f64.max(0.0,(u*dx+v*dy)/(dx*dx+dy*dy)))
+        let a=u-t*dx
+        let b=v-t*dy
+        best=std.f64.min(best,a*a+b*b)
+    }
+    std.f64.sqrt(best)
+}
+
+// Same two 18 m bends, tangent and gate axes as yard_lane. A slightly
+// worn secondary bed can reach both gates without drawing asphalt.
+priv fn yard_haul_distance(e:f64,n:f64)->f64 {
+    let u=std.f64.max(-160.0-e,e-73.0)
+    let v=n+142.0
+    if v<=0.0 {return std.f64.abs(u-18.0)}
+    if u<=0.0 {return std.f64.abs(v-18.0)}
+    std.f64.abs(std.f64.sqrt(u*u+v*v)-18.0)
+}
+
+// Pair of worn wheel bands on a much wider bed of compacted fines.
+// The bed sets the readable width after 2 x 2 filtering and 5 x 7 ink.
+priv fn yard_ruts(d:f64,width:f64)->f64 {
+    let bed=roof_curve((width+3.0-d)/5.5)
+    let wheel=roof_curve((3.2-std.f64.abs(d-2.8))/2.7)
+    bed*(0.76+0.24*wheel)
+}
+
+// Two rotated, metre-anchored grids give broad patches of material and
+// shorter scuffs. Interpolation keeps isolated speckle out of the glyphs.
+priv fn yard_silt(x:f64,y:f64)->f64 {
+    let i=std.f64.floor(x).to_i32()
+    let j=std.f64.floor(y).to_i32()
+    let u=roof_curve(x-i.to_f64())
+    let v=roof_curve(y-j.to_f64())
+    let a=grain(i,j).to_f64()
+    let b=grain(i+1,j).to_f64()
+    let c=grain(i,j+1).to_f64()
+    let d=grain(i+1,j+1).to_f64()
+    ((a+(b-a)*u)*(1.0-v)+(c+(d-c)*u)*v)/32767.5-1.0
+}
+
+// Diffuse material patches in the working bowl. The long axis follows
+// the diagonal of the laydown areas. Keep cast shadows dynamic.
+priv fn yard_patch(e:f64,n:f64,length:f64,width:f64)->f64 {
+    let u=(0.82*e+0.57*n)/length
+    let v=(0.82*n-0.57*e)/width
+    roof_curve(1.25-u*u-v*v)
+}
+
 priv fn yard_soil(e:f64,n:f64,r:f64,floors:i32,noise:i32)->SiteTone {
-    let x=std.f64.floor(e+240.0).to_i32()
-    let y=std.f64.floor(n+210.0).to_i32()
-    let tire=x%22<4 || (y%19<3 && x<312)
-    let bias=noise+(if tire { -6i32} else {0})
     if e< -226.0 || n>144.0 || n< -190.0 || e>130.0-n*0.025 {
         return yard_tone(0x635e56,0x373740,noise)
     }
+    let clay=yard_silt(41.0+0.028*e+0.013*n,37.0+0.029*n-0.017*e)
+    let scuff=yard_silt(52.0+0.059*e-0.042*n,63.0+0.115*n+0.078*e)
+    let bias=noise/3+(13.0*clay+10.0*scuff).to_i32()
     if r<YARD_RADIUS-4.0 {
-        let track=if r>48.0 && r<54.0 { -16i32} else {0}
         if floors==0 {
             let terrace=if r>96.0 {23i32} else if r>82.0 { -21} else {0}
             return yard_tone(0xb1825f,0x442f31,bias+terrace)
         }
-        if r>75.0 {return yard_tone(0x736761,0x292434,bias)}
-        return yard_tone(0xa88063,0x403244,bias+track)
-    }
-    if r<123.0 || (e< -168.0 && e> -189.0) || (n< -115.0 && n> -133.0) ||
-            (e>81.0 && e<100.0 && n< -126.0) {
-        let stripe=if r>114.0 && r<118.0 {10i32} else {0}
-        return yard_tone(0x87796c,0x373640,bias+stripe)
-    }
-    // Temporary offices, laydown strips, containers and stacked steel.
-    if e< -194.0 && n> -143.0 && n<108.0 && y%43<34 {
-        if x%17<13 {
-            let roof=if x%17<3 {0x918073u32} else {0xded6c7}
-            return yard_tone(roof,0x756761,bias)
+        if r>75.0 {return yard_tone(0x736761,0x292434,noise)}
+        let patch=0.0
+        if floors>=4 {
+            patch=std.f64.max(yard_patch(e+4.0,n-40.0,33.0,16.0),
+                yard_patch(e-17.0,n-13.0,26.0,12.0))
+            patch=std.f64.max(patch,yard_patch(e+9.0,n+34.0,20.0,14.0))
         }
-        return yard_tone(0x5b504d,0x2b2835,bias)
+        let mix=(patch*(196.0+48.0*scuff)).to_u32()
+        return yard_tone(twilight(0x827c76,0xaf9b85,mix),twilight(0x34313a,0x483b40,mix),bias)
     }
-    if n< -141.0 && n> -183.0 && x%55<42 && y%13<9 {
-        let blue=x/55%3==1 && y<50
-        return yard_tone(if blue {0x486775u32} else {0x795041},
-            if blue {0x2b3d55u32} else {0x492c2f},noise+2*(y%9))
+    // Match the six office outlines and the three rows of bundles in
+    // yard_lot. Keep the ground between them and both gate mouths clear.
+    if e>= -219.0 && e< -207.0 && n>= -119.0 && n<120.0 {
+        let row=(n+119.0).to_i32()
+        if row%43<24 {
+            let roof=if e< -216.0 {0x918073u32} else {0xded6c7}
+            return yard_tone(roof,0x756761,noise)
+        }
     }
-    if e< -125.0 && e> -162.0 && y%56<43 && n> -101.0 && n<117.0 {
-        return yard_tone(0x8e827b,0x444451,noise+7*(x%7)-20)
+    if n>= -179.0 && n< -152.0 && e>= -159.0 && e<53.0 {
+        let x=(e+159.0).to_i32()
+        let y=(n+179.0).to_i32()
+        if x%45<32 && y%11<5 {
+            let blue=(x/45+y/11)%4==0
+            return yard_tone(if blue {0x576d79u32} else {0x866d5b},
+                if blue {0x2b3d55u32} else {0x492c2f},noise/2)
+        }
     }
-    yard_tone(0xbf9878,0x534443,bias)
+    let d=yard_distance(e,n,YARD_SWEEP)
+    let wear=yard_ruts(d,8.0+1.9*clay+1.1*scuff)
+    // The southeast changed as the garage work advanced along Reno.
+    // Fade the earlier sweep here without guessing a foundation outline.
+    let southeast=roof_curve((e-32.0)/50.0)*roof_curve((-n-83.0)/45.0)
+    wear=wear*(1.0-0.82*southeast)
+    if e< -90.0 && n> -75.0 {
+        let branch=yard_distance(e,n,YARD_SPLAY)
+        let turn=yard_distance(e,n,YARD_TURN)
+        wear=std.f64.max(wear,0.62*yard_ruts(branch,8.5+clay))
+        wear=std.f64.max(wear,0.88*yard_ruts(turn,5.5+scuff))
+    }
+    if n< -108.0 {
+        wear=std.f64.max(wear,0.73*yard_ruts(yard_haul_distance(e,n),6.0+scuff))
+    }
+    // A narrow aggregate apron at the wall, pale stock in the northwest
+    // and a darker staging area between the west bend and the bowl.
+    let apron=roof_curve((121.0-r+3.0*scuff)/13.0)
+    let stage=yard_patch(e+136.0,n+76.0,39.0,23.0)
+    let pale=yard_patch(e+181.0,n-56.0,34.0,28.0)
+    let stone=std.f64.max(0.65*apron,stage*(0.75+0.20*scuff))
+    stone=std.f64.max(stone,southeast*(0.48+0.20*clay))
+    let day=twilight(0x82786f,0xb29d85,(stone*256.0).to_u32())
+    day=twilight(0xbeb5a8,day,(pale*230.0).to_u32())
+    let packed=(wear*256.0).to_u32()
+    let night=twilight(0x393641,0x504244,(stone*256.0).to_u32())
+    yard_tone(twilight(0x8c7764,day,packed),twilight(0x362e35,night,packed),bias)
 }
 
 // Extrude only the annular terraces, scanning from the nearer lip
@@ -116,7 +219,7 @@ fn yard_palette(floors:i32)->YardDeck {
             if !office && !stack {grade[k]=1}
             sheet[k]=yard_soil(b.x,b.y,radius,floors,noise)
             if floors==0 || radius>YARD_RADIUS || radius<66.0 {continue}
-            let opening=b.y-0.19*b.x>74.0
+            let opening=yard_outfield(b.x,b.y)
             let cap=if opening {5i32} else {5*floors}
             rows[y.to_u64()]=std.num.min(cap,1+((radius-66.0)*0.68).to_i32())
         }
