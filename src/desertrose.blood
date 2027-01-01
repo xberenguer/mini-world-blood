@@ -149,6 +149,7 @@ fn desert_rose_install(mut map:South) {
         let plan=rose_project()
         let faces=rose_expose(mut map.light,mut map.dark,mut sun,plan)
         replace_roof_window(mut map.solar.roofs,mut faces,ROSE_X,ROSE_Y,ROSE_W,ROSE_H)
+        map.solar.desert_rose=true
         map.solar.shade=.None
         map.solar.epoch= -1
     }
@@ -161,4 +162,73 @@ test "Desert Rose preserves the four courts, service gap and shared pool" {
     assert rose_roof(218.0,-130.0)==0 && rose_roof(218.0,-72.0)==0
     assert (rose_roof(200.0,-90.0)>>24)==5 && (rose_roof(235.0,-64.0)>>24)==6
     assert (rose_roof(246.0,-133.0)>>24)==3
+}
+
+// A change of one row in a rounded world ray can flash sunlight across
+// a courtyard every ten seconds. Trace from these receivers using the
+// existing Strip coverage filter. Keep the ordinary sweep for raised
+// receivers and the adjacent short-contact plane.
+fn rose_ground_shade(mut shade:[u8],raw:[u8],ox:i32,oy:i32,sun:MapPin) {
+    let left=(ROSE_X-NORTH_LEFT)/2
+    let top=(ROSE_Y-NORTH_TOP)/2
+    let x0=std.num.max(left,ox)
+    let y0=std.num.max(top,oy)
+    let x1=std.num.min(left+ROSE_W/2,ox+SUN_W)
+    let y1=std.num.min(top+ROSE_H/2,oy+SUN_H)
+    if x0>=x1 || y0>=y1 || raw.len()<SOLAR_BASE || shade.len()<SUN_TILES {return}
+    let ray=strip_ray(sun)
+    if ray.reach==0 {return}
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if (raw[33+2*(y*SOLAR_W+x).to_u64()]&15)==0 {continue}
+            let tile=((y-oy)*SUN_W+x-ox).to_u64()
+            shade[tile]=strip_above(raw,x,y,0,ray).to_u8()
+        }
+    }
+}
+
+// Calibrated court and the two nearby roof edges at 12:00 PST on Dec 30.
+// The global nearest ray used to visit shade levels 255, 0, 192, 0.
+priv fn rose_shadow_fixture()->Vec<u8> {
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    let tile=32u64+2*(1224*SOLAR_W+1163).to_u64()
+    raw[tile+1]=15
+    raw[tile+2]=5
+    raw[tile+4+2*SOLAR_W.to_u64()]=6
+    raw[33+2*(1224*SOLAR_W+1172).to_u64()]=15
+    raw
+}
+
+test "Desert Rose courtyard stays stable at both cut edges and preserves other receiver layers" {
+    let raw=rose_shadow_fixture()
+    let plane=Vec.filled(2*SUN_TILES,199u8)
+    let expected=[56u8,55,55,54,54,53,53,52,52,51,51]
+    for i in 0u64..expected.len() {
+        let sun=solar_shift(vegas_date(1798660815000+10000*i.to_i64()),1.0)
+        rose_ground_shade(mut plane,raw,1163,1224,sun)
+        assert plane[0]==expected[i]
+        assert plane[1]==199 && plane[9]==199 && plane[SUN_TILES]==199
+        rose_ground_shade(mut plane,raw,1164-SUN_W,1225-SUN_H,sun)
+        assert plane[SUN_TILES-1]==expected[i] && plane[2*SUN_TILES-1]==199
+    }
+    rose_ground_shade(mut plane,raw,1163,1224,MapPin{})
+    rose_ground_shade(mut plane,raw,0,0,MapPin{x:1.1})
+    assert plane[0]==51 && plane[SUN_TILES-1]==51
+}
+
+test "Desert Rose uses the registered ground filter once per solar epoch" {
+    let grid=SolarGrid{data:.Some(rose_shadow_fixture())}
+    let now=1798660810000i64
+    let clock=vegas_date(now)
+    let p=valley_pan(1412,748)
+    assert solar_update(mut grid,p,clock,Conditions{},now)
+    let k=((1224-grid.y)*SUN_W+1163-grid.x).to_u64()
+    let .Some(old)=grid.shade else {assert false;return}
+    assert old[k]==255
+    grid.desert_rose=true
+    grid.epoch= -1
+    assert solar_update(mut grid,p,clock,Conditions{},now)
+    assert !solar_update(mut grid,p,clock,Conditions{},now+100)
+    let .Some(field)=grid.shade else {assert false;return}
+    assert field[k]==56
 }
