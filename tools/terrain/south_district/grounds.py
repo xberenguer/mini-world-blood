@@ -29,7 +29,7 @@ CLEARANCE = {
     "track": 3,
 }
 SILVER_ROWS = {196508109: 1, 196508110: 2, 196508106: 3, 1421473767: 4}
-CLOSED = {698245953, 1357845889, 1125260326}
+CLOSED = {698245953, 1357845889}
 # Local area masks and curb layout. Empty land and the two columns remain
 # independent of any proposal for a wheel, stadium or future resort.
 
@@ -133,11 +133,10 @@ def classify(grid, field, buildings):
             | ((e > -509) & (e < -302) & (n > -338) & (n < 323))
         )
         # Retain the dated county and MGM areas, in-progress redevelopments,
-        # reserved rail and the south/east campus of private aviation.
+        # reserved rail and the campus of private aviation outside the review.
         blocked |= (
             ((e > 272) & (e < 428) & (n > 300) & (n < 446))
             | ((e < -245) & (n > 310))
-            | ((e > 503) & (e < 871) & (n > 23) & (n < 275))
             | ((e < 892) & (n > 1280))
         )
         walks = (e > 139) & (e < 469) & (n > 366) & (n < 813)
@@ -169,8 +168,15 @@ def classify(grid, field, buildings):
         concrete = (g > 178) & (r > 182) & (r - b < 30)
         paving = nd.uniform_filter(concrete.astype("f"), 5) > 0.57
         airport &= ~buildings & (e > 863) & (n < 1660)
-        infield = airport & ~apron & (e > 1100) & (n > -315)
+        infield = airport & ~apron & (e > 1100) & (n > -378)
         kind[infield & ~paving] = ISLAND
+        # The strips on the runway margins use two other aggregate types.
+        # Reject individual tyre marks, shadows and dated parked aircraft.
+        bare = (kind == ISLAND) & (h < 1)
+        light_soil = (r > 166) & (r - b > 12) & (g > 139)
+        dark_soil = (r > 87) & (r < 145) & (g > b + 6) & (r > b + 6)
+        plan[bare & (nd.uniform_filter(light_soil.astype("f"), 8) > 0.69)] = 1
+        plan[bare & (nd.uniform_filter(dark_soil.astype("f"), 8) > 0.69)] = 2
         kind[infield & paving] = SLAB
         kind[apron & airport] = APRON
         plan[(kind == APRON) & paving] = 1
@@ -181,6 +187,18 @@ def classify(grid, field, buildings):
         kind[west & (row > 0)] = LOT
         plan[west & (row > 0)] = 6
         blocked |= taxi & airport
+        # Fade into the older surface across the outer margins, never at
+        # the two internal tile joins. Four ordered coverage taps stay
+        # fixed in world coordinates as the camera moves.
+        margin = np.minimum(np.minimum(2414 - e, n + 378), 1660 - n)
+        soften = airport & (margin < 96) & np.isin(kind, (ISLAND, SLAB, APRON))
+        if soften.any():
+            v, u = np.nonzero(soften)
+            lattice = np.array([[0, 2], [3, 1]])
+            rank = lattice[v % 2, u % 2]
+            weight = np.clip(margin[soften] / 96, 0, 1)
+            discard = rank + 0.5 > 4 * weight * weight * (3 - 2 * weight)
+            out[v[discard], u[discard]] = 0
     # Near-IR breaks the ambiguity between warm pavement and foliage.
     vegetation = (
         (ir > r * 1.33) & (ir >= r + 27) & (g > b + 5) & (r < 160) & (h < 15) & (g >= r - 14)
@@ -193,12 +211,13 @@ def classify(grid, field, buildings):
     )
     kind[growth] = PLANT
     plan[growth] = np.clip(np.rint(h[growth]), 0, 14).astype("u1")
-    from . import frontage
+    from . import aprons, frontage
 
     if grid.name == "silver":
         frontage.silver(grid, out, blocked, buildings, h)
     if grid.name in ("bay", "north"):
         frontage.east_strip(grid, out, blocked, buildings)
+    aprons.fill(grid, out, blocked, buildings)
     out[(blocked & (kind != RETAIN)) | buildings] = 0
     uprights(grid, out)
     return out

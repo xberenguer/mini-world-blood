@@ -18,7 +18,7 @@ priv fn district_sun_bit(x:i32,y:i32)->u8 {
 
 // SUN1 starts at an odd world column. Measure its 4x4 half-sample cells
 // before the projection so a roof never casts from its displaced screen y.
-priv fn district_casters(b:DistrictBlock,plan:[u8],mut sun:[u8]) {
+priv fn district_casters(b:DistrictBlock,plan:[u8],lodge:[SilverSurface],mut sun:[u8]) {
     for y in 0i32..b.h/2 {
         for x in 0i32..b.w/2-1 {
             let start=(4*(4*y*2*b.w+4*x+2)).to_u64()
@@ -29,6 +29,14 @@ priv fn district_casters(b:DistrictBlock,plan:[u8],mut sun:[u8]) {
                 let line=start+8*j*b.w.to_u64()
                 for i in 0u64..4 {
                     let p=line+4*i
+                    if b.lodge {
+                        let t=district_lodge_tap(lodge,2*b.x+4*x+2+i.to_i32(),2*b.y+4*y+j.to_i32())
+                        if t.kind!=.Empty {
+                            high=std.num.max(high,t.rise.to_u8())
+                            count+=1
+                            continue
+                        }
+                    }
                     if plan[p]==0 {continue}
                     let rise=plan[p+1]
                     if plan[p]==7 && plan[p+3]==255 {cleared=true}
@@ -55,7 +63,8 @@ priv fn district_old_night(x:i32,y:i32,dark:[u32],valley:[u8])->u32 {
     std.bytes.load_u32_le(valley,32+3*(pos+VALLEY_SIZE))&0xffffff
 }
 
-priv fn district_column(mut strip:[DistrictTap],mut openings:Vec<DistrictOpening>,plan:[u8],b:DistrictBlock,u:i32,sun:[u8],
+priv fn district_column(mut strip:[DistrictTap],mut openings:Vec<DistrictOpening>,
+        plan:[u8],lodge:[SilverSurface],b:DistrictBlock,u:i32,sun:[u8],
         dark:[u32],valley:[u8]) {
     let front=2*b.h
     let x=b.x+u/2
@@ -63,9 +72,12 @@ priv fn district_column(mut strip:[DistrictTap],mut openings:Vec<DistrictOpening
         let v=2*b.h-1-i
         let n=(4*(2*b.w*v+u)).to_u64()
         let kind=plan[n].to_i32()
-        if kind==0 {front=std.num.min(v,front);continue}
+        let local=if b.lodge {district_lodge_tap(lodge,2*b.x+u,2*b.y+v)} else {SilverSurface{}}
+        let on_site=local.kind!=.Empty
+        if kind==0 && !on_site {front=std.num.min(v,front);continue}
         let h=plan[n+1].to_i32()
-        if kind==24 {h=district_bass_rise(district_metres(2*b.x+u,2*b.y+v),h)}
+        if on_site {h=local.rise}
+        else if kind==24 {h=district_bass_rise(district_metres(2*b.x+u,2*b.y+v),h)}
         let top=v-h
         if top>=front {continue}
         let y=b.y+v/2
@@ -75,17 +87,22 @@ priv fn district_column(mut strip:[DistrictTap],mut openings:Vec<DistrictOpening
         let c=2*b.y+v
         if h==0 {
             let open=(sun[district_sun_index(x,y)+1]&district_sun_bit(x,y))!=0
-            if open || (kind==7 && detail==255) {
+            if on_site {strip[v.to_u64()]=district_lodge_roof(local,0)}
+            else if open || (kind==7 && detail==255) {
                 let old=district_old_night(x,y,dark,valley)
                 strip[v.to_u64()]=district_ground(kind,s,detail,a,c,if open {old} else {0x22212a})
             }
         } else {
             if top>=0 {
-                let roof=district_roof(kind,h,s,detail,a,c)
+                let roof=if on_site {district_lodge_roof(local,std.num.min(v+1,front)-top)}
+                    else {district_roof(kind,h,s,detail,a,c)}
                 strip[top.to_u64()]=DistrictTap{day:roof.day,night:roof.night|(h.to_u32()<<24)}
             }
             for r in std.num.max(0,top+1)..std.num.min(v+1,front) {
-                let wall=district_wall(kind,h,s,detail,a,c,v-r)
+                let wall=if on_site {
+                    let side=silver_side(local.kind,a,r-top)
+                    DistrictTap{day:side.day,night:side.night}
+                } else {district_wall(kind,h,s,detail,a,c,v-r)}
                 if wall.day!=0 {
                     // The height shifts the receiver back to the same grade
                     // ray used for its roof. Never paint the noon cast into RGB.
@@ -153,7 +170,8 @@ fn district_project(mut b:DistrictBlock,plan:[u8],mut sun:[u8],mut roofs:RoofRec
     b.day=Vec.filled(size,0u32)
     b.night=Vec.filled(size,0u32)
     b.face=Vec.filled(size,0u8)
-    district_casters(b,plan,mut sun)
+    let lodge=district_lodge_plan(b.lodge)
+    district_casters(b,plan,lodge,mut sun)
     let heights=Vec.filled(size,0xfefefefeu32)
     let len=(2*b.h).to_u64()
     let scratch=Vec.filled(2*len,DistrictTap{})
@@ -162,7 +180,7 @@ fn district_project(mut b:DistrictBlock,plan:[u8],mut sun:[u8],mut roofs:RoofRec
     for x in 0i32..b.w {
         for tap in mut scratch {tap=DistrictTap{}}
         for i in 0u64..2 {
-            district_column(mut scratch[len*i..len*(i+1)],mut openings,plan,b,2*x+i.to_i32(),sun,dark,valley)
+            district_column(mut scratch[len*i..len*(i+1)],mut openings,plan,lodge,b,2*x+i.to_i32(),sun,dark,valley)
         }
         for y in 0i32..b.h {
             let value=district_pixel(mut b,mut sun,x,y,scratch)

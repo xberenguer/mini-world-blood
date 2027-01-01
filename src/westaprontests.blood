@@ -78,6 +78,34 @@ test "KLAS west apron sits inside the surface report fence and clear of the thre
     }
 }
 
+test "KLAS west apron retains five faint rims in the concrete and leaves lamp samples alone" {
+    for (u,v,gain) in [(3290i32,1423i32,12i32),(3294,1416,14),(3288,1404,15),
+            (3278,1392,15),(3274,1382,14)] {
+        assert west_apron_ring(u,v)==gain
+        let slab=district_ground(7,0,0,u,v,0x393631)
+        assert slab.night==0x393631
+    }
+    for (u,v) in [(3293i32,1426i32),(3288,1416),(3283,1406),(3278,1396),(3273,1386)] {
+        assert west_apron_ring(u,v)==0
+    }
+    let seen=0i32
+    let energy=0i32
+    for v in 1374i32..1440 {
+        for u in 3258i32..3310 {
+            let gain=west_apron_ring(u,v)
+            if gain==0 {continue}
+            assert gain>0 && gain<=15 && u>=3267 && u<=3300 && v>=1382 && v<=1431
+            energy+=gain
+            seen+=1
+        }
+    }
+    assert seen==274 && energy==1958
+    // The joint crossing under the east rim averages 161 red without
+    // paint, 169 with one application. Catch lost or doubled coverage.
+    let rim=west_apron_test_grade(1647,708)>>16
+    assert rim>=166 && rim<=172
+}
+
 test "KLAS west apron coasts clockwise, stops and resolves both release clocks on one mast" {
     let t=1782925751486i64
     assert west_apron_start(t/7200000)==t-77000
@@ -103,45 +131,50 @@ test "KLAS west apron coasts clockwise, stops and resolves both release clocks o
 
 test "KLAS west apron rejects covered taps and traces the reflected slab and sun separately" {
     let raw=west_apron_test_sun()
-    let day=Vec.filled(SOUTH_SIZE,0xa4938du32)
+    let map=no_extension()
+    map.light=Vec.filled(SOUTH_SIZE,0xa4938du32)
     let t=vegas_date(1782925751486)
     let sky=sky_bands(t.sunlight)
     let ray=beam_sun(t)
-    let dark=west_apron_glass(raw,day,ray,0.0,sky)
-    let glass=west_apron_glass(raw,day,ray,1.0,sky)
+    let dark=west_apron_glass(raw,map,ray,0.0,sky)
+    let glass=west_apron_glass(raw,map,ray,1.0,sky)
     let reflected=(709*MAP_W+1643-MAP_LEFT).to_u64()
-    day[reflected]=0xd2c8b9
-    assert glass!=dark && west_apron_glass(raw,day,ray,1.0,sky)!=glass
+    map.light[reflected]=0xd2c8b9
+    assert glass!=dark && west_apron_glass(raw,map,ray,1.0,sky)!=glass
+    map.bay_block=DistrictBlock{x:1643,y:709,w:1,h:1,day:Vec.filled(1,0x04a4938du32),
+        night:Vec.filled(1,0x04000000u32),face:Vec.filled(1,0u8)}
+    assert west_apron_glass(raw,map,ray,1.0,sky)==glass
+    assert west_apron_light(raw,map,t,t.sunlight,air_sun(t,t.sunlight)).paint==0
     let i=32+2*((709-NORTH_TOP)/2*SOLAR_W+(1643-NORTH_LEFT)/2).to_u64()
     raw[i]=16
     assert !west_apron_ray(raw,MapPin{x:1643.0,y:709.0},0.0,ray)
-    let blocked=west_apron_glass(raw,day,ray,1.0,sky)
-    day[reflected]=0x272730
-    assert west_apron_glass(raw,day,ray,1.0,sky)==blocked
+    let blocked=west_apron_glass(raw,map,ray,1.0,sky)
+    map.bay_block.day[0]=0x04272730
+    assert west_apron_glass(raw,map,ray,1.0,sky)==blocked
     raw[i]=0
     assert west_apron_open(raw,3288,1417)
     raw[i+1]=0
     assert !west_apron_open(raw,3288,1417)
-    let light=west_apron_light(raw,day,t,t.sunlight,air_sun(t,t.sunlight))
+    let light=west_apron_light(raw,map,t,t.sunlight,air_sun(t,t.sunlight))
     let pose=west_apron_pose(1782925751486,MotionJoin{})
     assert west_apron_pixel(0x756851,raw,3288,1417,light,pose)==0x756851
 }
 
 test "KLAS west apron casts only toward the receiving side and loses the shadow without direct sun" {
     let raw=west_apron_test_sun()
-    let day=[0u32;1]
+    let map=no_extension()
     let base=0xa4938du32
     let pose=west_apron_pose(0,MotionJoin{})
     // This tap is off the parked outline and inside the painted circle.
     let t=VegasTime{sun_up:600000,cast_east: -800000,sunlight:65536,daylight:256}
-    let am=west_apron_light(raw,day,t,t.sunlight,air_sun(t,t.sunlight))
+    let am=west_apron_light(raw,map,t,t.sunlight,air_sun(t,t.sunlight))
     assert west_apron_pixel(base,raw,3285,1418,am,pose)!=base
     t.cast_east=800000
-    let pm=west_apron_light(raw,day,t,t.sunlight,air_sun(t,t.sunlight))
+    let pm=west_apron_light(raw,map,t,t.sunlight,air_sun(t,t.sunlight))
     assert west_apron_pixel(base,raw,3285,1418,pm,pose)==base
     t.cast_east= -800000
     t.beam_visible=0
-    let eclipse=west_apron_light(raw,day,t,t.sunlight,air_sun(t,t.sunlight))
+    let eclipse=west_apron_light(raw,map,t,t.sunlight,air_sun(t,t.sunlight))
     assert west_apron_pixel(base,raw,3285,1418,eclipse,pose)==base
 }
 
@@ -184,6 +217,61 @@ test "KLAS west apron moves in finished ASCII and restores the same held camera 
         foreground_rows(mut reset,keys)
         assert project_rows(mut pix,src,mut keys,mut tiles,reset)>0
         assert west_apron_test_hash(pix)==clean
+    }
+}
+
+// Use the actual four-tap apron material for the review camera. No
+// captured pixels or local district data are needed for this fixture.
+priv fn west_apron_test_grade(x:i32,y:i32)->u32 {
+    let r=0u32
+    let g=0u32
+    let b=0u32
+    for j in 0i32..4 {
+        let c=district_ground(7,0,0,2*x+j%2,2*y+j/2,0).day
+        r+=(c>>16)&255
+        g+=(c>>8)&255
+        b+=c&255
+    }
+    district_mean(r,g,b,4)&0xffffff
+}
+
+test "KLAS west apron keeps one readable rotor ink change on the native district slab" {
+    let ms=1782925751486i64
+    let t=vegas_date(ms)
+    let map=west_apron_test_map()
+    let pan=Pan{x:2010,y:588,extended:true}
+    let clock=DistrictClock{now:ms,phase:ms,sun:.Some(air_sun(t,t.sunlight))}
+    let slab=west_apron_test_grade(1643,709)
+    map.bay_block=DistrictBlock{x:1643,y:709,w:1,h:1,day:Vec.filled(1,slab|0x04000000),
+        night:Vec.filled(1,0x04000000u32),face:Vec.filled(1,0u8)}
+    let src=Vec.filled(1280*832,0xa39386u32)
+    for y in 400i32..430 {
+        for x in 620i32..660 {src[(1280*y+x).to_u64()]=west_apron_test_grade(x+1005,y+294)}
+    }
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let rows=[0u64;238]
+    for j in 114u64..124 {rows[j]=3u64<<31}
+    let bright=0i32
+    let parked=0u64
+    for dt in [200i64,750,7000,7350] {
+        let _=project_rows(mut pix,src,mut keys,mut tiles,rows)
+        clock.phase=ms+dt
+        west_apron_draw(mut pix,mut keys,mut tiles,map,pan,clock,t,MotionJoin{})
+        ascii_finish(mut pix,keys)
+        // The same lowercase o must carry the motion, even on release.
+        let mask=0u64
+        for i in 0u64..35 {
+            let p=pix[(825+i/5)*2560+1275+i%5]
+            if ((p>>16)&255)>170 {mask=mask|(1u64<<i)}
+        }
+        assert mask==glyph(111)
+        let ink=((pix[827*2560+1276]>>16)&255).to_i32()
+        if dt==200 {bright=ink}
+        if dt==750 {assert bright-ink>10 && bright-ink<35}
+        if dt==7000 {parked=west_apron_test_hash(pix)}
+        if dt==7350 {assert west_apron_test_hash(pix)==parked}
     }
 }
 

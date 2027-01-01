@@ -55,8 +55,9 @@ priv fn west_apron_rotor(phase:i64)->WestRotor {
             turns=174.0-(84.0-sec)*speed*0.5
         }
     }
+    // The light ends in the aerial fit about 74 degrees true at rest.
     // Clockwise seen from above. Blend to swept area before aliasing.
-    let a=1.36+turns*std.f64.TAU
+    let a=1.297+turns*std.f64.TAU
     WestRotor{e:std.f64.sin(a),n:std.f64.cos(a),blur:roof_curve((speed-0.8)/1.3)}
 }
 
@@ -85,10 +86,17 @@ priv fn west_apron_ray(raw:[u8],p:MapPin,h:f64,ray:Beam)->bool {
     ray.z>0.0 && beam_trace(raw,beam_grid(),p.x,p.y,h,ray,(465.0-h)/ray.z,0.0).kind==0
 }
 
+priv fn west_apron_slab(base:u32,b:DistrictBlock,x:i32,y:i32,grid:SolarGrid,sky:SkyBands)->u32 {
+    if x<b.x || x>=b.x+b.w || y<b.y || y>=b.y+b.h {return base}
+    let j=((y-b.y)*b.w+x-b.x).to_u64()
+    if j>=b.day.len() || j>=b.night.len() || j>=b.face.len() {return base}
+    district_tone(base,b,j,grid,sky)
+}
+
 // One visible side pane looks down at actual lit pavement. Resolve the
 // first hit, then check its own ray to the sun. A blocked hit or a wall
 // contributes no apron return. No proxy light on the ground.
-priv fn west_apron_glass(raw:[u8],day:[u32],sun:Beam,power:f64,sky:SkyBands)->u32 {
+priv fn west_apron_glass(raw:[u8],map:South,sun:Beam,power:f64,sky:SkyBands)->u32 {
     let p=west_apron_point(3.45)
     let normal=beam_unit(Beam{e: -0.60,n: -0.79,z:0.15})
     let eye=beam_view()
@@ -99,9 +107,11 @@ priv fn west_apron_glass(raw:[u8],day:[u32],sun:Beam,power:f64,sky:SkyBands)->u3
         let x=std.f64.round(hit.x).to_i32()
         let y=std.f64.round(hit.y).to_i32()
         let k=(y*MAP_W+x-MAP_LEFT).to_u64()
-        if k<day.len() && klas_open(raw,x,y) &&
+        if k<map.light.len() && klas_open(raw,x,y) &&
                 west_apron_ray(raw,MapPin{x:hit.x,y:hit.y},0.0,sun) {
-            let slab=sun_pixel(day[k],0,sky)
+            // Match the projected apron, including partial slab coverage.
+            let base=sun_pixel(map.light[k],0,sky)
+            let slab=west_apron_slab(base,map.bay_block,x,y,map.solar,sky)
             glass=twilight(slab,glass,(power*44.0).to_u32())
         }
     }
@@ -116,20 +126,22 @@ struct WestApronLight {
     shell:u32,glass:u32,tail:u32,paint:u32,blade:u32,tip:u32,skid:u32
 }
 
-priv fn west_apron_light(raw:[u8],day:[u32],t:VegasTime,level:i32,light:AircraftSun)->WestApronLight {
+priv fn west_apron_light(raw:[u8],map:South,t:VegasTime,level:i32,light:AircraftSun)->WestApronLight {
     let ray=beam_sun(t)
     let sky=sky_bands(level)
     let mast=west_apron_point(1.5)
     let body=if west_apron_ray(raw,mast,rotor_body_height(.H130),ray) {light.power} else {0.0}
     let rotor=if west_apron_ray(raw,mast,3.34,ray) {light.power} else {0.0}
     let direct=beam_specular(beam_view(),Beam{z:1.0},ray,0.19,1.48)
-    let metal=twilight(0xe7decb,0x52504d,(rotor*std.f64.min(64.0,440.0*direct)).to_u32())
-    let fade=roof_curve((t.sun_up.to_f64()-400000.0)/100000.0)
+    let metal=twilight(0xe7decb,0x434245,(rotor*std.f64.min(64.0,440.0*direct)).to_u32())
+    // Ease into the low winter sun over a wider elevation interval.
+    let fade=roof_curve((t.sun_up.to_f64()-400000.0)/150000.0)
     WestApronLight{sun:ray,eye:beam_inverse(0.0,0.275),solar:beam_inverse( -light.x, -light.y),
         day:(256.0*fade+0.5).to_u32(),body:body,rotor:rotor,
         shell:sun_pixel(tint(0x864946,(body*16.0).to_i32()),0x342a29,sky),
-        glass:west_apron_glass(raw,day,ray,light.power,sky),
-        tail:sun_pixel(0xbb8755,0x473226,sky),paint:sun_pixel(0xd6cfc3,0x544d45,sky),
-        blade:sun_pixel(metal,0x313238,sky),tip:sun_pixel(0xd9d6c8,0x464442,sky),
+        glass:west_apron_glass(raw,map,ray,light.power,sky),
+        tail:sun_pixel(0xbb8755,0x473226,sky),
+        paint:if map.bay_block.day.len()==0 {sun_pixel(0xd6cfc3,0x544d45,sky)} else {0u32},
+        blade:sun_pixel(metal,0x313238,sky),tip:sun_pixel(0xd1cec2,0x464442,sky),
         skid:sun_pixel(0x484849,0x26252a,sky)}
 }

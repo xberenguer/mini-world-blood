@@ -1,5 +1,21 @@
 namespace projector
 
+// Five Koval apron rings, south to north. Sample once on the district's
+// fine ground grid. The 1.4 m filter preserves the cross-line integral
+// measured against the adjoining slab, even between sample centres.
+fn west_apron_ring(u:i32,v:i32)->i32 {
+    if u<3265 || u>=3302 || v<1380 || v>=1434 {return 0}
+    let at=MapPin{x:(u.to_f64()-0.5)*0.5,y:(v.to_f64()-0.5)*0.5}
+    for (x,y,r,gain) in [(1646.337f64,712.971f64,7.58f64,12i32),
+            (1643.843,707.945,7.60,14),(1641.318,702.895,7.65,15),
+            (1638.892,697.825,7.65,15),(1636.302,692.774,7.55,14)] {
+        if std.f64.abs(at.y-y)>2.5 {continue}
+        let d=std.f64.abs(std.f64.sqrt(gate_sq(gate_metres(at,MapPin{x:x,y:y})))-r)
+        if d<1.4 {return (gain.to_f64()*(1.0-d/1.4)+0.5).to_i32()}
+    }
+    0
+}
+
 // Resolve the three equally spaced blades in metres. At speed the
 // average coverage of an annulus is three chord widths / circumference.
 // The pale outer segments are visible on the occupied aerial ring.
@@ -8,7 +24,9 @@ priv fn west_blades(e:f64,n:f64,r:f64,pose:WestRotor)->f64 {
     let cross=std.f64.abs(e*pose.n-n*pose.e)
     let side=if along>=0.8660254*cross-0.5*along {cross}
         else {std.f64.abs(0.8660254*along+0.5*cross)}
-    let stopped=0.24*std.f64.max(0.0,1.0-side/1.3)
+    // Resolve the same 0.31 m chord through a narrower triangle. Its
+    // integral equals the per-blade width in the swept-area limit.
+    let stopped=(0.31/0.88)*std.f64.max(0.0,1.0-side/0.88)
     stopped+pose.blur*(0.93/(std.f64.TAU*r)-stopped)
 }
 
@@ -32,7 +50,7 @@ priv fn west_apron_blade(p:MapPin,d:Beam,h:f64,pose:WestApronPose)->(f64,bool) {
     if r<0.55 {return (0.55,false)}
     let k=west_blades(e,n,r,pose.current)
     if pose.weight>0.0 {k+=(west_blades(e,n,r,pose.prior)-k)*pose.weight}
-    (k*std.f64.min(1.0,(5.345-r)/1.3+0.5),r>3.55)
+    (k*std.f64.min(1.0,(5.345-r)/1.3+0.5),r>2.85)
 }
 
 // Use the same fuselage, tail duct and stabilizer as a typed H130,
@@ -73,9 +91,12 @@ priv fn west_apron_pixel(base:u32,raw:[u8],x:i32,y:i32,l:WestApronLight,pose:Wes
     let skid=west_apron_skids(p,l.eye)
     let cast=std.f64.max(west_apron_hull(p,l.solar).0,west_apron_skids(p,l.solar))*l.body
     let sweep=west_apron_blade(p,l.solar,3.34,pose).0*l.rotor
-    let dim=(92.0*std.f64.max(cast,sweep)+0.5).to_i32()
-    let ring=std.f64.max(0.0,1.0-std.f64.abs(std.f64.sqrt(r2)-7.55)/1.40)
-    let paint=(42.0*ring+0.5).to_u32()
+    // A lighter cast on warm concrete keeps bright ink on the same
+    // side of the glyph threshold when a pale end crosses the shadow.
+    let dim=(72.0*std.f64.max(cast,sweep)+0.5).to_i32()
+    // Only the older city plate needs a local ring. An installed
+    // district already includes its own paint under the moving shadow.
+    let paint=if l.paint==0 || r2>81.0 {0u32} else {(3*west_apron_ring(x,y)).to_u32()}
     if dim==0 && paint==0 && hull.0<=0.0 && blade.0<=0.0 && skid<=0.0 {return base}
     if !west_apron_ray(raw,at,0.0,beam_view()) {return base}
     let lit=(dim>0 || paint>0) && west_apron_ray(raw,at,0.0,l.sun)
@@ -103,7 +124,7 @@ fn west_apron_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,map:South,pan:Pan,
     if pix.len()!=2560*1664 || keys.len()<512*238 || !west_apron_ready(map,t) {return}
     let .Some(data)=map.solar.data else {return}
     let level=conditions_light(t,clock.sky)
-    let l=west_apron_light(data,map.light,t,level,clock.sun ?? air_sun(t,level))
+    let l=west_apron_light(data,map,t,level,clock.sun ?? air_sun(t,level))
     let pose=west_apron_pose(clock.phase,join)
     let b=west_apron_box()
     for y in std.num.max(2*b.top,pan.y)..std.num.min(2*b.bottom,pan.y+1664) {
@@ -129,7 +150,7 @@ fn west_apron_wide(mut field:[u32],map:South,left:i32,top:i32,n:i32,flights:Flig
             !west_apron_ready(map,t) || airport_mode(flights,now)!=.Model ||
             !west_apron_clear(flights,0) {return}
     let .Some(data)=map.solar.data else {return}
-    let l=west_apron_light(data,map.light,t,level,air_sun(t,level))
+    let l=west_apron_light(data,map,t,level,air_sun(t,level))
     let pose=west_apron_pose(phase,join)
     let patch=[0u32;168]
     for y in box.top..box.bottom {
