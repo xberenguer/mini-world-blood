@@ -73,10 +73,135 @@ test "District overview tracks both wall directions in a mixed texel and leaves 
     assert district_wide_texel(b,0,0,0,0,gain).0==0xffffffff
 }
 
+test "District overview lazy levels match the rounded sampling windows at every lens" {
+    // The end of each smooth blend rounds to full weight before its
+    // nominal stop. Only actual secondary reads require the next level.
+    for n in 129i32..=REGION_FIT {
+        let levels=district_wide_levels(n)
+        assert (levels&DISTRICT_8X!=0)==(n>=462 && n<1311)
+        assert (levels&DISTRICT_16X!=0)==(n>=924)
+    }
+}
+
+test "District overview lazy build jumps from fine to 16x before visiting 8x" {
+    // Use the northwest corner to exercise the real RGN2 stride with
+    // just four short rows of backing storage. Only the block is synthetic.
+    let b=DistrictBlock{x:VALLEY_TILE_LEFT,y:VALLEY_TILE_TOP,w:16,h:16,
+        day:Vec.filled(256,0x04304020u32),night:Vec.filled(256,0x04c87840u32)}
+    let box=MapBox{left:b.x,top:b.y,right:b.x+16,bottom:b.y+16}
+    for j in 0u64..8 {
+        for i in 0u64..16 {
+            if i%8<4 {b.day[16*j+i]+=1;b.night[16*j+i]+=256}
+        }
+    }
+    let source=Vec.filled(3*(3*8192+4),0u8)
+    let s=district_wide_build(b,box,source,source,[0i32;33],no_extension(),[],false)
+    assert s.tried && s.faces.len()==0 && s.day.len()==63 && s.night.len()==63
+    district_wide_ready(mut s,220)
+    assert s.day_ready==0 && s.night_ready==0
+    for p in 48u64..63 {assert s.day[p]==0 && s.night[p]==0}
+    district_wide_ready(mut s,1311)
+    assert s.day_ready==DISTRICT_16X && s.night_ready==DISTRICT_16X
+    for p in 48u64..60 {assert s.day[p]==0 && s.night[p]==0}
+    assert region_rgb(overview_pixel(s.day,60))==0x304020
+    assert region_rgb(overview_pixel(s.night,60))==0xc87840
+    // Two half contributions round up at 8x. Using that result as the
+    // 16x source would round up again instead of preserving the quarter.
+    district_wide_ready(mut s,512)
+    assert region_rgb(overview_pixel(s.day,48))==0x304021
+    assert region_rgb(overview_pixel(s.night,48))==0xc87940
+    assert region_rgb(overview_pixel(s.day,0))==0x304021
+    assert region_rgb(overview_pixel(s.night,0))==0xc87940
+    assert region_rgb(overview_pixel(s.day,60))==0x304020
+    assert region_rgb(overview_pixel(s.night,60))==0xc87840
+}
+
+test "District overview lazy revisits renew only the requested daylight after a solar change" {
+    // One 16x footprint on an illustrated plate, surrounded by its apron.
+    // The central 4x, 8x and 16x BGR offsets are 156, 474 and 552.
+    let b=DistrictBlock{x:16,y:16,w:16,h:16,day:Vec.filled(256,0x02605040u32),
+        night:Vec.filled(256,0x02393129u32),face:Vec.filled(256,17u8)}
+    let s=DistrictWide{area:district_wide_box(b),tried:true,day:Vec.filled(567,0u8),night:Vec.filled(567,0u8)}
+    for p in 0u64..432 {s.night[p]=37}
+    for j in 4u64..8 {
+        for i in 4u64..8 {s.faces.push((1u64<<48)|PLATE_FACE|(3*(12*j+i)))}
+    }
+    let map=no_extension()
+    map.solar.south_district=true
+    let strip=Vec.filled(31*1280+32,0x605040u32)
+    let x= -VALLEY_TILE_LEFT*128
+    let y= -VALLEY_TILE_TOP*128
+    let sun=WideSun{epoch:178205760,strength:100}
+    let both=DISTRICT_8X|DISTRICT_16X
+    district_wide_open(mut s,b,[],[],x,y,160,sun,map,strip,true)
+    let first=region_rgb(overview_pixel(s.day,156))
+    assert first==twilight(tint(0x605040,s.gain[17]),0x605040,128)
+    assert s.day_ready==0 && s.night_ready==0
+    district_wide_open(mut s,b,[],[],0,0,1024,sun,map,strip,true)
+    assert s.day_ready==0 && s.night_ready==0
+    district_wide_open(mut s,b,[],[],x,y,512,sun,map,strip,true)
+    assert s.day_ready==DISTRICT_8X && s.night_ready==DISTRICT_8X
+    assert region_rgb(overview_pixel(s.day,474))==first && s.night[474]==37
+    // Mark ready bytes so redundant reductions are observable.
+    s.day[474]=11
+    s.night[474]=13
+    district_wide_open(mut s,b,[],[],x,y,1024,sun,map,strip,true)
+    assert s.day_ready==both && s.night_ready==both
+    assert s.day[474]==11 && s.night[474]==13
+    assert region_rgb(overview_pixel(s.day,552))==first && s.night[552]==37
+    s.night[552]=15
+
+    sun.epoch=178206840
+    district_wide_open(mut s,b,[],[],x,y,220,sun,map,strip,true)
+    let second=region_rgb(overview_pixel(s.day,156))
+    assert second!=first && second==twilight(tint(0x605040,s.gain[17]),0x605040,128)
+    assert s.day_ready==0 && s.night_ready==both
+    assert s.day[474]==11 && region_rgb(overview_pixel(s.day,552))==first
+    district_wide_open(mut s,b,[],[],x,y,2048,sun,map,strip,true)
+    assert s.day_ready==DISTRICT_16X && s.day[474]==11
+    assert region_rgb(overview_pixel(s.day,552))==second
+    district_wide_open(mut s,b,[],[],x,y,512,sun,map,strip,true)
+    assert s.day_ready==both && region_rgb(overview_pixel(s.day,474))==second
+    // Strength alone can change within the epoch. Both levels must be
+    // ready on that same blended frame, including a subsequent reversal.
+    sun.strength=0
+    district_wide_open(mut s,b,[],[],x,y,1024,sun,map,strip,true)
+    assert s.day_ready==both
+    for p in [156u64,474,552] {assert region_rgb(overview_pixel(s.day,p))==0x605040}
+    sun.strength=100
+    sun.epoch=178205760
+    district_wide_open(mut s,b,[],[],x,y,1024,sun,map,strip,true)
+    for p in [156u64,474,552] {assert region_rgb(overview_pixel(s.day,p))==first}
+    assert s.night_ready==both && s.night[474]==13 && s.night[552]==15
+    b.night.truncate(255)
+    district_wide_open(mut s,b,[],[],x,y,1024,sun,map,strip,true)
+    assert !s.tried && s.day_ready==0 && s.night_ready==0
+}
+
+test "District overview lazy levels survive gain changes that round away" {
+    let b=DistrictBlock{w:4,h:4,day:Vec.filled(16,0u32),night:Vec.filled(16,0u32),face:Vec.filled(16,0u8)}
+    b.day[0]=0x019a9a9a
+    b.night[0]=0x01202020
+    b.face[0]=1
+    let s=DistrictWide{area:MapBox{right:16,bottom:16},tried:true,
+        day:Vec.filled(63,154u8),night:Vec.filled(63,37u8)}
+    s.faces.push((1u64<<32)|PLATE_FACE)
+    district_wide_ready(mut s,1024)
+    let gain=[0i32;33]
+    gain[1]=23
+    let strip=Vec.filled(3*1280+4,0x9a9a9au32)
+    assert district_wide_relight(mut s,b,[],gain,no_extension(),strip)
+    assert region_rgb(overview_pixel(s.day,0))==0x9a9a9a
+    assert s.day_ready==(DISTRICT_8X|DISTRICT_16X) && s.night_ready==s.day_ready
+}
+
 test "District overview reduces both lower levels directly and retains fractional camera weights" {
-    let box=MapBox{left:1008,top:352,right:1072,bottom:400}
+    let block=DistrictBlock{x:1024,y:368,w:32,h:16,day:Vec.filled(512,0u32),night:Vec.filled(512,0u32)}
+    let box=district_wide_box(block)
     let bytes=3u64*16*12*21/16
     let s=DistrictWide{area:box,tried:true,day:Vec.filled(bytes,0u8),night:Vec.filled(bytes,0u8)}
+    let map=no_extension()
+    let sun=WideSun{epoch:178205760,strength:100}
     for j in 0u64..12 {
         for i in 0u64..16 {
             let p=3*(16*j+i)
@@ -88,11 +213,16 @@ test "District overview reduces both lower levels directly and retains fractiona
             district_wide_store(mut s.night,p,((13*i+5*j).to_u32()<<8)|0xa00003)
         }
     }
-    district_wide_reduce(mut s.day,16,12)
-    district_wide_reduce(mut s.night,16,12)
-    assert region_rgb(overview_pixel(s.day,576))==0x090001
-    assert region_rgb(overview_pixel(s.day,720))==0x1a0000
-    for n in [129i32,224,255,256,455,456,512,641,659,660,912,1007,1319,1320,2048,REGION_FIT] {
+    // No directional faces. The old lighting shortcut must still prepare
+    // newly visible levels, including the first nonzero blend at each end.
+    for n in [129i32,224,255,256,455,456,461,462,512,641,659,660,912,923,924,1007,1310,1311,1320,2048,REGION_FIT] {
+        let left=region_origin(800,RIDGE_LEFT,RIDGE_RIGHT,1280,n)
+        let top=region_origin(0,RIDGE_TOP,RIDGE_BOTTOM,832,n)
+        district_wide_open(mut s,block,[],[],left,top,n,sun,map,[],false)
+        let expected=if n<462 {0u8} else if n<924 {DISTRICT_8X} else {DISTRICT_8X|DISTRICT_16X}
+        assert s.day_ready==expected && s.night_ready==expected
+        if n>=462 {assert region_rgb(overview_pixel(s.day,576))==0x090001}
+        if n>=924 {assert region_rgb(overview_pixel(s.day,720))==0x1a0000}
         let mid=wide_fraction(n,456,660)
         let slow=wide_fraction(n,912,1320)
         let unit=if mid<256 {512i32} else if slow<256 {1024} else {2048}

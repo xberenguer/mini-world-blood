@@ -1,10 +1,13 @@
 namespace projector
 
-// Local replacements for the immutable regional survey. Each exposure
-// keeps the same BGR triples as RGN2, at 4, 8 and 16 native samples.
+// Each exposure reserves the same BGR triples at 4, 8 and 16 native
+// samples. Only the 4x source is ready when the block is installed.
+const DISTRICT_8X:u8=1
+const DISTRICT_16X:u8=2
 struct DistrictWide {
     area:MapBox=MapBox{},tried:bool=false
     day:Vec<u8>=Vec.filled(0,0u8),night:Vec<u8>=Vec.filled(0,0u8)
+    day_ready:u8=0,night_ready:u8=0
     faces:Vec<u64>=Vec.with_capacity<u64>(0),gain:[i32;33]=[0i32;33]
     epoch:i64= -1,strength:i32=0
 }
@@ -86,12 +89,23 @@ priv fn district_wide_store(mut buf:[u8],p:u64,c:u32) {
     buf[p+2]=(c>>16).to_u8()
 }
 
+// Match wide_field's rounded blend weights. An endpoint can cover
+// several lens widths. At full 16x weight even the 8x read disappears.
+priv fn district_wide_levels(n:i32)->u8 {
+    if wide_fraction(n,456,660)==0 {return 0}
+    let slow=wide_fraction(n,912,1320)
+    if slow==0 {DISTRICT_8X} else if slow==256 {DISTRICT_16X} else {DISTRICT_8X|DISTRICT_16X}
+}
+
 // Both reductions start at 4x, as in wide_half and prepare_region.
-// Cascading the rounded 8x data would brighten undisturbed ground.
+// The 16x offset must stay fixed even if 8x has never been requested.
 @overflow(wrap)
-priv fn district_wide_reduce(mut buf:[u8],w:u64,h:u64) {
-    let out=3*w*h
+priv fn district_wide_reduce(mut buf:[u8],w:u64,h:u64,levels:u8) {
+    let fine=3*w*h
     for span in [2u64,4] {
+        let flag=if span==2 {DISTRICT_8X} else {DISTRICT_16X}
+        if levels&flag==0 {continue}
+        let out=if span==2 {fine} else {fine+fine/4}
         let shift=if span==2 {2u64} else {4}
         let bias=(span*span/2)*0x100010001u64
         for j in 0u64..(h/span) {
@@ -105,6 +119,23 @@ priv fn district_wide_reduce(mut buf:[u8],w:u64,h:u64) {
                 out+=3
             }
         }
+    }
+}
+
+priv fn district_wide_ready(mut cache:DistrictWide,n:i32) {
+    let levels=district_wide_levels(n)
+    let day=levels&(255u8^cache.day_ready)
+    let night=levels&(255u8^cache.night_ready)
+    if (day|night)==0 || cache.day.len()==0 {return}
+    let w=((cache.area.right-cache.area.left)/4).to_u64()
+    let h=((cache.area.bottom-cache.area.top)/4).to_u64()
+    if day!=0 {
+        district_wide_reduce(mut cache.day,w,h,day)
+        cache.day_ready|=day
+    }
+    if night!=0 {
+        district_wide_reduce(mut cache.night,w,h,night)
+        cache.night_ready|=night
     }
 }
 
@@ -148,8 +179,6 @@ priv fn district_wide_build(b:DistrictBlock,box:MapBox,day:[u8],night:[u8],gain:
         }
     }
     if !changed && faces.len()==0 {return DistrictWide{tried:true}}
-    district_wide_reduce(mut light,w.to_u64(),h.to_u64())
-    district_wide_reduce(mut dark,w.to_u64(),h.to_u64())
     DistrictWide{area:box,tried:true,day:move light,night:move dark,faces:move faces}
 }
 
@@ -183,7 +212,8 @@ priv fn district_wide_relight(mut cache:DistrictWide,b:DistrictBlock,day:[u8],ga
         district_wide_store(mut cache.day,p,c)
         dirty=true
     }
-    if dirty {district_wide_reduce(mut cache.day,w,((box.bottom-box.top)/4).to_u64())}
+    // Only a changed rounded 4x colour invalidates its daylight reductions.
+    if dirty {cache.day_ready=0}
     true
 }
 
@@ -194,21 +224,24 @@ priv fn district_wide_open(mut cache:DistrictWide,b:DistrictBlock,day:[u8],night
         if cache.tried {cache=DistrictWide{}}
         return
     }
-    if cache.tried && (cache.faces.len()==0 || (cache.epoch==sun.epoch && cache.strength==sun.strength)) {return}
     if plates {
         box=if cache.tried {cache.area} else {district_plate_box(box,district_plate_runways(map))}
     }
     if !wide_event_visible(box,x,y,n) {return}
-    let gain=[0i32;33]
-    if sun.strength>0 && sun.epoch>=0 {
-        gain=district_light(vegas_date(sun.epoch*10000+5000))
-        for i in 1u64..33 {gain[i]=gain[i]*sun.strength/100}
+    if !cache.tried || (cache.faces.len()!=0 && (cache.epoch!=sun.epoch || cache.strength!=sun.strength)) {
+        let gain=[0i32;33]
+        if sun.strength>0 && sun.epoch>=0 {
+            gain=district_light(vegas_date(sun.epoch*10000+5000))
+            for i in 1u64..33 {gain[i]=gain[i]*sun.strength/100}
+        }
+        if !cache.tried {cache=district_wide_build(b,box,day,night,gain,map,strip,plates)}
+        else if !district_wide_relight(mut cache,b,day,gain,map,strip) {cache=DistrictWide{tried:true};return}
+        cache.gain=gain
+        cache.epoch=sun.epoch
+        cache.strength=sun.strength
     }
-    if !cache.tried {cache=district_wide_build(b,box,day,night,gain,map,strip,plates)}
-    else if !district_wide_relight(mut cache,b,day,gain,map,strip) {cache=DistrictWide{tried:true};return}
-    cache.gain=gain
-    cache.epoch=sun.epoch
-    cache.strength=sun.strength
+    // Scale can change on a lighting hit or on a block with no faces.
+    district_wide_ready(mut cache,n)
 }
 
 fn district_wide_prepare(mut wide:WideMap,map:South,strip:[u32],day:[u8],night:[u8],
