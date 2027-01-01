@@ -63,8 +63,23 @@ REGIONAL = {
 }
 
 
-def stage(source, regional=False):
+# Public numerical material, canopy and traffic inputs only. The album
+# update must not consult an installation or read any other local packs.
+DETAIL = {
+    "pool-life.bin": (4925576, "829ffdb3fd718352b18a06dd643e2234e5cec261e3c254efc39d9f9da16b835c"),
+    "road-decks.bin": (262108, "ba3fbb5449111a653a87c7cb57d3e00e3f305c28b08eec9068334d374a0a010a"),
+    "premises-city.bin": (358405912, "38277534939bfb9cab2a22c5475389e714bfa0b817968941b5c69be216c348d6"),
+    "premises-ranch.bin": (8064, "45aac5fa7a3ae27e1816d7300a47a1ccd60dea3104028bb3ac43a921931530d5"),
+    "premises-relief.bin": (92564, "b594eca3c24dcf4487be889b7cc9cfb9de3953b7cebfd7aced34793a23af66c6"),
+    "premises-rim.bin": (73918168, "dc19af8d9d55bdc0e15459a822f66a437eb24d72fd84b1ee002b9660c1514bf6"),
+    "premises-west.bin": (15780, "711a756a0c4fbedfc149956d679fb71fe6aff33df67f57b4a647ef86f7df14ee"),
+}
+
+
+def stage(source, regional=False, detail=False):
     layers = LAYERS | REGIONAL if regional else LAYERS
+    if detail:
+        layers = LAYERS | REGIONAL | DETAIL
     for name, (size, checksum) in layers.items():
         path = source / name
         if not stat.S_ISREG(path.lstat().st_mode):
@@ -88,4 +103,6 @@ def stage(source, regional=False):
 
 
 if __name__ == "__main__":
-    stage(Path(sys.argv[1]), sys.argv[2:] == ['--regional'])
+    stage(
+        Path(sys.argv[1]), sys.argv[2:] == ["--regional"], sys.argv[2:] == ["--detail"]
+    )

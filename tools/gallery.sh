@@ -7,6 +7,7 @@ root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 mode=${1:-check}
 ff=${FFMPEG:-ffmpeg}
 readme_only=0
+updated=0
 regional_only=0
 fremont_only=0
 life_only=0
@@ -165,6 +166,10 @@ elif [[ $mode == check && $# == 2 && $2 == --life ]]; then
     life_only=1
     set -- check
 fi
+if [[ $mode == render && $# == 4 && $2 == --readme-update ]]; then
+    updated=1
+    set -- render --readme "$3" "$4"
+fi
 if [[ $mode == render && $# == 4 && $2 == --readme ]]; then
     readme_only=1
     set -- render "$3" "$4"
@@ -187,7 +192,7 @@ elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check [--readme|--life|--atlas|--mojave|--eclipse|--earth-detail|--barcelona|--devore] | tools/gallery.sh render [--readme|--readme-la|--life|--fremont] MAPS NEW_DIRECTORY | tools/gallery.sh render --atlas-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --barcelona MAPS NEW_DIRECTORY | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-middle BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-arrivals|--la-ground|--atlas|--vegas-primary|--vegas-primary-compare|--eclipse|--earth-detail|--drive|--devore|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check [--readme|--life|--atlas|--mojave|--eclipse|--earth-detail|--barcelona|--devore] | tools/gallery.sh render [--readme|--readme-update|--readme-la|--life|--fremont] MAPS NEW_DIRECTORY | tools/gallery.sh render --atlas-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --barcelona MAPS NEW_DIRECTORY | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-middle BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-arrivals|--la-ground|--atlas|--vegas-primary|--vegas-primary-compare|--eclipse|--earth-detail|--drive|--devore|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -528,7 +533,9 @@ PYFINE
     capture=--la
 elif (( readme_only )) && [[ $mode == render ]]; then
     public_layers=("$maps")
-    if grep -q '^readme-rim-' "$root/tools/readme-shots.txt"; then
+    if (( updated )); then
+        public_layers+=(--detail)
+    elif grep -q '^readme-rim-' "$root/tools/readme-shots.txt"; then
         public_layers+=(--regional)
     fi
     python3 -IB "$root/tools/readme_survey.py" "${public_layers[@]}"
@@ -796,7 +803,20 @@ elif [[ $mode == site ]]; then
 elif (( life_only )); then
     cp "$root/tools/life/shots.txt" shots
 elif (( readme_only )); then
-    cp "$root/tools/readme-shots.txt" shots
+    if (( updated )); then
+        # Keep each animated sequence with its matching original poster.
+        # The still-only refresh is independently reproducible.
+        awk 'NR==FNR {if ($9>1) {sub(/-motion$/, "", $1); paired[$1]=1}; next}
+             $9==1 && !($1 in paired)' "$root/tools/readme-shots.txt" "$root/tools/readme-shots.txt" > shots
+        # Optional incremental pass for the registered Resorts World
+        # projection, including interpolation at each edge.
+        if [[ ${README_RESORTS_WORLD_ONLY:-0} == 1 ]]; then
+            awk '$3 < 865 && $3 + 2560 > 681 && $4 < -56 && $4 + 1664 > -209' shots > north
+            mv north shots
+        fi
+    else
+        cp "$root/tools/readme-shots.txt" shots
+    fi
 else
     cat > shots <<'SHOTS'
 tropicana-work 1798660810000 1412 748 196 91 120 53 132 1250 10 52
@@ -994,7 +1014,10 @@ PYORBIT
         # Bash 3.2 treats an empty array as unset with nounset enabled.
         args=("$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step")
         if (( readme_only )); then
-            if [[ $name == readme-rim-* ]]; then args+=(--public-regional)
+            if (( updated )); then
+                if [[ $name == readme-rim-* ]]; then args+=(--survey-rim)
+                else args+=(--survey-centre); fi
+            elif [[ $name == readme-rim-* ]]; then args+=(--public-regional)
             else args+=(--public-desktop); fi
         fi
         if (( la_only || drive_only || devore_only || weather_only || atlas_only || primary_only || eclipse_only )); then args+=("$zoom"); fi
