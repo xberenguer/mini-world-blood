@@ -22,7 +22,7 @@ The [model](../src/golfrange.blood) samples 17 central positions across the venu
 At the closest standard view a [42.67 mm ball](https://www.usga.org/equipment-standards/equipment-rules-2019/equipment-rules/part-4-rule-4.html) spans roughly 0.03 screen pixels. A single faint glint follows the ball, shared among at most four display pixels. It fades during the last 180 milliseconds. Only the target registers the hit. The cart and rings have their own lighting.
 
 The ten rings keep their different colors. Their strongest strokes
-blend with the underlying grass at up to 133/256 after dark and
+blend with the underlying grass at up to 112/256 after dark and
 105/256 in full sun. The recess keeps less color than the rim.
 The center fades with the score. The far trench uses the same night
 ceiling. A [view from above the Las Vegas range](https://images.squarespace-cdn.com/content/v1/684e121dd3ef4156ea68934b/e3237c7e-69ac-4118-8130-d4b214648b88/33-web-or-mls-FJ7A8609.jpg)
