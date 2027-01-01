@@ -4,7 +4,7 @@ import numpy as np
 import shapely as sh
 from scipy import ndimage as nd
 
-from . import roofs
+from . import recent, roofs
 from .grid import BAY, Lattice, utm, world
 from .grounds import APRON, ISLAND, LOT, PAVED, PLANT, SLAB
 
@@ -92,13 +92,14 @@ class Campus(Lattice):
             layer[dst][mask] = sensor[src][mask]
 
     def coords(self, box):
-        v, u = np.mgrid[box]
+        v, u = np.mgrid[box] if isinstance(box[0], slice) else box
         e, n = utm(self.left + u * 0.5 - 0.25, self.top + v * 0.5 - 0.25)
         return e - 664000, n - 3995000
 
     def finish(self, data, stats):
         field = roofs.Surface(*self.profiles, None)
         raised, _ = roofs.buildings(self, field, stats)
+        recent.airport(self, raised)
         row = 2 * (self.top - BAY[1])
         col = 2 * (self.left - BAY[0])
         patch = data[row : row + self.shape[0], col : col + self.shape[1]]

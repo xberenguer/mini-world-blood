@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage as nd
 
-from . import airfield, dewey, grounds, roofs
+from . import airfield, dewey, grounds, recent, roofs, rvpark
 from .grid import AIRFIELD, BAY, SILVER, STAMP, Grid, read_ways, verified
 
 
@@ -53,6 +53,9 @@ def panel(root, block, names, ways, stats):
         take = raised[..., 0] != 0
         base[take] = raised[take]
         dewey.campus(grid, base)
+        if name == "silver":
+            recent.veil(grid, base, field)
+            rvpark.apply(grid, base, field)
         grid.data[grid.inside] = base[grid.inside]
         print(name, np.count_nonzero(grid.inside & (base[..., 0] > 0)), "samples", flush=True)
         del grid, field, raised, footprints, base, take
