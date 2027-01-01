@@ -1,0 +1,104 @@
+namespace projector
+
+// Bellagio offers taxis and door assistance at its main entrance 24/7.
+// https://bellagio.mgmresorts.com/en/amenities/transportation.html
+// This is a possible destination for an existing Park MGM fare. The
+// passenger, destination, bag, porter and travel times are estimates.
+// The intervening trip stays on the county clock, off screen.
+const BELLAGIO_ARRIVAL:i32=48
+
+@derive(Copy,Eq)
+struct BellagioStop {
+    cab:StripCurbTaxi=StripCurbTaxi{},place:i32=0
+    enter:i64=0,exit:i64=0,bag:bool=false
+}
+
+struct BellagioBook {slot:i64= -1,visit:BellagioStop=BellagioStop{}}
+
+// One entire arrival per ten-minute window at most. Reject overlapping
+// calls rather than changing a pickup, driver or the next reservation.
+// Check the preceding 30 minutes, including the previous Pacific day.
+// The longest county run is 24 minutes with up to two minutes boarding.
+priv fn bellagio_select(slot:i64)->BellagioStop {
+    let start=slot*600000
+    let cache=StripCurbTaxiCache{}
+    for j in -6i64..2 {
+        let q=strip_curb_taxi_at(mut cache,start+j*300000)
+        if q.car==0 {continue}
+        let f=q.fare
+        if f.drop-f.depart>900000 || auto_seed(f.trip,7911)%3!=0 {continue}
+        let enter=f.drop-48000
+        let exit=f.empty+44000
+        if enter<start || exit>start+600000 || enter<q.release+180000 || exit>f.release ||
+                exit>DIAL_LAST || strip_diversion(vegas_date(enter),q.car) ||
+                strip_diversion(vegas_date(exit-1),q.car) {continue}
+        return BellagioStop{cab:q,place:BELLAGIO_ARRIVAL,enter:enter,exit:exit,
+            bag:f.empty-f.drop>=50000 && auto_seed(f.trip,7912)%3!=0}
+    }
+    BellagioStop{}
+}
+
+fn bellagio_stop(mut book:BellagioBook,now:i64)->BellagioStop {
+    if now<DIAL_FIRST || now>DIAL_LAST {return BellagioStop{}}
+    let slot=now/600000
+    if book.slot!=slot {
+        book.visit=bellagio_select(slot)
+        book.slot=slot
+    }
+    book.visit
+}
+
+fn bellagio_cab(v:BellagioStop,now:i64)->StripCurbTaxiPose {
+    if v.place!=BELLAGIO_ARRIVAL || now<v.enter || now>=v.exit {return StripCurbTaxiPose{}}
+    let f=v.cab.fare
+    if now<f.drop {
+        let left=(f.drop-now).to_i32()
+        let t=left.to_f64()/1000.0
+        let d=if t<6.0 {t*t/12.0} else {t-3.0}
+        return StripCurbTaxiPose{phase:.Carrying,metres:196.0*(1.0-d/45.0),
+            brake:lamp_fade(6250-left,500),fade:lamp_fade((now-v.enter).to_i32(),2300)}
+    }
+    if now<f.empty {return StripCurbTaxiPose{phase:.Dropoff,metres:196.0,brake:256,fade:256}}
+    let age=(now-f.empty).to_i32()
+    let t=age.to_f64()/1000.0
+    let d=if t<4.0 {t*t/8.0} else {t-2.0}
+    StripCurbTaxiPose{phase:.Reposition,metres:196.0+161.412*d/42.0,
+        brake:256-lamp_fade(age,380),fade:lamp_fade((v.exit-now).to_i32(),2800)}
+}
+
+// A porter comes out to meet selected longer calls. The visitor leaves
+// from the passenger door, the porter from the trunk several seconds
+// later. The cab does not move while the visitor or bags are alongside.
+fn bellagio_guest(v:BellagioStop,now:i64,porter:bool)->Walker {
+    if v.place!=BELLAGIO_ARRIVAL || now<v.enter || now>=v.exit || (porter && !v.bag) {return Walker{}}
+    let f=v.cab.fare
+    let age=now-f.drop
+    if !porter {
+        return companion(Outing{age:age-3500,tag:auto_seed(f.trip,7913),size:1,
+            trip:22000,dwell:1100,toward_show:true},0)
+    }
+    let tag=30023000+auto_seed(f.drop/28800000,7914)%12
+    if age>=0 && age<11500 {return Walker{tag:tag,still:true,shade:256}}
+    let leaving=age>=11500
+    let walk=if leaving {26000i64} else {20400}
+    let travel=if leaving {age-11500+1100} else {age+21500}
+    companion(Outing{age:travel,tag:tag,size:1,trip:walk,dwell:1100,home:!leaving,toward_show:true},0)
+}
+
+// The operator directs customers past the Bell Desk to its north drive.
+// https://parkmgm.mgmresorts.com/en/amenities/transportation.html
+// Consult a distinct future reservation cache, never the current
+// Bellagio curb. A missed connection cannot invent another passenger.
+fn bellagio_board(mut link:BellagioBook,cab:StripCurbTaxi,now:i64)->Walker {
+    if cab.car==0 || now<cab.fare.pickup-14500 || now>=cab.fare.pickup+9000 {return Walker{}}
+    let f=cab.fare
+    let v=bellagio_stop(mut link,f.drop)
+    if v.cab!=cab {return Walker{}}
+    let age=now-f.pickup
+    let tag=auto_seed(f.trip,7913)
+    if age< -7200 {
+        return companion(Outing{age:age+14500,tag:tag,size:1,trip:6200,dwell:1100,toward_show:true},0)
+    }
+    let left=5200+auto_seed(f.trip,7915)%3700-age.to_i32()
+    Walker{tag:tag,still:true,shade:lamp_fade(left,1200),progress:1.0}
+}

@@ -1,0 +1,114 @@
+namespace projector
+
+// A private party leaves Paris Self Parking, collects its passengers
+// under the hotel canopy and keeps the same car for an existing Rio
+// lunch or shopping visit. This is an inferred checkout around 11 am,
+// not a taxi rank, a rideshare pickup or a recorded hotel reservation.
+// https://www.caesars.com/content/dam/empire/plv/property/rideshare/paris-las-vegas-map.pdf
+// https://www.booking.com/hotel/us/harrah-s-paris.html
+const PARIS_CHECKOUT:i32=49
+
+@derive(Copy,Eq)
+struct ParisVisit {
+    trip:HouseholdTrip=HouseholdTrip{},next:HouseholdTrip=HouseholdTrip{}
+    passer:i32=0,walk:i64=0,clear:i64=0,pickup:i64=0,load:i64=0
+    line:i64=0,release:i64=0,finish:i64=0
+}
+
+fn paris_checkout(b:StripDiary)->ParisVisit {
+    // Only one sampled pickup per day. The garage and the connecting
+    // drive must fit before a confirmed party with at least two members.
+    let day=b.day.to_i64()
+    let found=ParisVisit{}
+    let best=1000000i32
+    for s in b.visits {
+        if (s.reason!=.Meal && s.reason!=.Shop) || s.party.people<2 {continue}
+        let z=s.trip
+        let handoff=z.request.leave
+        if handoff<b.origin+614*60000 || handoff>=b.origin+675*60000 {continue}
+        // Give each household at most one possible morning in eight.
+        // This rotates across weekdays. A missing Rio booking stays quiet.
+        if b.day%8!=auto_seed(day/8,z.person)%8 {continue}
+        let draw=auto_seed(day,z.person)
+        if draw>=best {continue}
+        // Node 10278533308 has signals but no measured plan here.
+        // Reserve 8.5 s inside the side street's modeled 25.5 s split
+        // of the local 74 s cycle. Do not enter on a short remainder.
+        let phase=4800+(draw%8701).to_i64()
+        let slot=signal_window(0,handoff-8500)
+        let release=handoff-8500-(slot.phase+slot.cycle-phase)%slot.cycle
+        if strip_diversion(vegas_date(release),z.car) {continue}
+        let line=release-phase-1200-(auto_seed(day,z.car)%39001).to_i64()
+        let load=line-39000
+        let pickup=load-35000-(auto_seed(day,z.home)%35001).to_i64()
+        let clear=pickup-47000
+        let cross=auto_seed(day,8018+z.person)
+        let passer=if cross%4==0 {0i32} else {household_person(household(3002400+cross/4%64),0)}
+        let enter=clear-(if passer==0 {35100i64+(draw%1901).to_i64()} else {47300i64+(cross%3001).to_i64()})
+        let arrive=enter-(31+draw%62).to_i64()*60000
+        let plan=household_plan(household_owner(z.person))
+        let trip=household_book(mut plan,HouseholdRequest{place:PARIS_CHECKOUT,
+            companions:z.request.companions,leave:arrive-(12+cross%17).to_i64()*60000,
+            arrive:arrive,exit:enter,back:handoff})
+        // Consecutive reservations share the boundary, with no intervening
+        // instant at home. No reroll of the driver, paint, bay or Rio clock.
+        if trip.mode!=.Drive || trip.person!=z.person || trip.car!=z.car ||
+                household_book(mut plan,z.request)!=z {continue}
+        found=ParisVisit{trip:trip,next:z,passer:passer,walk:clear-29300,clear:clear,
+            pickup:pickup,load:load,line:line,release:release,finish:release+8500}
+        best=draw
+    }
+    found
+}
+
+// Shared trapezoidal motion. Let the car stop before the uncontrolled
+// crossing, wait for a pedestrian to clear and slow for the luggage stop.
+fn paris_car(v:ParisVisit,now:i64)->RioCar {
+    if now<v.trip.request.exit || now>=v.finish {return RioCar{}}
+    let c=RioCar{stage:.Enter,power:256,visible:256}
+    let m=0.0f64
+    if now<v.clear {
+        let age=(now-v.trip.request.exit).to_i32()
+        m=134.0*beam_leg(age,34000,8000)
+        c.visible=lamp_fade(age,2700)
+        c.brake=lamp_fade(age-26000,450)
+        if age>=34000 {c.stage=.Waiting}
+    } else if now<v.pickup {
+        let age=(now-v.clear).to_i32()
+        m=134.0+186.0*beam_leg(age,47000,5600)
+        c.brake=if age<450 {256-lamp_fade(age,450)} else {lamp_fade(age-41400,450)}
+    } else if now<v.load {
+        m=320.0
+        c.stage=.Waiting
+        c.brake=256
+        c.visible=0
+    } else if now<v.release {
+        let age=(now-v.load).to_i32()
+        m=320.0+120.0*beam_leg(age,39000,4600)
+        c.stage=if now>=v.line {.Waiting} else {.Approach}
+        c.brake=if age<450 {256-lamp_fade(age,450)} else {lamp_fade(age-34400,450)}
+    } else {
+        let age=(now-v.release).to_i32()
+        c.stage=.Depart
+        m=440.0+39.326*beam_leg(age,17000,4300)
+        c.brake=256-lamp_fade(age,450)
+        // Hand the trip off before the hidden through lane. The Rio
+        // reservation carries the rest of the unobserved drive.
+        c.visible=lamp_fade(6900-age,3600)
+    }
+    c.point=paris_drive(m)
+    c
+}
+
+// A separate passer emerges from the covered walk, slows on the
+// intervening steps and waits at the kerb before crossing Paris Drive.
+fn paris_passer(v:ParisVisit,now:i64)->Walker {
+    let a=now-v.walk
+    if v.passer==0 || a<0 || a>=28600 {return Walker{}}
+    let m=if a<11500 {10.578+14.032*a.to_f64()/11500.0}
+        else if a<15900 {24.610+3.484*(a-11500).to_f64()/4400.0}
+        else if a<17800 {28.094}
+        else {28.094+13.445*(a-17800).to_f64()/10800.0}
+    Walker{tag:v.passer,progress:m,step:if a>=15900 && a<17800 {15900} else {a},
+        shade:lamp_fade(std.num.min(a,28600-a).to_i32(),850)}
+}
