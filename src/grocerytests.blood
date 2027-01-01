@@ -1,0 +1,213 @@
+namespace projector
+
+test "Grocery keeps the work driver and same car across quiet intervals, closures and local clock changes" {
+    assert grocery_close(VegasTime{year:2026,month:11,day:26,weekday:4})==0
+    assert grocery_close(VegasTime{year:2026,month:12,day:24})==18
+    assert grocery_close(VegasTime{year:2026,month:12,day:25})==0
+    assert grocery_close(VegasTime{year:2026,month:12,day:31})==23
+    assert grocery_close(VegasTime{year:2027,month:1,day:1})==23
+    let b=StripDiary{}
+    let shifts=0i32
+    let rest=0i32
+    let pairs=0i32
+    let yields=0i32
+    let silent=0i32
+    let alone=0i32
+    for day in vegas_january(2026)+359..vegas_january(2029) {
+        strip_plan(mut b,day)
+        let v=b.grocery
+        let t=vegas_date(b.origin+43200000)
+        if v.trip.car==0 {silent+=1;continue}
+        assert v.trip.mode==.Drive && v.trip.request.place==GROCERY_STORE
+        let r=v.trip.request
+        assert r.leave>=b.origin+6*3600000 && r.back<=b.origin+grocery_close(t).to_i64()*3600000
+        assert life_day(r.leave,vegas_date(r.leave))==day && life_day(r.back,vegas_date(r.back))==day
+        assert r.arrive-r.leave==grocery_duration(false,v.inbound,0).to_i64()
+        assert r.back-r.exit==grocery_duration(true,v.outbound,v.crossing).to_i64()
+        assert v.walk_in>=r.arrive+12000 && v.walk_out>v.walk_in+12*60000 && r.exit>v.walk_out+44000
+        let h=household_owner(v.trip.car)
+        for old in b.visits {
+            if old.reason==.Counter || old.reason==.Collect {
+                assert old.trip.home!=v.trip.home && old.trip.car!=v.trip.car && old.trip.person!=v.trip.person
+            }
+        }
+        assert household_person(h,0)==v.trip.person && v.trip.car==household_car(h,0)
+        let trips=[v.prior,v.trip]
+        if v.prior.car!=0 {
+            shifts+=1
+            assert v.prior.car==v.trip.car && v.prior.person==v.trip.person && v.prior.home==v.trip.home
+            assert v.prior.request.place==RIO_ROUTINE && r.leave-v.prior.request.back>=27*60000
+            assert !household_car_home(h,trips,0,v.prior.request.exit)
+            assert household_car_home(h,trips,0,v.prior.request.back)
+        } else {rest+=1}
+        assert household_car_home(h,trips,0,r.leave-1) && household_car_home(h,trips,0,r.back)
+        for now in [r.leave,r.arrive,r.exit,r.back-1] {
+            assert !household_car_home(h,trips,0,now)
+            assert (household_at(h,trips,now).people&(1|r.companions))==0
+        }
+        if r.companions==2 {pairs+=1} else {alone+=1}
+        if v.crossing>0 {yields+=1}
+        assert !grocery_active(v,r.back) && !grocery_active(v,r.leave-1)
+        assert grocery_pose(v,r.arrive).parked && grocery_pose(v,r.exit).parked
+        assert grocery_pose(v,r.exit+2000).reverse && !grocery_pose(v,r.exit+6050).reverse
+        assert grocery_pose(v,r.arrive).p.x==grocery_pose(v,r.exit).p.x
+        for back in [false,true] {
+            let first=if back {r.exit} else {r.leave}
+            let wait=if back {v.outbound+v.crossing} else {v.inbound}
+            let released=first+grocery_release(back).to_i64()+wait.to_i64()
+            assert (released+17000)%90000<32000
+            assert !grocery_pose(v,released).parked && grocery_pose(v,released-100).brake==256
+            let walk=if back {v.walk_out} else {v.walk_in}
+            for i in 0i32..v.people {
+                let a=grocery_foot(v,walk+17000,i)
+                assert a.power==256 && a.tag==v.trip.person+i
+            }
+            assert grocery_foot(v,walk+46000,0).power==0
+        }
+    }
+    assert shifts>110 && rest>35 && pairs>12 && alone>120 && yields>30 && silent>260
+    strip_plan(mut b,vegas_january(2026)+354)
+    assert b.grocery==GroceryVisit{}
+}
+
+test "Grocery turns stay smooth through both Serene signals, aisle reversal and home loop" {
+    let home=grocery_route(false,0,0,0)
+    let bay=grocery_route(true,0,0,0)
+    for q in [0i32,58000] {
+        let ped=if q==0 {0i32} else {12000}
+        for back in [false,true] {
+            let end=grocery_duration(back,q,ped)
+            assert grocery_route(back,-1,q,ped).fade==0 && grocery_route(back,end+1,q,ped).fade==0
+            ranch_same(grocery_route(back,end,q,ped),if back {home} else {bay})
+            let prev=grocery_route(back,0,q,ped)
+            let p=ranch_xy(prev.p)
+            let old_e=0.0
+            let old_n=0.0
+            let distance=0.0
+            let ms=20i32
+            while ms<=end {
+                let cur=grocery_route(back,ms,q,ped)
+                let s=ranch_xy(cur.p)
+                let e=s.x-p.x
+                let n=s.y-p.y
+                let d=std.f64.sqrt(e*e+n*n)
+                let u=e-old_e
+                let v=n-old_n
+                assert d<0.31 && u*u+v*v<0.0012*0.0012
+                assert cur.p.dx*prev.p.dx+cur.p.dy*prev.p.dy>0.998
+                assert cur.fade>=0 && cur.fade<=256 && cur.brake>=0 && cur.brake<=256
+                if s.y>410.0 && s.y<860.0 {
+                    let divider=897.52+(s.y-364.59)*0.0072
+                    if back {assert s.x>divider && n>0.0} else {assert s.x<divider && n<0.0}
+                }
+                if s.x>1043.0 && s.x<1049.0 && s.y>217.0 && s.y<278.0 {assert n<0.0}
+                if s.x>1062.0 && s.x<1067.0 && s.y>217.0 && s.y<278.0 && !prev.reverse && !cur.reverse {assert n>= -0.0001}
+                distance+=d
+                old_e=e
+                old_n=n
+                p=s
+                prev=cur
+                ms+=20
+            }
+            if back {assert distance>1520.0 && distance<1540.0} else {assert distance>1320.0 && distance<1345.0}
+        }
+    }
+}
+
+test "Grocery gets the pair back to the same stall, yields to a different walker and seeks through a quiet day" {
+    let b=StripDiary{}
+    strip_plan(mut b,20816)
+    let v=b.grocery
+    let r=v.trip.request
+    assert v.people==2 && v.crossing>0 && v.trip.car!=0
+    assert grocery_foot(v,v.walk_in+17000,2).power==0
+    for first in [v.walk_in,v.walk_out] {
+        for i in [0i32,1] {
+            assert grocery_foot(v,first-1,i).power==0
+            assert grocery_foot(v,first+45000,i).power==0
+            let a=grocery_foot(v,first+5000,i)
+            let z=grocery_foot(v,first+30000,i)
+            let enter=site_metres(harmony_origin(),a.at.x,a.at.y)
+            let out=site_metres(harmony_origin(),z.at.x,z.at.y)
+            assert a.power>0 && z.power>0 && a.tag==z.tag
+            if first==v.walk_in {assert out.y>enter.y+21.0} else {assert enter.y>out.y+21.0}
+        }
+    }
+    let hold=r.exit+43200
+    let base=grocery_pose(v,hold)
+    assert base.brake==256
+    let ms= -12500i64
+    let count=0i32
+    while ms<=18500 {
+        let now=hold+ms
+        let q=grocery_pose(v,now)
+        if ms>=0 && ms<=v.crossing.to_i64() {ranch_same(base,q)}
+        let f=grocery_foot(v,now,0)
+        assert grocery_foot(v,now,1).power==0
+        if f.power!=0 {
+            assert f.tag!=v.trip.person && f.tag!=v.trip.person+1
+            let p=ranch_xy(q.p)
+            let w=site_metres(harmony_origin(),f.at.x,f.at.y)
+            let u=p.x-w.x
+            let n=p.y-w.y
+            assert u*u+n*n>3.4*3.4
+            count+=1
+        }
+        ms+=50
+    }
+    assert count>275
+    strip_plan(mut b,20817)
+    assert b.grocery==GroceryVisit{}
+    strip_plan(mut b,20820)
+    assert b.grocery.prior.car==v.trip.car && b.grocery.trip.car==v.trip.car
+    strip_plan(mut b,20816)
+    assert b.grocery==v
+}
+
+test "Grocery shows one printable car at all three fields and yields to a missing survey or local fleet" {
+    let map=no_extension()
+    assert !grocery_registered([]) && !grocery_ready(map,false)
+    map.valley=.Some(Valley{bytes:Vec.filled(0,0u8),grocery:true})
+    assert !grocery_ready(map,false)
+    map.solar.data=.Some(Vec.filled(32,15u8))
+    assert !grocery_ready(map,false)
+    map.solar.data=.Some(Vec.filled(SOLAR_BASE,15u8))
+    assert !grocery_ready(map,true) && grocery_ready(map,false)
+    let b=StripDiary{}
+    strip_plan(mut b,20833)
+    let v=b.grocery
+    let r=v.trip.request
+    assert v.trip.car!=0 && v.crossing>0
+    let pan=valley_pan(7100,3690)
+    let field=Vec.filled(1280*832,0x807870u32)
+    let marks=[0u64;832]
+    let fleet=HomeFleet{}
+    let off=HomeFleet{raw:Vec.filled(1,0u8)}
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    for n in [128i32,192,256] {
+        let x=region_origin(pan.x,RIDGE_LEFT,RIDGE_RIGHT,1280,n)
+        let y=region_origin(pan.y,RIDGE_TOP,RIDGE_BOTTOM,832,n)
+        let read=0i32
+        for now in [r.leave+27000,r.arrive-16000,v.walk_in+17000,r.arrive+300000,r.exit+3400,r.exit+44000,r.back-8000] {
+            let t=vegas_date(now)
+            for c in mut field {c=0x807870}
+            if n==128 {
+                grocery_near(mut field,mut marks,mut b,map,pan,true,now,t,t.sunlight)
+                pan.road_backdrop=true
+                grocery_near(mut field,mut marks,mut b,map,pan,false,now,t,t.sunlight)
+                pan.road_backdrop=false
+            } else {grocery_wide(mut field,mut b,mut off,map,x,y,n,now,t,t.daylight)}
+            for c in field {assert c==0x807870}
+            if n==128 {grocery_near(mut field,mut marks,mut b,map,pan,false,now,t,t.sunlight)}
+            else {grocery_wide(mut field,mut b,mut fleet,map,x,y,n,now,t,t.daylight)}
+            let _=convert(mut pix,field,mut keys)
+            let peak=ranch_peak(pix,keys)
+            assert ascii_frame(pix) && peak>0
+            if peak>=12 {read+=1}
+        }
+        assert read>=4
+    }
+    map.valley=.Some(Valley{bytes:Vec.filled(0,0u8)})
+    assert !grocery_ready(map,false)
+}
