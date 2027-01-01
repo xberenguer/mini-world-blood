@@ -68,9 +68,17 @@ The Spanish Trail year uses 122 samples at three-day intervals on the public dis
 
 Both commands decode the media to RGBA. Large clips stream through a single temporary file in batches of at most 120 MiB of pixels plus PAM headers. A truncated batch or extra frame fails the check. Blood checks the size, frame count, opacity, two-colour limit and all glyph masks in every frame. It also rejects blank frames and motionless animations. Review the results at native size, copy just the approved files into `docs/gallery`, then rerun the check. Add any new shot to the list so no file escapes verification.
 
+### Full-screen README
+
+Each still keeps all 512 columns and all 236 complete rows of the 2560 × 1664 display. The archive discards six pixels at either vertical edge to keep whole glyphs. The [Vegas cameras](tools/readme-shots.txt) use the ordinary closest zoom. The two loops use a rectangle from the same view. Their reduced-motion posters reproduce the screen above at the chosen instant. Only the bottom-right credit moves into the crop.
+
+The January 1 captures come from the [desktop preview](https://github.com/xberenguer/mini-world-blood/tree/codex/silverton-bass-pro-20270101). The public survey uses dated OpenStreetMap, Overture, Microsoft, USDA NAIP, USGS 3DEP and Sentinel sources. No desktop artwork, local media, saved camera or live reports enter the captures. The public browser release can show an earlier survey. The [LA](tools/la-shots.txt), [Barcelona](tools/bcn-shots.txt), [drive](tools/drive-shots.txt) and [weather](tools/weather-shots.txt) lists also record the scale of each full screen.
+
+Run `python3 -BS tools/readme_frames.py` with FFmpeg on PATH to compare registered rectangles, times and poster pixels. Run `tools/gallery.sh check` for every frame and `python3 -BS tools/guide_check.py --coverage` for the guide links and reduced-motion alternatives.
+
 ### Illustrated previews
 
-The Strip day uses the same crop as the opening still and the hold curve from the city clock. Compare the two first frames with `cmp strip.webp strip-day.webp`. Check for 170 frames at 10 fps. The native GIF exceeds GitHub’s preview proxy limit. Publish the verified `strip-day.gif` as a versioned asset of this repository alongside the Pages copy, verify the downloaded bytes and update the links in the README and [watch guide](docs/WATCH.md) together. Keep the reduced-motion poster on Pages. The video and poster stay out of Git.
+The Strip day in the watch guide uses the same crop as its poster and the hold curve from the city clock. Compare the two first frames with `cmp strip.webp strip-day.webp`. Check for 170 frames at 10 fps. The native GIF exceeds GitHub’s preview proxy limit. Publish the verified `strip-day.gif` as a versioned asset of this repository alongside the Pages copy, verify the downloaded bytes and update the [watch guide](docs/WATCH.md) and its matching poster. Keep the reduced-motion poster on Pages. The video and poster stay out of Git.
 
 For the authorized project site, select **illustrated** and **district** on the existing [manual release](docs/BROWSER.md#illustrated-edition). It renders the [shot list](tools/site-shots.txt) with the prepared site layers, then verifies the decoded stills and GIF frames before deployment. To test the same output outside the checkout, run the following with a prepared site.
 
@@ -78,7 +86,7 @@ For the authorized project site, select **illustrated** and **district** on the 
 tools/gallery.sh site ../site ../previews
 ```
 
-The opening Strip animation uses the same 320 × 154 cells as the night still. The first frame keeps the original camera and time. The capture then sends the one-minute tap and 250 ms hold repeat through the desktop clock, finishing one revolution in 17 seconds at 10 frames per second. The last sample lands on the clock stop. Playback restarts directly. Generate the palette in a separate pass, then check every decoded frame in batches below the verifier’s memory limit.
+The Strip animation in the watch guide uses the same 320 × 154 cells as the night still. The first frame keeps the original camera and time. The capture then sends the one-minute tap and 250 ms hold repeat through the desktop clock, finishing one revolution in 17 seconds at 10 frames per second. The last sample lands on the clock stop. Playback restarts directly. Generate the palette in a separate pass, then check every decoded frame in batches below the verifier’s memory limit.
 
 For a district site with either centre, keep its generated `index.html` and optional `northcast.bin.gz` with the verified maps. The site renderer checks the district layers and the companion before loading it for fresh previews. Older sites without it retain the previous lighting. A companion on an ordinary survey site fails verification. The archive `render` and `check` paths stay independent of this file.
 

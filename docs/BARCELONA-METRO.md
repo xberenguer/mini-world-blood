@@ -31,6 +31,7 @@ same locations without the new activity.
 
 | Place | Camera |
 | --- | --- |
+| <a name="bcn-city-full"></a>City overview | `#view=1782036000000,-2200000,540000,295` |
 | <a name="bcn-diagonal"></a>West Diagonal | `#view=1782036000000,-6030000,-270000,1500` |
 | <a name="bcn-esplugues"></a>[Esplugues](BARCELONA-WEST.md) | `#view=1782036000000,-7000000,-430000,1950` |
 | <a name="bcn-mataro"></a>[Mataró](BARCELONA-BUILDINGS.md) | `#view=1782053700000,22671000,17202000,2200` |
