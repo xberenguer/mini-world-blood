@@ -1,0 +1,199 @@
+namespace projector
+
+// A single bounded reconstruction on either side of the northern join.
+// Both bodies fit inside this rectangle. Only the measured upper section
+// of each column belongs here. The original base, lake and gardens stay.
+const COPPER_X:i32=543
+const COPPER_Y:i32= -16
+const COPPER_W:i32=140
+const COPPER_H:i32=166
+const COPPER_SIZE:u64=140*166
+const COPPER_POINTS:u64=4*COPPER_SIZE
+const COPPER_SUN:u64=COPPER_SIZE/4
+
+struct CopperPlan {
+    day:Vec<u32>=Vec.filled(COPPER_POINTS,0u32)
+    night:Vec<u32>=Vec.filled(COPPER_POINTS,0u32)
+    cast:Vec<u8>=Vec.filled(COPPER_SUN,0u8)
+}
+
+priv fn copper_well(c:CopperCut,u:i32,v:i32,inset:i32,encore:bool)->(u32,u32) {
+    let y=v*50-25
+    let d=y-c.back
+    let front=c.lip-y
+    let h=(c.grade-c.lip+25)/50
+    let top=(c.rear-c.back+25)/50
+    let rise=if inset!=0 {inset} else if front<d {h} else {top}
+    let grainy=grain(u/3,v/3+22)%9-4
+    let color=if encore {0x856357u32} else {0x6d504a}
+    if front<64 || d<51 {
+        color=if front<33 {0x563d3b} else {0x906959}
+    } else if inset>0 {
+        // Visible troughs were clipped to their foreground lip during
+        // measurement. Keep their lower receiver height for sunlight.
+        color=if encore {
+            if inset>=97 {0xc6aa89u32} else if inset>94 {0xa8846c} else {0xb6967a}
+        } else if inset>=91 {0xb0acaa} else if inset>=89 {0xb9a593} else {0xb4a396}
+    } else {
+        // Raised perimeter strips and clusters against a warm inner wall.
+        let end=if encore {u<1122 || u>1203} else {u<1249 || u>1318}
+        if front>119 && d>100 && end {color=if encore {0x987964} else {0x938581}}
+        if d>=48 && d<102 {color=twilight(0xb3a391,color,93)}
+    }
+    color=tint(color,grainy)
+    (color|(rise.to_u32()<<24),twilight(0x675052,roof_night(color),if front<53 || d<63 {76u32} else {37}))
+}
+
+priv fn copper_section(mut p:CopperPlan,knots:[i32],slots:[i32],encore:bool) {
+    let start=0u64
+    for u in knots[0]..=knots[knots.len()-6] {
+        let c=copper_cut(knots,u)
+        let col=u-2*COPPER_X
+        let high=(c.grade-c.lip+25)/50
+        let far=(c.rear-c.back+25)/50
+        // Each caster covers two native samples. Pick the higher rim
+        // that crosses its plan, without adding two tower shadows.
+        for row in (c.rear+25)/50..=(c.grade+24)/50 {
+            let k=((row-2*COPPER_Y)/4*(COPPER_W/2)+col/4).to_u64()
+            let height=if 2*row*50-50<c.grade+c.rear {far} else {high}
+            p.cast[k]=std.num.max(p.cast[k],height.to_u8())
+        }
+        while start<slots.len() && slots[start]<u {start+=4}
+        for v in ((c.back+25)/50-1)..c.stop {
+            let y=v*50-25
+            if y<c.back {continue}
+            let at=((v-2*COPPER_Y)*COPPER_W*2+col).to_u64()
+            if y<c.lip {
+                let inset=0i32
+                let i=start
+                while i<slots.len() && slots[i]==u {
+                    if v>=slots[i+1] && v<slots[i+2] {inset=slots[i+3];break}
+                    i+=4
+                }
+                let roof=copper_well(c,u,v,inset,encore)
+                p.day[at]=roof.0
+                p.night[at]=roof.1
+            } else {
+                let ink=copper_wall(c,u,v,encore)
+                p.day[at]=0xff000000|ink.0
+                p.night[at]=ink.1
+            }
+        }
+    }
+}
+
+// Reuse the nearest clear surface behind an older, taller extrusion.
+// A 103 or 106 receiver at the registered tower is required. Never
+// sample below the new roof or copy an old tower pixel onto the site.
+priv fn copper_old(roof:RoofReceivers)->Vec<u32> {
+    let cells=Vec.filled(COPPER_SIZE,0u32)
+    for y in 0i32..COPPER_H {
+        let row=(COPPER_Y+y-NORTH_TOP).to_u64()
+        for j in roof.rows[row].to_u64()..roof.rows[row+1].to_u64() {
+            let f=roof.faces[j]
+            let x=(f&0xffffffff).to_i32()+NORTH_LEFT-COPPER_X
+            if x<0 || x>=COPPER_W {continue}
+            cells[(y*COPPER_W+x).to_u64()]=(f>>32).to_u32()
+        }
+    }
+    cells
+}
+
+priv fn copper_merge(mut day:[u32],mut night:[u32],mut n:North,mut cover:[u8],
+        mut sun:[u8],p:CopperPlan,old:[u32])->Vec<u32> {
+    let out=Vec.filled(COPPER_SIZE,0xfefefefeu32)
+    for i in 0i32..COPPER_W {
+        let x=i+COPPER_X
+        let background=0u32
+        let dim=0u32
+        let bh=0u32
+        for j in 0i32..COPPER_H {
+            let y=j+COPPER_Y
+            let local=(j*COPPER_W+i).to_u64()
+            let sx=x-NORTH_LEFT
+            let sy=y-NORTH_TOP
+            let at=32+2*(sy/2*SOLAR_W+sx/2).to_u64()
+            if i%2==0 && j%2==0 {
+                let z=p.cast[(j/2*(COPPER_W/2)+i/2).to_u64()]
+                let h=sun[at]
+                if h==106 && x>=543 && x<=615 && y>=36 && y<=56 ||
+                    h==103 && x>=601 && x<=681 && y>=100 && y<=146 {
+                    sun[at]=z
+                } else if z>h {sun[at]=z}
+            }
+            let k=if y<0 {(sy*NORTH_COLS+sx).to_u64()} else {(1280*y+x).to_u64()}
+            let prior=if y<0 {n.light[k]} else {day[k]}
+            let lamp=if y<0 {n.dark[k]} else {night[k]}
+            let a=[prior;4]
+            let b=[lamp;4]
+            let height=0xfefefefeu32
+            let mask=0u8
+            let next=(4*j*COPPER_W+2*i).to_u64()
+            let legacy=if y>= -14 && y<10 && x>=545 && x<=614 {106u32}
+                else if y>=49 && y<=105 && x>=605 && x<=680 {103}
+                else {0}
+            for q in 0u64..4 {
+                let u=next+(q/2)*280+q%2
+                let shift=q.to_u32()*8
+                let h=(old[local]>>shift)&255
+                let z=p.day[u]>>24
+                if z!=0 {
+                    a[q]=p.day[u]&0xffffff
+                    b[q]=p.night[u]
+                    mask|=1u8<<q.to_u8()
+                } else if legacy!=0 && h==legacy {
+                    a[q]=background
+                    b[q]=dim
+                    z=(bh>>shift)&255
+                } else {continue}
+                height=(height&(0xffffffffu32^(255u32<<shift)))|(z<<shift)
+            }
+            if height==0xfefefefe {
+                background=prior
+                dim=lamp
+                bh=old[local]
+                continue
+            }
+            out[local]=height
+            let light=avg(avg(a[0],a[1]),avg(a[2],a[3]))
+            let dark=avg(avg(b[0],b[1]),avg(b[2],b[3]))
+            if y<0 {
+                n.light[k]=light
+                n.dark[k]=dark
+                cover[k]|=mask
+            } else {day[k]=light;night[k]=dark}
+            if mask==15 {sun[at+1]&=255u8^(1u8<<((sx%2)+2*(sy%2)).to_u8())}
+        }
+    }
+    out
+}
+
+fn copper_install(mut day:[u32],mut night:[u32],mut map:South) {
+    if day.len()!=1280*832 || night.len()!=day.len() || !strip_matched(map) ||
+        map.solar.survey_center || map.solar.copper || map.solar.roofs.rows.len()!=VALLEY_H.to_u64()+1 {return}
+    if lot_stamp(day,MapBox{left:550,top:10,right:608,bottom:40})!=0xda073f06dcada074 ||
+        lot_stamp(day,MapBox{left:610,top:70,right:640,bottom:102})!=0x5e0f1aa9bb64c145 {return}
+    let .Some(n)=move map.north else {map.north=.None;return}
+    if n.skyline && n.survey_time==map.survey_time && n.dark.len()==NORTH_SIZE && n.light.len()==NORTH_SIZE {
+        let .Some(sun)=move map.solar.data else {map.solar.data=.None;map.north=.Some(move n);return}
+        let keep=move n.cover
+        n.cover=.None
+        if move keep is .Some(mask) {
+            let cover=move mask
+            if cover.len()==NORTH_BAND {
+                let p=CopperPlan{}
+                copper_section(mut p,ENCORE_PROFILE,ENCORE_WELLS,true)
+                copper_section(mut p,WYNN_PROFILE,WYNN_WELLS,false)
+                let old=copper_old(map.solar.roofs)
+                let heights=copper_merge(mut day,mut night,mut n,mut cover,mut sun,p,old)
+                replace_roof_window(mut map.solar.roofs,mut heights,COPPER_X,COPPER_Y,COPPER_W,COPPER_H)
+                map.solar.copper=true
+                map.solar.shade=.None
+                map.solar.epoch= -1
+            }
+            n.cover=.Some(move cover)
+        }
+        map.solar.data=.Some(move sun)
+    }
+    map.north=.Some(move n)
+}

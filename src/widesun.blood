@@ -18,6 +18,7 @@ struct WideSun {
     epoch:i64= -1,strength:i32=0,bands:i32=0,left:i32=0
     golden_gate:bool=false,gate_roof:[u8;4]=[0u8;4]
     gold_spike:bool=false,spike_light:[u8;24]=[0u8;24]
+    landmark:NorthSites=NorthSites{},
     edition:u64=0,upper:u64=0,redrock:bool=false,fq_south:bool=false,cortez:bool=false,carson:bool=false
     // Packed native visibility, then just the nonempty caster cells.
     ground:Vec<u64>=Vec.filled(0,0u64)
@@ -100,10 +101,13 @@ fn wide_sun_prepare(mut w:WideSun,g:SolarGrid)->bool {
     let carson=bands>=2 && g.carson
     let gate=bands>=2 && g.golden_gate
     let spike=bands>=2 && g.gold_spike
+    let s=if bands>=2 && g.landmarks.strat && g.landmarks.canopy {g.landmarks} else {NorthSites{}}
     if w.bands==bands && w.left==left && w.edition==edition && w.upper==upper &&
             w.redrock==redrock && w.fq_south==queens && w.cortez==cortez && w.carson==carson &&
-            w.golden_gate==gate && w.gold_spike==spike {return false}
-    w=WideSun{bands:bands,left:left,edition:edition,upper:upper,redrock:redrock,
+            w.golden_gate==gate && w.gold_spike==spike && w.landmark.strat==s.strat &&
+            w.landmark.base.x==s.base.x && w.landmark.base.y==s.base.y &&
+            w.landmark.spike==s.spike && w.landmark.badge==s.badge {return false}
+    w=WideSun{bands:bands,left:left,edition:edition,upper:upper,redrock:redrock,landmark:s,
         fq_south:queens,cortez:cortez,carson:carson,golden_gate:gate,gold_spike:spike,
         ground:Vec.filled(WS_AREA,0u64),aperture:Vec.filled(WS_AREA+WS_FAR,0u8),
         sources:Vec.with_capacity<u32>(WS_AREA/2),towers:Vec.with_capacity<u32>(8192),
@@ -260,6 +264,45 @@ priv fn ws_project(mut field:[u8],sources:[u32],towers:[u32],peak:i32,sun:MapPin
     }
 }
 
+// The registered STRAT is absent from SUN1. Reduce its native 2 x 2
+// coverage into 8 x 8 cells before the normal ground apertures and mips.
+// One short-lived window per solar epoch, reused on long grazing rays.
+priv fn ws_strat(mut field:[u8],s:NorthSites,sun:MapPin) {
+    if !s.strat || !s.canopy || field.len()!=WS_BYTES || (sun.x==0.0 && sun.y==0.0) {return}
+    let tower=s
+    tower.canopy=false
+    let x=s.base.x-NORTH_LEFT.to_f64()
+    let y=s.base.y-NORTH_TOP.to_f64()
+    let tx=x+sun.x*s.spike/0.275
+    let ty=y+sun.y*s.spike/0.275
+    let left=std.num.max(0,(std.f64.min(x,tx).to_i32()-16)/8)
+    let top=std.num.max(0,(std.f64.min(y,ty).to_i32()-16)/8)
+    let end=std.num.min(NORTH_COLS/8,(std.f64.max(x,tx).to_i32()+24)/8)
+    let bottom=std.num.min(NORTH_ROWS/8,(std.f64.max(y,ty).to_i32()+24)/8)
+    let tile=Vec.filled(SUN_TILES,0u8)
+    let j=top
+    while j<bottom {
+        let i=left
+        while i<end {
+            if i!=left || j!=top {for c in mut tile {c=0}}
+            nc_project(mut tile,4*i,4*j,tower,sun)
+            for v in 0i32..std.num.min(SUN_H/4,bottom-j) {
+                for u in 0i32..std.num.min(SUN_W/4,end-i) {
+                    let area=8u32
+                    for r in 0i32..4 {
+                        let a=((v*4+r)*SUN_W+4*u).to_u64()
+                        for k in 0u64..4 {area+=tile[a+k].to_u32()}
+                    }
+                    let at=WS_ZERO+(j+v)*WS_PITCH+(NORTH_LEFT-SUMMERLIN_LEFT)/8+i+u
+                    ws_hit(mut field,at,area/16)
+                }
+            }
+            i+=SUN_W/4
+        }
+        j+=SUN_H/4
+    }
+}
+
 // The 16 and 32 sample levels use exact 2 x 2 averages at each step.
 // Both are padded by one sample for the same four-tap reconstruction.
 // Build ground fractions once. Build shade levels only on a new epoch.
@@ -321,6 +364,7 @@ fn wide_sun(mut w:WideSun,g:SolarGrid,t:VegasTime,sky:Conditions,now:i64)->bool 
     if w.golden_gate {w.gate_roof=gate_roof_light(g,sun,[])}
     if w.gold_spike {w.spike_light=spike_roof_light(g,sun,[])}
     ws_project(mut w.field[..WS_BYTES],w.sources,w.towers,w.peak,sun)
+    if w.landmark.strat {ws_strat(mut w.field[..WS_BYTES],w.landmark,sun)}
     ws_mips(mut w.field,WS_BYTES,WS_ZERO.to_u64(),WS_PITCH.to_u64(),w.aperture)
     w.epoch=epoch
     true
@@ -549,4 +593,23 @@ test "Wide sun reuses calibrated relief for pan and clouds and clears night, mis
     assert wide_shade(w,c,x-8,y,4)==before
     assert wide_sun(mut w,SolarGrid{},vegas_date(winter),Conditions{},winter)
     assert w.field.len()==0 && wide_shade(w,c,x-8,y,4)==c
+}
+
+test "Wide STRAT reverses with sunlight and keeps stronger shade" {
+    let s=NorthSites{strat:true,canopy:true,base:MapPin{x:274.698343,y: -496.05243},spike:96.25}
+    let field=Vec.filled(WS_BYTES,0u8)
+    let row=WS_ZERO+((-496-NORTH_TOP)/8)*WS_PITCH
+    let east=(row+(346-SUMMERLIN_LEFT)/8).to_u64()
+    let west=(row+(202-SUMMERLIN_LEFT)/8).to_u64()
+    ws_strat(mut field,NorthSites{},MapPin{x:0.275})
+    ws_strat(mut field,s,MapPin{})
+    assert field[east]==0 && field[west]==0
+    ws_strat(mut field,s,MapPin{x:0.275})
+    assert field[east]>0 && field[west]==0
+    for c in mut field {c=0}
+    ws_strat(mut field,s,MapPin{x: -0.275})
+    assert field[east]==0 && field[west]>0
+    field[west]=255
+    ws_strat(mut field,s,MapPin{x: -0.275})
+    assert field[west]==255
 }
