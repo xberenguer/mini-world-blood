@@ -2,7 +2,7 @@ namespace projector
 
 // Only two columns of supersampled colour are live at a time. The high
 // byte of day is a lighting direction. The high byte of night is an RFS1
-// receiver, 0 at grade or 255 for the vertical face.
+// receiver, 0 at grade. Each wall tap receives at its own elevation.
 @derive(Copy)
 struct DistrictTap {day:u32=0,night:u32=0}
 
@@ -29,7 +29,12 @@ priv fn district_casters(b:DistrictBlock,plan:[u8],mut sun:[u8]) {
                 for i in 0u64..4 {
                     let p=line+4*i
                     if plan[p]==0 {continue}
-                    high=std.num.max(high,plan[p+1])
+                    let rise=plan[p+1]
+                    if plan[p]==24 {
+                        let m=district_metres(2*b.x+4*x+2+i.to_i32(),2*b.y+4*y+j.to_i32())
+                        rise=district_bass_rise(m,rise.to_i32()).to_u8()
+                    }
+                    high=std.num.max(high,rise)
                     count+=1
                 }
             }
@@ -56,6 +61,7 @@ priv fn district_column(mut strip:[DistrictTap],plan:[u8],b:DistrictBlock,u:i32,
         let kind=plan[n].to_i32()
         if kind==0 {front=std.num.min(v,front);continue}
         let h=plan[n+1].to_i32()
+        if kind==24 {h=district_bass_rise(district_metres(2*b.x+u,2*b.y+v),h)}
         let top=v-h
         if top>=front {continue}
         let y=b.y+v/2
@@ -76,7 +82,10 @@ priv fn district_column(mut strip:[DistrictTap],plan:[u8],b:DistrictBlock,u:i32,
             for r in std.num.max(0,top+1)..std.num.min(v+1,front) {
                 let wall=district_wall(kind,h,s,detail,a,c,v-r)
                 if wall.day!=0 {
-                    strip[r.to_u64()]=DistrictTap{day:wall.day,night:wall.night|0xff000000}
+                    // The height shifts the receiver back to the same grade
+                    // ray used for its roof. Never paint the noon cast into RGB.
+                    let height=std.num.max(1,v-r).to_u32()
+                    strip[r.to_u64()]=DistrictTap{day:wall.day,night:wall.night|(height<<24)}
                 }
             }
         }
@@ -148,10 +157,32 @@ fn district_project(mut b:DistrictBlock,plan:[u8],mut sun:[u8],mut roofs:RoofRec
         }
         for y in 0i32..b.h {
             let value=district_pixel(mut b,mut sun,x,y,scratch)
-            heights[(y*b.w+x).to_u64()]=value
+            let k=(y*b.w+x).to_u64()
+            heights[k]=value
+            if b.face[k]>16 {
+                let address=(y+b.y)*8192+x+b.x
+                roofs.glazing.push(address.to_u32()|((b.day[k]>>24)<<28))
+            }
             if value!=0xfefefefe {count+=1}
         }
     }
     replace_roof_window(mut roofs,mut heights,b.x,b.y,b.w,b.h)
     count
+}
+
+// Even when direct sunlight is occluded, mirrored glass still reflects the
+// sky. Keep the four ray heights intact. Modulate only the shaded diffuse
+// component, once per solar sweep and only on the two gold towers.
+fn district_reflection(mut dst:[u8],glass:[u32],ox:i32,oy:i32) {
+    if dst.len()!=4*SUN_TILES {return}
+    let left=2*ox+NORTH_LEFT
+    let top=2*oy+NORTH_TOP
+    for part in glass {
+        let x=(part&8191).to_i32()-left
+        let y=((part>>13)&32767).to_i32()-top
+        if x<0 || y<0 || x>=2*SUN_W || y>=2*SUN_H {continue}
+        let at=(y*2*SUN_W+x).to_u64()
+        let coverage=std.num.min(4u32,part>>28)
+        dst[at]=((dst[at].to_u32()*(32-5*coverage)+16)/32).to_u8()
+    }
 }
