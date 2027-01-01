@@ -8,7 +8,7 @@ The [Mac reader](../src/macfeed.blood) polls three fixed HTTPS endpoints in live
 
 | Source | Next request after success | Maximum body | Display |
 | --- | ---: | ---: | --- |
-| [adsb.fi](https://adsb.fi/) within 9 nautical miles of a fixed Las Vegas point | 5 s | 262,143 bytes | Interpolated tracks trail the clock by 18 s. [Eligible KLAS arrivals](AIRPORT.md#when-ground-reports-stop) can finish taxiing in amber. A packet older than 19.6 s cannot draw a track. |
+| [adsb.fi](https://adsb.fi/) within [14 nautical miles](REGIONAL-AIRPORTS.md) of a fixed Las Vegas point | 5 s | 262,143 bytes | Interpolated tracks trail the clock by 18 s. [Eligible KLAS arrivals](AIRPORT.md#when-ground-reports-stop) can finish taxiing in amber. A packet older than 19.6 s cannot draw a track. |
 | [RTC Southern Nevada](https://www.rtcsnv.com/ways-to-travel/transit-services/for-developers/) GTFS Realtime trip updates | 35 s | 1,048,575 bytes | Positions between stops are estimates. Feed and trip timestamps must each be fresh within 90 s. |
 | [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/) KLAS, KHND, KVGT, KLSV and KBVU | 15 min | 262,143 bytes | The last 26 hours cover the rolling dial. Reports expire 90 minutes after observation. [Compare older dates](VEGASWEATHER.md#replay-a-storm). |
 

@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from email.utils import format_datetime
 import json
+import math
 import os
 from pathlib import Path
 import tempfile
@@ -15,7 +16,7 @@ import vegas_places as places
 
 T = 1798243200000  # UTC epoch-day boundary
 OUT = b"VFS2 810000 0 4 -1 0 -1 0 -1 -1 1 1"
-POS = dict(hex="000000", messages=1, mlat=[], tisb=[], type="adsb_icao", rssi=-1.0,
+POS = dict(hex="ffface", t="C172", category="A1", messages=1, mlat=[], tisb=[], type="adsb_icao", rssi=-1.0,
            seen=0.1, lat=36.08, lon=-115.15, seen_pos=1.5)
 
 
@@ -127,6 +128,54 @@ class Packet(unittest.TestCase):
             with self.assertRaises(ValueError):
                 air._summary(raw, T)
 
+    def test_four_field_circle_and_freshness_edges(self):
+        self.assertEqual(places._air_label(None, T), ("Check adsb.lol once · Las Vegas · 14 NM", True))
+
+        def north(nm):
+            return dict(POS, lat=36.08 + math.degrees(nm * 1852 / 6371000))
+
+        rows = [POS, dict(POS, lat=36.2107, lon=-115.1944),
+                dict(POS, lat=35.972, lon=-115.135), dict(POS, lat=36.236, lon=-115.034),
+                north(13.999), north(14.001)]
+        self.assertEqual(air._summary(packet(rows=rows), T), (5, T))
+        self.assertEqual(air._summary(packet(rows=[north(14.001)]), T), (None, T))
+        self.assertEqual(air._summary(packet(), T+9500), (1, T))
+        self.assertEqual(air._summary(packet(), T+9501), (None, T))
+
+    def test_only_direct_public_civil_candidates_count(self):
+        good = [POS, dict(POS, t="CL30", category="A2", dbFlags=0),
+                dict(POS, t="B738", category="A3", dbFlags=2), dict(POS, t="R44", category="A7")]
+        bad = [dict(POS, dbFlags=v) for v in (1, 4, 8, 3, None, False, 2.0, "0")]
+        bad += [dict(POS, hex=v) for v in ("000000", "FfFfFf", "~ffface", "x00000", "12345")]
+        bad += [dict(POS, type="tisb_icao"), dict(POS, type="mlat"), dict(POS, t=""),
+                dict(POS, t=[]), dict(POS, t="ZZZZ"), dict(POS, category="C1"),
+                dict(POS, category="A3"), dict(POS, mlat=["lat"]), dict(POS, tisb=["lon"])]
+        self.assertEqual(air._summary(packet(rows=good + bad), T), (4, T))
+        self.assertEqual(air._summary(packet(rows=bad), T), (None, T))
+
+    def test_body_and_row_limits_are_independent(self):
+        raw = packet(rows=[POS] * 255).ljust(262142)
+        self.assertEqual(air._summary(raw, T), (255, T))
+        with self.assertRaises(ValueError):
+            air._summary(raw + b" ", T)
+        self.assertEqual(air._summary(packet(rows=[POS] * 1024), T), (1024, T))
+        with self.assertRaises(ValueError):
+            air._summary(packet(rows=[POS] * 1025), T)
+
+    def test_full_body_keeps_last_qualifying_position(self):
+        rows = [dict(POS, seen_pos=11, padding="x" * 800)] * 254
+        rows.append(dict(POS, lat=36.236, lon=-115.034))
+        raw = packet(rows=rows).rjust(262142)
+        self.assertEqual(len(raw), 262142)
+        reply = MagicMock()
+        reply.headers.get_content_type.return_value = "application/json"
+        reply.getheader.side_effect = lambda name, default=None: default
+        for length in (None, len(raw)):
+            reply.length = length
+            reply.read1.side_effect = [raw[i:i+16384] for i in range(0, len(raw), 16384)] + [b""]
+            body = air._payload(reply, air.time.monotonic())
+            self.assertEqual(air._summary(body, T), (1, T))
+
     def test_exact_https_request_and_no_redirect_following(self):
         response = MagicMock()
         response.getheader.return_value = None
@@ -139,7 +188,7 @@ class Packet(unittest.TestCase):
             self.assertEqual(https.call_args.args, ("api.adsb.lol",))
             self.assertTrue(https.call_args.kwargs["context"].check_hostname)
             conn.request.assert_called_once()
-            self.assertEqual(conn.request.call_args.args, ("GET", "/v2/point/36.08/-115.15/9"))
+            self.assertEqual(conn.request.call_args.args, ("GET", "/v2/point/36.08/-115.15/14"))
             self.assertEqual(set(conn.request.call_args.kwargs["headers"]), {"Accept", "Connection", "User-Agent"})
             response.read1.assert_not_called()
             conn.request.reset_mock()

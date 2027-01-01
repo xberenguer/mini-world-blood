@@ -39,7 +39,7 @@ Ground pairs follow the same straight interpolation as KLAS. Every intermediate 
 <details>
 <summary>Feed radius, capacity and replay checks</summary>
 
-Both hosts [request one circle](../src/airarea.blood) centred on 36.08° N, 115.15° W. A great-circle calculation using a 6,371 km sphere puts the farthest selected pavement at 8.54 nautical miles or less and the entire mapped airfield within 8.70. The former 8 nautical mile search included about 54% of the selected pavement by area. Nine nautical miles includes it all. Reception, filtering and capacity can still leave gaps.
+Both hosts [request one circle](../src/airarea.blood) centred on 36.08° N, 115.15° W. A great-circle calculation using a 6,371 km sphere puts the farthest selected pavement at 8.54 nautical miles or less and the entire mapped airfield within 8.70. The former 8 nautical mile search included about 54% of the selected pavement by area. The previous nine-mile search covered VGT. The [14 nautical mile search](REGIONAL-AIRPORTS.md) adds the outer fields. Reception, filtering and capacity can still leave gaps.
 
 The [adsb.fi public API](https://github.com/adsbfi/opendata#limits) permits up to 250 nautical miles and one public request per second. The existing cadence stays at five seconds after success. Flight data by [adsb.fi](https://adsb.fi/) for personal, noncommercial use under [its terms](https://github.com/adsbfi/opendata#terms).
 

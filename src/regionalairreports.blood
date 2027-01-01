@@ -1,0 +1,79 @@
+namespace projector
+
+// A fresh direct civil type and category are required both locally and
+// in the additional ring of the existing request. No remembered type,
+// callsign, registration or paint match can satisfy this test.
+// Conservative subset. The FAA A1/A2 boundary is 15,500 lb MTOW.
+// https://www.faa.gov/sites/faa.gov/files/air_traffic/technology/equipadsb/resources/ADS-B_Out-In_Installation_Tech_Paper%289-25-17%29.pdf
+// Public flags and type are evidence, never proof of the operator.
+@derive(Copy)
+struct RegionalAirCheck {
+    required:bool=false,civil:bool=false,paved:u64=0,packet:i64=0
+}
+
+priv fn regional_air_civil(row:std.json.DocNode,code:str,category:str)->bool {
+    if report_text(row,"type")!="adsb_icao" {return false}
+    match code {
+        "C152" | "C172" | "C182" | "C82R" | "SR22" | "DA40" | "DA42" |
+        "P28A" | "PA23" | "PA44" | "BE76" | "C208" | "PC12" | "C510" | "C525" |
+        "BE20" | "B350" | "C25A" | "C25B"=>category=="A1",
+        "C25C" | "C560" | "C56X" | "C650" |
+        "C680" | "C68A" | "C750" | "E55P" | "CL30" | "CL35" | "CL60"=>category=="A2",
+        "A319" | "A19N" | "A320" | "A20N" | "A321" | "A21N" |
+        "B737" | "B738" | "B739" | "B37M" | "B38M" | "B39M"=>category=="A3",
+        "R22" | "R44" | "R66"=>category=="A7",
+        _=>false,
+    }
+}
+
+// A newer incompatible fix breaks regional continuity. Never bridge
+// an explicit pavement exit, restriction or lost civil type by borrowing
+// the earlier shape. Leave independent VGT and LAS rules untouched.
+fn regional_air_revoke(mut pool:FlightPool,key:i32,at:i64) {
+    for i in 0u64..pool.lines.len() {
+        if pool.lines[i].key!=key {continue}
+        let fix=pool.lines[i].fixes[0]
+        if !fix.check.required || fix.at>at {return}
+        pool.lines[i]=AirLine{}
+        air_remember(mut pool.sizes,key,at,Airframe{})
+        return
+    }
+}
+
+// Called at receipt. An invalid chord starts a separate singleton, so
+// even the old opening-model correction cannot manufacture a valid pair.
+fn regional_air_pair(a:AirFix,b:AirFix,dt:i64)->bool {
+    let p=a.point
+    let q=b.point
+    if dt<500 || dt>11000 || a.check.packet<=0 || b.check.packet<=a.check.packet ||
+        !a.check.civil || !b.check.civil || p.model!=q.model {return false}
+    if !p.ground && !q.ground {return true}
+    let shared=a.check.paved&b.check.paved
+    if shared==0 {return false}
+    // Mixed endpoints require one runway. The existing interpolation
+    // keeps every numeric sample airborne, even at field elevation.
+    let speed=std.f64.max(p.speed,q.speed)
+    if (p.ground!=q.ground || speed>=50.0) && shared&15==0 {return false}
+    let seconds=dt.to_f64()/1000.0
+    let expected=(p.speed+q.speed)*0.5*0.514444*seconds
+    let x=(p.lon-q.lon)*90000.0
+    let y=(p.lat-q.lat)*111000.0
+    let distance=std.f64.sqrt(x*x+y*y)
+    // Additional drawing limits, not measured speed or surface state.
+    // In particular two stopped reports cannot jump across the apron.
+    if std.f64.abs(q.speed-p.speed)>5.0+4.0*seconds {return false}
+    if std.f64.abs(distance-expected)>5.0+0.35*expected {return false}
+    if p.ground!=q.ground {
+        let air=if p.ground {q} else {p}
+        let delta=air.feet-regional_air_level(air.lat,air.lon)
+        if std.f64.abs(delta)>90.0+30.0*seconds {return false}
+    }
+    true
+}
+
+// For valley_air_turns. Only the report path sets regional_ground.
+// No offline gate turn or synthetic KLAS taxi can enter the outer pass.
+fn regional_air_surface(j:RampJet)->bool {
+    j.style==.Reported && j.p.klas_phase==.Away && j.p.ground &&
+        j.p.regional_ground && j.p.surface_pair
+}

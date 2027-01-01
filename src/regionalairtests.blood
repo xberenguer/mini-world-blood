@@ -1,0 +1,314 @@
+namespace projector
+
+// Synthetic fixtures only. All use one disposable test key. No network,
+// real observation, personal information or terrain files are required.
+priv fn regional_air_ll(field:i32,x:f64,y:f64)->(f64,f64) {
+    if field==REGIONAL_HND {return (35.972+y/111000.0, -115.134+x/90000.0)}
+    (36.236+y/111000.0, -115.034+x/90000.0)
+}
+
+priv fn regional_air_test_mask(field:i32,x:f64,y:f64)->u64 {
+    let p=regional_air_ll(field,x,y)
+    regional_air_mask(field,p.0,p.1,true)
+}
+
+priv fn regional_air_packet(at:i64,field:i32,x:f64,y:f64)->str {
+    let ll=regional_air_ll(field,x,y)
+    let head=if field==REGIONAL_HND {"181.0"} else {"41.0"}
+    test_air_packet().replace("1798361742500","${at+500}")
+        .replace(r#""alt_baro":2800"#,r#""alt_baro":"ground","type":"adsb_icao","category":"A1","t":"C172""#)
+        .replace("115.5","8.0").replace("359.0",head)
+        .replace("36.080","${ll.0}").replace("-115.15","${ll.1}")
+}
+
+priv fn regional_air_axis(at:i64,field:i32,u:f64)->str {
+    let r=regional_air_strips(field)[0]
+    regional_air_packet(at,field,r.x+u*r.dx,r.y+u*r.dy)
+}
+
+test "Regional air four measured axes keep their grades, conservative edges and local projection" {
+    // Independent rounded published midpoints and FAA end heights, feet.
+    let axes:[(f64,f64,f64,f64,u64);4]=[
+        (35.971968f64,-115.135424,2401.8,2491.4,1u64),
+        (35.974008,-115.133034,2405.9,2474.9,2),
+        (36.237138,-115.035485,1833.6,1869.1,4),
+        (36.235256,-115.033014,1825.9,1865.1,8)]
+    for (lat,lon,low,high,bit) in axes {
+        let field=regional_air_field(lat,lon)
+        assert field!=0 && regional_air_mask(field,lat,lon,true)&bit!=0
+        assert regional_air_mix(field,lat,lon)==1.0
+        assert std.f64.abs(regional_air_level(lat,lon)-(low+high)*0.5)<0.05
+        let index=if bit==1 || bit==4 {0u64} else {1u64}
+        let r=regional_air_strips(field)[index]
+        let length=std.f64.sqrt(r.dx*r.dx+r.dy*r.dy)
+        for n in 0i32..=100 {
+            let u=n.to_f64()/100.0
+            let x=r.x+r.dx*u
+            let y=r.y+r.dy*u
+            let ll=regional_air_ll(field,x,y)
+            let h=regional_air_level(ll.0,ll.1)
+            assert std.f64.abs(h-(low+(high-low)*u))<0.01
+            assert (regional_air_test_mask(field,x,y)&bit!=0)==(n>0 && n<100)
+            let beyond=(r.half+0.2)/length
+            assert regional_air_test_mask(field,x-r.dy*beyond,y+r.dx*beyond)&bit==0
+        }
+    }
+    let unchanged:[(f64,f64);3]=[(36.08f64,-115.15),(36.2107,-115.1944),(36.214677283,-115.20266595)]
+    for (lat,lon) in unchanged {
+        assert regional_air_field(lat,lon)==0
+        assert regional_air_level(lat,lon)==vgt_air_level(lat,lon)
+        assert regional_air_detail(lat,lon)==vgt_air_mix(lat,lon)
+    }
+}
+
+test "Regional air admits measured HND stand and straight path but excludes unknown ground and hangars" {
+    assert regional_air_test_mask(REGIONAL_HND,-350.0,-750.0)!=0
+    assert regional_air_test_mask(REGIONAL_HND,-85.0,603.5)!=0
+    assert regional_air_test_mask(REGIONAL_HND,-85.0,607.0)==0
+    assert regional_air_test_mask(REGIONAL_HND,-534.0,325.0)==0
+    assert regional_air_test_mask(REGIONAL_HND,0.0,0.0)==0
+    assert regional_air_test_mask(REGIONAL_LSV,0.0,0.0)==0
+    assert regional_air_test_mask(REGIONAL_LSV,1200.0,0.0)==0
+    assert regional_air_mask(0,36.08,-115.15,true)==0
+}
+
+test "Regional air direct public civil evidence on both fixes, no stale or remembered admission" {
+    let t=1798361742000i64
+    for field in [REGIONAL_HND,REGIONAL_LSV] {
+        let a=regional_air_axis(t,field,0.5)
+        let b=regional_air_axis(t+5000,field,0.5)
+        for raw in [a.replace("C172",""),a.replace("C172","ZZZZ"),a.replace("C172","H60"),
+                a.replace("A1","A7"),a.replace("A1","C1"),a.replace("A1","D0"),
+                a.replace("adsb_icao","mlat"),a.replace("type","absent"),
+                a.replace(r#""hex":""#,r#""hex":"~"#),a.replace("track","absent"),
+                a.replace(r#""gs":8.0"#,r#""gs":241.0"#),a.replace("0.5}","11.0}"),
+                regional_air_packet(t,field,0.0,0.0)] {
+            let pool=FlightPool{}
+            assert update_flights(mut pool,raw,t+500)
+            assert pool.lines[0].key==0 && pool.sizes[0].key==0
+        }
+        let out=[Plane{};1]
+        for next in [b.replace("C172","C152"),b.replace("C172",""),
+                     b.replace("adsb_icao","tisb_icao"),b.replace("C172","ZZZZ")] {
+            let pool=FlightPool{}
+            assert update_flights(mut pool,a,t+500)
+            assert update_flights(mut pool,next,t+5500)
+            assert flight_points(mut out,pool,t+AIR_OBSERVATION_MS+2500)==0
+        }
+        for mask in ["1","4","8","null"] {
+            let pool=FlightPool{}
+            assert update_flights(mut pool,a,t+500)
+            let flagged=b.replace(r#""lat""#,r#""dbFlags":@,"lat""#).replace("@",mask)
+            assert update_flights(mut pool,flagged,t+5500)
+            assert pool.lines[0].key==0 && pool.sizes[0].key==0
+        }
+    }
+}
+
+test "Regional air handles a fresh moving pair on either runway without booking a modeled turn" {
+    let t=1798361742000i64
+    for field in [REGIONAL_HND,REGIONAL_LSV] {
+        let pool=FlightPool{}
+        let out=[Plane{};2]
+        let r=regional_air_strips(field)[0]
+        let u=10.0/std.f64.sqrt(r.dx*r.dx+r.dy*r.dy)
+        let first=regional_air_axis(t,field,0.5-u)
+        let last=regional_air_axis(t+5000,field,0.5+u)
+        assert update_flights(mut pool,first,t+500)
+        assert flight_points(mut out,pool,t+AIR_OBSERVATION_MS+2500)==0
+        assert update_flights(mut pool,last,t+5500)
+        assert !update_flights(mut pool,last,t+6000)
+        let start=pool.lines[0].fixes[1].point
+        let stop=pool.lines[0].fixes[0].point
+        for step in 1i64..=50 {
+            let now=t+AIR_OBSERVATION_MS+100*step
+            assert flight_points(mut out,pool,now)==1
+            let p=out[0]
+            assert p.ground && p.surface_pair && p.regional_ground && p.klas_phase==.Away
+            assert !p.roll_in && p.feet==regional_air_level(p.lat,p.lon)
+            let point=regional_air_xy(field,p.lat,p.lon)
+            // Exact interpolation of the decoded pair, with a separate
+            // 10 cm allowance for the decimal coordinates of the fixture.
+            let fraction=step.to_f64()/50.0
+            assert std.f64.abs(p.lat-start.lat-(stop.lat-start.lat)*fraction)<0.000000001
+            assert std.f64.abs(p.lon-start.lon-(stop.lon-start.lon)*fraction)<0.000000001
+            let along=0.5-u+2.0*u*fraction
+            assert std.f64.abs(point.0-r.x-r.dx*along)<0.10
+            assert std.f64.abs(point.1-r.y-r.dy*along)<0.10
+        }
+        let now=t+AIR_OBSERVATION_MS+2500
+        assert flight_points(mut out,pool,now)==1
+        let pos=strip_xy(out[0].lat,out[0].lon)
+        let pan=ridge_pan((2.0*pos.x).to_i32()-1280,(2.0*pos.y).to_i32()-832)
+        let jets=[RampJet{};48]
+        let n=camera_turns(mut jets,out,1,now,pan,pool,true,AircraftSun{})
+        assert n==1 && regional_air_surface(jets[0]) && jets[0].detail==256
+        jets[0].style=.Model
+        assert !regional_air_surface(jets[0])
+        jets[0].style=.Reported
+        jets[0].p.regional_ground=false
+        assert !regional_air_surface(jets[0])
+        assert flight_points(mut out,pool,t+AIR_OBSERVATION_MS+6600)==0
+        assert flight_points(mut out,pool,t+5501+AIR_REPORT_END)==0
+        assert airport_mode(pool,t+5501+AIR_REPORT_END)==.Stale
+    }
+}
+
+// A known ground state at both ends does not authorize an invented
+// turn between bays. After the break a new compatible pair can move.
+test "Regional air skips a gap, a stopped jump and a long ground interval" {
+    let t=1798361742000i64
+    let out=[Plane{};1]
+    let pool=FlightPool{}
+    let a=regional_air_packet(t,REGIONAL_HND,-360.0,-29.0)
+    let b=regional_air_packet(t+5000,REGIONAL_HND,-360.0,-49.0)
+    let c=regional_air_packet(t+10000,REGIONAL_HND,-360.0,-69.0)
+    assert update_flights(mut pool,a,t+500)
+    assert update_flights(mut pool,b,t+5500)
+    assert pool.lines[0].fixes[0].at==t+5000 && pool.lines[0].fixes[0].segment==t+5000
+    assert flight_points(mut out,pool,t+AIR_OBSERVATION_MS+2500)==0
+    assert update_flights(mut pool,c,t+10500)
+    assert flight_points(mut out,pool,t+AIR_OBSERVATION_MS+7500)==1
+    assert out[0].regional_ground && out[0].ground
+    let stopped=FlightPool{}
+    assert update_flights(mut stopped,b.replace(r#""gs":8.0"#,r#""gs":0"#),t+5500)
+    assert update_flights(mut stopped,c.replace(r#""gs":8.0"#,r#""gs":0"#),t+10500)
+    assert flight_points(mut out,stopped,t+AIR_OBSERVATION_MS+7500)==0
+    let late=regional_air_packet(t+23000,REGIONAL_HND,-360.0,-119.0)
+    assert update_flights(mut pool,late,t+23500)
+    assert flight_points(mut out,pool,t+AIR_OBSERVATION_MS+16500)==0
+}
+
+test "Regional air mixed pairs retain measured numeric altitude in both directions" {
+    let t=1798361742000i64
+    for field in [REGIONAL_HND,REGIONAL_LSV] {
+        let r=regional_air_strips(field)[0]
+        let u=62.0/std.f64.sqrt(r.dx*r.dx+r.dy*r.dy)
+        let first=regional_air_axis(t,field,0.5-u).replace(r#""gs":8.0"#,r#""gs":48"#)
+        let next=regional_air_axis(t+5000,field,0.5+u).replace(r#""gs":8.0"#,r#""gs":48"#)
+        let height=if field==REGIONAL_HND {2500i32} else {1900i32}
+        for landing in [false,true] {
+            let pool=FlightPool{}
+            let out=[Plane{};1]
+            let a=if landing {first.replace(r#""ground""#,"${height}")} else {first}
+            let b=if landing {next} else {next.replace(r#""ground""#,"${height}")}
+            assert update_flights(mut pool,a,t+500) && update_flights(mut pool,b,t+5500)
+            let ground=pool.lines[0].fixes[if landing {0u64} else {1u64}].point
+            assert ground.ground && ground.feet==regional_air_level(ground.lat,ground.lon)
+            assert flight_points(mut out,pool,t+AIR_OBSERVATION_MS+2500)==1
+            assert !out[0].ground && out[0].surface_pair && !out[0].regional_ground
+            assert std.f64.abs(out[0].feet-0.5*(height.to_f64()+ground.feet))<0.00001
+            assert flight_points(mut out,pool,t+AIR_OBSERVATION_MS+5000)==1
+            assert out[0].ground==landing && out[0].regional_ground==landing
+            if !landing {assert out[0].feet==height.to_f64()}
+        }
+    }
+}
+
+test "Regional air two rows in one packet cannot authorize ground motion" {
+    let t=1798361742000i64
+    let raw=regional_air_packet(t+5000,REGIONAL_HND,-355.0,-750.0)
+        .replace(r#""gs":8.0"#,r#""gs":0"#).replace("0.5}","5.5}")
+        .replace("]}",r#",{"hex":"ffFACE","lat":35.965243243,"lon":-115.137944444,"type":"adsb_icao","category":"A1","t":"C172","alt_baro":"ground","gs":0,"track":181,"seen_pos":0.5}]}"#)
+    let pool=FlightPool{}
+    let out=[Plane{};1]
+    assert update_flights(mut pool,raw,t+5500)
+    assert pool.lines[0].fixes[1].at==t && pool.lines[0].fixes[0].at==t+5000
+    assert flight_points(mut out,pool,t+AIR_OBSERVATION_MS+2500)==0
+    let future=FlightPool{}
+    assert update_flights(mut future,regional_air_axis(t,REGIONAL_LSV,0.5),t-100)
+    assert future.lines[0].key==0
+}
+
+test "Regional air half sample views share one solar ground point and a continuous local datum" {
+    let sun=AircraftSun{x:0.8,y: -0.4,reach:1.0,power:1.0}
+    let jets=[RampJet{};1]
+    for field in [REGIONAL_HND,REGIONAL_LSV] {
+        let edge=if field==REGIONAL_HND {3500.0f64} else {4000.0}
+        for m in [0.0f64,edge-2000.0,edge-1000.0,edge-10.0,edge,edge+1.0] {
+            let ll=regional_air_ll(field,m,0.0)
+            let grade=regional_air_level(ll.0,ll.1)
+            let p=Plane{lat:ll.0,lon:ll.1,feet:grade+80.0,speed:71.0,track:90.0,
+                model:airframe("C172",""),opacity:256}
+            let foot=strip_xy(p.lat,p.lon)
+            let body=apron_world(p)
+            let h=profile_plan(p.model.form).height+80.0*0.3048
+            if m>edge {assert grade==airport_level(ll.1)}
+            if m==0.0 {assert std.f64.abs(body.1-foot.y+82.0*80.0/1060.0)<0.000001}
+            for odd in [0i32,1] {
+                let pan=ridge_pan((2.0*foot.x).to_i32()-1280+odd,(2.0*foot.y).to_i32()-832+odd)
+                let n=0u64
+                camera_jet(mut jets,mut n,p,pan,.Reported,0,sun)
+                assert n==1 && jets[0].style==.Reported && jets[0].shade.power>0
+                let cast=jets[0].shade
+                assert std.f64.abs(cast.x+pan.x.to_f64()*0.5-foot.x-sun.x*h)<0.000001
+                assert std.f64.abs(cast.y+pan.y.to_f64()*0.5-foot.y-sun.y*h)<0.000001
+                if m>=edge-10.0 || field==REGIONAL_HND {assert jets[0].detail==256}
+            }
+            assert aircraft_cast(AircraftSun{},p,640.0,416.0).power==0
+        }
+    }
+}
+
+test "Regional air explicit pavement exit or restriction cannot bridge through a later valid fix" {
+    let t=1798361742000i64
+    let a=regional_air_packet(t,REGIONAL_HND,-350.0,-750.0)
+    let b=regional_air_packet(t+5000,REGIONAL_HND,-350.0,-770.0)
+    let c=regional_air_packet(t+10000,REGIONAL_HND,-350.0,-790.0)
+    let d=regional_air_packet(t+15000,REGIONAL_HND,-350.0,-810.0)
+    for invalid in [c.replace(r#""lat""#,r#""dbFlags":4,"lat""#),
+                    c.replace("C172",""),regional_air_packet(t+10000,REGIONAL_HND,0.0,0.0)] {
+        let pool=FlightPool{}
+        let out=[Plane{};1]
+        assert update_flights(mut pool,a,t+500) && update_flights(mut pool,b,t+5500)
+        assert flight_points(mut out,pool,t+AIR_OBSERVATION_MS+2500)==1
+        assert update_flights(mut pool,invalid,t+10500)
+        assert pool.lines[0].key==0 && pool.sizes[0].key==0
+        assert update_flights(mut pool,d,t+15500)
+        assert flight_points(mut out,pool,t+AIR_OBSERVATION_MS+12500)==0
+    }
+}
+
+test "Regional air direct named civil metadata works in the extension without inferring ground" {
+    let t=1798361742000i64
+    let out=[Plane{};1]
+    for (name,category) in [("C25B","A1"),("C68A","A2"),("B738","A3"),("R44","A7")] {
+        let pool=FlightPool{}
+        for i in 0i64..2 {
+            let at=t+i*5000
+            let raw=regional_air_packet(at,REGIONAL_LSV,82.0*i.to_f64(),95.0*i.to_f64())
+                .replace("C172",name).replace("A1",category)
+                .replace(r#""ground""#,"2400").replace(r#""gs":8.0"#,r#""gs":49"#)
+            assert update_flights(mut pool,raw,at+500)
+        }
+        assert flight_points(mut out,pool,t+AIR_OBSERVATION_MS+2500)==1
+        assert out[0].model==airframe(name,category) && out[0].feet==2400.0
+        assert !out[0].ground && !out[0].regional_ground && !out[0].surface_pair
+    }
+}
+
+test "Regional air outer desktop pass admits only a reported pair at HND and LSV" {
+    // Integration guard. Both runways are outside the primary survey.
+    // A successful camera_turns call alone does not establish visibility.
+    let t=1798361742000i64
+    for field in [REGIONAL_HND,REGIONAL_LSV] {
+        let pool=FlightPool{}
+        let points=[Plane{};2]
+        for i in 0i64..2 {
+            let at=t+i*5000
+            let raw=regional_air_axis(at,field,0.5).replace(r#""gs":8.0"#,r#""gs":0"#)
+            assert update_flights(mut pool,raw,at+500)
+        }
+        let now=t+AIR_OBSERVATION_MS+2500
+        assert flight_points(mut points,pool,now)==1
+        points[1]=points[0]
+        points[0].regional_ground=false
+        let pan=if field==REGIONAL_HND {ridge_pan(10696,5034)} else {ridge_pan(40,-9743)}
+        let batch=DistrictPlanes{}
+        valley_air_turns(mut batch,points,2,now,pan,pool,AircraftSun{})
+        assert batch.size==1 && regional_air_surface(batch.jets[0])
+        let stale=DistrictPlanes{}
+        valley_air_turns(mut stale,points,2,pool.stamp+AIR_REPORT_END+1,pan,pool,AircraftSun{})
+        assert stale.size==0
+    }
+}

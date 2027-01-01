@@ -1,0 +1,206 @@
+namespace projector
+
+priv fn local_test_pan(hnd:bool)->Pan {
+    if hnd {ridge_pan(10457,5107)} else {ridge_pan(-6465,-3051)}
+}
+
+test "Local service stays in the two clear strips and rejoins both stopped headings" {
+    for hnd in [true,false] {
+        let stands=local_ties(hnd)
+        for i in 0u64..stands.len() {
+            let p=stands[i]
+            for j in 0u64..i {
+                let q=stands[j]
+                assert gate_sq(MapPin{x:p.0-q.0,y:p.1-q.1})>=27.0*27.0
+            }
+        }
+        for back in [false,true] {
+            let last=local_leg(hnd,back,0,30000)
+            for i in 0i32..=300 {
+                let v=local_leg(hnd,back,100*i,30000)
+                assert std.f64.abs(v.de*v.de+v.dn*v.dn-1.0)<0.000001
+                assert gate_sq(MapPin{x:v.e-last.e,y:v.n-last.n})<0.365*0.365
+                if hnd {
+                    assert v.e>= -396.25 && v.e<= -309.75 && v.n>=210.75 && v.n<=225.25
+                } else {
+                    assert v.e>= -348.25 && v.e<= -261.75 && v.n>= -261.25 && v.n<= -246.75
+                }
+                for p in stands {
+                    assert gate_sq(MapPin{x:v.e-p.0,y:v.n-p.1})>=14.75*14.75
+                }
+                last=v
+            }
+            let next=local_leg(hnd,!back,0,30000)
+            assert std.f64.abs(last.n-next.n)+std.f64.abs(last.e-next.e)<0.000001
+            assert std.f64.abs(last.de-next.de)+std.f64.abs(last.dn-next.dn)<0.000001
+        }
+    }
+}
+
+test "Local service follows civil desk hours and uses the independent motion clock" {
+    let ms=1798834586000i64
+    for hnd in [true,false] {
+        let a=local_van(hnd,vegas_date(ms),ms)
+        let b=local_van(hnd,vegas_date(ms),ms+6000)
+        assert a.power==256 && b.power==256 && b.e-a.e>20.0 && b.e-a.e<22.0
+        assert a.n==b.n && a.de==1.0
+        assert local_van(hnd,VegasTime{hour:4,minute:59},ms).power==0
+        assert local_van(hnd,VegasTime{hour:23},ms).power==0
+        assert local_van(hnd,VegasTime{hour:12},ms/120000*120000).power==0
+        assert local_van(hnd,VegasTime{hour:12}, -1).power==0
+        let late=1798859666000i64
+        assert local_van(hnd,vegas_date(late),late).power==256
+        for hour in [5i32,22] {
+            let v=local_van(hnd,VegasTime{hour:hour,minute:15},late)
+            assert (v.power==0)==hnd
+        }
+    }
+}
+
+test "Local service adds unlit model stands without reporting flights or shifting odd pans" {
+    let view=Vec.filled(1280*832,0x898578u32)
+    let marks=[0u64;832]
+    for hnd in [true,false] {
+        let pan=local_test_pan(hnd)
+        for ms in [1798834586000i64,1798859666000] {
+            let t=vegas_date(ms)
+            let sun=air_sun(t,t.sunlight)
+            let clock=DistrictClock{now:ms,phase:ms,observed:true}
+            let a=DistrictPlanes{}
+            let b=DistrictPlanes{}
+            local_service(mut view,mut marks,mut a,pan,t,clock,sun)
+            local_service(mut view,mut marks[..0],mut b,ridge_pan(pan.x+1,pan.y+1),t,clock,sun)
+            assert a.size==6 && b.size==6
+            assert a.service.tips.used==if t.daylight==256 {6u64} else {8u64}
+            assert paint_apron(mut view,a.jets[..a.size],ms,t.daylight,true,mut marks)==0
+            for i in 0u64..a.size {
+                let j=a.jets[i]
+                assert j.x==b.jets[i].x+0.5 && j.y==b.jets[i].y+0.5
+                assert j.style==.Stand && j.p.klas_phase==.Gate && j.p.ground && j.p.speed==0.0
+                assert j.p.paint==0 && j.p.scheduled_paint==0 && j.p.opacity==202
+                assert j.p.model.form==.Skyhawk || (!hnd && j.p.model.form==.Cessna152)
+                assert lamp_snapshot(j,ms)==JetLights{}
+                assert (j.shade.power>0)==(t.sunlight>0)
+                assert marks[j.y.to_u64()]&(1u64<<(j.x.to_u64()/20))!=0
+            }
+        }
+    }
+}
+
+test "Local service yields to reported or parked bodies and cannot evict a full batch" {
+    let ms=1798834586000i64
+    let t=vegas_date(ms)
+    let clock=DistrictClock{now:ms,phase:ms,observed:true}
+    let view=Vec.filled(1280*832,0x898578u32)
+    let marks=[0u64;832]
+    for hnd in [false,true] {
+        let pan=local_test_pan(hnd)
+        let tie=local_ties(hnd)[0]
+        let pin=local_pin(pan,local_fix(hnd,tie.0,tie.1))
+        let live=Plane{ground:true,opacity:256,model:airframe("C172","")}
+        let batch=DistrictPlanes{size:1}
+        batch.jets[0]=RampJet{x:pin.x,y:pin.y,p:live,style:.Reported}
+        local_service(mut view,mut marks,mut batch,pan,t,clock,AircraftSun{})
+        assert batch.size==6 && batch.jets[0].style==.Reported
+        assert paint_apron(mut view,batch.jets[..batch.size],ms,t.daylight,true,mut marks)==1
+        for j in batch.jets[1..batch.size] {
+            assert gate_sq(gate_metres(MapPin{x:j.x,y:j.y},pin))>=26.99*26.99
+        }
+        let v=local_van(hnd,t,ms)
+        let at=local_pin(pan,local_fix(hnd,v.e,v.n))
+        for style in [PlanePaint.Reported,PlanePaint.Stand] {
+            let blocked=DistrictPlanes{size:1}
+            blocked.jets[0]=RampJet{x:at.x,y:at.y,p:live,style:style}
+            local_service(mut view,mut marks,mut blocked,pan,t,clock,AircraftSun{})
+            assert blocked.service.tips.used==0
+        }
+        let full=DistrictPlanes{size:175}
+        full.service.tips.used=128
+        local_service(mut view,mut marks,mut full,pan,t,clock,AircraftSun{})
+        assert full.size==176 && full.jets[175].x==pin.x && full.service.tips.used==128
+        local_service(mut view,mut marks,mut full,pan,t,clock,AircraftSun{})
+        assert full.size==176 && full.jets[175].x==pin.x
+    }
+    let absent=DistrictPlanes{}
+    for pan in [ridge_pan(4803,372),ridge_pan(0,0),ridge_pan(-1880,-9900)] {
+        local_service(mut view,mut marks,mut absent,pan,t,clock,AircraftSun{})
+    }
+    let unregistered=DistrictClock{now:ms,phase:ms}
+    local_service(mut view,mut marks,mut absent,local_test_pan(false),t,unregistered,AircraftSun{})
+    local_service(mut view[..1],mut marks,mut absent,local_test_pan(true),t,clock,AircraftSun{})
+    assert absent.size==0 && absent.service.tips.used==0
+}
+
+test "Local service respects projected flight size and fades outside the exclusion" {
+    let point=MapPin{}
+    let jets=[RampJet{p:Plane{opacity:256,model:airframe("C172","")},style:.Reported}]
+    // Even an airborne body with lift gets screened at its display position.
+    assert local_clear(point,3.5,jets)==0
+    let edge=gate_pixels(0.0,20.0)
+    let a=local_clear(edge,3.5,jets)
+    assert a>0 && a<256
+    assert local_clear(gate_pixels(0.0,35.0),8.0,jets)==256
+    jets[0].p.model=Airframe{length:7400,span:6500,quality:2}
+    assert local_clear(gate_pixels(45.0,0.0),8.0,jets)==0
+    jets[0].p.model=Airframe{length:830,span:1100,quality:1}
+    assert local_clear(gate_pixels(0.0,58.0),3.5,jets)==0
+    assert local_clear(gate_pixels(0.0,100.0),3.5,jets)==256
+    jets[0].p.opacity=0
+    assert local_clear(point,8.0,jets)==256
+}
+
+test "Local service moving van survives printable fitting and marks the displaced sun and crop" {
+    let base=0xa1948du32
+    let out=Vec.filled(1280*832,base)
+    let pix=Vec.filled(2560*1664,base)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let t=vegas_date(1798834586000)
+    let pan=local_test_pan(true)
+    let sun=AircraftSun{x:4.0,y:1.0,power:1.0}
+    let first=0i32
+    for ms in [1798834586000i64,1798834592000] {
+        let marks=[0u64;832]
+        let tips=TurnTips{}
+        let v=local_van(true,t,ms)
+        let at=local_pin(pan,local_fix(true,v.e,v.n))
+        local_van_ink(mut out,mut marks,mut tips,at,v,256,sun)
+        let cast=false
+        for y in 385u64..445 {
+            for x in 605u64..675 {
+                let k=y*1280+x
+                if out[k]==base {continue}
+                assert marks[y]&(1u64<<(x/20))!=0
+                if x.to_f64()>at.x+5.0 {cast=true}
+                out[k]=base
+            }
+        }
+        assert cast
+        let tiles=0u64
+        clear_damage(mut keys)
+        turn_details(mut pix,mut keys,mut tiles,[],tips.tip[..tips.used],0)
+        assert tiles!=0
+        ascii_finish(mut pix,keys)
+        assert ascii_frame(pix)
+        let sum=0i32
+        let count=0i32
+        for y in 790u64..875 {
+            for x in 1220u64..1340 {
+                let k=y*2560+x
+                if pix[k]==base {continue}
+                sum+=x.to_i32()
+                count+=1
+                pix[k]=base
+            }
+        }
+        assert count>0
+        if first>0 {assert sum/count>first+5}
+        first=sum/count
+    }
+    let edge=TurnTips{}
+    let marks=[0u64;832]
+    let v=local_van(true,t,1798834586000)
+    for p in [MapPin{x: -0.25,y:0.25},MapPin{x:1279.75,y:831.75}] {
+        local_van_ink(mut out,mut marks,mut edge,p,v,0,AircraftSun{})
+    }
+    assert marks[0]&1!=0 && marks[831]&(1u64<<63)!=0 && edge.used>0
+}

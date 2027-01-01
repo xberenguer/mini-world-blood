@@ -13,7 +13,6 @@ from pathlib import Path
 
 import numpy as np
 import shapely as sh
-from PIL import Image
 from rasterio.features import rasterize
 from rasterio.transform import Affine
 
@@ -96,48 +95,9 @@ class Geometry:
         return out
 
     def spectrum(self, root):
-        x0, y0, w, h, s = self.spec["region"]
+        from .spectrum import spectrum
 
-        def load(band, mode):
-            path = checked(root / (self.name + "-" + band + ".png"), self.spec[band])
-            with Image.open(path) as image:
-                if image.mode != mode or image.size != (w, h):
-                    raise ValueError(f"Unexpected district dimensions {path.name}")
-                return np.asarray(image)
-
-        rgb, nir = load("rgb", "RGB"), load("nir", "L")
-        cx, cy = np.mean(self.x), np.mean(self.y)
-        v, u = np.mgrid[-1:2, -1:2].reshape(2, 9) / 3
-        e, n = utm(cx, cy)
-        du, dv = utm(cx + u, cy + v)
-        out = np.zeros((len(self.x), 9), "u1")
-        for k in range(0, len(self.x), 16384):
-            q = slice(k, k + 16384)
-            east = self.e[q, None] + (du - e)
-            north = self.n[q, None] + (dv - n)
-            i = np.floor((east - x0) / s).astype("i4").clip(0, w - 1)
-            j = np.floor(h - (north - y0) / s).astype("i4").clip(0, h - 1)
-            cc = np.concatenate((rgb[j, i], nir[j, i, None]), axis=2)
-            r, g, b, f = np.moveaxis(cc.astype("i2"), 2, 0)
-            clear = (f > 21) & (r + g + b > 151)
-            green = (f - r) * 100 > 24 * (f + r)
-            pool = (b > r + 25) & (g > r + 19) & (f < g - 11) & (b > 80)
-            solid = clear & ~green & ~pool
-            neutral = (abs(r - g) < 18) & (abs(g - b) < 19) & (abs(r - b) < 22)
-            out[q, :4] = np.partition(cc, 4, axis=1)[:, 4]
-            out[q, 4:] = np.column_stack(
-                [
-                    m.sum(1)
-                    for m in (
-                        green & clear,
-                        pool,
-                        solid & neutral,
-                        solid & (r > b + 24) & (r > g + 4),
-                        clear,
-                    )
-                ]
-            )
-        return out.astype("i2").T
+        return spectrum(self, root)
 
     def layout(self, root):
         roads, aisles, lots, protected, outlines = [], [], [], [], []

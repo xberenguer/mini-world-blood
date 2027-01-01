@@ -1,0 +1,180 @@
+namespace projector
+
+// Fixed runway lights only. No observed switch state, runway selection,
+// aircraft, simulated calls or flash sequences. The southwest observer
+// sees the green 35L, 35R, 03L and 03R faces and the reciprocal red ends.
+// FAA airport records effective 24 Dec 2026, coordinates in degrees.
+// https://www.airnav.com/airport/HND   https://www.airnav.com/airport/LSV
+// Checked against Nevada 26 Dec, © OpenStreetMap contributors, ODbL 1.0
+// https://www.openstreetmap.org/copyright
+// Nevada ways 147508696, 147508697 (v5), 27545154, 27545141 (v7).
+// Use physical ends. The drawn 03R way continues ~20 m past the FAA end.
+@derive(Copy)
+struct LocalRunway {axis:RwyAxis,edge:f64,intervals:i32}
+
+fn local_runway_layout(id:i32)->LocalRunway {
+    let p:(f64,f64,f64,f64,i32,f64)=match id {
+        0=>(35.96304145f64, -115.1355332167,35.9808938, -115.1353144167,6501i32,100.0),
+        1=>(35.9671418667f64, -115.133119,35.9808748667, -115.13294825,5001i32,75.0),
+        2=>(36.22669445f64, -115.0468027833,36.24758055, -115.0241666667,10120i32,200.0),
+        _=>(36.2248833333f64, -115.04425555,36.2456277833, -115.0217722167,10051i32,150.0)
+    }
+    // Both basis vectors are in world samples per foot. Project the
+    // physical normal, which is oblique on the screen at Henderson.
+    let a=airport_registration(p.0,p.1)
+    let b=airport_registration(p.2,p.3)
+    let east=(p.3-p.1)*90000.0
+    let north=(p.2-p.0)*111000.0
+    let foot=0.3048/std.f64.sqrt(east*east+north*north)
+    let right=airport_registration(p.0-east*foot/111000.0,p.1+north*foot/90000.0)
+    let feet=p.4.to_f64()
+    let dx=(b.0-a.0)/feet
+    let dy=(b.1-a.1)/feet
+    let sx=right.0-a.0
+    let sy=right.1-a.1
+    let axis=RwyAxis{id:id,feet:feet,near:0.0,far:0.0,x:a.0,y:a.1,
+        dx:dx,dy:dy,sx:sx,sy:sy,det:dx*sy-dy*sx}
+    // FAA AC 150/5340-30J §§2.3.1-2, Fig A-3. Estimated stations,
+    // not a fixture inventory. Model 10 ft offsets beyond the edges
+    // and ends. Count the end lamps once, spacing from bank to bank.
+    // https://www.faa.gov/documentLibrary/media/Advisory_Circular/150-5340-30j.pdf#page=189
+    LocalRunway{axis:axis,edge:0.5*p.5+10.0,intervals:(p.4+20+199)/200}
+}
+
+@inline
+fn local_runway_station(r:LocalRunway,j:i32)->f64 {
+    (r.axis.feet+20.0)*j.to_f64()/r.intervals.to_f64()-10.0
+}
+
+// Nonprecision MIRL and precision HIRL both use groups of four on
+// ten-foot centers. Each physical end has two mirrored groups.
+fn local_runway_bank(r:LocalRunway)->[f64;4] {
+    [r.edge,r.edge-10.0,r.edge-20.0,r.edge-30.0]
+}
+
+// Four nominal side lights lie within 3 m of a mapped taxi centreline
+// (165653147 v4, 27545193 v7). Omit uncertain inset fixtures. The longest
+// resulting interval stays below 400 ft. All four strips are instrument
+// runways longer than 4000 ft. Only the last 2000 ft face us in yellow.
+// https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap2_section_1.html
+@inline
+fn local_runway_edge(r:LocalRunway,j:i32,side:f64,s:f64)->u32 {
+    let id=r.axis.id
+    if (id==0 && j==21) || (side<0.0 && ((id==2 && j==45) || (id==3 && j==50))) {return 0}
+    if r.axis.feet-s<=2000.0 {VGT_YELLOW} else {VGT_WHITE}
+}
+
+// Match the VGT solar response, without sharing its synthetic requests.
+// HND has pilot control. Use staffed hours as a conservative illustration
+// only, fading inside the 06:00 to 20:00 local window on both sides.
+// https://hnd.aero/pilot-information
+// https://aeronav.faa.gov/afd/24DEC2026/SW_402_24DEC2026.pdf
+// LSV is static scenery with solar attenuation only. No operating model.
+fn local_runway_gain(hnd:bool,t:VegasTime,now:i64)->i32 {
+    if t.sun_up>=70000 {return 0}
+    let dark=if t.sun_up<= -50000 {256i32} else {256-lamp_fade(t.sun_up+50000,120000)}
+    if !hnd || dark==0 {return dark}
+    if t.hour<6 || t.hour>=20 {return 0}
+    let ms=(((t.hour-6)*60+t.minute)*60+t.second)*1000+((now%1000+1000)%1000).to_i32()
+    let left=std.num.min(ms,14*3600000-ms)
+    if left>=2000 {dark} else {dark*lamp_fade(left,2000)/256}
+}
+
+// Split the light linearly between two samples, then soften each with
+// [1,6,1]/8. The four weights always sum to 2048, even at an odd pan.
+@inline
+priv fn local_runway_weights(f:i32)->[i32;4] {
+    [256-f,1536-5*f,256+5*f,f]
+}
+
+priv fn local_runway_lamp(mut view:[u32],mut marks:[u64],q:StripLens,first:i32,
+        point:MapPin,hue:u32,power:i32) {
+    let u=wide_axis(point.x,VALLEY_TILE_LEFT,q.x,q.n)
+    let v=wide_axis(point.y,VALLEY_TILE_TOP,q.y,q.n)
+    if u<= -512 || u>=1281*256 || v<=(first-2)*256 || v>=833*256 {return}
+    let x=(u+512)/256-2
+    let y=(v+512)/256-2
+    let wx=local_runway_weights(u-256*x)
+    let wy=local_runway_weights(v-256*y)
+    for row in std.num.max(first,y-1)..std.num.min(832,y+3) {
+        let line=wy[(row-y+1).to_u64()]*power
+        if line==0 {continue}
+        let bits=0u64
+        for col in std.num.max(0,x-1)..std.num.min(1280,x+3) {
+            // Largest numerator is 1536² * 224 + 2²¹, safely in i32.
+            let w=(line*wx[(col-x+1).to_u64()]+2097152)>>22
+            if w==0 {continue}
+            let k=(row*1280+col).to_u64()
+            let base=view[k]
+            // Leave saturated survey highlights alone. Above half scale,
+            // taper against the headroom in the brightest channel.
+            if base&0x808080!=0 {
+                let peak=std.num.max((base>>16)&255,std.num.max((base>>8)&255,base&255))
+                w=w*(255-peak.to_i32())/128
+                if w==0 {continue}
+            }
+            view[k]=add_rgb(base,twilight(hue,0,w.to_u32()))
+            if marks.len()==832 {bits|=1u64<<(col/20).to_u64()}
+        }
+        if bits!=0 {marks[row.to_u64()]|=bits}
+    }
+}
+
+priv fn local_runway_pair(mut view:[u32],mut marks:[u64],q:StripLens,first:i32,
+        hnd:bool,t:VegasTime,now:i64) {
+    // Bounds of the outermost projected lenses, padded for the complete
+    // footprint at the current field. Reject before projecting any axis.
+    let pad=2+(q.n+63)/64
+    let box=if hnd {MapBox{left:5721-pad,right:6259+pad,top:2732-pad,bottom:3170+pad}}
+        else {MapBox{left:560-pad,right:757+pad,top: -4873-pad,bottom: -4037+pad}}
+    if !wide_event_visible(box,q.x,q.y,q.n) {return}
+    // Reduce each point with distance. Adjacent unresolved lights add
+    // together before the ASCII fit. These powers are visual estimates.
+    let dark=local_runway_gain(hnd,t,now)
+    let gain=(dark*128+q.n/2)/q.n
+    if gain==0 {return}
+    let edge=(gain*(if hnd {176i32} else {224})+128)/256
+    let bank=(gain*(if hnd {108i32} else {136})+128)/256
+    let base=if hnd {0i32} else {2}
+    for id in base..base+2 {
+        let r=local_runway_layout(id)
+        for j in 1i32..r.intervals {
+            let s=local_runway_station(r,j)
+            for side in [ -1.0f64,1.0] {
+                let hue=local_runway_edge(r,j,side,s)
+                if hue==0 {continue}
+                let p=rwy_pin(r.axis,s,side*r.edge)
+                local_runway_lamp(mut view,mut marks,q,first,p,hue,edge)
+            }
+        }
+        for offset in local_runway_bank(r) {
+            for side in [ -1.0f64,1.0] {
+                let u=side*offset
+                let a=rwy_pin(r.axis, -10.0,u)
+                let b=rwy_pin(r.axis,r.axis.feet+10.0,u)
+                local_runway_lamp(mut view,mut marks,q,first,a,VGT_GREEN,bank)
+                local_runway_lamp(mut view,mut marks,q,first,b,VGT_RED,bank)
+            }
+        }
+    }
+}
+
+// Native outer and mixed cameras share the sampled ridge view. A retained
+// overview page must not capture lights that the final lens adds again.
+fn local_runway_ground(mut view:[u32],mut marks:[u64],pan:Pan,t:VegasTime,now:i64) {
+    if t.sun_up>=70000 || pan.road_backdrop || view.len()!=1280*832 ||
+            pan.x<RIDGE_LEFT || pan.x>RIDGE_RIGHT || pan.y<RIDGE_TOP || pan.y>RIDGE_BOTTOM {return}
+    let q=StripLens{x:(pan.x-RIDGE_LEFT)*64,y:(pan.y-RIDGE_TOP)*64,n:128}
+    local_runway_pair(mut view,mut marks,q,0,true,t,now)
+    local_runway_pair(mut view,mut marks,q,0,false,t,now)
+}
+
+// Compose once after travel pages and before aircraft, weather and ASCII.
+fn local_runway_wide(mut view:[u32],x:i32,y:i32,n:i32,first:i32,t:VegasTime,now:i64) {
+    if t.sun_up>=70000 || n<=128 || n>REGION_FIT || view.len()!=1280*832 ||
+            first<0 || first>=832 {return}
+    let q=StripLens{x:x,y:y,n:n}
+    let spare=[0u64;1]
+    local_runway_pair(mut view,mut spare[..0],q,first,true,t,now)
+    local_runway_pair(mut view,mut spare[..0],q,first,false,t,now)
+}

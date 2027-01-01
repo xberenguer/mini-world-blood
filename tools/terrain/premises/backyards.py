@@ -30,7 +30,13 @@ def validated(rows):
 
 
 def add(layer, survey, root):
-    plans = list(validated(ds.read(root, "catchments", PIN)))
+    return apply(layer, survey, ds.read(root, "catchments", PIN))
+
+
+def apply(layer, survey, rows):
+    plans = list(validated(rows))
+    if not plans:
+        return {"plans": 0, "exposed": 0, "samples": 0, "sources": {}}
     count, seen = expose(layer, survey, plans, True)
     selected = Counter()
     for (name, _, _), size in zip(plans, seen, strict=True):

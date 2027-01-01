@@ -17,11 +17,13 @@ import time
 import zlib
 
 _HOST = "api.adsb.lol"
-_POINT = "/v2/point/36.08/-115.15/9"
+_RADIUS_NM = 14
+_POINT = f"/v2/point/36.08/-115.15/{_RADIUS_NM}"
+_CIRCLE_H = math.sin(_RADIUS_NM * 1852 / 12742000) ** 2
 _DAY = 86400000
 _GAP = 210000
 _CAP = 420
-_MAX = 262142
+_MAX = 262142  # Smaller native host body limit, after the Linux sink's two spare bytes.
 _NAME = "adsblol-budget.v1"
 # UTC and CLOCK_BOOTTIME at reservation, block duration, attempts in UTC day.
 _RECORD = struct.Struct(">4sQQQI")
@@ -147,8 +149,32 @@ def _position(row):
     return lat, lon, age
 
 
+# Match regional_air_civil in src/regionalairreports.blood. These are
+# conservative type/category hints, never confirmation of an operator.
+_CIVIL_TYPES = {
+    code: category for category, codes in (
+        ("A1", "C152 C172 C182 C82R SR22 DA40 DA42 P28A PA23 PA44 BE76 C208 PC12 C510 C525 BE20 B350 C25A C25B"),
+        ("A2", "C25C C560 C56X C650 C680 C68A C750 E55P CL30 CL35 CL60"),
+        ("A3", "A319 A19N A320 A20N A321 A21N B737 B738 B739 B37M B38M B39M"),
+        ("A7", "R22 R44 R66"),
+    ) for code in codes.split()
+}
+
+
+def _civil_position(row):
+    # Same public-address and restriction checks as air_key and air_public.
+    # Do not count relayed coordinates or infer a missing civil type.
+    address, flags, code = row["hex"], row.get("dbFlags", 0), row.get("t")
+    return (row["type"] == "adsb_icao" and type(flags) is int and flags in (0, 2)
+            and len(address) == 6 and address.lower() not in ("000000", "ffffff")
+            and all(c in "0123456789abcdefABCDEF" for c in address)
+            and isinstance(code, str) and code in _CIVIL_TYPES
+            and row.get("category") == _CIVIL_TYPES[code]
+            and not any(k in ("lat", "lon") for src in ("mlat", "tisb") for k in row[src]))
+
+
 def _summary(body, now):
-    """Accepted position records in a fixed circle, without inferring aircraft or tracks."""
+    """Count fresh civil candidates only. No identity, history or renderer input."""
     if not 0 < len(body) <= _MAX:
         raise ValueError
     p = json.loads(body.decode("utf-8"), object_pairs_hook=_object, parse_constant=_reject)
@@ -171,7 +197,7 @@ def _summary(body, now):
         a = math.sin(math.radians(lat - 36.08) / 2)
         b = math.sin(math.radians(lon + 115.15) / 2)
         h = a*a + math.cos(math.radians(lat))*math.cos(math.radians(36.08))*b*b
-        if h <= math.sin(9*1852/12742000)**2:
+        if h <= _CIRCLE_H and _civil_position(row):
             count += 1
     # None means a valid packet with no usable fix. Only [] means zero.
     return (None if rows and not count else count), stamp

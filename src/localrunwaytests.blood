@@ -1,0 +1,200 @@
+namespace projector
+
+test "Local runway registrations fit both ends of the four independent Nevada centerlines" {
+    // From airways.jsonl.gz, © OpenStreetMap contributors. Order each
+    // line toward the northeast or north, including reversed 147508697.
+    let ends:[(f64,f64,f64,f64);4]=[(35.9630448f64, -115.1355452,35.9808809, -115.1353239),
+        (35.9671501, -115.1331298,35.9808765, -115.1329617),
+        (36.2267143, -115.0467932,36.2475391, -115.0242086),
+        (36.2247388, -115.0443878,36.2456078, -115.0217862)]
+    for k in 0u64..4 {
+        let r=local_runway_layout(k.to_i32())
+        let p=ends[k]
+        let a=airport_registration(p.0,p.1)
+        let b=airport_registration(p.2,p.3)
+        let start=rwy_local(r.axis,MapPin{x:a.0,y:a.1})
+        let finish=rwy_local(r.axis,MapPin{x:b.0,y:b.1})
+        assert r.axis.feet==[6501.0f64,5001.0,10120.0,10051.0][k]
+        assert r.edge==[60.0f64,47.5,110.0,85.0][k]
+        assert std.f64.abs(start.y)<5.6 && std.f64.abs(finish.y)<5.6
+        assert std.f64.abs(finish.x-r.axis.feet)<20.0
+        if k==3 {assert start.x< -65.0 && start.x> -66.0}
+        else {assert std.f64.abs(start.x)<8.0}
+    }
+}
+
+test "Four local instrument strips retain end banks, caution zones and surveyed taxi gaps" {
+    let total=0i32
+    for k in 0u64..4 {
+        let r=local_runway_layout(k.to_i32())
+        assert r.intervals==[33i32,26,51,51][k]
+        let white=0i32
+        let yellow=0i32
+        for side in [ -1.0f64,1.0] {
+            let last= -10.0f64
+            for j in 1i32..r.intervals {
+                let s=local_runway_station(r,j)
+                assert s-local_runway_station(r,j-1)<=200.0
+                let hue=local_runway_edge(r,j,side,s)
+                if hue==0 {
+                    assert (k==0 && j==21) || (side<0.0 && ((k==2 && j==45) || (k==3 && j==50)))
+                    continue
+                }
+                assert s>last && s-last<=400.0
+                last=s
+                if s>=r.axis.feet-2000.0 {assert hue==VGT_YELLOW;yellow+=1}
+                else {assert hue==VGT_WHITE;white+=1}
+            }
+            assert r.axis.feet+10.0-last<=400.0
+        }
+        assert white==[42i32,30,80,80][k] && yellow==[20i32,20,19,19][k]
+        let bank=local_runway_bank(r)
+        assert bank.len()==4 && bank[0]==r.edge && bank[3]>0.0
+        for i in 1u64..bank.len() {assert bank[i-1]-bank[i]==10.0}
+        total+=white+yellow+4*bank.len().to_i32()
+    }
+    assert total==374
+}
+
+test "Local lights follow the sun and the separate Henderson staffing proxy through seeks" {
+    let open=1798380000000i64
+    let close=1798430400000i64
+    let dusk=1798417800000i64
+    for hnd in [false,true] {
+        assert local_runway_gain(hnd,vegas_date(1798401600000),1798401600000)==0
+        let fading=local_runway_gain(hnd,vegas_date(dusk),dusk)
+        assert fading>0 && fading<256
+        assert local_runway_gain(hnd,vegas_date(1798423200000),1798423200000)==256
+        assert local_runway_gain(hnd,vegas_date(dusk),dusk)==fading
+    }
+    for dt in [ -1i64,0,1000,2000] {
+        let gain=if dt<=0 {0i32} else {dt.to_i32()*128/1000}
+        assert local_runway_gain(true,vegas_date(open+dt),open+dt)==gain
+        assert local_runway_gain(true,vegas_date(close-dt),close-dt)==gain
+        assert local_runway_gain(false,vegas_date(close-dt),close-dt)==256
+    }
+}
+
+// A fresh zero crop makes every changed sample observable. Validate the
+// exact twenty-sample damage groups, including clipped corner footprints.
+priv fn local_runway_check(view:[u32],marks:[u64])->i32 {
+    let energy=0i32
+    for y in 0u64..832 {
+        let bits=0u64
+        for x in 0u64..1280 {
+            let v=view[y*1280+x]
+            if v==0 {continue}
+            bits|=1u64<<(x/20)
+            assert v&0xff808080==0
+            energy+=(v>>16).to_i32()+((v>>8)&255).to_i32()+(v&255).to_i32()
+        }
+        assert marks[y]==bits
+    }
+    energy
+}
+
+test "Henderson native fixed lamps pan by half samples and never mix into VGT or KLAS" {
+    let now=1798423200000i64
+    let t=vegas_date(now)
+    let view=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    let p=ridge_pan(10700,5070)
+    let page=ridge_pan(10700,5070)
+    page.road_backdrop=true
+    for off in [ridge_pan(3000,1000),ridge_pan( -6080, -2912),page] {
+        local_runway_ground(mut view,mut marks,off,t,now)
+    }
+    local_runway_ground(mut view[..1280],mut marks,p,t,now)
+    local_runway_ground(mut view,mut marks,p,vegas_date(1798401600000),1798401600000)
+    assert local_runway_check(view,marks)==0
+    local_runway_ground(mut view,mut marks,p,t,now)
+    let energy=local_runway_check(view,marks)
+    assert energy>53000 && energy<57000
+    // Outer lens of both banks at each physical end and two side lights.
+    for k in [628u64*1280+909,500*1280+846] {assert ((view[k]>>8)&255)>2*(view[k]>>16)}
+    for k in [236u64*1280+382,198*1280+440] {assert (view[k]>>16)>2*((view[k]>>8)&255)}
+    let white=view[616*1280+893]
+    let amber=view[355*1280+542]
+    assert (white&255)>35 && (white>>16)<2*(white&255)
+    assert (amber>>16)>40 && (amber>>16)>3*(amber&255)
+    let shifted=Vec.filled(1280*832,0u32)
+    let dirty=[0u64;832]
+    local_runway_ground(mut shifted,mut dirty,ridge_pan(10701,5071),t,now)
+    assert std.i32.abs(local_runway_check(shifted,dirty)-energy)<250
+    assert view[616*1280+893]!=shifted[616*1280+893]
+    for v in mut shifted {v=0}
+    local_runway_ground(mut shifted,mut dirty[..0],ridge_pan(10702,5072),vegas_date(now+7890),now+7890)
+    for y in 195u64..637 {
+        for x in 369u64..911 {
+            let k=1280*y+x
+            assert shifted[k]==view[k+1281]
+        }
+    }
+}
+
+test "Local lights clip to one corner sample and disappear on the next pan step" {
+    let now=1798423200000i64
+    for (x,y,step,k) in [(12520i32,6328i32,2i32,0u64),(8882,3894, -2,1280*832-1)] {
+        let view=Vec.filled(1280*832,0u32)
+        let marks=[0u64;832]
+        local_runway_ground(mut view,mut marks,ridge_pan(x+step,y),vegas_date(now),now)
+        assert local_runway_check(view,marks)==0
+        local_runway_ground(mut view,mut marks,ridge_pan(x,y),vegas_date(now),now)
+        assert view[k]!=0 && local_runway_check(view,marks)<10
+        assert marks[k/1280]==1u64<<((k%1280)/20)
+    }
+}
+
+test "Henderson preserves existing highlights and stays visible through the backing page limits" {
+    let now=1798423200000i64
+    let t=vegas_date(now)
+    let view=Vec.filled(1280*832,0xffffffu32)
+    let marks=[0u64;832]
+    let p=ridge_pan(10700,5070)
+    let at=616u64*1280+893
+    view[at]=0x142aff
+    local_runway_ground(mut view,mut marks,p,t,now)
+    assert view[at]==0x142aff
+    for bits in marks {assert bits==0}
+    view[at]=0xc08040
+    local_runway_ground(mut view,mut marks,p,t,now)
+    assert (view[at]>>16)>192 && (view[at]>>16)<224
+    assert marks[616]==1u64<<44
+    view[at]=0xffffff
+    // The same white 35L side light in the final lens, on either
+    // side of the 128 native and 256 travel page transitions.
+    for (n,u,v) in [(129i32,891i32,615i32),(160,842,576),(224,784,530),
+            (255,767,516),(256,766,516),(512,703,466),(1024,671,441)] {
+        let x=region_origin(p.x,RIDGE_LEFT,RIDGE_RIGHT,1280,n)
+        let y=region_origin(p.y,RIDGE_TOP,RIDGE_BOTTOM,832,n)
+        let k=(v*1280+u).to_u64()
+        view[k]=0
+        local_runway_wide(mut view,x,y,n,0,t,now)
+        assert (view[k]&255)>3 && (view[k]>>16)<100
+        view[k]=0xffffff
+    }
+}
+
+test "LSV banks survive native and regional handoff with one owner and partial row clipping" {
+    let now=1798423200000i64
+    let t=vegas_date(now)
+    let view=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    local_runway_ground(mut view,mut marks,ridge_pan(40, -9530),t,now)
+    assert local_runway_check(view,marks)>100000
+    for k in [727u64*1280+622,723*1280+737] {assert ((view[k]>>8)&255)>2*(view[k]>>16)}
+    for v in mut view {v=0}
+    let x=region_origin(40,RIDGE_LEFT,RIDGE_RIGHT,1280,160)
+    let y=region_origin( -9742,RIDGE_TOP,RIDGE_BOTTOM,832,160)
+    local_runway_wide(mut view,x,y,160,0,vegas_date(1798401600000),1798401600000)
+    local_runway_wide(mut view,x,y,128,0,t,now)
+    local_runway_wide(mut view,x,y,REGION_FIT+1,0,t,now)
+    local_runway_wide(mut view,x,y,160,832,t,now)
+    local_runway_wide(mut view,x,y,160,416,t,now)
+    for v in view[..1280*416] {assert v==0}
+    for k in [749u64*1280+626,747*1280+717] {assert ((view[k]>>8)&255)>2*(view[k]>>16)}
+    let full=Vec.filled(1280*832,0u32)
+    local_runway_wide(mut full,x,y,160,0,t,now)
+    for k in [82u64*1280+581,84*1280+672] {assert (full[k]>>16)>2*((full[k]>>8)&255)}
+    for k in 1280u64*416..1280*832 {assert full[k]==view[k]}
+}

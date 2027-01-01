@@ -1,0 +1,151 @@
+namespace projector
+
+// Civil reports only. These local drawings are unsuitable for navigation.
+// FAA airport records effective 2026-12-24, runway endpoints and MSL feet:
+// https://www.airnav.com/airport/HND   https://www.airnav.com/airport/LSV
+// Cross-checked against Geofabrik Nevada 2026-12-26, © OpenStreetMap
+// contributors, ODbL 1.0, https://www.openstreetmap.org/copyright
+// No live query, identifiers, parked fleet or scheduled arrivals here.
+const REGIONAL_HND:i32=1
+const REGIONAL_LSV:i32=2
+
+// Bound the two non-overlapping blends. Both boxes are clear of LAS/VGT.
+// Metres in the same affine construction as strip_xy.
+fn regional_air_field(lat:f64,lon:f64)->i32 {
+    if lat>=35.938 && lat<=36.006 && lon>= -115.175 && lon<= -115.093 {return REGIONAL_HND}
+    if lat>=36.198 && lat<=36.274 && lon>= -115.081 && lon<= -114.987 {return REGIONAL_LSV}
+    0
+}
+
+priv fn regional_air_xy(field:i32,lat:f64,lon:f64)->(f64,f64) {
+    if field==REGIONAL_HND {return ((lon+115.134)*90000.0,(lat-35.972)*111000.0)}
+    ((lon+115.034)*90000.0,(lat-36.236)*111000.0)
+}
+
+@derive(Copy)
+struct RegionalStrip {
+    x:f64,y:f64,dx:f64,dy:f64,low:f64,high:f64,half:f64,trim:f64
+}
+
+// Full end grades. Use only the inscribed common pavement for admission.
+// The local axes start at 17R, 17L, 03L and 03R, respectively.
+// OSM 147508696/7 v5 and 27545154/27545141 v7. In particular the 03R
+// way reaches ~20 m beyond the FAA end. Never extend an observation.
+priv fn regional_air_strips(field:i32)->[RegionalStrip;2] {
+    if field==REGIONAL_HND {
+        return [
+            RegionalStrip{x: -118.2975,y:987.2118,dx: -19.692,dy: -1981.61085,
+                low:2401.8,high:2491.4,half:13.0,trim:3.0},
+            RegionalStrip{x:94.6575,y:985.1102,dx: -15.3675,dy: -1524.363,
+                low:2405.9,high:2474.9,half:9.0,trim:3.0}
+        ]
+    }
+    [
+        RegionalStrip{x: -1152.2505,y: -1032.91605,dx:2037.2505,dy:2318.3571,
+            low:1833.6,high:1869.1,half:28.0,trim:8.0},
+        RegionalStrip{x: -922.9995,y: -1233.95,dx:2023.5,dy:2302.63395,
+            low:1825.9,high:1865.1,half:20.0,trim:8.0}
+    ]
+}
+
+// Full local grade across each surveyed field, easing back to the old
+// projection over two kilometres. No pressure-altitude correction.
+fn regional_air_mix(field:i32,lat:f64,lon:f64)->f64 {
+    if field==0 {return 0.0}
+    let p=regional_air_xy(field,lat,lon)
+    let inner=if field==REGIONAL_HND {1500.0f64} else {2000.0}
+    let outer=inner+2000.0
+    let sq=p.0*p.0+p.1*p.1
+    if sq<=inner*inner {return 1.0}
+    if sq>=outer*outer {return 0.0}
+    let k=(outer-std.f64.sqrt(sq))/2000.0
+    k*k*(3.0-2.0*k)
+}
+
+fn regional_air_level(lat:f64,lon:f64)->f64 {
+    let field=regional_air_field(lat,lon)
+    let mix=regional_air_mix(field,lat,lon)
+    if mix==0.0 {return vgt_air_level(lat,lon)}
+    let p=regional_air_xy(field,lat,lon)
+    let sum=0.0f64
+    let weight=0.0f64
+    for r in regional_air_strips(field) {
+        let x=p.0-r.x
+        let y=p.1-r.y
+        let u=std.f64.clamp((x*r.dx+y*r.dy)/(r.dx*r.dx+r.dy*r.dy),0.0,1.0)
+        let e=x-u*r.dx
+        let n=y-u*r.dy
+        let w=1.0/(1.0+e*e+n*n)
+        sum+=(r.low+(r.high-r.low)*u)*w
+        weight+=w
+    }
+    let grade=sum/weight
+    if mix==1.0 {return grade}
+    let old=airport_level(lon)
+    old+(grade-old)*mix
+}
+
+// The northwest part of the artwork uses the original low-detail lift.
+// Only introduce the new detail there. HND is already entirely inside
+// the high-detail projection and must never fade at the blend boundary.
+fn regional_air_detail(lat:f64,lon:f64)->f64 {
+    if regional_air_field(lat,lon)==REGIONAL_LSV {return regional_air_mix(REGIONAL_LSV,lat,lon)}
+    vgt_air_mix(lat,lon)
+}
+
+// Each bit denotes ONE convex shape. Two endpoints must share a bit,
+// proving the entire interpolated ground chord is supported. A gap or
+// a turn between boxes intentionally waits for another compatible pair.
+// The low four bits represent the four distinct runways. Numeric fixes
+// can match a runway for a transition but never acquire ground status.
+fn regional_air_mask(field:i32,lat:f64,lon:f64,ground:bool)->u64 {
+    if field!=REGIONAL_HND && field!=REGIONAL_LSV {return 0}
+    let p=regional_air_xy(field,lat,lon)
+    let bit=if field==REGIONAL_HND {1u64} else {4u64}
+    let mask=0u64
+    for r in regional_air_strips(field) {
+        let x=p.0-r.x
+        let y=p.1-r.y
+        let dot=x*r.dx+y*r.dy
+        let sq=r.dx*r.dx+r.dy*r.dy
+        let end=std.f64.sqrt(sq)*r.trim
+        let cross=x*r.dy-y*r.dx
+        if dot>=end && dot<=sq-end && cross*cross<=r.half*r.half*sq {mask|=bit}
+        bit=bit*2
+    }
+    if !ground || field!=REGIONAL_HND {return mask}
+    // HND only. Inscribed boxes inside OSM apron ways 172566560 v15
+    // and 1220444635 v1, set back from their edges and mapped hangars.
+    let stands:[(f64,f64,f64,f64);13]=[
+        (-419.0f64,-974.0,-286.0,-601.0),(-358.0,-577.0,-279.0,-559.0),
+        (-361.0,-515.0,-278.0,-370.0),(-526.0,-231.0,-285.0,-45.0),
+        (-609.0,-36.0,-287.0,190.0),(-538.0,185.0,-287.0,247.0),
+        (-476.0,230.0,-286.0,438.0),(-418.0,435.0,-284.0,802.0),
+        (-569.0,407.0,-494.0,448.0),(-831.0,579.0,-683.0,698.0),
+        (-801.0,701.0,-471.0,794.0),(-647.0,695.0,-392.0,795.0),
+        (-625.0,963.0,-302.0,972.0)
+    ]
+    bit=16
+    for r in stands {
+        if p.0>=r.0 && p.0<=r.2 && p.1>=r.1 && p.1<=r.3 {mask|=bit}
+        bit=bit*2
+    }
+    // Only straight measured centerline sections. The 2 m allowance
+    // is an admission tolerance, not evidence for a taxiway width.
+    // OSM 165653141–143/145–147, 224059918, 501870571–576/579–580.
+    let paths:[(f64,f64,f64,f64);16]=[
+        (90.0f64,602.0,-260.0,605.0),(67.0,980.0,-104.0,982.0),
+        (-119.0,980.0,-211.0,981.0),(-276.0,-964.0,-272.0,-530.0),
+        (-287.0,975.0,-647.0,978.0),(-267.0,-119.0,82.0,-123.0),
+        (86.0,266.0,-264.0,270.0),(-272.0,-530.0,-256.0,964.0),
+        (-211.0,981.0,-214.0,605.0),(-257.0,924.0,-150.0,923.0),
+        (-230.0,-985.0,-167.0,-986.0),(-276.0,-928.0,-167.0,-929.0),
+        (-272.0,-530.0,51.0,-533.0),(-258.0,806.0,-212.0,806.0),
+        (-222.0,-119.0,-230.0,-985.0),(-214.0,605.0,-222.0,-119.0)
+    ]
+    for r in paths {
+        if vgt_band(p.0,p.1,r.0,r.1,r.2,r.3,2.0) {mask|=bit}
+        bit=bit*2
+    }
+    mask
+}

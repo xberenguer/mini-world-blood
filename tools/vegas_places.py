@@ -461,7 +461,7 @@ def _air_label(result, now):
             return f"adsb.lol · {text if not stamp else 'Check again'} · {left} left", False
         if not until:
             return "adsb.lol · Check unavailable", False
-    return "Check adsb.lol once · Las Vegas · 9 NM", True
+    return "Check adsb.lol once · Las Vegas · 14 NM", True
 
 
 def _air_action(Gtk, GLib, group):
@@ -472,7 +472,7 @@ def _air_action(Gtk, GLib, group):
         return None
     button = Gtk.Button()
     button.add_css_class("air-check")
-    button.set_tooltip_text("Ask adsb.lol for one regional count under ODbL 1.0. "
+    button.set_tooltip_text("Ask adsb.lol for a count of likely civil positions under ODbL 1.0. "
                            "Sends your IP and a fixed Vegas circle. Planes stay modeled.")
     group.attach(button, 0, 3, 3, 1)
     active = threading.Event()

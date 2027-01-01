@@ -70,6 +70,12 @@ SECTIONS = (
     "westblocks",
     "backyards",
     "mesapools",
+    "poolfill",
+    "fieldwork",
+    "fieldnotes",
+    "solarparks",
+    "earl",
+    "yardlinks",
 )
 
 

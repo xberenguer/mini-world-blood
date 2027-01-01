@@ -21,10 +21,15 @@ struct Plane {
     // neither a measured roll angle nor enough evidence to assign one.
     bank:f64=0.0
     lat:f64=0.0,lon:f64=0.0,feet:f64=0.0,track:f64=0.0,speed:f64=0.0,opacity:i32=0
+    // Set only during playback of a validated HND/LSV ground pair.
+    regional_ground:bool=false
     ground:bool=false,surface_pair:bool=false,roll_in:bool=false,paint:u8=0,scheduled_paint:u8=0,lamp_offset:u16=0,model:Airframe=Airframe{}
 }
 @derive(Copy)
-struct AirFix { at:i64=0, point:Plane=Plane{}, segment:i64=0, hold:i64=0, roll_source:bool=false, taxi_source:bool=false }
+struct AirFix {
+    at:i64=0,point:Plane=Plane{},segment:i64=0,hold:i64=0
+    roll_source:bool=false,taxi_source:bool=false,check:RegionalAirCheck=RegionalAirCheck{}
+}
 @derive(Copy)
 struct AirLine {
     key:i32=0, opening_allowed:u32=0, opening_saved:bool=false, vgt_match:bool=false, opening_other:f64= -1.0
@@ -221,6 +226,9 @@ priv fn air_receive_checked(mut flights:FlightPool,key:i32,fix:AirFix,now:i64,re
                 !klas_taxi_span(line.fixes[2],last,point,dt,review))
         if split && !air_angle(fix.point.track) && !air_angle(review.heading) {return false}
     }
+    if !split && (fix.check.required || last.check.required) && !regional_air_pair(last,fix,dt) {
+        split=true
+    }
     let model=point.model
     // A VGT touchdown or liftoff needs two fresh, compatible civil
     // reports. Leave other airborne pairs and KLAS unchanged.
@@ -279,7 +287,11 @@ priv fn air_receive_checked(mut flights:FlightPool,key:i32,fix:AirFix,now:i64,re
     // A VGT pair must agree with the displayed airframe, even when
     // that airframe came from an earlier airborne pair.
     line.vgt_match=review.vgt_match && point.model==fix.point.model
-    line.fixes[0]=AirFix{at:fix.at,point:point,segment:if split {fix.at} else {last.segment},
+    let check=fix.check
+    // Never let an earlier airborne silhouette turn an incompatible
+    // fresh report into a match on crossing the old query boundary.
+    check.civil=check.civil && point.model==fix.point.model
+    line.fixes[0]=AirFix{at:fix.at,point:point,check:check,segment:if split {fix.at} else {last.segment},
         hold:if split {0i64} else {lag},
         roll_source:!review.saved && !review.restricted && !review.unresolved &&
             !point.model.rotor && point.model.quality==2 && point.model==fix.point.model &&
@@ -308,9 +320,14 @@ fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
     // Reject malformed arrays before advancing freshness or mutating
     // any line. [] and nonempty objects without a fix remain valid.
     let shapes=rows.elems()
+    let crowded=rows.len()>flights.lines.len()
+    let share=false
     while true {
         let .Some(item)=shapes.next(rows) else {break}
         if !item.is_object() || item.len()==0 {return false}
+        if crowded && !share && report_text(item,"alt_baro")=="ground" {
+            share=regional_air_field(air_number(item,"lat"),air_number(item,"lon"))!=0
+        }
     }
     klas_expire(mut flights.arrivals,stamp,flights.stamp)
     flights.stamp=stamp
@@ -320,11 +337,33 @@ fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
     for size in mut flights.sizes {
         if size.key!=0 && size.at<stamp-1800000 {size=AirSize{}}
     }
+    // A wider reply can exceed the 48-track pool. In a crowded packet
+    // give one accepted ground row per airport the first pass, retaining
+    // active lines. No new query, no per-frame search or evicted tail.
+    let picked=[false;1024]
+    if share {air_packet_rows(mut flights,rows,stamp,now,true,mut picked)}
+    air_packet_rows(mut flights,rows,stamp,now,false,mut picked)
+    true
+}
+
+priv fn air_packet_rows(mut flights:FlightPool,rows:std.json.DocNode,stamp:i64,now:i64,
+        first:bool,mut picked:[bool]) {
+    let used=[false;4]
     let entries=rows.elems()
+    let index=0u64
     while true {
         let .Some(row)=entries.next(rows) else {break}
+        let i=index
+        index+=1
+        if picked[i] {continue}
+        let ground=report_text(row,"alt_baro")=="ground"
+        if first && !ground {continue}
         let lat=air_number(row,"lat")
         let lon=air_number(row,"lon")
+        if !(lat>=35.5 && lat<=36.6 && lon>=-115.8 && lon<=-114.5) {continue}
+        let field=regional_air_field(lat,lon)
+        let site=if field!=0 {field.to_u64()} else if vgt_near(lat,lon) {3u64} else {0u64}
+        if first && used[site] {continue}
         let ft=air_number(row,"alt_baro")
         let gs=air_number(row,"gs")
         let track=air_number(row,"track")
@@ -333,7 +372,6 @@ fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
         let age=air_number(row,"seen_pos")
         // Surface reports usually omit track, even while moving. Prefer
         // true heading to ground track, especially during pushback.
-        let ground=report_text(row,"alt_baro")=="ground"
         if !course && !air_angle(heading) {
             if !ground {continue}
             if row.get("track") is .Some(v) && !v.is_null() {continue}
@@ -350,6 +388,17 @@ fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
         if key==0 || at<now-11000 {continue}
         let eligible=air_public(row,key)
         let model=airframe(code,category)
+        let radius=air_area_nm(lat,lon)
+        let check=RegionalAirCheck{required:field!=0 || radius>9.0,packet:stamp,
+            civil:eligible && model.quality==2 && regional_air_civil(row,code,category)}
+        if check.required {
+            if at>now || radius>14.0 {continue}
+            if !check.civil {
+                regional_air_revoke(mut flights,key,at)
+                continue
+            }
+        }
+        if field!=0 {check.paved=regional_air_mask(field,lat,lon,ground)}
         let saved=false
         let conflict=false
         if code=="" && eligible {
@@ -364,7 +413,13 @@ fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
         if ground {
             if category.starts_with("C") || category.starts_with("D") || gs>240.0 {continue}
             if on_airfield(lat,lon) {ft=airport_level(lon)}
-            else {
+            else if field!=0 {
+                if check.paved==0 || (!course && !air_angle(heading)) {
+                    regional_air_revoke(mut flights,key,at)
+                    continue
+                }
+                ft=regional_air_level(lat,lon)
+            } else {
                 if !vgt_surface_report(row) {continue}
                 vgt=true
                 ft=vgt_elevation(lat,lon)
@@ -372,21 +427,20 @@ fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
         } else if vgt_near(lat,lon) {
             vgt=vgt_civil_report(row)
         }
-        if !(lat>=35.5 && lat<=36.6 && lon>=-115.8 && lon<=-114.5 &&
-            ft>0.0 && ft<=65000.0 && gs>=0.0 && gs<=1000.0) {continue}
+        if !(ft>0.0 && ft<=65000.0 && gs>=0.0 && gs<=1000.0) {continue}
         // A heading alone can qualify a hover, never an airborne airliner.
         let match_result=if eligible && !conflict && (ground || course) {
             air_report_paint(row,code,model,at)
         } else {PaintMatch{}}
         let review=AirReview{allowed:match_result.allowed,restricted:!eligible,saved:saved,
             vgt_match:vgt,unresolved:code!="" && model.quality<2,heading:heading}
-        let accepted=air_receive_checked(mut flights,key,AirFix{at:at,point:Plane{lat:lat,lon:lon,feet:ft,track:track,speed:gs,
+        let accepted=air_receive_checked(mut flights,key,AirFix{at:at,check:check,point:Plane{lat:lat,lon:lon,feet:ft,track:track,speed:gs,
             ground:ground,model:model,paint:match_result.paint}},now,review)
+        if first && accepted {used[site]=true;picked[i]=true}
         if accepted && (code!="" || !eligible) {
             air_remember(mut flights.sizes,key,at,if eligible {model} else {Airframe{}})
         }
     }
-    true
 }
 fn bearing_blend(a:f64,b:f64,k:f64)->f64 {
     let turn=b-a
@@ -448,7 +502,14 @@ fn flight_points(mut out:[Plane],flights:FlightPool,now:i64)->i32 {
                 if !vgt_apron(lat,lon) {break}
                 feet=vgt_elevation(lat,lon)
             }
-            out[count.to_u64()]=Plane{lat:lat,lon:lon,feet:feet,
+            // Receipt already proved a shared convex strip. Re-evaluate
+            // its continuous grade without converting numeric fixes.
+            let local=ground && (a.check.required || b.check.required)
+            if local {
+                if !a.check.civil || !b.check.civil || (a.check.paved&b.check.paved)==0 {break}
+                feet=regional_air_level(lat,lon)
+            }
+            out[count.to_u64()]=Plane{lat:lat,lon:lon,feet:feet,regional_ground:local,
                 track:heading,speed:p.speed+(q.speed-p.speed)*f,opacity:opacity,
                 // Stagger pulses by temporary pool slot. Dropping an
                 // earlier track cannot reset this aircraft's clock.
