@@ -2,6 +2,14 @@
 
 **[Open Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · **[Drive to LA](https://xberenguer.github.io/mini-world-blood/drive/)** · **[Explore Los Angeles](https://xberenguer.github.io/mini-world-blood/la/)** · **[Barcelona](#barcelona-and-the-coast)** · **[Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · **[Build and install](#build)**
 
+<a href="docs/gallery/readme-central.webp?raw=1"><img src="docs/gallery/readme-central.webp" alt="The Command–F3 home view on the desktop. The central Las Vegas Strip runs past Bellagio and the High Roller, with the Sphere at upper right." width="100%"></a>
+
+**Home · Las Vegas Strip** &nbsp; Press **Command + F3** on the configured desktop to return here. Look for the Sphere to the right of the High Roller and Bellagio’s lake further down the Strip.
+
+<a href="docs/gallery/readme-bay.webp?raw=1"><img src="docs/gallery/readme-bay.webp" alt="South from New York–New York and MGM Grand to the Luxor pyramid, Mandalay Bay, Allegiant Stadium and the airport." width="100%"></a>
+
+**Mandalay Bay** &nbsp; Find the green towers of New York–New York at upper left. Follow the Strip past the dark glass of Luxor to the gold wings of Mandalay Bay. Allegiant Stadium stands across I‑15.
+
 [Blood](https://blood-lang.org/) draws the city in printable ASCII. Drag to move, tap a time arrow to advance a minute or hold it to watch the light change. **Now** brings the clock back to local time. For a hands-free trip, choose **Destinations → City tour**.
 
 **Gallery** · [Vegas](#a-day-in-las-vegas) · [Beyond the Strip](#beyond-the-strip) · [I-15](#from-flamingo-road-to-city-hall) · [Los Angeles](#los-angeles) · [Ports](#two-working-ports) · [Barcelona](#barcelona-and-the-coast) · [Weather](#one-storm-across-two-states) · [Earth](#from-the-mojave-to-orbit)
